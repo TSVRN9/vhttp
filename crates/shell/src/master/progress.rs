@@ -945,26 +945,78 @@ pub open spec fn unlucky(h: Seq<Ev>, ls: Seq<Life>, at: int) -> bool {
     }
 }
 
-//= https://www.rfc-editor.org/rfc/rfc9001#section-6.5
-//# An endpoint SHOULD retain old read keys for no more than three times
-//# the PTO after having received a packet protected using the new keys.
-//
 //= https://www.rfc-editor.org/rfc/rfc9001#section-6.1
 //# An endpoint MUST NOT initiate a
 //# subsequent key update unless it has received an acknowledgment for a
 //# packet that was sent protected with keys from the current key phase.
-/// The keys a server must try on the 1-RTT packet `pn`: the newest generation; the next, if the client may have begun it with that packet
-/// (`may_update`); and the one before, until a packet under the newest was opened and three PTOs
-/// went by after the first packet of the newest, received or sent: "no more than" lets it count from its own update.
+//= https://www.rfc-editor.org/rfc/rfc9001#section-6.3
+//# For this reason, endpoints MUST be able to retain two sets of packet
+//# protection keys for receiving packets: the current and the next.
+//# Retaining the previous keys in addition to these might improve
+//# performance, but this is not essential.
+/// The keys a server must try on the 1-RTT packet `pn`, the newest used being those of generation `n`: the next, if the client may have begun
+/// them with that packet (`may_update`); those of `n`; and the ones before, unless a packet of `n + 1` came, whose client is two updates on: a
+/// server need hold no more than the keys before the current ones. Of `n` and `n - 1` each is asked for only while it is not over (`still_tried`).
 pub open spec fn tries_gen(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, k: PacketKind, g: nat, pn: u64) -> bool {
     let n = if gen_got(a) > gen_sent(a) { gen_got(a) } else { gen_sent(a) };
-    ||| !(k is OneRtt) || g == n || g == n + 1 && may_update(a, n, pn)
-    //= https://www.rfc-editor.org/rfc/rfc9001#section-6.1
-    //# An endpoint MUST retain old keys until it has successfully
-    //# unprotected a packet sent using the new keys.
-    ||| g + 1 == n && gen_got(a) < n
-    ||| g + 1 == n && forall|i: int| 0 <= i < a.len() && has_gen(#[trigger] a[i], n) ==> time_of(h, a) < time_of(h, a.take(i + 1))
-        + three_ptos(h, cfg, l, a.take(i + 1))
+    ||| !(k is OneRtt)
+    ||| g == n + 1 && may_update(a, n, pn)
+    ||| g == n && still_tried(h, cfg, l, a, g, pn)
+    ||| g + 1 == n && still_tried(h, cfg, l, a, g, pn) && !gen_shown(h, cfg, l, a, g + 2)
+}
+
+//= https://www.rfc-editor.org/rfc/rfc9001#section-6.1
+//# An endpoint MUST retain old keys until it has successfully
+//# unprotected a packet sent using the new keys.
+//= https://www.rfc-editor.org/rfc/rfc9001#section-6.5
+//# An endpoint SHOULD retain old read keys for no more than three times
+//# the PTO after having received a packet protected using the new keys.
+//= https://www.rfc-editor.org/rfc/rfc9001#section-6.5
+//# A recovered packet number that is lower than any
+//# packet number from the current key phase uses the previous packet
+//# protection keys;
+/// The keys of generation `g` have to be tried on the packet `pn`: without a limit until a packet of the next generation came, and then for three PTOs
+/// after each that did, so after the first (`keys_over`), on numbers below all of those.
+#[verifier::opaque]
+pub open spec fn still_tried(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, g: nat, pn: u64) -> bool {
+    forall|i: int, off: nat, seen: nat, q: u64| #[trigger] shows(h, cfg, l, a, i, off, seen, g + 1, q) ==> pn < q && !keys_over(h, cfg, l, a, i)
+}
+
+/// A packet of generation `g` came by `a`.
+#[verifier::opaque]
+pub open spec fn gen_shown(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, g: nat) -> bool {
+    exists|i: int, off: nat, seen: nat, q: u64| #[trigger] shows(h, cfg, l, a, i, off, seen, g, q)
+}
+
+/// The packet at `off` of the datagram `h[i]`, which came by `a`, has the number `q` and opens under the keys of generation `g` (`came_there`). It need not be
+/// an act: a server that dropped it once its keys had opened it (`passed_over`) has unprotected it all the same, and may count from it. One
+/// that was opened with other keys shows nothing of `g`.
+pub open spec fn shows(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, i: int, off: nat, seen: nat, g: nat, q: u64) -> bool {
+    &&& came_there(h, cfg, l, a, i, off, seen, g, q)
+    &&& came_by(a, i)
+    &&& forall|j: int| 0 <= j < a.len() ==> ((#[trigger] a[j]) matches Act::Opened { at, off: o, gen, p, .. } ==> at == i && o == off ==> p.kind is OneRtt
+        && gen == g)
+}
+
+/// The datagram `h[i]` came in a turn before the one that `a` is in, or a packet of it was opened by `a`. (One of this very turn whose packets
+/// were all dropped does not count: the clock has not moved since.)
+pub open spec fn came_by(a: Seq<Act>, i: int) -> bool {
+    ||| last_tick(a) matches Some(t) && i < t
+    ||| exists|j: int| 0 <= j < a.len() && ((#[trigger] a[j]) matches Act::Opened { at, .. } && at == i)
+}
+
+/// Three PTOs went by since the datagram `h[i]` came, by the PTO that the connection had before it took its packets, or after some or all of them (their
+/// ACK frames change it): the RFC does not say which.
+pub open spec fn keys_over(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, i: int) -> bool {
+    exists|m: int| #[trigger] as_came(a, i, m) && ev_now(h[i]) + three_ptos(h, cfg, l, a.take(m)) <= time_of(h, a)
+}
+
+/// After its first `m` acts the connection was at the datagram `h[i]`: all of them rest on nothing after it, and the next, if there is one, is no
+/// longer of what came before it.
+pub open spec fn as_came(a: Seq<Act>, i: int, m: int) -> bool {
+    &&& 0 <= m <= a.len()
+    &&& forall|j: int| 0 <= j < m ==> before(#[trigger] a[j], i + 1)
+    &&& m < a.len() ==> !before(a[m], i)
 }
 
 /// A client that keeps to RFC 9001 §6.1 may have sent the packet `pn` under the generation after `n`: `n` is the first; or a packet of `n` with a lower

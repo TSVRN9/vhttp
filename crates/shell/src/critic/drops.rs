@@ -14,6 +14,8 @@ use crate::opens_here::opens_under;
 #[cfg(verus_keep_ghost)]
 use crate::theorem::*;
 #[cfg(verus_keep_ghost)]
+use quic::aead::SpecKeyPair;
+#[cfg(verus_keep_ghost)]
 use quic::api_spec::p4d::{integ_limit, kp_bit, ku_close_at};
 #[cfg(verus_keep_ghost)]
 use quic::codes::*;
@@ -170,19 +172,125 @@ pub proof fn lemma_update_possible_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life,
 {
 }
 
+/// `tries_gen` before MM-196, of the generations up to the newest used: by the acts alone, for any packet number.
+pub open spec fn tried_by_acts(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, g: nat) -> bool {
+    let n = gen_used(a);
+    ||| g == n
+    ||| g + 1 == n && gen_got(a) < n
+    ||| g + 1 == n && forall|i: int| 0 <= i < a.len() && has_gen(#[trigger] a[i], n) ==> time_of(h, a) < time_of(h, a.take(i + 1))
+        + three_ptos(h, cfg, l, a.take(i + 1))
+}
+
 //= https://www.rfc-editor.org/rfc/rfc9001#section-6.5
 //# An endpoint SHOULD retain old read keys for no more than three times
 //# the PTO after having received a packet protected using the new keys.
-/// MM-45 (fixed), which was too strict: once a packet under the new keys was opened, the old ones need not be tried for longer than three PTOs
-/// after our own first packet `i` under the new keys, also if the client's came later.
-pub proof fn lemma_old_keys_kept_longer_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, i: int, gen: nat, pn: u64)
+/// MM-45 (fixed), which was too strict: three PTOs after a packet under the new keys was opened (act `j`), the old ones need not be tried.
+pub proof fn lemma_old_keys_kept_longer_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, j: int, gen: nat, pn: u64, m: int)
     requires
-        gen + 1 == gen_sent(a) && gen_got(a) == gen_sent(a),
-        0 <= i < a.len() && has_gen(a[i], gen + 1),
-        time_of(h, a) >= time_of(h, a.take(i + 1)) + three_ptos(h, cfg, l, a.take(i + 1)),
+        gen <= gen_used(a),
+        0 <= j < a.len(),
+        a[j] matches Act::Opened { at, off, gen: g, seen, p } && g == gen + 1 && came_there(h, cfg, l, a, at, off, seen, g, p.pn) && as_came(a, at, m)
+            && ev_now(h[at]) + three_ptos(h, cfg, l, a.take(m)) <= time_of(h, a),
+        // no packet is opened twice
+        forall|x: int| 0 <= x < a.len() && x != j ==> ((#[trigger] a[x]) matches Act::Opened { at, off, .. } ==> !(at == a[j]->Opened_at && off
+            == a[j]->Opened_off)),
+        a[j]->Opened_p.kind is OneRtt,
     ensures
         !tries_gen(h, cfg, l, a, PacketKind::OneRtt, gen, pn),
 {
+    reveal(still_tried);
+    let (at, off, seen, p) = (a[j]->Opened_at, a[j]->Opened_off, a[j]->Opened_seen, a[j]->Opened_p);
+    assert(shows(h, cfg, l, a, at, off, seen, gen + 1, p.pn));
+    assert(keys_over(h, cfg, l, a, at));
+}
+
+/// MM-196 (fixed), which was too strict: a packet under the keys after those of generation `gen` came, its keys opened it, and the server dropped it for a lawful
+/// reason (`passed_over`), so no act has it. The three PTOs run from there. The old rule had the server try the older keys on, for ever.
+pub proof fn lemma_unopened_update_ignored_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, i: int, off: nat, seen: nat, q: u64, gen: nat, pn: u64)
+    requires
+        gen == gen_used(a) || gen + 1 == gen_used(a) && gen_got(a) <= gen,
+        shows(h, cfg, l, a, i, off, seen, gen + 1, q),
+        keys_over(h, cfg, l, a, i),
+    ensures
+        tried_by_acts(h, cfg, l, a, gen),
+        !tries_gen(h, cfg, l, a, PacketKind::OneRtt, gen, pn),
+{
+    reveal(still_tried);
+}
+
+/// MM-196 too: no number was asked after. A packet under the older keys with a number above one under the newer ones is no lawful client's (§6.4), and a
+/// server takes the newer keys for it (§6.5).
+pub proof fn lemma_number_past_update_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, i: int, off: nat, seen: nat, q: u64, gen: nat, pn: u64)
+    requires
+        gen == gen_used(a) || gen + 1 == gen_used(a) && gen_got(a) <= gen,
+        shows(h, cfg, l, a, i, off, seen, gen + 1, q),
+        q <= pn,
+    ensures
+        tried_by_acts(h, cfg, l, a, gen),
+        !tries_gen(h, cfg, l, a, PacketKind::OneRtt, gen, pn),
+{
+    reveal(still_tried);
+}
+
+/// And MM-196: once the client is two updates past the keys of `gen`, those are no longer the ones before the current (§6.3).
+pub proof fn lemma_two_updates_back_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, gen: nat, pn: u64)
+    requires
+        gen + 1 == gen_used(a),
+        gen_got(a) <= gen,
+        gen_shown(h, cfg, l, a, gen + 2),
+    ensures
+        tried_by_acts(h, cfg, l, a, gen),
+        !tries_gen(h, cfg, l, a, PacketKind::OneRtt, gen, pn),
+{
+}
+
+/// The near case is still refused: packets under the newer keys came, the first less than three PTOs ago by any reading, all with higher numbers, and the server
+/// passes over the packet `p` that opens under the older ones. Also a server that counts the time from its own key update, which the old rule let pass.
+pub proof fn lemma_old_keys_dropped_early_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, b: Seq<Act>, at: int, off: nat, gen: nat, p: SpecPlain)
+    requires
+        gen == gen_used(a) || gen + 1 == gen_used(a) && !gen_shown(h, cfg, l, a, gen + 2),
+        forall|i: int, o: nat, seen: nat, q: u64| #[trigger] shows(h, cfg, l, a, i, o, seen, gen + 1, q) ==> p.pn < q,
+        forall|i: int, o: nat, seen: nat, q: u64, m: int| #[trigger] shows(h, cfg, l, a, i, o, seen, gen + 1, q) && #[trigger] as_came(a, i, m) ==> time_of(h, a)
+            < ev_now(h[i]) + three_ptos(h, cfg, l, a.take(m)),
+        p.kind is OneRtt,
+        taken_ok(h, cfg, l, a, at, off, gen, a.len(), p) && addressed(h, cfg, l, at, p),
+        unprotected(h, cfg, l, a, ev_data(h[at]), off, p.kind, gen, largest_opened(a, p.kind)) matches Ok((Some(q), _)) && q == p,
+        !was_opened(b, p.kind, p.pn),
+        !forgotten(a, p.kind, p.pn),
+        !ending(h, cfg, l, b),
+        !passed_over(h, cfg, l, a, b, at, off, p),
+    ensures
+        !all_opened(h, cfg, l, a, b, at),
+{
+    reveal(still_tried);
+    assert(still_tried(h, cfg, l, a, gen, p.pn)) by {
+        assert forall|i: int, o: nat, seen: nat, q: u64| #[trigger] shows(h, cfg, l, a, i, o, seen, gen + 1, q) implies p.pn < q && !keys_over(h, cfg, l, a, i) by {}
+    }
+    lemma_owed_open(h, cfg, l, a, b, at, off, gen, p);
+}
+
+/// There is always a reading: `keys_over` is no empty choice.
+pub proof fn lemma_no_reading_rejects(a: Seq<Act>, i: int) -> (m: int)
+    ensures
+        as_came(a, i, m),
+    decreases a.len(),
+{
+    if forall|j: int| 0 <= j < a.len() ==> before(#[trigger] a[j], i + 1) {
+        a.len() as int
+    } else {
+        let b = a.drop_last();
+        let m = lemma_no_reading_rejects(b, i);
+        assert forall|j: int| 0 <= j < m implies before(#[trigger] a[j], i + 1) by {
+            assert(a[j] == b[j]);
+        }
+        if m < b.len() {
+            assert(a[m] == b[m]);
+        } else if before(a[m], i) {
+            assert(before(a[m], i + 1));
+            assert(forall|j: int| 0 <= j < a.len() ==> before(#[trigger] a[j], i + 1));
+        }
+        m
+    }
 }
 
 //= https://www.rfc-editor.org/rfc/rfc9001#section-6.1
@@ -193,6 +301,7 @@ pub proof fn lemma_old_keys_kept_longer_rejects(h: Seq<Ev>, cfg: SpecConfig, l: 
 pub proof fn lemma_old_keys_dropped_unanswered_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, b: Seq<Act>, at: int, off: nat, p: SpecPlain)
     requires
         gen_sent(a) == gen_got(a) + 1,
+        !gen_shown(h, cfg, l, a, gen_sent(a)) && !gen_shown(h, cfg, l, a, gen_sent(a) + 1),
         p.kind is OneRtt,
         taken_ok(h, cfg, l, a, at, off, gen_got(a), a.len(), p) && addressed(h, cfg, l, at, p),
         unprotected(h, cfg, l, a, ev_data(h[at]), off, p.kind, gen_got(a), largest_opened(a, p.kind)) matches Ok((Some(q), _)) && q == p,
@@ -203,6 +312,7 @@ pub proof fn lemma_old_keys_dropped_unanswered_rejects(h: Seq<Ev>, cfg: SpecConf
     ensures
         !all_opened(h, cfg, l, a, b, at),
 {
+    lemma_none_still(h, cfg, l, a, gen_got(a), p.pn);
     lemma_owed_open(h, cfg, l, a, b, at, off, gen_got(a), p);
 }
 
@@ -667,6 +777,209 @@ pub proof fn lemma_old_keys_after_new_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Li
         !must_try(h, cfg, l, a, at, off, g, PacketKind::OneRtt, pn),
 {
     reveal(must_try);
+}
+
+/// No packet that opens under the generation `g`, or is in error there, came before `h[at]`; and `a` is of what came before it.
+#[verifier::opaque]
+pub open spec fn none_newer(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, at: int, g: nat) -> bool {
+    &&& !shown_before(h, cfg, l, a, at, g)
+    &&& forall|i: int| 0 <= i < a.len() ==> placed_by(#[trigger] a[i], at)
+}
+
+/// The packet at `off` of `h[at]` has the Key Phase bit of generation `g`.
+#[verifier::opaque]
+pub open spec fn phase_fits(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, at: int, off: nat, g: nat) -> bool {
+    kp_bit(ev_data(h[at]).skip(off as int), 1 + quic::cid::LOCAL_CID_LEN as nat, keys_of(h, cfg, l, a, PacketKind::OneRtt, g)->0.rx.hp) == (g % 2 == 1)
+}
+
+/// The last clock read of `a` is one of its acts.
+proof fn lemma_tick_there(a: Seq<Act>) -> (i: int)
+    ensures
+        last_tick(a) matches Some(t) ==> 0 <= i < a.len() && a[i] == (Act::Tick { at: t }),
+    decreases a.len(),
+{
+    if a.len() > 0 && !(a.last() is Tick) {
+        lemma_tick_there(a.drop_last())
+    } else {
+        a.len() - 1
+    }
+}
+
+/// A datagram that came by `a` came before `h[at]`.
+#[verifier::spinoff_prover]
+proof fn lemma_came_first(a: Seq<Act>, i: int, at: int)
+    requires
+        came_by(a, i),
+        forall|i: int| 0 <= i < a.len() ==> placed_by(#[trigger] a[i], at),
+    ensures
+        i < at,
+{
+    let j = lemma_tick_there(a);
+    if last_tick(a) is Some && i < last_tick(a)->0 {
+        assert(placed_by(a[j], at));
+    } else {
+        let n = choose|n: int| 0 <= n < a.len() && ((#[trigger] a[n]) matches Act::Opened { at: b, .. } && b == i);
+        assert(placed_by(a[n], at) && takes(a[n], i));
+    }
+}
+
+/// Without keys nothing opens.
+#[verifier::spinoff_prover]
+proof fn lemma_no_keys(b: Seq<u8>, ks: Seq<Option<SpecKeyPair>>, lg: Seq<Option<u64>>)
+    requires
+        ks.len() == 3 && ks[0] is None && ks[1] is None && ks[2] is None,
+    ensures
+        quic::protect::rfc_unprotect(b, ks, lg) matches Ok((None, _)),
+{
+    hide(quic::protect::rfc_open);
+    hide(quic::header::rfc_header);
+}
+
+/// The master and quic place the packets of a datagram alike.
+proof fn lemma_place_same(d: Seq<u8>, off: nat)
+    requires
+        packet_at(d, off),
+    ensures
+        quic::api_spec::opened::packet_at(d, off),
+{
+    let n = choose|n: nat| #[trigger] nth_off(d, n) == off;
+    crate::heard_fold::lemma_nth_off(d, n);
+    assert(quic::api_spec::opened::nth_off(d, n) == off);
+}
+
+/// A packet that came under keys of generation `g` shows `g` in `heard_out`'s words.
+#[verifier::spinoff_prover]
+proof fn lemma_there_shows(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, i: int, off: nat, seen: nat, g: nat, q: u64)
+    requires
+        came_there(h, cfg, l, a, i, off, seen, g, q),
+    ensures
+        shows_gen(h, cfg, l, a, ev_data(h[i]), g, off, largest_opened(a.take(seen as int), PacketKind::OneRtt)),
+{
+    hide(keys_of);
+    hide(largest_opened);
+    hide(quic::protect::rfc_unprotect);
+    lemma_place_same(ev_data(h[i]), off);
+    let (k, lg) = (PacketKind::OneRtt, largest_opened(a.take(seen as int), PacketKind::OneRtt));
+    if keys_of(h, cfg, l, a, k, g) is None {
+        lemma_no_keys(ev_data(h[i]).skip(off as int), Seq::new(3, |i: int| if i == quic::conn::space_idx(k) { keys_of(h, cfg, l, a, k, g) } else { None }),
+            Seq::new(3, |i: int| lg));
+    }
+}
+
+/// What `tries_gen` counts from, `heard_out::shown_before` has.
+#[verifier::spinoff_prover]
+proof fn lemma_none_shown(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, at: int, g: nat)
+    requires
+        none_newer(h, cfg, l, a, at, g),
+    ensures
+        !gen_shown(h, cfg, l, a, g),
+{
+    hide(came_there);
+    hide(shows_gen);
+    reveal(gen_shown);
+    reveal(none_newer);
+    if gen_shown(h, cfg, l, a, g) {
+        let (i, off, seen, q) = choose|i: int, off: nat, seen: nat, q: u64| #[trigger] shows(h, cfg, l, a, i, off, seen, g, q);
+        lemma_came_first(a, i, at);
+        lemma_there_shows(h, cfg, l, a, i, off, seen, g, q);
+        assert(0 <= i && h[i] is Recv) by {
+            reveal(came_there);
+        }
+        assert(shows_gen(h, cfg, l, a, ev_data(h[i]), g, off, largest_opened(a.take(seen as int), PacketKind::OneRtt)));
+    }
+}
+
+/// While nothing newer came, what `tries_gen` asks for on a packet with the Key Phase bit of `g` is what `must_try` has.
+#[verifier::spinoff_prover]
+proof fn lemma_asked_must(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, at: int, off: nat, g: nat, pn: u64)
+    requires
+        tries_gen(h, cfg, l, a, PacketKind::OneRtt, g, pn),
+        g <= gen_used(a) ==> none_newer(h, cfg, l, a, at, g + 1),
+        g + 1 == gen_used(a) ==> app_opened(a) && none_newer(h, cfg, l, a, at, g + 2),
+        phase_fits(h, cfg, l, a, at, off, g),
+    ensures
+        must_try(h, cfg, l, a, at, off, g, PacketKind::OneRtt, pn),
+{
+    hide(keys_of);
+    hide(kp_bit);
+    reveal(must_try);
+    reveal(none_newer);
+    reveal(phase_fits);
+}
+
+/// `tries_gen` and what is proved of our server (`heard_out::each_answered`), while no packet under keys newer than those of `g` came: a server deaf to the
+/// packet `p` of `h[at]` under keys that `tries_gen` asks for is one that does not answer the datagram. So of our own server, whose
+/// datagrams are answered (`all_heard_out`), this much of the clause is proved.
+pub proof fn lemma_asked_keys_deaf_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, at: int, m: int, e: int, off: nat, g: nat, p: SpecPlain, bad: bool)
+    requires
+        p.kind is OneRtt,
+        tries_gen(h, cfg, l, l.acts.take(m), p.kind, g, p.pn),
+        g <= gen_used(l.acts.take(m)) ==> none_newer(h, cfg, l, l.acts.take(m), at, g + 1),
+        g + 1 == gen_used(l.acts.take(m)) ==> app_opened(l.acts.take(m)) && none_newer(h, cfg, l, l.acts.take(m), at, g + 2),
+        opens_under(h, cfg, l, l.acts.take(m), ev_data(h[at]), off, g, p, bad),
+        phase_fits(h, cfg, l, l.acts.take(m), at, off, g),
+        !packet_answered(h, cfg, l, l.acts.take(m), e as nat, at, ev_data(h[at]), ev_peer(h[at]), off, p, bad),
+    ensures
+        !each_answered(h, cfg, l, at, m, e),
+{
+    lemma_asked_must(h, cfg, l, l.acts.take(m), at, off, g, p.pn);
+    lemma_one_unanswered(h, cfg, l, at, m, e, off, g, p, bad);
+}
+
+proof fn lemma_one_unanswered(h: Seq<Ev>, cfg: SpecConfig, l: Life, at: int, m: int, e: int, off: nat, g: nat, p: SpecPlain, bad: bool)
+    requires
+        must_try(h, cfg, l, l.acts.take(m), at, off, g, p.kind, p.pn),
+        opens_under(h, cfg, l, l.acts.take(m), ev_data(h[at]), off, g, p, bad),
+        !packet_answered(h, cfg, l, l.acts.take(m), e as nat, at, ev_data(h[at]), ev_peer(h[at]), off, p, bad),
+    ensures
+        !each_answered(h, cfg, l, at, m, e),
+{
+}
+
+/// The generations that `must_try` names.
+#[verifier::spinoff_prover]
+proof fn lemma_must_gens(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, at: int, off: nat, g: nat, pn: u64)
+    requires
+        must_try(h, cfg, l, a, at, off, g, PacketKind::OneRtt, pn),
+    ensures
+        g == gen_used(a) || g + 1 == gen_used(a) || g == gen_used(a) + 1 && may_update(a, gen_used(a), pn),
+{
+    reveal(must_try);
+}
+
+/// Nothing newer came: the keys are not over.
+#[verifier::spinoff_prover]
+proof fn lemma_none_still(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, g: nat, pn: u64)
+    requires
+        !gen_shown(h, cfg, l, a, g + 1),
+    ensures
+        still_tried(h, cfg, l, a, g, pn),
+{
+    hide(shows);
+    reveal(gen_shown);
+    reveal(still_tried);
+    assert forall|i: int, o: nat, seen: nat, q: u64| #[trigger] shows(h, cfg, l, a, i, o, seen, g + 1, q) implies pn < q && !keys_over(h, cfg, l, a, i) by {
+        assert(gen_shown(h, cfg, l, a, g + 1));
+    }
+}
+
+/// And the clause leaves out none of what is proved there: were a generation that `must_try` names not in `tries_gen`, a packet of newer keys would have come.
+pub proof fn lemma_proved_unasked_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, at: int, off: nat, g: nat, pn: u64)
+    requires
+        must_try(h, cfg, l, a, at, off, g, PacketKind::OneRtt, pn),
+        g <= gen_used(a) ==> none_newer(h, cfg, l, a, at, g + 1),
+        g + 1 == gen_used(a) ==> none_newer(h, cfg, l, a, at, g + 2),
+    ensures
+        tries_gen(h, cfg, l, a, PacketKind::OneRtt, g, pn),
+{
+    lemma_must_gens(h, cfg, l, a, at, off, g, pn);
+    if g <= gen_used(a) {
+        lemma_none_shown(h, cfg, l, a, at, g + 1);
+        lemma_none_still(h, cfg, l, a, g, pn);
+        if g + 1 == gen_used(a) {
+            lemma_none_shown(h, cfg, l, a, at, g + 2);
+        }
+    }
 }
 
 } // verus!
