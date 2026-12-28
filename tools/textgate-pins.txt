@@ -1564,6 +1564,7 @@ mod crates/shell/src/lib.rs pub first_ended ;
 mod crates/shell/src/lib.rs pub theirs ;
 mod crates/shell/src/lib.rs pub drained ;
 mod crates/shell/src/lib.rs pub key_early ;
+mod crates/shell/src/lib.rs pub gen_held ;
 mod crates/shell/src/lib.rs pub gens ;
 mod crates/shell/src/lib.rs pub phase ;
 mod crates/shell/src/lib.rs pub why_run ;

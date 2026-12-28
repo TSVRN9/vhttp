@@ -40,7 +40,7 @@ use quic::path::MAX_PATHS;
 use quic::payload::PacketKind;
 use quic::route::ConnId;
 use quictls::glue::TlsCall;
-use quictls::api_spec::qs_acts::{odcid_of, scid_of};
+use quictls::api_spec::qs_acts::{got_places, odcid_of, scid_of};
 use quictls::api_spec::qs_link::*;
 use quictls::api_spec::qs_met::{past_limit, unmet};
 use quictls::api_spec::qs_opens::*;
@@ -100,11 +100,30 @@ pub proof fn lemma_took_told(h: Seq<Ev>, cfg: SpecConfig, l: Life, q: SpecQuicSe
     ensures
         took(h, l.acts, q.h3s.conn.rx_log),
         rx_same_pkts(q),
+        got_places(raw(h, l.acts)) == got_places(q.log),
 {
     reveal(told_by);
     reveal(pkts_told);
     lemma_pkts_norm(raw(h, l.acts));
     lemma_pkts_norm(q.log);
+    lemma_places_norm(raw(h, l.acts));
+    lemma_places_norm(q.log);
+}
+
+/// What the logs are compared by keeps the places.
+proof fn lemma_places_norm(x: Seq<TlsCall>)
+    ensures
+        got_places(norm(x)) == got_places(x),
+    decreases x.len(),
+{
+    if x.len() > 0 {
+        let (a, e) = (x.drop_last(), x.last());
+        assert(a.push(e) =~= x);
+        lemma_places_norm(a);
+        lemma_norm_push(a, e);
+        assert(a.push(e).drop_last() =~= a);
+        assert(norm(a).push(plain(e, seen_in(a, e))).drop_last() =~= norm(a));
+    }
 }
 
 /// The facts of one view of a slot and its life.
@@ -393,7 +412,7 @@ pub open spec fn turn_said(h: Seq<Ev>, cfg: SpecConfig, old: SpecServer, u: Unit
 proof fn lemma_reason(h: Seq<Ev>, cfg: SpecConfig, old: SpecServer, u: Unit, new: SpecServer, c: ConnId, l: Life, m: Life, z: Life, path: PathId, off: nat, g: nat, p: SpecPlain, bad: bool)
     requires
         turn_said(h, cfg, old, u, new, c, l, m, z),
-        u->Datagram_d.len() <= usize::MAX,
+        u->Datagram_d.len() <= quic::aead::MAX_UDP_PAYLOAD,
         path_of(old.slots[c], u->Datagram_from, path, new.slots[c]),
         unmet(old.slots[c].q, new.slots[c].q, u->Datagram_d, path, u->Datagram_now, off, p, bad),
         opens_under(h, cfg, l, l.acts, u->Datagram_d, off, g, p, bad),
@@ -546,7 +565,7 @@ pub proof fn lemma_turn_said(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, 
 proof fn lemma_packet_answered(h: Seq<Ev>, cfg: SpecConfig, old: SpecServer, u: Unit, new: SpecServer, c: ConnId, l: Life, m: Life, z: Life, off: nat, g: nat, p: SpecPlain, bad: bool)
     requires
         turn_said(h, cfg, old, u, new, c, l, m, z),
-        u->Datagram_d.len() <= usize::MAX,
+        u->Datagram_d.len() <= quic::aead::MAX_UDP_PAYLOAD,
         packets_ok(h, cfg, old, u, new, c, z, l.acts.len(), m.acts.len()),
         opens_under(h, cfg, z, l.acts, u->Datagram_d, off, g, p, bad),
         tries_it_here(h, cfg, old.slots[c].q, z, l.acts, u->Datagram_d, off, g, p.kind),
@@ -601,7 +620,7 @@ pub open spec fn packets_answered(run: Seq<SpecServer>, units: Seq<Unit>, h: Seq
 proof fn lemma_datagram_answered(h: Seq<Ev>, cfg: SpecConfig, old: SpecServer, u: Unit, new: SpecServer, c: ConnId, l: Life, m: Life, z: Life)
     requires
         turn_said(h, cfg, old, u, new, c, l, m, z),
-        u->Datagram_d.len() <= usize::MAX,
+        u->Datagram_d.len() <= quic::aead::MAX_UDP_PAYLOAD,
         packets_ok(h, cfg, old, u, new, c, z, l.acts.len(), m.acts.len()),
     ensures
         datagram_answered(h, cfg, old.slots[c].q, z, l.acts.len(), m.acts.len(), old.hist.len() as int, u->Datagram_d, u->Datagram_from),

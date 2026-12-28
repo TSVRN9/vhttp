@@ -134,7 +134,7 @@ proof fn lemma_end_existing(old: SpecServer, d: Seq<u8>, from: Addr, now: u64, r
 proof fn lemma_end_initial(old: SpecServer, d: Seq<u8>, from: Addr, now: u64, rnd: SpecRand, new: SpecServer)
     requires
         dispatch_ok(old, d, from, now, rnd, new),
-        route_spec(old.route, d) == SpecRoute::NewInitial,
+        shell_route(old, d, from) == SpecRoute::NewInitial,
     ensures
         ends_said(old, Unit::Datagram { d, from, now, rnd }, new),
 {
@@ -154,7 +154,7 @@ proof fn lemma_end_initial(old: SpecServer, d: Seq<u8>, from: Addr, now: u64, rn
 proof fn lemma_end_reset(old: SpecServer, d: Seq<u8>, from: Addr, now: u64, rnd: SpecRand, new: SpecServer, c: ConnId)
     requires
         dispatch_ok(old, d, from, now, rnd, new),
-        route_spec(old.route, d) == SpecRoute::Reset(c),
+        shell_route(old, d, from) == SpecRoute::Reset(c),
     ensures
         ends_said(old, Unit::Datagram { d, from, now, rnd }, new),
 {
