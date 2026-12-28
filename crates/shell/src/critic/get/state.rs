@@ -23,8 +23,6 @@ use quictls::keys::rfc_initial_keys;
 use tls::flight::{Level, SpecTlsEvent};
 #[cfg(verus_keep_ghost)]
 use tls::server::SpecServerHs;
-#[cfg(verus_keep_ghost)]
-use vstd::arithmetic::power2::pow2;
 
 verus! {
 
@@ -452,12 +450,7 @@ pub proof fn lemma_unspent(r: Run, n: nat)
     let a = upto(r, n);
     lemma_packets(r, n);
     assert(pkts(h, a).len() <= 4);
-    assert(pow2(31) > 1000) by {
-        vstd::arithmetic::power2::lemma2_to64();
-    }
-    assert forall|k: PacketKind| #[trigger] sent_since_ack(h, a, k) <= 4 by {
-        pkts(h, a).lemma_filter_len(|x: Pkt| x.k == k && forall|n: u64| #[trigger] is_acked(a, k, n) ==> n < x.pn);
-    }
+    crate::critic::spent::lemma_few_told(h, a);
     assert forall|k: PacketKind, g: nat| #[trigger] sealed(a, k, g) <= 17 by {
         lemma_sealed_le(a, k, g);
     }

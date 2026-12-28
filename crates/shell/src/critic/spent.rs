@@ -1,5 +1,7 @@
 //! `spent::dgrams_unspent`, the clause of `accounts_proved` for a connection that must stop in silence (RFC 9001 §6.6, RFC 9000 §12.3):
 //! `life_ok` asks no less, and `accounts_proved` refuses a datagram, a close too, that went after a key in use had sealed all it may.
+//! And `master::past_four_bytes`, once no size tells the next packet number (RFC 9000 §17.1): after an acknowledgment 2^31 - 1 packets are
+//! too many, before one 2^32 are, and 2^31 are not.
 #![allow(unused_imports)]
 use vstd::prelude::*;
 
@@ -10,6 +12,8 @@ use crate::theorem::*;
 use quic::api_spec::p4d::conf_limit;
 use quic::codes::PN_MAX;
 use quic::payload::PacketKind;
+#[cfg(verus_keep_ghost)]
+use vstd::arithmetic::power2::pow2;
 
 verus! {
 
@@ -65,6 +69,85 @@ pub proof fn lemma_numbers_out_rejects(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life
         !accounts_proved(h, cfg, ls),
 {
     assert(!dgrams_unspent(h, cfg, ls[j]));
+}
+
+/// `count_of` is the length of the list it counts.
+proof fn lemma_count_filter(xs: Seq<Pkt>, k: PacketKind, f: spec_fn(Pkt) -> bool)
+    requires
+        forall|x: Pkt| #[trigger] f(x) == (x.k == k),
+    ensures
+        xs.filter(f).len() == count_of(xs, k),
+        count_of(xs, k) <= xs.len(),
+    decreases xs.len(),
+{
+    reveal(Seq::filter);
+    if xs.len() > 0 {
+        lemma_count_filter(xs.drop_last(), k, f);
+    }
+}
+
+/// Of few packets each number is told in four bytes.
+pub proof fn lemma_few_told(h: Seq<Ev>, a: Seq<Act>)
+    requires
+        pkts(h, a).len() <= 1000,
+    ensures
+        forall|k: PacketKind| !#[trigger] past_four_bytes(h, a, k),
+{
+    vstd::arithmetic::power2::lemma2_to64();
+    assert forall|k: PacketKind| !#[trigger] past_four_bytes(h, a, k) by {
+        pkts(h, a).lemma_filter_len(|x: Pkt| x.k == k && !(top_named(frames_in(h, a), k) matches Some(n) && n >= x.pn));
+        lemma_count_filter(pkts(h, a), k, |x: Pkt| x.k == k);
+    }
+}
+
+proof fn lemma_untold_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, x: Act, k: PacketKind)
+    requires
+        x is Sent,
+        !discarded(h, cfg, l, a, k),
+        past_four_bytes(h, a, k),
+    ensures
+        !act_ok(h, cfg, l, a, x),
+{
+    assert(spent(h, cfg, l, a));
+}
+
+/// A datagram, a close too, when an ACK frame came for a space in use and 2^31 - 1 packets of it went since the largest one acknowledged.
+pub proof fn lemma_half_range_since_ack_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, x: Act, k: PacketKind)
+    requires
+        x is Sent,
+        !discarded(h, cfg, l, a, k),
+        top_named(frames_in(h, a), k) is Some,
+        sent_since_ack(h, a, k) == pow2(31) - 1,
+    ensures
+        !act_ok(h, cfg, l, a, x),
+{
+    lemma_untold_rejects(h, cfg, l, a, x, k);
+}
+
+/// One when none came and 2^32 packets went: the next number is not whole in four bytes.
+pub proof fn lemma_whole_range_unacked_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, x: Act, k: PacketKind)
+    requires
+        x is Sent,
+        !discarded(h, cfg, l, a, k),
+        top_named(frames_in(h, a), k) is None,
+        count_of(pkts(h, a), k) == pow2(32),
+    ensures
+        !act_ok(h, cfg, l, a, x),
+{
+    lemma_untold_rejects(h, cfg, l, a, x, k);
+}
+
+/// The clause as it was held a space to half that before any acknowledgment too. §17.1 has that rule from the first one on, and before it the
+/// whole number, which four bytes tell of the 2^31st packet and up to the 2^32nd.
+pub proof fn lemma_half_range_unacked_rejects(h: Seq<Ev>, a: Seq<Act>, k: PacketKind)
+    requires
+        top_named(frames_in(h, a), k) is None,
+        pow2(31) - 1 <= count_of(pkts(h, a), k) < pow2(32),
+    ensures
+        sent_since_ack(h, a, k) + 1 >= pow2(31),
+        !past_four_bytes(h, a, k),
+{
+    lemma_count_filter(pkts(h, a), k, |x: Pkt| x.k == k && !(top_named(frames_in(h, a), k) matches Some(n) && n >= x.pn));
 }
 
 } // verus!

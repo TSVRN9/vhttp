@@ -394,7 +394,7 @@ proof fn lemma_quiet_unspent(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, 
     lemma_quiet_wire(h, cfg, l, a, b);
     lemma_quiet_counts(h, a, b);
     lemma_quiet_kept(h, cfg, l, a, b);
-    assert forall|k: PacketKind| #[trigger] sent_since_ack(h, a, k) == sent_since_ack(h, b, k) by {
+    assert forall|k: PacketKind| #[trigger] past_four_bytes(h, a, k) == past_four_bytes(h, b, k) by {
         assert(pkts(h, a) == pkts(h, b) && frames_in(h, a) == frames_in(h, b));
     }
 }

@@ -62,7 +62,7 @@ The acts `Acked`, `Lost`, `Counted`, `Persist` are to be read off the steps of t
    complete one is so because TLS answered `Complete`. No new invariant for the second.
 3. **shell** (`spent.rs`, `dgrams_unspent` in `accounts_proved`). It is carried over the run with the bytes (`sealed::went_ok`), so no induction of its own. `space_done` is `discarded`, or TLS said `Complete`: `discarded` reads TLS's
    phase now, which a message after the handshake turns from complete to failed, though the Handshake keys stay discarded.
-4. **Left**: the arm on `sent_since_ack`, row cl-spent-ack: a ruling on the clause, and quic's `largest_acked` read off the acts.
+4. **Left**: the arm on four-byte numbers (`past_four_bytes`: 2^31 - 1 packets past the largest acknowledged, or 2^32 with none acknowledged), row cl-spent-ack: quic's `largest_acked` read off the acts.
 
 ## D5: done (cl-r9)
 

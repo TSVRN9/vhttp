@@ -803,13 +803,30 @@ pub open spec fn spent(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>) -> boo
     ||| !discarded(h, cfg, l, a, PacketKind::Initial) && sealed(a, PacketKind::Initial, 0) >= conf_limit()
     ||| !discarded(h, cfg, l, a, PacketKind::Handshake) && sealed(a, PacketKind::Handshake, 0) >= conf_limit()
     ||| count_of(pkts(h, a), PacketKind::OneRtt) >= PN_MAX
-    //= https://www.rfc-editor.org/rfc/rfc9000#section-17.1
-    //# After an acknowledgment is received for a packet number space, the
-    //# sender MUST use a packet number size able to represent more than
-    //# twice as large a range as the difference between the largest
-    //# acknowledged packet number and the packet number being sent.
-    // no size (4 bytes at most) can: 2^31 packets went since the last one acknowledged
-    ||| exists|k: PacketKind| !#[trigger] discarded(h, cfg, l, a, k) && sent_since_ack(h, a, k) + 1 >= pow2(31)
+    ||| exists|k: PacketKind| !#[trigger] discarded(h, cfg, l, a, k) && past_four_bytes(h, a, k)
+}
+
+//= https://www.rfc-editor.org/rfc/rfc9000#section-17.1
+//# Prior to receiving an acknowledgment for a packet number space, the
+//# full packet number MUST be included; it is not to be truncated, as
+//# described below.
+//= https://www.rfc-editor.org/rfc/rfc9000#section-17.1
+//# After an acknowledgment is received for a packet number space, the
+//# sender MUST use a packet number size able to represent more than
+//# twice as large a range as the difference between the largest
+//# acknowledged packet number and the packet number being sent.
+//= https://www.rfc-editor.org/rfc/rfc9000#section-12.3
+//# When present in a long or short header,
+//# however, packet numbers are reduced and encoded in 1 to 4 bytes; see
+//# Section 17.1.
+/// Four bytes, the most there are, tell no further packet number of `k`: since the largest acknowledged one 2^31 - 1 packets went, so the
+/// next is 2^31 or more past it; or, with none acknowledged, 2^32 went, so the next is not whole in them.
+pub open spec fn past_four_bytes(h: Seq<Ev>, a: Seq<Act>, k: PacketKind) -> bool {
+    if top_named(frames_in(h, a), k) is Some {
+        sent_since_ack(h, a, k) + 1 >= pow2(31)
+    } else {
+        count_of(pkts(h, a), k) >= pow2(32)
+    }
 }
 
 /// The packets of `k` sent with a number past every acknowledged one.

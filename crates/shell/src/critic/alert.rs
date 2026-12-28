@@ -39,8 +39,6 @@ use tls::codes::ALERT_UNEXPECTED_MESSAGE;
 use tls::flight::Level;
 #[cfg(verus_keep_ghost)]
 use quic::stateless::rfc_reset_token;
-#[cfg(verus_keep_ghost)]
-use vstd::arithmetic::power2::pow2;
 
 verus! {
 
@@ -740,14 +738,10 @@ proof fn lemma_none_sent(h: Seq<Ev>, a: Seq<Act>)
     requires
         pkts(h, a).len() == 0,
     ensures
-        forall|k: PacketKind| #[trigger] sent_since_ack(h, a, k) == 0,
+        forall|k: PacketKind| !#[trigger] past_four_bytes(h, a, k),
         count_of(pkts(h, a), PacketKind::OneRtt) == 0,
-        1 < pow2(31),
 {
-    vstd::arithmetic::power2::lemma2_to64();
-    assert forall|k: PacketKind| #[trigger] sent_since_ack(h, a, k) == 0 by {
-        pkts(h, a).lemma_filter_len(|x: Pkt| x.k == k && forall|n: u64| #[trigger] is_acked(a, k, n) ==> n < x.pn);
-    }
+    super::spent::lemma_few_told(h, a);
 }
 
 /// Nor did we close it.

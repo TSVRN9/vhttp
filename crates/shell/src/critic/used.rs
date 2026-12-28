@@ -530,12 +530,7 @@ proof fn lemma_token_unspent(h: Seq<Ev>, cfg: SpecConfig, c: Seq<u8>, t: Seq<u8>
     lemma_of_one(ev_now(h[4]), ev_peer(h[4]), q);
     lemma_no_close(frames_in(h, b));
     reveal_with_fuel(count_of, 3);
-    assert(vstd::arithmetic::power2::pow2(31) > 1000) by {
-        vstd::arithmetic::power2::lemma2_to64();
-    }
-    assert forall|k: PacketKind| #[trigger] sent_since_ack(h, b, k) <= 1 by {
-        pkts(h, b).lemma_filter_len(|x: Pkt| x.k == k && !(top_named(frames_in(h, b), k) matches Some(n) && n >= x.pn));
-    }
+    super::spent::lemma_few_told(h, b);
     lemma_of_one(0, arbitrary(), q);
     lemma_no_close(frames_of(0, arbitrary(), just(q)));
     assert(closed_by_us(h, b) is None);
