@@ -326,7 +326,7 @@ pub fn sat_paths_asked() -> (r: (Ghost<crate::path::Paths>, Ghost<crate::path::P
     proof {
         assert(paths.ids()[0] == 0u64);
     }
-    let _ = paths.take_challenge(0, true, 0);
+    let _ = paths.take_challenge(0, true, 0, 0);
     let out = Ghost(paths);
     proof {
         assert(paths.ids()[0] == 0u64);
