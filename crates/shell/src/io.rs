@@ -17,17 +17,9 @@ use quic::conn::RAND_LEN;
 use quictls::api_spec::qs_view::SpecRand;
 use crate::theorem::{DRAW_K, SPARE_OFF};
 use byteq::wipe::*;
+pub use shellmodel::io::*;
 
 verus! {
-
-/// The bytes of a pool that go out in the clear or name what does: the three connection pools and the ServerHello random of
-/// `quictls`' `Rand`, then `DRAW_K` 8-byte spares a unit redraws colliding CID ranges from (SCT-R10).
-pub const OPEN_LEN: usize = SPARE_OFF + 8 * DRAW_K;
-
-/// The bytes of a pool that are secret: the ECDHE scalar and the signature's salt; at boot, the keys.
-pub const SEC_LEN: usize = 64;
-
-pub const RAND_POOL: usize = OPEN_LEN + SEC_LEN;
 
 /// One pool of random bytes, public and secret ones apart: two arrays filled by two draws, so that what the kernel is
 /// asked for tells which bytes must stay secret (docs/carryovers.tsv sc-ct-taint-sem).
@@ -64,10 +56,6 @@ impl Pool {
         assert(self@ =~= zeroed(RAND_POOL as nat));
     }
 }
-
-/// One draw (`Io::random`): two pools, the first for a turn's timer, the second for its other unit. One `Rand` event holds
-/// both, the first's bytes and then the second's.
-pub const RAND_DRAW: usize = 2 * RAND_POOL;
 
 /// The same process behind it, and a stop once asked for stays so.
 pub open spec fn kept<I: Io>(a: I, b: I) -> bool {
@@ -152,26 +140,6 @@ pub trait Io {
             old(self).asked() ==> final(self).asked(),
             final(self).seen() == old(self).seen(),
     ;
-}
-
-/// The pool `random` filled, split the way `quictls::glue::Rand` is (today's `crates/server` layout): the
-/// connection's, the refeed's, the completion's, then TLS's: its ServerHello random, and the secret bytes.
-pub open spec fn rand_of(p: Seq<u8>) -> SpecRand {
-    SpecRand {
-        conn: p.subrange(0, RAND_LEN as int),
-        refeed: p.subrange(RAND_LEN as int, 2 * RAND_LEN as int),
-        complete: p.subrange(2 * RAND_LEN as int, 3 * RAND_LEN as int),
-        tls: p.subrange(3 * RAND_LEN as int, SPARE_OFF as int) + p.subrange(OPEN_LEN as int, RAND_POOL as int),
-    }
-}
-
-/// The two pools of one draw (`Io::random`): a turn's timer runs on the first, its work on the second.
-pub open spec fn first_of(bytes: Seq<u8>) -> Seq<u8> {
-    bytes.subrange(0, RAND_POOL as int)
-}
-
-pub open spec fn second_of(bytes: Seq<u8>) -> Seq<u8> {
-    bytes.subrange(RAND_POOL as int, RAND_DRAW as int)
 }
 
 } // verus!

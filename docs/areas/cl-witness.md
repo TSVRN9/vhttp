@@ -1,6 +1,6 @@
 # cl-witness: the statement itself
 
-Three questions about `crates/shell/src/master.rs` (row H): can a history meet it, what refuses the breach of each clause, and which bad server
+Three questions about `crates/shellmodel/src/master.rs` (row H): can a history meet it, what refuses the breach of each clause, and which bad server
 does it let through. Everything here is ghost.
 
 ## Histories it accepts

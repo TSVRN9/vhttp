@@ -1,6 +1,6 @@
 # cl-redteam: the master theorem read by someone who wants to get past it
 
-What was asked of each clause of `crates/shell/src/master.rs`: which lawful server fails it, and which bad one meets it. Fixed in the text, with a critic each:
+What was asked of each clause of `crates/shellmodel/src/master.rs`: which lawful server fails it, and which bad one meets it. Fixed in the text, with a critic each:
 
 | Finding | Kind | The clause now | Refused by |
 |---|---|---|---|

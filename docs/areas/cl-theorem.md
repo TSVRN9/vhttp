@@ -1,6 +1,6 @@
 # cl-theorem: one landable branch of the master theorem
 
-The master statement (`crates/shell/src/master.rs`, docs/master-theorem.md) lay on several branches that held most of each other. This
+The master statement (`crates/shellmodel/src/master.rs`, docs/master-theorem.md) lay on several branches that held most of each other. This
 branch is all of them: phase-cl-incr's split proofs, phase-cl-mastercheck (c218407c), phase-cl-live (c64f8006), phase-cl-httpgaph3
 (06cc125a), phase-srv-int (42a451568) and phase-cl-tlsland (c0e392360, the TLS work of phase-cl-halfrtt). Left out: phase-cl-ptoloss2, phase-cl-duvetquic. No new part of the theorem is proved here.
 

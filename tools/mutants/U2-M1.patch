@@ -1,7 +1,7 @@
-diff --git a/crates/shell/src/theorem.rs b/crates/shell/src/theorem.rs
+diff --git a/crates/shellmodel/src/theorem.rs b/crates/shellmodel/src/theorem.rs
 index ec40a4f02..ff8edca71 100644
---- a/crates/shell/src/theorem.rs
-+++ b/crates/shell/src/theorem.rs
+--- a/crates/shellmodel/src/theorem.rs
++++ b/crates/shellmodel/src/theorem.rs
 @@ -635,7 +635,7 @@ pub open spec fn dispatch_ok(old: SpecServer, d: Seq<u8>, from: Addr, now: u64,
  /// §5.2 ends the connections it has).
  pub open spec fn allowed_refuse_err(old: SpecServer) -> bool {

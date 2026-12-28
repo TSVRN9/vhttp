@@ -16,7 +16,7 @@ clause is the goal: the clauses are C1, C2, C4, B1, B2, B4 and B5 of the master 
   which part of the last draw a unit runs on: a timer's on the first pool (`first_drawn`), or once more on what its unit left of
   it (`again_of`); a backlog step and a datagram on the second (`pool_drawn`). It replaces integration's `on_clock` (it says that
   too). Only a deferred unit may name either pool: it ran on neither.
-- `crates/shell/src/master.rs`, `master/` and `docs/master-theorem.md` are halfrtt's files, taken as they are: phase-cl-theorem
+- `crates/shellmodel/src/master.rs`, `master/` and `docs/master-theorem.md` are halfrtt's files, taken as they are: phase-cl-theorem
   owns the statement.
 
 ## For the reviewer: the rfc-quantity digests

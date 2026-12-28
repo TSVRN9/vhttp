@@ -1,6 +1,6 @@
 # cl-refusals: where `Read` and `Reply` refused our lawful server
 
-The five findings of docs/areas/cl-r8.md, each with its history and the breach next to it in `crates/shell/src/critic/refusals.rs`. RCA:
+The five findings of docs/areas/cl-r8.md, each with its history and the breach next to it in `crates/shellcritic/src/critic/refusals.rs`. RCA:
 docs/rca/2026-12-25-reply-while-held-back.md. In all of them the clause was wrong and the server right; no exec code changed.
 
 | Finding | Ruling | The clause now | Accepted / still refused |

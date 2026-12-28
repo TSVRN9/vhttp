@@ -12,5 +12,5 @@
 | mm-evict-probes | MM-147, `lost_ok`: `unprobed`; `probes`, `burst` and `sent_allowed`: `can_probe` | done; of our lives after a probe timeout, row mm-evict-owed |
 | mm-woven-rest | `story::accounted_by`: `accounts_proved` of the whole lives (`blind_rest.rs`) | done |
 
-Each has in `crates/shell/src/critic/lawful.rs` (or beside its old critic) a history that was refused and is accepted now, and a breach that is still refused.
+Each has in `crates/shellcritic/src/critic/lawful.rs` (or beside its old critic) a history that was refused and is accepted now, and a breach that is still refused.
 RCAs: docs/rca/2026-12-25-count-of-another-moment.md, 2026-12-25-frames-taken-at-once.md, 2026-12-25-path-it-cannot-use.md, 2026-12-25-close-for-bytes-not-needed.md, 2026-12-25-path-paid-the-probe.md.

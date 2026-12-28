@@ -1,6 +1,6 @@
 # cl-final: the master theorem put together
 
-`Server` ensures `master::master` of its own history, account and measurements. What is not proved stands in one place, `assembly::unproved` (crates/shell/src/assembly.rs).
+`Server` ensures `master::master` of its own history, account and measurements. What is not proved stands in one place, `assembly::unproved` (crates/shellmodel/src/assembly.rs).
 
 | Who | Ensures |
 |---|---|

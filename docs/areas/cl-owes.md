@@ -1,7 +1,7 @@
 # cl-owes: the server does what it owes (E1, E3 and E7 of the master theorem)
 
 **What is proved**: at every view between two turns no connection holds output it may send, and every wait ends by every deadline of every connection. It is `settled::settled`
-(crates/shell/src/settled.rs), a conjunct of `host::turns_of`, so of what `run_host` says of the whole life of the process (`served`). The views and the turns are those of the run that explains the history
+(crates/shellmodel/src/settled.rs), a conjunct of `host::turns_of`, so of what `run_host` says of the whole life of the process (`served`). The views and the turns are those of the run that explains the history
 (`woven`), not of some run.
 **What is not**: the same over the lives (`master::asleep_ok`). Row `owes-lift` says what it needs.
 

@@ -46,6 +46,7 @@ use quictls::api::QuicServerApi;
 use quictls::api_spec::qs_step::*;
 #[allow(unused_imports)]
 use quictls::api_spec::qs_view::{SpecQuicServer, SpecRand};
+pub use shellmodel::units_g::needs::*;
 
 verus! {
 
@@ -59,15 +60,6 @@ pub const UPDATES_CAP: u64 = 18;
 /// The updates one poll returns: the log and at most `2 * PEER_CID_CAP` token updates (`polled_out`).
 pub const POLL_OUT_CAP: u64 = UPDATES_CAP + 2 * quic::cid::PEER_CID_CAP;
 
-/// The connection's CID update log (N5).
-pub open spec fn qlog(v: SpecQuicServer) -> Seq<CidUpdate> {
-    v.v_conn_spec().v_updates_spec()
-}
-
-pub open spec fn no_adds(l: Seq<CidUpdate>) -> bool {
-    forall|i: int| 0 <= i < l.len() ==> !((#[trigger] l[i]) is Add)
-}
-
 /// N9's ranges of one 129-byte part.
 pub open spec fn part_ranges(part: Seq<u8>) -> Seq<Seq<u8>> {
     Seq::new(4, |m: int| part.subrange(24 * m, 24 * m + 8))
@@ -76,17 +68,6 @@ pub open spec fn part_ranges(part: Seq<u8>) -> Seq<Seq<u8>> {
 /// N9's ranges of a call's random input: the connection's part, the refeed's, the completion's.
 pub open spec fn rand_ranges(r: SpecRand) -> Seq<Seq<u8>> {
     part_ranges(r.conn) + part_ranges(r.refeed) + part_ranges(r.complete)
-}
-
-/// N9's clause for one call whose random input has CID ranges `ks`: from a log without `Add`s, every `Add` it leaves
-/// is one of `ks`, and no two share a key when the ranges are distinct.
-pub open spec fn issues_from(l0: Seq<CidUpdate>, l1: Seq<CidUpdate>, ks: Seq<Seq<u8>>) -> bool {
-    no_adds(l0) ==> {
-        &&& forall|i: int| 0 <= i < l1.len() && (#[trigger] l1[i]) is Add ==> ks.contains(l1[i]->Add_0@)
-        &&& ks.no_duplicates() ==> forall|i: int, j: int|
-            0 <= i < j < l1.len() && (#[trigger] l1[i]) is Add && (#[trigger] l1[j]) is Add ==> l1[i]->Add_0@
-                != l1[j]->Add_0@
-    }
 }
 
 /// N11's clause for one poll returning `out`, from routed CIDs `s0` to `s1`: `s1` is the updates' in-order fold over

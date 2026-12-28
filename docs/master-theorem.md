@@ -1,6 +1,6 @@
 # The master theorem
 
-`crates/shell/src/master.rs` states, in one open spec fn, what the shipped server does:
+`crates/shellmodel/src/master.rs` states, in one open spec fn, what the shipped server does:
 
     master(h, cfg, ls, r) = params_ok(cfg) && df_asked(h) && key_drawn(h, cfg) && accounts(h, cfg, ls) && mem_bounded(r) && held_for(ls, r) && cost_ok(h, r)
          && peak_ok(h, r.asked) && r.boot <= BOOT_MEM()
@@ -12,7 +12,7 @@ order. `Server` keeps it as a ghost and a turn only adds to it (`goes_on`, MC-8)
 history is accounted for.
 
 **Not proved yet, but put together.** `Server::boot` ensures `master` as it stands. `turn`, `part` and `stop` ensure `unproved(..) ==> master(..)`
-(`mastered`, crates/shell/src/assembly.rs), of the server's own history, account and measurements. `shell::run` ensures it when the server ends, and
+(`mastered`, crates/shellmodel/src/assembly.rs), of the server's own history, account and measurements. `shell::run` ensures it when the server ends, and
 `host::served` has it of the whole process. `assembly::unproved` is the one place that names what is missing: see "What is left" below. Until it is
 empty the statement stands as written, and what is not proved is listed here, never weakened there.
 
@@ -447,7 +447,7 @@ Open:
 - An ID we give up (`evict_cid`) leaves the server's count at once, the statement's when its RETIRE_CONNECTION_ID is sent: a
   client that sends one ID too many in between is not closed. To be closed in quic, by counting it until then.
 
-Interfaces settled: `ls` is built in crates/shell/src/lives.rs, a relation over `server_ok_run`'s states (cl-live). Received packets
+Interfaces settled: `ls` is built in crates/shellmodel/src/lives.rs, a relation over `server_ok_run`'s states (cl-live). Received packets
 come from one log in quic, `rx_log` (cl-closes, cl-duvetquic). `Res.asked` has the bytes each turn asked for,
 bounded by `TURN_MEM` (cl-m7).
 

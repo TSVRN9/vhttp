@@ -75,6 +75,7 @@ proof fn lemma_tls_takes(h: Seq<Ev>, cfg: SpecConfig, l: Life, b: Seq<Act>, pool
     crate::critic::hello::lemma_two_pools(pool);
 }
 
+#[verifier::spinoff_prover]
 pub proof fn lemma_tls(r: Run, n: nat)
     requires
         within(r, n),

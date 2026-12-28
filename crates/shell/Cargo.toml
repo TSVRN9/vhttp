@@ -13,6 +13,7 @@ tls = { path = "../tls" }
 loader = { path = "../loader" }
 crypto = { path = "../crypto" }
 h3 = { path = "../h3" }
+shellmodel = { path = "../shellmodel" }
 
 [package.metadata.verus]
 verify = true

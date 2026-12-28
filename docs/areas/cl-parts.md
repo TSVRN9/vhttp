@@ -1,6 +1,6 @@
 # cl-parts: the parts of `life_ok` that need no other row
 
-Brief R5 of cl-mplan.md. Each clause goes into `accounts_proved` (`crates/shell/src/master.rs`) by its own name, so the shipped `ensures` has it of the
+Brief R5 of cl-mplan.md. Each clause goes into `accounts_proved` (`crates/shellmodel/src/master.rs`) by its own name, so the shipped `ensures` has it of the
 server's own lives.
 
 | Clause | State | Proof |

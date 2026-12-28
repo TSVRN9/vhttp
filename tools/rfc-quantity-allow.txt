@@ -222,8 +222,8 @@ root	quic::h3s_pump::allowed_h3s_wire_err	ec0fb8851fd72d559585dab5c60984d34558db
 root	quic::h3_server_api::allowed_h3s_start_err	e026f61527ca2ffc7a5804504511c0a238a6148cc3d0418d441df5fdd57ae0ed
 root	h3::control_header_allowed_err	cfca99e8f4f3b75c8618382a0e3a6b306443567974155f14c187c29c74041a5b
 root	tls::pick_allowed_err	83f69b277d082e3752398537311a355b819aea7936d9a1dbeb05136389d61c71
-call	shell::allowed_refuse_err	shell::in_handshake	quictls::SpecQuicServer::v_conn_spec	the connection's QUIC state, read for its 1-RTT keys (RFC 9001 §4.1.1: installed as the handshake completes); v_conn_spec is the projection self.h3s.conn
-root	shell::allowed_refuse_err	e782a13f1c644d0e8c968b020c34510df6b255864f95f15fd4c43d50b5e301e3
+call	shellmodel::allowed_refuse_err	shellmodel::in_handshake	quictls::SpecQuicServer::v_conn_spec	the connection's QUIC state, read for its 1-RTT keys (RFC 9001 §4.1.1: installed as the handshake completes); v_conn_spec is the projection self.h3s.conn
+root	shellmodel::allowed_refuse_err	b5059ffdc47e5e116a07ad775a8891a3137eb001a65e0fe85340e9b455e4c4bf
 root	quic::allowed_key_update_err	09eb8deea4ba5bfa285321eb066a0834a5245edeb3103ec3e2bf65aab9bdc957
 root	quic::allowed_open_1rtt_err	981f4414ba5c5f0ba215183f37749642f99e3543a6095fbe0be02c6acc2a3b07
 root	quic::allowed_aead_limit_err	102d3d6640d6866c13d807d2c22f44c0b3647c0a5c600cc1f84a0108d7e910d8
@@ -350,7 +350,7 @@ name	shell::allowed_file_err	shell::cut_calls	b	POSIX.1 read: the bytes one read
 name	shell::allowed_file_err	shell::cut_calls	c	POSIX.1 read: one read call for each piece of the file, in order
 name	shell::allowed_file_err	shell::cut_calls	fd	POSIX.1 open: the descriptor open returned and each read was given
 name	shell::allowed_file_err	shell::cut_calls	path	POSIX.1 open: the pathname given to open
-name	shell::allowed_file_err	shell::joined	c	POSIX.1 read: the pieces the reads returned, joined in order: the bytes read so far
+name	shell::allowed_file_err	shellmodel::joined	c	POSIX.1 read: the pieces the reads returned, joined in order: the bytes read so far
 name	shell::allowed_signal_err	shell::allowed_signal_err	e	POSIX.1 sigaction: the reason start-up stopped, which carries the result of the call that failed
 name	shell::allowed_signal_err	shell::allowed_signal_err	fd	Linux signalfd(2): the result signalfd returned
 name	shell::allowed_signal_err	shell::allowed_signal_err	got	POSIX.1 sigprocmask: the result sigaction or sigprocmask returned
@@ -397,7 +397,7 @@ name	shell::allowed_start_err	shell::file_calls	b	POSIX.1 read: the bytes one re
 name	shell::allowed_start_err	shell::file_calls	c	POSIX.1 read: one read call for each piece of the file, in order
 name	shell::allowed_start_err	shell::file_calls	fd	POSIX.1 open: the descriptor open returned, given to every read and the close
 name	shell::allowed_start_err	shell::file_calls	path	POSIX.1 open: the pathname given to open
-name	shell::allowed_start_err	shell::joined	c	POSIX.1 read: the pieces the reads returned, joined in order: the bytes read so far
+name	shell::allowed_start_err	shellmodel::joined	c	POSIX.1 read: the pieces the reads returned, joined in order: the bytes read so far
 name	shell::allowed_start_err	shell::option_calls	fd	POSIX.1 setsockopt: the descriptor of the socket whose options are set
 name	shell::allowed_start_err	shell::option_calls	v4	POSIX.1 setsockopt: whether the socket is of family AF_INET, which decides the options that apply to it
 name	shell::allowed_start_err	shell::option_calls	v4_df	POSIX.1 setsockopt: the call that sets IP_MTU_DISCOVER, made for either family
@@ -413,8 +413,8 @@ name	shell::allowed_start_err	shell::unmade	argv	POSIX.1 open: the arguments, tw
 name	shell::allowed_start_err	shell::unmade	calls	POSIX.1 socket: the calls made: both files read whole, then the step that was cut short
 name	shell::allowed_start_err	shell::unmade	f	POSIX.1 open: the calls that read both files whole
 name	shell::allowed_start_err	shell::unmade	s	POSIX.1 socket: the calls that read both files and then made the socket
-name	shell::allowed_start_err	shell::sockaddr_bytes	a	POSIX.1 bind: the address: its family, 16 address bytes and port, laid out as the sockaddr given to bind
-name	shell::allowed_start_err	shell::sockaddr_bytes	link	POSIX.1 bind: the four bytes of sin6_scope_id in the sockaddr_in6 given to bind
+name	shell::allowed_start_err	shellmodel::sockaddr_bytes	a	POSIX.1 bind: the address: its family, 16 address bytes and port, laid out as the sockaddr given to bind
+name	shell::allowed_start_err	shellmodel::sockaddr_bytes	link	POSIX.1 bind: the four bytes of sin6_scope_id in the sockaddr_in6 given to bind
 call	quic::allowed_accept_err	quic::allowed_accept_err	quic::rfc_open_datagram	the packets of the datagram that open under the keys, in order, and the last that opens and breaks a connection rule, of those to the Destination Connection ID of the datagram's first header (RFC 9001 §5.3, RFC 9000 §12.2)
 call	quic::allowed_accept_err	quic::allowed_accept_err	quic::rx_keys	the receive keys of the levels held, none for 1-RTT before the handshake completes (RFC 9001 §5.7)
 call	quic::allowed_accept_err	quic::allowed_accept_err	quic::rfc_long_header	the long header at the front of the datagram (RFC 9000 §17.2)
@@ -428,7 +428,7 @@ name	quic::allowed_accept_err	quic::allowed_accept_err	p.scid	the Source Connect
 name	quic::allowed_accept_err	quic::allowed_accept_err	dcid	the Destination Connection ID field of the datagram's first header (RFC 9000 §17.2)
 name	quic::allowed_accept_err	quic::allowed_accept_err	tp	the transport parameters we send (RFC 9000 §18.2)
 root	quic::allowed_accept_err	30e4a6a46c07676aba042acc0e97db05e31b2bb009d4ed4432f5b0100eaa1218
-root	shell::allowed_file_err	6085b93f09b39774d5a59d5a4c4f29377305f35fc946df12901e3635fa1eafb4
+root	shell::allowed_file_err	33492b0b0445171e1df1cdd7952da25fdc7f7d844a1895f57ec4c205d7a5bb50
 root	shell::allowed_socket_err	072e1dbc26f609b147659684503ad28ada4700159d2b8f1b97b6530445315815
 root	shell::allowed_signal_err	15ea5ce140eba45c9a4642c69364b6f823a7478a7da63e3fa24030189134cbd7
-root	shell::allowed_start_err	428c86fd1eedc699e69d696aa894cf6de623ae05d4cdfd7cfdb9123bdda25fe2
+root	shell::allowed_start_err	bca323a4401c07190eb3fc464280cd8a4f43fcde0f2b6287b8cc8fe47ce3ade9

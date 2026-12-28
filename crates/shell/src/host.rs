@@ -44,12 +44,9 @@ use loader::load::args::{files_of, lemma_args_in, spec_args};
 #[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
 use loader::load::{allowed_load_err, config_of, spec_listen, tot};
 use loader::load::{listen, LoadErr};
+pub use shellmodel::host::*;
 
 verus! {
-
-/// The most bytes of one of the operator's files. The certificate entries hold at most 64 KiB (`tls::config`'s
-/// MAX_CERT_CHAIN) and PEM adds a third, so no chain or key the loader accepts comes near it.
-pub const MAX_FILE: usize = 0x10_0000;
 
 /// Why the process ends before it serves: each names the call or the file, and `LoadErr` the clause.
 pub enum Refusal {
@@ -64,8 +61,6 @@ pub enum Refusal {
     Signals(i64),
 }
 
-pub type Strs = Seq<Seq<u8>>;
-
 pub open spec fn strs(v: Seq<Vec<u8>>) -> Strs {
     v.map_values(|x: Vec<u8>| x@)
 }
@@ -73,17 +68,6 @@ pub open spec fn strs(v: Seq<Vec<u8>>) -> Strs {
 // =====================================================================================================================
 // What start-up did, over the calls made
 // =====================================================================================================================
-
-/// The bytes of `c`, in order.
-pub open spec fn joined(c: Strs) -> Seq<u8>
-    decreases c.len(),
-{
-    if c.len() == 0 {
-        Seq::empty()
-    } else {
-        joined(c.drop_last()) + c.last()
-    }
-}
 
 /// The calls that read a whole file: open, reads that got `c`, one that got nothing, close.
 pub open spec fn file_calls(path: Seq<u8>, fd: i32, c: Strs) -> Seq<Call> {
@@ -1037,12 +1021,6 @@ pub struct Host<S: Sys> {
     pub until: Option<u64>,
 }
 
-/// The monotone clock in µs, from 0 to the last but one of `u64` (`Io::clock`).
-pub open spec fn micros(s: i64, ns: i64) -> int {
-    let us = (if s < 0 { 0 } else { s as int }) * 1_000_000 + (if ns < 0 { 0 } else { ns as int }) / 1000;
-    if us >= u64::MAX { u64::MAX - 1 } else { us }
-}
-
 fn micros_x(s: i64, ns: i64) -> (r: u64)
     ensures
         r == micros(s, ns),
@@ -1112,11 +1090,6 @@ pub open spec fn send_call(fd: i32, to: Addr, d: Seq<u8>, r: i64) -> Call {
 
 pub open spec fn clock_call(t: (i64, i64)) -> Call {
     Call::Clock { r: t }
-}
-
-/// `l`, then one `getrandom` for each chunk of `got`.
-pub open spec fn random_calls(l: Seq<Call>, got: Strs) -> Seq<Call> {
-    l + got.map_values(|b: Seq<u8>| Call::Random { got: b })
 }
 
 /// The earlier of two deadlines, `None` being none.

@@ -4,7 +4,7 @@ What is proved, what the number is made of, and the order in which to bring it d
 
 ## Proved today
 
-`mem_shipped` (`crates/shell/src/cost.rs`), ensured by `Server::boot` and by every `Server::turn`: at most 102
+`mem_shipped` (`crates/shellmodel/src/cost.rs`), ensured by `Server::boot` and by every `Server::turn`: at most 102
 connections, each at most 13,774,848 (13.14 MiB), and slots and tables together at most 1,416,241,152 (1.32 GiB). It
 follows from the containers' caps: `H3Conn::lemma_mem`, `Connection::lemma_mem`, `lemma_streams_mem_cap` and
 `lemma_h3s_mem_parts` sum them upwards.

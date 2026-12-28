@@ -23,7 +23,7 @@
 | owes-lift | `NewId` | open: not in `lifted` (cl-debt closed row mm-id-draw) |
 | mm-left-path | `owes_left` over the lives | done for a client at one address, where nothing was left; open for one that moved |
 
-RCA: docs/rca/2026-12-25-room-of-another-path.md. Accepted and refused histories: `crates/shell/src/critic/held.rs`.
+RCA: docs/rca/2026-12-25-room-of-another-path.md. Accepted and refused histories: `crates/shellcritic/src/critic/held.rs`.
 
 ## quic's gates and the statement's words for them
 

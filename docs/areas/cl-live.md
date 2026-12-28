@@ -4,7 +4,7 @@ What a user of the compiled server can read and rely on, stated once in `crates/
 every request that arrives complete gets exactly its response, in order, on the wire, unless the connection closed for
 a stated RFC reason; nothing is sent unsolicited; each turn ends and costs O(d + log n).
 
-**The leading item is the master theorem**: `crates/shell/src/master.rs`, with `docs/master-theorem.md` for the state of
+**The leading item is the master theorem**: `crates/shellmodel/src/master.rs`, with `docs/master-theorem.md` for the state of
 each clause and who supplies it. The chain and the measures below are how its clauses A and E get proved.
 
 Rows (docs/carryovers.tsv): req-11, aud-F8, units-live, aud-s5, req-12 (shell rows), cat-C18, cat-C9.

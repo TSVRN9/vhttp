@@ -1,7 +1,7 @@
 # Area: fairness of the server's turn (cl-outsdrop2, clause E6)
 
 What E6 asks (docs/master-theorem.md): no connection is passed over for ever. The code is `Server::turn`
-(crates/shell/src/server.rs); the schedule and its theorems are crates/shell/src/fair.rs.
+(crates/shell/src/server.rs); the schedule and its theorems are crates/shellmodel/src/fair.rs.
 
 ## Plan
 

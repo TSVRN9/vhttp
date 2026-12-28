@@ -37,6 +37,7 @@ use quic::tp::TransportParams;
 #[allow(unused_imports)]
 use quictls::api::QuicServerApi;
 use tls::config::ServerConfig;
+pub use shellmodel::units_g::state::*;
 
 verus! {
 
@@ -47,10 +48,6 @@ pub struct SlotG<S> {
     pub addrs: [Option<Addr>; MAX_PATHS],
     pub hshake: bool,
 }
-
-/// T7: a slot of the table, its connection's inline fields included (rustc checks it at the shipped types,
-/// qsg_needs.rs): the table is made whole at boot, so an empty slot takes as much.
-pub const SLOT_BYTES: usize = 16384;
 
 pub struct UnitsG<'a, S, R> {
     pub cfg: &'a ServerConfig,

@@ -9,88 +9,88 @@ pub mod critic;
 pub mod second_pass;
 
 #[cfg(verus_keep_ghost)]
-use shell::asked_from;
-use shell::assembly;
-use shell::came;
+use shellmodel::asked_from;
+use shellmodel::assembly;
+use shellmodel::came;
 #[cfg(verus_keep_ghost)]
-use shell::client_reset;
-use shell::compose;
-use shell::draws;
-use shell::dropped;
+use shellmodel::client_reset;
+use shellmodel::compose;
+use shellmodel::draws;
+use shellmodel::dropped;
 #[cfg(verus_keep_ghost)]
-use shell::early_home;
-use shell::exact;
+use shellmodel::early_home;
+use shellmodel::exact;
 #[cfg(verus_keep_ghost)]
-use shell::excused;
+use shellmodel::excused;
 #[cfg(verus_keep_ghost)]
-use shell::excused_run;
-use shell::fair;
-use shell::fed;
+use shellmodel::excused_run;
+use shellmodel::fair;
+use shellmodel::fed;
 #[cfg(verus_keep_ghost)]
-use shell::first_met;
+use shellmodel::first_met;
 #[cfg(verus_keep_ghost)]
-use shell::first_out;
+use shellmodel::first_out;
 #[cfg(verus_keep_ghost)]
-use shell::gone_first;
+use shellmodel::gone_first;
 #[cfg(verus_keep_ghost)]
-use shell::gone_waited;
-use shell::h3_run;
-use shell::h3_told;
-use shell::handler;
-use shell::heard;
-use shell::heard_fold;
+use shellmodel::gone_waited;
+use shellmodel::h3_run;
+use shellmodel::h3_told;
+use shellmodel::handler;
+use shellmodel::heard;
+use shellmodel::heard_fold;
 #[cfg(verus_keep_ghost)]
-use shell::heard_out;
-use shell::heard_step;
+use shellmodel::heard_out;
+use shellmodel::heard_step;
 #[cfg(verus_keep_ghost)]
-use shell::home;
-use shell::io;
-use shell::lives;
-use shell::master;
-use shell::master_proof;
-use shell::mem_ask;
+use shellmodel::home;
+use shellmodel::io;
+use shellmodel::lives;
+use shellmodel::master;
+use shellmodel::master_proof;
+use shellmodel::mem_ask;
 #[cfg(verus_keep_ghost)]
-use shell::met_run;
+use shellmodel::met_run;
 #[cfg(verus_keep_ghost)]
-use shell::no_reply_lost;
+use shellmodel::no_reply_lost;
 #[cfg(verus_keep_ghost)]
-use shell::opens_here;
-use shell::outs;
-use shell::owed;
+use shellmodel::opens_here;
+use shellmodel::outs;
+use shellmodel::owed;
 #[cfg(verus_keep_ghost)]
-use shell::packets_left;
-use shell::parted;
-use shell::pathed;
-use shell::ran;
+use shellmodel::packets_left;
+use shellmodel::parted;
+use shellmodel::pathed;
+use shellmodel::ran;
 #[cfg(verus_keep_ghost)]
-use shell::reason_ids;
+use shellmodel::reason_ids;
 #[cfg(verus_keep_ghost)]
-use shell::received;
-use shell::recovered;
-use shell::recs;
-use shell::requests;
+use shellmodel::received;
+use shellmodel::recovered;
+use shellmodel::recs;
+use shellmodel::requests;
 #[cfg(verus_keep_ghost)]
-use shell::reset_out;
+use shellmodel::reset_out;
 #[cfg(verus_keep_ghost)]
-use shell::rested;
+use shellmodel::rested;
 #[cfg(verus_keep_ghost)]
-use shell::roads;
-use shell::sealed;
+use shellmodel::roads;
+use shellmodel::sealed;
 #[cfg(verus_keep_ghost)]
-use shell::second_out;
-use shell::settled;
-use shell::spent;
-use shell::story;
-use shell::strip;
-use shell::theorem;
-use shell::tp_ids;
-use shell::units;
+use shellmodel::second_out;
+use shellmodel::settled;
+use shellmodel::spent;
+use shellmodel::story;
+use shellmodel::strip;
+use shellmodel::theorem;
+use shellmodel::tp_ids;
+use shellmodel::units;
 #[cfg(verus_keep_ghost)]
-use shell::used;
+use shellmodel::used;
 #[cfg(verus_keep_ghost)]
-use shell::waited_lives;
-use shell::wake;
+use shellmodel::waited_lives;
+use shellmodel::wake;
 #[cfg(verus_keep_ghost)]
-use shell::whys;
-use shell::woven;
-use shell::wrote;
+use shellmodel::whys;
+use shellmodel::woven;
+use shellmodel::wrote;

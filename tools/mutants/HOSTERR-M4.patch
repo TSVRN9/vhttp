@@ -1,8 +1,8 @@
 diff --git a/crates/shell/src/host.rs b/crates/shell/src/host.rs
-index 449dcb48c..19b738b38 100644
+index bdbbfd6a6..1b9ba18fb 100644
 --- a/crates/shell/src/host.rs
 +++ b/crates/shell/src/host.rs
-@@ -427,7 +427,7 @@ pub open spec fn allowed_signal_err(last: Call, e: Refusal) -> bool {
+@@ -411,7 +411,7 @@ pub open spec fn allowed_signal_err(last: Call, e: Refusal) -> bool {
  /// POSIX.1 open: the call that failed is the reason, or arguments that give no file to open or address to bind.
  pub open spec fn allowed_start_err(argv: Strs, calls: Seq<Call>, e: Refusal) -> bool {
      match e {

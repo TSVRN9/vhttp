@@ -678,6 +678,7 @@ dependencies = [
  "quictls",
  "ring",
  "rustls",
+ "shellmodel",
  "tls",
  "vstd",
 ]
@@ -692,7 +693,21 @@ dependencies = [
  "loader",
  "quic",
  "quictls",
- "shell",
+ "shellmodel",
+ "tls",
+ "vstd",
+]
+
+[[package]]
+name = "shellmodel"
+version = "0.1.0"
+dependencies = [
+ "byteq",
+ "crypto",
+ "h3",
+ "loader",
+ "quic",
+ "quictls",
  "tls",
  "vstd",
 ]

@@ -70,7 +70,7 @@ import hashlib, importlib.util, os, re, sys
 
 # sha256 of the allowlist's non-comment lines, sorted and joined by newlines: any change to the vouched-for set (a
 # new line, a swap, an edited reason) needs this constant changed in the same diff, so it is reviewed
-ALLOW_DIGEST = '5cd8e2685f484653f323e25709ed572bf55d3a93c1c46be2c5782dad730bcc94'
+ALLOW_DIGEST = '2b270bde7c0cf5681b6de4a0bbfefe2cffd20697d373c5fd1a43ec97cad6820d'
 VSTD_TYPES = {'Seq', 'Set', 'Map', 'Multiset'}
 VSTD_METHODS = {'len', 'skip', 'take', 'subrange', 'push', 'last', 'first', 'drop_last', 'drop_first',
                 'contains', 'contains_key', 'insert', 'remove', 'union', 'intersect', 'difference', 'dom',
@@ -241,17 +241,26 @@ class Gate:
         if len(hit) != 1: raise Fail('%s: spec fn %s is not in a scanned verus! block' % (os.path.relpath(f, self.root), name))
         return hit[0]
 
+    def reexported(self, f, name):
+        """The files whose items file F re-exports whole (`pub use CRATE::a::b::*;`): a module whose lower items a crate below holds
+        reads them as its own. None if F also imports NAME by itself, which shadows a glob."""
+        s = self.src(f)
+        if any(re.search(r'\b%s\b' % name, u) for u in re.findall(r'\buse\s[^;]*;', s)):
+            return []
+        return [os.path.join(self.root, 'crates', c, 'src', *p.split('::')[1:]) + '.rs' for c, p in re.findall(r'\bpub\s+use\s+(\w+)((?:::\w+)+)::\*\s*;', s)]
+
     def resolve(self, caller, name, qual):
         """The spec fn site a call of `qual::name` in caller names, None if no scanned fn has that name; raise when
         more than one could be meant. A path keeps the fns whose module path ends with it (`crate` is the caller's
         crate; `self`/`super` are dropped, which only widens the match); an unqualified name is the caller's own
-        module's fn (it shadows a glob import), else the one fn of that name in all scanned crates."""
+        module's fn (it shadows a glob import), else one of a
+        module it re-exports whole, else the one fn of that name in all scanned crates."""
         cand = [x for x in self.sites if x[2].split('::')[-1] == name]
         q = [caller[2].split('::')[0] if x == 'crate' else x for x in qual if x not in ('self', 'super')]
         if q:
             cand = [x for x in cand if x[2].split('::')[:-1][-len(q):] == q]
         else:
-            cand = [x for x in cand if x[0] == caller[0]] or cand
+            cand = [x for x in cand if x[0] == caller[0]] or [x for x in cand if x[0] in self.reexported(caller[0], name)] or cand
         paths = sorted({x[2] for x in cand})
         if len(paths) > 1: raise Fail('%s calls %s, which names %d spec fns (%s): ambiguous' % (caller[2], '::'.join(qual + [name]), len(paths), ', '.join(paths)))
         if not cand: return None

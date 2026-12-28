@@ -5,7 +5,7 @@ defines its symbol (the v0 mangled path). Fails on an instruction, operand, crat
 import bisect, collections, glob, os, re, struct, subprocess, sys
 
 C = collections.Counter
-VERIFIED = ['byteq', 'crypto', 'h3', 'loader', 'quic', 'quictls', 'shell', 'tls', 'wire']
+VERIFIED = ['byteq', 'crypto', 'h3', 'loader', 'quic', 'quictls', 'shell', 'shellmodel', 'tls', 'wire']
 DEPS = {'vstd', 'vest_lib', 'verus_builtin'}
 SYSROOT = {'core', 'alloc', 'std', 'compiler_builtins', 'panic_unwind', '__rustc', 'addr2line', 'adler2', 'gimli', 'hashbrown',
            'memchr', 'miniz_oxide', 'object', 'rustc_demangle', 'unwind', 'std_detect', 'cfg_if', 'libc'}

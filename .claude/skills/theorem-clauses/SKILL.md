@@ -5,7 +5,7 @@ description: Use when stating or proving a clause about a whole run, history, lo
 
 # Clauses of the master theorem
 
-`master::accounts` (crates/shell/src/master.rs) states the server against the RFCs. `accounts_proved` holds the conjuncts that boot, turn,
+`master::accounts` (crates/shellmodel/src/master.rs) states the server against the RFCs. `accounts_proved` holds the conjuncts that boot, turn,
 part and stop ensure of the server's own lives. docs/master-theorem.md has a row per clause with what is left.
 
 ## Lift a clause

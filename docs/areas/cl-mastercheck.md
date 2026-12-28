@@ -132,7 +132,7 @@ Compared with the RFC texts by a script or by eye, all equal: `spec_huff_code` (
 `spec_static_entry` (the 99 entries of RFC 9204 Appendix A), the initial salt, the HelloRetryRequest random, the labels, the numbers of
 frames, streams, settings, transport parameters and HTTP/3 errors.
 
-## Witnesses (`crates/shell/src/critic/runs.rs`)
+## Witnesses (`crates/shellcritic/src/critic/runs.rs`)
 
 | Run | Verdict | Lemma |
 |-----|---------|-------|
