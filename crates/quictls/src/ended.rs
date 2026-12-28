@@ -15,8 +15,6 @@ use crate::qsg::pump::{crypto_post, drain_post, step_post};
 use h3::message::SpecResponse;
 #[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
 use h3::api::h3_droppable;
-#[cfg(verus_keep_ghost)]
-use quic::api::conn::conn_droppable;
 #[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
 use quic::api_spec::h3s_compose::*;
 #[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
@@ -311,7 +309,7 @@ proof fn lemma_left_none(v: SpecQuicServer)
         v.h3s.conn.v_closed_retired(),
     ensures
         v.v_has_backlog_spec() <==> conn_left(v.h3s.conn) > 0 || !h3s_h3_idle(v.h3s.h3)
-            || conn_droppable(v.h3s.conn) && (v.h3s.held.dom() != Set::<u64>::empty() || v.h3s.pending.len() > 0),
+            || v.h3s.held.dom() != Set::<u64>::empty() || v.h3s.pending.len() > 0,
 {
     reveal(conn_left_ok);
     if h3_droppable(v.h3s.h3) {

@@ -26,6 +26,55 @@ impl Connection {
         self.lc.phase()
     }
 
+    /// `closed_retired`, decided in O(1).
+    fn retired_now(&self) -> (r: bool)
+        requires
+            self.wf(),
+        ensures
+            r == self.closed_retired(),
+    {
+        proof {
+            reveal(parts::wf_parts);
+            reveal(Connection::closed_retired);
+            reveal(Connection::crypto_held);
+            reveal(Connection::crx_spec);
+            reveal(Connection::events_spec);
+            reveal(Connection::recv);
+            assert forall|k: PacketKind| #[trigger] self.crypto_held(k) == (match k {
+                PacketKind::Initial => self.crx_i.held_spec(),
+                PacketKind::Handshake => self.crx_h.held_spec(),
+                PacketKind::OneRtt => self.crx_1.held_spec(),
+            }) by {}
+            self.ctx_i.lemma_weight_max();
+            self.ctx_h.lemma_weight_max();
+        }
+        let (a1, l1, f1) = self.ctx_i.range_counts();
+        let (a2, l2, f2) = self.ctx_h.range_counts();
+        let cr = self.streams.is_none() && self.crx_i.held() == 0 && self.crx_h.held() == 0
+            && self.crx_1.held() == 0 && !self.live_i && !self.live_h && a1 + l1 + f1 == 0 && a2 + l2 + f2 == 0
+            && self.recv_1.range_len() == 0 && self.events.len() == 0;
+        proof {
+            let i = self.crypto_held(PacketKind::Initial);
+            let h = self.crypto_held(PacketKind::Handshake);
+            let o = self.crypto_held(PacketKind::OneRtt);
+            assert(i == self.crx_i.held_spec() && h == self.crx_h.held_spec() && o == self.crx_1.held_spec());
+        }
+        cr
+    }
+
+    /// Closed and retired: no event left to hand up and no stream left, so nothing feeds h3 any more.
+    pub fn ended_retired(&self) -> (r: bool)
+        requires
+            self.wf(),
+        ensures
+            r == (self.phase_spec() is Closed && self.closed_retired()),
+    {
+        proof {
+            reveal(Connection::phase_spec);
+        }
+        matches!(self.lc.phase(), Phase::Closed) && self.retired_now()
+    }
+
     /// `conn_droppable`'s parts on the connection (UNITS-C N3): Closed, retired, no teardown, nothing queued.
     pub fn droppable(&self) -> (r: bool)
         requires
@@ -57,23 +106,10 @@ impl Connection {
         if !matches!(self.lc.phase(), Phase::Closed) {
             return false;
         }
-        proof {
-            self.ctx_i.lemma_weight_max();
-            self.ctx_h.lemma_weight_max();
-        }
-        let (a1, l1, f1) = self.ctx_i.range_counts();
-        let (a2, l2, f2) = self.ctx_h.range_counts();
-        let cr = self.streams.is_none() && self.crx_i.held() == 0 && self.crx_h.held() == 0
-            && self.crx_1.held() == 0 && !self.live_i && !self.live_h && a1 + l1 + f1 == 0 && a2 + l2 + f2 == 0
-            && self.recv_1.range_len() == 0 && self.events.len() == 0;
+        let cr = self.retired_now();
         let td = !self.dead.is_none() || self.crx_i.has_td() || self.crx_h.has_td() || self.crx_1.has_td()
             || self.ctx_i.has_td() || self.ctx_h.has_td();
         proof {
-            let i = self.crypto_held(PacketKind::Initial);
-            let h = self.crypto_held(PacketKind::Handshake);
-            let o = self.crypto_held(PacketKind::OneRtt);
-            assert(i == self.crx_i.held_spec() && h == self.crx_h.held_spec() && o == self.crx_1.held_spec());
-            assert(cr == self.closed_retired());
             assert(td == self.td_pending());
         }
         cr && !td && self.events.len() == 0 && self.cid_updates.len() == 0

@@ -16,7 +16,7 @@ use quic::api_spec::conn_view::SpecConn;
 use quic::api_spec::conn_vocab::*;
 use quic::api_spec::h3s_view::SpecH3Server;
 #[cfg(verus_keep_ghost)]
-use quic::h3_server_api::{h3s_drain_due, H3S_PENDING_CAP};
+use quic::h3_server_api::{conn_dead, h3s_drain_due, H3S_PENDING_CAP};
 #[cfg(verus_keep_ghost)]
 use quic::conn::{rand_cids, v_rec_backlog, v_rec_measure};
 #[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
@@ -132,7 +132,7 @@ impl SpecQuicServer {
             (H3_MAX_PEER_STREAMS + H3_MAX_PEER_UNI) as nat
         } else {
             h3_load(self.h3s.h3)
-        }) + (if self.h3s.conn.v_closed_retired() {
+        }) + (if conn_dead(self.h3s.conn) {
             self.h3s.held.dom().len() + self.h3s.pending.len()
         } else {
             (H3_MAX_PEER_STREAMS + H3S_PENDING_CAP) as nat

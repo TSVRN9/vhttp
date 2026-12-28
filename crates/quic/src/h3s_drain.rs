@@ -1,6 +1,6 @@
 //! The glue's part of h3's teardown (ruling QSG-R3, rule 7's move-aside-and-drain): once the connection has left
 //! Open, `drain_h3` closes h3 and drops one of its tracked streams per call (`H3Api::drain_step`), and once the
-//! connection is droppable one held head and one queued entry, at a constant cost (rule 7: `drop_empty` frees neither
+//! connection is closed and retired (`conn_dead`) one held head and one queued entry, at a constant cost (rule 7: `drop_empty` frees neither
 //! table); `h3_droppable` reads whether a call has anything to do. A closed h3 takes no later call (`h3_closed`), and every `wf` conjunct
 //! that reads h3's tables is guarded by its being open, so closing it keeps `wf`.
 #[cfg(verus_keep_ghost)]
@@ -27,7 +27,7 @@ use crate::api_spec::h3s_view::pend_live;
 #[cfg(verus_keep_ghost)]
 use crate::api::cost::lemma_conn_cost_values;
 #[cfg(verus_keep_ghost)]
-use crate::api::conn::conn_droppable;
+use crate::h3_server_api::conn_dead;
 #[cfg(verus_keep_ghost)]
 use crate::h3s_glue::lemma_conn_le_glue;
 #[cfg(verus_keep_ghost)]
@@ -134,10 +134,10 @@ proof fn lemma_closed_wf<C: ConnApi, H: H3Api>(g0: H3ServerG<C, H>, g1: H3Server
     }
 }
 
-/// A droppable connection has left Open and holds no live stream.
-proof fn lemma_conn_droppable_gone(c: SpecConn)
+/// A closed, retired connection has left Open and holds no live stream.
+proof fn lemma_conn_dead_gone(c: SpecConn)
     requires
-        conn_droppable(c),
+        conn_dead(c),
     ensures
         !(c.v_phase_spec() is Open),
         c.streams.streams is None,
@@ -145,7 +145,7 @@ proof fn lemma_conn_droppable_gone(c: SpecConn)
     crate::api_spec::conn_vocab::unfold::lemma_unfold_v_closed_retired(c);
 }
 
-/// While h3 is open it tracks each held head's stream, so a droppable open h3 holds none.
+/// While h3 is open it tracks each held head's stream, so a drained open h3 holds none.
 proof fn lemma_open_droppable_unheld<C: ConnApi, H: H3Api>(g: H3ServerG<C, H>)
     requires
         g.wf(),
@@ -286,20 +286,20 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
                 lemma_closed_wf(g00, *self);
             }
         }
-        if self.conn.is_droppable(Tracked(b)) {
+        if self.conn.is_ended_retired(Tracked(b)) {
             self.drain_queued(Tracked(b));
         } else {
             proof {
-                assert(!conn_droppable(g00.view().conn));
+                assert(!conn_dead(g00.view().conn));
             }
         }
     }
 
-    /// One held head and the queue's front entry, freed (the connection droppable).
+    /// One held head and the queue's front entry, freed (the connection closed and retired).
     fn drain_queued(&mut self, Tracked(b): Tracked<&mut Budget>)
         requires
             old(self).wf(),
-            conn_droppable(old(self).conn.view()),
+            conn_dead(old(self).conn.view()),
             // The drain step before it closed h3, unless it tracked nothing.
             old(self).h3.view().v_closed() || h3_droppable(old(self).h3.view()),
             old(b).n() >= 2 * c_held_op() + H3S_PIECE_CAP as nat + 1,
@@ -323,7 +323,7 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
     {
         let ghost g0 = *self;
         proof {
-            lemma_conn_droppable_gone(self.conn.view());
+            lemma_conn_dead_gone(self.conn.view());
             if !self.h3.view().v_closed() {
                 lemma_open_droppable_unheld(*self);
             }
@@ -385,7 +385,7 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
         if !self.h3.is_droppable(Tracked(b)) {
             return false;
         }
-        if !self.conn.is_droppable(Tracked(b)) {
+        if !self.conn.is_ended_retired(Tracked(b)) {
             return true;
         }
         if self.pend.len != 0 {

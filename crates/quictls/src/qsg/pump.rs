@@ -61,9 +61,7 @@ use quic::api_spec::h3s_view::SpecH3Server;
 #[cfg(verus_keep_ghost)]
 use quic::h3_server_api::h3s_start_ok;
 #[cfg(verus_keep_ghost)]
-use quic::h3_server_api::{h3s_drain_due, h3s_queue_kept, h3s_step_drain, H3S_PENDING_CAP};
-#[cfg(verus_keep_ghost)]
-use quic::api::conn::conn_droppable;
+use quic::h3_server_api::{conn_dead, h3s_drain_due, h3s_queue_kept, h3s_step_drain, H3S_PENDING_CAP};
 #[cfg(verus_keep_ghost)]
 use quic::api::conn::conn_step_crypto_drop;
 use quic::recv_stream::SpecStreamEvent;
@@ -102,7 +100,7 @@ verus! {
 /// every table stays within the stream credit, which is the whole part while open.
 pub open spec fn h3_kept(o: SpecQuicServer, n: SpecQuicServer) -> bool {
     &&& !(o.h3s.conn.v_phase_spec() is Open) && o.h3s.h3.closed ==> n.h3s.h3 == o.h3s.h3
-    &&& o.h3s.conn.v_closed_retired() ==> n.h3s.conn.v_closed_retired() && h3s_queue_kept(o.h3s, n.h3s)
+    &&& conn_dead(o.h3s.conn) ==> conn_dead(n.h3s.conn) && h3s_queue_kept(o.h3s, n.h3s)
     &&& n.h3s.held.dom().finite() && n.h3s.held.dom().len() <= H3_MAX_PEER_STREAMS
     &&& n.h3s.pending.len() <= H3S_PENDING_CAP
     &&& h3_load_ok(n.h3s.h3)
@@ -169,7 +167,7 @@ pub proof fn lemma_drain_measure(o: SpecQuicServer, n: SpecQuicServer)
         n.v_backlog_measure() < o.v_backlog_measure(),
 {
     let (a, b) = (o.h3s, n.h3s);
-    if conn_droppable(a.conn) && a.held.dom() != Set::<u64>::empty() {
+    if conn_dead(a.conn) && a.held.dom() != Set::<u64>::empty() {
         let id = choose|id: u64| a.held.contains_key(id) && b.held == #[trigger] a.held.remove(id);
         assert(b.held.dom() =~= a.held.dom().remove(id));
     }

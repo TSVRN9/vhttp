@@ -223,11 +223,11 @@ pub open spec fn h3s_held_ok(v: SpecH3Server) -> bool {
     &&& crate::h3s_relall::stop_waits(v.conn, v.h3, Seq::empty())
 }
 
-/// `drain_h3` has something to do: h3 tracks a stream, or the connection is droppable and a head is held or output
+/// `drain_h3` has something to do: h3 tracks a stream, or the connection is closed and retired and a head is held or output
 /// queued. Those two wait until then: a connection still closing may feed h3 its last events.
 pub open spec fn h3s_drain_due(v: SpecH3Server) -> bool {
     ||| !h3_droppable(v.h3)
-    ||| conn_droppable(v.conn) && !h3s_droppable(v)
+    ||| conn_dead(v.conn) && !h3s_droppable(v)
 }
 
 /// The glue holds nothing its teardown drains: h3 tracks no stream, no request head is held and no output is queued.
@@ -250,13 +250,13 @@ pub open spec fn h3s_queue_kept(a: SpecH3Server, b: SpecH3Server) -> bool {
     &&& b.held.dom().len() <= a.held.dom().len()
 }
 
-/// One `drain_h3` (rule 7): h3's step and, once the connection is droppable, at most one held head and the queue's
+/// One `drain_h3` (rule 7): h3's step and, once the connection is closed and retired, at most one held head and the queue's
 /// front entry dropped, nothing else.
 pub open spec fn h3s_step_drain(old: SpecH3Server, new: SpecH3Server) -> bool {
     &&& h3_step_drain(old.h3, new.h3)
     &&& new == (SpecH3Server { h3: new.h3, pending: new.pending, held: new.held, ..old })
-    &&& new.pending == if conn_droppable(old.conn) && old.pending.len() > 0 { old.pending.skip(1) } else { old.pending }
-    &&& if !conn_droppable(old.conn) || old.held.dom() == Set::<u64>::empty() {
+    &&& new.pending == if conn_dead(old.conn) && old.pending.len() > 0 { old.pending.skip(1) } else { old.pending }
+    &&& if !conn_dead(old.conn) || old.held.dom() == Set::<u64>::empty() {
         new.held == old.held
     } else {
         exists|id: u64| old.held.contains_key(id) && new.held == #[trigger] old.held.remove(id)
@@ -1097,7 +1097,7 @@ pub trait H3ServerApi: Sized {
 
     /// One bounded step of h3's teardown once the connection has left Open (ruling QSG-R3, rule 7's
     /// move-aside-and-drain): h3 closed and one tracked stream dropped (`H3Api::drain_step`), and once the connection
-    /// is droppable one held head and one queued entry freed, nothing else moved (`h3s_step_drain`).
+    /// is closed and retired one held head and one queued entry freed, nothing else moved (`h3s_step_drain`).
     fn drain_h3(&mut self, Tracked(b): Tracked<&mut Budget>)
         requires
             old(self).wf(),
@@ -1110,7 +1110,7 @@ pub trait H3ServerApi: Sized {
             old(b).n() - final(b).n() <= x_h3s_call(old(self).mem_len()),
     ;
 
-    /// Whether `drain_h3` has nothing to do now (`h3s_drain_due`; ruling QSG-R3). On a droppable connection this is
+    /// Whether `drain_h3` has nothing to do now (`h3s_drain_due`; ruling QSG-R3). On a closed, retired connection this is
     /// `h3s_droppable`.
     fn h3_droppable(&self, Tracked(b): Tracked<&mut Budget>) -> (r: bool)
         requires

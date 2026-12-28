@@ -45,7 +45,7 @@ use quic::api_spec::h3s_ensures::{h3s_h3_idle, h3s_h3_told, h3s_own_kept, h3s_ta
 #[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
 use quic::h3_server_api::h3s_start_ok;
 #[cfg(verus_keep_ghost)]
-use quic::h3_server_api::h3s_queue_kept;
+use quic::h3_server_api::{conn_dead, h3s_queue_kept};
 #[allow(unused_imports)]
 #[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
 use quic::api::conn::conn_step_crypto_drop;
@@ -369,7 +369,7 @@ pub open spec fn qs_left_kept(a: SpecQuicServer, b: SpecQuicServer) -> bool {
 pub open spec fn h3s_left_kept(a: SpecH3Server, b: SpecH3Server) -> bool {
     &&& a.h3.closed ==> b.h3.closed && h3::api::h3_load(b.h3) <= h3::api::h3_load(a.h3)
     &&& a.conn.v_closed_retired() && h3s_h3_idle(a.h3) ==> h3s_h3_idle(b.h3)
-    &&& a.conn.v_closed_retired() ==> h3s_queue_kept(a, b)
+    &&& conn_dead(a.conn) ==> h3s_queue_kept(a, b)
 }
 
 /// `QuicServer::accept`'s postcondition over the view, text unchanged but for the arguments' views, less `wf` and the

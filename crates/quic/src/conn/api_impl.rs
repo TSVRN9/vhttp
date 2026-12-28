@@ -462,6 +462,14 @@ impl ConnApi for Connection {
         Connection::droppable(self)
     }
 
+    fn is_ended_retired(&self, Tracked(b): Tracked<&mut Budget>) -> (r: bool) {
+        proof {
+            lemma_bridge_phase_spec();
+            lemma_bridge_closed_retired();
+        }
+        Connection::ended_retired(self)
+    }
+
     fn is_closed(&self, Tracked(b): Tracked<&mut Budget>) -> (r: bool) {
         proof { lemma_bridge_phase_spec(); }
         Connection::is_closed(self)

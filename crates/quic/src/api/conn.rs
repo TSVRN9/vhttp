@@ -756,6 +756,16 @@ pub trait ConnApi: Sized {
             old(b).n() - final(b).n() <= x_conn(0),
     ;
 
+    fn is_ended_retired(&self, Tracked(b): Tracked<&mut Budget>) -> (r: bool)
+        requires
+            self.wf(),
+            old(b).n() >= x_conn(0),
+        ensures
+            final(b).asked() <= old(b).asked(),
+            r == (self.view().v_phase_spec() is Closed && self.view().v_closed_retired()),
+            old(b).n() - final(b).n() <= x_conn(0),
+    ;
+
     fn largest_pn(&self, k: PacketKind, Tracked(b): Tracked<&mut Budget>) -> (r: Option<u64>)
         requires
             self.wf(),
