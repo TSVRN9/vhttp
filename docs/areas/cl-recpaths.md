@@ -113,3 +113,14 @@ number named, and the records in flight are the tracked packets `fate` leaves un
 quic's loss pass; no address of `m` is confirmed by the frames so far (that is a `Reset`). No caller yet: the walk over a datagram's
 steps (`fated::lemma_mid_upto`), the unit and the run are not done, and neither are the rulings.
 
+
+## The walk (branch phase-cl-recpaths-walk)
+
+`paths_walk::lemma_tab_upto`: over the first `n` frames of a packet that confirms no address of the slot's table, every path keeps
+`mid_tab` (round trip as the acts have it, in flight what nothing decided). Its road hypothesis is on recovery's own run: every loss pass of
+the frames is by path `w`'s threshold (`ld_heard::ld_on`, which quic proves of the path active as the datagram arrived) and
+`m[w] == current_path(acts before the datagram)`. It relies on no `Dropped` act.
+
+Not done: the packet that confirms an address (its `Reset` step: `of_tab` and `mid_tab` need the epoch moved for that address); the
+packet's steps before and after its frames; the unit and the run; `settled`, `all_verdicts`, `waits` and `nears` over several paths.
+So `paths_told` at every view is not proved.
