@@ -434,9 +434,22 @@ proof fn lemma_hs_told(v0: SpecQuicServer, v1: SpecQuicServer, v: SpecQuicServer
                 reveal(qs_ensures_feed);
                 lemma_none_between(v0.log, v1.log, v.log, r.tls);
             }
+            lemma_told_trans(v0, v1, v);
         }
-        reveal(tls_told);
     }
+}
+
+/// `tls_told` over two parts, the second begun on an open connection if the first was.
+proof fn lemma_told_trans(v0: SpecQuicServer, v1: SpecQuicServer, v: SpecQuicServer)
+    requires
+        tls_told(v0, v1),
+        tls_told(v1, v),
+        v0.h3s.conn.v_phase_spec() is Open ==> v1.h3s.conn.v_phase_spec() is Open,
+        unfed(v0.log, v.log) ==> unfed(v0.log, v1.log) && unfed(v1.log, v.log),
+    ensures
+        tls_told(v0, v),
+{
+    reveal(tls_told);
 }
 
 /// Two parts that call TLS in all not once do not each.

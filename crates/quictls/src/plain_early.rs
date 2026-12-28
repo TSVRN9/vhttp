@@ -78,6 +78,27 @@ proof fn lemma_kept_upto(cfg: Seq<SpecCertChain>, tp: Seq<u8>, log: Seq<TlsCall>
 
 /// The log of a connection whose TLS has neither completed nor failed.
 #[verifier::spinoff_prover]
+/// A run that is neither complete nor failed was not complete at any point of its log.
+#[verifier::spinoff_prover]
+proof fn lemma_never_done(t: SpecTls, log: Seq<TlsCall>)
+    requires
+        ran_ok(log, t),
+        !(t.hs.phase is Complete),
+        !(t.hs.phase is Failed),
+    ensures
+        forall|m: int| 0 <= m <= log.len() ==> !done_at(t.cfg, t.tp, #[trigger] log.take(m)),
+{
+    hide(tls_fold);
+    reveal(ran_ok);
+    assert(fold_ok(log, t));
+    assert forall|m: int| 0 <= m <= log.len() implies !done_at(t.cfg, t.tp, #[trigger] log.take(m)) by {
+        if done_at(t.cfg, t.tp, log.take(m)) {
+            lemma_done_stays(t.cfg, t.tp, log, m);
+        }
+    }
+}
+
+#[verifier::spinoff_prover]
 pub proof fn lemma_kept_on(t: SpecTls, log: Seq<TlsCall>)
     requires
         ran_ok(log, t),
@@ -88,13 +109,7 @@ pub proof fn lemma_kept_on(t: SpecTls, log: Seq<TlsCall>)
         kept_on(log),
 {
     hide(tls_fold);
-    reveal(ran_ok);
-    assert(fold_ok(log, t));
-    assert forall|m: int| 0 <= m <= log.len() implies !done_at(t.cfg, t.tp, #[trigger] log.take(m)) by {
-        if done_at(t.cfg, t.tp, log.take(m)) {
-            lemma_done_stays(t.cfg, t.tp, log, m);
-        }
-    }
+    lemma_never_done(t, log);
     lemma_kept_upto(t.cfg, t.tp, log, log.len() as int);
     assert(log.take(log.len() as int) =~= log);
     reveal(kept_on);
