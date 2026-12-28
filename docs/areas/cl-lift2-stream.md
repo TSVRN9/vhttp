@@ -52,4 +52,4 @@ connection over and not `ending`. Left of `Reset` over the lives: the answered-a
 
 Next step: `scripts/quick.sh quic shell` on the head, then seeds 1-4 on the changed modules and `cargo test`.
 
-Not run since 1ed33aedab67: any check of the merged head, textgate included.
+Not run since 1ed33aedab67: any Verus check of the merged head (textgate passes).
