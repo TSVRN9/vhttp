@@ -76,9 +76,10 @@ pub(super) fn spin_of(bit: bool, dcid: &[u8]) -> (r: bool)
 }
 
 //= https://www.rfc-editor.org/rfc/rfc9000#section-17.4
-//# Endpoints MUST disable their use of the spin bit for a random
-//# selection of at least one in every 16 network paths, or for one in
-//# every 16 connection IDs.
+//# Even when the spin bit is not disabled by
+//# the administrator, endpoints MUST disable their use of the spin bit
+//# for a random selection of at least one in every 16 network paths, or
+//# for one in every 16 connection IDs,
 /// Every 1-RTT packet of `log` has the spin bit its destination ID has on a connection whose drawn bit is `bit`.
 #[verifier::opaque]
 pub open spec fn log_spun(log: Seq<SpecOutDatagram>, bit: bool) -> bool {

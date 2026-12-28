@@ -44,9 +44,10 @@ pub open spec fn one_rtt_at(a: Seq<Act>, i: int, k: int) -> bool {
 }
 
 //= https://www.rfc-editor.org/rfc/rfc9000#section-17.4
-//# Endpoints MUST disable their use of the spin bit for a random
-//# selection of at least one in every 16 network paths, or for one in
-//# every 16 connection IDs.
+//# Even when the spin bit is not disabled by
+//# the administrator, endpoints MUST disable their use of the spin bit
+//# for a random selection of at least one in every 16 network paths, or
+//# for one in every 16 connection IDs,
 /// The 1-RTT packets a life sent to one destination connection ID have one spin bit: what it says on a path is not the client's
 /// bit reflected, nor anything else that changes (the RECOMMENDED way: a random value chosen independently for each ID).
 #[verifier::opaque]

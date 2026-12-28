@@ -773,19 +773,6 @@ pub open spec fn echo_code(c: u64) -> u64 {
     }
 }
 
-/// `echo_code`, run.
-fn to_echo(c: u64) -> (r: u64)
-    ensures
-        r == echo_code(c),
-        c <= VARINT_MAX ==> r <= VARINT_MAX,
-{
-    if c == h3::codes::H3_REQUEST_REJECTED {
-        h3::codes::H3_REQUEST_CANCELLED
-    } else {
-        c
-    }
-}
-
 /// `poll_data` sends new data only while the acked and lost sets hold fewer ranges than this in all. A throttle on new
 /// data only, not the bound: the bound is `wf`'s, from piece edges (D10 (d)).
 pub const MAX_SEND_RANGES: usize = 64;
@@ -3168,7 +3155,7 @@ impl SendStream {
             // The old queue's buffers freed (`reset_w`), charged on the frame path (9b2 Task 10d).
             r.1@ <= c_sfree(),
     {
-        let (fresh, Ghost(c)) = self.reset_w(to_echo(code));
+        let (fresh, Ghost(c)) = self.reset_w(if code == h3::codes::H3_REQUEST_REJECTED { h3::codes::H3_REQUEST_CANCELLED } else { code });
         (fresh, Ghost(c))
     }
 
@@ -4740,7 +4727,7 @@ impl SendStream {
             old(bud).n() - final(bud).n() <= c_sfree(),
             final(bud).asked() <= old(bud).asked(),
     {
-        self.reset_w_b(to_echo(code), Tracked(bud))
+        self.reset_w_b(if code == h3::codes::H3_REQUEST_REJECTED { h3::codes::H3_REQUEST_CANCELLED } else { code }, Tracked(bud))
     }
 
     fn close_slots_b(&mut self, b: u64, Tracked(bud): Tracked<&mut Budget>) -> (r: usize)

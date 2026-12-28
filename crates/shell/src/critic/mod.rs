@@ -188,6 +188,9 @@ pub proof fn lemma_open_findings(
         != w.0.acts[0]->Sent_ps[1].spin {
         asked::lemma_reflected_spin_rejects(h, cfg, seq![w.0], 0, 0, 0, 0, 1);
     }
+    if w.0.acts == seq![Act::Sent { at: 0, ps: seq![w.4], gens: seq![0nat] }] {
+        asked::lemma_ids_spin_apart(w.0, 0, seq![w.4], seq![0nat]);
+    }
     if h.len() > 0 && found_small(h, cfg, w.0, w.1, ev_peer(h[0])) && w.4.frames.len() > 0 && w.4.frames[0] == SpecFrame::Ping {
         asked::lemma_small_path_ping_rejects(h, cfg, w.0, w.1, 0, seq![w.4], seq![0nat], 0, 0);
     }

@@ -51,9 +51,10 @@ pub proof fn lemma_rejected_stop_cancelled(h: Seq<Ev>, cfg: SpecConfig, l: Life,
 }
 
 //= https://www.rfc-editor.org/rfc/rfc9000#section-17.4
-//# Endpoints MUST disable their use of the spin bit for a random
-//# selection of at least one in every 16 network paths, or for one in
-//# every 16 connection IDs.
+//# Even when the spin bit is not disabled by
+//# the administrator, endpoints MUST disable their use of the spin bit
+//# for a random selection of at least one in every 16 network paths, or
+//# for one in every 16 connection IDs,
 /// RT4-3 (fixed): two 1-RTT packets to one destination connection ID with two spin bits, as of a server that reflects the client's.
 pub proof fn lemma_reflected_spin_rejects(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, j: int, i: int, k: int, x: int, y: int)
     requires
