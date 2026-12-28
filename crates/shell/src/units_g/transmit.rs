@@ -1342,6 +1342,45 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
         lemma_chain_end(slot, vs, self.v@);
     }
 
+    /// `lemma_drain_end`'s count of the handshakes.
+    #[verifier::spinoff_prover]
+    proof fn lemma_drain_hs(&self, a: Self, slot: ConnId, g0: SlotG<S>, g1: SlotG<S>)
+        requires
+            a.inv(),
+            a.v@.slots.contains_key(slot),
+            slot_base(a.slots@[slot as int]->Some_0, a.v@.slots[slot]),
+            g0.q.wf(),
+            count_kept::<S>(a.v@.slots[slot].q, g0.q.view()),
+            g1.q == g0.q,
+            g0.hshake == a.slots@[slot as int]->Some_0.hshake,
+            g1.hshake == !g1.q.view().v_conn_spec().v_live(PacketKind::OneRtt),
+            self.hs as int == a.hs as int - (if g0.hshake { 1int } else { 0int }) + (if g1.hshake { 1int } else { 0int }),
+            self.v@.slots == a.v@.slots.insert(slot, SpecSlot { q: g1.q.view(), mem: g1.q.mem_len(), ..a.v@.slots[slot] }),
+        ensures
+            self.hs == handshakes(self.v@).len(),
+    {
+        let v0 = a.v@;
+        let w = self.v@;
+        a.lemma_drain_slot(slot);
+        a.lemma_back_facts(slot, g1.q.view());
+        assert(w.slots.dom() =~= v0.slots.dom());
+        assert(w.slots.dom() =~= v0.slots.dom().insert(slot));
+        lemma_theorem_mem_values();
+        let h0 = handshakes(v0);
+        assert(h0.finite()) by {
+            vstd::set_lib::lemma_len_subset(h0, v0.slots.dom());
+        }
+        if !g1.q.view().v_conn_spec().v_live(PacketKind::OneRtt) {
+            assert(h0.insert(slot) =~= h0.remove(slot).insert(slot));
+        }
+        assert(a.hs == h0.len()) by {
+            reveal(UnitsG::inv);
+        }
+        assert(g0.hshake == h0.contains(slot));
+        assert(handshakes(w) =~= if g1.hshake { h0.insert(slot) } else { h0.remove(slot) });
+        assert(self.hs == handshakes(w).len());
+    }
+
     /// `drain_unit`'s end, from what `settle` and `set_slot` ensure.
     #[verifier::spinoff_prover]
     proof fn lemma_drain_end(&self, a: Self, slot: ConnId, g0: SlotG<S>, g1: SlotG<S>)
@@ -1413,14 +1452,7 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
             assert(w.slots.insert(slot, SpecSlot { q: g1.q.view(), ..w.slots[slot] }) =~= w.slots);
         }
         lemma_tail_end(v0, w, slot, qs, ts, false, w.route);
-        let h0 = handshakes(v0);
-        assert(h0.finite()) by {
-            vstd::set_lib::lemma_len_subset(h0, v0.slots.dom());
-        }
-        if !g1.q.view().v_conn_spec().v_live(PacketKind::OneRtt) {
-            assert(h0.insert(slot) =~= h0.remove(slot).insert(slot));
-        }
-        assert(self.hs == handshakes(w).len());
+        self.lemma_drain_hs(a, slot, g0, g1);
         assert(self.free_ok());
         assert(self.tables_ok());
         assert(rested::<S>(v0.slots[slot].q)) by {

@@ -672,6 +672,7 @@ pub proof fn lemma_rest_step(old: SpecQuicServer, new: SpecQuicServer)
         forall|now: u64, p: Option<PathId>, o: Seq<u8>| #[trigger] transmit_step(old, now, new, p, o) ==> rest_carried(old, new),
         forall|out: Seq<CidUpdate>| #[trigger] qs_poll_cids_step(old, new, out) ==> rest_carried(old, new),
         qs_retire_step(old, new) ==> rest_carried(old, new),
+        crate::api::qs_count_step(old, new) ==> rest_carried(old, new),
         forall|ev: Seq<AppEvent>| #[trigger] qs_goaway_step(old, new, ev) ==> rest_carried(old, new),
         forall|now: u64| #[trigger] qs_end_step(old, new, now) ==> rest_carried(old, new),
         forall|id: u64, resp: SpecResponse, fin: bool, e: Seq<AppEvent>, x: Result<(), SendError>| #[trigger]
@@ -749,6 +750,10 @@ pub proof fn lemma_rest_step(old: SpecQuicServer, new: SpecQuicServer)
             reveal(send_body_step);
         }
         lemma_drew_rest(old, new, none);
+    }
+    if crate::api::qs_count_step(old, new) {
+        crate::cids::lemma_issues_count(old, new);
+        lemma_drew_rest(old, new, Seq::empty());
     }
 }
 
