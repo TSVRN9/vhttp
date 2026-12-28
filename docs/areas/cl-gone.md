@@ -49,3 +49,16 @@ Branch `phase-cl-gone`, on `phase-cl-acts2`.
   - gone_kept.rs: `lemma_ender_who`, `lemma_ender_read`, `lemma_ender_like`, `lemma_end_late` all require a slot before the ending unit
     (`run[m].slots.contains_key(c)`); born analogs from `lemma_born_shut`.
   - master: a `gone_took` that speaks of act 0 (`took_last` asks `0 < s`), then `gone_lift`'s transport of it to the lives.
+
+## What `told_retire`, the reset token and the numbers would take (read off the code, nothing proved)
+
+- **Numbers used up.** The excuse is `count_of(pkts, k) >= spent_count(k)` (2^31 for 1-RTT), which does not give `spent` (2^31 sent *since the
+  largest acknowledged*, or `PN_MAX`). The proof that makes the excuse (quic `numbered::lemma_end_count`) knows more, `v_no_pn(k)`: it would have to
+  hand on that, and a shell lemma would have to turn it into `master::spent` (quic's largest acknowledged against `top_named(frames_in)`, and
+  for the Initial and Handshake keys packets against `sealed`). Then the excuse goes altogether.
+- **`told_retire`.** `on_new_cid_frame` closes only if the connection is `stranded()`. After a NEW_CONNECTION_ID that breaks no rule one ID at or
+  past the floor should always be left, so at one address this looks unreachable; needed is that invariant of `PeerCids` and of `settle_ids` in
+  quic, and `gone.rs`'s `retire_end` would then have to say "stranded", not only "the last packet retires".
+- **A reset token.** `gone_kept` and `gone_took` set `token_came` aside. To narrow them to unreset connections, `lemma_end_late` needs a unit ended
+  by `Act::Reset`, which is no `live_act`: a new lemma for the draining deadline of `on_reset_candidate`.
+
