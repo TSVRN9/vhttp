@@ -423,29 +423,6 @@ proof fn lemma_slot_home(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, unit
     }
 }
 
-/// The path counts at least what the life received from its first address.
-#[verifier::spinoff_prover]
-proof fn lemma_slot_counts(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, k: int, c: ConnId)
-    requires
-        server_ok_run(h, cfg, run, units),
-        run_ok(h, cfg, run, units),
-        0 <= k <= units.len(),
-        led_of(run, units, k).0.who.contains_key(c),
-        counting(run[k].slots[c].q),
-    ensures
-        ({
-            let w = led_of(run, units, k).0;
-            recv_by(h, w.owner, w.who[c], run[k].hist.len() as int, run[k].slots[c].addrs[0]) <= home_recv(run[k].slots[c].q)
-        }),
-{
-    hide(server_ok_run);
-    hide(run_ok);
-    crate::amps_low::lemma_lows_upto(h, cfg, run, units, k);
-    assert(slot_low(h, run[k], led_of(run, units, k).0, c)) by {
-        reveal(lows_told);
-    }
-}
-
 /// What the statement counts for life `l` from `from`, in the first `n` events, is no more than path 0 of `q` counts.
 #[verifier::opaque]
 pub open spec fn counted_within(h: Seq<Ev>, cfg: SpecConfig, l: Life, n: nat, from: Addr, q: SpecQuicServer) -> bool {
