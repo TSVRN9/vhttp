@@ -599,6 +599,7 @@ impl Connection {
         proof {
             Connection::lemma_parts_facts(s0);
         }
+        let pto = self.pto();
         let mut fs = Connection::take_responses(&mut self.paths, q, Tracked(bud));
         let ghost v1 = frames_view(fs@);
         let ghost p1 = self.paths;
@@ -607,7 +608,7 @@ impl Connection {
                 reveal(kept);
             }
         }
-        if let Some(y) = self.paths.take_challenge(q, padded, now) {
+        if let Some(y) = self.paths.take_challenge(q, padded, now, pto) {
             let f = Frame::PathChallenge(y);
             let ghost g = f@;
             fs.push(f);
@@ -645,7 +646,7 @@ impl Connection {
             kept(s0.paths, self.paths, q),
             s0.paths.has(q),
             s0.paths.path(q).owed ==> self.paths.path(q).challenge is Some && self.paths.path(q).challenge.unwrap().1 == now,
-            !s0.paths.path(q).owed ==> self.paths.path(q).challenge == s0.paths.path(q).challenge && self.paths.path(q).owed == s0.paths.path(q).owed,
+            !s0.paths.path(q).owed ==> self.paths.path(q).challenge == s0.paths.path(q).challenge && self.paths.path(q).wait == s0.paths.path(q).wait && self.paths.path(q).owed == s0.paths.path(q).owed,
             self.paths.path(q).state == s0.paths.path(q).state,
             self.paths.path(q).budget == s0.paths.path(q).budget,
             self.paths.path(q).dcid == s0.paths.path(q).dcid,
@@ -660,7 +661,7 @@ impl Connection {
         self.lemma_blocked_less(s0);
         assert forall|r: PathId|
             #[trigger] self.paths.has(r) && timed(self.paths.path(r)) implies s0.paths.has(r) && (self.paths.path(r).challenge
-                == s0.paths.path(r).challenge && timed(s0.paths.path(r)) || now <= self.paths.path(r).challenge.unwrap().1) by {
+                == s0.paths.path(r).challenge && self.paths.path(r).wait == s0.paths.path(r).wait && timed(s0.paths.path(r)) || now <= self.paths.path(r).challenge.unwrap().1) by {
             if r != q {
                 assert(self.paths.path(r) == s0.paths.path(r));
             }
@@ -3501,7 +3502,7 @@ impl Connection {
         if !(c.lc.phase_spec() is Closed) {
             assert(c.pto_spec() == o.pto_spec());
             assert forall|q: PathId| #[trigger] c.paths.has(q) && timed(c.paths.path(q)) implies n < expiry(c.paths.path(q), c.pto_spec()) by {
-                assert(c.paths.path(q).challenge == o.paths.path(q).challenge);
+                assert(c.paths.path(q).challenge == o.paths.path(q).challenge && c.paths.path(q).wait == o.paths.path(q).wait);
                 assert(o.paths.has(q) && timed(o.paths.path(q)));
             }
         }
