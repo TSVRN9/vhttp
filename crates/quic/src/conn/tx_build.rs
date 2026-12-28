@@ -2412,7 +2412,6 @@ impl Connection {
     {
         hide(Connection::wf);
         hide(Connection::built_ok);
-        hide(Connection::unrec);
         hide(Connection::space_done);
         hide(Connection::none_left);
         hide(Connection::packet_added);
