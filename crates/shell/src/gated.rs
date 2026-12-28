@@ -47,7 +47,7 @@ verus! {
 /// Initial keys of the Destination Connection ID of its header (RFC 9001 §5.2), is an Initial for that ID, of 8 bytes or
 /// more (§7.2) and at most 20.
 pub open spec fn opened_initial(d: Seq<u8>) -> bool {
-    let rx = rfc_open_datagram(d, accept_keys(d), seq![None, None, None]);  // rfc-quantity: seq!: the largest packet number received in each space, none before the first datagram (RFC 9000 §17.1)
+    let rx = rfc_open_datagram(d, accept_keys(d), seq![None, None, None]);
     let p = if rx.packets.len() > 0 {
         rx.packets[0]
     } else {

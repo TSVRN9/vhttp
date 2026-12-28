@@ -304,7 +304,7 @@ pub proof fn lemma_accept_opened(
         keys.len() == 3 && keys[2] is None,
     ensures
         ({
-            let rx = rfc_open_datagram(d, keys, seq![None, None, None]);  // rfc-quantity: seq!: the largest packet number received in each space, none before the first datagram (RFC 9000 §17.1)
+            let rx = rfc_open_datagram(d, keys, seq![None, None, None]);
             let p = if rx.packets.len() > 0 { rx.packets[0] } else { rx.error->Some_0.1 };
             &&& d.len() as usize >= MIN_INITIAL_DATAGRAM
             &&& rx.packets.len() > 0 || rx.error is Some
