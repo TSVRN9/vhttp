@@ -66,3 +66,4 @@ Left, next step first:
 1. `shell/rest_credit`: `lemma_credit_sent` goes over rlimit on seed 0 in the merged tree (it passed on 22af33c7b plus itself). Split it.
 2. Run `quick.sh` on shell whole; after the cl-lift2-hs merge only textgate, carryovers and proof-callers were re-run by hand, and no Verus. `uses_rest.rs` was resolved by hand and is unchecked. Other cheap gates to re-run.
 3. Merge `docs/wip/lift2-stopclose.patch` and `docs/wip/lift2-settle.patch` (both against 22af33c7b; all edit `settled_duty`), then delete `docs/wip/`.
+4. `scripts/carryovers.sh` fails its ratchet-walk on the hand-joined moves-lift row; re-word that row.
