@@ -46,18 +46,16 @@ Rulings:
 
 Checked at 8ea373394: quick.sh (seed 0) on the changed modules and their direct users, cargo test, the gates, ct-check. Not run: seeds, whole crates.
 
-## Two rulings on the statement (2026-12-28)
+## Two places where the statement refuses a lawful server (open)
 
-Both were places where `owes(.., NewId(n))` held of a server that does all it may (read off the statement and `LocalCids`, not shown by a run).
+`84c86fd30` loosened the statement for both; it is reverted, since a looser statement needs the owner's approval (asked for).
 
-1. **The lifetime cap counts every ID sent.** `owes_id` asked `seqs_issued(kept_out) < ISSUE_CAP_LIFETIME`: an ID that the client retired,
-   whose only NEW_CONNECTION_ID was then declared lost, was in no kept packet, so after sixteen the server owed one it may not issue. It now reads
-   `frames_out`. RFC 9000 §5.1.1: "An endpoint MAY limit the total number of connection IDs issued for each connection". With fewer than sixteen
-   sent the ID is owed as before (`critic::debt::lemma_no_spare_id_rejects`).
-2. **A repeat within one draw counts.** `id_draw_repeated` knew IDs drawn before this turn's clock read; `issue_cids` also refuses a candidate
-   whose reset token another of the same draw has (the shell's picks differ as IDs; tokens are a MAC and no injectivity is assumed). RFC 9000
-   §10.3.2: "The same stateless reset token MUST NOT be used for multiple connection IDs." With no draw since the client was last heard from,
-   nothing is excused (`critic::silences::lemma_no_draw_no_id_rejects`).
+1. **The lifetime cap.** `owes_id` asks `seqs_issued(kept_out) < ISSUE_CAP_LIFETIME`, and quic does not send a lost NEW_CONNECTION_ID again
+   once the client retired its ID. The server can meet this: RFC 9000 §13.3 has the frame "retransmitted if the packet containing them is
+   lost". To do: keep such a number pending, and send it while fewer IDs than the client's limit are in use (`frame_ok` counts it with them).
+2. **A repeat within one draw.** `issue_cids` refuses a candidate whose reset token one of the same draw has; `id_draw_repeated` counts only
+   draws before this turn's clock read. A later turn does not help: the ID is owed at the clock read between, and every retry can repeat
+   again. No proof excludes it without assuming the MAC injective. This one needs the statement.
 
 ## Where the lift stands
 
