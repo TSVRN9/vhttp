@@ -54,3 +54,25 @@ docs/rca/2026-12-28-abandoned-challenge-answer.md. Both fixed in the server; the
   a client that stays at an address and answers no challenge. Sent back to the coordinator.
 - What the gap is: `validated` and `confirms` only turn once, so an answer ignored on a path already validated changes neither (it may
   still change `carried_full`). The gap is of paths never validated.
+
+## Step 4 (`paths_rtt`, `paths_load`): flight and the unmet addresses proved; round trip and window not
+
+Proved, at every view of an open slot, however often the client moved (`paths_rtt::lemma_paths_flights`):
+- recovery keeps a round trip and a controller for every path of the slot's table (`quic::api_spec::ld_begun`,
+  `quictls::qsg::paths::lemma_begun_receive`, `paths_load::lemma_begun_upto`);
+- each such path's bytes in flight are what the acts have to its address (`paths_load`, over `ld_aloft::lemma_load_on`);
+- an address with no path has `rtt_init()` and nothing in flight.
+No premise about abandoned challenges is needed for these. The induction over views does not use the weave, so a change
+to `woven::whole_one` for units that close a connection does not touch it.
+
+Not proved: `s.v.rtt[q] == rtt(..)` and `same_window(cc(..), s.v.cc[q])`.
+- A packet with two or more ACK frames: whether a later frame gives a sample depends on what an earlier one declared lost
+  (`master::fate`), which reads the delay of `current_path(acts before the packet)`; recovery uses the path active as the
+  datagram arrived. So the round trip needs `current_path(acts before the datagram)` to be the active path then
+  (not proved for a client that moves: `roads::roads_told` says it only of units with a packet to follow; a validation
+  that fails and takes the connection back is not in it).
+- (Fixed: an ACK after a NEW_CONNECTION_ID that moved the connection took the new path's threshold; recovery now takes
+  the path active as the datagram arrived. docs/rca/2026-12-28-ack-after-a-move-took-the-new-paths-threshold.md.)
+- Both the round trip and the window reset on `master::confirms`, recovery on `LdAct::Reset`. That the two happen at
+  the same packets is proved only of a client that never moved (which has no challenge at all). Over several paths it
+  needs a history where no path's challenge list overflowed (`path::MAX_PAST`, row mm-past-full).

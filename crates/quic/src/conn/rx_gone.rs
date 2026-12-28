@@ -104,7 +104,7 @@ impl Connection {
         assert(es[0] == g);
         assert(es.contains(g));
         Connection::lemma_came_same(x, d, cx.packets);
-        assert(rx_rec_ev_ok(x.rec_st(), d.rec_st(), g, cx.path, cx.packets, cx.now, cx.tp));
+        assert(rx_rec_ev_ok(x.rec_st(), d.rec_st(), g, cx.path, cx.packets, cx.now, cx.tp, cx.at));
         lemma_sound_one(x.rec_st(), d.rec_st(), g, cx);
         crate::api_spec::path_heard::lemma_tr_refl(x.paths);
         crate::api_spec::path_heard::lemma_heard_same(x.paths, d.paths, es, x.hs_path, cx, false);

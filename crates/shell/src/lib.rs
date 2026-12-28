@@ -146,6 +146,10 @@ pub mod paths_burst;
 #[cfg(verus_keep_ghost)]
 pub mod paths_kept;
 #[cfg(verus_keep_ghost)]
+pub mod paths_rtt;
+#[cfg(verus_keep_ghost)]
+pub mod paths_load;
+#[cfg(verus_keep_ghost)]
 pub mod home_end;
 #[cfg(verus_keep_ghost)]
 pub mod rooms;

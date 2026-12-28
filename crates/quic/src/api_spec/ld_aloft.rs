@@ -847,4 +847,352 @@ pub proof fn lemma_waiting_sent(r: LdRun, i: int, z: PathId, n: int) -> (x: int)
     x
 }
 
+// =====================================================================================================================
+// Of several paths
+// =====================================================================================================================
+
+pub open spec fn weight_on(r: LdRun, s: LdState, k: PacketKind, q: PathId, x: int) -> nat {
+    if sents(r.steps)[x].1.path == q {
+        weight(r, s, k, x)
+    } else {
+        0
+    }
+}
+
+/// The bytes of space `k` on path `q` that count in flight in `s`, of the first `n` packets sent.
+pub open spec fn load_on(r: LdRun, s: LdState, k: PacketKind, q: PathId, n: int) -> nat
+    decreases n,
+{
+    if n <= 0 {
+        0
+    } else {
+        load_on(r, s, k, q, n - 1) + weight_on(r, s, k, q, n - 1)
+    }
+}
+
+proof fn lemma_on_same(r: LdRun, s: LdState, t: LdState, k: PacketKind, q: PathId, n: int)
+    requires
+        forall|x: int| 0 <= x < n && sents(r.steps)[x].1.path == q ==> #[trigger] weight(r, t, k, x) == weight(r, s, k, x),
+    ensures
+        load_on(r, t, k, q, n) == load_on(r, s, k, q, n),
+    decreases n,
+{
+    if n > 0 {
+        lemma_on_same(r, s, t, k, q, n - 1);
+    }
+}
+
+/// All but packet `y`, on path `q`, weigh the same.
+proof fn lemma_on_but(r: LdRun, s: LdState, t: LdState, k: PacketKind, q: PathId, n: int, y: int)
+    requires
+        0 <= y < n,
+        sents(r.steps)[y].1.path == q,
+        forall|x: int| 0 <= x < n && x != y ==> #[trigger] weight(r, t, k, x) == weight(r, s, k, x),
+        weight(r, t, k, y) == 0,
+    ensures
+        load_on(r, t, k, q, n) + weight(r, s, k, y) == load_on(r, s, k, q, n),
+    decreases n,
+{
+    if y == n - 1 {
+        lemma_on_same(r, s, t, k, q, n - 1);
+    } else {
+        lemma_on_but(r, s, t, k, q, n - 1, y);
+    }
+}
+
+proof fn lemma_on_none(r: LdRun, s: LdState, k: PacketKind, q: PathId, n: int)
+    requires
+        forall|pn: u64| !#[trigger] aboard(s, k, pn),
+    ensures
+        load_on(r, s, k, q, n) == 0,
+    decreases n,
+{
+    if n > 0 {
+        lemma_on_none(r, s, k, q, n - 1);
+    }
+}
+
+/// Path `q`'s bytes of space `k` are the packets'.
+pub open spec fn loaded_on(r: LdRun, i: int, q: PathId, k: PacketKind) -> bool {
+    load_on(r, r.at(i), k, q, n_sent(r, i)) == sb(r.at(i).v, sp(k), q)
+}
+
+/// What a step does to a space's bytes on path `q`.
+#[verifier::spinoff_prover]
+proof fn lemma_on_bytes_step(a: LdState, act: LdAct, b: LdState, q: PathId, k: PacketKind)
+    requires
+        ld_step(a, act, b),
+        rec_inv(a.v),
+    ensures
+        match act {
+            LdAct::Sent { k: k2, r, .. } => sb(b.v, sp(k), q) == if k2 == k && r.path == q {
+                (sb(a.v, sp(k), q) + r.size) as u64
+            } else {
+                sb(a.v, sp(k), q)
+            },
+            LdAct::Discard { k: k2 } => sb(b.v, sp(k), q) == if k2 == k {
+                0
+            } else {
+                sb(a.v, sp(k), q)
+            },
+            _ => takes(a, act).len() == 0 && sb(b.v, sp(k), q) == sb(a.v, sp(k), q) || takes(a, act).len() == 1 && ({
+                let f = takes(a, act)[0];
+                sb(b.v, sp(k), q) == if live(a.v, f) && f.space == sp(k) && f.r.path == q {
+                    sub0(sb(a.v, sp(k), q), f.r.size)
+                } else {
+                    sb(a.v, sp(k), q)
+                }
+            }),
+        },
+        !(act matches LdAct::Discard { k: k2 } && k2 == k) ==> b.v.space_gen[sp(k)] == a.v.space_gen[sp(k)],
+        act is Discard && act->Discard_k == k ==> b.v.space_gen[sp(k)] == 1,
+{
+}
+
+/// The controller takes the packet `f`.
+proof fn lemma_on_pump(r: LdRun, i: int, q: PathId, k: PacketKind)
+    requires
+        ld_ok(r),
+        0 <= i < r.steps.len(),
+        queued_ok(r, i),
+        queued_ok(r, i + 1),
+        !given_up(r.at(i), k),
+        !given_up(r.at(i + 1), k),
+        loaded_on(r, i, q, k),
+        takes(r.at(i), r.steps[i].act).len() == 1,
+        live(r.at(i).v, takes(r.at(i), r.steps[i].act)[0]),
+        takes(r.at(i), r.steps[i].act)[0].space == sp(k),
+        n_sent(r, i + 1) == n_sent(r, i),
+        ({
+            let f = takes(r.at(i), r.steps[i].act)[0];
+            sb(r.at(i + 1).v, sp(k), q) == if f.r.path == q {
+                sub0(sb(r.at(i).v, sp(k), q), f.r.size)
+            } else {
+                sb(r.at(i).v, sp(k), q)
+            }
+        }),
+    ensures
+        loaded_on(r, i + 1, q, k),
+{
+    let (a, act, b, n) = (r.at(i), r.steps[i].act, r.at(i + 1), n_sent(r, i));
+    let (w, d, t, v) = (waiting(a.v.backlog), detects(a, act), takes(a, act), waiting(b.v.backlog));
+    let f = t[0];
+    lemma_fate_step(r, i);
+    assert(act is Pump && d.len() == 0);
+    assert(w =~= t + v) by {
+        assert(w + d =~= w);
+    }
+    assert(w[0] == f);
+    assert(forall|m: int| 0 <= m < v.len() ==> #[trigger] v[m] == w[m + 1]);
+    assert(exists|y: int| 0 <= y < n && #[trigger] is_sent(r, y, w[0])) by {
+        reveal(queued_ok);
+    }
+    let y = choose|y: int| 0 <= y < n && #[trigger] is_sent(r, y, w[0]);
+    lemma_as_k(r, y, f, k);
+    if n > 0 {
+        lemma_sents_in(r, i, y);
+    }
+    assert(aboard(a, k, f.r.pn));
+    assert(!aboard(b, k, f.r.pn)) by {
+        reveal(queued_ok);
+        assert(!holds(a.fl[sp(k)], f.r.pn));
+        if holds(b.fl[sp(k)], f.r.pn) {
+            lemma_flight_step(r, i, k, f.r.pn);
+            lemma_sents_spent(r, i, y);
+        }
+        assert forall|m: int| 0 <= m < v.len() && (#[trigger] v[m]).space == sp(k) && live(b.v, v[m]) implies v[m].r.pn != f.r.pn by {
+            assert(live(a.v, w[m + 1]));
+            assert(w[0].r.pn != w[m + 1].r.pn);
+        }
+    }
+    assert forall|x: int| 0 <= x < n && x != y implies #[trigger] weight(r, b, k, x) == weight(r, a, k, x) by {
+        if sents(r.steps)[x].0 == k {
+            if sents(r.steps)[x].1.pn == f.r.pn {
+                lemma_sents_in(r, i, x);
+                lemma_sent_apart(r, x, y);
+            }
+            lemma_aboard_step(r, i, k, x);
+        }
+    }
+    if f.r.path == q {
+        lemma_on_but(r, a, b, k, q, n, y);
+    } else {
+        lemma_on_same(r, a, b, k, q, n);
+    }
+}
+
+/// Another step.
+proof fn lemma_on_other(r: LdRun, i: int, q: PathId, k: PacketKind)
+    requires
+        ld_ok(r),
+        0 <= i < r.steps.len(),
+        queued_ok(r, i),
+        !given_up(r.at(i), k),
+        !given_up(r.at(i + 1), k),
+        loaded_on(r, i, q, k),
+        !(r.steps[i].act is Sent),
+        takes(r.at(i), r.steps[i].act).len() == 0 || !live(r.at(i).v, takes(r.at(i), r.steps[i].act)[0]) || takes(r.at(i), r.steps[i].act)[0].space != sp(k),
+        n_sent(r, i + 1) == n_sent(r, i),
+        sb(r.at(i + 1).v, sp(k), q) == sb(r.at(i).v, sp(k), q),
+    ensures
+        loaded_on(r, i + 1, q, k),
+{
+    let (a, b, n) = (r.at(i), r.at(i + 1), n_sent(r, i));
+    assert forall|x: int| 0 <= x < n implies #[trigger] weight(r, b, k, x) == weight(r, a, k, x) by {
+        if sents(r.steps)[x].0 == k {
+            lemma_aboard_step(r, i, k, x);
+        }
+    }
+    lemma_on_same(r, a, b, k, q, n);
+}
+
+/// A packet is sent.
+proof fn lemma_on_sent(r: LdRun, i: int, q: PathId, k: PacketKind)
+    requires
+        ld_ok(r),
+        0 <= i < r.steps.len(),
+        queued_ok(r, i),
+        !given_up(r.at(i), k),
+        !given_up(r.at(i + 1), k),
+        loaded_on(r, i, q, k),
+        r.steps[i].act is Sent,
+        sb(r.at(i + 1).v, sp(k), q) == if r.steps[i].act->Sent_k == k && r.steps[i].act->Sent_r.path == q {
+            sb(r.at(i).v, sp(k), q) + r.steps[i].act->Sent_r.size
+        } else {
+            sb(r.at(i).v, sp(k), q) as int
+        },
+    ensures
+        loaded_on(r, i + 1, q, k),
+{
+    let (a, act, b, n) = (r.at(i), r.steps[i].act, r.at(i + 1), n_sent(r, i));
+    let (k2, p) = (act->Sent_k, act->Sent_r);
+    lemma_sents_take(r.steps, i);
+    lemma_sents_in(r, i + 1, n);
+    assert(sents(r.steps)[n] == (k2, p));
+    assert forall|x: int| 0 <= x < n implies #[trigger] weight(r, b, k, x) == weight(r, a, k, x) by {
+        if sents(r.steps)[x].0 == k {
+            lemma_aboard_step(r, i, k, x);
+        }
+    }
+    lemma_on_same(r, a, b, k, q, n);
+    if k2 == k {
+        lemma_at(r, i);
+        let fl = b.fl[sp(k)];
+        lemma_shaped(r, i);
+        assert(fl[fl.len() - 1] == p);
+        assert(aboard(b, k, p.pn));
+    }
+}
+
+/// The bytes of a space on the path of a packet being sent have room for it.
+proof fn lemma_on_room(r: LdRun, i: int, k: PacketKind)
+    requires
+        ld_ok(r),
+        0 <= i < r.steps.len(),
+        r.steps[i].act is Sent,
+        r.steps[i].act->Sent_k == k,
+    ensures
+        sb(r.at(i).v, sp(k), r.steps[i].act->Sent_r.path) + r.steps[i].act->Sent_r.size <= u64::MAX,
+{
+    let (a, b, p) = (r.at(i), r.at(i + 1), r.steps[i].act->Sent_r);
+    lemma_at(r, i);
+    lemma_shaped(r, i);
+    lemma_fit(r, i);
+    assert(ld_fit(b)) by {
+        reveal(ld_ok);
+        assert(ld_fit(r.steps[i].to));
+    }
+    let fl = b.fl[sp(k)];
+    assert(fl[fl.len() - 1] == p);
+    assert(p.size <= crate::datagram::MAX_DATAGRAM) by {
+        reveal(ld_fit);
+        assert(crate::rec_link::store_link(b.v, k, fl));
+    }
+    let q = p.path;
+    assert(a.v.cc.contains_key(q));
+    assert(a.v.cc[q].bytes_in_flight == sb(a.v, 0, q) + sb(a.v, 1, q) + sb(a.v, 2, q));
+}
+
+proof fn lemma_on_step(r: LdRun, i: int, q: PathId, k: PacketKind)
+    requires
+        ld_ok(r),
+        0 <= i < r.steps.len(),
+        loaded_on(r, i, q, k),
+    ensures
+        loaded_on(r, i + 1, q, k),
+{
+    let (a, act, b, n) = (r.at(i), r.steps[i].act, r.at(i + 1), n_sent(r, i));
+    lemma_queued_ok(r, i);
+    lemma_queued_ok(r, i + 1);
+    lemma_at(r, i);
+    lemma_fit(r, i);
+    lemma_on_bytes_step(a, act, b, q, k);
+    lemma_sents_take(r.steps, i);
+    super::ld_gone::lemma_gone_step(r, i, k);
+    if act is Sent && act->Sent_k == k {
+        lemma_on_room(r, i, k);
+    }
+    if given_up(b, k) {
+        lemma_not_aboard(r, i + 1, k);
+        lemma_on_none(r, b, k, q, n_sent(r, i + 1));
+        if given_up(a, k) {
+            lemma_not_aboard(r, i, k);
+            lemma_on_none(r, a, k, q, n);
+            if act is Sent && act->Sent_k == k {
+                lemma_sent_live(r, i);
+            }
+        }
+    } else if act is Sent {
+        lemma_on_sent(r, i, q, k);
+    } else {
+        assert(sents(r.steps.take(i)) + act_sent(act) =~= sents(r.steps.take(i)));
+        let t = takes(a, act);
+        if t.len() == 1 && live(a.v, t[0]) && t[0].space == sp(k) {
+            lemma_on_pump(r, i, q, k);
+        } else {
+            lemma_on_other(r, i, q, k);
+        }
+    }
+}
+
+proof fn lemma_loaded_on(r: LdRun, i: int, q: PathId, k: PacketKind)
+    requires
+        ld_ok(r),
+        0 <= i <= r.steps.len(),
+    ensures
+        loaded_on(r, i, q, k),
+    decreases i,
+{
+    if i == 0 {
+        assert(r.steps.take(0).len() == 0);
+        reveal_with_fuel(sents, 1);
+    } else {
+        lemma_loaded_on(r, i - 1, q, k);
+        lemma_on_step(r, i - 1, q, k);
+    }
+}
+
+/// Of however many paths: path `q`'s bytes in flight after `i` steps are those of the packets sent on it by then that count.
+pub proof fn lemma_load_on(r: LdRun, i: int, q: PathId)
+    requires
+        ld_ok(r),
+        0 <= i <= r.steps.len(),
+        r.at(i).v.cc.contains_key(q),
+    ensures
+        r.at(i).v.cc[q].bytes_in_flight == load_on(r, r.at(i), PacketKind::Initial, q, n_sent(r, i)) + load_on(r, r.at(i), PacketKind::Handshake, q, n_sent(r, i))
+            + load_on(r, r.at(i), PacketKind::OneRtt, q, n_sent(r, i)),
+{
+    lemma_loaded_on(r, i, q, PacketKind::Initial);
+    lemma_loaded_on(r, i, q, PacketKind::Handshake);
+    lemma_loaded_on(r, i, q, PacketKind::OneRtt);
+    if i < r.steps.len() {
+        lemma_fit(r, i);
+    } else if i > 0 {
+        lemma_fit(r, i - 1);
+    } else {
+        lemma_ld_init_fit(r.first);
+        reveal(ld_fit);
+    }
+}
+
 } // verus!
