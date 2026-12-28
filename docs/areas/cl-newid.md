@@ -46,25 +46,24 @@ Rulings:
 
 Checked at 8ea373394: quick.sh (seed 0) on the changed modules and their direct users, cargo test, the gates, ct-check. Not run: seeds, whole crates.
 
-## Found on the way to the lift (not yet changed)
+## Two rulings on the statement (2026-12-28)
 
-Two places where `owes(.., NewId(n))` holds of a server that does all it may. Read off the statement and `LocalCids`, not shown by a run.
+Both were places where `owes(.., NewId(n))` held of a server that does all it may (read off the statement and `LocalCids`, not shown by a run).
 
-1. **The lifetime cap.** `owes_id` asks `seqs_issued(kept_out).len() < ISSUE_CAP_LIFETIME`. An ID that the client retired, whose only
-   NEW_CONNECTION_ID was then declared lost, is in no kept packet: after sixteen issued the server owes one it may not issue. RFC 9000 §5.1.1:
-   "An endpoint MAY limit the total number of connection IDs issued for each connection". To take: the excuse is that a NEW_CONNECTION_ID numbered
-   `ISSUE_CAP_LIFETIME - 1` was sent, lost or not (IDs go up by one, so sixteen were issued). Needs of quic: each number below `next_seq` that waits
-   for no frame was sent, or `max_sent` is at least it.
-2. **A repeat within one turn's draw.** `id_draw_repeated` counts an ID "drawn before this turn's clock read". `issue_cids` also refuses a
-   candidate whose reset token one drawn in the same turn has (the shell's picks differ as IDs, `fresh_at`; tokens are a MAC, and no injectivity
-   is assumed). RFC 9000 §10.3.2: "The same stateless reset token MUST NOT be used for multiple connection IDs." To take: earlier places of the same
-   draw count too.
+1. **The lifetime cap counts every ID sent.** `owes_id` asked `seqs_issued(kept_out) < ISSUE_CAP_LIFETIME`: an ID that the client retired,
+   whose only NEW_CONNECTION_ID was then declared lost, was in no kept packet, so after sixteen the server owed one it may not issue. It now reads
+   `frames_out`. RFC 9000 §5.1.1: "An endpoint MAY limit the total number of connection IDs issued for each connection". With fewer than sixteen
+   sent the ID is owed as before (`critic::debt::lemma_no_spare_id_rejects`).
+2. **A repeat within one draw counts.** `id_draw_repeated` knew IDs drawn before this turn's clock read; `issue_cids` also refuses a candidate
+   whose reset token another of the same draw has (the shell's picks differ as IDs; tokens are a MAC and no injectivity is assumed). RFC 9000
+   §10.3.2: "The same stateless reset token MUST NOT be used for multiple connection IDs." With no draw since the client was last heard from,
+   nothing is excused (`critic::silences::lemma_no_draw_no_id_rejects`).
 
 ## Plan of the rest
 
 - Done: quic says that a connection left short was refused a repeat (`conn_paths::v_short_refused`, on `on_timeout` and the completing
   `on_handshake_complete`; `on_datagram` arms the redraw).
-- quic: no active number is one the client retired; the fact of (1).
+- quic: no active number is one the client retired; each number below `next_seq` that waits for no frame was sent, or `max_sent` is at least it.
 - shell: every ID in `LocalCids::ever` of a slot was drawn; so a refusal is `id_draw_repeated`.
 - shell, over the run: a slot open and short has its redraw armed, or a draw was refused since the client was last heard from.
 - shell, at a clock read: as `home_retires` for RETIRE_CONNECTION_ID (`set_held` puts each active ID with no frame waiting in a packet not lost),
