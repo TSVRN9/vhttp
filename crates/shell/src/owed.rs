@@ -113,6 +113,18 @@ pub open spec fn holds_on(l: Life, m: Life) -> bool {
     &&& l.out.contains_key(3) ==> m.out.contains_key(3) && l.out[3].len() <= m.out[3].len()
 }
 
+/// What stream `id` was owed after acts `a` it holds as the life goes on, and in any history.
+proof fn lemma_owed_on(h: Seq<Ev>, h2: Seq<Ev>, cfg: SpecConfig, l: Life, m: Life, a: Seq<Act>, id: u64)
+    requires
+        holds_owed(h, cfg, l, a, id),
+        holds_on(l, m),
+        id % 4 == 0,
+    ensures
+        holds_owed(h2, cfg, m, a, id),
+{
+    lemma_same_bytes(h, h2, a, id);
+}
+
 /// The acts there were stay as they should be.
 proof fn lemma_owed_keeps(h: Seq<Ev>, h2: Seq<Ev>, cfg: SpecConfig, l: Life, m: Life, i: int)
     requires
@@ -128,15 +140,20 @@ proof fn lemma_owed_keeps(h: Seq<Ev>, h2: Seq<Ev>, cfg: SpecConfig, l: Life, m: 
     assert(m.acts.take(i) =~= a && m.acts[i] == l.acts[i]) by {
         assert(l.acts =~= m.acts.take(l.acts.len() as int));
     }
-    assert forall|id: u64| #[trigger] read_bytes(h2, a, id) == read_bytes(h, a, id) by {
-        assert(a.take(a.len() as int) =~= a);
-        lemma_calm_bytes(h, h2, a, a, id);
-    }
-    if let Act::Sent { ps, .. } = l.acts[i] {
-        assert forall|x: int, y: int| 0 <= x < ps.len() && 0 <= y < ps[x].frames.len() implies owed_frame(
-            h2, cfg, m, a, #[trigger] ps[x].frames[y]) by {
-            assert(owed_frame(h, cfg, l, a, ps[x].frames[y]));
-        }
+    match l.acts[i] {
+        Act::Reply { id } => lemma_owed_on(h, h2, cfg, l, m, a, id),
+        Act::Sent { ps, .. } => {
+            assert forall|x: int, y: int| 0 <= x < ps.len() && 0 <= y < ps[x].frames.len() implies owed_frame(
+                h2, cfg, m, a, #[trigger] ps[x].frames[y]) by {
+                assert(owed_frame(h, cfg, l, a, ps[x].frames[y]));
+                if let SpecFrame::Stream { stream_id, .. } = ps[x].frames[y] {
+                    if stream_id % 4 == 0 {
+                        lemma_owed_on(h, h2, cfg, l, m, a, stream_id);
+                    }
+                }
+            }
+        },
+        _ => {},
     }
 }
 
