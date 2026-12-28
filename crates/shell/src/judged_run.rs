@@ -802,6 +802,32 @@ proof fn lemma_end_history(old: SpecServer, c: ConnId, now: u64, new: SpecServer
     y.n
 }
 
+/// The packets of a unit's life are where the history at its end has them, and what closes after the first `n` sends none that counts.
+#[verifier::spinoff_prover]
+proof fn lemma_end_flights(h: Seq<Ev>, old: SpecServer, u: Unit, new: SpecServer, w: World, w2: World, j: int, l2: Seq<Act>, n: int)
+    requires
+        unit_at(h, old, u, new, w, w2),
+        0 <= j < w2.ls.len(),
+        w2.ls[j].acts == l2,
+        0 <= n <= l2.len(),
+        closes_from(l2, n),
+    ensures
+        flights(h, l2) == flights(h, l2.take(n)),
+        flights(h, l2.take(n)) == flights(new.hist, l2.take(n)),
+{
+    lemma_closes_flights(h, l2, n);
+    reveal(unit_at);
+    let t = l2.take(n);
+    crate::recs::lemma_owned_in(new, w2, j);
+    assert(crate::recs::acts_in(new.hist, t)) by {
+        assert forall|i: int, at: int| 0 <= i < t.len() && #[trigger] takes(t[i], at) implies 0 <= at < new.hist.len() by {
+            assert(t[i] == l2[i]);
+        }
+    }
+    assert(t.take(t.len() as int) =~= t);
+    crate::recs::lemma_flights_on(new.hist, h, t, t);
+}
+
 /// The life that a transmit ended: the history of its last open call is one of its packets, and goes on from the one it had.
 #[verifier::spinoff_prover]
 pub proof fn lemma_end_starts(h: Seq<Ev>, old: SpecServer, u: Unit, new: SpecServer, w: World, w2: World, fs: Seq<Seq<Act>>, c: ConnId)
@@ -840,20 +866,9 @@ pub proof fn lemma_end_starts(h: Seq<Ev>, old: SpecServer, u: Unit, new: SpecSer
         reveal(unit_chained);
     }
     assert(rec_told(new.hist, l2, r, m, n));
-    lemma_closes_flights(h, l2, n);
     lemma_unit_acts(h, old, u, new, w, w2, j);
     assert(l2.skip(a.len() as int) =~= xs);
-    let t = l2.take(n);
-    assert(flights(h, t) == flights(new.hist, t)) by {
-        crate::recs::lemma_owned_in(new, w2, j);
-        assert(crate::recs::acts_in(new.hist, t)) by {
-            assert forall|i: int, at: int| 0 <= i < t.len() && #[trigger] takes(t[i], at) implies 0 <= at < new.hist.len() by {
-                assert(t[i] == l2[i]);
-            }
-        }
-        assert(t.take(t.len() as int) =~= t);
-        crate::recs::lemma_flights_on(new.hist, h, t, t);
-    }
+    lemma_end_flights(h, old, u, new, w, w2, j, l2, n);
     assert(all_judged(h, fs[j]) && agrees(fs[j], o, o.steps.len() as int)) by {
         assert(fs.len() == w.ls.len()) by {
             reveal(wholes);
