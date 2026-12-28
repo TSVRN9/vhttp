@@ -22,3 +22,8 @@ Found by two audits reading the code; reproduced by a test.
 - **Statement**: no clause of `master` refuses the history; row reset-token-addr says so.
 - **Evidence**: `crates/shell/tests/respond_g.rs` `a_reset_token_counts_at_its_own_address_only` failed with "the other address's datagram was swallowed" (0 answers, 1 expected); it passes and is no
   longer ignored. It does not reach the four cases above.
+- **Tests of what is not fixed** (`crates/shell/tests/respond_g.rs`, `#[ignore]`, both fail when run): `a_reset_token_counts_only_where_its_id_was_sent` (the first ID's token, from the second path,
+  drains the connection) and `two_clients_with_one_token_are_each_reset_at_their_own_address` (the first client's reset is answered: the table gives the token to the other).
+- **For the fix** (read off the code, not proved): the addresses need no record of the shell's own. A datagram of the connection's `out_log` names its path, and `theorem::path_of` never changes or
+  drops a path's address, so a mark per peer ID of the paths it went out on (`cid::PeerEntry`'s last field, a `bool` now) says the addresses; `on_reset_candidate` then needs the datagram's path,
+  from `pipeline::receive` and from the shell's token route.

@@ -1779,6 +1779,94 @@ fn a_reset_token_of_another_address_takes_no_initial_and_no_unknown_version() {
     assert!(!r.answers(a, ds).is_empty(), "the connection was drained from another address");
 }
 
+/// A short packet of no connection of ours that ends in `token`.
+fn ends_in(token: [u8; 16]) -> Vec<u8> {
+    let mut junk = vec![0x40; 100];
+    junk[1..9].copy_from_slice(&[0x5b; 8]);
+    junk[84..].copy_from_slice(&token);
+    junk
+}
+
+/// RFC 9000 §10.3.1: a token is compared with those of the remote address the datagram came from, so two clients at two addresses that give the same
+/// token are each reset by it at their own.
+#[test]
+#[ignore = "row reset-token-addr: the route table is keyed by the token alone"]
+fn two_clients_with_one_token_are_each_reset_at_their_own_address() {
+    let mut r = Rig::new();
+    let token = [0x66; 16];
+    let new_id = Frame::NewConnectionId { seq: 1, retire_prior_to: 1, cid: vec![0xcc; 8], reset_token: token };
+    let mut clients = Vec::new();
+    for (from, c) in [(addr(50001), Client::new()), (addr(50002), Client::with_odcid([0x31; 8]))] {
+        let (mut c, mut got) = (c, Vec::new());
+        handshake(&mut r, &mut c, &from, &mut got);
+        let ds = c.datagrams(None);
+        step(&mut r, &mut c, from.clone(), ds, &mut got);
+        let ds = c.datagrams(Some(vec![new_id.clone()]));
+        let out = r.answers(from.clone(), ds);
+        assert!(out.iter().any(|d| d[0] & 0x80 == 0 && d[1..9] == [0xcc; 8]), "nothing went under the new ID");
+        absorb_all(&mut c, &out, &mut got);
+        clients.push((from, c));
+    }
+    for (from, mut c) in clients {
+        assert!(r.answers(from.clone(), vec![ends_in(token)]).is_empty(), "the reset was answered");
+        let ds = c.datagrams(Some(vec![Frame::Ping]));
+        assert!(r.answers(from, ds).is_empty(), "the reset did not end its connection");
+    }
+}
+
+/// RFC 9000 §10.3.1: "tokens associated with the remote address on which the datagram was received". A connection with two paths has each token at the
+/// addresses its ID was sent to: the token of the ID used at the first address is no reset from the second.
+#[test]
+#[ignore = "row reset-token-addr: a token counts at every path of its connection"]
+fn a_reset_token_counts_only_where_its_id_was_sent() {
+    let (mut r, mut c, mut got) = (Rig::new(), Client::new(), Vec::new());
+    let (a, b) = (addr(50001), addr(50002));
+    handshake(&mut r, &mut c, &a, &mut got);
+    let ds = c.datagrams(None);
+    let mut spare = None;
+    for d in r.exchange(a.clone(), ds) {
+        for (_, fs) in c.absorb(&d) {
+            for f in fs {
+                if let Frame::NewConnectionId { cid, .. } = f {
+                    spare = Some(cid);
+                }
+            }
+        }
+    }
+    let first = [0x11; 16];
+    let ids = vec![
+        Frame::NewConnectionId { seq: 1, retire_prior_to: 1, cid: vec![0xcc; 8], reset_token: first },
+        Frame::NewConnectionId { seq: 2, retire_prior_to: 1, cid: vec![0xdd; 8], reset_token: [0x22; 16] },
+    ];
+    let ds = c.datagrams(Some(ids));
+    let out = r.answers(a.clone(), ds);
+    assert!(out.iter().any(|d| d[0] & 0x80 == 0 && d[1..9] == [0xcc; 8]), "nothing went under the new ID");
+    absorb_all(&mut c, &out, &mut got);
+    // The client moves to another address, and to another of the server's IDs (§9.5): so does the server.
+    c.dcid = spare.expect("a second connection ID of the server's");
+    let mut frames = vec![Frame::Ping];
+    let mut under_second = false;
+    for _ in 0..4 {
+        let ds = c.datagrams(Some(frames));
+        frames = vec![Frame::Ping];
+        for d in r.answers(b.clone(), ds) {
+            assert!(d[0] & 0x80 != 0 || d[1..9] != [0xcc; 8], "the first ID went to the second address");
+            under_second |= d[0] & 0x80 == 0 && d[1..9] == [0xdd; 8];
+            for (_, fs) in c.absorb(&d) {
+                for f in fs {
+                    if let Frame::PathChallenge(x) = f {
+                        frames.push(Frame::PathResponse(x));
+                    }
+                }
+            }
+        }
+    }
+    assert!(under_second, "nothing went to the second address under the second ID");
+    assert_eq!(r.answers(b.clone(), vec![ends_in(first)]).len(), 1, "the first address's token was taken at the second");
+    let ds = c.datagrams(Some(vec![Frame::Ping]));
+    assert!(!r.answers(b, ds).is_empty(), "the connection was drained");
+}
+
 /// RFC 9000 §8.1: "servers MUST count all of the payload bytes received in datagrams that are uniquely attributed to a single connection." A draw with no
 /// fresh connection ID in it costs a connection no datagram (row owes-uncounted): the client's Finished and its request
 /// come in such turns, and are answered.
