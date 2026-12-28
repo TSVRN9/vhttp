@@ -32,8 +32,8 @@ use crate::recv_stream::{data_of, lemma_recv_inv};
 #[cfg(verus_keep_ghost)]
 use crate::streams::{chunks_in, fin_in, frame_set, rst_in};
 #[cfg(verus_keep_ghost)]
-use h3::api_spec::h3_refused::{rfc_h3_abort, RfcH3Trace};
-use h3::codes::{H3_REQUEST_CANCELLED, H3_REQUEST_INCOMPLETE};
+use h3::api_spec::h3_refused::{rfc_h3_abort, tight, RfcH3Trace};
+use h3::codes::{H3_NO_ERROR, H3_REQUEST_CANCELLED, H3_REQUEST_INCOMPLETE, H3_REQUEST_REJECTED};
 #[cfg(verus_keep_ghost)]
 use h3::req_head::rfc_request_head;
 
@@ -50,6 +50,16 @@ pub open spec fn cancel_why(v: SpecH3Server, x: u64, c: u64) -> bool {
     c == H3_REQUEST_CANCELLED ==> v.refused.contains_key(x) && crate::h3_server_api::refusal_ok(v.h3.v_peer_max_field_section(), v.refused[x])
 }
 
+//= https://www.rfc-editor.org/rfc/rfc9114#section-4.1.1
+//# Servers MUST NOT use the H3_REQUEST_REJECTED error code for requests
+//# that were partially or fully processed.
+/// Of the codes we may stop reading request `x` with, one we may give up its answer with (`h3s_why::reset_why`): not H3_NO_ERROR, and
+/// H3_REQUEST_REJECTED only if the client's limit has no room for an answer of h3's own, or a GOAWAY excluded the request.
+pub open spec fn gives_up(v: SpecH3Server, x: u64, c: u64) -> bool {
+    &&& c != H3_NO_ERROR
+    &&& c == H3_REQUEST_REJECTED ==> tight(v.h3.v_peer_max_field_section()) || v.h3.v_goaways().len() > 0 && x >= v.h3.v_goaways().last()
+}
+
 /// `f`, if a RESET_STREAM or a STOP_SENDING, has its reason in the frames `fs` and what HTTP/3 read of them.
 pub open spec fn heard_reason(v: SpecH3Server, fs: Seq<SpecFrame>, f: SpecFrame) -> bool {
     match f {
@@ -57,7 +67,7 @@ pub open spec fn heard_reason(v: SpecH3Server, fs: Seq<SpecFrame>, f: SpecFrame)
             // RFC 9000 §3.5: the client's code, but for H3_REQUEST_REJECTED (`send_stream::echo_code`)
             ||| crate::streams::stop_echoed(frame_set(fs), x, c)
             ||| x % 4 == 0 && rst_in(fs, x) && (c == H3_REQUEST_INCOMPLETE || c == H3_REQUEST_CANCELLED)
-            ||| read_why(v, fs, x, c) && cancel_why(v, x, c)
+            ||| read_why(v, fs, x, c) && cancel_why(v, x, c) && gives_up(v, x, c)
         },
         SpecFrame::StopSending { stream_id: x, error_code: c } => read_why(v, fs, x, c) && cancel_why(v, x, c) && h3s_read(v, x).0 > 0,
         _ => true,
