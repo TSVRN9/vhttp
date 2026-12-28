@@ -254,6 +254,72 @@ proof fn lemma_slot_issued(old: SpecServer, new: SpecServer, c: ConnId, ks: Seq<
     off
 }
 
+/// A datagram delivered to a slot.
+#[verifier::spinoff_prover]
+proof fn lemma_delivered_issued(old: SpecServer, c: ConnId, d: Seq<u8>, from: Addr, now: u64, rnd: SpecRand, new: SpecServer, at: (int, int)) -> (off:
+    (spec_fn(int) -> int, (int, int)))
+    requires
+        old.hist.len() > 0 && old.hist[0] is Start,
+        work_took(old.hist, at.0, rnd),
+        rnd_taken(old, d, rnd),
+        at.1 == 1,
+        old.slots.contains_key(c),
+        shell_route(old, d, from) == SpecRoute::Existing(c),
+        delivered(old, c, d, from, now, rnd, new),
+        ids_differ(old.slots[c].q),
+    ensures
+        unit_issued(old, new, Some(c), off),
+        off.1 == at,
+{
+    let given = exists|q: int| #[trigger] work_drew(old.hist, q, rnd);
+    if given {
+        let q = choose|q: int| #[trigger] work_drew(old.hist, q, rnd);
+        lemma_one_draw(old.hist, q, at.0);
+        lemma_work_keys(old.hist, rnd, at);
+    }
+    let (path, ev) = choose|path: PathId, ev: Seq<AppEvent>|
+        path_of(old.slots[c], from, path, new.slots[c]) && #[trigger] receive_step(old.slots[c].q, d, path, now, rnd, new.slots[c].q, ev);
+    if given {
+        lemma_drew(old.slots[c].q, new.slots[c].q, d, path, now, rnd, Seq::empty(), ev, (0, 0, 0));
+        lemma_slot_issued(old, new, c, qs_rand_cids(rnd), RAND_POOL as int, at)
+    } else {
+        lemma_took_drew(old, d, path, now, rnd, new.slots[c].q, ev);
+        lemma_slot_issued(old, new, c, Seq::empty(), 0, at)
+    }
+}
+
+/// A datagram that opened a connection.
+#[verifier::spinoff_prover]
+proof fn lemma_accepted_issued(old: SpecServer, d: Seq<u8>, from: Addr, now: u64, rnd: SpecRand, new: SpecServer, at: (int, int)) -> (r: (Option<ConnId>,
+    (spec_fn(int) -> int, (int, int))))
+    requires
+        old.hist.len() > 0 && old.hist[0] is Start,
+        work_took(old.hist, at.0, rnd),
+        rnd_taken(old, d, rnd),
+        at.1 == 1,
+        shell_route(old, d, from) is NewInitial,
+        accepted(old, d, from, now, rnd, new),
+    ensures
+        unit_issued(old, new, r.0, r.1),
+        r.1.1 == at,
+{
+    if exists|q: int| #[trigger] work_drew(old.hist, q, rnd) {
+        let q = choose|q: int| #[trigger] work_drew(old.hist, q, rnd);
+        lemma_one_draw(old.hist, q, at.0);
+        lemma_work_keys(old.hist, rnd, at);
+    }
+    let kr = rand_keyed(rnd, old.cfg.reset_key);
+    lemma_keyed_ids(rnd, old.cfg.reset_key);
+    let (c, tp, ev) = choose|c: ConnId, tp: quic::tp::TransportParams, ev: Seq<AppEvent>|
+        new.slots.contains_key(c) && !old.slots.contains_key(c) && #[trigger] accepted_ok(d, 0, now, kr, tp, Some(new.slots[c].q), ev)
+            && units_frame(old, new, Some(c));
+    let q = new.slots[c].q;
+    lemma_accept_state(d, 0, now, kr, tp, q, ev);
+    let off = lemma_issued_more(old, c, q, qs_rand_cids(rnd), RAND_POOL as int, at);
+    lemma_only_issued(old, new, c, true, off);
+    (Some(c), off)
+}
+
 /// A datagram unit.
 #[verifier::spinoff_prover]
 proof fn lemma_datagram_issued(old: SpecServer, d: Seq<u8>, from: Addr, now: u64, rnd: SpecRand, new: SpecServer, at: (int, int)) -> (r: (Option<ConnId>,
@@ -270,23 +336,9 @@ proof fn lemma_datagram_issued(old: SpecServer, d: Seq<u8>, from: Addr, now: u64
         r.1.1 == at,
 {
     let none = (|n: int| 0int, at);
-    let given = exists|q: int| #[trigger] work_drew(old.hist, q, rnd);
-    if given {
-        let q = choose|q: int| #[trigger] work_drew(old.hist, q, rnd);
-        lemma_one_draw(old.hist, q, at.0);
-        lemma_work_keys(old.hist, rnd, at);
-    }
     match shell_route(old, d, from) {
         SpecRoute::Existing(c) if old.slots.contains_key(c) && delivered(old, c, d, from, now, rnd, new) => {
-            let (path, ev) = choose|path: PathId, ev: Seq<AppEvent>|
-                path_of(old.slots[c], from, path, new.slots[c]) && #[trigger] receive_step(old.slots[c].q, d, path, now, rnd, new.slots[c].q, ev);
-            if given {
-                lemma_drew(old.slots[c].q, new.slots[c].q, d, path, now, rnd, Seq::empty(), ev, (0, 0, 0));
-                (Some(c), lemma_slot_issued(old, new, c, qs_rand_cids(rnd), RAND_POOL as int, at))
-            } else {
-                lemma_took_drew(old, d, path, now, rnd, new.slots[c].q, ev);
-                (Some(c), lemma_slot_issued(old, new, c, Seq::empty(), 0, at))
-            }
+            (Some(c), lemma_delivered_issued(old, c, d, from, now, rnd, new, at))
         },
         SpecRoute::Reset(c) if old.slots.contains_key(c) => {
             let tail = d.subrange(d.len() - 16, d.len() as int);
@@ -295,16 +347,7 @@ proof fn lemma_datagram_issued(old: SpecServer, d: Seq<u8>, from: Addr, now: u64
             (Some(c), lemma_slot_issued(old, new, c, Seq::empty(), 0, at))
         },
         SpecRoute::NewInitial if accepted(old, d, from, now, rnd, new) => {
-            let kr = rand_keyed(rnd, old.cfg.reset_key);
-            lemma_keyed_ids(rnd, old.cfg.reset_key);
-            let (c, tp, ev) = choose|c: ConnId, tp: quic::tp::TransportParams, ev: Seq<AppEvent>|
-                new.slots.contains_key(c) && !old.slots.contains_key(c) && #[trigger] accepted_ok(d, 0, now, kr, tp, Some(new.slots[c].q), ev)
-                    && units_frame(old, new, Some(c));
-            let q = new.slots[c].q;
-            lemma_accept_state(d, 0, now, kr, tp, q, ev);
-            let off = lemma_issued_more(old, c, q, qs_rand_cids(rnd), RAND_POOL as int, at);
-            lemma_only_issued(old, new, c, true, off);
-            (Some(c), off)
+            lemma_accepted_issued(old, d, from, now, rnd, new, at)
         },
         _ => {
             assert(new.slots == old.slots);
