@@ -5,6 +5,7 @@ use vstd::prelude::*;
 
 use crate::exact::*;
 use crate::home::*;
+use crate::master::recovery::settled;
 use crate::home_fired::{all_due, lemma_due_upto};
 use crate::decided::{agrees, all_judged};
 use crate::fits_run::lemma_polls_home;
@@ -1378,7 +1379,7 @@ proof fn lemma_ended_open(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<S
 
 /// ... its rulings and verdicts.
 #[verifier::spinoff_prover]
-proof fn lemma_ended_ruled(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<SpecServer>, units: Seq<Unit>, i: int, c: ConnId, x: Addr, y: Rec)
+pub proof fn lemma_ended_ruled(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<SpecServer>, units: Seq<Unit>, i: int, c: ConnId, x: Addr, y: Rec)
     requires
         server_ok_run(h, cfg, run, units),
         0 <= i < units.len(),
@@ -1410,7 +1411,7 @@ proof fn lemma_ended_ruled(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<
             let (m, b) = (w.ls[j].acts.len() as int, whole_of(run, units, i)[j]);
             let zs = w2.ls[j].acts.skip(m).take(y.n - m);
             let g = woven(y.r, y.addrs, true, run[i].slots[c].q.h3s.conn.ld.steps.len() as int, b, zs);
-            all_settled(h, cfg, ls[j], g) && all_verdicts(h, cfg, ls[j], g)
+            all_settled(h, cfg, ls[j], g) && settled(h, cfg, ls[j], g) && all_verdicts(h, cfg, ls[j], g)
         }),
 {
     hide(server_ok_run);
