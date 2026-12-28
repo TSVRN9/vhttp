@@ -13,21 +13,9 @@ use quic::frame::SpecFrame;
 #[cfg(verus_keep_ghost)]
 use quic::payload::PacketKind;
 
-verus! {
+use crate::gone_first::lemma_upto_bounds;
 
-/// `ended_for` allows every period that some number of the packet's frames leaves.
-pub proof fn lemma_upto_bounds(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, m: int, n: nat)
-    requires
-        0 <= m <= n,
-    ensures
-        kept_upto(h, cfg, l, a, n, false) <= kept_cut(h, cfg, l, a, m, false),
-        kept_cut(h, cfg, l, a, m, true) <= kept_upto(h, cfg, l, a, n, true),
-    decreases n,
-{
-    if m < n {
-        lemma_upto_bounds(h, cfg, l, a, m, (n - 1) as nat);
-    }
-}
+verus! {
 
 /// ... and no other: it is one of them, or `kept_for`.
 pub proof fn lemma_upto_one(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, n: nat, long: bool)

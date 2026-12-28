@@ -10,6 +10,12 @@ use quic::payload::PacketKind;
 
 verus! {
 
+/// Two packets show persistent congestion on the path to `to` after the acts `a`: `lasts_anew` without what was counted.
+#[verifier::opaque]
+pub open spec fn lasts(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, to: Addr) -> bool {
+    exists|i: int, j: int| #[trigger] persistent_loss(h, cfg, l, a, to, i, j)
+}
+
 proof fn lemma_find_is(xs: Seq<Pkt>, k: PacketKind, pn: u64)
     ensures
         find_pkt(xs, k, pn) matches Some(y) ==> y.k == k && y.pn == pn,

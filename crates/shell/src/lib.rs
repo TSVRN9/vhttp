@@ -24,7 +24,6 @@ pub mod closed_why;
 pub mod closes;
 pub mod compose;
 pub mod cost;
-pub mod critic;
 pub mod crowd;
 pub mod dropped;
 pub mod ended;
@@ -313,9 +312,6 @@ pub mod first_out;
 /// Proof only.
 #[cfg(verus_keep_ghost)]
 pub mod first_met;
-/// Proof only.
-#[cfg(verus_keep_ghost)]
-pub mod second_pass;
 #[cfg(verus_keep_ghost)]
 pub mod second_out;
 /// Proof only.

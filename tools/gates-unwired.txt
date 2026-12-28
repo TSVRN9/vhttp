@@ -18,3 +18,4 @@ scripts/ready.sh	a branch's few-minute check before a Ready line, run by hand in
 scripts/dev.sh	the proof writer's inner loop on a cut copy outside the repo, where every other proof is assumed; vouches for nothing
 tools/dev.py	what scripts/dev.sh runs; not a gate
 tools/dev_strip.py	the source cutter of tools/dev.py; not a gate
+tools/shell_split.py	not a gate: the crates/shell split as moves, to replay on a branch that has not merged it

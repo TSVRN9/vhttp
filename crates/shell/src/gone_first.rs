@@ -5,7 +5,6 @@
 use vstd::prelude::*;
 
 use crate::blind_gone::*;
-use crate::critic::ended::lemma_upto_bounds;
 use crate::exact::*;
 use crate::gone::*;
 use crate::gone_kept::*;
@@ -1244,6 +1243,20 @@ proof fn lemma_took_one(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units
         lemma_kept_else(h, cfg, run, units, ts, ls, j, x, i, c, m, v);
     } else {
         lemma_took_else(h, cfg, run, units, ts, ls, j, x, i, c, m, v, s);
+    }
+}
+
+/// `ended_for` allows every period that some number of the packet's frames leaves.
+pub proof fn lemma_upto_bounds(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, m: int, n: nat)
+    requires
+        0 <= m <= n,
+    ensures
+        kept_upto(h, cfg, l, a, n, false) <= kept_cut(h, cfg, l, a, m, false),
+        kept_cut(h, cfg, l, a, m, true) <= kept_upto(h, cfg, l, a, n, true),
+    decreases n,
+{
+    if m < n {
+        lemma_upto_bounds(h, cfg, l, a, m, (n - 1) as nat);
     }
 }
 
