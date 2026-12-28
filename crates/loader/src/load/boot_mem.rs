@@ -25,7 +25,7 @@ pub open spec fn sized() -> bool {
 /// `sized()` holds, by the compiler's answer: asked before the server boots.
 pub fn sizes_ok() -> (r: bool)
     ensures
-        r ==> sized(),
+        r == sized(),
 {
     cfg_sizes_ok() && node_size_ok() && core::mem::size_of::<(u64, u64)>() <= 16 && core::mem::size_of::<(usize, usize)>() <= 16
         && core::mem::size_of::<crate::load::pem::PemBlock>() <= 48 && core::mem::size_of::<crate::load::pratt::Node>() <= 48

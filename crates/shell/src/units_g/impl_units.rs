@@ -263,6 +263,7 @@ pub(crate) fn local_tp() -> (r: TransportParams)
     ensures
         quic::tp::tp_cids_ok(r@),
         own_tp_ok(r),
+        r@ == crate::tp_ids::shipped_tp(),
 {
     proof {
         quic::ring::lemma_local_windows_ok(

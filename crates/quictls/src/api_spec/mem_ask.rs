@@ -31,7 +31,7 @@ pub open spec fn sized() -> bool {
 /// `const` assertions below say the same at build time, so no build of the server ever takes the other way.
 pub fn sizes_ok() -> (r: bool)
     ensures
-        r ==> sized(),
+        r == sized(),
 {
     quic::api_spec::mem_ask::sizes_ok()
         && tls::api_spec::mem_ask::sizes_ok()

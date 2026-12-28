@@ -38,7 +38,7 @@ pub closed spec fn node_sized() -> bool {
 
 pub fn node_size_ok() -> (r: bool)
     ensures
-        r ==> node_sized(),
+        r == node_sized(),
 {
     byteq::capvec::x_slot_bytes::<Node>() <= NODE_BYTES
 }

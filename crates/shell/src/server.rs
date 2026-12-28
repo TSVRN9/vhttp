@@ -272,6 +272,7 @@ impl<'a, U: Units<'a>> Server<'a, U> {
                 // the master statement itself
                 &&& master(s.hist(), s.cfg_spec(), s.story().whole(), s.res())
                 &&& timers_armed(s.view())
+                &&& s.cfg_spec().params@ == crate::tp_ids::shipped_tp()
                 &&& s.cfg_spec().chains == config_of(
                     args@.map_values(|v: Vec<u8>| v@),
                     files_of(args@.map_values(|v: Vec<u8>| v@), cert@, key@),
@@ -283,6 +284,8 @@ impl<'a, U: Units<'a>> Server<'a, U> {
                 Some(e) => allowed_load_err(args@.map_values(|v: Vec<u8>| v@), files_of(args@.map_values(|v: Vec<u8>| v@), cert@, key@), e),
                 None => !df,
             },
+            // refused, it drew its random bytes and did nothing else through `io`
+            r matches Err(Some(_)) ==> final(io).seen() == (Seen { pools: final(io).seen().pools, ..old(io).seen() }),
             // booted or refused, the start held no more than this at any moment
             final(lv).peak() <= BOOT_MEM(),
             // the process behind `io` is still the one that began
@@ -1352,6 +1355,7 @@ fn boot_units<'a, U: Units<'a>>(
         final(rkey)@ == zeroed(32),
         final(skey)@ == zeroed(16),
         r matches Ok(u) ==> u.view().cfg.retry_key == old(rkey)@ && u.view().cfg.reset_key == old(skey)@,
+        r matches Ok(u) ==> u.view().cfg.params@ == crate::tp_ids::shipped_tp(),
         r matches Ok(u) ==> u.wf() && booted(u.view()),
         r is Ok ==> config_of(args@.map_values(|v: Vec<u8>| v@), files_of(args@.map_values(|v: Vec<u8>| v@), cert@, key@)) is Some,
         r matches Err(e) ==> allowed_load_err(args@.map_values(|v: Vec<u8>| v@), files_of(args@.map_values(|v: Vec<u8>| v@), cert@, key@), e),

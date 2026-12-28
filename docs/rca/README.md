@@ -211,3 +211,6 @@ Trust boundary (accepted): the run file is plain text that git alone can produce
 - `2026-12-26-idle-timeout-that-never-comes.md`: the idle timeout grows with the backoff of the probes sent meanwhile, so a client that vanishes with a packet unacknowledged kept its slot for ever, and 102 of them shut the server; mended: three PTOs without backoff (C10).
 - `2026-12-27-response-behind-the-probe-reserve.md`: a PATH_RESPONSE waited while only the records kept for probes were left, though the window had room; mended, but for the very last record.
 - `2026-12-27-moved-client-without-a-cid.md`: a client with a zero-length CID that moved got no DCID for the new path, so the server never followed it; the clauses excused a path with no DCID whatever the reason (C6).
+- `2026-12-28-exit-without-a-cause.md`: the call that ends the process with code 1 asked for nothing, so a server could end so at any moment; it now requires the whole log to show the failed draw or the refused build (C6).
+- `2026-12-28-any-bytes-to-stderr.md`: the statement let a server write any bytes, keys too, to standard error; a process that served writes nothing, one that did not writes one line that is proved to its last byte (C6).
+- `2026-12-28-parameters-of-any-server.md`: the theorem's configuration had free transport parameters; they are the shipped constants, in numbers (C6).

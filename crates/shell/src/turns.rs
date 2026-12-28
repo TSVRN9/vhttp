@@ -5,7 +5,7 @@
 use vstd::prelude::*;
 
 #[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
-use crate::host::{lemma_turned_push, lemma_turned_refl, turn_call, turned};
+use crate::host::{cut_off, lemma_turned_push, lemma_turned_refl, line_call, not_served, turn_call, turned};
 use crate::host::Began;
 use crate::sys::*;
 use crate::theorem::MAX_RECV;
@@ -276,18 +276,26 @@ impl<S: Sys> Turns<S> {
         r
     }
 
-    /// One line to the operator (standard error).
-    pub fn write(&mut self, d: &[u8])
+    /// The process does not serve: its line to the operator, after which no call can be made. The whole log, the line last, is that
+    /// of a process that did not serve (`not_served`), so the line is the one that names the refusal.
+    pub fn refuse(self, d: &[u8]) -> (l: Ghost<Seq<Call>>)
+        requires
+            not_served(self.log().push(line_call(d@))),
         ensures
-            final(self).same(old(self)),
-            final(self).log() == old(self).log().push(Call::Write { fd: 2, d: d@ }),
+            l@ == self.log().push(line_call(d@)),
     {
-        let _ = self.s.write(2, d);
-        self.note(Ghost(Call::Write { fd: 2, d: d@ }), false);
+        let Turns { mut s, past } = self;
+        let _ = s.write(2, d);
+        Ghost(past.log@.push(line_call(d@)))
     }
 
-    /// Ends the process with exit code 1. Code 0 comes from `program`'s return alone, so it says `served`.
-    pub fn stop_failed(&mut self) -> ! {
+    /// Writes the line `d` and ends the process with exit code 1. The whole log, that line last, is that of a process cut off for a
+    /// cause it shows (`cut_off`). Code 0 comes from `program`'s return alone, so it says `served`.
+    pub fn stop_failed(&mut self, d: &[u8]) -> !
+        requires
+            cut_off(old(self).log().push(line_call(d@))),
+    {
+        let _ = self.s.write(2, d);
         self.s.exit(1)
     }
 }

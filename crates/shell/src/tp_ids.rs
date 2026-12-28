@@ -28,6 +28,29 @@ pub open spec fn params_wide(cfg: SpecConfig) -> bool {
     cfg.params@.initial_max_data >= quic::ring::LOCAL_MAX_DATA
 }
 
+/// The transport parameters the server is shipped with (RFC 9000 §18.2), before a connection's IDs and reset token are filled in
+/// (`tp_rest`): written out in numbers, so that another constant is another statement.
+pub open spec fn shipped_tp() -> quic::tp::SpecTp {
+    quic::tp::SpecTp {
+        max_idle_timeout: 30000,
+        max_udp_payload_size: 65527,
+        initial_max_data: 0x10_0000,
+        initial_max_stream_data_bidi_local: 0,
+        initial_max_stream_data_bidi_remote: 0x1_0000,
+        initial_max_stream_data_uni: 0x1_0000,
+        initial_max_streams_bidi: 100,
+        initial_max_streams_uni: 8,
+        ack_delay_exponent: 3,
+        max_ack_delay: 25,
+        disable_active_migration: true,
+        active_connection_id_limit: 2,
+        original_destination_connection_id: None,
+        stateless_reset_token: None,
+        initial_source_connection_id: None,
+        retry_source_connection_id: None,
+    }
+}
+
 /// `tp_ok` but for the source ID, for a life of `tp` and `od` that `h[at]` began: the two IDs that are the client's, and that all but
 /// the IDs and the reset token is the configuration's.
 #[verifier::opaque]
