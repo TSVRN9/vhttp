@@ -340,7 +340,7 @@ def critic():
     end = s.rindex('\n} // verus!')
     write(SHELL + '/gone_first.rs', s[:end].rstrip("\n") + "\n\n" + item + "\n" + s[end:])
     s = read(SHELL + '/critic/ended.rs')
-    write(SHELL + '/critic/ended.rs', s.replace('\nverus! {\n', '\nuse crate::gone_first::%s;\n\nverus! {\n' % moved, 1))
+    write(SHELL + '/critic/ended.rs', s.replace('\nverus! {\n', '\n#[cfg(verus_keep_ghost)]\nuse crate::gone_first::%s;\n\nverus! {\n' % moved, 1))
 
     # only the critic reads `lasts`, and Verus gives a dependent no spec fn that its own crate never mentions
     item = cut(SHELL + '/master/recovery.rs', 'lasts')

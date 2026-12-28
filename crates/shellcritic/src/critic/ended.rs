@@ -13,6 +13,7 @@ use quic::frame::SpecFrame;
 #[cfg(verus_keep_ghost)]
 use quic::payload::PacketKind;
 
+#[cfg(verus_keep_ghost)]
 use crate::gone_first::lemma_upto_bounds;
 
 verus! {
