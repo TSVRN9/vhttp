@@ -51,11 +51,11 @@ proof fn lemma_let_window(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, at:
 }
 
 #[verifier::spinoff_prover]
-proof fn lemma_window_fits(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, to: Addr, ps: Seq<SpecOutPacket>)
+proof fn lemma_window_fits(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, to: Addr, at: int, ps: Seq<SpecOutPacket>)
     requires
         window_let(h, cfg, l, a, to, ps),
     ensures
-        fits_in(h, cfg, l, to, a, ps),
+        fits_in(h, cfg, l, to, a, at, ps),
 {
     hide(losses_counted);
     hide(none_kept);
@@ -118,7 +118,7 @@ proof fn lemma_one_fits(h: Seq<Ev>, cfg: SpecConfig, l: Life, x: Addr, i: int)
     if let Act::Sent { at, ps, gens } = l.acts[i] {
         lemma_let_window(h, cfg, l, a, at, ps, gens);
         if weighs_any(h, at, ps) {
-            lemma_window_fits(h, cfg, l, a, ev_peer(h[at]), ps);
+            lemma_window_fits(h, cfg, l, a, ev_peer(h[at]), at, ps);
         }
         lemma_let_hushed(h, cfg, l, a, at, ps, gens);
         lemma_let_peer(h, cfg, l, a, at, ps, gens);
@@ -165,14 +165,15 @@ pub proof fn lemma_life_fits(h: Seq<Ev>, cfg: SpecConfig, l: Life)
 //# the packet is sent on a PTO timer expiration (see Section 6.2) or
 //# when entering recovery (see Section 7.3.2).
 /// A datagram that goes past the window while no probe may go is refused, of a client that stayed at one address; but for one that validates a
-/// path or brings HANDSHAKE_DONE, which the statement alone refuses (`critic::clauses`; carryover mm-path-window).
+/// path or brings HANDSHAKE_DONE at the last time its life sends, which the statement alone refuses (`critic::clauses`; carryover
+/// mm-path-window).
 pub proof fn lemma_past_window_rejects(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, j: int, m: int, x: Addr)
     requires
         0 <= j < ls.len(),
         0 <= m < ls[j].acts.len(),
         one_address(h, ls[j], x),
         ls[j].acts[m] matches Act::Sent { at, ps, .. } && weighs_any(h, at as int, ps) && flight_bytes(h, cfg, ls[j], ls[j].acts.take(m), x) + ps_flight(ps)
-            > cc(h, ls[j].acts.take(m), x).cwnd && !takes_reserve(ps),
+            > cc(h, ls[j].acts.take(m), x).cwnd && !(takes_reserve(ps) && no_later_send(h, ls[j], at as int)),
         probes(h, ls[j].acts.take(m)) == 0,
     ensures
         !recovery_proved(h, cfg, ls),

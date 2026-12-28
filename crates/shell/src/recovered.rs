@@ -168,7 +168,7 @@ proof fn lemma_chain_one(h: Seq<Ev>, a: Seq<Act>, p: SpecQuicServer, q: SpecQuic
 
 /// The history after `i` transmits of a unit is one of the acts done by then.
 #[verifier::spinoff_prover]
-proof fn lemma_chain_rec(old: SpecServer, c: ConnId, now: u64, new: SpecServer, chain: Seq<SpecQuicServer>, paths: Seq<PathId>, a: Seq<Act>, x: Rec,
+pub proof fn lemma_chain_rec(old: SpecServer, c: ConnId, now: u64, new: SpecServer, chain: Seq<SpecQuicServer>, paths: Seq<PathId>, a: Seq<Act>, x: Rec,
     gs: Seq<Seq<nat>>, i: int)
     requires
         sends_chain(old, c, now, new, chain, paths),
