@@ -48,7 +48,7 @@ impl Story {
 /// the datagram that began the connection too (`first_out::all_first_heard`), and of the client's Stateless Resets (`reset_out::all_resets_heard`).
 #[verifier::opaque]
 pub open spec fn accounted_by(h: Seq<Ev>, cfg: SpecConfig, y: Story) -> bool {
-    server_ok_run(h, cfg, y.run, y.units) && accounts_proved(h, cfg, y.ls) && same_lives(y.ls, y.whole()) && accounts_proved(h, cfg, y.whole()) && recovery_proved(h, cfg, y.whole()) && lives_told(h, cfg, y.ls) && lives_are(y.run, y.units, y.ls) && recovered(y.run, y.units, h, y.ls) && acts_logged(y.run, y.ls) && conns_told(
+    server_ok_run(h, cfg, y.run, y.units) && crate::flushed::polls_end(y.run, y.units, 0, y.units.len() as int) && accounts_proved(h, cfg, y.ls) && same_lives(y.ls, y.whole()) && accounts_proved(h, cfg, y.whole()) && recovery_proved(h, cfg, y.whole()) && lives_told(h, cfg, y.ls) && lives_are(y.run, y.units, y.ls) && recovered(y.run, y.units, h, y.ls) && acts_logged(y.run, y.ls) && conns_told(
         y.run,
         y.run.len() - 1,
         h,

@@ -125,24 +125,18 @@ proof fn lemma_none_uncounted(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>,
 
 /// A slot as a wait finds it has nothing in recovery's queue.
 #[verifier::spinoff_prover]
-pub proof fn lemma_queue_empty(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, k: int, c: ConnId, until: Option<u64>)
+pub proof fn lemma_queue_empty(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, k: int, c: ConnId)
     requires
         server_ok_run(h, cfg, run, units),
         0 <= k < units.len(),
-        units[k] matches Unit::Observe { e } && (e matches Ev::Clock { slept, .. } && slept == Some(until)),
+        crate::settled::slot_flushed(run[k], c),
         led_of(run, units, k).0.who.contains_key(c),
         run[k].slots[c].q.h3s.conn.v_phase_spec() is Open,
     ensures
         run[k].slots[c].q.h3s.conn.ld.now_state().v.backlog.len() == 0,
         !quic::api::recovery::rec_has_backlog(run[k].slots[c].q.h3s.conn.ld.now_state().v),
 {
-    let s = run[k];
-    lemma_waited(h, cfg, run, units, k);
-    lemma_read_state(h, cfg, run, units, k, c, until);
-    assert(!crate::units::work_due(s.slots[c].q));
-    assert(crate::settled::owes_none(s.slots[c].q)) by {
-        reveal(crate::settled::clocked_ok);
-    }
+    reveal(crate::settled::slot_flushed);
     reveal(crate::units::work_due);
     reveal(crate::settled::owes_none);
 }
@@ -188,11 +182,11 @@ pub proof fn lemma_run_len(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, un
 }
 
 /// The controller has taken all, by the history as it was at the wait.
-proof fn lemma_settled_at(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ls: Seq<Life>, k: int, c: ConnId, x: Addr, until: Option<u64>)
+proof fn lemma_settled_at(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ls: Seq<Life>, k: int, c: ConnId, x: Addr)
     requires
         server_ok_run(h, cfg, run, units),
         0 <= k < units.len(),
-        units[k] matches Unit::Observe { e } && (e matches Ev::Clock { slept, .. } && slept == Some(until)),
+        crate::settled::slot_flushed(run[k], c),
         tps_as(led_of(run, units, k).0, ls),
         led_of(run, units, k).0.who.contains_key(c),
         run[k].slots[c].q.h3s.conn.v_phase_spec() is Open,
@@ -208,7 +202,7 @@ proof fn lemma_settled_at(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, uni
     let (r2, u2) = cut(run, units, k);
     lemma_cut_home(h, cfg, run, units, k, c, x);
     lemma_seen_all(g, cfg, ls, r2, u2, k, c, x);
-    lemma_queue_empty(h, cfg, run, units, k, c, until);
+    lemma_queue_empty(h, cfg, run, units, k, c);
     assert forall|i: int| 0 <= i < pkts(g, a).len() implies !uncounted(g, cfg, l, a, #[trigger] pkts(g, a)[i]) by {
         lemma_none_uncounted(g, cfg, l, a, s.slots[c].q.h3s.conn.ld, s.slots[c].addrs, x, i);
     }
@@ -223,11 +217,11 @@ spec fn hs_probed(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>) -> bool {
 
 /// A probe that is due went out, by the history as it was at the wait.
 #[verifier::spinoff_prover]
-proof fn lemma_probed_at(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ls: Seq<Life>, k: int, c: ConnId, x: Addr, until: Option<u64>)
+proof fn lemma_probed_at(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ls: Seq<Life>, k: int, c: ConnId, x: Addr)
     requires
         server_ok_run(h, cfg, run, units),
         0 <= k < units.len(),
-        units[k] matches Unit::Observe { e } && (e matches Ev::Clock { slept, .. } && slept == Some(until)),
+        crate::settled::slot_flushed(run[k], c),
         tps_as(led_of(run, units, k).0, ls),
         led_of(run, units, k).0.who.contains_key(c),
         run[k].slots[c].q.h3s.conn.v_phase_spec() is Open,
@@ -243,11 +237,13 @@ proof fn lemma_probed_at(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, unit
     hide(server_ok_run);
     let (r2, u2) = cut(run, units, k);
     lemma_cut_home(h, cfg, run, units, k, c, x);
-    lemma_waited(h, cfg, run, units, k);
-    lemma_read_state(h, cfg, run, units, k, c, until);
     let q = run[k].slots[c].q;
+    assert(run[k].slots.contains_key(c) && crate::dropped::slot_sound(run[k].slots[c].q)) by {
+        reveal(crate::settled::slot_flushed);
+    }
+    crate::slept::lemma_view_slot(h, cfg, run, units, k, c);
     assert(crate::home_road::slot_waits(q)) by {
-        reveal(crate::settled::clocked_ok);
+        reveal(crate::settled::slot_flushed);
         reveal(crate::settled::owes_none);
         assert(crate::settled::owes_none(q));
         quic::api_spec::conn_vocab::unfold::lemma_unfold_v_phase_spec(q.h3s.conn);
@@ -271,7 +267,7 @@ proof fn lemma_taken_at(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units
     requires
         server_ok_run(h, cfg, run, units),
         0 <= k < units.len(),
-        slept_at(units, k) is Some,
+        crate::settled::slot_flushed(run[k], c),
         led_of(run, units, k).0.who.contains_key(c),
         run[k].slots[c].q.h3s.conn.v_phase_spec() is Open,
     ensures
@@ -285,7 +281,12 @@ proof fn lemma_taken_at(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units
     assert(0 <= j < w.ls.len() && s.slots.contains_key(c)) by {
         assert(w.who.dom().contains(c));
     }
-    lemma_used_at(h, cfg, run, units, k, c);
+    crate::owed::lemma_slot_known(h, cfg, run, units, k, c);
+    crate::used::lemma_cfg_at(h, cfg, run, units, k);
+    crate::used::lemma_all_pumped(h, cfg, run, units, k);
+    crate::why_run::lemma_led_known(h, cfg, run, units, k);
+    crate::used::lemma_flushed_idle(s, w, c);
+    lemma_idle_used(s.hist, cfg, w.ls[j], s.slots[c].q);
     lemma_wholes_upto(h, cfg, run, units, k, k);
     assert(strip(a) == strip(b) && starts(a) && starts(b)) by {
         reveal(wholes);
@@ -303,15 +304,15 @@ proof fn lemma_duties(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, until: 
         owes_probe(a, PacketKind::OneRtt) ==> spent(h, cfg, l, a),
         hs_probed(h, cfg, l, a),
         crate::rest_held::none_owed(h, cfg, l, a),
-        crate::home_wake::woken(h, cfg, l, a, until),
         crate::rest_echo::echoes_quiet(h, cfg, l, a),
     ensures
-        rested_ok(h, cfg, l, a, until),
+        crate::home_wake::woken(h, cfg, l, a, until) ==> rested_ok(h, cfg, l, a, until),
+        forall|d: Duty| lifted(h, cfg, l, a, d) && !(d is Wake) ==> !#[trigger] owes(h, cfg, l, a, until, d),
 {
     lemma_taken_unused(h, cfg, l, a, until);
     reveal(none_unused);
     reveal(rested_ok);
-    assert forall|d: Duty| lifted(h, cfg, l, a, d) implies !#[trigger] owes(h, cfg, l, a, until, d) by {
+    assert forall|d: Duty| lifted(h, cfg, l, a, d) && (d is Wake ==> crate::home_wake::woken(h, cfg, l, a, until)) implies !#[trigger] owes(h, cfg, l, a, until, d) by {
         match d {
             Duty::Settle(i) => {
                 reveal(none_unsettled);
@@ -410,7 +411,8 @@ proof fn lemma_rested_at(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, unit
         server_ok_run(h, cfg, run, units),
         crate::flushed::polls_end(run, units, 0, units.len() as int),
         0 <= k < units.len(),
-        units[k] matches Unit::Observe { e } && (e matches Ev::Clock { slept, .. } && slept == Some(until)),
+        crate::settled::slot_flushed(run[k], c),
+        units[k] is Observe,
         tps_as(led_of(run, units, k).0, ls),
         crate::home_sent::outs_as(led_of(run, units, k).0, ls),
         crate::home_begun::begun_as(led_of(run, units, k).0, ls),
@@ -419,27 +421,35 @@ proof fn lemma_rested_at(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, unit
         crate::home_streams::fed(cfg, run[k].slots[c].q),
         stayed(h, led_of(run, units, k).0, led_of(run, units, k).0.who[c], x),
     ensures
-        rested_ok(run[k].hist, cfg, ls[led_of(run, units, k).0.who[c]], whole_of(run, units, k)[led_of(run, units, k).0.who[c]], until),
+        ({
+            let j = led_of(run, units, k).0.who[c];
+            let (g, l, a) = (run[k].hist, ls[j], whole_of(run, units, k)[j]);
+            &&& crate::settled::slot_waited(run[k], c, until) ==> rested_ok(g, cfg, l, a, until)
+            &&& forall|d: Duty| lifted(g, cfg, l, a, d) && !(d is Wake) ==> !#[trigger] owes(g, cfg, l, a, until, d)
+        }),
 {
     hide(server_ok_run);
     let j = led_of(run, units, k).0.who[c];
-    lemma_settled_at(h, cfg, run, units, ls, k, c, x, until);
+    lemma_settled_at(h, cfg, run, units, ls, k, c, x);
     lemma_taken_at(h, cfg, run, units, k, c);
-    lemma_probed_at(h, cfg, run, units, ls, k, c, x, until);
-    crate::rest_held::lemma_held_at(h, cfg, run, units, ls, k, c, x, until);
-    crate::home_wake::lemma_woken_at(h, cfg, run, units, ls, k, c, x, until);
-    crate::rest_echo::lemma_echo_quiet_at(h, cfg, run, units, ls, k, c, x, until);
+    lemma_probed_at(h, cfg, run, units, ls, k, c, x);
+    crate::rest_held::lemma_held_at(h, cfg, run, units, ls, k, c, x);
+    if crate::settled::slot_waited(run[k], c, until) {
+        crate::home_wake::lemma_woken_at(h, cfg, run, units, ls, k, c, x, until);
+    }
+    crate::rest_echo::lemma_echo_quiet_at(h, cfg, run, units, ls, k, c, x);
     lemma_duties(run[k].hist, cfg, ls[j], whole_of(run, units, k)[j], until);
 }
 
 /// ... `ts` are lives whose beginnings the history tells.
-proof fn lemma_rested_told(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ts: Seq<Life>, ls: Seq<Life>, k: int, c: ConnId, x: Addr, until: Option<u64>)
+pub proof fn lemma_rested_told(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ts: Seq<Life>, ls: Seq<Life>, k: int, c: ConnId, x: Addr, until: Option<u64>)
     requires
         server_ok_run(h, cfg, run, units),
         crate::flushed::polls_end(run, units, 0, units.len() as int),
         lives_told(h, cfg, ts),
         0 <= k < units.len(),
-        units[k] matches Unit::Observe { e } && (e matches Ev::Clock { slept, .. } && slept == Some(until)),
+        crate::settled::slot_flushed(run[k], c),
+        units[k] is Observe,
         tps_as(led_of(run, units, k).0, ts),
         tps_as(led_of(run, units, k).0, ls),
         crate::home_sent::outs_as(led_of(run, units, k).0, ls),
@@ -448,10 +458,15 @@ proof fn lemma_rested_told(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, un
         run[k].slots[c].q.h3s.conn.v_phase_spec() is Open,
         stayed(h, led_of(run, units, k).0, led_of(run, units, k).0.who[c], x),
     ensures
-        rested_ok(run[k].hist, cfg, ls[led_of(run, units, k).0.who[c]], whole_of(run, units, k)[led_of(run, units, k).0.who[c]], until),
+        ({
+            let j = led_of(run, units, k).0.who[c];
+            let (g, l, a) = (run[k].hist, ls[j], whole_of(run, units, k)[j]);
+            &&& crate::settled::slot_waited(run[k], c, until) ==> rested_ok(g, cfg, l, a, until)
+            &&& forall|d: Duty| lifted(g, cfg, l, a, d) && !(d is Wake) ==> !#[trigger] owes(g, cfg, l, a, until, d)
+        }),
 {
     hide(server_ok_run);
-    crate::home_streams::lemma_fed_at(h, cfg, run, units, ts, ls, k, c, x, until);
+    crate::home_streams::lemma_fed_at(h, cfg, run, units, ts, ls, k, c, x);
     lemma_rested_at(h, cfg, run, units, ls, k, c, x, until);
 }
 
@@ -501,6 +516,7 @@ pub proof fn lemma_rests(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, unit
                 lemma_stayed_at(h, cfg, run, units, ls, k, n, j, x);
                 crate::home_sent::lemma_outs_at(h, cfg, run, units, ls, k, n);
                 crate::home_begun::lemma_begun_at(h, cfg, run, units, ls, k, n);
+                lemma_read_state(h, cfg, run, units, k, c, until);
                 lemma_rested_told(h, cfg, run, units, ts, ls, k, c, x, until);
                 crate::home_tally::lemma_hist_in(h, cfg, run, units, k);
                 assert(h.take(at) =~= run[k].hist);
@@ -699,6 +715,7 @@ pub proof fn lemma_rests_everywhere(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecSe
                     }
                     lemma_tps_back(h, cfg, run, units, ts, k, n);
                     crate::home_sent::lemma_outs_at(h, cfg, run, units, ls, k, n);
+                    lemma_read_state(h, cfg, run, units, k, c, until);
                     lemma_rested_told(h, cfg, run, units, ts, ls, k, c, x, until);
                 }
             }

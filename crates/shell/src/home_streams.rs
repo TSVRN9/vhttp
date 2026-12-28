@@ -296,12 +296,12 @@ proof fn lemma_fed_of(cfg: SpecConfig, q: SpecQuicServer)
 }
 
 /// `fed` at the wait of unit `k`.
-pub proof fn lemma_fed_at(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ts: Seq<Life>, ls: Seq<Life>, k: int, c: ConnId, x: Addr, until: Option<u64>)
+pub proof fn lemma_fed_at(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ts: Seq<Life>, ls: Seq<Life>, k: int, c: ConnId, x: Addr)
     requires
         server_ok_run(h, cfg, run, units),
         lives_told(h, cfg, ts),
         0 <= k < units.len(),
-        units[k] matches Unit::Observe { e } && (e matches Ev::Clock { slept, .. } && slept == Some(until)),
+        crate::settled::slot_flushed(run[k], c),
         tps_as(led_of(run, units, k).0, ts),
         tps_as(led_of(run, units, k).0, ls),
         led_of(run, units, k).0.who.contains_key(c),
@@ -311,9 +311,13 @@ pub proof fn lemma_fed_at(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, uni
         fed(cfg, run[k].slots[c].q),
 {
     hide(server_ok_run);
-    lemma_read_state(h, cfg, run, units, k, c, until);
-    assert(slept_at(units, k) == Some(until));
-    lemma_idle_at(h, cfg, run, units, k, c);
+    let q = run[k].slots[c].q;
+    assert(run[k].slots.contains_key(c) && crate::dropped::slot_sound(run[k].slots[c].q)) by {
+        reveal(crate::settled::slot_flushed);
+    }
+    crate::used::lemma_all_pumped(h, cfg, run, units, k);
+    crate::why_run::lemma_led_known(h, cfg, run, units, k);
+    crate::used::lemma_flushed_idle(run[k], led_of(run, units, k).0, c);
     lemma_ours_at(h, cfg, run, units, ts, ls, k, c, x);
     lemma_took_at(h, cfg, run, units, k, c, x);
     lemma_fed_of(cfg, run[k].slots[c].q);

@@ -237,7 +237,7 @@ proof fn lemma_probe_by(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, r: Ld
 /// The wait ended by each space's part of the loss detection timer.
 proof fn lemma_part_by(s: SpecServer, c: ConnId, until: Option<u64>, k: PacketKind)
     requires
-        crate::settled::clocked_ok(s, Some(until)),
+        crate::settled::slot_waited(s, c, until),
         s.slots.contains_key(c),
         s.slots[c].q.h3s.conn.v_phase_spec() is Open,
     ensures
@@ -252,8 +252,9 @@ proof fn lemma_part_by(s: SpecServer, c: ConnId, until: Option<u64>, k: PacketKi
     lemma_unfold_v_phase_spec(v);
     lemma_unfold_v_timers_cover(v, r);
     lemma_unfold_v_rs_term(v, k);
-    assert(crate::settled::owes_none(s.slots[c].q) && slept_ok(s, Some(until)) && armed(s, c)) by {
-        reveal(crate::settled::clocked_ok);
+    assert(crate::settled::owes_none(s.slots[c].q) && armed(s, c) && (timer_of(s, c) matches Some(t) ==> until matches Some(u) && u <= t)) by {
+        reveal(crate::settled::slot_waited);
+        reveal(crate::settled::slot_flushed);
     }
     assert(v.rs == Some(v.ld.now_state().v)) by {
         reveal(crate::settled::owes_none);
@@ -334,7 +335,7 @@ pub open spec fn early_free(v: SpecConn) -> bool {
 pub open spec fn slot_wakes(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, s: SpecServer, c: ConnId, until: Option<u64>, x: Addr) -> bool {
     let q = s.slots[c].q;
     let v = q.h3s.conn;
-    &&& crate::settled::clocked_ok(s, Some(until)) && s.slots.contains_key(c) && v.v_phase_spec() is Open && crate::dropped::slot_sound(q)
+    &&& crate::settled::slot_waited(s, c, until) && s.slots.contains_key(c) && v.v_phase_spec() is Open && crate::dropped::slot_sound(q)
     &&& seen_all(h, cfg, l, a, v.ld, s.slots[c].addrs, x)
     &&& top_named(frames_in(h, a), PacketKind::OneRtt) is None ==> v.ld.now_state().v.loss_time[2] is None
     &&& top_named(frames_in(h, a), PacketKind::Handshake) is None ==> v.ld.now_state().v.loss_time[1] is None
@@ -478,7 +479,7 @@ proof fn lemma_view_wakes(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<S
         led_of(run, units, k).0.who.contains_key(c),
         run[k].slots[c].q.h3s.conn.v_phase_spec() is Open,
         stayed(h, led_of(run, units, k).0, led_of(run, units, k).0.who[c], x),
-        crate::settled::clocked_ok(run[k], Some(until)),
+        crate::settled::slot_waited(run[k], c, until),
         run[k].slots.contains_key(c),
         crate::dropped::slot_sound(run[k].slots[c].q),
         crate::slot_paths::slot_on_paths(run[k].slots[c]),
@@ -508,7 +509,8 @@ proof fn lemma_view_wakes(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<S
         lemma_unnamed(h, cfg, l, s.slots[c], a, s.last_now, x, PacketKind::Handshake);
     }
     assert(slot_waits(q)) by {
-        reveal(crate::settled::clocked_ok);
+        reveal(crate::settled::slot_waited);
+        reveal(crate::settled::slot_flushed);
         reveal(crate::settled::owes_none);
         assert(crate::settled::owes_none(q));
         lemma_unfold_v_phase_spec(v);
@@ -554,7 +556,7 @@ proof fn lemma_view_wakes(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<S
 #[verifier::spinoff_prover]
 proof fn lemma_ack_part(s: SpecServer, c: ConnId, until: Option<u64>, j: int)
     requires
-        crate::settled::clocked_ok(s, Some(until)),
+        crate::settled::slot_waited(s, c, until),
         s.slots.contains_key(c),
         s.slots[c].q.h3s.conn.v_phase_spec() is Open,
         crate::dropped::slot_sound(s.slots[c].q),
@@ -572,8 +574,9 @@ proof fn lemma_ack_part(s: SpecServer, c: ConnId, until: Option<u64>, j: int)
     let r = timer_of(s, c);
     lemma_unfold_v_phase_spec(v);
     lemma_unfold_v_timers_cover(v, r);
-    assert(slept_ok(s, Some(until)) && armed(s, c)) by {
-        reveal(crate::settled::clocked_ok);
+    assert(armed(s, c) && (timer_of(s, c) matches Some(t) ==> until matches Some(u) && u <= t)) by {
+        reveal(crate::settled::slot_waited);
+        reveal(crate::settled::slot_flushed);
     }
     lemma_sound_told(s.slots[c].q);
     assert(quic::api::conn::conn_inv(v) && acks_tied(v)) by {
@@ -690,7 +693,7 @@ proof fn lemma_view_acks(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<Sp
         led_of(run, units, k).0.who.contains_key(c),
         run[k].slots[c].q.h3s.conn.v_phase_spec() is Open,
         stayed(h, led_of(run, units, k).0, led_of(run, units, k).0.who[c], x),
-        crate::settled::clocked_ok(run[k], Some(until)),
+        crate::settled::slot_waited(run[k], c, until),
         run[k].slots.contains_key(c),
         crate::dropped::slot_sound(run[k].slots[c].q),
         crate::slot_paths::slot_on_paths(run[k].slots[c]),
@@ -725,7 +728,7 @@ proof fn lemma_view_hs_acks(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq
         led_of(run, units, k).0.who.contains_key(c),
         run[k].slots[c].q.h3s.conn.v_phase_spec() is Open,
         stayed(h, led_of(run, units, k).0, led_of(run, units, k).0.who[c], x),
-        crate::settled::clocked_ok(run[k], Some(until)),
+        crate::settled::slot_waited(run[k], c, until),
         run[k].slots.contains_key(c),
         crate::dropped::slot_sound(run[k].slots[c].q),
         crate::slot_paths::slot_on_paths(run[k].slots[c]),
@@ -754,7 +757,7 @@ proof fn lemma_view_hs_acks(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq
 #[verifier::spinoff_prover]
 proof fn lemma_hs_ack_part(s: SpecServer, c: ConnId, until: Option<u64>, j: int)
     requires
-        crate::settled::clocked_ok(s, Some(until)),
+        crate::settled::slot_waited(s, c, until),
         s.slots.contains_key(c),
         crate::dropped::slot_sound(s.slots[c].q),
         ({
@@ -771,8 +774,9 @@ proof fn lemma_hs_ack_part(s: SpecServer, c: ConnId, until: Option<u64>, j: int)
     let r = timer_of(s, c);
     lemma_unfold_v_phase_spec(v);
     lemma_unfold_v_timers_cover(v, r);
-    assert(slept_ok(s, Some(until)) && armed(s, c)) by {
-        reveal(crate::settled::clocked_ok);
+    assert(armed(s, c) && (timer_of(s, c) matches Some(t) ==> until matches Some(u) && u <= t)) by {
+        reveal(crate::settled::slot_waited);
+        reveal(crate::settled::slot_flushed);
     }
     lemma_sound_told(s.slots[c].q);
     assert(quic::api::conn::conn_inv(v) && acks_tied(v)) by {
@@ -787,8 +791,8 @@ proof fn lemma_hs_ack_part(s: SpecServer, c: ConnId, until: Option<u64>, j: int)
 pub proof fn lemma_woken_at(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ls: Seq<Life>, k: int, c: ConnId, x: Addr, until: Option<u64>)
     requires
         server_ok_run(h, cfg, run, units),
-        0 <= k < units.len(),
-        units[k] matches Unit::Observe { e } && (e matches Ev::Clock { slept, .. } && slept == Some(until)),
+        0 <= k <= units.len(),
+        crate::settled::slot_waited(run[k], c, until),
         tps_as(led_of(run, units, k).0, ls),
         led_of(run, units, k).0.who.contains_key(c),
         run[k].slots[c].q.h3s.conn.v_phase_spec() is Open,
@@ -802,7 +806,11 @@ pub proof fn lemma_woken_at(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, u
     let (l, a) = (ls[j], whole_of(run, units, k)[j]);
     let (r2, u2) = cut(run, units, k);
     lemma_cut_home(h, cfg, run, units, k, c, x);
-    lemma_read_state(h, cfg, run, units, k, c, until);
+    assert(run[k].slots.contains_key(c) && crate::dropped::slot_sound(run[k].slots[c].q)) by {
+        reveal(crate::settled::slot_waited);
+        reveal(crate::settled::slot_flushed);
+    }
+    crate::slept::lemma_view_slot(h, cfg, run, units, k, c);
     lemma_view_wakes(g, cfg, ls, r2, u2, k, c, x, until);
     reveal(woken);
     reveal(timer_at);
