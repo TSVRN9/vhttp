@@ -244,7 +244,7 @@ pub proof fn lemma_renewed_sent(n: LdRun, i: int)
 }
 
 /// One event takes the history on.
-proof fn lemma_ev_grew(o: RecSt, n: RecSt, e: RxRecEv, path: PathId, packets: Seq<SpecPlain>, now: u64, tp: AckTp)
+pub proof fn lemma_ev_grew(o: RecSt, n: RecSt, e: RxRecEv, path: PathId, packets: Seq<SpecPlain>, now: u64, tp: AckTp)
     requires
         rx_rec_ev_ok(o, n, e, path, packets, now, tp),
     ensures
