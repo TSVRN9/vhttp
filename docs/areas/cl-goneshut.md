@@ -42,11 +42,16 @@ every history not marked proved.
 | A handshake TLS failed, outside `closed_by_tls` | left | `gone_tls` (below) |
 | The client's reset token | left | `cl-gone2` |
 
-**A held close that goes out late (read off the code, not tested).** `Lifecycle::enter_closing` sets the deadline, `on_close_sent` leaves it. A
-server asked to stop while the amplification limit holds its close (a client with a long first flight from us) starts three PTOs then; a datagram of
-the client's makes room, the close goes at a later time, and the state still goes at the old deadline. `end_at` counts from the first act after which
-the connection is `ending`, and for a reason that need not close that is the datagram with the close, so `gone_ok` is false; `shut_unsaid` asks that
-nothing was sent. The fix that keeps the statement: the first CONNECTION_CLOSE restarts the closing deadline (lawful: RFC 9000 §10.2 "at least").
+**A held close that goes out late (open; reproduced on `quic::Connection`, not fixed).** `Lifecycle::enter_closing` sets the deadline, `on_close_sent`
+leaves it. A server asked to stop while the amplification limit holds its close starts three PTOs then; a datagram of the client's makes room, the
+close goes, and the state still goes at the old deadline (measured: stop at 1 ms, deadline 3.073 s, close sent at 2.973 s, deadline unchanged).
+`end_at` counts from the first act after which the connection is `ending`, and for a reason that need not close that is the datagram with the
+close, so `gone_ok` is false; `shut_unsaid` asks that nothing was sent. Keeping the state longer is lawful (RFC 9000 §10.2 "at least"), but:
+
+- quic ensures the closing period's end fixed once it begins (`lifecycle::shut_went`: same phase, same deadline; used by `conn_shut`,
+  `quictls::shut`). Restarting it at the first close weakens that to "not earlier, and only with the first close".
+- it may not restart for a reason that must close: `end_at` counts from the packet then, and `due_at` asks to wake by it, so a later deadline breaks
+  `asleep_ok`. The server needs to know whether the reason it closes for is one it need not close for (stop, a `may_close` rule).
 
 ## Left of a failed handshake (still excused)
 
