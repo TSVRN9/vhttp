@@ -1177,17 +1177,16 @@ pub proof fn lemma_counted_upto(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run:
     }
 }
 
-/// A `Counted` act of acts that are judged takes a packet that left, counts, was decided and waits; of a space not discarded.
+/// A packet that the controller took had left before some act of those before: a `Counted` act was decided, and what was decided flew.
 #[verifier::spinoff_prover]
-proof fn lemma_taken_flown(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, m: int, k: PacketKind, pn: u64)
+proof fn lemma_counted_flew(h: Seq<Ev>, a: Seq<Act>, m: int, k: PacketKind, pn: u64) -> (i: int)
     requires
         0 <= m < a.len(),
         a[m] matches Act::Counted { k: k2, pn: n, .. } && k2 == k && n == pn,
         all_judged(h, a),
-        apart_all(pkts(h, a.take(m))),
-        !discarded(h, cfg, l, a.take(m), k),
     ensures
-        to_count(h, cfg, l, a.take(m), k, pn),
+        0 <= i < m,
+        flew(h, a.take(i), k, pn),
 {
     let b = a.take(m);
     assert(judged(h, b, a[m])) by {
@@ -1199,11 +1198,27 @@ proof fn lemma_taken_flown(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, m:
         choose|i: int| 0 <= i < b.len() && ((#[trigger] b[i]) matches Act::Lost { k: k2, pn: n, .. } && k2 == k && n == pn)
     };
     assert(a[i] == b[i]);
-    let c = a.take(i);
-    assert(judged(h, c, a[i])) by {
+    assert(judged(h, a.take(i), a[i])) by {
         reveal(all_judged);
     }
-    assert(flew(h, c, k, pn));
+    i
+}
+
+/// A packet that had left before the first `i` of acts whose packets are apart, its space kept, is one to take.
+#[verifier::spinoff_prover]
+proof fn lemma_flew_to_count(h: Seq<Ev>, cfg: SpecConfig, l: Life, b: Seq<Act>, i: int, k: PacketKind, pn: u64)
+    requires
+        0 <= i <= b.len(),
+        flew(h, b.take(i), k, pn),
+        !is_counted(b, k, pn),
+        is_acked(b, k, pn) || is_lost(b, k, pn),
+        apart_all(pkts(h, b)),
+        !discarded(h, cfg, l, b, k),
+    ensures
+        to_count(h, cfg, l, b, k, pn),
+{
+    hide(discarded);
+    let c = b.take(i);
     let f = choose|f: int| 0 <= f < crate::recs::flights(h, c).len() && (#[trigger] crate::recs::flights(h, c)[f]).p.kind == k
         && crate::recs::flights(h, c)[f].p.pn == pn && quic::api_spec::ld_sent::elic(crate::recs::flights(h, c)[f].p);
     let x = lemma_flown_pkt(h, c, f);
@@ -1214,6 +1229,27 @@ proof fn lemma_taken_flown(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, m:
     }
     crate::settling::lemma_found(pkts(h, b), x);
     reveal(to_count);
+}
+
+#[verifier::spinoff_prover]
+proof fn lemma_taken_flown(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, m: int, k: PacketKind, pn: u64)
+    requires
+        0 <= m < a.len(),
+        a[m] matches Act::Counted { k: k2, pn: n, .. } && k2 == k && n == pn,
+        all_judged(h, a),
+        apart_all(pkts(h, a.take(m))),
+        !discarded(h, cfg, l, a.take(m), k),
+    ensures
+        to_count(h, cfg, l, a.take(m), k, pn),
+{
+    hide(discarded);
+    let b = a.take(m);
+    assert(judged(h, b, a[m])) by {
+        reveal(all_judged);
+    }
+    let i = lemma_counted_flew(h, a, m, k, pn);
+    assert(b.take(i) =~= a.take(i));
+    lemma_flew_to_count(h, cfg, l, b, i, k, pn);
 }
 
 /// Every `Counted` act of `a` takes a packet that the controller had yet to take.
