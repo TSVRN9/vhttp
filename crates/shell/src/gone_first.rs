@@ -769,6 +769,12 @@ proof fn lemma_run_first(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, unit
     assert(ls[j].tp == w.ls[j].tp);
     lemma_unit_first(h, cfg, ls[j], run[m], units[m], run[m + 1], w, w1, fs, c, j, x, v);
     assert(w.ls[j].acts.len() > 0);
+    assert(!crate::judged_run::ends_here(run[m], units[m], run[m + 1], w1, j)) by {
+        if units[m] is Transmit && v < w1.ls[j].acts.len() {
+            crate::home_end::lemma_transmit_acts(h, cfg, run, units, m, j);
+            assert(w1.ls[j].acts[v] is Sent);
+        }
+    }
     lemma_ender_whole(h, cfg, run, units, m, c, j);
     lemma_unit_of(h, cfg, run, units, m);
     lemma_quiet_now(run[m], units[m], run[m + 1]);
