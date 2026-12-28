@@ -131,7 +131,7 @@ proof fn lemma_chain_closes(old: SpecServer, slot: ConnId, now: u64, new: SpecSe
     }
 }
 
-proof fn lemma_transmit_closes(old: SpecServer, slot: ConnId, now: u64, new: SpecServer)
+pub proof fn lemma_transmit_closes(old: SpecServer, slot: ConnId, now: u64, new: SpecServer)
     requires
         sent_ok(old, slot, now, new),
         !(old.slots[slot].q.h3s.conn.v_phase_spec() is Open),

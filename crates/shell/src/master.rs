@@ -1306,6 +1306,7 @@ pub open spec fn accounts_proved(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>) -> 
     &&& forall|j: int| 0 <= j < ls.len() ==> gone_known(h, cfg, #[trigger] ls[j])
     &&& forall|j: int| 0 <= j < ls.len() ==> crate::spent::dgrams_unspent(h, cfg, #[trigger] ls[j])
     &&& forall|j: int| 0 <= j < ls.len() ==> dgrams_spun(#[trigger] ls[j])
+    &&& forall|j: int| 0 <= j < ls.len() ==> resets_unreplied(#[trigger] ls[j])
     &&& forall|j: int| 0 <= j < ls.len() ==> stays_home(h, #[trigger] ls[j])
     &&& forall|j: int| 0 <= j < ls.len() ==> closes_first(h, cfg, #[trigger] ls[j]) && closes_timely(h, cfg, ls[j]) && theirs_last(h, cfg, ls[j]) && resets_last(ls[j])
     &&& forall|j: int| 0 <= j < ls.len() ==> refused_live(h, cfg, #[trigger] ls[j])

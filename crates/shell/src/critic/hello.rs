@@ -495,6 +495,7 @@ proof fn lemma_hello_accounts(h: Seq<Ev>, cfg: SpecConfig, l: Life, ls: Seq<Life
         woken_by(h, cfg, l),
         l.acts.len() > 0 && born(l) == 3,
         dgrams_spun(l),
+        resets_unreplied(l),
     ensures
         accounts(h, cfg, ls),
 {
@@ -612,6 +613,7 @@ proof fn lemma_good_first(h: Seq<Ev>, cfg: SpecConfig, l: Life, ls: Seq<Life>, p
     crate::critic::slept::lemma_no_wait(h, cfg, l);
     assert(gone_known(h, cfg, l) && gone_waited(h, cfg, l) && gone_kept(h, cfg, l) && gone_took(h, cfg, l));
     crate::critic::asked::lemma_flat_spun(l);
+    crate::critic::asked::lemma_never_reset(l);
     lemma_hello_accounts(h, cfg, l, ls);
 }
 

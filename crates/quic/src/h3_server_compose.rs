@@ -98,10 +98,14 @@ pub proof fn lemma_h3s_composes_transmit(old: SpecH3Server, new: SpecH3Server, n
     requires
         conn_step_poll_transmit(old.conn, new.conn, now, r),
         h3s_conn_only(old, new),
+        crate::h3s_rejects::rejects_held(old.conn, old.emitted),
     ensures
         h3s_step_transmit(old, new, now, r),
 {
     reveal(h3s_step_transmit);
+    if let Some(d) = r {
+        crate::h3s_rejects::lemma_unsaid_sent(old.conn, new.conn, now, d, old.emitted);
+    }
 }
 
 /// `receive`: `pipeline::receive` on the connection (the pipeline's relation over `ConnApi`'s steps, pipe_step.rs),

@@ -202,6 +202,8 @@ send and recovery paths; parts of 9b/9c that do not touch them may go earlier. P
 | cl-dos | a refused Initial is answered with CONNECTION_REFUSED or INVALID_TOKEN (docs/areas/cl-dos.md); bind-maxconns closed, mem-per-address stays open | merged | cl-interop | 4e275f4e8 |
 | cl-rt4 | one spin bit for each connection ID, the draw's, over every life (`dgrams_spun`), and H3_REQUEST_REJECTED is never echoed; rt4-spin-free and rt4-rejected-echo closed | merged | cl-redteam | 4e383c7b2 |
 | cl-h3holes | a RESET_STREAM does not stand for an answer that is owed (`cuts_answer`; docs/rca/2026-12-28-owed-answer-reset.md); h3holes-rejected-unwritten opened | merged | cl-redteam | daf2c5401 |
+| cl-asleep2 | `lives_asleep_rest` leaves out what is proved at every clock read (`queued_duty`, `rested_duty`, `rest_credit`), `lifted` has the duties before the client's first Handshake packet (`early`), and a starved draw drops no datagram of a connection there (docs/rca/2026-12-28-starved-draw-drops-a-datagram.md); owes-uncounted closed, owes-pathless and unlucky-too-wide opened, moves-lift stays open | merged | cl-asleep | eaf6956e9 |
+| cl-close-resets | a reset token counts only from an address of its connection's paths (`shell_route`), a stream reset with H3_REQUEST_REJECTED has no reply over every life (`resets_unreplied`), and `resets_answered` leaves out a connection that was over and a datagram of which no key opens a packet, long headers too; reset-token-addr and cl-reset-corners narrowed | merged | cl-recvfix | 1f48947a0 |
 
 "design spec" is `docs/superpowers/specs/2026-10-27-verified-http3-design.md`; "Phase 9 spec" is
 `docs/superpowers/specs/2026-11-05-phase-9-acceptance-and-closes-design.md`; "audit" is `docs/audit-2026-11-09.md`.

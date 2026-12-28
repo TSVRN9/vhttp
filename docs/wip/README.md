@@ -1,0 +1,1 @@
+Superseded (cl-close-resets): both patches are history only. r1-snapshot.patch is in the tree as merged commits (R1, row reset-token-addr); fallthrough-lookup.patch is not needed. Do not apply either; the integrator may drop this directory.

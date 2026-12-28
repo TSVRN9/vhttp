@@ -307,7 +307,7 @@ proof fn lemma_state_datagram(old: SpecServer, d: Seq<u8>, from: Addr, now: u64,
     let (p, q) = (old.slots[c].q, new.slots[c].q);
     lemma_state_later(old.hist, now, x, new.hist, now, x, p.h3s.conn);
     let n = old.hist.len() as int;
-    match route_spec(old.route, d) {
+    match shell_route(old, d, from) {
         SpecRoute::Existing(e) => {
             assert(new.hist[n] == Ev::Recv { now, from, bytes: d });
             if e == c && delivered(old, c, d, from, now, rnd, new) {

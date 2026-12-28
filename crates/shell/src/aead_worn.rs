@@ -632,7 +632,7 @@ proof fn lemma_dgram_called(old: SpecServer, d: Seq<u8>, from: Addr, now: u64, r
         }),
 {
     let (p, q) = (old.slots[c].q, new.slots[c].q);
-    match route_spec(old.route, d) {
+    match shell_route(old, d, from) {
         SpecRoute::Existing(e) if e == c && delivered(old, c, d, from, now, rnd, new) => {
             let (path, ev) = choose|path: PathId, ev: Seq<AppEvent>|
                 path_of(old.slots[c], from, path, new.slots[c]) && #[trigger] receive_step(p, d, path, now, rnd, q, ev);
