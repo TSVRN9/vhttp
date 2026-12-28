@@ -761,7 +761,6 @@ pub open spec fn ripe_in(r: LdRun, i: int, j: int, e: SpecPathRtt, mad: u64) -> 
         &&& floored(r, v)
         &&& ordered(r.at(v))
         &&& r.at(v + 1).v.rtt[0] == (SpecPathRtt { min: r.at(v + 1).v.rtt[0].min, ..e })
-        &&& r.steps[v].act->Pump_mad == mad
     }
 }
 
@@ -939,7 +938,7 @@ proof fn lemma_lasting_declared(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act
     lemma_beside_rec(h, a, cs, r, fs, m, x);
     lemma_linked_more(a, cs, r, i);
     lemma_level_add(h, cfg, l, a, cs, x, e, mad);
-    assert(floored(r, i) && ordered(r.at(i)) && level(h, cfg, l, b, x, t.v.rtt[0], act->Pump_mad)) by {
+    assert(floored(r, i) && ordered(r.at(i)) && level(h, cfg, l, b, x, t.v.rtt[0], mad)) by {
         reveal(ripe_in);
         reveal(level);
     }
@@ -1296,7 +1295,6 @@ proof fn lemma_ripe_in(e: LdRun, r: LdRun, p: int, mad: u64)
         e.steps.len() <= p <= r.steps.len(),
         forall|v: int| e.steps.len() <= v < p ==> !((#[trigger] r.steps[v]).act is Named) && !(r.steps[v].act is Acked) && !(r.steps[v].act is Sample) && !(
         r.steps[v].act is Reset),
-        forall|v: int| e.steps.len() <= v < p ==> ((#[trigger] r.steps[v]).act matches LdAct::Pump { mad: m, .. } ==> m == mad),
         unpumped_from(r, p),
     ensures
         ripe_in(r, e.steps.len() as int, r.steps.len() as int, e.now_state().v.rtt[0], mad),
@@ -1307,7 +1305,6 @@ proof fn lemma_ripe_in(e: LdRun, r: LdRun, p: int, mad: u64)
         &&& floored(r, v)
         &&& ordered(r.at(v))
         &&& r.at(v + 1).v.rtt[0] == (SpecPathRtt { min: r.at(v + 1).v.rtt[0].min, ..e.now_state().v.rtt[0] })
-        &&& r.steps[v].act->Pump_mad == mad
     } by {
         assert(v < p) by {
             reveal(unpumped_from);
@@ -1446,7 +1443,7 @@ proof fn lemma_calm_ripe(e: LdRun, m: LdRun, r: LdRun, mad: u64)
         reveal(unpumped_from);
     }
     assert forall|v: int| e.steps.len() <= v < p implies !((#[trigger] r.steps[v]).act is Named) && !(r.steps[v].act is Acked) && !(r.steps[v].act is Sample)
-        && !(r.steps[v].act is Reset) && (r.steps[v].act matches LdAct::Pump { mad: g, .. } ==> g == mad) by {
+        && !(r.steps[v].act is Reset) by {
         reveal(calm);
         reveal(mads_by);
         assert(r.steps[v] == m.steps[v]);
