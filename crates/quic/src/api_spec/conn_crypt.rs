@@ -44,9 +44,15 @@ pub open spec fn conn_crypt(v: SpecConn) -> bool {
     crypt(v.crypto.ctx_i, v.crypto.ctx_h, v.ld)
 }
 
-/// The Handshake space's CRYPTO bytes are held in a stream that ends in no reset and no end (RFC 9000 §19.6).
+/// The Handshake space's CRYPTO bytes are held in a stream that ends in no reset and no end (RFC 9000 §19.6), and while the space is live
+/// all that was written may go, with no flow control (§7.5), and it is at most the queue's capacity.
 pub open spec fn ctx_sound(v: SpecConn) -> bool {
-    v.crypto.ctx_h.wf() && (v.live.live_h ==> v.crypto.ctx_h.reset_spec() is None && !v.crypto.ctx_h.fin_written_spec())
+    let c = v.crypto.ctx_h;
+    c.wf() && (v.live.live_h ==> {
+        &&& c.reset_spec() is None && !c.fin_written_spec()
+        &&& c.flush_point() == c.all_written().len() && c.max_spec() == wire::varint::VARINT_MAX
+        &&& c.all_written().len() <= crate::send_stream::CRYPTO_SEND_CAP
+    })
 }
 
 /// Each byte of the CRYPTO frames `fs` is acknowledged in space `s`.
