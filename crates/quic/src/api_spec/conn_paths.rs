@@ -194,12 +194,16 @@ pub proof fn lemma_stand(b: crate::path::Paths, a: crate::path::Paths, z: crate:
     }
 }
 
+/// The IDs of the entries `e`.
+pub open spec fn id_seq(e: Seq<crate::cid::PeerEntry>) -> Seq<Seq<u8>> {
+    e.map_values(|x: crate::cid::PeerEntry| x.1@)
+}
+
 /// The client's connection IDs are the same, but for which were used.
 pub open spec fn ids_stand(a: crate::cid::PeerCids, b: crate::cid::PeerCids) -> bool {
     &&& a.zero_len_spec() == b.zero_len_spec()
     &&& a.received_cids() == b.received_cids()
-    &&& a.entries().len() == b.entries().len()
-    &&& forall|i: int| 0 <= i < a.entries().len() ==> (#[trigger] a.entries()[i]).1@ == (#[trigger] b.entries()[i]).1@
+    &&& id_seq(a.entries()) == id_seq(b.entries())
 }
 
 /// `path_followed` lasts through a step that keeps the paths and the IDs.
@@ -222,7 +226,8 @@ pub proof fn lemma_followed_stand(a: crate::path::Paths, b: crate::path::Paths, 
             if super::home_ids::by_handshake(a, h) {
                 assert forall|i: int| 0 <= i < e.len() && #[trigger] super::cid_hist::cid_held(a, h, e[i].1@) && super::cid_hist::cid_once(rc, e[i].1@)
                     implies super::home_ids::with_proven(a, e[i].1@) by {
-                    assert(e[i].1@ == f[i].1@);
+                    assert(id_seq(e)[i] == e[i].1@ && id_seq(f).len() == f.len());
+                    assert(id_seq(f)[i] == f[i].1@);
                     assert(super::cid_hist::cid_held(a, h, f[i].1@));
                 }
             }

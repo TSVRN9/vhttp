@@ -8,6 +8,7 @@ use crate::api_spec::qs_kp::*;
 use crate::api_spec::qs_step::*;
 use crate::api_spec::qs_taken::*;
 use crate::api_spec::qs_view::*;
+use quic::api_spec::conn_paths::ids_stand;
 use quic::api_spec::conn_step::*;
 use quic::api_spec::conn_view::*;
 use quic::api_spec::followed::*;
