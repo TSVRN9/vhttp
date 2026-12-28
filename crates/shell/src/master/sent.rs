@@ -38,6 +38,32 @@ use quic::payload::PacketKind;
 
 verus! {
 
+/// Act `i` is a datagram whose packet `k` is a 1-RTT packet.
+pub open spec fn one_rtt_at(a: Seq<Act>, i: int, k: int) -> bool {
+    0 <= i < a.len() && a[i] is Sent && 0 <= k < a[i]->Sent_ps.len() && a[i]->Sent_ps[k].kind is OneRtt
+}
+
+//= https://www.rfc-editor.org/rfc/rfc9000#section-17.4
+//# Endpoints MUST disable their use of the spin bit for a random
+//# selection of at least one in every 16 network paths, or for one in
+//# every 16 connection IDs.
+/// The 1-RTT packets a life sent to one destination connection ID have one spin bit: what it says on a path is not the client's
+/// bit reflected, nor anything else that changes (the RECOMMENDED way: a random value chosen independently for each ID).
+#[verifier::opaque]
+pub open spec fn dgrams_spun(l: Life) -> bool {
+    forall|i: int, k: int, j: int, n: int|
+        #[trigger] one_rtt_at(l.acts, i, k) && #[trigger] one_rtt_at(l.acts, j, n) && l.acts[i]->Sent_ps[k].dcid == l.acts[j]->Sent_ps[n].dcid ==> l.acts[i]->Sent_ps[k].spin
+            == l.acts[j]->Sent_ps[n].spin
+}
+
+/// The same of datagrams by their packets.
+#[verifier::opaque]
+pub open spec fn spins_agree(s: Seq<Seq<SpecOutPacket>>) -> bool {
+    forall|i: int, k: int, j: int, n: int|
+        0 <= i < s.len() && 0 <= k < s[i].len() && 0 <= j < s.len() && 0 <= n < s[j].len() && (#[trigger] s[i][k]).kind is OneRtt && (#[trigger] s[j][n]).kind is OneRtt
+            && s[i][k].dcid == s[j][n].dcid ==> s[i][k].spin == s[j][n].spin
+}
+
 /// The bytes `ps` protect to (RFC 9001 §5.3, §5.4), one after another (RFC 9000 §12.2).
 pub open spec fn wire(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, ps: Seq<SpecOutPacket>, gens: Seq<nat>) -> Seq<u8>
     decreases ps.len(),

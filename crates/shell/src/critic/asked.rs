@@ -12,8 +12,6 @@ use quic::datagram::SpecOutPacket;
 use quic::frame::SpecFrame;
 #[cfg(verus_keep_ghost)]
 use quic::payload::PacketKind;
-#[cfg(verus_keep_ghost)]
-use quic::protect::protect_ok;
 
 verus! {
 
@@ -52,27 +50,43 @@ pub proof fn lemma_rejected_stop_cancelled(h: Seq<Ev>, cfg: SpecConfig, l: Life,
 {
 }
 
-/// `p` with the other spin bit.
-pub open spec fn spun(p: SpecOutPacket) -> SpecOutPacket {
-    SpecOutPacket { spin: !p.spin, ..p }
+//= https://www.rfc-editor.org/rfc/rfc9000#section-17.4
+//# Endpoints MUST disable their use of the spin bit for a random
+//# selection of at least one in every 16 network paths, or for one in
+//# every 16 connection IDs.
+/// RT4-3 (fixed): two 1-RTT packets to one destination connection ID with two spin bits, as of a server that reflects the client's.
+pub proof fn lemma_reflected_spin_rejects(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, j: int, i: int, k: int, x: int, y: int)
+    requires
+        0 <= j < ls.len(),
+        one_rtt_at(ls[j].acts, i, k) && one_rtt_at(ls[j].acts, x, y),
+        ls[j].acts[i]->Sent_ps[k].dcid == ls[j].acts[x]->Sent_ps[y].dcid,
+        ls[j].acts[i]->Sent_ps[k].spin != ls[j].acts[x]->Sent_ps[y].spin,
+    ensures
+        !accounts_proved(h, cfg, ls),
+{
+    reveal(dgrams_spun);
+    assert(!dgrams_spun(ls[j]));
 }
 
-//= https://www.rfc-editor.org/rfc/rfc9000#section-17.4
-//# Even when the spin bit is not disabled by the administrator, endpoints
-//# MUST disable their use of the spin bit for a random selection of at
-//# least one in every 16 network paths, or for one in every 16 connection
-//# IDs, in order to ensure that QUIC connections that disable the spin
-//# bit are commonly observed on the network.
-/// RT4-3 (open, `rt4-spin-free`): `packet_allowed` reads a packet's kind, numbers, IDs and frames, and `protect_ok` and
-/// `gen_ok` of it: none of them moves with the spin bit, so the bit may follow the client's on every path.
-pub proof fn lemma_any_spin(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, p: SpecOutPacket, g: nat)
+/// The near case is accepted: each destination connection ID may have its own bit.
+pub proof fn lemma_ids_spin_apart(l: Life, at: int, ps: Seq<SpecOutPacket>, gens: Seq<nat>)
+    requires
+        l.acts == seq![Act::Sent { at, ps, gens }],
+        forall|k: int, n: int| 0 <= k < ps.len() && 0 <= n < ps.len() && (#[trigger] ps[k]).dcid == (#[trigger] ps[n]).dcid ==> ps[k].spin == ps[n].spin,
     ensures
-        spun(p).spin != p.spin,
-        spun(p).kind == p.kind && spun(p).pn == p.pn && spun(p).pn_len == p.pn_len && spun(p).frames == p.frames,
-        spun(p).dcid == p.dcid && spun(p).scid == p.scid,
-        protect_ok(spun(p)) == protect_ok(p),
-        gen_ok(h, cfg, l, a, spun(p), g) == gen_ok(h, cfg, l, a, p, g),
+        dgrams_spun(l),
 {
+    reveal(dgrams_spun);
+}
+
+/// A life whose datagrams all have the bit zero.
+pub proof fn lemma_flat_spun(l: Life)
+    requires
+        forall|i: int, k: int| #[trigger] one_rtt_at(l.acts, i, k) ==> !l.acts[i]->Sent_ps[k].spin,
+    ensures
+        dgrams_spun(l),
+{
+    reveal(dgrams_spun);
 }
 
 //= https://www.rfc-editor.org/rfc/rfc9000#section-14.2

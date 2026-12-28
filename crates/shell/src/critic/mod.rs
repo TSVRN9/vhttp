@@ -98,7 +98,7 @@ pub mod used;
 #[cfg(verus_keep_ghost)]
 use crate::compose::explained;
 #[cfg(verus_keep_ghost)]
-use crate::master::{all_through, clocks, ev_peer, found_small, frames_in, high, times_in, was_replied, Act, Life, Res};
+use crate::master::{all_through, clocks, ev_peer, found_small, frames_in, high, one_rtt_at, times_in, was_replied, Act, Life, Res};
 #[cfg(verus_keep_ghost)]
 use quic::frame::SpecFrame;
 #[cfg(verus_keep_ghost)]
@@ -184,7 +184,10 @@ pub proof fn lemma_open_findings(
     if id % 4 == 0 && !all_through(h, w.1, id) && times_in(frames_in(h, w.1), rejected) > 0 && high(Seq::empty(), id) == 0 {
         asked::lemma_rejected_stop_cancelled(h, cfg, w.0, w.1, Seq::empty(), y.6, w.3.1, from, id, 0u64);
     }
-    asked::lemma_any_spin(h, cfg, w.0, w.1, w.4, 0);
+    if one_rtt_at(w.0.acts, 0, 0) && one_rtt_at(w.0.acts, 0, 1) && w.0.acts[0]->Sent_ps[0].dcid == w.0.acts[0]->Sent_ps[1].dcid && w.0.acts[0]->Sent_ps[0].spin
+        != w.0.acts[0]->Sent_ps[1].spin {
+        asked::lemma_reflected_spin_rejects(h, cfg, seq![w.0], 0, 0, 0, 0, 1);
+    }
     if h.len() > 0 && found_small(h, cfg, w.0, w.1, ev_peer(h[0])) && w.4.frames.len() > 0 && w.4.frames[0] == SpecFrame::Ping {
         asked::lemma_small_path_ping_rejects(h, cfg, w.0, w.1, 0, seq![w.4], seq![0nat], 0, 0);
     }

@@ -2276,11 +2276,11 @@ pub(super) proof fn lemma_step_poll_transmit(old: Connection, new: Connection, n
     ensures
         conn_step_poll_transmit(old.view_spec(), new.view_spec(), now, match r { Some(d) => Some(d@), None => None }),
 {
-    assert(crate::conn::log_spun(new.view_spec().out_log, new.view_spec().paths.spin)) by {
+    lemma_bridge_out_log();
+    assert(crate::conn::log_spun(new.view_spec().v_out_log(), new.view_spec().paths.spin)) by {
         reveal(super::parts::wf_went);
         assert(new.wf_went());
     }
-    lemma_bridge_out_log();
     lemma_bridge_transmit_ok();
     lemma_bridge_polled();
     lemma_bridge_phase_spec();
