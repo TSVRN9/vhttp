@@ -54,3 +54,10 @@ Checked at b53cf7e7e (with `origin/phase-srv-int` 355da8165 merged in): the shel
 on seed 0 (1108 obligations), and `shut_ticks`, `gone_first`, `act_ok` were run again on the other seeds after their last edits;
 `cargo test -p shell -p quic -p quictls` and the cheap gates pass. The whole shell crate has not been run on the merged tree.
 `mm-quits-settled` stays open in part.
+
+## mm-path-backoff (base `origin/phase-cl-pathact`)
+
+Ruling (RFC 9000 §8.2.4, 2026-12-28): a validation's timer is set when its PATH_CHALLENGE is sent, three times the larger of the current
+PTO and the new path's, without backoff, as `master::waits_until` has it. The server's table keeps that PTO (`Path::wait`); `path::expired`
+and `expiry` take none. `AmpEv::Asked` records it and `Expired` carries the same. `PATH_BYTES` is 240 (the field). Statement unchanged.
+RCA: docs/rca/2026-12-28-challenge-wait-moved-by-later-round-trips.md.
