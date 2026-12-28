@@ -335,7 +335,7 @@ proof fn lemma_call_known(b: bool, w: bool, old: SpecQuicServer, new: SpecQuicSe
         new.tls == old.tls,
         closes_aead(old, new) ==> w,
         old.h3s.conn.v_phase_spec() is Open && new.h3s.conn.v_phase_spec() is Closing ==> closing_with(new.h3s.conn, false, AEAD_LIMIT_REACHED)
-            || w && closing_with(new.h3s.conn, false, INTERNAL_ERROR) || exists|c: u64| #[trigger] closing_with(new.h3s.conn, true, c),
+            || exists|c: u64| #[trigger] closing_with(new.h3s.conn, true, c),
     ensures
         why_so(b, w, new),
         end_kept(old, new),

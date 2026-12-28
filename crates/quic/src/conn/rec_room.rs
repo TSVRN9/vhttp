@@ -534,12 +534,17 @@ impl Connection {
             final(self).rx_measure() <= old(self).rx_measure(),
             rs_freed(old(self).rs, final(self).rs),
             !final(self).room_short(),
+            // a round frees a record, so a table still full was left alone
+            final(self).rs.view().records_total >= MAX_RECORDS ==> *final(self) == *old(self),
             old(bud).n() - final(bud).n() <= c_free(),
     {
         proof {
             reveal(parts::wf_pn);
         }
         let ghost c0 = *self;
+        proof {
+            c0.rs.lemma_wf();
+        }
         self.free_step_b(Tracked(bud));
         let ghost c1 = *self;
         self.free_step_b(Tracked(bud));

@@ -16,6 +16,8 @@ use vstd::prelude::*;
 #[allow(unused_imports)]
 use crate::api_spec::qs_ensures::*;
 use crate::api_spec::qs_kp::*;
+#[cfg(verus_keep_ghost)]
+use quic::conn::conn_table_stuck;
 use crate::api_spec::qs_step::*;
 use crate::api_spec::qs_view::*;
 use h3::message::SpecResponse;
@@ -68,7 +70,7 @@ pub proof fn lemma_close_then_update(v: SpecQuicServer, m: SpecQuicServer, now: 
     let i = qs_updated(v, now, sends);
     assert(qs_close_due(i, now) == qs_close_due(v, now));
     assert(!sends ==> with_kp(m, i) =~= m);
-    if !(qs_close_due(v, now) && v.h3s.conn.v_phase_spec() is Open) {
+    if !(qs_close_due(v, now) && v.h3s.conn.v_phase_spec() is Open) && !conn_table_stuck(v.h3s.conn) {
         assert(with_kp(m, i) =~= i);
     } else {
         assert(with_kp(m, i) =~= SpecQuicServer { h3s: m.h3s, ..i });

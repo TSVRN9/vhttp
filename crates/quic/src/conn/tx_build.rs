@@ -1603,6 +1603,9 @@ impl Connection {
             conn_ld_sent(old(self).view_spec(), final(self).view_spec(), r is None),
             // RFC 9000 §13.3: a HANDSHAKE_DONE that counts as sent is in a packet in flight, or acknowledged.
             held(old(self).view_spec()) ==> held(final(self).view_spec()),
+            // A poll that sent nothing fills no table.
+            r is None && final(self).view_spec().v_phase_spec() is Open ==> old(self).view_spec().v_phase_spec() is Open
+                && (view_full(final(self).view_spec()) ==> view_full(old(self).view_spec())),
             crate::api_spec::ld_sent::conn_sent_counted(old(self).view_spec(), final(self).view_spec(), match r { Some(d) => Some(d@), None => None }),
             // RFC 9000 §8, §9: what the send did to the paths.
             crate::api_spec::conn_paths::conn_paths_sent(old(self).view_spec(), final(self).view_spec(), match r { Some(d) => Some(d@), None => None }),
@@ -1631,6 +1634,10 @@ impl Connection {
             Connection::lemma_streams_first(m, n, r);
             Connection::lemma_poll_ld(*old(self), m, n, *self, r);
             Connection::lemma_poll_done(*old(self), m, n, *self, now, r);
+            super::bridge::lemma_bridge_phase_spec();
+            if r is None && self.phase_spec() is Open {
+                Connection::lemma_unsent_full(*old(self), m, n, *self);
+            }
         }
         if let Some(d) = &r {
             proof { crate::api::cost::lemma_rec_cost_values(); }
@@ -1660,6 +1667,7 @@ impl Connection {
             !final(self).room_short(),
             final(self).phase_spec() is Open && final(self).flight_sent() ==> final(self).tx_open(),
             final(self).half_opened(*old(self)),
+            final(self).rs.view().records_total >= MAX_RECORDS ==> final(self).rs == old(self).rs,
             old(bud).n() - final(bud).n() <= c_free(),
     {
         proof {

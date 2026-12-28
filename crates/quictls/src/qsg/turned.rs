@@ -45,7 +45,7 @@ proof fn lemma_turned_settle(o: SpecQuicServer, n: SpecQuicServer, a0: Seq<AppEv
 
 proof fn lemma_turned_aead(o: SpecQuicServer, n: SpecQuicServer, now: u64)
     requires
-        qs_aead_close(o, n, now),
+        qs_aead_close(o, n, now) || qs_poll_close(o, n, now),
     ensures
         conn_turned(o.h3s.conn, n.h3s.conn),
 {

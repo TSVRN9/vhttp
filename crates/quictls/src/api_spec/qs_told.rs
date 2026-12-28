@@ -7,7 +7,7 @@ use vstd::prelude::*;
 #[cfg(verus_keep_ghost)]
 use crate::api_spec::qs_acts::got_pkts;
 #[cfg(verus_keep_ghost)]
-use crate::api_spec::qs_kp::{qs_aead_close, qs_tx_kp, qs_updated};
+use crate::api_spec::qs_kp::{qs_poll_close, qs_tx_kp, qs_updated};
 #[cfg(verus_keep_ghost)]
 use crate::api_spec::qs_link::rx_pkts;
 #[cfg(verus_keep_ghost)]

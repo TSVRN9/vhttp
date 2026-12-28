@@ -45,6 +45,8 @@ use quic::pipeline::rx_keys;
 #[cfg(verus_keep_ghost)]
 use quic::conn::cids_kept;
 #[cfg(verus_keep_ghost)]
+use quic::conn::conn_table_stuck;
+#[cfg(verus_keep_ghost)]
 use super::apply::k_bytes;
 #[cfg(verus_keep_ghost)]
 use quic::api_spec::p9c::closed_with;
@@ -385,35 +387,22 @@ pub proof fn lemma_kp_inv_of(v: SpecQuicServer)
 }
 
 /// The same of the glue's closes before a poll.
-pub proof fn lemma_poll_close_kept(o: SpecQuicServer, n: SpecQuicServer, now: u64)
+/// What the callers' frame lemmas read of the glue's close, the AEAD_LIMIT_REACHED step or the one before a poll: no CID, the
+/// paths kept, the CRYPTO state.
+pub proof fn lemma_aead_close_kept(o: SpecQuicServer, n: SpecQuicServer, now: u64)
     requires
-        qs_poll_close(o, n, now),
+        qs_aead_close(o, n, now) || qs_poll_close(o, n, now),
     ensures
         cids_kept(o.h3s.conn, n.h3s.conn),
         v_fed_kept(n.h3s.conn, o.h3s.conn),
         n.stash == o.stash,
         n.keys == o.keys,
 {
-    if conn_table_stuck(o.h3s.conn) && !qs_close_due(o, now) {
+    if qs_poll_close(o, n, now) && conn_table_stuck(o.h3s.conn) && !qs_close_due(o, now) {
         super::apply::lemma_close_step(o.h3s.conn, n.h3s.conn, INTERNAL_ERROR, now);
         quic::api_spec::conn_vocab::trans::lemma_keeps_later_crypto_kept(n.h3s.conn, o.h3s.conn);
         quic::api_spec::conn_vocab::unfold::lemma_unfold_v_keeps_later(n.h3s.conn, o.h3s.conn);
-    } else {
-        lemma_aead_close_kept(o, n, now);
-    }
-}
-
-/// What the callers' frame lemmas read of the AEAD_LIMIT_REACHED step: no CID, the paths kept, the CRYPTO state.
-pub proof fn lemma_aead_close_kept(o: SpecQuicServer, n: SpecQuicServer, now: u64)
-    requires
-        qs_aead_close(o, n, now),
-    ensures
-        cids_kept(o.h3s.conn, n.h3s.conn),
-        v_fed_kept(n.h3s.conn, o.h3s.conn),
-        n.stash == o.stash,
-        n.keys == o.keys,
-{
-    if qs_close_due(o, now) && o.h3s.conn.v_phase_spec() is Open {
+    } else if qs_close_due(o, now) && o.h3s.conn.v_phase_spec() is Open {
         super::apply::lemma_close_step(o.h3s.conn, n.h3s.conn, AEAD_LIMIT_REACHED, now);
         quic::api_spec::conn_vocab::trans::lemma_keeps_later_crypto_kept(n.h3s.conn, o.h3s.conn);
         quic::api_spec::conn_vocab::unfold::lemma_unfold_v_keeps_later(n.h3s.conn, o.h3s.conn);
@@ -1056,8 +1045,8 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
             old(b).n() - final(b).n() <= k_bytes(0) + 3 * k_h3s(),
             sized() && S::capped() ==> final(b).asked() <= old(b).asked() + m_h3s_close(0),
             // Where nothing was due it left room for the close of `poll_close`'s other ground.
-            !(qs_close_due(old(self).view(), now) && old(self).view().h3s.conn.v_phase_spec() is Open) ==> old(b).n() - final(b).n() <= k_bytes(0)
-                + 2 * k_h3s() && final(b).asked() <= old(b).asked(),
+            !(qs_close_due(old(self).view(), now) && old(self).view().h3s.conn.v_phase_spec() is Open) ==> old(b).n() - final(b).n() <= 2 * k_h3s()
+                && final(b).asked() <= old(b).asked(),
     {
         let ghost v0 = self.view();
         proof {

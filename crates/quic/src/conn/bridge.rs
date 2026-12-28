@@ -2312,6 +2312,7 @@ pub(super) proof fn lemma_step_poll_transmit(old: Connection, new: Connection, n
         close_tx_ok(old.view_spec(), match r { Some(d) => Some(d@), None => None }),
         crate::api_spec::acks::conn_acks_told(old.view_spec(), new.view_spec(), match r { Some(d) => Some(d@), None => None }),
         crypto_step(old.view_spec(), new.view_spec()),
+        r is None && crate::conn::conn_table_stuck(new.view_spec()) ==> crate::conn::conn_table_stuck(old.view_spec()),
     ensures
         conn_step_poll_transmit(old.view_spec(), new.view_spec(), now, match r { Some(d) => Some(d@), None => None }),
 {

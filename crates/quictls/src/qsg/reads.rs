@@ -116,7 +116,7 @@ pub proof fn lemma_reads_settle(o: SpecQuicServer, n: SpecQuicServer, a0: Seq<Ap
 /// AEAD_LIMIT_REACHED's check: nothing, or a close.
 pub proof fn lemma_reads_aead(o: SpecQuicServer, n: SpecQuicServer, now: u64)
     requires
-        qs_aead_close(o, n, now),
+        qs_aead_close(o, n, now) || qs_poll_close(o, n, now),
     ensures
         conn_rx_run(o.h3s.conn, n.h3s.conn, Seq::empty()),
         conn_read_still(o.h3s.conn, n.h3s.conn),

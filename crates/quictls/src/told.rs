@@ -107,7 +107,7 @@ proof fn lemma_told_settle(o: SpecQuicServer, n: SpecQuicServer, a0: Seq<AppEven
 /// AEAD_LIMIT_REACHED's check: nothing, or the connection's close.
 proof fn lemma_told_aead(o: SpecQuicServer, n: SpecQuicServer, now: u64)
     requires
-        qs_aead_close(o, n, now),
+        qs_aead_close(o, n, now) || qs_poll_close(o, n, now),
     ensures
         h3s_told_kept(o.h3s, n.h3s),
 {

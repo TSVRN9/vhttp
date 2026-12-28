@@ -350,7 +350,7 @@ proof fn lemma_went_more(o: SpecQuicServer, a: SpecQuicServer, b: SpecQuicServer
 /// AEAD_LIMIT_REACHED's close keeps the key phase and the log.
 proof fn lemma_close_same(a: SpecQuicServer, b: SpecQuicServer, now: u64)
     requires
-        qs_aead_close(a, b, now),
+        qs_aead_close(a, b, now) || qs_poll_close(a, b, now),
     ensures
         b.kp == a.kp,
         b.log == a.log,
@@ -638,7 +638,7 @@ proof fn lemma_close_live(a: SpecQuicServer, b: SpecQuicServer, now: u64)
         b.h3s.conn.v_live(PacketKind::Initial) ==> a.h3s.conn.v_live(PacketKind::Initial),
         b.h3s.conn.v_live(PacketKind::Handshake) ==> a.h3s.conn.v_live(PacketKind::Handshake),
 {
-    crate::qsg::kp::lemma_poll_close_kept(a, b, now);
+    crate::qsg::kp::lemma_aead_close_kept(a, b, now);
     crate::api_spec::qs_keyed::lemma_live3(a.h3s.conn);
     crate::api_spec::qs_keyed::lemma_live3(b.h3s.conn);
 }
@@ -778,7 +778,7 @@ pub proof fn lemma_transmit_went(old: SpecQuicServer, now: u64, new: SpecQuicSer
     reveal(transmit_step);
     let i = qs_updated(old, now, p is Some);
     let m = choose|m: SpecQuicServer| #[trigger] qs_poll_close(i, m, now) && qs_tx_kp(m, now, new, p, out);
-    crate::qsg::kp::lemma_poll_close_kept(i, m, now);
+    crate::qsg::kp::lemma_aead_close_kept(i, m, now);
     lemma_close_same(i, m, now);
     lemma_went_sealed(m, now, new, p, out);
     if i.kp != old.kp {

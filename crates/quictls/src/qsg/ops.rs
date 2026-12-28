@@ -222,7 +222,7 @@ proof fn lemma_run_composes(v0: SpecQuicServer, m0: SpecQuicServer, now: u64, ne
         transmit_step(v0, now, new, r, out),
 {
     let m = with_kp(m0, qs_updated(v0, now, r is Some));
-    crate::qsg::kp::lemma_poll_close_kept(v0, m0, now);
+    crate::qsg::kp::lemma_aead_close_kept(v0, m0, now);
     lemma_close_then_update(v0, m0, now, r is Some);
     if r is Some {
         lemma_tx_nums(v0, m0, m, now, new, r, out);

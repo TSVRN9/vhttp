@@ -1017,6 +1017,8 @@ pub open spec fn frame_poll_transmit(old: SpecConn, new: SpecConn) -> bool {
 /// `Connection::poll_transmit`'s postcondition over the view (text unchanged but for the arguments' views), less `wf`,
 /// `settled` and the cost, which `ConnApi` states apart; plus the op's frame.
 pub open spec fn conn_step_poll_transmit(old: SpecConn, new: SpecConn, now: u64, r: Option<SpecOutDatagram>) -> bool {
+    // row echo-held-records: a poll that sends nothing fills no table
+    &&& r is None && crate::conn::conn_table_stuck(new) ==> crate::conn::conn_table_stuck(old)
     &&& new.v_out_log() == match r {
         Some(d) => old.v_out_log().push(d),
         None => old.v_out_log(),

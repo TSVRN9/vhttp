@@ -88,7 +88,7 @@ proof fn lemma_sent_settle(o: SpecQuicServer, n: SpecQuicServer, a0: Seq<AppEven
 
 proof fn lemma_sent_aead(o: SpecQuicServer, n: SpecQuicServer, now: u64)
     requires
-        qs_aead_close(o, n, now),
+        qs_aead_close(o, n, now) || qs_poll_close(o, n, now),
     ensures
         sent_none(o, n),
 {

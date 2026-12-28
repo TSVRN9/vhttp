@@ -88,7 +88,7 @@ proof fn lemma_recs_settle(o: SpecQuicServer, n: SpecQuicServer, a0: Seq<AppEven
 /// AEAD_LIMIT_REACHED's check: nothing, or a close.
 proof fn lemma_recs_aead(o: SpecQuicServer, n: SpecQuicServer, now: u64)
     requires
-        qs_aead_close(o, n, now),
+        qs_aead_close(o, n, now) || qs_poll_close(o, n, now),
     ensures
         timed_to(o.h3s.conn, n.h3s.conn, 0),
         recs_on(o, n),

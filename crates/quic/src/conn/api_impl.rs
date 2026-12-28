@@ -193,6 +193,11 @@ impl ConnApi for Connection {
                 reveal(super::parts::wf_went);
                 assert(self.wf_went());
             }
+            if r is None && super::conn_table_stuck(self.view_spec()) {
+                let p = choose|p: PathId| #[trigger] super::owed_ch(self.view_spec(), p) > 0;
+                assert(super::owed_ch(o.view_spec(), p) > 0) by { reveal(crate::api_spec::echoes::echoes_out); }
+                assert(super::conn_table_stuck(o.view_spec()));
+            }
             lemma_step_poll_transmit(o, *self, now, r);
             self.lemma_conn_peer_inv();
             self.lemma_rx_ok();

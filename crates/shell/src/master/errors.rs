@@ -21,6 +21,7 @@ use h3::request::rfc_request_stream;
 use h3::uni::kind_of_bytes;
 #[cfg(verus_keep_ghost)]
 use quic::ack::ack_contains;
+use quic::api::recovery::MAX_RECORDS;
 #[cfg(verus_keep_ghost)]
 use quic::api_spec::p4d::{conf_limit, integ_limit, ku_close_at};
 #[allow(unused_imports)]
@@ -372,8 +373,30 @@ pub open spec fn first_scid(a: Seq<Act>) -> Seq<u8> {
     }
 }
 
+/// At some act before, with a table of `MAX_RECORDS` packets outstanding, a PATH_RESPONSE was owed, and every datagram since has
+/// been of CONNECTION_CLOSE alone. No record is free for the response until the client acknowledges a packet, and RFC 9000 §8.2.2
+/// lets only congestion control delay it: a server that cannot send what it must ends the connection (ruled 2026-12-28, row
+/// echo-held-records).
+pub open spec fn full_table(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>) -> bool {
+    exists|n: int| #[trigger] full_at(h, cfg, l, a, n)
+}
+
+/// The act `n` of `full_table`.
+pub open spec fn full_at(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, n: int) -> bool {
+    &&& 0 <= n <= a.len()
+    &&& tracked(h, cfg, l, a.take(n)) >= MAX_RECORDS
+    &&& exists|x: Addr| #[trigger] echoes_due(h, a.take(n), x) > 0
+    &&& forall|i: int| n <= i < a.len() ==> ((#[trigger] a[i]) matches Act::Sent { ps, .. } ==> only_closes(ps))
+}
+
 /// An error an RFC lets us, but does not make us, end the connection with.
 pub open spec fn may_close(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, app: bool, c: u64) -> bool {
+    ||| may_close_read(h, cfg, l, a, app, c)
+    ||| !app && c == INTERNAL_ERROR && full_table(h, cfg, l, a)
+}
+
+/// Those of `may_close`'s grounds that read no act of loss recovery's but the ones `blind_rest` names.
+pub open spec fn may_close_read(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, app: bool, c: u64) -> bool {
     //= https://www.rfc-editor.org/rfc/rfc9000#section-10.3.2
     //# Endpoints are not required to compare new values
     //# against all previous values, but a duplicate value MAY be treated as
