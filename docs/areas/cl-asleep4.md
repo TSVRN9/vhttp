@@ -23,6 +23,10 @@ Takes over from cl-asleep2 (`docs/areas/cl-asleep2.md`, whose last section says 
 
 - `owes_wide` of a client that moved.
 - `Close` of a connection that is no longer open.
+- RFC 9000 §10.2.3: before the handshake completes the server sends no 1-RTT CONNECTION_CLOSE (SHOULD). The master
+  statement does not owe one there (`k is OneRtt ==> hs_complete`), so no premise rests on it. A tried fix
+  (`c6c041f8c` on `phase-cl-asleep4-close1`, quic only) does not reach the wire: quictls forgets the 1-RTT keys of a
+  connection neither complete nor open, and its entry points ensure it (`v_one_rtt_forgotten`, RFC 8446 §6).
 - That a connection quic ended for running out of numbers is `master::spent`; `master::gone::end_told` still has the
   loose count.
 - The queued connection's duties that rest on records waiting in recovery's queue, and on the work left.
