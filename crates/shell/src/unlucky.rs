@@ -7,7 +7,6 @@ use vstd::prelude::*;
 #[cfg(verus_keep_ghost)]
 use crate::answers::{lemma_draw_place, lemma_slot_alive};
 #[cfg(verus_keep_ghost)]
-#[cfg(verus_keep_ghost)]
 use crate::issued::id_rank;
 use crate::exact::*;
 use crate::heard::*;
