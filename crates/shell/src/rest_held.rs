@@ -144,8 +144,12 @@ pub proof fn lemma_held_at(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, un
     assert(run[k].slots.contains_key(c) && crate::dropped::slot_sound(run[k].slots[c].q)) by {
         reveal(crate::settled::slot_flushed);
     }
-    lemma_queue_empty(h, cfg, run, units, k, c);
+    crate::settled::lemma_flushed_counted(run[k], c);
     lemma_done_at(q, run[k], c);
+    assert(!quic::h3_server_api::h3s_flush_due(q.h3s) && !quic::h3_server_api::h3s_req_due(q.h3s)) by {
+        reveal(crate::settled::slot_flushed);
+        reveal(crate::units::work_due);
+    }
     crate::slept::lemma_view_slot(h, cfg, run, units, k, c);
     assert(quictls::rested::pumped(q.h3s)) by {
         reveal(fed);
@@ -158,10 +162,16 @@ pub proof fn lemma_held_at(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, un
         crate::home_crypto::lemma_hs_quiet(g, cfg, ls, r2, u2, k, c, x);
     }
     if hs_complete(g, cfg, l, a) && may_fly(g, cfg, l, a) && tracked(g, cfg, l, a) < MAX_RECORDS && !spent(g, cfg, l, a) {
+        assert(quic::api_spec::conn_paths::tp_rest(q.h3s.conn.hs.local_tp@, cfg.params@)) by {
+            reveal(fed);
+        }
         lemma_home_owed(g, cfg, ls, r2, u2, k, c, x);
         lemma_done_kept(g, cfg, ls, r2, u2, k, c, x);
     }
     if hs_complete(g, cfg, l, a) && may_go(g, cfg, l, a) && !spent(g, cfg, l, a) {
+        assert(quic::api_spec::conn_paths::tp_rest(q.h3s.conn.hs.local_tp@, cfg.params@)) by {
+            reveal(fed);
+        }
         lemma_home_owed(g, cfg, ls, r2, u2, k, c, x);
         assert forall|seq: u64| !#[trigger] owes_retire(g, cfg, a, seq) by {
             crate::home_retires::lemma_retires_kept(g, cfg, ls, r2, u2, k, c, x, seq);
@@ -178,22 +188,84 @@ pub proof fn lemma_held_at(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, un
     }
 }
 
+/// The part of `none_owed` that rests on recovery's queue being empty, not on the work left: what was sent once is out.
+#[verifier::opaque]
+pub open spec fn none_again(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>) -> bool {
+    &&& may_go(h, cfg, l, a) ==> crate::home_crypto::hs_crypto_quiet(h, cfg, l, a)
+    &&& hs_complete(h, cfg, l, a) && may_go(h, cfg, l, a) && !spent(h, cfg, l, a) ==> {
+        &&& !owes_done(h, cfg, l, a)
+        &&& forall|seq: u64| !#[trigger] owes_retire(h, cfg, a, seq)
+        &&& forall|id: u64| !#[trigger] owes_stop(h, a, id)
+        &&& bytes_quiet(h, a)
+        &&& crate::home_reset::cuts_quiet(h, a)
+    }
+}
+
+/// By the history as it was at clock read `k`, of a connection with work left or not.
+#[verifier::spinoff_prover]
+pub proof fn lemma_again_at(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ls: Seq<Life>, k: int, c: ConnId, x: Addr)
+    requires
+        server_ok_run(h, cfg, run, units),
+        polls_end(run, units, 0, units.len() as int),
+        0 <= k < units.len(),
+        crate::settled::slot_counted(run[k], c),
+        units[k] is Observe,
+        tps_as(led_of(run, units, k).0, ls),
+        led_of(run, units, k).0.who.contains_key(c),
+        run[k].slots[c].q.h3s.conn.v_phase_spec() is Open,
+        quic::api_spec::conn_paths::tp_rest(run[k].slots[c].q.h3s.conn.hs.local_tp@, cfg.params@),
+        stayed(h, led_of(run, units, k).0, led_of(run, units, k).0.who[c], x),
+    ensures
+        none_again(run[k].hist, cfg, ls[led_of(run, units, k).0.who[c]], whole_of(run, units, k)[led_of(run, units, k).0.who[c]]),
+{
+    hide(server_ok_run);
+    let (g, j) = (run[k].hist, led_of(run, units, k).0.who[c]);
+    let (l, a, q) = (ls[j], whole_of(run, units, k)[j], run[k].slots[c].q);
+    let (r2, u2) = cut(run, units, k);
+    lemma_cut_home(h, cfg, run, units, k, c, x);
+    lemma_run_len(h, cfg, run, units);
+    lemma_cut_polls(run, units, k);
+    assert(run[k].slots.contains_key(c) && crate::dropped::slot_sound(run[k].slots[c].q)) by {
+        reveal(crate::settled::slot_counted);
+        reveal(crate::settled::slot_sent);
+    }
+    lemma_done_at(q, run[k], c);
+    crate::slept::lemma_view_slot(h, cfg, run, units, k, c);
+    reveal(none_again);
+    if may_go(g, cfg, l, a) {
+        crate::home_crypto::lemma_empty_free(q.h3s.conn.ld.now_state().v);
+        crate::home_crypto::lemma_hs_quiet(g, cfg, ls, r2, u2, k, c, x);
+    }
+    if hs_complete(g, cfg, l, a) && may_go(g, cfg, l, a) && !spent(g, cfg, l, a) {
+        assert(quic::api_spec::conn_paths::tp_rest(q.h3s.conn.hs.local_tp@, cfg.params@)) by {
+            reveal(fed);
+        }
+        lemma_home_owed(g, cfg, ls, r2, u2, k, c, x);
+        lemma_done_kept(g, cfg, ls, r2, u2, k, c, x);
+        assert forall|seq: u64| !#[trigger] owes_retire(g, cfg, a, seq) by {
+            crate::home_retires::lemma_retires_kept(g, cfg, ls, r2, u2, k, c, x, seq);
+        }
+        assert forall|id: u64| !#[trigger] owes_stop(g, a, id) by {
+            lemma_stops_kept(g, cfg, ls, r2, u2, k, c, x, id);
+        }
+        lemma_bytes_quiet(g, cfg, ls, r2, u2, k, c, x);
+        crate::home_reset::lemma_cuts_quiet(g, cfg, ls, r2, u2, k, c, x);
+    }
+}
+
 pub proof fn lemma_done_at(q: SpecQuicServer, s: SpecServer, c: ConnId)
     requires
-        crate::settled::slot_flushed(s, c),
+        crate::settled::slot_counted(s, c),
         s.slots.contains_key(c) && s.slots[c].q == q,
         q.h3s.conn.v_phase_spec() is Open,
-        !quic::api::recovery::rec_has_backlog(q.h3s.conn.ld.now_state().v),
     ensures
         slot_done(q),
         q.h3s.conn.v_crypto_out(),
-        !quic::h3_server_api::h3s_flush_due(q.h3s),
-        !quic::h3_server_api::h3s_req_due(q.h3s),
 {
-    reveal(crate::settled::slot_flushed);
+    reveal(crate::settled::slot_counted);
+    reveal(crate::settled::slot_sent);
     reveal(crate::settled::owes_none);
     assert(crate::settled::owes_none(q));
-    reveal(crate::units::work_due);
 }
 
 } // verus!
