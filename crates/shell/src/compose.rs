@@ -1475,6 +1475,42 @@ pub open spec fn send_view(old: SpecServer, slot: ConnId, new: SpecServer, chain
     }
 }
 
+/// The polls before a send gave nothing up but as lost: an open connection's queue still holds no acknowledged packet.
+proof fn lemma_chain_counted(
+    old: SpecServer,
+    slot: ConnId,
+    now: u64,
+    new: SpecServer,
+    chain: Seq<SpecQuicServer>,
+    paths: Seq<PathId>,
+    i: int,
+)
+    requires
+        sent_ok(old, slot, now, new),
+        sends_chain(old, slot, now, new, chain, paths),
+        old.slots[slot].q.h3s.conn.v_phase_spec() is Open ==> queue_counted(old.slots[slot].q),
+        0 <= i <= new.hist.len() - old.hist.len(),
+    ensures
+        chain[i].h3s.conn.v_phase_spec() is Open ==> queue_counted(chain[i]),
+    decreases i,
+{
+    if i > 0 {
+        lemma_chain_counted(old, slot, now, new, chain, paths, i - 1);
+        assert(sent_at(new.hist, old.hist.len() as int, old.slots[slot], now, paths, chain, i - 1));
+        let (p, q) = (chain[i - 1], chain[i]);
+        let e = new.hist[old.hist.len() + i - 1];
+        if q.h3s.conn.v_phase_spec() is Open {
+            assert(p.h3s.conn.v_phase_spec() is Open) by {
+                if !(p.h3s.conn.v_phase_spec() is Open) {
+                    quictls::qsg::recs::lemma_rec_transmit(p, now, q, Some(paths[i - 1]), e->Sent_bytes);
+                }
+            }
+            quictls::qsg::polls::lemma_polls_transmit(p, now, q, Some(paths[i - 1]), e->Sent_bytes);
+            crate::home_lasting::lemma_polls_counted(p.h3s.conn.ld, q.h3s.conn.ld, p.h3s.conn.v_peer_mad_spec(), false);
+        }
+    }
+}
+
 /// One send, as a run step of its own.
 proof fn lemma_send_step(
     old: SpecServer,
@@ -1494,6 +1530,8 @@ proof fn lemma_send_step(
         clock_read(old.hist),
         0 <= i,
         i < new.hist.len() - old.hist.len(),
+        old.slots.contains_key(slot),
+        chain[i].h3s.conn.v_phase_spec() is Open ==> queue_counted(chain[i]),
     ensures
         step_ok(
             send_view(old, slot, new, chain, i),
@@ -1562,6 +1600,8 @@ proof fn lemma_send_last(
         admitted_ok(old, new),
         now == old.last_now,
         clock_read(old.hist),
+        old.slots.contains_key(slot),
+        chain[new.hist.len() - old.hist.len()].h3s.conn.v_phase_spec() is Open ==> queue_counted(chain[new.hist.len() - old.hist.len()]),
     ensures
         step_ok(
             send_view(old, slot, new, chain, new.hist.len() - old.hist.len()),
@@ -1614,6 +1654,7 @@ proof fn lemma_sends_prefix(
         v.slots.dom().len() <= MAX_CONNS,
         clock_read(v.hist),
         0 <= i <= new.hist.len() - v.hist.len(),
+        v.slots.contains_key(slot) && v.slots[slot].q.h3s.conn.v_phase_spec() is Open ==> queue_counted(v.slots[slot].q),
     ensures
         explained(send_view(v, slot, new, chain, i), r.0, r.1),
         ran_part(run, units, r.0, r.1, None),
@@ -1634,6 +1675,8 @@ proof fn lemma_sends_prefix(
         (run, units)
     } else {
         let (r0, u0) = lemma_sends_prefix(v, run, units, slot, now, new, chain, paths, i - 1);
+        assert(v.slots.contains_key(slot));
+        lemma_chain_counted(v, slot, now, new, chain, paths, i - 1);
         lemma_send_step(v, slot, now, new, chain, paths, i - 1);
         let s = send_view(v, slot, new, chain, i);
         lemma_explained_push(send_view(v, slot, new, chain, i - 1), r0, u0, Unit::Transmit { slot, now }, s);
@@ -1665,6 +1708,7 @@ pub proof fn lemma_unit_preserves_transmit(
         run.len() > 0,
         v.slots.dom().len() <= MAX_CONNS,
         clock_read(v.hist),
+        v.slots.contains_key(slot) && v.slots[slot].q.h3s.conn.v_phase_spec() is Open ==> queue_counted(v.slots[slot].q),
     ensures
         explained(new, r.0, r.1),
         ran(run, units, r.0, r.1, None),
@@ -1704,6 +1748,7 @@ proof fn lemma_sends_run(
         admitted_ok(v, new),
         v.slots.dom().len() <= MAX_CONNS,
         clock_read(v.hist),
+        v.slots.contains_key(slot) && v.slots[slot].q.h3s.conn.v_phase_spec() is Open ==> queue_counted(v.slots[slot].q),
     ensures
         explained(new, r.0, r.1),
         ran(run, units, r.0, r.1, None),
@@ -1717,6 +1762,8 @@ proof fn lemma_sends_run(
         sends_chain(v, slot, now, new, chain, paths) && transmit_step(chain[chain.len() - 2], now, chain.last(), None, Seq::empty());
     lemma_sent_ok_all_sent(v, slot, now, new);
     let (r0, u0) = lemma_sends_prefix(v, run, units, slot, now, new, chain, paths, k);
+    assert(v.slots.contains_key(slot));
+    lemma_chain_counted(v, slot, now, new, chain, paths, k);
     lemma_send_last(v, slot, now, new, chain, paths);
     lemma_explained_push(send_view(v, slot, new, chain, k), r0, u0, Unit::Transmit { slot, now }, new);
     lemma_told_trans(v, send_view(v, slot, new, chain, k), new);
