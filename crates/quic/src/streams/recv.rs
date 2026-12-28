@@ -439,7 +439,7 @@ impl Streams {
                     SpecFrame::StopSending { stream_id, error_code } => (e.send is Some && (
                     e.send->0.state() is Ready || e.send->0.state() is Send
                         || e.send->0.state() is DataSent)) ==> final(self).reset_code(stream_id)
-                        == Some(error_code),
+                        == Some(crate::send_stream::echo_code(error_code)),
                     _ => true,
                 }
             }),
@@ -477,7 +477,8 @@ impl Streams {
                 assert(!s0.resets@.contains_key(id)) by {
                     assert(e0.send->0.reset_spec() is None);
                 }
-                self.resets = Ghost(self.resets@.insert(id, (f@->StopSending_error_code, false)));
+                self.resets = Ghost(self.resets@.insert(id, (crate::send_stream::echo_code(f@->StopSending_error_code), false)));
+                assert(iset![f@].contains(SpecFrame::StopSending { stream_id: id, error_code: f@->StopSending_error_code }));
             }
         }
         if let Frame::MaxStreamData { .. } = f {
@@ -1341,7 +1342,7 @@ impl Streams {
                     SpecFrame::StopSending { stream_id, error_code } => (e.send is Some && (
                     e.send->0.state() is Ready || e.send->0.state() is Send
                         || e.send->0.state() is DataSent)) ==> final(self).reset_code(stream_id)
-                        == Some(error_code),
+                        == Some(crate::send_stream::echo_code(error_code)),
                     _ => true,
                 }
             }),
@@ -1377,7 +1378,8 @@ impl Streams {
                 assert(!s0.resets@.contains_key(id)) by {
                     assert(e0.send->0.reset_spec() is None);
                 }
-                self.resets = Ghost(self.resets@.insert(id, (f@->StopSending_error_code, false)));
+                self.resets = Ghost(self.resets@.insert(id, (crate::send_stream::echo_code(f@->StopSending_error_code), false)));
+                assert(iset![f@].contains(SpecFrame::StopSending { stream_id: id, error_code: f@->StopSending_error_code }));
             }
         }
         if let Frame::MaxStreamData { .. } = f {
@@ -1946,7 +1948,7 @@ fn send_ctl(e: &mut Entry, f: &Frame, ev: &mut Vec<StreamEvent>, Ghost(bidi): Gh
         },
         r.0 ==> {
             &&& old(e).send->0.reset_spec() is None
-            &&& final(e).send->0.reset_spec() matches Some(c) && c.0 == f@->StopSending_error_code
+            &&& final(e).send->0.reset_spec() matches Some(c) && c.0 == crate::send_stream::echo_code(f@->StopSending_error_code)
             &&& final(ev)@ == old(ev)@.push(StreamEvent::StopSending { id: old(e).id, code: f@->StopSending_error_code })
             &&& old(e).recv matches Some(r0) ==> final(e).recv->0.trace() == r0.trace().push(SpecRecvIn::PeerStop)
         },
@@ -2046,7 +2048,7 @@ fn send_ctl_b(e: &mut Entry, f: &Frame, ev: &mut Vec<StreamEvent>, Ghost(bidi): 
         },
         stop ==> {
             &&& old(e).send->0.reset_spec() is None
-            &&& final(e).send->0.reset_spec() matches Some(c) && c.0 == f@->StopSending_error_code
+            &&& final(e).send->0.reset_spec() matches Some(c) && c.0 == crate::send_stream::echo_code(f@->StopSending_error_code)
             &&& final(ev)@ == old(ev)@.push(StreamEvent::StopSending { id: old(e).id, code: f@->StopSending_error_code })
             &&& old(e).recv matches Some(r0) ==> final(e).recv->0.trace() == r0.trace().push(SpecRecvIn::PeerStop)
         },

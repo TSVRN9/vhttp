@@ -58,7 +58,7 @@ pub open spec fn bytes_why(fs: Seq<SpecFrame>, gs: Seq<u64>, x: u64, c: u64, n: 
 /// sent: the client's STOP_SENDING with that code, its own reset of the stream (before its request was whole, or once the
 /// application had it), or its request (`bytes_why`).
 pub open spec fn reset_reason(fs: Seq<SpecFrame>, gs: Seq<u64>, x: u64, c: u64) -> bool {
-    ||| frame_set(fs).contains(SpecFrame::StopSending { stream_id: x, error_code: c })
+    ||| crate::streams::stop_echoed(frame_set(fs), x, c)
     ||| x % 4 == 0 && rst_in(fs, x) && (c == H3_REQUEST_INCOMPLETE || c == H3_REQUEST_CANCELLED)
     ||| stop_reason(fs, gs, x, c)
 }

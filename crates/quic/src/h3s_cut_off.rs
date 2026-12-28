@@ -106,8 +106,8 @@ pub proof fn lemma_cut_why(c0: SpecConn, v: SpecH3Server, fs: Seq<SpecFrame>, x:
             reveal(conn_rx_run);
         }
         let r = s.reset_rec(x)->0;
-        let c = r.0;
-        assert(frame_set(fs).contains(stop_of(x, c)));
+        assert(crate::streams::stop_echoed(frame_set(fs), x, r.0));
+        let c = choose|e: u64| #[trigger] frame_set(fs).contains(SpecFrame::StopSending { stream_id: x, error_code: e }) && r.0 == crate::send_stream::echo_code(e);
         assert(fs.contains(stop_of(x, c)));
     }
 }
