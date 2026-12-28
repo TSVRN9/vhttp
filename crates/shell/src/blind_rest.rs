@@ -872,6 +872,10 @@ pub proof fn lemma_blind_proved(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, ms: 
         crate::blind_early::lemma_rest_unspent(h, cfg, l, m);
         crate::blind_early::lemma_rest_spun(l, m);
     }
+    assert forall|j: int| 0 <= j < ms.len() implies resets_unreplied(#[trigger] ms[j]) by {
+        assert(resets_unreplied(ls[j]));
+        crate::blind_early::lemma_rest_unreplied(ls[j], ms[j]);
+    }
     assert forall|j: int| 0 <= j < ms.len() implies stays_home(h, #[trigger] ms[j]) by {
         assert(stays_home(h, ls[j]));
         lemma_blind_home(h, cfg, ls[j], ms[j]);

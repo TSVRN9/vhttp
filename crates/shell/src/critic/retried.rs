@@ -455,6 +455,7 @@ proof fn lemma_beside(h: Seq<Ev>, cfg: SpecConfig, l: Life, ls: Seq<Life>)
         gone_known(h, cfg, l),
         crate::spent::dgrams_unspent(h, cfg, l),
         dgrams_spun(l),
+        resets_unreplied(l),
         stays_home(h, l),
         closes_first(h, cfg, l),
         theirs_last(h, cfg, l),
@@ -492,6 +493,7 @@ proof fn lemma_beside_rest(h: Seq<Ev>, cfg: SpecConfig, l: Life, ls: Seq<Life>)
         crate::client_reset::acts_reset(h, l),
         crate::spent::dgrams_unspent(h, cfg, l),
         dgrams_spun(l),
+        resets_unreplied(l),
         stays_home(h, l),
     ensures
         forall|j: int| 0 <= j < ls.len() ==> tokens_ok(h, cfg, #[trigger] ls[j]) && ids_drawn_for(h, ls[j]),
@@ -500,6 +502,7 @@ proof fn lemma_beside_rest(h: Seq<Ev>, cfg: SpecConfig, l: Life, ls: Seq<Life>)
         forall|j: int| 0 <= j < ls.len() ==> crate::client_reset::acts_reset(h, #[trigger] ls[j]),
         forall|j: int| 0 <= j < ls.len() ==> crate::spent::dgrams_unspent(h, cfg, #[trigger] ls[j]),
         forall|j: int| 0 <= j < ls.len() ==> dgrams_spun(#[trigger] ls[j]),
+        forall|j: int| 0 <= j < ls.len() ==> resets_unreplied(#[trigger] ls[j]),
         forall|j: int| 0 <= j < ls.len() ==> stays_home(h, #[trigger] ls[j]),
 {
 }
@@ -511,6 +514,7 @@ pub proof fn lemma_proved(h: Seq<Ev>, cfg: SpecConfig, l: Life, ls: Seq<Life>)
         ls.len() == 1 && ls[0] == l,
         crate::critic::get::whole::life_proved(h, cfg, l),
         dgrams_spun(l),
+        resets_unreplied(l),
         one_clock(h),
         resets_apart(h, cfg, ls),
         owned_once(ls),
@@ -565,6 +569,7 @@ proof fn lemma_all(h: Seq<Ev>, cfg: SpecConfig, l: Life, ls: Seq<Life>, p: SpecP
     crate::critic::get::whole::lemma_life_proved(h, cfg, l);
     assert(l.acts.len() == 1);
     crate::critic::asked::lemma_flat_spun(l);
+    crate::critic::asked::lemma_never_reset(l);
     lemma_proved(h, cfg, l, ls);
     crate::critic::begun::lemma_turn_last(h, cfg, ls);
     lemma_together(h, cfg, l, ls);

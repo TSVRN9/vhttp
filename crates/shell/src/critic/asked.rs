@@ -50,6 +50,51 @@ pub proof fn lemma_rejected_stop_cancelled(h: Seq<Ev>, cfg: SpecConfig, l: Life,
 {
 }
 
+/// The same of the server's own lives, in either order: datagram `i` resets stream `id` with H3_REQUEST_REJECTED, and the life replied on it,
+/// before the reset or after it.
+pub proof fn lemma_rejected_and_replied_rejects(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, j: int, i: int, k: int, n: int, id: u64, fs: u64)
+    requires
+        0 <= j < ls.len(),
+        0 <= i < ls[j].acts.len() && ls[j].acts[i] is Sent,
+        0 <= k < ls[j].acts[i]->Sent_ps.len() && 0 <= n < ls[j].acts[i]->Sent_ps[k].frames.len(),
+        ls[j].acts[i]->Sent_ps[k].frames[n] == (SpecFrame::ResetStream { stream_id: id, error_code: h3::codes::H3_REQUEST_REJECTED, final_size: fs }),
+        was_replied(ls[j].acts, id),
+    ensures
+        !accounts_proved(h, cfg, ls),
+{
+    reveal(resets_unreplied);
+    reveal(unreplied);
+    assert(!unreplied(ls[j].acts, ls[j].acts[i]->Sent_ps));
+    assert(!resets_unreplied(ls[j]));
+}
+
+/// The near case is accepted: a request answered, then reset with another code.
+pub proof fn lemma_replied_reset_kept(l: Life, id: u64, code: u64, fs: u64, at: int, p: SpecOutPacket, gens: Seq<nat>)
+    requires
+        code != h3::codes::H3_REQUEST_REJECTED,
+        p.frames == seq![SpecFrame::ResetStream { stream_id: id, error_code: code, final_size: fs }],
+        l.acts == seq![Act::Reply { id }, Act::Sent { at, ps: seq![p], gens }],
+    ensures
+        resets_unreplied(l) && was_replied(l.acts, id),
+{
+    reveal(resets_unreplied);
+    reveal(unreplied);
+    assert(l.acts[0] == (Act::Reply { id }));
+}
+
+/// A life that sent no RESET_STREAM.
+pub proof fn lemma_never_reset(l: Life)
+    requires
+        forall|i: int, k: int, n: int|
+            0 <= i < l.acts.len() && l.acts[i] is Sent && 0 <= k < l.acts[i]->Sent_ps.len() && 0 <= n < l.acts[i]->Sent_ps[k].frames.len()
+                ==> !(#[trigger] l.acts[i]->Sent_ps[k].frames[n] is ResetStream),
+    ensures
+        resets_unreplied(l),
+{
+    reveal(resets_unreplied);
+    reveal(unreplied);
+}
+
 //= https://www.rfc-editor.org/rfc/rfc9000#section-17.4
 //# Even when the spin bit is not disabled by
 //# the administrator, endpoints MUST disable their use of the spin bit
