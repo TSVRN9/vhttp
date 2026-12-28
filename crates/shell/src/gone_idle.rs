@@ -5,10 +5,11 @@
 #![allow(unused_imports)]
 use vstd::prelude::*;
 
-use crate::blind_gone::{lemma_moved, lemma_rest_else, lemma_rest_failed, lemma_rest_last};
+use crate::blind_gone::{lemma_moved, lemma_rest_failed, lemma_rest_last, lemma_rest_said};
 use crate::blind_rest::{alike, lemma_folds};
 use crate::calm::{deaf_on, lemma_led_deaf, lemma_unit_deaf};
 use crate::exact::*;
+use crate::gone_closed::{closed_by_server, closed_by_packet};
 use crate::gone::*;
 use crate::gone_lift::{lemma_lift_from, lift_from};
 use crate::gone_told::*;
@@ -32,12 +33,48 @@ use quic::route::ConnId;
 
 verus! {
 
-/// The ways a state may go that this file does not speak of: the client used several addresses, the acts have a reason to end the
-/// connection that is no time, or its path failed with a close to send (carryover e5-deadlines).
+/// The ways a state may go that is not proved: the client used several addresses, or the acts have a reason to end the connection that is no
+/// time, or a close that may not have gone (to a client that never proved its address, or on a path that failed), and it was ended neither by a
+/// packet it took (`closed_by_packet`) nor by a close of ours (`closed_by_server`; carryover e5-deadlines).
 pub open spec fn gone_excused(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, at: int) -> bool {
     ||| !(exists|x: Addr| #[trigger] one_address(h, l, x))
-    ||| gone_else(h, a, at)
-    ||| failed_shut(h, cfg, l, a)
+    ||| (gone_else_said(h, cfg, l, a, at) || failed_shut(h, cfg, l, a)) && !closed_by_packet(h, cfg, l, a, at) && !closed_by_server(h, cfg, l, a, at)
+}
+
+/// What the clock facts of a life need: it began with a packet, and its clock reads are reads, after that datagram and in order.
+pub open spec fn clocked(h: Seq<Ev>, l: Life) -> bool {
+    &&& l.acts.len() > 0
+    &&& (l.acts[0] is Opened || l.acts[0] is Refused) && 0 <= born(l) < h.len()
+    &&& forall|i: int| 0 <= i < l.acts.len() ==> ((#[trigger] l.acts[i]) matches Act::Tick { at } ==> born(l) < at < h.len() && h[at] is Clock)
+    &&& forall|i: int, j: int|
+        0 <= i < j < l.acts.len() ==> ((#[trigger] l.acts[i]) matches Act::Tick { at } ==> ((#[trigger] l.acts[j]) matches Act::Tick {
+            at: b,
+        } ==> at < b))
+}
+
+/// ... which a life has whole, if it has them without loss recovery's acts.
+proof fn lemma_whole_clocked(h: Seq<Ev>, l: Life, m: Life)
+    requires
+        ticks_ok(h, l),
+        strip(l.acts) == strip(m.acts),
+        starts(l.acts) && starts(m.acts),
+        m.acts.len() > 0,
+        life_timed(h, m),
+    ensures
+        clocked(h, m),
+{
+    assert(clocked(h, l));
+    lemma_strip_head(l.acts);
+    lemma_strip_head(m.acts);
+    assert(blank(l.acts[0]) == blank(m.acts[0]));
+    assert(born(m) == born(l));
+    assert forall|i: int| 0 <= i < m.acts.len() implies ((#[trigger] m.acts[i]) matches Act::Tick { at } ==> born(m) < at < h.len() && h[at] is Clock) by {
+        if m.acts[i] is Tick {
+            let z = lemma_place(l.acts, m.acts, i);
+            assert(blank(l.acts[z]) == blank(m.acts[i]));
+            assert(l.acts[z] == m.acts[i]);
+        }
+    }
 }
 
 /// Every other state that goes, goes as `gone_ok` has it.
@@ -86,7 +123,7 @@ proof fn lemma_clock_rises(h: Seq<Ev>, p: int, q: int)
 proof fn lemma_time_under(h: Seq<Ev>, l: Life, n: int, k: int)
     requires
         one_clock(h),
-        ticks_ok(h, l),
+        clocked(h, l),
         0 < n <= k < l.acts.len(),
         l.acts[k] is Tick,
     ensures
@@ -131,10 +168,10 @@ proof fn lemma_time_under(h: Seq<Ev>, l: Life, n: int, k: int)
 }
 
 /// ... so it only goes on.
-proof fn lemma_time_on(h: Seq<Ev>, l: Life, n: int, m: int)
+pub(crate) proof fn lemma_time_on(h: Seq<Ev>, l: Life, n: int, m: int)
     requires
         one_clock(h),
-        ticks_ok(h, l),
+        clocked(h, l),
         0 < n <= m <= l.acts.len(),
     ensures
         time_of(h, l.acts.take(n)) <= time_of(h, l.acts.take(m)),
@@ -157,7 +194,7 @@ proof fn lemma_time_on(h: Seq<Ev>, l: Life, n: int, m: int)
 
 /// Acts that are none of an open connection's and no TLS call move neither deadline.
 #[verifier::spinoff_prover]
-proof fn lemma_still(h: Seq<Ev>, cfg: SpecConfig, l: Life, g: Seq<Act>, n: int, m: int, x: Addr)
+pub(crate) proof fn lemma_still(h: Seq<Ev>, cfg: SpecConfig, l: Life, g: Seq<Act>, n: int, m: int, x: Addr)
     requires
         0 < n <= m <= g.len(),
         homebody(h, g, x),
@@ -194,7 +231,7 @@ proof fn lemma_still(h: Seq<Ev>, cfg: SpecConfig, l: Life, g: Seq<Act>, n: int, 
 
 /// The deadlines that had passed after the first `n` acts have passed after all of them.
 #[verifier::spinoff_prover]
-proof fn lemma_gone_late(h: Seq<Ev>, cfg: SpecConfig, l: Life, g: Seq<Act>, n: int, x: Addr)
+pub(crate) proof fn lemma_gone_late(h: Seq<Ev>, cfg: SpecConfig, l: Life, g: Seq<Act>, n: int, x: Addr)
     requires
         0 < n <= g.len(),
         homebody(h, g, x),
@@ -563,7 +600,7 @@ proof fn lemma_lift_timed(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, uni
         stayed(h, led_of(run, units, units.len() as int).0, j, x),
         one_address(h, ls[j], x),
         ls[j].acts.len() > 0 && ls[j].acts.last() is Gone,
-        !gone_else(h, ls[j].acts.drop_last(), ls[j].acts.last()->Gone_at),
+        !gone_else_said(h, cfg, ls[j], ls[j].acts.drop_last(), ls[j].acts.last()->Gone_at),
         !failed_shut(h, cfg, ls[j], ls[j].acts.drop_last()),
     ensures
         gone_ok(h, cfg, ls[j], ls[j].acts.drop_last()),
@@ -574,9 +611,9 @@ proof fn lemma_lift_timed(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, uni
     lemma_rest_last(l, m);
     let (a, g) = (l.acts.drop_last(), m.acts.drop_last());
     let at = run[i].hist.len() as int;
-    lemma_gone_how(h, cfg, run, units, ts, i, c);
-    if gone_else(h, a, at) {
-        lemma_rest_else(h, a, g, at);
+    lemma_gone_how_said(h, cfg, run, units, ts, i, c);
+    if gone_else_said(h, cfg, l, a, at) {
+        lemma_rest_said(h, cfg, l, m, a, g, at);
         assert(false);
     } else if failed_shut(h, cfg, l, a) {
         lemma_rest_failed(h, cfg, l, m, a, g);
@@ -605,7 +642,23 @@ pub proof fn lemma_gone_timed(h: Seq<Ev>, cfg: SpecConfig, y: Story, j: int)
     reveal(accounted_by);
     let (run, units, ts, ls) = (y.run, y.units, y.ls, y.whole());
     let m = ls[j];
-    if m.acts.len() > 0 && m.acts.last() is Gone && !gone_excused(h, cfg, m, m.acts.drop_last(), m.acts.last()->Gone_at) {
+    if m.acts.len() > 0 && m.acts.last() is Gone && !gone_excused(h, cfg, m, m.acts.drop_last(), m.acts.last()->Gone_at)
+        && (closed_by_packet(h, cfg, m, m.acts.drop_last(), m.acts.last()->Gone_at) || closed_by_server(h, cfg, m, m.acts.drop_last(), m.acts.last()->Gone_at)) {
+        let x = choose|x: Addr| #[trigger] one_address(h, m, x);
+        assert(same_life(ts[j], m) && life_timed(h, m) && ticks_ok(h, ts[j])) by {
+            reveal(same_lives);
+        }
+        assert(clocked(h, m)) by {
+            reveal(same_life);
+            lemma_whole_clocked(h, ts[j], m);
+        }
+        assert(gone_took(h, cfg, m) && gone_kept(h, cfg, m));
+        if closed_by_packet(h, cfg, m, m.acts.drop_last(), m.acts.last()->Gone_at) {
+            crate::gone_closed::lemma_gone_packet(h, cfg, m, x);
+        } else {
+            crate::gone_closed::lemma_gone_ours(h, cfg, m, x);
+        }
+    } else if m.acts.len() > 0 && m.acts.last() is Gone && !gone_excused(h, cfg, m, m.acts.drop_last(), m.acts.last()->Gone_at) {
         let x = choose|x: Addr| #[trigger] one_address(h, m, x);
         let n = units.len() as int;
         assert(run_ok(h, cfg, run, units)) by {
