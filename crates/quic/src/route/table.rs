@@ -842,6 +842,35 @@ impl RouteTable {
     }
 }
 
+/// Rules 3 to 5 of `rfc_route`, for a datagram that names no connection by ID or by a token that counts for it: the
+/// table is not looked at (`rfc_past_token`).
+pub fn past_token(d: &[u8], Tracked(bud): Tracked<&mut Budget>) -> (r: Route)
+    requires
+        old(bud).n() >= x_route_op(0),
+    ensures
+        r@ == rfc_past_token(d@),
+        old(bud).n() - final(bud).n() <= 16 + c_vn(),
+        final(bud).asked() <= old(bud).asked() + (if r is VersionNegotiation { m_vn() } else { 0 }),
+{
+    proof {
+        lemma_xop_floor(0);
+    }
+    let (h, Ghost(w)) = classify(d);
+    tick(Tracked(bud), 16);
+    assert(w <= 16);
+    let opens = match &h {
+        Some((Kind::Long(LongType::Initial), _, n)) => d.len() >= MIN_INITIAL_DATAGRAM && 8 <= *n,
+        _ => false,
+    };
+    if opens {
+        return Route::NewInitial;
+    }
+    match vn_part(d, &h, Tracked(bud)) {
+        Some(vn) => Route::VersionNegotiation(vn),
+        None => Route::Drop,
+    }
+}
+
 /// The last 16 bytes of `d`.
 fn tail16(d: &[u8]) -> (r: [u8; 16])
     requires
