@@ -78,7 +78,7 @@ pub open spec fn first_reason(h: Seq<Ev>, l: Life, d: Seq<u8>, e: int, off: nat,
 /// connection at once (`was_over`).
 #[verifier::opaque]
 pub open spec fn first_heard(h: Seq<Ev>, cfg: SpecConfig, l: Life, at: int) -> bool {
-    initial_od(ev_data(h[at])) == Some(l.odcid) && exists|e: int| #[trigger] birth_acts(l, at, e) && (was_over(h, cfg, l, e, at + 1) && had_by(l, at + 1, e) || forall|off: nat, p: SpecPlain, bad: bool| #[trigger]
+    initial_od(ev_data(h[at])) == Some(l.odcid) && exists|e: int| #[trigger] birth_acts(l, at, e) && crate::later::rest_quiet(h, l, at, e) && (was_over(h, cfg, l, e, at + 1) && had_by(l, at + 1, e) || forall|off: nat, p: SpecPlain, bad: bool| #[trigger]
         first_shows(ev_data(h[at]), off, p, bad) ==> !bad && act_since(l, 0, e as nat, at, p) || first_reason(h, l, ev_data(h[at]), e, off, p, bad))
 }
 
@@ -504,6 +504,7 @@ proof fn lemma_one_first(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, unit
         ls[j].acts.len() > 0,
         born(ls[j]) == at,
         crate::lives::ticks_ok(h, ls[j]),
+        crate::fair::one_opener_a_turn(units),
     ensures
         first_heard(h, cfg, ls[j], at),
 {
@@ -528,6 +529,16 @@ proof fn lemma_one_first(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, unit
     }
     assert(initial_od(u->Datagram_d) == Some(z.odcid)) by {
         reveal(begun_here);
+    }
+    assert(crate::later::rest_quiet(h, z, at, e)) by {
+        assert(forall|i: int| 0 <= i < ls.len() ==> crate::heard::acts_heard(h, cfg, #[trigger] ls[i])) by {
+            reveal(run_told);
+        }
+        assert(at < run[k + 1].hist.len()) by {
+            lemma_born_is(old, u, new, r.0, c);
+        }
+        crate::later::lemma_opens_later(h, cfg, run, units, ls, k, j, at);
+        crate::later::lemma_rest_quiet(h, z, at, e);
     }
     reveal(first_heard);
     if !(new.slots[c].q.h3s.conn.v_phase_spec() is Open) {
@@ -557,6 +568,7 @@ pub proof fn lemma_all_first_heard(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecSer
         run_ok(h, cfg, run, units),
         lives_are(run, units, ls),
         forall|j: int| 0 <= j < ls.len() ==> crate::lives::ticks_ok(h, #[trigger] ls[j]),
+        crate::fair::one_opener_a_turn(units),
     ensures
         all_first_heard(h, cfg, ls),
 {

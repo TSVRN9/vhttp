@@ -919,81 +919,6 @@ proof fn lemma_opened_first(h: Seq<Ev>, cfg: SpecConfig, l: Life, at: int, off: 
     }
 }
 
-/// The last clock read is one of the acts, and no read after it is.
-proof fn lemma_last_tick(a: Seq<Act>, t: int)
-    requires
-        0 <= t < a.len(),
-        a[t] is Tick,
-    ensures
-        ({
-            &&& last_tick(a) matches Some(g)
-            &&& exists|i: int| t <= i < a.len() && #[trigger] a[i] == (Act::Tick { at: g })
-        }),
-    decreases a.len(),
-{
-    if !(a.last() is Tick) {
-        lemma_last_tick(a.drop_last(), t);
-        let g = last_tick(a.drop_last())->0;
-        let i = choose|i: int| t <= i < a.drop_last().len() && #[trigger] a.drop_last()[i] == (Act::Tick { at: g });
-        assert(a[i] == a.drop_last()[i]);
-    } else {
-        assert(a[a.len() - 1] == (Act::Tick { at: a.last()->Tick_at }));
-    }
-}
-
-/// No clock read of the datagram's turn came after it.
-#[verifier::spinoff_prover]
-proof fn lemma_turn_ticks(h: Seq<Ev>, l: Life, at: int, t: int)
-    requires
-        ticks_ok(h, l),
-        born(l) <= at,
-        0 <= t < in_turn(h, l, at).len(),
-        in_turn(h, l, at)[t] is Tick,
-    ensures
-        in_turn(h, l, at)[t]->Tick_at <= at,
-{
-    let x = next_clock(h, at);
-    let c = in_turn(h, l, at);
-    lemma_clock_next(h, at);
-    lemma_clock_first(h, at);
-    if until_tick(l, x) is Some {
-        let k = choose|i: int| 0 <= i < l.acts.len() && l.acts[i] == (Act::Tick { at: x });
-        assert(c[t] == l.acts[t]);
-        let b = l.acts[t]->Tick_at;
-        assert(b < x);
-        assert(h[b] is Clock);
-    } else {
-        let b = l.acts[t]->Tick_at;
-        assert(born(l) < b < h.len() && h[b] is Clock);
-        if b > at {
-            assert(x <= b);
-            assert(h[x] is Clock);
-            assert(!ticked(l, x));
-            lemma_last_tick(l.acts, t);
-            let g = last_tick(l.acts)->0;
-            let i = choose|i: int| t <= i < l.acts.len() && #[trigger] l.acts[i] == (Act::Tick { at: g });
-            assert(g < x);
-            if t < i {
-                assert(b < g);
-            }
-        }
-    }
-}
-
-/// The clock read after `h[at]` is the first one.
-proof fn lemma_clock_first(h: Seq<Ev>, at: int)
-    requires
-        0 <= at,
-    ensures
-        forall|b: int| at < b < next_clock(h, at) ==> !(#[trigger] h[b] is Clock),
-        next_clock(h, at) < h.len() ==> h[next_clock(h, at)] is Clock,
-    decreases h.len() - at,
-{
-    if !(at + 1 >= h.len() || h[at + 1] is Clock) {
-        lemma_clock_first(h, at + 1);
-    }
-}
-
 /// ... and whatever it opens after lies behind: the handshake's by where the walk turned it away, the 1-RTT one because it is the datagram's last,
 /// and later turns' after a clock read.
 #[verifier::spinoff_prover]
@@ -1018,12 +943,7 @@ proof fn lemma_opened_rest(h: Seq<Ev>, cfg: SpecConfig, l: Life, at: int, off: n
         assert(c[i] == l.acts[i]);
         if c[i] is Opened {
             if i >= e {
-                assert(l.acts[i] is Opened);
-                reveal(crate::later::opens_after_clock);
-                assert(crate::later::ticked_since(l, at, e, i));
-                let t = choose|t: int| e <= t < i && ((#[trigger] l.acts[t]) matches Act::Tick { at: b } && at < b);
-                assert(c[t] == l.acts[t]);
-                lemma_turn_ticks(h, l, at, t);
+                crate::later::lemma_rest_quiet(h, l, at, e);
             } else {
                 assert(b[i] == l.acts[i]);
                 reveal(crate::later::opens_here_alone);
