@@ -1,5 +1,5 @@
 //! E. Progress, of a handshake that takes too long, however busy the server is: a connection does nothing of an open one more than
-//! `slow_turns()` turns after its deadline (`gives_up`). `woken_by` says it of a server that waits; this of one that others never let wait.
+//! `slow_turns()` turns after its deadline (`hs_given_up`). `woken_by` says it of a server that waits; this of one that others never let wait.
 use vstd::prelude::*;
 
 #[allow(unused_imports)]
@@ -57,7 +57,7 @@ pub open spec fn unshaken(h: Seq<Ev>, cfg: SpecConfig, l: Life, i: int) -> bool 
 /// clock read more than `slow_turns()` turns with a random pool of use later. What was read before the timer's turn came round may still
 /// be processed.
 #[verifier::opaque]
-pub open spec fn gives_up(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, j: int) -> bool {
+pub open spec fn hs_given_up(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, j: int) -> bool {
     let (l, c) = (ls[j], clocks(h));
     forall|m: int, n: int, p: int, i: int| #![trigger c[m], c[n], l.acts[p], l.acts[i]]
         0 <= p < i < l.acts.len() && 0 <= m <= n < c.len() && born(l) < c[m] && ev_now(h[c[m]]) >= hs_deadline(time_of(h, l.acts.take(1)))

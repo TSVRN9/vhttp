@@ -1175,6 +1175,7 @@ proof fn lemma_accounts_made(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>)
         forall|at: int| 0 <= at < h.len() && #[trigger] h[at] is Recv ==> received_ok(h, cfg, ls, at) && answered_ok(h, cfg, ls, at),
         forall|at: int| 0 <= at < h.len() && #[trigger] h[at] is Sent ==> retry_first(h, cfg, ls, at),
         born_turns(h, cfg, ls),
+        forall|j: int| 0 <= j < ls.len() ==> #[trigger] hs_given_up(h, cfg, ls, j),
     ensures
         accounts(h, cfg, ls),
 {
@@ -1245,6 +1246,7 @@ proof fn lemma_alert_accounts(h: Seq<Ev>, cfg: SpecConfig, l: Life, ls: Seq<Life
         assert(takes(ls[0].acts[2], 4));
     }
     crate::critic::begun::lemma_turn_last(h, cfg, ls);
+    crate::critic::slow::lemma_hs_given_up_short(h, cfg, ls);
     lemma_accounts_made(h, cfg, ls);
 }
 

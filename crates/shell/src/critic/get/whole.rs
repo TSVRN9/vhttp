@@ -772,7 +772,7 @@ pub proof fn lemma_accounts_each(h: Seq<Ev>, cfg: SpecConfig, l: Life, ls: Seq<L
         gone_kept(h, cfg, l),
         gone_took(h, cfg, l),
         one_clock(h),
-        clocks(h).len() < 1024,
+        clocks(h).len() <= slow_turns(),
         h.len() > 0 && h[0] == (Ev::Start { cfg }),
         forall|at: int| 0 <= at < h.len() && #[trigger] h[at] is Recv ==> received_fine(h, cfg, ls, at),
         forall|at: int| 0 <= at < h.len() && #[trigger] h[at] is Sent ==> answered_for(h, cfg, ls, at),
@@ -787,6 +787,7 @@ pub proof fn lemma_accounts_each(h: Seq<Ev>, cfg: SpecConfig, l: Life, ls: Seq<L
     reveal(received_fine);
     lemma_alone(h, cfg, ls);
     lemma_moves(h, cfg, ls);
+    crate::critic::slow::lemma_hs_given_up_short(h, cfg, ls);
     assert forall|at: int| 0 <= at < h.len() && #[trigger] h[at] is Sent implies retry_first(h, cfg, ls, at) by {
         reveal(answered_for);
     }
@@ -850,7 +851,7 @@ pub proof fn lemma_accounts_is(h: Seq<Ev>, cfg: SpecConfig, l: Life, ls: Seq<Lif
         gone_kept(h, cfg, l),
         gone_took(h, cfg, l),
         one_clock(h),
-        clocks(h).len() < 1024,
+        clocks(h).len() <= slow_turns(),
         h.len() > 0 && h[0] == (Ev::Start { cfg }),
         forall|at: int| 0 <= at < h.len() && #[trigger] h[at] is Recv ==> received_fine(h, cfg, ls, at),
         forall|at: int| 0 <= at < h.len() && #[trigger] h[at] is Sent ==> exists|i: int| 0 <= i < l.acts.len() && takes(#[trigger] l.acts[i], at),

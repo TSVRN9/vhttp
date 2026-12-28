@@ -1,4 +1,4 @@
-//! `master::gives_up` of the server's own lives: a due timer is served within the round (`waits::lemma_wait_timer`), and until it is, the
+//! `master::hs_given_up` of the server's own lives: a due timer is served within the round (`waits::lemma_wait_timer`), and until it is, the
 //! connection that does something of an open one later was open, its handshake not complete, its deadline passed, so the slot's timer due.
 #![allow(unused_imports)]
 use vstd::prelude::*;
@@ -256,7 +256,7 @@ proof fn lemma_shaking_due(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, un
 
 /// ... so `MAX_CONNS` turns with a good draw do not pass while it goes on so.
 #[verifier::spinoff_prover]
-proof fn lemma_gives_up_at(t: Told, h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, ms: Seq<Life>, j: int, m: int, n: int, p: int, i: int)
+proof fn lemma_hs_given_up_at(t: Told, h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, ms: Seq<Life>, j: int, m: int, n: int, p: int, i: int)
     requires
         told_ok(t, h, cfg, ls, ms),
         ms == whole(t.run, t.units, ls),
@@ -385,23 +385,23 @@ proof fn lemma_has_acts(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units
 }
 
 /// **The clause over the lives**, of the server's own run and schedule.
-pub proof fn lemma_gives_up(t: Told, h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, ms: Seq<Life>, j: int)
+pub proof fn lemma_hs_given_up(t: Told, h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, ms: Seq<Life>, j: int)
     requires
         told_ok(t, h, cfg, ls, ms),
         ms == whole(t.run, t.units, ls),
         one_clock(h),
         0 <= j < ms.len(),
     ensures
-        gives_up(h, cfg, ms, j),
+        hs_given_up(h, cfg, ms, j),
 {
     let (l, c) = (ms[j], clocks(h));
     assert forall|m: int, n: int, p: int, i: int| #![trigger c[m], c[n], l.acts[p], l.acts[i]]
         0 <= p < i < l.acts.len() && 0 <= m <= n < c.len() && born(l) < c[m] && ev_now(h[c[m]]) >= hs_deadline(time_of(h, l.acts.take(1)))
             && l.acts[p] == (Act::Tick { at: c[n] }) && live_act(l.acts[i]) && unshaken(h, cfg, l, i) implies lucky_turns(h, ms, m, n)
             <= slow_turns() by {
-        lemma_gives_up_at(t, h, cfg, ls, ms, j, m, n, p, i);
+        lemma_hs_given_up_at(t, h, cfg, ls, ms, j, m, n, p, i);
     }
-    reveal(gives_up);
+    reveal(hs_given_up);
 }
 
 } // verus!

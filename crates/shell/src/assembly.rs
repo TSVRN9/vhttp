@@ -638,11 +638,27 @@ proof fn lemma_accounts_are(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>)
         all_move(h, cfg, ls),
         all_received(h, cfg, ls),
         born_turns(h, cfg, ls),
+        forall|j: int| 0 <= j < ls.len() ==> #[trigger] hs_given_up(h, cfg, ls, j),
     ensures
         accounts(h, cfg, ls),
 {
     reveal(lives_fine);
     reveal(all_received);
+}
+
+/// Every handshake's deadline holds under load (`slow::lemma_hs_given_up`).
+proof fn lemma_all_give_up(t: Told, h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, ms: Seq<Life>)
+    requires
+        told_ok(t, h, cfg, ls, ms),
+        ms == crate::woven::whole(t.run, t.units, ls),
+        accounts_proved(h, cfg, ms),
+    ensures
+        forall|j: int| 0 <= j < ms.len() ==> #[trigger] hs_given_up(h, cfg, ms, j),
+{
+    assert(one_clock(h));
+    assert forall|j: int| 0 <= j < ms.len() implies #[trigger] hs_given_up(h, cfg, ms, j) by {
+        crate::slow::lemma_hs_given_up(t, h, cfg, ls, ms, j);
+    }
 }
 
 /// `accounts` of the server's whole lives, but for what is `unproved`.
@@ -678,6 +694,7 @@ proof fn lemma_accounts(r: Run, v: SpecServer, next: bool, y: Story)
         reveal(accounted_by);
     }
     lemma_born_turns(h, cfg, y.run, y.units, y.ls, ms);
+    lemma_all_give_up(t, h, cfg, y.ls, ms);
     lemma_accounts_are(h, cfg, ms);
 }
 

@@ -532,6 +532,7 @@ proof fn lemma_together(h: Seq<Ev>, cfg: SpecConfig, l: Life, ls: Seq<Life>)
         forall|j: int, m: int, n: int, x: Duty| 0 <= j < ls.len() ==> #[trigger] moves(h, cfg, ls, j, m, n, x),
         forall|at: int| 0 <= at < h.len() && #[trigger] h[at] is Recv ==> received_ok(h, cfg, ls, at) && answered_ok(h, cfg, ls, at),
         born_turns(h, cfg, ls),
+        forall|j: int| 0 <= j < ls.len() ==> #[trigger] hs_given_up(h, cfg, ls, j),
     ensures
         accounts(h, cfg, ls),
 {
@@ -561,6 +562,10 @@ proof fn lemma_all(h: Seq<Ev>, cfg: SpecConfig, l: Life, ls: Seq<Life>, p: SpecP
     crate::critic::get::whole::lemma_life_proved(h, cfg, l);
     lemma_proved(h, cfg, l, ls);
     crate::critic::begun::lemma_turn_last(h, cfg, ls);
+    assert(clocks(h).len() <= slow_turns() + 1) by {
+        crate::critic::slow::lemma_clocks_few(h);
+    }
+    crate::critic::slow::lemma_hs_given_up_short(h, cfg, ls);
     lemma_together(h, cfg, l, ls);
 }
 
