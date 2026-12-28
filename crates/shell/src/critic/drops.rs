@@ -900,8 +900,6 @@ proof fn lemma_asked_must(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, at:
     ensures
         must_try(h, cfg, l, a, at, off, g, PacketKind::OneRtt, pn),
 {
-    hide(keys_of);
-    hide(kp_bit);
     reveal(must_try);
     reveal(none_newer);
     reveal(phase_fits);

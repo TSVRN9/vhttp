@@ -954,6 +954,7 @@ pub open spec fn unlucky(h: Seq<Ev>, ls: Seq<Life>, at: int) -> bool {
 //# protection keys for receiving packets: the current and the next.
 //# Retaining the previous keys in addition to these might improve
 //# performance, but this is not essential.
+// scope: For this reason: a packet that seems to begin a key update is easy to forge, so the next keys are kept once made.
 /// The keys a server must try on the 1-RTT packet `pn`, the newest used being those of generation `n`: the next, if the client may have begun
 /// them with that packet (`may_update`); those of `n`; and the ones before, unless a packet of `n + 1` came, whose client is two updates on: a
 /// server need hold no more than the keys before the current ones. Of `n` and `n - 1` each is asked for only while it is not over (`still_tried`).
