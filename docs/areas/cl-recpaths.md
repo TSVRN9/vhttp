@@ -98,3 +98,20 @@ the current path, provided two things that are not checked: the server's 3·PTO 
   them acknowledged or lost, so their records must stay; recovery's `bytes_in_flight` is by invariant the sum of the records' sizes
   (`api/recovery.rs`, P-acct). So forgetting must set those records' sizes to 0 and start a new epoch (no `LdAct` does that), and
   `shell::recs::tied` (a record has its packet's size) must except them.
+
+### Read before building (2026-12-28, second look): the server's drop cannot be proved yet, nothing built
+
+- **(a) is narrower than above.** A turn already runs a due timer before its datagram, at the same clock (`Server::turn`, `halves`). It runs one:
+  slot `at` (the rotation's) if due, else the first due (`UnitsG::on_timer`). So a datagram is taken past its connection's deadline only when
+  another slot is served that turn, or the draw starves the timer. Closing it needs the datagram's unit to run that slot's timer first: two
+  quic steps in one unit, so `unit_ok` of `Unit::Datagram`, `second_half` and its cost bound change. `Connection::on_datagram` cannot do it
+  under its ensures as they are (a fall back may end the connection, which they forbid of an empty datagram). Serving the datagram's slot in the timer half when
+  slot `at` is not due would be cheaper and leaves the case of two due slots. No run or test built.
+- **(a) is not enough.** `master::waits_until` can be earlier than the server's give-up (`wait_of` takes the longest PTO of all paths;
+  docs/rca/2026-12-28-challenge-given-up-early.md, "What is left"). A non-probing packet from X in between keeps `current_path` on X for
+  good (`came_from`), and the timer then moves the server off X. `drop_ok` forbids forgetting X there, however many challenges it has had.
+- **So the shell cannot prove `drop_ok`'s `to != current_path`** from the server's active path (row mm-path-act, `to == was`, waits for row
+  mm-path-backoff). (b) and (c) have no caller that can be proved until then; they are not built.
+- **A rule that may avoid needing mm-path-act (not proved, not checked further):** forget X only after a packet that moves the connection
+  came from another address since X's last one. `current_path` is then not X: it is that address, a later one, an `Act::Path` (to show:
+  never X) or the last validated, and X was never validated.
