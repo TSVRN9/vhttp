@@ -31,3 +31,21 @@ octets zeroed. No closed-form bound above them changed.
 
 crates/loader/tests/freed.rs, debug and release: no block freed during a start or a refusal holds 16 octets of P-256 d or of RSA
 d, p or q. It reads freed heap blocks only: not stacks, registers or the slot table.
+
+## Hand-over
+
+Closed: sc-wipe-key-copy, sc-wipe-slots, sc-wipe-rsa-ints, sc-wipe-accept. Open: sc-wipe-owners, sc-wipe-padding (new).
+
+`requires` that are new: `drop_slot` (the slot is in the table and empty, which its one caller ensured already), and those of the new
+private fns (`accept_keyed`, `accept_made`, `prod_step`, `key_rsa_judge`, `lemma_c_mul_le`).
+
+`ensures` and specs that read differently:
+- every `drop_empty` borrows instead of taking the value; `QuicServerApi`'s also ensures `qs_forgotten`;
+- `drop_slot`: `slots@ ==` where it said `slots ==`;
+- the exact cost specs grew by the wipes: `c_mul`, `c_lt`, `c_add`, `c_mul_w`, `c_pow_bit`, `c_modpow_is_one`, `c_factor_cheap_x`,
+  `c_prod_step`, `c_prod_eq`, `c_lucas_step`, `c_check_node`, `c_congruent`, `c_rsa_arith_ok`, `c_limbs_to_be_n`, `c_rsasp1`
+  (the signer's pinned MIR step count with them);
+- `load::big::mul_small` and `shl8` are gone, with their specs and lemmas.
+
+Not run on the last tree: shell whole, and ct-check since the signer's steps were re-pinned (its one failure before that was the pin).
+`quic::conn::Connection::rewrite_stale`, which this branch does not touch, takes 7.53M on seed 4.
