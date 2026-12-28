@@ -24,5 +24,9 @@ Left before `persists_counted` can leave `act_ok::window_left`:
    the unit's weave and the life (`home_lasting::lemma_lasting_range`, `lemma_lasting_woven`, `lemma_unit_lasting`, `lemma_lasting_upto`).
 2. What `judged_all` excepts is to be disproved: the space given up, a number between the two named, another `max_ack_delay` (the mad
    lemma: the client's parameters are in before the first sample), and a batch still waiting at a datagram sent.
-3. The second arm: that two losses of one look for losses come from one step of the run, so that no act of the controller lies between them.
-   `home_lots::lots` says it only of losses with only losses between. It needs that a step loses all that its frame's news makes due.
+3. The second arm (`home_look`: a loss is the `loser` frame's whose pass made it, proved). A loss pass takes every due packet of its
+   space (`RecSpaces::on_lost_b` ensures `lost_cut`), so no cost bound splits a look. Left: carry that over the run, so that two `Lost` acts
+   of one `loser` with no clock read or packet between are of one step; and eviction. `free_room_b` can give up one packet, count it and
+   give up another in one poll; if both were also past the time threshold (a full table of 1024, a probe owed, an ACK since that left a loss
+   time, which passed before the timer ran), the arm calls them lost together and the server counts two batches. Read from the code, not
+   shown by a test. The fix would be a loss pass in place of an eviction once a loss time has passed.
