@@ -46,6 +46,7 @@ pub open spec fn held(v: SpecConn) -> bool {
 /// None counts, of a connection at its start.
 pub open spec fn none_marked(v: SpecConn) -> bool {
     unmarked(v.cids.peer_cids) && crate::conn::streams_told(None, v.streams.streams)
+        && forall|s: u64| !#[trigger] crate::api_spec::conn_marks::id_out(v.cids.local_cids, s)
 }
 
 #[verifier::opaque]
@@ -76,6 +77,7 @@ pub proof fn lemma_held_went(o: SpecConn, n: SpecConn)
         n.cids.peer_cids.retire_pending_spec() == o.cids.peer_cids.retire_pending_spec(),
         n.cids.peer_cids.acked() == o.cids.peer_cids.acked(),
         n.cids.peer_cids.retire_unacked_spec() == o.cids.peer_cids.retire_unacked_spec(),
+        n.cids.local_cids == o.cids.local_cids,
     ensures
         held(n),
 {
@@ -354,6 +356,25 @@ pub proof fn lemma_unheld_rejects(v: SpecConn)
         !held(v),
 {
     reveal(told_held);
+}
+
+//= https://www.rfc-editor.org/rfc/rfc9000#section-13.3
+//# New connection IDs are sent in NEW_CONNECTION_ID frames and
+//# retransmitted if the packet containing them is lost.
+/// What the invariant refuses, whichever call took the report of the loss (`poll_transmit`'s rounds that free records too): an
+/// open connection that counts `q` as sent (a NEW_CONNECTION_ID out of the queue, a RETIRE_CONNECTION_ID awaiting its
+/// acknowledgment, a stream's frame) though no packet in flight and none detected carries it and none acknowledged did.
+pub proof fn lemma_unsent_rejects(v: SpecConn, q: Claim)
+    requires
+        v.v_phase_spec() is Open,
+        v.ld.now_state().v.space_gen[2] == 0,
+        conn_out(v)(q),
+        !carry(v.ld.now_state(), q),
+        !acked_once(v.ld, v.ld.steps.len() as int, q),
+    ensures
+        !held(v),
+{
+    reveal(set_held);
 }
 
 } // verus!

@@ -256,6 +256,7 @@ impl Connection {
             // RFC 9000 §10: it closes only with no path left to send on.
             final(self).lc == old(self).lc || final(self).phase_spec() is Closed && final(self).stranded(),
             // §9.3: the challenges of the datagram's end (`ask_moved`) keep their slices.
+            final(self).chal_used == old(self).chal_used,
             old(self).chal_used <= 2 ==> final(self).chal_used <= 2,
             final(self).amp_grew(*old(self)),
             final(self).wf(),
@@ -362,6 +363,7 @@ impl Connection {
             // RFC 9000 §10: it closes only with no path left to send on.
             final(self).lc == old(self).lc || final(self).phase_spec() is Closed && final(self).stranded(),
             // §9.3: the challenges of the datagram's end (`ask_moved`) keep their slices.
+            final(self).chal_used == old(self).chal_used,
             old(self).chal_used <= 2 ==> final(self).chal_used <= 2,
             final(self).amp_grew(*old(self)),
             final(self).wf(),
@@ -443,6 +445,7 @@ impl Connection {
             old(self).phase_spec() is Open ==> forall|k: PacketKind| #[trigger] Connection::frame_judged(*old(self), *final(self), k, dcid@, SpecFrame::RetireConnectionId(s), r),
             final(self).phase_spec() is Closing ==> final(self).lc == old(self).lc,
             final(self).lc == old(self).lc || final(self).phase_spec() is Closed && final(self).stranded(),
+            final(self).chal_used == old(self).chal_used,
             old(self).chal_used <= 2 ==> final(self).chal_used <= 2,
             final(self).amp_grew(*old(self)),
             final(self).wf(),
@@ -573,6 +576,7 @@ impl Connection {
             // T4: the verdict, and what moved (frame_stop.rs).
             forall|d: Seq<u8>| #[trigger] Connection::frame_judged(*old(self), *final(self), k, d, SpecFrame::Crypto { offset, data: data@ }, r),
             Connection::n9_kept(*old(self), *final(self)),
+            final(self).chal_used == old(self).chal_used,
             final(self).paths == old(self).paths,
             final(self).wf(),
             final(self).frames_kept_g(*old(self), data@.len()),

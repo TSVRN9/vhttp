@@ -17,7 +17,7 @@ Read and left as they are:
 - MAX_STREAMS over the limit, a frame in a packet that may not have it, `retire_prior_to` past the number: `frame_wf`, `frames_sendable` and `protect_ok` in quic have them.
 
 MM-194 and our server: `on_path_response` starts the second validation, or `after_one_rtt` with the next 1-RTT packet on the path, when one packet answered more challenges than the turn
-has random data for (`chal_used`). So the duty waits for a packet after the answer (`came_after`). It is a premise only (`lives_asleep`); the lift needs row dq-second-probe.
+has random data for (`chal_used`). So the duty waits for a packet after the answer (`came_after`). It is a premise only (`lives_asleep`); the lift needs `conn_probes_kept` carried over the run.
 
 ## Can the premises of `assembly::unproved` hold past boot?
 
