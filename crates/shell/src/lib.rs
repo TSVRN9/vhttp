@@ -215,6 +215,8 @@ pub mod assembly;
 #[cfg(verus_keep_ghost)]
 pub mod shut_owes;
 #[cfg(verus_keep_ghost)]
+pub mod uses_rest;
+#[cfg(verus_keep_ghost)]
 pub mod drain_told;
 #[cfg(verus_keep_ghost)]
 pub mod soon;
