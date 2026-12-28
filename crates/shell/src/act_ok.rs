@@ -86,6 +86,16 @@ pub open spec fn stays(h: Seq<Ev>, l: Life) -> bool {
     exists|x: Addr| #[trigger] one_address(h, l, x)
 }
 
+/// The reason that `frame_ok` asks of a RESET_STREAM of stream `id` with `c`.
+pub open spec fn reset_reasons(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, s: Seq<Fr>, id: u64, c: u64) -> bool {
+    let g = frames_in(h, a);
+    ||| echoes_stop(g, id, c)
+    ||| read_ids(a).contains(id) && (h3::api_spec::h3_refused::rfc_h3_abort(h3_seen(h, l, a), id, h3_read(a, id).1, c) && cuts_answer(h, cfg, l, a, id, c)
+        || c == h3::codes::H3_REQUEST_REJECTED && turns_away(h, l, a, id))
+    ||| reset_by(g, id) && (c == h3::codes::H3_REQUEST_INCOMPLETE || c == h3::codes::H3_REQUEST_CANCELLED)
+    ||| c == h3::codes::H3_REQUEST_CANCELLED && !was_replied(a, id) && over_their_limit(h, cfg, l, a, id)
+}
+
 /// Of frame `f` sent in a packet of kind `k` to `to`, after the acts `a` and the frames `s`: what of `frame_ok` is not proved (carryover mm-reset-through).
 #[verifier::opaque]
 pub open spec fn frame_left(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, s: Seq<Fr>, k: PacketKind, pn: u64, to: Addr, f: SpecFrame) -> bool {
@@ -98,9 +108,12 @@ pub open spec fn frame_left(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, s
         SpecFrame::ConnectionClose { .. } => true,
         // `sent_order`, `credit_open`
         SpecFrame::MaxData(_) | SpecFrame::MaxStreamData { .. } | SpecFrame::MaxStreams { .. } | SpecFrame::DataBlocked(_) | SpecFrame::StreamDataBlocked { .. } | SpecFrame::StreamsBlocked { .. } => true,
-        SpecFrame::ResetStream { stream_id, .. } => {
-            // mm-reset-through: quic forgets at a reset what of the stream was acknowledged
-            !all_through(h, a, stream_id)
+        SpecFrame::ResetStream { stream_id, error_code, .. } => {
+            // mm-reset-through: quic forgets at a reset what of the stream was acknowledged; and `aborts_let` does not yet say that a
+            // reason read in the request is one to give up the answer too, nor that no H3_REQUEST_REJECTED follows a reply
+            &&& !all_through(h, a, stream_id)
+            &&& error_code == h3::codes::H3_REQUEST_REJECTED ==> !was_replied(a, stream_id)
+            &&& crate::aborted::read_reason(h, l, a, stream_id, error_code) ==> reset_reasons(h, cfg, l, a, s, stream_id, error_code)
         },
         // `aborts_let`
         SpecFrame::StopSending { .. } => true,
