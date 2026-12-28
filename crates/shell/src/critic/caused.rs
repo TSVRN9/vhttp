@@ -281,6 +281,7 @@ pub proof fn lemma_gone_turns_later_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life
 }
 
 /// The clause owes a Stateless Reset for a connection that ended in this very turn: a server that says nothing is refused.
+#[verifier::spinoff_prover]
 pub proof fn lemma_dead_unreset_rejects(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, at: int)
     requires
         0 <= at < h.len() && h[at] is Recv,

@@ -116,12 +116,13 @@ pub proof fn lemma_cut_polls(run: Seq<SpecServer>, units: Seq<Unit>, k: int)
 
 /// By the history as it was at the wait of unit `k`.
 #[verifier::spinoff_prover]
-pub proof fn lemma_held_at(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ls: Seq<Life>, k: int, c: ConnId, x: Addr, until: Option<u64>)
+pub proof fn lemma_held_at(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ls: Seq<Life>, k: int, c: ConnId, x: Addr)
     requires
         server_ok_run(h, cfg, run, units),
         polls_end(run, units, 0, units.len() as int),
         0 <= k < units.len(),
-        units[k] matches Unit::Observe { e } && (e matches Ev::Clock { slept, .. } && slept == Some(until)),
+        crate::settled::slot_flushed(run[k], c),
+        units[k] is Observe,
         tps_as(led_of(run, units, k).0, ls),
         outs_as(led_of(run, units, k).0, ls),
         begun_as(led_of(run, units, k).0, ls),
@@ -140,9 +141,16 @@ pub proof fn lemma_held_at(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, un
     lemma_cut_home(h, cfg, run, units, k, c, x);
     lemma_run_len(h, cfg, run, units);
     lemma_cut_polls(run, units, k);
-    lemma_read_state(h, cfg, run, units, k, c, until);
-    lemma_queue_empty(h, cfg, run, units, k, c, until);
-    lemma_done_at(q, run[k], c, until);
+    assert(run[k].slots.contains_key(c) && crate::dropped::slot_sound(run[k].slots[c].q)) by {
+        reveal(crate::settled::slot_flushed);
+    }
+    lemma_queue_empty(h, cfg, run, units, k, c);
+    lemma_done_at(q, run[k], c);
+    crate::slept::lemma_view_slot(h, cfg, run, units, k, c);
+    assert(quictls::rested::pumped(q.h3s)) by {
+        reveal(fed);
+        reveal(idle);
+    }
     lemma_begun(g, cfg, ls, r2, u2, k, c, x);
     reveal(none_owed);
     if may_go(g, cfg, l, a) {
@@ -163,16 +171,16 @@ pub proof fn lemma_held_at(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, un
         lemma_ends_quiet(g, cfg, ls, r2, u2, k, c, x);
         crate::home_new::lemma_news_quiet(g, cfg, ls, r2, u2, k, c, x);
         crate::home_reset::lemma_cuts_quiet(g, cfg, ls, r2, u2, k, c, x);
-        crate::no_reply_lost::lemma_replies_at(h, cfg, run, units, k, c);
+        crate::no_reply_lost::lemma_replies_flushed(h, cfg, run, units, k, c);
         crate::home_replies::lemma_cut_replies(cfg, run, units, r2, u2, k, c);
         crate::home_replies::lemma_replies_quiet(g, cfg, ls, r2, u2, k, c, x);
         crate::home_over::lemma_opens_quiet(g, cfg, ls, r2, u2, k, c, x);
     }
 }
 
-pub proof fn lemma_done_at(q: SpecQuicServer, s: SpecServer, c: ConnId, until: Option<u64>)
+pub proof fn lemma_done_at(q: SpecQuicServer, s: SpecServer, c: ConnId)
     requires
-        crate::settled::clocked_ok(s, Some(until)),
+        crate::settled::slot_flushed(s, c),
         s.slots.contains_key(c) && s.slots[c].q == q,
         q.h3s.conn.v_phase_spec() is Open,
         !quic::api::recovery::rec_has_backlog(q.h3s.conn.ld.now_state().v),
@@ -182,7 +190,7 @@ pub proof fn lemma_done_at(q: SpecQuicServer, s: SpecServer, c: ConnId, until: O
         !quic::h3_server_api::h3s_flush_due(q.h3s),
         !quic::h3_server_api::h3s_req_due(q.h3s),
 {
-    reveal(crate::settled::clocked_ok);
+    reveal(crate::settled::slot_flushed);
     reveal(crate::settled::owes_none);
     assert(crate::settled::owes_none(q));
     reveal(crate::units::work_due);

@@ -410,7 +410,7 @@ impl H3Server {
             emitted: Ghost::assume_new(),
             written: Ghost::assume_new(),
             held: None,
-            refused: Ghost::assume_new(),
+            turned: Ghost::assume_new(),
         }, None)
     }
     fn conn(&self) -> &Connection {

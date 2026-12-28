@@ -672,6 +672,75 @@ pub fn draw<R: RouteApi>(p: &mut Pool, route: &R, od: &Option<Vec<u8>>, Tracked(
     true
 }
 
+/// Writes `x` over every CID range of `p`.
+pub fn lend(p: &mut Pool, x: &[u8; 8])
+    ensures
+        rest_kept(final(p)@, old(p)@),
+        forall|j: int| 0 <= j < N_RANGES ==> #[trigger] cand(final(p)@, j) == x@,
+{
+    let ghost p0 = p@;
+    let mut j: usize = 0;
+    while j < N_RANGES
+        invariant
+            j <= N_RANGES,
+            rest_kept(p@, p0),
+            forall|i: int| 0 <= i < j ==> #[trigger] cand(p@, i) == x@,
+        decreases N_RANGES - j,
+    {
+        let ghost pa = p@;
+        put_id(p, j, x);
+        proof {
+            assert forall|i: int| 0 <= i < RAND_POOL && !in_ranges(i) implies p@[i] == p0[i] by {
+                if range_off(j as int) <= i < range_off(j as int) + 8 {
+                    assert(in_ranges(i));
+                }
+            }
+            assert forall|i: int| 0 <= i < j implies #[trigger] cand(p@, i) == x@ by {
+                lemma_ranges_apart(i, j as int);
+                assert(cand(p@, i) =~= cand(pa, i));
+            }
+        }
+        j += 1;
+    }
+}
+
+/// Copies `y` over range `j`.
+fn put_id(p: &mut Pool, j: usize, y: &[u8; 8])
+    requires
+        j < N_RANGES,
+    ensures
+        cand(final(p)@, j as int) == y@,
+        forall|i: int| 0 <= i < RAND_POOL && !(range_off(j as int) <= i < range_off(j as int) + 8) ==> final(p)@[i] == old(p)@[i],
+{
+    let x = range_at(j);
+    let ghost p0 = p@;
+    let mut m: usize = 0;
+    while m < 8
+        invariant
+            m <= 8,
+            x == range_off(j as int),
+            x + 8 <= OPEN_LEN,
+            p@.len() == RAND_POOL,
+            p0.len() == RAND_POOL,
+            forall|k: int| #![trigger p@[x + k]] 0 <= k < m ==> p@[x + k] == y@[k],
+            forall|i: int| 0 <= i < RAND_POOL && !(x <= i < x + m) ==> p@[i] == p0[i],
+        decreases 8 - m,
+    {
+        let ghost q = p@;
+        p.open[x + m] = y[m];
+        proof {
+            assert(p@ =~= q.update(x + m, y@[m as int]));
+        }
+        m += 1;
+    }
+    proof {
+        assert forall|k: int| 0 <= k < 8 implies #[trigger] cand(p@, j as int)[k] == y@[k] by {
+            assert(p@[x + k] == y@[k]);
+        }
+        assert(cand(p@, j as int) =~= y@);
+    }
+}
+
 /// One comparison of two candidates: 8 bytes and the step.
 const CAND_CMP: u64 = 16;
 

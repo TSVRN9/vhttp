@@ -2245,7 +2245,8 @@ proof fn lemma_work_drew(
         turn_on(v.hist, vs[0].hist),
         vs.last().hist == vs[0].hist,
         match u {
-            Unit::Datagram { rnd, .. } | Unit::Pump { rnd, .. } => drawn_pool(m2, m) && rnd == rand_of(m2),
+            Unit::Datagram { rnd, .. } => rest_kept(m2, m) && rnd == rand_of(m2),
+            Unit::Pump { rnd, .. } => drawn_pool(m2, m) && rnd == rand_of(m2),
             Unit::Dropped { pool, .. } => pool == m,
             _ => !draws(u),
         },
@@ -2350,7 +2351,7 @@ proof fn lemma_dgram_run(v: SpecServer, run: Seq<SpecServer>, units: Seq<Unit>, 
         unit_served(v, c, vs),
         slot_tail(c, vs),
         at_draw(v.hist, run, units, 1, p, p0),
-        drawn_pool(m2, p0),
+        drawn_pool(m2, p0) || lent_to(v, d, p0, m2),
         t.src is Datagram && t.pumped is None,
         d.len() <= MAX_RECV,
         admitted_ok(v, vs[0]),
@@ -2376,6 +2377,7 @@ proof fn lemma_dgram_run(v: SpecServer, run: Seq<SpecServer>, units: Seq<Unit>, 
     lemma_dgram_quiet(v, d, from, now, rnd, p0, vs[0]);
     lemma_draw_unit(v.hist, run, units, 1, p, p0, u, 1, p, m2, vs[0]);
     let r = if dispatch_ok(v, d, from, now, rnd, vs[0]) {
+        lemma_dgram_taken(v, d, p0, m2);
         lemma_unit_preserves_datagram(v, run, units, d, from, now, rnd, vs[0]);
         lemma_unit_preserves_tail(run.push(vs[0]), units.push(Unit::Datagram { d, from, now, rnd }), c, vs)
     } else {
@@ -2386,6 +2388,22 @@ proof fn lemma_dgram_run(v: SpecServer, run: Seq<SpecServer>, units: Seq<Unit>, 
     lemma_told_trans(v, vs[0], vs.last());
     lemma_ran_unit(v, run, units, u, vs, r.0, r.1, c, Some(t));
     r
+}
+
+/// Where the datagram's random input comes from.
+proof fn lemma_dgram_taken(v: SpecServer, d: Seq<u8>, p0: Seq<u8>, m2: Seq<u8>)
+    requires
+        work_pool(v.hist, p0),
+        drawn_pool(m2, p0) || lent_to(v, d, p0, m2),
+    ensures
+        rnd_taken(v, d, rand_of(m2)),
+{
+    let q = choose|q: int| #[trigger] half_at(v.hist, q, false, p0);
+    if drawn_pool(m2, p0) {
+        assert(work_drew(v.hist, q, rand_of(m2)));
+    } else {
+        assert(rnd_lent(v, d, q, rand_of(m2)));
+    }
 }
 
 /// A datagram's events are neither a clock read nor a draw.
@@ -2571,7 +2589,12 @@ fn datagram_step<'a, U: Units<'a>, I: Io>(
         u.lemma_wf();
         lemma_timer_kept(v2, now, (t, Ghost(tc), Ghost(vs)), v3);
         if v2.slots.contains_key(tc) {
-            lemma_drawn_after(v2.route, v3.route, pool@, p0, N_RANGES as int);
+            if lent_to(v2, d@, p0, pool@) && cids_drawn(v2.route, v3.route, p0, N_RANGES as int) {
+                crate::units_g::draw::lemma_drawn_refl(p0);
+                lemma_drawn_after(v2.route, v3.route, p0, p0, N_RANGES as int);
+            } else {
+                lemma_drawn_after(v2.route, v3.route, pool@, p0, N_RANGES as int);
+            }
         }
     }
     let ghost tn = turn_of_unit(Src::Datagram, true, tc, v2.backlog, v3.backlog, ask@);

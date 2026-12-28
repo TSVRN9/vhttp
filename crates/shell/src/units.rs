@@ -245,6 +245,13 @@ pub open spec fn cids_drawn(t0: SpecTable, t1: SpecTable, p: Seq<u8>, m: int) ->
         0 <= j < m && #[trigger] cand(p, j) == k
 }
 
+/// The pool `p` as a datagram unit on slot `c` left it, `p2`, and the connection IDs that unit added to the table if the slot was there: `p`
+/// redrawn, and the IDs its ranges; or `p` with that connection's own IDs lent (`lent_to`), and none.
+pub open spec fn dgram_pool(old: SpecServer, d: Seq<u8>, p: Seq<u8>, p2: Seq<u8>, c: ConnId, new: SpecServer) -> bool {
+    ||| drawn_pool(p2, p) && (old.slots.contains_key(c) ==> cids_drawn(old.route, new.route, p2, N_RANGES as int))
+    ||| lent_to(old, d, p, p2) && cids_drawn(old.route, new.route, p, N_RANGES as int)
+}
+
 /// The connection's part of pool `p` holds four distinct connection IDs new to table `t`: what one timer unit may issue.
 pub open spec fn part_fresh(p: Seq<u8>, t: SpecTable) -> bool {
     &&& forall|j: int| 0 <= j < 4 ==> find_key(t.cids, #[trigger] cand(p, j)) is None
@@ -526,7 +533,7 @@ pub trait Units<'a>: Sized + private::Sealed {
                 final(self).view().hist,
             ),
             final(self).wf(),
-            drawn_pool(final(rnd)@, old(rnd)@),
+            dgram_pool(old(self).view(), d@, old(rnd)@, final(rnd)@, r.1@, final(self).view()),
             dispatch_ok(old(self).view(), d@, from, now, rand_of(final(rnd)@), r.2@[0]) || unit_ok(
                 old(self).view(),
                 Unit::Dropped { d: d@, from, now, pool: old(rnd)@ },
@@ -540,13 +547,6 @@ pub trait Units<'a>: Sized + private::Sealed {
             // the schedule's view of the backlog ring (`fair`)
             ring_grew(old(self).view().backlog, final(self).view().backlog),
             timer_left(old(self).view(), now, r, final(self).view()),
-            // a datagram for a connection that was there adds no connection ID to the table but the pool's
-            old(self).view().slots.contains_key(r.1@) ==> cids_drawn(
-                old(self).view().route,
-                final(self).view().route,
-                final(rnd)@,
-                N_RANGES as int,
-            ),
             old(b).n() - final(b).n() <= x_datagram(d@.len() as nat, old(self).size()),
             Self::capped() ==> final(b).asked() <= old(b).asked() + m_datagram(d@.len()),
     ;

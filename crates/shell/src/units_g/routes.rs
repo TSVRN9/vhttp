@@ -1007,10 +1007,10 @@ pub proof fn lemma_unissued<'a, S: QsNeeds<'a>>(v: SpecServer, d: Seq<u8>)
         slots_at(v),
         slots_inv_held(v),
     ensures
-        route_spec(v.route, d) is Drop && rfc_reset_dcid(d) is Some ==> unissued(v, rfc_reset_dcid(d)->Some_0),
+        (route_spec(v.route, d) is Drop || route_spec(v.route, d) is Reset) && rfc_reset_dcid(d) is Some ==> unissued(v, rfc_reset_dcid(d)->Some_0),
         route_spec(v.route, d) is NewInitial ==> (quic::api_spec::p10a::initial_of(d) matches Some(i) ==> unissued(v, i.0)),
 {
-    if route_spec(v.route, d) is Drop && rfc_reset_dcid(d) is Some {
+    if (route_spec(v.route, d) is Drop || route_spec(v.route, d) is Reset) && rfc_reset_dcid(d) is Some {
         lemma_unrouted::<S>(v, rfc_reset_dcid(d)->Some_0);
     }
     if route_spec(v.route, d) is NewInitial {

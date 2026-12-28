@@ -47,6 +47,8 @@ use crate::h3s_ans::ans_ok;
 #[cfg(verus_keep_ghost)]  // a spec fn: erased in a plain build
 use crate::h3s_quits::quits_ok;
 #[cfg(verus_keep_ghost)]
+use crate::h3s_unsaid::unsaid_ok;
+#[cfg(verus_keep_ghost)]
 use crate::h3s_resets::*;
 #[cfg(verus_keep_ghost)]
 use crate::h3s_why::*;
@@ -168,8 +170,8 @@ pub struct H3ServerG<C: ConnApi, H: H3Api> {
     pub heard: Ghost<spec_fn(u64) -> Seq<u8>>,
     pub emitted: Ghost<Emitted>,
     pub written: Ghost<spec_fn(u64) -> Seq<u8>>,
-    /// The requests cancelled because the application's response was refused.
-    pub refused: Ghost<Map<u64, crate::api_spec::h3s_view::SpecRefusal>>,
+    /// The requests cancelled because the application's response was refused, and those h3 rejected.
+    pub turned: Ghost<crate::h3s_why::Turned>,
     /// C34 (ruling COORD-R6): the request heads h3 handed out, until the application answers them.
     pub held: Held,
 }
@@ -181,7 +183,7 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
             h3: self.h3.view(),
             started: self.started,
             pending: self.pend.view(),
-            refused: self.refused@,
+            refused: self.turned@.by,
             heard: self.heard@,
             emitted: self.emitted@.to,
             written: self.written@,
@@ -202,6 +204,8 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
         &&& ans_ok(self.conn.view(), self.h3.view(), self.es@, bt, self.emitted@.to, self.heard@)
         // None is left silent (`crate::h3s_quits`): h3 still owes it an answer, or our sending part was reset.
         &&& quits_ok(self.conn.view(), self.h3.view(), self.es@, bt, self.emitted@.to, self.heard@, None)
+        // None h3 rejected was written on (`crate::h3s_unsaid`).
+        &&& unsaid_ok(self.h3.view(), self.emitted@.to, self.heard@, self.turned@.rejected)
     }
 
     /// `wf` with the release invariant (ruling H3W-R18a) taken at batch `bt` (the events being fed) and exemption `ex`
@@ -214,7 +218,7 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
         // RFC 9000 §3.3, §13.3: a stream's RESET_STREAM is the last it sends, and always the same.
         &&& resets_ok(self.conn.view())
         // RFC 9114 §4.1, §4.1.1: each stream we reset, we had a reason to.
-        &&& h3s_why(self.conn.view(), crate::h3s_why::grounds(self.h3.view(), self.refused@))
+        &&& h3s_why(self.conn.view(), crate::h3s_why::grounds_of(self.h3.view(), self.turned@))
         &&& self.h3.wf()
         &&& self.pend.wf()
         &&& h3s_es_inv(self.conn.view(), self.h3.view(), self.es@)
@@ -269,6 +273,8 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
     {
         self.conn.lemma_wf();
         self.h3.lemma_wf();
+        crate::h3s_why::lemma_why_shown(self.conn.view(), self.h3.view(), self.turned@);
+        crate::h3s_rejects::lemma_rejects_held(self.conn.view(), self.h3.view(), self.emitted@.to, self.heard@, self.turned@);
         crate::h3s_ans::lemma_ans_tops(self.view(), self.es@);
         lemma_h3s_mem_parts();
         lemma_held_max(self.held);
@@ -714,6 +720,23 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
             self.conn.lemma_wf();
         }
         self.conn.client_scid_len(Tracked(b))
+    }
+
+    /// The first connection ID the connection drew (RFC 9000 §5.1), the one its long headers carry: always one of its own.
+    pub fn first_cid(&self, Tracked(b): Tracked<&mut Budget>) -> (r: [u8; 8])
+        requires
+            self.wf(),
+            old(b).n() >= x_h3s_call(self.mem_len()),
+        ensures
+            final(b).asked() <= old(b).asked(),
+            self.view().conn.cids.issued_g.len() > 0 && r@ == self.view().conn.cids.issued_g[0],
+            old(b).n() - final(b).n() <= x_h3s_call(self.mem_len()),
+    {
+        proof {
+            lemma_conn_le_glue(0, self.mem_len());
+            self.conn.lemma_wf();
+        }
+        self.conn.first_cid(Tracked(b))
     }
 
     pub fn local_params(&self, Tracked(b): Tracked<&mut Budget>) -> (r: &TransportParams)
@@ -1295,11 +1318,12 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
             heard: Ghost(|j: u64| Seq::<u8>::empty()),
             emitted: Ghost(Emitted { to: |j: u64| Seq::<u8>::empty(), parts: Set::empty() }),
             written: Ghost(|j: u64| Seq::<u8>::empty()),
-            refused: Ghost(Map::empty()),
+            turned: Ghost(crate::h3s_why::Turned { by: Map::empty(), rejected: ISet::empty() }),
             held: None,
         };
         proof {
             lemma_held_empty();
+            crate::h3s_unsaid::lemma_unsaid_init(s.h3.view(), s.emitted@.to, s.heard@);
             assert(s.pend.view() =~= Seq::<SpecPending>::empty());
             crate::h3s_live::lemma_lag_short(s.pend.view());
             crate::h3s_live::lemma_live_is(cv, s.pend.view());

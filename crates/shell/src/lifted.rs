@@ -132,6 +132,7 @@ proof fn lemma_retry_drew(old: SpecServer, d: Seq<u8>, from: Addr, now: u64, rnd
     requires
         old.hist.len() > 0 && old.hist[0] is Start,
         unit_turn(old, Unit::Datagram { d, from, now, rnd }),
+        route_spec(old.route, d) is NewInitial,
         old.hist.is_prefix_of(h),
         old.hist.len() <= at < h.len(),
         forall|i: int| old.hist.len() <= i <= at ==> !(#[trigger] h[i] is Clock),
@@ -140,8 +141,8 @@ proof fn lemma_retry_drew(old: SpecServer, d: Seq<u8>, from: Addr, now: u64, rnd
 {
     let u = Unit::Datagram { d, from, now, rnd };
     let (x, c) = (old.hist, retry_scid(rnd));
-    let p = choose|p: (int, int)| #[trigger] drew_at(x, u, p);
-    let q = p.0;
+    assert(rnd_taken(old, d, rnd));
+    let q = choose|q: int| #[trigger] work_drew(x, q, rnd);
     let (p1, p2) = choose|p1: Seq<u8>, p2: Seq<u8>| half_at(x, q, false, p1) && #[trigger] drawn_pool(p2, p1) && rnd == crate::io::rand_of(p2);
     crate::drawn::lemma_half(x, q, false, p1);
     crate::drawn::lemma_work_cid(p2, 0);
@@ -844,6 +845,9 @@ pub proof fn lemma_accounts_proved(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecSer
     }
     assert forall|j: int| 0 <= j < ls.len() implies dgrams_sealed(h, cfg, #[trigger] ls[j]) && crate::spent::dgrams_unspent(h, cfg, ls[j]) && dgrams_spun(ls[j]) by {
         lemma_lift_sealed(h, cfg, run, units, ls, j);
+    }
+    assert forall|j: int| 0 <= j < ls.len() implies resets_unreplied(#[trigger] ls[j]) by {
+        crate::unreplied::lemma_lift_unreplied(h, cfg, run, units, ls, j);
     }
     assert forall|j: int| 0 <= j < ls.len() implies tokens_ok(h, cfg, #[trigger] ls[j]) && ids_drawn_for(h, ls[j]) by {
         crate::given::lemma_lift_given(h, cfg, run, units, ls, j);
