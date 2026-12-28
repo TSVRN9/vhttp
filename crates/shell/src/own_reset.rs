@@ -93,46 +93,6 @@ pub open spec fn all_own_resets_heard(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>
         ==> unlucky_turn(h, ls, at) || given_elsewhere(h, ls, at, j) || own_heard(h, cfg, ls[j], at)
 }
 
-/// A datagram with a short header is one packet, which the 1-RTT keys alone open: where none of them does, it is unread.
-#[verifier::spinoff_prover]
-pub proof fn lemma_short_unread(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, d: Seq<u8>)
-    requires
-        d.len() <= quic::aead::MAX_UDP_PAYLOAD,
-        quic::header::rfc_header(d, quic::cid::LOCAL_CID_LEN as nat) matches Some(quic::header::SpecHeader::Short { .. }),
-        forall|g: nat| (#[trigger] unprotected(h, cfg, l, a, d, 0, PacketKind::OneRtt, g, largest_opened(a, PacketKind::OneRtt))) matches Ok((None, _)),
-    ensures
-        unread(h, cfg, l, a, d),
-{
-    hide(keys_of);
-    hide(quic::protect::rfc_open);
-    reveal(unread);
-    assert forall|off: nat| packet_at(d, off) implies #[trigger] shut(h, cfg, l, a, d, off) by {
-        let n = choose|n: nat| #[trigger] quic::api_spec::opened::nth_off(d, n) == off;
-        lemma_one_packet(d, n);
-        assert(d.skip(0) =~= d);
-        assert forall|k: PacketKind, g: nat| !discarded(h, cfg, l, a, k) && (k is OneRtt ==> hs_complete(h, cfg, l, a)) implies (#[trigger]
-            unprotected(h, cfg, l, a, d, off, k, g, largest_opened(a, k))) matches Ok((None, _)) by {
-            if k is OneRtt {
-                assert(unprotected(h, cfg, l, a, d, 0, k, g, largest_opened(a, k)) matches Ok((None, _)));
-            }
-        }
-    }
-}
-
-proof fn lemma_one_packet(d: Seq<u8>, n: nat)
-    requires
-        quic::header::rfc_header(d, quic::cid::LOCAL_CID_LEN as nat) matches Some(quic::header::SpecHeader::Short { .. }),
-    ensures
-        quic::api_spec::opened::nth_off(d, n) == (if n == 0 { 0 } else { d.len() }),
-    decreases n,
-{
-    assert(d.skip(0) =~= d);
-    if n > 0 {
-        lemma_one_packet(d, (n - 1) as nat);
-        assert(d.skip(d.len() as int).len() == 0);
-    }
-}
-
 // ---- the connection ------------------------------------------------------------------------------------------------------
 
 /// No key of the log in use opens what no key of the acts opens.
@@ -232,6 +192,7 @@ proof fn lemma_shut_to(h: Seq<Ev>, cfg: SpecConfig, l: Life, s: SpecSlot, d: Seq
         reveal(unread);
     }
     assert forall|off: nat| quic::api_spec::opened::packet_at(d, off) implies #[trigger] shut_at(q, d, off) by {
+        reveal(shut_at);
         assert forall|k: PacketKind, g: nat, key: quic::aead::SpecKeyPair| #[trigger] key_is(q.log, k, g, key) && !gone(q.tls.cfg, q.tls.tp, q.log, k)
             && (k is OneRtt ==> done_at(q.tls.cfg, q.tls.tp, q.log)) implies unprotected_at(d, off, k, key, largest_got(q.log, k)) matches Ok((None,
             _)) by {
