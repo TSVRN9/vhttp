@@ -780,11 +780,11 @@ proof fn lemma_led_unit(old: SpecServer, u: Unit, new: SpecServer, b: int, b2: i
     assert(0 <= b <= 3 * old.hist.len());
     assert(b2 <= 3 * old.hist.len());
     let w2 = lemma_told_unit(old, u, new, w);
-    let x = lemma_unit_started(old, u, new, at.0);
-    assert(mid_ok(old, u, new, at.0, x));
-    let (c, mid) = chal_mid(old, u, new, at.0);
+    let x = lemma_unit_started(old, u, new, at);
+    assert(mid_ok(old, u, new, at, x));
+    let (c, mid) = chal_mid(old, u, new, at);
     let tk2 = lemma_led_places(old, u, new, w, w2, tk, b, b2, at);
-    let ch2 = lemma_challenged_step(old, new, w, w2, ch, b, c, (mid, at.0), b2, tk2);
+    let ch2 = lemma_challenged_step(old, new, w, w2, ch, b, c, (mid, at), b2, tk2);
     let f = lemma_fill(old, new, w, w2, ch2, tk2);
     lemma_unit_recs(old, u, new, w, w2);
     lemma_recs_filled(new, w2, f);

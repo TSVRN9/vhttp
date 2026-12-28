@@ -2379,6 +2379,9 @@ impl Connection {
             // RFC 9000 §8.2.1: at most validations started, each with fresh random data.
             crate::api_spec::path_heard::paths_step(old(self).paths, final(self).paths, crate::api_spec::path_heard::PathWhy::Packet, now, rand@),
             Connection::crx_kept(*old(self), *final(self)),
+            *final(self) == (Connection { paths: final(self).paths, chal_used: final(self).chal_used, ..*old(self) }),
+            crate::path::kept(old(self).paths, final(self).paths, q),
+            final(self).paths.hist_spec() == old(self).paths.hist_spec(),
     {
         proof { reveal(parts::wf_parts); }
         let ghost o = *self;
@@ -2871,7 +2874,7 @@ impl Connection {
     }
 
     /// `challenge_path`'s relations where nothing is asked.
-    proof fn lemma_calm_same(&self, now: u64, rand: Seq<u8>)
+    pub(super) proof fn lemma_calm_same(&self, now: u64, rand: Seq<u8>)
         ensures
             crate::api_spec::conn_paths::paths_stand(self.paths, self.paths),
             Connection::rx_calm(*self, *self),

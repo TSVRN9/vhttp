@@ -148,7 +148,7 @@ pub proof fn lemma_room_still(a: Seq<AmpEv>, b: Seq<AmpEv>)
     requires
         a.len() <= b.len(),
         forall|i: int| 0 <= i < a.len() ==> #[trigger] b[i] == a[i],
-        forall|i: int| a.len() <= i < b.len() ==> (#[trigger] b[i]) is Expired,
+        forall|i: int| a.len() <= i < b.len() ==> (#[trigger] b[i]) is Expired || b[i] is Started,
     ensures
         has_room(b) == has_room(a),
         recv_sum(b) == recv_sum(a) && sent_sum(b) == sent_sum(a) && validated_in(b) == validated_in(a),
@@ -157,7 +157,7 @@ pub proof fn lemma_room_still(a: Seq<AmpEv>, b: Seq<AmpEv>)
     if a.len() == b.len() {
         assert(a =~= b);
     } else {
-        assert(b.last() is Expired);
+        assert(b.last() is Expired || b.last() is Started);
         lemma_room_still(a, b.drop_last());
     }
 }

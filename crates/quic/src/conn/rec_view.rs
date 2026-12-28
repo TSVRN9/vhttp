@@ -167,7 +167,7 @@ pub open spec fn let_out(c: SpecConn, e: crate::api::ld_timer::LdEnv) -> bool {
 /// The timer makes no room.
 pub proof fn lemma_let_before(o: SpecConn, n: SpecConn, e: crate::api::ld_timer::LdEnv)
     requires
-        crate::api_spec::conn_paths::conn_paths_kept(o, n),
+        forall|q: PathId| #[trigger] n.paths.paths.has(q) == o.paths.paths.has(q),
         crate::api_spec::conn_paths::conn_paths_timed(o, n),
         let_out(n, e),
     ensures
@@ -180,7 +180,7 @@ pub proof fn lemma_let_before(o: SpecConn, n: SpecConn, e: crate::api::ld_timer:
             && crate::api_spec::path_run::run_may(crate::api_spec::path_heard::tr(n.paths.paths, q));
         let (x, y) = (crate::api_spec::path_heard::tr(o.paths.paths, q), crate::api_spec::path_heard::tr(n.paths.paths, q));
         assert(crate::api_spec::path_heard::tr_grew(x, y));
-        assert forall|i: int| x.len() <= i < y.len() implies (#[trigger] y[i]) is Expired by {
+        assert forall|i: int| x.len() <= i < y.len() implies (#[trigger] y[i]) is Expired || y[i] is Started by {
             let w = crate::api_spec::path_heard::PathWhy::Timer(o.v_pto_spec());
             assert(crate::api_spec::path_heard::why_ok(w, crate::api_spec::path_heard::tr(n.paths.paths, q)[i], n.now, Seq::empty()));
         }

@@ -40,7 +40,7 @@ proof fn lemma_step_echoes(old: Connection, new: Connection, r: Option<SpecOutDa
     requires
         old.wf(),
         new.wf(),
-        conn_paths_kept(old.view_spec(), new.view_spec()),
+        forall|q: PathId| #[trigger] new.view_spec().paths.paths.has(q) == old.view_spec().paths.paths.has(q),
         r is None && conn_paths_timed(old.view_spec(), new.view_spec()) || conn_paths_sent(old.view_spec(), new.view_spec(), r) && conn_sent_held(old.view_spec(), r),
     ensures
         crate::api_spec::echoes::echoes_out(old.view_spec(), new.view_spec(), r),
@@ -48,11 +48,6 @@ proof fn lemma_step_echoes(old: Connection, new: Connection, r: Option<SpecOutDa
     old.lemma_trs_lawful();
     new.lemma_trs_lawful();
     let (a, b) = (old.view_spec(), new.view_spec());
-    assert forall|q: PathId| #[trigger] b.paths.paths.has(q) == a.paths.paths.has(q) by {
-        crate::api_spec::conn_paths::lemma_conn_paths(a);
-        crate::api_spec::conn_paths::lemma_conn_paths(b);
-        assert(crate::api_spec::conn_paths::conn_paths(a).contains(q) == crate::api_spec::conn_paths::conn_paths(b).contains(q));
-    }
     if conn_paths_sent(a, b, r) && conn_sent_held(a, r) {
         crate::api_spec::echoes::lemma_echoes_sent(a, b, r, b.now);
     } else {

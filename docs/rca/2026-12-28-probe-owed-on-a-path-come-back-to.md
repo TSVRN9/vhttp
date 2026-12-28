@@ -14,11 +14,15 @@ comment alone. `master::owes_wide` asks for the probe, but no proof of the lives
 **Fix.** `Connection::ask_moved` challenges the path moved to if it is `Unvalidated` or owes its second validation (`Paths::needs_mtu_probe`). The
 move's own two draws suffice: the old path takes one, and the new one the other, which a validated path did not use before.
 
-**Open.** The same state is reached without any datagram: the active path fails its validation and the timer has the server fall back
-(`fall_back`) to a path validated without its probe. The timer starts no challenge (`conn_chals_kept` in `on_timeout`'s ensures). Fixed in the
-next step.
+**The timer's case.** The same state is reached without any datagram: the active path fails its validation and the timer has the server fall
+back (`fall_back`) to a path validated without its probe. The timer started no challenge (`conn_paths_kept` in `on_timeout`'s ensures said so), and
+the client need not send again. **Fix.** The last step of a timeout (`Connection::timeout_probe`): when the fall back moved an open connection to
+a path that owes its second validation, it starts it, from the first challenge slice of the timer's draw. The relation of the step
+(`conn_paths_timer` in place of `conn_paths_kept`) allows that one challenge and no other: on the path moved to, only when it moved. Above, a timer's
+challenge has its place in the first pool of the turn's draw (shell `challenged.rs`, `spot_of`), which `master::pool_spot` already held.
 
 **Catch.** `quic/tests/path_given_up.rs`, `a_path_come_back_to_gets_its_second_probe` (failed before the fix: no challenge to path 3 after the
-client's packet from there); for the class, the invariant of `owes_wide` over the run (not there yet).
+client's packet from there), and `a_path_gone_back_to_gets_its_second_probe` for the timer's case (failed before its fix: the last challenge to
+path 3 was the short one); for the class, the invariant of `owes_wide` over the run (not there yet).
 
 **Statement.** `master::owes_wide` in `Duty::Challenge` (docs/rca/2026-12-27-second-validation-unstated.md).

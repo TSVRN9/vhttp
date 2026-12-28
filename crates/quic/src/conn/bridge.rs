@@ -2191,7 +2191,7 @@ pub(super) proof fn lemma_step_on_timeout(old: Connection, new: Connection, now:
         conn_rec_kept(old.view_spec(), new.view_spec()),
         conn_ld_timed(old.view_spec(), new.view_spec()),
         conn_ended_less(old.view_spec(), new.view_spec()),
-        conn_paths_kept(old.view_spec(), new.view_spec()),
+        conn_paths_timer(old.view_spec(), new.view_spec(), rand@),
         conn_paths_timed(old.view_spec(), new.view_spec()),
         crate::api_spec::echoes::echoes_out(old.view_spec(), new.view_spec(), None),
         conn_issued_by(old.view_spec(), new.view_spec(), rand_cids(rand@)),
