@@ -365,12 +365,12 @@ proof fn lemma_rest_known(old: SpecQuicServer, new: SpecQuicServer)
 {
     if exists|now: u64, rand: Seq<u8>, ev: Seq<AppEvent>| #[trigger] timeout_step(old, now, rand, new, ev) {
         let (now, rand, ev) = choose|now: u64, rand: Seq<u8>, ev: Seq<AppEvent>| #[trigger] timeout_step(old, now, rand, new, ev);
-        lemma_timeout_known(false, true, old, now, rand, new, ev);
+        lemma_timeout_known(false, (true, true), old, now, rand, new, ev);
     } else if exists|d: Seq<u8>, now: u64, ev: Seq<AppEvent>| #[trigger] qs_reset_step(old, d, now, new, ev) {
         let (d, now, ev) = choose|d: Seq<u8>, now: u64, ev: Seq<AppEvent>| #[trigger] qs_reset_step(old, d, now, new, ev);
-        lemma_reset_known(false, true, old, d, now, new, ev);
+        lemma_reset_known(false, (true, true), old, d, now, new, ev);
     } else {
-        lemma_app_known(false, true, old, new);
+        lemma_app_known(false, (true, true), old, new);
     }
 }
 

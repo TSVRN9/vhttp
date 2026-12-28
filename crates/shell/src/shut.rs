@@ -170,6 +170,37 @@ proof fn lemma_polled_out(m: SpecQuicServer, now: u64, new: SpecQuicServer, dg: 
     }
 }
 
+/// A connection closed, or one that the glue finds with its table stuck, is closed after a `transmit`, and what it sends is only closes.
+pub proof fn lemma_shut_sends(old: SpecQuicServer, now: u64, new: SpecQuicServer, r: Option<PathId>, out: Seq<u8>)
+    requires
+        transmit_step(old, now, new, r, out),
+        !(old.h3s.conn.v_phase_spec() is Open) || quic::conn::conn_table_stuck(old.h3s.conn),
+    ensures
+        !(new.h3s.conn.v_phase_spec() is Open),
+        r is Some ==> crate::master::only_closes(new.h3s.conn.v_out_log().last().packets),
+{
+    let d = lemma_one_sent(old, now, new, r, out);
+    reveal(transmit_step);
+    let i = qs_updated(old, now, r is Some);
+    let m = choose|m: SpecQuicServer| #[trigger] qs_poll_close(i, m, now) && qs_tx_kp(m, now, new, r, out);
+    assert(i.h3s == old.h3s);
+    assert(!(m.h3s.conn.v_phase_spec() is Open));
+    reveal(qs_tx_kp);
+    let dg = choose|dg: Option<SpecOutDatagram>| #[trigger] h3s_step_transmit(m.h3s, new.h3s, now, dg) && (r is Some <==> dg is Some) && (
+    dg matches Some(x) ==> r == Some(x.path));
+    lemma_polled_out(m, now, new, dg);
+    if let Some(x) = dg {
+        assert(new.h3s.conn.v_out_log().last() == x);
+        assert(one_sent(m.h3s.conn, new.h3s.conn, x));
+        assert forall|mm: int, y: int| 0 <= mm < x.packets.len() && 0 <= y < x.packets[mm].frames.len() implies #[trigger] x.packets[mm].frames[y] is ConnectionClose by {
+            let c = new.h3s.conn.v_close_spec()->0;
+            assert(x.packets[mm].frames[y] == close_frame_spec(c.0, c.1, c.2, x.packets[mm].kind));
+        }
+    } else {
+        reveal(h3s_step_transmit);
+    }
+}
+
 /// One `transmit`.
 pub proof fn lemma_one_sent(old: SpecQuicServer, now: u64, new: SpecQuicServer, r: Option<PathId>, out: Seq<u8>) -> (d: SpecOutDatagram)
     requires

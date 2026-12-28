@@ -256,7 +256,7 @@ proof fn lemma_open_so(w: (bool, bool), p: SpecQuicServer)
     requires
         is_open(p),
     ensures
-        why_so(false, (w, true), p),
+        why_so(false, w, p),
 {
     reveal(why_so);
 }
@@ -564,7 +564,7 @@ pub proof fn lemma_worn_born(h: Seq<Ev>, o: Map<int, int>, j: int, a: Seq<Act>, 
 
 /// What a unit that does not send for it does to slot `c`, by the packets of a datagram it was given.
 #[verifier::spinoff_prover]
-proof fn lemma_slot_called(old: SpecServer, u: Unit, new: SpecServer, c: ConnId) -> (d: Option<Seq<u8>>)
+pub proof fn lemma_slot_called(old: SpecServer, u: Unit, new: SpecServer, c: ConnId) -> (d: Option<Seq<u8>>)
     requires
         unit_ok(old, u, new),
         old.slots.contains_key(c) && new.slots.contains_key(c),
@@ -847,23 +847,23 @@ proof fn lemma_chain_worn(old: SpecServer, c: ConnId, now: u64, new: SpecServer,
 proof fn lemma_chain_reasoned(w: (bool, bool), old: SpecServer, c: ConnId, now: u64, new: SpecServer, chain: Seq<SpecQuicServer>, paths: Seq<PathId>, m: int, i: int)
     requires
         sends_chain(old, c, now, new, chain, paths),
-        reasoned_by((w, true), chain[m]),
+        reasoned_by(w, chain[m]),
         0 <= m <= i <= new.hist.len() - old.hist.len() + 1,
     ensures
-        reasoned_by((w, true), chain[i]),
+        reasoned_by(w, chain[i]),
     decreases i,
 {
     if m < i {
         let k = new.hist.len() - old.hist.len();
-        lemma_chain_reasoned((w, true), old, c, now, new, chain, paths, m, i - 1);
-        assert(why_so(true, (w, true), chain[i - 1])) by {
+        lemma_chain_reasoned(w, old, c, now, new, chain, paths, m, i - 1);
+        assert(why_so(true, w, chain[i - 1])) by {
             reveal(why_so);
         }
         if i <= k {
             assert(sent_at(new.hist, old.hist.len() as int, old.slots[c], now, paths, chain, i - 1));
-            lemma_transmit_known(true, (w, true), chain[i - 1], now, chain[i], Some(paths[i - 1]), ev_data(new.hist[old.hist.len() + i - 1]));
+            lemma_transmit_known(true, w, chain[i - 1], now, chain[i], Some(paths[i - 1]), ev_data(new.hist[old.hist.len() + i - 1]));
         } else if chain[k + 1] != chain[k] {
-            lemma_transmit_known(true, (w, true), chain[k], now, chain[k + 1], None, Seq::empty());
+            lemma_transmit_known(true, w, chain[k], now, chain[k + 1], None, Seq::empty());
         }
         reveal(why_so);
     }

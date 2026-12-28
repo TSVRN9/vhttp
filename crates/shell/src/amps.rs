@@ -977,7 +977,7 @@ proof fn lemma_no_poll(q: SpecQuicServer, now: u64, q2: SpecQuicServer)
 
 /// The sends of a unit, `i` of them done.
 #[verifier::spinoff_prover]
-proof fn lemma_chain_amp(h: Seq<Ev>, o: Map<int, int>, j: int, n: int, h1: Seq<Ev>, s0: SpecSlot, now: u64, paths: Seq<PathId>, chain: Seq<SpecQuicServer>,
+pub proof fn lemma_chain_amp(h: Seq<Ev>, o: Map<int, int>, j: int, n: int, h1: Seq<Ev>, s0: SpecSlot, now: u64, paths: Seq<PathId>, chain: Seq<SpecQuicServer>,
     k: int, a: Seq<Act>, gs: Seq<Seq<nat>>, i: int)
     requires
         0 <= i <= k,

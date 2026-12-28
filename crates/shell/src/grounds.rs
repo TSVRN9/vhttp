@@ -192,6 +192,11 @@ proof fn lemma_norm_till(h: Seq<Ev>, a: Seq<Act>, n: int, i: int)
     lemma_norm_idle(x, y);
 }
 
+/// `q` is behind each datagram of `l` sent from act `n` on.
+pub open spec fn sends_grounded(h: Seq<Ev>, cfg: SpecConfig, l: Life, q: SpecQuicServer, n: int) -> bool {
+    forall|k: int| n <= k < l.acts.len() ==> ((#[trigger] l.acts[k]) matches Act::Sent { ps, .. } ==> ground(h, cfg.chains, l.tp, l.acts.take(k), ps, q))
+}
+
 /// The connection `q` that leads `l` after a transmit is behind each close the transmit sent.
 proof fn lemma_ground_sent(h: Seq<Ev>, cfg: SpecConfig, o: Map<int, int>, j: int, l: Life, q: SpecQuicServer, h1: Seq<Ev>, n: int, i: int)
     requires
@@ -201,6 +206,7 @@ proof fn lemma_ground_sent(h: Seq<Ev>, cfg: SpecConfig, o: Map<int, int>, j: int
         0 <= n <= i < l.acts.len(),
     ensures
         grounded(h, cfg, o, j, l, i),
+        l.acts[i] matches Act::Sent { ps, .. } ==> ground(h, cfg.chains, l.tp, l.acts.take(i), ps, q),
 {
     reveal(just_sent);
     reveal(grounded);
@@ -581,6 +587,8 @@ proof fn lemma_transmit_ground(h: Seq<Ev>, cfg: SpecConfig, old: SpecServer, u: 
             new.slots[u->Transmit_slot].q, r.0.ls[r.0.who[u->Transmit_slot]].acts.len() as int),
     ensures
         lives_grounded(h, cfg, led_next(old, u, new, p, r).0.owner, led_next(old, u, new, p, r).0.ls),
+        sends_grounded(h, cfg, led_next(old, u, new, p, r).0.ls[r.0.who[u->Transmit_slot]], new.slots[u->Transmit_slot].q,
+            r.0.ls[r.0.who[u->Transmit_slot]].acts.len() as int),
 {
     let w2 = led_next(old, u, new, p, r).0;
     let i = r.0.who[u->Transmit_slot];
@@ -602,6 +610,10 @@ proof fn lemma_transmit_ground(h: Seq<Ev>, cfg: SpecConfig, old: SpecServer, u: 
                 lemma_ground_sent(h, cfg, o2, j, w2.ls[i], q, new.hist, n, k);
             }
         }
+    }
+    assert forall|k: int| n <= k < w2.ls[i].acts.len() implies ((#[trigger] w2.ls[i].acts[k]) matches Act::Sent { ps, .. } ==> ground(
+        h, cfg.chains, w2.ls[i].tp, w2.ls[i].acts.take(k), ps, q)) by {
+        lemma_ground_sent(h, cfg, o2, i, w2.ls[i], q, new.hist, n, k);
     }
 }
 
@@ -690,6 +702,40 @@ proof fn lemma_quiet_ground(h: Seq<Ev>, cfg: SpecConfig, old: SpecServer, u: Uni
             }
         }
     }
+}
+
+/// The connection that a transmit unit of a run leaves is behind each datagram it sent.
+#[verifier::spinoff_prover]
+pub proof fn lemma_unit_grounds(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, i: int)
+    requires
+        server_ok_run(h, cfg, run, units),
+        one_clock(h),
+        run_ok(h, cfg, run, units),
+        0 <= i < units.len(),
+        units[i] is Transmit,
+    ensures
+        ({
+            let (w, w2, c) = (led_of(run, units, i).0, led_of(run, units, i + 1).0, units[i]->Transmit_slot);
+            sends_grounded(h, cfg, w2.ls[w.who[c]], run[i + 1].slots[c].q, w.ls[w.who[c]].acts.len() as int)
+        }),
+{
+    hide(server_ok_run);
+    let k = i + 1;
+    lemma_grounds_upto(h, cfg, run, units, i);
+    lemma_step_of(h, cfg, run, units, i);
+    let (p, r) = (place_of(run, units, i), led_of(run, units, i));
+    crate::home_room::lemma_owner_up(h, cfg, run, units, i);
+    lemma_led_known(h, cfg, run, units, i);
+    lemma_run_led(h, cfg, run, units, i);
+    lemma_led_known(h, cfg, run, units, k);
+    lemma_shut_upto(h, cfg, run, units, k);
+    lemma_apps_upto(h, cfg, run, units, k);
+    lemma_lives_out(h, cfg, run, units, k);
+    lemma_opens_quiet(h, cfg, run, units, i);
+    lemma_opens_heed(h, cfg, run, units, i);
+    lemma_early_step(h, cfg, run, units, i);
+    lemma_aead_step(h, cfg, run, units, i);
+    lemma_transmit_ground(h, cfg, run[i], units[i], run[k], p, r);
 }
 
 /// At every view of a run.

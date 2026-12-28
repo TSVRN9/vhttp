@@ -244,6 +244,9 @@ pub proof fn lemma_whole_proved(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer
         server_ok_run(h, cfg, run, units),
         lives_are(run, units, ls),
         accounts_proved(h, cfg, ls),
+        run_ok(h, cfg, run, units),
+        lives_told(h, cfg, ls),
+        one_clock(h),
     ensures
         same_lives(ls, whole(run, units, ls)),
         accounts_proved(h, cfg, whole(run, units, ls)),
@@ -258,6 +261,10 @@ pub proof fn lemma_whole_proved(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer
         reveal(all_plain);
     }
     lemma_whole_same(h, cfg, run, units, ls);
+    let ms = whole(run, units, ls);
+    assert forall|j: int, i: int| 0 <= j < ms.len() && 0 <= i < ms[j].acts.len() implies #[trigger] crate::tabled::internal_known(h, cfg, ms[j], ms[j].acts, i) by {
+        crate::tabled::lemma_tabled(h, cfg, run, units, ls, j);
+    }
     crate::blind_rest::lemma_blind_proved(h, cfg, ls, whole(run, units, ls));
 }
 

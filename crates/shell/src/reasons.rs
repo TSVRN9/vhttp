@@ -103,7 +103,7 @@ pub proof fn lemma_known_so(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, k
 }
 
 /// The connection behind a close: it recorded that close, and why.
-proof fn lemma_ground_why(h: Seq<Ev>, chains: Seq<SpecCertChain>, tp: Seq<u8>, a: Seq<Act>, ps: Seq<SpecOutPacket>, q: SpecQuicServer, m: int, x: int)
+pub proof fn lemma_ground_why(h: Seq<Ev>, chains: Seq<SpecCertChain>, tp: Seq<u8>, a: Seq<Act>, ps: Seq<SpecOutPacket>, q: SpecQuicServer, m: int, x: int)
     requires
         ground(h, chains, tp, a, ps, q),
         0 <= m < ps.len() && 0 <= x < ps[m].frames.len() && ps[m].frames[x] is ConnectionClose,
@@ -129,6 +129,7 @@ proof fn lemma_close_reasoned(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, o: Map
         ticks_rise(l.acts),
         exists|od: Seq<u8>, at: int| #[trigger] ids_told(h, cfg, l.tp, od, at),
         l.acts[i] matches Act::Sent { ps, .. } && 0 <= m < ps.len() && 0 <= x < ps[m].frames.len() && ps[m].frames[x] is ConnectionClose,
+        crate::tabled::internal_known(h, cfg, l, l.acts, i),
     ensures
         known_so(h, cfg, l, l.acts.take(i), l.acts[i]->Sent_ps[m].kind, l.acts[i]->Sent_ps[m].frames[x]),
 {
@@ -140,6 +141,14 @@ proof fn lemma_close_reasoned(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, o: Map
     lemma_ground_why(h, cfg.chains, l.tp, a, ps, q, m, x);
     let (app, c, why) = q.h3s.conn.v_close_spec()->0;
     assert(has_close(ps));
+    if !app && c == INTERNAL_ERROR {
+        assert(ps[m].frames[x] == close_frame_spec(app, c, why, ps[m].kind));
+        assert(close_known(h, cfg, l, a, ps[m].kind, false, INTERNAL_ERROR));
+        assert(known_so(h, cfg, l, a, ps[m].kind, ps[m].frames[x])) by {
+            reveal(known_so);
+        }
+        return;
+    }
     let w = worn_so(h, o, j, turn_end(h, a) as int, a, q.log, q.tls.hs.phase is Complete);
     assert(reasoned_by((w, true), q) && quictls::api_spec::qs_tls::ran_ok(q.log, q.tls)) by {
         reveal(aead_so);
@@ -316,6 +325,7 @@ pub proof fn lemma_lift_reasons(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer
     let l = ls[j];
     let o = led_of(run, units, units.len() as int).0.owner;
     lemma_grounds_upto(h, cfg, run, units, units.len() as int);
+    crate::tabled::lemma_tabled(h, cfg, run, units, ls, j);
     crate::attributed::lemma_for_upto(h, cfg, run, units, units.len() as int, ls);
     assert(life_grounded(h, cfg, o, j, l)) by {
         reveal(lives_are);
@@ -328,6 +338,7 @@ pub proof fn lemma_lift_reasons(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer
         h, cfg, l, l.acts.take(i), l.acts[i]->Sent_ps[m].kind, l.acts[i]->Sent_ps[m].frames[x]) by {
         if l.acts[i]->Sent_ps[m].frames[x] is ConnectionClose {
             assert(grounded(h, cfg, o, j, l, i));
+            assert(crate::tabled::internal_known(h, cfg, l, l.acts, i));
             lemma_close_reasoned(h, cfg, ls, o, j, l, i, m, x);
         } else {
             reveal(known_so);

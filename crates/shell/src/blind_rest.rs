@@ -312,13 +312,13 @@ proof fn lemma_may_token(h: Seq<Ev>, cfg: SpecConfig, l: Life, m: Life, a: Seq<A
 
 /// The codes that `close_known` leaves open need nothing. INVALID_TOKEN is above; of the others `may_close` reads no act of recovery's.
 #[verifier::spinoff_prover]
-proof fn lemma_may(h: Seq<Ev>, cfg: SpecConfig, l: Life, m: Life, a: Seq<Act>, b: Seq<Act>, app: bool, c: u64)
+pub proof fn lemma_may(h: Seq<Ev>, cfg: SpecConfig, l: Life, m: Life, a: Seq<Act>, b: Seq<Act>, app: bool, c: u64)
     requires
         alike(l, m, a, b),
-        may_close(h, cfg, l, a, app, c),
+        may_close_read(h, cfg, l, a, app, c),
         app || c != AEAD_LIMIT_REACHED && c != CONNECTION_ID_LIMIT_ERROR && c != INVALID_TOKEN,
     ensures
-        may_close(h, cfg, m, b, app, c),
+        may_close_read(h, cfg, m, b, app, c),
 {
     hide(app_may);
     lemma_folds(h, cfg, l, m, a, b);
@@ -396,12 +396,14 @@ proof fn lemma_known_rest(h: Seq<Ev>, cfg: SpecConfig, l: Life, m: Life, a: Seq<
         same_life(l, m) && l.acts.len() > 0,
         close_known(h, cfg, l, a, k, false, c),
         c != AEAD_LIMIT_REACHED && c != CONNECTION_ID_LIMIT_ERROR,
+        c == INTERNAL_ERROR ==> close_known(h, cfg, m, b, k, false, c),
     ensures
         close_known(h, cfg, m, b, k, false, c),
 {
     hide(app_known);
     lemma_folds(h, cfg, l, m, a, b);
-    if broken(h, cfg, l, a, false, c) {
+    if c == INTERNAL_ERROR {
+    } else if broken(h, cfg, l, a, false, c) {
         lemma_broken(h, cfg, l, m, a, b, false, c);
     } else if may_close(h, cfg, l, a, false, c) && c == INVALID_TOKEN {
         lemma_may_token(h, cfg, l, m, a, b);
@@ -437,6 +439,7 @@ pub proof fn lemma_known(h: Seq<Ev>, cfg: SpecConfig, l: Life, m: Life, a: Seq<A
         life_timed(h, m),
         l.acts.len() > 0,
         close_known(h, cfg, l, a, k, app, c),
+        !app && c == INTERNAL_ERROR ==> close_known(h, cfg, m, b, k, false, c),
     ensures
         close_known(h, cfg, m, b, k, app, c),
 {
@@ -458,6 +461,7 @@ proof fn lemma_rest_closes(h: Seq<Ev>, cfg: SpecConfig, l: Life, m: Life)
         life_timed(h, l),
         life_timed(h, m),
         closes_known(h, cfg, l),
+        forall|i: int| 0 <= i < m.acts.len() ==> #[trigger] crate::tabled::internal_known(h, cfg, m, m.acts, i),
     ensures
         closes_known(h, cfg, m),
 {
@@ -473,6 +477,7 @@ proof fn lemma_rest_closes(h: Seq<Ev>, cfg: SpecConfig, l: Life, m: Life)
                 SpecFrame::ConnectionClose { app, error_code, frame_type, .. } ==> frame_type == 0 && close_known(
                 h, cfg, m, b, ps[j].kind, app, error_code)) by {
                 if let SpecFrame::ConnectionClose { app, error_code, frame_type, .. } = ps[j].frames[x] {
+                    assert(crate::tabled::internal_known(h, cfg, m, m.acts, i));
                     lemma_known(h, cfg, l, m, a, b, ps[j].kind, app, error_code);
                 }
             }
@@ -843,6 +848,8 @@ pub proof fn lemma_blind_proved(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, ms: 
     requires
         same_lives(ls, ms),
         accounts_proved(h, cfg, ls),
+        // RFC 9002 §2's INTERNAL_ERROR for a full table reads loss recovery's acts: it is shown of the whole lives (`tabled`)
+        forall|j: int, i: int| 0 <= j < ms.len() && 0 <= i < ms[j].acts.len() ==> #[trigger] crate::tabled::internal_known(h, cfg, ms[j], ms[j].acts, i),
     ensures
         accounts_proved(h, cfg, ms),
 {

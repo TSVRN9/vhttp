@@ -107,7 +107,7 @@ proof fn lemma_work_deaf(old: SpecServer, u: Unit, new: SpecServer, w: World, j:
 }
 
 /// The states a transmit unit passes through, from one that has ended.
-proof fn lemma_chain_closes(old: SpecServer, slot: ConnId, now: u64, new: SpecServer, chain: Seq<SpecQuicServer>, paths: Seq<PathId>, j: int)
+pub proof fn lemma_chain_closes(old: SpecServer, slot: ConnId, now: u64, new: SpecServer, chain: Seq<SpecQuicServer>, paths: Seq<PathId>, j: int)
     requires
         sends_chain(old, slot, now, new, chain, paths),
         !(chain[0].h3s.conn.v_phase_spec() is Open),

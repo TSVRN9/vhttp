@@ -473,7 +473,7 @@ proof fn lemma_roads_on(old: SpecServer, u: Unit, new: SpecServer, w: World, w2:
     }
 }
 
-proof fn lemma_who_on(old: SpecServer, u: Unit, new: SpecServer, w: World, c: ConnId)
+pub proof fn lemma_who_on(old: SpecServer, u: Unit, new: SpecServer, w: World, c: ConnId)
     requires
         unit_ok(old, u, new),
         world_ok(old, w),

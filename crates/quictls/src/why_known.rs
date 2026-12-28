@@ -319,11 +319,11 @@ pub proof fn lemma_accept_known(d: Seq<u8>, path: PathId, now: u64, r: SpecRand,
         reveal(closed_told);
         reveal(why_so);
     }
-    lemma_tls_known(false, false, s1, s2);
+    lemma_tls_known(false, (false, false), s1, s2);
     lemma_settle_aside(s2, q, ev);
-    lemma_aside_known(false, false, s2, q);
+    lemma_aside_known(false, (false, false), s2, q);
     lemma_accept_ends(d, path, now, r, tp, q, ev, k, c, s1, s2);
-    lemma_why_more(false, false, true, q);
+    lemma_why_more(false, (false, false), (true, true), q);
 }
 
 /// Every other call, once it is known to close for no transport error but the AEAD's.
@@ -619,7 +619,7 @@ pub proof fn lemma_known_step(old: SpecQuicServer, new: SpecQuicServer)
         log_ext(old.log, new.log),
         reasoned(old) ==> reasoned(new),
 {
-    let (b, w) = (reasoned(old), true);
+    let (b, w) = (reasoned(old), (true, true));
     assert(why_so(b, w, old)) by {
         reveal(why_so);
     }

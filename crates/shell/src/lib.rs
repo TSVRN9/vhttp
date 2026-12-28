@@ -115,6 +115,8 @@ pub mod home_fits;
 #[cfg(verus_keep_ghost)]
 pub mod table_at;
 #[cfg(verus_keep_ghost)]
+pub mod tabled;
+#[cfg(verus_keep_ghost)]
 pub mod home_held;
 #[cfg(verus_keep_ghost)]
 pub mod home_frames;
