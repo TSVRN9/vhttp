@@ -15,6 +15,7 @@ use crate::master::*;
 use crate::outs::*;
 use crate::recovered::*;
 use crate::recs::*;
+use crate::spares::*;
 use crate::theorem::*;
 #[cfg(verus_keep_ghost)]  // a spec fn: erased in a plain build
 use crate::heard_step::heard_ok;
@@ -521,19 +522,24 @@ proof fn lemma_wrote_next(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, uni
         0 <= k < units.len(),
         lives_at(run[k], drawn_to(run, units, k), led_of(run, units, k)),
         recs_are(run[k].hist, led_of(run, units, k).0.ls, recs_of(run, units, k)),
+        spares_told(run, units, k),
     ensures
         lives_at(run[k + 1], drawn_to(run, units, k + 1), led_of(run, units, k + 1)),
         grows(led_of(run, units, k).0.ls, led_of(run, units, k + 1).0.ls),
         sends_new(run[k], run[k + 1], led_of(run, units, k).0, led_of(run, units, k + 1).0),
         recs_are(run[k + 1].hist, led_of(run, units, k + 1).0.ls, recs_of(run, units, k + 1)),
+        spares_told(run, units, k + 1),
 {
     hide(server_ok_run);
     let (b, r1) = (drawn_to(run, units, k), led_of(run, units, k));
     lemma_lives_head(run[k], b, r1);
     lemma_run_unit(h, cfg, run, units, k);
     lemma_said_step(h, cfg, run, units, k, r1.0);
+    assert(draws_once(run, units)) by { reveal(server_ok_run) }
+    lemma_spares_free(run, units, k, place_of(run, units, k));
     let r = lemma_wrote_unit(run[k], units[k], run[k + 1], b, drawn_to(run, units, k + 1), place_of(run, units, k), r1, recs_of(run, units, k));
     assert(r == led_of(run, units, k + 1));
+    lemma_spares_next(run, units, k);
 }
 
 /// One step of the lives of a run, and the unit.
@@ -683,6 +689,7 @@ pub open spec fn led_at(run: Seq<SpecServer>, units: Seq<Unit>, k: int) -> bool 
     &&& conns_told(run, k, run[k].hist, run[k].cfg, r.0.ls)
     &&& leads_told(run, k, r.0)
     &&& recs_are(run[k].hist, r.0.ls, recs_of(run, units, k))
+    &&& spares_told(run, units, k)
 }
 
 /// The lives of a run at view `k`, from those at an earlier view `k0`: they only grow.
@@ -763,6 +770,7 @@ proof fn lemma_led_unit(old: SpecServer, u: Unit, new: SpecServer, b: int, b2: i
         unit_turn(old, u),
         old.hist.is_prefix_of(new.hist),
         draws(u) ==> drew_at(old.hist, u, at) && b <= rank(at),
+        spares_free(old.hist, r.2, r.0.ls.len() as int, u, at),
         b2 == if draws(u) { rank(at) + 1 } else { b },
         lives_at(old, b, r),
         slots_said(new),
@@ -771,6 +779,7 @@ proof fn lemma_led_unit(old: SpecServer, u: Unit, new: SpecServer, b: int, b2: i
     ensures
         led_on(old, u, new, r.0, r2.0, r2.1, b2),
         r2.1 == led_next(old, u, new, at, r),
+        spares_on(old, u, r.2, r.0.ls.len() as int, r2.1.2, r2.1.0.ls.len() as int),
         recs_are(new.hist, r2.1.0.ls, recs_next(old, u, new, r.0, r2.1.0, xs)),
 {
     hide(spoke_on);
@@ -846,6 +855,7 @@ proof fn lemma_led_places(old: SpecServer, u: Unit, new: SpecServer, w: World, w
         unit_turn(old, u),
         old.hist.is_prefix_of(new.hist),
         draws(u) ==> drew_at(old.hist, u, at) && b <= rank(at),
+        spares_free(old.hist, tk, w.ls.len() as int, u, at),
         b2 == if draws(u) { rank(at) + 1 } else { b },
         b2 <= 3 * new.hist.len(),
         id_places_told(old, w, tk, b),
@@ -860,11 +870,18 @@ proof fn lemma_led_places(old: SpecServer, u: Unit, new: SpecServer, w: World, w
         ),
         forall|j: int| 0 <= j < w2.ls.len() ==> (#[trigger] w2.ls[j]).ids.submap_of(given_of(tk2, j)),
         tk2 == issued_on(old, new, w, w2, tk, id_offs(old, u, new, at).1),
+        spares_on(old, u, tk, w.ls.len() as int, tk2, w2.ls.len() as int),
 {
     lemma_told_ids(old, w, tk, b);
     let x = lemma_unit_issued(old, u, new, at);
     assert(offs_ok(old, u, new, at, x));
     let (e, off) = id_offs(old, u, new, at);
+    if let Some(c) = e {
+        if new.slots.contains_key(c) {
+            lemma_places_free(old, u, new, w, tk, b, c, off);
+        }
+    }
+    lemma_spares_on(old, u, new, w, w2, tk, b, e, off);
     lemma_id_places_step(old, new, w, w2, tk, b, e, off, b2)
 }
 
@@ -876,6 +893,7 @@ proof fn lemma_wrote_unit(old: SpecServer, u: Unit, new: SpecServer, b: int, b2:
         unit_turn(old, u),
         old.hist.is_prefix_of(new.hist),
         draws(u) ==> drew_at(old.hist, u, at) && b <= rank(at),
+        spares_free(old.hist, r.2, r.0.ls.len() as int, u, at),
         b2 == if draws(u) { rank(at) + 1 } else { b },
         lives_at(old, b, r),
         slots_said(new),
@@ -886,6 +904,7 @@ proof fn lemma_wrote_unit(old: SpecServer, u: Unit, new: SpecServer, b: int, b2:
         grows(r.0.ls, r2.0.ls),
         sends_new(old, new, r.0, r2.0),
         r2 == led_next(old, u, new, at, r),
+        spares_on(old, u, r.2, r.0.ls.len() as int, r2.2, r2.0.ls.len() as int),
         recs_are(new.hist, r2.0.ls, recs_next(old, u, new, r.0, r2.0, xs)),
 {
     let (w2, r2) = lemma_led_unit(old, u, new, b, b2, at, r, xs);
@@ -1046,6 +1065,7 @@ pub proof fn lemma_wrote_upto(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>,
     lemma_conns_boot(run, w0);
     assert(led_of(run, units, 0) == led_none());
     assert(recs_are(run[0].hist, w0.ls, recs_of(run, units, 0))) by { reveal(recs_are) }
+    assert(spares_told(run, units, 0)) by { reveal(spares_told) }
     assert(led_at(run, units, 0)) by { reveal(led_at) }
     lemma_wrote_from(h, cfg, run, units, 0, k);
 }

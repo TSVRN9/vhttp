@@ -153,8 +153,8 @@ pub proof fn lemma_half(h: Seq<Ev>, q: int, first: bool, p: Seq<u8>)
     }
 }
 
-/// Range `j` of a pool a turn drew, redrawn or not, is an ID drawn.
-pub proof fn lemma_range_drawn(h: Seq<Ev>, q: int, first: bool, p: Seq<u8>, p2: Seq<u8>, j: int)
+/// Range `j` of a pool a turn drew, redrawn or not, is an ID drawn: at the offset of candidate `c`, the range's own or a spare's.
+pub proof fn lemma_range_drawn(h: Seq<Ev>, q: int, first: bool, p: Seq<u8>, p2: Seq<u8>, j: int) -> (c: int)
     requires
         h.len() > 0 && h[0] is Start,
         half_at(h, q, first, p),
@@ -163,7 +163,8 @@ pub proof fn lemma_range_drawn(h: Seq<Ev>, q: int, first: bool, p: Seq<u8>, p2: 
     ensures
         0 <= range_off(j) && range_off(j) + 8 <= RAND_POOL,
         id_drawn(h, h.len() as int, p2.subrange(range_off(j), range_off(j) + 8)),
-        id_made_at(h, p2.subrange(range_off(j), range_off(j) + 8), (q, half_off(first) + range_off(j))),
+        c == j || N_RANGES <= c < n_cands(),
+        id_made_at(h, p2.subrange(range_off(j), range_off(j) + 8), (q, half_off(first) + cand_off(c))),
 {
     reveal(id_drawn);
     let o = range_off(j);
@@ -177,9 +178,7 @@ pub proof fn lemma_range_drawn(h: Seq<Ev>, q: int, first: bool, p: Seq<u8>, p2: 
     assert(0 <= cand_off(c) && cand_off(c) + 8 <= RAND_POOL);
     assert(pool_spot(Use::Id, cand_off(c)));
     assert(drawn_at(h, h.len() as int, Use::Id, x, q, z + cand_off(c)));
-    let w = (q, z + o);
-    assert(drawn_at(h, h.len() as int, Use::Id, x, w.0, z + cand_off(c)));
-    assert(id_made_at(h, x, w));
+    c
 }
 
 /// What the work's random input lets a connection issue was drawn.

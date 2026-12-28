@@ -232,6 +232,7 @@ proof fn lemma_led_on_longer(run0: Seq<SpecServer>, units0: Seq<Unit>, run: Seq<
     assert(run[k0] == run0[k0]);
     lemma_led_prefix(run0, units0, run, units, k0);
     lemma_recs_prefix(run0, units0, run, units, k0);
+    crate::spares::lemma_spares_prefix(run0, units0, run, units, k0);
     lemma_logged_on(run0, run, r0.0.ls);
     lemma_conns_on(run0, run, k0, run0[k0].hist, run0[k0].cfg, r0.0);
 }

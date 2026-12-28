@@ -445,7 +445,7 @@ pub open spec fn chal_mid(old: SpecServer, u: Unit, new: SpecServer, q: int) -> 
 
 /// The slot that issued connection IDs in the unit, and where in part `at` of the draw each was made.
 pub open spec fn offs_ok(old: SpecServer, u: Unit, new: SpecServer, at: (int, int), x: (Option<ConnId>, (spec_fn(int) -> int, (int, int)))) -> bool {
-    unit_issued(old, new, x.0, x.1) && (x.0 is Some ==> draws(u)) && x.1.1 == at
+    unit_issued(old, new, x.0, x.1) && (x.0 is Some ==> draws(u)) && x.1.1 == at && issued_by(old, u, new, x.0)
 }
 
 pub open spec fn id_offs(old: SpecServer, u: Unit, new: SpecServer, at: (int, int)) -> (Option<ConnId>, (spec_fn(int) -> int, (int, int))) {
