@@ -54,3 +54,14 @@ quic and shell whole on seed 0 (`scripts/quick.sh`; dearest `quic::conn::Connect
 of the changed modules to the end, `cargo test`, ct-check (no exec code changed), mutants.
 
 Handed over at 2b88dd4f9940e0e475cee6df7e893c0cc695abba (uses_hs merged; cheap gates textgate, carryovers, requirements, proof-callers, check-quotes pass on it).
+
+## Stopped here (usage limit)
+Done: everything above, merged and pushed. On the merged tree: `scripts/quick.sh quic` passed (before the last three docs commits, which change no code),
+and `scripts/dev.sh` passed on the merged clock-read and amplification modules before the starved-datagram fix and the wake duties were merged in.
+NOT checked: `scripts/quick.sh shell` on the final tree (stopped before it reported), quictls whole, seeds 1-4 of the merged tree, `cargo test`.
+No `Ready` for the final tree: run those first. The last checked handover is 2b88dd4f9 (gates only; see above).
+
+WIP, next step:
+1. `scripts/quick.sh shell` on the head; if `closed_h3::lemma_apps_upto` goes over 8M (a worker saw it in a batch run), see whether the base does too.
+2. `scripts/quick.sh quictls`, `cargo test --workspace`, `scripts/rlimit-seeds.sh` for quic and shell.
+3. Then the open items under Left, and rows moves-lost-queue, owes-pathless, unlucky-too-wide.
