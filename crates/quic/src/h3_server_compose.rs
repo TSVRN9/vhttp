@@ -147,34 +147,6 @@ pub proof fn lemma_h3s_composes_refeed(
     reveal(h3s_step_refeed);
 }
 
-/// `on_datagram`: `ConnApi::on_datagram` on the opened packets (only the connection moves), then `pump`. The glue's
-/// own clauses follow: no datagram goes out (both steps keep `out_log`), nothing is left for h3 once started, and the
-/// events only grow (`pump`'s).
-pub proof fn lemma_h3s_composes_on_datagram(
-    old: SpecH3Server,
-    m: SpecH3Server,
-    new: SpecH3Server,
-    path: PathId,
-    datagram_len: usize,
-    packets: Seq<SpecPlain>,
-    error: Option<(u64, SpecPlain)>,
-    now: u64,
-    rand: Seq<u8>,
-    a0: Seq<AppEvent>,
-    a1: Seq<AppEvent>,
-)
-    requires
-        conn_step_on_datagram(old.conn, m.conn, path, datagram_len, packets, error, now, rand),
-        h3s_conn_only(old, m),
-        h3s_step_pump(m, new, a0, a1),
-    ensures
-        h3s_step_on_datagram(old, new, path, datagram_len, packets, error, now, rand, a0, a1),
-{
-    reveal(h3s_step_pump);
-    assert(h3s_on_datagram_mid(old, m, new, path, datagram_len, packets, error, now, rand, a0, a1));
-    reveal(h3s_step_on_datagram);
-}
-
 /// `on_timeout`: `ConnApi::on_timeout` (only the connection moves), then `pump`. The glue's clauses follow from the
 /// connection's: `pump` keeps the timers it found later than `now` (`keeps_later`), does not move the clock back,
 /// keeps the CRYPTO state and the drained levels.

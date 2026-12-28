@@ -3954,23 +3954,6 @@ proof fn lemma_gc_one(c: nat, n0: nat, n1: nat)
     ;
 }
 
-/// `open_to`'s charge so far, one more insert added.
-proof fn lemma_ins_step(w: nat, c: nat, n0: nat, n1: nat, n2: nat)
-    requires
-        n0 <= n1,
-        w >= c,
-        w - c <= (n1 - n0) * c_open1(),
-        c <= c_open1(),
-        n2 == n1 + 1,
-    ensures
-        w <= (n2 - n0) * c_open1(),
-{
-    assert((n1 - n0) * c_open1() + c_open1() == (n2 - n0) * c_open1()) by (nonlinear_arith)
-        requires
-            n2 == n1 + 1,
-    ;
-}
-
 /// `open_to`'s charge is within `c_open()`: at most `max_entries()` streams opened.
 proof fn lemma_open_le(c: nat, n0: nat, n1: nat)
     requires

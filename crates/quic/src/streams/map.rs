@@ -172,7 +172,11 @@ impl Streams {
             let Ghost(c) = self.open_one(x);
             proof {
                 work = work + c;
-                lemma_ins_step(work, c, s0.n_entries(), s1.n_entries(), self.n_entries());
+                // one more insert added to the charge so far
+                assert((s1.n_entries() - s0.n_entries()) * c_open1() + c_open1() == (self.n_entries() - s0.n_entries()) * c_open1()) by (nonlinear_arith)
+                    requires
+                        self.n_entries() == s1.n_entries() + 1,
+                ;
                 self.ids.lemma_wf();
                 assert(MAX_STREAMS_LIMIT == 0x1000_0000_0000_0000) by (compute_only);
                 lemma_tidy_trans(s0, s1, *self);

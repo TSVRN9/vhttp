@@ -787,9 +787,10 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
         proof {
             let v1 = self.view();
             assert(h3s_conn_only(v0, vm));
-            crate::h3_server_compose::lemma_h3s_composes_on_datagram(
-                v0, vm, v1, path, datagram_len, pv, ev, now, rand@, Seq::empty(), r@,
-            );
+            // `h3s_step_on_datagram` over `vm`, the state between the connection's step and `pump`
+            reveal(h3s_step_pump);
+            assert(h3s_on_datagram_mid(v0, vm, v1, path, datagram_len, pv, ev, now, rand@, Seq::empty(), r@));
+            reveal(h3s_step_on_datagram);
             assert(conn_step_on_datagram(v0.conn, vm.conn, path, datagram_len, pv, ev, now, rand@)
                 && h3s_conn_only(v0, vm) && h3s_start_ok(vm, v1));
         }
