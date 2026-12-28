@@ -34,9 +34,9 @@ impl Connection {
             rx_log: self.rx_log@,
             polled: self.polled@,
             tls_out: self.tls_out@,
+            redraw_at: self.redraw_at,
             rs: Some(self.rs.view()),
             ld: self.rs.ld(),
-            redraw_at: self.redraw_at,
         }
     }
 }
@@ -287,16 +287,6 @@ pub(super) proof fn lemma_bridge_idle_term()
     }
 }
 
-/// `v_redraw_term` is `redraw_term` on the view.
-pub(super) proof fn lemma_bridge_redraw_term()
-    ensures
-        forall|cn: Connection| #![trigger cn.view_spec().v_redraw_term()] #![trigger cn.redraw_term()] cn.view_spec().v_redraw_term() == cn.redraw_term(),
-{
-    assert forall|cn: Connection| #![trigger cn.view_spec().v_redraw_term()] #![trigger cn.redraw_term()] cn.view_spec().v_redraw_term() == cn.redraw_term() by {
-        lemma_unfold_v_redraw_term(cn.view_spec());
-    }
-}
-
 /// `v_hs_term` is `hs_term` on the view.
 pub(super) proof fn lemma_bridge_hs_term()
     ensures
@@ -304,6 +294,16 @@ pub(super) proof fn lemma_bridge_hs_term()
 {
     assert forall|cn: Connection| #![trigger cn.view_spec().v_hs_term()] #![trigger cn.hs_term()] cn.view_spec().v_hs_term() == cn.hs_term() by {
         lemma_unfold_v_hs_term(cn.view_spec());
+    }
+}
+
+/// `v_redraw_term` is `redraw_term` on the view.
+pub(super) proof fn lemma_bridge_redraw_term()
+    ensures
+        forall|cn: Connection| #![trigger cn.view_spec().v_redraw_term()] #![trigger cn.redraw_term()] cn.view_spec().v_redraw_term() == cn.redraw_term(),
+{
+    assert forall|cn: Connection| #![trigger cn.view_spec().v_redraw_term()] #![trigger cn.redraw_term()] cn.view_spec().v_redraw_term() == cn.redraw_term() by {
+        lemma_unfold_v_redraw_term(cn.view_spec());
     }
 }
 
@@ -2083,11 +2083,10 @@ pub(super) proof fn lemma_step_on_datagram(old: Connection, new: Connection, pat
         crate::rfc_conn::conn_closed_why(old.view_spec(), new.view_spec(), path, datagram_len, now, crate::protect::plains_view(packets@), crate::protect::error_view(error)),
         new.view_spec().v_phase_spec() is Open ==> new.view_spec().v_close_spec() is None,
         conn_issued_by(old.view_spec(), new.view_spec(), rand_cids(rand@)),
-        new.phase_spec() is Open && crate::api_spec::conn_step::v_wants_id(new.view_spec()) ==> new.view_spec().redraw_at == new.view_spec().now,
+        crate::protect::plains_view(packets@).len() > 0 && new.view_spec().v_phase_spec() is Open && crate::api_spec::conn_paths::v_wants_id(new.view_spec()) ==> new.view_spec().redraw_at == new.view_spec().v_now_spec(),
     ensures
         conn_step_on_datagram(old.view_spec(), new.view_spec(), path, datagram_len, crate::protect::plains_view(packets@), crate::protect::error_view(error), now, rand@),
 {
-    crate::api_spec::conn_vocab::unfold::lemma_unfold_v_now_spec(new.view_spec());
     lemma_bridge_out_log();
     lemma_bridge_crypto_kept_g();
     lemma_bridge_phase_spec();

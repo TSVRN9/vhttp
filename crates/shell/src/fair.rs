@@ -266,12 +266,12 @@ pub open spec fn timer_half(v2: SpecServer, vt: SpecServer) -> bool {
     &&& vt.hist.len() >= n && vt.hist.take(n) == v2.hist && all_sent(vt.hist, n, vt.hist.len() as int)
 }
 
-/// The end of a turn after its work's unit on slot `c`: `c`'s timer once more if it is due again (`due`: only in a turn that
-/// had one due), then its transmit.
-pub open spec fn work_end(v3: SpecServer, v4: SpecServer, c: ConnId, now: u64, due: bool) -> bool {
+/// The end of a turn after its work's unit on slot `c`: `c`'s timer if it is due (again, or armed by the unit: a redraw of
+/// connection IDs), then its transmit.
+pub open spec fn work_end(v3: SpecServer, v4: SpecServer, c: ConnId, now: u64) -> bool {
     ||| v4 == v3
     ||| sent_polled(v3, c, now, v4)
-    ||| due && exists|vm: SpecServer| #[trigger] units_frame(v3, vm, Some(c)) && vm.hist == v3.hist && sent_polled(vm, c, now, v4)
+    ||| exists|vm: SpecServer| #[trigger] units_frame(v3, vm, Some(c)) && vm.hist == v3.hist && sent_polled(vm, c, now, v4)
 }
 
 /// The work from `vt` to `v4`: the ring's head `c` pumped, then the shell's own calls on it (`vs`, its removal once droppable
@@ -279,7 +279,7 @@ pub open spec fn work_end(v3: SpecServer, v4: SpecServer, c: ConnId, now: u64, d
 pub open spec fn pump_half(vt: SpecServer, v4: SpecServer, now: u64, c: ConnId, rnd: SpecRand, vs: Seq<SpecServer>, due: bool) -> bool {
     &&& slot_tail(c, vs)
     &&& head_pumped(vt, now, rnd, c, vs[0])
-    &&& work_end(vs.last(), v4, c, now, due)
+    &&& work_end(vs.last(), v4, c, now)
 }
 
 /// A whole turn after its two observations (`v2`), to `v4`: its first half (`vt`), then `c` pumped.
@@ -409,7 +409,7 @@ pub proof fn lemma_work_tied(
     requires
         unit_tied(vt, now, pool, t, touched, v3),
         if again {
-            due && touched is Some && units_frame(v3, vm, touched) && vm.hist == v3.hist
+            touched is Some && units_frame(v3, vm, touched) && vm.hist == v3.hist
         } else {
             vm == v3
         },
@@ -435,7 +435,7 @@ pub proof fn lemma_work_tied(
         if again {
             assert(units_frame(v3, vm, Some(c)));
         }
-        assert(work_end(v3, v4, c, now, due));
+        assert(work_end(v3, v4, c, now));
         assert(pump_half(vt, v4, now, c, rnd, vs, due));
         crate::dropped::lemma_pump_less_then(vt, v3, v4, c);
     }

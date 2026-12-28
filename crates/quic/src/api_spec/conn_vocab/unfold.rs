@@ -811,19 +811,6 @@ pub proof fn lemma_unfold_v_hs_known_same(this: SpecConn, o: SpecConn)
 {
 }
 
-/// `v_redraw_term`'s body.
-pub proof fn lemma_unfold_v_redraw_term(this: SpecConn)
-    ensures
-        this.v_redraw_term() == ({
-            if this.redraw_at < u64::MAX {
-                Some(this.redraw_at)
-            } else {
-                None
-            }
-        }),
-{
-}
-
 /// `v_hs_term`'s body.
 pub proof fn lemma_unfold_v_hs_term(this: SpecConn)
     ensures
@@ -1395,6 +1382,19 @@ pub proof fn lemma_unfold_v_recv(this: SpecConn, k: PacketKind)
                 PacketKind::Initial => this.spaces.recv_i,
                 PacketKind::Handshake => this.spaces.recv_h,
                 PacketKind::OneRtt => this.spaces.recv_1,
+            }
+        }),
+{
+}
+
+/// `v_redraw_term`'s body.
+pub proof fn lemma_unfold_v_redraw_term(this: SpecConn)
+    ensures
+        this.v_redraw_term() == ({
+            if this.redraw_at < u64::MAX {
+                Some(this.redraw_at)
+            } else {
+                None
             }
         }),
 {

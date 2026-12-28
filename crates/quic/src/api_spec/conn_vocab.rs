@@ -695,16 +695,6 @@ impl SpecConn {
         &&& self.streams.streams is Some <==> o.streams.streams is Some
     }
 
-    /// The redraw of a connection ID still owed, if one is armed.
-    pub closed spec fn v_redraw_term(&self) -> Option<u64> {
-        if self.redraw_at < u64::MAX {
-            Some(self.redraw_at)
-        } else {
-            None
-        }
-    }
-
-    /// When the handshake must have completed; none once it has.
     pub closed spec fn v_hs_term(&self) -> Option<u64> {
         if self.live.complete {
             None
@@ -1159,6 +1149,16 @@ impl SpecConn {
             PacketKind::Initial => self.spaces.recv_i,
             PacketKind::Handshake => self.spaces.recv_h,
             PacketKind::OneRtt => self.spaces.recv_1,
+        }
+    }
+
+    /// When the handshake must have completed; none once it has.
+    /// The redraw of a connection ID still owed, if one is armed (`redraw_at`).
+    pub closed spec fn v_redraw_term(&self) -> Option<u64> {
+        if self.redraw_at < u64::MAX {
+            Some(self.redraw_at)
+        } else {
+            None
         }
     }
 

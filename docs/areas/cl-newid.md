@@ -24,5 +24,22 @@ say the state after the datagram is the state after its packets (`rxq_of(new) ==
 `rs_left`, `rx_steps`, `crypto_came`, `error_ends` were not looked into. So the change rewords public ensures of `ConnApi::on_datagram` and what reads
 them in h3s, quictls and shell.
 
-Ways not tried: a timer call of the shell's after each datagram (`on_timeout` draws when nothing is due), at the price of the shell's unit proofs; or
-`timer_at` answering "now" while an ID is short, at the price of the timer clauses.
+## The server's change (2026-12-28)
+
+A datagram now draws: `Connection.redraw_at` is armed at the end of `on_datagram` while IDs are short (RCA
+docs/rca/2026-12-28-owed-id-waits-after-a-refused-draw.md), and the shell serves the slot's due timer after the datagram, in the same turn
+(`server::serve_again`, `Units::spare`). `NewId` is not in `master::lifted` yet.
+
+Rulings:
+
+- The redraw is a timer of the connection: it is one of `timers_later` and `next_timeout`'s terms (RFC 9000 §5.1.1, "SHOULD ensure"). The text of
+  `next_timeout`'s and `on_timeout`'s ensures is as it was; `on_datagram`'s gained one clause, every other op's frame keeps `redraw_at`.
+- `fair::work_end` no longer asks that a timer was due at the turn's start before the work's connection's timer runs again: the work arms one.
+- `x_two` and `x_half_max` have `x_spare`, four table lookups, and the second half's timer also in a turn with none due. `x_turn` is as it was.
+- `conn_sat_open`'s "leave the view as it is" ops are shown at `zu` with no redraw armed.
+
+## To lift NewId
+
+- quic: every ID issued is waiting, in flight or acknowledged (as `ld_set::waits_held` has of RETIRE_CONNECTION_ID).
+- The server: a slot short of IDs has its redraw armed, or a draw since the client was last heard from repeated one. `serve_again` leaves a due timer
+  unserved only where its part of the pool is not four new IDs (`part_fresh`), which is such a repeat; a stopping server's step takes no datagram.

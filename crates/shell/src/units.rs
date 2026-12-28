@@ -611,6 +611,17 @@ pub trait Units<'a>: Sized + private::Sealed {
             Self::capped() ==> final(b).asked() <= old(b).asked() + m_timer(),
     ;
 
+    /// Whether the connection's part of `rnd` holds four IDs new to the table (`part_fresh`): a look at each, no draw.
+    fn spare(&self, rnd: &Pool, Tracked(b): Tracked<&mut Budget>) -> (r: bool)
+        requires
+            self.wf(),
+            old(b).n() >= x_spare(),
+        ensures
+            r == part_fresh(rnd@, self.view().route),
+            old(b).n() - final(b).n() <= x_spare(),
+            Self::capped() ==> final(b).asked() <= old(b).asked(),
+    ;
+
     /// Whether slot `c`'s timer is due: one look at the timer index.
     fn due(&self, c: ConnId, now: u64) -> (r: bool)
         requires

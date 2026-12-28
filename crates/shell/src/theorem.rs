@@ -2187,16 +2187,21 @@ pub open spec fn x_clash() -> nat {
     0x10_0000
 }
 
+/// The look at whether a slot's spare part of the pool is fresh (`Units::spare`): four table lookups.
+pub open spec fn x_spare() -> nat {
+    0x200_0000
+}
+
 /// A turn's units and their transmits, summed: with a timer due, its unit, the look at its pool (`x_clash`) and its transmit
 /// first (`Units::on_timer`, `Units::transmit`), then a datagram's or a backlog's unit, that connection's timer once more if it
 /// is due again (`Units::on_timer_of`), and a transmit, each at the largest size the ones before it leave. `d_out` is what both transmits send. Below `x_turn` (`lemma_two_fit`).
 pub open spec fn x_two(due: bool, d_in: nat, d_out: nat, n: nat) -> nat {
     if due {
-        x_timer(n) + x_clash() + x_transmit(0, n + size_step()) + x_datagram(d_in, n + 2 * size_step()) + x_timer(
+        x_timer(n) + x_clash() + x_transmit(0, n + size_step()) + x_datagram(d_in, n + 2 * size_step()) + x_spare() + x_timer(
             n + 3 * size_step(),
         ) + x_transmit(d_out, n + 4 * size_step())
     } else {
-        x_datagram(d_in, n) + x_transmit(d_out, n + size_step())
+        x_datagram(d_in, n) + x_spare() + x_timer(n + size_step()) + x_transmit(d_out, n + 2 * size_step())
     }
 }
 
@@ -2207,7 +2212,7 @@ pub open spec fn out_max() -> nat {
 
 /// What a turn's second half may need: a unit on the longest datagram, a timer's, then a transmit, at any size a server reaches.
 pub open spec fn x_half_max() -> nat {
-    x_datagram(MAX_RECV as nat, n_max()) + x_timer(n_max()) + x_transmit(out_max(), n_max())
+    x_datagram(MAX_RECV as nat, n_max()) + x_spare() + x_timer(n_max()) + x_transmit(out_max(), n_max())
 }
 
 /// The bytes the `Recv` events of `h` carry (T8's `d_in` over a stretch of the history).
@@ -2392,7 +2397,7 @@ pub proof fn lemma_two_fit(due: bool, d_in: nat, d_out: nat, n: nat)
     let p = MAX_POLLS as nat;
     let c = c_turn_byte();
     assert(c * (d_in + 1) + c * d_out == c * (d_in + d_out + 1)) by (nonlinear_arith);
-    assert(x_two(due, d_in, d_out, n) <= c * (d_in + d_out + 1) + 5 * u + 2 * p * q + x_clash()) by {
+    assert(x_two(due, d_in, d_out, n) <= c * (d_in + d_out + 1) + 5 * u + 2 * p * q + x_clash() + x_spare()) by {
         assert(x_transmit(0, m) == u + p * q) by (nonlinear_arith)
             requires
                 x_transmit(0, m) == c * 0 + (u + p * q),
@@ -2418,7 +2423,7 @@ pub proof fn lemma_two_fit(due: bool, d_in: nat, d_out: nat, n: nat)
             c_turn_level() == 4 * sl,
             y == sl * (l + 1),
     ;
-    assert(5 * u + x_clash() <= 3 * t);
+    assert(5 * u + x_clash() + x_spare() <= 3 * t);
     assert(q <= tp);
     assert(2 * p * q <= 2 * p * tp) by (nonlinear_arith)
         requires
@@ -2448,7 +2453,7 @@ pub proof fn lemma_half_left(n0: nat, n1: nat, out: nat)
     assert(u == c_unit_share() + c_level_share() * 25);
     assert(x_timer(n_max()) == u);
     assert(x_transmit(out_max(), n_max()) == c * out_max() + (u + p * q));
-    assert(x_half_max() == c * (MAX_RECV as nat + 1) + 2 * u + (c * out_max() + (u + p * q)));
+    assert(x_half_max() == c * (MAX_RECV as nat + 1) + 2 * u + (c * out_max() + (u + p * q)) + x_spare());
     assert(x_transmit(out, n1) <= x_transmit(out, n_max()));
     assert(x_timer(n0) <= u);
     assert(u == 0x4000_0000_0000 + 0x4000 * 25);
@@ -2465,7 +2470,7 @@ pub proof fn lemma_half_left(n0: nat, n1: nat, out: nat)
             q <= tp,
     ;
     assert(2 * p * tp == p * tp + p * tp) by (nonlinear_arith);
-    assert(5 * u + x_clash() + 2 * (c * out_max()) <= 3 * t + c * full);
+    assert(5 * u + x_clash() + x_spare() + 2 * (c * out_max()) <= 3 * t + c * full);
     assert(x_transmit(out_max(), n_max()) + x_half_max() + u + x_clash() <= X_TURN());
 }
 
@@ -2474,13 +2479,10 @@ pub proof fn lemma_half_left(n0: nat, n1: nat, out: nat)
 pub proof fn lemma_two_sum(due: bool, d_in: nat, o1: nat, o2: nat, n0: nat, n1: nat, n2: nat, n4: nat)
     requires
         due ==> n1 <= n0 + size_step() && n2 <= n1 + size_step() && n4 <= n2 + 2 * size_step(),
-        !due ==> n2 == n0 && o1 == 0 && n4 <= n2 + size_step(),
+        !due ==> n2 == n0 && o1 == 0 && n4 <= n2 + 2 * size_step(),
     ensures
-        (if due { x_timer(n0) + x_clash() + x_transmit(o1, n1) } else { 0 }) + x_datagram(d_in, n2) + (if due {
-            x_timer(n2 + size_step())
-        } else {
-            0
-        }) + x_transmit(o2, n4) <= x_two(due, d_in, o1 + o2, n0),
+        (if due { x_timer(n0) + x_clash() + x_transmit(o1, n1) } else { 0 }) + x_datagram(d_in, n2) + x_spare() + x_timer(
+            n2 + size_step()) + x_transmit(o2, n4) <= x_two(due, d_in, o1 + o2, n0),
 {
     let c = c_turn_byte();
     assert(c * o1 + c * o2 == c * (o1 + o2)) by (nonlinear_arith);
@@ -2496,7 +2498,7 @@ pub proof fn lemma_two_sum(due: bool, d_in: nat, o1: nat, o2: nat, n0: nat, n1: 
                 x_transmit(0, n0 + s) == c * 0 + x_polls(n0 + s),
         ;
     } else {
-        lemma_x_mono(n4, n0 + s);
+        lemma_x_mono(n4, n0 + 2 * s);
     }
 }
 

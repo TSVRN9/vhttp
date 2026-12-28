@@ -161,6 +161,8 @@ impl ConnApi for Connection {
                 lemma_bridge_phase_spec();
                 lemma_bridge_close_spec();
             }
+            crate::api_spec::conn_vocab::unfold::lemma_unfold_v_now_spec(self.view_spec());
+            crate::api_spec::conn_vocab::unfold::lemma_unfold_v_phase_spec(self.view_spec());
             lemma_step_on_datagram(o, *self, path, datagram_len, pk, er, now, rand, Ghost(0));
             let (ps, e) = (plains_view(pk@), crate::protect::error_view(er));
             let took = choose|took: Seq<bool>| took.len() == ps.len() && #[trigger] self.view_spec().v_dgram_in(o.view_spec(), ps, took, e) && (

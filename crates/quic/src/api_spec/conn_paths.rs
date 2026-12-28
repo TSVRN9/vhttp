@@ -100,6 +100,17 @@ pub proof fn lemma_path_followed_rejects(c: crate::path::Paths, path: PathId, fs
 {
 }
 
+//= https://www.rfc-editor.org/rfc/rfc9000#section-5.1.1
+//# An endpoint SHOULD ensure that its peer has a sufficient number of
+//# available and unused connection IDs.
+/// We may issue a connection ID more: the peer's limit and ours leave room for one.
+pub open spec fn v_wants_id(v: SpecConn) -> bool {
+    &&& v.live.complete
+    &&& v.hs.peer_tp matches Some(t) && v.cids.local_cids.active_spec().len() < t.active_connection_id_limit
+    &&& v.cids.local_cids.active_spec().len() < crate::cid::ISSUE_CAP_ACTIVE
+    &&& v.cids.local_cids.ever_spec().len() < crate::cid::ISSUE_CAP_LIFETIME
+}
+
 /// The connection is on the same path, and could go to the same ones.
 pub open spec fn paths_stand(a: crate::path::Paths, b: crate::path::Paths) -> bool {
     &&& a.active_spec() == b.active_spec()

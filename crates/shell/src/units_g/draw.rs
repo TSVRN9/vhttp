@@ -6,6 +6,8 @@ use vstd::prelude::*;
 #[cfg(verus_keep_ghost)]
 use super::costs::x_rt;
 #[cfg(verus_keep_ghost)]
+use super::costs::lemma_envelope_values;
+#[cfg(verus_keep_ghost)]
 use super::costs::lemma_route_size;
 use crate::io::{Pool, OPEN_LEN, RAND_POOL, SEC_LEN};
 #[allow(unused_imports)]
@@ -819,6 +821,58 @@ pub(crate) fn clash(p: &Pool, q: &Pool, Tracked(b): Tracked<&mut Budget>) -> (r:
         j += 1;
     }
     false
+}
+
+/// Whether the connection's part of `p`, a pool no draw has looked at, is fresh as it stands (`part_fresh`).
+pub(crate) fn part_new<R: RouteApi>(p: &Pool, route: &R, Tracked(b): Tracked<&mut Budget>) -> (r: bool)
+    requires
+        route.wf(),
+        old(b).n() >= x_spare(),
+    ensures
+        r == part_fresh(p@, route.view()),
+        old(b).n() - final(b).n() <= x_spare(),
+        R::capped() ==> final(b).asked() <= old(b).asked(),
+{
+    proof {
+        lemma_envelope_values();
+    }
+    let none: Option<Vec<u8>> = None;
+    let mut j: usize = 0;
+    while j < 4
+        invariant
+            R::capped() ==> b.asked() <= old(b).asked(),
+            j <= 4,
+            route.wf(),
+            none is None,
+            x_draw() <= x_spare(),
+            old(b).n() >= x_spare(),
+            old(b).n() - b.n() <= j * x_rt(),
+            forall|k: int| 0 <= k < j ==> find_key(route.view().cids, #[trigger] cand(p@, k)) is None,
+            forall|i: int, k: int| 0 <= i < k < j ==> #[trigger] cand(p@, i) != #[trigger] cand(p@, k),
+        decreases 4 - j,
+    {
+        proof {
+            assert((j + 1) * x_rt() <= x_draw() && j * x_rt() + x_rt() == (j + 1) * x_rt()) by (nonlinear_arith)
+                requires
+                    j < 4,
+                    x_draw() == n_cands() as nat * x_rt(),
+                    n_cands() >= 4,
+            ;
+        }
+        if !fresh_at(p, j, route, &none, Tracked(b)) {
+            return false;
+        }
+        j += 1;
+    }
+    proof {
+        assert(j * x_rt() <= x_draw()) by (nonlinear_arith)
+            requires
+                j == 4,
+                x_draw() == n_cands() as nat * x_rt(),
+                n_cands() >= 4,
+        ;
+    }
+    true
 }
 
 /// The pool of a slot's second timer unit in one turn (`again_of`): `p`'s second part as the connection's, the rest zero.

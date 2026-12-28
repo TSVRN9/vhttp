@@ -2272,6 +2272,13 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> Units<'a> for UnitsG<'a, S, R> {
         self.timer_unit(c as usize, now, rnd, Tracked(b))
     }
 
+    fn spare(&self, rnd: &Pool, Tracked(b): Tracked<&mut Budget>) -> (r: bool) {
+        proof {
+            self.route.lemma_wf();
+        }
+        part_new(rnd, &self.route, Tracked(b))
+    }
+
     fn due(&self, c: ConnId, now: u64) -> (r: bool) {
         c < MAX_CONNS as u64 && self.timers.due(c as u32, now)
     }

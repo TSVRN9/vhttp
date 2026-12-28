@@ -1294,7 +1294,7 @@ impl Connection {
             // T4: the frames judged in order, up to the first that ends the connection (frame_stop.rs).
             conn_frames_judged(old(self).view_spec(), final(self).view_spec(), path, datagram_len, crate::protect::plains_view(packets@), crate::protect::error_view(error)),
             crate::rfc_conn::conn_rx_logged(old(self).view_spec(), final(self).view_spec(), path, datagram_len, now, crate::protect::plains_view(packets@), crate::protect::error_view(error)),
-            final(self).phase_spec() is Open && crate::api_spec::conn_step::v_wants_id(final(self).view_spec()) ==> final(self).view_spec().redraw_at == final(self).view_spec().now,
+            final(self).phase_spec() is Open && crate::api_spec::conn_paths::v_wants_id(final(self).view_spec()) ==> final(self).view_spec().redraw_at == final(self).view_spec().now,
     {
         let ghost o_rk = *self;
         let r_rk = {
@@ -1603,7 +1603,7 @@ impl Connection {
             // T4: the frames judged in order, up to the first that ends the connection (frame_stop.rs).
             conn_frames_judged(old(self).view_spec(), final(self).view_spec(), path, datagram_len, crate::protect::plains_view(packets@), crate::protect::error_view(error)),
             // RFC 9000 §5.1.1: an ID still short is drawn again at once (`arm_redraw`).
-            final(self).phase_spec() is Open && crate::api_spec::conn_step::v_wants_id(final(self).view_spec()) ==> final(self).redraw_at == final(self).now,
+            final(self).phase_spec() is Open && crate::api_spec::conn_paths::v_wants_id(final(self).view_spec()) ==> final(self).redraw_at == final(self).now,
     {
         let ghost pv = crate::protect::plains_view(packets@);
         proof {
@@ -1688,7 +1688,7 @@ impl Connection {
             old(self).wf(),
         ensures
             *final(self) == (Connection { redraw_at: final(self).redraw_at, ..*old(self) }),
-            final(self).phase_spec() is Open && crate::api_spec::conn_step::v_wants_id(final(self).view_spec())
+            final(self).phase_spec() is Open && crate::api_spec::conn_paths::v_wants_id(final(self).view_spec())
                 ==> final(self).redraw_at == final(self).now,
     {
         if !matches!(self.lc.phase(), Phase::Open) || !self.complete {

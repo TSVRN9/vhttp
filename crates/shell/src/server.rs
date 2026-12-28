@@ -1252,7 +1252,7 @@ proof fn lemma_part_done(
     }
     assert(v2.hist.subrange(v2.hist.len() as int, v2.hist.len() as int) =~= Seq::<Ev>::empty());
     lemma_half_hist(v2.hist, v3.hist, v4.hist, 0);
-    lemma_work_cost(due, false, v2.size, v3.size, v3.size, 0, out, out);
+    lemma_work_cost(false, v2.size, v3.size, v3.size, 0, out, out, 0);
     lemma_turn_done(v0, v2, v2, v4, run, units, now, 0, 0, out, e1, e2, X_TURN(), bz, used);
 }
 
@@ -1841,7 +1841,7 @@ proof fn lemma_turn_done(
         vt.size <= v2.size + 2 * size_step(),
         used == if X_TURN() >= bz { (X_TURN() - bz) as nat } else { 0 },
         X_TURN() - bt <= half_cost(timer_due(v2, now), v2.size, out1),
-        bt - bz <= work_cost(timer_due(v2, now), vt.size, din, out2),
+        bt - bz <= work_cost(vt.size, din, out2),
     ensures
         server_ok(v4.hist, v4.cfg),
         turn_events_ok(v0.hist, v4.hist, v0.last_now),
@@ -1858,7 +1858,7 @@ proof fn lemma_turn_done(
     if !due {
         assert(vt.hist.subrange(v2.hist.len() as int, vt.hist.len() as int) =~= Seq::<Ev>::empty());
     }
-    lemma_two_sum(due, din, out1, out2, v0.size, v0.size + s, vt.size, vt.size + if due { 2 * s } else { s });
+    lemma_two_sum(due, din, out1, out2, v0.size, v0.size + s, vt.size, vt.size + 2 * s);
     lemma_turn_preserves(v0, v2, vt, v4, run, units, due, din, e1, e2, used);
     lemma_turn_events_prefix(v0.hist, v4.hist, v0.last_now);
 }
@@ -2875,13 +2875,9 @@ pub open spec fn half_cost(due: bool, n: nat, out: nat) -> nat {
     }
 }
 
-/// What the work may cost, `again`: with its connection's timer served again.
-pub open spec fn work_cost(again: bool, n: nat, din: nat, out: nat) -> nat {
-    if again {
-        x_datagram(din, n) + x_timer(n + size_step()) + x_transmit(out, n + 2 * size_step())
-    } else {
-        x_datagram(din, n) + x_transmit(out, n + size_step())
-    }
+/// What the work may cost, its connection's timer served again among it.
+pub open spec fn work_cost(n: nat, din: nat, out: nat) -> nat {
+    x_datagram(din, n) + x_spare() + x_timer(n + size_step()) + x_transmit(out, n + 2 * size_step())
 }
 
 /// What a transmit on `touched` keeps for the rest of the turn: few datagrams, one step's growth, the connection IDs, and the
@@ -3120,7 +3116,7 @@ spec fn half_two(a: SpecServer, b: SpecServer, now: u64, served: Option<ConnId>,
     &&& n.0 <= MAX_RECV
     &&& n.1 == sent_since(a, b)
     &&& now < u64::MAX ==> (served matches Some(c) ==> (timer_quiet(a, c, now) ==> !slot_due(b, c, now)))
-    &&& left.0 - left.1 <= work_cost(due, a.size, n.0, n.1)
+    &&& left.0 - left.1 <= work_cost(a.size, n.0, n.1)
     &&& n.2 <= MAX_POLL_DGRAMS && n.2 <= turn_sends(a.hist, b.hist)
     &&& capped ==> asked.1 <= asked.0 + m_middle(n.0) + m_timer() + m_unit_transmit(n.2)
 }
@@ -3338,8 +3334,9 @@ proof fn lemma_first_end(v2: SpecServer, now: u64, r: UnitOut, v3: SpecServer, v
     }
 }
 
-/// The timer served in the first half served once more, when the work was on its connection and it is due again: on the part of
-/// its pool it did not use. `r.0`: it was.
+/// The work's connection's timer served, when it is due: the one the first half served, due again, or the redraw of connection
+/// IDs that the work's unit armed. On the part of the timer's pool not used; if no timer served this slot and that part does not
+/// hold four new IDs, the timer stays due. `r.0`: it was served.
 #[verifier::spinoff_prover]
 fn serve_again<'a, U: Units<'a>>(
     u: &mut U,
@@ -3359,7 +3356,7 @@ fn serve_again<'a, U: Units<'a>>(
         old(u).view().last_now == now,
         explained(old(u).view(), run@, units@),
         at_draw(old(u).view().hist, run@, units@, 2, pool@, q0),
-        old(b).n() >= x_timer(old(u).view().size),
+        old(b).n() >= x_spare() + x_timer(old(u).view().size),
         touched matches Some(c) ==> old(u).view().slots.contains_key(c),
         served is Some ==> spare_part(v2, vt, pool@, q0),
         served is Some && touched == served ==> cids_after(vt.route, old(u).view().route, q0),
@@ -3373,12 +3370,13 @@ fn serve_again<'a, U: Units<'a>>(
         final(u).view().last_now == old(u).view().last_now,
         ring_kept(old(u).view().backlog, final(u).view().backlog),
         touched matches Some(c) ==> final(u).view().slots.contains_key(c),
-        r.0 ==> served is Some && touched == served && units_frame(old(u).view(), final(u).view(), touched),
-        !r.0 ==> final(u).view() == old(u).view() && final(b).n() == old(b).n() && (served is Some && touched == served
+        r.0 ==> touched is Some && units_frame(old(u).view(), final(u).view(), touched),
+        !r.0 ==> final(u).view() == old(u).view() && (served is Some && touched == served
             ==> !slot_due(old(u).view(), served->Some_0, now)),
+        !r.0 ==> (touched matches Some(c) ==> slot_due(old(u).view(), c, now) ==> !part_fresh(again_of(pool@), old(u).view().route)),
         r.0 && now < u64::MAX ==> ready(final(u).view().slots[touched->Some_0].q, now),
         r.0 ==> final(u).view().size <= old(u).view().size + size_step(),
-        old(b).n() - final(b).n() <= x_timer(old(u).view().size),
+        old(b).n() - final(b).n() <= x_spare() + if r.0 { x_timer(old(u).view().size) } else { 0 },
         U::capped() ==> final(b).asked() <= old(b).asked() + m_timer(),
 {
     let ghost v3 = u.view();
@@ -3389,13 +3387,23 @@ fn serve_again<'a, U: Units<'a>>(
         lemma_grew_same(v3.backlog);
         lemma_kept_grew(v3.backlog, v3.backlog);
     }
-    match (touched, served) {
-        (Some(c), Some(d)) => {
-            if c == d && u.due(c, now) {
-                let mut part = again(pool);
+    if let Some(c) = touched {
+        if u.due(c, now) {
+            let mut part = again(pool);
+            // the part of the slot the first half served is known new to the table
+            let known = match served {
+                Some(d) => c == d,
+                None => false,
+            };
+            let fresh = if known {
                 proof {
                     lemma_again_after(pool@, q0, v2.route, vt.route, v3.route);
                 }
+                true
+            } else {
+                u.spare(&part, Tracked(b))
+            };
+            if fresh {
                 let (_, Ghost(tc), Ghost(vs)) = u.on_timer_of(c, now, &part, Tracked(b));
                 let ghost v4 = u.view();
                 let ghost mut rt = Seq::<SpecServer>::empty();
@@ -3411,8 +3419,9 @@ fn serve_again<'a, U: Units<'a>>(
                 assert(part@ == zeroed(RAND_POOL as nat));
                 return (true, Ghost(rt), Ghost(ut));
             }
-        },
-        _ => {},
+            part.wipe();
+            assert(part@ == zeroed(RAND_POOL as nat));
+        }
     }
     (false, run, units)
 }
@@ -3543,7 +3552,7 @@ proof fn lemma_work_room(n: nat, n3: nat, din: nat, b0: nat, b3: nat)
         b0 >= x_half_max(),
         b0 - b3 <= x_datagram(din, n),
     ensures
-        b3 >= x_timer(n3) + x_transmit(out_max(), n_max()),
+        b3 >= x_spare() + x_timer(n3) + x_transmit(out_max(), n_max()),
         x_timer(n3) <= x_timer(n_max()),
 {
     lemma_x_mono(n, n_max());
@@ -3555,19 +3564,19 @@ proof fn lemma_work_room(n: nat, n3: nat, din: nat, b0: nat, b3: nat)
     ;
 }
 
-proof fn lemma_work_cost(due: bool, again: bool, n: nat, n3: nat, nm: nat, din: nat, out: nat, all: nat)
+proof fn lemma_work_cost(again: bool, n: nat, n3: nat, nm: nat, din: nat, out: nat, all: nat, look: nat)
     requires
-        again ==> due,
+        look <= x_spare(),
         n3 <= n + size_step(),
         nm <= n3 + if again { size_step() } else { 0 },
         out <= all,
     ensures
-        x_datagram(din, n) + (if again { x_timer(n3) } else { 0 }) + x_transmit(out, nm) <= work_cost(due, n, din, all),
+        x_datagram(din, n) + look + (if again { x_timer(n3) } else { 0 }) + x_transmit(out, nm) <= work_cost(n, din, all),
 {
     let s = size_step();
     lemma_x_mono(n3, n + s);
     lemma_bytes_mono(out, all, nm);
-    lemma_x_mono(nm, n + if due { 2 * s } else { s });
+    lemma_x_mono(nm, n + 2 * s);
 }
 
 /// The served timer is quiet at the turn's end: left alone by the work, or past the clock after it, or served again; and the
@@ -3585,7 +3594,7 @@ proof fn lemma_work_quiet(
 )
     requires
         timer_kept(vt, now, touched, v3),
-        again ==> served is Some && touched == served && units_frame(v3, vm, touched),
+        again ==> touched is Some && units_frame(v3, vm, touched),
         !again ==> vm == v3 && (served is Some && touched == served ==> !slot_due(v3, served->Some_0, now)),
         again && now < u64::MAX ==> ready(vm.slots[touched->Some_0].q, now),
         match touched {
@@ -3624,7 +3633,7 @@ proof fn lemma_rest_quiet(
 )
     requires
         timer_kept(vt, now, touched, v3),
-        again ==> served is Some && touched == served && units_frame(v3, vm, touched) && vm.hist == v3.hist,
+        again ==> touched is Some && units_frame(v3, vm, touched) && vm.hist == v3.hist,
         !again ==> vm == v3 && (served is Some && touched == served ==> !slot_due(v3, served->Some_0, now)),
         again && now < u64::MAX ==> ready(vm.slots[touched->Some_0].q, now),
         match touched {
@@ -3652,7 +3661,7 @@ proof fn lemma_rest_quiet(
 spec fn rest_two(a: SpecServer, b: SpecServer, now: u64, served: Option<ConnId>, due: bool, n: (nat, nat), left: (nat, nat), asked: (nat, nat), capped: bool) -> bool {
     &&& half_hist(a.hist, b.hist, n.0)
     &&& now < u64::MAX ==> (served matches Some(c) ==> (timer_quiet(a, c, now) ==> !slot_due(b, c, now)))
-    &&& x_datagram(n.0, a.size) + (left.0 - left.1) <= work_cost(due, a.size, n.0, sent_since(a, b))
+    &&& x_datagram(n.0, a.size) + (left.0 - left.1) <= work_cost(a.size, n.0, sent_since(a, b))
     &&& n.1 <= MAX_POLL_DGRAMS && n.1 <= turn_sends(a.hist, b.hist)
     &&& capped ==> asked.1 <= asked.0 + m_timer() + m_unit_transmit(n.1)
 }
@@ -3661,11 +3670,10 @@ spec fn rest_two(a: SpecServer, b: SpecServer, now: u64, served: Option<ConnId>,
 /// transmit sent, and its datagrams.
 proof fn lemma_rest_two(a: SpecServer, b: SpecServer, now: u64, served: Option<ConnId>, due: bool, again: bool, sizes: (nat, nat), n: (nat, nat, nat), left: (nat, nat), asked: (nat, nat), capped: bool)
     requires
-        again ==> due,
         sizes.0 <= a.size + size_step(),
         sizes.1 <= sizes.0 + if again { size_step() } else { 0 },
         n.1 <= sent_since(a, b),
-        left.0 - left.1 <= (if again { x_timer(sizes.0) } else { 0 }) + x_transmit(n.1, sizes.1),
+        left.0 - left.1 <= x_spare() + (if again { x_timer(sizes.0) } else { 0 }) + x_transmit(n.1, sizes.1),
         half_hist(a.hist, b.hist, n.0),
         now < u64::MAX ==> (served matches Some(c) ==> (timer_quiet(a, c, now) ==> !slot_due(b, c, now))),
         n.2 <= MAX_POLL_DGRAMS && n.2 <= turn_sends(a.hist, b.hist),
@@ -3673,7 +3681,12 @@ proof fn lemma_rest_two(a: SpecServer, b: SpecServer, now: u64, served: Option<C
     ensures
         rest_two(a, b, now, served, due, (n.0, n.2), left, asked, capped),
 {
-    lemma_work_cost(due, again, a.size, sizes.0, sizes.1, n.0, n.1, sent_since(a, b));
+    let look = if left.0 - left.1 - ((if again { x_timer(sizes.0) } else { 0 }) + x_transmit(n.1, sizes.1)) > 0 {
+        (left.0 - left.1 - ((if again { x_timer(sizes.0) } else { 0 }) + x_transmit(n.1, sizes.1))) as nat
+    } else {
+        0
+    };
+    lemma_work_cost(again, a.size, sizes.0, sizes.1, n.0, n.1, sent_since(a, b), look);
     reveal(rest_two);
 }
 
@@ -3708,7 +3721,7 @@ proof fn lemma_rest_end(
         ran(run, units, runm, unitsm, None) && ran(runm, unitsm, run4, units4, None),
         ring_kept(v3.backlog, vm.backlog) && ring_grew(vm.backlog, v4.backlog),
         vm.hist == v3.hist,
-        again ==> due && served is Some && touched == served && units_frame(v3, vm, touched),
+        again ==> touched is Some && units_frame(v3, vm, touched),
         !again ==> vm == v3 && (served is Some && touched == served ==> !slot_due(v3, served->Some_0, now)),
         again && now < u64::MAX ==> ready(vm.slots[touched->Some_0].q, now),
         v4.hist.len() >= vm.hist.len(),
@@ -3774,7 +3787,7 @@ fn work_rest<'a, U: Units<'a>, I: Io>(
         explained(old(u).view(), run@, units@),
         at_draw(old(u).view().hist, run@, units@, 2, pool@, q0),
         old(u).view().last_now == now,
-        old(b).n() >= x_timer(old(u).view().size) + x_transmit(out_max(), n_max()),
+        old(b).n() >= x_spare() + x_timer(old(u).view().size) + x_transmit(out_max(), n_max()),
         touched matches Some(c) ==> old(u).view().slots.contains_key(c),
         served is Some ==> timer_due(v2, now) && spare_part(v2, vt, pool@, q0),
         served is Some && touched == served ==> cids_after(vt.route, old(u).view().route, q0),
