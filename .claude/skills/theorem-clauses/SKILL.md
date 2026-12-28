@@ -323,3 +323,10 @@ and the critic lemmas that build an address from nothing then need it to share `
 ## From cl-witness4
 - **A new conjunct of `accounts` goes in as one opaque predicate** (`born_turns`), with a helper for the critics that build a history. A bare
   `forall` over the events there ran five accepted histories over the cap.
+
+## From cl-replyturn
+- **A clause that counts from a clock read may be laxer than the order the acts already have.** A unit's reads come before its replies (`exact::said_acts`), so
+  what the reads show binds the reply of the same turn. Before writing "no act says which came first", look at how `exact.rs` lists them. Then look for what our
+  server does with the bytes behind what it answered: h3 answers some heads itself and drops the rest (`rfc_own_status`), which is the one narrow exception.
+- **A premise on the application's answer is free at the glue.** A response goes to a request held, a held request can still be answered, and h3 takes no
+  response to a stream in error (`quic::h3s_cuts::lemma_held_whole`); no new invariant was needed, only that `send_response` reads nothing more.

@@ -423,7 +423,7 @@ lawfully does, in the second it let pass what an RFC forbids.
 | (ours) a request had to be answered though bytes of other responses waited for the client's credit | - | `clogged`: it may wait then; see Choices |
 | MM-190 the old read keys dropped three PTOs after our own key update, though no packet under the new ones had come | 9001 6.1 ("MUST retain old keys until it has successfully unprotected a packet") | `tries_gen`: `gen_got(a) < n`; the three PTOs count only once one came |
 | MM-191 a CONNECTION_CLOSE to a second address with an ID of the client's that went to another | 9000 9.5 | `packet_allowed`: `id_goes` binds a close too; only the retirement of the ID is no matter to it |
-| MM-193 a request read as malformed in an earlier turn answered like a good one, and with that answer's end the reset no longer owed | 9114 4.1.2 | `Act::Reply`: `error_known` |
+| MM-193 a request read as malformed in an earlier turn answered like a good one, and with that answer's end the reset no longer owed | 9114 4.1.2 | `Act::Reply`: `may_reply` (`error_known`, and within a turn `unspoilt`) |
 | MM-194 a new address validated by a short PATH_CHALLENGE alone: the second validation at 1200 bytes never came | 9000 8.2.1 | `Duty::Challenge`: `owes_wide`, once the client sent more from there |
 | MM-195 an Initial packet processed behind a Handshake packet of its datagram | 9001 4.9.1 | `Act::Opened`, `Act::Refused`: `keys_gone`, of the acts before the packet and not before its datagram |
 

@@ -4,7 +4,7 @@
 |---|---|---|
 | `ten_busy` with `unfunded` (`held_up`, `all_busy`) | **hole, proved**: under 256 bytes of connection credit ten unsent streams excused an eleventh with nothing on its way; narrowed | `critic::held::lemma_starved_excuse_each_other_rejects` |
 | `lapsed`, may close and cannot send | **hole, by reading**: a server that then opened packets or sent data was still excused; narrowed (`!works_on`). No lemma showed the old clause taking it | `critic::silences::lemma_goes_on_after_may_close_rejects` |
-| `replied_first` / `error_known` | hole by reading, one turn wide; open | row mm-reply-same-turn |
+| `replied_first` / `error_known` | hole by reading, one turn wide; closed by cl-replyturn | `critic::refusals::lemma_reply_in_the_turn_rejects` |
 | `errors_seen` with `was_opened(b, ..)` | hole by reading (the twin behind the one in error); open | row mm-twin-order |
 | `id_draw_repeated` | wider than our server needs; open, no server can bring it about | row mm-id-any-cand |
 | `path_failed` | the statement may refuse the server that RFC 9000 §9.3.2 asks for; needs a ruling | row mm-path-stays |
