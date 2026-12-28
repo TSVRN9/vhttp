@@ -215,6 +215,7 @@ proof fn lemma_mad_more(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, ys: S
 }
 
 /// A pair seen after more acts was seen before, or one of the new acts counted a packet of it.
+#[verifier::spinoff_prover]
 proof fn lemma_seen_split(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, ys: Seq<Act>, to: Addr, p: int, q: int)
     requires
         seen_in_run(h, cfg, l, a + ys, to, p, q),
@@ -242,6 +243,7 @@ proof fn lemma_seen_split(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, ys:
 }
 
 /// What a step leaves: a space given up, a number named.
+#[verifier::spinoff_prover]
 proof fn lemma_excepted_more(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, ys: Seq<Act>, r: LdRun, i: int, j: int, p: int, q: int)
     requires
         ld_ok(r),

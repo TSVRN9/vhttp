@@ -39,6 +39,36 @@ proof fn lemma_opened_judges_none(h: Seq<Ev>, cfg: SpecConfig, l: Life, b: Seq<A
 
 //= https://www.rfc-editor.org/rfc/rfc9002#appendix-B.8
 //# This is invoked when DetectAndRemoveLostPackets deems packets lost.
+/// Two packets that one ACK frame declared lost, the controller counting a packet between the two acts, and no `Persist` for them.
+pub proof fn lemma_one_frame_counted_between_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, to: Addr, i: int, j: int, m: int, c: int, n: int)
+    requires
+        persistent_loss(h, cfg, l, a, to, i, j),
+        pkts(h, a)[i].k == pkts(h, a)[j].k,
+        0 <= m < c < n < a.len(),
+        a[m] matches Act::Lost { k, pn, .. } && k == pkts(h, a)[i].k && pn == pkts(h, a)[i].pn,
+        a[c] is Counted,
+        a[n] matches Act::Lost { k, pn, .. } && k == pkts(h, a)[j].k && pn == pkts(h, a)[j].pn,
+        still_between(a, m, n),
+        loser(h, cfg, l, a, m, pkts(h, a)[i]) is Some,
+        loser(h, cfg, l, a, m, pkts(h, a)[i]) == loser(h, cfg, l, a, n, pkts(h, a)[j]),
+        a.last() matches Act::Counted { k, pn, .. } && k == pkts(h, a)[i].k && pn == pkts(h, a)[j].pn,
+        is_counted(a, pkts(h, a)[i].k, pkts(h, a)[i].pn),
+        is_counted(a, pkts(h, a)[j].k, pkts(h, a)[j].pn),
+        forall|v: int| 0 <= v < a.len() && ((#[trigger] a[v]) matches Act::Acked { k, .. } && k != pkts(h, a)[i].k) ==> time_of(h, a.take(v))
+            < pkts(h, a)[i].time,
+        !persisted(h, a, to, i, j),
+    ensures
+        !crate::act_ok::persists_counted(h, cfg, l, a),
+{
+    let xs = pkts(h, a);
+    assert(lost_together(h, cfg, l, a, xs[i], xs[j]));
+    assert(persistent_judged(h, cfg, l, a, to, i, j));
+    assert(a.take(a.len() as int) =~= a);
+    assert(persistent_seen(h, cfg, l, a, to, i, j));
+}
+
+//= https://www.rfc-editor.org/rfc/rfc9002#appendix-B.8
+//# This is invoked when DetectAndRemoveLostPackets deems packets lost.
 /// MM-201 (fixed): a loss is judged by another round trip than the one held when it was declared.
 pub proof fn lemma_loss_by_another_estimate_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, k: PacketKind, pn: u64, est: SpecPathRtt)
     requires
