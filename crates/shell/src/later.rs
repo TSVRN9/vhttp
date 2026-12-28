@@ -18,6 +18,91 @@ pub open spec fn opens_after_clock(l: Life, at: int, e: int) -> bool {
     forall|i: int| e <= i < l.acts.len() && #[trigger] l.acts[i] is Opened ==> ticked_since(l, at, e, i)
 }
 
+/// Every packet of the acts `m`..`e` of `l` is one of the datagram `h[at]`.
+#[verifier::opaque]
+pub open spec fn opens_here_alone(l: Life, at: int, m: int, e: int) -> bool {
+    forall|i: int| m <= i < e && #[trigger] l.acts[i] is Opened ==> l.acts[i]->Opened_at == at
+}
+
+proof fn lemma_log_here(log: Seq<quictls::glue::TlsCall>, n: int, k: int, at: int, r: int, m: nat)
+    ensures
+        forall|i: int| 0 <= i < log_acts(log, n, k, at, r, m).len() && #[trigger] log_acts(log, n, k, at, r, m)[i] is Opened ==> log_acts(log, n, k, at, r, m)[i]->Opened_at == at,
+    decreases k,
+{
+    if !(k <= n || k <= 0) {
+        lemma_log_here(log, n, k - 1, at, r, m);
+    }
+}
+
+/// A datagram's unit opens the packets of that datagram alone.
+proof fn lemma_dgram_here(old: SpecServer, u: Unit, new: SpecServer, w: World, j: int)
+    requires
+        u is Datagram,
+        world_ok(old, w),
+        0 <= j < w.ls.len(),
+    ensures
+        ({
+            let w2 = acts_next(old, u, new, w);
+            j < w2.ls.len() && forall|i: int| w.ls[j].acts.len() <= i < w2.ls[j].acts.len() && #[trigger] w2.ls[j].acts[i] is Opened ==> w2.ls[j].acts[i]->Opened_at
+                == old.hist.len()
+        }),
+{
+    reveal(acts_next);
+    let v = moved_next(old, u, new, w);
+    lemma_dgram_moved(old, u, new, w, j);
+    let w2 = acts_next(old, u, new, w);
+    assert(w2 == said_next(old, new, v));
+    if led(v, j) {
+        let p = conn_in(old, leader(v, j));
+        let q = new.slots[leader(v, j)].q;
+        let xs = said_acts(p, q, v.ls[j].acts, taken_up(old, new));
+        lemma_said_opens_nothing(p, q, v.ls[j].acts, taken_up(old, new));
+        assert(w2.ls[j] == more(v.ls[j], xs));
+        assert forall|i: int| w.ls[j].acts.len() <= i < w2.ls[j].acts.len() && #[trigger] w2.ls[j].acts[i] is Opened implies w2.ls[j].acts[i]->Opened_at == old.hist.len() by {
+            if i >= v.ls[j].acts.len() {
+                assert(w2.ls[j].acts[i] == xs[i - v.ls[j].acts.len()]);
+            } else {
+                assert(w2.ls[j].acts[i] == v.ls[j].acts[i]);
+            }
+        }
+    } else {
+        assert(w2.ls[j] == v.ls[j]);
+    }
+}
+
+proof fn lemma_dgram_moved(old: SpecServer, u: Unit, new: SpecServer, w: World, j: int)
+    requires
+        u is Datagram,
+        world_ok(old, w),
+        0 <= j < w.ls.len(),
+    ensures
+        ({
+            let v = moved_next(old, u, new, w);
+            &&& j < v.ls.len()
+            &&& w.ls[j].acts.len() <= v.ls[j].acts.len()
+            &&& forall|i: int| w.ls[j].acts.len() <= i < v.ls[j].acts.len() && #[trigger] v.ls[j].acts[i] is Opened ==> v.ls[j].acts[i]->Opened_at == old.hist.len()
+        }),
+{
+    reveal(moved_next);
+    let v = moved_next(old, u, new, w);
+    assert(v == dgram_next(old, u, new, w));
+    let d = u->Datagram_d;
+    let (n, r) = (old.hist.len() as int, draw_ix(old.hist));
+    if let quic::route::SpecRoute::Existing(c) = quic::api_spec::conn_api::route_spec(old.route, d) {
+        if v != w && old.slots.contains_key(c) && w.who.contains_key(c) && w.who[c] == j {
+            let (a, b) = (old.slots[c].q.log, new.slots[c].q.log);
+            let xs = heard_more(w.ls[j], a, b, n, r);
+            lemma_log_here(b, a.len() as int, b.len() as int, n, r, w.ls[j].acts.len());
+            if v == heard_next(old, new, w, c, n, r) {
+                assert(v.ls[j] == more(w.ls[j], xs));
+                assert forall|i: int| w.ls[j].acts.len() <= i < v.ls[j].acts.len() && #[trigger] v.ls[j].acts[i] is Opened implies v.ls[j].acts[i]->Opened_at == old.hist.len() by {
+                    assert(v.ls[j].acts[i] == xs[i - w.ls[j].acts.len()]);
+                }
+            }
+        }
+    }
+}
+
 /// A clock read after `h[at]` is among the acts `e`..`i` of `l`.
 pub open spec fn ticked_since(l: Life, at: int, e: int, i: int) -> bool {
     exists|t: int| e <= t < i && ((#[trigger] l.acts[t]) matches Act::Tick { at: b } && at < b)
@@ -348,6 +433,34 @@ proof fn lemma_step_tick(run: Seq<SpecServer>, units: Seq<Unit>, m: int, j: int)
     assert(tick_next(run[m], w).ls[j].acts =~= w.ls[j].acts.push(Act::Tick { at: run[m].hist.len() as int }));
 }
 
+/// And what the life `j` had at view `k + 1` of it stays in the run's end: the datagram's own.
+#[verifier::spinoff_prover]
+proof fn lemma_here_alone(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ls: Seq<Life>, k: int, j: int, at: int)
+    requires
+        server_ok_run(h, cfg, run, units),
+        lives_are(run, units, ls),
+        0 <= k < units.len(),
+        units[k] is Datagram,
+        at == run[k].hist.len(),
+        0 <= j < led_of(run, units, k).0.ls.len(),
+    ensures
+        j < ls.len(),
+        opens_here_alone(ls[j], at, led_of(run, units, k).0.ls[j].acts.len() as int, led_of(run, units, k + 1).0.ls[j].acts.len() as int),
+{
+    hide(server_ok_run);
+    lemma_step_grows(h, cfg, run, units, k, j);
+    lemma_dgram_here(run[k], units[k], run[k + 1], led_of(run, units, k).0, j);
+    crate::timely::lemma_filled_acts(run, units, k);
+    crate::received::lemma_lives_then(h, cfg, run, units, ls, k + 1, j);
+    let (a, z) = (led_of(run, units, k + 1).0.ls, ls);
+    let (m, e) = (led_of(run, units, k).0.ls[j].acts.len() as int, a[j].acts.len() as int);
+    reveal(opens_here_alone);
+    assert forall|i: int| m <= i < e && #[trigger] z[j].acts[i] is Opened implies z[j].acts[i]->Opened_at == at by {
+        assert(z[j].acts.take(e)[i] == z[j].acts[i]);
+        assert(z[j].acts[i] == a[j].acts[i]);
+    }
+}
+
 /// What the life `j` of the run opens after the unit of the datagram `h[at]`, it opens after a later clock read.
 pub proof fn lemma_opens_later(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ls: Seq<Life>, k: int, j: int, at: int)
     requires
@@ -362,10 +475,14 @@ pub proof fn lemma_opens_later(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>
     ensures
         j < ls.len(),
         opens_after_clock(ls[j], at, led_of(run, units, k + 1).0.ls[j].acts.len() as int),
+        j < led_of(run, units, k).0.ls.len() ==> opens_here_alone(ls[j], at, led_of(run, units, k).0.ls[j].acts.len() as int, led_of(run, units, k + 1).0.ls[j].acts.len() as int),
 {
     hide(server_ok_run);
     reveal(since);
     lemma_since(h, cfg, run, units, k, units.len() as int, j, at);
+    if j < led_of(run, units, k).0.ls.len() {
+        lemma_here_alone(h, cfg, run, units, ls, k, j, at);
+    }
     assert(ls == led_of(run, units, units.len() as int).0.ls) by {
         reveal(lives_are);
     }

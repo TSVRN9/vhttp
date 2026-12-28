@@ -11,7 +11,7 @@ use crate::dropped::{slot_sound, slots_sound};
 use crate::exact::*;
 use crate::excused_run::*;
 use crate::gens::*;
-use crate::later::opens_after_clock;
+use crate::later::{opens_after_clock, opens_here_alone};
 use crate::heard::*;
 use crate::heard_step::*;
 use crate::key_early::{all_rx_came, came_in, early_told, opened_rx};
@@ -102,7 +102,7 @@ pub open spec fn each_answered(h: Seq<Ev>, cfg: SpecConfig, l: Life, at: int, m:
 #[verifier::opaque]
 pub open spec fn heard_out(h: Seq<Ev>, cfg: SpecConfig, l: Life, at: int) -> bool {
     until_tick(l, tick_of(h, at)) is Some && (dcid_of(ev_data(h[at])) matches Some(x) && names(h, cfg, l, at, x)) ==> exists|m: int, e: int| #[trigger]
-        brought(h, l, at, m, e) && opens_after_clock(l, at, e) && (was_over(h, cfg, l, m, at) || !takes_from(h, l.acts.take(m), ev_peer(h[at])) || each_answered(h, cfg, l, at, m, e))
+        brought(h, l, at, m, e) && opens_after_clock(l, at, e) && opens_here_alone(l, at, m, e) && (was_over(h, cfg, l, m, at) || !takes_from(h, l.acts.take(m), ev_peer(h[at])) || each_answered(h, cfg, l, at, m, e))
 }
 
 /// Every datagram of the history, by every life there.
@@ -622,6 +622,7 @@ proof fn lemma_after_given(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, un
         led_of(run, units, k).0.who.contains_key(c) && led_of(run, units, k).0.who[c] == j,
     ensures
         opens_after_clock(ls[j], at, led_of(run, units, k + 1).0.ls[j].acts.len() as int),
+        opens_here_alone(ls[j], at, led_of(run, units, k).0.ls[j].acts.len() as int, led_of(run, units, k + 1).0.ls[j].acts.len() as int),
 {
     hide(server_ok_run);
     lemma_run_views(h, cfg, run, units, ls, k, j);
@@ -654,6 +655,7 @@ proof fn lemma_given_out(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, unit
         crate::fair::one_opener_a_turn(units),
     ensures
         opens_after_clock(ls[j], at, led_of(run, units, k + 1).0.ls[j].acts.len() as int),
+        opens_here_alone(ls[j], at, led_of(run, units, k).0.ls[j].acts.len() as int, led_of(run, units, k + 1).0.ls[j].acts.len() as int),
         ({
             let (m, e) = (led_of(run, units, k).0.ls[j].acts.len() as int, led_of(run, units, k + 1).0.ls[j].acts.len() as int);
             brought(h, ls[j], at, m, e) && (was_over(h, cfg, ls[j], m, at) || !takes_from(h, ls[j].acts.take(m), ev_peer(h[at])) || each_answered(h, cfg, ls[j], at, m, e))
