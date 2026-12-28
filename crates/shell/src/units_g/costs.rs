@@ -82,6 +82,26 @@ pub open spec fn x_drain() -> nat {
         + 2 * quic::api::cost::x_conn(0) + quictls::api::x_qs_count() + 4 * x_q(0) + x_tm() + 4
 }
 
+/// Two drains fit a unit share's slack (`x_two`): the queue's records are few beside a unit's own constants.
+pub proof fn lemma_x_drain_bound()
+    ensures
+        2 * x_drain() + x_clash() <= 0x800_0000_0000,
+{
+    lemma_envelope_values();
+    quic::api::cost::lemma_conn_cost_values();
+    quictls::api::lemma_qs_cost_values();
+    assert(quic::api::recovery::MAX_RECORDS == 1024);
+    assert(quic::api::cost::x_conn(0) == 0x4_0000);
+    assert(quictls::api::x_qs_count() == 0x21B_4000);
+    assert(x_q(0) == 0x200_0000 + 0x20_0000_0000 + 0x1_0000 * 24);
+    assert(2 * quic::api::recovery::MAX_RECORDS as nat * (quic::api::cost::x_conn(0) + quictls::api::x_qs_count()) == 2048 * 0x21F_4000) by (nonlinear_arith)
+        requires
+            quic::api::recovery::MAX_RECORDS == 1024,
+            quic::api::cost::x_conn(0) == 0x4_0000,
+            quictls::api::x_qs_count() == 0x21B_4000,
+    ;
+}
+
 /// A datagram unit's fixed calls besides the connection's main call: the lookup, the room check, whether the path is the
 /// connection's (`has_path`), its first connection ID (`first_cid`), `finish`.
 pub open spec fn x_dgram_fixed() -> nat {

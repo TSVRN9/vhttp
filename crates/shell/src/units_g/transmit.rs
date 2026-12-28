@@ -95,18 +95,24 @@ pub open spec fn counted(v0: SpecServer, c: ConnId, q: SpecQuicServer, mem: nat)
     SpecServer { slots: v0.slots.insert(c, SpecSlot { q, mem, ..v0.slots[c] }), ..v0 }
 }
 
-/// From `old` to `new` by `vs`, one `Unit::Slot` step for each record counted on `slot`, none left.
-pub open spec fn drained_to(old: SpecServer, slot: ConnId, vs: Seq<SpecServer>, new: SpecServer) -> bool {
-    &&& vs.len() > 0 && vs[0] == old && vs.last() == new
-    &&& forall|i: int| 0 <= i < vs.len() - 1 ==> #[trigger] unit_ok(vs[i], Unit::Slot { c: slot }, vs[i + 1])
-    &&& new.slots.contains_key(slot)
-    &&& !quic::conn::v_has_records(new.slots[slot].q.v_conn_spec())
+/// What emptying `slot`'s queue keeps: only that slot, its timer and the ring move, and no timer of its connection is armed earlier.
+#[verifier::opaque]
+pub open spec fn drain_ok(old: SpecServer, slot: ConnId, new: SpecServer) -> bool {
+    &&& old.slots.contains_key(slot) && new.slots.contains_key(slot)
     &&& new.hist == old.hist && new.cfg == old.cfg && new.last_now == old.last_now && new.stop == old.stop && new.size == old.size
     &&& new.route == old.route
     &&& ready_kept(old.slots[slot].q, new.slots[slot].q)
     &&& new.slots[slot].addrs == old.slots[slot].addrs && new.slots[slot].started == old.slots[slot].started
     &&& units_frame(old, new, Some(slot))
     &&& crate::fair::ring_grew(old.backlog, new.backlog)
+}
+
+/// From `old` to `new` by `vs`, one `Unit::Slot` step for each record counted on `slot`, none left.
+pub open spec fn drained_to(old: SpecServer, slot: ConnId, vs: Seq<SpecServer>, new: SpecServer) -> bool {
+    &&& vs.len() > 0 && vs[0] == old && vs.last() == new
+    &&& forall|i: int| 0 <= i < vs.len() - 1 ==> #[trigger] unit_ok(vs[i], Unit::Slot { c: slot }, vs[i + 1])
+    &&& drain_ok(old, slot, new)
+    &&& !quic::conn::v_has_records(new.slots[slot].q.v_conn_spec())
 }
 
 proof fn lemma_drain_budget(i: nat)
@@ -1327,6 +1333,7 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
             self.inv(),
             drained_to(a.v@, slot, vs.update(vs.len() - 1, self.v@), self.v@),
     {
+        reveal(drain_ok);
         let n = vs.len() - 1;
         let prev = vs[n - 1];
         assert(unit_ok(vs[n - 1], Unit::Slot { c: slot }, vs[n - 1 + 1]));
@@ -1455,7 +1462,10 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
             self.inv(),
             units_frame(a.v@, self.v@, Some(slot)),
             crate::fair::ring_grew(a.v@.backlog, self.v@.backlog),
+            drain_ok(a.v@, slot, self.v@),
     {
+        reveal(drain_ok);
+        reveal(ready_kept);
         a.lemma_armed_once();
         a.lemma_back_facts(slot, a.v@.slots[slot].q);
         assert(a.v@.slots.insert(slot, a.v@.slots[slot]) =~= a.v@.slots);

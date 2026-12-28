@@ -59,6 +59,9 @@ use quictls::api_spec::qs_step::pump_step;
 #[cfg(verus_keep_ghost)]
 use quictls::api_spec::qs_view::SpecRand;
 
+#[cfg(verus_keep_ghost)]
+use crate::units_g::transmit::drain_ok;
+
 verus! {
 
 /// What a turn's work was; a due timer's unit goes before it and is no work of its own.
@@ -267,11 +270,12 @@ pub open spec fn timer_half(v2: SpecServer, vt: SpecServer) -> bool {
 }
 
 /// The end of a turn after its work's unit on slot `c`: `c`'s timer once more if it is due again (`due`: only in a turn that
-/// had one due), then its transmit.
+/// had one due), then the drain of its queue (`drain_ok`) and its transmit.
 pub open spec fn work_end(v3: SpecServer, v4: SpecServer, c: ConnId, now: u64, due: bool) -> bool {
     ||| v4 == v3
     ||| sent_polled(v3, c, now, v4)
-    ||| due && exists|vm: SpecServer| #[trigger] units_frame(v3, vm, Some(c)) && vm.hist == v3.hist && sent_polled(vm, c, now, v4)
+    ||| exists|vm: SpecServer| #[trigger] units_frame(v3, vm, Some(c)) && vm.hist == v3.hist && (due || drain_ok(v3, c, vm))
+        && sent_polled(vm, c, now, v4)
 }
 
 /// The work from `vt` to `v4`: the ring's head `c` pumped, then the shell's own calls on it (`vs`, its removal once droppable
@@ -408,11 +412,11 @@ pub proof fn lemma_work_tied(
 )
     requires
         unit_tied(vt, now, pool, t, touched, v3),
-        if again {
-            due && touched is Some && units_frame(v3, vm, touched) && vm.hist == v3.hist
-        } else {
-            vm == v3
-        },
+        // `vm`: after the timer served again, if `again`, and the drain of `touched`'s queue
+        units_frame(v3, vm, touched) && vm.hist == v3.hist,
+        again ==> due && touched is Some,
+        !again ==> (touched matches Some(c) ==> drain_ok(v3, c, vm)),
+        touched is None ==> vm == v3,
         v4.hist.len() >= vm.hist.len(),
         v4.hist.take(vm.hist.len() as int) == vm.hist,
         all_sent(v4.hist, vm.hist.len() as int, v4.hist.len() as int),
@@ -432,9 +436,7 @@ pub proof fn lemma_work_tied(
     if let Some(c) = t.pumped {
         let (rnd, vs) = choose|rnd: SpecRand, vs: Seq<SpecServer>|
             #[trigger] head_pumped(vt, now, rnd, c, vs[0]) && slot_tail(c, vs) && vs.last() == v3;
-        if again {
-            assert(units_frame(v3, vm, Some(c)));
-        }
+        assert(units_frame(v3, vm, Some(c)));
         assert(work_end(v3, v4, c, now, due));
         assert(pump_half(vt, v4, now, c, rnd, vs, due));
         crate::dropped::lemma_pump_less_then(vt, v3, v4, c);

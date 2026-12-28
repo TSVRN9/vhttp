@@ -373,6 +373,14 @@ pub trait Units<'a>: Sized + private::Sealed {
     ;
 
     /// What callers may use of `wf`.
+    /// The ring holds a slot once.
+    proof fn lemma_ring_unique(&self)
+        requires
+            self.wf(),
+        ensures
+            self.view().backlog.no_duplicates(),
+    ;
+
     proof fn lemma_wf(&self)
         requires
             self.wf(),
@@ -655,6 +663,20 @@ pub trait Units<'a>: Sized + private::Sealed {
             cids_drawn(old(self).view().route, final(self).view().route, final(rnd)@, N_RANGES as int),
             old(b).n() - final(b).n() <= x_pump(old(self).size()),
             Self::capped() ==> final(b).asked() <= old(b).asked() + m_unit_pump(),
+    ;
+
+    /// Every record that waits in `slot`'s loss recovery, counted: one `Unit::Slot` step each (`r`), so that the
+    /// transmit that follows has every acknowledgment read (RFC 9002 §6, RFC 9000 §13.3).
+    fn drain(&mut self, slot: ConnId, Tracked(b): Tracked<&mut Budget>) -> (r: Ghost<Seq<SpecServer>>)
+        requires
+            old(self).wf(),
+            old(self).view().slots.contains_key(slot),
+            old(b).n() >= crate::units_g::costs::x_drain(),
+        ensures
+            final(self).wf(),
+            crate::units_g::transmit::drained_to(old(self).view(), slot, r@, final(self).view()),
+            Self::capped() ==> final(b).asked() <= old(b).asked() + crate::mem_ask::m_drain(),
+            old(b).n() - final(b).n() <= crate::units_g::costs::x_drain(),
     ;
 
     /// `slot`'s datagrams, at most `MAX_POLLS`, each sent through `io` and recorded with its result (`sent_ok`, up to the view `r`), then
