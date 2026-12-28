@@ -18,11 +18,18 @@ Takes over from cl-asleep2 (`docs/areas/cl-asleep2.md`, whose last section says 
 - An open connection of a client that had not moved owes no `Challenge`, the second one of 1200 bytes included: it
   follows an answered one, and such a client sent no PATH_RESPONSE (`uses_rest::lemma_no_wide`). No invariant over
   the run was needed for it.
+- A connection the client closed owes no `Close` (`gone::peer_end`, `shut_owes::lemma_shut_ending`), and one that logged
+  a close in a space owes none in that space (`shut_owes::closed_in`, `lemma_close_sent_in`).
 
 ## Open
 
 - `owes_wide` of a client that moved.
-- `Close` of a connection that is no longer open.
+- `Close` of a connection that is no longer open and not closed by the client, in a space where it logged no close:
+  - the spaces the close datagram leaves out are discarded or have no keys. `quic`'s `close_carries` gives only the
+    highest live level (its builder knows all of them, `close_tx`); the shell also has to tie `quic`'s live and keyed
+    spaces at the send to `discarded` and `keys_of` of the acts.
+  - one that logged no close at all: a first close the anti-amplification limit holds back (`may_send_close` lets it go
+    on any later datagram) against `may_answer`, and one that ended without a close.
 - RFC 9000 §10.2.3: before the handshake completes the server sends no 1-RTT CONNECTION_CLOSE (SHOULD). The master
   statement does not owe one there (`k is OneRtt ==> hs_complete`), so no premise rests on it. A tried fix
   (`c6c041f8c` on `phase-cl-asleep4-close1`, quic only) does not reach the wire: quictls forgets the 1-RTT keys of a
