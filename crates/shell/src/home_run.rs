@@ -544,7 +544,6 @@ pub proof fn lemma_said_slot(h: Seq<Ev>, cfg: SpecConfig, l: Life, n: SpecSlot, 
         lemma_waits_add(h, cfg, l, a, ss, r.now_state());
         lemma_nears_add(h, cfg, l, a, ss, r.now_state(), x);
         lemma_rulings_add(h, cfg, l, x, a, ss);
-        lemma_owing_more(a, ss, r.now_state());
     }
     lemma_time_said(h, a, ss);
     assert((a + ss)[0] == a[0]);
@@ -632,7 +631,6 @@ proof fn lemma_weave_quiet(h: Seq<Ev>, cfg: SpecConfig, l: Life, r: LdRun, addrs
             lemma_waits_add(h, cfg, l, a, ys, r.at(i));
             lemma_nears_add(h, cfg, l, a, ys, r.at(i), x);
             lemma_said_rulings(h, cfg, l, a, b, xs, n - 1, x);
-            lemma_owing_more(a, ys, r.at(i));
         }
         assert((a + ys).drop_last() =~= a);
         assert(hushed(r, i)) by {
@@ -826,7 +824,6 @@ pub proof fn lemma_tick_slot(h: Seq<Ev>, cfg: SpecConfig, l: Life, s: SpecSlot, 
     lemma_waits_add(h, cfg, l, a, ys, r.now_state());
     lemma_nears_add(h, cfg, l, a, ys, r.now_state(), x);
     lemma_rulings_add(h, cfg, l, x, a, ys);
-    lemma_owing_more(a, ys, r.now_state());
 }
 
 } // verus!

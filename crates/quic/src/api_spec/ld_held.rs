@@ -856,7 +856,7 @@ pub(super) proof fn lemma_low_descs(fs: Seq<SpecFrame>, k: PacketKind)
     }
 }
 
-pub(super) proof fn lemma_flying_has(ps: Seq<SpecOutPacket>, i: int) -> (y: int)
+pub proof fn lemma_flying_has(ps: Seq<SpecOutPacket>, i: int) -> (y: int)
     requires
         0 <= i < ps.len(),
         in_flight(ps[i]),
