@@ -119,7 +119,6 @@ pub proof fn lemma_polled_held(v: SpecConn)
 
 /// A call that receives no packet and polls nothing leaves them so: what it sent stays sent, and it retires no ID but those that the
 /// client's Retire Prior To names.
-#[verifier::spinoff_prover]
 pub proof fn lemma_held_on(o: SpecConn, n: SpecConn)
     requires
         tokens_held(o),
@@ -202,7 +201,6 @@ pub open spec fn told_alone(v: SpecConn, t: Seq<u8>) -> bool {
 //# associated with a connection or cannot be decrypted.
 /// The other way round from `lemma_reset_told`: an open connection looks for every such token (`v_reset_matches`, on which `on_reset_candidate`
 /// ends it).
-#[verifier::spinoff_prover]
 pub proof fn lemma_told_matches(v: SpecConn, t: Seq<u8>)
     requires
         conn_inv(v),

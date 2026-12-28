@@ -120,7 +120,6 @@ pub(super) proof fn lemma_recs_refeed(o: SpecQuicServer, d: Seq<u8>, path: PathI
 }
 
 /// The feed after the refeed (split from `lemma_recs_receive` for the rlimit).
-#[verifier::spinoff_prover]
 pub(super) proof fn lemma_recs_feed(o: SpecQuicServer, n: SpecQuicServer, now: u64, r: SpecRand, max: nat)
     requires
         exists|ok: bool, w: SpecQuicServer, wb: Seq<u8>| #[trigger]
@@ -185,7 +184,6 @@ proof fn lemma_recs_refed(old: SpecQuicServer, d: Seq<u8>, path: PathId, now: u6
 }
 
 /// The AEAD limit's check and what settles.
-#[verifier::spinoff_prover]
 proof fn lemma_recs_closed(old: SpecQuicServer, d: Seq<u8>, path: PathId, now: u64, r: SpecRand, new: SpecQuicServer, ev: Seq<AppEvent>,
     s1: SpecQuicServer, s2: SpecQuicServer, s2b: SpecQuicServer, s3: SpecQuicServer, s3c: SpecQuicServer)
     requires
@@ -421,7 +419,6 @@ pub proof fn lemma_recs_accept(d: Seq<u8>, path: PathId, now: u64, r: SpecRand, 
     c0
 }
 
-#[verifier::spinoff_prover]
 proof fn lemma_recs_first(d: Seq<u8>, path: PathId, now: u64, rand: Seq<u8>, tp: TransportParams, k: Seq<Option<SpecKeyPair>>, c: SpecConn)
     -> (c0: SpecConn)
     requires
@@ -465,7 +462,6 @@ pub open spec fn last_dgram(q: SpecQuicServer) -> SpecOutDatagram {
 
 /// One `transmit` at `now`: the packets in flight of the datagram it returns were sent then, on its path, and nothing else
 /// was; once the connection is not open, the datagram is a close.
-#[verifier::spinoff_prover]
 pub proof fn lemma_rec_transmit(old: SpecQuicServer, now: u64, new: SpecQuicServer, p: Option<PathId>, out: Seq<u8>)
     requires
         transmit_step(old, now, new, p, out),

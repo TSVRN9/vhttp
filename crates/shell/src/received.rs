@@ -31,7 +31,6 @@ pub open spec fn at_read(h: Seq<Ev>, l: Life, at: int) -> Seq<Act> {
 }
 
 /// `until_tick` cuts where the clock read is.
-#[verifier::spinoff_prover]
 proof fn lemma_cut_at(h: Seq<Ev>, l: Life, m: Life, t: int) -> (e: int)
     requires
         l.acts.is_prefix_of(m.acts),
@@ -85,7 +84,6 @@ pub proof fn lemma_as_read(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, un
 }
 
 /// The turn's draw `r`, and the life then.
-#[verifier::spinoff_prover]
 proof fn lemma_turn_facts(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ls: Seq<Life>, k: int, j: int) -> (r: int)
     requires
         server_ok_run(h, cfg, run, units),
@@ -110,7 +108,6 @@ proof fn lemma_turn_facts(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, uni
     r
 }
 
-#[verifier::spinoff_prover]
 pub proof fn lemma_lives_then(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ls: Seq<Life>, k: int, j: int)
     requires
         server_ok_run(h, cfg, run, units),
@@ -136,7 +133,6 @@ proof fn lemma_later_life(n: int, a: Seq<Life>, b: Seq<Life>, j: int)
 }
 
 /// The turn's clock read is act `e` of the life.
-#[verifier::spinoff_prover]
 proof fn lemma_read_there(s: SpecServer, w: World, h: Seq<Ev>, m: Life, j: int, r: int) -> (e: int)
     requires
         world_ok(s, w),

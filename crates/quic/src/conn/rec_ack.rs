@@ -219,7 +219,6 @@ pub fn rs_on_ack(
 }
 
 /// `rs_on_ack` past the ranges when none moved a record (`r2`): nothing newly acknowledged (A.7's early return).
-#[verifier::spinoff_prover]
 proof fn lemma_on_ack_still(o: RecSpaces, r1: RecSpaces, r: RecSpaces, k: PacketKind, a: SpecAck, now: u64, active: PathId, tp: AckTp)
     requires
         rs_ranged(o, r1, r, k, a, LdCause::Ack { k, a, now, q: active, mad: tp.mad }, 0),
@@ -243,7 +242,6 @@ proof fn lemma_on_ack_still(o: RecSpaces, r1: RecSpaces, r: RecSpaces, k: Packet
 }
 
 /// `rs_on_ack` past `rs_ack_after` (`r2` to `r`), when `cnt` ranges moved a record.
-#[verifier::spinoff_prover]
 proof fn lemma_on_ack_moved(o: RecSpaces, r1: RecSpaces, r2: RecSpaces, r: RecSpaces, k: PacketKind, a: SpecAck, now: u64, active: PathId, tp: AckTp,
     sample: Option<(u64, PathId, u32)>, cnt: nat)
     requires
@@ -515,7 +513,6 @@ proof fn lemma_on_ack_framed(
 }
 
 /// The RTT sample from the Largest Acknowledged's record, if it was held (RFC 9002 §5.1): `rec_ack_chain`'s first step.
-#[verifier::spinoff_prover]
 fn rs_ack_sample(
     r: &mut RecSpaces,
     k: PacketKind,
@@ -1548,7 +1545,6 @@ fn rs_ack_loss(r: &mut RecSpaces, k: PacketKind, t: u64, delay: u64, Ghost(q): G
 
 /// `on_ack_frame_rs`'s tie after the ACK (split for the rlimit): `rs` stepped by `rs_on_ack` and nothing else, so
 /// `wf` holds again.
-#[verifier::spinoff_prover]
 proof fn lemma_ack_conn(c0: Connection, c1: Connection)
     requires
         c0.wf(),

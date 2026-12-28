@@ -188,7 +188,6 @@ proof fn lemma_weave_puts(h: Seq<Ev>, r: LdRun, m: Map<PathId, Addr>, o: int, b:
 // =====================================================================================================================
 
 /// Packet `e` in flight of datagram `n` is what the step at its mark sent.
-#[verifier::spinoff_prover]
 pub proof fn lemma_mark_flown(h: Seq<Ev>, r: LdRun, o: int, b: Seq<Act>, xs: Seq<Act>, m: Map<PathId, Addr>, n: int, e: int) -> (v: int)
     requires
         starts_at(h, r, true, o, b, xs, m),
@@ -270,7 +269,6 @@ proof fn lemma_nth_few(s: Seq<quic::api_spec::ld_run::LdStep>, i: int, c: nat)
 }
 
 /// A step that sent, among those of datagram `n`, sent a packet of it.
-#[verifier::spinoff_prover]
 proof fn lemma_step_flown(h: Seq<Ev>, r: LdRun, o: int, b: Seq<Act>, xs: Seq<Act>, m: Map<PathId, Addr>, n: int, v: int) -> (e: int)
     requires
         starts_at(h, r, true, o, b, xs, m),
@@ -414,7 +412,6 @@ proof fn lemma_no_pto(r: LdRun, o: int, p: int, q: int)
 }
 
 /// ... along a transmit's datagrams, with recovery's acts at their places or without.
-#[verifier::spinoff_prover]
 pub proof fn lemma_owed_weave(h: Seq<Ev>, r: LdRun, o: int, b: Seq<Act>, xs: Seq<Act>, m: Map<PathId, Addr>, n: int)
     requires
         starts_at(h, r, true, o, b, xs, m),
@@ -573,7 +570,6 @@ proof fn lemma_one_flown(h: Seq<Ev>, y: Act)
 }
 
 /// The packets that datagram `n` sent, by recovery's steps up to the last of them, `u`.
-#[verifier::spinoff_prover]
 pub proof fn lemma_sent_flight(h: Seq<Ev>, r: LdRun, o: int, b: Seq<Act>, xs: Seq<Act>, m: Map<PathId, Addr>, n: int) -> (u: int)
     requires
         starts_at(h, r, true, o, b, xs, m),

@@ -135,7 +135,6 @@ pub proof fn lemma_shape(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, unit
 // ---- the account -----------------------------------------------------------------------------------------------------------
 
 /// The lives of a run from its start.
-#[verifier::spinoff_prover]
 pub proof fn lemma_story_boot(v: SpecServer, run: Seq<SpecServer>, units: Seq<Unit>) -> (r: Led)
     requires
         explained(v, run, units),
@@ -151,7 +150,6 @@ pub proof fn lemma_story_boot(v: SpecServer, run: Seq<SpecServer>, units: Seq<Un
 }
 
 /// Lives stay logged in a longer run.
-#[verifier::spinoff_prover]
 proof fn lemma_logged_on(run0: Seq<SpecServer>, run: Seq<SpecServer>, ls: Seq<Life>)
     requires
         acts_logged(run0, ls),
@@ -175,7 +173,6 @@ proof fn lemma_logged_on(run0: Seq<SpecServer>, run: Seq<SpecServer>, ls: Seq<Li
 }
 
 /// What is told of the connections of the views to `m` is told of them in a longer run.
-#[verifier::spinoff_prover]
 proof fn lemma_conns_on(run0: Seq<SpecServer>, run: Seq<SpecServer>, m: int, h: Seq<Ev>, cfg: SpecConfig, w: World)
     requires
         0 <= m < run0.len(),
@@ -218,7 +215,6 @@ proof fn lemma_made_on(run0: Seq<SpecServer>, run: Seq<SpecServer>, b: int, k: i
 }
 
 /// What is known of the lives of a run is known of them in a longer one.
-#[verifier::spinoff_prover]
 proof fn lemma_led_on_longer(run0: Seq<SpecServer>, units0: Seq<Unit>, run: Seq<SpecServer>, units: Seq<Unit>)
     requires
         run0.is_prefix_of(run),
@@ -241,7 +237,6 @@ proof fn lemma_led_on_longer(run0: Seq<SpecServer>, units0: Seq<Unit>, run: Seq<
 }
 
 /// The lives a turn on: those there were, and what the turn added.
-#[verifier::spinoff_prover]
 pub proof fn lemma_story_on(v0: SpecServer, run0: Seq<SpecServer>, units0: Seq<Unit>, r0: Led, v: SpecServer, run: Seq<SpecServer>, units: Seq<Unit>)
     -> (r: Led)
     requires
@@ -266,7 +261,6 @@ pub proof fn lemma_story_on(v0: SpecServer, run0: Seq<SpecServer>, units0: Seq<U
 }
 
 /// Several stretches of a turn, the first begun by its clock read.
-#[verifier::spinoff_prover]
 pub proof fn lemma_story_turn(v0: SpecServer, run0: Seq<SpecServer>, units0: Seq<Unit>, r0: Led, run2: Seq<SpecServer>, units2: Seq<Unit>,
     runt: Seq<SpecServer>, unitst: Seq<Unit>, v: SpecServer, run: Seq<SpecServer>, units: Seq<Unit>, a: Option<crate::fair::Turn>, b: Option<
         crate::fair::Turn,

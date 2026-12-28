@@ -18,11 +18,12 @@ use crate::lives::*;
 use crate::master::*;
 use crate::outs::*;
 use crate::pathed::*;
+use crate::slot_paths::{slot_on_paths, slots_on_paths};
 use crate::strip::*;
 use crate::theorem::*;
 use crate::woven::*;
 #[cfg(verus_keep_ghost)]
-use quic::api_spec::conn_fed::conn_fed;
+use quic::api_spec::conn_fed::{conn_fed, trs_lawful};
 use quic::api_spec::conn_paths::*;
 use quic::api_spec::conn_view::*;
 #[cfg(verus_keep_ghost)]
@@ -60,12 +61,11 @@ pub open spec fn shut(s: SpecSlot, x: Addr) -> bool {
 //= https://www.rfc-editor.org/rfc/rfc9000#section-9.3
 //# An endpoint only changes the address to which it sends packets in
 //# response to the highest-numbered non-probing packet.
-/// The first `m` acts end with a packet the connection has to follow; it did, or it could not and the next act says where it is (the act is
-/// written from the addresses the slot has: `on_road`).
+/// The first `m` acts end with a packet the connection has to follow; it did, or it could not and the next act says where it is.
 pub open spec fn led_there(old: SpecServer, new: SpecServer, c: ConnId, a: Seq<Act>, m: int) -> bool {
     let x = ev_peer(new.hist[a[m - 1]->Opened_at]);
     ||| new.slots[c].addrs.contains_key(new.slots[c].q.h3s.conn.paths.paths.active_spec()) && road(new, c) == x
-    ||| shut(new.slots[c], x) && (on_road(old, new, c) ==> m < a.len() && a[m] == (Act::Path { to: road(new, c) }))
+    ||| shut(new.slots[c], x) && m < a.len() && a[m] == (Act::Path { to: road(new, c) })
 }
 
 /// A unit that took slot `c`, its connection open after it, from `old` to `new`, and the acts of its life from `b` to `a`: each packet that the
@@ -333,6 +333,35 @@ proof fn lemma_ever_on(h: Seq<Ev>, s: SpecServer, w: World, c: ConnId, a: SpecCo
     assert(s.slots[c].q.h3s.conn.paths.paths.ever(l[k].path));
 }
 
+/// A path table that keeps its invariant holds its active path.
+proof fn lemma_active_held(c: SpecConn)
+    requires
+        trs_lawful(c),
+    ensures
+        c.paths.paths.has(c.paths.paths.active_spec()),
+{
+    reveal(trs_lawful);
+    c.paths.paths.lemma_wf();
+}
+
+/// ... and the slot has its address.
+proof fn lemma_slot_road(s: SpecServer, c: ConnId)
+    requires
+        slots_on_paths(s),
+        s.slots.contains_key(c),
+        s.slots[c].q.h3s.conn.paths.paths.has(s.slots[c].q.h3s.conn.paths.paths.active_spec()),
+    ensures
+        s.slots[c].addrs.contains_key(s.slots[c].q.h3s.conn.paths.paths.active_spec()),
+{
+    let k = s.slots[c].q.h3s.conn;
+    assert(slot_on_paths(s.slots[c])) by {
+        reveal(slots_on_paths);
+    }
+    lemma_conn_paths(k);
+    assert(conn_paths(k).contains(k.paths.paths.active_spec()));
+    assert(s.slots[c].addrs.dom().contains(k.paths.paths.active_spec()));
+}
+
 #[verifier::spinoff_prover]
 proof fn lemma_took_on(h: Seq<Ev>, old: SpecServer, u: Unit, new: SpecServer, w: World, w2: World, c: ConnId) -> (path: PathId)
     requires
@@ -345,6 +374,9 @@ proof fn lemma_took_on(h: Seq<Ev>, old: SpecServer, u: Unit, new: SpecServer, w:
         new.slots[c].q.h3s.conn.v_phase_spec() is Open,
     ensures
         took_on(old, new, c, unit_ix(old, u, w, c), path),
+        // the active path is one the table holds, before and after
+        old.slots[c].q.h3s.conn.paths.paths.has(old.slots[c].q.h3s.conn.paths.paths.active_spec()),
+        new.slots[c].q.h3s.conn.paths.paths.has(new.slots[c].q.h3s.conn.paths.paths.active_spec()),
 {
     hide(came_along);
     let (s, n) = (old.slots[c], new.slots[c]);
@@ -357,6 +389,11 @@ proof fn lemma_took_on(h: Seq<Ev>, old: SpecServer, u: Unit, new: SpecServer, w:
         let (path, ev) = choose|path: PathId, ev: Seq<AppEvent>|
             path_of(s, from, path, n) && #[trigger] receive_step(s.q, d, path, now, rnd, n.q, ev);
         lemma_followed_receive(s.q, d, path, now, rnd, n.q, ev);
+        assert(trs_lawful(s.q.h3s.conn) && trs_lawful(n.q.h3s.conn)) by {
+            reveal(receive_step);
+        }
+        lemma_active_held(s.q.h3s.conn);
+        lemma_active_held(n.q.h3s.conn);
         lemma_feds_receive(s.q, d, path, now, rnd, n.q, ev);
         if n.q.h3s.conn.rx_log.len() > s.q.h3s.conn.rx_log.len() {
             lemma_ever_on(h, new, w2, c, s.q.h3s.conn, Some(path), d.len());
@@ -375,6 +412,11 @@ proof fn lemma_took_on(h: Seq<Ev>, old: SpecServer, u: Unit, new: SpecServer, w:
             reveal(unit_at);
             reveal(crate::slot_paths::slots_on_paths);
         }
+        assert(trs_lawful(s.q.h3s.conn) && trs_lawful(n.q.h3s.conn)) by {
+            reveal(pump_step);
+        }
+        lemma_active_held(s.q.h3s.conn);
+        lemma_active_held(n.q.h3s.conn);
         lemma_feds_pump(s.q, now, rnd, n.q, ev, prog);
         if n.q.h3s.conn.rx_log.len() > s.q.h3s.conn.rx_log.len() {
             lemma_ever_on(h, new, w2, c, s.q.h3s.conn, stash_path(s.q), 0);
@@ -554,6 +596,8 @@ proof fn lemma_road_unit(h: Seq<Ev>, cfg: SpecConfig, old: SpecServer, u: Unit, 
         acts_as(w2, acts_next(old, u, new, w)),
         amps_told(h, old, w) && amps_told(h, new, w2),
         heard_ok(old, w) && heard_ok(new, w2),
+        slots_on_paths(old) && slots_on_paths(new),
+        old.slots.contains_key(c) && new.slots.contains_key(c),
         wholes(w.ls, fs),
         wholes(w2.ls, whole_next(old, u, new, w, w2, fs)),
         w.who.contains_key(c) && w2.who.contains_key(c),
@@ -583,9 +627,12 @@ proof fn lemma_road_unit(h: Seq<Ev>, cfg: SpecConfig, old: SpecServer, u: Unit, 
         reveal(amp_told);
     }
     let path = lemma_took_on(h, old, u, new, w, w2, c);
+    lemma_slot_road(old, c);
+    lemma_slot_road(new, c);
+    assert(on_road(old, new, c));
     let x = ev_peer(new.hist[unit_ix(old, u, w, c)]);
     lemma_there(p, s, path, a, n, m, x);
-    if on_road(old, new, c) && road(new, c) != x {
+    if road(new, c) != x {
         crate::home_rtt::lemma_next_pathed(h, old, u, new, w, w2, fs, c);
         let xs = w2.ls[j].acts.skip(w.ls[j].acts.len() as int);
         let y = woven(s.q.h3s.conn.ld, s.addrs, u is Transmit, p.ld.steps.len() as int, b, xs);
@@ -600,6 +647,7 @@ spec fn road_facts(h: Seq<Ev>, old: SpecServer, u: Unit, new: SpecServer, w: Wor
     &&& acts_as(w2, acts_next(old, u, new, w))
     &&& amps_told(h, old, w) && amps_told(h, new, w2)
     &&& heard_ok(old, w) && heard_ok(new, w2)
+    &&& slots_on_paths(old) && slots_on_paths(new)
     &&& wholes(w.ls, fs)
     &&& wholes(w2.ls, whole_next(old, u, new, w, w2, fs))
 }
@@ -631,7 +679,6 @@ proof fn lemma_road_all(h: Seq<Ev>, cfg: SpecConfig, old: SpecServer, u: Unit, n
 // =====================================================================================================================
 
 /// What unit `k` goes by: the lives and their connections at both of its views.
-#[verifier::spinoff_prover]
 proof fn lemma_road_facts(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, k: int)
     requires
         server_ok_run(h, cfg, run, units),
@@ -652,12 +699,25 @@ proof fn lemma_road_facts(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, uni
     crate::amps::lemma_amps_upto(h, cfg, run, units, k + 1);
     crate::wrote::lemma_led_heard(h, cfg, run, units, k);
     crate::wrote::lemma_led_heard(h, cfg, run, units, k + 1);
+    lemma_paths_at(h, cfg, run, units, k);
     lemma_wholes_upto(h, cfg, run, units, k, k);
     lemma_wholes_upto(h, cfg, run, units, k + 1, k + 1);
 }
 
+/// The slots of both of unit `k`'s views hold their connections' paths.
+proof fn lemma_paths_at(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, k: int)
+    requires
+        run_ok(h, cfg, run, units),
+        0 <= k < units.len(),
+    ensures
+        slots_on_paths(run[k]) && slots_on_paths(run[k + 1]),
+{
+    assert(run.len() == units.len() + 1);
+    crate::slot_paths::lemma_slots_on_paths(h, cfg, run, units, k);
+    crate::slot_paths::lemma_slots_on_paths(h, cfg, run, units, k + 1);
+}
+
 /// One more unit, of the lives and of the whole ones.
-#[verifier::spinoff_prover]
 proof fn lemma_next_of(run: Seq<SpecServer>, units: Seq<Unit>, k: int)
     requires
         0 <= k < units.len(),
@@ -711,7 +771,6 @@ proof fn lemma_road_at(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units:
 }
 
 /// The connections of a run follow their clients.
-#[verifier::spinoff_prover]
 pub proof fn lemma_roads_told(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>)
     requires
         server_ok_run(h, cfg, run, units),

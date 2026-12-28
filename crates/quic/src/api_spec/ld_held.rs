@@ -252,7 +252,6 @@ pub(super) proof fn lemma_carry_sent(a: LdState, act: LdAct, b: LdState, f: Clai
 }
 
 /// A report: what it took waits no more, all else as before.
-#[verifier::spinoff_prover]
 pub(super) proof fn lemma_carry_pump(a: LdState, act: LdAct, b: LdState, f: Claim)
     requires
         rec_inv(a.v),
@@ -562,7 +561,6 @@ pub proof fn lemma_told_low(r: LdRun, done: HsDone)
 }
 
 /// The history went on with no report, and nothing more counts as sent.
-#[verifier::spinoff_prover]
 pub proof fn lemma_told_on(o: LdRun, n: LdRun, done: HsDone, done2: HsDone)
     requires
         ld_ok(o),
@@ -606,7 +604,6 @@ pub(super) proof fn lemma_run_at(o: LdRun, n: LdRun, i: int)
 }
 
 /// A report, told to HANDSHAKE_DONE's state.
-#[verifier::spinoff_prover]
 pub proof fn lemma_told_pump(o: LdRun, n: LdRun, act: LdAct, done: HsDone)
     requires
         ld_ok(o),
@@ -675,7 +672,6 @@ proof fn lemma_stretch_carries(o: LdRun, n: LdRun, ps: Seq<SpecOutPacket>, q: Pa
 }
 
 /// The Initial and Handshake packets it records carry CRYPTO alone.
-#[verifier::spinoff_prover]
 pub(super) proof fn lemma_stretch_low(o: LdRun, n: LdRun, ps: Seq<SpecOutPacket>, q: PathId, t: u64)
     requires
         ld_ok(o),

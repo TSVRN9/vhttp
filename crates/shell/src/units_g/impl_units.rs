@@ -1198,7 +1198,6 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
     }
 
     /// What `drop_slot` needs of `mid`.
-    #[verifier::spinoff_prover]
     proof fn lemma_mid_drop(o: Self, a: Self, c: usize, g: SlotG<S>, base0: SpecServer, qs: Seq<SpecQuicServer>, ts: Seq<SpecTable>)
         requires
             o.mid(a, c, g, true, base0, qs, ts),

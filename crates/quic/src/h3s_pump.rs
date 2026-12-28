@@ -1069,7 +1069,6 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
     }
 
     /// `apply_one`'s reset: drops the stream's queued writes, then resets it.
-    #[verifier::spinoff_prover]
     fn reset_with(
         &mut self,
         stream_id: u64,
@@ -2608,7 +2607,6 @@ pub open spec fn x_fed(rest: Seq<SpecStreamEvent>, k: int) -> nat {
 }
 
 /// `lemma_feed_cost` over `x_fed`: nothing before the first event, and event `k`'s step within `x_feedall`.
-#[verifier::spinoff_prover]
 proof fn lemma_fed_cost(rest: Seq<SpecStreamEvent>, k: int)
     requires
         0 <= k < rest.len(),
@@ -2659,7 +2657,6 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
     }
 
     /// `fed_to` one event on, by what `feed_one` ensures.
-    #[verifier::spinoff_prover]
     proof fn lemma_fed_to(
         &self,
         m: Self,

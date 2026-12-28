@@ -112,7 +112,6 @@ pub proof fn lemma_few_told(v: SpecQuicServer)
 }
 
 /// The log of a connection whose HTTP/3 has not started has no complete handshake.
-#[verifier::spinoff_prover]
 pub proof fn lemma_on_told(v: SpecQuicServer)
     requires
         super::qs_view::h3_on(v),

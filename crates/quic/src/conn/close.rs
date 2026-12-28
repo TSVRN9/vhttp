@@ -51,7 +51,6 @@ impl Connection {
     /// stream events (its streams are gone, so nothing reads them) are dropped, as quinn and quiche drop a connection's
     /// state when its draining ends; the received history stays (CACK-R1). The events' reservation stays. Its
     /// O(`c_one_rtt_retire`) drop is charged by its callers (`discard_closed_body`'s work, `_b`'s tick).
-    #[verifier::spinoff_prover]
     pub(super) fn retire_one_rtt(&mut self)
         requires
             old(self).wf(),
@@ -89,7 +88,6 @@ impl Connection {
     /// records (`rec_one_rtt_left`): its store moves to the teardown in O(1) (`RecSpaces::discard_b`), freed a node per
     /// later `backlog_step` (rule 7). `discard_b`'s once-only premise is the space's liveness (`space_live`); a
     /// discarded space records nothing after (`RecSpaces::wf`, `rec_room_ok`).
-    #[verifier::spinoff_prover]
     pub(super) fn retire_rs_one_rtt_b(&mut self, Tracked(bud): Tracked<&mut Budget>)
         requires
             old(self).wf(),
@@ -220,7 +218,6 @@ impl Connection {
     //# An endpoint that wishes to communicate a fatal
     //# connection error MUST use a CONNECTION_CLOSE frame if it is able.
     /// Closes with a transport error.
-    #[verifier::spinoff_prover]
     pub(super) fn close_internal(&mut self, code: u64)
         requires
             old(self).wf(),
@@ -255,7 +252,6 @@ impl Connection {
     }
 
     /// `close_internal` at `now`, which the closing period starts from (RFC 9000 §10.2).
-    #[verifier::spinoff_prover]
     pub(super) fn close_at(&mut self, code: u64, now: u64)
         requires
             old(self).wf(),
@@ -386,7 +382,6 @@ impl Connection {
 
     /// `close_body`'s clock and lifecycle step (split for the rlimit): `now` moves forward, then the lifecycle
     /// enters Closing (`Lifecycle::enter_closing`'s contract at the new `now`); nothing else moves.
-    #[verifier::spinoff_prover]
     fn close_enter(&mut self, code: u64, app: bool, reason: &[u8], now: u64, pto: u64)
         requires
             old(self).lc.wf(),
@@ -483,7 +478,6 @@ impl Connection {
     }
 
     /// The current 1-RTT probe timeout. On `rs`, a loop over the paths (at most `MAX_PATHS`).
-    #[verifier::spinoff_prover]
     pub(super) fn pto(&self) -> (r: u64)
         requires
             self.wf(),

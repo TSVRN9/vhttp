@@ -574,7 +574,6 @@ pub proof fn lemma_count_1rtt_step(ps: Seq<SpecOutPacket>, i: int)
 
 /// The last packet's share of `protect_keyed_kp`: at most its `out_packet_len` bytes, all of them when it is keyed and
 /// (a 1-RTT one) under the confidentiality limit.
-#[verifier::spinoff_prover]
 proof fn lemma_keyed_kp_last(p: SpecOutPacket, keys: Seq<Option<SpecKeyPair>>, r: (Seq<u8>, SpecKeyPhase))
     requires
         protect_ok(p),

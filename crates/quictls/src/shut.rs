@@ -150,7 +150,6 @@ pub proof fn lemma_shut_pipe(o: SpecH3Server, keys: Seq<Option<SpecKeyPair>>, kp
     }
 }
 
-#[verifier::spinoff_prover]
 proof fn lemma_shut_heard(a: SpecConn, b: SpecConn, path: PathId, len: usize, ps: Seq<SpecPlain>,
     e: Option<(u64, SpecPlain)>, now: u64, rand: Seq<u8>)
     requires
@@ -163,7 +162,6 @@ proof fn lemma_shut_heard(a: SpecConn, b: SpecConn, path: PathId, len: usize, ps
     lemma_unfold_v_now_spec(b);
 }
 
-#[verifier::spinoff_prover]
 proof fn lemma_shut_tail(a: SpecConn, b: SpecConn, t: Seq<u8>, now: u64)
     requires
         conn_step_on_reset_candidate(a, b, t, now),
@@ -178,7 +176,6 @@ proof fn lemma_shut_tail(a: SpecConn, b: SpecConn, t: Seq<u8>, now: u64)
 }
 
 /// The refeed's clock: at the call's time, or as it was.
-#[verifier::spinoff_prover]
 pub proof fn lemma_refeed_clock(o: SpecH3Server, keys: Seq<Option<SpecKeyPair>>, kp: Option<SpecKeyPhase>, f: nat, nn: SpecKeyPair, d: Seq<u8>,
     path: PathId, now: u64, rand: Seq<u8>, n: SpecH3Server, kp1: Option<SpecKeyPhase>, f1: nat)
     requires
@@ -212,7 +209,6 @@ proof fn lemma_receive_clock(old: SpecQuicServer, d: Seq<u8>, path: PathId, now:
 }
 
 /// `receive`: the pipeline, then TLS and h3.
-#[verifier::spinoff_prover]
 proof fn lemma_shut_receive(old: SpecQuicServer, d: Seq<u8>, path: PathId, now: u64, r: SpecRand, new: SpecQuicServer, ev: Seq<AppEvent>)
     requires
         receive_step(old, d, path, now, r, new, ev),
@@ -234,7 +230,6 @@ proof fn lemma_shut_receive(old: SpecQuicServer, d: Seq<u8>, path: PathId, now: 
 }
 
 /// `accept`: the first datagram's step, then TLS and h3.
-#[verifier::spinoff_prover]
 pub proof fn lemma_shut_born(c0: SpecConn, c: SpecConn, s1: SpecQuicServer, s2: SpecQuicServer, new: SpecQuicServer, path: PathId, len: usize,
     rx: quic::protect::SpecRx, now: u64, r: SpecRand, max: nat, ev: Seq<AppEvent>)
     requires
@@ -385,7 +380,6 @@ proof fn lemma_shut_pump(old: SpecQuicServer, now: u64, r: SpecRand, new: SpecQu
 }
 
 /// `on_reset_candidate`: the tail's step, then h3's pump.
-#[verifier::spinoff_prover]
 proof fn lemma_shut_reset(old: SpecQuicServer, d: Seq<u8>, now: u64, new: SpecQuicServer, ev: Seq<AppEvent>)
     requires
         qs_reset_step(old, d, now, new, ev),
@@ -431,7 +425,6 @@ proof fn lemma_shut_timeout(old: SpecQuicServer, now: u64, rand: Seq<u8>, new: S
 }
 
 /// `on_timeout`: it hears and sends nothing, and what it closes for good a timer did.
-#[verifier::spinoff_prover]
 pub proof fn lemma_timed_ends(old: SpecQuicServer, now: u64, rand: Seq<u8>, new: SpecQuicServer, ev: Seq<AppEvent>)
     requires
         timeout_step(old, now, rand, new, ev),
@@ -487,7 +480,6 @@ proof fn lemma_shut_transmit(old: SpecQuicServer, now: u64, new: SpecQuicServer,
 }
 
 /// What a poll says of a closing connection.
-#[verifier::spinoff_prover]
 pub proof fn lemma_polled_close(b: SpecConn, c: SpecConn, now: u64, dg: Option<SpecOutDatagram>)
     requires
         conn_step_poll_transmit(b, c, now, dg),
@@ -518,7 +510,6 @@ pub proof fn lemma_polled_close(b: SpecConn, c: SpecConn, now: u64, dg: Option<S
 }
 
 /// `transmit`'s two steps: `b` once the AEAD limits' close, if one was due, was made.
-#[verifier::spinoff_prover]
 proof fn lemma_shut_polled(a: SpecConn, b: SpecConn, c: SpecConn, now: u64, dg: Option<SpecOutDatagram>)
     requires
         b == a || conn_tail_ended(a, b) && conn_shut_now(a, b) && b.now == clamped(now, a.now) && b.v_out_log() == a.v_out_log(),
@@ -584,7 +575,6 @@ proof fn lemma_shut_app(old: SpecQuicServer, new: SpecQuicServer, t: u64)
 }
 
 /// Those calls hear and send nothing, and do not end the connection for good.
-#[verifier::spinoff_prover]
 pub proof fn lemma_still_ends(old: SpecQuicServer, new: SpecQuicServer, t: u64)
     requires
         qs_end_step(old, new, t) || still_call(old, new),
@@ -626,7 +616,6 @@ pub proof fn lemma_still_ends(old: SpecQuicServer, new: SpecQuicServer, t: u64)
 }
 
 /// The calls that read no clock leave an open connection open.
-#[verifier::spinoff_prover]
 pub proof fn lemma_still_open(old: SpecQuicServer, new: SpecQuicServer)
     requires
         still_call(old, new),
@@ -674,7 +663,6 @@ pub open spec fn still_call(old: SpecQuicServer, new: SpecQuicServer) -> bool {
 }
 
 /// Every call.
-#[verifier::spinoff_prover]
 pub proof fn lemma_shut(old: SpecQuicServer, new: SpecQuicServer, t: u64)
     requires
         call_at(old, new, t),

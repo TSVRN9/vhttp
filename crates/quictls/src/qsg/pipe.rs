@@ -155,7 +155,6 @@ pub proof fn lemma_quiet_moved(c: SpecConn, o: SpecConn, packets: Seq<SpecPlain>
 
 /// `pipeline::receive`'s step with the key phase: the positions grow by at most `dgram_g(d)`, the events' load by at
 /// most `d`'s bytes.
-#[verifier::spinoff_prover]
 pub proof fn lemma_pipe_step(
     c0: SpecConn,
     keys: Seq<Option<SpecKeyPair>>,
@@ -205,7 +204,6 @@ pub proof fn lemma_pipe_step(
 }
 
 /// `pipeline::refeed_one_rtt`'s step with the key phase: as `lemma_pipe_step`.
-#[verifier::spinoff_prover]
 pub proof fn lemma_refeed_pipe(
     c: SpecConn,
     keys: Seq<Option<SpecKeyPair>>,
@@ -253,7 +251,6 @@ pub proof fn lemma_refeed_pipe(
 
 /// `v_crypto_kept_g` opened over the vocabulary: `lemma_kept_elim`'s frame, the positions growing by at most `g`, and
 /// the loads only at a level frames still reach.
-#[verifier::spinoff_prover]
 pub proof fn lemma_kept_g_elim(c: SpecConn, o: SpecConn, g: nat)
     requires
         c.v_crypto_kept_g(o, g),
@@ -343,7 +340,6 @@ pub proof fn lemma_kept_g_elim(c: SpecConn, o: SpecConn, g: nat)
 }
 
 /// A datagram's step keeps `qsg_core_ok` (it changes no glue field).
-#[verifier::spinoff_prover]
 pub proof fn lemma_core_kept_g(v0: SpecQuicServer, v1: SpecQuicServer, g: nat)
     requires
         qsg_core_ok(v0),
@@ -384,7 +380,6 @@ pub proof fn lemma_core_kept_g(v0: SpecQuicServer, v1: SpecQuicServer, g: nat)
 
 /// D6 after a datagram: the loads stay within their bound (a level frames reach held its whole load), and each level
 /// holds at most `g` more than before.
-#[verifier::spinoff_prover]
 pub proof fn lemma_loads_g(c: SpecConn, o: SpecConn, g: nat)
     requires
         c.v_crypto_kept_g(o, g),

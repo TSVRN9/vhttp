@@ -310,6 +310,8 @@ proof fn lemma_received(v0: SpecQuicServer, d: Seq<u8>, path: PathId, now: u64, 
         quic::conn::conn_ld_ok(v0.v_conn_spec()) && quic::conn::conn_ld_ok(v.v_conn_spec()),
         crate::api_spec::qs_keyed::keyed(v),
         v.h3s.conn.v_phase_spec() is Open && v.tls.hs.phase is Complete ==> v.h3s.conn.v_live(PacketKind::OneRtt),
+        quic::api_spec::conn_fed::trs_lawful(v0.v_conn_spec()),
+        quic::api_spec::conn_fed::trs_lawful(v.v_conn_spec()),
     ensures
         receive_step(v0, d, path, now, r, v, ev),
 {
@@ -347,7 +349,6 @@ proof fn lemma_g_phase(c: SpecConn, o: SpecConn, g: nat)
 }
 
 /// Nor does a datagram.
-#[verifier::spinoff_prover]
 pub proof fn lemma_dgram_phase(c0: SpecConn, c1: SpecConn, path: PathId, len: usize, ps: Seq<quic::datagram::SpecPlain>,
     e: Option<(u64, quic::datagram::SpecPlain)>, now: u64, rand: Seq<u8>)
     requires
@@ -362,7 +363,6 @@ pub proof fn lemma_dgram_phase(c0: SpecConn, c1: SpecConn, path: PathId, len: us
 }
 
 /// Nor does the pipeline's step.
-#[verifier::spinoff_prover]
 pub proof fn lemma_pipe_phase(c0: SpecConn, keys: Seq<Option<SpecKeyPair>>, d: Seq<u8>, path: PathId, now: u64, rand: Seq<u8>, c1: SpecConn)
     requires
         quic::api_spec::pipe_step::pipe_receive_step(c0, keys, d, path, now, rand, c1),
@@ -385,7 +385,6 @@ pub proof fn lemma_pipe_phase(c0: SpecConn, keys: Seq<Option<SpecKeyPair>>, d: S
 
 /// The pipeline's step keeps the glue's parts and bounds TLS's input (D6): every level within `max` more than it may
 /// hold, the loads within theirs, the events' load grown by at most the datagram's bytes.
-#[verifier::spinoff_prover]
 pub proof fn lemma_rx_pipe(v0: SpecQuicServer, s1: SpecQuicServer, d: Seq<u8>, path: PathId, now: u64, rand: Seq<u8>, max: nat)
     requires
         qsg_conn_ok(v0),
@@ -503,7 +502,6 @@ pub proof fn lemma_settle_mono(a: nat, c: nat)
 }
 
 /// `rx_half` of the pipeline and TLS's step.
-#[verifier::spinoff_prover]
 proof fn lemma_rx_half(v0: SpecQuicServer, s1: SpecQuicServer, s2: SpecQuicServer, d: Seq<u8>, path: PathId, now: u64, r: SpecRand)
     requires
         rx_step_post(v0, s1, s2, d, path, now, r),
@@ -535,7 +533,6 @@ proof fn lemma_refed_half(s2: SpecQuicServer, s2b: SpecQuicServer, v: SpecQuicSe
 }
 
 /// `refeed_maybe` that did.
-#[verifier::spinoff_prover]
 proof fn lemma_maybe_refed(s2: SpecQuicServer, v: SpecQuicServer, d: Seq<u8>, path: PathId, now: u64, r: SpecRand, was: bool,
     s2b: SpecQuicServer)
     requires
@@ -561,7 +558,6 @@ spec fn refed_ends(v0: SpecQuicServer, v: SpecQuicServer, d: Seq<u8>) -> bool {
 }
 
 /// `refed_ends` from the steps.
-#[verifier::spinoff_prover]
 proof fn lemma_refed_ends(v0: SpecQuicServer, s1: SpecQuicServer, s2: SpecQuicServer, s2b: SpecQuicServer, v: SpecQuicServer, d: Seq<u8>,
     path: PathId, now: u64, r: SpecRand)
     requires
@@ -577,7 +573,6 @@ proof fn lemma_refed_ends(v0: SpecQuicServer, s1: SpecQuicServer, s2: SpecQuicSe
 }
 
 /// `rx_post` from its halves.
-#[verifier::spinoff_prover]
 proof fn lemma_rx_joined(v0: SpecQuicServer, s1: SpecQuicServer, s2: SpecQuicServer, s2b: SpecQuicServer, v: SpecQuicServer, d: Seq<u8>,
     path: PathId, now: u64, r: SpecRand)
     requires
@@ -599,7 +594,6 @@ proof fn lemma_rx_joined(v0: SpecQuicServer, s1: SpecQuicServer, s2: SpecQuicSer
 }
 
 /// `lemma_rx_post` with the refeed (apart for rlimit).
-#[verifier::spinoff_prover]
 proof fn lemma_rx_post_refed(v0: SpecQuicServer, s1: SpecQuicServer, s2: SpecQuicServer, s2b: SpecQuicServer, v: SpecQuicServer, d: Seq<u8>,
     path: PathId, now: u64, r: SpecRand)
     requires
@@ -620,7 +614,6 @@ proof fn lemma_rx_post_refed(v0: SpecQuicServer, s1: SpecQuicServer, s2: SpecQui
 }
 
 /// `lemma_rx_post` without the refeed.
-#[verifier::spinoff_prover]
 proof fn lemma_rx_post_not(
     v0: SpecQuicServer,
     s1: SpecQuicServer,
@@ -653,7 +646,6 @@ proof fn lemma_rx_post_not(
 
 /// `rx_post` from its parts: the pipeline (`v0` to `s1`), TLS's step (`s1` to `s2`), and the refeed (`s2` to `v`
 /// through `s2b`) when TLS completed on this datagram (`refed`).
-#[verifier::spinoff_prover]
 pub proof fn lemma_rx_post(
     v0: SpecQuicServer,
     s1: SpecQuicServer,
@@ -688,7 +680,6 @@ pub proof fn lemma_rx_post(
 
 /// `qs_ensures_refeed` over the connections alone: `cb` after the pipeline took at most `dgram_g(d)` more CRYPTO bytes than
 /// `c0`, then `c` after the 1-RTT feed of at most `max` (apart from the steps' relations, for rlimit).
-#[verifier::spinoff_prover]
 proof fn lemma_refeed_conn(v0: SpecQuicServer, cb: SpecConn, v: SpecQuicServer, d: Seq<u8>, path: PathId, now: u64,
     r: SpecRand, max: nat)
     requires
@@ -731,7 +722,6 @@ proof fn lemma_refeed_conn(v0: SpecQuicServer, cb: SpecConn, v: SpecQuicServer, 
 }
 
 /// What `lemma_refeed_end` uses of the 1-RTT feed.
-#[verifier::spinoff_prover]
 proof fn lemma_refeed_feed(s2b: SpecQuicServer, v: SpecQuicServer, now: u64, r: SpecRand, max: nat, ok: bool,
     w: SpecQuicServer, wb: Seq<u8>)
     requires
@@ -745,7 +735,6 @@ proof fn lemma_refeed_feed(s2b: SpecQuicServer, v: SpecQuicServer, now: u64, r: 
 }
 
 /// What `lemma_refeed_end` uses of the pipeline's step.
-#[verifier::spinoff_prover]
 proof fn lemma_refeed_opened(v0: SpecQuicServer, s2b: SpecQuicServer, d: Seq<u8>, path: PathId, now: u64, r: SpecRand)
     requires
         h3s_step_refeed_kp(v0.h3s, v0.keys, v0.kp, v0.failed_lh, qs_nn(v0), d, path, now, r.refeed, s2b.h3s, s2b.kp,
@@ -1224,7 +1213,6 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
     }
 
     /// The glue's invariant holds between the two passes too, but for the integrity limit.
-    #[verifier::spinoff_prover]
     proof fn lemma_mid_sound(&self)
         requires
             self.s.wf(),
@@ -1446,6 +1434,7 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
     {
         let ghost v0 = self.view();
         proof {
+            self.s.lemma_wf();
             self.lemma_timer();
             lemma_receive_asks(d@.len() as nat);
             lemma_ledger_receive(d@.len() as nat, feed_max(d@), qs_events(v0), self.mem_len());

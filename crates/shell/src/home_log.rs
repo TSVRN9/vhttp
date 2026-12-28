@@ -258,7 +258,6 @@ proof fn lemma_xs_at(g: Rx, k: int)
 }
 
 /// Recovery's acts say nothing else.
-#[verifier::spinoff_prover]
 proof fn lemma_rec_plain(g: Rx, k: int, a: Seq<Act>, ys: Seq<Act>)
     requires
         g.plain(k, a),
@@ -379,7 +378,6 @@ proof fn lemma_between(g: Rx, k: int, e: LdRun)
 }
 
 /// The steps of entry `k`.
-#[verifier::spinoff_prover]
 proof fn lemma_cut_prev(g: Rx, k: int, e: LdRun) -> (d: LdRun)
     requires
         g.rx_runs(),
@@ -457,7 +455,6 @@ proof fn lemma_got_home(g: Rx, k: int)
 }
 
 /// Its ACK Delays were read by the parameters that the acts' TLS gave.
-#[verifier::spinoff_prover]
 proof fn lemma_got_tp(g: Rx, k: int, a: Seq<Act>)
     requires
         g.rx_runs(),
@@ -493,7 +490,6 @@ proof fn lemma_got_tp(g: Rx, k: int, a: Seq<Act>)
 }
 
 /// The parameters of a log and of the events it has.
-#[verifier::spinoff_prover]
 pub proof fn lemma_tp_same(c: Seq<TlsCall>)
     ensures
         ack_tp_in(c).exp == their_tp(answers(c)).ack_delay_exponent,
@@ -627,7 +623,6 @@ proof fn lemma_clock_same(g: Rx, i: int)
 }
 
 /// Entry `k` is a packet.
-#[verifier::spinoff_prover]
 proof fn lemma_got_sync(g: Rx, k: int, d: LdRun, e: LdRun, a: Seq<Act>)
     requires
         g.rx_runs(),
@@ -732,7 +727,6 @@ proof fn lemma_idle_sync(g: Rx, k: int, d: LdRun, e: LdRun, a: Seq<Act>, ys: Seq
 }
 
 /// How many ACK frames began by the end of entry `k`'s steps.
-#[verifier::spinoff_prover]
 proof fn lemma_entry_count(g: Rx, k: int, d: LdRun, e: LdRun)
     requires
         g.rx_runs(),
@@ -767,7 +761,6 @@ proof fn lemma_entry_count(g: Rx, k: int, d: LdRun, e: LdRun)
 }
 
 /// The acts laid at the steps' ends are the whole life's.
-#[verifier::spinoff_prover]
 proof fn lemma_laid_next(g: Rx, k: int, d: LdRun, e: LdRun)
     requires
         g.rx_runs(),
@@ -920,7 +913,6 @@ proof fn lemma_level_first(g: Rx, e: LdRun)
 }
 
 /// After the entries before the `k`th, whose steps end where `e` does, the acts so far have the round trip that recovery has.
-#[verifier::spinoff_prover]
 pub proof fn lemma_level(g: Rx, k: int, e: LdRun)
     requires
         g.rx_runs(),
@@ -947,7 +939,6 @@ pub proof fn lemma_level(g: Rx, k: int, e: LdRun)
     }
 }
 
-#[verifier::spinoff_prover]
 proof fn lemma_level_skip(g: Rx, k: int, d: LdRun, e: LdRun)
     requires
         g.rx_runs(),
@@ -1038,7 +1029,6 @@ proof fn lemma_level_kept(g: Rx, k: int, d: LdRun, e: LdRun)
 }
 
 /// The whole unit.
-#[verifier::spinoff_prover]
 pub proof fn lemma_unit_level(g: Rx)
     requires
         g.rx_runs(),

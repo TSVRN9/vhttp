@@ -372,7 +372,6 @@ pub open spec fn x_feed(l: Level, max: nat) -> nat {
 
 /// What `feed` reads of the CRYPTO read of level `k`, up to `max`: the fed bound, the drained level, the backlog's
 /// fall and D6's induction step.
-#[verifier::spinoff_prover]
 pub proof fn lemma_read_feed(o: SpecConn, c: SpecConn, k: PacketKind, max: u64, out: Seq<u8>)
     requires
         conn_step_crypto_read(o, c, k, max, Seq::empty(), out),
@@ -501,7 +500,6 @@ proof fn lemma_read_kp(v0: SpecQuicServer, w: SpecQuicServer, l: Level, max: nat
 }
 
 /// `lemma_feed_empty`'s exact close: none, and nothing given (split from it for the rlimit).
-#[verifier::spinoff_prover]
 proof fn lemma_empty_exact(v0: SpecQuicServer, w: SpecQuicServer, l: Level, rt: Seq<u8>, max: nat, data: Seq<u8>)
     requires
         feed_read_post(v0, w, l, max, data),
@@ -525,7 +523,6 @@ proof fn lemma_read_len(v0: SpecQuicServer, w: SpecQuicServer, l: Level, max: na
 }
 
 /// `lemma_feed_empty`'s step (split from it for the rlimit).
-#[verifier::spinoff_prover]
 proof fn lemma_empty_stepped(v0: SpecQuicServer, w: SpecQuicServer, l: Level, now: u64, r: SpecRand, was: bool, max: nat, data: Seq<u8>)
     requires
         feed_read_post(v0, w, l, max, data),
@@ -542,7 +539,6 @@ proof fn lemma_empty_stepped(v0: SpecQuicServer, w: SpecQuicServer, l: Level, no
 }
 
 /// `feed` with nothing read: `qs_ensures_feed` of the read alone.
-#[verifier::spinoff_prover]
 pub proof fn lemma_feed_empty(v0: SpecQuicServer, w: SpecQuicServer, l: Level, now: u64, r: SpecRand, was: bool,
     max: nat, data: Seq<u8>)
     requires
@@ -856,7 +852,6 @@ proof fn lemma_told_after(v0: SpecQuicServer, w: SpecQuicServer, v: SpecQuicServ
 }
 
 /// A read ends nothing; what TLS then does with the bytes is told.
-#[verifier::spinoff_prover]
 proof fn lemma_feed_told(v0: SpecQuicServer, w: SpecQuicServer, v: SpecQuicServer, l: Level, max: nat, data: Seq<u8>, rt: Seq<u8>, was: bool, ok: bool)
     requires
         feed_read_post(v0, w, l, max, data),
@@ -879,7 +874,6 @@ proof fn lemma_feed_told(v0: SpecQuicServer, w: SpecQuicServer, v: SpecQuicServe
 }
 
 /// All that `feed` ensures of the views when nothing was read (one lemma, for `feed`'s rlimit).
-#[verifier::spinoff_prover]
 proof fn lemma_feed_none(v0: SpecQuicServer, v: SpecQuicServer, l: Level, now: u64, r: SpecRand, was: bool, max: nat, data: Seq<u8>)
     requires
         feed_read_post(v0, v, l, max, data),
@@ -999,7 +993,6 @@ proof fn lemma_called_batch(v0: SpecQuicServer, v1: SpecQuicServer, l: Level, da
 }
 
 /// TLS called on `data`: the parameters and the keys in its events `dv` (`events_ok`'s clauses of `lemma_hello_order`).
-#[verifier::spinoff_prover]
 proof fn lemma_called_hello(v0: SpecQuicServer, v1: SpecQuicServer, l: Level, data: Seq<u8>, rand: Seq<u8>,
     res: Result<(), u64>, dv: Seq<SpecTlsEvent>)
     requires
@@ -1052,7 +1045,6 @@ proof fn lemma_called_level(v0: SpecQuicServer, v1: SpecQuicServer, l: Level, da
 }
 
 /// TLS called on `data`: the 1-RTT keys are installed once its flight is sent, or this batch gives them.
-#[verifier::spinoff_prover]
 proof fn lemma_called_app(v0: SpecQuicServer, v1: SpecQuicServer, l: Level, data: Seq<u8>, rand: Seq<u8>,
     res: Result<(), u64>, dv: Seq<SpecTlsEvent>)
     requires
@@ -1145,7 +1137,6 @@ proof fn lemma_called_kp(v0: SpecQuicServer, v1: SpecQuicServer, l: Level, data:
 }
 
 /// TLS is still at level `l`.
-#[verifier::spinoff_prover]
 proof fn lemma_still_at(v0: SpecQuicServer, l: Level, data: Seq<u8>)
     requires
         qsg_owed_ok(v0, l, data),
@@ -1252,7 +1243,6 @@ proof fn lemma_failed_step(v0: SpecQuicServer, vf: SpecQuicServer, v: SpecQuicSe
 }
 
 /// The fed count with a read's bytes fits: it stays within the CRYPTO stream received (split from `feed_read` for the rlimit).
-#[verifier::spinoff_prover]
 proof fn lemma_read_counted(v0: SpecQuicServer, c: SpecConn, l: Level, max: u64, out: Seq<u8>)
     requires
         qsg_core_ok(v0),
@@ -1489,7 +1479,6 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
     }
 
     /// The 1-RTT keys, their key phase and their secrets forgotten, unless `was`.
-    #[verifier::spinoff_prover]
     fn drop_app(&mut self, was: bool)
         ensures
             final(self).s == old(self).s,

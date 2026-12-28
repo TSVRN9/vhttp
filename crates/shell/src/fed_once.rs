@@ -260,7 +260,6 @@ proof fn lemma_fed_on(a: Seq<Life>, b: Seq<Life>, r: int, hi: int)
 }
 
 /// One unit on, when it called none.
-#[verifier::spinoff_prover]
 proof fn lemma_unfed_on(a: Seq<Life>, b: Seq<Life>, hi: int, top: int)
     requires
         fed_apart(a, hi),
@@ -467,7 +466,6 @@ proof fn lemma_unit_at(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units:
     reveal(led_next);
 }
 
-#[verifier::spinoff_prover]
 proof fn lemma_unfed_first(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, q: int, k: int)
     requires
         server_ok_run(h, cfg, run, units),

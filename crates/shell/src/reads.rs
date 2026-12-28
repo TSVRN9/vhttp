@@ -264,7 +264,6 @@ proof fn lemma_dgram_took(old: SpecServer, d: Seq<u8>, from: Addr, now: u64, rnd
 }
 
 /// The shell's own call takes no frame.
-#[verifier::spinoff_prover]
 proof fn lemma_call_took(a: SpecQuicServer, b: SpecQuicServer)
     requires
         shell_moved(a, b),
@@ -286,7 +285,6 @@ proof fn lemma_call_took(a: SpecQuicServer, b: SpecQuicServer)
 }
 
 /// A transmit unit's sends take no frame.
-#[verifier::spinoff_prover]
 pub proof fn lemma_sent_took(old: SpecServer, c: ConnId, now: u64, new: SpecServer)
     requires
         sent_ok(old, c, now, new),
@@ -474,7 +472,6 @@ proof fn lemma_took_on(a: SpecQuicServer, b: SpecQuicServer, g: Seq<SpecFrame>)
     reveal(took_on);
 }
 
-#[verifier::spinoff_prover]
 proof fn lemma_step_had(old: SpecServer, u: Unit, new: SpecServer, c: ConnId) -> (g: Seq<SpecFrame>)
     requires
         unit_ok(old, u, new),
@@ -506,7 +503,6 @@ pub proof fn lemma_held_at(s: SpecServer, c: ConnId)
     hide(h3s_held_ok);
 }
 
-#[verifier::spinoff_prover]
 proof fn lemma_step_reads(old: SpecServer, u: Unit, new: SpecServer, c: ConnId) -> (g: Seq<SpecFrame>)
     requires
         unit_ok(old, u, new),

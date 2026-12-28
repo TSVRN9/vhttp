@@ -15,7 +15,7 @@ use h3::uni::kind_of_bytes;
 #[cfg(verus_keep_ghost)]
 use quic::ack::ack_contains;
 #[cfg(verus_keep_ghost)]
-use quic::api::recovery::{loss_delay_spec, rtt_base};
+use quic::api::recovery::{loss_delay_spec, rtt_base, rtt_init};
 #[allow(unused_imports)]
 use quic::api::recovery::{BURST, N_DATA};
 #[cfg(verus_keep_ghost)]
@@ -500,14 +500,40 @@ pub open spec fn challenge_out(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>
     ) && exists|j: int| 0 <= j < a[n]->Sent_ps.len() && !missing(h, a, (#[trigger] a[n]->Sent_ps[j]).kind, a[n]->Sent_ps[j].pn)
 }
 
+//= https://www.rfc-editor.org/rfc/rfc9000#section-8.2.4
+//# Path validation only fails when the endpoint attempting to validate
+//# the path abandons its attempt to validate the path.
+//
+//= https://www.rfc-editor.org/rfc/rfc9000#section-8.2.4
+//# A value of three times the larger of the current PTO or the PTO for
+//# the new path (using kInitialRtt, as defined in [QUIC-RECOVERY]) is
+//# RECOMMENDED.
+/// A validation of `x` is underway: a challenge that went there has no answer, and it went less than three PTOs ago, the longest of the
+/// paths heard from or that of a new one. One whose packet was lost is underway still.
+pub open spec fn underway(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, x: Addr) -> bool {
+    exists|n: int| 0 <= n < a.len() && #[trigger] challenged(h, a, n, x, false) && {
+        let p = 3 * rtt_base(rtt_init(), their_mad(tls(h, cfg, l, a).1), PacketKind::OneRtt);
+        let q = longest_ptos(h, cfg, l, a, a.len());
+        time_of(h, a) < ev_now(h[a[n]->Sent_at]) + if p < q { q } else { p as int }
+    }
+}
+
 //= https://www.rfc-editor.org/rfc/rfc9000#section-9.3.3
 //# In response to an apparent migration, endpoints MUST validate the
 //# previously active path using a PATH_CHALLENGE frame.
-/// The client seems to have left `x`, by act `m`, and `x` was sent no challenge since, nor waits for the answer to an earlier one.
-/// (One is asked for, not a second when it is lost: §9.3.3 has the validation time out then.)
+//
+//= https://www.rfc-editor.org/rfc/rfc9000#section-9.3
+//# If the recipient permits the migration, it MUST send subsequent
+//# packets to the new peer address and MUST initiate path validation
+//# (Section 8.2) to verify the peer's ownership of the address if
+//# validation is not already underway.
+/// The client seems to have left `x`, by act `m`, when no validation of `x` was underway, and `x` was sent no challenge since, nor waits
+/// for the answer to an earlier one. (One is asked for, not a second when it is lost or its time ends after the leave: §9.3.3 has the
+/// validation time out then.)
 pub open spec fn owes_left(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, x: Addr) -> bool {
     &&& x != current_path(h, cfg, l, a) && !challenge_out(h, cfg, l, a, x)
-    &&& exists|m: int| #[trigger] left_by(h, cfg, l, a, m, x) && forall|n: int, b: bool| m < n < a.len() ==> !#[trigger] challenged(h, a, n, x, b)
+    &&& exists|m: int| #[trigger] left_by(h, cfg, l, a, m, x) && !underway(h, cfg, l, a.take(m + 1), x) && forall|n: int, b: bool|
+        m < n < a.len() ==> !#[trigger] challenged(h, a, n, x, b)
 }
 
 /// The packet act `m` opened came from elsewhere than `x`, the path until then, and moved the connection there; it did not stay on `x`.

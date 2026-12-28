@@ -244,7 +244,6 @@ pub open spec fn agrees(a: Seq<Act>, r: LdRun, i: int) -> bool {
 }
 
 /// What is past the packets taken from the queue waits in the queue that is left.
-#[verifier::spinoff_prover]
 proof fn lemma_waits_past(w: Seq<Fate>, d: Seq<Fate>, p: Seq<Fate>, t: LdState, k: PacketKind, pn: u64, n: int)
     requires
         w + d == p + waiting(t.v.backlog),
@@ -285,7 +284,6 @@ proof fn lemma_queue_joins(r: LdRun, i: int, k: PacketKind, pn: u64)
 }
 
 /// What waits, and is not the packet that the controller takes at step `i`, waits after it.
-#[verifier::spinoff_prover]
 proof fn lemma_queue_stays(r: LdRun, i: int, k: PacketKind, pn: u64)
     requires
         ld_ok(r),
@@ -314,7 +312,6 @@ proof fn lemma_queue_stays(r: LdRun, i: int, k: PacketKind, pn: u64)
 }
 
 /// Step `i` leaves in the queue what waits there, but for the packet that the controller takes; and what it detects joins it.
-#[verifier::spinoff_prover]
 proof fn lemma_queue_on(r: LdRun, i: int, k: PacketKind, pn: u64)
     requires
         ld_ok(r),
@@ -786,7 +783,6 @@ proof fn lemma_agrees_detect(a: Seq<Act>, b: Seq<Act>, r: LdRun, i: int, d: Seq<
 }
 
 /// The controller took the oldest that waited, `f`.
-#[verifier::spinoff_prover]
 proof fn lemma_agrees_pump(a: Seq<Act>, b: Seq<Act>, r: LdRun, i: int, f: Fate)
     requires
         ld_ok(r),

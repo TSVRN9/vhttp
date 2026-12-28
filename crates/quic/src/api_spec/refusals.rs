@@ -519,7 +519,6 @@ proof fn lemma_run_levels(q: RxQ, k: PacketKind, dcid: Seq<u8>, fs: Seq<SpecFram
 }
 
 /// One packet, taken or dropped.
-#[verifier::spinoff_prover]
 pub proof fn lemma_rec_packet(v: SpecConn, path: PathId, len: usize, now: u64, sent: nat, first: Seq<u8>, p: SpecPlain, v2: SpecConn, l: Seq<RxPkt>, log: Seq<
     SpecOutDatagram,
 >)
@@ -822,7 +821,6 @@ proof fn lemma_kind_more(ps: Seq<SpecPlain>, took: Seq<bool>, k: PacketKind)
 }
 
 /// One packet.
-#[verifier::spinoff_prover]
 proof fn lemma_ran_one(old: SpecConn, v0: SpecConn, path: PathId, len: usize, now: u64, first: Seq<u8>, ps: Seq<SpecPlain>, took: Seq<bool>, m: SpecConn, v: SpecConn)
     requires
         0 < took.len() <= ps.len(),
@@ -939,7 +937,6 @@ proof fn lemma_run_cut(v: SpecConn, path: PathId, len: usize, first: Seq<u8>, ps
 }
 
 /// The gate shut on packet `i`: why.
-#[verifier::spinoff_prover]
 proof fn lemma_shut(old: SpecConn, new: SpecConn, v0: SpecConn, path: PathId, len: usize, now: u64, ps: Seq<SpecPlain>, took: Seq<bool>, i: int, m: SpecConn)
     requires
         0 <= i < ps.len(),
@@ -1009,7 +1006,6 @@ pub proof fn lemma_dropped_why(old: SpecConn, new: SpecConn, path: PathId, len: 
 }
 
 /// A packet in error that did not close the connection was dropped for one of the same reasons, as the packet after those opened.
-#[verifier::spinoff_prover]
 pub proof fn lemma_error_why(old: SpecConn, new: SpecConn, path: PathId, len: usize, now: u64, ps: Seq<SpecPlain>, c: u64, h: SpecPlain, took: Seq<bool>)
     requires
         rec_tied(old),
@@ -1059,7 +1055,6 @@ pub proof fn lemma_error_why(old: SpecConn, new: SpecConn, path: PathId, len: us
 }
 
 /// From where the packets before it left the connection.
-#[verifier::spinoff_prover]
 proof fn lemma_error_shut(old: SpecConn, new: SpecConn, v0: SpecConn, path: PathId, len: usize, now: u64, qs: Seq<SpecPlain>, tk: Seq<bool>, m: SpecConn)
     requires
         0 < qs.len() == tk.len(),

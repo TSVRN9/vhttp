@@ -33,7 +33,6 @@ pub open spec fn batch_of(r: LdRun, b: SpecRecBatch, u: int, k: PacketKind) -> b
 }
 
 /// Where a lost batch that waits came from.
-#[verifier::spinoff_prover]
 pub proof fn lemma_batch_lost(r: LdRun, n: int, m: int) -> (z: (int, PacketKind))
     requires
         ld_ok(r),
@@ -143,7 +142,6 @@ proof fn lemma_batch_gen(r: LdRun, n: int, m: int)
     }
 }
 
-#[verifier::spinoff_prover]
 pub proof fn theorem_persistent(r: LdRun, v: int, q: PathId, w: SpecRecovery) -> (o: (int, PacketKind, int, int))
     requires
         ld_ok(r),

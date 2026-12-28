@@ -96,7 +96,6 @@ proof fn lemma_ticks(h: Seq<Ev>)
 }
 
 /// Which event is which.
-#[verifier::spinoff_prover]
 proof fn lemma_which(h: Seq<Ev>)
     requires
         two_turns(h),
@@ -110,7 +109,6 @@ proof fn lemma_which(h: Seq<Ev>)
     }
 }
 
-#[verifier::spinoff_prover]
 proof fn lemma_timed(h: Seq<Ev>, read: u64, read2: u64)
     requires
         read2 < crate::io::CLOCK_END,
@@ -193,7 +191,6 @@ proof fn lemma_gave_none(h: Seq<Ev>, cfg: SpecConfig, l: Life, p: SpecPlain)
 }
 
 /// What the packet has to be, to be taken.
-#[verifier::spinoff_prover]
 proof fn lemma_taken(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, at: int, p: SpecPlain)
     requires
         0 <= at < h.len() && h[at] is Recv,
@@ -209,7 +206,6 @@ proof fn lemma_taken(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, at: int,
     lemma_first_fresh(h, cfg, l, a, p);
 }
 
-#[verifier::spinoff_prover]
 proof fn lemma_at_rest(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, at: int)
     requires
         a.len() == 0,
@@ -244,7 +240,6 @@ pub proof fn lemma_birth_act(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, 
     lemma_opened_act(h, cfg, l, a, at, 0, 0, 0, p);
 }
 
-#[verifier::spinoff_prover]
 proof fn lemma_life_good(h: Seq<Ev>, cfg: SpecConfig, l: Life, p: SpecPlain)
     requires
         two_turns(h),
@@ -283,7 +278,6 @@ proof fn lemma_unnamed(h: Seq<Ev>, cfg: SpecConfig, l: Life, p: SpecPlain, c: Se
 }
 
 /// A datagram that a Retry answers was taken up, when no connection of its turn or before is there.
-#[verifier::spinoff_prover]
 pub proof fn lemma_received_by_retry(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, at: int)
     requires
         0 <= at && at + 1 < h.len() && h[at + 1] is Sent,
@@ -319,7 +313,6 @@ proof fn lemma_not_there(h: Seq<Ev>, ls: Seq<Life>, p: SpecPlain)
     lemma_untold(ls[0], p);
 }
 
-#[verifier::spinoff_prover]
 pub proof fn lemma_is_ok(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, at: int)
     requires
         retry_made(h, cfg, at),
@@ -330,7 +323,6 @@ pub proof fn lemma_is_ok(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, at: int)
 }
 
 /// Its cause, said of any Retry that is lawful and names no one.
-#[verifier::spinoff_prover]
 pub proof fn lemma_cause(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, at: int)
     requires
         retry_made(h, cfg, at),
@@ -344,7 +336,6 @@ pub proof fn lemma_cause(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, at: int)
     }
 }
 
-#[verifier::spinoff_prover]
 pub proof fn lemma_first_cause(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, at: int)
     requires
         retry_once(h, ls, at),
@@ -374,7 +365,6 @@ proof fn lemma_once(h: Seq<Ev>, ls: Seq<Life>, p: SpecPlain)
 }
 
 /// The Retry's ID was given to no one else, and names no one.
-#[verifier::spinoff_prover]
 proof fn lemma_retry_caused(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, p: SpecPlain)
     requires
         two_turns(h),
@@ -395,7 +385,6 @@ proof fn lemma_retry_caused(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, p: SpecP
 }
 
 /// No reset went out and TLS drew nothing.
-#[verifier::spinoff_prover]
 proof fn lemma_apart(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, p: SpecPlain)
     requires
         ls.len() == 1 && ls[0] == retried_life(p),
@@ -414,7 +403,6 @@ proof fn lemma_apart(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, p: SpecPlain)
     }
 }
 
-#[verifier::spinoff_prover]
 proof fn lemma_datagrams(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>)
     requires
         two_turns(h),
@@ -437,7 +425,6 @@ proof fn lemma_sealed_wired(h: Seq<Ev>, cfg: SpecConfig, l: Life)
 }
 
 /// `accounts_woven` of a history with one life, from each clause.
-#[verifier::spinoff_prover]
 proof fn lemma_woven(h: Seq<Ev>, cfg: SpecConfig, l: Life, ls: Seq<Life>)
     requires
         begins_with(h, cfg),
@@ -458,7 +445,6 @@ proof fn lemma_woven(h: Seq<Ev>, cfg: SpecConfig, l: Life, ls: Seq<Life>)
 }
 
 /// The clauses of `accounts_proved` beside `accounts_woven`, of one life. `accounts_woven` stays closed: opened, this ran out on one seed of five.
-#[verifier::spinoff_prover]
 proof fn lemma_beside(h: Seq<Ev>, cfg: SpecConfig, l: Life, ls: Seq<Life>)
     requires
         ls.len() == 1 && ls[0] == l,
@@ -483,7 +469,6 @@ proof fn lemma_beside(h: Seq<Ev>, cfg: SpecConfig, l: Life, ls: Seq<Life>)
 }
 
 /// Its clauses of the connection's end (split from `lemma_beside`, as the next is).
-#[verifier::spinoff_prover]
 proof fn lemma_beside_ends(h: Seq<Ev>, cfg: SpecConfig, l: Life, ls: Seq<Life>)
     requires
         ls.len() == 1 && ls[0] == l,
@@ -498,7 +483,6 @@ proof fn lemma_beside_ends(h: Seq<Ev>, cfg: SpecConfig, l: Life, ls: Seq<Life>)
 {
 }
 
-#[verifier::spinoff_prover]
 proof fn lemma_beside_rest(h: Seq<Ev>, cfg: SpecConfig, l: Life, ls: Seq<Life>)
     requires
         ls.len() == 1 && ls[0] == l,
@@ -519,7 +503,6 @@ proof fn lemma_beside_rest(h: Seq<Ev>, cfg: SpecConfig, l: Life, ls: Seq<Life>)
 }
 
 /// The proved clauses of a history with one life, from each.
-#[verifier::spinoff_prover]
 pub proof fn lemma_proved(h: Seq<Ev>, cfg: SpecConfig, l: Life, ls: Seq<Life>)
     requires
         begins_with(h, cfg),
@@ -541,7 +524,6 @@ pub proof fn lemma_proved(h: Seq<Ev>, cfg: SpecConfig, l: Life, ls: Seq<Life>)
     lemma_beside(h, cfg, l, ls);
 }
 
-#[verifier::spinoff_prover]
 proof fn lemma_together(h: Seq<Ev>, cfg: SpecConfig, l: Life, ls: Seq<Life>)
     requires
         ls.len() == 1 && ls[0] == l,
@@ -550,12 +532,12 @@ proof fn lemma_together(h: Seq<Ev>, cfg: SpecConfig, l: Life, ls: Seq<Life>)
         life_ok(h, cfg, l),
         forall|j: int, m: int, n: int, x: Duty| 0 <= j < ls.len() ==> #[trigger] moves(h, cfg, ls, j, m, n, x),
         forall|at: int| 0 <= at < h.len() && #[trigger] h[at] is Recv ==> received_ok(h, cfg, ls, at) && answered_ok(h, cfg, ls, at),
+        born_turns(h, cfg, ls),
     ensures
         accounts(h, cfg, ls),
 {
 }
 
-#[verifier::spinoff_prover]
 proof fn lemma_all(h: Seq<Ev>, cfg: SpecConfig, l: Life, ls: Seq<Life>, p: SpecPlain)
     requires
         two_turns(h) && h[0] == (Ev::Start { cfg }),
@@ -579,6 +561,7 @@ proof fn lemma_all(h: Seq<Ev>, cfg: SpecConfig, l: Life, ls: Seq<Life>, p: SpecP
     crate::critic::first::lemma_open_first(h, cfg, l, 0);
     crate::critic::get::whole::lemma_life_proved(h, cfg, l);
     lemma_proved(h, cfg, l, ls);
+    crate::critic::begun::lemma_turn_last(h, cfg, ls);
     lemma_together(h, cfg, l, ls);
 }
 
@@ -633,7 +616,6 @@ pub proof fn lemma_good_retried(cfg: SpecConfig, read: u64, pool: Seq<u8>, from:
     lemma_token_back(h, cfg, 7, read, from, d);
 }
 
-#[verifier::spinoff_prover]
 proof fn lemma_second_received(h: Seq<Ev>, cfg: SpecConfig, l: Life, ls: Seq<Life>, p: SpecPlain, d2: Seq<u8>)
     requires
         two_turns(h),

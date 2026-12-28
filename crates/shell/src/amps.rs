@@ -425,7 +425,6 @@ pub open spec fn sent_lawful(h: Seq<Ev>, o: Map<int, int>, j: int, a: Seq<Act>, 
 }
 
 /// A path that its history validated has its address validated by the acts.
-#[verifier::spinoff_prover]
 pub proof fn lemma_path_valid(h: Seq<Ev>, o: Map<int, int>, j: int, n: int, a: Seq<Act>, q: SpecQuicServer, m: Map<PathId, Addr>, p: PathId, t2: Seq<AmpEv>)
     requires
         amp_told(h, o, j, n, a, q, m),
@@ -636,7 +635,6 @@ proof fn lemma_asked_now(h: Seq<Ev>, a: Seq<Act>, x: Act, d: Seq<u8>)
 }
 
 /// A step with no datagram and no new acts but such as received and sent nothing.
-#[verifier::spinoff_prover]
 proof fn lemma_quiet_on(h: Seq<Ev>, o: Map<int, int>, o2: Map<int, int>, j: int, n: int, n2: int, a: Seq<Act>, a2: Seq<Act>, q: SpecQuicServer, q2: SpecQuicServer,
     m: Map<PathId, Addr>)
     requires
@@ -881,7 +879,6 @@ pub proof fn lemma_same_still(old: SpecServer, new: SpecServer, c: ConnId)
     lemma_fed_kept(old.slots[c].q.h3s.conn, new.slots[c].q.h3s.conn, None, 0);
 }
 
-#[verifier::spinoff_prover]
 proof fn lemma_rest(h: Seq<Ev>, old: SpecServer, new: SpecServer, w: World, w2: World, e: Option<ConnId>)
     requires
         amps_told(h, old, w),
@@ -906,7 +903,6 @@ proof fn lemma_rest(h: Seq<Ev>, old: SpecServer, new: SpecServer, w: World, w2: 
 }
 
 /// The lives of `w2` after `touched` on slot `c`.
-#[verifier::spinoff_prover]
 pub proof fn lemma_touched_rest(old: SpecServer, new: SpecServer, w: World, w2: World, c: ConnId, xs: Seq<Act>)
     requires
         world_ok(old, w),
@@ -1316,7 +1312,6 @@ proof fn lemma_pump_amp(h: Seq<Ev>, cfg: SpecConfig, old: SpecServer, u: Unit, n
 }
 
 /// The datagram kept came from the address of its path.
-#[verifier::spinoff_prover]
 proof fn lemma_stash_from(h: Seq<Ev>, cfg: SpecConfig, old: SpecServer, u: Unit, new: SpecServer, w: World, w2: World, c: ConnId)
     requires
         unit_at(h, cfg, old, u, new, w, w2),
@@ -1645,7 +1640,6 @@ pub open spec fn lives_lawful(h: Seq<Ev>, o: Map<int, int>, ls: Seq<Life>) -> bo
 }
 
 /// The clause of the lives there were stays, and the new acts have it.
-#[verifier::spinoff_prover]
 proof fn lemma_lawful_on(h: Seq<Ev>, o: Map<int, int>, o2: Map<int, int>, ls: Seq<Life>, ls2: Seq<Life>)
     requires
         lives_lawful(h, o, ls),
@@ -1704,7 +1698,6 @@ pub proof fn lemma_owner_on(old: SpecServer, u: Unit, new: SpecServer, w: World)
 }
 
 /// What HTTP/3 read and answered in the unit sends nothing and tells of no datagram.
-#[verifier::spinoff_prover]
 proof fn lemma_said_amp(h: Seq<Ev>, s: SpecServer, v: World, w: World)
     requires
         amps_told(h, s, v),
@@ -1824,7 +1817,6 @@ pub proof fn lemma_amps_moved(h: Seq<Ev>, cfg: SpecConfig, old: SpecServer, u: U
 }
 
 /// One unit, over what is told of the sends: `v` is `w` and what the unit did, `w2` the lives of the next view.
-#[verifier::spinoff_prover]
 proof fn lemma_amps_step(h: Seq<Ev>, cfg: SpecConfig, old: SpecServer, u: Unit, new: SpecServer, w: World, v: World, w2: World)
     requires
         v == moved_next(old, u, new, w),

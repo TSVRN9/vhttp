@@ -127,7 +127,6 @@ pub(crate) open spec fn hist_kept(a: Paths, b: Paths) -> bool {
 }
 
 /// The paths moved, no DCID did.
-#[verifier::spinoff_prover]
 pub(super) proof fn lemma_hist_paths(a: Paths, b: Paths, e: Seq<PeerEntry>, rc: CidRec, closed: bool, h: PathId, c: Seq<u8>)
     requires
         parts::wf_hist(a, e, rc, closed, h, c),
@@ -171,7 +170,6 @@ pub(super) proof fn lemma_hist_paths(a: Paths, b: Paths, e: Seq<PeerEntry>, rc: 
 }
 
 /// The peer's CIDs moved (`cids_step`), no path did.
-#[verifier::spinoff_prover]
 pub(super) proof fn lemma_hist_cids(ps: Paths, e0: Seq<PeerEntry>, rc0: CidRec, e1: Seq<PeerEntry>, rc1: CidRec, closed: bool, h: PathId, c: Seq<u8>)
     requires
         parts::wf_hist(ps, e0, rc0, closed, h, c),
@@ -265,7 +263,6 @@ pub(crate) open spec fn dcid_free(ps: Paths, e: Seq<PeerEntry>, q: PathId) -> bo
 }
 
 /// `Paths::set_dcid` on `q`.
-#[verifier::spinoff_prover]
 pub(super) proof fn lemma_hist_set(a: Paths, b: Paths, e: Seq<PeerEntry>, rc: CidRec, closed: bool, h: PathId, sc: Seq<u8>, q: PathId, d: Option<Seq<u8>>)
     requires
         parts::wf_hist(a, e, rc, closed, h, sc),
@@ -328,7 +325,6 @@ pub(super) proof fn lemma_hist_set(a: Paths, b: Paths, e: Seq<PeerEntry>, rc: Ci
 }
 
 /// `lemma_hist_set`'s part while the connection may send (split for the rlimit).
-#[verifier::spinoff_prover]
 proof fn lemma_hist_set_open(a: Paths, b: Paths, e: Seq<PeerEntry>, rc: CidRec, q: PathId, d: Option<Seq<u8>>)
     requires
         hist_open(a, e, rc),

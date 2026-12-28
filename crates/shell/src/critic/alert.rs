@@ -386,7 +386,6 @@ proof fn lemma_none_sealed(a: Seq<Act>, k: PacketKind, g: nat)
 }
 
 /// Nothing was sent before.
-#[verifier::spinoff_prover]
 pub proof fn lemma_nothing_out(h: Seq<Ev>, a: Seq<Act>)
     requires
         a.len() == 2,
@@ -591,7 +590,6 @@ proof fn lemma_packet_parts(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, n
     lemma_packet_is(h, cfg, l, a, now, to, ps, gens, 0);
 }
 
-#[verifier::spinoff_prover]
 proof fn lemma_alert_packet(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, p: SpecPlain, ch: Seq<u8>, pool: Seq<u8>, now: u64, to: Addr,
     ps: Seq<SpecOutPacket>, gens: Seq<nat>)
     requires
@@ -619,7 +617,6 @@ proof fn lemma_alert_packet(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, p
 }
 
 /// What `lemma_packet_parts` asks, of this packet.
-#[verifier::spinoff_prover]
 proof fn lemma_alert_parts(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, p: SpecPlain, ch: Seq<u8>, pool: Seq<u8>, now: u64, to: Addr,
     ps: Seq<SpecOutPacket>, gens: Seq<nat>)
     requires
@@ -845,7 +842,6 @@ proof fn lemma_alert_all(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, ps: 
     }
 }
 
-#[verifier::spinoff_prover]
 proof fn lemma_alert_one(h: Seq<Ev>, cfg: SpecConfig, l: Life, ps: Seq<SpecOutPacket>)
     requires
         ps.len() == 1,
@@ -1046,7 +1042,6 @@ proof fn lemma_tls_act(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, p: Spe
     lemma_step(h, cfg, l, a, Act::Tls { level: Level::Initial, data: ch, rand: 2 });
 }
 
-#[verifier::spinoff_prover]
 pub proof fn lemma_alert_act_2(h: Seq<Ev>, cfg: SpecConfig, l: Life, p: SpecPlain, ch: Seq<u8>, read: u64, pool: Seq<u8>, from: Addr, d: Seq<u8>,
     w: Seq<u8>, n: nat)
     requires
@@ -1083,7 +1078,6 @@ proof fn lemma_alert_acts(h: Seq<Ev>, cfg: SpecConfig, l: Life, p: SpecPlain, ch
     }
 }
 
-#[verifier::spinoff_prover]
 proof fn lemma_step_tls(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, level: Level, data: Seq<u8>, rand: int)
     requires
         a.len() > 0,
@@ -1095,7 +1089,6 @@ proof fn lemma_step_tls(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, level
     reveal(act_fine);
 }
 
-#[verifier::spinoff_prover]
 proof fn lemma_step_sent(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, at: int, ps: Seq<SpecOutPacket>, gens: Seq<nat>)
     requires
         a.len() > 0,
@@ -1172,7 +1165,6 @@ proof fn lemma_alert_life(h: Seq<Ev>, cfg: SpecConfig, l: Life)
 }
 
 /// The conjuncts of `accounts` make it.
-#[verifier::spinoff_prover]
 proof fn lemma_accounts_made(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>)
     requires
         accounts_proved(h, cfg, ls),
@@ -1182,13 +1174,13 @@ proof fn lemma_accounts_made(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>)
         forall|j: int, m: int, n: int, d: Duty| 0 <= j < ls.len() ==> #[trigger] moves(h, cfg, ls, j, m, n, d),
         forall|at: int| 0 <= at < h.len() && #[trigger] h[at] is Recv ==> received_ok(h, cfg, ls, at) && answered_ok(h, cfg, ls, at),
         forall|at: int| 0 <= at < h.len() && #[trigger] h[at] is Sent ==> retry_first(h, cfg, ls, at),
+        born_turns(h, cfg, ls),
     ensures
         accounts(h, cfg, ls),
 {
 }
 
 /// The clauses proved of the server's own lives, of this one.
-#[verifier::spinoff_prover]
 proof fn lemma_alert_proved(h: Seq<Ev>, cfg: SpecConfig, l: Life, ls: Seq<Life>)
     requires
         ls.len() == 1 && ls[0] == l,
@@ -1238,6 +1230,7 @@ proof fn lemma_alert_accounts(h: Seq<Ev>, cfg: SpecConfig, l: Life, ls: Seq<Life
         forall|at: int| 0 <= at < h.len() && #[trigger] h[at] is Recv ==> at == 3,
         forall|at: int| 0 <= at < h.len() && #[trigger] h[at] is Sent ==> at == 4,
         woken_by(h, cfg, l),
+        born(l) == 3,
     ensures
         accounts(h, cfg, ls),
 {
@@ -1249,6 +1242,7 @@ proof fn lemma_alert_accounts(h: Seq<Ev>, cfg: SpecConfig, l: Life, ls: Seq<Life
     assert(sent_by_life(ls, 4)) by {
         assert(takes(ls[0].acts[2], 4));
     }
+    crate::critic::begun::lemma_turn_last(h, cfg, ls);
     lemma_accounts_made(h, cfg, ls);
 }
 

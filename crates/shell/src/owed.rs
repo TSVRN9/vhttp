@@ -65,7 +65,6 @@ pub proof fn lemma_same_bytes(h: Seq<Ev>, h2: Seq<Ev>, a: Seq<Act>, id: u64)
 }
 
 /// The bytes read of a stream are the same after them, and in any history.
-#[verifier::spinoff_prover]
 pub proof fn lemma_calm_bytes(h: Seq<Ev>, h2: Seq<Ev>, a: Seq<Act>, b: Seq<Act>, id: u64)
     requires
         calm_on(a, b),
@@ -115,7 +114,6 @@ pub open spec fn holds_on(l: Life, m: Life) -> bool {
 }
 
 /// The acts there were stay as they should be.
-#[verifier::spinoff_prover]
 proof fn lemma_owed_keeps(h: Seq<Ev>, h2: Seq<Ev>, cfg: SpecConfig, l: Life, m: Life, i: int)
     requires
         owed_all(h, cfg, l),
@@ -147,7 +145,6 @@ proof fn lemma_owed_keeps(h: Seq<Ev>, h2: Seq<Ev>, cfg: SpecConfig, l: Life, m: 
 // =====================================================================================================================
 
 /// HTTP/3 of the open connection `q` heard on the client's stream `id` the bytes its life read there.
-#[verifier::spinoff_prover]
 pub proof fn lemma_open_heard(h: Seq<Ev>, cfg: SpecConfig, l: Life, q: SpecQuicServer, id: u64)
     requires
         slot_told(h, cfg, l, q),
@@ -171,7 +168,6 @@ pub proof fn lemma_open_heard(h: Seq<Ev>, cfg: SpecConfig, l: Life, q: SpecQuicS
 }
 
 /// What the open connection `q` wrote on request stream `id` is what the bytes its life read there are owed.
-#[verifier::spinoff_prover]
 pub proof fn lemma_open_owed(h: Seq<Ev>, cfg: SpecConfig, l: Life, q: SpecQuicServer, id: u64)
     requires
         slot_told(h, cfg, l, q),
@@ -234,7 +230,6 @@ proof fn lemma_replies_last(p0: Option<SpecQuicServer>, q: SpecQuicServer, b: Se
 }
 
 /// A `Reply` of the unit just done.
-#[verifier::spinoff_prover]
 proof fn lemma_reply_owed(h: Seq<Ev>, cfg: SpecConfig, l: Life, b: Seq<Act>, p0: Option<SpecQuicServer>, q: SpecQuicServer, i: int, at: Option<int>)
     requires
         known(h, cfg, l, q),
@@ -282,7 +277,6 @@ proof fn lemma_replies_wrote(q: SpecQuicServer, a: Seq<Act>, x: int, k: int)
 // =====================================================================================================================
 
 /// The transmits of a connection that was not open: every datagram they add to the log is a close.
-#[verifier::spinoff_prover]
 proof fn lemma_shut_chain(h: Seq<Ev>, n0: int, s0: SpecSlot, now: u64, paths: Seq<PathId>, chain: Seq<SpecQuicServer>, k: int, i: int, m: int)
     requires
         0 <= i <= k,
@@ -314,7 +308,6 @@ proof fn lemma_shut_chain(h: Seq<Ev>, n0: int, s0: SpecSlot, now: u64, paths: Se
 }
 
 /// So a transmit unit on such a connection sends closes alone.
-#[verifier::spinoff_prover]
 pub proof fn lemma_shut_sends(old: SpecServer, c: ConnId, now: u64, new: SpecServer, m: int)
     requires
         sent_ok(old, c, now, new),
@@ -469,7 +462,6 @@ pub open spec fn step_known(old: SpecServer, u: Unit, new: SpecServer, w: World,
     &&& sends_on(old, u, new, w, g)
 }
 
-#[verifier::spinoff_prover]
 proof fn lemma_all_known(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, k: int)
     requires
         server_ok_run(h, cfg, run, units),
@@ -506,7 +498,6 @@ pub proof fn lemma_step_known(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>,
 }
 
 /// Life `j` over a unit: the acts there were, and the responses written.
-#[verifier::spinoff_prover]
 pub proof fn lemma_life_on(old: SpecServer, u: Unit, new: SpecServer, w: World, g: World, j: int)
     requires
         step_known(old, u, new, w, g),
@@ -584,7 +575,6 @@ proof fn lemma_new_reply(old: SpecServer, u: Unit, new: SpecServer, w: World, g:
 }
 
 /// A transmit unit's acts are its datagrams.
-#[verifier::spinoff_prover]
 pub proof fn lemma_sends_calm(old: SpecServer, c: ConnId, now: u64, new: SpecServer, w: World)
     requires
         w.who.contains_key(c),
@@ -710,7 +700,6 @@ pub proof fn lemma_owed_upto(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, 
 }
 
 /// `replies_owed` of one life, from what its frames are pieces of.
-#[verifier::spinoff_prover]
 proof fn lemma_owed_life(h: Seq<Ev>, cfg: SpecConfig, l: Life)
     requires
         owed_all(h, cfg, l),

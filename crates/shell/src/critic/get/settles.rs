@@ -169,7 +169,6 @@ proof fn lemma_first_named(r: Run, n: nat)
 }
 
 /// No packet waits for its loss time: the 1-RTT ones are numbered from what the client's ACKs name, and no other keys are left.
-#[verifier::spinoff_prover]
 pub proof fn lemma_none_waits(r: Run, n: nat, t: int)
     requires
         calm_run(r),
@@ -334,7 +333,6 @@ proof fn lemma_done_found(r: Run, n: nat)
 }
 
 /// HANDSHAKE_DONE's packet, by the client's ACK of it: the last sent, and in flight.
-#[verifier::spinoff_prover]
 proof fn lemma_done_flies(r: Run)
     requires
         calm_run(r),
@@ -391,7 +389,6 @@ pub proof fn lemma_counted_step(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act
 }
 
 /// The controller takes that packet; its window was not in use.
-#[verifier::spinoff_prover]
 pub proof fn lemma_counted_act(r: Run)
     requires
         good_run(r),

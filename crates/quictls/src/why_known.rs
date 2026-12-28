@@ -74,7 +74,6 @@ pub open spec fn why_known(v: SpecQuicServer) -> bool {
 }
 
 /// An ended connection whose log and TLS stay keeps the reason.
-#[verifier::spinoff_prover]
 proof fn lemma_ended_known(b: bool, w: bool, o: SpecQuicServer, n: SpecQuicServer)
     requires
         why_so(b, w, o),
@@ -183,7 +182,6 @@ pub proof fn lemma_settle_aside(o: SpecQuicServer, n: SpecQuicServer, ev: Seq<Ap
 // ---- the calls -------------------------------------------------------------------------------------------------------
 
 /// The refeed, from `s2` to `s3c`.
-#[verifier::spinoff_prover]
 proof fn lemma_refed_known(b: bool, w: bool, s2: SpecQuicServer, d: Seq<u8>, path: PathId, now: u64, rand: Seq<u8>, s2b: SpecQuicServer, s3: SpecQuicServer,
     s3c: SpecQuicServer)
     requires
@@ -270,7 +268,6 @@ proof fn lemma_pump_known(b: bool, w: bool, old: SpecQuicServer, now: u64, r: Sp
 }
 
 /// The connection just accepted.
-#[verifier::spinoff_prover]
 proof fn lemma_born_ends(s1: SpecQuicServer, d: Seq<u8>)
     requires
         born_logged(s1, d),
@@ -283,7 +280,6 @@ proof fn lemma_born_ends(s1: SpecQuicServer, d: Seq<u8>)
     lemma_unfold_v_client_scid_spec(s1.h3s.conn);
 }
 
-#[verifier::spinoff_prover]
 proof fn lemma_accept_ends(d: Seq<u8>, path: PathId, now: u64, r: SpecRand, tp: TransportParams, q: SpecQuicServer, ev: Seq<AppEvent>,
     k: Seq<Option<quic::aead::SpecKeyPair>>, c: quic::api_spec::conn_view::SpecConn, s1: SpecQuicServer, s2: SpecQuicServer)
     requires
@@ -349,7 +345,6 @@ proof fn lemma_call_known(b: bool, w: bool, old: SpecQuicServer, new: SpecQuicSe
     lemma_aside_known(b, w, old, new);
 }
 
-#[verifier::spinoff_prover]
 pub proof fn lemma_timeout_known(b: bool, w: bool, old: SpecQuicServer, now: u64, rand: Seq<u8>, new: SpecQuicServer, ev: Seq<AppEvent>)
     requires
         why_so(b, w, old),
@@ -366,7 +361,6 @@ pub proof fn lemma_timeout_known(b: bool, w: bool, old: SpecQuicServer, now: u64
     lemma_call_known(b, w, old, new);
 }
 
-#[verifier::spinoff_prover]
 pub proof fn lemma_reset_known(b: bool, w: bool, old: SpecQuicServer, d: Seq<u8>, now: u64, new: SpecQuicServer, ev: Seq<AppEvent>)
     requires
         why_so(b, w, old),
@@ -533,7 +527,6 @@ pub open spec fn why_told(v: SpecQuicServer) -> bool {
     why_known(v) && ends_told(v)
 }
 
-#[verifier::spinoff_prover]
 proof fn lemma_receive_ext(old: SpecQuicServer, d: Seq<u8>, path: PathId, now: u64, r: SpecRand, new: SpecQuicServer, ev: Seq<AppEvent>)
     requires
         receive_step(old, d, path, now, r, new, ev),
@@ -544,7 +537,6 @@ proof fn lemma_receive_ext(old: SpecQuicServer, d: Seq<u8>, path: PathId, now: u
     reveal(crate::api_spec::qs_heard::log_by);
 }
 
-#[verifier::spinoff_prover]
 proof fn lemma_pump_ext(old: SpecQuicServer, now: u64, r: SpecRand, new: SpecQuicServer, ev: Seq<AppEvent>, p: (nat, nat, nat))
     requires
         pump_step(old, now, r, new, ev, p),
@@ -583,7 +575,6 @@ proof fn lemma_rest_ext(old: SpecQuicServer, new: SpecQuicServer)
 }
 
 /// Every `QuicServerApi` step's log goes on.
-#[verifier::spinoff_prover]
 pub proof fn lemma_call_ext(old: SpecQuicServer, new: SpecQuicServer)
     requires
         one_call(old, new),
@@ -715,7 +706,6 @@ proof fn lemma_close_from(old: SpecQuicServer, now: u64, new: SpecQuicServer, p:
 }
 
 /// So too, by whether the AEAD's limits gave a reason to close (`tx_cause`).
-#[verifier::spinoff_prover]
 pub proof fn lemma_close_by(w: bool, old: SpecQuicServer, now: u64, new: SpecQuicServer, p: Option<PathId>, o: Seq<u8>)
     requires
         why_so(false, w, old),

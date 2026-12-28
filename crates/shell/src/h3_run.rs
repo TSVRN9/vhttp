@@ -227,7 +227,6 @@ proof fn lemma_read_push(a: Seq<Act>, x: Act, id: u64)
 }
 
 /// After the reads of the streams below `x`, those are read as HTTP/3 has them.
-#[verifier::spinoff_prover]
 pub proof fn lemma_reads_to(at: ReadTo, a: Seq<Act>, x: int, id: u64)
     requires
         0 <= x <= all_ids(),
@@ -251,7 +250,6 @@ pub proof fn lemma_reads_to(at: ReadTo, a: Seq<Act>, x: int, id: u64)
 }
 
 /// After the answers on the streams below `x`, those that something was written on are answered.
-#[verifier::spinoff_prover]
 proof fn lemma_replies_to(q: SpecQuicServer, a: Seq<Act>, b: Seq<Act>, x: int, id: u64)
     requires
         0 <= x <= all_ids(),
@@ -313,7 +311,6 @@ pub open spec fn reads_from(a: Seq<Act>, q: SpecQuicServer, id: u64) -> bool {
 }
 
 /// What a unit's reads and answers make of a life that goes on from where its connection was.
-#[verifier::spinoff_prover]
 proof fn lemma_said_at(p0: Option<SpecQuicServer>, q: SpecQuicServer, a: Seq<Act>, at: Option<int>)
     requires
         q.h3s.conn.v_phase_spec() is Open ==> forall|id: u64| #[trigger] reads_from(a, q, id),
@@ -333,7 +330,6 @@ proof fn lemma_said_at(p0: Option<SpecQuicServer>, q: SpecQuicServer, a: Seq<Act
 }
 
 /// `reads_well` in a longer history, with more acts that are no read and no answer.
-#[verifier::spinoff_prover]
 pub proof fn lemma_well_more(h: Seq<Ev>, h2: Seq<Ev>, a: Seq<Act>, b: Seq<Act>)
     requires
         reads_well(h, a),
@@ -390,7 +386,6 @@ pub open spec fn read_on(a: Seq<Act>, at: ReadTo, id: u64) -> bool {
 }
 
 /// The bytes that the packets of the log of `q` carry are there to be read after the acts `b`, the life's and idle ones.
-#[verifier::spinoff_prover]
 proof fn lemma_read_there(h: Seq<Ev>, chains: Seq<SpecCertChain>, l: Life, b: Seq<Act>, q: SpecQuicServer, at: ReadTo, id: u64)
     requires
         told_by(h, chains, l, q.log),
@@ -409,7 +404,6 @@ proof fn lemma_read_there(h: Seq<Ev>, chains: Seq<SpecCertChain>, l: Life, b: Se
 }
 
 /// Each read of a unit is one that `act_ok` allows.
-#[verifier::spinoff_prover]
 proof fn lemma_reads_well_to(h: Seq<Ev>, chains: Seq<SpecCertChain>, l: Life, q: SpecQuicServer, at: ReadTo, x: int)
     requires
         0 <= x <= all_ids(),
@@ -442,7 +436,6 @@ proof fn lemma_reads_well_to(h: Seq<Ev>, chains: Seq<SpecCertChain>, l: Life, q:
     }
 }
 
-#[verifier::spinoff_prover]
 proof fn lemma_replies_well_to(h: Seq<Ev>, q: SpecQuicServer, a: Seq<Act>, b: Seq<Act>, x: int)
     requires
         0 <= x <= all_ids(),
@@ -474,7 +467,6 @@ pub open spec fn read_until(b: Seq<Act>, p: Option<SpecQuicServer>) -> bool {
 }
 
 /// The reads and answers of a unit that left the connection open.
-#[verifier::spinoff_prover]
 proof fn lemma_open_well(h: Seq<Ev>, chains: Seq<SpecCertChain>, l: Life, p0: Option<SpecQuicServer>, q: SpecQuicServer, at: Option<int>)
     requires
         told_by(h, chains, l, q.log),
@@ -503,7 +495,6 @@ proof fn lemma_open_well(h: Seq<Ev>, chains: Seq<SpecCertChain>, l: Life, p0: Op
 }
 
 /// Stream `id` of what HTTP/3 read last.
-#[verifier::spinoff_prover]
 proof fn lemma_last_one(a: Seq<Act>, p0: Option<SpecQuicServer>, q: SpecQuicServer, at: ReadTo, id: u64)
     requires
         read_until(a, p0),
@@ -518,7 +509,6 @@ proof fn lemma_last_one(a: Seq<Act>, p0: Option<SpecQuicServer>, q: SpecQuicServ
 }
 
 /// What HTTP/3 read last, in the unit that closed the connection for it.
-#[verifier::spinoff_prover]
 proof fn lemma_last_well(h: Seq<Ev>, chains: Seq<SpecCertChain>, l: Life, p0: Option<SpecQuicServer>, q: SpecQuicServer)
     requires
         told_by(h, chains, l, q.log),
@@ -540,7 +530,6 @@ proof fn lemma_last_well(h: Seq<Ev>, chains: Seq<SpecCertChain>, l: Life, p0: Op
 }
 
 /// The reads and answers of a unit.
-#[verifier::spinoff_prover]
 proof fn lemma_said_well(h: Seq<Ev>, chains: Seq<SpecCertChain>, l: Life, p0: Option<SpecQuicServer>, q: SpecQuicServer, at: Option<int>)
     requires
         told_by(h, chains, l, q.log),
@@ -782,7 +771,6 @@ pub proof fn lemma_moved_unsaid(old: SpecServer, u: Unit, new: SpecServer, w: Wo
 }
 
 /// Where a unit's reads go on from: `a` were the acts before the unit, none if it made the connection, `b` those it did first.
-#[verifier::spinoff_prover]
 proof fn lemma_from_old(p: SpecQuicServer, q: SpecQuicServer, a: Seq<Act>, b: Seq<Act>)
     requires
         h3_at(a, p),
@@ -816,7 +804,6 @@ proof fn lemma_from_new(q: SpecQuicServer, b: Seq<Act>)
 }
 
 /// A transmit, or an event of the shell's own: nothing is read or answered.
-#[verifier::spinoff_prover]
 proof fn lemma_still_at(p: SpecQuicServer, q: SpecQuicServer, a: Seq<Act>, b: Seq<Act>)
     requires
         h3_at(a, p),
@@ -888,7 +875,6 @@ pub open spec fn acts_before(w: World, j: int) -> Seq<Act> {
 }
 
 /// Life `j`'s acts after a unit: the unit's, then what HTTP/3 of its connection did.
-#[verifier::spinoff_prover]
 pub proof fn lemma_life_said(old: SpecServer, u: Unit, new: SpecServer, w: World, w2: World, j: int)
     requires
         w2 == acts_next(old, u, new, w),
@@ -923,7 +909,6 @@ pub proof fn lemma_life_said(old: SpecServer, u: Unit, new: SpecServer, w: World
 }
 
 /// Life `j` over a unit: `b`, that read and answered nothing.
-#[verifier::spinoff_prover]
 pub proof fn lemma_life_moved(old: SpecServer, u: Unit, new: SpecServer, w: World, w2: World, j: int) -> (b: Seq<Act>)
     requires
         stepped(old, u, new),
@@ -973,7 +958,6 @@ pub open spec fn goes_from(b: Seq<Act>, q: SpecQuicServer) -> bool {
 }
 
 /// After a transmit or an event of the shell's own.
-#[verifier::spinoff_prover]
 proof fn lemma_slot_still(p: SpecQuicServer, q: SpecQuicServer, a: Seq<Act>, b: Seq<Act>)
     requires
         stood_still(p, q),
@@ -990,7 +974,6 @@ proof fn lemma_slot_still(p: SpecQuicServer, q: SpecQuicServer, a: Seq<Act>, b: 
 }
 
 /// A connection that is open after a step was before it.
-#[verifier::spinoff_prover]
 pub proof fn lemma_open_before(p: SpecQuicServer, q: SpecQuicServer)
     requires
         took_logged(p, q),
@@ -1002,7 +985,6 @@ pub proof fn lemma_open_before(p: SpecQuicServer, q: SpecQuicServer)
 }
 
 /// Where a connection that was there reads on from.
-#[verifier::spinoff_prover]
 proof fn lemma_slot_from(p: SpecQuicServer, q: SpecQuicServer, a: Seq<Act>, b: Seq<Act>)
     requires
         went_on(p, q),
@@ -1018,7 +1000,6 @@ proof fn lemma_slot_from(p: SpecQuicServer, q: SpecQuicServer, a: Seq<Act>, b: S
 }
 
 /// Where a unit's own acts leave what was read: where it was before.
-#[verifier::spinoff_prover]
 pub proof fn lemma_read_until(p: Option<SpecQuicServer>, a: Seq<Act>, b: Seq<Act>)
     requires
         unsaid(a, b),
@@ -1040,7 +1021,6 @@ pub proof fn lemma_read_until(p: Option<SpecQuicServer>, a: Seq<Act>, b: Seq<Act
 }
 
 /// The reads and answers of a unit on the connection `q`, before the unit `p0`, of life `l`, which did `b` first.
-#[verifier::spinoff_prover]
 proof fn lemma_slot_said(h: Seq<Ev>, cfg: SpecConfig, l: Life, b: Seq<Act>, p0: Option<SpecQuicServer>, q: SpecQuicServer, at: Option<int>)
     requires
         slot_told(h, cfg, l, q),
@@ -1062,7 +1042,6 @@ proof fn lemma_slot_said(h: Seq<Ev>, cfg: SpecConfig, l: Life, b: Seq<Act>, p0: 
 }
 
 /// Slot `c` leads the life it did, or a new one, whose acts before the unit are what HTTP/3 of its connection had read.
-#[verifier::spinoff_prover]
 pub proof fn lemma_slot_before(old: SpecServer, u: Unit, new: SpecServer, w: World, w2: World, c: ConnId)
     requires
         h3_told(old, w),
@@ -1083,7 +1062,6 @@ pub proof fn lemma_slot_before(old: SpecServer, u: Unit, new: SpecServer, w: Wor
 }
 
 /// The life of slot `c` after the unit, whose own acts were `b`.
-#[verifier::spinoff_prover]
 pub proof fn lemma_slot_after(old: SpecServer, u: Unit, new: SpecServer, w: World, w2: World, c: ConnId, b: Seq<Act>)
     requires
         worlds_on(old, u, new, w, w2),
@@ -1251,7 +1229,6 @@ proof fn lemma_h3_still(old: SpecServer, u: Unit, new: SpecServer, c: ConnId)
 }
 
 /// One unit, on a life that no slot leads after it.
-#[verifier::spinoff_prover]
 proof fn lemma_h3_unled(old: SpecServer, u: Unit, new: SpecServer, w: World, w2: World, j: int)
     requires
         stepped(old, u, new),
@@ -1271,7 +1248,6 @@ proof fn lemma_h3_unled(old: SpecServer, u: Unit, new: SpecServer, w: World, w2:
 }
 
 /// One unit.
-#[verifier::spinoff_prover]
 proof fn lemma_h3_unit(old: SpecServer, u: Unit, new: SpecServer, w: World, w2: World)
     requires
         stepped(old, u, new),
@@ -1393,7 +1369,6 @@ proof fn lemma_h3_step(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units:
 }
 
 /// At every view of a run, what the acts of its lives say HTTP/3 has read and answered is what it has.
-#[verifier::spinoff_prover]
 pub proof fn lemma_h3_upto(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, k: int)
     requires
         server_ok_run(h, cfg, run, units),
@@ -1482,7 +1457,6 @@ pub proof fn lemma_seen_of(s: SpecServer, w: World, c: ConnId, id: u64)
 
 /// `h3_seen` of the acts is HTTP/3's state: at every view of a run, for every connection that is open and every stream, of the life
 /// that the fold gives the connection. What it says of a stream is by equality, so an act too few is refused as one too many is.
-#[verifier::spinoff_prover]
 pub proof fn lemma_seen_run(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, k: int, c: ConnId, id: u64)
     requires
         server_ok_run(h, cfg, run, units),
@@ -1539,7 +1513,6 @@ pub proof fn lemma_seen_told(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, 
 }
 
 /// Every read of every life of a run is one that the packets before it allow (`read_ok`), and each request is answered once.
-#[verifier::spinoff_prover]
 pub proof fn lemma_reads_run(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ls: Seq<Life>, j: int)
     requires
         server_ok_run(h, cfg, run, units),

@@ -244,7 +244,6 @@ proof fn lemma_tick_last(a: Seq<Act>, i: int)
 }
 
 /// The last clock read of a life is no earlier than any it took, and is in the history.
-#[verifier::spinoff_prover]
 proof fn lemma_last_read(h: Seq<Ev>, l: Life)
     requires
         ticks_ok(h, l),
@@ -454,7 +453,6 @@ pub proof fn lemma_tick(old: SpecServer, e: Ev, new: SpecServer, w: World) -> (w
 }
 
 /// The history grew by events that are no clock read, and life `j` did `xs`; or no life did anything (`j` is None).
-#[verifier::spinoff_prover]
 proof fn lemma_all_more(old: SpecServer, new: SpecServer, w: World, j: Option<int>, xs: Seq<Act>, owner: Map<int, int>) -> (ls: Seq<Life>)
     requires
         world_ok(old, w),
@@ -505,7 +503,6 @@ proof fn lemma_all_more(old: SpecServer, new: SpecServer, w: World, j: Option<in
 }
 
 /// The history grew, and no life did anything.
-#[verifier::spinoff_prover]
 pub proof fn lemma_quiet(old: SpecServer, new: SpecServer, w: World)
     requires
         world_ok(old, w),
@@ -519,7 +516,6 @@ pub proof fn lemma_quiet(old: SpecServer, new: SpecServer, w: World)
 }
 
 /// A unit on slot `c`: its life does `xs`, on datagrams that are its own or that the unit added.
-#[verifier::spinoff_prover]
 pub proof fn lemma_touch(old: SpecServer, new: SpecServer, w: World, c: ConnId, xs: Seq<Act>) -> (w2: World)
     requires
         world_ok(old, w),
@@ -561,7 +557,6 @@ pub proof fn lemma_touch(old: SpecServer, new: SpecServer, w: World, c: ConnId, 
 }
 
 /// Slot `c` is dropped: its life is over.
-#[verifier::spinoff_prover]
 pub proof fn lemma_gone(old: SpecServer, new: SpecServer, w: World, c: ConnId) -> (w2: World)
     requires
         world_ok(old, w),
@@ -600,7 +595,6 @@ pub proof fn lemma_gone(old: SpecServer, new: SpecServer, w: World, c: ConnId) -
 }
 
 /// The datagram `h[n]` made slot `c`: a life `l` begins with it.
-#[verifier::spinoff_prover]
 pub proof fn lemma_born(old: SpecServer, new: SpecServer, w: World, c: ConnId, l: Life) -> (w2: World)
     requires
         world_ok(old, w),

@@ -244,7 +244,6 @@ pub open spec fn all_to(h: Seq<Ev>, a: Seq<Act>, x: Addr) -> bool {
     forall|j: int| 0 <= j < pkts(h, a).len() && (#[trigger] pkts(h, a)[j]).counts ==> pkts(h, a)[j].to == x
 }
 
-#[verifier::spinoff_prover]
 proof fn lemma_verdict(h: Seq<Ev>, cfg: SpecConfig, l: Life, at: Addr, a: Seq<Act>, k: PacketKind, pn: u64, y: Act)
     requires
         y == (Act::Acked { k, pn }) || (y matches Act::Lost { k: k2, pn: n, .. } && k2 == k && n == pn),

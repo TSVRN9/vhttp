@@ -585,7 +585,6 @@ pub proof fn lemma_pres_sent(
 }
 
 /// `lemma_pres_discard`: what the backlog's sums lose (split for the rlimit).
-#[verifier::spinoff_prover]
 proof fn lemma_discard_sums(old: SpecRecovery, new: SpecRecovery, k: PacketKind, nodes: nat)
     requires
         rec_inv(old),
@@ -710,7 +709,6 @@ pub proof fn lemma_push_room(v: SpecRecovery, k: PacketKind, n: nat)
 }
 
 /// `lemma_pres_push`: what the pushed batch adds to the backlog's sums (split for the rlimit).
-#[verifier::spinoff_prover]
 proof fn lemma_push_sums(old: SpecRecovery, new: SpecRecovery, k: PacketKind, lost: bool, recs: Seq<SpecRecord>)
     requires
         rec_inv(old),
@@ -830,7 +828,6 @@ proof fn lemma_push_inv(old: SpecRecovery, new: SpecRecovery, k: PacketKind, los
 }
 
 /// D6: what is in flight and not counted stays within a datagram a record (split from `lemma_pres_push` for the rlimit).
-#[verifier::spinoff_prover]
 proof fn lemma_push_slack(old: SpecRecovery, new: SpecRecovery, k: PacketKind, recs: Seq<SpecRecord>)
     requires
         rec_acct(old),
@@ -967,7 +964,6 @@ pub proof fn lemma_cc_step(c: SpecPathCc, r: SpecRecord, lost: bool, now: u64)
 }
 
 /// D18: one backlog step keeps both invariants, and lowers the measure while there is work.
-#[verifier::spinoff_prover]
 pub proof fn lemma_pres_pump(old: SpecRecovery, new: SpecRecovery, mad: u64, now: u64)
     requires
         rec_inv(old),
@@ -1192,7 +1188,6 @@ proof fn lemma_pump_sb(old: SpecRecovery, b2: SpecRecBatch, nb: Seq<SpecRecBatch
 }
 
 /// `lemma_pump_acct`'s batches: each keeps its records' epochs within its path's, and its bound.
-#[verifier::spinoff_prover]
 proof fn lemma_pump_acct_batches(old: SpecRecovery, b2: SpecRecBatch, nb: Seq<SpecRecBatch>, mid: SpecRecovery,
     done: SpecRecovery, now: u64)
     requires

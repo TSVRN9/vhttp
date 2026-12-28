@@ -1823,7 +1823,6 @@ proof fn lemma_merge(r: Seq<(u64, u64)>, i: int, pn: u64, m: u64)
 }
 
 /// `pn` lies just below range `i - 1`.
-#[verifier::spinoff_prover]
 proof fn lemma_extend_down(r: Seq<(u64, u64)>, i: int, pn: u64, m: u64)
     requires
         insert_pre(r, pn, m),
@@ -2150,7 +2149,6 @@ proof fn lemma_walk(r: Seq<(u64, u64)>, k: nat)
 /// Range `i` of `build_ack`'s frame is range `i + 1` of `r`. Its own Z3 process: in the module's shared one it was
 /// seed-fragile (0.36M to over 12M across seeds once an unrelated module joined the crate; RCA
 /// 2026-11-16-smt-order-fragility's class).
-#[verifier::spinoff_prover]
 proof fn lemma_ack_range_is(r: Seq<(u64, u64)>, k: nat, delay: u64, i: int)
     requires
         ranges_ok(r),
@@ -2345,7 +2343,6 @@ proof fn lemma_full_ack_fits(r: Seq<(u64, u64)>, k: nat, delay: u64)
 }
 
 /// The ACK of one more range than `ack_of(r, i - 1, ..)`: one more pair, and its two varints longer.
-#[verifier::spinoff_prover]
 proof fn lemma_ack_step(r: Seq<(u64, u64)>, i: int, delay: u64)
     requires
         ranges_ok(r),

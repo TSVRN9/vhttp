@@ -184,7 +184,6 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
     }
 
     /// The streams the client allows it are those its log says.
-    #[verifier::spinoff_prover]
     pub proof fn lemma_few(&self)
         requires
             self.wf(),
@@ -201,7 +200,6 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
     }
 
     /// HTTP/3 has started once the handshake is complete, by the log.
-    #[verifier::spinoff_prover]
     pub proof fn lemma_on(&self)
         requires
             self.wf(),

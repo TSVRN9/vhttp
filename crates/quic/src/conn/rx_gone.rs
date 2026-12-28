@@ -33,7 +33,6 @@ impl Connection {
     //# Handshake packet and a server MUST discard Initial keys when it first
     //# successfully processes a Handshake packet.  Endpoints MUST NOT send
     //# Initial packets after this point.
-    #[verifier::spinoff_prover]
     pub(super) fn drop_initial_b(&mut self, hs: bool, Tracked(bud): Tracked<&mut Budget>)
         requires
             old(self).wf(),
@@ -87,7 +86,6 @@ impl Connection {
     }
 
     /// The Initial space's end as one event at the end of Handshake packet `i`, which ended the connection.
-    #[verifier::spinoff_prover]
     proof fn lemma_gone_one(x: Connection, d: Connection, cx: RxCx, i: int)
         requires
             0 <= i < cx.packets.len(),
@@ -120,7 +118,6 @@ impl Connection {
     }
 
     /// The packet's work, with the Initial space's end after its frames.
-    #[verifier::spinoff_prover]
     proof fn lemma_gone_work(o: Connection, b: Connection, m: Connection, x: Connection, d: Connection, e0: Seq<RxRecEv>, e1: Seq<RxRecEv>, cx: RxCx, i: int, hs: bool)
         requires
             0 <= i < cx.packets.len(),
@@ -179,7 +176,6 @@ impl Connection {
     }
 
     /// `on_gated_one_b`: what the packet that ended the connection (`x`) left of `o`, kept where the Initial space goes too (`d`).
-    #[verifier::spinoff_prover]
     pub(super) proof fn lemma_gated_gone(o: Connection, b: Connection, m: Connection, x: Connection, d: Connection, path: PathId, g: nat, e0: Seq<RxRecEv>, e1: Seq<RxRecEv>,
         cx: RxCx, i: int, hs: bool, rand: Seq<u8>)
         requires

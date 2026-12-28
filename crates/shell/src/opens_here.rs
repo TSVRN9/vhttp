@@ -47,7 +47,6 @@ proof fn lemma_secrets_in(evs: Seq<SpecTlsEvent>, l: Level)
 }
 
 /// An open connection installed the keys of each level that TLS gave secrets for.
-#[verifier::spinoff_prover]
 proof fn lemma_installed(q: SpecQuicServer, l: Level)
     requires
         q.h3s.conn.v_phase_spec() is Open,
@@ -65,7 +64,6 @@ proof fn lemma_installed(q: SpecQuicServer, l: Level)
 }
 
 /// A key is there only of a level that TLS gave secrets for, and but for 1-RTT of generation 0 alone.
-#[verifier::spinoff_prover]
 proof fn lemma_key_there(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, k: PacketKind, g: nat)
     requires
         keys_of(h, cfg, l, a, k, g) is Some,
@@ -77,7 +75,6 @@ proof fn lemma_key_there(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, k: P
 {
 }
 
-#[verifier::spinoff_prover]
 proof fn lemma_key_is(h: Seq<Ev>, cfg: SpecConfig, l: Life, q: SpecQuicServer, k: PacketKind, g: nat, key: SpecKeyPair)
     requires
         q.h3s.conn.v_phase_spec() is Open,
@@ -112,7 +109,6 @@ proof fn lemma_key_is(h: Seq<Ev>, cfg: SpecConfig, l: Life, q: SpecQuicServer, k
 }
 
 /// Keys the acts have not discarded, the log has not.
-#[verifier::spinoff_prover]
 pub proof fn lemma_not_gone(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, y: Seq<TlsCall>, k: PacketKind)
     requires
         norm(raw(h, a)) == norm(y),
@@ -190,7 +186,6 @@ proof fn lemma_there(d: Seq<u8>, off: nat)
     assert(quic::api_spec::opened::nth_off(d, m) == off);
 }
 
-#[verifier::spinoff_prover]
 proof fn lemma_life_tries(h: Seq<Ev>, cfg: SpecConfig, l: Life, q: SpecQuicServer, d: Seq<u8>, off: nat, g: nat, p: SpecPlain, bad: bool)
     requires
         slot_told(h, cfg, l, q),
@@ -217,7 +212,6 @@ proof fn lemma_life_tries(h: Seq<Ev>, cfg: SpecConfig, l: Life, q: SpecQuicServe
 }
 
 /// It is met by the connection whose life `l` is.
-#[verifier::spinoff_prover]
 pub proof fn lemma_life_met(h: Seq<Ev>, cfg: SpecConfig, l: Life, q: SpecQuicServer, n: SpecQuicServer, d: Seq<u8>, path: PathId, now: u64, off: nat, g: nat, p: SpecPlain, bad: bool)
     requires
         slot_told(h, cfg, l, q),

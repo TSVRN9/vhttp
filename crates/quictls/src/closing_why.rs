@@ -231,7 +231,6 @@ pub open spec fn no_close(old: SpecQuicServer, new: SpecQuicServer) -> bool {
 // =====================================================================================================================
 
 /// The pipeline, from the open `c0` to `c1`, then a reset tail to `c2`.
-#[verifier::spinoff_prover]
 proof fn lemma_pipe_why(c0: SpecConn, rx: SpecRx, d: Seq<u8>, path: PathId, now: u64, rand: Seq<u8>, c1: SpecConn, c2: SpecConn) -> (code: u64)
     requires
         pipe_mid(c0, rx, d, path, now, rand, c1, c2),
@@ -246,7 +245,6 @@ proof fn lemma_pipe_why(c0: SpecConn, rx: SpecRx, d: Seq<u8>, path: PathId, now:
     lemma_rx_why(c0, c1, rx, path, d.len() as usize, now)
 }
 
-#[verifier::spinoff_prover]
 proof fn lemma_rx_why(c0: SpecConn, c1: SpecConn, rx: SpecRx, path: PathId, len: usize, now: u64) -> (code: u64)
     requires
         conn_rx_logged(c0, c1, path, len, now, rx.packets, rx.error),
@@ -261,7 +259,6 @@ proof fn lemma_rx_why(c0: SpecConn, c1: SpecConn, rx: SpecRx, path: PathId, len:
 }
 
 /// One TLS feed.
-#[verifier::spinoff_prover]
 proof fn lemma_feed_why(o: SpecQuicServer, n: SpecQuicServer, l: Level, now: u64, r: SpecRand, was: bool, max: nat, ok: bool, w: SpecQuicServer, wb: Seq<u8>) -> (code: u64)
     requires
         qs_ensures_feed(o, n, l, now, r, was, max, ok, w, wb),
@@ -305,7 +302,6 @@ proof fn lemma_tls_why(o: SpecQuicServer, n: SpecQuicServer, now: u64, r: SpecRa
 }
 
 /// The AEAD limits' step.
-#[verifier::spinoff_prover]
 pub proof fn lemma_aead_why(o: SpecQuicServer, n: SpecQuicServer, now: u64)
     requires
         qs_aead_close(o, n, now),
@@ -318,7 +314,6 @@ pub proof fn lemma_aead_why(o: SpecQuicServer, n: SpecQuicServer, now: u64)
 }
 
 /// h3's pump, once its clause is known.
-#[verifier::spinoff_prover]
 proof fn lemma_h3_why(m: SpecH3Server, n: SpecH3Server) -> (code: u64)
     requires
         quic::api_spec::h3s_closes::h3s_pump_closes(m, n),
@@ -339,7 +334,6 @@ proof fn lemma_h3_why(m: SpecH3Server, n: SpecH3Server) -> (code: u64)
 }
 
 /// `settle` is h3's pump, then a drop of CRYPTO bytes.
-#[verifier::spinoff_prover]
 pub proof fn lemma_settle_why(o: SpecQuicServer, n: SpecQuicServer, ev: Seq<AppEvent>) -> (code: u64)
     requires
         qs_ensures_settle(o, n, Seq::empty(), ev),
@@ -354,7 +348,6 @@ pub proof fn lemma_settle_why(o: SpecQuicServer, n: SpecQuicServer, ev: Seq<AppE
 }
 
 /// The refeed's pipeline.
-#[verifier::spinoff_prover]
 proof fn lemma_refeed_why(s: SpecQuicServer, d: Seq<u8>, path: PathId, now: u64, rand: Seq<u8>, b: SpecQuicServer) -> (code: u64)
     requires
         h3s_step_refeed_kp(s.h3s, s.keys, s.kp, s.failed_lh, qs_nn(s), d, path, now, rand, b.h3s, b.kp, b.failed_lh),
@@ -435,7 +428,6 @@ proof fn lemma_receive_mid_why(
 }
 
 /// `accept`.
-#[verifier::spinoff_prover]
 pub proof fn lemma_accept_why(d: Seq<u8>, path: PathId, now: u64, r: SpecRand, tp: TransportParams, q: SpecQuicServer, ev: Seq<AppEvent>)
     requires
         accepted_ok(d, path, now, r, tp, Some(q), ev),
@@ -454,7 +446,6 @@ pub proof fn lemma_accept_why(d: Seq<u8>, path: PathId, now: u64, r: SpecRand, t
 }
 
 /// The first datagram's own step, on the fresh connection `res.0`.
-#[verifier::spinoff_prover]
 proof fn lemma_accept_first_why(
     d: Seq<u8>, path: PathId, now: u64, rand: Seq<u8>, tp: TransportParams, k: Seq<Option<SpecKeyPair>>, c: SpecConn,
 ) -> (res: (SpecConn, u64))
@@ -597,7 +588,6 @@ proof fn lemma_stash_why(v2: SpecQuicServer, v3: SpecQuicServer, now: u64, r: Sp
 }
 
 /// `on_timeout`: a deadline closes silently or not at all, so a close is h3's pump's.
-#[verifier::spinoff_prover]
 pub proof fn lemma_timeout_why(old: SpecQuicServer, now: u64, rand: Seq<u8>, new: SpecQuicServer, ev: Seq<AppEvent>)
     requires
         timeout_step(old, now, rand, new, ev),
@@ -617,7 +607,6 @@ pub proof fn lemma_timeout_why(old: SpecQuicServer, now: u64, rand: Seq<u8>, new
 }
 
 /// h3's pump alone, from `m`.
-#[verifier::spinoff_prover]
 proof fn lemma_pumped(m: SpecH3Server, new: SpecQuicServer, ev: Seq<AppEvent>) -> (code: u64)
     requires
         h3s_step_pump(m, new.h3s, Seq::empty(), ev),
@@ -635,7 +624,6 @@ proof fn lemma_pumped(m: SpecH3Server, new: SpecQuicServer, ev: Seq<AppEvent>) -
 }
 
 /// `on_reset_candidate`: a Stateless Reset drains the connection, so a close is h3's pump's.
-#[verifier::spinoff_prover]
 pub proof fn lemma_reset_why(old: SpecQuicServer, tail: Seq<u8>, now: u64, new: SpecQuicServer, ev: Seq<AppEvent>)
     requires
         qs_reset_step(old, tail, now, new, ev),
@@ -683,7 +671,6 @@ pub proof fn lemma_end_why(old: SpecQuicServer, new: SpecQuicServer, now: u64)
 }
 
 /// Every other call closes nothing.
-#[verifier::spinoff_prover]
 pub proof fn lemma_no_close(old: SpecQuicServer, new: SpecQuicServer)
     ensures
         forall|out: Seq<CidUpdate>| #[trigger] qs_poll_cids_step(old, new, out) ==> no_close(old, new),

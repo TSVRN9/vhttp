@@ -1416,7 +1416,6 @@ pub(super) fn frame_len(f: &Frame, Tracked(bud): Tracked<&mut Budget>) -> (n: us
 
 /// `add_space_packet`'s push of packet `v` (space `k`) after `s`: every packet measurable, the polled frames placed,
 /// and `pad` the Initial-elicits flag (split from it for the rlimit).
-#[verifier::spinoff_prover]
 pub(super) proof fn lemma_space_pushed(
     s: Seq<SpecOutPacket>,
     v: SpecOutPacket,
@@ -1518,7 +1517,6 @@ pub(super) fn push_crypto(
 }
 
 /// Appends `f` if its encoding fits.
-#[verifier::spinoff_prover]
 pub(super) fn try_place(
     f: Frame,
     left: &mut usize,

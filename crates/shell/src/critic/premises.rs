@@ -1,6 +1,6 @@
-//! Whether `assembly::unproved` can hold of a run past boot, and not for want of anything to judge. Four of its six premises ask
+//! Whether `assembly::unproved` can hold of a run past boot, and not for want of anything to judge. Four of its five premises ask
 //! no more than `accounts` does, so every history that the account takes meets them: the GET of `critic::get` for one, served, with a key update, behind a Retry
-//! or with its response lost and sent again. The other two are about the server's own schedule: docs/carryovers.tsv, audit-schedule-met.
+//! or with its response lost and sent again. The fifth, `lives_asleep`, is about the server's own schedule: docs/carryovers.tsv, audit-schedule-met.
 use vstd::prelude::*;
 
 #[cfg(verus_keep_ghost)]
@@ -49,7 +49,6 @@ spec fn life_fine(h: Seq<Ev>, cfg: SpecConfig, l: Life) -> bool {
     life_ok(h, cfg, l)
 }
 
-#[verifier::spinoff_prover]
 proof fn lemma_act_allowed(h: Seq<Ev>, cfg: SpecConfig, l: Life, i: int)
     requires
         life_fine(h, cfg, l),
@@ -61,7 +60,6 @@ proof fn lemma_act_allowed(h: Seq<Ev>, cfg: SpecConfig, l: Life, i: int)
     reveal(act_fine);
 }
 
-#[verifier::spinoff_prover]
 proof fn lemma_acts_allowed(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>)
     requires
         forall|j: int| 0 <= j < ls.len() ==> #[trigger] life_fine(h, cfg, ls[j]),
@@ -75,7 +73,6 @@ proof fn lemma_acts_allowed(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>)
     }
 }
 
-#[verifier::spinoff_prover]
 proof fn lemma_lives_fine(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>)
     requires
         forall|j: int| 0 <= j < ls.len() ==> life_ok(h, cfg, #[trigger] ls[j]),

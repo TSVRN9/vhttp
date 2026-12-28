@@ -228,7 +228,6 @@ pub proof fn lemma_slot_hs(q: SpecQuicServer)
 }
 
 /// No alert stopped the TLS of a slot whose connection is open (RFC 9001 §4.8).
-#[verifier::spinoff_prover]
 proof fn lemma_not_failed(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, k: int, c: ConnId)
     requires
         server_ok_run(h, cfg, run, units),

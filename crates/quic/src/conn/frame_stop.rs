@@ -1569,7 +1569,6 @@ impl Connection {
     }
 
     /// What a packet processed leaves of what the gate reads (`gate_moves`): `o` had room for its PATH_CHALLENGEs.
-    #[verifier::spinoff_prover]
     pub(super) proof fn lemma_gate_moved(o: Connection, b: Connection, c: Connection, path: PathId, len: usize, p: PlainPacket)
         requires
             o.gate_spec(path, len, &p),

@@ -52,7 +52,6 @@ pub(crate) fn gate_keys<'a>(keys: &[Option<&'a KeyPair>; 3], complete: bool) -> 
 }
 
 /// The 1-RTT keys alone, lent: what a refeed opens with.
-#[verifier::spinoff_prover]
 pub(crate) fn one_rtt_only(keys: &[Option<KeyPair>; 3]) -> (k1: [Option<&KeyPair>; 3])
     ensures
         k1.deep_view() =~= seq![None, None, keys.deep_view()[2]],
@@ -65,7 +64,6 @@ pub(crate) fn one_rtt_only(keys: &[Option<KeyPair>; 3]) -> (k1: [Option<&KeyPair
 }
 
 /// `open_for` on the budget: the datagram's opening, `x_open_datagram(d)`, nothing past a UDP payload (AEAD-COST).
-#[verifier::spinoff_prover]
 fn open_for_b(c: &Connection, d: &[u8], keys: &[Option<&KeyPair>; 3], Tracked(bud): Tracked<&mut Budget>) -> (rx: Rx)
     requires
         old(bud).n() >= x_open_work(d@.len()),
@@ -103,7 +101,6 @@ fn open_for_b(c: &Connection, d: &[u8], keys: &[Option<&KeyPair>; 3], Tracked(bu
 }
 
 /// `open_first` on the budget: the datagram's opening, `x_open_datagram(d)` (AEAD-COST).
-#[verifier::spinoff_prover]
 pub(crate) fn open_first_b(d: &[u8], keys: &[Option<KeyPair>; 3], Tracked(bud): Tracked<&mut Budget>) -> (rx: Rx)
     requires
         old(bud).n() >= x_open_work(d@.len()),

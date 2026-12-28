@@ -71,7 +71,6 @@ proof fn lemma_byte_goes(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, id: 
 {
 }
 
-#[verifier::spinoff_prover]
 pub proof fn lemma_byte_due(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, id: u64, n: nat, until: Option<u64>)
     requires
         free(h, cfg, l, a),
@@ -85,7 +84,6 @@ pub proof fn lemma_byte_due(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, i
     crate::critic::debt::lemma_due_byte(h, cfg, l, a, id, n, until);
 }
 
-#[verifier::spinoff_prover]
 pub proof fn lemma_byte_able(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, id: u64, n: nat)
     requires
         free(h, cfg, l, a),
@@ -106,7 +104,6 @@ pub proof fn lemma_byte_able(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, 
 }
 
 /// A new byte that is not held back is a debt.
-#[verifier::spinoff_prover]
 pub proof fn lemma_new_owed(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, id: u64, n: nat, until: Option<u64>)
     requires
         new_due(h, cfg, l, a, id, n),
@@ -244,7 +241,6 @@ pub proof fn lemma_few_pieces_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: S
 
 /// MM-102 (fixed), which was too strict: `N_DATA` packets are in flight, all a server keeps a record of. What is no probe waits for one of them
 /// to be acknowledged or lost.
-#[verifier::spinoff_prover]
 pub proof fn lemma_full_records_owed_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, until: Option<u64>, d: Duty)
     requires
         tracked(h, cfg, l, a) >= N_DATA,
@@ -450,7 +446,6 @@ pub proof fn lemma_past_end_owed_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a
 //# it receives.
 /// MM-178 (fixed), which was too strict: the connection has sent as many 1-RTT packets as there are packet numbers, or a key that has no update
 /// sealed all it may. A probe, a stream's bytes, an answer to a challenge were still owed, and MUST NOT go. Nothing that sends is owed then;
-#[verifier::spinoff_prover]
 pub proof fn lemma_spent_owed_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, until: Option<u64>, d: Duty)
     requires
         spent(h, cfg, l, a),
@@ -472,7 +467,6 @@ proof fn lemma_unable(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, until: 
 {
 }
 
-#[verifier::spinoff_prover]
 proof fn lemma_spent_unable(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, d: Duty)
     requires
         spent(h, cfg, l, a),
@@ -503,7 +497,6 @@ proof fn lemma_settle_able(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, i:
 {
 }
 
-#[verifier::spinoff_prover]
 proof fn lemma_settle_due(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, until: Option<u64>, i: int)
     requires
         !ending(h, cfg, l, a) && !no_path(h, cfg, l, a) && !lapsed(h, cfg, l, a),

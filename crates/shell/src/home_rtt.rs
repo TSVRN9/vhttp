@@ -336,7 +336,6 @@ pub proof fn lemma_acts_new(h: Seq<Ev>, old: SpecServer, u: Unit, new: SpecServe
 }
 
 /// At every view a life that stayed has its connection at home.
-#[verifier::spinoff_prover]
 pub proof fn lemma_at_home(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, k: int)
     requires
         server_ok_run(h, cfg, run, units),
@@ -641,7 +640,6 @@ proof fn lemma_next_on(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, old: SpecServ
 }
 
 /// At a view, loss recovery gave up the spaces the acts discarded.
-#[verifier::spinoff_prover]
 pub proof fn lemma_tally_use(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, s: SpecServer, w: World, fs: Seq<Seq<Act>>, c: ConnId)
     requires
         seen_at(h, cfg, s, w, fs),
@@ -750,7 +748,6 @@ proof fn lemma_unit_tied(h: Seq<Ev>, old: SpecServer, u: Unit, new: SpecServer, 
 }
 
 /// `lemma_risen` of the unit.
-#[verifier::spinoff_prover]
 proof fn lemma_unit_risen(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, old: SpecServer, u: Unit, new: SpecServer, w: World, w2: World, fs: Seq<Seq<Act>>, c: ConnId, x: Addr)
     requires
         unit_at(h, old, u, new, w, w2),
@@ -775,7 +772,6 @@ proof fn lemma_unit_risen(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, old: SpecS
 }
 
 /// What a unit sent has numbers above every one named before it.
-#[verifier::spinoff_prover]
 pub proof fn lemma_risen(h: Seq<Ev>, cfg: SpecConfig, l: Life, e: LdRun, r: LdRun, tx: bool, a: Seq<Act>, xs: Seq<Act>, m: Map<PathId, Addr>, x: Addr)
     requires
         sync(h, cfg, l, a, e.now_state(), 0, x),
@@ -966,7 +962,6 @@ pub proof fn lemma_born_place(h: Seq<Ev>, old: SpecServer, u: Unit, new: SpecSer
 }
 
 /// What the unit that made slot `c` says of its connection.
-#[verifier::spinoff_prover]
 pub proof fn lemma_accept_says(old: SpecServer, u: Unit, new: SpecServer, c: ConnId) -> (o: LdRun)
     requires
         unit_ok(old, u, new),
@@ -1010,7 +1005,6 @@ pub proof fn lemma_unit_new(h: Seq<Ev>, old: SpecServer, u: Unit, new: SpecServe
 }
 
 /// `lemma_born_slot`, with what HTTP/3 then read and answered.
-#[verifier::spinoff_prover]
 proof fn lemma_born_said(h: Seq<Ev>, cfg: SpecConfig, l: Life, n: SpecSlot, o: LdRun, ys: Seq<Act>, ss: Seq<Act>, t: u64, x: Addr, at: int, rd: int,
     d: Seq<u8>, rt: Seq<u8>)
     requires
@@ -1101,7 +1095,6 @@ pub proof fn lemma_born_is(old: SpecServer, u: Unit, new: SpecServer, w: World, 
 }
 
 /// One unit.
-#[verifier::spinoff_prover]
 proof fn lemma_home_next(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, old: SpecServer, u: Unit, new: SpecServer, w: World, w2: World, fs: Seq<Seq<Act>>, x: Addr)
     requires
         unit_at(h, old, u, new, w, w2),

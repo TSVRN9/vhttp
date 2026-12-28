@@ -126,7 +126,6 @@ pub proof fn lemma_walk_key(v: SpecQuicServer, d: Seq<u8>, off: nat, k: PacketKi
     r
 }
 
-#[verifier::spinoff_prover]
 pub proof fn lemma_opened_lies(v: SpecQuicServer, d: Seq<u8>, off: nat, p: SpecPlain)
     requires
         opens_ready(v),
@@ -140,7 +139,6 @@ pub proof fn lemma_opened_lies(v: SpecQuicServer, d: Seq<u8>, off: nat, p: SpecP
     assert(lies_under(v, d, off, p, false, r.1));
 }
 
-#[verifier::spinoff_prover]
 proof fn lemma_refused_lies(v: SpecQuicServer, d: Seq<u8>, off: nat, c: u64, h: SpecPlain)
     requires
         opens_ready(v),
@@ -242,7 +240,6 @@ proof fn lemma_offs_before(d: Seq<u8>, ks: Seq<Option<SpecKeyPair>>, kp: Option<
 }
 
 /// The packets that the walk opened before packet `i`, or all of them, lie in front.
-#[verifier::spinoff_prover]
 proof fn lemma_in_front(o: SpecQuicServer, d: Seq<u8>, now: u64, offs: Seq<nat>, stop: nat, i: int, y: nat)
     requires
         opens_ready(o),
@@ -305,7 +302,6 @@ proof fn lemma_ok_first(d: Seq<u8>, ks: Seq<Option<SpecKeyPair>>, kp: Option<qui
     reveal(walk_ok);
 }
 
-#[verifier::spinoff_prover]
 proof fn lemma_left_turn(o: SpecQuicServer, n: SpecQuicServer, d: Seq<u8>, path: PathId, now: u64, off: nat, p: SpecPlain, took: Seq<bool>, offs: Seq<nat>, stop: nat, i: int)
     requires
         opens_ready(o),
@@ -343,7 +339,6 @@ proof fn lemma_marked_same(ps: Seq<SpecPlain>, qs: Seq<SpecPlain>, took: Seq<boo
     }
 }
 
-#[verifier::spinoff_prover]
 proof fn lemma_error_turn(o: SpecQuicServer, n: SpecQuicServer, d: Seq<u8>, path: PathId, now: u64, h: SpecPlain, took: Seq<bool>, offs: Seq<nat>, stop: nat)
     requires
         opens_ready(o),
@@ -398,7 +393,6 @@ proof fn lemma_error_bare(o: SpecQuicServer, d: Seq<u8>, now: u64, offs: Seq<nat
 }
 
 /// `unmet`, with the places.
-#[verifier::spinoff_prover]
 pub proof fn lemma_why_unmet(o: SpecQuicServer, n: SpecQuicServer, d: Seq<u8>, path: PathId, now: u64, off: nat, p: SpecPlain, bad: bool)
     requires
         opens_ready(o),

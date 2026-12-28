@@ -114,7 +114,6 @@ pub open spec fn all_taken(h: Seq<Ev>, a: Seq<Act>) -> bool {
         g, id, h3_read(a, id).0)
 }
 
-#[verifier::spinoff_prover]
 proof fn lemma_no_tls_due(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, until: Option<u64>, lv: Level, n: nat)
     requires
         all_taken(h, a),
@@ -124,7 +123,6 @@ proof fn lemma_no_tls_due(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, unt
     reveal(all_taken);
 }
 
-#[verifier::spinoff_prover]
 proof fn lemma_no_read_due(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, until: Option<u64>, id: u64, n: nat)
     requires
         all_taken(h, a),
@@ -134,7 +132,6 @@ proof fn lemma_no_read_due(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, un
     reveal(all_taken);
 }
 
-#[verifier::spinoff_prover]
 proof fn lemma_no_fin_due(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, until: Option<u64>, id: u64)
     requires
         all_taken(h, a),
@@ -145,7 +142,6 @@ proof fn lemma_no_fin_due(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, unt
 }
 
 /// So no life with these acts owes any of the three duties.
-#[verifier::spinoff_prover]
 pub proof fn lemma_taken_unused(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, until: Option<u64>)
     requires
         all_taken(h, a),
@@ -257,7 +253,6 @@ proof fn lemma_no_read(h: Seq<Ev>, cfg: SpecConfig, l: Life, q: SpecQuicServer, 
     }
 }
 
-#[verifier::spinoff_prover]
 pub proof fn lemma_all_taken(h: Seq<Ev>, cfg: SpecConfig, l: Life, q: SpecQuicServer)
     requires
         slot_told(h, cfg, l, q),
@@ -332,7 +327,6 @@ pub proof fn lemma_waited(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, uni
     assert(unit_ok(run[k], units[k], run[k + 1]));
 }
 
-#[verifier::spinoff_prover]
 proof fn lemma_idle(s: SpecServer, w: World, c: ConnId)
     requires
         at_rest(s),
@@ -374,7 +368,6 @@ pub proof fn lemma_idle_used(h: Seq<Ev>, cfg: SpecConfig, l: Life, q: SpecQuicSe
 }
 
 /// Slot `c` at the wait of unit `k` is idle.
-#[verifier::spinoff_prover]
 pub proof fn lemma_idle_at(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, k: int, c: ConnId)
     requires
         server_ok_run(h, cfg, run, units),
@@ -392,7 +385,6 @@ pub proof fn lemma_idle_at(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, un
     lemma_idle(run[k], led_of(run, units, k).0, c);
 }
 
-#[verifier::spinoff_prover]
 pub proof fn lemma_used_at(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, k: int, c: ConnId)
     requires
         server_ok_run(h, cfg, run, units),
@@ -477,7 +469,6 @@ pub open spec fn queued_told(cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<U
         0 <= k < units.len() && slept_at(units, k) is Some && run[k].slots.contains_key(c) ==> queued_at(cfg, run, units, k, c)
 }
 
-#[verifier::spinoff_prover]
 pub proof fn lemma_tls_queued(s: SpecServer, l: Life, q: SpecQuicServer)
     requires
         known(s.hist, s.cfg, l, q),
@@ -497,7 +488,6 @@ pub proof fn lemma_tls_queued(s: SpecServer, l: Life, q: SpecQuicServer)
     }
 }
 
-#[verifier::spinoff_prover]
 pub proof fn lemma_queued_at(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, k: int, c: ConnId)
     requires
         server_ok_run(h, cfg, run, units),

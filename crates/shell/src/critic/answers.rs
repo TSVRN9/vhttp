@@ -92,7 +92,6 @@ pub proof fn lemma_retired_token_rejects(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Li
 
 /// A token excuses nothing if the connection there whose client gave it could not take it (nothing was sent to its ID, or the ID is retired) and
 /// was not over: it took in a packet of a datagram that came later.
-#[verifier::spinoff_prover]
 pub proof fn lemma_spent_token_rejects(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, at: int)
     requires
         forall|j: int, m: int| #[trigger] had_by(ls[j], at, m) && alive(h, ls, at).contains(j) ==> !reset_ok(h, ls[j].acts.take(m), at),

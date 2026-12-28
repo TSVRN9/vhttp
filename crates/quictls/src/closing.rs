@@ -617,7 +617,6 @@ pub open spec fn end_ok(old: SpecQuicServer, new: SpecQuicServer, at: Option<u64
 }
 
 /// The timer's call: `on_timeout`, whose own ends are `v_timed_out`'s, then h3's pump.
-#[verifier::spinoff_prover]
 proof fn lemma_end_timeout(old: SpecQuicServer, now: u64, rand: Seq<u8>, new: SpecQuicServer, ev: Seq<AppEvent>)
     requires
         timeout_step(old, now, rand, new, ev),
@@ -640,7 +639,6 @@ proof fn lemma_end_timeout(old: SpecQuicServer, now: u64, rand: Seq<u8>, new: Sp
 
 /// A poll for a datagram: the key phase's step and the AEAD limit's close end nothing silently, so the end is
 /// `poll_transmit`'s.
-#[verifier::spinoff_prover]
 pub proof fn lemma_end_transmit(old: SpecQuicServer, now: u64, new: SpecQuicServer, p: Option<PathId>, o: Seq<u8>)
     requires
         transmit_step(old, now, new, p, o),

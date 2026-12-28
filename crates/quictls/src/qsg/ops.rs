@@ -113,7 +113,6 @@ proof fn lemma_sealed_none(m: SpecQuicServer, v: SpecQuicServer)
 }
 
 /// A server with another key phase and secret is as well formed, if they are (`seal`, split for the rlimit).
-#[verifier::spinoff_prover]
 proof fn lemma_conn_ok_kp(m: SpecQuicServer, m0: SpecQuicServer)
     requires
         qsg_conn_ok(m0),
@@ -153,7 +152,6 @@ proof fn lemma_seal_ends(v0: SpecQuicServer, m0: SpecQuicServer, m: SpecQuicServ
 }
 
 /// A datagram went: every space in use can number a packet more, in `v0` as in `m`, which is it past the close an AEAD limit made.
-#[verifier::spinoff_prover]
 proof fn lemma_tx_nums(v0: SpecQuicServer, m0: SpecQuicServer, m: SpecQuicServer, now: u64, new: SpecQuicServer, r: Option<PathId>, out: Seq<u8>)
     requires
         quic::api::conn::conn_inv(v0.h3s.conn),
@@ -175,7 +173,6 @@ proof fn lemma_tx_nums(v0: SpecQuicServer, m0: SpecQuicServer, m: SpecQuicServer
 }
 
 /// What AEAD_LIMIT_REACHED's close, or none, leaves of the server for `seal` (split from `transmit_run`).
-#[verifier::spinoff_prover]
 proof fn lemma_run_closed(v0: SpecQuicServer, m0: SpecQuicServer, now: u64)
     requires
         qs_aead_close(v0, m0, now),
@@ -279,7 +276,6 @@ proof fn lemma_tx_sealed(
 }
 
 /// The log after the poll of `m` holds what the key phase `kp`, as the protection left it, counts.
-#[verifier::spinoff_prover]
 proof fn lemma_polled_logged(
     m: SpecQuicServer,
     n: SpecH3Server,
@@ -321,7 +317,6 @@ proof fn lemma_inv_pn(c: quic::api_spec::conn_view::SpecConn)
 
 impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T, H, S> {
     /// All it sent is within the client's credit, by its log.
-    #[verifier::spinoff_prover]
     pub(super) proof fn lemma_credit(&self)
         requires
             self.wf(),
@@ -348,7 +343,6 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
     }
 
     /// What the loss detection timer reads is told by its log.
-    #[verifier::spinoff_prover]
     pub(super) proof fn lemma_timer(&self)
         requires
             self.wf(),
@@ -1232,7 +1226,6 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
     }
 
     /// Whether h3 has started, so that `goaway` can tell the client.
-    #[verifier::spinoff_prover]
     pub fn h3_started(&self, Tracked(b): Tracked<&mut Budget>) -> (r: bool)
         requires
             self.wf(),
@@ -1323,7 +1316,6 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
 
     /// D13's backlog: the connection's (`H3ServerApi::has_backlog`), or, while open, unread CRYPTO bytes at a level at
     /// or above TLS's.
-    #[verifier::spinoff_prover]
     pub fn has_backlog(&self, Tracked(b): Tracked<&mut Budget>) -> (r: bool)
         requires
             self.wf(),

@@ -668,7 +668,7 @@ def unfold_file(vdefs):
         sig = ', '.join(['this: SpecConn'] * method + ['%s: %s' % p for p in params])
         call = ('this.v_%s(%s)' if method else 'v_%s(%s)') % (n, args)
         b = [code_sub(l, r'\bself\b', 'this') for l in body]
-        o += ['/// `v_%s`\'s body.' % n, '#[verifier::spinoff_prover]', 'pub proof fn lemma_unfold_v_%s(%s)' % (n, sig),
+        o += ['/// `v_%s`\'s body.' % n, 'pub proof fn lemma_unfold_v_%s(%s)' % (n, sig),
               '    ensures', '        %s == ({' % call] + ['            ' + l for l in b] + ['        }),', '{']
         if n in OPAQUE:
             o.append('    reveal(%sv_%s);' % ('SpecConn::' if method else '', n))
@@ -760,7 +760,7 @@ def bridge_file(vdefs, cdefs, paths, steps=()):
         trig = '#![trigger %s] #![trigger %s]' % (lhs, rhs)
         stmt = 'forall|%s| %s %s == %s' % (', '.join(qs), trig, lhs, rhs)
         unf = 'lemma_unfold_v_%s(%s)' % (n, ', '.join((['cn.view_spec()'] if method else []) + va))
-        o += ['/// `v_%s` is `%s` on the view.' % (n, n), '#[verifier::spinoff_prover]',
+        o += ['/// `v_%s` is `%s` on the view.' % (n, n)] + spin('lemma_bridge_%s' % n) + [
               'pub(super) proof fn lemma_bridge_%s()' % n, '    ensures', '        %s,' % stmt]
         if dec is not None:
             # a recursive accessor: by induction on its decreasing measure (one today: count_ch over a frame list)
@@ -768,7 +768,7 @@ def bridge_file(vdefs, cdefs, paths, steps=()):
                 sys.exit('sc_conn_view: no induction template for the recursive v_%s' % n)
             o += ['{', '    assert forall|s: Seq<Frame>| %s %s == %s by {' % (trig, lhs, rhs),
                   '        lemma_bridge_count_ch_at(s);', '    }', '}', '',
-                  '/// `lemma_bridge_count_ch` at one list, by induction on its length.', '#[verifier::spinoff_prover]',
+                  '/// `lemma_bridge_count_ch` at one list, by induction on its length.',
                   'pub(super) proof fn lemma_bridge_count_ch_at(s: Seq<Frame>)', '    ensures',
                   '        v_count_ch(frames_view(s)) == super::helpers::count_ch(s),', '    decreases s.len(),', '{',
                   '    lemma_unfold_v_count_ch(frames_view(s));', '    if s.len() > 0 {',
@@ -803,6 +803,15 @@ STEP_ARG = {
 }
 
 
+# The lemmas that get a Z3 process of their own: the dear ones (docs/design/gatespeed.md). A process per lemma writes and reads
+# the whole context again, which for these hundreds of one-line lemmas was nearly all of their modules' time.
+SPIN = {'lemma_bridge_dgram_in', 'lemma_bridge_transmit_ok', 'lemma_step_on_datagram', 'lemma_step_poll_transmit'}
+
+
+def spin(name):
+    return ['#[verifier::spinoff_prover]'] if name in SPIN else []
+
+
 def step_lemmas(d, step_text, frames, names):
     sdefs = defs_of(step_text.split('\n'))
     o = []
@@ -830,7 +839,7 @@ def step_lemmas(d, step_text, frames, names):
         for c in STREAMS_STEP.get(op, []) + REC_STEP.get(op, []) + ENDED_STEP.get(op, []) + PATHS_STEP.get(op, []) + HS_STEP.get(op, []) + \
                 CLOSE_STEP.get(op, []) + CIDS_STEP.get(op, []):
             req.append('        %s,' % re.sub(r'\b(%s)\b' % '|'.join(map(re.escape, sub)), lambda m: sub[m.group(1)], c))
-        o += ['/// `%s`\'s ensures over the views is `conn_step_%s`.' % (n, op), '#[verifier::spinoff_prover]',
+        o += ['/// `%s`\'s ensures over the views is `conn_step_%s`.' % (n, op)] + spin('lemma_step_%s' % op) + [
               'pub(super) proof fn lemma_step_%s(%s)' % (op, ', '.join('%s: %s' % p for p in cps)), '    requires'] + req + \
              ['    ensures', '        conn_step_%s(%s),' % (op, ', '.join(args)), '{']
         o += ['    lemma_bridge_%s();' % c for c in callees(sbody, names, None)]

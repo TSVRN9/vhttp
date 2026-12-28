@@ -285,7 +285,6 @@ proof fn lemma_unit_ended(old: SpecServer, u: Unit, new: SpecServer, c: ConnId)
 // =====================================================================================================================
 
 /// The PTO of a slot whose path is the one, over the parts of it.
-#[verifier::spinoff_prover]
 pub proof fn lemma_pto_tail(n: SpecSlot)
     requires
         quic::conn::conn_ld_ok(n.q.h3s.conn),
@@ -495,7 +494,6 @@ pub open spec fn heard_at(old: SpecServer, u: Unit, w: World, c: ConnId) -> int 
 
 /// A unit that ended the connection and has no act that takes something in: the connection's log has none either, and all the unit's acts are
 /// datagrams sent, packets refused, and what HTTP/3 read and answered.
-#[verifier::spinoff_prover]
 proof fn lemma_unit_deaf(h: Seq<Ev>, old: SpecServer, u: Unit, new: SpecServer, w: World, w2: World, c: ConnId)
     requires
         went_on(h, old, u, new, w, w2),
@@ -653,7 +651,6 @@ pub proof fn lemma_log_unsent(log: Seq<TlsCall>, n: int, k: int, at: int, r: int
 }
 
 /// `spoke_last` is of the acts without recovery's too.
-#[verifier::spinoff_prover]
 pub proof fn lemma_spoke_blind(a: Seq<Act>, g: Seq<Act>, s: int) -> (v: int)
     requires
         strip(a) == strip(g),
@@ -735,7 +732,6 @@ proof fn lemma_mute_first(log: Seq<TlsCall>, at: int, r: int, ss: Seq<Act>, a: S
 }
 
 /// A life whose slot was born with its connection closed sent nothing that an open one does.
-#[verifier::spinoff_prover]
 pub proof fn lemma_born_mute(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, m: int, i: int, c: ConnId, v: int)
     requires
         server_ok_run(h, cfg, run, units),
@@ -853,7 +849,6 @@ proof fn lemma_word_first(b: Seq<Act>, a: Seq<Act>, v: int, n: nat)
 
 /// The unit `m` that ended the connection, whose life's acts `a` at view `i` are these: it heard nothing, and the acts of the unit are such as
 /// leave how long it is kept.
-#[verifier::spinoff_prover]
 pub proof fn lemma_ender(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, m: int, i: int, c: ConnId, v: int)
     requires
         server_ok_run(h, cfg, run, units),
@@ -908,7 +903,6 @@ proof fn lemma_rx_told(h: Seq<Ev>, s: SpecServer, l: Life, q: SpecQuicServer)
 }
 
 /// The packets that a slot's connection took are those its log says.
-#[verifier::spinoff_prover]
 proof fn lemma_rx_view(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, k: int, c: ConnId)
     requires
         server_ok_run(h, cfg, run, units),
@@ -1129,7 +1123,6 @@ pub proof fn lemma_kept_view(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, 
 }
 
 /// What the acts `f` of life `j` tell of the connection of slot `c`, open at view `m`.
-#[verifier::spinoff_prover]
 proof fn lemma_ender_read(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ls: Seq<Life>, m: int, c: ConnId, x: Addr, j: int, f: Seq<Act>)
     requires
         server_ok_run(h, cfg, run, units),
@@ -1218,7 +1211,6 @@ proof fn lemma_ender_like(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, uni
 }
 
 /// Slot `c` holds life `j` before and after the unit that ended its connection.
-#[verifier::spinoff_prover]
 pub proof fn lemma_ender_who(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, m: int, i: int, c: ConnId, v: int, j: int)
     requires
         server_ok_run(h, cfg, run, units),

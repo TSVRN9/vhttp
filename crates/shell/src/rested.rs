@@ -159,7 +159,6 @@ proof fn lemma_kept_before(h: Seq<Ev>, a: Seq<Act>, i: int, j: int)
 }
 
 /// The life's acts, from its log.
-#[verifier::spinoff_prover]
 proof fn lemma_act_rested(h: Seq<Ev>, cfg: SpecConfig, l: Life, q: SpecQuicServer, i: int)
     requires
         told_by(h, cfg.chains, l, q.log),
@@ -261,7 +260,6 @@ proof fn lemma_rested_slot(h: Seq<Ev>, s: SpecServer, b: int, r: Led, c: ConnId)
 }
 
 /// What a connection drew is what `l.ids` places.
-#[verifier::spinoff_prover]
 proof fn lemma_drawn_issued(h: Seq<Ev>, s: SpecServer, b: int, r: Led, c: ConnId)
     requires
         id_places_told(s, r.0, r.2, b),
@@ -380,7 +378,6 @@ proof fn lemma_rested_unit(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, un
 }
 
 /// What the run says of a view and its lives.
-#[verifier::spinoff_prover]
 proof fn lemma_view_rested(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, k: int)
     requires
         server_ok_run(h, cfg, run, units),
@@ -398,7 +395,6 @@ proof fn lemma_view_rested(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, un
     reveal(led_at);
 }
 
-#[verifier::spinoff_prover]
 proof fn lemma_rested_upto(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, k: int)
     requires
         server_ok_run(h, cfg, run, units),
@@ -419,7 +415,6 @@ proof fn lemma_rested_upto(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, un
 }
 
 /// `acts_rested`, of every life of the run.
-#[verifier::spinoff_prover]
 pub proof fn lemma_lift_rested(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ls: Seq<Life>, j: int)
     requires
         server_ok_run(h, cfg, run, units),

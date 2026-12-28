@@ -53,7 +53,6 @@ use quictls::qsg::worn::kept_of;
 verus! {
 
 /// What the slot's connection says of its peer and itself is what its life's acts say.
-#[verifier::spinoff_prover]
 pub proof fn lemma_slot_facts(h: Seq<Ev>, cfg: SpecConfig, l: Life, q: SpecQuicServer)
     requires
         slot_told(h, cfg, l, q),
@@ -180,7 +179,6 @@ pub open spec fn run_said(h: Seq<Ev>, s: SpecServer, w: World) -> bool {
     amps_told(h, s, w) && homes(h, s, w) && spared_at(s, w) && slots_on_paths(s)
 }
 
-#[verifier::spinoff_prover]
 pub proof fn lemma_run_said(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, k: int)
     requires
         server_ok_run(h, cfg, run, units),
@@ -222,7 +220,6 @@ proof fn lemma_kept_said(h: Seq<Ev>, s: SpecServer, w: World, c: ConnId)
     reveal(spared);
 }
 
-#[verifier::spinoff_prover]
 pub proof fn lemma_slot_ready(h: Seq<Ev>, s: SpecServer, w: World, c: ConnId)
     requires
         run_said(h, s, w),
@@ -309,7 +306,6 @@ pub open spec fn packet_answered(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Ac
 }
 
 /// So do the packets there, `there` and `front`.
-#[verifier::spinoff_prover]
 proof fn lemma_there_life(h: Seq<Ev>, cfg: SpecConfig, l: Life, z: Life, a: Seq<Act>, d: Seq<u8>)
     requires
         l.odcid == z.odcid && l.tp == z.tp,
@@ -329,7 +325,6 @@ proof fn lemma_there_life(h: Seq<Ev>, cfg: SpecConfig, l: Life, z: Life, a: Seq<
 }
 
 /// And what was turned away.
-#[verifier::spinoff_prover]
 proof fn lemma_turned_life(h: Seq<Ev>, cfg: SpecConfig, l: Life, z: Life, a: Seq<Act>, b: Seq<Act>, d: Seq<u8>, from: Addr, off: nat, p: SpecPlain, x: int)
     requires
         turned_at(h, cfg, l, a, b, d, from, off, p, x),
@@ -343,7 +338,6 @@ proof fn lemma_turned_life(h: Seq<Ev>, cfg: SpecConfig, l: Life, z: Life, a: Seq
 }
 
 /// `excused` reads of a life its first act, its ID and its parameters.
-#[verifier::spinoff_prover]
 pub proof fn lemma_excused_life(h: Seq<Ev>, cfg: SpecConfig, l: Life, z: Life, b: Seq<Act>, d: Seq<u8>, from: Addr, off: nat, p: SpecPlain, bad: bool)
     requires
         excused(h, cfg, l, l.acts, b, d, from, off, p, bad),
@@ -674,7 +668,6 @@ pub proof fn lemma_view_there(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>,
     crate::compose::lemma_run_cfg(h, cfg, run, units, k);
 }
 
-#[verifier::spinoff_prover]
 pub proof fn lemma_packets_answered(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ls: Seq<Life>)
     requires
         run_told(h, cfg, run, units, ls),

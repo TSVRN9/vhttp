@@ -39,7 +39,6 @@ pub open spec fn alike(l: Life, m: Life, a: Seq<Act>, b: Seq<Act>) -> bool {
 // =====================================================================================================================
 
 /// The place in `b` that the first `s` acts of `a` have.
-#[verifier::spinoff_prover]
 pub proof fn lemma_cut(a: Seq<Act>, b: Seq<Act>, s: int) -> (n: int)
     requires
         strip(a) == strip(b),
@@ -97,7 +96,6 @@ pub proof fn lemma_turn(l: Life, m: Life, a: Seq<Act>, b: Seq<Act>)
 }
 
 /// The folds that read none of recovery's acts.
-#[verifier::spinoff_prover]
 pub proof fn lemma_folds(h: Seq<Ev>, cfg: SpecConfig, l: Life, m: Life, a: Seq<Act>, b: Seq<Act>)
     requires
         alike(l, m, a, b),
@@ -175,7 +173,6 @@ pub proof fn lemma_seen(h: Seq<Ev>, cfg: SpecConfig, l: Life, m: Life, a: Seq<Ac
 // =====================================================================================================================
 
 /// A packet opened in `a`, in `b`: what had come and gone before it, and with it.
-#[verifier::spinoff_prover]
 pub proof fn lemma_act(h: Seq<Ev>, cfg: SpecConfig, a: Seq<Act>, b: Seq<Act>, n: int) -> (k: int)
     requires
         strip(a) == strip(b),
@@ -235,7 +232,6 @@ pub proof fn lemma_act_in(a: Seq<Act>, b: Seq<Act>, i: int) -> (n: int)
     lemma_place(b, a, i)
 }
 
-#[verifier::spinoff_prover]
 pub proof fn lemma_broken(h: Seq<Ev>, cfg: SpecConfig, l: Life, m: Life, a: Seq<Act>, b: Seq<Act>, app: bool, c: u64)
     requires
         alike(l, m, a, b),
@@ -283,7 +279,6 @@ proof fn lemma_our_id(h: Seq<Ev>, cfg: SpecConfig, l: Life, m: Life, a: Seq<Act>
     }
 }
 
-#[verifier::spinoff_prover]
 proof fn lemma_app_may(h: Seq<Ev>, cfg: SpecConfig, l: Life, m: Life, a: Seq<Act>, b: Seq<Act>, c: u64)
     requires
         alike(l, m, a, b),
@@ -301,7 +296,6 @@ proof fn lemma_app_may(h: Seq<Ev>, cfg: SpecConfig, l: Life, m: Life, a: Seq<Act
 }
 
 /// INVALID_TOKEN's reason is the token of the first datagram.
-#[verifier::spinoff_prover]
 proof fn lemma_may_token(h: Seq<Ev>, cfg: SpecConfig, l: Life, m: Life, a: Seq<Act>, b: Seq<Act>)
     requires
         same_life(l, m) && l.acts.len() > 0,
@@ -366,7 +360,6 @@ pub proof fn lemma_app_known(h: Seq<Ev>, cfg: SpecConfig, l: Life, m: Life, a: S
     }
 }
 
-#[verifier::spinoff_prover]
 proof fn lemma_known_aead(h: Seq<Ev>, cfg: SpecConfig, l: Life, m: Life, a: Seq<Act>, b: Seq<Act>, k: PacketKind)
     requires
         alike(l, m, a, b),
@@ -384,7 +377,6 @@ proof fn lemma_known_aead(h: Seq<Ev>, cfg: SpecConfig, l: Life, m: Life, a: Seq<
     }
 }
 
-#[verifier::spinoff_prover]
 proof fn lemma_known_ids(h: Seq<Ev>, cfg: SpecConfig, l: Life, m: Life, a: Seq<Act>, b: Seq<Act>, k: PacketKind)
     requires
         alike(l, m, a, b),
@@ -398,7 +390,6 @@ proof fn lemma_known_ids(h: Seq<Ev>, cfg: SpecConfig, l: Life, m: Life, a: Seq<A
     }
 }
 
-#[verifier::spinoff_prover]
 proof fn lemma_known_rest(h: Seq<Ev>, cfg: SpecConfig, l: Life, m: Life, a: Seq<Act>, b: Seq<Act>, k: PacketKind, c: u64)
     requires
         alike(l, m, a, b),
@@ -438,7 +429,6 @@ proof fn lemma_known_app(h: Seq<Ev>, cfg: SpecConfig, l: Life, m: Life, a: Seq<A
     lemma_app_known(h, cfg, l, m, a, b, c);
 }
 
-#[verifier::spinoff_prover]
 pub proof fn lemma_known(h: Seq<Ev>, cfg: SpecConfig, l: Life, m: Life, a: Seq<Act>, b: Seq<Act>, k: PacketKind, app: bool, c: u64)
     requires
         alike(l, m, a, b),
@@ -462,7 +452,6 @@ pub proof fn lemma_known(h: Seq<Ev>, cfg: SpecConfig, l: Life, m: Life, a: Seq<A
     }
 }
 
-#[verifier::spinoff_prover]
 proof fn lemma_rest_closes(h: Seq<Ev>, cfg: SpecConfig, l: Life, m: Life)
     requires
         same_life(l, m),
@@ -492,7 +481,6 @@ proof fn lemma_rest_closes(h: Seq<Ev>, cfg: SpecConfig, l: Life, m: Life)
 }
 
 /// What must end the one must end the other.
-#[verifier::spinoff_prover]
 pub proof fn lemma_must(h: Seq<Ev>, cfg: SpecConfig, l: Life, m: Life, a: Seq<Act>, b: Seq<Act>)
     requires
         alike(l, m, a, b),
@@ -528,7 +516,6 @@ pub proof fn lemma_must(h: Seq<Ev>, cfg: SpecConfig, l: Life, m: Life, a: Seq<Ac
     }
 }
 
-#[verifier::spinoff_prover]
 proof fn lemma_rest_errors(h: Seq<Ev>, cfg: SpecConfig, l: Life, m: Life)
     requires
         same_life(l, m),
@@ -548,7 +535,6 @@ proof fn lemma_rest_errors(h: Seq<Ev>, cfg: SpecConfig, l: Life, m: Life)
     }
 }
 
-#[verifier::spinoff_prover]
 proof fn lemma_rest_theirs(h: Seq<Ev>, cfg: SpecConfig, l: Life, m: Life)
     requires
         same_life(l, m),
@@ -578,7 +564,6 @@ proof fn lemma_rest_theirs(h: Seq<Ev>, cfg: SpecConfig, l: Life, m: Life)
     }
 }
 
-#[verifier::spinoff_prover]
 proof fn lemma_rest_resets(l: Life, m: Life)
     requires
         same_life(l, m),
@@ -657,7 +642,6 @@ pub proof fn lemma_authentic(h: Seq<Ev>, cfg: SpecConfig, l: Life, m: Life, a: S
     s as nat
 }
 
-#[verifier::spinoff_prover]
 proof fn lemma_gen(h: Seq<Ev>, cfg: SpecConfig, l: Life, m: Life, a: Seq<Act>, b: Seq<Act>, p: SpecOutPacket, g: nat)
     requires
         alike(l, m, a, b),
@@ -697,7 +681,6 @@ pub proof fn lemma_discarded(h: Seq<Ev>, cfg: SpecConfig, l: Life, m: Life, a: S
     }
 }
 
-#[verifier::spinoff_prover]
 proof fn lemma_sealed(h: Seq<Ev>, cfg: SpecConfig, l: Life, m: Life, a: Seq<Act>, b: Seq<Act>, at: int, ps: Seq<SpecOutPacket>, gens: Seq<nat>)
     requires
         alike(l, m, a, b),
@@ -718,7 +701,6 @@ proof fn lemma_sealed(h: Seq<Ev>, cfg: SpecConfig, l: Life, m: Life, a: Seq<Act>
     }
 }
 
-#[verifier::spinoff_prover]
 proof fn lemma_gens(h: Seq<Ev>, cfg: SpecConfig, l: Life, m: Life, a: Seq<Act>, b: Seq<Act>, ps: Seq<SpecOutPacket>, gens: Seq<nat>)
     requires
         alike(l, m, a, b),
@@ -758,7 +740,6 @@ proof fn lemma_rest_sealed(h: Seq<Ev>, cfg: SpecConfig, l: Life, m: Life)
 // Its tokens and IDs, its GOAWAYs, and the packets it took
 // =====================================================================================================================
 
-#[verifier::spinoff_prover]
 proof fn lemma_rest_ids(h: Seq<Ev>, cfg: SpecConfig, l: Life, m: Life)
     requires
         same_life(l, m),
@@ -776,7 +757,6 @@ proof fn lemma_rest_ids(h: Seq<Ev>, cfg: SpecConfig, l: Life, m: Life)
     assert forall|q: u64, c: Seq<u8>| #[trigger] id_given(h, m, q, c) implies id_given(h, l, q, c) by {}
 }
 
-#[verifier::spinoff_prover]
 proof fn lemma_rest_goaways(h: Seq<Ev>, l: Life, m: Life)
     requires
         same_life(l, m),
@@ -812,7 +792,6 @@ proof fn lemma_issued(h: Seq<Ev>, l: Life, m: Life, c: Seq<u8>)
     assert(m.ids.contains_key(n));
 }
 
-#[verifier::spinoff_prover]
 proof fn lemma_taken(h: Seq<Ev>, cfg: SpecConfig, l: Life, m: Life, a: Seq<Act>, b: Seq<Act>, at: int, gen: nat, p: SpecPlain)
     requires
         alike(l, m, a, b),
@@ -835,7 +814,6 @@ proof fn lemma_taken(h: Seq<Ev>, cfg: SpecConfig, l: Life, m: Life, a: Seq<Act>,
     }
 }
 
-#[verifier::spinoff_prover]
 proof fn lemma_rest_rested(h: Seq<Ev>, cfg: SpecConfig, l: Life, m: Life)
     requires
         same_life(l, m),
@@ -861,7 +839,6 @@ proof fn lemma_rest_rested(h: Seq<Ev>, cfg: SpecConfig, l: Life, m: Life)
 }
 
 /// All that is proved of the lives holds of them with loss recovery's acts.
-#[verifier::spinoff_prover]
 pub proof fn lemma_blind_proved(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, ms: Seq<Life>)
     requires
         same_lives(ls, ms),

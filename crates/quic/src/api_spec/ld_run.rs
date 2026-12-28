@@ -508,7 +508,6 @@ pub proof fn lemma_by_trans(o: LdRun, m: LdRun, n: LdRun, c: LdCause)
 }
 
 /// Nothing in flight, nothing counted.
-#[verifier::spinoff_prover]
 pub proof fn lemma_ld_init_fit(first: PathId)
     ensures
         ld_fit(ld_init(first)),

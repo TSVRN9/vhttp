@@ -151,6 +151,8 @@ pub open spec fn receive_step(
     &&& log_by(old.log, new.log, Some(d), r.tls)
     // The packets the connection processed are those of its log.
     &&& crate::api_spec::qs_link::rx_pkts(new.v_conn_spec()) == got_pkts(new.log)
+    // Its path table keeps its invariant, before and after, so the active path is held (`conn_fed::trs_lawful`; RFC 9000 §8.1).
+    &&& quic::api_spec::conn_fed::trs_lawful(old.v_conn_spec()) && quic::api_spec::conn_fed::trs_lawful(new.v_conn_spec())
     // RFC 9001 §4.9: which packet number spaces it gave up is told by its log too.
     &&& gone_told(new)
     &&& h3s_held_ok(new.h3s)
@@ -214,7 +216,6 @@ pub open spec fn transmit_step(
 }
 
 /// What a transmit says of its seal (stated here for the rlimit of those who need only this).
-#[verifier::spinoff_prover]
 pub proof fn lemma_step_sealed(old: SpecQuicServer, now: u64, new: SpecQuicServer, path: PathId, out: Seq<u8>)
     requires
         transmit_step(old, now, new, Some(path), out),
@@ -308,7 +309,6 @@ pub proof fn lemma_receive_heard(old: SpecQuicServer, d: Seq<u8>, path: PathId, 
 }
 
 /// `accepted_ok`'s clauses on the log, from its intermediate states.
-#[verifier::spinoff_prover]
 pub proof fn lemma_accept_heard(d: Seq<u8>, path: PathId, now: u64, r: SpecRand, tp: TransportParams, q: SpecQuicServer,
     ev: Seq<AppEvent>, k: Seq<Option<SpecKeyPair>>, c: SpecConn, s1: SpecQuicServer, s2: SpecQuicServer)
     requires
@@ -334,7 +334,6 @@ pub open spec fn tls_accepted(t: SpecTls, rand: Seq<u8>) -> bool {
 }
 
 /// `accepted_ok`'s TLS clause, from its intermediate states.
-#[verifier::spinoff_prover]
 pub proof fn lemma_accept_tls(d: Seq<u8>, path: PathId, now: u64, r: SpecRand, tp: TransportParams, q: SpecQuicServer,
     ev: Seq<AppEvent>, k: Seq<Option<SpecKeyPair>>, c: SpecConn, s1: SpecQuicServer, s2: SpecQuicServer)
     requires
@@ -568,6 +567,8 @@ pub open spec fn pump_step(
     &&& log_by(old.log, new.log, stashed(old), r.tls)
     // The packets the connection processed are those of its log.
     &&& crate::api_spec::qs_link::rx_pkts(new.v_conn_spec()) == got_pkts(new.log)
+    // Its path table keeps its invariant, before and after, so the active path is held (`conn_fed::trs_lawful`; RFC 9000 §8.1).
+    &&& quic::api_spec::conn_fed::trs_lawful(old.v_conn_spec()) && quic::api_spec::conn_fed::trs_lawful(new.v_conn_spec())
     // RFC 9001 §4.9: which packet number spaces it gave up is told by its log too.
     &&& gone_told(new)
     // RFC 9002 §7.6.1: the max_ack_delay by which persistent congestion is judged is the one that its log tells.

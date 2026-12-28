@@ -33,7 +33,6 @@ pub open spec fn opened_live(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>) 
 }
 
 /// From the log.
-#[verifier::spinoff_prover]
 pub proof fn lemma_told_live(h: Seq<Ev>, cfg: SpecConfig, l: Life, log: Seq<TlsCall>)
     requires
         told_by(h, cfg.chains, l, log),
@@ -119,7 +118,6 @@ pub proof fn lemma_blind_live(h: Seq<Ev>, cfg: SpecConfig, l: Life, m: Life, a: 
 }
 
 /// At a view, of a life whose connection is open.
-#[verifier::spinoff_prover]
 pub proof fn lemma_view_live(h: Seq<Ev>, cfg: SpecConfig, l: Life, s: SpecServer, w: World, fs: Seq<Seq<Act>>, c: ConnId)
     requires
         seen_at(h, cfg, s, w, fs),

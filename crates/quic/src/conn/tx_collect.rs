@@ -125,7 +125,6 @@ proof fn lemma_polled_written(o: Option<Streams>, a: Seq<Frame>, b: Seq<Frame>)
 }
 
 /// The frames polled from the streams join `q`, which held none of theirs.
-#[verifier::spinoff_prover]
 proof fn lemma_polled_joined(q: Seq<SpecFrame>, a: Seq<Frame>, b: Seq<Frame>, st: Option<Streams>, p: Seq<SpecFrame>)
     requires
         no_stream(q),
@@ -304,7 +303,6 @@ impl Connection {
     }
 
     /// `header_bytes_spec`.
-    #[verifier::spinoff_prover]
     pub(super) fn header_bytes(&self, k: PacketKind) -> (n: usize)
         requires
             self.wf(),
@@ -334,7 +332,6 @@ impl Connection {
 
     /// The frame room a packet of space `k` has in `left` bytes of datagram; None on underflow. The
     /// packet number takes 4 bytes whatever it is (`collect_frames` closes on one they cannot encode).
-    #[verifier::spinoff_prover]
     pub(super) fn room_for(&self, k: PacketKind, left: usize) -> (r: Option<usize>)
         requires
             self.wf(),
@@ -951,7 +948,6 @@ impl Connection {
     //# packets immediately and all ack-eliciting 0-RTT and 1-RTT packets
     //# within its advertised max_ack_delay, with the following exception.
     /// An ACK-only packet may go, and its ACK is due: a packet that elicits no ACK gets none alone.
-    #[verifier::spinoff_prover]
     pub(super) fn ack_due(&self, k: PacketKind, now: u64) -> (r: bool)
         requires
             self.wf(),
@@ -1533,7 +1529,6 @@ impl Connection {
     }
 
     /// `others_app_b`'s control frames, as its stream frames find them.
-    #[verifier::spinoff_prover]
     proof fn lemma_others_control(o: Connection, c1: Connection, f0: Seq<SpecFrame>, mid: Seq<SpecFrame>, base: int)
         requires
             o.wf(),
@@ -1554,7 +1549,6 @@ impl Connection {
     }
 
     /// The polled frames and the connection IDs sent, over `others_app_b`'s two steps.
-    #[verifier::spinoff_prover]
     proof fn lemma_others_stream(o: Connection, c1: Connection, c: Connection, f0: Seq<SpecFrame>, mid: Seq<SpecFrame>, f1: Seq<SpecFrame>, base: int)
         requires
             f0.len() == base,
@@ -1633,7 +1627,6 @@ impl Connection {
         }
     }
 
-    #[verifier::spinoff_prover]
     pub(super) fn collect_others_b(
         &mut self,
         k: PacketKind,
@@ -1689,7 +1682,6 @@ impl Connection {
 
     /// `collect_frames_b`'s silent close (split from it for the rlimit): four bytes no longer tell space `k`'s next packet
     /// number from those the peer has not acknowledged (RFC 9000 §17.1).
-    #[verifier::spinoff_prover]
     fn close_spent(&mut self, k: PacketKind)
         requires
             old(self).wf(),
@@ -1733,7 +1725,6 @@ impl Connection {
     }
 
     /// The packet `p` that `c`, `self` with the frames of `p` collected, made of them (split from `collect_frames_b` for the rlimit).
-    #[verifier::spinoff_prover]
     proof fn lemma_packet_made(&self, c: Connection, p: SpecOutPacket, k: PacketKind, base: int, room: nat, eliciting: bool)
         requires
             self.now == c.now,
@@ -1767,7 +1758,6 @@ impl Connection {
     }
 
     /// `collect_frames_b` with nothing to send: the frames taken are at most an ACK, which leaves no trace (split for the rlimit).
-    #[verifier::spinoff_prover]
     proof fn lemma_none_collected(o: Connection, c: Connection, fs: Seq<Frame>, head: int, k: PacketKind)
         requires
             o.polled@.len() == 0,
@@ -1913,7 +1903,6 @@ impl Connection {
         Some((p, eliciting, !eliciting))
     }
 
-    #[verifier::spinoff_prover]
     pub(super) fn collect_frames_b(
         &mut self,
         k: PacketKind,

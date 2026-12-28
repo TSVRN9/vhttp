@@ -45,7 +45,6 @@ proof fn lemma_marked_frame(path: PathId, now: u64, sent: nat, ps: Seq<SpecPlain
 }
 
 /// The client was given `c` as number `s`, and `c` is out of use when packet `i` has its turn: the record then has the RETIRE_CONNECTION_ID for `s`.
-#[verifier::spinoff_prover]
 pub proof fn lemma_id_out_told(v: SpecConn, path: PathId, now: u64, ps: Seq<SpecPlain>, took: Seq<bool>, i: int, s: u64, c: Seq<u8>)
     requires
         conn_tied(v),

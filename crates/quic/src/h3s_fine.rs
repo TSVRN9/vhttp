@@ -96,7 +96,6 @@ pub proof fn lemma_uni_fine(v: SpecH3Server, x: u64)
 }
 
 /// What was read of request stream `x` of an open connection is no connection error, unless h3 rejects the stream, which it had not accepted, by its last GOAWAY.
-#[verifier::spinoff_prover]
 pub proof fn lemma_req_fine(v: SpecH3Server, x: u64)
     requires
         h3s_held_ok(v),
@@ -121,7 +120,6 @@ pub proof fn lemma_req_fine(v: SpecH3Server, x: u64)
 }
 
 /// h3 of an open connection tracks the client's critical streams, and what it was given of them did not end them.
-#[verifier::spinoff_prover]
 proof fn lemma_critical_on(v: SpecH3Server, s: Streams, x: u64)
     requires
         h3s_held_ok(v),
@@ -149,7 +147,6 @@ proof fn lemma_critical_on(v: SpecH3Server, s: Streams, x: u64)
 //# treated as a connection error of type H3_CLOSED_CRITICAL_STREAM.
 /// An open connection's streams took the frames `fs` since they were made, and its HTTP/3 was told all that came: then no
 /// RESET_STREAM cut a critical stream of the client's off (RFC 9204 §4.2 the same of QPACK's).
-#[verifier::spinoff_prover]
 pub proof fn lemma_critical_whole(c0: SpecConn, v: SpecH3Server, fs: Seq<SpecFrame>, x: u64)
     requires
         h3s_held_ok(v),
@@ -170,7 +167,6 @@ pub proof fn lemma_critical_whole(c0: SpecConn, v: SpecH3Server, fs: Seq<SpecFra
 }
 
 /// Nor did the client refuse our control stream, the first unidirectional stream we open.
-#[verifier::spinoff_prover]
 pub proof fn lemma_control_wanted(c0: SpecConn, v: SpecH3Server, fs: Seq<SpecFrame>)
     requires
         h3s_held_ok(v),

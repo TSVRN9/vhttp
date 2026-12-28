@@ -239,7 +239,6 @@ proof fn lemma_told_gots(h: Seq<Ev>, cfg: SpecConfig, l: Life, q: SpecQuicServer
 }
 
 /// A unit in which the connection's log took no packet has no act that opened one.
-#[verifier::spinoff_prover]
 proof fn lemma_no_opened(h: Seq<Ev>, h2: Seq<Ev>, cfg: SpecConfig, l: Life, l2: Life, q: SpecQuicServer, q2: SpecQuicServer)
     requires
         slot_told(h, cfg, l, q),
@@ -465,7 +464,6 @@ proof fn lemma_view_recs(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, unit
 }
 
 /// A poll that sent nothing leaves the mark right.
-#[verifier::spinoff_prover]
 proof fn lemma_spent_right(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, i: int, c: ConnId)
     requires
         0 <= i < units.len(),
@@ -763,7 +761,6 @@ proof fn lemma_spent_there(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<
 }
 
 /// ... of the one slot's histories alone.
-#[verifier::spinoff_prover]
 proof fn lemma_ran_met(h: Seq<Ev>, cfg: SpecConfig, l: Life, e: LdRun, r: LdRun, addrs: Map<PathId, Addr>, tx: bool, b: Seq<Act>, xs: Seq<Act>, g: Seq<Act>, x: Addr, calm: bool, spent: bool)
     requires
         unit_ran(h, tx, calm, e, r, b, xs),
@@ -885,7 +882,6 @@ proof fn lemma_born_unsent(h: Seq<Ev>, old: SpecServer, u: Unit, new: SpecServer
 // =====================================================================================================================
 
 /// A life that no open connection leads: nothing of recovery's more.
-#[verifier::spinoff_prover]
 proof fn lemma_shut_met(h: Seq<Ev>, cfg: SpecConfig, l: Life, run: Seq<SpecServer>, units: Seq<Unit>, i: int, j: int, x: Addr)
     requires
         0 <= i < units.len(),
@@ -913,7 +909,6 @@ proof fn lemma_shut_met(h: Seq<Ev>, cfg: SpecConfig, l: Life, run: Seq<SpecServe
 }
 
 /// The life was there and its client had stayed.
-#[verifier::spinoff_prover]
 pub proof fn lemma_life_back(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<SpecServer>, units: Seq<Unit>, i: int, j: int, x: Addr)
     requires
         server_ok_run(h, cfg, run, units),
@@ -982,7 +977,6 @@ pub open spec fn view_met(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<S
 }
 
 /// A slot at view `i + 1` that leads the life and is open.
-#[verifier::spinoff_prover]
 proof fn lemma_led_met(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<SpecServer>, units: Seq<Unit>, i: int, j: int, c: ConnId, x: Addr)
     requires
         server_ok_run(h, cfg, run, units),

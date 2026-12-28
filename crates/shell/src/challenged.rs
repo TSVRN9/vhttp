@@ -166,7 +166,6 @@ pub open spec fn unit_started(old: SpecServer, new: SpecServer, c: Option<ConnId
 }
 
 /// Challenge slice `j` of the pool's part `m` was drawn, whatever IDs were redrawn.
-#[verifier::spinoff_prover]
 proof fn lemma_slice_drawn(h: Seq<Ev>, r: SpecRand, m: int, j: int, q: int)
     requires
         h.len() > 0 && h[0] is Start,
@@ -579,7 +578,6 @@ proof fn lemma_base(old: SpecServer, new: SpecServer, w: World, w2: World, ch: C
 }
 
 /// A challenge of the lives after the unit: one there was, or a new one of slot `c`.
-#[verifier::spinoff_prover]
 proof fn lemma_held(old: SpecServer, new: SpecServer, w: World, w2: World, ch: Chals, b: int, c: Option<ConnId>, mid: (spec_fn(PathId) -> int, int), j: int, p: PathId, i: int)
     requires
         step_on(old, new, w, w2, ch, b, c, mid),

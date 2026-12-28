@@ -297,7 +297,6 @@ pub open spec fn pushed(a: LdState, act: LdAct, c: SpecRecBatch) -> bool {
     }
 }
 
-#[verifier::spinoff_prover]
 pub proof fn lemma_queue_from(a: LdState, act: LdAct, b: LdState)
     requires
         ld_step(a, act, b),
@@ -392,7 +391,6 @@ proof fn lemma_batches_spent(r: LdRun, n: int, k: PacketKind)
 }
 
 /// What the lost packets of `k` say of those acknowledged between them, at every step.
-#[verifier::spinoff_prover]
 pub proof fn theorem_fenced(r: LdRun, n: int, k: PacketKind)
     requires
         ld_ok(r),

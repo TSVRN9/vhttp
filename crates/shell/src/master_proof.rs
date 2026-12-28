@@ -504,7 +504,6 @@ pub proof fn lemma_clocked_run(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>
 }
 
 /// The clock of a view is below the last value, for no read is it (`clock_ok`).
-#[verifier::spinoff_prover]
 pub proof fn lemma_clock_low(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, k: int)
     requires
         run_ok(h, cfg, run, units),

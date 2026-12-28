@@ -182,7 +182,6 @@ proof fn lemma_last_is(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, xs: Se
 }
 
 /// An ack-eliciting packet of a space in use is outstanding while it is in flight.
-#[verifier::spinoff_prover]
 proof fn lemma_open_is(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, r: LdRun, m: Map<PathId, Addr>, x: Addr, k: PacketKind, i: int)
     requires
         seen_all(h, cfg, l, a, r, m, x),
@@ -207,7 +206,6 @@ proof fn lemma_open_is(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, r: LdR
 }
 
 /// The last in flight, among the packets sent.
-#[verifier::spinoff_prover]
 proof fn lemma_end_is(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, r: LdRun, m: Map<PathId, Addr>, x: Addr, k: PacketKind) -> (j: int)
     requires
         seen_all(h, cfg, l, a, r, m, x),
@@ -287,7 +285,6 @@ proof fn lemma_last_aloft(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, r: 
 }
 
 /// With no loss time set no packet is due to be declared lost.
-#[verifier::spinoff_prover]
 proof fn lemma_none_lost(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, r: LdRun, m: Map<PathId, Addr>, x: Addr)
     requires
         seen_all(h, cfg, l, a, r, m, x),
@@ -436,7 +433,6 @@ pub proof fn lemma_view_rises(h: Seq<Ev>, cfg: SpecConfig, l: Life, s: SpecServe
 }
 
 /// Before the handshake is complete no ACK frame names a 1-RTT packet.
-#[verifier::spinoff_prover]
 proof fn lemma_view_app(h: Seq<Ev>, cfg: SpecConfig, l: Life, s: SpecServer, w: World, fs: Seq<Seq<Act>>, c: ConnId, x: Addr)
     requires
         seen_at(h, cfg, s, w, fs),

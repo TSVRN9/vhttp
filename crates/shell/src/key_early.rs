@@ -107,7 +107,6 @@ proof fn lemma_came_on(h: Seq<Ev>, h2: Seq<Ev>, x: Seq<TlsCall>, y: Seq<TlsCall>
 }
 
 /// No acknowledgment sent before `h[at]` is in the longer life either, if it sent nothing new before that.
-#[verifier::spinoff_prover]
 proof fn lemma_unacked_on(a: Seq<Act>, b: Seq<Act>, n: nat, at: int)
     requires
         a.is_prefix_of(b),
@@ -128,7 +127,6 @@ proof fn lemma_unacked_on(a: Seq<Act>, b: Seq<Act>, n: nat, at: int)
     }
 }
 
-#[verifier::spinoff_prover]
 proof fn lemma_early_on(h: Seq<Ev>, h2: Seq<Ev>, a: Seq<Act>, b: Seq<Act>, x: Seq<TlsCall>, y: Seq<TlsCall>)
     requires
         early_in(h, a, x),
@@ -169,7 +167,6 @@ proof fn lemma_never_before(a: Seq<Act>, n: nat, at: int)
 }
 
 /// Acts that send nothing acknowledge nothing.
-#[verifier::spinoff_prover]
 proof fn lemma_waits_on(a: Seq<Act>, b: Seq<Act>, n: nat)
     requires
         crate::recs::unsent(a, b),
@@ -192,7 +189,6 @@ proof fn lemma_waits_on(a: Seq<Act>, b: Seq<Act>, n: nat)
 }
 
 /// Nothing is acknowledged under keys that nothing was sent with.
-#[verifier::spinoff_prover]
 proof fn lemma_unused(a: Seq<Act>, n: nat)
     requires
         shaped(a),
@@ -230,7 +226,6 @@ pub proof fn lemma_gen_least(a: Seq<Act>, i: int)
 // =====================================================================================================================
 
 /// What the acts opened is in the record, as the log's packets are.
-#[verifier::spinoff_prover]
 proof fn lemma_opened_rx(h: Seq<Ev>, cfg: SpecConfig, m: Life, q: SpecQuicServer)
     requires
         told_by(h, cfg.chains, m, q.log),
@@ -261,7 +256,6 @@ pub open spec fn given(h: Seq<Ev>, d: Option<Seq<u8>>) -> bool {
 }
 
 /// The record after a step but `transmit`.
-#[verifier::spinoff_prover]
 proof fn lemma_rx_quiet(h: Seq<Ev>, h2: Seq<Ev>, p: SpecQuicServer, q: SpecQuicServer, d: Option<Seq<u8>>)
     requires
         all_rx_came(h, p.log, kp_rx(p.kp)),
@@ -297,7 +291,6 @@ proof fn lemma_by_came(h: Seq<Ev>, h2: Seq<Ev>, p: SpecQuicServer, q: SpecQuicSe
 }
 
 /// A packet that the step refused with KEY_UPDATE_ERROR.
-#[verifier::spinoff_prover]
 proof fn lemma_new_refused(h: Seq<Ev>, h2: Seq<Ev>, cfg: SpecConfig, l: Life, m: Life, p: SpecQuicServer, q: SpecQuicServer, d: Option<Seq<u8>>, i: int)
     requires
         early_told(h, l.acts, p),
@@ -343,7 +336,6 @@ proof fn lemma_new_refused(h: Seq<Ev>, h2: Seq<Ev>, cfg: SpecConfig, l: Life, m:
 }
 
 /// Every step but `transmit`.
-#[verifier::spinoff_prover]
 pub proof fn lemma_early_quiet(h: Seq<Ev>, h2: Seq<Ev>, cfg: SpecConfig, l: Life, m: Life, p: SpecQuicServer, q: SpecQuicServer, d: Option<Seq<u8>>)
     requires
         early_told(h, l.acts, p),
@@ -406,7 +398,6 @@ pub proof fn lemma_early_quiet(h: Seq<Ev>, h2: Seq<Ev>, cfg: SpecConfig, l: Life
 }
 
 /// A life just begun.
-#[verifier::spinoff_prover]
 pub proof fn lemma_early_born(h: Seq<Ev>, cfg: SpecConfig, m: Life, q: SpecQuicServer)
     requires
         told_by(h, cfg.chains, m, q.log),
@@ -446,7 +437,6 @@ pub proof fn lemma_ack_top(x: SpecAck, pn: u64)
 }
 
 /// The datagram `x` acknowledges no packet of the client's update, if quictls says that the update still waits.
-#[verifier::spinoff_prover]
 proof fn lemma_waits_sent(a: Seq<Act>, x: Act, p: SpecQuicServer, q: SpecQuicServer)
     requires
         x is Sent,
@@ -485,7 +475,6 @@ proof fn lemma_waits_sent(a: Seq<Act>, x: Act, p: SpecQuicServer, q: SpecQuicSer
 }
 
 /// A transmit that sent the datagram `x`, after all of `h`.
-#[verifier::spinoff_prover]
 pub proof fn lemma_early_sent(h: Seq<Ev>, a: Seq<Act>, p: SpecQuicServer, now: u64, q: SpecQuicServer, path: PathId, out: Seq<u8>, x: Act)
     requires
         early_told(h, a, p),
@@ -513,7 +502,6 @@ pub proof fn lemma_early_sent(h: Seq<Ev>, a: Seq<Act>, p: SpecQuicServer, now: u
 }
 
 /// The transmit that gave none.
-#[verifier::spinoff_prover]
 pub proof fn lemma_early_unsent(h: Seq<Ev>, a: Seq<Act>, p: SpecQuicServer, now: u64, q: SpecQuicServer, out: Seq<u8>)
     requires
         early_told(h, a, p),
@@ -527,7 +515,6 @@ pub proof fn lemma_early_unsent(h: Seq<Ev>, a: Seq<Act>, p: SpecQuicServer, now:
 }
 
 /// A longer history.
-#[verifier::spinoff_prover]
 pub proof fn lemma_early_hist(h: Seq<Ev>, h2: Seq<Ev>, a: Seq<Act>, q: SpecQuicServer)
     requires
         early_told(h, a, q),
@@ -553,7 +540,6 @@ pub proof fn lemma_early_hist(h: Seq<Ev>, h2: Seq<Ev>, a: Seq<Act>, q: SpecQuicS
 // =====================================================================================================================
 
 /// The place in the acts that the log's first `t` calls reach, and the largest packet number opened by then.
-#[verifier::spinoff_prover]
 proof fn lemma_seen_there(h: Seq<Ev>, a: Seq<Act>, log: Seq<TlsCall>, t: nat, k: PacketKind) -> (s: nat)
     requires
         norm(raw(h, a)) == norm(log),
@@ -593,7 +579,6 @@ proof fn lemma_came_there(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, at:
 }
 
 /// A packet that came, as the connection's log has it, came by the acts.
-#[verifier::spinoff_prover]
 proof fn lemma_came_acts(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, log: Seq<TlsCall>, at: int, g: nat, pn: u64)
     requires
         told_by(h, cfg.chains, Life { acts: a, ..l }, log),
@@ -748,7 +733,6 @@ proof fn lemma_early_same(h: Seq<Ev>, cfg: SpecConfig, l: Life, m: Life, a: Seq<
 }
 
 /// A step of a run that is a transmit: the life it served did `chain_acts`, and what was so before.
-#[verifier::spinoff_prover]
 proof fn lemma_early_ready(h: Seq<Ev>, cfg: SpecConfig, old: SpecServer, u: Unit, new: SpecServer, w: World, l: Life)
     requires
         u is Transmit,
@@ -855,7 +839,6 @@ proof fn lemma_early_run(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, unit
     crate::compose::lemma_run_cfg(h, cfg, run, units, i);
 }
 
-#[verifier::spinoff_prover]
 proof fn lemma_early_stepped(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, i: int)
     requires
         server_ok_run(h, cfg, run, units),
@@ -900,7 +883,6 @@ proof fn lemma_early_heard(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, un
 }
 
 /// The unit, the run out of sight.
-#[verifier::spinoff_prover]
 proof fn lemma_early_served(h: Seq<Ev>, cfg: SpecConfig, old: SpecServer, c: quic::route::ConnId, now: u64, new: SpecServer, l: Life, b: Seq<Act>, k: int)
     requires
         sent_ok(old, c, now, new),
@@ -933,7 +915,6 @@ proof fn lemma_take_more(a: Seq<Act>, xs: Seq<Act>, k: int)
 }
 
 /// The life after the unit.
-#[verifier::spinoff_prover]
 proof fn lemma_early_acted(run: Seq<SpecServer>, units: Seq<Unit>, i: int, l: Life, m: Life, xs: Seq<Act>)
     requires
         0 <= i,

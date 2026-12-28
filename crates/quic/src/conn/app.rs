@@ -82,7 +82,6 @@ impl Connection {
         r_rk
     }
 
-    #[verifier::spinoff_prover]
     pub(super) fn stream_stop_sending_body(&mut self, id: u64, code: u64)
         requires
             old(self).wf(),
@@ -308,7 +307,6 @@ impl Connection {
     }
 
     /// `write_refused` over the view is `ConnApi::stream_write`'s refusal clause.
-    #[verifier::spinoff_prover]
     pub(super) proof fn lemma_write_refused(o: Connection, id: u64, len: nat)
         requires
             o.write_refused(id, len),
@@ -455,7 +453,6 @@ impl Connection {
     }
 
     /// `stream_write_core_b` up to its flush (split for the rlimit): the bytes the room takes (`send_room_b`), written.
-    #[verifier::spinoff_prover]
     pub(super) fn stream_write_part_b(&mut self, id: u64, data: &[u8], fin: bool, Tracked(bud): Tracked<&mut Budget>) -> (r: Result<usize, ()>)
         requires
             old(self).wf(),
@@ -495,7 +492,6 @@ impl Connection {
 
     /// `stream_write_part_b`'s write on the streams (split for the rlimit, so no `Connection` invariant is in context
     /// here): the bytes the room takes (`send_room_b`), written.
-    #[verifier::spinoff_prover]
     fn write_in_room_b(s: &mut Streams, id: u64, data: &[u8], fin: bool, Tracked(bud): Tracked<&mut Budget>) -> (r: Result<usize, ()>)
         requires
             old(s).wf(),
@@ -594,7 +590,6 @@ impl Connection {
         r_rk
     }
 
-    #[verifier::spinoff_prover]
     pub(super) fn stream_reset_body_b(&mut self, id: u64, code: u64, Tracked(bud): Tracked<&mut Budget>)
         requires
             old(self).wf(),

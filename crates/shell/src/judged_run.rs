@@ -176,7 +176,6 @@ proof fn lemma_flights_strip(h: Seq<Ev>, a: Seq<Act>)
 // =====================================================================================================================
 
 /// Steps `i` to `j`.
-#[verifier::spinoff_prover]
 pub proof fn lemma_judged_range(h: Seq<Ev>, a: Seq<Act>, r: LdRun, addrs: Map<PathId, Addr>, i: int, j: int, fs: Seq<Flown>, m: Map<PathId, Addr>)
     requires
         ld_ok(r),
@@ -242,7 +241,6 @@ proof fn lemma_undecided(h: Seq<Ev>, ys: Seq<Act>, t: int)
 }
 
 /// ... as `join` puts them.
-#[verifier::spinoff_prover]
 pub proof fn lemma_judged_add(h: Seq<Ev>, a: Seq<Act>, r: LdRun, addrs: Map<PathId, Addr>, i: int, j: int, fs: Seq<Flown>, m: Map<PathId, Addr>)
     requires
         ld_ok(r),
@@ -382,7 +380,6 @@ pub proof fn lemma_judged_weave(h: Seq<Ev>, r: LdRun, addrs: Map<PathId, Addr>, 
     }
 }
 
-#[verifier::spinoff_prover]
 pub proof fn lemma_judged_woven(h: Seq<Ev>, r: LdRun, addrs: Map<PathId, Addr>, tx: bool, o: int, b: Seq<Act>, xs: Seq<Act>, m: Map<PathId, Addr>)
     requires
         starts_at(h, r, tx, o, b, xs, m),
@@ -480,7 +477,6 @@ proof fn lemma_agrees_new(r: LdRun)
 }
 
 /// All that an open connection sent in flight is what its life did, read off the last history.
-#[verifier::spinoff_prover]
 pub proof fn lemma_told_last(h: Seq<Ev>, s: SpecServer, w: World, c: ConnId)
     requires
         world_ok(s, w),
@@ -522,7 +518,6 @@ pub proof fn lemma_unit_grew(h: Seq<Ev>, old: SpecServer, u: Unit, new: SpecServ
 }
 
 /// The acts of life `j` are those it had, then the unit's; none of them sent unless the unit is a transmit.
-#[verifier::spinoff_prover]
 pub proof fn lemma_unit_acts(h: Seq<Ev>, old: SpecServer, u: Unit, new: SpecServer, w: World, w2: World, j: int)
     requires
         unit_at(h, old, u, new, w, w2),
@@ -659,7 +654,6 @@ proof fn lemma_no_flights(h: Seq<Ev>, l2: Seq<Act>, n: int, xs: Seq<Act>)
 }
 
 /// One unit.
-#[verifier::spinoff_prover]
 proof fn lemma_unit_judged(h: Seq<Ev>, old: SpecServer, u: Unit, new: SpecServer, w: World, w2: World, fs: Seq<Seq<Act>>)
     requires
         unit_at(h, old, u, new, w, w2),
@@ -744,7 +738,6 @@ proof fn lemma_life_judged(h: Seq<Ev>, old: SpecServer, u: Unit, new: SpecServer
 }
 
 /// The whole lives at view `k`.
-#[verifier::spinoff_prover]
 pub proof fn lemma_judged_upto(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, k: int)
     requires
         server_ok_run(h, cfg, run, units),
@@ -910,7 +903,6 @@ proof fn lemma_decided_is(h: Seq<Ev>, l: Life)
 }
 
 /// The whole lives of a run keep what is proved of loss recovery's acts.
-#[verifier::spinoff_prover]
 pub proof fn lemma_decided_proved(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ls: Seq<Life>)
     requires
         server_ok_run(h, cfg, run, units),

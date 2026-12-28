@@ -42,7 +42,6 @@ pub open spec fn seals_all(v: SpecQuicServer) -> bool {
 }
 
 /// A Handshake packet may be built only at a level TLS gave the keys of.
-#[verifier::spinoff_prover]
 proof fn lemma_hs_installed(v: SpecQuicServer)
     requires
         seals_all(v),
@@ -63,7 +62,6 @@ proof fn lemma_hs_installed(v: SpecQuicServer)
 
 /// A 1-RTT packet may be sent only past the 1-RTT keys: by a complete handshake, or past the flight that gave them with the
 /// client's transport parameters.
-#[verifier::spinoff_prover]
 proof fn lemma_ap_installed(v: SpecQuicServer, n: SpecConn)
     requires
         seals_all(v),
@@ -85,7 +83,6 @@ proof fn lemma_ap_installed(v: SpecQuicServer, n: SpecConn)
 }
 
 /// The datagram polled, `v`'s keys held: each packet has its level's.
-#[verifier::spinoff_prover]
 proof fn lemma_dgram_keyed(v: SpecQuicServer, n: SpecH3Server, now: u64, d: SpecOutDatagram)
     requires
         seals_all(v),
@@ -178,7 +175,6 @@ pub open spec fn sealed_below(c: SpecConn, kp: Option<SpecKeyPhase>) -> bool {
 }
 
 /// The state `transmit` seals from: `m0` after AEAD_LIMIT_REACHED's step from `v0`, with our key update made when due.
-#[verifier::spinoff_prover]
 proof fn lemma_updated_room(v0: SpecQuicServer, m0: SpecQuicServer, now: u64)
     requires
         qs_aead_close(v0, m0, now),
@@ -226,7 +222,6 @@ proof fn lemma_seal_whole(d: SpecOutDatagram, keys: Seq<Option<quic::aead::SpecK
 }
 
 /// The packets polled can be protected.
-#[verifier::spinoff_prover]
 proof fn lemma_dgram_protects(o: SpecH3Server, n: SpecH3Server, now: u64, d: SpecOutDatagram)
     requires
         h3s_step_transmit(o, n, now, Some(d)),
@@ -261,7 +256,6 @@ pub open spec fn seals_more(n: SpecConn, kp: Option<SpecKeyPhase>, c: nat) -> bo
 }
 
 /// `seals_more` of the datagram polled from `m0`, under the key phase held once our update is made.
-#[verifier::spinoff_prover]
 proof fn lemma_dgram_room(v0: SpecQuicServer, m0: SpecQuicServer, n: SpecH3Server, now: u64, d: SpecOutDatagram)
     requires
         qs_aead_close(v0, m0, now),
@@ -309,7 +303,6 @@ proof fn lemma_seal_room(n: SpecConn, d: SpecOutDatagram, keys: Seq<Option<quic:
 }
 
 /// A datagram polled from `m0` is sealed whole, under the keys held once our update is made, and leaves room for the closes.
-#[verifier::spinoff_prover]
 pub proof fn lemma_dgram_sealed(v0: SpecQuicServer, m0: SpecQuicServer, n: SpecH3Server, now: u64, d: SpecOutDatagram, kp: Option<SpecKeyPhase>)
     requires
         kp == qs_initiate(v0, now).kp,
@@ -340,7 +333,6 @@ pub proof fn lemma_dgram_sealed(v0: SpecQuicServer, m0: SpecQuicServer, n: SpecH
 }
 
 /// The same of what `seal_one` left, for `settle_sealed`: `out` is `dg`'s packets whole.
-#[verifier::spinoff_prover]
 pub proof fn lemma_seal_polled(v0: SpecQuicServer, m0: SpecQuicServer, m: SpecQuicServer, v1: SpecQuicServer, now: u64,
     dg: Option<SpecOutDatagram>, r: Option<quic::datagram::PathId>, out: Seq<u8>)
     requires
@@ -375,7 +367,6 @@ pub proof fn lemma_seal_polled(v0: SpecQuicServer, m0: SpecQuicServer, m: SpecQu
 }
 
 /// The datagram polled is the log's last, and a connection still open was.
-#[verifier::spinoff_prover]
 proof fn lemma_polled_last(o: SpecH3Server, n: SpecH3Server, now: u64, d: SpecOutDatagram)
     requires
         h3s_step_transmit(o, n, now, Some(d)),

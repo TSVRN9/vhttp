@@ -394,7 +394,6 @@ pub open spec fn few_uni(v: SpecConn) -> bool {
 }
 
 /// The limit that an open connection's streams hold is the one that the client gave.
-#[verifier::spinoff_prover]
 pub proof fn lemma_few_uni(v: SpecConn)
     requires
         crate::rfc_conn::conn_tied(v),

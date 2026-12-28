@@ -331,3 +331,7 @@ and the critic lemmas that build an address from nothing then need it to share `
   acknowledged; a count the server keeps of what waits (`retire_unacked`) may hold one again after that (queued anew by Retire Prior To). Where a clause
   excuses the server because of its own count, prove an invariant over that count (`waits_held`: each that waits is carried now), not over the frames' identity,
   and word the excuse by copies on their way (`flies_with`), which is what the count bounds.
+
+## From cl-witness4
+- **A new conjunct of `accounts` goes in as one opaque predicate** (`born_turns`), with a helper for the critics that build a history. A bare
+  `forall` over the events there ran five accepted histories over the cap.

@@ -39,7 +39,6 @@ pub open spec fn live_kept(a: LdState, b: LdState) -> bool {
 }
 
 /// Step `i` of `r`, by the packets' fates.
-#[verifier::spinoff_prover]
 pub proof fn lemma_fate_step(r: LdRun, i: int)
     requires
         ld_ok(r),
@@ -75,7 +74,6 @@ pub proof fn lemma_fit(r: LdRun, i: int)
     }
 }
 
-#[verifier::spinoff_prover]
 proof fn lemma_live_kept(a: LdState, act: LdAct, b: LdState)
     requires
         ld_step(a, act, b),
@@ -133,7 +131,6 @@ pub open spec fn picks(act: LdAct) -> Option<(PacketKind, int, int)> {
     }
 }
 
-#[verifier::spinoff_prover]
 proof fn lemma_picks_lost(a: LdState, act: LdAct, b: LdState)
     requires
         ld_step(a, act, b),
@@ -155,7 +152,6 @@ proof fn lemma_picks_lost(a: LdState, act: LdAct, b: LdState)
     assert(detects(a, act) == fates(true, sp(k) as nat, a.v.space_gen[sp(k)], a.fl[sp(k)].subrange(0, n)));
 }
 
-#[verifier::spinoff_prover]
 proof fn lemma_picks_evicted(a: LdState, act: LdAct, b: LdState)
     requires
         ld_step(a, act, b),
@@ -177,7 +173,6 @@ proof fn lemma_picks_evicted(a: LdState, act: LdAct, b: LdState)
     assert(detects(a, act) == fates(true, sp(k) as nat, a.v.space_gen[sp(k)], a.fl[sp(k)].subrange(0, 1)));
 }
 
-#[verifier::spinoff_prover]
 proof fn lemma_picks_acked(a: LdState, act: LdAct, b: LdState)
     requires
         ld_step(a, act, b),
@@ -222,7 +217,6 @@ pub proof fn lemma_picks(a: LdState, act: LdAct, b: LdState)
     }
 }
 
-#[verifier::spinoff_prover]
 proof fn lemma_detects(r: LdRun, i: int)
     requires
         ld_ok(r),
@@ -347,7 +341,6 @@ pub open spec fn sent_in(r: LdRun, i: int, k: PacketKind, pn: u64) -> bool {
 }
 
 /// What was sent and is not in flight after step `i`, its keys still there, was not before it either, or the step detected it.
-#[verifier::spinoff_prover]
 pub proof fn lemma_left_step(r: LdRun, i: int, k: PacketKind, pn: u64)
     requires
         ld_ok(r),

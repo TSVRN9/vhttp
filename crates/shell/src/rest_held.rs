@@ -65,7 +65,6 @@ pub open spec fn none_owed(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>) ->
 }
 
 /// The polls before unit `k`, itself no transmit and no call of the shell's own, ended before it.
-#[verifier::spinoff_prover]
 pub proof fn lemma_cut_polls(run: Seq<SpecServer>, units: Seq<Unit>, k: int)
     requires
         run.len() == units.len() + 1,
@@ -155,7 +154,6 @@ pub proof fn lemma_held_at(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, un
     }
 }
 
-#[verifier::spinoff_prover]
 pub proof fn lemma_done_at(q: SpecQuicServer, s: SpecServer, c: ConnId, until: Option<u64>)
     requires
         crate::settled::clocked_ok(s, Some(until)),

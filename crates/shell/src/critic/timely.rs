@@ -42,7 +42,6 @@ proof fn lemma_timely_at(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, n: i
     hide(must_close);
 }
 
-#[verifier::spinoff_prover]
 proof fn lemma_milder_fine(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, c: u64)
     requires
         closed_promptly(h, cfg, l, a),
@@ -65,7 +64,6 @@ proof fn lemma_refused_ends(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, i
 }
 
 /// A packet was refused, and the clock was read before the next one came: too late for a milder code.
-#[verifier::spinoff_prover]
 proof fn lemma_late(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, i: int, t: int, m: int)
     requires
         0 <= i < t < m < a.len(),
@@ -121,7 +119,6 @@ proof fn lemma_life_passes(h: Seq<Ev>, cfg: SpecConfig, l: Life, n: int, i: int,
     }
 }
 
-#[verifier::spinoff_prover]
 proof fn lemma_late_milder(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, i: int, t: int, m: int, c: u64)
     requires
         0 <= i < t < m < a.len(),
@@ -134,7 +131,6 @@ proof fn lemma_late_milder(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, i:
 }
 
 /// What `closes_timely` says of one close in 1-RTT.
-#[verifier::spinoff_prover]
 proof fn lemma_close_at(h: Seq<Ev>, cfg: SpecConfig, l: Life, n: int, j: int, x: int, c: u64)
     requires
         closes_timely(h, cfg, l),
@@ -153,7 +149,6 @@ proof fn lemma_close_at(h: Seq<Ev>, cfg: SpecConfig, l: Life, n: int, j: int, x:
 
 // ---- `closes_timely` is `close_ok`'s ----
 
-#[verifier::spinoff_prover]
 proof fn lemma_ok_timely(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, k: PacketKind, app: bool, c: u64)
     requires
         close_ok(h, cfg, l, a, k, app, c),
@@ -188,7 +183,6 @@ proof fn lemma_one_timely(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, at:
 }
 
 /// A life that is `life_ok` closes for a violation at once, or with its code.
-#[verifier::spinoff_prover]
 pub proof fn lemma_life_timely(h: Seq<Ev>, cfg: SpecConfig, l: Life)
     requires
         life_ok(h, cfg, l),

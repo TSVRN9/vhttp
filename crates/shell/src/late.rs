@@ -173,7 +173,6 @@ pub open spec fn front_live(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, s
 }
 
 /// ... as recovery gave up the spaces that the acts discarded, and what waits was sent before.
-#[verifier::spinoff_prover]
 proof fn lemma_front_live(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, r: LdRun, v: int)
     requires
         ld_ok(r),
@@ -306,7 +305,6 @@ pub proof fn lemma_timely_part(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>
 }
 
 /// From what the connection's history has of the packets in flight `fs`, `a`'s the first of them.
-#[verifier::spinoff_prover]
 pub proof fn lemma_timely(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, r: LdRun, i: int, j: int, fs: Seq<Flown>, addrs: Map<PathId, Addr>, t: u64)
     requires
         ld_ok(r),
@@ -374,7 +372,6 @@ pub proof fn lemma_flight_pathed(r: LdRun, i: int)
 }
 
 /// The step `v`, a loss that a timeout found or a packet given up for a probe: its acts may come.
-#[verifier::spinoff_prover]
 pub proof fn lemma_lost_slack(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, r: LdRun, v: int, addrs: Map<PathId, Addr>, z: PathId, x: Addr)
     requires
         ld_ok(r),

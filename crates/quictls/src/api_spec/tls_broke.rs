@@ -187,7 +187,6 @@ pub proof fn lemma_tls_told_same(o: SpecQuicServer, m: SpecQuicServer, n: SpecQu
 }
 
 /// The batch `dv` that TLS answered with, refused with `c`, and the log's entries of what was carried out of it.
-#[verifier::spinoff_prover]
 pub proof fn lemma_batch_closed(v: SpecQuicServer, n: SpecQuicServer, dv: Seq<SpecTlsEvent>, c: u64)
     requires
         told_at(v, dv, 0),
@@ -212,7 +211,6 @@ pub proof fn lemma_batch_closed(v: SpecQuicServer, n: SpecQuicServer, dv: Seq<Sp
 }
 
 /// Past the ClientHellos TLS has given the Handshake secrets.
-#[verifier::spinoff_prover]
 proof fn lemma_has_secrets(cfg: Seq<SpecCertChain>, tp: Seq<u8>, log: Seq<TlsCall>)
     ensures
         past_hellos(tls_fold(cfg, tp, log).0) ==> level_left(cfg, tp, log, Level::Initial),
@@ -380,7 +378,6 @@ proof fn lemma_stop_broke(cfg: Seq<SpecCertChain>, tp: Seq<u8>, log: Seq<TlsCall
 }
 
 /// Data at Initial after TLS left it (`superseded`).
-#[verifier::spinoff_prover]
 pub proof fn lemma_superseded_broke(v: SpecQuicServer)
     requires
         told(v),

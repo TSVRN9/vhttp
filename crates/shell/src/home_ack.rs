@@ -219,7 +219,6 @@ pub proof fn lemma_stands_pkts(h: Seq<Ev>, a: Seq<Act>, r: LdRun, i: int, m: Map
 }
 
 /// What is in flight in a space not given up is what the acts say is.
-#[verifier::spinoff_prover]
 pub proof fn lemma_aloft_is(h: Seq<Ev>, a: Seq<Act>, r: LdRun, i: int, m: Map<PathId, Addr>, p: PathId, x: Addr, k: PacketKind, j: int)
     requires
         stands(h, a, r, i, m, p, x),
@@ -260,7 +259,6 @@ pub proof fn lemma_aloft_is(h: Seq<Ev>, a: Seq<Act>, r: LdRun, i: int, m: Map<Pa
     }
 }
 
-#[verifier::spinoff_prover]
 pub proof fn lemma_aloft_from(h: Seq<Ev>, a: Seq<Act>, r: LdRun, i: int, m: Map<PathId, Addr>, p: PathId, x: Addr, k: PacketKind, w: int)
     requires
         stands(h, a, r, i, m, p, x),
@@ -278,7 +276,6 @@ pub proof fn lemma_aloft_from(h: Seq<Ev>, a: Seq<Act>, r: LdRun, i: int, m: Map<
 }
 
 /// Where a packet with ACK frames begins, `fated::mid` holds.
-#[verifier::spinoff_prover]
 pub proof fn lemma_mid_first(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, o: Act, r: LdRun, i: int, m: Map<PathId, Addr>, p: PathId, x: Addr)
     requires
         stands(h, a, r, i, m, p, x),
@@ -510,7 +507,6 @@ pub proof fn lemma_took(r: LdRun, e0: LdRun, e1: LdRun, y: Act, now: u64, tp: Ac
 }
 
 /// A packet with no ACK frame.
-#[verifier::spinoff_prover]
 pub proof fn lemma_packet_quiet(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, y: Act, r: LdRun, e0: LdRun, e1: LdRun, addrs: Map<PathId, Addr>, z: PathId, x: Addr, now: u64, tp: AckTp)
     requires
         took(r, e0, e1, y, now, tp),
@@ -556,7 +552,6 @@ pub proof fn lemma_packet_quiet(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act
 }
 
 /// The steps of a packet with ACK frames: they are its own, no path's, and the space was there.
-#[verifier::spinoff_prover]
 proof fn lemma_packet_steps(r: LdRun, e0: LdRun, e1: LdRun, z: PathId, y: Act, now: u64, tp: AckTp)
     requires
         took(r, e0, e1, y, now, tp),
@@ -596,7 +591,6 @@ proof fn lemma_packet_steps(r: LdRun, e0: LdRun, e1: LdRun, z: PathId, y: Act, n
 }
 
 /// `fated::lemma_mid_upto` over all the frames of a packet: `m` is where its last ACK frame's steps end.
-#[verifier::spinoff_prover]
 pub proof fn lemma_packet_mid(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, y: Act, r: LdRun, e0: LdRun, e1: LdRun, addrs: Map<PathId, Addr>, p: PathId, x: Addr, now: u64, tp: AckTp) -> (v: int)
     requires
         took(r, e0, e1, y, now, tp),
@@ -640,7 +634,6 @@ pub proof fn lemma_packet_mid(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>,
 }
 
 /// Steps that no frame decides.
-#[verifier::spinoff_prover]
 proof fn lemma_idle_tail(h: Seq<Ev>, cfg: SpecConfig, l: Life, c: Seq<Act>, r: LdRun, v: int, j: int, addrs: Map<PathId, Addr>, z: PathId, x: Addr)
     requires
         ld_ok(r),
@@ -823,7 +816,6 @@ proof fn lemma_home_rec(h: Seq<Ev>, a: Seq<Act>, ys: Seq<Act>, x: Addr)
 }
 
 /// Where its last ACK frame's steps end.
-#[verifier::spinoff_prover]
 proof fn lemma_acked_sync(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, y: Act, r: LdRun, i: int, v: int, addrs: Map<PathId, Addr>, z: PathId, x: Addr)
     requires
         y is Opened,

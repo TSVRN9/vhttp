@@ -263,7 +263,6 @@ pub proof fn lemma_acked_told(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: S
 }
 
 /// A packet counted acknowledged carries byte `o`, or the end there.
-#[verifier::spinoff_prover]
 pub proof fn lemma_covers_reached(h: Seq<Ev>, a: Seq<Act>, i: int, id: u64, o: nat)
     requires
         0 <= i < frames_out(h, a).len(),
@@ -277,7 +276,6 @@ pub proof fn lemma_covers_reached(h: Seq<Ev>, a: Seq<Act>, i: int, id: u64, o: n
 }
 
 /// So does one whose descriptor has the byte.
-#[verifier::spinoff_prover]
 pub proof fn lemma_desc_reached(h: Seq<Ev>, a: Seq<Act>, i: int, g: RecFrame, id: u64, o: nat)
     requires
         0 <= i < frames_out(h, a).len(),
@@ -319,7 +317,6 @@ proof fn lemma_byte_through(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq
 }
 
 /// And the stream's end.
-#[verifier::spinoff_prover]
 proof fn lemma_end_through(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<SpecServer>, units: Seq<Unit>, k: int, c: ConnId, x: Addr, id: u64) -> (n: nat)
     requires
         sent_all(h, cfg, ls, run, units, k, c, x),
@@ -422,7 +419,6 @@ pub proof fn lemma_cuts_quiet(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: S
 }
 
 /// So no reset is owed that was sent once.
-#[verifier::spinoff_prover]
 pub proof fn lemma_cut_paid(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, id: u64)
     requires
         cuts_quiet(h, a),
@@ -450,7 +446,6 @@ proof fn lemma_kept_paid(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, id: 
     }
 }
 
-#[verifier::spinoff_prover]
 proof fn lemma_owes_unkept(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, id: u64)
     requires
         owes_reset(h, cfg, l, a, id),

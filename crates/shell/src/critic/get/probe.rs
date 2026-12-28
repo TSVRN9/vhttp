@@ -37,7 +37,6 @@ proof fn lemma_resp_waits(r: Run)
 }
 
 /// The response's packet is still out after the sleep.
-#[verifier::spinoff_prover]
 pub proof fn lemma_resp_out(r: Run)
     requires
         good_run(r),

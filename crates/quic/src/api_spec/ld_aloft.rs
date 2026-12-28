@@ -75,7 +75,6 @@ pub proof fn lemma_sents_in(r: LdRun, i: int, x: int)
 }
 
 /// The packet in flight `y` at step `i` is one sent by then.
-#[verifier::spinoff_prover]
 pub proof fn lemma_in_sents(r: LdRun, i: int, k: PacketKind, y: int) -> (x: int)
     requires
         ld_ok(r),
@@ -155,7 +154,6 @@ pub open spec fn kind_of(i: nat) -> PacketKind {
 }
 
 /// What a step detects was sent.
-#[verifier::spinoff_prover]
 proof fn lemma_detects_sent(r: LdRun, i: int, m: int) -> (x: int)
     requires
         ld_ok(r),
@@ -208,7 +206,6 @@ proof fn lemma_queue_from(r: LdRun, i: int, n: int) -> (m: int)
     t.len() + n
 }
 
-#[verifier::spinoff_prover]
 proof fn lemma_queued_sent(r: LdRun, i: int)
     requires
         ld_ok(r),
@@ -236,7 +233,6 @@ proof fn lemma_queued_sent(r: LdRun, i: int)
     }
 }
 
-#[verifier::spinoff_prover]
 proof fn lemma_queued_only(r: LdRun, i: int)
     requires
         ld_ok(r),
@@ -264,7 +260,6 @@ proof fn lemma_queued_only(r: LdRun, i: int)
     }
 }
 
-#[verifier::spinoff_prover]
 proof fn lemma_queued_once(r: LdRun, i: int)
     requires
         ld_ok(r),
@@ -389,7 +384,6 @@ pub open spec fn untaken(r: LdRun, i: int, k: PacketKind, x: int) -> bool {
         != sents(r.steps)[x].1.pn || !live(r.at(i).v, takes(r.at(i), r.steps[i].act)[0])
 }
 
-#[verifier::spinoff_prover]
 proof fn lemma_aboard_back(r: LdRun, i: int, k: PacketKind, x: int)
     requires
         ld_ok(r),
@@ -418,7 +412,6 @@ proof fn lemma_aboard_back(r: LdRun, i: int, k: PacketKind, x: int)
     }
 }
 
-#[verifier::spinoff_prover]
 proof fn lemma_aboard_on(r: LdRun, i: int, k: PacketKind, x: int)
     requires
         ld_ok(r),
@@ -559,7 +552,6 @@ pub open spec fn loaded(r: LdRun, i: int, z: PathId, k: PacketKind) -> bool {
 }
 
 /// The controller takes the packet `f`.
-#[verifier::spinoff_prover]
 proof fn lemma_loaded_pump(r: LdRun, i: int, z: PathId, k: PacketKind)
     requires
         ld_ok(r),
@@ -631,7 +623,6 @@ proof fn lemma_loaded_pump(r: LdRun, i: int, z: PathId, k: PacketKind)
 }
 
 /// Another step.
-#[verifier::spinoff_prover]
 proof fn lemma_loaded_other(r: LdRun, i: int, z: PathId, k: PacketKind)
     requires
         ld_ok(r),
@@ -657,7 +648,6 @@ proof fn lemma_loaded_other(r: LdRun, i: int, z: PathId, k: PacketKind)
 }
 
 /// A packet is sent.
-#[verifier::spinoff_prover]
 proof fn lemma_loaded_sent(r: LdRun, i: int, z: PathId, k: PacketKind)
     requires
         ld_ok(r),
@@ -695,7 +685,6 @@ proof fn lemma_loaded_sent(r: LdRun, i: int, z: PathId, k: PacketKind)
     }
 }
 
-#[verifier::spinoff_prover]
 proof fn lemma_room(r: LdRun, i: int, z: PathId, k: PacketKind)
     requires
         ld_ok(r),
@@ -727,7 +716,6 @@ proof fn lemma_room(r: LdRun, i: int, z: PathId, k: PacketKind)
     assert(a.v.cc[z].bytes_in_flight == sb(a.v, 0, z) + sb(a.v, 1, z) + sb(a.v, 2, z));
 }
 
-#[verifier::spinoff_prover]
 proof fn lemma_loaded_step(r: LdRun, i: int, z: PathId, k: PacketKind)
     requires
         ld_ok(r),

@@ -121,7 +121,6 @@ spec fn fresh(a: LdState, act: LdAct, k: PacketKind, x: int) -> bool {
 }
 
 /// `lemma_came` of a packet sent.
-#[verifier::spinoff_prover]
 proof fn lemma_came_sent(a: LdState, act: LdAct, b: LdState, k: PacketKind)
     requires
         ld_step(a, act, b),
@@ -142,7 +141,6 @@ proof fn lemma_came_sent(a: LdState, act: LdAct, b: LdState, k: PacketKind)
 }
 
 /// `s` without `[i, j)`, as an acknowledgement leaves it: each packet left was in `s`.
-#[verifier::spinoff_prover]
 proof fn lemma_cut_kept(s: Seq<SpecRecord>, i: int, j: int)
     requires
         0 <= i <= j <= s.len(),
@@ -212,7 +210,6 @@ proof fn lemma_came_kept(a: LdState, act: LdAct, b: LdState, k: PacketKind)
 }
 
 /// What is in flight after a step was before it, or was sent by it.
-#[verifier::spinoff_prover]
 proof fn lemma_came(a: LdState, act: LdAct, b: LdState, k: PacketKind)
     requires
         ld_step(a, act, b),
@@ -237,7 +234,6 @@ pub open spec fn in_order(s: Seq<SpecRecord>) -> bool {
 }
 
 /// The packets of space `k` in flight after `m` steps: in number order, each spent, each sent before.
-#[verifier::spinoff_prover]
 pub proof fn lemma_flight(r: LdRun, m: int, k: PacketKind)
     requires
         ld_ok(r),
@@ -449,7 +445,6 @@ pub open spec fn flight_bytes(s: LdState, q: PathId) -> nat {
 }
 
 /// A state's congestion controller counts at least the packets in flight on its path.
-#[verifier::spinoff_prover]
 proof fn lemma_counted(s: LdState, q: PathId)
     requires
         ld_fit(s),
@@ -467,7 +462,6 @@ proof fn lemma_counted(s: LdState, q: PathId)
 }
 
 /// The gate of a packet sent in flight that is not a probe.
-#[verifier::spinoff_prover]
 proof fn lemma_sent_gate(a: LdState, k: PacketKind, p: SpecRecord, b: LdState)
     requires
         ld_step(a, LdAct::Sent { k, r: p, probe: false }, b),
@@ -571,7 +565,6 @@ proof fn lemma_owed_len(r: LdRun, i: int)
 }
 
 /// Only a PTO raises what a space owes, to one probe, and a probe sent lowers it.
-#[verifier::spinoff_prover]
 proof fn lemma_probes_step(a: LdState, act: LdAct, b: LdState, k: PacketKind)
     requires
         ld_step(a, act, b),

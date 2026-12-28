@@ -187,7 +187,6 @@ pub open spec fn crypto_piece_of(f: SpecFrame) -> Option<(u64, u64)> {
 }
 
 /// A new connection: no records, no flight, no streams, nothing pending.
-#[verifier::spinoff_prover]
 pub(super) proof fn lemma_pieces_init()
     ensures
         pieces_ok(
@@ -226,7 +225,6 @@ pub open spec fn retained(sf: Seq<SpecFrame>) -> Seq<SpecFrame>
 }
 
 /// One frame appended in the poll window: `pend` gains its piece, if it has one.
-#[verifier::spinoff_prover]
 pub(super) proof fn lemma_tracks_push(sf: Seq<SpecFrame>, g: SpecFrame, m0: Multiset<PieceKey>)
     ensures
         tracks(sf, sf.push(g), m0, m0.add(ms_of(piece_of(g)))),
@@ -239,7 +237,6 @@ pub(super) proof fn lemma_tracks_push(sf: Seq<SpecFrame>, g: SpecFrame, m0: Mult
 }
 
 /// Frames appended in the poll window (`poll_frames`): `pend` gains their pieces.
-#[verifier::spinoff_prover]
 pub(super) proof fn lemma_tracks_append(sf: Seq<SpecFrame>, new: Seq<SpecFrame>, m0: Multiset<PieceKey>)
     ensures
         tracks(sf, sf + new, m0, m0.add(frame_pieces(new))),
@@ -250,7 +247,6 @@ pub(super) proof fn lemma_tracks_append(sf: Seq<SpecFrame>, new: Seq<SpecFrame>,
 }
 
 /// `p1` is `p0` but for space `k`'s.
-#[verifier::spinoff_prover]
 pub(super) proof fn lemma_pend_kept(p0: PendPieces, p1: PendPieces, k: PacketKind)
     requires
         pend_kept_but(p0, p1, k),
@@ -261,7 +257,6 @@ pub(super) proof fn lemma_pend_kept(p0: PendPieces, p1: PendPieces, k: PacketKin
 }
 
 /// A frame without a piece leaves the pieces as they were.
-#[verifier::spinoff_prover]
 pub(super) proof fn lemma_pieces_push_none(sf: Seq<SpecFrame>, f: SpecFrame)
     requires
         piece_of(f) is None,
@@ -273,7 +268,6 @@ pub(super) proof fn lemma_pieces_push_none(sf: Seq<SpecFrame>, f: SpecFrame)
     assert(frame_pieces(sf).add(Multiset::<PieceKey>::empty()) =~= frame_pieces(sf));
 }
 
-#[verifier::spinoff_prover]
 pub(super) proof fn lemma_tracks_trans(
     a: Seq<SpecFrame>,
     b: Seq<SpecFrame>,
@@ -297,7 +291,6 @@ pub(super) proof fn lemma_tracks_trans(
 }
 
 /// `tracks` from a start with no pieces and an empty `pend`: `pend` is the frames' pieces.
-#[verifier::spinoff_prover]
 pub(super) proof fn lemma_tracks_from_empty(a: Seq<SpecFrame>, b: Seq<SpecFrame>, m1: Multiset<PieceKey>)
     requires
         tracks(a, b, Multiset::empty(), m1),
@@ -313,7 +306,6 @@ pub(super) proof fn lemma_tracks_from_empty(a: Seq<SpecFrame>, b: Seq<SpecFrame>
 }
 
 /// A CRYPTO poll in space `k`: the piece joins that context's flight and `pend`, fresh.
-#[verifier::spinoff_prover]
 pub(super) proof fn lemma_pieces_poll(
     ri: Seq<SentPacket>,
     rh: Seq<SentPacket>,
@@ -354,7 +346,6 @@ pub(super) proof fn lemma_pieces_poll(
 }
 
 /// A STREAM poll (`Streams::poll_frames`): `new`'s pieces join `pend`, each stream's flight gains exactly them.
-#[verifier::spinoff_prover]
 pub(super) proof fn lemma_pieces_poll_stream(
     ri: Seq<SentPacket>,
     rh: Seq<SentPacket>,
@@ -394,7 +385,6 @@ pub(super) proof fn lemma_pieces_poll_stream(
 }
 
 /// Before a report of frame `f` of space `k`, which `pend` holds: what its target's `requires` need.
-#[verifier::spinoff_prover]
 pub(super) proof fn lemma_pieces_held(
     ri: Seq<SentPacket>,
     rh: Seq<SentPacket>,
@@ -438,7 +428,6 @@ pub(super) proof fn lemma_pieces_held(
 
 /// A reported frame `f` of space `k`: it leaves `pend`; a tracked piece leaves its flight, an orphan's flight is
 /// untouched (re-review F5). `fi2`/`fh2` and `s1` are the contexts and streams after the report.
-#[verifier::spinoff_prover]
 pub(super) proof fn lemma_pieces_report(
     ri: Seq<SentPacket>,
     rh: Seq<SentPacket>,
@@ -518,7 +507,6 @@ pub(super) proof fn lemma_pieces_report(
 }
 
 /// A Streams call outside any window: every stream not reset keeps its flight (`tx_kept_but(.., None)`).
-#[verifier::spinoff_prover]
 pub(super) proof fn lemma_pieces_frame(
     ri: Seq<SentPacket>,
     rh: Seq<SentPacket>,
@@ -546,7 +534,6 @@ pub(super) proof fn lemma_pieces_frame(
 }
 
 /// `on_peer_params`: `streams` becomes `Some` of a fresh `Streams` (no flight, no reset) with `peer_tp` known.
-#[verifier::spinoff_prover]
 pub(super) proof fn lemma_pieces_new(
     ri: Seq<SentPacket>,
     rh: Seq<SentPacket>,
@@ -575,7 +562,6 @@ pub(super) proof fn lemma_pieces_new(
 }
 
 /// `streams` dropped (a close), or `peer_tp` known with `streams` already `None`.
-#[verifier::spinoff_prover]
 pub(super) proof fn lemma_pieces_none(
     ri: Seq<SentPacket>,
     rh: Seq<SentPacket>,
@@ -596,7 +582,6 @@ pub(super) proof fn lemma_pieces_none(
 }
 
 /// `discard` of space `k` (Initial or Handshake): its records dropped, its context replaced, its pieces held none.
-#[verifier::spinoff_prover]
 pub(super) proof fn lemma_pieces_drop(
     ri: Seq<SentPacket>,
     rh: Seq<SentPacket>,

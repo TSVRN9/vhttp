@@ -77,7 +77,6 @@ proof fn lemma_unmeasured(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, to:
 }
 
 /// Three PTOs to any address, as the packet left them.
-#[verifier::spinoff_prover]
 proof fn lemma_ptos_first(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, to: Addr, p: SpecPlain, ch: Seq<u8>)
     requires
         1 <= a.len() <= 2,
@@ -95,7 +94,6 @@ proof fn lemma_ptos_first(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, to:
 }
 
 /// The longest of them is that.
-#[verifier::spinoff_prover]
 proof fn lemma_longest_is(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, p: SpecPlain, ch: Seq<u8>)
     requires
         1 <= a.len() <= 2,
@@ -112,7 +110,6 @@ proof fn lemma_longest_is(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, p: 
 }
 
 /// Those of the address the connection is at are.
-#[verifier::spinoff_prover]
 proof fn lemma_three_is(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, p: SpecPlain, ch: Seq<u8>)
     requires
         1 <= a.len() <= 2,
@@ -160,7 +157,6 @@ proof fn lemma_longest_first(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>)
 }
 
 /// The closing period runs from the first act: every act of the turn has its time.
-#[verifier::spinoff_prover]
 proof fn lemma_period(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, p: SpecPlain, ch: Seq<u8>, read: u64, long: bool)
     requires
         1 <= a.len() <= 2,
@@ -384,7 +380,6 @@ proof fn lemma_period_time(h: Seq<Ev>, a: Seq<Act>, read: u64, later: u64)
 }
 
 /// The closing period is over at the last clock read.
-#[verifier::spinoff_prover]
 proof fn lemma_period_over(h: Seq<Ev>, cfg: SpecConfig, l: Life, p: SpecPlain, ch: Seq<u8>, read: u64, later: u64, pool: Seq<u8>, from: Addr,
     d: Seq<u8>, w: Seq<u8>)
     requires
@@ -412,7 +407,6 @@ proof fn lemma_period_end(h: Seq<Ev>, cfg: SpecConfig, l: Life)
     assert(l.acts.take(4) =~= a.push(l.acts[3]));
 }
 
-#[verifier::spinoff_prover]
 proof fn lemma_dropped(h: Seq<Ev>, cfg: SpecConfig, l: Life, p: SpecPlain, ch: Seq<u8>, read: u64, later: u64, pool: Seq<u8>, from: Addr,
     d: Seq<u8>, w: Seq<u8>)
     requires
@@ -442,7 +436,6 @@ proof fn lemma_gone_at_end(h: Seq<Ev>, a: Seq<Act>)
     }
 }
 
-#[verifier::spinoff_prover]
 proof fn lemma_parted_gone(h: Seq<Ev>, cfg: SpecConfig, l: Life, p: SpecPlain, ch: Seq<u8>, read: u64, later: u64, pool: Seq<u8>, from: Addr,
     d: Seq<u8>, w: Seq<u8>)
     requires
@@ -453,7 +446,6 @@ proof fn lemma_parted_gone(h: Seq<Ev>, cfg: SpecConfig, l: Life, p: SpecPlain, c
     lemma_gone_at_end(h, l.acts.take(4));
 }
 
-#[verifier::spinoff_prover]
 proof fn lemma_last_acts(h: Seq<Ev>, cfg: SpecConfig, l: Life)
     requires
         h.len() == 6 && h[5] is Clock,
@@ -472,7 +464,6 @@ proof fn lemma_last_acts(h: Seq<Ev>, cfg: SpecConfig, l: Life)
     lemma_last_act(h, cfg, l, l.acts.take(4), 6);
 }
 
-#[verifier::spinoff_prover]
 proof fn lemma_tick_act(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, at: int)
     requires
         a.len() > 0 && !(a.last() is Gone),
@@ -541,7 +532,6 @@ proof fn lemma_parted_tokens(h: Seq<Ev>, cfg: SpecConfig, l: Life, p: SpecPlain,
 }
 
 /// An act that is no datagram adds no frame sent.
-#[verifier::spinoff_prover]
 proof fn lemma_unsent_last(h: Seq<Ev>, a: Seq<Act>)
     requires
         a.len() > 0 && !(a.last() is Sent),
@@ -552,7 +542,6 @@ proof fn lemma_unsent_last(h: Seq<Ev>, a: Seq<Act>)
 }
 
 /// A datagram of one packet that holds a close only, sent when nothing was, is all that was sent.
-#[verifier::spinoff_prover]
 proof fn lemma_close_out(h: Seq<Ev>, a: Seq<Act>, q: quic::datagram::SpecOutPacket)
     requires
         a.len() > 0 && frames_out(h, a.drop_last()).len() == 0,
@@ -566,7 +555,6 @@ proof fn lemma_close_out(h: Seq<Ev>, a: Seq<Act>, q: quic::datagram::SpecOutPack
     assert(frames_of(ev_now(h[4]), ev_peer(h[4]), ps.drop_last()).len() == 0);
 }
 
-#[verifier::spinoff_prover]
 proof fn lemma_parted_out(h: Seq<Ev>, l: Life, q: quic::datagram::SpecOutPacket)
     requires
         l.acts.len() == 5,
@@ -725,6 +713,7 @@ proof fn lemma_parted_accounts(h: Seq<Ev>, cfg: SpecConfig, l: Life, ls: Seq<Lif
         h.len() == 6 && h[0] == (Ev::Start { cfg }),
         h[1] is Clock && h[2] is Rand && h[3] is Recv && h[4] is Sent && h[5] is Clock,
         woken_by(h, cfg, l),
+        born(l) == 3,
     ensures
         accounts(h, cfg, ls),
 {
@@ -734,11 +723,16 @@ proof fn lemma_parted_accounts(h: Seq<Ev>, cfg: SpecConfig, l: Life, ls: Seq<Lif
         reveal(crate::critic::get::whole::received_fine);
     }
     assert(takes(l.acts[2], 4));
+    assert(crate::critic::begun::one_a_turn(h) && born(l) == 3) by {
+        reveal(crate::critic::begun::one_a_turn);
+        assert forall|at: int| 0 <= at < h.len() && #[trigger] h[at] is Recv implies at >= 2 && h[at - 2] is Clock && h[at - 1] is Rand by {
+            assert(at == 3);
+        }
+    }
     crate::critic::get::whole::lemma_accounts_is(h, cfg, l, ls);
 }
 
 /// What the acts are, five of them, gives of the clauses that ask only that.
-#[verifier::spinoff_prover]
 proof fn lemma_parted_shape(h: Seq<Ev>, cfg: SpecConfig, l: Life, p: SpecPlain, ch: Seq<u8>, read: u64, later: u64, pool: Seq<u8>, from: Addr,
     d: Seq<u8>, w: Seq<u8>)
     requires

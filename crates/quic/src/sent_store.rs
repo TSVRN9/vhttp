@@ -646,7 +646,6 @@ impl SentStore {
     /// RFC 9002 §6.1: the records lost once `largest_acked` is acknowledged, at `now` with time threshold `delay`, split
     /// out as a batch in O(log n). They are a prefix: below `largest_acked - 2` every record is lost by the packet
     /// threshold, and of the two above it, send times ascend, so the time threshold takes a prefix too.
-    #[verifier::spinoff_prover]
     pub fn split_lost_b(&mut self, now: u64, delay: u64, Tracked(bud): Tracked<&mut Budget>) -> (r: Tree<SentRecord>)
         requires
             old(self).wf(),
@@ -700,7 +699,6 @@ impl SentStore {
 
     /// QC6CUT6-R2: the front record (the oldest in flight) split out as a batch of one in O(log n), for a full
     /// table's eviction; nothing else moves (no record is marked: none was acknowledged).
-    #[verifier::spinoff_prover]
     pub fn pop_front_b(&mut self, Tracked(bud): Tracked<&mut Budget>) -> (r: Tree<SentRecord>)
         requires
             old(self).wf(),
@@ -977,7 +975,6 @@ fn mark_join_b(a: Tree<SentRecord>, c: Tree<SentRecord>, Tracked(bud): Tracked<&
 }
 
 /// RFC 9002 §6.1: the store cut into its lost prefix and the rest (`split_lost_b`'s work).
-#[verifier::spinoff_prover]
 fn lost_split_b(t: Tree<SentRecord>, la: u64, now: u64, delay: u64, Tracked(bud): Tracked<&mut Budget>) -> (r: (
     Tree<SentRecord>,
     Tree<SentRecord>,

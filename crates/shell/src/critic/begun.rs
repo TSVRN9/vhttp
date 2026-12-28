@@ -95,7 +95,6 @@ pub proof fn lemma_crowded_by_strangers_rejects(h: Seq<Ev>, cfg: SpecConfig, ls:
     lemma_unbegun(h, cfg, ls, at);
 }
 
-#[verifier::spinoff_prover]
 proof fn lemma_strangers_only(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, at: int)
     requires
         forall|j: int| #[trigger] alive(h, ls, at).contains(j) ==> !shown(h, cfg, ls[j], at),
@@ -109,7 +108,6 @@ proof fn lemma_strangers_only(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, at: in
 }
 
 /// None of `client_met`'s arms.
-#[verifier::spinoff_prover]
 proof fn lemma_not_met(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, at: int)
     requires
         opens_conn(h, cfg, ls, at) && !ends_in_given(h, cfg, ls, at) && !unlucky_turn(h, ls, at),
@@ -176,6 +174,86 @@ pub proof fn lemma_stopped_at_boot_rejects(h: Seq<Ev>, cfg: SpecConfig, run: Seq
     ensures
         !run_ok(h, cfg, run, units),
 {
+}
+
+/// Each datagram of `h` is the first of its turn: it comes right after its turn's clock read and draw.
+#[verifier::opaque]
+pub open spec fn one_a_turn(h: Seq<Ev>) -> bool {
+    forall|at: int| 0 <= at < h.len() && #[trigger] h[at] is Recv ==> at >= 2 && h[at - 2] is Clock && h[at - 1] is Rand
+}
+
+proof fn lemma_tick_from(h: Seq<Ev>, c: int, at: int)
+    requires
+        0 <= c <= at < h.len(),
+        h[c] is Clock,
+    ensures
+        c <= crate::master::tick_of(h, at) <= at,
+    decreases at - c,
+{
+    if c < at && !(h[at] is Clock) {
+        lemma_tick_from(h, c, at - 1);
+    }
+}
+
+proof fn lemma_tick_under(h: Seq<Ev>, at: int)
+    requires
+        0 <= at,
+    ensures
+        crate::master::tick_of(h, at) <= at,
+    decreases at,
+{
+    if at > 0 && !(h[at] is Clock) {
+        lemma_tick_under(h, at - 1);
+    }
+}
+
+/// And of a history with no connection at all.
+pub proof fn lemma_turn_none(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>)
+    requires
+        ls.len() == 0,
+    ensures
+        born_turns(h, cfg, ls),
+{
+    reveal(born_turns);
+}
+
+/// And where no datagram came after the one that any connection began with.
+pub proof fn lemma_turn_last(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>)
+    requires
+        forall|j: int, at: int| 0 <= j < ls.len() && born(#[trigger] ls[j]) < at < h.len() ==> !(#[trigger] h[at] is Recv),
+    ensures
+        born_turns(h, cfg, ls),
+{
+    reveal(born_turns);
+    assert forall|at: int| 0 <= at < h.len() && #[trigger] h[at] is Recv implies born_turn_heard(h, cfg, ls, at) by {
+        assert forall|j: int| 0 <= j < ls.len() implies !born_with(h, #[trigger] ls[j], at) by {
+            if born(ls[j]) < at {
+                assert(!(h[at] is Recv));
+            }
+        }
+    }
+}
+
+/// So of such a history, in which every connection began with a datagram, `born_turns` asks nothing.
+pub proof fn lemma_turn_each(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>)
+    requires
+        one_a_turn(h),
+        forall|j: int| 0 <= j < ls.len() ==> 0 <= born(#[trigger] ls[j]) < h.len() && h[born(ls[j])] is Recv,
+    ensures
+        born_turns(h, cfg, ls),
+{
+    reveal(born_turns);
+    reveal(one_a_turn);
+    assert forall|at: int| 0 <= at < h.len() && #[trigger] h[at] is Recv implies born_turn_heard(h, cfg, ls, at) by {
+        assert forall|j: int| 0 <= j < ls.len() implies !born_with(h, #[trigger] ls[j], at) by {
+            let x = born(ls[j]);
+            if ls[j].acts.len() > 0 && x < at {
+                assert(x < at - 2);
+                lemma_tick_from(h, at - 2, at);
+                lemma_tick_under(h, x);
+            }
+        }
+    }
 }
 
 } // verus!

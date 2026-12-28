@@ -827,7 +827,6 @@ pub proof fn lemma_quits_done(
 
 /// The glue's cancel of a request whose response was refused: h3 lets go of our sending part, and the transport resets
 /// it.
-#[verifier::spinoff_prover]
 pub proof fn lemma_quits_cancel(
     c0: SpecConn,
     c1: SpecConn,

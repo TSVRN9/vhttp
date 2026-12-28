@@ -25,7 +25,6 @@ use crate::sent::RecFrame;
 verus! {
 
 /// What step `t` sent is among the packets sent, and no longer than a datagram.
-#[verifier::spinoff_prover]
 pub proof fn lemma_sent_in(r: LdRun, t: int) -> (x: int)
     requires
         ld_ok(r),
@@ -57,7 +56,6 @@ pub proof fn lemma_sent_in(r: LdRun, t: int) -> (x: int)
 }
 
 /// So for each packet sent; and an Initial or Handshake one is of CRYPTO alone.
-#[verifier::spinoff_prover]
 pub proof fn lemma_sent_of(r: LdRun, x: int)
     requires
         ld_ok(r),

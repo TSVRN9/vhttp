@@ -157,7 +157,6 @@ proof fn lemma_turned_owed(a: Seq<Act>, i: int, to: Addr, k: PacketKind)
 }
 
 /// So the life of an open slot owes the probes that it does without that act, wherever its client is.
-#[verifier::spinoff_prover]
 proof fn lemma_next_owed(h: Seq<Ev>, old: SpecServer, u: Unit, new: SpecServer, w: World, w2: World, fs: Seq<Seq<Act>>, c: ConnId)
     requires
         unit_at(h, old, u, new, w, w2),

@@ -185,7 +185,6 @@ pub proof fn lemma_grounds_more(h0: SpecH3, h1: SpecH3, rf: Map<u64, crate::api_
 }
 
 /// What h3 may stop reading the stream for in the events `f`, it may in the events `e` they begin.
-#[verifier::spinoff_prover]
 proof fn lemma_abort_more(f: Seq<SpecStreamEvent>, e: Seq<SpecStreamEvent>, g0: Seq<u64>, g1: Seq<u64>, x: u64, c: u64)
     requires
         rfc_h3_abort(why_trace(f, g0, x), x, rx_over(f) && f.last() is Data, c),
@@ -207,7 +206,6 @@ proof fn lemma_abort_more(f: Seq<SpecStreamEvent>, e: Seq<SpecStreamEvent>, g0: 
 }
 
 /// A reason in the events `f` is one in the events `e` they begin.
-#[verifier::spinoff_prover]
 pub proof fn lemma_why_more(f: Seq<SpecStreamEvent>, e: Seq<SpecStreamEvent>, g0: Grounds, g1: Grounds, x: u64, c: u64)
     requires
         reset_why(f, g0, x, c) || stop_why(f, g0, x, c),
