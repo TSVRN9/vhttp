@@ -6,6 +6,12 @@
 use vstd::prelude::*;
 
 use crate::settled::{clocked_ok, owes_none};
+#[cfg(verus_keep_ghost)]
+use crate::units_g::qsg_needs::{lemma_qsg_part, lemma_qsg_paths};
+#[cfg(verus_keep_ghost)]
+use quic::api_spec::conn_paths::{conn_paths, lemma_conn_paths};
+#[cfg(verus_keep_ghost)]
+use quictls::api_spec::qs_view::{qs_paths_same, stash_on_path};
 use crate::theorem::*;
 #[cfg(verus_keep_ghost)]
 use quic::api_spec::conn_api::route_spec;
@@ -16,6 +22,8 @@ use quic::api_spec::conn_vocab::unfold::{lemma_unfold_v_close_out, lemma_unfold_
 use quic::api_spec::ld_run::clamped;
 #[cfg(verus_keep_ghost)]
 use quic::api_spec::numbered::spent_all;
+#[cfg(verus_keep_ghost)]
+use quic::conn::{conn_stranded, conn_two_paths};
 use quic::datagram::PathId;
 use quic::h3s_event::AppEvent;
 #[cfg(verus_keep_ghost)]
@@ -52,9 +60,15 @@ pub open spec fn peer_end(c: SpecConn) -> bool {
     exists|n: int| 0 <= n < c.rx_log.len() && pkt_closes(#[trigger] c.rx_log[n])
 }
 
-/// The last packet it took has us retire connection IDs of the client's.
+/// The last packet it took has us retire connection IDs of the client's, and it has a second path, which the one ID that was left
+/// us may have gone to (`conn_stranded`).
 pub open spec fn retire_end(c: SpecConn) -> bool {
-    c.rx_log.len() > 0 && pkt_retires(c.rx_log.last())
+    c.rx_log.len() > 0 && pkt_retires(c.rx_log.last()) && conn_two_paths(c)
+}
+
+/// No path was forgotten.
+pub open spec fn paths_held(a: SpecConn, b: SpecConn) -> bool {
+    forall|p: PathId| #[trigger] a.paths.paths.has(p) ==> b.paths.paths.has(p)
 }
 
 /// Event `e` is a datagram that ends in `x`.
@@ -118,6 +132,21 @@ pub open spec fn timer_alone(a: SpecConn, now: u64) -> bool {
     ||| !(a.v_phase_spec() is Closed) && expired(a.paths.paths.path(a.paths.paths.active_spec()), clamped(now, a.now), a.v_pto_spec())
 }
 
+proof fn lemma_held_same(a: SpecQuicServer, b: SpecQuicServer)
+    requires
+        qs_paths_same(a, b),
+    ensures
+        paths_held(a.h3s.conn, b.h3s.conn),
+{
+    lemma_conn_paths(a.h3s.conn);
+    lemma_conn_paths(b.h3s.conn);
+    assert(a.v_conn_spec() == a.h3s.conn && b.v_conn_spec() == b.h3s.conn);
+    assert forall|p: PathId| #[trigger] a.h3s.conn.paths.paths.has(p) implies b.h3s.conn.paths.paths.has(p) by {
+        assert(conn_paths(a.h3s.conn).contains(p));
+        assert(conn_paths(b.h3s.conn).contains(p));
+    }
+}
+
 /// Over one call.
 pub proof fn lemma_state_call(h: Seq<Ev>, now: u64, x: Else, a: SpecConn, b: SpecConn, t: Option<Seq<u8>>, at: int, timer: bool)
     requires
@@ -126,6 +155,7 @@ pub proof fn lemma_state_call(h: Seq<Ev>, now: u64, x: Else, a: SpecConn, b: Spe
         conn_shut(a, b, now),
         t matches Some(y) ==> 0 <= at < h.len() && ends_with(h[at], y),
         timer && b.v_phase_spec() is Closed && !(a.v_phase_spec() is Closed) ==> timer_over(a, now),
+        a.v_phase_spec() is Closed ==> paths_held(a, b),
     ensures
         state_told(h, now, Else { timed: x.timed || timer && timer_alone(a, now) && b.v_phase_spec() is Closed, ..x }, b),
 {
@@ -147,11 +177,18 @@ pub proof fn lemma_state_call(h: Seq<Ev>, now: u64, x: Else, a: SpecConn, b: Spe
         assert(token_end(h, a) ==> token_end(h, b));
         assert(!peer_closed(a, b) && !last_retires(a, b));
     }
+    if a.v_phase_spec() is Closed && retire_end(a) {
+        let (p, q) = choose|p: PathId, q: PathId| #[trigger] a.paths.paths.has(p) && #[trigger] a.paths.paths.has(q) && p != q;
+        assert(b.paths.paths.has(p) && b.paths.paths.has(q));
+        assert(b.rx_log == a.rx_log);
+        assert(retire_end(b));
+    }
     if peer_closed(a, b) {
         assert(pkt_closes(b.rx_log[b.rx_log.len() - 1]));
     }
-    if last_retires(a, b) {
+    if last_retires(a, b) && conn_stranded(b) {
         assert(pkt_retires(b.rx_log[b.rx_log.len() - 1]));
+        assert(retire_end(b));
     }
     if let Some(y) = t {
         if token_told(b.rx_log, y) {
@@ -271,6 +308,8 @@ proof fn lemma_state_send(h: Seq<Ev>, x: Else, p: SpecQuicServer, now: u64, q: S
         state_told(h, now, x, q.h3s.conn),
 {
     lemma_over_transmit(p, now, q, to, b);
+    lemma_qsg_paths(p, q, if to is Some { to->Some_0 } else { 0 });
+    lemma_held_same(p, q);
     assert(call_at(p, q, now));
     lemma_shut(p, q, now);
     lemma_state_call(h, now, x, p.h3s.conn, q.h3s.conn, None, 0, false);
@@ -288,6 +327,13 @@ proof fn lemma_state_still(h: Seq<Ev>, now: u64, x: Else, p: SpecQuicServer, q: 
     assert(call_at(p, q, now));
     lemma_over_still(p, q, now);
     lemma_shut(p, q, now);
+    if shell_moved(p, q) {
+        lemma_qsg_paths(p, q, 0);
+    } else {
+        let end = choose|end: bool| #[trigger] part_step(p, end, now, q);
+        lemma_qsg_part(p, q, end, now);
+    }
+    lemma_held_same(p, q);
     lemma_state_call(h, now, x, p.h3s.conn, q.h3s.conn, None, 0, false);
 }
 
@@ -314,6 +360,10 @@ proof fn lemma_state_datagram(old: SpecServer, d: Seq<u8>, from: Addr, now: u64,
                 let (path, ev) = choose|path: PathId, ev: Seq<AppEvent>|
                     path_of(old.slots[c], from, path, new.slots[c]) && #[trigger] receive_step(p, d, path, now, rnd, q, ev);
                 lemma_over_receive(p, d, path, now, rnd, q, ev);
+                lemma_qsg_paths(p, q, path);
+                assert(paths_held(p.h3s.conn, q.h3s.conn)) by {
+                    assert(p.v_conn_spec() == p.h3s.conn && q.v_conn_spec() == q.h3s.conn);
+                }
                 assert(call_at(p, q, now));
                 lemma_shut(p, q, now);
                 if let Some(y) = tail_of(d) {
@@ -328,6 +378,8 @@ proof fn lemma_state_datagram(old: SpecServer, d: Seq<u8>, from: Addr, now: u64,
                 let t = d.subrange(d.len() - 16, d.len() as int);
                 let ev = choose|ev: Seq<AppEvent>| #[trigger] qs_reset_step(p, t, now, q, ev);
                 lemma_over_reset(p, t, now, q, ev);
+                lemma_qsg_paths(p, q, 0);
+                lemma_held_same(p, q);
                 assert(call_at(p, q, now));
                 lemma_shut(p, q, now);
                 assert(d.len() >= 16);
@@ -383,6 +435,7 @@ pub proof fn lemma_state_unit(old: SpecServer, u: Unit, new: SpecServer, c: Conn
         old.slots.contains_key(c),
         new.slots.contains_key(c),
         state_told(old.hist, old.last_now, x, old.slots[c].q.h3s.conn),
+        stash_on_path(old.slots[c].q),
     ensures
         state_told(new.hist, new.last_now, Else { held: x.held || holds_back(old, u, c), timed: x.timed || times_out(old, u, new, c), till: x.till, mute: x.mute }, new.slots[c].q.h3s.conn),
 {
@@ -428,6 +481,8 @@ proof fn lemma_state_timer(old: SpecServer, u: Unit, new: SpecServer, c: ConnId,
         timeout_step(old.slots[e].q, now, rnd.conn, new.slots[e].q, ev) && units_frame(old, new, Some(e));
     if e == c {
         lemma_over_timeout(p, now, rnd.conn, q, ev);
+        lemma_qsg_paths(p, q, 0);
+        lemma_held_same(p, q);
         assert(call_at(p, q, now));
         lemma_shut(p, q, now);
         lemma_state_call(new.hist, now, x, p.h3s.conn, q.h3s.conn, None, 0, true);
@@ -444,6 +499,7 @@ proof fn lemma_state_pump(old: SpecServer, u: Unit, new: SpecServer, c: ConnId, 
         old.slots.contains_key(c),
         new.slots.contains_key(c),
         state_told(new.hist, old.last_now, y, old.slots[c].q.h3s.conn),
+        stash_on_path(old.slots[c].q),
     ensures
         state_told(new.hist, new.last_now, y, new.slots[c].q.h3s.conn),
 {
@@ -454,6 +510,8 @@ proof fn lemma_state_pump(old: SpecServer, u: Unit, new: SpecServer, c: ConnId, 
         pump_step(old.slots[e].q, now, rnd, new.slots[e].q, ev, prog) && units_frame(old, new, Some(e));
     if e == c {
         lemma_over_pump(p, now, rnd, q, ev, prog);
+        lemma_qsg_paths(p, q, 0);
+        lemma_held_same(p, q);
         assert(call_at(p, q, now));
         lemma_shut(p, q, now);
         lemma_state_call(new.hist, now, y, p.h3s.conn, q.h3s.conn, None, 0, false);
@@ -472,6 +530,7 @@ proof fn lemma_state_other(old: SpecServer, u: Unit, new: SpecServer, c: ConnId,
         state_told(old.hist, old.last_now, x, old.slots[c].q.h3s.conn),
         state_told(old.hist, old.last_now, y, old.slots[c].q.h3s.conn),
         y == (Else { held: x.held, timed: x.timed || times_out(old, u, new, c), till: x.till, mute: x.mute }),
+        stash_on_path(old.slots[c].q),
     ensures
         state_told(new.hist, new.last_now, y, new.slots[c].q.h3s.conn),
 {
@@ -556,6 +615,19 @@ pub proof fn lemma_since_next(run: Seq<SpecServer>, units: Seq<Unit>, k: int, c:
     assert(stays(run, c, k, k + 1));
 }
 
+/// A datagram kept for its keys came on a path of the connection's (`slot_on_paths`).
+pub proof fn lemma_stash(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, i: int, c: ConnId)
+    requires
+        run_ok(h, cfg, run, units),
+        0 <= i < run.len(),
+        run[i].slots.contains_key(c),
+    ensures
+        stash_on_path(run[i].slots[c].q),
+{
+    crate::slot_paths::lemma_slots_on_paths(h, cfg, run, units, i);
+    reveal(crate::slot_paths::slots_on_paths);
+}
+
 /// Of a slot that was there, over one unit.
 #[verifier::spinoff_prover]
 proof fn lemma_over_next(run: Seq<SpecServer>, units: Seq<Unit>, i: int, c: ConnId)
@@ -565,6 +637,7 @@ proof fn lemma_over_next(run: Seq<SpecServer>, units: Seq<Unit>, i: int, c: Conn
         run[i].hist.is_prefix_of(run[i + 1].hist),
         run[i].slots.contains_key(c) && run[i + 1].slots.contains_key(c),
         over_ok(run, units, i, c),
+        stash_on_path(run[i].slots[c].q),
     ensures
         over_ok(run, units, i + 1, c),
 {
@@ -626,6 +699,7 @@ pub proof fn lemma_over(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units
         lemma_over(h, cfg, run, units, i, c);
         lemma_unit_of(h, cfg, run, units, i);
         if run[i].slots.contains_key(c) {
+            lemma_stash(h, cfg, run, units, i, c);
             lemma_over_next(run, units, i, c);
         } else {
             lemma_over_born(run, units, i, c);

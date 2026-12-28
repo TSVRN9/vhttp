@@ -330,6 +330,7 @@ proof fn lemma_idle_unit(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, unit
     lemma_unit_unrec(h, cfg, run, units, i, c);
     let (a, b) = (led_of(run, units, i).0.ls[j].acts, led_of(run, units, i + 1).0.ls[j].acts);
     let xs = b.skip(a.len() as int);
+    assert(old.slots.dom().contains(c));
     if u is Transmit {
         lemma_idle_transmit(h, cfg, run, units, i, c);
         assert(xs.len() == 0);
