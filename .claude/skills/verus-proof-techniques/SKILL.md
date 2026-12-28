@@ -697,3 +697,7 @@ it passed with one lemma for each source and the premises handed between them un
 - **A packed-flags word that decodes to a struct** (`flags_sum(class, flags) == *s`): the struct equality, not the per-bit facts, is what costs, and it grows fast
   with the fields. `h3::qpack::section_dec::pack` stood at 27% with 14 flags; a 15th bit in the same word timed out, also split into helper lemmas with every
   field asserted. A new flag as a field of the record beside the word cost nothing.
+
+## From cl-close-opened
+- **A quantifier over `clocks(h)[k] <= q < clocks(h)[k + 1]` triggered on `clocks(h)[k]` feeds itself** (the term at `k + 1` instantiates it again): a lemma that
+  only passes it on ran out with every other spec hidden. Name it in an opaque spec fn and reveal it where it is used (`shell::critic::busy::all_lucky`).
