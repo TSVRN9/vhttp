@@ -10,7 +10,6 @@ use quic::datagram::SpecOutPacket;
 
 verus! {
 
-#[verifier::spinoff_prover]
 proof fn lemma_act_home(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, at: int, ps: Seq<SpecOutPacket>, gens: Seq<nat>)
     requires
         act_ok(h, cfg, l, a, Act::Sent { at, ps, gens }),

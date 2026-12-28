@@ -51,7 +51,7 @@ use crate::rfc_close::*;
 #[cfg(verus_keep_ghost)]
 use crate::rfc_crypto::*;
 #[cfg(verus_keep_ghost)]
-use crate::rfc_tokens::{lemma_tokens_dgram, lemma_tokens_kept, lemma_tokens_new, tokens_given, tokens_moved};
+use crate::rfc_tokens::{lemma_tokens_dgram, lemma_tokens_kept, lemma_tokens_new, rets_below, tokens_given, tokens_moved};
 #[cfg(verus_keep_ghost)]
 use crate::streams::{end_counted, ends_counted, frame_held, is_stream_layer_frame};
 #[allow(unused_imports)]
@@ -1382,6 +1382,8 @@ pub proof fn lemma_rx_logged(old: SpecConn, new: SpecConn, path: PathId, len: us
             if let Some((_, h)) = err {
                 unfold::lemma_unfold_v_refused_new(new, old, ps, took, h);
                 unfold::lemma_unfold_v_refused_new(new2, old, ps, took, h);
+                unfold::lemma_unfold_v_live(new, h.kind);
+                unfold::lemma_unfold_v_live(new2, h.kind);
             }
         }
         l
@@ -1702,8 +1704,27 @@ proof fn lemma_judged_after(p: Ends, g: Seq<RxFr>, log: Seq<SpecOutDatagram>, a:
     }
 }
 
+/// Open, what is sent retires nothing but what the client's Retire Prior To covers (`rets_tied`).
+pub proof fn lemma_rets_below(v: SpecConn)
+    requires
+        conn_tied(v),
+    ensures
+        v.v_phase_spec() is Open ==> rets_below(v.out_log, v.cids.peer_cids),
+{
+    if v.v_phase_spec() is Open {
+        reveal(q_tied);
+        reveal(cids_tied);
+        reveal(crate::rfc_cids::rets_tied);
+        reveal(rets_below);
+        let (s, q) = (log_frames(v.out_log), v.cids.peer_cids);
+        assert forall|x: u64| #[trigger] s.contains(SpecFrame::RetireConnectionId(x)) implies x < q.largest_rpt_spec() by {
+            let i = choose|i: int| 0 <= i < s.len() && s[i] == SpecFrame::RetireConnectionId(x);
+            assert(s[i] matches SpecFrame::RetireConnectionId(y) && y == x);
+        }
+    }
+}
+
 /// `on_datagram`: the frames taken are judged as the RFCs say, and the next frame after them will be.
-#[verifier::spinoff_prover]
 pub proof fn lemma_dgram_tied(old: SpecConn, new: SpecConn, path: PathId, len: usize, now: u64, ps: Seq<SpecPlain>, err: Option<(u64, SpecPlain)>) -> (j: Option<int>)
     requires
         new.cids.tokens_registered == old.cids.tokens_registered,
@@ -1722,6 +1743,7 @@ pub proof fn lemma_dgram_tied(old: SpecConn, new: SpecConn, path: PathId, len: u
         conn_frames_lawful(old, new, error_code_v(err)),
         conn_tied(new),
 {
+    lemma_rets_below(old);
     lemma_tokens_dgram(old, new, path, len, now, ps, err);
     if ps.len() == 0 {
         lemma_dgram_tied_empty(old, new, path, len, now, ps, err);
@@ -1738,7 +1760,6 @@ pub proof fn lemma_dgram_tied(old: SpecConn, new: SpecConn, path: PathId, len: u
 }
 
 /// `lemma_dgram_tied` of a datagram with no packet opened.
-#[verifier::spinoff_prover]
 proof fn lemma_dgram_tied_empty(old: SpecConn, new: SpecConn, path: PathId, len: usize, now: u64, ps: Seq<SpecPlain>, err: Option<(u64, SpecPlain)>)
     requires
         tokens_given(new),
@@ -1813,7 +1834,6 @@ pub open spec fn conn_closed_why(old: SpecConn, new: SpecConn, path: PathId, len
             && new.v_refused_new(old, ps, took, (err->0).1) && crate::conn::first_fits(old, len, (err->0).1)
 }
 
-#[verifier::spinoff_prover]
 pub proof fn lemma_closed_why(old: SpecConn, new: SpecConn, path: PathId, len: usize, now: u64, ps: Seq<SpecPlain>, err: Option<(u64, SpecPlain)>)
     requires
         new.v_now_spec() == rx_time(old, now),
@@ -1838,7 +1858,6 @@ pub proof fn lemma_closed_why(old: SpecConn, new: SpecConn, path: PathId, len: u
     }
 }
 
-#[verifier::spinoff_prover]
 proof fn lemma_closed_why_by(old: SpecConn, new: SpecConn, path: PathId, len: usize, now: u64, ps: Seq<SpecPlain>, err: Option<(u64, SpecPlain)>, took: Seq<bool>)
     requires
         new.v_now_spec() == rx_time(old, now),
@@ -1945,7 +1964,6 @@ proof fn lemma_dgram_tied_ended(old: SpecConn, new: SpecConn, path: PathId, len:
 }
 
 /// `lemma_dgram_tied` where every packet was gone through.
-#[verifier::spinoff_prover]
 proof fn lemma_dgram_tied_all(old: SpecConn, new: SpecConn, path: PathId, len: usize, now: u64, ps: Seq<SpecPlain>, err: Option<(u64, SpecPlain)>,
     v0: SpecConn, n: int, v: SpecConn, a: Seq<RxPkt>)
     requires
@@ -2015,6 +2033,7 @@ pub proof fn lemma_kept_tied(old: SpecConn, new: SpecConn)
     ensures
         conn_tied(new),
 {
+    lemma_rets_below(old);
     lemma_tokens_kept(old, new);
     if new.v_phase_spec() is Open {
         lemma_got_same(old, new);
@@ -2125,6 +2144,7 @@ pub proof fn lemma_still_tied(old: SpecConn, new: SpecConn)
     ensures
         conn_tied(new),
 {
+    lemma_rets_below(old);
     lemma_tokens_kept(old, new);
     if new.v_phase_spec() is Open {
         lemma_got_same(old, new);
@@ -2316,6 +2336,7 @@ pub proof fn lemma_unsent_tied(old: SpecConn, new: SpecConn)
     ensures
         conn_tied(new),
 {
+    lemma_rets_below(old);
     lemma_tokens_kept(old, new);
     if new.v_phase_spec() is Open {
         lemma_got_same(old, new);
@@ -2347,6 +2368,71 @@ pub proof fn lemma_unsent_tied(old: SpecConn, new: SpecConn)
         if let (Some(t), Some(t2)) = (old.streams.streams, new.streams.streams) {
             lemma_tied_sent(p.us, g, log_frames(log), t, t2, new.polled);
             assert(log_frames(log) + new.polled =~= log_frames(log));
+        }
+    }
+}
+
+/// Packets whose frames are all closes retire nothing.
+proof fn lemma_closes_retire_none(ps: Seq<SpecOutPacket>, x: u64)
+    requires
+        forall|i: int, j: int| 0 <= i < ps.len() && 0 <= j < ps[i].frames.len() ==> #[trigger] ps[i].frames[j] is ConnectionClose,
+    ensures
+        !sent_frames(ps).contains(SpecFrame::RetireConnectionId(x)),
+    decreases ps.len(),
+{
+    let f = SpecFrame::RetireConnectionId(x);
+    if ps.len() > 0 {
+        let (p, last) = (ps.drop_last(), ps.last().frames);
+        assert forall|i: int, j: int| 0 <= i < p.len() && 0 <= j < p[i].frames.len() implies #[trigger] p[i].frames[j] is ConnectionClose by {
+            assert(p[i] == ps[i]);
+        }
+        lemma_closes_retire_none(p, x);
+        let s = sent_frames(p);
+        assert forall|k: int| 0 <= k < (s + last).len() implies (s + last)[k] != f by {
+            if k < s.len() {
+                assert(s.contains(s[k]));
+            } else {
+                assert(ps[ps.len() - 1].frames[k - s.len()] is ConnectionClose);
+            }
+        }
+    }
+}
+
+/// A datagram that closes retires nothing.
+proof fn lemma_close_retires(v: SpecConn, d: SpecOutDatagram)
+    requires
+        crate::api_spec::p9c::close_carries(v, d),
+    ensures
+        forall|x: u64| !(#[trigger] sent_frames(d.packets).contains(SpecFrame::RetireConnectionId(x))),
+{
+    assert forall|i: int, j: int| 0 <= i < d.packets.len() && 0 <= j < d.packets[i].frames.len() implies #[trigger] d.packets[i].frames[j] is ConnectionClose by {
+    }
+    assert forall|x: u64| !(#[trigger] sent_frames(d.packets).contains(SpecFrame::RetireConnectionId(x))) by {
+        lemma_closes_retire_none(d.packets, x);
+    }
+}
+
+/// What goes out once it has ended retires nothing: the log has the RETIRE_CONNECTION_ID frames it had.
+proof fn lemma_sent_retires_none(old: SpecConn, new: SpecConn, d: SpecOutDatagram)
+    requires
+        crate::api_spec::p9c::close_carries(old, d),
+        new.out_log == old.out_log.push(d),
+    ensures
+        forall|x: u64| #[trigger] log_frames(new.out_log).contains(SpecFrame::RetireConnectionId(x))
+            ==> log_frames(old.out_log).contains(SpecFrame::RetireConnectionId(x)),
+{
+    lemma_close_retires(old, d);
+    assert(new.out_log.drop_last() =~= old.out_log);
+    assert(log_frames(new.out_log) == log_frames(old.out_log) + sent_frames(d.packets));
+    assert forall|x: u64| #[trigger] log_frames(new.out_log).contains(SpecFrame::RetireConnectionId(x)) implies log_frames(old.out_log).contains(SpecFrame::RetireConnectionId(x)) by {
+        let f = SpecFrame::RetireConnectionId(x);
+        let (l, sent) = (log_frames(old.out_log), sent_frames(d.packets));
+        let k = choose|k: int| 0 <= k < (l + sent).len() && (l + sent)[k] == f;
+        if k < l.len() {
+            assert(l[k] == f);
+        } else {
+            assert(sent[k - l.len()] == f);
+            assert(sent.contains(f));
         }
     }
 }
@@ -2384,6 +2470,10 @@ pub proof fn lemma_sent_tied(old: SpecConn, new: SpecConn, d: SpecOutDatagram)
     ensures
         conn_tied(new),
 {
+    lemma_rets_below(old);
+    if !(new.v_phase_spec() is Open) {
+        lemma_sent_retires_none(old, new, d);
+    }
     lemma_tokens_kept(old, new);
     if new.v_phase_spec() is Open {
         lemma_got_same(old, new);

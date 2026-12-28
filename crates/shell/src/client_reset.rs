@@ -32,6 +32,9 @@ use quictls::api_spec::qs_credit::plain_frames;
 use quictls::api_spec::qs_link::{pkts_told, rx_pkts};
 use quictls::api_spec::qs_step::receive_step;
 use quictls::api_spec::qs_view::SpecQuicServer;
+use quictls::api_spec::qs_acts::got_pkts;
+use quictls::glue::TlsCall;
+use quic::datagram::SpecPlain;
 use quictls::resets::{lemma_receive_drained, lemma_reset_drained, quiet, tail_of};
 
 verus! {
@@ -104,7 +107,6 @@ proof fn lemma_times_in(fs: Seq<Fr>, f: SpecFrame) -> (i: int)
 }
 
 /// The connection `q`, whose logs are the acts `a`, was told the token `t`: the acts have it as `is_reset_to` does.
-#[verifier::spinoff_prover]
 pub proof fn lemma_token_acts(h: Seq<Ev>, a: Seq<Act>, q: SpecQuicServer, d: Seq<u8>)
     requires
         bare(frames_in(h, a)) == rx_specs(rx_of(q.h3s.conn.rx_log)),
@@ -140,8 +142,105 @@ pub proof fn lemma_token_acts(h: Seq<Ev>, a: Seq<Act>, q: SpecQuicServer, d: Seq
     assert(is_reset_to(h, a, d, to));
 }
 
-/// So they do before the `Reset` that ends them.
+/// Where frame `k` of `plain_frames(ps)` comes from.
+proof fn lemma_plain_from(ps: Seq<SpecPlain>, k: int) -> (x: (int, int))
+    requires
+        0 <= k < plain_frames(ps).len(),
+    ensures
+        0 <= x.0 < ps.len(),
+        0 <= x.1 < ps[x.0].frames.len(),
+        ps[x.0].frames[x.1] == plain_frames(ps)[k],
+    decreases ps.len(),
+{
+    let b = ps.drop_last();
+    if k < plain_frames(b).len() {
+        let x = lemma_plain_from(b, k);
+        assert(b[x.0] == ps[x.0]);
+        x
+    } else {
+        (ps.len() - 1, k - plain_frames(b).len())
+    }
+}
+
+/// The packets taken before entry `n` of the log `x`, which takes one, are the first of those it took, and not all.
+proof fn lemma_got_before(x: Seq<TlsCall>, n: int)
+    requires
+        0 <= n < x.len(),
+        x[n] is Got,
+    ensures
+        got_pkts(x.take(n)).len() < got_pkts(x).len(),
+        got_pkts(x.take(n)).is_prefix_of(got_pkts(x)),
+    decreases x.len(),
+{
+    let b = x.drop_last();
+    if n == x.len() - 1 {
+        assert(b =~= x.take(n));
+    } else {
+        assert(b[n] == x[n]);
+        assert(b.take(n) =~= x.take(n));
+        lemma_got_before(b, n);
+    }
+}
+
+/// A connection that has ended, whose logs are the acts `a`, still looks for the token at the end of `d`: the acts have it as
+/// `is_held_to` does (RFC 9000 §10.3.1).
 #[verifier::spinoff_prover]
+pub proof fn lemma_held_acts(h: Seq<Ev>, a: Seq<Act>, q: SpecQuicServer, d: Seq<u8>)
+    requires
+        bare(frames_in(h, a)) == plain_frames(rx_pkts(q.h3s.conn)),
+        got_pkts(raw(h, a)) == rx_pkts(q.h3s.conn),
+        sents(a) == sent_log(q),
+        d.len() >= 21,
+        quic::api::conn::conn_inv(q.h3s.conn),
+        q.h3s.conn.v_reset_matches(d.skip(d.len() - 16)),
+        !(q.h3s.conn.v_phase_spec() is Open),
+    ensures
+        exists|to: Addr| #[trigger] is_held_to(h, a, d, to),
+{
+    let (v, t, fs) = (q.h3s.conn, d.skip(d.len() - 16), frames_in(h, a));
+    let (ps, out) = (rx_pkts(v), v.out_log);
+    quic::api_spec::conn_vocab::unfold::lemma_unfold_v_out_log(v);
+    let (i, j, s, c) = quic::rfc_tokens::lemma_held_given(v, t);
+    assert(ps[i] == v.rx_log[i].p);
+    let g = quictls::drawn::lemma_frame_in(ps, i, j);
+    assert(bare(fs)[g] == fs[g].f);
+    lemma_out_log(h, a, out);
+    assert(!retired_by_end(h, a, s)) by {
+        let f = SpecFrame::RetireConnectionId(s);
+        if times_in(frames_out(h, a), f) > 0 {
+            let k = lemma_times_in(frames_out(h, a), f);
+            assert(bare(frames_out(h, a))[k] == f);
+            assert(false);
+        }
+        if exists|n: int| 0 <= n < a.len() && (#[trigger] a[n]) is Opened && told_below(h, a.take(n), s) {
+            let n = choose|n: int| 0 <= n < a.len() && (#[trigger] a[n]) is Opened && told_below(h, a.take(n), s);
+            let early = frames_in(h, a.take(n));
+            let k = choose|k: int| 0 <= k < early.len() && ((#[trigger] early[k]).f matches SpecFrame::NewConnectionId { retire_prior_to, .. }
+                && s < retire_prior_to);
+            lemma_in_raw(h, a.take(n));
+            assert(raw(h, a.take(n)) =~= raw(h, a).take(n));
+            assert(raw(h, a)[n] == raw1(h, a[n]));
+            lemma_got_before(raw(h, a), n);
+            let p = got_pkts(raw(h, a).take(n));
+            assert(bare(early)[k] == early[k].f);
+            let (i2, j2) = lemma_plain_from(p, k);
+            assert(p[i2] == ps[i2]);
+            let l = quic::rfc_tokens::whole_log(v);
+            assert(l == v.rx_log.drop_last());
+            assert(l[i2].p == ps[i2]);
+            assert(quic::conn::frame_retires_below(l[i2].p.frames[j2], s));
+            assert(false);
+        }
+    }
+    let x = choose|x: int| 0 <= x < out.len() && (#[trigger] out[x]).packets.len() > 0 && out[x].packets[0].dcid == c;
+    assert(sent_log(q)[x] == out[x].packets);
+    let n = lemma_sent_act(a, x);
+    let to = ev_peer(h[a[n]->Sent_at]);
+    assert(sent_with(h, a[n], c, to));
+    assert(is_held_to(h, a, d, to));
+}
+
+/// So they do before the `Reset` that ends them.
 proof fn lemma_reset_right(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, n: int, q: SpecQuicServer)
     requires
         l.acts == a.push(Act::Reset { at: n }),
@@ -168,7 +267,6 @@ proof fn lemma_reset_right(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, n:
 // =====================================================================================================================
 
 /// A life there was when the turn began had the turn's clock read last.
-#[verifier::spinoff_prover]
 proof fn lemma_turn_tick(h: Seq<Ev>, l: Life, c: int)
     requires
         ticks_ok(h, l),
@@ -195,7 +293,6 @@ proof fn lemma_turn_tick(h: Seq<Ev>, l: Life, c: int)
 }
 
 /// The datagram that comes in the turn that drew `h0[r]`, for a life begun before it.
-#[verifier::spinoff_prover]
 proof fn lemma_reset_turn(h: Seq<Ev>, h0: Seq<Ev>, h1: Seq<Ev>, l: Life, a: Seq<Act>, r: int)
     requires
         h1.is_prefix_of(h),
@@ -277,7 +374,6 @@ proof fn lemma_unit_reset(old: SpecServer, u: Unit, new: SpecServer, c: ConnId)
 }
 
 /// A `Reset` among what a unit's end says of a connection is all of it.
-#[verifier::spinoff_prover]
 proof fn lemma_said_reset(p: Option<SpecQuicServer>, q: SpecQuicServer, a: Seq<Act>, at: Option<int>, i: int)
     requires
         0 <= i < said_acts(p, q, a, at).len(),
@@ -293,8 +389,7 @@ proof fn lemma_said_reset(p: Option<SpecQuicServer>, q: SpecQuicServer, a: Seq<A
 }
 
 /// What life `j` said at the unit's end, after the acts it had.
-#[verifier::spinoff_prover]
-proof fn lemma_said_of(old: SpecServer, new: SpecServer, m: World, j: int)
+pub proof fn lemma_said_of(old: SpecServer, new: SpecServer, m: World, j: int)
     requires
         0 <= j < m.ls.len(),
     ensures
@@ -318,7 +413,6 @@ proof fn lemma_one_more(z: Seq<Act>, b: Seq<Act>, xs: Seq<Act>, x: Act, i: int)
 }
 
 /// A `Reset` that the end of a unit added.
-#[verifier::spinoff_prover]
 proof fn lemma_ended_reset(old: SpecServer, new: SpecServer, m: World, j: int, i: int) -> (c: ConnId)
     requires
         0 <= j < m.ls.len(),
@@ -340,7 +434,6 @@ proof fn lemma_ended_reset(old: SpecServer, new: SpecServer, m: World, j: int, i
 }
 
 /// What a unit did to the connections is no `Reset`.
-#[verifier::spinoff_prover]
 proof fn lemma_moved_none(old: SpecServer, u: Unit, new: SpecServer, w: World, j: int, i: int)
     requires
         world_ok(old, w),
@@ -436,7 +529,6 @@ proof fn lemma_prefixed(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units
 }
 
 /// The life of slot `c` is what its connection's logs say.
-#[verifier::spinoff_prover]
 proof fn lemma_slot_acts(h: Seq<Ev>, s: SpecServer, w: World, c: ConnId)
     requires
         sends_told(s, w),
@@ -474,7 +566,6 @@ pub open spec fn life_like(h: Seq<Ev>, s: SpecServer, l: Life, q: SpecQuicServer
     &&& s.hist[born(l)] is Recv
 }
 
-#[verifier::spinoff_prover]
 proof fn lemma_view_sends(run: Seq<SpecServer>, units: Seq<Unit>, k: int)
     requires
         led_at(run, units, k),
@@ -484,7 +575,6 @@ proof fn lemma_view_sends(run: Seq<SpecServer>, units: Seq<Unit>, k: int)
     reveal(led_at);
 }
 
-#[verifier::spinoff_prover]
 pub proof fn lemma_view_told(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, k: int, c: ConnId)
     requires
         server_ok_run(h, cfg, run, units),
@@ -574,7 +664,6 @@ proof fn lemma_led_reset(old: SpecServer, u: Unit, new: SpecServer, p: (int, int
 }
 
 /// What the new view says of the life that a `Reset` ended.
-#[verifier::spinoff_prover]
 proof fn lemma_added_right(h: Seq<Ev>, old: SpecServer, u: Unit, new: SpecServer, w: World, w2: World, c: ConnId, j: int, i: int, r: int)
     requires
         reset_added(old, u, new, w, w2, c, j, i),
@@ -690,7 +779,6 @@ proof fn lemma_held_act(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units
 }
 
 /// No datagram resets two, one unit on.
-#[verifier::spinoff_prover]
 proof fn lemma_held_pairs(h: Seq<Ev>, old: SpecServer, u: Unit, w: World, n2: int, w2: World)
     requires
         all_held(h, old.hist.len() as int, w),
@@ -735,7 +823,6 @@ proof fn lemma_held_unit(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, unit
     lemma_held_pairs(h, run[k], units[k], w, n2, w2);
 }
 
-#[verifier::spinoff_prover]
 proof fn lemma_held_upto(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, k: int)
     requires
         server_ok_run(h, cfg, run, units),

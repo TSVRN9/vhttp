@@ -125,7 +125,6 @@ spec fn of_packets(act: LdAct) -> bool {
     act is Sent || act is Named || act is Number || act is Discard
 }
 
-#[verifier::spinoff_prover]
 proof fn lemma_read_sent(a: LdState, act: LdAct, b: LdState, k: PacketKind)
     requires
         ld_step(a, act, b),
@@ -137,7 +136,6 @@ proof fn lemma_read_sent(a: LdState, act: LdAct, b: LdState, k: PacketKind)
 {
 }
 
-#[verifier::spinoff_prover]
 proof fn lemma_read_detect(a: LdState, act: LdAct, b: LdState, k: PacketKind)
     requires
         ld_step(a, act, b),
@@ -148,7 +146,6 @@ proof fn lemma_read_detect(a: LdState, act: LdAct, b: LdState, k: PacketKind)
 {
 }
 
-#[verifier::spinoff_prover]
 proof fn lemma_read_rec(a: LdState, act: LdAct, b: LdState, k: PacketKind)
     requires
         ld_step(a, act, b),
@@ -159,7 +156,6 @@ proof fn lemma_read_rec(a: LdState, act: LdAct, b: LdState, k: PacketKind)
 {
 }
 
-#[verifier::spinoff_prover]
 proof fn lemma_read_run(a: LdState, act: LdAct, b: LdState, k: PacketKind)
     requires
         ld_step(a, act, b),

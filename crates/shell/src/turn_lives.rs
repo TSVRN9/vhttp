@@ -109,7 +109,6 @@ proof fn lemma_one_tick(h: Seq<Ev>, l: Life, at: int, i: int)
 }
 
 /// The clock read is an act of each life that a slot leads.
-#[verifier::spinoff_prover]
 proof fn lemma_tick_on(old: SpecServer, u: Unit, new: SpecServer, p: (int, int), r: Led, j: int)
     requires
         u matches Unit::Observe { e } && e is Clock,
@@ -297,7 +296,6 @@ proof fn lemma_table_known(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, un
 }
 
 /// A connection ID that a connection drew by view `k` was drawn before the event after it.
-#[verifier::spinoff_prover]
 proof fn lemma_drawn_known(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, k: int, c: ConnId, x: Seq<u8>)
     requires
         server_ok_run(h, cfg, run, units),
@@ -337,7 +335,6 @@ proof fn lemma_made_before(s: Seq<Ev>, h: Seq<Ev>, x: Seq<u8>, y: (int, int))
 }
 
 /// Too few candidates fresh to a table whose IDs were known when the turn drew are too few fresh to the history.
-#[verifier::spinoff_prover]
 proof fn lemma_few_known(h: Seq<Ev>, ls: Seq<Life>, at: int, p: Seq<u8>, t: quic::route::SpecTable)
     requires
         forall|a: int| 0 <= a < n_cands() && find_key(t.cids, cand(p, a)) is Some ==> id_known(h, ls, at, #[trigger] cand(p, a)),

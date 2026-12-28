@@ -209,7 +209,6 @@ pub open spec fn begun_as(w: World, ls: Seq<Life>) -> bool {
 }
 
 /// What was there at a view stays.
-#[verifier::spinoff_prover]
 pub proof fn lemma_begun_at(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ls: Seq<Life>, k: int, m: int)
     requires
         server_ok_run(h, cfg, run, units),
@@ -232,7 +231,7 @@ pub proof fn lemma_begun_at(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, u
 }
 
 /// Of a connection whose HTTP/3 runs.
-proof fn lemma_control_out(h: Seq<Ev>, cfg: SpecConfig, l: Life, q: SpecQuicServer)
+pub proof fn lemma_control_out(h: Seq<Ev>, cfg: SpecConfig, l: Life, q: SpecQuicServer)
     requires
         known(h, cfg, l, q),
         q.h3s.started,
@@ -432,7 +431,6 @@ proof fn lemma_probe_none(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, unt
 {
 }
 
-#[verifier::spinoff_prover]
 proof fn lemma_keys_gone(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, k: PacketKind)
     requires
         settled_in(h, cfg, l, a),
@@ -444,7 +442,6 @@ proof fn lemma_keys_gone(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, k: P
 }
 
 /// The keys of the handshake are gone with it, so are its CRYPTO data and its probes.
-#[verifier::spinoff_prover]
 proof fn lemma_crypto_paid(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, until: Option<u64>, d: Duty)
     requires
         settled_in(h, cfg, l, a),
@@ -453,17 +450,29 @@ proof fn lemma_crypto_paid(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, un
         !debt(h, cfg, l, a, until, d),
 {
     hide(debt);
+    assert forall|k: PacketKind| !(k is OneRtt) implies #[trigger] discarded(h, cfg, l, a, k) by {
+        lemma_keys_gone(h, cfg, l, a, k);
+    }
+    lemma_crypto_free(h, cfg, l, a, until, d);
+}
+
+/// ... of any client, once those keys are gone.
+#[verifier::spinoff_prover]
+pub proof fn lemma_crypto_free(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, until: Option<u64>, d: Duty)
+    requires
+        forall|k: PacketKind| !(k is OneRtt) ==> #[trigger] discarded(h, cfg, l, a, k),
+        past_handshake(h, cfg, l, a, d),
+    ensures
+        !debt(h, cfg, l, a, until, d),
+{
+    hide(debt);
     lemma_no_tickets(h, cfg, l, a);
     match d {
         Duty::Crypto(k, o) => {
-            if !(k is OneRtt) {
-                lemma_keys_gone(h, cfg, l, a, k);
-            }
             lemma_crypto_unowed(h, cfg, l, a, k, o);
             lemma_crypto_none(h, cfg, l, a, until, k, o);
         },
         Duty::Probe(k, n) => {
-            lemma_keys_gone(h, cfg, l, a, k);
             lemma_probe_none(h, cfg, l, a, until, k, n);
         },
         _ => {},
@@ -485,7 +494,6 @@ proof fn lemma_control_paid(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, u
 }
 
 /// No challenge is owed to the path the client is on, or to one it left.
-#[verifier::spinoff_prover]
 proof fn lemma_none_left(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, x: Addr)
     requires
         settled_in(h, cfg, l, a),

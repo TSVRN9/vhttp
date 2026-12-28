@@ -158,7 +158,6 @@ use quic::rfc_cids::*;
 verus! {
 
 /// A frame in a packet that recovery holds, or in one acknowledged: a packet not lost says it.
-#[verifier::spinoff_prover]
 pub proof fn lemma_stays_kept(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<SpecServer>, units: Seq<Unit>, k: int, c: ConnId, x: Addr, g: RecFrame)
     requires
         server_ok_run(h, cfg, run, units),
@@ -227,31 +226,18 @@ proof fn lemma_retire_carried(h: Seq<Ev>, a: Seq<Act>, seq: u64)
     assert(p(fo[i]));
 }
 
-/// Those on their way are among those said.
-pub proof fn lemma_out_said(h: Seq<Ev>, cfg: SpecConfig, a: Seq<Act>)
-    ensures
-        retires_out(h, cfg, a) ==> retires_said(h, cfg, a),
-{
-    reveal(retires_out);
-    reveal(retires_said);
-    let g = told_seqs(frames_in(h, a));
-    let x = g.filter(|q: int| carried_by(h, a, |x: Fr| x.f == SpecFrame::RetireConnectionId(q as u64)) && !retire_acked(h, a, q as u64));
-    let y = g.filter(|q: int| carried_by(h, a, |x: Fr| x.f == SpecFrame::RetireConnectionId(q as u64)));
-    vstd::set_lib::lemma_len_subset(x, y);
-}
-
-/// The IDs `u`, each told to be retired and each with a RETIRE_CONNECTION_ID in a packet not lost, are enough.
+/// The IDs `u`, each told to be retired and each with a RETIRE_CONNECTION_ID on its way, are enough.
 #[verifier::spinoff_prover]
-proof fn lemma_many_said(h: Seq<Ev>, cfg: SpecConfig, a: Seq<Act>, u: Seq<u64>)
+proof fn lemma_many_out(h: Seq<Ev>, cfg: SpecConfig, a: Seq<Act>, u: Seq<u64>)
     requires
         u.no_duplicates(),
         u.len() >= 2 * cfg.params@.active_connection_id_limit,
-        forall|s: u64| #[trigger] u.contains(s) ==> told_to_retire(frames_in(h, a), s) && carried_by(h, a, |x: Fr| x.f == SpecFrame::RetireConnectionId(s)),
+        forall|s: u64| #[trigger] u.contains(s) ==> told_to_retire(frames_in(h, a), s) && flies_with(h, a, |x: Fr| x.f == SpecFrame::RetireConnectionId(s)),
     ensures
-        retires_said(h, cfg, a),
+        retires_out(h, cfg, a),
 {
-    reveal(retires_said);
-    let y = told_seqs(frames_in(h, a)).filter(|q: int| carried_by(h, a, |x: Fr| x.f == SpecFrame::RetireConnectionId(q as u64)));
+    reveal(retires_out);
+    let y = told_seqs(frames_in(h, a)).filter(|q: int| flies_with(h, a, |x: Fr| x.f == SpecFrame::RetireConnectionId(q as u64)));
     let w = u.map_values(|s: u64| s as int);
     assert(w.no_duplicates()) by {
         assert forall|i: int, j: int| 0 <= i < w.len() && 0 <= j < w.len() && i != j implies w[i] != w[j] by {
@@ -266,8 +252,41 @@ proof fn lemma_many_said(h: Seq<Ev>, cfg: SpecConfig, a: Seq<Act>, u: Seq<u64>)
     vstd::set_lib::lemma_len_subset(w.to_set(), y);
 }
 
-/// A connection with nothing it owes to send: each ID that the client asked for counts as retired, or as many as `u` wait for the client.
+/// An ID whose retirement waits for its acknowledgment by the server's count has a RETIRE_CONNECTION_ID on its way.
 #[verifier::spinoff_prover]
+proof fn lemma_waiting_flies(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<SpecServer>, units: Seq<Unit>, k: int, c: ConnId, x: Addr, seq: u64)
+    requires
+        server_ok_run(h, cfg, run, units),
+        0 <= k <= units.len(),
+        tps_as(led_of(run, units, k).0, ls),
+        led_of(run, units, k).0.who.contains_key(c),
+        run[k].slots[c].q.h3s.conn.v_phase_spec() is Open,
+        stayed(h, led_of(run, units, k).0, led_of(run, units, k).0.who[c], x),
+        slot_done(run[k].slots[c].q),
+        crate::dropped::slot_sound(run[k].slots[c].q),
+        run[k].slots[c].q.h3s.conn.cids.peer_cids.retire_unacked_spec().contains(seq),
+    ensures
+        flies_with(h, whole_of(run, units, k)[led_of(run, units, k).0.who[c]], |y: Fr| y.f == SpecFrame::RetireConnectionId(seq)),
+{
+    hide(server_ok_run);
+    let (w, fs, s) = (led_of(run, units, k).0, whole_of(run, units, k), run[k]);
+    let j = w.who[c];
+    let (l, a, q) = (ls[j], fs[j], s.slots[c].q);
+    let (v, r) = (q.h3s.conn, q.h3s.conn.ld);
+    let g = RecFrame::RetireConnectionId(seq);
+    lemma_slot_inv(q);
+    lemma_view_phase(h, cfg, ls, run, units, k, c, x);
+    lemma_seen_all(h, cfg, ls, run, units, k, c, x);
+    lemma_waits_one(r, v.cids.peer_cids.retire_unacked_spec(), seq);
+    lemma_carry_kept(h, cfg, l, a, r, s.slots[c].addrs, x, g);
+    let fo = frames_out(h, a);
+    let i = choose|i: int| 0 <= i < fo.len() && (|y: Fr| desc_spec(y.f) == Some(g))(#[trigger] fo[i]) && !is_acked(a, fo[i].k, fo[i].pn)
+        && !is_lost(a, fo[i].k, fo[i].pn);
+    let p = |y: Fr| y.f == SpecFrame::RetireConnectionId(seq);
+    assert(p(fo[i]));
+}
+
+/// A connection with nothing it owes to send: each ID that the client asked for counts as retired, or as many as `u` wait for the client.
 proof fn lemma_retire_out(cfg: SpecConfig, q: SpecQuicServer, seq: u64) -> (u: Seq<u64>)
     requires
         crate::dropped::slot_sound(q),
@@ -278,9 +297,9 @@ proof fn lemma_retire_out(cfg: SpecConfig, q: SpecQuicServer, seq: u64) -> (u: S
         seq < told_prior(quic::rfc_conn::frames_of(quic::rfc_conn::rx_of(q.h3s.conn.rx_log))),
     ensures
         conn_out(q.h3s.conn)(Claim::Is(RecFrame::RetireConnectionId(seq))) || u.len() >= 2 * cfg.params@.active_connection_id_limit,
+        u == q.h3s.conn.cids.peer_cids.retire_unacked_spec(),
         u.no_duplicates(),
-        forall|s: u64| #[trigger] u.contains(s) ==> s < told_prior(quic::rfc_conn::frames_of(quic::rfc_conn::rx_of(q.h3s.conn.rx_log)))
-            && conn_out(q.h3s.conn)(Claim::Is(RecFrame::RetireConnectionId(s))),
+        forall|s: u64| #[trigger] u.contains(s) ==> s < told_prior(quic::rfc_conn::frames_of(quic::rfc_conn::rx_of(q.h3s.conn.rx_log))),
 {
     let v = q.h3s.conn;
     lemma_slot_inv(q);
@@ -303,17 +322,13 @@ proof fn lemma_retire_out(cfg: SpecConfig, q: SpecQuicServer, seq: u64) -> (u: S
     u
 }
 
-/// At a view whose slot has sent all it could: no RETIRE_CONNECTION_ID is owed, unless enough are said.
+/// At a view whose slot has sent all it could: no RETIRE_CONNECTION_ID is owed.
 #[verifier::spinoff_prover]
 pub proof fn lemma_retires_kept(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<SpecServer>, units: Seq<Unit>, k: int, c: ConnId, x: Addr, seq: u64)
     requires
         sent_all(h, cfg, ls, run, units, k, c, x),
     ensures
-        !owes_retire(h, cfg, whole_of(run, units, k)[led_of(run, units, k).0.who[c]], seq) || retires_said(
-            h,
-            cfg,
-            whole_of(run, units, k)[led_of(run, units, k).0.who[c]],
-        ),
+        !owes_retire(h, cfg, whole_of(run, units, k)[led_of(run, units, k).0.who[c]], seq),
 {
     hide(server_ok_run);
     let j = led_of(run, units, k).0.who[c];
@@ -325,16 +340,16 @@ pub proof fn lemma_retires_kept(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run:
         lemma_view_phase(h, cfg, ls, run, units, k, c, x);
         assert(told_to_retire(g, seq));
         let u = lemma_retire_out(cfg, q, seq);
-        assert forall|s: u64| #[trigger] u.contains(s) implies told_to_retire(g, s) && carried_by(h, a, |x: Fr| x.f == SpecFrame::RetireConnectionId(s)) by {
-            lemma_out_kept(h, cfg, ls, run, units, k, c, x, RecFrame::RetireConnectionId(s));
-            lemma_retire_carried(h, a, s);
-        }
         if u.len() >= 2 * cfg.params@.active_connection_id_limit {
-            lemma_many_said(h, cfg, a, u);
+            assert forall|s: u64| #[trigger] u.contains(s) implies told_to_retire(g, s) && flies_with(h, a, |x: Fr| x.f == SpecFrame::RetireConnectionId(s)) by {
+                lemma_waiting_flies(h, cfg, ls, run, units, k, c, x, s);
+            }
+            lemma_many_out(h, cfg, a, u);
         } else {
             lemma_out_kept(h, cfg, ls, run, units, k, c, x, RecFrame::RetireConnectionId(seq));
             lemma_retire_carried(h, a, seq);
         }
+        assert(false);
     }
 }
 

@@ -102,6 +102,7 @@ pub proof fn lemma_fed_kept_of(c: SpecConn, o: SpecConn)
         c.paths.paths == o.paths.paths,
         v_done_step(c, o),
         c.v_phase_spec() is Open ==> c.now == o.now,
+        c.cids.peer_cids.zero_len_spec() == o.cids.peer_cids.zero_len_spec(),
     ensures
         v_fed_kept(c, o),
 {
@@ -129,6 +130,7 @@ pub proof fn lemma_fed_kept_sent(c: SpecConn, o: SpecConn)
         c.paths.paths == o.paths.paths,
         v_done_step(c, o),
         c.v_phase_spec() is Open ==> c.now == o.now,
+        c.cids.peer_cids.zero_len_spec() == o.cids.peer_cids.zero_len_spec(),
     ensures
         v_fed_kept(c, o),
 {
@@ -155,6 +157,7 @@ pub proof fn lemma_fed_kept_base(c: SpecConn, o: SpecConn)
         c.paths.paths == o.paths.paths,
         v_done_step(c, o),
         c.v_phase_spec() is Open ==> c.now == o.now,
+        c.cids.peer_cids.zero_len_spec() == o.cids.peer_cids.zero_len_spec(),
     ensures
         v_fed_kept(c, o),
 {
@@ -229,7 +232,6 @@ pub(super) open spec fn placed(v0: SpecQuicServer, v: SpecQuicServer, l: Level, 
 }
 
 /// The keys held stay the log's as `Installed` joins it.
-#[verifier::spinoff_prover]
 proof fn lemma_installed_held(v0: SpecQuicServer, v: SpecQuicServer, l: Level, client: Seq<u8>, server: Seq<u8>)
     requires
         !installed(v0.log, l),

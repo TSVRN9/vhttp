@@ -265,7 +265,6 @@ pub proof fn lemma_refeed_cids(
 }
 
 /// The pipeline's two steps issue from its draw only.
-#[verifier::spinoff_prover]
 pub proof fn lemma_mid_cids(c0: SpecConn, rx: quic::protect::SpecRx, d: Seq<u8>, path: PathId, now: u64, rand: Seq<u8>, c1: SpecConn, c2: SpecConn)
     requires
         pipe_mid(c0, rx, d, path, now, rand, c1, c2),
@@ -637,7 +636,6 @@ pub proof fn lemma_issues_end(old: SpecQuicServer, new: SpecQuicServer, now: u64
 
 /// The pipeline's part of `accept`: the connection `c0` it created holds one CID, the draw's first, and the client's
 /// original DCID; the datagram that opened it issued from `rand` only.
-#[verifier::spinoff_prover]
 pub proof fn lemma_accept_pipe(d: Seq<u8>, path: PathId, now: u64, rand: Seq<u8>, tp: TransportParams,
     k: Seq<Option<SpecKeyPair>>, c: SpecConn) -> (c0: SpecConn)
     requires
@@ -1160,7 +1158,6 @@ pub proof fn lemma_routed_poll(old: SpecQuicServer, new: SpecQuicServer, out: Se
 }
 
 /// `lemma_routed` at the calls that take no datagram, timer or poll.
-#[verifier::spinoff_prover]
 proof fn lemma_routed_app(old: SpecQuicServer, new: SpecQuicServer)
     ensures
         qs_retire_step(old, new) ==> routed_kept(old, new),

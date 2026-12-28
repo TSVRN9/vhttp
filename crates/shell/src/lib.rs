@@ -140,6 +140,8 @@ pub mod home_short;
 #[cfg(verus_keep_ghost)]
 pub mod rest_held;
 #[cfg(verus_keep_ghost)]
+pub mod rest_echo;
+#[cfg(verus_keep_ghost)]
 pub mod home_pto;
 #[cfg(verus_keep_ghost)]
 pub mod idled;
@@ -212,6 +214,8 @@ pub mod moves;
 pub mod assembly;
 #[cfg(verus_keep_ghost)]
 pub mod shut_owes;
+#[cfg(verus_keep_ghost)]
+pub mod drain_told;
 #[cfg(verus_keep_ghost)]
 pub mod soon;
 #[cfg(verus_keep_ghost)]
@@ -471,7 +475,6 @@ pub open spec fn ended_below(s: theorem::SpecServer, c: u64) -> bool {
 }
 
 /// A turn keeps what the stop has come to.
-#[verifier::spinoff_prover]
 proof fn lemma_phase_kept(a: theorem::SpecServer, b: theorem::SpecServer, p: Phase)
     requires
         phase_ok(a, p),
@@ -497,7 +500,6 @@ proof fn lemma_phase_part(a: theorem::SpecServer, b: theorem::SpecServer, c: u64
 }
 
 /// After a turn no two asides are in a row, nor will be after one more.
-#[verifier::spinoff_prover]
 proof fn lemma_turn_apart(r0: fair::Run, r1: fair::Run, due: bool)
     requires
         fair::run_step(r0, r1, due),

@@ -253,7 +253,6 @@ pub proof fn lemma_fed_timeout(a: SpecConn, b: SpecConn, now: u64, rand: Seq<u8>
 }
 
 /// Packets none of which was processed leave the connection as it was.
-#[verifier::spinoff_prover]
 proof fn lemma_none_taken(v: SpecConn, path: PathId, len: usize, first: Seq<u8>, ps: Seq<SpecPlain>, took: Seq<bool>, v2: SpecConn)
     requires
         crate::conn::marks_run(v, path, len, first, ps, took, v2),
@@ -276,7 +275,6 @@ proof fn lemma_none_taken(v: SpecConn, path: PathId, len: usize, first: Seq<u8>,
 }
 
 /// A connection that is open after a datagram, and has its path since, logged a packet of it.
-#[verifier::spinoff_prover]
 proof fn lemma_new_path_logged(a: SpecConn, b: SpecConn, path: PathId, len: usize, ps: Seq<SpecPlain>, error: Option<(u64, SpecPlain)>, now: u64, took: Seq<bool>)
     requires
         a.v_phase_spec() is Open,
@@ -315,7 +313,6 @@ proof fn lemma_new_path_logged(a: SpecConn, b: SpecConn, path: PathId, len: usiz
 }
 
 /// A received datagram of `len` bytes.
-#[verifier::spinoff_prover]
 pub proof fn lemma_fed_datagram(a: SpecConn, b: SpecConn, path: PathId, len: usize, packets: Seq<SpecPlain>, error: Option<(u64, SpecPlain)>,
     now: u64, rand: Seq<u8>)
     requires
@@ -326,11 +323,11 @@ pub proof fn lemma_fed_datagram(a: SpecConn, b: SpecConn, path: PathId, len: usi
 {
     let took = choose|took: Seq<bool>| took.len() == packets.len() && #[trigger] b.v_dgram_in(a, packets, took, error)
         && (b.v_phase_spec() is Open ==> b.v_dgram_took(a, path, packets, took)) && crate::rfc_conn::conn_took_logged(a, b, path, len, now, packets, error, took);
+    super::conn_on::lemma_on_heard(a, b, path, len, packets, error, now, rand);
     assert(super::echoes::echoes_fed(a, b)) by {
         reveal(crate::rfc_conn::conn_took_logged);
-        super::echoes::lemma_echoes_took(a, b, path, crate::rfc_conn::rx_time(a, now), a.out_log.len(), packets, took);
+        super::echoes::lemma_echoes_took(a, b, path, len, now, packets, error, took);
     }
-    super::conn_on::lemma_on_heard(a, b, path, len, packets, error, now, rand);
     if b.v_phase_spec() is Open && b.paths.paths.has(path) && !a.paths.paths.has(path) {
         lemma_new_path_logged(a, b, path, len, packets, error, now, took);
     }
@@ -345,7 +342,6 @@ pub proof fn lemma_fed_datagram(a: SpecConn, b: SpecConn, path: PathId, len: usi
 }
 
 /// ... from what the connection says of its paths and its log.
-#[verifier::spinoff_prover]
 proof fn lemma_fed_heard(a: SpecConn, b: SpecConn, len: usize, error: Option<(u64, SpecPlain)>, now: u64, took: Seq<bool>, evs: Seq<crate::conn::RxRecEv>,
     hs: PathId, cx: crate::conn::RxCx)
     requires
@@ -561,7 +557,6 @@ pub proof fn lemma_poll_counts(a: SpecConn, b: SpecConn, d: SpecOutDatagram, now
 }
 
 /// A PATH_CHALLENGE its path's history has after a poll was there before, or is a frame of the datagram.
-#[verifier::spinoff_prover]
 pub proof fn lemma_poll_asked(a: SpecConn, b: SpecConn, d: SpecOutDatagram, now: u64, i: int)
     requires
         conn_polled(a, b, Some(d), now),

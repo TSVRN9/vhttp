@@ -195,7 +195,6 @@ pub open spec fn x_open(d: nat) -> nat {
 }
 
 /// The token check and the admission for client Initial `d` (`initial_adm`, `token_of`).
-#[verifier::spinoff_prover]
 fn gate<'a, S: QsNeeds<'a>, R: RouteApi>(
     u: &UnitsG<'a, S, R>,
     p: &InitialParts,

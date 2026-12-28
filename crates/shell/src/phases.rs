@@ -130,7 +130,6 @@ pub proof fn lemma_keys_boot(s0: SpecServer)
 }
 
 /// A connection moved by one of its relations (`lemma_rest_step`).
-#[verifier::spinoff_prover]
 proof fn lemma_moved_rest(names: Seq<Seq<u8>>, a: SpecQuicServer, b: SpecQuicServer)
     requires
         conn_moved(names, a, b),
@@ -141,7 +140,6 @@ proof fn lemma_moved_rest(names: Seq<Seq<u8>>, a: SpecQuicServer, b: SpecQuicSer
 }
 
 /// A connection moved by one of its relations (`lemma_key_step`).
-#[verifier::spinoff_prover]
 proof fn lemma_moved_kp(names: Seq<Seq<u8>>, a: SpecQuicServer, b: SpecQuicServer)
     requires
         conn_moved(names, a, b),
@@ -186,7 +184,6 @@ proof fn lemma_new_slot_keys(old: SpecServer, u: Unit, new: SpecServer, c: ConnI
 }
 
 /// Every connection a step moves (`slots_moved`).
-#[verifier::spinoff_prover]
 proof fn lemma_slots_carried(old: SpecServer, new: SpecServer)
     requires
         slots_moved(old, new),

@@ -17,7 +17,6 @@ use quic::payload::PacketKind;
 verus! {
 
 /// `close_ok` gives it, but where a server closes for the IDs that wait to be retired: it may, and ours does not.
-#[verifier::spinoff_prover]
 proof fn lemma_ok_known(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, k: PacketKind, app: bool, c: u64)
     requires
         close_ok(h, cfg, l, a, k, app, c),
@@ -32,7 +31,6 @@ proof fn lemma_ok_known(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, k: Pa
 }
 
 /// What `frame_ok` asks of a CONNECTION_CLOSE.
-#[verifier::spinoff_prover]
 pub proof fn lemma_frame_known(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, s: Seq<Fr>, k: PacketKind, pn: u64, to: Addr, f: SpecFrame)
     requires
         f is ConnectionClose,
@@ -65,7 +63,6 @@ proof fn lemma_one_known(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, at: 
     }
 }
 
-#[verifier::spinoff_prover]
 proof fn lemma_dgram_closes(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, at: int, ps: Seq<SpecOutPacket>, gens: Seq<nat>)
     requires
         act_ok(h, cfg, l, a, Act::Sent { at, ps, gens }),
@@ -269,7 +266,6 @@ pub proof fn lemma_quiet_close_rejects(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life
 // ---- D2 ----
 
 /// A frame that must end the connection breaks a rule.
-#[verifier::spinoff_prover]
 proof fn lemma_act_ends(h: Seq<Ev>, cfg: SpecConfig, a: Seq<Act>, n: int) -> (c: u64)
     requires
         act_ends(h, cfg, a, n),
@@ -293,7 +289,6 @@ proof fn lemma_ends_broken(cfg: SpecConfig, no_id: bool, g: Seq<Fr>, s: Seq<Fr>,
 }
 
 /// What must end the connection has a code to end it with.
-#[verifier::spinoff_prover]
 pub proof fn lemma_must_broken(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>) -> (r: (bool, u64))
     requires
         must_close(h, cfg, l, a),
@@ -318,7 +313,6 @@ pub proof fn lemma_must_broken(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>
 }
 
 /// An error of HTTP/3's that must end the connection.
-#[verifier::spinoff_prover]
 proof fn lemma_app_broken(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, c: u64)
     requires
         app_ends(h, cfg, l, a, c),
@@ -340,7 +334,6 @@ proof fn lemma_closed_broken(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>)
 }
 
 /// A unidirectional stream in error.
-#[verifier::spinoff_prover]
 proof fn lemma_uni_broken(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>) -> (c: u64)
     requires
         uni_ends(h, l, a),
@@ -353,7 +346,6 @@ proof fn lemma_uni_broken(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>) -> 
 }
 
 /// A request stream in error.
-#[verifier::spinoff_prover]
 proof fn lemma_req_broken(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>) -> (c: u64)
     requires
         req_ends(h, l, a),
@@ -367,7 +359,6 @@ proof fn lemma_req_broken(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>) -> 
 }
 
 /// Anything else that must end the connection.
-#[verifier::spinoff_prover]
 proof fn lemma_end_broken(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>) -> (r: (bool, u64))
     requires
         must_end(h, cfg, l, a),
@@ -412,7 +403,6 @@ proof fn lemma_credit_ends(cfg: SpecConfig, no_id: bool, g: Seq<Fr>, s: Seq<Fr>,
     assert(frame_broken(cfg, no_id, g, s, x, FLOW_CONTROL_ERROR));
 }
 
-#[verifier::spinoff_prover]
 proof fn lemma_ending_shuts(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, at: int, ps: Seq<SpecOutPacket>, gens: Seq<nat>)
     requires
         sent_allowed(h, cfg, l, a, at, ps, gens),
@@ -422,7 +412,6 @@ proof fn lemma_ending_shuts(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, a
 {
 }
 
-#[verifier::spinoff_prover]
 proof fn lemma_dgram_ends(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, at: int, ps: Seq<SpecOutPacket>, gens: Seq<nat>)
     requires
         act_ok(h, cfg, l, a, Act::Sent { at, ps, gens }),
@@ -435,7 +424,6 @@ proof fn lemma_dgram_ends(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, at:
 }
 
 /// A life that is `life_ok` sends only closes after a violation.
-#[verifier::spinoff_prover]
 pub proof fn lemma_life_ends(h: Seq<Ev>, cfg: SpecConfig, l: Life)
     requires
         life_ok(h, cfg, l),
@@ -456,7 +444,6 @@ pub proof fn lemma_life_ends(h: Seq<Ev>, cfg: SpecConfig, l: Life)
 }
 
 /// So after the client's close (`theirs_last`).
-#[verifier::spinoff_prover]
 pub proof fn lemma_life_theirs(h: Seq<Ev>, cfg: SpecConfig, l: Life)
     requires
         life_ok(h, cfg, l),
@@ -476,7 +463,6 @@ pub proof fn lemma_life_theirs(h: Seq<Ev>, cfg: SpecConfig, l: Life)
     }
 }
 
-#[verifier::spinoff_prover]
 proof fn lemma_dgram_theirs(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, at: int, ps: Seq<SpecOutPacket>, gens: Seq<nat>)
     requires
         act_ok(h, cfg, l, a, Act::Sent { at, ps, gens }),
@@ -487,7 +473,6 @@ proof fn lemma_dgram_theirs(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, a
 }
 
 /// Nor does it send after a Stateless Reset (`resets_last`).
-#[verifier::spinoff_prover]
 pub proof fn lemma_life_resets(h: Seq<Ev>, cfg: SpecConfig, l: Life)
     requires
         life_ok(h, cfg, l),
@@ -502,7 +487,6 @@ pub proof fn lemma_life_resets(h: Seq<Ev>, cfg: SpecConfig, l: Life)
     }
 }
 
-#[verifier::spinoff_prover]
 proof fn lemma_dgram_resets(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, at: int, ps: Seq<SpecOutPacket>, gens: Seq<nat>)
     requires
         act_ok(h, cfg, l, a, Act::Sent { at, ps, gens }),

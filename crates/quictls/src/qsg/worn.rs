@@ -186,7 +186,6 @@ pub(super) proof fn lemma_rx_goes(a: SpecQuicServer, b: SpecQuicServer, d: Seq<u
     reveal(rx_logged);
 }
 
-#[verifier::spinoff_prover]
 pub(super) proof fn lemma_worn_refed(a: SpecQuicServer, b: SpecQuicServer, d: Seq<u8>, path: PathId, now: u64, rand: Seq<u8>)
     requires
         h3s_step_refeed_kp(a.h3s, a.keys, a.kp, a.failed_lh, qs_nn(a), d, path, now, rand, b.h3s, b.kp, b.failed_lh),
@@ -203,7 +202,6 @@ pub(super) proof fn lemma_worn_refed(a: SpecQuicServer, b: SpecQuicServer, d: Se
 }
 
 /// The key phase that `receive_kp` leaves: as it was, or the next.
-#[verifier::spinoff_prover]
 proof fn lemma_received_moved(a: SpecQuicServer, b: SpecQuicServer, d: Seq<u8>, path: PathId, now: u64, rand: Seq<u8>)
     requires
         h3s_step_receive_kp(a.h3s, a.keys, a.kp, a.failed_lh, qs_nn(a), d, path, now, rand, b.h3s, b.kp, b.failed_lh),
@@ -216,7 +214,6 @@ proof fn lemma_received_moved(a: SpecQuicServer, b: SpecQuicServer, d: Seq<u8>, 
     reveal(h3s_step_receive_kp);
 }
 
-#[verifier::spinoff_prover]
 pub proof fn lemma_worn_received(a: SpecQuicServer, b: SpecQuicServer, d: Seq<u8>, path: PathId, now: u64, rand: Seq<u8>)
     requires
         h3s_step_receive_kp(a.h3s, a.keys, a.kp, a.failed_lh, qs_nn(a), d, path, now, rand, b.h3s, b.kp, b.failed_lh),

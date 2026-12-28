@@ -39,7 +39,6 @@ proof fn lemma_open_permitted(pkt: Seq<u8>, k: PacketKind, o: nat, key: SpecKeys
 }
 
 /// The packet's kind is the key's, and its frames are that kind's.
-#[verifier::spinoff_prover]
 pub proof fn lemma_unprotected_permitted(d: Seq<u8>, off: nat, k: PacketKind, key: SpecKeyPair, lg: Option<u64>)
     ensures
         unprotected_at(d, off, k, key, lg) matches Ok((Some(p), _)) ==> frames_received(p.frames, p.kind),

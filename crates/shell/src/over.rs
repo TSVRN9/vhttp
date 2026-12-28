@@ -131,7 +131,6 @@ proof fn lemma_chain_closes(old: SpecServer, slot: ConnId, now: u64, new: SpecSe
     }
 }
 
-#[verifier::spinoff_prover]
 proof fn lemma_transmit_closes(old: SpecServer, slot: ConnId, now: u64, new: SpecServer)
     requires
         sent_ok(old, slot, now, new),

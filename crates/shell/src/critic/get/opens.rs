@@ -106,7 +106,6 @@ pub open spec fn gen_next(a: Seq<Act>, k: PacketKind, e: nat) -> bool {
 }
 
 /// Of the generations tried, one alone has its Key Phase.
-#[verifier::spinoff_prover]
 proof fn lemma_one_tried(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, g: nat, e: nat, p: SpecPlain)
     requires
         gen_next(a, PacketKind::OneRtt, e),
@@ -584,7 +583,6 @@ proof fn lemma_unstopped(r: Run)
 }
 
 /// What the acts before and after say of its keys and its number.
-#[verifier::spinoff_prover]
 proof fn lemma_open_marks(r: Run, i: nat, b: nat)
     requires
         opening(i),
@@ -599,7 +597,6 @@ proof fn lemma_open_marks(r: Run, i: nat, b: nat)
 }
 
 /// Its datagram is taken up by the end of the turn, after act `b`.
-#[verifier::spinoff_prover]
 pub proof fn lemma_open_seen(r: Run, i: nat, b: nat)
     requires
         opening(i),
@@ -758,7 +755,6 @@ pub proof fn lemma_reply_act(r: Run)
 }
 
 /// Nothing of the request was read before the last clock read.
-#[verifier::spinoff_prover]
 proof fn lemma_no_error_known(r: Run)
     requires
         good_run(r),

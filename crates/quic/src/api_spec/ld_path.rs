@@ -114,7 +114,6 @@ pub proof fn lemma_homed_sent(o: LdRun, n: LdRun, mad: u64, z: PathId, none: boo
 }
 
 /// One event of a datagram on `path`.
-#[verifier::spinoff_prover]
 proof fn lemma_homed_ev(o: RecSt, n: RecSt, e: RxRecEv, path: PathId, packets: Seq<SpecPlain>, now: u64, tp: AckTp)
     requires
         homed(o.ld, path_slot(path)),
@@ -162,7 +161,6 @@ proof fn lemma_homed_evs(t: Seq<RecSt>, evs: Seq<RxRecEv>, x: int, path: PathId,
 }
 
 /// A datagram.
-#[verifier::spinoff_prover]
 pub proof fn lemma_homed_datagram(a: SpecConn, b: SpecConn, path: PathId, len: usize, packets: Seq<SpecPlain>, error: Option<(u64, SpecPlain)>,
     now: u64, rand: Seq<u8>)
     requires
@@ -278,7 +276,6 @@ pub proof fn lemma_homed(r: LdRun, z: PathId, i: int)
     }
 }
 
-#[verifier::spinoff_prover]
 proof fn lemma_home_step(a: LdState, act: LdAct, b: LdState, z: PathId)
     requires
         ld_step(a, act, b),
@@ -451,7 +448,6 @@ pub open spec fn no_answer(xs: Seq<(PacketKind, SpecFrame)>) -> bool {
 }
 
 /// The steps of frames with no PATH_RESPONSE among them: each begins with an ACK frame's, and none resets a path or runs the backlog.
-#[verifier::spinoff_prover]
 pub proof fn lemma_frames_led(o: LdRun, n: LdRun, xs: Seq<(PacketKind, SpecFrame)>, now: u64, tp: AckTp)
     requires
         ld_frames(o, n, xs, now, tp),

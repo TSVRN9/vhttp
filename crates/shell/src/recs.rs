@@ -253,7 +253,6 @@ proof fn lemma_tied_addrs(xs: Seq<(PacketKind, SpecRecord)>, fs: Seq<Flown>, a: 
 }
 
 /// A connection's call that is no `transmit`.
-#[verifier::spinoff_prover]
 pub proof fn lemma_conn_rec_on(h: Seq<Ev>, h2: Seq<Ev>, a: Seq<Act>, b: Seq<Act>, p: SpecQuicServer, q: SpecQuicServer, m: Map<PathId, Addr>,
     m2: Map<PathId, Addr>, t: u64, u: u64)
     requires
@@ -351,7 +350,6 @@ pub proof fn lemma_told_sent_one(h: Seq<Ev>, a: Seq<Act>, r: LdRun, r2: LdRun, a
 }
 
 /// One `transmit` that gave the datagram `h[at]`.
-#[verifier::spinoff_prover]
 proof fn lemma_rec_one(h: Seq<Ev>, a: Seq<Act>, p: SpecQuicServer, q: SpecQuicServer, addrs: Map<PathId, Addr>, t: u64, at: int, path: PathId, out: Seq<u8>,
     gens: Seq<nat>)
     requires
@@ -424,7 +422,6 @@ pub proof fn lemma_rec_chain(old: SpecServer, c: ConnId, now: u64, new: SpecServ
 }
 
 /// A transmit unit, on the life it sends for.
-#[verifier::spinoff_prover]
 proof fn lemma_rec_sent(old: SpecServer, c: ConnId, now: u64, new: SpecServer, a: Seq<Act>, gs: Seq<Seq<nat>>)
     requires
         sent_ok(old, c, now, new),

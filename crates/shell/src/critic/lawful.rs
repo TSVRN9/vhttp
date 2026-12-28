@@ -196,6 +196,8 @@ pub proof fn lemma_pto_beside_news_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life,
         0 <= i < pkts(h, q.push(o)).len(),
         pkts(h, q.push(o))[i].counts && outstanding(h, cfg, l, q.push(o), pkts(h, q.push(o))[i]),
         pkts(h, q.push(o))[i].k == o->Opened_p.kind && pkts(h, q.push(o))[i].pn < y.largest,
+        // its loss time is one the clock can read
+        loss_wait(h, cfg, l, q.push(o), o->Opened_p.kind) matches Some((_, d)) ==> pkts(h, q.push(o))[i].time + d < u64::MAX,
     ensures
         !act_ok(h, cfg, l, q.push(o), Act::Pto { k }),
 {
@@ -208,7 +210,6 @@ pub proof fn lemma_pto_beside_news_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life,
 }
 
 /// What the loss timer waits by, then.
-#[verifier::spinoff_prover]
 proof fn lemma_news_waited(h: Seq<Ev>, cfg: SpecConfig, l: Life, q: Seq<Act>, o: Act, n: int, y: SpecAck)
     requires
         o is Opened && 0 <= n < o->Opened_p.frames.len(),
@@ -473,7 +474,6 @@ proof fn lemma_heeded_after(h: Seq<Ev>, l: Life, a: Seq<Act>, id: u64)
     assert(frames_in(h, a) =~= frames_in(h, a.drop_last()));
 }
 
-#[verifier::spinoff_prover]
 proof fn lemma_no_app_end(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, id: u64)
     requires
         id % 4 == 0 && !request_ends(h, l, a, id),

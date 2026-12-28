@@ -152,7 +152,6 @@ proof fn lemma_log_only(log: Seq<TlsCall>, n: int, k: int, at: int, r: int, m: n
 
 /// The acts `b` go on from the first `n` with those of one log and what HTTP/3 made of them; the last packet taken is of these, the first of its
 /// datagram: it is the first of them all.
-#[verifier::spinoff_prover]
 proof fn lemma_first_act(b: Seq<Act>, n: int, ys: Seq<Act>, ss: Seq<Act>, at: int, v: int)
     requires
         took_last(b, v),
@@ -344,7 +343,6 @@ proof fn lemma_first_retires(o: SpecQuicServer, n: SpecQuicServer, k: int, y: Ac
 }
 
 /// The period, by the call.
-#[verifier::spinoff_prover]
 proof fn lemma_first_ends(o: SpecQuicServer, n: SpecQuicServer, d: Seq<u8>, path: PathId, rnd: SpecRand, ev: Seq<AppEvent>, now: u64)
     requires
         receive_step(o, d, path, now, rnd, n, ev),
@@ -359,7 +357,6 @@ proof fn lemma_first_ends(o: SpecQuicServer, n: SpecQuicServer, d: Seq<u8>, path
 }
 
 /// Loss recovery goes on on path 0.
-#[verifier::spinoff_prover]
 proof fn lemma_first_homed(o: SpecQuicServer, n: SpecQuicServer, d: Seq<u8>, rnd: SpecRand, ev: Seq<AppEvent>, now: u64)
     requires
         receive_step(o, d, 0, now, rnd, n, ev),
@@ -374,7 +371,6 @@ proof fn lemma_first_homed(o: SpecQuicServer, n: SpecQuicServer, d: Seq<u8>, rnd
 }
 
 /// The slot of a connection with one address has path 0 alone.
-#[verifier::spinoff_prover]
 proof fn lemma_slot_lone(h: Seq<Ev>, cfg: SpecConfig, l: Life, q: Seq<Act>, s: SpecSlot, now: u64, x: Addr)
     requires
         counts_seen(h, cfg, l, q, s, now, x),
@@ -388,7 +384,6 @@ proof fn lemma_slot_lone(h: Seq<Ev>, cfg: SpecConfig, l: Life, q: Seq<Act>, s: S
 }
 
 /// What the call logged, and the client's transport parameters by then.
-#[verifier::spinoff_prover]
 proof fn lemma_slot_log(h: Seq<Ev>, cfg: SpecConfig, l: Life, q: Seq<Act>, o: SpecQuicServer, n: SpecQuicServer, d: Seq<u8>, rnd: SpecRand, ev: Seq<AppEvent>, now: u64,
     k: int)
     requires
@@ -569,7 +564,6 @@ proof fn lemma_from_home(h: Seq<Ev>, old: SpecServer, u: Unit, new: SpecServer, 
 }
 
 /// A life that stayed after a unit had stayed before it.
-#[verifier::spinoff_prover]
 proof fn lemma_went_stayed(h: Seq<Ev>, old: SpecServer, u: Unit, new: SpecServer, w: World, w2: World, j: int, x: Addr)
     requires
         went_on(h, old, u, new, w, w2),
@@ -852,7 +846,6 @@ proof fn lemma_place_same(g: Seq<Act>, s: int, t: int)
 }
 
 /// `lasted_for`, over its parts: `f` are the acts after the unit, `q` those before it, `e` all of them.
-#[verifier::spinoff_prover]
 proof fn lemma_lasted_for(h: Seq<Ev>, cfg: SpecConfig, l: Life, q: Seq<Act>, xs: Seq<Act>, e: Seq<Act>, s: int, t: u64, p: u64, now: u64)
     requires
         q.len() > 0 && time_of(h, q) == t,
@@ -895,7 +888,6 @@ proof fn lemma_tied_more(h: Seq<Ev>, e: Seq<Act>, n: int, k: int, t: u64)
 }
 
 /// The packet's place among the whole acts.
-#[verifier::spinoff_prover]
 proof fn lemma_first_place(q: Seq<Act>, xs: Seq<Act>, e: Seq<Act>, a0: Seq<Act>, s: int)
     requires
         xs.len() > 0 && xs[0] is Opened,
@@ -918,7 +910,6 @@ proof fn lemma_first_place(q: Seq<Act>, xs: Seq<Act>, e: Seq<Act>, a0: Seq<Act>,
 }
 
 /// Born and ended by one datagram, its last packet is not that datagram's first.
-#[verifier::spinoff_prover]
 proof fn lemma_not_born(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, m: int, i: int, c: ConnId, v: int)
     requires
         server_ok_run(h, cfg, run, units),
@@ -1028,7 +1019,6 @@ proof fn lemma_first_lasts(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, un
 }
 
 /// The acts before the unit, and whole.
-#[verifier::spinoff_prover]
 proof fn lemma_first_before(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, m: int, i: int, c: ConnId, j: int, v: int)
     requires
         server_ok_run(h, cfg, run, units),
@@ -1058,7 +1048,6 @@ pub open spec fn took_or_why(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, 
 }
 
 /// The packet had us retire a connection ID.
-#[verifier::spinoff_prover]
 proof fn lemma_took_retires(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, l: Life, m: int, c: ConnId, j: int, y: Act, z: Act)
     requires
         ended_first(h, cfg, run, units, l, m, c, j, y),
@@ -1111,7 +1100,6 @@ proof fn lemma_told_run(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units
 }
 
 /// A timer closed it.
-#[verifier::spinoff_prover]
 proof fn lemma_took_timed(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ts: Seq<Life>, ls: Seq<Life>, j: int, x: Addr, i: int, c: ConnId, k: int)
     requires
         lift_from(h, cfg, run, units, ts, ls, j, x, i, c),
@@ -1182,7 +1170,6 @@ proof fn lemma_took_else(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, unit
 }
 
 /// The unit, of such a life.
-#[verifier::spinoff_prover]
 proof fn lemma_took_run(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ts: Seq<Life>, ls: Seq<Life>, j: int, x: Addr, i: int, c: ConnId, m: int, v: int)
     requires
         lift_from(h, cfg, run, units, ts, ls, j, x, i, c),
@@ -1202,7 +1189,6 @@ proof fn lemma_took_run(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units
 }
 
 /// Of the whole life of a connection to `x`: `ts` are the lives, `ls` the same whole.
-#[verifier::spinoff_prover]
 pub proof fn lemma_lift_took(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ts: Seq<Life>, ls: Seq<Life>, j: int, x: Addr)
     requires
         run_told(h, cfg, run, units, ts),

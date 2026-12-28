@@ -1,10 +1,10 @@
-//! Whether `assembly::unproved` can hold of a run past boot, and not for want of anything to judge. Five of its seven premises ask
+//! Whether `assembly::unproved` can hold of a run past boot, and not for want of anything to judge. Four of its five premises ask
 //! no more than `accounts` does, so every history that the account takes meets them: the GET of `critic::get` for one, served, with a key update, behind a Retry
-//! or with its response lost and sent again. The other two are about the server's own schedule: docs/carryovers.tsv, audit-schedule-met.
+//! or with its response lost and sent again. The fifth, `lives_asleep`, is about the server's own schedule: docs/carryovers.tsv, audit-schedule-met.
 use vstd::prelude::*;
 
 #[cfg(verus_keep_ghost)]
-use crate::assembly::{acts_allowed, came_well, errors_answered, given_answered, packets_opened, resets_answered, then, there_for};
+use crate::assembly::{acts_allowed, came_well, errors_answered, packets_opened, resets_answered, then, there_for};
 #[cfg(verus_keep_ghost)]
 use crate::critic::alert::act_fine;
 #[cfg(verus_keep_ghost)]
@@ -41,7 +41,6 @@ pub open spec fn of_history(h: Seq<Ev>, cfg: SpecConfig, ys: Seq<Life>, ls: Seq<
     &&& packets_opened(h, cfg, ys, ls)
     &&& errors_answered(h, cfg, ys, ls)
     &&& resets_answered(h, cfg, ys, ls)
-    &&& given_answered(h, cfg, ls)
 }
 
 /// `life_ok`, by name alone: what is made of it must not unfold it.
@@ -50,7 +49,6 @@ spec fn life_fine(h: Seq<Ev>, cfg: SpecConfig, l: Life) -> bool {
     life_ok(h, cfg, l)
 }
 
-#[verifier::spinoff_prover]
 proof fn lemma_act_allowed(h: Seq<Ev>, cfg: SpecConfig, l: Life, i: int)
     requires
         life_fine(h, cfg, l),
@@ -62,7 +60,6 @@ proof fn lemma_act_allowed(h: Seq<Ev>, cfg: SpecConfig, l: Life, i: int)
     reveal(act_fine);
 }
 
-#[verifier::spinoff_prover]
 proof fn lemma_acts_allowed(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>)
     requires
         forall|j: int| 0 <= j < ls.len() ==> #[trigger] life_fine(h, cfg, ls[j]),
@@ -78,7 +75,6 @@ proof fn lemma_acts_allowed(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>)
     }
 }
 
-#[verifier::spinoff_prover]
 proof fn lemma_lives_fine(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>)
     requires
         forall|j: int| 0 <= j < ls.len() ==> life_ok(h, cfg, #[trigger] ls[j]),
@@ -235,17 +231,6 @@ proof fn lemma_resets_met(h: Seq<Ev>, cfg: SpecConfig, ys: Seq<Life>, ls: Seq<Li
 }
 
 #[verifier::spinoff_prover]
-proof fn lemma_given_met(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>)
-    requires
-        all_received(h, cfg, ls),
-    ensures
-        given_answered(h, cfg, ls),
-{
-    reveal(given_answered);
-    reveal(all_received);
-}
-
-#[verifier::spinoff_prover]
 proof fn lemma_received_met(h: Seq<Ev>, cfg: SpecConfig, ys: Seq<Life>, ls: Seq<Life>)
     requires
         forall|at: int| 0 <= at < h.len() && #[trigger] h[at] is Recv ==> received_ok(h, cfg, ls, at),
@@ -253,7 +238,6 @@ proof fn lemma_received_met(h: Seq<Ev>, cfg: SpecConfig, ys: Seq<Life>, ls: Seq<
         packets_opened(h, cfg, ys, ls),
         errors_answered(h, cfg, ys, ls),
         resets_answered(h, cfg, ys, ls),
-        given_answered(h, cfg, ls),
 {
     assert(all_received(h, cfg, ls)) by {
         reveal(all_received);
@@ -261,7 +245,6 @@ proof fn lemma_received_met(h: Seq<Ev>, cfg: SpecConfig, ys: Seq<Life>, ls: Seq<
     lemma_opened_met(h, cfg, ys, ls);
     lemma_errors_met(h, cfg, ys, ls);
     lemma_resets_met(h, cfg, ys, ls);
-    lemma_given_met(h, cfg, ls);
 }
 
 /// The five ask no more than the statement they are premises of, whatever lives `ys` the corners are read from.

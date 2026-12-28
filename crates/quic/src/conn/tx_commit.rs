@@ -270,6 +270,8 @@ impl Connection {
             dgram_crypto(d@, old(self).tls_out@),
             // RFC 9001 §4.1.2.
             crate::api_spec::crypto_log::dgram_done(d@, old(self).complete),
+            // RFC 9000 §19.6.
+            crate::api_spec::crypto_log::dgram_below(d@, old(self).ctx_h.sent_end_spec() as nat),
         ensures
             Connection::shut_on(*old(self), *final(self)),
             final(self).peer_cids == old(self).peer_cids,
@@ -303,6 +305,7 @@ impl Connection {
             lemma_log_push(s0.out_log@, s0.tls_out@, d@);
             super::hist::lemma_went_push(s0.peer_cids.entries(), s0.out_log@, d@);
             crate::api_spec::crypto_log::lemma_done_push(s0.out_log@, s0.complete, d@);
+            crate::api_spec::crypto_log::lemma_below_push(s0.out_log@, s0.ctx_h.sent_end_spec() as nat, d@, self.ctx_h.sent_end_spec() as nat);
             // QC6CUT6-R7: a send pushes `Sent` on `q`'s trace; `rs` is not touched.
             assert(self.paths.amp_trace(q).drop_last() =~= s0.paths.amp_trace(q));
             Connection::lemma_validated_grew(s0.paths, self.paths, q);
@@ -1139,7 +1142,6 @@ impl Connection {
     }
 
     /// `trs_lawful` of the view.
-    #[verifier::spinoff_prover]
     pub(super) proof fn lemma_trs_lawful(&self)
         requires
             self.wf(),
@@ -1207,11 +1209,12 @@ impl Connection {
         self.paths.lemma_wf();
     }
 
-    /// Path `q` holds DCID `c`, and any other path holding `c` has the `peer_used` `q` has.
+    /// Path `q` holds DCID `c`, and any other path holding `c` has the `peer_used` `q` has, unless `c` is empty
+    /// (§9.5's linking rule is of IDs with octets, `wf_dcids`).
     pub(super) open(super) spec fn dcid_held(&self, q: PathId, c: Seq<u8>) -> bool {
         &&& self.paths.path(q).dcid == Some(c)
         &&& forall|r: PathId|
-            #[trigger] self.paths.has(r) && r != q && self.paths.path(r).dcid == Some(c)
+            #[trigger] self.paths.has(r) && c.len() > 0 && r != q && self.paths.path(r).dcid == Some(c)
                 ==> self.paths.path(r).peer_used == self.paths.path(q).peer_used
     }
 
@@ -1394,7 +1397,6 @@ fn rs_record_b(rs: &mut RecSpaces, k: PacketKind, p: &OutPacket, now: u64, q: Pa
 // ---- The budget forms (FD-7 lane conn, T17-template): twins of the cost carriers above.
 impl Connection {
     /// What `commit_record_b` leaves alone: it moves only `rs`, `pend` and `idle` (split from it for the rlimit).
-    #[verifier::spinoff_prover]
     proof fn lemma_commit_kept(c0: Connection, c1: Connection)
         requires
             c1 == (Connection { rs: c1.rs, pend: c1.pend, idle: c1.idle, ..c0 }),
@@ -1446,7 +1448,6 @@ impl Connection {
     }
 
     /// What `commit_record_b` hands `rs_record_b` and `lemma_commit_ends` (split for the rlimit).
-    #[verifier::spinoff_prover]
     proof fn lemma_record_ready(self, p: SpecOutPacket, q: PathId, pd: bool)
         requires
             self.wf(),
@@ -1529,6 +1530,7 @@ impl Connection {
             Connection::pns_kept(*final(self), *old(self)),
             rec_left(final(self).rs.view()) < rec_left(old(self).rs.view()),
             old(bud).n() - final(bud).n() <= c_tx_com(),
+            final(self).ctx_h == old(self).ctx_h,
     {
         let ghost c0 = *self;
         let k = p.kind;
@@ -1672,7 +1674,6 @@ impl Connection {
 
     /// `build_space_packet_b`'s outcome from its two steps', the frames collected (`o` to `m`) and the packet number
     /// committed (`m` to `c`) (split for the rlimit).
-    #[verifier::spinoff_prover]
     proof fn lemma_space_added(o: Connection, m: Connection, c: Connection, k: PacketKind, room: nat, can_pad: bool, n: nat,
         p: SpecOutPacket, eliciting: bool)
         requires
@@ -1720,7 +1721,6 @@ impl Connection {
 
     /// Ruling P6F3-R1: a 2-byte Length on an eliciting Initial `p`, so `pad_first` can fill any gap to 1200 exactly (split
     /// from `build_space_packet_b` for the rlimit).
-    #[verifier::spinoff_prover]
     fn pad_initial(p: &mut OutPacket, k: PacketKind, eliciting: bool, Ghost(s0): Ghost<Connection>, Ghost(room): Ghost<nat>, Tracked(bud): Tracked<&mut Budget>)
         requires
             s0.packet_ok(old(p)@, k, room),

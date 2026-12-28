@@ -408,7 +408,6 @@ pub open spec fn ack_head(ty: u64, a: SpecAck) -> Seq<u8> {
         + spec_varint(a.first_range)))
 }
 
-#[verifier::spinoff_prover]
 fn put_ack_head_c(ty: u64, a: &AckFrame, out: &mut CapVec<u8>, Tracked(bud): Tracked<&mut Budget>)
     requires
         ty <= VARINT_MAX,
@@ -487,7 +486,6 @@ proof fn lemma_cat3(x: Seq<u8>, h: Seq<u8>, p: Seq<u8>, e: Seq<u8>)
 }
 
 /// `serialize_ack` into `out`'s free slots.
-#[verifier::spinoff_prover]
 pub fn serialize_ack_c(a: &AckFrame, out: &mut CapVec<u8>, Tracked(bud): Tracked<&mut Budget>)
     requires
         ack_encodable(a@),

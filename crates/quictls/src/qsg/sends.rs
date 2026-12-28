@@ -166,7 +166,6 @@ proof fn lemma_sent_stash(v2: SpecQuicServer, v3: SpecQuicServer, now: u64, r: S
 }
 
 /// A pump's steps send nothing (`pump_step`'s clause).
-#[verifier::spinoff_prover]
 pub proof fn lemma_pump_sent(v0: SpecQuicServer, va: SpecQuicServer, v1: SpecQuicServer, v2: SpecQuicServer, v3: SpecQuicServer,
     v4: SpecQuicServer, drained: bool, now: u64, r: SpecRand, ev: Seq<AppEvent>)
     requires
@@ -233,7 +232,6 @@ pub open spec fn first_packet(d: Seq<u8>, p: SpecPlain, off: nat, code: Option<u
 }
 
 /// The packet a connection begins with: the first of its datagram that opens, at offset `r.1`, or, if none does, the last in error (`r.2`).
-#[verifier::spinoff_prover]
 pub proof fn lemma_first_packet(d: Seq<u8>, path: PathId, now: u64, r: SpecRand, tp: TransportParams, q: SpecQuicServer, ev: Seq<AppEvent>)
     -> (x: (SpecPlain, nat, Option<u64>))
     requires
@@ -338,7 +336,6 @@ proof fn lemma_accept_mids(d: Seq<u8>, path: PathId, now: u64, r: SpecRand, tp: 
     lemma_sent_settle(s2, q, Seq::empty(), ev);
 }
 
-#[verifier::spinoff_prover]
 proof fn lemma_accept_opened(d: Seq<u8>, path: PathId, now: u64, r: SpecRand, tp: TransportParams, q: SpecQuicServer, ev: Seq<AppEvent>) -> (z: (
     Seq<Option<SpecKeyPair>>, SpecConn, SpecQuicServer, SpecQuicServer))
     requires
@@ -353,7 +350,6 @@ proof fn lemma_accept_opened(d: Seq<u8>, path: PathId, now: u64, r: SpecRand, tp
 }
 
 /// A connection just accepted has sent nothing.
-#[verifier::spinoff_prover]
 pub proof fn lemma_sent_accept(d: Seq<u8>, path: PathId, now: u64, r: SpecRand, tp: TransportParams, q: SpecQuicServer, ev: Seq<AppEvent>)
     requires
         accepted_ok(d, path, now, r, tp, Some(q), ev),

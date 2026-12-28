@@ -163,7 +163,6 @@ proof fn lemma_taken_by_retry(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, at: in
 }
 
 /// Of any history that begins so: the Initial is taken up.
-#[verifier::spinoff_prover]
 proof fn lemma_heard(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>)
     requires
         first_turn(h),
@@ -179,7 +178,6 @@ proof fn lemma_heard(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>)
 }
 
 /// And the Retry has its cause.
-#[verifier::spinoff_prover]
 proof fn lemma_caused(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>)
     requires
         first_turn(h),
@@ -201,7 +199,6 @@ proof fn lemma_caused(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>)
 }
 
 /// The Initial was taken up, and the Retry has its cause.
-#[verifier::spinoff_prover]
 pub proof fn lemma_asked(r: Run, ls: Seq<Life>)
     requires
         good_run(r),

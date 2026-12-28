@@ -65,7 +65,6 @@ proof fn lemma_sorted_skip(s: Seq<SpecRecord>, n: int, c: u64)
 }
 
 /// What a step makes of the packets in flight.
-#[verifier::spinoff_prover]
 proof fn lemma_flight_step(a: LdState, act: LdAct, b: LdState, k: PacketKind)
     requires
         ld_step(a, act, b),
@@ -154,7 +153,6 @@ proof fn lemma_near_step(a: LdState, act: LdAct, b: LdState, k: PacketKind, d: u
 }
 
 /// No other step sets it.
-#[verifier::spinoff_prover]
 proof fn lemma_time_step(a: LdState, act: LdAct, b: LdState, k: PacketKind)
     requires
         ld_step(a, act, b),
@@ -166,7 +164,6 @@ proof fn lemma_time_step(a: LdState, act: LdAct, b: LdState, k: PacketKind)
 }
 
 /// The step that sets it.
-#[verifier::spinoff_prover]
 proof fn lemma_near_set(a: LdState, act: LdAct, b: LdState, k: PacketKind, z: PathId, d: u64)
     requires
         ld_step(a, act, b),

@@ -166,11 +166,13 @@ pub proof fn lemma_tokens_given(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer
     decreases k,
 {
     hide(server_ok_run);
+    hide(run_ok);
     if k > 0 {
         lemma_tokens_given(h, cfg, run, units, k - 1);
         lemma_given_unit(h, cfg, run, units, k - 1);
     } else {
         reveal(tokens_given);
+        reveal(run_ok);
     }
 }
 

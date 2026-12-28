@@ -1255,7 +1255,6 @@ impl LocalCids {
     /// `packet_dcid`. A sequence number above every one sent, or one naming `packet_dcid`
     /// itself, is PROTOCOL_VIOLATION. Otherwise an active CID is retired and returned (the
     /// caller unroutes it and may issue a replacement); retiring twice is harmless.
-    #[verifier::spinoff_prover]
     pub fn on_retire(&mut self, seq: u64, packet_dcid: &[u8], Tracked(bud): Tracked<&mut Budget>) -> (r: Result<Option<[u8; 8]>, u64>)
         requires
             old(self).wf(),
@@ -1340,7 +1339,6 @@ impl LocalCids {
 
     /// `on_retire`'s end: `n` is `o` with entry `i` removed and its number owed no longer (its own lemma: inline it ran away
     /// under one seed).
-    #[verifier::spinoff_prover]
     proof fn lemma_retired(o: LocalCids, n: LocalCids, i: int)
         requires
             o.wf(),
@@ -1924,6 +1922,7 @@ impl PeerCids {
         &&& peer_sorted(e)
         &&& peer_distinct(e)
         &&& peer_shape(e, self.largest_rpt)
+        &&& self.zero_len ==> forall|i: int| 0 <= i < e.len() ==> (#[trigger] e[i]).1@.len() == 0
         &&& self.largest_rpt <= VARINT_MAX
         &&& self.retire_again@.len() + self.retire_unacked@.len() <= RETIRE_SLOTS
         &&& self.retire_next <= self.largest_rpt
@@ -2107,6 +2106,7 @@ impl PeerCids {
             forall|s: u64| #[trigger]
                 self.received_cids().dom().contains(s) ==> peer_has_seq(self.entries(), s)
                     || self.retire_queued(s) || self.acked().contains(s) || self.evicted(s),
+            self.zero_len_spec() ==> forall|i: int| 0 <= i < self.entries().len() ==> (#[trigger] self.entries()[i]).1@.len() == 0,
             // `evict_cid`'s.
             forall|s: u64| #[trigger] self.evicted(s) && s >= self.largest_rpt_spec() ==> !peer_has_seq(self.entries(), s),
             self.evict_pending_spec().len() + self.evict_unacked_spec().len() <= crate::cid_evict::EVICT_RETIRE_CAP,
@@ -2134,9 +2134,31 @@ impl PeerCids {
         }
     }
 
+    /// A report of the RETIRE_CONNECTION_ID for `seq` (`retire_acked`, `retire_lost`) takes it out of those that wait, and
+    /// puts none in.
+    pub proof fn lemma_unacked_less(&self, n: PeerCids, seq: u64)
+        requires
+            self.wf(),
+            self.retire_unacked_spec().contains(seq) ==> exists|i: int| 0 <= i < self.retire_unacked_spec().len() && #[trigger] self.retire_unacked_spec()[i]
+                == seq && n.retire_unacked_spec() == self.retire_unacked_spec().remove(i),
+            !self.retire_unacked_spec().contains(seq) ==> n.retire_unacked_spec() == self.retire_unacked_spec(),
+        ensures
+            forall|s: u64| #[trigger] n.retire_unacked_spec().contains(s) ==> self.retire_unacked_spec().contains(s) && s != seq,
+    {
+        self.lemma_unacked_apart();
+        let u = self.retire_unacked_spec();
+        if u.contains(seq) {
+            let i = choose|i: int| 0 <= i < u.len() && #[trigger] u[i] == seq && n.retire_unacked_spec() == u.remove(i);
+            assert forall|s: u64| #[trigger] n.retire_unacked_spec().contains(s) implies u.contains(s) && s != seq by {
+                let j = choose|j: int| 0 <= j < n.retire_unacked_spec().len() && n.retire_unacked_spec()[j] == s;
+                let k = if j < i { j } else { j + 1 };
+                assert(u[k] == s && k != i);
+            }
+        }
+    }
+
     /// Those sent and not yet acknowledged are as many IDs as they count, each told to be retired, and none of them is owed again: with
     /// `retired`, the three kinds are as many as the numbers below the largest Retire Prior To.
-    #[verifier::spinoff_prover]
     pub proof fn lemma_unacked_apart(&self)
         requires
             self.wf(),
@@ -2303,6 +2325,7 @@ impl PeerCids {
             seq >= old(self).largest_rpt,
             seq <= VARINT_MAX,
             !old(self).evicted(seq),
+            !old(self).zero_len,
             1 <= cid@.len() <= MAX_CID_LEN,
         ensures
             final(self).acked() == old(self).acked(),
@@ -2497,7 +2520,6 @@ impl PeerCids {
 
     /// `on_new_cid` past the scan: a frame whose sequence number, CID and token no active entry holds (split for the
     /// rlimit). Late (rule 4), a repeat of an evicted path's CID, or fresh (rule 5).
-    #[verifier::spinoff_prover]
     fn on_unseen_cid(
         &mut self,
         k: usize,
@@ -2794,6 +2816,7 @@ impl PeerCids {
     fn add_fresh(&mut self, k: usize, seq: u64, rpt: u64, cid: &[u8], token: [u8; 16], Ghost(local_limit): Ghost<u64>, Tracked(bud): Tracked<&mut Budget>)
         requires
             old(self).wf(),
+            !old(self).zero_len,
             old(bud).n() >= c_pc_prefix() + 3 * c_pc_walk() + 1,
             rpt <= seq,
             seq <= VARINT_MAX,
@@ -2890,7 +2913,6 @@ impl PeerCids {
 
     /// An exact repeat whose Retire Prior To increases the largest one: retire every active
     /// seq below `rpt` and fix `current`; the repeated entry (seq >= rpt) stays (§5.1.2).
-    #[verifier::spinoff_prover]
     fn repeat_raise(
         &mut self,
         k: usize,
@@ -2982,7 +3004,6 @@ impl PeerCids {
 
     /// A repeat of the evicted CID `seq` whose Retire Prior To increases the largest one: as `repeat_raise`, on the
     /// entries that are left.
-    #[verifier::spinoff_prover]
     fn gone_raise(&mut self, k: usize, rpt: u64, Ghost(seq): Ghost<u64>, Tracked(bud): Tracked<&mut Budget>)
         requires
             old(bud).n() >= c_pc_prefix() + c_pc_walk() + 1,
@@ -3056,7 +3077,6 @@ impl PeerCids {
     /// Retires the CID `cid` with the path that used it, if it fits (`evict_fits`; else nothing changes): it leaves the
     /// active ones, a RETIRE_CONNECTION_ID is owed for it, and no late NEW_CONNECTION_ID brings it back.
     /// O(PEER_CID_CAP + EVICT_GONE_CAP).
-    #[verifier::spinoff_prover]
     pub fn evict_cid(&mut self, cid: &[u8], Tracked(bud): Tracked<&mut Budget>) -> (r: bool)
         requires
             old(self).wf(),
@@ -3100,7 +3120,6 @@ impl PeerCids {
     }
 
     /// `evict_cid`'s entry `i` goes; the used entry `j` is current if it was.
-    #[verifier::spinoff_prover]
     fn evict_entry(&mut self, i: usize, j: usize, Tracked(bud): Tracked<&mut Budget>)
         requires
             old(bud).n() >= c_evict_entry(),
@@ -3551,6 +3570,7 @@ impl PeerCids {
             peer_sorted(self.active@),
             peer_distinct(self.active@),
             peer_shape(self.active@, self.largest_rpt),
+            self.zero_len ==> forall|i: int| 0 <= i < self.active@.len() ==> (#[trigger] self.active@[i]).1@.len() == 0,
             self.largest_rpt <= VARINT_MAX,
             self.retire_unacked.wf() && self.retire_unacked.cap() == RETIRE_SLOTS,
             self.retire_again@.len() + self.retire_unacked@.len() <= RETIRE_SLOTS,
@@ -4535,7 +4555,6 @@ proof fn lemma_evict_wf(o: PeerCids, n: PeerCids, i: int, j: int)
 }
 
 /// No entry is new and the CIDs received are the same: every entry left is as it was, used marks kept.
-#[verifier::spinoff_prover]
 proof fn lemma_entries_fewer(o: PeerCids, n: PeerCids)
     requires
         o.wf(),
@@ -4989,6 +5008,7 @@ proof fn lemma_mark_parts(a: PeerCids, b: PeerCids, i: int)
         b.active@ == a.active@.update(i, (a.active@[i].0, a.active@[i].1, a.active@[i].2, true, a.active@[i].4)),
         b.rings_ok(),
         b.largest_rpt == a.largest_rpt,
+        b.zero_len == a.zero_len,
         b.retire_again == a.retire_again,
         b.retire_next == a.retire_next,
         b.retire_unacked == a.retire_unacked,

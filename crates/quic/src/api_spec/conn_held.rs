@@ -35,6 +35,8 @@ pub open spec fn held(v: SpecConn) -> bool {
     v.v_phase_spec() is Open ==> {
         &&& told_held(v.ld, v.hs.hs_done) && (v.live.complete ==> begun(v.hs.hs_done))
         &&& set_held(v.ld, conn_out(v), conn_got(v))
+        // RFC 9000 §5.1.2: what waits for its acknowledgment is on its way.
+        &&& waits_held(v.ld, v.cids.peer_cids.retire_unacked_spec())
         &&& caught(v.ld, v.streams.streams)
         // §4.6: a stream that is over has left, so its credit went back.
         &&& v.streams.streams matches Some(s) ==> crate::streams::tidy(s)
@@ -48,7 +50,7 @@ pub open spec fn none_marked(v: SpecConn) -> bool {
 
 #[verifier::opaque]
 pub open spec fn unmarked(p: crate::cid::PeerCids) -> bool {
-    p.largest_rpt_spec() == 0 && forall|s: u64| !#[trigger] p.acked().contains(s)
+    p.largest_rpt_spec() == 0 && p.retire_unacked_spec().len() == 0 && forall|s: u64| !#[trigger] p.acked().contains(s)
 }
 
 pub proof fn lemma_tidy_still(o: SpecConn, n: SpecConn)
@@ -73,6 +75,7 @@ pub proof fn lemma_held_went(o: SpecConn, n: SpecConn)
         n.cids.peer_cids.largest_rpt_spec() == o.cids.peer_cids.largest_rpt_spec(),
         n.cids.peer_cids.retire_pending_spec() == o.cids.peer_cids.retire_pending_spec(),
         n.cids.peer_cids.acked() == o.cids.peer_cids.acked(),
+        n.cids.peer_cids.retire_unacked_spec() == o.cids.peer_cids.retire_unacked_spec(),
     ensures
         held(n),
 {
@@ -95,6 +98,7 @@ pub proof fn lemma_held_new(v: SpecConn)
     lemma_told_none(v.ld, v.hs.hs_done);
     reveal(unmarked);
     lemma_set_none(v.ld, conn_out(v), conn_got(v));
+    lemma_waits_none(v.ld, v.cids.peer_cids.retire_unacked_spec());
     lemma_caught_none(v.ld, v.streams.streams);
 }
 
@@ -114,6 +118,7 @@ pub proof fn lemma_sat_held(v: SpecConn)
     if v.v_phase_spec() is Open {
         reveal(unmarked);
         lemma_set_none(v.ld, conn_out(v), conn_got(v));
+        lemma_waits_none(v.ld, v.cids.peer_cids.retire_unacked_spec());
         lemma_caught_none(v.ld, v.streams.streams);
     }
 }
@@ -177,7 +182,6 @@ proof fn lemma_still_emptied(o: LdRun, n: LdRun, li: bool, lh: bool)
 }
 
 /// Every call but `backlog_step` and `poll_transmit`.
-#[verifier::spinoff_prover]
 pub proof fn lemma_held_kept(o: SpecConn, n: SpecConn)
     requires
         held(o),
@@ -215,12 +219,38 @@ pub proof fn lemma_held_kept(o: SpecConn, n: SpecConn)
             lemma_peer_marks(o.cids.peer_cids, n.cids.peer_cids);
         }
         lemma_set_on(o.ld, n.ld, conn_out(o), conn_got(o), conn_out(n), conn_got(n));
+        lemma_waits_on(o.ld, n.ld, o.cids.peer_cids.retire_unacked_spec(), n.cids.peer_cids.retire_unacked_spec());
         lemma_caught_on(o.ld, n.ld, o.streams.streams, n.streams.streams);
     }
 }
 
+/// The report `backlog_step` makes takes the RETIRE_CONNECTION_IDs of its record out of those that wait.
+proof fn lemma_waits_acked(o: LdRun, n: LdRun, act: LdAct, a: crate::api_spec::conn_view::SpecCids, b: crate::api_spec::conn_view::SpecCids)
+    requires
+        ld_ok(o),
+        waits_held(o, a.peer_cids.retire_unacked_spec()),
+        did_one(o, n, act),
+        act is Pump,
+        crate::conn::ids_report(a.peer_cids, a.local_cids, crate::api::recovery::pump_report(o.now_state().v), b.peer_cids, b.local_cids),
+    ensures
+        waits_held(n, b.peer_cids.retire_unacked_spec()),
+{
+    reveal(crate::conn::ids_report);
+    let p = crate::api::recovery::pump_report(o.now_state().v);
+    let (w, w2) = (a.peer_cids.retire_unacked_spec(), b.peer_cids.retire_unacked_spec());
+    assert forall|s: u64| #[trigger] w2.contains(s) implies w.contains(s) && !(p matches Some((_, r)) && bears(r.frames,
+        Claim::Is(crate::sent::RecFrame::RetireConnectionId(s)))) by {
+        if let Some((_, rec)) = p {
+            if rec.frames.contains(crate::sent::RecFrame::RetireConnectionId(s)) {
+                let i = choose|i: int| 0 <= i < rec.frames.len() && rec.frames[i] == crate::sent::RecFrame::RetireConnectionId(s);
+                assert(rec.frames[i] == crate::sent::RecFrame::RetireConnectionId(s));
+            }
+        }
+    }
+    lemma_waits_pump(o, n, act, w, w2);
+}
+
 /// `backlog_step`: the record it reports.
-#[verifier::spinoff_prover]
 pub proof fn lemma_held_pumped(o: SpecConn, n: SpecConn)
     requires
         held(o),
@@ -261,11 +291,14 @@ pub proof fn lemma_held_pumped(o: SpecConn, n: SpecConn)
                 reveal(told_held);
             }
             lemma_set_pump(o.ld, n.ld, act, conn_out(o), conn_got(o), conn_out(n), conn_got(n));
+            lemma_waits_acked(o.ld, n.ld, act, o.cids, n.cids);
             lemma_caught_pump(o.ld, n.ld, act, o.streams.streams, n.streams.streams);
         } else {
             assert(p is None);
             lemma_grew_refl(o.ld);
             lemma_set_idle(o.ld, conn_out(o), conn_got(o), conn_out(n), conn_got(n));
+            reveal(crate::conn::ids_report);
+            lemma_waits_on(o.ld, n.ld, o.cids.peer_cids.retire_unacked_spec(), n.cids.peer_cids.retire_unacked_spec());
             assert(got_on(o.streams.streams, n.streams.streams)) by {
                 reveal(crate::conn::told_to);
             }
@@ -275,7 +308,6 @@ pub proof fn lemma_held_pumped(o: SpecConn, n: SpecConn)
 }
 
 /// `on_datagram`: ACK frames only move packets from those in flight to those whose report waits.
-#[verifier::spinoff_prover]
 pub proof fn lemma_held_dgram(o: SpecConn, n: SpecConn, path: PathId, len: usize, now: u64, ps: Seq<SpecPlain>, err: Option<(u64, SpecPlain)>, took: Seq<bool>)
     requires
         held(o),
@@ -305,6 +337,7 @@ pub proof fn lemma_held_dgram(o: SpecConn, n: SpecConn, path: PathId, len: usize
             reveal(crate::conn::conn_frames_judged);
         }
         lemma_set_on(o.ld, n.ld, conn_out(o), conn_got(o), conn_out(n), conn_got(n));
+        lemma_waits_on(o.ld, n.ld, o.cids.peer_cids.retire_unacked_spec(), n.cids.peer_cids.retire_unacked_spec());
         lemma_caught_on(o.ld, n.ld, o.streams.streams, n.streams.streams);
     }
 }

@@ -548,7 +548,6 @@ pub(crate) fn scan(d: &OutDatagram, keys: &[Option<KeyPair>; 3]) -> (r: (bool, b
 /// Appends `rfc_protect_datagram(d, keys)`: the packets in order, each with its space's `tx`
 /// keys, skipping unkeyed ones unless that would leave an ack-eliciting Initial short of 1200
 /// bytes, in which case nothing is written.
-#[verifier::spinoff_prover]
 pub fn protect_datagram(d: &OutDatagram, keys: &[Option<KeyPair>; 3], out: &mut Vec<u8>)
     requires
         forall|i: int| 0 <= i < d@.packets.len() ==> protect_ok(#[trigger] d@.packets[i]),
@@ -1777,7 +1776,6 @@ pub fn lend_keys(keys: &[Option<KeyPair>; 3]) -> (r: [Option<&KeyPair>; 3])
 }
 
 /// `rfc_unprotect_at`: the drops before any decryption, then `open_one`.
-#[verifier::spinoff_prover]
 fn unprotect_at(
     pkt: &[u8],
     kind: PacketKind,

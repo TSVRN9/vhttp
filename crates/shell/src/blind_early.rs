@@ -25,7 +25,6 @@ use quic::payload::PacketKind;
 verus! {
 
 /// A packet that came under some keys did so in both.
-#[verifier::spinoff_prover]
 proof fn lemma_came(h: Seq<Ev>, cfg: SpecConfig, l: Life, m: Life, a: Seq<Act>, b: Seq<Act>, at: int, g: nat, pn: u64)
     requires
         alike(l, m, a, b),
@@ -45,7 +44,6 @@ proof fn lemma_came(h: Seq<Ev>, cfg: SpecConfig, l: Life, m: Life, a: Seq<Act>, 
 }
 
 /// An acknowledgment sent under a generation's keys was sent in both, after the same packets.
-#[verifier::spinoff_prover]
 proof fn lemma_acked_before(a: Seq<Act>, b: Seq<Act>, n: nat, at: int)
     requires
         strip(a) == strip(b),
@@ -97,7 +95,6 @@ pub proof fn lemma_early(h: Seq<Ev>, cfg: SpecConfig, l: Life, m: Life, a: Seq<A
 }
 
 /// An ACK under old keys for a packet under newer ones came in both.
-#[verifier::spinoff_prover]
 pub proof fn lemma_old_ack(a: Seq<Act>, b: Seq<Act>)
     requires
         strip(a) == strip(b),
@@ -130,7 +127,6 @@ proof fn lemma_strip_opened(a: Seq<Act>)
 }
 
 /// The counts of RFC 9001 §6.6 read none of recovery's acts.
-#[verifier::spinoff_prover]
 pub proof fn lemma_worn(h: Seq<Ev>, cfg: SpecConfig, l: Life, m: Life, a: Seq<Act>, b: Seq<Act>)
     requires
         alike(l, m, a, b),
@@ -156,6 +152,35 @@ pub proof fn lemma_worn(h: Seq<Ev>, cfg: SpecConfig, l: Life, m: Life, a: Seq<Ac
     }
 }
 
+/// The token a connection that had ended still had (`held_to`).
+#[verifier::spinoff_prover]
+pub proof fn lemma_held(h: Seq<Ev>, cfg: SpecConfig, l: Life, m: Life, a: Seq<Act>, b: Seq<Act>, d: Seq<u8>)
+    requires
+        alike(l, m, a, b),
+        held_to(h, a, d),
+    ensures
+        held_to(h, b, d),
+{
+    lemma_folds(h, cfg, l, m, a, b);
+    let to = choose|to: Addr| #[trigger] is_held_to(h, a, d, to);
+    let g = frames_in(h, a);
+    let i = choose|i: int| 0 <= i < g.len() && ((#[trigger] g[i]).f matches
+        SpecFrame::NewConnectionId { seq, cid, reset_token, .. } && reset_token == d.skip(d.len() - 16) && !retired_by_end(h, a, seq)
+        && exists|n: int| 0 <= n < a.len() && #[trigger] sent_with(h, a[n], cid, to));
+    let (seq, cid) = (g[i].f->NewConnectionId_seq, g[i].f->NewConnectionId_cid);
+    let n = choose|n: int| 0 <= n < a.len() && #[trigger] sent_with(h, a[n], cid, to);
+    let k = lemma_act_in(a, b, n);
+    assert(sent_with(h, b[k], cid, to));
+    assert(!retired_by_end(h, b, seq)) by {
+        if exists|x: int| 0 <= x < b.len() && (#[trigger] b[x]) is Opened && told_below(h, b.take(x), seq) {
+            let x = choose|x: int| 0 <= x < b.len() && (#[trigger] b[x]) is Opened && told_below(h, b.take(x), seq);
+            let y = crate::blind_rest::lemma_act(h, cfg, b, a, x);
+            assert(a[y] is Opened && told_below(h, a.take(y), seq));
+        }
+    }
+    assert(is_held_to(h, b, d, to));
+}
+
 /// What a Stateless Reset needs of the acts before it.
 #[verifier::spinoff_prover]
 pub proof fn lemma_reset(h: Seq<Ev>, cfg: SpecConfig, l: Life, m: Life, a: Seq<Act>, b: Seq<Act>, at: int)
@@ -178,18 +203,13 @@ pub proof fn lemma_reset(h: Seq<Ev>, cfg: SpecConfig, l: Life, m: Life, a: Seq<A
     let k = lemma_act_in(a, b, n);
     assert(sent_with(h, b[k], cid, to));
     assert(is_reset_to(h, b, d, to));
-    if last_tick(b) is None && this_turns(h, a, at) {
-        assert forall|i: int| 0 <= i < b.len() implies ((#[trigger] b[i]) matches Act::Opened { at: n, .. } ==> n == at) && (b[i] matches
-            Act::Refused { at: n, .. } ==> n == at) by {
-            if b[i] is Opened || b[i] is Refused {
-                let k = lemma_act_in(b, a, i);
-                assert(blank(a[k]) == blank(b[i]));
-            }
-        }
+    if last_tick(b) is None && this_turns(h, a, at) && b.len() > 0 {
+        lemma_strip_len(a);
+        lemma_strip_len(b);
+        assert(blank(a[0]) == blank(b[0]));
     }
 }
 
-#[verifier::spinoff_prover]
 pub proof fn lemma_rest_reset(h: Seq<Ev>, cfg: SpecConfig, l: Life, m: Life)
     requires
         same_life(l, m),
@@ -209,7 +229,6 @@ pub proof fn lemma_rest_reset(h: Seq<Ev>, cfg: SpecConfig, l: Life, m: Life)
 }
 
 /// What is left to send with.
-#[verifier::spinoff_prover]
 proof fn lemma_unspent(h: Seq<Ev>, cfg: SpecConfig, l: Life, m: Life, a: Seq<Act>, b: Seq<Act>)
     requires
         alike(l, m, a, b),
@@ -230,7 +249,6 @@ proof fn lemma_unspent(h: Seq<Ev>, cfg: SpecConfig, l: Life, m: Life, a: Seq<Act
     crate::blind::lemma_blind_sealing(h, b, PacketKind::Handshake, 0);
 }
 
-#[verifier::spinoff_prover]
 pub proof fn lemma_rest_unspent(h: Seq<Ev>, cfg: SpecConfig, l: Life, m: Life)
     requires
         same_life(l, m),

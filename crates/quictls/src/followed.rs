@@ -55,6 +55,7 @@ pub open spec fn stood(o: SpecConn, n: SpecConn) -> bool {
     &&& n.v_phase_spec() is Open ==> o.v_phase_spec() is Open
     &&& n.rx_log == o.rx_log
     &&& n.paths.paths == o.paths.paths
+    &&& n.cids.peer_cids.zero_len_spec() == o.cids.peer_cids.zero_len_spec()
 }
 
 /// What a call says of the packets it processed on `path`.
@@ -153,7 +154,6 @@ proof fn lemma_marked_live(o: SpecConn, path: PathId, now: u64, sent: nat, ps: S
 }
 
 /// `on_datagram`.
-#[verifier::spinoff_prover]
 proof fn lemma_passed_dgram(o: SpecConn, n: SpecConn, path: PathId, len: usize, ps: Seq<SpecPlain>, e: Option<(u64, SpecPlain)>, now: u64, rand: Seq<u8>)
     requires
         conn_step_on_datagram(o, n, path, len, ps, e, now, rand),
@@ -283,7 +283,6 @@ proof fn lemma_stood_feed(s2b: SpecQuicServer, s3: SpecQuicServer, now: u64, r: 
 }
 
 /// `receive_mid_kp`'s passes over the datagram, and TLS's steps.
-#[verifier::spinoff_prover]
 proof fn lemma_told_passes(old: SpecQuicServer, d: Seq<u8>, path: PathId, now: u64, r: SpecRand, new: SpecQuicServer, ev: Seq<AppEvent>,
     s1: SpecQuicServer, s2: SpecQuicServer, s2b: SpecQuicServer, s3: SpecQuicServer, s3c: SpecQuicServer)
     requires
@@ -359,7 +358,6 @@ proof fn lemma_told_after(a: SpecConn, b: SpecConn, c: SpecConn, path: PathId)
 }
 
 /// `pump_mid`'s steps before the refeed.
-#[verifier::spinoff_prover]
 proof fn lemma_stood_early(old: SpecQuicServer, now: u64, r: SpecRand, new: SpecQuicServer, ev: Seq<AppEvent>, v1: SpecQuicServer, v2: SpecQuicServer,
     v3: SpecQuicServer)
     requires
@@ -368,6 +366,9 @@ proof fn lemma_stood_early(old: SpecQuicServer, now: u64, r: SpecRand, new: Spec
         stood(old.h3s.conn, v2.h3s.conn),
 {
     hide(qs_ensures_settle);
+    // `backlog_step` keeps whether the client uses a zero-length CID, said of the view's accessor.
+    quic::api_spec::conn_vocab::unfold::lemma_unfold_v_peer_ids(old.h3s.conn);
+    quic::api_spec::conn_vocab::unfold::lemma_unfold_v_peer_ids(v1.h3s.conn);
     if v2 != v1 {
         reveal(pump_feed);
     }
@@ -395,7 +396,6 @@ proof fn lemma_followed_mid(old: SpecQuicServer, now: u64, r: SpecRand, new: Spe
 }
 
 /// `pump_backlog`: only the stash's refeed processes packets.
-#[verifier::spinoff_prover]
 pub proof fn lemma_followed_pump(old: SpecQuicServer, now: u64, r: SpecRand, new: SpecQuicServer, ev: Seq<AppEvent>, prog: (nat, nat, nat), path: PathId)
     requires
         pump_step(old, now, r, new, ev, prog),

@@ -304,7 +304,7 @@ pub proof fn lemma_version_untold_rejects(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<L
         0 <= at < h.len() && h[at] is Recv,
         rfc_header(ev_data(h[at]), quic::cid::LOCAL_CID_LEN as nat) matches Some(SpecHeader::UnsupportedVersion { dcid: c, .. }) && c == dcid,
         rfc_version_negotiation(ev_data(h[at])) is Some,
-        !ends_in_token(h, ls, at),
+        !ends_in_given(h, cfg, ls, at),
         forall|j: int| 0 <= j < ls.len() ==> !names(h, cfg, #[trigger] ls[j], at, dcid),
         at + 1 < h.len() ==> !(h[at + 1] is Sent),
         forall|r: int| tick_of(h, at) < r < at ==> !#[trigger] unlucky(h, ls, r),
@@ -334,7 +334,11 @@ pub proof fn lemma_reset_reply_owed_rejects(h: Seq<Ev>, cfg: SpecConfig, ls: Seq
 pub proof fn lemma_other_tail_rejects(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, at: int)
     requires
         opens_conn(h, cfg, ls, at),
-        forall|j: int, m: int| #[trigger] had_by(ls[j], at, m) && alive(h, ls, at).contains(j) ==> !reset_ok(h, ls[j].acts.take(m), at),
+        forall|j: int, m: int| #[trigger] had_by(ls[j], at, m) && alive(h, ls, at).contains(j) ==> !reset_ok(h, ls[j].acts.take(m), at) && !held_to(
+            h,
+            ls[j].acts.take(m),
+            ev_data(h[at]),
+        ),
         forall|j: int| 0 <= j < ls.len() ==> born(#[trigger] ls[j]) != at,
         at + 1 < h.len() ==> !(h[at + 1] is Sent),
         !stopped(h, at),
@@ -347,7 +351,7 @@ pub proof fn lemma_other_tail_rejects(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>
     ensures
         !received_ok(h, cfg, ls, at),
 {
-    assert(!ends_in_token(h, ls, at));
+    assert(!ends_in_given(h, cfg, ls, at));
 }
 
 /// MM-136 (fixed), which was too strict: an Initial to an ID that connection `j` drew, which its client was not told of yet, opens no other

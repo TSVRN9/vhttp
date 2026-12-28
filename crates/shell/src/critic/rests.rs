@@ -76,6 +76,56 @@ pub proof fn lemma_left_owing_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, at: 
     lemma_waited_owing_rejects(h, cfg, l, at, i, until, d);
 }
 
+/// A server that slept with input unused, its control stream unwritten, or handshake data unsent after the handshake: refused of every life, one whose client moved too (`rests` says nothing of that one; row
+/// mm-left-path). So it is when the connection went on, or nothing yet gave a reason why it should be over.
+pub proof fn lemma_left_anywhere_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, ls: Seq<Life>, j: int, at: int, i: int, until: Option<u64>, d: Duty)
+    requires
+        read_at(h, l, at, i, until),
+        works_on(l.acts, i) || !end_known(h, cfg, l, l.acts.take(i), at),
+        anywhere(h.take(at), cfg, l, l.acts.take(i), d),
+        owes(h.take(at), cfg, l, l.acts.take(i), until, d),
+        0 <= j < ls.len() && ls[j] == l,
+    ensures
+        !rests_anywhere(h, cfg, l),
+        !recovery_proved(h, cfg, ls),
+{
+    reveal(rests_anywhere);
+    reveal(anywhere_ok);
+    assert(exists|n: int| 0 <= n < l.acts.len() && l.acts[n] == (Act::Tick { at }));
+    assert(until_tick(l, at) == Some(l.acts.take(i)));
+    if rests_anywhere(h, cfg, l) {
+        assert(h[at] is Clock);
+        assert(anywhere_by(h, cfg, l, at, until));
+    }
+    assert(!rests_anywhere(h, cfg, ls[j]));
+}
+
+/// A server that slept with anything of `lifted` owed, at a wait before which its client had not moved: refused of every life, wherever the
+/// client went later (`rests` says nothing of that one; row mm-left-path).
+pub proof fn lemma_left_later_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, ls: Seq<Life>, j: int, at: int, i: int, until: Option<u64>, d: Duty, x: Addr)
+    requires
+        read_at(h, l, at, i, until),
+        works_on(l.acts, i) || !end_known(h, cfg, l, l.acts.take(i), at),
+        stayed_till(h, l, l.acts.take(i), at, x),
+        lifted(h.take(at), cfg, l, l.acts.take(i), d),
+        owes(h.take(at), cfg, l, l.acts.take(i), until, d),
+        0 <= j < ls.len() && ls[j] == l,
+    ensures
+        !rests_anywhere(h, cfg, l),
+        !recovery_proved(h, cfg, ls),
+{
+    reveal(rests_anywhere);
+    reveal(rested_ok);
+    assert(exists|n: int| 0 <= n < l.acts.len() && l.acts[n] == (Act::Tick { at }));
+    assert(until_tick(l, at) == Some(l.acts.take(i)));
+    if rests_anywhere(h, cfg, l) {
+        assert(h[at] is Clock);
+        assert(anywhere_by(h, cfg, l, at, until));
+        assert(rested_till(h, cfg, l, l.acts.take(i), at, until));
+    }
+    assert(!rests_anywhere(h, cfg, ls[j]));
+}
+
 /// A server that slept on what it owed until the connection timed out, and dropped it: refused, though the connection did no more.
 pub proof fn lemma_idled_owing_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, at: int, i: int, until: Option<u64>, d: Duty)
     requires
@@ -94,7 +144,6 @@ pub proof fn lemma_idled_owing_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, at:
 }
 
 /// So one is that has taken an acknowledgement and still counts the packet in flight.
-#[verifier::spinoff_prover]
 pub proof fn lemma_waited_uncounted_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, at: int, i: int, until: Option<u64>, m: int)
     requires
         read_at(h, l, at, i, until),
@@ -134,17 +183,15 @@ pub proof fn lemma_waited_unprobed_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life,
 }
 
 /// What was sent with an ID to retire, each packet of it lost: owed.
-#[verifier::spinoff_prover]
 proof fn lemma_owes_unretired(g: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, until: Option<u64>, seq: u64, n: int, m: int)
     requires
         crate::critic::debt::free(g, cfg, l, a),
         unretired(g, a, seq, n, m),
-        !retires_said(g, cfg, a),
+        !retires_out(g, cfg, a),
     ensures
         crate::critic::debt::owing(g, cfg, l, a, until, Duty::Retire(seq)),
 {
     let (fi, fo) = (frames_in(g, a), frames_out(g, a));
-    crate::home_retires::lemma_out_said(g, cfg, a);
     assert(owes_retire(g, cfg, a, seq)) by {
         assert(fi[n].f is NewConnectionId && fi[m].f is NewConnectionId);
     }
@@ -164,7 +211,7 @@ pub open spec fn unretired(g: Seq<Ev>, a: Seq<Act>, seq: u64, n: int, m: int) ->
     )
 }
 
-/// And one that the client told to retire its ID `seq`, few others being said, and that sent no RETIRE_CONNECTION_ID for it or lost each packet that had one.
+/// And one that the client told to retire its ID `seq`, few others being on their way, and that sent no RETIRE_CONNECTION_ID for it or lost each packet that had one.
 pub proof fn lemma_waited_unretired_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, at: int, i: int, until: Option<u64>, seq: u64, n: int, m: int)
     requires
         read_at(h, l, at, i, until),
@@ -174,7 +221,7 @@ pub proof fn lemma_waited_unretired_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life
             &&& !ending(g, cfg, l, a) && !no_path(g, cfg, l, a) && !lapsed(g, cfg, l, a) && !spent(g, cfg, l, a) && may_go(g, cfg, l, a)
             &&& hs_complete(g, cfg, l, a)
             &&& unretired(g, a, seq, n, m)
-            &&& !retires_said(g, cfg, a)
+            &&& !retires_out(g, cfg, a)
         }),
     ensures
         !rests(h, cfg, l),
@@ -185,13 +232,33 @@ pub proof fn lemma_waited_unretired_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life
     lemma_waited_owing_rejects(h, cfg, l, at, i, until, Duty::Retire(seq));
 }
 
+/// And one that has a PATH_CHALLENGE unanswered, the window letting the answer go and a place in the table left.
+pub proof fn lemma_waited_unechoed_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, at: int, i: int, until: Option<u64>, n: int, x: Seq<u8>)
+    requires
+        read_at(h, l, at, i, until),
+        open_from(h, cfg, l, i),
+        ({
+            let (g, a) = (h.take(at), l.acts.take(i));
+            &&& !ending(g, cfg, l, a) && !no_path(g, cfg, l, a) && !lapsed(g, cfg, l, a) && !spent(g, cfg, l, a)
+            &&& debt(g, cfg, l, a, until, Duty::Echo(n, x))
+            &&& may_reach(g, cfg, l, a, ev_peer(g[a[n]->Opened_at]))
+            &&& tracked(g, cfg, l, a) < quic::api::recovery::MAX_RECORDS
+        }),
+    ensures
+        !rests(h, cfg, l),
+{
+    hide(debt);
+    let (g, a, d) = (h.take(at), l.acts.take(i), Duty::Echo(n, x));
+    assert(owes(g, cfg, l, a, until, d));
+    lemma_waited_owing_rejects(h, cfg, l, at, i, until, d);
+}
+
 /// The state in which each of the next three waits: open, its handshake complete, with room for a full datagram.
 pub open spec fn may_do(g: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>) -> bool {
     &&& !ending(g, cfg, l, a) && !no_path(g, cfg, l, a) && !lapsed(g, cfg, l, a) && !spent(g, cfg, l, a) && may_go(g, cfg, l, a)
     &&& hs_complete(g, cfg, l, a)
 }
 
-#[verifier::spinoff_prover]
 proof fn lemma_may_free(g: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>)
     requires
         may_do(g, cfg, l, a),
@@ -201,7 +268,6 @@ proof fn lemma_may_free(g: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>)
     crate::critic::debt::lemma_free(g, cfg, l, a);
 }
 
-#[verifier::spinoff_prover]
 proof fn lemma_frame_lifted(g: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, d: Duty)
     requires
         d is Stop || params_ok(cfg) && (d is Data || d is StreamData),
@@ -210,7 +276,6 @@ proof fn lemma_frame_lifted(g: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, d
 {
 }
 
-#[verifier::spinoff_prover]
 proof fn lemma_stop_owed(g: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, until: Option<u64>, id: u64, n: int)
     requires
         may_do(g, cfg, l, a),
@@ -229,7 +294,6 @@ proof fn lemma_stop_owed(g: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, unti
     crate::critic::debt::lemma_stop_owing(g, cfg, l, a, until, id);
 }
 
-#[verifier::spinoff_prover]
 proof fn lemma_data_owed(g: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, until: Option<u64>, n: u64)
     requires
         may_do(g, cfg, l, a),
@@ -242,7 +306,6 @@ proof fn lemma_data_owed(g: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, unti
     crate::critic::debt::lemma_credit_owing(g, cfg, l, a, until, n);
 }
 
-#[verifier::spinoff_prover]
 proof fn lemma_window_out(g: Seq<Ev>, cfg: SpecConfig, a: Seq<Act>, id: u64, n: u64)
     requires
         ({
@@ -257,7 +320,6 @@ proof fn lemma_window_out(g: Seq<Ev>, cfg: SpecConfig, a: Seq<Act>, id: u64, n: 
 }
 
 /// And one that asked the client to stop sending on `id`, by its frame `n`, lost each packet that said so, and does not know the stream's end.
-#[verifier::spinoff_prover]
 pub proof fn lemma_waited_unstopped_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, at: int, i: int, until: Option<u64>, id: u64, n: int)
     requires
         read_at(h, l, at, i, until),
@@ -281,7 +343,6 @@ pub proof fn lemma_waited_unstopped_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life
 }
 
 /// And one whose client has used all the credit `n` that packets not lost gave it, for the connection, with no byte missing.
-#[verifier::spinoff_prover]
 pub proof fn lemma_waited_creditless_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, at: int, i: int, until: Option<u64>, n: u64)
     requires
         read_at(h, l, at, i, until),
@@ -306,7 +367,6 @@ pub proof fn lemma_waited_creditless_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Lif
 }
 
 /// Or for a stream it did not end and was not asked to stop: a request longer than the window.
-#[verifier::spinoff_prover]
 pub proof fn lemma_waited_windowless_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, at: int, i: int, until: Option<u64>, id: u64, n: u64)
     requires
         read_at(h, l, at, i, until),
@@ -331,7 +391,6 @@ pub proof fn lemma_waited_windowless_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Lif
     lemma_waited_owing_rejects(h, cfg, l, at, i, until, Duty::StreamData(id, n));
 }
 
-#[verifier::spinoff_prover]
 proof fn lemma_undone_owed(g: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, until: Option<u64>)
     requires
         may_do(g, cfg, l, a),
@@ -344,7 +403,6 @@ proof fn lemma_undone_owed(g: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, un
 }
 
 /// And one whose handshake is complete, with room to send, and that sent no HANDSHAKE_DONE or lost each packet that had one.
-#[verifier::spinoff_prover]
 pub proof fn lemma_waited_undone_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, at: int, i: int, until: Option<u64>)
     requires
         read_at(h, l, at, i, until),

@@ -108,7 +108,6 @@ proof fn lemma_feds_refeed(o: SpecQuicServer, d: Seq<u8>, path: PathId, now: u64
 }
 
 /// TLS's feed.
-#[verifier::spinoff_prover]
 proof fn lemma_feds_feed(o: SpecQuicServer, n: SpecQuicServer, l: Level, was: bool, now: u64, r: SpecRand, max: nat)
     requires
         exists|ok: bool, w: SpecQuicServer, wb: Seq<u8>| #[trigger] qs_ensures_feed(o, n, l, now, r, was, max, ok, w, wb),
@@ -379,7 +378,6 @@ pub open spec fn fed_none(c: SpecConn, path: PathId) -> bool {
 }
 
 /// `accept`: the histories go on from those of a connection that did nothing yet.
-#[verifier::spinoff_prover]
 pub proof fn lemma_feds_accept(d: Seq<u8>, path: PathId, now: u64, r: SpecRand, tp: TransportParams, q: SpecQuicServer, ev: Seq<AppEvent>)
     -> (c0: SpecConn)
     requires
@@ -400,7 +398,6 @@ pub proof fn lemma_feds_accept(d: Seq<u8>, path: PathId, now: u64, r: SpecRand, 
     c0
 }
 
-#[verifier::spinoff_prover]
 proof fn lemma_feds_first(d: Seq<u8>, path: PathId, now: u64, rand: Seq<u8>, tp: TransportParams, k: Seq<Option<SpecKeyPair>>, c: SpecConn)
     -> (c0: SpecConn)
     requires

@@ -33,7 +33,6 @@ pub proof fn lemma_read_past_end_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a
 }
 
 /// The breach: a byte came, the end was not read, and the server sleeps on it.
-#[verifier::spinoff_prover]
 pub proof fn lemma_unread_byte_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, until: Option<u64>, id: u64, n: nat)
     requires
         !ending(h, cfg, l, a) && !no_path(h, cfg, l, a) && !lapsed(h, cfg, l, a),
@@ -324,7 +323,6 @@ pub proof fn lemma_malformed_answered_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Li
 }
 
 /// There is such a request, and the old clause took its response: a GET whose HEADERS frame comes twice.
-#[verifier::spinoff_prover]
 pub proof fn lemma_malformed_get_answered_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, id: u64, n: int)
     requires
         0 <= n < a.len() && a[n] is Tick && a.len() > 0,

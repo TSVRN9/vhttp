@@ -135,7 +135,6 @@ pub proof fn lemma_consumed_initial(v: SpecQuicServer)
 }
 
 /// `close_unread`'s last step, `shut` from `v1` to `v2`, after what came before it (split from it).
-#[verifier::spinoff_prover]
 proof fn lemma_unread_shut(v0: SpecQuicServer, v1: SpecQuicServer, v2: SpecQuicServer, m: int, ks: Seq<Seq<u8>>)
     requires
         kp_step(v0, v1),
