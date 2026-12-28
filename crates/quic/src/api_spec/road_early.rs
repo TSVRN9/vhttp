@@ -65,7 +65,7 @@ proof fn lemma_early_left(v: SpecConn, k: PacketKind)
     if validated_in(p.amp_trace) {
         ps.lemma_budget_valid(ps.active_spec());
     } else {
-        ps.lemma_budget_is(ps.active_spec());
+        crate::path::Paths::lemma_budget_is(&ps, ps.active_spec());
     }
     lemma_unfold_v_left_for_ack(v);
     lemma_unfold_v_client_scid_spec(v);
@@ -100,18 +100,6 @@ pub proof fn lemma_early_probe_gone(v: SpecConn, k: PacketKind)
     lemma_unfold_v_probes_out(v);
     lemma_unfold_v_probe_owed_spec(v, k);
     assert(v.v_probe_fits(k));
-}
-
-/// Nor does anything keep that probe's timer from being set.
-pub proof fn lemma_early_pto_free(v: SpecConn, k: PacketKind)
-    requires
-        early_road(v),
-        !(k is OneRtt),
-    ensures
-        !v.v_pto_blocked_spec(k),
-{
-    lemma_early_left(v, k);
-    lemma_unfold_v_pto_blocked_spec(v, k);
 }
 
 /// A poll that found nothing more to send left no CRYPTO data of the space that could go.
