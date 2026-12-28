@@ -3870,6 +3870,7 @@ impl PeerCids {
             (r is None) == (forall|i: int|
                 0 <= i < old(self).entries().len() ==> (#[trigger] old(self).entries()[i]).3),
             r is None ==> *final(self) == *old(self),
+            r is None ==> final(bud).asked() <= old(bud).asked(),
             r matches Some(c) ==> exists|i: int|
                 0 <= i < old(self).entries().len() && !(#[trigger] old(self).entries()[i]).3
                     && c@ == old(self).entries()[i].1@ && final(self).entries() == old(self).entries().update(

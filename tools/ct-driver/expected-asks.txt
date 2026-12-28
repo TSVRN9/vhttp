@@ -125,7 +125,7 @@ ask 2 quic::cid::PeerCids::matches_reset -> std::vec::Vec::with_capacity
 ask 3 quic::cid::sat_peer_cids -> vstd::slice::slice_to_vec
 ask 2 quic::conn::accept::<impl quic::conn::Connection>::accept_body -> std::vec::Vec::push
 ask 2 quic::conn::accept::<impl quic::conn::Connection>::accept_body -> std::vec::Vec::with_capacity
-ask 1 quic::conn::cids::<impl quic::conn::Connection>::active_dcid -> vstd::slice::slice_to_vec
+ask 1 quic::conn::cids::<impl quic::conn::Connection>::held_dcid -> vstd::slice::slice_to_vec
 ask 1 quic::conn::cids::<impl quic::conn::Connection>::validated_paths -> std::vec::Vec::push
 ask 1 quic::conn::getters::<impl quic::conn::Connection>::path_dcid -> vstd::slice::slice_to_vec
 ask 1 quic::conn::helpers::push_adds -> std::vec::Vec::push

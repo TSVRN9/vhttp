@@ -443,6 +443,23 @@ pub proof fn lemma_left_is_small_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a
     assert(carried_full(h, a, x));
 }
 
+//= https://www.rfc-editor.org/rfc/rfc9000#section-9.3
+//# An endpoint only changes the address to which it sends packets in
+//# response to the highest-numbered non-probing packet.
+/// The breach: the path it was on cannot be used, and it goes neither there nor to the packet's address but to a third that cannot be used
+/// either, where it then owes nothing.
+pub proof fn lemma_flees_to_useless_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, to: Addr)
+    requires
+        a.len() > 0,
+        to != current_path(h, cfg, l, a.drop_last()),
+        unusable(h, cfg, l, a, to),
+    ensures
+        !act_ok(h, cfg, l, a, Act::Path { to }),
+{
+    reveal(path_ok);
+    lemma_path_must(h, cfg, l, a, to);
+}
+
 /// A connection goes to another path when a packet opened, and at no other moment.
 pub proof fn lemma_path_unasked_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, to: Addr)
     requires

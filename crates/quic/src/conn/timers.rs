@@ -205,7 +205,7 @@ impl Connection {
 
     /// Both.
     pub open(super) spec fn rec_st(&self) -> RecSt {
-        RecSt { v: self.rs.view(), ld: self.rs.ld() }
+        RecSt { v: self.rs.view(), ld: self.rs.ld(), active: self.paths.active_spec() }
     }
 
     /// What the loss detection timer reads beside `rs` (`LdEnv`): the spaces in use (§6.4: keys not discarded; §6.2.1:

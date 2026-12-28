@@ -81,14 +81,14 @@ pub open spec fn current_path(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>)
 }
 
 /// The packet just opened would have the connection on a path that it cannot use: it stays where it was; or, if it cannot use that one
-/// either (the packet retired the ID it had there, say), it goes on at an address that was validated.
+/// either (the packet retired the ID it had there, say), it goes on at an address that was validated and that it can use.
 #[verifier::opaque]
 pub open spec fn path_ok(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, to: Addr) -> bool {
     let x = current_path(h, cfg, l, a);
     let was = current_path(h, cfg, l, a.drop_last());
     &&& a.len() > 1 && a.last() is Opened && to != x
     &&& unusable(h, cfg, l, a, x)
-    &&& to == was || validated(h, a, to) && unusable(h, cfg, l, a, was)
+    &&& to == was || validated(h, a, to) && !unusable(h, cfg, l, a, to) && unusable(h, cfg, l, a, was)
 }
 
 /// The connection can send nothing of use to `x`.
@@ -488,6 +488,13 @@ pub open spec fn came_after(h: Seq<Ev>, a: Seq<Act>, n: int, i: int, x: Addr) ->
     &&& challenged(h, a.take(i), n, x, true)
 }
 
+/// A challenge in the datagram act `n` sent to `x` has no answer by `a`, and the packet that holds it is not lost by `all`. (Another
+/// packet of the datagram may get through where that one did not.)
+pub open spec fn asked_still(h: Seq<Ev>, a: Seq<Act>, all: Seq<Act>, n: int, x: Addr) -> bool {
+    a[n] matches Act::Sent { ps, .. } && exists|i: int| 0 <= i < frames_of(0, x, ps).len() && ((#[trigger] frames_of(0, x, ps)[i]).f matches SpecFrame::PathChallenge(d)
+        && times_in(frames_in(h, a), SpecFrame::PathResponse(d)) == 0 && !missing(h, all, frames_of(0, x, ps)[i].k, frames_of(0, x, ps)[i].pn))
+}
+
 /// A challenge to `x` waits for its answer, neither `missing` nor given up.
 pub open spec fn challenge_out(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, x: Addr) -> bool {
     exists|n: int| 0 <= n < a.len() && #[trigger] challenged(h, a, n, x, false) && time_of(h, a) < waits_until(
@@ -497,7 +504,7 @@ pub open spec fn challenge_out(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>
         a.take(n),
         ev_now(h[a[n]->Sent_at]),
         x,
-    ) && exists|j: int| 0 <= j < a[n]->Sent_ps.len() && !missing(h, a, (#[trigger] a[n]->Sent_ps[j]).kind, a[n]->Sent_ps[j].pn)
+    ) && asked_still(h, a, a, n, x)
 }
 
 //= https://www.rfc-editor.org/rfc/rfc9000#section-8.2.4
@@ -509,9 +516,12 @@ pub open spec fn challenge_out(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>
 //# the new path (using kInitialRtt, as defined in [QUIC-RECOVERY]) is
 //# RECOMMENDED.
 /// A validation of `x` is underway: a challenge that went there has no answer, and it went less than three PTOs ago, the longest of the
-/// paths heard from or that of a new one. One whose packet was lost is underway still.
-pub open spec fn underway(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, x: Addr) -> bool {
-    exists|n: int| 0 <= n < a.len() && #[trigger] challenged(h, a, n, x, false) && {
+/// paths heard from or that of a new one. `a` is the acts to the leave, `all` those to now. Not one whose packet `all` has lost, before
+/// or after the leave: it is owed again (§13.3, §9.3.3); nor one with a
+/// later challenge there answered: `x` was validated since, and nothing is out.
+pub open spec fn underway(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, all: Seq<Act>, x: Addr) -> bool {
+    exists|n: int| 0 <= n < a.len() && #[trigger] challenged(h, a, n, x, false) && (forall|k: int| n < k < a.len() ==> !#[trigger] challenged(h, a, k, x, true))
+        && asked_still(h, a, all, n, x) && {
         let p = 3 * rtt_base(rtt_init(), their_mad(tls(h, cfg, l, a).1), PacketKind::OneRtt);
         let q = longest_ptos(h, cfg, l, a, a.len());
         time_of(h, a) < ev_now(h[a[n]->Sent_at]) + if p < q { q } else { p as int }
@@ -532,7 +542,7 @@ pub open spec fn underway(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, x: 
 /// validation time out then.)
 pub open spec fn owes_left(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, x: Addr) -> bool {
     &&& x != current_path(h, cfg, l, a) && !challenge_out(h, cfg, l, a, x)
-    &&& exists|m: int| #[trigger] left_by(h, cfg, l, a, m, x) && !underway(h, cfg, l, a.take(m + 1), x) && forall|n: int, b: bool|
+    &&& exists|m: int| #[trigger] left_by(h, cfg, l, a, m, x) && !underway(h, cfg, l, a.take(m + 1), a, x) && forall|n: int, b: bool|
         m < n < a.len() ==> !#[trigger] challenged(h, a, n, x, b)
 }
 

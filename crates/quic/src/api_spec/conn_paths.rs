@@ -61,6 +61,32 @@ pub open spec fn reaches(c: crate::path::Paths, q: PathId) -> bool {
     c.path(q).dcid is Some && !c.path(q).mtu_failed
 }
 
+//= https://www.rfc-editor.org/rfc/rfc9000#section-9.5
+//# Due to network changes outside
+//# the control of its peer, an endpoint might receive packets from a new
+//# source address with the same Destination Connection ID field value,
+//# in which case it MAY continue to use the current connection ID with
+//# the new remote address while still sending from the same local
+//# address.
+/// No path's DCID is `q`'s to share: on no other path that has one did the peer last use the CID of ours that it last used on `q`.
+pub open spec fn none_to_share(c: crate::path::Paths, q: PathId) -> bool {
+    forall|r: PathId| #[trigger] c.has(r) && r != q && c.path(q).peer_used is Some && c.path(r).peer_used == c.path(q).peer_used
+        ==> c.path(r).dcid is None
+}
+
+/// `none_to_share` in use: a path on which the peer used the same CID, and which has a DCID, refutes it.
+pub proof fn lemma_none_to_share_rejects(c: crate::path::Paths, q: PathId, r: PathId)
+    requires
+        c.has(r),
+        r != q,
+        c.path(q).peer_used is Some,
+        c.path(r).peer_used == c.path(q).peer_used,
+        c.path(r).dcid is Some,
+    ensures
+        !none_to_share(c, q),
+{
+}
+
 //= https://www.rfc-editor.org/rfc/rfc9000#section-9.1
 //# PATH_CHALLENGE, PATH_RESPONSE, NEW_CONNECTION_ID, and PADDING frames
 //# are "probing frames", and all other frames are "non-probing frames".

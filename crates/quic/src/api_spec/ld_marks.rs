@@ -272,6 +272,7 @@ proof fn lemma_ev_grew(o: RecSt, n: RecSt, e: RxRecEv, path: PathId, packets: Se
             reveal(renewed);
             assert(n.ld.steps[o.ld.steps.len() as int].act is Burst);
         },
+        RxRecEv::Moved(i, j) => lemma_grew_refl(o.ld),
     }
 }
 
@@ -333,7 +334,7 @@ pub proof fn lemma_renewed_datagram(a: SpecConn, b: SpecConn, path: PathId, len:
     let (w, req) = (b.v_rx_paths(a, len as nat, rand), b.v_rx_rec_req(a, path));
     let (t0, tp) = (b.v_now_spec(), a.v_peer_ack_tp_spec());
     lemma_rx_rec_steps_unfold(a.rs, b.rs, a.ld, b.ld, path, packets, t0, tp, req, w);
-    let (evs, t) = choose|evs: Seq<RxRecEv>, t: Seq<RecSt>| #[trigger] rx_rec_chain(RecSt { v: a.rs->0, ld: a.ld }, RecSt { v: b.rs->0, ld: b.ld },
+    let (evs, t) = choose|evs: Seq<RxRecEv>, t: Seq<RecSt>| #[trigger] rx_rec_chain(RecSt { v: a.rs->0, ld: a.ld, active: w.a.active_spec() }, RecSt { v: b.rs->0, ld: b.ld, active: w.b.active_spec() },
         evs, t, path, packets, t0, tp, req) && rx_paths_ok(w, evs, path, packets, t0, tp);
     let (k, pn) = (packets[z].kind, packets[z].pn);
     assert((req.recorded)((k, pn))) by {
@@ -469,7 +470,7 @@ pub proof fn lemma_unrenewed_datagram(a: SpecConn, b: SpecConn, path: PathId, le
     let (w, req) = (b.v_rx_paths(a, len as nat, rand), b.v_rx_rec_req(a, path));
     let (t0, tp) = (b.v_now_spec(), a.v_peer_ack_tp_spec());
     lemma_rx_rec_steps_unfold(a.rs, b.rs, a.ld, b.ld, path, packets, t0, tp, req, w);
-    let (evs, t) = choose|evs: Seq<RxRecEv>, t: Seq<RecSt>| #[trigger] rx_rec_chain(RecSt { v: a.rs->0, ld: a.ld }, RecSt { v: b.rs->0, ld: b.ld },
+    let (evs, t) = choose|evs: Seq<RxRecEv>, t: Seq<RecSt>| #[trigger] rx_rec_chain(RecSt { v: a.rs->0, ld: a.ld, active: w.a.active_spec() }, RecSt { v: b.rs->0, ld: b.ld, active: w.b.active_spec() },
         evs, t, path, packets, t0, tp, req) && rx_paths_ok(w, evs, path, packets, t0, tp);
     assert forall|x: int| 0 <= x < evs.len() implies !((#[trigger] evs[x]) is Burst) by {
         if let RxRecEv::Burst(i) = evs[x] {

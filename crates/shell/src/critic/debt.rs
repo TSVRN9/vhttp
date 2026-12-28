@@ -749,7 +749,7 @@ pub proof fn lemma_left_path_unasked_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Lif
         current_path(h, cfg, l, a) != y,
         may_reach(h, cfg, l, a, y),
         !challenge_out(h, cfg, l, a, y),
-        !underway(h, cfg, l, a.take(m + 1), y),
+        !underway(h, cfg, l, a.take(m + 1), a, y),
         forall|n: int, b: bool| m < n < a.len() ==> !#[trigger] challenged(h, a, n, y, b),
     ensures
         !asleep_ok(h, cfg, l, a, until),
@@ -766,9 +766,33 @@ pub proof fn lemma_left_path_unasked_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Lif
 /// no challenge is owed to `y` for having been left, though that one's time is over by now or its packet was lost.
 pub proof fn lemma_left_outlived_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, y: Addr)
     requires
-        forall|m: int| #[trigger] left_by(h, cfg, l, a, m, y) ==> underway(h, cfg, l, a.take(m + 1), y),
+        forall|m: int| #[trigger] left_by(h, cfg, l, a, m, y) ==> underway(h, cfg, l, a.take(m + 1), a, y),
     ensures
         !owes_left(h, cfg, l, a, y),
+{
+}
+
+/// Not excused: a challenge with no answer, `x` having answered a later one before it was left. That validation ended; nothing is
+/// underway, and `lemma_left_path_unasked_rejects` asks for a new one.
+pub proof fn lemma_answered_since_underway_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, x: Addr, all: Seq<Act>)
+    requires
+        forall|n: int| 0 <= n < a.len() && #[trigger] challenged(h, a, n, x, false) ==> exists|k: int| n < k < a.len() && #[trigger] challenged(h, a, k, x, true),
+    ensures
+        !underway(h, cfg, l, a, all, x),
+{
+}
+
+//= https://www.rfc-editor.org/rfc/rfc9000#section-13.3
+//# A liveness or path validation check using PATH_CHALLENGE frames is
+//# sent periodically until a matching PATH_RESPONSE frame is received
+//# or until there is no remaining need for liveness or path
+//# validation checking.
+/// Not excused: a challenge whose own packet was declared lost, whatever else of its datagram was not.
+pub proof fn lemma_lost_challenge_underway_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, x: Addr, all: Seq<Act>)
+    requires
+        forall|n: int| 0 <= n < a.len() && #[trigger] challenged(h, a, n, x, false) ==> !asked_still(h, a, all, n, x),
+    ensures
+        !underway(h, cfg, l, a, all, x),
 {
 }
 

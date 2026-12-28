@@ -140,6 +140,8 @@ pub fn rs_on_ack(
         res is Ok ==> crate::api_spec::ld_heard::ld_ack(old(r).ld(), final(r).ld(), k, a@, now, tp.mad),
         // And those it obliges.
         res is Ok ==> crate::api_spec::ld_heard::ld_ran(old(r).ld(), final(r).ld(), k, a@, now, tp),
+        // RFC 9002 §6.1.2: the loss pass and the loss time are by the active path's time threshold.
+        res is Ok ==> crate::api_spec::ld_heard::ld_on(old(r).ld(), final(r).ld(), active),
         old(bud).n() - final(bud).n() <= c_rs_ack(a.ranges@.len() as nat),
 {
     hide(lt_ok);
@@ -224,7 +226,7 @@ proof fn lemma_on_ack_still(o: RecSpaces, r1: RecSpaces, r: RecSpaces, k: Packet
         rs_ranged(o, r1, r, k, a, LdCause::Ack { k, a, now, q: active, mad: tp.mad }, 0),
         forall|k2: PacketKind| #[trigger] r.store(k2).ents().len() == r1.store(k2).ents().len(),
     ensures
-        rs_acked(o, r, k, a, now, tp),
+        rs_acked(o, r, k, a, now, active, tp),
 {
     let c = LdCause::Ack { k, a, now, q: active, mad: tp.mad };
     lemma_batches_rtt(r1.view(), r.view(), k, a, 0);
@@ -267,7 +269,7 @@ proof fn lemma_on_ack_moved(o: RecSpaces, r1: RecSpaces, r2: RecSpaces, r: RecSp
                 && o.store(k).ents()[i].1.path == q && o.store(k).ents()[i].1.epoch == e,
         sample is None ==> forall|i: int| 0 <= i < o.store(k).ents().len() ==> #[trigger] o.store(k).ents()[i].0 != a.largest,
     ensures
-        rs_acked(o, r, k, a, now, tp),
+        rs_acked(o, r, k, a, now, active, tp),
 {
     lemma_batches_rtt(r1.view(), r2.view(), k, a, cnt);
     lemma_after_lt(o, r1, r2, r, k);
@@ -313,7 +315,8 @@ pub open spec fn rs_ranged(o: RecSpaces, r1: RecSpaces, r: RecSpaces, k: PacketK
 }
 
 /// What `rs_on_ack` says of an ACK frame `a` of space `k` taken at `now`, beside what it keeps.
-pub open spec fn rs_acked(o: RecSpaces, r: RecSpaces, k: PacketKind, a: SpecAck, now: u64, tp: AckTp) -> bool {
+pub open spec fn rs_acked(o: RecSpaces, r: RecSpaces, k: PacketKind, a: SpecAck, now: u64, q: PathId, tp: AckTp) -> bool {
+    &&& crate::api_spec::ld_heard::ld_on(o.ld(), r.ld(), q)
     &&& forall|k2: PacketKind| k2 != k ==> #[trigger] r.store(k2).largest_acked_spec() == o.store(k2).largest_acked_spec()
     &&& lt_ok(o) ==> lt_ok(r)
     &&& rec_ack_step(o.view(), r.view(), k, a, now, tp)
@@ -466,6 +469,7 @@ proof fn lemma_ack_heard(o: RecSpaces, r1: RecSpaces, r2: RecSpaces, r: RecSpace
         ack_exact(o, r, k, a),
     ensures
         crate::api_spec::ld_heard::ld_ack(o.ld(), r.ld(), k, a, now, mad),
+        crate::api_spec::ld_heard::ld_on(o.ld(), r.ld(), q),
 {
     reveal(ack_exact);
     let c = LdCause::Ack { k, a, now, q, mad };
@@ -477,6 +481,7 @@ proof fn lemma_ack_heard(o: RecSpaces, r1: RecSpaces, r2: RecSpaces, r: RecSpace
         assert(!ack_contains(a, s[x].0));
     }
     crate::api_spec::ld_heard::lemma_ld_ack(o.ld(), r1.ld(), r.ld(), k, a, now, q, mad);
+    crate::api_spec::ld_heard::lemma_ld_on(o.ld(), r1.ld(), r.ld(), k, a, now, q, mad);
 }
 
 /// `rs_on_ack`'s `rtt_ack_framed` clause from `rs_ack_after`'s (its `old` is `m`, past the ranges, which kept the estimators and
@@ -1598,6 +1603,7 @@ impl Connection {
             // else moves.
             r is Ok ==> rec_ack_step(old(self).rs_view()->0, final(self).rs_view()->0, k, a@, now, old(self).peer_ack_tp_spec()),
             r is Ok ==> crate::api_spec::ld_heard::ld_acked(old(self).ld_run(), final(self).ld_run(), k, a@, now, old(self).peer_ack_tp_spec()),
+            r is Ok ==> crate::api_spec::ld_heard::ld_on(old(self).ld_run(), final(self).ld_run(), crate::api_spec::evict::path_slot(old(self).paths.active_spec())),
             r is Err ==> final(self).rs == old(self).rs,
             // T4: the verdict, and what moved (frame_stop.rs).
             old(self).phase_spec() is Open ==> forall|d: Seq<u8>| #[trigger] Connection::frame_judged(*old(self), *final(self), k, d, SpecFrame::Ack(a@), r),

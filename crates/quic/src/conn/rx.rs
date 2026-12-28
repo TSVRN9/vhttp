@@ -51,6 +51,12 @@ impl Connection {
     /// QC6-LIFT (CONN-ACK): what an rx op that is no recovery event leaves alone: `rs`, the peer's parameters (its
     /// max_ack_delay), the clock, the handshake path and every path's validation (no known path newly Validated).
     pub(super) open(super) spec fn rx_quiet(o: Connection, c: Connection) -> bool {
+        &&& Connection::rx_quiet_any(o, c)
+        &&& c.paths.active_spec() == o.paths.active_spec()
+    }
+
+    /// `rx_quiet` where the connection may move to another path (a retired connection ID).
+    pub(super) open(super) spec fn rx_quiet_any(o: Connection, c: Connection) -> bool {
         &&& Connection::rx_calm(o, c)
         &&& crate::api_spec::path_heard::tr_same(o.paths, c.paths)
     }
@@ -119,6 +125,32 @@ impl Connection {
     {
         Connection::lemma_calm_trans(a, b, c);
         crate::api_spec::path_heard::lemma_tr_trans(a.paths, b.paths, c.paths);
+    }
+
+    pub(super) proof fn lemma_rx_quiet_any_trans(a: Connection, b: Connection, c: Connection)
+        requires
+            Connection::rx_quiet_any(a, b),
+            Connection::rx_quiet_any(b, c),
+            b.amp_grew(a),
+        ensures
+            Connection::rx_quiet_any(a, c),
+    {
+        Connection::lemma_calm_trans(a, b, c);
+        crate::api_spec::path_heard::lemma_tr_trans(a.paths, b.paths, c.paths);
+    }
+
+    /// A move, then steps that stay (split for `rewrite_stale`'s rlimit).
+    pub(super) proof fn lemma_rx_quiet_then(a: Connection, b: Connection, c: Connection)
+        requires
+            a == b || Connection::rx_quiet_any(a, b),
+            Connection::rx_quiet(b, c),
+            b.amp_grew(a),
+        ensures
+            Connection::rx_quiet_any(a, c),
+    {
+        if a != b {
+            Connection::lemma_rx_quiet_any_trans(a, b, c);
+        }
     }
 
     pub(super) proof fn lemma_calm_trans(a: Connection, b: Connection, c: Connection)
@@ -341,6 +373,7 @@ impl Connection {
             old(self).complete,
             cx.path == path,
         ensures
+            final(self).paths.active_spec() == old(self).paths.active_spec(),
             forall|q: PathId| #[trigger] final(self).paths.has(q) && final(self).paths.state_spec(q) is Validated ==> known_path(old(self).paths, q).state is Validated,
             forall|k: PacketKind| #[trigger] final(self).recv(k) == old(self).recv(k),
             paths_idle(old(self).paths, final(self).paths),
@@ -472,6 +505,7 @@ impl Connection {
             // The PTO that a closing period was given stays (RFC 9000 §10.2): a path is added only to an open connection.
             old(self).phase_spec() is Open,
         ensures
+            final(self).paths.active_spec() == old(self).paths.active_spec(),
             forall|q: PathId| #[trigger] final(self).paths.has(q) && final(self).paths.state_spec(q) is Validated ==> known_path(old(self).paths, q).state is Validated,
             paths_idle(old(self).paths, final(self).paths),
             // T4: a path added changes nothing a frame is judged by (frame_stop.rs).
@@ -527,6 +561,7 @@ impl Connection {
             !old(self).paths.has(path),
             old(self).complete,
         ensures
+            final(self).paths.active_spec() == old(self).paths.active_spec(),
             forall|q: PathId| #[trigger] final(self).paths.has(q) && final(self).paths.state_spec(q) is Validated ==> known_path(old(self).paths, q).state is Validated,
             paths_idle(old(self).paths, final(self).paths),
             // T4: a path added changes nothing a frame is judged by (frame_stop.rs).
@@ -1628,6 +1663,7 @@ impl Connection {
     /// `on_arrived_b`: the count (`o` to `sc`) before the packets (`sc` to `c`) changes nothing of what they took, or recovery's events.
     proof fn lemma_arrived_all(o: Connection, sc: Connection, c: Connection, len: usize, e: Option<(u64, SpecPlain)>, cx: RxCx)
         requires
+            sc.paths.active_spec() == o.paths.active_spec(),
             o.wf(),
             cx.len == len,
             sc == (Connection { now: sc.now, chal_used: sc.chal_used, paths: sc.paths, ..o }),
@@ -3067,6 +3103,7 @@ impl Connection {
             old(self).pend@ == pend_empty(),
             old(bud).n() >= c_disc(),
         ensures
+            final(self).paths.active_spec() == old(self).paths.active_spec(),
             final(bud).asked() <= old(bud).asked() + crate::conn::m_pns(),
             paths_took(old(self).paths, final(self).paths, old(self).hs_path, old(self).hs_path, Seq::empty()),
             forall|p: PathId| #[trigger] paths_took(old(self).paths, final(self).paths, old(self).hs_path, p, Seq::empty()),
@@ -3365,7 +3402,7 @@ impl Connection {
             final(self).paths.path(path).peer_used == Some(dcid@),
             final(self).paths.ids() == old(self).paths.ids(),
             final(self).crypto_kept_g(*old(self), 0),
-            old(bud).n() - final(bud).n() + crate::cid::c_pc_walk() <= c_record(k),
+            old(bud).n() - final(bud).n() + super::cids::c_assign() <= c_record(k),
             Connection::rs_left(*old(self), *final(self)),
             final(self).burst_live(),
             Connection::streams_cut(*old(self), *final(self)),
@@ -3373,7 +3410,7 @@ impl Connection {
             Connection::dgram_frame(*old(self), *final(self)),
             final(self).now == old(self).now,
             // QC6-LIFT (CONN-ACK): the record's events (the new burst allowance, the Initial discard).
-            exists|e: Seq<RxRecEv>| #[trigger] Connection::rx_after_work(*old(self), *final(self), e, cx, i),
+            exists|e: Seq<RxRecEv>| #[trigger] Connection::rx_after_work(*old(self), *final(self), e, cx, i) && Connection::rx_unmoved(e),
             // N9: the CIDs issued are `rand`'s.
             Connection::n9_from(*old(self), *final(self), rand),
             Connection::recv_others(*old(self), *final(self), k),
@@ -3453,7 +3490,7 @@ impl Connection {
             s1.lemma_grew_same(s00);
             s1.lemma_grew_trans(s00, *old(self));
         }
-        let ghost ev = choose|e: Seq<RxRecEv>| #[trigger] Connection::rx_after_work(*old(self), s1, e, cx, i);
+        let ghost ev = choose|e: Seq<RxRecEv>| #[trigger] Connection::rx_after_work(*old(self), s1, e, cx, i) && Connection::rx_unmoved(e);
         self.note_peer_used(path, dcid, Tracked(bud));
         let ghost s2 = *self;
         proof {
@@ -3498,6 +3535,8 @@ impl Connection {
         Ghost(i): Ghost<int>,
     )
         requires
+            // RFC 9000 §9.3: only a packet that is not probing may move the connection.
+            non_probing ==> !crate::api_spec::conn_paths::frames_probe(cx.packets[i].frames),
             cx.rand == rand@,
             now == old(self).now,
             cx.now == now,
@@ -3563,7 +3602,7 @@ impl Connection {
         }
         self.packet_recorded_b(k, path, pn, dcid, eliciting, now, Ghost(rand@), Tracked(bud), Ghost(cx), Ghost(i));
         let ghost s2 = *self;
-        let ghost ev = choose|e: Seq<RxRecEv>| #[trigger] Connection::rx_after_work(*old(self), s2, e, cx, i);
+        let ghost ev = choose|e: Seq<RxRecEv>| #[trigger] Connection::rx_after_work(*old(self), s2, e, cx, i) && Connection::rx_unmoved(e);
         match k {
             PacketKind::OneRtt => {
                 self.after_one_rtt(path, non_probing, pn, now, rand, Tracked(bud));
@@ -4039,7 +4078,7 @@ impl Connection {
             Frame::NewConnectionId { .. } | Frame::RetireConnectionId(_) => {
                 let r = self.on_cid_frame(dcid, f, rand, Tracked(bud));
                 proof { assert(old(self).paths.wf() && self.paths.wf()) by { reveal(parts::wf_parts); } }
-                proof { Connection::lemma_frame_quiet(*old(self), *self, cx, i, j, r is Ok, frame_crypto(f@)); }
+                proof { Connection::lemma_frame_cid(*old(self), *self, cx, i, j, r is Ok, frame_crypto(f@)); }
                 proof { super::rx_frames::lemma_verdict_cid(lim, old(self).rx_limits(PacketKind::OneRtt), dcid@, f@, r); }
                 r
             },

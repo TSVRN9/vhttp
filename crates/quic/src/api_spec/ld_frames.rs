@@ -571,7 +571,7 @@ pub proof fn lemma_frame_cut(o: RecSt, n: RecSt, evs: Seq<RxRecEv>, cx: RxCx, i:
         assert(t[1] == n);
         assert(rx_ev_pos(cx.packets, e) == (i, j));
         assert(rx_rec_ev_ok(o, n, e, cx.path, cx.packets, cx.now, cx.tp));
-        assert(e is Ack || e is Challenge || e is Validated);
+        assert(e is Ack || e is Challenge || e is Validated || e is Moved);
     }
 }
 
@@ -579,7 +579,7 @@ pub proof fn lemma_frame_cut(o: RecSt, n: RecSt, evs: Seq<RxRecEv>, cx: RxCx, i:
 pub proof fn lemma_idle_did(o: RecSt, n: RecSt, evs: Seq<RxRecEv>, cx: RxCx)
     requires
         rx_sound(o, n, evs, cx),
-        forall|x: int| 0 <= x < evs.len() ==> (#[trigger] evs[x]) is Burst || evs[x] is DiscardInitial,
+        forall|x: int| 0 <= x < evs.len() ==> (#[trigger] evs[x]) is Burst || evs[x] is DiscardInitial || evs[x] is Moved,
     ensures
         ld_idle(o.ld, n.ld),
 {
@@ -591,7 +591,7 @@ proof fn lemma_idle_upto(o: RecSt, n: RecSt, evs: Seq<RxRecEv>, t: Seq<RecSt>, c
     requires
         rx_sound_t(o, n, evs, t, cx),
         0 <= x <= evs.len(),
-        forall|x: int| 0 <= x < evs.len() ==> (#[trigger] evs[x]) is Burst || evs[x] is DiscardInitial,
+        forall|x: int| 0 <= x < evs.len() ==> (#[trigger] evs[x]) is Burst || evs[x] is DiscardInitial || evs[x] is Moved,
     ensures
         ld_idle(o.ld, t[x].ld),
     decreases x,
@@ -602,8 +602,10 @@ proof fn lemma_idle_upto(o: RecSt, n: RecSt, evs: Seq<RxRecEv>, t: Seq<RecSt>, c
         lemma_idle_upto(o, n, evs, t, cx, x - 1);
         let e = evs[x - 1];
         assert(rx_rec_ev_ok(t[x - 1], t[x - 1 + 1], e, cx.path, cx.packets, cx.now, cx.tp));
-        lemma_idle_one(t[x - 1].ld, t[x].ld, if e is Burst { LdAct::Burst } else { LdAct::Discard { k: PacketKind::Initial } });
-        lemma_idle_cat(o.ld, t[x - 1].ld, t[x].ld);
+        if !(e is Moved) {
+            lemma_idle_one(t[x - 1].ld, t[x].ld, if e is Burst { LdAct::Burst } else { LdAct::Discard { k: PacketKind::Initial } });
+            lemma_idle_cat(o.ld, t[x - 1].ld, t[x].ld);
+        }
     }
 }
 
