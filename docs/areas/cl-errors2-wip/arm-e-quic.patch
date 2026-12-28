@@ -87,7 +87,7 @@ index bce369085..4a13315df 100644
              old(b).n() - final(b).n() <= x_h3s_accept(d@.len() as nat) + crate::protect::x_open_datagram(
                  d@.len() as nat,
 diff --git a/crates/quic/src/api_spec/conn_fed.rs b/crates/quic/src/api_spec/conn_fed.rs
-index 5cc608ec8..908ed1b5b 100644
+index 5cc608ec8..c5be54b6b 100644
 --- a/crates/quic/src/api_spec/conn_fed.rs
 +++ b/crates/quic/src/api_spec/conn_fed.rs
 @@ -15,6 +15,9 @@ use super::path_heard::{lemma_grew_quiet, path_ev_ok, path_frames, frame_out, pa
@@ -161,7 +161,18 @@ index 5cc608ec8..908ed1b5b 100644
  {
      let (p, q) = (a.paths.paths, b.paths.paths);
      let (la, lb) = (a.rx_log, b.rx_log);
-@@ -399,21 +414,62 @@ proof fn lemma_fed_heard(a: SpecConn, b: SpecConn, len: usize, error: Option<(u6
+@@ -383,7 +398,10 @@ proof fn lemma_fed_heard(a: SpecConn, b: SpecConn, len: usize, error: Option<(u6
+             let z = k - la.len();
+             assert(s[z] == lb[k] && lb[k].path == cx.path);
+             assert(hs_on(s[z], i) || (e matches AmpEv::Answered(x) && answers(s[z], x@)));
++            assert(backed(s, i, e));
+         }
++        assert(!of_send(e));
++        assert(backed(lb.skip(la.len() as int), i, e));
+     }
+     assert forall|i: PathId| #[trigger] q.ever(i) implies p.ever(i) || i == cx.path by {
+         reveal(paths_heard);
+@@ -399,21 +417,62 @@ proof fn lemma_fed_heard(a: SpecConn, b: SpecConn, len: usize, error: Option<(u6
      reveal(conn_fed);
  }
  
@@ -640,7 +651,7 @@ index c10e9eeb6..cb8ba240b 100644
                      let j = if p is Some { i + 1 } else { i };
                      assert(r0.0[j] == r.0[i]);
 diff --git a/crates/quic/src/api_spec/p4d_pipe.rs b/crates/quic/src/api_spec/p4d_pipe.rs
-index a94722e59..41753e4ea 100644
+index a94722e59..f063cbd77 100644
 --- a/crates/quic/src/api_spec/p4d_pipe.rs
 +++ b/crates/quic/src/api_spec/p4d_pipe.rs
 @@ -15,7 +15,10 @@ use super::conn_vocab::*;
@@ -774,18 +785,26 @@ index a94722e59..41753e4ea 100644
      b: Seq<u8>,
      keys: Seq<Option<SpecKeyPair>>,
      kp: Option<SpecKeyPhase>,
-@@ -805,8 +811,8 @@ proof fn lemma_unprotect_kp_bounds(
+@@ -757,6 +763,7 @@ proof fn lemma_unprotect_kp_bounds(
+     ensures
+         rfc_unprotect_kp(b, keys, kp, f, largest, nn, now, pto).0 matches Ok((Some(p), n)) ==> frames_crypto(p.frames)
+             <= n && plain_load(p) <= n,
++        rfc_unprotect_kp(b, keys, kp, f, largest, nn, now, pto).2 <= f + 1,
+ {
+     lemma_header_bounds(b);
+     if b.len() <= MAX_UDP_PAYLOAD {
+@@ -805,8 +812,8 @@ proof fn lemma_unprotect_kp_bounds(
      }
  }
  
 -/// The packets `open_from_kp` opens from `off` on carry at most the bytes from `off` on, as CRYPTO data and as load.
 -proof fn lemma_open_from_kp_bounds(
 +/// The packets `open_from_kp` opens from `off` on carry at most the bytes it walked, as CRYPTO data and as load.
-+pub(super) proof fn lemma_open_from_kp_bounds(
++pub(crate) proof fn lemma_open_from_kp_bounds(
      d: Seq<u8>,
      off: nat,
      keys: Seq<Option<SpecKeyPair>>,
-@@ -818,15 +824,10 @@ proof fn lemma_open_from_kp_bounds(
+@@ -818,15 +825,12 @@ proof fn lemma_open_from_kp_bounds(
      pto: u64,
  )
      ensures
@@ -802,10 +821,20 @@ index a94722e59..41753e4ea 100644
 +            let r = open_from_kp(d, off, keys, kp, f, largest, nn, now, pto);
 +            &&& off < d.len() ==> off < r.4 <= d.len() && plains_crypto(r.0) <= r.4 - off && plains_load(r.0) <= r.4 - off
 +            &&& off >= d.len() ==> plains_crypto(r.0) == 0 && plains_load(r.0) == 0 && r.4 == d.len()
++            &&& off < d.len() ==> r.3 <= f + (r.4 - off)
++            &&& off >= d.len() ==> r.3 == f
          }),
      decreases d.len() - off,
  {
-@@ -892,7 +893,7 @@ pub proof fn lemma_open_datagram_kp_load(
+@@ -835,6 +839,7 @@ proof fn lemma_open_from_kp_bounds(
+         let b = d.skip(off as int);
+         let u = rfc_unprotect_kp(b, keys, kp, f, largest, nn, now, pto);
+         let (p, n, _) = walk_own(d, walk_step(b, u.0));
++        lemma_unprotect_kp_bounds(b, keys, kp, f, largest, nn, now, pto);
+         if !(n == 0 || off + n > d.len()) {
+             lemma_open_from_kp_bounds(d, off + n, keys, u.1, u.2, largest, nn, now, pto);
+             let r = open_from_kp(d, off + n, keys, u.1, u.2, largest, nn, now, pto);
+@@ -892,7 +897,7 @@ pub proof fn lemma_open_datagram_kp_load(
  
  /// With no key phase, `rfc_unprotect_kp` is `rfc_unprotect`, adds at most one failure, and reads none of the key
  /// phase's inputs (`nn`, `now`, `pto`).
@@ -814,7 +843,7 @@ index a94722e59..41753e4ea 100644
      b: Seq<u8>,
      keys: Seq<Option<SpecKeyPair>>,
      f: nat,
-@@ -943,6 +944,7 @@ pub(super) proof fn lemma_open_from_kp_none(
+@@ -943,6 +948,7 @@ pub(super) proof fn lemma_open_from_kp_none(
          open_from_kp(d, off, keys, None, f, largest, nn, now, pto).0 == open_from(d, off, keys, largest).0,
          open_from_kp(d, off, keys, None, f, largest, nn, now, pto).1 == open_from(d, off, keys, largest).1,
          open_from_kp(d, off, keys, None, f, largest, nn, now, pto).2 is None,
@@ -822,7 +851,7 @@ index a94722e59..41753e4ea 100644
      decreases d.len() - off,
  {
      if off < d.len() {
-@@ -1077,19 +1079,24 @@ pub proof fn lemma_rx_kp_none(
+@@ -1077,19 +1083,24 @@ pub proof fn lemma_rx_kp_none(
      );
  }
  
@@ -860,10 +889,10 @@ index a94722e59..41753e4ea 100644
  
 diff --git a/crates/quic/src/api_spec/passes.rs b/crates/quic/src/api_spec/passes.rs
 new file mode 100644
-index 000000000..688ec2800
+index 000000000..2c23ca8e7
 --- /dev/null
 +++ b/crates/quic/src/api_spec/passes.rs
-@@ -0,0 +1,652 @@
+@@ -0,0 +1,678 @@
 +//! RFC 9000 §12.2: the receiver of coalesced packets processes each one individually. The walk over a datagram stops at the first
 +//! packet in error (`open_from_kp`), which `on_datagram` judges behind the packets in front of it. If that packet did not end the connection
 +//! (the gate dropped it, `refusals::dropped_for`), the packets behind it are processed too: one further pass each (`pass_at`), packet or error, until the
@@ -1105,6 +1134,7 @@ index 000000000..688ec2800
 +            &&& plains_load(r.0) <= r.4 - off
 +            &&& plains_crypto(r.0) <= r.4 - off
 +            &&& has_short(r.0) ==> r.4 == w.d.len()
++            &&& r.3 <= f + 1
 +            &&& packet_at(w.d, off) && r.4 < w.d.len() ==> packet_at(w.d, r.4) && r.2 == kp
 +        }),
 +{
@@ -1125,6 +1155,31 @@ index 000000000..688ec2800
 +        assert(plains_load(Seq::<SpecPlain>::empty()) == 0 && plains_crypto(Seq::<SpecPlain>::empty()) == 0);
 +        if has_short(r.0) {
 +            assert(q.kind is OneRtt);
++        }
++    }
++}
++
++/// Each pass counts one failure at most, and takes a byte at least.
++pub proof fn lemma_passes_failed(w: PassCx, m: SpecConn, off: nat, kp: Option<SpecKeyPhase>, f: nat, n: SpecConn, kp1: Option<SpecKeyPhase>, f1: nat)
++    requires
++        passes(w, m, off, kp, f, n, kp1, f1),
++        off <= w.d.len() <= MAX_UDP_PAYLOAD,
++        w.keys.len() == 3,
++        w.largest.len() == 3,
++    ensures
++        f1 <= f + (w.d.len() - off),
++    decreases w.d.len() - off,
++{
++    hide(rfc_unprotect_kp);
++    hide(pass_at);
++    if pass_due(w, m, off, kp, f) {
++        lemma_open_next(w, off, kp, f);
++        let r = open_next_kp(w, off, kp, f);
++        if r.0.len() == 0 && r.1 is None {
++            lemma_passes_failed(w, m, r.4, r.2, r.3, n, kp1, f1);
++        } else {
++            let b = choose|b: SpecConn| #[trigger] pass_at(w, m, off, kp, f, b) && passes(w, b, r.4, r.2, r.3, n, kp1, f1);
++            lemma_passes_failed(w, b, r.4, r.2, r.3, n, kp1, f1);
 +        }
 +    }
 +}
@@ -1517,7 +1572,7 @@ index 000000000..688ec2800
 +
 +} // verus!
 diff --git a/crates/quic/src/api_spec/pipe_step.rs b/crates/quic/src/api_spec/pipe_step.rs
-index 8f19a3a8f..f88c38b96 100644
+index 8f19a3a8f..d2d4190b8 100644
 --- a/crates/quic/src/api_spec/pipe_step.rs
 +++ b/crates/quic/src/api_spec/pipe_step.rs
 @@ -9,7 +9,13 @@ use super::conn_step::*;
@@ -1534,7 +1589,16 @@ index 8f19a3a8f..f88c38b96 100644
  use crate::cid::LOCAL_CID_LEN;
  use crate::datagram::{PathId, SpecPlain};
  use crate::codes::{MAX_CID_LEN, MIN_INITIAL_DATAGRAM};
-@@ -67,26 +73,39 @@ pub open spec fn rx_of(c: SpecConn, keys: Seq<Option<SpecKeyPair>>, d: Seq<u8>)
+@@ -24,6 +30,8 @@ use crate::pipeline::rx_keys;
+ use crate::protect::SpecRx;
+ #[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
+ use crate::protect::rfc_open_datagram;
++#[cfg(verus_keep_ghost)]
++use super::p4d_pipe::rfc_unprotect_kp;
+ use crate::tp::TransportParams;
+ 
+ verus! {
+@@ -67,26 +75,39 @@ pub open spec fn rx_of(c: SpecConn, keys: Seq<Option<SpecKeyPair>>, d: Seq<u8>)
      rfc_open_datagram(d, rx_keys(keys, opens_1rtt(c)), largest3(c))
  }
  
@@ -1582,7 +1646,7 @@ index 8f19a3a8f..f88c38b96 100644
  #[verifier::opaque]
  pub open spec fn pipe_receive_step(
      c0: SpecConn,
-@@ -97,7 +116,7 @@ pub open spec fn pipe_receive_step(
+@@ -97,7 +118,7 @@ pub open spec fn pipe_receive_step(
      rand: Seq<u8>,
      c2: SpecConn,
  ) -> bool {
@@ -1591,7 +1655,7 @@ index 8f19a3a8f..f88c38b96 100644
  }
  
  pub open spec fn header_dcid(h: SpecHeader) -> Seq<u8> {
-@@ -146,7 +165,8 @@ pub open spec fn refeed_step(
+@@ -146,7 +167,8 @@ pub open spec fn refeed_step(
  
  /// `pipeline::accept_datagram(d, path, now, rand, local_tp, keys)`: a client Initial whose first packet (or error
  /// header) carries the first header's DCID, accepted by `Connection::accept`, then the whole datagram to
@@ -1601,7 +1665,7 @@ index 8f19a3a8f..f88c38b96 100644
  pub open spec fn accept_mid(
      d: Seq<u8>,
      path: PathId,
-@@ -156,6 +176,7 @@ pub open spec fn accept_mid(
+@@ -156,6 +178,7 @@ pub open spec fn accept_mid(
      keys: Seq<Option<SpecKeyPair>>,
      c0: SpecConn,
      c: SpecConn,
@@ -1609,7 +1673,7 @@ index 8f19a3a8f..f88c38b96 100644
  ) -> bool {
      let rx = rfc_open_datagram(d, rx_keys(keys, false), seq![None, None, None]);
      let p = if rx.packets.len() > 0 { rx.packets[0] } else { rx.error->Some_0.1 };
-@@ -165,7 +186,30 @@ pub open spec fn accept_mid(
+@@ -165,7 +188,71 @@ pub open spec fn accept_mid(
      // N9 (SCT-R10): the accepted connection's CID state (`ConnApi::accept`).
      &&& crate::conn::conn_accept_cids(p, rand, c0)
      &&& c0.v_phase_spec() is Open
@@ -1638,10 +1702,51 @@ index 8f19a3a8f..f88c38b96 100644
 +    f: nat,
 +) -> bool {
 +    exists|c0: SpecConn| #[trigger] accept_mid(d, path, now, rand, local_tp, keys, c0, c, f)
++}
++
++/// The first walk counts a failure for no more than each byte it walked, and each pass behind it likewise.
++proof fn lemma_accept_passes_le(d: Seq<u8>, path: PathId, now: u64, rand: Seq<u8>, keys: Seq<Option<SpecKeyPair>>, nn: SpecKeyPair, m: SpecConn, c: SpecConn, k: Option<SpecKeyPhase>, f: nat)
++    requires
++        passes(accept_cx(d, path, now, rand, keys, nn), m, rfc_open_datagram(d, rx_keys(keys, false), seq![None, None, None]).end, None, accept_failed(d, keys), c, k, f),
++        keys.len() == 3,
++        d.len() <= MAX_UDP_PAYLOAD,
++    ensures
++        f <= d.len(),
++{
++    hide(rfc_unprotect_kp);
++    reveal(accept_failed);
++    let nn0 = keys[0]->Some_0;
++    let gk = rx_keys(keys, false);
++    let none = seq![None, None, None];
++    crate::api_spec::passes::lemma_first_none(d, gk, none);
++    crate::api_spec::p4d_pipe::lemma_open_from_kp_bounds(d, 0, gk, None, 0, none, nn0, 0, 0);
++    crate::api_spec::p4d_pipe::lemma_open_datagram_kp_none(d, gk, 0, none, nn0, 0, 0);
++    crate::api_spec::passes::lemma_passes_failed(accept_cx(d, path, now, rand, keys, nn), m, rfc_open_datagram(d, gk, none).end, None, accept_failed(d, keys), c, k, f);
++}
++
++/// A datagram counts no more failures than it has bytes.
++pub proof fn lemma_accept_counted_le(d: Seq<u8>, path: PathId, now: u64, rand: Seq<u8>, tp: TransportParams, keys: Seq<Option<SpecKeyPair>>, c: SpecConn, f: nat)
++    requires
++        accept_counted(d, path, now, rand, tp, keys, c, f),
++        keys.len() == 3,
++        d.len() <= MAX_UDP_PAYLOAD,
++    ensures
++        f <= d.len(),
++{
++    hide(passes);
++    hide(conn_step_accept);
++    hide(conn_step_on_datagram);
++    hide(rfc_open_datagram);
++    reveal(accept_counted);
++    let c0 = choose|c0: SpecConn| #[trigger] accept_mid(d, path, now, rand, tp, keys, c0, c, f);
++    let rx = rfc_open_datagram(d, rx_keys(keys, false), seq![None, None, None]);
++    let (m, k, nn) = choose|m: SpecConn, k: Option<SpecKeyPhase>, nn: SpecKeyPair| conn_step_on_datagram(c0, m, path, d.len() as usize, rx.packets, rx.error, now, rand)
++        && conn_inv(m) && #[trigger] passes(accept_cx(d, path, now, rand, keys, nn), m, rx.end, None, accept_failed(d, keys), c, k, f);
++    lemma_accept_passes_le(d, path, now, rand, keys, nn, m, c, k, f);
  }
  
  /// The packet a connection was accepted for passes its gate: the connection takes it, or closes for it.
-@@ -271,7 +315,7 @@ pub proof fn lemma_accept_first(d: Seq<u8>, tp: TransportParams, keys: Seq<Optio
+@@ -271,7 +358,7 @@ pub proof fn lemma_accept_first(d: Seq<u8>, tp: TransportParams, keys: Seq<Optio
      reveal(allowed_accept_err);
  }
  
@@ -1650,7 +1755,7 @@ index 8f19a3a8f..f88c38b96 100644
  #[verifier::opaque]
  pub open spec fn accept_datagram_step(
      d: Seq<u8>,
-@@ -283,7 +327,7 @@ pub open spec fn accept_datagram_step(
+@@ -283,7 +370,7 @@ pub open spec fn accept_datagram_step(
      r: Option<SpecConn>,
  ) -> bool {
      match r {
@@ -1659,7 +1764,7 @@ index 8f19a3a8f..f88c38b96 100644
          None => allowed_accept_err(d, local_tp, keys),
      }
  }
-@@ -318,7 +362,9 @@ pub proof fn lemma_accept_opened(
+@@ -318,7 +405,9 @@ pub proof fn lemma_accept_opened(
      hide(crate::conn::conn_accept_cids);
      assert(rx_keys(keys, false) =~= keys);
      reveal(accept_datagram_step);
@@ -1873,7 +1978,7 @@ index 0f628a17d..09cfbe73f 100644
  {
      if 0 < d.len() {
 diff --git a/crates/quic/src/conn/api_impl.rs b/crates/quic/src/conn/api_impl.rs
-index d7a16d65d..8ce6e171a 100644
+index d7a16d65d..bd962134d 100644
 --- a/crates/quic/src/conn/api_impl.rs
 +++ b/crates/quic/src/conn/api_impl.rs
 @@ -9,6 +9,8 @@ use super::api_lemmas::*;
@@ -1899,7 +2004,7 @@ index d7a16d65d..8ce6e171a 100644
 +    }
 +
 +    /// The streams' share of a datagram's memory cap.
-+    proof fn lemma_due_cap(c: Connection)
++    pub(crate) proof fn lemma_due_cap(c: Connection)
 +        requires
 +            Connection::wf(&c),
 +        ensures
@@ -2085,6 +2190,213 @@ index d7a16d65d..8ce6e171a 100644
      }
  
      fn poll_transmit(&mut self, now: u64, Tracked(b): Tracked<&mut Budget>) -> (r: Option<OutDatagram>) {
+diff --git a/crates/quic/src/conn/behind.rs b/crates/quic/src/conn/behind.rs
+new file mode 100644
+index 000000000..ed97778bf
+--- /dev/null
++++ b/crates/quic/src/conn/behind.rs
+@@ -0,0 +1,201 @@
++//! RFC 9000 §12.2: the packets of a datagram behind the first in error, one further pass each, for `pipeline`'s bare `Connection` (`passes::run_passes`
++//! does the same over `ConnApi`).
++use vstd::prelude::*;
++
++use super::*;
++#[cfg(verus_keep_ghost)]
++use crate::api::cost::lemma_conn_cost_values;
++#[cfg(verus_keep_ghost)]
++use crate::api::p4d::opt_kp_view;
++#[cfg(verus_keep_ghost)]
++use crate::api_spec::p4d_pipe::rx_over;
++#[cfg(verus_keep_ghost)]
++use crate::api_spec::opened::packet_at;
++#[cfg(verus_keep_ghost)]
++use crate::api_spec::passes::*;
++#[cfg(verus_keep_ghost)]
++use crate::api_spec::path_heard::{paths_heard, tr_grew};
++use crate::aead::KeyPair;
++#[cfg(verus_keep_ghost)]
++use crate::api_spec::mem_ask::*;
++#[cfg(verus_keep_ghost)]
++use crate::crypto_count::*;
++#[cfg(verus_keep_ghost)]
++use crate::datagram::plain_wf;
++use crate::datagram::{PathId, PlainPacket};
++use crate::key_phase::KeyPhase;
++use crate::lifecycle::Phase;
++#[cfg(verus_keep_ghost)]
++use crate::passes::x_passes;
++#[cfg(verus_keep_ghost)]
++use crate::passes::{lemma_pass_cost, m_passes};
++#[cfg(verus_keep_ghost)]
++use crate::protect::{error_view, plains_view};
++use crate::protect_kp::{open_next_b, past_limit, RxArgs};
++use byteq::budget::Budget;
++#[cfg(verus_keep_ghost)]
++use wire::varint::VARINT_MAX;
++
++verus! {
++
++impl Connection {
++    /// Path `q` was, or is, one of the connection's: its trace is kept.
++    pub closed spec fn ever_path(&self, q: PathId) -> bool {
++        self.paths.ever(q)
++    }
++
++    pub(crate) proof fn lemma_has_ever(c: Connection, q: PathId)
++        ensures
++            c.has_path(q) ==> c.ever_path(q),
++    {
++    }
++
++    /// A pass takes nothing from a path's trace.
++    pub(crate) proof fn lemma_paths_grew(o: Connection, n: Connection, path: PathId, len: usize, packets: Vec<PlainPacket>, error: Option<(u64, PlainPacket)>,
++        now: u64, rand: &[u8; RAND_LEN], first: bool, q: PathId)
++        requires
++            Connection::on_datagram_ensures_b(o, n, path, len, packets, error, now, rand, first),
++        ensures
++            o.ever_path(q) ==> n.ever_path(q) && tr_grew(o.amp_trace(q), n.amp_trace(q)),
++    {
++        let ps = plains_view(packets@);
++        let w = paths_in(n.rx_paths(o, len as nat, rand@), first);
++        lemma_rx_rec_steps_unfold(o.rs_view(), n.rs_view(), o.ld_run(), n.ld_run(), path, ps, n.now_spec(), o.peer_ack_tp_spec(), n.rx_rec_req(o, path), w);
++        let (evs, t) = choose|evs: Seq<RxRecEv>, t: Seq<RecSt>| #[trigger] rx_rec_chain(RecSt { v: o.rs_view()->0, ld: o.ld_run() }, RecSt { v: n.rs_view()->0, ld: n.ld_run() },
++            evs, t, path, ps, n.now_spec(), o.peer_ack_tp_spec(), n.rx_rec_req(o, path)) && rx_paths_ok(w, evs, path, ps, n.now_spec(), o.peer_ack_tp_spec());
++        reveal(paths_heard);
++        if o.paths.ever(q) {
++            assert(tr_grew(crate::api_spec::path_heard::tr(w.a, q), crate::api_spec::path_heard::tr(w.b, q)));
++        }
++    }
++
++    /// The packet at `off`, if it opens or is in error, to the connection; and where the next one begins.
++    #[verifier::spinoff_prover]
++    fn behind_one_b(&mut self, w: &RxArgs, off: usize, kp: &mut Option<KeyPhase>, f: &mut u64, Tracked(bud): Tracked<&mut Budget>) -> (end: usize)
++        requires
++            old(self).wf(),
++            old(self).settled(),
++            old(self).phase_spec() is Open,
++            old(self).mid(w.path, w.now),
++            off < w.d@.len() <= crate::aead::MAX_UDP_PAYLOAD,
++            packet_at(w.d@, off as nat),
++            *old(kp) is None,
++            !rx_over(None, *old(f) as nat),
++            old(self).crypto_room((w.d@.len() - off) as nat),
++            old(bud).n() >= x_passes((w.d@.len() - off) as nat),
++        ensures
++            off < end <= w.d@.len(),
++            end < w.d@.len() ==> packet_at(w.d@, end as nat) && *final(kp) is None && (final(self).phase_spec() is Open ==> final(self).mid(w.path, w.now)),
++            final(self).wf(),
++            final(self).settled(),
++            final(self).out_log() == old(self).out_log(),
++            final(self).crypto_kept_g(*old(self), (end - off) as nat),
++            old(self).ever_path(w.path) ==> final(self).ever_path(w.path) && tr_grew(old(self).amp_trace(w.path), final(self).amp_trace(w.path)),
++            sized() ==> final(bud).asked() + final(self).open_ask() + m_passes((w.d@.len() - end) as nat) <= old(bud).asked() + old(self).open_ask() + m_passes((w.d@.len() - off) as nat),
++            old(bud).n() - final(bud).n() + x_passes((w.d@.len() - end) as nat) <= x_passes((w.d@.len() - off) as nat),
++    {
++        hide(packet_at);
++        hide(Connection::mid);
++        hide(Connection::wf);
++        hide(rx_over);
++        hide(open_next_kp);
++        let ghost n = (w.d@.len() - off) as nat;
++        let ghost before = *self;
++        proof {
++            lemma_conn_cost_values();
++            lemma_pass_cost(n, n, 0);
++            Connection::lemma_crypto_kept_refl(*self);
++        }
++        let ghost f0 = *f as nat;
++        let (packets, error, end) = open_next_b(w, off, kp, f, Tracked(bud));
++        let ghost ps = plains_view(packets@);
++        proof {
++            lemma_open_next(w.cx(), off as nat, None, f0);
++            lemma_pass_cost(n, (end - off) as nat, plains_load(ps));
++        }
++        if packets.len() > 0 || error.is_some() {
++            proof {
++                Connection::lemma_room_kept(before, before, 0, plains_crypto(ps), n);
++                lemma_dgram_fits(ps);
++            }
++            let ghost (pk, er) = (packets, error);
++            self.on_datagram_b(w.path, w.d.len(), packets, error, w.now, w.rand, false, Tracked(bud));
++            proof {
++                Connection::lemma_paths_grew(before, *self, w.path, w.d.len(), pk, er, w.now, w.rand, false, w.path);
++            }
++        }
++        proof {
++            Connection::lemma_crypto_kept_g_mono(*self, before, plains_crypto(ps), (end - off) as nat);
++        }
++        end
++    }
++
++    /// The passes over the datagram of `w` from `from` on, to the connection its first pass left.
++    #[verifier::spinoff_prover]
++    pub(crate) fn behind_b(&mut self, w: &RxArgs, from: usize, Tracked(bud): Tracked<&mut Budget>)
++        requires
++            old(self).wf(),
++            old(self).settled(),
++            from <= w.d@.len(),
++            from < w.d@.len() ==> w.d@.len() <= crate::aead::MAX_UDP_PAYLOAD && packet_at(w.d@, from as nat) && (old(self).phase_spec() is Open ==> old(self).mid(w.path, w.now)),
++            old(self).crypto_room((w.d@.len() - from) as nat),
++            old(bud).n() >= x_passes((w.d@.len() - from) as nat),
++        ensures
++            final(self).wf(),
++            final(self).settled(),
++            final(self).out_log() == old(self).out_log(),
++            final(self).crypto_kept_g(*old(self), (w.d@.len() - from) as nat),
++            !(old(self).phase_spec() is Open) ==> *final(self) == *old(self),
++            old(self).ever_path(w.path) ==> tr_grew(old(self).amp_trace(w.path), final(self).amp_trace(w.path)),
++            sized() ==> final(bud).asked() + final(self).open_ask() <= old(bud).asked() + old(self).open_ask() + m_passes((w.d@.len() - from) as nat),
++            old(bud).n() - final(bud).n() <= x_passes((w.d@.len() - from) as nat),
++    {
++        let mut kp: Option<KeyPhase> = None;
++        let mut f: u64 = 0;
++        let mut off = from;
++        proof {
++            lemma_conn_cost_values();
++            Connection::lemma_crypto_kept_refl(*self);
++        }
++        while off < w.d.len()
++            invariant_except_break
++                old(bud).n() - bud.n() + x_passes((w.d@.len() - off) as nat) <= x_passes((w.d@.len() - from) as nat),
++            invariant
++                from <= off <= w.d@.len(),
++                self.wf(),
++                self.settled(),
++                off < w.d@.len() ==> w.d@.len() <= crate::aead::MAX_UDP_PAYLOAD && packet_at(w.d@, off as nat) && kp is None && (self.phase_spec() is Open ==> self.mid(w.path, w.now)),
++                self.crypto_room((w.d@.len() - off) as nat),
++                self.out_log() == old(self).out_log(),
++                self.crypto_kept_g(*old(self), (off - from) as nat),
++                !(old(self).phase_spec() is Open) ==> *self == *old(self),
++                old(self).ever_path(w.path) ==> self.ever_path(w.path) && tr_grew(old(self).amp_trace(w.path), self.amp_trace(w.path)),
++                sized() ==> bud.asked() + self.open_ask() + m_passes((w.d@.len() - off) as nat) <= old(bud).asked() + old(self).open_ask() + m_passes((w.d@.len() - from) as nat),
++                old(bud).n() >= x_passes((w.d@.len() - from) as nat),
++            ensures
++                old(bud).n() - bud.n() <= x_passes((w.d@.len() - from) as nat),
++                self.crypto_kept_g(*old(self), (w.d@.len() - from) as nat),
++            decreases w.d@.len() - off,
++        {
++            proof {
++                lemma_conn_cost_values();
++            }
++            let ph = self.phase();
++            if !matches!(ph, Phase::Open) || past_limit(&kp, f) {
++                proof {
++                    Connection::lemma_crypto_kept_g_mono(*self, *old(self), (off - from) as nat, (w.d@.len() - from) as nat);
++                }
++                break;
++            }
++            let ghost before = *self;
++            let end = self.behind_one_b(w, off, &mut kp, &mut f, Tracked(bud));
++            proof {
++                Connection::lemma_crypto_kept_g_trans(*old(self), before, *self, (off - from) as nat, (end - off) as nat);
++                Connection::lemma_room_kept(before, *self, (end - off) as nat, (w.d@.len() - end) as nat, (w.d@.len() - off) as nat);
++            }
++            off = end;
++        }
++    }
++}
++
++} // verus!
 diff --git a/crates/quic/src/conn/bridge.rs b/crates/quic/src/conn/bridge.rs
 index c76fc4306..7857a9c8b 100644
 --- a/crates/quic/src/conn/bridge.rs
@@ -2197,10 +2509,18 @@ index 4d26fde81..5943f6f97 100644
              final(self).chal_used == old(self).chal_used,
              Connection::probes_kept(*old(self), *final(self)),
 diff --git a/crates/quic/src/conn/mod.rs b/crates/quic/src/conn/mod.rs
-index 622311608..7a058b2d9 100644
+index 622311608..2e9c7d7ed 100644
 --- a/crates/quic/src/conn/mod.rs
 +++ b/crates/quic/src/conn/mod.rs
-@@ -2357,6 +2357,7 @@ impl Connection {
+@@ -131,6 +131,7 @@ mod tx_close;
+ mod getters;
+ mod helpers;
+ pub(crate) use helpers::copy_tp;
++mod behind;
+ mod rx;
+ mod rx_frames;
+ mod cids;
+@@ -2357,6 +2358,7 @@ impl Connection {
          now: u64,
          rand: &[u8; RAND_LEN],
          r: Ghost<nat>,
@@ -2208,7 +2528,7 @@ index 622311608..7a058b2d9 100644
      ) -> bool {
          &&& new.wf()
          &&& new.settled()
-@@ -2375,8 +2376,8 @@ impl Connection {
+@@ -2375,8 +2377,8 @@ impl Connection {
          // The positions held grow by at most the CRYPTO bytes of the packets, and not at all unless open.
          &&& new.crypto_kept_g(old, plains_crypto(crate::protect::plains_view(packets@)))
          &&& !(old.phase_spec() is Open) ==> new.crypto_kept(old)
@@ -2219,7 +2539,7 @@ index 622311608..7a058b2d9 100644
              old.amp_trace(path),
              new.amp_trace(path),
              datagram_len as nat,
-@@ -2388,7 +2389,7 @@ impl Connection {
+@@ -2388,7 +2390,7 @@ impl Connection {
          &&& new.now_spec() == crate::api_spec::ld_run::clamped(now, old.now_spec())
          // QC6-LIFT (CIMPL-R1, CONN-ACK): the recovery's events, sound, in datagram order and complete (conn/rx_rec.rs).
          &&& rx_rec_steps(old.rs_view(), new.rs_view(), old.ld_run(), new.ld_run(), path, crate::protect::plains_view(packets@), new.now_spec(),
@@ -2228,7 +2548,7 @@ index 622311608..7a058b2d9 100644
          // RFC 9000 §19.6: the CRYPTO frames that arrived are the packets' (conn/came.rs).
          &&& new.crypto_came(old, crate::protect::plains_view(packets@))
          // RFC 9002 §7.7: a new burst allowance iff a packet that authenticated was processed (conn/rx_rec.rs).
-@@ -3077,6 +3078,7 @@ impl Connection {
+@@ -3077,6 +3079,7 @@ impl Connection {
          error: Option<(u64, PlainPacket)>,
          now: u64,
          rand: &[u8; RAND_LEN],
@@ -2236,7 +2556,7 @@ index 622311608..7a058b2d9 100644
      ) -> bool {
          &&& new.wf()
          &&& new.settled()
-@@ -3092,8 +3094,8 @@ impl Connection {
+@@ -3092,8 +3095,8 @@ impl Connection {
          // The positions held grow by at most the CRYPTO bytes of the packets, and not at all unless open.
          &&& new.crypto_kept_g(old, plains_crypto(crate::protect::plains_view(packets@)))
          &&& !(old.phase_spec() is Open) ==> new.crypto_kept(old)
@@ -2247,7 +2567,7 @@ index 622311608..7a058b2d9 100644
              old.amp_trace(path),
              new.amp_trace(path),
              datagram_len as nat,
-@@ -3105,7 +3107,7 @@ impl Connection {
+@@ -3105,7 +3108,7 @@ impl Connection {
          &&& new.now_spec() == crate::api_spec::ld_run::clamped(now, old.now_spec())
          // QC6-LIFT (CIMPL-R1, CONN-ACK): the recovery's events, sound, in datagram order and complete (conn/rx_rec.rs).
          &&& rx_rec_steps(old.rs_view(), new.rs_view(), old.ld_run(), new.ld_run(), path, crate::protect::plains_view(packets@), new.now_spec(),
@@ -3384,10 +3704,18 @@ index 00da743b2..d989d5217 100644
      }
  }
 diff --git a/crates/quic/src/h3s_kp.rs b/crates/quic/src/h3s_kp.rs
-index a65a9430a..ba9b8b6ee 100644
+index a65a9430a..a23cd6224 100644
 --- a/crates/quic/src/h3s_kp.rs
 +++ b/crates/quic/src/h3s_kp.rs
-@@ -42,7 +42,11 @@ use crate::pipeline::{gate_keys, one_rtt_only};
+@@ -6,7 +6,6 @@
+ use crate::api_spec::mem_ask::*;
+ use vstd::prelude::*;
+ 
+-#[cfg(verus_keep_ghost)]
+ use crate::aead::SpecKeyPair;
+ use crate::aead::{KeyPair, PacketKeys};
+ use crate::api::conn::ConnApi;
+@@ -42,7 +41,13 @@ use crate::pipeline::{gate_keys, one_rtt_only};
  #[cfg(verus_keep_ghost)]
  use crate::pipeline::rx_keys;
  use crate::protect::*;
@@ -3396,11 +3724,13 @@ index a65a9430a..ba9b8b6ee 100644
 +#[cfg(verus_keep_ghost)]
 +use crate::api_spec::passes::*;
 +#[cfg(verus_keep_ghost)]
++use crate::api_spec::conn_vocab::trans::v_crypto_room;
++#[cfg(verus_keep_ghost)]
 +use crate::passes::*;
  use crate::tp::TransportParams;
  use byteq::budget::{tick, Budget};
  use byteq::capvec::CapVec;
-@@ -52,16 +56,18 @@ use wire::varint::VARINT_MAX;
+@@ -52,16 +57,18 @@ use wire::varint::VARINT_MAX;
  verus! {
  
  /// `h3s_rx::open_gen` with the key phase: the datagram opened for the connection (`rx_of_kp`).
@@ -3424,7 +3754,7 @@ index a65a9430a..ba9b8b6ee 100644
      requires
          conn.wf(),
          opt_kp_wf(*old(kp)),
-@@ -69,9 +75,10 @@ fn open_gen_kp<C: ConnKpApi>(
+@@ -69,9 +76,10 @@ fn open_gen_kp<C: ConnKpApi>(
          // six conn reads, and the datagram's opening (AEAD-COST)
          old(b).n() >= 6 * x_conn(0) + x_open_datagram(d@.len()),
      ensures
@@ -3437,7 +3767,7 @@ index a65a9430a..ba9b8b6ee 100644
              conn.view(),
              keys.deep_view(),
              opt_kp_view(*old(kp)),
-@@ -80,11 +87,12 @@ fn open_gen_kp<C: ConnKpApi>(
+@@ -80,11 +88,12 @@ fn open_gen_kp<C: ConnKpApi>(
              d@,
              now,
          ),
@@ -3455,7 +3785,7 @@ index a65a9430a..ba9b8b6ee 100644
          old(b).n() - final(b).n() <= 6 * x_conn(0) + x_open_datagram(d@.len()),
  {
      hide(rfc_open_datagram_kp);
-@@ -101,12 +109,12 @@ fn open_gen_kp<C: ConnKpApi>(
+@@ -101,12 +110,12 @@ fn open_gen_kp<C: ConnKpApi>(
      let pto = conn.pto(Tracked(b));
      let gk = gate_keys(keys, complete && open);
      let rx = open_datagram_kp_b(d, &gk, kp, f, &largest, nn, now, pto, Tracked(b));
@@ -3471,7 +3801,7 @@ index a65a9430a..ba9b8b6ee 100644
  }
  
  /// `refeed_kp`'s step, from the gate, the opening and `refeed_rx`.
-@@ -149,7 +157,10 @@ pub(crate) fn open_accept(d: &[u8], keys: &[Option<KeyPair>; 3], Tracked(b): Tra
+@@ -149,7 +158,10 @@ pub(crate) fn open_accept(d: &[u8], keys: &[Option<KeyPair>; 3], Tracked(b): Tra
          d@.len() <= crate::aead::MAX_UDP_PAYLOAD,
          old(b).n() >= x_open_work(d@.len()),
      ensures
@@ -3483,7 +3813,7 @@ index a65a9430a..ba9b8b6ee 100644
          r.0@ == rfc_open_datagram(d@, rx_keys(keys.deep_view(), false), seq![None, None, None]),
          r.1 as nat == accept_failed(d@, keys.deep_view()),
          forall|i: int| 0 <= i < r.0.packets.len() ==> plain_wf(#[trigger] r.0.packets@[i]@),
-@@ -169,6 +180,7 @@ pub(crate) fn open_accept(d: &[u8], keys: &[Option<KeyPair>; 3], Tracked(b): Tra
+@@ -169,12 +181,112 @@ pub(crate) fn open_accept(d: &[u8], keys: &[Option<KeyPair>; 3], Tracked(b): Tra
      proof {
          reveal(accept_failed);
          assert(largest@ =~= seq![None, None, None]);
@@ -3491,34 +3821,132 @@ index a65a9430a..ba9b8b6ee 100644
          lemma_open_datagram_kp_none(d@, gk.deep_view(), 0, largest@, nn@, 0, 0);
          lemma_open_datagram_kp_none_eq(d@, gk.deep_view(), 0, largest@, nn@, 0, 0, keys.deep_view()[0]->Some_0, 0, 0);
      }
-@@ -200,17 +212,20 @@ impl<C: ConnKpApi, H: H3Api> H3sKpApi for H3ServerG<C, H> {
-         nn: &KeyPair,
-         Tracked(b): Tracked<&mut Budget>,
-     ) {
-+        hide(pipe_receive_rx);
-+        hide(pass_cx);
+     (rx, f)
+ }
+ 
++impl<C: ConnKpApi, H: H3Api> H3ServerG<C, H> {
++    /// `receive_kp` with a budget of its two steps (apart for the rlimit).
++    #[verifier::spinoff_prover]
++    fn receive_opened_kp(
++        &mut self,
++        d: &[u8],
++        path: PathId,
++        now: u64,
++        rand: &[u8; RAND_LEN],
++        keys: &[Option<KeyPair>; 3],
++        kp: &mut Option<KeyPhase>,
++        f: &mut u64,
++        nn: &KeyPair,
++        Tracked(b): Tracked<&mut Budget>,
++    )
++        requires
++            old(self).wf(),
++            v_crypto_room(old(self).view().conn, crate::aead::MAX_UDP_PAYLOAD as nat),
++            opt_kp_wf(*old(kp)),
++            opt_kp_view(*old(kp)) matches Some(k) ==> hp_same(k.next, nn@),
++            old(b).n() >= x_opened_received(d@.len()),
++        ensures
++            sized() && C::capped() ==> final(b).asked() <= old(b).asked() + m_open(d@.len()) + m_c_datagram(d@.len()) + m_c_small(),
++            final(self).wf(),
++            old(self).live() ==> final(self).live(),
++            opt_kp_wf(*final(kp)),
++            h3s_step_receive_kp(
++                old(self).view(),
++                keys.deep_view(),
++                opt_kp_view(*old(kp)),
++                *old(f) as nat,
++                nn@,
++                d@,
++                path,
++                now,
++                rand@,
++                final(self).view(),
++                opt_kp_view(*final(kp)),
++                *final(f) as nat,
++            ),
++            old(b).n() - final(b).n() <= x_opened_received(d@.len()),
++    {
 +        hide(rfc_open_datagram_kp);
 +        hide(first_ok);
 +        hide(H3ServerG::wf);
-         proof {
++        hide(rx_of_kp);
++        proof {
 +            self.lemma_conn_wf();
++        }
++        let ghost v0 = self.view();
++        let ghost (kp0, f0) = (opt_kp_view(*kp), *f as nat);
++        let (rx, w) = open_gen_kp(&self.conn, d, &lend_keys(keys), kp, f, nn, path, now, rand, Tracked(b));
++        self.receive_walked_kp(&w, rx, kp, f, Ghost(keys.deep_view()), Ghost(kp0), Ghost(f0), Tracked(b));
++    }
++
++    /// `receive_rx` of what the walk opened, as `receive_kp`'s step (apart for the rlimit).
++    #[verifier::spinoff_prover]
++    fn receive_walked_kp(
++        &mut self,
++        w: &RxArgs,
++        rx: Rx,
++        kp: &mut Option<KeyPhase>,
++        f: &mut u64,
++        Ghost(keys): Ghost<Seq<Option<SpecKeyPair>>>,
++        Ghost(kp0): Ghost<Option<SpecKeyPhase>>,
++        Ghost(f0): Ghost<nat>,
++        Tracked(b): Tracked<&mut Budget>,
++    )
++        requires
++            old(self).wf(),
++            forall|i: int| 0 <= i < rx.packets.len() ==> plain_wf(#[trigger] rx.packets@[i]@),
++            rx.error matches Some((e, h)) ==> e <= VARINT_MAX && plain_wf(h@),
++            first_ok(w.d@, rx@),
++            v_crypto_room(old(self).view().conn, crate::aead::MAX_UDP_PAYLOAD as nat),
++            opt_kp_wf(*old(kp)),
++            rx.end < w.d.len() ==> (opt_kp_view(*old(kp)) matches Some(k) ==> hp_same(k.next, w.nn@)),
++            old(b).n() >= x_received(w.d@.len()),
++            (rx@, opt_kp_view(*old(kp)), *old(f) as nat) == rx_of_kp(old(self).view().conn, keys, kp0, f0, w.nn@, w.d@, w.now),
++            w.cx() == pass_cx(old(self).view().conn, keys, w.nn@, w.d@, w.path, w.now, w.rand@),
++        ensures
++            sized() && C::capped() ==> final(b).asked() <= old(b).asked() + m_c_datagram(w.d@.len()) + 250 * (w.d@.len() - rx.end) + m_c_small(),
++            final(self).wf(),
++            old(self).live() ==> final(self).live(),
++            opt_kp_wf(*final(kp)),
++            h3s_step_receive_kp(old(self).view(), keys, kp0, f0, w.nn@, w.d@, w.path, w.now, w.rand@, final(self).view(), opt_kp_view(*final(kp)), *final(f) as nat),
++            old(b).n() - final(b).n() <= x_received(w.d@.len()),
++    {
++        hide(pipe_receive_rx);
++        hide(pass_cx);
++        hide(rx_of_kp);
++        hide(first_ok);
++        hide(H3ServerG::wf);
++        self.receive_rx(w, rx, kp, f, Tracked(b));
++        proof {
++            reveal(h3s_step_receive_kp);
++        }
++    }
++}
++
+ impl<C: ConnKpApi, H: H3Api> H3sKpApi for H3ServerG<C, H> {
+     fn accept_kp(
+         d: &[u8],
+@@ -203,17 +315,9 @@ impl<C: ConnKpApi, H: H3Api> H3sKpApi for H3ServerG<C, H> {
+         proof {
              lemma_conn_cost_values();
              lemma_h3s_cost_values();
 +            lemma_received_cost(d@.len(), d@.len(), 0);
          }
-         let ghost c0 = self.conn.view();
+-        let ghost c0 = self.conn.view();
 -        let rx = open_gen_kp(&self.conn, d, &lend_keys(keys), kp, f, nn, now, Tracked(b));
 -        proof {
 -            lemma_load_le(plains_load(rx@.packets), d@.len());
 -            lemma_rx_fits(c0, rx@.packets, d@.len() as nat);
 -        }
 -        self.receive_rx(rx, d, path, now, rand, Tracked(b));
-+        let (rx, w) = open_gen_kp(&self.conn, d, &lend_keys(keys), kp, f, nn, path, now, rand, Tracked(b));
-+        self.receive_rx(&w, rx, kp, f, Tracked(b));
-         proof {
-             reveal(h3s_step_receive_kp);
-         }
-@@ -264,7 +279,7 @@ impl<C: ConnKpApi, H: H3Api> H3sKpApi for H3ServerG<C, H> {
+-        proof {
+-            reveal(h3s_step_receive_kp);
+-        }
++        self.receive_opened_kp(d, path, now, rand, keys, kp, f, nn, Tracked(b));
+     }
+ 
+     fn refeed_kp(
+@@ -264,7 +368,7 @@ impl<C: ConnKpApi, H: H3Api> H3sKpApi for H3ServerG<C, H> {
              assert(first@ == header_dcid(hdr@));
          }
          let k1 = one_rtt_only(keys);
@@ -3528,7 +3956,7 @@ index a65a9430a..ba9b8b6ee 100644
              lemma_load_le(plains_load(rx@.packets), d@.len());
              lemma_rx_fits(c0, rx@.packets, d@.len() as nat);
 diff --git a/crates/quic/src/h3s_rx.rs b/crates/quic/src/h3s_rx.rs
-index 27a3f3c05..a8f5eb2e5 100644
+index 27a3f3c05..422837c3a 100644
 --- a/crates/quic/src/h3s_rx.rs
 +++ b/crates/quic/src/h3s_rx.rs
 @@ -39,7 +39,18 @@ use crate::conn::RAND_LEN;
@@ -3551,7 +3979,7 @@ index 27a3f3c05..a8f5eb2e5 100644
  #[cfg(verus_keep_ghost)]
  use crate::api_spec::pipe_step::*;
  #[cfg(verus_keep_ghost)]
-@@ -176,23 +187,61 @@ fn open_one_rtt<C: ConnApi>(conn: &C, d: &[u8], keys: &[Option<KeyPair>; 3], Tra
+@@ -176,37 +187,89 @@ fn open_one_rtt<C: ConnApi>(conn: &C, d: &[u8], keys: &[Option<KeyPair>; 3], Tra
          old(b).n() - final(b).n() <= 5 * x_conn(0) + x_open_datagram(d@.len()),
  {
      let k1 = one_rtt_only(keys);
@@ -3560,7 +3988,7 @@ index 27a3f3c05..a8f5eb2e5 100644
 +}
 +
 +/// `open_datagram_b`, asking only for what it walks, so that the further passes over the datagram may ask for the rest.
-+fn open_none(d: &[u8], gk: &[Option<&KeyPair>; 3], largest: &[Option<u64>; 3], Tracked(b): Tracked<&mut Budget>) -> (rx: Rx)
++pub(crate) fn open_none(d: &[u8], gk: &[Option<&KeyPair>; 3], largest: &[Option<u64>; 3], Tracked(b): Tracked<&mut Budget>) -> (rx: Rx)
 +    requires
 +        old(b).n() >= x_open_datagram(d@.len()),
 +    ensures
@@ -3570,6 +3998,7 @@ index 27a3f3c05..a8f5eb2e5 100644
 +        forall|i: int| 0 <= i < rx.packets.len() ==> plain_wf(#[trigger] rx.packets@[i]@),
 +        rx.error matches Some((e, h)) ==> e <= VARINT_MAX && plain_wf(h@),
 +        old(b).n() - final(b).n() <= x_open_datagram(d@.len()),
++        old(b).n() - final(b).n() <= crate::protect::x_open_work(d@.len()),
 +{
 +    hide(rfc_open_datagram);
 +    hide(rfc_open_datagram_kp);
@@ -3595,6 +4024,7 @@ index 27a3f3c05..a8f5eb2e5 100644
 -fn open_gen<C: ConnApi>(conn: &C, d: &[u8], keys: &[Option<&KeyPair>; 3], Tracked(b): Tracked<&mut Budget>) -> (rx: Rx)
 +/// `pipeline::open_for` over `ConnApi`: the datagram opened for the connection, its 1-RTT keys gated on `opens_1rtt`; and those keys and the packet
 +/// numbers it was opened with.
++#[verifier::spinoff_prover]
 +fn open_gen<'a, C: ConnApi>(conn: &C, d: &[u8], keys: &[Option<&'a KeyPair>; 3], Tracked(b): Tracked<&mut Budget>) -> (r: (Rx, [Option<&'a KeyPair>; 3], [Option<u64>; 3]))
      requires
          conn.wf(),
@@ -3616,25 +4046,46 @@ index 27a3f3c05..a8f5eb2e5 100644
          old(b).n() - final(b).n() <= 5 * x_conn(0) + x_open_datagram(d@.len()),
  {
      hide(rfc_open_datagram);
-+    hide(rfc_open_datagram_kp);
++    hide(first_ok);
++    let largest = largest_gen(conn, Tracked(b));
++    let complete = conn.handshake_complete(Tracked(b));
++    let ph = conn.phase(Tracked(b));
++    let open = matches!(ph, Phase::Open);
++    let gk = gate_keys(keys, complete && open);
++    let rx = open_none(d, &gk, &largest, Tracked(b));
++    (rx, gk, largest)
++}
++
++/// The largest packet number received in each space (apart for the rlimit).
++fn largest_gen<C: ConnApi>(conn: &C, Tracked(b): Tracked<&mut Budget>) -> (r: [Option<u64>; 3])
++    requires
++        conn.wf(),
++        old(b).n() >= 3 * x_conn(0),
++    ensures
++        r@ == largest3(conn.view()),
++        final(b).asked() <= old(b).asked(),
++        old(b).n() - final(b).n() <= 3 * x_conn(0),
++{
      let largest = [
          conn.largest_pn(PacketKind::Initial, Tracked(b)),
          conn.largest_pn(PacketKind::Handshake, Tracked(b)),
-@@ -202,11 +251,11 @@ fn open_gen<C: ConnApi>(conn: &C, d: &[u8], keys: &[Option<&KeyPair>; 3], Tracke
-     let ph = conn.phase(Tracked(b));
-     let open = matches!(ph, Phase::Open);
-     let gk = gate_keys(keys, complete && open);
+         conn.largest_pn(PacketKind::OneRtt, Tracked(b)),
+     ];
+-    let complete = conn.handshake_complete(Tracked(b));
+-    let ph = conn.phase(Tracked(b));
+-    let open = matches!(ph, Phase::Open);
+-    let gk = gate_keys(keys, complete && open);
 -    let rx = open_datagram_b(d, &gk, &largest, Tracked(b));
-+    let rx = open_none(d, &gk, &largest, Tracked(b));
-     proof {
-         assert(largest@ =~= largest3(conn.view()));
-     }
+-    proof {
+-        assert(largest@ =~= largest3(conn.view()));
+-    }
 -    rx
-+    (rx, gk, largest)
++    assert(largest@ =~= largest3(conn.view()));
++    largest
  }
  
  /// The opened packets fit the connection's CRYPTO room and `on_datagram`'s cost for a `d`-byte datagram.
-@@ -229,6 +278,14 @@ pub(crate) proof fn lemma_rx_fits(c: SpecConn, ps: Seq<SpecPlain>, d: nat)
+@@ -229,6 +292,14 @@ pub(crate) proof fn lemma_rx_fits(c: SpecConn, ps: Seq<SpecPlain>, d: nat)
  }
  
  impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
@@ -3649,7 +4100,7 @@ index 27a3f3c05..a8f5eb2e5 100644
      /// The packets of a datagram of `len` bytes to the connection.
      #[verifier::spinoff_prover]
      fn rx_packets(
-@@ -288,43 +345,109 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
+@@ -288,43 +359,109 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
          self.es = Ghost(h3s_es_next(c1, self.conn.view(), self.es@));
      }
  
@@ -3776,7 +4227,7 @@ index 27a3f3c05..a8f5eb2e5 100644
          }
      }
  
-@@ -397,20 +520,48 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
+@@ -397,20 +534,48 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
              lemma_h3s_cost_values();
          }
          let ghost v0 = self.view();
@@ -3850,7 +4301,7 @@ index 364c60f92..407f771d8 100644
  pub mod pipeline;
 diff --git a/crates/quic/src/passes.rs b/crates/quic/src/passes.rs
 new file mode 100644
-index 000000000..be5bf1fcc
+index 000000000..029c49535
 --- /dev/null
 +++ b/crates/quic/src/passes.rs
 @@ -0,0 +1,295 @@
@@ -3931,7 +4382,7 @@ index 000000000..be5bf1fcc
 +}
 +
 +/// One pass's costs within its bytes' share, and those of a packet that neither opens nor is in error.
-+proof fn lemma_pass_cost(n: nat, len: nat, load: nat)
++pub(crate) proof fn lemma_pass_cost(n: nat, len: nat, load: nat)
 +    requires
 +        load <= len <= n,
 +        len >= 1,
@@ -4150,28 +4601,257 @@ index 000000000..be5bf1fcc
 +
 +} // verus!
 diff --git a/crates/quic/src/pipeline.rs b/crates/quic/src/pipeline.rs
-index 57945b600..1d8de0ae0 100644
+index 57945b600..fe1ec64d3 100644
 --- a/crates/quic/src/pipeline.rs
 +++ b/crates/quic/src/pipeline.rs
-@@ -223,7 +223,7 @@ pub fn accept_datagram_b(
+@@ -13,6 +13,20 @@ use crate::conn::*;
+ #[allow(unused_imports)]
+ use crate::crypto_count::*;
+ use crate::datagram::*;
++use crate::h3s_rx::open_none;
++#[cfg(verus_keep_ghost)]
++use crate::api_spec::passes::first_ok;
++#[cfg(verus_keep_ghost)]
++use crate::protect::SpecRx;
++#[cfg(verus_keep_ghost)]
++use crate::passes::x_passes;
++#[cfg(verus_keep_ghost)]
++use crate::api_spec::path_heard::tr_grew;
++#[cfg(verus_keep_ghost)]
++use crate::conn::recv_counted;
++#[cfg(verus_keep_ghost)]
++use crate::passes::{lemma_received_cost, m_passes};
++use crate::protect_kp::RxArgs;
+ use crate::header::*;
+ use crate::lifecycle::Phase;
+ use crate::payload::PacketKind;
+@@ -25,6 +39,15 @@ use wire::varint::*;
+ 
+ verus! {
+ 
++/// The CRYPTO positions a datagram's passes may bring.
++pub open spec fn dgram_room(len: nat, rx: SpecRx) -> nat {
++    if len <= MAX_UDP_PAYLOAD {
++        (plains_crypto(rx.packets) + len - rx.end) as nat
++    } else {
++        0
++    }
++}
++
+ /// The receive keys `open_datagram` gets: no 1-RTT keys before the handshake completes.
+ pub open spec fn rx_keys(keys: Seq<Option<SpecKeyPair>>, complete: bool) -> Seq<Option<SpecKeyPair>> {
+     if complete {
+@@ -140,6 +163,79 @@ fn all_to(rx: &Rx, dcid: &[u8]) -> bool {
+ // ---- The budget forms (FD-7 lanes pipeline/quictls, L-PQ, T17-template): twins of the pipeline above, on conn's
+ // `_b` twins. The old fns lost their last shipped caller (`crates/server`) at the shell cutover.
+ 
++/// The opened datagram to the connection: what the walk handed over, then a pass for each packet behind it (`api_spec::passes`).
++#[verifier::spinoff_prover]
++fn judge_opened_b(
++    c: &mut Connection,
++    d: &[u8],
++    path: PathId,
++    now: u64,
++    rand: &[u8; RAND_LEN],
++    gk: [Option<&KeyPair>; 3],
++    largest: [Option<u64>; 3],
++    rx: Rx,
++    Tracked(bud): Tracked<&mut Budget>,
++)
++    requires
++        old(c).wf(),
++        old(c).settled(),
++        first_ok(d@, rx@),
++        forall|i: int| 0 <= i < rx.packets.len() ==> plain_wf(#[trigger] rx.packets@[i]@),
++        rx.error matches Some((e, h)) ==> e <= VARINT_MAX && plain_wf(h@),
++        old(c).crypto_room(dgram_room(d@.len(), rx@)),
++        old(bud).n() >= c_pipe(d@.len()) + x_passes(d@.len()),
++    ensures
++        crate::api_spec::mem_ask::sized() ==> final(bud).asked() <= old(bud).asked() + crate::api_spec::mem_ask::m_c_datagram(d@.len()) + 250 * (d@.len() - rx.end),
++        final(c).wf(),
++        final(c).settled(),
++        final(c).out_log() == old(c).out_log(),
++        old(c).has_path(path) && !(old(c).phase_spec() is Draining) && !(old(c).phase_spec() is Closed)
++            ==> recv_counted(old(c).amp_trace(path), final(c).amp_trace(path), d@.len()),
++        final(c).crypto_kept_g(*old(c), dgram_room(d@.len(), rx@)),
++        !(old(c).phase_spec() is Open) ==> final(c).crypto_kept(*old(c)),
++        old(bud).n() - final(bud).n() <= c_pipe(d@.len()) + x_passes(d@.len()),
++{
++    hide(first_ok);
++    let end = rx.end;
++    let ghost room = dgram_room(d@.len(), rx@);
++    let ghost g = plains_crypto(plains_view(rx.packets@));
++    let ghost ld = plains_load(plains_view(rx.packets@));
++    proof {
++        reveal(first_ok);
++        lemma_pipe_le(plains_view(rx.packets@), d@.len());
++        Connection::lemma_crypto_kept_g_refl(*c, 0);
++        Connection::lemma_room_kept(*c, *c, 0, g, room);
++        lemma_received_cost(d@.len(), end as nat, ld);
++        Connection::lemma_due_cap(*c);
++    }
++    let ghost (pk, er) = (rx.packets, rx.error);
++    c.on_datagram_b(path, d.len(), rx.packets, rx.error, now, rand, true, Tracked(bud));
++    let ghost ca = *c;
++    proof {
++        if !(old(c).phase_spec() is Open) {
++            Connection::lemma_crypto_kept_g_elim(ca, *old(c), g);
++        }
++        Connection::lemma_paths_grew(*old(c), ca, path, d.len(), pk, er, now, rand, true, path);
++        Connection::lemma_has_ever(*old(c), path);
++        Connection::lemma_room_kept(*old(c), ca, g, (d@.len() - end) as nat, room);
++        assert(x_passes((d@.len() - end) as nat) <= x_passes(d@.len()));
++    }
++    let z = PacketKeys { key: [0; 16], iv: [0; 12], hp: [0; 16] };
++    // Not read: there is no key phase.
++    let nn = KeyPair { rx: z, tx: z };
++    let w = RxArgs { d, path, keys: gk, largest, nn: &nn, now, pto: 0, rand };
++    c.behind_b(&w, end, Tracked(bud));
++    proof {
++        Connection::lemma_crypto_kept_g_trans(*old(c), ca, *c, g, (d@.len() - end) as nat);
++        Connection::lemma_crypto_kept_g_mono(*c, *old(c), (g + d@.len() - end) as nat, room);
++        if old(c).has_path(path) && !(old(c).phase_spec() is Draining) && !(old(c).phase_spec() is Closed) {
++            reveal(recv_counted);
++            let (t0, ta, t1) = (old(c).amp_trace(path), ca.amp_trace(path), c.amp_trace(path));
++            assert(t1.take(t0.len() + 1 as int) =~= ta.take(t0.len() + 1 as int));
++        }
++    }
++}
++
+ /// `accept_datagram` on the budget. Its X is the old bound plus `Connection::accept_b`'s 2 (the two CRYPTO send
+ /// contexts' queues, ruling L-QC-3), which the old bound excluded as the construction's, and its reset token and `x_rec_new()` (the
+ /// budgeted chain's recovery, `RecSpaces::new_b`, QC-6a1).
+@@ -154,7 +250,7 @@ pub fn accept_datagram_b(
+     Tracked(bud): Tracked<&mut Budget>,
+ ) -> (r: Option<Connection>)
+     requires
+-        old(bud).n() >= x_open_datagram(d@.len()) + c_pipe(d.len() as nat) + crate::conn::c_accept(),
++        old(bud).n() >= x_open_datagram(d@.len()) + c_pipe(d.len() as nat) + crate::conn::c_accept() + x_passes(d@.len()),
+     ensures
+         crate::api_spec::mem_ask::sized() ==> final(bud).asked() <= old(bud).asked() + crate::api_spec::mem_ask::m_open(d@.len()) + crate::api_spec::mem_ask::m_c_accept(d@.len()) + crate::api_spec::mem_ask::m_c_datagram(d@.len()) + 2 * d@.len() + crate::ask::m_cid(),
+         r matches Some(c) ==> c.wf(),
+@@ -171,9 +267,10 @@ pub fn accept_datagram_b(
+         // (`Connection::on_datagram_b`): `c_pipe(d)`, and the connection's two send queues and its recovery
+         // (`Connection::accept_b`). Excluded: the opened packets' parse and collection (Q22-Q25) and the rest of the
+         // construction (`Connection::accept`'s tables): the cost sweep's sites (docs/rca/2026-11-12-cost-sweep.md, 9b4).
+-        old(bud).n() - final(bud).n() <= x_open_datagram(d@.len()) + c_pipe(d.len() as nat) + crate::conn::c_accept(),
++        old(bud).n() - final(bud).n() <= x_open_datagram(d@.len()) + c_pipe(d.len() as nat) + crate::conn::c_accept() + x_passes(d@.len()),
+ {
+     hide(rfc_open_datagram);
++    hide(first_ok);
+     proof {
+         lemma_open_header(d@.len());
+     }
+@@ -191,8 +288,12 @@ pub fn accept_datagram_b(
+         Some(x) => x,
+         None => return None,
+     };
+-    let rx = open_first_b(d, keys, Tracked(bud));
++    let none = [None, None, None];
++    let gk = gate_keys(&lend_keys(keys), false);
++    assert(none@ =~= seq![None::<u64>, None, None]);
++    let rx = open_none(d, &gk, &none, Tracked(bud));
+     proof {
++        reveal(first_ok);
+         lemma_open_datagram_crypto(d@, rx_keys(keys.deep_view(), false), seq![None, None, None]);
+         lemma_open_datagram_load(d@, rx_keys(keys.deep_view(), false), seq![None, None, None]);
+     }
+@@ -215,15 +316,18 @@ pub fn accept_datagram_b(
+         assert(c.odcid_spec() == dcid@);
+     }
+     let ghost c0 = c;
+-    let ghost g = plains_crypto(plains_view(rx.packets@));
+-    let ghost ld = plains_load(plains_view(rx.packets@));
++    let ghost room = dgram_room(d@.len(), rx@);
+     proof {
+-        lemma_pipe_le(plains_view(rx.packets@), d.len() as nat);
++        reveal(first_ok);
+         // FLOOR-R3: a fresh connection holds nothing, and the datagram's CRYPTO bytes fit a UDP payload.
          Connection::lemma_held_le_backlog(c0);
-         Connection::lemma_room_held(c0, g);
+-        Connection::lemma_room_held(c0, g);
++        Connection::lemma_room_held(c0, room);
++    }
++    judge_opened_b(&mut c, d, path, now, rand, gk, none, rx, Tracked(bud));
++    proof {
++        Connection::lemma_crypto_kept_g_mono(c, c0, room, d.len() as nat);
      }
 -    c.on_datagram_b(path, d.len(), rx.packets, rx.error, now, rand, Tracked(bud));
-+    c.on_datagram_b(path, d.len(), rx.packets, rx.error, now, rand, true, Tracked(bud));
++    let ghost g = d.len() as nat;
      proof {
          Connection::lemma_crypto_kept_g_elim(c, c0, g);
          Connection::lemma_held_le_backlog(c0);
-@@ -294,7 +294,7 @@ pub fn receive_b(
+@@ -248,7 +352,7 @@ pub fn receive_b(
+         old(c).settled(),
+         // FLOOR-R3: room for a datagram's CRYPTO bytes (`v_crypto_held_ok` gives it).
+         old(c).crypto_room(MAX_UDP_PAYLOAD as nat),
+-        old(bud).n() >= x_open_datagram(d@.len()) + c_pipe(d.len() as nat),
++        old(bud).n() >= x_open_datagram(d@.len()) + c_pipe(d.len() as nat) + x_passes(d@.len()),
+     ensures
+         crate::api_spec::mem_ask::sized() ==> final(bud).asked() <= old(bud).asked() + crate::api_spec::mem_ask::m_h3s_receive(d@.len()),
+         final(c).wf(),
+@@ -265,41 +369,35 @@ pub fn receive_b(
+         // The pipeline half (`Connection::on_datagram_b`, 9b2 Task 10d): `c_pipe(d)`, `c_unit() + 4` per byte of `d`
+         // with the drops. The datagram's opening (`open_for_b`, AEAD-COST). Excluded: its packets' and frames' builders (Q22-Q25 of
+         // docs/rca/2026-11-12-cost-sweep.md, 9b4).
+-        old(bud).n() - final(bud).n() <= x_open_datagram(d@.len()) + c_pipe(d.len() as nat),
++        old(bud).n() - final(bud).n() <= x_open_datagram(d@.len()) + c_pipe(d.len() as nat) + x_passes(d@.len()),
+ {
+     hide(rfc_open_datagram);
+-    let rx = open_for_b(c, d, &lend_keys(keys), Tracked(bud));
+-    let ghost g = plains_crypto(plains_view(rx.packets@));
+-    let ghost ld = plains_load(plains_view(rx.packets@));
++    hide(first_ok);
++    let largest = [
++        c.largest_pn(PacketKind::Initial),
++        c.largest_pn(PacketKind::Handshake),
++        c.largest_pn(PacketKind::OneRtt),
++    ];
++    let gk = gate_keys(&lend_keys(keys), c.handshake_complete() && matches!(c.phase(), Phase::Open));
++    let rx = open_none(d, &gk, &largest, Tracked(bud));
+     proof {
+-        lemma_open_datagram_crypto(
+-            d@,
+-            rx_keys(keys.deep_view(), c.live(PacketKind::OneRtt) && c.phase_spec() is Open),
+-            seq![
+-                c.recv(PacketKind::Initial).largest_spec(),
+-                c.recv(PacketKind::Handshake).largest_spec(),
+-                c.recv(PacketKind::OneRtt).largest_spec(),
+-            ],
+-        );
+-        lemma_open_datagram_load(
+-            d@,
+-            rx_keys(keys.deep_view(), c.live(PacketKind::OneRtt) && c.phase_spec() is Open),
+-            seq![
+-                c.recv(PacketKind::Initial).largest_spec(),
+-                c.recv(PacketKind::Handshake).largest_spec(),
+-                c.recv(PacketKind::OneRtt).largest_spec(),
+-            ],
+-        );
+-        lemma_pipe_le(plains_view(rx.packets@), d.len() as nat);
++        reveal(first_ok);
++    }
++    let ghost room = dgram_room(d@.len(), rx@);
++    let ghost end = rx.end;
++    proof {
++        reveal(first_ok);
          Connection::lemma_crypto_kept_g_refl(*c, 0);
-         Connection::lemma_room_kept(*c, *c, 0, g, MAX_UDP_PAYLOAD as nat);
+-        Connection::lemma_room_kept(*c, *c, 0, g, MAX_UDP_PAYLOAD as nat);
++        Connection::lemma_room_kept(*c, *c, 0, room, MAX_UDP_PAYLOAD as nat);
      }
 -    c.on_datagram_b(path, d.len(), rx.packets, rx.error, now, rand, Tracked(bud));
-+    c.on_datagram_b(path, d.len(), rx.packets, rx.error, now, rand, true, Tracked(bud));
++    let tail = rx.reset_tail;
++    judge_opened_b(c, d, path, now, rand, gk, largest, rx, Tracked(bud));
++    let ghost g = room;
      let ghost c1 = *c;
      proof {
          Connection::lemma_crypto_kept_refl(c1);
-@@ -419,7 +419,7 @@ pub fn refeed_one_rtt_b(
+     }
+-    if let Some(tail) = rx.reset_tail {
++    if let Some(tail) = tail {
+         proof {
+             // `PeerCids::matches_reset`: the tokens in a row, 16 bytes each, and a flag for each.
+             bud.ask(17 * crate::cid::PEER_CID_CAP as nat);
+@@ -419,7 +517,7 @@ pub fn refeed_one_rtt_b(
              Connection::lemma_crypto_kept_g_refl(*c, 0);
              Connection::lemma_room_kept(*c, *c, 0, g, MAX_UDP_PAYLOAD as nat);
          }
@@ -4741,3 +5421,471 @@ index 26b4e0b18..d3b22ee8d 100644
  }
  
  } // verus!
+diff --git a/crates/quic/tests/aead_limit_hs.rs b/crates/quic/tests/aead_limit_hs.rs
+index ce0d88144..f8b899bae 100644
+--- a/crates/quic/tests/aead_limit_hs.rs
++++ b/crates/quic/tests/aead_limit_hs.rs
+@@ -17,7 +17,7 @@ fn at(kind: PacketKind, next: u64) -> Connection {
+         frames: vec![Frame::Crypto { offset: 0, data: vec![1; 100] }],
+     };
+     let mut c = Connection::accept_b(&first(), 1200, 0, 0, &rnd(1), &ltp(), Tracked::assume_new()).unwrap();
+-    c.on_datagram_b(0, 1200, vec![first()], None, 0, &rnd(1), Tracked::assume_new());
++    c.on_datagram_b(0, 1200, vec![first()], None, 0, &rnd(1), true, Tracked::assume_new());
+     c.crypto_write_b(kind, &[7; 90], Tracked::assume_new());
+     c.skip_pns_for_test(kind, next);
+     c
+diff --git a/crates/quic/tests/closing_packet.rs b/crates/quic/tests/closing_packet.rs
+index 847686417..4cbb33e62 100644
+--- a/crates/quic/tests/closing_packet.rs
++++ b/crates/quic/tests/closing_packet.rs
+@@ -25,9 +25,9 @@ fn open() -> (Connection, Vec<Vec<u8>>) {
+         frames: vec![Frame::Crypto { offset: 0, data: vec![1; 100] }],
+     };
+     let mut c = Connection::accept_b(&first(), 1200, 0, 0, &rnd(1), &ltp(), Tracked::assume_new()).unwrap();
+-    c.on_datagram_b(0, 1200, vec![first()], None, 0, &rnd(1), Tracked::assume_new());
++    c.on_datagram_b(0, 1200, vec![first()], None, 0, &rnd(1), true, Tracked::assume_new());
+     let hs = PlainPacket { kind: PacketKind::Handshake, dcid: L0.to_vec(), scid: C1.to_vec(), token: vec![], pn: 0, frames: vec![Frame::Ping] };
+-    c.on_datagram_b(0, 1200, vec![hs], None, 10, &rnd(9), Tracked::assume_new());
++    c.on_datagram_b(0, 1200, vec![hs], None, 10, &rnd(9), true, Tracked::assume_new());
+     c.on_peer_params(&ptp(), 10);
+     c.on_handshake_complete_b(b"h3", 10, &rnd(2), Tracked::assume_new());
+     let mut ids = vec![];
+@@ -54,7 +54,7 @@ fn sent(c: &mut Connection, now: u64) -> Vec<(PathId, OutPacket)> {
+ 
+ fn take(c: &mut Connection, path: PathId, dcid: &[u8], pn: u64, frames: Vec<Frame>, now: u64) {
+     let p = PlainPacket { kind: PacketKind::OneRtt, dcid: dcid.to_vec(), scid: vec![], token: vec![], pn, frames };
+-    c.on_datagram_b(path, 1200, vec![p], None, now, &rnd(10 + pn as u8), Tracked::assume_new());
++    c.on_datagram_b(path, 1200, vec![p], None, now, &rnd(10 + pn as u8), true, Tracked::assume_new());
+ }
+ 
+ fn closes(out: &[(PathId, OutPacket)]) -> Vec<PathId> {
+@@ -122,7 +122,7 @@ fn a_stop_with_no_budget_left_closes_in_silence() {
+         frames: vec![Frame::Crypto { offset: 0, data: vec![1; 100] }],
+     };
+     let mut c = Connection::accept_b(&first(), 1200, 0, 0, &rnd(1), &ltp(), Tracked::assume_new()).unwrap();
+-    c.on_datagram_b(0, 1200, vec![first()], None, 0, &rnd(1), Tracked::assume_new());
++    c.on_datagram_b(0, 1200, vec![first()], None, 0, &rnd(1), true, Tracked::assume_new());
+     c.crypto_write_b(PacketKind::Initial, &[2; 90], Tracked::assume_new());
+     c.crypto_write_b(PacketKind::Handshake, &[2; 4000], Tracked::assume_new());
+     assert!(!sent(&mut c, 0).is_empty());
+diff --git a/crates/quic/tests/crypto_level.rs b/crates/quic/tests/crypto_level.rs
+index 9a52b05cf..ee48c71f6 100644
+--- a/crates/quic/tests/crypto_level.rs
++++ b/crates/quic/tests/crypto_level.rs
+@@ -19,7 +19,7 @@ fn pkt(kind: PacketKind, dcid: &[u8], pn: u64, frames: Vec<Frame>) -> PlainPacke
+ fn flight() -> Connection {
+     let first = || pkt(PacketKind::Initial, &S1, 0, vec![Frame::Crypto { offset: 0, data: vec![1; 100] }]);
+     let mut c = Connection::accept_b(&first(), 1200, 0, 0, &rnd(1), &ltp(), Tracked::assume_new()).unwrap();
+-    c.on_datagram_b(0, 1200, vec![first()], None, 0, &rnd(1), Tracked::assume_new());
++    c.on_datagram_b(0, 1200, vec![first()], None, 0, &rnd(1), true, Tracked::assume_new());
+     c.crypto_write_b(PacketKind::Initial, &[7; 90], Tracked::assume_new());
+     c.crypto_write_b(PacketKind::Handshake, &[9; 700], Tracked::assume_new());
+     c
+@@ -65,7 +65,7 @@ fn sent_again_at_its_own_level() {
+     }
+     assert!(sent > 1, "an Initial probe");
+     let f = Frame::Ack(AckFrame { largest: sent - 1, delay: 0, first_range: 0, ranges: vec![].into(), ecn: None });
+-    c.on_datagram_b(0, 1200, vec![pkt(PacketKind::Initial, &rnd(1)[..8], 1, vec![f])], None, t + 10_000, &rnd(3), Tracked::assume_new());
++    c.on_datagram_b(0, 1200, vec![pkt(PacketKind::Initial, &rnd(1)[..8], 1, vec![f])], None, t + 10_000, &rnd(3), true, Tracked::assume_new());
+     for _ in 0..16 {
+         c.backlog_step_b(0, Tracked::assume_new());
+     }
+@@ -79,7 +79,7 @@ fn no_initial_after_a_handshake_packet() {
+     let mut c = flight();
+     assert!(drain(&mut c, 0).1.contains(&PacketKind::Initial));
+     let hs = pkt(PacketKind::Handshake, &rnd(1)[..8], 0, vec![Frame::Ping]);
+-    c.on_datagram_b(0, 1200, vec![hs], None, 1_000, &rnd(3), Tracked::assume_new());
++    c.on_datagram_b(0, 1200, vec![hs], None, 1_000, &rnd(3), true, Tracked::assume_new());
+     let mut kinds = drain(&mut c, 1_000).1;
+     for _ in 0..4 {
+         let Some(t) = c.next_timeout() else { break };
+@@ -96,7 +96,7 @@ fn no_initial_close_for_a_handshake_packet() {
+     let mut c = flight();
+     drain(&mut c, 0);
+     let bad = Frame::Ack(AckFrame { largest: 1000, delay: 0, first_range: 0, ranges: vec![].into(), ecn: None });
+-    c.on_datagram_b(0, 1200, vec![pkt(PacketKind::Handshake, &rnd(1)[..8], 0, vec![bad])], None, 10, &rnd(3), Tracked::assume_new());
++    c.on_datagram_b(0, 1200, vec![pkt(PacketKind::Handshake, &rnd(1)[..8], 0, vec![bad])], None, 10, &rnd(3), true, Tracked::assume_new());
+     let d = c.poll_transmit_b(10, Tracked::assume_new()).expect("a close");
+     assert!(d.packets.iter().any(|p| p.frames.iter().any(|f| matches!(f, Frame::ConnectionClose { .. }))));
+     let kinds: Vec<_> = d.packets.iter().map(|p| p.kind).collect();
+diff --git a/crates/quic/tests/cwnd_use.rs b/crates/quic/tests/cwnd_use.rs
+index 4ba6adb82..32c676b80 100644
+--- a/crates/quic/tests/cwnd_use.rs
++++ b/crates/quic/tests/cwnd_use.rs
+@@ -24,7 +24,7 @@ fn ack(pn: u64) -> Frame {
+ fn accepted() -> Connection {
+     let first = || ini(0, vec![Frame::Crypto { offset: 0, data: vec![1; 100] }]);
+     let mut c = Connection::accept_b(&first(), 1200, 0, 0, &rnd(1), &ltp(), Tracked::assume_new()).unwrap();
+-    c.on_datagram_b(0, 1200, vec![first()], None, 0, &rnd(1), Tracked::assume_new());
++    c.on_datagram_b(0, 1200, vec![first()], None, 0, &rnd(1), true, Tracked::assume_new());
+     c
+ }
+ 
+@@ -70,14 +70,14 @@ fn long_loss(between: bool) -> Connection {
+     let mut c = accepted();
+     write(&mut c, PacketKind::Initial, 50);
+     drain(&mut c, 0);
+-    c.on_datagram_b(0, 1200, vec![ini(1, vec![ack(0)])], None, 100 * MS, &rnd(2), Tracked::assume_new());
++    c.on_datagram_b(0, 1200, vec![ini(1, vec![ack(0)])], None, 100 * MS, &rnd(2), true, Tracked::assume_new());
+     pump(&mut c);
+     write(&mut c, PacketKind::Handshake, 50);
+     assert_eq!(eliciting(&drain(&mut c, 110 * MS)), [PacketKind::Handshake]);
+     if between {
+         write(&mut c, PacketKind::Initial, 50);
+         let i = drain(&mut c, 600 * MS).iter().find(|p| p.0 == PacketKind::Initial).unwrap().1;
+-        c.on_datagram_b(0, 1200, vec![ini(2, vec![ack(i)])], None, 700 * MS, &rnd(2), Tracked::assume_new());
++        c.on_datagram_b(0, 1200, vec![ini(2, vec![ack(i)])], None, 700 * MS, &rnd(2), true, Tracked::assume_new());
+         pump(&mut c);
+     }
+     let mut last = 0;
+@@ -86,7 +86,7 @@ fn long_loss(between: bool) -> Connection {
+         last = drain(&mut c, at * MS).last().unwrap().1;
+     }
+     let hs = PlainPacket { kind: PacketKind::Handshake, dcid: L0.to_vec(), ..ini(0, vec![ack(last)]) };
+-    c.on_datagram_b(0, 1200, vec![hs], None, 1300 * MS, &rnd(2), Tracked::assume_new());
++    c.on_datagram_b(0, 1200, vec![hs], None, 1300 * MS, &rnd(2), true, Tracked::assume_new());
+     assert_eq!(c.phase(), Phase::Open);
+     c
+ }
+@@ -143,7 +143,7 @@ fn only_a_filled_window_grows() {
+     let (mut now, mut pn, mut most) = (1300 * MS, 7, n);
+     for i in 1..4 {
+         now += 100 * MS;
+-        c.on_datagram_b(0, 1200, vec![hs(i, pn, pn - 3)], None, now, &rnd(2), Tracked::assume_new());
++        c.on_datagram_b(0, 1200, vec![hs(i, pn, pn - 3)], None, now, &rnd(2), true, Tracked::assume_new());
+         assert_eq!(c.phase(), Phase::Open);
+         pump(&mut c);
+         let (m, last) = fill(&mut c, now);
+diff --git a/crates/quic/tests/echo_held.rs b/crates/quic/tests/echo_held.rs
+index 068244c6d..78aef262d 100644
+--- a/crates/quic/tests/echo_held.rs
++++ b/crates/quic/tests/echo_held.rs
+@@ -40,7 +40,7 @@ impl Run {
+         self.now += 10;
+         let p = PlainPacket { kind: PacketKind::OneRtt, dcid: L0.to_vec(), scid: vec![], token: vec![], pn: self.pn, frames };
+         self.pn += 1;
+-        self.c.on_datagram_b(0, 1200, vec![p], None, self.now, &rnd(5), Tracked::assume_new());
++        self.c.on_datagram_b(0, 1200, vec![p], None, self.now, &rnd(5), true, Tracked::assume_new());
+         for _ in 0..8 {
+             self.c.backlog_step_b(0, Tracked::assume_new());
+         }
+@@ -97,9 +97,9 @@ fn many_held(n: usize) -> Run {
+     let mut l = ltp();
+     l.initial_max_streams_bidi = STREAMS;
+     let mut c = Connection::accept_b(&first(), 1200, 0, 0, &rnd(1), &l, Tracked::assume_new()).unwrap();
+-    c.on_datagram_b(0, 1200, vec![first()], None, 0, &rnd(1), Tracked::assume_new());
++    c.on_datagram_b(0, 1200, vec![first()], None, 0, &rnd(1), true, Tracked::assume_new());
+     let hs = PlainPacket { kind: PacketKind::Handshake, dcid: L0.to_vec(), scid: C1.to_vec(), token: vec![], pn: 0, frames: vec![Frame::Ping] };
+-    c.on_datagram_b(0, 1200, vec![hs], None, 10, &rnd(9), Tracked::assume_new());
++    c.on_datagram_b(0, 1200, vec![hs], None, 10, &rnd(9), true, Tracked::assume_new());
+     let mut p = ptp();
+     p.initial_max_data = 1 << 30;
+     p.initial_max_stream_data_bidi_local = 1 << 30;
+diff --git a/crates/quic/tests/h3_server_g.rs b/crates/quic/tests/h3_server_g.rs
+index b96f17460..c04995a72 100644
+--- a/crates/quic/tests/h3_server_g.rs
++++ b/crates/quic/tests/h3_server_g.rs
+@@ -104,7 +104,7 @@ fn conn() -> Connection {
+ 
+ fn conn_of(l: TransportParams) -> Connection {
+     let mut c = Connection::accept_b(&ini(2, first_frames()), 1200, 0, 0, &rnd(1), &l, Tracked::assume_new()).unwrap();
+-    c.on_datagram_b(0, 1200, vec![ini(2, first_frames())], None, 0, &rnd(1), Tracked::assume_new());
++    c.on_datagram_b(0, 1200, vec![ini(2, first_frames())], None, 0, &rnd(1), true, Tracked::assume_new());
+     c
+ }
+ 
+@@ -114,7 +114,7 @@ fn established_with(p: TransportParams) -> Connection {
+ 
+ fn established_of(l: TransportParams, p: TransportParams) -> Connection {
+     let mut c = conn_of(l);
+-    c.on_datagram_b(0, 1200, vec![hs(0, vec![Frame::Ping])], None, 10, &rnd(9), Tracked::assume_new());
++    c.on_datagram_b(0, 1200, vec![hs(0, vec![Frame::Ping])], None, 10, &rnd(9), true, Tracked::assume_new());
+     c.on_peer_params(&p, 10);
+     c.on_handshake_complete_b(b"h3", 10, &rnd(2), Tracked::assume_new());
+     c
+@@ -638,7 +638,7 @@ fn too_small_never_drains() {
+     let mut p = ptp();
+     p.initial_max_streams_uni = 2;
+     let mut c = established_with(p);
+-    c.on_datagram_b(0, 300, vec![one(0, vec![stream(0, 0, &get(), true)])], None, 40, &rnd(3), Tracked::assume_new());
++    c.on_datagram_b(0, 300, vec![one(0, vec![stream(0, 0, &get(), true)])], None, 40, &rnd(3), true, Tracked::assume_new());
+     let mut s = H3Server::new(c);
+     let mut app = Vec::new();
+     s.pump(&mut app);
+@@ -654,7 +654,7 @@ fn shutdown_before_started_keeps_settings() {
+     let mut app = Vec::new();
+     s.shutdown(&mut app);
+     assert!(s.can_send());
+-    s.conn_mut().on_datagram_b(0, 1200, vec![hs(0, vec![Frame::Ping])], None, 10, &rnd(9), Tracked::assume_new());
++    s.conn_mut().on_datagram_b(0, 1200, vec![hs(0, vec![Frame::Ping])], None, 10, &rnd(9), true, Tracked::assume_new());
+     s.conn_mut().on_peer_params(&ptp(), 10);
+     s.conn_mut().on_handshake_complete_b(b"h3", 10, &rnd(2), Tracked::assume_new());
+     s.pump(&mut app);
+@@ -705,13 +705,13 @@ fn padded_initial_counts_its_padding() {
+ #[test]
+ fn path_responses_share_a_counted_datagram() {
+     let mut c = established();
+-    c.on_datagram_b(0, 1200, vec![one(0, vec![Frame::Ack(ack_of(&[0]))])], None, 20, &rnd(3), Tracked::assume_new());
++    c.on_datagram_b(0, 1200, vec![one(0, vec![Frame::Ack(ack_of(&[0]))])], None, 20, &rnd(3), true, Tracked::assume_new());
+     drain(&mut c, 20);
+     let room = c.send_room(0, Tracked::assume_new());
+     let mut sent = 0;
+     for n in 0..20u64 {
+         let f = (0..4).map(|x| Frame::PathChallenge(D(4 * n as u8 + x))).collect();
+-        c.on_datagram_b(0, 62, vec![one(n + 1, f)], None, 30, &rnd(4), Tracked::assume_new());
++        c.on_datagram_b(0, 62, vec![one(n + 1, f)], None, 30, &rnd(4), true, Tracked::assume_new());
+         let before = c.send_room(0, Tracked::assume_new());
+         let out: Vec<_> = drain(&mut c, 30).into_iter().filter(|d| {
+             d.packets.iter().any(|p| p.frames.iter().any(|f| matches!(f, Frame::PathResponse(_))))
+@@ -880,7 +880,7 @@ fn third_path_gets_its_1200_byte_probe() {
+     };
+     // The client's address changes three times (NAT rebinding: the same connection IDs), each time in a small datagram.
+     for q in 1..4u64 {
+-        c.on_datagram_b(q, 40, vec![one(q, vec![Frame::Ping])], None, 20 + q, &rnd(20 * q as u8), Tracked::assume_new());
++        c.on_datagram_b(q, 40, vec![one(q, vec![Frame::Ping])], None, 20 + q, &rnd(20 * q as u8), true, Tracked::assume_new());
+         note(drain(&mut c, 20 + q), &mut chal);
+     }
+     let sent = chal;
+@@ -889,12 +889,12 @@ fn third_path_gets_its_1200_byte_probe() {
+         assert!(n < 1200);
+         Frame::PathResponse(x)
+     }).collect();
+-    c.on_datagram_b(3, 62, vec![one(4, f)], None, 30, &rnd(90), Tracked::assume_new());
++    c.on_datagram_b(3, 62, vec![one(4, f)], None, 30, &rnd(90), true, Tracked::assume_new());
+     for q in 1..4 {
+         assert_eq!(c.path_state(q), Some(quic::path::PathState::Validated));
+     }
+     note(drain(&mut c, 30), &mut chal);
+-    c.on_datagram_b(3, 40, vec![one(5, vec![Frame::Ping])], None, 40, &rnd(120), Tracked::assume_new());
++    c.on_datagram_b(3, 40, vec![one(5, vec![Frame::Ping])], None, 40, &rnd(120), true, Tracked::assume_new());
+     note(drain(&mut c, 40), &mut chal);
+     for q in 1..4 {
+         let (x, n) = chal[q].unwrap();
+diff --git a/crates/quic/tests/handshake_done.rs b/crates/quic/tests/handshake_done.rs
+index fea1b740c..085e0fbcc 100644
+--- a/crates/quic/tests/handshake_done.rs
++++ b/crates/quic/tests/handshake_done.rs
+@@ -21,7 +21,7 @@ fn pkt(kind: PacketKind, dcid: &[u8], pn: u64, frames: Vec<Frame>) -> PlainPacke
+ fn completed() -> Connection {
+     let first = || pkt(PacketKind::Initial, &S1, 0, vec![Frame::Crypto { offset: 0, data: vec![1; 100] }]);
+     let mut c = Connection::accept_b(&first(), 1200, 0, 0, &rnd(1), &ltp(), Tracked::assume_new()).unwrap();
+-    c.on_datagram_b(0, 1200, vec![first()], None, 0, &rnd(1), Tracked::assume_new());
++    c.on_datagram_b(0, 1200, vec![first()], None, 0, &rnd(1), true, Tracked::assume_new());
+     let mut tp = ptp();
+     tp.initial_source_connection_id = Some(C1.to_vec());
+     c.on_peer_params(&tp, 0);
+@@ -48,7 +48,7 @@ fn acked(c: &mut Connection, pn: u64, of: u64, now: u64) {
+     let f = Frame::Ack(AckFrame { largest: of, delay: 0, first_range: 0, ranges: vec![].into(), ecn: None });
+     // The CID the server chose for itself, from `accept`'s randomness: it takes no 1-RTT packet to the client's `S1`.
+     let p = pkt(PacketKind::OneRtt, &rnd(1)[..8], pn, vec![f]);
+-    c.on_datagram_b(0, 1200, vec![p], None, now, &rnd(3), Tracked::assume_new());
++    c.on_datagram_b(0, 1200, vec![p], None, now, &rnd(3), true, Tracked::assume_new());
+     for _ in 0..16 {
+         c.backlog_step_b(0, Tracked::assume_new());
+     }
+diff --git a/crates/quic/tests/hs_deadline.rs b/crates/quic/tests/hs_deadline.rs
+index bfe758415..ae7865db5 100644
+--- a/crates/quic/tests/hs_deadline.rs
++++ b/crates/quic/tests/hs_deadline.rs
+@@ -20,7 +20,7 @@ fn ini(pn: u64, frames: Vec<Frame>) -> PlainPacket {
+ fn accepted(t0: u64) -> Connection {
+     let first = || ini(0, vec![Frame::Crypto { offset: 0, data: vec![1; 100] }]);
+     let mut c = Connection::accept_b(&first(), 1200, 0, t0, &rnd(1), &ltp(), Tracked::assume_new()).unwrap();
+-    c.on_datagram_b(0, 1200, vec![first()], None, t0, &rnd(1), Tracked::assume_new());
++    c.on_datagram_b(0, 1200, vec![first()], None, t0, &rnd(1), true, Tracked::assume_new());
+     c
+ }
+ 
+@@ -53,7 +53,7 @@ fn initial_pings_do_not_outlive_the_handshake_deadline() {
+             assert_eq!(t, t0 + 10 * SEC);
+             return;
+         }
+-        c.on_datagram_b(0, 1200, vec![ini(i, vec![Frame::Ping])], None, now, &rnd(2), Tracked::assume_new());
++        c.on_datagram_b(0, 1200, vec![ini(i, vec![Frame::Ping])], None, now, &rnd(2), true, Tracked::assume_new());
+         assert_eq!(c.phase(), Phase::Open, "a PING-only Initial is accepted");
+     }
+     panic!("still open 60 s after accept with the handshake unfinished");
+@@ -64,7 +64,7 @@ fn initial_pings_do_not_outlive_the_handshake_deadline() {
+ fn completed_handshake_outlives_the_deadline() {
+     let mut c = accepted(0);
+     let hs = PlainPacket { kind: PacketKind::Handshake, dcid: L0.to_vec(), scid: C1.to_vec(), token: vec![], pn: 0, frames: vec![Frame::Ping] };
+-    c.on_datagram_b(0, 1200, vec![hs], None, 10, &rnd(9), Tracked::assume_new());
++    c.on_datagram_b(0, 1200, vec![hs], None, 10, &rnd(9), true, Tracked::assume_new());
+     c.on_peer_params(&ptp(), 10);
+     c.on_handshake_complete_b(b"h3", 10, &rnd(2), Tracked::assume_new());
+     assert!(run_to(&mut c, 20 * SEC).is_none());
+diff --git a/crates/quic/tests/idle_gone.rs b/crates/quic/tests/idle_gone.rs
+index fabeca95f..570524473 100644
+--- a/crates/quic/tests/idle_gone.rs
++++ b/crates/quic/tests/idle_gone.rs
+@@ -19,9 +19,9 @@ fn a_client_that_is_gone_is_forgotten() {
+         frames: vec![Frame::Crypto { offset: 0, data: vec![1; 100] }],
+     };
+     let mut c = Connection::accept_b(&first(), 1200, 0, 0, &rnd(1), &ltp(), Tracked::assume_new()).unwrap();
+-    c.on_datagram_b(0, 1200, vec![first()], None, 0, &rnd(1), Tracked::assume_new());
++    c.on_datagram_b(0, 1200, vec![first()], None, 0, &rnd(1), true, Tracked::assume_new());
+     let hs = PlainPacket { kind: PacketKind::Handshake, dcid: L0.to_vec(), scid: C1.to_vec(), token: vec![], pn: 0, frames: vec![Frame::Ping] };
+-    c.on_datagram_b(0, 1200, vec![hs], None, 10, &rnd(9), Tracked::assume_new());
++    c.on_datagram_b(0, 1200, vec![hs], None, 10, &rnd(9), true, Tracked::assume_new());
+     c.on_peer_params(&ptp(), 10);
+     c.on_handshake_complete_b(b"h3", 10, &rnd(2), Tracked::assume_new());
+     assert_eq!((ltp().max_idle_timeout, ptp().max_idle_timeout), (30_000, 0));
+diff --git a/crates/quic/tests/path_given_up.rs b/crates/quic/tests/path_given_up.rs
+index 18431df81..ee57575a6 100644
+--- a/crates/quic/tests/path_given_up.rs
++++ b/crates/quic/tests/path_given_up.rs
+@@ -41,7 +41,7 @@ impl Client {
+     fn send(&mut self, path: PathId, dcid: &[u8], frames: Vec<Frame>, now: u64) {
+         let p = PlainPacket { kind: PacketKind::OneRtt, dcid: dcid.to_vec(), scid: vec![], token: vec![], pn: self.pn, frames };
+         self.pn += 1;
+-        self.c.on_datagram_b(path, 1200, vec![p], None, now, &rnd(10 + 8 * self.pn as u8), Tracked::assume_new());
++        self.c.on_datagram_b(path, 1200, vec![p], None, now, &rnd(10 + 8 * self.pn as u8), true, Tracked::assume_new());
+         assert_eq!(self.c.phase(), Phase::Open);
+         self.drain(now);
+     }
+@@ -86,9 +86,9 @@ fn open() -> Client {
+         frames: vec![Frame::Crypto { offset: 0, data: vec![1; 100] }],
+     };
+     let mut c = Connection::accept_b(&first(), 1200, 0, 0, &rnd(1), &ltp(), Tracked::assume_new()).unwrap();
+-    c.on_datagram_b(0, 1200, vec![first()], None, 0, &rnd(1), Tracked::assume_new());
++    c.on_datagram_b(0, 1200, vec![first()], None, 0, &rnd(1), true, Tracked::assume_new());
+     let hs = PlainPacket { kind: PacketKind::Handshake, dcid: L0.to_vec(), scid: C1.to_vec(), token: vec![], pn: 0, frames: vec![Frame::Ping] };
+-    c.on_datagram_b(0, 1200, vec![hs], None, 10, &rnd(9), Tracked::assume_new());
++    c.on_datagram_b(0, 1200, vec![hs], None, 10, &rnd(9), true, Tracked::assume_new());
+     c.on_peer_params(&ptp(), 10);
+     c.on_handshake_complete_b(b"h3", 10, &rnd(2), Tracked::assume_new());
+     let mut t = Client { c, pn: 0, ids: vec![], out: vec![] };
+diff --git a/crates/quic/tests/pipeline.rs b/crates/quic/tests/pipeline.rs
+index 18146986a..5dc1b8de2 100644
+--- a/crates/quic/tests/pipeline.rs
++++ b/crates/quic/tests/pipeline.rs
+@@ -232,23 +232,23 @@ fn other_dcid_behind_an_unopened_first_ignored() {
+     assert_eq!(c.largest_pn(PacketKind::Initial), Some(4));
+ }
+ 
+-/// An error that the gate lets through still closes, whatever lies behind it.
++/// An error that the gate lets through closes at its turn, and the packet behind it is not processed (RFC 9000 §12.2, §10.2).
+ #[test]
+ fn error_in_front_closes() {
+     let mut c = accepted_a2();
+     receive(&mut c, &[reserved_pn(4), ini(&[], 3, vec![Frame::Ping], 1200 - 42 - 39)].concat(), 0, 5, &rnd(2), &K);
+     assert_eq!(c.phase(), Phase::Closing);
+     assert_eq!(c.close_info(), &Some((false, 0x0a, vec![])));
+-    assert_eq!(c.largest_pn(PacketKind::Initial), Some(3));
++    assert_eq!(c.largest_pn(PacketKind::Initial), Some(2));
+ }
+ 
+-/// The datagram that begins a connection: the first packet that opens begins it. The one in error in front names no Source Connection ID, so it is not of that
+-/// connection (RFC 9000 §7.2) and closes nothing.
++/// The datagram that begins a connection, its first packet in error: it authenticated, so it begins the connection and closes it (RFC 9000 §17.2), and the
++/// Initial behind it is not processed (§12.2: each packet at its turn; docs/rca/2026-12-26-walk-before-the-gate.md).
+ #[test]
+-fn first_packet_behind_an_error_begins() {
++fn first_packet_in_error_closes_before_the_next() {
+     let c = accept_datagram(&[reserved_pn(4), ini(&C1, 2, crypto(), 1200 - 42 - 291)].concat(), 0, 0, &rnd(1), &ltp(), &K).0.expect("accepted");
+-    assert_eq!(c.phase(), Phase::Open);
+-    assert_eq!(c.largest_pn(PacketKind::Initial), Some(2));
++    assert_eq!(c.phase(), Phase::Closing);
++    assert_eq!(c.close_info(), &Some((false, 0x0a, vec![])));
+ }
+ 
+ #[test]
+diff --git a/crates/quic/tests/pto_loss_time.rs b/crates/quic/tests/pto_loss_time.rs
+index 88a7b58ee..d7b768593 100644
+--- a/crates/quic/tests/pto_loss_time.rs
++++ b/crates/quic/tests/pto_loss_time.rs
+@@ -25,7 +25,7 @@ fn ack(pn: u64) -> Frame {
+ fn accepted() -> Connection {
+     let first = || ini(0, vec![Frame::Crypto { offset: 0, data: vec![1; 100] }]);
+     let mut c = Connection::accept_b(&first(), 1200, 0, 0, &rnd(1), &ltp(), Tracked::assume_new()).unwrap();
+-    c.on_datagram_b(0, 1200, vec![first()], None, 0, &rnd(1), Tracked::assume_new());
++    c.on_datagram_b(0, 1200, vec![first()], None, 0, &rnd(1), true, Tracked::assume_new());
+     c
+ }
+ 
+@@ -69,7 +69,7 @@ fn no_pto_beside_another_spaces_loss_time() {
+         write(&mut c, PacketKind::Initial, 50);
+         assert_eq!(drain(&mut c, 195 * MS), [(PacketKind::Initial, pn, true)]);
+     }
+-    c.on_datagram_b(0, 1200, vec![ini(1, vec![ack(2)])], None, 295 * MS, &rnd(2), Tracked::assume_new());
++    c.on_datagram_b(0, 1200, vec![ini(1, vec![ack(2)])], None, 295 * MS, &rnd(2), true, Tracked::assume_new());
+     assert_eq!(c.phase(), Phase::Open);
+     // Initial 0, sent 295 ms ago, is lost already and goes out again.
+     pump(&mut c);
+@@ -133,7 +133,7 @@ fn no_pto_without_room_for_a_probe() {
+     assert!(quiet >= 10_000 * MS, "a PTO at {quiet} with no room for a probe");
+     c.on_timeout_b(2_000 * MS, &rnd(3), Tracked::assume_new());
+     assert_eq!(drain(&mut c, 2_000 * MS), []);
+-    c.on_datagram_b(0, 1200, vec![ini(1, vec![Frame::Ping])], None, 2_100 * MS, &rnd(2), Tracked::assume_new());
++    c.on_datagram_b(0, 1200, vec![ini(1, vec![Frame::Ping])], None, 2_100 * MS, &rnd(2), true, Tracked::assume_new());
+     let pto = c.next_timeout().unwrap();
+     assert!((998 * MS..=1000 * MS).contains(&pto), "{pto}");
+     c.on_timeout_b(2_100 * MS, &rnd(3), Tracked::assume_new());
+diff --git a/crates/quic/tests/stranded.rs b/crates/quic/tests/stranded.rs
+index 922fa0966..4d605e201 100644
+--- a/crates/quic/tests/stranded.rs
++++ b/crates/quic/tests/stranded.rs
+@@ -46,7 +46,7 @@ impl Client {
+     fn send(&mut self, path: PathId, dcid: Vec<u8>, frames: Vec<Frame>, now: u64) {
+         let p = PlainPacket { kind: PacketKind::OneRtt, dcid, scid: vec![], token: vec![], pn: self.pn, frames };
+         self.pn += 1;
+-        self.c.on_datagram_b(path, 1200, vec![p], None, now, &rnd(10 + self.pn as u8), Tracked::assume_new());
++        self.c.on_datagram_b(path, 1200, vec![p], None, now, &rnd(10 + self.pn as u8), true, Tracked::assume_new());
+         self.drain(now);
+     }
+ }
+@@ -57,9 +57,9 @@ fn open() -> Client {
+         frames: vec![Frame::Crypto { offset: 0, data: vec![1; 100] }],
+     };
+     let mut c = Connection::accept_b(&first(), 1200, 0, 0, &rnd(1), &ltp(), Tracked::assume_new()).unwrap();
+-    c.on_datagram_b(0, 1200, vec![first()], None, 0, &rnd(1), Tracked::assume_new());
++    c.on_datagram_b(0, 1200, vec![first()], None, 0, &rnd(1), true, Tracked::assume_new());
+     let hs = PlainPacket { kind: PacketKind::Handshake, dcid: L0.to_vec(), scid: C1.to_vec(), token: vec![], pn: 0, frames: vec![Frame::Ping] };
+-    c.on_datagram_b(0, 1200, vec![hs], None, 10, &rnd(9), Tracked::assume_new());
++    c.on_datagram_b(0, 1200, vec![hs], None, 10, &rnd(9), true, Tracked::assume_new());
+     c.on_peer_params(&ptp(), 10);
+     c.on_handshake_complete_b(b"h3", 10, &rnd(2), Tracked::assume_new());
+     let mut t = Client { c, pn: 0, ids: vec![], challenge: [None; 2] };
+diff --git a/crates/quic/tests/unprotect.rs b/crates/quic/tests/unprotect.rs
+index 9cf043284..6629e30e6 100644
+--- a/crates/quic/tests/unprotect.rs
++++ b/crates/quic/tests/unprotect.rs
+@@ -159,13 +159,14 @@ fn zero_rtt_skipped() {
+     assert_eq!(rx.reset_tail, Some(A2[1184..].try_into().unwrap()));
+ }
+ 
+-/// RFC 9000 §12.2: the packets behind one in error are opened too.
++/// The walk stops behind the first packet in error, which the connection judges at its turn; a further pass opens each packet behind it (RFC 9000 §12.2).
+ #[test]
+-fn error_is_passed() {
++fn error_ends_the_walk() {
+     let d = cat(&[&initial(3), &reserved_set(), &initial(4)]);
+     let rx = open_datagram(&d, &lend_keys(&KR), &NL, Tracked::assume_new());
+-    assert_eq!(rx.packets, vec![initial_plain(3), initial_plain(4)]);
++    assert_eq!(rx.packets, vec![initial_plain(3)]);
+     assert!(matches!(rx.error, Some((0x0a, _))), "{:?}", rx.error);
++    assert_eq!(rx.end, initial(3).len() + reserved_set().len());
+     assert_eq!(rx.reset_tail, None);
+ }
+ 
+@@ -181,7 +182,7 @@ fn reset_tail() {
+ #[test]
+ fn oversized() {
+     let rx = open_datagram(&vec![0; 65536], &lend_keys(&KR), &NL, Tracked::assume_new());
+-    assert_eq!(rx, Rx { packets: vec![], error: None, reset_tail: None });
++    assert_eq!(rx, Rx { packets: vec![], error: None, reset_tail: None, end: 65536 });
+ }
+ 
+ // A 0-RTT packet (type 0x1) sealed with the Handshake key is still dropped, consuming exactly
+@@ -210,9 +211,9 @@ fn short_long_packet_skipped() {
+ 
+ #[test]
+ fn tiny_datagrams() {
+-    let none = Rx { packets: vec![], error: None, reset_tail: None };
++    let none = Rx { packets: vec![], error: None, reset_tail: None, end: 0 };
+     assert_eq!(unprotect(&[], &lend_keys(&KR), &NL, Tracked::assume_new()).0, Ok((None, 0)));
+     assert_eq!(open_datagram(&[], &lend_keys(&KR), &NL, Tracked::assume_new()), none);
+     assert_eq!(unprotect(&[0xc0], &lend_keys(&KR), &NL, Tracked::assume_new()).0, Ok((None, 1)));
+-    assert_eq!(open_datagram(&[0xc0], &lend_keys(&KR), &NL, Tracked::assume_new()), none);
++    assert_eq!(open_datagram(&[0xc0], &lend_keys(&KR), &NL, Tracked::assume_new()), Rx { end: 1, ..none });
+ }
