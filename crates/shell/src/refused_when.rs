@@ -254,7 +254,7 @@ proof fn lemma_taker_moved(old: SpecServer, u: Unit, new: SpecServer, w: World, 
     let m = moved_next(old, u, new, w);
     match u {
         Unit::Datagram { .. } => {
-            match route_spec(old.route, u->Datagram_d) {
+            match crate::theorem::shell_route(old, u->Datagram_d, u->Datagram_from) {
                 SpecRoute::Existing(c) => if old.slots.contains_key(c) {
                     assert(w.who.dom().contains(c));
                     if m != w {

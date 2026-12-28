@@ -75,7 +75,7 @@ pub proof fn lemma_born_of(h: Seq<Ev>, cfg: SpecConfig, l: Life)
 
 /// Unit `u` made no connection of a datagram.
 pub open spec fn makes_none(old: SpecServer, u: Unit, new: SpecServer) -> bool {
-    !(u is Datagram) || !(quic::api_spec::conn_api::route_spec(old.route, u->Datagram_d) is NewInitial) || new.slots == old.slots
+    !(u is Datagram) || !(crate::theorem::shell_route(old, u->Datagram_d, u->Datagram_from) is NewInitial) || new.slots == old.slots
 }
 
 /// Such a unit begins no life.
