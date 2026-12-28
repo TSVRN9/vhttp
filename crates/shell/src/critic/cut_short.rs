@@ -322,7 +322,7 @@ pub proof fn lemma_stays_on_failed_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life,
 //# A value of
 //# three times the larger of the current PTO or the PTO for the new path
 //# (using kInitialRtt, as defined in [QUIC-RECOVERY]) is RECOMMENDED.
-/// Row mm-path-backoff (mended): no challenge to `x` is out of time by the longest round trip yet, whatever it was when they were sent (an
+/// (docs/rca/2026-12-28-wait-given-by-the-clock.md) No challenge to `x` is out of time by the longest round trip yet, whatever it was when they were sent (an
 /// acknowledgement of what went elsewhere made one longer), so our connection may still wait, on `x`: the acts have it there, and do not
 /// say that it must have left.
 pub proof fn lemma_waits_by_now(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, x: Addr)
