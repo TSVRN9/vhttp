@@ -782,6 +782,25 @@ pub proof fn lemma_answered_since_underway_rejects(h: Seq<Ev>, cfg: SpecConfig, 
 {
 }
 
+//= https://www.rfc-editor.org/rfc/rfc9000#section-13.3
+//# A liveness or path validation check using PATH_CHALLENGE frames is
+//# sent periodically until a matching PATH_RESPONSE frame is received
+//# or until there is no remaining need for liveness or path
+//# validation checking.
+/// Not excused: a challenge every packet of whose datagram was declared lost.
+pub proof fn lemma_lost_challenge_underway_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, x: Addr)
+    requires
+        forall|n: int, j: int| 0 <= n < a.len() && #[trigger] challenged(h, a, n, x, false) && 0 <= j < a[n]->Sent_ps.len() ==> missing(
+            h,
+            a,
+            (#[trigger] a[n]->Sent_ps[j]).kind,
+            a[n]->Sent_ps[j].pn,
+        ),
+    ensures
+        !underway(h, cfg, l, a, x),
+{
+}
+
 //= https://www.rfc-editor.org/rfc/rfc9000#section-8.2.1
 //# To ensure that the path MTU is large enough, the endpoint
 //# MUST perform a second path validation by sending a PATH_CHALLENGE
