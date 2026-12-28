@@ -1026,8 +1026,6 @@ pub open spec fn frame_poll_transmit(old: SpecConn, new: SpecConn) -> bool {
 /// `Connection::poll_transmit`'s postcondition over the view (text unchanged but for the arguments' views), less `wf`,
 /// `settled` and the cost, which `ConnApi` states apart; plus the op's frame.
 pub open spec fn conn_step_poll_transmit(old: SpecConn, new: SpecConn, now: u64, r: Option<SpecOutDatagram>) -> bool {
-    // row echo-held-records: a poll that sends nothing fills no table
-    &&& r is None && crate::conn::conn_table_stuck(new) ==> crate::conn::conn_table_stuck(old)
     &&& new.v_out_log() == match r {
         Some(d) => old.v_out_log().push(d),
         None => old.v_out_log(),
@@ -1115,6 +1113,7 @@ pub open spec fn conn_step_poll_transmit(old: SpecConn, new: SpecConn, now: u64,
     &&& conn_credits_sent(old, new)
     // CONN-IF (QC6A2-R10): the recovery pump's progress (conn/rec_view.rs).
     &&& conn_ld_sent(old, new, r is None)
+    &&& r is None && crate::conn::conn_table_stuck(new) ==> crate::conn::conn_table_stuck(old)
     // RFC 9000 §10: a silent end has its ground (conn/stream_count.rs).
     &&& conn_tx_ended(old, new)
     // N7 (COORD-R3): the paths held (api_spec/conn_paths.rs).

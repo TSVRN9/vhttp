@@ -1645,21 +1645,6 @@ pub(super) proof fn lemma_bridge_tx_pns_same()
     }
 }
 
-/// What `conn_table_stuck` reads of the view.
-pub(super) proof fn lemma_bridge_stuck(cn: Connection)
-    ensures
-        cn.view_spec().v_phase_spec() == cn.phase_spec(),
-        cn.view_spec().rs == Some(cn.rs.view()),
-        cn.view_spec().ld == cn.rs.ld(),
-        cn.view_spec().paths.paths == cn.paths,
-        forall|q: PathId| #[trigger] cn.view_spec().v_has_path(q) == cn.paths.has(q),
-{
-    lemma_bridge_phase_spec();
-    assert forall|q: PathId| #[trigger] cn.view_spec().v_has_path(q) == cn.paths.has(q) by {
-        lemma_unfold_v_has_path(cn.view_spec(), q);
-    }
-}
-
 /// `v_send_ends` is `send_ends` on the view.
 pub(super) proof fn lemma_bridge_send_ends()
     ensures
@@ -2316,6 +2301,7 @@ pub(super) proof fn lemma_step_poll_transmit(old: Connection, new: Connection, n
         frames_held(new.view_spec().v_streams_view(), new.view_spec().v_polled()),
         conn_credits_sent(old.view_spec(), new.view_spec()),
         conn_ld_sent(old.view_spec(), new.view_spec(), match r { Some(d) => Some(d@), None => None } is None),
+        match r { Some(d) => Some(d@), None => None } is None && crate::conn::conn_table_stuck(new.view_spec()) ==> crate::conn::conn_table_stuck(old.view_spec()),
         conn_tx_ended(old.view_spec(), new.view_spec()),
         conn_paths_kept(old.view_spec(), new.view_spec()),
         conn_chals_sent(old.view_spec(), match r { Some(d) => Some(d@), None => None }),
@@ -2334,7 +2320,6 @@ pub(super) proof fn lemma_step_poll_transmit(old: Connection, new: Connection, n
         close_tx_ok(old.view_spec(), match r { Some(d) => Some(d@), None => None }),
         crate::api_spec::acks::conn_acks_told(old.view_spec(), new.view_spec(), match r { Some(d) => Some(d@), None => None }),
         crypto_step(old.view_spec(), new.view_spec()),
-        r is None && crate::conn::conn_table_stuck(new.view_spec()) ==> crate::conn::conn_table_stuck(old.view_spec()),
     ensures
         conn_step_poll_transmit(old.view_spec(), new.view_spec(), now, match r { Some(d) => Some(d@), None => None }),
 {

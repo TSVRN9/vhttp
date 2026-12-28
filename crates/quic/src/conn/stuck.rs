@@ -89,8 +89,8 @@ impl Connection {
             o.view_spec().v_phase_spec() is Open,
             view_full(c.view_spec()) ==> view_full(o.view_spec()),
     {
-        super::bridge::lemma_bridge_stuck(o);
-        super::bridge::lemma_bridge_stuck(c);
+        lemma_bridge_stuck(o);
+        lemma_bridge_stuck(c);
         reveal(Connection::tx_frame);
         reveal(Connection::phase_spec);
         reveal(parts::wf_pn);
@@ -133,7 +133,7 @@ impl Connection {
     {
         reveal(parts::wf_pn);
         reveal(parts::wf_parts);
-        super::bridge::lemma_bridge_stuck(cn);
+        lemma_bridge_stuck(cn);
         cn.rs.lemma_wf();
         cn.rs.lemma_ld_state();
     }
@@ -149,7 +149,7 @@ impl Connection {
             reveal(parts::wf_pn);
             reveal(parts::wf_parts);
             reveal(Connection::phase_spec);
-            super::bridge::lemma_bridge_stuck(*self);
+            lemma_bridge_stuck(*self);
             Connection::lemma_counted(*self);
             self.paths.lemma_wf();
         }
@@ -177,7 +177,7 @@ impl Connection {
             }
             if self.paths.has_response(q) {
                 proof {
-                    super::bridge::lemma_bridge_stuck(*self);
+                    lemma_bridge_stuck(*self);
                     assert(owed_ch(self.view_spec(), q) > 0);
                 }
                 return true;
@@ -185,13 +185,28 @@ impl Connection {
             i += 1;
         }
         assert forall|p: PathId| #[trigger] owed_ch(self.view_spec(), p) == 0 by {
-            super::bridge::lemma_bridge_stuck(*self);
+            lemma_bridge_stuck(*self);
             if self.paths.has(p) {
                 let j = choose|j: int| 0 <= j < self.paths.ids().len() && self.paths.ids()[j] == p;
                 assert(self.paths.ids()[j] == p);
             }
         }
         false
+    }
+}
+
+/// What `conn_table_stuck` reads of the view. (Not in conn/bridge.rs, which tools/sc_conn_view.py writes.)
+proof fn lemma_bridge_stuck(cn: Connection)
+    ensures
+        cn.view_spec().v_phase_spec() == cn.phase_spec(),
+        cn.view_spec().rs == Some(cn.rs.view()),
+        cn.view_spec().ld == cn.rs.ld(),
+        cn.view_spec().paths.paths == cn.paths,
+        forall|q: PathId| #[trigger] cn.view_spec().v_has_path(q) == cn.paths.has(q),
+{
+    super::bridge::lemma_bridge_phase_spec();
+    assert forall|q: PathId| #[trigger] cn.view_spec().v_has_path(q) == cn.paths.has(q) by {
+        crate::api_spec::conn_vocab::unfold::lemma_unfold_v_has_path(cn.view_spec(), q);
     }
 }
 

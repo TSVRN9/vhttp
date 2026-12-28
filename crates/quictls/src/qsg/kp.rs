@@ -1099,6 +1099,9 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
 
     /// The glue's closes before a poll (`qs_poll_close`): the AEAD limits', else a full table of packets sent with a PATH_RESPONSE
     /// owed.
+    //= https://www.rfc-editor.org/rfc/rfc9000#section-20.1
+    //# INTERNAL_ERROR (0x01):  The endpoint encountered an internal error
+    //# and cannot continue with the connection.
     #[verifier::spinoff_prover]
     pub(super) fn poll_close(&mut self, now: u64, Tracked(b): Tracked<&mut Budget>)
         requires

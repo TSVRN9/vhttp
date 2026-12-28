@@ -1,4 +1,4 @@
-//! The bound on the record table between the datagrams of a transmit (`home_fits::lemma_tracked_any` at a view): each packet sent adds a
+//! The bound on the record table between the datagrams of a transmit (`home_owed::lemma_tracked_tied` at a view): each packet sent adds a
 //! record, and acts that send it have it outstanding. The glue may close for a full table after any of them (`conn_table_stuck`).
 #![allow(unused_imports)]
 use vstd::prelude::*;

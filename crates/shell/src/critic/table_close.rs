@@ -3,6 +3,7 @@
 #![allow(unused_imports)]
 use vstd::prelude::*;
 
+#[cfg(verus_keep_ghost)]
 use crate::critic::closes::lemma_groundless_rejects;
 use crate::master::*;
 use crate::theorem::*;

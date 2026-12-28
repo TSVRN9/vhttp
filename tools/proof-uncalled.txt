@@ -67,6 +67,7 @@ quic::lemma_crypto_floor	RFC 9000 §7.5's floor stated over held bytes, the 9a T
 quictls::lemma_born_rtt	a step of row e5-deadlines (docs/areas/cl-gone.md, the first datagram): a connection just accepted has the initial round trip; the born-closed forms of gone_kept, not yet written, call it (batch 9; delete the line then)
 quictls::lemma_qs_cost_covers	the only statement that QuicServerApi's per-unit cost constants cover their callees' (RCA C23; docs/rca/2026-12-09-cost-callee-fixed.md keeps it as the per-unit envelope); QuicServerG's own cost proofs sum fixed terms instead
 quictls::sat_QuicServerApi	spec sanity witness: QuicServerApi's methods are satisfiable relative to ConnApi (design s7.3); assembles every sat_qs_*, no caller by design
+shell::lemma_brim_close_witness	spec sanity witness: a life whose table is full and may close (row echo-held-records), no caller by design
 shell::lemma_mute_rtt	the statement's half of the same step: `master::rtt` of a connection that sent nothing ack-eliciting is the initial one; the same forms call it
 shell::lemma_turn_satisfiable	spec sanity witness: server_ok and turn_events_ok hold together of a real turn (C9, docs/rca/2026-12-03-turn-unsatisfiable.md), no caller by design
 shell::sat_Handler	spec sanity witness: Handler's cost clause is satisfiable from every budget its requires admits (design s7.3), no caller by design
