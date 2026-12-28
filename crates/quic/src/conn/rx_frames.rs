@@ -247,7 +247,7 @@ impl Connection {
             f@ is NewConnectionId || f@ is RetireConnectionId,
             dcid@.len() <= MAX_CID_LEN,
         ensures
-            final(bud).asked() <= old(bud).asked() + 9 * crate::ask::m_cid() + 1280,
+            final(bud).asked() <= old(bud).asked() + 11 * crate::ask::m_cid() + 1280,
             old(bud).n() - final(bud).n() <= c_frame(f@),
             // C8: a close here is silent, so it sends no code (docs/design/rfcq-verus.md).
             final(self).phase_spec() is Closing ==> final(self).lc == old(self).lc,
@@ -306,6 +306,41 @@ impl Connection {
         reveal(frame_moves);
     }
 
+    /// `on_new_cid_frame` once the entry is in (split from it for the rlimit): the paths off the retired IDs, and one for each that owes.
+    #[verifier::spinoff_prover]
+    fn settle_new_cid(&mut self, rand: &[u8; RAND_LEN], Tracked(bud): Tracked<&mut Budget>)
+        requires
+            old(bud).n() >= c_rw_stale() + c_owed(),
+            old(self).wf_rest(),
+            old(self).dcids_weak(),
+        ensures
+            final(bud).asked() <= old(bud).asked() + 10 * crate::ask::m_cid() + 1280,
+            old(bud).n() - final(bud).n() <= c_rw_stale() + c_owed(),
+            final(self).phase_spec() is Closing ==> final(self).lc == old(self).lc,
+            final(self).close_spec() == old(self).close_spec() && final(self).closes() == old(self).closes(),
+            final(self).lc == old(self).lc || final(self).phase_spec() is Closed && final(self).stranded(),
+            old(self).not_stale(old(self).paths.active_spec()) ==> final(self).lc == old(self).lc,
+            Connection::n9_from(*old(self), *final(self), rand@),
+            final(self).amp_grew(*old(self)),
+            final(self).wf(),
+            final(self).frames_kept(*old(self)),
+            Connection::rs_kept(*old(self), *final(self)),
+            Connection::streams_cut(*old(self), *final(self)),
+            Connection::rx_quiet(*old(self), *final(self)),
+            Connection::crx_kept(*old(self), *final(self)),
+            final(self).chal_used == old(self).chal_used,
+            super::stream_count::peer_ids_same(old(self).peer_cids, final(self).peer_cids),
+    {
+        self.rewrite_stale(rand, Tracked(bud));
+        let ghost s1 = *self;
+        if !self.is_closed() {
+            self.assign_owed(Tracked(bud));
+            proof {
+                Connection::lemma_rx_quiet_trans(*old(self), s1, *self);
+            }
+        }
+    }
+
     /// `on_cid_frame` for NEW_CONNECTION_ID, in a packet with the DCID `dcid`.
     #[verifier::spinoff_prover]
     fn on_new_cid_frame(&mut self, Ghost(dcid): Ghost<Seq<u8>>, seq: u64, retire_prior_to: u64, cid: &[u8], reset_token: [u8; 16], rand: &[u8; RAND_LEN],
@@ -316,7 +351,7 @@ impl Connection {
             frame_wf(SpecFrame::NewConnectionId { seq, retire_prior_to, cid: cid@, reset_token: reset_token@ }),
             dcid.len() <= MAX_CID_LEN,
         ensures
-            final(bud).asked() <= old(bud).asked() + 9 * crate::ask::m_cid() + 1280,
+            final(bud).asked() <= old(bud).asked() + 11 * crate::ask::m_cid() + 1280,
             old(bud).n() - final(bud).n() <= c_frame(SpecFrame::NewConnectionId { seq, retire_prior_to, cid: cid@, reset_token: reset_token@ }),
             // C8: a close here is silent, so it sends no code (docs/design/rfcq-verus.md).
             final(self).phase_spec() is Closing ==> final(self).lc == old(self).lc,
@@ -378,13 +413,8 @@ impl Connection {
                 assert(n0.not_stale(n0.paths.active_spec()));
             }
         }
-        self.rewrite_stale(rand, Tracked(bud));
-        let ghost s1 = *self;
-        if !self.is_closed() {
-            self.assign_owed(rand, Tracked(bud));
-        }
+        self.settle_new_cid(rand, Tracked(bud));
         proof {
-            crate::api_spec::path_heard::lemma_tr_trans(s0.paths, s1.paths, self.paths);
             reveal(parts::wf_parts);
             assert(n0.peer_cids.retire_pending_spec() =~= s0.peer_cids.retire_pending_spec() + crate::cid::seq_range(
                 s0.peer_cids.largest_rpt_spec(), retire_prior_to));

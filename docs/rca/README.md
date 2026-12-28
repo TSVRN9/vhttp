@@ -43,6 +43,7 @@ A catch lower in the list needs a stated reason why a higher one is not possible
 - `2026-12-22-budget-fill-beside-tick.md`: 26 budgeted fns ticked a fill beside the budget-less `CapVec::new` that did it, and the relative-cost run skipped trait-impl roots; every shipped budgeted fn is now a cost root, the coverage proved (C15).
 - `2026-12-25-close-from-a-spent-connection.md`: a close went out though the 1-RTT numbers, not yet written in, were used up; every datagram now comes from a connection of which each space in use can number a packet more (C12).
 - `2026-12-25-token-before-use.md`: a client's reset token counted before anything was sent to its connection ID; the mark is now tied to the send log, and the server's own lives have the `Reset` act that `reset_ok` is about (C6).
+- `2026-12-28-reset-moved-the-end.md`: a stateless reset had a closing connection's end counted anew; the step of every call now keeps the end once there is one (C6).
 - `2026-12-27-legacy-version-superseded.md`: a rule of RFC 8446 that RFC 9846 had tightened; the successor's new sentences are read one by one (C20).
 - `2026-12-27-self-issued-is-not-self-signed.md`: the exemption for self-signed certificates was given to self-issued ones (C20).
 - `2026-12-27-answers-from-a-new-address.md`: a connection followed a datagram to a second address of the server's; the exception's "we never" is now a clause of the master statement (C20).
@@ -212,3 +213,4 @@ Trust boundary (accepted): the run file is plain text that git alone can produce
 - `2026-12-27-response-behind-the-probe-reserve.md`: a PATH_RESPONSE waited while only the records kept for probes were left, though the window had room; mended, but for the very last record.
 - `2026-12-27-moved-client-without-a-cid.md`: a client with a zero-length CID that moved got no DCID for the new path, so the server never followed it; the clauses excused a path with no DCID whatever the reason (C6).
 - `2026-12-28-validated-path-robbed.md`: a split of a shared client ID took it from the validated path for an unvalidated one, and the connection closed when that failed; the statements excused any path without an ID (C6).
+- `2026-12-28-reverts-to-the-path-left.md`: a client that came back to a validated path was not the newest of the validation history there, so a copied packet from a false address had the server revert to the path the client had left (RFC 9000 §9.3.2); both statements read the order the same way (C6).

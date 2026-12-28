@@ -157,3 +157,23 @@ fn an_older_validated_path_with_an_id_is_gone_back_to() {
     t.wait(300 * MS + 2 * THREE);
     assert_eq!((t.c.phase(), t.c.active_path()), (Phase::Open, 0));
 }
+
+/// The last validated path has lost its ID, and the server is on an address that has proved nothing. An unused ID comes: the validated path
+/// takes it, not the next address heard, and the server goes back there.
+#[test]
+fn the_validated_path_takes_a_spare_before_a_new_address() {
+    let mut t = open();
+    t.send(1, &L0, vec![Frame::Ping], 100 * MS);
+    let data = t.out.iter().filter(|o| o.1 == 1).flat_map(|o| o.3.iter()).find_map(|f| match f {
+        Frame::PathChallenge(d) => Some(*d),
+        _ => None,
+    });
+    let (id, id2) = (t.ids[0].clone(), t.ids[1].clone());
+    t.send(0, &id, vec![Frame::Ping], 200 * MS);
+    t.send(0, &id, vec![Frame::PathResponse(data.expect("path 1 is challenged"))], 210 * MS);
+    t.send(2, &id, vec![Frame::Ping], 300 * MS);
+    assert_eq!((t.c.active_path(), t.c.path_state(1), t.c.path_dcid(1)), (2, Some(PathState::Validated), None));
+    t.send(2, &id, vec![spare(1, 0, 0xd1)], 310 * MS);
+    t.send(3, &id2, vec![Frame::Ping], 320 * MS);
+    assert_eq!((t.c.path_dcid(1), t.c.path_dcid(3)), (Some(vec![0xd1; 8]), None));
+}

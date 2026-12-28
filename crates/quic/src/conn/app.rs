@@ -202,8 +202,8 @@ impl Connection {
         }
     }
 
-    /// `on_reset_candidate_body` once the token matched (split from it for the rlimit): §10.2.2's draining period from
-    /// `now`, and the streams buried.
+    /// `on_reset_candidate_body` once the token matched (split from it for the rlimit): §10.2.2's draining period, from
+    /// `now` or, of a closing connection, to the end it had, and the streams buried.
     #[verifier::spinoff_prover]
     fn drain_on_reset(&mut self, now: u64)
         requires

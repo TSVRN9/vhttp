@@ -3326,7 +3326,7 @@ impl Connection {
             final(self).paths.path(path).peer_used == Some(dcid@),
             final(self).paths.ids() == old(self).paths.ids(),
             final(self).crypto_kept_g(*old(self), 0),
-            old(bud).n() - final(bud).n() + crate::cid::c_pc_walk() <= c_record(k),
+            old(bud).n() - final(bud).n() + 2 * crate::cid::c_pc_walk() <= c_record(k),
             Connection::rs_left(*old(self), *final(self)),
             final(self).burst_live(),
             Connection::streams_cut(*old(self), *final(self)),
@@ -3415,7 +3415,11 @@ impl Connection {
             s1.lemma_grew_trans(s00, *old(self));
         }
         let ghost ev = choose|e: Seq<RxRecEv>| #[trigger] Connection::rx_after_work(*old(self), s1, e, cx, i);
-        self.note_peer_used(path, dcid, Tracked(bud));
+        let newest = matches!(k, PacketKind::OneRtt) && match self.recv_1.largest() {
+            Some(l) => l == pn,
+            None => false,
+        };
+        self.note_peer_used(path, dcid, newest, Tracked(bud));
         let ghost s2 = *self;
         proof {
             assert(Connection::recv_moved(*old(self), s2, k, pn, eliciting)) by {
@@ -3479,7 +3483,7 @@ impl Connection {
             dcid@.len() <= MAX_CID_LEN,
             old(bud).n() >= c_record(k),
         ensures
-            final(bud).asked() <= old(bud).asked() + 6 * crate::ask::m_cid() + crate::conn::m_pns(),
+            final(bud).asked() <= old(bud).asked() + 8 * crate::ask::m_cid() + crate::conn::m_pns(),
             paths_took(old(self).paths, final(self).paths, old(self).hs_path, path, Seq::empty()),
             forall|j: PacketKind| #[trigger] final(self).recv(j).received_pns() == if j == k {
                 old(self).recv(j).received_pns().insert(pn)
@@ -3494,7 +3498,7 @@ impl Connection {
             final(self).out_log() == old(self).out_log(),
             final(self).paths.has(path),
             // RFC 9000 §9.3: it went where the newest non-probing packet came from, or could not.
-            k is OneRtt && non_probing && final(self).recv(k).largest_spec() == Some(pn) ==> final(self).paths.active_spec() == path
+            k is OneRtt && non_probing && final(self).recv(k).largest_spec() == Some(pn) ==> crate::api_spec::conn_paths::went_there(final(self).paths, path)
                 || !crate::api_spec::conn_paths::reaches(final(self).paths, path),
             // A client with a zero-length CID has one for the path it is heard on (`path_followed`).
             k is OneRtt && final(self).peer_cids.zero_len_spec() ==> crate::api_spec::conn_paths::has_dcid(final(self).paths, path),

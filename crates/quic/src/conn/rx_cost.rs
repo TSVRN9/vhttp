@@ -50,7 +50,7 @@ pub open spec fn c_gate() -> nat {
 /// burst allowance (RFC 9002 §7.7), the pairs its DCID breaks (`note_peer_used`), an unused CID for its path
 /// (`after_one_rtt`), and for a Handshake packet at most the Initial space's discard.
 pub open spec fn c_record(k: PacketKind) -> nat {
-    c_rp_add() + crate::api::cost::x_rec(0) + c_part() + crate::cid::c_pc_walk() + if k is Handshake {
+    c_rp_add() + crate::api::cost::x_rec(0) + c_part() + 2 * crate::cid::c_pc_walk() + if k is Handshake {
         c_disc()
     } else {
         0
@@ -179,7 +179,7 @@ proof fn lemma_plains_unit(ps: Seq<SpecPlain>)
         lemma_plains_unit(ps.drop_last());
         lemma_frames_unit(p.frames);
         crate::api::cost::lemma_rec_cost_values();
-        assert(1 + c_gate() + c_rp_add() + crate::api::cost::x_rec(0) + c_part() + crate::cid::c_pc_walk() + c_disc() <= c_unit()) by (compute);
+        assert(1 + c_gate() + c_rp_add() + crate::api::cost::x_rec(0) + c_part() + 2 * crate::cid::c_pc_walk() + c_disc() <= c_unit()) by (compute);
         assert(c_unit() * (plains_load(ps.drop_last()) + (1 + frames_load(p.frames))) == c_unit() * plains_load(
             ps.drop_last(),
         ) + c_unit() + c_unit() * frames_load(p.frames)) by (nonlinear_arith);
@@ -337,7 +337,7 @@ impl Connection {
 /// one byte: two pages, the slots of its ring, its copy and six index nodes, 3,279 for a load of 2.
 pub(super) proof fn lemma_frame_ask(f: SpecFrame)
     ensures
-        m_c_load() * frame_load(f) >= 9 * crate::ask::m_cid() + 1280,
+        m_c_load() * frame_load(f) >= 11 * crate::ask::m_cid() + 1280,
         sized() ==> 6 * crate::avl::node_bytes::<()>() + crate::streams::feed_ask(f) <= m_c_load() * frame_load(f),
         f matches SpecFrame::Crypto { data, .. } ==> m_frags(data.len()) <= m_c_load() * frame_load(f),
         f matches SpecFrame::Ack(a) ==> (sized() ==> super::rec_ack::ack_ask(a.ranges.len()) <= m_c_load() * frame_load(f)),

@@ -47,7 +47,7 @@ the `Act::Path` that says so. That is a bug of the server, not of the statement 
 
 Mended in the statement too: three lawful ends that the acts do not show (`shuts`, `stays_to_close`, `shut_unsaid`; docs/rca/2026-12-26-ends-the-acts-do-not-show.md).
 
-Mended in the statement: where the connection is once a challenge had no answer. `current_path` leaves an address, and `last_valid` passes over one, only if it is `path_failed` (docs/rca/2026-12-26-come-back-and-given-up.md).
+Mended in the statement: where the connection is once a challenge had no answer. `current_path` leaves an address, and `last_valid` passes over one, only if it is `path_failed` (docs/rca/2026-12-26-come-back-and-given-up.md). The last address validated is the one where the client was last heard, once validated, or last answered a challenge (docs/rca/2026-12-28-reverts-to-the-path-left.md).
 
 No longer among them: the idle timeout of a client that vanishes with a packet of ours unacknowledged, which never came. The server was at fault, and for a day the statement was too, when `idle_at` had the PTO's backoff. Now three PTOs are three of RFC 9002 §6.2.1's periods without the backoff of the probes, in the server and in both bounds of the statement (row mm-idle-endless, docs/rca/2026-12-26-idle-timeout-that-never-comes.md).
 
