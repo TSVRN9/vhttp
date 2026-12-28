@@ -66,6 +66,21 @@ With a row or a named gap: `cost-charge.sh`, `rfc-quantity.sh` (rows), `ct-binar
 Without: the run of record itself (tr-run-record) and the rest (tr-scripts). TRUSTED.md may not grow, so these are
 open rows in `docs/carryovers.tsv`.
 
+## Compile-time assertions outside `verus!`
+
+118 `const _` lines under `crates/*/src` (quic 65, h3 32, tls 10, loader 6, quictls 2, byteq 1, shell 1, os 1), about 100
+of them on `size_of`, 14 `needs_drop` in tls (`ch_parser/ext.rs`, `ch_parser/field.rs`, `hs_exec.rs`). rustc checks each
+one. That the number or property asserted is the one a memory or drop clause takes as its premise (`sized()`, `ask_z()`,
+the parsers' "owns no heap") is read by eye: no proof links them (tr-const-asserts). The text removed with the quic
+derive row counted three such items.
+
+## Stale lines in the premise list, not edited (the list is the owner's)
+
+- P-OS 1 says "within the length std passes": `crates/os` calls `libc` itself.
+- P-OS 4 speaks of one `setsockopt` at startup: start-up makes up to seven (`shell::host`), PMTUDISC_PROBE for IPv4 and
+  IPv6 and IPV6_DONTFRAG among them.
+- P-OS 5 says each method's arguments are "a verified MIR-level check": it is not built (ct-front-os-forward).
+
 ## Left behind
 
 Names of `vest_lib` in ctmir's std-model and ghost tables match nothing any more (dead branches, not removed).
