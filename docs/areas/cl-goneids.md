@@ -23,9 +23,10 @@ apart: a repeat that raises Retire Prior To to the highest ID leaves that one, u
 
 See docs/areas/cl-goneids-pn.md.
 
-`gone_excused` asks `gone_home::gone_else_home(..) && gone_pn::gone_else_dry(..)`, so each proof covers its own negation. What that
-conjunction excuses and neither alone should: a life with a packet count at `spent_count` that had us retire IDs and shows no close of ours.
-Open: take `told_retire` out of `gone_pn`'s `told_end` for a connection with one path.
+`gone_excused` asks `gone_pn::gone_else_dry` alone: a close of ours or the client's, a reset, a PATH_CHALLENGE unanswered, or a close
+the acts show the reason of that may not have gone. The client's asking us to retire IDs is none of them (`lemma_retire_rejects`): with
+the one path `gone_home::lemma_unretired` gives, no view of the slot was ended so. `gone_home::gone_else_home` and the ensures that fed
+it are gone.
 
 ## What has and has not run (told_retire step)
 

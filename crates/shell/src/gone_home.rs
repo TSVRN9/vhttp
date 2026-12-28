@@ -1,6 +1,5 @@
-//! The grounds of a connection that had one address, for `master::gone_ok`: `end_told` less `told_retire`. quic has us retire the last
-//! connection ID and say no word only when that ID is taken by another path (`conn_stranded`), and a connection to one address has one
-//! path. The lemmas that give a ground (gone_told.rs, over_why.rs, blind_gone.rs) say which of these it is.
+//! A connection that had one address has one path, so it was not ended by the client's asking us to retire connection IDs: quic retires the
+//! last ID and says no word only when that ID is taken by another path (`conn_stranded`). `gone_pn::told_end` asks no such ground.
 #![allow(unused_imports)]
 use vstd::prelude::*;
 
@@ -8,9 +7,8 @@ use crate::theorem::*;
 use crate::lives::*;
 use crate::master::*;
 use crate::exact::*;
-use crate::gone::stays;
-use crate::gone_told::{lemma_born_own, lemma_gone_how_said, lemma_heard_own, lemma_who_back, run_told, shut_said, timed_slot};
-use crate::master::moved_about;
+use crate::gone::{retire_end, stays};
+use crate::gone_told::{lemma_born_own, lemma_heard_own, lemma_who_back, run_told};
 use crate::gone_lift::lift_from;
 use crate::home_rtt::{lemma_stayed_back, stayed};
 use crate::home_unit::acts_as;
@@ -33,46 +31,6 @@ use quic::api_spec::numbered::spent_count;
 use quic::payload::PacketKind;
 
 verus! {
-
-/// `end_told`, but the client's asking us to retire connection IDs.
-pub open spec fn end_told_home(h: Seq<Ev>, a: Seq<Act>, at: int) -> bool {
-    ||| closed_by_us(h, a) is Some
-    ||| last_close(frames_in(h, a)) is Some
-    ||| token_came(h, a, at)
-    ||| exists|k: PacketKind| #[trigger] count_of(pkts(h, a), k) >= spent_count(k)
-    ||| asked_path(h, a)
-}
-
-/// `gone_else_said`, the same.
-pub open spec fn gone_else_home(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, at: int) -> bool {
-    end_told_home(h, a, at) || unproved(a) && shut_said(h, cfg, l, a)
-}
-
-/// It asks no more than the grounds it narrows.
-pub proof fn lemma_home_told(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, at: int)
-    requires
-        gone_else_home(h, cfg, l, a, at),
-    ensures
-        crate::gone_told::gone_else_said(h, cfg, l, a, at),
-{
-    reveal(end_told);
-}
-
-/// What it refuses: a life that was only told to retire IDs.
-pub proof fn lemma_home_rejects(h: Seq<Ev>, a: Seq<Act>, at: int)
-    requires
-        told_retire(a),
-        closed_by_us(h, a) is None,
-        last_close(frames_in(h, a)) is None,
-        !token_came(h, a, at),
-        forall|k: PacketKind| #[trigger] count_of(pkts(h, a), k) < spent_count(k),
-        !asked_path(h, a),
-    ensures
-        end_told(h, a, at),
-        !end_told_home(h, a, at),
-{
-    reveal(end_told);
-}
 
 // =====================================================================================================================
 // One path
@@ -246,19 +204,13 @@ pub proof fn lemma_one_path(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, u
     }
 }
 
-/// Why the slot of a life that stayed was Closed when its state went (`lemma_gone_how_said`): with its one path, no `told_retire`.
+/// So no view of its slot was ended by retiring IDs, which takes a second path.
 #[verifier::spinoff_prover]
-pub proof fn lemma_gone_how_home(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ts: Seq<Life>, ls: Seq<Life>, j: int, x: Addr, i: int, c: ConnId)
+pub proof fn lemma_unretired(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ts: Seq<Life>, ls: Seq<Life>, j: int, x: Addr, i: int, c: ConnId)
     requires
         lift_from(h, cfg, run, units, ts, ls, j, x, i, c),
-        one_clock(h),
     ensures
-        ({
-            ||| gone_else_home(h, cfg, ts[j], led_of(run, units, i).0.ls[j].acts, run[i].hist.len() as int)
-            ||| moved_about(h, ts[j])
-            ||| failed_shut(h, cfg, ts[j], led_of(run, units, i).0.ls[j].acts)
-            ||| exists|m: int| #[trigger] timed_slot(run, units, m, i, c)
-        }),
+        crate::gone_pn::unretired(run, c, i),
 {
     reveal(lift_from);
     assert(server_ok_run(h, cfg, run, units)) by {
@@ -268,13 +220,13 @@ pub proof fn lemma_gone_how_home(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServe
         reveal(server_ok_run);
     }
     lemma_led_heard(h, cfg, run, units, i);
-    assert(0 <= j < led_of(run, units, i).0.ls.len()) by {
+    reveal(crate::gone_pn::unretired);
+    assert forall|m: int| 0 <= m <= i && #[trigger] stays(run, c, m, i) implies !retire_end(run[m].slots[c].q.h3s.conn) by {
         assert(stays(run, c, i, i));
-        lemma_who_back(h, cfg, run, units, i, i, c);
+        lemma_who_back(h, cfg, run, units, m, i, c);
+        lemma_stayed_to(h, cfg, run, units, m, units.len() as int, j, x);
+        lemma_one_path(h, cfg, run, units, m, c, x);
     }
-    lemma_stayed_to(h, cfg, run, units, i, units.len() as int, j, x);
-    lemma_one_path(h, cfg, run, units, i, c, x);
-    lemma_gone_how_said(h, cfg, run, units, ts, i, c);
 }
 
 } // verus!
