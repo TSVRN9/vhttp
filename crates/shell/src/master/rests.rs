@@ -48,12 +48,12 @@ pub open spec fn all_busy(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>) -> 
     exists|js: Seq<u64>, id: u64| #[trigger] ten_busy(h, cfg, l, a, js, id)
 }
 
-/// Request stream `id` is to be reset for what the client sent on it: its bytes, some of them read, end in a stream error and have no response; or
+/// Request stream `id` is to be reset for what the client sent on it: its bytes, some of them or the FIN alone read, end in a stream error and have no response; or
 /// the client reset it, or allows no header section as large as the response's, and nothing sent before waits for the client.
 #[verifier::opaque]
 pub open spec fn cut_ground(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, id: u64) -> bool {
     !answered(h, cfg, l, a, id) && {
-        ||| h3_read(a, id).0 > 0 && stream_error(h, a, id)
+        ||| (h3_read(a, id).0 > 0 || h3_read(a, id).1) && stream_error(h, a, id)
         ||| !clogged(h, l, a) && !all_busy(h, cfg, l, a) && (over_their_limit(h, cfg, l, a, id) || h3_read(a, id).0 > 0 && reset_by(frames_in(h, a), id))
     }
 }
@@ -93,8 +93,8 @@ pub open spec fn held_up(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, id: 
 /// (`tracked`; row echo-held-records), RETIRE_CONNECTION_ID, STOP_SENDING, and
 /// (by a server whose configuration lets a client speak HTTP/3) the client's credit, for the connection, for each stream and for more
 /// request streams; and each byte of a stream, and its end, sent before or never (`able` has what a new one may wait for); and a RESET_STREAM once it was
-/// sent, one the client asked for (§3.5), one of a request in error or given up (`cut_ground`), and one of a request read of that a GOAWAY of ours,
-/// sent, excluded (not yet one of which only a FIN came, nor one that a GOAWAY not yet sent excludes: `turns_away`). Every request read has its response (RFC 9114 §4.1), when a full datagram may go and the streams
+/// sent, one the client asked for (§3.5), one of a request in error or given up (`cut_ground`, of one that delivered its FIN alone too), and one of
+/// a request read of that a GOAWAY of ours excludes, sent (`turned_away`) or not yet (`turns_away`). Every request read has its response (RFC 9114 §4.1), when a full datagram may go and the streams
 /// are not `all_busy`. HTTP/3's control stream is written once the handshake is complete, and the path the client is on, or left, is challenged (not yet that a second challenge, of 1200 bytes,
 /// follows an answered short one: `owes_wide`, RFC 9000 §8.2.1). No PATH_RESPONSE is owed while the table of packets sent holds any
 /// place (`tracked` below MAX_RECORDS; row echo-held-records). The wait ends by the time
@@ -113,12 +113,12 @@ pub open spec fn lifted(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, d: Du
     ||| under_way(h, cfg, l, a, d)
     ||| params_ok(cfg) && (d is Data || d is StreamData || d is Streams)
     ||| d is Stream
-    ||| d matches Duty::Reset(id) && (reset_by(frames_out(h, a), id) || stopped_by(frames_in(h, a), id) || cut_ground(h, cfg, l, a, id) || turned_away(
+    ||| d matches Duty::Reset(id) && (reset_by(frames_out(h, a), id) || stopped_by(frames_in(h, a), id) || cut_ground(h, cfg, l, a, id) || (turned_away(
         h,
         l,
         a,
         id,
-    ) && h3_read(a, id).0 > 0)
+    ) || turns_away(h, l, a, id)) && h3_read(a, id).0 > 0)
     ||| d is Reply && hs_complete(h, cfg, l, a) && may_go(h, cfg, l, a) && !spent(h, cfg, l, a) && !all_busy(h, cfg, l, a)
     ||| d matches Duty::Wake(t) && timer_at(h, cfg, l, a, t)
 }
