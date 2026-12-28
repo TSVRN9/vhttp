@@ -1265,6 +1265,7 @@ spec fn cert_of(c: Seq<u8>, lone: bool) -> Option<Seq<u8>> {
 /// `key_x`'s RSA key: `key_cert`, the arithmetic, the Pratt certificates, the copies. `w0` is `pkcs8`'s work. `lone`: the key
 /// file holds no certificate, and `c` is not one. d, p and q are the caller's, and are zeroed however this ends: a key
 /// holds its own copies.
+#[verifier::spinoff_prover]
 fn key_rsa_in(
     n: Vec<u8>,
     e: Vec<u8>,
