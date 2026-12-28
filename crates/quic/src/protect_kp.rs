@@ -824,6 +824,61 @@ proof fn lemma_keyed_kp_step(ps: Seq<SpecOutPacket>, keys: Seq<Option<SpecKeyPai
 /// Pass 2 of the seal (`protect_kept_c` with the key phase): each keyed packet protected in order, a 1-RTT one under
 /// the current keys and Key Phase bit while one more stays under the confidentiality limit (`KeyPhaseApi::can_seal`).
 /// Per packet at most `c_protect_byte()` per byte plus `c_protect_pkt() - 2` (the scan and count take the other 2).
+/// One packet of `protect_kept_kp_c` whose space has keys (split from it for the rlimit).
+#[verifier::spinoff_prover]
+fn protect_kept_one_c(p: &OutPacket, kp: &KeyPair, k: &mut KeyPhase, out: &mut CapVec<u8>, Tracked(bud): Tracked<&mut Budget>)
+    requires
+        protect_ok(p@),
+        out_packet_len(p@) <= MAX_DATAGRAM,
+        old(k).wf(),
+        old(out).wf(),
+        old(out)@.len() + out_packet_len(p@) <= old(out).cap(),
+        old(bud).n() >= c_protect_byte() * out_packet_len(p@) + c_protect_pkt() - 2,
+    ensures
+        final(bud).asked() <= old(bud).asked() + crate::api_spec::mem_ask::m_seal_pkt(out_packet_len(p@)),
+        final(k).wf(),
+        final(out).wf(),
+        final(out).cap() == old(out).cap(),
+        final(out)@ == old(out)@ + if p@.kind is OneRtt {
+            if old(k).view().sent + 1 < conf_limit() {
+                rfc_protect_kp(p@, old(k).view().cur.tx, old(k).view().phase)
+            } else {
+                Seq::empty()
+            }
+        } else {
+            rfc_protect(p@, kp.tx.deep_view())
+        },
+        final(k).view() == if p@.kind is OneRtt && old(k).view().sent + 1 < conf_limit() {
+            kp_tx_next(old(k).view(), p@)
+        } else {
+            old(k).view()
+        },
+        old(bud).n() - final(bud).n() <= c_protect_byte() * out_packet_len(p@) + c_protect_pkt() - 2,
+{
+    let ghost kv = k.view();
+    proof {
+        lemma_pkt_cost(out_packet_len(p@) as int);
+    }
+    match p.kind {
+        PacketKind::OneRtt => {
+            proof {
+                lemma_seal_cost(p@);
+            }
+            if k.can_seal(Tracked(bud)) {
+                k.seal_1rtt(p, out, Tracked(bud));
+                proof {
+                    lemma_kp_tx_next(kv, k.view(), p@);
+                }
+            } else {
+                assert(out@ =~= old(out)@ + Seq::<u8>::empty());
+            }
+        },
+        _ => {
+            protect_c(p, &kp.tx, out, Tracked(bud));
+        },
+    }
+}
+
 /// The output after one more packet (split from `protect_kept_kp_c` for the rlimit).
 proof fn lemma_kp_appended(start: Seq<u8>, done: Seq<u8>, add: Seq<u8>, before: Seq<u8>, after: Seq<u8>, all: Seq<u8>)
     requires
@@ -929,25 +984,17 @@ fn protect_kept_kp_c(
         match &keys[si] {
             Some(kp) => {
                 assert(protect_ok(ps[i as int]));
-                match p.kind {
-                    PacketKind::OneRtt => {
-                        proof {
-                            lemma_seal_cost(p@);
+                protect_kept_one_c(p, kp, k, out, Tracked(bud));
+                proof {
+                    add = if p@.kind is OneRtt {
+                        if kv.sent + 1 < conf_limit() {
+                            rfc_protect_kp(p@, kv.cur.tx, kv.phase)
+                        } else {
+                            Seq::empty()
                         }
-                        if k.can_seal(Tracked(bud)) {
-                            k.seal_1rtt(p, out, Tracked(bud));
-                            proof {
-                                add = rfc_protect_kp(p@, kv.cur.tx, kv.phase);
-                                lemma_kp_tx_next(kv, k.view(), p@);
-                            }
-                        }
-                    },
-                    _ => {
-                        protect_c(p, &kp.tx, out, Tracked(bud));
-                        proof {
-                            add = rfc_protect(p@, kp.tx.deep_view());
-                        }
-                    },
+                    } else {
+                        rfc_protect(p@, kp.tx.deep_view())
+                    };
                 }
             },
             None => {
