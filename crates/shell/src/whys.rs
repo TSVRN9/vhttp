@@ -59,6 +59,8 @@ pub open spec fn came_to(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, b: S
     &&& forall|i: int| a.len() <= i < x ==> ((#[trigger] b[i]) matches Act::Opened { p, .. } ==> front(h, cfg, l, a, d, off, p))
     // ... at the places where they lie: the log names them
     &&& off < d.len() ==> forall|i: int| a.len() <= i < x ==> ((#[trigger] b[i]) matches Act::Opened { off: o, .. } ==> o < off)
+    // ... and whatever it opens after, of the handshake, lies behind
+    &&& off < d.len() ==> forall|i: int| x <= i < b.len() ==> ((#[trigger] b[i]) matches Act::Opened { off: o, p, .. } ==> p.kind is OneRtt || off <= o)
 }
 
 /// Behind `off` lies a packet in error too, or a 1-RTT packet, which may break the rules of key updates (RFC 9001 §6.2, §6.4): of the packets in error of
@@ -276,15 +278,19 @@ proof fn lemma_marked_from(ps: Seq<SpecPlain>, taken: Seq<bool>, offs: Seq<nat>,
         ps[j] == marked(ps, taken)[n],
         marked_off(offs, taken).len() == marked(ps, taken).len(),
         marked_off(offs, taken)[n] == offs[j],
+        marked(ps, taken.take(j)).len() == n,
     decreases taken.len(),
 {
     let u = taken.drop_last();
     lemma_marked_off(ps, offs, taken, 0);
     lemma_marked_off(ps, offs, u, 0);
     if taken.last() && n == marked(ps, u).len() {
+        assert(taken.take(taken.len() - 1) =~= u);
         taken.len() - 1
     } else {
-        lemma_marked_from(ps, u, offs, n)
+        let j = lemma_marked_from(ps, u, offs, n);
+        assert(u.take(j) =~= taken.take(j));
+        j
     }
 }
 
@@ -294,6 +300,13 @@ proof fn lemma_came_to(h: Seq<Ev>, cfg: SpecConfig, l: Life, q: SpecQuicServer, 
     requires
         got_places(raw(h, l.acts)) == got_places(q.log),
         off < d.len() && i > 0 ==> (got_places(q.log) + marked_off(offs, taken)).is_prefix_of(got_places(raw(h, b))) && forall|j: int| 0 <= j < i ==> #[trigger] offs[j] < off,
+        // those after it lie behind, by the places while the handshake's keys are there, and else none is of the handshake
+        off < d.len() && (q.keys[0] is Some || q.keys[1] is Some) ==> (got_places(q.log) + marked_off(offs, taken)).is_prefix_of(got_places(raw(h, b))) && forall|j: int|
+            i < j < taken.len() ==> off <= #[trigger] offs[j],
+        q.keys[0] is None && q.keys[1] is None ==> forall|j: int| 0 <= j < ps.len() ==> (#[trigger] ps[j]).kind is OneRtt,
+        forall|g: int| q.h3s.conn.rx_log.len() + marked(ps, taken).len() <= g < got_pkts(raw(h, b)).len() ==> (#[trigger] got_pkts(raw(h, b))[g]).kind is OneRtt,
+        0 <= i < taken.len() && !taken[i],
+        (q.h3s.conn.rx_log.map_values(|x: RxPkt| x.p) + marked(ps, taken)).is_prefix_of(got_pkts(raw(h, b))),
         stands(h, cfg, l, q),
         l.acts.is_prefix_of(b),
         l.acts.len() <= x <= b.len(),
@@ -330,6 +343,57 @@ proof fn lemma_came_to(h: Seq<Ev>, cfg: SpecConfig, l: Life, q: SpecQuicServer, 
             assert((got_places(q.log) + marked_off(offs, taken))[k] == offs[j]);
         }
     }
+    assert forall|e: int| off < d.len() && x <= e < b.len() && (#[trigger] b[e]) is Opened implies b[e]->Opened_p.kind is OneRtt || off <= b[e]->Opened_off by {
+        lemma_behind(h, q, b, path, t, ps, taken, i, x, offs, off, e);
+    }
+}
+
+/// A packet of the handshake that was opened after packet `i` was left out lies behind it.
+#[verifier::spinoff_prover]
+proof fn lemma_behind(h: Seq<Ev>, q: SpecQuicServer, b: Seq<Act>, path: PathId, t: u64, ps: Seq<SpecPlain>, taken: Seq<bool>, i: int, x: int, offs: Seq<nat>, off: nat, e: int)
+    requires
+        0 <= i < taken.len() == ps.len(),
+        !taken[i],
+        0 <= x <= e < b.len(),
+        b[e] is Opened,
+        took(h, b.take(x), rx_then(q, path, t, ps, taken, i)),
+        q.keys[0] is Some || q.keys[1] is Some ==> (got_places(q.log) + marked_off(offs, taken)).is_prefix_of(got_places(raw(h, b))) && forall|j: int|
+            i < j < taken.len() ==> off <= #[trigger] offs[j],
+        q.keys[0] is None && q.keys[1] is None ==> forall|j: int| 0 <= j < ps.len() ==> (#[trigger] ps[j]).kind is OneRtt,
+        forall|g: int| q.h3s.conn.rx_log.len() + marked(ps, taken).len() <= g < got_pkts(raw(h, b)).len() ==> (#[trigger] got_pkts(raw(h, b))[g]).kind is OneRtt,
+        got_places(q.log).len() == q.h3s.conn.rx_log.len(),
+        (q.h3s.conn.rx_log.map_values(|x: RxPkt| x.p) + marked(ps, taken)).is_prefix_of(got_pkts(raw(h, b))),
+    ensures
+        b[e]->Opened_p.kind is OneRtt || off <= b[e]->Opened_off,
+{
+    let f = |x: RxPkt| x.p;
+    let r0 = q.h3s.conn.rx_log.map_values(f);
+    lemma_marked_plain(path, t, q.h3s.conn.out_log.len(), ps, taken.take(i));
+    assert(rx_then(q, path, t, ps, taken, i).map_values(f) =~= r0 + marked(ps, taken.take(i)));
+    assert(b.take(b.len() as int) =~= b);
+    lemma_act_got(h, b, e, b.len() as int);
+    lemma_got_fewer(h, b, x, e);
+    let g = got_pkts(raw(h, b.take(e))).len() as int;
+    let n = g - r0.len();
+    assert(n >= marked(ps, taken.take(i)).len());
+    if n < marked(ps, taken).len() {
+        let j = lemma_marked_from(ps, taken, offs, n);
+        if j < i {
+            assert(taken.take(j + 1).drop_last() =~= taken.take(j));
+            assert(taken.take(i).take(j + 1) =~= taken.take(j + 1));
+            lemma_marked_off(ps, offs, taken.take(i), j + 1);
+            lemma_marked_off(ps, offs, taken.take(j + 1), 0);
+            lemma_marked_off(ps, offs, taken.take(i), 0);
+            assert(false);
+        }
+        assert(j != i);
+        assert((r0 + marked(ps, taken))[g] == ps[j]);
+        assert(got_pkts(raw(h, b))[g] == ps[j]);
+        if q.keys[0] is Some || q.keys[1] is Some {
+            assert((got_places(q.log) + marked_off(offs, taken))[g] == offs[j]);
+            assert(got_places(raw(h, b))[g] == b[e]->Opened_off);
+        }
+    }
 }
 
 /// The acts done when the packet's turn came, for any of the reasons that read them.
@@ -351,6 +415,13 @@ pub proof fn lemma_turn_cut(h: Seq<Ev>, cfg: SpecConfig, l: Life, q: SpecQuicSer
     let x = lemma_left_cut(h, q, n, l.acts, b, path, t, ps, taken, i);
     reveal(heard_on);
     let offs = walk_offs(q, d, now);
+    assert(got_pkts(raw(h, b)) == got_pkts(n.log));
+    assert((q.h3s.conn.rx_log.map_values(|x: RxPkt| x.p) + marked(ps, taken)).is_prefix_of(got_pkts(raw(h, b)))) by {
+        assert(got_pkts(q.log) == q.h3s.conn.rx_log.map_values(|x: RxPkt| x.p));
+    }
+    assert forall|g: int| q.h3s.conn.rx_log.len() + marked(ps, taken).len() <= g < got_pkts(raw(h, b)).len() implies (#[trigger] got_pkts(raw(h, b))[g]).kind is OneRtt by {
+        assert(got_pkts(q.log).len() == q.h3s.conn.rx_log.len());
+    }
     if off < d.len() && (q.keys[0] is Some || q.keys[1] is Some) {
         assert((got_places(q.log) + marked_off(offs, taken)).is_prefix_of(got_places(n.log))) by {
             reveal(places_by);
