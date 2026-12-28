@@ -25,3 +25,14 @@ Row mm-reply-same-turn, closed. The cause: docs/rca/2026-12-28-reply-in-the-turn
   `tries_gen` (e4-gen-tried), not verified whole.
 - Now at the tip (gate-walk-errors): the server fix at runtime, with its test passing; `quic`'s `pipeline`, `h3s_rx` and `h3s_glue` do not verify. Left: `SpecRx` carries every error, callers
   pay for `judge_error`, the walk bounds `earlier`, and `Rx::earlier` is not counted against the memory budget. See the row in docs/carryovers.tsv.
+
+## Stopped at the usage limit, 2026-12-28
+**Done.** Row mm-reply-same-turn closed: `Ready: 06c117c28` (whole `shell` passes on it). This is what to merge.
+
+**Not for merge yet.**
+- `79531ea12` (e4-gen-tried), on top of `06c117c28` without the walk fix: `tries_gen` narrowed to RFC 9001 §6.4, `old_tried`. Verified on the modules it touched and their listed users
+  (seeds 1-4 on eight of them, seed 0 on the rest); gates pass but check-quotes (as before). A whole `shell` run on it was stopped before it ended.
+- The branch tip also holds the gate-walk-errors fix: runtime and test good, `quic` `pipeline`, `h3s_rx`, `h3s_glue` do not verify.
+
+**Next step.** Run `scripts/quick.sh shell` at `79531ea12`; if it passes, hand that commit over. Then finish the walk fix (row gate-walk-errors), then the quictls ensures for e4-end-wide.
+`errors_answered` stays a premise of `assembly::unproved`.
