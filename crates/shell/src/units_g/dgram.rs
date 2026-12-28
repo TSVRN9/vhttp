@@ -44,6 +44,8 @@ use quic::api::route::RouteApi;
 use quic::api_spec::conn_api::route_spec;
 use quic::conn::RAND_LEN;
 use quic::path::MAX_PATHS;
+#[cfg(verus_keep_ghost)]
+use quic::route::SpecTable;
 use quic::route::{ConnId, Route, MAX_CONNS};
 use quic::tp::TransportParams;
 use quictls::api::QuicServerApi;
@@ -352,6 +354,15 @@ fn record<'a, S: QsNeeds<'a>>(g: &mut SlotG<S>, p: usize, from: Addr, Ghost(s0):
     Ghost(sl)
 }
 
+/// The connection IDs that a datagram received with pool `rnd` may add to the table `t`: `rnd`'s if they are fresh, else none.
+pub open spec fn dgram_ids(rnd: Seq<u8>, t: SpecTable) -> Seq<Seq<u8>> {
+    if fresh_pool(rnd, t, None) {
+        rand_ranges(rand_of(rnd))
+    } else {
+        Seq::empty()
+    }
+}
+
 /// `UnitsG::deliver` after `receive`: the slot's CIDs are the pool's, and its paths are as `record` takes them.
 proof fn lemma_receive_pre<'a, S: QsNeeds<'a>>(v0: SpecServer, c: ConnId, q: SpecQuicServer, d: Seq<u8>, path: PathId, now: u64, rnd: Seq<u8>, ev: Seq<AppEvent>)
     requires
@@ -359,7 +370,7 @@ proof fn lemma_receive_pre<'a, S: QsNeeds<'a>>(v0: SpecServer, c: ConnId, q: Spe
         routes_ok::<S>(v0.slots, v0.route),
         v0.slots.contains_key(c),
         rnd.len() == RAND_POOL,
-        fresh_pool(rnd, v0.route, None),
+        fresh_pool(rnd, v0.route, None) || own_ranges(rnd, quictls::drawn::draws_of(v0.slots[c].q)),
         // what was kept for its keys may still be kept
         quictls::api_spec::qs_view::stash_on_path(v0.slots[c].q),
         receive_step(v0.slots[c].q, d, path, now, rand_of(rnd), q, ev),
@@ -367,17 +378,21 @@ proof fn lemma_receive_pre<'a, S: QsNeeds<'a>>(v0: SpecServer, c: ConnId, q: Spe
         slot_from(v0.cfg.reset_key, SpecSlot { q, ..v0.slots[c] }),
         quic::api_spec::conn_paths::conn_paths_within(v0.slots[c].q.v_conn_spec(), q.v_conn_spec(), path),
         quictls::api_spec::qs_view::stash_on_path(q),
-        tail_pre::<S>(v0.route, c, q, rand_ranges(rand_of(rnd))),
+        tail_pre::<S>(v0.route, c, q, dgram_ids(rnd, v0.route)),
 {
     let q0 = v0.slots[c].q;
-    let ks = rand_ranges(rand_of(rnd));
+    let ks = dgram_ids(rnd, v0.route);
     quictls::api::lemma_accept_kept(q0, q);
     lemma_slot_at(v0, c, q);
     lemma_qsg_paths(q0, q, path);
     S::lemma_routed(q0, q, arbitrary(), d, path, now, rand_of(rnd), arbitrary(), ev, arbitrary(), arbitrary(), arbitrary(),
         arbitrary());
     S::lemma_issues(q0, q, d, path, now, rand_of(rnd), arbitrary(), ev, arbitrary(), arbitrary(), arbitrary(), arbitrary());
-    lemma_ks_pool(rnd, v0.route, None, ks);
+    if fresh_pool(rnd, v0.route, None) {
+        lemma_ks_pool(rnd, v0.route, None, ks);
+    } else {
+        crate::drawn::lemma_own_rand(rnd, q0);
+    }
     lemma_pre_slot::<S>(v0, c, q, ks);
 }
 
@@ -441,21 +456,25 @@ proof fn lemma_delivered(
     assert(m.slots.dom() =~= v.slots.dom());
 }
 
-/// A datagram for which nothing could be drawn: dropped, and no slot is new.
-proof fn lemma_undrawn(v0: SpecServer, d: Seq<u8>, from: Addr, now: u64, p0: Seq<u8>)
+/// What a unit that drew `p2` from `p` says of its pool.
+proof fn lemma_dgram_left(v: SpecServer, d: Seq<u8>, now: u64, p: Seq<u8>, p2: Seq<u8>, r: UnitOut, new: SpecServer)
     requires
-        d.len() <= MAX_RECV,
-        route_spec(v0.route, d) is Existing,
-        starved(p0, v0.route, draw_od(v0.route, d)),
-        v0.slots.dom().len() <= MAX_CONNS,
+        drawn_pool(p2, p),
+        dgram_end(v, now, r, new, p2),
     ensures
-        ({
-            let v1 = SpecServer { hist: v0.hist.push(Ev::Recv { now, from, bytes: d }), ..v0 };
-            unit_ok(v0, Unit::Dropped { d, from, now, pool: p0 }, v1) && admitted_ok(v0, v1)
-        }),
+        dgram_pool(v, d, p, p2, r.1@, new),
+        timer_left(v, now, r, new),
 {
-    let v1 = SpecServer { hist: v0.hist.push(Ev::Recv { now, from, bytes: d }), ..v0 };
-    assert(unit_step(v0, Unit::Dropped { d, from, now, pool: p0 }, v1));
+}
+
+/// Ranges that all hold one ID are not fresh.
+proof fn lemma_own_stale(p: Seq<u8>, x: Seq<u8>, t: SpecTable)
+    requires
+        forall|j: int| 0 <= j < N_RANGES ==> #[trigger] cand(p, j) == x,
+    ensures
+        !fresh_pool(p, t, None),
+{
+    assert(cand(p, 0) == cand(p, 1));
 }
 
 /// `tail_pre` for a slot whose connection was handed a reset candidate: it issues no ID and keeps the ones it routes.
@@ -558,7 +577,7 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
                 final(self).v@.hist,
             ),
             final(self).inv(),
-            drawn_pool(final(rnd)@, old(rnd)@),
+            dgram_pool(old(self).v@, d@, old(rnd)@, final(rnd)@, r.1@, final(self).v@),
             dispatch_ok(old(self).v@, d@, from, now, rand_of(final(rnd)@), r.2@[0]) || unit_ok(
                 old(self).v@,
                 Unit::Dropped { d: d@, from, now, pool: old(rnd)@ },
@@ -566,7 +585,7 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
             ),
             admitted_ok(old(self).v@, r.2@[0]),
             unit_end(old(self).v@, r, final(self).v@),
-            dgram_end(old(self).v@, now, r, final(self).v@, final(rnd)@),
+            timer_left(old(self).v@, now, r, final(self).v@),
             ring_grew(old(self).v@.backlog, final(self).v@.backlog),
             old(b).n() - final(b).n() <= x_datagram(d@.len() as nat, old(self).v@.size),
             calls_capped::<S, R>() ==> final(b).asked() <= old(b).asked() + m_datagram(d@.len()),
@@ -581,25 +600,52 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
             lemma_route_size(self.route.view());
             lemma_sent_push(v0.hist, Ev::Recv { now, from, bytes: d@ });
         }
+        let ghost p0 = rnd@;
         let rt = self.route.lookup(d, Tracked(b));
         match rt {
             Route::Existing(c) => {
                 if c < MAX_CONNS as u64 && self.slots[c as usize].is_some() {
                     self.existing(c as usize, d, from, now, rnd, Tracked(b))
                 } else {
-                    self.unrouted(Ghost(d@), from, now, Ghost(rand_of(rnd@)))
+                    let r = self.unrouted(Ghost(d@), from, now, Ghost(rand_of(rnd@)));
+                    proof {
+                        lemma_dgram_left(v0, d@, now, p0, rnd@, r, self.v@);
+                    }
+                    r
                 }
             },
-            Route::NewInitial => self.initial(d, from, now, rnd, io, Tracked(b)),
-            Route::VersionNegotiation(v) => self.versions(v.as_slice(), Ghost(d@), from, now, Ghost(rand_of(rnd@)), io),
+            Route::NewInitial => {
+                let r = self.initial(d, from, now, rnd, io, Tracked(b));
+                proof {
+                    lemma_dgram_left(v0, d@, now, p0, rnd@, r, self.v@);
+                }
+                r
+            },
+            Route::VersionNegotiation(v) => {
+                let r = self.versions(v.as_slice(), Ghost(d@), from, now, Ghost(rand_of(rnd@)), io);
+                proof {
+                    lemma_dgram_left(v0, d@, now, p0, rnd@, r, self.v@);
+                }
+                r
+            },
             Route::Reset(c) => {
-                if c < MAX_CONNS as u64 && self.slots[c as usize].is_some() {
+                let r = if c < MAX_CONNS as u64 && self.slots[c as usize].is_some() {
                     self.reset(c as usize, d, from, now, Tracked(b))
                 } else {
                     self.unrouted(Ghost(d@), from, now, Ghost(rand_of(rnd@)))
+                };
+                proof {
+                    lemma_dgram_left(v0, d@, now, p0, rnd@, r, self.v@);
                 }
+                r
             },
-            Route::Drop => self.unmatched(d, from, now, rnd, io, Tracked(b)),
+            Route::Drop => {
+                let r = self.unmatched(d, from, now, rnd, io, Tracked(b));
+                proof {
+                    lemma_dgram_left(v0, d@, now, p0, rnd@, r, self.v@);
+                }
+                r
+            },
         }
     }
 
@@ -765,7 +811,7 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
             route_spec(a.v@.route, d@) == quic::route::SpecRoute::Existing(c as u64),
             d@.len() <= MAX_RECV,
             p < MAX_PATHS && path_free(g.addrs, from, p as int),
-            fresh_pool(rnd@, a.v@.route, None),
+            fresh_pool(rnd@, a.v@.route, None) || own_ranges(rnd@, quictls::drawn::draws_of(a.v@.slots[c as u64].q)),
             old(b).n() >= x_q(d@.len() + QS_EVENTS_CAP as nat + quic::conn::B_PUMP as nat) + x_q(0) + x_finish(),
         ensures
             final(self).v@.hist == a.v@.hist.push(Ev::Recv { now, from, bytes: d@ }),
@@ -773,7 +819,9 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
             dispatch_ok(a.v@, d@, from, now, rand_of(rnd@), r.2@[0]),
             admitted_ok(a.v@, r.2@[0]),
             unit_end(a.v@, r, final(self).v@),
-            dgram_end(a.v@, now, r, final(self).v@, rnd@),
+            timer_left(a.v@, now, r, final(self).v@),
+            r.1@ == c as u64,
+            cids_in(a.v@.route, final(self).v@.route, dgram_ids(rnd@, a.v@.route)),
             ring_grew(a.v@.backlog, final(self).v@.backlog),
             old(b).n() - final(b).n() + SHELL_OPS <= x_q(d@.len() + QS_EVENTS_CAP as nat + quic::conn::B_PUMP as nat) + x_q(0) + x_finish(),
             calls_capped::<S, R>() ==> final(b).asked() <= old(b).asked() + m_receive(d@.len()) + m_tail(),
@@ -799,7 +847,7 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
             );
         }
         let ev = g.q.receive(d, p as u64, now, &rr, Tracked(b));
-        let ghost ks = rand_ranges(rand_of(rnd@));
+        let ghost ks = dgram_ids(rnd@, v0.route);
         proof {
             assert(receive_step(q0, d@, p as u64, now, qs_rand(rr), g.q.view(), ev@));
             lemma_receive_pre::<S>(v0, cc, g.q.view(), d@, p as u64, now, rnd@, ev@);
@@ -813,7 +861,6 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
         let ghost ev0 = ev@;
         let r = self.finish(c, g, false, ev, Ghost(a), Ghost(base0), Ghost(ks), Tracked(b));
         proof {
-            lemma_cids_drawn(v0.route, self.v@.route, rnd@, N_RANGES as int);
             assert(timer_left(v0, now, r, self.v@));
             assert(q0 == s0.q && qs_rand(rr) == rand_of(rnd@));
             lemma_routes_own::<S>(v0, d@, cc);
@@ -840,22 +887,18 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
             old(self).slots@[c as int] is Some,
             route_spec(old(self).v@.route, d@) == quic::route::SpecRoute::Existing(c as u64),
             d@.len() <= MAX_RECV,
-            old(b).n() >= x_q(d@.len() + QS_EVENTS_CAP as nat + quic::conn::B_PUMP as nat) + x_q(0) + quictls::api::mem_qs() + x_draw() + x_finish(),
+            old(b).n() >= x_q(d@.len() + QS_EVENTS_CAP as nat + quic::conn::B_PUMP as nat) + 2 * x_q(0) + quictls::api::mem_qs() + x_draw() + x_finish(),
         ensures
             final(self).v@.hist == old(self).v@.hist.push(Ev::Recv { now, from, bytes: d@ }),
             final(self).inv(),
-            drawn_pool(final(rnd)@, old(rnd)@),
-            dispatch_ok(old(self).v@, d@, from, now, rand_of(final(rnd)@), r.2@[0]) || unit_ok(
-                old(self).v@,
-                Unit::Dropped { d: d@, from, now, pool: old(rnd)@ },
-                r.2@[0],
-            ),
+            dgram_pool(old(self).v@, d@, old(rnd)@, final(rnd)@, r.1@, final(self).v@),
+            dispatch_ok(old(self).v@, d@, from, now, rand_of(final(rnd)@), r.2@[0]),
             admitted_ok(old(self).v@, r.2@[0]),
             unit_end(old(self).v@, r, final(self).v@),
-            dgram_end(old(self).v@, now, r, final(self).v@, final(rnd)@),
+            timer_left(old(self).v@, now, r, final(self).v@),
             ring_grew(old(self).v@.backlog, final(self).v@.backlog),
             old(b).n() - final(b).n() <= x_q(d@.len() + QS_EVENTS_CAP as nat + quic::conn::B_PUMP as nat)
-                + x_q(0) + x_draw() + x_finish(),
+                + 2 * x_q(0) + x_draw() + x_finish(),
             calls_capped::<S, R>() ==> final(b).asked() <= old(b).asked() + m_receive(d@.len()) + m_tail(),
     {
         hide(m_receive);
@@ -886,20 +929,44 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
                     assert(addrs_ok(g.addrs, s0.addrs));
                     lemma_full(g.addrs, s0, from);
                 }
-                self.unserved(c, g, Ghost(a), Ghost(recv), Tracked(b))
+                let r = self.unserved(c, g, Ghost(a), Ghost(recv), Tracked(b));
+                proof {
+                    assert(dgram_end(v0, now, r, self.v@, rnd@));
+                }
+                r
             },
             Some(p) => {
                 let ghost p0 = rnd@;
+                let ghost own = quictls::drawn::draws_of(s0.q);
                 let none: Option<Vec<u8>> = None;
-                if !draw(rnd, &self.route, &none, Tracked(b)) {
-                    let r = self.unserved(c, g, Ghost(a), Ghost(recv), Tracked(b));
+                let fresh = draw(rnd, &self.route, &none, Tracked(b));
+                if !fresh {
+                    // no fresh IDs to give: the datagram is received all the same, and its connection issues none
+                    let ghost p1 = rnd@;
                     proof {
-                        assert(draw_od(v0.route, d@) == od_view(none));
-                        lemma_undrawn(v0, d@, from, now, p0);
+                        assert(slot_ok(a.slots@[c as int]->Some_0, s0));
+                        g.q.lemma_wf();
+                        lemma_q_le(0, 0, g.q.mem_len());
                     }
-                    return r;
+                    let x = g.q.first_cid(Tracked(b));
+                    lend(rnd, &x);
+                    proof {
+                        assert(own[0] == x@);
+                        assert(rest_kept(rnd@, p0));
+                        assert(own_ranges(rnd@, own));
+                        assert(lent_to(v0, d@, p0, rnd@));
+                        lemma_own_stale(rnd@, x@, v0.route);
+                    }
                 }
-                self.deliver(c, g, p, d, from, now, rnd, Ghost(a), Tracked(b))
+                let r = self.deliver(c, g, p, d, from, now, rnd, Ghost(a), Tracked(b));
+                proof {
+                    if fresh {
+                        lemma_cids_drawn(v0.route, self.v@.route, rnd@, N_RANGES as int);
+                    } else {
+                        assert(cids_drawn(v0.route, self.v@.route, p0, N_RANGES as int));
+                    }
+                }
+                r
             },
         }
     }

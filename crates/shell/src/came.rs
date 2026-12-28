@@ -90,8 +90,9 @@ pub proof fn lemma_turn_at(h: Seq<Ev>, u: Unit, at: (int, int))
         turn_at(h, at.0),
 {
     let rnd = if u is Datagram { u->Datagram_rnd } else { u->Pump_rnd };
+    crate::theorem::lemma_drew_took(h, u, at, rnd);
     let (p, p2) = choose|p: Seq<u8>, p2: Seq<u8>|
-        half_at(h, at.0, false, p) && #[trigger] drawn_pool(p2, p) && rnd == crate::io::rand_of(p2);
+        half_at(h, at.0, false, p) && #[trigger] rest_kept(p2, p) && rnd == crate::io::rand_of(p2);
     assert(half_at(h, at.0, false, p));
 }
 
