@@ -1597,6 +1597,8 @@ mod crates/shell/src/lib.rs pub moves ;
 mod crates/shell/src/lib.rs pub assembly ;
 mod crates/shell/src/lib.rs pub shut_owes ;
 mod crates/shell/src/lib.rs pub rest_credit ;
+mod crates/shell/src/lib.rs pub still ;
+mod crates/shell/src/lib.rs pub shut_silent ;
 mod crates/shell/src/lib.rs pub uses_rest ;
 mod crates/shell/src/lib.rs pub uses_hs ;
 mod crates/shell/src/lib.rs pub drain_told ;
