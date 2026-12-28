@@ -23,3 +23,19 @@ Read, not started. What `path_ok` asks of the act that a run writes, and what st
 - `to == was` (item 4) is `road == current_path` at every view. Row mm-path-backoff has a run in which the two differ (the challenge's wait by
   a round trip that grew), so item 4 waits for that row.
 - Cheapest step: `to != x` and "right after a packet", for a unit whose last opened packet moves a connection (`pathed::follows`).
+
+## The merge of cl-recpaths (bf845598b) and cl-pathfix (04c587117) into this branch
+
+For the integrator: these two and cl-acts2 meet in places that none of them saw alone. What was decided, `master.rs` as it is.
+
+1. **A split can move the connection at a packet's end** (cl-pathfix: the active path loses a shared client ID and no unused one is left,
+   `Connection::none_robbed`). cl-acts2's record allowed a move past a packet's record only to the path the datagram came on. `rx_moved_ok`
+   now allows the move there whatever the target; a later migration of the same packet is folded into the one event
+   (`rx_late`, `lemma_after_late_again`). `note_peer_used` no longer claims that the active path stays.
+2. **Each accepted PATH_RESPONSE notes its path again** (`path::hist_after`). cl-recpaths M3 noted only a newly usable path;
+   cl-pathfix's `master::last_valid` counts a validation once more. The statement wins (RFC 9000 §8.2.3, §9.3.2); the test is turned
+   round (`a_second_validation_takes_the_last_validated_place`).
+3. **`home_ids` of the zero-length ID**: cl-acts2 had made `hist_open` speak of tied IDs alone; it says again that any ID given once
+   stays with a path that sends with it (`conn/hist.rs`), which `lemma_home_paths` needs. `home_ids` itself is not narrowed.
+4. Test `only_the_first_path_datagram_is_small`: the late answer validates the path now (cl-recpaths M1), so it asks the wait of the
+   time before the answer. Whether the wait itself can go is open (row late-answer-waits, with mm-past-full).
