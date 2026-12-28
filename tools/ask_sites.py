@@ -1,7 +1,7 @@
 """Allocation-report check of the byte meter (row mem-ask-sites, docs/areas/cl-memturn.md).
 Usage: python3 -I tools/ask_sites.py ROOT [--print]
 
-byteq::budget::Budget::asked counts the bytes a fn reports with `ask` or `ask_slots`. Verus proves the sum over calls, and
+byteq::budget::Budget::asked counts the bytes a fn reports with `ask`, `ask_slots` or `room`. Verus proves the sum over calls, and
 cannot see a buffer made with no report. An exec fn's contract speaks of the bytes if its ensures names `asked()` or `owed(`.
 In such a fn each step that may allocate must have its report:
   - a std call that allocates: vec!, with_capacity, Box::new, to_vec, slice_to_vec, clone, extend_from_slice, reserve, append,
@@ -10,7 +10,8 @@ In such a fn each step that may allocate must have its report:
     that takes the Budget and says nothing of the bytes needs no rule: its caller's clause does not prove.)
 A call of a constructor that takes a `Room` (byteq::room::copy_in, box_in, quic::mem::exact_copy_in) needs no rule: Verus asks for the
 Room, which only `Budget::room` makes, of at least the buffer's size. The rule is on the constructor: at most one step that may allocate.
-A report is an `ask` or `ask_slots` in the innermost block around the step (its `proof` block included), and answers for one step,
+A parser that takes a lent `Meter` (Budget::lend) counts its own copies, so the lend is its report.
+A report is an `ask`, `ask_slots`, `room` or `lend` in the innermost block around the step (its `proof` block included), and answers for one step,
 or for k with `ask(bud, k * ..)`; `CapVec::new(0)` asks for none. The size it gives is for review: the message names the fn, not the number. An unsettled call counts for every fn it may mean.
 It says nothing of a push: a Vec that a push makes grow is NOT found (its name is CapVec::push's too, and this script has no types;
 docs/rca/2026-12-25-a-push-that-grows.md). Those pushes are on the list the verified crates/textgate keeps (asks.rs).
@@ -26,7 +27,7 @@ import rust_names  # noqa: E402
 CLAUSE = re.compile(r'\basked\s*\(\s*\)|\bowed\s*\(\s*\*')
 STD = re.compile(r'\bvec!\s*[\[(]|\b(?:with_capacity|slice_to_vec)\s*(?:::<[^>]*>)?\s*\(|\bBox\s*::\s*new\s*\(|'
                  r'\.\s*(?:to_vec|clone|extend_from_slice|reserve|reserve_exact|append|collect|resize|into_boxed_slice)\s*(?:::<[^>]*>)?\s*\(')
-ASK = re.compile(r'\b(?:Budget\s*::\s*)?(?:ask|ask_slots)\s*\((?:\s*\w+\s*,\s*(\d+)\s*\*)?')
+ASK = re.compile(r'(?:\b(?:Budget\s*::\s*)?(?:ask|ask_slots)|\bBudget\s*::\s*room|\.\s*room|\.\s*lend|\bLive\s*::\s*lend)\s*\((?:\s*\w+\s*,\s*(\d+)\s*\*)?')
 NONE = re.compile(r'new\s*\(\s*0\s*\)')
 GHOST_STMT = re.compile(r'\blet\s+(?:ghost|tracked)\b|\bassert(?:_\w+)?\b\s*(?:forall\b|\(|!)|\bassume\b|\b(?:reveal|hide)\s*\(|\bbroadcast\s+use\b')
 SPEC = re.compile(r'\b(?:invariant|invariant_except_break|ensures|decreases)\b')

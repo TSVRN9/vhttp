@@ -15,9 +15,6 @@ mod crates/byteq/src/lib.rs pub room ;
 mod crates/byteq/src/lib.rs pub wipe ;
 attr crates/byteq/src/live.rs # [ cfg ( feature = "root" ) ]
 attr crates/byteq/src/queue.rs # [ cfg ( feature = "test-support" ) ]
-ask crates/crypto/src/bignum.rs vec
-ask crates/crypto/src/bignum.rs vec
-ask crates/crypto/src/bignum.rs vec
 attr crates/crypto/src/bignum.rs # [ cfg ( test ) ]
 mod crates/crypto/src/bignum.rs tests {
 ask crates/crypto/src/bignum.rs vec
@@ -43,24 +40,8 @@ ask crates/crypto/src/ecdsa.rs to_vec
 attr crates/crypto/src/ecdsa.rs # [ cfg ( test ) ]
 attr crates/crypto/src/ecdsa.rs # [ path = "../tests/vecdata/mod.rs" ]
 mod crates/crypto/src/ecdsa.rs vecdata ;
-ask crates/crypto/src/gcm.rs vec
-ask crates/crypto/src/gcm.rs vec
 attr crates/crypto/src/gcm.rs # [ cfg ( test ) ]
 mod crates/crypto/src/gcm.rs tests {
-ask crates/crypto/src/gcm_sel.rs Vec
-ask crates/crypto/src/gcm_sel.rs with_capacity
-ask crates/crypto/src/gcm_sel.rs push
-ask crates/crypto/src/gcm_sel.rs Vec
-ask crates/crypto/src/gcm_sel.rs with_capacity
-ask crates/crypto/src/gcm_sel.rs push
-ask crates/crypto/src/gcm_sel.rs vec
-ask crates/crypto/src/gcm_sel.rs Vec
-ask crates/crypto/src/gcm_sel.rs with_capacity
-ask crates/crypto/src/gcm_sel.rs push
-ask crates/crypto/src/gcm_sel.rs push
-ask crates/crypto/src/gcm_sel.rs vec
-ask crates/crypto/src/hkdf.rs vec
-ask crates/crypto/src/hkdf.rs vec
 attr crates/crypto/src/lib.rs # ! [ cfg_attr ( not ( verus_keep_ghost ) , feature ( register_tool ) ) ]
 attr crates/crypto/src/lib.rs # [ cfg ( not ( target_pointer_width = "64" ) ) ]
 mod crates/crypto/src/lib.rs pub aes ;
@@ -101,12 +82,6 @@ mod crates/crypto/src/p256_group/mod.rs grid_assoc_d ;
 mod crates/crypto/src/p256_group/mod.rs pub(..) group ;
 mod crates/crypto/src/p256_group/mod.rs order ;
 mod crates/crypto/src/p256_group/mod.rs chain ;
-ask crates/crypto/src/rsa.rs vec
-ask crates/crypto/src/rsa.rs vec
-ask crates/crypto/src/rsa.rs vec
-ask crates/crypto/src/rsa.rs vec
-ask crates/crypto/src/rsa.rs vec
-ask crates/crypto/src/rsa.rs vec
 attr crates/crypto/src/rsa.rs # [ cfg ( test ) ]
 attr crates/crypto/src/rsa.rs # [ path = "../tests/vecdata/mod.rs" ]
 mod crates/crypto/src/rsa.rs vecdata ;
@@ -579,8 +554,6 @@ ask crates/quic/src/admission.rs Vec
 ask crates/quic/src/admission.rs with_capacity
 ask crates/quic/src/admission.rs Vec
 ask crates/quic/src/admission.rs with_capacity
-ask crates/quic/src/admission.rs Vec
-ask crates/quic/src/admission.rs with_capacity
 attr crates/quic/src/admission.rs # [ cfg ( test ) ]
 mod crates/quic/src/admission.rs mac_eq_test {
 attr crates/quic/src/aead.rs # [ cfg_attr ( feature = "test-support" , derive ( PartialEq , Eq ) ) ]
@@ -845,7 +818,6 @@ ask crates/quic/src/frame.rs clone
 ask crates/quic/src/frame.rs clone
 ask crates/quic/src/frame.rs clone
 ask crates/quic/src/frame.rs clone
-ask crates/quic/src/frame.rs slice_to_vec
 ask crates/quic/src/frame.rs push
 attr crates/quic/src/frame.rs # [ cfg ( feature = "test-support" ) ]
 debug crates/quic/src/frame.rs for Frame
@@ -865,7 +837,6 @@ attr crates/quic/src/header.rs # [ cfg_attr ( feature = "test-support" , derive 
 debug crates/quic/src/header.rs enum LongType
 attr crates/quic/src/header.rs # [ cfg_attr ( feature = "test-support" , derive ( Debug , PartialEq , Eq ) ) ]
 debug crates/quic/src/header.rs enum Header
-ask crates/quic/src/header.rs slice_to_vec
 ask crates/quic/src/header.rs extend_from_slice
 ask crates/quic/src/header.rs push
 ask crates/quic/src/header.rs push
@@ -875,7 +846,6 @@ ask crates/quic/src/header.rs push
 ask crates/quic/src/header.rs push
 ask crates/quic/src/header.rs push
 ask crates/quic/src/header.rs push
-ask crates/quic/src/hp.rs slice_to_vec
 ask crates/quic/src/hp.rs slice_to_vec
 attr crates/quic/src/lib.rs # ! [ cfg_attr ( not ( verus_keep_ghost ) , feature ( register_tool ) ) ]
 mod crates/quic/src/lib.rs pub ack ;
@@ -1005,11 +975,6 @@ debug crates/quic/src/payload.rs enum PacketKind
 ask crates/quic/src/payload.rs CapVec
 ask crates/quic/src/payload.rs CapVec
 ask crates/quic/src/payload.rs CapVec
-ask crates/quic/src/pkt_ct.rs Vec
-ask crates/quic/src/pkt_ct.rs with_capacity
-ask crates/quic/src/pkt_ct.rs push
-ask crates/quic/src/pkt_ct.rs push
-ask crates/quic/src/pkt_ct.rs push
 ask crates/quic/src/pn.rs extend_from_slice
 ask crates/quic/src/protect.rs extend_from_slice
 attr crates/quic/src/protect.rs # [ cfg_attr ( feature = "test-support" , derive ( PartialEq , Eq ) ) ]
@@ -1700,8 +1665,6 @@ mod crates/tls/src/ch_parser.rs pub ext ;
 mod crates/tls/src/ch_parser.rs pub field ;
 mod crates/tls/src/ch_parser.rs pub out ;
 mod crates/tls/src/ch_parser.rs pub raw ;
-ask crates/tls/src/ch_parser/ext.rs vec
-ask crates/tls/src/ch_parser/kept.rs CapVec
 ask crates/tls/src/client_hello.rs slice_to_vec
 attr crates/tls/src/client_hello.rs # [ cfg_attr ( feature = "test-support" , derive ( Debug , PartialEq , Eq ) ) ]
 debug crates/tls/src/client_hello.rs struct ClientHello
@@ -1725,7 +1688,6 @@ attr crates/tls/src/flight.rs # [ cfg_attr ( feature = "test-support" , derive (
 attr crates/tls/src/flight.rs # [ cfg_attr ( feature = "test-support" , derive ( PartialEq , Eq ) ) ]
 attr crates/tls/src/flight.rs # [ cfg ( feature = "test-support" ) ]
 debug crates/tls/src/flight.rs for TlsEvent
-ask crates/tls/src/hkdf_label.rs vec
 ask crates/tls/src/hs_exec.rs CapVec
 attr crates/tls/src/hs_exec.rs # [ cfg ( test ) ]
 mod crates/tls/src/hs_exec.rs ct_eq32_test {
@@ -1782,8 +1744,6 @@ ask crates/tls/src/schedule.rs CapVec
 ask crates/tls/src/server_msgs.rs extend_from_slice
 ask crates/tls/src/server_msgs.rs push
 ask crates/tls/src/server_msgs.rs push
-ask crates/tls/src/sign.rs CapVec
-ask crates/tls/src/sign.rs CapVec
 mod crates/wire/src/lib.rs pub rfcq ;
 mod crates/wire/src/lib.rs pub varint ;
 mod crates/wire/src/varint.rs derived_specs {
