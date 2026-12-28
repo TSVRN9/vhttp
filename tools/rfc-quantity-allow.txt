@@ -15,10 +15,10 @@
 # Each reason cites `RFC N §x`. A ratchet: ALLOW_DIGEST in tools/rfc_quantity.py pins these lines (--print-digest
 # allowlist), so any change needs that constant changed in the same diff. Stale lines (vouching for nothing) fail.
 root	quic::crypto_allowed_err	383916213e57d5dcc3ae92c259aa7548e193d3289aee3565a2c7e476a06641c0
-root	quic::recv_allowed_err	3897050699cfb37057d737c5b366aaa51215da989858531f7566feb80914adaa
+root	quic::recv_allowed_err	2d5caa6398c6b48b7b71d53fa166033cf91692a897de766489ac23566bcd27c6
 root	quic::allowed_tp_err	c0f201f42bd311415a9c7da3c66a4158a4e4f17e6db522125ad2dca56c115068
 root	quic::allowed_tp_err_from	6722730745e2930de107605b7703ebc0d2681b527400d294f2f02ddef9bb1317
-root	h3::line_allowed_err	b93b19503cc654cdce8b7abd5fa3840403cce5777f7e57d917a40b3806a0ecd6
+root	h3::line_allowed_err	323179b9dc72332894d913404b07db9e134ecf83f092332db7f91934d57724a4
 root	h3::connect_allowed_err	3efa9a0031e2a703a0c36c708938406327004bad5aea873251cdaa2a1ac337cb
 root	h3::request_allowed_err	1885c8a4eada3fb93ba02f999bc99916861599fcdcd79f2f0c5efd552694b4a2
 root	h3::allowed_uni_err	cf481c4ac16f04b66d8b511a3a99eea42b064ae6ccd289736c3482549c38bbf0
@@ -204,12 +204,12 @@ name	h3::allowed_rest_err	h3::rfc_hdr	n	the HEADERS payload bytes still to come 
 name	h3::allowed_rest_err	h3::rfc_hdr	q	the HEADERS payload bytes already received; with the next n bytes they are the whole payload (RFC 9114 §7.2.2)
 name	h3::allowed_rest_err	h3::rfc_hdr	e	the error rfc_headers reports for the whole payload (RFC 9204 §4.5, RFC 9114 §4.1.2)
 name	h3::allowed_rest_err	h3::rfc_hdr	ev	the head or trailers event rfc_headers yields for the whole payload (RFC 9114 §4.1)
-root	h3::allowed_req_err	8b769bf30bea4c4289956c4ee8b7c78e36c8f7db9cd5883006dc9e87d418faa4
-root	h3::allowed_rest_err	05486dd4228e48fa92432f52bef2a8b1c6fbaeb3b5ea9ce90bdff37e6898474b
-root	h3::allowed_hdr_err	4ae31039f1de99bde1464d721917d6cd6b31bb9765fa7e3745f31af67415aacf
+root	h3::allowed_req_err	51b4ed258f4f3a21e9320d727d99ac55fe6e12de6e30783f982e8db2a6f27d1d
+root	h3::allowed_rest_err	b94d9d47fa22635de5b4d0b95faa4126f16dd223ab38a79db077ce5a4e4eb342
+root	h3::allowed_hdr_err	43fcd72d65627cfbfe69dbe1fe10676f3a89690a1abc2f16f6c3ca0dad6edf98
 call	h3::allowed_section_err	h3::allowed_section_err	h3::rfc_decode_field_section_bounded	the HEADERS payload's field section decoded under the field section size limit: a prefix and field line representations (RFC 9204 §4.5), a reference beyond the Required Insert Count refused (RFC 9204 §2.2.3), the decoded size bounded (RFC 9114 §4.2.2)
 name	h3::allowed_section_err	h3::allowed_section_err	e	the error the section decoder reports at finish, compared with the one the RFC decode of the same payload reports (RFC 9204 §4.5, RFC 9114 §4.2.2)
-root	h3::allowed_section_err	0f8008b2e52c913dfe582f74d93fa4c2408ea8dd1a02d70b28c3b19065be7b05
+root	h3::allowed_section_err	37c5c20be62c7dcbcfe60917612d8d6899f1c403392e6987cae2dd8b38e9ddba
 call	h3::allowed_uni_err	h3::allowed_uni_err	h3::rfc_uni_stream	the peer unidirectional stream's events and connection error for its bytes and FIN, RFC 9114 §6.2's stream types, §6.2.1's control stream and §7.2's frames and RFC 9204 §4.2's encoder and decoder streams as the uni spec transcribes them
 name	h3::allowed_uni_err	h3::allowed_uni_err	e	the error code the caller reports, compared with the one the uni spec reports for the same bytes and FIN (RFC 9114 §6.2.1, §7.2.4, RFC 9204 §4.2)
 call	quic::stream_check_allowed_err	quic::stream_check_allowed_err	quic::rfc_stream_frame_check	the direction, creation and limit table of RFC 9000 §19.4, §19.5, §19.8, §19.10, §19.13 and §4.6 over the frame's stream ID, each row cited at its site; its reads are the frame's stream ID and the IDs we opened and the limits we sent (StreamIds), which RFC 9000 §4.6 and §2.1 name
@@ -243,7 +243,7 @@ call	quictls::allowed_qs_key_changes_err	quictls::v_tls_unconsumed	tls::spec_rea
 call	quictls::allowed_qs_key_changes_err	quictls::v_tls_unconsumed	quictls::v_past_received	some position p >= end of level k's CRYPTO stream arrived in a CRYPTO frame: SpecConn::v_crypto_received is CryptoStream::received, rfc_received over hist, the frames inserted, so a record of inputs and not a running summary: data that extends past end in that flow (RFC 9001 §4.1.3)
 name	quictls::allowed_qs_key_changes_err	quictls::v_tls_unconsumed	s.tls	TLS's handshake state, read only through spec_reader, TLS's reader at that level (RFC 9001 §4.1.3)
 name	quictls::allowed_qs_key_changes_err	quictls::v_tls_unconsumed	l	the encryption level whose data is checked, Level::Initial or Level::Handshake as allowed_qs_key_changes_err passes it, naming the level v_fed_spec counts (RFC 9001 §4.1.3)
-root	quictls::allowed_qs_tp_err	7b5b3da4e6dc978189a91fae28a29b9f482d887ae1d2cce4a0f2a902860a06a0
+root	quictls::allowed_qs_tp_err	40461949a3e9a95fc91d4aba43c8e6c6ae4ad02fab8b91206d7e4506182539c8
 pin	quictls::allowed_qs_tp_err	quic::conn_step_accept
 pin	quictls::allowed_qs_tp_err	quic::lemma_tp_err_allowed
 call	quictls::allowed_qs_tp_err	quictls::allowed_qs_tp_err	quic::allowed_tp_err	allowed_tp_err is itself a root predicate, its reads vouched under root quic::allowed_tp_err: the client's transport parameters b do not parse, refusable with TRANSPORT_PARAMETER_ERROR (RFC 9000 §7.4, §18.2)

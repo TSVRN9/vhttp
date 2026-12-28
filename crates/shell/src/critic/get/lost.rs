@@ -384,6 +384,7 @@ proof fn lemma_quiet_must_close(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act
     }
 }
 
+#[verifier::spinoff_prover]
 proof fn lemma_quiet_unspent(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, b: Seq<Act>)
     requires
         quieted(a, b),
