@@ -83,7 +83,7 @@ proof fn lemma_chain_as(old: SpecServer, c: ConnId, now: u64, new: SpecServer, c
 
 /// Any unit, of a slot there before and after.
 #[verifier::spinoff_prover]
-proof fn lemma_unit_as(old: SpecServer, u: Unit, new: SpecServer, c: ConnId)
+pub proof fn lemma_unit_as(old: SpecServer, u: Unit, new: SpecServer, c: ConnId)
     requires
         unit_ok(old, u, new),
         old.hist.is_prefix_of(new.hist),
