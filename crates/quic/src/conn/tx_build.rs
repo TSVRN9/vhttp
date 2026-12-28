@@ -3306,8 +3306,6 @@ impl Connection {
         ensures
             Connection::closing_polled(o, m, now, r),
     {
-        hide(Connection::close_tx);
-        hide(Connection::close_out);
         reveal(Connection::path_rules);
         reveal(Connection::tx_frame);
         Connection::lemma_close_tx_from(o, c, r);

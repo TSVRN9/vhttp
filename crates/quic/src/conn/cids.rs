@@ -1776,6 +1776,51 @@ impl Connection {
         proof { lemma_walk_end(i as nat, c_path_walk(), 1 + c_rw_path()); }
     }
 
+    /// `rewrite_stale`'s walks (split for the rlimit): the active path first, then the others. `r`: the active path got
+    /// another CID.
+    #[verifier::spinoff_prover]
+    fn walk_stale(&mut self, rand: &[u8; RAND_LEN], Tracked(bud): Tracked<&mut Budget>) -> (moved: bool)
+        requires
+            old(bud).n() >= c_rw_stale(),
+            old(self).wf_rest(),
+            old(self).dcids_weak(),
+        ensures
+            final(bud).asked() <= old(bud).asked() + 4 * m_cid() + 640,
+            old(bud).n() - final(bud).n() <= c_rw_stale(),
+            final(self).spin == old(self).spin,
+            final(self).wf_rest(),
+            final(self).dcids_weak(),
+            final(self).paths.ids() == old(self).paths.ids(),
+            forall|k: int| 0 <= k < final(self).paths.ids().len() ==> final(self).not_stale(#[trigger] final(self).paths.ids()[k]),
+            final(self).phase_spec() is Closing ==> final(self).lc == old(self).lc,
+            final(self).close_spec() == old(self).close_spec() && final(self).closes() == old(self).closes(),
+            final(self).lc == old(self).lc || final(self).phase_spec() is Closed && final(self).stranded(),
+            old(self).not_stale(old(self).paths.active_spec()) ==> final(self).lc == old(self).lc,
+            Connection::n9_kept(*old(self), *final(self)),
+            Connection::rs_kept(*old(self), *final(self)),
+            final(self).amp_grew(*old(self)),
+            final(self).frames_kept(*old(self)),
+            Connection::streams_cut(*old(self), *final(self)),
+            Connection::rx_quiet(*old(self), *final(self)),
+            Connection::crx_kept(*old(self), *final(self)),
+    {
+        proof {
+            assert(self.paths.wf() && self.peer_cids.wf()) by { reveal(parts::wf_parts); }
+            self.paths.lemma_wf();
+        }
+        let mut a = self.paths.active();
+        let moved = self.is_stale(a, Tracked(bud));
+        if moved {
+            a = self.rewrite_active(a, Tracked(bud));
+        }
+        let ghost s1 = *self;
+        self.rewrite_all(a, Tracked(bud));
+        proof {
+            Connection::lemma_rx_quiet_trans(*old(self), s1, *self);
+        }
+        moved
+    }
+
     /// After `on_new_cid`: every path holding a retired CID (§5.1.2 "MUST stop using") gets another,
     /// the active path first. Runs after every `Ok`: a used non-current CID can be retired while
     /// `current()` stays put.
@@ -1807,20 +1852,7 @@ impl Connection {
             Connection::rx_quiet(*old(self), *final(self)),
             Connection::crx_kept(*old(self), *final(self)),
     {
-        proof {
-            assert(self.paths.wf() && self.peer_cids.wf()) by { reveal(parts::wf_parts); }
-            self.paths.lemma_wf();
-        }
-        let mut a = self.paths.active();
-        let moved = self.is_stale(a, Tracked(bud));
-        if moved {
-            a = self.rewrite_active(a, Tracked(bud));
-        }
-        let ghost s1 = *self;
-        self.rewrite_all(a, Tracked(bud));
-        proof {
-            Connection::lemma_rx_quiet_trans(*old(self), s1, *self);
-        }
+        let moved = self.walk_stale(rand, Tracked(bud));
         let ghost c0 = *self;
         // E4: a new CID on the active path redraws the spin bit.
         if moved {
@@ -3505,6 +3537,7 @@ impl Connection {
             // The CRYPTO context's set update (`on_data_acked_b`), one sending-part worker call (L-QS-1).
             old(bud).n() - final(bud).n() <= c_ack_part(),
     {
+        hide(Connection::rx_measure);
         proof { reveal(parts::wf_parts); }
         proof {
             Connection::lemma_report_held(*old(self), k, frame_of_desc(*d));

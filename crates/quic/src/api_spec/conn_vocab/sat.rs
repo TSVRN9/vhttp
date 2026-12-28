@@ -2944,6 +2944,7 @@ proof fn lemma_sat_send_step(o: SpecConn, n: SpecConn)
     ensures
         conn_step_poll_transmit(o, n, 0, Some(sat_ping())),
 {
+    hide(v_transmit_ok);
     lemma_sat_ping_told(o, n);
     super::unfold::lemma_unfold_v_peer_ids(o);
     super::unfold::lemma_unfold_v_peer_ids(n);
@@ -3602,7 +3603,6 @@ proof fn lemma_sat_released_terms(w: SatOpen, p: SatOpenParts)
         forall|k: PacketKind| #[trigger] w.zs.v_rs_term(k) == w.zr.v_rs_term(k),
 {
     lemma_sat_open_limits(w, p);
-    crate::api_spec::ld_run::lemma_sat_ld();
 }
 
 /// The release leaves the timers as late as they were.

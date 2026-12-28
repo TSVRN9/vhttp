@@ -1072,6 +1072,7 @@ fn range_w(
         old(bud).n() - final(bud).n() <= c_st_range() + x_rec(0),
         final(bud).asked() <= old(bud).asked() + 2 * node_bytes::<SentRecord>(),
 {
+    hide(mark_first);
     let ghost v = rec.v();
     let ghost e0 = st.ents();
     proof {
