@@ -15,6 +15,7 @@ use crate::stay_sent::windows_fit;
 use crate::theorem::*;
 use quic::api::recovery::BURST;
 use quic::datagram::SpecOutPacket;
+use quic::frame::SpecFrame;
 
 verus! {
 
@@ -87,9 +88,14 @@ proof fn lemma_let_hushed(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, at:
         crate::hushed::hushed(h, a, ps),
 {
     let (now, to) = (ev_now(h[at]), ev_peer(h[at]));
-    assert forall|j: int, i: int| 0 <= j < ps.len() && 0 <= i < ps[j].frames.len() && (#[trigger] ps[j].frames[i]) is Stream implies !told_first(h, a, ps[j].frames[i]) by {
+    assert forall|j: int, i: int| 0 <= j < ps.len() && 0 <= i < ps[j].frames.len() implies crate::hushed::says_new(h, a, #[trigger] ps[j].frames[i]) by {
         assert(packet_allowed(h, cfg, l, a, now, to, ps, gens_at(gens, j), j));
         assert(frame_ok(h, cfg, l, a, sent_before(h, a, now, to, ps, j, i), ps[j].kind, ps[j].pn, to, ps[j].frames[i]));
+        if let SpecFrame::ResetStream { stream_id, final_size, .. } = ps[j].frames[i] {
+            if crate::hushed::through_told(h, a, stream_id, final_size as nat) {
+                crate::cut_let::lemma_told_through(h, a, sent_before(h, a, now, to, ps, j, i), stream_id, final_size as nat);
+            }
+        }
     }
     reveal(crate::hushed::hushed);
 }

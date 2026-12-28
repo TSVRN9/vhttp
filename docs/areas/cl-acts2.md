@@ -19,9 +19,8 @@ phase-srv-int already. `acts-lives` asks both `still_up` (in `act_ok`) and `refu
 
 Both had moved the same functions. `rewrite_ids`/`rewrite_walk` stay split, with phase-srv-int's spin fix (no redraw); `units_g/dgram.rs` is theirs. What the merge changed in proofs:
 
-- `frame_ok` gained reasons for RESET_STREAM there, so `act_ok::frame_left` (in `acts_left`) now leaves them too: no H3_REQUEST_REJECTED after a reply, and, of a
-  code read in the request, that it is one to give up the answer (`reset_reasons`). Both are row mm-reset-through. `acts_left` still asks less than the
-  `acts_allowed` it stands for.
+- `frame_ok` gained reasons for RESET_STREAM there, which `act_ok::frame_left` (in `acts_left`) left too. Both are proved since: no H3_REQUEST_REJECTED after
+  a reply (`resets_unreplied`), and a code read in the request is one to give up the answer (`h3s_whyread::gives_up`, `aborted::answer_given_up`).
 - RFC 9000 §3.5 lets us choose the code of the RESET_STREAM that answers a STOP_SENDING. phase-srv-int answers H3_REQUEST_REJECTED with
   H3_REQUEST_CANCELLED, so `h3s_whyread::heard_reason` and `aborted::abort_let` now say the echoed code (`stop_echoed`, `echoes_stop`).
 - `rec_room_for` (no new packet while a probe is owed) made `road_early::lemma_early_crypto_gone` ask that probes are sent out; `home_crypto` has it from the run.

@@ -306,7 +306,8 @@ impl Connection {
 
     /// A datagram of every PATH frame owed on `q` fits: a DCID to send it under, a record slot, the 1-RTT space, and 1200
     /// bytes, or where §8.1's budget is less the packet's own (at the longest packet number), within the budget, the
-    /// congestion window and the burst limit. A path that failed its MTU check takes only the 1200 (§14.2).
+    /// congestion window and the burst limit. A path that failed its MTU check takes only the 1200 (§14.2), and so does one
+    /// something was sent on: its first datagram alone may be less (docs/rca/2026-12-28-late-path-response.md).
     pub open(super) spec fn path_fits(&self, q: PathId) -> bool {
         match self.rs_view() {
             Some(v) => {
@@ -318,6 +319,7 @@ impl Connection {
                     room >= 1200
                 } else {
                     &&& !self.paths.mtu_failed_spec(q)
+                    &&& crate::amp::sent_sum(self.paths.amp_trace(q)) == 0
                     &&& self.path_packet_len(q, 4) <= self.paths.budget_spec(q)
                     &&& self.path_packet_len(q, 4) <= room
                 }
@@ -366,6 +368,7 @@ impl Connection {
                 &&& padded == (self.paths.budget_spec(q) >= 1200)
                 &&& !padded ==> self.path_packet_len(q, n as nat) <= self.paths.budget_spec(q)
                 &&& self.paths.mtu_failed_spec(q) ==> padded
+                &&& !padded ==> self.sent_at(q) == 0
                 &&& self.path_room(q, padded, n as nat)
             },
             old(bud).n() - final(bud).n() <= c_paths(),
@@ -437,9 +440,11 @@ impl Connection {
             let padded = b >= MIN_INITIAL_DATAGRAM as u64;
             let frames: usize = resp + (if chal { 1 } else { 0 });
             let len = 1 + dlen + pn_len as usize + 9 * frames + AEAD_TAG_LEN;
+            // Only the path's first datagram may be less than 1200 bytes: the client may have answered a challenge that went there
+            // too late for us, and count the address as validated (docs/rca/2026-12-28-late-path-response.md).
             // P17: a failed path is Validated, so `padded` holds there short of 2^64 bytes sent. Nothing
             // in `wf` says so, hence the guard.
-            if !padded && (len as u64 > b || self.paths.mtu_failed(q)) {
+            if !padded && (len as u64 > b || self.paths.mtu_failed(q) || !self.paths.unsent(q)) {
                 continue;
             }
             proof {
@@ -927,6 +932,7 @@ impl Connection {
             out_packet_wf(w, s0.sent(PacketKind::OneRtt).largest_acked_spec()),
             out_datagram_len(d) <= MAX_DATAGRAM,
             s0.paths.budget_spec(d.path) >= 1200 ==> out_datagram_len(d) == 1200,
+            s0.paths.budget_spec(d.path) >= 1200 || s0.sent_at(d.path) == 0,
             self.sent(PacketKind::OneRtt).next_pn_spec() == w.pn + 1,
             forall|k: PacketKind| !(k is OneRtt) ==> #[trigger] self.sent(k).next_pn_spec() == s0.sent(k).next_pn_spec(),
             self.sent(PacketKind::OneRtt).largest_acked_spec() == s0.sent(PacketKind::OneRtt).largest_acked_spec(),
@@ -1139,6 +1145,7 @@ impl Connection {
             expand == (old(self).paths.budget_spec(q) >= 1200),
             !expand ==> old(self).path_packet_len(q, pn_len as nat) <= old(self).paths.budget_spec(q),
             old(self).paths.mtu_failed_spec(q) ==> expand,
+            !expand ==> old(self).sent_at(q) == 0,
             old(self).path_room(q, expand, pn_len as nat),
             old(bud).n() >= c_tx_com(),
         ensures
@@ -3230,7 +3237,7 @@ impl Connection {
             r matches Some(d) ==> (o.mtu_failed_at(d@.path) ==> mtu_failed_frames(d@)),
             r matches Some(d) ==> final(self).responses_echoed(o, d@),
             r matches Some(d) ==> o.challenges_recorded(d@),
-            r matches Some(d) ==> path_expanded(d@, o.budget_at(d@.path)),
+            r matches Some(d) ==> path_expanded(d@, o.budget_at(d@.path), o.sent_at(d@.path)),
             r matches Some(d) ==> final(self).dcid_unshared(d@),
             n0 < u64::MAX && o.timers_later(n0) ==> final(self).timers_later(n0),
             final(self).phase_spec() is Open ==> n0 <= final(self).now_spec(),
@@ -3758,7 +3765,7 @@ impl Connection {
             // §8.2.1: challenge data is what was drawn for the path.
             r matches Some(d) ==> old(self).challenges_recorded(d@),
             // P13.
-            r matches Some(d) ==> path_expanded(d@, old(self).budget_at(d@.path)),
+            r matches Some(d) ==> path_expanded(d@, old(self).budget_at(d@.path), old(self).sent_at(d@.path)),
             // P14.
             r matches Some(d) ==> final(self).dcid_unshared(d@),
             // MC-18: silent, but for want of a packet number.

@@ -1801,6 +1801,21 @@ impl Paths {
         }
     }
 
+    /// Nothing was sent on path `id` yet; asked while §8.1 limits what may.
+    pub fn unsent(&self, id: PathId) -> (b: bool)
+        requires
+            self.wf(),
+            self.has(id),
+        ensures
+            self.budget_spec(id) < u64::MAX ==> b == (sent_sum(self.amp_trace(id)) == 0),
+    {
+        let i = self.find(id);
+        proof {
+            assert(path_wf(self.paths@[i as int]));
+        }
+        self.paths.index(i).amp.unsent()
+    }
+
     /// How many bytes may be sent on path `id` now.
     pub fn budget(&self, id: PathId) -> (b: u64)
         requires

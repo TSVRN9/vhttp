@@ -149,6 +149,26 @@ proof fn lemma_own_of_stays(b: Seq<u8>, d: Seq<u8>, f0: bool, f1: bool)
     }
 }
 
+/// What h3 answers itself by the bytes of a stream, ended or not (the second case of `h3_refused::rfc_h3_abort`), has a status.
+pub proof fn lemma_answered_status(b: Seq<u8>, fin: bool)
+    ensures
+        !no_internal(rfc_request_stream(b, fin).0) || rfc_request_stream(b, fin).1 == Some(ReqError::HeadTooLarge) ==> rfc_own_status(b) is Some,
+{
+    let r = rfc_request_stream(b, fin);
+    crate::api_spec::h3_heads::lemma_heads_first(b, Phase::AwaitHeaders, Seq::empty(), fin);
+    lemma_too_large_none(b, fin);
+    if !no_internal(r.0) {
+        let i = choose|i: int| 0 <= i < r.0.len() && internal_head(#[trigger] r.0[i]);
+        assert(r.0[i] is Head);
+        assert(i == 0);
+    }
+    if !no_internal(r.0) || r.1 == Some(ReqError::HeadTooLarge) {
+        reveal(rfc_own_status);
+        lemma_own_of_stays(b, Seq::empty(), fin, false);
+        assert(b + Seq::<u8>::empty() =~= b);
+    }
+}
+
 /// The status h3 answers with stays the one it is as more bytes arrive.
 pub proof fn lemma_own_status_stays(b: Seq<u8>, d: Seq<u8>)
     ensures

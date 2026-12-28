@@ -13,6 +13,7 @@ use super::conn_paths::conn_paths_within;
 #[cfg(verus_keep_ghost)]
 use super::path_by::path_held;
 use super::path_heard::{lemma_grew_quiet, path_ev_ok, path_frames, frame_out, paths_heard, paths_sent, paths_step, tr, tr_grew, why_ok};
+use super::hs_home::{hs_fed, lemma_hs_still, lemma_hs_took, lemma_hs_trans};
 use super::path_run::{lemma_asked, run_may, starts_kept, val_may, val_run};
 use super::pipe_step::pipe_mid;
 use super::p4d_pipe::pipe_receive_rx;
@@ -86,6 +87,8 @@ pub open spec fn conn_fed(a: SpecConn, b: SpecConn, path: Option<PathId>, n: nat
     &&& !(a.v_phase_spec() is Open) ==> forall|i: PathId| #[trigger] b.paths.paths.has(i) ==> a.paths.paths.has(i)
     // a closing connection owes its close again only to bytes that came on a path it has (RFC 9000 §10.2.1)
     &&& n == 0 || !(path matches Some(p) && b.paths.paths.has(p)) ==> crate::conn::conn_owed_kept(a, b)
+    // a Handshake packet came on the handshake's path, which stays (RFC 9000 §8.1, §9)
+    &&& hs_fed(a, b)
 }
 
 /// What backs `e` from `n` on backs it in the whole log.
@@ -149,13 +152,14 @@ pub proof fn lemma_fed_kept(a: SpecConn, b: SpecConn, path: Option<PathId>, n: n
         b.out_log == a.out_log,
         b.rx_log == a.rx_log,
         b.paths.paths == a.paths.paths,
-        b.v_phase_spec() is Open ==> a.v_phase_spec() is Open,
+        b.v_phase_spec() is Open ==> a.v_phase_spec() is Open && b.hs.hs_path == a.hs.hs_path,
         crate::conn::conn_owed_kept(a, b),
         n == 0 || !(path matches Some(p) && b.paths.paths.has(p)),
     ensures
         conn_fed(a, b, path, n),
 {
     super::echoes::lemma_echoes_kept(a, b);
+    lemma_hs_still(a, b);
     assert(super::conn_counted::counted_fed(a, b, path, n)) by {
         reveal(super::conn_counted::counted_fed);
     }
@@ -217,6 +221,10 @@ pub proof fn lemma_fed_trans(a: SpecConn, b: SpecConn, c: SpecConn, path: Option
     reveal(conn_fed);
     lemma_chals_trans(a, b, c);
     super::echoes::lemma_echoes_trans(a, b, c);
+    assert(hs_fed(a, c)) by {
+        reveal(super::echoes::echoes_fed);
+        lemma_hs_trans(a, b, c);
+    }
     let (p, q, r) = (a.paths.paths, b.paths.paths, c.paths.paths);
     let (la, lb, lc) = (a.rx_log, b.rx_log, c.rx_log);
     assert((c.v_phase_spec() is Open ==> b.v_phase_spec() is Open) && (b.v_phase_spec() is Open ==> a.v_phase_spec() is Open)) by {
@@ -298,6 +306,7 @@ pub proof fn lemma_fed_timeout(a: SpecConn, b: SpecConn, now: u64, rand: Seq<u8>
         conn_fed(a, b, None, 0),
 {
     super::echoes::lemma_echoes_quiet(a, b);
+    lemma_hs_still(a, b);
     reveal(conn_fed);
     reveal(crate::conn::conn_rec_kept);
     reveal(paths_step);
@@ -419,6 +428,7 @@ proof fn lemma_fed_heard(a: SpecConn, b: SpecConn, len: usize, error: Option<(u6
         super::conn_paths::conn_paths_within(a, b, cx.path),
         super::conn_paths::conn_paths_fresh(a, b),
         super::echoes::echoes_fed(a, b),
+        b.hs.hs_path == a.hs.hs_path,
         len == 0 || !a.v_has_path(cx.path) ==> crate::conn::conn_owed_kept(a, b),
         b.v_phase_spec() is Open && b.paths.paths.has(cx.path) && !a.paths.paths.has(cx.path) ==> b.rx_log.len() > a.rx_log.len(),
         !(a.v_phase_spec() is Open) ==> b.paths.paths.ids() == a.paths.paths.ids(),
@@ -430,6 +440,7 @@ proof fn lemma_fed_heard(a: SpecConn, b: SpecConn, len: usize, error: Option<(u6
     let (la, lb) = (a.rx_log, b.rx_log);
     crate::rfc_conn::lemma_took_held(a, b, cx.path, len, now, cx.packets, error, took);
     crate::rfc_conn::lemma_took_rx(a, b, cx.path, len, now, cx.packets, error, took);
+    lemma_hs_took(a, b, cx.path, len, now, cx.packets, error, took);
     assert forall|i: PathId, m: int| tr(p, i).len() <= m < tr(q, i).len() implies !of_send(#[trigger] tr(q, i)[m]) && backed(
         lb.skip(la.len() as int),
         i,
@@ -597,7 +608,7 @@ pub open spec fn close_polled(a: SpecConn, b: SpecConn, r: Option<SpecOutDatagra
 
 /// One poll's step: nothing was received, what went is in the log, the datagram's path has its PATH frames and its bytes, what it answered is owed no more, and no path came or went.
 pub open spec fn conn_polled(a: SpecConn, b: SpecConn, r: Option<SpecOutDatagram>, now: u64) -> bool {
-    super::echoes::echoes_out(a, b, r) && close_polled(a, b, r) && (b.v_phase_spec() is Open ==> a.v_phase_spec() is Open) && b.rx_log == a.rx_log && b.out_log == (match r {
+    super::echoes::echoes_out(a, b, r) && close_polled(a, b, r) && (b.v_phase_spec() is Open ==> a.v_phase_spec() is Open) && b.hs.hs_path == a.hs.hs_path && b.rx_log == a.rx_log && b.out_log == (match r {
         Some(d) => a.out_log.push(d),
         None => a.out_log,
     }) && super::conn_paths::conn_paths_kept(a, b) && paths_sent(a.paths.paths, b.paths.paths, r, now)
