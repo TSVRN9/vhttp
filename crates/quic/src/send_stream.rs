@@ -755,6 +755,24 @@ fn resend_len(r: u64, m: u64) -> (k: Option<u64>)
     }
 }
 
+//= https://www.rfc-editor.org/rfc/rfc9114#section-4.1.1
+//# Servers MUST NOT use the H3_REQUEST_REJECTED error code for requests
+//# that were partially or fully processed.
+//
+//= https://www.rfc-editor.org/rfc/rfc9000#section-3.5
+//# An endpoint SHOULD copy the error
+//# code from the STOP_SENDING frame to the RESET_STREAM frame it sends,
+//# but it can use any application error code.
+/// The code we reset a stream with when the peer stops it with `c`: its own, but H3_REQUEST_CANCELLED for H3_REQUEST_REJECTED,
+/// which would tell it that a request we answered was not processed (docs/rca/2026-12-28-rejected-echoed.md).
+pub open spec fn echo_code(c: u64) -> u64 {
+    if c == h3::codes::H3_REQUEST_REJECTED {
+        h3::codes::H3_REQUEST_CANCELLED
+    } else {
+        c
+    }
+}
+
 /// `poll_data` sends new data only while the acked and lost sets hold fewer ranges than this in all. A throttle on new
 /// data only, not the bound: the bound is `wf`'s, from piece edges (D10 (d)).
 pub const MAX_SEND_RANGES: usize = 64;
@@ -3105,7 +3123,7 @@ impl SendStream {
     //# An endpoint that receives a STOP_SENDING frame
     //# MUST send a RESET_STREAM frame if the stream is in the "Ready" or
     //# "Send" state.
-    /// The peer's STOP_SENDING with `code`: reset at once, copying the code, in Ready, Send and
+    /// The peer's STOP_SENDING with `code`: reset at once with `echo_code(code)`, in Ready, Send and
     /// Data Sent alike; with whether it was fresh, the reset's cost.
     pub fn on_stop_sending(&mut self, code: u64) -> (r: (bool, Ghost<nat>))
         requires
@@ -3126,8 +3144,8 @@ impl SendStream {
             r.0 == (old(self).state() is Ready || old(self).state() is Send
                 || old(self).state() is DataSent),
             r.0 ==> final(self).state() is ResetSent && final(self).reset_spec() == Some(
-                (code, old(self).sent_end_spec()),
-            ) && final(self).pending_reset_spec() == Some((code, old(self).sent_end_spec()))
+                (echo_code(code), old(self).sent_end_spec()),
+            ) && final(self).pending_reset_spec() == Some((echo_code(code), old(self).sent_end_spec()))
                 && final(self).buffered_spec() == 0,
             r.0 ==> final(self).flight_spec() == Set::<(u64, u64)>::empty(),
             r.0 ==> final(self).ranges_held() == 0 && final(self).td_nodes() == old(self).ranges_held()
@@ -3137,7 +3155,7 @@ impl SendStream {
             // The old queue's buffers freed (`reset_w`), charged on the frame path (9b2 Task 10d).
             r.1@ <= c_sfree(),
     {
-        let (fresh, Ghost(c)) = self.reset_w(code);
+        let (fresh, Ghost(c)) = self.reset_w(if code == h3::codes::H3_REQUEST_REJECTED { h3::codes::H3_REQUEST_CANCELLED } else { code });
         (fresh, Ghost(c))
     }
 
@@ -4697,8 +4715,8 @@ impl SendStream {
             r == (old(self).state() is Ready || old(self).state() is Send
                 || old(self).state() is DataSent),
             r ==> final(self).state() is ResetSent && final(self).reset_spec() == Some(
-                (code, old(self).sent_end_spec()),
-            ) && final(self).pending_reset_spec() == Some((code, old(self).sent_end_spec()))
+                (echo_code(code), old(self).sent_end_spec()),
+            ) && final(self).pending_reset_spec() == Some((echo_code(code), old(self).sent_end_spec()))
                 && final(self).buffered_spec() == 0,
             r ==> final(self).flight_spec() == Set::<(u64, u64)>::empty(),
             r ==> final(self).ranges_held() == 0 && final(self).td_nodes() == old(self).ranges_held()
@@ -4709,7 +4727,7 @@ impl SendStream {
             old(bud).n() - final(bud).n() <= c_sfree(),
             final(bud).asked() <= old(bud).asked(),
     {
-        self.reset_w_b(code, Tracked(bud))
+        self.reset_w_b(if code == h3::codes::H3_REQUEST_REJECTED { h3::codes::H3_REQUEST_CANCELLED } else { code }, Tracked(bud))
     }
 
     fn close_slots_b(&mut self, b: u64, Tracked(bud): Tracked<&mut Budget>) -> (r: usize)

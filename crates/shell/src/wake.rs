@@ -72,6 +72,14 @@ pub open spec fn slept_ok(s: SpecServer, slept: Option<Option<u64>>) -> bool {
     }
 }
 
+/// The converse of `slept_ok`: a turn from `s` did not wait (`slept` is `None`) only with a datagram held, something backlogged or a
+/// timer due at the clock it had. So a server with none of the three cannot take turn upon turn without waiting (row
+/// `rt4-turns-free`). It bounds no number of turns: what stays backlogged, or falls due again, is not counted.
+#[verifier::opaque]
+pub open spec fn unslept_why(s: SpecServer, held: bool, slept: Option<Option<u64>>) -> bool {
+    slept is None ==> held || s.backlog.len() > 0 || timer_due(s, s.last_now)
+}
+
 /// Every timer but the ACKs' is later than `now`: the connection's and the key phase's (RFC 9001 §6.5's previous keys).
 pub open spec fn all_later(q: SpecQuicServer, now: u64) -> bool {
     &&& q.v_conn_spec().v_timers_later(now)

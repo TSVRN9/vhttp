@@ -359,8 +359,9 @@ pub proof fn lemma_cut_read(c0: SpecConn, v: SpecH3Server, fs: Seq<SpecFrame>, k
             assert(evs[i] == all[i]);
             crate::streams::lemma_stop_count_has(all, i, 3);
             let c = conn_rst(v.conn, 3)->0;
-            assert(frame_set(fs).contains(SpecFrame::StopSending { stream_id: 3, error_code: c.0 }));
-            assert(fs.contains(SpecFrame::StopSending { stream_id: 3, error_code: c.0 }));
+            assert(crate::streams::stop_echoed(frame_set(fs), 3, c.0));
+            let e = choose|e: u64| #[trigger] frame_set(fs).contains(SpecFrame::StopSending { stream_id: 3, error_code: e }) && c.0 == crate::send_stream::echo_code(e);
+            assert(fs.contains(SpecFrame::StopSending { stream_id: 3, error_code: e }));
         }
     }
 }

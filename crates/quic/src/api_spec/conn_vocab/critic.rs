@@ -283,11 +283,12 @@ pub proof fn lemma_retire_left_out_rejects(p: PeerCids, p2: PeerCids, limit: u64
     }
 }
 
-/// A STOP_SENDING that leaves our sending part running, or resets it with another code (RFC 9000 §3.5): refused.
+/// A STOP_SENDING that leaves our sending part running, or resets it with another code than `echo_code` of the peer's
+/// (RFC 9000 §3.5, RFC 9114 §4.1.1): refused.
 pub proof fn lemma_stop_ignored_rejects(s: Streams, s2: Streams, id: u64, code: u64)
     requires
         s.tx_part(id) matches Some(p) && p.state() is Send || id % 4 == 0 && s.tx_part(id) is None && !s.ids_spec().peer_created_spec(id),
-        s2.reset_code(id) != Some(code),
+        s2.reset_code(id) != Some(crate::send_stream::echo_code(code)),
     ensures
         !crate::conn::streams_move(s, SpecFrame::StopSending { stream_id: id, error_code: code }, s2),
 {

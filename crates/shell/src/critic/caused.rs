@@ -24,11 +24,32 @@ pub proof fn lemma_uncaused_rejects(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, 
         !sent_by_life(ls, at),
         !versions_told(h, at),
         !retry_made(h, cfg, at),
+        !close_made(h, cfg, ls, at),
         !reset_answers(h, cfg, at),
     ensures
         !accounts_proved(h, cfg, ls),
 {
     assert(!sent_for(h, cfg, ls, at));
+}
+
+/// So is a refusing close without a reason: no token of ours gone stale, no stop asked, and room (MM-91's near case: a
+/// server that turns away whom it likes).
+pub proof fn lemma_close_without_reason_rejects(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, at: int)
+    requires
+        0 <= at < h.len(),
+        h[at] is Sent,
+        !sent_by_life(ls, at),
+        !versions_told(h, at),
+        !retry_made(h, cfg, at),
+        !reset_answers(h, cfg, at),
+        !(token_in(h, cfg, at - 1) is Stale),
+        !stopped(h, at - 1),
+        !crowded(h, cfg, ls, at - 1),
+    ensures
+        !accounts_proved(h, cfg, ls),
+{
+    reveal(close_made);
+    lemma_uncaused_rejects(h, cfg, ls, at);
 }
 
 /// So is a Retry to an ID that a connection had given its client, and that is still in use.
@@ -57,6 +78,7 @@ pub proof fn lemma_retry_to_first_rejects(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<L
         !reset_answers(h, cfg, at),
         0 <= j < ls.len(),
         names_first(h, cfg, ls[j], at - 1, dcid_retried(h, at)),
+        !close_made(h, cfg, ls, at),
     ensures
         !accounts_proved(h, cfg, ls),
 {
@@ -155,6 +177,8 @@ pub proof fn lemma_retry_names_another_rejects(h: Seq<Ev>, cfg: SpecConfig, ls: 
     ensures
         !accounts_proved(h, cfg, ls),
 {
+    reveal(close_made);
+    lemma_retry_no_close(h, cfg, at, initial_of(ev_data(h[at - 1]))->Some_0.1, c, t, dcid_retried(h, at));
     assert(!retry_first(h, cfg, ls, at));
 }
 
@@ -173,6 +197,10 @@ pub proof fn lemma_retries_of_one_id_rejects(h: Seq<Ev>, cfg: SpecConfig, ls: Se
         !accounts(h, cfg, ls),
 {
     reveal(retry_once);
+    reveal(close_made);
+    let (dcid, scid, _) = initial_of(ev_data(h[at - 1]))->Some_0;
+    let t = choose|t: Seq<u8>| ev_data(h[at]) == #[trigger] rfc_retry_packet(scid, c, t, dcid);
+    lemma_retry_no_close(h, cfg, at, scid, c, t, dcid);
     assert(!retry_first(h, cfg, ls, at));
 }
 
@@ -189,6 +217,10 @@ pub proof fn lemma_retry_to_a_new_ones_id_rejects(h: Seq<Ev>, cfg: SpecConfig, l
         !accounts(h, cfg, ls),
 {
     reveal(retry_once);
+    reveal(close_made);
+    let (dcid, scid, _) = initial_of(ev_data(h[at - 1]))->Some_0;
+    let t = choose|t: Seq<u8>| ev_data(h[at]) == #[trigger] rfc_retry_packet(scid, c, t, dcid);
+    lemma_retry_no_close(h, cfg, at, scid, c, t, dcid);
     assert(!retry_first(h, cfg, ls, at));
 }
 
@@ -198,7 +230,7 @@ proof fn lemma_retry_whole(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, at: int)
         sent_for(h, cfg, ls, at),
         retry_first(h, cfg, ls, at),
     ensures
-        sent_by_life(ls, at) || versions_told(h, at) || retry_ok(h, cfg, ls, at) || stateless_reset(h, cfg, ls, at),
+        sent_by_life(ls, at) || versions_told(h, at) || retry_ok(h, cfg, ls, at) || close_made(h, cfg, ls, at) || stateless_reset(h, cfg, ls, at),
 {
 }
 
@@ -355,6 +387,7 @@ pub proof fn lemma_retry_unlawful_rejects(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<L
         !sent_by_life(ls, at),
         !versions_told(h, at),
         !retry_ok(h, cfg, ls, at),
+        !close_made(h, cfg, ls, at),
         !stateless_reset(h, cfg, ls, at),
     ensures
         !accounts(h, cfg, ls),
