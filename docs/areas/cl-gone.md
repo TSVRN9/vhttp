@@ -33,7 +33,11 @@ Branch `phase-cl-gone`, on `phase-cl-acts2`.
     `CRYPTO_BUFFER_EXCEEDED`, a `may_close` error, after a flight that used the allowance). RFC 9000 §8.1 says "can consider", so the server
     may hold it; to meet the statement it has to validate the path there.
 - An end by a packet that came behind another of its datagram (needs `woven::whole_one` of cl-quits), or in the first datagram of all, or for what TLS made of it.
-- `told_retire`, a reset token, numbers used up, a path that failed.
+- `told_retire`, a reset token, numbers used up, a path that failed. Read off the code, none of these proved:
+  - a reset token: the server drains for three PTOs (`quic/src/conn/app.rs`, `drain_on_reset`), so a drop after an `Act::Reset` should be provable
+    from `end_at`; `gone_kept` and `gone_took` leave every `token_came` aside, and would have to leave only the unreset ones.
+  - a failed path at one address: the server still sends PATH_CHALLENGE on the handshake's path to probe the MTU (`conn/cids.rs`,
+    `needs_mtu_probe`), so "one address, never asked" is not free.
 - **Several addresses** (row mm-rec-paths). Needed of `cl-recpaths`: its `paths_rtt::lemma_paths_told` (step 4 of docs/areas/cl-recpaths.md), that is
   `paths_told(a, s, m)` at every view of an open slot, so that `rtt(h, cfg, l, a, x)` has the `smoothed` and `var` of the recovery path of each
   address `x`; and, of row mm-path-act, that `current_path(h, cfg, l, a)` is the address of quic's active path. From these `home_pto::lemma_pto_is`
