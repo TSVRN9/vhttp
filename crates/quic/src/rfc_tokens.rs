@@ -283,6 +283,69 @@ pub proof fn lemma_held_given(v: SpecConn, t: Seq<u8>) -> (r: (int, int, u64, Se
     (i, j, s, e[k].1@)
 }
 
+/// Frame `j` of packet `i` received gave the ID `c`, as number `s`, with the token `t`; a datagram went under it, we sent no RETIRE_CONNECTION_ID for
+/// it, and no frame acted on for certain (`whole_log`) told us to.
+pub open spec fn held_by(v: SpecConn, i: int, j: int, s: u64, c: Seq<u8>, t: Seq<u8>) -> bool {
+    &&& 0 <= i < v.rx_log.len() && 0 <= j < v.rx_log[i].p.frames.len()
+    &&& v.rx_log[i].p.frames[j] matches SpecFrame::NewConnectionId { seq, cid, reset_token, .. } && seq == s && cid == c && reset_token == t
+    &&& gone_under(v.out_log, c)
+    &&& !log_frames(v.out_log).contains(SpecFrame::RetireConnectionId(s))
+    &&& forall|x: int, y: int|
+        0 <= x < whole_log(v).len() && 0 <= y < whole_log(v)[x].p.frames.len() ==> frame_retires_below(#[trigger] whole_log(v)[x].p.frames[y], s)
+}
+
+//= https://www.rfc-editor.org/rfc/rfc9000#section-10.3.1
+//# An endpoint MUST NOT check for any stateless reset tokens associated
+//# with connection IDs it has not used or for connection IDs that have
+//# been retired.
+/// The connection `v`, which has ended, had `t` for the token of such an ID when it did. All of it is of its logs, which stay.
+#[verifier::opaque]
+pub open spec fn held_told(v: SpecConn, t: Seq<u8>) -> bool {
+    exists|i: int, j: int, s: u64, c: Seq<u8>| #[trigger] held_by(v, i, j, s, c, t)
+}
+
+/// A connection that has ended looks for no other token.
+pub proof fn lemma_held_told(v: SpecConn, t: Seq<u8>)
+    requires
+        tokens_given(v),
+        v.cids.peer_cids.wf(),
+        used_sent(v),
+        v.v_reset_matches(t),
+        !(v.v_phase_spec() is Open),
+    ensures
+        held_told(v, t),
+{
+    let (i, j, s, c) = lemma_held_given(v, t);
+    assert(held_by(v, i, j, s, c, t));
+    reveal(held_told);
+}
+
+/// It says so as long as its logs stay.
+pub proof fn lemma_held_still(o: SpecConn, n: SpecConn, t: Seq<u8>)
+    requires
+        held_told(o, t),
+        !(o.v_phase_spec() is Open),
+        !(n.v_phase_spec() is Open),
+        n.rx_log == o.rx_log,
+        n.out_log == o.out_log,
+    ensures
+        held_told(n, t),
+{
+    reveal(held_told);
+    let (i, j, s, c) = choose|i: int, j: int, s: u64, c: Seq<u8>| #[trigger] held_by(o, i, j, s, c, t);
+    assert(whole_log(n) == whole_log(o));
+    assert(held_by(n, i, j, s, c, t));
+}
+
+/// The token of an ID that nothing was sent with is none that is held.
+pub proof fn lemma_held_unused_rejects(v: SpecConn, i: int, j: int, s: u64, c: Seq<u8>, t: Seq<u8>)
+    requires
+        !gone_under(v.out_log, c),
+    ensures
+        !held_by(v, i, j, s, c, t),
+{
+}
+
 /// A step that processes no packet.
 pub proof fn lemma_tokens_kept(o: SpecConn, n: SpecConn)
     requires

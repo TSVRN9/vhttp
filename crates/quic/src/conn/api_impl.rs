@@ -385,6 +385,10 @@ impl ConnApi for Connection {
             }
             if o.reset_matches(tail@) {
                 crate::rfc_tokens::lemma_matched_told(o.view_spec(), tail@);
+                if o.phase_spec() is Closing {
+                    crate::rfc_tokens::lemma_held_told(o.view_spec(), tail@);
+                    crate::rfc_tokens::lemma_held_still(o.view_spec(), self.view_spec(), tail@);
+                }
             }
         }
         proof { lemma_step_on_reset_candidate(o, *self, tail, now); self.lemma_conn_peer_inv(); self.lemma_rx_ok(); crate::api_spec::acks::lemma_kept_pns(o.view_spec(), self.view_spec()); crate::api_spec::owed::lemma_debts_kept(o.view_spec(), self.view_spec()); lemma_op_tied(o.view_spec(), self.view_spec()); lemma_told_kept(o.view_spec(), self.view_spec()); lemma_numbered_kept(o.view_spec(), self.view_spec()); lemma_hs_kept(o.view_spec(), self.view_spec()); super::api_lemmas::lemma_held_op(o, *self); }
