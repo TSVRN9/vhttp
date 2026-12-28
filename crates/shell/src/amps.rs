@@ -1459,7 +1459,7 @@ proof fn lemma_unit_still(old: SpecServer, u: Unit, new: SpecServer, c: ConnId)
     match u {
         Unit::Datagram { d, from, now, rnd } => {
             assert(dispatch_ok(old, d, from, now, rnd, new));
-            match route_spec(old.route, d) {
+            match shell_route(old, d, from) {
                 SpecRoute::Reset(e) if e == c => {
                     let tail = d.subrange(d.len() - 16, d.len() as int);
                     let ev = choose|ev: Seq<AppEvent>| #[trigger] quictls::api::qs_reset_step(a, tail, now, b, ev);
@@ -1591,7 +1591,7 @@ proof fn lemma_unit_amp(h: Seq<Ev>, cfg: SpecConfig, old: SpecServer, u: Unit, n
             reveal(unit_at);
             reveal(moved_next);
         }
-        match route_spec(old.route, d) {
+        match shell_route(old, d, from) {
             SpecRoute::Existing(c) if old.slots.contains_key(c) && delivered(old, c, d, from, now, rnd, new) => {
                 lemma_delivered_amp(h, cfg, old, u, new, w, w2, c);
             },

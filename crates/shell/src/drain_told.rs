@@ -97,7 +97,7 @@ proof fn lemma_unit_as(old: SpecServer, u: Unit, new: SpecServer, c: ConnId)
     match u {
         Unit::Datagram { d, from, now, rnd } => {
             assert(dispatch_ok(old, d, from, now, rnd, new));
-            match route_spec(old.route, d) {
+            match shell_route(old, d, from) {
                 SpecRoute::Existing(e) => {
                     if e == c && delivered(old, c, d, from, now, rnd, new) {
                         let (path, ev) = choose|path: PathId, ev: Seq<AppEvent>|

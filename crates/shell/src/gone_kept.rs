@@ -147,7 +147,7 @@ proof fn lemma_datagram_ended(old: SpecServer, d: Seq<u8>, from: Addr, now: u64,
         deaf(old.slots[c].q.log, new.slots[c].q.log),
 {
     let (p, q) = (old.slots[c].q, new.slots[c].q);
-    match route_spec(old.route, d) {
+    match shell_route(old, d, from) {
         SpecRoute::Existing(e) => {
             assert(e == c && delivered(old, c, d, from, now, rnd, new));
             let (path, ev) = choose|path: PathId, ev: Seq<AppEvent>|
