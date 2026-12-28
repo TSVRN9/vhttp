@@ -1001,8 +1001,7 @@ proof fn lemma_decode_le_max(b: Seq<u8>)
     ensures
         rfc_varint_decode(b) matches Some((_, x)) ==> x <= VARINT_MAX,
 {
-    theorem_matches_rfc(b);
-    lemma_parse_bound::<false>(b);
+    lemma_decode_bounds(b);
 }
 
 /// Setting a valid integer keeps `peer_tp_wf`.
@@ -1786,8 +1785,8 @@ fn put_tp_entry(id: u64, v: &[u8], out: &mut Vec<u8>, Ghost(rest): Ghost<Seq<u8>
         spec_tp_entry(id, v@).len() == 2 + v.len(),
 {
     proof {
-        lemma_serialize_bytes::<true>(id);
-        lemma_serialize_bytes::<true>(v.len() as u64);
+        lemma_serialize_bytes(id);
+        lemma_serialize_bytes(v.len() as u64);
     }
     put_varint(id, out);
     put_varint(v.len() as u64, out);
@@ -1809,8 +1808,8 @@ fn put_tp_int(id: u64, x: u64, out: &mut Vec<u8>, Ghost(rest): Ghost<Seq<u8>>)
     let n = varint_len(x);
     proof {
         theorem_serialize_matches_rfc(x);
-        lemma_serialize_bytes::<true>(id);
-        lemma_serialize_bytes::<true>(n as u64);
+        lemma_serialize_bytes(id);
+        lemma_serialize_bytes(n as u64);
     }
     put_varint(id, out);
     put_varint(n as u64, out);
@@ -1987,8 +1986,8 @@ fn put_tp_entry_c(
         old(bud).n() - final(bud).n() <= 16 + v.len(),
 {
     proof {
-        lemma_serialize_bytes::<true>(id);
-        lemma_serialize_bytes::<true>(v.len() as u64);
+        lemma_serialize_bytes(id);
+        lemma_serialize_bytes(v.len() as u64);
     }
     put_varint_c(id, out, Tracked(bud));
     put_varint_c(v.len() as u64, out, Tracked(bud));
@@ -2028,8 +2027,8 @@ fn put_tp_int_c(
     let n = varint_len(x);
     proof {
         theorem_serialize_matches_rfc(x);
-        lemma_serialize_bytes::<true>(id);
-        lemma_serialize_bytes::<true>(n as u64);
+        lemma_serialize_bytes(id);
+        lemma_serialize_bytes(n as u64);
     }
     put_varint_c(id, out, Tracked(bud));
     put_varint_c(n as u64, out, Tracked(bud));

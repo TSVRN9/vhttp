@@ -214,8 +214,7 @@ pub proof fn lemma_ctrl_varints(v: h3::api_spec::h3_view::SpecH3)
     assert forall|i: int| 0 <= i < g.len() implies #[trigger] g[i] <= VARINT_MAX by {
         let b = spec_varint(g[i]);
         assert(rfc_frame_payload(FRAME_GOAWAY, b) == Ok::<SpecFrame, u64>(SpecFrame::Goaway(g[i])));
-        theorem_matches_rfc(b);
-        lemma_parse_bound::<false>(b);
+        lemma_decode_bounds(b);
     }
 }
 

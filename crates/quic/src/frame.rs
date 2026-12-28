@@ -3,7 +3,6 @@
 //! server never sends one and treats receiving one as PROTOCOL_VIOLATION.
 // Used only in ghost code, which a plain `cargo build` erases.
 #[allow(unused_imports)]
-use vest_lib::core::spec::*;
 use vstd::prelude::*;
 use vstd::slice::{slice_subrange, slice_to_vec};
 use wire::varint::*;
@@ -1045,7 +1044,7 @@ proof fn lemma_body_roundtrip_a(f: SpecFrame, rest: Seq<u8>)
         SpecFrame::Ack(a) => {
             let ty = spec_ack_type(a);
             theorem_ack_roundtrip(a, rest);
-            lemma_serialize_bytes::<true>(ty);
+            lemma_serialize_bytes(ty);
             assert(spec_ack_bytes(a).skip(1) =~= spec_ack_body(a));
         },
         _ => {},

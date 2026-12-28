@@ -31,7 +31,7 @@ pub proof fn lemma_vlen(v: u64)
     ensures
         1 <= spec_varint(v).len() <= 8,
 {
-    lemma_serialize_bytes::<true>(v);
+    lemma_serialize_bytes(v);
 }
 
 /// `put_varint_c` at the codec's rate: at most 8 units, so at most 8 per byte written.

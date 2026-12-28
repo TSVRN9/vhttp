@@ -3,7 +3,6 @@
 //! has already read.
 // Used only in ghost code, which a plain `cargo build` erases.
 #[allow(unused_imports)]
-use vest_lib::core::spec::*;
 use vstd::prelude::*;
 use vstd::slice::slice_subrange;
 use wire::varint::*;
@@ -567,8 +566,7 @@ pub(crate) proof fn lemma_decoded_bounded()
     assert forall|s: Seq<u8>| (#[trigger] rfc_varint_decode(s)) is Some implies rfc_varint_decode(
         s,
     ).unwrap().1 <= VARINT_MAX by {
-        theorem_matches_rfc(s);
-        lemma_parse_bound::<false>(s);
+        lemma_decode_bounds(s);
     }
 }
 
@@ -696,7 +694,7 @@ proof fn lemma_ack_type_byte(a: SpecAck)
         spec_ack_bytes(a).skip(1) == spec_ack_body(a),
 {
     let ty = spec_ack_type(a);
-    lemma_serialize_bytes::<true>(ty);
+    lemma_serialize_bytes(ty);
     assert(spec_varint(ty) =~= seq![ty as u8]);
     assert(spec_ack_bytes(a).skip(1) =~= spec_ack_body(a));
 }
@@ -739,8 +737,7 @@ pub(crate) fn varint_at(b: &[u8], off: usize) -> (r: (Option<(usize, u64)>, Ghos
     let t = slice_subrange(b, off, b.len());
     proof {
         assert(t@ =~= b@.skip(off as int));
-        theorem_matches_rfc(t@);
-        lemma_parse_bound::<false>(t@);
+        lemma_decode_bounds(t@);
     }
     parse_varint_w(t)
 }

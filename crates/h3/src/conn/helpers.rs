@@ -377,8 +377,8 @@ pub(crate) proof fn lemma_short_wire(l: Seq<u8>, n: u8, data: Seq<u8>, status: u
     hide(response_wire);
     let enc = seq![0u8, 0u8] + l;
     lemma_one_line_section(l, status);
-    lemma_serialize_bytes::<true>(FRAME_HEADERS);
-    lemma_serialize_bytes::<true>(n as u64);
+    lemma_serialize_bytes(FRAME_HEADERS);
+    lemma_serialize_bytes(n as u64);
     assert(spec_frame_bytes(FRAME_HEADERS, enc) + body_frames(Seq::empty()) =~= data);
     lemma_frame_bytes_roundtrip(FRAME_HEADERS, enc, Seq::empty());
     assert(spec_frame_bytes(FRAME_HEADERS, enc).add(Seq::empty()) =~= data);
@@ -643,12 +643,12 @@ pub(crate) proof fn lemma_preamble_bytes()
     let s = our_settings();
     assert(s.skip(1).skip(1) =~= Seq::<(u64, u64)>::empty());
     reveal_with_fuel(spec_pairs_bytes, 3);
-    lemma_serialize_bytes::<true>(SETTINGS_MAX_FIELD_SECTION_SIZE);
-    lemma_serialize_bytes::<true>(MAX_FIELD_SECTION_SIZE);
-    lemma_serialize_bytes::<true>(0x21u64);
-    lemma_serialize_bytes::<true>(0u64);
-    lemma_serialize_bytes::<true>(FRAME_SETTINGS);
-    lemma_serialize_bytes::<true>(7u64);
+    lemma_serialize_bytes(SETTINGS_MAX_FIELD_SECTION_SIZE);
+    lemma_serialize_bytes(MAX_FIELD_SECTION_SIZE);
+    lemma_serialize_bytes(0x21u64);
+    lemma_serialize_bytes(0u64);
+    lemma_serialize_bytes(FRAME_SETTINGS);
+    lemma_serialize_bytes(7u64);
     assert(spec_pairs_bytes(s) =~= spec_varint(SETTINGS_MAX_FIELD_SECTION_SIZE) + spec_varint(MAX_FIELD_SECTION_SIZE)
         + spec_varint(0x21u64) + spec_varint(0u64));
     assert(ctrl_preamble() =~= seq![0u8] + spec_frame_header_bytes(FRAME_SETTINGS, 7) + spec_pairs_bytes(s));

@@ -644,7 +644,7 @@ impl Connection {
             let f = Frame::HandshakeDone;
             let ghost sf1 = frames_view(fs@);
             proof {
-                wire::varint::lemma_serialize_bytes::<true>(crate::codes::FRAME_HANDSHAKE_DONE);
+                wire::varint::lemma_serialize_bytes(crate::codes::FRAME_HANDSHAKE_DONE);
                 assert(spec_frame_bytes(SpecFrame::HandshakeDone).len() == 1);
             }
             if try_place(f, left, fs, Ghost(PacketKind::OneRtt), Ghost(base), Ghost(room), Tracked(bud)) {

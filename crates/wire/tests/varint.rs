@@ -1,4 +1,3 @@
-use vest_lib::core::exec::{Parser, Prepare, SerializerExt};
 use wire::varint::*;
 
 // RFC 9000 Appendix A.1. A trailing 0xAA byte checks that it isn't consumed.
@@ -9,22 +8,25 @@ fn rfc_a1_samples() {
         (&[0x9d, 0x7f, 0x3e, 0x7d, 0xAA], 494_878_333, 4),
         (&[0x7b, 0xbd, 0xAA], 15_293, 2),
         (&[0x25, 0xAA], 37, 1),
-        (&[0x40, 0x25, 0xAA], 37, 2), // non-minimal, accepted by the lenient parser
+        (&[0x40, 0x25, 0xAA], 37, 2), // non-minimal, accepted (§16)
     ];
     for (bytes, v, n) in cases {
-        assert_eq!(QuicVarInt::<false>.parse(bytes).unwrap(), (*n, *v));
+        assert_eq!(parse_varint(bytes), Some((*n, *v)));
     }
 }
 
+// §16: the encoder writes the shortest form, so a value the peer padded comes back shorter.
 #[test]
-fn minimal_rejects_overlong() {
-    assert!(QuicVarInt::<true>.parse(&&[0x40u8, 0x25][..]).is_err());
+fn encodes_shortest() {
+    let mut out = Vec::new();
+    put_varint(37, &mut out);
+    assert_eq!(out, [0x25]);
 }
 
 #[test]
 fn rejects_truncated() {
     for b in [&[][..], &[0x40][..], &[0x80, 0, 0][..], &[0xc0, 0, 0, 0, 0, 0, 0][..]] {
-        assert!(QuicVarInt::<false>.parse(&b).is_err());
+        assert_eq!(parse_varint(b), None);
     }
 }
 
@@ -40,15 +42,16 @@ fn boundaries_roundtrip() {
         (1u64 << 30, 8),
         (VARINT_MAX, 8),
     ] {
-        let mut out = Vec::new();
-        QuicVarInt::<true>.serialize_with_vec(&v, &mut out);
-        assert_eq!(out.len(), len);
-        assert_eq!(QuicVarInt::<true>.parse(&out.as_slice()).unwrap(), (len, v));
+        let mut out = vec![0xAA];
+        put_varint(v, &mut out);
+        assert_eq!(out.len(), 1 + len);
+        assert_eq!(parse_varint(&out[1..]), Some((len, v)));
     }
 }
 
 #[test]
-fn prepare_rejects_out_of_range() {
-    assert!(QuicVarInt::<true>.prepare(&(VARINT_MAX + 1)).is_err());
-    assert_eq!(QuicVarInt::<true>.prepare(&VARINT_MAX).unwrap(), 8);
+fn lengths_match_table_4() {
+    for (v, len) in [(63, 1), (64, 2), (16384, 4), (1u64 << 30, 8), (VARINT_MAX, 8)] {
+        assert_eq!(varint_len(v), len);
+    }
 }

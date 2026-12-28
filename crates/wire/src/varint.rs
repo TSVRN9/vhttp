@@ -1,15 +1,7 @@
-//! QUIC variable-length integers (RFC 9000 §16): an RFC-transcribed spec, a Vest format, and
-//! proofs that the two agree.
-use vest_lib::combinators::mapped::spec::FnSpecMapper;
-use vest_lib::combinators::{Bind, Empty, Fixed, Mapped, Refined, Sum, U8};
-use vest_lib::core::{exec::*, proof::*, spec::*};
-use vest_lib::core::exec::serializer::PreSerializeErrorKind;
+//! QUIC variable-length integers (RFC 9000 §16): an RFC-transcribed decoding, the minimal encoding, a proof
+//! that the two are inverse, and the verified parser and writer.
 use byteq::budget::{tick, Budget};
 use vstd::prelude::*;
-// Used only in ghost code, which a plain `cargo build` erases.
-#[allow(unused_imports)]
-use Sum::{Inl as L, Inr as R};
-
 verus! {
 
 // =============================================================================
@@ -105,197 +97,39 @@ pub open spec fn rfc_varint_min_len(v: u64) -> nat {
     }
 }
 
-//= https://www.rfc-editor.org/rfc/rfc9000#section-16
-//# Values do not need to be encoded on the minimum number of bytes
-//# necessary, with the sole exception of the Frame Type field; see
-//# Section 12.4.
-//
-//= https://www.rfc-editor.org/rfc/rfc9000#section-12.4
-//# An endpoint MAY treat the
-//# receipt of a frame type that uses a longer encoding than necessary as
-//# a connection error of type PROTOCOL_VIOLATION.
-/// Rule 5: a varint is refused only when `b` ends before the length its first byte announces (RFC 9000 §16), or, where the
-/// shortest encoding is asked for (the Frame Type field, §12.4), when it is longer than that.
-pub open spec fn allowed_varint_err(b: Seq<u8>, minimal: bool, e: ParseError) -> bool {
-    match rfc_varint_decode(b) {
-        None => e.kind is UnexpectedEof,
-        Some((n, v)) => minimal && n != rfc_varint_min_len(v) && e.kind is NonCanonical,
-    }
-}
-
-//= https://www.rfc-editor.org/rfc/rfc9000#section-16
-//# | 11   | 8      | 62          | 0-4611686018427387903 |
-//
-//= https://www.rfc-editor.org/rfc/rfc9000#section-4.6
-//# If a max_streams transport parameter or a MAX_STREAMS frame is
-//# received with a value greater than 2^60, this would allow a maximum
-//# stream ID that cannot be expressed as a variable-length integer; see
-//# Section 16.  If either is received, the connection MUST be closed
-//# immediately with a connection error of type TRANSPORT_PARAMETER_ERROR
-//# if the offending value was received in a transport parameter or of
-//# type FRAME_ENCODING_ERROR if it was received in a frame; see
-//# Section 10.2.
-/// Rule 5: a value is refused for encoding only when no varint holds it: above 2^62 - 1 (RFC 9000 §16).
-pub open spec fn allowed_varint_value_err(v: u64, e: PreSerializeError) -> bool {
-    v > VARINT_MAX && e.kind is NotCompliant
-}
-
-/// `allowed_varint_err` is not vacuous: a complete varint is never refused where any length is taken.
-pub proof fn lemma_allowed_varint_err_rejects(b: Seq<u8>, e: ParseError)
-    requires
-        rfc_varint_decode(b) is Some,
-    ensures
-        !allowed_varint_err(b, false, e),
-{
-}
-
-/// `allowed_varint_value_err` is not vacuous: the largest varint is never refused.
-pub proof fn lemma_allowed_varint_value_err_rejects(e: PreSerializeError)
-    ensures
-        !allowed_varint_value_err(VARINT_MAX, e),
-{
-}
-
 // =============================================================================
-// Vest format
+// Encoding
 // =============================================================================
 
-/// The bytes after the first, refined by the minimal-encoding check.
-pub type QuicVarIntTrailing<const N: usize> = Refined<Fixed<N>, PredFnSpec<Seq<u8>>>;
-
-/// Selected by the first byte's 2-bit prefix: 0, 1, 3 or 7 trailing bytes.
-pub type QuicVarIntBody = Sum<
-    Empty,
-    Sum<QuicVarIntTrailing<1>, Sum<QuicVarIntTrailing<3>, QuicVarIntTrailing<7>>>,
->;
-
-pub type QuicVarIntBodyVal = Sum<(), Sum<Seq<u8>, Sum<Seq<u8>, Seq<u8>>>>;
-
-pub type QuicVarIntFmt = Mapped<
-    Bind<U8, spec_fn(u8) -> QuicVarIntBody>,
-    FnSpecMapper<(u8, QuicVarIntBodyVal), u64>,
->;
-
-/// The `N` bytes after first byte `b1`; when `MINIMAL`, the decoded value must be at least
-/// `min` (else a shorter encoding exists).
-pub open spec fn quic_varint_trailing<const N: usize, const MINIMAL: bool>(
-    b1: u8,
-    min: u64,
-) -> QuicVarIntTrailing<N> {
-    Refined(
-        Fixed::<N>,
-        |r: Seq<u8>| MINIMAL ==> rfc_varint_read_remaining((b1 & 0x3f) as u64, r) >= min,
-    )
-}
-
-/// `MINIMAL` rejects encodings longer than `rfc_varint_min_len` (needed for frame types,
-/// RFC 9000 §12.4). The serializer always emits the minimal encoding.
-pub open spec fn quic_varint_fmt<const MINIMAL: bool>() -> QuicVarIntFmt {
-    Mapped {
-        inner: Bind(
-            U8,
-            |b1: u8|
-                match b1 >> 6 {
-                    0 => L(Empty),
-                    1 => R(L(quic_varint_trailing::<1, MINIMAL>(b1, 64))),
-                    2 => R(R(L(quic_varint_trailing::<3, MINIMAL>(b1, 16384)))),
-                    _ => R(R(R(quic_varint_trailing::<7, MINIMAL>(b1, 0x4000_0000)))),
-                },
-        ),
-        mapper: (
-            |p: (u8, QuicVarIntBodyVal)|
-                match p {
-                    (b1, L(_)) => rfc_varint_read_remaining((b1 & 0x3f) as u64, seq![]),
-                    (b1, R(L(r))) => rfc_varint_read_remaining((b1 & 0x3f) as u64, r),
-                    (b1, R(R(L(r)))) => rfc_varint_read_remaining((b1 & 0x3f) as u64, r),
-                    (b1, R(R(R(r)))) => rfc_varint_read_remaining((b1 & 0x3f) as u64, r),
-                },
-            |v: u64|
-                if v <= 63 {
-                    (v as u8, L(()))
-                } else if v <= 16383 {
-                    ((0x40 | (v >> 8)) as u8, R(L(seq![v as u8])))
-                } else if v <= 0x3FFF_FFFF {
-                    (
-                        (0x80 | (v >> 24)) as u8,
-                        R(R(L(seq![(v >> 16) as u8, (v >> 8) as u8, v as u8]))),
-                    )
-                } else if v <= VARINT_MAX {
-                    (
-                        (0xC0 | (v >> 56)) as u8,
-                        R(
-                            R(
-                                R(
-                                    seq![
-                                        (v >> 48) as u8,
-                                        (v >> 40) as u8,
-                                        (v >> 32) as u8,
-                                        (v >> 24) as u8,
-                                        (v >> 16) as u8,
-                                        (v >> 8) as u8,
-                                        v as u8,
-                                    ],
-                                ),
-                            ),
-                        ),
-                    )
-                } else {
-                    // No encoding exists; prefix 00 with a trailing-bytes payload is inconsistent,
-                    // so `consistent(v) <==> v <= VARINT_MAX`.
-                    (0u8, R(R(R(seq![]))))
-                },
-        ),
+//= https://www.rfc-editor.org/rfc/rfc9000#section-16
+//# The QUIC variable-length integer encoding reserves the two most
+//# significant bits of the first byte to encode the base-2 logarithm of
+//# the integer encoding length in bytes.  The integer value is encoded
+//# on the remaining bits, in network byte order.
+/// The minimal encoding of `v`. A value above `VARINT_MAX` has none; the single zero byte makes the fn total, and no
+/// theorem reads it.
+#[verifier::opaque]
+pub open spec fn spec_varint(v: u64) -> Seq<u8> {
+    if v <= 63 {
+        seq![v as u8]
+    } else if v <= 16383 {
+        seq![(0x40 | (v >> 8)) as u8, v as u8]
+    } else if v <= 0x3FFF_FFFF {
+        seq![(0x80 | (v >> 24)) as u8, (v >> 16) as u8, (v >> 8) as u8, v as u8]
+    } else if v <= VARINT_MAX {
+        seq![
+            (0xC0 | (v >> 56)) as u8,
+            (v >> 48) as u8,
+            (v >> 40) as u8,
+            (v >> 32) as u8,
+            (v >> 24) as u8,
+            (v >> 16) as u8,
+            (v >> 8) as u8,
+            v as u8,
+        ]
+    } else {
+        seq![0u8]
     }
-}
-
-/// A QUIC variable-length integer. `QuicVarInt<false>` accepts any encoding length
-/// (RFC 9000 §16); `QuicVarInt<true>` accepts only the minimal one (frame types, §12.4).
-
-pub struct QuicVarInt<const MINIMAL: bool>;
-
-mod derived_specs {
-    use super::*;
-
-    impl<const MINIMAL: bool> SpecParser for QuicVarInt<MINIMAL> {
-        type PVal = u64;
-
-        open spec fn spec_parse(&self, ibuf: Seq<u8>) -> Option<(int, Self::PVal)> {
-            quic_varint_fmt::<MINIMAL>().spec_parse(ibuf)
-        }
-    }
-
-    impl<const MINIMAL: bool> Consistency for QuicVarInt<MINIMAL> {
-        type Val = u64;
-
-        open spec fn consistent(&self, v: Self::Val) -> bool {
-            v <= VARINT_MAX
-        }
-    }
-
-    impl<const MINIMAL: bool> SpecSerializerDps for QuicVarInt<MINIMAL> {
-        type SValue = u64;
-
-        open spec fn spec_serialize_dps(&self, v: Self::SValue, obuf: Seq<u8>) -> Seq<u8> {
-            quic_varint_fmt::<MINIMAL>().spec_serialize_dps(v, obuf)
-        }
-    }
-
-    impl<const MINIMAL: bool> SpecSerializer for QuicVarInt<MINIMAL> {
-        type SVal = u64;
-
-        open spec fn spec_serialize(&self, v: Self::SVal) -> Seq<u8> {
-            quic_varint_fmt::<MINIMAL>().spec_serialize(v)
-        }
-    }
-
-    impl<const MINIMAL: bool> SpecByteLen for QuicVarInt<MINIMAL> {
-        type T = u64;
-
-        open spec fn byte_len(&self, v: Self::T) -> nat {
-            quic_varint_fmt::<MINIMAL>().byte_len(v)
-        }
-    }
-
 }
 
 // =============================================================================
@@ -628,156 +462,66 @@ proof fn lemma_rev8(v: u64)
 }
 
 // =============================================================================
-// Format invariants
-// =============================================================================
-
-proof fn lemma_consistent_iff<const MINIMAL: bool>(v: u64)
-    ensures
-        quic_varint_fmt::<MINIMAL>().consistent(v) <==> v <= VARINT_MAX,
-{
-    if v <= 63 {
-        lemma_rev1(v);
-    } else if v <= 16383 {
-        lemma_rev2(v);
-    } else if v <= 0x3FFF_FFFF {
-        lemma_rev4(v);
-    } else if v <= VARINT_MAX {
-        lemma_rev8(v);
-    }
-}
-
-proof fn lemma_fmt_unambiguous<const MINIMAL: bool>()
-    ensures
-        quic_varint_fmt::<MINIMAL>().unambiguous(),
-{
-    let fmt = quic_varint_fmt::<MINIMAL>();
-    assert forall|v: u64| #[trigger] fmt.consistent(v) implies (fmt.mapper.0)((fmt.mapper.1)(v)) == v by {
-        lemma_consistent_iff::<MINIMAL>(v);
-        lemma_map_sound(v);
-    }
-}
-
-/// `map(map_rev(v)) == v` for every encodable `v`.
-proof fn lemma_map_sound(v: u64)
-    requires
-        v <= VARINT_MAX,
-    ensures
-        ({
-            let m = quic_varint_fmt::<true>().mapper;
-            (m.0)((m.1)(v)) == v
-        }),
-{
-    if v <= 63 {
-        lemma_rev1(v);
-    } else if v <= 16383 {
-        lemma_rev2(v);
-    } else if v <= 0x3FFF_FFFF {
-        lemma_rev4(v);
-    } else {
-        lemma_rev8(v);
-    }
-}
-
-// =============================================================================
 // Equivalence with the RFC
 // =============================================================================
 
-/// Generic over `MINIMAL`: the format parses exactly the RFC decodings, restricted to the
-/// shortest length when `MINIMAL`.
-proof fn lemma_parse_matches_rfc<const MINIMAL: bool>(b: Seq<u8>)
-    ensures
-        QuicVarInt::<MINIMAL>.spec_parse(b) == (match rfc_varint_decode(b) {
-            Some((n, v)) => if !MINIMAL || n == rfc_varint_min_len(v) {
-                Some((n as int, v))
-            } else {
-                None
-            },
-            None => None,
-        }),
-{
-    if b.len() > 0 {
-        let b0 = b[0];
-        let tail = b.subrange(1, b.len() as int);
-        assert(b0 >> 6 <= 3) by (bit_vector);
-        if b0 >> 6 == 0 {
-            assert(1u8 << (b0 >> 6) == 1) by (bit_vector)
-                requires
-                    b0 >> 6 == 0,
-            ;
-            assert(b.subrange(1, 1) =~= seq![]);
-            lemma_len1(b0);
-        } else if b0 >> 6 == 1 {
-            assert(1u8 << (b0 >> 6) == 2) by (bit_vector)
-                requires
-                    b0 >> 6 == 1,
-            ;
-            if b.len() >= 2 {
-                assert(tail.subrange(0, 1) =~= b.subrange(1, 2));
-                lemma_len2(b0, b.subrange(1, 2));
-            }
-        } else if b0 >> 6 == 2 {
-            assert(1u8 << (b0 >> 6) == 4) by (bit_vector)
-                requires
-                    b0 >> 6 == 2,
-            ;
-            if b.len() >= 4 {
-                assert(tail.subrange(0, 3) =~= b.subrange(1, 4));
-                lemma_len4(b0, b.subrange(1, 4));
-            }
-        } else {
-            assert(1u8 << (b0 >> 6) == 8) by (bit_vector)
-                requires
-                    b0 >> 6 == 3,
-            ;
-            if b.len() >= 8 {
-                assert(tail.subrange(0, 7) =~= b.subrange(1, 8));
-                lemma_len8(b0, b.subrange(1, 8));
-            }
-        }
-    }
-}
-
-/// Vest's lenient parser is exactly RFC 9000 `ReadVarint`; the minimal parser accepts exactly
-/// the RFC decodings that use the shortest length.
-pub proof fn theorem_matches_rfc(b: Seq<u8>)
-    ensures
-        QuicVarInt::<false>.spec_parse(b) == (match rfc_varint_decode(b) {
-            Some((n, v)) => Some((n as int, v)),
-            None => None,
-        }),
-        QuicVarInt::<true>.spec_parse(b) is Some <==> (rfc_varint_decode(b) matches Some((n, v))
-            && n == rfc_varint_min_len(v)),
-        QuicVarInt::<true>.spec_parse(b) matches Some((n, v)) ==> rfc_varint_decode(b) == Some(
-            (n as nat, v),
-        ),
-{
-    lemma_parse_matches_rfc::<false>(b);
-    lemma_parse_matches_rfc::<true>(b);
-}
-
-/// The serializer emits the minimal RFC encoding of `v`.
+/// The serializer emits the minimal RFC encoding of `v`: it decodes to `v`, and is as long as Table 4's shortest.
 pub proof fn theorem_serialize_matches_rfc(v: u64)
     requires
         v <= VARINT_MAX,
     ensures
-        rfc_varint_decode(QuicVarInt::<true>.spec_serialize(v)) == Some((rfc_varint_min_len(v), v)),
-        QuicVarInt::<true>.spec_serialize(v).len() == rfc_varint_min_len(v),
+        rfc_varint_decode(spec_varint(v)) == Some((rfc_varint_min_len(v), v)),
+        spec_varint(v).len() == rfc_varint_min_len(v),
 {
-    let s = QuicVarInt::<true>.spec_serialize(v);
-    lemma_fmt_unambiguous::<true>();
-    lemma_consistent_iff::<true>(v);
-    quic_varint_fmt::<true>().theorem_serialize_parse_roundtrip(v);
-    theorem_matches_rfc(s);
+    reveal(spec_varint);
+    let s = spec_varint(v);
+    let b0 = s[0];
+    if v <= 63 {
+        lemma_rev1(v);
+        assert(1u8 << (b0 >> 6) == 1) by (bit_vector)
+            requires
+                b0 >> 6 == 0,
+        ;
+        assert(s.subrange(1, 1) =~= seq![]);
+    } else if v <= 16383 {
+        lemma_rev2(v);
+        assert(1u8 << (b0 >> 6) == 2) by (bit_vector)
+            requires
+                b0 >> 6 == 1,
+        ;
+        assert(s.subrange(1, 2) =~= seq![v as u8]);
+    } else if v <= 0x3FFF_FFFF {
+        lemma_rev4(v);
+        assert(1u8 << (b0 >> 6) == 4) by (bit_vector)
+            requires
+                b0 >> 6 == 2,
+        ;
+        assert(s.subrange(1, 4) =~= seq![(v >> 16) as u8, (v >> 8) as u8, v as u8]);
+    } else {
+        lemma_rev8(v);
+        assert(1u8 << (b0 >> 6) == 8) by (bit_vector)
+            requires
+                b0 >> 6 == 3,
+        ;
+        assert(s.subrange(1, 8) =~= seq![
+            (v >> 48) as u8,
+            (v >> 40) as u8,
+            (v >> 32) as u8,
+            (v >> 24) as u8,
+            (v >> 16) as u8,
+            (v >> 8) as u8,
+            v as u8,
+        ]);
+    }
 }
 
-/// The serializer emits the shift/OR encoding at the shortest length, so `byte_len` is the
-/// RFC's `rfc_varint_min_len` for either `MINIMAL`.
-pub proof fn lemma_serialize_bytes<const MINIMAL: bool>(v: u64)
+/// The shift/OR bytes `spec_varint` is, and their number: the RFC's shortest length.
+pub proof fn lemma_serialize_bytes(v: u64)
     requires
         v <= VARINT_MAX,
     ensures
-        QuicVarInt::<MINIMAL>.byte_len(v) == rfc_varint_min_len(v),
-        QuicVarInt::<MINIMAL>.spec_serialize(v) == (if v <= 63 {
+        spec_varint(v).len() == rfc_varint_min_len(v),
+        spec_varint(v) == (if v <= 63 {
             seq![v as u8]
         } else if v <= 16383 {
             seq![(0x40 | (v >> 8)) as u8, v as u8]
@@ -796,56 +540,46 @@ pub proof fn lemma_serialize_bytes<const MINIMAL: bool>(v: u64)
             ]
         }),
 {
-    let s = QuicVarInt::<MINIMAL>.spec_serialize(v);
-    quic_varint_fmt::<MINIMAL>().lemma_serialize_len(v);
-    assert(s.len() == QuicVarInt::<MINIMAL>.byte_len(v));
-    if v <= 63 {
-        lemma_rev1(v);
-        assert(s.len() == 1);
-        assert(s =~= seq![v as u8]);
-    } else if v <= 16383 {
-        lemma_rev2(v);
-        assert(s.len() == 2);
-        assert(s =~= seq![(0x40 | (v >> 8)) as u8, v as u8]);
-    } else if v <= 0x3FFF_FFFF {
-        lemma_rev4(v);
-        assert(s.len() == 4);
-        assert(s =~= seq![(0x80 | (v >> 24)) as u8, (v >> 16) as u8, (v >> 8) as u8, v as u8]);
-    } else {
-        lemma_rev8(v);
-        assert(s.len() == 8);
-        assert(s =~= seq![
-            (0xC0 | (v >> 56)) as u8,
-            (v >> 48) as u8,
-            (v >> 40) as u8,
-            (v >> 32) as u8,
-            (v >> 24) as u8,
-            (v >> 16) as u8,
-            (v >> 8) as u8,
-            v as u8,
-        ]);
-    }
+    reveal(spec_varint);
 }
 
-/// Every successful parse (either `MINIMAL`) consumes 1, 2, 4 or 8 bytes and yields a value
-/// within `VARINT_MAX`.
-pub proof fn lemma_parse_bound<const MINIMAL: bool>(b: Seq<u8>)
+/// Every decoding consumes 1, 2, 4 or 8 bytes and yields a value within `VARINT_MAX`.
+pub proof fn lemma_decode_bounds(b: Seq<u8>)
     ensures
-        QuicVarInt::<MINIMAL>.spec_parse(b) matches Some((n, v)) ==> v <= VARINT_MAX && (n == 1
-            || n == 2 || n == 4 || n == 8),
+        rfc_varint_decode(b) matches Some((n, v)) ==> v <= VARINT_MAX && (n == 1 || n == 2 || n == 4 || n == 8),
 {
-    lemma_parse_matches_rfc::<MINIMAL>(b);
-    if let Some((n, v)) = QuicVarInt::<MINIMAL>.spec_parse(b) {
-        if b.len() > 0 {
-            let b0 = b[0];
-            assert(b0 >> 6 <= 3) by (bit_vector);
-            if b0 >> 6 == 0 {
-                lemma_len1(b0);
-            } else if b0 >> 6 == 1 {
+    if b.len() > 0 {
+        let b0 = b[0];
+        assert(b0 >> 6 <= 3) by (bit_vector);
+        if b0 >> 6 == 0 {
+            assert(1u8 << (b0 >> 6) == 1) by (bit_vector)
+                requires
+                    b0 >> 6 == 0,
+            ;
+            assert(b.subrange(1, 1) =~= seq![]);
+            lemma_len1(b0);
+        } else if b0 >> 6 == 1 {
+            assert(1u8 << (b0 >> 6) == 2) by (bit_vector)
+                requires
+                    b0 >> 6 == 1,
+            ;
+            if b.len() >= 2 {
                 lemma_len2(b0, b.subrange(1, 2));
-            } else if b0 >> 6 == 2 {
+            }
+        } else if b0 >> 6 == 2 {
+            assert(1u8 << (b0 >> 6) == 4) by (bit_vector)
+                requires
+                    b0 >> 6 == 2,
+            ;
+            if b.len() >= 4 {
                 lemma_len4(b0, b.subrange(1, 4));
-            } else {
+            }
+        } else {
+            assert(1u8 << (b0 >> 6) == 8) by (bit_vector)
+                requires
+                    b0 >> 6 == 3,
+            ;
+            if b.len() >= 8 {
                 lemma_len8(b0, b.subrange(1, 8));
             }
         }
@@ -931,121 +665,9 @@ fn exec_min_len(v: u64) -> (n: usize)
     }
 }
 
-impl<'i, const MINIMAL: bool> Parser<&'i [u8]> for QuicVarInt<MINIMAL> {
-    type PT = u64;
-
-    fn min_byte_len(&self) -> usize {
-        1
-    }
-
-    fn parse(&self, ibuf: &&'i [u8]) -> (r: PResult<Self::PT>)
-        ensures
-            r matches Err(e) ==> allowed_varint_err(ibuf@, MINIMAL, e),
-    {
-        let b = *ibuf;
-        proof {
-            lemma_parse_matches_rfc::<MINIMAL>(b@);
-        }
-        match parse_varint_w(b).0 {
-            None => Err(ParseError::unexpected_eof()),
-            Some((n, v)) => if MINIMAL && n != exec_min_len(v) {
-                Err(ParseError::new(ParseErrorKind::NonCanonical))
-            } else {
-                Ok((n, v))
-            },
-        }
-    }
-}
-
-/// Callers outside verified code must call `Prepare::prepare` first: a value above
-/// `VARINT_MAX` is otherwise silently mis-encoded.
-impl<Output: OutputBuf, const MINIMAL: bool> Serializer<Output, u64> for QuicVarInt<MINIMAL> {
-    fn serialize_into(&self, v: &u64, obuf: &mut Output) {
-        broadcast use vest_lib::core::exec::output::outbuf_lemmas;
-
-        let v = *v;
-        let ghost old_obuf = obuf@;
-        proof {
-            lemma_serialize_bytes::<MINIMAL>(v);
-        }
-        if v <= 63 {
-            obuf.write_byte(v as u8);
-        } else if v <= 16383 {
-            obuf.write_byte((0x40 | (v >> 8)) as u8);
-            obuf.write_byte(v as u8);
-        } else if v <= 0x3FFF_FFFF {
-            obuf.write_byte((0x80 | (v >> 24)) as u8);
-            obuf.write_byte((v >> 16) as u8);
-            obuf.write_byte((v >> 8) as u8);
-            obuf.write_byte(v as u8);
-        } else {
-            obuf.write_byte((0xC0 | (v >> 56)) as u8);
-            obuf.write_byte((v >> 48) as u8);
-            obuf.write_byte((v >> 40) as u8);
-            obuf.write_byte((v >> 32) as u8);
-            obuf.write_byte((v >> 24) as u8);
-            obuf.write_byte((v >> 16) as u8);
-            obuf.write_byte((v >> 8) as u8);
-            obuf.write_byte(v as u8);
-        }
-        assert(obuf@ =~= old_obuf + self.spec_serialize(v));
-    }
-}
-
-/// Unverified callers must call `Prepare::prepare` first; for v > VARINT_MAX `length` returns 1.
-impl<const MINIMAL: bool> ByteLen<u64> for QuicVarInt<MINIMAL> {
-    fn length(&self, v: &u64) -> (len: usize) {
-        proof {
-            if *v <= VARINT_MAX {
-                lemma_serialize_bytes::<MINIMAL>(*v);
-            } else {
-                // The mapper sends inconsistent values to `(0, R(R(R(seq![]))))`: 1 byte.
-                assert(QuicVarInt::<MINIMAL>.byte_len(*v) == 1);
-            }
-        }
-        if *v > VARINT_MAX {
-            1
-        } else {
-            exec_min_len(*v)
-        }
-    }
-}
-
-impl<const MINIMAL: bool> Prepare<u64> for QuicVarInt<MINIMAL> {
-    fn prepare(&self, v: &u64) -> (checked: Result<usize, PreSerializeError>)
-        ensures
-            checked matches Err(e) ==> allowed_varint_value_err(*v, e),
-    {
-        if *v > VARINT_MAX {
-            // `PreSerializeError::custom`'s value, written out: vest gives that fn no ensures.
-            return Err(PreSerializeError {
-                kind: PreSerializeErrorKind::NotCompliant(ComplianceErrorKind::Custom("QUIC varint exceeds 2^62 - 1")),
-                failed_format: None,
-            });
-        }
-        proof {
-            lemma_serialize_bytes::<MINIMAL>(*v);
-        }
-        Ok(exec_min_len(*v))
-    }
-}
-
-impl<const MINIMAL: bool> Clone for QuicVarInt<MINIMAL> {
-    fn clone(&self) -> Self {
-        QuicVarInt
-    }
-}
-
-impl<const MINIMAL: bool> Copy for QuicVarInt<MINIMAL> {}
-
 // =============================================================================
 // Helpers shared by the h3 and quic codecs
 // =============================================================================
-
-/// The minimal encoding of `v`.
-pub open spec fn spec_varint(v: u64) -> Seq<u8> {
-    QuicVarInt::<true>.spec_serialize(v)
-}
 
 /// `spec_varint` is one to one on the varints.
 pub proof fn lemma_varint_one(a: u64, b: u64)
@@ -1065,8 +687,7 @@ pub proof fn lemma_decode_len_bounds(b: Seq<u8>)
     ensures
         rfc_varint_decode(b) matches Some((n, _)) ==> 1 <= n <= b.len() && n <= 8,
 {
-    theorem_matches_rfc(b);
-    lemma_parse_bound::<false>(b);
+    lemma_decode_bounds(b);
 }
 
 /// Decoding looks only at the bytes the varint occupies.
@@ -1123,7 +744,7 @@ pub proof fn lemma_decode_zero()
     ensures
         rfc_varint_decode(seq![0u8]) == Some((1nat, 0u64)),
 {
-    lemma_serialize_bytes::<true>(0);
+    lemma_serialize_bytes(0);
     theorem_serialize_matches_rfc(0);
 }
 
@@ -1160,7 +781,7 @@ pub open spec fn c_varint() -> nat {
     8
 }
 
-/// `parse_varint` with its cost. The decode loop's only copy: `QuicVarInt::parse` calls it too.
+/// `parse_varint` with its cost. The decode loop's one unbudgeted copy.
 pub fn parse_varint_w(b: &[u8]) -> (r: (Option<(usize, u64)>, Ghost<nat>))
     ensures
         match r.0 {
@@ -1257,23 +878,40 @@ pub fn parse_varint(b: &[u8]) -> (r: Option<(usize, u64)>)
             None => rfc_varint_decode(b@) is None,
         },
 {
-    proof {
-        theorem_matches_rfc(b@);
-        lemma_decode_len_bounds(b@);
-    }
-    match QuicVarInt::<false>.parse(&b) {
-        Ok((n, v)) => Some((n, v)),
-        Err(_) => None,
-    }
+    parse_varint_w(b).0
 }
 
+/// Appends `v`'s minimal encoding.
 pub fn put_varint(v: u64, out: &mut Vec<u8>)
     requires
         v <= VARINT_MAX,
     ensures
         final(out)@ == old(out)@.add(spec_varint(v)),
 {
-    QuicVarInt::<true>.serialize_with_vec(&v, out);
+    proof {
+        lemma_serialize_bytes(v);
+    }
+    if v <= 63 {
+        out.push(v as u8);
+    } else if v <= 16383 {
+        out.push((0x40 | (v >> 8)) as u8);
+        out.push(v as u8);
+    } else if v <= 0x3FFF_FFFF {
+        out.push((0x80 | (v >> 24)) as u8);
+        out.push((v >> 16) as u8);
+        out.push((v >> 8) as u8);
+        out.push(v as u8);
+    } else {
+        out.push((0xC0 | (v >> 56)) as u8);
+        out.push((v >> 48) as u8);
+        out.push((v >> 40) as u8);
+        out.push((v >> 32) as u8);
+        out.push((v >> 24) as u8);
+        out.push((v >> 16) as u8);
+        out.push((v >> 8) as u8);
+        out.push(v as u8);
+    }
+    assert(out@ =~= old(out)@.add(spec_varint(v)));
 }
 
 /// The minimal encoded length of `v`.

@@ -3,7 +3,6 @@
 //! read those bits once protection is removed.
 // Used only in ghost code, which a plain `cargo build` erases.
 #[allow(unused_imports)]
-use vest_lib::core::spec::*;
 use vstd::prelude::*;
 use vstd::slice::{slice_subrange, slice_to_vec};
 use wire::varint::*;
@@ -937,7 +936,7 @@ proof fn lemma_long_header_out(
     let v = spec_varint((pn_len + payload_len) as u64);
     let pb = pn_be(pn, pn_len as nat);
     if ty == LongType::Initial {
-        lemma_serialize_bytes::<true>(0);
+        lemma_serialize_bytes(0);
         assert(spec_varint(0) =~= tk);
     } else {
         assert(o1 + tk =~= o1);

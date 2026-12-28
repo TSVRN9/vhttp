@@ -421,7 +421,7 @@ proof fn lemma_paddings(fs: Seq<SpecFrame>, n: nat)
         assert(fs + paddings((n - 1) as nat) =~= paddings((n - 1) as nat));
         assert(paddings(n).skip(1) =~= paddings((n - 1) as nat));
         assert(paddings(n)[0] is Padding);
-        lemma_serialize_bytes::<true>(0);
+        lemma_serialize_bytes(0);
         assert(spec_frame_bytes(SpecFrame::Padding) =~= seq![0u8]);
         assert(seq![0u8] + z1 =~= z);
         assert(spec_frames_bytes(fs) =~= Seq::<u8>::empty());

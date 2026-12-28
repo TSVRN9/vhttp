@@ -2464,7 +2464,7 @@ pub fn put_varint_c(v: u64, out: &mut CapVec<u8>, Tracked(bud): Tracked<&mut Bud
         old(bud).n() - final(bud).n() <= 8,
 {
     proof {
-        lemma_serialize_bytes::<true>(v);
+        lemma_serialize_bytes(v);
     }
     if v <= 63 {
         tick(Tracked(bud), 1);

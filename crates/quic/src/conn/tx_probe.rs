@@ -60,7 +60,7 @@ fn place_ping(fs: &mut Vec<Frame>, l: usize, k: PacketKind, Ghost(r): Ghost<Recv
     let mut left = l + 1;
     let ghost sf0 = frames_view(fs@);
     proof {
-        wire::varint::lemma_serialize_bytes::<true>(crate::codes::FRAME_PING);
+        wire::varint::lemma_serialize_bytes(crate::codes::FRAME_PING);
         assert(spec_frame_bytes(SpecFrame::Ping).len() == 1);
     }
     let placed = try_place(Frame::Ping, &mut left, fs, Ghost(k), Ghost(old(fs)@.len() as int), Ghost(room), Tracked(bud));
