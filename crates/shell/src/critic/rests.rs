@@ -233,6 +233,7 @@ pub proof fn lemma_waited_unretired_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life
 }
 
 /// And one that has a PATH_CHALLENGE unanswered, the window letting the answer go and a place in the table left.
+#[verifier::spinoff_prover]
 pub proof fn lemma_waited_unechoed_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, at: int, i: int, until: Option<u64>, n: int, x: Seq<u8>)
     requires
         read_at(h, l, at, i, until),

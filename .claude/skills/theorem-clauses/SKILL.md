@@ -218,6 +218,8 @@ left-out turns count in it: use one over the whole run (`asides_few`).
 - **State a new clause for the part that is provable, with a guard in the acts' own words** (`took_last`: the last packet taken, its datagram's first), thread it through the critics, and only then lift: the guard says in the row what is still missing.
 
 ## From cl-redteam
+- **Try an excuse about a resource with a little of it left**, not only all or none: "less than a piece of credit" held of every stream at once, and they excused each other (docs/rca/2026-12-27-excuse-had-for-nothing.md).
+- **A permission is no excuse until the acts show it was used** (`lapsed`: `may_close` and `!works_on`).
 - **Of each excuse ask whose it is.** "The server is full" was made true by strangers with forged addresses (`crowded`, twice), "bytes of a connection" by connections that had ended (`held_for`). Tie an excuse to a client that showed
   itself (`shown`, `tls_over`) or to a life that is not over.
 - **An unproved clause beside a proved one: compare them.** Where the proved one is laxer it is often right, and the full statement refuses a lawful server (`gone_waited` against `due_at`).
