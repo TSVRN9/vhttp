@@ -599,7 +599,7 @@ pub open spec fn sent_by(h: Seq<Ev>, a: Seq<Act>, r: LdRun, i: int, fs: Seq<Flow
     &&& sents(r.steps.take(i)).len() <= flights(h, a).len()
 }
 
-pub proof fn lemma_flew(h: Seq<Ev>, a: Seq<Act>, r: LdRun, i: int, fs: Seq<Flown>, addrs: Map<PathId, Addr>, k: PacketKind, pn: u64)
+proof fn lemma_flew(h: Seq<Ev>, a: Seq<Act>, r: LdRun, i: int, fs: Seq<Flown>, addrs: Map<PathId, Addr>, k: PacketKind, pn: u64)
     requires
         ld_ok(r),
         0 <= i <= r.steps.len(),
