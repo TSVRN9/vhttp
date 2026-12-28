@@ -32,13 +32,10 @@ Each `_end` lemma is over the whole lives of a run (`exact::lives_are`, `ls`), w
 - Step 1 (`paths_burst::lemma_burst_end`): `burst_fits` of every life, in `act_ok::life_had`. `window_left` of a client that does not stay
   asks nothing of the burst limit. No server fix was needed.
 
-## Where the server and the statement differ with several paths (found reading; to fix before step 4)
+## Where the server and the statement differed with several paths (M1, M3; branch phase-cl-recpaths-late)
 
-- M1: `master::validated` takes a PATH_RESPONSE to any PATH_CHALLENGE sent to the address since its path was last forgotten
-  (RFC 9000 §8.2.3: "the data that was sent in a previous PATH_CHALLENGE frame"); quic takes only the one it still holds
-  (`path::answers`). Since cl-earlier no challenge is replaced while it runs, so what is left is the answer to a challenge whose
-  time was over (§8.2.4; docs/rca/2026-12-26-earlier-challenge-forgotten.md, "Still passed over"). Such an answer resets `rtt` and
-  `cc` in the acts and not in quic, so step 4 cannot be proved of that life. The statement is not to be narrowed: the server has to
-  know the data of abandoned challenges. cl-pathact's fix of small path datagrams (2026-12-28-late-path-response) is another matter.
-- M3 (suspected): quic notes a path as last validated on every accepted response (`path.rs`, `fallback_target`);
-  `master::last_valid` takes newly validated addresses only.
+docs/rca/2026-12-28-abandoned-challenge-answer.md. Both fixed in the server; the statement is unchanged.
+
+- M1: a path keeps the data of its last `MAX_PAST` = 8 challenges no longer waited on, and an answer to one validates it.
+- M3: only a newly usable path enters quic's fallback history, as `master::last_valid` has it.
+- For step 4 (`paths_rtt`): beyond 8 the two still differ (row mm-past-full), so `paths_told` needs a ruling there.
