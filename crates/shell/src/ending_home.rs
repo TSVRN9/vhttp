@@ -1071,7 +1071,7 @@ proof fn lemma_ending_from(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<
 
 /// The two states of the slot, and what was sent between them.
 #[verifier::spinoff_prover]
-proof fn lemma_ending_quiet(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<SpecServer>, units: Seq<Unit>, i: int, c: ConnId, x: Addr, y: Rec)
+pub proof fn lemma_ending_quiet(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<SpecServer>, units: Seq<Unit>, i: int, c: ConnId, x: Addr, y: Rec)
     requires
         server_ok_run(h, cfg, run, units),
         0 <= i < units.len(),

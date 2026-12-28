@@ -862,6 +862,58 @@ proof fn lemma_begun_before(h: Seq<Ev>, old: SpecServer, u: Unit, new: SpecServe
     reveal(acked_by);
 }
 
+/// A connection that a transmit ended: the history of its last open call took the ACK frames it had, and no more.
+#[verifier::spinoff_prover]
+proof fn lemma_end_begins(h: Seq<Ev>, old: SpecServer, u: Unit, new: SpecServer, w: World, w2: World, fs: Seq<Seq<Act>>, j: int)
+    requires
+        unit_at(h, old, u, new, w, w2),
+        heard_ok(old, w),
+        slots_acked(old),
+        forall|j: int| 0 <= j < fs.len() ==> all_named(h, #[trigger] fs[j]),
+        wholes(w.ls, fs),
+        fs.len() == w.ls.len(),
+        0 <= j < w2.ls.len(),
+        ends_here(old, u, new, w2, j),
+        u is Transmit ==> unopened(if j < w.ls.len() { w.ls[j].acts } else { Seq::empty() }, w2.ls[j].acts),
+    ensures
+        ({
+            let c = leader(w2, j);
+            let o = old.slots[c].q.h3s.conn.ld.steps.len() as int;
+            &&& j < w.ls.len()
+            &&& begins_at(h, end_ld(old, u->Transmit_now, new, c), true, o, fs[j], w2.ls[j].acts.skip(w.ls[j].acts.len() as int))
+        }),
+{
+    let c = leader(w2, j);
+    lemma_ends_shape(h, old, u, new, w, w2, fs, j);
+    lemma_unit_grew(h, old, u, new, w, w2, j);
+    let (e, r) = (old.slots[c].q.h3s.conn.ld, end_ld(old, u->Transmit_now, new, c));
+    let (a, l2) = (w.ls[j].acts, w2.ls[j].acts);
+    let xs = l2.skip(a.len() as int);
+    assert(l2 =~= a + xs);
+    reveal(unopened);
+    lemma_no_acks(l2, a.len() as int, xs);
+    assert(world_ok(old, w)) by {
+        reveal(unit_at);
+    }
+    lemma_acks_life(old, w, c);
+    lemma_whole_acks(w.ls, fs, j);
+    assert(acked_by(e, acks_in(a))) by {
+        reveal(slots_acked);
+    }
+    assert(acks_in(a) + acks_in(xs) =~= acks_in(a));
+    assert forall|i: int| e.steps.len() <= i < r.steps.len() implies !((#[trigger] r.steps[i]).act is Named) && !quic::api_spec::ld_named::by_ack(r.steps[i].act) by {
+        reveal(quic::api_spec::ld_fits::polls_on);
+    }
+    quic::api_spec::ld_named::lemma_named_quiet(e, r, acks_in(a));
+    assert(r.steps.take(e.steps.len() as int) =~= e.steps) by {
+        reveal(LdRun::grew);
+    }
+    assert(nameds(e.steps) == acks_in(a).len()) by {
+        reveal(acked_by);
+    }
+    reveal(begins_at);
+}
+
 #[verifier::spinoff_prover]
 proof fn lemma_life_named(h: Seq<Ev>, old: SpecServer, u: Unit, new: SpecServer, w: World, w2: World, fs: Seq<Seq<Act>>, j: int)
     requires
@@ -885,7 +937,13 @@ proof fn lemma_life_named(h: Seq<Ev>, old: SpecServer, u: Unit, new: SpecServer,
         reveal(all_named);
     }
     lemma_named_put_all(h, b, xs);
-    if led(w2, j) {
+    if ends_here(old, u, new, w2, j) {
+        let c = leader(w2, j);
+        assert(!(new.slots[c].q.h3s.conn.v_phase_spec() is Open));
+        lemma_end_begins(h, old, u, new, w, w2, fs, j);
+        lemma_named_woven(h, end_ld(old, u->Transmit_now, new, c), new.slots[c].addrs, true, old.slots[c].q.h3s.conn.ld.steps.len() as int, b, xs);
+        lemma_ends_shape(h, old, u, new, w, w2, fs, j);
+    } else if led(w2, j) {
         let c = leader(w2, j);
         assert(w2.who.contains_key(c) && w2.who[c] == j);
         let q = new.slots[c].q.h3s.conn;

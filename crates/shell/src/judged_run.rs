@@ -950,6 +950,7 @@ pub proof fn lemma_ends_shape(h: Seq<Ev>, old: SpecServer, u: Unit, new: SpecSer
             &&& old.slots.contains_key(c) && u->Transmit_slot == c
             &&& r.grew(old.slots[c].q.h3s.conn.ld)
             &&& polls_on(r, o)
+            &&& quic::api_spec::ld_run::ld_ok(r)
             &&& unfired(r, o)
             &&& 0 <= o <= r.steps.len()
             &&& whole_next(old, u, new, w, w2, fs)[j] == woven(r, new.slots[c].addrs, true, o, fs[j], w2.ls[j].acts.skip(w.ls[j].acts.len() as int))
