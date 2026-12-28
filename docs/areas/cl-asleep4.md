@@ -36,7 +36,7 @@ A duty owed at a clock read must be `keeps` (queued, for what a clock read uses;
 | no longer open: `Wake` | `Wake` | here |
 | no longer open, shows no end and is `unshown` (`told_retire`, `token_came`, packet counts, `asked_path`, `went_still`) | all, and what a clock read uses | goneids (`told_retire`, for `gone_ok`); rest here |
 
-Proved away here (2026-12-28): of a connection that is no longer open and shows its end, is ending or lapsed by its acts, or is not `unshown`, only `Wake` and `Close` are asked.
+Proved away here (2026-12-28): of a connection that is no longer open and shows its end, is ending, lapsed or without a path by its acts, or is not `unshown`, only `Wake` and `Close` are asked.
 
 ## Open
 

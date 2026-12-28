@@ -838,11 +838,11 @@ pub proof fn lemma_shut_why(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, u
     lemma_shut_so(h, cfg, l, m, a, b, n);
 }
 
-/// What is ending, or lapsed, has nothing left to do but close, and wake for it.
+/// What is ending, lapsed, or without a path, has nothing left to do but close, and wake for it.
 #[verifier::spinoff_prover]
 pub proof fn lemma_over_owes_none(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, until: Option<u64>, d: Duty)
     requires
-        ending(h, cfg, l, a) || lapsed(h, cfg, l, a),
+        ending(h, cfg, l, a) || lapsed(h, cfg, l, a) || no_path(h, cfg, l, a),
         !(d is Wake || d is Close),
     ensures
         !owes(h, cfg, l, a, until, d),
