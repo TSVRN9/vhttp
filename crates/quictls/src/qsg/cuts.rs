@@ -15,6 +15,10 @@ use crate::api_spec::qs_ran::*;
 use crate::api_spec::qs_step::*;
 use crate::api_spec::qs_taken::{born_logged, rx_logged};
 use crate::api_spec::qs_view::*;
+use crate::api_spec::qs_tls::{answers, fold_ok, tls_fold};
+use tls::api_spec::SpecTls;
+use tls::config::SpecCertChain;
+use tls::rfc8446_run::{tls_run, SpecTlsFeed};
 use crate::glue::TlsCall;
 use crate::shut::{call_at, still_call};
 use h3::message::SpecResponse;
@@ -647,6 +651,646 @@ pub proof fn lemma_ended_by(old: SpecQuicServer, new: SpecQuicServer, t: u64)
     } else {
         lemma_ended_app(old, new, t);
     }
+}
+
+// =====================================================================================================================
+// A call in which TLS failed
+// =====================================================================================================================
+
+/// From `z` on no packet was entered in the log, and loss recovery took no step that a frame decides.
+#[verifier::opaque]
+pub open spec fn tail_of(z: SpecQuicServer, q: SpecQuicServer) -> bool {
+    &&& log_ext(z.log, q.log)
+    &&& none_got(q.log, z.log.len() as int)
+    &&& ld_idle(z.h3s.conn.ld, q.h3s.conn.ld)
+}
+
+proof fn lemma_tail_refl(a: SpecQuicServer)
+    ensures
+        tail_of(a, a),
+{
+    reveal(tail_of);
+    lemma_ext_refl(a.log);
+    lemma_idle_refl(a.h3s.conn.ld);
+}
+
+proof fn lemma_tail_trans(a: SpecQuicServer, b: SpecQuicServer, c: SpecQuicServer)
+    requires
+        tail_of(a, b),
+        tail_of(b, c),
+    ensures
+        tail_of(a, c),
+{
+    reveal(tail_of);
+    lemma_ext_trans(a.log, b.log, c.log);
+    lemma_idle_cat(a.h3s.conn.ld, b.h3s.conn.ld, c.h3s.conn.ld);
+    lemma_ext_take(a.log, b.log);
+    lemma_ext_take(b.log, c.log);
+    assert forall|k: int| a.log.len() <= k < c.log.len() implies !((#[trigger] c.log[k]) is Got) by {
+        if k < b.log.len() {
+            assert(c.log.take(b.log.len() as int)[k] == b.log[k]);
+        }
+    }
+}
+
+/// TLS's steps and the glue's.
+proof fn lemma_tail_fed(a: SpecQuicServer, b: SpecQuicServer)
+    requires
+        no_rx(a.log, b.log),
+        v_fed_kept(b.h3s.conn, a.h3s.conn),
+    ensures
+        tail_of(a, b),
+{
+    reveal(tail_of);
+    lemma_no_rx_got(a.log, b.log);
+    lemma_shed_idle(a.h3s.conn.ld, b.h3s.conn.ld);
+}
+
+proof fn lemma_tail_settle(s: SpecQuicServer, c: SpecQuicServer, m: SpecQuicServer, n: SpecQuicServer, now: u64, ev: Seq<AppEvent>)
+    requires
+        qs_aead_close(s, c, now),
+        m == (SpecQuicServer { stash: m.stash, ..c }),
+        qs_ensures_settle(m, n, Seq::empty(), ev),
+    ensures
+        tail_of(s, n),
+        n.log == s.log,
+{
+    reveal(tail_of);
+    reveal(h3s_step_pump);
+    lemma_idle_refl(s.h3s.conn.ld);
+    assert(n.h3s.conn.ld == c.h3s.conn.ld);
+    assert(c.h3s.conn.ld == s.h3s.conn.ld);
+    lemma_ext_refl(s.log);
+}
+
+/// A refeed of a connection that has ended, and the feed after it: nothing logged.
+proof fn lemma_tail_shut(s2: SpecQuicServer, s2b: SpecQuicServer, s3: SpecQuicServer, d: Seq<u8>, path: PathId, now: u64, r: SpecRand, max: nat)
+    requires
+        !(s2.h3s.conn.v_phase_spec() is Open),
+        h3s_step_refeed_kp(s2.h3s, s2.keys, s2.kp, s2.failed_lh, qs_nn(s2), d, path, now, r.refeed, s2b.h3s, s2b.kp, s2b.failed_lh),
+        rx_logged(s2, s2b, d),
+        exists|ok: bool, w: SpecQuicServer, wb: Seq<u8>| #[trigger]
+            qs_ensures_feed(s2b, s3, Level::OneRtt, now, r, true, max, ok, w, wb),
+        crate::api_spec::tls_broke::tls_told(s2b, s3),
+        qs_kp_glue(s2b, s3),
+    ensures
+        tail_of(s2, s3),
+        s3.log == s2.log,
+{
+    reveal(tail_of);
+    lemma_cut_refeed(s2, s2b, d, path, now, r.refeed);
+    assert(s2b.log == s2.log && !(s2b.h3s.conn.v_phase_spec() is Open)) by {
+        reveal(spent);
+        reveal(rx_logged);
+    }
+    assert(s3.log == s2b.log) by {
+        reveal(crate::api_spec::tls_broke::tls_told);
+    }
+    let (ok, w, wb) = choose|ok: bool, w: SpecQuicServer, wb: Seq<u8>| #[trigger]
+        qs_ensures_feed(s2b, s3, Level::OneRtt, now, r, true, max, ok, w, wb);
+    lemma_cut_fed(s2b, s3, now);
+    reveal(spent);
+    lemma_idle_cat(s2.h3s.conn.ld, s2b.h3s.conn.ld, s3.h3s.conn.ld);
+    lemma_ext_refl(s2.log);
+}
+
+/// TLS's steps keep its configuration and our parameters.
+proof fn lemma_fed_keeps(o: SpecTls, fs: Seq<SpecTlsFeed>)
+    ensures
+        tls_run(o, fs).cfg == o.cfg && tls_run(o, fs).tp == o.tp,
+    decreases fs.len(),
+{
+    if fs.len() > 0 {
+        lemma_fed_keeps(o, fs.drop_last());
+    }
+}
+
+/// Entries of which none is fed to TLS do not move it.
+proof fn lemma_unfed_fold(o: SpecQuicServer, b: Seq<TlsCall>)
+    requires
+        fold_ok(o.log, o.tls),
+        log_ext(o.log, b),
+        forall|k: int| o.log.len() <= k < b.len() ==> !((#[trigger] b[k]) is Fed),
+    ensures
+        fold_ok(b, o.tls),
+    decreases b.len(),
+{
+    hide(tls::server::spec_on_crypto);
+    lemma_ext_take(o.log, b);
+    if b.len() == o.log.len() {
+        assert(b =~= o.log);
+    } else {
+        let c = b.drop_last();
+        assert(log_ext(o.log, c)) by {
+            reveal(log_ext);
+            assert(c.take(o.log.len() as int) =~= o.log);
+        }
+        assert forall|k: int| o.log.len() <= k < c.len() implies !((#[trigger] c[k]) is Fed) by {
+            assert(c[k] == b[k]);
+        }
+        lemma_unfed_fold(o, c);
+        assert(b.last() == b[b.len() - 1]);
+        assert(!(b.last() is Fed));
+        assert(tls_fold(o.tls.cfg, o.tls.tp, b) == tls_fold(o.tls.cfg, o.tls.tp, c));
+        assert(answers(b) =~= answers(c));
+    }
+}
+
+/// A datagram's first pass calls TLS not once.
+proof fn lemma_first_got(a: SpecQuicServer, b: SpecQuicServer, d: Seq<u8>)
+    requires
+        rx_logged(a, b, d),
+    ensures
+        log_ext(a.log, b.log),
+        forall|k: int| a.log.len() <= k < b.log.len() ==> !((#[trigger] b.log[k]) is Fed),
+{
+    super::logrx::lemma_rx_ext(a, b, d);
+    reveal(crate::api_spec::qs_taken::rx_ext);
+}
+
+/// Where TLS is not where it was, loss recovery took every packet entered in the log, to its last frame: a packet that ends the connection
+/// leaves TLS unread (RFC 9000 §10.2).
+pub open spec fn ran_full(a: SpecQuicServer, b: SpecQuicServer, m: LdRun, t: u64) -> bool {
+    &&& log_ext(a.log, b.log)
+    &&& log_ran(m, b.h3s.conn.ld, b.log, a.log.len(), clamped(t, a.h3s.conn.now))
+}
+
+/// Loss recovery had taken them in `z`, and nothing more since.
+proof fn lemma_full_at(a: SpecQuicServer, z: SpecQuicServer, b: SpecQuicServer, m: LdRun, t: u64)
+    requires
+        ran_full(a, z, m, t),
+        tail_of(z, b),
+    ensures
+        ran_full(a, b, m, t),
+{
+    reveal(tail_of);
+    let now = clamped(t, a.h3s.conn.now);
+    lemma_ext_trans(a.log, z.log, b.log);
+    lemma_ext_take(a.log, z.log);
+    lemma_ext_take(z.log, b.log);
+    lemma_ran_gotless(m, z.h3s.conn.ld, z.log, b.log, a.log.len(), now);
+    lemma_idle_refl(m);
+    lemma_ran_idle(m, m, z.h3s.conn.ld, b.h3s.conn.ld, b.log, a.log.len(), now);
+}
+
+/// `settle` takes no step and logs nothing.
+proof fn lemma_tail_settled(m: SpecQuicServer, n: SpecQuicServer, ev: Seq<AppEvent>)
+    requires
+        qs_ensures_settle(m, n, Seq::empty(), ev),
+    ensures
+        tail_of(m, n),
+        n.log == m.log,
+{
+    reveal(tail_of);
+    reveal(h3s_step_pump);
+    lemma_idle_refl(m.h3s.conn.ld);
+    assert(n.h3s.conn.ld == m.h3s.conn.ld);
+    lemma_ext_refl(m.log);
+}
+
+/// From `a` to `b` TLS failed, by the calls the two logs hold.
+#[verifier::opaque]
+pub open spec fn failed_in(cs: Seq<SpecCertChain>, tp: Seq<u8>, a: SpecQuicServer, b: SpecQuicServer) -> bool {
+    &&& fold_ok(a.log, a.tls)
+    &&& a.tls.cfg == cs && a.tls.tp == tp
+    &&& tls_fold(cs, tp, a.log).2 is None
+    &&& tls_fold(cs, tp, b.log).2 is Some
+}
+
+/// A call in which TLS failed did not log what it had logged while TLS had not.
+proof fn lemma_failed_moved(cs: Seq<SpecCertChain>, tp: Seq<u8>, a: SpecQuicServer, b: SpecQuicServer, l: Seq<TlsCall>)
+    requires
+        failed_in(cs, tp, a, b),
+        tls_fold(cs, tp, l).2 is None,
+    ensures
+        b.log != l,
+{
+    reveal(failed_in);
+}
+
+/// Where the log holds nothing TLS was fed since `a`, it did not fail.
+proof fn lemma_not_in(cs: Seq<SpecCertChain>, tp: Seq<u8>, a: SpecQuicServer, b: Seq<TlsCall>)
+    requires
+        fold_ok(a.log, a.tls),
+        a.tls.cfg == cs && a.tls.tp == tp,
+        tls_fold(cs, tp, a.log).2 is None,
+        log_ext(a.log, b),
+        forall|k: int| a.log.len() <= k < b.len() ==> !((#[trigger] b[k]) is Fed),
+    ensures
+        tls_fold(cs, tp, b).2 is None,
+        fold_ok(b, a.tls),
+{
+    hide(tls::server::spec_on_crypto);
+    lemma_unfed_fold(a, b);
+}
+
+/// TLS's step that leaves the connection open has not failed.
+proof fn lemma_stepped_open(cs: Seq<SpecCertChain>, tp: Seq<u8>, s1: SpecQuicServer, s2: SpecQuicServer, now: u64, r: SpecRand, max: nat)
+    requires
+        qs_ensures_tls_step(s1, s2, now, r, max),
+        s2.h3s.conn.v_phase_spec() is Open,
+        fold_ok(s1.log, s1.tls),
+        s1.tls.cfg == cs && s1.tls.tp == tp,
+        tls_fold(cs, tp, s1.log).2 is None,
+    ensures
+        fold_ok(s2.log, s2.tls),
+        s2.tls.cfg == cs && s2.tls.tp == tp,
+        tls_fold(cs, tp, s2.log).2 is None,
+{
+    hide(tls::server::spec_on_crypto);
+    reveal(tls::rfc8446_run::tls_fed_by);
+    let fs = choose|fs: Seq<SpecTlsFeed>| #[trigger] tls_run(s1.tls, fs) == s2.tls && forall|i: int|
+        0 <= i < fs.len() ==> (#[trigger] fs[i]).rand == r.tls;
+    lemma_fed_keeps(s1.tls, fs);
+    assert(open_told(s1, s2));
+}
+
+/// `receive`'s middle, up to the refeed: the pipeline's pass and TLS's step.
+#[verifier::spinoff_prover]
+proof fn lemma_full_head(old: SpecQuicServer, d: Seq<u8>, path: PathId, now: u64, r: SpecRand, new: SpecQuicServer, ev: Seq<AppEvent>,
+    s1: SpecQuicServer, s2: SpecQuicServer, s2b: SpecQuicServer, s3: SpecQuicServer, s3c: SpecQuicServer)
+    requires
+        receive_mid_kp(old, d, path, now, r, new, ev, s1, s2, s2b, s3, s3c),
+    ensures
+        rx_logged(old, s1, d),
+        s1.tls == old.tls,
+        part(old, s1, now),
+        spent(s1, s2),
+        qs_ensures_tls_step(s1, s2, now, r, feed_max(d)),
+        qs_kp_glue(s1, s2),
+        crate::api_spec::tls_broke::tls_told(s1, s2),
+        tail_of(s3, new),
+        new.log == s3.log,
+        !(!old.v_conn_spec().v_live(PacketKind::OneRtt) && s2.v_conn_spec().v_live(PacketKind::OneRtt)) ==> s3 == s2,
+{
+    lemma_part_first(old, d, path, now, r, new, ev, s1, s2, s2b, s3, s3c);
+    lemma_part_fed(old, d, path, now, r, new, ev, s1, s2, s2b, s3, s3c);
+    let m = SpecQuicServer { stash: new.stash, ..s3c };
+    lemma_tail_settle(s3, s3c, m, new, now, ev);
+}
+
+/// ... and the refeed's facts, if TLS completed on this datagram.
+#[verifier::spinoff_prover]
+proof fn lemma_full_refed(old: SpecQuicServer, d: Seq<u8>, path: PathId, now: u64, r: SpecRand, new: SpecQuicServer, ev: Seq<AppEvent>,
+    s1: SpecQuicServer, s2: SpecQuicServer, s2b: SpecQuicServer, s3: SpecQuicServer, s3c: SpecQuicServer)
+    requires
+        receive_mid_kp(old, d, path, now, r, new, ev, s1, s2, s2b, s3, s3c),
+        !old.v_conn_spec().v_live(PacketKind::OneRtt) && s2.v_conn_spec().v_live(PacketKind::OneRtt),
+    ensures
+        refed_as(d, path, now, r, s2, s2b, s3),
+{
+    hide(qs_ensures_feed);
+    hide(h3s_step_refeed_kp);
+    reveal(refed_as);
+    lemma_receive_late(old, d, path, now, r, new, ev, s1, s2, s2b, s3, s3c);
+}
+
+/// What the refeed did, if TLS completed on this datagram.
+#[verifier::opaque]
+pub open spec fn refed_as(d: Seq<u8>, path: PathId, now: u64, r: SpecRand, s2: SpecQuicServer, s2b: SpecQuicServer, s3: SpecQuicServer) -> bool {
+    &&& h3s_step_refeed_kp(s2.h3s, s2.keys, s2.kp, s2.failed_lh, qs_nn(s2), d, path, now, r.refeed, s2b.h3s, s2b.kp, s2b.failed_lh)
+    &&& rx_logged(s2, s2b, d)
+    &&& s2b.tls == s2.tls
+    &&& s2b.h3s.conn == s2.h3s.conn ==> s2b.log == s2.log || s2.h3s.conn.now >= now
+    &&& exists|ok: bool, w: SpecQuicServer, wb: Seq<u8>| #[trigger]
+        qs_ensures_feed(s2b, s3, Level::OneRtt, now, r, true, feed_max(d), ok, w, wb)
+    &&& qs_kp_glue(s2b, s3)
+    &&& crate::api_spec::tls_broke::tls_told(s2b, s3)
+}
+
+/// ... where TLS's step left the connection ended.
+#[verifier::spinoff_prover]
+proof fn lemma_full_ended(old: SpecQuicServer, d: Seq<u8>, path: PathId, now: u64, r: SpecRand, new: SpecQuicServer,
+    s1: SpecQuicServer, s2: SpecQuicServer, s2b: SpecQuicServer, s3: SpecQuicServer, cs: Seq<SpecCertChain>, tp: Seq<u8>, again: bool)
+    requires
+        failed_in(cs, tp, old, new),
+        tls_fold(cs, tp, s1.log).2 is None,
+        part(old, s1, now),
+        tail_of(s1, s2),
+        crate::api_spec::tls_broke::tls_told(s1, s2),
+        !(s2.h3s.conn.v_phase_spec() is Open),
+        again ==> refed_as(d, path, now, r, s2, s2b, s3),
+        !again ==> s3 == s2,
+        tail_of(s3, new),
+        new.log == s3.log,
+    ensures
+        ran_full(old, new, old.h3s.conn.ld, now),
+{
+    hide(h3s_step_refeed_kp);
+    hide(qs_ensures_feed);
+    if again {
+        reveal(refed_as);
+        lemma_tail_shut(s2, s2b, s3, d, path, now, r, feed_max(d));
+    } else {
+        lemma_tail_refl(s2);
+    }
+    if !(s1.h3s.conn.v_phase_spec() is Open) {
+        lemma_shut_first(s1, s2);
+        assert(s3.log == s2.log);
+    }
+    lemma_full_shut(old, now, new, s1, s2, s3, cs, tp);
+}
+
+/// ... and where it left it open.
+#[verifier::spinoff_prover]
+proof fn lemma_full_open(old: SpecQuicServer, d: Seq<u8>, path: PathId, now: u64, r: SpecRand, new: SpecQuicServer,
+    s1: SpecQuicServer, s2: SpecQuicServer, s2b: SpecQuicServer, s3: SpecQuicServer, cs: Seq<SpecCertChain>, tp: Seq<u8>, again: bool)
+    requires
+        failed_in(cs, tp, old, new),
+        fold_ok(s1.log, s1.tls),
+        s1.tls.cfg == cs && s1.tls.tp == tp,
+        tls_fold(cs, tp, s1.log).2 is None,
+        part(old, s1, now),
+        spent(s1, s2),
+        qs_ensures_tls_step(s1, s2, now, r, feed_max(d)),
+        qs_kp_glue(s1, s2),
+        s2.h3s.conn.v_phase_spec() is Open,
+        again ==> refed_as(d, path, now, r, s2, s2b, s3),
+        !again ==> s3 == s2,
+        tail_of(s3, new),
+        new.log == s3.log,
+    ensures
+        ran_full(old, new, old.h3s.conn.ld, now),
+{
+    hide(tls::server::spec_on_crypto);
+    hide(qs_ensures_tls_step);
+    hide(qs_ensures_feed);
+    hide(h3s_step_refeed_kp);
+    lemma_part_shut(s1, s2, now, r, feed_max(d));
+    lemma_stepped_open(cs, tp, s1, s2, now, r, feed_max(d));
+    if again {
+        lemma_part_open(old, s1, now);
+        lemma_full_again(old, d, path, now, r, new, s1, s2, s2b, s3, cs, tp);
+    } else {
+        assert(new.log == s2.log);
+        lemma_failed_moved(cs, tp, old, new, s2.log);
+    }
+}
+
+/// `receive`: a call in which TLS failed took every packet it entered to its last frame.
+#[verifier::spinoff_prover]
+proof fn lemma_full_mid(old: SpecQuicServer, d: Seq<u8>, path: PathId, now: u64, r: SpecRand, new: SpecQuicServer, ev: Seq<AppEvent>,
+    s1: SpecQuicServer, s2: SpecQuicServer, s2b: SpecQuicServer, s3: SpecQuicServer, s3c: SpecQuicServer, cs: Seq<SpecCertChain>, tp: Seq<u8>)
+    requires
+        receive_mid_kp(old, d, path, now, r, new, ev, s1, s2, s2b, s3, s3c),
+        old.h3s.conn.v_phase_spec() is Open,
+        failed_in(cs, tp, old, new),
+    ensures
+        ran_full(old, new, old.h3s.conn.ld, now),
+{
+    hide(receive_mid_kp);
+    hide(qs_ensures_tls_step);
+    hide(qs_ensures_feed);
+    hide(h3s_step_refeed_kp);
+    lemma_full_head(old, d, path, now, r, new, ev, s1, s2, s2b, s3, s3c);
+    lemma_full_first(old, d, new, s1, cs, tp);
+    let again = !old.v_conn_spec().v_live(PacketKind::OneRtt) && s2.v_conn_spec().v_live(PacketKind::OneRtt);
+    if again {
+        lemma_full_refed(old, d, path, now, r, new, ev, s1, s2, s2b, s3, s3c);
+    }
+    lemma_stepped_tail(s1, s2, now, r, feed_max(d));
+    if !(s2.h3s.conn.v_phase_spec() is Open) {
+        lemma_full_ended(old, d, path, now, r, new, s1, s2, s2b, s3, cs, tp, again);
+    } else {
+        lemma_full_open(old, d, path, now, r, new, s1, s2, s2b, s3, cs, tp, again);
+    }
+}
+
+proof fn lemma_full_first(old: SpecQuicServer, d: Seq<u8>, new: SpecQuicServer, s1: SpecQuicServer, cs: Seq<SpecCertChain>, tp: Seq<u8>)
+    requires
+        failed_in(cs, tp, old, new),
+        rx_logged(old, s1, d),
+        s1.tls == old.tls,
+    ensures
+        fold_ok(s1.log, s1.tls),
+        s1.tls.cfg == cs && s1.tls.tp == tp,
+        tls_fold(cs, tp, s1.log).2 is None,
+{
+    reveal(failed_in);
+    lemma_first_got(old, s1, d);
+    lemma_not_in(cs, tp, old, s1.log);
+}
+
+/// The refeed's packets are run as the first pass's were.
+proof fn lemma_again_ran(old: SpecQuicServer, d: Seq<u8>, path: PathId, now: u64, r: SpecRand,
+    s1: SpecQuicServer, s2: SpecQuicServer, s2b: SpecQuicServer)
+    requires
+        ran(old, s1, now),
+        within(old, s1, now),
+        qs_ensures_tls_step(s1, s2, now, r, feed_max(d)),
+        qs_kp_glue(s1, s2),
+        s2.h3s.conn.v_phase_spec() is Open,
+        h3s_step_refeed_kp(s2.h3s, s2.keys, s2.kp, s2.failed_lh, qs_nn(s2), d, path, now, r.refeed, s2b.h3s, s2b.kp, s2b.failed_lh),
+        rx_logged(s2, s2b, d),
+        s2b.tls == s2.tls,
+        s2b.h3s.conn == s2.h3s.conn ==> s2b.log == s2.log || s2.h3s.conn.now >= now,
+        s2b.h3s.conn.v_phase_spec() is Open,
+    ensures
+        ran_full(old, s2b, old.h3s.conn.ld, now),
+{
+    hide(qs_ensures_tls_step);
+    hide(h3s_step_refeed_kp);
+    lemma_step_ran(s1, s2, now, r, feed_max(d));
+    lemma_ran_trans(old, s1, s2, now);
+    lemma_ran_refeed(s2, s2b, d, path, now, r.refeed);
+    lemma_ran_trans(old, s2, s2b, now);
+}
+
+proof fn lemma_part_open(a: SpecQuicServer, b: SpecQuicServer, t: u64)
+    requires
+        part(a, b, t),
+    ensures
+        ran(a, b, t),
+        within(a, b, t),
+{
+    reveal(part);
+}
+
+/// ... where TLS's step left the connection ended.
+#[verifier::spinoff_prover]
+proof fn lemma_full_shut(old: SpecQuicServer, now: u64, new: SpecQuicServer,
+    s1: SpecQuicServer, s2: SpecQuicServer, s3: SpecQuicServer, cs: Seq<SpecCertChain>, tp: Seq<u8>)
+    requires
+        failed_in(cs, tp, old, new),
+        tls_fold(cs, tp, s1.log).2 is None,
+        part(old, s1, now),
+        tail_of(s1, s2),
+        tail_of(s2, s3),
+        tail_of(s3, new),
+        crate::api_spec::tls_broke::tls_told(s1, s2),
+        new.log == s3.log,
+        !(s1.h3s.conn.v_phase_spec() is Open) ==> s3.log == s2.log,
+    ensures
+        ran_full(old, new, old.h3s.conn.ld, now),
+{
+    lemma_tail_trans(s2, s3, new);
+    lemma_tail_trans(s1, s2, new);
+    if !(s1.h3s.conn.v_phase_spec() is Open) {
+        lemma_shut_first(s1, s2);
+        lemma_failed_moved(cs, tp, old, new, s1.log);
+        assert(false);
+    } else {
+        lemma_shut_after(old, s1, new, now);
+    }
+}
+
+/// TLS's step: a tail.
+proof fn lemma_stepped_tail(s1: SpecQuicServer, s2: SpecQuicServer, now: u64, r: SpecRand, max: nat)
+    requires
+        qs_ensures_tls_step(s1, s2, now, r, max),
+        qs_kp_glue(s1, s2),
+    ensures
+        tail_of(s1, s2),
+{
+    lemma_tail_fed(s1, s2);
+}
+
+proof fn lemma_part_shut(s1: SpecQuicServer, s2: SpecQuicServer, now: u64, r: SpecRand, max: nat)
+    requires
+        spent(s1, s2),
+        s2.h3s.conn.v_phase_spec() is Open,
+    ensures
+        s1.h3s.conn.v_phase_spec() is Open,
+{
+    reveal(spent);
+}
+
+/// A step of TLS on an ended connection logs nothing.
+proof fn lemma_shut_first(s1: SpecQuicServer, s2: SpecQuicServer)
+    requires
+        crate::api_spec::tls_broke::tls_told(s1, s2),
+        !(s1.h3s.conn.v_phase_spec() is Open),
+    ensures
+        s2.log == s1.log,
+{
+    reveal(crate::api_spec::tls_broke::tls_told);
+}
+
+proof fn lemma_shut_after(old: SpecQuicServer, s1: SpecQuicServer, new: SpecQuicServer, now: u64)
+    requires
+        part(old, s1, now),
+        tail_of(s1, new),
+        s1.h3s.conn.v_phase_spec() is Open,
+    ensures
+        ran_full(old, new, old.h3s.conn.ld, now),
+{
+    lemma_part_open(old, s1, now);
+    assert(ran_full(old, s1, old.h3s.conn.ld, now));
+    lemma_full_at(old, s1, new, old.h3s.conn.ld, now);
+}
+
+/// ... where TLS's step left the connection open, and the refeed left it ended: no feed, so no failure.
+#[verifier::spinoff_prover]
+proof fn lemma_again_ended(old: SpecQuicServer, new: SpecQuicServer, s2: SpecQuicServer, s2b: SpecQuicServer, s3: SpecQuicServer,
+    d: Seq<u8>, cs: Seq<SpecCertChain>, tp: Seq<u8>)
+    requires
+        failed_in(cs, tp, old, new),
+        fold_ok(s2.log, s2.tls),
+        s2.tls.cfg == cs && s2.tls.tp == tp,
+        tls_fold(cs, tp, s2.log).2 is None,
+        rx_logged(s2, s2b, d),
+        !(s2b.h3s.conn.v_phase_spec() is Open),
+        crate::api_spec::tls_broke::tls_told(s2b, s3),
+        new.log == s3.log,
+    ensures
+        false,
+{
+    hide(tls::server::spec_on_crypto);
+    lemma_first_got(s2, s2b, d);
+    lemma_not_in(cs, tp, s2, s2b.log);
+    lemma_shut_first(s2b, s3);
+    lemma_failed_moved(cs, tp, old, new, s2b.log);
+}
+
+/// ... or left it open: the failure was in the feed that followed, after every packet.
+#[verifier::spinoff_prover]
+proof fn lemma_again_open(old: SpecQuicServer, now: u64, new: SpecQuicServer, s2b: SpecQuicServer, s3: SpecQuicServer, r: SpecRand, max: nat)
+    requires
+        ran_full(old, s2b, old.h3s.conn.ld, now),
+        exists|ok: bool, w: SpecQuicServer, wb: Seq<u8>| #[trigger]
+            qs_ensures_feed(s2b, s3, Level::OneRtt, now, r, true, max, ok, w, wb),
+        qs_kp_glue(s2b, s3),
+        tail_of(s3, new),
+    ensures
+        ran_full(old, new, old.h3s.conn.ld, now),
+{
+    hide(qs_ensures_feed);
+    lemma_fed_tail(s2b, s3, now, r, max);
+    lemma_tail_trans(s2b, s3, new);
+    lemma_full_at(old, s2b, new, old.h3s.conn.ld, now);
+}
+
+/// ... where TLS's step left the connection open, and the refeed and its feed followed.
+#[verifier::spinoff_prover]
+proof fn lemma_full_again(old: SpecQuicServer, d: Seq<u8>, path: PathId, now: u64, r: SpecRand, new: SpecQuicServer,
+    s1: SpecQuicServer, s2: SpecQuicServer, s2b: SpecQuicServer, s3: SpecQuicServer, cs: Seq<SpecCertChain>, tp: Seq<u8>)
+    requires
+        failed_in(cs, tp, old, new),
+        ran(old, s1, now),
+        within(old, s1, now),
+        qs_ensures_tls_step(s1, s2, now, r, feed_max(d)),
+        qs_kp_glue(s1, s2),
+        s2.h3s.conn.v_phase_spec() is Open,
+        fold_ok(s2.log, s2.tls),
+        s2.tls.cfg == cs && s2.tls.tp == tp,
+        tls_fold(cs, tp, s2.log).2 is None,
+        refed_as(d, path, now, r, s2, s2b, s3),
+        tail_of(s3, new),
+        new.log == s3.log,
+    ensures
+        ran_full(old, new, old.h3s.conn.ld, now),
+{
+    hide(tls::server::spec_on_crypto);
+    hide(qs_ensures_tls_step);
+    hide(qs_ensures_feed);
+    hide(h3s_step_refeed_kp);
+    reveal(refed_as);
+    if !(s2b.h3s.conn.v_phase_spec() is Open) {
+        lemma_again_ended(old, new, s2, s2b, s3, d, cs, tp);
+    } else {
+        lemma_again_ran(old, d, path, now, r, s1, s2, s2b);
+        lemma_again_open(old, now, new, s2b, s3, r, feed_max(d));
+    }
+}
+
+proof fn lemma_step_ran(s1: SpecQuicServer, s2: SpecQuicServer, now: u64, r: SpecRand, max: nat)
+    requires
+        qs_ensures_tls_step(s1, s2, now, r, max),
+        qs_kp_glue(s1, s2),
+    ensures
+        ran(s1, s2, now),
+        within(s1, s2, now),
+{
+    lemma_ran_fed(s1, s2, now);
+}
+
+proof fn lemma_fed_tail(a: SpecQuicServer, b: SpecQuicServer, now: u64, r: SpecRand, max: nat)
+    requires
+        exists|ok: bool, w: SpecQuicServer, wb: Seq<u8>| #[trigger]
+            qs_ensures_feed(a, b, Level::OneRtt, now, r, true, max, ok, w, wb),
+        qs_kp_glue(a, b),
+    ensures
+        tail_of(a, b),
+{
+    lemma_tail_fed(a, b);
+}
+
+pub proof fn lemma_full_receive(old: SpecQuicServer, d: Seq<u8>, path: PathId, now: u64, r: SpecRand, new: SpecQuicServer, ev: Seq<AppEvent>,
+    cs: Seq<SpecCertChain>, tp: Seq<u8>)
+    requires
+        receive_step(old, d, path, now, r, new, ev),
+        old.h3s.conn.v_phase_spec() is Open,
+        failed_in(cs, tp, old, new),
+    ensures
+        ran_full(old, new, old.h3s.conn.ld, now),
+{
+    assert(exists|s1: SpecQuicServer, s2: SpecQuicServer, s2b: SpecQuicServer, s3: SpecQuicServer,
+        s3c: SpecQuicServer| #[trigger] receive_mid_kp(old, d, path, now, r, new, ev, s1, s2, s2b, s3, s3c)) by {
+        reveal(receive_step);
+    }
+    let (s1, s2, s2b, s3, s3c) = choose|s1: SpecQuicServer, s2: SpecQuicServer, s2b: SpecQuicServer, s3: SpecQuicServer,
+        s3c: SpecQuicServer| #[trigger] receive_mid_kp(old, d, path, now, r, new, ev, s1, s2, s2b, s3, s3c);
+    lemma_full_mid(old, d, path, now, r, new, ev, s1, s2, s2b, s3, s3c, cs, tp);
 }
 
 } // verus!

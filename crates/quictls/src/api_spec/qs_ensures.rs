@@ -388,6 +388,12 @@ pub open spec fn qs_ensures_receive(old: SpecQuicServer, new: SpecQuicServer, d:
     &&& v_crypto_held_ok(new.v_conn_spec())
 }
 
+/// TLS is where the calls logged in `new` bring it, and `new` has not failed where `old` had not.
+pub open spec fn open_told(old: SpecQuicServer, new: SpecQuicServer) -> bool {
+    &&& crate::api_spec::qs_tls::fold_ok(new.log, new.tls)
+    &&& new.tls.hs.phase is Failed ==> old.tls.hs.phase is Failed
+}
+
 /// `QuicServer::tls_step`'s postcondition over the view, text unchanged but for the arguments' views, less `wf` and the
 /// cost. Stand-in for T12's `tls_step_ensures` (the split's f_ensures replaces it with no change of meaning).
 pub open spec fn qs_ensures_tls_step(old: SpecQuicServer, new: SpecQuicServer, now: u64, r: SpecRand, max: nat) -> bool {
@@ -401,6 +407,8 @@ pub open spec fn qs_ensures_tls_step(old: SpecQuicServer, new: SpecQuicServer, n
     &&& tls_fed_by(old.tls, new.tls, r.tls)
     // Each call of TLS logged drew `r.tls`, and no packet is.
     &&& log_by(old.log, new.log, None, r.tls)
+    // A step that leaves the connection open has refused nothing: TLS is where the calls logged bring it, and has not failed.
+    &&& new.v_conn_spec().v_phase_spec() is Open && crate::api_spec::qs_tls::fold_ok(old.log, old.tls) ==> open_told(old, new)
     // No 1-RTT key survives a handshake that failed before completion (RFC 8446 §6).
     &&& new.tls.hs.phase is Failed && !(old.tls.hs.phase is Failed) && !old.v_conn_spec().v_live(PacketKind::OneRtt) ==> new.v_keys_spec()[2] is None
     // After completion the 1-RTT keys stay, so a CONNECTION_CLOSE for a TLS failure goes
