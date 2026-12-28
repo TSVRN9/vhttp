@@ -4201,6 +4201,7 @@ impl Connection {
                     assert(self.rs.store(PacketKind::Handshake).next_pn_spec() == old(self).rs.store(PacketKind::Handshake).next_pn_spec());
                     assert(self.rs.store(PacketKind::OneRtt).next_pn_spec() == old(self).rs.store(PacketKind::OneRtt).next_pn_spec());
                     assert(self.peer_cids.wf()) by { reveal(parts::wf_parts); }
+                    assert(old(self).paths.wf() && self.paths.wf()) by { reveal(parts::wf_parts); }
                     Connection::lemma_judged_still(*old(self), *self, f@, Ok(()));
                     Connection::lemma_fixed_frame(*old(self), *self);
                     Connection::lemma_base_frames(*old(self), *self, path, 0);
