@@ -10,6 +10,7 @@
 //! for its answer (`requests`), and a response owed and not written is one for which the master asks none (`not_cut`) or waits behind
 //! another (`held_back`).
 #![allow(unused_imports)]
+use quic::frame::SpecFrame;
 use vstd::prelude::*;
 
 use crate::blind::lemma_blind_owed;
@@ -68,9 +69,10 @@ pub open spec fn rested_duty(h: Seq<Ev>, cfg: SpecConfig, l: Life, n: int, d: Du
 }
 
 /// The part of it that rests on the output alone (`resting::sent_duty`), which a queued connection owes no more than one that is not: the
-/// probes, the challenges but the second one of 1200 bytes, and what waits for time (`lemma_queued_sent`).
+/// probes, the challenges, and what waits for time (`lemma_queued_sent`). The second challenge, of 1200 bytes, follows an answer, and a client
+/// that stayed sent none (`lemma_no_wide`).
 pub open spec fn queued_duty(h: Seq<Ev>, cfg: SpecConfig, l: Life, n: int, d: Duty) -> bool {
-    until_tick(l, n) matches Some(a) && crate::resting::sent_duty(h.take(n), cfg, l, a, d) && exists|x: Addr| #[trigger] stayed_till(h, l, a, n, x)
+    until_tick(l, n) matches Some(a) && (d is Challenge || crate::resting::sent_duty(h.take(n), cfg, l, a, d)) && exists|x: Addr| #[trigger] stayed_till(h, l, a, n, x)
 }
 
 /// ... and the part that rests on recovery's queue being empty too (`resting::again_duty`): what was sent once, and that every packet decided
@@ -755,6 +757,65 @@ proof fn lemma_sent_here(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, unit
     }
 }
 
+/// Opened packets with no PATH_RESPONSE in them answer no challenge.
+proof fn lemma_no_response(g: Seq<Ev>, h: Seq<Ev>, l: Life, a: Seq<Act>, b: Seq<Act>, n: int, x: Addr, data: Seq<u8>)
+    requires
+        stayed_till(h, l, a, n, x),
+        b.is_prefix_of(a),
+    ensures
+        times_in(frames_in(g, b), SpecFrame::PathResponse(data)) == 0,
+    decreases b.len(),
+{
+    if b.len() > 0 {
+        lemma_no_response(g, h, l, a, b.drop_last(), n, x, data);
+        let fs = frames_in(g, b.drop_last());
+        assert(b.last() == a[b.len() - 1]);
+        match b.last() {
+            Act::Opened { at, p, .. } => {
+                let more = frs(p.kind, p.pn, time_of(g, b), ev_peer(g[at]), p.frames);
+                assert forall|i: int| 0 <= i < more.len() implies !((#[trigger] more[i]).f is PathResponse) by {
+                    assert(more[i].f == p.frames[i]);
+                }
+                lemma_none_added(fs, more, SpecFrame::PathResponse(data));
+            },
+            _ => {
+                assert(frames_in(g, b) =~= fs);
+            },
+        }
+    }
+}
+
+proof fn lemma_none_added(fs: Seq<Fr>, more: Seq<Fr>, f: SpecFrame)
+    requires
+        forall|i: int| 0 <= i < more.len() ==> (#[trigger] more[i]).f != f,
+    ensures
+        times_in(fs + more, f) == times_in(fs, f),
+    decreases more.len(),
+{
+    if more.len() == 0 {
+        assert(fs + more =~= fs);
+    } else {
+        lemma_none_added(fs, more.drop_last(), f);
+        assert((fs + more).drop_last() =~= fs + more.drop_last());
+        assert((fs + more).last() == more[more.len() - 1]);
+    }
+}
+
+/// So the second challenge, which follows an answer (RFC 9000 §8.2.1), is not owed of a client that stayed.
+proof fn lemma_no_wide(g: Seq<Ev>, cfg: SpecConfig, h: Seq<Ev>, l: Life, a: Seq<Act>, n: int, x: Addr, y: Addr)
+    requires
+        stayed_till(h, l, a, n, x),
+    ensures
+        !owes_wide(g, cfg, l, a, y),
+{
+    reveal(owes_wide);
+    assert forall|m: int| 0 <= m < a.len() implies !#[trigger] challenged(g, a, m, y, true) by {
+        assert forall|data: Seq<u8>| #[trigger] times_in(frames_in(g, a), SpecFrame::PathResponse(data)) == 0 by {
+            lemma_no_response(g, h, l, a, a, n, x, data);
+        }
+    }
+}
+
 /// An open connection, queued or not, of a client that had not moved, owes none of `queued_duty` at a clock read, but what waits for time
 /// where its timer is due.
 #[verifier::spinoff_prover]
@@ -791,6 +852,9 @@ proof fn lemma_queued_sent(t: Told, h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, 
     lemma_sent_read(h, cfg, run, units, ls, i, c, j);
     lemma_led_longer(h, cfg, run, units, i, j);
     lemma_stayed_here(h, cfg, run, units, ls, ms, i, j, x);
+    if d is Challenge {
+        lemma_no_wide(h.take(n), cfg, h, ms[j], a, n, x, d->Challenge_0);
+    }
     assert(owed_sent(h.take(n), cfg, ms[j], a, timer_of(v, c), d)) by {
         reveal(owing);
         reveal(owed_sent);

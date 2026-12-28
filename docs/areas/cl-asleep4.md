@@ -15,9 +15,13 @@ Takes over from cl-asleep2 (`docs/areas/cl-asleep2.md`, whose last section says 
 - `master::spent`: unacknowledged 1-RTT numbers run out at 2^32, not 2^31 (RFC 9000 §17.1; RFC's side);
   `unshown`'s packet counts leave out what is spent (`docs/rca/2026-12-28-unacked-numbers-excuse.md`).
 
+- An open connection of a client that had not moved owes no `Challenge`, the second one of 1200 bytes included: it
+  follows an answered one, and such a client sent no PATH_RESPONSE (`uses_rest::lemma_no_wide`). No invariant over
+  the run was needed for it.
+
 ## Open
 
-- The `owes_wide` invariant over the run.
+- `owes_wide` of a client that moved.
 - `Close` of a connection that is no longer open.
 - That a connection quic ended for running out of numbers is `master::spent`; `master::gone::end_told` still has the
   loose count.
@@ -26,5 +30,5 @@ Takes over from cl-asleep2 (`docs/areas/cl-asleep2.md`, whose last section says 
 
 ## Checked
 
-Seed 0: the whole `shell` crate; `quic` and `quictls` by changed module and direct users only. Tests of quic, quictls
+Seed 0: the whole `shell` crate (before the `Challenge` step: its module and direct users); `quic` and `quictls` by changed module and direct users only. Tests of quic, quictls
 and shell; textgate, proof-callers, duvet, check-quotes. Not run: five seeds, `verify.sh`, mutants.
