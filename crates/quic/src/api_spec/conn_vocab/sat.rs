@@ -2831,6 +2831,7 @@ proof fn lemma_sat_open_done_h2(w: SatOpen, p: SatOpenParts)
 }
 
 /// The send of `sat_ping` before completion.
+#[verifier::spinoff_prover]
 proof fn lemma_sat_open_send(w: SatOpen, p: SatOpenParts)
     requires
         sat_open_base(w, p),
