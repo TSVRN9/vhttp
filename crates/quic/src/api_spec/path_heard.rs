@@ -381,6 +381,32 @@ pub proof fn lemma_heard_one(a: Paths, b: Paths, id: PathId, e: AmpEv, evs: Seq<
     assert(recv_sum(u) == recv_sum(t) + if e is Recv { e->Recv_0 } else { 0 });
 }
 
+/// A move of the connection is no frame of the paths: the events with it read as without.
+pub proof fn lemma_heard_moved(a: Paths, b: Paths, evs: Seq<RxRecEv>, g: RxRecEv, hs: PathId, cx: RxCx, first: bool)
+    requires
+        paths_heard(a, b, evs, hs, cx, first),
+        g is Moved,
+    ensures
+        paths_heard(a, b, evs.push(g), hs, cx, first),
+{
+    reveal(paths_heard);
+    let e = evs.push(g);
+    assert(e.drop_last() =~= evs);
+    assert(ev_chals(e, cx.packets) == ev_chals(evs, cx.packets));
+    assert forall|i: nat| evs.contains(RxRecEv::Burst(i)) implies #[trigger] e.contains(RxRecEv::Burst(i)) by {
+        let y = choose|y: int| 0 <= y < evs.len() && evs[y] == RxRecEv::Burst(i);
+        assert(e[y] == evs[y]);
+    }
+    assert forall|q: PathId, n: int| tr(a, q).len() <= n < tr(b, q).len() implies path_ev_ok(#[trigger] tr(b, q)[n], q, e, hs, cx) by {
+        let v = tr(b, q)[n];
+        assert(path_ev_ok(v, q, evs, hs, cx));
+        if v is Validated {
+            let i = choose|i: nat| #[trigger] evs.contains(RxRecEv::Burst(i)) && i < cx.packets.len() && cx.packets[i as int].kind is Handshake;
+            assert(e.contains(RxRecEv::Burst(i)));
+        }
+    }
+}
+
 pub proof fn lemma_heard_cat(a: Paths, b: Paths, c: Paths, e1: Seq<RxRecEv>, e2: Seq<RxRecEv>, hs: PathId, cx: RxCx, first: bool)
     requires
         paths_heard(a, b, e1, hs, cx, first),

@@ -1467,7 +1467,7 @@ impl Connection {
             Connection::rs_kept(*old(self), *final(self)),
             Connection::streams_cut(*old(self), *final(self)),
             // QC6-LIFT (CONN-ACK).
-            Connection::rx_quiet(*old(self), *final(self)),
+            Connection::rx_quiet_any(*old(self), *final(self)),
             Connection::crx_kept(*old(self), *final(self)),
     {
         proof { reveal(parts::wf_streams); reveal(parts::wf_parts); }
@@ -1550,7 +1550,7 @@ impl Connection {
             Connection::rs_kept(*old(self), *final(self)),
             Connection::streams_cut(*old(self), *final(self)),
             // QC6-LIFT (CONN-ACK).
-            Connection::rx_quiet(*old(self), *final(self)),
+            Connection::rx_quiet_any(*old(self), *final(self)),
             Connection::crx_kept(*old(self), *final(self)),
     {
         proof { reveal(parts::wf_streams); reveal(parts::wf_parts); }
@@ -1804,9 +1804,11 @@ impl Connection {
             Connection::rs_kept(*old(self), *final(self)),
             Connection::streams_cut(*old(self), *final(self)),
             // QC6-LIFT (CONN-ACK).
-            Connection::rx_quiet(*old(self), *final(self)),
+            Connection::rx_quiet_any(*old(self), *final(self)),
             Connection::crx_kept(*old(self), *final(self)),
     {
+        hide(Connection::rx_quiet);
+        hide(Connection::rx_quiet_any);
         proof {
             assert(self.paths.wf() && self.peer_cids.wf()) by { reveal(parts::wf_parts); }
             self.paths.lemma_wf();
@@ -1819,7 +1821,7 @@ impl Connection {
         let ghost s1 = *self;
         self.rewrite_all(a, Tracked(bud));
         proof {
-            Connection::lemma_rx_quiet_trans(*old(self), s1, *self);
+            Connection::lemma_rx_quiet_then(*old(self), s1, *self);
         }
         let ghost c0 = *self;
         // E4: a new CID on the active path redraws the spin bit.
@@ -1888,7 +1890,7 @@ impl Connection {
             m.amp_grew(o),
             m.frames_kept(o),
             Connection::streams_cut(o, m),
-            Connection::rx_quiet(o, m),
+            Connection::rx_quiet_any(o, m),
             Connection::crx_kept(o, m),
         ensures
             c.phase_spec() is Closing ==> c.lc == o.lc,
@@ -1901,7 +1903,7 @@ impl Connection {
             c.frames_kept(o),
             Connection::rs_kept(o, c),
             Connection::streams_cut(o, c),
-            Connection::rx_quiet(o, c),
+            Connection::rx_quiet_any(o, c),
             Connection::crx_kept(o, c),
     {
         assert forall|k: int| 0 <= k < ids.len() implies c.not_stale(#[trigger] ids[k]) by {
@@ -1973,6 +1975,7 @@ impl Connection {
         requires
             old(self).wf(),
         ensures
+            final(self).paths.active_spec() == old(self).paths.active_spec(),
             paths_idle(old(self).paths, final(self).paths),
             // §8.2.2, §8.2.3: the path validated is one whose challenge had this data, whatever path the frame came on.
             response_data(old(self).paths, final(self).paths, data),
@@ -2034,6 +2037,7 @@ impl Connection {
         requires
             old(self).wf(),
         ensures
+            final(self).paths.active_spec() == old(self).paths.active_spec(),
             paths_idle(old(self).paths, final(self).paths),
             // §8.2.2, §8.2.3: the path validated is one whose challenge had this data, whatever path the frame came on.
             response_data(old(self).paths, final(self).paths, data),
@@ -2130,6 +2134,7 @@ impl Connection {
             old(self).phase_spec() is Open,
             old(bud).n() >= crate::api::cost::x_rec(0),
         ensures
+            final(self).paths.active_spec() == old(self).paths.active_spec(),
             final(bud).asked() <= old(bud).asked(),
             paths_idle(old(self).paths, final(self).paths),
             // §8.2.2, §8.2.3: the path validated is one whose challenge had this data, whatever path the frame came on.
@@ -2604,7 +2609,7 @@ impl Connection {
             final(self).amp_grew(*old(self)),
             final(self).frames_kept(*old(self)),
             Connection::rs_kept(*old(self), *final(self)),
-            Connection::rx_quiet(*old(self), *final(self)),
+            Connection::rx_quiet_any(*old(self), *final(self)),
             Connection::crx_kept(*old(self), *final(self)),
     {
         proof { reveal(parts::wf_dcids); reveal(parts::wf_parts); }

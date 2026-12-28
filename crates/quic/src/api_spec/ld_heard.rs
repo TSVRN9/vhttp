@@ -174,6 +174,38 @@ pub open spec fn ld_acked(o: LdRun, n: LdRun, k: PacketKind, a: SpecAck, now: u6
     ld_ack(o, n, k, a, t, tp.mad) && ld_ran(o, n, k, a, t, tp)
 }
 
+/// `act`, if it reads a path's time threshold, reads `q`'s.
+pub open spec fn act_on(act: LdAct, q: PathId) -> bool {
+    match act {
+        LdAct::Lost { q: q2, .. } => q2 == q,
+        LdAct::LossTime { q: q2, .. } => q2 == q,
+        _ => true,
+    }
+}
+
+/// Every loss pass and loss time from `o` to `n` is by path `q`'s time threshold.
+pub open spec fn ld_on(o: LdRun, n: LdRun, q: PathId) -> bool {
+    forall|x: int| o.steps.len() <= x < n.steps.len() ==> act_on((#[trigger] n.steps[x]).act, q)
+}
+
+/// A frame processed with `q` active: its first step, then only what it causes.
+pub proof fn lemma_ld_on(o: LdRun, m: LdRun, n: LdRun, k: PacketKind, a: SpecAck, now: u64, q: PathId, mad: u64)
+    requires
+        did_one(o, m, LdAct::Named { k, largest: a.largest }),
+        ld_by(m, n, LdCause::Ack { k, a, now, q, mad }),
+    ensures
+        ld_on(o, n, q),
+{
+    reveal(ld_by);
+    reveal(LdRun::grew);
+    assert forall|x: int| o.steps.len() <= x < n.steps.len() implies act_on((#[trigger] n.steps[x]).act, q) by {
+        assert(n.steps.subrange(0, m.steps.len() as int)[x] == m.steps[x] || x >= m.steps.len());
+        if x >= m.steps.len() {
+            assert(caused(LdCause::Ack { k, a, now, q, mad }, n.steps[x].act));
+        }
+    }
+}
+
 /// The end of a frame's steps, from its last calls: `s` had the sample or not, then `m` the reset, then the pass.
 pub proof fn lemma_ended(s: LdRun, m: LdRun, n: LdRun, k: PacketKind, a: SpecAck, now: u64, q: PathId, tp: AckTp, of: (u64, PathId, u32))
     requires
@@ -336,6 +368,10 @@ proof fn lemma_heard_ev(o: RecSt, n: RecSt, e: RxRecEv, path: PathId, packets: S
         RxRecEv::Challenge(_, _) => {
             lemma_grew_refl(o.ld);
         },
+        // Nor a move.
+        RxRecEv::Moved(_, _) => {
+            lemma_grew_refl(o.ld);
+        },
         _ => {
             assert(did_one(o.ld, n.ld, act));
             lemma_heard_one(o.ld, n.ld, act, packets);
@@ -384,7 +420,7 @@ pub proof fn theorem_heard_rfc9002_2(
         all_heard(ol, nl, packets),
 {
     lemma_rx_rec_steps_unfold(Some(o), Some(n), ol, nl, path, packets, now, tp, req, w);
-    let (a, b) = (RecSt { v: o, ld: ol }, RecSt { v: n, ld: nl });
+    let (a, b) = (RecSt { v: o, ld: ol, active: w.a.active_spec() }, RecSt { v: n, ld: nl, active: w.b.active_spec() });
     let (evs, t) = choose|evs: Seq<RxRecEv>, t: Seq<RecSt>| #[trigger] rx_rec_chain(a, b, evs, t, path, packets, now, tp, req)
         && rx_paths_ok(w, evs, path, packets, now, tp);
     lemma_heard_chain(a, b, evs, t, path, packets, now, tp, req, evs.len() as int);
