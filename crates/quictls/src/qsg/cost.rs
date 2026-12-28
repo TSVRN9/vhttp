@@ -32,7 +32,7 @@ verus! {
 
 /// A glue call's fixed part at the glue's largest size.
 pub open spec fn k_h3s() -> nat {
-    0x80_0000 + 0x1000 * 25
+    0x2E_0000 + 0x1000 * 25
 }
 
 /// Every callee's fixed part, bounded at the callees' cap; the glue's floor.
@@ -43,7 +43,7 @@ pub proof fn lemma_cost_floor(ns: nat, d: nat, n: nat)
         x_h3s_call(ns) <= k_h3s(),
         x_h3_call(ns) <= 0x4000 + 0x100 * 25,
         x_sync(ns) <= 4 * k_h3s(),
-        x_qs_bytes(d, n) >= 0x200_0000 * (d + 1) + 0x20_0000_0000,
+        x_qs_bytes(d, n) >= 0x97_0000 * (d + 1) + 0x20_0000_0000,
         x_qs_call(n) >= 0x20_0000_0000,
 {
     lemma_h3s_cost_values();
@@ -55,7 +55,7 @@ pub proof fn lemma_cost_floor(ns: nat, d: nat, n: nat)
 
 /// `x_h3s_pump(load, ns)`'s bound at the glue's largest size.
 pub open spec fn pump_cap(load: nat) -> nat {
-    0x10_0000 * (load + B_PUMP as nat + 1) + (load + 1) * k_h3s()
+    0x6_C000 * (load + B_PUMP as nat + 1) + (load + 1) * k_h3s()
 }
 
 /// `x_h3s_pump(load, ns)` at the glue's largest size: per event `c_h3s_byte + k_h3s`, and the `B_PUMP` flush.
@@ -105,7 +105,7 @@ pub open spec fn x_pre() -> nat {
 
 /// `seal`'s charge: `H3ServerApi::transmit`, the key update, the protection and the key sync.
 pub open spec fn x_seal() -> nat {
-    0x10_0000 * (MAX_DATAGRAM as nat + 1) + k_h3s() + x_update() + x_protect_copy() + 4 * k_h3s() + 1
+    0x6_C000 * (MAX_DATAGRAM as nat + 1) + k_h3s() + x_update() + x_protect_copy() + 4 * k_h3s() + 1
 }
 
 /// `transmit`: `H3ServerApi::transmit`, the sync, and the datagram's copy into its `CapVec` (`new` and `push_slice_b`).
@@ -138,11 +138,11 @@ pub proof fn lemma_ledger_timeout(e: nat, ns: nat, n: nat)
     quic::api::cost::lemma_conn_cost_values();
     assert(c + p + y + z <= q) by (nonlinear_arith)
         requires
-            p <= 0x10_0000 * (e + 8192 + 1) + (e + 1) * (0x80_0000 + 0x1000 * 25),
-            c <= 0x80_0000 + 0x1000 * 25,
-            y <= 4 * (0x80_0000 + 0x1000 * 25),
+            p <= 0x6_C000 * (e + 8192 + 1) + (e + 1) * (0x2E_0000 + 0x1000 * 25),
+            c <= 0x2E_0000 + 0x1000 * 25,
+            y <= 4 * (0x2E_0000 + 0x1000 * 25),
             z <= 0x1_0000_0000,
-            q >= 0x200_0000 * (e + 1) + 0x20_0000_0000,
+            q >= 0x97_0000 * (e + 1) + 0x20_0000_0000,
     ;
 }
 
@@ -158,16 +158,16 @@ pub proof fn lemma_ledger_reset(e: nat, ns: nat, n: nat)
     let c = x_h3s_call(ns);
     let q = x_qs_bytes(e, n);
     let p = pump_cap(e);
-    assert(p == 0x10_0000 * (e + 8192 + 1) + (e + 1) * (0x80_0000 + 0x1000 * 25));
-    assert(c + p + 4 * (0x80_0000 + 0x1000 * 25) <= q) by (nonlinear_arith)
+    assert(p == 0x6_C000 * (e + 8192 + 1) + (e + 1) * (0x2E_0000 + 0x1000 * 25));
+    assert(c + p + 4 * (0x2E_0000 + 0x1000 * 25) <= q) by (nonlinear_arith)
         requires
-            p == 0x10_0000 * (e + 8192 + 1) + (e + 1) * (0x80_0000 + 0x1000 * 25),
-            c <= 0x80_0000 + 0x1000 * 25,
-            q >= 0x200_0000 * (e + 1) + 0x20_0000_0000,
+            p == 0x6_C000 * (e + 8192 + 1) + (e + 1) * (0x2E_0000 + 0x1000 * 25),
+            c <= 0x2E_0000 + 0x1000 * 25,
+            q >= 0x97_0000 * (e + 1) + 0x20_0000_0000,
     ;
     assert(x_qs_bytes(e, n) <= x_qs_bytes(e + B_PUMP as nat, n)) by (nonlinear_arith)
         requires
-            c_qs_byte() == 0x200_0000,
+            c_qs_byte() == 0x97_0000,
             x_qs_bytes(e, n) == c_qs_byte() * (e + 1) + x_qs_call(n),
             x_qs_bytes(e + B_PUMP as nat, n) == c_qs_byte() * (e + B_PUMP as nat + 1) + x_qs_call(n),
     ;
@@ -192,9 +192,9 @@ pub proof fn lemma_ledger_respond(r: SpecResponse, ns: nat, n: nat)
     assert(h + p + y <= q) by (nonlinear_arith)
         requires
             h <= 0x100 * (d + 1) + 0x4000 + 0x100 * 25,
-            p <= 0x10_0000 * (0 + 8192 + 1) + (0 + 1) * (0x80_0000 + 0x1000 * 25),
-            y <= 4 * (0x80_0000 + 0x1000 * 25),
-            q >= 0x200_0000 * (d + 8192 + 1) + 0x20_0000_0000,
+            p <= 0x6_C000 * (0 + 8192 + 1) + (0 + 1) * (0x2E_0000 + 0x1000 * 25),
+            y <= 4 * (0x2E_0000 + 0x1000 * 25),
+            q >= 0x97_0000 * (d + 8192 + 1) + 0x20_0000_0000,
     ;
 }
 
@@ -217,9 +217,9 @@ pub proof fn lemma_ledger_body(d: nat, ns: nat, n: nat)
     assert(h + p + y <= q) by (nonlinear_arith)
         requires
             h <= 0x100 * (t + 1) + 0x4000 + 0x100 * 25,
-            p <= 0x10_0000 * (0 + 8192 + 1) + (0 + 1) * (0x80_0000 + 0x1000 * 25),
-            y <= 4 * (0x80_0000 + 0x1000 * 25),
-            q >= 0x200_0000 * (t + 8192 + 1) + 0x20_0000_0000,
+            p <= 0x6_C000 * (0 + 8192 + 1) + (0 + 1) * (0x2E_0000 + 0x1000 * 25),
+            y <= 4 * (0x2E_0000 + 0x1000 * 25),
+            q >= 0x97_0000 * (t + 8192 + 1) + 0x20_0000_0000,
     ;
 }
 
@@ -244,7 +244,7 @@ pub proof fn lemma_ledger_cids(u: nat, ns: nat, n: nat)
     let d = u * (MAX_CID_LEN as nat + 16);
     lemma_cost_floor(ns, d, n);
     lemma_h3s_cost_values();
-    assert(0x10_0000 * (d + 1) <= 0x200_0000 * (d + 1)) by (nonlinear_arith);
+    assert(0x6_C000 * (d + 1) <= 0x97_0000 * (d + 1)) by (nonlinear_arith);
 }
 
 /// `next_timeout`: one getter; `has_backlog`: five (`H3ServerApi::has_backlog`, `phase`, three `crypto_unread`).
@@ -272,7 +272,7 @@ pub proof fn lemma_ledger_next_timeout(ns: nat, n: nat)
 /// when called, at most `mem_h3s()`), and the sync.
 pub proof fn lemma_ledger_retire(n: nat)
     ensures
-        k_h3s() + 2 * (0x10_0000 * (B_PUMP as nat + 1) + k_h3s()) + 4 * k_h3s() <= x_qs_call(n),
+        k_h3s() + 2 * (0x6_C000 * (B_PUMP as nat + 1) + k_h3s()) + 4 * k_h3s() <= x_qs_call(n),
 {
     lemma_cost_floor(0, 0, n);
 }
@@ -282,7 +282,7 @@ pub proof fn lemma_bpump_le(ns: nat)
     requires
         ns <= mem_h3s(),
     ensures
-        x_h3s_bytes(B_PUMP as nat, ns) <= 0x10_0000 * (B_PUMP as nat + 1) + k_h3s(),
+        x_h3s_bytes(B_PUMP as nat, ns) <= 0x6_C000 * (B_PUMP as nat + 1) + k_h3s(),
 {
     lemma_cost_floor(ns, 0, 0);
     lemma_h3s_cost_values();
@@ -293,7 +293,7 @@ pub proof fn lemma_dgram_le(ns: nat)
     requires
         ns <= mem_h3s(),
     ensures
-        x_h3s_bytes(MAX_DATAGRAM as nat, ns) <= 0x10_0000 * (MAX_DATAGRAM as nat + 1) + k_h3s(),
+        x_h3s_bytes(MAX_DATAGRAM as nat, ns) <= 0x6_C000 * (MAX_DATAGRAM as nat + 1) + k_h3s(),
         x_h3s_call(ns) <= k_h3s(),
 {
     lemma_cost_floor(ns, 0, 0);
@@ -303,7 +303,7 @@ pub proof fn lemma_dgram_le(ns: nat)
 /// One `on_crypto`'s output to the connection (ruling TLSI-R3b): its `Send` events, at most `TLS_SEND_MAX` bytes in all
 /// (`TlsApi::on_crypto`'s send bound) and at most `EV_CAP` events, each one `crypto_write` at `x_h3s_bytes(len, ns)`.
 pub open spec fn flight_cap() -> nat {
-    0x10_0000 * (tls::api::TLS_SEND_MAX as nat + tls::hs_exec::EV_CAP as nat) + tls::hs_exec::EV_CAP as nat * k_h3s()
+    0x6_C000 * (tls::api::TLS_SEND_MAX as nat + tls::hs_exec::EV_CAP as nat) + tls::hs_exec::EV_CAP as nat * k_h3s()
 }
 
 /// The fit check of QSG-R2 against TLS's send bound, with `TLS_SEND_MAX` symbolic: a call that completes the handshake
@@ -312,7 +312,7 @@ pub open spec fn flight_cap() -> nat {
 /// most 32 more glue calls' fixed parts, all within `c_qs_unit` (8.02e10 of 1.37e11 at `TLS_SEND_MAX` = 67,322).
 pub proof fn lemma_ledger_flight()
     ensures
-        flight_cap() + 3 * tls::api::x_tls_on_crypto(0) + 2 * (0x10_0000 * (B_PUMP as nat + 1) + k_h3s()) + 32 * k_h3s()
+        flight_cap() + 3 * tls::api::x_tls_on_crypto(0) + 2 * (0x6_C000 * (B_PUMP as nat + 1) + k_h3s()) + 32 * k_h3s()
             <= c_qs_unit(),
 {
     tls::api::lemma_tls_cost_values();

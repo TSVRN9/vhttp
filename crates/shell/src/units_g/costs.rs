@@ -90,7 +90,7 @@ pub open spec fn x_adm(d: nat) -> nat {
 /// The values the envelope is built from.
 pub proof fn lemma_envelope_values()
     ensures
-        x_q(0) == 0x200_0000 + 0x20_0000_0000 + 0x1_0000 * 24,
+        x_q(0) == 0x97_0000 + 0x20_0000_0000 + 0x1_0000 * 24,
         x_rt() == 0x400 * 20 * 34 + 0x1_0000,
         super::draw::x_draw() == 24 * x_rt(),
         2 <= x_tm() <= 9,
@@ -191,11 +191,11 @@ pub proof fn lemma_unit_covers(d: nat, n: nat)
     assert(B_PUMP == 8192 && quic::aead::MAX_UDP_PAYLOAD == 65535 && QS_EVENTS_CAP == 0x10_0150 && MAX_DATAGRAM == 1200);
     assert(x_q(d + QS_EVENTS_CAP as nat + B_PUMP as nat) == a * (d + 1057105) + u);
     quic::api::cost::lemma_conn_cost_values();
-    assert(x_adm(d) == 0x1_6000 * d + 0x1_6000 * 19 + 0x1_6000 * 256 + 2 * 0x4_0000 + 0x100);
-    assert(a * (d + 1057105) + 0x8_0000 * d <= c_turn_byte() * (d + 1) + a * 1057104) by (nonlinear_arith)
+    assert(x_adm(d) == 0x1_6000 * d + 0x1_6000 * 19 + 0x1_6000 * 256 + 2 * 0x2_2000 + 0x100);
+    assert(a * (d + 1057105) + 0x1_6000 * d <= c_turn_byte() * (d + 1) + a * 1057104) by (nonlinear_arith)
         requires
-            a == 0x200_0000,
-            c_turn_byte() == 0x800_0000,
+            a == 0x97_0000,
+            c_turn_byte() == 0x99_0000,
     ;
     assert(x_q(3 * B_PUMP as nat + quic::aead::MAX_UDP_PAYLOAD as nat + QS_EVENTS_CAP as nat) == a * 1139024 + u);
     assert(x_q(QS_EVENTS_CAP as nat) == a * 1048913 + u);

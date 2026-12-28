@@ -37,7 +37,7 @@ verus! {
 
 /// `settle`'s charge: the pump at its load, the phase getter, `crypto_drop`, and the sync.
 pub open spec fn x_settle(load: nat) -> nat {
-    pump_cap(load) + k_h3s() + (0x10_0000 * (quic::conn::B_PUMP as nat + 1) + k_h3s()) + 4 * k_h3s()
+    pump_cap(load) + k_h3s() + (0x6_C000 * (quic::conn::B_PUMP as nat + 1) + k_h3s()) + 4 * k_h3s()
 }
 
 /// `settle`'s pump and `crypto_drop` take no CRYPTO frame in.

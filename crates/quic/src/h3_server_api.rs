@@ -501,11 +501,11 @@ pub proof fn lemma_allowed_h3s_body_err_rejects(v: SpecH3Server, id: u64)
 /// Raised by Task 23 under the coordinator's rulings (b)/(c) of 2026-12-03 (RCA C23): each must cover what one glue call makes of the connection's and h3's calls
 /// (`h3_server_compose::lemma_h3s_cost_covers`).
 pub closed spec fn c_h3s_byte() -> nat {
-    0x10_0000
+    0x6_C000
 }
 
 pub closed spec fn c_h3s_unit() -> nat {
-    0x80_0000
+    0x2E_0000
 }
 
 pub closed spec fn c_h3s_level() -> nat {
@@ -524,8 +524,8 @@ pub closed spec fn mem_h3s() -> nat {
 /// The constants' values, for the layers that compose them (Task 23's cost and memory sums).
 pub proof fn lemma_h3s_cost_values()
     ensures
-        c_h3s_byte() == 0x10_0000,
-        c_h3s_unit() == 0x80_0000,
+        c_h3s_byte() == 0x6_C000,
+        c_h3s_unit() == 0x2E_0000,
         c_h3s_level() == 0x1000,
         mem_h3s() == 0xce_0000,
 {

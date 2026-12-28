@@ -345,7 +345,7 @@ fn start_h3<C: ConnApi, H: H3Api>(g: &mut H3ServerG<C, H>, Tracked(b): Tracked<&
 /// `pump`'s bound at any state size: per unit of the held events' load its share of the poll, the feed and the
 /// application buffer, and a constant for the start and the flush (`x_flush`).
 pub open spec fn x_pump_core(l: nat) -> nat {
-    0x50_0000 * l + 0xA000_0000
+    0x21_0000 * l + 0x3000_0000
 }
 
 /// The core bound is within the trait's `pump` share at every size `n` (`x_h3s_call(n)` is at least the unit).
@@ -356,30 +356,30 @@ pub proof fn lemma_pump_core_le(l: nat, n: nat)
     lemma_h3s_cost_values();
     assert(B_PUMP == 8192);
     let k = x_h3s_call(n);
-    assert(k >= 0x80_0000);
-    assert((l + 1) * k >= (l + 1) * 0x80_0000) by (nonlinear_arith)
-        requires k >= 0x80_0000;
-    assert(x_h3s_pump(l, n) == 0x10_0000 * (l + 8193) + (l + 1) * k);
+    assert(k >= 0x2E_0000);
+    assert((l + 1) * k >= (l + 1) * 0x2E_0000) by (nonlinear_arith)
+        requires k >= 0x2E_0000;
+    assert(x_h3s_pump(l, n) == 0x6_C000 * (l + 8193) + (l + 1) * k);
 }
 
 /// The pieces of one pump fit its bound: start, poll, buffer, feed, flush.
 proof fn lemma_pump_parts(l: nat, m: nat, fl: nat)
     requires
         m <= l,
-        fl <= 0x1_0000 * l + 0x45_0000 * m,
+        fl <= 0x1_0000 * l + 0x1D_E000 * m,
     ensures
         x_start() + x_conn(m) + (7 * m + 1) + fl + x_sweep() + x_flush() + 1 <= x_pump_core(l),
 {
     lemma_conn_cost_values();
     assert(B_PUMP == 8192);
-    assert(x_fstep() == 0x5_0070);
-    assert(x_flush() == 0x1_6000 * 8192 + 16 * 0x9_0070);
-    assert(x_conn(m) == 0x1_6000 * m + 0x4_0000);
-    assert(0x1_6000 * m + 7 * m + 0x45_0000 * m + 0x1_0000 * l <= 0x50_0000 * l) by (nonlinear_arith)
+    assert(x_fstep() == 0x2_E070);
+    assert(x_flush() == 0x1_6000 * 8192 + 16 * 0x5_0070);
+    assert(x_conn(m) == 0x1_6000 * m + 0x2_2000);
+    assert(0x1_6000 * m + 7 * m + 0x1D_E000 * m + 0x1_0000 * l <= 0x21_0000 * l) by (nonlinear_arith)
         requires m <= l;
-    assert(0x1_6000 * 8192 + 16 * 0x9_0070 == 0x2C90_0700nat) by (compute_only);
-    assert(x_sweep() == 104 * 0x9_0070);
-    assert(x_start() + x_sweep() + x_flush() + 0x4_0000 + 2 <= 0xA000_0000);
+    assert(0x1_6000 * 8192 + 16 * 0x5_0070 == 0x2C50_0700nat) by (compute_only);
+    assert(x_sweep() == 104 * 0x5_0070);
+    assert(x_start() + x_sweep() + x_flush() + 0x2_2000 + 2 <= 0x3000_0000);
 }
 
 /// `feed_held`'s bound on the events `ev`: the poll, the list's slots and the feed.
@@ -598,7 +598,7 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
             lemma_unfold_v_events_spec(c0);
             lemma_load_ge_len(ev0);
             assert(ev0.len() == c0.streams.events.len());
-            lemma_pump_parts(l, ev0.len(), 0x1_0000 * l + 0x45_0000 * ev0.len());
+            lemma_pump_parts(l, ev0.len(), 0x1_0000 * l + 0x1D_E000 * ev0.len());
             lemma_pump_kept_refl(c0);
             lemma_talked_refl(v0.emitted, v0.heard);
             lemma_path_refl(v0.pending);
@@ -696,7 +696,7 @@ proof fn lemma_core_mono(l0: nat, l1: nat, n: nat)
         x_pump_core(l1) <= x_h3s_pump(l0, n),
 {
     lemma_pump_core_le(l0, n);
-    assert(0x50_0000 * l1 <= 0x50_0000 * l0) by (nonlinear_arith)
+    assert(0x21_0000 * l1 <= 0x21_0000 * l0) by (nonlinear_arith)
         requires l1 <= l0;
 }
 

@@ -82,7 +82,7 @@ verus! {
 
 /// A glue call with `d` bytes at the glue's largest size.
 pub open spec fn k_bytes(d: nat) -> nat {
-    0x10_0000 * (d + 1) + k_h3s()
+    0x6_C000 * (d + 1) + k_h3s()
 }
 
 /// A step that keeps the CRYPTO state, does not reopen, keeps every drained level and the STREAM measure keeps the

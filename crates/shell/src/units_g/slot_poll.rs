@@ -61,7 +61,7 @@ pub proof fn lemma_poll_room(k: nat, n: nat)
     let t = x_q(MAX_DATAGRAM as nat);
     let u = x_unit(n);
     assert(u >= 0x4000_0000_0000);
-    assert(t == x_q(0) + 1200 * 0x200_0000);
+    assert(t == x_q(0) + 1200 * 0x97_0000);
     assert(x_slot_poll() <= x_tail() + 4 * x_q(0) + x_tm() + 2);
     assert(4 * x_q(0) + x_tm() + 2 + x_slot_poll() <= u);
     assert(t <= u);

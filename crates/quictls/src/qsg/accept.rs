@@ -274,13 +274,13 @@ pub proof fn lemma_ledger_accept(d: nat)
     assert(tls::hs_exec::EV_CAP == 6);
     assert(tls::api::c_tls_byte() * (d + 1) == 0x200 * d + 0x200);
     assert(tls::api::c_tls_byte() * (MAX_SERVER_TP_LEN as nat + 1) == 0x200 * 197);
-    assert(u_ev() == 0x30_0000 + 3 * k_h3s() + 0x2000);
-    assert(x_apply(EV_CAP as nat, TLS_SEND_MAX as nat) == 0x107b719000);
-    assert(x_apply(EV_CAP as nat, 0) == 0xbd19000);
-    assert(x_feed(Level::Initial, d) == 0x1089c8b3c8 + 0x100800 * d);
-    assert(x_feed(Level::Handshake, d) == 0x1a28b3c8 + 0x100800 * d);
-    assert((d + 1) * k_h3s() == 0x819000 * d + 0x819000);
-    assert(x_settle(d) == 0x403aaf000 + 0x919000 * d);
+    assert(u_ev() == 0x14_4000 + 3 * k_h3s() + 0x2000);
+    assert(x_apply(EV_CAP as nat, TLS_SEND_MAX as nat) == 0x6f37f5000);
+    assert(x_apply(EV_CAP as nat, 0) == 0x467d000);
+    assert(x_feed(Level::Initial, d) == 0x7012933c8 + 0x6c800 * d);
+    assert(x_feed(Level::Handshake, d) == 0x1211b3c8 + 0x6c800 * d);
+    assert((d + 1) * k_h3s() == 0x2f9000 * d + 0x2f9000);
+    assert(x_settle(d) == 0x1b15a7000 + 0x365000 * d);
 }
 
 /// TLS's start costs more with more transport-parameter bytes.

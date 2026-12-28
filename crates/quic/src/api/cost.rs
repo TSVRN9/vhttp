@@ -30,10 +30,10 @@ pub closed spec fn c_conn_byte() -> nat {
 
 /// Per call: the work that does not scale with the call's bytes. Every table a connection holds is capped (records
 /// `N` = 1024 with `h <= 21`, CIDs, paths, streams within the flow-control limits), so its trees' height terms are
-/// constants folded in here. Today's largest proved per-call constants are the streams a datagram may open, twice
-/// (`2 * c_open()` = 193,800), and `backlog_step`'s `B_PUMP + c_dsome()` (about 75,000); this is above both.
+/// constants folded in here. The largest is a CRYPTO send queue's allocation, `2 * CRYPTO_SEND_CAP + 1` = 0x2_1001 (`crypto_write`);
+/// the next, the streams a datagram may open, twice (`2 * c_open()` = 106,400).
 pub closed spec fn c_conn_call() -> nat {
-    0x4_0000
+    0x2_2000
 }
 
 /// `ConnApi::stream_room`: one lookup and one read of the stream map.
@@ -147,7 +147,7 @@ pub proof fn lemma_rec_mem_value()
 pub proof fn lemma_conn_cost_values()
     ensures
         c_conn_byte() == 0x1_6000,
-        c_conn_call() == 0x4_0000,
+        c_conn_call() == 0x2_2000,
         x_bstep() == 0x15_0000,
         conn_mem_cap() == 0x42_0000,
         c_route_level() == 0x400,
