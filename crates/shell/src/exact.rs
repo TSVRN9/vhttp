@@ -39,7 +39,7 @@ use quic::h3s_rxall::h3s_read;
 #[cfg(verus_keep_ghost)]
 use quictls::closing_read::read_before;
 #[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
-use quictls::resets::{peer_closed, quiet};
+use quictls::resets::{fell, peer_closed, quiet};
 #[cfg(verus_keep_ghost)]
 use quictls::api_spec::qs_taken::got_frames;
 #[cfg(verus_keep_ghost)]
@@ -380,9 +380,10 @@ pub open spec fn said_acts(p: Option<SpecQuicServer>, q: SpecQuicServer, a: Seq<
     }
 }
 
-/// The connection drains, and it neither closed nor was closed by the client's CONNECTION_CLOSE: a Stateless Reset ended it.
+/// The connection drains now, and not for the client's CONNECTION_CLOSE: a Stateless Reset ended it, or its closing (`fell`), be it that it had
+/// closed before or that the same datagram's packets closed it.
 pub open spec fn reset_now(p: Option<SpecQuicServer>, q: SpecQuicServer) -> bool {
-    p matches Some(o) && o.h3s.conn.v_phase_spec() is Open && quiet(q.h3s.conn) && !peer_closed(o.h3s.conn, q.h3s.conn)
+    p matches Some(o) && (o.h3s.conn.v_phase_spec() is Open && quiet(q.h3s.conn) && !peer_closed(o.h3s.conn, q.h3s.conn) || fell(o.h3s.conn, q.h3s.conn))
 }
 
 /// The datagram that the unit took up.

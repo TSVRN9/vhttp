@@ -193,6 +193,26 @@ pub proof fn lemma_blind_had(l: Life, m: Life, at: int, e: int) -> (n: int)
     n
 }
 
+/// `over_since` of two lives that are one, from places that are.
+pub proof fn lemma_blind_since(l: Life, m: Life, e: int, n: int)
+    requires
+        same_life(l, m),
+        0 <= e <= l.acts.len() && 0 <= n <= m.acts.len(),
+        strip(l.acts.take(e)) == strip(m.acts.take(n)),
+        over_since(l, e),
+    ensures
+        over_since(m, n),
+{
+    reveal(same_life);
+    let (a, b) = (l.acts, m.acts);
+    assert forall|i: int| n <= i < b.len() implies !is_rx(#[trigger] b[i]) && (b[i] matches Act::Sent { ps, .. } ==> only_closes(ps)) by {
+        if !is_rec(b[i]) {
+            let k = lemma_side(a, b, e, n, i);
+            assert(!is_rx(a[k]));
+        }
+    }
+}
+
 /// A token that excuses a datagram by the one list of lives does by the other.
 pub proof fn lemma_blind_given(h: Seq<Ev>, cfg: SpecConfig, l: Life, m: Life, at: int, e: int) -> (n: int)
     requires

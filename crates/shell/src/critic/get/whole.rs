@@ -914,7 +914,7 @@ pub open spec fn life_proved(h: Seq<Ev>, cfg: SpecConfig, l: Life) -> bool {
     &&& tokens_ok(h, cfg, l) && ids_drawn_for(h, l)
     &&& goaways_ok(h, l)
     &&& room_kept(h, l) && amp_kept(h, cfg, l) && decided_once(h, l)
-    &&& crate::rested::acts_rested(h, l) && crate::client_reset::acts_reset(h, l)
+    &&& crate::rested::acts_rested(h, l) && crate::client_reset::acts_reset(h, cfg, l)
     &&& crate::spent::dgrams_unspent(h, cfg, l) && stays_home(h, l)
     &&& reads_heard(h, l) && replies_owed(h, cfg, l) && crypto_said(h, cfg, l) && crypto_given(h, cfg, l)
     &&& crate::tp_ids::params_plain(cfg) ==> params_told(h, cfg, l)

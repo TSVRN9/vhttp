@@ -336,6 +336,7 @@ pub proof fn lemma_reset_drained(old: SpecQuicServer, tail: Seq<u8>, now: u64, n
         qs_reset_step(old, tail, now, new, ev),
     ensures
         drained_by(old.h3s.conn, new.h3s.conn, Some(tail)),
+        old.h3s.conn.v_phase_spec() is Open && new.h3s.conn.v_phase_spec() is Draining ==> reset_told(new.h3s.conn, tail),
         old.h3s.conn.v_phase_spec() is Open && old.h3s.conn.v_reset_matches(tail) ==> !(new.h3s.conn.v_phase_spec() is Open),
         // Said of the logs: no token of an ID in use is passed over.
         conn_inv(old.h3s.conn) && old.h3s.conn.v_phase_spec() is Open && told_alone(old.h3s.conn, tail) ==> !(new.h3s.conn.v_phase_spec() is Open),
