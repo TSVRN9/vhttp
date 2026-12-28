@@ -238,6 +238,23 @@ pub proof fn lemma_step_spun(old: SpecQuicServer, now: u64, new: SpecQuicServer,
     crate::qsg::steps::lemma_transmit_facts(m.h3s, new.h3s, now, dg);
 }
 
+/// A RESET_STREAM with H3_REQUEST_REJECTED in the datagram sent is of a stream HTTP/3 wrote nothing on (RFC 9114 §4.1.1).
+pub proof fn lemma_step_unsaid(old: SpecQuicServer, now: u64, new: SpecQuicServer, path: PathId, out: Seq<u8>)
+    requires
+        transmit_step(old, now, new, Some(path), out),
+    ensures
+        quic::h3s_rejects::packets_unsaid(old.h3s.emitted, new.h3s.conn.v_out_log().last().packets),
+        new.h3s.emitted == old.h3s.emitted,
+{
+    reveal(transmit_step);
+    let m = choose|m: SpecQuicServer| #[trigger] qs_aead_close(qs_updated(old, now, true), m, now) && super::qs_kp::qs_tx_kp(m, now, new, Some(path), out);
+    reveal(super::qs_kp::qs_tx_kp);
+    let dg = choose|dg: Option<quic::datagram::SpecOutDatagram>| #[trigger] quic::api_spec::h3s_compose::h3s_step_transmit(m.h3s, new.h3s, now, dg) && dg is Some
+        && (dg matches Some(x) ==> Some(path) == Some(x.path));
+    reveal(quic::api_spec::h3s_compose::h3s_step_transmit);
+    assert(new.h3s.conn.v_out_log().last() == dg->0);
+}
+
 /// `accept`'s fresh glue state around the accepted connection `c`: TLS at its start, its transport parameters the
 /// connection's own as a client reads them, nothing fed, no stash, no log.
 pub open spec fn accept_fresh(s: SpecQuicServer, c: SpecConn) -> bool {

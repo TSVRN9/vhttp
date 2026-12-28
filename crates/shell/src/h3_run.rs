@@ -597,7 +597,7 @@ proof fn lemma_slot_logged(old: SpecServer, u: Unit, new: SpecServer, c: ConnId)
     match u {
         Unit::Datagram { d, from, now, rnd } => {
             assert(dispatch_ok(old, d, from, now, rnd, new));
-            match route_spec(old.route, d) {
+            match shell_route(old, d, from) {
                 SpecRoute::Existing(c1) => {
                     let (path, ev) = choose|path: PathId, ev: Seq<AppEvent>|
                         path_of(old.slots[c1], from, path, new.slots[c1]) && #[trigger] receive_step(
@@ -742,7 +742,7 @@ pub proof fn lemma_moved_unsaid(old: SpecServer, u: Unit, new: SpecServer, w: Wo
             let b = tick_next(old, w).ls;
             assert forall|j: int| 0 <= j < b.len() implies unsaid(w.ls[j].acts, (#[trigger] b[j]).acts) by {}
         },
-        Unit::Datagram { d, from, now, rnd } => match route_spec(old.route, d) {
+        Unit::Datagram { d, from, now, rnd } => match shell_route(old, d, from) {
             SpecRoute::Existing(c) => if old.slots.contains_key(c) && delivered(old, c, d, from, now, rnd, new) {
                 let (x, y, j) = (old.slots[c].q.log, new.slots[c].q.log, w.who[c]);
                 lemma_log_unsaid(y, x.len() as int, y.len() as int, n, r, w.ls[j].acts.len());

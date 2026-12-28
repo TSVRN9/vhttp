@@ -194,7 +194,7 @@ fn start_h3<C: ConnApi, H: H3Api>(g: &mut H3ServerG<C, H>, Tracked(b): Tracked<&
         h3s_talked(old(g).emitted@.to, old(g).heard@, final(g).emitted@.to, final(g).heard@),
         final(g).emitted@.parts == old(g).emitted@.parts,
         final(g).heard@ == old(g).heard@,
-        final(g).refused@ == old(g).refused@,
+        final(g).turned@ == old(g).turned@,
         pump_kept(final(g).conn.view(), old(g).conn.view()),
         final(g).conn.view().v_events_spec() == old(g).conn.view().v_events_spec(),
         final(g).started ==> h3s_can_start(old(g).conn.view()) && final(g).h3.view().v_ctrl_bytes() == ctrl_preamble(),
@@ -281,6 +281,7 @@ fn start_h3<C: ConnApi, H: H3Api>(g: &mut H3ServerG<C, H>, Tracked(b): Tracked<&
     proof {
         lemma_ans_other_ids(c0, h0, h1, g.es@, Seq::empty(), e0, g.heard@, outs_view(outs@), 3);
         crate::h3s_quits::lemma_quits_frame(c0, h0, h1, g.es@, Seq::empty(), e0, g.heard@, outs_view(outs@), 3);
+        crate::h3s_unsaid::lemma_unsaid_frame(h0, h1, e0, g.heard@, outs_view(outs@), 3, g.turned@.rejected);
         assert(outs_view(outs@) =~= seq![outs@[0]@]);
         assert forall|x: u64| #[trigger] (g.emitted@.to)(x) == em_add(e0, 3, outs@[0]@->StreamWrite_data)(x) by {
             lemma_em_out(e0, outs@[0]@, x);
@@ -483,7 +484,7 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
             sized() && C::capped() ==> final(b).asked() <= old(b).asked() + m_h3s_feed(),
             final(self).wf(),
             final(self).started,
-            final(self).refused@ == old(self).refused@,
+            final(self).turned@.by == old(self).turned@.by,
             final(self).conn.view().streams.events.len() == 0,
             r.0.wf(),
             r.0.cap() == 7 * old(self).conn.view().streams.events.len(),
@@ -602,6 +603,7 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
             lemma_pump_kept_refl(c0);
             lemma_talked_refl(v0.emitted, v0.heard);
             lemma_path_refl(v0.pending);
+            crate::h3s_why::lemma_why_shown(v0.conn, v0.h3, self.turned@);
             crate::h3s_fed::lemma_held_on(v0, self.es@);
             self.lemma_once_facts();
         }

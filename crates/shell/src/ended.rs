@@ -171,7 +171,7 @@ proof fn lemma_end_datagram(old: SpecServer, d: Seq<u8>, from: Addr, now: u64, r
     ensures
         ends_said(old, Unit::Datagram { d, from, now, rnd }, new),
 {
-    match route_spec(old.route, d) {
+    match shell_route(old, d, from) {
         SpecRoute::Existing(c) => lemma_end_existing(old, d, from, now, rnd, new, c),
         SpecRoute::NewInitial => lemma_end_initial(old, d, from, now, rnd, new),
         SpecRoute::Reset(c) => lemma_end_reset(old, d, from, now, rnd, new, c),

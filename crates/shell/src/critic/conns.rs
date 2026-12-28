@@ -104,7 +104,7 @@ pub proof fn lemma_reset_swaps_keys(
 )
     requires
         s.slots.contains_key(c),
-        route_spec(s.route, d) == SpecRoute::Reset(c),
+        shell_route(s, d, from) == SpecRoute::Reset(c),
         dispatch_ok(s, d, from, now, rnd, t),
         rekeyed(t.slots[c].q, s.slots[c].q, keys).v_one_rtt_forgotten(),
     ensures

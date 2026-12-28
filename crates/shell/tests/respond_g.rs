@@ -1729,7 +1729,6 @@ fn clients_that_vanish_free_the_table() {
 /// that gives sixteen zero bytes as a token must not take the datagrams of another address that end so: they are answered as if it
 /// had not (here with a Stateless Reset, §10.3), and the connection goes on.
 #[test]
-#[ignore = "row reset-token-addr: the server matches a reset token from any address"]
 fn a_reset_token_counts_at_its_own_address_only() {
     let mut r = Rig::new();
     let (a, b) = (addr(50001), addr(50002));

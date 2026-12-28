@@ -550,6 +550,7 @@ proof fn lemma_reset_end(v: SpecServer, m: SpecServer, c: ConnId, d: Seq<u8>, fr
     requires
         v.slots.contains_key(c),
         route_spec(v.route, d) == quic::route::SpecRoute::Reset(c),
+        holds_addr(v.slots[c], from),
         quictls::api::qs_reset_step(v.slots[c].q, d.subrange(d.len() - 16, d.len() as int), now, m.slots[c].q, ev),
         quic::h3_server_api::h3s_held_ok(m.slots[c].q.h3s),
         m.slots.dom() == v.slots.dom().insert(c),
@@ -716,6 +717,8 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
         proof {
             lemma_drawn_refl(rnd@);
             lemma_unit_covers(d@.len() as nat, v0.size);
+            quic::api::cost::lemma_conn_cost_values();
+            assert(x_rt() >= PATH_SCAN);
             self.route.lemma_wf();
             lemma_route_size(self.route.view());
             lemma_sent_push(v0.hist, Ev::Recv { now, from, bytes: d@ });
@@ -750,7 +753,7 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
             },
             Route::Reset(c) => {
                 let r = if c < MAX_CONNS as u64 && self.slots[c as usize].is_some() {
-                    self.reset(c as usize, d, from, now, Tracked(b))
+                    self.by_token(c as usize, d, from, now, rnd, io, Tracked(b))
                 } else {
                     self.unrouted(Ghost(d@), from, now, Ghost(rand_of(rnd@)))
                 };
@@ -769,6 +772,80 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
         }
     }
 
+    /// A datagram that the table gives to slot `c` by its token: a reset candidate for it at an address of its connection, and at any other
+    /// nobody's (RFC 9000 §10.3.1).
+    #[verifier::spinoff_prover]
+    fn by_token<I: Io>(&mut self, c: usize, d: &[u8], from: Addr, now: u64, rnd: &Pool, io: &mut I, Tracked(b): Tracked<&mut Budget>) -> (r: UnitOut)
+        requires
+            old(self).inv(),
+            c < MAX_CONNS,
+            old(self).slots@[c as int] is Some,
+            route_spec(old(self).v@.route, d@) == quic::route::SpecRoute::Reset(c as u64),
+            d@.len() <= MAX_RECV,
+            old(b).n() >= PATH_SCAN + X_RESET + x_q(d@.len() + QS_EVENTS_CAP as nat + quic::conn::B_PUMP as nat) + quictls::api::mem_qs()
+                + x_finish(),
+        ensures
+            kept(*old(io), *final(io)),
+            final(io).seen().only_sent(old(io).seen()),
+            old(io).seen().sent == sent_of(old(self).v@.hist) ==> final(io).seen().sent == sent_of(final(self).v@.hist),
+            final(self).inv(),
+            dispatch_ok(old(self).v@, d@, from, now, rand_of(rnd@), r.2@[0]),
+            admitted_ok(old(self).v@, r.2@[0]),
+            unit_end(old(self).v@, r, final(self).v@),
+            dgram_end(old(self).v@, now, r, final(self).v@, rnd@),
+            ring_grew(old(self).v@.backlog, final(self).v@.backlog),
+            old(b).n() - final(b).n() <= PATH_SCAN + X_RESET + x_q(d@.len() + QS_EVENTS_CAP as nat + quic::conn::B_PUMP as nat)
+                + x_finish(),
+            calls_capped::<S, R>() ==> final(b).asked() <= old(b).asked() + m_datagram(d@.len()),
+    {
+        proof {
+            lemma_sent_push(self.v@.hist, Ev::Recv { now, from, bytes: d@ });
+        }
+        if self.seen_at(c, &from, Tracked(b)) {
+            self.reset(c, d, from, now, Tracked(b))
+        } else {
+            self.unmatched(d, from, now, rnd, io, Tracked(b))
+        }
+    }
+
+    /// Whether a path of slot `c` has the address `from`.
+    #[verifier::spinoff_prover]
+    fn seen_at(&self, c: usize, from: &Addr, Tracked(b): Tracked<&mut Budget>) -> (r: bool)
+        requires
+            self.inv(),
+            c < MAX_CONNS,
+            self.slots@[c as int] is Some,
+            old(b).n() >= PATH_SCAN,
+        ensures
+            old(b).n() - final(b).n() <= PATH_SCAN,
+            final(b).asked() <= old(b).asked(),
+            self.v@.slots.contains_key(c as u64),
+            r == holds_addr(self.v@.slots[c as u64], *from),
+    {
+        proof {
+            reveal(holds_addr);
+        }
+        match &self.slots[c] {
+            Some(g) => {
+                let r = has_addr(&g.addrs, from, Tracked(b));
+                proof {
+                    let (a, s) = (g.addrs, self.v@.slots[c as u64]);
+                    assert(addrs_ok(a, s.addrs));
+                    if r {
+                        let p = choose|p: int| 0 <= p < MAX_PATHS && #[trigger] a@[p] == Some(*from);
+                        assert(s.addrs.contains_key(p as u64));
+                    }
+                    if holds_addr(s, *from) {
+                        let q = choose|q: PathId| #[trigger] s.addrs.contains_key(q) && s.addrs[q] == *from;
+                        assert(a@[q as int] == Some(*from));
+                    }
+                }
+                r
+            },
+            None => false,
+        }
+    }
+
     /// A datagram that names no connection and opens none: the Stateless Reset for its connection ID, or nothing
     /// (`unmatched_ok`, RFC 9000 §10.3). The reset's unpredictable bits are the pool's ServerHello random, which this unit
     /// sends in no other place: none of the pool's secrets.
@@ -784,7 +861,7 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
     ) -> (r: UnitOut)
         requires
             old(self).inv(),
-            route_spec(old(self).v@.route, d@) == quic::route::SpecRoute::Drop,
+            shell_route(old(self).v@, d@, from) == quic::route::SpecRoute::Drop,
             d@.len() <= MAX_RECV,
             old(b).n() >= X_RESET,
         ensures
@@ -1765,6 +1842,7 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
             c < MAX_CONNS,
             old(self).slots@[c as int] is Some,
             route_spec(old(self).v@.route, d@) == quic::route::SpecRoute::Reset(c as u64),
+            holds_addr(old(self).v@.slots[c as u64], from),
             d@.len() <= MAX_RECV,
             old(b).n() >= x_q(d@.len() + QS_EVENTS_CAP as nat + quic::conn::B_PUMP as nat) + quictls::api::mem_qs() + x_finish(),
         ensures

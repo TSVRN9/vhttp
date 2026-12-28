@@ -846,6 +846,9 @@ pub proof fn lemma_accounts_proved(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecSer
     assert forall|j: int| 0 <= j < ls.len() implies dgrams_sealed(h, cfg, #[trigger] ls[j]) && crate::spent::dgrams_unspent(h, cfg, ls[j]) && dgrams_spun(ls[j]) by {
         lemma_lift_sealed(h, cfg, run, units, ls, j);
     }
+    assert forall|j: int| 0 <= j < ls.len() implies resets_unreplied(#[trigger] ls[j]) by {
+        crate::unreplied::lemma_lift_unreplied(h, cfg, run, units, ls, j);
+    }
     assert forall|j: int| 0 <= j < ls.len() implies tokens_ok(h, cfg, #[trigger] ls[j]) && ids_drawn_for(h, ls[j]) by {
         crate::given::lemma_lift_given(h, cfg, run, units, ls, j);
     }

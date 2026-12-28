@@ -437,6 +437,7 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
             crate::h3s_resets::lemma_resets_sent(c0, self.conn.view(), now, h3s_out_view(r));
             lemma_rx_step_of(c0, self.conn.view());
             lemma_g_step(c0, self.conn.view(), self.h3.view(), self.es@, self.pend.view());
+            crate::h3s_rejects::lemma_rejects_held(c0, self.h3.view(), self.emitted@.to, self.heard@, self.turned@);
             lemma_h3s_composes_transmit(v0, self.view(), now, h3s_out_view(r));
         }
         self.es = Ghost(h3s_es_next(c0, self.conn.view(), self.es@));

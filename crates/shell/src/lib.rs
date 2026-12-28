@@ -445,6 +445,9 @@ pub mod pathed;
 /// Proof only.
 #[cfg(verus_keep_ghost)]
 pub mod roads;
+/// Proof only.
+#[cfg(verus_keep_ghost)]
+pub mod unreplied;
 pub mod woven;
 pub mod worn;
 pub mod wrote;
