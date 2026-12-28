@@ -523,6 +523,12 @@ proof fn lemma_passes_fails(w: PassCx, m: SpecConn, off: nat, kp: Option<SpecKey
         w.keys[2] is None ==> kp1 == kp,
     decreases w.d.len() - off,
 {
+    hide(rfc_unprotect_kp);
+    hide(conn_step_pass);
+    hide(conn_inv);
+    hide(walk_most);
+    hide(packet_after);
+    hide(is_short);
     if pass_due(w, m, off, kp, f) {
         lemma_open_next(w, off, kp, f);
         lemma_one_fails(w.d, off, w.keys, kp, f, w.largest, w.nn, w.now, w.pto);
@@ -645,14 +651,17 @@ proof fn lemma_spent_received(a: SpecQuicServer, b: SpecQuicServer, d: Seq<u8>, 
         spent(a, b, first_try(a, d)),
 {
     let c = a.h3s.conn;
-    let x = rx_of_kp(c, a.keys, a.kp, a.failed_lh, qs_nn(a), d, now);
+    let ks = rx_keys(a.keys, opens_1rtt(c));
     lemma_log_count(a, b, d);
     crate::keys_run::lemma_open_later(c, a.keys, a.kp, a.failed_lh, qs_nn(a), d, now, a.log);
     let w = pass_cx(c, a.keys, qs_nn(a), d, path, now, rand);
-    let (m, c1) = crate::closing::lemma_pipe_states(a.h3s, a.keys, a.kp, a.failed_lh, qs_nn(a), d, path, now, rand, b.h3s, b.kp, b.failed_lh);
-    crate::closing::lemma_rx_first(c, a.keys, a.kp, a.failed_lh, qs_nn(a), d, path, now, rand);
-    lemma_rx_fails(c, a.keys, a.kp, a.failed_lh, qs_nn(a), d, now);
-    lemma_pipe_fails(w, c, x.0, x.1, x.2, m, c1, b.h3s.conn, b.kp, b.failed_lh);
+    let (rx, kp0, f0, m, c1) = crate::closing::lemma_pipe_walk(a.h3s, a.keys, a.kp, a.failed_lh, qs_nn(a), d, path, now, rand, b.h3s, b.kp, b.failed_lh);
+    assert(rx_of_kp(c, a.keys, a.kp, a.failed_lh, qs_nn(a), d, now) == (rx, kp0, f0)) by {
+        reveal(crate::closing::walk_is);
+    }
+    crate::closing::lemma_rx_first(c, a.keys, a.kp, a.failed_lh, qs_nn(a), d, path, now, rand, rx, kp0, f0);
+    lemma_rx_fails(c, a.keys, a.kp, a.failed_lh, qs_nn(a), d, now, rx, kp0, f0);
+    lemma_pipe_fails(w, c, rx, kp0, f0, m, c1, b.h3s.conn, b.kp, b.failed_lh);
     lemma_shorts_few(d, 0);
     lemma_spent_in(a, b, d);
     reveal(spent);
@@ -660,20 +669,24 @@ proof fn lemma_spent_received(a: SpecQuicServer, b: SpecQuicServer, d: Seq<u8>, 
 
 /// `lemma_dgram_fails` of the walk that `receive` takes from `c`.
 #[verifier::spinoff_prover]
-proof fn lemma_rx_fails(c: SpecConn, keys: Seq<Option<SpecKeyPair>>, kp: Option<SpecKeyPhase>, f: nat, nn: SpecKeyPair, d: Seq<u8>, now: u64)
+proof fn lemma_rx_fails(c: SpecConn, keys: Seq<Option<SpecKeyPair>>, kp: Option<SpecKeyPhase>, f: nat, nn: SpecKeyPair, d: Seq<u8>, now: u64,
+    rx: SpecRx, kp0: Option<SpecKeyPhase>, f0: nat)
     requires
         keys.len() == 3,
+        crate::closing::walk_is(c, keys, kp, f, nn, d, now, rx, kp0, f0),
     ensures
-        ({
-            let ks = rx_keys(keys, opens_1rtt(c));
-            let x = rx_of_kp(c, keys, kp, f, nn, d, now);
-            &&& rx_failed(x.1, x.2) + x.0.packets.len() + walk_most(d, x.0.end, ks) <= rx_failed(kp, f) + walk_most(d, 0, ks)
-            &&& ks[2] is None ==> x.1 == kp
-            &&& seals_none(kp, x.1)
-            &&& kp is None ==> x.1 is None
-        }),
+        rx_failed(kp0, f0) + rx.packets.len() + walk_most(d, rx.end, rx_keys(keys, opens_1rtt(c))) <= rx_failed(kp, f) + walk_most(d, 0, rx_keys(keys, opens_1rtt(c))),
+        rx_keys(keys, opens_1rtt(c))[2] is None ==> kp0 == kp,
+        seals_none(kp, kp0),
 {
-    lemma_dgram_fails(d, rx_keys(keys, opens_1rtt(c)), kp, f, largest3(c), nn, now, c.v_pto_spec());
+    hide(rfc_open_datagram_kp);
+    let ks = rx_keys(keys, opens_1rtt(c));
+    let (largest, pto) = (largest3(c), c.v_pto_spec());
+    let y = rfc_open_datagram_kp(d, ks, kp, f, largest, nn, now, pto);
+    lemma_dgram_fails(d, ks, kp, f, largest, nn, now, pto);
+    assert(y == (rx, kp0, f0)) by {
+        reveal(crate::closing::walk_is);
+    }
 }
 
 /// The pipeline's passes, `on_datagram`'s and those behind it, count no more than the first walk would have to the datagram's end.
@@ -693,10 +706,11 @@ proof fn lemma_pipe_fails(w: PassCx, c: SpecConn, rx: SpecRx, kp: Option<SpecKey
     let len = w.d.len() as usize;
     lemma_taken_more(c, m, w.path, len, rx.packets, rx.error, w.now, w.rand, true);
     crate::closing::lemma_passes_close_kept(w, m, rx.end, kp, f, c1, kp1, f1);
+    // with no pass due `passes` leaves all as it was
     if pass_due(w, m, rx.end, kp, f) {
         lemma_passes_fails(w, m, rx.end, kp, f, c1, kp1, f1);
     } else {
-        lemma_passes_ended(w, m, rx.end, kp, f, c1, kp1, f1);
+        assert(c1 == m && kp1 == kp && f1 == f);
     }
 }
 

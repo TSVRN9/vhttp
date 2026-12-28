@@ -138,6 +138,18 @@ proof fn lemma_rx_ends_at(c: SpecConn, ks: Seq<Option<quic::aead::SpecKeyPair>>,
     lemma_walk_ends(d, rx_keys(ks, opens_1rtt(c)), kp, f, largest3(c), nn, now, c.v_pto_spec());
 }
 
+/// `lemma_rx_ends_at`, of a walk held by name.
+proof fn lemma_rx_ends_walk(c: SpecConn, ks: Seq<Option<quic::aead::SpecKeyPair>>, kp: Option<SpecKeyPhase>, f: nat, nn: quic::aead::SpecKeyPair,
+    d: Seq<u8>, now: u64, rx: SpecRx, kp0: Option<SpecKeyPhase>, f0: nat)
+    requires
+        crate::closing::walk_is(c, ks, kp, f, nn, d, now, rx, kp0, f0),
+    ensures
+        short_ends(rx.packets),
+{
+    reveal(crate::closing::walk_is);
+    lemma_rx_ends_at(c, ks, kp, f, nn, d, now);
+}
+
 /// The packets marked are of `ps`, in order: each came under keys the connection had, and only the last may be a 1-RTT one.
 proof fn lemma_marked_live(o: SpecConn, path: PathId, now: u64, sent: nat, ps: Seq<SpecPlain>, took: Seq<bool>)
     requires
@@ -276,6 +288,9 @@ proof fn lemma_passed_passes(o: SpecConn, w: PassCx, x: SpecConn, off: nat, kp: 
         passed(o, n, w.path),
     decreases w.d.len() - off,
 {
+    hide(rfc_unprotect_kp);
+    hide(conn_step_pass);
+    hide(conn_inv);
     if pass_due(w, x, off, kp, f) {
         lemma_open_next(w, off, kp, f);
         let r = open_next_kp(w, off, kp, f);
@@ -323,7 +338,6 @@ proof fn lemma_logged_tied(o: SpecQuicServer, n: SpecQuicServer, d: Seq<u8>)
 }
 
 /// The pipeline's passes over a datagram.
-#[verifier::spinoff_prover]
 proof fn lemma_passed_receive(o: SpecQuicServer, d: Seq<u8>, path: PathId, now: u64, rand: Seq<u8>, n: SpecQuicServer)
     requires
         h3s_step_receive_kp(o.h3s, o.keys, o.kp, o.failed_lh, qs_nn(o), d, path, now, rand, n.h3s, n.kp, n.failed_lh),
@@ -335,16 +349,31 @@ proof fn lemma_passed_receive(o: SpecQuicServer, d: Seq<u8>, path: PathId, now: 
     lemma_logged_tied(o, n, d);
     assert(o.keys.len() == 3) by {
         reveal(rx_logged);
+        reveal(crate::api_spec::qs_taken::recs_told);
     }
-    let c0 = o.h3s.conn;
-    let x = rx_of_kp(c0, o.keys, o.kp, o.failed_lh, qs_nn(o), d, now);
-    let w = pass_cx(c0, o.keys, qs_nn(o), d, path, now, rand);
-    let (m, c) = crate::closing::lemma_pipe_states(o.h3s, o.keys, o.kp, o.failed_lh, qs_nn(o), d, path, now, rand, n.h3s, n.kp, n.failed_lh);
-    lemma_rx_ends_at(c0, o.keys, o.kp, o.failed_lh, qs_nn(o), d, now);
-    crate::closing::lemma_rx_first(c0, o.keys, o.kp, o.failed_lh, qs_nn(o), d, path, now, rand);
-    lemma_passed_pipe(w, c0, x.0, x.1, x.2, m, c, n.h3s.conn, n.kp, n.failed_lh);
+    lemma_passed_walked(o.h3s, o.keys, o.kp, o.failed_lh, qs_nn(o), d, path, now, rand, n.h3s, n.kp, n.failed_lh);
+}
+
+/// `lemma_passed_receive`, of what it takes of the server.
+#[verifier::spinoff_prover]
+proof fn lemma_passed_walked(o: SpecH3Server, keys: Seq<Option<quic::aead::SpecKeyPair>>, kp: Option<SpecKeyPhase>, f: nat,
+    nn: quic::aead::SpecKeyPair, d: Seq<u8>, path: PathId, now: u64, rand: Seq<u8>, n: SpecH3Server, kp1: Option<SpecKeyPhase>, f1: nat)
+    requires
+        h3s_step_receive_kp(o, keys, kp, f, nn, d, path, now, rand, n, kp1, f1),
+        keys.len() == 3,
+        o.conn.v_phase_spec() is Open ==> rec_tied(o.conn) && recs_plain(o.conn),
+    ensures
+        passed(o.conn, n.conn, path),
+        came_along(o.conn, n.conn, path),
+{
+    let c0 = o.conn;
+    let w = pass_cx(c0, keys, nn, d, path, now, rand);
+    let (rx, kp0, f0, m, c) = crate::closing::lemma_pipe_walk(o, keys, kp, f, nn, d, path, now, rand, n, kp1, f1);
+    crate::closing::lemma_rx_first(c0, keys, kp, f, nn, d, path, now, rand, rx, kp0, f0);
+    lemma_rx_ends_walk(c0, keys, kp, f, nn, d, now, rx, kp0, f0);
+    lemma_passed_pipe(w, c0, rx, kp0, f0, m, c, n.conn, kp1, f1);
     lemma_passed_told(c0, c, path);
-    lemma_told_quiet(c0, c, n.h3s.conn, path);
+    lemma_told_quiet(c0, c, n.conn, path);
 }
 
 /// `pipe_mid`'s passes, `on_datagram`'s and those behind it.
