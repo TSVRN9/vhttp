@@ -90,7 +90,12 @@ After merging `phase-srv-int` (6483048ca), seed 0, one crate at a time: quic 681
 quictls 465 s (6,729,264), shell 1645 s (`critic::rests::lemma_waited_unechoed_rejects` 7,327,695). The merged code is larger than the
 baseline's, so these are not comparable with the table above.
 
-Not measured: shell's five seeds before the change on this machine; the laptop's times; `VERIFY_SEEDS=5` end to end.
+shell's five seeds (`rlimit-seeds.sh shell 5`), same machine, before at 22cd726f6 and after on the same base: 4451 s and 3954 s, 11% less
+(max 6,897,758 `UnitsG::finish` both times). Much less than the one-seed gain: seeds 1 to 4 are Z3 alone, on queries the change hardly
+shortens. What a merge spends on shell, put together from these measured parts: before, one seed in `verify.sh` and five more
+(2023 + 4451 = 6474 s); with `VERIFY_SEEDS=5`, five (3954 s): 1.6x.
+
+Not measured: the laptop's times; `VERIFY_SEEDS=5` end to end; other crates' five seeds before the change.
 
 ## What is left, and how far this goes
 
@@ -98,8 +103,8 @@ Not measured: shell's five seeds before the change on this machine; the laptop's
 
 A merge that changed a crate's text must run that crate's front end and put its new queries to Z3. One module of quic alone takes about 62 s
 of wall before and beside its queries, and shell as a whole is minutes of front end. A merge of 75 minutes would have to end in 45 s.
-Only a merge that changed nothing a run reads can be that fast (a skip by `tools/incr/cratekey.py`'s key). The changes above are under
-2x on one machine. More machines can give more, as below; that is an estimate, not a measurement.
+Only a merge that changed nothing a run reads can be that fast (a skip by `tools/incr/cratekey.py`'s key). The changes above are about
+1.6x on shell's part of a merge, on one machine. More machines can give more, as below; that is an estimate, not a measurement.
 
 ### Shards by module across machines (plan, not built)
 
