@@ -1,4 +1,3 @@
-use vest_lib::core::exec::{Parser, Prepare, SerializerExt};
 use wire::varint::*;
 
 // RFC 9000 Appendix A.1. A trailing 0xAA byte checks that it isn't consumed.

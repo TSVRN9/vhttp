@@ -3,7 +3,6 @@
 //! read those bits once protection is removed.
 // Used only in ghost code, which a plain `cargo build` erases.
 #[allow(unused_imports)]
-use vest_lib::core::spec::*;
 use vstd::prelude::*;
 use vstd::slice::{slice_subrange, slice_to_vec};
 use wire::varint::*;

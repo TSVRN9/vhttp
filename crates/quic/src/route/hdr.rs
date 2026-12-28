@@ -4,7 +4,6 @@
 use vstd::prelude::*;
 // Used only in ghost code, which a plain `cargo build` erases.
 #[allow(unused_imports)]
-use vest_lib::core::spec::*;
 #[allow(unused_imports)]
 use wire::varint::*;
 
