@@ -667,7 +667,22 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
                     assert(h.take(v0.hist.len() as int) =~= v0.hist);
                     assert(h.take(recv.len() as int) =~= recv);
                 }
-                self.no_slot(Ghost(h))
+                proof {
+                    assert(rand_of(rnd@).tls == bits@ + rnd@.subrange(crate::io::OPEN_LEN as int, RAND_POOL as int));
+                    assert(quic::stateless::rfc_reset_answer(v0.cfg.reset_key, d@, rand_of(rnd@).tls) == Some(p@));
+                    assert(h.take(recv.len() as int) == recv);
+                    assert(h.last() == Ev::Sent { now, to: from, bytes: p@, ok });
+                    assert(unissued(v0, quic::stateless::rfc_reset_dcid(d@)->Some_0));
+                    assert(route_spec(v0.route, d@) == quic::route::SpecRoute::Drop);
+                }
+                let r = self.no_slot(Ghost(h));
+                proof {
+                    assert(units_frame(v0, r.2@[0], None));
+                    assert(r.2@[0].slots == v0.slots);
+                    assert(unmatched_ok(v0, d@, from, now, rand_of(rnd@), r.2@[0]));
+                    assert(dispatch_ok(v0, d@, from, now, rand_of(rnd@), r.2@[0]));
+                }
+                r
             },
         }
     }
