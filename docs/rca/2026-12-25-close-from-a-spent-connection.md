@@ -15,4 +15,4 @@ Found by proving `spent` (master clause D4) of a closing connection, which no pr
   - quictls `qs_nums::nums_told`, in `transmit_step`: the same by the connection's log. A space not in use is one that a Handshake packet or the handshake's end put behind it, so no code can call a used-up space unused.
   - shell `spent::dgrams_unspent`, a conjunct of `accounts_proved`: of the server's own lives, by their acts.
 - **Evidence**: `shell::critic::spent`: `lemma_worn_handshake_rejects`, `lemma_numbers_out_rejects`; test `quic/tests/aead_limit_hs.rs` `a_closing_connection_at_the_limit_is_silent`.
-- **Left**: row `cl-spent-ack` (four bytes tell no number more), with a clause for a ruling.
+- **Left**: nothing since 2026-12-27 (four bytes tell no number more: `sent_from::dgram_from`, docs/rca/2026-12-27-ids-and-numbers-refused.md).

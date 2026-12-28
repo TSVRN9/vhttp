@@ -244,7 +244,7 @@ impl RecvPns {
             Some(u) => self.unreported@.contains(u) && forall|p: u64| #[trigger] self.unreported@.contains(p) ==> u <= p,
             None => self.unreported@ == Set::<u64>::empty(),
         }
-        &&& self.unacked_low is Some ==> self.eliciting_since_ack > 0
+        &&& self.unacked_low is Some <==> self.eliciting_since_ack > 0
     }
 
     /// An ACK owed has something to report.
@@ -277,6 +277,25 @@ impl RecvPns {
         ensures
             !self.ack_only_allowed_spec() ==> self.first_unacked() is None && self.eliciting_since_ack() == 0,
     {
+    }
+
+    /// A lone ACK is allowed while an ACK is owed.
+    pub proof fn lemma_lone_owes(&self)
+        ensures
+            self.ack_only_allowed_spec() == (self.eliciting_since_ack() > 0),
+    {
+    }
+
+    /// An ACK is owed for some packet.
+    pub proof fn lemma_owed_some(&self)
+        requires
+            self.wf(),
+        ensures
+            self.eliciting_since_ack() > 0 ==> exists|n: u64| #[trigger] self.unreported().contains(n),
+    {
+        if self.eliciting_since_ack() > 0 {
+            assert(self.unreported().contains(self.unacked_low->0));
+        }
     }
 
     /// The smallest ack-eliciting packet number received since the last ACK was sent.
@@ -2130,6 +2149,7 @@ proof fn lemma_walk(r: Seq<(u64, u64)>, k: nat)
 /// Range `i` of `build_ack`'s frame is range `i + 1` of `r`. Its own Z3 process: in the module's shared one it was
 /// seed-fragile (0.36M to over 12M across seeds once an unrelated module joined the crate; RCA
 /// 2026-11-16-smt-order-fragility's class).
+#[verifier::spinoff_prover]
 proof fn lemma_ack_range_is(r: Seq<(u64, u64)>, k: nat, delay: u64, i: int)
     requires
         ranges_ok(r),

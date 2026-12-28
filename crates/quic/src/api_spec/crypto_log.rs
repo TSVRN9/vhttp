@@ -185,6 +185,12 @@ pub open spec fn hs_same(old: SpecConn, new: SpecConn) -> bool {
         == old.spaces.recv_h.received_pns()
 }
 
+/// A send opens no space of the handshake anew (RFC 9001 §4.9).
+pub open spec fn spaces_unrevived(old: SpecConn, new: SpecConn) -> bool {
+    &&& new.live.live_i ==> old.live.live_i
+    &&& new.live.live_h ==> old.live.live_h
+}
+
 /// `hs_same` but for a Handshake packet among `packets`: without one, none is newly processed, by a connection it closes either, and
 /// the Initial space stays as it was.
 pub open spec fn hs_moved_by(old: SpecConn, new: SpecConn, packets: Seq<SpecPlain>) -> bool {

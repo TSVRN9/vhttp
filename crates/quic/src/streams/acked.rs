@@ -38,7 +38,7 @@ proof fn lemma_lost_marks(s0: Streams, s1: Streams, f: Option<RecFrame>)
         forall|j: u64| #[trigger] s1.reset_rec(j) == s0.reset_rec(j),
         forall|j: u64| #[trigger] s1.send_reset(j) == s0.send_reset(j),
         forall|j: u64| #[trigger] s1.is_removed(j) == s0.is_removed(j),
-        forall|j: u64| #[trigger] s1.tx_flight(j) == s0.tx_flight(j),
+        forall|j: u64| #[trigger] s1.tx_out(j) == s0.tx_out(j),
 {
     if let Some(d) = f {
         lemma_told_lost(s0, d);
@@ -100,14 +100,17 @@ pub(super) open spec fn part_did(p0: SendStream, p1: SendStream, op: u8, off: u6
     &&& p0.wf() && p1.wf()
     &&& p0.flushed() ==> p1.flushed()
     &&& op == 1 ==> p0.state() is ResetSent && p1.state() is ResetRecvd || !(p0.state() is ResetSent) && p1 == p0
-    &&& op == 0 ==> tx_reset_kept(p0, p1)
+    &&& op == 0 ==> tx_ack_kept(p0, p1)
+    &&& op == 0 ==> p1.ended_spec() == p0.ended_spec()
+    &&& p0.fin_written_spec() ==> p1.fin_written_spec()
     &&& op == 0 ==> {
-        &&& forall|o: nat| #[trigger] p1.ackd(o) == (p0.ackd(o) || !is_reset(p0.state()) && off <= o < off + len)
-        &&& p1.fin_acked_spec() == (p0.fin_acked_spec() || fin && p0.state() is DataSent)
+        &&& forall|o: nat| #[trigger] p1.ackd(o) == (p0.ackd(o) || !(p0.state() is ResetRecvd) && off <= o < off + len)
+        &&& p1.fin_acked_spec() == (p0.fin_acked_spec() || fin && (p0.state() is DataSent || p0.state() is ResetSent))
         &&& p0.state() is DataRecvd ==> p1.fin_acked_spec()
         &&& p1.end_out() ==> p0.end_out()
         &&& p0.state() is DataSent ==> p1.state() is DataSent || p1.state() is DataRecvd || is_reset(p1.state())
-        &&& !(p0.state() is DataSent) ==> p1.state() == p0.state()
+        &&& p0.state() is ResetSent ==> is_reset(p1.state())
+        &&& !(p0.state() is DataSent || p0.state() is ResetSent) ==> p1.state() == p0.state()
     }
     &&& op >= 2 ==> tx_claims_kept(p0, p1)
     &&& op >= 2 ==> p1.state() == p0.state()
@@ -115,10 +118,11 @@ pub(super) open spec fn part_did(p0: SendStream, p1: SendStream, op: u8, off: u6
     &&& op > 2 ==> p1.state() is ResetRecvd || p1.claim_reset() is None
     &&& cuts_kept(p0, p1)
     &&& p1.cap_spec() == p0.cap_spec()
-    &&& (op == 0 || op == 2) && len > 0 && !is_reset(p0.state()) && p0.in_flight(off, len) ==> p1.flight_spec() == p0.flight_spec().remove(
-        (off, (off + len) as u64),
-    )
-    &&& !((op == 0 || op == 2) && len > 0) ==> p1.flight_spec() == p0.flight_spec()
+    &&& !(p1.state() is ResetRecvd) ==> !(p0.state() is ResetRecvd) && p1.flight_spec() == if (op == 0 || op == 2) && len > 0 {
+        p0.flight_spec().remove((off, (off + len) as u64))
+    } else {
+        p0.flight_spec()
+    }
     &&& p1.ranges_held() <= p0.ranges_held() && p1.td_nodes() == p0.td_nodes() && p1.td_window() == p0.td_window()
     &&& p1.sent_end_spec() == p0.sent_end_spec() && p1.max_spec() == p0.max_spec() && p1.reset_spec() == p0.reset_spec()
     &&& p1.held_spec() <= p0.held_spec() && p1.fin_written_spec() == p0.fin_written_spec() && p1.all_written() == p0.all_written()
@@ -136,14 +140,18 @@ proof fn lemma_acked_ent(s0: Streams, e0: Entry, ne: Entry, op: u8, off: u64, le
             &&& p0.wf() && p1.wf()
             &&& p0.flushed() ==> p1.flushed()
             &&& op == 1 ==> p0.state() is ResetSent && p1.state() is ResetRecvd || !(p0.state() is ResetSent) && p1 == p0
-            &&& op == 0 ==> tx_reset_kept(p0, p1)
+            &&& op == 0 ==> tx_ack_kept(p0, p1)
+            &&& p1.sent_end_spec() == p0.sent_end_spec()
+            &&& op == 0 ==> p1.ended_spec() == p0.ended_spec()
+            &&& p0.fin_written_spec() ==> p1.fin_written_spec()
             &&& op == 0 ==> {
-                &&& forall|o: nat| #[trigger] p1.ackd(o) == (p0.ackd(o) || !is_reset(p0.state()) && off <= o < off + len)
-                &&& p1.fin_acked_spec() == (p0.fin_acked_spec() || fin && p0.state() is DataSent)
+                &&& forall|o: nat| #[trigger] p1.ackd(o) == (p0.ackd(o) || !(p0.state() is ResetRecvd) && off <= o < off + len)
+                &&& p1.fin_acked_spec() == (p0.fin_acked_spec() || fin && (p0.state() is DataSent || p0.state() is ResetSent))
                 &&& p0.state() is DataRecvd ==> p1.fin_acked_spec()
                 &&& p1.end_out() ==> p0.end_out()
                 &&& p0.state() is DataSent ==> p1.state() is DataSent || p1.state() is DataRecvd || is_reset(p1.state())
-                &&& !(p0.state() is DataSent) ==> p1.state() == p0.state()
+                &&& p0.state() is ResetSent ==> is_reset(p1.state())
+                &&& !(p0.state() is DataSent || p0.state() is ResetSent) ==> p1.state() == p0.state()
             }
             &&& op >= 2 ==> tx_claims_kept(p0, p1)
             &&& cuts_kept(p0, p1)
@@ -164,9 +172,23 @@ proof fn lemma_acked_ent(s0: Streams, e0: Entry, ne: Entry, op: u8, off: u64, le
             assert(tx_known(ne.id, p1, b));
         } else if op == 0 {
             assert(reset_heard(e0.id, b) ==> reset_heard(e0.id, a));
+            p0.lemma_wf();
+            if p0.state() is ResetRecvd {
+                lemma_over_more(e0.id, p0.sent_end_spec() as nat, a, b);
+            } else if p1.state() is ResetRecvd {
+                assert forall|o: nat| o < p1.sent_end_spec() implies b.got.contains(#[trigger] byte(ne.id, o)) by {
+                    assert(p1.ackd(o));
+                }
+            }
             assert(tx_told(ne.id, p1, b));
+            assert forall|o: nat| b.heard.contains(#[trigger] byte(ne.id, o)) && !(p1.state() is ResetRecvd) implies p1.ackd(o) by {}
+            assert(b.all == a.all);
+            assert(reset_heard(e0.id, b) ==> p1.state() is ResetRecvd);
             assert(tx_known(ne.id, p1, b));
         } else {
+            if p0.state() is ResetRecvd {
+                lemma_over_more(e0.id, p0.sent_end_spec() as nat, a, b);
+            }
             assert(tx_told(ne.id, p1, b));
             assert(tx_known(ne.id, p1, b));
         }
@@ -234,7 +256,7 @@ spec fn only_marks(s0: Streams, s1: Streams) -> bool {
     &&& forall|j: u64| #[trigger] s1.reset_rec(j) == s0.reset_rec(j)
     &&& forall|j: u64| #[trigger] s1.send_reset(j) == s0.send_reset(j)
     &&& forall|j: u64| #[trigger] s1.is_removed(j) == s0.is_removed(j)
-    &&& forall|j: u64| #[trigger] s1.tx_flight(j) == s0.tx_flight(j)
+    &&& forall|j: u64| #[trigger] s1.tx_out(j) == s0.tx_out(j)
     &&& forall|b: bool| #[trigger] s1.peer_closed(b) == s0.peer_closed(b)
 }
 
@@ -405,7 +427,7 @@ impl Streams {
             grants_kept(*old(self), *final(self)),
             forall|j: u64| #[trigger] final(self).rx_trace(j) == old(self).rx_trace(j),
             forall|j: u64| #[trigger] final(self).is_removed(j) == old(self).is_removed(j),
-            forall|j: u64| #[trigger] final(self).tx_flight(j) == old(self).tx_flight(j),
+            forall|j: u64| #[trigger] final(self).tx_out(j) == old(self).tx_out(j),
             tx_kept_but(*old(self), *final(self), None),
             final(self).resets == old(self).resets,
             final(self).measure() == old(self).measure(),
@@ -440,7 +462,7 @@ impl Streams {
             grants_kept(*old(self), *final(self)),
             forall|j: u64| #[trigger] final(self).rx_trace(j) == old(self).rx_trace(j),
             forall|j: u64| #[trigger] final(self).is_removed(j) == old(self).is_removed(j),
-            forall|j: u64| #[trigger] final(self).tx_flight(j) == old(self).tx_flight(j),
+            forall|j: u64| #[trigger] final(self).tx_out(j) == old(self).tx_out(j),
             tx_kept_but(*old(self), *final(self), None),
             final(self).resets == old(self).resets,
             final(self).measure() == old(self).measure(),
@@ -478,7 +500,7 @@ impl Streams {
             grants_kept(*old(self), *final(self)),
             forall|j: u64| #[trigger] final(self).rx_trace(j) == old(self).rx_trace(j),
             forall|j: u64| #[trigger] final(self).is_removed(j) == old(self).is_removed(j),
-            forall|j: u64| #[trigger] final(self).tx_flight(j) == old(self).tx_flight(j),
+            forall|j: u64| #[trigger] final(self).tx_out(j) == old(self).tx_out(j),
             final(self).resets == old(self).resets,
             final(self).measure() == old(self).measure(),
     {
@@ -506,7 +528,7 @@ impl Streams {
         requires
             op_of(id, op, off, len, fin, d),
             old(self).wf(),
-            (op == 0 || op == 2) && len > 0 && !old(self).send_reset(id) ==> off + len <= VARINT_MAX && old(
+            (op == 0 || op == 2) && len > 0 && !old(self).let_go(id) ==> off + len <= VARINT_MAX && old(
                 self,
             ).tx_flight(id).contains((off, (off + len) as u64)),
         ensures
@@ -531,7 +553,7 @@ impl Streams {
                     b,
                 ) == old(self).peer_closed(b) + 1 && (id % 4 == 0) == b && (id % 4 == 0 || id % 4
                     == 2) && final(self).is_removed(id) && !old(self).is_removed(id)),
-            (op == 0 || op == 2) && len > 0 && !old(self).send_reset(id) ==> final(self).tx_flight(id) == old(
+            (op == 0 || op == 2) && len > 0 && !final(self).let_go(id) ==> !old(self).let_go(id) && final(self).tx_flight(id) == old(
                 self,
             ).tx_flight(id).remove((off, (off + len) as u64)),
             tx_kept_but(
@@ -563,9 +585,8 @@ impl Streams {
                     lemma_tidy_gc(s0, s1, *self, id);
                     work = work + cg;
                     assert(self.send_reset(id) == s1.send_reset(id));
-                    assert(!self.send_reset(id) ==> self.tx_flight(id) == s1.tx_flight(id));
-                    assert forall|j: u64| !#[trigger] self.send_reset(j) implies self.send_reset(j) == s1.send_reset(j)
-                        && self.tx_flight(j) == s1.tx_flight(j) by {}
+                    assert(!self.let_go(id) ==> self.tx_out(id) == s1.tx_out(id));
+                    assert forall|j: u64| !#[trigger] self.let_go(j) implies self.tx_out(j) == s1.tx_out(j) by {}
                 }
             }
         } else {
@@ -585,7 +606,7 @@ impl Streams {
     fn part_op(p: &mut SendStream, op: u8, off: u64, len: u64, fin: bool)
         requires
             old(p).wf(),
-            (op == 0 || op == 2) && len > 0 && !is_reset(old(p).state()) ==> off + len <= VARINT_MAX && old(p).in_flight(off, len),
+            (op == 0 || op == 2) && len > 0 && !(old(p).state() is ResetRecvd) ==> off + len <= VARINT_MAX && old(p).in_flight(off, len),
         ensures
             part_did(*old(p), *final(p), op, off, len, fin),
     {
@@ -614,7 +635,7 @@ impl Streams {
             s0.wf(),
             i < s0.entries@.len(),
             s0.entries@[i as int].id == k,
-            (op == 0 || op == 2) && len > 0 && !s0.send_reset(s0.entries@[i as int].id) ==> off + len
+            (op == 0 || op == 2) && len > 0 && !s0.let_go(s0.entries@[i as int].id) ==> off + len
                 <= VARINT_MAX && s0.tx_flight(s0.entries@[i as int].id).contains(
                 (off, (off + len) as u64),
             ),
@@ -648,8 +669,8 @@ impl Streams {
             forall|j: u64| #[trigger] s1.rx_trace(j) == s0.rx_trace(j),
             forall|j: u64| #[trigger] s1.is_removed(j) == s0.is_removed(j),
             forall|b: bool| #[trigger] s1.peer_closed(b) == s0.peer_closed(b),
-            (op == 0 || op == 2) && len > 0 && !s0.send_reset(s0.entries@[i as int].id)
-                ==> s1.tx_flight(s0.entries@[i as int].id) == s0.tx_flight(
+            (op == 0 || op == 2) && len > 0 && !s1.let_go(s0.entries@[i as int].id)
+                ==> !s0.let_go(s0.entries@[i as int].id) && s1.tx_flight(s0.entries@[i as int].id) == s0.tx_flight(
                 s0.entries@[i as int].id,
             ).remove((off, (off + len) as u64)),
             tx_kept_but(
@@ -686,7 +707,7 @@ impl Streams {
             old(self).wf(),
             i < old(self).entries@.len(),
             old(self).entries@[i as int].id == k,
-            (op == 0 || op == 2) && len > 0 && !old(self).send_reset(old(self).entries@[i as int].id) ==> off + len
+            (op == 0 || op == 2) && len > 0 && !old(self).let_go(old(self).entries@[i as int].id) ==> off + len
                 <= VARINT_MAX && old(self).tx_flight(old(self).entries@[i as int].id).contains(
                 (off, (off + len) as u64),
             ),
@@ -713,8 +734,8 @@ impl Streams {
             forall|j: u64| #[trigger] final(self).rx_trace(j) == old(self).rx_trace(j),
             forall|j: u64| #[trigger] final(self).is_removed(j) == old(self).is_removed(j),
             forall|b: bool| #[trigger] final(self).peer_closed(b) == old(self).peer_closed(b),
-            (op == 0 || op == 2) && len > 0 && !old(self).send_reset(old(self).entries@[i as int].id)
-                ==> final(self).tx_flight(old(self).entries@[i as int].id) == old(self).tx_flight(
+            (op == 0 || op == 2) && len > 0 && !final(self).let_go(old(self).entries@[i as int].id)
+                ==> !old(self).let_go(old(self).entries@[i as int].id) && final(self).tx_flight(old(self).entries@[i as int].id) == old(self).tx_flight(
                 old(self).entries@[i as int].id,
             ).remove((off, (off + len) as u64)),
             tx_kept_but(
@@ -916,7 +937,7 @@ impl Streams {
             grants_kept(*old(self), *final(self)),
             forall|j: u64| #[trigger] final(self).rx_trace(j) == old(self).rx_trace(j),
             forall|j: u64| #[trigger] final(self).is_removed(j) == old(self).is_removed(j),
-            forall|j: u64| #[trigger] final(self).tx_flight(j) == old(self).tx_flight(j),
+            forall|j: u64| #[trigger] final(self).tx_out(j) == old(self).tx_out(j),
             final(self).resets == old(self).resets,
             old(bud).n() - final(bud).n() <= c_find() + 2 * c_swap(),
             final(bud).asked() <= old(bud).asked() + 6 * avl::node_bytes::<()>(),
@@ -943,7 +964,7 @@ impl Streams {
         requires
             op_of(id, op, off, len, fin, d),
             old(self).wf(),
-            (op == 0 || op == 2) && len > 0 && !old(self).send_reset(id) ==> off + len <= VARINT_MAX && old(
+            (op == 0 || op == 2) && len > 0 && !old(self).let_go(id) ==> off + len <= VARINT_MAX && old(
                 self,
             ).tx_flight(id).contains((off, (off + len) as u64)),
             old(bud).n() >= send_op_cost(*old(self), id, op) + (if op < 2 {
@@ -973,7 +994,7 @@ impl Streams {
                     b,
                 ) == old(self).peer_closed(b) + 1 && (id % 4 == 0) == b && (id % 4 == 0 || id % 4
                     == 2) && final(self).is_removed(id) && !old(self).is_removed(id)),
-            (op == 0 || op == 2) && len > 0 && !old(self).send_reset(id) ==> final(self).tx_flight(id) == old(
+            (op == 0 || op == 2) && len > 0 && !final(self).let_go(id) ==> !old(self).let_go(id) && final(self).tx_flight(id) == old(
                 self,
             ).tx_flight(id).remove((off, (off + len) as u64)),
             tx_kept_but(
@@ -1006,9 +1027,8 @@ impl Streams {
                 proof {
                     lemma_tidy_gc(s0, s1, *self, id);
                     assert(self.send_reset(id) == s1.send_reset(id));
-                    assert(!self.send_reset(id) ==> self.tx_flight(id) == s1.tx_flight(id));
-                    assert forall|j: u64| !#[trigger] self.send_reset(j) implies self.send_reset(j) == s1.send_reset(j)
-                        && self.tx_flight(j) == s1.tx_flight(j) by {}
+                    assert(!self.let_go(id) ==> self.tx_out(id) == s1.tx_out(id));
+                    assert forall|j: u64| !#[trigger] self.let_go(j) implies self.tx_out(j) == s1.tx_out(j) by {}
                 }
             }
         } else {
@@ -1027,7 +1047,7 @@ impl Streams {
     fn part_op_b(p: &mut SendStream, op: u8, off: u64, len: u64, fin: bool, Tracked(bud): Tracked<&mut Budget>)
         requires
             old(p).wf(),
-            (op == 0 || op == 2) && len > 0 && !is_reset(old(p).state()) ==> off + len <= VARINT_MAX && old(p).in_flight(off, len),
+            (op == 0 || op == 2) && len > 0 && !(old(p).state() is ResetRecvd) ==> off + len <= VARINT_MAX && old(p).in_flight(off, len),
             op == 0 || op == 2 ==> old(bud).n() >= c_ss1() * (old(p).ht() + 1) + c_ss2() * crate::ranges::MAX_FLUSH,
         ensures
             part_did(*old(p), *final(p), op, off, len, fin),
@@ -1062,7 +1082,7 @@ impl Streams {
             old(self).wf(),
             i < old(self).entries@.len(),
             old(self).entries@[i as int].id == k,
-            (op == 0 || op == 2) && len > 0 && !old(self).send_reset(old(self).entries@[i as int].id) ==> off + len
+            (op == 0 || op == 2) && len > 0 && !old(self).let_go(old(self).entries@[i as int].id) ==> off + len
                 <= VARINT_MAX && old(self).tx_flight(old(self).entries@[i as int].id).contains(
                 (off, (off + len) as u64),
             ),
@@ -1099,8 +1119,8 @@ impl Streams {
             forall|j: u64| #[trigger] final(self).rx_trace(j) == old(self).rx_trace(j),
             forall|j: u64| #[trigger] final(self).is_removed(j) == old(self).is_removed(j),
             forall|b: bool| #[trigger] final(self).peer_closed(b) == old(self).peer_closed(b),
-            (op == 0 || op == 2) && len > 0 && !old(self).send_reset(old(self).entries@[i as int].id)
-                ==> final(self).tx_flight(old(self).entries@[i as int].id) == old(self).tx_flight(
+            (op == 0 || op == 2) && len > 0 && !final(self).let_go(old(self).entries@[i as int].id)
+                ==> !old(self).let_go(old(self).entries@[i as int].id) && final(self).tx_flight(old(self).entries@[i as int].id) == old(self).tx_flight(
                 old(self).entries@[i as int].id,
             ).remove((off, (off + len) as u64)),
             tx_kept_but(

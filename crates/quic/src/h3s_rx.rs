@@ -127,7 +127,7 @@ proof fn lemma_refeed_run(
             c,
             n,
             path,
-            0,
+            again_len(c, path, d),
             rx_of(c, seq![None, None, keys[2]], d).packets,
             rx_of(c, seq![None, None, keys[2]], d).error,
             now,
@@ -352,8 +352,9 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
         self.es = Ghost(h3s_es_next(c0, self.conn.view(), self.es@));
     }
 
-    /// A datagram's reset tail to `on_reset_candidate` (`receive_rx`'s second step, apart for the rlimit).
-    fn reset_rx(&mut self, tail: &[u8; 16], now: u64, Tracked(b): Tracked<&mut Budget>)
+    /// The last bytes of a datagram that may be a stateless reset, to the connection.
+    #[verifier::spinoff_prover]
+    fn rx_tail(&mut self, tail: &[u8; 16], now: u64, Tracked(b): Tracked<&mut Budget>)
         requires
             old(self).wf(),
             old(b).n() >= x_conn(0),
@@ -365,14 +366,14 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
             h3s_conn_only(old(self).view(), final(self).view()),
             old(b).n() - final(b).n() <= x_conn(0),
     {
-        let ghost c1 = self.conn.view();
+        let ghost c0 = self.conn.view();
         self.conn.on_reset_candidate(tail, now, Tracked(b));
         proof {
             self.conn.lemma_wf();
-            lemma_rx_step_of(c1, self.conn.view());
-            lemma_g_step(c1, self.conn.view(), self.h3.view(), self.es@, self.pend.view());
+            lemma_rx_step_of(c0, self.conn.view());
+            lemma_g_step(c0, self.conn.view(), self.h3.view(), self.es@, self.pend.view());
         }
-        self.es = Ghost(h3s_es_next(c1, self.conn.view(), self.es@));
+        self.es = Ghost(h3s_es_next(c0, self.conn.view(), self.es@));
     }
 
     /// The opened packets of a datagram to the connection, and those behind one in error by the passes behind (`passes::run_passes`).
@@ -474,18 +475,19 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
         let m = self.rx_passes(w, packets, error, end, kp, f, Ghost(rxv), Tracked(b));
         let ghost c1 = self.conn.view();
         if let Some(tail) = reset_tail {
-            self.reset_rx(&tail, w.now, Tracked(b));
+            self.rx_tail(&tail, w.now, Tracked(b));
         }
         proof {
             assert(pipe_mid(w.cx(), c0, rxv, k0, f0, m@, c1, self.conn.view(), opt_kp_view(*kp), *f as nat));
         }
     }
 
-    /// `refeed` after the opening: the opened 1-RTT packets to `on_datagram` when all are to `first`.
+    /// `refeed` after the opening: the opened 1-RTT packets to `on_datagram` when all are to `first`, `len` bytes counted.
     pub(crate) fn refeed_rx(
         &mut self,
         rx: Rx,
         first: &[u8],
+        len: usize,
         path: PathId,
         now: u64,
         rand: &[u8; RAND_LEN],
@@ -505,7 +507,7 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
                 old(self).view().conn,
                 final(self).view().conn,
                 path,
-                0,
+                len,
                 rx@.packets,
                 rx@.error,
                 now,
@@ -521,7 +523,7 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
             proof {
                 assert(plains_view(packets@) == rxv.packets);
             }
-            self.rx_packets(packets, error, 0, path, now, rand, Tracked(b));
+            self.rx_packets(packets, error, len, path, now, rand, Tracked(b));
         }
     }
 
@@ -645,6 +647,26 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
         r
     }
 
+    /// The bytes that a second reading of `d` counts on `path` (`again_len`).
+    pub(crate) fn again_len_b(&self, d: &[u8], path: PathId, Tracked(b): Tracked<&mut Budget>) -> (r: usize)
+        requires
+            self.wf(),
+            old(b).n() >= x_conn(0),
+        ensures
+            final(b).asked() <= old(b).asked(),
+            r == again_len(self.view().conn, path, d@),
+            old(b).n() - final(b).n() <= x_conn(0),
+    {
+        proof {
+            lemma_again_len(self.view().conn, path, d@);
+        }
+        if self.conn.path_state(path, Tracked(b)).is_some() {
+            0
+        } else {
+            d.len()
+        }
+    }
+
     #[verifier::spinoff_prover]
     pub fn refeed(
         &mut self,
@@ -712,7 +734,8 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
             lemma_load_le(plains_load(rxv.packets), d@.len());
             lemma_rx_fits(c0, rxv.packets, d@.len() as nat);
         }
-        self.refeed_rx(rx, first.as_slice(), path, now, rand, Tracked(b));
+        let len = self.again_len_b(d, path, Tracked(b));
+        self.refeed_rx(rx, first.as_slice(), len, path, now, rand, Tracked(b));
         proof {
             if all_to_spec(rxv, header_dcid(h)) {
                 lemma_refeed_run(c0, self.conn.view(), keys.deep_view(), d@, path, now, rand@, h);

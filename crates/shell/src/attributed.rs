@@ -236,22 +236,28 @@ proof fn lemma_held_for(s: SpecServer, w: World, tk: IdPlaces, b: int, h: Seq<Ev
     }
 }
 
+/// What `lemma_taken_for` rests on: the lives before and after the unit `u`, and the datagram it handled.
+#[verifier::opaque]
+spec fn taken_ready(s: SpecServer, u: Unit, new: SpecServer, p: (int, int), r: Led, b: int, h: Seq<Ev>, ls: Seq<Life>) -> bool {
+    &&& world_ok(s, r.0)
+    &&& heard_ok(s, r.0)
+    &&& id_places_told(s, r.0, r.2, b)
+    &&& sends_new(s, new, r.0, led_next(s, u, new, p, r).0)
+    &&& grows(r.0.ls, ls)
+    &&& grows(led_next(s, u, new, p, r).0.ls, ls)
+    &&& (forall|j: int| 0 <= j < ls.len() ==> ticks_ok(h, #[trigger] ls[j]))
+    &&& s.hist.is_prefix_of(h)
+    &&& s.hist.len() < h.len()
+    &&& (u matches Unit::Datagram { d, .. } && h[s.hist.len() as int] is Recv && ev_data(h[s.hist.len() as int]) == d)
+    &&& turn_at(s.hist, p.0)
+    &&& led_next(s, u, new, p, r).0.owner.contains_key(s.hist.len() as int)
+}
+
 /// What the unit `u` took is the life's it went to.
 #[verifier::spinoff_prover]
 proof fn lemma_taken_for(s: SpecServer, u: Unit, new: SpecServer, p: (int, int), r: Led, b: int, h: Seq<Ev>, ls: Seq<Life>)
     requires
-        world_ok(s, r.0),
-        heard_ok(s, r.0),
-        id_places_told(s, r.0, r.2, b),
-        sends_new(s, new, r.0, led_next(s, u, new, p, r).0),
-        grows(r.0.ls, ls),
-        grows(led_next(s, u, new, p, r).0.ls, ls),
-        forall|j: int| 0 <= j < ls.len() ==> ticks_ok(h, #[trigger] ls[j]),
-        s.hist.is_prefix_of(h),
-        s.hist.len() < h.len(),
-        u matches Unit::Datagram { d, .. } && h[s.hist.len() as int] is Recv && ev_data(h[s.hist.len() as int]) == d,
-        turn_at(s.hist, p.0),
-        led_next(s, u, new, p, r).0.owner.contains_key(s.hist.len() as int),
+        taken_ready(s, u, new, p, r, b, h, ls),
     ensures
         ({
             let n = s.hist.len() as int;
@@ -261,6 +267,7 @@ proof fn lemma_taken_for(s: SpecServer, u: Unit, new: SpecServer, p: (int, int),
 {
     hide(delivered);
     hide(came_for);
+    reveal(taken_ready);
     let (w, w2) = (r.0, led_next(s, u, new, p, r).0);
     let n = s.hist.len() as int;
     let (d, from, now, rnd) = (u->Datagram_d, u->Datagram_from, u->Datagram_now, u->Datagram_rnd);
@@ -338,6 +345,144 @@ proof fn lemma_step_for(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units
     reveal(led_at);
 }
 
+/// `ticks_ok` of every life.
+#[verifier::opaque]
+spec fn all_tick(h: Seq<Ev>, ls: Seq<Life>) -> bool {
+    forall|j: int| 0 <= j < ls.len() ==> ticks_ok(h, #[trigger] ls[j])
+}
+
+/// The unit `u` handled the datagram that event `n` is.
+#[verifier::opaque]
+spec fn handled(h: Seq<Ev>, u: Unit, n: int) -> bool {
+    u matches Unit::Datagram { d, .. } && h[n] is Recv && ev_data(h[n]) == d
+}
+
+/// The datagram a unit handled came for the life it is given to.
+#[verifier::spinoff_prover]
+proof fn lemma_for_dgram(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, i: int, ls: Seq<Life>)
+    requires
+        server_ok_run(h, cfg, run, units),
+        0 <= i < units.len(),
+        lives_are(run, units, ls),
+        all_tick(h, ls),
+        run[i].hist.is_prefix_of(h),
+        run[i].hist.len() < h.len(),
+        handled(h, units[i], run[i].hist.len() as int),
+        led_of(run, units, i + 1).0.owner.contains_key(run[i].hist.len() as int),
+    ensures
+        0 <= led_of(run, units, i + 1).0.owner[run[i].hist.len() as int] < ls.len(),
+        came_for(h, ls[led_of(run, units, i + 1).0.owner[run[i].hist.len() as int]], run[i].hist.len() as int),
+{
+    hide(server_ok_run);
+    hide(came_for);
+    hide(world_ok);
+    hide(id_places_told);
+    hide(sends_new);
+    hide(grows);
+    hide(led_of);
+    let (s, u, new, p, r) = (run[i], units[i], run[i + 1], place_of(run, units, i), led_of(run, units, i));
+    assert(units[i] is Datagram) by {
+        reveal(handled);
+    }
+    lemma_step_for(h, cfg, run, units, i, ls);
+    let r2 = led_next(s, u, new, p, r);
+    assert(led_of(run, units, i + 1) == r2) by {
+        reveal_with_fuel(led_of, 2);
+    }
+    assert(taken_ready(s, u, new, p, r, drawn_to(run, units, i), h, ls)) by {
+        reveal(taken_ready);
+        reveal(all_tick);
+        reveal(handled);
+    }
+    lemma_taken_for(s, u, new, p, r, drawn_to(run, units, i), h, ls);
+}
+
+/// The unit that received a datagram handled it or dropped it.
+#[verifier::spinoff_prover]
+proof fn lemma_got_by(old: SpecServer, u: Unit, new: SpecServer)
+    requires
+        unit_step(old, u, new),
+        old.hist.len() < new.hist.len(),
+        new.hist[old.hist.len() as int] is Recv,
+    ensures
+        u is Dropped || (u matches Unit::Datagram { d, .. } && ev_data(new.hist[old.hist.len() as int]) == d),
+{
+    hide(dispatch_ok);
+    hide(unit_step);
+    lemma_unit_adds(old, u, new);
+}
+
+/// The same of a unit of a run, by the run's last history.
+#[verifier::spinoff_prover]
+proof fn lemma_got_in(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, i: int)
+    requires
+        run_ok(h, cfg, run, units),
+        0 <= i < units.len(),
+        run[i].hist.len() < run[i + 1].hist.len(),
+        h[run[i].hist.len() as int] is Recv,
+    ensures
+        units[i] is Dropped || handled(h, units[i], run[i].hist.len() as int),
+        run[i].hist.is_prefix_of(h),
+        run[i].hist.len() < h.len(),
+{
+    hide(unit_step);
+    hide(first_view);
+    hide(unit_turn);
+    crate::taken::lemma_prefix(h, cfg, run, units, i);
+    crate::taken::lemma_prefix(h, cfg, run, units, i + 1);
+    assert(run[i + 1].hist[run[i].hist.len() as int] == h[run[i].hist.len() as int]);
+    assert(unit_ok(run[i], units[i], run[i + 1]));
+    lemma_got_by(run[i], units[i], run[i + 1]);
+    reveal(handled);
+}
+
+/// A datagram that was dropped is given to no life.
+#[verifier::spinoff_prover]
+proof fn lemma_for_none(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, i: int)
+    requires
+        server_ok_run(h, cfg, run, units),
+        0 <= i < units.len(),
+        units[i] is Dropped,
+    ensures
+        !led_of(run, units, i + 1).0.owner.contains_key(run[i].hist.len() as int),
+{
+    hide(server_ok_run);
+    let (p, r, e) = (place_of(run, units, i), led_of(run, units, i), run[i].hist.len() as int);
+    assert(led_of(run, units, i + 1) == led_next(run[i], units[i], run[i + 1], p, r));
+    lemma_led_heard(h, cfg, run, units, i);
+    if led_of(run, units, i + 1).0.owner.contains_key(e) {
+        lemma_owner_back(run[i], units[i], run[i + 1], p, r, e);
+    }
+}
+
+/// The datagram a unit received came for the life it is given to.
+#[verifier::spinoff_prover]
+proof fn lemma_for_got(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, i: int, ls: Seq<Life>)
+    requires
+        server_ok_run(h, cfg, run, units),
+        run_ok(h, cfg, run, units),
+        0 <= i < units.len(),
+        lives_are(run, units, ls),
+        all_tick(h, ls),
+        run[i].hist.len() < run[i + 1].hist.len(),
+        h[run[i].hist.len() as int] is Recv,
+        led_of(run, units, i + 1).0.owner.contains_key(run[i].hist.len() as int),
+    ensures
+        0 <= led_of(run, units, i + 1).0.owner[run[i].hist.len() as int] < ls.len(),
+        came_for(h, ls[led_of(run, units, i + 1).0.owner[run[i].hist.len() as int]], run[i].hist.len() as int),
+{
+    hide(server_ok_run);
+    hide(run_ok);
+    hide(came_for);
+    hide(led_of);
+    lemma_got_in(h, cfg, run, units, i);
+    if units[i] is Dropped {
+        lemma_for_none(h, cfg, run, units, i);
+    } else {
+        lemma_for_dgram(h, cfg, run, units, i, ls);
+    }
+}
+
 /// At every view.
 #[verifier::spinoff_prover]
 pub proof fn lemma_for_upto(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, k: int, ls: Seq<Life>)
@@ -372,16 +517,10 @@ pub proof fn lemma_for_upto(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, u
                 assert(w.owner.contains_key(e));
             } else {
                 assert(e == s.hist.len());
-                assert(took(s, units[i], new, h[e]->Recv_bytes, h[e]->Recv_from, h[e]->Recv_now));
-                if units[i] is Datagram {
-                    lemma_step_for(h, cfg, run, units, i, ls);
-                    crate::taken::lemma_prefix(h, cfg, run, units, i);
-                    lemma_taken_for(s, units[i], new, place_of(run, units, i), led_of(run, units, i), drawn_to(run, units, i), h, ls);
-                } else {
-                    assert(units[i] is Dropped);
-                    lemma_owner_back(s, units[i], new, place_of(run, units, i), led_of(run, units, i), e);
-                    lemma_led_heard(h, cfg, run, units, i);
+                assert(all_tick(h, ls)) by {
+                    reveal(all_tick);
                 }
+                lemma_for_got(h, cfg, run, units, i, ls);
             }
         }
     }
@@ -425,12 +564,48 @@ proof fn lemma_kept_for(h: Seq<Ev>, cfg: SpecConfig, o: Map<int, int>, ls: Seq<L
         0 <= j < ls.len(),
     ensures
         amp_kept(h, cfg, ls[j]),
+        echoes_kept(h, ls[j]),
+        closes_kept(h, ls[j]),
 {
     reveal(lives_lawful);
+    assert forall|i: int| 0 <= i < ls[j].acts.len() implies echoes_ok(h, ls[j].acts.take(i), #[trigger] ls[j].acts[i]) by {
+        assert(sent_lawful(h, o, j, ls[j].acts.take(i), ls[j].acts[i]));
+        if !(ls[j].acts[i] is Sent) {
+            reveal(echoes_ok);
+        }
+    }
     assert forall|i: int| 0 <= i < ls[j].acts.len() implies ((#[trigger] ls[j].acts[i]) matches Act::Sent { at, .. } ==> amp_ok(h, cfg, ls[j], ls[j].acts.take(i), at)) by {
         if let Act::Sent { at, .. } = ls[j].acts[i] {
             assert(sent_lawful(h, o, j, ls[j].acts.take(i), ls[j].acts[i]));
             lemma_recv_for(h, ls, o, j, at, ev_peer(h[at]));
+        }
+    }
+    lemma_closes_for(h, o, ls, j);
+}
+
+/// A datagram that is a life's came for it.
+#[verifier::spinoff_prover]
+proof fn lemma_closes_for(h: Seq<Ev>, o: Map<int, int>, ls: Seq<Life>, j: int)
+    requires
+        all_for(h, ls, o),
+        lives_lawful(h, o, ls),
+        0 <= j < ls.len(),
+    ensures
+        closes_kept(h, ls[j]),
+{
+    reveal(lives_lawful);
+    let l = ls[j];
+    assert forall|i: int| 0 <= i < l.acts.len() implies ((#[trigger] l.acts[i]) matches Act::Sent { at, .. } ==> closed_by_us(h, l.acts.take(i)) is Some
+        ==> heard_since(h, l, l.acts.take(i), at)) by {
+        if let Act::Sent { at, .. } = l.acts[i] {
+            let a = l.acts.take(i);
+            assert(sent_lawful(h, o, j, a, l.acts[i]));
+            if closed_by_us(h, a) is Some {
+                let r = choose|r: int| last_sent(a) < r < at && 0 <= r < h.len() && (#[trigger] h[r]) is Recv && o.contains_key(r) && o[r] == j;
+                assert(came_for(h, l, r)) by {
+                    reveal(all_for);
+                }
+            }
         }
     }
 }
@@ -446,6 +621,8 @@ pub proof fn lemma_lift_amp(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, u
         0 <= j < ls.len(),
     ensures
         amp_kept(h, cfg, ls[j]),
+        echoes_kept(h, ls[j]),
+        closes_kept(h, ls[j]),
 {
     hide(server_ok_run);
     let n = units.len() as int;

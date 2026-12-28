@@ -28,7 +28,7 @@ use quic::api_spec::conn_vocab::v_transmit_ok;
 #[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
 use quic::api_spec::h3s_compose::{h3s_conn_only, h3s_step_on_timeout, h3s_step_pump, h3s_step_transmit};
 #[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
-use quic::api_spec::conn_step::conn_step_on_timeout;
+use quic::api_spec::conn_step::{conn_step_on_datagram, conn_step_on_reset_candidate, conn_step_on_timeout};
 #[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
 use quic::api_spec::p4d_pipe::{h3s_step_receive_kp, h3s_step_refeed_kp, rfc_protect_datagram_kp, rx_of_kp};
 #[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
@@ -323,15 +323,26 @@ pub open spec fn receive_error_ok(old: SpecQuicServer, d: Seq<u8>, path: PathId,
 }
 
 /// The 1-RTT packets of the datagram `d` opened again from the state `s`, once TLS completed: a packet in error stops
-/// the connection as in `receive_error_ok`.
+/// the connection as in `receive_error_ok`. The gate asks no size of a 1-RTT packet.
 pub open spec fn refeed_error_ok(s: SpecQuicServer, d: Seq<u8>, path: PathId, now: u64, new: SpecQuicServer) -> bool {
     let c = s.v_conn_spec();
     let rx = rx_of_kp(c, seq![None, None, s.keys[2]], s.kp, s.failed_lh, qs_nn(s), d, now).0;
     c.v_live(PacketKind::OneRtt) && c.v_phase_spec() is Open ==> (rfc_header(d, LOCAL_CID_LEN as nat) matches Some(h)
-        && all_to_spec(rx, header_dcid(h)) ==> exists|c1: SpecConn| #[trigger] error_stops(c, c1, rx, path, 0)
+        && all_to_spec(rx, header_dcid(h)) ==> exists|c1: SpecConn| #[trigger] error_stops(c, c1, rx, path, again_len(c, path, d))
         && conn_close_kept(c1, new.v_conn_spec()))
 }
 
+/// What `on_datagram` does with a packet in error, under one name.
+#[verifier::spinoff_prover]
+proof fn lemma_error_stops(c0: SpecConn, c1: SpecConn, rx: SpecRx, path: PathId, len: usize, now: u64, rand: Seq<u8>)
+    requires
+        conn_step_on_datagram(c0, c1, path, len, rx.packets, rx.error, now, rand),
+    ensures
+        error_stops(c0, c1, rx, path, len),
+{
+}
+
+#[verifier::spinoff_prover]
 proof fn lemma_refeed_error(s: SpecQuicServer, d: Seq<u8>, path: PathId, now: u64, rand: Seq<u8>, b: SpecQuicServer, new: SpecQuicServer)
     requires
         h3s_step_refeed_kp(s.h3s, s.keys, s.kp, s.failed_lh, qs_nn(s), d, path, now, rand, b.h3s, b.kp, b.failed_lh),
@@ -344,7 +355,7 @@ proof fn lemma_refeed_error(s: SpecQuicServer, d: Seq<u8>, path: PathId, now: u6
     let rx = rx_of_kp(c, seq![None, None, s.keys[2]], s.kp, s.failed_lh, qs_nn(s), d, now).0;
     if c.v_live(PacketKind::OneRtt) && c.v_phase_spec() is Open && rfc_header(d, LOCAL_CID_LEN as nat) is Some
         && all_to_spec(rx, header_dcid(rfc_header(d, LOCAL_CID_LEN as nat)->Some_0)) {
-        assert(error_stops(c, b.h3s.conn, rx, path, 0));
+        lemma_error_stops(c, b.h3s.conn, rx, path, again_len(c, path, d), now, rand);
     }
 }
 
@@ -569,6 +580,7 @@ pub proof fn lemma_accept_error(
     ensures
         accept_error_ok(d, path, now, r, tp, q),
 {
+    hide(conn_step_on_datagram);
     reveal(accepted_ok);
     reveal(accept_mid_kp);
     let (k, c, s1, s2) = choose|k: Seq<Option<SpecKeyPair>>, c: SpecConn, s1: SpecQuicServer, s2: SpecQuicServer|

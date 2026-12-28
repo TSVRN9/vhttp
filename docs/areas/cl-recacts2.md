@@ -28,11 +28,10 @@ a probe timeout while a readable loss time is set (`lemma_pto_beside_loss_reject
 now asks that its packet's loss time be readable).
 
 `pto_due` still judges no time past 2^62 microseconds: that comes from the arithmetic bounds of the proof, not from saturation
-(row mm-pto-late).
+(row mm-pto-late; closed since: a run reads no clock past it).
 
 ## Persistent congestion counted once (RFC 9002 §7.6.2)
 
-The controller judges a lost batch after it has taken its last packet (B.8). Two facts of the batch it is at are carried along the steps
-(`home_lasting::taken_new`): the packets taken of it were counted, and no `Persist` came since. Only the front batch has packets taken
-(`ld_fate::lemma_queue_front`), and a packet still in the queue is not counted (`decided::agrees`). When a step declares persistent
-congestion, every packet of its batch was so counted (`batch_new`), and `theorem_persistent` now says that its two packets are of it.
+The controller judges a lost batch after it has taken its last packet (B.8). cl-actok had proved the same fact when this came in, and its proof
+stands: a batch's packets are taken to the last before one of the next batch (`ld_anew::theorem_batch_unbroken`), so none was counted for an
+earlier `Persist` (`home_lasting::counted_anew`), and `theorem_persistent` says that its two packets are of the batch it judges.

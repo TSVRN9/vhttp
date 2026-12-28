@@ -36,7 +36,7 @@ use crate::api::recovery::{
 use crate::api::recovery::AckTp;
 use crate::api_spec::conn_api::{SpecRecord, SpecRecovery};
 #[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
-use crate::api_spec::ld_heard::{did_one, ld_acked, space_kept};
+use crate::api_spec::ld_heard::{did_one, ld_acked, ld_on, space_kept};
 use crate::api_spec::ld_run::{LdAct, LdRun};
 use crate::datagram::SpecPlain;
 use crate::frame::SpecFrame;
@@ -60,6 +60,9 @@ pub enum RxRecEv {
     Validated(PathId, nat, nat),
     /// A new burst allowance, once packet `i`, which authenticated, is recorded (RFC 9002 §7.7).
     Burst(nat),
+    /// The connection moves to another path, at position `j` of packet `i` (`rx_moved_ok`). It leaves the recovery
+    /// alone; no other event moves the active path.
+    Moved(nat, nat),
 }
 
 /// The events the call owes, read from the connection's view before (`old`) and after (`new`) the call.
@@ -101,6 +104,7 @@ pub open spec fn rx_ev_pos(packets: Seq<SpecPlain>, e: RxRecEv) -> (int, int) {
         RxRecEv::Burst(i) => (i as int, rx_frames_len(packets, i) + 1),
         RxRecEv::Ack(i, j) | RxRecEv::Challenge(i, j) => (i as int, j as int),
         RxRecEv::Validated(_, i, j) => (i as int, j as int),
+        RxRecEv::Moved(i, j) => (i as int, j as int),
     }
 }
 
@@ -233,10 +237,30 @@ pub open spec fn rec_acked_batches(o: SpecRecovery, m: SpecRecovery, k: PacketKi
     }
 }
 
-/// The recovery and its history.
+//= https://www.rfc-editor.org/rfc/rfc9000#section-9.3
+//# An endpoint only changes the address to which it sends packets in
+//# response to the highest-numbered non-probing packet.
+/// A packet that may move the connection to the path it came on: 1-RTT and not probing (§9.1, `frames_probe`).
+pub open spec fn rx_moves(p: SpecPlain) -> bool {
+    p.kind is OneRtt && !crate::api_spec::conn_paths::frames_probe(p.frames)
+}
+
+/// The recovery, its history, and the path the connection sends on.
 pub struct RecSt {
     pub v: SpecRecovery,
     pub ld: LdRun,
+    pub active: PathId,
+}
+
+/// `Moved(i, j)` takes `o` to `n` on the datagram (`path`, `packets`): at frame `j` of packet `i`, a NEW_CONNECTION_ID
+/// that retired the active path's connection ID (RFC 9000 §5.1.2), or past the packet's record (§9.3), to the path the
+/// datagram came on.
+pub open spec fn rx_moved_ok(o: RecSt, n: RecSt, i: nat, j: nat, path: PathId, packets: Seq<SpecPlain>) -> bool {
+    &&& n.v == o.v
+    &&& n.ld == o.ld
+    &&& i < packets.len()
+    &&& (rx_frame(packets, i, j) matches Some(SpecFrame::NewConnectionId { .. }))
+        || (j == rx_frames_len(packets, i) + 2 && n.active == path && rx_moves(packets[i as int]))
 }
 
 /// Event `e` takes `o` to `n`, drawn from the datagram (`path`, `packets`), at the call's time `now`, with the peer's
@@ -250,7 +274,8 @@ pub open spec fn rx_rec_ev_ok(
     now: u64,
     tp: AckTp,
 ) -> bool {
-    match e {
+    &&& !(e is Moved) ==> n.active == o.active
+    &&& match e {
         RxRecEv::AddPath(q) => {
             let s = crate::api_spec::evict::path_slot(q);
             &&& q == path && crate::api_spec::evict::rec_path_in(o.v, n.v, q)
@@ -262,7 +287,9 @@ pub open spec fn rx_rec_ev_ok(
             && did_one(o.ld, n.ld, LdAct::Discard { k: PacketKind::Initial }),
         RxRecEv::Ack(i, j) => match rx_frame(packets, i, j) {
             Some(SpecFrame::Ack(a)) => rec_ack_step(o.v, n.v, packets[i as int].kind, a, now, tp)
-                && ld_acked(o.ld, n.ld, packets[i as int].kind, a, now, tp) && space_kept(o.ld, packets[i as int].kind),
+                && ld_acked(o.ld, n.ld, packets[i as int].kind, a, now, tp) && space_kept(o.ld, packets[i as int].kind)
+                // RFC 9002 §6.1.2: the time threshold is that of the path active as the frame is processed.
+                && ld_on(o.ld, n.ld, crate::api_spec::evict::path_slot(o.active)),
             _ => false,
         },
         RxRecEv::Challenge(i, j) => rx_frame(packets, i, j) matches Some(SpecFrame::PathChallenge(_)) && n == o,
@@ -270,6 +297,7 @@ pub open spec fn rx_rec_ev_ok(
             && rec_step_validated(o.v, n.v, crate::api_spec::evict::path_slot(q))
             && did_one(o.ld, n.ld, LdAct::Reset { q: crate::api_spec::evict::path_slot(q) }),
         RxRecEv::Burst(i) => i < packets.len() && rec_step_burst_reset(o.v, n.v) && did_one(o.ld, n.ld, LdAct::Burst),
+        RxRecEv::Moved(i, j) => rx_moved_ok(o, n, i, j, path, packets),
     }
 }
 
@@ -363,7 +391,7 @@ pub open spec fn rx_rec_steps(
 ) -> bool {
     match (o, n) {
         (None, None) => true,
-        (Some(o), Some(n)) => exists|evs: Seq<RxRecEv>, t: Seq<RecSt>| #[trigger] rx_rec_chain(RecSt { v: o, ld: ol }, RecSt { v: n, ld: nl }, evs, t, path, packets, now, tp, req)
+        (Some(o), Some(n)) => exists|evs: Seq<RxRecEv>, t: Seq<RecSt>| #[trigger] rx_rec_chain(RecSt { v: o, ld: ol, active: w.a.active_spec() }, RecSt { v: n, ld: nl, active: w.b.active_spec() }, evs, t, path, packets, now, tp, req)
             && rx_paths_ok(w, evs, path, packets, now, tp),
         _ => false,
     }
@@ -385,7 +413,7 @@ pub proof fn lemma_rx_rec_steps_unfold(
     ensures
         rx_rec_steps(o, n, ol, nl, path, packets, now, tp, req, w) == match (o, n) {
             (None, None) => true,
-            (Some(o), Some(n)) => exists|evs: Seq<RxRecEv>, t: Seq<RecSt>| #[trigger] rx_rec_chain(RecSt { v: o, ld: ol }, RecSt { v: n, ld: nl }, evs, t, path, packets, now, tp, req)
+            (Some(o), Some(n)) => exists|evs: Seq<RxRecEv>, t: Seq<RecSt>| #[trigger] rx_rec_chain(RecSt { v: o, ld: ol, active: w.a.active_spec() }, RecSt { v: n, ld: nl, active: w.b.active_spec() }, evs, t, path, packets, now, tp, req)
             && rx_paths_ok(w, evs, path, packets, now, tp),
             _ => false,
         },
@@ -408,6 +436,8 @@ pub proof fn lemma_recorded_among(
 )
     requires
         rx_rec_steps(Some(o.v), Some(n.v), o.ld, n.ld, path, packets, now, tp, req, w),
+        o.active == w.a.active_spec(),
+        n.active == w.b.active_spec(),
         (req.recorded)((k, pn)),
     ensures
         exists|i: int| 0 <= i < packets.len() && (#[trigger] packets[i]).kind == k,
@@ -516,7 +546,7 @@ pub proof fn lemma_rx_burst(o: Option<SpecRecovery>, n: Option<SpecRecovery>, ol
 {
     lemma_rx_rec_steps_unfold(o, n, ol, nl, path, packets, now, tp, req, w);
     if o is Some && n is Some {
-        let (v, u) = (RecSt { v: o->0, ld: ol }, RecSt { v: n->0, ld: nl });
+        let (v, u) = (RecSt { v: o->0, ld: ol, active: w.a.active_spec() }, RecSt { v: n->0, ld: nl, active: w.b.active_spec() });
         let (evs, t) = choose|evs: Seq<RxRecEv>, t: Seq<RecSt>| #[trigger] rx_rec_chain(v, u, evs, t, path, packets, now, tp, req)
             && rx_paths_ok(w, evs, path, packets, now, tp);
         let l = evs.len() as int;
@@ -566,12 +596,13 @@ pub proof fn lemma_rx_rec_steps_quiet(
         forall|x: (PacketKind, u64)| !#[trigger] (req.recorded)(x),
         forall|q: PathId| !#[trigger] (req.validated)(q),
         rx_paths_ok(w, Seq::empty(), path, packets, now, tp),
+        w.b.active_spec() == w.a.active_spec(),
     ensures
         rx_rec_steps(o, o, l, l, path, packets, now, tp, req, w),
 {
     lemma_rx_rec_steps_unfold(o, o, l, l, path, packets, now, tp, req, w);
     if let Some(v) = o {
-        let r = RecSt { v, ld: l };
+        let r = RecSt { v, ld: l, active: w.a.active_spec() };
         let evs = Seq::<RxRecEv>::empty();
         let t = seq![r];
         assert(t.last() == r);

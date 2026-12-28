@@ -77,7 +77,7 @@ pub proof fn lemma_cnt_push(v: SpecRecovery, w: SpecRecovery, k: PacketKind, los
         rec_cnt(w) == rec_cnt(v),
         w.records_total == v.records_total,
 {
-    let x = SpecRecBatch { lost, space: sp(k) as nat, gen: v.space_gen[sp(k)], records: recs, next: 0, floor: pc_floor(v, k) };
+    let x = SpecRecBatch { lost, space: sp(k) as nat, gen: v.space_gen[sp(k)], records: recs, next: 0, floor: pc_floor(v, k), est: v.rtt };
     lemma_sums_push(v.backlog, x, v.space_gen, sp(k) as nat, 0);
     assert(w.backlog == v.backlog.push(x));
 }
@@ -213,7 +213,7 @@ pub proof fn lemma_pump_epochs(v: SpecRecovery, w: SpecRecovery, mad: u64, now: 
             let done = SpecRecovery { backlog: v.backlog.skip(1), ..mid };
             assert(epochs_kept(v, done));
             if live && b.lost {
-                assert(epochs_kept(done, pc_apply(done, b.records, b.floor, mad)));
+                assert(epochs_kept(done, pc_apply(done, b.records, b.floor, b.est, mad)));
             }
         }
     }
@@ -889,7 +889,7 @@ proof fn lemma_cut_pieces(r1: RecSpaces, r0: RecSpaces, k: PacketKind, kept: Seq
         recs_pieces(recs_view(r0.store(k).ents())) == recs_pieces(kept).add(recs_pieces(cut)),
         recs_pieces(recs_view(r1.store(k).ents())) == recs_pieces(kept),
         cut.len() > 0 ==> r1.view().backlog == r0.view().backlog.push(
-            SpecRecBatch { lost, space: sp(k) as nat, gen: r0.view().space_gen[sp(k)], records: cut, next: 0, floor: pc_floor(r0.view(), k) },
+            SpecRecBatch { lost, space: sp(k) as nat, gen: r0.view().space_gen[sp(k)], records: cut, next: 0, floor: pc_floor(r0.view(), k), est: r0.view().rtt },
         ),
         cut.len() == 0 ==> r1.view().backlog == r0.view().backlog,
         r1.view().space_gen == r0.view().space_gen,
@@ -902,7 +902,7 @@ proof fn lemma_cut_pieces(r1: RecSpaces, r0: RecSpaces, k: PacketKind, kept: Seq
         if sp(k2) == sp(k) {
             assert(k2 == k);
             if cut.len() > 0 {
-                let b = SpecRecBatch { lost, space: sp(k) as nat, gen: r0.view().space_gen[sp(k)], records: cut, next: 0, floor: pc_floor(r0.view(), k) };
+                let b = SpecRecBatch { lost, space: sp(k) as nat, gen: r0.view().space_gen[sp(k)], records: cut, next: 0, floor: pc_floor(r0.view(), k), est: r0.view().rtt };
                 lemma_bl_pieces_push(r0.view().backlog, r0.view().space_gen, sp(k) as nat, b);
                 assert(left_of(b) =~= cut);
                 assert(bl_live(b, r0.view().space_gen, sp(k) as nat));
@@ -916,7 +916,7 @@ proof fn lemma_cut_pieces(r1: RecSpaces, r0: RecSpaces, k: PacketKind, kept: Seq
         } else {
             assert(r1.store(k2) == r0.store(k2));
             if cut.len() > 0 {
-                let b = SpecRecBatch { lost, space: sp(k) as nat, gen: r0.view().space_gen[sp(k)], records: cut, next: 0, floor: pc_floor(r0.view(), k) };
+                let b = SpecRecBatch { lost, space: sp(k) as nat, gen: r0.view().space_gen[sp(k)], records: cut, next: 0, floor: pc_floor(r0.view(), k), est: r0.view().rtt };
                 lemma_bl_pieces_push(r0.view().backlog, r0.view().space_gen, sp(k2) as nat, b);
                 assert(!bl_live(b, r0.view().space_gen, sp(k2) as nat));
                 assert(r1.pieces(k2) =~= r0.pieces(k2));
@@ -1567,6 +1567,16 @@ impl RecSpaces {
         self.rec.has_backlog_core()
     }
 
+    /// How many batches of packets acknowledged or lost wait for the pump, on no budget.
+    pub fn batches_core(&self) -> (r: usize)
+        requires
+            self.wf(),
+        ensures
+            r == self.view().backlog.len(),
+    {
+        self.rec.batches_core()
+    }
+
     /// Every step the recovery took since its first path (RFC 9002).
     pub closed spec fn ld(&self) -> LdRun {
         self.ld@
@@ -1680,6 +1690,7 @@ impl RecSpaces {
             r.acked_before == o.store(k).mark_next_spec(),
             may_send(o.view(), k, rec_view(r), probe),
             probe == (!r.path_datagram && o.view().probes_owed[sp(k)] > 0),
+            !probe ==> r.path_datagram || !probe_owed(o.view()),
             r.ack_eliciting,
             rec_step_sent(o.view(), self.view(), k, r.pn, r.time, r.path, r.size, true, probe),
             self.store(k).ents() == o.store(k).ents().push((r.pn, r)),
@@ -1905,8 +1916,9 @@ impl RecSpaces {
             #[trigger] self.ld_did(o, act),
         ensures
             forall|mad: u64| send_act(act, mad) ==> #[trigger] ld_sent(o.ld(), self.ld(), mad),
+            forall|mad: u64| room_act(act, mad) && (makes_room(act) ==> crowded(o.ld().now_state())) ==> #[trigger] ld_room(o.ld(), self.ld(), mad),
             dry_act(act) ==> ld_dry(o.ld(), self.ld()),
-            room_act(act) ==> ld_roomed(o.ld(), self.ld()),
+            crate::api_spec::ld_run::mute_act(act) ==> crate::api_spec::ld_run::ld_unloaded(o.ld(), self.ld()),
             quiet_act(act) ==> ld_quiet(o.ld(), self.ld()),
             act is Limited ==> ld_marked(o.ld(), self.ld()),
     {
@@ -2360,6 +2372,8 @@ impl RecSpaces {
             probe == (!p.path_datagram && old(self).view().probes_owed[sp(k)] > 0),
             p.ack_eliciting,
             !probe ==> p.size <= gate_room(old(self).view(), p.path, cc_gated(p.path_datagram, p.frames@)),
+            // While a PTO owes a probe only its probes go out, and what validates a path.
+            !probe ==> p.path_datagram || !probe_owed(old(self).view()),
             old(bud).n() >= c_st_sent() + x_rec(0),
         ensures
             final(self).wf(),
@@ -3071,6 +3085,8 @@ impl RecSpaces {
     pub fn on_pto_fired_b(&mut self, k: PacketKind, others: [bool; 3], Ghost(e): Ghost<LdEnv>, Ghost(t): Ghost<u64>, Tracked(bud): Tracked<&mut Budget>)
         requires
             old(self).wf(),
+            // Once the handshake is complete no other space is in use.
+            e.live[2] ==> old(self).view().space_gen[0] > 0 && old(self).view().space_gen[1] > 0,
             // The timer's PTO is due at `t`, and no space has a loss time (§6.2.1).
             rfc_loss_time_and_space(old(self).view(), e) is None,
             rfc_pto_time_and_space(old(self).view(), e) matches Some(x) && x.0 <= t && x.1 == k,
@@ -3112,7 +3128,7 @@ impl RecSpaces {
 
     //= https://www.rfc-editor.org/rfc/rfc9002#section-7.7
     //# Senders MUST either use pacing or limit such bursts.
-    /// OD3: a new burst allowance (an authenticated packet processed, or a due timer fired). O(1).
+    /// OD3: a new burst allowance (an authenticated packet processed, or the loss detection timer declared a loss or a PTO). O(1).
     pub fn burst_reset_b(&mut self, Tracked(bud): Tracked<&mut Budget>)
         requires
             old(self).wf(),

@@ -535,7 +535,7 @@ pub proof fn lemma_came_by(h0: Seq<Ev>, h: Seq<Ev>, cfg: SpecConfig, l: Life, b:
     }
 }
 
-proof fn lemma_tick_low(h: Seq<Ev>, at: int)
+pub proof fn lemma_tick_low(h: Seq<Ev>, at: int)
     requires
         0 <= at,
     ensures

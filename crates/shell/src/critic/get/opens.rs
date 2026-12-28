@@ -700,6 +700,25 @@ proof fn lemma_tls_level(r: Run, n: nat)
     lemma_tls(r, n);
 }
 
+/// The act `n` is a call of TLS, `m` the one before it.
+#[verifier::spinoff_prover]
+proof fn lemma_tls_act_at(r: Run, n: nat, m: int)
+    requires
+        (n == 1 && m == 0) || (n == 5 && m == 4),
+        act(r, n as int) matches Act::Tls { level, data, rand } && tls_ok(hist(r), upto(r, n), level, data, rand) && !level_over(
+            hist(r), r.cfg, life(r), upto(r, n), level),
+    ensures
+        act_fine(hist(r), r.cfg, life(r), upto(r, n), act(r, n as int)),
+{
+    hide(tls_ok);
+    hide(level_over);
+    hide(hist);
+    hide(life);
+    assert(upto(r, n).len() == n && upto(r, n).last() == act(r, m));
+    assert(act(r, m) is Opened);
+    lemma_let_act(hist(r), r.cfg, life(r), upto(r, n), act(r, n as int));
+}
+
 #[verifier::spinoff_prover]
 pub proof fn lemma_tls_act(r: Run, n: nat)
     requires
@@ -712,8 +731,12 @@ pub proof fn lemma_tls_act(r: Run, n: nat)
     hide(level_over);
     lemma_tls_given(r, n);
     lemma_tls_level(r, n);
-    assert(upto(r, n).last() == act(r, n - 1));
-    lemma_let_act(hist(r), r.cfg, life(r), upto(r, n), act(r, n as int));
+    // by case: with `n` open the solver goes through every act of the run
+    if n == 1 {
+        lemma_tls_act_at(r, 1, 0);
+    } else {
+        lemma_tls_act_at(r, 5, 4);
+    }
 }
 
 /// The rest of `act_ok` for what TLS is given and a request answered.

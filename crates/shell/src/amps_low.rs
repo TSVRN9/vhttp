@@ -136,6 +136,7 @@ proof fn lemma_unit_counts(old: SpecServer, u: Unit, new: SpecServer, c: ConnId)
         unit_ok(old, u, new),
         old.slots.contains_key(c) && new.slots.contains_key(c),
         old.slots[c].q.h3s.conn.rs is Some,
+        slot_on_paths(old.slots[c]),
     ensures
         home_recv(old.slots[c].q) <= home_recv(new.slots[c].q),
 {

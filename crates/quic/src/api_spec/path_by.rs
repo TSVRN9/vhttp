@@ -30,11 +30,13 @@ pub open spec fn one_if(p: SpecPlain, t: bool) -> ISet<SpecPlain> {
 }
 
 /// If event `e` of path `q` validates it, a packet of `src` did: a Handshake packet the handshake's path `hs`, or the
-/// PATH_RESPONSE that answered.
+/// PATH_RESPONSE that answered. A PATH_CHALLENGE that arrived is a frame of one, and an ID of ours that was used is one's.
 pub open spec fn ev_by(e: AmpEv, q: PathId, hs: PathId, src: ISet<SpecPlain>) -> bool {
     match e {
         AmpEv::Validated => q == hs && exists|p: SpecPlain| #[trigger] src.contains(p) && p.kind is Handshake,
         AmpEv::Answered(x) => exists|p: SpecPlain| #[trigger] src.contains(p) && p.frames.contains(SpecFrame::PathResponse(x@)),
+        AmpEv::Challenged(x) => exists|p: SpecPlain| #[trigger] src.contains(p) && p.frames.contains(SpecFrame::PathChallenge(x@)),
+        AmpEv::Used(x) => exists|p: SpecPlain| #[trigger] src.contains(p) && p.dcid == x,
         _ => true,
     }
 }
@@ -48,12 +50,13 @@ pub open spec fn paths_by(a: Paths, b: Paths, hs: PathId, src: ISet<SpecPlain>) 
     &&& forall|q: PathId| #[trigger] b.ever(q) && !a.ever(q) ==> tr(b, q).len() > 0 && tr(b, q)[0] is Recv
 }
 
-/// From `a` to `b`, by a datagram on `path`: the connection holds `path` if it did, if a packet was processed (`t`), and if it is new.
-/// So the packets processed came on paths held, and no path is taken and given up unseen.
+/// From `a` to `b`, by a datagram on `path`: the connection holds `path` if it did and if a packet was processed (`t`). It is new only if
+/// one was, and is then held. So the packets processed came on paths held, no path is taken and given up unseen, and a datagram of which
+/// none was processed takes none (RFC 9000 §9).
 pub open spec fn path_held(a: Paths, b: Paths, path: PathId, t: bool) -> bool {
     &&& a.has(path) ==> b.has(path)
     &&& t ==> b.has(path)
-    &&& b.ever(path) ==> a.ever(path) || b.has(path)
+    &&& b.ever(path) ==> a.ever(path) || t
 }
 
 pub proof fn lemma_held_step(a: Paths, b: Paths, path: PathId, w: PathWhy, now: u64, rand: Seq<u8>)
@@ -136,6 +139,21 @@ pub proof fn lemma_by_cat(a: Paths, b: Paths, c: Paths, hs: PathId, s1: ISet<Spe
     }
 }
 
+/// A packet of `src` under the ID `x` came on `path`, and nothing else happened.
+pub proof fn lemma_by_used(a: Paths, b: Paths, path: PathId, p: SpecPlain, hs: PathId, src: ISet<SpecPlain>)
+    requires
+        super::path_heard::used_on(a, b, path, p.dcid),
+        src.contains(p),
+        a.ever(path),
+    ensures
+        paths_by(a, b, hs, src),
+{
+    reveal(super::path_heard::used_on);
+    reveal(paths_by);
+    assert(ev_by(AmpEv::Used(p.dcid), path, hs, src));
+    assert forall|q: PathId| tr_grew(tr(a, q), #[trigger] tr(b, q)) by {}
+}
+
 /// A step for a packet (`paths_step`): a PATH_RESPONSE's packet is one of `src`.
 pub proof fn lemma_by_step(a: Paths, b: Paths, hs: PathId, w: PathWhy, now: u64, rand: Seq<u8>, p: SpecPlain, src: ISet<SpecPlain>)
     requires
@@ -179,6 +197,9 @@ pub proof fn lemma_by_none(a: Paths, b: Paths, evs: Seq<RxRecEv>, hs: PathId, cx
     assert forall|q: PathId, n: int| tr(a, q).len() <= n < tr(b, q).len() implies ev_by(#[trigger] tr(b, q)[n], q, path, src) by {
         let e = tr(b, q)[n];
         assert(path_ev_ok(e, q, evs, hs, cx));
+        if e is Challenged {
+            super::chals_by::lemma_chals_nil(a, b, evs, hs, cx, first, q, n);
+        }
         if let AmpEv::Answered(x) = e {
             let (i, j) = choose|i: nat, j: nat| #[trigger] rx_frame(cx.packets, i, j) == Some(SpecFrame::PathResponse(x@));
             assert(rx_frame(cx.packets, i, j) is None);

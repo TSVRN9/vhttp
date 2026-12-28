@@ -16,6 +16,8 @@ use quic::codes::PROTOCOL_VIOLATION;
 use quic::datagram::SpecOutPacket;
 #[cfg(verus_keep_ghost)]
 use quic::frame::SpecFrame;
+#[cfg(verus_keep_ghost)]
+use quic::payload::PacketKind;
 
 verus! {
 
@@ -50,6 +52,9 @@ proof fn lemma_shuts(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, x: Act)
         shuts(h, cfg, l, a, x),
 {
     reveal(shuts);
+    assert(a.take(a.len() as int) =~= a);
+    assert(close_known(h, cfg, l, a.take(a.len() as int), PacketKind::OneRtt, false, PROTOCOL_VIOLATION));
+    assert(shut_from(h, cfg, l, a, a.len() as int));
 }
 
 proof fn lemma_clash_may_close(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, i: int, j: int)

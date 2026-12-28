@@ -461,6 +461,7 @@ pub proof fn lemma_upto_kept(o: SpecQuicServer, n: SpecQuicServer, m: int)
         n.h3s.conn.v_live(PacketKind::OneRtt) ==> o.h3s.conn.v_live(PacketKind::OneRtt) || answers(o.log).contains(
             tls::flight::SpecTlsEvent::Complete,
         ),
+        o.h3s.conn.v_live(PacketKind::OneRtt) ==> n.h3s.conn.v_live(PacketKind::OneRtt),
     ensures
         told_upto(n, Level::Initial, Seq::empty(), m),
 {
@@ -839,6 +840,7 @@ pub proof fn lemma_core_kept(v0: SpecQuicServer, v1: SpecQuicServer)
         qsg_core_ok(v1),
 {
     lemma_batch_kept(v0, v1);
+    lemma_kept_elim(v1.h3s.conn, v0.h3s.conn);
     lemma_upto_kept(v0, v1, answers(v0.log).len() as int);
     reveal(qsg_known_ok);
     reveal(qsg_done_ok);

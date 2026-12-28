@@ -132,7 +132,7 @@ proof fn lemma_shut_push(s: Seq<Seq<SpecOutPacket>>, a: SpecConn, b: SpecConn, d
 
 /// The step opened: the state `m` that the poll starts from, and the datagram polled.
 #[verifier::spinoff_prover]
-proof fn lemma_step_opened(old: SpecQuicServer, now: u64, new: SpecQuicServer, r: Option<PathId>, out: Seq<u8>) -> (z: (SpecQuicServer, Option<SpecOutDatagram>))
+pub proof fn lemma_step_opened(old: SpecQuicServer, now: u64, new: SpecQuicServer, r: Option<PathId>, out: Seq<u8>) -> (z: (SpecQuicServer, Option<SpecOutDatagram>))
     requires
         transmit_step(old, now, new, r, out),
     ensures

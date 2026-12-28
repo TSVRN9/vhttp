@@ -567,7 +567,7 @@ pub open spec fn rx_logged(o: SpecQuicServer, n: SpecQuicServer, d: Seq<u8>) -> 
     &&& !(o.h3s.conn.v_phase_spec() is Open) ==> n.log == o.log
     // what the connection processed is entered, each packet once
     &&& super::qs_link::pkts_told(o) ==> super::qs_link::pkts_told(n)
-    &&& o.h3s.conn.v_phase_spec() is Open && n.h3s.conn.v_phase_spec() is Closing ==> (n.h3s.conn.v_close_spec() matches Some((app, c, _)) && !app
+    &&& o.h3s.conn.v_phase_spec() is Open && n.h3s.conn.v_phase_spec() is Closing ==> (n.h3s.conn.v_close_spec() matches Some((app, c, w)) && !app && w.len() == 0
         && reason_in(o.h3s.conn.v_out_log(), o.log, n.log, c) && closed_told(n.h3s.conn, o.log, n.log, c))
     &&& recs_told(o, n)
 }
@@ -669,7 +669,7 @@ pub open spec fn born_logged(n: SpecQuicServer, d: Seq<u8>) -> bool {
     &&& super::qs_link::pkts_told(n)
     // ... at the places where the walk took them
     &&& born_walked(c, n.log, d)
-    &&& c.v_phase_spec() is Closing ==> (c.v_close_spec() matches Some((app, x, _)) && !app && reason_in(Seq::empty(), a, n.log, x)
+    &&& c.v_phase_spec() is Closing ==> (c.v_close_spec() matches Some((app, x, w)) && !app && w.len() == 0 && reason_in(Seq::empty(), a, n.log, x)
         && closed_told(c, a, n.log, x))
 }
 
