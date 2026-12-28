@@ -79,3 +79,14 @@ Not proved: `s.v.rtt[q] == rtt(..)` and `same_window(cc(..), s.v.cc[q])`.
 - Both the round trip and the window reset on `master::confirms`, recovery on `LdAct::Reset`. That the two happen at
   the same packets is proved only of a client that never moved (which has no challenge at all). Over several paths it
   needs a history where no path's challenge list overflowed (`path::MAX_PAST`, row mm-past-full).
+
+## Step 7 (branch phase-cl-recpaths3): the datagram, where no record made room
+
+- `quic::api_spec::ld_fits_on`: the send gate on any path `q` (`lemma_fits_on`, `lemma_even_on`, `lemma_no_room_on`).
+- `paths_fits::lemma_path_fits`: under `paths_from` (the unit's start, with `paths_told` at its view), a datagram of a transmit with a packet
+  in flight that takes nothing of the records kept for probes (`!takes_reserve`), or before which no record made room, has
+  `path_fits`: `none_kept` and `flight + ps_flight <= cwnd` on its own address, or it is the probe of a PTO.
+- Not done: (a) a `takes_reserve` datagram after a poll of its transmit made room: needs the window and `queue_told` carried over `Pump`
+  steps per path (`home_cc::lemma_window_weave` is path 0); (b) the run induction over every unit that gives the conjunct of each life and
+  wires it into `act_ok`, which waits for `paths_told` (step 4) and, for (a), for `queue_told` of a moved client (recpaths2); (c) `grows_met`.
+  `lemma_path_fits` has no caller until (b): `proof-callers` names it.
