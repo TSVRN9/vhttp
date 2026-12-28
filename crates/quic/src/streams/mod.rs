@@ -5846,6 +5846,7 @@ proof fn lemma_fins_remove(a: Seq<Entry>, i: int, resets: Map<u64, (u64, bool)>,
 
 /// Entry `i` replaced by `ne`, with the same ID, the trace record following its receiving part
 /// and the reset record its sending part: the entry invariants still hold.
+#[verifier::spinoff_prover]
 proof fn lemma_update(
     s0: Streams,
     i: int,
