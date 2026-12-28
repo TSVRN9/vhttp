@@ -641,7 +641,11 @@ pub open spec fn lost_rtt(h: Seq<Ev>, cfg: SpecConfig, l: Life, b: Seq<Act>, x: 
 /// client's `max_ack_delay` as they stood then, whatever came between that and the controller's taking the packet.
 pub open spec fn lost_duration(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, k: PacketKind, pn: u64, to: Addr) -> u64 {
     let b = a.take(lost_first(a, k, pn));
-    quic::api::recovery::pc_duration(lost_rtt(h, cfg, l, b, find_pkt(pkts(h, b), k, pn)->0, to), their_mad(tls(h, cfg, l, b).1))
+    let r = match find_pkt(pkts(h, b), k, pn) {
+        Some(x) if x.counts => lost_rtt(h, cfg, l, b, x, to),
+        _ => rtt(h, cfg, l, b, to),
+    };
+    quic::api::recovery::pc_duration(r, their_mad(tls(h, cfg, l, b).1))
 }
 
 /// Packets `i` and `j`, ack-eliciting packets to `to` sent after the first RTT sample, are lost with none between them

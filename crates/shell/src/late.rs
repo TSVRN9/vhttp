@@ -389,7 +389,7 @@ pub proof fn lemma_given_on(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, r
 /// `act`, from `s`, may be what the acts `a` lose next: it is no later than their time, dates the packets as they do, and is of a space in use.
 pub open spec fn in_time(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, s: LdState, act: LdAct) -> bool {
     match act {
-        LdAct::Lost { k, now, .. } => now <= time_of(h, a) && aged(h, a, s, k) && (s.fl[sp(k)].len() > 0 ==> !discarded(h, cfg, l, a, k)),
+        LdAct::Lost { k, now, mad, .. } => now <= time_of(h, a) && mad == their_mad(tls(h, cfg, l, a).1) && aged(h, a, s, k) && (s.fl[sp(k)].len() > 0 ==> !discarded(h, cfg, l, a, k)),
         LdAct::Evicted { k } => s.fl[sp(k)].len() > 0 ==> !discarded(h, cfg, l, a, k),
         LdAct::Pump { .. } => s.v.teardown == 0 ==> front_live(h, cfg, l, a, s),
         _ => true,
@@ -451,7 +451,9 @@ pub proof fn lemma_timely(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, r: 
         flights(h, a).is_prefix_of(fs),
         t <= time_of(h, a),
         given_too(h, cfg, l, a, r.at(i)),
-        forall|v: int| i <= v < j ==> ((#[trigger] r.steps[v]).act matches LdAct::Lost { now, .. } ==> now <= t),
+        forall|v: int| i <= v < j ==> ((#[trigger] r.steps[v]).act matches LdAct::Lost { now, mad, .. } ==> now <= t && mad == their_mad(
+            tls(h, cfg, l, a).1,
+        )),
     ensures
         timely(h, cfg, l, a, r, i, j),
 {

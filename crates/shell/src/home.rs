@@ -18,7 +18,7 @@ use crate::home_near::*;
 use crate::woven::*;
 use quic::api::recovery::AckTp;
 #[cfg(verus_keep_ghost)]
-use quic::api::recovery::{rtt_init, sp};
+use quic::api::recovery::{pc_duration, rtt_init, sp};
 use quic::api_spec::conn_api::{SpecPathRtt, SpecRecBatch, SpecRecovery};
 #[cfg(verus_keep_ghost)]
 use quic::api_spec::evict::path_slot;
@@ -330,6 +330,45 @@ proof fn lemma_no_lost(s: LdState, act: LdAct, t: LdState, addrs: Map<PathId, Ad
     }
 }
 
+/// A loss that the timer finds is priced by the estimate the acts leave.
+#[verifier::spinoff_prover]
+proof fn lemma_priced_timer(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, r: LdRun, i: int, addrs: Map<PathId, Addr>, z: PathId, x: Addr)
+    requires
+        ld_ok(r),
+        0 <= i < r.steps.len(),
+        r.steps[i].act is Lost,
+        sync(h, cfg, l, a, r.at(i), z, x),
+        timely(h, cfg, l, a, r, i, i + 1),
+        agrees(a, r, i),
+        r.at(i).v.rtt.contains_key(z),
+    ensures
+        priced(h, cfg, l, a + step_acts(r.at(i), r.steps[i].act, r.steps[i].to, addrs), r.at(i + 1), z, x),
+{
+    let (s, act, t) = (r.at(i), r.steps[i].act, r.at(i + 1));
+    let ys = step_acts(s, act, t, addrs);
+    let (k, n, mad) = (act->Lost_k, act->Lost_n, act->Lost_mad);
+    quic::api_spec::ld_thm::lemma_at(r, i);
+    assert(in_time(h, cfg, l, a, s, act)) by {
+        reveal(timely);
+    }
+    reveal(sync);
+    assert(ys =~= lost_acts(k, s.fl[sp(k)], n));
+    assert forall|j: int| 0 <= j < ys.len() implies (#[trigger] ys[j]) is Lost by {}
+    assert forall|y: int| 0 <= y < n && s.fl[sp(k)][y].ack_eliciting implies {
+        let pn = (#[trigger] s.fl[sp(k)][y]).pn;
+        is_lost(a + ys, k, pn) && pc_duration(s.v.rtt[z], mad) == lost_duration(h, cfg, l, a + ys, k, pn, x)
+    } by {
+        let pn = s.fl[sp(k)][y].pn;
+        assert((a + ys)[a.len() + y] == (Act::Lost { k, pn }));
+        assert(holds(s.fl[sp(k)], pn));
+        assert(!decided(a, k, pn)) by {
+            reveal(agrees);
+        }
+        lemma_timer_price(h, cfg, l, a, ys, k, pn, x);
+    }
+    lemma_priced_lost(h, cfg, l, a, ys, s, act, t, z, x);
+}
+
 /// A step that no ACK frame makes and that starts no estimator: its acts bring the round trip where it does.
 #[verifier::spinoff_prover]
 proof fn lemma_calm_step(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, r: LdRun, i: int, addrs: Map<PathId, Addr>, z: PathId, x: Addr)
@@ -342,6 +381,7 @@ proof fn lemma_calm_step(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, r: L
         !(r.steps[i].act is Named) && !(r.steps[i].act is Sample) && !(r.steps[i].act is Reset) && !(r.steps[i].act is Acked),
         timely(h, cfg, l, a, r, i, i + 1),
         r.steps[i].act is Evicted ==> crate::late::room(h, cfg, l, a),
+        r.steps[i].act is Lost ==> agrees(a, r, i),
     ensures
         sync(h, cfg, l, a + step_acts(r.at(i), r.steps[i].act, r.steps[i].to, addrs), r.at(i + 1), z, x),
 {
@@ -356,6 +396,11 @@ proof fn lemma_calm_step(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, r: L
         lemma_rest_step(r, i, k);
     }
     reveal(sync);
+    if act is Lost {
+        lemma_priced_timer(h, cfg, l, a, r, i, addrs, z, x);
+    } else {
+        lemma_priced_keep(h, cfg, l, a, ys, s, act, t, z, x);
+    }
     lemma_waits_on(h, cfg, l, a, r, i, i + 1);
     lemma_nears_on(h, cfg, l, a, r, i, z, x);
     lemma_step_rec(s, act, t, addrs);
@@ -480,6 +525,7 @@ pub proof fn lemma_calm_range(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>,
         forall|m: int| i <= m < j ==> !((#[trigger] r.steps[m]).act is Named) && !(r.steps[m].act is Sample) && !(r.steps[m].act is Reset) && !(r.steps[m].act is Acked),
         timely(h, cfg, l, a, r, i, j),
         forall|m: int| i <= m < j && (#[trigger] r.steps[m]).act is Evicted ==> crate::late::room(h, cfg, l, a),
+        forall|m: int| i <= m < j && (#[trigger] r.steps[m]).act is Lost ==> agrees(a + run_acts(r, addrs, i, m), r, m),
     ensures
         sync(h, cfg, l, a + run_acts(r, addrs, i, j), r.at(j), z, x),
     decreases j - i,
