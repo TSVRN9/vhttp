@@ -1,0 +1,1235 @@
+From 1b973ec4141c5d79cc6eab3e3f6bbf85de856659 Mon Sep 17 00:00:00 2001
+From: TSVRN9 <66744142+TSVRN9@users.noreply.github.com>
+Date: Mon, 28 Dec 2026 04:52:16 +0000
+Subject: [PATCH 1/3] carryovers: owes-uncounted sized, with the smaller way
+ and the ruling it needs
+
+---
+ docs/carryovers.tsv | 2 +-
+ 1 file changed, 1 insertion(+), 1 deletion(-)
+
+diff --git a/docs/carryovers.tsv b/docs/carryovers.tsv
+index 81310a2c6..227741af8 100644
+--- a/docs/carryovers.tsv
++++ b/docs/carryovers.tsv
+@@ -469,4 +469,4 @@ rt4-rejected-echo	12	open	-	docs/areas/cl-redteam4.md	RFC 9114 §4.1.1 "Servers
+ rt4-spin-free	12	open	-	docs/areas/cl-redteam4.md	RFC 9000 §17.4 "MUST disable their use of the spin bit for a random selection of at least one in every 16 network paths, or for one in every 16 connection IDs": `packet_allowed` reads no spin bit, so a server that follows the client's on every path is accepted (`critic::asked::lemma_any_spin`). Ours is lawful: its bit is a draw, kept per connection ID (`conn_spin_by`, row dq-spin). Close: the 1-RTT packets sent with one destination connection ID have one spin bit, which `conn_spin_by` gives of a connection and the lives need lifted.
+ rt4-small-path	12	open	-	docs/areas/cl-redteam4.md	RFC 9000 §14.2 "MUST immediately cease sending QUIC packets, except for those in PMTU probes or those containing CONNECTION_CLOSE frames, on the affected path": `too_small` only excuses (`owing`, `may_fly`, `ack_room`, `path_ok`); neither `sent_allowed` nor `frame_ok` names it, so data sent there is accepted (`critic::asked::lemma_small_path_ping`). Ours returns no datagram once the path failed (`paths.mtu_failed` in `quic::conn` transmit). Close: `sent_allowed` asks that where `too_small(.., to)` the datagram is a close or a probe; needs quic's `mtu_failed` flag tied to `too_small` of the life.
+ rt4-turns-free	12	open	-	docs/areas/cl-redteam4.md	No RFC sentence, a cost the statement does not bound: `cost_ok` bounds the steps and bytes of each turn and nothing bounds the number of turns, so a server that turns without sleeping and does nothing is within it (`critic::asked::lemma_idle_turns`). Close: a clause on consecutive turns, such as that a turn which took no datagram and sent none is followed by a sleep (`Clock { slept }`) unless a deadline is due.
+-owes-uncounted	12	open	-	docs/areas/cl-shake.md	A datagram of a turn whose pool is starved is dropped uncounted: units_g::dgram existing goes to unserved when draw fails, before quic's receive, so quic's path counts no byte of it, while master::bytes_from counts every Ev::Recv from the address that names the connection. RFC 9000 section 8.1: servers MUST count all of the payload bytes received in datagrams that are uniquely attributed to a single connection. After such a drop the server's budget is below the statement's, so a duty of asleep_ok that rests on roomy or may_fly before the address is validated (Crypto and Probe before the client's first Handshake packet, an Initial ACK's wake, the Initial probe timeout) is false of that run. Reachable only when more than DRAW_K of the draws collide (progress::unlucky). To close: the server counts the datagram on its path without processing it (a count-only call of quic), or bytes_from leaves out the datagrams of an unlucky turn, with a critic that refuses a server leaving out any other; the first matches the MUST. Found by reading the code, not by a proof or a test.
++owes-uncounted	12	open	-	docs/areas/cl-shake.md	A datagram of a turn whose pool is starved is dropped uncounted: units_g::dgram existing goes to unserved when draw fails, before quic's receive, so quic's path counts no byte of it, while master::bytes_from counts every Ev::Recv from the address that names the connection. RFC 9000 section 8.1: servers MUST count all of the payload bytes received in datagrams that are uniquely attributed to a single connection. After such a drop the server's budget is below the statement's, so a duty of asleep_ok that rests on roomy or may_fly before the address is validated (Crypto and Probe before the client's first Handshake packet, an Initial ACK's wake, the Initial probe timeout) is false of that run. Reachable only when more than DRAW_K of the draws collide (progress::unlucky). To close: the server counts the datagram on its path without processing it (a count-only call of quic), or bytes_from leaves out the datagrams of an unlucky turn, with a critic that refuses a server leaving out any other; the first matches the MUST. Found by reading the code, not by a proof or a test. Sized 2026-12-28 (reading only): (a) the count-only call is a new step of the connection: theorem's Unit::Dropped of a known connection would change its slot, so the step needs its relation in quic, h3s, quictls and shell, as the step of a reset candidate has (qs_reset_step is named in 96 files, on_reset_candidate in 34), and about 40 places of the shell that read Dropped as nothing changed need a case: more than one session. (b) A smaller way: a starved turn keeps the datagram in Server.held, as a clash does (Unit::Deferred), and a later turn processes and so counts it; Dropped is then only of a datagram of no known connection. quic does not change, and waits::no_wait_over stays as it is, since it leaves out bad draws. But fair::socket_asked, as it reads, is false of that server: the turn after it, on the datagrams' side, serves the held one and neither takes a datagram nor asks for one, although the turn before had asked. That is an ensures that would claim less in one corner, which needs a ruling. Recommended: rule on (b); (a) if it is refused. Leaving the datagrams of an unlucky turn out of bytes_from widens the statement and is not proposed.
+-- 
+2.43.0
+
+
+From 8c005a60cd4a0fcb64204e102c9d9615a30034fd Mon Sep 17 00:00:00 2001
+From: TSVRN9 <66744142+TSVRN9@users.noreply.github.com>
+Date: Mon, 28 Dec 2026 05:25:26 +0000
+Subject: [PATCH 2/3] WIP: owes-lift (6): a request of which only a FIN came is
+ reset, over the lives
+
+quic's h3s_quits now covers a stream fed its end and no byte (fin_fed); master's
+cut_ground no longer asks for a byte read on its stream_error arm, so lifted says more.
+
+Checked: dev.sh on the changed modules and their users in quic and shell (not a check);
+quick.sh on quic/h3s_quits and quic/h3s_cuts only.
+Left: quick.sh on h3s_glue, h3s_pump, h3_server_api, h3s_drive, h3s_pend, h3s_send and
+on shell's home_replies, resting, critic::rests, critic::rests_sent, no_reply_lost,
+master::rests; seeds 1-4; cheap gates; cargo test. dev.sh had
+critic::rests::lemma_waited_unechoed_rejects over 8M in the module and under it alone.
+---
+ crates/quic/src/h3s_cuts.rs           |  28 +++-
+ crates/quic/src/h3s_pump.rs           |   1 +
+ crates/quic/src/h3s_quits.rs          | 194 ++++++++++++++++++++++----
+ crates/shell/src/critic/rests_sent.rs |  29 ++++
+ crates/shell/src/home_replies.rs      |  12 +-
+ crates/shell/src/master/rests.rs      |   6 +-
+ docs/areas/cl-owes3.md                |   2 +-
+ docs/carryovers.tsv                   |   2 +-
+ 8 files changed, 234 insertions(+), 40 deletions(-)
+
+diff --git a/crates/quic/src/h3s_cuts.rs b/crates/quic/src/h3s_cuts.rs
+index 5002e01e9..034def86d 100644
+--- a/crates/quic/src/h3s_cuts.rs
++++ b/crates/quic/src/h3s_cuts.rs
+@@ -1,4 +1,4 @@
+-//! A request stream that delivered bytes, and on which nothing was written, was reset if its request is one in error, or excluded by our GOAWAY; and
++//! A request stream that delivered bytes, or its end alone, and on which nothing was written, was reset if its request is one in error, or excluded by our GOAWAY; and
+ //! at rest also if the client reset it (`lemma_left_cut`). Proof only.
+ #![allow(unused_imports)]
+ use vstd::prelude::*;
+@@ -49,6 +49,8 @@ use crate::recv_stream::{data_of, SpecStreamEvent};
+ use crate::recv_stream::{event_views, recv_inv, recv_ready, terminal};
+ use crate::streams::{all_here, rx_of};
+ use h3::api_spec::h3_vocab::v_rejected_id;
++use h3::codes::H3_REQUEST_INCOMPLETE;
++use h3::request::{rfc_request_stream, ReqError};
+ 
+ verus! {
+ 
+@@ -74,7 +76,7 @@ pub proof fn lemma_left_cut(v: View, x: u64)
+         !v.h3.v_closed(),
+         v.conn.streams.streams is Some,
+         x % 4 == 0,
+-        v.v_heard(x).len() > 0,
++        v.v_heard(x).len() > 0 || h3s_read(v, x).1,
+         v.v_heard(x) == data_of(fed_of(v, x)),
+         v.v_emitted(x).len() == 0,
+         cut_due(v, x),
+@@ -92,6 +94,26 @@ pub proof fn lemma_left_cut(v: View, x: u64)
+     assert(open_fits(v.h3, f, x));
+ }
+ 
++//= https://www.rfc-editor.org/rfc/rfc9114#section-4.1
++//# If a client-initiated
++//# stream terminates without enough of the HTTP message to provide a
++//# complete response, the server SHOULD abort its response stream with
++//# the error code H3_REQUEST_INCOMPLETE.
++/// A request of no byte is in error exactly once its end came: a stream error, as it is not whole.
++pub proof fn lemma_none_read(b: Seq<u8>, fin: bool)
++    requires
++        b.len() == 0,
++    ensures
++        rfc_request_stream(b, fin).1 == if fin {
++            Some(ReqError::Stream(H3_REQUEST_INCOMPLETE))
++        } else {
++            None
++        },
++{
++    assert(wire::varint::rfc_varint_decode(b) is None);
++    assert(h3::frame::rfc_frame_header(b) is None);
++}
++
+ /// So too one our GOAWAY turned away (RFC 9114 §5.2): h3 accepted none so high, so it is not one it still holds to answer.
+ #[verifier::spinoff_prover]
+ pub proof fn lemma_left_rejected(v: View, x: u64)
+@@ -102,7 +124,7 @@ pub proof fn lemma_left_rejected(v: View, x: u64)
+         !v.h3.v_closed(),
+         v.conn.streams.streams is Some,
+         x % 4 == 0,
+-        v.v_heard(x).len() > 0,
++        v.v_heard(x).len() > 0 || h3s_read(v, x).1,
+         v.v_emitted(x).len() == 0,
+         v_rejected_id(v.h3, x),
+     ensures
+diff --git a/crates/quic/src/h3s_pump.rs b/crates/quic/src/h3s_pump.rs
+index cad56d9be..5b33a0582 100644
+--- a/crates/quic/src/h3s_pump.rs
++++ b/crates/quic/src/h3s_pump.rs
+@@ -2275,6 +2275,7 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
+                     }
+                     proof {
+                         lemma_ans_reset(cf, h0, h1, es0, rest, em0, hd0, id, code, os);
++                        assert(h3s_suf_one(es0->0, rest, id));
+                         crate::h3s_quits::lemma_quits_reset(cf, h0, h1, es0, rest, em0, hd0, id, code, os);
+                     }
+                     self.heard = Ghost(heard_after(hd0, ev));
+diff --git a/crates/quic/src/h3s_quits.rs b/crates/quic/src/h3s_quits.rs
+index 873f3171d..d6f1ef516 100644
+--- a/crates/quic/src/h3s_quits.rs
++++ b/crates/quic/src/h3s_quits.rs
+@@ -1,4 +1,4 @@
+-//! No request stream is left silent: one that delivered something and holds nothing of ours is still h3's to answer (or
++//! No request stream is left silent: one that delivered something, if only its end, and holds nothing of ours is still h3's to answer (or
+ //! its bytes ask for no answer yet, `h3_silent`), or our sending part of it was reset. An invariant of the glue
+ //! (`quits_ok`, beside `h3s_ans::ans_ok`), and that every step keeps it. Proof only.
+ #![allow(unused_imports)]
+@@ -16,8 +16,12 @@ use crate::h3s_ans::*;
+ #[cfg(verus_keep_ghost)]  // a spec fn: erased in a plain build
+ use crate::h3s_ans::ev_bytes;
+ use crate::h3s_g1::*;
++#[cfg(verus_keep_ghost)]  // spec and proof fns: erased in a plain build
++use crate::h3s_heard::*;
+ use crate::h3s_pend::*;
+ #[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
++use crate::h3s_rxall::{h3s_read, rx_fed, rx_fin};
++#[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
+ use crate::h3s_tx::{h3s_tx_all, tx_one};
+ use crate::recv_stream::*;
+ use crate::streams::*;
+@@ -212,10 +216,124 @@ proof fn lemma_sends_streams(s0: Streams, s1: Streams)
+     }
+ }
+ 
+-/// Request stream `x`, on which `em` was written and which delivered `hd`: with something delivered (or h3 tracking it)
+-/// and nothing written, h3 still owes it or is owed (`h3_silent`), or its sending part was reset.
+-pub open spec fn quits_one(s: Streams, h: SpecH3, em: Seq<u8>, hd: Seq<u8>, x: u64) -> bool {
+-    (hd.len() > 0 || h.v_req_known(x)) && em.len() == 0 ==> h3_silent(h, x) || s.send_reset(x)
++/// Stream `x` was fed its end, a FIN (`bt`: the events handed over but not fed yet).
++pub open spec fn fin_fed(c: SpecConn, es: Option<Streams>, bt: Seq<SpecStreamEvent>, x: u64) -> bool {
++    let e = handed(c, es, x);
++    rx_fin(e.take(e.len() - rx_of(bt, x).len()))
++}
++
++/// Request stream `x`, on which `em` was written and which delivered `hd`, and its FIN if `fin`: with something delivered (or h3 tracking
++/// it) and nothing written, h3 still owes it or is owed (`h3_silent`), or its sending part was reset.
++pub open spec fn quits_one(s: Streams, h: SpecH3, em: Seq<u8>, hd: Seq<u8>, fin: bool, x: u64) -> bool {
++    (hd.len() > 0 || fin || h.v_req_known(x)) && em.len() == 0 ==> h3_silent(h, x) || s.send_reset(x)
++}
++
++/// A step that hands over no event feeds no FIN.
++proof fn lemma_fin_keep(
++    c0: SpecConn,
++    es0: Option<Streams>,
++    c1: SpecConn,
++    es1: Option<Streams>,
++    bt: Seq<SpecStreamEvent>,
++    hd: spec_fn(u64) -> Seq<u8>,
++    x: u64,
++)
++    requires
++        handed_kept(c0, es0, c1, es1),
++        heard_all(c0, es0, bt, hd),
++    ensures
++        fin_fed(c1, es1, bt, x) == fin_fed(c0, es0, bt, x),
++        es0 is None ==> !fin_fed(c0, es0, bt, x),
++{
++    reveal(handed_kept);
++    reveal(heard_all);
++    assert(heard_on(c0, es0, bt, hd(x), x));
++    assert(handed_kept_on(c0, es0, c1, es1, x));
++}
++
++proof fn lemma_fin_accept(c0: SpecConn, c1: SpecConn, h: SpecH3, x: u64)
++    requires
++        c0.streams.events.len() == 0,
++        h3s_es_inv(c0, h, None),
++        conn_peer_inv(c1),
++        h3s_rx_step(c0, c1),
++    ensures
++        !fin_fed(c1, h3s_es_next(c0, c1, None), Seq::empty(), x),
++{
++    let none = Seq::<SpecStreamEvent>::empty();
++    lemma_handed_step(c0, c1, h, None);
++    reveal(handed_kept);
++    assert(handed_kept_on(c0, None, c1, h3s_es_next(c0, c1, None), x));
++    assert(event_views(c0.streams.events) =~= none);
++    assert(rx_of(none, x) =~= none);
++}
++
++/// The batch handed over is not fed yet.
++proof fn lemma_fin_poll(c0: SpecConn, c1: SpecConn, h: SpecH3, es: Option<Streams>, x: u64)
++    requires
++        h3s_es_inv(c0, h, es),
++        conn_poll_step(c0, c1),
++        c1.streams.events.len() == 0,
++        c0.streams.streams is Some,
++        c1.streams.streams is Some,
++    ensures
++        fin_fed(c1, h3s_es_next(c0, c1, es), event_views(c0.streams.events), x) == fin_fed(c0, es, Seq::empty(), x),
++{
++    let es1 = h3s_es_next(c0, c1, es);
++    let bt = event_views(c0.streams.events);
++    let none = Seq::<SpecStreamEvent>::empty();
++    assert(event_views(c1.streams.events) =~= none);
++    assert(rx_of(none, x) =~= none);
++    assert(h3s_suf_one(es->0, bt, x));
++    lemma_poll_same(c0, c1, es, x);
++    let (s0, s1) = (c0.streams.streams->0, c1.streams.streams->0);
++    assert(poll_steps(s0, s1, bt));
++    assert(rx_same_but_take(s0.rx_spec(x), s1.rx_spec(x)));
++    let (e0, e1) = (handed(c0, es, x), handed(c1, es1, x));
++    assert(e1 =~= evs_of(es, x));
++    assert(e1.take(e1.len() - rx_of(bt, x).len()) =~= e0);
++    assert(e0.take(e0.len() as int) =~= e0);
++}
++
++/// A stream whose last event fed is a reset was not fed a FIN.
++proof fn lemma_fin_reset(c: SpecConn, es: Option<Streams>, rest: Seq<SpecStreamEvent>, id: u64)
++    requires
++        rest.len() > 0,
++        rest[0] is Reset,
++        rx_event_id(rest[0]) == Some(id),
++        c.streams.events.len() == 0,
++        es matches Some(s) && h3s_suf_one(s, rest, id),
++    ensures
++        !fin_fed(c, es, rest.skip(1), id),
++{
++    let none = Seq::<SpecStreamEvent>::empty();
++    assert(event_views(c.streams.events) =~= none);
++    assert(rx_of(none, id) =~= none);
++    let (e, r, r1) = (handed(c, es, id), rx_of(rest, id), rx_of(rest.skip(1), id));
++    assert(e =~= evs_of(es, id));
++    lemma_rx_of_add(rest.take(1), rest.skip(1), id);
++    assert(rest.take(1) + rest.skip(1) =~= rest);
++    assert(rest.take(1).drop_last() =~= none);
++    assert(rest.take(1).last() == rest[0]);
++    assert(rx_of(rest.take(1), id) =~= seq![rest[0]]);
++    assert(r =~= seq![rest[0]] + r1);
++    let k = e.len() - r.len();
++    assert(e.subrange(k, e.len() as int)[0] == r[0]);
++    assert(e.take(k + 1).last() == rest[0]);
++}
++
++/// Between calls, the FIN fed is the one read.
++proof fn lemma_fin_view(v: SpecH3Server, s: Streams, x: u64)
++    requires
++        v.conn.streams.streams == Some(s),
++    ensures
++        fin_fed(v.conn, Some(s), Seq::empty(), x) == h3s_read(v, x).1,
++{
++    let none = Seq::<SpecStreamEvent>::empty();
++    assert(rx_of(none, x) =~= none);
++    let e = handed(v.conn, Some(s), x);
++    assert(e.take(e.len() as int) =~= e);
++    assert(rx_fed(v.conn, s, none, x) =~= e);
+ }
+ 
+ /// While h3 is open and the connection has streams: `quits_one` of every request stream but `ex` (whose reset h3 just
+@@ -234,7 +352,7 @@ pub open spec fn quits_ok(
+     &&& stops_told(c, bt)
+     &&& stops_told(c, event_views(c.streams.events))
+     &&& !h.v_closed() ==> (c.streams.streams matches Some(s) ==> forall|x: u64|
+-        x % 4 == 0 && ex != Some(x) ==> #[trigger] quits_one(s, h, em(x), hd(x), x))
++        x % 4 == 0 && ex != Some(x) ==> #[trigger] quits_one(s, h, em(x), hd(x), fin_fed(c, es, bt, x), x))
+ }
+ 
+ /// `quits_ok` over a run of the glue's connection steps. A connection that never had streams delivered nothing.
+@@ -262,6 +380,9 @@ pub proof fn lemma_quits_keep(
+     assert(sent_kept(c0, es0, c1, es1)) by {
+         reveal(ans_kept);
+     }
++    assert(handed_kept(c0, es0, c1, es1)) by {
++        reveal(ans_kept);
++    }
+     reveal(sent_kept);
+     if let Some(s1) = c1.streams.streams {
+         if c0.streams.streams is Some {
+@@ -273,10 +394,11 @@ pub proof fn lemma_quits_keep(
+             }
+         }
+         if !h.v_closed() {
+-            assert forall|x: u64| x % 4 == 0 && ex != Some(x) implies #[trigger] quits_one(s1, h, em(x), hd(x), x) by {
++            assert forall|x: u64| x % 4 == 0 && ex != Some(x) implies #[trigger] quits_one(s1, h, em(x), hd(x), fin_fed(c1, es1, bt, x), x) by {
++                lemma_fin_keep(c0, es0, c1, es1, bt, hd, x);
+                 assert(ans_one(c0, h, es0, bt, em(x), hd(x), x));
+                 if let Some(s0) = c0.streams.streams {
+-                    assert(quits_one(s0, h, em(x), hd(x), x));
++                    assert(quits_one(s0, h, em(x), hd(x), fin_fed(c0, es0, bt, x), x));
+                     assert(s0.send_reset(x) ==> s1.send_reset(x));
+                 } else {
+                     assert(!h3s_tracks(h, x));
+@@ -292,6 +414,8 @@ pub proof fn lemma_quits_accept(c0: SpecConn, c1: SpecConn, h: SpecH3, em: spec_
+         c0.streams.streams is None,
+         c0.streams.events.len() == 0,
+         h3s_rx_step(c0, c1),
++        h3s_es_inv(c0, h, None),
++        conn_peer_inv(c1),
+         h3s_tracks_none(h),
+         forall|x: u64| #[trigger] hd(x) == Seq::<u8>::empty(),
+     ensures
+@@ -303,7 +427,8 @@ pub proof fn lemma_quits_accept(c0: SpecConn, c1: SpecConn, h: SpecH3, em: spec_
+         let n = ev_pushed(c0.streams.events, c1.streams.events);
+         assert(event_views(c1.streams.events) =~= n);
+         if !h.v_closed() {
+-            assert forall|x: u64| x % 4 == 0 implies #[trigger] quits_one(s1, h, em(x), hd(x), x) by {
++            assert forall|x: u64| x % 4 == 0 implies #[trigger] quits_one(s1, h, em(x), hd(x), fin_fed(c1, h3s_es_next(c0, c1, None), Seq::empty(), x), x) by {
++                lemma_fin_accept(c0, c1, h, x);
+                 assert(!h3s_tracks(h, x));
+                 assert(hd(x).len() == 0);
+             }
+@@ -338,8 +463,9 @@ pub proof fn lemma_quits_poll(
+             }
+         }
+         if !h.v_closed() {
+-            assert forall|x: u64| x % 4 == 0 implies #[trigger] quits_one(s1, h, em(x), hd(x), x) by {
+-                assert(quits_one(s0, h, em(x), hd(x), x));
++            assert forall|x: u64| x % 4 == 0 implies #[trigger] quits_one(s1, h, em(x), hd(x), fin_fed(c1, h3s_es_next(c0, c1, es), bt, x), x) by {
++                lemma_fin_poll(c0, c1, h, es, x);
++                assert(quits_one(s0, h, em(x), hd(x), fin_fed(c0, es, Seq::empty(), x), x));
+                 assert(s0.send_reset(x) ==> s1.send_reset(x));
+             }
+         }
+@@ -406,8 +532,8 @@ pub proof fn lemma_quits_frame(
+     let em1 = emitted_after(em, o);
+     if c.streams.streams is Some && !h1.v_closed() {
+         let s = c.streams.streams->0;
+-        assert forall|x: u64| x % 4 == 0 implies #[trigger] quits_one(s, h1, em1(x), hd(x), x) by {
+-            assert(quits_one(s, h0, em(x), hd(x), x));
++        assert forall|x: u64| x % 4 == 0 implies #[trigger] quits_one(s, h1, em1(x), hd(x), fin_fed(c, es, bt, x), x) by {
++            assert(quits_one(s, h0, em(x), hd(x), fin_fed(c, es, bt, x), x));
+             lemma_silent_frame(h0, h1, None, x);
+         }
+     }
+@@ -446,8 +572,9 @@ pub proof fn lemma_quits_skip(
+     lemma_stops_rest(c, rest);
+     if c.streams.streams is Some && !h.v_closed() {
+         let s = c.streams.streams->0;
+-        assert forall|x: u64| x % 4 == 0 implies #[trigger] quits_one(s, h, em(x), hd1(x), x) by {
+-            assert(quits_one(s, h, em(x), hd(x), x));
++        assert forall|x: u64| x % 4 == 0 implies #[trigger] quits_one(s, h, em(x), hd1(x), fin_fed(c, es, rest.skip(1), x), x) by {
++            lemma_rx_of_skip(rest, x);
++            assert(quits_one(s, h, em(x), hd(x), fin_fed(c, es, rest, x), x));
+         }
+     }
+ }
+@@ -490,6 +617,7 @@ proof fn lemma_quits_call(
+             h1,
+             em(id) + writes_on(o, id),
+             hd(id) + ev_bytes(rest[0], id),
++            fin_fed(c, es, rest.skip(1), id),
+             id,
+         )),
+         quits_ok(c, h0, es, rest, em, hd, None),
+@@ -503,9 +631,10 @@ proof fn lemma_quits_call(
+     lemma_stops_rest(c, rest);
+     if c.streams.streams is Some && !h1.v_closed() {
+         let s = c.streams.streams->0;
+-        assert forall|x: u64| x % 4 == 0 && (x != id || !h3_resets(o, id)) implies #[trigger] quits_one(s, h1, em1(x), hd1(x), x) by {
++        assert forall|x: u64| x % 4 == 0 && (x != id || !h3_resets(o, id)) implies #[trigger] quits_one(s, h1, em1(x), hd1(x), fin_fed(c, es, rest.skip(1), x), x) by {
+             if x != id {
+-                assert(quits_one(s, h0, em(x), hd(x), x));
++                lemma_rx_of_skip(rest, x);
++                assert(quits_one(s, h0, em(x), hd(x), fin_fed(c, es, rest, x), x));
+                 lemma_silent_frame(h0, h1, Some(id), x);
+                 assert(hd(x) + ev_bytes(rest[0], x) =~= hd(x));
+             }
+@@ -550,7 +679,7 @@ pub proof fn lemma_quits_data(
+     let o = outs_view(o1);
+     if c.streams.streams is Some && id % 4 == 0 && !h1.v_closed() && !h3_resets(o, id) {
+         let s = c.streams.streams->0;
+-        assert(quits_one(s, h0, em(id), hd(id), id)) by {
++        assert(quits_one(s, h0, em(id), hd(id), fin_fed(c, es, rest, id), id)) by {
+             reveal(quits_ok);
+         }
+         if !s.send_reset(id) && (em(id) + writes_on(o, id)).len() == 0 {
+@@ -582,6 +711,8 @@ pub proof fn lemma_quits_reset(
+         rest.len() > 0,
+         rest[0] == (SpecStreamEvent::Reset { id, code }),
+         !h0.v_closed(),
++        c.streams.events.len() == 0,
++        es matches Some(s) && h3s_suf_one(s, rest, id),
+         h3_step_on_stream_reset(h0, h1, id, code, Seq::empty(), o1),
+         h3_writes_only(outs_view(o1), id),
+         quits_ok(c, h0, es, rest, em, hd, None),
+@@ -598,9 +729,10 @@ pub proof fn lemma_quits_reset(
+         ),
+ {
+     let o = outs_view(o1);
++    lemma_fin_reset(c, es, rest, id);
+     if c.streams.streams is Some && id % 4 == 0 && !h1.v_closed() && !h3_resets(o, id) {
+         let s = c.streams.streams->0;
+-        assert(quits_one(s, h0, em(id), hd(id), id)) by {
++        assert(quits_one(s, h0, em(id), hd(id), fin_fed(c, es, rest, id), id)) by {
+             reveal(quits_ok);
+         }
+         if h3_silent(h0, id) {
+@@ -678,13 +810,13 @@ pub proof fn lemma_quits_send(
+     reveal(quits_ok);
+     if c.streams.streams is Some && !h1.v_closed() {
+         let s = c.streams.streams->0;
+-        assert forall|x: u64| x % 4 == 0 && x != id implies #[trigger] quits_one(s, h1, em1(x), hd(x), x) by {
+-            assert(quits_one(s, h0, em(x), hd(x), x));
++        assert forall|x: u64| x % 4 == 0 && x != id implies #[trigger] quits_one(s, h1, em1(x), hd(x), fin_fed(c, es, Seq::empty(), x), x) by {
++            assert(quits_one(s, h0, em(x), hd(x), fin_fed(c, es, Seq::empty(), x), x));
+             assert(em1(x) == em(x));
+             lemma_silent_frame(h0, h1, Some(id), x);
+         }
+         if id % 4 == 0 {
+-            assert(quits_one(s, h0, em(id), hd(id), id));
++            assert(quits_one(s, h0, em(id), hd(id), fin_fed(c, es, Seq::empty(), id), id));
+         }
+     }
+ }
+@@ -815,7 +947,7 @@ pub proof fn lemma_quits_done(
+     reveal(quits_ok);
+     if c.streams.streams is Some && !h.v_closed() {
+         let s = c.streams.streams->0;
+-        assert forall|x: u64| x % 4 == 0 implies #[trigger] quits_one(s, h, (em.to)(x), hd(x), x) by {
++        assert forall|x: u64| x % 4 == 0 implies #[trigger] quits_one(s, h, (em.to)(x), hd(x), fin_fed(c, es, bt, x), x) by {
+             if x == id {
+                 assert(tx_one(c, h, es, p, em, tb, tx, id)) by {
+                     reveal(h3s_tx_all);
+@@ -880,10 +1012,10 @@ pub open spec fn asks_none(hd: Seq<u8>) -> bool {
+     rfc_request_head(hd) is None && rfc_own_status(hd) is None
+ }
+ 
+-/// Of request stream `x`, which delivered something and holds nothing of ours: the application may answer it now, its
++/// Of request stream `x`, which delivered something, bytes or its end, and holds nothing of ours: the application may answer it now, its
+ /// bytes ask for no answer yet, or our sending part of it was reset.
+ pub open spec fn not_left(v: SpecH3Server, s: Streams, x: u64) -> bool {
+-    v.v_heard(x).len() > 0 && v.v_emitted(x).len() == 0 ==> {
++    (v.v_heard(x).len() > 0 || h3s_read(v, x).1) && v.v_emitted(x).len() == 0 ==> {
+         &&& v.h3.v_req_answerable(x) || asks_none(v.v_heard(x)) || s.send_reset(x)
+         // `h3s_rxall::open_fits` says what such a stream is
+         &&& v.h3.v_req_known(x) && v.h3.v_req_state(x)->0.send_open || s.send_reset(x)
+@@ -898,6 +1030,7 @@ pub open spec fn h3s_quits_ok(v: SpecH3Server) -> bool {
+ 
+ pub proof fn lemma_quits_view(v: SpecH3Server, es: Option<Streams>)
+     requires
++        h3s_link(v.conn, es),
+         ans_ok(v.conn, v.h3, es, Seq::empty(), v.emitted, v.heard),
+         quits_ok(v.conn, v.h3, es, Seq::empty(), v.emitted, v.heard, None),
+     ensures
+@@ -910,23 +1043,30 @@ pub proof fn lemma_quits_view(v: SpecH3Server, es: Option<Streams>)
+         if !v.h3.v_closed() {
+             assert forall|x: u64| x % 4 == 0 implies #[trigger] not_left(v, s, x) by {
+                 let (em, hd) = ((v.emitted)(x), (v.heard)(x));
+-                assert(quits_one(s, v.h3, em, hd, x));
++                assert(quits_one(s, v.h3, em, hd, fin_fed(v.conn, es, Seq::empty(), x), x));
++                lemma_fin_view(v, s, x);
+                 assert(ans_one(v.conn, v.h3, es, Seq::empty(), em, hd, x));
+             }
+         }
+     }
+ }
+ 
+-/// A view whose h3 heard nothing.
++/// A view whose h3 heard nothing, and that read no event.
+ pub proof fn lemma_quits_view_init(v: SpecH3Server)
+     requires
+         forall|x: u64| (#[trigger] v.v_heard(x)).len() == 0,
++        v.conn.streams.streams matches Some(s) ==> forall|x: u64| (#[trigger] s.rx_spec(x)).events.len() == crate::h3s_rxall::rx_left(
++            v.conn,
++            Seq::empty(),
++            x,
++        ),
+     ensures
+         h3s_quits_ok(v),
+ {
+     reveal(h3s_quits_ok);
+     if let Some(s) = v.conn.streams.streams {
+         assert forall|x: u64| x % 4 == 0 implies #[trigger] not_left(v, s, x) by {
++            assert(s.rx_spec(x).events.len() == crate::h3s_rxall::rx_left(v.conn, Seq::empty(), x));
+             assert(v.v_heard(x).len() == 0);
+         }
+     }
+diff --git a/crates/shell/src/critic/rests_sent.rs b/crates/shell/src/critic/rests_sent.rs
+index c0a686196..db78788a3 100644
+--- a/crates/shell/src/critic/rests_sent.rs
++++ b/crates/shell/src/critic/rests_sent.rs
+@@ -13,6 +13,8 @@ use crate::critic::slept::*;
+ #[cfg(verus_keep_ghost)]
+ use crate::master::*;
+ #[cfg(verus_keep_ghost)]
++use quic::frame::SpecFrame;
++#[cfg(verus_keep_ghost)]
+ use crate::theorem::*;
+ 
+ verus! {
+@@ -122,6 +124,33 @@ pub proof fn lemma_waited_uncut_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, at
+     lemma_waited_owing_rejects(h, cfg, l, at, i, until, Duty::Reset(id));
+ }
+ 
++/// Nor with an empty request, of which a FIN came and no byte, neither reset nor written on: it is one that ends before its header section
++/// (H3_REQUEST_INCOMPLETE, RFC 9114 §4.1).
++pub proof fn lemma_waited_empty_uncut_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, at: int, i: int, until: Option<u64>, id: u64)
++    requires
++        read_at(h, l, at, i, until),
++        open_from(h, cfg, l, i),
++        free(h.take(at), cfg, l, l.acts.take(i)),
++        id % 4 == 0,
++        h3_read(l.acts.take(i), id) == (0nat, true),
++        !was_replied(l.acts.take(i), id),
++        !all_through(h.take(at), l.acts.take(i), id),
++        !(exists|n: nat| #[trigger] ended_at(frames_out(h.take(at), l.acts.take(i)), id, n)),
++        !carried_by(h.take(at), l.acts.take(i), |x: Fr| x.f matches SpecFrame::ResetStream { stream_id, .. } && stream_id == id),
++    ensures
++        !rests(h, cfg, l),
++{
++    let (g, a) = (h.take(at), l.acts.take(i));
++    quic::h3s_cuts::lemma_none_read(read_bytes(g, a, id), true);
++    assert(stream_error(g, a, id)) by { reveal(stream_error); }
++    assert(cut_ground(g, cfg, l, a, id)) by { reveal(cut_ground); }
++    assert(!replied_first(g, a, id)) by {
++        reveal(replied_first);
++        assert forall|n: int| 0 <= n < a.len() implies #[trigger] a[n] != (Act::Reply { id }) by {}
++    }
++    lemma_waited_uncut_rejects(h, cfg, l, at, i, until, id);
++}
++
+ proof fn lemma_cut_owed(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, until: Option<u64>, id: u64)
+     requires
+         free(h, cfg, l, a),
+diff --git a/crates/shell/src/home_replies.rs b/crates/shell/src/home_replies.rs
+index db6bcb897..02fb39347 100644
+--- a/crates/shell/src/home_replies.rs
++++ b/crates/shell/src/home_replies.rs
+@@ -265,9 +265,9 @@ pub open spec fn stop_heeded(h: Seq<Ev>, a: Seq<Act>, id: u64) -> bool {
+     id % 4 == 0 && stopped_by(frames_in(h, a), id) ==> reset_by(frames_out(h, a), id) || exists|n: nat| #[trigger] ended_at(frames_out(h, a), id, n)
+ }
+ 
+-/// Request stream `id`, nothing answered there, whose bytes read end in a stream error: we reset it. (An empty request is left out: a FIN alone.)
++/// Request stream `id`, nothing answered there, whose bytes read end in a stream error (none and a FIN are one too): we reset it.
+ pub open spec fn error_heeded(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, id: u64) -> bool {
+-    id % 4 == 0 && h3_read(a, id).0 > 0 && stream_error(h, a, id) ==> answered(h, cfg, l, a, id) || cut_out(h, a, id)
++    id % 4 == 0 && stream_error(h, a, id) ==> answered(h, cfg, l, a, id) || cut_out(h, a, id)
+ }
+ 
+ /// We reset stream `id`, or had sent its end.
+@@ -585,7 +585,7 @@ proof fn lemma_was_cut(h: Seq<Ev>, cfg: SpecConfig, m: Life, q: SpecQuicServer,
+         q.h3s.conn.v_phase_spec() is Open,
+         q.h3s.conn.streams.streams is Some,
+         id % 4 == 0,
+-        h3_read(m.acts, id).0 > 0,
++        h3_read(m.acts, id).0 > 0 || stream_error(h, m.acts, id),
+         !answered(h, cfg, m, m.acts, id),
+         stream_error(h, m.acts, id) || cut_due(q.h3s, id),
+     ensures
+@@ -604,6 +604,9 @@ proof fn lemma_was_cut(h: Seq<Ev>, cfg: SpecConfig, m: Life, q: SpecQuicServer,
+         reveal(quic::h3s_heard::h3s_heard_ok);
+     }
+     reveal(stream_error);
++    if h3_read(m.acts, id).0 == 0 && !h3_read(m.acts, id).1 {
++        lemma_none_read(read_bytes(h, m.acts, id), false);
++    }
+     lemma_left_cut(q.h3s, id);
+ }
+ 
+@@ -1084,7 +1087,6 @@ proof fn lemma_view_error(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<S
+         known(h, cfg, m, run[k].slots[c].q),
+         run[k].slots[c].q.h3s.conn.streams.streams is Some,
+         id % 4 == 0,
+-        h3_read(m.acts, id).0 > 0,
+         !answered(h, cfg, m, m.acts, id),
+         stream_error(h, m.acts, id),
+     ensures
+@@ -1109,7 +1111,7 @@ proof fn lemma_errors_quiet(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq
+     let j = led_of(run, units, k).0.who[c];
+     let (l, a, q) = (ls[j], whole_of(run, units, k)[j], run[k].slots[c].q);
+     let gone = reset_by(frames_in(h, a), id);
+-    if id % 4 == 0 && h3_read(a, id).0 > 0 && !answered(h, cfg, l, a, id) && (stream_error(h, a, id) || gone) {
++    if id % 4 == 0 && !answered(h, cfg, l, a, id) && (stream_error(h, a, id) || h3_read(a, id).0 > 0 && gone) {
+         if m.out.contains_key(id) {
+             assert(l.out[id] == m.out[id]);
+         }
+diff --git a/crates/shell/src/master/rests.rs b/crates/shell/src/master/rests.rs
+index f0ee55657..2164a1e03 100644
+--- a/crates/shell/src/master/rests.rs
++++ b/crates/shell/src/master/rests.rs
+@@ -48,12 +48,12 @@ pub open spec fn all_busy(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>) ->
+     exists|js: Seq<u64>, id: u64| #[trigger] ten_busy(h, cfg, l, a, js, id)
+ }
+ 
+-/// Request stream `id` is to be reset for what the client sent on it: its bytes, some of them read, end in a stream error and have no response; or
++/// Request stream `id` is to be reset for what the client sent on it: what was read of it, if only its end, is a stream error and has no response; or
+ /// the client reset it, or allows no header section as large as the response's, and nothing sent before waits for the client.
+ #[verifier::opaque]
+ pub open spec fn cut_ground(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, id: u64) -> bool {
+     !answered(h, cfg, l, a, id) && {
+-        ||| h3_read(a, id).0 > 0 && stream_error(h, a, id)
++        ||| stream_error(h, a, id)
+         ||| !clogged(h, l, a) && !all_busy(h, cfg, l, a) && (over_their_limit(h, cfg, l, a, id) || h3_read(a, id).0 > 0 && reset_by(frames_in(h, a), id))
+     }
+ }
+@@ -94,7 +94,7 @@ pub open spec fn held_up(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, id:
+ /// (by a server whose configuration lets a client speak HTTP/3) the client's credit, for the connection, for each stream and for more
+ /// request streams; and each byte of a stream, and its end, sent before or never (`able` has what a new one may wait for); and a RESET_STREAM once it was
+ /// sent, one the client asked for (§3.5), one of a request in error or given up (`cut_ground`), and one of a request read of that a GOAWAY of ours,
+-/// sent, excluded (not yet one of which only a FIN came, nor one that a GOAWAY not yet sent excludes: `turns_away`). Every request read has its response (RFC 9114 §4.1), when a full datagram may go and the streams
++/// sent, excluded (not yet one that a GOAWAY not yet sent excludes: `turns_away`). Every request read has its response (RFC 9114 §4.1), when a full datagram may go and the streams
+ /// are not `all_busy`. HTTP/3's control stream is written once the handshake is complete, and the path the client is on, or left, is challenged (not yet that a second challenge, of 1200 bytes,
+ /// follows an answered short one: `owes_wide`, RFC 9000 §8.2.1). No PATH_RESPONSE is owed while the table of packets sent holds any
+ /// place (`tracked` below MAX_RECORDS; row echo-held-records). The wait ends by the time
+diff --git a/docs/areas/cl-owes3.md b/docs/areas/cl-owes3.md
+index 26299a61f..20b0ea847 100644
+--- a/docs/areas/cl-owes3.md
++++ b/docs/areas/cl-owes3.md
+@@ -13,7 +13,7 @@
+ | (none) | MM-187, no credit owed for bytes past a stream's end; MM-188, none past 2^62-1 | done, docs/rca/2026-12-25-credit-past-the-end.md |
+ | owes-lift | `Control`, `Challenge`, and past the handshake `Crypto` and its `Probe`s (`home_begun.rs`) | done, for a client at one address; left: the second challenge, of 1200 bytes (`owes_wide`, which cl-audit added to the duty; row dq-second-probe) |
+ | owes-lift | `Stream`: bytes and ends sent before (`home_sent.rs`; quic's h3s_sent.rs), new bytes (`home_new.rs`, `home_short.rs`; h3s_new.rs) | done (cl-debt closed row mm-held-up) |
+-| owes-lift | `Reset`: sent before, asked by the client, or with a `cut_ground` (`home_reset.rs`, `home_replies.rs`; h3s_queued.rs, h3s_cuts.rs) | done; left: a request our GOAWAY excluded, an empty one (cl-debt closed row mm-reset-late) |
++| owes-lift | `Reset`: sent before, asked by the client, or with a `cut_ground` (`home_reset.rs`, `home_replies.rs`; h3s_queued.rs, h3s_cuts.rs) | done, one of which only a FIN came too (`h3s_quits::fin_fed`); left: a request that only a GOAWAY not yet sent excludes (`turns_away`) (cl-debt closed row mm-reset-late) |
+ | owes-lift | `Reply` (`home_replies.rs`) | done, when a full datagram may go and no ten streams are busy |
+ | owes-lift | `Wake`: a loss time, an acknowledgement due, the probe timeouts of 1-RTT and Handshake, the idle end (`home_wake.rs`, `home_near.rs`, `came_when.rs`, `home_idle.rs`) | done; left: row mm-loss-time-kept, the Initial space |
+ | owes-lift | `Close`, `Persist`, the handshake's `Crypto` and `Probe` before it is complete | open |
+diff --git a/docs/carryovers.tsv b/docs/carryovers.tsv
+index 227741af8..78c543fcb 100644
+--- a/docs/carryovers.tsv
++++ b/docs/carryovers.tsv
+@@ -376,7 +376,7 @@ cl-witness-retry-tp	12	closed	fn:lemma_retried_params	docs/areas/cl-witness.md	N
+ mm-stream-held	12	closed	fn:lemma_none_in_flight_rejects	docs/areas/cl-owes3.md	MM-101: `master::able` for Duty::Stream excuses new bytes of a stream behind MAX_FLUSH short pieces or MAX_SEND_RANGES runs acknowledged out of order (`kept_back`), while a byte of the stream is on its way, so that an acknowledgement or a loss ends the wait (cl-redteam had found the same and written it as `dripping`, which asked for no byte on its way; joined at the merge). Accepted and refused histories: critic/held.rs. What quic must still say below 256 bytes of connection credit (`Streams::tx_due`) is in row owes-lift.
+ mm-held-records	12	closed	fn:lemma_full_records_owed_rejects	docs/areas/cl-owes3.md	MM-102: `master::may_go` knows a full record table (`tracked` below N_DATA, 992: the last 32 of the 1024 places are kept for probes, so that is where `send_room_spec` stops new data; no RFC gives a number) and a path that carries no 1200 bytes (`too_small`, RFC 9000 §14.2). Accepted and refused histories: critic/held.rs, critic/held_bytes.rs (`lemma_table_with_room_rejects`: at 991 the server must send).
+ mm-ended-owes	12	closed	fn:lemma_quiet_before_idle_end_rejects	docs/areas/cl-owes3.md	Closed: `debt` owes nothing of a connection that has `lapsed`: past its idle end or its handshake's deadline, or with a close an RFC allows and no room to send it. Before the deadlines, with room, the server is still refused (critic/silences.rs). The RCA is docs/rca/2026-12-27-statement-refused-lawful-waits.md (cl-debt). Was: For a ruling. `moves::lives_asleep` asks (since cl-soon) that a connection no longer Open owes no `Tls`, `Read`, `Fin` or `Reply` duty at any clock read. `master::debt` excuses one only if it is `ending` or has `no_path`, and two lawful ends are neither. (a) A passed idle timeout or handshake deadline: the timer makes the connection Closed, and its slot stays until the backlog has freed it (`dropped::drop_turns`), with no act that says so. If bytes received were still queued when the deadline passed (a loaded server; the handshake's deadline does not move when packets come), they are owed at the clock reads until the drop, by a connection that must do nothing more. `gone_ok` has both deadlines, `debt` neither. (b) A close for a reason that the RFC allows and does not demand (`may_close`: the AEAD's limits, connection IDs, keys), while its CONNECTION_CLOSE has not gone out, as when the address has no budget: `closed_by_us` reads the datagram sent, and `must_close` does not hold. Proposed: `debt`'s `live` leaves out a time at or past `idle_at` or `hs_deadline`, and for (b) either the same for `may_close` or the clause only from the close sent on; each with a critic that still refuses a server which goes quiet before its deadline. Not proved false by a critic: read off the definitions. The other ends are of the acts, and their lift is row owes-lift (1): `closed_by_them` (the client's close, or its reset), `closed_by_us`, `must_close`, `spent`, `no_path`.
+-owes-lift	12	open	-	docs/areas/cl-owes3.md	E1, E3 and E7 over the lives (master::asleep_ok). Proved over the run: `settled::settled`, in `turns_of`. Proved over the lives (`master::rests`, in `recovery_proved`, of a client that stayed at one address, at each wait of a connection that was open, as `open_then` tells: its acts until then give no reason why it should be over (`end_known`; whatever became of it later), or it went on, or it timed out later, `open_from`; `master::lifted` is the exact list): Duty::Settle, Tls, Read, Fin, Done (while `tracked` is below N_DATA, row echo-held-records), Echo (while it is below MAX_RECORDS), Retire, Stop, Control, Challenge (but the second one of 1200 bytes, `owes_wide`, RFC 9000 §8.2.1: it needs row dq-second-probe), Probe of 1-RTT; Crypto and Probe of the handshake's packets once the handshake is complete, and Probe before that from the client's first Handshake packet on, while fewer than 2^23 Handshake packets went (`under_way`), and Crypto in that time of each byte already sent (`crypto_sent`, cl-shake), and of any byte while no packet neither acknowledged nor lost has CRYPTO data of the level (`crypto_out`); Data and StreamData under `params_ok`, and Streams when moreover no ten streams are busy; Stream of bytes and ends sent before, and of new bytes; Reply when a full datagram may go and no ten streams are busy; Reset of a stream we reset, that the client stopped, with a `cut_ground`, or of a request read of that a GOAWAY of ours, sent, excluded (`turned_away`); Wake at a loss time, for an acknowledgement of a 1-RTT packet, for the 1-RTT probe timeout, in the time of `under_way` for an ACK of a Handshake packet and for that space's probe timeout, and at the idle end (`idle_at(.., true)`; all in `timer_at`). r7's `woken_by` has the handshake deadline. Missing: (1) a wait of a connection that was open although its acts gave a reason why it might be over (`end_known`: a PATH_CHALLENGE not answered yet, connection IDs just retired, a close that the RFC allows and ours had not made, or the advertised idle timeout passed and three probe timeouts not), and that then neither went on nor timed out; and a wait of one that is not open: that it is `ending`, with a close whose reason is of the acts, for Duty::Close (only `must_end`, that a connection which must end does, is known; the closing deadline is row e5-deadlines). (2) Crypto before the handshake is complete of a byte never sent while other CRYPTO data is out: it may wait behind 4 short pieces or 64 ranges, which `able` does not say (a ruling, as `kept_back` for streams); and Crypto and Probe before the client's first Handshake packet: the road of an address not validated, whose budget is `roomy` of the acts (`amp_told`). (3) Duty::NewId: owed while no draw since the client was last heard from repeated an ID, which the lift has to read off the draws of quic's `issue_cids`. For NewId the server does not fit that excuse (read off the code, not shown by a run): `issue_cids` runs when the handshake completes, on a retirement and on a timer, not on every datagram, so after a refused draw the client can be heard from and nothing is drawn again (row mm-id-draw was closed on the belief that a datagram draws). The lift needs the server to try again (docs/areas/cl-newid.md). (4) Duty::Persist: every `persistent_seen` is judged. (5) Wake for an ACK of an Initial packet and for a probe timeout of the Initial space. (6) Reset of a request of which only a FIN came: `cut_ground` and the `turned_away` arm ask for a byte read, and quic's `h3s_quits` says nothing of a stream with no byte. And of one that only a GOAWAY not yet sent excludes (`turns_away`, the server stopped): a proof needs that the GOAWAYs sent later are past every id accepted at the view (`past_read` covers only what was read before the stop). One that a GOAWAY sent excludes is done (`home_replies::turned_heeded`, `critic::rests_sent`).
++owes-lift	12	open	-	docs/areas/cl-owes3.md	E1, E3 and E7 over the lives (master::asleep_ok). Proved over the run: `settled::settled`, in `turns_of`. Proved over the lives (`master::rests`, in `recovery_proved`, of a client that stayed at one address, at each wait of a connection that was open, as `open_then` tells: its acts until then give no reason why it should be over (`end_known`; whatever became of it later), or it went on, or it timed out later, `open_from`; `master::lifted` is the exact list): Duty::Settle, Tls, Read, Fin, Done (while `tracked` is below N_DATA, row echo-held-records), Echo (while it is below MAX_RECORDS), Retire, Stop, Control, Challenge (but the second one of 1200 bytes, `owes_wide`, RFC 9000 §8.2.1: it needs row dq-second-probe), Probe of 1-RTT; Crypto and Probe of the handshake's packets once the handshake is complete, and Probe before that from the client's first Handshake packet on, while fewer than 2^23 Handshake packets went (`under_way`), and Crypto in that time of each byte already sent (`crypto_sent`, cl-shake), and of any byte while no packet neither acknowledged nor lost has CRYPTO data of the level (`crypto_out`); Data and StreamData under `params_ok`, and Streams when moreover no ten streams are busy; Stream of bytes and ends sent before, and of new bytes; Reply when a full datagram may go and no ten streams are busy; Reset of a stream we reset, that the client stopped, with a `cut_ground`, or of a request read of that a GOAWAY of ours, sent, excluded (`turned_away`); Wake at a loss time, for an acknowledgement of a 1-RTT packet, for the 1-RTT probe timeout, in the time of `under_way` for an ACK of a Handshake packet and for that space's probe timeout, and at the idle end (`idle_at(.., true)`; all in `timer_at`). r7's `woken_by` has the handshake deadline. Missing: (1) a wait of a connection that was open although its acts gave a reason why it might be over (`end_known`: a PATH_CHALLENGE not answered yet, connection IDs just retired, a close that the RFC allows and ours had not made, or the advertised idle timeout passed and three probe timeouts not), and that then neither went on nor timed out; and a wait of one that is not open: that it is `ending`, with a close whose reason is of the acts, for Duty::Close (only `must_end`, that a connection which must end does, is known; the closing deadline is row e5-deadlines). (2) Crypto before the handshake is complete of a byte never sent while other CRYPTO data is out: it may wait behind 4 short pieces or 64 ranges, which `able` does not say (a ruling, as `kept_back` for streams); and Crypto and Probe before the client's first Handshake packet: the road of an address not validated, whose budget is `roomy` of the acts (`amp_told`). (3) Duty::NewId: owed while no draw since the client was last heard from repeated an ID, which the lift has to read off the draws of quic's `issue_cids`. For NewId the server does not fit that excuse (read off the code, not shown by a run): `issue_cids` runs when the handshake completes, on a retirement and on a timer, not on every datagram, so after a refused draw the client can be heard from and nothing is drawn again (row mm-id-draw was closed on the belief that a datagram draws). The lift needs the server to try again (docs/areas/cl-newid.md). (4) Duty::Persist: every `persistent_seen` is judged. (5) Wake for an ACK of an Initial packet and for a probe timeout of the Initial space. (6) Reset of a request that only a GOAWAY not yet sent excludes (`turns_away`, the server stopped): a proof needs that the GOAWAYs sent later are past every id accepted at the view (`past_read` covers only what was read before the stop). One that a GOAWAY sent excludes is done (`home_replies::turned_heeded`, `critic::rests_sent`), and one of which only a FIN came (a stream error, so a `cut_ground`; quic's `h3s_quits::fin_fed`, `critic::rests_sent::lemma_waited_empty_uncut_rejects`).
+ echo-held-records	12	open	-	docs/rca/2026-12-27-response-behind-the-probe-reserve.md	RFC 9000 §8.2.2: "An endpoint MUST NOT delay transmission of a packet containing a PATH_RESPONSE frame unless constrained by congestion control." The half from 992 records on is mended: a path datagram takes of the records kept for probes (`cc_room_spec`, `gate_room`). Left: with all 1024 in flight (`v_path_fits`: `records_total < MAX_RECORDS`) our server still delays it until a record is free, which a client brings about that acknowledges only the oldest packet and asks again and again (crates/quic/tests/echo_held.rs). `master::able` gives no excuse for that (`may_reach`; `critic::held_bytes::lemma_echo_waits_for_table_rejects`), so `asleep_ok` refuses our server there. `master::lifted` leaves that case out: it has Duty::Echo only while `tracked` is below MAX_RECORDS. The same of HANDSHAKE_DONE (RFC 9001 §4.1.2: "as soon as the handshake is complete"; `critic::held_bytes::lemma_done_waits_for_table_rejects`): one that was lost waits for a place below 992, so `master::lifted` has Duty::Done only while `tracked` is below N_DATA; that half is not mended. Missing, for a PATH_RESPONSE: an eviction without a probe owed would break RFC 9002 §6.1. Needs a ruling between a larger table (memory), a smaller window (speed) and a close (the RCA has the figures); then `v_path_fits` without the table.
+ dq-lost-in-poll	12	open	-	docs/areas/cl-owes.md	RFC 9000 §13.3: a RETIRE_CONNECTION_ID or NEW_CONNECTION_ID lost is sent again. `backlog_step` says it (`ids_report`); `poll_transmit` may itself take reports of lost records, to free room in the record table (`rs_freed`), and of those it says only that no retirement counts as acknowledged without proof (`rets_acked`) and that each one stays queued or sent (`conn_ids_sent`). A server that in those rounds alone leaves a lost retirement marked as sent, or a lost NEW_CONNECTION_ID unqueued, would verify; ours handles both by the same fn as `backlog_step`. HANDSHAKE_DONE is said no finer (`done_polled`). Close: `ids_report` folded over the rounds, as `ids_lost_to` folds it over a record's frames, in `poll_transmit`'s ensures.
+ close-unkeyed	12	closed	fn:tx_sealed	docs/areas/cl-owes.md	Asked by cl-tlsens2 (its docs/areas/cl-tlsens2.md, 'Needed of quic', and docs/rca/2026-12-24-logged-not-sent.md): quictls's seal passes over a packet it has no keys for, and quic's `out_log` keeps it, so the log names a packet never sent. Two ensures of `conn_step_poll_transmit` close it. (1) A Handshake packet is built only once TLS has written at the Handshake level (`v_tls_out().h` not empty); `build_close` takes every live level and Handshake is live from the start, so a close before that builds an Initial and a Handshake packet: the code must leave the second out. (2) The 1-RTT packets sent while closing under one key are at most `conf_limit() - ku_close_at()`: needs a bound on the closes a Closing connection answers with, since the key phase is quictls's and quic has no count per key. Then quictls's `transmit_step` can ensure `out.len() == packets_len(..)`. Closed with mm-logged-unsent (the same finding).
+-- 
+2.43.0
+
+
+From 87c3a725cf725334e8f7cd3db1ffe9aa42a07258 Mon Sep 17 00:00:00 2001
+From: TSVRN9 <66744142+TSVRN9@users.noreply.github.com>
+Date: Mon, 28 Dec 2026 05:25:26 +0000
+Subject: [PATCH 3/3] WIP: owes-lift (6): a request that a GOAWAY not yet sent
+ excludes is reset (turns_away)
+
+stays_in.rs: no GOAWAY of a life excludes what its connection had accepted at a view;
+quic's lemma_left_unaccepted: a heard request not accepted is reset; lifted has the
+turns_away arm.
+
+NOT VERIFIED: a dev.sh run was still going at this commit. Left: its result, quick.sh
+and seeds as for the commit before, and the docs (carryovers owes-lift item (6) and
+docs/areas/cl-owes3.md still list this case as missing).
+---
+ crates/quic/src/h3s_cuts.rs           |  24 +++
+ crates/shell/src/away.rs              |   2 +-
+ crates/shell/src/critic/rests_sent.rs |   4 +-
+ crates/shell/src/goaway.rs            |   2 +-
+ crates/shell/src/home_replies.rs      |  76 +++++++++-
+ crates/shell/src/lib.rs               |   3 +
+ crates/shell/src/master/rests.rs      |   8 +-
+ crates/shell/src/parted.rs            |   2 +-
+ crates/shell/src/rest_held.rs         |   3 +
+ crates/shell/src/resting.rs           |   8 +-
+ crates/shell/src/stays_in.rs          | 208 ++++++++++++++++++++++++++
+ 11 files changed, 326 insertions(+), 14 deletions(-)
+ create mode 100644 crates/shell/src/stays_in.rs
+
+diff --git a/crates/quic/src/h3s_cuts.rs b/crates/quic/src/h3s_cuts.rs
+index 034def86d..c8e12a308 100644
+--- a/crates/quic/src/h3s_cuts.rs
++++ b/crates/quic/src/h3s_cuts.rs
+@@ -44,6 +44,7 @@ use crate::streams::{ends_up, lemma_coded, lemma_no_room_cut, reset_got, stop_me
+ 
+ use crate::api_spec::h3s_view::SpecH3Server as View;
+ use crate::h3s_quits::{asks_none, h3s_quits_ok, not_left};
++use crate::h3s_tops::{h3s_accepted, top_one, tops_ok};
+ use crate::h3s_rxall::{h3s_read, h3s_read_on, h3s_rx_ok, open_fits, rx_fed, rx_over};
+ use crate::recv_stream::{data_of, SpecStreamEvent};
+ use crate::recv_stream::{event_views, recv_inv, recv_ready, terminal};
+@@ -141,6 +142,29 @@ pub proof fn lemma_left_rejected(v: View, x: u64)
+     reveal(h3::api::h3_ctrl_ok);
+ }
+ 
++/// So too any that HTTP/3 has not accepted: it holds none such to answer.
++#[verifier::spinoff_prover]
++pub proof fn lemma_left_unaccepted(v: View, x: u64)
++    requires
++        h3s_quits_ok(v),
++        tops_ok(v.h3, v.emitted, v.heard),
++        !v.h3.v_closed(),
++        v.conn.streams.streams is Some,
++        x % 4 == 0,
++        v.v_heard(x).len() > 0 || h3s_read(v, x).1,
++        !h3s_accepted(v.h3, x),
++    ensures
++        v.conn.streams.streams->0.send_reset(x),
++{
++    let s = v.conn.streams.streams->0;
++    assert(not_left(v, s, x)) by {
++        reveal(h3s_quits_ok);
++    }
++    assert(top_one(v.h3, (v.emitted)(x), (v.heard)(x), x)) by {
++        reveal(tops_ok);
++    }
++}
++
+ /// The client reset stream `x`: at rest HTTP/3 was fed that, or had all its bytes and their end.
+ pub proof fn lemma_reset_fed(v: View, x: u64)
+     requires
+diff --git a/crates/shell/src/away.rs b/crates/shell/src/away.rs
+index 0f99177f3..c4bd1af4a 100644
+--- a/crates/shell/src/away.rs
++++ b/crates/shell/src/away.rs
+@@ -30,7 +30,7 @@ pub open spec fn excludes(q: SpecQuicServer, id: u64) -> bool {
+ }
+ 
+ /// What `q` wrote on its control stream is its GOAWAYs behind the SETTINGS, and its life has it.
+-proof fn lemma_ctrl_out(h: Seq<Ev>, cfg: SpecConfig, l: Life, q: SpecQuicServer)
++pub proof fn lemma_ctrl_out(h: Seq<Ev>, cfg: SpecConfig, l: Life, q: SpecQuicServer)
+     requires
+         known(h, cfg, l, q),
+     ensures
+diff --git a/crates/shell/src/critic/rests_sent.rs b/crates/shell/src/critic/rests_sent.rs
+index db78788a3..7b7e561ec 100644
+--- a/crates/shell/src/critic/rests_sent.rs
++++ b/crates/shell/src/critic/rests_sent.rs
+@@ -105,14 +105,14 @@ proof fn lemma_byte_goes_again(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>
+ }
+ 
+ /// Nor with a RESET_STREAM it sent for a request whose every packet was lost, or one never sent that the client asked for,
+-/// a `cut_ground` calls for, or one read of that a GOAWAY of ours, sent, excluded (`turned_away`), when the client keeps no output of ours waiting.
++/// a `cut_ground` calls for, or one read of that a GOAWAY of ours excludes, sent (`turned_away`) or not (`turns_away`), when the client keeps no output of ours waiting.
+ pub proof fn lemma_waited_uncut_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, at: int, i: int, until: Option<u64>, id: u64)
+     requires
+         read_at(h, l, at, i, until),
+         open_from(h, cfg, l, i),
+         free(h.take(at), cfg, l, l.acts.take(i)),
+         reset_by(frames_out(h.take(at), l.acts.take(i)), id) || stopped_by(frames_in(h.take(at), l.acts.take(i)), id) || cut_ground(h.take(at), cfg, l, l.acts.take(i), id)
+-            || turned_away(h.take(at), l, l.acts.take(i), id) && h3_read(l.acts.take(i), id).0 > 0 && !clogged(h.take(at), l, l.acts.take(i))
++            || (turned_away(h.take(at), l, l.acts.take(i), id) || turns_away(h.take(at), l, l.acts.take(i), id)) && h3_read(l.acts.take(i), id).0 > 0 && !clogged(h.take(at), l, l.acts.take(i))
+             && !all_busy(h.take(at), cfg, l, l.acts.take(i)),
+         owes_reset(h.take(at), cfg, l, l.acts.take(i), id),
+     ensures
+diff --git a/crates/shell/src/goaway.rs b/crates/shell/src/goaway.rs
+index ccdce9b22..bf60fdb6b 100644
+--- a/crates/shell/src/goaway.rs
++++ b/crates/shell/src/goaway.rs
+@@ -225,7 +225,7 @@ proof fn lemma_none_yet(run: Seq<SpecServer>, units: Seq<Unit>, i: int, c: ConnI
+ }
+ 
+ /// What h3 told only grows from view `i` to view `j` of one connection.
+-proof fn lemma_told_run(run: Seq<SpecServer>, c: ConnId, i: int, j: int)
++pub proof fn lemma_told_run(run: Seq<SpecServer>, c: ConnId, i: int, j: int)
+     requires
+         0 <= i <= j < run.len(),
+         slot_through(run, c, i, j),
+diff --git a/crates/shell/src/home_replies.rs b/crates/shell/src/home_replies.rs
+index 02fb39347..5752cd204 100644
+--- a/crates/shell/src/home_replies.rs
++++ b/crates/shell/src/home_replies.rs
+@@ -204,7 +204,9 @@ use quic::h3s_resets::{carries as dg_carries, most_sent, resets_sized};
+ #[cfg(verus_keep_ghost)]
+ use quic::streams::ends_at;
+ #[cfg(verus_keep_ghost)]
+-use quic::h3s_cuts::lemma_left_rejected;
++use quic::h3s_cuts::{lemma_left_rejected, lemma_left_unaccepted};
++#[cfg(verus_keep_ghost)]
++use quic::h3s_tops::h3s_accepted;
+ #[cfg(verus_keep_ghost)]
+ use quic::h3_server_api::h3s_held_ok;
+ #[cfg(verus_keep_ghost)]
+@@ -289,6 +291,12 @@ pub open spec fn turned_heeded(h: Seq<Ev>, l: Life, a: Seq<Act>, id: u64) -> boo
+     id % 4 == 0 && h3_read(a, id).0 > 0 && turned_away(h, l, a, id) ==> cut_out(h, a, id)
+ }
+ 
++/// Or which any GOAWAY of ours turns away, sent or not, written by now or later.
++#[verifier::opaque]
++pub open spec fn away_heeded(h: Seq<Ev>, l: Life, a: Seq<Act>) -> bool {
++    forall|id: u64| id % 4 == 0 && h3_read(a, id).0 > 0 && #[trigger] turns_away(h, l, a, id) ==> cut_out(h, a, id)
++}
++
+ /// Of each stream.
+ #[verifier::opaque]
+ pub open spec fn replies_quiet(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>) -> bool {
+@@ -959,6 +967,64 @@ proof fn lemma_turned_quiet(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq
+     }
+ }
+ 
++/// A heard request that HTTP/3 has not accepted is reset.
++#[verifier::spinoff_prover]
++proof fn lemma_unaccepted_cut(h: Seq<Ev>, cfg: SpecConfig, a: Seq<Act>, m: Life, q: SpecQuicServer, id: u64)
++    requires
++        known(h, cfg, m, q),
++        strip(a) == strip(m.acts),
++        starts(a),
++        starts(m.acts),
++        q.h3s.conn.v_phase_spec() is Open,
++        q.h3s.conn.streams.streams is Some,
++        id % 4 == 0,
++        h3_read(a, id).0 > 0,
++        !h3s_accepted(q.h3s.h3, id),
++    ensures
++        q.h3s.conn.streams.streams->0.send_reset(id),
++{
++    let v = q.h3s;
++    lemma_same_read(h, a, m.acts, id);
++    reveal(known);
++    reveal(crate::h3_run::held);
++    lemma_open_heard(h, cfg, m, q, id);
++    assert(says_of(m.acts, q, id)) by {
++        reveal(h3_at);
++    }
++    assert(quic::h3s_heard::heard_read(v, id)) by {
++        reveal(quic::h3s_heard::h3s_heard_ok);
++    }
++    assert(v.v_heard(id).len() > 0);
++    lemma_left_unaccepted(v, id);
++}
++
++/// So each request read of that a GOAWAY turns away: HTTP/3 has not accepted it (`stays_in::keeps_in`).
++#[verifier::spinoff_prover]
++pub proof fn lemma_away_quiet(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<SpecServer>, units: Seq<Unit>, k: int, c: ConnId, x: Addr)
++    requires
++        sent_all(h, cfg, ls, run, units, k, c, x),
++        run[k].hist == h,
++        outs_as(led_of(run, units, k).0, ls),
++        crate::stays_in::keeps_in(ls[led_of(run, units, k).0.who[c]], run[k].slots[c].q),
++    ensures
++        away_heeded(h, ls[led_of(run, units, k).0.who[c]], whole_of(run, units, k)[led_of(run, units, k).0.who[c]]),
++{
++    hide(server_ok_run);
++    reveal(away_heeded);
++    let m = lemma_turned_ground(h, cfg, ls, run, units, k, c, x);
++    let (l, a, q) = (ls[led_of(run, units, k).0.who[c]], whole_of(run, units, k)[led_of(run, units, k).0.who[c]], run[k].slots[c].q);
++    assert forall|id: u64| id % 4 == 0 && h3_read(a, id).0 > 0 && #[trigger] turns_away(h, l, a, id) implies cut_out(h, a, id) by {
++        assert(kept_out_by(l, id)) by {
++            reveal(turns_away);
++        }
++        assert(!h3s_accepted(q.h3s.h3, id)) by {
++            reveal(crate::stays_in::keeps_in);
++        }
++        lemma_unaccepted_cut(h, cfg, a, m, q, id);
++        lemma_cut_seen(h, cfg, ls, run, units, k, c, x, id);
++    }
++}
++
+ /// The client reset a stream, all of which HTTP/3 has read with no error: a request, then, that is owed its response.
+ proof fn lemma_whole_owed(h: Seq<Ev>, cfg: SpecConfig, m: Life, q: SpecQuicServer, id: u64)
+     requires
+@@ -1332,16 +1398,20 @@ pub proof fn lemma_stop_paid(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>,
+     requires
+         replies_quiet(h, cfg, l, a),
+         crate::home_reset::cuts_quiet(h, a),
+-        reset_by(frames_out(h, a), id) || stopped_by(frames_in(h, a), id) || cut_ground(h, cfg, l, a, id) || turned_away(h, l, a, id) && h3_read(
++        away_heeded(h, l, a),
++        reset_by(frames_out(h, a), id) || stopped_by(frames_in(h, a), id) || cut_ground(h, cfg, l, a, id) || (turned_away(h, l, a, id) || turns_away(
++            h,
++            l,
+             a,
+             id,
+-        ).0 > 0,
++        )) && h3_read(a, id).0 > 0,
+     ensures
+         !owes_reset(h, cfg, l, a, id),
+ {
+     reveal(replies_quiet);
+     assert(turned_heeded(h, l, a, id));
+     reveal(turned_heeded);
++    reveal(away_heeded);
+     reveal(cut_ground);
+     assert(stop_heeded(h, a, id));
+     assert(reply_there(h, cfg, l, a, id));
+diff --git a/crates/shell/src/lib.rs b/crates/shell/src/lib.rs
+index b23e5df3c..cf7974d96 100644
+--- a/crates/shell/src/lib.rs
++++ b/crates/shell/src/lib.rs
+@@ -398,6 +398,9 @@ pub mod no_reply_lost;
+ pub mod away;
+ /// Proof only.
+ #[cfg(verus_keep_ghost)]
++pub mod stays_in;
++/// Proof only.
++#[cfg(verus_keep_ghost)]
+ pub mod not_cut;
+ /// Proof only.
+ #[cfg(verus_keep_ghost)]
+diff --git a/crates/shell/src/master/rests.rs b/crates/shell/src/master/rests.rs
+index 2164a1e03..b2a0428c6 100644
+--- a/crates/shell/src/master/rests.rs
++++ b/crates/shell/src/master/rests.rs
+@@ -93,8 +93,8 @@ pub open spec fn held_up(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, id:
+ /// (`tracked`; row echo-held-records), RETIRE_CONNECTION_ID, STOP_SENDING, and
+ /// (by a server whose configuration lets a client speak HTTP/3) the client's credit, for the connection, for each stream and for more
+ /// request streams; and each byte of a stream, and its end, sent before or never (`able` has what a new one may wait for); and a RESET_STREAM once it was
+-/// sent, one the client asked for (§3.5), one of a request in error or given up (`cut_ground`), and one of a request read of that a GOAWAY of ours,
+-/// sent, excluded (not yet one that a GOAWAY not yet sent excludes: `turns_away`). Every request read has its response (RFC 9114 §4.1), when a full datagram may go and the streams
++/// sent, one the client asked for (§3.5), one of a request in error or given up (`cut_ground`), and one of a request read of that a GOAWAY of ours
++/// excludes, sent (`turned_away`) or not (`turns_away`). Every request read has its response (RFC 9114 §4.1), when a full datagram may go and the streams
+ /// are not `all_busy`. HTTP/3's control stream is written once the handshake is complete, and the path the client is on, or left, is challenged (not yet that a second challenge, of 1200 bytes,
+ /// follows an answered short one: `owes_wide`, RFC 9000 §8.2.1). No PATH_RESPONSE is owed while the table of packets sent holds any
+ /// place (`tracked` below MAX_RECORDS; row echo-held-records). The wait ends by the time
+@@ -113,12 +113,12 @@ pub open spec fn lifted(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, d: Du
+     ||| under_way(h, cfg, l, a, d)
+     ||| params_ok(cfg) && (d is Data || d is StreamData || d is Streams)
+     ||| d is Stream
+-    ||| d matches Duty::Reset(id) && (reset_by(frames_out(h, a), id) || stopped_by(frames_in(h, a), id) || cut_ground(h, cfg, l, a, id) || turned_away(
++    ||| d matches Duty::Reset(id) && (reset_by(frames_out(h, a), id) || stopped_by(frames_in(h, a), id) || cut_ground(h, cfg, l, a, id) || (turned_away(
+         h,
+         l,
+         a,
+         id,
+-    ) && h3_read(a, id).0 > 0)
++    ) || turns_away(h, l, a, id)) && h3_read(a, id).0 > 0)
+     ||| d is Reply && hs_complete(h, cfg, l, a) && may_go(h, cfg, l, a) && !spent(h, cfg, l, a) && !all_busy(h, cfg, l, a)
+     ||| d matches Duty::Wake(t) && timer_at(h, cfg, l, a, t)
+ }
+diff --git a/crates/shell/src/parted.rs b/crates/shell/src/parted.rs
+index 3a9c17332..2488e3cd6 100644
+--- a/crates/shell/src/parted.rs
++++ b/crates/shell/src/parted.rs
+@@ -241,7 +241,7 @@ pub open spec fn parted(h: Seq<Ev>, l: Life) -> bool {
+ 
+ /// Two lists of GOAWAYs after one preamble are one list.
+ #[verifier::spinoff_prover]
+-proof fn lemma_one_list(p: Seq<u8>, a: Seq<u64>, b: Seq<u64>)
++pub proof fn lemma_one_list(p: Seq<u8>, a: Seq<u64>, b: Seq<u64>)
+     requires
+         varints(a),
+         varints(b),
+diff --git a/crates/shell/src/rest_held.rs b/crates/shell/src/rest_held.rs
+index 7790576b0..1beaf5a0d 100644
+--- a/crates/shell/src/rest_held.rs
++++ b/crates/shell/src/rest_held.rs
+@@ -60,6 +60,7 @@ pub open spec fn none_owed(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>) ->
+         &&& crate::home_new::news_quiet(h, cfg, l, a)
+         &&& crate::home_reset::cuts_quiet(h, a)
+         &&& crate::home_replies::replies_quiet(h, cfg, l, a)
++        &&& crate::home_replies::away_heeded(h, l, a)
+         &&& crate::home_over::opens_quiet(h, cfg, l, a)
+     }
+ }
+@@ -124,6 +125,7 @@ pub proof fn lemma_held_at(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, un
+         tps_as(led_of(run, units, k).0, ls),
+         outs_as(led_of(run, units, k).0, ls),
+         begun_as(led_of(run, units, k).0, ls),
++        crate::stays_in::keeps_in(ls[led_of(run, units, k).0.who[c]], run[k].slots[c].q),
+         led_of(run, units, k).0.who.contains_key(c),
+         run[k].slots[c].q.h3s.conn.v_phase_spec() is Open,
+         fed(cfg, run[k].slots[c].q),
+@@ -160,6 +162,7 @@ pub proof fn lemma_held_at(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, un
+         crate::no_reply_lost::lemma_replies_at(h, cfg, run, units, k, c);
+         crate::home_replies::lemma_cut_replies(cfg, run, units, r2, u2, k, c);
+         crate::home_replies::lemma_replies_quiet(g, cfg, ls, r2, u2, k, c, x);
++        crate::home_replies::lemma_away_quiet(g, cfg, ls, r2, u2, k, c, x);
+         crate::home_over::lemma_opens_quiet(g, cfg, ls, r2, u2, k, c, x);
+     }
+ }
+diff --git a/crates/shell/src/resting.rs b/crates/shell/src/resting.rs
+index 58fe8e3ed..cda53704c 100644
+--- a/crates/shell/src/resting.rs
++++ b/crates/shell/src/resting.rs
+@@ -365,7 +365,7 @@ proof fn lemma_early_debt(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, unt
+ proof fn lemma_owed_debt(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, until: Option<u64>, d: Duty)
+     requires
+         crate::rest_held::none_owed(h, cfg, l, a),
+-        d is Control || (d matches Duty::Challenge(x) && !owes_wide(h, cfg, l, a, x)) || past_handshake(h, cfg, l, a, d) || d is Done && tracked(h, cfg, l, a) < quic::api::recovery::N_DATA || d is Retire || d is Stop || params_ok(cfg) && (d is Data || d is StreamData || d is Streams) || d is Stream || (d matches Duty::Reset(id) && (reset_by(frames_out(h, a), id) || stopped_by(frames_in(h, a), id) || cut_ground(h, cfg, l, a, id) || turned_away(h, l, a, id) && h3_read(a, id).0 > 0)) || (d is Reply && hs_complete(h, cfg, l, a) && may_go(h, cfg, l, a) && !spent(h, cfg, l, a) && !all_busy(h, cfg, l, a)),
++        d is Control || (d matches Duty::Challenge(x) && !owes_wide(h, cfg, l, a, x)) || past_handshake(h, cfg, l, a, d) || d is Done && tracked(h, cfg, l, a) < quic::api::recovery::N_DATA || d is Retire || d is Stop || params_ok(cfg) && (d is Data || d is StreamData || d is Streams) || d is Stream || (d matches Duty::Reset(id) && (reset_by(frames_out(h, a), id) || stopped_by(frames_in(h, a), id) || cut_ground(h, cfg, l, a, id) || (turned_away(h, l, a, id) || turns_away(h, l, a, id)) && h3_read(a, id).0 > 0)) || (d is Reply && hs_complete(h, cfg, l, a) && may_go(h, cfg, l, a) && !spent(h, cfg, l, a) && !all_busy(h, cfg, l, a)),
+     ensures
+         !owes(h, cfg, l, a, until, d),
+ {
+@@ -415,6 +415,7 @@ proof fn lemma_rested_at(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, unit
+         crate::home_sent::outs_as(led_of(run, units, k).0, ls),
+         crate::home_begun::begun_as(led_of(run, units, k).0, ls),
+         led_of(run, units, k).0.who.contains_key(c),
++        crate::stays_in::keeps_in(ls[led_of(run, units, k).0.who[c]], run[k].slots[c].q),
+         run[k].slots[c].q.h3s.conn.v_phase_spec() is Open,
+         crate::home_streams::fed(cfg, run[k].slots[c].q),
+         stayed(h, led_of(run, units, k).0, led_of(run, units, k).0.who[c], x),
+@@ -445,6 +446,7 @@ proof fn lemma_rested_told(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, un
+         crate::home_sent::outs_as(led_of(run, units, k).0, ls),
+         crate::home_begun::begun_as(led_of(run, units, k).0, ls),
+         led_of(run, units, k).0.who.contains_key(c),
++        crate::stays_in::keeps_in(ls[led_of(run, units, k).0.who[c]], run[k].slots[c].q),
+         run[k].slots[c].q.h3s.conn.v_phase_spec() is Open,
+         stayed(h, led_of(run, units, k).0, led_of(run, units, k).0.who[c], x),
+     ensures
+@@ -501,6 +503,7 @@ pub proof fn lemma_rests(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, unit
+                 lemma_stayed_at(h, cfg, run, units, ls, k, n, j, x);
+                 crate::home_sent::lemma_outs_at(h, cfg, run, units, ls, k, n);
+                 crate::home_begun::lemma_begun_at(h, cfg, run, units, ls, k, n);
++                crate::stays_in::lemma_keeps_in(h, cfg, run, units, ls, k, c);
+                 lemma_rested_told(h, cfg, run, units, ts, ls, k, c, x, until);
+                 crate::home_tally::lemma_hist_in(h, cfg, run, units, k);
+                 assert(h.take(at) =~= run[k].hist);
+@@ -699,7 +702,8 @@ pub proof fn lemma_rests_everywhere(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecSe
+                     }
+                     lemma_tps_back(h, cfg, run, units, ts, k, n);
+                     crate::home_sent::lemma_outs_at(h, cfg, run, units, ls, k, n);
+-                    lemma_rested_told(h, cfg, run, units, ts, ls, k, c, x, until);
++                    crate::stays_in::lemma_keeps_in(h, cfg, run, units, ls, k, c);
++                lemma_rested_told(h, cfg, run, units, ts, ls, k, c, x, until);
+                 }
+             }
+         }
+diff --git a/crates/shell/src/stays_in.rs b/crates/shell/src/stays_in.rs
+new file mode 100644
+index 000000000..c1291f6e5
+--- /dev/null
++++ b/crates/shell/src/stays_in.rs
+@@ -0,0 +1,208 @@
++//! A request that HTTP/3 had accepted when the server waited is one no GOAWAY of the connection, then or later, turns away (RFC 9114 §5.2): each
++//! names a request past every one accepted (`h3_ctrl_ok`), and what was accepted only grows. So one that a GOAWAY of the life excludes
++//! (`master::turns_away`) was not accepted at the wait.
++#![allow(unused_imports)]
++use vstd::prelude::*;
++
++use crate::away::*;
++use crate::exact::*;
++use crate::goaway::{lemma_accepted_past, lemma_told_run, past, slot_through};
++use crate::h3_run::*;
++use crate::lives::*;
++use crate::master::*;
++use crate::outs::*;
++use crate::owed::*;
++use crate::parted::*;
++use crate::theorem::*;
++use crate::wrote::*;
++use h3::conn::spec_control::{ctrl_preamble, goaway_frames};
++use quic::api_spec::h3s_ensures::h3s_h3_grew;
++use quic::h3_server_api::h3s_held_ok;
++use quic::h3s_tops::h3s_accepted;
++use quic::route::ConnId;
++use quictls::api_spec::qs_view::SpecQuicServer;
++
++verus! {
++
++/// No GOAWAY of life `l` turns away a request that `q` has accepted.
++#[verifier::opaque]
++pub open spec fn keeps_in(l: Life, q: SpecQuicServer) -> bool {
++    forall|id: u64| #[trigger] h3s_accepted(q.h3s.h3, id) ==> !kept_out_by(l, id)
++}
++
++/// The connection `b`, which goes on from `a`, wrote none such.
++#[verifier::spinoff_prover]
++proof fn lemma_slot_keeps(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: SpecQuicServer, b: SpecQuicServer)
++    requires
++        known(h, cfg, l, b),
++        h3s_h3_grew(a.h3s.h3, b.h3s.h3),
++    ensures
++        keeps_in(l, a),
++{
++    hide(goaway_frames);
++    hide(ctrl_preamble);
++    reveal(keeps_in);
++    lemma_ctrl_out(h, cfg, l, b);
++    let g = b.h3s.h3.v_goaways();
++    assert(h3s_held_ok(b.h3s)) by {
++        reveal(known);
++        reveal(held);
++    }
++    assert forall|id: u64| #[trigger] h3s_accepted(a.h3s.h3, id) implies !kept_out_by(l, id) by {
++        assert(h3s_accepted(b.h3s.h3, id));
++        lemma_accepted_past(b.h3s, id);
++        if kept_out_by(l, id) {
++            let (gs, i) = choose|gs: Seq<u64>, i: int| #![trigger goaway_frames(gs), gs[i]] l.out[3] == ctrl_preamble() + goaway_frames(gs) && varints(gs)
++                && 0 <= i < gs.len() && gs[i] <= id;
++            lemma_one_list(ctrl_preamble(), gs, g);
++            assert(g[i] % 4 == 0 && id < g[i]);
++        }
++    }
++}
++
++/// Life `j`, that slot `c` led when its connection was `a`, a view `s` later: it keeps in what `a` accepted, and if a slot leads it, `c` does.
++#[verifier::opaque]
++spec fn kept_at(a: SpecQuicServer, s: SpecServer, w: World, c: ConnId, j: int) -> bool {
++    &&& 0 <= j < w.ls.len()
++    &&& keeps_in(w.ls[j], a)
++    &&& led(w, j) ==> w.who.contains_key(c) && w.who[c] == j && s.slots.contains_key(c) && s.slots[c].q.h3s.started && h3s_h3_grew(
++        a.h3s.h3,
++        s.slots[c].q.h3s.h3,
++    )
++}
++
++/// The slot that leads life `j` after a unit led it before.
++#[verifier::spinoff_prover]
++proof fn lemma_led_by(old: SpecServer, u: Unit, new: SpecServer, w: World, g: World, c: ConnId, j: int)
++    requires
++        step_known(old, u, new, w, g),
++        grows(w.ls, g.ls),
++        0 <= j < w.ls.len(),
++        led(w, j) ==> w.who.contains_key(c) && w.who[c] == j,
++    ensures
++        j < g.ls.len(),
++        led(g, j) ==> w.who.contains_key(c) && g.who.contains_key(c) && g.who[c] == j && old.slots.contains_key(c) && new.slots.contains_key(c),
++        !led(g, j) ==> g.ls[j].out == w.ls[j].out,
++{
++    reveal(step_known);
++    let w2 = acts_next(old, u, new, w);
++    lemma_world_facts(old, u, new, w, w2);
++    reveal(filled_from);
++    if led(g, j) {
++        let d = choose|d: ConnId| #[trigger] g.who.contains_key(d) && g.who[d] == j;
++        lemma_who_on(w, w2, d);
++        assert(w.who.contains_key(d) && w.who[d] == j);
++        assert(led(w, j));
++        assert(w.who[c] == w.who[d]);
++        assert(c == d);
++        lemma_who_in(old, w, c);
++        lemma_who_in(new, w2, c);
++    } else {
++        assert(!led(w2, j)) by {
++            if led(w2, j) {
++                let d = choose|d: ConnId| #[trigger] w2.who.contains_key(d) && w2.who[d] == j;
++                assert(g.who.contains_key(d) && g.who[d] == j);
++            }
++        }
++        assert(w2.ls[j].out == w.ls[j].out);
++    }
++}
++
++proof fn lemma_kept_life(l: Life, m: Life, a: SpecQuicServer)
++    requires
++        keeps_in(l, a),
++        m.out == l.out,
++    ensures
++        keeps_in(m, a),
++{
++    reveal(keeps_in);
++    assert forall|id: u64| #[trigger] h3s_accepted(a.h3s.h3, id) implies !kept_out_by(m, id) by {
++        assert(!kept_out_by(l, id));
++    }
++}
++
++/// One unit on.
++#[verifier::spinoff_prover]
++proof fn lemma_kept_step(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, m: int, a: SpecQuicServer, c: ConnId, j: int)
++    requires
++        server_ok_run(h, cfg, run, units),
++        0 <= m < units.len(),
++        kept_at(a, run[m], led_of(run, units, m).0, c, j),
++    ensures
++        kept_at(a, run[m + 1], led_of(run, units, m + 1).0, c, j),
++{
++    hide(server_ok_run);
++    reveal(kept_at);
++    let (w, g) = (led_of(run, units, m).0, led_of(run, units, m + 1).0);
++    lemma_step_known(h, cfg, run, units, m);
++    lemma_led_by(run[m], units[m], run[m + 1], w, g, c, j);
++    if led(g, j) {
++        assert(led(w, j));
++        assert(conn_ok(run, c) && run.len() == units.len() + 1) by {
++            reveal(server_ok_run);
++        }
++        assert(slot_through(run, c, m, m + 1));
++        lemma_told_run(run, c, m, m + 1);
++        lemma_slot_known(h, cfg, run, units, m + 1, c);
++        let s = run[m + 1];
++        lemma_slot_keeps(s.hist, s.cfg, g.ls[j], a, s.slots[c].q);
++    } else {
++        lemma_kept_life(w.ls[j], g.ls[j], a);
++    }
++}
++
++#[verifier::spinoff_prover]
++proof fn lemma_kept_upto(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, k: int, m: int, a: SpecQuicServer, c: ConnId, j: int)
++    requires
++        server_ok_run(h, cfg, run, units),
++        0 <= k <= m <= units.len(),
++        kept_at(a, run[k], led_of(run, units, k).0, c, j),
++    ensures
++        kept_at(a, run[m], led_of(run, units, m).0, c, j),
++    decreases m - k,
++{
++    hide(server_ok_run);
++    if k < m {
++        lemma_kept_upto(h, cfg, run, units, k, m - 1, a, c, j);
++        lemma_kept_step(h, cfg, run, units, m - 1, a, c, j);
++    }
++}
++
++/// What the connection of slot `c` had accepted at view `k`, no GOAWAY of its whole life turns away.
++#[verifier::spinoff_prover]
++pub proof fn lemma_keeps_in(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ls: Seq<Life>, k: int, c: ConnId)
++    requires
++        server_ok_run(h, cfg, run, units),
++        0 <= k <= units.len(),
++        led_of(run, units, k).0.who.contains_key(c),
++        ({
++            let j = led_of(run, units, k).0.who[c];
++            0 <= j < led_of(run, units, units.len() as int).0.ls.len() ==> ls[j].out == led_of(run, units, units.len() as int).0.ls[j].out
++        }),
++    ensures
++        keeps_in(ls[led_of(run, units, k).0.who[c]], run[k].slots[c].q),
++{
++    hide(server_ok_run);
++    let (w, s, n) = (led_of(run, units, k).0, run[k], units.len() as int);
++    let (j, a) = (w.who[c], s.slots[c].q);
++    lemma_led_heard(h, cfg, run, units, k);
++    lemma_who_in(s, w, c);
++    lemma_slot_known(h, cfg, run, units, k, c);
++    if a.h3s.started {
++        lemma_slot_keeps(s.hist, s.cfg, w.ls[j], a, a);
++        assert(kept_at(a, s, w, c, j)) by {
++            reveal(kept_at);
++        }
++        lemma_kept_upto(h, cfg, run, units, k, n, a, c, j);
++        reveal(kept_at);
++        lemma_kept_life(led_of(run, units, n).0.ls[j], ls[j], a);
++    } else {
++        assert(a.h3s.h3.v_highest_accepted() is None) by {
++            reveal(known);
++            reveal(held);
++        }
++        reveal(keeps_in);
++    }
++}
++
++} // verus!
+-- 
+2.43.0
+

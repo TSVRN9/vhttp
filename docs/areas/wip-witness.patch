@@ -1,0 +1,3115 @@
+From 1866d4ce8a49a3b5a23e03dae369c55ed054538a Mon Sep 17 00:00:00 2001
+From: TSVRN9 <66744142+TSVRN9@users.noreply.github.com>
+Date: Mon, 28 Dec 2026 05:25:25 +0000
+Subject: [PATCH] WIP: accepting witnesses for probes, an ACK of what was sent
+ again, losses an ACK decides, persistent congestion
+
+critic/get/tried.rs: the good run whose client is not heard. The probe timeout expires, a probe carries the response again; a second
+timeout and probe; then an ACK of packet 3 alone, which leaves 1 and 2 lost by the time threshold, and Persist.
+built.rs: lemma_good_get_probed, lemma_good_get_persistent; called from critic/mod.rs.
+
+Left: this tree has had no complete dev.sh or quick.sh run. Of tried.rs, 65 fns passed in one dev.sh run, and the 13 that failed and the 3
+over the cap were rewritten and passed in a second one of 41 fns (seed 0); small edits came after it. Not yet confirmed: built.rs,
+whole.rs, idle.rs, opens.rs, lost.rs, settles.rs, slept.rs and critic/mod.rs. Then docs/areas/cl-witness.md, the carryover row cl-witness, and a row for the strict
+`first_sample_time < time` in persistent_loss (RFC 9002 section 7.6.2).
+---
+ crates/shell/src/critic/get/built.rs   |   76 +-
+ crates/shell/src/critic/get/calm.rs    |   12 +-
+ crates/shell/src/critic/get/folds.rs   |    2 +-
+ crates/shell/src/critic/get/idle.rs    |    4 +-
+ crates/shell/src/critic/get/lost.rs    |   19 +-
+ crates/shell/src/critic/get/mod.rs     |    3 +-
+ crates/shell/src/critic/get/opens.rs   |    5 +-
+ crates/shell/src/critic/get/run.rs     |  117 +-
+ crates/shell/src/critic/get/settles.rs |   10 +-
+ crates/shell/src/critic/get/state.rs   |    4 +-
+ crates/shell/src/critic/get/tried.rs   | 2057 ++++++++++++++++++++++++
+ crates/shell/src/critic/get/whole.rs   |  179 ++-
+ crates/shell/src/critic/mod.rs         |   12 +
+ crates/shell/src/critic/slept.rs       |    6 +-
+ 14 files changed, 2427 insertions(+), 79 deletions(-)
+ create mode 100644 crates/shell/src/critic/get/tried.rs
+
+diff --git a/crates/shell/src/critic/get/built.rs b/crates/shell/src/critic/get/built.rs
+index 5a0e4826c..f4d606076 100644
+--- a/crates/shell/src/critic/get/built.rs
++++ b/crates/shell/src/critic/get/built.rs
+@@ -80,6 +80,7 @@ pub open spec fn wired_up(r: Run) -> bool {
+     &&& r.d3 == rfc_protect_g(c_get(r), late_keys(r).rx, r.upd)
+     &&& r.w3 == rfc_protect_g(o_resp(r), late_keys(r).tx, r.upd)
+     &&& r.d4 == rfc_protect_g(c_close(r), late_keys(r).rx, r.upd)
++    &&& hears(r) ==> r.tried->0.d5 == rfc_protect_g(c_late(r), late_keys(r).rx, r.upd)
+ }
+ 
+ proof fn lemma_two_len(q: SpecOutPacket)
+@@ -167,14 +168,15 @@ proof fn lemma_client_shapes(r: Run)
+         !r.short,
+         sized(r),
+     ensures
+-        protect_ok(c_fin(r)) && protect_ok(c_get(r)) && protect_ok(c_close(r)),
+-        out_packet_len(c_fin(r)) <= 1200 && out_packet_len(c_get(r)) <= 1200 && out_packet_len(c_close(r)) <= 1200,
++        protect_ok(c_fin(r)) && protect_ok(c_get(r)) && protect_ok(c_close(r)) && protect_ok(c_late(r)),
++        out_packet_len(c_fin(r)) <= 1200 && out_packet_len(c_get(r)) <= 1200 && out_packet_len(c_close(r)) <= 1200 && out_packet_len(c_late(r)) <= 1200,
+ {
+     lemma_preamble_len();
+     lemma_all_plain(r);
+     lemma_shape(c_fin(r));
+     lemma_shape_three(c_get(r));
+     lemma_shape(c_close(r));
++    lemma_shape(c_late(r));
+ }
+ 
+ proof fn lemma_late_shapes(r: Run)
+@@ -215,11 +217,11 @@ proof fn lemma_all_plain(r: Run)
+         ctrl_preamble().len() <= 100,
+     ensures
+         forall|q: SpecOutPacket, i: int| #![trigger q.frames[i]]
+-            (q == o_hello(r) || q == o_flight(r) || q == o_done(r) || q == o_resp(r) || q == c_fin(r) || q == c_get(r) || q == c_close(r)) && 0 <= i
++            (q == o_hello(r) || q == o_flight(r) || q == o_done(r) || q == o_resp(r) || q == c_fin(r) || q == c_get(r) || q == c_close(r) || q == c_late(r)) && 0 <= i
+                 < q.frames.len() ==> is_plain(q.frames[i]) && frame_permitted(spec_frame_type(q.frames[i]), q.kind) && plain_len(q.frames[i]) <= 1100,
+ {
+     assert forall|q: SpecOutPacket, i: int| #![trigger q.frames[i]]
+-        (q == o_hello(r) || q == o_flight(r) || q == o_done(r) || q == o_resp(r) || q == c_fin(r) || q == c_get(r) || q == c_close(r)) && 0 <= i
++        (q == o_hello(r) || q == o_flight(r) || q == o_done(r) || q == o_resp(r) || q == c_fin(r) || q == c_get(r) || q == c_close(r) || q == c_late(r)) && 0 <= i
+             < q.frames.len() implies is_plain(q.frames[i]) && frame_permitted(spec_frame_type(q.frames[i]), q.kind) && plain_len(q.frames[i]) <= 1100 by {
+         assert(i == 0 || i == 1 || i == 2);
+         quic::stateless::lemma_reset_token_len(r.cfg.reset_key, spare_cid(r));
+@@ -275,6 +277,7 @@ proof fn lemma_shut_as(r: Run)
+         shut_as(r.d2, c_fin(r), r.hk, false),
+         shut_as(r.d3, c_get(r), late_keys(r), r.upd),
+         shut_as(r.d4, c_close(r), late_keys(r), r.upd),
++        hears(r) ==> shut_as(r.tried->0.d5, c_late(r), late_keys(r), r.upd),
+ {
+     reveal(wired_up);
+     reveal(shut_as);
+@@ -299,7 +302,7 @@ proof fn lemma_holds_as(d: Seq<u8>, q: SpecOutPacket, key: quic::aead::SpecKeyPa
+ /// One of the client's datagrams.
+ proof fn lemma_one_datagram(r: Run, d: Seq<u8>, q: SpecOutPacket, key: quic::aead::SpecKeyPair, kp: bool)
+     requires
+-        q == c_fin(r) || q == c_get(r) || q == c_close(r),
++        q == c_fin(r) || q == c_get(r) || q == c_close(r) || q == c_late(r),
+         r.pool1.len() == crate::io::RAND_POOL,
+         shut_as(d, q, key, kp),
+         protect_ok(q),
+@@ -314,7 +317,7 @@ proof fn lemma_one_datagram(r: Run, d: Seq<u8>, q: SpecOutPacket, key: quic::aea
+ /// The frames of the client's packets: few, and none that `lemma_holds_as` leaves out.
+ proof fn lemma_client_small(r: Run, q: SpecOutPacket)
+     requires
+-        q == c_fin(r) || q == c_get(r) || q == c_close(r),
++        q == c_fin(r) || q == c_get(r) || q == c_close(r) || q == c_late(r),
+         r.pool1.len() == crate::io::RAND_POOL,
+     ensures
+         q.pn < 10 && q.pn_len == 4,
+@@ -335,12 +338,16 @@ proof fn lemma_client_bytes(r: Run)
+         holds(r.d2, r.hk, false, plain(c_fin(r))),
+         holds(r.d3, late_keys(r), r.upd, plain(c_get(r))),
+         holds(r.d4, late_keys(r), r.upd, plain(c_close(r))),
++        hears(r) ==> holds(r.tried->0.d5, late_keys(r), r.upd, plain(c_late(r))),
+ {
+     lemma_client_shapes(r);
+     lemma_shut_as(r);
+     lemma_one_datagram(r, r.d2, c_fin(r), r.hk, false);
+     lemma_one_datagram(r, r.d3, c_get(r), late_keys(r), r.upd);
+     lemma_one_datagram(r, r.d4, c_close(r), late_keys(r), r.upd);
++    if hears(r) {
++        lemma_one_datagram(r, r.tried->0.d5, c_late(r), late_keys(r), r.upd);
++    }
+ }
+ 
+ proof fn lemma_first_bytes(r: Run)
+@@ -363,6 +370,7 @@ proof fn lemma_bytes_are(r: Run)
+         holds(r.d2, r.hk, false, plain(c_fin(r))),
+         holds(r.d3, late_keys(r), r.upd, plain(c_get(r))),
+         holds(r.d4, late_keys(r), r.upd, plain(c_close(r))),
++        hears(r) ==> holds(r.tried->0.d5, late_keys(r), r.upd, plain(c_late(r))),
+     ensures
+         bytes_good(r),
+ {
+@@ -422,6 +430,8 @@ pub proof fn lemma_good_get_updated(r: Run)
+     lemma_good_get_wire(r);
+     if lossy(r) {
+         crate::critic::get::lost::lemma_all_gens(r);
++    } else if probes_on(r) {
++        crate::critic::get::tried::lemma_tried_gens(r);
+     } else {
+         lemma_gens(r, 17);
+     }
+@@ -473,11 +483,14 @@ proof fn lemma_again_shape(r: Run)
+     ensures
+         protect_ok(o_again(r)),
+         out_packet_len(o_again(r)) <= 1200,
++        protect_ok(o_third(r)),
++        out_packet_len(o_third(r)) <= 1200,
+ {
+     let q = o_again(r);
+     assert(is_plain(q.frames[0]));
+     lemma_permitted(q.kind, q.frames[0]);
+     lemma_shape(q);
++    lemma_shape(o_third(r));
+ }
+ 
+ /// W3: a loss and a retransmission (RFC 9002 §6.2.4, RFC 9000 §13.3). The response is lost, its probe timeout expires, the server declares
+@@ -501,4 +514,55 @@ pub proof fn lemma_good_get_resent(r: Run)
+     assert(a[13] == act(r, 13) && a[17] == act(r, 17) && a[18] == act(r, 18) && a[19] == act(r, 19));
+ }
+ 
++/// W4: a probe (RFC 9002 §6.2.4). The response's probe timeout expires, and the server sends the response again in a probe, the packet
++/// before it neither acknowledged nor lost: the account takes that history too.
++pub proof fn lemma_good_get_probed(r: Run)
++    requires
++        good_run(r),
++        sized(r),
++        wired_up(r),
++        probes_on(r) && r.tried->0.first,
++        r.t3 + crate::critic::get::tried::period(r) <= r.t4,
++        r.w4 == rfc_protect_g(o_again(r), late_keys(r).tx, r.upd),
++    ensures
++        accounts(hist(r), r.cfg, Seq::empty().push(life(r))),
++        life(r).acts[16] == (Act::Pto { k: PacketKind::OneRtt }),
++        life(r).acts[13]->Sent_ps[0].frames[1] == life(r).acts[17]->Sent_ps[0].frames[0],
++        !is_lost(life(r).acts, PacketKind::OneRtt, 1) && !is_acked(life(r).acts, PacketKind::OneRtt, 1),
++{
++    lemma_again_shape(r);
++    lemma_good_get_wire(r);
++    crate::critic::get::tried::lemma_on_marks(r, 18);
++    let a = life(r).acts;
++    assert(a == upto(r, 18));
++    assert(a[13] == act(r, 13) && a[16] == act(r, 16) && a[17] == act(r, 17));
++}
++
++/// W5: a second probe, the ACK of it, the losses that ACK decides (RFC 9002 §6.1.2), and persistent congestion (§7.6). The client is not heard
++/// for two probe timeouts, and then acknowledges packet 3 alone, the response sent a third time: the two packets before it are lost, and
++/// lie further apart than three probe timeouts. The account takes that history too.
++pub proof fn lemma_good_get_persistent(r: Run)
++    requires
++        good_run(r),
++        sized(r),
++        wired_up(r),
++        hears(r),
++        crate::critic::get::tried::spread(r),
++        r.w4 == rfc_protect_g(o_again(r), late_keys(r).tx, r.upd),
++        r.tried->0.w5 == rfc_protect_g(o_third(r), late_keys(r).tx, r.upd),
++    ensures
++        accounts(hist(r), r.cfg, Seq::empty().push(life(r))),
++        life(r).acts[13]->Sent_ps[0].frames[1] == life(r).acts[20]->Sent_ps[0].frames[0] && life(r).acts[20]->Sent_ps[0].pn == 3,
++        is_acked(life(r).acts, PacketKind::OneRtt, 3),
++        is_lost(life(r).acts, PacketKind::OneRtt, 1) && is_lost(life(r).acts, PacketKind::OneRtt, 2),
++        life(r).acts.last() == (Act::Persist { to: r.from }),
++{
++    lemma_again_shape(r);
++    lemma_good_get_wire(r);
++    crate::critic::get::tried::lemma_on_marks(r, 30);
++    let a = life(r).acts;
++    assert(a == upto(r, 30));
++    assert(a[13] == act(r, 13) && a[20] == act(r, 20) && a[29] == act(r, 29));
++}
++
+ } // verus!
+diff --git a/crates/shell/src/critic/get/calm.rs b/crates/shell/src/critic/get/calm.rs
+index 374b41b40..27bead76d 100644
+--- a/crates/shell/src/critic/get/calm.rs
++++ b/crates/shell/src/critic/get/calm.rs
+@@ -118,7 +118,7 @@ pub proof fn lemma_read(r: Run, n: nat)
+     assert(c_ctrl().take(3) =~= c_ctrl());
+ }
+ 
+-proof fn lemma_read_ids(r: Run, n: nat)
++pub proof fn lemma_read_ids(r: Run, n: nat)
+     requires
+         within(r, n),
+     ensures
+@@ -137,7 +137,7 @@ proof fn lemma_read_ids(r: Run, n: nat)
+ }
+ 
+ /// The request ends in no error of the connection.
+-proof fn lemma_req_calm(r: Run, t: h3::api_spec::h3_refused::RfcH3Trace, c: u64)
++pub proof fn lemma_req_calm(r: Run, t: h3::api_spec::h3_refused::RfcH3Trace, c: u64)
+     requires
+         http_good(r),
+         t.req[0] == r.req,
+@@ -162,7 +162,7 @@ proof fn lemma_seen(r: Run, n: nat)
+ }
+ 
+ /// Nor does the client touch a critical stream.
+-proof fn lemma_uncritical(r: Run, n: nat)
++pub proof fn lemma_uncritical(r: Run, n: nat)
+     requires
+         within(r, n),
+         roomy_run(r),
+@@ -301,7 +301,7 @@ proof fn lemma_req_fine(r: Run, no_id: bool, c: u64)
+ }
+ 
+ /// Packet `i` of the client's breaks no rule.
+-proof fn lemma_act_calm(r: Run, n: nat, i: int, c: u64)
++pub proof fn lemma_act_calm(r: Run, n: nat, i: int, c: u64)
+     requires
+         within(r, n),
+         roomy_run(r),
+@@ -412,7 +412,7 @@ proof fn lemma_none_past(r: Run, n: nat)
+ }
+ 
+ /// Nor does TLS hold any unread at a level it left.
+-proof fn lemma_none_behind(r: Run, n: nat)
++pub proof fn lemma_none_behind(r: Run, n: nat)
+     requires
+         within(r, n),
+         calm_run(r),
+@@ -425,7 +425,7 @@ proof fn lemma_none_behind(r: Run, n: nat)
+ }
+ 
+ /// No rule of QUIC or TLS is broken where none of the ways of `broken` is there (split from `lemma_quic_calm` for the rlimit).
+-proof fn lemma_unbroken(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, c: u64)
++pub proof fn lemma_unbroken(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, c: u64)
+     requires
+         forall|i: int| 0 <= i < a.len() ==> !((#[trigger] a[i]) is Refused),
+         forall|i: int| !#[trigger] act_broken(h, cfg, a, i, c),
+diff --git a/crates/shell/src/critic/get/folds.rs b/crates/shell/src/critic/get/folds.rs
+index 9e8403f9f..3aa428f53 100644
+--- a/crates/shell/src/critic/get/folds.rs
++++ b/crates/shell/src/critic/get/folds.rs
+@@ -101,7 +101,7 @@ pub open spec fn packets(r: Run, n: nat) -> Seq<Pkt> {
+ 
+ pub proof fn lemma_event(r: Run)
+     ensures
+-        hist(r).len() == if r.short { 13 + z(r) } else { 16 + z(r) },
++        hist(r).len() == span(r) + z(r),
+         forall|i: int| 0 <= i < hist(r).len() ==> #[trigger] hist(r)[i] == event(r, i),
+ {
+ }
+diff --git a/crates/shell/src/critic/get/idle.rs b/crates/shell/src/critic/get/idle.rs
+index bf4a5ff8d..ed95184cf 100644
+--- a/crates/shell/src/critic/get/idle.rs
++++ b/crates/shell/src/critic/get/idle.rs
+@@ -55,11 +55,11 @@ pub open spec fn late(r: Run) -> bool {
+ }
+ 
+ pub open spec fn within_rtt(x: SpecPathRtt, m: int) -> bool {
+-    x.smoothed <= m && x.var <= m
++    x.smoothed <= m && x.var <= m && x.latest <= m
+ }
+ 
+ /// The averages stay below what they average.
+-proof fn lemma_update_within(x: SpecPathRtt, latest: u64, d: u64, now: u64, m: int)
++pub proof fn lemma_update_within(x: SpecPathRtt, latest: u64, d: u64, now: u64, m: int)
+     requires
+         within_rtt(x, m),
+         latest <= m,
+diff --git a/crates/shell/src/critic/get/lost.rs b/crates/shell/src/critic/get/lost.rs
+index 520bbe29a..6544235fe 100644
+--- a/crates/shell/src/critic/get/lost.rs
++++ b/crates/shell/src/critic/get/lost.rs
+@@ -62,7 +62,7 @@ pub open spec fn probed(r: Run) -> bool {
+ 
+ /// What a run needs of its last clock read, by how it ends.
+ pub open spec fn waited(r: Run) -> bool {
+-    (r.idle ==> late(r)) && (lossy(r) ==> probed(r))
++    (r.idle ==> late(r)) && (lossy(r) || probes_on(r) ==> probed(r)) && (hears(r) ==> crate::critic::get::tried::apart(r))
+ }
+ 
+ // ---------------------------------------------------------------------------------------------------------------------
+@@ -650,7 +650,7 @@ proof fn lemma_tail_marks(r: Run, n: nat)
+ }
+ 
+ /// The response's packet, which waits for an acknowledgment.
+-proof fn lemma_resp_found(r: Run)
++pub proof fn lemma_resp_found(r: Run)
+     requires
+         good_run(r),
+     ensures
+@@ -684,7 +684,7 @@ pub proof fn lemma_first_pto(r: Run)
+     assert(pto_count(h, r.cfg, life(r), upto(r, 15)) == 0);
+ }
+ 
+-proof fn lemma_due(r: Run)
++pub proof fn lemma_due(r: Run)
+     requires
+         good_run(r),
+         r.t3 + 5 * slowest(r) + K_GRANULARITY_US + r.tp.max_ack_delay * 1000 <= r.t4,
+@@ -810,7 +810,7 @@ spec fn sent_is(x: Fr) -> bool {
+ }
+ 
+ /// None of the client's gives an ID.
+-proof fn lemma_got_are(r: Run)
++pub proof fn lemma_got_are(r: Run)
+     requires
+         roomy_run(r),
+     ensures
+@@ -971,7 +971,7 @@ proof fn lemma_again_gen(r: Run)
+ }
+ 
+ /// The keys go by what TLS said.
+-proof fn lemma_same_key(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, b: Seq<Act>, k: PacketKind, g: nat)
++pub proof fn lemma_same_key(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, b: Seq<Act>, k: PacketKind, g: nat)
+     requires
+         tls(h, cfg, l, a) == tls(h, cfg, l, b),
+     ensures
+@@ -980,10 +980,9 @@ proof fn lemma_same_key(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, b: Se
+ }
+ 
+ #[verifier::spinoff_prover]
+-proof fn lemma_old_key(r: Run)
++pub proof fn lemma_old_key(r: Run)
+     requires
+         good_run(r),
+-        lossy(r),
+     ensures
+         tx_of(hist(r), r.cfg, life(r), upto(r, 16), PacketKind::OneRtt, late_gen(r), late_keys(r).tx),
+ {
+@@ -1020,7 +1019,7 @@ proof fn lemma_again_packet(r: Run)
+ }
+ 
+ /// `lemma_packet_is` of a 1-RTT packet alone in its datagram, for a client that has no connection ID.
+-proof fn lemma_one_packet_is(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, now: u64, to: Addr, q: SpecOutPacket, g: nat)
++pub proof fn lemma_one_packet_is(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, now: u64, to: Addr, q: SpecOutPacket, g: nat)
+     requires
+         protect_ok(q),
+         q.kind is OneRtt && q.dcid == Seq::<u8>::empty(),
+@@ -1186,7 +1185,7 @@ proof fn lemma_tail_settled(r: Run)
+     }
+ }
+ 
+-proof fn lemma_sent_step(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, at: int, ps: Seq<SpecOutPacket>, gens: Seq<nat>)
++pub proof fn lemma_sent_step(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, at: int, ps: Seq<SpecOutPacket>, gens: Seq<nat>)
+     requires
+         a.len() > 0 && !(a.last() is Gone),
+         settled(h, cfg, l, a),
+@@ -1202,7 +1201,7 @@ proof fn lemma_sent_step(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, at:
+ 
+ /// The same of one packet.
+ #[verifier::spinoff_prover]
+-proof fn lemma_probe_one(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, at: int, q: SpecOutPacket, g: nat, now: u64, to: Addr, w: Seq<u8>)
++pub proof fn lemma_probe_one(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, at: int, q: SpecOutPacket, g: nat, now: u64, to: Addr, w: Seq<u8>)
+     requires
+         0 <= at < h.len() && h[at] == (Ev::Sent { now, to, bytes: w, ok: true }) && now == time_of(h, a),
+         wired(h, cfg, l, a, just(q), Seq::empty().push(g), w),
+diff --git a/crates/shell/src/critic/get/mod.rs b/crates/shell/src/critic/get/mod.rs
+index 8a114da32..649c596d3 100644
+--- a/crates/shell/src/critic/get/mod.rs
++++ b/crates/shell/src/critic/get/mod.rs
+@@ -2,7 +2,7 @@
+ //! client's Finished, HANDSHAKE_DONE and the SETTINGS, one GET, its response, a sleep, and the client's close. The master statement accepts
+ //! the history, or one whose client falls silent instead and whose state goes by the idle timeout (`idle`), or updates its keys before the
+ //! GET (`Run::upd`), or had to prove its address first (`asked`), or
+-//! lost the response and is sent it again (`lost`), whatever the keys, the certificate and the answer are.
++//! lost the response and is sent it again (`lost`), or is not heard until the server probed twice (`tried`), whatever the keys, the certificate and the answer are.
+ //!
+ //! `run` writes the history and the connection's account out, `folds` is what the statement's folds make of it, `sends` and
+ //! `opens` are the acts, `settles` what the ACKs decide, `asleep` the sleep, `token` the client's
+@@ -17,6 +17,7 @@ pub mod http;
+ pub mod idle;
+ pub mod lost;
+ pub mod token;
++pub mod tried;
+ pub mod opens;
+ pub mod probe;
+ pub mod run;
+diff --git a/crates/shell/src/critic/get/opens.rs b/crates/shell/src/critic/get/opens.rs
+index c7f9acd67..62247ccdf 100644
+--- a/crates/shell/src/critic/get/opens.rs
++++ b/crates/shell/src/critic/get/opens.rs
+@@ -55,6 +55,7 @@ pub open spec fn bytes_good(r: Run) -> bool {
+     &&& holds(r.d2, r.hk, false, plain(c_fin(r)))
+     &&& holds(r.d3, late_keys(r), r.upd, plain(c_get(r)))
+     &&& holds(r.d4, late_keys(r), r.upd, plain(c_close(r)))
++    &&& hears(r) ==> holds(r.tried->0.d5, late_keys(r), r.upd, plain(c_late(r)))
+ }
+ 
+ // ---------------------------------------------------------------------------------------------------------------------
+@@ -200,7 +201,7 @@ proof fn lemma_one_taken(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, at:
+     lemma_opens_or_not(h, cfg, l, a, d, q.kind, g, largest_opened(a, q.kind), key, e % 2 == 1, p);
+ }
+ 
+-proof fn lemma_taken_up(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, b: Seq<Act>, at: int, d: Seq<u8>, key: SpecKeyPair, e: nat, p: SpecPlain)
++pub proof fn lemma_taken_up(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, b: Seq<Act>, at: int, d: Seq<u8>, key: SpecKeyPair, e: nat, p: SpecPlain)
+     requires
+         ev_data(h[at]) == d,
+         holds(d, key, e % 2 == 1, p),
+@@ -467,7 +468,7 @@ pub proof fn lemma_issued_first(r: Run)
+ 
+ /// `taken_ok` of a packet after the first, from its clauses: the only packet of its datagram, taken up at once.
+ #[verifier::spinoff_prover]
+-proof fn lemma_taken_is(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, at: int, g: nat, key: SpecKeyPair, p: SpecPlain)
++pub proof fn lemma_taken_is(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, at: int, g: nat, key: SpecKeyPair, p: SpecPlain)
+     requires
+         0 <= at < h.len() && h[at] is Recv,
+         holds(ev_data(h[at]), key, g % 2 == 1, p),
+diff --git a/crates/shell/src/critic/get/run.rs b/crates/shell/src/critic/get/run.rs
+index 1a9f203b3..74c7a65dd 100644
+--- a/crates/shell/src/critic/get/run.rs
++++ b/crates/shell/src/critic/get/run.rs
+@@ -87,6 +87,21 @@ pub struct Run {
+     /// The response is lost: its probe timeout expires, and it goes again in the datagram `w4` (RFC 9002 §6.2.4). `idle` goes before.
+     pub lost: bool,
+     pub w4: Seq<u8>,
++    /// The client is not heard for a while: the response's probe timeout expires, and the probe `w4` carries the response again, the packet
++    /// before still in flight (RFC 9002 §6.2.4). `idle` and `lost` go before.
++    pub tried: Option<Tried>,
++}
++
++/// What comes after the first probe, unless the run ends there (`first`): a second timeout and its probe `w5`, and the client's packet `d5`,
++/// which acknowledges that one alone.
++pub struct Tried {
++    pub first: bool,
++    pub t5: u64,
++    pub t6: u64,
++    pub pool5: Seq<u8>,
++    pub pool6: Seq<u8>,
++    pub w5: Seq<u8>,
++    pub d5: Seq<u8>,
+ }
+ 
+ /// The turn that ends with a Retry (RFC 9000 §8.1.2): its time and pool, the client's first Initial, and whether the socket took the Retry.
+@@ -200,6 +215,18 @@ pub open spec fn o_again(r: Run) -> SpecOutPacket {
+     )
+ }
+ 
++/// The response a third time.
++pub open spec fn o_third(r: Run) -> SpecOutPacket {
++    packet(
++        PacketKind::OneRtt,
++        Seq::empty(),
++        Seq::empty(),
++        3,
++        seq![SpecFrame::Stream { stream_id: 0, offset: 0, data: r.resp, fin: true }],
++        0,
++    )
++}
++
+ // The client's packets after the first.
+ pub open spec fn c_fin(r: Run) -> SpecOutPacket {
+     packet(PacketKind::Handshake, our_cid(r), Seq::empty(), 0, seq![one(0), SpecFrame::Crypto { offset: 0, data: r.fin }], 0)
+@@ -239,6 +266,11 @@ pub open spec fn c_close(r: Run) -> SpecOutPacket {
+     )
+ }
+ 
++/// Its packet after the silence: of our probes it got the last alone.
++pub open spec fn c_late(r: Run) -> SpecOutPacket {
++    packet(PacketKind::OneRtt, our_cid(r), Seq::empty(), 1, seq![one(3), SpecFrame::Ping], 0)
++}
++
+ /// What the server makes of a packet of the client's.
+ pub open spec fn plain(q: SpecOutPacket) -> SpecPlain {
+     SpecPlain { kind: q.kind, dcid: q.dcid, scid: q.scid, token: Seq::empty(), pn: q.pn, frames: q.frames }
+@@ -254,15 +286,29 @@ pub open spec fn lossy(r: Run) -> bool {
+     r.lost && !r.idle
+ }
+ 
++/// The run goes on with a probe.
++pub open spec fn probes_on(r: Run) -> bool {
++    r.tried is Some && !r.idle && !r.lost
++}
++
++/// ... and with a second one, and the client's ACK of it.
++pub open spec fn hears(r: Run) -> bool {
++    probes_on(r) && !r.tried->0.first
++}
++
+ /// The run ends with the client's close.
+ pub open spec fn closes(r: Run) -> bool {
+-    !r.idle && !r.lost
++    !r.idle && !r.lost && r.tried is None
+ }
+ 
+ /// How many acts the connection has.
+ pub open spec fn ends(r: Run) -> nat {
+     if lossy(r) {
+         20
++    } else if hears(r) {
++        30
++    } else if probes_on(r) {
++        18
+     } else {
+         17
+     }
+@@ -322,13 +368,43 @@ pub open spec fn own_event(r: Run, i: int) -> Ev {
+         Ev::Clock { read: r.t4, now: r.t4, slept: Some(Some(nap(r))) }
+     } else if i == 14 {
+         Ev::Rand { bytes: crate::critic::hello::two_pools(r.pool4) }
+-    } else if lossy(r) {
++    } else if i >= 16 {
++        late_event(r, r.tried->0, i)
++    } else if lossy(r) || probes_on(r) {
+         Ev::Sent { now: r.t4, to: r.from, bytes: r.w4, ok: true }
+     } else {
+         Ev::Recv { now: r.t4, from: r.from, bytes: if r.idle { stray() } else { r.d4 } }
+     }
+ }
+ 
++/// Event `i` of the turns after the first probe's.
++pub open spec fn late_event(r: Run, x: Tried, i: int) -> Ev {
++    if i == 16 {
++        Ev::Clock { read: x.t5, now: x.t5, slept: None }
++    } else if i == 17 {
++        Ev::Rand { bytes: crate::critic::hello::two_pools(x.pool5) }
++    } else if i == 18 {
++        Ev::Sent { now: x.t5, to: r.from, bytes: x.w5, ok: true }
++    } else if i == 19 {
++        Ev::Clock { read: x.t6, now: x.t6, slept: None }
++    } else if i == 20 {
++        Ev::Rand { bytes: crate::critic::hello::two_pools(x.pool6) }
++    } else {
++        Ev::Recv { now: x.t6, from: r.from, bytes: x.d5 }
++    }
++}
++
++/// How many events the connection's own history has.
++pub open spec fn span(r: Run) -> int {
++    if r.short {
++        13
++    } else if hears(r) {
++        22
++    } else {
++        16
++    }
++}
++
+ /// Event `i` of the history.
+ pub open spec fn event(r: Run, i: int) -> Ev {
+     if i == 0 {
+@@ -341,7 +417,7 @@ pub open spec fn event(r: Run, i: int) -> Ev {
+ }
+ 
+ pub open spec fn hist(r: Run) -> Seq<Ev> {
+-    Seq::new(if r.short { 13 + z(r) as nat } else { 16 + z(r) as nat }, |i: int| event(r, i))
++    Seq::new((span(r) + z(r)) as nat, |i: int| event(r, i))
+ }
+ 
+ /// The run cut before its last turn.
+@@ -418,11 +494,46 @@ pub open spec fn act(r: Run, i: int) -> Act {
+         } else {
+             Act::Sent { at: 15 + z(r), ps: just(o_again(r)), gens: Seq::empty().push(late_gen(r)) }
+         }
++    } else if probes_on(r) {
++        tried_act(r, i)
+     } else {
+         Act::Opened { at: 15 + z(r), off: 0, gen: late_gen(r), seen: 16, p: plain(c_close(r)) }
+     }
+ }
+ 
++/// The acts from the first probe timeout on. The client's ACK of packet 3 leaves 1 and 2 behind, both by the time threshold (RFC 9002
++/// §6.1.2), and they lie so far apart that it is persistent congestion (§7.6).
++pub open spec fn tried_act(r: Run, i: int) -> Act {
++    let k = PacketKind::OneRtt;
++    if i == 16 || i == 19 {
++        Act::Pto { k }
++    } else if i == 17 {
++        Act::Sent { at: 15 + z(r), ps: just(o_again(r)), gens: Seq::empty().push(late_gen(r)) }
++    } else if i == 18 {
++        Act::Tick { at: 16 + z(r) }
++    } else if i == 20 {
++        Act::Sent { at: 18 + z(r), ps: just(o_third(r)), gens: Seq::empty().push(late_gen(r)) }
++    } else if i == 21 {
++        Act::Tick { at: 19 + z(r) }
++    } else if i == 22 {
++        Act::Opened { at: 21 + z(r), off: 0, gen: late_gen(r), seen: 22, p: plain(c_late(r)) }
++    } else if i == 23 {
++        Act::Acked { k, pn: 3 }
++    } else if i == 24 {
++        Act::Lost { k, pn: 1 }
++    } else if i == 25 {
++        Act::Lost { k, pn: 2 }
++    } else if i == 26 {
++        Act::Counted { k, pn: 3, grow: false }
++    } else if i == 27 {
++        Act::Counted { k, pn: 1, grow: false }
++    } else if i == 28 {
++        Act::Counted { k, pn: 2, grow: false }
++    } else {
++        Act::Persist { to: r.from }
++    }
++}
++
+ /// The first `n` acts.
+ pub open spec fn upto(r: Run, n: nat) -> Seq<Act> {
+     Seq::new(n, |i: int| act(r, i))
+diff --git a/crates/shell/src/critic/get/settles.rs b/crates/shell/src/critic/get/settles.rs
+index 9acef5dfb..f8eb54405 100644
+--- a/crates/shell/src/critic/get/settles.rs
++++ b/crates/shell/src/critic/get/settles.rs
+@@ -80,7 +80,7 @@ pub proof fn lemma_no_fate(h: Seq<Ev>, cfg: SpecConfig, l: Life, q: Seq<Act>, o:
+ }
+ 
+ /// Acts that open nothing leave `fated` as it was.
+-proof fn lemma_fated_since(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, m: int, x: Pkt)
++pub proof fn lemma_fated_since(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, m: int, x: Pkt)
+     requires
+         0 < m <= a.len(),
+         a[m - 1] is Opened,
+@@ -152,7 +152,7 @@ pub proof fn lemma_wait_top(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, k
+ }
+ 
+ /// No 1-RTT ACK of the client's names a number past HANDSHAKE_DONE's packet.
+-proof fn lemma_first_named(r: Run, n: nat)
++pub proof fn lemma_first_named(r: Run, n: nat)
+     requires
+         calm_run(r),
+         within(r, n),
+@@ -242,12 +242,12 @@ proof fn lemma_done_fate(r: Run)
+ 
+ /// The client's last packet by then, act `m`, names no packet of ours but HANDSHAKE_DONE's.
+ #[verifier::spinoff_prover]
+-proof fn lemma_unnamed(r: Run, m: nat, x: Pkt)
++pub proof fn lemma_unnamed(r: Run, m: nat, x: Pkt)
+     requires
+         calm_run(r),
+         within(r, m + 1),
+         m == 0 || m == 4 || m == 8,
+-        m == 8 ==> x.k is OneRtt ==> x.pn == 1,
++        m == 8 ==> x.k is OneRtt ==> x.pn >= 1,
+         m == 4 ==> !(x.k is Handshake),
+     ensures
+         ({
+@@ -363,7 +363,7 @@ pub proof fn lemma_acked_act(r: Run)
+     lemma_acked_step(hist(r), r.cfg, life(r), a, PacketKind::OneRtt, 0, x);
+ }
+ 
+-proof fn lemma_acked_step(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, k: PacketKind, pn: u64, y: Pkt)
++pub proof fn lemma_acked_step(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, k: PacketKind, pn: u64, y: Pkt)
+     requires
+         a.len() > 0 && !(a.last() is Gone),
+         find_pkt(pkts(h, a), k, pn) == Some(y),
+diff --git a/crates/shell/src/critic/get/state.rs b/crates/shell/src/critic/get/state.rs
+index 1cc0b539f..07943994d 100644
+--- a/crates/shell/src/critic/get/state.rs
++++ b/crates/shell/src/critic/get/state.rs
+@@ -420,7 +420,7 @@ pub proof fn lemma_no_close(fs: Seq<Fr>)
+     }
+ }
+ 
+-proof fn lemma_sealed_le(a: Seq<Act>, k: PacketKind, g: nat)
++pub proof fn lemma_sealed_le(a: Seq<Act>, k: PacketKind, g: nat)
+     ensures
+         sealed(a, k, g) <= a.len(),
+     decreases a.len(),
+@@ -430,7 +430,7 @@ proof fn lemma_sealed_le(a: Seq<Act>, k: PacketKind, g: nat)
+     }
+ }
+ 
+-proof fn lemma_count_le(xs: Seq<Pkt>, k: PacketKind)
++pub proof fn lemma_count_le(xs: Seq<Pkt>, k: PacketKind)
+     ensures
+         count_of(xs, k) <= xs.len(),
+     decreases xs.len(),
+diff --git a/crates/shell/src/critic/get/tried.rs b/crates/shell/src/critic/get/tried.rs
+new file mode 100644
+index 000000000..a0fc40cdd
+--- /dev/null
++++ b/crates/shell/src/critic/get/tried.rs
+@@ -0,0 +1,2057 @@
++//! The good run whose client is not heard for a while (docs/areas/cl-witness.md): the response's probe timeout expires, and the probe carries
++//! the response again while its first packet is still in flight (RFC 9002 §6.2.4). A second timeout, at twice the time, sends it a third
++//! time. Then an ACK comes of the third packet alone: it acknowledges what was sent again, and leaves the two before it behind, lost by the
++//! time threshold (§6.1.2), so far apart that it is persistent congestion (§7.6).
++use vstd::prelude::*;
++
++#[cfg(verus_keep_ghost)]
++use crate::critic::alert::{act_fine, fits, frames_fine, lemma_opened_act, lemma_opened_fine};
++#[cfg(verus_keep_ghost)]
++use crate::critic::get::asleep::{lemma_newest, lemma_stream_elicits};
++#[cfg(verus_keep_ghost)]
++use crate::critic::get::bytes::{headed, holds, lemma_holds_header};
++#[cfg(verus_keep_ghost)]
++use crate::critic::get::calm::*;
++#[cfg(verus_keep_ghost)]
++use crate::critic::get::folds::*;
++#[cfg(verus_keep_ghost)]
++use crate::critic::get::idle::*;
++#[cfg(verus_keep_ghost)]
++use crate::critic::get::lost::*;
++// not `master::waited`, an ACK's
++#[cfg(verus_keep_ghost)]
++use crate::critic::get::lost::waited;
++#[cfg(verus_keep_ghost)]
++use crate::critic::get::opens::*;
++#[cfg(verus_keep_ghost)]
++use crate::critic::get::run::*;
++#[cfg(verus_keep_ghost)]
++use crate::critic::get::sends::*;
++// not `master::wired`, a count
++#[cfg(verus_keep_ghost)]
++use crate::critic::get::sends::wired;
++#[cfg(verus_keep_ghost)]
++use crate::critic::get::settles::*;
++#[cfg(verus_keep_ghost)]
++use crate::critic::get::state::*;
++#[cfg(verus_keep_ghost)]
++use crate::master::*;
++#[cfg(verus_keep_ghost)]
++use crate::theorem::*;
++#[cfg(verus_keep_ghost)]
++use h3::conn::spec_control::ctrl_preamble;
++#[cfg(verus_keep_ghost)]
++use quic::api::recovery::*;
++#[cfg(verus_keep_ghost)]
++use quic::api_spec::conn_api::SpecPathRtt;
++#[cfg(verus_keep_ghost)]
++use quic::datagram::{out_packet_len, SpecOutPacket};
++#[cfg(verus_keep_ghost)]
++use quic::frame::SpecFrame;
++#[cfg(verus_keep_ghost)]
++use quic::payload::PacketKind;
++#[cfg(verus_keep_ghost)]
++use quic::protect::{protect_ok, rfc_protect_g};
++#[cfg(verus_keep_ghost)]
++use tls::flight::Level;
++#[cfg(verus_keep_ghost)]
++use vstd::arithmetic::power2::pow2;
++
++verus! {
++
++/// The longest probe timeout, not doubled, however the round trip was measured.
++pub open spec fn period(r: Run) -> int {
++    5 * slowest(r) + K_GRANULARITY_US + r.tp.max_ack_delay * 1000
++}
++
++/// The turns after the first probe's lie so that the second timeout expired, the ACK came soon after the packet it names, and the first two
++/// lie further apart than persistent congestion asks; the first round trip was measured before the response left (RFC 9002 §7.6.2).
++pub open spec fn spread(r: Run) -> bool {
++    let x = r.tried->0;
++    &&& r.t2 < r.t3 && r.t3 + 3 * period(r) < r.t4
++    &&& r.t4 + 2 * period(r) <= x.t5 && x.t5 <= x.t6 <= x.t5 + slowest(r) && x.t6 < u64::MAX
++}
++
++/// The same, and the second probe is the response in a packet of its own.
++pub open spec fn apart(r: Run) -> bool {
++    let x = r.tried->0;
++    &&& spread(r)
++    &&& protect_ok(o_third(r)) && out_packet_len(o_third(r)) <= 1200
++    &&& x.w5 == rfc_protect_g(o_third(r), late_keys(r).tx, r.upd)
++}
++
++// ---------------------------------------------------------------------------------------------------------------------
++// What the statement knows until the client is heard
++// ---------------------------------------------------------------------------------------------------------------------
++
++/// After the timeout, before the client's ACK is opened.
++pub open spec fn on(r: Run, n: nat) -> bool {
++    good_run(r) && probes_on(r) && 16 <= n <= 22 && n <= ends(r)
++}
++
++/// The packet numbered 2 or 3, the response again.
++pub open spec fn nth(r: Run, pn: u64) -> SpecOutPacket {
++    if pn == 2 {
++        o_again(r)
++    } else {
++        o_third(r)
++    }
++}
++
++pub open spec fn now_at(r: Run, n: nat) -> u64 {
++    if n <= 18 {
++        r.t4
++    } else if n <= 21 {
++        r.tried->0.t5
++    } else {
++        r.tried->0.t6
++    }
++}
++
++pub open spec fn read_last(r: Run, n: nat) -> int {
++    if n <= 18 {
++        13 + z(r)
++    } else if n <= 21 {
++        16 + z(r)
++    } else {
++        19 + z(r)
++    }
++}
++
++/// The frame of a probe.
++pub open spec fn probe_fr(r: Run, pn: u64) -> Fr {
++    fr(PacketKind::OneRtt, pn, if pn == 2 { r.t4 } else { r.tried->0.t5 }, r, nth(r, pn).frames[0])
++}
++
++pub open spec fn probe_pkt(r: Run, pn: u64) -> Pkt {
++    pkt_of(if pn == 2 { r.t4 } else { r.tried->0.t5 }, r.from, nth(r, pn))
++}
++
++/// The frames sent by the first `n` acts.
++pub open spec fn outs(r: Run, n: nat) -> Seq<Fr> {
++    if n <= 17 {
++        sent(r, 16)
++    } else if n <= 20 {
++        sent(r, 16).push(probe_fr(r, 2))
++    } else {
++        sent(r, 16).push(probe_fr(r, 2)).push(probe_fr(r, 3))
++    }
++}
++
++/// The packets sent by them.
++pub open spec fn boxes(r: Run, n: nat) -> Seq<Pkt> {
++    if n <= 17 {
++        packets(r, 16)
++    } else if n <= 20 {
++        packets(r, 16).push(probe_pkt(r, 2))
++    } else {
++        packets(r, 16).push(probe_pkt(r, 2)).push(probe_pkt(r, 3))
++    }
++}
++
++proof fn lemma_late_one(i: nat)
++    requires
++        16 <= i < 30,
++    ensures
++        i == 16 || i == 17 || i == 18 || i == 19 || i == 20 || i == 21 || i == 22 || i == 23 || i == 24 || i == 25 || i == 26 || i == 27 || i == 28 || i
++            == 29,
++{
++}
++
++/// The clock.
++proof fn lemma_on_when(r: Run, n: nat)
++    requires
++        on(r, n),
++    ensures
++        time_of(hist(r), upto(r, n)) == now_at(r, n),
++        last_tick(upto(r, n)) == Some(read_last(r, n)),
++    decreases n,
++{
++    if n == 16 {
++        lemma_when(r, 16);
++    } else {
++        let m = (n - 1) as nat;
++        lemma_upto(r, m);
++        lemma_on_when(r, m);
++        lemma_event(r);
++        lemma_late_one(m);
++    }
++}
++
++/// What came is what had come.
++proof fn lemma_on_got(r: Run, n: nat)
++    requires
++        on(r, n),
++    ensures
++        frames_in(hist(r), upto(r, n)) == got(r, 16),
++        tls(hist(r), r.cfg, life(r), upto(r, n)) == tls(hist(r), r.cfg, life(r), upto(r, 16)),
++    decreases n,
++{
++    if n == 16 {
++        lemma_got(r, 16);
++    } else {
++        let m = (n - 1) as nat;
++        lemma_upto(r, m);
++        lemma_on_got(r, m);
++        lemma_late_one(m);
++        assert(frames_in(hist(r), upto(r, n)) =~= frames_in(hist(r), upto(r, m)));
++    }
++}
++
++/// A probe's one frame, and its packet.
++proof fn lemma_on_sent(r: Run, n: nat)
++    requires
++        on(r, n),
++    ensures
++        frames_out(hist(r), upto(r, n)) == outs(r, n),
++    decreases n,
++{
++    if n == 16 {
++        lemma_sent(r, 16);
++    } else {
++        let m = (n - 1) as nat;
++        lemma_upto(r, m);
++        lemma_on_sent(r, m);
++        lemma_event(r);
++        lemma_late_one(m);
++        if m == 17 || m == 20 {
++            let pn = if m == 17 { 2u64 } else { 3u64 };
++            let q = nth(r, pn);
++            let t = now_at(r, m);
++            lemma_of_one(t, r.from, q);
++            assert(frs(q.kind, q.pn, t, r.from, q.frames) =~= Seq::empty().push(probe_fr(r, pn)));
++        }
++        assert(frames_out(hist(r), upto(r, n)) =~= outs(r, n));
++    }
++}
++
++proof fn lemma_on_packets(r: Run, n: nat)
++    requires
++        on(r, n),
++    ensures
++        pkts(hist(r), upto(r, n)) == boxes(r, n),
++    decreases n,
++{
++    if n == 16 {
++        lemma_packets(r, 16);
++    } else {
++        let m = (n - 1) as nat;
++        lemma_upto(r, m);
++        lemma_on_packets(r, m);
++        lemma_event(r);
++        lemma_late_one(m);
++        assert(pkts(hist(r), upto(r, n)) =~= boxes(r, n));
++    }
++}
++
++/// The keys, and what TLS and HTTP/3 have read.
++proof fn lemma_on_counts(r: Run, n: nat)
++    requires
++        on(r, n),
++    ensures
++        gen_got(upto(r, n)) == late_gen(r),
++        gen_sent(upto(r, n)) == late_gen(r),
++        largest_opened(upto(r, n), PacketKind::OneRtt) == Some(0u64),
++        forall|k: PacketKind| (#[trigger] largest_opened(upto(r, n), k)) matches Some(m) ==> m < 10,
++        read_ids(upto(r, n)) == read_ids(upto(r, 16)),
++        forall|id: u64| #[trigger] h3_read(upto(r, n), id) == h3_read(upto(r, 16), id),
++        forall|lv: Level| #[trigger] tls_fed(upto(r, n), lv) == tls_fed(upto(r, 16), lv),
++    decreases n,
++{
++    if n == 16 {
++        lemma_gens(r, 16);
++        lemma_largest(r, 16);
++    } else {
++        let m = (n - 1) as nat;
++        lemma_upto(r, m);
++        lemma_on_counts(r, m);
++        lemma_late_one(m);
++        assert forall|k: PacketKind| (#[trigger] largest_opened(upto(r, n), k)) matches Some(m) ==> m < 10 by {
++            assert(largest_opened(upto(r, n), k) == largest_opened(upto(r, m), k));
++        }
++        assert forall|id: u64| #[trigger] h3_read(upto(r, n), id) == h3_read(upto(r, 16), id) by {
++            assert(h3_read(upto(r, m), id) == h3_read(upto(r, 16), id));
++        }
++        assert forall|lv: Level| #[trigger] tls_fed(upto(r, n), lv) == tls_fed(upto(r, 16), lv) by {
++            assert(tls_fed(upto(r, m), lv) == tls_fed(upto(r, 16), lv));
++        }
++    }
++}
++
++/// What kind each act is.
++proof fn lemma_on_acts(r: Run, n: nat)
++    requires
++        good_run(r),
++        probes_on(r),
++        16 <= n <= 30,
++    ensures
++        forall|i: int| 0 <= i < n ==> #[trigger] upto(r, n)[i] == act(r, i),
++        forall|i: int| 0 <= i < n && (#[trigger] upto(r, n)[i]) is Opened ==> i == 0 || i == 4 || i == 8 || i == 22,
++        forall|i: int| 0 <= i < n ==> !((#[trigger] upto(r, n)[i]) is Refused) && !(upto(r, n)[i] is Reset) && !(upto(r, n)[i] is Dropped) && !(upto(r, n)[i] is Gone),
++        forall|i: int| 0 <= i < n && (#[trigger] upto(r, n)[i]) is Persist ==> i == 29,
++{
++    assert forall|i: int| 0 <= i < n implies {
++        let x = #[trigger] upto(r, n)[i];
++        &&& x is Opened ==> i == 0 || i == 4 || i == 8 || i == 22
++        &&& !(x is Refused) && !(x is Reset) && !(x is Dropped) && !(x is Gone)
++        &&& x is Persist ==> i == 29
++    } by {
++        if i < 16 {
++            lemma_each(i);
++        } else {
++            lemma_late_one(i as nat);
++        }
++        assert(upto(r, n)[i] == act(r, i));
++    }
++}
++
++/// What is acknowledged, lost and counted.
++#[verifier::spinoff_prover]
++pub proof fn lemma_on_marks(r: Run, n: nat)
++    requires
++        good_run(r),
++        probes_on(r),
++        16 <= n <= 30,
++    ensures
++        forall|k: PacketKind, pn: u64| #[trigger] is_acked(upto(r, n), k, pn) == (k is OneRtt && (pn == 0 || n >= 24 && pn == 3)),
++        forall|k: PacketKind, pn: u64| #[trigger] is_lost(upto(r, n), k, pn) == (k is OneRtt && (n >= 25 && pn == 1 || n >= 26 && pn == 2)),
++        forall|k: PacketKind, pn: u64| #[trigger] is_counted(upto(r, n), k, pn) == (k is OneRtt && (pn == 0 || n >= 27 && pn == 3 || n >= 28 && pn == 1
++            || n >= 29 && pn == 2)),
++{
++    let a = upto(r, n);
++    assert forall|i: int| 0 <= i < n implies {
++        let x = #[trigger] a[i];
++        &&& x is Acked ==> i == 12 || i == 23
++        &&& x is Lost ==> i == 24 || i == 25
++        &&& x is Counted ==> i == 14 || i == 26 || i == 27 || i == 28
++        &&& x == act(r, i)
++    } by {
++        if i < 16 {
++            lemma_each(i);
++        } else {
++            lemma_late_one(i as nat);
++        }
++        assert(a[i] == act(r, i));
++    }
++    assert(a[12] == act(r, 12) && a[14] == act(r, 14));
++    if n >= 24 {
++        assert(a[23] == act(r, 23));
++    }
++    if n >= 25 {
++        assert(a[24] == act(r, 24));
++    }
++    if n >= 26 {
++        assert(a[25] == act(r, 25));
++    }
++    if n >= 27 {
++        assert(a[26] == act(r, 26));
++    }
++    if n >= 28 {
++        assert(a[27] == act(r, 27));
++    }
++    if n >= 29 {
++        assert(a[28] == act(r, 28));
++    }
++}
++
++/// The keys of the handshake are gone, the 1-RTT ones are there.
++proof fn lemma_on_discarded(r: Run, n: nat)
++    requires
++        on(r, n),
++    ensures
++        discarded(hist(r), r.cfg, life(r), upto(r, n), PacketKind::Initial),
++        discarded(hist(r), r.cfg, life(r), upto(r, n), PacketKind::Handshake),
++        !discarded(hist(r), r.cfg, life(r), upto(r, n), PacketKind::OneRtt),
++        hs_complete(hist(r), r.cfg, life(r), upto(r, n)),
++{
++    lemma_on_got(r, n);
++    lemma_complete(r, 16);
++    lemma_tls(r, 16);
++    assert(upto(r, n)[4] == act(r, 4));
++}
++
++/// The probes and the packets before them, one by one.
++proof fn lemma_probe_sends(r: Run)
++    ensures
++        probe_pkt(r, 2).eliciting && probe_pkt(r, 2).counts && !probe_pkt(r, 2).probe,
++        probe_pkt(r, 3).eliciting && probe_pkt(r, 3).counts && !probe_pkt(r, 3).probe,
++        pkt_of(r.t3, r.from, o_resp(r)).eliciting && pkt_of(r.t3, r.from, o_resp(r)).counts && !pkt_of(r.t3, r.from, o_resp(r)).probe,
++        eliciting(o_again(r).frames) && eliciting(o_third(r).frames),
++{
++    lemma_asks(o_again(r).frames, 0);
++    lemma_asks(o_third(r).frames, 0);
++    lemma_stream_elicits(o_resp(r).frames);
++    assert(o_again(r).frames[0] is Stream && o_third(r).frames[0] is Stream && o_resp(r).frames[1] is Stream);
++}
++
++/// Of the packets of the 1-RTT keys only the first is acknowledged.
++proof fn lemma_boxes_are(r: Run, n: nat)
++    ensures
++        forall|i: int| 0 <= i < boxes(r, n).len() ==> (#[trigger] boxes(r, n)[i]).k is OneRtt ==> i >= 2 && boxes(r, n)[i].pn == i - 2,
++        boxes(r, n).len() == if n <= 17 { 4int } else if n <= 20 { 5 } else { 6 },
++{
++    assert forall|i: int| 0 <= i < boxes(r, n).len() implies ((#[trigger] boxes(r, n)[i]).k is OneRtt ==> i >= 2 && boxes(r, n)[i].pn == i - 2) by {
++        assert(i == 0 || i == 1 || i == 2 || i == 3 || i == 4 || i == 5);
++    }
++}
++
++/// The client's last packet decided nothing that is left to do.
++#[verifier::spinoff_prover]
++proof fn lemma_on_fated(r: Run, n: nat, x: Pkt)
++    requires
++        on(r, n),
++        x.k is OneRtt && x.pn >= 1,
++    ensures
++        fated(hist(r), r.cfg, life(r), upto(r, n), x) is None,
++{
++    let (h, l, a) = (hist(r), life(r), upto(r, n));
++    lemma_on_acts(r, n);
++    lemma_take(r, 8, n);
++    assert(a[8] == act(r, 8));
++    lemma_opened(r, 8);
++    lemma_unnamed(r, 8, x);
++    lemma_fated_since(h, r.cfg, l, a, 9, x);
++    lemma_no_fate(h, r.cfg, l, upto(r, 8), act(r, 8), act(r, 8)->Opened_p.frames.len() as int, x);
++}
++
++proof fn lemma_on_settled(r: Run, n: nat)
++    requires
++        on(r, n),
++    ensures
++        settled(hist(r), r.cfg, life(r), upto(r, n)),
++{
++    let (h, l, a) = (hist(r), life(r), upto(r, n));
++    lemma_on_packets(r, n);
++    lemma_on_marks(r, n);
++    lemma_on_discarded(r, n);
++    assert forall|i: int| 0 <= i < pkts(h, a).len() && #[trigger] pkts(h, a)[i].counts && outstanding(h, r.cfg, l, a, pkts(h, a)[i]) implies fated(
++        h,
++        r.cfg,
++        l,
++        a,
++        pkts(h, a)[i],
++    ) is None by {
++        lemma_on_fated(r, n, pkts(h, a)[i]);
++    }
++}
++
++// ---------------------------------------------------------------------------------------------------------------------
++// Not ending
++// ---------------------------------------------------------------------------------------------------------------------
++
++proof fn lemma_on_open(r: Run, n: nat)
++    requires
++        on(r, n),
++    ensures
++        closed_by_us(hist(r), upto(r, n)) is None,
++        !closed_by_them(hist(r), upto(r, n)),
++        !was_reset(upto(r, n)),
++    decreases n,
++{
++    lemma_still_open(r, 16);
++    lemma_got(r, 16);
++    lemma_on_got(r, n);
++    lemma_on_acts(r, n);
++    if n > 16 {
++        let m = (n - 1) as nat;
++        lemma_upto(r, m);
++        lemma_on_open(r, m);
++        lemma_late_one(m);
++        if m == 17 || m == 20 {
++            let q = nth(r, if m == 17 { 2 } else { 3 });
++            let fs = frames_of(0, arbitrary(), just(q));
++            lemma_of_one(0, arbitrary(), q);
++            assert forall|i: int| 0 <= i < fs.len() implies !((#[trigger] fs[i]).f is ConnectionClose) by {
++                assert(i == 0);
++            }
++            lemma_no_close(fs);
++        }
++    }
++}
++
++proof fn lemma_on_unspent(r: Run, n: nat)
++    requires
++        on(r, n),
++    ensures
++        !spent(hist(r), r.cfg, life(r), upto(r, n)),
++        sealed(upto(r, n), PacketKind::OneRtt, late_gen(r)) < quic::api_spec::p4d::conf_limit(),
++{
++    let (h, a) = (hist(r), upto(r, n));
++    lemma_on_packets(r, n);
++    lemma_boxes_are(r, n);
++    lemma_on_discarded(r, n);
++    assert(pow2(31) > 1000) by {
++        vstd::arithmetic::power2::lemma2_to64();
++    }
++    assert forall|k: PacketKind| #[trigger] sent_since_ack(h, a, k) <= 6 by {
++        pkts(h, a).lemma_filter_len(|x: Pkt| x.k == k && !(top_named(frames_in(h, a), k) matches Some(n) && n >= x.pn));
++    }
++    lemma_sealed_le(a, PacketKind::OneRtt, late_gen(r));
++    lemma_count_le(pkts(h, a), PacketKind::OneRtt);
++}
++
++/// No HTTP/3 error: what was read is what had been read.
++#[verifier::spinoff_prover]
++proof fn lemma_on_h3_calm(r: Run, n: nat, c: u64)
++    requires
++        on(r, n),
++    ensures
++        !broken(hist(r), r.cfg, life(r), upto(r, n), true, c),
++{
++    let (h, a, b) = (hist(r), upto(r, n), upto(r, 16));
++    lemma_on_counts(r, n);
++    lemma_on_got(r, n);
++    lemma_got(r, 16);
++    lemma_read(r, 16);
++    lemma_read_ids(r, 16);
++    lemma_uncritical(r, 16);
++    let t = h3_seen(h, life(r), a);
++    assert(h3_read(a, 0) == h3_read(b, 0) && h3_read(a, 2) == h3_read(b, 2));
++    assert(read_bytes(h, a, 0) == r.req && read_bytes(h, a, 2) == c_ctrl());
++    assert(read_ids(a).contains(0) && read_ids(a).contains(2));
++    assert(t.req[0] == r.req && t.uni[2] == c_ctrl());
++    assert forall|id: u64| #[trigger] t.uni.contains_key(id) implies id == 2 by {
++        assert(read_ids(a).contains(id));
++    }
++    lemma_req_calm(r, t, c);
++    crate::critic::get::http::lemma_ctrl_calm(t, c);
++    assert forall|id: u64| h3_read(a, id).0 > 0 implies !#[trigger] h3::api_spec::h3_refused::rfc_h3_close(t, id, h3_read(a, id).1, c) by {
++        assert(h3_read(a, id) == h3_read(b, id));
++        assert(id == 0 || id == 2);
++    }
++}
++
++proof fn lemma_on_act_calm(r: Run, n: nat, i: int, c: u64)
++    requires
++        on(r, n),
++    ensures
++        !act_broken(hist(r), r.cfg, upto(r, n), i, c),
++{
++    let (a, b) = (upto(r, n), upto(r, 16));
++    lemma_on_acts(r, n);
++    lemma_act_calm(r, 16, i, c);
++    if 0 <= i < n && a[i] is Opened {
++        assert(i < 16);
++        assert(a.take(i) =~= b.take(i));
++        assert(a.take(i + 1) =~= b.take(i + 1));
++        assert(a[i] == b[i] && a[0] == b[0]);
++    }
++}
++
++#[verifier::spinoff_prover]
++proof fn lemma_on_quic_calm(r: Run, n: nat, c: u64)
++    requires
++        on(r, n),
++    ensures
++        !broken(hist(r), r.cfg, life(r), upto(r, n), false, c),
++{
++    let (h, l, a, b) = (hist(r), life(r), upto(r, n), upto(r, 16));
++    lemma_on_acts(r, n);
++    lemma_on_got(r, n);
++    lemma_got(r, 16);
++    lemma_on_counts(r, n);
++    lemma_none_behind(r, 16);
++    assert(!left_behind(h, r.cfg, l, a)) by {
++        assert(tls_fed(a, Level::Initial) == tls_fed(b, Level::Initial) && tls_fed(a, Level::Handshake) == tls_fed(b, Level::Handshake));
++    }
++    lemma_tls(r, 16);
++    reveal(events_good);
++    assert forall|i: int| !#[trigger] act_broken(h, r.cfg, a, i, c) by {
++        lemma_on_act_calm(r, n, i, c);
++    }
++    assert(a[0] == act(r, 0));
++    lemma_unbroken(h, r.cfg, l, a, c);
++}
++
++proof fn lemma_on_calm(r: Run, n: nat)
++    requires
++        on(r, n),
++    ensures
++        !ending(hist(r), r.cfg, life(r), upto(r, n)),
++{
++    let (h, l, a) = (hist(r), life(r), upto(r, n));
++    lemma_on_open(r, n);
++    lemma_on_unspent(r, n);
++    if must_close(h, r.cfg, l, a) {
++        let _ = crate::critic::closes::lemma_must_broken(h, r.cfg, l, a);
++    }
++    assert forall|app: bool, c: u64| !#[trigger] broken(h, r.cfg, l, a, app, c) by {
++        if app {
++            lemma_on_h3_calm(r, n, c);
++        } else {
++            lemma_on_quic_calm(r, n, c);
++        }
++    }
++}
++
++// ---------------------------------------------------------------------------------------------------------------------
++// The path and the timers
++// ---------------------------------------------------------------------------------------------------------------------
++
++proof fn lemma_on_valid(r: Run, n: nat)
++    requires
++        good_run(r),
++        probes_on(r),
++        5 <= n,
++    ensures
++        validated(hist(r), upto(r, n), r.from),
++{
++    lemma_event(r);
++    assert(upto(r, n)[4] == act(r, 4));
++    assert(hist(r)[7 + z(r)] == event(r, 7 + z(r)));
++}
++
++proof fn lemma_on_unchallenged(r: Run, n: nat)
++    requires
++        on(r, n),
++    ensures
++        forall|i: int, x: Addr, b: bool| 0 <= i < n ==> !#[trigger] challenged(hist(r), upto(r, n), i, x, b),
++{
++    assert forall|i: int, x: Addr, b: bool| 0 <= i < n implies !#[trigger] challenged(hist(r), upto(r, n), i, x, b) by {
++        if i < 16 {
++            lemma_each(i);
++        } else {
++            lemma_late_one(i as nat);
++        }
++        assert(upto(r, n)[i] == act(r, i));
++        lemma_of_two(0, x, o_hello(r), o_flight(r));
++        lemma_of_one(0, x, o_done(r));
++        lemma_of_one(0, x, o_resp(r));
++        lemma_of_one(0, x, o_again(r));
++        lemma_of_one(0, x, o_third(r));
++    }
++}
++
++proof fn lemma_on_path(r: Run, n: nat)
++    requires
++        on(r, n),
++    ensures
++        current_path(hist(r), r.cfg, life(r), upto(r, n)) == r.from,
++    decreases n,
++{
++    if n == 16 {
++        lemma_path(r, 16);
++    } else {
++        let m = (n - 1) as nat;
++        lemma_upto(r, m);
++        lemma_on_path(r, m);
++        lemma_on_unchallenged(r, n);
++        lemma_late_one(m);
++        assert(!given_up(hist(r), r.cfg, life(r), upto(r, n), r.from));
++        crate::critic::cut_short::lemma_failed_is_given_up(hist(r), r.cfg, life(r), upto(r, n), r.from);
++    }
++}
++
++/// The estimate is the one the client's request left.
++proof fn lemma_on_rtt(r: Run, n: nat)
++    requires
++        on(r, n),
++    ensures
++        rtt(hist(r), r.cfg, life(r), upto(r, n), r.from) == rtt(hist(r), r.cfg, life(r), upto(r, 16), r.from),
++    decreases n,
++{
++    if n > 16 {
++        let m = (n - 1) as nat;
++        lemma_upto(r, m);
++        lemma_on_rtt(r, m);
++        lemma_late_one(m);
++    }
++}
++
++/// One timeout was counted before the second.
++proof fn lemma_on_ptos(r: Run, n: nat)
++    requires
++        on(r, n),
++    ensures
++        n == 16 ==> pto_count(hist(r), r.cfg, life(r), upto(r, n)) == 0,
++        17 <= n <= 19 ==> pto_count(hist(r), r.cfg, life(r), upto(r, n)) == 1,
++    decreases n,
++{
++    if n == 16 {
++        lemma_first_pto(r);
++    } else if n <= 19 {
++        let m = (n - 1) as nat;
++        lemma_upto(r, m);
++        lemma_on_ptos(r, m);
++        lemma_late_one(m);
++        lemma_on_discarded(r, n);
++        lemma_on_discarded(r, m);
++        assert forall|k: PacketKind| #[trigger] discarded(hist(r), r.cfg, life(r), upto(r, n), k) implies discarded(hist(r), r.cfg, life(r), upto(r, m), k) by {}
++    }
++}
++
++proof fn lemma_on_none_waits(r: Run, n: nat, t: int)
++    requires
++        on(r, n),
++    ensures
++        !lost_at(hist(r), r.cfg, life(r), upto(r, n), t),
++{
++    lemma_on_discarded(r, n);
++    lemma_on_got(r, n);
++    lemma_got(r, 16);
++    lemma_first_named(r, 16);
++    lemma_wait_top(hist(r), r.cfg, life(r), upto(r, n), PacketKind::OneRtt, 0);
++}
++
++/// The first timeout.
++proof fn lemma_first_act(r: Run)
++    requires
++        good_run(r),
++        probes_on(r),
++        probed(r),
++    ensures
++        act_fine(hist(r), r.cfg, life(r), upto(r, 16), act(r, 16)),
++{
++    lemma_due(r);
++    crate::critic::get::probe::lemma_good_pto(r);
++    reveal(act_fine);
++}
++
++/// The second expires at twice the time, counted from the probe.
++#[verifier::spinoff_prover]
++proof fn lemma_second_due(r: Run)
++    requires
++        on(r, 19),
++        hears(r),
++        apart(r),
++    ensures
++        pto_at(hist(r), r.cfg, life(r), upto(r, 19), PacketKind::OneRtt) matches Some(t) && t <= r.tried->0.t5,
++{
++    let (h, l, a) = (hist(r), life(r), upto(r, 19));
++    lemma_on_packets(r, 19);
++    lemma_on_marks(r, 19);
++    lemma_on_discarded(r, 19);
++    lemma_probe_sends(r);
++    assert(boxes(r, 19).last() == probe_pkt(r, 2));
++    lemma_newest(h, r.cfg, l, a, boxes(r, 19), PacketKind::OneRtt);
++    assert forall|t: int| !#[trigger] lost_at(h, r.cfg, l, a, t) by {
++        lemma_on_none_waits(r, 19, t);
++    }
++    lemma_on_ptos(r, 19);
++    lemma_on_path(r, 19);
++    lemma_on_rtt(r, 19);
++    lemma_rtt_low(r, 16);
++    lemma_on_got(r, 19);
++    lemma_limits_theirs(r, 16);
++    let mad = their_mad(tls(h, r.cfg, l, a).1);
++    let e = rtt(h, r.cfg, l, a, r.from);
++    lemma_base_low(e, mad, slowest(r));
++    vstd::arithmetic::power2::lemma2_to64();
++    let b = rtt_base(e, mad, PacketKind::OneRtt);
++    assert(pow2(1) == 2);
++    assert(b <= period(r));
++    assert(b * pow2(1) == 2 * b);
++}
++
++proof fn lemma_second_act(r: Run)
++    requires
++        on(r, 19),
++        hears(r),
++        apart(r),
++    ensures
++        act_fine(hist(r), r.cfg, life(r), upto(r, 19), act(r, 19)),
++{
++    lemma_second_due(r);
++    lemma_on_when(r, 19);
++    lemma_on_path(r, 19);
++    lemma_on_valid(r, 19);
++    lemma_on_acts(r, 19);
++    assert(probe_let(hist(r), r.cfg, life(r), upto(r, 19)));
++    assert(!(upto(r, 19).last() is Gone));
++    reveal(act_fine);
++}
++
++proof fn lemma_late_tick(r: Run, n: nat)
++    requires
++        on(r, n),
++        hears(r),
++        n == 18 || n == 21,
++    ensures
++        act_fine(hist(r), r.cfg, life(r), upto(r, n), act(r, n as int)),
++{
++    lemma_event(r);
++    lemma_on_settled(r, n);
++    lemma_on_acts(r, n);
++    assert(!(upto(r, n).last() is Gone));
++    reveal(act_fine);
++}
++
++// ---------------------------------------------------------------------------------------------------------------------
++// The probes
++// ---------------------------------------------------------------------------------------------------------------------
++
++/// Act `n` sends a probe, packet `pn`, with what it needs.
++pub open spec fn probing_at(r: Run, n: nat, pn: u64) -> bool {
++    &&& on(r, n) && n < ends(r) && probed(r) && (hears(r) ==> apart(r))
++    &&& n == 17 && pn == 2 || n == 20 && pn == 3 && hears(r)
++}
++
++/// Where the datagram that act `n` sends is.
++pub open spec fn probe_at(r: Run, n: nat) -> int {
++    if n == 17 {
++        15 + z(r)
++    } else {
++        18 + z(r)
++    }
++}
++
++/// None of the frames sent resets a stream or retires an ID, and stream 0's are of packets not acknowledged.
++#[verifier::spinoff_prover]
++proof fn lemma_outs_are(r: Run, n: nat)
++    ensures
++        forall|i: int| 0 <= i < outs(r, n).len() ==> out_is(#[trigger] outs(r, n)[i]),
++{
++    let s = outs(r, n);
++    assert forall|i: int| 0 <= i < s.len() implies out_is(#[trigger] s[i]) by {
++        assert(i == 0 || i == 1 || i == 2 || i == 3 || i == 4 || i == 5 || i == 6 || i == 7 || i == 8 || i == 9);
++    }
++}
++
++spec fn out_is(x: Fr) -> bool {
++    &&& !(x.f is ResetStream) && !(x.f is RetireConnectionId)
++    &&& x.f matches SpecFrame::Stream { stream_id, .. } ==> x.k is OneRtt && (stream_id == 0 ==> x.pn >= 1)
++}
++
++/// The client acknowledged nothing of the response, so its stream is not through.
++proof fn lemma_on_not_there(r: Run, n: nat)
++    requires
++        on(r, n),
++    ensures
++        !all_through(hist(r), upto(r, n), 0),
++        !reset_by(outs(r, n), 0),
++{
++    let (h, a) = (hist(r), upto(r, n));
++    lemma_on_sent(r, n);
++    lemma_on_marks(r, n);
++    lemma_outs_are(r, n);
++    assert(!byte_reached(h, a, 0, 0));
++}
++
++/// Sent again, the response takes no more of the client's credit.
++proof fn lemma_same_high(s: Seq<Fr>, y: Fr, x: Fr, n: nat)
++    requires
++        s.len() > 0 && s.last() == y,
++        y.f matches SpecFrame::Stream { stream_id, offset, data, .. } && stream_id == 0 && offset == 0 && data.len() == n,
++        x.f matches SpecFrame::Stream { stream_id, offset, data, .. } && stream_id == 0 && offset == 0 && data.len() == n,
++    ensures
++        high_all(s.push(x)) == high_all(s),
++{
++    assert(s.push(x).drop_last() =~= s);
++    assert(end_on(y.f, 0) == n && end_on(x.f, 0) == n);
++    assert(high(s, 0) >= n);
++    assert(high(s.push(x), 0) == high(s, 0));
++}
++
++proof fn lemma_on_high(r: Run, n: nat, x: Fr)
++    requires
++        x.f == o_again(r).frames[0],
++        n <= 20,
++    ensures
++        high_all(outs(r, n).push(x)) == ctrl_preamble().len() + r.resp.len(),
++{
++    let s = sent(r, 16);
++    let y = s[7];
++    assert(y.f == o_resp(r).frames[1]);
++    lemma_highs(r, y);
++    assert(sent(r, 14).take(7).push(y) =~= s);
++    lemma_same_high(s, y, x, r.resp.len());
++    if n > 17 {
++        lemma_same_high(s, y, probe_fr(r, 2), r.resp.len());
++        lemma_same_high(s.push(probe_fr(r, 2)), probe_fr(r, 2), x, r.resp.len());
++    }
++}
++
++proof fn lemma_on_said(r: Run, n: nat)
++    requires
++        on(r, n),
++    ensures
++        said(hist(r), r.cfg, life(r), upto(r, n), 0),
++{
++    let (h, a, b) = (hist(r), upto(r, n), upto(r, 16));
++    lemma_on_got(r, n);
++    lemma_got(r, 16);
++    lemma_on_counts(r, n);
++    lemma_read(r, 16);
++    assert(h3_read(a, 0) == h3_read(b, 0));
++    assert(read_bytes(h, a, 0) == r.req);
++    assert(a[11] == act(r, 11));
++    reveal(said);
++    reveal(http_good);
++}
++
++#[verifier::spinoff_prover]
++proof fn lemma_on_frame(r: Run, n: nat, pn: u64)
++    requires
++        probing_at(r, n, pn),
++    ensures
++        frames_fine(hist(r), r.cfg, life(r), upto(r, n), now_at(r, n), r.from, just(nth(r, pn)), 0),
++{
++    let (h, l, a, q) = (hist(r), life(r), upto(r, n), nth(r, pn));
++    let t = now_at(r, n);
++    let s = crate::critic::get::sends::sent_before(h, a, t, r.from, just(q), 0, 0);
++    let all = ctrl_preamble().len() + r.resp.len();
++    lemma_on_sent(r, n);
++    assert(s == outs(r, n)) by {
++        reveal(crate::critic::get::sends::sent_before);
++        assert(just(q).take(0) =~= Seq::<SpecOutPacket>::empty());
++        assert(frames_of(t, r.from, just(q).take(0)) =~= Seq::<Fr>::empty());
++        assert(frs(q.kind, q.pn, t, r.from, q.frames.take(0)) =~= Seq::<Fr>::empty());
++        assert(s =~= outs(r, n));
++    }
++    lemma_on_not_there(r, n);
++    lemma_on_high(r, n, Fr { k: PacketKind::OneRtt, pn, now: 0, peer: arbitrary(), f: q.frames[0] });
++    lemma_on_got(r, n);
++    lemma_limits_theirs(r, 16);
++    lemma_roomy_for(r.tp, frames_in(h, a), 0, r.resp.len(), all);
++    lemma_on_said(r, n);
++    lemma_reply_frame(h, r.cfg, l, a, s, pn, r.from, r.resp, all);
++    lemma_few_frames(h, r.cfg, l, a, t, r.from, just(q), 0);
++}
++
++/// The client's empty connection ID is still the one to send to.
++proof fn lemma_on_id(r: Run, n: nat)
++    requires
++        on(r, n),
++    ensures
++        cid_for(hist(r), upto(r, n), Seq::empty(), r.from),
++{
++    let a = upto(r, n);
++    lemma_on_sent(r, n);
++    assert(a[0] == act(r, 0));
++    assert(first_scid(a) =~= Seq::<u8>::empty());
++    lemma_outs_are(r, n);
++    lemma_untold(outs(r, n), SpecFrame::RetireConnectionId(0));
++    lemma_on_got(r, n);
++    lemma_got_are(r);
++    assert(!we_retired(hist(r), a, 0));
++}
++
++/// Its number is new, and four bytes show it.
++#[verifier::spinoff_prover]
++proof fn lemma_on_numbered(r: Run, n: nat, pn: u64)
++    requires
++        probing_at(r, n, pn),
++    ensures
++        quic::pn::pn_len_ok(pn, top_named(frames_in(hist(r), upto(r, n)), PacketKind::OneRtt), 4),
++        forall|i: int| 0 <= i < pkts(hist(r), upto(r, n)).len() && (#[trigger] pkts(hist(r), upto(r, n))[i]).k is OneRtt ==> pkts(
++            hist(r),
++            upto(r, n),
++        )[i].pn < pn,
++{
++    lemma_on_got(r, n);
++    lemma_on_packets(r, n);
++    lemma_boxes_are(r, n);
++    lemma_top(r, 13);
++    assert(got(r, 13) == got(r, 16));
++    vstd::arithmetic::power2::lemma2_to64();
++}
++
++proof fn lemma_on_key(r: Run, n: nat)
++    requires
++        on(r, n),
++    ensures
++        tx_of(hist(r), r.cfg, life(r), upto(r, n), PacketKind::OneRtt, late_gen(r), late_keys(r).tx),
++{
++    lemma_on_got(r, n);
++    lemma_same_key(hist(r), r.cfg, life(r), upto(r, n), upto(r, 16), PacketKind::OneRtt, late_gen(r));
++    lemma_old_key(r);
++}
++
++#[verifier::spinoff_prover]
++proof fn lemma_on_packet(r: Run, n: nat, pn: u64)
++    requires
++        probing_at(r, n, pn),
++    ensures
++        pkt_fine(hist(r), r.cfg, life(r), upto(r, n), now_at(r, n), r.from, just(nth(r, pn)), Seq::empty().push(late_gen(r)), 0),
++{
++    lemma_on_frame(r, n, pn);
++    lemma_on_id(r, n);
++    lemma_on_numbered(r, n, pn);
++    lemma_on_counts(r, n);
++    lemma_on_unspent(r, n);
++    lemma_on_key(r, n);
++    lemma_one_packet_is(hist(r), r.cfg, life(r), upto(r, n), now_at(r, n), r.from, nth(r, pn), late_gen(r));
++}
++
++/// The bytes of a probe.
++pub open spec fn probe_bytes(r: Run, pn: u64) -> Seq<u8> {
++    if pn == 2 {
++        r.w4
++    } else {
++        r.tried->0.w5
++    }
++}
++
++proof fn lemma_on_wired(r: Run, n: nat, pn: u64)
++    requires
++        probing_at(r, n, pn),
++    ensures
++        wired(hist(r), r.cfg, life(r), upto(r, n), just(nth(r, pn)), Seq::empty().push(late_gen(r)), probe_bytes(r, pn)),
++        probe_bytes(r, pn).len() <= 1200,
++{
++    let (h, l, a, x, q, w) = (hist(r), life(r), upto(r, n), late_keys(r).tx, nth(r, pn), probe_bytes(r, pn));
++    let e = Seq::<SpecOutPacket>::empty();
++    let g = Seq::<nat>::empty();
++    lemma_on_key(r, n);
++    lemma_wire_none(h, r.cfg, l, a);
++    lemma_wire_step(h, r.cfg, l, a, e, g, Seq::empty(), q, late_gen(r), x);
++    assert(w == shut(q, x, r.upd)) by {
++        reveal(shut);
++    }
++    lemma_none_first(w);
++    lemma_len_g(q, x, r.upd);
++}
++
++proof fn lemma_on_two(r: Run, n: nat)
++    requires
++        probes_on(r),
++        n == 17 || n == 20,
++    ensures
++        probes(hist(r), upto(r, n)) == 2,
++{
++    lemma_upto(r, (n - 1) as nat);
++    if n == 17 {
++        assert(act(r, 16) is Pto);
++    } else {
++        assert(act(r, 19) is Pto);
++    }
++}
++
++proof fn lemma_first_from(r: Run)
++    ensures
++        act(r, 0) is Opened && ev_peer(hist(r)[act(r, 0)->Opened_at]) == r.from,
++{
++    lemma_event(r);
++}
++
++proof fn lemma_on_way(r: Run, n: nat, pn: u64)
++    requires
++        probing_at(r, n, pn),
++    ensures
++        probe_open(hist(r), r.cfg, life(r), upto(r, n), r.from),
++{
++    lemma_on_valid(r, n);
++    lemma_on_path(r, n);
++    lemma_on_two(r, n);
++    lemma_first_from(r);
++    assert(upto(r, n)[0] == act(r, 0));
++    reveal(probe_open);
++}
++
++#[verifier::spinoff_prover]
++proof fn lemma_on_fits(r: Run, n: nat, pn: u64)
++    requires
++        probing_at(r, n, pn),
++    ensures
++        fits(hist(r), r.cfg, life(r), upto(r, n), now_at(r, n), r.from, just(nth(r, pn)), Seq::empty().push(late_gen(r))),
++        fresh_fine(hist(r), r.cfg, life(r), probe_at(r, n), nth(r, pn)),
++{
++    lemma_on_packet(r, n, pn);
++    lemma_fits(hist(r), r.cfg, life(r), upto(r, n), now_at(r, n), r.from, just(nth(r, pn)), Seq::empty().push(late_gen(r)));
++    reveal(fresh_fine);
++}
++
++proof fn lemma_before_one(r: Run, i: int, n: nat)
++    requires
++        probes_on(r),
++        n == 17 || n == 20,
++        0 <= i < n,
++    ensures
++        before(act(r, i), probe_at(r, n)),
++{
++    if i < 16 {
++        lemma_each(i);
++    } else {
++        assert(i == 16 || i == 17 || i == 18 || i == 19);
++        assert(act(r, i) == tried_act(r, i));
++    }
++}
++
++proof fn lemma_on_past(r: Run, n: nat, pn: u64)
++    requires
++        probing_at(r, n, pn),
++    ensures
++        forall|i: int| 0 <= i < n ==> before(#[trigger] upto(r, n)[i], probe_at(r, n)),
++{
++    assert forall|i: int| 0 <= i < n implies before(#[trigger] upto(r, n)[i], probe_at(r, n)) by {
++        lemma_before_one(r, i, n);
++        assert(upto(r, n)[i] == act(r, i));
++    }
++}
++
++proof fn lemma_probe_is(r: Run, n: nat, pn: u64)
++    requires
++        probes_on(r),
++        n == 17 && pn == 2 || n == 20 && pn == 3,
++    ensures
++        act(r, n as int) == (Act::Sent { at: probe_at(r, n), ps: just(nth(r, pn)), gens: Seq::empty().push(late_gen(r)) }),
++{
++    if n == 17 {
++        assert(act(r, 17) == tried_act(r, 17));
++    } else {
++        assert(act(r, 20) == tried_act(r, 20));
++    }
++}
++
++/// Its event.
++proof fn lemma_probe_event(r: Run, n: nat, pn: u64)
++    requires
++        probes_on(r),
++        !r.short,
++        n == 17 && pn == 2 || n == 20 && pn == 3 && hears(r),
++    ensures
++        0 <= probe_at(r, n) < hist(r).len(),
++        hist(r)[probe_at(r, n)] == (Ev::Sent { now: now_at(r, n), to: r.from, bytes: probe_bytes(r, pn), ok: true }),
++{
++    lemma_event(r);
++    if n == 17 {
++        assert(hist(r)[15 + z(r)] == own_event(r, 15));
++    } else {
++        assert(hist(r)[18 + z(r)] == own_event(r, 18));
++    }
++}
++
++proof fn lemma_on_event(r: Run, n: nat, pn: u64)
++    requires
++        probing_at(r, n, pn),
++    ensures
++        act(r, n as int) == (Act::Sent { at: probe_at(r, n), ps: just(nth(r, pn)), gens: Seq::empty().push(late_gen(r)) }),
++        0 <= probe_at(r, n) < hist(r).len(),
++        hist(r)[probe_at(r, n)] == (Ev::Sent { now: now_at(r, n), to: r.from, bytes: probe_bytes(r, pn), ok: true }),
++        nth(r, pn).kind is OneRtt && eliciting(nth(r, pn).frames) && pathless(just(nth(r, pn))),
++{
++    lemma_probe_is(r, n, pn);
++    lemma_probe_event(r, n, pn);
++    lemma_probe_sends(r);
++}
++
++proof fn lemma_on_may(r: Run, n: nat, pn: u64)
++    requires
++        probing_at(r, n, pn),
++    ensures
++        sendable(hist(r), r.cfg, life(r), upto(r, n), probe_at(r, n), just(nth(r, pn)), Seq::empty().push(late_gen(r))),
++{
++    let (h, l, a) = (hist(r), life(r), upto(r, n));
++    lemma_on_event(r, n, pn);
++    lemma_on_when(r, n);
++    lemma_on_calm(r, n);
++    lemma_on_open(r, n);
++    lemma_on_got(r, n);
++    lemma_limits_theirs(r, 16);
++    lemma_on_past(r, n, pn);
++    lemma_on_fits(r, n, pn);
++    lemma_on_wired(r, n, pn);
++    lemma_on_way(r, n, pn);
++    lemma_probe_one(h, r.cfg, l, a, probe_at(r, n), nth(r, pn), late_gen(r), now_at(r, n), r.from, probe_bytes(r, pn));
++}
++
++/// The probe goes, with the packets before it still in flight.
++proof fn lemma_probe_act(r: Run, n: nat, pn: u64)
++    requires
++        probing_at(r, n, pn),
++    ensures
++        act_fine(hist(r), r.cfg, life(r), upto(r, n), act(r, n as int)),
++{
++    lemma_on_may(r, n, pn);
++    lemma_on_event(r, n, pn);
++    lemma_on_settled(r, n);
++    lemma_on_acts(r, n);
++    assert(!(upto(r, n).last() is Gone));
++    lemma_sent_step(hist(r), r.cfg, life(r), upto(r, n), probe_at(r, n), just(nth(r, pn)), Seq::empty().push(late_gen(r)));
++}
++
++// ---------------------------------------------------------------------------------------------------------------------
++// The client's ACK
++// ---------------------------------------------------------------------------------------------------------------------
++
++/// The run that has it.
++pub open spec fn heard(r: Run) -> bool {
++    good_run(r) && hears(r) && apart(r)
++}
++
++/// Which clock read the events of the late turns are after.
++pub proof fn lemma_late_turns(r: Run)
++    requires
++        !r.short,
++        hears(r),
++    ensures
++        tick_of(hist(r), 16 + z(r)) == 16 + z(r) && tick_of(hist(r), 17 + z(r)) == 16 + z(r) && tick_of(hist(r), 18 + z(r)) == 16 + z(r),
++        tick_of(hist(r), 19 + z(r)) == 19 + z(r) && tick_of(hist(r), 20 + z(r)) == 19 + z(r) && tick_of(hist(r), 21 + z(r)) == 19 + z(r),
++{
++    lemma_event(r);
++    reveal_with_fuel(tick_of, 4);
++}
++
++/// Its datagram holds it.
++proof fn lemma_late_holds(r: Run)
++    requires
++        !r.short,
++        hears(r),
++        bytes_good(r),
++    ensures
++        hist(r)[21 + z(r)] == (Ev::Recv { now: r.tried->0.t6, from: r.from, bytes: r.tried->0.d5 }) && 21 + z(r) < hist(r).len(),
++        holds(ev_data(hist(r)[21 + z(r)]), late_keys(r), late_gen(r) % 2 == 1, plain(c_late(r))),
++{
++    lemma_event(r);
++    reveal(bytes_good);
++}
++
++pub proof fn lemma_late_heading(r: Run)
++    requires
++        !r.short,
++        hears(r),
++        bytes_good(r),
++    ensures
++        headed(ev_data(hist(r)[21 + z(r)]), plain(c_late(r))),
++{
++    lemma_late_holds(r);
++    lemma_holds_header(ev_data(hist(r)[21 + z(r)]), late_keys(r), late_gen(r) % 2 == 1, plain(c_late(r)));
++}
++
++proof fn lemma_late_key(r: Run)
++    requires
++        on(r, 22),
++    ensures
++        keys_of(hist(r), r.cfg, life(r), upto(r, 22), PacketKind::OneRtt, late_gen(r)) == Some(late_keys(r)),
++{
++    lemma_on_got(r, 22);
++    lemma_same_key(hist(r), r.cfg, life(r), upto(r, 22), upto(r, 16), PacketKind::OneRtt, late_gen(r));
++    lemma_keys(r, 16);
++}
++
++/// The datagram is taken up by the end of its turn.
++pub proof fn lemma_late_seen(r: Run)
++    requires
++        good_run(r),
++        hears(r),
++        bytes_good(r),
++    ensures
++        crate::critic::get::opens::taken_up(hist(r), r.cfg, life(r), upto(r, 22), upto(r, 30), 21 + z(r)),
++{
++    lemma_late_holds(r);
++    lemma_late_key(r);
++    lemma_on_counts(r, 22);
++    assert(upto(r, 30)[22] == act(r, 22));
++    lemma_taken_up(
++        hist(r),
++        r.cfg,
++        life(r),
++        upto(r, 22),
++        upto(r, 30),
++        21 + z(r),
++        ev_data(hist(r)[21 + z(r)]),
++        late_keys(r),
++        late_gen(r),
++        plain(c_late(r)),
++    );
++}
++
++/// The ID it names is in use.
++proof fn lemma_retires_none(r: Run)
++    requires
++        roomy_run(r),
++    ensures
++        times_in(got(r, 16), SpecFrame::RetireConnectionId(0)) == 0,
++{
++    let g = got(r, 16);
++    assert forall|i: int| 0 <= i < g.len() implies !((#[trigger] g[i]).f is RetireConnectionId) by {
++        assert(i == 0 || i == 1 || i == 2 || i == 3 || i == 4 || i == 5);
++    }
++    crate::critic::get::whole::lemma_unretired(g);
++}
++
++pub proof fn lemma_late_named(r: Run)
++    requires
++        good_run(r),
++        hears(r),
++    ensures
++        in_use(hist(r), r.cfg, life(r), upto(r, 21), our_cid(r)),
++{
++    lemma_on_got(r, 21);
++    lemma_retires_none(r);
++    let a = upto(r, 21);
++    assert(a[2] == act(r, 2));
++    assert(act(r, 2)->Sent_ps[0] == o_hello(r));
++    assert(a[2]->Sent_ps[0].scid == our_cid(r) && !(a[2]->Sent_ps[0].kind is OneRtt));
++}
++
++/// It may be taken.
++proof fn lemma_late_may(r: Run)
++    requires
++        good_run(r),
++        hears(r),
++        bytes_good(r),
++    ensures
++        taken_ok(hist(r), r.cfg, life(r), upto(r, 22), 21 + z(r), 0, late_gen(r), 22, plain(c_late(r))),
++{
++    let a = upto(r, 22);
++    lemma_late_holds(r);
++    lemma_late_key(r);
++    lemma_on_acts(r, 22);
++    lemma_on_discarded(r, 22);
++    lemma_issued_first(r);
++    assert(!was_opened(a, PacketKind::OneRtt, 1));
++    assert(none_newer(a, late_gen(r)));
++    lemma_taken_is(hist(r), r.cfg, life(r), a, 21 + z(r), late_gen(r), late_keys(r), plain(c_late(r)));
++}
++
++proof fn lemma_late_open(r: Run)
++    requires
++        good_run(r),
++        hears(r),
++        bytes_good(r),
++    ensures
++        act_fine(hist(r), r.cfg, life(r), upto(r, 22), act(r, 22)),
++{
++    let (h, l, a, p, at) = (hist(r), life(r), upto(r, 22), plain(c_late(r)), 21 + z(r));
++    lemma_late_may(r);
++    lemma_late_holds(r);
++    lemma_late_key(r);
++    lemma_late_turns(r);
++    lemma_on_counts(r, 22);
++    lemma_on_when(r, 22);
++    lemma_on_discarded(r, 22);
++    lemma_on_settled(r, 22);
++    lemma_on_acts(r, 22);
++    assert(a.take(22) =~= a);
++    lemma_opens_or_not(h, r.cfg, l, a, ev_data(h[at]), p.kind, late_gen(r), largest_opened(a, p.kind), late_keys(r), late_gen(r) % 2 == 1, p);
++    assert(!(a.last() is Gone));
++    lemma_opened_fine(h, r.cfg, l, a, at, 0, late_gen(r), 22, p, ev_data(h[at]).len());
++    lemma_opened_act(h, r.cfg, l, a, at, 0, late_gen(r), 22, p);
++}
++
++// ---------------------------------------------------------------------------------------------------------------------
++// The round trip
++// ---------------------------------------------------------------------------------------------------------------------
++
++/// The first sample was taken at `t`.
++pub open spec fn sampled(x: SpecPathRtt, t: u64) -> bool {
++    x.has_sample && x.first_sample_time == Some(t)
++}
++
++/// Where the address was validated before, a packet leaves it as it is.
++proof fn lemma_no_confirm(h: Seq<Ev>, q: Seq<Act>, o: Act, to: Addr)
++    requires
++        validated(h, q, to),
++    ensures
++        !confirms(h, q.push(o), to),
++{
++    assert(q.push(o).drop_last() =~= q);
++}
++
++/// A later sample is not the first.
++proof fn lemma_sample_kept(h: Seq<Ev>, cfg: SpecConfig, l: Life, q: Seq<Act>, o: Act, n: int, to: Addr, t: u64)
++    requires
++        validated(h, q, to),
++        sampled(rtt(h, cfg, l, q, to), t),
++        o is Opened,
++    ensures
++        sampled(rtt_acked(h, cfg, l, q, o, n, to), t),
++    decreases n,
++{
++    lemma_no_confirm(h, q, cut_to(o, n), to);
++    if 0 < n <= o->Opened_p.frames.len() {
++        lemma_sample_kept(h, cfg, l, q, o, n - 1, to, t);
++    }
++}
++
++/// Before the client's second packet nothing was measured.
++proof fn lemma_unmeasured(r: Run, n: nat)
++    requires
++        good_run(r),
++        n <= 4,
++    ensures
++        rtt(hist(r), r.cfg, life(r), upto(r, n), r.from) == rtt_init(),
++    decreases n,
++{
++    if n > 0 {
++        let m = (n - 1) as nat;
++        let (h, l, q, o) = (hist(r), life(r), upto(r, m), act(r, m as int));
++        lemma_upto(r, m);
++        lemma_unmeasured(r, m);
++        lemma_each(m as int);
++        if m == 0 {
++            assert(q.push(cut_to(o, 1)).last() == cut_to(o, 1));
++            assert(q.push(cut_to(o, 0)).last() == cut_to(o, 0));
++            assert(rtt_acked(h, r.cfg, l, q, o, 0, r.from) == rtt_init());
++            assert(rtt_acked(h, r.cfg, l, q, o, 1, r.from) == rtt_init());
++        }
++    }
++}
++
++/// The client's second packet acknowledges our flight, which is not too old to measure.
++proof fn lemma_flight_found(r: Run)
++    requires
++        good_run(r),
++    ensures
++        ({
++            let (h, a, y) = (hist(r), upto(r, 4), pkt_of(r.t1, r.from, o_flight(r)));
++            &&& pkts(h, a).len() == 2 && pkts(h, a)[1] == y && find_pkt(pkts(h, a), PacketKind::Handshake, 0) == Some(y)
++            &&& y.counts && y.eliciting && !too_old(h, a, y)
++            &&& !is_acked(a, y.k, y.pn) && !is_lost(a, y.k, y.pn)
++        }),
++{
++    let (h, a, y) = (hist(r), upto(r, 4), pkt_of(r.t1, r.from, o_flight(r)));
++    lemma_packets(r, 4);
++    lemma_opened(r, 4);
++    lemma_asks(o_flight(r).frames, 0);
++    assert(packets(r, 4).last() == y);
++    assert forall|n: int| 0 <= n <= a.len() implies !#[trigger] confirms(h, a.take(n), y.to) by {
++        if n > 0 {
++            assert(a.take(n).last() == a[n - 1]);
++        }
++    }
++}
++
++/// The first sample is of the client's second packet.
++#[verifier::spinoff_prover]
++proof fn lemma_first_sample(r: Run)
++    requires
++        good_run(r),
++    ensures
++        sampled(rtt(hist(r), r.cfg, life(r), upto(r, 5), r.from), r.t2),
++{
++    let (h, l, q, o) = (hist(r), life(r), upto(r, 4), act(r, 4));
++    let y = pkt_of(r.t1, r.from, o_flight(r));
++    lemma_upto(r, 4);
++    lemma_unmeasured(r, 4);
++    lemma_flight_found(r);
++    lemma_when(r, 5);
++    lemma_one(0);
++    assert(q.push(o) =~= upto(r, 5));
++    let fs = o->Opened_p.frames;
++    assert(fs.len() == 2 && fs[0] == one(0) && fs[1] is Crypto);
++    assert forall|n: int| !confirms(h, q.push(#[trigger] cut_to(o, n)), r.from) by {
++        assert(q.push(cut_to(o, n)).last() == cut_to(o, n));
++    }
++    assert(rtt_acked(h, r.cfg, l, q, o, 0, r.from) == rtt_init()) by {
++        assert(!confirms(h, q.push(cut_to(o, 0)), r.from));
++    }
++    assert(fate(h, r.cfg, l, q, o, 0, y) is None);
++    assert(names_pkt(fs[0], o->Opened_p.kind, pkts(h, q)[1]));
++    assert(news_eliciting(h, r.cfg, l, q, o, 0));
++    assert(sampled(rtt_acked(h, r.cfg, l, q, o, 1, r.from), r.t2)) by {
++        assert(!confirms(h, q.push(cut_to(o, 1)), r.from));
++    }
++    assert(rtt_acked(h, r.cfg, l, q, o, 2, r.from) == rtt_acked(h, r.cfg, l, q, o, 1, r.from)) by {
++        assert(!confirms(h, q.push(cut_to(o, 2)), r.from));
++    }
++}
++
++/// ... and stays it.
++proof fn lemma_rtt_rests(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, to: Addr)
++    requires
++        a.len() > 0,
++        !(a.last() is Opened) && !(a.last() is Persist) && !(a.last() is Dropped),
++    ensures
++        rtt(h, cfg, l, a, to) == rtt(h, cfg, l, a.drop_last(), to),
++{
++}
++
++proof fn lemma_rtt_opens(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, to: Addr)
++    requires
++        a.len() > 0,
++        a.last() is Opened,
++    ensures
++        rtt(h, cfg, l, a, to) == rtt_acked(h, cfg, l, a.drop_last(), a.last(), a.last()->Opened_p.frames.len() as int, to),
++{
++}
++
++proof fn lemma_sample_stays(r: Run, n: nat)
++    requires
++        good_run(r),
++        5 <= n <= 16,
++    ensures
++        sampled(rtt(hist(r), r.cfg, life(r), upto(r, n), r.from), r.t2),
++    decreases n,
++{
++    if n == 5 {
++        lemma_first_sample(r);
++    } else {
++        let m = (n - 1) as nat;
++        let (h, l, a) = (hist(r), life(r), upto(r, n));
++        lemma_upto(r, m);
++        lemma_sample_stays(r, m);
++        lemma_opened(r, n);
++        assert(a[m as int] == act(r, m as int) && a[m as int] == a.last());
++        if m == 8 {
++            lemma_validated(r, 8);
++            lemma_rtt_opens(h, r.cfg, l, a, r.from);
++            lemma_sample_kept(h, r.cfg, l, upto(r, 8), act(r, 8), a.last()->Opened_p.frames.len() as int, r.from, r.t2);
++        } else {
++            lemma_rtt_rests(h, r.cfg, l, a, r.from);
++        }
++    }
++}
++
++/// The packets by their numbers.
++proof fn lemma_find_push(xs: Seq<Pkt>, x: Pkt, k: PacketKind, pn: u64)
++    ensures
++        find_pkt(xs.push(x), k, pn) == if x.k == k && x.pn == pn { Some(x) } else { find_pkt(xs, k, pn) },
++{
++    assert(xs.push(x).drop_last() =~= xs);
++}
++
++proof fn lemma_boxes_found(r: Run)
++    ensures
++        find_pkt(boxes(r, 22), PacketKind::OneRtt, 1) == Some(pkt_of(r.t3, r.from, o_resp(r))),
++        find_pkt(boxes(r, 22), PacketKind::OneRtt, 2) == Some(probe_pkt(r, 2)),
++        find_pkt(boxes(r, 22), PacketKind::OneRtt, 3) == Some(probe_pkt(r, 3)),
++        boxes(r, 22).len() == 6,
++        boxes(r, 22)[3] == pkt_of(r.t3, r.from, o_resp(r)),
++        boxes(r, 22)[4] == probe_pkt(r, 2),
++        boxes(r, 22)[5] == probe_pkt(r, 3),
++{
++    let k = PacketKind::OneRtt;
++    let (x1, x2, x3) = (pkt_of(r.t3, r.from, o_resp(r)), probe_pkt(r, 2), probe_pkt(r, 3));
++    assert(x1.k == k && x1.pn == 1 && x2.k == k && x2.pn == 2 && x3.k == k && x3.pn == 3);
++    let b0 = packets(r, 12);
++    let b1 = b0.push(x1);
++    assert(b0.len() == 3 && packets(r, 16) == b1);
++    assert(boxes(r, 22) == b1.push(x2).push(x3));
++    lemma_find_push(b0, x1, k, 1);
++    lemma_find_push(b1, x2, k, 1);
++    lemma_find_push(b1, x2, k, 2);
++    lemma_find_push(b1.push(x2), x3, k, 1);
++    lemma_find_push(b1.push(x2), x3, k, 2);
++    lemma_find_push(b1.push(x2), x3, k, 3);
++}
++
++/// The estimate after some of the frames of the client's ACK.
++/// The act that opens the ACK.
++proof fn lemma_heard_is(r: Run)
++    requires
++        hears(r),
++    ensures
++        ({
++            let o = act(r, 22);
++            &&& o == (Act::Opened { at: 21 + z(r), off: 0, gen: late_gen(r), seen: 22, p: plain(c_late(r)) })
++            &&& o->Opened_p.kind is OneRtt && o->Opened_p.frames.len() == 2 && o->Opened_p.frames[0] == one(3) && o->Opened_p.frames[1] is Ping
++        }),
++{
++    assert(act(r, 22) == tried_act(r, 22));
++}
++
++/// A frame that is no ACK measures nothing.
++proof fn lemma_measures_not(h: Seq<Ev>, cfg: SpecConfig, l: Life, q: Seq<Act>, o: Act, n: int, to: Addr)
++    requires
++        validated(h, q, to),
++        o is Opened,
++        0 <= n <= o->Opened_p.frames.len(),
++        n > 0 ==> !(o->Opened_p.frames[n - 1] is Ack),
++    ensures
++        rtt_acked(h, cfg, l, q, o, n, to) == if n == 0 { rtt(h, cfg, l, q, to) } else { rtt_acked(h, cfg, l, q, o, n - 1, to) },
++{
++    lemma_no_confirm(h, q, cut_to(o, n), to);
++}
++
++/// The estimate after an ACK frame whose largest packet is `y`.
++proof fn lemma_measures(h: Seq<Ev>, cfg: SpecConfig, l: Life, q: Seq<Act>, o: Act, n: int, to: Addr, y: Pkt, now: u64, m: int)
++    requires
++        validated(h, q, to),
++        o is Opened,
++        0 < n <= o->Opened_p.frames.len(),
++        o->Opened_p.frames[n - 1] matches SpecFrame::Ack(x) && find_pkt(pkts(h, q), o->Opened_p.kind, x.largest) == Some(y),
++        time_of(h, q.push(o)) == now,
++        0 <= now - y.time <= m,
++        within_rtt(rtt_acked(h, cfg, l, q, o, n - 1, to), m),
++    ensures
++        within_rtt(rtt_acked(h, cfg, l, q, o, n, to), m),
++{
++    lemma_no_confirm(h, q, cut_to(o, n), to);
++    let s = rtt_acked(h, cfg, l, q, o, n - 1, to);
++    let latest = (now - y.time) as u64;
++    assert forall|d: u64| within_rtt(#[trigger] rtt_update(s, latest, d, now), m) by {
++        lemma_update_within(s, latest, d, now, m);
++    }
++}
++
++#[verifier::spinoff_prover]
++proof fn lemma_heard_rtt(r: Run, n: int)
++    requires
++        heard(r),
++        0 <= n <= 2,
++    ensures
++        within_rtt(rtt_acked(hist(r), r.cfg, life(r), upto(r, 22), act(r, 22), n, r.from), slowest(r)),
++        sampled(rtt_acked(hist(r), r.cfg, life(r), upto(r, 22), act(r, 22), n, r.from), r.t2),
++    decreases n,
++{
++    let (h, l, q, o) = (hist(r), life(r), upto(r, 22), act(r, 22));
++    lemma_heard_is(r);
++    lemma_on_valid(r, 22);
++    lemma_on_rtt(r, 22);
++    lemma_rtt_low(r, 16);
++    lemma_sample_stays(r, 16);
++    lemma_sample_kept(h, r.cfg, l, q, o, n, r.from, r.t2);
++    if n == 1 {
++        lemma_heard_rtt(r, 0);
++        lemma_on_packets(r, 22);
++        lemma_boxes_found(r);
++        lemma_heard_when(r);
++        lemma_measures(h, r.cfg, l, q, o, 1, r.from, probe_pkt(r, 3), r.tried->0.t6, slowest(r));
++    } else {
++        lemma_measures_not(h, r.cfg, l, q, o, n, r.from);
++        if n == 2 {
++            lemma_heard_rtt(r, 1);
++        }
++    }
++}
++
++proof fn lemma_opens_at(h: Seq<Ev>, q: Seq<Act>, o: Act)
++    requires
++        q.len() > 0,
++        o is Opened,
++    ensures
++        time_of(h, q.push(o)) == time_of(h, q),
++{
++    assert(q.push(o).drop_last() =~= q);
++}
++
++proof fn lemma_heard_when(r: Run)
++    requires
++        good_run(r),
++        hears(r),
++    ensures
++        time_of(hist(r), upto(r, 22).push(act(r, 22))) == r.tried->0.t6,
++{
++    lemma_heard_is(r);
++    lemma_on_when(r, 22);
++    lemma_opens_at(hist(r), upto(r, 22), act(r, 22));
++}
++
++// ---------------------------------------------------------------------------------------------------------------------
++// What the ACK decides
++// ---------------------------------------------------------------------------------------------------------------------
++
++/// The ACK is news: the third packet was in flight.
++/// The first frame acknowledges packet `x`, sent and in flight; a second one is no ACK.
++proof fn lemma_news_of(h: Seq<Ev>, cfg: SpecConfig, l: Life, q: Seq<Act>, o: Act, i: int, x: Pkt)
++    requires
++        o is Opened && o->Opened_p.frames.len() == 2,
++        0 <= i < pkts(h, q).len() && pkts(h, q)[i] == x && x.counts,
++        names_pkt(o->Opened_p.frames[0], o->Opened_p.kind, x),
++        !is_acked(q, x.k, x.pn) && !is_lost(q, x.k, x.pn),
++    ensures
++        news(h, cfg, l, q, o, 0),
++        fate(h, cfg, l, q, o, 2, x) == Some(false),
++{
++    assert(fate(h, cfg, l, q, o, 0, x) is None);
++    assert(fate(h, cfg, l, q, o, 1, x) == Some(false));
++}
++
++/// ... and leaves packet `x` behind.
++proof fn lemma_left_by(h: Seq<Ev>, cfg: SpecConfig, l: Life, q: Seq<Act>, o: Act, x: Pkt, m: u64)
++    requires
++        o is Opened && o->Opened_p.frames.len() == 2,
++        x.k == o->Opened_p.kind && !names_pkt(o->Opened_p.frames[0], o->Opened_p.kind, x),
++        !is_acked(q, x.k, x.pn) && !is_lost(q, x.k, x.pn),
++        news(h, cfg, l, q, o, 0),
++        ({
++            let p = o->Opened_p;
++            top_of(top_named(frames_in(h, q), p.kind), top_named(frs(p.kind, p.pn, 0, arbitrary(), p.frames.take(1)), p.kind)) == Some(m)
++        }),
++        overtaken(x, Some(m), time_of(h, q.push(o)), loss_delay_spec(rtt_acked(h, cfg, l, q, o, 1, current_path(h, cfg, l, q)))),
++    ensures
++        fate(h, cfg, l, q, o, 2, x) == Some(true),
++{
++    assert(fate(h, cfg, l, q, o, 0, x) is None);
++    assert(fate(h, cfg, l, q, o, 1, x) == Some(true));
++}
++
++proof fn lemma_heard_news(r: Run)
++    requires
++        heard(r),
++    ensures
++        news(hist(r), r.cfg, life(r), upto(r, 22), act(r, 22), 0),
++        fate(hist(r), r.cfg, life(r), upto(r, 22), act(r, 22), 2, probe_pkt(r, 3)) == Some(false),
++{
++    lemma_heard_is(r);
++    lemma_on_packets(r, 22);
++    lemma_boxes_found(r);
++    lemma_on_marks(r, 22);
++    lemma_probe_sends(r);
++    lemma_one(3);
++    lemma_news_of(hist(r), r.cfg, life(r), upto(r, 22), act(r, 22), 5, probe_pkt(r, 3));
++}
++
++/// The largest packet acknowledged by then.
++proof fn lemma_heard_top(r: Run)
++    requires
++        good_run(r),
++        hears(r),
++    ensures
++        ({
++            let p = act(r, 22)->Opened_p;
++            top_of(top_named(frames_in(hist(r), upto(r, 22)), p.kind), top_named(frs(p.kind, p.pn, 0, arbitrary(), p.frames.take(1)), p.kind)) == Some(3u64)
++        }),
++{
++    lemma_heard_is(r);
++    let p = act(r, 22)->Opened_p;
++    lemma_on_got(r, 22);
++    lemma_top(r, 13);
++    assert(got(r, 13) == got(r, 16));
++    lemma_top_one(p.kind, p.pn, p.frames, 3);
++}
++
++proof fn lemma_top_one(k: PacketKind, pn: u64, fs: Seq<SpecFrame>, n: u64)
++    requires
++        fs.len() > 0 && fs[0] == one(n),
++    ensures
++        top_named(frs(k, pn, 0, arbitrary(), fs.take(1)), k) == Some(n),
++{
++    let g = frs(k, pn, 0, arbitrary(), fs.take(1));
++    assert(g.len() == 1 && g.last().f == one(n) && g.last().k == k);
++    assert(top_named(g.drop_last(), k) is None);
++}
++
++/// It leaves a packet behind that was sent the loss delay ago.
++#[verifier::spinoff_prover]
++proof fn lemma_heard_lost(r: Run, x: Pkt)
++    requires
++        heard(r),
++        x.k is OneRtt && (x.pn == 1 || x.pn == 2),
++        x.time <= r.t4,
++    ensures
++        fate(hist(r), r.cfg, life(r), upto(r, 22), act(r, 22), 2, x) == Some(true),
++{
++    let (h, l, q, o) = (hist(r), life(r), upto(r, 22), act(r, 22));
++    lemma_heard_is(r);
++    lemma_heard_news(r);
++    lemma_heard_top(r);
++    lemma_heard_when(r);
++    lemma_on_marks(r, 22);
++    lemma_on_path(r, 22);
++    lemma_one(3);
++    lemma_heard_rtt(r, 1);
++    let d = loss_delay_spec(rtt_acked(h, r.cfg, l, q, o, 1, r.from));
++    assert(d <= 2 * slowest(r));
++    assert(x.time + d <= r.tried->0.t6);
++    lemma_left_by(h, r.cfg, l, q, o, x, 3);
++}
++
++/// After the ACK is opened.
++/// An act that decides a packet's fate, or counts it, sends and opens nothing.
++proof fn lemma_mark_step(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, to: Addr)
++    requires
++        a.len() > 0,
++        a.last() is Acked || a.last() is Lost || a.last() is Counted || a.last() is Persist,
++    ensures
++        pkts(h, a) == pkts(h, a.drop_last()),
++        frames_out(h, a) == frames_out(h, a.drop_last()),
++        tls(h, cfg, l, a) == tls(h, cfg, l, a.drop_last()),
++        gen_got(a) == gen_got(a.drop_last()) && gen_sent(a) == gen_sent(a.drop_last()),
++        !(a.last() is Persist) ==> rtt(h, cfg, l, a, to) == rtt(h, cfg, l, a.drop_last(), to),
++{
++    assert(pkts(h, a) =~= pkts(h, a.drop_last()));
++    assert(frames_out(h, a) =~= frames_out(h, a.drop_last()));
++}
++
++proof fn lemma_open_step(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, g: nat)
++    requires
++        a.len() > 0,
++        a.last() matches Act::Opened { gen, .. } && gen == g,
++        gen_got(a.drop_last()) == g,
++    ensures
++        pkts(h, a) == pkts(h, a.drop_last()),
++        frames_out(h, a) == frames_out(h, a.drop_last()),
++        tls(h, cfg, l, a) == tls(h, cfg, l, a.drop_last()),
++        gen_got(a) == g && gen_sent(a) == gen_sent(a.drop_last()),
++{
++    assert(pkts(h, a) =~= pkts(h, a.drop_last()));
++    assert(frames_out(h, a) =~= frames_out(h, a.drop_last()));
++}
++
++proof fn lemma_end_kind(r: Run, m: nat)
++    requires
++        hears(r),
++        23 <= m < 30,
++    ensures
++        act(r, m as int) is Acked || act(r, m as int) is Lost || act(r, m as int) is Counted || act(r, m as int) is Persist,
++        act(r, m as int) is Persist ==> m == 29,
++{
++    assert(act(r, m as int) == tried_act(r, m as int));
++}
++
++proof fn lemma_end(r: Run, n: nat)
++    requires
++        heard(r),
++        22 <= n <= 30,
++    ensures
++        pkts(hist(r), upto(r, n)) == boxes(r, 22),
++        frames_out(hist(r), upto(r, n)) == outs(r, 22),
++        tls(hist(r), r.cfg, life(r), upto(r, n)) == tls(hist(r), r.cfg, life(r), upto(r, 16)),
++        gen_got(upto(r, n)) == late_gen(r) && gen_sent(upto(r, n)) == late_gen(r),
++        23 <= n <= 29 ==> rtt(hist(r), r.cfg, life(r), upto(r, n), r.from) == rtt_acked(hist(r), r.cfg, life(r), upto(r, 22), act(r, 22), 2, r.from),
++    decreases n,
++{
++    if n == 22 {
++        lemma_on_packets(r, 22);
++        lemma_on_sent(r, 22);
++        lemma_on_got(r, 22);
++        lemma_on_counts(r, 22);
++    } else {
++        let m = (n - 1) as nat;
++        lemma_upto(r, m);
++        lemma_end(r, m);
++        if m == 22 {
++            lemma_heard_is(r);
++            lemma_open_step(hist(r), r.cfg, life(r), upto(r, n), late_gen(r));
++            lemma_rtt_opens(hist(r), r.cfg, life(r), upto(r, n), r.from);
++        } else {
++            lemma_end_kind(r, m);
++            lemma_mark_step(hist(r), r.cfg, life(r), upto(r, n), r.from);
++        }
++    }
++}
++
++/// What the ACK decided is what the last packet opened did.
++proof fn lemma_end_fated(r: Run, n: nat, x: Pkt)
++    requires
++        heard(r),
++        23 <= n <= 29,
++    ensures
++        fated(hist(r), r.cfg, life(r), upto(r, n), x) == fate(hist(r), r.cfg, life(r), upto(r, 22), act(r, 22), 2, x),
++{
++    lemma_heard_is(r);
++    lemma_on_acts(r, n);
++    lemma_take(r, 22, n);
++    assert(upto(r, n)[22] == act(r, 22));
++    lemma_fated_since(hist(r), r.cfg, life(r), upto(r, n), 23, x);
++}
++
++/// A loss that the last packet's ACK decided.
++proof fn lemma_lost_by(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, k: PacketKind, pn: u64, x: Pkt)
++    requires
++        a.len() > 0 && !(a.last() is Gone),
++        find_pkt(pkts(h, a), k, pn) == Some(x),
++        x.counts && outstanding(h, cfg, l, a, x),
++        fated(h, cfg, l, a, x) == Some(true),
++    ensures
++        act_fine(h, cfg, l, a, Act::Lost { k, pn }),
++{
++    reveal(act_fine);
++}
++
++/// The ACK is taken: of what was sent again, then the two losses, then the three counted.
++#[verifier::spinoff_prover]
++proof fn lemma_end_act(r: Run, n: nat)
++    requires
++        heard(r),
++        23 <= n <= 28,
++    ensures
++        act_fine(hist(r), r.cfg, life(r), upto(r, n), act(r, n as int)),
++{
++    let (h, l, a, k) = (hist(r), life(r), upto(r, n), PacketKind::OneRtt);
++    let (x1, x2, x3) = (pkt_of(r.t3, r.from, o_resp(r)), probe_pkt(r, 2), probe_pkt(r, 3));
++    lemma_end(r, n);
++    lemma_boxes_found(r);
++    lemma_on_marks(r, n);
++    lemma_probe_sends(r);
++    lemma_on_acts(r, n);
++    assert(!(a.last() is Gone));
++    lemma_late_one(n);
++    if n == 23 {
++        lemma_heard_news(r);
++        lemma_end_fated(r, n, x3);
++        lemma_acked_step(h, r.cfg, l, a, k, 3, x3);
++    } else if n == 24 {
++        lemma_heard_lost(r, x1);
++        lemma_end_fated(r, n, x1);
++        lemma_lost_by(h, r.cfg, l, a, k, 1, x1);
++    } else if n == 25 {
++        lemma_heard_lost(r, x2);
++        lemma_end_fated(r, n, x2);
++        lemma_lost_by(h, r.cfg, l, a, k, 2, x2);
++    } else if n == 26 {
++        lemma_counted_step(h, r.cfg, l, a, k, 3, x3);
++    } else if n == 27 {
++        lemma_counted_step(h, r.cfg, l, a, k, 1, x1);
++    } else {
++        lemma_counted_step(h, r.cfg, l, a, k, 2, x2);
++    }
++}
++
++// ---------------------------------------------------------------------------------------------------------------------
++// Persistent congestion
++// ---------------------------------------------------------------------------------------------------------------------
++
++/// No packet left before its address was confirmed: the first address is the handshake's.
++proof fn lemma_end_fresh(r: Run, x: Pkt)
++    requires
++        good_run(r),
++        probes_on(r),
++        x.to == r.from,
++    ensures
++        !too_old(hist(r), upto(r, 29), x),
++{
++    let (h, a) = (hist(r), upto(r, 29));
++    lemma_on_acts(r, 29);
++    assert forall|n: int| 0 <= n <= a.len() implies !#[trigger] confirms(h, a.take(n), x.to) by {
++        if n > 0 && a.take(n).last() is Opened {
++            assert(a.take(n).last() == a[n - 1]);
++            assert(a.take(n).drop_last() =~= upto(r, (n - 1) as nat));
++            if n - 1 >= 5 {
++                lemma_on_valid(r, (n - 1) as nat);
++            }
++        }
++    }
++}
++
++/// The two lost packets lie further apart than the duration asks, whatever the round trip measured.
++proof fn lemma_end_long(r: Run)
++    requires
++        heard(r),
++    ensures
++        ({
++            let (h, l, a) = (hist(r), life(r), upto(r, 29));
++            let e = rtt(h, r.cfg, l, a, r.from);
++            &&& e.first_sample_time == Some(r.t2)
++            &&& r.t4 - r.t3 > pc_duration(e, their_mad(tls(h, r.cfg, l, a).1))
++        }),
++{
++    let (h, l, a) = (hist(r), life(r), upto(r, 29));
++    lemma_end(r, 29);
++    lemma_heard_rtt(r, 2);
++    lemma_limits_theirs(r, 16);
++    let mad = their_mad(tls(h, r.cfg, l, a).1);
++    let e = rtt(h, r.cfg, l, a, r.from);
++    lemma_base_low(e, mad, slowest(r));
++    assert(rtt_base(e, mad, PacketKind::OneRtt) <= period(r));
++}
++
++#[verifier::spinoff_prover]
++proof fn lemma_end_persistent(r: Run)
++    requires
++        heard(r),
++    ensures
++        persistent_loss(hist(r), r.cfg, life(r), upto(r, 29), r.from, 3, 4),
++        persist_new(hist(r), upto(r, 29), r.from, 3, 4),
++{
++    let (h, l, a) = (hist(r), life(r), upto(r, 29));
++    lemma_end(r, 29);
++    lemma_boxes_found(r);
++    lemma_on_marks(r, 29);
++    lemma_on_acts(r, 29);
++    lemma_probe_sends(r);
++    lemma_end_long(r);
++    lemma_end_fresh(r, boxes(r, 22)[3]);
++    let xs = pkts(h, a);
++    assert forall|m: int| 3 <= m <= 4 implies !is_acked(a, (#[trigger] xs[m]).k, xs[m].pn) by {
++        assert(m == 3 || m == 4);
++    }
++}
++
++proof fn lemma_persist_step(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, to: Addr, i: int, j: int)
++    requires
++        a.len() > 0 && !(a.last() is Gone),
++        persistent_loss(h, cfg, l, a, to, i, j) && persist_new(h, a, to, i, j),
++    ensures
++        act_fine(h, cfg, l, a, Act::Persist { to }),
++{
++    assert(persistent_loss(h, cfg, l, a, to, i, j) && persist_new(h, a, to, i, j));
++    assert(lasts_anew(h, cfg, l, a, to));
++    reveal(act_fine);
++}
++
++proof fn lemma_persist_is(r: Run)
++    requires
++        hears(r),
++    ensures
++        act(r, 29) == (Act::Persist { to: r.from }),
++{
++    assert(act(r, 29) == tried_act(r, 29));
++}
++
++proof fn lemma_persist_act(r: Run)
++    requires
++        heard(r),
++    ensures
++        act_fine(hist(r), r.cfg, life(r), upto(r, 29), act(r, 29)),
++{
++    lemma_end_persistent(r);
++    lemma_on_acts(r, 29);
++    lemma_persist_is(r);
++    assert(!(upto(r, 29).last() is Gone));
++    lemma_persist_step(hist(r), r.cfg, life(r), upto(r, 29), r.from, 3, 4);
++}
++
++// ---------------------------------------------------------------------------------------------------------------------
++// The whole
++// ---------------------------------------------------------------------------------------------------------------------
++
++/// The acts from the first timeout on.
++pub proof fn lemma_tried_act(r: Run, i: nat)
++    requires
++        16 <= i < ends(r),
++        good_run(r),
++        bytes_good(r),
++        probes_on(r),
++        waited(r),
++    ensures
++        act_fine(hist(r), r.cfg, life(r), upto(r, i), act(r, i as int)),
++{
++    if i == 16 {
++        lemma_first_act(r);
++    } else if i == 17 {
++        lemma_probe_act(r, 17, 2);
++    } else if i == 18 || i == 21 {
++        lemma_late_tick(r, i);
++    } else if i == 19 {
++        lemma_second_act(r);
++    } else if i == 20 {
++        lemma_probe_act(r, 20, 3);
++    } else if i == 22 {
++        lemma_late_open(r);
++    } else if i < 29 {
++        lemma_end_act(r, i);
++    } else {
++        lemma_persist_act(r);
++    }
++}
++
++/// All frames the run sends.
++pub proof fn lemma_tried_sent(r: Run)
++    requires
++        good_run(r),
++        probes_on(r),
++        waited(r),
++    ensures
++        frames_out(hist(r), life(r).acts) == outs(r, if hears(r) { 22 } else { 18 }),
++{
++    if hears(r) {
++        lemma_end(r, 30);
++    } else {
++        lemma_on_sent(r, 18);
++    }
++}
++
++/// The key generations of the whole run.
++pub proof fn lemma_tried_gens(r: Run)
++    requires
++        good_run(r),
++        probes_on(r),
++        waited(r),
++    ensures
++        gen_got(life(r).acts) == late_gen(r),
++        gen_sent(life(r).acts) == late_gen(r),
++{
++    if hears(r) {
++        lemma_end(r, 30);
++    } else {
++        lemma_on_counts(r, 18);
++    }
++}
++
++/// No CONNECTION_CLOSE goes.
++pub proof fn lemma_tried_open(r: Run, n: nat)
++    requires
++        good_run(r),
++        probes_on(r),
++        n == 17 || n == 20 && hears(r),
++    ensures
++        closed_by_us(hist(r), upto(r, n)) is None,
++{
++    lemma_on_open(r, n);
++}
++
++} // verus!
+diff --git a/crates/shell/src/critic/get/whole.rs b/crates/shell/src/critic/get/whole.rs
+index 3130c4506..2d90c34d9 100644
+--- a/crates/shell/src/critic/get/whole.rs
++++ b/crates/shell/src/critic/get/whole.rs
+@@ -22,6 +22,8 @@ use crate::critic::get::run::*;
+ #[cfg(verus_keep_ghost)]
+ use crate::critic::get::sends::*;
+ #[cfg(verus_keep_ghost)]
++use crate::critic::get::tried::*;
++#[cfg(verus_keep_ghost)]
+ use crate::critic::get::settles::*;
+ #[cfg(verus_keep_ghost)]
+ use crate::critic::hello::{lemma_alone, lemma_no_name, lemma_received_by_birth};
+@@ -46,19 +48,21 @@ verus! {
+ // Turns
+ // ---------------------------------------------------------------------------------------------------------------------
+ 
+-/// An act is one of the seventeen, or of the three more when the response goes again.
++/// An act is one of the seventeen, or of the three more when the response goes again, or of those from the first probe on.
+ proof fn lemma_each_all(r: Run, i: int)
+     requires
+         0 <= i < ends(r),
+     ensures
+         i == 0 || i == 1 || i == 2 || i == 3 || i == 4 || i == 5 || i == 6 || i == 7 || i == 8 || i == 9 || i == 10 || i == 11 || i == 12 || i
+-            == 13 || i == 14 || i == 15 || i == 16 || lossy(r) && (i == 17 || i == 18 || i == 19),
++            == 13 || i == 14 || i == 15 || i == 16 || lossy(r) && (i == 17 || i == 18 || i == 19) || probes_on(r) && i == 17 || hears(r) && (i
++            == 18 || i == 19 || i == 20 || i == 21 || i == 22 || i == 23 || i == 24 || i == 25 || i == 26 || i == 27 || i == 28 || i == 29),
+ {
+ }
+ 
+ pub proof fn lemma_until_one(r: Run, at: int, n: nat)
+     requires
+-        at == 5 + z(r) && n == 3 || at == 9 + z(r) && n == 7 || at == 13 + z(r) && n == 15,
++        at == 5 + z(r) && n == 3 || at == 9 + z(r) && n == 7 || at == 13 + z(r) && n == 15 || hears(r) && (at == 16 + z(r) && n == 18 || at
++            == 19 + z(r) && n == 21),
+     ensures
+         until_tick(life(r), at) == Some(upto(r, n)),
+ {
+@@ -73,6 +77,7 @@ pub proof fn lemma_until_one(r: Run, at: int, n: nat)
+ pub proof fn lemma_until_none(r: Run, at: int)
+     requires
+         at != 5 + z(r) && at != 9 + z(r) && at != 13 + z(r),
++        hears(r) ==> at != 16 + z(r) && at != 19 + z(r),
+     ensures
+         until_tick(life(r), at) is None,
+ {
+@@ -109,6 +114,7 @@ proof fn lemma_one_clock(r: Run)
+         roomy_run(r),
+         !r.short,
+         bytes_good(r),
++        waited(r),
+     ensures
+         one_clock(hist(r)),
+ {
+@@ -117,11 +123,14 @@ proof fn lemma_one_clock(r: Run)
+     reveal(led);
+     lemma_event(r);
+     lemma_turns(r);
++    if hears(r) {
++        lemma_late_turns(r);
++    }
+     assert forall|at: int| 0 <= at < h.len() implies #[trigger] clock_ok(h, at) by {
+         assert(h[at] == event(r, at));
+         let i = at - z(r);
+         assert(0 <= at <= z(r) || i == 1 || i == 2 || i == 3 || i == 4 || i == 5 || i == 6 || i == 7 || i == 8 || i == 9 || i == 10 || i == 11
+-            || i == 12 || i == 13 || i == 14 || i == 15);
++            || i == 12 || i == 13 || i == 14 || i == 15 || hears(r) && (i == 16 || i == 17 || i == 18 || i == 19 || i == 20 || i == 21));
+     }
+ }
+ 
+@@ -140,10 +149,13 @@ pub proof fn lemma_kinds(r: Run)
+     requires
+         !r.short,
+     ensures
+-        forall|at: int| 0 <= at < 16 + z(r) && #[trigger] hist(r)[at] is Clock ==> at == 1 || at == 1 + z(r) || at == 5 + z(r) || at == 9 + z(r) || at == 13 + z(r),
+-        forall|at: int| 0 <= at < 16 + z(r) && #[trigger] hist(r)[at] is Recv ==> at == 3 || at == 3 + z(r) || at == 7 + z(r) || at == 11 + z(r) || at == 15 + z(r) && !lossy(r),
+-        forall|at: int| 0 <= at < 16 + z(r) && #[trigger] hist(r)[at] is Sent ==> at == 4 || at == 4 + z(r) || at == 8 + z(r) || at == 12 + z(r) || at == 15 + z(r) && lossy(r),
+-        forall|at: int| 0 <= at < 16 + z(r) ==> ((#[trigger] hist(r)[at]) matches Ev::Clock { slept, .. } ==> slept is None || at == 13 + z(r) && slept == Some(Some(nap(r)))),
++        forall|at: int| 0 <= at < hist(r).len() && #[trigger] hist(r)[at] is Clock ==> at == 1 || at == 1 + z(r) || at == 5 + z(r) || at == 9 + z(r) || at == 13 + z(r)
++            || hears(r) && (at == 16 + z(r) || at == 19 + z(r)),
++        forall|at: int| 0 <= at < hist(r).len() && #[trigger] hist(r)[at] is Recv ==> at == 3 || at == 3 + z(r) || at == 7 + z(r) || at == 11 + z(r) || at == 15 + z(r)
++            && !lossy(r) && !probes_on(r) || at == 21 + z(r) && hears(r),
++        forall|at: int| 0 <= at < hist(r).len() && #[trigger] hist(r)[at] is Sent ==> at == 4 || at == 4 + z(r) || at == 8 + z(r) || at == 12 + z(r) || at == 15 + z(r) && (
++        lossy(r) || probes_on(r)) || at == 18 + z(r) && hears(r),
++        forall|at: int| 0 <= at < hist(r).len() ==> ((#[trigger] hist(r)[at]) matches Ev::Clock { slept, .. } ==> slept is None || at == 13 + z(r) && slept == Some(Some(nap(r)))),
+ {
+     lemma_event(r);
+ }
+@@ -174,6 +186,7 @@ proof fn lemma_goaways(r: Run)
+ proof fn lemma_one_spare(r: Run)
+     requires
+         good_run(r),
++        waited(r),
+     ensures
+         ({
+             let s = frames_out(hist(r), life(r).acts);
+@@ -183,12 +196,14 @@ proof fn lemma_one_spare(r: Run)
+ {
+     if lossy(r) {
+         lemma_all_sent(r);
++    } else if probes_on(r) {
++        lemma_tried_sent(r);
+     } else {
+         lemma_sent(r, 17);
+     }
+     let s = frames_out(hist(r), life(r).acts);
+     assert forall|i: int| 0 <= i < s.len() implies ((#[trigger] s[i]).f is NewConnectionId ==> s[i].f == spare(r)) by {
+-        assert(i == 0 || i == 1 || i == 2 || i == 3 || i == 4 || i == 5 || i == 6 || i == 7 || i == 8);
++        assert(i == 0 || i == 1 || i == 2 || i == 3 || i == 4 || i == 5 || i == 6 || i == 7 || i == 8 || i == 9);
+     }
+ }
+ 
+@@ -196,6 +211,7 @@ proof fn lemma_tokens(r: Run)
+     requires
+         good_run(r),
+         bytes_good(r),
++        waited(r),
+     ensures
+         tokens_fine(hist(r), r.cfg, life(r)),
+ {
+@@ -206,8 +222,8 @@ proof fn lemma_tokens(r: Run)
+     let s = frames_out(h, life(r).acts);
+     lemma_one_spare(r);
+     assert(cand_off(0) == 0 && cand_off(1) == 24);
+-    crate::critic::hello::lemma_drawn_two(h, 16 + z(r), Use::Id, r.pool1, 2 + z(r), 0);
+-    crate::critic::hello::lemma_drawn_two(h, 16 + z(r), Use::Id, r.pool1, 2 + z(r), 24);
++    crate::critic::hello::lemma_drawn_two(h, span(r) + z(r), Use::Id, r.pool1, 2 + z(r), 0);
++    crate::critic::hello::lemma_drawn_two(h, span(r) + z(r), Use::Id, r.pool1, 2 + z(r), 24);
+     let l = life(r);
+     let (c0, c1, key) = (our_cid(r), spare_cid(r), r.cfg.reset_key);
+     let (w0, w1): ((int, int), (int, int)) = ((2 + z(r), crate::io::RAND_POOL as int), (2 + z(r), crate::io::RAND_POOL + 24));
+@@ -253,6 +269,8 @@ proof fn lemma_one_act(r: Run, i: nat)
+         lemma_first_open(r);
+     } else if i >= 16 && lossy(r) {
+         lemma_lost_act(r, i);
++    } else if i >= 16 && probes_on(r) {
++        lemma_tried_act(r, i);
+     } else if i == 16 && r.idle {
+         lemma_gone_act(r);
+     } else if opening(i) {
+@@ -283,12 +301,16 @@ proof fn lemma_ticks(r: Run)
+     ensures
+         forall|i: int, j: int| 0 <= i < j < ends(r) ==> ((#[trigger] life(r).acts[i]) matches Act::Tick { at } ==> ((#[trigger] life(r).acts[j]) matches
+             Act::Tick { at: b } ==> at < b)),
+-        forall|at: int| 3 + z(r) < at < 16 + z(r) && #[trigger] hist(r)[at] is Clock ==> until_tick(life(r), at) is Some,
++        forall|at: int| 3 + z(r) < at < hist(r).len() && #[trigger] hist(r)[at] is Clock ==> until_tick(life(r), at) is Some,
+ {
+     lemma_kinds(r);
+     lemma_until_one(r, 5 + z(r), 3);
+     lemma_until_one(r, 9 + z(r), 7);
+     lemma_until_one(r, 13 + z(r), 15);
++    if hears(r) {
++        lemma_until_one(r, 16 + z(r), 18);
++        lemma_until_one(r, 19 + z(r), 21);
++    }
+     assert forall|i: int, j: int| 0 <= i < j < ends(r) implies ((#[trigger] life(r).acts[i]) matches Act::Tick { at } ==> ((#[trigger] life(r).acts[j]) matches
+         Act::Tick { at: b } ==> at < b)) by {
+         lemma_each_all(r, i);
+@@ -1024,6 +1046,107 @@ proof fn lemma_good_turns(r: Run)
+     assert(life(r).acts[0] == act(r, 0));
+ }
+ 
++/// The last act that sends anything, or is the client's close; no CONNECTION_CLOSE went before it.
++spec fn last_out(r: Run) -> nat {
++    if lossy(r) {
++        19
++    } else if hears(r) {
++        20
++    } else if probes_on(r) {
++        17
++    } else {
++        16
++    }
++}
++
++proof fn lemma_last_open(r: Run)
++    requires
++        good_run(r),
++        waited(r),
++    ensures
++        closed_by_us(hist(r), upto(r, last_out(r))) is None,
++{
++    if lossy(r) {
++        crate::critic::get::lost::lemma_tail_open(r);
++    } else if probes_on(r) {
++        lemma_tried_open(r, last_out(r));
++    } else {
++        crate::critic::get::state::lemma_still_open(r, 16);
++    }
++}
++
++/// The server sends no CONNECTION_CLOSE.
++proof fn lemma_never_closes(r: Run)
++    requires
++        good_run(r),
++        waited(r),
++    ensures
++        close_last(life(r)),
++        closes_first(hist(r), r.cfg, life(r)),
++        crate::critic::first::none_piled(hist(r), r.cfg, life(r)),
++{
++    let (h, l, n) = (hist(r), life(r), last_out(r));
++    lemma_last_open(r);
++    assert(l.acts.take(n as int) =~= upto(r, n));
++    assert(l.acts[n as int] == act(r, n as int));
++    assert forall|i: int| n < i < l.acts.len() implies !(#[trigger] l.acts[i] is Sent) by {
++        lemma_each_all(r, i);
++    }
++    crate::critic::shut::lemma_open_last(h, l, n as int);
++    if l.acts[n as int] is Sent {
++        let ps = l.acts[n as int]->Sent_ps;
++        assert(ps == just(o_again(r)) || ps == just(o_third(r)));
++        assert forall|m: int, x: int| 0 <= m < ps.len() && 0 <= x < ps[m].frames.len() implies !(#[trigger] ps[m].frames[x] is ConnectionClose) by {
++            assert(m == 0 && x == 0);
++        }
++    }
++    crate::critic::first::lemma_open_first(h, r.cfg, l, n as int);
++}
++
++/// The client's late ACK is taken up by the connection, whose ID it names.
++proof fn lemma_late_received(r: Run, ls: Seq<Life>)
++    requires
++        good_run(r),
++        bytes_good(r),
++        hears(r),
++        waited(r),
++        ls.len() == 1 && ls[0] == life(r),
++    ensures
++        received_fine(hist(r), r.cfg, ls, 21 + z(r)),
++{
++    let (h, l, at) = (hist(r), life(r), 21 + z(r));
++    lemma_late_turns(r);
++    lemma_until_one(r, 19 + z(r), 21);
++    lemma_late_last(r);
++    lemma_late_seen(r);
++    assert(upto(r, 22) =~= upto(r, 21).push(Act::Tick { at: 19 + z(r) }));
++    assert(upto(r, 30)[22] == act(r, 22));
++    lemma_taken(h, r.cfg, l, upto(r, 22), upto(r, 30), at);
++    lemma_takes_it(h, r.cfg, l, at, upto(r, 21));
++    lemma_late_named(r);
++    lemma_late_heading(r);
++    lemma_no_name(h, r.cfg, ls, at);
++    lemma_not_gone(r, at);
++    lemma_names_is(h, r.cfg, l, at, upto(r, 21), our_cid(r));
++    crate::critic::get::opens::lemma_issued_first(r);
++    lemma_begun(r);
++    lemma_known_is(h, r.cfg, ls, at, our_cid(r));
++    lemma_received_is(h, r.cfg, ls, at);
++}
++
++/// Its turn is the last.
++proof fn lemma_late_last(r: Run)
++    requires
++        hears(r),
++        !r.short,
++    ensures
++        in_turn(hist(r), life(r), 21 + z(r)) == upto(r, 30),
++{
++    lemma_event(r);
++    assert(next_clock(hist(r), 21 + z(r)) == 22 + z(r));
++    lemma_until_none(r, 22 + z(r));
++}
++
+ /// The whole run, on the wire and in between.
+ pub proof fn lemma_good_get(r: Run)
+     requires
+@@ -1048,36 +1171,16 @@ pub proof fn lemma_good_get(r: Run)
+     lemma_received(r, ls, 8, 15);
+     if r.idle {
+         lemma_stray(r, ls);
+-    } else if !r.lost {
++    } else if closes(r) {
+         lemma_received(r, ls, 16, 17);
++    } else if hears(r) {
++        lemma_late_received(r, ls);
+     }
+     assert(takes(l.acts[2], 4 + z(r)) && takes(l.acts[6], 8 + z(r)) && takes(l.acts[13], 12 + z(r)));
+     assert(lossy(r) ==> takes(l.acts[19], 15 + z(r)));
+-    assert(close_last(l)) by {
+-        let n: nat = if lossy(r) { 19 } else { 16 };
+-        if lossy(r) {
+-            crate::critic::get::lost::lemma_tail_open(r);
+-        } else {
+-            crate::critic::get::state::lemma_still_open(r, 16);
+-        }
+-        assert(l.acts.take(n as int) =~= upto(r, n));
+-        crate::critic::shut::lemma_open_last(h, l, n as int);
+-    }
+-    assert(closes_first(h, r.cfg, l) && crate::critic::first::none_piled(h, r.cfg, l)) by {
+-        let n: nat = if lossy(r) { 19 } else { 16 };
+-        if lossy(r) {
+-            crate::critic::get::lost::lemma_tail_open(r);
+-            let ps = l.acts[19]->Sent_ps;
+-            assert(ps == just(o_again(r)));
+-            assert forall|m: int, x: int| 0 <= m < ps.len() && 0 <= x < ps[m].frames.len() implies !(#[trigger] ps[m].frames[x] is ConnectionClose) by {
+-                assert(m == 0 && x == 0);
+-            }
+-        } else {
+-            crate::critic::get::state::lemma_still_open(r, 16);
+-        }
+-        assert(l.acts.take(n as int) =~= upto(r, n));
+-        crate::critic::first::lemma_open_first(h, r.cfg, l, n as int);
+-    }
++    assert(probes_on(r) ==> takes(l.acts[17], 15 + z(r)));
++    assert(hears(r) ==> takes(l.acts[20], 18 + z(r)));
++    lemma_never_closes(r);
+     if r.asked is Some {
+         crate::critic::get::asked::lemma_asked(r, ls);
+     }
+diff --git a/crates/shell/src/critic/mod.rs b/crates/shell/src/critic/mod.rs
+index eac0add06..f7c916d91 100644
+--- a/crates/shell/src/critic/mod.rs
++++ b/crates/shell/src/critic/mod.rs
+@@ -170,6 +170,18 @@ pub proof fn lemma_open_findings(
+             == quic::protect::rfc_protect_g(get::run::o_again(r), get::run::late_keys(r).tx, r.upd) {
+             get::built::lemma_good_get_resent(r);
+         }
++        if get::run::probes_on(r) && r.w4 == quic::protect::rfc_protect_g(get::run::o_again(r), get::run::late_keys(r).tx, r.upd) {
++            if r.tried->0.first && r.t3 + get::tried::period(r) <= r.t4 {
++                get::built::lemma_good_get_probed(r);
++            }
++            if get::run::hears(r) && get::tried::spread(r) && r.tried->0.w5 == quic::protect::rfc_protect_g(
++                get::run::o_third(r),
++                get::run::late_keys(r).tx,
++                r.upd,
++            ) {
++                get::built::lemma_good_get_persistent(r);
++            }
++        }
+     }
+     if get::run::roomy_run(r) && get::run::tls_good(r) && get::run::events_good(r) && !r.short && r.req == get::http::get_bytes() && r.resp
+         == get::http::page_bytes() && loader::load::names::covers(cert_names(r.cfg), seq![0x61u8]) && get::built::sized(r) && get::built::wired_up(r) && get::lost::waited(r) {
+diff --git a/crates/shell/src/critic/slept.rs b/crates/shell/src/critic/slept.rs
+index d6c756542..4c1bb0b01 100644
+--- a/crates/shell/src/critic/slept.rs
++++ b/crates/shell/src/critic/slept.rs
+@@ -142,9 +142,9 @@ pub proof fn lemma_good_woken(r: Run)
+         good_run(r),
+     ensures
+         woken_by(hist(r), r.cfg, life(r)),
+-        !r.idle && !lossy(r) ==> read_at(hist(r), life(r), 13 + z(r), 15, Some(nap(r))) && works_on(life(r).acts, 15),
++        closes(r) ==> read_at(hist(r), life(r), 13 + z(r), 15, Some(nap(r))) && works_on(life(r).acts, 15),
+ {
+-    if !r.idle && !lossy(r) {
++    if closes(r) {
+         lemma_good_works_on(r);
+     }
+     let (h, l) = (hist(r), life(r));
+@@ -180,7 +180,7 @@ proof fn lemma_good_wakes(r: Run)
+ proof fn lemma_good_works_on(r: Run)
+     requires
+         good_run(r),
+-        !r.idle && !lossy(r),
++        closes(r),
+     ensures
+         read_at(hist(r), life(r), 13 + z(r), 15, Some(nap(r))),
+         works_on(life(r).acts, 15),
+-- 
+2.43.0
+
