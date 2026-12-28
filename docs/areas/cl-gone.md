@@ -27,20 +27,20 @@ Branch `phase-cl-gone`, on `phase-cl-acts2`.
 - **A close of ours after a packet that did not end it** (a shutdown): `took_last`, `closed_by_us`, not `ending(take s + 1)`. `lasted_at` proves it;
   `gone_took`'s other disjunct, `lasted_for`, bounds only the shortest period the packet's frames gave. `gone_lift` has to give `lasted_at` when the
   unit that ended the connection began after the packet (`last_word` with `v < n`, gone_kept.rs).
-- A close of ours to a client that had not proved its address, or after something else had ended the connection.
-- A close that really was held back from a client that had not proved its address. No drop is newly excluded yet. It needs `shut_unsaid`
-  (where the close is for a `may_close` error or a stop) and its `!close_fits`. Done for it:
-  - quic validates the path on a Handshake packet that also closes the connection (`conn/rx_gone.rs`, `validate_closed_b`; RFC 9000 §8.1),
-    so `close_fits`, which counts every Handshake packet opened, no longer says a close fits that quic holds
-    (docs/rca/2026-12-28-close-held-on-the-closing-handshake-packet.md).
-  - `amps_low::slot_low` bounds what path 0 counts from below in Closing views too.
-  - `amps_named::lemma_named_counted`: from a life's first address, `bytes_from` is at most what the server gave it (`recv_by`).
-    `amps_named::lemma_from_counted`: so at most what path 0 counts. Neither has a caller yet (`scripts/proof-callers.sh` says so).
-  Still needed, neither written:
-  - quic: a Closing connection that has not sent its close has no room for one (`sent + CLOSE_DATAGRAM_MAX > 3 * received` on path 0). A
-    datagram received after the last transmit restores room, so the shell also has to know that a transmit was asked for since.
-  - shell: what path 0 counts as sent is at most `master::bytes_to` for that address (the twin of `amps_low`, for sends).
-  - For `unproved` to mean "no Handshake packet at all", `api_spec/held.rs`'s `hs_logged` has to cover the closing packet too.
+- A close of ours after something else had ended the connection.
+- A close held back from a client that had not proved its address. **Proved**: `gone_held::lemma_gone_held` (premises as
+  `gone_tls::lemma_gone_tls`, with `gone_took`), excuse `gone_held::closed_held`: the packet of a `may_close` reason was the first of its datagram
+  and the last thing an open connection did, no datagram went since, nothing else had ended it, the address was never proved, the client sent
+  nothing after that datagram, and `ended_for >= kept_for` for that packet. It takes `shut_unsaid` or `lasted_at` or `waited_at`; that the close did
+  not fit is proved from the clock read that held it (`gone::holds_back`), `amps` (what the path counts as sent) and `amps_named` (as received).
+  Under it: quic validates the path on a Handshake packet that also closes the connection (`conn/rx_gone.rs`, `validate_closed_b`; RFC 9000 §8.1;
+  docs/rca/2026-12-28-close-held-on-the-closing-handshake-packet.md). `gone_excused` does not yet set `closed_held` aside: that is `gone_idle.rs`'s.
+  Still excused:
+  - a datagram of the client's came after the one with that packet, or the close was held back at first and sent later;
+  - a connection that took a probe, or sent anything, after the packet;
+  - a close that the server sent to a client that had not proved its address (`closed_by_server` asks `!unproved`);
+  - a close held back for a shutdown (`stop_told`) rather than a `may_close` reason;
+  - `ended_for` shorter than `kept_for` (a packet whose frames give a shorter period).
 - An end by a packet that came behind another of its datagram (needs `woven::whole_one` of cl-quits), or in the first datagram of all, or for what TLS made of it.
 - `told_retire`, a reset token, numbers used up, a path that failed. Read off the code, none of these proved:
   - a token datagram that ended nothing as a reset (`token_came` and `!was_reset`): the connection was not open, and §10.3.1 counts its draining period anew.

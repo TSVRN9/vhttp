@@ -1455,6 +1455,7 @@ mod crates/shell/src/lib.rs pub ids_count ;
 mod crates/shell/src/lib.rs pub sent_order ;
 mod crates/shell/src/lib.rs pub amps_low ;
 mod crates/shell/src/lib.rs pub amps_named ;
+mod crates/shell/src/lib.rs pub gone_held ;
 mod crates/shell/src/lib.rs pub attributed ;
 mod crates/shell/src/lib.rs pub backlog ;
 mod crates/shell/src/lib.rs pub blind ;
