@@ -45,3 +45,27 @@ Rulings:
   unserved only where its part of the pool is not four new IDs (`part_fresh`), which is such a repeat; a stopping server's step takes no datagram.
 
 Checked at 8ea373394: quick.sh (seed 0) on the changed modules and their direct users, cargo test, the gates, ct-check. Not run: seeds, whole crates.
+
+## Found on the way to the lift (not yet changed)
+
+Two places where `owes(.., NewId(n))` holds of a server that does all it may. Read off the statement and `LocalCids`, not shown by a run.
+
+1. **The lifetime cap.** `owes_id` asks `seqs_issued(kept_out).len() < ISSUE_CAP_LIFETIME`. An ID that the client retired, whose only
+   NEW_CONNECTION_ID was then declared lost, is in no kept packet: after sixteen issued the server owes one it may not issue. RFC 9000 §5.1.1:
+   "An endpoint MAY limit the total number of connection IDs issued for each connection". To take: the excuse is that a NEW_CONNECTION_ID numbered
+   `ISSUE_CAP_LIFETIME - 1` was sent, lost or not (IDs go up by one, so sixteen were issued). Needs of quic: each number below `next_seq` that waits
+   for no frame was sent, or `max_sent` is at least it.
+2. **A repeat within one turn's draw.** `id_draw_repeated` counts an ID "drawn before this turn's clock read". `issue_cids` also refuses a
+   candidate whose reset token one drawn in the same turn has (the shell's picks differ as IDs, `fresh_at`; tokens are a MAC, and no injectivity
+   is assumed). RFC 9000 §10.3.2: "The same stateless reset token MUST NOT be used for multiple connection IDs." To take: earlier places of the same
+   draw count too.
+
+## Plan of the rest
+
+- Done: quic says that a connection left short was refused a repeat (`conn_paths::v_short_refused`, on `on_timeout` and the completing
+  `on_handshake_complete`; `on_datagram` arms the redraw).
+- quic: no active number is one the client retired; the fact of (1).
+- shell: every ID in `LocalCids::ever` of a slot was drawn; so a refusal is `id_draw_repeated`.
+- shell, over the run: a slot open and short has its redraw armed, or a draw was refused since the client was last heard from.
+- shell, at a clock read: as `home_retires` for RETIRE_CONNECTION_ID (`set_held` puts each active ID with no frame waiting in a packet not lost),
+  then `NewId` into `master::lifted`, with the critic for the near case.
