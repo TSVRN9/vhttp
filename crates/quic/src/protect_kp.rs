@@ -323,8 +323,7 @@ fn unprotect_kp(
             unprotect_kp_err_in(b@, keys.deep_view(), opt_kp_view(*old(kp)), largest@).3,
         ),
         rl.1 < b.len() ==> old(bud).n() - final(bud).n() <= c_open_byte() * rl.1,
-{
-    hide(rfc_unprotect_at_kp);
+{    hide(rfc_unprotect_at_kp);
     hide(rfc_header);
     hide(at_kp_err_in);
     hide(unprotect_kp_err_in);
@@ -334,10 +333,7 @@ fn unprotect_kp(
     proof {
         lemma_header_bounds(b@);
     }
-    let (h, Ghost(wh)) = parse_header(b, LOCAL_CID_LEN);
-    proof {
-        bud.ask(header_used(b@, h));
-    }
+    let (h, Ghost(wh)) = parse_header(b, LOCAL_CID_LEN, Tracked(bud.lend()));
     // `c_header`: on the packet a long header ends, else on all of `b`
     if b.len() > 0 {
         let n = match &h {

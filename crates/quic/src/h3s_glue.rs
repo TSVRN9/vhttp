@@ -1060,18 +1060,14 @@ pub fn accept_conn<C: ConnApi>(
             && n as nat == accept_failed(d@, keys.deep_view()),
         r is None ==> accept_datagram_step(d@, path, now, rand@, *tp, keys.deep_view(), None),
         old(b).n() - final(b).n() <= x_open_datagram(d@.len()) + 2 * x_conn(d@.len() as nat),
-{
-    hide(rfc_open_datagram);
+{    hide(rfc_open_datagram);
     proof {
         reveal(accept_datagram_step);
         reveal(allowed_accept_err);
         lemma_conn_cost_values();
         lemma_open_header(d@.len());
     }
-    let (dcid, Ghost(w)) = initial_dcid(d);
-    proof {
-        b.ask(d@.len());
-    }
+    let (dcid, Ghost(w)) = initial_dcid(d, Tracked(b.lend()));
     // the header's parse, `c_header(d)`: `x_open_datagram(d)` holds it with the opening
     if d.len() > 0 {
         tick(Tracked(b), 24);

@@ -884,13 +884,13 @@ fn vn_part(d: &[u8], h: &Option<(Kind, usize, usize)>, Tracked(bud): Tracked<&mu
             && rfc_version_negotiation(d@) is Some),
         r matches Some(v) ==> rfc_version_negotiation(d@) == Some(v@),
         old(bud).n() - final(bud).n() <= c_vn(),
-{
-    match h {
+{    match h {
         Some((Kind::Unsupported, _, _)) => {
             tick(Tracked(bud), 2048);
-            let (r, Ghost(w)) = version_negotiation(d);
+            let (r, Ghost(w)) = version_negotiation(d, Tracked(bud.lend()));
             proof {
-                bud.ask(if w == 0 { 0 } else { m_vn() });
+                // the IDs' copies are counted; the packet
+                bud.ask(if w == 0 { 0 } else { (m_vn() - 512) as nat });
             }
             assert(w <= 2048);
             r

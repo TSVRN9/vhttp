@@ -4,6 +4,7 @@
 //! same three; quiche leaves the token to its application). The token does not bind the Retry's Source Connection ID, which
 //! quinn's does (`retry_token`).
 use vstd::prelude::*;
+use byteq::budget::Meter;
 use byteq::budget::Room;
 use byteq::room::zeros_in;
 
@@ -473,8 +474,9 @@ pub struct InitialParts {
 }
 
 /// `initial_of`. With the cost of the header's parse, which the caller ticks; it reports the buffers, `d.len()` bytes at most.
-pub fn initial_parts(d: &[u8]) -> (r: (Option<InitialParts>, Ghost<nat>))
+pub fn initial_parts(d: &[u8], Tracked(m): Tracked<&mut Meter>) -> (r: (Option<InitialParts>, Ghost<nat>))
     ensures
+        final(m).count() <= old(m).count() + d@.len(),
         match r.0 {
             Some(p) => initial_of(d@) == Some((p.dcid@, p.scid@, p.token@)) && p.dcid@.len() <= 20 && p.scid@.len() <= 20
                 && p.token@.len() <= d@.len(),
@@ -485,7 +487,7 @@ pub fn initial_parts(d: &[u8]) -> (r: (Option<InitialParts>, Ghost<nat>))
     proof {
         crate::protect::lemma_header_bounds(d@);
     }
-    let (h, w) = parse_long_header(d);
+    let (h, w) = parse_long_header(d, Tracked(m));
     match h {
         Some(Header::Long { ty: LongType::Initial, dcid, scid, token, .. }) => (Some(InitialParts { dcid, scid, token }), w),
         _ => (None, w),

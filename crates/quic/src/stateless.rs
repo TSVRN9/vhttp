@@ -8,6 +8,7 @@
 //! bytes the process draws at start and shares with nobody. So a reset ends a connection this
 //! process has dropped; after a restart the key is new and the old connections time out.
 use vstd::prelude::*;
+use byteq::budget::Meter;
 
 use crate::codes::*;
 use crate::header::*;
@@ -122,13 +123,16 @@ fn vn_packet(dcid: &[u8], scid: &[u8]) -> (out: Vec<u8>)
 /// The Version Negotiation packet answering `datagram`, if it warrants one, with its cost: the header's parse, the
 /// packet's buffer and its bytes, a constant for a header of an unsupported version. The caller ticks it and reports the
 /// buffers: the two IDs of at most 255 bytes and the packet of at most 521 (`m_vn`), and none when the cost is 0.
-pub fn version_negotiation(datagram: &[u8]) -> (r: (Option<Vec<u8>>, Ghost<nat>))
+pub fn version_negotiation(datagram: &[u8], Tracked(m): Tracked<&mut Meter>) -> (r: (Option<Vec<u8>>, Ghost<nat>))
     ensures
+        final(m).count() <= old(m).count() + datagram@.len(),
         r.0.deep_view() == rfc_version_negotiation(datagram@),
         r.0 matches Some(v) ==> v@.len() <= 521,
         rfc_long_header(datagram@) matches Some(SpecHeader::UnsupportedVersion { .. }) ==> r.1@ <= 1552
             && (r.0 is None ==> r.1@ == 0),
         r.1@ <= c_header(datagram@.len()) + 1040,
+        rfc_long_header(datagram@) matches Some(SpecHeader::UnsupportedVersion { .. }) ==> final(m).count() <= old(m).count() + 512,
+        datagram@.len() < MIN_INITIAL_DATAGRAM ==> final(m).count() == old(m).count(),
 {
     if datagram.len() < MIN_INITIAL_DATAGRAM {
         return (None, Ghost(0));
@@ -136,7 +140,7 @@ pub fn version_negotiation(datagram: &[u8]) -> (r: (Option<Vec<u8>>, Ghost<nat>)
     proof {
         lemma_header_bounds(datagram@);
     }
-    let (h, Ghost(w)) = parse_long_header(datagram);
+    let (h, Ghost(w)) = parse_long_header(datagram, Tracked(m));
     match h {
         Some(Header::UnsupportedVersion { version: _, dcid, scid }) => {
             proof {

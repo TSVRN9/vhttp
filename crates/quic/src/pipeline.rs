@@ -172,15 +172,11 @@ pub fn accept_datagram_b(
         // (`Connection::accept_b`). Excluded: the opened packets' parse and collection (Q22-Q25) and the rest of the
         // construction (`Connection::accept`'s tables): the cost sweep's sites (docs/rca/2026-11-12-cost-sweep.md, 9b4).
         old(bud).n() - final(bud).n() <= x_open_datagram(d@.len()) + c_pipe(d.len() as nat) + crate::conn::c_accept(),
-{
-    hide(rfc_open_datagram);
+{    hide(rfc_open_datagram);
     proof {
         lemma_open_header(d@.len());
     }
-    let (dcid, Ghost(w)) = initial_dcid(d);
-    proof {
-        bud.ask(d@.len());
-    }
+    let (dcid, Ghost(w)) = initial_dcid(d, Tracked(bud.lend()));
     // the header's parse, `c_header(d)`: `x_open_datagram(d)` holds it with the opening
     if d.len() > 0 {
         tick(Tracked(bud), 24);
@@ -349,8 +345,7 @@ pub fn refeed_one_rtt_b(
         old(bud).n() - final(bud).n() <= x_open_datagram(d@.len()) + c_pipe(d.len() as nat),
         d.len() > MAX_UDP_PAYLOAD ==> old(bud).n() - final(bud).n() <= 0,
         Connection::rs_left(*old(c), *final(c)),
-{
-    hide(rfc_open_datagram);
+{    hide(rfc_open_datagram);
     proof {
         Connection::lemma_crypto_kept_refl(*c);
         Connection::lemma_crypto_kept_g_refl(*c, 0);
@@ -373,10 +368,7 @@ pub fn refeed_one_rtt_b(
         lemma_open_header(d@.len());
         lemma_header_bounds(d@);
     }
-    let (h, Ghost(w)) = parse_header(d, LOCAL_CID_LEN);
-    proof {
-        bud.ask(header_used(d@, h));
-    }
+    let (h, Ghost(w)) = parse_header(d, LOCAL_CID_LEN, Tracked(bud.lend()));
     // the header's parse, `c_header(d)`: `x_open_datagram(d)` holds it with the opening
     if d.len() > 0 {
         tick(Tracked(bud), d.len() as u64 + 24);

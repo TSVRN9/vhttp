@@ -144,8 +144,7 @@ pub(crate) fn refeed_gate<C: ConnApi>(conn: &C, d: &[u8], Tracked(b): Tracked<&m
         },
         old(b).n() - final(b).n() <= 2 * x_conn(0),
         r.1@ <= c_header(d@.len()),
-{
-    if !conn.handshake_complete(Tracked(b)) {
+{    if !conn.handshake_complete(Tracked(b)) {
         return (None, Ghost(0));
     }
     let ph = conn.phase(Tracked(b));
@@ -155,10 +154,7 @@ pub(crate) fn refeed_gate<C: ConnApi>(conn: &C, d: &[u8], Tracked(b): Tracked<&m
     proof {
         lemma_header_bounds(d@);
     }
-    let r = parse_header(d, LOCAL_CID_LEN);
-    proof {
-        b.ask(header_used(d@, r.0));
-    }
+    let r = parse_header(d, LOCAL_CID_LEN, Tracked(b.lend()));
     r
 }
 

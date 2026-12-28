@@ -7,7 +7,7 @@
 //! does not grow, and how std grows one would be a new premise.
 #[cfg(verus_keep_ghost)]
 use crate::budget::{lemma_owed_up, owed};
-use crate::budget::{tick, Budget, Room};
+use crate::budget::{tick, Budget, Meter, Room};
 use crate::capvec::{CapVec, Elem};
 #[cfg(verus_keep_ghost)]
 use crate::capvec::{lemma_slot_bytes, slot_bytes};
@@ -91,6 +91,18 @@ pub fn to_vec_in(s: &[u8], Tracked(rm): Tracked<&mut Room>) -> (r: Vec<u8>)
 {
     proof {
         rm.take(s@.len());
+    }
+    vstd::slice::slice_to_vec(s)
+}
+
+/// A copy of `s`, counted on a lent `Meter`: for a parser, whose bytes are known only as it reads.
+pub fn copy_counted(s: &[u8], Tracked(m): Tracked<&mut Meter>) -> (r: Vec<u8>)
+    ensures
+        r@ == s@,
+        final(m).count() == old(m).count() + s@.len(),
+{
+    proof {
+        m.add(s@.len());
     }
     vstd::slice::slice_to_vec(s)
 }

@@ -970,8 +970,7 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
             ring_grew(old(self).v@.backlog, final(self).v@.backlog),
             old(b).n() - final(b).n() <= x_adm(d@.len() as nat) + x_open(d@.len() as nat),
             calls_capped::<S, R>() ==> final(b).asked() <= old(b).asked() + m_datagram(d@.len()),
-    {
-        hide(m_accept);
+    {        hide(m_accept);
         proof {
             lemma_drawn_refl(rnd@);
             lemma_od_fresh(d@, self.v@.route);
@@ -984,10 +983,7 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
         proof {
             lemma_dcid_room(d@.len());
         }
-        let (p, Ghost(w)) = initial_parts(d);
-        proof {
-            b.ask(d@.len());
-        }
+        let (p, Ghost(w)) = initial_parts(d, Tracked(b.lend()));
         // The header's parse, `c_header(d)`: out of the Retry's share of `x_adm`, or on a Retry out of `open_conn`'s `x_q`.
         tick(Tracked(b), d.len() as u64 + 24);
         assert(w <= d.len() + 24);

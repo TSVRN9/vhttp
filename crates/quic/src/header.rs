@@ -5,6 +5,8 @@
 #[allow(unused_imports)]
 use vest_lib::core::spec::*;
 use vstd::prelude::*;
+use byteq::budget::Meter;
+use byteq::room::copy_counted;
 use vstd::slice::{slice_subrange, slice_to_vec};
 use wire::varint::*;
 
@@ -649,13 +651,14 @@ pub proof fn theorem_short_header_roundtrip(
 // =============================================================================
 
 /// `b[from..from + len]` as a `Vec`, once `len` is known to fit.
-fn copy_range(b: &[u8], from: usize, len: usize) -> (r: Vec<u8>)
+fn copy_range(b: &[u8], from: usize, len: usize, Tracked(mt): Tracked<&mut Meter>) -> (r: Vec<u8>)
     requires
         from + len <= b.len(),
     ensures
+        final(mt).count() == old(mt).count() + len,
         r@ == b@.subrange(from as int, from + len),
 {
-    slice_to_vec(slice_subrange(b, from, from + len))
+    copy_counted(slice_subrange(b, from, from + len), Tracked(mt))
 }
 
 /// A header decoder's cost, `n` the bytes the header and its packet take (all of `b` when nothing says): two varints and
@@ -672,10 +675,11 @@ pub open spec fn header_used(b: Seq<u8>, r: Option<Header>) -> nat {
     }
 }
 
-/// `rfc_long_header`, with its cost. It takes no Budget: the caller ticks the cost and reports the buffers, copies of
-/// parts of the header that do not overlap, so of `header_used` bytes at most.
-pub fn parse_long_header(b: &[u8]) -> (r: (Option<Header>, Ghost<nat>))
+/// `rfc_long_header`, with its cost. It takes no Budget, so the caller ticks the cost; the buffers, copies of parts of
+/// the header that do not overlap, are counted on the lent `Meter`: `header_used` bytes at most.
+pub fn parse_long_header(b: &[u8], Tracked(mt): Tracked<&mut Meter>) -> (r: (Option<Header>, Ghost<nat>))
     ensures
+        final(mt).count() <= old(mt).count() + header_used(b@, r.0),
         match r.0 {
             Some(h) => rfc_long_header(b@) == Some(h@),
             None => rfc_long_header(b@) is None,
@@ -684,6 +688,7 @@ pub fn parse_long_header(b: &[u8]) -> (r: (Option<Header>, Ghost<nat>))
         b@.len() == 0 ==> r.1@ == 0,
         // two connection IDs of at most 255 bytes, however long the datagram
         r.0 matches Some(Header::UnsupportedVersion { .. }) ==> r.1@ <= 512,
+        rfc_long_header(b@) matches Some(SpecHeader::UnsupportedVersion { .. }) ==> final(mt).count() <= old(mt).count() + 512,
 {
     if b.len() < 6 || b[0] & 0x80 == 0 {
         return (None, Ghost(0));
@@ -703,8 +708,8 @@ pub fn parse_long_header(b: &[u8]) -> (r: (Option<Header>, Ghost<nat>))
         return (Some(
             Header::UnsupportedVersion {
                 version,
-                dcid: copy_range(b, 6, d),
-                scid: copy_range(b, 7 + d, s),
+                dcid: copy_range(b, 6, d, Tracked(mt)),
+                scid: copy_range(b, 7 + d, s, Tracked(mt)),
             },
         ), Ghost((d + 1 + s + 1) as nat));
     }
@@ -734,7 +739,7 @@ pub fn parse_long_header(b: &[u8]) -> (r: (Option<Header>, Ghost<nat>))
                 if tl > (b.len() - p - n) as u64 {
                     return (None, Ghost(w));
                 }
-                token = copy_range(b, p + n, tl as usize);
+                token = copy_range(b, p + n, tl as usize, Tracked(mt));
                 q = p + n + tl as usize;
                 proof {
                     wt = w + tl as nat + 1;
@@ -754,8 +759,8 @@ pub fn parse_long_header(b: &[u8]) -> (r: (Option<Header>, Ghost<nat>))
                 (Some(
                     Header::Long {
                         ty,
-                        dcid: copy_range(b, 6, d),
-                        scid: copy_range(b, 7 + d, s),
+                        dcid: copy_range(b, 6, d, Tracked(mt)),
+                        scid: copy_range(b, 7 + d, s, Tracked(mt)),
                         token,
                         pn_offset: q + m,
                         packet_end: q + m + len as usize,
@@ -768,8 +773,9 @@ pub fn parse_long_header(b: &[u8]) -> (r: (Option<Header>, Ghost<nat>))
 
 /// The Destination Connection ID of a client Initial: what the shell looks keys up by for
 /// `Route::NewInitial`. With the cost of the header's parse, which the caller ticks.
-pub fn initial_dcid(d: &[u8]) -> (r: (Option<Vec<u8>>, Ghost<nat>))
+pub fn initial_dcid(d: &[u8], Tracked(mt): Tracked<&mut Meter>) -> (r: (Option<Vec<u8>>, Ghost<nat>))
     ensures
+        final(mt).count() <= old(mt).count() + d@.len(),
         match r.0 {
             Some(c) => rfc_long_header(d@) matches Some(SpecHeader::Long { ty: LongType::Initial, dcid, .. })
                 && dcid == c@,
@@ -781,7 +787,7 @@ pub fn initial_dcid(d: &[u8]) -> (r: (Option<Vec<u8>>, Ghost<nat>))
     proof {
         crate::protect::lemma_header_bounds(d@);
     }
-    let (h, w) = parse_long_header(d);
+    let (h, w) = parse_long_header(d, Tracked(mt));
     match h {
         Some(Header::Long { ty: LongType::Initial, dcid, .. }) => (Some(dcid), w),
         _ => (None, w),
@@ -789,10 +795,11 @@ pub fn initial_dcid(d: &[u8]) -> (r: (Option<Vec<u8>>, Ghost<nat>))
 }
 
 /// `rfc_header`, with its cost.
-pub fn parse_header(b: &[u8], dcid_len: usize) -> (r: (Option<Header>, Ghost<nat>))
+pub fn parse_header(b: &[u8], dcid_len: usize, Tracked(mt): Tracked<&mut Meter>) -> (r: (Option<Header>, Ghost<nat>))
     requires
         1 <= dcid_len <= MAX_CID_LEN,
     ensures
+        final(mt).count() <= old(mt).count() + header_used(b@, r.0),
         match r.0 {
             Some(h) => rfc_header(b@, dcid_len as nat) == Some(h@),
             None => rfc_header(b@, dcid_len as nat) is None,
@@ -803,11 +810,11 @@ pub fn parse_header(b: &[u8], dcid_len: usize) -> (r: (Option<Header>, Ghost<nat
     if b.len() == 0 {
         (None, Ghost(0))
     } else if b[0] & 0x80 != 0 {
-        parse_long_header(b)
+        parse_long_header(b, Tracked(mt))
     } else if b.len() < MIN_SHORT_PACKET || b[0] & 0x40 == 0 {
         (None, Ghost(0))
     } else {
-        (Some(Header::Short { dcid: copy_range(b, 1, dcid_len), pn_offset: 1 + dcid_len }), Ghost(dcid_len as nat + 1))
+        (Some(Header::Short { dcid: copy_range(b, 1, dcid_len, Tracked(mt)), pn_offset: 1 + dcid_len }), Ghost(dcid_len as nat + 1))
     }
 }
 

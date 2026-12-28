@@ -5,6 +5,8 @@
 #[allow(unused_imports)]
 use vest_lib::core::spec::*;
 use vstd::prelude::*;
+use byteq::budget::Meter;
+use byteq::room::copy_counted;
 use vstd::slice::{slice_subrange, slice_to_vec};
 use wire::varint::*;
 
@@ -1314,10 +1316,11 @@ fn vint_at(b: &[u8], off: usize) -> (r: (Option<(u64, usize)>, Ghost<nat>))
 }
 
 /// A copy of the `len` bytes at offset `off`, made only once they are known to be present: its allocation and its bytes.
-fn bytes_at(b: &[u8], off: usize, len: u64) -> (r: (Option<(Vec<u8>, usize)>, Ghost<nat>))
+fn bytes_at(b: &[u8], off: usize, len: u64, Tracked(m): Tracked<&mut Meter>) -> (r: (Option<(Vec<u8>, usize)>, Ghost<nat>))
     requires
         off <= b.len(),
     ensures
+        final(m).count() == old(m).count() + match r.0 { Some(_) => len as nat, None => 0 },
         match r.0 {
             Some((v, q)) => rfc_bytes(b@, off as int, len as int) == Some((v@, q as int)) && off <= q
                 <= b.len() && q - off == len && r.1@ == len + 1,
@@ -1328,14 +1331,15 @@ fn bytes_at(b: &[u8], off: usize, len: u64) -> (r: (Option<(Vec<u8>, usize)>, Gh
         return (None, Ghost(0));
     }
     let q = off + len as usize;
-    (Some((slice_to_vec(slice_subrange(b, off, q)), q)), Ghost(len as nat + 1))
+    (Some((copy_counted(slice_subrange(b, off, q), Tracked(m)), q)), Ghost(len as nat + 1))
 }
 
-fn stream_data_at(b: &[u8], off: usize, offset: u64, len: u64) -> (r: (Option<(Vec<u8>, usize)>, Ghost<nat>))
+fn stream_data_at(b: &[u8], off: usize, offset: u64, len: u64, Tracked(m): Tracked<&mut Meter>) -> (r: (Option<(Vec<u8>, usize)>, Ghost<nat>))
     requires
         off <= b.len(),
         offset <= VARINT_MAX,
     ensures
+        final(m).count() == old(m).count() + match r.0 { Some(_) => len as nat, None => 0 },
         match r.0 {
             Some((v, q)) => rfc_stream_data(b@, off as int, offset, len as int) == Some(
                 (v@, q as int),
@@ -1346,7 +1350,7 @@ fn stream_data_at(b: &[u8], off: usize, offset: u64, len: u64) -> (r: (Option<(V
     if len > VARINT_MAX - offset {
         return (None, Ghost(0));
     }
-    bytes_at(b, off, len)
+    bytes_at(b, off, len, Tracked(m))
 }
 
 fn parse_reset_stream(b: &[u8]) -> (r: (Option<(Frame, usize)>, Ghost<nat>))
@@ -1403,8 +1407,9 @@ fn parse_two_varints(ty: u64, b: &[u8]) -> (r: (Option<(Frame, usize)>, Ghost<na
     (Some((f, q)), Ghost(w1 + w2))
 }
 
-fn parse_crypto(b: &[u8]) -> (r: (Option<(Frame, usize)>, Ghost<nat>))
+fn parse_crypto(b: &[u8], Tracked(m): Tracked<&mut Meter>) -> (r: (Option<(Frame, usize)>, Ghost<nat>))
     ensures
+        final(m).count() <= old(m).count() + taken(b@, r.0),
         match r.0 {
             Some((f, n)) => rfc_crypto(b@) == Some((f@, n as int)) && n <= b.len(),
             None => rfc_crypto(b@) is None,
@@ -1421,7 +1426,7 @@ fn parse_crypto(b: &[u8]) -> (r: (Option<(Frame, usize)>, Ghost<nat>))
         Some(x) => x,
         None => return (None, Ghost(w1 + w2)),
     };
-    let (x, Ghost(wd)) = stream_data_at(b, p2, offset, len);
+    let (x, Ghost(wd)) = stream_data_at(b, p2, offset, len, Tracked(m));
     let (data, q) = match x {
         Some(x) => x,
         None => return (None, Ghost(w1 + w2 + wd)),
@@ -1429,8 +1434,9 @@ fn parse_crypto(b: &[u8]) -> (r: (Option<(Frame, usize)>, Ghost<nat>))
     (Some((Frame::Crypto { offset, data }, q)), Ghost(w1 + w2 + wd))
 }
 
-fn parse_stream(ty: u64, b: &[u8]) -> (r: (Option<(Frame, usize)>, Ghost<nat>))
+fn parse_stream(ty: u64, b: &[u8], Tracked(m): Tracked<&mut Meter>) -> (r: (Option<(Frame, usize)>, Ghost<nat>))
     ensures
+        final(m).count() <= old(m).count() + taken(b@, r.0),
         match r.0 {
             Some((f, n)) => rfc_stream(ty, b@) == Some((f@, n as int)) && n <= b.len(),
             None => rfc_stream(ty, b@) is None,
@@ -1460,7 +1466,7 @@ fn parse_stream(ty: u64, b: &[u8]) -> (r: (Option<(Frame, usize)>, Ghost<nat>))
     } else {
         ((b.len() - p2) as u64, p2, Ghost(0))
     };
-    let (x, Ghost(wd)) = stream_data_at(b, p3, offset, len);
+    let (x, Ghost(wd)) = stream_data_at(b, p3, offset, len, Tracked(m));
     let (data, q) = match x {
         Some(x) => x,
         None => return (None, Ghost(w1 + w2 + w3 + wd)),
@@ -1497,8 +1503,9 @@ fn parse_one_varint(ty: u64, b: &[u8]) -> (r: (Option<(Frame, usize)>, Ghost<nat
     (Some((f, q)), Ghost(w))
 }
 
-fn parse_new_connection_id(b: &[u8]) -> (r: (Option<(Frame, usize)>, Ghost<nat>))
+fn parse_new_connection_id(b: &[u8], Tracked(m): Tracked<&mut Meter>) -> (r: (Option<(Frame, usize)>, Ghost<nat>))
     ensures
+        final(m).count() <= old(m).count() + taken(b@, r.0),
         match r.0 {
             Some((f, n)) => rfc_new_connection_id(b@) == Some((f@, n as int)) && n <= b.len(),
             None => rfc_new_connection_id(b@) is None,
@@ -1522,7 +1529,7 @@ fn parse_new_connection_id(b: &[u8]) -> (r: (Option<(Frame, usize)>, Ghost<nat>)
     if l < 1 || l as usize > MAX_CID_LEN || retire_prior_to > seq {
         return (None, Ghost(w1 + w2));
     }
-    let (x, Ghost(wc)) = bytes_at(b, p2 + 1, l as u64);
+    let (x, Ghost(wc)) = bytes_at(b, p2 + 1, l as u64, Tracked(m));
     let (cid, p3) = match x {
         Some(x) => x,
         None => return (None, Ghost(w1 + w2 + wc)),
@@ -1560,8 +1567,9 @@ fn parse_path(ty: u64, b: &[u8]) -> (r: (Option<(Frame, usize)>, Ghost<nat>))
     (Some((f, 8)), Ghost(8))
 }
 
-fn parse_close(ty: u64, b: &[u8]) -> (r: (Option<(Frame, usize)>, Ghost<nat>))
+fn parse_close(ty: u64, b: &[u8], Tracked(m): Tracked<&mut Meter>) -> (r: (Option<(Frame, usize)>, Ghost<nat>))
     ensures
+        final(m).count() <= old(m).count() + taken(b@, r.0),
         match r.0 {
             Some((f, n)) => rfc_close(ty, b@) == Some((f@, n as int)) && n <= b.len(),
             None => rfc_close(ty, b@) is None,
@@ -1588,7 +1596,7 @@ fn parse_close(ty: u64, b: &[u8]) -> (r: (Option<(Frame, usize)>, Ghost<nat>))
         Some(x) => x,
         None => return (None, Ghost(w1 + w2 + w3)),
     };
-    let (x, Ghost(wr)) = bytes_at(b, p3, len);
+    let (x, Ghost(wr)) = bytes_at(b, p3, len, Tracked(m));
     let (reason, q) = match x {
         Some(x) => x,
         None => return (None, Ghost(w1 + w2 + w3 + wr)),
@@ -1605,8 +1613,7 @@ fn parse_frame_fields(ty: u64, b: &[u8], Tracked(bud): Tracked<&mut Budget>) -> 
             None => rfc_frame_fields(ty, b@) is None,
         },
         r.1@ <= c_fields(used(r.0)),
-{
-    if ty == FRAME_PADDING {
+{    if ty == FRAME_PADDING {
         (Some((Frame::Padding, 0)), Ghost(0))
     } else if ty == FRAME_PING {
         (Some((Frame::Ping, 0)), Ghost(0))
@@ -1616,34 +1623,22 @@ fn parse_frame_fields(ty: u64, b: &[u8], Tracked(bud): Tracked<&mut Budget>) -> 
         == FRAME_STREAM_DATA_BLOCKED {
         parse_two_varints(ty, b)
     } else if ty == FRAME_CRYPTO {
-        let r = parse_crypto(b);
-        proof {
-            bud.ask(taken(b@, r.0));
-        }
+        let r = parse_crypto(b, Tracked(bud.lend()));
         r
     } else if FRAME_STREAM_MIN <= ty && ty <= FRAME_STREAM_MAX {
-        let r = parse_stream(ty, b);
-        proof {
-            bud.ask(taken(b@, r.0));
-        }
+        let r = parse_stream(ty, b, Tracked(bud.lend()));
         r
     } else if ty == FRAME_MAX_DATA || ty == FRAME_MAX_STREAMS_BIDI || ty == FRAME_MAX_STREAMS_UNI
         || ty == FRAME_DATA_BLOCKED || ty == FRAME_STREAMS_BLOCKED_BIDI || ty
         == FRAME_STREAMS_BLOCKED_UNI || ty == FRAME_RETIRE_CONNECTION_ID {
         parse_one_varint(ty, b)
     } else if ty == FRAME_NEW_CONNECTION_ID {
-        let r = parse_new_connection_id(b);
-        proof {
-            bud.ask(taken(b@, r.0));
-        }
+        let r = parse_new_connection_id(b, Tracked(bud.lend()));
         r
     } else if ty == FRAME_PATH_CHALLENGE || ty == FRAME_PATH_RESPONSE {
         parse_path(ty, b)
     } else if ty == FRAME_CONNECTION_CLOSE || ty == FRAME_CONNECTION_CLOSE_APP {
-        let r = parse_close(ty, b);
-        proof {
-            bud.ask(taken(b@, r.0));
-        }
+        let r = parse_close(ty, b, Tracked(bud.lend()));
         r
     } else {
         (None, Ghost(0))

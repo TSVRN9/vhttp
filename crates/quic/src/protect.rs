@@ -1902,8 +1902,7 @@ pub fn unprotect(b: &[u8], keys: &[Option<&KeyPair>; 3], largest: &[Option<u64>;
             &&& rw.2@ <= c_decode(rw.3 as nat)
         }),
         rw.0 matches Err(e) ==> allowed_unprotect_err(b@, keys.deep_view(), largest@, e.0),
-{
-    hide(rfc_unprotect_at);
+{    hide(rfc_unprotect_at);
     hide(rfc_header);
     proof {
         lemma_unprotect_wf(b@, keys.deep_view(), largest@);
@@ -1912,10 +1911,7 @@ pub fn unprotect(b: &[u8], keys: &[Option<&KeyPair>; 3], largest: &[Option<u64>;
     if b.len() > MAX_UDP_PAYLOAD {
         return (Ok((None, b.len())), Ghost(0), Ghost(0), b.len());
     }
-    let (h, Ghost(wh)) = parse_header(b, LOCAL_CID_LEN);
-    proof {
-        bud.ask(header_used(b@, h));
-    }
+    let (h, Ghost(wh)) = parse_header(b, LOCAL_CID_LEN, Tracked(bud.lend()));
     match h {
         Some(Header::Long { ty, dcid, scid, token, pn_offset, packet_end }) => {
             let kind = match ty {

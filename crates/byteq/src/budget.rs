@@ -17,8 +17,29 @@ pub tracked struct Budget {
     /// Only spec and proof code reads it, which a plain `cargo build` erases.
     #[allow(dead_code)]
     ghost n: nat,
+    /// The bytes asked. A field of its own, so that a fn that spends no units can be lent the count alone
+    /// (`Tracked(bud.lend())`): a parser counts what it copies and takes no Budget.
+    meter: Meter,
+}
+
+/// A Budget's count of the bytes asked of the allocator. Only `mint` makes one, inside a Budget.
+pub tracked struct Meter {
     #[allow(dead_code)]
     ghost asked: nat,
+}
+
+impl Meter {
+    pub closed spec fn count(&self) -> nat {
+        self.asked
+    }
+
+    /// Counts `k` bytes (byteq's constructors: `room::copy_counted`).
+    pub(crate) proof fn add(tracked &mut self, k: nat)
+        ensures
+            final(self).count() == old(self).count() + k,
+    {
+        self.asked = self.asked + k;
+    }
 }
 
 /// Bytes that a Budget counted and that no buffer was made of yet: only `Budget::room` makes one, and a constructor of `room` takes it.
@@ -60,7 +81,17 @@ impl Budget {
 
     /// The bytes asked of the allocator since the budget was made.
     pub closed spec fn asked(&self) -> nat {
-        self.asked
+        self.meter.count()
+    }
+
+    /// Lends the count of bytes alone.
+    pub proof fn lend(tracked &mut self) -> (tracked m: &mut Meter)
+        ensures
+            m.count() == old(self).asked(),
+            final(self).asked() == final(m).count(),
+            final(self).n() == old(self).n(),
+    {
+        &mut self.meter
     }
 
     /// Counts `k` bytes asked of the allocator.
@@ -69,7 +100,7 @@ impl Budget {
             final(self).n() == old(self).n(),
             final(self).asked() == old(self).asked() + k,
     {
-        self.asked = self.asked + k;
+        self.meter.add(k);
     }
 
     /// Counts `k` bytes asked of the allocator, and gives the leave to ask for them once.
@@ -79,7 +110,7 @@ impl Budget {
             final(self).asked() == old(self).asked() + k,
             r.bytes() == k,
     {
-        self.asked = self.asked + k;
+        self.meter.add(k);
         Room { bytes: k }
     }
 
@@ -93,7 +124,7 @@ impl Budget {
             final(self).asked() == old(self).asked() + c * s,
             forall|z: nat| z >= s ==> #[trigger] owed(*final(self), z) <= owed(a, z),
     {
-        self.asked = self.asked + c * s;
+        self.meter.add(c * s);
         assert forall|z: nat| z >= s implies #[trigger] owed(*self, z) <= owed(a, z) by {
             assert(c * s <= c * z) by (nonlinear_arith)
                 requires
@@ -169,7 +200,7 @@ pub fn mint(n: Ghost<nat>) -> (r: Tracked<Budget>)
         r@.n() == n@,
         r@.asked() == 0,
 {
-    let tracked b = Budget { n: n@, asked: 0 };
+    let tracked b = Budget { n: n@, meter: Meter { asked: 0 } };
     Tracked(b)
 }
 
