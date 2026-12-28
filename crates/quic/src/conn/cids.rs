@@ -3498,6 +3498,7 @@ impl Connection {
             // The CRYPTO context's set update (`on_data_acked_b`), one sending-part worker call (L-QS-1).
             old(bud).n() - final(bud).n() <= c_ack_part(),
     {
+        hide(Connection::rx_measure);
         proof { reveal(parts::wf_parts); }
         proof {
             Connection::lemma_report_held(*old(self), k, frame_of_desc(*d));
