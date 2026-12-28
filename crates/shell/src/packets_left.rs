@@ -604,29 +604,22 @@ proof fn lemma_had_in_turn(h: Seq<Ev>, z: Life, at: int, t: int, n: int)
 
 /// So a connection that was over, as the acts without loss recovery's have it, is excused with them.
 #[verifier::spinoff_prover]
-proof fn lemma_over_carried(h: Seq<Ev>, cfg: SpecConfig, l: Life, z: Life, at: int, m: int, e: int)
+pub proof fn lemma_over_carried(h: Seq<Ev>, cfg: SpecConfig, l: Life, z: Life, at: int, t: int, e: int)
     requires
         same_life(l, z),
         life_timed(h, l),
         life_timed(h, z),
-        had_by(l, at, m),
-        had_by(l, at + 1, e),
-        was_over(h, cfg, l, m, at) || was_over(h, cfg, l, e, at + 1),
+        t == at || t == at + 1,
+        had_by(l, t, e),
+        was_over(h, cfg, l, e, t),
     ensures
         over_then(h, cfg, z, in_turn(h, z, at), at),
 {
-    let b = in_turn(h, z, at);
+    let n = crate::tokens_here::lemma_blind_given(h, cfg, l, z, t, e);
+    lemma_had_in_turn(h, z, at, t, n);
     reveal(over_then);
     reveal(over_by);
-    if was_over(h, cfg, l, m, at) {
-        let n = crate::tokens_here::lemma_blind_given(h, cfg, l, z, at, m);
-        lemma_had_in_turn(h, z, at, at, n);
-        assert(over_by(h, cfg, z, b, at));
-    } else {
-        let n = crate::tokens_here::lemma_blind_given(h, cfg, l, z, at + 1, e);
-        lemma_had_in_turn(h, z, at, at + 1, n);
-        assert(over_by(h, cfg, z, b, at + 1));
-    }
+    assert(over_by(h, cfg, z, in_turn(h, z, at), t));
 }
 
 // =====================================================================================================================
@@ -911,7 +904,7 @@ proof fn lemma_one_met(h: Seq<Ev>, cfg: SpecConfig, l: Life, z: Life, at: int, o
     lemma_reads_alike(h, cfg, l, z, at, m, e, p.kind);
     if was_over(h, cfg, l, m, at) || was_over(h, cfg, l, e, at + 1) {
         lemma_brought_had(h, l, at, m, e);
-        lemma_over_carried(h, cfg, l, z, at, m, e);
+        lemma_over_carried(h, cfg, l, z, at, if was_over(h, cfg, l, m, at) { at } else { at + 1 }, if was_over(h, cfg, l, m, at) { m } else { e });
         return;
     }
     lemma_born_earlier(h, l, z, at);
@@ -961,7 +954,7 @@ proof fn lemma_at_birth(h: Seq<Ev>, cfg: SpecConfig, l: Life, z: Life, at: int, 
             reveal(brought);
         }
         lemma_brought_had(h, l, at, m, e);
-        lemma_over_carried(h, cfg, l, z, at, m, e);
+        lemma_over_carried(h, cfg, l, z, at, at, m);
         return;
     }
     assert(!discarded(h, cfg, l, l.acts.take(m), p.kind)) by {
