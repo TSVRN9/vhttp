@@ -17,3 +17,8 @@ That is the server's first flight before the client's first ACK of it. The state
   byte whose acknowledgement recovery reported is `ackd` (`tx_known`). `conn_crypt` has only the other direction (`low_heard`).
 - Crypto and Probe before the client's first Handshake packet, and an Initial ACK's wake and the Initial probe timeout: unchanged from
   docs/areas/cl-shake.md. They need that a path counts at least `bytes_from`, and row owes-uncounted settled first.
+
+## Checked
+quic and shell whole on seed 0 (`scripts/quick.sh`; dearest `quic::conn::Connection::rewrite_stale` 7,524,521 and
+`shell::critic::goodbye::lemma_period_over` 7,816,231, neither edited here; not measured on the base). The cheap gates of prepush.sh. Not run: seeds 1-4
+of the changed modules to the end, `cargo test`, ct-check (no exec code changed), mutants.
