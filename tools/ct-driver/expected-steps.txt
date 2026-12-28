@@ -2,7 +2,7 @@
 # `ct-front claim` (ctmir::claim, `steps_pinned`) compares each run's report with its lines here; re-pin (reason in the commit) only after reviewing
 # a change. See step-budget.txt.
 crypto pass crypto::aes::aes128_encrypt_block steps=28078
-crypto pass crypto::sha256::sha256 steps=9626
+crypto pass crypto::sha256::sha256 steps=9625
 crypto pass crypto::sha256::sha256 steps=9581
 crypto pass crypto::sha256::sha256 steps=19607
 crypto pass crypto::sha256::sha256 steps=10406
