@@ -1066,7 +1066,7 @@ pub proof fn lemma_born_is(old: SpecServer, u: Unit, new: SpecServer, w: World, 
     reveal(moved_next);
     let (d, now, rk, tp, ev) = crate::compose::lemma_new_slot_accepted(old, u, new, c);
     let (from, rnd) = (u->Datagram_from, u->Datagram_rnd);
-    match route_spec(old.route, d) {
+    match shell_route(old, d, from) {
         SpecRoute::NewInitial => {
             assert(initial_ok(old, d, from, now, rnd, new));
             assert(accepted(old, d, from, now, rnd, new));

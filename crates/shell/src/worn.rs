@@ -148,7 +148,7 @@ proof fn lemma_dgram_worn(old: SpecServer, d: Seq<u8>, from: Addr, now: u64, rnd
         worn_on(old.slots[c].q, new.slots[c].q),
 {
     lemma_worn_refl(old.slots[c].q);
-    match quic::api_spec::conn_api::route_spec(old.route, d) {
+    match shell_route(old, d, from) {
         SpecRoute::Existing(e) if e == c && delivered(old, c, d, from, now, rnd, new) => {
             let (path, ev) = choose|path: PathId, ev: Seq<AppEvent>|
                 path_of(old.slots[c], from, path, new.slots[c]) && #[trigger] receive_step(old.slots[c].q, d, path, now, rnd, new.slots[c].q, ev);
