@@ -40,6 +40,9 @@ use quictls::qsg::got::*;
 #[cfg(verus_keep_ghost)]
 use quictls::qsg::recs::last_dgram;
 
+#[cfg(verus_keep_ghost)]
+use quic::datagram::SpecOutPacket;
+
 verus! {
 
 // =====================================================================================================================
@@ -90,7 +93,7 @@ proof fn lemma_calm_bytes(h: Seq<Ev>, h2: Seq<Ev>, a: Seq<Act>, b: Seq<Act>, id:
 /// Act `i` of life `l`: a `Reply` writes what is owed, and what is sent on a request stream was answered.
 pub open spec fn owed_act(h: Seq<Ev>, cfg: SpecConfig, l: Life, i: int) -> bool {
     match l.acts[i] {
-        Act::Reply { id } => holds_owed(h, cfg, l, l.acts.take(i), id),
+        Act::Reply { id } => holds_owed(h, cfg, l, l.acts.take(i), id) && unspoilt(h, l.acts.take(i), id),
         Act::Sent { ps, .. } => forall|x: int, y: int|
             0 <= x < ps.len() && 0 <= y < ps[x].frames.len() ==> owed_frame(h, cfg, l, l.acts.take(i), #[trigger] ps[x].frames[y]),
         _ => true,
@@ -113,7 +116,37 @@ pub open spec fn holds_on(l: Life, m: Life) -> bool {
     &&& l.out.contains_key(3) ==> m.out.contains_key(3) && l.out[3].len() <= m.out[3].len()
 }
 
+/// `unspoilt` is of the acts alone, whatever the history.
+pub proof fn lemma_unspoilt_hist(h: Seq<Ev>, h2: Seq<Ev>, a: Seq<Act>, id: u64)
+    ensures
+        unspoilt(h2, a, id) == unspoilt(h, a, id),
+{
+    reveal(unspoilt);
+    lemma_same_bytes(h, h2, a, id);
+    reveal(stream_error);
+}
+
+/// A datagram sent stays answered where the responses written stay.
+#[verifier::spinoff_prover]
+proof fn lemma_frames_keep(h: Seq<Ev>, h2: Seq<Ev>, cfg: SpecConfig, l: Life, m: Life, a: Seq<Act>, ps: Seq<SpecOutPacket>)
+    requires
+        holds_on(l, m),
+        forall|x: int, y: int| 0 <= x < ps.len() && 0 <= y < ps[x].frames.len() ==> owed_frame(h, cfg, l, a, #[trigger] ps[x].frames[y]),
+    ensures
+        forall|x: int, y: int| 0 <= x < ps.len() && 0 <= y < ps[x].frames.len() ==> owed_frame(h2, cfg, m, a, #[trigger] ps[x].frames[y]),
+{
+    hide(read_bytes);
+    assert forall|id: u64| #[trigger] read_bytes(h2, a, id) == read_bytes(h, a, id) by {
+        lemma_same_bytes(h, h2, a, id);
+    }
+    assert forall|x: int, y: int| 0 <= x < ps.len() && 0 <= y < ps[x].frames.len() implies owed_frame(
+        h2, cfg, m, a, #[trigger] ps[x].frames[y]) by {
+        assert(owed_frame(h, cfg, l, a, ps[x].frames[y]));
+    }
+}
+
 /// The acts there were stay as they should be.
+#[verifier::spinoff_prover]
 proof fn lemma_owed_keeps(h: Seq<Ev>, h2: Seq<Ev>, cfg: SpecConfig, l: Life, m: Life, i: int)
     requires
         owed_all(h, cfg, l),
@@ -122,21 +155,19 @@ proof fn lemma_owed_keeps(h: Seq<Ev>, h2: Seq<Ev>, cfg: SpecConfig, l: Life, m: 
     ensures
         owed_act(h2, cfg, m, i),
 {
+    hide(read_bytes);
     reveal(owed_all);
     assert(owed_act(h, cfg, l, i));
     let a = l.acts.take(i);
     assert(m.acts.take(i) =~= a && m.acts[i] == l.acts[i]) by {
         assert(l.acts =~= m.acts.take(l.acts.len() as int));
     }
-    assert forall|id: u64| #[trigger] read_bytes(h2, a, id) == read_bytes(h, a, id) by {
-        assert(a.take(a.len() as int) =~= a);
-        lemma_calm_bytes(h, h2, a, a, id);
+    if let Act::Reply { id } = l.acts[i] {
+        lemma_same_bytes(h, h2, a, id);
+        lemma_unspoilt_hist(h, h2, a, id);
     }
     if let Act::Sent { ps, .. } = l.acts[i] {
-        assert forall|x: int, y: int| 0 <= x < ps.len() && 0 <= y < ps[x].frames.len() implies owed_frame(
-            h2, cfg, m, a, #[trigger] ps[x].frames[y]) by {
-            assert(owed_frame(h, cfg, l, a, ps[x].frames[y]));
-        }
+        lemma_frames_keep(h, h2, cfg, l, m, a, ps);
     }
 }
 
@@ -229,9 +260,60 @@ proof fn lemma_replies_last(p0: Option<SpecQuicServer>, q: SpecQuicServer, b: Se
     }
 }
 
-/// A `Reply` of the unit just done.
-proof fn lemma_reply_owed(h: Seq<Ev>, cfg: SpecConfig, l: Life, b: Seq<Act>, p0: Option<SpecQuicServer>, q: SpecQuicServer, i: int, at: Option<int>)
+/// Acts that hand HTTP/3 nothing leave what it read.
+proof fn lemma_calm_read(a: Seq<Act>, b: Seq<Act>, id: u64)
     requires
+        calm_on(a, b),
+    ensures
+        h3_read(b, id) == h3_read(a, id),
+    decreases b.len(),
+{
+    if b.len() == a.len() {
+        assert(b =~= a);
+    } else {
+        let c = b.drop_last();
+        assert(c.take(a.len() as int) =~= b.take(a.len() as int));
+        assert forall|i: int| a.len() <= i < c.len() implies !(#[trigger] c[i] is Opened) && !(c[i] is Read) by {
+            assert(c[i] == b[i]);
+        }
+        lemma_calm_read(a, c, id);
+        assert(!(b[b.len() - 1] is Read));
+    }
+}
+
+/// A response first written, to a request that may have one (`answers_whole`), was written on bytes that allow it.
+proof fn lemma_reply_unspoilt(h: Seq<Ev>, cfg: SpecConfig, l: Life, q: SpecQuicServer, a: Seq<Act>, em0: spec_fn(u64) -> Seq<u8>, id: u64)
+    requires
+        known(h, cfg, l, q),
+        q.h3s.conn.v_phase_spec() is Open,
+        calm_on(a, l.acts),
+        id % 4 == 0,
+        out_of(q).contains_key(id),
+        (em0)(id).len() == 0,
+        quictls::talked::answers_whole(em0, q.h3s),
+    ensures
+        unspoilt(h, a, id),
+{
+    reveal(unspoilt);
+    reveal(known);
+    lemma_out_of(q);
+    assert((q.h3s.emitted)(id).len() > 0);
+    assert(quictls::talked::whole_request(q.h3s, id)) by { reveal(quictls::talked::answers_whole) }
+    lemma_open_heard(h, cfg, l, q, id);
+    lemma_calm_bytes(h, h, a, l.acts, id);
+    lemma_calm_read(a, l.acts, id);
+    assert(says_of(l.acts, q, id)) by { reveal(h3_at) }
+    assert(read_bytes(h, a, id) == q.h3s.v_heard(id));
+    reveal(stream_error);
+}
+
+/// A `Reply` of the unit just done.
+proof fn lemma_reply_owed(h: Seq<Ev>, cfg: SpecConfig, l: Life, b: Seq<Act>, p0: Option<SpecQuicServer>, q: SpecQuicServer, i: int, at: Option<int>,
+    em0: spec_fn(u64) -> Seq<u8>)
+    requires
+        quictls::talked::answers_whole(em0, q.h3s),
+        // what was not answered before had nothing written on it
+        q.h3s.conn.v_phase_spec() is Open ==> forall|id: u64| id % 4 == 0 && !#[trigger] was_replied(b, id) ==> (em0)(id).len() == 0,
         known(h, cfg, l, q),
         l.acts == b + said_acts(p0, q, b, at),
         b.len() <= i < l.acts.len(),
@@ -253,6 +335,8 @@ proof fn lemma_reply_owed(h: Seq<Ev>, cfg: SpecConfig, l: Life, b: Seq<Act>, p0:
     lemma_replies_wrote(q, b, all_ids(), k);
     lemma_open_owed(h, cfg, l, q, id);
     lemma_calm_bytes(h, h, l.acts.take(i), l.acts, id);
+    assert(!was_replied(b, id));
+    lemma_reply_unspoilt(h, cfg, l, q, l.acts.take(i), em0, id);
 }
 
 /// An answer is of a request stream that something was written on.
@@ -263,6 +347,7 @@ proof fn lemma_replies_wrote(q: SpecQuicServer, a: Seq<Act>, x: int, k: int)
     ensures
         replies_to(q, a, x)[k]->Reply_id % 4 == 0,
         out_of(q).contains_key(replies_to(q, a, x)[k]->Reply_id),
+        !was_replied(a, replies_to(q, a, x)[k]->Reply_id),
     decreases x,
 {
     let r = replies_to(q, a, x - 1);
@@ -572,7 +657,33 @@ proof fn lemma_new_reply(old: SpecServer, u: Unit, new: SpecServer, w: World, g:
     let c = choose|c: ConnId| #[trigger] w2.who.contains_key(c) && w2.who[c] == j;
     lemma_who_in(new, w2, c);
     lemma_known_at(new, g, c);
-    lemma_reply_owed(new.hist, new.cfg, g.ls[j], b, conn_in(old, c), new.slots[c].q, n, taken_up(old, new));
+    let q = new.slots[c].q;
+    lemma_conns_at(old, u, new, c);
+    lemma_who_in(old, w, c);
+    lemma_who_on(w, w2, c);
+    let em0 = if old.slots.contains_key(c) { old.slots[c].q.h3s.emitted } else { quictls::talked::silent() };
+    if old.slots.contains_key(c) {
+        let p = old.slots[c].q;
+        assert(went_on(p, q));
+        assert(took_logged(p, q)) by { reveal(went_on) }
+        lemma_open_before(p, q);
+        assert(quictls::talked::answers_whole(em0, q.h3s)) by { reveal(went_on) }
+        if q.h3s.conn.v_phase_spec() is Open {
+            lemma_known_at(old, w, c);
+            assert forall|id: u64| id % 4 == 0 && !#[trigger] was_replied(b, id) implies (em0)(id).len() == 0 by {
+                assert(acts_before(w, j) == w.ls[j].acts);
+                lemma_unsaid_read(acts_before(w, j), b, id);
+                assert(h3_at(w.ls[j].acts, p)) by { reveal(known) }
+                assert(says_of(w.ls[j].acts, p, id)) by { reveal(h3_at) }
+                lemma_out_of(p);
+            }
+        }
+    } else {
+        assert forall|id: u64| #[trigger] (em0)(id).len() == 0 by {
+            reveal(quictls::talked::silent);
+        }
+    }
+    lemma_reply_owed(new.hist, new.cfg, g.ls[j], b, conn_in(old, c), q, n, taken_up(old, new), em0);
 }
 
 /// A transmit unit's acts are its datagrams.

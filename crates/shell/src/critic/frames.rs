@@ -37,9 +37,10 @@ pub proof fn lemma_refusal_needs_no_reason_rejects(d: Seq<u8>, now: u64, r: Spec
     reveal(accepted_ok);
 }
 
-/// Datagram `d` brings no valid token of ours: a client's first Initial, or one whose token is stale.
+/// Datagram `d` brings no token of ours: a client's first Initial, say. One whose token of ours is stale is owed a
+/// close (`theorem::initial_ok`; RFC 9000 §8.1.2).
 pub open spec fn untokened(cfg: SpecConfig, d: Seq<u8>, from: Addr, now: u64) -> bool {
-    !(token_check(cfg.retry_key, initial_of(d)->Some_0.2, from.b@, now) is Valid)
+    initial_of(d) matches Some((_, _, t)) ==> token_check(cfg.retry_key, t, from.b@, now) is NotOurs
 }
 
 /// There is a ground to make no connection of `d`, which brings no token: none of its packets opens, say.
@@ -48,12 +49,14 @@ pub open spec fn refusable(cfg: SpecConfig, d: Seq<u8>, from: Addr, now: u64) ->
     &&& exists|tp: TransportParams| #[trigger] tp_for(tp, cfg.params, None) && local_tp_ok(tp@) && allowed_accept_err(d, tp, accept_keys(d))
 }
 
-/// Such a datagram may be refused in silence wherever no Retry is owed (RFC 9000 §5.2.2).
+/// Such a datagram may be refused in silence wherever the server would make a connection of it: it is not stopping and
+/// owes no Retry and no close (RFC 9000 §5.2.2).
 pub proof fn lemma_refused_unasked(s: SpecServer, d: Seq<u8>, from: Addr, now: u64, r: SpecRand)
     requires
         route_spec(s.route, d) is NewInitial,
         refusable(s.cfg, d, from, now),
-        !(initial_adm(s, d, from, now) is Retry),
+        initial_adm(s, d, from, now) is New,
+        !s.stop,
     ensures
         dispatch_ok(s, d, from, now, r, SpecServer { hist: s.hist.push(Ev::Recv { now, from, bytes: d }), ..s }),
 {
@@ -61,18 +64,19 @@ pub proof fn lemma_refused_unasked(s: SpecServer, d: Seq<u8>, from: Addr, now: u
     assert(accepted_ok(d, 0, now, rand_keyed(r, s.cfg.reset_key), tp, None, Seq::empty())) by {
         reveal(accepted_ok);
     }
-    if initial_adm(s, d, from, now) is New {
-        assert(token_od(s, d, from, now) is None);
-        assert(accept_refused(s, d, from, now, r));
-    }
+    assert(token_od(s, d, from, now) is None);
+    assert(accept_refused(s, d, from, now, r));
 }
 
-/// With no connection there is no load, so no Retry is owed.
+/// With no connection there is no load and there is room, so a datagram without a token of ours gets a connection: no
+/// Retry and no refusal is owed.
 pub proof fn lemma_no_load(s: SpecServer, d: Seq<u8>, from: Addr, now: u64)
     requires
         s.slots == Map::<ConnId, SpecSlot>::empty(),
+        initial_of(d) is Some,
+        untokened(s.cfg, d, from, now),
     ensures
-        !(initial_adm(s, d, from, now) is Retry),
+        initial_adm(s, d, from, now) is New,
 {
     assert(handshakes(s) =~= Set::<ConnId>::empty());
 }

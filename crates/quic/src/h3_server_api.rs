@@ -1557,6 +1557,7 @@ pub proof fn sat_h3s_send_response(c: SpecConn, id: u64, resp: SpecResponse, fin
         allowed_h3s_send_err(r, id, resp, fin, SendError::Busy),
 {
     crate::api_spec::conn_rx::lemma_rx_run_refl(c);
+    crate::api_spec::conn_rx::lemma_still_refl(c);
     crate::api_spec::conn_rx::lemma_turned_refl(c);
     crate::api_spec::conn_on::lemma_on_refl(c);
     crate::api_spec::conn_fed::lemma_fed_kept(c, c, None, 0);

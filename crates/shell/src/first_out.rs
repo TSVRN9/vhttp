@@ -71,7 +71,7 @@ pub open spec fn first_reason(h: Seq<Ev>, l: Life, d: Seq<u8>, e: int, off: nat,
 /// connection at once (`was_over`).
 #[verifier::opaque]
 pub open spec fn first_heard(h: Seq<Ev>, cfg: SpecConfig, l: Life, at: int) -> bool {
-    initial_od(ev_data(h[at])) == Some(l.odcid) && exists|e: int| #[trigger] birth_acts(l, at, e) && (was_over(h, cfg, l, e, at + 1) || forall|off: nat, p: SpecPlain, bad: bool| #[trigger]
+    initial_od(ev_data(h[at])) == Some(l.odcid) && exists|e: int| #[trigger] birth_acts(l, at, e) && (was_over(h, cfg, l, e, at + 1) && had_by(l, at + 1, e) || forall|off: nat, p: SpecPlain, bad: bool| #[trigger]
         first_shows(ev_data(h[at]), off, p, bad) ==> !bad && act_since(l, 0, e as nat, at, p) || first_reason(h, l, ev_data(h[at]), e, off, p, bad))
 }
 
@@ -438,6 +438,7 @@ proof fn lemma_one_first(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, unit
         0 <= j < ls.len(),
         ls[j].acts.len() > 0,
         born(ls[j]) == at,
+        crate::lives::ticks_ok(h, ls[j]),
     ensures
         first_heard(h, cfg, ls[j], at),
 {
@@ -469,6 +470,12 @@ proof fn lemma_one_first(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, unit
         assert(new.hist.len() == at + 1) by {
             lemma_born_is(old, u, new, r.0, c);
         }
+        assert(had_by(z, at + 1, e)) by {
+            crate::named::lemma_later(h, cfg, run, units, k + 1, units.len() as int);
+            crate::wrote::lemma_led_step(h, cfg, run, units, k);
+            reveal(lives_are);
+            crate::tokens_here::lemma_had(new, w2, h, ls, j);
+        }
         return;
     }
     crate::compose::lemma_run_cfg(h, cfg, run, units, k + 1);
@@ -484,6 +491,7 @@ pub proof fn lemma_all_first_heard(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecSer
         server_ok_run(h, cfg, run, units),
         run_ok(h, cfg, run, units),
         lives_are(run, units, ls),
+        forall|j: int| 0 <= j < ls.len() ==> crate::lives::ticks_ok(h, #[trigger] ls[j]),
     ensures
         all_first_heard(h, cfg, ls),
 {

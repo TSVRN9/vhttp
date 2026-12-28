@@ -306,6 +306,7 @@ pub mod sealed;
 pub mod spent;
 mod rfc9110;
 pub mod reads;
+pub mod refusal;
 pub mod requests;
 pub mod given;
 pub mod parted;
