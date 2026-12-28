@@ -370,6 +370,7 @@ proof fn lemma_sat_rx_quiet(o: SpecConn, n: SpecConn, path: u64, packets: Seq<Sp
         crate::conn::path_idle(o.paths.paths.path(0), n.paths.paths.path(0)),
         n.paths.paths.state_spec(0) == o.paths.paths.state_spec(0),
         n.paths.paths.retired_spec() == o.paths.paths.retired_spec(),
+        n.paths.paths.active_spec() == o.paths.paths.active_spec(),
         n.crypto == o.crypto,
         n.rx_log == o.rx_log,
         n.lc.idle == o.lc.idle,
@@ -537,6 +538,7 @@ proof fn lemma_sat_took_one(o: SpecConn, n: SpecConn, p: SpecPlain, now: u64, tp
         o.spaces.recv_1.received_pns() == Set::<u64>::empty(),
         n.spaces.recv_1.received_pns() == Set::<u64>::empty().insert(0),
         o.streams.streams matches Some(s0) && n.streams.streams matches Some(s1) && rx_took(s0, s1, seq![sat_frame()]),
+        n.paths.paths.active_spec() == o.paths.paths.active_spec(),
         n.paths.paths.ids() == seq![0u64],
         o.paths.paths.ids() == seq![0u64],
         o.paths.paths.path(0).responses.len() <= crate::path::MAX_RESPONSES,
@@ -645,7 +647,8 @@ proof fn lemma_sat_took_one(o: SpecConn, n: SpecConn, p: SpecPlain, now: u64, tp
     let req = n.v_rx_rec_req(o, 0);
     let e = crate::conn::RxRecEv::Burst(0);
     let evs = seq![e];
-    let (ra, rb) = (RecSt { v: sat_d2(), ld: sat_ld2() }, RecSt { v: sat_d2(), ld: sat_ldb() });
+    let act = n.v_rx_paths(o, 1200, sat_rand()).a.active_spec();
+    let (ra, rb) = (RecSt { v: sat_d2(), ld: sat_ld2(), active: act }, RecSt { v: sat_d2(), ld: sat_ldb(), active: act });
     let t = seq![ra, rb];
     assert forall|x: (PacketKind, u64)| #[trigger] (req.recorded)(x) <==> x == (PacketKind::OneRtt, 0u64) by {
         assert(n.v_recv(x.0).received_pns().contains(x.1) == n.v_recv(x.0).received_pns().contains(x.1));

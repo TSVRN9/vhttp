@@ -1546,7 +1546,7 @@ impl Connection {
             Connection::rs_kept(*old(self), *final(self)),
             Connection::streams_cut(*old(self), *final(self)),
             // QC6-LIFT (CONN-ACK).
-            Connection::rx_quiet(*old(self), *final(self)),
+            Connection::rx_quiet_any(*old(self), *final(self)),
             Connection::crx_kept(*old(self), *final(self)),
     {
         proof { reveal(parts::wf_streams); reveal(parts::wf_parts); }
@@ -1629,7 +1629,7 @@ impl Connection {
             Connection::rs_kept(*old(self), *final(self)),
             Connection::streams_cut(*old(self), *final(self)),
             // QC6-LIFT (CONN-ACK).
-            Connection::rx_quiet(*old(self), *final(self)),
+            Connection::rx_quiet_any(*old(self), *final(self)),
             Connection::crx_kept(*old(self), *final(self)),
     {
         proof { reveal(parts::wf_streams); reveal(parts::wf_parts); }
@@ -1883,9 +1883,11 @@ impl Connection {
             Connection::rs_kept(*old(self), *final(self)),
             Connection::streams_cut(*old(self), *final(self)),
             // QC6-LIFT (CONN-ACK).
-            Connection::rx_quiet(*old(self), *final(self)),
+            Connection::rx_quiet_any(*old(self), *final(self)),
             Connection::crx_kept(*old(self), *final(self)),
     {
+        hide(Connection::rx_quiet);
+        hide(Connection::rx_quiet_any);
         proof {
             assert(self.paths.wf() && self.peer_cids.wf()) by { reveal(parts::wf_parts); }
             self.paths.lemma_wf();
@@ -1898,7 +1900,7 @@ impl Connection {
         let ghost s1 = *self;
         self.rewrite_all(a, Tracked(bud));
         proof {
-            Connection::lemma_rx_quiet_trans(*old(self), s1, *self);
+            Connection::lemma_rx_quiet_then(*old(self), s1, *self);
         }
         let ghost c0 = *self;
         // E4: a new CID on the active path redraws the spin bit.
@@ -1967,7 +1969,7 @@ impl Connection {
             m.amp_grew(o),
             m.frames_kept(o),
             Connection::streams_cut(o, m),
-            Connection::rx_quiet(o, m),
+            Connection::rx_quiet_any(o, m),
             Connection::crx_kept(o, m),
         ensures
             c.phase_spec() is Closing ==> c.lc == o.lc,
@@ -1980,7 +1982,7 @@ impl Connection {
             c.frames_kept(o),
             Connection::rs_kept(o, c),
             Connection::streams_cut(o, c),
-            Connection::rx_quiet(o, c),
+            Connection::rx_quiet_any(o, c),
             Connection::crx_kept(o, c),
     {
         assert forall|k: int| 0 <= k < ids.len() implies c.not_stale(#[trigger] ids[k]) by {
@@ -2052,6 +2054,10 @@ impl Connection {
         requires
             old(self).wf(),
         ensures
+            // §9.4: a path is validated only by an answer that its own history records.
+            forall|q: PathId| #[trigger] Connection::newly_validated(*old(self), *final(self), q)
+                ==> crate::api_spec::path_heard::answered_since(old(self).paths, final(self).paths, q, data),
+            final(self).paths.active_spec() == old(self).paths.active_spec(),
             paths_idle(old(self).paths, final(self).paths),
             // §8.2.2, §8.2.3: the path validated is one whose challenge had this data, whatever path the frame came on.
             response_data(old(self).paths, final(self).paths, data),
@@ -2097,6 +2103,11 @@ impl Connection {
                         assert(s1.paths.state_spec(q) is Validated);
                     }
                 }
+                assert forall|p: PathId| #[trigger] Connection::newly_validated(s0, *self, p) implies crate::api_spec::path_heard::answered_since(s0.paths, self.paths, p, data) by {
+                    assert(res == Some(p));
+                    assert(Connection::newly_validated(s0, s1, p));
+                    crate::api_spec::path_heard::lemma_answered_step(s0.paths, s1.paths, self.paths, p, data, crate::api_spec::path_heard::PathWhy::Packet, now, rand@);
+                }
                 assert forall|p: PathId| #[trigger] self.paths.has(p) implies crate::conn::path_idle(crate::conn::known_path(s0.paths, p), self.paths.path(p)) by {
                     assert(s1.paths.has(p) && s0.paths.has(p));
                     assert(crate::conn::path_idle(crate::conn::known_path(s0.paths, p), s1.paths.path(p)));
@@ -2113,6 +2124,10 @@ impl Connection {
         requires
             old(self).wf(),
         ensures
+            // §9.4: a path is validated only by an answer that its own history records.
+            forall|q: PathId| #[trigger] Connection::newly_validated(*old(self), *final(self), q)
+                ==> crate::api_spec::path_heard::answered_since(old(self).paths, final(self).paths, q, data),
+            final(self).paths.active_spec() == old(self).paths.active_spec(),
             paths_idle(old(self).paths, final(self).paths),
             // §8.2.2, §8.2.3: the path validated is one whose challenge had this data, whatever path the frame came on.
             response_data(old(self).paths, final(self).paths, data),
@@ -2143,6 +2158,10 @@ impl Connection {
         if let Some(q) = self.paths.on_response(data) {
             proof {
                 self.lemma_path_event(s0, q, AmpEv::Answered(data));
+                let t = crate::api_spec::path_heard::tr(s0.paths, q);
+                assert(crate::api_spec::path_heard::tr(self.paths, q) =~= t.push(AmpEv::Answered(data)));
+                assert(crate::api_spec::path_heard::tr(self.paths, q)[t.len() as int] == AmpEv::Answered(data));
+                assert(crate::api_spec::path_heard::answered_since(s0.paths, self.paths, q, data));
                 assert forall|now: u64, rand: Seq<u8>| #[trigger] crate::api_spec::path_heard::paths_step(s0.paths, self.paths, crate::api_spec::path_heard::PathWhy::Response(data), now, rand) by {
                     crate::api_spec::path_heard::lemma_step_one(s0.paths, self.paths, q, AmpEv::Answered(data), crate::api_spec::path_heard::PathWhy::Response(data), now, rand);
                 }
@@ -2209,6 +2228,10 @@ impl Connection {
             old(self).phase_spec() is Open,
             old(bud).n() >= crate::api::cost::x_rec(0),
         ensures
+            // §9.4: a path is validated only by an answer that its own history records.
+            forall|q: PathId| #[trigger] Connection::newly_validated(*old(self), *final(self), q)
+                ==> crate::api_spec::path_heard::answered_since(old(self).paths, final(self).paths, q, data),
+            final(self).paths.active_spec() == old(self).paths.active_spec(),
             final(bud).asked() <= old(bud).asked(),
             paths_idle(old(self).paths, final(self).paths),
             // §8.2.2, §8.2.3: the path validated is one whose challenge had this data, whatever path the frame came on.
@@ -2692,7 +2715,7 @@ impl Connection {
             final(self).amp_grew(*old(self)),
             final(self).frames_kept(*old(self)),
             Connection::rs_kept(*old(self), *final(self)),
-            Connection::rx_quiet(*old(self), *final(self)),
+            Connection::rx_quiet_any(*old(self), *final(self)),
             Connection::crx_kept(*old(self), *final(self)),
     {
         proof { reveal(parts::wf_dcids); reveal(parts::wf_parts); }
