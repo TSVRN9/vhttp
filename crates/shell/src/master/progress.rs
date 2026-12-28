@@ -962,11 +962,11 @@ pub open spec fn unlucky(h: Seq<Ev>, ls: Seq<Life>, at: int) -> bool {
 /// Before `h[at]` a 1-RTT packet came under the keys of the generation after `g`, numbered `pn` or lower, opened or in error, whether or not it was taken:
 /// no client that keeps to these sends `pn` under the keys of `g` then.
 pub open spec fn newer_came(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, at: int, g: nat, pn: u64) -> bool {
-    exists|i: int, off: nat, lg: Option<u64>| 0 <= i < at && h[i] is Recv && #[trigger] came_under(h, cfg, l, a, ev_data(h[i]), g + 1, off, lg, pn)
+    exists|i: int, off: nat, lg: Option<u64>| 0 <= i < at && h[i] is Recv && #[trigger] came_numbered(h, cfg, l, a, ev_data(h[i]), g + 1, off, lg, pn)
 }
 
 /// The packet at `off` of `d` opens, or is in error, under the 1-RTT keys of generation `g`, and its number, read against `lg`, is `pn` or lower.
-pub open spec fn came_under(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, d: Seq<u8>, g: nat, off: nat, lg: Option<u64>, pn: u64) -> bool {
+pub open spec fn came_numbered(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, d: Seq<u8>, g: nat, off: nat, lg: Option<u64>, pn: u64) -> bool {
     packet_at(d, off) && keys_of(h, cfg, l, a, PacketKind::OneRtt, g) is Some && match unprotected(h, cfg, l, a, d, off, PacketKind::OneRtt, g, lg) {
         Ok((Some(q), _)) => q.pn <= pn,
         Ok((None, _)) => false,

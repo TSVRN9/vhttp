@@ -237,7 +237,7 @@ pub proof fn lemma_update_left_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: 
 pub proof fn lemma_delayed_old_keys_dropped_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, b: Seq<Act>, at: int, off: nat, p: SpecPlain)
     requires
         p.kind is OneRtt,
-        forall|i: int, o: nat, lg: Option<u64>| 0 <= i < at && h[i] is Recv ==> !#[trigger] came_under(h, cfg, l, a, ev_data(h[i]), gen_used(a) + 1, o, lg, p.pn),
+        forall|i: int, o: nat, lg: Option<u64>| 0 <= i < at && h[i] is Recv ==> !#[trigger] came_numbered(h, cfg, l, a, ev_data(h[i]), gen_used(a) + 1, o, lg, p.pn),
         taken_ok(h, cfg, l, a, at, off, gen_used(a), a.len(), p) && addressed(h, cfg, l, at, p),
         unprotected(h, cfg, l, a, ev_data(h[at]), off, p.kind, gen_used(a), largest_opened(a, p.kind)) matches Ok((Some(q), _)) && q == p,
         !was_opened(b, p.kind, p.pn),
@@ -259,7 +259,7 @@ pub proof fn lemma_delayed_old_keys_dropped_rejects(h: Seq<Ev>, cfg: SpecConfig,
 pub proof fn lemma_old_keys_above_newer_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, at: int, i: int, o: nat, lg: Option<u64>, g: nat, pn: u64)
     requires
         g == gen_used(a) || g + 1 == gen_used(a),
-        0 <= i < at && h[i] is Recv && came_under(h, cfg, l, a, ev_data(h[i]), g + 1, o, lg, pn),
+        0 <= i < at && h[i] is Recv && came_numbered(h, cfg, l, a, ev_data(h[i]), g + 1, o, lg, pn),
     ensures
         !tries_gen(h, cfg, l, a, at, PacketKind::OneRtt, g, pn),
 {
