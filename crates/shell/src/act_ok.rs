@@ -199,8 +199,8 @@ pub open spec fn verdict_left(h: Seq<Ev>, cfg: SpecConfig, l: Life, n: int) -> b
 
 /// `Gone`: what is not proved (carryover e5-deadlines).
 #[verifier::opaque]
-pub open spec fn gone_left(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>) -> bool {
-    gone_ok(h, cfg, l, a)
+pub open spec fn gone_left(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, at: int) -> bool {
+    crate::gone_idle::gone_excused(h, cfg, l, a, at) ==> gone_ok(h, cfg, l, a)
 }
 
 /// Of act `n` of life `l`: what of `act_ok` is not proved (carryover mm-rec-paths, mm-path-act, and those of the arms).
@@ -220,8 +220,8 @@ pub open spec fn act_left(h: Seq<Ev>, cfg: SpecConfig, l: Life, n: int) -> bool 
         Act::Dropped { .. } => true,
         // mm-path-act: a run writes it (`pathed`), and why it stands there is in `roads_told`
         Act::Path { .. } => act_fine(h, cfg, l, n),
-        // e5-deadlines
-        Act::Gone { .. } => gone_left(h, cfg, l, l.acts.take(n)),
+        // e5-deadlines: but of a connection to one address that its time alone ended (`gone_idle::gone_timed`)
+        Act::Gone { at } => gone_left(h, cfg, l, l.acts.take(n), at),
     }
 }
 
@@ -243,6 +243,7 @@ pub open spec fn life_had(h: Seq<Ev>, cfg: SpecConfig, l: Life) -> bool {
     &&& dgrams_news(l) && crate::asks::dgrams_asked(h, l) && crate::goaway_sent::goaways_after(h, l) && aborts_let(h, cfg, l) && crate::one_id::one_list(l) && ids_counted(h, cfg, l) && credits_opened(h, l) && closes_ok_all(h, cfg, l) && crate::born_on::begun_asked(h, l) && none_dropped(l)
     &&& crate::client_reset::acts_reset(h, l) && crate::spent::dgrams_unspent(h, cfg, l) && dgrams_shut(h, l) && theirs_last(h, cfg, l) && crate::refused_when::refused_up(h, cfg, l) && keys_there(h, cfg, l) && stays_home(h, l)
     &&& crate::late_reply::replies_timely(h, l)
+    &&& crate::gone_idle::gone_timed(h, cfg, l)
 }
 
 // =====================================================================================================================
@@ -1137,7 +1138,8 @@ proof fn lemma_is_gone(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, at: in
     requires
         a.len() > 0 && !(a.last() is Gone),
         gone_in(h, a, at),
-        gone_left(h, cfg, l, a),
+        gone_left(h, cfg, l, a, at),
+        crate::gone_idle::gone_excused(h, cfg, l, a, at) || gone_ok(h, cfg, l, a),
     ensures
         act_ok(h, cfg, l, a, Act::Gone { at }),
 {
@@ -1666,6 +1668,13 @@ proof fn lemma_later_ok(h: Seq<Ev>, cfg: SpecConfig, l: Life, n: int)
         },
         Act::Gone { at } => {
             reveal(act_fine);
+            assert(crate::gone_idle::gone_excused(h, cfg, l, l.acts.take(n), at) || gone_ok(h, cfg, l, l.acts.take(n))) by {
+                reveal(life_had);
+                reveal(ends_there);
+                reveal(crate::gone_idle::gone_timed);
+                assert(n == l.acts.len() - 1);
+                assert(l.acts.take(n) =~= l.acts.drop_last());
+            }
             lemma_is_gone(h, cfg, l, l.acts.take(n), at);
         },
         Act::Reset { .. } => {
@@ -1867,6 +1876,7 @@ pub proof fn lemma_life_had(h: Seq<Ev>, cfg: SpecConfig, y: Story, j: int)
     crate::late_reply::lemma_replies_timely(h, cfg, y.run, y.units, y.ls, j);
     crate::late_reply::lemma_timely_whole(h, l, m);
     lemma_keys_there(h, cfg, y.run, y.units, y.ls, j, m);
+    crate::gone_idle::lemma_gone_timed(h, cfg, y, j);
     reveal(life_had);
 }
 
