@@ -2938,6 +2938,7 @@ proof fn lemma_sat_send_step(o: SpecConn, n: SpecConn)
     ensures
         conn_step_poll_transmit(o, n, 0, Some(sat_ping())),
 {
+    hide(v_transmit_ok);
     lemma_sat_ping_told(o, n);
     super::unfold::lemma_unfold_v_peer_ids(o);
     super::unfold::lemma_unfold_v_peer_ids(n);
