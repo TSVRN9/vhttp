@@ -49,10 +49,12 @@ verus! {
 // The clause
 // =====================================================================================================================
 
-/// The slot has a path to `x`, and none that can be sent on: it has no connection ID of the client's, or carries no 1200 bytes.
+/// The slot has a path to `x`, and none that can be sent on: it has no connection ID of the client's, or carries no 1200 bytes. A client
+/// whose connection ID is zero-length is short of none (RFC 9000 §9): for it only the second is left.
 pub open spec fn shut(s: SpecSlot, x: Addr) -> bool {
     &&& exists|p: PathId| #[trigger] s.addrs.contains_key(p) && s.addrs[p] == x
-    &&& forall|p: PathId| #[trigger] s.addrs.contains_key(p) && s.addrs[p] == x ==> !reaches(s.q.h3s.conn.paths.paths, p)
+    &&& forall|p: PathId| #[trigger] s.addrs.contains_key(p) && s.addrs[p] == x ==> !reaches(s.q.h3s.conn.paths.paths, p) && (
+    s.q.h3s.conn.cids.peer_cids.zero_len_spec() ==> has_dcid(s.q.h3s.conn.paths.paths, p))
 }
 
 //= https://www.rfc-editor.org/rfc/rfc9000#section-9.3
@@ -538,7 +540,7 @@ proof fn lemma_there(p: SpecConn, s: SpecSlot, path: PathId, a: Seq<Act>, n: int
             assert(plains(b)[i].kind == PacketKind::OneRtt);
         }
     }
-    assert(path_followed(q.paths.paths, path, a[m - 1]->Opened_p.frames)) by {
+    assert(path_followed(q.paths.paths, path, a[m - 1]->Opened_p.frames, q.cids.peer_cids.zero_len_spec())) by {
         reveal(rx_followed);
     }
     assert(probing(a[m - 1]->Opened_p.frames) == frames_probe(a[m - 1]->Opened_p.frames));

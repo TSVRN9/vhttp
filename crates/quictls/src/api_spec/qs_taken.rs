@@ -192,6 +192,7 @@ pub proof fn lemma_bad_later(cfg: Seq<SpecCertChain>, tp: Seq<u8>, a: Seq<TlsCal
         gots_of(a, b, d),
         refuses(cfg, tp, a, d, gn, code, p),
         !was_got(b, p.kind, p.pn),
+        p.kind is Initial ==> forall|pn: u64| !#[trigger] was_got(b, PacketKind::Handshake, pn),
     ensures
         may_follow(cfg, tp, b, bad_entry(cfg, tp, a, d, gn, code, p)),
 {

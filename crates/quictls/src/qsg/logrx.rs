@@ -748,6 +748,9 @@ proof fn lemma_rx_refused(v: SpecQuicServer, ks: Seq<Option<SpecKeyPair>>, d: Se
             assert(took[i]);
         }
     }
+    assert(h.kind is Initial ==> forall|pn: u64| !#[trigger] was_got(g, PacketKind::Handshake, pn)) by {
+        reveal(taken_same);
+    }
     lemma_bad_later(cfg, tp, a, g, d, gn, code, h);
     let x = bad_entry(cfg, tp, a, d, gn, code, h);
     assert(rx_from(x, d) && seen_from(x, a.len())) by {

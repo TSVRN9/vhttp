@@ -1444,7 +1444,7 @@ impl Connection {
     /// RFC 9001 §4.9: the send contexts hold what TLS wrote, and the log only that.
     closed spec fn wf_written(&self) -> bool {
         parts::wf_written(self.out_log@, self.tls_out@, self.ctx_i.all_written(), self.ctx_h.all_written(),
-            self.local_cids.reset_key_spec(), self.complete)
+            self.local_cids.reset_key_spec(), self.complete, self.ctx_h.sent_end_spec())
     }
 
     closed spec fn wf_solo(&self) -> bool {
@@ -2596,6 +2596,7 @@ impl Connection {
         &&& forall|k: PacketKind, p: nat| #[trigger] new.crypto_received(k, p) == old.crypto_received(k, p)
         &&& forall|k: PacketKind| #[trigger] new.live(k) == old.live(k)
         &&& new.peer_tp_known_spec() == old.peer_tp_known_spec()
+        &&& new.peer_ids().zero_len_spec() == old.peer_ids().zero_len_spec()
         &&& new.rx_measure() <= old.rx_measure()
         &&& old.stream_backlog() ==> new.rx_measure() < old.rx_measure()
         // The send side's teardown (D10 (e)): a CRYPTO send context's slot or a closed connection's streams.

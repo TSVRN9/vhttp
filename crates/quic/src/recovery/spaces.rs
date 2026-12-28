@@ -2367,7 +2367,7 @@ impl RecSpaces {
             // The number was given to this packet and no other (RFC 9000 §12.3).
             numbered(old(self).ld().steps, k),
             old(self).view().records_total < MAX_RECORDS,
-            // A probe owed of the space goes first, but for a packet that only validates a path (RFC 9002 §6.2.4).
+            // A packet sent while its space owes a probe is that probe, unless it only validates a path (RFC 9002 §6.2.4).
             probe == (!p.path_datagram && old(self).view().probes_owed[sp(k)] > 0),
             p.ack_eliciting,
             !probe ==> p.size <= gate_room(old(self).view(), p.path, p.path_datagram),

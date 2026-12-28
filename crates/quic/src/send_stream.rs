@@ -4639,6 +4639,7 @@ impl SendStream {
             final(self).heap_bytes() <= old(self).heap_bytes(),
             old(bud).n() - final(bud).n() <= c_sfree(),
             final(bud).asked() <= old(bud).asked(),
+            final(self).sent_end_spec() == old(self).sent_end_spec(),
     {
         let fresh = self.reset_w_b(0, Tracked(bud));
         proof {

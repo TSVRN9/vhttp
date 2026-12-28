@@ -268,18 +268,21 @@ pub(crate) open spec fn wf_dcids(paths: Paths, peer_cids: PeerCids) -> bool {
     &&& forall|q: PathId| #[trigger]
         paths.has(q) ==> (paths.path(q).dcid matches Some(c) ==> used_cid(peer_cids.entries(), c))
     &&& forall|q1: PathId, q2: PathId|
-        #[trigger] paths.has(q1) && #[trigger] paths.has(q2) && q1 != q2 && paths.path(q1).dcid is Some && paths.path(q1).dcid->0.len() > 0
-            && paths.path(q1).dcid == paths.path(q2).dcid ==> paths.path(q1).peer_used == paths.path(q2).peer_used
+        #[trigger] paths.has(q1) && #[trigger] paths.has(q2) && q1 != q2 && paths.path(q1).dcid is Some
+            && paths.path(q1).dcid->0.len() > 0 && paths.path(q1).dcid == paths.path(q2).dcid
+            ==> paths.path(q1).peer_used == paths.path(q2).peer_used
 }
 
 /// RFC 9001 §4, §4.9: each send context was written exactly what TLS wrote at its level, and every CRYPTO
 /// frame logged is its level's bytes; every NEW_CONNECTION_ID frame logged has the token of its ID under the static
-/// `key`; and none has a HANDSHAKE_DONE frame before the handshake is complete, `done` (api_spec/crypto_log.rs).
+/// `key`; and none has a HANDSHAKE_DONE frame before the handshake is complete, `done`; and no Handshake CRYPTO frame logged goes past
+/// `sent_h`, what that context counts as sent (api_spec/crypto_log.rs).
 #[verifier::opaque]
-pub(crate) open spec fn wf_written(log: Seq<SpecOutDatagram>, w: SpecTlsOut, i: Seq<u8>, h: Seq<u8>, key: Seq<u8>, done: bool) -> bool {
+pub(crate) open spec fn wf_written(log: Seq<SpecOutDatagram>, w: SpecTlsOut, i: Seq<u8>, h: Seq<u8>, key: Seq<u8>, done: bool, sent_h: u64) -> bool {
     &&& w == SpecTlsOut { i, h, key }
     &&& log_crypto(log, w)
     &&& crate::api_spec::crypto_log::log_done(log, done)
+    &&& crate::api_spec::crypto_log::crypto_below(log, sent_h as nat)
 }
 
 /// D10 (b): the records' pieces and `pend`'s are the pieces in flight, per space, each once.

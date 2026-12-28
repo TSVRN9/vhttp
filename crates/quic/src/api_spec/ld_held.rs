@@ -745,22 +745,46 @@ pub proof fn lemma_told_sent(o: LdRun, n: LdRun, ps: Seq<SpecOutPacket>, q: Path
     }
     lemma_told_on(o, n, done, done);
     if done2 != done {
-        let i = choose|i: int| 0 <= i < ps.len() && (#[trigger] ps[i]).frames.contains(SpecFrame::HandshakeDone);
-        let z = choose|z: int| 0 <= z < ps[i].frames.len() && ps[i].frames[z] == SpecFrame::HandshakeDone;
-        assert(frame_permitted(spec_frame_type(ps[i].frames[z]), ps[i].kind));
-        assert(elic(ps[i]));
-        let y = lemma_flying_has(ps, i);
-        lemma_descs_has(ps[i].frames, z);
-        let x = a.len() + y;
-        assert(carries(b[x], flying(ps)[x - a.len()], q, t));
-        let t0 = lemma_sent_when(n, m, i0, x);
-        reveal(told_held);
-        if n.now_state().v.space_gen[2] == 0 {
-            lemma_at_shape(n, t0);
-            super::ld_thm::lemma_at(n, t0);
-            lemma_carry_sent(n.at(t0), n.steps[t0].act, n.at(t0 + 1), f);
-            lemma_carry_on(n, t0 + 1, m, f);
-        }
+        assert forall|i: int| 0 <= i < ps.len() implies frames_sendable((#[trigger] ps[i]).frames, ps[i].kind) by {}
+        lemma_told_done(o, n, ps, q, t, done);
+    }
+}
+
+/// `lemma_told_sent`, where one of `ps` carried HANDSHAKE_DONE (split from it for the rlimit).
+#[verifier::spinoff_prover]
+proof fn lemma_told_done(o: LdRun, n: LdRun, ps: Seq<SpecOutPacket>, q: PathId, t: u64, done: HsDone)
+    requires
+        ld_ok(n),
+        told_held(n, done),
+        o.steps.len() <= n.steps.len(),
+        n.steps.take(o.steps.len() as int) == o.steps,
+        forall|i: int| o.steps.len() <= i < n.steps.len() ==> mute_act((#[trigger] n.steps[i]).act),
+        forall|x: int| sents(o.steps).len() <= x < sents(n.steps).len() ==> carries(sents(n.steps)[x], #[trigger] flying(ps)[x - sents(o.steps).len()], q, t),
+        sents(n.steps).len() == sents(o.steps).len() + flying(ps).len(),
+        forall|i: int| 0 <= i < ps.len() ==> frames_sendable((#[trigger] ps[i]).frames, ps[i].kind),
+        exists|i: int| 0 <= i < ps.len() && (#[trigger] ps[i]).frames.contains(SpecFrame::HandshakeDone),
+    ensures
+        told_held(n, HsDone::Sent),
+{
+    let (f, f1) = (Claim::Is(RecFrame::HandshakeDone), RecFrame::HandshakeDone);
+    let (i0, m) = (o.steps.len() as int, n.steps.len() as int);
+    let (a, b) = (sents(o.steps), sents(n.steps));
+    assert(n.steps.take(m) =~= n.steps);
+    let i = choose|i: int| 0 <= i < ps.len() && (#[trigger] ps[i]).frames.contains(SpecFrame::HandshakeDone);
+    let z = choose|z: int| 0 <= z < ps[i].frames.len() && ps[i].frames[z] == SpecFrame::HandshakeDone;
+    assert(frame_permitted(spec_frame_type(ps[i].frames[z]), ps[i].kind));
+    assert(elic(ps[i]));
+    let y = lemma_flying_has(ps, i);
+    lemma_descs_has(ps[i].frames, z);
+    let x = a.len() + y;
+    assert(carries(b[x], flying(ps)[x - a.len()], q, t));
+    let t0 = lemma_sent_when(n, m, i0, x);
+    reveal(told_held);
+    if n.now_state().v.space_gen[2] == 0 {
+        lemma_at_shape(n, t0);
+        super::ld_thm::lemma_at(n, t0);
+        lemma_carry_sent(n.at(t0), n.steps[t0].act, n.at(t0 + 1), f);
+        lemma_carry_on(n, t0 + 1, m, f);
     }
 }
 

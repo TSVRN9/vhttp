@@ -189,16 +189,17 @@ impl Connection {
             None => {
                 crate::api_spec::ld_held::lemma_told_unsent(m.rs.ld(), n.rs.ld(), m.hs_done);
                 crate::api_spec::ld_set::lemma_set_unsent(m.rs.ld(), n.rs.ld(), o1, g1, o2, g2);
-                lemma_dues_rets(m.dues(), n.dues(), ps);
-                crate::api_spec::ld_rets::lemma_rets_unsent(m.rs.ld(), n.rs.ld(), m.peer_cids, n.peer_cids);
+                reveal(crate::api_spec::ld_run::ld_dry);
+                reveal(crate::api_spec::ld_run::ld_unloaded);
+                crate::api_spec::ld_set::lemma_waits_on(m.rs.ld(), n.rs.ld(), m.peer_cids.retire_unacked_spec(), n.peer_cids.retire_unacked_spec());
                 crate::api_spec::ld_caught::lemma_caught_unsent(m.rs.ld(), n.rs.ld(), m.streams, n.streams);
             },
             Some(d) => {
                 let ps = d@.packets;
                 crate::api_spec::ld_held::lemma_told_sent(m.rs.ld(), n.rs.ld(), ps, path_slot(d@.path), clamped(n.now, m.rs.clock()), m.hs_done, n.hs_done);
                 crate::api_spec::ld_set::lemma_set_sent(m.rs.ld(), n.rs.ld(), ps, path_slot(d@.path), clamped(n.now, m.rs.clock()), o1, g1, o2, g2);
-                lemma_dues_rets(m.dues(), n.dues(), ps);
-                crate::api_spec::ld_rets::lemma_rets_sent(m.rs.ld(), n.rs.ld(), ps, path_slot(d@.path), clamped(n.now, m.rs.clock()), m.peer_cids, n.peer_cids);
+                crate::api_spec::ld_set::lemma_waits_sent(m.rs.ld(), n.rs.ld(), ps, path_slot(d@.path), clamped(n.now, m.rs.clock()),
+                    m.peer_cids.retire_unacked_spec(), n.peer_cids.retire_unacked_spec());
                 crate::api_spec::ld_caught::lemma_caught_sent(m.rs.ld(), n.rs.ld(), ps, path_slot(d@.path), clamped(n.now, m.rs.clock()), m.streams, n.streams);
             },
         }
@@ -218,7 +219,7 @@ impl Connection {
         crate::api_spec::ld_held::lemma_told_on(n.rs.ld(), f.rs.ld(), n.hs_done, f.hs_done);
         let (o1, g1) = (marks_out(n.streams, n.local_cids, n.peer_cids), marks_got(n.streams, n.local_cids, n.peer_cids));
         crate::api_spec::ld_set::lemma_set_on(n.rs.ld(), f.rs.ld(), o1, g1, o1, g1);
-        crate::api_spec::ld_rets::lemma_rets_on(n.rs.ld(), f.rs.ld(), n.peer_cids, f.peer_cids);
+        crate::api_spec::ld_set::lemma_waits_on(n.rs.ld(), f.rs.ld(), n.peer_cids.retire_unacked_spec(), f.peer_cids.retire_unacked_spec());
         crate::api_spec::ld_caught::lemma_caught_on(n.rs.ld(), f.rs.ld(), n.streams, f.streams);
     }
 

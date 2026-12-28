@@ -198,6 +198,145 @@ proof fn lemma_report_once(o: LdRun, q: Claim)
     lemma_backlog_acked(o, m, 0, b.next as int, q);
 }
 
+/// Each ID of `w`, whose RETIRE_CONNECTION_ID waits for its acknowledgment (`PeerCids::retire_unacked_spec`), is in a 1-RTT packet in
+/// flight, or in one detected whose report waits (RFC 9000 §5.1.2). `set_held` would let it go with any packet acknowledged: an ID
+/// retired with its path may have had one while a second is on its way.
+#[verifier::opaque]
+pub open spec fn waits_held(r: LdRun, w: Seq<u64>) -> bool {
+    r.now_state().v.space_gen[2] == 0 ==> forall|s: u64| #[trigger] w.contains(s) ==> carry(r.now_state(), Claim::Is(RecFrame::RetireConnectionId(s)))
+}
+
+/// What it says of one of them.
+pub proof fn lemma_waits_one(r: LdRun, w: Seq<u64>, s: u64)
+    requires
+        waits_held(r, w),
+        r.now_state().v.space_gen[2] == 0,
+        w.contains(s),
+    ensures
+        carry(r.now_state(), Claim::Is(RecFrame::RetireConnectionId(s))),
+{
+    reveal(waits_held);
+}
+
+pub proof fn lemma_waits_none(r: LdRun, w: Seq<u64>)
+    requires
+        w.len() == 0,
+    ensures
+        waits_held(r, w),
+{
+    reveal(waits_held);
+}
+
+/// The history went on with no report, and none more waits.
+#[verifier::spinoff_prover]
+pub proof fn lemma_waits_on(o: LdRun, n: LdRun, w: Seq<u64>, w2: Seq<u64>)
+    requires
+        ld_ok(o),
+        waits_held(o, w),
+        n.grew(o),
+        ok_kept(o, n),
+        forall|i: int| o.steps.len() <= i < n.steps.len() ==> !((#[trigger] n.steps[i]).act is Pump),
+        forall|s: u64| #[trigger] w2.contains(s) ==> w.contains(s),
+    ensures
+        waits_held(n, w2),
+{
+    reveal(waits_held);
+    let (i, m) = (o.steps.len() as int, n.steps.len() as int);
+    assert(i <= m) by {
+        reveal(LdRun::grew);
+    }
+    lemma_run_at(o, n, i);
+    if n.now_state().v.space_gen[2] == 0 {
+        lemma_gen_back(n, i, m);
+        assert forall|s: u64| #[trigger] w2.contains(s) implies carry(n.now_state(), Claim::Is(RecFrame::RetireConnectionId(s))) by {
+            assert(w.contains(s));
+            lemma_carry_on(n, i, m, Claim::Is(RecFrame::RetireConnectionId(s)));
+        }
+    }
+}
+
+/// A report: those it took wait no more.
+#[verifier::spinoff_prover]
+pub proof fn lemma_waits_pump(o: LdRun, n: LdRun, act: LdAct, w: Seq<u64>, w2: Seq<u64>)
+    requires
+        ld_ok(o),
+        waits_held(o, w),
+        did_one(o, n, act),
+        act is Pump,
+        forall|s: u64| #[trigger] w2.contains(s) ==> w.contains(s) && !(pump_report(o.now_state().v) matches Some((_, r)) && bears(r.frames,
+            Claim::Is(RecFrame::RetireConnectionId(s)))),
+    ensures
+        waits_held(n, w2),
+{
+    let m = o.steps.len() as int;
+    assert(n.grew(o)) by {
+        reveal(LdRun::grew);
+        assert(n.steps.subrange(0, m) =~= o.steps);
+    }
+    lemma_run_at(o, n, m);
+    super::ld_thm::lemma_at(n, m);
+    lemma_at_shape(n, m);
+    reveal(waits_held);
+    if n.now_state().v.space_gen[2] == 0 {
+        lemma_gen_back(n, m, m + 1);
+        assert forall|s: u64| #[trigger] w2.contains(s) implies carry(n.now_state(), Claim::Is(RecFrame::RetireConnectionId(s))) by {
+            let q = Claim::Is(RecFrame::RetireConnectionId(s));
+            assert(w.contains(s));
+            if !carry(n.now_state(), q) {
+                lemma_carry_pump(n.at(m), act, n.at(m + 1), q);
+            }
+        }
+    }
+}
+
+/// The packets `ps` sent from `o` to `n`, by no report: what they carry may wait.
+#[verifier::spinoff_prover]
+pub proof fn lemma_waits_sent(o: LdRun, n: LdRun, ps: Seq<SpecOutPacket>, d: PathId, t: u64, w: Seq<u64>, w2: Seq<u64>)
+    requires
+        ld_ok(o),
+        ld_mute(o, n),
+        sent_more(sents(o.steps), sents(n.steps), ps, d, t),
+        forall|i: int| 0 <= i < ps.len() ==> frames_sendable((#[trigger] ps[i]).frames, ps[i].kind),
+        waits_held(o, w),
+        forall|s: u64| #[trigger] w2.contains(s) ==> w.contains(s) || packs(ps, Claim::Is(RecFrame::RetireConnectionId(s))),
+    ensures
+        waits_held(n, w2),
+{
+    assert(n.grew(o) && ok_kept(o, n) && forall|i: int| o.steps.len() <= i < n.steps.len() ==> mute_act((#[trigger] n.steps[i]).act)) by {
+        reveal(ld_dry);
+        reveal(ld_unloaded);
+    }
+    let w1 = w.filter(|s: u64| w2.contains(s));
+    assert forall|s: u64| #[trigger] w1.contains(s) implies w.contains(s) by {
+        w.lemma_filter_contains_rev(|s: u64| w2.contains(s), s);
+    }
+    lemma_waits_on(o, n, w, w1);
+    reveal(waits_held);
+    if n.now_state().v.space_gen[2] == 0 {
+        assert forall|s: u64| #[trigger] w2.contains(s) implies carry(n.now_state(), Claim::Is(RecFrame::RetireConnectionId(s))) by {
+            if w.contains(s) {
+                let i = choose|i: int| 0 <= i < w.len() && w[i] == s;
+                w.lemma_filter_contains(|s: u64| w2.contains(s), i);
+                assert(w1.contains(s));
+            } else {
+                lemma_packed_carry(o, n, ps, d, t, Claim::Is(RecFrame::RetireConnectionId(s)));
+            }
+        }
+    }
+}
+
+/// What it refuses: an ID that waits and is in no packet without a report.
+pub proof fn lemma_unwaited_rejects(r: LdRun, w: Seq<u64>, s: u64)
+    requires
+        r.now_state().v.space_gen[2] == 0,
+        w.contains(s),
+        !carry(r.now_state(), Claim::Is(RecFrame::RetireConnectionId(s))),
+    ensures
+        !waits_held(r, w),
+{
+    reveal(waits_held);
+}
+
 /// The packets `ps` hold it.
 pub open spec fn packs(ps: Seq<SpecOutPacket>, q: Claim) -> bool {
     exists|i: int| 0 <= i < ps.len() && bears(descs((#[trigger] ps[i]).frames), q)

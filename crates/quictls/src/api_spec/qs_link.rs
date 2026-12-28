@@ -738,6 +738,18 @@ pub proof fn lemma_takes(v: SpecQuicServer, ks: Seq<Option<SpecKeyPair>>, d: Seq
     assert(got_ok(v.tls.cfg, v.tls.tp, v.log, d, off, r.0, v.log.len(), p));
 }
 
+/// While Initial is live, no Handshake packet was taken (`taken_same`).
+proof fn lemma_initial_there(v: SpecQuicServer)
+    requires
+        rx_ready(v),
+        v.h3s.conn.v_live(PacketKind::Initial),
+    ensures
+        !gone(v.tls.cfg, v.tls.tp, v.log, PacketKind::Initial),
+{
+    reveal(rx_ready);
+    reveal(taken_same);
+}
+
 /// The one it stopped at, likewise, is an error of its own.
 pub proof fn lemma_refuses(v: SpecQuicServer, ks: Seq<Option<SpecKeyPair>>, d: Seq<u8>, code: u64, p: SpecPlain)
     requires
@@ -750,6 +762,9 @@ pub proof fn lemma_refuses(v: SpecQuicServer, ks: Seq<Option<SpecKeyPair>>, d: S
         refuses(v.tls.cfg, v.tls.tp, v.log, d, dgram_gen(v, d), code, p),
         !was_got(v.log, p.kind, p.pn),
 {
+    if p.kind is Initial {
+        lemma_initial_there(v);
+    }
     reveal(refuses);
     reveal(bad_ok);
     let off = choose|off: nat| refused_at(d, off, ks, v.kp, largest3(v.h3s.conn), code, p);

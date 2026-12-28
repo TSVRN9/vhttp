@@ -1148,6 +1148,8 @@ impl SpecConn {
         &&& !o.v_recv(h.kind).received_pns().contains(h.pn)
         &&& h.dcid == o.v_odcid_spec() || self.cids.issued_g.contains(h.dcid)
         &&& forall|i: int| 0 <= i < took.len() && #[trigger] took[i] ==> !(ps[i].kind == h.kind && ps[i].pn == h.pn)
+        // and the packets of `took`, those of its own datagram, had not taken the Initial keys (RFC 9001 §4.9.1)
+        &&& h.kind is Initial ==> self.v_live(h.kind)
     }
 
     pub closed spec fn v_registered(&self) -> Seq<[u8; 16]> {

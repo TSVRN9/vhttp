@@ -219,6 +219,8 @@ pub mod home_short;
 #[cfg(verus_keep_ghost)]
 pub mod rest_held;
 #[cfg(verus_keep_ghost)]
+pub mod rest_echo;
+#[cfg(verus_keep_ghost)]
 pub mod home_pto;
 #[cfg(verus_keep_ghost)]
 pub mod idled;
@@ -293,6 +295,8 @@ pub mod moves;
 pub mod assembly;
 #[cfg(verus_keep_ghost)]
 pub mod shut_owes;
+#[cfg(verus_keep_ghost)]
+pub mod drain_told;
 #[cfg(verus_keep_ghost)]
 pub mod soon;
 #[cfg(verus_keep_ghost)]

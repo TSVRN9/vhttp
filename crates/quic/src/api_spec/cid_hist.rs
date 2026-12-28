@@ -63,7 +63,9 @@ pub open spec fn cid_tied(rc: Map<u64, (Seq<u8>, Option<[u8; 16]>)>, c: Seq<u8>)
 /// §9.5 over every pair of packets ever sent, in any space: two datagrams to different addresses carry one Destination
 /// Connection ID, one the peer issued once and not the zero-length one (`cid_tied`), only if the peer's own reuse of a CID of ours leads from one address to
 /// the other. More than one step
-/// is the MAY applied again: the peer moves from A to B under one CID, then from B to C under another. A conjunct of
+/// is the MAY applied again: the peer moves from A to B under one CID, then from B to C under another. Of a CID with octets:
+/// a zero-length one is no identifier that links two addresses, and a client that chose it gets every packet with it
+/// (§5.1, §9.5's own purpose). A conjunct of
 /// `conn_inv` (`ConnApi::lemma_wf`), so it holds after every call: the evidence for a reuse is there when it is sent.
 #[verifier::opaque]
 pub open spec fn cid_reuse_ok(v: SpecConn) -> bool {

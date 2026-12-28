@@ -1490,6 +1490,7 @@ pub proof fn lemma_unfold_v_refused_new(this: SpecConn, o: SpecConn, ps: Seq<Spe
             &&& !o.v_recv(h.kind).received_pns().contains(h.pn)
             &&& h.dcid == o.v_odcid_spec() || this.cids.issued_g.contains(h.dcid)
             &&& forall|i: int| 0 <= i < took.len() && #[trigger] took[i] ==> !(ps[i].kind == h.kind && ps[i].pn == h.pn)
+            &&& h.kind is Initial ==> this.v_live(h.kind)
         }),
 {
 }

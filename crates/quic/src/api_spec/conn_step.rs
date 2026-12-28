@@ -190,6 +190,7 @@ pub open spec fn conn_step_backlog_step(old: SpecConn, new: SpecConn) -> bool {
     &&& forall|k: PacketKind, p: nat| #[trigger] new.v_crypto_received(k, p) == old.v_crypto_received(k, p)
     &&& forall|k: PacketKind| #[trigger] new.v_live(k) == old.v_live(k)
     &&& new.v_peer_tp_known_spec() == old.v_peer_tp_known_spec()
+    &&& new.v_peer_ids().zero_len_spec() == old.v_peer_ids().zero_len_spec()
     &&& new.v_rx_measure() <= old.v_rx_measure()
     &&& old.v_stream_backlog() ==> new.v_rx_measure() < old.v_rx_measure()
     // The send side's teardown (D10 (e)): a CRYPTO send context's slot or a closed connection's streams.

@@ -1533,6 +1533,7 @@ impl Connection {
             old(bud).n() >= crate::cid::c_pc_walk(),
             old(self).wf(),
         ensures
+            final(self).peer_cids.retire_unacked_spec() == old(self).peer_cids.retire_unacked_spec(),
             final(bud).asked() <= old(bud).asked() + 2 * m_cid(),
             old(bud).n() - final(bud).n() <= crate::cid::c_pc_walk(),
             // The frame (G2).
@@ -1620,6 +1621,7 @@ impl Connection {
             old(self).wf(),
             old(self).paths.last_validated_spec() == Some(v),
         ensures
+            final(self).peer_cids.retire_unacked_spec() == old(self).peer_cids.retire_unacked_spec(),
             final(bud).asked() <= old(bud).asked() + 2 * m_cid(),
             old(bud).n() - final(bud).n() <= crate::cid::c_pc_walk(),
             // The frame (G2).
@@ -1688,6 +1690,7 @@ impl Connection {
         requires
             old(self).wf(),
         ensures
+            final(self).peer_cids.retire_unacked_spec() == old(self).peer_cids.retire_unacked_spec(),
             // An ended connection stays so, with no more left to free (RFC 9000 §10.2).
             Connection::ended_less(*old(self), *final(self)),
             Connection::n9_kept(*old(self), *final(self)),
@@ -1751,6 +1754,7 @@ impl Connection {
             old(bud).n() >= crate::cid::c_pc_walk(),
             old(self).wf(),
         ensures
+            final(self).peer_cids.retire_unacked_spec() == old(self).peer_cids.retire_unacked_spec(),
             final(bud).asked() <= old(bud).asked() + 2 * m_cid(),
             old(bud).n() - final(bud).n() <= crate::cid::c_pc_walk(),
             Connection::n9_kept(*old(self), *final(self)),
@@ -2829,6 +2833,7 @@ impl Connection {
             crate::api_spec::path_heard::paths_step(old(self).paths, final(self).paths, crate::api_spec::path_heard::PathWhy::Timer(old(self).pto_spec()), final(self).now, Seq::empty()),
             final(self).paths.ids() == old(self).paths.ids(),
             Connection::n9_kept(*old(self), *final(self)),
+            final(self).peer_cids.retire_unacked_spec() == old(self).peer_cids.retire_unacked_spec(),
             // What `timeout_open_b` requires.
             r.0 == r.1@.pto_spec(),
             Connection::moved_paths(r.1@, *final(self)) || *final(self) == r.1@,

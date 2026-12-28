@@ -285,6 +285,7 @@ impl Connection {
             c1.ctx_h.wf(),
             c1.ctx_i.flight_spec() == c0.ctx_i.flight_spec(),
             c1.ctx_h.flight_spec() == c0.ctx_h.flight_spec(),
+            c1.ctx_h.sent_end_spec() == c0.ctx_h.sent_end_spec(),
             c1.ctx_i.cap_spec() == c0.ctx_i.cap_spec(),
             c1.ctx_h.cap_spec() == c0.ctx_h.cap_spec(),
             c1.ctx_i.all_written() == c0.ctx_i.all_written(),
@@ -2147,6 +2148,7 @@ impl Connection {
             old(self).live_i ==> old(self).ctx_i.reset_spec() is None && !old(self).ctx_i.fin_written_spec(),
             old(self).live_h ==> old(self).ctx_h.reset_spec() is None && !old(self).ctx_h.fin_written_spec(),
         ensures
+            final(self).ctx_h.sent_end_spec() == old(self).ctx_h.sent_end_spec(),
             final(bud).asked() <= old(bud).asked() + 2 * CRYPTO_SEND_CAP,
             // The frame (G2): no other field moves.
             *final(self) == (Connection {
@@ -2268,6 +2270,7 @@ impl Connection {
             final(self).ctx_h.all_written() == old(self).ctx_h.all_written(),
             Connection::rs_kept(*old(self), *final(self)),
             final(self).rs == old(self).rs,
+            final(self).ctx_h.sent_end_spec() == old(self).ctx_h.sent_end_spec(),
     {
         // Every write is a flush point: a TLS message goes at the next transmission (D10 (c)).
         match level {

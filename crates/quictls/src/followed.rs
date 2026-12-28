@@ -55,6 +55,7 @@ pub open spec fn stood(o: SpecConn, n: SpecConn) -> bool {
     &&& n.v_phase_spec() is Open ==> o.v_phase_spec() is Open
     &&& n.rx_log == o.rx_log
     &&& n.paths.paths == o.paths.paths
+    &&& n.cids.peer_cids.zero_len_spec() == o.cids.peer_cids.zero_len_spec()
 }
 
 /// What a call says of the packets it processed on `path`.
@@ -368,6 +369,9 @@ proof fn lemma_stood_early(old: SpecQuicServer, now: u64, r: SpecRand, new: Spec
         stood(old.h3s.conn, v2.h3s.conn),
 {
     hide(qs_ensures_settle);
+    // `backlog_step` keeps whether the client uses a zero-length CID, said of the view's accessor.
+    quic::api_spec::conn_vocab::unfold::lemma_unfold_v_peer_ids(old.h3s.conn);
+    quic::api_spec::conn_vocab::unfold::lemma_unfold_v_peer_ids(v1.h3s.conn);
     if v2 != v1 {
         reveal(pump_feed);
     }

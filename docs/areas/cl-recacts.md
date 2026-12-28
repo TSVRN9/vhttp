@@ -42,7 +42,7 @@ Open: lives of several paths; what the step that closed a connection did to its 
 
 ## For R10 and R11
 
-- `Settle`: `lemma_home_settled` gives `settled` at the view where the server waits. `Persist`: `lasts`; that none came for the two before is `home_lasting.rs` (cl-actok).
+- `Settle`: `lemma_home_settled` gives `settled` at the view where the server waits. `Persist`: `lasts_anew` (`home_lasting.rs`).
 - `Counted` arm: `to_count` and `grows_met`, as the clause asks.
 - `Pto` arm: `pto_due` and `probes_let`, as the clause asks.
 - `Acked` arm: `all_verdicts`. `Lost` arm: the same, and `lost_ok`.

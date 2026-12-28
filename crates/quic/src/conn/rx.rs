@@ -1304,6 +1304,7 @@ impl Connection {
             Connection::rs_left(o, c),
             Connection::dgram_out(o, c),
             Connection::n9_op(o, c, rand),
+            Connection::moved_asked(o, c),
         ensures
             conn_peer_step(o.view_spec(), c.view_spec()),
             conn_limits_kept(o.view_spec(), c.view_spec()),
@@ -1314,11 +1315,26 @@ impl Connection {
             conn_issued_by(o.view_spec(), c.view_spec(), rand_cids(rand)),
             conn_chals_drawn(o.view_spec(), c.view_spec(), rand),
             conn_spin_by(o.view_spec(), c.view_spec(), rand_spin(rand)),
+            crate::api_spec::conn_paths::conn_moved_asked(o.view_spec(), c.view_spec()),
     {
         Connection::lemma_conn_rx(o, c, src);
         Connection::lemma_conn_rx_ended(o, c);
         lemma_rs_kept_view(o, c);
         Connection::lemma_op_fields(o, c, rand);
+        Connection::lemma_moved_asked_view(o, c);
+    }
+
+    /// What `moved_asked` says, over the views.
+    #[verifier::spinoff_prover]
+    proof fn lemma_moved_asked_view(o: Connection, c: Connection)
+        requires
+            Connection::moved_asked(o, c),
+        ensures
+            crate::api_spec::conn_paths::conn_moved_asked(o.view_spec(), c.view_spec()),
+    {
+        super::bridge::lemma_bridge_pto_spec();
+        super::bridge::lemma_bridge_phase_spec();
+        super::bridge::lemma_bridge_now_spec();
     }
 
     /// The packets processed, logged: `m` is the connection before `on_datagram_b` logs them.
@@ -3528,6 +3544,8 @@ impl Connection {
             // RFC 9000 §9.3: it went where the newest non-probing packet came from, or could not.
             k is OneRtt && non_probing && final(self).recv(k).largest_spec() == Some(pn) ==> final(self).paths.active_spec() == path
                 || !crate::api_spec::conn_paths::reaches(final(self).paths, path),
+            // A client with a zero-length CID has one for the path it is heard on (`path_followed`).
+            k is OneRtt && final(self).peer_cids.zero_len_spec() ==> crate::api_spec::conn_paths::has_dcid(final(self).paths, path),
             final(self).paths.path(path).peer_used == Some(dcid@),
             final(self).paths.ids() == old(self).paths.ids(),
             final(self).crypto_kept_g(*old(self), 0),

@@ -71,6 +71,15 @@ pub proof fn lemma_pto_beside_loss_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life,
 {
 }
 
+/// A time the clock cannot read is no loss time (`rfc_loss_time`): no timer stands there that would bar the probe timeout.
+pub proof fn lemma_loss_time_unread_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, t: int)
+    requires
+        t >= u64::MAX,
+    ensures
+        !lost_at(h, cfg, l, a, t),
+{
+}
+
 /// MM-26 (fixed), which was too strict: the packet `x` has keys discarded, and no backoff outlives them (§6.2.2).
 pub proof fn lemma_backoff_outlives_keys_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, x: Act, j: PacketKind, k: PacketKind)
     requires

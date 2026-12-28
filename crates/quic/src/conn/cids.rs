@@ -161,8 +161,8 @@ impl Connection {
 
     /// §9.5 for two paths. The zero-length ID goes to every address of a peer that chose it (RFC 9000 §5.1.1).
     pub(super) open(super) spec fn pair_ok(&self, q1: PathId, q2: PathId) -> bool {
-        self.paths.path(q1).dcid is Some && self.paths.path(q1).dcid->0.len() > 0 && self.paths.path(q1).dcid == self.paths.path(q2).dcid
-            ==> self.paths.path(q1).peer_used == self.paths.path(q2).peer_used
+        self.paths.path(q1).dcid is Some && self.paths.path(q1).dcid->0.len() > 0 && self.paths.path(q1).dcid
+            == self.paths.path(q2).dcid ==> self.paths.path(q1).peer_used == self.paths.path(q2).peer_used
     }
 
     pub(super) open(super) spec fn pairs_except(&self, x: PathId) -> bool {
@@ -302,7 +302,7 @@ impl Connection {
         }
     }
 
-    /// `q` may take the zero-length CID of a peer that chose it (RFC 9000 §5.1.1).
+    /// `q` may take the empty CID of a client that chose one: it links nothing (§9.5).
     pub(super) proof fn lemma_may_empty(&self, q: PathId, c: Seq<u8>)
         requires
             c.len() == 0,
@@ -639,13 +639,9 @@ impl Connection {
     //= https://www.rfc-editor.org/rfc/rfc9000#section-9.5
     //# Similarly, an endpoint MUST NOT reuse a connection ID when sending to
     //# more than one destination address.
-    //
-    //= https://www.rfc-editor.org/rfc/rfc9000#section-5.1.1
-    //# A zero-length
-    //# Destination Connection ID field is used in all packets sent toward
-    //# such an endpoint over any network path.
-    /// Gives `q`, if it has none, the active path's DCID if that is the zero-length one or the peer used one CID on both (§9.5
-    /// MAY, NAT rebinding), else an unused CID. With neither it stays None: nothing is sent to `q`.
+    /// Gives `q`, if it has none, the active path's DCID if that is empty (the client chose no CID: there is nothing else to
+    /// send to, and nothing to link, §9.5) or if the peer used one CID on both (§9.5 MAY, NAT rebinding), else an unused CID.
+    /// With neither it stays None: nothing is sent to `q`.
     #[verifier::spinoff_prover]
     pub(super) fn assign_dcid(&mut self, q: PathId, _rand: &[u8; RAND_LEN], Tracked(bud): Tracked<&mut Budget>)
         requires
@@ -669,9 +665,8 @@ impl Connection {
             Connection::rx_quiet(*old(self), *final(self)),
             Connection::crx_kept(*old(self), *final(self)),
             peer_ids_held(old(self).peer_cids, final(self).peer_cids),
-            // RFC 9000 §5.1.1: a peer that chose the zero-length ID can be sent to at `q`.
-            crate::api_spec::conn_paths::sends_empty(old(self).paths) ==> final(self).paths.path(q).dcid is Some,
-            crate::api_spec::conn_paths::sends_empty(final(self).paths) == crate::api_spec::conn_paths::sends_empty(old(self).paths),
+            // RFC 9000 §9: a client with a zero-length CID can be answered at any address.
+            old(self).peer_cids.zero_len_spec() ==> final(self).paths.path(q).dcid is Some,
     {
         proof { reveal(parts::wf_parts); }
         if self.paths.dcid(q).is_some() {
@@ -684,15 +679,24 @@ impl Connection {
         }
         let a = self.paths.active();
         let empty = match self.paths.dcid(a) {
-            Some(d) => d.len() == 0,
+            Some(c) => c.len() == 0,
             None => false,
         };
-        if empty || (self.paths.peer_used(q).is_some() && opt_eq(self.paths.peer_used(q), self.paths.peer_used(a))) {
+        proof {
+            if self.peer_cids.zero_len_spec() {
+                reveal(parts::wf_dcids);
+                self.peer_cids.lemma_wf();
+                assert(self.paths.path(a).dcid is Some);
+                assert(used_cid(self.peer_cids.entries(), self.paths.path(a).dcid->0));
+                assert(empty);
+            }
+        }
+        if empty || self.paths.peer_used(q).is_some() && opt_eq(self.paths.peer_used(q), self.paths.peer_used(a)) {
             proof { Budget::ask(bud, m_cid()); }
             let d = self.active_dcid(a);
             proof {
-                assert(s0.not_stale(a));
                 if empty {
+                    reveal(parts::wf_dcids);
                     self.lemma_may_empty(q, d@);
                 } else {
                     self.lemma_may_share(q, a, d@);
@@ -790,8 +794,8 @@ impl Connection {
             forall|i: int|
                 0 <= i < self.peer_cids.entries().len() && !(#[trigger] self.peer_cids.entries()[i]).3
                     ==> self.peer_cids.entries()[i].1@ != d@,
-            forall|r: PathId|
-                #[trigger] self.paths.has(r) && self.paths.path(r).dcid == Some(d@) && d@.len() > 0
+            d@.len() > 0 ==> forall|r: PathId|
+                #[trigger] self.paths.has(r) && self.paths.path(r).dcid == Some(d@)
                     ==> self.paths.path(r).peer_used == self.paths.path(a).peer_used,
     {
         proof { reveal(parts::wf_parts); }
@@ -805,7 +809,7 @@ impl Connection {
         proof {
             assert(path_ok(self.paths.path(a)));
             assert forall|r: PathId| #[trigger]
-                self.paths.has(r) && self.paths.path(r).dcid == Some(d@) && d@.len() > 0 implies self.paths.path(r).peer_used
+                self.paths.has(r) && d@.len() > 0 && self.paths.path(r).dcid == Some(d@) implies self.paths.path(r).peer_used
                 == self.paths.path(a).peer_used by {
                 assert(self.pair_ok(r, a));
             }
@@ -1005,11 +1009,12 @@ impl Connection {
         ensures
             r == !self.pair_ok(q1, q2),
     {
-        let tied = match self.paths.dcid(q1) {
-            Some(d) => d.len() > 0,
+        // An empty connection ID links nothing (§9.5): every path of such a client sends it.
+        let linkable = match self.paths.dcid(q1) {
+            Some(c) => c.len() > 0,
             None => false,
         };
-        tied && opt_eq(self.paths.dcid(q1), self.paths.dcid(q2)) && !opt_eq(
+        linkable && opt_eq(self.paths.dcid(q1), self.paths.dcid(q2)) && !opt_eq(
             self.paths.peer_used(q1),
             self.paths.peer_used(q2),
         )
@@ -2269,6 +2274,8 @@ impl Connection {
             forall|r: PathId| #[trigger] final(self).paths.fresh_id(r) == old(self).paths.fresh_id(r),
             final(self).rs == old(self).rs,
             final(self).lc == old(self).lc,
+            final(self).now == old(self).now,
+            final(self).peer_tp == old(self).peer_tp,
             final(self).issued_g == old(self).issued_g,
             final(self).paths.path(q).mtu_failed == old(self).paths.path(q).mtu_failed,
             final(self).paths.path(q).dcid == old(self).paths.path(q).dcid,
@@ -2357,12 +2364,14 @@ impl Connection {
             // §8.2.1: the active path in use, validated at a smaller size, is being probed at 1200 bytes.
             path == old(self).paths.active_spec() && old(self).paths.mtu_due(path) && old(self).chal_used < 2
                 ==> final(self).paths.path(path).owed,
+            // RFC 9000 §9: a client with a zero-length CID can be answered at any address.
+            old(self).peer_cids.zero_len_spec() ==> final(self).paths.path(path).dcid is Some,
     {
         if path == self.paths.active() {
             // `on_path_response` starts the second validation unless this datagram's draws for it were spent
             // (`chal_used`): then it starts here, with the next packet on the path. So does the next probe of a path
             // that failed one, at most one a 3·PTO (`reprobe_failed` does the same off the active path).
-            proof { reveal(parts::wf_parts); }
+            proof { reveal(parts::wf_parts); reveal(parts::wf_dcids); }
             if self.chal_used < 2 && self.paths.needs_mtu_probe(path) {
                 self.challenge_path(path, now, rand);
             } else {
@@ -2405,6 +2414,7 @@ impl Connection {
                 #[trigger] final(self).paths.has(q) && q != path && final(self).paths.path(q).dcid
                     == final(self).paths.path(path).dcid ==> final(self).paths.path(q).peer_used
                     == final(self).paths.path(path).peer_used,
+            final(self).paths.path(path).dcid == old(self).paths.path(path).dcid,
             final(self).peer_used_kept(*old(self)),
             final(self).paths.active_spec() == old(self).paths.active_spec(),
             final(self).paths.path(path).mtu_failed == old(self).paths.path(path).mtu_failed,
@@ -2431,8 +2441,8 @@ impl Connection {
         proof {
             assert forall|q: PathId|
                 #[trigger] self.paths.has(q) && q != path && self.paths.path(q).dcid
-                    == self.paths.path(path).dcid && self.paths.path(path).dcid is Some && self.paths.path(path).dcid->0.len() > 0 implies self.paths.path(q).peer_used
-                == self.paths.path(path).peer_used by {
+                    == self.paths.path(path).dcid && self.paths.path(path).dcid is Some && self.paths.path(path).dcid->0.len() > 0
+                    implies self.paths.path(q).peer_used == self.paths.path(path).peer_used by {
                 assert(self.paths.has(path));
             }
         }
@@ -2497,6 +2507,7 @@ impl Connection {
                 #[trigger] final(self).paths.has(q) && q != path && final(self).paths.path(q).dcid
                     == final(self).paths.path(path).dcid ==> final(self).paths.path(q).peer_used
                     == final(self).paths.path(path).peer_used,
+            final(self).paths.path(path).dcid == old(self).paths.path(path).dcid,
             final(self).peer_used_kept(*old(self)),
             final(self).paths.active_spec() == if old(self).paths.path(path).dcid is Some && !old(
                 self,
@@ -2603,8 +2614,8 @@ impl Connection {
     //
     /// The datagram moved the connection from `before` to the path now active: both are challenged, once the packets are
     /// done, so that no order of them leaves either out (docs/rca/2026-12-23-left-path-unasked.md). The new path unless a
-    /// validation of it is underway or done; the old one always, but for a challenge drawn and not sent yet, which goes in
-    /// place of a new one.
+    /// validation of it is underway or done; the old one unless a challenge to it is drawn and not sent yet, or was sent and
+    /// its time is not over: its answer is still taken (docs/rca/2026-12-26-earlier-challenge-forgotten.md).
     #[verifier::spinoff_prover]
     pub(super) fn ask_moved(&mut self, before: PathId, now: u64, rand: &[u8; RAND_LEN])
         requires
@@ -2612,8 +2623,12 @@ impl Connection {
             old(self).chal_used <= 2,
             old(self).paths.has(before),
             old(self).paths.active_spec() != before,
+            now == old(self).now,
         ensures
             final(self).asked(before),
+            // §8.2.3: the challenge out to the path left is not replaced while its time runs, so its answer is still taken.
+            old(self).paths.path(before).challenge is Some && !crate::path::expired(old(self).paths.path(before), now, old(self).pto_spec())
+                ==> final(self).paths.path(before) == old(self).paths.path(before),
             crate::api_spec::conn_paths::paths_stand(final(self).paths, old(self).paths),
             Connection::n9_from(*old(self), *final(self), rand@),
             final(self).amp_grew(*old(self)),
@@ -2649,8 +2664,14 @@ impl Connection {
             assert(s1.paths.has(before));
             assert(self.paths.wf()) by { reveal(parts::wf_parts); }
         }
-        let owed = self.paths.challenge_owed(before);
-        self.ask_if(!owed, before, now, rand);
+        let pto = self.pto();
+        proof {
+            Connection::lemma_asks_open(s0, s1, now, rand@);
+            assert(s1.paths.path(before) == s0.paths.path(before));
+            assert(pto == s0.pto_spec());
+        }
+        let waits = self.paths.challenge_waits(before, self.now, pto);
+        self.ask_if(!waits, before, now, rand);
         proof {
             assert(self.paths.wf()) by { reveal(parts::wf_parts); }
             self.paths.lemma_wf();
@@ -2673,6 +2694,8 @@ impl Connection {
         &&& forall|r: PathId| #[trigger] c.paths.fresh_id(r) == o.paths.fresh_id(r)
         &&& c.rs == o.rs
         &&& c.lc == o.lc
+        &&& c.now == o.now
+        &&& c.peer_tp == o.peer_tp
         &&& c.issued_g == o.issued_g
         &&& Connection::rs_kept(o, c)
         &&& c.streams == o.streams
@@ -2698,6 +2721,8 @@ impl Connection {
             forall|r: PathId| #[trigger] c.paths.fresh_id(r) == o.paths.fresh_id(r),
             c.rs == o.rs,
             c.lc == o.lc,
+            c.now == o.now,
+            c.peer_tp == o.peer_tp,
             c.issued_g == o.issued_g,
             Connection::rs_kept(o, c),
             c.streams == o.streams,
@@ -2768,10 +2793,10 @@ impl Connection {
         crate::api_spec::path_heard::lemma_step_same(self.paths, self.paths, crate::api_spec::path_heard::PathWhy::Packet, now, rand);
     }
 
-    /// RFC 9000 §9.3, §9.3.3 after a move from `before`: a challenge to it is owed, and the active path's validation is
-    /// underway or done.
+    /// RFC 9000 §9.3, §9.3.3 after a move from `before`: a challenge to it is owed or out, and the active path's validation
+    /// is underway or done.
     pub(super) open(super) spec fn asked(&self, before: PathId) -> bool {
-        crate::api_spec::conn_paths::paths_asked(self.paths, before)
+        crate::api_spec::conn_paths::paths_asked(self.paths, before, self.now, self.pto_spec())
     }
 
     /// A datagram's step from `o` that moved the connection, left open, left both paths asked.
@@ -3099,6 +3124,7 @@ impl Connection {
     /// `ids_lost_one` from the two queues' own handlers.
     proof fn lemma_lost_ids(p: PeerCids, l: LocalCids, f: RecFrame, p2: PeerCids, l2: LocalCids)
         requires
+            p.wf(),
             p2.acked() == p.acked(),
             l2.active_spec() == l.active_spec(),
             f matches RecFrame::RetireConnectionId(s) ==> if p.retire_unacked_spec().contains(s) {
@@ -3122,6 +3148,7 @@ impl Connection {
     {
         reveal(super::ids_lost_one);
         if let RecFrame::RetireConnectionId(s) = f {
+            p.lemma_unacked_less(p2, s);
             let (a, u) = (p.retire_pending_spec(), p.retire_unacked_spec());
             if u.contains(s) {
                 crate::cid::lemma_owed_again(a, p2.retire_pending_spec(), s);
@@ -3416,6 +3443,9 @@ impl Connection {
         let ghost np = pend_with(old(self).pend@, k, pend_of(old(self).pend@, k).sub(ms_of(piece_of(frame_of_desc(*d)))));
         if let RecFrame::RetireConnectionId(s) = d {
             self.peer_cids.retire_acked(*s, Tracked(bud));
+            proof {
+                old(self).peer_cids.lemma_unacked_less(self.peer_cids, *s);
+            }
         }
         self.pend = Ghost(np);
         proof {

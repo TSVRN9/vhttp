@@ -1,9 +1,11 @@
-//! A connection that sent a CONNECTION_CLOSE, or took the client's, is `master::ending` by the acts of its life until any later clock read,
-//! those of loss recovery among them or not: so it owes nothing of what it received (`moves::lives_asleep` need not say it).
+//! A connection that sent a CONNECTION_CLOSE, took the client's, or was reset by it (`drain_told`) is `master::ending` by the acts of its life
+//! until any later clock read, those of loss recovery among them or not: so it owes nothing of what it received (`moves::lives_asleep` need not say it).
 #![allow(unused_imports)]
 use vstd::prelude::*;
 
 use crate::blind::lemma_same_at;
+use crate::blind_rest::lemma_act_in;
+use crate::drain_told::{all_told, lemma_told_upto};
 use crate::blind_timely::lemma_strip_shut;
 use crate::client_reset::lemma_view_told;
 use crate::exact::{led_of, lives_are};
@@ -16,12 +18,14 @@ use crate::turn_lives::{lemma_slot_ticks, leads, ticks_all};
 use crate::moves::lemma_run_len;
 use quic::api_spec::conn_view::SpecConn;
 use quic::route::ConnId;
+use quictls::resets::quiet;
 
 verus! {
 
-/// The connection's logs show its end: a CONNECTION_CLOSE that it sent, or a packet it took with the client's.
-pub open spec fn close_seen(c: SpecConn) -> bool {
-    closed_sent(c) || peer_end(c)
+/// The connection shows its end: a CONNECTION_CLOSE that it sent, a packet it took with the client's, or that it drains with no close of
+/// its own (RFC 9000 §10.3.1).
+pub open spec fn end_shown(c: SpecConn) -> bool {
+    closed_sent(c) || peer_end(c) || quiet(c)
 }
 
 proof fn lemma_close_at(h: Seq<Ev>, g: Seq<Ev>, a: Seq<Act>)
@@ -75,7 +79,7 @@ proof fn lemma_same_until(h: Seq<Ev>, cfg: SpecConfig, l: Life, m: Life, a: Seq<
     m.acts.take(p)
 }
 
-/// Slot `c`, at view `k` where the clock is read next, has logged its connection's end: life `j` is `ending` by its acts until then.
+/// Slot `c`, at view `k` where the clock is read next, shows its connection's end: life `j` is `ending` by its acts until then.
 #[verifier::spinoff_prover]
 pub proof fn lemma_shut_ending(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ls: Seq<Life>, ms: Seq<Life>, k: int, c: ConnId, j: int)
     requires
@@ -89,7 +93,7 @@ pub proof fn lemma_shut_ending(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>
         leads(run, units, k, c, j),
         run[k].hist.len() < h.len(),
         h[run[k].hist.len() as int] is Clock,
-        close_seen(run[k].slots[c].q.h3s.conn),
+        end_shown(run[k].slots[c].q.h3s.conn),
     ensures
         ({
             let n = run[k].hist.len() as int;
@@ -115,11 +119,20 @@ pub proof fn lemma_shut_ending(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>
         lemma_strip_shut(h, a);
         lemma_strip_shut(h, b);
         lemma_close_at(h, g, b);
-    } else {
+    } else if peer_end(q.h3s.conn) {
         lemma_peer_told(h, a, q.h3s.conn);
         crate::blind::lemma_came_in(h, b);
         crate::blind::lemma_came_in(g, b);
         lemma_last_close_same(frames_in(g, b), frames_in(h, b));
+    } else {
+        lemma_told_upto(h, cfg, run, units, k);
+        assert(w.who.contains_key(c) && w.who[c] == j);
+        assert(was_reset(a)) by {
+            reveal(all_told);
+        }
+        let i = choose|i: int| 0 <= i < a.len() && (#[trigger] a[i]) is Reset;
+        let p = lemma_act_in(a, b, i);
+        assert(b[p] is Reset);
     }
 }
 

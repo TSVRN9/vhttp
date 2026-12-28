@@ -232,7 +232,7 @@ pub proof fn lemma_begun_at(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, u
 }
 
 /// Of a connection whose HTTP/3 runs.
-proof fn lemma_control_out(h: Seq<Ev>, cfg: SpecConfig, l: Life, q: SpecQuicServer)
+pub proof fn lemma_control_out(h: Seq<Ev>, cfg: SpecConfig, l: Life, q: SpecQuicServer)
     requires
         known(h, cfg, l, q),
         q.h3s.started,
@@ -430,6 +430,7 @@ proof fn lemma_probe_none(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, unt
     ensures
         !debt(h, cfg, l, a, until, Duty::Probe(k, n)),
 {
+    hide(tls::server::spec_on_crypto);
 }
 
 #[verifier::spinoff_prover]
@@ -453,17 +454,29 @@ proof fn lemma_crypto_paid(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, un
         !debt(h, cfg, l, a, until, d),
 {
     hide(debt);
+    assert forall|k: PacketKind| !(k is OneRtt) implies #[trigger] discarded(h, cfg, l, a, k) by {
+        lemma_keys_gone(h, cfg, l, a, k);
+    }
+    lemma_crypto_free(h, cfg, l, a, until, d);
+}
+
+/// ... of any client, once those keys are gone.
+#[verifier::spinoff_prover]
+pub proof fn lemma_crypto_free(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, until: Option<u64>, d: Duty)
+    requires
+        forall|k: PacketKind| !(k is OneRtt) ==> #[trigger] discarded(h, cfg, l, a, k),
+        past_handshake(h, cfg, l, a, d),
+    ensures
+        !debt(h, cfg, l, a, until, d),
+{
+    hide(debt);
     lemma_no_tickets(h, cfg, l, a);
     match d {
         Duty::Crypto(k, o) => {
-            if !(k is OneRtt) {
-                lemma_keys_gone(h, cfg, l, a, k);
-            }
             lemma_crypto_unowed(h, cfg, l, a, k, o);
             lemma_crypto_none(h, cfg, l, a, until, k, o);
         },
         Duty::Probe(k, n) => {
-            lemma_keys_gone(h, cfg, l, a, k);
             lemma_probe_none(h, cfg, l, a, until, k, n);
         },
         _ => {},

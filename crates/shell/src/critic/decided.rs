@@ -199,14 +199,15 @@ proof fn lemma_moved_ruled(h: Seq<Ev>, cfg: SpecConfig, l: Life, i: int)
     ensures
         ruled_right(h, cfg, l, l.acts, i),
 {
+    // (`act_ok`'s arms are read in `lemma_moved_waits` alone: with them here the query goes past the cap.)
     hide(act_ok);
-    lemma_moved_let(h, cfg, l, l.acts.take(i), l.acts[i]);
+    lemma_moved_waits(h, cfg, l, l.acts.take(i), l.acts[i]);
     lemma_shuts_quits(h, cfg, l, l.acts.take(i), l.acts[i]);
 }
 
-/// The one line of `act_ok` on order.
+/// Such an act comes after what the ACK frames decide, unless the server only closes.
 #[verifier::spinoff_prover]
-proof fn lemma_moved_let(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, x: Act)
+proof fn lemma_moved_waits(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, x: Act)
     requires
         act_ok(h, cfg, l, a, x),
         x is Tick || x is Opened || x is Sent,

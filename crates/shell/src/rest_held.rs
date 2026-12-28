@@ -66,7 +66,7 @@ pub open spec fn none_owed(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>) ->
 
 /// The polls before unit `k`, itself no transmit and no call of the shell's own, ended before it.
 #[verifier::spinoff_prover]
-proof fn lemma_cut_polls(run: Seq<SpecServer>, units: Seq<Unit>, k: int)
+pub proof fn lemma_cut_polls(run: Seq<SpecServer>, units: Seq<Unit>, k: int)
     requires
         run.len() == units.len() + 1,
         0 <= k < units.len(),
@@ -141,7 +141,6 @@ pub proof fn lemma_held_at(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, un
         lemma_home_owed(g, cfg, ls, r2, u2, k, c, x);
         lemma_done_kept(g, cfg, ls, r2, u2, k, c, x);
         assert forall|seq: u64| !#[trigger] owes_retire(g, cfg, a, seq) by {
-            reveal(crate::home_streams::fed);
             crate::home_retires::lemma_retires_kept(g, cfg, ls, r2, u2, k, c, x, seq);
         }
         lemma_streams_quiet(g, cfg, ls, r2, u2, k, c, x);
@@ -157,7 +156,7 @@ pub proof fn lemma_held_at(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, un
 }
 
 #[verifier::spinoff_prover]
-proof fn lemma_done_at(q: SpecQuicServer, s: SpecServer, c: ConnId, until: Option<u64>)
+pub proof fn lemma_done_at(q: SpecQuicServer, s: SpecServer, c: ConnId, until: Option<u64>)
     requires
         crate::settled::clocked_ok(s, Some(until)),
         s.slots.contains_key(c) && s.slots[c].q == q,

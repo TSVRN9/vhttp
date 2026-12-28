@@ -160,6 +160,32 @@ pub proof fn lemma_first_goaways(a: Seq<u64>, b: Seq<u64>)
     }
 }
 
+/// There are such GOAWAYs as `goaways_in` takes: the longest.
+pub proof fn lemma_goaways_in(out: Seq<u8>, n: nat)
+    requires
+        goaways_by(out, n, Seq::empty()),
+    ensures
+        goaways_by(out, n, goaways_in(out, n)),
+{
+    lemma_longest(out, n, Seq::empty());
+}
+
+proof fn lemma_longest(out: Seq<u8>, n: nat, g: Seq<u64>)
+    requires
+        goaways_by(out, n, g),
+    ensures
+        exists|gs: Seq<u64>| #[trigger] goaways_by(out, n, gs) && forall|g2: Seq<u64>| #[trigger] goaways_by(out, n, g2) ==> goaway_frames(g2).len()
+            <= goaway_frames(gs).len(),
+    decreases n - goaway_frames(g).len(),
+{
+    if exists|g2: Seq<u64>| #[trigger] goaways_by(out, n, g2) && goaway_frames(g2).len() > goaway_frames(g).len() {
+        let g2 = choose|g2: Seq<u64>| #[trigger] goaways_by(out, n, g2) && goaway_frames(g2).len() > goaway_frames(g).len();
+        lemma_longest(out, n, g2);
+    } else {
+        assert(goaways_by(out, n, g));
+    }
+}
+
 /// The first frame's payload, read from the bytes.
 proof fn lemma_goaway_head(v: u64, rest: Seq<u8>)
     requires
