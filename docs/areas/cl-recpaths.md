@@ -65,3 +65,24 @@ overflowed (row mm-past-full).
 
 - Fixed on the way (handed over on phase-cl-recpaths): an ACK after a NEW_CONNECTION_ID that moved the connection took the new path's threshold
   (docs/rca/2026-12-28-ack-after-a-move-took-the-new-paths-threshold.md).
+
+## Row mm-past-full on the widened `drop_ok` (branch phase-cl-recpaths-drop): analysed, not built
+
+The statement side is merged here (rulings2 cb67daabd). The server does not yet forget a path.
+
+**Where a kept list can overflow** (read off the code, not proved). A ninth entry is pushed at three places: `abandon_at` (a challenge's time
+is over), `start_challenge` replacing a sent one, and `on_response`'s unpadded arm (only on a path then validated, which the gap is not
+about). A replacement is never on the current path: the current one is asked only when `Unvalidated`, that is with none out. So the current
+path meets it only in `on_timeout`, and there `fall_back` moves away at once or closes. No run is left where the server would have to forget
+the current path, provided two things that are not checked: the server's 3·PTO is never shorter than `master::waits_until` (else
+`current_path` still names the path when it is dropped), and a non-probing packet from it after that time does not keep it current.
+
+**What the server side needs.**
+1. `quic::path`: forget a path's kept challenges before the push (no change to its `AmpBudget`: no new credit).
+2. Recovery: reset the path's slot (round trip, window, its packets out of bytes in flight), as `master::before_drop` reads it.
+3. The shell logs `Act::Dropped` there (`woven`).
+4. The address table: a forgotten address is out of `master::addrs`, so a new address must not be shut out while the server's table holds it
+   (`takes_from`). That needs `replace_path`, which nothing calls, and IDs of `MAX_PATHS` and up, against `slot_paths::addrs_apart`
+   (`p < MAX_PATHS`), which `paths_home::paths_told` now asks.
+5. Every proof that no life has `Dropped`: `act_ok`, `amps`, `home*`, `kept_paths`, `room_told`, `placed`, `opened_from`, `heard_out`,
+   `packets_left`, `woven`.
