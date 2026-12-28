@@ -887,7 +887,7 @@ impl CryptoStream {
             work = work + cw;
             lemma_ooo_count(a, offset, data@);
         }
-        let run: usize = if self.contig > self.base {
+        let run: u64 = if self.contig > self.base {
             1
         } else {
             0
@@ -897,7 +897,7 @@ impl CryptoStream {
         }
         // `h` counts the unread in-order run `[base, contig)` too (`lemma_ooo_count`).
         let io = self.contig - self.base;
-        if h - io > MAX_CRYPTO_BUFFER || h > MAX_CRYPTO_HELD || c - run > MAX_CRYPTO_RANGES {
+        if h - io > MAX_CRYPTO_BUFFER || h > MAX_CRYPTO_HELD || c - run > MAX_CRYPTO_RANGES as u64 {
             //= https://www.rfc-editor.org/rfc/rfc9000#section-7.5
             //# If an endpoint does not expand its buffer, it MUST close
             //# the connection with a CRYPTO_BUFFER_EXCEEDED error code.
@@ -1830,7 +1830,7 @@ impl CryptoStream {
         proof {
             lemma_ooo_count(a, offset, data@);
         }
-        let run: usize = if self.contig > self.base {
+        let run: u64 = if self.contig > self.base {
             1
         } else {
             0
@@ -1840,7 +1840,7 @@ impl CryptoStream {
         }
         // `h` counts the unread in-order run `[base, contig)` too (`lemma_ooo_count`).
         let io = self.contig - self.base;
-        if h - io > MAX_CRYPTO_BUFFER || h > MAX_CRYPTO_HELD || c - run > MAX_CRYPTO_RANGES {
+        if h - io > MAX_CRYPTO_BUFFER || h > MAX_CRYPTO_HELD || c - run > MAX_CRYPTO_RANGES as u64 {
             //= https://www.rfc-editor.org/rfc/rfc9000#section-7.5
             //# If an endpoint does not expand its buffer, it MUST close
             //# the connection with a CRYPTO_BUFFER_EXCEEDED error code.

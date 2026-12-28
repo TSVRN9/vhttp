@@ -10,7 +10,7 @@ Columns: `§` section, `Topic`, `#MUST/MUST NOT` (MUST, MUST NOT, REQUIRED, SHAL
 
 | Phase | Crate / scope |
 |---|---|
-| 1 | `wire`: QUIC variable-length integers (RFC 9000 §16 only) — proven: `theorem_matches_rfc`, `theorem_serialize_matches_rfc` in crates/wire/src/varint.rs |
+| 1 | `wire`: QUIC variable-length integers (RFC 9000 §16 only) — proven: `parse_varint`'s ensures, `theorem_serialize_matches_rfc` in crates/wire/src/varint.rs |
 | 2 | `h3`: HTTP/3 framing, streams, settings, errors (RFC 9114), QPACK (RFC 9204), HTTP message validation |
 | 3 | `quic`: QUIC transport (RFC 9000 except §16), incl. anti-amplification, connection IDs, path validation, stateless reset, version negotiation; RFC 9001 §5.4.1–§5.4.2 header protection (3e) |
 | 4 | `tls`: TLS 1.3 server handshake, key schedule, record/AEAD use (RFC 8446) and QUIC-TLS (RFC 9001) |

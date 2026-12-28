@@ -1351,6 +1351,7 @@ proof fn lemma_sat_ping()
     let p = s[0];
     assert(p.frames.drop_last() =~= Seq::<SpecFrame>::empty());
     reveal_with_fuel(crate::payload::spec_frames_bytes, 2);
+    wire::varint::lemma_serialize_bytes(1);
     assert(crate::datagram::frames_len(p) == 1);
     vstd::arithmetic::power2::lemma2_to64();
     reveal_with_fuel(crate::datagram::packets_len, 2);

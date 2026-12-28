@@ -2015,6 +2015,9 @@ fn step_data_b(
             + fill_credit(*old(body), *old(ph), (r@.len() + more) as nat),
 {
     reveal(fill_credit);
+    proof {
+        byteq::capvec::lemma_slot_bytes();
+    }
     let ghost ph0 = *ph;
     let ghost m0 = *mode;
     let ghost p0 = pend(*body);

@@ -65,6 +65,17 @@ proof fn lemma_cid_frame_short(f: SpecFrame)
     ensures
         spec_frame_bytes(f).len() <= 58,
 {
+    wire::varint::lemma_serialize_bytes(spec_frame_type(f));
+    match f {
+        SpecFrame::NewConnectionId { seq, retire_prior_to, .. } => {
+            wire::varint::lemma_serialize_bytes(seq);
+            wire::varint::lemma_serialize_bytes(retire_prior_to);
+        },
+        SpecFrame::RetireConnectionId(v) => {
+            wire::varint::lemma_serialize_bytes(v);
+        },
+        _ => {},
+    }
 }
 
 /// Frames none of which elicits an ACK give out no connection ID.

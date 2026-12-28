@@ -1004,6 +1004,7 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
 
     pub fn crypto_read(&mut self, level: PacketKind, max: u64, Tracked(b): Tracked<&mut Budget>) -> (r: CapVec<u8>)
         requires
+            max <= usize::MAX,
             old(self).wf(),
             old(b).n() >= x_h3s_bytes(v_crypto_read_len(old(self).view().conn, level, max), old(self).mem_len()),
         ensures

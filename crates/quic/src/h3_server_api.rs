@@ -862,6 +862,8 @@ pub trait H3ServerApi: Sized {
     fn crypto_read(&mut self, level: PacketKind, max: u64, Tracked(b): Tracked<&mut Budget>) -> (r: CapVec<u8>)
         requires
             old(self).wf(),
+            // the bytes returned go into one buffer
+            max <= usize::MAX,
             old(b).n() >= x_h3s_bytes(v_crypto_read_len(old(self).view().conn, level, max), old(self).mem_len()),
         ensures
             sized() && Self::capped() ==> final(b).asked() <= old(b).asked() + m_h3s_crypto_read(v_crypto_read_len(old(self).view().conn, level, max)),

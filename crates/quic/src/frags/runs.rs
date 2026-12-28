@@ -1095,12 +1095,12 @@ pub(super) proof fn lemma_vis(t: Tree<CapVec<u8>>, s: u64, e: u64)
 
 /// The in-order walk over the chunks starting in `[s, e]`, entering a subtree only if it can hold one: their
 /// clipped bytes below `e`, their heads (`pe` ends the chunk before the first), and the last one's end.
-pub(super) fn walk(t: &Tree<CapVec<u8>>, s: u64, e: u64, pe: Option<u64>) -> (r: (u64, usize, Option<u64>, Ghost<nat>))
+pub(super) fn walk(t: &Tree<CapVec<u8>>, s: u64, e: u64, pe: Option<u64>) -> (r: (u64, u64, Option<u64>, Ghost<nat>))
     requires
         crate::avl::wf(*t),
         eok(mp(seq(*t))),
         cvf(mp(seq(*t)), s as nat, e as nat) <= u64::MAX,
-        hds(mp(seq(*t)), s as nat, e as nat, pi(pe)) <= usize::MAX,
+        hds(mp(seq(*t)), s as nat, e as nat, pi(pe)) <= u64::MAX,
     ensures
         r.0 == cvf(mp(seq(*t)), s as nat, e as nat),
         r.1 == hds(mp(seq(*t)), s as nat, e as nat, pi(pe)),
@@ -1146,7 +1146,7 @@ pub(super) fn walk(t: &Tree<CapVec<u8>>, s: u64, e: u64, pe: Option<u64>) -> (r:
                 } else {
                     e - b.key
                 };
-                let h2: usize = match p1 {
+                let h2: u64 = match p1 {
                     Some(x) => if x == b.key {
                         0
                     } else {
@@ -1176,14 +1176,14 @@ pub(super) fn walk(t: &Tree<CapVec<u8>>, s: u64, e: u64, pe: Option<u64>) -> (r:
 /// `walk` on the budget: one unit per call it makes, exactly `vis(t, s, e)`.
 pub(super) fn walk_b(t: &Tree<CapVec<u8>>, s: u64, e: u64, pe: Option<u64>, Tracked(bud): Tracked<&mut Budget>) -> (r: (
     u64,
-    usize,
+    u64,
     Option<u64>,
 ))
     requires
         crate::avl::wf(*t),
         eok(mp(seq(*t))),
         cvf(mp(seq(*t)), s as nat, e as nat) <= u64::MAX,
-        hds(mp(seq(*t)), s as nat, e as nat, pi(pe)) <= usize::MAX,
+        hds(mp(seq(*t)), s as nat, e as nat, pi(pe)) <= u64::MAX,
         old(bud).n() >= vis(*t, s, e),
     ensures
         final(bud).asked() <= old(bud).asked(),
@@ -1229,7 +1229,7 @@ pub(super) fn walk_b(t: &Tree<CapVec<u8>>, s: u64, e: u64, pe: Option<u64>, Trac
                 } else {
                     e - b.key
                 };
-                let h2: usize = match p1 {
+                let h2: u64 = match p1 {
                     Some(x) => if x == b.key {
                         0
                     } else {

@@ -35,7 +35,6 @@ fn parses_every_kind() {
                  cost-root <a::B as a::C>::parse   # predicted: bounded\n\
                  root std::array::<impl [u8; 16]>::as_slice\n\
                  declassify crypto::ct::declassify\n\
-                 ghost vest_lib::prelude::Ghost::assume_new_fallback\n\
                  ghost ct_fixtures::ct::ghost_fallback\n\
                  label foo::bar secret(a,b) public(c)\n\
                  label foo::baz public()\n\
@@ -46,7 +45,7 @@ fn parses_every_kind() {
     assert_eq!(m.roots, vs(&["crypto::aes::aes128_encrypt_block", "std::array::<impl [u8; 16]>::as_slice"]));
     assert_eq!(m.cost_roots, vs(&["<a::B as a::C>::parse"]));
     assert_eq!(m.declassify, vs(&["crypto::ct::declassify"]));
-    assert_eq!(m.ghost_unit, vs(&["vest_lib::prelude::Ghost::assume_new_fallback", "ct_fixtures::ct::ghost_fallback"]));
+    assert_eq!(m.ghost_unit, vs(&["ct_fixtures::ct::ghost_fallback"]));
     assert_eq!(m.labels.len(), 2);
     assert_eq!(m.labels[0], (v("foo::bar"), vs(&["a", "b"]), vs(&["c"])));
     assert_eq!(m.labels[1], (v("foo::baz"), vec![], vec![]));
@@ -89,6 +88,7 @@ fn errors_name_manifest_and_line() {
         ("\nghost a::f\n", "ghost names only"),
         ("\nghost vstd::prelude::Ghost::assume_new_fallback\n", "ghost names only"),
         ("\nghost crypto::ct::ghost_fallback\n", "ghost names only"),
+        ("\nghost vest_lib::prelude::Ghost::assume_new_fallback\n", "ghost names only"),
         ("\nghost ct_fixtures::ct::ghost_fallback\nghost ct_fixtures::ct::ghost_fallback\n", "duplicate"),
         ("\nroot crypto::a\nroot crypto::a\n", "duplicate"),
     ] {
@@ -294,11 +294,9 @@ fn tiny_as(c: &str) -> Vec<u8> {
 
 #[test]
 fn ghost_line_crate_rule() {
-    // the fixtures' shim is allowed in its own crate; vest_lib's line is not allowed in vest_lib
+    // the fixtures' shim is allowed in its own crate and in another's
     assert_eq!(run(&tiny_as("ct_fixtures"), &["ghost ct_fixtures::ct::ghost_fallback\n"], Mode::Cost).unwrap(), "");
-    let e = run(&tiny_as("vest_lib"), &["ghost vest_lib::prelude::Ghost::assume_new_fallback\n"], Mode::Cost).unwrap_err();
-    assert!(e.contains("a ghost line inside the analysed crate"), "{e}");
-    assert_eq!(run(TINY, &["ghost vest_lib::prelude::Ghost::assume_new_fallback\n"], Mode::Cost).unwrap(), "");
+    assert_eq!(run(TINY, &["ghost ct_fixtures::ct::ghost_fallback\n"], Mode::Cost).unwrap(), "");
 }
 
 #[test]

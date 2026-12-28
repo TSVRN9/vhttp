@@ -11,7 +11,7 @@
 //! internal-crate <crate>               another crate whose bodies are entered
 //! declassify <crate>::ct::declassify   the declassify shim (`CallPolicy::declassify`)
 //! ghost <path>                         a call that returns `()` and does nothing (`CallPolicy::ghost_unit`):
-//!                                      only ct_fixtures::ct::ghost_fallback, vest_lib::prelude::Ghost::assume_new_fallback
+//!                                      only ct_fixtures::ct::ghost_fallback
 //! ```
 //!
 //! A line is its words (runs of bytes other than ASCII whitespace) up to the first word starting
@@ -253,9 +253,9 @@ pub open spec fn declassify_shape(p: Seq<u8>) -> bool {
 
 pub open spec fn shim_tail() -> Seq<u8> { b"::ct::declassify"@ }
 
-/// The two `ghost` lines in use: the fixtures' shim and vest_lib's `Ghost::assume_new_fallback`.
+/// The one `ghost` line in use: the fixtures' shim. No shipped manifest has one.
 pub open spec fn ghost_shape(p: Seq<u8>) -> bool {
-    p == b"ct_fixtures::ct::ghost_fallback"@ || p == b"vest_lib::prelude::Ghost::assume_new_fallback"@
+    p == b"ct_fixtures::ct::ghost_fallback"@
 }
 
 // ------------------------------------------------------------------ the parser
@@ -762,8 +762,8 @@ pub fn parse_manifests(ms: &Vec<Vec<u8>>) -> (r: Result<Policy, Vec<u8>>)
             proof { lemma_views_push(o, pol.declassify@.last()); assert(pol.declassify@ == o.push(pol.declassify@.last())); }
         } else if kg {
             if rest.len() == 0 { return Err(err_line(mi, n, b"malformed ghost line", line)); }
-            if !(bytes_eq(path.as_slice(), b"ct_fixtures::ct::ghost_fallback") || bytes_eq(path.as_slice(), b"vest_lib::prelude::Ghost::assume_new_fallback")) {
-                return Err(err_line(mi, n, b"ghost names only ct_fixtures::ct::ghost_fallback or vest_lib::prelude::Ghost::assume_new_fallback", line));
+            if !bytes_eq(path.as_slice(), b"ct_fixtures::ct::ghost_fallback") {
+                return Err(err_line(mi, n, b"ghost names only ct_fixtures::ct::ghost_fallback", line));
             }
             if has_bytes(&pol.ghost_unit, &path) { return Err(err_line(mi, n, b"duplicate ghost path", line)); }
             let ghost o = pol.ghost_unit@;

@@ -287,6 +287,7 @@ proof fn lemma_frames_rt(pre: Seq<u8>, fs: Seq<SpecFrame>, k: PacketKind)
         assert(!(fs[0] is HandshakeDone));
         assert(b.skip(pre.len() as int) =~= fb + tail);
         lemma_frame_step(f, tail, k);
+        wire::varint::lemma_serialize_bytes(spec_frame_type(f));
         assert(frames_sendable(rest, k)) by {
             assert forall|i: int| 0 <= i < rest.len() implies frame_wf(#[trigger] rest[i])
                 && frame_permitted(spec_frame_type(rest[i]), k) by {

@@ -31,7 +31,7 @@ broadcast use vstd::set_lib::range_set_properties;
 pub struct Frags {
     t: Tree<CapVec<u8>>,
     held: u64,
-    count: usize,
+    count: u64,
     hi: u64,
 }
 
@@ -49,7 +49,7 @@ impl Frags {
         self.held
     }
 
-    pub closed spec fn count_spec(&self) -> usize {
+    pub closed spec fn count_spec(&self) -> u64 {
         self.count
     }
 
@@ -163,7 +163,7 @@ impl Frags {
         self.held
     }
 
-    pub fn count(&self) -> (r: usize)
+    pub fn count(&self) -> (r: u64)
         ensures
             r == self.count_spec(),
     {

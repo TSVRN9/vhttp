@@ -450,6 +450,8 @@ impl Reassembly {
     {
         hide(rfc_contiguous);
         hide(from);
+        // the ring's window bounds `end - base`, so `buf_len_spec`'s cast keeps it
+        self.r.lemma_wf();
     }
 
     /// An empty buffer for window `w`: no ring memory until the first byte.

@@ -106,10 +106,15 @@ pub open spec fn rfc_varint_min_len(v: u64) -> nat {
 //# significant bits of the first byte to encode the base-2 logarithm of
 //# the integer encoding length in bytes.  The integer value is encoded
 //# on the remaining bits, in network byte order.
-/// The minimal encoding of `v`. A value above `VARINT_MAX` has none; the single zero byte makes the fn total, and no
-/// theorem reads it.
-#[verifier::opaque]
+/// The minimal encoding of `v` (`shift_or_bytes`, behind the module: other crates learn the bytes from
+/// `lemma_serialize_bytes`).
 pub open spec fn spec_varint(v: u64) -> Seq<u8> {
+    shift_or_bytes(v)
+}
+
+/// The shift/OR bytes. A value above `VARINT_MAX` has no encoding; the single zero byte makes the fn total, and no
+/// theorem reads it.
+pub closed spec fn shift_or_bytes(v: u64) -> Seq<u8> {
     if v <= 63 {
         seq![v as u8]
     } else if v <= 16383 {
@@ -473,7 +478,6 @@ pub proof fn theorem_serialize_matches_rfc(v: u64)
         rfc_varint_decode(spec_varint(v)) == Some((rfc_varint_min_len(v), v)),
         spec_varint(v).len() == rfc_varint_min_len(v),
 {
-    reveal(spec_varint);
     let s = spec_varint(v);
     let b0 = s[0];
     if v <= 63 {
@@ -540,7 +544,6 @@ pub proof fn lemma_serialize_bytes(v: u64)
             ]
         }),
 {
-    reveal(spec_varint);
 }
 
 /// Every decoding consumes 1, 2, 4 or 8 bytes and yields a value within `VARINT_MAX`.

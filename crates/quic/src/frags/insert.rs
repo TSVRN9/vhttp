@@ -337,6 +337,8 @@ pub(super) fn fill_all(cl: &CapVec<(u64, CapVec<u8>)>, data: &[u8], off: u64, s0
     let ghost c = mp(cl@);
     let ghost mut work: nat = 1;
     proof {
+        // the frame's bytes are a slice's, so their number is a `usize`
+        assert(data@.len() == data.len());
         assert((me2 - s0 + (CAP - 1)) / (CAP as int) <= usize::MAX);
     }
     let np = ((me2 - s0 + (CAP - 1)) / CAP) as usize;
@@ -2233,7 +2235,7 @@ impl Frags {
 
     /// D3 steps 1-6 for a frame `[s, e)` adding a position: split out the chunks meeting `[s0, e)`, merge them and the
     /// frame into fresh pieces, and join the pieces back. `nh` and `nc` are `after_insert`'s counts.
-    pub(super) fn merge_w(&mut self, _lo: u64, off: u64, data: &[u8], s: u64, e: u64, nh: u64, nc: usize) -> (r: Ghost<nat>)
+    pub(super) fn merge_w(&mut self, _lo: u64, off: u64, data: &[u8], s: u64, e: u64, nh: u64, nc: u64) -> (r: Ghost<nat>)
         requires
             old(self).wf(),
             s == (if _lo >= off { _lo } else { off }),
@@ -2499,6 +2501,8 @@ pub(super) fn fill_all_b(cl: &CapVec<(u64, CapVec<u8>)>, data: &[u8], off: u64, 
     let ghost c = mp(cl@);
     tick(Tracked(bud), 1);
     proof {
+        // the frame's bytes are a slice's, so their number is a `usize`
+        assert(data@.len() == data.len());
         assert((me2 - s0 + (CAP - 1)) / (CAP as int) <= usize::MAX);
         assert(CAP == 256);
         assert(npc(me2 - s0) >= 1);
@@ -3285,7 +3289,7 @@ pub(super) fn merge_b(
 
 impl Frags {
     /// `merge_w` on the budget.
-    pub(super) fn merge_w_b(&mut self, _lo: u64, off: u64, data: &[u8], s: u64, e: u64, nh: u64, nc: usize, Tracked(bud): Tracked<&mut Budget>)
+    pub(super) fn merge_w_b(&mut self, _lo: u64, off: u64, data: &[u8], s: u64, e: u64, nh: u64, nc: u64, Tracked(bud): Tracked<&mut Budget>)
         requires
             old(self).wf(),
             s == (if _lo >= off { _lo } else { off }),

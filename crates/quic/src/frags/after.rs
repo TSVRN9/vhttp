@@ -49,7 +49,7 @@ impl Frags {
     }
 
     /// The `(held, count)` that `insert(lo, off, data)` would give, `self` unchanged, and the walk's cost.
-    pub(super) fn after_insert_w(&self, lo: u64, off: u64, data: &[u8]) -> (r: ((u64, usize), Ghost<nat>))
+    pub(super) fn after_insert_w(&self, lo: u64, off: u64, data: &[u8]) -> (r: ((u64, u64), Ghost<nat>))
         requires
             self.wf(),
             off + data@.len() <= VARINT_MAX,
@@ -86,7 +86,7 @@ impl Frags {
             },
             None => 0,
         };
-        let nx: usize = match pe {
+        let nx: u64 = match pe {
             Some(x) => if x >= s {
                 0
             } else {
@@ -135,7 +135,7 @@ impl Frags {
 
     /// `after_insert` with its cost at the tree's height cap (126), for callers composing it (9b2 Task 10d):
     /// `2 · (2 · 127 + d + 3)`.
-    pub fn after_insert_c(&self, lo: u64, off: u64, data: &[u8]) -> (r: ((u64, usize), Ghost<nat>))
+    pub fn after_insert_c(&self, lo: u64, off: u64, data: &[u8]) -> (r: ((u64, u64), Ghost<nat>))
         requires
             self.wf(),
             off + data@.len() <= VARINT_MAX,
@@ -154,7 +154,7 @@ impl Frags {
     }
 
     /// The `(held, count)` that `insert(lo, off, data)` would give, `self` unchanged.
-    pub fn after_insert(&self, lo: u64, off: u64, data: &[u8]) -> (r: (u64, usize))
+    pub fn after_insert(&self, lo: u64, off: u64, data: &[u8]) -> (r: (u64, u64))
         requires
             self.wf(),
             off + data@.len() <= VARINT_MAX,
@@ -623,7 +623,7 @@ impl Frags {
     }
 
     /// `after_insert_w` on the budget.
-    pub(super) fn after_insert_w_b(&self, lo: u64, off: u64, data: &[u8], Tracked(bud): Tracked<&mut Budget>) -> (r: (u64, usize))
+    pub(super) fn after_insert_w_b(&self, lo: u64, off: u64, data: &[u8], Tracked(bud): Tracked<&mut Budget>) -> (r: (u64, u64))
         requires
             self.wf(),
             off + data@.len() <= VARINT_MAX,
@@ -666,7 +666,7 @@ impl Frags {
             },
             None => 0,
         };
-        let nx: usize = match pe {
+        let nx: u64 = match pe {
             Some(x) => if x >= s {
                 0
             } else {
@@ -681,7 +681,7 @@ impl Frags {
     }
 
     /// `after_insert_c` on the budget.
-    pub fn after_insert_c_b(&self, lo: u64, off: u64, data: &[u8], Tracked(bud): Tracked<&mut Budget>) -> (r: (u64, usize))
+    pub fn after_insert_c_b(&self, lo: u64, off: u64, data: &[u8], Tracked(bud): Tracked<&mut Budget>) -> (r: (u64, u64))
         requires
             self.wf(),
             off + data@.len() <= VARINT_MAX,

@@ -1,21 +1,9 @@
 # tools/doclint.py: names the documents use that are not of this repo's tree. DOC<TAB>TOKEN<TAB>what it is. A name of ours that is
 # gone is never listed: correct the document.
-TRUSTED.md	asn1/bmpstring.rs	vest_lib 0.2.2, a dependency
-TRUSTED.md	asn1/universalstring.rs	vest_lib 0.2.2, a dependency
-TRUSTED.md	asn1/utf8string.rs	vest_lib 0.2.2, a dependency
-TRUSTED.md	axiom_array_from_seq	vest_lib 0.2.2, a dependency
 TRUSTED.md	bb18	a MIR basic block
 TRUSTED.md	bb21	a MIR basic block
-TRUSTED.md	combinators/bytes/exec.rs	vest_lib 0.2.2, a dependency
-TRUSTED.md	combinators/bytes/spec.rs	vest_lib 0.2.2, a dependency
-TRUSTED.md	combinators/marker/exec.rs	vest_lib 0.2.2, a dependency
-TRUSTED.md	combinators/sints/exec.rs	vest_lib 0.2.2, a dependency
-TRUSTED.md	combinators/star/exec.rs	vest_lib 0.2.2, a dependency
-TRUSTED.md	combinators/uints/exec.rs	vest_lib 0.2.2, a dependency
-TRUSTED.md	core/exec/output.rs	vest_lib 0.2.2, a dependency
 TRUSTED.md	crypto/report-crypto.txt	a build output, untracked
 TRUSTED.md	share/doc/rust/html/std/vec/struct.Vec.html	the pinned Rust toolchain's own documentation
-TRUSTED.md	src/combinators/length.rs:63	vest_lib 0.2.2, a dependency
 docs/audit-2026-11-09.md	.superpowers/archive/	an untracked file or directory, named as such by the audit
 docs/audit-2026-11-09.md	.worktrees/ext-quiche/src/target/release/quiche-client	an untracked file or directory, named as such by the audit
 docs/audit-2026-11-09.md	.worktrees/vt-4c-evidence	an untracked file or directory, named as such by the audit
