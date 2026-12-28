@@ -33,6 +33,7 @@ quiet std::process::exit
 quiet std::rt::panic_fmt
 quiet std::vec::Vec::remove::assert_failed
 ask 1 byteq::room::copy_in -> vstd::slice::slice_to_vec
+ask 1 byteq::room::to_vec_in -> vstd::slice::slice_to_vec
 ask 1 byteq::room::zeros_in -> std::vec::from_elem
 ask 1 byteq::room::box_in -> std::boxed::Box::new
 ask 2 <h3::qpack::field_section::FieldLine as std::clone::Clone>::clone -> <std::vec::Vec<u8> as std::clone::Clone>::clone
@@ -59,16 +60,6 @@ ask 1 byteq::live::zeros -> std::vec::from_elem
 ask 1 byteq::queue::ByteQueue::new -> std::vec::from_elem
 ask 4 crypto::ecdsa::push_der_uint -> std::vec::Vec::push
 ask 2 crypto::ecdsa::serialize_ecdsa_der -> std::vec::Vec::push
-ask 1 crypto::gcm::aes128_gcm_seal -> std::vec::from_elem
-ask 1 crypto::gcm::open_in -> std::vec::from_elem
-ask 2 crypto::gcm_sel::aes128_gcm_seal_sel -> std::vec::Vec::push
-ask 1 crypto::gcm_sel::aes128_gcm_seal_sel -> std::vec::Vec::with_capacity
-ask 1 crypto::gcm_sel::aes128_gcm_seal_sel -> std::vec::from_elem
-ask 1 crypto::gcm_sel::keep_sel -> std::vec::Vec::push
-ask 1 crypto::gcm_sel::keep_sel -> std::vec::Vec::with_capacity
-ask 1 crypto::gcm_sel::open_sel_in -> std::vec::from_elem
-ask 1 crypto::gcm_sel::shift_sel -> std::vec::Vec::push
-ask 1 crypto::gcm_sel::shift_sel -> std::vec::Vec::with_capacity
 ask 2 h3::conn::helpers::copy_fields -> vstd::slice::slice_to_vec
 ask 10 h3::conn::helpers::status_line -> std::vec::Vec::push
 ask 1 h3::conn::stream_data::<impl h3::conn::H3Conn>::end_send_b -> std::boxed::Box::new
@@ -110,7 +101,6 @@ ask 1 loader::load::schemes_x -> std::vec::Vec::push
 ask 1 os::res -> std::io::error::<impl std::io::Error>::last_os_error
 ask 2 os::res -> std::ptr::drop_glue
 ask 1 quic::admission::RetryKey::mac -> std::vec::Vec::with_capacity
-ask 1 quic::admission::integrity_tag -> std::vec::Vec::with_capacity
 ask 1 quic::admission::pseudo_packet -> std::vec::Vec::with_capacity
 ask 1 quic::admission::put_lv -> std::vec::Vec::push
 ask 1 quic::api::conn::sat_open_streams_run -> std::vec::Vec::push
@@ -155,11 +145,8 @@ ask 1 quic::header::copy_range -> vstd::slice::slice_to_vec
 ask 7 quic::header::put_long_head -> std::vec::Vec::push
 ask 1 quic::header::put_slice -> std::vec::Vec::extend_from_slice
 ask 1 quic::header::serialize_short_header -> std::vec::Vec::push
-ask 1 quic::hp::remove_hp -> vstd::slice::slice_to_vec
 ask 4 quic::lifecycle::close_spaces -> std::vec::Vec::push
 ask 1 quic::mem::exact_copy -> std::vec::from_elem
-ask 3 quic::pkt_ct::seal_ct -> std::vec::Vec::push
-ask 1 quic::pkt_ct::seal_ct -> std::vec::Vec::with_capacity
 ask 1 quic::pn::put_pn -> std::vec::Vec::extend_from_slice
 ask 1 quic::protect::protect -> std::vec::Vec::extend_from_slice
 ask 1 quic::recv_stream::RecvStream::deliver -> std::vec::Vec::push
