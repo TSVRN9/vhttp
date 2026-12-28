@@ -1093,6 +1093,9 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
             ans_kept(old(self).conn.view(), old(self).es@, final(self).conn.view(), final(self).es@),
             // The stream's sending part has ended (RFC 9000 §3.1), if it was open.
             crate::h3s_quits::had(old(self).es@, stream_id) ==> crate::h3s_quits::quit_at(final(self).conn.view(), stream_id),
+            // RFC 9114 §8: the reset is queued and recorded with h3's code.
+            code <= VARINT_MAX ==> crate::conn::conn_reset_queued(old(self).conn.view(), final(self).conn.view(), stream_id, code),
+            code <= VARINT_MAX ==> crate::conn::conn_reset_recorded(old(self).conn.view(), final(self).conn.view(), stream_id, code),
             final(self).emitted@ == old(self).emitted@,
             final(self).heard@ == old(self).heard@,
             h3s_batch_ok(final(self).es@, rest),
@@ -1198,6 +1201,19 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
                 old(self).conn.view(),
                 final(self).conn.view(),
                 true,
+                code,
+            ),
+            // RFC 9114 §4.1.2, §8: h3's stream error is the transport's RESET_STREAM and STOP_SENDING, with h3's code.
+            o@ matches SpecOutput::ResetStream { stream_id, code } ==> code <= VARINT_MAX ==> crate::conn::conn_reset_queued(
+                old(self).conn.view(),
+                final(self).conn.view(),
+                stream_id,
+                code,
+            ) && crate::conn::conn_reset_recorded(old(self).conn.view(), final(self).conn.view(), stream_id, code),
+            o@ matches SpecOutput::StopSending { stream_id, code } ==> code <= VARINT_MAX ==> crate::conn::conn_stop_recorded(
+                old(self).conn.view(),
+                final(self).conn.view(),
+                stream_id,
                 code,
             ),
             // Only a CloseConnection moves the lifecycle.
