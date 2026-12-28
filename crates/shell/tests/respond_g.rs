@@ -1747,3 +1747,31 @@ fn a_reset_token_counts_at_its_own_address_only() {
     let ds = c.datagrams(Some(vec![Frame::Ping]));
     assert!(!r.answers(a, ds).is_empty(), "the connection was drained from another address");
 }
+
+/// RFC 9000 §10.3.1: nor does such a token keep another address's Initial from opening a connection, or its packet of an unknown version
+/// from Version Negotiation (§6).
+#[test]
+fn a_reset_token_of_another_address_takes_no_initial_and_no_unknown_version() {
+    let mut r = Rig::new();
+    let a = addr(50001);
+    let mut c = Client::new();
+    let mut got = Vec::new();
+    handshake(&mut r, &mut c, &a, &mut got);
+    let ds = c.datagrams(None);
+    step(&mut r, &mut c, a.clone(), ds, &mut got);
+    let token = [0x77; 16];
+    let new_id = Frame::NewConnectionId { seq: 1, retire_prior_to: 1, cid: vec![0xcc; 8], reset_token: token };
+    let ds = c.datagrams(Some(vec![new_id]));
+    let out = r.exchange(a.clone(), ds);
+    assert!(out.iter().any(|d| d[0] & 0x80 == 0 && d[1..9] == [0xcc; 8]), "nothing went under the new ID");
+    let mut unknown = vec![0xc0, 0x1a, 0x2a, 0x3a, 0x4a, 8, 1, 2, 3, 4, 5, 6, 7, 8, 8, 8, 7, 6, 5, 4, 3, 2, 1];
+    unknown.resize(1200 - 16, 0);
+    unknown.extend_from_slice(&token);
+    let out = r.answers(addr(50002), vec![unknown]);
+    assert!(out.len() == 1 && out[0][1..5] == [0; 4], "no Version Negotiation");
+    let mut ds = Client::with_odcid([0x31; 8]).datagrams(None);
+    ds[0].extend_from_slice(&token);
+    assert!(!r.answers(addr(50003), ds).is_empty(), "the Initial was swallowed");
+    let ds = c.datagrams(Some(vec![Frame::Ping]));
+    assert!(!r.answers(a, ds).is_empty(), "the connection was drained from another address");
+}
