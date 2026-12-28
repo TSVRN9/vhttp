@@ -163,7 +163,7 @@ pub open spec fn probe_owed(v: SpecRecovery) -> bool {
 //# when entering recovery (see Section 7.3.2).
 /// Packet `r` may go out: a PTO owes a probe of its space, or its path's window and burst have room for it (`gate_room`).
 pub open spec fn may_send(v: SpecRecovery, k: PacketKind, r: SpecRecord, probe: bool) -> bool {
-    if probe { v.probes_owed[sp(k)] > 0 } else { r.size <= gate_room(v, r.path, r.path_datagram) }
+    if probe { v.probes_owed[sp(k)] > 0 } else { r.size <= gate_room(v, r.path, cc_gated(r.path_datagram, r.frames)) }
 }
 
 /// `now`, or the latest send's time `clock` if the caller's clock went back.
