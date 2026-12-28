@@ -708,6 +708,36 @@ proof fn lemma_token_alone(c: Seq<u8>, t: Seq<u8>)
     }
 }
 
+/// The turn of the last datagram: it ends in the token, the connection had sent with the ID, and nothing ended it.
+#[verifier::spinoff_prover]
+proof fn lemma_token_ignored(cfg: SpecConfig, pool: Seq<u8>, from: Addr, d: Seq<u8>, w: Seq<u8>, z: Seq<u8>, c: Seq<u8>)
+    requires
+        cfg.params@.active_connection_id_limit >= 2,
+        z.len() >= 21,
+        c != seq![1u8],
+    ensures
+        ({
+            let h = token_run(cfg, pool, from, d, w, z);
+            let t = z.skip(z.len() - 16);
+            let l = token_life(c, t);
+            let a = token_acts(c, t);
+            &&& tick_of(h, 7) == 5
+            &&& until_tick(l, 5) == Some(a)
+            &&& !gone_by(l, 7) && takes_from(h, a, ev_peer(h[7]))
+            &&& is_new_reset_to(h, a.push(Act::Tick { at: 5 }), ev_data(h[7]), ev_peer(h[7]))
+            &&& !ending(h, cfg, l, in_turn(h, l, 7))
+            &&& in_turn(h, l, 7).is_prefix_of(l.acts)
+        }),
+{
+    let h = token_run(cfg, pool, from, d, w, z);
+    let t = z.skip(z.len() - 16);
+    let l = token_life(c, t);
+    lemma_token_turn(cfg, pool, from, d, w, z, c, t);
+    lemma_token_resets(cfg, pool, from, d, w, z, c);
+    lemma_token_going(h, cfg, c, t);
+    assert(l.acts.take(l.acts.len() as int) =~= l.acts);
+}
+
 /// MM-112: when another connection opened a packet of the datagram, the token at its end is nothing to the server. When none did, it
 /// is the client's Stateless Reset (RFC 9000 §10.3.1), and a server that passes over it is refused.
 #[verifier::spinoff_prover]
@@ -730,9 +760,7 @@ pub proof fn lemma_token_passed_over_rejects(cfg: SpecConfig, pool: Seq<u8>, fro
     let l = token_life(c, t);
     lemma_token_beside_last(l, p);
     let ls = seq![l];
-    lemma_token_turn(cfg, pool, from, d, w, z, c, t);
-    lemma_token_resets(cfg, pool, from, d, w, z, c);
-    lemma_token_going(h, cfg, c, t);
+    lemma_token_ignored(cfg, pool, from, d, w, z, c);
     lemma_token_alone(c, t);
     lemma_reset_ignored_by_all_rejects(h, cfg, ls, 0, token_acts(c, t), 7);
 }
