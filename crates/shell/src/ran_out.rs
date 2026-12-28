@@ -261,8 +261,6 @@ proof fn lemma_slot_of(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units:
         }),
 {
     hide(server_ok_run);
-    hide(worn_told);
-    hide(gens_told);
     crate::wrote::lemma_led_heard(h, cfg, run, units, i);
     lemma_slots_upto(h, cfg, run, units, i);
     reveal(slots_led);
@@ -290,17 +288,10 @@ proof fn lemma_unit_shows(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, uni
 {
     hide(server_ok_run);
     hide(run_ok);
-    hide(worn_told);
-    hide(gens_told);
-    hide(takes_reserve);
-    hide(pkts_by);
-    hide(sealed);
     hide(sent_ok);
     hide(sends_chain);
     hide(chain_acts);
-    hide(spent_all);
     hide(led_of);
-    hide(integ_limit);
     let (old, u, new) = (run[i], units[i], run[i + 1]);
     let w = led_of(run, units, i).0;
     let (j, now) = (w.who[c], u->Transmit_now);
@@ -361,13 +352,9 @@ proof fn lemma_unit_lift(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, unit
     hide(led_of);
     hide(server_ok_run);
     hide(run_ok);
-    hide(pkts_by);
-    hide(sealed);
     hide(chain_acts);
     hide(count_of);
     hide(packets_for);
-    hide(run_told);
-    hide(same_life);
     lemma_told(h, cfg, run, units, ls);
     let (old, u, new) = (run[i], units[i], run[i + 1]);
     let w = led_of(run, units, i).0;
@@ -405,10 +392,8 @@ proof fn lemma_lift_keys(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, unit
     hide(server_ok_run);
     hide(led_of);
     hide(chain_acts);
-    hide(sealed);
     hide(count_of);
     hide(run_ok);
-    hide(pkts_by);
     let a = led_of(run, units, i).0.ls[j].acts;
     let xs = chain_acts(run[i], c, units[i]->Transmit_now, run[i + 1]);
     lemma_unit_acts(h, cfg, run, units, i, j, c);
