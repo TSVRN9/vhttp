@@ -21,6 +21,10 @@ walk goes on (§12.2). None other is taken early.
 - the count of packets that fail to authenticate, and the key phase, go on past an error.
 The last error is kept, not the first, because only the last packet of a datagram can break the rules of key updates (a 1-RTT packet has no length), and that one is then always judged. Two in error in one datagram: row gate-walk-errors.
 
+**What that row leaves is a fault, shown by a run (2026-12-28).** A connection made from RFC 9001 A.2 (it has processed Initial number 2) gets one datagram of 1200 bytes: an Initial number 4 with non-zero reserved bits, an
+Initial number 2 with non-zero reserved bits, and a good Initial number 3. Number 3 is taken. The server keeps the error of number 2 alone, the gate drops that one as a duplicate, and the connection stays Open, where
+number 4 alone would have closed it with PROTOCOL_VIOLATION (§12.2, §17.2). No choice of one error in the walk is right, since only the gate says which counts: the walk has to hand over each, with its place.
+
 **Catch.** `opened::walk_whole` and `walk_order::none_missed` no longer have a place where the walk ends: each packet that opens is handed over. `excused` and `first_reason` excuse only a packet in error by another in error (`bad`), so
 a walk that ends early no longer verifies.
 
