@@ -831,7 +831,7 @@ proof fn lemma_settled_weave(h: Seq<Ev>, r: LdRun, m: Map<PathId, Addr>, o: int,
     }
 }
 
-/// An open connection's history is settled when it transmits: nothing waits in its queue.
+/// An open connection's history is settled when it transmits: no acknowledged packet waits in its queue.
 #[verifier::spinoff_prover]
 proof fn lemma_settled_at(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, i: int, c: ConnId, b: Seq<Act>, r: LdRun)
     requires

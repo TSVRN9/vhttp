@@ -27,7 +27,7 @@ use quic::api_spec::ld_aloft::*;
 #[cfg(verus_keep_ghost)]
 use quic::api_spec::ld_fold::detects;
 #[cfg(verus_keep_ghost)]
-use quic::api_spec::ld_run::{acked_step, ld_step};
+use quic::api_spec::ld_run::{acked_step, ld_polled, ld_step};
 #[cfg(verus_keep_ghost)]
 use quic::api_spec::ld_fate::*;
 #[cfg(verus_keep_ghost)]
@@ -641,13 +641,13 @@ proof fn lemma_linked_step(a: Seq<Act>, r: LdRun, i: int, m: Map<PathId, Addr>)
     lemma_counts_step(a, r, i, m);
 }
 
-/// With nothing waiting in recovery's queue and the 1-RTT keys kept, each 1-RTT packet acknowledged is counted.
+/// With no acknowledged packet waiting in recovery's queue and the 1-RTT keys kept, each 1-RTT packet acknowledged is counted.
 pub proof fn lemma_acked_counted(a: Seq<Act>, r: LdRun, i: int, pn: u64)
     requires
         ld_ok(r),
         0 <= i <= r.steps.len(),
         linked(a, r, i),
-        r.at(i).v.backlog.len() == 0,
+        forall|x: int| 0 <= x < waiting(r.at(i).v.backlog).len() ==> (#[trigger] waiting(r.at(i).v.backlog)[x]).lost,
         r.at(i).v.space_gen[2] == 0,
         is_acked(a, PacketKind::OneRtt, pn),
     ensures
@@ -666,9 +666,116 @@ pub proof fn lemma_acked_counted(a: Seq<Act>, r: LdRun, i: int, pn: u64)
     assert(d[y].space == 2 && d[y].r.pn == pn);
     let z = lemma_detected_in(r, i, v, y);
     theorem_declared_in_order(r, i);
-    assert(waiting(r.at(i).v.backlog) =~= Seq::<Fate>::empty());
-    assert(detected(r, i) =~= taken(r, i));
+    assert(!d[y].lost);
+    let n = taken(r, i).len() as int;
+    if z >= n {
+        assert(detected(r, i)[z] == waiting(r.at(i).v.backlog)[z - n]);
+    }
     assert(taken(r, i)[z] == d[y]);
+}
+
+/// A poll goes on from where the history was, and takes no acknowledgment in.
+#[verifier::spinoff_prover]
+proof fn lemma_polls_on_from(o: LdRun, n: LdRun, mad: u64, none: bool)
+    requires
+        ld_ok(o),
+        ld_polled(o, n, mad, none),
+    ensures
+        ld_ok(n),
+        o.steps.len() <= n.steps.len(),
+        forall|v: int| 0 <= v <= o.steps.len() ==> #[trigger] n.at(v) == o.at(v),
+        forall|v: int| 0 <= v < o.steps.len() ==> #[trigger] n.steps[v] == o.steps[v],
+        forall|v: int| o.steps.len() <= v < n.steps.len() ==> !((#[trigger] n.steps[v]).act is Acked),
+{
+    reveal(ld_polled);
+    reveal(LdRun::grew);
+    let i = o.steps.len() as int;
+    assert forall|v: int| 0 <= v < i implies #[trigger] n.steps[v] == o.steps[v] by {
+        assert(n.steps.subrange(0, i)[v] == o.steps[v]);
+    }
+}
+
+/// A poll gives up packets as lost alone: an acknowledged one that did not wait before it does not wait after it.
+#[verifier::spinoff_prover]
+pub proof fn lemma_polls_counted(o: LdRun, n: LdRun, mad: u64, none: bool)
+    requires
+        ld_ok(o),
+        ld_polled(o, n, mad, none),
+        forall|x: int| 0 <= x < waiting(o.now_state().v.backlog).len() ==> (#[trigger] waiting(o.now_state().v.backlog)[x]).lost,
+    ensures
+        ld_ok(n),
+        forall|x: int| 0 <= x < waiting(n.now_state().v.backlog).len() ==> (#[trigger] waiting(n.now_state().v.backlog)[x]).lost,
+{
+    lemma_polls_on_from(o, n, mad, none);
+    let (i, m) = (o.steps.len() as int, n.steps.len() as int);
+    lemma_lost_since(o, n, i, m);
+    theorem_declared_in_order(o, i);
+    theorem_declared_in_order(n, m);
+    lemma_taken_longer(o, n, i, m);
+    assert forall|x: int| 0 <= x < waiting(n.now_state().v.backlog).len() implies (#[trigger] waiting(n.now_state().v.backlog)[x]).lost by {
+        let z = taken(n, m).len() + x;
+        assert(detected(n, m)[z] == waiting(n.now_state().v.backlog)[x]);
+        if z < detected(o, i).len() {
+            assert(detected(o, i)[z] == waiting(o.now_state().v.backlog)[z - taken(o, i).len()]);
+        }
+    }
+}
+
+/// What was detected and taken by step `i` of `o` stays so in `n`, and what `n` detects past it is lost.
+proof fn lemma_lost_since(o: LdRun, n: LdRun, i: int, m: int)
+    requires
+        0 <= i <= m <= n.steps.len(),
+        i == o.steps.len(),
+        forall|v: int| 0 <= v <= i ==> #[trigger] n.at(v) == o.at(v),
+        forall|v: int| 0 <= v < i ==> #[trigger] n.steps[v] == o.steps[v],
+        forall|v: int| i <= v < m ==> !((#[trigger] n.steps[v]).act is Acked),
+    ensures
+        detected(o, i).len() <= detected(n, m).len(),
+        forall|z: int| 0 <= z < detected(o, i).len() ==> #[trigger] detected(n, m)[z] == detected(o, i)[z],
+        forall|z: int| detected(o, i).len() <= z < detected(n, m).len() ==> (#[trigger] detected(n, m)[z]).lost,
+    decreases m,
+{
+    if m == i {
+        lemma_same_queue(o, n, i);
+    } else {
+        lemma_lost_since(o, n, i, m - 1);
+        assert(!(n.steps[m - 1].act is Acked));
+    }
+}
+
+proof fn lemma_same_queue(o: LdRun, n: LdRun, i: int)
+    requires
+        0 <= i <= o.steps.len(),
+        i <= n.steps.len(),
+        forall|v: int| 0 <= v <= i ==> #[trigger] n.at(v) == o.at(v),
+        forall|v: int| 0 <= v < i ==> #[trigger] n.steps[v] == o.steps[v],
+    ensures
+        detected(n, i) == detected(o, i),
+        taken(n, i) == taken(o, i),
+    decreases i,
+{
+    if i > 0 {
+        lemma_same_queue(o, n, i - 1);
+        assert(n.at(i - 1) == o.at(i - 1));
+        assert(n.steps[i - 1] == o.steps[i - 1]);
+    }
+}
+
+proof fn lemma_taken_longer(o: LdRun, n: LdRun, i: int, m: int)
+    requires
+        0 <= i <= m <= n.steps.len(),
+        i <= o.steps.len(),
+        forall|v: int| 0 <= v <= i ==> #[trigger] n.at(v) == o.at(v),
+        forall|v: int| 0 <= v < i ==> #[trigger] n.steps[v] == o.steps[v],
+    ensures
+        taken(o, i).len() <= taken(n, m).len(),
+    decreases m,
+{
+    if m == i {
+        lemma_same_queue(o, n, i);
+    } else {
+        lemma_taken_longer(o, n, i, m - 1);
+    }
 }
 
 /// What a step detects stays among the detected.

@@ -1143,14 +1143,11 @@ pub open spec fn first_view(s: SpecServer) -> bool {
     &&& !s.stop
 }
 
-/// Unit `u` runs at the turn's clock (the last one read), on a part of the random pool the turn drew after it: its
-/// connection IDs redrawn where they collide (`drawn_pool`), or found of no use (`Deferred`, `Dropped`). A datagram of a connection there is
-/// never dropped for them: it is received with that connection's own IDs in their place, so it is given none (`rnd_taken`). A datagram finds every
-/// connection with its own invariants kept, and the table leads to each by all its IDs (`routes_held`): what the table and the keys say of one is then
-/// true of the packets its log took, and a client's Stateless Reset finds its token there (`tokens_synced`). A timer finds the invariants too, and its deadlines are then those of the handshake's transport parameters.
-/// Loss recovery's queue of `q`'s connection holds no record.
+/// Loss recovery's history is one, and no acknowledged packet waits in its queue: all that wait were given up as lost.
 pub open spec fn queue_counted(q: SpecQuicServer) -> bool {
-    q.h3s.conn.ld.now_state().v.backlog.len() == 0
+    let w = quic::api_spec::ld_fold::waiting(q.h3s.conn.ld.now_state().v.backlog);
+    &&& quic::api_spec::ld_run::ld_ok(q.h3s.conn.ld)
+    &&& forall|x: int| 0 <= x < w.len() ==> (#[trigger] w[x]).lost
 }
 
 pub open spec fn unit_turn(old: SpecServer, u: Unit) -> bool {
@@ -1161,7 +1158,8 @@ pub open spec fn unit_turn(old: SpecServer, u: Unit) -> bool {
         Unit::Pump { now, .. } => now == old.last_now && clock_read(old.hist)
             && exists|at: (int, int)| #[trigger] drew_at(old.hist, u, at),
         // RFC 9000 §3.3: nothing waits in loss recovery's queue, so every acknowledgment taken in is counted before a frame is written
-        Unit::Transmit { slot, now } => now == old.last_now && clock_read(old.hist) && (old.slots.contains_key(slot) ==> queue_counted(old.slots[slot].q)),
+        Unit::Transmit { slot, now } => now == old.last_now && clock_read(old.hist) && (old.slots.contains_key(slot) && old.slots[slot].q.h3s.conn.v_phase_spec() is Open ==> queue_counted(
+            old.slots[slot].q)),
         // a client is told of the stop, or its connection ended, only in a turn that began after the stop was asked for
         Unit::Part { now, .. } => now == old.last_now && clock_read(old.hist) && stop_read(old.hist),
         Unit::Dropped { now, pool, .. } => now == old.last_now && clock_read(old.hist) && work_pool(old.hist, pool),
