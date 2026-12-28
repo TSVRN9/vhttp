@@ -198,17 +198,18 @@ Open: `ptr::offset_from_unsigned` (three functions) is a difference divided by a
 A second: `packet_len` builds a `Vec` to ask for its length, and LLVM removed the allocation, the writes and the release. The walk pairs each `__rust_alloc` of MIR with one of the machine. It takes a step of MIR alone that gets a block from the
 model's allocator, never null, and a check that nothing of the block is left at the next cut.
 
+Survey g184 (28 December, commit b5a435e4a; 849 functions, 573 walk, 484 with all they call), the 276 others by where they stop:
+
 | Class | Functions | What it takes |
 |---|---|---|
-| The two sides are at different calls, or one calls and the other does not (`T Call`) | 84 | drop glue that LLVM inlined or merged; recursion |
-| MIR has returned and the machine has not (`T Return`) | 64 | `memcpy` of a length that varies; constants known but not used in addresses |
-| The two results differ | 52 | term rules; writes to the callee's result area |
-| One side panics and the other does not, yet (`a panic`) | 41 | facts that rule the way out |
-| No fuel, or joins that do not come to rest | 67 | a function whose ways double at every test needs joins |
-| MIR waits at a read it cannot do (`Use(Copy`, `Use(Move`) | 35 | permissions |
-| The machine has no step that MIR's block helps with (`nothing`) | 30 | ways to refute; addresses chosen by a `cmov`; an index into the own stack |
-| MIR copies a range (`CopyNonOverlapping`) | 21 | the routine `memcpy` for a length that varies |
-| An argument elsewhere: LLVM changed the convention of an internal function | 24 | entry cuts from what all callers pass, more of them |
+| The two sides are at different calls, or one calls and the other does not (`T Call`) | 45 | drop glue that LLVM inlined or merged; recursion; `offset_from_unsigned` |
+| MIR has returned and the machine has not (`T Return`) | 37 | constants known but not used in addresses |
+| The two results differ | 36 | term rules; writes to the callee's result area |
+| One side panics and the other does not, yet (`a panic`) | 21 | facts that rule the way out |
+| No fuel, joins that do not come to rest, or too long | 55 | a function whose ways double at every test needs joins; time |
+| An operation of MIR's that has no value on this side (`BinaryOp`, `Use`, `Ref`, `Cast`, `Discriminant`) | 44 | permissions; bounds of numbers; what a cut lost |
+| An argument elsewhere, another routine, a routine's arguments: LLVM changed the convention of an internal function | 30 | entry cuts from what all callers pass, more of them |
+| No MIR or no body (`__rust_alloc` and the like) | 10 | the stubs' own rows |
 
 **Aliasing.** `CapVec::push` stores an element and reads its own length back; the machine kept the length in a register over the store, for rustc tells LLVM `noalias` of a `&mut` parameter. The MIR semantics
 has no aliasing rule (`mir.md` §2), so nothing showed that the element does not lie over the length: about 20 stops, now gone. `-Zmutable-noalias=no -Zbox-noalias=no` in `.cargo/static.toml` trust nothing

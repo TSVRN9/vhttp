@@ -54,6 +54,12 @@ description: Use when a Verus fn is near or over the 8M rlimit, a proof passes o
 19. **A cost that depends on what else is verified.** `ef_cut::lemma_mac_next` took 1.25M alone and 11.47M in a batch of 20 modules, same seed. So a number from one module alone is no evidence for the crate: measure at the end in one run of the
     whole crate, and split what is over the limit there.
 
+15. **State the length of a sequence that a quantified `requires` ranges over.** When: a thin lemma passes `opers(.., three(cp), 3)` on to one that says `ds.len()`. Why (inferred from the fix): the goal's `3 == three(cp).len()` is not
+    ground until the spec fn is unfolded, and Z3 searches elsewhere first. Move: `let ds = three(cp); assert(ds.len() == 3);` before the call. Example `ef_haul::lemma_values` 10.3M to 0.3M (seed 0).
+16. **Wrap a definition you cannot change in an opaque one of your own.** When: proofs only pass `term(..)` on, and `hide(term)` costs more than it saves or drifts by seed. Move: `#[verifier::opaque] spec fn tm(..) { term(..) }`, `tm` in the
+    statements of the new lemmas, `reveal(tm)` in the few that open it. Example `ef_haul::lemma_haul_call` 10.0M to 10.4M under spinoff with `hide`s, 0.3M so, the whole module at most 4.02M on five seeds. In that module the one `hide` that paid was `oper`, a large
+    `match` under `opers`: `lemma_copy_no` 6.0M to 0.16M.
+
 ## Measure
 - `scripts/quick.sh CRATE/MOD/FN` while proving; `scripts/rlimit-seeds.sh CRATE 5` for all five seeds of a crate; `scripts/prepush.sh CRATE..` before offering a merge.
 - Under 5M on every seed is comfortable. 5M to 8M passes but will drift after the next merge, so split it. At or over 8M on any seed is a failure.

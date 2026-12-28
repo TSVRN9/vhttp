@@ -99,7 +99,7 @@ proof fn lemma_tears(w: Side, p: Pt, ch1: Ch, e: EEnv, h: Haul, mem: Mem, fr: EF
     assert(up(e, u, ch1.ob.len())) by { reveal(up); }
     let ss = h.k.statements@;
     assert(ctmir::sem_eff_blank::alt(e, u) == u);
-    lemma_stmts(w.m, e, u, h.bd, p.c.mem, p.c.stk.last(), ss, (ss.len() - 1) as nat, ch1.ob.len());
+    lemma_stmts(w.m, e, u, h.bd, p.c.mem, p.c.stk.last(), ss, h.n, ch1.ob.len());
     lemma_opers(w.m, e, u, h.bd, mem, fr, three(h.cp), 3);
     assert(torn_by(w.m, h, p.c, e, mem, fr, xs));
 }

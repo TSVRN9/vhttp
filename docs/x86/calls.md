@@ -309,6 +309,7 @@ or because no value is left between the bounds they give (`tv_few`).
 | a cut may say of an object how many bytes it has and no more, in whatever pieces it arrives | `ef_cut::unsaid` |
 | `mem::swap`, `mem::replace`, `mem::take` (`typed_swap_nonoverlapping`) are two typed reads and two typed writes | `ef_swap` |
 | the machine comes to a place in a ring by a sum that is written otherwise than MIR's; its load is made at the term that the permission and the facts about the bytes have | `tv_named::named` |
+| a variable of a cut that is a place in a ring, chosen by a mask that the facts decide, is proposed as the place itself, under the name that the permission has | `ef_match::chosen` |
 | a comparison that the machine has made of a selection, where an earlier fact tells the side, is written once more without the selection; that of the low bytes of a difference is written once more with the order of its sides | `ef_sided::sided` |
 | the low bytes of `x + c`, `x - y` or `x - y - 1` in a comparison are the sum itself where the facts keep it within them: the machine counts down in 4 bytes what is left of a count, MIR counts up to it | `tv_fit::fit` |
 | a saturating sum: the choice of all ones by a mask is an `\|` with the mask; `x \| !0` is `!0`; `x - !u` is `x + u + 1` | `tv_rule_ones`, `tv_rule_lin::r_less_compl` |
@@ -333,6 +334,8 @@ named by its halves in the join.
   makes `len + n - 1` of it after the last.
 - What the machine has left of a count, in a register of 4 bytes, is written as the low bytes of the count in memory less MIR's counter (`Tr::rest`, `J::left`), and the cut says that the counter is below the count
   where both sides show it: without that MIR's next test goes both ways.
+- A register made of a selection (`p + (h - (n ^ (n & -(h < n)))) * k`) is written at a cut as the term of MIR's that the facts make it equal to (`inside` in `Tr::new`), and `h + i` in a register beside `h` names the ring's base (`ring_base`).
+- A pair of constants, 0 and 1, counts laps only where no index has gone on by as much itself: a flag that has become 1 is no count (`itself` in `tests/walks/join.rs`).
 - Where the machine writes before a block of MIR reads what the write may have changed, the cut goes before the write (`before` in `tests/walk.rs`): both logs are empty there.
 - A count is no more than the address that goes up beside it, if both ways know so (the end of `J::facts`): this is what shows that MIR's overflow check of the count passes. LLVM dropped it because the count is at most a capacity.
 - Where three joins in a row each lose one value of a row of like places (an array that a loop fills, seen one element later each time), the whole row is dropped at once (`whole_row` in `tests/walk.rs`).
@@ -487,7 +490,11 @@ before and one after. MIR makes the copy in the middle of a block, `CopyNonOverl
 A copy of single bytes may cut a pointer in two: MIR then keeps the bytes' provenance, and the relation has no word for a part of a pointer. `ef_haul::torn_at` says that a state is about to make such a
 copy; it is a state of the relation that nothing goes on from, as `sunk` is, and that no run of MIR comes to one is a hypothesis of the simulation, still to be shown. It is false for a type whose alignment and size are multiples of 8.
 
-Open: `memmove` and `memset` of such a length; a copy that MIR makes with `intrinsics::copy` or `write_bytes`; `bcmp`, which no shipped code calls; the tail jumps
+**`ptr::copy`** is the same step. There MIR's copy is the call of a leaf, `intrinsics::copy`, as the terminator of its block: the "copy" of the three parts is the leaf's effect and the "terminator" is the
+jump to the block after the call (`ef_haul::{copies_by,lemma_haul_call}`). The ranges may overlap: the model reads all before it writes, and the routine at `memcpy`'s place, which `memmove` was merged with, copies backwards where
+it has to. The result is a unit, so nothing goes to its place. It is taken only for elements whose size and alignment are multiples of 8, so that no such copy is torn (`lemma_never_torn`) and the hypothesis on `torn_at` does not grow.
+
+Open: `ptr::copy` of elements that are not whole words; `memset` of such a length, and `write_bytes`; `bcmp`, which no shipped code calls; the tail jumps
 `jmp memcpy` and `jmp memset` (one of each).
 
 ## 4. The order

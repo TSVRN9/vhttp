@@ -102,15 +102,18 @@ pub open spec fn asks(ns: Seq<Node>, fs: Seq<Fact>, m: MS, vs: Seq<SV>, z: nat) 
 /// The way from `c1` to `c2`: MIR's terminator.
 pub open spec fn homes(w: Side, t: Tab, h: Haul, x: Trip) -> bool {
     &&& x.c2.f == x.c1.f && ext(x.c1.a, x.a3) && ext(x.a3, x.a4) && facts_in(x.c1.a.ns@, x.c1.facts@) && st_in(x.c1.a.ns@, x.c1.st) && ms_in(x.c1.a.ns@, t.funs[x.c1.f as int].g.stk, x.c1.m)
-    &&& rds_told(x.c1.a.ns@, x.c1.cans@, x.a3.ns@, x.c1.facts@, x.fs) && term_goes(w, h.bd, h.k.terminator.kind, x.a3.ns@, x.fs, x.c1.st, x.a4.ns@, seq![x.y], false)
+    &&& rds_told(x.c1.a.ns@, x.c1.cans@, x.a3.ns@, x.c1.facts@, x.fs) && term_goes(w, h.bd, h.rest, x.a3.ns@, x.fs, x.c1.st, x.a4.ns@, seq![x.y], false)
     &&& joins(t, x.c2, x.a4.ns@, x.y.facts@, x.c1.m, x.y.st, x.ids2, x.ps2)
 }
+
+/// MIR's frame has the local for the result.
+pub open spec fn has_dest(h: Haul, st: SSt) -> bool { h.call matches Some(c) ==> st.frs@.len() > 0 && c.d.local < st.frs@.last().locs@.len() }
 
 /// **What the checks show.** `ns`, `fs`, `m`, `st`: the node where MIR is at the copy, of the operands `vs`, and the machine at the routine.
 pub open spec fn hauled(w: Side, t: Tab, h: Haul, ns: Seq<Node>, fs: Seq<Fact>, m: MS, st: SSt, vs: Seq<SV>, x: Trip) -> bool {
     &&& joins(t, x.c0, ns, fs, m, st, x.ids, x.ps) && comes_back(t, x.c0, x.c1, x.k, 0) && x.k % 16 == 0 && !has_old(x.c1.cans@) && !has_held(x.c1.cans@)
     &&& !t.funs[x.c0.f as int].still && !t.funs[x.c0.f as int].keeps && x.c1.f == x.c0.f && (x.f is Memcpy || x.f is Memmove)
-    &&& asks(ns, fs, m, vs, h.z) && pointed(w.m, h, vs[0].ty) && homes(w, t, h, x)
+    &&& has_dest(h, st) && asks(ns, fs, m, vs, h.z) && pointed(w.m, h, vs[0].ty) && homes(w, t, h, x)
 }
 
 /// What the image and the relation have to be.
@@ -149,7 +152,7 @@ proof fn lemma_may_haul(we: We, v: Vw, s: MState, h: Haul, xs: Seq<EV>, x: u64) 
             assert(k == x);
             assert(n >= 0) by (nonlinear_arith) requires n == k * h.z;
             if n > 0 {
-                if let Ok(m2) = haul(v.mem, p, q, n, h.al) { lemma_target(we.kn, v.mem, v.l, s, p, n, s.gpr[6] as nat); }
+                if let Ok(m2) = haul(h.call is Some, v.mem, p, q, n, h.al) { lemma_target(we.kn, v.mem, v.l, s, p, n, s.gpr[6] as nat); }
             }
             (p, q, k)
         },
@@ -161,7 +164,7 @@ proof fn lemma_may_haul(we: We, v: Vw, s: MState, h: Haul, xs: Seq<EV>, x: u64) 
 
 /// What MIR's terminator comes to from `p1`: undefined, or a state from which the relation is `inv`.
 pub open spec fn homed(w: Side, inv: spec_fn(Pt) -> bool, h: Haul, p1: Pt, ch: Ch, o: St) -> bool {
-    &&& ch_le(p1.ch, ch) && forall|e: EEnv| #[trigger] under(w, e, ch) ==> term(w.m, e, p1.c, h.bd, p1.c.mem, p1.c.stk.last(), h.k.terminator.kind) == o
+    &&& ch_le(p1.ch, ch) && forall|e: EEnv| #[trigger] under(w, e, ch) ==> term(w.m, e, p1.c, h.bd, p1.c.mem, p1.c.stk.last(), h.rest) == o
     &&& match o { St::Go(c) => c.io == p1.c.io && inv(Pt { ch, c, ..p1 }), St::Halt(EOut::Stop(r, x)) => x == p1.c.io && r is Ub, _ => false }
 }
 
@@ -195,7 +198,7 @@ proof fn lemma_homed(t: Tab, we: We, w: Side, inv: spec_fn(Pt) -> bool, h: Haul,
     assert(facts_ok(x.a3.ns@, b1.q, x.c1.facts@));
     assert(facts_ok(x.a3.ns@, b1.q, x.fs));
     reveal(term_goes);
-    let (ch, o) = choose|ch: Ch, o: St| #[trigger] leaves(w, h.bd, h.k.terminator.kind, x.a4.ns@, seq![x.y], false, b1, p1, ch, o);
+    let (ch, o) = choose|ch: Ch, o: St| #[trigger] leaves(w, h.bd, h.rest, x.a4.ns@, seq![x.y], false, b1, p1, ch, o);
     if let St::Go(c) = o {
         let (j, v2) = choose|j: int, v2: Vw| #[trigger] took_at(w, x.a4.ns@, seq![x.y], j, b1, p1, ch, c, v2);
         lemma_way(t, we, w, inv, h, x, b1, p1, v1, ch, c, v2);
@@ -254,9 +257,9 @@ proof fn lemma_asked(t: Tab, we: We, w: Side, h: Haul, ns: Seq<Node>, fs: Seq<Fa
 pub open spec fn picked(w: Side, h: Haul, p: Pt, ch1: Ch, mem: Mem, fr: EFr, ch: Ch, xs: Seq<EV>) -> bool {
     let ss = h.k.statements@;
     &&& at_haul(w.m, p.c, h) && ch_le(p.ch, ch1) && ch_le(ch1, ch)
-    &&& forall|e: EEnv| #[trigger] under(w, e, ch1) ==> stmts(w.m, e, h.bd, p.c.mem, p.c.stk.last(), ss, (ss.len() - 1) as nat) == Ok::<(Mem, EFr), Er>((mem, fr))
+    &&& forall|e: EEnv| #[trigger] under(w, e, ch1) ==> stmts(w.m, e, h.bd, p.c.mem, p.c.stk.last(), ss, h.n) == Ok::<(Mem, EFr), Er>((mem, fr))
     &&& forall|e: EEnv| #[trigger] under(w, e, ch) ==> ctmir::sem_eff_ev::opers(w.m, e, h.bd, mem, fr, three(h.cp), 3) == Ok::<Seq<EV>, Er>(xs)
-    &&& xs.len() == 3 && pointed(w.m, h, xs[0].ty)
+    &&& xs.len() == 3 && taken(h, mem, fr) && pointed(w.m, h, xs[0].ty)
 }
 
 /// The operands have what every operand of their types has.
@@ -278,8 +281,8 @@ pub proof fn lemma_whole(w: Side, h: Haul, ns: Seq<Node>, vs: Seq<SV>, b: Bk, v:
 /// The step cut up, in one environment.
 proof fn lemma_cut1(w: Side, h: Haul, p: Pt, e: EEnv, mem: Mem, fr: EFr, xs: Seq<EV>, m2: Mem, o3: St)
     requires
-        stmts(w.m, e, h.bd, p.c.mem, p.c.stk.last(), h.k.statements@, (h.k.statements@.len() - 1) as nat) == Ok::<(Mem, EFr), Er>((mem, fr)), pointed(w.m, h, xs[0].ty),
-        ctmir::sem_eff_ev::opers(w.m, e, h.bd, mem, fr, three(h.cp), 3) == Ok::<Seq<EV>, Er>(xs), hauls(h, mem, xs) == Ok::<Mem, Er>(m2), term(w.m, e, p.c, h.bd, m2, fr, h.k.terminator.kind) == o3,
+        stmts(w.m, e, h.bd, p.c.mem, p.c.stk.last(), h.k.statements@, h.n) == Ok::<(Mem, EFr), Er>((mem, fr)), xs.len() == 3, taken(h, mem, fr), pointed(w.m, h, xs[0].ty),
+        ctmir::sem_eff_ev::opers(w.m, e, h.bd, mem, fr, three(h.cp), 3) == Ok::<Seq<EV>, Er>(xs), hauls(h, mem, xs) == Ok::<Mem, Er>(m2), term(w.m, e, p.c, h.bd, m2, fr, h.rest) == o3,
     ensures cut_up(w, h, p, e, Ok((mem, fr)), Ok(xs), o3),
 {
 }
@@ -288,7 +291,7 @@ proof fn lemma_cut1(w: Side, h: Haul, p: Pt, e: EEnv, mem: Mem, fr: EFr, xs: Seq
 proof fn lemma_cut(w: Side, h: Haul, p: Pt, ch1: Ch, mem: Mem, fr: EFr, ch: Ch, xs: Seq<EV>, m2: Mem, ch2: Ch, o3: St)
     requires
         picked(w, h, p, ch1, mem, fr, ch, xs), ch_le(ch, ch2), hauls(h, mem, xs) == Ok::<Mem, Er>(m2),
-        forall|e: EEnv| #[trigger] under(w, e, ch2) ==> term(w.m, e, crate::ef_term::mid(p.c, m2, fr), h.bd, m2, fr, h.k.terminator.kind) == o3,
+        forall|e: EEnv| #[trigger] under(w, e, ch2) ==> term(w.m, e, crate::ef_term::mid(p.c, m2, fr), h.bd, m2, fr, h.rest) == o3,
     ensures ch_le(p.ch, ch2), forall|e: EEnv| #[trigger] under(w, e, ch2) ==> cut_up(w, h, p, e, Ok((mem, fr)), Ok(xs), o3),
 {
     lemma_ch_trans(p.ch, ch1, ch);
@@ -296,7 +299,7 @@ proof fn lemma_cut(w: Side, h: Haul, p: Pt, ch1: Ch, mem: Mem, fr: EFr, ch: Ch, 
     assert forall|e: EEnv| #[trigger] under(w, e, ch2) implies cut_up(w, h, p, e, Ok((mem, fr)), Ok(xs), o3) by {
         lemma_under(w, e, ch, ch2);
         lemma_under(w, e, ch1, ch);
-        lemma_term_mid(w.m, e, p.c, h.bd, m2, fr, h.k.terminator.kind);
+        lemma_term_mid(w.m, e, p.c, h.bd, m2, fr, h.rest);
         lemma_cut1(w, h, p, e, mem, fr, xs, m2, o3);
     }
 }
@@ -351,6 +354,7 @@ proof fn lemma_over(t: Tab, we: We, w: Side, inv: spec_fn(Pt) -> bool, h: Haul, 
         },
         Ok(m2) => {
             if load(false, mem, r.0, r.2 * h.z, h.al) matches Ok(bs) && torn(bs, r.0, r.1) {
+                if h.call is Some { lemma_never_torn(w.m, h, mem, r.0, r.1, r.2); }
                 assert forall|e: EEnv| #[trigger] under(w, e, ch) implies torn_by(w.m, h, p.c, e, mem, fr, xs) by { lemma_under(w, e, ch1, ch); }
                 assert(torn_all(w, h, p, ch, mem, fr, xs));
                 assert(torn_at(w, p)) by { reveal(torn_at); }
@@ -369,12 +373,26 @@ proof fn lemma_cut_err(w: Side, h: Haul, p: Pt, ch1: Ch, mem: Mem, fr: EFr, ch: 
     assert forall|e: EEnv| #[trigger] under(w, e, ch) implies cut_up(w, h, p, e, Ok((mem, fr)), Ok(xs), o3) by { lemma_under(w, e, ch1, ch); }
 }
 
+/// The local for the result is there.
+proof fn lemma_taken(h: Haul, ns: Seq<Node>, st: SSt, b: Bk, v: Vw, p: Pt)
+    requires has_dest(h, st), mir_ok(ns, st, b, v, p),
+    ensures taken(h, p.c.mem, p.c.stk.last()),
+{
+    reveal(mir_ok);
+    if let Some(c) = h.call {
+        let i = st.frs@.len() - 1;
+        let (f, k) = (p.c.stk[b.low.len() + i], c.d.local as int);
+        assert(crate::ef_state::fr_ok(v, ns, b.q, st.frs@[i], f));
+        assert(crate::ef_state::loc_ok(v, ns, b.q, st.frs@[i].locs@[k], f.locs[k]));
+    }
+}
+
 /// The operands of the copy have values.
 #[verifier::spinoff_prover]
 proof fn lemma_with(t: Tab, we: We, w: Side, inv: spec_fn(Pt) -> bool, h: Haul, a2: Arena, f2: Seq<Fact>, m: MS, st1: SSt, vs: Seq<SV>, x: Trip, b: Bk, v1: Vw, p: Pt, ch1: Ch, mem: Mem, fr: EFr, ch: Ch, xs: Seq<EV>)
     requires
         hauled(w, t, h, a2.ns@, f2, m, st1, vs, x), neat(w.m, h, vs), hosted(w, t, we, inv, x), at_haul(w.m, p.c, h), mac_ok(w, t.funs[x.c0.f as int].g, a2.ns@, m, b, p), begun(t, we, x.c0.f as nat, b), knows(w, b), ch_le(p.ch, ch1),
-        forall|e: EEnv| #[trigger] under(w, e, ch1) ==> stmts(w.m, e, h.bd, p.c.mem, p.c.stk.last(), h.k.statements@, (h.k.statements@.len() - 1) as nat) == Ok::<(Mem, EFr), Er>((mem, fr)),
+        forall|e: EEnv| #[trigger] under(w, e, ch1) ==> stmts(w.m, e, h.bd, p.c.mem, p.c.stk.last(), h.k.statements@, h.n) == Ok::<(Mem, EFr), Er>((mem, fr)),
         crate::ef_site::opers_at(w, h.bd, three(h.cp), 3, a2.ns@, f2, st1, vs, b, v1, amid(p, ch1, mem, fr), ch, Ok(xs)),
     ensures goal(w, inv, p, Went { mir: true, mach: true }),
 {
@@ -385,6 +403,7 @@ proof fn lemma_with(t: Tab, we: We, w: Side, inv: spec_fn(Pt) -> bool, h: Haul, 
     assert(sv_ok(v1, a2.ns@, b.q, vs[0], xs[0]));
     assert(Pt { ch, ..p1 } == amid(p, ch, mem, fr));
     assert(mac_ok(w, t.funs[x.c0.f as int].g, a2.ns@, m, b, amid(p, ch, mem, fr)));
+    lemma_taken(h, a2.ns@, st1, b, v1, amid(p, ch, mem, fr));
     lemma_over(t, we, w, inv, h, a2.ns@, f2, m, st1, vs, x, b, v1, p, ch1, mem, fr, ch, xs);
 }
 
@@ -392,12 +411,12 @@ proof fn lemma_with(t: Tab, we: We, w: Side, inv: spec_fn(Pt) -> bool, h: Haul, 
 #[verifier::spinoff_prover]
 proof fn lemma_from(t: Tab, we: We, w: Side, inv: spec_fn(Pt) -> bool, h: Haul, a0: Arena, f0: Seq<Fact>, st: SSt, a1: Arena, f1: Seq<Fact>, st1: SSt, a2: Arena, f2: Seq<Fact>, m: MS, vs: Seq<SV>, x: Trip, b: Bk, v: Vw, p: Pt)
     requires
-        stmts_go(w, h.bd, h.k.statements@, (h.k.statements@.len() - 1) as nat, a0.ns@, f0, st, a1.ns@, f1, st1), opers_goes(w, h.bd, three(h.cp), 3, a1.ns@, f1, st1, a2.ns@, f2, vs),
+        stmts_go(w, h.bd, h.k.statements@, h.n, a0.ns@, f0, st, a1.ns@, f1, st1), opers_goes(w, h.bd, three(h.cp), 3, a1.ns@, f1, st1, a2.ns@, f2, vs),
         hauled(w, t, h, a2.ns@, f2, m, st1, vs, x), neat(w.m, h, vs), hosted(w, t, we, inv, x), at_haul(w.m, p.c, h), mac_ok(w, t.funs[x.c0.f as int].g, a2.ns@, m, b, p), mir_ok(a0.ns@, st, b, v, p),
         facts_ok(a0.ns@, b.q, f0), begun(t, we, x.c0.f as nat, b),
     ensures goal(w, inv, p, Went { mir: true, mach: true }),
 {
-    let (ss, g, k) = (h.k.statements@, Went { mir: true, mach: true }, (h.k.statements@.len() - 1) as nat);
+    let (ss, g, k) = (h.k.statements@, Went { mir: true, mach: true }, h.n);
     let (ue, us) = (Err::<Seq<EV>, Er>(Er::Unsup), St::Halt(EOut::Stop(Er::Unsup, p.c.io)));
     lemma_knows(t, we, w, x.c0.f as nat, b);
     assert(exists|ch1: Ch, v1: Vw, o: Result<(Mem, EFr), Er>| #[trigger] comes(w, ran(w, h.bd, p, ss, k), a1.ns@, f1, st1, b, p, ch1, v1, o)) by { reveal(stmts_go); }
@@ -427,8 +446,8 @@ proof fn lemma_from(t: Tab, we: We, w: Side, inv: spec_fn(Pt) -> bool, h: Haul, 
 /// **From every pair at the start of a block that ends in a copy, the machine at `memcpy`, the runs come to the cut `c2` or to a common end**, if MIR and the machine have both moved since the cut before.
 pub proof fn thm_seg_haul(t: Tab, we: We, w: Side, inv: spec_fn(Pt) -> bool, h: Haul, a0: Arena, f0: Seq<Fact>, st: SSt, a1: Arena, f1: Seq<Fact>, st1: SSt, a2: Arena, f2: Seq<Fact>, m: MS, vs: Seq<SV>, x: Trip)
     requires
-        ext(a0, a2), ms_in(a0.ns@, t.funs[x.c0.f as int].g.stk, m), at_block(w, st, h.bd, h.k), copies_last(h),
-        stmts_go(w, h.bd, h.k.statements@, (h.k.statements@.len() - 1) as nat, a0.ns@, f0, st, a1.ns@, f1, st1), opers_goes(w, h.bd, three(h.cp), 3, a1.ns@, f1, st1, a2.ns@, f2, vs),
+        ext(a0, a2), ms_in(a0.ns@, t.funs[x.c0.f as int].g.stk, m), at_block(w, st, h.bd, h.k), copies(w.m, h),
+        stmts_go(w, h.bd, h.k.statements@, h.n, a0.ns@, f0, st, a1.ns@, f1, st1), opers_goes(w, h.bd, three(h.cp), 3, a1.ns@, f1, st1, a2.ns@, f2, vs),
         hauled(w, t, h, a2.ns@, f2, m, st1, vs, x), neat(w.m, h, vs), hosted(w, t, we, inv, x),
     ensures seg(w, inv, |b: Bk| begun(t, we, x.c0.f as nat, b), t.funs[x.c0.f as int].g, a0.ns@, f0, m, st, Went { mir: true, mach: true }),
 {

@@ -1895,6 +1895,11 @@ pub fn haul_call(z: &Wk, h: &x86::ef_walk::Hit, u: &Fun) -> Result<(Hc, Stop), &
     after_haul(z, k, pc == OUT, c0)
 }
 
+/// The jump that is left of a call of `ptr::copy` once the bytes are copied.
+pub fn left_of(c: &ctmir::sem_eff_xt::Cx, bd: &ctmir::mir::Body, k: &ctmir::mir::BasicBlock) -> Option<ctmir::mir::TerminatorKind> {
+    Some(ctmir::mir::TerminatorKind::Goto { target: x86::ef_haul_x::ends_in(c, bd, k)?.by?.0 })
+}
+
 /// The copy at the cut `c0`, whose return address is `k` below the entry's.
 pub fn after_haul(z: &Wk, k: u64, tail: bool, c0: Stop) -> Result<(Hc, Stop), &'static str> {
     let nv = c0.nv;
@@ -1909,7 +1914,7 @@ pub fn after_haul(z: &Wk, k: u64, tail: bool, c0: Stop) -> Result<(Hc, Stop), &'
     let cans = || -> Vec<Rd> { c0.cans.iter().map(|e| Rd { t: e.t, n: e.n, w: None, h: 0 }).collect() };
     let mut a2 = Arena { ns: a.ns.clone() };
     let (bd, bb) = x86::ef_block::here_x(&z.c, &c0.st).ok_or("no block")?;
-    let (mut ws, die) = x86::ef_block::term_x(z.rd, &mut a2, &z.c, bd, &c0.facts, &c0.st, &bb.terminator.kind).ok_or("what follows a copy")?;
+    let (mut ws, die) = x86::ef_block::term_x(z.rd, &mut a2, &z.c, bd, &c0.facts, &c0.st, left_of(&z.c, bd, bb).as_ref().unwrap_or(&bb.terminator.kind)).ok_or("what follows a copy")?;
     if die || ws.len() != 1 { return Err("what follows a copy"); }
     let w = ws.pop().unwrap();
     let next = Stop { f: c0.f, a: a2, facts: w.facts, m: m1(), st: w.st, nv: nv + 9, cans: cans() };

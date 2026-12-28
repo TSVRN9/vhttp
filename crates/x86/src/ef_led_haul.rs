@@ -62,8 +62,8 @@ pub open spec fn hc_ok(z: Wk, l: Hc) -> bool {
 
 /// What the walk shows of the block before its copy.
 pub open spec fn before(w: Side, h: Haul, a0: Arena, f0: Seq<Fact>, st: SSt, a1: Arena, f1: Seq<Fact>, st1: SSt, a2: Arena, f2: Seq<Fact>, vs: Seq<SV>) -> bool {
-    &&& at_block(w, st, h.bd, h.k) && copies_last(h) && neat(w.m, h, vs)
-    &&& stmts_go(w, h.bd, h.k.statements@, (h.k.statements@.len() - 1) as nat, a0.ns@, f0, st, a1.ns@, f1, st1) && opers_goes(w, h.bd, three(h.cp), 3, a1.ns@, f1, st1, a2.ns@, f2, vs)
+    &&& at_block(w, st, h.bd, h.k) && copies(w.m, h) && neat(w.m, h, vs)
+    &&& stmts_go(w, h.bd, h.k.statements@, h.n, a0.ns@, f0, st, a1.ns@, f1, st1) && opers_goes(w, h.bd, three(h.cp), 3, a1.ns@, f1, st1, a2.ns@, f2, vs)
 }
 
 /// **The node is a copy of variable length.**
@@ -95,19 +95,22 @@ pub proof fn thm_led_haul(z: Wk, i: int, h: Haul, a0: Arena, f0: Seq<Fact>, st: 
     reveal(led);
 }
 
-/// The block before its copy: what then holds, the state, and the operands.
-pub struct Fore<'a> { pub fs: Vec<Fact>, pub st: SSt, pub vs: Vec<SV>, pub n: usize, pub bd: &'a Body, pub k: &'a TerminatorKind, pub h: Ghost<Haul>, pub a1: Ghost<Arena>, pub f1: Ghost<Seq<Fact>> }
+/// The block before its copy: what then holds, the state, and the operands. `to`: the copy is a call, and leads there.
+pub struct Fore<'a> { pub to: Option<usize>, pub fs: Vec<Fact>, pub st: SSt, pub vs: Vec<SV>, pub n: usize, pub bd: &'a Body, pub k: &'a TerminatorKind, pub h: Ghost<Haul>, pub a1: Ghost<Arena>, pub f1: Ghost<Seq<Fact>> }
+
+/// What is left of the terminator.
+pub open spec fn rest_is(h: Haul, to: Option<usize>, k: TerminatorKind) -> bool { (to is None <==> h.call is None) && h.rest == match to { Some(t) => TerminatorKind::Goto { target: t }, None => k } }
 
 /// `y` says of the node what it should.
 pub open spec fn fore_ok(z: Wk, a0: Arena, f0: Seq<Fact>, st: SSt, a2: Arena, y: Fore) -> bool {
-    &&& facts_in(a2.ns@, y.fs@) && st_in(a2.ns@, y.st) && svs_in(a2.ns@, y.vs@) && y.vs@.len() == 3 && y.h@.bd == *y.bd && y.h@.k.terminator.kind == *y.k && y.h@.z == y.n && pointed(*z.c.m, y.h@, y.vs@[0].ty)
+    &&& facts_in(a2.ns@, y.fs@) && st_in(a2.ns@, y.st) && svs_in(a2.ns@, y.vs@) && y.vs@.len() == 3 && y.h@.bd == *y.bd && rest_is(y.h@, y.to, *y.k) && has_dest(y.h@, y.st) && y.h@.z == y.n && pointed(*z.c.m, y.h@, y.vs@[0].ty)
     &&& forall|w: Side| w.m == *z.c.m && z.rd.sees(z.c, w) ==> #[trigger] before(w, y.h@, a0, f0, st, y.a1@, y.f1@, y.st, a2, y.fs@, y.vs@)
 }
 
 proof fn lemma_before(w: Side, h: Haul, a0: Arena, f0: Seq<Fact>, st: SSt, a1: Arena, f1: Seq<Fact>, st1: SSt, a2: Arena, f2: Seq<Fact>, vs: Seq<SV>)
     requires
-        at_block(w, st, h.bd, h.k), copies_last(h), crate::ef_leafs::scalars(w.m, vs), tidy(w.m, h.cp.src), tidy(w.m, h.cp.dst), tidy(w.m, h.cp.count),
-        stmts_go(w, h.bd, h.k.statements@, (h.k.statements@.len() - 1) as nat, a0.ns@, f0, st, a1.ns@, f1, st1), opers_goes(w, h.bd, three(h.cp), 3, a1.ns@, f1, st1, a2.ns@, f2, vs),
+        at_block(w, st, h.bd, h.k), copies(w.m, h), crate::ef_leafs::scalars(w.m, vs), tidy(w.m, h.cp.src), tidy(w.m, h.cp.dst), tidy(w.m, h.cp.count),
+        stmts_go(w, h.bd, h.k.statements@, h.n, a0.ns@, f0, st, a1.ns@, f1, st1), opers_goes(w, h.bd, three(h.cp), 3, a1.ns@, f1, st1, a2.ns@, f2, vs),
     ensures before(w, h, a0, f0, st, a1, f1, st1, a2, f2, vs),
 {
     hide(tidy);
@@ -122,22 +125,26 @@ pub fn fore_x<'a>(z: &Wk<'a, '_>, a: &mut Arena, facts: &Vec<Fact>, st: SSt) -> 
     let ghost (a0, gs) = (*a, st);
     proof { crate::tv_mt::lemma_ext_refl(*a); }
     let (bd, k) = here_x(&z.c, &st)?;
-    let cp = last_copy(&k.statements)?;
-    let (f1, s1) = stmts_n_x(z.rd, a, &z.c, bd, facts, st, &k.statements, k.statements.len() - 1)?;
+    let cp = ends_in(&z.c, bd, k)?;
+    let (f1, s1) = stmts_n_x(z.rd, a, &z.c, bd, facts, st, &k.statements, cp.n)?;
     let ghost a1 = *a;
-    let q = three_x(z.rd, a, &z.c, bd, &f1, &s1, cp);
+    let q = three_x(z.rd, a, &z.c, bd, &f1, &s1, cp.src, cp.dst, cp.count, Ghost(cp.cp@));
     proof { lemma_ext_trans(a0, a1, *a); crate::ef_block::lemma_st_in(a1, *a, s1); }
     let (f2, vs) = q?;
     let t = x_pointee(&z.c, vs[0].ty)?;
     let (n, al) = x_szal(&z.c, t)?;
-    if !scalars_x(&z.c, &vs) || !x_tidy(&z.c, &cp.src) || !x_tidy(&z.c, &cp.dst) || !x_tidy(&z.c, &cp.count) { return None; }
-    let ghost h = Haul { bd: *bd, k: *k, cp: *cp, t, z: n as nat, al: al as nat };
+    if !scalars_x(&z.c, &vs) || !x_tidy(&z.c, cp.src) || !x_tidy(&z.c, cp.dst) || !x_tidy(&z.c, cp.count) { return None; }
+    let to = match cp.by {
+        Some((to, u, l)) => { if u != t || n % 8 != 0 || al % 8 != 0 || s1.frs.len() == 0 || l >= s1.frs[s1.frs.len() - 1].locs.len() { return None; } Some(to) },
+        None => None,
+    };
+    let ghost h = Haul { bd: *bd, k: *k, cp: cp.cp@, t, z: n as nat, al: al as nat, n: cp.n as nat, rest: match to { Some(t) => TerminatorKind::Goto { target: t }, None => k.terminator.kind }, call: cp.call@ };
     proof {
         assert forall|w: Side| w.m == *z.c.m && z.rd.sees(z.c, w) implies #[trigger] before(w, h, a0, facts@, gs, a1, f1@, s1, *a, f2@, vs@) by {
             lemma_before(w, h, a0, facts@, gs, a1, f1@, s1, *a, f2@, vs@);
         }
     }
-    Some(Fore { fs: f2, st: s1, vs, n, bd, k: &k.terminator.kind, h: Ghost(h), a1: Ghost(a1), f1: Ghost(f1@) })
+    Some(Fore { to, fs: f2, st: s1, vs, n, bd, k: &k.terminator.kind, h: Ghost(h), a1: Ghost(a1), f1: Ghost(f1@) })
 }
 
 /// The table's `i`th copy is this one.
@@ -159,7 +166,9 @@ fn try_x(z: &Wk, f: usize, bs: &Vec<usize>, Ghost(a0): Ghost<Arena>, a: &Arena, 
         crate::ef_block::lemma_st_in(a2, b, e.st);
         crate::ef_callee::lemma_svs_ext(a2, b, e.vs@);
     }
-    let x = haul_x(Ghost(tab(z.t)), &z.t.funs[f], z.rd, &z.c, &b, &e.fs, m, &e.st, bs, &e.vs, e.n, Ghost(e.h@), e.bd, e.k, y, &ids, &ps, &z.t.cuts[y.to]);
+    let go = TerminatorKind::Goto { target: match e.to { Some(t) => t, None => 0 } };
+    let k = if e.to.is_some() { &go } else { e.k };
+    let x = haul_x(Ghost(tab(z.t)), &z.t.funs[f], z.rd, &z.c, &b, &e.fs, m, &e.st, bs, &e.vs, e.n, Ghost(e.h@), e.bd, k, y, &ids, &ps, &z.t.cuts[y.to]);
     match x {
         Some(x) => {
             proof {

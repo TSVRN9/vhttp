@@ -312,8 +312,8 @@ pub open spec fn is_num(ns: Seq<Node>, fs: Seq<Fact>, t: usize, k: u64) -> bool 
 pub open spec fn as_args(xs: Seq<EV>, r: (PV, PV)) -> bool { ptr_arg(xs[0]) == Ok::<PV, Er>(r.0) && ptr_arg(xs[1]) == Ok::<PV, Er>(r.1) }
 
 proof fn lemma_values(w: Side, h: Haul, a2: Arena, f2: Seq<Fact>, st: SSt, vs: Seq<SV>, y: Sh, s2: SSt, f3: Seq<Fact>, v: Vw, q: Rho, xs: Seq<EV>) -> (r: (PV, PV))
-    requires shifts(w, h, a2, f2, st, vs, y, s2, f3), facts_ok(a2.ns@, q, f2), svs_ok(v, a2.ns@, q, vs, xs), crate::ef_toleaf::whole_args(xs), hauls(h, v.mem, xs) is Ok,
-    ensures as_args(xs, r), hauls(h, v.mem, xs) == haul(v.mem, r.0, r.1, y.n, h.al), num_arg(xs[2]) matches Ok(k) && k * h.z == y.n, pl_ok(v, a2.ns@, q, y.dp, at_ty(r.0, h.t)), pl_ok(v, a2.ns@, q, y.dq, at_ty(r.1, h.t)),
+    requires h.call is None, shifts(w, h, a2, f2, st, vs, y, s2, f3), facts_ok(a2.ns@, q, f2), svs_ok(v, a2.ns@, q, vs, xs), crate::ef_toleaf::whole_args(xs), hauls(h, v.mem, xs) is Ok,
+    ensures as_args(xs, r), hauls(h, v.mem, xs) == haul(false, v.mem, r.0, r.1, y.n, h.al), num_arg(xs[2]) matches Ok(k) && k * h.z == y.n, pl_ok(v, a2.ns@, q, y.dp, at_ty(r.0, h.t)), pl_ok(v, a2.ns@, q, y.dq, at_ty(r.1, h.t)),
 {
     hide(haul);
     hide(ptr_arg);
@@ -328,13 +328,13 @@ proof fn lemma_values(w: Side, h: Haul, a2: Arena, f2: Seq<Fact>, st: SSt, vs: S
 }
 
 proof fn lemma_haul_err(mem: Mem, i: PV, j: PV, n: nat, al: nat)
-    ensures haul(mem, i, j, n, al) matches Err(r) ==> r is Ub,
+    ensures haul(false, mem, i, j, n, al) matches Err(r) ==> r is Ub,
 {
 }
 
 /// Where the operands have values, the copy is undefined at the worst.
 pub proof fn lemma_hauls_ub(w: Side, h: Haul, a2: Arena, f2: Seq<Fact>, st: SSt, vs: Seq<SV>, y: Sh, s2: SSt, f3: Seq<Fact>, v: Vw, q: Rho, xs: Seq<EV>)
-    requires shifts(w, h, a2, f2, st, vs, y, s2, f3), facts_ok(a2.ns@, q, f2), svs_ok(v, a2.ns@, q, vs, xs), crate::ef_toleaf::whole_args(xs),
+    requires h.call is None, shifts(w, h, a2, f2, st, vs, y, s2, f3), facts_ok(a2.ns@, q, f2), svs_ok(v, a2.ns@, q, vs, xs), crate::ef_toleaf::whole_args(xs),
     ensures hauls(h, v.mem, xs) matches Err(r) ==> r is Ub,
 {
     hide(haul);
@@ -347,7 +347,7 @@ pub proof fn lemma_hauls_ub(w: Side, h: Haul, a2: Arena, f2: Seq<Fact>, st: SSt,
 
 /// What a defined copy of at least a byte shows.
 proof fn lemma_haul_is(mem: Mem, i: PV, j: PV, n: nat, al: nat, m2: Mem)
-    requires haul(mem, i, j, n, al) == Ok::<Mem, Er>(m2), n > 0,
+    requires haul(false, mem, i, j, n, al) == Ok::<Mem, Er>(m2), n > 0,
     ensures load(false, mem, i, n, al) matches Ok(bs) && bs.len() == n && store(false, mem, j, bs, al) == Ok::<Mem, Er>(m2), has(mem, j, n, true), has(mem, i, n, false),
 {
 }
@@ -355,7 +355,7 @@ proof fn lemma_haul_is(mem: Mem, i: PV, j: PV, n: nat, al: nat, m2: Mem)
 /// **The copy from a pair whose operands have the values `xs`**, if it is defined and cuts no pointer.
 pub proof fn thm_shift(w: Side, h: Haul, a2: Arena, f2: Seq<Fact>, st: SSt, vs: Seq<SV>, y: Sh, s2: SSt, f3: Seq<Fact>, b: Bk, v: Vw, p: Pt, xs: Seq<EV>, m2: Mem)
     requires
-        shifts(w, h, a2, f2, st, vs, y, s2, f3), mir_ok(a2.ns@, st, b, v, p), facts_ok(a2.ns@, b.q, f2), knows(w, b), svs_ok(v, a2.ns@, b.q, vs, xs), crate::ef_toleaf::whole_args(xs), hauls(h, v.mem, xs) == Ok::<Mem, Er>(m2),
+        h.call is None, shifts(w, h, a2, f2, st, vs, y, s2, f3), mir_ok(a2.ns@, st, b, v, p), facts_ok(a2.ns@, b.q, f2), knows(w, b), svs_ok(v, a2.ns@, b.q, vs, xs), crate::ef_toleaf::whole_args(xs), hauls(h, v.mem, xs) == Ok::<Mem, Er>(m2),
         (ptr_arg(xs[0]), ptr_arg(xs[1]), num_arg(xs[2])) matches (Ok(i), Ok(j), Ok(k)) && (load(false, v.mem, i, k * h.z, h.al) matches Ok(bs) ==> !torn(bs, i, j)),
     ensures mir_ok(y.a5.ns@, s2, b, Vw { mem: m2, ..v }, p_mem(p, m2)), facts_ok(y.a5.ns@, b.q, f3),
 {
@@ -386,7 +386,7 @@ pub proof fn thm_shift(w: Side, h: Haul, a2: Arena, f2: Seq<Fact>, st: SSt, vs: 
 /// What the read and the write say of their places.
 proof fn lemma_shown(w: Side, h: Haul, a2: Arena, f2: Seq<Fact>, st: SSt, vs: Seq<SV>, y: Sh, s2: SSt, f3: Seq<Fact>, b: Bk, v: Vw, p: Pt, i: PV, j: PV)
     requires
-        shifts(w, h, a2, f2, st, vs, y, s2, f3), mir_ok(a2.ns@, st, b, v, p), facts_ok(a2.ns@, b.q, f2), pl_ok(v, a2.ns@, b.q, y.dp, at_ty(i, h.t)), pl_ok(v, a2.ns@, b.q, y.dq, at_ty(j, h.t)),
+        h.call is None, shifts(w, h, a2, f2, st, vs, y, s2, f3), mir_ok(a2.ns@, st, b, v, p), facts_ok(a2.ns@, b.q, f2), pl_ok(v, a2.ns@, b.q, y.dp, at_ty(i, h.t)), pl_ok(v, a2.ns@, b.q, y.dq, at_ty(j, h.t)),
         has(v.mem, j, y.n, true), has(v.mem, i, y.n, false),
     ensures facts_ok(y.a5.ns@, b.q, f3),
 {

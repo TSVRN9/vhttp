@@ -83,7 +83,7 @@ pub open spec fn mir_way(w: Side, out: bool, n0: Seq<Node>, f0: Seq<Fact>, st: S
 /// The statements of the block from `p`: `o1` before the copy, whose operands come to `xs`.
 proof fn lemma_ran(w: Side, h: Haul, p: Pt, e: EEnv, o1: Result<(Mem, EFr), Er>, o2: Result<Seq<EV>, Er>)
     requires
-        copies_last(h), !e.strict, stmts(w.m, e, h.bd, p.c.mem, p.c.stk.last(), h.k.statements@, (h.k.statements@.len() - 1) as nat) == o1,
+        copies_last(h), !e.strict, stmts(w.m, e, h.bd, p.c.mem, p.c.stk.last(), h.k.statements@, h.n) == o1,
         o1 matches Ok((mem, fr)) ==> ctmir::sem_eff_ev::opers(w.m, e, h.bd, mem, fr, three(h.cp), 3) == o2 && (o2 matches Ok(xs) ==> pointed(w.m, h, xs[0].ty)),
     ensures ran(w, h.bd, p, h.k.statements@, h.k.statements@.len())(e) == match o1 {
         Ok((mem, fr)) => match o2 { Ok(xs) => match hauls(h, mem, xs) { Ok(m2) => Ok((m2, fr)), Err(r) => Err(r) }, Err(r) => Err(r) },
@@ -99,8 +99,8 @@ proof fn lemma_ran(w: Side, h: Haul, p: Pt, e: EEnv, o1: Result<(Mem, EFr), Er>,
 
 /// What the operands of the copy come to from `p`.
 pub open spec fn has_ops(w: Side, h: Haul, p: Pt, ch1: Ch, mem: Mem, fr: EFr, ch: Ch, xs: Seq<EV>) -> bool {
-    &&& at_haul(w.m, p.c, h) && ch_le(p.ch, ch1) && ch_le(ch1, ch) && xs.len() == 3 && pointed(w.m, h, xs[0].ty)
-    &&& forall|e: EEnv| #[trigger] under(w, e, ch1) ==> stmts(w.m, e, h.bd, p.c.mem, p.c.stk.last(), h.k.statements@, (h.k.statements@.len() - 1) as nat) == Ok::<(Mem, EFr), Er>((mem, fr))
+    &&& at_haul(w.m, p.c, h) && h.call is None && ch_le(p.ch, ch1) && ch_le(ch1, ch) && xs.len() == 3 && pointed(w.m, h, xs[0].ty)
+    &&& forall|e: EEnv| #[trigger] under(w, e, ch1) ==> stmts(w.m, e, h.bd, p.c.mem, p.c.stk.last(), h.k.statements@, h.n) == Ok::<(Mem, EFr), Er>((mem, fr))
     &&& forall|e: EEnv| #[trigger] under(w, e, ch) ==> ctmir::sem_eff_ev::opers(w.m, e, h.bd, mem, fr, three(h.cp), 3) == Ok::<Seq<EV>, Er>(xs)
 }
 
@@ -159,12 +159,12 @@ proof fn lemma_at_copy(w: Side, h: Haul, st1: SSt, a2: Arena, f2: Seq<Fact>, vs:
 /// All the statements of the block from one pair.
 proof fn lemma_short(w: Side, h: Haul, a0: Arena, f0: Seq<Fact>, st: SSt, a1: Arena, f1: Seq<Fact>, st1: SSt, a2: Arena, f2: Seq<Fact>, vs: Seq<SV>, y: Sh, s2: SSt, f3: Seq<Fact>, b: Bk, v: Vw, p: Pt)
     requires
-        before(w, h, a0, f0, st, a1, f1, st1, a2, f2, vs), shifts(w, h, a2, f2, st1, vs, y, s2, f3), pointed(w.m, h, vs[0].ty), knows(w, b), at_haul(w.m, p.c, h), !torn_at(w, p),
+        h.call is None, before(w, h, a0, f0, st, a1, f1, st1, a2, f2, vs), shifts(w, h, a2, f2, st1, vs, y, s2, f3), pointed(w.m, h, vs[0].ty), knows(w, b), at_haul(w.m, p.c, h), !torn_at(w, p),
         mir_ok(a0.ns@, st, b, v, p), facts_ok(a0.ns@, b.q, f0),
     ensures exists|ch1: Ch, v1: Vw, o: Result<(Mem, EFr), Er>| #[trigger] comes(w, ran(w, h.bd, p, h.k.statements@, h.k.statements@.len()), y.a5.ns@, f3, s2, b, p, ch1, v1, o),
 {
     hide(mir_ok);
-    let (ss, k, n3) = (h.k.statements@, (h.k.statements@.len() - 1) as nat, y.a5.ns@);
+    let (ss, k, n3) = (h.k.statements@, h.n, y.a5.ns@);
     let r0 = ran(w, h.bd, p, ss, ss.len());
     assert(exists|ch1: Ch, v1: Vw, o: Result<(Mem, EFr), Er>| #[trigger] comes(w, ran(w, h.bd, p, ss, k), a1.ns@, f1, st1, b, p, ch1, v1, o)) by { reveal(stmts_go); }
     let (ch1, v1, o) = choose|ch1: Ch, v1: Vw, o: Result<(Mem, EFr), Er>| #[trigger] comes(w, ran(w, h.bd, p, ss, k), a1.ns@, f1, st1, b, p, ch1, v1, o);
@@ -203,7 +203,7 @@ proof fn lemma_short(w: Side, h: Haul, a0: Arena, f0: Seq<Fact>, st: SSt, a1: Ar
 /// **The block, with its terminator.**
 proof fn thm_but(w: Side, h: Haul, a0: Arena, f0: Seq<Fact>, st: SSt, a1: Arena, f1: Seq<Fact>, st1: SSt, a2: Arena, f2: Seq<Fact>, vs: Seq<SV>, y: Sh, s2: SSt, f3: Seq<Fact>, n4: Seq<Node>, ws: Seq<Mw>, die: bool)
     requires
-        before(w, h, a0, f0, st, a1, f1, st1, a2, f2, vs), shifts(w, h, a2, f2, st1, vs, y, s2, f3), pointed(w.m, h, vs[0].ty), term_goes(w, h.bd, h.k.terminator.kind, y.a5.ns@, f3, s2, n4, ws, die),
+        h.call is None, before(w, h, a0, f0, st, a1, f1, st1, a2, f2, vs), shifts(w, h, a2, f2, st1, vs, y, s2, f3), pointed(w.m, h, vs[0].ty), term_goes(w, h.bd, h.k.terminator.kind, y.a5.ns@, f3, s2, n4, ws, die),
     ensures mir_but(w, a0.ns@, f0, st, n4, ws, die),
 {
     reveal(mir_but);
@@ -227,6 +227,7 @@ fn copy_x(z: &Wk, a: &mut Arena, facts: &Vec<Fact>, st: SSt) -> (r: Option<(Vec<
     let ghost a2 = *a;
     proof { lemma_ext(a0, a2); }
     let e = e?;
+    if e.to.is_some() { return None; }
     let t = ctmir::sem_eff_xt::x_pointee(&z.c, e.vs[0].ty)?;
     let r = shift_x(a, &z.c, &e.fs, &e.st, &e.vs, e.n, Ghost(e.h@), t);
     let ghost a5 = *a;
