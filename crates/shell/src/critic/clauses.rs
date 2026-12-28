@@ -542,7 +542,7 @@ pub proof fn lemma_owed_answer_reset_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Lif
 //# Servers MUST NOT use the H3_REQUEST_REJECTED error code for requests
 //# that were partially or fully processed.
 /// So was H3_REQUEST_REJECTED for such a head, when the answer was written, or the client's SETTINGS allow it: without the client's own STOP_SENDING
-/// of that code (row rt4-rejected-echo) or a GOAWAY that excluded the request, neither is taken now.
+/// of that code or a GOAWAY that excluded the request, neither is taken now.
 pub proof fn lemma_answer_rejected_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, s: Seq<Fr>, k: PacketKind, pn: u64, to: Addr, stream_id: u64, final_size: u64)
     requires
         was_replied(a, stream_id) || !over_their_limit(h, cfg, l, a, stream_id),
