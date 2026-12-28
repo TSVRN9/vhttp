@@ -3089,6 +3089,7 @@ proof fn lemma_sat_open_rec(w: SatOpen, p: SatOpenParts)
 }
 
 /// What the send leaves: the CRYPTO state, the streams and the paths.
+#[verifier::spinoff_prover]
 proof fn lemma_sat_open_rest(w: SatOpen, p: SatOpenParts)
     requires
         sat_open_base(w, p),

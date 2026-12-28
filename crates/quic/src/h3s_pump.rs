@@ -1895,6 +1895,7 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
     }
 
     /// `feed_event` on a Data event (split for rlimit).
+    #[verifier::spinoff_prover]
     fn feed_data(
         &mut self,
         e: StreamEvent,
