@@ -14,7 +14,8 @@ Row mm-reply-same-turn, closed. The cause: docs/rca/2026-12-28-reply-in-the-turn
 `critic::get::opens::lemma_let_act` (`may_reply` for `!error_known`), and `critic::get::run::http_good`: the request is read to its end with no error (was: no connection error).
 
 ## Left at 2026-12-28, after the hand-over (WIP)
-- Not run on the handed-over commit: whole `quic`, `quictls`, `shell` (a `shell` run was in progress), five seeds, `cargo test`, `ct-check`.
+- Whole `shell` on the handed-over sources (06c117c28), seed 0: 6647 verified, 0 errors. Dearest: `critic::hello::lemma_hello_accounts`, 7,350,707 (under the 8,000,000 cap, over 7,000,000).
+- Not run on the handed-over commit: whole `quic` and `quictls`, five seeds, `cargo test`, `ct-check`.
 - Premise `errors_answered`: narrowed to datagrams that did not end the connection, not removed. Open corners:
   - gate-walk-errors: a fault of the server (only the last packet in error of a datagram is judged); a fix is in progress.
   - e4-gen-tried: `tries_gen` asks more than RFC 9001 §6.4; a narrowing is in progress. It needs too the key phase's retention and `mm-rec-acts`.
