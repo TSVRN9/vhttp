@@ -187,6 +187,32 @@ pub open spec fn act_ok(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, x: Ac
     }
 }
 
+/// No frame of the acts `a` had to end the connection, and none is the client's CONNECTION_CLOSE.
+pub open spec fn quiet_before(h: Seq<Ev>, cfg: SpecConfig, a: Seq<Act>) -> bool {
+    &&& last_close(frames_in(h, a)) is None
+    &&& closed_by_us(h, a) is None
+    &&& unended(h, cfg, a)
+}
+
+/// No frame among them ends a connection (`act_ends`).
+#[verifier::opaque]
+pub open spec fn unended(h: Seq<Ev>, cfg: SpecConfig, a: Seq<Act>) -> bool {
+    forall|n: int| !#[trigger] act_ends(h, cfg, a, n)
+}
+
+/// What `act_ok` asks before a `Refused` act, of `ending`: nothing that came before the packet's datagram had to end the connection
+/// (`closed_promptly`), no frame before the packet did, and the client had sent no CONNECTION_CLOSE (RFC 9000 §11.1: the error of the
+/// packet is why the connection closes).
+pub open spec fn refused_live(h: Seq<Ev>, cfg: SpecConfig, l: Life) -> bool {
+    forall|i: int| 0 <= i < l.acts.len() && (#[trigger] l.acts[i]) is Refused ==> live_before(h, cfg, l, l.acts.take(i))
+}
+
+/// Of the acts `a` before it. (Opaque for the proofs that carry it from act to act.)
+#[verifier::opaque]
+pub open spec fn live_before(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>) -> bool {
+    closed_promptly(h, cfg, l, a) && quiet_before(h, cfg, a)
+}
+
 /// The state goes before `h[at]`: after every datagram that `a` took, and in the turn the connection is in.
 pub open spec fn gone_in(h: Seq<Ev>, a: Seq<Act>, at: int) -> bool {
     &&& 0 <= last_read(a) < at <= h.len()
@@ -1216,6 +1242,7 @@ pub open spec fn accounts_proved(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>) -> 
     &&& forall|j: int| 0 <= j < ls.len() ==> crate::spent::dgrams_unspent(h, cfg, #[trigger] ls[j])
     &&& forall|j: int| 0 <= j < ls.len() ==> stays_home(h, #[trigger] ls[j])
     &&& forall|j: int| 0 <= j < ls.len() ==> closes_first(h, cfg, #[trigger] ls[j]) && closes_timely(h, cfg, ls[j]) && theirs_last(h, cfg, ls[j]) && resets_last(ls[j])
+    &&& forall|j: int| 0 <= j < ls.len() ==> refused_live(h, cfg, #[trigger] ls[j])
 }
 
 /// The first part of them: all but why the server closed, that an error ended a connection, which keys were in use, whose the tokens and IDs

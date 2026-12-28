@@ -35,8 +35,8 @@ datagrams, which may come from different addresses; it is now the last equal one
 clears it (`stash_after`).
 
 And: a history is its connection's as of its last open state, or its last datagram that was no close, so what the step that closed it did (an ACK in the datagram that closed it) is not in
-it. The step fn's `out`, `ids` and `chals` are not read back in the critic, only the acts. A `Sent` act's `gens` is empty: the key generations of what was sent are not told yet
-(master's B2). `accounted` holds of some run that explains the history; `accounted_by` is of the server's own.
+it. The step fn's `out`, `ids` and `chals` are not read back in the critic, only the acts. A `Sent` act's `gens` are those of the states its transmit unit passed through
+(`sealed::unit_gens`), so they read `chain_of` too. `accounted` holds of some run that explains the history; `accounted_by` is of the server's own.
 
 ## What piece 3 needs
 
