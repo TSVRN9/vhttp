@@ -220,6 +220,8 @@ left-out turns count in it: use one over the whole run (`asides_few`).
 ## From cl-redteam
 - **Of each excuse ask whose it is.** "The server is full" was made true by strangers with forged addresses (`crowded`, twice), "bytes of a connection" by connections that had ended (`held_for`). Tie an excuse to a client that showed
   itself (`shown`, `tls_over`) or to a life that is not over.
+- **An excuse that names a cause ("we were told to retire IDs") is not the lack it may lead to.** Look for what the lack needs besides (`conn_stranded` needs a second path): often a fact of one step's code, no invariant over
+  all operations, and visible in the history (two addresses).
 - **An unproved clause beside a proved one: compare them.** Where the proved one is laxer it is often right, and the full statement refuses a lawful server (`gone_waited` against `due_at`).
 - **A deadline clause says what holds when the wait begins** (`wakes_for`): "it woke in time" is met by a server that then goes on as if nothing were due.
 - **A duty "at once" needs an RFC sentence.** Without one, give it the exception that the code has (`kept_back`), read off the acts, and refuse the server that waits though the client acknowledged all.
