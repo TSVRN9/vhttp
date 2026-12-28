@@ -511,7 +511,7 @@ proof fn lemma_receive_conn(s0: SpecQuicServer, s1: SpecQuicServer, nn: SpecKeyP
     hide(rx_of_kp);
     hide(pipe_receive_rx);
     reveal(h3s_step_receive_kp);
-    super::pipe::lemma_pipe_step(s0.h3s.conn, s0.keys, s0.kp, s0.failed_lh, nn, d, path, now, rand, s1.h3s.conn);
+    super::pipe::lemma_pipe_step(s0.h3s.conn, s0.keys, s0.kp, s0.failed_lh, nn, d, path, now, rand, s1.h3s.conn, s1.kp, s1.failed_lh);
     super::pipe::lemma_kept_g_elim(s1.h3s.conn, s0.h3s.conn, super::pipe::dgram_g(d));
 }
 

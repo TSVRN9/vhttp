@@ -490,7 +490,9 @@ pub open spec fn qs_tx_kp(m: SpecQuicServer, now: u64, new: SpecQuicServer, r: O
 
 /// No packet of the datagram `d` opened under the keys `o` holds.
 pub open spec fn opened_none(o: SpecQuicServer, d: Seq<u8>, now: u64) -> bool {
-    rx_of_kp(o.h3s.conn, o.keys, o.kp, o.failed_lh, qs_nn(o), d, now).0.packets.len() == 0
+    let r = rx_of_kp(o.h3s.conn, o.keys, o.kp, o.failed_lh, qs_nn(o), d, now);
+    let w = quic::api_spec::pipe_step::pass_cx(o.h3s.conn, o.keys, qs_nn(o), d, 0, now, Seq::empty());
+    r.0.packets.len() == 0 && quic::api_spec::passes_flat::all_bad(quic::api_spec::passes_flat::all_from(w, r.0.end, r.1, r.2))
 }
 
 /// Such a datagram brings the handshake no byte, so the datagram kept stays (`stash_after`, `qsg/stash.rs`).

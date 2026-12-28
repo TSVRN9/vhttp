@@ -74,6 +74,28 @@ use quic::payload::PacketKind;
 use quic::route::CidUpdate;
 #[allow(unused_imports)]
 use quic::tp::TransportParams;
+#[cfg(verus_keep_ghost)]
+use quic::api_spec::passes::{lemma_passes_keep, open_next_kp, pass_at, passes, PassCx};
+#[cfg(verus_keep_ghost)]
+use quic::api_spec::pipe_step::pass_cx;
+#[cfg(verus_keep_ghost)]
+use quic::api_spec::pipe_step::accept_cx;
+#[cfg(verus_keep_ghost)]
+use quic::api_spec::p4d_pipe::accept_failed;
+#[cfg(verus_keep_ghost)]
+use crate::cids::{accept_rx, lemma_accept_by};
+#[cfg(verus_keep_ghost)]
+use quic::conn::{lemma_rx_rec_steps_unfold, rx_rec_chain, rx_rec_ev_ok, RecSt, RxRecEv};
+#[cfg(verus_keep_ghost)]
+use quic::api::recovery::AckTp;
+#[cfg(verus_keep_ghost)]
+use quic::api_spec::ld_heard::did_one;
+#[cfg(verus_keep_ghost)]
+use quic::api_spec::ld_run::LdAct;
+#[cfg(verus_keep_ghost)]
+use quic::datagram::SpecPlain;
+#[cfg(verus_keep_ghost)]
+use quic::api_spec::p4d::SpecKeyPhase;
 
 verus! {
 
@@ -260,6 +282,91 @@ proof fn lemma_one_fed(a: SpecQuicServer, b: SpecQuicServer, p: PathId)
     lemma_homed_shed(a.h3s.conn.ld, b.h3s.conn.ld, path_slot(p));
 }
 
+/// One further pass over a datagram, event by event of loss recovery (quic's `lemma_homed_datagram`, for any pass).
+proof fn lemma_homed_pass(a: SpecConn, b: SpecConn, path: PathId, len: usize, packets: Seq<SpecPlain>, error: Option<(u64, SpecPlain)>,
+    now: u64, rand: Seq<u8>, first: bool)
+    requires
+        a.rs is Some,
+        homed(a.ld, path_slot(path)),
+        conn_step_pass(a, b, path, len, packets, error, now, rand, first),
+    ensures
+        homed(b.ld, path_slot(path)),
+        b.rs is Some,
+{
+    reveal(quic::conn::conn_rec_kept);
+    let (w, req) = (b.v_rx_paths(a, len as nat, rand), b.v_rx_rec_req(a, path));
+    let (t0, tp) = (b.v_now_spec(), a.v_peer_ack_tp_spec());
+    let ps = quic::conn::paths_in(w, first);
+    lemma_rx_rec_steps_unfold(a.rs, b.rs, a.ld, b.ld, path, packets, t0, tp, req, ps);
+    let (evs, t) = choose|evs: Seq<RxRecEv>, t: Seq<RecSt>| #[trigger] rx_rec_chain(RecSt { v: a.rs->0, ld: a.ld }, RecSt { v: b.rs->0, ld: b.ld },
+        evs, t, path, packets, t0, tp, req) && quic::conn::rx_paths_ok(ps, evs, path, packets, t0, tp);
+    lemma_homed_evs(t, evs, evs.len() as int, path, packets, t0, tp);
+}
+
+proof fn lemma_homed_ev(o: RecSt, n: RecSt, e: RxRecEv, path: PathId, packets: Seq<SpecPlain>, now: u64, tp: AckTp)
+    requires
+        homed(o.ld, path_slot(path)),
+        rx_rec_ev_ok(o, n, e, path, packets, now, tp),
+    ensures
+        homed(n.ld, path_slot(path)),
+{
+    let z = path_slot(path);
+    match e {
+        RxRecEv::AddPath(q) => {
+            if did_one(o.ld, n.ld, LdAct::Path { q: z }) {
+                lemma_homed_one(o.ld, n.ld, LdAct::Path { q: z }, z);
+            } else {
+                lemma_homed_one(o.ld, n.ld, LdAct::Reset { q: z }, z);
+            }
+        },
+        RxRecEv::DiscardInitial(i) => lemma_homed_one(o.ld, n.ld, LdAct::Discard { k: PacketKind::Initial }, z),
+        RxRecEv::Ack(i, j) => {
+            let ack = quic::conn::rx_frame(packets, i, j)->0->Ack_0;
+            let k = packets[i as int].kind;
+            quic::api_spec::ld_named::lemma_ack_acts(o.ld, n.ld, k, ack, clamped(now, o.ld.now_state().clock), tp.mad);
+            lemma_homed_on(o.ld, n.ld, z);
+        },
+        RxRecEv::Challenge(i, j) => {},
+        RxRecEv::Validated(q, i, j) => lemma_homed_one(o.ld, n.ld, LdAct::Reset { q: path_slot(q) }, z),
+        RxRecEv::Burst(i) => lemma_homed_one(o.ld, n.ld, LdAct::Burst, z),
+    }
+}
+
+proof fn lemma_homed_evs(t: Seq<RecSt>, evs: Seq<RxRecEv>, x: int, path: PathId, packets: Seq<SpecPlain>, now: u64, tp: AckTp)
+    requires
+        t.len() == evs.len() + 1,
+        0 <= x <= evs.len(),
+        homed(t[0].ld, path_slot(path)),
+        forall|x: int| 0 <= x < evs.len() ==> rx_rec_ev_ok(t[x], t[x + 1], #[trigger] evs[x], path, packets, now, tp),
+    ensures
+        homed(t[x].ld, path_slot(path)),
+    decreases x,
+{
+    if x > 0 {
+        lemma_homed_evs(t, evs, x - 1, path, packets, now, tp);
+        assert(rx_rec_ev_ok(t[x - 1], t[x - 1 + 1], evs[x - 1], path, packets, now, tp));
+        lemma_homed_ev(t[x - 1], t[x], evs[x - 1], path, packets, now, tp);
+    }
+}
+
+/// The passes over the packets behind the first in error.
+proof fn lemma_homed_passes(w: PassCx, m: SpecConn, off: nat, kp: Option<SpecKeyPhase>, f: nat, n: SpecConn, kp1: Option<SpecKeyPhase>, f1: nat)
+    requires
+        passes(w, m, off, kp, f, n, kp1, f1),
+        m.rs is Some,
+        homed(m.ld, path_slot(w.path)),
+    ensures
+        n.rs is Some,
+        homed(n.ld, path_slot(w.path)),
+{
+    let inv = |x: SpecConn| x.rs is Some && homed(x.ld, path_slot(w.path));
+    assert forall|a: SpecConn, z: nat, k: Option<SpecKeyPhase>, g: nat, b: SpecConn| inv(a) && #[trigger] pass_at(w, a, z, k, g, b) implies inv(b) by {
+        let r = open_next_kp(w, z, k, g);
+        lemma_homed_pass(a, b, w.path, w.d.len() as usize, r.0, r.1, w.now, w.rand, false);
+    }
+    lemma_passes_keep(w, m, off, kp, f, n, kp1, f1, inv);
+}
+
 proof fn lemma_one_first(a: SpecQuicServer, b: SpecQuicServer, d: Seq<u8>, path: PathId, now: u64, rand: Seq<u8>)
     requires
         has_one(a, path),
@@ -269,9 +376,11 @@ proof fn lemma_one_first(a: SpecQuicServer, b: SpecQuicServer, d: Seq<u8>, path:
 {
     let (c0, c2) = (a.h3s.conn, b.h3s.conn);
     reveal(h3s_step_receive_kp);
-    let rx = rx_of_kp(c0, a.keys, a.kp, a.failed_lh, qs_nn(a), d, now).0;
-    let c1 = choose|c1: SpecConn| #[trigger] quic::api_spec::pipe_step::pipe_mid(c0, rx, d, path, now, rand, c1, c2);
-    lemma_homed_datagram(c0, c1, path, d.len() as usize, rx.packets, rx.error, now, rand);
+    let x = rx_of_kp(c0, a.keys, a.kp, a.failed_lh, qs_nn(a), d, now);
+    let w = pass_cx(c0, a.keys, qs_nn(a), d, path, now, rand);
+    let (m, c1) = choose|m: SpecConn, c1: SpecConn| #[trigger] quic::api_spec::pipe_step::pipe_mid(w, c0, x.0, x.1, x.2, m, c1, c2, b.kp, b.failed_lh);
+    lemma_homed_datagram(c0, m, path, d.len() as usize, x.0.packets, x.0.error, now, rand);
+    lemma_homed_passes(w, m, x.0.end, x.1, x.2, c1, b.kp, b.failed_lh);
 }
 
 proof fn lemma_one_refeed(a: SpecQuicServer, b: SpecQuicServer, d: Seq<u8>, path: PathId, now: u64, rand: Seq<u8>)
@@ -507,11 +616,12 @@ proof fn lemma_one_born(d: Seq<u8>, path: PathId, now: u64, rand: Seq<u8>, tp: T
         c.rs is Some,
         homed(c.ld, path_slot(path)),
 {
+    let x = lemma_accept_by(d, path, now, rand, tp, k, c);
     reveal(quic::api_spec::pipe_step::accept_datagram_step);
-    let c0 = choose|c0: SpecConn| #[trigger] quic::api_spec::pipe_step::accept_mid(d, path, now, rand, tp, k, c0, c);
-    let rx = quic::protect::rfc_open_datagram(d, quic::pipeline::rx_keys(k, false), seq![None, None, None]);
+    let rx = accept_rx(d, k);
     lemma_homed_new(path_slot(path));
-    lemma_homed_datagram(c0, c, path, d.len() as usize, rx.packets, rx.error, now, rand);
+    lemma_homed_datagram(x.c0, x.m, path, d.len() as usize, rx.packets, rx.error, now, rand);
+    lemma_homed_passes(accept_cx(d, path, now, rand, k, x.nn), x.m, rx.end, None, accept_failed(d, k), c, x.kp, x.f);
 }
 
 /// What the timer goes by.

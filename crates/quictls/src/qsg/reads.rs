@@ -66,6 +66,36 @@ use quic::streams::{chunks_in, fin_in};
 use quic::tp::TransportParams;
 #[allow(unused_imports)]
 use tls::flight::Level;
+#[cfg(verus_keep_ghost)]
+use crate::cids::{accept_rx, lemma_accept_by};
+#[cfg(verus_keep_ghost)]
+use quic::api_spec::passes::{lemma_passes_keep, open_next_kp, pass_at, passes, PassCx};
+#[cfg(verus_keep_ghost)]
+use quic::api_spec::pipe_step::pass_cx;
+#[cfg(verus_keep_ghost)]
+use quic::api_spec::pipe_step::accept_cx;
+#[cfg(verus_keep_ghost)]
+use quic::api_spec::p4d_pipe::accept_failed;
+#[cfg(verus_keep_ghost)]
+use quic::api_spec::conn_step::conn_step_pass;
+#[cfg(verus_keep_ghost)]
+use quic::api_spec::p4d::SpecKeyPhase;
+#[cfg(verus_keep_ghost)]
+use quic::api_spec::p4d_pipe::rx_over;
+#[cfg(verus_keep_ghost)]
+use quic::api_spec::pipe_step::largest3;
+#[cfg(verus_keep_ghost)]
+use quic::api_spec::pipe_step::opens_1rtt;
+#[cfg(verus_keep_ghost)]
+use quic::streams::{end_took, ev_pushed, lemma_chunks_none, part_took, peer_rx, peer_step, reset_took, rx_of, rx_took, streams_took};
+#[cfg(verus_keep_ghost)]
+use quic::h3s_g1::lemma_rx_of_add;
+#[cfg(verus_keep_ghost)]
+use quic::recv_stream::{event_views, SpecStreamEvent};
+#[cfg(verus_keep_ghost)]
+use quic::api_spec::conn_vocab::unfold::lemma_unfold_v_dgram_took;
+#[cfg(verus_keep_ghost)]
+use quic::api_spec::passes::pass_due;
 
 verus! {
 
@@ -158,22 +188,311 @@ pub(crate) proof fn lemma_then_quiet(a: SpecConn, b: SpecConn, c: SpecConn, fs: 
     assert(fs + Seq::<SpecFrame>::empty() =~= fs);
 }
 
+/// What the passes behind `on_datagram`'s open of `d` from `off` on: each packet its keys open there (RFC 9000 §12.2).
+#[verifier::opaque]
+pub open spec fn behind(d: Seq<u8>, keys: Seq<Option<SpecKeyPair>>, largest: Seq<Option<u64>>, nn: SpecKeyPair, now: u64, pto: u64, off: nat,
+    kp: Option<SpecKeyPhase>, f: nat) -> Seq<SpecPlain>
+    decreases d.len() - off,
+{
+    if off < d.len() && !rx_over(kp, f) {
+        let r = open_next_kp(PassCx { d, path: 0, keys, largest, nn, now, pto, rand: Seq::empty() }, off, kp, f);
+        if off < r.4 <= d.len() {
+            r.0 + behind(d, keys, largest, nn, now, pto, r.4, r.2, r.3)
+        } else {
+            r.0
+        }
+    } else {
+        Seq::empty()
+    }
+}
+
+/// With no key phase, a packet opens the same whatever the times and the next keys, and none begins.
+#[verifier::spinoff_prover]
+proof fn lemma_unprotect_none(b: Seq<u8>, keys: Seq<Option<SpecKeyPair>>, f: nat, largest: Seq<Option<u64>>, nn: SpecKeyPair, now: u64,
+    pto: u64, nn2: SpecKeyPair, now2: u64, pto2: u64)
+    ensures
+        rfc_unprotect_kp(b, keys, None, f, largest, nn, now, pto) == rfc_unprotect_kp(b, keys, None, f, largest, nn2, now2, pto2),
+        rfc_unprotect_kp(b, keys, None, f, largest, nn, now, pto).1 is None,
+{
+    hide(quic::protect::rfc_open);
+    hide(quic::header::rfc_header);
+    hide(quic::api_spec::p4d::rfc_open_1rtt);
+    hide(quic::api_spec::p4d_pipe::kp_rx_next);
+}
+
+/// With no key phase, neither the times nor the next keys are read.
+proof fn lemma_behind_none(d: Seq<u8>, keys: Seq<Option<SpecKeyPair>>, largest: Seq<Option<u64>>, nn: SpecKeyPair, now: u64, pto: u64,
+    nn2: SpecKeyPair, now2: u64, pto2: u64, off: nat, f: nat)
+    ensures
+        behind(d, keys, largest, nn, now, pto, off, None, f) == behind(d, keys, largest, nn2, now2, pto2, off, None, f),
+    decreases d.len() - off,
+{
+    hide(rfc_unprotect_kp);
+    reveal_with_fuel(behind, 2);
+    if off < d.len() && !rx_over(None, f) {
+        let w = PassCx { d, path: 0, keys, largest, nn, now, pto, rand: Seq::empty() };
+        let w2 = PassCx { nn: nn2, now: now2, pto: pto2, ..w };
+        lemma_unprotect_none(d.skip(off as int), keys, f, largest, nn, now, pto, nn2, now2, pto2);
+        let r = open_next_kp(w, off, None, f);
+        assert(open_next_kp(w2, off, None, f) == r && r.2 is None);
+        if off < r.4 <= d.len() {
+            lemma_behind_none(d, keys, largest, nn, now, pto, nn2, now2, pto2, r.4, r.3);
+        }
+    }
+}
+
+/// The frames of the marked packets of `a`, then of `b`.
+proof fn lemma_taken_prefix(a: Seq<SpecPlain>, b: Seq<SpecPlain>, s: Seq<bool>)
+    requires
+        s.len() <= a.len(),
+    ensures
+        taken_frames(a + b, s) == taken_frames(a, s),
+    decreases s.len(),
+{
+    if s.len() > 0 {
+        lemma_taken_prefix(a, b, s.drop_last());
+        assert((a + b)[s.len() - 1] == a[s.len() - 1]);
+    }
+}
+
+proof fn lemma_taken_add(a: Seq<SpecPlain>, b: Seq<SpecPlain>, s: Seq<bool>, t: Seq<bool>)
+    requires
+        a.len() == s.len(),
+        b.len() == t.len(),
+    ensures
+        taken_frames(a + b, s + t) == taken_frames(a, s) + taken_frames(b, t),
+    decreases t.len(),
+{
+    if t.len() == 0 {
+        assert(s + t =~= s);
+        lemma_taken_prefix(a, b, s);
+        assert(taken_frames(a, s) + taken_frames(b, t) =~= taken_frames(a, s));
+    } else {
+        let n = t.len() - 1;
+        let (b0, t0) = (b.drop_last(), t.drop_last());
+        lemma_taken_add(a, b0, s, t0);
+        assert(a + b =~= (a + b0) + seq![b[n]]);
+        assert((s + t).drop_last() =~= s + t0);
+        lemma_taken_prefix(a + b0, seq![b[n]], s + t0);
+        lemma_taken_prefix(b0, seq![b[n]], t0);
+        assert(b0 + seq![b[n]] =~= b);
+        assert((a + b)[s.len() + n] == b[n]);
+        assert((s + t)[s.len() + n] == t[n]);
+        if t[n] {
+            assert((taken_frames(a, s) + taken_frames(b0, t0)) + b[n].frames =~= taken_frames(a, s) + (taken_frames(b0, t0) + b[n].frames));
+        }
+    }
+}
+
+proof fn lemma_taken_none(ps: Seq<SpecPlain>, s: Seq<bool>)
+    requires
+        forall|i: int| 0 <= i < s.len() ==> !#[trigger] s[i],
+    ensures
+        taken_frames(ps, s) == Seq::<SpecFrame>::empty(),
+    decreases s.len(),
+{
+    if s.len() > 0 {
+        assert(!s[s.len() - 1]);
+        assert forall|i: int| 0 <= i < s.drop_last().len() implies !#[trigger] s.drop_last()[i] by {
+            assert(s.drop_last()[i] == s[i]);
+        }
+        lemma_taken_none(ps, s.drop_last());
+    }
+}
+
+/// Events pushed behind those held leave what was read (quic's `lemma_read_pushed`).
+proof fn lemma_pushed_read(o: SpecConn, c: SpecConn, n: Seq<SpecStreamEvent>, x: u64)
+    requires
+        conn_rx(c, x).events == conn_rx(o, x).events + rx_of(n, x),
+        event_views(c.streams.events) == event_views(o.streams.events) + n,
+    ensures
+        still_one(o, c, x),
+{
+    lemma_rx_of_add(event_views(o.streams.events), n, x);
+    if conn_read_ok(o, x) {
+        assert(conn_read(c, x) =~= conn_read(o, x));
+    }
+}
+
+/// One further pass takes the frames of the packet it processed (quic's `lemma_rx_run_dgram`, for any pass).
+#[verifier::spinoff_prover]
+proof fn lemma_rx_run_pass(o: SpecConn, c: SpecConn, path: PathId, len: usize, ps: Seq<SpecPlain>, error: Option<(u64, SpecPlain)>, now: u64,
+    rand: Seq<u8>, first: bool) -> (took: Seq<bool>)
+    requires
+        conn_step_pass(o, c, path, len, ps, error, now, rand, first),
+    ensures
+        took.len() == ps.len(),
+        conn_rx_run(o, c, taken_frames(ps, took)),
+{
+    let took = if c.v_phase_spec() is Open {
+        choose|took: Seq<bool>| took.len() == ps.len() && #[trigger] c.v_dgram_took(o, path, ps, took)
+    } else {
+        Seq::new(ps.len(), |i: int| false)
+    };
+    reveal(conn_rx_run);
+    reveal(peer_step);
+    reveal(rx_took);
+    if c.v_phase_spec() is Open {
+        lemma_unfold_v_dgram_took(c, o, path, ps, took);
+        let fs = taken_frames(ps, took);
+        let n = ev_pushed(o.streams.events, c.streams.events);
+        assert(streams_took(o.streams.streams, c.streams.streams, fs));
+        assert forall|x: u64| #[trigger] rx_run_one(o, c, fs, x) by {
+            match (o.streams.streams, c.streams.streams) {
+                (Some(s0), Some(s1)) => {
+                    assert(peer_rx(s0, s1, n));
+                    assert(part_took(s0.rx_spec(x), s1.rx_spec(x), fs, x));
+                    assert(reset_took(s0.reset_rec(x), s1.reset_rec(x), fs, x));
+                    assert(end_took(s0.send_ended(x), s1.send_ended(x), fs, x));
+                },
+                _ => {
+                    assert(n =~= Seq::<SpecStreamEvent>::empty());
+                    assert(rx_of(n, x) =~= Seq::<SpecStreamEvent>::empty());
+                    assert(conn_rx(o, x).events + rx_of(n, x) =~= conn_rx(o, x).events);
+                    lemma_chunks_none(fs, x);
+                    assert(conn_rx(o, x).ins + chunks_in(fs, x) =~= conn_rx(o, x).ins);
+                },
+            }
+            lemma_pushed_read(o, c, n, x);
+        }
+    }
+    took
+}
+
+/// The passes behind the first take the frames of the packets they processed, of those `behind`.
+#[verifier::spinoff_prover]
+proof fn lemma_reads_passes(w: PassCx, m: SpecConn, off: nat, kp: Option<SpecKeyPhase>, f: nat, n: SpecConn, kp1: Option<SpecKeyPhase>,
+    f1: nat) -> (took: Seq<bool>)
+    requires
+        passes(w, m, off, kp, f, n, kp1, f1),
+    ensures
+        took.len() == behind(w.d, w.keys, w.largest, w.nn, w.now, w.pto, off, kp, f).len(),
+        conn_rx_run(m, n, taken_frames(behind(w.d, w.keys, w.largest, w.nn, w.now, w.pto, off, kp, f), took)),
+    decreases w.d.len() - off,
+{
+    hide(conn_step_pass);
+    hide(conn_inv);
+    hide(open_next_kp);
+    reveal_with_fuel(behind, 2);
+    let all = behind(w.d, w.keys, w.largest, w.nn, w.now, w.pto, off, kp, f);
+    if !pass_due(w, m, off, kp, f) {
+        let took = Seq::new(all.len(), |i: int| false);
+        lemma_taken_none(all, took);
+        lemma_rx_run_refl(m);
+        took
+    } else {
+        let r = open_next_kp(w, off, kp, f);
+        lemma_open_on(w, off, kp, f);
+        let rest = behind(w.d, w.keys, w.largest, w.nn, w.now, w.pto, r.4, r.2, r.3);
+        assert(all =~= r.0 + rest);
+        if r.0.len() == 0 && r.1 is None {
+            let took = lemma_reads_passes(w, m, r.4, r.2, r.3, n, kp1, f1);
+            assert(all =~= rest);
+            took
+        } else {
+            let b = choose|b: SpecConn| #[trigger] pass_at(w, m, off, kp, f, b) && passes(w, b, r.4, r.2, r.3, n, kp1, f1);
+            let t1 = lemma_rx_run_pass(m, b, w.path, w.d.len() as usize, r.0, r.1, w.now, w.rand, false);
+            let t2 = lemma_reads_passes(w, b, r.4, r.2, r.3, n, kp1, f1);
+            lemma_taken_add(r.0, rest, t1, t2);
+            lemma_rx_run_trans(m, b, n, taken_frames(r.0, t1), taken_frames(rest, t2));
+            t1 + t2
+        }
+    }
+}
+
+/// `on_datagram`'s pass and those behind it, as one run over the packets of both.
+#[verifier::spinoff_prover]
+proof fn lemma_reads_walk(o: SpecConn, m: SpecConn, ps: Seq<SpecPlain>, error: Option<(u64, SpecPlain)>, rand: Seq<u8>, w: PassCx, off: nat,
+    kp: Option<SpecKeyPhase>, f: nat, n: SpecConn, kp1: Option<SpecKeyPhase>, f1: nat) -> (t: Took)
+    requires
+        conn_step_on_datagram(o, m, w.path, w.d.len() as usize, ps, error, w.now, rand),
+        passes(w, m, off, kp, f, n, kp1, f1),
+    ensures
+        t.ps == ps + behind(w.d, w.keys, w.largest, w.nn, w.now, w.pto, off, kp, f),
+        t.took.len() == t.ps.len(),
+        conn_rx_run(o, n, t.frames()),
+{
+    hide(conn_step_pass);
+    hide(passes);
+    let took = lemma_rx_run_dgram(o, m, w.path, w.d.len() as usize, ps, error, w.now, rand);
+    let later = behind(w.d, w.keys, w.largest, w.nn, w.now, w.pto, off, kp, f);
+    let took2 = lemma_reads_passes(w, m, off, kp, f, n, kp1, f1);
+    lemma_taken_add(ps, later, took, took2);
+    lemma_rx_run_trans(o, m, n, taken_frames(ps, took), taken_frames(later, took2));
+    Took { ps: ps + later, took: took + took2 }
+}
+
+/// A pass ends behind where it began; `behind`'s opening is it, whatever the path and the draw.
+proof fn lemma_open_on(w: PassCx, off: nat, kp: Option<SpecKeyPhase>, f: nat)
+    requires
+        off < w.d.len(),
+    ensures
+        off < open_next_kp(w, off, kp, f).4 <= w.d.len(),
+        open_next_kp(PassCx { d: w.d, path: 0, keys: w.keys, largest: w.largest, nn: w.nn, now: w.now, pto: w.pto, rand: Seq::empty() }, off,
+            kp, f) == open_next_kp(w, off, kp, f),
+{
+    hide(quic::api_spec::p4d_pipe::rfc_unprotect_at_kp);
+}
+
+/// The pipeline's steps between their middle states take the frames of the packets of all its passes.
+#[verifier::spinoff_prover]
+proof fn lemma_reads_mid(w: PassCx, c0: SpecConn, rx: quic::protect::SpecRx, kp: Option<SpecKeyPhase>, f: nat, m: SpecConn, c1: SpecConn,
+    c2: SpecConn, kp1: Option<SpecKeyPhase>, f1: nat) -> (t: Took)
+    requires
+        pipe_mid(w, c0, rx, kp, f, m, c1, c2, kp1, f1),
+    ensures
+        t.ps == rx.packets + behind(w.d, w.keys, w.largest, w.nn, w.now, w.pto, rx.end, kp, f),
+        t.took.len() == t.ps.len(),
+        conn_rx_run(c0, c2, t.frames()),
+{
+    hide(conn_step_pass);
+    hide(passes);
+    hide(conn_inv);
+    hide(conn_step_on_reset_candidate);
+    let t = lemma_reads_walk(c0, m, rx.packets, rx.error, w.rand, w, rx.end, kp, f, c1, kp1, f1);
+    lemma_reads_tail(c1, c2, rx.reset_tail, w.now);
+    lemma_then_quiet(c0, c1, c2, t.frames());
+    t
+}
+
+/// The states between the pipeline's steps of `receive`.
+#[verifier::spinoff_prover]
+proof fn lemma_pass_states(old: SpecQuicServer, d: Seq<u8>, path: PathId, now: u64, rand: Seq<u8>, s1: SpecQuicServer) -> (z: (SpecConn,
+    SpecConn))
+    requires
+        h3s_step_receive_kp(old.h3s, old.keys, old.kp, old.failed_lh, qs_nn(old), d, path, now, rand, s1.h3s, s1.kp, s1.failed_lh),
+    ensures
+        ({
+            let c0 = old.h3s.conn;
+            let x = rx_of_kp(c0, old.keys, old.kp, old.failed_lh, qs_nn(old), d, now);
+            pipe_mid(pass_cx(c0, old.keys, qs_nn(old), d, path, now, rand), c0, x.0, x.1, x.2, z.0, z.1, s1.h3s.conn, s1.kp, s1.failed_lh)
+        }),
+{
+    hide(pipe_mid);
+    hide(rfc_open_datagram_kp);
+    reveal(h3s_step_receive_kp);
+    let c0 = old.h3s.conn;
+    let x = rx_of_kp(c0, old.keys, old.kp, old.failed_lh, qs_nn(old), d, now);
+    let w = pass_cx(c0, old.keys, qs_nn(old), d, path, now, rand);
+    choose|m: SpecConn, c1: SpecConn| #[trigger] pipe_mid(w, c0, x.0, x.1, x.2, m, c1, s1.h3s.conn, s1.kp, s1.failed_lh)
+}
+
 /// `receive`'s pipeline pass takes the frames of the packets it processed.
+#[verifier::spinoff_prover]
 proof fn lemma_reads_pass(old: SpecQuicServer, d: Seq<u8>, path: PathId, now: u64, rand: Seq<u8>, s1: SpecQuicServer) -> (t: Took)
     requires
         h3s_step_receive_kp(old.h3s, old.keys, old.kp, old.failed_lh, qs_nn(old), d, path, now, rand, s1.h3s, s1.kp, s1.failed_lh),
     ensures
-        t.ps == rx_of_kp(old.h3s.conn, old.keys, old.kp, old.failed_lh, qs_nn(old), d, now).0.packets,
-        t.took.len() == t.ps.len(),
+        took_first(old, d, now, t),
         conn_rx_run(old.h3s.conn, s1.h3s.conn, t.frames()),
 {
-    reveal(h3s_step_receive_kp);
-    let rx = rx_of_kp(old.h3s.conn, old.keys, old.kp, old.failed_lh, qs_nn(old), d, now).0;
-    let c1 = choose|c1: SpecConn| #[trigger] pipe_mid(old.h3s.conn, rx, d, path, now, rand, c1, s1.h3s.conn);
-    let took = lemma_rx_run_dgram(old.h3s.conn, c1, path, d.len() as usize, rx.packets, rx.error, now, rand);
-    lemma_reads_tail(c1, s1.h3s.conn, rx.reset_tail, now);
-    lemma_then_quiet(old.h3s.conn, c1, s1.h3s.conn, taken_frames(rx.packets, took));
-    Took { ps: rx.packets, took }
+    hide(pipe_mid);
+    hide(rx_of_kp);
+    let c0 = old.h3s.conn;
+    let x = rx_of_kp(c0, old.keys, old.kp, old.failed_lh, qs_nn(old), d, now);
+    let w = pass_cx(c0, old.keys, qs_nn(old), d, path, now, rand);
+    let (m, c1) = lemma_pass_states(old, d, path, now, rand, s1);
+    lemma_reads_mid(w, c0, x.0, x.1, x.2, m, c1, s1.h3s.conn, s1.kp, s1.failed_lh)
 }
 
 /// The refeed's pass, under the 1-RTT keys: the packets it processed, or none.
@@ -207,10 +526,14 @@ pub proof fn lemma_reads_feed(o: SpecConn, n: SpecConn)
 {
 }
 
-/// `t` is connection `a`'s pass of the datagram `d`: the packets `a`'s keys open, some of them processed.
+/// `t` is connection `a`'s passes of the datagram `d`: the packets `a`'s keys open, those `on_datagram` took first and those behind
+/// them (RFC 9000 §12.2), some of them processed.
 pub open spec fn took_first(a: SpecQuicServer, d: Seq<u8>, now: u64, t: Took) -> bool {
+    let c = a.h3s.conn;
+    let x = rx_of_kp(c, a.keys, a.kp, a.failed_lh, qs_nn(a), d, now);
     &&& t.took.len() == t.ps.len()
-    &&& t.ps == rx_of_kp(a.h3s.conn, a.keys, a.kp, a.failed_lh, qs_nn(a), d, now).0.packets
+    &&& t.ps == x.0.packets + behind(d, quic::pipeline::rx_keys(a.keys, opens_1rtt(c)), largest3(c), qs_nn(a), now, c.v_pto_spec(), x.0.end,
+        x.1, x.2)
 }
 
 /// `t` is `v`'s second pass of the datagram `d`, under its 1-RTT keys (RFC 9001 §5.7), or none.
@@ -219,10 +542,12 @@ pub open spec fn took_again(v: SpecQuicServer, d: Seq<u8>, now: u64, t: Took) ->
     &&& t == took_none() || t.ps == rx_of_kp(v.h3s.conn, seq![None, None, v.keys[2]], v.kp, v.failed_lh, qs_nn(v), d, now).0.packets
 }
 
-/// `t` is the accepting pass of the datagram `d`: the packets the client's Initial keys open.
+/// `t` is the accepting passes of the datagram `d`: the packets the client's Initial keys open.
 pub open spec fn took_open(d: Seq<u8>, t: Took) -> bool {
+    let rx = accept_rx(d, accept_keys(d));
     &&& t.took.len() == t.ps.len()
-    &&& t.ps == quic::protect::rfc_open_datagram(d, quic::pipeline::rx_keys(accept_keys(d), false), seq![None, None, None]).packets
+    &&& t.ps == rx.packets + behind(d, quic::pipeline::rx_keys(accept_keys(d), false), seq![None, None, None], arbitrary(), 0, 0, rx.end,
+        None, accept_failed(d, accept_keys(d)))
 }
 
 /// `receive`: the datagram's frames, then its refeed's (by the connection's state `v` then), once TLS completed on it.
@@ -452,6 +777,7 @@ pub proof fn lemma_reads_part(old: SpecQuicServer, new: SpecQuicServer, ev: Seq<
 }
 
 /// The accepting datagram's frames, from the accepted connection, which has no stream.
+#[verifier::spinoff_prover]
 proof fn lemma_reads_first(d: Seq<u8>, path: PathId, now: u64, rand: Seq<u8>, tp: TransportParams, k: Seq<Option<SpecKeyPair>>, c: SpecConn)
     -> (t: (SpecConn, Took))
     requires
@@ -461,12 +787,20 @@ proof fn lemma_reads_first(d: Seq<u8>, path: PathId, now: u64, rand: Seq<u8>, tp
         k == accept_keys(d) ==> took_open(d, t.1),
         conn_rx_run(t.0, c, t.1.frames()),
 {
+    hide(quic::protect::rfc_open_datagram);
+    hide(conn_step_pass);
+    hide(conn_inv);
+    hide(passes);
+    let x = lemma_accept_by(d, path, now, rand, tp, k, c);
     reveal(accept_datagram_step);
-    let c0 = choose|c0: SpecConn| #[trigger] quic::api_spec::pipe_step::accept_mid(d, path, now, rand, tp, k, c0, c);
-    let rx = quic::protect::rfc_open_datagram(d, quic::pipeline::rx_keys(k, false), seq![None, None, None]);
+    let c0 = x.c0;
+    let rx = accept_rx(d, k);
+    let w = accept_cx(d, path, now, rand, k, x.nn);
     lemma_unfold_v_streams_view(c0);
-    let took = lemma_rx_run_dgram(c0, c, path, d.len() as usize, rx.packets, rx.error, now, rand);
-    (c0, Took { ps: rx.packets, took })
+    let f0 = accept_failed(d, k);
+    let t = lemma_reads_walk(c0, x.m, rx.packets, rx.error, rand, w, rx.end, None, f0, c, x.kp, x.f);
+    lemma_behind_none(d, w.keys, w.largest, w.nn, w.now, w.pto, arbitrary(), 0, 0, rx.end, f0);
+    (c0, t)
 }
 
 /// `accept`: from the accepted connection, which has no stream, the frames of the client's first datagram.

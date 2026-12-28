@@ -1095,8 +1095,8 @@ proof fn sat_qs_rx_kp(h0: SpecH3Server, h1: SpecH3Server, d: Seq<u8>, path: Path
         h3s_step_receive_kp(h0, seq![None, None, None], None, 0, nn, d, path, now, rand, h1, None, f),
         f <= d.len(),
 {
-    let keys = seq![None::<SpecKeyPair>, None, None];
     hide(quic::protect::rfc_open_datagram);
+    let keys = seq![None::<SpecKeyPair>, None, None];
     lemma_rx_kp_none(h0.conn, keys, 0, nn, d, now);
     let f = sat_qs_rx_fails(h0.conn, keys, nn, d, now);
     reveal(h3s_step_receive);

@@ -364,21 +364,20 @@ pub proof fn lemma_dgram_phase(c0: SpecConn, c1: SpecConn, path: PathId, len: us
 pub proof fn lemma_pipe_phase(c0: SpecConn, keys: Seq<Option<SpecKeyPair>>, d: Seq<u8>, path: PathId, now: u64, rand: Seq<u8>, c1: SpecConn)
     requires
         quic::api_spec::pipe_step::pipe_receive_step(c0, keys, d, path, now, rand, c1),
+        keys.len() == 3,
     ensures
         !(c0.v_phase_spec() is Open) ==> !(c1.v_phase_spec() is Open),
         c1.v_client_scid_spec() == c0.v_client_scid_spec(),
 {
     hide(quic::protect::rfc_open_datagram);
+    hide(rfc_open_datagram_kp);
     reveal(quic::api_spec::pipe_step::pipe_receive_step);
-    let rx = quic::api_spec::pipe_step::rx_of(c0, keys, d);
-    let c = choose|c: SpecConn| #[trigger] quic::api_spec::pipe_step::pipe_mid(c0, rx, d, path, now, rand, c, c1);
-    lemma_dgram_phase(c0, c, path, d.len() as usize, rx.packets, rx.error, now, rand);
-    let took = super::logrx::lemma_rx_took(c0, c, path, d.len() as usize, rx.packets, rx.error, now, rand);
-    quic::api_spec::conn_vocab::unfold::lemma_unfold_v_dgram_in(c, c0, rx.packets, took, rx.error);
-    if rx.reset_tail is Some {
-        lemma_kept_elim(c1, c);
-        crate::api_spec::tls_broke::lemma_scid_same(c1, c);
-    }
+    let (nn, kp1, f1) = choose|nn: SpecKeyPair, kp1: Option<quic::api_spec::p4d::SpecKeyPhase>, f1: nat| #[trigger] quic::api_spec::p4d_pipe::pipe_receive_rx(
+        quic::api_spec::pipe_step::pass_cx(c0, keys, nn, d, path, now, rand), c0, quic::api_spec::pipe_step::rx_of(c0, keys, d), None, 0, c1, kp1, f1);
+    let w = quic::api_spec::pipe_step::pass_cx(c0, keys, nn, d, path, now, rand);
+    quic::api_spec::passes::lemma_first_none(d, w.keys, w.largest);
+    quic::api_spec::open_kinds::lemma_open_datagram_kinds(d, w.keys, w.largest);
+    crate::qsg::pipe::lemma_pipe_grown(w, c0, quic::api_spec::pipe_step::rx_of(c0, keys, d), None, 0, c1, kp1, f1);
 }
 
 /// The pipeline's step keeps the glue's parts and bounds TLS's input (D6): every level within `max` more than it may
@@ -404,7 +403,7 @@ pub proof fn lemma_rx_pipe(v0: SpecQuicServer, s1: SpecQuicServer, d: Seq<u8>, p
     reveal(h3s_step_receive_kp);
     let c0 = v0.h3s.conn;
     let c1 = s1.h3s.conn;
-    lemma_pipe_step(c0, v0.keys, v0.kp, v0.failed_lh, qs_nn(v0), d, path, now, rand, c1);
+    lemma_pipe_step(c0, v0.keys, v0.kp, v0.failed_lh, qs_nn(v0), d, path, now, rand, c1, s1.kp, s1.failed_lh);
     if tls::server::spec_rank(v0.tls.hs.phase) > 1 && c0.v_phase_spec() is Open {
         // TLS gave no handshake secrets yet, so there are no Handshake keys.
         reveal(qsg_known_ok);

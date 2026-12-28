@@ -32,7 +32,9 @@ use quic::api_spec::ld_path::*;
 use quic::api_spec::ld_run::*;
 use quic::api_spec::p4d::SpecKeyPhase;
 use quic::api_spec::p4d_pipe::*;
-use quic::api_spec::pipe_step::pipe_mid;
+use quic::api_spec::pipe_step::pass_cx;
+#[cfg(verus_keep_ghost)]  // spec and proof fns: erased in a plain build
+use quic::api_spec::passes::{lemma_passes_keep, open_next_kp, pass_at};
 use quic::conn::conn_ld_ok;
 use quic::datagram::{PathId, SpecOutDatagram, SpecPlain};
 use quic::h3s_event::AppEvent;
@@ -106,20 +108,25 @@ pub proof fn lemma_undisturbed_count(a: SpecConn, b: SpecConn)
 // =====================================================================================================================
 
 /// A datagram of which no packet was processed.
-proof fn lemma_stood_pass(a: SpecConn, b: SpecConn, path: PathId, len: usize, ps: Seq<SpecPlain>, e: Option<(u64, SpecPlain)>, now: u64, rand: Seq<u8>)
+proof fn lemma_stood_pass(a: SpecConn, b: SpecConn, path: PathId, len: usize, ps: Seq<SpecPlain>, e: Option<(u64, SpecPlain)>, now: u64, rand: Seq<u8>,
+    first: bool)
     requires
-        conn_step_on_datagram(a, b, path, len, ps, e, now, rand),
-        b.rx_log.len() == a.rx_log.len(),
+        conn_step_pass(a, b, path, len, ps, e, now, rand, first),
     ensures
-        stood(a, b),
+        a.rx_log.len() <= b.rx_log.len(),
+        b.rx_log.len() == a.rx_log.len() ==> stood(a, b),
 {
-    let took = super::logrx::lemma_rx_took(a, b, path, len, ps, e, now, rand);
+    let took = choose|took: Seq<bool>| took.len() == ps.len() && #[trigger] b.v_dgram_in(a, ps, took, e) && (b.v_phase_spec() is Open
+        ==> b.v_dgram_took(a, path, ps, took)) && conn_took_logged(a, b, path, len, now, ps, e, took);
+    reveal(conn_took_logged);
     quic::rfc_conn::lemma_marked_some(path, quic::rfc_conn::rx_time(a, now), a.out_log.len(), ps, took);
     lemma_unfold_v_dgram_in(b, a, ps, took, e);
     lemma_unfold_v_live(a, PacketKind::Initial);
     lemma_unfold_v_live(b, PacketKind::Initial);
-    assert(!took.contains(true));
-    assert(b.live =~= a.live);
+    if b.rx_log.len() == a.rx_log.len() {
+        assert(!took.contains(true));
+        assert(b.live =~= a.live);
+    }
 }
 
 /// The datagram's pass, if the log is as long after it.
@@ -150,11 +157,18 @@ proof fn lemma_stood_pipe(a: SpecQuicServer, b: SpecQuicServer, d: Seq<u8>, path
     ensures
         stood(a.h3s.conn, b.h3s.conn),
 {
-    reveal(h3s_step_receive_kp);
     let (o, n) = (a.h3s.conn, b.h3s.conn);
-    let rx = rx_of_kp(o, a.keys, a.kp, a.failed_lh, qs_nn(a), d, now).0;
-    let m = choose|m: SpecConn| #[trigger] pipe_mid(o, rx, d, path, now, rand, m, n);
-    lemma_stood_pass(o, m, path, d.len() as usize, rx.packets, rx.error, now, rand);
+    let x = rx_of_kp(o, a.keys, a.kp, a.failed_lh, qs_nn(a), d, now);
+    let rx = x.0;
+    let w = pass_cx(o, a.keys, qs_nn(a), d, path, now, rand);
+    let (m, c) = crate::closing::lemma_pipe_states(a.h3s, a.keys, a.kp, a.failed_lh, qs_nn(a), d, path, now, rand, b.h3s, b.kp, b.failed_lh);
+    lemma_stood_pass(o, m, path, d.len() as usize, rx.packets, rx.error, now, rand, true);
+    let inv = |y: SpecConn| o.rx_log.len() <= y.rx_log.len() && (y.rx_log.len() == o.rx_log.len() ==> stood(o, y));
+    assert forall|p: SpecConn, z: nat, k: Option<SpecKeyPhase>, g: nat, q: SpecConn| inv(p) && #[trigger] pass_at(w, p, z, k, g, q) implies inv(q) by {
+        let r = open_next_kp(w, z, k, g);
+        lemma_stood_pass(p, q, w.path, w.d.len() as usize, r.0, r.1, w.now, w.rand, false);
+    }
+    lemma_passes_keep(w, m, rx.end, x.1, x.2, c, b.kp, b.failed_lh, inv);
 }
 
 /// A refeed.
@@ -169,7 +183,7 @@ proof fn lemma_stood_refeed(a: SpecQuicServer, b: SpecQuicServer, d: Seq<u8>, pa
     let (o, n) = (a.h3s.conn, b.h3s.conn);
     let rx = rx_of_kp(o, seq![None, None, a.keys[2]], a.kp, a.failed_lh, qs_nn(a), d, now).0;
     if n != o {
-        lemma_stood_pass(o, n, path, 0, rx.packets, rx.error, now, rand);
+        lemma_stood_pass(o, n, path, 0, rx.packets, rx.error, now, rand, true);
     }
 }
 

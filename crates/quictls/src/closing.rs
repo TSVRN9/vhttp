@@ -32,7 +32,19 @@ use quic::api_spec::conn_step::conn_step_on_timeout;
 #[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
 use quic::api_spec::p4d_pipe::{h3s_step_receive_kp, h3s_step_refeed_kp, rfc_protect_datagram_kp, rx_of_kp};
 #[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
-use quic::api_spec::pipe_step::{accept_datagram_step, accept_mid, all_to_spec, header_dcid, pipe_mid};
+use quic::api_spec::pipe_step::{accept_counted, accept_cx, accept_datagram_step, accept_mid, all_to_spec, header_dcid, pass_cx, pipe_mid};
+#[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
+use quic::api_spec::conn_step::conn_step_on_datagram;
+#[cfg(verus_keep_ghost)]  // spec and proof fns: erased in a plain build
+use quic::api_spec::passes::{first_ok, lemma_first_pass, lemma_passes_keep, open_next_kp, pass_at, passes, PassCx};
+#[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
+use quic::api_spec::p4d::SpecKeyPhase;
+#[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
+use quic::api_spec::p4d_pipe::accept_failed;
+#[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
+use quic::api::conn::conn_inv;
+#[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
+use quic::api_spec::p4d_pipe::rfc_open_datagram_kp;
 #[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
 use quic::pipeline::rx_keys;
 #[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
@@ -376,14 +388,104 @@ pub open spec fn accepted_rx(d: Seq<u8>, k: Seq<Option<SpecKeyPair>>) -> SpecRx 
     rfc_open_datagram(d, rx_keys(k, false), seq![None, None, None])
 }
 
+/// `accept_mid`'s middle state `m`: the connection after `on_datagram`'s pass over the datagram's packets up to the first in error,
+/// from which the passes over those behind it (RFC 9000 §12.2) led to `c`, with `f` packets failed by then.
+pub open spec fn accept_passed(d: Seq<u8>, path: PathId, now: u64, rand: Seq<u8>, k: Seq<Option<SpecKeyPair>>, c0: SpecConn, m: SpecConn,
+    c: SpecConn, f: nat) -> bool {
+    let rx = accepted_rx(d, k);
+    &&& conn_step_on_datagram(c0, m, path, d.len() as usize, rx.packets, rx.error, now, rand)
+    &&& conn_inv(m)
+    &&& exists|kp: Option<SpecKeyPhase>, nn: SpecKeyPair| #[trigger] passes(accept_cx(d, path, now, rand, k, nn), m, rx.end, None,
+        accept_failed(d, k), c, kp, f)
+}
+
 /// The datagram that opens a connection (RFC 9000 §17.2.2): a packet of it in error stops the new connection as in
 /// `receive_error_ok`, under the Initial keys `k`.
 pub open spec fn accept_error_ok(d: Seq<u8>, path: PathId, now: u64, r: SpecRand, tp: TransportParams, q: SpecQuicServer) -> bool {
-    exists|ev: Seq<AppEvent>, k: Seq<Option<SpecKeyPair>>, c0: SpecConn, c: SpecConn, s1: SpecQuicServer, s2: SpecQuicServer|
-        #[trigger] accept_mid_kp(d, path, now, r, tp, q, ev, k, c, s1, s2) && #[trigger] accept_mid(d, path, now, r.conn, tp, k, c0, c)
-            && error_stops(c0, c, accepted_rx(d, k), path, d.len() as usize) && conn_close_kept(c, q.v_conn_spec())
+    exists|ev: Seq<AppEvent>, k: Seq<Option<SpecKeyPair>>, c0: SpecConn, m: SpecConn, c: SpecConn, s1: SpecQuicServer, s2: SpecQuicServer|
+        #[trigger] accept_mid_kp(d, path, now, r, tp, q, ev, k, c, s1, s2) && accept_mid(d, path, now, r.conn, tp, k, c0, c, s1.failed_lh)
+            && #[trigger] accept_passed(d, path, now, r.conn, k, c0, m, c, s1.failed_lh)
+            && error_stops(c0, m, accepted_rx(d, k), path, d.len() as usize) && conn_close_kept(m, q.v_conn_spec())
+            && conn_close_kept(c, q.v_conn_spec())
 }
 
+/// The states between the steps of the pipeline's receive (`pipe_mid`).
+pub proof fn lemma_pipe_states(o: SpecH3Server, keys: Seq<Option<SpecKeyPair>>, kp: Option<SpecKeyPhase>, f: nat, nn: SpecKeyPair,
+    d: Seq<u8>, path: PathId, now: u64, rand: Seq<u8>, n: SpecH3Server, kp1: Option<SpecKeyPhase>, f1: nat) -> (s: (SpecConn, SpecConn))
+    requires
+        h3s_step_receive_kp(o, keys, kp, f, nn, d, path, now, rand, n, kp1, f1),
+    ensures
+        ({
+            let x = rx_of_kp(o.conn, keys, kp, f, nn, d, now);
+            pipe_mid(pass_cx(o.conn, keys, nn, d, path, now, rand), o.conn, x.0, x.1, x.2, s.0, s.1, n.conn, kp1, f1)
+        }),
+{
+    reveal(h3s_step_receive_kp);
+    let x = rx_of_kp(o.conn, keys, kp, f, nn, d, now);
+    let w = pass_cx(o.conn, keys, nn, d, path, now, rand);
+    choose|m: SpecConn, c1: SpecConn| #[trigger] pipe_mid(w, o.conn, x.0, x.1, x.2, m, c1, n.conn, kp1, f1)
+}
+
+/// No pass behind the first reopens a connection or changes the close it recorded.
+pub proof fn lemma_passes_close_kept(w: PassCx, m: SpecConn, off: nat, kp: Option<SpecKeyPhase>, f: nat, n: SpecConn,
+    kp1: Option<SpecKeyPhase>, f1: nat)
+    requires
+        passes(w, m, off, kp, f, n, kp1, f1),
+    ensures
+        conn_close_kept(m, n),
+{
+    let inv = |x: SpecConn| conn_close_kept(m, x);
+    assert forall|a: SpecConn, z: nat, k: Option<SpecKeyPhase>, g: nat, b: SpecConn| inv(a) && #[trigger] pass_at(w, a, z, k, g, b) implies inv(b) by {
+        assert(conn_close_kept(a, b));
+    }
+    lemma_passes_keep(w, m, off, kp, f, n, kp1, f1, inv);
+}
+
+/// What the walk over a datagram says of where it ended, and of the key phase if it left packets behind.
+#[verifier::spinoff_prover]
+pub proof fn lemma_rx_first(c: SpecConn, keys: Seq<Option<SpecKeyPair>>, kp: Option<SpecKeyPhase>, f: nat, nn: SpecKeyPair, d: Seq<u8>,
+    path: PathId, now: u64, rand: Seq<u8>)
+    requires
+        keys.len() == 3,
+    ensures
+        ({
+            let x = rx_of_kp(c, keys, kp, f, nn, d, now);
+            first_ok(d, x.0) && (x.0.end < d.len() ==> x.1 == kp)
+        }),
+{
+    lemma_first_pass(pass_cx(c, keys, nn, d, path, now, rand), kp, f);
+}
+
+/// The first pass stops at the error, and nothing after it undoes the close.
+proof fn lemma_mid_stops(w: PassCx, c0: SpecConn, rx: SpecRx, kp: Option<SpecKeyPhase>, f: nat, m: SpecConn, c1: SpecConn, c2: SpecConn,
+    kp1: Option<SpecKeyPhase>, f1: nat)
+    requires
+        pipe_mid(w, c0, rx, kp, f, m, c1, c2, kp1, f1),
+    ensures
+        error_stops(c0, m, rx, w.path, w.d.len() as usize),
+        conn_close_kept(m, c2),
+{
+    lemma_passes_close_kept(w, m, rx.end, kp, f, c1, kp1, f1);
+    assert(conn_close_kept(c1, c2));
+}
+
+/// The pipeline's part of `receive`, as `lemma_mid_stops`.
+proof fn lemma_receive_mid_error(old: SpecQuicServer, d: Seq<u8>, path: PathId, now: u64, rand: Seq<u8>, s1: SpecQuicServer) -> (m: SpecConn)
+    requires
+        h3s_step_receive_kp(old.h3s, old.keys, old.kp, old.failed_lh, qs_nn(old), d, path, now, rand, s1.h3s, s1.kp, s1.failed_lh),
+    ensures
+        error_stops(old.h3s.conn, m, received_rx(old, d, now), path, d.len() as usize),
+        conn_close_kept(m, s1.h3s.conn),
+{
+    let c0 = old.h3s.conn;
+    let x = rx_of_kp(c0, old.keys, old.kp, old.failed_lh, qs_nn(old), d, now);
+    let w = pass_cx(c0, old.keys, qs_nn(old), d, path, now, rand);
+    let (m, c1) = lemma_pipe_states(old.h3s, old.keys, old.kp, old.failed_lh, qs_nn(old), d, path, now, rand, s1.h3s, s1.kp, s1.failed_lh);
+    lemma_mid_stops(w, c0, x.0, x.1, x.2, m, c1, s1.h3s.conn, s1.kp, s1.failed_lh);
+    m
+}
+
+#[verifier::spinoff_prover]
 pub proof fn lemma_receive_error(
     old: SpecQuicServer,
     d: Seq<u8>,
@@ -403,12 +505,10 @@ pub proof fn lemma_receive_error(
     let (s1, s2, s2b, s3, s3c) = choose|s1: SpecQuicServer, s2: SpecQuicServer, s2b: SpecQuicServer, s3: SpecQuicServer,
         s3c: SpecQuicServer| #[trigger] receive_mid_kp(old, d, path, now, r, new, ev, s1, s2, s2b, s3, s3c);
     lemma_after_pipe(old, d, path, now, r, new, ev, s1, s2, s2b, s3, s3c);
-    reveal(h3s_step_receive_kp);
     let rx = received_rx(old, d, now);
     let c0 = old.h3s.conn;
-    let c1 = choose|c1: SpecConn| #[trigger] pipe_mid(c0, rx, d, path, now, r.conn, c1, s1.h3s.conn);
-    assert(error_stops(c0, c1, rx, path, d.len() as usize));
-    assert(conn_close_kept(c1, new.h3s.conn));
+    let m = lemma_receive_mid_error(old, d, path, now, r.conn, s1);
+    assert(conn_close_kept(m, new.h3s.conn));
     assert forall|r: SpecRand, ev: Seq<AppEvent>, s1: SpecQuicServer, s2: SpecQuicServer, s2b: SpecQuicServer,
         s3: SpecQuicServer, s3c: SpecQuicServer| #[trigger] receive_mid_kp(old, d, path, now, r, new, ev, s1, s2, s2b,
         s3, s3c) && !c0.v_live(PacketKind::OneRtt) && s2.v_conn_spec().v_live(PacketKind::OneRtt)
@@ -437,12 +537,21 @@ pub proof fn lemma_accept_error(
 {
     reveal(accepted_ok);
     reveal(accept_mid_kp);
-    reveal(accept_datagram_step);
     let (k, c, s1, s2) = choose|k: Seq<Option<SpecKeyPair>>, c: SpecConn, s1: SpecQuicServer, s2: SpecQuicServer|
         #[trigger] accept_mid_kp(d, path, now, r, tp, q, ev, k, c, s1, s2);
-    let c0 = choose|c0: SpecConn| #[trigger] accept_mid(d, path, now, r.conn, tp, k, c0, c);
+    let f = s1.failed_lh;
+    assert(accept_counted(d, path, now, r.conn, tp, k, c, f));
+    reveal(accept_counted);
+    let c0 = choose|c0: SpecConn| #[trigger] accept_mid(d, path, now, r.conn, tp, k, c0, c, f);
+    let rx = accepted_rx(d, k);
+    let (m, kp, nn) = choose|m: SpecConn, kp: Option<SpecKeyPhase>, nn: SpecKeyPair| conn_step_on_datagram(c0, m, path, d.len() as usize,
+        rx.packets, rx.error, now, r.conn) && conn_inv(m) && #[trigger] passes(accept_cx(d, path, now, r.conn, k, nn), m, rx.end, None,
+        accept_failed(d, k), c, kp, f);
+    assert(accept_passed(d, path, now, r.conn, k, c0, m, c, f));
     lemma_settle_cids(s2, q, Seq::empty(), ev);
-    assert(error_stops(c0, c, accepted_rx(d, k), path, d.len() as usize));
+    lemma_passes_close_kept(accept_cx(d, path, now, r.conn, k, nn), m, rx.end, None, accept_failed(d, k), c, kp, f);
+    assert(error_stops(c0, m, rx, path, d.len() as usize));
+    assert(conn_close_kept(c, q.v_conn_spec()));
 }
 
 /// `pump_error_ok` holds of every two states.

@@ -94,8 +94,230 @@ use quic::h3_server_api::*;
 use crate::api_spec::mem_ask::*;
 #[cfg(verus_keep_ghost)]
 use crate::keys::A_INITIAL;
+#[cfg(verus_keep_ghost)]
+use crate::cids::{accept_rx, lemma_accept_by};
+#[cfg(verus_keep_ghost)]
+use crate::api_spec::qs_keyed::hs_none_kept;
+#[cfg(verus_keep_ghost)]
+use quic::api_spec::passes::{lemma_open_next, open_next_kp, pass_at, pass_due, passes, PassCx};
+#[cfg(verus_keep_ghost)]
+use quic::api_spec::pipe_step::accept_cx;
+#[cfg(verus_keep_ghost)]
+use quic::api_spec::p4d_pipe::accept_failed;
+#[cfg(verus_keep_ghost)]
+use quic::api_spec::conn_step::conn_step_pass;
+#[cfg(verus_keep_ghost)]
+use quic::api_spec::conn_vocab::unfold::lemma_unfold_v_events_spec;
+#[cfg(verus_keep_ghost)]
+use quic::api_spec::open_kinds::kinds_keyed;
+#[cfg(verus_keep_ghost)]
+use quic::streams::ev_pushed;
+#[cfg(verus_keep_ghost)]
+use quic::header::rfc_header;
+#[cfg(verus_keep_ghost)]
+use quic::protect::rfc_open;
+#[cfg(verus_keep_ghost)]
+use quic::api_spec::passes::lemma_pass_moved;
 
 verus! {
+
+/// What the passes over the accepting datagram up to `off` took into the fresh connection `o`, which made `m`: CRYPTO positions and
+/// events at most `off`'s bytes, and with no Handshake keys nothing of that space nor the handshake's completion.
+pub open spec fn read_upto(m: SpecConn, o: SpecConn, off: nat, keys: Seq<Option<SpecKeyPair>>) -> bool {
+    &&& m.v_crypto_kept_g(o, off)
+    &&& m.live.complete == o.live.complete
+    &&& ev_load(m) <= off
+    &&& keys[1] is None ==> quiet_kept(m, o) && hs_none_kept(m, o)
+}
+
+/// `v_crypto_kept_g` composes, the growths adding up.
+#[verifier::spinoff_prover]
+pub proof fn lemma_kept_g_add(c2: SpecConn, c1: SpecConn, c0: SpecConn, g1: nat, g2: nat)
+    requires
+        c1.v_crypto_kept_g(c0, g1),
+        c2.v_crypto_kept_g(c1, g2),
+    ensures
+        c2.v_crypto_kept_g(c0, g1 + g2),
+{
+    lemma_kept_g_mono(c1, c0, g1, g1);
+    lemma_unfold_v_tp_same(c2, c0);
+    lemma_unfold_v_tp_same(c2, c1);
+    lemma_unfold_v_tp_same(c1, c0);
+    lemma_unfold_v_crypto_kept_g(c2, c1, g2);
+    lemma_unfold_v_crypto_kept_bg(c2, c1, None, g2);
+    lemma_unfold_v_crypto_recv_kept(c2, c1, None, g2);
+    lemma_unfold_v_crypto_kept_g(c1, c0, g1);
+    lemma_unfold_v_crypto_kept_bg(c1, c0, None, g1);
+    lemma_unfold_v_crypto_recv_kept(c1, c0, None, g1);
+    lemma_unfold_v_crypto_kept_g(c2, c0, g1 + g2);
+    lemma_unfold_v_crypto_kept_bg(c2, c0, None, g1 + g2);
+    lemma_unfold_v_crypto_recv_kept(c2, c0, None, g1 + g2);
+    lemma_unfold_v_written_same(c2, c1);
+    lemma_unfold_v_written_same(c1, c0);
+    lemma_unfold_v_written_same(c2, c0);
+    lemma_unfold_v_frames_kept_in(c2, c1);
+    lemma_unfold_v_frames_kept_in(c1, c0);
+    lemma_unfold_v_frames_kept_in(c2, c0);
+    lemma_unfold_v_frames_same(c2, c1);
+    lemma_unfold_v_frames_same(c1, c0);
+    lemma_unfold_v_frames_same(c2, c0);
+    let (a, b, c) = (c0.crypto, c1.crypto, c2.crypto);
+    quic::reassembly::lemma_grown_trans(a.crx_i.history(), b.crx_i.history(), c.crx_i.history());
+    quic::reassembly::lemma_grown_trans(a.crx_h.history(), b.crx_h.history(), c.crx_h.history());
+    quic::reassembly::lemma_grown_trans(a.crx_1.history(), b.crx_1.history(), c.crx_1.history());
+}
+
+/// The quiet facts across one more step, which did not reopen the connection.
+proof fn lemma_quiet_add(c2: SpecConn, c1: SpecConn, c0: SpecConn, g: nat)
+    requires
+        quiet_kept(c1, c0),
+        hs_none_kept(c1, c0),
+        quiet_kept(c2, c1),
+        hs_none_kept(c2, c1),
+        c2.v_crypto_kept_g(c1, g),
+    ensures
+        quiet_kept(c2, c0),
+        hs_none_kept(c2, c0),
+{
+    lemma_unfold_v_crypto_kept_g(c2, c1, g);
+    lemma_unfold_v_crypto_kept_bg(c2, c1, None, g);
+    lemma_unfold_v_crypto_recv_kept(c2, c1, None, g);
+    lemma_unfold_v_phase_spec(c1);
+    lemma_unfold_v_phase_spec(c2);
+    lemma_unfold_v_live(c1, PacketKind::Initial);
+    lemma_unfold_v_live(c2, PacketKind::Initial);
+    lemma_unfold_v_live(c1, PacketKind::Handshake);
+    lemma_unfold_v_live(c2, PacketKind::Handshake);
+}
+
+/// What one pass over a datagram takes into the connection.
+#[verifier::spinoff_prover]
+proof fn lemma_pass_took(a: SpecConn, b: SpecConn, path: PathId, len: usize, ps: Seq<quic::datagram::SpecPlain>,
+    error: Option<(u64, quic::datagram::SpecPlain)>, now: u64, rand: Seq<u8>, first: bool)
+    requires
+        conn_step_pass(a, b, path, len, ps, error, now, rand, first),
+    ensures
+        b.v_crypto_kept_g(a, quic::crypto_count::plains_crypto(ps)),
+        ev_load(b) <= ev_load(a) + quic::crypto_count::plains_load(ps),
+        b.live.complete == a.live.complete,
+        b.v_live(PacketKind::OneRtt) == a.v_live(PacketKind::OneRtt),
+        quic::api_spec::crypto_log::hs_moved_by(a, b, ps),
+{
+    lemma_pass_moved(a, b, path, len, ps, error, now, rand, first);
+    lemma_unfold_v_live(a, PacketKind::OneRtt);
+    lemma_unfold_v_live(b, PacketKind::OneRtt);
+    lemma_unfold_v_events_spec(a);
+    lemma_unfold_v_events_spec(b);
+    quic::streams::lemma_events_load_cat(event_views(a.streams.events), ev_pushed(a.streams.events, b.streams.events));
+}
+
+/// `on_datagram`'s pass, up to the first packet in error.
+#[verifier::spinoff_prover]
+proof fn lemma_accept_first_pass(d: Seq<u8>, path: PathId, now: u64, rand: Seq<u8>, keys: Seq<Option<SpecKeyPair>>, o: SpecConn, m: SpecConn)
+    requires
+        quic::api_spec::conn_step::conn_step_on_datagram(o, m, path, d.len() as usize, accept_rx(d, keys).packets, accept_rx(d, keys).error,
+            now, rand),
+        keys.len() == 3,
+        d.len() <= MAX_UDP_PAYLOAD,
+        ev_load(o) == 0,
+    ensures
+        accept_rx(d, keys).end <= d.len(),
+        read_upto(m, o, accept_rx(d, keys).end, rx_keys(keys, false)),
+{
+    hide(rfc_open_datagram);
+    hide(conn_step_pass);
+    let ks = rx_keys(keys, false);
+    let none3 = seq![None::<u64>, None, None];
+    let rx = accept_rx(d, keys);
+    quic::api_spec::passes::lemma_first_none(d, ks, none3);
+    lemma_pass_took(o, m, path, d.len() as usize, rx.packets, rx.error, now, rand, true);
+    lemma_kept_g_mono(m, o, quic::crypto_count::plains_crypto(rx.packets), rx.end);
+    if ks[1] is None {
+        lemma_open_datagram_kinds(d, ks, none3);
+        lemma_quiet_moved(m, o, rx.packets, ks);
+    }
+}
+
+/// One further pass: the packet at `off`, or its error.
+#[verifier::spinoff_prover]
+proof fn lemma_accept_pass(o: SpecConn, w: PassCx, a: SpecConn, off: nat, kp: Option<SpecKeyPhase>, f: nat, b: SpecConn)
+    requires
+        pass_at(w, a, off, kp, f, b),
+        read_upto(a, o, off, w.keys),
+        w.d.len() <= MAX_UDP_PAYLOAD,
+        w.keys.len() == 3,
+        w.largest.len() == 3,
+    ensures
+        read_upto(b, o, open_next_kp(w, off, kp, f).4, w.keys),
+{
+    hide(open_next_kp);
+    hide(conn_inv);
+    hide(conn_step_pass);
+    lemma_open_next(w, off, kp, f);
+    lemma_next_kinds(w, off, kp, f);
+    let r = open_next_kp(w, off, kp, f);
+    let g = quic::crypto_count::plains_crypto(r.0);
+    let took = (r.4 - off) as nat;
+    lemma_pass_took(a, b, w.path, w.d.len() as usize, r.0, r.1, w.now, w.rand, false);
+    lemma_kept_g_mono(b, a, g, took);
+    lemma_kept_g_add(b, a, o, off, took);
+    if w.keys[1] is None {
+        lemma_quiet_moved(b, a, r.0, w.keys);
+        lemma_quiet_add(b, a, o, took);
+    }
+}
+
+/// A packet `rfc_unprotect_kp` opens is of a space with a key.
+#[verifier::spinoff_prover]
+proof fn lemma_unprotect_keyed(b: Seq<u8>, keys: Seq<Option<SpecKeyPair>>, kp: Option<SpecKeyPhase>, f: nat, largest: Seq<Option<u64>>,
+    nn: SpecKeyPair, now: u64, pto: u64)
+    ensures
+        rfc_unprotect_kp(b, keys, kp, f, largest, nn, now, pto).0 matches Ok((Some(p), _)) ==> keys[quic::conn::space_idx(p.kind)] is Some,
+{
+}
+
+/// The packet of a further pass is of a space with a key.
+#[verifier::spinoff_prover]
+proof fn lemma_next_kinds(w: PassCx, off: nat, kp: Option<SpecKeyPhase>, f: nat)
+    ensures
+        kinds_keyed(open_next_kp(w, off, kp, f).0, w.keys),
+{
+    hide(rfc_unprotect_kp);
+    lemma_unprotect_keyed(w.d.skip(off as int), w.keys, kp, f, w.largest, w.nn, w.now, w.pto);
+}
+
+/// The passes behind the first, to the datagram's end.
+#[verifier::spinoff_prover]
+proof fn lemma_accept_read(o: SpecConn, w: PassCx, m: SpecConn, off: nat, kp: Option<SpecKeyPhase>, f: nat, n: SpecConn,
+    kp1: Option<SpecKeyPhase>, f1: nat)
+    requires
+        passes(w, m, off, kp, f, n, kp1, f1),
+        read_upto(m, o, off, w.keys),
+        off <= w.d.len() <= MAX_UDP_PAYLOAD,
+        w.keys.len() == 3,
+        w.largest.len() == 3,
+    ensures
+        read_upto(n, o, w.d.len(), w.keys),
+    decreases w.d.len() - off,
+{
+    hide(open_next_kp);
+    hide(conn_step_pass);
+    hide(conn_inv);
+    if !pass_due(w, m, off, kp, f) {
+        lemma_kept_g_mono(m, o, off, w.d.len());
+    } else {
+        lemma_open_next(w, off, kp, f);
+        let r = open_next_kp(w, off, kp, f);
+        if r.0.len() == 0 && r.1 is None {
+            lemma_kept_g_mono(m, o, off, r.4);
+            lemma_accept_read(o, w, m, r.4, r.2, r.3, n, kp1, f1);
+        } else {
+            let b = choose|b: SpecConn| #[trigger] pass_at(w, m, off, kp, f, b) && passes(w, b, r.4, r.2, r.3, n, kp1, f1);
+            lemma_accept_pass(o, w, m, off, kp, f, b);
+            lemma_accept_read(o, w, b, r.4, r.2, r.3, n, kp1, f1);
+        }
+    }
+}
 
 /// `accept_datagram`'s step (`accept_datagram_step`): a datagram within a UDP payload (some packet or error opened),
 /// a fresh connection (no transport parameters, nothing read, no CRYPTO position, no event) that took the datagram's
@@ -112,6 +334,7 @@ pub proof fn lemma_accept_pipe(
 )
     requires
         accept_datagram_step(d, path, now, rand, tp, keys, Some(c)),
+        keys.len() == 3,
     ensures
         d.len() <= MAX_UDP_PAYLOAD,
         forall|k: PacketKind| #[trigger] c.v_crypto_held(k) <= d.len(),
@@ -134,8 +357,12 @@ pub proof fn lemma_accept_pipe(
     // The header and packet parses stay atoms: the lemmas below state what this proof uses of them.
     hide(rfc_open_datagram);
     hide(quic::header::rfc_long_header);
+    hide(quic::api_spec::conn_step::conn_step_on_datagram);
+    hide(passes);
+    hide(conn_inv);
     reveal(accept_datagram_step);
-    let c0 = choose|c0: SpecConn| #[trigger] quic::api_spec::pipe_step::accept_mid(d, path, now, rand, tp, keys, c0, c);
+    let x = lemma_accept_by(d, path, now, rand, tp, keys, c);
+    let c0 = x.c0;
     let ks = rx_keys(keys, false);
     let none3 = seq![None::<u64>, None, None];
     let rx = rfc_open_datagram(d, ks, none3);
@@ -145,9 +372,10 @@ pub proof fn lemma_accept_pipe(
     reveal(conn_step_accept);
     assert(conn_step_accept(p, d.len() as usize, path, now, rand, tp, Some(c0)));
     lemma_fresh_zero(c0);
-    lemma_events_on_datagram(c0, c, path, d.len() as usize, rx.packets, rx.error, now, rand);
-    let g = quic::crypto_count::plains_crypto(rx.packets);
-    lemma_kept_g_mono(c, c0, g, d.len());
+    lemma_accept_first_pass(d, path, now, rand, keys, c0, x.m);
+    let w = accept_cx(d, path, now, rand, keys, x.nn);
+    assert(w.keys =~= ks);
+    lemma_accept_read(c0, w, x.m, rx.end, None, accept_failed(d, keys), c, x.kp, x.f);
     lemma_kept_g_elim(c, c0, d.len());
     lemma_unfold_v_crypto_kept_g(c, c0, d.len());
     lemma_unfold_v_crypto_kept_bg(c, c0, None, d.len());
@@ -163,8 +391,6 @@ pub proof fn lemma_accept_pipe(
     super::rx::lemma_rx_kept_g(c, c0, d.len());
     lemma_unfold_v_tls_out(c0);
     if keys.len() == 3 && keys[1] is None {
-        lemma_open_datagram_kinds(d, ks, none3);
-        lemma_quiet_moved(c, c0, rx.packets, ks);
         lemma_unfold_v_recv(c0, PacketKind::Handshake);
         lemma_unfold_v_live(c0, PacketKind::Initial);
     }
@@ -460,7 +686,8 @@ pub open spec fn conn_from(d: Seq<u8>, path: PathId, now: u64, rand: Seq<u8>, tp
     &&& k == accept_keys(d)
     &&& accept_keys_ok(d, k)
     &&& accept_datagram_step(d, path, now, rand, tp, k, Some(c))
-    &&& failed == accept_failed(d, k)
+    // the failures counted over all the passes (RFC 9001 §6.6)
+    &&& accept_counted(d, path, now, rand, tp, k, c, failed)
 }
 
 /// What `accept_kp` ensures gives both.
@@ -471,7 +698,7 @@ proof fn lemma_conn_fresh(d: Seq<u8>, path: PathId, now: u64, rand: Seq<u8>, tp:
         keys == accept_keys(d),
         accept_keys_ok(d, keys),
         accept_datagram_step(d, path, now, rand, tp, keys, Some(c)),
-        failed == accept_failed(d, keys),
+        accept_counted(d, path, now, rand, tp, keys, c, failed),
     ensures
         d.len() <= MAX_UDP_PAYLOAD,
         failed <= d.len(),
@@ -479,7 +706,7 @@ proof fn lemma_conn_fresh(d: Seq<u8>, path: PathId, now: u64, rand: Seq<u8>, tp:
         conn_from(d, path, now, rand, tp, keys, c, failed),
 {
     lemma_accept_pipe(d, path, now, rand, tp, keys, c);
-    lemma_accept_failed_le(d, keys);
+    quic::api_spec::pipe_step::lemma_accept_counted_le(d, path, now, rand, tp, keys, c, failed);
     reveal(conn_fresh);
     reveal(conn_from);
 }

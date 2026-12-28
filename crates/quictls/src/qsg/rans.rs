@@ -78,6 +78,20 @@ use quic::api_spec::ld_frames::*;
 use quic::api_spec::ld_run::{clamped, LdRun};
 #[cfg(verus_keep_ghost)]
 use quic::rfc_conn::{lemma_logged_between, rx_timed};
+#[cfg(verus_keep_ghost)]
+use crate::cids::{accept_rx, lemma_accept_by};
+#[cfg(verus_keep_ghost)]
+use quic::api_spec::pipe_step::accept_cx;
+#[cfg(verus_keep_ghost)]
+use quic::api_spec::p4d_pipe::accept_failed;
+#[cfg(verus_keep_ghost)]
+use quic::api_spec::pipe_step::pass_cx;
+#[cfg(verus_keep_ghost)]
+use quic::api_spec::p4d::SpecKeyPhase;
+#[cfg(verus_keep_ghost)]
+use quic::api_spec::passes::{lemma_passes_keep, open_next_kp, pass_at, passes, PassCx};
+#[cfg(verus_keep_ghost)]
+use quic::api_spec::conn_step::conn_step_pass;
 
 verus! {
 
@@ -320,6 +334,93 @@ proof fn lemma_ran_mid(old: SpecQuicServer, d: Seq<u8>, path: PathId, now: u64, 
     lemma_ran_trans(old, s3, new, now);
 }
 
+/// The connection's clock is at `t`; while it is open so was `o`, with the same recovery or none, and what it has processed since is
+/// stamped `t`.
+spec fn ran_timed(o: SpecConn, x: SpecConn, t: u64) -> bool {
+    &&& x.v_now_spec() == t
+    &&& x.v_phase_spec() is Open ==> o.v_phase_spec() is Open && (x.rs is Some) == (o.rs is Some) && rx_timed(o, x, t)
+}
+
+/// `on_datagram`'s pass.
+proof fn lemma_first_timed(o: SpecConn, m: SpecConn, path: PathId, len: usize, now: u64, ps: Seq<quic::datagram::SpecPlain>,
+    err: Option<(u64, quic::datagram::SpecPlain)>, rand: Seq<u8>)
+    requires
+        quic::api_spec::conn_step::conn_step_on_datagram(o, m, path, len, ps, err, now, rand),
+    ensures
+        ran_timed(o, m, clamped(now, o.v_now_spec())),
+{
+    lemma_logged_between(o, m, path, len, now, ps, err);
+    lemma_timed_datagram(o, m, path, len, ps, err, now, rand);
+    quic::api_spec::ld_marks::lemma_rs_datagram(o, m, path, len, ps, err, now, rand);
+}
+
+/// One further pass, at the same time.
+#[verifier::spinoff_prover]
+proof fn lemma_pass_timed(o: SpecConn, a: SpecConn, b: SpecConn, path: PathId, len: usize, now: u64, ps: Seq<quic::datagram::SpecPlain>,
+    err: Option<(u64, quic::datagram::SpecPlain)>, rand: Seq<u8>, t: u64)
+    requires
+        conn_step_pass(a, b, path, len, ps, err, now, rand, false),
+        ran_timed(o, a, t),
+        clamped(now, t) == t,
+    ensures
+        ran_timed(o, b, t),
+{
+    reveal(quic::conn::conn_rec_kept);
+    lemma_logged_between(a, b, path, len, now, ps, err);
+    lemma_timed_pass(a, b, path, len, ps, err, now, rand, false);
+    lemma_unfold_v_now_spec(a);
+    lemma_unfold_v_now_spec(b);
+    if b.v_phase_spec() is Open {
+        assert(rx_timed(a, b, t));
+        assert forall|i: int| 0 <= i < o.rx_log.len() implies #[trigger] b.rx_log[i] == o.rx_log[i] by {
+            assert(a.rx_log[i] == o.rx_log[i]);
+        }
+        assert forall|i: int| o.rx_log.len() <= i < b.rx_log.len() implies (#[trigger] b.rx_log[i]).now == t by {
+            if i < a.rx_log.len() {
+                assert(b.rx_log[i] == a.rx_log[i]);
+            }
+        }
+    }
+}
+
+/// One further pass of the datagram's, at the same time.
+#[verifier::spinoff_prover]
+proof fn lemma_at_timed(o: SpecConn, w: PassCx, a: SpecConn, z: nat, k: Option<SpecKeyPhase>, g: nat, b: SpecConn, t: u64)
+    requires
+        pass_at(w, a, z, k, g, b),
+        ran_timed(o, a, t),
+        clamped(w.now, t) == t,
+    ensures
+        ran_timed(o, b, t),
+{
+    hide(conn_step_pass);
+    hide(open_next_kp);
+    hide(conn_inv);
+    let r = open_next_kp(w, z, k, g);
+    lemma_pass_timed(o, a, b, w.path, w.d.len() as usize, w.now, r.0, r.1, w.rand, t);
+}
+
+/// The passes over the packets behind the first in error, at the same time.
+#[verifier::spinoff_prover]
+proof fn lemma_passes_timed(o: SpecConn, w: PassCx, m: SpecConn, off: nat, kp: Option<SpecKeyPhase>, f: nat, n: SpecConn, kp1: Option<SpecKeyPhase>,
+    f1: nat, t: u64)
+    requires
+        passes(w, m, off, kp, f, n, kp1, f1),
+        ran_timed(o, m, t),
+        clamped(w.now, t) == t,
+    ensures
+        ran_timed(o, n, t),
+{
+    hide(pass_at);
+    hide(ran_timed);
+    hide(passes);
+    let inv = |x: SpecConn| ran_timed(o, x, t);
+    assert forall|a: SpecConn, z: nat, k: Option<SpecKeyPhase>, g: nat, b: SpecConn| inv(a) && #[trigger] pass_at(w, a, z, k, g, b) implies inv(b) by {
+        lemma_at_timed(o, w, a, z, k, g, b, t);
+    }
+    lemma_passes_keep(w, m, off, kp, f, n, kp1, f1, inv);
+}
+
 /// The datagram's first pass.
 pub(super) proof fn lemma_ran_first(a: SpecQuicServer, b: SpecQuicServer, d: Seq<u8>, path: PathId, now: u64, rand: Seq<u8>)
     requires
@@ -334,11 +435,12 @@ pub(super) proof fn lemma_ran_first(a: SpecQuicServer, b: SpecQuicServer, d: Seq
     assert(c2.v_phase_spec() is Open ==> c0.v_phase_spec() is Open && c2.now == clamped(now, c0.now) && (c2.rs is Some) == (c0.rs is Some)
         && rx_timed(c0, c2, clamped(now, c0.now))) by {
         reveal(h3s_step_receive_kp);
-        let rx = rx_of_kp(c0, a.keys, a.kp, a.failed_lh, qs_nn(a), d, now).0;
-        let c1 = choose|c1: SpecConn| #[trigger] quic::api_spec::pipe_step::pipe_mid(c0, rx, d, path, now, rand, c1, c2);
-        lemma_logged_between(c0, c1, path, d.len() as usize, now, rx.packets, rx.error);
-        lemma_timed_datagram(c0, c1, path, d.len() as usize, rx.packets, rx.error, now, rand);
-        quic::api_spec::ld_marks::lemma_rs_datagram(c0, c1, path, d.len() as usize, rx.packets, rx.error, now, rand);
+        let x = rx_of_kp(c0, a.keys, a.kp, a.failed_lh, qs_nn(a), d, now);
+        let w = pass_cx(c0, a.keys, qs_nn(a), d, path, now, rand);
+        let (m, c1) = choose|m: SpecConn, c1: SpecConn| #[trigger] quic::api_spec::pipe_step::pipe_mid(w, c0, x.0, x.1, x.2, m, c1, c2, b.kp,
+            b.failed_lh);
+        lemma_first_timed(c0, m, path, d.len() as usize, now, x.0.packets, x.0.error, rand);
+        lemma_passes_timed(c0, w, m, x.0.end, x.1, x.2, c1, b.kp, b.failed_lh, clamped(now, c0.v_now_spec()));
         lemma_unfold_v_now_spec(c0);
         lemma_unfold_v_now_spec(c1);
         lemma_unfold_v_now_spec(c2);
@@ -472,11 +574,13 @@ pub(super) proof fn lemma_accept_clock(d: Seq<u8>, path: PathId, now: u64, rand:
         c.now == now,
         c.v_phase_spec() is Open ==> forall|i: int| 0 <= i < c.rx_log.len() ==> (#[trigger] c.rx_log[i]).now == now,
 {
+    let x = lemma_accept_by(d, path, now, rand, tp, k, c);
     reveal(accept_datagram_step);
-    let c0 = choose|c0: SpecConn| #[trigger] quic::api_spec::pipe_step::accept_mid(d, path, now, rand, tp, k, c0, c);
-    let rx = quic::protect::rfc_open_datagram(d, quic::pipeline::rx_keys(k, false), seq![None, None, None]);
-    lemma_logged_between(c0, c, path, d.len() as usize, now, rx.packets, rx.error);
+    let c0 = x.c0;
+    let rx = accept_rx(d, k);
     lemma_unfold_v_now_spec(c0);
+    lemma_first_timed(c0, x.m, path, d.len() as usize, now, rx.packets, rx.error, rand);
+    lemma_passes_timed(c0, accept_cx(d, path, now, rand, k, x.nn), x.m, rx.end, None, accept_failed(d, k), c, x.kp, x.f, now);
     lemma_unfold_v_now_spec(c);
 }
 

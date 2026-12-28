@@ -11,20 +11,18 @@ use crate::theorem::*;
 use quic::datagram::{PathId, SpecPlain};
 use quic::payload::PacketKind;
 use quic::route::ConnId;
-use quictls::api_spec::qs_met::{error_out, left_out, past_limit, unmet};
+use quictls::api_spec::qs_met::{left_out, past_limit, unmet};
 
 verus! {
 
-/// None of the reasons is there: the connection goes on, under the integrity limit, the packet is to the ID of the datagram's first, and neither the packet nor one in error in its place was left
-/// out for one of `dropped_for`'s reasons.
+/// None of the reasons is there: the connection goes on, under the integrity limit, the packet is to the ID of the datagram's first, and nothing listed
+/// at its offset, the packet or it in error, was left out for one of `dropped_for`'s reasons.
 pub open spec fn no_excuse(old: SpecServer, u: Unit, new: SpecServer, c: ConnId, off: nat, p: SpecPlain) -> bool {
     let (q, n, d, now) = (old.slots[c].q, new.slots[c].q, u->Datagram_d, u->Datagram_now);
     &&& n.h3s.conn.v_phase_spec() is Open
     &&& !past_limit(q, d, now)
     &&& !quic::api_spec::opened::passed_by(d, off)
-    &&& forall|path: PathId, took: Seq<bool>, offs: Seq<nat>, stop: nat, i: int| !#[trigger] left_out(q, n, d, path, now, off, p, took, offs, stop, i)
-    &&& forall|path: PathId, h: SpecPlain, took: Seq<bool>, offs: Seq<nat>, stop: nat|
-        #[trigger] error_out(q, n, d, path, now, h, took, offs, stop) ==> stop != off
+    &&& forall|path: PathId, h: SpecPlain, bad: bool, took: Seq<bool>, offs: Seq<nat>, i: int| !#[trigger] left_out(q, n, d, path, now, off, h, bad, took, offs, i)
 }
 
 /// Unit `k` gave slot `c` a datagram with a packet at `off` that opens as `p` under keys its life has, of a generation it tries; no later act of

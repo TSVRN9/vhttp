@@ -17,6 +17,8 @@ use quic::api_spec::conn_view::SpecConn;
 use quic::api_spec::conn_vocab::*;
 use quic::api_spec::opened::*;
 use quic::api_spec::pipe_step::{largest3, opens_1rtt};
+#[cfg(verus_keep_ghost)]
+use quic::api_spec::passes_flat::{heads, placed_all};
 use quic::api_spec::refusals::*;
 use quic::api_spec::walk_order::*;
 use quic::conn::space_idx;
@@ -49,7 +51,7 @@ pub open spec fn lies_before(v: SpecQuicServer, d: Seq<u8>, off: nat, p: SpecPla
     exists|x: nat| x < off && #[trigger] lies_at(v, d, x, p, false)
 }
 
-/// Packet `i` of `ps`, `p`, lies at `off` of `d`, all to the connection ID of the first packet of `d`; those before it in `ps` lie in front of it, `took` marks the ones the log took, and `p` was left out for
+/// Packet `i` of `ps`, `p`, lies at `off` of `d`, all to the connection ID of the first packet of `d`; those processed before it in `ps` lie in front of it, `took` marks the ones the log took, and `p` was left out for
 /// one of the reasons that `dropped_for` knows.
 #[verifier::opaque]
 pub open spec fn turn_lost(o: SpecQuicServer, n: SpecQuicServer, d: Seq<u8>, path: PathId, now: u64, off: nat, p: SpecPlain, ps: Seq<SpecPlain>, took: Seq<bool>, i: int) -> bool {
@@ -57,7 +59,7 @@ pub open spec fn turn_lost(o: SpecQuicServer, n: SpecQuicServer, d: Seq<u8>, pat
     &&& took.len() == ps.len() && 0 <= i < ps.len() && ps[i] == p && !took[i]
     &&& (got_pkts(o.log) + marked(ps, took)).is_prefix_of(got_pkts(n.log))
     &&& dropped_for(c, n.h3s.conn, path, d.len() as usize, rx_time(c, now), ps, took, i)
-    &&& forall|j: int| 0 <= j < i ==> lies_before(o, d, off, #[trigger] ps[j])
+    &&& forall|j: int| 0 <= j < i && #[trigger] took[j] ==> lies_before(o, d, off, ps[j])
     &&& forall|j: int| 0 <= j <= i ==> first_id(d, (#[trigger] ps[j]).dcid)
 }
 
@@ -71,23 +73,18 @@ pub open spec fn same_head(p: SpecPlain, q: SpecPlain) -> bool {
     q == p || q == SpecPlain { frames: Seq::empty(), ..p }
 }
 
-/// Before the packet at `off` has its turn only those in front of it had theirs; one in error is judged after all others of the datagram.
+/// Before the packet at `off` has its turn only those in front of it had theirs, whether it opens or is in error: each is judged at its turn.
 pub open spec fn judged_after(d: Seq<u8>, off: nat, bad: bool) -> nat {
-    if bad {
-        d.len()
-    } else {
-        off
-    }
+    off
 }
 
-/// Why the packet `p` at `off` is not in the log: the last arm is the one of a packet in error in front of another.
+/// Why the packet `p` at `off` is not in the log.
 #[verifier::opaque]
 pub open spec fn why_unmet(o: SpecQuicServer, n: SpecQuicServer, d: Seq<u8>, path: PathId, now: u64, off: nat, p: SpecPlain, bad: bool) -> bool {
     ||| !(n.h3s.conn.v_phase_spec() is Open)
     ||| past_limit(o, d, now)
     ||| passed_by(d, off)
     ||| exists|q: SpecPlain, ps: Seq<SpecPlain>, took: Seq<bool>, i: int| #[trigger] turn_lost(o, n, d, path, now, judged_after(d, off, bad), q, ps, took, i) && same_head(p, q)
-    ||| bad && exists|y: nat| off < y && #[trigger] errs_at(o, d, y)
 }
 
 /// The key that the walk uses at `off`, the log gives.
@@ -193,81 +190,6 @@ pub proof fn lemma_refused_head(v: SpecQuicServer, d: Seq<u8>, off: nat, c: u64,
     }
 }
 
-/// A 1-RTT packet in error lies behind each packet opened.
-#[verifier::spinoff_prover]
-proof fn lemma_short_behind(d: Seq<u8>, ks: Seq<Option<SpecKeyPair>>, kp: Option<quic::api_spec::p4d::SpecKeyPhase>, lg: Seq<Option<u64>>, x: nat, p: SpecPlain, stop: nat, c: u64, h: SpecPlain)
-    requires
-        opened_at(d, x, ks, kp, lg, p),
-        refused_at(d, stop, ks, kp, lg, c, h),
-        h.kind is OneRtt,
-        x != stop,
-    ensures
-        x < stop,
-{
-    hide(unprotected_at);
-    lemma_short_ends(d, stop, ks, kp, lg, c, h, x);
-}
-
-/// Where the packets lie that the walk opened before packet `i`, or before the error: in front of `y`.
-#[verifier::spinoff_prover]
-proof fn lemma_offs_before(d: Seq<u8>, ks: Seq<Option<SpecKeyPair>>, kp: Option<quic::api_spec::p4d::SpecKeyPhase>, lg: Seq<Option<u64>>, ps: Seq<SpecPlain>, e: Option<(u64, SpecPlain)>,
-    over: bool, offs: Seq<nat>, stop: nat, i: int, y: nat)
-    requires
-        walk_placed(d, ks, kp, lg, ps, e, over, offs, stop),
-        0 <= i <= ps.len(),
-        i < ps.len() ==> y == offs[i],
-        i == ps.len() ==> y == d.len() || y == stop && (e matches Some((_, h)) && h.kind is OneRtt),
-    ensures
-        offs.len() == ps.len(),
-        forall|j: int| 0 <= j < i ==> #[trigger] offs[j] < y,
-        forall|j: int| 0 <= j < ps.len() ==> opened_at(d, offs[j], ks, kp, lg, #[trigger] ps[j]),
-        e matches Some((c, h)) ==> refused_at(d, stop, ks, kp, lg, c, h),
-{
-    hide(opened_at);
-    hide(refused_at);
-    reveal(walk_placed);
-    reveal(placed);
-    reveal(stops_at);
-    assert forall|j: int| 0 <= j < i implies #[trigger] offs[j] < y by {
-        assert(opened_at(d, offs[j], ks, kp, lg, ps[j]));
-        if y == stop && i == ps.len() && e is Some {
-            let (c, h) = e->Some_0;
-            if h.kind is OneRtt {
-                lemma_short_behind(d, ks, kp, lg, offs[j], ps[j], stop, c, h);
-            }
-        }
-    }
-}
-
-/// The packets that the walk opened before packet `i`, or all of them, lie in front.
-proof fn lemma_in_front(o: SpecQuicServer, d: Seq<u8>, now: u64, offs: Seq<nat>, stop: nat, i: int, y: nat)
-    requires
-        opens_ready(o),
-        qs_keys_discarded(o),
-        walked(o, d, now, offs, stop),
-        0 <= i <= opened_by(o, d, now).len(),
-        i < opened_by(o, d, now).len() ==> y == offs[i],
-        i == opened_by(o, d, now).len() ==> y == d.len() || y == stop && (error_by(o, d, now) matches Some((_, h)) && h.kind is OneRtt),
-    ensures
-        offs.len() == opened_by(o, d, now).len(),
-        forall|j: int| 0 <= j < i ==> lies_before(o, d, y, #[trigger] opened_by(o, d, now)[j]),
-        error_by(o, d, now) is Some ==> errs_at(o, d, stop),
-{
-    hide(opened_at);
-    hide(refused_at);
-    let (ks, lg) = (rx_keys(o.keys, opens_1rtt(o.h3s.conn)), largest3(o.h3s.conn));
-    let (ps, e) = (opened_by(o, d, now), error_by(o, d, now));
-    reveal(walked);
-    lemma_offs_before(d, ks, o.kp, lg, ps, e, past_limit(o, d, now), offs, stop, i, y);
-    assert forall|j: int| 0 <= j < i implies lies_before(o, d, y, #[trigger] ps[j]) by {
-        assert(offs[j] < y);
-        lemma_opened_lies(o, d, offs[j], ps[j]);
-    }
-    if let Some((c, h)) = e {
-        lemma_refused_lies(o, d, stop, c, h);
-    }
-}
-
 proof fn lemma_three(o: SpecQuicServer)
     requires
         opens_ready(o),
@@ -278,118 +200,49 @@ proof fn lemma_three(o: SpecQuicServer)
     reveal(rx_ready);
 }
 
-/// All that the walk hands on is to the connection ID of the first packet.
-#[verifier::spinoff_prover]
-proof fn lemma_all_first(o: SpecQuicServer, d: Seq<u8>, now: u64)
-    requires
-        opens_ready(o),
-    ensures
-        forall|j: int| 0 <= j < opened_by(o, d, now).len() ==> first_id(d, (#[trigger] opened_by(o, d, now)[j]).dcid),
-        error_by(o, d, now) matches Some((_, h)) ==> first_id(d, h.dcid),
-{
-    lemma_three(o);
-    lemma_walk_by(o, d, now);
-    lemma_ok_first(d, rx_keys(o.keys, opens_1rtt(o.h3s.conn)), o.kp, largest3(o.h3s.conn), opened_by(o, d, now), error_by(o, d, now));
-}
-
-proof fn lemma_ok_first(d: Seq<u8>, ks: Seq<Option<SpecKeyPair>>, kp: Option<quic::api_spec::p4d::SpecKeyPhase>, lg: Seq<Option<u64>>, ps: Seq<SpecPlain>, e: Option<(u64, SpecPlain)>)
-    requires
-        walk_ok(d, ks, kp, lg, ps, e),
-    ensures
-        forall|j: int| 0 <= j < ps.len() ==> first_id(d, (#[trigger] ps[j]).dcid),
-        e matches Some((_, h)) ==> first_id(d, h.dcid),
-{
-    reveal(walk_ok);
-}
-
-proof fn lemma_left_turn(o: SpecQuicServer, n: SpecQuicServer, d: Seq<u8>, path: PathId, now: u64, off: nat, p: SpecPlain, took: Seq<bool>, offs: Seq<nat>, stop: nat, i: int)
+proof fn lemma_left_turn(o: SpecQuicServer, n: SpecQuicServer, d: Seq<u8>, path: PathId, now: u64, off: nat, p: SpecPlain, bad: bool, took: Seq<bool>, offs: Seq<nat>, i: int)
     requires
         opens_ready(o),
         qs_keys_discarded(o),
-        left_out(o, n, d, path, now, off, p, took, offs, stop, i),
+        left_out(o, n, d, path, now, off, p, bad, took, offs, i),
     ensures
-        turn_lost(o, n, d, path, now, off, p, opened_by(o, d, now), took, i),
+        turn_lost(o, n, d, path, now, off, p, heads(listed_by(o, d, now)).take(took.len() as int), took, i),
+        bad ==> p.frames == Seq::<quic::frame::SpecFrame>::empty(),
 {
-    assert(offs[i] == off);
-    lemma_in_front(o, d, now, offs, stop, i, off);
-    lemma_all_first(o, d, now);
+    hide(opened_at);
+    hide(refused_at);
+    let (ks, lg) = (rx_keys(o.keys, opens_1rtt(o.h3s.conn)), largest3(o.h3s.conn));
+    let all = listed_by(o, d, now);
+    let ps = heads(all).take(took.len() as int);
+    assert(placed_all(cx_of(o, d, now), 0, o.kp, all, offs)) by {
+        reveal(walked_all);
+    }
+    assert(took.len() <= all.len());
+    assert forall|j: int| 0 <= j < i && #[trigger] took[j] implies lies_before(o, d, off, ps[j]) by {
+        assert(!all[j].1);
+        assert(ps[j] == all[j].0);
+        assert(offs[j] < off);
+        lemma_opened_lies(o, d, offs[j], ps[j]);
+    }
+    assert forall|j: int| 0 <= j <= i implies first_id(d, (#[trigger] ps[j]).dcid) by {
+        assert(ps[j] == all[j].0);
+    }
+    if bad {
+        assert(all[i].1);
+        let c = choose|c: u64| #[trigger] refused_at(d, off, ks, o.kp, lg, c, p);
+        lemma_refused_bare(d, off, ks, o.kp, lg, c, p);
+    }
     reveal(turn_lost);
 }
 
-proof fn lemma_marked_more(ps: Seq<SpecPlain>, took: Seq<bool>, h: SpecPlain)
+/// A header in error has no frames.
+proof fn lemma_refused_bare(d: Seq<u8>, off: nat, ks: Seq<Option<SpecKeyPair>>, kp: Option<quic::api_spec::p4d::SpecKeyPhase>, lg: Seq<Option<u64>>, c: u64, h: SpecPlain)
     requires
-        took.len() == ps.len(),
+        refused_at(d, off, ks, kp, lg, c, h),
     ensures
-        marked(ps.push(h), took.push(false)) == marked(ps, took),
-{
-    assert(took.push(false).drop_last() =~= took);
-    lemma_marked_same(ps, ps.push(h), took);
-}
-
-proof fn lemma_marked_same(ps: Seq<SpecPlain>, qs: Seq<SpecPlain>, took: Seq<bool>)
-    requires
-        forall|i: int| 0 <= i < took.len() ==> #[trigger] ps[i] == qs[i],
-    ensures
-        marked(ps, took) == marked(qs, took),
-    decreases took.len(),
-{
-    if took.len() > 0 {
-        lemma_marked_same(ps, qs, took.drop_last());
-        assert(ps[took.len() - 1] == qs[took.len() - 1]);
-    }
-}
-
-proof fn lemma_error_turn(o: SpecQuicServer, n: SpecQuicServer, d: Seq<u8>, path: PathId, now: u64, h: SpecPlain, took: Seq<bool>, offs: Seq<nat>, stop: nat)
-    requires
-        opens_ready(o),
-        qs_keys_discarded(o),
-        error_out(o, n, d, path, now, h, took, offs, stop),
-    ensures
-        turn_lost(o, n, d, path, now, d.len(), h, opened_by(o, d, now).push(h), took.push(false), opened_by(o, d, now).len() as int),
-        h.kind is OneRtt ==> turn_lost(o, n, d, path, now, stop, h, opened_by(o, d, now).push(h), took.push(false), opened_by(o, d, now).len() as int),
-        errs_at(o, d, stop),
         h.frames == Seq::<quic::frame::SpecFrame>::empty(),
 {
-    let ps = opened_by(o, d, now);
-    let i = ps.len() as int;
-    lemma_in_front(o, d, now, offs, stop, i, d.len());
-    if h.kind is OneRtt {
-        lemma_in_front(o, d, now, offs, stop, i, stop);
-    }
-    lemma_marked_more(ps, took, h);
-    lemma_error_bare(o, d, now, offs, stop);
-    lemma_all_first(o, d, now);
-    assert forall|j: int| 0 <= j <= i implies first_id(d, (#[trigger] ps.push(h)[j]).dcid) by {
-        if j < i {
-            assert(ps.push(h)[j] == ps[j]);
-        }
-    }
-    reveal(turn_lost);
-    assert forall|j: int| 0 <= j < i implies lies_before(o, d, d.len(), #[trigger] ps.push(h)[j]) by {
-        assert(ps.push(h)[j] == ps[j]);
-    }
-    assert(h.kind is OneRtt ==> forall|j: int| 0 <= j < i ==> lies_before(o, d, stop, #[trigger] ps.push(h)[j])) by {
-        assert forall|j: int| 0 <= j < i implies h.kind is OneRtt ==> lies_before(o, d, stop, #[trigger] ps.push(h)[j]) by {
-            assert(ps.push(h)[j] == ps[j]);
-        }
-    }
-}
-
-proof fn lemma_error_bare(o: SpecQuicServer, d: Seq<u8>, now: u64, offs: Seq<nat>, stop: nat)
-    requires
-        walked(o, d, now, offs, stop),
-    ensures
-        error_by(o, d, now) matches Some((_, h)) ==> h.frames == Seq::<quic::frame::SpecFrame>::empty(),
-{
-    let (ks, lg) = (rx_keys(o.keys, opens_1rtt(o.h3s.conn)), largest3(o.h3s.conn));
-    if let Some((c, h)) = error_by(o, d, now) {
-        assert(refused_at(d, stop, ks, o.kp, lg, c, h)) by {
-            reveal(walked);
-            reveal(walk_placed);
-            reveal(stops_at);
-        }
-        lemma_kind_at(d, stop, h.kind, keys_at(ks, o.kp, d, stop, h.kind, lg[space_idx(h.kind)]), lg[space_idx(h.kind)]);
-    }
+    lemma_kind_at(d, off, h.kind, keys_at(ks, kp, d, off, h.kind, lg[space_idx(h.kind)]), lg[space_idx(h.kind)]);
 }
 
 /// `unmet`, with the places.
@@ -403,17 +256,12 @@ pub proof fn lemma_why_unmet(o: SpecQuicServer, n: SpecQuicServer, d: Seq<u8>, p
 {
     reveal(unmet);
     reveal(why_unmet);
-    let y = judged_after(d, off, bad);
-    assert(y == if bad { d.len() } else { off });
     if n.h3s.conn.v_phase_spec() is Open && !past_limit(o, d, now) && !passed_by(d, off) {
-        if !bad && exists|took: Seq<bool>, offs: Seq<nat>, stop: nat, i: int| #[trigger] left_out(o, n, d, path, now, off, p, took, offs, stop, i) {
-            let (took, offs, stop, i) = choose|took: Seq<bool>, offs: Seq<nat>, stop: nat, i: int| #[trigger] left_out(o, n, d, path, now, off, p, took, offs, stop, i);
-            lemma_left_turn(o, n, d, path, now, off, p, took, offs, stop, i);
-        } else {
-            let (h, took, offs, stop) = choose|h: SpecPlain, took: Seq<bool>, offs: Seq<nat>, stop: nat| #[trigger]
-                error_out(o, n, d, path, now, h, took, offs, stop) && (stop == off && h == SpecPlain { frames: h.frames, ..p } && (bad || p.kind is OneRtt) || bad && off < stop);
-            lemma_error_turn(o, n, d, path, now, h, took, offs, stop);
-        }
+        let (q, b, took, offs, i) = choose|q: SpecPlain, b: bool, took: Seq<bool>, offs: Seq<nat>, i: int| #[trigger] left_out(o, n, d, path, now, off, q, b, took, offs, i)
+            && entry_of(q, b, p, bad);
+        lemma_left_turn(o, n, d, path, now, off, q, b, took, offs, i);
+        assert(same_head(p, q));
+        assert(turn_lost(o, n, d, path, now, judged_after(d, off, bad), q, heads(listed_by(o, d, now)).take(took.len() as int), took, i));
     }
 }
 

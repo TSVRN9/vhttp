@@ -22,7 +22,9 @@ use quic::api_spec::h3s_view::SpecH3Server;
 #[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
 use quic::api_spec::p4d_pipe::*;
 #[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
-use quic::api_spec::pipe_step::pipe_mid;
+use quic::api_spec::pipe_step::pass_cx;
+#[cfg(verus_keep_ghost)]  // proof fns: erased in a plain build
+use quic::api_spec::passes::{lemma_pass_moved, lemma_passes_moved};
 use quic::datagram::PathId;
 #[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
 use quic::h3_server_api::h3s_start_ok;
@@ -101,9 +103,13 @@ pub proof fn lemma_live_receive(old: SpecQuicServer, d: Seq<u8>, path: PathId, n
     let (s1, s2, s2b, s3, s3c) = choose|s1: SpecQuicServer, s2: SpecQuicServer, s2b: SpecQuicServer, s3: SpecQuicServer,
         s3c: SpecQuicServer| #[trigger] receive_mid_kp(old, d, path, now, r, new, ev, s1, s2, s2b, s3, s3c);
     assert(latched(old.h3s.conn, s1.h3s.conn)) by {
-        reveal(h3s_step_receive_kp);
-        let rx = rx_of_kp(old.h3s.conn, old.keys, old.kp, old.failed_lh, qs_nn(old), d, now).0;
-        let c1 = choose|c1: SpecConn| #[trigger] pipe_mid(old.h3s.conn, rx, d, path, now, r.conn, c1, s1.h3s.conn);
+        let c0 = old.h3s.conn;
+        let x = rx_of_kp(c0, old.keys, old.kp, old.failed_lh, qs_nn(old), d, now);
+        let w = pass_cx(c0, old.keys, qs_nn(old), d, path, now, r.conn);
+        let (m, c1) = crate::closing::lemma_pipe_states(old.h3s, old.keys, old.kp, old.failed_lh, qs_nn(old), d, path, now, r.conn, s1.h3s,
+            s1.kp, s1.failed_lh);
+        lemma_pass_moved(c0, m, path, d.len() as usize, x.0.packets, x.0.error, now, r.conn, true);
+        lemma_passes_moved(c0, w, m, x.0.end, x.1, x.2, c1, s1.kp, s1.failed_lh);
     }
     lemma_latched(old.h3s.conn, s1.h3s.conn);
     // TLS's step (`v_fed_kept`); a refeed runs only where `old` was not complete

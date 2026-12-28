@@ -14,7 +14,7 @@ use crate::api_spec::qs_view::*;
 #[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
 use quic::api::conn::{conn_inv, conn_step_crypto_drop};
 #[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
-use quic::api_spec::conn_step::{conn_step_on_datagram, conn_step_on_reset_candidate};
+use quic::api_spec::conn_step::{conn_step_on_datagram, conn_step_on_reset_candidate, conn_step_pass};
 use quic::api_spec::conn_view::SpecConn;
 #[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
 use quic::api_spec::conn_vocab::unfold::lemma_unfold_v_out_log;
@@ -25,10 +25,14 @@ use quic::api_spec::h3s_view::SpecH3Server;
 #[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
 use quic::api_spec::p4d_pipe::*;
 #[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
-use quic::api_spec::pipe_step::pipe_mid;
+use quic::api_spec::pipe_step::{accept_cx, pass_cx};
+#[cfg(verus_keep_ghost)]  // spec and proof fns: erased in a plain build
+use quic::api_spec::passes::{lemma_passes_ended, lemma_passes_keep, open_next_kp, pass_at, passes, PassCx};
+#[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
+use quic::api_spec::p4d::SpecKeyPhase;
 #[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
 use quic::conn::{conn_close_kept, conn_cids_by, conn_ended_less, conn_rx_ended, conn_why_kept};
-use quic::datagram::PathId;
+use quic::datagram::{PathId, SpecPlain};
 #[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
 use quic::h3_server_api::h3s_start_ok;
 use quic::h3s_event::AppEvent;
@@ -36,7 +40,7 @@ use quic::payload::PacketKind;
 #[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
 use quic::recv_stream::event_views;
 #[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
-use quic::rfc_conn::{lemma_closed_retires, lemma_drained_closed, pkt_closes, pkt_retires};
+use quic::rfc_conn::{lemma_closed_retires, lemma_drained_closed, lemma_logged_between, pkt_closes, pkt_retires};
 #[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
 use quic::rfc_resets::{reset_told, told_alone};
 #[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
@@ -113,10 +117,64 @@ proof fn lemma_drained_not(o: SpecConn, n: SpecConn)
     lemma_unfold_v_out_log(n);
 }
 
-/// A datagram's packets: only the peer's CONNECTION_CLOSE.
-proof fn lemma_drained_packets(o: SpecConn, n: SpecConn, path: PathId, len: usize, rx: quic::protect::SpecRx, now: u64, rand: Seq<u8>)
+/// What one pass over a datagram, the first or a further one, keeps.
+proof fn lemma_pass_why(a: SpecConn, b: SpecConn, path: PathId, len: usize, ps: Seq<SpecPlain>, e: Option<(u64, SpecPlain)>, now: u64,
+    rand: Seq<u8>, first: bool)
     requires
-        conn_step_on_datagram(o, n, path, len, rx.packets, rx.error, now, rand),
+        conn_step_pass(a, b, path, len, ps, e, now, rand, first),
+    ensures
+        conn_why_kept(a, b),
+{
+    reveal(quic::rfc_conn::conn_ends_last);
+    lemma_logged_between(a, b, path, len, now, ps, e);
+}
+
+/// The passes behind the first (RFC 9000 §12.2): only the peer's CONNECTION_CLOSE.
+proof fn lemma_drained_passes(w: PassCx, m: SpecConn, off: nat, kp: Option<SpecKeyPhase>, f: nat, n: SpecConn, kp1: Option<SpecKeyPhase>,
+    f1: nat)
+    requires
+        passes(w, m, off, kp, f, n, kp1, f1),
+    ensures
+        drained_by(m, n, None),
+{
+    let inv = |x: SpecConn| drained_by(m, x, None);
+    assert(inv(m)) by {
+        assert(conn_close_kept(m, m));
+        assert(conn_ended_less(m, m));
+    }
+    assert forall|a: SpecConn, z: nat, k: Option<SpecKeyPhase>, g: nat, b: SpecConn| inv(a) && #[trigger] pass_at(w, a, z, k, g, b) implies inv(b) by {
+        let r = open_next_kp(w, z, k, g);
+        let rx = quic::protect::SpecRx { packets: r.0, error: r.1, reset_tail: None, end: r.4 };
+        lemma_pass_why(a, b, w.path, w.d.len() as usize, r.0, r.1, w.now, w.rand, false);
+        lemma_drained_packets(a, b, w.path, w.d.len() as usize, rx, w.now, w.rand, false);
+        lemma_drained_trans(m, a, b, None);
+    }
+    lemma_passes_keep(w, m, off, kp, f, n, kp1, f1, inv);
+}
+
+/// A walk that met no error ran to the end of the datagram.
+proof fn lemma_no_error_ends(d: Seq<u8>, off: nat, keys: Seq<Option<quic::aead::SpecKeyPair>>, kp: Option<SpecKeyPhase>, f: nat,
+    largest: Seq<Option<u64>>, nn: quic::aead::SpecKeyPair, now: u64, pto: u64)
+    ensures
+        open_from_kp(d, off, keys, kp, f, largest, nn, now, pto).1 is None ==> open_from_kp(d, off, keys, kp, f, largest, nn, now, pto).4
+            == d.len(),
+    decreases d.len() - off,
+{
+    hide(rfc_unprotect_kp);
+    if off < d.len() && !rx_over(kp, f) {
+        let b = d.skip(off as int);
+        let u = rfc_unprotect_kp(b, keys, kp, f, largest, nn, now, pto);
+        let (p, n, e) = quic::walk_own::walk_own(d, quic::protect::walk_step(b, u.0));
+        if !(n == 0 || off + n > d.len()) && e is None {
+            lemma_no_error_ends(d, off + n, keys, u.1, u.2, largest, nn, now, pto);
+        }
+    }
+}
+
+/// A datagram's packets: only the peer's CONNECTION_CLOSE.
+proof fn lemma_drained_packets(o: SpecConn, n: SpecConn, path: PathId, len: usize, rx: quic::protect::SpecRx, now: u64, rand: Seq<u8>, first: bool)
+    requires
+        conn_step_pass(o, n, path, len, rx.packets, rx.error, now, rand, first),
         conn_why_kept(o, n),
     ensures
         drained_by(o, n, None),
@@ -221,7 +279,7 @@ proof fn lemma_drained_refed(s2: SpecQuicServer, d: Seq<u8>, path: PathId, now: 
         reveal(h3s_step_refeed_kp);
         let rx = rx_of_kp(a, seq![None, None, s2.keys[2]], s2.kp, s2.failed_lh, qs_nn(s2), d, now).0;
         if conn_step_on_datagram(a, b, path, 0, rx.packets, rx.error, now, r.refeed) {
-            lemma_drained_packets(a, b, path, 0, rx, now, r.refeed);
+            lemma_drained_packets(a, b, path, 0, rx, now, r.refeed, true);
         }
     }
     lemma_drained_not(b, c);
@@ -256,11 +314,16 @@ pub proof fn lemma_drained_pass(old: SpecQuicServer, d: Seq<u8>, path: PathId, n
     }
     let t = tail_of(d);
     let (a, b) = (old.h3s.conn, s1.h3s.conn);
-    reveal(h3s_step_receive_kp);
-    let rx = rx_of_kp(a, old.keys, old.kp, old.failed_lh, qs_nn(old), d, now).0;
-    let c1 = choose|c1: SpecConn| #[trigger] pipe_mid(a, rx, d, path, now, rand, c1, b);
-    crate::cids::lemma_mid_cids(a, rx, d, path, now, rand, c1, b);
-    lemma_drained_packets(a, c1, path, d.len() as usize, rx, now, rand);
+    let x = rx_of_kp(a, old.keys, old.kp, old.failed_lh, qs_nn(old), d, now);
+    let rx = x.0;
+    let w = pass_cx(a, old.keys, qs_nn(old), d, path, now, rand);
+    let (m, c1) = crate::closing::lemma_pipe_states(old.h3s, old.keys, old.kp, old.failed_lh, qs_nn(old), d, path, now, rand, s1.h3s, s1.kp,
+        s1.failed_lh);
+    crate::cids::lemma_mid_cids(w, a, rx, x.1, x.2, m, c1, b, s1.kp, s1.failed_lh);
+    lemma_pass_why(a, m, path, d.len() as usize, rx.packets, rx.error, now, rand, true);
+    lemma_drained_packets(a, m, path, d.len() as usize, rx, now, rand, true);
+    lemma_drained_passes(w, m, rx.end, x.1, x.2, c1, s1.kp, s1.failed_lh);
+    lemma_drained_trans(a, m, c1, None);
     lemma_drained_more(a, c1, t);
     if rx.reset_tail is Some {
         assert(rx.reset_tail == t);
@@ -325,10 +388,16 @@ pub proof fn lemma_unopened_resets(old: SpecQuicServer, d: Seq<u8>, path: PathId
         s1.h3s.conn.v_close_spec() is None,
 {
     hide(conn_step_on_datagram);
-    reveal(h3s_step_receive_kp);
     let (a, b) = (old.h3s.conn, s1.h3s.conn);
-    let rx = rx_of_kp(a, old.keys, old.kp, old.failed_lh, qs_nn(old), d, now).0;
-    let c1 = choose|c1: SpecConn| #[trigger] pipe_mid(a, rx, d, path, now, rand, c1, b);
+    let x = rx_of_kp(a, old.keys, old.kp, old.failed_lh, qs_nn(old), d, now);
+    let rx = x.0;
+    let w = pass_cx(a, old.keys, qs_nn(old), d, path, now, rand);
+    let (m, c1) = crate::closing::lemma_pipe_states(old.h3s, old.keys, old.kp, old.failed_lh, qs_nn(old), d, path, now, rand, s1.h3s, s1.kp,
+        s1.failed_lh);
+    // No error, so the walk ran to the end: no pass behind it.
+    lemma_no_error_ends(d, 0, w.keys, old.kp, old.failed_lh, w.largest, w.nn, w.now, w.pto);
+    assert(rx.end == d.len());
+    lemma_passes_ended(w, m, rx.end, x.1, x.2, c1, s1.kp, s1.failed_lh);
     assert(rx.packets =~= Seq::empty());
     lemma_unopened_kept(a, c1, path, d.len() as usize, now, rand, rx.reset_tail->Some_0);
     lemma_drained_tail(c1, b, rx.reset_tail->Some_0, now);
@@ -473,15 +542,26 @@ pub proof fn lemma_accept_drained(d: Seq<u8>, path: PathId, now: u64, r: SpecRan
     let (k, c, s1, s2) = choose|k: Seq<Option<quic::aead::SpecKeyPair>>, c: SpecConn, s1: SpecQuicServer, s2: SpecQuicServer|
         #[trigger] accept_mid_kp(d, path, now, r, tp, new, ev, k, c, s1, s2);
     reveal(accept_mid_kp);
-    let c0 = crate::cids::lemma_accept_pipe(d, path, now, r.conn, tp, k, c);
-    let rx = quic::protect::rfc_open_datagram(d, quic::pipeline::rx_keys(k, false), seq![None, None, None]);
+    let x = crate::cids::lemma_accept_by(d, path, now, r.conn, tp, k, c);
+    crate::cids::lemma_accept_passed(d, path, now, r.conn, tp, k, c, x);
+    let c0 = x.c0;
+    let rx = crate::cids::accept_rx(d, k);
+    let w = accept_cx(d, path, now, r.conn, k, x.nn);
+    quic::api_spec::conn_vocab::unfold::lemma_unfold_v_hs_dl_spec(c0);
     lemma_unfold_v_out_log(c0);
-    lemma_drained_packets(c0, c, path, d.len() as usize, rx, now, r.conn);
+    lemma_unfold_v_out_log(x.m);
+    lemma_unfold_v_out_log(c);
+    lemma_pass_why(c0, x.m, path, d.len() as usize, rx.packets, rx.error, now, r.conn, true);
+    lemma_drained_packets(c0, x.m, path, d.len() as usize, rx, now, r.conn, true);
+    lemma_drained_passes(w, x.m, rx.end, None, quic::api_spec::p4d_pipe::accept_failed(d, k), c, x.kp, x.f);
+    lemma_drained_trans(c0, x.m, c, None);
+    crate::shut::lemma_shut_first(c0, x.m, path, d.len() as usize, rx.packets, rx.error, now, r.conn);
+    crate::shut::lemma_shut_passes(c0, w, x.m, rx.end, None, quic::api_spec::p4d_pipe::accept_failed(d, k), c, x.kp, x.f);
     lemma_drained_tls(s1, s2, now, r, d.len());
     lemma_drained_settle(s2, new, Seq::empty(), ev);
     lemma_drained_trans(c0, c, s2.h3s.conn, None);
     lemma_drained_trans(c0, s2.h3s.conn, new.h3s.conn, None);
-    crate::shut::lemma_shut_born(c0, c, s1, s2, new, path, d.len() as usize, rx, now, r, d.len(), ev);
+    crate::shut::lemma_shut_born(c0, c, s1, s2, new, now, r, d.len(), ev);
     c0
 }
 

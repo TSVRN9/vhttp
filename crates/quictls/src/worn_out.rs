@@ -83,6 +83,14 @@ use quic::api_spec::opened::packet_after;
 use quic::api_spec::p4d::*;
 #[cfg(verus_keep_ghost)]
 use quic::api_spec::pipe_step::opens_1rtt;
+#[cfg(verus_keep_ghost)]
+use quic::api_spec::pipe_step::{accept_cx, accept_datagram_step, pass_cx, pipe_mid};
+#[cfg(verus_keep_ghost)]
+use quic::api_spec::passes::{first_ok, lemma_first_pass, lemma_open_next, lemma_pass_moved, lemma_passes_ended, lemma_passes_moved, open_next_kp, pass_at, pass_due, passes, PassCx};
+#[cfg(verus_keep_ghost)]
+use quic::api_spec::opened::packet_at;
+#[cfg(verus_keep_ghost)]
+use crate::keys_run::kp_grown;
 #[allow(unused_imports)]
 use quic::aead::SpecKeyPair;
 #[allow(unused_imports)]
@@ -362,6 +370,32 @@ pub open spec fn walk_most(d: Seq<u8>, off: nat, keys: Seq<Option<SpecKeyPair>>)
     }
 }
 
+/// Whether there are keys for the packet at `off`: only then may it count.
+spec fn counted(d: Seq<u8>, off: nat, keys: Seq<Option<SpecKeyPair>>) -> bool {
+    if is_short(d, off) { keys[2] is Some } else { keys[0] is Some || keys[1] is Some }
+}
+
+/// `walk_most`, one packet at a time.
+#[verifier::spinoff_prover]
+proof fn lemma_most_step(d: Seq<u8>, off: nat, keys: Seq<Option<SpecKeyPair>>)
+    requires
+        off < d.len(),
+    ensures
+        walk_most(d, off, keys) == (if counted(d, off, keys) { 1nat } else { 0 }) + walk_most(d, if packet_after(d, off) > off {
+            packet_after(d, off)
+        } else {
+            d.len()
+        }, keys),
+        walk_most(d, d.len(), keys) == 0,
+{
+    lemma_shorts_few(d, off);
+    let next = if packet_after(d, off) > off { packet_after(d, off) } else { d.len() };
+    lemma_shorts_few(d, next);
+    assert(pkts_from(d, d.len()) == 0 && shorts_from(d, d.len()) == 0);
+    assert(pkts_from(d, off) == 1 + pkts_from(d, next));
+    assert(shorts_from(d, off) == (if is_short(d, off) { 1nat } else { 0 }) + shorts_from(d, next));
+}
+
 /// The walk from `off` on: at most the packets it walked over failed or were opened.
 #[verifier::spinoff_prover]
 proof fn lemma_walk_fails(d: Seq<u8>, off: nat, keys: Seq<Option<SpecKeyPair>>, kp: Option<SpecKeyPhase>, f: nat, largest: Seq<Option<u64>>,
@@ -371,7 +405,7 @@ proof fn lemma_walk_fails(d: Seq<u8>, off: nat, keys: Seq<Option<SpecKeyPair>>, 
     ensures
         ({
             let r = open_from_kp(d, off, keys, kp, f, largest, nn, now, pto);
-            &&& rx_failed(r.2, r.3) + r.0.len() <= rx_failed(kp, f) + walk_most(d, off, keys)
+            &&& rx_failed(r.2, r.3) + r.0.len() + walk_most(d, r.4, keys) <= rx_failed(kp, f) + walk_most(d, off, keys)
             &&& keys[2] is None ==> r.2 == kp
             &&& seals_none(kp, r.2)
             &&& r.2 is Some ==> kp is Some
@@ -381,12 +415,14 @@ proof fn lemma_walk_fails(d: Seq<u8>, off: nat, keys: Seq<Option<SpecKeyPair>>, 
     hide(rfc_unprotect_kp);
     hide(packet_after);
     hide(is_short);
-    lemma_shorts_few(d, off);
+    hide(walk_most);
+    assert(pkts_from(d, d.len()) == 0 && shorts_from(d, d.len()) == 0);
+    assert(walk_most(d, d.len(), keys) == 0) by {
+        reveal(walk_most);
+    }
     if off < d.len() && !rx_over(kp, f) {
         lemma_one_fails(d, off, keys, kp, f, largest, nn, now, pto);
-        if packet_after(d, off) > off {
-            lemma_shorts_few(d, packet_after(d, off));
-        }
+        lemma_most_step(d, off, keys);
         let u = rfc_unprotect_kp(d.skip(off as int), keys, kp, f, largest, nn, now, pto);
         let n = walk_step(d.skip(off as int), u.0).1;
         if n > 0 && off + n <= d.len() {
@@ -400,13 +436,15 @@ proof fn lemma_dgram_fails(d: Seq<u8>, keys: Seq<Option<SpecKeyPair>>, kp: Optio
     ensures
         ({
             let o = rfc_open_datagram_kp(d, keys, kp, f, largest, nn, now, pto);
-            &&& rx_failed(o.1, o.2) + o.0.packets.len() <= rx_failed(kp, f) + walk_most(d, 0, keys)
+            &&& rx_failed(o.1, o.2) + o.0.packets.len() + walk_most(d, o.0.end, keys) <= rx_failed(kp, f) + walk_most(d, 0, keys)
             &&& keys[2] is None ==> o.1 == kp
             &&& seals_none(kp, o.1)
         }),
 {
     if d.len() <= MAX_UDP_PAYLOAD {
         lemma_walk_fails(d, 0, keys, kp, f, largest, nn, now, pto);
+    } else {
+        lemma_most_step(d, 0, keys);
     }
 }
 
@@ -430,6 +468,78 @@ proof fn lemma_taken_few(c: SpecConn, n: SpecConn, path: PathId, len: usize, ps:
 {
     let took = crate::qsg::logrx::lemma_rx_took(c, n, path, len, ps, e, now, rand);
     lemma_marked_few(path, quic::rfc_conn::rx_time(c, now), c.out_log.len(), ps, took);
+}
+
+/// One pass processes no more packets than it is given.
+proof fn lemma_taken_more(c: SpecConn, n: SpecConn, path: PathId, len: usize, ps: Seq<quic::datagram::SpecPlain>,
+    e: Option<(u64, quic::datagram::SpecPlain)>, now: u64, rand: Seq<u8>, first: bool)
+    requires
+        conn_step_pass(c, n, path, len, ps, e, now, rand, first),
+    ensures
+        n.rx_log.len() <= c.rx_log.len() + ps.len(),
+{
+    let took = quic::api_spec::passes::lemma_pass_took(c, n, path, len, ps, e, now, rand, first);
+    reveal(quic::rfc_conn::conn_took_logged);
+    lemma_marked_few(path, quic::rfc_conn::rx_time(c, now), c.out_log.len(), ps, took);
+}
+
+/// The packet that ends the datagram moves the key phase as the walk over it alone does.
+proof fn lemma_last_kp(d: Seq<u8>, off: nat, w: PassCx, kp: Option<SpecKeyPhase>, f: nat)
+    requires
+        off < d.len() <= MAX_UDP_PAYLOAD,
+        d == w.d,
+        !rx_over(kp, f),
+        open_next_kp(w, off, kp, f).4 == d.len(),
+    ensures
+        kp_grown(kp, open_next_kp(w, off, kp, f).2),
+        kp is None ==> open_next_kp(w, off, kp, f).2 is None,
+{
+    hide(rfc_unprotect_kp);
+    let b = d.skip(off as int);
+    assert(b.skip(0) =~= b);
+    let u = rfc_unprotect_kp(b, w.keys, kp, f, w.largest, w.nn, w.now, w.pto);
+    let (p, n, e) = quic::walk_own::walk_own(b, walk_step(b, u.0));
+    if !(n == 0 || n > b.len()) && e is None {
+        assert(n == b.len());
+        assert(open_from_kp(b, n, w.keys, u.1, u.2, w.largest, w.nn, w.now, w.pto).2 == u.1);
+    }
+    assert(rfc_open_datagram_kp(b, w.keys, kp, f, w.largest, w.nn, w.now, w.pto).1 == u.1);
+    crate::qsg::kp::lemma_rx_moved(b, w.keys, kp, f, w.largest, w.nn, w.now, w.pto);
+}
+
+/// The passes behind the first (RFC 9000 §12.2) count no more than the walk would have: each packet once.
+#[verifier::spinoff_prover]
+proof fn lemma_passes_fails(w: PassCx, m: SpecConn, off: nat, kp: Option<SpecKeyPhase>, f: nat, n: SpecConn, kp1: Option<SpecKeyPhase>, f1: nat)
+    requires
+        passes(w, m, off, kp, f, n, kp1, f1),
+        w.keys.len() == 3,
+        w.largest.len() == 3,
+        pass_due(w, m, off, kp, f) ==> w.d.len() <= MAX_UDP_PAYLOAD && packet_at(w.d, off),
+    ensures
+        rx_failed(kp1, f1) + n.rx_log.len() <= rx_failed(kp, f) + m.rx_log.len() + walk_most(w.d, off, w.keys),
+        seals_none(kp, kp1),
+        kp_grown(kp, kp1),
+        kp is None ==> kp1 is None,
+        w.keys[2] is None ==> kp1 == kp,
+    decreases w.d.len() - off,
+{
+    if pass_due(w, m, off, kp, f) {
+        lemma_open_next(w, off, kp, f);
+        lemma_one_fails(w.d, off, w.keys, kp, f, w.largest, w.nn, w.now, w.pto);
+        lemma_most_step(w.d, off, w.keys);
+        let r = open_next_kp(w, off, kp, f);
+        if r.4 == w.d.len() {
+            lemma_last_kp(w.d, off, w, kp, f);
+        }
+        if r.0.len() == 0 && r.1 is None {
+            lemma_passes_fails(w, m, r.4, r.2, r.3, n, kp1, f1);
+        } else {
+            let b = choose|b: SpecConn| #[trigger] pass_at(w, m, off, kp, f, b) && passes(w, b, r.4, r.2, r.3, n, kp1, f1);
+            assert(conn_step_pass(m, b, w.path, w.d.len() as usize, r.0, r.1, w.now, w.rand, false));
+            lemma_taken_more(m, b, w.path, w.d.len() as usize, r.0, r.1, w.now, w.rand, false);
+            lemma_passes_fails(w, b, r.4, r.2, r.3, n, kp1, f1);
+        }
+    }
 }
 
 /// The log's packets are those the connection processed, before the datagram and after it.
@@ -525,6 +635,7 @@ pub open spec fn first_try(a: SpecQuicServer, d: Seq<u8>) -> nat {
     }
 }
 
+#[verifier::spinoff_prover]
 proof fn lemma_spent_received(a: SpecQuicServer, b: SpecQuicServer, d: Seq<u8>, path: PathId, now: u64, rand: Seq<u8>)
     requires
         h3s_step_receive_kp(a.h3s, a.keys, a.kp, a.failed_lh, qs_nn(a), d, path, now, rand, b.h3s, b.kp, b.failed_lh),
@@ -534,18 +645,59 @@ proof fn lemma_spent_received(a: SpecQuicServer, b: SpecQuicServer, d: Seq<u8>, 
         spent(a, b, first_try(a, d)),
 {
     let c = a.h3s.conn;
-    let ks = rx_keys(a.keys, opens_1rtt(c));
-    let o = rx_of_kp(c, a.keys, a.kp, a.failed_lh, qs_nn(a), d, now).0;
-    crate::keys_run::lemma_open_later(c, a.keys, a.kp, a.failed_lh, qs_nn(a), d, now, a.log);
-    let c1 = crate::api_spec::qs_drops::lemma_pass_mid(a, d, path, now, rand, b);
-    crate::api_spec::qs_drops::lemma_tail_quiet(c, o, d, path, now, rand, c1, b.h3s.conn);
-    lemma_taken_few(c, c1, path, d.len() as usize, o.packets, o.error, now, rand);
+    let x = rx_of_kp(c, a.keys, a.kp, a.failed_lh, qs_nn(a), d, now);
     lemma_log_count(a, b, d);
-    lemma_dgram_fails(d, ks, a.kp, a.failed_lh, largest3(c), qs_nn(a), now, c.v_pto_spec());
+    crate::keys_run::lemma_open_later(c, a.keys, a.kp, a.failed_lh, qs_nn(a), d, now, a.log);
+    let w = pass_cx(c, a.keys, qs_nn(a), d, path, now, rand);
+    let (m, c1) = crate::closing::lemma_pipe_states(a.h3s, a.keys, a.kp, a.failed_lh, qs_nn(a), d, path, now, rand, b.h3s, b.kp, b.failed_lh);
+    crate::closing::lemma_rx_first(c, a.keys, a.kp, a.failed_lh, qs_nn(a), d, path, now, rand);
+    lemma_rx_fails(c, a.keys, a.kp, a.failed_lh, qs_nn(a), d, now);
+    lemma_pipe_fails(w, c, x.0, x.1, x.2, m, c1, b.h3s.conn, b.kp, b.failed_lh);
     lemma_shorts_few(d, 0);
-    reveal(h3s_step_receive_kp);
     lemma_spent_in(a, b, d);
     reveal(spent);
+}
+
+/// `lemma_dgram_fails` of the walk that `receive` takes from `c`.
+#[verifier::spinoff_prover]
+proof fn lemma_rx_fails(c: SpecConn, keys: Seq<Option<SpecKeyPair>>, kp: Option<SpecKeyPhase>, f: nat, nn: SpecKeyPair, d: Seq<u8>, now: u64)
+    requires
+        keys.len() == 3,
+    ensures
+        ({
+            let ks = rx_keys(keys, opens_1rtt(c));
+            let x = rx_of_kp(c, keys, kp, f, nn, d, now);
+            &&& rx_failed(x.1, x.2) + x.0.packets.len() + walk_most(d, x.0.end, ks) <= rx_failed(kp, f) + walk_most(d, 0, ks)
+            &&& ks[2] is None ==> x.1 == kp
+            &&& seals_none(kp, x.1)
+            &&& kp is None ==> x.1 is None
+        }),
+{
+    lemma_dgram_fails(d, rx_keys(keys, opens_1rtt(c)), kp, f, largest3(c), nn, now, c.v_pto_spec());
+}
+
+/// The pipeline's passes, `on_datagram`'s and those behind it, count no more than the first walk would have to the datagram's end.
+#[verifier::spinoff_prover]
+proof fn lemma_pipe_fails(w: PassCx, c: SpecConn, rx: SpecRx, kp: Option<SpecKeyPhase>, f: nat, m: SpecConn, c1: SpecConn, c2: SpecConn,
+    kp1: Option<SpecKeyPhase>, f1: nat)
+    requires
+        pipe_mid(w, c, rx, kp, f, m, c1, c2, kp1, f1),
+        first_ok(w.d, rx),
+        w.keys.len() == 3,
+        w.largest.len() == 3,
+    ensures
+        rx_failed(kp1, f1) + c2.rx_log.len() <= rx_failed(kp, f) + c.rx_log.len() + rx.packets.len() + walk_most(w.d, rx.end, w.keys),
+        kp1 == kp || (rx.end < w.d.len() && seals_none(kp, kp1) && kp_grown(kp, kp1) && (kp is None ==> kp1 is None)
+            && (w.keys[2] is None ==> kp1 == kp)),
+{
+    let len = w.d.len() as usize;
+    lemma_taken_more(c, m, w.path, len, rx.packets, rx.error, w.now, w.rand, true);
+    crate::closing::lemma_passes_close_kept(w, m, rx.end, kp, f, c1, kp1, f1);
+    if pass_due(w, m, rx.end, kp, f) {
+        lemma_passes_fails(w, m, rx.end, kp, f, c1, kp1, f1);
+    } else {
+        lemma_passes_ended(w, m, rx.end, kp, f, c1, kp1, f1);
+    }
 }
 
 /// What each part of a receive spends, if it fed `d` again (`refed`) or not.
@@ -678,11 +830,15 @@ proof fn lemma_pipe_live(o: SpecQuicServer, d: Seq<u8>, path: PathId, now: u64, 
         o.v_conn_spec().v_live(PacketKind::OneRtt) ==> s1.v_conn_spec().v_live(PacketKind::OneRtt),
 {
     let c = o.h3s.conn;
-    let rx = rx_of_kp(c, o.keys, o.kp, o.failed_lh, qs_nn(o), d, now).0;
-    let c1 = crate::api_spec::qs_drops::lemma_pass_mid(o, d, path, now, rand, s1);
-    crate::qsg::pipe::lemma_kept_g_elim(c1, c, quic::crypto_count::plains_crypto(rx.packets));
+    let x = rx_of_kp(c, o.keys, o.kp, o.failed_lh, qs_nn(o), d, now);
+    let rx = x.0;
+    let w = pass_cx(c, o.keys, qs_nn(o), d, path, now, rand);
+    let (m, c1) = crate::closing::lemma_pipe_states(o.h3s, o.keys, o.kp, o.failed_lh, qs_nn(o), d, path, now, rand, s1.h3s, s1.kp, s1.failed_lh);
+    lemma_pass_moved(c, m, path, d.len() as usize, rx.packets, rx.error, now, rand, true);
+    lemma_passes_moved(c, w, m, rx.end, x.1, x.2, c1, s1.kp, s1.failed_lh);
+    quic::api_spec::conn_vocab::unfold::lemma_unfold_v_live(c, PacketKind::OneRtt);
+    quic::api_spec::conn_vocab::unfold::lemma_unfold_v_live(c1, PacketKind::OneRtt);
     if rx.reset_tail is Some {
-        quic::api_spec::conn_vocab::unfold::lemma_unfold_v_live(c1, PacketKind::OneRtt);
         quic::api_spec::conn_vocab::unfold::lemma_unfold_v_live(s1.h3s.conn, PacketKind::OneRtt);
     }
 }
@@ -942,44 +1098,56 @@ pub proof fn lemma_other_spent(old: SpecQuicServer, new: SpecQuicServer)
     }
 }
 
-/// The packets that the first datagram brought the connection.
-proof fn lemma_accept_took(d: Seq<u8>, path: PathId, now: u64, rand: Seq<u8>, tp: TransportParams, k: Seq<Option<SpecKeyPair>>, c: SpecConn)
-    requires
-        quic::api_spec::pipe_step::accept_datagram_step(d, path, now, rand, tp, k, Some(c)),
-    ensures
-        c.rx_log.len() <= quic::protect::rfc_open_datagram(d, rx_keys(k, false), seq![None, None, None]).packets.len(),
-{
-    hide(quic::protect::rfc_open_datagram);
-    reveal(quic::api_spec::pipe_step::accept_datagram_step);
-    let c0 = choose|c0: SpecConn| #[trigger] quic::api_spec::pipe_step::accept_mid(d, path, now, rand, tp, k, c0, c);
-    let rx = quic::protect::rfc_open_datagram(d, rx_keys(k, false), seq![None, None, None]);
-    assert(c0.rx_log.len() == 0);
-    lemma_taken_few(c0, c, path, d.len() as usize, rx.packets, rx.error, now, rand);
-}
-
-/// And those of it that failed.
+/// The first walk over the accepting datagram, up to the first packet in error: each packet once.
 proof fn lemma_accept_walk(d: Seq<u8>, ks: Seq<Option<SpecKeyPair>>, largest: Seq<Option<u64>>, nn: SpecKeyPair)
     ensures
-        rfc_open_datagram_kp(d, ks, None, 0, largest, nn, 0, 0).2 + quic::protect::rfc_open_datagram(d, ks, largest).packets.len() <= pkts_from(d, 0),
+        d.len() <= MAX_UDP_PAYLOAD ==> rfc_open_datagram_kp(d, ks, None, 0, largest, nn, 0, 0).2
+            + quic::protect::rfc_open_datagram(d, ks, largest).packets.len() + walk_most(d, quic::protect::rfc_open_datagram(d, ks, largest).end, ks)
+            <= walk_most(d, 0, ks),
 {
     hide(rfc_open_datagram_kp);
     if d.len() <= MAX_UDP_PAYLOAD {
         lemma_open_datagram_kp_none(d, ks, 0, largest, nn, 0, 0);
     }
     lemma_dgram_fails(d, ks, None, 0, largest, nn, 0, 0);
-    lemma_shorts_few(d, 0);
 }
 
+/// The packets that the first datagram brought the connection, and those of it that failed: each once, over all the passes.
 #[verifier::spinoff_prover]
-proof fn lemma_accept_count(d: Seq<u8>, k: Seq<Option<SpecKeyPair>>)
+proof fn lemma_accept_took(d: Seq<u8>, path: PathId, now: u64, rand: Seq<u8>, tp: TransportParams, k: Seq<Option<SpecKeyPair>>, c: SpecConn, f: nat)
     requires
+        quic::api_spec::pipe_step::accept_counted(d, path, now, rand, tp, k, c, f),
+        quic::api_spec::pipe_step::accept_datagram_step(d, path, now, rand, tp, k, Some(c)),
         k.len() == 3,
     ensures
-        accept_failed(d, k) + quic::protect::rfc_open_datagram(d, rx_keys(k, false), seq![None, None, None]).packets.len() <= pkts_from(d, 0),
+        f + c.rx_log.len() <= pkts_from(d, 0),
 {
-    hide(rfc_open_datagram_kp);
-    lemma_accept_walk(d, rx_keys(k, false), seq![None, None, None], k[0]->Some_0);
+    reveal(quic::api_spec::pipe_step::accept_counted);
+    let c0 = choose|c0: SpecConn| #[trigger] quic::api_spec::pipe_step::accept_mid(d, path, now, rand, tp, k, c0, c, f);
+    let gk = rx_keys(k, false);
+    let rx = quic::protect::rfc_open_datagram(d, gk, seq![None, None, None]);
+    let (m, kp, nn) = choose|m: SpecConn, kp: Option<SpecKeyPhase>, nn: SpecKeyPair| conn_step_on_datagram(c0, m, path, d.len() as usize,
+        rx.packets, rx.error, now, rand) && conn_inv(m) && #[trigger] passes(accept_cx(d, path, now, rand, k, nn), m, rx.end, None,
+        accept_failed(d, k), c, kp, f);
+    assert(c0.rx_log.len() == 0);
+    assert(conn_step_pass(c0, m, path, d.len() as usize, rx.packets, rx.error, now, rand, true)) by {
+        reveal(conn_step_on_datagram);
+    }
+    lemma_taken_more(c0, m, path, d.len() as usize, rx.packets, rx.error, now, rand, true);
+    // a datagram too long for a UDP payload makes no connection
+    assert(d.len() <= MAX_UDP_PAYLOAD) by {
+        crate::cids::lemma_accept_by(d, path, now, rand, tp, k, c);
+    }
+    let w = accept_cx(d, path, now, rand, k, nn);
+    assert(gk.len() == 3);
+    quic::api_spec::passes::lemma_first_none(d, gk, seq![None, None, None]);
+    lemma_passes_fails(w, m, rx.end, None, accept_failed(d, k), c, kp, f);
+    lemma_accept_walk(d, gk, seq![None, None, None], k[0]->Some_0);
     reveal(accept_failed);
+    lemma_shorts_few(d, 0);
+    assert(walk_most(d, 0, gk) <= pkts_from(d, 0)) by {
+        reveal(walk_most);
+    }
 }
 
 /// A connection just accepted.
@@ -995,8 +1163,8 @@ pub proof fn lemma_accept_spent(d: Seq<u8>, path: PathId, now: u64, r: SpecRand,
     let (k, c, s1, s2) = choose|k: Seq<Option<SpecKeyPair>>, c: SpecConn, s1: SpecQuicServer, s2: SpecQuicServer|
         #[trigger] accept_mid_kp(d, path, now, r, tp, q, ev, k, c, s1, s2);
     reveal(accept_mid_kp);
-    lemma_accept_took(d, path, now, r.conn, tp, k, c);
-    lemma_accept_count(d, k);
+    assert(accept_datagram_step(d, path, now, r.conn, tp, k, Some(c)) && k.len() == 3);
+    lemma_accept_took(d, path, now, r.conn, tp, k, c, s1.failed_lh);
     assert(got_pkts(s1.log).len() == c.rx_log.len()) by {
         reveal(crate::api_spec::qs_taken::born_logged);
         reveal(crate::api_spec::qs_link::pkts_told);

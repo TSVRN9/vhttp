@@ -19,7 +19,21 @@ use quic::api_spec::conn_vocab::*;
 #[cfg(verus_keep_ghost)]
 use quic::api_spec::conn_vocab::unfold::*;
 #[cfg(verus_keep_ghost)]
-use quic::api_spec::conn_events::lemma_events_on_datagram;
+use quic::api_spec::conn_events::{lemma_events_on_datagram, lemma_events_on_pass};
+#[cfg(verus_keep_ghost)]
+use quic::api_spec::passes::{lemma_first_pass, lemma_open_next, open_next_kp, pass_at, pass_due, passes, PassCx};
+#[cfg(verus_keep_ghost)]
+use quic::api_spec::passes_flat::{all_bad, all_from};
+#[cfg(verus_keep_ghost)]
+use quic::api_spec::open_kinds::lemma_next_kinds;
+#[cfg(verus_keep_ghost)]
+use quic::api_spec::passes::first_ok;
+#[cfg(verus_keep_ghost)]
+use quic::protect::SpecRx;
+#[cfg(verus_keep_ghost)]
+use quic::api_spec::p4d_pipe::rfc_unprotect_kp;
+#[cfg(verus_keep_ghost)]
+use quic::crypto_count::plains_load;
 #[cfg(verus_keep_ghost)]
 use quic::api_spec::pipe_step::*;
 #[cfg(verus_keep_ghost)]
@@ -153,8 +167,186 @@ pub proof fn lemma_quiet_moved(c: SpecConn, o: SpecConn, packets: Seq<SpecPlain>
     }
 }
 
-/// `pipeline::receive`'s step with the key phase: the positions grow by at most `dgram_g(d)`, the events' load by at
-/// most `d`'s bytes.
+/// What holds from `c0` to `x` while the datagram's passes have handed on `g` bytes.
+pub open spec fn grown_from(x: SpecConn, c0: SpecConn, g: nat, keys: Seq<Option<SpecKeyPair>>) -> bool {
+    &&& x.v_crypto_kept_g(c0, g)
+    &&& tp_base(x, c0)
+    &&& done_kept(x, c0)
+    &&& keys[1] is None ==> quiet_kept(x, c0) && hs_none_kept(x, c0)
+    &&& ev_load(x) <= ev_load(c0) + g
+    &&& x.v_client_scid_spec() == c0.v_client_scid_spec()
+}
+
+/// One pass, the first or a further one.
+#[verifier::spinoff_prover]
+pub proof fn lemma_pass_grown(a: SpecConn, b: SpecConn, path: PathId, len: usize, ps: Seq<SpecPlain>, e: Option<(u64, SpecPlain)>, now: u64, rand: Seq<u8>,
+    first: bool, keys: Seq<Option<SpecKeyPair>>)
+    requires
+        conn_step_pass(a, b, path, len, ps, e, now, rand, first),
+        kinds_keyed(ps, keys),
+    ensures
+        grown_from(b, a, quic::crypto_count::plains_crypto(ps), keys) || ev_load(b) > ev_load(a) + quic::crypto_count::plains_crypto(ps),
+        b.v_crypto_kept_g(a, quic::crypto_count::plains_crypto(ps)),
+        tp_base(b, a),
+        done_kept(b, a),
+        keys[1] is None ==> quiet_kept(b, a) && hs_none_kept(b, a),
+        ev_load(b) <= ev_load(a) + quic::h3_server_api::h3s_events_load(Seq::empty()) + plains_load(ps),
+        b.v_client_scid_spec() == a.v_client_scid_spec(),
+{
+    lemma_unfold_v_client_scid_spec(a);
+    lemma_unfold_v_client_scid_spec(b);
+    lemma_events_on_pass(a, b, path, len, ps, e, now, rand, first);
+    lemma_tp_kept_of(b, a);
+    lemma_unfold_v_live(b, PacketKind::OneRtt);
+    lemma_unfold_v_live(a, PacketKind::OneRtt);
+    lemma_quiet_moved(b, a, ps, keys);
+}
+
+/// What the passes from `off` on leave: the bytes handed on reach no further than the datagram, and by packets all in error not at all.
+#[verifier::spinoff_prover]
+pub proof fn lemma_passes_grown(c0: SpecConn, w: PassCx, m: SpecConn, off: nat, kp: Option<SpecKeyPhase>, f: nat, n: SpecConn, kp1: Option<SpecKeyPhase>,
+    f1: nat, g: nat)
+    requires
+        passes(w, m, off, kp, f, n, kp1, f1),
+        grown_from(m, c0, g, w.keys),
+        off < w.d.len() ==> w.d.len() <= MAX_UDP_PAYLOAD,
+        w.keys.len() == 3,
+        w.largest.len() == 3,
+    ensures
+        grown_from(n, c0, (g + if off < w.d.len() { w.d.len() - off } else { 0int }) as nat, w.keys),
+        all_bad(all_from(w, off, kp, f)) ==> grown_from(n, c0, g, w.keys),
+    decreases w.d.len() - off,
+{
+    hide(conn_step_pass);
+    hide(conn_inv);
+    hide(rfc_unprotect_kp);
+    let top = (g + if off < w.d.len() { w.d.len() - off } else { 0int }) as nat;
+    if !pass_due(w, m, off, kp, f) {
+        lemma_grown_more(m, c0, g, top, w.keys);
+    } else {
+        lemma_open_next(w, off, kp, f);
+        let r = open_next_kp(w, off, kp, f);
+        let here = all_from(w, off, kp, f);
+        let rest = all_from(w, r.4, r.2, r.3);
+        if r.0.len() == 0 && r.1 is None {
+            assert(here =~= rest);
+            lemma_passes_grown(c0, w, m, r.4, r.2, r.3, n, kp1, f1, g);
+            lemma_grown_more(n, c0, (g + if r.4 < w.d.len() { w.d.len() - r.4 } else { 0int }) as nat, top, w.keys);
+        } else {
+            let b = choose|b: SpecConn| #[trigger] pass_at(w, m, off, kp, f, b) && passes(w, b, r.4, r.2, r.3, n, kp1, f1);
+            lemma_next_kinds(w, off, kp, f);
+            let c = quic::crypto_count::plains_crypto(r.0);
+            lemma_pass_grown(m, b, w.path, w.d.len() as usize, r.0, r.1, w.now, w.rand, false, w.keys);
+            lemma_grown_step(c0, m, b, g, c, plains_load(r.0), (r.4 - off) as nat, w.keys);
+            let g2 = (g + (r.4 - off)) as nat;
+            if r.0.len() == 0 {
+                assert(r.0 =~= Seq::<SpecPlain>::empty());
+                assert(c == 0 && plains_load(r.0) == 0);
+                lemma_grown_step(c0, m, b, g, 0, 0, 0, w.keys);
+            }
+            lemma_passes_grown(c0, w, b, r.4, r.2, r.3, n, kp1, f1, g2);
+            lemma_grown_more(n, c0, (g2 + if r.4 < w.d.len() { w.d.len() - r.4 } else { 0int }) as nat, top, w.keys);
+            if all_bad(here) {
+                if r.0.len() > 0 {
+                    assert(here[0] == (r.0[0], false));
+                }
+                assert(r.0.len() == 0);
+                assert(here.drop_first() =~= rest);
+                assert forall|i: int| 0 <= i < rest.len() implies (#[trigger] rest[i]).1 by {
+                    assert(rest[i] == here[i + 1]);
+                }
+                lemma_passes_grown(c0, w, b, r.4, r.2, r.3, n, kp1, f1, g);
+            }
+        }
+    }
+}
+
+proof fn lemma_grown_more(x: SpecConn, c0: SpecConn, g: nat, h: nat, keys: Seq<Option<SpecKeyPair>>)
+    requires
+        grown_from(x, c0, g, keys),
+        g <= h,
+    ensures
+        grown_from(x, c0, h, keys),
+{
+    lemma_kept_g_mono(x, c0, g, h);
+}
+
+/// A step of at most `c` CRYPTO bytes and `l` of events' load, both within `n`.
+#[verifier::spinoff_prover]
+proof fn lemma_grown_step(c0: SpecConn, a: SpecConn, b: SpecConn, g: nat, c: nat, l: nat, n: nat, keys: Seq<Option<SpecKeyPair>>)
+    requires
+        grown_from(a, c0, g, keys),
+        b.v_crypto_kept_g(a, c),
+        tp_base(b, a),
+        done_kept(b, a),
+        keys[1] is None ==> quiet_kept(b, a) && hs_none_kept(b, a),
+        ev_load(b) <= ev_load(a) + l,
+        b.v_client_scid_spec() == a.v_client_scid_spec(),
+        c <= n,
+        l <= n,
+    ensures
+        grown_from(b, c0, (g + n) as nat, keys),
+{
+    crate::qsg::accept::lemma_kept_g_add(b, a, c0, g, c);
+    lemma_kept_g_mono(b, c0, g + c, g + n);
+}
+
+/// The first pass and those behind it: the positions grow by at most `dgram_g(d)`, the events' load by at most `d`'s bytes.
+#[verifier::spinoff_prover]
+pub proof fn lemma_pipe_grown(w: PassCx, c0: SpecConn, rx: SpecRx, kp: Option<SpecKeyPhase>, f: nat, c2: SpecConn, kp1: Option<SpecKeyPhase>, f1: nat)
+    requires
+        pipe_receive_rx(w, c0, rx, kp, f, c2, kp1, f1),
+        first_ok(w.d, rx),
+        kinds_keyed(rx.packets, w.keys),
+        w.keys.len() == 3,
+        w.largest.len() == 3,
+    ensures
+        c2.v_crypto_kept_g(c0, dgram_g(w.d)),
+        tp_base(c2, c0),
+        done_kept(c2, c0),
+        // RFC 9001 §4.9.1: without Handshake keys, no Handshake packet is processed.
+        w.keys[1] is None ==> quiet_kept(c2, c0) && hs_none_kept(c2, c0),
+        ev_load(c2) <= ev_load(c0) + w.d.len(),
+        c2.v_client_scid_spec() == c0.v_client_scid_spec(),
+        // by packets none of which opened whole, the handshake got no byte
+        rx.packets.len() == 0 && all_bad(all_from(w, rx.end, kp, f)) ==> c2.v_crypto_kept_g(c0, 0),
+{
+    hide(conn_step_pass);
+    hide(rfc_unprotect_kp);
+    let (d, len, ks) = (w.d, w.d.len() as usize, w.keys);
+    let (m, c1) = choose|m: SpecConn, c1: SpecConn| #[trigger] pipe_mid(w, c0, rx, kp, f, m, c1, c2, kp1, f1);
+    let p = quic::crypto_count::plains_crypto(rx.packets);
+    assert(conn_step_pass(c0, m, w.path, len, rx.packets, rx.error, w.now, w.rand, true)) by {
+        reveal(conn_step_pass);
+    }
+    lemma_pass_grown(c0, m, w.path, len, rx.packets, rx.error, w.now, w.rand, true, ks);
+    let g = if rx.end < d.len() { rx.end } else { dgram_g(d) };
+    lemma_kept_g_mono(m, c0, p, g);
+    assert(grown_from(m, c0, g, ks));
+    lemma_passes_grown(c0, w, m, rx.end, kp, f, c1, kp1, f1, g);
+    let none = rx.packets.len() == 0 && all_bad(all_from(w, rx.end, kp, f));
+    if none {
+        assert(rx.packets =~= Seq::<SpecPlain>::empty());
+        assert(p == 0 && plains_load(rx.packets) == 0);
+        lemma_passes_grown(c0, w, m, rx.end, kp, f, c1, kp1, f1, 0);
+    }
+    if rx.reset_tail is Some {
+        lemma_tp_kept_of(c2, c1);
+        lemma_kept_g_then(c2, c1, c0, dgram_g(d));
+        if none {
+            lemma_kept_g_then(c2, c1, c0, 0);
+        }
+        lemma_unfold_v_crypto_kept(c2, c1);
+        lemma_none_kept(c2, c1);
+        lemma_unfold_v_events_spec(c1);
+        lemma_unfold_v_events_spec(c2);
+        lemma_unfold_v_client_scid_spec(c2);
+        lemma_unfold_v_client_scid_spec(c1);
+    }
+}
+
+/// `pipeline::receive`'s step with the key phase.
+#[verifier::spinoff_prover]
 pub proof fn lemma_pipe_step(
     c0: SpecConn,
     keys: Seq<Option<SpecKeyPair>>,
@@ -166,41 +358,30 @@ pub proof fn lemma_pipe_step(
     now: u64,
     rand: Seq<u8>,
     c2: SpecConn,
+    kp1: Option<SpecKeyPhase>,
+    f1: nat,
 )
     requires
-        pipe_receive_rx(c0, rx_of_kp(c0, keys, kp, f, nn, d, now).0, d, path, now, rand, c2),
+        pipe_receive_rx(pass_cx(c0, keys, nn, d, path, now, rand), c0, rx_of_kp(c0, keys, kp, f, nn, d, now).0, rx_of_kp(c0, keys, kp, f, nn, d, now).1,
+            rx_of_kp(c0, keys, kp, f, nn, d, now).2, c2, kp1, f1),
+        keys.len() == 3,
     ensures
         c2.v_crypto_kept_g(c0, dgram_g(d)),
         tp_base(c2, c0),
         done_kept(c2, c0),
-        // RFC 9001 §4.9.1: without Handshake keys, no Handshake packet is processed.
-        keys.len() == 3 && keys[1] is None ==> quiet_kept(c2, c0) && hs_none_kept(c2, c0),
+        keys[1] is None ==> quiet_kept(c2, c0) && hs_none_kept(c2, c0),
         ev_load(c2) <= ev_load(c0) + d.len(),
         c2.v_client_scid_spec() == c0.v_client_scid_spec(),
+        rx_of_kp(c0, keys, kp, f, nn, d, now).0.packets.len() == 0 && all_bad(all_from(pass_cx(c0, keys, nn, d, path, now, rand),
+            rx_of_kp(c0, keys, kp, f, nn, d, now).0.end, rx_of_kp(c0, keys, kp, f, nn, d, now).1, rx_of_kp(c0, keys, kp, f, nn, d, now).2))
+            ==> c2.v_crypto_kept_g(c0, 0),
 {
     hide(rfc_open_datagram_kp);
-    lemma_unfold_v_client_scid_spec(c2);
-    lemma_unfold_v_client_scid_spec(c0);
-    let ks = rx_keys(keys, quic::api_spec::pipe_step::opens_1rtt(c0));
-    let rx = rx_of_kp(c0, keys, kp, f, nn, d, now).0;
-    let c1 = choose|c1: SpecConn| #[trigger] pipe_mid(c0, rx, d, path, now, rand, c1, c2);
-    lemma_open_datagram_kp_crypto(d, ks, kp, f, largest3(c0), nn, now, c0.v_pto_spec());
-    lemma_open_datagram_kp_load(d, ks, kp, f, largest3(c0), nn, now, c0.v_pto_spec());
-    lemma_events_on_datagram(c0, c1, path, d.len() as usize, rx.packets, rx.error, now, rand);
-    lemma_kept_g_mono(c1, c0, quic::crypto_count::plains_crypto(rx.packets), dgram_g(d));
-    lemma_tp_kept_of(c1, c0);
-    lemma_open_datagram_kp_kinds(d, ks, kp, f, largest3(c0), nn, now, c0.v_pto_spec());
-    lemma_unfold_v_live(c1, PacketKind::OneRtt);
-    lemma_unfold_v_live(c0, PacketKind::OneRtt);
-    lemma_quiet_moved(c1, c0, rx.packets, ks);
-    if rx.reset_tail is Some {
-        lemma_tp_kept_of(c2, c1);
-        lemma_kept_g_then(c2, c1, c0, dgram_g(d));
-        lemma_unfold_v_crypto_kept(c2, c1);
-        lemma_none_kept(c2, c1);
-        lemma_unfold_v_events_spec(c1);
-        lemma_unfold_v_events_spec(c2);
-    }
+    let o = rx_of_kp(c0, keys, kp, f, nn, d, now);
+    let w = pass_cx(c0, keys, nn, d, path, now, rand);
+    lemma_first_pass(w, kp, f);
+    lemma_open_datagram_kp_kinds(d, w.keys, kp, f, largest3(c0), nn, now, c0.v_pto_spec());
+    lemma_pipe_grown(w, c0, o.0, o.1, o.2, c2, kp1, f1);
 }
 
 /// `pipeline::refeed_one_rtt`'s step with the key phase: as `lemma_pipe_step`.

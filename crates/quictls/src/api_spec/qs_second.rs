@@ -428,8 +428,12 @@ proof fn lemma_pass_fed(old: SpecQuicServer, d: Seq<u8>, path: PathId, now: u64,
 {
     let (a, b) = (old.h3s.conn, s1.h3s.conn);
     reveal(quic::api_spec::p4d_pipe::h3s_step_receive_kp);
-    let rx = rx_of_kp(a, old.keys, old.kp, old.failed_lh, qs_nn(old), d, now).0;
-    lemma_fed_pipe(a, rx, d, path, now, rand, b);
+    let r = rx_of_kp(a, old.keys, old.kp, old.failed_lh, qs_nn(old), d, now);
+    let w = quic::api_spec::pipe_step::pass_cx(a, old.keys, qs_nn(old), d, path, now, rand);
+    assert(w.d.len() <= usize::MAX) by {
+        reveal(quic::api_spec::p4d_pipe::h3s_step_receive_kp);
+    }
+    lemma_fed_pipe(w, a, r.0, r.1, r.2, b, s1.kp, s1.failed_lh);
 }
 
 /// The second pass, seen from the end.

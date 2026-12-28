@@ -64,11 +64,20 @@ use quic::tp::TransportParams;
 use tls::flight::Level;
 
 #[cfg(verus_keep_ghost)]
-use quic::api_spec::pipe_step::accept_mid as accept_mid_conn;
-#[cfg(verus_keep_ghost)]
 use quic::header::rfc_long_header;
 #[allow(unused_imports)]
 use quic::header::{LongType, SpecHeader};
+#[cfg(verus_keep_ghost)]
+use crate::cids::{lemma_accept_by, lemma_accept_moved};
+#[cfg(verus_keep_ghost)]
+use quic::api_spec::pipe_step::pass_cx;
+#[cfg(verus_keep_ghost)]
+use quic::api_spec::passes::{lemma_pass_moved, lemma_passes_moved};
+#[cfg(verus_keep_ghost)]
+use quic::api_spec::conn_vocab::unfold::lemma_unfold_v_out_log;
+
+#[cfg(verus_keep_ghost)]
+use quic::api_spec::passes::passes;
 
 verus! {
 
@@ -103,6 +112,26 @@ proof fn lemma_sent_refeed(o: SpecQuicServer, d: Seq<u8>, path: PathId, now: u64
     reveal(h3s_step_refeed_kp);
 }
 
+/// The pipeline's steps over a datagram send nothing.
+#[verifier::spinoff_prover]
+proof fn lemma_sent_pass(old: SpecQuicServer, d: Seq<u8>, path: PathId, now: u64, rand: Seq<u8>, s1: SpecQuicServer)
+    requires
+        h3s_step_receive_kp(old.h3s, old.keys, old.kp, old.failed_lh, qs_nn(old), d, path, now, rand, s1.h3s, s1.kp, s1.failed_lh),
+    ensures
+        sent_none(old, s1),
+{
+    reveal(h3s_step_receive_kp);
+    let c0 = old.h3s.conn;
+    let x = rx_of_kp(c0, old.keys, old.kp, old.failed_lh, qs_nn(old), d, now);
+    let w = pass_cx(c0, old.keys, qs_nn(old), d, path, now, rand);
+    let (m, c1) = choose|m: SpecConn, c1: SpecConn| #[trigger] pipe_mid(w, c0, x.0, x.1, x.2, m, c1, s1.h3s.conn, s1.kp, s1.failed_lh);
+    lemma_pass_moved(c0, m, path, d.len() as usize, x.0.packets, x.0.error, now, rand, true);
+    lemma_passes_moved(c0, w, m, x.0.end, x.1, x.2, c1, s1.kp, s1.failed_lh);
+    lemma_unfold_v_out_log(c0);
+    lemma_unfold_v_out_log(c1);
+    lemma_unfold_v_out_log(s1.h3s.conn);
+}
+
 #[verifier::spinoff_prover]
 pub proof fn lemma_sent_receive(old: SpecQuicServer, d: Seq<u8>, path: PathId, now: u64, r: SpecRand, new: SpecQuicServer, ev: Seq<AppEvent>)
     requires
@@ -113,9 +142,7 @@ pub proof fn lemma_sent_receive(old: SpecQuicServer, d: Seq<u8>, path: PathId, n
     reveal(receive_step);
     let (s1, s2, s2b, s3, s3c) = choose|s1: SpecQuicServer, s2: SpecQuicServer, s2b: SpecQuicServer, s3: SpecQuicServer,
         s3c: SpecQuicServer| #[trigger] receive_mid_kp(old, d, path, now, r, new, ev, s1, s2, s2b, s3, s3c);
-    assert(sent_none(old, s1)) by {
-        reveal(h3s_step_receive_kp);
-    }
+    lemma_sent_pass(old, d, path, now, r.conn, s1);
     if !old.v_conn_spec().v_live(PacketKind::OneRtt) && s2.v_conn_spec().v_live(PacketKind::OneRtt) {
         lemma_sent_refeed(s2, d, path, now, r.refeed, s2b);
     }
@@ -247,6 +274,31 @@ pub proof fn lemma_first_packet(d: Seq<u8>, path: PathId, now: u64, r: SpecRand,
 }
 
 /// `lemma_first_packet` from the connection's own step (split for the rlimit).
+/// The connection the datagram made, for its first packet or the header of its first error.
+#[verifier::spinoff_prover]
+proof fn lemma_first_made(d: Seq<u8>, path: PathId, now: u64, rand: Seq<u8>, tp: TransportParams, c: SpecConn) -> (c0: SpecConn)
+    requires
+        accept_datagram_step(d, path, now, rand, tp, accept_keys(d), Some(c)),
+    ensures
+        ({
+            let rx = crate::cids::accept_rx(d, accept_keys(d));
+            let p = if rx.packets.len() > 0 { rx.packets[0] } else { rx.error->Some_0.1 };
+            &&& d.len() <= quic::aead::MAX_UDP_PAYLOAD
+            &&& rx.packets.len() > 0 || rx.error is Some
+            &&& rfc_long_header(d) matches Some(SpecHeader::Long { ty: LongType::Initial, dcid, .. }) && dcid == p.dcid
+            &&& conn_step_accept(p, d.len() as usize, path, now, rand, tp, Some(c0))
+        }),
+{
+    hide(conn_step_accept);
+    hide(quic::protect::rfc_open_datagram);
+    hide(conn_step_on_datagram);
+    hide(passes);
+    hide(conn_inv);
+    let y = lemma_accept_by(d, path, now, rand, tp, accept_keys(d), c);
+    reveal(accept_datagram_step);
+    y.c0
+}
+
 #[verifier::spinoff_prover]
 proof fn lemma_first_accepted(d: Seq<u8>, path: PathId, now: u64, rand: Seq<u8>, tp: TransportParams, c: SpecConn) -> (x: (SpecPlain, nat,
     Option<u64>))
@@ -257,8 +309,9 @@ proof fn lemma_first_accepted(d: Seq<u8>, path: PathId, now: u64, rand: Seq<u8>,
 {
     hide(conn_step_accept);
     hide(quic::protect::rfc_unprotect);
-    reveal(accept_datagram_step);
-    let c0 = choose|c0: SpecConn| #[trigger] accept_mid_conn(d, path, now, rand, tp, accept_keys(d), c0, c);
+    hide(quic::protect::rfc_open_datagram);
+    let c0 = lemma_first_made(d, path, now, rand, tp, c);
+    reveal(quic::protect::rfc_open_datagram);
     let ks = quic::pipeline::rx_keys(accept_keys(d), false);
     let lg = seq![None, None, None];
     let rx = quic::protect::open_from(d, 0, ks, lg);
@@ -284,6 +337,7 @@ proof fn lemma_first_initial(p: SpecPlain, n: usize, path: PathId, now: u64, ran
 }
 
 /// Where the first packet of `open_from`, or if it opens none its error, begins.
+#[verifier::spinoff_prover]
 proof fn lemma_first_of(d: Seq<u8>, off: nat, ks: Seq<Option<SpecKeyPair>>, lg: Seq<Option<u64>>) -> (o: nat)
     requires
         ({
@@ -314,8 +368,8 @@ proof fn lemma_first_of(d: Seq<u8>, off: nat, ks: Seq<Option<SpecKeyPair>>, lg: 
         },
         Err(e) => {
             let n = quic::protect::front_len(d.skip(off as int));
-            let r = quic::protect::open_from(d, off + n, ks, lg);
-            if n == 0 || off + n > d.len() || r.0.len() == 0 && r.1 is None {
+            // an error to the datagram's own connection ID ends the walk; another's is stepped over (RFC 9000 §12.2)
+            if n == 0 || off + n > d.len() || quic::walk_own::first_id(d, e.1.dcid) {
                 off
             } else {
                 lemma_first_of(d, off + n, ks, lg)
@@ -332,7 +386,10 @@ proof fn lemma_accept_mids(d: Seq<u8>, path: PathId, now: u64, r: SpecRand, tp: 
     ensures
         q.h3s.conn.v_out_log() == Seq::<SpecOutDatagram>::empty(),
 {
+    let x = lemma_accept_by(d, path, now, r.conn, tp, k, c);
+    lemma_accept_moved(d, path, now, r.conn, tp, k, c, x);
     reveal(accept_datagram_step);
+    lemma_unfold_v_out_log(x.c0);
     lemma_sent_settle(s2, q, Seq::empty(), ev);
 }
 

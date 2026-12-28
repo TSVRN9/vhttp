@@ -50,6 +50,20 @@ use quic::h3_server_api::SendError;
 use quic::h3s_event::AppEvent;
 #[allow(unused_imports)]
 use h3::message::SpecResponse;
+#[cfg(verus_keep_ghost)]
+use quic::api_spec::passes::{lemma_passes_keep, open_next_kp, pass_at, passes, PassCx};
+#[cfg(verus_keep_ghost)]
+use quic::api_spec::pipe_step::pass_cx;
+#[cfg(verus_keep_ghost)]
+use quic::api_spec::pipe_step::accept_cx;
+#[cfg(verus_keep_ghost)]
+use quic::api_spec::p4d_pipe::accept_failed;
+#[cfg(verus_keep_ghost)]
+use quic::api_spec::conn_step::conn_step_pass;
+#[cfg(verus_keep_ghost)]
+use crate::cids::{accept_rx, lemma_accept_by};
+#[cfg(verus_keep_ghost)]
+use quic::api_spec::p4d::SpecKeyPhase;
 
 verus! {
 
@@ -194,8 +208,10 @@ pub proof fn lemma_paths_accept(d: Seq<u8>, path: PathId, now: u64, r: SpecRand,
     let (k, c, s1, s2) = choose|k: Seq<Option<SpecKeyPair>>, c: SpecConn, s1: SpecQuicServer, s2: SpecQuicServer|
         #[trigger] crate::api_spec::qs_kp::accept_mid_kp(d, path, now, r, tp, q, ev, k, c, s1, s2);
     reveal(crate::api_spec::qs_kp::accept_mid_kp);
+    let x = lemma_accept_by(d, path, now, r.conn, tp, k, c);
+    let c0 = x.c0;
     reveal(accept_datagram_step);
-    let c0 = choose|c0: SpecConn| #[trigger] quic::api_spec::pipe_step::accept_mid(d, path, now, r.conn, tp, k, c0, c);
+    lemma_passes_within(c0, accept_cx(d, path, now, r.conn, k, x.nn), x.m, accept_rx(d, k).end, None, accept_failed(d, k), c, x.kp, x.f);
     assert(v_fed_kept(s2.h3s.conn, s1.h3s.conn));
     lemma_settle_paths(s2, q, Seq::empty(), ev);
     lemma_conn_paths(q.h3s.conn);
@@ -216,6 +232,28 @@ pub proof fn lemma_paths_accept(d: Seq<u8>, path: PathId, now: u64, r: SpecRand,
     assert(conn_paths(q.v_conn_spec()) =~= set![path]);
 }
 
+/// The passes over the packets behind the first in error add no path but the datagram's.
+proof fn lemma_passes_within(o: SpecConn, w: PassCx, m: SpecConn, off: nat, kp: Option<SpecKeyPhase>, f: nat, n: SpecConn, kp1: Option<SpecKeyPhase>, f1: nat)
+    requires
+        passes(w, m, off, kp, f, n, kp1, f1),
+        conn_paths_within(o, m, w.path),
+    ensures
+        conn_paths_within(o, n, w.path),
+{
+    let inv = |x: SpecConn| conn_paths_within(o, x, w.path);
+    assert forall|a: SpecConn, z: nat, k: Option<SpecKeyPhase>, g: nat, b: SpecConn| inv(a) && #[trigger] pass_at(w, a, z, k, g, b) implies inv(b) by {
+        let r = open_next_kp(w, z, k, g);
+        assert(conn_step_pass(a, b, w.path, w.d.len() as usize, r.0, r.1, w.now, w.rand, false));
+        assert forall|q: PathId| #[trigger] b.paths.paths.has(q) implies o.paths.paths.has(q) || q == w.path by {
+            assert(a.paths.paths.has(q) || q == w.path);
+        }
+        assert forall|q: PathId| #[trigger] o.paths.paths.has(q) implies b.paths.paths.has(q) by {
+            assert(a.paths.paths.has(q));
+        }
+    }
+    lemma_passes_keep(w, m, off, kp, f, n, kp1, f1, inv);
+}
+
 /// `receive`'s pipeline pass (`h3s_step_receive_kp`): at most its path more.
 proof fn lemma_paths_receive_pass(old: SpecQuicServer, d: Seq<u8>, path: PathId, now: u64, rand: Seq<u8>,
     s1: SpecQuicServer)
@@ -226,14 +264,16 @@ proof fn lemma_paths_receive_pass(old: SpecQuicServer, d: Seq<u8>, path: PathId,
         conn_paths_within(old.h3s.conn, s1.h3s.conn, path),
 {
     reveal(h3s_step_receive_kp);
-    let c1 = choose|c1: SpecConn| #[trigger] pipe_mid(old.h3s.conn, rx_of_kp(old.h3s.conn, old.keys, old.kp,
-        old.failed_lh, qs_nn(old), d, now).0, d, path, now, rand, c1, s1.h3s.conn);
-    assert forall|x: PathId| #[trigger] s1.h3s.conn.paths.paths.has(x) implies old.h3s.conn.paths.paths.has(x)
-        || x == path by {
-        assert(c1.paths.paths.has(x));
+    let c0 = old.h3s.conn;
+    let x = rx_of_kp(c0, old.keys, old.kp, old.failed_lh, qs_nn(old), d, now);
+    let w = pass_cx(c0, old.keys, qs_nn(old), d, path, now, rand);
+    let (m, c1) = choose|m: SpecConn, c1: SpecConn| #[trigger] pipe_mid(w, c0, x.0, x.1, x.2, m, c1, s1.h3s.conn, s1.kp, s1.failed_lh);
+    lemma_passes_within(c0, w, m, x.0.end, x.1, x.2, c1, s1.kp, s1.failed_lh);
+    assert forall|q: PathId| #[trigger] s1.h3s.conn.paths.paths.has(q) implies c0.paths.paths.has(q) || q == path by {
+        assert(c1.paths.paths.has(q));
     }
-    assert forall|x: PathId| #[trigger] old.h3s.conn.paths.paths.has(x) implies s1.h3s.conn.paths.paths.has(x) by {
-        assert(c1.paths.paths.has(x));
+    assert forall|q: PathId| #[trigger] c0.paths.paths.has(q) implies s1.h3s.conn.paths.paths.has(q) by {
+        assert(c1.paths.paths.has(q));
     }
 }
 

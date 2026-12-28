@@ -22,6 +22,8 @@ use quic::datagram::PathId;
 use quic::tp::{SpecTp, TransportParams};
 #[cfg(verus_keep_ghost)]
 use quic::tp::rfc_transport_params;
+#[cfg(verus_keep_ghost)]
+use crate::cids::{lemma_accept_by, lemma_accept_moved, lemma_accept_passed};
 
 verus! {
 
@@ -49,8 +51,11 @@ proof fn lemma_accept_ids(d: Seq<u8>, path: PathId, now: u64, rand: Seq<u8>, tp:
         c.cids.issued_g.len() > 0,
         c.hs.local_tp@.initial_source_connection_id == Some(c.cids.issued_g[0]),
 {
+    let x = lemma_accept_by(d, path, now, rand, tp, k, c);
+    lemma_accept_moved(d, path, now, rand, tp, k, c, x);
+    lemma_accept_passed(d, path, now, rand, tp, k, c, x);
     reveal(accept_datagram_step);
-    let c0 = choose|c0: SpecConn| #[trigger] quic::api_spec::pipe_step::accept_mid(d, path, now, rand, tp, k, c0, c);
+    let c0 = x.c0;
     assert(c.hs.local_tp == c0.hs.local_tp);
 }
 
@@ -91,8 +96,10 @@ proof fn lemma_accept_first(d: Seq<u8>, path: PathId, now: u64, rand: Seq<u8>, t
     ensures
         c.hs.local_tp@.initial_source_connection_id == Some(rand.subrange(0, 8)),
 {
+    let x = lemma_accept_by(d, path, now, rand, tp, k, c);
+    lemma_accept_moved(d, path, now, rand, tp, k, c, x);
     reveal(accept_datagram_step);
-    let c0 = choose|c0: SpecConn| #[trigger] quic::api_spec::pipe_step::accept_mid(d, path, now, rand, tp, k, c0, c);
+    let c0 = x.c0;
     assert(c.hs.local_tp == c0.hs.local_tp);
 }
 
