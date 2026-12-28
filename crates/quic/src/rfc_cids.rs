@@ -128,6 +128,27 @@ pub open spec fn none_evicted(q: PeerCids) -> bool {
     forall|s: u64| s >= q.largest_rpt_spec() ==> !#[trigger] q.evicted(s)
 }
 
+/// The NEW_CONNECTION_IDs `a` and `b` contradict each other (`contradicts`, of two frames).
+pub open spec fn clash(a: SpecFrame, b: SpecFrame) -> bool {
+    a matches SpecFrame::NewConnectionId { seq, cid, reset_token, .. } && b matches SpecFrame::NewConnectionId {
+        seq: s2,
+        cid: c2,
+        reset_token: t2,
+        ..
+    } && if s2 == seq {
+        c2 != cid || t2 != reset_token
+    } else {
+        c2 == cid || t2 == reset_token
+    }
+}
+
+/// A connection ID given and still active is contradicted by no later frame of `g`: that one ends the connection, and its packet is not recorded
+/// (`PeerCids::on_new_cid`). Nor does a frame give number 0, the handshake's, while that one is active.
+pub open spec fn frames_apart(g: Seq<SpecFrame>) -> bool {
+    &&& forall|i: int| 0 <= i < g.len() && ((#[trigger] g[i]) matches SpecFrame::NewConnectionId { seq, .. } && seq >= told_prior(g)) ==> g[i]->NewConnectionId_seq != 0
+    &&& forall|i: int, j: int| 0 <= i < j < g.len() && (g[i] matches SpecFrame::NewConnectionId { seq, .. } && seq >= told_prior(g)) ==> !#[trigger] clash(g[i], g[j])
+}
+
 /// `q` records what `g` gave.
 #[verifier::opaque]
 pub open spec fn peer_tied(cs: Seq<u8>, limit: u64, g: Seq<SpecFrame>, q: PeerCids) -> bool {
@@ -138,6 +159,135 @@ pub open spec fn peer_tied(cs: Seq<u8>, limit: u64, g: Seq<SpecFrame>, q: PeerCi
     &&& none_evicted(q)
     &&& forall|s: u64| s >= told_prior(g) ==> (#[trigger] q.received_cids().dom().contains(s) <==> given_seqs(g).contains(s))
     &&& forall|s: u64| #[trigger] q.received_cids().dom().contains(s) ==> gave(cs, g, s, q.received_cids()[s].0, tok_view(q.received_cids()[s].1))
+    &&& frames_apart(g)
+}
+
+/// The number, ID and token of an active frame are those of the entry of that number.
+proof fn lemma_entry_of(cs: Seq<u8>, limit: u64, g: Seq<SpecFrame>, q: PeerCids, i: int) -> (x: int)
+    requires
+        peer_tied(cs, limit, g, q),
+        0 <= i < g.len(),
+        g[i] matches SpecFrame::NewConnectionId { seq, .. } && seq >= told_prior(g),
+    ensures
+        0 <= x < q.entries().len(),
+        same_at(q.entries()[x], g[i]->NewConnectionId_seq, g[i]->NewConnectionId_cid, g[i]->reset_token),
+{
+    let s = g[i]->NewConnectionId_seq;
+    lemma_given_in(g, i);
+    reveal(peer_tied);
+    q.lemma_wf();
+    let e = q.entries();
+    assert(q.received_cids().dom().contains(s));
+    let x = choose|x: int| 0 <= x < e.len() && (#[trigger] e[x]).0 == s;
+    let m = q.received_cids();
+    assert(m[e[x].0] == (e[x].1@, e[x].2));
+    assert(gave(cs, g, s, m[s].0, tok_view(m[s].1)));
+    assert(s != 0);
+    let k = choose|k: int| 0 <= k < g.len() && tok_view(m[s].1) is Some && gives(#[trigger] g[k], s, m[s].0, tok_view(m[s].1)->0);
+    if k < i {
+        assert(!clash(g[k], g[i]));
+    } else if i < k {
+        assert(!clash(g[i], g[k]));
+    }
+    x
+}
+
+/// Number 0 is the handshake's while it is active.
+proof fn lemma_first_entry(cs: Seq<u8>, limit: u64, g: Seq<SpecFrame>, q: PeerCids) -> (x: int)
+    requires
+        peer_tied(cs, limit, g, q),
+        told_prior(g) == 0,
+    ensures
+        0 <= x < q.entries().len(),
+        q.entries()[x].0 == 0,
+        q.entries()[x].1@ == cs,
+        q.entries()[x].2 is None,
+{
+    lemma_zero_given(g);
+    reveal(peer_tied);
+    q.lemma_wf();
+    let (e, m) = (q.entries(), q.received_cids());
+    assert(m.dom().contains(0u64));
+    let x = choose|x: int| 0 <= x < e.len() && (#[trigger] e[x]).0 == 0u64;
+    assert(m[e[x].0] == (e[x].1@, e[x].2));
+    assert(gave(cs, g, 0, m[0].0, tok_view(m[0].1)));
+    if !(m[0].0 == cs && tok_view(m[0].1) is None) {
+        let k = choose|k: int| 0 <= k < g.len() && tok_view(m[0].1) is Some && gives(#[trigger] g[k], 0, m[0].0, tok_view(m[0].1)->0);
+        assert(g[k]->NewConnectionId_seq != 0);
+    }
+    x
+}
+
+proof fn lemma_zero_given(g: Seq<SpecFrame>)
+    ensures
+        given_seqs(g).contains(0u64),
+    decreases g.len(),
+{
+    if g.len() > 0 {
+        lemma_zero_given(g.drop_last());
+    }
+}
+
+/// A NEW_CONNECTION_ID taken keeps the frames apart.
+proof fn lemma_apart_ran(cs: Seq<u8>, limit: u64, g: Seq<SpecFrame>, q: PeerCids, f: SpecFrame)
+    requires
+        peer_tied(cs, limit, g, q),
+        f is NewConnectionId,
+        new_cid_stop(q, limit, f->NewConnectionId_seq, f->retire_prior_to, f->NewConnectionId_cid, f->reset_token) is None,
+    ensures
+        frames_apart(g.push(f)),
+{
+    let (seq, cid, tok) = (f->NewConnectionId_seq, f->NewConnectionId_cid, f->reset_token);
+    let (g2, e) = (g.push(f), q.entries());
+    assert(g2.drop_last() =~= g);
+    assert(told_prior(g2) >= told_prior(g));
+    assert(!peer_clash(e, seq, cid, tok));
+    assert(frames_apart(g)) by {
+        reveal(peer_tied);
+    }
+    assert forall|i: int| 0 <= i < g2.len() && ((#[trigger] g2[i]) matches SpecFrame::NewConnectionId { seq: s, .. } && s >= told_prior(g2))
+        implies g2[i]->NewConnectionId_seq != 0 by {
+        if i < g.len() {
+            assert(g2[i] == g[i]);
+        } else if seq == 0 && told_prior(g2) == 0 {
+            let x = lemma_first_entry(cs, limit, g, q);
+            assert(clash_at(e[x], seq, cid, tok));
+        }
+    }
+    assert forall|i: int, j: int| 0 <= i < j < g2.len() && (g2[i] matches SpecFrame::NewConnectionId { seq: s, .. } && s >= told_prior(g2))
+        implies !#[trigger] clash(g2[i], g2[j]) by {
+        assert(g2[i] == g[i]);
+        if j < g.len() {
+            assert(g2[j] == g[j]);
+        } else if clash(g[i], f) {
+            let x = lemma_entry_of(cs, limit, g, q, i);
+            assert(clash_at(e[x], seq, cid, tok));
+        }
+    }
+}
+
+/// A frame that is no NEW_CONNECTION_ID keeps them apart.
+proof fn lemma_apart_other(g: Seq<SpecFrame>, f: SpecFrame)
+    requires
+        frames_apart(g),
+        !(f is NewConnectionId),
+    ensures
+        frames_apart(g.push(f)),
+{
+    let g2 = g.push(f);
+    assert(g2.drop_last() =~= g);
+    assert(told_prior(g2) == told_prior(g));
+    assert forall|i: int| 0 <= i < g2.len() && ((#[trigger] g2[i]) matches SpecFrame::NewConnectionId { seq: s, .. } && s >= told_prior(g2))
+        implies g2[i]->NewConnectionId_seq != 0 by {
+        assert(g2[i] == g[i]);
+    }
+    assert forall|i: int, j: int| 0 <= i < j < g2.len() && (g2[i] matches SpecFrame::NewConnectionId { seq: s, .. } && s >= told_prior(g2))
+        implies !#[trigger] clash(g2[i], g2[j]) by {
+        assert(g2[i] == g[i]);
+        if j < g.len() {
+            assert(g2[j] == g[j]);
+        }
+    }
 }
 
 /// The sequence numbers of the entries `e` from `r` on.
@@ -321,6 +471,7 @@ pub proof fn lemma_new_cid_ran(cs: Seq<u8>, limit: u64, g: Seq<SpecFrame>, q: Pe
     let (seq, cid, tok) = (f->NewConnectionId_seq, f->NewConnectionId_cid, f->reset_token);
     let g2 = g.push(f);
     assert(g2.drop_last() =~= g);
+    lemma_apart_ran(cs, limit, g, q, f);
     assert(peer_tied(cs, limit, g2, q2)) by {
         reveal(peer_tied);
         q.lemma_wf();
@@ -353,6 +504,7 @@ pub proof fn lemma_peer_other(cs: Seq<u8>, limit: u64, g: Seq<SpecFrame>, q: Pee
         peer_tied(cs, limit, g.push(f), q),
 {
     reveal(peer_tied);
+    lemma_apart_other(g, f);
     let g2 = g.push(f);
     assert(g2.drop_last() =~= g);
     let m = q.received_cids();

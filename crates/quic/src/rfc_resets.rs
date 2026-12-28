@@ -26,7 +26,7 @@ use crate::datagram::{SpecOutDatagram, SpecOutPacket};
 #[allow(unused_imports)]
 use crate::frame::SpecFrame;
 #[cfg(verus_keep_ghost)]
-use crate::rfc_cids::{contradicts, gave, gives, peer_tied, rets_tied, tok_view, told_prior};
+use crate::rfc_cids::{clash, contradicts, frames_apart, gave, gives, peer_tied, rets_tied, tok_view, told_prior};
 #[cfg(verus_keep_ghost)]
 use crate::rfc_conn::{conn_tied, ends_of, frames_of, log_frames, q_tied, rx_of};
 
@@ -189,10 +189,10 @@ pub proof fn lemma_retires_sent(old: SpecConn, new: SpecConn, d: SpecOutDatagram
     lemma_retires_in(d.packets, old.cids.peer_cids);
 }
 
-/// `t` is a token to take (`reset_told`), of an ID that the client did not contradict (`contradicts`, against §19.15): it gave the ID, its number
-/// and the token once each.
+/// `t` is a token to take (`reset_told`), of an ID that the client had not given before with something else beside it (`contradicts` of the frames
+/// before the one that gives it): the ID, its number and the token were new. A later frame that contradicts it ends the connection (`frames_apart`).
 pub open spec fn told_alone(v: SpecConn, t: Seq<u8>) -> bool {
-    exists|i: int, s: u64, c: Seq<u8>| #[trigger] reset_by(frames_of(rx_of(v.rx_log)), v.out_log, i, s, c, t) && !contradicts(ends_of(v).cs, frames_of(rx_of(v.rx_log)), s, c, t)
+    exists|i: int, s: u64, c: Seq<u8>| #[trigger] reset_by(frames_of(rx_of(v.rx_log)), v.out_log, i, s, c, t) && !contradicts(ends_of(v).cs, frames_of(rx_of(v.rx_log)).take(i), s, c, t)
 }
 
 //= https://www.rfc-editor.org/rfc/rfc9000#section-10.3.1
@@ -209,7 +209,7 @@ pub proof fn lemma_told_matches(v: SpecConn, t: Seq<u8>)
     ensures
         v.v_reset_matches(t),
 {
-    let (i, s, c) = choose|i: int, s: u64, c: Seq<u8>| #[trigger] reset_by(frames_of(rx_of(v.rx_log)), v.out_log, i, s, c, t) && !contradicts(ends_of(v).cs, frames_of(rx_of(v.rx_log)), s, c, t);
+    let (i, s, c) = choose|i: int, s: u64, c: Seq<u8>| #[trigger] reset_by(frames_of(rx_of(v.rx_log)), v.out_log, i, s, c, t) && !contradicts(ends_of(v).cs, frames_of(rx_of(v.rx_log)).take(i), s, c, t);
     let (q, g, cs) = (v.cids.peer_cids, frames_of(rx_of(v.rx_log)), ends_of(v).cs);
     assert(rxq_of(v).peer_cids == q);
     assert(peer_tied(cs, rxq_of(v).cid_limit, g, q) && log_marked(v.out_log, q)) by {
@@ -219,9 +219,9 @@ pub proof fn lemma_told_matches(v: SpecConn, t: Seq<u8>)
     let rc = q.received_cids();
     assert(s >= q.largest_rpt_spec() && rc[s].0 == c && tok_view(rc[s].1) == Some(t) && cid_once(rc, c)) by {
         reveal(peer_tied);
-        assert(gave(cs, g, s, rc[s].0, tok_view(rc[s].1)));
+        lemma_recorded(cs, g, i, s, s, rc[s].0, tok_view(rc[s].1));
         assert forall|x: u64| #[trigger] rc.dom().contains(x) && rc[x].0 == c implies x == s by {
-            assert(gave(cs, g, x, rc[x].0, tok_view(rc[x].1)));
+            lemma_recorded(cs, g, i, s, x, rc[x].0, tok_view(rc[x].1));
         }
     }
     assert(went(q.entries(), s)) by {
@@ -233,6 +233,32 @@ pub proof fn lemma_told_matches(v: SpecConn, t: Seq<u8>)
     assert(rc[q.entries()[k].0] == (q.entries()[k].1@, q.entries()[k].2));
     assert(tok_is(q.entries()[k].2, t));
     unfold::lemma_unfold_v_reset_matches(v, t);
+}
+
+/// What `g` gave under the number `x` does not contradict frame `i`, which is active and gave nothing that was given before.
+proof fn lemma_recorded(cs: Seq<u8>, g: Seq<SpecFrame>, i: int, s: u64, x: u64, c0: Seq<u8>, t0: Option<Seq<u8>>)
+    requires
+        frames_apart(g),
+        0 <= i < g.len(),
+        g[i] matches SpecFrame::NewConnectionId { seq, .. } && seq == s && seq >= told_prior(g),
+        !contradicts(cs, g.take(i), s, g[i]->NewConnectionId_cid, g[i]->reset_token),
+        gave(cs, g, x, c0, t0),
+    ensures
+        x == s ==> c0 == g[i]->NewConnectionId_cid && t0 == Some(g[i]->reset_token),
+        x != s ==> c0 != g[i]->NewConnectionId_cid && t0 != Some(g[i]->reset_token),
+{
+    let (c, t, p) = (g[i]->NewConnectionId_cid, g[i]->reset_token, g.take(i));
+    if x == 0 && c0 == cs && t0 is None {
+        assert(gave(cs, p, x, c0, t0));
+    } else {
+        let k = choose|k: int| 0 <= k < g.len() && t0 is Some && gives(#[trigger] g[k], x, c0, t0->0);
+        if k < i {
+            assert(gives(p[k], x, c0, t0->0));
+            assert(gave(cs, p, x, c0, t0));
+        } else if i < k {
+            assert(!clash(g[i], g[k]));
+        }
+    }
 }
 
 // ---- What the statement refuses.
