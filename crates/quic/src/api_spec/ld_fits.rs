@@ -88,7 +88,7 @@ proof fn lemma_poll_step(a: LdState, act: LdAct, b: LdState)
         !makes_room(act) && !(act is Sent) ==> b.v.burst_sent == a.v.burst_sent && b.v.cc[0].bytes_in_flight == a.v.cc[0].bytes_in_flight,
         (act matches LdAct::Sent { r, probe, .. } && !probe) ==> {
             let r = act->Sent_r;
-            &&& r.size > 0 ==> (!r.path_datagram ==> !full(a.v)) && !lost_pending(a.v) && a.v.cc[0].bytes_in_flight + r.size <= a.v.cc[0].cwnd && a.v.burst_sent + r.size
+            &&& r.size > 0 ==> (!cc_gated(r.path_datagram, r.frames) ==> !full(a.v)) && !lost_pending(a.v) && a.v.cc[0].bytes_in_flight + r.size <= a.v.cc[0].cwnd && a.v.burst_sent + r.size
                 <= BURST
             &&& b.v.burst_sent == a.v.burst_sent + r.size
             &&& b.v.cc[0].bytes_in_flight == a.v.cc[0].bytes_in_flight + r.size
@@ -174,8 +174,9 @@ proof fn lemma_even(r: LdRun, i: int, p: int, j: int)
 //# the packet is sent on a PTO timer expiration (see Section 6.2) or
 //# when entering recovery (see Section 7.3.2).
 /// The packets that the steps `p` to `u` sent, none a probe, fit together in the burst limit as step `p` found it. If the last does more than
-/// validate a path, no poll before gave a packet up, no loss waited for the controller, and they fit in the window, too. One that validates a path
-/// may go once a poll before it made room among the records, and then the window is what that left.
+/// validate a path or bring HANDSHAKE_DONE, no poll before gave a packet up, no loss waited for the controller, and they fit in the window, too. One
+/// of those two may take of the records kept for probes (`cc_gated`), so it may go once a poll before it made room among the records, and then the
+/// window is what that left.
 #[verifier::spinoff_prover]
 pub proof fn lemma_fits(r: LdRun, i: int, p: int, u: int)
     requires
@@ -186,7 +187,7 @@ pub proof fn lemma_fits(r: LdRun, i: int, p: int, u: int)
         0 <= i <= p <= u < r.steps.len(),
         r.steps[u].act matches LdAct::Sent { r, .. } && r.size > 0,
     ensures
-        data_act(r.steps[u].act) ==> {
+        records_act(r.steps[u].act) ==> {
             &&& forall|v: int| i <= v <= u ==> !makes_room((#[trigger] r.steps[v]).act)
             &&& !lost_pending(r.at(p).v)
             &&& r.at(p).v.cc[0].bytes_in_flight + sent_bytes(r, p, u + 1) <= r.at(p).v.cc[0].cwnd
@@ -198,7 +199,7 @@ pub proof fn lemma_fits(r: LdRun, i: int, p: int, u: int)
     assert(!(r.steps[u].act->Sent_probe)) by { reveal(unprobing); }
     assert(unprobing(r, p, u)) by { reveal(unprobing); }
     lemma_polls_spent(r, i, p, u);
-    if data_act(r.steps[u].act) {
+    if records_act(r.steps[u].act) {
         assert forall|v: int| i <= v <= u implies !makes_room((#[trigger] r.steps[v]).act) by {
             if makes_room(r.steps[v].act) {
                 lemma_full_on(r, i, u);
@@ -245,6 +246,11 @@ pub proof fn lemma_owing_on(r: LdRun, p: int, j: int)
         lemma_owes_apart(r, j - 1);
         lemma_owing_step(r.at(j - 1), r.steps[j - 1].act, r.at(j));
     }
+}
+
+/// A packet sent that the records kept for probes hold back.
+pub open spec fn records_act(act: LdAct) -> bool {
+    act matches LdAct::Sent { r, .. } && !cc_gated(r.path_datagram, r.frames)
 }
 
 /// A packet sent that does more than validate a path.

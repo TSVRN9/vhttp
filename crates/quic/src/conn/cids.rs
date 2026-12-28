@@ -1132,6 +1132,7 @@ impl Connection {
             final(self).frames_kept(*old(self)),
             final(self).paths.path(path).peer_used == Some(dcid@),
             final(self).chal_used == old(self).chal_used,
+            final(self).paths.active_spec() == old(self).paths.active_spec(),
             Connection::probes_kept(*old(self), *final(self)),
             Connection::rs_kept(*old(self), *final(self)),
             final(self).streams == old(self).streams,
@@ -1180,7 +1181,10 @@ impl Connection {
         proof {
             crate::api_spec::path_heard::lemma_used_then(s0.paths, s1.paths, self.paths, path, dcid@);
             assert(s0.paths.wf() && self.paths.wf()) by { reveal(parts::wf_parts); }
-            Connection::lemma_probes_same(s0, *self);
+            // The one new event is `Used`, no answer: no path is newly without its second validation.
+            reveal(crate::api_spec::path_heard::used_on);
+            assert forall|q: PathId| crate::api_spec::path_heard::tr_grew(crate::api_spec::path_heard::tr(s0.paths, q), #[trigger] crate::api_spec::path_heard::tr(self.paths, q)) by {}
+            crate::api_spec::path_heard::lemma_unanswered_lacks(s0.paths, self.paths);
             self.lemma_grew_trans(s1, s0);
             assert forall|q: PathId| #[trigger] self.paths.has(q) implies self.not_stale(q) by {
                 assert(s0.paths.has(q));

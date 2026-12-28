@@ -446,6 +446,7 @@ impl Connection {
         if b.paths.active_spec() == a.paths.active_spec() {
             Connection::lemma_frame_quiet(a, b, cx, i, j, ok, g);
         } else {
+            Connection::lemma_probes_same(a, b);
             Connection::lemma_fixed_frame(a, b);
             let m = Connection { paths: a.paths, ..b };
             let e = RxRecEv::Moved(i as nat, j as nat);
@@ -1017,6 +1018,7 @@ impl Connection {
             Connection::rx_hush(b, c),
             c.frames_kept_g(b, 0),
             crate::api_spec::path_heard::used_on(b.paths, c.paths, cx.path, cx.packets[i].dcid),
+            c.paths.active_spec() == b.paths.active_spec(),
             b.paths.has(cx.path),
             b.amp_grew(a),
         ensures
@@ -1038,7 +1040,7 @@ impl Connection {
             Connection::rx_owes_base(b, c, cx.path),
             Connection::rx_no_validated(b, c),
             crate::api_spec::path_heard::paths_heard(b.paths, c.paths, Seq::empty(), a.hs_path, cx, false),
-            crate::api_spec::path_by::paths_by(b.paths, c.paths, a.hs_path, ISet::empty()),
+            crate::api_spec::path_by::paths_by(b.paths, c.paths, a.hs_path, iset![cx.packets[i]]),
             b.amp_grew(a),
             c.paths.active_spec() != b.paths.active_spec() ==> c.paths.active_spec() == cx.path && rx_moves(cx.packets[i]),
         ensures
@@ -1083,7 +1085,7 @@ impl Connection {
             crate::api_spec::path_heard::lemma_heard_cat(a.paths, b.paths, c.paths, e, Seq::empty(), a.hs_path, cx, false);
             assert(e + Seq::<RxRecEv>::empty() =~= e);
             crate::api_spec::path_heard::lemma_heard_moved(a.paths, c.paths, e, g, a.hs_path, cx, false);
-            crate::api_spec::path_by::lemma_by_cat(a.paths, b.paths, c.paths, a.hs_path, iset![cx.packets[i]], ISet::empty(), iset![cx.packets[i]]);
+            crate::api_spec::path_by::lemma_by_cat(a.paths, b.paths, c.paths, a.hs_path, iset![cx.packets[i]], iset![cx.packets[i]], iset![cx.packets[i]]);
             assert(Connection::rx_after_work(a, c, e2, cx, i));
         }
     }

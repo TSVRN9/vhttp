@@ -257,7 +257,7 @@ impl Connection {
             final(self).frames_kept(*old(self)),
             Connection::rs_kept(*old(self), *final(self)),
             Connection::streams_cut(*old(self), *final(self)),
-            Connection::rx_quiet(*old(self), *final(self)),
+            Connection::rx_quiet_any(*old(self), *final(self)),
             Connection::crx_kept(*old(self), *final(self)),
             Connection::n9_kept(Connection { spin: final(self).spin, ..*old(self) }, *final(self)),
             peer_ids_same(old(self).peer_cids, final(self).peer_cids),
