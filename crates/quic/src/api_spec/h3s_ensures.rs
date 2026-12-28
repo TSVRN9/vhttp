@@ -148,7 +148,8 @@ pub open spec fn v_one_call(h0: SpecH3, h1: SpecH3, e: SpecStreamEvent, o0: Seq<
         SpecStreamEvent::Reset { id, .. } => {
             &&& v_step(h0, h1, o0, o1)
             &&& v_frame(h0, h1, Some(id))
-            &&& !h0.v_closed() && id % 4 == 0 ==> added(o0, o1) == reset_outs(id, h0.v_req_state(id)) && !h1.v_req_known(id)
+            &&& !h0.v_closed() && id % 4 == 0 ==> (added(o0, o1) == reset_outs(id, h0.v_req_state(id), false)
+                || added(o0, o1) == reset_outs(id, h0.v_req_state(id), true)) && !h1.v_req_known(id)
             &&& !h0.v_closed() && id % 4 == 2 && h0.v_uni_known(id) && critical(h3::uni::kind_of_bytes(h0.v_uni_hist(id).0))
                 ==> added(o0, o1) == seq![SpecOutput::CloseConnection { code: H3_CLOSED_CRITICAL_STREAM }]
             &&& !h0.v_closed() && id % 4 == 2 && !(h0.v_uni_known(id) && critical(

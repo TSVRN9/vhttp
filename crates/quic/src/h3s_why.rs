@@ -571,7 +571,7 @@ pub proof fn lemma_why_data(c: SpecConn, h0: SpecH3, h1: SpecH3, es: Option<Stre
 }
 
 /// `on_stream_reset` on the batch's first event.
-pub proof fn lemma_why_client(c: SpecConn, h0: SpecH3, h1: SpecH3, es: Option<Streams>, bt: Seq<SpecStreamEvent>, id: u64, code: u64, o1: Seq<Output>, rf: Map<u64, crate::api_spec::h3s_view::SpecRefusal>)
+pub proof fn lemma_why_client(c: SpecConn, h0: SpecH3, h1: SpecH3, es: Option<Streams>, bt: Seq<SpecStreamEvent>, id: u64, code: u64, unread: bool, o1: Seq<Output>, rf: Map<u64, crate::api_spec::h3s_view::SpecRefusal>)
     requires
         es is Some,
         es->0.wf(),
@@ -581,7 +581,7 @@ pub proof fn lemma_why_client(c: SpecConn, h0: SpecH3, h1: SpecH3, es: Option<St
         h3s_batch_ok(es, bt),
         c.streams.events.len() == 0,
         !h0.v_closed(),
-        h3_step_on_stream_reset(h0, h1, id, code, Seq::empty(), o1),
+        h3_step_on_stream_reset(h0, h1, id, code, unread, Seq::empty(), o1),
     ensures
         outs_why(c, grounds(h1, rf), h3::conn::outs_view(o1)),
 {
