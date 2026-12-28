@@ -1,8 +1,8 @@
 diff --git a/crates/quic/src/recv_stream.rs b/crates/quic/src/recv_stream.rs
-index ed75f6368..dbd7af0ad 100644
+index b3c7afc9d..b4890d08f 100644
 --- a/crates/quic/src/recv_stream.rs
 +++ b/crates/quic/src/recv_stream.rs
-@@ -568,7 +568,7 @@ pub open spec fn flow_trigger(
+@@ -573,7 +573,7 @@ pub open spec fn flow_trigger(
      fin: bool,
      conn_room: nat,
  ) -> bool {
