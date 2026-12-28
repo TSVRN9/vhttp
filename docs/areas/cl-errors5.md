@@ -18,3 +18,10 @@
 ## Rows
 
 `gate-log-offsets` and `gate-walk-errors` ask for nothing any more that a premise of the master theorem depends on; the merge may close them.
+
+## Handed over with
+
+- The merge of phase-cl-errors3 (b540a933e) and phase-cl-opened2 (d0e43ab6b). `quictls` whole, seed 0: every fn under 8,000,000, the nearest
+  `qs_met::lemma_listed_at` (7.92M) and `qsg::limit::lemma_received_past` (7.82M). Five seeds not run.
+- For the merge: `scripts/rfc-quantity.sh` fails, the vouches of `quic::allowed_accept_err` want a new review since cl-errors2 made the walk stop at a
+  packet in error (`tools/rfc-quantity-allow.txt` is the merge's).
