@@ -74,7 +74,7 @@ pub open spec fn tls_failed_at(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>
 pub open spec fn closed_by_tls(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, at: int) -> bool {
     &&& exists|e: int| #[trigger] tls_failed_at(h, cfg, l, a, e)
     &&& mild_acts(a)
-    &&& !token_came(h, a, at) && !asked_ever(h, a)
+    &&& !token_came(h, a, at) && !was_reset(a) && !asked_ever(h, a)
     &&& forall|k: PacketKind| #[trigger] count_of(pkts(h, a), k) < spent_count(k)
 }
 
@@ -962,49 +962,45 @@ proof fn lemma_born_end(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units
 // The clause
 // =====================================================================================================================
 
-/// Unit `m`, that ended the connection, TLS having failed by then: the period from then on is over at view `i`.
-#[verifier::spinoff_prover]
-proof fn lemma_waited_out(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ts: Seq<Life>, m: int, i: int, c: ConnId, a: Seq<Act>)
+/// No timer closed a connection that unit `m`, no timer's, ended.
+proof fn lemma_not_timed(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, m: int, i: int, c: ConnId)
     requires
-        run_told(h, cfg, run, units, ts),
+        server_ok_run(h, cfg, run, units),
         0 <= i < units.len(),
         ends_unit(run, m, i, c),
-        run[i].slots.contains_key(c),
-        run[i].slots[c].q.h3s.conn.v_phase_spec() is Closed,
-        a == led_of(run, units, i).0.ls[led_of(run, units, i).0.who[c]].acts,
-        state_told(run[m + 1].hist, run[m + 1].last_now, since_to(run, units, m + 1, c, Some(end_of(run, m, c)), None), run[m + 1].slots[c].q.h3s.conn),
         !(units[m] is Timer),
+        exists|k: int| #[trigger] timed_slot(run, units, k, i, c),
     ensures
-        ({
-            ||| end_of(run, m, c) <= run[i].last_now
-            ||| token_came(h, a, run[i].hist.len() as int)
-            ||| exists|k: PacketKind| #[trigger] count_of(pkts(h, a), k) >= spent_count(k)
-            ||| asked_ever(h, a)
-        }),
+        false,
 {
     hide(server_ok_run);
-    assert(server_ok_run(h, cfg, run, units) && run_ok(h, cfg, run, units)) by {
-        reveal(run_told);
-    }
-    lemma_kept_on(h, cfg, run, units, m + 1, i, c, Some(end_of(run, m, c)), None);
-    crate::gone_lift::lemma_why_told(h, cfg, run, units, ts, m, i, c, a);
-    if exists|k: int| #[trigger] timed_slot(run, units, k, i, c) {
-        let k = choose|k: int| #[trigger] timed_slot(run, units, k, i, c);
-        if k < m {
-            assert(stays(run, c, k, i));
-            assert(run[m].slots.contains_key(c));
-            assert(stays(run, c, k + 1, m)) by {
-                assert forall|t: int| k + 1 <= t <= m implies (#[trigger] run[t]).slots.contains_key(c) by {}
-            }
-            lemma_shut_log(h, cfg, run, units, k + 1, m, c);
-            assert(false);
-        } else if k > m {
-            assert(stays(run, c, m + 1, k));
-            lemma_shut_log(h, cfg, run, units, m + 1, k, c);
-            assert(false);
+    let k = choose|k: int| #[trigger] timed_slot(run, units, k, i, c);
+    if k < m {
+        assert(stays(run, c, k, i));
+        assert(run[m].slots.contains_key(c));
+        assert(stays(run, c, k + 1, m)) by {
+            assert forall|t: int| k + 1 <= t <= m implies (#[trigger] run[t]).slots.contains_key(c) by {}
         }
-        assert(false);
+        lemma_shut_log(h, cfg, run, units, k + 1, m, c);
+    } else if k > m {
+        assert(stays(run, c, m + 1, k));
+        lemma_shut_log(h, cfg, run, units, m + 1, k, c);
     }
+}
+
+/// The period that unit `m` set, as view `i` has it.
+#[verifier::spinoff_prover]
+proof fn lemma_kept_till(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, m: int, i: int, c: ConnId)
+    requires
+        run_ok(h, cfg, run, units),
+        0 <= i < units.len(),
+        ends_unit(run, m, i, c),
+        state_told(run[m + 1].hist, run[m + 1].last_now, since_to(run, units, m + 1, c, Some(end_of(run, m, c)), None), run[m + 1].slots[c].q.h3s.conn),
+    ensures
+        state_told(run[i].hist, run[i].last_now, since_to(run, units, i, c, Some(end_of(run, m, c)), None), run[i].slots[c].q.h3s.conn),
+{
+    hide(run_ok);
+    lemma_kept_on(h, cfg, run, units, m + 1, i, c, Some(end_of(run, m, c)), None);
 }
 
 /// Of the whole life of a connection to `x` that a failed handshake ended: `ts` are the lives, `ls` the same whole.
@@ -1108,6 +1104,7 @@ proof fn lemma_ended_acts(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, uni
         tls_failed_at(h, cfg, ls[j], ls[j].acts.drop_last(), e),
         mild_acts(ls[j].acts.drop_last()),
         !token_came(h, ls[j].acts.drop_last(), ls[j].acts.last()->Gone_at),
+        !was_reset(ls[j].acts.drop_last()),
         !asked_ever(h, ls[j].acts.drop_last()),
         forall|k: PacketKind| #[trigger] count_of(pkts(h, ls[j].acts.drop_last()), k) < spent_count(k),
         viewed_tls(h, cfg, run, units, ls, m + 1, c, j),
@@ -1143,6 +1140,7 @@ proof fn lemma_ended_time(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, uni
         led_of(run, units, m + 1).0.who.contains_key(c) && led_of(run, units, m + 1).0.who[c] == j,
         one_clock(h),
         !token_came(h, ls[j].acts.drop_last(), ls[j].acts.last()->Gone_at),
+        !was_reset(ls[j].acts.drop_last()),
         !asked_ever(h, ls[j].acts.drop_last()),
         forall|k: PacketKind| #[trigger] count_of(pkts(h, ls[j].acts.drop_last()), k) < spent_count(k),
         state_told(run[m + 1].hist, run[m + 1].last_now, since_to(run, units, m + 1, c, Some(end_of(run, m, c)), None), run[m + 1].slots[c].q.h3s.conn),
@@ -1158,8 +1156,13 @@ proof fn lemma_ended_time(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, uni
     let at = l.acts.last()->Gone_at;
     assert(at == run[i].hist.len() as int);
     crate::gone_lift::lemma_drop_side(h, cfg, run, units, ts, m, i, c, j, ts[j].acts, l.acts);
-    lemma_waited_out(h, cfg, run, units, ts, m, i, c, a0);
     crate::gone_lift::lemma_why_blind(h, a0, a, at);
+    // The period that unit set is over at view `i`: its closed connection has no other reason.
+    lemma_kept_till(h, cfg, run, units, m, i, c);
+    crate::gone_lift::lemma_why_told(h, cfg, run, units, ts, m, i, c, a0);
+    if exists|k: int| #[trigger] timed_slot(run, units, k, i, c) {
+        lemma_not_timed(h, cfg, run, units, m, i, c);
+    }
     assert(end_of(run, m, c) <= run[i].last_now);
 }
 
