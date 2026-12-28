@@ -431,6 +431,8 @@ pub open spec fn accepted_ok(
     &&& res matches Some(q) ==> h3s_held_ok(q.h3s)
     // RFC 9000 §7.4: the client's parameters it goes by are those TLS has from it, also once it has ended.
     &&& res matches Some(q) ==> peer_told(q.h3s.conn, q.tls)
+    // RFC 9002 §6: and its recovery is where its history led, open or not.
+    &&& res matches Some(q) ==> quic::conn::conn_ld_ok(q.v_conn_spec())
 }
 
 //= https://www.rfc-editor.org/rfc/rfc9001#section-5.2
