@@ -195,7 +195,7 @@ pub proof fn lemma_old_keys_dropped_unanswered_rejects(h: Seq<Ev>, cfg: SpecConf
         gen_sent(a) == gen_got(a) + 1,
         p.kind is OneRtt,
         taken_ok(h, cfg, l, a, at, off, gen_got(a), a.len(), p) && addressed(h, cfg, l, at, p),
-        unprotected(h, cfg, l, a, ev_data(h[at]), off, p.kind, gen_got(a), largest_opened(a, p.kind)) matches Ok((Some(q), _)) && q == p,
+        unprotected(h, cfg, l, a, ev_data(h[at]), off, p.kind, gen_got(a), read_against(l, a, at, p.kind)) matches Ok((Some(q), _)) && q == p,
         !was_opened(b, p.kind, p.pn),
         !forgotten(a, p.kind, p.pn),
         !ending(h, cfg, l, b),
@@ -223,7 +223,7 @@ pub proof fn lemma_update_left_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: 
         0 <= i < a.len() && (a[i] matches Act::Opened { gen, p: q, .. } && q.kind is OneRtt && gen == gen_used(a) && q.pn < p.pn),
         p.kind is OneRtt,
         taken_ok(h, cfg, l, a, at, off, gen_used(a) + 1, a.len(), p) && addressed(h, cfg, l, at, p),
-        unprotected(h, cfg, l, a, ev_data(h[at]), off, p.kind, gen_used(a) + 1, largest_opened(a, p.kind)) matches Ok((Some(q), _)) && q == p,
+        unprotected(h, cfg, l, a, ev_data(h[at]), off, p.kind, gen_used(a) + 1, read_against(l, a, at, p.kind)) matches Ok((Some(q), _)) && q == p,
         !was_opened(b, p.kind, p.pn),
         !forgotten(a, p.kind, p.pn),
         !ending(h, cfg, l, b),
@@ -240,7 +240,7 @@ pub proof fn lemma_owed_open(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, 
     requires
         tries_gen(h, cfg, l, a, p.kind, gen, p.pn),
         taken_ok(h, cfg, l, a, at, off, gen, a.len(), p) && addressed(h, cfg, l, at, p),
-        unprotected(h, cfg, l, a, ev_data(h[at]), off, p.kind, gen, largest_opened(a, p.kind)) matches Ok((Some(q), _)) && q == p,
+        unprotected(h, cfg, l, a, ev_data(h[at]), off, p.kind, gen, read_against(l, a, at, p.kind)) matches Ok((Some(q), _)) && q == p,
         !was_opened(b, p.kind, p.pn),
         !forgotten(a, p.kind, p.pn),
         !ending(h, cfg, l, b),
@@ -256,7 +256,7 @@ pub proof fn lemma_owed_open(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, 
 pub open spec fn missed(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, b: Seq<Act>, at: int, off: nat, g: nat, p: SpecPlain) -> bool {
     &&& tries_gen(h, cfg, l, a, p.kind, g, p.pn)
     &&& taken_ok(h, cfg, l, a, at, off, g, a.len(), p) && addressed(h, cfg, l, at, p)
-    &&& unprotected(h, cfg, l, a, ev_data(h[at]), off, p.kind, g, largest_opened(a, p.kind)) matches Ok((Some(q), _)) && q == p
+    &&& unprotected(h, cfg, l, a, ev_data(h[at]), off, p.kind, g, read_against(l, a, at, p.kind)) matches Ok((Some(q), _)) && q == p
     &&& !was_opened(b, p.kind, p.pn)
     &&& !forgotten(a, p.kind, p.pn)
     &&& !ending(h, cfg, l, b)
@@ -298,7 +298,7 @@ pub proof fn lemma_missed_is(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, 
     requires
         tries_gen(h, cfg, l, a, p.kind, g, p.pn),
         taken_ok(h, cfg, l, a, at, off, g, a.len(), p) && addressed(h, cfg, l, at, p),
-        unprotected(h, cfg, l, a, ev_data(h[at]), off, p.kind, g, largest_opened(a, p.kind)) matches Ok((Some(q), _)) && q == p,
+        unprotected(h, cfg, l, a, ev_data(h[at]), off, p.kind, g, read_against(l, a, at, p.kind)) matches Ok((Some(q), _)) && q == p,
         !was_opened(b, p.kind, p.pn),
         !forgotten(a, p.kind, p.pn),
         !ending(h, cfg, l, b),
@@ -318,6 +318,34 @@ pub proof fn lemma_packet_missed(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Ac
 {
     reveal(missed);
     lemma_owed_open(h, cfg, l, a, b, at, off, g, p);
+}
+
+//= https://www.rfc-editor.org/rfc/rfc9000#section-17.1
+//# Prior to receiving an acknowledgment
+//# for a packet number space, the full packet number MUST be included; it
+//# is not to be truncated, as described below.
+/// The old rule read the numbers of a connection's first datagram against its first packet's, and so owed this one: `p`, an Initial behind the first that
+/// opens against that number and not with none known, its number written shorter than a client with no acknowledgement may (the packet a server now loses).
+/// Nothing is owed for it. One that opens with none known is owed as before (`lemma_first_datagram_rest_rejects`).
+pub proof fn lemma_read_against_first_owed_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, at: int, off: nat, g: nat, p: SpecPlain, q: SpecPlain)
+    requires
+        at == born(l),
+        unprotected(h, cfg, l, a, ev_data(h[at]), off, p.kind, g, largest_opened(a, p.kind)) matches Ok((Some(x), _)) && x == p,
+        unprotected(h, cfg, l, a, ev_data(h[at]), off, p.kind, g, None) matches Ok((Some(x), _)) && x == q && q != p,
+    ensures
+        !crate::packets_left::asked_for(h, cfg, l, a, at, off, g, p, false),
+        !crate::packets_left::asked_for(h, cfg, l, a, at, off, g, p, true),
+{
+}
+
+/// Such a number: after packet 300 the octet 0x2c reads as 300, with none known as 44.
+proof fn lemma_short_number_read_two_ways_rejects()
+    ensures
+        quic::pn::rfc_decode_pn(Some(300u64), 0x2c, 8) == 300,
+        quic::pn::rfc_decode_pn(None, 0x2c, 8) == 44,
+{
+    reveal_with_fuel(vstd::arithmetic::power2::pow2, 1);
+    vstd::arithmetic::power2::lemma2_to64();
 }
 
 //= https://www.rfc-editor.org/rfc/rfc9000#section-12.2

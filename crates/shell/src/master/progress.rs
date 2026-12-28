@@ -1083,11 +1083,27 @@ pub open spec fn addressed(h: Seq<Ev>, cfg: SpecConfig, l: Life, at: int, p: Spe
     dcid_of(ev_data(h[at])) == Some(p.dcid) && (at == born(l) || names(h, cfg, l, at, p.dcid))
 }
 
+//= https://www.rfc-editor.org/rfc/rfc9000#section-17.1
+//# Prior to receiving an acknowledgment
+//# for a packet number space, the full packet number MUST be included; it
+//# is not to be truncated, as described below.
+/// The largest number of `k` against which a packet of `h[at]` is read when `l`, with the acts `a` done, takes the datagram up: of a later datagram that of
+/// the acts (RFC 9000 Appendix A.3); of the datagram that began `l`, none, for its client had no acknowledgement and wrote each number so that it reads
+/// right with none. Only a client that breaks that rule writes a number there that reads right against the first packet's alone, and a server that reads the
+/// datagram's numbers with none known loses that packet.
+pub open spec fn read_against(l: Life, a: Seq<Act>, at: int, k: PacketKind) -> Option<u64> {
+    if at == born(l) {
+        None
+    } else {
+        largest_opened(a, k)
+    }
+}
+
 /// The packets of the datagram `h[at]` that open were opened. The acts done before it was taken up are `a`, those by the end
 /// of its turn `b`.
 pub open spec fn all_opened(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, b: Seq<Act>, at: int) -> bool {
     forall|off: nat, k: PacketKind, g: nat, p: SpecPlain|
-        #![trigger unprotected(h, cfg, l, a, ev_data(h[at]), off, k, g, largest_opened(a, k)), taken_ok(h, cfg, l, a, at, off, g, a.len(), p)]
+        #![trigger unprotected(h, cfg, l, a, ev_data(h[at]), off, k, g, read_against(l, a, at, k)), taken_ok(h, cfg, l, a, at, off, g, a.len(), p)]
         taken_ok(h, cfg, l, a, at, off, g, a.len(), p) && addressed(h, cfg, l, at, p) && p.kind == k && tries_gen(h, cfg, l, a, k, g, p.pn) && (unprotected(
             h,
             cfg,
@@ -1097,7 +1113,7 @@ pub open spec fn all_opened(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, b
             off,
             k,
             g,
-            largest_opened(a, k),
+            read_against(l, a, at, k),
         ) matches Ok((Some(q), _)) && q == p) ==> was_opened(b, k, p.pn) || forgotten(a, k, p.pn) || ending(h, cfg, l, b) || passed_over(
             h,
             cfg,
@@ -1110,6 +1126,12 @@ pub open spec fn all_opened(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, b
         )
 }
 
+/// The packet `p` at `off` of `h[at]` is one for `l` to take up after `a` (`taken_ok`), and it opens to the connection error `c`.
+pub open spec fn refused_read(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, at: int, off: nat, g: nat, p: SpecPlain, c: u64) -> bool {
+    &&& taken_ok(h, cfg, l, a, at, off, g, a.len(), p)
+    &&& unprotected(h, cfg, l, a, ev_data(h[at]), off, p.kind, g, read_against(l, a, at, p.kind)) == Err::<(Option<SpecPlain>, nat), (u64, SpecPlain)>((c, p))
+}
+
 //= https://www.rfc-editor.org/rfc/rfc9000#section-12.3
 //# A receiver MUST discard a newly unprotected packet unless it is
 //# certain that it has not processed another packet with the same packet
@@ -1117,7 +1139,7 @@ pub open spec fn all_opened(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, b
 /// A packet of the datagram `h[at]` that opens to a connection error ends the connection, unless one with its number was opened by the turn's end: `a` has
 /// none (`refused_ok`), so that one came with it.
 pub open spec fn errors_seen(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, b: Seq<Act>, at: int) -> bool {
-    forall|off: nat, g: nat, p: SpecPlain, c: u64| #[trigger] refused_ok(h, cfg, l, a, at, off, g, a.len(), p, c) && addressed(h, cfg, l, at, p) && tries_gen(
+    forall|off: nat, g: nat, p: SpecPlain, c: u64| #[trigger] refused_read(h, cfg, l, a, at, off, g, p, c) && addressed(h, cfg, l, at, p) && tries_gen(
         h,
         cfg,
         l,
