@@ -46,6 +46,24 @@ pub proof fn lemma_app_refl(a: Seq<TlsCall>)
     reveal(only_app);
 }
 
+pub proof fn lemma_app_trans(a: Seq<TlsCall>, b: Seq<TlsCall>, c: Seq<TlsCall>)
+    requires
+        only_app(a, b),
+        only_app(b, c),
+        log_ext(a, b),
+        log_ext(b, c),
+    ensures
+        only_app(a, c),
+{
+    reveal(only_app);
+    reveal(log_ext);
+    assert forall|i: int| a.len() <= i < c.len() implies app_only(#[trigger] c[i]) by {
+        if i < b.len() {
+            assert(c[i] == b[i]);
+        }
+    }
+}
+
 /// `b` to `c` calls TLS alone, so its packets are `a` to `b`'s.
 pub proof fn lemma_app_tls(a: Seq<TlsCall>, b: Seq<TlsCall>, c: Seq<TlsCall>, rt: Seq<u8>)
     requires

@@ -434,7 +434,7 @@ pub proof fn lemma_first_missing_rejects(h: Seq<Ev>, cfg: SpecConfig, y: Story, 
     requires
         0 <= k < y.units.len(),
         y.units[k] is Datagram,
-        route_spec(y.run[k].route, y.units[k]->Datagram_d) is NewInitial,
+        shell_route(y.run[k], y.units[k]->Datagram_d, y.units[k]->Datagram_from) is NewInitial,
         y.run[k + 1].slots != y.run[k].slots,
         ({
             let log = y.run[k + 1].slots[new_slot(y.run[k], y.run[k + 1])].q.log;

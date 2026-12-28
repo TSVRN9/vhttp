@@ -280,9 +280,9 @@ proof fn lemma_idle_other(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, uni
     }
 }
 
-/// ... none of them loss recovery's: the lives of the run are without it.
+/// No act such a unit adds to the life is loss recovery's (split from `lemma_idle_unit` for the rlimit).
 #[verifier::spinoff_prover]
-proof fn lemma_idle_plain(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, i: int, c: ConnId)
+proof fn lemma_unit_unrec(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, i: int, c: ConnId)
     requires
         server_ok_run(h, cfg, run, units),
         0 <= i < units.len(),
@@ -292,8 +292,9 @@ proof fn lemma_idle_plain(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, uni
     ensures
         ({
             let (w, w2, j) = (led_of(run, units, i).0, led_of(run, units, i + 1).0, led_of(run, units, i).0.who[c]);
-            let xs = w2.ls[j].acts.skip(w.ls[j].acts.len() as int);
-            forall|v: int| 0 <= v < xs.len() ==> !is_rec(#[trigger] xs[v])
+            &&& j < w2.ls.len()
+            &&& w.ls[j].acts.len() <= w2.ls[j].acts.len()
+            &&& forall|v: int| w.ls[j].acts.len() <= v < w2.ls[j].acts.len() ==> !is_rec(#[trigger] w2.ls[j].acts[v])
         }),
 {
     hide(server_ok_run);
@@ -303,27 +304,11 @@ proof fn lemma_idle_plain(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, uni
     let j = w.who[c];
     let (a, b) = (w.ls[j].acts, w2.ls[j].acts);
     assert(life_grows(w.ls[j], w2.ls[j]));
-    let xs = b.skip(a.len() as int);
     lemma_plain_upto(h, cfg, run, units, i + 1);
-    assert forall|v: int| 0 <= v < xs.len() implies !is_rec(#[trigger] xs[v]) by {
+    assert forall|v: int| a.len() <= v < b.len() implies !is_rec(#[trigger] b[v]) by {
         reveal(all_plain);
         assert(plain_acts(w2.ls[j].acts));
         reveal(plain_acts);
-        assert(xs[v] == b[a.len() + v]);
-    }
-}
-
-/// What none of the acts past `a` is, none of those the unit added is.
-proof fn lemma_idle_tail(a: Seq<Act>, b: Seq<Act>)
-    requires
-        a.len() <= b.len(),
-        forall|v: int| a.len() <= v < b.len() ==> !is_rx(#[trigger] b[v]) && !(b[v] is Sent),
-    ensures
-        forall|v: int| 0 <= v < b.skip(a.len() as int).len() ==> !is_rx(#[trigger] b.skip(a.len() as int)[v]) && !(b.skip(a.len() as int)[v] is Sent),
-{
-    let xs = b.skip(a.len() as int);
-    assert forall|v: int| 0 <= v < xs.len() implies !is_rx(#[trigger] xs[v]) && !(xs[v] is Sent) by {
-        assert(xs[v] == b[a.len() + v]);
     }
 }
 
@@ -345,25 +330,22 @@ proof fn lemma_idle_unit(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, unit
         }),
 {
     hide(server_ok_run);
-    let (old, u, new) = (run[i], units[i], run[i + 1]);
-    let (w, w2) = (led_of(run, units, i).0, led_of(run, units, i + 1).0);
+    let u = units[i];
+    let j = led_of(run, units, i).0.who[c];
     assert(server_ok_run(h, cfg, run, units) && lives_are(run, units, ls)) by {
         reveal(run_told);
     }
-    lemma_unit_at(h, cfg, run, units, i);
-    reveal(unit_at);
-    let j = w.who[c];
-    let (a, b) = (w.ls[j].acts, w2.ls[j].acts);
-    assert(life_grows(w.ls[j], w2.ls[j]));
+    lemma_unit_unrec(h, cfg, run, units, i, c);
+    let (a, b) = (led_of(run, units, i).0.ls[j].acts, led_of(run, units, i + 1).0.ls[j].acts);
     let xs = b.skip(a.len() as int);
-    lemma_idle_plain(h, cfg, run, units, i, c);
-    assert(old.slots.dom().contains(c));
     if u is Transmit {
         lemma_idle_transmit(h, cfg, run, units, i, c);
         assert(xs.len() == 0);
     } else {
         lemma_idle_other(h, cfg, run, units, ls, i, c, j);
-        lemma_idle_tail(a, b);
+        assert forall|v: int| 0 <= v < xs.len() implies idle_act(#[trigger] xs[v]) by {
+            assert(xs[v] == b[a.len() + v]);
+        }
     }
 }
 
@@ -947,7 +929,7 @@ proof fn lemma_no_tick(old: SpecServer, u: Unit, new: SpecServer, w: World, j: i
         assert(w.who.dom().contains(c));
     }
     match u {
-        Unit::Datagram { d, from, now, rnd } => match route_spec(old.route, d) {
+        Unit::Datagram { d, from, now, rnd } => match crate::theorem::shell_route(old, d, from) {
             SpecRoute::Existing(c) => if old.slots.contains_key(c) && delivered(old, c, d, from, now, rnd, new) {
                 let (x, y) = (old.slots[c].q.log, new.slots[c].q.log);
                 lemma_log_unmoved(y, x.len() as int, y.len() as int, n, r, w.ls[w.who[c]].acts.len());

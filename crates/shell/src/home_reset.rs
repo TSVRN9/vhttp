@@ -223,7 +223,7 @@ proof fn lemma_cut_carried(h: Seq<Ev>, a: Seq<Act>, id: u64, code: u64, final_si
 #[verifier::spinoff_prover]
 pub proof fn lemma_acked_told(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<SpecServer>, units: Seq<Unit>, k: int, c: ConnId, x: Addr, g: RecFrame) -> (i: int)
     requires
-        sent_all(h, cfg, ls, run, units, k, c, x),
+        sent_done(h, cfg, ls, run, units, k, c, x),
         got_once(run[k].slots[c].q.h3s.conn, g),
     ensures
         ({
@@ -304,7 +304,7 @@ proof fn lemma_got_frame(v: SpecConn, id: u64, o: nat) -> (g: RecFrame)
 #[verifier::spinoff_prover]
 proof fn lemma_byte_through(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<SpecServer>, units: Seq<Unit>, k: int, c: ConnId, x: Addr, id: u64, o: nat)
     requires
-        sent_all(h, cfg, ls, run, units, k, c, x),
+        sent_done(h, cfg, ls, run, units, k, c, x),
         byte_got(run[k].slots[c].q.h3s.conn, id, o),
     ensures
         byte_reached(h, whole_of(run, units, k)[led_of(run, units, k).0.who[c]], id, o),
@@ -319,7 +319,7 @@ proof fn lemma_byte_through(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq
 /// And the stream's end.
 proof fn lemma_end_through(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<SpecServer>, units: Seq<Unit>, k: int, c: ConnId, x: Addr, id: u64) -> (n: nat)
     requires
-        sent_all(h, cfg, ls, run, units, k, c, x),
+        sent_done(h, cfg, ls, run, units, k, c, x),
         whole_got(run[k].slots[c].q.h3s.conn, id),
     ensures
         ended_at(frames_out(h, whole_of(run, units, k)[led_of(run, units, k).0.who[c]]), id, n),
@@ -343,7 +343,7 @@ proof fn lemma_end_through(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<
 #[verifier::spinoff_prover]
 pub proof fn lemma_whole_through(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<SpecServer>, units: Seq<Unit>, k: int, c: ConnId, x: Addr, id: u64)
     requires
-        sent_all(h, cfg, ls, run, units, k, c, x),
+        sent_done(h, cfg, ls, run, units, k, c, x),
         whole_got(run[k].slots[c].q.h3s.conn, id),
     ensures
         all_through(h, whole_of(run, units, k)[led_of(run, units, k).0.who[c]], id),
@@ -354,7 +354,7 @@ pub proof fn lemma_whole_through(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run
     hide(byte_got);
     hide(byte_reached);
     hide(all_through);
-    hide(sent_all);
+    hide(sent_done);
     hide(whole_got);
     let a = whole_of(run, units, k)[led_of(run, units, k).0.who[c]];
     let n = lemma_end_through(h, cfg, ls, run, units, k, c, x, id);
@@ -381,7 +381,7 @@ proof fn lemma_all_through(h: Seq<Ev>, a: Seq<Act>, id: u64, n: nat)
 #[verifier::spinoff_prover]
 proof fn lemma_cut_at(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<SpecServer>, units: Seq<Unit>, k: int, c: ConnId, x: Addr, id: u64)
     requires
-        sent_all(h, cfg, ls, run, units, k, c, x),
+        sent_done(h, cfg, ls, run, units, k, c, x),
     ensures
         cut_kept(h, whole_of(run, units, k)[led_of(run, units, k).0.who[c]], id),
 {
@@ -391,7 +391,7 @@ proof fn lemma_cut_at(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<SpecS
     if reset_by(s, id) {
         lemma_view_frames(h, cfg, run, units, k, c);
         lemma_view_phase(h, cfg, ls, run, units, k, c, x);
-        let _ = lemma_clear(cfg, q);
+        lemma_clear_sent(q);
         let i = choose|i: int| 0 <= i < s.len() && ((#[trigger] s[i]).f matches SpecFrame::ResetStream { stream_id, .. } && stream_id == id);
         assert(bare(s)[i] == s[i].f);
         lemma_cut_kept(v, id, i);
@@ -407,7 +407,7 @@ proof fn lemma_cut_at(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<SpecS
 
 pub proof fn lemma_cuts_quiet(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<SpecServer>, units: Seq<Unit>, k: int, c: ConnId, x: Addr)
     requires
-        sent_all(h, cfg, ls, run, units, k, c, x),
+        sent_done(h, cfg, ls, run, units, k, c, x),
     ensures
         cuts_quiet(h, whole_of(run, units, k)[led_of(run, units, k).0.who[c]]),
 {

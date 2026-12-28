@@ -11,6 +11,8 @@ use crate::lifecycle::{spec_sat3, spec_sat_add};
 #[cfg(verus_keep_ghost)]
 use crate::path::MAX_RESPONSES;
 use crate::path::{PathState, SpecPath};
+#[cfg(verus_keep_ghost)]
+use crate::path::{past_has, past_push, past_wide, MAX_PAST};
 
 verus! {
 
@@ -24,6 +26,7 @@ pub struct PathVal {
     pub responses: Seq<[u8; 8]>,
     pub rcvd: Seq<[u8; 8]>,
     pub taken: Seq<[u8; 8]>,
+    pub past: Seq<([u8; 8], bool)>,
 }
 
 pub open spec fn val_of(p: SpecPath) -> PathVal {
@@ -36,6 +39,7 @@ pub open spec fn val_of(p: SpecPath) -> PathVal {
         responses: p.responses,
         rcvd: p.challenges_rcvd,
         taken: p.responses_taken,
+        past: p.past,
     }
 }
 
@@ -50,6 +54,7 @@ pub open spec fn val0() -> PathVal {
         responses: Seq::empty(),
         rcvd: Seq::empty(),
         taken: Seq::empty(),
+        past: Seq::empty(),
     }
 }
 
@@ -70,7 +75,7 @@ pub open spec fn val_may(v: PathVal, e: AmpEv) -> bool {
         //= https://www.rfc-editor.org/rfc/rfc9000#section-8.2.3
         //# Path validation succeeds when a PATH_RESPONSE frame is received that
         //# contains the data that was sent in a previous PATH_CHALLENGE frame.
-        AmpEv::Answered(x) => !v.owed && (v.challenge matches Some(c) && c.0 == x),
+        AmpEv::Answered(x) => (!v.owed && (v.challenge matches Some(c) && c.0 == x)) || past_has(v.past, x),
         AmpEv::Expired { now, pto_us } => !v.owed && v.challenge is Some && now >= val_expiry(v, pto_us),
         _ => true,
     }
@@ -89,22 +94,34 @@ pub open spec fn val_step(v: PathVal, e: AmpEv) -> PathVal {
         },
         AmpEv::Echoed(x) => PathVal { responses: v.responses.drop_first(), taken: v.taken.push(x), ..v },
         AmpEv::Started { data, now } => PathVal {
+            past: match v.challenge {
+                Some(c) if !v.owed => past_push(v.past, (c.0, c.2)),
+                _ => v.past,
+            },
             challenge: Some((data, now, false)),
             owed: true,
             state: if v.state is Unvalidated { PathState::Validating } else { v.state },
             ..v
         },
         AmpEv::Asked { data, padded, now } => PathVal { challenge: Some((data, now, padded)), owed: false, ..v },
-        AmpEv::Answered(_) => PathVal {
-            state: PathState::Validated,
-            challenge: None,
-            mtu_ok: v.mtu_ok || (v.challenge->0).2,
-            mtu_failed: false,
-            ..v
+        // (`path::answered_path`)
+        AmpEv::Answered(x) => {
+            let cur = !v.owed && (v.challenge matches Some(c) && c.0 == x);
+            let wide = v.mtu_ok || if cur { (v.challenge->0).2 } else { past_wide(v.past, x) };
+            let retire = !cur && !wide && !v.owed && (v.challenge matches Some(c) && !c.2);
+            PathVal {
+                state: PathState::Validated,
+                challenge: if cur || retire { None } else { v.challenge },
+                mtu_ok: wide,
+                mtu_failed: !cur && v.mtu_failed && !wide,
+                past: if retire { past_push(v.past, ((v.challenge->0).0, false)) } else { v.past },
+                ..v
+            }
         },
         AmpEv::Expired { .. } => PathVal {
             state: if v.state is Validated { PathState::Validated } else { PathState::Unvalidated },
             challenge: None,
+            past: past_push(v.past, ((v.challenge->0).0, (v.challenge->0).2)),
             mtu_failed: v.mtu_failed || (v.state is Validated && !v.mtu_ok),
             ..v
         },
@@ -291,11 +308,17 @@ pub proof fn lemma_run_prefix(t: Seq<AmpEv>, n: int)
 
 // ---- What the history says of the RFC's rules.
 
-/// The challenge outstanding after `t` was sent at `i` of `t`, if it is no longer owed, and not answered or given up since.
+/// The challenge outstanding after `t` was sent at `i` of `t`, if it is no longer owed, and not answered or given up since (an
+/// answer to a kept one, with other data, leaves it out).
 pub open spec fn asked_at(t: Seq<AmpEv>, i: int, c: ([u8; 8], u64, bool)) -> bool {
     &&& 0 <= i < t.len()
     &&& t[i] == (AmpEv::Asked { data: c.0, padded: c.2, now: c.1 })
-    &&& forall|j: int| i < j < t.len() ==> !(#[trigger] t[j] is Answered) && !(t[j] is Expired) && !(t[j] is Started)
+    &&& forall|j: int| i < j < t.len() ==> !answer_of(#[trigger] t[j], c.0) && !(t[j] is Expired) && !(t[j] is Started)
+}
+
+/// Event `e` is the answer with the data `x`.
+pub open spec fn answer_of(e: AmpEv, x: [u8; 8]) -> bool {
+    e matches AmpEv::Answered(y) && y == x
 }
 
 pub proof fn lemma_asked(t: Seq<AmpEv>) -> (i: int)
@@ -313,7 +336,8 @@ pub proof fn lemma_asked(t: Seq<AmpEv>) -> (i: int)
         _ => {
             let i = lemma_asked(d);
             assert(d[i] == t[i]);
-            assert forall|j: int| i < j < t.len() implies !(#[trigger] t[j] is Answered) && !(t[j] is Expired) && !(t[j] is Started) by {
+            let c = val_run(t).challenge->0;
+            assert forall|j: int| i < j < t.len() implies !answer_of(#[trigger] t[j], c.0) && !(t[j] is Expired) && !(t[j] is Started) by {
                 if j < d.len() {
                     assert(d[j] == t[j]);
                 }
@@ -323,18 +347,60 @@ pub proof fn lemma_asked(t: Seq<AmpEv>) -> (i: int)
     }
 }
 
+/// Event `e` sent a challenge with the data `x`.
+pub open spec fn asked_with(e: AmpEv, x: [u8; 8]) -> bool {
+    e matches AmpEv::Asked { data, .. } && data == x
+}
+
+/// The data of a kept challenge was sent.
+pub proof fn lemma_past_asked(t: Seq<AmpEv>, x: [u8; 8]) -> (i: int)
+    requires
+        run_may(t),
+        past_has(val_run(t).past, x),
+    ensures
+        0 <= i < t.len(),
+        asked_with(t[i], x),
+    decreases t.len(),
+{
+    let d = t.drop_last();
+    let v = val_run(d);
+    if past_has(v.past, x) {
+        let i = lemma_past_asked(d, x);
+        assert(d[i] == t[i]);
+        i
+    } else {
+        // Then the event kept the challenge that was out.
+        assert(v.challenge is Some && !v.owed && (v.challenge->0).0 == x) by {
+            let w = val_run(t).past;
+            let b = choose|b: bool| #[trigger] w.contains((x, b));
+            let k = choose|k: int| 0 <= k < w.len() && w[k] == (x, b);
+            if w != v.past {
+                let c = v.challenge->0;
+                let e = (c.0, if t.last() is Answered { false } else { c.2 });
+                assert(w == past_push(v.past, e));
+                if k < w.len() - 1 {
+                    let m = if v.past.len() < MAX_PAST { k } else { k + 1 };
+                    assert(v.past[m] == (x, b));
+                    assert(v.past.contains((x, b)));
+                }
+            }
+        }
+        let i = lemma_asked(d);
+        assert(d[i] == t[i]);
+        i
+    }
+}
+
 /// How the address was validated by event `n`: the handshake did, or the peer answered a challenge we had sent there.
 pub open spec fn validated_by(t: Seq<AmpEv>, n: int) -> bool {
     ||| t[n] is Validated
-    ||| t[n] matches AmpEv::Answered(x) && exists|i: int, c: ([u8; 8], u64, bool)|
-        #[trigger] asked_at(t.take(n), i, c) && c.0 == x
+    ||| t[n] matches AmpEv::Answered(x) && exists|i: int| 0 <= i < n && #[trigger] asked_with(t[i], x)
 }
 
 //= https://www.rfc-editor.org/rfc/rfc9000#section-8.2.3
 //# Path validation succeeds when a PATH_RESPONSE frame is received that
 //# contains the data that was sent in a previous PATH_CHALLENGE frame.
-/// A path is validated only by the handshake, or by a PATH_RESPONSE with the data of the PATH_CHALLENGE last sent on it,
-/// neither answered nor given up before.
+/// A path is validated only by the handshake, or by a PATH_RESPONSE with the data of a PATH_CHALLENGE sent on it before.
 pub proof fn theorem_validated_rfc9000_8_2_3(p: SpecPath) -> (n: int)
     requires
         path_ran(p),
@@ -362,8 +428,14 @@ proof fn lemma_validated(t: Seq<AmpEv>) -> (n: int)
     match t.last() {
         AmpEv::Validated => n,
         AmpEv::Answered(x) => {
-            let i = lemma_asked(d);
-            assert(asked_at(t.take(n), i, val_run(d).challenge->0));
+            let v = val_run(d);
+            let i = if !v.owed && (v.challenge matches Some(c) && c.0 == x) {
+                lemma_asked(d)
+            } else {
+                lemma_past_asked(d, x)
+            };
+            assert(d[i] == t[i]);
+            assert(asked_with(t[i], x));
             n
         },
         _ => {
