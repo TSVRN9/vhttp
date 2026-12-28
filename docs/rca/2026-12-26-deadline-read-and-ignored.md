@@ -8,4 +8,4 @@
 - **Proof**: `slept::lemma_slot_early`: a wait begins `at_rest`, with no timer due, and the slot's timer is no later than either deadline.
 - **Catch**: `woken_by` is a conjunct of `recovery_proved`.
 - **Evidence**: `critic::slept::lemma_kept_past_deadline_rejects`; the good run still meets it (`lemma_good_wakes`).
-- **Left**: a server that others keep so busy that it never waits (row `mm-slow-handshake`).
+- **Left**: a server that others keep so busy that it never waits (row `mm-slow-handshake`, since closed by `master::hs_given_up`).
