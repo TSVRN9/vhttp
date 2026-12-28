@@ -287,7 +287,7 @@ proof fn lemma_since_more(h: Seq<Ev>, a: Seq<Act>, ys: Seq<Act>, k: PacketKind, 
 
 /// What a step does to the times.
 #[verifier::spinoff_prover]
-proof fn lemma_acked_at_step(a: LdState, act: LdAct, b: LdState, k: PacketKind)
+pub proof fn lemma_acked_at_step(a: LdState, act: LdAct, b: LdState, k: PacketKind)
     requires
         quic::api_spec::ld_run::ld_step(a, act, b),
         rec_inv(a.v),
