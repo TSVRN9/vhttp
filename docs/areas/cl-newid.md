@@ -88,3 +88,15 @@ retired is in use), beside the refusal facts above.
   issuing call, a pool part drawn at or after the turn of `last_heard`. Only `on_datagram`, `on_timeout` and `on_handshake_complete` change
   `redraw_at`; `quic`'s step relations frame it elsewhere. A ghost in `Connection` for that rand keeps the induction to a frame fact.
 - Then: the clock-read lemma on the pattern of `home_retires`, `NewId` in `lives_asleep_rest` under those guards, and a critic.
+
+### Looked at, 22:35
+
+No ghost is needed: the invariant can name a draw of the history. What has to travel is a relation per call, of `quic` and up:
+
+    ask_kept(o, n): v_wants_id(n) && n.redraw_at == MAX ==> v_wants_id(o) && o.redraw_at == MAX
+                    && the same ever_spec and active_spec
+
+It holds of every call that frames `redraw_at` and of `on_datagram`; `on_timeout` and `on_handshake_complete` instead give
+`v_short_refused(n, rand)`. `conn_why_kept` travels far but covers those two calls, so it cannot take the conjunct as it is, and
+`cid_log::cids_same` says nothing of `active_spec`. So the thread is: `quic` step relations, the `quictls` calls on the datagram and timer
+paths (which must hand `rand` on), the `shell` units, then the run induction. None of it is written.
