@@ -1,0 +1,1201 @@
+diff --git a/crates/quic/src/api_spec/conn_vocab/sat.rs b/crates/quic/src/api_spec/conn_vocab/sat.rs
+index 990512edf..03cf3ef56 100644
+--- a/crates/quic/src/api_spec/conn_vocab/sat.rs
++++ b/crates/quic/src/api_spec/conn_vocab/sat.rs
+@@ -3950,7 +3950,7 @@ pub fn sat_probe_paths() -> (r: Ghost<crate::path::Paths>)
+         assert(paths.ids()[0] == 0u64);
+     }
+     let e: Vec<u8> = Vec::new();
+-    paths.set_dcid(0, Some(e.as_slice()), Ghost(true));
++    paths.set_dcid(0, Some(e.as_slice()), Ghost(true), Ghost(Seq::empty()));
+     proof {
+         assert(paths.ids()[0] == 0u64);
+         assert(e@ =~= Seq::<u8>::empty());
+diff --git a/crates/quic/src/api_spec/evict.rs b/crates/quic/src/api_spec/evict.rs
+index db87eb042..65e0d1aab 100644
+--- a/crates/quic/src/api_spec/evict.rs
++++ b/crates/quic/src/api_spec/evict.rs
+@@ -431,7 +431,7 @@ pub fn sat_conn_evicts(Tracked(b): Tracked<&mut Budget>) -> (r: (Ghost<SpecConn>
+     assert(p.has(1)) by {
+         assert(p.ids()[1] == 1);
+     }
+-    p.set_dcid(1, Some(cid.as_slice()), Ghost(true));
++    p.set_dcid(1, Some(cid.as_slice()), Ghost(true), Ghost(pc.entries()));
+     let ghost p0 = p;
+     let ghost pc0 = pc;
+     let ghost r0 = sat_rec(15);
+diff --git a/crates/quic/src/api_spec/p10a.rs b/crates/quic/src/api_spec/p10a.rs
+index 8c7a2714e..12aa36542 100644
+--- a/crates/quic/src/api_spec/p10a.rs
++++ b/crates/quic/src/api_spec/p10a.rs
+@@ -304,14 +304,29 @@ pub open spec fn fallback_target(hist: Seq<PathId>, ps: Paths) -> Option<PathId>
+ //# MUST close the connection silently by discarding all connection
+ //# state.
+ /// The only states in which a failed validation may close the connection instead of reverting: no path is usable, or
+-/// `fallback_target` has no connection ID and no active peer CID (`e`) is unused, so nothing may be sent to it (§9.5).
++/// `fallback_target` has no connection ID and no active peer CID (`e`) is unused, so nothing may be sent to it (§9.5). That is no ground
++/// if a path was given an ID before it, while the connection was on a path not usable (`SpecPath::ahead`).
+ pub open spec fn no_fallback(ps: Paths, e: Seq<crate::cid::PeerEntry>) -> bool {
+     match fallback_target(ps.hist_spec(), ps) {
+-        Some(v) => ps.path(v).dcid is None && forall|i: int| 0 <= i < e.len() ==> (#[trigger] e[i]).3,
++        Some(v) => {
++            &&& ps.path(v).dcid is None && forall|i: int| 0 <= i < e.len() ==> (#[trigger] e[i]).3
++            &&& forall|q: PathId| #[trigger] ps.has(q) ==> ps.path(q).ahead != Some(v)
++        },
+         None => forall|q: PathId| #[trigger] ps.has(q) ==> !crate::path::usable(ps.path(q)),
+     }
+ }
+ 
++/// A connection may not close because the path to revert to has no ID when another path was given one before it.
++pub proof fn lemma_no_fallback_rejects(ps: Paths, e: Seq<crate::cid::PeerEntry>, v: PathId, q: PathId)
++    requires
++        fallback_target(ps.hist_spec(), ps) == Some(v),
++        ps.has(q),
++        ps.path(q).ahead == Some(v),
++    ensures
++        !no_fallback(ps, e),
++{
++}
++
+ /// Non-vacuity witnesses: below `cap` with handshakes queued, a token-less Initial is retried, a validated one admitted;
+ /// at `cap` everything is refused.
+ pub proof fn lemma_admission_spec_rejects()
+diff --git a/crates/quic/src/conn/accept.rs b/crates/quic/src/conn/accept.rs
+index 8a10eaaad..a748dd0dd 100644
+--- a/crates/quic/src/conn/accept.rs
++++ b/crates/quic/src/conn/accept.rs
+@@ -151,7 +151,7 @@ impl Connection {
+             assert(paths.ids()[0] == path);
+         }
+         proof { Budget::ask(bud, crate::ask::m_cid()); }
+-        paths.set_dcid(path, Some(first.scid.as_slice()), Ghost(true));
++        paths.set_dcid(path, Some(first.scid.as_slice()), Ghost(true), Ghost(Seq::empty()));
+         // Rule 7: reserved once at its proved bound (`wf_cidq`); `poll_cid_updates` empties it in place.
+         proof { Budget::ask(bud, m_updates()); }
+         let mut cid_updates = Vec::with_capacity(CID_UPDATES_CAP);
+diff --git a/crates/quic/src/conn/cids.rs b/crates/quic/src/conn/cids.rs
+index 5873deeac..5f04834b2 100644
+--- a/crates/quic/src/conn/cids.rs
++++ b/crates/quic/src/conn/cids.rs
+@@ -31,19 +31,34 @@ pub open spec fn c_rw_active() -> nat {
+     2 * crate::cid::c_pc_walk() + 2 * c_path_walk() + c_home()
+ }
+ 
++/// `serve_fallback`: whether the CID of the path to revert to is retired, `current()`, the walk for another holder, an unused CID.
++pub open spec fn c_serve() -> nat {
++    3 * crate::cid::c_pc_walk() + c_path_walk()
++}
++
+ /// `rewrite_path`: whether its CID is retired, and an unused CID.
+ pub open spec fn c_rw_path() -> nat {
+     2 * crate::cid::c_pc_walk()
+ }
+ 
+-/// `rewrite_stale`: the active path, then every path.
++/// `rewrite_stale`: the path to revert to, then the others.
+ pub open spec fn c_rw_stale() -> nat {
++    c_serve() + c_rw_fed()
++}
++
++/// `rewrite_fed`: the active path, then every path.
++pub open spec fn c_rw_fed() -> nat {
+     crate::cid::c_pc_walk() + c_rw_active() + c_path_walk() * (1 + c_rw_path())
+ }
+ 
+-/// `assign_owed`: every path, an unused CID each at most.
++/// `assign_dcid`: an unused CID, and one for the path to revert to before it.
++pub open spec fn c_assign() -> nat {
++    2 * crate::cid::c_pc_walk()
++}
++
++/// `assign_owed`: every path, `assign_dcid` each at most.
+ pub open spec fn c_owed() -> nat {
+-    c_path_walk() * (1 + crate::cid::c_pc_walk())
++    c_path_walk() * (1 + c_assign())
+ }
+ 
+ /// `issue_cids`: four attempts, each with its routing update.
+@@ -267,10 +282,18 @@ impl Connection {
+         self.closed_spec() || super::hist::dcid_free(self.paths, self.peer_cids.entries(), q)
+     }
+ 
+-    /// `q` may take `c`: a used CID which only a path joined to `q` by the peer's reuse ever held.
++    /// The path to revert to has a CID, or the active path is usable, or no CID is unused: one that is given now goes to no path before
++    /// that one (RFC 9000 §9.3.2).
++    pub(super) open(super) spec fn fed(&self) -> bool {
++        fallback_bare(self.paths, self.peer_cids.entries()) ==> forall|i: int|
++            0 <= i < self.peer_cids.entries().len() ==> (#[trigger] self.peer_cids.entries()[i]).3
++    }
++
++    /// `q` may take `c`: a used CID which only a path joined to `q` by the peer's reuse ever held; not before the path to revert to.
+     pub(super) open(super) spec fn may_take(&self, q: PathId, c: Seq<u8>) -> bool {
+         self.closed_spec() || {
+             &&& super::hist::cid_grant_ok(self.paths, self.peer_cids.entries(), self.peer_cids.received_cids(), q, c)
++            &&& !goes_ahead(self.paths, self.peer_cids.entries(), q, c)
+             &&& forall|i: int|
+                 0 <= i < self.peer_cids.entries().len() && !(#[trigger] self.peer_cids.entries()[i]).3
+                     ==> self.peer_cids.entries()[i].1@ != c
+@@ -283,6 +306,7 @@ impl Connection {
+             self.wf_rest(),
+             self.paths.has(q),
+             self.paths.has(r),
++            r != q,
+             self.paths.path(r).dcid == Some(c),
+             self.paths.path(q).peer_used is Some,
+             self.paths.path(r).peer_used == self.paths.path(q).peer_used,
+@@ -303,9 +327,12 @@ impl Connection {
+     }
+ 
+     /// `q` may take the empty CID of a client that chose one: it links nothing (§9.5).
+-    pub(super) proof fn lemma_may_empty(&self, q: PathId, c: Seq<u8>)
++    pub(super) proof fn lemma_may_empty(&self, q: PathId, r: PathId, c: Seq<u8>)
+         requires
+             c.len() == 0,
++            self.paths.has(r),
++            r != q,
++            self.paths.path(r).dcid == Some(c),
+             peer_has_cid(self.peer_cids.entries(), c),
+             forall|i: int|
+                 0 <= i < self.peer_cids.entries().len() && !(#[trigger] self.peer_cids.entries()[i]).3
+@@ -321,6 +348,7 @@ impl Connection {
+             self.wf_rest(),
+             peer_has_cid(self.peer_cids.entries(), c),
+             !super::hist::cid_in_use(self.paths, c),
++            usable(self.paths.path(q)) || !fallback_bare(self.paths, self.peer_cids.entries()),
+             forall|i: int|
+                 0 <= i < self.peer_cids.entries().len() && !(#[trigger] self.peer_cids.entries()[i]).3
+                     ==> self.peer_cids.entries()[i].1@ != c,
+@@ -363,7 +391,9 @@ impl Connection {
+             final(self).peer_cids == old(self).peer_cids,
+             kept(old(self).paths, final(self).paths, q),
+             final(self).paths.path(q) == crate::path::dcid_set(
+-                old(self).paths.path(q),
++                old(self).paths,
++                old(self).peer_cids.entries(),
++                q,
+                 opt_slice_view(d),
+                 !old(self).closed_spec(),
+             ),
+@@ -378,7 +408,7 @@ impl Connection {
+     {
+         proof { reveal(parts::wf_parts); reveal(Connection::moved_dcid); }
+         let ghost s0 = *self;
+-        self.paths.set_dcid(q, d, Ghost(!(self.lc.phase_spec() is Closed)));
++        self.paths.set_dcid(q, d, Ghost(!(self.lc.phase_spec() is Closed)), Ghost(self.peer_cids.entries()));
+         proof {
+             self.peer_cids.lemma_wf();
+             super::hist::lemma_hist_set(s0.paths, self.paths, s0.peer_cids.entries(), s0.peer_cids.received_cids(), s0.closed_spec(),
+@@ -426,7 +456,9 @@ impl Connection {
+             final(self).peer_cids == old(self).peer_cids,
+             kept(old(self).paths, final(self).paths, q),
+             final(self).paths.path(q) == crate::path::dcid_set(
+-                old(self).paths.path(q),
++                old(self).paths,
++                old(self).peer_cids.entries(),
++                q,
+                 opt_slice_view(d),
+                 !old(self).closed_spec(),
+             ),
+@@ -576,6 +608,7 @@ impl Connection {
+             old(self).dcids_weak(),
+             old(self).paths.has(q),
+             old(self).may_drop(q),
++            usable(old(self).paths.path(q)) || old(self).fed(),
+         ensures
+             final(bud).asked() <= old(bud).asked() + 2 * m_cid(),
+             Connection::ids_kept(*old(self), *final(self)),
+@@ -596,6 +629,7 @@ impl Connection {
+                 ),
+             final(self).peer_used_kept(*old(self)),
+             r ==> final(self).not_stale(q) && final(self).paths.path(q).dcid is Some,
++            old(self).fed() ==> final(self).fed(),
+             final(self).paths.path(q).state == old(self).paths.path(q).state,
+             final(self).paths.path(q).mtu_failed == old(self).paths.path(q).mtu_failed,
+             final(self).paths.path(q).challenge == old(self).paths.path(q).challenge,
+@@ -623,10 +657,22 @@ impl Connection {
+                     self.lemma_marked(s0, c@);
+                     self.lemma_marked_hist(s0, c@);
+                     assert(!super::hist::cid_in_use(self.paths, c@));
++                    assert(fallback_bare(self.paths, self.peer_cids.entries()) == fallback_bare(s0.paths, s0.peer_cids.entries()));
+                     self.lemma_may_first(q, c@);
+                 }
+                 proof { Budget::ask(bud, m_cid()); }
++                let ghost s1 = *self;
+                 self.hold_dcid(q, Some(c.as_slice()));
++                proof {
++                    if s0.fed() && fallback_bare(self.paths, self.peer_cids.entries()) {
++                        let f = self.paths.last_validated_spec()->0;
++                        assert(peer_has_cid(s0.peer_cids.entries(), c@));
++                        assert(peer_has_cid(s1.peer_cids.entries(), c@));
++                        assert(f != q);
++                        assert(self.paths.path(f) == s0.paths.path(f));
++                        assert(fallback_bare(s0.paths, s0.peer_cids.entries()));
++                    }
++                }
+                 true
+             },
+         }
+@@ -640,16 +686,20 @@ impl Connection {
+     //# more than one destination address.
+     /// Gives `q`, if it has none, the active path's DCID if that is empty (the client chose no CID: there is nothing else to
+     /// send to, and nothing to link, §9.5) or if the peer used one CID on both (§9.5 MAY, NAT rebinding), else an unused CID.
+-    /// With neither it stays None: nothing is sent to `q`.
++    /// With neither it stays None: nothing is sent to `q`. While the active path is not usable, the path to revert to has an unused CID
++    /// before `q` has one.
+     #[verifier::spinoff_prover]
+     pub(super) fn assign_dcid(&mut self, q: PathId, _rand: &[u8; RAND_LEN], Tracked(bud): Tracked<&mut Budget>)
+         requires
+-            old(bud).n() >= crate::cid::c_pc_walk(),
++            old(bud).n() >= c_assign(),
+             old(self).wf(),
+             old(self).paths.has(q),
+         ensures
+-            final(bud).asked() <= old(bud).asked() + 2 * m_cid(),
+-            old(bud).n() - final(bud).n() <= crate::cid::c_pc_walk(),
++            final(bud).asked() <= old(bud).asked() + 4 * m_cid(),
++            old(bud).n() - final(bud).n() <= c_assign(),
++            // §9.5: it has none only when none is unused.
++            final(self).paths.path(q).dcid is None ==> forall|i: int|
++                0 <= i < final(self).peer_cids.entries().len() ==> (#[trigger] final(self).peer_cids.entries()[i]).3,
+             final(self).lc == old(self).lc,
+             Connection::n9_kept(*old(self), *final(self)),
+             final(self).amp_grew(*old(self)),
+@@ -696,7 +746,7 @@ impl Connection {
+             proof {
+                 if empty {
+                     reveal(parts::wf_dcids);
+-                    self.lemma_may_empty(q, d@);
++                    self.lemma_may_empty(q, a, d@);
+                 } else {
+                     self.lemma_may_share(q, a, d@);
+                 }
+@@ -707,7 +757,25 @@ impl Connection {
+                 assert(s0.not_stale(a));
+             }
+         } else {
+-            self.fresh_dcid(q, Tracked(bud));
++            self.feed_fallback(Tracked(bud));
++            proof {
++                assert forall|r: PathId| #[trigger] self.paths.has(r) implies self.not_stale(r) by {
++                    assert(s0.paths.has(r) && s0.not_stale(r));
++                }
++            }
++            let ghost s1 = *self;
++            if self.paths.dcid(q).is_none() {
++                self.fresh_dcid(q, Tracked(bud));
++            }
++            proof {
++                Connection::lemma_rx_quiet_trans(s0, s1, *self);
++                crate::api_spec::path_heard::lemma_tr_trans(s0.paths, s1.paths, self.paths);
++                assert forall|r: PathId| #[trigger] self.paths.has(r) implies self.not_stale(r) by {
++                    assert(s1.paths.has(r) && s1.not_stale(r));
++                }
++                self.lemma_wf_of_weak();
++            }
++            return;
+         }
+         proof {
+             assert forall|r: PathId| #[trigger] self.paths.has(r) implies self.not_stale(r) by {
+@@ -718,6 +786,70 @@ impl Connection {
+         }
+     }
+ 
++    //= https://www.rfc-editor.org/rfc/rfc9000#section-9.3.2
++    //# To protect the connection from failing due to such a spurious
++    //# migration, an endpoint MUST revert to using the last validated peer
++    //# address when validation of a new peer address fails.
++    /// While the active path is not usable, the path to revert to, if it has no CID, takes an unused one, if there is one.
++    #[verifier::spinoff_prover]
++    fn feed_fallback(&mut self, Tracked(bud): Tracked<&mut Budget>)
++        requires
++            old(bud).n() >= crate::cid::c_pc_walk(),
++            old(self).wf_rest(),
++            old(self).dcids_weak(),
++            forall|q: PathId| #[trigger] old(self).paths.has(q) ==> old(self).not_stale(q),
++        ensures
++            final(bud).asked() <= old(bud).asked() + 2 * m_cid(),
++            old(bud).n() - final(bud).n() <= crate::cid::c_pc_walk(),
++            final(self).fed(),
++            final(self).lc == old(self).lc,
++            Connection::n9_kept(*old(self), *final(self)),
++            final(self).amp_grew(*old(self)),
++            final(self).wf_rest(),
++            final(self).dcids_weak(),
++            final(self).frames_kept(*old(self)),
++            final(self).paths.active_spec() == old(self).paths.active_spec(),
++            forall|q: PathId| #[trigger] final(self).paths.has(q) == old(self).paths.has(q),
++            forall|q: PathId| #[trigger] final(self).paths.has(q) ==> final(self).not_stale(q),
++            final(self).peer_used_kept(*old(self)),
++            Connection::rs_kept(*old(self), *final(self)),
++            final(self).streams == old(self).streams,
++            final(self).events == old(self).events,
++            Connection::rx_quiet(*old(self), *final(self)),
++            Connection::crx_kept(*old(self), *final(self)),
++            peer_ids_held(old(self).peer_cids, final(self).peer_cids),
++    {
++        proof {
++            assert(self.paths.wf() && self.peer_cids.wf()) by { reveal(parts::wf_parts); }
++            self.paths.lemma_wf();
++        }
++        let ghost s0 = *self;
++        if self.can_go_on(self.paths.active()) {
++            return;
++        }
++        if let Some(f) = self.paths.last_validated() {
++            if self.paths.dcid(f).is_none() {
++                self.fresh_dcid(f, Tracked(bud));
++            }
++            proof {
++                assert forall|q: PathId| #[trigger] self.paths.has(q) implies self.not_stale(q) by {
++                    assert(s0.paths.has(q) && s0.not_stale(q));
++                }
++            }
++        }
++    }
++
++    /// Path `q` is usable.
++    fn can_go_on(&self, q: PathId) -> (r: bool)
++        requires
++            self.paths.wf(),
++            self.paths.has(q),
++        ensures
++            r == usable(self.paths.path(q)),
++    {
++        matches!(self.paths.state(q), PathState::Validated) && !self.paths.mtu_failed(q)
++    }
++
+     /// A CID just arrived: a path with none that owes a PATH_RESPONSE or PATH_CHALLENGE takes one
+     /// now. Its full response queue would otherwise drop the peer's retransmitted probes at the
+     /// gate, so no later packet on it could reach `after_one_rtt`.
+@@ -726,7 +858,7 @@ impl Connection {
+             old(bud).n() >= c_owed(),
+             old(self).wf(),
+         ensures
+-            final(bud).asked() <= old(bud).asked() + 640,
++            final(bud).asked() <= old(bud).asked() + 1280,
+             old(bud).n() - final(bud).n() <= c_owed(),
+             final(self).lc == old(self).lc,
+             Connection::n9_kept(*old(self), *final(self)),
+@@ -746,7 +878,7 @@ impl Connection {
+         let mut i: usize = 0;
+         while i < n
+             invariant
+-                bud.asked() <= old(bud).asked() + 40 * i,
++                bud.asked() <= old(bud).asked() + 80 * i,
+                 self.lc == old(self).lc,
+                 Connection::n9_kept(*old(self), *self),
+                 self.streams == old(self).streams,
+@@ -761,10 +893,10 @@ impl Connection {
+                 Connection::crx_kept(*old(self), *self),
+                 n <= c_path_walk(),
+                 old(bud).n() >= c_owed(),
+-                old(bud).n() - bud.n() <= i * (1 + crate::cid::c_pc_walk()),
++                old(bud).n() - bud.n() <= i * (1 + c_assign()),
+             decreases n - i,
+         {
+-            proof { lemma_walk_step(i as nat, c_path_walk(), 1 + crate::cid::c_pc_walk()); }
++            proof { lemma_walk_step(i as nat, c_path_walk(), 1 + c_assign()); }
+             tick(Tracked(bud), 1);
+             proof { reveal(parts::wf_parts); }
+             let q = self.path_at(i);
+@@ -775,7 +907,7 @@ impl Connection {
+             }
+             i += 1;
+         }
+-        proof { lemma_walk_end(i as nat, c_path_walk(), 1 + crate::cid::c_pc_walk()); }
++        proof { lemma_walk_end(i as nat, c_path_walk(), 1 + c_assign()); }
+     }
+ 
+     /// A copy of the DCID of the active path `a`, to hand to another path: no unused CID, and
+@@ -1115,6 +1247,7 @@ impl Connection {
+         ensures
+             final(bud).asked() <= old(bud).asked(),
+             old(bud).n() - final(bud).n() <= c_path_walk(),
++            r ==> super::hist::cid_in_use(self.paths, cur@),
+             !r ==> forall|q: PathId|
+                 #[trigger] self.paths.has(q) && q != a && self.paths.path(q).dcid == Some(cur@)
+                     ==> self.paths.path(q).peer_used is Some && self.paths.path(q).peer_used == self.paths.path(a).peer_used,
+@@ -1463,6 +1596,7 @@ impl Connection {
+             final(self).paths.active_spec() == v,
+             final(self).not_stale(v),
+             final(self).paths.ids() == old(self).paths.ids(),
++            final(self).peer_cids == old(self).peer_cids,
+             final(self).lc == old(self).lc,
+             Connection::rs_kept(*old(self), *final(self)),
+             Connection::streams_cut(*old(self), *final(self)),
+@@ -1488,7 +1622,8 @@ impl Connection {
+         requires
+             self.wf_rest(),
+             self.paths.has(a),
+-            self.paths.path(a).dcid is Some && self.paths.path(a).dcid != Some(cur),
++            self.paths.path(a).dcid != Some(cur),
++            usable(self.paths.path(a)) || !fallback_bare(self.paths, self.peer_cids.entries()) || super::hist::cid_in_use(self.paths, cur),
+             peer_has_cid(self.peer_cids.entries(), cur),
+             forall|i: int|
+                 0 <= i < self.peer_cids.entries().len() && !(#[trigger] self.peer_cids.entries()[i]).3
+@@ -1508,6 +1643,80 @@ impl Connection {
+         }
+     }
+ 
++    /// `current()`'s CID is not one that the active path could take before the path to revert to.
++    pub(super) open(super) spec fn cur_fed(&self) -> bool {
++        fallback_bare(self.paths, self.peer_cids.entries()) ==> forall|i: int|
++            0 <= i < self.peer_cids.entries().len() && (#[trigger] self.peer_cids.entries()[i]).0 == self.peer_cids.current_spec()
++                ==> super::hist::cid_in_use(self.paths, self.peer_cids.entries()[i].1@)
++    }
++
++    //= https://www.rfc-editor.org/rfc/rfc9000#section-9.3.2
++    //# To protect the connection from failing due to such a spurious
++    //# migration, an endpoint MUST revert to using the last validated peer
++    //# address when validation of a new peer address fails.
++    /// While the active path is not usable, the path to revert to is served before it: if it has no CID or a retired one it takes
++    /// `current()`, unless another path holds that under another peer CID, and then an unused CID, if there is one.
++    #[verifier::spinoff_prover]
++    fn serve_fallback(&mut self, Tracked(bud): Tracked<&mut Budget>)
++        requires
++            old(bud).n() >= c_serve(),
++            old(self).wf_rest(),
++            old(self).dcids_weak(),
++        ensures
++            final(bud).asked() <= old(bud).asked() + 3 * m_cid(),
++            old(bud).n() - final(bud).n() <= c_serve(),
++            final(self).fed(),
++            final(self).cur_fed(),
++            final(self).lc == old(self).lc,
++            Connection::n9_kept(*old(self), *final(self)),
++            final(self).amp_grew(*old(self)),
++            final(self).wf_rest(),
++            final(self).dcids_weak(),
++            final(self).frames_kept(*old(self)),
++            final(self).paths.active_spec() == old(self).paths.active_spec(),
++            final(self).paths.ids() == old(self).paths.ids(),
++            final(self).paths.path(old(self).paths.active_spec()) == old(self).paths.path(old(self).paths.active_spec()),
++            old(self).not_stale(old(self).paths.active_spec()) ==> final(self).not_stale(old(self).paths.active_spec()),
++            Connection::rs_kept(*old(self), *final(self)),
++            final(self).streams == old(self).streams,
++            final(self).events == old(self).events,
++            Connection::rx_quiet(*old(self), *final(self)),
++            Connection::crx_kept(*old(self), *final(self)),
++    {
++        proof {
++            assert(self.paths.wf() && self.peer_cids.wf()) by { reveal(parts::wf_parts); }
++            self.paths.lemma_wf();
++            self.peer_cids.lemma_wf();
++        }
++        if self.can_go_on(self.paths.active()) {
++            return;
++        }
++        let f = match self.paths.last_validated() {
++            Some(f) => f,
++            None => return,
++        };
++        if self.paths.dcid(f).is_some() && !self.is_stale(f, Tracked(bud)) {
++            return;
++        }
++        let cur = self.peer_cids.current(Tracked(bud));
++        let cur = byteq::room::copy_in(cur, Tracked(byteq::budget::Budget::room(bud, m_cid())));
++        proof {
++            lemma_current_used(self.peer_cids.entries(), self.peer_cids.largest_rpt_spec(), self.peer_cids.current_spec(), cur@);
++        }
++        if self.cur_taken(f, cur.as_slice(), Tracked(bud)) {
++            self.fresh_dcid(f, Tracked(bud));
++        } else {
++            proof {
++                self.lemma_cur_may(f, cur@);
++            }
++            proof { Budget::ask(bud, m_cid()); }
++            self.hold_dcid(f, Some(cur.as_slice()));
++            proof {
++                assert(peer_has_cid(self.peer_cids.entries(), cur@));
++            }
++        }
++    }
++
+     /// The active path holds a retired CID: it takes `current()`, unless another path holds that
+     /// under another peer CID; then it takes an unused CID. With none left, neither §5.1.2 nor §9.5
+     /// can be met by sending on it (only the peer's exact-repeat NEW_CONNECTION_ID with a raised Retire
+@@ -1522,7 +1731,10 @@ impl Connection {
+             old(self).dcids_weak(),
+             a == old(self).paths.active_spec(),
+             !old(self).not_stale(a),
++            old(self).fed(),
++            old(self).cur_fed(),
+         ensures
++            final(self).fed(),
+             final(bud).asked() <= old(bud).asked() + 4 * m_cid(),
+             old(bud).n() - final(bud).n() <= c_rw_active(),
+             // C8: a close here is silent (`close_silently`), so it sends no code.
+@@ -1576,11 +1788,15 @@ impl Connection {
+             self.hold_dcid(a, Some(cur.as_slice()));
+             proof {
+                 assert(peer_has_cid(self.peer_cids.entries(), cur@));
++                Connection::lemma_fed_kept(s0, *self, a);
+             }
+             return a;
+         }
+         if let Some(v) = self.other_home(a, Tracked(bud)) {
+             self.go_home(v);
++            proof {
++                assert(self.peer_cids.entries() == s0.peer_cids.entries());
++            }
+             return v;
+         }
+         proof {
+@@ -1603,7 +1819,9 @@ impl Connection {
+             old(self).paths.has(q),
+             a == old(self).paths.active_spec(),
+             old(self).not_stale(a),
++            old(self).fed(),
+         ensures
++            final(self).fed(),
+             final(bud).asked() <= old(bud).asked() + 2 * m_cid(),
+             old(bud).n() - final(bud).n() <= c_rw_path(),
+             final(self).lc == old(self).lc,
+@@ -1634,9 +1852,9 @@ impl Connection {
+         proof {
+             self.paths.lemma_wf();
+         }
++        let ghost s0 = *self;
+         if self.is_closed() {
+             // Nothing is sent any more: the retired CID just goes.
+-            let ghost s0 = *self;
+             proof { Budget::ask(bud, 0); }
+             self.hold_dcid(q, None);
+             proof {
+@@ -1646,6 +1864,7 @@ impl Connection {
+                         assert(!s0.is_home(r));
+                     }
+                 }
++                Connection::lemma_fed_kept(s0, *self, q);
+             }
+         } else if self.paths.peer_used(q).is_some() && opt_eq(self.paths.peer_used(q), self.paths.peer_used(a)) {
+             proof { Budget::ask(bud, m_cid()); }
+@@ -1653,9 +1872,45 @@ impl Connection {
+             proof { self.lemma_may_share(q, a, d@); }
+             proof { Budget::ask(bud, m_cid()); }
+             self.hold_dcid(q, Some(d.as_slice()));
++            proof {
++                Connection::lemma_fed_kept(s0, *self, q);
++            }
+         } else if !self.fresh_dcid(q, Tracked(bud)) {
+             proof { Budget::ask(bud, 0); }
+             self.hold_dcid(q, None);
++            proof {
++                Connection::lemma_fed_kept(s0, *self, q);
++            }
++        }
++    }
++
++    /// No path was given a CID before the path to revert to.
++    pub(super) proof fn lemma_none_ahead(&self)
++        requires
++            self.wf_hist(),
++        ensures
++            !(self.lc.phase_spec() is Closed) ==> forall|q: PathId| #[trigger] self.paths.has(q) ==> self.paths.path(q).ahead is None,
++    {
++        reveal(parts::wf_hist);
++    }
++
++    /// `fed` holds after a path whose CID was retired got another, or none.
++    proof fn lemma_fed_kept(o: Connection, c: Connection, q: PathId)
++        requires
++            o.fed(),
++            kept(o.paths, c.paths, q),
++            c.paths.hist_spec() == o.paths.hist_spec(),
++            usable(c.paths.path(q)) == usable(o.paths.path(q)),
++            c.peer_cids.entries() == o.peer_cids.entries(),
++            bare(o.paths, o.peer_cids.entries(), q),
++        ensures
++            c.fed(),
++    {
++        if fallback_bare(c.paths, c.peer_cids.entries()) {
++            let f = c.paths.last_validated_spec()->0;
++            assert(f != q ==> c.paths.path(f) == o.paths.path(f));
++            assert(c.paths.active_spec() != q ==> c.paths.path(c.paths.active_spec()) == o.paths.path(o.paths.active_spec()));
++            assert(fallback_bare(o.paths, o.peer_cids.entries()));
+         }
+     }
+ 
+@@ -1671,8 +1926,10 @@ impl Connection {
+             i < old(self).paths.ids().len(),
+             a == old(self).paths.active_spec(),
+             old(self).not_stale(a),
++            old(self).fed(),
+             forall|k: int| 0 <= k < i ==> old(self).not_stale(#[trigger] old(self).paths.ids()[k]),
+         ensures
++            final(self).fed(),
+             final(bud).asked() <= old(bud).asked() + 2 * m_cid(),
+             old(bud).n() - final(bud).n() <= 1 + c_rw_path(),
+             final(self).lc == old(self).lc,
+@@ -1711,6 +1968,7 @@ impl Connection {
+             old(self).dcids_weak(),
+             a == old(self).paths.active_spec(),
+             old(self).not_stale(a),
++            old(self).fed(),
+         ensures
+             final(bud).asked() <= old(bud).asked() + 40 * old(self).paths.ids().len(),
+             old(self).paths.ids().len() <= crate::path::MAX_PATHS,
+@@ -1757,6 +2015,7 @@ impl Connection {
+                 self.events == old(self).events,
+                 a == self.paths.active_spec(),
+                 self.not_stale(a),
++                self.fed(),
+                 forall|k: int| 0 <= k < i ==> self.not_stale(#[trigger] ids[k]),
+                 Connection::rx_quiet(*old(self), *self),
+                 Connection::crx_kept(*old(self), *self),
+@@ -1777,8 +2036,8 @@ impl Connection {
+     }
+ 
+     /// After `on_new_cid`: every path holding a retired CID (§5.1.2 "MUST stop using") gets another,
+-    /// the active path first. Runs after every `Ok`: a used non-current CID can be retired while
+-    /// `current()` stays put.
++    /// the active path first, or, if that is not usable, the path to revert to (`serve_fallback`). Runs after every `Ok`: a used
++    /// non-current CID can be retired while `current()` stays put.
+     #[verifier::spinoff_prover]
+     pub(super) fn rewrite_stale(&mut self, rand: &[u8; RAND_LEN], Tracked(bud): Tracked<&mut Budget>)
+         requires
+@@ -1786,7 +2045,7 @@ impl Connection {
+             old(self).wf_rest(),
+             old(self).dcids_weak(),
+         ensures
+-            final(bud).asked() <= old(bud).asked() + 4 * m_cid() + 640,
++            final(bud).asked() <= old(bud).asked() + 7 * m_cid() + 640,
+             old(bud).n() - final(bud).n() <= c_rw_stale(),
+             // C8: a close here is silent (`close_silently`), so it sends no code.
+             final(self).phase_spec() is Closing ==> final(self).lc == old(self).lc,
+@@ -1806,6 +2065,47 @@ impl Connection {
+             // QC6-LIFT (CONN-ACK).
+             Connection::rx_quiet(*old(self), *final(self)),
+             Connection::crx_kept(*old(self), *final(self)),
++    {
++        self.serve_fallback(Tracked(bud));
++        let ghost s1 = *self;
++        self.rewrite_fed(rand, Tracked(bud));
++        proof {
++            Connection::lemma_rx_quiet_trans(*old(self), s1, *self);
++            crate::api_spec::path_heard::lemma_tr_trans(old(self).paths, s1.paths, self.paths);
++            Connection::lemma_n9_trans(*old(self), s1, *self, rand@);
++        }
++    }
++
++    /// `rewrite_stale` after the path to revert to: the active path, then every path.
++    #[verifier::spinoff_prover]
++    fn rewrite_fed(&mut self, rand: &[u8; RAND_LEN], Tracked(bud): Tracked<&mut Budget>)
++        requires
++            old(bud).n() >= c_rw_fed(),
++            old(self).wf_rest(),
++            old(self).dcids_weak(),
++            old(self).fed(),
++            old(self).cur_fed(),
++        ensures
++            final(bud).asked() <= old(bud).asked() + 4 * m_cid() + 640,
++            old(bud).n() - final(bud).n() <= c_rw_fed(),
++            // C8: a close here is silent (`close_silently`), so it sends no code.
++            final(self).phase_spec() is Closing ==> final(self).lc == old(self).lc,
++            final(self).close_spec() == old(self).close_spec() && final(self).closes() == old(self).closes(),
++            // RFC 9000 §10: it closes only with no path left to send on, the active path's connection ID being retired.
++            final(self).lc == old(self).lc || final(self).phase_spec() is Closed && final(self).stranded(),
++            old(self).not_stale(old(self).paths.active_spec()) ==> final(self).lc == old(self).lc,
++            // §17.4: a new active CID draws the spin bit afresh; the rest is kept.
++            final(self).spin == old(self).spin || final(self).spin == rand_spin(rand@),
++            Connection::n9_kept(Connection { spin: final(self).spin, ..*old(self) }, *final(self)),
++            Connection::n9_from(*old(self), *final(self), rand@),
++            final(self).amp_grew(*old(self)),
++            final(self).wf(),
++            final(self).frames_kept(*old(self)),
++            Connection::rs_kept(*old(self), *final(self)),
++            Connection::streams_cut(*old(self), *final(self)),
++            // QC6-LIFT (CONN-ACK).
++            Connection::rx_quiet(*old(self), *final(self)),
++            Connection::crx_kept(*old(self), *final(self)),
+     {
+         proof {
+             assert(self.paths.wf() && self.peer_cids.wf()) by { reveal(parts::wf_parts); }
+@@ -2361,12 +2661,12 @@ impl Connection {
+         Tracked(bud): Tracked<&mut Budget>,
+     )
+         requires
+-            old(bud).n() >= crate::cid::c_pc_walk(),
++            old(bud).n() >= c_assign(),
+             old(self).wf(),
+             old(self).paths.has(path),
+         ensures
+-            final(bud).asked() <= old(bud).asked() + 2 * m_cid(),
+-            old(bud).n() - final(bud).n() <= crate::cid::c_pc_walk(),
++            final(bud).asked() <= old(bud).asked() + 4 * m_cid(),
++            old(bud).n() - final(bud).n() <= c_assign(),
+             // C8: no close here (docs/design/rfcq-verus.md).
+             final(self).lc == old(self).lc,
+             Connection::n9_from(*old(self), *final(self), rand@),
+@@ -2396,6 +2696,9 @@ impl Connection {
+                 ==> final(self).paths.path(path).owed,
+             // RFC 9000 §9: a client with a zero-length CID can be answered at any address.
+             old(self).peer_cids.zero_len_spec() ==> final(self).paths.path(path).dcid is Some,
++            // §9.5: it has none only when none is unused.
++            path != old(self).paths.active_spec() && final(self).paths.path(path).dcid is None ==> forall|i: int|
++                0 <= i < final(self).peer_cids.entries().len() ==> (#[trigger] final(self).peer_cids.entries()[i]).3,
+     {
+         if path == self.paths.active() {
+             // `on_path_response` starts the second validation unless this datagram's draws for it were spent
+@@ -2446,6 +2749,7 @@ impl Connection {
+             final(self).peer_used_kept(*old(self)),
+             final(self).paths.active_spec() == old(self).paths.active_spec(),
+             final(self).paths.path(path).mtu_failed == old(self).paths.path(path).mtu_failed,
++            final(self).peer_cids == old(self).peer_cids,
+             Connection::rs_kept(*old(self), *final(self)),
+             final(self).streams == old(self).streams,
+             final(self).events == old(self).events,
+@@ -2535,6 +2839,7 @@ impl Connection {
+                     == final(self).paths.path(path).dcid ==> final(self).paths.path(q).peer_used
+                     == final(self).paths.path(path).peer_used,
+             final(self).paths.path(path).dcid == old(self).paths.path(path).dcid,
++            final(self).peer_cids == old(self).peer_cids,
+             final(self).peer_used_kept(*old(self)),
+             final(self).paths.active_spec() == if old(self).paths.path(path).dcid is Some && !old(
+                 self,
+diff --git a/crates/quic/src/conn/hist.rs b/crates/quic/src/conn/hist.rs
+index 8e5f6ace0..04944e840 100644
+--- a/crates/quic/src/conn/hist.rs
++++ b/crates/quic/src/conn/hist.rs
+@@ -95,12 +95,14 @@ pub(crate) open spec fn cid_known(rc: CidRec, c: Seq<u8>) -> bool {
+ 
+ /// While the connection may still send: a path's DCID is in its history, every CID in a history is the peer's, and one
+ /// still active that some path ever held is used and in use. So a CID no path sends with now either never was sent
+-/// with, or is retired and never given again.
++/// with, or is retired and never given again. And no path was given one before the path to
++/// revert to (`SpecPath::ahead`).
+ pub(crate) open spec fn hist_open(ps: Paths, e: Seq<PeerEntry>, rc: CidRec) -> bool {
+     &&& forall|q: PathId| #[trigger] ps.has(q) ==> (ps.path(q).dcid matches Some(c) ==> cid_held(ps, q, c))
+     &&& forall|q: PathId, c: Seq<u8>| #[trigger] cid_held(ps, q, c) ==> cid_known(rc, c)
+     &&& forall|q: PathId, i: int|
+         0 <= i < e.len() && #[trigger] cid_held(ps, q, e[i].1@) && cid_once(rc, e[i].1@) ==> e[i].3 && cid_in_use(ps, e[i].1@)
++    &&& forall|q: PathId| #[trigger] ps.has(q) ==> ps.path(q).ahead is None
+ }
+ 
+ /// The histories survive the close: `wf_hist` only weakens (as `lemma_crx_ok_closed`).
+@@ -120,9 +122,10 @@ pub(crate) open spec fn hist_kept(a: Paths, b: Paths) -> bool {
+     &&& forall|q: PathId| #[trigger] b.ever(q) ==> if a.ever(q) {
+         &&& b.path(q).dcid == a.path(q).dcid
+         &&& b.path(q).dcids == a.path(q).dcids
++        &&& b.path(q).ahead == a.path(q).ahead
+         &&& forall|x: Seq<u8>| #[trigger] a.path(q).peer_dcids.contains(x) ==> b.path(q).peer_dcids.contains(x)
+     } else {
+-        b.path(q).dcid is None && b.path(q).dcids.len() == 0
++        b.path(q).dcid is None && b.path(q).dcids.len() == 0 && b.path(q).ahead is None
+     }
+ }
+ 
+@@ -166,6 +169,10 @@ pub(super) proof fn lemma_hist_paths(a: Paths, b: Paths, e: Seq<PeerEntry>, rc:
+                 assert(cid_held(a, q, a.path(q).dcid->0));
+             }
+         }
++        assert forall|q: PathId| #[trigger] b.has(q) implies b.path(q).ahead is None by {
++            assert(b.ever(q));
++            assert(a.ever(q) ==> a.has(q));
++        }
+     }
+ }
+ 
+@@ -269,10 +276,11 @@ pub(super) proof fn lemma_hist_set(a: Paths, b: Paths, e: Seq<PeerEntry>, rc: Ci
+         entries_recv(e, rc),
+         a.has(q),
+         kept(a, b, q),
+-        b.path(q) == crate::path::dcid_set(a.path(q), d, !closed),
++        b.path(q) == crate::path::dcid_set(a, e, q, d, !closed),
+         !closed ==> dcid_free(a, e, q),
+         d matches Some(c) ==> closed || {
+             &&& cid_grant_ok(a, e, rc, q, c)
++            &&& !crate::path::goes_ahead(a, e, q, c)
+             &&& forall|i: int| 0 <= i < e.len() && !(#[trigger] e[i]).3 ==> e[i].1@ != c
+         },
+     ensures
+@@ -331,12 +339,12 @@ proof fn lemma_hist_set_open(a: Paths, b: Paths, e: Seq<PeerEntry>, rc: CidRec,
+         entries_recv(e, rc),
+         a.has(q),
+         kept(a, b, q),
+-        b.path(q).dcid == d,
++        b.path(q) == crate::path::dcid_set(a, e, q, d, true),
+         d matches Some(c) ==> cid_held(b, q, c),
+         forall|r: PathId, y: Seq<u8>| #[trigger] cid_held(b, r, y) ==> cid_held(a, r, y) || (r == q && d == Some(y)),
+         forall|r: PathId, y: Seq<u8>| #[trigger] cid_held(a, r, y) ==> cid_held(b, r, y),
+         dcid_free(a, e, q),
+-        d matches Some(c) ==> cid_grant_ok(a, e, rc, q, c) && forall|i: int| 0 <= i < e.len() && !(#[trigger] e[i]).3 ==> e[i].1@ != c,
++        d matches Some(c) ==> !crate::path::goes_ahead(a, e, q, c) && cid_grant_ok(a, e, rc, q, c) && forall|i: int| 0 <= i < e.len() && !(#[trigger] e[i]).3 ==> e[i].1@ != c,
+     ensures
+         hist_open(b, e, rc),
+ {
+@@ -371,6 +379,9 @@ proof fn lemma_hist_set_open(a: Paths, b: Paths, e: Seq<PeerEntry>, rc: CidRec,
+             }
+         }
+     }
++    assert forall|r: PathId| #[trigger] b.has(r) implies b.path(r).ahead is None by {
++        assert(a.has(r));
++    }
+ }
+ 
+ /// The first path, given the client's Source Connection ID.
+@@ -380,6 +391,7 @@ pub(super) proof fn lemma_hist_first(ps: Paths, e: Seq<PeerEntry>, rc: CidRec, h
+         ps.has(h),
+         ps.path(h).dcid == Some(c),
+         ps.path(h).dcids == seq![c],
++        ps.path(h).ahead is None,
+         rc.dom().contains(0u64) && rc[0u64].0 == c,
+         forall|i: int| 0 <= i < e.len() ==> (#[trigger] e[i]).3,
+     ensures
+@@ -393,6 +405,9 @@ pub(super) proof fn lemma_hist_first(ps: Paths, e: Seq<PeerEntry>, rc: CidRec, h
+         reveal(cid_joined);
+     }
+     assert forall|q: PathId, x: Seq<u8>| #[trigger] cid_held(ps, q, x) implies x == c by {}
++    assert forall|q: PathId| #[trigger] ps.has(q) implies ps.path(q).ahead is None by {
++        assert(ps.ever(q));
++    }
+ }
+ 
+ /// `d`'s path keeps the CIDs it was given when path `id` is edited.
+@@ -455,6 +470,7 @@ impl Connection {
+             kept(o.paths, self.paths, id),
+             self.paths.path(id).dcid == o.paths.path(id).dcid,
+             self.paths.path(id).dcids == o.paths.path(id).dcids,
++            self.paths.path(id).ahead == o.paths.path(id).ahead,
+             self.paths.path(id).peer_dcids == o.paths.path(id).peer_dcids,
+             self.peer_cids == o.peer_cids,
+             self.closed_spec() == o.closed_spec(),
+diff --git a/crates/quic/src/conn/rx.rs b/crates/quic/src/conn/rx.rs
+index ffdc3b8bc..805041a00 100644
+--- a/crates/quic/src/conn/rx.rs
++++ b/crates/quic/src/conn/rx.rs
+@@ -815,6 +815,7 @@ impl Connection {
+             self.paths.path(id).dcid == o.paths.path(id).dcid,
+             self.paths.path(id).peer_used == o.paths.path(id).peer_used,
+             self.paths.path(id).dcids == o.paths.path(id).dcids,
++            self.paths.path(id).ahead == o.paths.path(id).ahead,
+             self.paths.path(id).peer_dcids == o.paths.path(id).peer_dcids,
+             self.closed_spec() == o.closed_spec(),
+             self.hs_path == o.hs_path,
+@@ -929,6 +930,7 @@ impl Connection {
+             self.paths.path(id).dcid == o.paths.path(id).dcid,
+             self.paths.path(id).peer_used == o.paths.path(id).peer_used,
+             self.paths.path(id).dcids == o.paths.path(id).dcids,
++            self.paths.path(id).ahead == o.paths.path(id).ahead,
+             self.paths.path(id).peer_dcids == o.paths.path(id).peer_dcids,
+             self.closed_spec() == o.closed_spec(),
+             self.hs_path == o.hs_path,
+@@ -3308,7 +3310,7 @@ impl Connection {
+             final(self).paths.path(path).peer_used == Some(dcid@),
+             final(self).paths.ids() == old(self).paths.ids(),
+             final(self).crypto_kept_g(*old(self), 0),
+-            old(bud).n() - final(bud).n() + crate::cid::c_pc_walk() <= c_record(k),
++            old(bud).n() - final(bud).n() + super::cids::c_assign() <= c_record(k),
+             Connection::rs_left(*old(self), *final(self)),
+             final(self).burst_live(),
+             Connection::streams_cut(*old(self), *final(self)),
+@@ -3461,7 +3463,7 @@ impl Connection {
+             dcid@.len() <= MAX_CID_LEN,
+             old(bud).n() >= c_record(k),
+         ensures
+-            final(bud).asked() <= old(bud).asked() + 4 * crate::ask::m_cid() + crate::conn::m_pns(),
++            final(bud).asked() <= old(bud).asked() + 6 * crate::ask::m_cid() + crate::conn::m_pns(),
+             paths_took(old(self).paths, final(self).paths, old(self).hs_path, path, Seq::empty()),
+             forall|j: PacketKind| #[trigger] final(self).recv(j).received_pns() == if j == k {
+                 old(self).recv(j).received_pns().insert(pn)
+diff --git a/crates/quic/src/conn/rx_cost.rs b/crates/quic/src/conn/rx_cost.rs
+index 7e9f08af9..70a0d709d 100644
+--- a/crates/quic/src/conn/rx_cost.rs
++++ b/crates/quic/src/conn/rx_cost.rs
+@@ -47,10 +47,10 @@ pub open spec fn c_gate() -> nat {
+ }
+ 
+ /// What follows a packet's frames in space `k` (`after_frames_b`): its number's place in the received ranges, the new
+-/// burst allowance (RFC 9002 §7.7), the pairs its DCID breaks (`note_peer_used`), an unused CID for its path
+-/// (`after_one_rtt`), and for a Handshake packet at most the Initial space's discard.
++/// burst allowance (RFC 9002 §7.7), the pairs its DCID breaks (`note_peer_used`), an unused CID for its path and for the
++/// path to revert to (`after_one_rtt`), and for a Handshake packet at most the Initial space's discard.
+ pub open spec fn c_record(k: PacketKind) -> nat {
+-    c_rp_add() + crate::api::cost::x_rec(0) + c_path_walk() + crate::cid::c_pc_walk() + if k is Handshake {
++    c_rp_add() + crate::api::cost::x_rec(0) + c_path_walk() + c_assign() + if k is Handshake {
+         c_disc()
+     } else {
+         0
+@@ -179,7 +179,7 @@ proof fn lemma_plains_unit(ps: Seq<SpecPlain>)
+         lemma_plains_unit(ps.drop_last());
+         lemma_frames_unit(p.frames);
+         crate::api::cost::lemma_rec_cost_values();
+-        assert(1 + c_gate() + c_rp_add() + crate::api::cost::x_rec(0) + c_path_walk() + crate::cid::c_pc_walk() + c_disc() <= c_unit()) by (compute);
++        assert(1 + c_gate() + c_rp_add() + crate::api::cost::x_rec(0) + c_path_walk() + c_assign() + c_disc() <= c_unit()) by (compute);
+         assert(c_unit() * (plains_load(ps.drop_last()) + (1 + frames_load(p.frames))) == c_unit() * plains_load(
+             ps.drop_last(),
+         ) + c_unit() + c_unit() * frames_load(p.frames)) by (nonlinear_arith);
+@@ -337,7 +337,7 @@ impl Connection {
+ /// one byte: two pages, the slots of its ring, its copy and six index nodes, 3,279 for a load of 2.
+ pub(super) proof fn lemma_frame_ask(f: SpecFrame)
+     ensures
+-        m_c_load() * frame_load(f) >= 5 * crate::ask::m_cid() + 1280,
++        m_c_load() * frame_load(f) >= 8 * crate::ask::m_cid() + 1920,
+         sized() ==> 6 * crate::avl::node_bytes::<()>() + crate::streams::feed_ask(f) <= m_c_load() * frame_load(f),
+         f matches SpecFrame::Crypto { data, .. } ==> m_frags(data.len()) <= m_c_load() * frame_load(f),
+         f matches SpecFrame::Ack(a) ==> (sized() ==> super::rec_ack::ack_ask(a.ranges.len()) <= m_c_load() * frame_load(f)),
+diff --git a/crates/quic/src/conn/rx_frames.rs b/crates/quic/src/conn/rx_frames.rs
+index 562a2eaf4..5068dfca2 100644
+--- a/crates/quic/src/conn/rx_frames.rs
++++ b/crates/quic/src/conn/rx_frames.rs
+@@ -247,7 +247,7 @@ impl Connection {
+             f@ is NewConnectionId || f@ is RetireConnectionId,
+             dcid@.len() <= MAX_CID_LEN,
+         ensures
+-            final(bud).asked() <= old(bud).asked() + 5 * crate::ask::m_cid() + 1280,
++            final(bud).asked() <= old(bud).asked() + 8 * crate::ask::m_cid() + 1920,
+             old(bud).n() - final(bud).n() <= c_frame(f@),
+             // C8: a close here is silent, so it sends no code (docs/design/rfcq-verus.md).
+             final(self).phase_spec() is Closing ==> final(self).lc == old(self).lc,
+@@ -316,7 +316,7 @@ impl Connection {
+             frame_wf(SpecFrame::NewConnectionId { seq, retire_prior_to, cid: cid@, reset_token: reset_token@ }),
+             dcid.len() <= MAX_CID_LEN,
+         ensures
+-            final(bud).asked() <= old(bud).asked() + 5 * crate::ask::m_cid() + 1280,
++            final(bud).asked() <= old(bud).asked() + 8 * crate::ask::m_cid() + 1920,
+             old(bud).n() - final(bud).n() <= c_frame(SpecFrame::NewConnectionId { seq, retire_prior_to, cid: cid@, reset_token: reset_token@ }),
+             // C8: a close here is silent, so it sends no code (docs/design/rfcq-verus.md).
+             final(self).phase_spec() is Closing ==> final(self).lc == old(self).lc,
+diff --git a/crates/quic/src/conn/timers.rs b/crates/quic/src/conn/timers.rs
+index 20c6d4401..25ceec31e 100644
+--- a/crates/quic/src/conn/timers.rs
++++ b/crates/quic/src/conn/timers.rs
+@@ -1654,6 +1654,7 @@ impl Connection {
+                 proof {
+                     assert(*self == s0);
+                     s0.paths.lemma_fallback();
++                    s0.lemma_none_ahead();
+                 }
+                 self.close_bury();
+                 proof { reveal(Connection::moved_phase); }
+diff --git a/crates/quic/src/conn/tx_build.rs b/crates/quic/src/conn/tx_build.rs
+index d7e983f36..41baa9d86 100644
+--- a/crates/quic/src/conn/tx_build.rs
++++ b/crates/quic/src/conn/tx_build.rs
+@@ -547,6 +547,7 @@ impl Connection {
+                 &&& b.dcid == a.dcid
+                 &&& b.peer_used == a.peer_used
+                 &&& b.dcids == a.dcids
++                &&& b.ahead == a.ahead
+                 &&& b.budget == a.budget
+                 &&& b.amp_trace == a.amp_trace + crate::api_spec::path_heard::owed_evs(a, padded, now)
+                 &&& b.responses.len() == 0
+diff --git a/crates/quic/src/conn/tx_commit.rs b/crates/quic/src/conn/tx_commit.rs
+index 39d894454..6e0bd6e32 100644
+--- a/crates/quic/src/conn/tx_commit.rs
++++ b/crates/quic/src/conn/tx_commit.rs
+@@ -355,6 +355,7 @@ impl Connection {
+         &&& self.paths.path(q).dcid == o.paths.path(q).dcid
+         &&& self.paths.path(q).peer_used == o.paths.path(q).peer_used
+         &&& self.paths.path(q).dcids == o.paths.path(q).dcids
++        &&& self.paths.path(q).ahead == o.paths.path(q).ahead
+         &&& self.paths.path(q).peer_dcids == o.paths.path(q).peer_dcids
+         &&& self.paths.path(q).chals == o.paths.path(q).chals
+         &&& self.paths.path(q).responses == o.paths.path(q).responses
+@@ -410,6 +411,7 @@ impl Connection {
+             self.paths.path(q).dcid == o.paths.path(q).dcid,
+             self.paths.path(q).peer_used == o.paths.path(q).peer_used,
+             self.paths.path(q).dcids == o.paths.path(q).dcids,
++            self.paths.path(q).ahead == o.paths.path(q).ahead,
+             self.paths.path(q).peer_dcids == o.paths.path(q).peer_dcids,
+             super::hist::dgram_held(o.paths, d),
+             self.closed_spec() == o.closed_spec(),
+diff --git a/crates/quic/src/path.rs b/crates/quic/src/path.rs
+index 4d5ecb14a..b39bcf9ec 100644
+--- a/crates/quic/src/path.rs
++++ b/crates/quic/src/path.rs
+@@ -10,6 +10,7 @@ use byteq::capvec::{CapVec, SlotType};
+ use crate::smallq::SmallQ;
+ #[cfg(verus_keep_ghost)]  // spec fn: erased in a plain build
+ use crate::api_spec::p10a::first_evictable;
++use crate::cid::PeerEntry;
+ #[cfg(verus_keep_ghost)]
+ use crate::api_spec::path_run::{lemma_ran_new, lemma_ran_same, lemma_ran_step, path_ran, val_of, val_run};
+ #[cfg(verus_keep_ghost)]
+@@ -71,6 +72,7 @@ pub struct Path {
+     responses_taken: Ghost<Seq<[u8; 8]>>,
+     dcids: Ghost<Seq<Seq<u8>>>,
+     peer_dcids: Ghost<Seq<Seq<u8>>>,
++    ahead: Ghost<Option<PathId>>,
+     chals: Ghost<Seq<(int, Seq<u8>)>>,
+ }
+ 
+@@ -92,6 +94,7 @@ impl Path {
+             responses_taken: _,
+             dcids: _,
+             peer_dcids: _,
++            ahead: _,
+             chals: _,
+         } = *self;
+         amp.drop_work()
+@@ -132,6 +135,8 @@ pub struct SpecPath {
+     pub dcids: Seq<Seq<u8>>,
+     /// Every CID of ours the peer used on the path, in order (`peer_used` is the last).
+     pub peer_dcids: Seq<Seq<u8>>,
++    /// The path that the connection would have reverted to when this one, not usable, was given its CID before it (`goes_ahead`).
++    pub ahead: Option<PathId>,
+     /// The data of every PATH_CHALLENGE started on the path, in order, each with the slice (0 to 3) of its call's random
+     /// input that it is.
+     pub chals: Seq<(int, Seq<u8>)>,
+@@ -171,6 +176,7 @@ impl View for Path {
+             responses_taken: self.responses_taken@,
+             dcids: self.dcids@,
+             peer_dcids: self.peer_dcids@,
++            ahead: self.ahead@,
+             chals: self.chals@,
+         }
+     }
+@@ -246,22 +252,45 @@ pub open spec fn fresh_path(id: PathId) -> SpecPath {
+         responses_taken: Seq::empty(),
+         dcids: Seq::empty(),
+         peer_dcids: Seq::empty(),
++        ahead: None,
+         chals: Seq::empty(),
+     }
+ }
+ 
+-/// `p` with its DCID set to `d`, and `d` added to its history if `rec`.
+-pub open spec fn dcid_set(p: SpecPath, d: Option<Seq<u8>>, rec: bool) -> SpecPath {
++/// Path `q` of `ps` with its DCID set to `d`, and `d` added to its history if `rec`; `e`, the peer's active CIDs.
++pub open spec fn dcid_set(ps: Paths, e: Seq<PeerEntry>, q: PathId, d: Option<Seq<u8>>, rec: bool) -> SpecPath {
++    let p = ps.path(q);
+     SpecPath {
+         dcid: d,
+         dcids: match d {
+             Some(c) if rec => p.dcids.push(c),
+             _ => p.dcids,
+         },
++        ahead: match d {
++            Some(c) if goes_ahead(ps, e, q, c) => ps.last_validated_spec(),
++            _ => None,
++        },
+         ..p
+     }
+ }
+ 
++/// Path `q` has no DCID, or a retired one.
++pub open spec fn bare(ps: Paths, e: Seq<PeerEntry>, q: PathId) -> bool {
++    ps.path(q).dcid matches Some(c) ==> !crate::cid::peer_has_cid(e, c)
++}
++
++/// The active path is not usable, and the one to revert to if its validation fails (RFC 9000 §9.3.2) has no DCID, or a retired one.
++pub open spec fn fallback_bare(ps: Paths, e: Seq<PeerEntry>) -> bool {
++    &&& !usable(ps.path(ps.active_spec()))
++    &&& ps.last_validated_spec() matches Some(f) && bare(ps, e, f)
++}
++
++/// Were `q`, which is not usable, given `c`, a CID no other path has, it would come before the path to revert to.
++pub open spec fn goes_ahead(ps: Paths, e: Seq<PeerEntry>, q: PathId, c: Seq<u8>) -> bool {
++    &&& !usable(ps.path(q)) && fallback_bare(ps, e)
++    &&& forall|r: PathId| r != q && #[trigger] ps.has(r) ==> ps.path(r).dcid != Some(c)
++}
++
+ /// A sent challenge, waiting for its response or its timeout.
+ pub open spec fn timed(p: SpecPath) -> bool {
+     p.challenge is Some && !p.owed
+@@ -1070,6 +1099,7 @@ impl Paths {
+             responses_taken: Ghost(Seq::empty()),
+             dcids: Ghost(Seq::empty()),
+             peer_dcids: Ghost(Seq::empty()),
++            ahead: Ghost(None),
+             chals: Ghost(Seq::empty()),
+         };
+         proof {
+@@ -2351,8 +2381,8 @@ impl Paths {
+         }
+     }
+ 
+-    /// Set (or, with None, clear) the peer CID used on path `id`; `rec`: the path's history takes it.
+-    pub fn set_dcid(&mut self, id: PathId, d: Option<&[u8]>, Ghost(rec): Ghost<bool>)
++    /// Set (or, with None, clear) the peer CID used on path `id`; `rec`: the path's history takes it; `e`: the peer's active CIDs.
++    pub fn set_dcid(&mut self, id: PathId, d: Option<&[u8]>, Ghost(rec): Ghost<bool>, Ghost(e): Ghost<Seq<PeerEntry>>)
+         requires
+             old(self).wf(),
+             old(self).has(id),
+@@ -2362,7 +2392,7 @@ impl Paths {
+             kept(*old(self), *final(self), id),
+             final(self).last_validated_spec() == old(self).last_validated_spec(),
+             final(self).hist_spec() == old(self).hist_spec(),
+-            final(self).path(id) == dcid_set(old(self).path(id), opt_slice_view(d), rec),
++            final(self).path(id) == dcid_set(*old(self), e, id, opt_slice_view(d), rec),
+     {
+         let i = self.find(id);
+         let ghost a = *self;
+@@ -2373,7 +2403,8 @@ impl Paths {
+             Some(c) => Some(exact_copy(c)),
+             None => None,
+         };
+-        self.paths.at_mut(i).dcids = Ghost(dcid_set(a.path(id), opt_slice_view(d), rec).dcids);
++        self.paths.at_mut(i).dcids = Ghost(dcid_set(a, e, id, opt_slice_view(d), rec).dcids);
++        self.paths.at_mut(i).ahead = Ghost(dcid_set(a, e, id, opt_slice_view(d), rec).ahead);
+         proof {
+             lemma_ran_same(a.paths@[i as int]@, self.paths@[i as int]@);
+             Paths::lemma_set(a, *self, i as int);
+diff --git a/crates/quic/tests/path.rs b/crates/quic/tests/path.rs
+index b9c250287..fa19ebfa9 100644
+--- a/crates/quic/tests/path.rs
++++ b/crates/quic/tests/path.rs
+@@ -286,9 +286,9 @@ fn cids_and_active() {
+     let mut p = Paths::new(0);
+     assert!(p.insert(7));
+     assert_eq!(p.dcid(7), None);
+-    p.set_dcid(7, Some(&[1, 2, 3]), Ghost::assume_new());
++    p.set_dcid(7, Some(&[1, 2, 3]), Ghost::assume_new(), Ghost::assume_new());
+     assert_eq!(p.dcid(7), Some(&[1u8, 2, 3][..]));
+-    p.set_dcid(7, None, Ghost::assume_new());
++    p.set_dcid(7, None, Ghost::assume_new(), Ghost::assume_new());
+     assert_eq!(p.dcid(7), None);
+     p.set_peer_used(7, &[4, 5]);
+     assert_eq!(p.peer_used(7), Some(&[4u8, 5][..]));
+diff --git a/crates/quic/tests/sweep_paths.rs b/crates/quic/tests/sweep_paths.rs
+index 2c0bbf034..8facc3e87 100644
+--- a/crates/quic/tests/sweep_paths.rs
++++ b/crates/quic/tests/sweep_paths.rs
+@@ -210,8 +210,8 @@ fn replaced(at: PathId) -> Client {
+     let mut t = open();
+     let id1 = t.ids[0].clone();
+     t.send(at, &id1, vec![Frame::Ping], 100 * MS);
+-    t.send(at, &id1, vec![ncid(2, 2)], 110 * MS);
+     assert_eq!(t.c.active_path(), at);
++    t.send(at, &id1, vec![ncid(2, 2)], 110 * MS);
+     t.wait(3 * THREE);
+     t
+ }
+@@ -221,7 +221,6 @@ fn f3_control() {
+     assert_eq!((t.c.phase(), t.c.active_path()), (Phase::Open, 0));
+ }
+ #[test]
+-#[ignore = "row cl-pathfix-retired"]
+ fn f3_retired_ids_go_to_the_unvalidated_path() {
+     let t = replaced(1);
+     assert_eq!((t.c.phase(), t.c.active_path()), (Phase::Open, 0));
+diff --git a/docs/rca/2026-12-28-replacement-id-to-the-unvalidated-path.md b/docs/rca/2026-12-28-replacement-id-to-the-unvalidated-path.md
+new file mode 100644
+index 000000000..38d939803
+--- /dev/null
++++ b/docs/rca/2026-12-28-replacement-id-to-the-unvalidated-path.md
+@@ -0,0 +1,24 @@
++# The last connection ID went to an address nobody had validated (C6)
++
++**Defect.** RFC 9000 §9.3.2: when the validation of a new address fails, the server MUST revert to the last validated one. A client may replace all its connection IDs by one
++(NEW_CONNECTION_ID with Retire Prior To, §5.1.2). If the connection was then on an address not validated (one copied packet of the client's, sent on from elsewhere, is enough),
++`rewrite_stale` served the active path first: the one new ID went there, `rewrite_path` left the validated path with none, and when the validation failed `fall_back_to` found no ID
++to send there with and closed the connection. `assign_owed` and `assign_dcid`, which give a new ID to the first path in need of one, had the same order. Fix: while the active path
++is not usable (validated, and not too small), the path to revert to is served before it and before every other (`serve_fallback`, `feed_fallback`). If no ID is left for the active
++path the connection goes back at once: without an ID the server can neither probe that address nor answer a migration to it (§9.5).
++
++**Escape.** `p10a::no_fallback` excuses the close when the path to revert to has no ID and none is unused. That is meant for a client that took its IDs back; the clause did not ask who
++took this one. `lemma_fallback_target_rejects` was of the target, not of the excuse.
++
++**Class.** C6: an excuse wider than its reason, by the server's own state (compare 2026-12-27-moved-client-without-a-cid.md, which read this clause and passed over it).
++
++**Catch.** A path records, when it is given an ID, the path to revert to that it was served before (`SpecPath::ahead`, set by `Paths::set_dcid`'s `ensures`; `goes_ahead`).
++`no_fallback` refuses the close when any path was served before the one to revert to (`lemma_no_fallback_rejects`), and `hist_open` says that no path of an open connection ever was.
++Test: `f3_retired_ids_go_to_the_unvalidated_path` (crates/quic/tests/sweep_paths.rs) fails on the commit before the fix.
++
++**Statement.** `v_timed_out` (`ConnApi::on_timeout`), and `quictls::closing::timer_ground` with it, through `no_fallback`.
++
++**What stays excused.** The path to revert to has no ID, the client has retired what it had, and no unused one is left: nothing may be sent there (§9.5). An ID that another path took
++while the active path was usable stays where it is (rows cl-pathfix-spare, cl-pathfix-second-move).
++
++**Evidence.** Without the call of `serve_fallback` in `rewrite_stale` the crate does not verify.
