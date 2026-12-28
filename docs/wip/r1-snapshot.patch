@@ -1,0 +1,262 @@
+From dc465eb7b01c4e219ac1989e48a60b229512c147 Mon Sep 17 00:00:00 2001
+From: TSVRN9 <66744142+TSVRN9@users.noreply.github.com>
+Date: Mon, 28 Dec 2026 05:22:12 +0000
+Subject: [PATCH] WIP: a reset token from an address that is none of its
+ connection's is not routed to it (row reset-token-addr)
+
+Done: theorem::holds_addr and shell_route (route_spec, with Reset(c) from an address of no path of c's as Drop), used by
+dispatch_ok; UnitsG::by_token and seen_at, has_addr in the exec; lemma_unissued covers a Reset route. dev.sh
+shell/units_g::dgram is ok (38 verified). cargo check -p shell passes. The test is still ignored.
+
+Fails / not checked: the users of dispatch_ok in shell have not been re-verified (they match route_spec where dispatch_ok
+now says shell_route); the completeness lemmas (reset_out, own_reset) need 'sent to a => a is a path address'; critics.
+quic, quictls and the master statement are untouched.
+
+Left after this step: the ruled table keyed by (address, token), per-ID addresses in the connection, ev_peer in
+master::reset_ok and held_to, given_elsewhere by address.
+---
+ crates/shell/src/theorem.rs            | 26 +++++++-
+ crates/shell/src/units_g/dgram.rs      | 82 +++++++++++++++++++++++++-
+ crates/shell/src/units_g/impl_units.rs | 35 +++++++++++
+ crates/shell/src/units_g/routes.rs     |  4 +-
+ 4 files changed, 140 insertions(+), 7 deletions(-)
+
+diff --git a/crates/shell/src/theorem.rs b/crates/shell/src/theorem.rs
+index ec40a4f02..31f9e59c9 100644
+--- a/crates/shell/src/theorem.rs
++++ b/crates/shell/src/theorem.rs
+@@ -580,17 +580,37 @@ pub open spec fn issued_tail(q: SpecQuicServer, d: Seq<u8>, a: Option<Seq<u8>>,
+     ) == e[i].1@
+ }
+ 
+-/// T1's per-datagram clause (`dispatch_ok`): the route spec over the table as it was decides the branch.
++/// A path of slot `s` has the address `from`: the client of its connection was seen there.
++#[verifier::opaque]
++pub open spec fn holds_addr(s: SpecSlot, from: Addr) -> bool {
++    exists|p: PathId| #[trigger] s.addrs.contains_key(p) && s.addrs[p] == from
++}
++
++//= https://www.rfc-editor.org/rfc/rfc9000#section-10.3.1
++//# An endpoint identifies a received datagram as a Stateless Reset by
++//# comparing the last 16 bytes of the datagram with all stateless reset
++//# tokens associated with the remote address on which the datagram was
++//# received.
++/// Where the shell takes datagram `d` from `from`: as the table says (`route_spec`), but a reset token counts only at an address of its
++/// connection. From any other address the datagram names no connection (row reset-token-addr: finer than a connection's addresses, ID by ID, is open).
++pub open spec fn shell_route(old: SpecServer, d: Seq<u8>, from: Addr) -> SpecRoute {
++    match route_spec(old.route, d) {
++        SpecRoute::Reset(c) if old.slots.contains_key(c) && !holds_addr(old.slots[c], from) => SpecRoute::Drop,
++        r => r,
++    }
++}
++
++/// T1's per-datagram clause (`dispatch_ok`): the route spec over the table as it was decides the branch (`shell_route`).
+ /// - Existing(c): delivered to `c` (a CID that names no slot is dropped: the table and slots move together).
+ /// - NewInitial: by its admission (`initial_ok`): a new slot, a Retry, or nothing.
+ /// - VersionNegotiation(v): no state; the answer `v` goes out in the same unit (`Sent` with `v`'s bytes).
+-/// - Reset(c): the candidate goes to `c` (`on_reset_candidate`, RFC 9000 §10.3.1).
++/// - Reset(c): the candidate goes to `c` (`on_reset_candidate`, RFC 9000 §10.3.1), if a path of `c`'s has the address it came from.
+ /// - Drop: a Stateless Reset, or nothing (`unmatched_ok`).
+ pub open spec fn dispatch_ok(old: SpecServer, d: Seq<u8>, from: Addr, now: u64, rnd: SpecRand, new: SpecServer) -> bool {
+     let recv = old.hist.push(Ev::Recv { now, from, bytes: d });
+     // (a): the main step leaves the table; only the shell's CID polls and removals move it (`slot_step`)
+     &&& new.route == old.route
+-    &&& match route_spec(old.route, d) {
++    &&& match shell_route(old, d, from) {
+         SpecRoute::Existing(c) => new.hist == recv && if old.slots.contains_key(c) {
+             delivered(old, c, d, from, now, rnd, new) || (shut_out(old.slots[c], from) && units_frame(old, new, None)
+                 && new.slots == old.slots)
+diff --git a/crates/shell/src/units_g/dgram.rs b/crates/shell/src/units_g/dgram.rs
+index 401fa4440..8a2656f90 100644
+--- a/crates/shell/src/units_g/dgram.rs
++++ b/crates/shell/src/units_g/dgram.rs
+@@ -517,6 +517,7 @@ proof fn lemma_reset_end(v: SpecServer, m: SpecServer, c: ConnId, d: Seq<u8>, fr
+     requires
+         v.slots.contains_key(c),
+         route_spec(v.route, d) == quic::route::SpecRoute::Reset(c),
++        holds_addr(v.slots[c], from),
+         quictls::api::qs_reset_step(v.slots[c].q, d.subrange(d.len() - 16, d.len() as int), now, m.slots[c].q, ev),
+         quic::h3_server_api::h3s_held_ok(m.slots[c].q.h3s),
+         m.slots.dom() == v.slots.dom().insert(c),
+@@ -577,6 +578,8 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
+         proof {
+             lemma_drawn_refl(rnd@);
+             lemma_unit_covers(d@.len() as nat, v0.size);
++            quic::api::cost::lemma_conn_cost_values();
++            assert(x_rt() >= PATH_SCAN);
+             self.route.lemma_wf();
+             lemma_route_size(self.route.view());
+             lemma_sent_push(v0.hist, Ev::Recv { now, from, bytes: d@ });
+@@ -594,7 +597,7 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
+             Route::VersionNegotiation(v) => self.versions(v.as_slice(), Ghost(d@), from, now, Ghost(rand_of(rnd@)), io),
+             Route::Reset(c) => {
+                 if c < MAX_CONNS as u64 && self.slots[c as usize].is_some() {
+-                    self.reset(c as usize, d, from, now, Tracked(b))
++                    self.by_token(c as usize, d, from, now, rnd, io, Tracked(b))
+                 } else {
+                     self.unrouted(Ghost(d@), from, now, Ghost(rand_of(rnd@)))
+                 }
+@@ -603,6 +606,80 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
+         }
+     }
+ 
++    /// A datagram that the table gives to slot `c` by its token: a reset candidate for it at an address of its connection, and at any other
++    /// nobody's (RFC 9000 §10.3.1).
++    #[verifier::spinoff_prover]
++    fn by_token<I: Io>(&mut self, c: usize, d: &[u8], from: Addr, now: u64, rnd: &Pool, io: &mut I, Tracked(b): Tracked<&mut Budget>) -> (r: UnitOut)
++        requires
++            old(self).inv(),
++            c < MAX_CONNS,
++            old(self).slots@[c as int] is Some,
++            route_spec(old(self).v@.route, d@) == quic::route::SpecRoute::Reset(c as u64),
++            d@.len() <= MAX_RECV,
++            old(b).n() >= PATH_SCAN + X_RESET + x_q(d@.len() + QS_EVENTS_CAP as nat + quic::conn::B_PUMP as nat) + quictls::api::mem_qs()
++                + x_finish(),
++        ensures
++            kept(*old(io), *final(io)),
++            final(io).seen().only_sent(old(io).seen()),
++            old(io).seen().sent == sent_of(old(self).v@.hist) ==> final(io).seen().sent == sent_of(final(self).v@.hist),
++            final(self).inv(),
++            dispatch_ok(old(self).v@, d@, from, now, rand_of(rnd@), r.2@[0]),
++            admitted_ok(old(self).v@, r.2@[0]),
++            unit_end(old(self).v@, r, final(self).v@),
++            dgram_end(old(self).v@, now, r, final(self).v@, rnd@),
++            ring_grew(old(self).v@.backlog, final(self).v@.backlog),
++            old(b).n() - final(b).n() <= PATH_SCAN + X_RESET + x_q(d@.len() + QS_EVENTS_CAP as nat + quic::conn::B_PUMP as nat)
++                + x_finish(),
++            calls_capped::<S, R>() ==> final(b).asked() <= old(b).asked() + m_datagram(d@.len()),
++    {
++        proof {
++            lemma_sent_push(self.v@.hist, Ev::Recv { now, from, bytes: d@ });
++        }
++        if self.seen_at(c, &from, Tracked(b)) {
++            self.reset(c, d, from, now, Tracked(b))
++        } else {
++            self.unmatched(d, from, now, rnd, io, Tracked(b))
++        }
++    }
++
++    /// Whether a path of slot `c` has the address `from`.
++    #[verifier::spinoff_prover]
++    fn seen_at(&self, c: usize, from: &Addr, Tracked(b): Tracked<&mut Budget>) -> (r: bool)
++        requires
++            self.inv(),
++            c < MAX_CONNS,
++            self.slots@[c as int] is Some,
++            old(b).n() >= PATH_SCAN,
++        ensures
++            old(b).n() - final(b).n() <= PATH_SCAN,
++            final(b).asked() <= old(b).asked(),
++            self.v@.slots.contains_key(c as u64),
++            r == holds_addr(self.v@.slots[c as u64], *from),
++    {
++        proof {
++            reveal(holds_addr);
++        }
++        match &self.slots[c] {
++            Some(g) => {
++                let r = has_addr(&g.addrs, from, Tracked(b));
++                proof {
++                    let (a, s) = (g.addrs, self.v@.slots[c as u64]);
++                    assert(addrs_ok(a, s.addrs));
++                    if r {
++                        let p = choose|p: int| 0 <= p < MAX_PATHS && #[trigger] a@[p] == Some(*from);
++                        assert(s.addrs.contains_key(p as u64));
++                    }
++                    if holds_addr(s, *from) {
++                        let q = choose|q: PathId| #[trigger] s.addrs.contains_key(q) && s.addrs[q] == *from;
++                        assert(a@[q as int] == Some(*from));
++                    }
++                }
++                r
++            },
++            None => false,
++        }
++    }
++
+     /// A datagram that names no connection and opens none: the Stateless Reset for its connection ID, or nothing
+     /// (`unmatched_ok`, RFC 9000 §10.3). The reset's unpredictable bits are the pool's ServerHello random, which this unit
+     /// sends in no other place: none of the pool's secrets.
+@@ -618,7 +695,7 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
+     ) -> (r: UnitOut)
+         requires
+             old(self).inv(),
+-            route_spec(old(self).v@.route, d@) == quic::route::SpecRoute::Drop,
++            shell_route(old(self).v@, d@, from) == quic::route::SpecRoute::Drop,
+             d@.len() <= MAX_RECV,
+             old(b).n() >= X_RESET,
+         ensures
+@@ -1494,6 +1571,7 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
+             c < MAX_CONNS,
+             old(self).slots@[c as int] is Some,
+             route_spec(old(self).v@.route, d@) == quic::route::SpecRoute::Reset(c as u64),
++            holds_addr(old(self).v@.slots[c as u64], from),
+             d@.len() <= MAX_RECV,
+             old(b).n() >= x_q(d@.len() + QS_EVENTS_CAP as nat + quic::conn::B_PUMP as nat) + quictls::api::mem_qs() + x_finish(),
+         ensures
+diff --git a/crates/shell/src/units_g/impl_units.rs b/crates/shell/src/units_g/impl_units.rs
+index c3d30c123..4ea1d9fc1 100644
+--- a/crates/shell/src/units_g/impl_units.rs
++++ b/crates/shell/src/units_g/impl_units.rs
+@@ -237,6 +237,41 @@ pub(crate) fn addr_eq(x: &Addr, y: &Addr) -> (r: bool)
+     bytes_eq(&x.b, &y.b) && bytes_eq(&x.local, &y.local) && bytes_eq(&x.link, &y.link)
+ }
+ 
++/// Whether a path holds `from` (RFC 9000 §10.3.1: where a connection's reset tokens count).
++pub(crate) fn has_addr(a: &[Option<Addr>; MAX_PATHS], from: &Addr, Tracked(b): Tracked<&mut Budget>) -> (r: bool)
++    requires
++        old(b).n() >= PATH_SCAN,
++    ensures
++        old(b).n() - final(b).n() <= PATH_SCAN,
++        r == exists|p: int| 0 <= p < MAX_PATHS && #[trigger] a@[p] == Some(*from),
++        final(b).asked() <= old(b).asked(),
++{
++    let mut i: usize = 0;
++    while i < MAX_PATHS
++        invariant
++            b.asked() <= old(b).asked(),
++            i <= MAX_PATHS,
++            old(b).n() >= PATH_SCAN,
++            PATH_SCAN >= MAX_PATHS * ADDR_CMP,
++            old(b).n() - b.n() == i * ADDR_CMP,
++            forall|p: int| 0 <= p < i ==> #[trigger] a@[p] != Some(*from),
++        decreases MAX_PATHS - i,
++    {
++        tick(Tracked(b), ADDR_CMP);
++        match &a[i] {
++            Some(x) => {
++                if addr_eq(x, from) {
++                    assert(a@[i as int] == Some(*from));
++                    return true;
++                }
++            },
++            None => {},
++        }
++        i += 1;
++    }
++    false
++}
++
+ fn bytes_eq<const N: usize>(x: &[u8; N], y: &[u8; N]) -> (r: bool)
+     ensures
+         r == (*x == *y),
+diff --git a/crates/shell/src/units_g/routes.rs b/crates/shell/src/units_g/routes.rs
+index 5e1fd623f..22bf3a910 100644
+--- a/crates/shell/src/units_g/routes.rs
++++ b/crates/shell/src/units_g/routes.rs
+@@ -1006,10 +1006,10 @@ pub proof fn lemma_unissued<'a, S: QsNeeds<'a>>(v: SpecServer, d: Seq<u8>)
+         slots_at(v),
+         slots_inv_held(v),
+     ensures
+-        route_spec(v.route, d) is Drop && rfc_reset_dcid(d) is Some ==> unissued(v, rfc_reset_dcid(d)->Some_0),
++        (route_spec(v.route, d) is Drop || route_spec(v.route, d) is Reset) && rfc_reset_dcid(d) is Some ==> unissued(v, rfc_reset_dcid(d)->Some_0),
+         route_spec(v.route, d) is NewInitial ==> (quic::api_spec::p10a::initial_of(d) matches Some(i) ==> unissued(v, i.0)),
+ {
+-    if route_spec(v.route, d) is Drop && rfc_reset_dcid(d) is Some {
++    if (route_spec(v.route, d) is Drop || route_spec(v.route, d) is Reset) && rfc_reset_dcid(d) is Some {
+         lemma_unrouted::<S>(v, rfc_reset_dcid(d)->Some_0);
+     }
+     if route_spec(v.route, d) is NewInitial {
+-- 
+2.43.0
+
