@@ -42,3 +42,10 @@ Branch `phase-cl-gone`, on `phase-cl-acts2`.
   `paths_told(a, s, m)` at every view of an open slot, so that `rtt(h, cfg, l, a, x)` has the `smoothed` and `var` of the recovery path of each
   address `x`; and, of row mm-path-act, that `current_path(h, cfg, l, a)` is the address of quic's active path. From these `home_pto::lemma_pto_is`
   gives the probe timeout that `gone_idle`, `gone_waited` and `gone_closed` read through `three_ptos`.
+- **Closed in the first datagram of all** (the slot is born already ending). What a proof needs, none of which there is yet:
+  - quictls: `lemma_one_heard` (qsg/heard_one.rs) speaks of `receive_step`; an accept (`accepted_ok`: `accept_datagram_step`, TLS's step,
+    settle) needs its own, giving the new connection's `v_pto_spec` with no round trip sampled and the peer parameters TLS had then, and the
+    closing deadline.
+  - gone_kept.rs: `lemma_ender_who`, `lemma_ender_read`, `lemma_ender_like`, `lemma_end_late` all require a slot before the ending unit
+    (`run[m].slots.contains_key(c)`); born analogs from `lemma_born_shut`.
+  - master: a `gone_took` that speaks of act 0 (`took_last` asks `0 < s`), then `gone_lift`'s transport of it to the lives.
