@@ -1291,6 +1291,19 @@ pub open spec fn lapsed(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>) -> bo
     ||| (exists|app: bool, c: u64| #[trigger] may_close(h, cfg, l, a, app, c)) && !may_answer(h, cfg, l, a)
 }
 
+/// A close is due in packets of `k`, and has not gone in one: the client has the keys, or gets them from the handshake bytes sent.
+pub open spec fn close_wanted(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, k: PacketKind) -> bool {
+    &&& must_close(h, cfg, l, a) && !closed_by_them(h, a) && !spent(h, cfg, l, a) && !close_in(a, k)
+    &&& keys_of(h, cfg, l, a, k, 0) is Some && !space_done(h, cfg, l, a, k)
+    &&& k is OneRtt ==> hs_complete(h, cfg, l, a) || tls_over(h, cfg, l, a)
+}
+
+/// Request `id` has a response to come, not yet given, and nothing took the stream away.
+pub open spec fn reply_wanted(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, id: u64) -> bool {
+    &&& owed_reply(h, cfg, a, id) is Some && !stream_stopped(h, a, id) && !reset_by(frames_in(h, a), id) && !answered(h, cfg, l, a, id)
+    &&& !over_their_limit(h, cfg, l, a, id) && !turned_away(h, l, a, id) && !turns_away(h, l, a, id) && !stream_error(h, a, id)
+}
+
 /// `d` is still to be done after `a`, if the connection does nothing more until time `until` (`None`: with no limit). `h` is the
 /// history so far.
 pub open spec fn debt(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, until: Option<u64>, d: Duty) -> bool {
@@ -1312,14 +1325,7 @@ pub open spec fn debt(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, until: 
         //# packet.
         // in every space whose keys there are: once the handshake was complete that is 1-RTT's, also where TLS refused a message since
         // (RFC 9000 §10.2.3)
-        Duty::Close(k) => must_close(h, cfg, l, a) && !closed_by_them(h, a) && !spent(h, cfg, l, a) && !close_in(a, k) && keys_of(
-            h,
-            cfg,
-            l,
-            a,
-            k,
-            0,
-        ) is Some && !space_done(h, cfg, l, a, k) && (k is OneRtt ==> hs_complete(h, cfg, l, a) || tls_over(h, cfg, l, a)),
+        Duty::Close(k) => close_wanted(h, cfg, l, a, k),
         // everything received is used: by TLS, by HTTP/3, by loss detection
         Duty::Tls(lv, n) => live && tls_fed(a, lv) <= n < in_order_of(crypto_chunks(g, kind_at(lv))).len() && tls(h, cfg, l, a).2 is None,
         // (what the client reset, or we asked it to stop, may be dropped: RFC 9000 §3.2, §3.5; not so a critical stream that was whole when
@@ -1332,8 +1338,7 @@ pub open spec fn debt(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, until: 
         Duty::Settle(i) => live && 0 <= i < pkts(h, a).len() && uncounted(h, cfg, l, a, pkts(h, a)[i]),
         Duty::Persist(to, i, j) => live && persistent_seen(h, cfg, l, a, to, i, j) && !persisted(h, a, to, i, j),
         // every request that is here has its response, unless RFC 9114 has the stream aborted (`Duty::Reset`)
-        Duty::Reply(id) => live && owed_reply(h, cfg, a, id) is Some && !stream_stopped(h, a, id) && !reset_by(g, id) && !answered(h, cfg, l, a, id)
-            && !over_their_limit(h, cfg, l, a, id) && !turned_away(h, l, a, id) && !turns_away(h, l, a, id) && !stream_error(h, a, id),
+        Duty::Reply(id) => live && reply_wanted(h, cfg, l, a, id),
         //= https://www.rfc-editor.org/rfc/rfc9114#section-6.2.1
         //# Each side MUST initiate a single control stream at the beginning of
         //# the connection and send its SETTINGS frame as the first frame on this

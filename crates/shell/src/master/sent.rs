@@ -75,7 +75,8 @@ pub open spec fn frame_ok(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, s: 
             //# STREAM_DATA_BLOCKED frame for a stream in the "Reset Sent" state or
             //# any terminal state -- that is, after sending a RESET_STREAM frame.
             &&& !reset_by(s, stream_id)
-            // nor in "Data Recvd": there every byte is acknowledged, and so how `f` begins
+            // nor in "Data Recvd", from the moment the last acknowledgment for it was read
+            &&& !all_through(h, a, stream_id)
             &&& !told_first(h, a, f)
             &&& is_piece(data, l.out[stream_id], offset)
             &&& fin ==> stream_id % 4 == 0 && offset + data.len() == l.out[stream_id].len()
