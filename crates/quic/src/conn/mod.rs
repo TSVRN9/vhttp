@@ -2695,7 +2695,7 @@ impl Connection {
     }
 
     /// `on_peer_params`'s postcondition as a relation (design §8.1): its ensures, text unchanged.
-    pub open spec fn on_peer_params_ensures(old: Connection, new: Connection, tp: &TransportParams, now: u64) -> bool {
+    pub open spec fn on_peer_params_ensures(old: Connection, new: Connection, tp: &TransportParams, first: Option<u64>, now: u64) -> bool {
         &&& new.rx_measure() <= old.rx_measure()
         &&& new.wf()
         &&& new.settled()
@@ -2705,12 +2705,12 @@ impl Connection {
         &&& old.now_spec() <= new.now_spec() <= crate::api_spec::ld_run::clamped(now, old.now_spec())
         &&& old.phase_spec() is Open && !(new.phase_spec() is Open) ==> {
             &&& new.phase_spec() is Closing
-            &&& new.close_spec() == Some((false, TRANSPORT_PARAMETER_ERROR, Seq::<u8>::empty()))
-            &&& tp@.initial_source_connection_id != Some(old.client_scid_spec())
+            &&& new.close_spec() == Some((false, match first { Some(c) => c, None => TRANSPORT_PARAMETER_ERROR }, Seq::<u8>::empty()))
+            &&& first is Some || tp@.initial_source_connection_id != Some(old.client_scid_spec())
         }
         &&& old.phase_spec() is Open && !old.peer_tp_known_spec() ==> (!(new.phase_spec() is Open)
-            <==> tp@.initial_source_connection_id != Some(old.client_scid_spec()))
-        &&& old.phase_spec() is Open && !old.peer_tp_known_spec() && tp@.initial_source_connection_id is None
+            <==> first is Some || tp@.initial_source_connection_id != Some(old.client_scid_spec()))
+        &&& old.phase_spec() is Open && !old.peer_tp_known_spec() && tp@.initial_source_connection_id is None && first is None
             ==> new.phase_spec() is Closing
             && new.close_spec() == Some((false, TRANSPORT_PARAMETER_ERROR, Seq::<u8>::empty()))
         // Accepted parameters are known, with the stream table they install (the glue's acceptance reads them, QT-2).

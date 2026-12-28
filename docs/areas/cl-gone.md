@@ -50,13 +50,7 @@ Branch `phase-cl-gone`, on `phase-cl-acts2`.
   `paths_told(a, s, m)` at every view of an open slot, so that `rtt(h, cfg, l, a, x)` has the `smoothed` and `var` of the recovery path of each
   address `x`; and, of row mm-path-act, that `current_path(h, cfg, l, a)` is the address of quic's active path. From these `home_pto::lemma_pto_is`
   gives the probe timeout that `gone_idle`, `gone_waited` and `gone_closed` read through `three_ptos`.
-- **Closed in the first datagram of all** (the slot is born already ending). What a proof needs, none of which there is yet:
-  - quictls: `lemma_one_heard` (qsg/heard_one.rs) speaks of `receive_step`; an accept (`accepted_ok`: `accept_datagram_step`, TLS's step,
-    settle) needs its own, giving the new connection's `v_pto_spec` with no round trip sampled and the peer parameters TLS had then, and the
-    closing deadline.
-  - gone_kept.rs: `lemma_ender_who`, `lemma_ender_read`, `lemma_ender_like`, `lemma_end_late` all require a slot before the ending unit
-    (`run[m].slots.contains_key(c)`); born analogs from `lemma_born_shut`.
-  - master: a `gone_took` that speaks of act 0 (`took_last` asks `0 < s`), then `gone_lift`'s transport of it to the lives.
+- **Closed in the first datagram of all** (the slot is born already ending): see the section below.
 
 ## What `told_retire`, the reset token and the numbers would take (read off the code, nothing proved)
 
@@ -72,40 +66,18 @@ Branch `phase-cl-gone`, on `phase-cl-acts2`.
   quic, and `gone.rs`'s `retire_end` would then have to say "stranded", not only "the last packet retires".
 
 
-## The first datagram: what the proof has to rest on (read, not yet written)
+## Closed in the first datagram
 
-Done for an end TLS made (`qsg/born_rtt.rs`, `gone_tls::lemma_newborn`); what follows is of a close that a frame or the server made.
+Proved for an end TLS made (`gone_tls::lemma_newborn`) and for a connection closed by its first packet: `born_shut::lemma_gone_born`, excuse
+`born_shut::closed_at_birth`, which `gone_excused` no longer takes. The first act is a refusal, a packet with a frame that must close the
+connection, or the client's CONNECTION_CLOSE. No open connection has such a first act (`timely::opens_fine`), so the unit that ended it made its
+slot, and `lemma_newborn` gives the period there.
 
-The kept time is `kept_for` of the life's acts (`rtt` of its path, the client's `max_ack_delay`); the slot keeps `3 * v_pto_spec()`. For a slot
-that ended from open, `gone_kept::lemma_pto_left` ties the two through the slot before the unit (`counts_seen`). A slot born closed has none:
-`home_rtt::home_at` speaks of open slots only. So, in order:
-
-1. quictls: after `accepted_ok` (`quic::api_spec::pipe_step::accept_mid`, then TLS's step and `settle`), loss recovery has no RTT sample (nothing
-   was sent) and `peer_tp` is what TLS learned. Nothing in `qsg/cuts.rs` or `heard_one.rs` covers accept; they begin from an open connection.
-2. shell: `home_slot`'s `sync` (or just `rtt` and `their_mad`) for that slot, whatever its phase (`home_new.rs` does it for one born open).
-3. shell: born-closed forms of `lemma_ender_who`, `lemma_ender_read`, `lemma_ender_like`, `lemma_end_late`, from `lemma_born_shut`.
-4. shell: the relation of the server's own lives for act 0, beside `gone_took` (which asks `0 < s`).
-
-Done so far (proved, seeds 0-4; none of it narrows `gone_excused` yet):
-
-- 1: `quictls::qsg::born::lemma_born_rtt` (on `quic::api_spec::ld_born::lemma_unsent_rtt`): an accepted connection's recovery has sent nothing
-  and has the initial round trip, open or closed.
-- 2, the statement's half: `shell::born_rtt::lemma_mute_rtt`: so has `master::rtt` of acts that sent nothing ack-eliciting.
-
-- 2, the rest, for a connection that took the client's parameters or whose client names no more than 25 ms: `born_rtt::lemma_born_pto`,
-  three of the slot's PTO are at least `three_ptos` of acts that sent nothing ack-eliciting.
-
-Left of 2 is a server bug (read in the code, no run shows it yet). `quictls::qsg::events::apply_checked` closes with PROTOCOL_VIOLATION (RFC 9001
-§4.1.3: unread data below a level whose keys TLS gives) before any event is applied, `PeerParams` too, so the closing period is three PTOs of
-25 ms although TLS told the client's `max_ack_delay`. The mend needs a way to hand the parameters to the connection that does not itself close it
-(`on_peer_params` would close with TRANSPORT_PARAMETER_ERROR for refused ones, and `batch_stop` gives PROTOCOL_VIOLATION precedence), before
-`key_changes` shuts. Then 3 and 4.
-
-3, in part: `born_gone::lemma_born_kept_view` (and `lemma_born_period`, `lemma_born_kept_first`): a slot born closing or draining is kept, at every
-view since, until three of its PTO from the datagram that made it. With `born_rtt::lemma_born_pto` that is the born form of `lemma_end_late`.
-
-Left before `gone_excused` can be narrowed for these (none proved):
-- a slot born `Closed` (only by a retirement in its Initial packets, which no rule allows): `born_gone` asks Closing or Draining;
-- that a connection born closed has not taken the client's parameters, or took ones of 25 ms or more (`lemma_born_pto`'s hypothesis);
-- the lives: that the acts of such a connection say it was born closed (for `a[0] is Refused`: `idled::lemma_born_unmoved` and `unbroken`), and the
-  transport to the drop (`gone_lift::lemma_why_told` takes it; `lemma_kept_else` asks a slot before the ending unit).
+Still excused:
+- a client whose max_ack_delay is not the default 25 ms (`closed_at_birth` asks it). The acts up to the first packet have no `Tls` act, so
+  `end_at` counts the default; the server keeps three of its own PTO, with the client's value. A client that names more is one the server waits
+  longer for: it needs `their_mad(tls(..)) >= 25_000` to carry over (`lemma_floor` bounds the PTO from the other side). A client that names less
+  is one whose period the server makes shorter than `end_at` says; before the handshake is confirmed the PTO has no max_ack_delay at all
+  (RFC 9002 §6.2.1), so that is a question for the statement, not a server bug.
+- an end by a later packet of the first datagram, or by what HTTP/3 or a frame after TLS read made of it;
+- an ACK, a PATH_RESPONSE or a retiring NEW_CONNECTION_ID in the life (`mild_acts`), and the grounds `closed_by_packet` sets aside too.

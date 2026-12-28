@@ -191,7 +191,7 @@ impl<'a, T: TlsApi<'a>> TlsTp<T> {
     }
 
     /// Where `PeerParams` is in `ev`, if it is.
-    fn find(ev: &CapVec<TlsEvent>, Tracked(b): Tracked<&mut Budget>) -> (r: Option<usize>)
+    pub(super) fn find(ev: &CapVec<TlsEvent>, Tracked(b): Tracked<&mut Budget>) -> (r: Option<usize>)
         requires
             ev.wf(),
             ev@.len() <= EV_CAP,

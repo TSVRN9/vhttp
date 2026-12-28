@@ -5,6 +5,8 @@
 #![allow(unused_imports)]
 use vstd::prelude::*;
 
+#[cfg(verus_keep_ghost)]
+use crate::born_shut::closed_at_birth;
 use crate::blind_gone::{lemma_moved, lemma_rest_failed, lemma_rest_last, lemma_rest_said};
 use crate::blind_rest::{alike, lemma_folds};
 use crate::calm::{deaf_on, lemma_led_deaf, lemma_unit_deaf};
@@ -39,12 +41,13 @@ verus! {
 /// The ways a state may go that is not proved: the client used several addresses, or the acts have a reason to end the connection that is no
 /// time, or a close that may not have gone (to a client that never proved its address, or on a path that failed), and it was ended neither by a
 /// packet it took (`closed_by_packet`) nor by a close of ours (`closed_by_server`, and `closed_by_stop` after a packet that did not end it),
-/// nor by a handshake TLS failed (`closed_by_tls`), and it was no close the amplification limit held back (`closed_held`)
-/// (carryover e5-deadlines).
+/// nor by a handshake TLS failed (`closed_by_tls`) or the first packet of its first datagram (`closed_at_birth`), and it was no close the
+/// amplification limit held back (`closed_held`) (carryover e5-deadlines).
 pub open spec fn gone_excused(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, at: int) -> bool {
     ||| !(exists|x: Addr| #[trigger] one_address(h, l, x))
     ||| (gone_else_said(h, cfg, l, a, at) || failed_shut(h, cfg, l, a)) && !closed_by_packet(h, cfg, l, a, at) && !closed_by_server(h, cfg, l, a, at)
         && !closed_by_stop(h, cfg, l, a, at) && !closed_by_tls(h, cfg, l, a, at) && !closed_held(h, cfg, l, a, at)
+        && !closed_at_birth(h, cfg, l, a, at)
 }
 
 /// What the clock facts of a life need: it began with a packet, and its clock reads are reads, after that datagram and in order.
@@ -459,7 +462,7 @@ proof fn lemma_first_is(a: Seq<Act>, b: Seq<Act>)
     lemma_strip_head(b);
 }
 
-proof fn lemma_strip_head(a: Seq<Act>)
+pub(crate) proof fn lemma_strip_head(a: Seq<Act>)
     requires
         0 < a.len() && !is_rec(a[0]),
     ensures
@@ -706,6 +709,12 @@ pub proof fn lemma_gone_timed(h: Seq<Ev>, cfg: SpecConfig, y: Story, j: int)
             }
             assert(ticks_ok(h, ts[j]) && gone_took(h, cfg, m));
             crate::gone_held::lemma_gone_held(h, cfg, run, units, ts, ls, j, x);
+        } else if closed_at_birth(h, cfg, m, m.acts.drop_last(), m.acts.last()->Gone_at) {
+            assert(clocked(h, m)) by {
+                reveal(same_life);
+                lemma_whole_clocked(h, ts[j], m);
+            }
+            crate::born_shut::lemma_gone_born(h, cfg, run, units, ts, ls, j, x);
         } else {
             lemma_lift_timed(h, cfg, run, units, ts, ls, j, x);
         }
