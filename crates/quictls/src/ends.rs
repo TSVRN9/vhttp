@@ -129,6 +129,10 @@ pub proof fn lemma_dry_transmit(old: SpecQuicServer, now: u64, new: SpecQuicServ
         transmit_step(old, now, new, p, o),
     ensures
         quic::api::conn::conn_inv(old.h3s.conn),
+        quic::conn::conn_ld_ok(old.h3s.conn),
+        numbered(old.h3s.conn),
+        // RFC 9001 §4.9: no space in use of an open connection is behind it
+        crate::api_spec::qs_nums::live_ahead(old),
         forall|k: PacketKind| #[trigger] new.h3s.conn.v_live(k) == old.h3s.conn.v_live(k),
         // a datagram goes from a connection that stays open, or it is the CONNECTION_CLOSE of one closing
         p is Some && !(new.h3s.conn.v_phase_spec() is Open) ==> new.h3s.conn.v_out_log().len() > 0 && closes_it(new.h3s.conn.v_out_log().last()),
@@ -155,6 +159,8 @@ proof fn lemma_dry_inv(old: SpecQuicServer, now: u64, new: SpecQuicServer, p: Op
         quic::api::conn::conn_inv(old.h3s.conn),
         quic::conn::conn_ld_ok(old.h3s.conn),
         quic::conn::conn_ld_ok(new.h3s.conn),
+        numbered(old.h3s.conn),
+        crate::api_spec::qs_nums::live_ahead(old),
 {
     hide(quic::api::conn::conn_inv);
     reveal(transmit_step);

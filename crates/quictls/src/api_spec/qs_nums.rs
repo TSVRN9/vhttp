@@ -69,6 +69,49 @@ pub proof fn lemma_behind(v: SpecQuicServer, k: PacketKind)
     }
 }
 
+//= https://www.rfc-editor.org/rfc/rfc9001#section-4.9
+//# After QUIC has completed a move to a new encryption level, packet
+//# protection keys for previous encryption levels can be discarded.
+/// The other way, of an open connection: a space in use is not behind it.
+pub open spec fn live_ahead(v: SpecQuicServer) -> bool {
+    v.h3s.conn.v_phase_spec() is Open ==> forall|k: PacketKind| !(k is OneRtt) && #[trigger] v.h3s.conn.v_live(k) ==> !behind(v, k)
+}
+
+#[verifier::spinoff_prover]
+pub proof fn lemma_live_ahead(v: SpecQuicServer)
+    requires
+        crate::api::qs_inv(v),
+        conn_inv(v.h3s.conn),
+        ran_ok(v.log, v.tls),
+    ensures
+        live_ahead(v),
+{
+    hide(done_at);
+    hide(tls_fold);
+    let c = v.h3s.conn;
+    if c.v_phase_spec() is Open {
+        assert forall|k: PacketKind| !(k is OneRtt) && #[trigger] c.v_live(k) implies !behind(v, k) by {
+            super::qs_keyed::lemma_live3(c);
+            assert(c.v_live(PacketKind::OneRtt) ==> !c.v_live(k));
+            assert(!c.v_live(PacketKind::OneRtt));
+            assert(!tls_fold(v.tls.cfg, v.tls.tp, v.log).1.contains(SpecTlsEvent::Complete)) by {
+                reveal(ran_ok);
+                reveal(done_stays);
+            }
+            if k is Initial {
+                reveal(taken_same);
+                assert(!gone(v.tls.cfg, v.tls.tp, v.log, k));
+            } else {
+                assert(!(v.tls.hs.phase is Complete));
+                assert(!done_at(v.tls.cfg, v.tls.tp, v.log)) by {
+                    reveal(ran_ok);
+                    reveal(done_at);
+                }
+            }
+        }
+    }
+}
+
 /// `nums_told` of a connection a datagram left: `m` is it after the close that an AEAD limit made it begin first, if any.
 pub proof fn lemma_nums_told(v: SpecQuicServer, m: SpecConn)
     requires

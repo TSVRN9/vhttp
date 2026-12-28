@@ -107,6 +107,7 @@ pub proof fn lemma_transmit_composes(
         crate::api_spec::qs_gone::timer_told(old),
         both_kept(old.v_conn_spec(), new.v_conn_spec()),
         quic::conn::conn_ld_ok(old.v_conn_spec()) && quic::conn::conn_ld_ok(new.v_conn_spec()),
+        crate::api_spec::qs_nums::live_ahead(old),
     ensures
         transmit_step(old, now, new, r, out),
 {
