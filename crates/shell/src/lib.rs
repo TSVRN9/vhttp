@@ -58,6 +58,8 @@ pub mod doomed;
 #[cfg(verus_keep_ghost)]
 pub mod priced;
 #[cfg(verus_keep_ghost)]
+pub mod priced_ack;
+#[cfg(verus_keep_ghost)]
 pub mod ruling;
 #[cfg(verus_keep_ghost)]
 pub mod fated;

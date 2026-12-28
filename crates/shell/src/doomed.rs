@@ -55,7 +55,8 @@ pub open spec fn dated(h: Seq<Ev>, cfg: SpecConfig, l: Life, q: Seq<Act>, o: Act
 
 pub open spec fn doom_at(h: Seq<Ev>, cfg: SpecConfig, l: Life, q: Seq<Act>, o: Act, n: int, s: LdState, act: LdAct) -> bool {
     &&& forall|m: int| 0 <= m < detects(s, act).len() ==> doom(h, cfg, l, q, o, n, #[trigger] detects(s, act)[m])
-    &&& act is Lost ==> forall|m: int| 0 <= m < detects(s, act).len() ==> dated(h, cfg, l, q, o, n, s.v.rtt, #[trigger] detects(s, act)[m])
+    &&& act is Lost ==> act->Lost_mad == their_mad(tls(h, cfg, l, q).1) && forall|m: int|
+        0 <= m < detects(s, act).len() ==> dated(h, cfg, l, q, o, n, s.v.rtt, #[trigger] detects(s, act)[m])
 }
 
 proof fn lemma_dated_on(h: Seq<Ev>, cfg: SpecConfig, l: Life, q: Seq<Act>, o: Act, n: int, rtts: Map<PathId, SpecPathRtt>, f: Fate)
@@ -104,7 +105,8 @@ pub proof fn lemma_doomed_ack(h: Seq<Ev>, cfg: SpecConfig, l: Life, q: Seq<Act>,
         ld_idle(m, a),
         b.grew(a),
         forall|w: int| a.steps.len() <= w < b.steps.len() ==> #[trigger] ruled(a.now_state(), b, w, o->Opened_p.kind, x),
-        forall|w: int| a.steps.len() <= w < b.steps.len() && (#[trigger] b.steps[w]).act is Lost ==> b.at(w).v.rtt == b.now_state().v.rtt,
+        forall|w: int| a.steps.len() <= w < b.steps.len() && (#[trigger] b.steps[w]).act is Lost ==> b.at(w).v.rtt == b.now_state().v.rtt
+            && b.steps[w].act->Lost_mad == their_mad(tls(h, cfg, l, q).1),
     ensures
         doomed(h, cfg, l, q, o, n + 1, b, m.steps.len() as int, b.steps.len() as int),
 {

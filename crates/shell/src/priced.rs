@@ -69,6 +69,21 @@ proof fn lemma_first_kept(a: Seq<Act>, ys: Seq<Act>, k: PacketKind, pn: u64)
     }
 }
 
+/// Where a packet declared lost was first.
+pub proof fn lemma_lost_at(a: Seq<Act>, k: PacketKind, pn: u64) -> (f: int)
+    requires
+        is_lost(a, k, pn),
+    ensures
+        f == lost_first(a, k, pn),
+        0 <= f < a.len(),
+        a[f] == (Act::Lost { k, pn }),
+{
+    let w = choose|i: int| 0 <= i < a.len() && ((#[trigger] a[i]) matches Act::Lost { k: k2, pn: n } && k2 == k && n == pn);
+    assert(a[w] == (Act::Lost { k, pn }));
+    lemma_first_there(a, k, pn, w);
+    lost_first(a, k, pn)
+}
+
 proof fn lemma_first_there(a: Seq<Act>, k: PacketKind, pn: u64, i: int) -> (f: int)
     requires
         0 <= i < a.len(),
@@ -108,6 +123,27 @@ pub proof fn lemma_priced_none(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>
         priced(h, cfg, l, a, s, z, x),
 {
     reveal(priced);
+}
+
+/// The acts going on leave the durations of the losses they have where they were.
+pub proof fn lemma_priced_more(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, ys: Seq<Act>, s: LdState, z: PathId, x: Addr)
+    requires
+        priced(h, cfg, l, a, s, z, x),
+    ensures
+        priced(h, cfg, l, a + ys, s, z, x),
+{
+    hide(lost_duration);
+    hide(is_lost);
+    reveal(priced);
+    assert forall|m: int, y: int|
+        0 <= m < s.v.backlog.len() && (#[trigger] s.v.backlog[m]).lost && s.v.backlog[m].records.len() >= 2 && 0 <= y < s.v.backlog[m].records.len()
+            && s.v.backlog[m].records[y].ack_eliciting implies ({
+            let (k, pn) = (space_kind(s.v.backlog[m].space), (#[trigger] s.v.backlog[m].records[y]).pn);
+            is_lost(a + ys, k, pn) && dur_on(s.v.backlog[m].durs, z) == lost_duration(h, cfg, l, a + ys, k, pn, x)
+        }) by {
+        let (k, pn) = (space_kind(s.v.backlog[m].space), s.v.backlog[m].records[y].pn);
+        lemma_duration_kept(h, cfg, l, a, ys, k, pn, x);
+    }
 }
 
 /// A step that declares nothing lost by a threshold keeps it, whatever the acts went on to do.
@@ -207,10 +243,10 @@ proof fn lemma_fated_last(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, x: 
     }
 }
 
-/// Losses leave the last packet opened where it was.
-proof fn lemma_latest_lost(a: Seq<Act>, ys: Seq<Act>)
+/// Recovery's acts leave the last packet opened where it was.
+pub proof fn lemma_latest_rec(a: Seq<Act>, ys: Seq<Act>)
     requires
-        forall|i: int| 0 <= i < ys.len() ==> (#[trigger] ys[i]) is Lost,
+        forall|i: int| 0 <= i < ys.len() ==> is_rec(#[trigger] ys[i]),
     ensures
         latest_opened(a + ys) == latest_opened(a),
     decreases ys.len(),
@@ -221,10 +257,11 @@ proof fn lemma_latest_lost(a: Seq<Act>, ys: Seq<Act>)
         let zs = ys.drop_last();
         assert((a + ys).drop_last() =~= a + zs);
         assert((a + ys).last() == ys[ys.len() - 1]);
-        assert forall|i: int| 0 <= i < zs.len() implies (#[trigger] zs[i]) is Lost by {
+        assert forall|i: int| 0 <= i < zs.len() implies is_rec(#[trigger] zs[i]) by {
             assert(zs[i] == ys[i]);
         }
-        lemma_latest_lost(a, zs);
+        assert(is_rec(ys[ys.len() - 1]));
+        lemma_latest_rec(a, zs);
     }
 }
 
@@ -254,13 +291,16 @@ pub proof fn lemma_timer_price(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>
     assert forall|i: int| 0 <= i < zs.len() implies (#[trigger] zs[i]) is Lost by {
         assert(zs[i] == ys[i]);
     }
-    lemma_latest_lost(a, zs);
+    assert forall|i: int| 0 <= i < zs.len() implies is_rec(#[trigger] zs[i]) by {
+        assert(zs[i] is Lost);
+    }
+    lemma_latest_rec(a, zs);
     assert forall|i: int| 0 <= i < zs.len() implies is_rec(#[trigger] zs[i]) && mute_act(zs[i]) by {
         assert(zs[i] is Lost);
     }
     lemma_rec_idle(h, a, zs);
     lemma_mute_add(h, cfg, l, a, zs, x);
-    lemma_tls_lost(h, cfg, l, a, zs);
+    lemma_tls_rec(h, cfg, l, a, zs);
     if let Some(p) = find_pkt(pkts(h, b), k, pn) {
         if p.counts {
             crate::fated::lemma_find(pkts(h, b), k, pn);
@@ -276,9 +316,9 @@ pub proof fn lemma_timer_price(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>
     }
 }
 
-proof fn lemma_tls_lost(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, ys: Seq<Act>)
+pub proof fn lemma_tls_rec(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, ys: Seq<Act>)
     requires
-        forall|i: int| 0 <= i < ys.len() ==> (#[trigger] ys[i]) is Lost,
+        forall|i: int| 0 <= i < ys.len() ==> is_rec(#[trigger] ys[i]),
     ensures
         tls(h, cfg, l, a + ys) == tls(h, cfg, l, a),
     decreases ys.len(),
@@ -289,10 +329,11 @@ proof fn lemma_tls_lost(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, ys: S
         let zs = ys.drop_last();
         assert((a + ys).drop_last() =~= a + zs);
         assert((a + ys).last() == ys[ys.len() - 1]);
-        assert forall|i: int| 0 <= i < zs.len() implies (#[trigger] zs[i]) is Lost by {
+        assert forall|i: int| 0 <= i < zs.len() implies is_rec(#[trigger] zs[i]) by {
             assert(zs[i] == ys[i]);
         }
-        lemma_tls_lost(h, cfg, l, a, zs);
+        assert(is_rec(ys[ys.len() - 1]));
+        lemma_tls_rec(h, cfg, l, a, zs);
     }
 }
 

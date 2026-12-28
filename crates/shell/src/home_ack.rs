@@ -10,6 +10,8 @@ use crate::decided::{agrees, all_judged, all_there, decided, lemma_agrees_as, le
 use quic::api_spec::ld_gone::{given_up, lemma_gone_step};
 use crate::judged_run::*;
 use crate::master::*;
+use crate::priced::*;
+use crate::priced_ack::lemma_packet_priced;
 use crate::recs::{flights, flown, recorded, tied, Flown};
 use crate::strip::is_rec;
 use crate::theorem::*;
@@ -531,6 +533,8 @@ pub proof fn lemma_packet_quiet(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act
     lemma_ackless(e0, e1, xs, now, tp);
     assert(sync(h, cfg, l, b, r.at(e0.steps.len() as int), z, x)) by {
         reveal(sync);
+        lemma_priced_more(h, cfg, l, a, seq![y], r.at(e0.steps.len() as int), z, x);
+        assert(a + seq![y] =~= b);
         lemma_waits_quiet(h, cfg, l, a, y, r.at(e0.steps.len() as int));
         lemma_nears_quiet(h, cfg, l, a, y, r.at(e0.steps.len() as int), x);
         lemma_rulings_quiet(h, cfg, l, x, a, y);
@@ -682,6 +686,7 @@ pub proof fn lemma_packet_ack(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>,
     }
     let c = b + run_acts(r, addrs, i, v);
     lemma_acked_ruled(h, cfg, l, a, y, r, i, v, addrs, p, x);
+    lemma_packet_priced(h, cfg, l, a, y, r, i, v, addrs, p, x);
     lemma_acked_sync(h, cfg, l, a, y, r, i, v, addrs, z, x);
     lemma_idle_tail(h, cfg, l, c, r, v, j, addrs, z, x);
     lemma_run_split(r, addrs, i, v, j);
@@ -718,25 +723,19 @@ proof fn lemma_acked_ruled(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, y:
     assert(a + seq![y] =~= b);
     assert(b.drop_last() =~= a && b.last() == y);
     assert(flights(h, b) =~= fs && pkts(h, b) =~= pkts(h, a));
-    assert(agrees(b, r, i)) by {
-        reveal(stands);
-        lemma_agrees_as(a, b, r, i);
-    }
+    lemma_packet_judged(h, a, y, r, i, v, addrs, p, x);
     lemma_sents_grow(r.steps, i, v);
     lemma_sents_grow(r.steps, v, n);
     assert(r.steps.take(n) =~= r.steps);
     assert(sents(r.steps.take(v)) =~= sents(r.steps)) by {
         reveal(stands);
         let e = sents(r.steps.take(v));
-        assert(e.take(e.len() as int) =~= e);
-        assert(sents(r.steps).take(e.len() as int) =~= sents(r.steps));
+        assert(sents(r.steps.take(i)) == sents(r.steps));
+        assert(sents(r.steps.take(n)) == sents(r.steps));
+        assert(sents(r.steps).len() <= e.len());
+        assert(sents(r.steps.take(n)).take(e.len() as int) == e);
+        assert(e =~= sents(r.steps));
     }
-    assert(sent_by(h, b, r, v, fs, addrs)) by {
-        reveal(stands);
-        reveal(tied);
-        assert(fs.take(fs.len() as int) =~= fs);
-    }
-    lemma_judged_add(h, b, r, addrs, i, v, fs, addrs);
     lemma_fated_rec(h, cfg, l, a, y, ys);
     assert(stands(h, c, r, v, addrs, p, x)) by {
         lemma_home_push(h, a, y, x);
@@ -759,6 +758,45 @@ proof fn lemma_acked_ruled(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, y:
         lemma_decided_more(b, ys, k, pn);
     }
     lemma_over_packet(h, cfg, l, a, y, ys, r.at(v), path_slot(p), x);
+}
+
+/// The acts keep the ledger through the packet's steps.
+pub proof fn lemma_packet_judged(h: Seq<Ev>, a: Seq<Act>, y: Act, r: LdRun, i: int, v: int, addrs: Map<PathId, Addr>, p: PathId, x: Addr)
+    requires
+        y is Opened,
+        stands(h, a, r, i, addrs, p, x),
+        all_judged(h, a),
+        i <= v <= r.steps.len(),
+    ensures
+        all_judged(h, a.push(y) + run_acts(r, addrs, i, v)),
+        agrees(a.push(y) + run_acts(r, addrs, i, v), r, v),
+        flights(h, a.push(y) + run_acts(r, addrs, i, v)) == flights(h, a),
+{
+    let (n, b) = (r.steps.len() as int, a.push(y));
+    let fs = flights(h, a);
+    assert(ld_ok(r) && 0 <= i) by {
+        reveal(stands);
+    }
+    lemma_idle_acts(h, a, seq![y]);
+    assert(a + seq![y] =~= b);
+    assert(b.drop_last() =~= a && b.last() == y);
+    assert(flights(h, b) =~= fs);
+    assert(agrees(b, r, i)) by {
+        reveal(stands);
+        lemma_agrees_as(a, b, r, i);
+    }
+    lemma_sents_grow(r.steps, i, v);
+    lemma_sents_grow(r.steps, v, n);
+    assert(r.steps.take(n) =~= r.steps);
+    assert(sent_by(h, b, r, v, fs, addrs)) by {
+        reveal(stands);
+        reveal(tied);
+        assert(fs.take(fs.len() as int) =~= fs);
+        let e = sents(r.steps.take(v));
+        assert(e.take(e.len() as int) =~= e);
+        assert(sents(r.steps).take(e.len() as int) =~= sents(r.steps));
+    }
+    lemma_judged_add(h, b, r, addrs, i, v, fs, addrs);
 }
 
 /// No packet gives up the 1-RTT space.
@@ -824,6 +862,7 @@ proof fn lemma_acked_sync(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, y: 
         set_by(h, cfg, l, a, y, y->Opened_p.frames.len() as int, r.at(i), r.at(v), z),
         forall|w: int| i <= w < v ==> rx_step((#[trigger] r.steps[w]).act),
         forall|w: int| i <= w < v ==> ((#[trigger] r.steps[w]).act matches LdAct::Named { k, .. } ==> k == y->Opened_p.kind),
+        priced(h, cfg, l, a.push(y) + run_acts(r, addrs, i, v), r.at(v), z, x),
     ensures
         sync(h, cfg, l, a.push(y) + run_acts(r, addrs, i, v), r.at(v), z, x),
 {

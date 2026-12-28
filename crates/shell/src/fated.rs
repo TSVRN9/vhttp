@@ -412,6 +412,9 @@ proof fn lemma_next_ack(h: Seq<Ev>, cfg: SpecConfig, l: Life, q: Seq<Act>, o: Ac
         reveal(ack_told);
     }
     quic::api_spec::ld_verdict::lemma_lost_sampled(a, b, k, x, t, tp);
+    assert(tp.mad == their_mad(tls(h, cfg, l, q).1)) by {
+        reveal(tp_is);
+    }
     lemma_doomed_ack(h, cfg, l, q, o, n - 1, m, a, b, z, to, x);
     lemma_idle_grew(m, a);
     lemma_grew_trans(m, a, b);
