@@ -965,9 +965,14 @@ pub open spec fn newer_came(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, a
     exists|i: int, off: nat, lg: Option<u64>| 0 <= i < at && h[i] is Recv && #[trigger] came_numbered(h, cfg, l, a, ev_data(h[i]), g + 1, off, lg, pn)
 }
 
-/// The packet at `off` of `d` opens, or is in error, under the 1-RTT keys of generation `g`, and its number, read against `lg`, is `pn` or lower.
+/// The packet at `off` of `d` has the Key Phase bit of generation `g` and opens, or is in error, under its 1-RTT keys, and its number, read against `lg`,
+/// is `pn` or lower.
 pub open spec fn came_numbered(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, d: Seq<u8>, g: nat, off: nat, lg: Option<u64>, pn: u64) -> bool {
-    packet_at(d, off) && keys_of(h, cfg, l, a, PacketKind::OneRtt, g) is Some && match unprotected(h, cfg, l, a, d, off, PacketKind::OneRtt, g, lg) {
+    packet_at(d, off) && keys_of(h, cfg, l, a, PacketKind::OneRtt, g) is Some && quic::api_spec::p4d::kp_bit(
+        d.skip(off as int),
+        1 + quic::cid::LOCAL_CID_LEN as nat,
+        keys_of(h, cfg, l, a, PacketKind::OneRtt, g)->0.rx.hp,
+    ) == (g % 2 == 1) && match unprotected(h, cfg, l, a, d, off, PacketKind::OneRtt, g, lg) {
         Ok((Some(q), _)) => q.pn <= pn,
         Ok((None, _)) => false,
         Err((_, q)) => q.pn <= pn,

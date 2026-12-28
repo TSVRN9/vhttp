@@ -25,6 +25,16 @@ use crate::critic::get::state::*;
 #[cfg(verus_keep_ghost)]
 use crate::critic::get::whole::*;
 #[cfg(verus_keep_ghost)]
+use crate::critic::hello::opens_to;
+#[cfg(verus_keep_ghost)]
+use quictls::keys::rfc_initial_keys;
+#[cfg(verus_keep_ghost)]
+use quic::aead::SpecKeyPair;
+#[cfg(verus_keep_ghost)]
+use quic::conn::space_idx;
+#[cfg(verus_keep_ghost)]
+use quic::protect::rfc_unprotect;
+#[cfg(verus_keep_ghost)]
 use crate::critic::retried::*;
 #[cfg(verus_keep_ghost)]
 use crate::master::*;
@@ -218,12 +228,105 @@ proof fn lemma_close_opens(r: Run)
     );
 }
 
+/// A datagram that holds one packet of the newest keys of the key phase shows no generation after them: the Key Phase bit is not its.
+#[verifier::spinoff_prover]
+proof fn lemma_not_newer_short(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, d: Seq<u8>, key: SpecKeyPair, e: nat, p: SpecPlain, off: nat, lg: Option<u64>, pn: u64)
+    requires
+        holds(d, key, e % 2 == 1, p),
+        p.kind is OneRtt,
+        keys_of(h, cfg, l, a, PacketKind::OneRtt, e) == Some(key),
+    ensures
+        !came_numbered(h, cfg, l, a, d, e + 1, off, lg, pn),
+{
+    hide(keys_of);
+    hide(rfc_unprotect);
+    hide(quic::api_spec::p4d::kp_bit);
+    if came_numbered(h, cfg, l, a, d, e + 1, off, lg, pn) {
+        lemma_holds_header(d, key, e % 2 == 1, p);
+        lemma_one_packet(d, off);
+        assert(d.skip(0) =~= d);
+        lemma_same_hp(h, cfg, l, a, e);
+        lemma_same_hp(h, cfg, l, a, e + 1);
+        lemma_bit_is(d, key, e % 2 == 1, p);
+        reveal(phase_bit);
+    }
+}
+
+/// Nor does one of a long header: it has no key of its kind among them.
+#[verifier::spinoff_prover]
+proof fn lemma_not_newer_long(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, d: Seq<u8>, key: SpecKeyPair, kp: bool, p: SpecPlain, g: nat, off: nat, lg: Option<u64>, pn: u64)
+    requires
+        holds(d, key, kp, p),
+        !(p.kind is OneRtt),
+    ensures
+        !came_numbered(h, cfg, l, a, d, g, off, lg, pn),
+{
+    hide(keys_of);
+    hide(rfc_unprotect);
+    hide(quic::api_spec::p4d::kp_bit);
+    if came_numbered(h, cfg, l, a, d, g, off, lg, pn) {
+        lemma_holds_header(d, key, kp, p);
+        lemma_one_packet(d, off);
+        assert(d.skip(0) =~= d);
+        let ks = Seq::new(3, |i: int| if i == space_idx(PacketKind::OneRtt) { keys_of(h, cfg, l, a, PacketKind::OneRtt, g) } else { None });
+        lemma_other_kind(d, key, kp, p, ks, Seq::new(3, |i: int| lg));
+    }
+}
+
+proof fn lemma_other_kind(d: Seq<u8>, key: SpecKeyPair, kp: bool, p: SpecPlain, ks: Seq<Option<SpecKeyPair>>, ln: Seq<Option<u64>>)
+    requires
+        holds(d, key, kp, p),
+        ks[space_idx(p.kind)] is None,
+    ensures
+        rfc_unprotect(d, ks, ln) == Ok::<(Option<SpecPlain>, nat), (u64, SpecPlain)>((None, d.len())),
+{
+    let k0 = Seq::new(3, |i: int| Some(key));
+    let l0 = Seq::new(3, |i: int| None::<u64>);
+    assert(rfc_unprotect(d, k0, l0) == Ok::<(Option<SpecPlain>, nat), (u64, SpecPlain)>((Some(p), d.len()))) by {
+        reveal(holds);
+        assert(low(l0, p.kind) && k0[space_idx(p.kind)] == Some(key));
+    }
+    lemma_keyless(d, k0, l0, ks, ln, p);
+}
+
+/// No packet under keys newer than the close's came before it: the run's datagrams until then are the client's three.
+#[verifier::spinoff_prover]
+proof fn lemma_none_newer(r: Run)
+    requires
+        good_run(r) && bytes_good(r) && closes(r),
+        r.asked is None,
+    ensures
+        !newer_came(hist(r), r.cfg, life(r), upto(r, 16), 15, late_gen(r), c_close(r).pn),
+{
+    hide(keys_of);
+    let (h, cfg, l, a) = (hist(r), r.cfg, life(r), upto(r, 16));
+    let (g, pn) = (late_gen(r), c_close(r).pn);
+    lemma_opening(r, 16);
+    assert forall|i: int, off: nat, lg: Option<u64>| 0 <= i < 15 && h[i] is Recv implies !#[trigger] came_numbered(h, cfg, l, a, ev_data(h[i]), g + 1, off, lg, pn) by {
+        assert(i == 3 || i == 7 || i == 11);
+        reveal(bytes_good);
+        if i == 3 {
+            reveal(opens_to);
+            assert(led(r));
+            lemma_not_newer_long(h, cfg, l, a, r.d1, rfc_initial_keys(r.p.dcid), false, r.p, g + 1, off, lg, pn);
+        } else if i == 7 {
+            lemma_not_newer_long(h, cfg, l, a, r.d2, r.hk, false, plain(c_fin(r)), g + 1, off, lg, pn);
+        } else {
+            lemma_not_newer_short(h, cfg, l, a, r.d3, late_keys(r), g, plain(c_get(r)), off, lg, pn);
+        }
+    }
+}
+
 #[verifier::spinoff_prover]
 proof fn lemma_close_tried(r: Run)
+    requires
+        good_run(r) && bytes_good(r) && closes(r),
+        r.asked is None,
     ensures
         tries_gen(hist(r), r.cfg, life(r), upto(r, 16), 15, PacketKind::OneRtt, late_gen(r), c_close(r).pn),
 {
     lemma_gens(r, 16);
+    lemma_none_newer(r);
 }
 
 /// Were it left, it is missed.
