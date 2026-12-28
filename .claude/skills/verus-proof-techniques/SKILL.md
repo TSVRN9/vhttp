@@ -680,3 +680,7 @@ it passed with one lemma for each source and the premises handed between them un
 - **A green `quick.sh` is not the seeds.** `quictls::followed::lemma_stood_early` passed whole in `quick.sh` (checks answered from the incr cache) and failed on all five seeds. The fact it needed stood behind a `closed` accessor
   (`v_peer_ids().zero_len_spec()` in `conn_step_backlog_step`, the field itself in the clause above): call the generated `conn_vocab::unfold::lemma_unfold_v_f` on both states.
 - **`dev.sh` can read far under the whole crate.** `quictls::qsg::given::lemma_pump_parts` with two more `hide`s: 27% in dev, 7.72M in the crate against 7.04M without them. `scripts/quick.sh CRATE/MOD` gives the whole crate's figure.
+## From cl-hunt-h3
+- **A packed-flags word that decodes to a struct** (`flags_sum(class, flags) == *s`): the struct equality, not the per-bit facts, is what costs, and it grows fast
+  with the fields. `h3::qpack::section_dec::pack` stood at 27% with 14 flags; a 15th bit in the same word timed out, also split into helper lemmas with every
+  field asserted. A new flag as a field of the record beside the word cost nothing.
