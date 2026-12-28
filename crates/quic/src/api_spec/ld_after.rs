@@ -61,6 +61,7 @@ pub open spec fn ack_told(s: LdState, n: LdState, k: PacketKind, a: SpecAck, t: 
         backlog: n.v.backlog,
         rtt: n.v.rtt,
         acked_at: n.v.acked_at,
+        acked_sent: n.v.acked_sent,
         pto_count: if w { 0 } else { s.v.pto_count },
         loss_time: if w { s.v.loss_time.update(i, rfc_loss_at(n.fl[i], n.la[i], loss_delay_spec(n.v.rtt[q]))) } else { s.v.loss_time },
         ..s.v
@@ -74,7 +75,7 @@ spec fn ranged(s: LdState, m: LdState, k: PacketKind, a: SpecAck) -> bool {
     &&& forall|j: int| 0 <= j < 3 && j != i ==> #[trigger] m.fl[j] == s.fl[j]
     &&& forall|x: int| 0 <= x < s.fl[i].len() ==> has(m.fl[i], #[trigger] s.fl[i][x]) || ack_contains(a, s.fl[i][x].pn)
     &&& forall|y: int| 0 <= y < m.fl[i].len() ==> has(s.fl[i], #[trigger] m.fl[i][y])
-    &&& m.v == (SpecRecovery { backlog: m.v.backlog, ..s.v })
+    &&& m.v == (SpecRecovery { backlog: m.v.backlog, acked_sent: m.v.acked_sent, ..s.v })
 }
 
 proof fn lemma_has(s: Seq<SpecRecord>, y: int, r: SpecRecord)

@@ -353,6 +353,7 @@ impl Recovery {
         &&& new.ack_only_last == old.ack_only_last
         &&& new.mark_next == old.mark_next
         &&& new.acked_at == old.acked_at
+        &&& new.acked_sent == old.acked_sent
         &&& new.space_gen == old.space_gen
         &&& new.space_count@.map_values(|x: u64| x as nat) == mid.space_count
         &&& new.records_total as nat == mid.records_total
@@ -537,7 +538,7 @@ impl Recovery {
         assert(seq::<SentRecord>(None) =~= Seq::empty());
         lemma_maps_same(new.slots@, s3, n);
         if bv.lost && pc_due(o, bv) {
-            assert(o.acked_at == mid.acked_at);
+            assert(o.acked_sent == mid.acked_sent);
             assert(bv.records.take(bv.next + 1int) =~= bv.records);
             assert(Self::bases_by(s2, n, bv.est, old.at(0).bases@)) by {
                 reveal(est_ok);
@@ -672,7 +673,7 @@ impl Recovery {
                     lemma_lost_front(old(self).backlog_v(), bv, i as nat);
                 }
                 self.lost_n[i] = self.lost_n[i] - 1;
-                judge(&mut self.slots, self.n, &bases, mad, &self.acked_at, i, live, floor, Ghost(o), Ghost(bv), Tracked(b));
+                judge(&mut self.slots, self.n, &bases, mad, &self.acked_sent, i, live, floor, Ghost(o), Ghost(bv), Tracked(b));
             }
             let ghost s3 = self.slots@;
             reset_runs(&mut self.slots, self.n, Tracked(b));
@@ -861,6 +862,7 @@ impl Recovery {
             final(self).ack_only_last == old(self).ack_only_last,
             final(self).mark_next == old(self).mark_next,
             final(self).acked_at == old(self).acked_at,
+            final(self).acked_sent == old(self).acked_sent,
             final(self).space_gen == old(self).space_gen,
             final(self).lost_n == old(self).lost_n,
             final(self).fifo == old(self).fifo,
@@ -932,6 +934,7 @@ impl Recovery {
             final(self).ack_only_last == old(self).ack_only_last,
             final(self).mark_next == old(self).mark_next,
             final(self).acked_at == old(self).acked_at,
+            final(self).acked_sent == old(self).acked_sent,
             final(self).space_gen == old(self).space_gen,
             final(self).space_count == old(self).space_count,
             final(self).records_total == old(self).records_total,
@@ -1040,6 +1043,7 @@ impl Recovery {
             final(self).ack_only_last == old(self).ack_only_last,
             final(self).mark_next == old(self).mark_next,
             final(self).acked_at == old(self).acked_at,
+            final(self).acked_sent == old(self).acked_sent,
             final(self).space_gen == old(self).space_gen,
             final(self).lost_n == old(self).lost_n,
             final(self).fifo == old(self).fifo,
@@ -1221,13 +1225,13 @@ impl Recovery {
     }
 }
 
-/// A lost batch done: §7.6.2's response where it is judged (`pc_due`): a discarded space's only while its floor holds.
+/// A lost batch done: §7.6.2's response where it is judged (`pc_due`): a discarded space's only while no packet acknowledged in another space left after its floor.
 fn judge(
     slots: &mut [PathSlot; MAX_PATHS],
     n: usize,
     bases: &[u64; MAX_PATHS],
     mad: u64,
-    acked_at: &[u64; 3],
+    acked_sent: &[u64; 3],
     i: usize,
     live: bool,
     floor: u64,
@@ -1241,7 +1245,7 @@ fn judge(
         bv.space == i,
         bv.floor == floor,
         live == (bv.gen == v.space_gen[i as int]),
-        v.acked_at == acked_at@,
+        v.acked_sent == acked_sent@,
         old(b).n() >= MAX_PATHS,
     ensures
         !pc_due(v, bv) ==> final(slots)@ == old(slots)@,
@@ -1268,11 +1272,11 @@ fn judge(
         final(b).asked() <= old(b).asked(),
 {
     let (x, y) = if i == 0 {
-        (acked_at[1], acked_at[2])
+        (acked_sent[1], acked_sent[2])
     } else if i == 1 {
-        (acked_at[0], acked_at[2])
+        (acked_sent[0], acked_sent[2])
     } else {
-        (acked_at[0], acked_at[1])
+        (acked_sent[0], acked_sent[1])
     };
     let since = if x > y {
         x

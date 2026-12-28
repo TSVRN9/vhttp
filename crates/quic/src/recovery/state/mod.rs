@@ -62,7 +62,7 @@ pub struct Batch {
     pub space: u8,
     pub gen: u32,
     pub lost: bool,
-    /// `pc_floor` when the batch was made.
+    /// `lot_floor` when the batch was made.
     pub floor: u64,
     /// Each slot's `est_base` when the batch was made.
     pub bases: [u64; MAX_PATHS],
@@ -157,6 +157,8 @@ pub struct Recovery {
     mark_next: [bool; 3],
     /// When an ACK last newly acknowledged a packet of the space (`pc_floor`).
     acked_at: [u64; 3],
+    /// The latest send time of a packet of the space detected acknowledged (`sent_floor`).
+    acked_sent: [u64; 3],
     space_count: [u64; 3],
     space_gen: [u32; 3],
     records_total: u64,
@@ -194,6 +196,7 @@ impl Recovery {
             ack_only_last: self.ack_only_last@,
             mark_next: self.mark_next@,
             acked_at: self.acked_at@,
+            acked_sent: self.acked_sent@,
             space_bytes: Seq::new(3, |k: int| smap(self.slots@, self.n as nat, f_sb(k))),
             space_count: self.space_count@.map_values(|x: u64| x as nat),
             space_gen: self.space_gen@,
@@ -291,6 +294,7 @@ impl Recovery {
             self.ack_only_last@ == seq![None::<(u64, u64, u64)>, None, None],
             self.mark_next@ == seq![false, false, false],
             self.acked_at@ == seq![0u64, 0, 0],
+            self.acked_sent@ == seq![0u64, 0, 0],
             self.space_count@ == seq![0u64, 0, 0],
             self.space_gen@ == seq![0u32, 0, 0],
             self.records_total == 0,
@@ -312,6 +316,7 @@ impl Recovery {
         assert(v.ack_only_last =~= r.ack_only_last);
         assert(v.mark_next =~= r.mark_next);
         assert(v.acked_at =~= r.acked_at);
+        assert(v.acked_sent =~= r.acked_sent);
         assert forall|k: int| 0 <= k < 3 implies #[trigger] smap(self.slots@, 1, f_sb(k)) == Map::<PathId, u64>::empty() by {
             assert(!self.slots@[0].touched[k]);
             assert(smap(self.slots@, 1, f_sb(k)) =~= Map::<PathId, u64>::empty());
@@ -381,6 +386,7 @@ impl Recovery {
             ack_only_last: [None, None, None],
             mark_next: [false, false, false],
             acked_at: [0, 0, 0],
+            acked_sent: [0, 0, 0],
             space_count: [0, 0, 0],
             space_gen: [0, 0, 0],
             records_total: 0,
@@ -399,6 +405,7 @@ impl Recovery {
             assert(r.ack_only_last@ =~= seq![None::<(u64, u64, u64)>, None, None]);
             assert(r.mark_next@ =~= seq![false, false, false]);
             assert(r.acked_at@ =~= seq![0u64, 0, 0]);
+            assert(r.acked_sent@ =~= seq![0u64, 0, 0]);
             assert(r.space_count@ =~= seq![0u64, 0, 0]);
             assert(r.space_gen@ =~= seq![0u32, 0, 0]);
             assert(r.slots@[0].touched@ =~= seq![false, false, false]);

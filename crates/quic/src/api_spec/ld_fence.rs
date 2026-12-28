@@ -291,7 +291,7 @@ pub open spec fn same_batch(c: SpecRecBatch, d: SpecRecBatch) -> bool {
 pub open spec fn pushed(a: LdState, act: LdAct, c: SpecRecBatch) -> bool {
     match act {
         LdAct::Acked { k, i, j, .. } => !c.lost && c.space == sp(k) && c.records == a.fl[sp(k)].subrange(i, j),
-        LdAct::Lost { k, n, .. } => c.lost && c.space == sp(k) && c.records == a.fl[sp(k)].take(n) && c.floor == pc_floor(a.v, k) && c.est == a.v.rtt && c.gen == a.v.space_gen[sp(k)],
+        LdAct::Lost { k, n, .. } => c.lost && c.space == sp(k) && c.records == a.fl[sp(k)].take(n) && c.floor == lot_floor(a.v, k, c.records) && c.est == a.v.rtt && c.gen == a.v.space_gen[sp(k)],
         LdAct::Evicted { k } => c.lost && c.space == sp(k) && c.records == a.fl[sp(k)].take(1) && c.est == a.v.rtt,
         _ => false,
     }
@@ -335,6 +335,7 @@ pub proof fn lemma_pump_from(v: SpecRecovery, w: SpecRecovery, mad: u64, now: u6
     ensures
         forall|i: int| 0 <= i < w.backlog.len() ==> exists|j: int| 0 <= j < v.backlog.len() && same_batch(#[trigger] v.backlog[j], #[trigger] w.backlog[i]),
         w.acked_at == v.acked_at,
+        w.acked_sent == v.acked_sent,
 {
     assert forall|i: int| 0 <= i < w.backlog.len() implies exists|j: int| 0 <= j < v.backlog.len() && same_batch(
         #[trigger] v.backlog[j],

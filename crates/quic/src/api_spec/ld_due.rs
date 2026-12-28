@@ -124,6 +124,19 @@ pub proof fn lemma_aged(r: LdRun, i: int, k: PacketKind)
 }
 
 /// What a step makes of the loss time of `k`, and of what is in flight there.
+/// What is in flight left in order (RFC 9000 §12.3).
+pub proof fn lemma_times_rise(r: LdRun, i: int, k: PacketKind, x: int, y: int)
+    requires
+        ld_ok(r),
+        0 <= i <= r.steps.len(),
+        0 <= x <= y < r.at(i).fl[sp(k)].len(),
+    ensures
+        r.at(i).fl[sp(k)][x].time <= r.at(i).fl[sp(k)][y].time,
+{
+    lemma_aged(r, i, k);
+    assert(sorted(r.at(i).fl[sp(k)], r.at(i).clock));
+}
+
 #[verifier::spinoff_prover]
 proof fn lemma_near_step(a: LdState, act: LdAct, b: LdState, k: PacketKind, d: u64)
     requires

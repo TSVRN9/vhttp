@@ -6,6 +6,8 @@ use vstd::prelude::*;
 
 use super::ld_fence::*;
 use super::ld_floor::*;
+use super::ld_due::lemma_times_rise;
+use super::ld_last::lemma_sized;
 use super::ld_gone::given_up;
 use super::ld_rtt::declares;
 use super::ld_run::*;
@@ -107,6 +109,44 @@ pub open spec fn persists(r: LdRun, v: int, q: PathId, rt: SpecPathRtt, dur: u64
     &&& forall|j: PacketKind, w: int, x: int| 0 <= w < v && #[trigger] acks_at(r, w, j, x) && j != k ==> r.at(w).fl[sp(j)][x].time < a.time
 }
 
+/// `acked_sent` of `k` is past the send time of every packet of `k` acknowledged: each was in a batch pushed, and it only rises.
+proof fn lemma_sent_stamped(r: LdRun, n: int, k: PacketKind, w: int, x: int)
+    requires
+        ld_ok(r),
+        0 <= w < n <= r.steps.len(),
+        acks_at(r, w, k, x),
+    ensures
+        r.at(n).v.acked_sent.len() == 3,
+        r.at(w).fl[sp(k)][x].time <= r.at(n).v.acked_sent[sp(k)],
+    decreases n,
+{
+    let i = n - 1;
+    let (a, act, b) = (r.at(i), r.steps[i].act, r.at(n));
+    lemma_at(r, i);
+    lemma_sized(r, i);
+    assert(a.v.acked_sent.len() == 3) by {
+        reveal(ld_ok);
+        reveal(ld_fit);
+        reveal(rec_inv);
+        if i > 0 {
+            assert(ld_fit(r.steps[i - 1].to));
+        }
+    }
+    if act is Pump {
+        super::ld_fence::lemma_pump_from(a.v, b.v, act->Pump_mad, act->Pump_now);
+    }
+    match k { PacketKind::Initial => {}, PacketKind::Handshake => {}, PacketKind::OneRtt => {} }
+    assert(b.v.acked_sent.len() == 3 && b.v.acked_sent[sp(k)] >= a.v.acked_sent[sp(k)]);
+    if w < i {
+        lemma_sent_stamped(r, i, k, w, x);
+    } else {
+        let (from, to) = (act->Acked_i, act->Acked_j);
+        let recs = a.fl[sp(k)].subrange(from, to);
+        assert(recs.len() > 0 && recs.last() == a.fl[sp(k)][to - 1]);
+        lemma_times_rise(r, i, k, x, to - 1);
+    }
+}
+
 /// Which spaces an ACK frame came in tells which are given up: those before.
 pub open spec fn ordered(s: LdState) -> bool {
     forall|k: PacketKind, j: PacketKind| sp(k) < sp(j) && (#[trigger] s.la[sp(j)]) is Some ==> #[trigger] given_up(s, k)
@@ -193,7 +233,7 @@ pub proof fn theorem_persistent(r: LdRun, v: int, q: PathId, w: SpecRecovery) ->
         reveal(floored);
         assert(big(s.v.backlog[0]));
     }
-    // a space in use has no later one's ACK frame; a discarded space's batch is judged only while its floor holds
+    // a space in use has no later one's ACK frame; a discarded space's batch is judged only while no packet acknowledged in another space left after its floor
     let live = b.gen == s.v.space_gen[b.space as int];
     if live {
         assert(!later(s, b.space)) by {
@@ -209,10 +249,8 @@ pub proof fn theorem_persistent(r: LdRun, v: int, q: PathId, w: SpecRecovery) ->
         if live {
             reveal(floor_ok);
         } else {
-            assert(pc_floor(s.v, k) <= b.floor);
-            assert(stamped(r, v, j));
-            reveal(stamped);
-            assert(r.at(g).fl[sp(j)][x].time <= s.v.acked_at[sp(j)]);
+            assert(sent_floor(s.v, k) <= b.floor);
+            lemma_sent_stamped(r, v, j, g, x);
             match k { PacketKind::Initial => {}, PacketKind::Handshake => {}, PacketKind::OneRtt => {} }
             match j { PacketKind::Initial => {}, PacketKind::Handshake => {}, PacketKind::OneRtt => {} }
         }

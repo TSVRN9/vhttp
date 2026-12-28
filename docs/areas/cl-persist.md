@@ -31,8 +31,7 @@ Left before `persists_counted` can leave `act_ok::window_left`:
    time, which passed before the timer ran), the arm calls them lost together and the server counts two batches. Read from the code, not
    shown by a test. A loss pass in place of an eviction would break `rs_freed` (a pass moves loss times and may empty a store). Planned
    instead: one eviction takes the three oldest records of a store into one lost batch, before any pump, so one poll makes at most one
-   eviction, its `Lost` acts are contiguous (the first arm) and the server judges them as one lot. Waits for the discard fix, which is in the
-   same recovery proofs.
+   eviction, its `Lost` acts are contiguous (the first arm) and the server judges them as one lot. 
 
 ## What `judged_all` leaves open at a datagram (`home_excepted`, branch cl-persist-excepted)
 
@@ -43,10 +42,9 @@ Left before `persists_counted` can leave `act_ok::window_left`:
   shell. `lemma_params_stay` has that the parameters, once in, do not change.
 - Space given up: mended (`docs/rca/2026-12-28-discard-dropped-losses.md`). The controller takes a discarded space's lost records still,
   one a pump, judges at the batch's last, and nothing but a probe or an ACK goes before.
-- **Open: a discard with an ACK of another space.** A batch of a discarded space is judged only if no ACK frame of another space came
-  since it was declared (`pc_due`). The datagram that discards often carries one (the client's first Handshake packet acknowledges the
-  server's): the batch's losses then halve the window but declare no persistent congestion, where RFC 9002 B.8 judged the lot when it
-  declared it. The same conservatism as `pc_floor`'s. Mending it needs the judgment at declaration, or the frame's numbers kept.
+- A discard with an ACK of another space: mended. A discarded space's batch is judged while no packet of another space that left
+  after the batch's floor was acknowledged (`sent_floor`, `lot_floor`); only an ACK of a packet sent after the lot's start keeps
+  it unjudged, the pair's own times not being compared (conservative).
 - **Open: `losses_counted` excuses a space discarded** (`uncounted`), whenever the loss was declared. `takeable` permits the take; no
   clause demands it, and `persistent_judged` sees only what was taken.
 - **A number named between: ruled, on the RFC's side.** `persistent_judged` now also bars `named_between`: an ACK frame read named one of the
@@ -55,8 +53,3 @@ Left before `persists_counted` can leave `act_ok::window_left`:
   (`persistent_judged`); `persistent_loss`, and so the excuse `lasts_anew`, are as they were. The near case, no ACK naming one, is still
   refused (`critic::rtt::lemma_one_frame_counted_between_rejects`). Before the ruling, quic did this and the statement refused it: pair at
   110 and 1150 ms, the server's ACK-only packet at 600 ms, 5988 bytes go if the client's ACK names it, 2397 if not.
-- **The number told between is one a frame names** (`shell/home_told.rs`): every number `ld_judged::told` holds is named by an ACK frame of
-  a packet the life opened (`told_by_acks`, in `lemma_judged_upto` beside `judged_at`), and no life skips a number (`lemma_gapless_upto`), so
-  `between(told(..))` is `named_between` (`lemma_between_named`, `home_excepted::lemma_judged_named`). **Open:** over all the acts, while
-  `persistent_judged` bars naming only in the prefix that judges. A frame read after the judging act satisfies the one and not the other;
-  closing it needs the history's steps tied to the woven acts that made them, up to each.
