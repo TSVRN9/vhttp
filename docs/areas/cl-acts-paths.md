@@ -12,3 +12,12 @@ a step of a connection keeps every path it held (`conn_paths_kept`, and `conn_pa
 and a slot's address of a path only goes in, never changes (`theorem::path_of`). So recovery never starts a path's round trip or window a
 second time for an address it had, and there is no `Act::Dropped` to write. The act is owed by the change that wires the eviction
 (row sc-cf-path-evict).
+
+## mm-path-act: two of six gone, open
+- (6) `roads::led_there` had an excuse: no act where the slot had no address for the active path before or after. `quictls`'s `receive_step` and
+  `pump_step` now say `conn_fed::trs_lawful` of the connection before and after (exec code unchanged: `wf` gave it), so the active path is held;
+  with `slot_paths::lemma_slots_on_paths` the slot has its address. `critic::roads::lemma_silent_stay_rejects` lost its `on_road` premise.
+- (2) was closed by dq-migrate-zero-cid before this branch.
+- Left: (1), (3), (4) and (5) of the row, each a lift through the ID table, the MTU probe or `last_valid`. None started.
+
+## mm-rec-paths: not started

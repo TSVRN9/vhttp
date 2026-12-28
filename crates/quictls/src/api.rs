@@ -1019,6 +1019,7 @@ pub proof fn sat_qs_pump(c: SpecConn, t: SpecTls, now: u64, r: SpecRand) -> (q: 
         !quic::conn::v_rec_backlog(c),
         crate::api_spec::qs_view::tp_told(c, t),
         quic::rfc_conn::conn_lawful(c),
+        quic::api_spec::conn_fed::trs_lawful(c),
     ensures
         q == qs_around(h3s_around(c), t),
         qs_inv(q),
@@ -1269,6 +1270,8 @@ proof fn sat_qs_receive_ends(old: SpecQuicServer, s1: SpecQuicServer, new: SpecQ
         crate::api_spec::qs_gone::gone_told(new),
         crate::api_spec::qs_gone::timer_told(old),
         quic::conn::conn_ld_ok(old.h3s.conn) && quic::conn::conn_ld_ok(new.h3s.conn),
+        quic::api_spec::conn_fed::trs_lawful(old.v_conn_spec()),
+        quic::api_spec::conn_fed::trs_lawful(new.v_conn_spec()),
     ensures
         receive_step(old, d, path, now, r, new, Seq::empty()),
 {
@@ -1297,6 +1300,8 @@ proof fn sat_qs_receive_states(c0: SpecConn, c1: SpecConn, t: SpecTls, d: Seq<u8
         !h3s_can_start(c1),
         h3s_conn_refl(c1),
         d.len() <= integ_limit(),
+        quic::api_spec::conn_fed::trs_lawful(c0),
+        quic::api_spec::conn_fed::trs_lawful(c1),
     ensures
         ({
             let (old, s1, new) = res;
@@ -1378,6 +1383,8 @@ pub proof fn sat_qs_receive(c0: SpecConn, c1: SpecConn, t: SpecTls, d: Seq<u8>, 
         c1.v_phase_spec() is Open ==> v_crypto_drained(c1, PacketKind::Initial) && v_crypto_drained(c1, PacketKind::Handshake),
         crate::api_spec::tls_broke::unbroken(qs_around(h3s_around(c1), t)),
         crate::api_spec::qs_view::tp_told(c1, t),
+        quic::api_spec::conn_fed::trs_lawful(c0),
+        quic::api_spec::conn_fed::trs_lawful(c1),
     ensures
         qs_inv(res.0) && qs_inv(res.1),
         receive_step(res.0, d, path, now, r, res.1, Seq::empty()),
@@ -1686,6 +1693,8 @@ pub proof fn sat_QuicServerApi(
         // `conn_inv`'s, of the connection each call leaves
         quic::conn::conn_ld_ok(c) && quic::conn::conn_ld_ok(cr) && quic::conn::conn_ld_ok(cp) && quic::conn::conn_ld_ok(ct),
         quic::conn::conn_ld_ok(cx) && quic::conn::conn_ld_ok(ce),
+        quic::api_spec::conn_fed::trs_lawful(c),
+        quic::api_spec::conn_fed::trs_lawful(cr),
     ensures
         qs_inv(qs_around(h3s_around(c), t)),
         allowed_accept_err(d, tp, accept_keys(d)) ==> accepted_ok(d, path, now, rnd, tp, None, Seq::empty()),
