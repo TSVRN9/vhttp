@@ -272,27 +272,50 @@ proof fn lemma_idle_other(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, uni
     }
 }
 
-/// The acts of a life from `n` on, at a view, are none of loss recovery's.
-proof fn lemma_no_rec(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, k: int, j: int, n: int)
+/// ... none of them loss recovery's: the lives of the run are without it.
+#[verifier::spinoff_prover]
+proof fn lemma_idle_plain(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, i: int, c: ConnId)
     requires
         server_ok_run(h, cfg, run, units),
-        0 <= k <= units.len(),
-        0 <= j < led_of(run, units, k).0.ls.len(),
-        0 <= n <= led_of(run, units, k).0.ls[j].acts.len(),
+        0 <= i < units.len(),
+        led_of(run, units, i).0.who.contains_key(c),
+        led_of(run, units, i + 1).0.who.contains_key(c),
+        led_of(run, units, i + 1).0.who[c] == led_of(run, units, i).0.who[c],
     ensures
         ({
-            let xs = led_of(run, units, k).0.ls[j].acts.skip(n);
+            let (w, w2, j) = (led_of(run, units, i).0, led_of(run, units, i + 1).0, led_of(run, units, i).0.who[c]);
+            let xs = w2.ls[j].acts.skip(w.ls[j].acts.len() as int);
             forall|v: int| 0 <= v < xs.len() ==> !is_rec(#[trigger] xs[v])
         }),
 {
     hide(server_ok_run);
-    let b = led_of(run, units, k).0.ls[j].acts;
-    lemma_plain_upto(h, cfg, run, units, k);
-    assert forall|v: int| 0 <= v < b.skip(n).len() implies !is_rec(#[trigger] b.skip(n)[v]) by {
+    let (w, w2) = (led_of(run, units, i).0, led_of(run, units, i + 1).0);
+    lemma_unit_at(h, cfg, run, units, i);
+    reveal(unit_at);
+    let j = w.who[c];
+    let (a, b) = (w.ls[j].acts, w2.ls[j].acts);
+    assert(life_grows(w.ls[j], w2.ls[j]));
+    let xs = b.skip(a.len() as int);
+    lemma_plain_upto(h, cfg, run, units, i + 1);
+    assert forall|v: int| 0 <= v < xs.len() implies !is_rec(#[trigger] xs[v]) by {
         reveal(all_plain);
-        assert(plain_acts(led_of(run, units, k).0.ls[j].acts));
+        assert(plain_acts(w2.ls[j].acts));
         reveal(plain_acts);
-        assert(b.skip(n)[v] == b[n + v]);
+        assert(xs[v] == b[a.len() + v]);
+    }
+}
+
+/// What none of the acts past `a` is, none of those the unit added is.
+proof fn lemma_idle_tail(a: Seq<Act>, b: Seq<Act>)
+    requires
+        a.len() <= b.len(),
+        forall|v: int| a.len() <= v < b.len() ==> !is_rx(#[trigger] b[v]) && !(b[v] is Sent),
+    ensures
+        forall|v: int| 0 <= v < b.skip(a.len() as int).len() ==> !is_rx(#[trigger] b.skip(a.len() as int)[v]) && !(b.skip(a.len() as int)[v] is Sent),
+{
+    let xs = b.skip(a.len() as int);
+    assert forall|v: int| 0 <= v < xs.len() implies !is_rx(#[trigger] xs[v]) && !(xs[v] is Sent) by {
+        assert(xs[v] == b[a.len() + v]);
     }
 }
 
@@ -325,19 +348,14 @@ proof fn lemma_idle_unit(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, unit
     let (a, b) = (w.ls[j].acts, w2.ls[j].acts);
     assert(life_grows(w.ls[j], w2.ls[j]));
     let xs = b.skip(a.len() as int);
-    assert forall|v: int| 0 <= v < xs.len() implies !is_rec(#[trigger] xs[v]) by {
-        lemma_no_rec(h, cfg, run, units, i + 1, j, a.len() as int);
-    }
+    lemma_idle_plain(h, cfg, run, units, i, c);
     assert(old.slots.dom().contains(c));
     if u is Transmit {
         lemma_idle_transmit(h, cfg, run, units, i, c);
         assert(xs.len() == 0);
     } else {
         lemma_idle_other(h, cfg, run, units, ls, i, c, j);
-        assert(forall|v: int| 0 <= v < xs.len() ==> #[trigger] xs[v] == b[a.len() + v]);
-        assert forall|v: int| 0 <= v < xs.len() implies !is_rx(#[trigger] xs[v]) by {
-            assert(xs[v] == b[a.len() + v]);
-        }
+        lemma_idle_tail(a, b);
     }
 }
 
