@@ -45,3 +45,5 @@ bound on the backlog steps that takes (`rec_measure` falls with each). It is no 
 quic and shell whole on seed 0 (`scripts/quick.sh`; dearest `quic::conn::Connection::rewrite_stale` 7,524,521 and
 `shell::critic::goodbye::lemma_period_over` 7,816,231, neither edited here; not measured on the base). The cheap gates of prepush.sh. Not run: seeds 1-4
 of the changed modules to the end, `cargo test`, ct-check (no exec code changed), mutants.
+
+Handed over at 2b88dd4f9940e0e475cee6df7e893c0cc695abba (uses_hs merged; cheap gates textgate, carryovers, requirements, proof-callers, check-quotes pass on it).
