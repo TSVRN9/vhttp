@@ -156,6 +156,9 @@ pub proof fn theorem_persistent(r: LdRun, v: int, q: PathId, w: SpecRecovery) ->
         o.3 < r.at(v).v.backlog[0].records.len(),
         r.at(v).v.backlog[0].records[o.2] == r.at(o.0).fl[sp(o.1)][o.2],
         r.at(v).v.backlog[0].records[o.3] == r.at(o.0).fl[sp(o.1)][o.3],
+        // and of the path's current epoch (RFC 9000 §9.4)
+        r.at(v).v.backlog[0].records[o.2].epoch == w.cc[q].epoch,
+        r.at(v).v.backlog[0].records[o.3].epoch == w.cc[q].epoch,
 {
     let s = r.at(v);
     let b = s.v.backlog[0];

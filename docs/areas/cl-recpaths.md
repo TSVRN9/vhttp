@@ -118,3 +118,8 @@ trip of the path `w` the connection is on. Premises: `pto_view` (the road hypoth
 the PTO count, the spaces given up) and, in each space in use, `flight_told` (`paths_fated::aloft_tab` with `outstanding`). The walk
 (branch phase-cl-recpaths-walk) is to give them; no caller yet.
 
+`paths_lasting::lemma_tab_shown` (step 6, `Persist`, several paths): a step that declares persistent congestion on path `q` gives
+`lasts_anew` of the address `m[q]`. Premises: `abreast` (the records in flight and the acts' packets correspond, `tied` over the table),
+`known`, `level` at `m[q]`, `counted_anew`, the run facts `floored` and `ordered`, and `fresh`: a batch packet of the path's current epoch
+left after the address was last confirmed. `ld_persist::theorem_persistent` now says the two packets are of that epoch. No caller yet.
+

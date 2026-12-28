@@ -776,7 +776,7 @@ pub open spec fn placed(h: Seq<Ev>, a: Seq<Act>, m: int, i: int) -> bool {
 }
 
 /// The order of the one is that of the other.
-proof fn lemma_placed(h: Seq<Ev>, a: Seq<Act>, m: int, i: int, n: int, j: int)
+pub proof fn lemma_placed(h: Seq<Ev>, a: Seq<Act>, m: int, i: int, n: int, j: int)
     requires
         apart_all(pkts(h, a)),
         elic(flights(h, a)[m].p) && elic(flights(h, a)[n].p),
@@ -797,7 +797,7 @@ proof fn lemma_placed(h: Seq<Ev>, a: Seq<Act>, m: int, i: int, n: int, j: int)
     }
 }
 
-proof fn lemma_apart_at(xs: Seq<Pkt>, i: int, j: int)
+pub proof fn lemma_apart_at(xs: Seq<Pkt>, i: int, j: int)
     requires
         apart_all(xs),
         0 <= i < xs.len(),
