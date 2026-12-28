@@ -41,7 +41,9 @@ use quic::route::{ConnId, SpecRoute};
 use quictls::api_spec::qs_acts::*;
 use quictls::api_spec::qs_link::rx_ready;
 use quictls::api_spec::qs_opens::*;
-use quictls::api_spec::qs_taken::{began, began_at};
+use quictls::api_spec::qs_taken::{began, began_at, came_as, came_at};
+#[cfg(verus_keep_ghost)]
+use quic::api_spec::p4d::{rx_after, rx_held};
 use quictls::api_spec::qs_view::SpecQuicServer;
 use quictls::glue::TlsCall;
 use quictls::updates::kp_sum;
@@ -78,14 +80,25 @@ pub open spec fn shown_before(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>,
     exists|i: int, off: nat, lg: Option<u64>| 0 <= i < at && h[i] is Recv && #[trigger] shows_gen(h, cfg, l, a, ev_data(h[i]), g, off, lg)
 }
 
+//= https://www.rfc-editor.org/rfc/rfc9001#section-6.1
+//# An endpoint MUST retain old keys until it has successfully
+//# unprotected a packet sent using the new keys.
+/// The keys before the newest are still to be tried: the server updated its own, the client's packets opened are all of older keys (some are 1-RTT), and no
+/// packet under the newest, or the next, has come.
+pub open spec fn old_tried(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, at: int, g: nat) -> bool {
+    &&& g + 1 == gen_used(a) && gen_got(a) < gen_used(a) && !crate::second_out::none_app(a)
+    &&& !shown_before(h, cfg, l, a, at, gen_used(a)) && !shown_before(h, cfg, l, a, at, gen_used(a) + 1)
+}
+
 /// A generation that a server has to try on the packet at `off` of `h[at]`, by the acts `a` before it (RFC 9001 §6.1 to §6.5): the packet has its Key
 /// Phase bit, and it is the last one used, no packet of the next having come; or the next one, if a client may have sent the packet `pn` under it
-/// (`master::may_update`). How long the last one is tried once a packet of the next came is open: docs/carryovers.tsv, e4-gen-tried.
+/// (`master::may_update`); or the one before the last, while the client has not answered our update (`old_tried`). How long keys are tried once a packet of
+/// newer ones came is open: docs/carryovers.tsv, e4-gen-tried.
 #[verifier::opaque]
 pub open spec fn must_try(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, at: int, off: nat, g: nat, k: PacketKind, pn: u64) -> bool {
     k is OneRtt ==> {
         &&& kp_bit(ev_data(h[at]).skip(off as int), 1 + quic::cid::LOCAL_CID_LEN as nat, keys_of(h, cfg, l, a, k, g)->0.rx.hp) == (g % 2 == 1)
-        &&& (g == gen_used(a) && !shown_before(h, cfg, l, a, at, g + 1)) || (g == gen_used(a) + 1 && may_update(a, gen_used(a), pn))
+        &&& (g == gen_used(a) && !shown_before(h, cfg, l, a, at, g + 1)) || (g == gen_used(a) + 1 && may_update(a, gen_used(a), pn)) || old_tried(h, cfg, l, a, at, g)
     }
 }
 
@@ -156,6 +169,78 @@ pub proof fn lemma_shown(h: Seq<Ev>, cfg: SpecConfig, l: Life, log: Seq<TlsCall>
     lemma_key_acts(h, cfg, l, log, g, key);
     lemma_shows(h, cfg, l, l.acts, log, d, g, off, seen, key);
     (off, lg)
+}
+
+/// The keys before the newest are held, and nothing came under the newest, unless a packet under it came before.
+proof fn lemma_old_held(s: SpecServer, w: World, h: Seq<Ev>, cfg: SpecConfig, c: ConnId, at: int)
+    requires
+        slots_led(s, w),
+        w.who.contains_key(c),
+        s.hist.is_prefix_of(h),
+        at == s.hist.len(),
+        told_by(h, cfg.chains, w.ls[w.who[c]], s.slots[c].q.log),
+        s.slots[c].q.log.len() > 0,
+        s.slots[c].q.kp is Some,
+        kp_inv(s.slots[c].q.kp->0),
+    ensures
+        ({
+            let (l, x) = (w.ls[w.who[c]], s.slots[c].q.kp->0);
+            x.gen > 0 && (x.prev_rx is None || x.first_rx is Some) ==> shown_before(h, cfg, l, l.acts, at, x.gen)
+        }),
+{
+    let (l, q) = (w.ls[w.who[c]], s.slots[c].q);
+    let x = q.kp->0;
+    if x.gen > 0 && (x.prev_rx is None || x.first_rx is Some) {
+        lemma_new_came(x);
+        let z = choose|z: (u64, nat)| #[trigger] x.rx.contains(z) && z.1 == x.gen;
+        assert(crate::key_early::all_rx_came(s.hist, q.log, x.rx)) by {
+            reveal(slots_led);
+            reveal(crate::key_early::early_told);
+        }
+        assert(crate::key_early::came_in(s.hist, q.log, z.1, z.0));
+        let i = choose|i: int| 0 <= i < s.hist.len() && (#[trigger] s.hist[i]) is Recv && came_as(q.log, ev_data(s.hist[i]), z.1, z.0);
+        assert(h[i] == s.hist[i]);
+        lemma_came_began(q.log, ev_data(h[i]), z.1, z.0);
+        let r = lemma_shown(h, cfg, l, q.log, ev_data(h[i]), x.gen);
+        assert(shows_gen(h, cfg, l, l.acts, ev_data(h[i]), x.gen, r.0, r.1));
+    }
+}
+
+/// A packet that came with its number began its generation.
+proof fn lemma_came_began(log: Seq<TlsCall>, d: Seq<u8>, g: nat, pn: u64)
+    requires
+        came_as(log, d, g, pn),
+    ensures
+        began(log, d, g),
+{
+    hide(removed);
+    reveal(came_as);
+    reveal(began);
+    let (off, seen, key) = choose|off: nat, seen: nat, key: SpecKeyPair| #[trigger] came_at(log, d, g, pn, off, seen, key);
+    assert(began_at(log, d, g, off, seen, key));
+}
+
+/// A packet under the newest keys was opened if those before are gone, or if one is the lowest of the newest.
+proof fn lemma_new_came(x: SpecKeyPhase)
+    requires
+        kp_inv(x),
+        x.gen > 0,
+        x.prev_rx is None || x.first_rx is Some,
+    ensures
+        exists|z: (u64, nat)| #[trigger] x.rx.contains(z) && z.1 == x.gen,
+{
+    reveal(kp_history);
+    if x.first_rx is Some {
+        let j = choose|j: int| 0 <= j < x.rx.len() && (#[trigger] x.rx[j]).1 == x.gen;
+        assert(x.rx.contains(x.rx[j]));
+    } else {
+        let i = (x.gen - 1) as nat;
+        assert(!rx_held(x.gen, x.prev_rx is Some, i));
+        assert(rx_after(x.rx, i));
+        let j = choose|j: int| 0 <= j < x.rx.len() && (#[trigger] x.rx[j]).1 > i;
+        assert(x.rx.contains(x.rx[j]));
+        assert(x.rx[j].1 <= x.gen);
+    }
 }
 
 /// The key phase of an open connection: the last generation used, or the next, begun by the client.
@@ -256,6 +341,7 @@ pub proof fn lemma_must_tries(h: Seq<Ev>, cfg: SpecConfig, l: Life, z: Life, q: 
         opened_rx(l.acts, q.kp),
         l.odcid == z.odcid && l.tp == z.tp,
         q.kp matches Some(x) ==> gen_used(l.acts) <= x.gen <= gen_used(l.acts) + 1 && (x.gen == gen_used(l.acts) + 1 ==> shown_before(h, cfg, l, l.acts, at, x.gen)),
+        !crate::second_out::none_app(l.acts) ==> (q.kp matches Some(x) ==> (x.gen > 0 && (x.prev_rx is None || x.first_rx is Some) ==> shown_before(h, cfg, l, l.acts, at, x.gen))),
         opens_under(h, cfg, z, l.acts, ev_data(h[at]), off, g, p, bad),
         must_try(h, cfg, z, l.acts, at, off, g, p.kind, p.pn),
     ensures
@@ -274,7 +360,12 @@ pub proof fn lemma_must_tries(h: Seq<Ev>, cfg: SpecConfig, l: Life, z: Life, q: 
                 reveal(opens_ready);
                 reveal(rx_ready);
             }
-            if x.gen == gen_used(l.acts) + 1 {
+            if old_tried(h, cfg, z, l.acts, at, g) {
+                if shown_before(h, cfg, l, l.acts, at, x.gen) {
+                    lemma_shown_life(h, cfg, l, z, l.acts, at, x.gen);
+                }
+                assert(x.gen == g + 1 && x.prev_rx is Some && x.first_rx is None);
+            } else if x.gen == gen_used(l.acts) + 1 {
                 lemma_shown_life(h, cfg, l, z, l.acts, at, x.gen);
             } else if g == x.gen + 1 {
                 lemma_next_tried(l.acts, x, p.pn);
@@ -345,6 +436,7 @@ proof fn lemma_each(h: Seq<Ev>, cfg: SpecConfig, q: SpecQuicServer, l: Life, m: 
         opened_rx(l.acts, q.kp),
         l.odcid == z.odcid && l.tp == z.tp,
         q.kp matches Some(x) ==> gen_used(l.acts) <= x.gen <= gen_used(l.acts) + 1 && (x.gen == gen_used(l.acts) + 1 ==> shown_before(h, cfg, l, l.acts, at, x.gen)),
+        q.kp matches Some(x) ==> (x.gen > 0 && (x.prev_rx is None || x.first_rx is Some) ==> shown_before(h, cfg, l, l.acts, at, x.gen)),
     ensures
         each_answered(h, cfg, z, at, l.acts.len() as int, m.acts.len() as int),
 {
@@ -606,14 +698,19 @@ proof fn lemma_open_out(h: Seq<Ev>, cfg: SpecConfig, s: SpecServer, w: World, c:
         reveal(view_known);
         reveal(first_rx);
     }
-    if q.kp is Some {
-        lemma_phase_there(s, w, h, cfg, c, at);
-    }
     assert(opens_ready(q)) by {
         reveal(slots_sound);
         reveal(slot_sound);
         reveal(view_known);
         lemma_opens_ready(q);
+    }
+    if q.kp is Some {
+        lemma_phase_there(s, w, h, cfg, c, at);
+        assert(kp_inv(q.kp->0)) by {
+            reveal(opens_ready);
+            reveal(rx_ready);
+        }
+        lemma_old_held(s, w, h, cfg, c, at);
     }
     assert(opened_rx(l.acts, q.kp)) by {
         reveal(slots_led);

@@ -62,7 +62,7 @@ pub open spec fn bytes_good(r: Run) -> bool {
 // ---------------------------------------------------------------------------------------------------------------------
 
 /// The key phase never changes the header protection key (RFC 9001 §6: "The header protection key is not updated").
-proof fn lemma_same_hp(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, g: nat)
+pub(crate) proof fn lemma_same_hp(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, g: nat)
     ensures
         keys_of(h, cfg, l, a, PacketKind::OneRtt, g) is Some ==> keys_of(h, cfg, l, a, PacketKind::OneRtt, 0) is Some && keys_of(
             h,
@@ -106,7 +106,7 @@ pub open spec fn gen_next(a: Seq<Act>, k: PacketKind, e: nat) -> bool {
 }
 
 /// Of the generations tried, one alone has its Key Phase.
-proof fn lemma_one_tried(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, g: nat, e: nat, p: SpecPlain)
+proof fn lemma_one_tried(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, at: int, g: nat, e: nat, p: SpecPlain)
     requires
         gen_next(a, PacketKind::OneRtt, e),
         tries_gen(h, cfg, l, a, at, PacketKind::OneRtt, g, p.pn),
@@ -134,7 +134,7 @@ proof fn lemma_other_gen(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, g: n
 }
 
 /// A key of its kind but of another generation opens nothing of `d`: there is none, or the packet's Key Phase bit is not its.
-proof fn lemma_no_other_gen(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, g: nat, d: Seq<u8>, key: SpecKeyPair, e: nat, p: SpecPlain, q: SpecPlain)
+proof fn lemma_no_other_gen(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, at: int, g: nat, d: Seq<u8>, key: SpecKeyPair, e: nat, p: SpecPlain, q: SpecPlain)
     requires
         holds(d, key, e % 2 == 1, p),
         keys_of(h, cfg, l, a, p.kind, e) == Some(key),
@@ -145,7 +145,7 @@ proof fn lemma_no_other_gen(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, g
         g == e || keys_of(h, cfg, l, a, p.kind, g) is None,
 {
     if p.kind is OneRtt && g != e {
-        lemma_one_tried(h, cfg, l, a, g, e, q);
+        lemma_one_tried(h, cfg, l, a, at, g, e, q);
         lemma_other_gen(h, cfg, l, a, g, d, key, e, p);
     }
 }
@@ -195,7 +195,7 @@ proof fn lemma_one_taken(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, at: 
         if p.kind is OneRtt {
             lemma_taken_bit(h, cfg, l, a, at, g, a.len(), q);
         }
-        lemma_no_other_gen(h, cfg, l, a, g, d, key, e, p, q);
+        lemma_no_other_gen(h, cfg, l, a, at, g, d, key, e, p, q);
     }
     lemma_opens_or_not(h, cfg, l, a, d, q.kind, g, largest_opened(a, q.kind), key, e % 2 == 1, p);
 }
