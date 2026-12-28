@@ -476,12 +476,9 @@ pub proof fn lemma_est_dur(est: Map<PathId, SpecPathRtt>, q: PathId, mad: u64)
 // NewReno (RFC 9002 §7; D8, D9)
 // =====================================================================================================================
 
-/// A lost record of a current batch not yet declared (D9).
+/// A lost record not yet declared (D9), also of a space discarded since it was detected: it is still the controller's (`rec_step_pump`).
 pub open spec fn lost_pending(v: SpecRecovery) -> bool {
-    exists|i: int|
-        0 <= i < v.backlog.len() && (#[trigger] v.backlog[i]).lost && v.backlog[i].gen == v.space_gen[
-            v.backlog[i].space as int
-        ]
+    exists|i: int| 0 <= i < v.backlog.len() && (#[trigger] v.backlog[i]).lost
 }
 
 /// D9: the window a non-probe packet is gated on: `cwnd`, and nothing while a lost record waits in the backlog. Until it is
@@ -992,6 +989,53 @@ pub open spec fn pump_skip(v: SpecRecovery) -> SpecRecovery {
     SpecRecovery { records_total: (v.records_total - 1) as nat, ..v }
 }
 
+/// A lost record of a space discarded since it was detected: its controller still takes the loss (RFC 9002 B.8 answers the whole
+/// lot when it is declared lost), and its bytes left the flight with the discard (§6.4).
+pub open spec fn pump_late(v: SpecRecovery, r: SpecRecord, now: u64) -> SpecRecovery {
+    SpecRecovery {
+        cc: v.cc.insert(r.path, cc_on_lost(v.cc[r.path], SpecRecord { size: 0, ..r }, now)),
+        ..pump_skip(v)
+    }
+}
+
+/// The front record `r` of batch `b` processed: accounted if its space is live, else its loss answered, else skipped.
+pub open spec fn pump_mid(v: SpecRecovery, b: SpecRecBatch, r: SpecRecord, now: u64) -> SpecRecovery {
+    if b.gen == v.space_gen[b.space as int] {
+        pump_account(v, b, r, now)
+    } else if b.lost {
+        pump_late(v, r, now)
+    } else {
+        pump_skip(v)
+    }
+}
+
+/// A lost batch `b` done is judged for persistent congestion in `v`: its space is live, or (discarded since) no ACK has come for
+/// another space since the batch was declared, so that its floor still holds. A later space's ACK can follow a discard before
+/// the last record is taken, and could name a packet sent between two of the batch's.
+pub open spec fn pc_due(v: SpecRecovery, b: SpecRecBatch) -> bool {
+    b.gen == v.space_gen[b.space as int] || pc_floor(v, if b.space == 0 {
+        PacketKind::Initial
+    } else if b.space == 1 {
+        PacketKind::Handshake
+    } else {
+        PacketKind::OneRtt
+    }) <= b.floor
+}
+
+/// The record the controller takes next: a live space's, or any lost one.
+pub open spec fn controller_takes(v: SpecRecovery) -> Option<(bool, SpecRecord)> {
+    if v.teardown > 0 || v.backlog.len() == 0 {
+        None
+    } else {
+        let b = v.backlog[0];
+        if b.lost || b.gen == v.space_gen[b.space as int] {
+            Some((b.lost, b.records[b.next as int]))
+        } else {
+            None
+        }
+    }
+}
+
 /// The record `pump_step` processes next and reports (acknowledged `false`, lost `true`): the front batch's next one,
 /// if its space was not discarded since.
 pub open spec fn pump_report(v: SpecRecovery) -> Option<(bool, SpecRecord)> {
@@ -1030,10 +1074,10 @@ pub open spec fn pump_account(v: SpecRecovery, b: SpecRecBatch, r: SpecRecord, n
 //= https://www.rfc-editor.org/rfc/rfc9002#section-7.4
 //# Endpoints MUST NOT ignore the loss of packets that were sent after
 //# the earliest acknowledged packet in a given packet number space.
-/// D18: one step of the backlog: a teardown node freed, else the front batch's next record processed (a discarded
-/// space's record only skipped, D11; either leaves `records_total`, R7); a batch done leaves the FIFO, and a lost one
-/// of a live space then applies §7.6's persistent congestion. Every detected record of a live space reaches
-/// `cc_on_lost` or `cc_on_acked`.
+/// D18: one step of the backlog: a teardown node freed, else the front batch's next record processed (`pump_mid`: a
+/// discarded space's acknowledged record is only skipped, D11; either way it leaves `records_total`, R7); a batch done
+/// leaves the FIFO, and a lost one then applies §7.6's persistent congestion (`pc_due`). Every detected record of a live space reaches
+/// `cc_on_lost` or `cc_on_acked`, and every lost one `cc_on_lost`.
 pub open spec fn rec_step_pump(old: SpecRecovery, new: SpecRecovery, mad: u64, now: u64) -> bool {
     if old.teardown > 0 {
         new == SpecRecovery { teardown: (old.teardown - 1) as nat, ..pump_skip(old) }
@@ -1042,15 +1086,10 @@ pub open spec fn rec_step_pump(old: SpecRecovery, new: SpecRecovery, mad: u64, n
     } else {
         let b = old.backlog[0];
         let r = b.records[b.next as int];
-        let live = b.gen == old.space_gen[b.space as int];
-        let mid = if live {
-            pump_account(old, b, r, now)
-        } else {
-            pump_skip(old)
-        };
+        let mid = pump_mid(old, b, r, now);
         if b.next + 1 >= b.records.len() {
             let done = SpecRecovery { backlog: old.backlog.skip(1), ..mid };
-            new == if live && b.lost {
+            new == if b.lost && pc_due(old, b) {
                 pc_apply(done, b.records, b.floor, b.est, mad)
             } else {
                 done

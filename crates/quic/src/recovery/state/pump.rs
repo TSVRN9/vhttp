@@ -385,7 +385,7 @@ impl Recovery {
             bv == bview(old.at(0)),
             r == bv.records[bv.next as int],
             live == (bv.gen == old.space_gen[bv.space as int]),
-            Self::front_common(old, new, if live { pump_account(old.v(), bv, r, now) } else { pump_skip(old.v()) }),
+            Self::front_common(old, new, pump_mid(old.v(), bv, r, now)),
             new.slots@ == s2,
             new.head == old.head,
             new.len == old.len,
@@ -396,7 +396,7 @@ impl Recovery {
             fb2.bases == old.at(0).bases,
             distinct(s2, old.n as nat),
             ({
-                let mid = if live { pump_account(old.v(), bv, r, now) } else { pump_skip(old.v()) };
+                let mid = pump_mid(old.v(), bv, r, now);
                 &&& smap(s2, old.n as nat, f_cc()) == mid.cc
                 &&& smap(s2, old.n as nat, f_rtt()) == mid.rtt
                 &&& forall|k: int| 0 <= k < 3 ==> #[trigger] smap(s2, old.n as nat, f_sb(k)) == mid.space_bytes[k]
@@ -408,7 +408,7 @@ impl Recovery {
             rec_step_pump(old.v(), new.v(), mad, now),
     {
         let o = old.v();
-        let mid = if live { pump_account(o, bv, r, now) } else { pump_skip(o) };
+        let mid = pump_mid(o, bv, r, now);
         let b2 = SpecRecBatch { next: bv.next + 1, ..bv };
         Self::lemma_ring_front(old, new, fb2);
         assert(o.backlog[0] == bv);
@@ -435,13 +435,12 @@ impl Recovery {
         }
         assert forall|j: int| 0 <= j < 3 implies #[trigger] new.lost_n[j] == lost_cnt(
             new.backlog_v(),
-            new.space_gen@,
             j as nat,
         ) by {
-            lemma_lost_front(old.backlog_v(), b2, old.space_gen@, j as nat);
+            lemma_lost_front(old.backlog_v(), b2, j as nat);
             vstd::array::lemma_array_index(new.lost_n, j);
             vstd::array::lemma_array_index(old.lost_n, j);
-            assert(old.lost_n[j] == lost_cnt(old.backlog_v(), old.space_gen@, j as nat));
+            assert(old.lost_n[j] == lost_cnt(old.backlog_v(), j as nat));
         }
         assert forall|j: int| 0 <= j < new.len implies est_ok(#[trigger] new.at(j), new.slots@, new.n as nat) by {
             assert(new.at(j).bases == old.at(j).bases && new.at(j).est@ == old.at(j).est@);
@@ -478,10 +477,10 @@ impl Recovery {
             r == bv.records[bv.next as int],
             bv.next + 1 == bv.records.len(),
             live == (bv.gen == old.space_gen[bv.space as int]),
-            Self::front_common(old, new, if live { pump_account(old.v(), bv, r, now) } else { pump_skip(old.v()) }),
+            Self::front_common(old, new, pump_mid(old.v(), bv, r, now)),
             new.head == (old.head + 1) % (FIFO_CAP as int),
             new.len == old.len - 1,
-            new.lost_n@ == if live && bv.lost {
+            new.lost_n@ == if bv.lost {
                 old.lost_n@.update(bv.space as int, (old.lost_n[bv.space as int] - 1) as u64)
             } else {
                 old.lost_n@
@@ -494,15 +493,15 @@ impl Recovery {
             s2.len() == MAX_PATHS,
             s3.len() == MAX_PATHS,
             ({
-                let mid = if live { pump_account(old.v(), bv, r, now) } else { pump_skip(old.v()) };
+                let mid = pump_mid(old.v(), bv, r, now);
                 &&& smap(s2, old.n as nat, f_cc()) == mid.cc
                 &&& smap(s2, old.n as nat, f_rtt()) == mid.rtt
                 &&& forall|k: int| 0 <= k < 3 ==> #[trigger] smap(s2, old.n as nat, f_sb(k)) == mid.space_bytes[k]
             }),
             forall|m: int| 0 <= m < old.n ==> (#[trigger] s2[m]).id == old.slots@[m].id,
             forall|m: int| 0 <= m < old.n ==> (#[trigger] s2[m]).run@ == slot_fold(s2[m], bv.records, bv.floor),
-            !(live && bv.lost) ==> s3 == s2,
-            (live && bv.lost) ==> forall|m: int| 0 <= m < MAX_PATHS ==> {
+            !(bv.lost && pc_due(old.v(), bv)) ==> s3 == s2,
+            (bv.lost && pc_due(old.v(), bv)) ==> forall|m: int| 0 <= m < MAX_PATHS ==> {
                 let o = s2[m];
                 let x = #[trigger] s3[m];
                 let hit = m < old.n && o.run@.best > base_dur(old.at(0).bases@[m], mad);
@@ -528,7 +527,7 @@ impl Recovery {
             rec_step_pump(old.v(), new.v(), mad, now),
     {
         let o = old.v();
-        let mid = if live { pump_account(o, bv, r, now) } else { pump_skip(o) };
+        let mid = pump_mid(o, bv, r, now);
         let n = old.n as nat;
         let done = SpecRecovery { backlog: o.backlog.skip(1), ..mid };
         let x = new.fifo@[old.head as int];
@@ -537,7 +536,8 @@ impl Recovery {
         assert(o.backlog[0] == bv);
         assert(seq::<SentRecord>(None) =~= Seq::empty());
         lemma_maps_same(new.slots@, s3, n);
-        if live && bv.lost {
+        if bv.lost && pc_due(o, bv) {
+            assert(o.acked_at == mid.acked_at);
             assert(bv.records.take(bv.next + 1int) =~= bv.records);
             assert(Self::bases_by(s2, n, bv.est, old.at(0).bases@)) by {
                 reveal(est_ok);
@@ -546,7 +546,7 @@ impl Recovery {
             Self::lemma_pc_maps(s2, s3, n, done, bv.records, bv.floor, bv.est, old.at(0).bases@, mad);
         }
         let v = new.v();
-        let want = if live && bv.lost { pc_apply(done, bv.records, bv.floor, bv.est, mad) } else { done };
+        let want = if bv.lost && pc_due(o, bv) { pc_apply(done, bv.records, bv.floor, bv.est, mad) } else { done };
         assert(v.space_bytes =~= want.space_bytes);
         assert(v.probes_owed =~= want.probes_owed);
         assert(v.cc == want.cc);
@@ -559,7 +559,7 @@ impl Recovery {
             assert forall|a: int, c: int| 0 <= a < c < n implies (#[trigger] new.slots@[a]).id != (
             #[trigger] new.slots@[c]).id by {
                 assert(same_proj(new.slots@[a], s3[a]) && same_proj(new.slots@[c], s3[c]));
-                if live && bv.lost {
+                if bv.lost && pc_due(o, bv) {
                     assert(s3[a].id == s2[a].id && s3[c].id == s2[c].id);
                 }
             }
@@ -572,13 +572,12 @@ impl Recovery {
         }
         assert forall|j: int| 0 <= j < 3 implies #[trigger] new.lost_n[j] == lost_cnt(
             new.backlog_v(),
-            new.space_gen@,
             j as nat,
         ) by {
-            lemma_lost_front(old.backlog_v(), bv, old.space_gen@, j as nat);
+            lemma_lost_front(old.backlog_v(), bv, j as nat);
             vstd::array::lemma_array_index(new.lost_n, j);
             vstd::array::lemma_array_index(old.lost_n, j);
-            assert(old.lost_n[j] == lost_cnt(old.backlog_v(), old.space_gen@, j as nat));
+            assert(old.lost_n[j] == lost_cnt(old.backlog_v(), j as nat));
         }
         if new.len > 0 {
             assert(new.at(0) == old.at(1));
@@ -636,18 +635,14 @@ impl Recovery {
             Self::lemma_popped(fb, t2, _key, rec);
         }
         let live = gen == self.space_gen[i];
-        if live {
-            proof {
+        proof {
+            if live {
                 lemma_front_live(o);
-            }
-            self.account(i, &rec, lost, now, Ghost(o), Ghost(bv), Ghost(r), Tracked(b));
-        } else {
-            proof {
+            } else {
                 lemma_front_stale(o);
             }
-            // R7: the stale record leaves `records_total`.
-            self.records_total = self.records_total - 1;
         }
+        self.take_record(i, &rec, lost, live, now, Ghost(o), Ghost(bv), Ghost(r), Tracked(b));
         let ghost s1 = self.slots@;
         fold_all(
             &mut self.slots,
@@ -672,12 +667,12 @@ impl Recovery {
             }
             self.head = (h + 1) % FIFO_CAP;
             self.len = self.len - 1;
-            if live && lost {
+            if lost {
                 proof {
-                    lemma_lost_front(old(self).backlog_v(), bv, old(self).space_gen@, i as nat);
+                    lemma_lost_front(old(self).backlog_v(), bv, i as nat);
                 }
                 self.lost_n[i] = self.lost_n[i] - 1;
-                pc_all(&mut self.slots, self.n, &bases, mad, Tracked(b));
+                judge(&mut self.slots, self.n, &bases, mad, &self.acked_at, i, live, floor, Ghost(o), Ghost(bv), Tracked(b));
             }
             let ghost s3 = self.slots@;
             reset_runs(&mut self.slots, self.n, Tracked(b));
@@ -803,6 +798,187 @@ impl Recovery {
     {
         assert(seq(fb.tree)[0] == (key, rec));
         assert(rec_matches(seq(fb.tree)[0].1, fb.recs@[fb.next@ + 0int]));
+    }
+
+    /// D8, D11: record `r` of the front batch `bv` processed (`pump_mid`): accounted, its loss answered, or skipped.
+    pub(in crate::recovery::state) fn take_record(
+        &mut self,
+        i: usize,
+        rec: &SentRecord,
+        lost: bool,
+        live: bool,
+        now: u64,
+        Ghost(v): Ghost<SpecRecovery>,
+        Ghost(bv): Ghost<SpecRecBatch>,
+        Ghost(r): Ghost<SpecRecord>,
+        Tracked(b): Tracked<&mut Budget>,
+    )
+        requires
+            old(self).n <= MAX_PATHS,
+            distinct(old(self).slots@, old(self).n as nat),
+            i < 3,
+            bv.space == i,
+            bv.lost == lost,
+            live == (bv.gen == v.space_gen[i as int]),
+            rec_matches(*rec, r),
+            v.cc == smap(old(self).slots@, old(self).n as nat, f_cc()),
+            v.rtt == smap(old(self).slots@, old(self).n as nat, f_rtt()),
+            v.space_bytes == Seq::new(3, |k: int| smap(old(self).slots@, old(self).n as nat, f_sb(k))),
+            v.space_count == old(self).space_count@.map_values(|x: u64| x as nat),
+            v.records_total == old(self).records_total as nat,
+            v.cc.contains_key(r.path),
+            live ==> v.space_count[i as int] >= 1,
+            v.records_total >= 1,
+            old(b).n() >= MAX_PATHS,
+        ensures
+            ({
+                let w = pump_mid(v, bv, r, now);
+                &&& smap(final(self).slots@, final(self).n as nat, f_cc()) == w.cc
+                &&& smap(final(self).slots@, final(self).n as nat, f_rtt()) == w.rtt
+                &&& forall|k: int|
+                    0 <= k < 3 ==> #[trigger] smap(final(self).slots@, final(self).n as nat, f_sb(k)) == w.space_bytes[k]
+                &&& final(self).space_count@.map_values(|x: u64| x as nat) == w.space_count
+                &&& final(self).records_total as nat == w.records_total
+            }),
+            !live && !lost ==> final(self).slots@ == old(self).slots@,
+            distinct(final(self).slots@, final(self).n as nat),
+            forall|m: int|
+                0 <= m < MAX_PATHS ==> {
+                    let x = #[trigger] final(self).slots@[m];
+                    let o = old(self).slots@[m];
+                    &&& x.id == o.id
+                    &&& x.run == o.run
+                    &&& x.rtt == o.rtt
+                    &&& x.cc@.epoch == o.cc@.epoch
+                },
+            final(self).n == old(self).n,
+            final(self).pto_count == old(self).pto_count,
+            final(self).loss_time == old(self).loss_time,
+            final(self).last_sent == old(self).last_sent,
+            final(self).probes_owed == old(self).probes_owed,
+            final(self).probe_first == old(self).probe_first,
+            final(self).burst_sent == old(self).burst_sent,
+            final(self).ack_only_last == old(self).ack_only_last,
+            final(self).mark_next == old(self).mark_next,
+            final(self).acked_at == old(self).acked_at,
+            final(self).space_gen == old(self).space_gen,
+            final(self).lost_n == old(self).lost_n,
+            final(self).fifo == old(self).fifo,
+            final(self).head == old(self).head,
+            final(self).len == old(self).len,
+            final(self).td0 == old(self).td0,
+            final(self).td1 == old(self).td1,
+            final(self).td2 == old(self).td2,
+            old(b).n() - final(b).n() <= MAX_PATHS,
+            final(b).asked() <= old(b).asked(),
+    {
+        if live {
+            self.account(i, rec, lost, now, Ghost(v), Ghost(bv), Ghost(r), Tracked(b));
+        } else {
+            if lost {
+                self.answer_late(rec, now, Ghost(v), Ghost(r), Tracked(b));
+            }
+            // R7: the stale record leaves `records_total`.
+            self.records_total = self.records_total - 1;
+            proof {
+                assert(!lost ==> v.space_bytes =~= Seq::new(3, |k: int| smap(self.slots@, self.n as nat, f_sb(k))));
+            }
+        }
+    }
+
+    /// A lost record `r` of a discarded space answered on its path's slot (`pump_late`): the slot maps become its.
+    pub(in crate::recovery::state) fn answer_late(
+        &mut self,
+        rec: &SentRecord,
+        now: u64,
+        Ghost(v): Ghost<SpecRecovery>,
+        Ghost(r): Ghost<SpecRecord>,
+        Tracked(b): Tracked<&mut Budget>,
+    )
+        requires
+            old(self).n <= MAX_PATHS,
+            distinct(old(self).slots@, old(self).n as nat),
+            rec_matches(*rec, r),
+            v.cc == smap(old(self).slots@, old(self).n as nat, f_cc()),
+            v.rtt == smap(old(self).slots@, old(self).n as nat, f_rtt()),
+            v.space_bytes == Seq::new(3, |k: int| smap(old(self).slots@, old(self).n as nat, f_sb(k))),
+            v.cc.contains_key(r.path),
+            old(b).n() >= MAX_PATHS,
+        ensures
+            ({
+                let w = pump_late(v, r, now);
+                &&& smap(final(self).slots@, final(self).n as nat, f_cc()) == w.cc
+                &&& smap(final(self).slots@, final(self).n as nat, f_rtt()) == w.rtt
+                &&& forall|k: int|
+                    0 <= k < 3 ==> #[trigger] smap(final(self).slots@, final(self).n as nat, f_sb(k)) == w.space_bytes[k]
+            }),
+            distinct(final(self).slots@, final(self).n as nat),
+            forall|m: int|
+                0 <= m < MAX_PATHS ==> {
+                    let x = #[trigger] final(self).slots@[m];
+                    let o = old(self).slots@[m];
+                    &&& x.id == o.id
+                    &&& x.run == o.run
+                    &&& x.rtt == o.rtt
+                    &&& x.cc@.epoch == o.cc@.epoch
+                },
+            final(self).n == old(self).n,
+            final(self).pto_count == old(self).pto_count,
+            final(self).loss_time == old(self).loss_time,
+            final(self).last_sent == old(self).last_sent,
+            final(self).probes_owed == old(self).probes_owed,
+            final(self).probe_first == old(self).probe_first,
+            final(self).burst_sent == old(self).burst_sent,
+            final(self).ack_only_last == old(self).ack_only_last,
+            final(self).mark_next == old(self).mark_next,
+            final(self).acked_at == old(self).acked_at,
+            final(self).space_gen == old(self).space_gen,
+            final(self).space_count == old(self).space_count,
+            final(self).records_total == old(self).records_total,
+            final(self).lost_n == old(self).lost_n,
+            final(self).fifo == old(self).fifo,
+            final(self).head == old(self).head,
+            final(self).len == old(self).len,
+            final(self).td0 == old(self).td0,
+            final(self).td1 == old(self).td1,
+            final(self).td2 == old(self).td2,
+            old(b).n() - final(b).n() <= MAX_PATHS,
+            final(b).asked() <= old(b).asked(),
+    {
+        let ghost os0 = self.slots@;
+        let ghost n = self.n as nat;
+        proof {
+            lemma_smap_dom(os0, n, f_cc(), r.path);
+        }
+        let j = find_slot(&self.slots, self.n, rec.path, Tracked(b));
+        proof {
+            lemma_smap_get(os0, n, f_cc(), j as int);
+        }
+        let mut x = self.slots[j];
+        // no bytes: they left the flight with the discard
+        x.cc.on_lost(0, rec.time, rec.epoch, rec.path_datagram, now, Ghost(SpecRecord { size: 0, ..r }));
+        self.slots[j] = x;
+        proof {
+            let w = pump_late(v, r, now);
+            assert(self.slots@ == os0.update(j as int, x));
+            lemma_smap_update(os0, n, f_cc(), j as int, x);
+            lemma_smap_update(os0, n, f_rtt(), j as int, x);
+            assert(smap(self.slots@, n, f_cc()) =~= w.cc);
+            lemma_smap_get(os0, n, f_rtt(), j as int);
+            assert(smap(os0, n, f_rtt()).insert(x.id, x.rtt@) =~= smap(os0, n, f_rtt()));
+            assert forall|k: int| 0 <= k < 3 implies #[trigger] smap(self.slots@, n, f_sb(k)) == w.space_bytes[k] by {
+                assert forall|m: int| 0 <= m < n implies (#[trigger] self.slots@[m]).id == os0[m].id && f_sb(k)(self.slots@[m])
+                    == f_sb(k)(os0[m]) by {}
+                lemma_smap_congr(self.slots@, os0, n, f_sb(k), f_sb(k));
+                assert(v.space_bytes[k] == smap(os0, n, f_sb(k)));
+            }
+            assert(distinct(self.slots@, n)) by {
+                assert forall|a: int, c: int| 0 <= a < c < n implies (#[trigger] self.slots@[a]).id != (
+                #[trigger] self.slots@[c]).id by {
+                    assert(self.slots@[a].id == os0[a].id && self.slots@[c].id == os0[c].id);
+                }
+            }
+        }
     }
 
     /// D8, D11: record `r` of the front batch `bv` (of a live space) accounted on its path's slot and its space's
@@ -956,9 +1132,9 @@ impl Recovery {
             bv == bview(old.at(0)),
             r == bv.records[bv.next as int],
             live == (bv.gen == old.space_gen[bv.space as int]),
-            !live ==> s1 == old.slots@,
-            live ==> ({
-                let w = pump_account(old.v(), bv, r, now);
+            !live && !bv.lost ==> s1 == old.slots@,
+            live || bv.lost ==> ({
+                let w = pump_mid(old.v(), bv, r, now);
                 &&& smap(s1, old.n as nat, f_cc()) == w.cc
                 &&& smap(s1, old.n as nat, f_rtt()) == w.rtt
                 &&& forall|k: int| 0 <= k < 3 ==> #[trigger] smap(s1, old.n as nat, f_sb(k)) == w.space_bytes[k]
@@ -984,7 +1160,7 @@ impl Recovery {
             s2.len() == MAX_PATHS,
         ensures
             ({
-                let mid = if live { pump_account(old.v(), bv, r, now) } else { pump_skip(old.v()) };
+                let mid = pump_mid(old.v(), bv, r, now);
                 &&& smap(s2, old.n as nat, f_cc()) == mid.cc
                 &&& smap(s2, old.n as nat, f_rtt()) == mid.rtt
                 &&& forall|k: int| 0 <= k < 3 ==> #[trigger] smap(s2, old.n as nat, f_sb(k)) == mid.space_bytes[k]
@@ -995,7 +1171,7 @@ impl Recovery {
     {
         let n = old.n as nat;
         lemma_maps_same(s2, s1, n);
-        if !live {
+        if !live && !bv.lost {
             assert(old.v().space_bytes =~= Seq::new(3, |k: int| smap(s1, n, f_sb(k))));
         }
         assert(distinct(s2, n)) by {
@@ -1042,6 +1218,69 @@ impl Recovery {
             assert(seq(t2)[j] == seq(fb.tree)[j + 1]);
             assert(rec_matches(seq(fb.tree)[j + 1].1, fb.recs@[fb.next@ + (j + 1)]));
         }
+    }
+}
+
+/// A lost batch done: §7.6.2's response where it is judged (`pc_due`): a discarded space's only while its floor holds.
+fn judge(
+    slots: &mut [PathSlot; MAX_PATHS],
+    n: usize,
+    bases: &[u64; MAX_PATHS],
+    mad: u64,
+    acked_at: &[u64; 3],
+    i: usize,
+    live: bool,
+    floor: u64,
+    Ghost(v): Ghost<SpecRecovery>,
+    Ghost(bv): Ghost<SpecRecBatch>,
+    Tracked(b): Tracked<&mut Budget>,
+)
+    requires
+        n <= MAX_PATHS,
+        i < 3,
+        bv.space == i,
+        bv.floor == floor,
+        live == (bv.gen == v.space_gen[i as int]),
+        v.acked_at == acked_at@,
+        old(b).n() >= MAX_PATHS,
+    ensures
+        !pc_due(v, bv) ==> final(slots)@ == old(slots)@,
+        pc_due(v, bv) ==> forall|m: int| 0 <= m < MAX_PATHS ==> {
+            let o = old(slots)@[m];
+            let x = #[trigger] final(slots)@[m];
+            let hit = m < n && o.run@.best > base_dur(bases@[m], mad);
+            &&& x.id == o.id
+            &&& x.run == o.run
+            &&& x.bytes@ == o.bytes@
+            &&& x.touched@ == o.touched@
+            &&& x.cc@ == if hit {
+                SpecPathCc { cwnd: MIN_CWND, recovery_start: None, ca_acked: 0, ..o.cc@ }
+            } else {
+                o.cc@
+            }
+            &&& x.rtt@ == if hit {
+                SpecPathRtt { min: o.rtt@.latest, ..o.rtt@ }
+            } else {
+                o.rtt@
+            }
+        },
+        old(b).n() - final(b).n() <= MAX_PATHS,
+        final(b).asked() <= old(b).asked(),
+{
+    let (x, y) = if i == 0 {
+        (acked_at[1], acked_at[2])
+    } else if i == 1 {
+        (acked_at[0], acked_at[2])
+    } else {
+        (acked_at[0], acked_at[1])
+    };
+    let since = if x > y {
+        x
+    } else {
+        y
+    };
+    if live || since <= floor {
+        pc_all(slots, n, bases, mad, Tracked(b));
     }
 }
 

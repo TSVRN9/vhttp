@@ -989,14 +989,10 @@ pub proof fn lemma_pres_pump(old: SpecRecovery, new: SpecRecovery, mad: u64, now
     } else {
         old.backlog.update(0, b2)
     };
-    let mid = if live {
-        pump_account(old, b, b.records[b.next as int], now)
-    } else {
-        pump_skip(old)
-    };
+    let mid = pump_mid(old, b, b.records[b.next as int], now);
     let done = SpecRecovery { backlog: nb, ..mid };
     lemma_pump_done(old, b2, nb, mid, done, now);
-    if b.next + 1 >= b.records.len() && live && b.lost {
+    if b.next + 1 >= b.records.len() && b.lost && pc_due(old, b) {
         lemma_pres_pc(done, b.records, b.floor, b.est, mad);
     }
 }
@@ -1028,11 +1024,7 @@ pub open spec fn pump_shape(old: SpecRecovery, b2: SpecRecBatch, nb: Seq<SpecRec
     } else {
         old.backlog.update(0, b2)
     }
-    &&& mid == if old.backlog[0].gen == old.space_gen[old.backlog[0].space as int] {
-        pump_account(old, old.backlog[0], old.backlog[0].records[old.backlog[0].next as int], now)
-    } else {
-        pump_skip(old)
-    }
+    &&& mid == pump_mid(old, old.backlog[0], old.backlog[0].records[old.backlog[0].next as int], now)
     &&& done == (SpecRecovery { backlog: nb, ..mid })
 }
 
@@ -1161,6 +1153,9 @@ proof fn lemma_pump_sb(old: SpecRecovery, b2: SpecRecBatch, nb: Seq<SpecRecBatch
     assert(sp(ki) == i);
     assert(old.cc.contains_key(r.path) && r.size <= MAX_DATAGRAM);
     assert(done.cc.dom() =~= old.cc.dom());
+    if !live && b.lost {
+        lemma_cc_step(old.cc[r.path], SpecRecord { size: 0, ..r }, true, now);
+    }
     if !live {
         // R7: the stale record is held, so counted.
         lemma_pump_sums(old, b2, nb, 0, 0);
@@ -1221,23 +1216,37 @@ proof fn lemma_pump_acct_batches(old: SpecRecovery, b2: SpecRecBatch, nb: Seq<Sp
     }
 }
 
-/// The step keeps `rec_acct`.
-#[verifier::spinoff_prover]
-proof fn lemma_pump_acct(old: SpecRecovery, b2: SpecRecBatch, nb: Seq<SpecRecBatch>, mid: SpecRecovery, done: SpecRecovery, now: u64)
+/// The live sums after the step: the front record leaves its space's, when that is live.
+proof fn lemma_pump_live_sums(old: SpecRecovery, b2: SpecRecBatch, nb: Seq<SpecRecBatch>, mid: SpecRecovery, done: SpecRecovery, now: u64)
     requires
         rec_inv(old),
-        rec_acct(old),
-        old.teardown == 0,
         pump_shape(old, b2, nb, mid, done, now),
+        done.space_gen == old.space_gen,
     ensures
-        rec_acct(done),
+        ({
+            let b = old.backlog[0];
+            let r = b.records[b.next as int];
+            let i = b.space as int;
+            let live = b.gen == old.space_gen[i];
+            &&& forall|k: PacketKind| #[trigger] bl_count(done, k) == bl_count(old, k) - (if live && sp(k) == i {
+                1int
+            } else {
+                0
+            })
+            &&& forall|k: PacketKind, q: PathId| #[trigger] bl_bytes(done, k, q) == bl_bytes(old, k, q) - (if live && sp(k) == i
+                && r.path == q {
+                r.size as int
+            } else {
+                0
+            })
+        }),
 {
+    hide(pump_mid);
     let b = old.backlog[0];
     let r = b.records[b.next as int];
     let i = b.space as int;
     let live = b.gen == old.space_gen[i];
-    lemma_pump_sb(old, b2, nb, mid, done, now);
-    lemma_pump_sums(old, b2, nb, 0, 0);
+    assert(done.backlog == nb);
     assert forall|k: PacketKind| #[trigger] bl_count(done, k) == bl_count(old, k) - (if live && sp(k) == i {
         1int
     } else {
@@ -1255,6 +1264,43 @@ proof fn lemma_pump_acct(old: SpecRecovery, b2: SpecRecBatch, nb: Seq<SpecRecBat
         lemma_pump_sums(old, b2, nb, sp(k) as nat, q);
         assert(bl_live(b, old.space_gen, sp(k) as nat) == (live && sp(k) == i));
     }
+}
+
+/// The live backlog stays within each space's counts and bytes: the record left both or neither.
+proof fn lemma_pump_within(old: SpecRecovery, done: SpecRecovery, live: bool, i: int, r: SpecRecord)
+    requires
+        rec_acct(old),
+        0 <= i < 3,
+        r.size <= MAX_DATAGRAM,
+        live ==> sb(old, i, r.path) >= r.size && old.space_count[i] >= 1,
+        old.space_count.len() == 3,
+        done.space_count == if live {
+            old.space_count.update(i, (old.space_count[i] - 1) as nat)
+        } else {
+            old.space_count
+        },
+        forall|j: int, q: PathId| #[trigger] sb(done, j, q) == if live && j == i && q == r.path {
+            sb(old, j, q) - r.size
+        } else {
+            sb(old, j, q) as int
+        },
+        forall|k: PacketKind| #[trigger] bl_count(done, k) == bl_count(old, k) - (if live && sp(k) == i {
+            1int
+        } else {
+            0
+        }),
+        forall|k: PacketKind, q: PathId| #[trigger] bl_bytes(done, k, q) == bl_bytes(old, k, q) - (if live && sp(k) == i && r.path
+            == q {
+            r.size as int
+        } else {
+            0
+        }),
+    ensures
+        forall|k: PacketKind, q: PathId|
+            sb(done, sp(k), q) - #[trigger] bl_bytes(done, k, q) <= MAX_DATAGRAM * (done.space_count[sp(k)] - bl_count(done, k)),
+        forall|k: PacketKind, q: PathId| #[trigger] bl_bytes(done, k, q) <= sb(done, sp(k), q),
+        forall|k: PacketKind| #[trigger] bl_count(done, k) <= done.space_count[sp(k)],
+{
     assert forall|k: PacketKind, q: PathId|
         sb(done, sp(k), q) - #[trigger] bl_bytes(done, k, q) <= MAX_DATAGRAM * (done.space_count[sp(k)] - bl_count(
             done,
@@ -1268,6 +1314,28 @@ proof fn lemma_pump_acct(old: SpecRecovery, b2: SpecRecBatch, nb: Seq<SpecRecBat
     assert forall|k: PacketKind| #[trigger] bl_count(done, k) <= done.space_count[sp(k)] by {
         assert(bl_count(old, k) <= old.space_count[sp(k)]);
     }
+}
+
+/// The step keeps `rec_acct`.
+#[verifier::spinoff_prover]
+proof fn lemma_pump_acct(old: SpecRecovery, b2: SpecRecBatch, nb: Seq<SpecRecBatch>, mid: SpecRecovery, done: SpecRecovery, now: u64)
+    requires
+        rec_inv(old),
+        rec_acct(old),
+        old.teardown == 0,
+        pump_shape(old, b2, nb, mid, done, now),
+    ensures
+        rec_acct(done),
+{
+    hide(pump_mid);
+    let b = old.backlog[0];
+    let r = b.records[b.next as int];
+    let i = b.space as int;
+    let live = b.gen == old.space_gen[i];
+    lemma_pump_sb(old, b2, nb, mid, done, now);
+    lemma_pump_sums(old, b2, nb, 0, 0);
+    lemma_pump_live_sums(old, b2, nb, mid, done, now);
+    lemma_pump_within(old, done, live, i, r);
     assert forall|j: int, q: PathId| 0 <= j < 3 && !done.cc.contains_key(q) implies #[trigger] sb(done, j, q) == 0 by {
         assert(sb(old, j, q) == 0);
     }
@@ -1338,11 +1406,7 @@ proof fn lemma_pump_done(
         } else {
             old.backlog.update(0, b2)
         },
-        mid == if old.backlog[0].gen == old.space_gen[old.backlog[0].space as int] {
-            pump_account(old, old.backlog[0], old.backlog[0].records[old.backlog[0].next as int], now)
-        } else {
-            pump_skip(old)
-        },
+        mid == pump_mid(old, old.backlog[0], old.backlog[0].records[old.backlog[0].next as int], now),
         done == (SpecRecovery { backlog: nb, ..mid }),
     ensures
         rec_inv(done),

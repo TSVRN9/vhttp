@@ -54,7 +54,7 @@ pub proof fn lemma_cwnd_step(r: LdRun, i: int, z: PathId)
         ({
             let (s, act, t) = (r.at(i), r.steps[i].act, r.at(i + 1));
             let (p, c, d) = (takes(s, act), s.v.cc[z], t.v.cc[z]);
-            if p.len() > 0 && live(s.v, p[0]) {
+            if p.len() > 0 && (p[0].lost || live(s.v, p[0])) {
                 let e = if p[0].lost { cc_on_lost(c, p[0].r, s.clock) } else { cc_on_acked(c, p[0].r) };
                 &&& act is Pump && p[0].r.path == z
                 &&& same_window(d, if declares(s, act, t.v, z) { window_reset(e) } else { e })
@@ -100,7 +100,7 @@ proof fn lemma_cwnd_pump(s: LdState, mad: u64, t: LdState, z: PathId)
         ({
             let act = LdAct::Pump { mad, now: s.clock };
             let (p, c, d) = (takes(s, act), s.v.cc[z], t.v.cc[z]);
-            if p.len() > 0 && live(s.v, p[0]) {
+            if p.len() > 0 && (p[0].lost || live(s.v, p[0])) {
                 let e = if p[0].lost { cc_on_lost(c, p[0].r, s.clock) } else { cc_on_acked(c, p[0].r) };
                 p[0].r.path == z && same_window(d, if declares(s, act, t.v, z) { window_reset(e) } else { e })
             } else {
@@ -116,8 +116,8 @@ proof fn lemma_cwnd_pump(s: LdState, mad: u64, t: LdState, z: PathId)
         assert(v.cc.contains_key(r.path));
         assert(v.cc.dom().contains(r.path));
         assert(r.path == z);
-        if x.gen == v.space_gen[x.space as int] && x.next + 1 >= x.records.len() && x.lost {
-            let done = SpecRecovery { backlog: v.backlog.skip(1), ..pump_account(v, x, r, s.clock) };
+        if x.lost && pc_due(v, x) && x.next + 1 >= x.records.len() {
+            let done = SpecRecovery { backlog: v.backlog.skip(1), ..pump_mid(v, x, r, s.clock) };
             assert(t.v == pc_apply(done, x.records, x.floor, x.est, mad));
             assert(done.cc.contains_key(z) && done.rtt == v.rtt);
             super::ld_rtt::lemma_declared_same(x.records, z, done.cc[z], t.v.cc[z], pc_rtt(done.rtt[z], x.floor), pc_rtt(t.v.rtt[z], x.floor), est_dur(x.est, z, mad));

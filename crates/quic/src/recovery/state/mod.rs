@@ -160,7 +160,7 @@ pub struct Recovery {
     space_count: [u64; 3],
     space_gen: [u32; 3],
     records_total: u64,
-    /// D9: per space, its live lost batches in the backlog (`lost_pending` in O(1)).
+    /// D9: per space, its lost batches in the backlog (`lost_pending` in O(1)).
     lost_n: [u64; 3],
     fifo: CapVec<Batch>,
     head: usize,
@@ -241,7 +241,7 @@ impl Recovery {
         &&& self.space_gen[2] == 0 ==> self.td2 is None
         &&& forall|i: int| 0 <= i < self.n ==> (#[trigger] self.slots@[i]).run@ == slot_fold(self.slots@[i], self.prefix(), self.front_floor())
         &&& forall|j: int| 0 <= j < self.len ==> est_ok(#[trigger] self.at(j), self.slots@, self.n as nat)
-        &&& forall|i: int| 0 <= i < 3 ==> #[trigger] self.lost_n[i] == lost_cnt(self.backlog_v(), self.space_gen@, i as nat)
+        &&& forall|i: int| 0 <= i < 3 ==> #[trigger] self.lost_n[i] == lost_cnt(self.backlog_v(), i as nat)
     }
 
     pub closed spec fn wf_r(&self) -> bool {

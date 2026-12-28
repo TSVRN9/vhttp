@@ -198,13 +198,9 @@ pub proof fn lemma_pump_epochs(v: SpecRecovery, w: SpecRecovery, mad: u64, now: 
         let b = v.backlog[0];
         let r = b.records[b.next as int];
         let live = b.gen == v.space_gen[b.space as int];
-        let mid = if live {
-            pump_account(v, b, r, now)
-        } else {
-            pump_skip(v)
-        };
+        let mid = pump_mid(v, b, r, now);
         assert(w.cc.dom() == mid.cc.dom());
-        if live {
+        if live || b.lost {
             assert(mid.cc.dom() == v.cc.dom().insert(r.path));
             assert(v.cc.dom().contains(r.path));
         }
@@ -212,7 +208,7 @@ pub proof fn lemma_pump_epochs(v: SpecRecovery, w: SpecRecovery, mad: u64, now: 
         if b.next + 1 >= b.records.len() {
             let done = SpecRecovery { backlog: v.backlog.skip(1), ..mid };
             assert(epochs_kept(v, done));
-            if live && b.lost {
+            if b.lost && pc_due(v, b) {
                 assert(epochs_kept(done, pc_apply(done, b.records, b.floor, b.est, mad)));
             }
         }
@@ -941,8 +937,8 @@ proof fn lemma_pump_dom(v: SpecRecovery, w: SpecRecovery, mad: u64, now: u64)
         let r = b.records[b.next as int];
         assert(v.cc.contains_key(r.path));
         let live = b.gen == v.space_gen[b.space as int];
-        if live {
-            let mid = pump_account(v, b, r, now);
+        if live || b.lost {
+            let mid = pump_mid(v, b, r, now);
             assert(mid.cc.dom() =~= v.cc.dom());
         }
     }

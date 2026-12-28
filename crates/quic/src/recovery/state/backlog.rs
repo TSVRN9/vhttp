@@ -129,7 +129,7 @@ impl Recovery {
         self.len = self.len + 1;
         if lost {
             proof {
-                lemma_lost_le(old(self).backlog_v(), old(self).space_gen@, i as nat);
+                lemma_lost_le(old(self).backlog_v(), i as nat);
             }
             self.lost_n[i] = self.lost_n[i] + 1;
         }
@@ -235,14 +235,13 @@ impl Recovery {
         ) by {}
         assert forall|j: int| 0 <= j < 3 implies #[trigger] new.lost_n[j] == lost_cnt(
             new.backlog_v(),
-            new.space_gen@,
             j as nat,
         ) by {
-            lemma_lost_push(old.backlog_v(), sx, old.space_gen@, j as nat);
+            lemma_lost_push(old.backlog_v(), sx, j as nat);
             vstd::array::lemma_array_index(new.lost_n, j);
             vstd::array::lemma_array_index(old.lost_n, j);
-            assert(old.lost_n[j] == lost_cnt(old.backlog_v(), old.space_gen@, j as nat));
-            lemma_lost_le(old.backlog_v(), old.space_gen@, j as nat);
+            assert(old.lost_n[j] == lost_cnt(old.backlog_v(), j as nat));
+            lemma_lost_le(old.backlog_v(), j as nat);
             assert(new.backlog_v() == old.backlog_v().push(sx));
             if lost && j == sp(k) {
                 assert(new.lost_n@[j] == old.lost_n@[j] + 1);
@@ -415,7 +414,6 @@ impl Recovery {
         // R7: `records_total` keeps the space's records until `pump_step` frees them.
         self.space_count[i] = 0;
         self.space_gen[i] = self.space_gen[i] + 1;
-        self.lost_n[i] = 0;
         self.loss_time[i] = None;
         self.last_sent[i] = 0;
         self.probes_owed[i] = 0;
@@ -545,7 +543,7 @@ impl Recovery {
             new.space_count@ == old.space_count@.update(sp(k), 0),
             new.space_gen@ == old.space_gen@.update(sp(k), (old.space_gen[sp(k)] + 1) as u32),
             new.records_total == old.records_total,
-            new.lost_n@ == old.lost_n@.update(sp(k), 0),
+            new.lost_n@ == old.lost_n@,
             new.fifo == old.fifo,
             new.head == old.head,
             new.len == old.len,
@@ -582,18 +580,10 @@ impl Recovery {
         assert forall|j: int| 1 <= j < new.len implies (#[trigger] new.at(j)).next@ == 0 by {
             assert(new.at(j) == old.at(j));
         }
-        assert forall|j: int| 0 <= j < 3 implies #[trigger] new.lost_n[j] == lost_cnt(
-            new.backlog_v(),
-            new.space_gen@,
-            j as nat,
-        ) by {
-            assert forall|jj: int| 0 <= jj < o.backlog.len() implies (#[trigger] o.backlog[jj]).space < o.space_gen.len()
-                && o.backlog[jj].gen <= o.space_gen[o.backlog[jj].space as int] by {
-                let bb = o.backlog[jj];
-            }
-            lemma_lost_discard(old.backlog_v(), old.space_gen@, i, j as nat);
+        assert forall|j: int| 0 <= j < 3 implies #[trigger] new.lost_n[j] == lost_cnt(new.backlog_v(), j as nat) by {
             vstd::array::lemma_array_index(new.lost_n, j);
             vstd::array::lemma_array_index(old.lost_n, j);
+            assert(old.lost_n[j] == lost_cnt(old.backlog_v(), j as nat));
         }
         assert forall|j: int| 0 <= j < new.len implies est_ok(#[trigger] new.at(j), new.slots@, new.n as nat) by {
             assert(new.at(j) == old.at(j));
