@@ -1,11 +1,13 @@
 //! The statement counts for a life every datagram from an address that names it (`master::bytes_from`); the server
 //! counts those it gave the life's connection (`recv_by`, and `amps_low::slot_low` from path 0). From the address the
 //! life began at, the first are among the second: a datagram that names a life goes to its connection (`reaches.rs`),
-//! which has a path for that address, so it is delivered.
+//! which has a path for that address, so it is delivered. With `amps_low`, what the statement counts from that address is
+//! no more than what path 0 counts (`lemma_from_counted`).
 #![allow(unused_imports)]
 use vstd::prelude::*;
 
 use crate::amps::{acts_as, recv_by};
+use crate::amps_low::{counting, home_recv, lows_told, slot_low};
 use crate::birthplace::*;
 use crate::came::*;
 use crate::exact::*;
@@ -22,6 +24,7 @@ use crate::wrote::*;
 #[cfg(verus_keep_ghost)]
 use quic::api_spec::conn_api::route_spec;
 use quic::route::{ConnId, SpecRoute};
+use quictls::api_spec::qs_view::SpecQuicServer;
 #[cfg(verus_keep_ghost)]
 use quic::datagram::PathId;
 #[cfg(verus_keep_ghost)]
@@ -376,4 +379,173 @@ pub proof fn lemma_named_counted(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServe
     }
 }
 
+/// The life a slot leads began where the slot's path 0 is.
+#[verifier::spinoff_prover]
+proof fn lemma_slot_home(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ls: Seq<Life>, k: int, c: ConnId)
+    requires
+        server_ok_run(h, cfg, run, units),
+        run_ok(h, cfg, run, units),
+        lives_are(run, units, ls),
+        0 <= k <= units.len(),
+        led_of(run, units, k).0.who.contains_key(c),
+    ensures
+        ({
+            let j = led_of(run, units, k).0.who[c];
+            &&& 0 <= j < ls.len()
+            &&& born(ls[j]) < run[k].hist.len()
+            &&& h[born(ls[j])] is Recv
+            &&& run[k].slots[c].addrs[0] == ev_peer(h[born(ls[j])])
+        }),
+{
+    hide(server_ok_run);
+    hide(run_ok);
+    let (s, w) = (run[k], led_of(run, units, k).0);
+    let j = w.who[c];
+    lemma_led_heard(h, cfg, run, units, k);
+    crate::named::lemma_later(h, cfg, run, units, k, units.len() as int);
+    reveal(lives_are);
+    assert(0 <= j < w.ls.len());
+    assert(life_grows(w.ls[j], ls[j]) && j < ls.len()) by {
+        reveal(crate::named::later);
+    }
+    assert(life_told(s.hist, s.cfg, w.ls[j])) by {
+        reveal(heard_ok);
+    }
+    crate::once::lemma_born_of(s.hist, s.cfg, w.ls[j]);
+    assert(born(w.ls[j]) == born(ls[j])) by {
+        assert(ls[j].acts.take(w.ls[j].acts.len() as int)[0] == w.ls[j].acts[0]);
+    }
+    lemma_view_hist(h, cfg, run, units, k);
+    assert(s.hist[born(ls[j])] == h[born(ls[j])]);
+    lemma_homes(h, cfg, run, units, k);
+    assert(home_at(h, s, w, c)) by {
+        reveal(homes);
+    }
+}
+
+/// The path counts at least what the life received from its first address.
+#[verifier::spinoff_prover]
+proof fn lemma_slot_counts(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, k: int, c: ConnId)
+    requires
+        server_ok_run(h, cfg, run, units),
+        run_ok(h, cfg, run, units),
+        0 <= k <= units.len(),
+        led_of(run, units, k).0.who.contains_key(c),
+        counting(run[k].slots[c].q),
+    ensures
+        ({
+            let w = led_of(run, units, k).0;
+            recv_by(h, w.owner, w.who[c], run[k].hist.len() as int, run[k].slots[c].addrs[0]) <= home_recv(run[k].slots[c].q)
+        }),
+{
+    hide(server_ok_run);
+    hide(run_ok);
+    crate::amps_low::lemma_lows_upto(h, cfg, run, units, k);
+    assert(slot_low(h, run[k], led_of(run, units, k).0, c)) by {
+        reveal(lows_told);
+    }
+}
+
+/// What the statement counts for life `l` from `from`, in the first `n` events, is no more than path 0 of `q` counts.
+#[verifier::opaque]
+pub open spec fn counted_within(h: Seq<Ev>, cfg: SpecConfig, l: Life, n: nat, from: Addr, q: SpecQuicServer) -> bool {
+    bytes_from(h, cfg, l, n, from) <= home_recv(q)
+}
+
+/// Three bounds in a row.
+proof fn lemma_chain_le(a: nat, b: nat, c: nat, d: nat)
+    requires
+        a <= b,
+        b <= c,
+        c <= d,
+    ensures
+        a <= d,
+{
+}
+
+/// The count of the statement, the server's, and the path's.
+#[verifier::spinoff_prover]
+proof fn lemma_path_bound(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ls: Seq<Life>, k: int, c: ConnId, j: int, n: int, len: int, home: Addr)
+    requires
+        server_ok_run(h, cfg, run, units),
+        run_ok(h, cfg, run, units),
+        lives_are(run, units, ls),
+        0 <= k <= units.len(),
+        led_of(run, units, k).0.who.contains_key(c),
+        j == led_of(run, units, k).0.who[c],
+        0 <= j < ls.len(),
+        ticks_ok(h, ls[j]),
+        counting(run[k].slots[c].q),
+        0 <= n <= len,
+        len == run[k].hist.len(),
+        born(ls[j]) < len,
+        h[born(ls[j])] is Recv,
+        home == ev_peer(h[born(ls[j])]),
+        home == run[k].slots[c].addrs[0],
+    ensures
+        counted_within(h, cfg, ls[j], n as nat, home, run[k].slots[c].q),
+{
+    hide(server_ok_run);
+    hide(run_ok);
+    let o = led_of(run, units, k).0.owner;
+    lemma_named_counted(h, cfg, run, units, ls, k, j, n);
+    let a = bytes_from(h, cfg, ls[j], n as nat, home);
+    let b = recv_by(h, o, j, n, home);
+    assert(a <= b);
+    lemma_view_hist(h, cfg, run, units, k);
+    lemma_sub_self(o);
+    crate::amps::lemma_recv_more(h, o, o, j, n, len, home);
+    let c2 = recv_by(h, o, j, len, home);
+    crate::amps_low::lemma_lows_upto(h, cfg, run, units, k);
+    assert(slot_low(h, run[k], led_of(run, units, k).0, c)) by {
+        reveal(lows_told);
+    }
+    lemma_chain_le(a, b, c2, home_recv(run[k].slots[c].q));
+    reveal(counted_within);
+}
+
+proof fn lemma_sub_self(o: Map<int, int>)
+    ensures
+        o.submap_of(o),
+{
+}
+
+/// So what the statement counts from there is no more than what the connection's path 0 counts, while it may still send:
+/// the side of `master::close_fits` that a close held back has to show is small.
+#[verifier::spinoff_prover]
+pub proof fn lemma_from_counted(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ls: Seq<Life>, k: int, c: ConnId, j: int, n: int)
+    requires
+        server_ok_run(h, cfg, run, units),
+        run_ok(h, cfg, run, units),
+        lives_are(run, units, ls),
+        0 <= k <= units.len(),
+        led_of(run, units, k).0.who.contains_key(c),
+        j == led_of(run, units, k).0.who[c],
+        0 <= j < ls.len() ==> ticks_ok(h, ls[j]),
+        counting(run[k].slots[c].q),
+        0 <= n <= run[k].hist.len(),
+    ensures
+        0 <= j < ls.len(),
+        run[k].slots[c].addrs[0] == ev_peer(h[born(ls[j])]),
+        counted_within(h, cfg, ls[j], n as nat, run[k].slots[c].addrs[0], run[k].slots[c].q),
+{
+    hide(server_ok_run);
+    hide(run_ok);
+    lemma_slot_home(h, cfg, run, units, ls, k, c);
+    lemma_path_bound(h, cfg, run, units, ls, k, c, j, n, run[k].hist.len() as int, run[k].slots[c].addrs[0]);
+}
+
+/// A view's history is the start of the whole one.
+proof fn lemma_view_hist(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, k: int)
+    requires
+        run_ok(h, cfg, run, units),
+        0 <= k <= units.len(),
+    ensures
+        run[k].hist.len() <= h.len(),
+        run[k].hist.is_prefix_of(h),
+{
+    lemma_prefix(h, cfg, run, units, k);
+}
+
 } // verus!
+
