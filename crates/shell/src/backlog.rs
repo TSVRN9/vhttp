@@ -164,10 +164,11 @@ impl IdRing {
             unique_lt(v0, self.buf@.len(), slot);
         }
         let c = self.buf.len();
-        let t = if self.head + self.n < c {
+        // `head + n` taken only below `c`: the sum of the two can pass a 32-bit `usize`.
+        let t = if self.n < c - self.head {
             self.head + self.n
         } else {
-            self.head + self.n - c
+            self.n - (c - self.head)
         };
         assert(t == self.ix(self.n as int));
         self.buf.set(t, slot);

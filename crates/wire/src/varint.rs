@@ -894,26 +894,31 @@ pub fn put_varint(v: u64, out: &mut Vec<u8>)
     proof {
         lemma_serialize_bytes(v);
     }
-    if v <= 63 {
-        out.push(v as u8);
+    // one append, so the text gates count one place that asks for memory
+    let (bytes, n): ([u8; 8], usize) = if v <= 63 {
+        ([v as u8, 0, 0, 0, 0, 0, 0, 0], 1)
     } else if v <= 16383 {
-        out.push((0x40 | (v >> 8)) as u8);
-        out.push(v as u8);
+        ([(0x40 | (v >> 8)) as u8, v as u8, 0, 0, 0, 0, 0, 0], 2)
     } else if v <= 0x3FFF_FFFF {
-        out.push((0x80 | (v >> 24)) as u8);
-        out.push((v >> 16) as u8);
-        out.push((v >> 8) as u8);
-        out.push(v as u8);
+        ([(0x80 | (v >> 24)) as u8, (v >> 16) as u8, (v >> 8) as u8, v as u8, 0, 0, 0, 0], 4)
     } else {
-        out.push((0xC0 | (v >> 56)) as u8);
-        out.push((v >> 48) as u8);
-        out.push((v >> 40) as u8);
-        out.push((v >> 32) as u8);
-        out.push((v >> 24) as u8);
-        out.push((v >> 16) as u8);
-        out.push((v >> 8) as u8);
-        out.push(v as u8);
-    }
+        (
+            [
+                (0xC0 | (v >> 56)) as u8,
+                (v >> 48) as u8,
+                (v >> 40) as u8,
+                (v >> 32) as u8,
+                (v >> 24) as u8,
+                (v >> 16) as u8,
+                (v >> 8) as u8,
+                v as u8,
+            ],
+            8,
+        )
+    };
+    let enc = vstd::slice::slice_subrange(bytes.as_slice(), 0, n);
+    assert(enc@ =~= spec_varint(v));
+    out.extend_from_slice(enc);
     assert(out@ =~= old(out)@.add(spec_varint(v)));
 }
 
