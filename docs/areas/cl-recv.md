@@ -66,7 +66,7 @@ Proved with it: of that datagram the master asks for Initials alone, since a lif
 ## How `reset_seen` is said
 
 `reset_seen`: a datagram that ends in the reset token of an ID we sent to, and that nothing else took, ends that connection. `reset_out::all_resets_heard`, a conjunct of `story::accounted_by`, says it of the history and the lives: if the first bytes
-of `h[at]` name no connection there (`names_nobody`), each life that was there, was not over and has the token by its acts (`token_alone`) has a `Reset { at }` act. Critic: `critic::met::lemma_passed_reset_rejects`.
+of `h[at]` name no connection there (`names_nobody`), each life that was there, was not over and had the token by its acts when the datagram came (`token_alone` of `at_read`, which is `master::is_new_reset_to`, the premise of `reset_seen`) has a `Reset { at }` act. Critic: `critic::met::lemma_passed_reset_rejects`.
 
 1. quic. `cid_went::log_marked`, a conjunct of `rfc_conn::q_tied` (so of `conn_inv`): an ID with a token, not told to retire and given under one number, that a datagram of `out_log` went under, is marked as
    sent with. Beside it `log_given`: every datagram went under an ID that the client gave. `rfc_resets::lemma_told_matches` reads it off the logs: an open connection looks for each token of `told_alone`.
@@ -76,7 +76,8 @@ of `h[at]` name no connection there (`names_nobody`), each life that was there, 
 
 The ways out, each with its reason:
 
-- the client gave the ID, its number or its token twice with something else beside it (`rfc_cids::contradicts`, §19.15);
+- an earlier frame, or the handshake, had given the ID, its number or its token with something else beside it (`rfc_cids::contradicts` of the frames before; §5.1, §10.3.2): a later one that does ends the
+  connection (`rfc_cids::frames_apart`);
 - another connection, there or gone, was given the same token before the datagram came (`given_elsewhere`; §10.3.1: "The same stateless reset token MUST NOT be used for multiple connection IDs"). `CidTable::apply` keeps the first, and when
   that connection ends the second one's token is in no table, so "gone" cannot be left out;
 - the connection was over (`was_over`), or the turn's draw was unlucky. In `resets_left::reset_corner` the first is narrowed: a life that was over and is `ending` by the end of the datagram's turn (it sent a CONNECTION_CLOSE, took the
