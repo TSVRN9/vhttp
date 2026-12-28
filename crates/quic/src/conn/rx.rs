@@ -188,6 +188,67 @@ impl Connection {
     {
     }
 
+    //= https://www.rfc-editor.org/rfc/rfc9000#section-12.2
+    //# The receiver of coalesced QUIC packets MUST
+    //# individually process each QUIC packet and separately acknowledge
+    //# them, as if they were received as the payload of different UDP
+    //# datagrams.
+    /// Of a datagram's errors (`earlier`, then `error`), the first that the gate would not drop once `packets` are processed, for
+    /// `on_datagram_b` to judge; `error` if the gate would drop each.
+    pub fn judge_error_b(&self, path: PathId, len: usize, packets: &Vec<PlainPacket>, error: Option<(u64, PlainPacket)>,
+        mut earlier: Vec<(u64, PlainPacket)>, Tracked(bud): Tracked<&mut Budget>) -> (r: Option<(u64, PlainPacket)>)
+        requires
+            self.wf(),
+            earlier.len() > 0 ==> old(bud).n() >= (earlier.len() + 1) * (packets.len() + 1) * c_gate(),
+        ensures
+            final(bud).asked() <= old(bud).asked(),
+            r == error || exists|i: int| 0 <= i < earlier@.len() && r == Some(#[trigger] earlier@[i]),
+    {
+        if earlier.len() == 0 {
+            return error;
+        }
+        // A Handshake packet that is processed takes the Initial keys (RFC 9001 §4.9.1).
+        let mut hs = false;
+        let mut j: usize = 0;
+        while j < packets.len()
+            decreases packets.len() - j,
+        {
+            if matches!(packets[j].kind, PacketKind::Handshake) && self.gate_packet(path, len, &packets[j], 0, Tracked(bud)) {
+                hs = true;
+            }
+            j += 1;
+        }
+        let mut i: usize = 0;
+        while i < earlier.len()
+            decreases earlier.len() - i,
+        {
+            let h = &earlier[i].1;
+            let mut judged = !(hs && matches!(h.kind, PacketKind::Initial)) && self.gate_packet(path, len, h, 0, Tracked(bud));
+            let mut k: usize = 0;
+            while judged && k < packets.len()
+                decreases packets.len() - k,
+            {
+                let p = &packets[k];
+                let same = match (p.kind, h.kind) {
+                    (PacketKind::Initial, PacketKind::Initial) => true,
+                    (PacketKind::Handshake, PacketKind::Handshake) => true,
+                    (PacketKind::OneRtt, PacketKind::OneRtt) => true,
+                    _ => false,
+                };
+                // Its number is taken by a packet processed before it is judged (§12.3).
+                if same && p.pn == h.pn && self.gate_packet(path, len, p, 0, Tracked(bud)) {
+                    judged = false;
+                }
+                k += 1;
+            }
+            if judged {
+                return Some(earlier.swap_remove(i));
+            }
+            i += 1;
+        }
+        error
+    }
+
     /// What `gate_packet` accepts. Biconditional, so what is absent is proved absent: no size rule
     /// on 1-RTT (§8.2.1's MUST NOT). An absent path has all its response room.
     pub open(super) spec fn gate_spec(&self, path: PathId, len: usize, p: &PlainPacket) -> bool {

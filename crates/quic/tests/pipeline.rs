@@ -206,6 +206,19 @@ fn packet_behind_a_dropped_error_is_taken() {
     assert_eq!(c.largest_pn(PacketKind::Initial), Some(3));
 }
 
+/// RFC 9000 §12.2, §17.2: each packet in error is judged. The last, a second packet 2, is one the gate drops as a duplicate; packet 4 in front of it
+/// closes the connection all the same (row gate-walk-errors).
+#[test]
+fn error_in_front_of_a_dropped_error_closes() {
+    let mut c = accepted_a2();
+    let d = [reserved_pn(4), reserved_pn(2), ini(&[], 3, vec![Frame::Ping], 1200 - 42 - 42 - 39)].concat();
+    assert_eq!(d.len(), 1200);
+    receive(&mut c, &d, 0, 5, &rnd(2), &K);
+    assert_eq!(c.phase(), Phase::Closing);
+    assert_eq!(c.close_info(), &Some((false, 0x0a, vec![])));
+    assert_eq!(c.largest_pn(PacketKind::Initial), Some(3));
+}
+
 /// RFC 9000 §12.2: a packet to another connection ID than the first packet of the datagram is ignored, also when the first does not open: here packet 4, to
 /// another ID of this connection, and an error to it. Packet 3, to the first packet's, is taken (docs/rca/2026-12-27-first-that-opened.md).
 #[test]

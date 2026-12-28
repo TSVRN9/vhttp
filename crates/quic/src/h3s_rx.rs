@@ -314,10 +314,11 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
     {
         let ghost c0 = self.conn.view();
         let ghost rxv = rx@;
-        let Rx { packets, error, reset_tail } = rx;
+        let Rx { packets, error, earlier, reset_tail } = rx;
         proof {
             assert(plains_view(packets@) == rxv.packets);
         }
+        let error = self.conn.judge_error(path, d.len(), &packets, error, earlier, Tracked(b));
         self.rx_packets(packets, error, d.len(), path, now, rand, Tracked(b));
         let ghost c1 = self.conn.view();
         if let Some(tail) = reset_tail {
@@ -364,7 +365,8 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
     {
         if all_to_g(&rx, first) {
             let ghost rxv = rx@;
-            let Rx { packets, error, .. } = rx;
+            let Rx { packets, error, earlier, .. } = rx;
+            let error = self.conn.judge_error(path, 0, &packets, error, earlier, Tracked(b));
             proof {
                 assert(plains_view(packets@) == rxv.packets);
             }

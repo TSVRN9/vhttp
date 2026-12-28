@@ -413,6 +413,24 @@ pub trait ConnApi: Sized {
             old(b).n() - final(b).n() <= x_conn(datagram_len as nat),
     ;
 
+    /// The error of a datagram for `on_datagram` to judge: of `earlier` and `error`, one that the gate would not drop
+    /// (RFC 9000 §12.2).
+    fn judge_error(
+        &self,
+        path: PathId,
+        datagram_len: usize,
+        packets: &Vec<PlainPacket>,
+        error: Option<(u64, PlainPacket)>,
+        earlier: Vec<(u64, PlainPacket)>,
+        Tracked(b): Tracked<&mut Budget>,
+    ) -> (r: Option<(u64, PlainPacket)>)
+        requires
+            self.wf(),
+        ensures
+            final(b).asked() <= old(b).asked(),
+            r == error || exists|i: int| 0 <= i < earlier@.len() && r == Some(#[trigger] earlier@[i]),
+    ;
+
     /// A datagram of `datagram_len` bytes on `path`, its decrypted packets in order, and the connection error that
     /// stopped it with its packet's header (RFC 9000 §12.2: the rest of the datagram is processed).
     fn on_datagram(

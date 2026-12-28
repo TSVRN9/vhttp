@@ -1110,7 +1110,7 @@ pub fn accept_conn<C: ConnApi>(
     let ghost c0v = conn0.view();
     let mut conn = conn0;
     let ghost rxv = rx@;
-    let Rx { packets, error, reset_tail } = rx;
+    let Rx { packets, error, earlier, reset_tail } = rx;
     proof {
         lemma_conn_cost_values();
         assert(plains_view(packets@) == rxv.packets);
@@ -1123,6 +1123,7 @@ pub fn accept_conn<C: ConnApi>(
         // FLOOR-R3: a fresh connection holds nothing.
         lemma_v_room_fresh(c0v, plains_crypto(plains_view(packets@)));
     }
+    let error = conn.judge_error(path, d.len(), &packets, error, earlier, Tracked(b));
     conn.on_datagram(path, d.len(), packets, error, now, rand, Tracked(b));
     proof {
         assert(accept_mid(d@, path, now, rand@, *tp, keys.deep_view(), c0v, conn.view()));

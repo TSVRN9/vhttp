@@ -116,6 +116,18 @@ impl ConnApi for Connection {
         r
     }
 
+    fn judge_error(
+        &self,
+        path: PathId,
+        datagram_len: usize,
+        packets: &Vec<PlainPacket>,
+        error: Option<(u64, PlainPacket)>,
+        earlier: Vec<(u64, PlainPacket)>,
+        Tracked(b): Tracked<&mut Budget>,
+    ) -> (r: Option<(u64, PlainPacket)>) {
+        self.judge_error_b(path, datagram_len, packets, error, earlier, Tracked(b))
+    }
+
     fn on_datagram(
         &mut self,
         path: PathId,
