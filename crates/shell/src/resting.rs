@@ -624,7 +624,7 @@ pub proof fn lemma_sent_told(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, 
 pub open spec fn again_duty(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, d: Duty) -> bool {
     ||| d is Settle || d is Retire || d is Stop
     ||| d is Echo && tracked(h, cfg, l, a) < quic::api::recovery::MAX_RECORDS
-    ||| d is Done && tracked(h, cfg, l, a) < quic::api::recovery::N_DATA
+    ||| d is Done && tracked(h, cfg, l, a) < quic::api::recovery::MAX_RECORDS
     ||| d is Crypto && under_way(h, cfg, l, a, d)
     ||| d matches Duty::Stream(id, o) && o < high(frames_out(h, a), id)
     ||| d matches Duty::Reset(id) && reset_by(frames_out(h, a), id)
@@ -662,8 +662,21 @@ proof fn lemma_again_duties(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, u
                 crate::home_reset::lemma_cut_paid(h, cfg, l, a, id);
             }
         },
+        Duty::Done => lemma_again_done(h, cfg, l, a, until),
         _ => {},
     }
+}
+
+/// HANDSHAKE_DONE, while the table of packets sent holds any place.
+#[verifier::spinoff_prover]
+proof fn lemma_again_done(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, until: Option<u64>)
+    requires
+        crate::rest_held::none_again(h, cfg, l, a),
+        tracked(h, cfg, l, a) < quic::api::recovery::MAX_RECORDS,
+    ensures
+        !owes(h, cfg, l, a, until, Duty::Done),
+{
+    reveal(crate::rest_held::none_again);
 }
 
 /// `lemma_rested_told` of any slot with nothing in recovery's queue, for the duties `again_duty`.
