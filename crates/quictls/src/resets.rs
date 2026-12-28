@@ -40,7 +40,7 @@ use quic::rfc_conn::{lemma_closed_retires, lemma_drained_closed, pkt_closes, pkt
 #[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
 use quic::rfc_resets::{reset_told, told_alone};
 #[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
-use quic::rfc_tokens::token_told;
+use quic::rfc_tokens::{held_told, lemma_held_still, token_told};
 use tls::flight::Level;
 
 verus! {
@@ -48,6 +48,13 @@ verus! {
 /// The connection drains though it had not closed: the peer ended it.
 pub open spec fn quiet(c: SpecConn) -> bool {
     c.v_phase_spec() is Draining && c.v_close_spec() is None
+}
+
+/// The connection drains now, and had closed: with a close of its own, sent or not. A token ended the closing period, or came with the packet
+/// that it closed for.
+pub open spec fn fell(o: SpecConn, n: SpecConn) -> bool {
+    &&& n.v_phase_spec() is Draining
+    &&& o.v_phase_spec() is Closing || o.v_phase_spec() is Open && n.v_close_spec() is Some
 }
 
 /// A packet received from `o` to `n`, the last, has the peer's CONNECTION_CLOSE.
@@ -60,7 +67,8 @@ pub open spec fn peer_closed(o: SpecConn, n: SpecConn) -> bool {
 //# stateless reset token, the endpoint MUST enter the draining period
 //# and not send any further packets on this connection.
 /// An open connection `o` drains, as `n`, only by the peer's CONNECTION_CLOSE or by the token `t`, the end of the datagram
-/// received, that is one to take (`reset_told`); one that was closing drains only if `t` is a token the client gave; and it ends without a word
+/// received, that is one to take (`reset_told`); one that had closed, or closed before that end was looked at, drains with its close kept only if
+/// `t` is a token the client gave, of an ID that was in use when it closed (`held_told`); and it ends without a word
 /// only as `last_retires` says. Transitive (`lemma_drained_trans`).
 pub open spec fn drained_by(o: SpecConn, n: SpecConn, t: Option<Seq<u8>>) -> bool {
     &&& n.out_log == o.out_log
@@ -70,6 +78,7 @@ pub open spec fn drained_by(o: SpecConn, n: SpecConn, t: Option<Seq<u8>>) -> boo
     &&& n.v_phase_spec() is Closed ==> o.v_phase_spec() is Closed || o.v_phase_spec() is Open
     &&& conn_ended_less(o, n)
     &&& n.v_phase_spec() is Draining && !(o.v_phase_spec() is Draining) ==> peer_closed(o, n) || (t matches Some(x) && token_told(n.rx_log, x))
+    &&& fell(o, n) ==> (t matches Some(x) && held_told(n, x))
     &&& o.v_phase_spec() is Open ==> {
         &&& n.v_phase_spec() is Closing ==> n.v_close_spec() is Some
         &&& quiet(n) ==> peer_closed(o, n) || (t matches Some(x) && reset_told(n, x))
@@ -89,6 +98,9 @@ pub proof fn lemma_drained_trans(a: SpecConn, b: SpecConn, c: SpecConn, t: Optio
     ensures
         drained_by(a, c, t),
 {
+    if fell(a, c) && fell(a, b) {
+        lemma_held_still(b, c, t->0);
+    }
 }
 
 proof fn lemma_drained_more(a: SpecConn, b: SpecConn, t: Option<Seq<u8>>)
@@ -259,6 +271,27 @@ pub proof fn lemma_drained_pass(old: SpecQuicServer, d: Seq<u8>, path: PathId, n
     }
 }
 
+/// What `receive` does after the pipeline's pass (`s1`) takes no token.
+#[verifier::spinoff_prover]
+pub proof fn lemma_drained_rest(old: SpecQuicServer, d: Seq<u8>, path: PathId, now: u64, r: SpecRand, new: SpecQuicServer, ev: Seq<AppEvent>, s1: SpecQuicServer,
+    s2: SpecQuicServer, s2b: SpecQuicServer, s3: SpecQuicServer, s3c: SpecQuicServer)
+    requires
+        receive_mid_kp(old, d, path, now, r, new, ev, s1, s2, s2b, s3, s3c),
+    ensures
+        drained_by(s1.h3s.conn, new.h3s.conn, None),
+{
+    let b = s1.h3s.conn;
+    lemma_drained_tls(s1, s2, now, r, feed_max(d));
+    if !old.v_conn_spec().v_live(PacketKind::OneRtt) && s2.v_conn_spec().v_live(PacketKind::OneRtt) {
+        lemma_drained_refed(s2, d, path, now, r, s2b, s3, feed_max(d));
+        lemma_drained_trans(b, s2.h3s.conn, s3.h3s.conn, None);
+    }
+    lemma_drained_aead(s3, s3c, now);
+    lemma_drained_trans(b, s3.h3s.conn, s3c.h3s.conn, None);
+    lemma_drained_settle(SpecQuicServer { stash: new.stash, ..s3c }, new, Seq::empty(), ev);
+    lemma_drained_trans(b, s3c.h3s.conn, new.h3s.conn, None);
+}
+
 /// `receive`: whatever ended the connection, it drains only for the peer's close or a token to take.
 #[verifier::spinoff_prover]
 pub proof fn lemma_receive_drained(old: SpecQuicServer, d: Seq<u8>, path: PathId, now: u64, r: SpecRand, new: SpecQuicServer, ev: Seq<AppEvent>)
@@ -273,15 +306,7 @@ pub proof fn lemma_receive_drained(old: SpecQuicServer, d: Seq<u8>, path: PathId
     let t = tail_of(d);
     let (a, b) = (old.h3s.conn, s1.h3s.conn);
     lemma_drained_pass(old, d, path, now, r.conn, s1);
-    lemma_drained_tls(s1, s2, now, r, feed_max(d));
-    if !old.v_conn_spec().v_live(PacketKind::OneRtt) && s2.v_conn_spec().v_live(PacketKind::OneRtt) {
-        lemma_drained_refed(s2, d, path, now, r, s2b, s3, feed_max(d));
-        lemma_drained_trans(b, s2.h3s.conn, s3.h3s.conn, None);
-    }
-    lemma_drained_aead(s3, s3c, now);
-    lemma_drained_trans(b, s3.h3s.conn, s3c.h3s.conn, None);
-    lemma_drained_settle(SpecQuicServer { stash: new.stash, ..s3c }, new, Seq::empty(), ev);
-    lemma_drained_trans(b, s3c.h3s.conn, new.h3s.conn, None);
+    lemma_drained_rest(old, d, path, now, r, new, ev, s1, s2, s2b, s3, s3c);
     lemma_drained_more(b, new.h3s.conn, t);
     lemma_drained_trans(a, b, new.h3s.conn, t);
 }

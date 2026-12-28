@@ -1086,7 +1086,7 @@ pub proof fn lemma_ends_last(old: SpecConn, new: SpecConn, path: PathId, len: us
     }
 }
 
-/// A datagram's packets make an open connection drain only by the peer's CONNECTION_CLOSE, in the last one processed.
+/// A datagram's packets make an open connection drain only by the peer's CONNECTION_CLOSE, in the last one processed, and with no close recorded.
 pub proof fn lemma_drained_closed(old: SpecConn, new: SpecConn, path: PathId, len: usize, now: u64, ps: Seq<SpecPlain>, err: Option<(u64, SpecPlain)>)
     requires
         conn_rx_logged(old, new, path, len, now, ps, err),
@@ -1096,6 +1096,7 @@ pub proof fn lemma_drained_closed(old: SpecConn, new: SpecConn, path: PathId, le
     ensures
         new.rx_log.len() > old.rx_log.len(),
         pkt_closes(new.rx_log.last()),
+        new.v_close_spec() is None,
 {
     reveal(conn_frames_judged);
     assert(ps.len() > 0);

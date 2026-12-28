@@ -57,8 +57,11 @@ pub open spec fn reset_told(v: SpecConn, t: Seq<u8>) -> bool {
     exists|i: int, s: u64, c: Seq<u8>| #[trigger] reset_by(frames_of(rx_of(v.rx_log)), v.out_log, i, s, c, t)
 }
 
-/// `on_reset_candidate`'s clause: only such a token ends an open connection, and one that was closing drains only for a token the client gave.
+/// `on_reset_candidate`'s clause: only such a token ends an open connection, which had no close recorded, and one that was closing drains only
+/// for a token the client gave, of an ID that was in use when it closed (`held_told`).
 pub open spec fn reset_so(old: SpecConn, new: SpecConn, t: Seq<u8>) -> bool {
+    &&& old.v_phase_spec() is Open && !(new.v_phase_spec() is Open) ==> old.v_close_spec() is None
+    &&& old.v_phase_spec() is Closing && new.v_phase_spec() is Draining ==> crate::rfc_tokens::held_told(new, t)
     &&& old.v_phase_spec() is Open && !(new.v_phase_spec() is Open) ==> reset_told(old, t)
     &&& new.v_phase_spec() is Draining && !(old.v_phase_spec() is Draining) ==> crate::rfc_tokens::token_told(old.rx_log, t)
 }

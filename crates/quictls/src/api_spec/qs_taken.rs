@@ -525,6 +525,7 @@ pub open spec fn rx_logged(o: SpecQuicServer, n: SpecQuicServer, d: Seq<u8>) -> 
     &&& super::qs_link::pkts_told(o) ==> super::qs_link::pkts_told(n)
     &&& o.h3s.conn.v_phase_spec() is Open && n.h3s.conn.v_phase_spec() is Closing ==> (n.h3s.conn.v_close_spec() matches Some((app, c, _)) && !app
         && reason_in(o.h3s.conn.v_out_log(), o.log, n.log, c) && closed_told(n.h3s.conn, o.log, n.log, c))
+    &&& fell_told(o.h3s.conn, n.h3s.conn, o.log, n.log)
     &&& recs_told(o, n)
 }
 
@@ -546,6 +547,13 @@ pub open spec fn reason_in(sent: Seq<quic::datagram::SpecOutDatagram>, a: Seq<Tl
 #[verifier::opaque]
 pub open spec fn closed_told(c: SpecConn, a: Seq<TlsCall>, b: Seq<TlsCall>, code: u64) -> bool {
     quic::rfc_conn::frame_ended(c) || exists|i: int| a.len() <= i < b.len() && (#[trigger] b[i] matches TlsCall::Bad { code: x, .. } && x == code)
+}
+
+/// The datagram that closed the open connection `o` was the client's Stateless Reset too, so that `c` drains with its close kept (RFC 9000 §10.3.1):
+/// that close has its reason as well.
+#[verifier::opaque]
+pub open spec fn fell_told(o: SpecConn, c: SpecConn, a: Seq<TlsCall>, b: Seq<TlsCall>) -> bool {
+    o.v_phase_spec() is Open && c.v_phase_spec() is Draining ==> (c.v_close_spec() matches Some((app, x, _)) ==> !app && closed_told(c, a, b, x))
 }
 
 /// The first entry after the birth is the packet the connection was accepted for, an Initial for the ID `od`: taken, or the

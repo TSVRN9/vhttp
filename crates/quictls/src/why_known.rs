@@ -10,7 +10,7 @@ use crate::api_spec::qs_kp::*;
 use crate::api_spec::qs_step::*;
 use crate::api_spec::qs_held::log_ext;
 use crate::api_spec::qs_link::{ends_told, lemma_ends_kept};
-use crate::api_spec::qs_taken::{born_logged, closed_told, rx_ext, rx_logged};
+use crate::api_spec::qs_taken::{born_logged, closed_told, fell_told, rx_ext, rx_logged};
 use crate::api_spec::qs_view::*;
 use crate::api_spec::tls_broke::*;
 use crate::cids::*;
@@ -229,6 +229,51 @@ proof fn lemma_receive_known(b: bool, w: bool, old: SpecQuicServer, d: Seq<u8>, 
     lemma_stash_known(b, w, s3c, s4);
     lemma_settle_aside(s4, new, ev);
     lemma_aside_known(b, w, s4, new);
+}
+
+/// Nor does a client's Stateless Reset that comes with the packets that closed an open connection (RFC 9000 §10.3.1) take the reason away: one of the
+/// datagram's packets has it.
+#[verifier::spinoff_prover]
+pub proof fn lemma_fell_known(old: SpecQuicServer, d: Seq<u8>, path: PathId, now: u64, r: SpecRand, new: SpecQuicServer, ev: Seq<AppEvent>)
+    requires
+        receive_step(old, d, path, now, r, new, ev),
+        is_open(old),
+        crate::resets::fell(old.h3s.conn, new.h3s.conn),
+    ensures
+        new.h3s.conn.v_close_spec() matches Some((app, c, _)) && !app && reason_by(false, new, c),
+{
+    reveal(receive_step);
+    let (s1, s2, s2b, s3, s3c) = choose|s1: SpecQuicServer, s2: SpecQuicServer, s2b: SpecQuicServer, s3: SpecQuicServer,
+        s3c: SpecQuicServer| #[trigger] receive_mid_kp(old, d, path, now, r, new, ev, s1, s2, s2b, s3, s3c);
+    crate::resets::lemma_drained_rest(old, d, path, now, r, new, ev, s1, s2, s2b, s3, s3c);
+    assert(s1.h3s.conn.v_phase_spec() is Draining && s1.h3s.conn.v_close_spec() == new.h3s.conn.v_close_spec());
+    assert(reasoned_by(false, s1) && (s1.h3s.conn.v_close_spec() matches Some((app, _, _)) && !app)) by {
+        reveal(rx_logged);
+        reveal(fell_told);
+        reveal(closed_told);
+    }
+    assert(why_so(true, false, s1)) by {
+        reveal(why_so);
+    }
+    lemma_tls_known(true, false, s1, s2);
+    assert(!is_open(s2)) by {
+        reveal(tls_told);
+    }
+    if !old.v_conn_spec().v_live(PacketKind::OneRtt) && s2.v_conn_spec().v_live(PacketKind::OneRtt) {
+        assert(!is_open(s3)) by {
+            reveal(rx_logged);
+            reveal(tls_told);
+        }
+        lemma_refed_known(true, false, s2, d, path, now, r.refeed, s2b, s3, s3c);
+    } else {
+        lemma_aead_aside(s3, s3c, now);
+        lemma_aside_known(true, false, s3, s3c);
+    }
+    let s4 = SpecQuicServer { stash: new.stash, ..s3c };
+    lemma_stash_known(true, false, s3c, s4);
+    lemma_settle_aside(s4, new, ev);
+    lemma_aside_known(true, false, s4, new);
+    reveal(why_so);
 }
 
 /// The datagram kept for later says nothing of a close.
