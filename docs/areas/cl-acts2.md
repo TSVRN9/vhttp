@@ -1,0 +1,21 @@
+# cl-acts2: one tree of the acts branches
+
+Merged on origin/phase-srv-int: phase-cl-close-acts (with phase-cl-acts-lives), phase-cl-acts-paths, phase-cl-actok at b1f7b435c. phase-cl-e4ends3 at a20704a3b was in
+phase-srv-int already. `acts-lives` asks both `still_up` (in `act_ok`) and `refused_live` (of every life).
+
+## Where two branches disagreed
+
+| What | Taken | Why |
+|---|---|---|
+| mm-evict-owed | cl-actok's proof (`probe_owed`, `probe_at`) | cl-recacts3's `shell` half is removed; its `quic` half stays (`ld_polled` gives up only before the poll sends any, `lemma_first_evicts`) |
+| `ld_roomed` | renamed `ld_unloaded` | two branches used the name for two things |
+| close_gated_b, restale_cids, walk_stale/rewrite_stale | folded into shut_gated_b, settle_ids, rewrite_ids/rewrite_walk | one function for each; acts-paths' `rx_quiet_any` went into them, so `settle_ids` ensures it (the path may move when an ID is retired, RFC 9000 §9) |
+| `Duty::Done` under `lifted` | `tracked < MAX_RECORDS` (phase-srv-int), not `< N_DATA` | the stronger of the two |
+| `lifted` | `d is Retire` restored | docs/rca/2026-12-28-merge-dropped-retire.md |
+| `life_ok` | now also asks `refused_live` | phase-srv-int proved "`act_ok` asks no less than `refused_live`" (`critic::refused`); acts-lives' `still_up` asks less. `accounts` asked both of every life already, so the theorem says the same |
+| `ld_fits` | a HANDSHAKE_DONE packet is left out of the claims about the record table and the window | RFC 9001 §4.1.2: it MUST be sent as soon as the handshake is complete, and since lift2 the server takes of the probes' records for it (`cc_gated`). It is left out as a path datagram is; that it fits the burst limit is still claimed |
+
+## Left
+
+mm-reset-through, mm-path-room, mm-persist-all, mm-path-window (patches in docs/areas/cl-close-acts-wip/), then cl-actok's rest (MM-203, MM-198 second half,
+mm-resent-acked). `assembly::unproved` still has `acts_left`.
