@@ -5,6 +5,8 @@
 //! (tools/sc_rel/h3s.json); `--check` tells whether they still match their sources.
 /// RFC 9000 §9.5 over the history of sends.
 pub mod cid_hist;
+// RFC 9000 §9.3.2, §9.5: the IDs of the handshake's path stay with proven paths.
+pub mod home_ids;
 pub mod conn_api;
 /// RFC 9001 §4, §4.9: TLS's bytes over the history of sends.
 pub mod crypto_log;

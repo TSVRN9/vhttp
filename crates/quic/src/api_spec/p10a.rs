@@ -6,7 +6,8 @@
 //!   Retry (RFC 9000 §8.1.2) or refused, by `admission_spec`; the Retry packet and token are `rfc_retry_packet` and
 //!   `retry_token` (ruling CONN-IF2-R7).
 //! - aud-s6, sc-cf-path-evict: the victim a full path table may evict (`evict_ok`).
-//! - RFC 9000 §9.3.2: `fall_back`'s target is the most recent usable validated path (`fallback_target`).
+//! - RFC 9000 §9.3.2: `fall_back`'s target is the most recent usable validated path, or, with no connection ID left for it, the most recent that
+//!   has one (`fallback_home`).
 //! - Transmit termination: the decreasing measure is `v_poll_left`, a clause of `conn_step_poll_transmit`
 //!   (conn/poll_term.rs bounds it).
 //!
@@ -308,7 +309,7 @@ pub open spec fn usable(ps: Paths, q: PathId) -> bool {
 //# migration, an endpoint MUST revert to using the last validated peer
 //# address when validation of a new peer address fails.
 /// `fall_back`'s target, the most recent usable path of the validation history `hist`
-/// (oldest first; `Paths::hist_spec`, at most MAX_PATHS).
+/// (oldest first; `Paths::hist_spec`, at most MAX_PATHS). A path that the client came back to is its newest again: `conn_paths::went_there`.
 pub open spec fn fallback_target(hist: Seq<PathId>, ps: Paths) -> Option<PathId>
     decreases hist.len(),
 {
@@ -321,17 +322,86 @@ pub open spec fn fallback_target(hist: Seq<PathId>, ps: Paths) -> Option<PathId>
     }
 }
 
+/// The peer has left no connection ID of `e` unused.
+pub open spec fn all_used(e: Seq<crate::cid::PeerEntry>) -> bool {
+    forall|i: int| 0 <= i < e.len() ==> (#[trigger] e[i]).3
+}
+
+/// `fallback_target` among the paths that had a connection ID to send under in `o`, the table before the step.
+pub open spec fn homed_target(hist: Seq<PathId>, ps: Paths, o: Paths) -> Option<PathId>
+    decreases hist.len(),
+{
+    if hist.len() == 0 {
+        None
+    } else if usable(ps, hist.last()) && o.path(hist.last()).dcid is Some {
+        Some(hist.last())
+    } else {
+        homed_target(hist.drop_last(), ps, o)
+    }
+}
+
+//= https://www.rfc-editor.org/rfc/rfc9000#section-9.5
+//# An endpoint that exhausts available connection IDs cannot probe new
+//# paths or initiate migration, nor can it respond to probes or attempts
+//# by its peer to migrate.
+/// Where the connection reverts to: the last validated path, which takes an unused connection ID if it has none. Only when none is
+/// unused, so that nothing can be sent to a path without one, the last validated path that has one. Who had an ID (`o`) and which were
+/// unused (`e`) is asked of the state before the step: a server that spends the last unused ID elsewhere, or takes the ID away from the
+/// last validated path, and then finds none for it has no excuse.
+pub open spec fn fallback_home(ps: Paths, o: Paths, e: Seq<crate::cid::PeerEntry>) -> Option<PathId> {
+    if all_used(e) {
+        homed_target(ps.hist_spec(), ps, o)
+    } else {
+        fallback_target(ps.hist_spec(), ps)
+    }
+}
+
+/// No path that is usable had an ID in `o`, the table before the step, and none of `e`, the IDs then, was unused: nothing to revert to,
+/// and not for what the step itself did (`no_fallback` asks the same of the state after it).
+pub open spec fn none_before(ps: Paths, o: Paths, e: Seq<crate::cid::PeerEntry>) -> bool {
+    forall|q: PathId| #[trigger] ps.has(q) && crate::path::usable(ps.path(q)) ==> o.path(q).dcid is None && all_used(e)
+}
+
 //= https://www.rfc-editor.org/rfc/rfc9000#section-9.3.2
 //# If an endpoint has no state about the last validated peer address, it
 //# MUST close the connection silently by discarding all connection
 //# state.
-/// The only states in which a failed validation may close the connection instead of reverting: no path is usable, or
-/// `fallback_target` has no connection ID and no active peer CID (`e`) is unused, so nothing may be sent to it (§9.5).
-pub open spec fn no_fallback(ps: Paths, e: Seq<crate::cid::PeerEntry>) -> bool {
-    match fallback_target(ps.hist_spec(), ps) {
-        Some(v) => ps.path(v).dcid is None && forall|i: int| 0 <= i < e.len() ==> (#[trigger] e[i]).3,
-        None => forall|q: PathId| #[trigger] ps.has(q) ==> !crate::path::usable(ps.path(q)),
-    }
+/// The only states in which a failed validation may close the connection instead of reverting: no usable path has a connection ID
+/// and, if there is a usable path, the peer left none unused, so nothing may be sent there (§9.5). And that is the peer's doing: it
+/// has retired each ID that the handshake's path `h` was given. An ID the server itself took from `h` for a path that proved nothing
+/// excuses no close.
+pub open spec fn no_fallback(ps: Paths, ids: crate::cid::PeerCids, h: PathId) -> bool {
+    &&& forall|q: PathId| #[trigger] ps.has(q) && crate::path::usable(ps.path(q)) ==> ps.path(q).dcid is None && all_used(ids.entries())
+    &&& super::home_ids::by_handshake(ps, h) ==> super::home_ids::taken_back(ps, ids.entries(), ids.received_cids(), h)
+}
+
+/// Refused: a close while a usable path has an ID, or one is unused for it, or while an ID that the handshake's path was given is still
+/// good, whoever holds it now.
+pub proof fn lemma_no_fallback_rejects(ps: Paths, ids: crate::cid::PeerCids, h: PathId, q: PathId, i: int)
+    requires
+        0 <= i < ids.entries().len(),
+        ({
+            ||| ps.has(q) && crate::path::usable(ps.path(q)) && (ps.path(q).dcid is Some || !ids.entries()[i].3)
+            ||| super::home_ids::by_handshake(ps, h) && super::cid_hist::cid_held(ps, h, ids.entries()[i].1@) && super::cid_hist::cid_once(
+                ids.received_cids(),
+                ids.entries()[i].1@,
+            )
+        }),
+    ensures
+        !no_fallback(ps, ids, h),
+{
+}
+
+/// `fallback_home` passes over the last validated path `b` only when it had no ID and none was unused before the step.
+pub proof fn lemma_fallback_home_rejects(ps: Paths, o: Paths, e: Seq<crate::cid::PeerEntry>, a: PathId, b: PathId)
+    requires
+        ps.hist_spec() == seq![a, b],
+        usable(ps, b),
+        o.path(b).dcid is Some || !all_used(e),
+    ensures
+        fallback_home(ps, o, e) == Some(b),
+{
+    assert(seq![a, b].last() == b);
 }
 
 /// Non-vacuity witnesses: below `cap` with handshakes queued, a token-less Initial is retried, a validated one admitted;

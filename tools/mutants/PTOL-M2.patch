@@ -2,7 +2,7 @@ diff --git a/crates/quic/src/conn/timers.rs b/crates/quic/src/conn/timers.rs
 index b44612742..31789570a 100644
 --- a/crates/quic/src/conn/timers.rs
 +++ b/crates/quic/src/conn/timers.rs
-@@ -2275,7 +2275,10 @@ fn rs_pto_pass(r: &mut RecSpaces, t: u64, li: bool, lh: bool, lo: bool, blocked:
+@@ -2382,7 +2382,10 @@ fn rs_pto_pass(r: &mut RecSpaces, t: u64, li: bool, lh: bool, lo: bool, blocked:
      let ghost e = ld_env_of(li, lh, lo, blocked, a, mad);
      let ghost c = LdCause::Timer { e, t };
      proof { lemma_by_refl(o0.ld(), c); }

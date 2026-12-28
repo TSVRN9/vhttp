@@ -631,6 +631,7 @@ impl Connection {
                 reveal(kept);
             }
             Connection::paths_edit_preserves_wf_parts(s0, *self);
+            super::hist::lemma_proof_on(s0.paths, self.paths, q, crate::api_spec::path_heard::owed_evs(a0, padded, now), s0.hs_path);
             self.lemma_dcids_same(s0, q);
             self.lemma_path_timers(s0, q, now);
         }

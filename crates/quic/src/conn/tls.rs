@@ -731,7 +731,7 @@ impl Connection {
             Connection::rs_kept(*old(self), *final(self)),
             conn_ld_pumped(old(self).view_spec(), final(self).view_spec()),
             conn_rec_kept(old(self).view_spec(), final(self).view_spec()),
-            conn_ids_left(old(self).view_spec(), final(self).view_spec()),
+            conn_ids_left(old(self).view_spec(), final(self).view_spec()), crate::api_spec::conn_paths::ids_stand(final(self).peer_ids(), old(self).peer_ids()),
             conn_rx_ended(old(self).view_spec(), final(self).view_spec()),
     {
         let ghost o_rk = *self;

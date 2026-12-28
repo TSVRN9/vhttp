@@ -1628,13 +1628,14 @@ pub proof fn lemma_unfold_v_timed_out(this: SpecConn, o: SpecConn, now: u64)
             &&& (o.lc.lc.phase_spec() is Closing || o.lc.lc.phase_spec() is Draining) && o.lc.lc.deadline_spec() is Some
                 && now >= o.lc.lc.deadline_spec()->0 ==> this.lc.lc.phase_spec() is Closed
             &&& this.paths.paths.active_spec() != o.paths.paths.active_spec() ==> expired(o.paths.paths.path(o.paths.paths.active_spec()), this.now, o.v_pto_spec())
-                && crate::api_spec::p10a::fallback_target(this.paths.paths.hist_spec(), this.paths.paths) == Some(this.paths.paths.active_spec())
+                && crate::api_spec::p10a::fallback_home(this.paths.paths, o.paths.paths, o.cids.peer_cids.entries()) == Some(this.paths.paths.active_spec())
             &&& this.lc.lc.phase_spec() is Closing ==> o.lc.lc.phase_spec() is Closing && this.v_closes() == o.v_closes()
             &&& this.lc.lc.phase_spec() is Draining ==> o.lc.lc.phase_spec() is Draining
             &&& this.lc.lc.phase_spec() is Open ==> this.v_closes() == o.v_closes()
             &&& this.lc.lc.phase_spec() is Closed && !(o.lc.lc.phase_spec() is Closed) ==> o.v_deadline_passed(this.now) || (
                 expired(o.paths.paths.path(o.paths.paths.active_spec()), this.now, o.v_pto_spec())
-                && crate::api_spec::p10a::no_fallback(this.paths.paths, this.cids.peer_cids.entries()))
+                && crate::api_spec::p10a::no_fallback(this.paths.paths, this.cids.peer_cids, this.hs.hs_path)
+                && crate::api_spec::p10a::none_before(this.paths.paths, o.paths.paths, o.cids.peer_cids.entries()))
         }),
 {
 }

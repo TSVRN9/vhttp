@@ -7,7 +7,7 @@ use super::conn_view::*;
 use crate::conn::*;
 #[allow(unused_imports)]
 #[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
-use crate::conn::{ack_tells, acked_done, acked_largest, acked_ret, acks_left, acks_told, answered_in, c_assign, c_dgfix, c_dgram, c_disc, c_disc_one, c_dsome, c_frame, c_frames, c_gate, c_home, c_issue_cids, c_new_cid, c_one_rtt_retire, c_owed, c_path_walk, c_pdrop, c_plain, c_plains, c_record, c_retire_cid, c_rs_ack, c_rs_fixed, c_rs_loss, c_rs_range, c_rs_ranges, c_rw_active, c_rw_path, c_rw_stale, c_unit, came, came_in, carries_also, carries_path_frame, chal_same, challenges_in, covers, crypto_chunks, crypto_frame_is, ctx_due, data_views, done_kept, done_moved, done_polled, done_rec, done_rec_to, done_report, done_sent, frame_drawn, frame_from, frame_in_datagram, frames_drawn, has_ack, has_eliciting_initial, ids_report, in_tail, initial_padded, known_path, later, mtu_failed_frames, no_close, one_a_level, one_if, one_rtt_last, only_acks, only_close, out_unanswered, owed_cap, packet_drawn, packet_refused, packets_pns, path_expanded, path_took, paths_took, plain_frames, pn_end, pns_built, pns_ok, polled_placed, polled_streams, pos_lt, pto_max, reason_cap, rec_ack_after, rec_ack_chain, rec_ack_step, rec_acked_batches, rec_gives, rec_left, rec_retires, recv_counted, removes_before_adds, responses_from, rets_acked, rx_burst_step, rx_ev_pos, rx_ev_recorded, rx_evs_in_order, rx_frame, rx_frame_has, rx_frames_len, rx_moved_ok, rx_moves, rx_paths_ok, rx_rec_chain, rx_rec_complete, rx_rec_ev_ok, rx_rec_steps, spin_for, taken_crypto, taken_frames, tokens_changed, tokens_covered, took_hs, took_pn};
+use crate::conn::{ack_tells, acked_done, acked_largest, acked_ret, acks_left, acks_told, answered_in, c_assign, c_assign_bare, c_dgfix, c_dgram, c_disc, c_disc_one, c_dsome, c_frame, c_frames, c_gate, c_home, c_home_first, c_issue_cids, c_new_cid, c_one_rtt_retire, c_owed, c_part, c_path_walk, c_pdrop, c_plain, c_plains, c_record, c_retire_cid, c_rs_ack, c_rs_fixed, c_rs_loss, c_rs_range, c_rs_ranges, c_rw_active, c_rw_path, c_rw_stale, c_unit, came, came_in, carries_also, carries_path_frame, chal_same, challenges_in, covers, crypto_chunks, crypto_frame_is, ctx_due, data_views, done_kept, done_moved, done_polled, done_rec, done_rec_to, done_report, done_sent, frame_drawn, frame_from, frame_in_datagram, frames_drawn, has_ack, has_eliciting_initial, ids_report, in_tail, initial_padded, known_path, later, mtu_failed_frames, no_close, one_a_level, one_if, one_rtt_last, only_acks, only_close, out_unanswered, owed_cap, packet_drawn, packet_refused, packets_pns, path_expanded, path_took, paths_took, plain_frames, pn_end, pns_built, pns_ok, polled_placed, polled_streams, pos_lt, pto_max, reason_cap, rec_ack_after, rec_ack_chain, rec_ack_step, rec_acked_batches, rec_gives, rec_left, rec_retires, recv_counted, removes_before_adds, responses_from, rets_acked, rx_burst_step, rx_ev_pos, rx_ev_recorded, rx_evs_in_order, rx_frame, rx_frame_has, rx_frames_len, rx_moved_ok, rx_moves, rx_paths_ok, rx_rec_chain, rx_rec_complete, rx_rec_ev_ok, rx_rec_steps, spin_for, taken_crypto, taken_frames, tokens_changed, tokens_covered, took_hs, took_pn};
 #[allow(unused_imports)]
 use crate::mem::exact_copy;
 #[allow(unused_imports)]
@@ -1343,9 +1343,9 @@ impl SpecConn {
         // §10.2.
         &&& (o.lc.lc.phase_spec() is Closing || o.lc.lc.phase_spec() is Draining) && o.lc.lc.deadline_spec() is Some
             && now >= o.lc.lc.deadline_spec()->0 ==> self.lc.lc.phase_spec() is Closed
-        // §9.3.2: the active path moves only when its validation failed, to the most recent usable path.
+        // §9.3.2: the active path moves only when its validation failed, to the last validated path (`fallback_home`).
         &&& self.paths.paths.active_spec() != o.paths.paths.active_spec() ==> expired(o.paths.paths.path(o.paths.paths.active_spec()), self.now, o.v_pto_spec())
-            && crate::api_spec::p10a::fallback_target(self.paths.paths.hist_spec(), self.paths.paths) == Some(self.paths.paths.active_spec())
+            && crate::api_spec::p10a::fallback_home(self.paths.paths, o.paths.paths, o.cids.peer_cids.entries()) == Some(self.paths.paths.active_spec())
         // §9.3.2, §10.1, §10.2: it closes only at a deadline, or when that validation failed and nothing is left to
         // revert to; and silently, with no CONNECTION_CLOSE.
         &&& self.lc.lc.phase_spec() is Closing ==> o.lc.lc.phase_spec() is Closing && self.v_closes() == o.v_closes()
@@ -1353,7 +1353,8 @@ impl SpecConn {
         &&& self.lc.lc.phase_spec() is Open ==> self.v_closes() == o.v_closes()
         &&& self.lc.lc.phase_spec() is Closed && !(o.lc.lc.phase_spec() is Closed) ==> o.v_deadline_passed(self.now) || (
             expired(o.paths.paths.path(o.paths.paths.active_spec()), self.now, o.v_pto_spec())
-            && crate::api_spec::p10a::no_fallback(self.paths.paths, self.cids.peer_cids.entries()))
+            && crate::api_spec::p10a::no_fallback(self.paths.paths, self.cids.peer_cids, self.hs.hs_path)
+            && crate::api_spec::p10a::none_before(self.paths.paths, o.paths.paths, o.cids.peer_cids.entries()))
     }
 
     /// `r` is no later than every deadline `on_timeout` and `poll_transmit` act on, so a shell that

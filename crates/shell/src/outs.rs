@@ -507,10 +507,16 @@ proof fn lemma_sent_new(old: SpecServer, c: ConnId, now: u64, new: SpecServer, w
     assert forall|e: int, i: int| #![trigger w2.ls[e].acts[i]] 0 <= e < w2.ls.len() && (if e < w.ls.len() { w.ls[e].acts.len() } else { 0 })
         <= i < w2.ls[e].acts.len() implies (w2.ls[e].acts[i] matches Act::Sent { at, ps, .. } ==> n <= at && exists|c: ConnId, m: int|
         #[trigger] logged_since(old, new, c, m, at, ps) && w2.who.contains_key(c) && w2.who[c] == e) by {
-        assert(e == j);
+        assert(e == j) by {
+            if e != j {
+                assert(w2.ls[e] == w.ls[e]);
+            }
+        }
         let x = i - l.acts.len();
         assert(w2.ls[j].acts[i] == xs[x]);
+        assert(xs[x] matches Act::Sent { at, .. } && at == n + x);
         assert(logged_since(old, new, c, q0.h3s.conn.v_out_log().len() + x, n + x, xs[x]->Sent_ps));
+        assert(w2.who.contains_key(c) && w2.who[c] == e);
     }
 }
 

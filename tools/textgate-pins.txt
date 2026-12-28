@@ -607,6 +607,7 @@ mod crates/quic/src/api_spec/conn_vocab.rs pub sat ;
 mod crates/quic/src/api_spec/conn_vocab.rs pub trans ;
 mod crates/quic/src/api_spec/conn_vocab.rs pub unfold ;
 mod crates/quic/src/api_spec/mod.rs pub cid_hist ;
+mod crates/quic/src/api_spec/mod.rs pub home_ids ;
 mod crates/quic/src/api_spec/mod.rs pub conn_api ;
 mod crates/quic/src/api_spec/mod.rs pub crypto_log ;
 mod crates/quic/src/api_spec/mod.rs pub conn_ended ;

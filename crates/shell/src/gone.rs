@@ -78,13 +78,13 @@ pub struct Else {
     pub mute: Option<nat>,
 }
 
-/// The connection `c`, that is not open, is kept until `d` at least, unless it can send no more, its path failed (`x.timed`), or the client
-/// said that it has no state left (§10.3.1: the draining period is then counted anew).
-pub open spec fn kept_till(h: Seq<Ev>, now: u64, x: Else, c: SpecConn, d: int) -> bool {
+/// The connection `c`, that is not open, is kept until `d` at least, unless it can send no more or its path failed (`x.timed`). A stateless reset
+/// that comes meanwhile leaves the end where it was (RFC 9000 §10.2.2).
+pub open spec fn kept_till(now: u64, x: Else, c: SpecConn, d: int) -> bool {
     let ph = c.v_phase_spec();
     &&& !(ph is Open)
-    &&& ph is Closing || ph is Draining && !token_end(h, c) ==> (c.lc.lc.deadline_spec() matches Some(t) && (d <= t || t == u64::MAX))
-    &&& ph is Closed ==> d <= now || token_end(h, c) || spent_all(c.out_log) || x.timed || now == u64::MAX
+    &&& ph is Closing || ph is Draining ==> (c.lc.lc.deadline_spec() matches Some(t) && (d <= t || t == u64::MAX))
+    &&& ph is Closed ==> d <= now || spent_all(c.out_log) || x.timed || now == u64::MAX
 }
 
 /// The connection's state is one that `h` and `x` tell the reasons for, at the time `now`.
@@ -96,7 +96,7 @@ pub open spec fn state_told(h: Seq<Ev>, now: u64, x: Else, c: SpecConn) -> bool 
     &&& ph is Closing && !closed_sent(c) ==> x.held || (c.lc.lc.deadline_spec() matches Some(t) && (now < t || t == u64::MAX))
     &&& ph is Draining ==> peer_end(c) || token_end(h, c)
     &&& ph is Closed ==> over_told(h, now, x, c)
-    &&& x.till matches Some(d) ==> kept_till(h, now, x, c, d)
+    &&& x.till matches Some(d) ==> kept_till(now, x, c, d)
     &&& x.mute matches Some(n) ==> !(ph is Open) && !(ph is Closing) && c.out_log.len() == n
 }
 
@@ -176,9 +176,6 @@ pub proof fn lemma_state_later(h: Seq<Ev>, now: u64, x: Else, h2: Seq<Ev>, now2:
         state_told(h2, now2, x2, c),
 {
     reveal(state_told);
-    if c.v_phase_spec() is Draining && token_end(h2, c) && !token_end(h, c) {
-        assert(x2.till matches Some(d) ==> kept_till(h2, now2, x2, c, d));
-    }
     if token_end(h, c) {
         let (n, y) = choose|n: int, y: Seq<u8>| 0 <= n < h.len() && #[trigger] ends_with(h[n], y) && #[trigger] token_told(c.rx_log, y);
         assert(h2[n] == h2.take(h.len() as int)[n]);

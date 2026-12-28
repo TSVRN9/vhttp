@@ -117,7 +117,7 @@ fn draining_silent() {
     l.enter_closing(0, 1000, false, 1, b"");
     l.enter_draining(5, 1000);
     assert_eq!(l.phase(), Phase::Draining);
-    assert_eq!(l.deadline(), Some(3005));
+    assert_eq!(l.deadline(), Some(3000));
     let mut l = Lifecycle::new();
     l.close_silently();
     assert_eq!(l.phase(), Phase::Closed);

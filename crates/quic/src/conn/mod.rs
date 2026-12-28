@@ -2580,7 +2580,8 @@ impl Connection {
         &&& forall|k: PacketKind, p: nat| #[trigger] new.crypto_received(k, p) == old.crypto_received(k, p)
         &&& forall|k: PacketKind| #[trigger] new.live(k) == old.live(k)
         &&& new.peer_tp_known_spec() == old.peer_tp_known_spec()
-        &&& new.peer_ids().zero_len_spec() == old.peer_ids().zero_len_spec()
+        // The client's IDs are the same (`rx_followed`).
+        &&& crate::api_spec::conn_paths::ids_stand(new.peer_ids(), old.peer_ids())
         &&& new.rx_measure() <= old.rx_measure()
         &&& old.stream_backlog() ==> new.rx_measure() < old.rx_measure()
         // The send side's teardown (D10 (e)): a CRYPTO send context's slot or a closed connection's streams.

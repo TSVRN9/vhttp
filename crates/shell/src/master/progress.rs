@@ -144,19 +144,45 @@ pub open spec fn small_at(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, n: 
 
 /// The address validated last by the first `n` acts, given up since or not: a client that is gone answers no challenge, neither where it went nor
 /// where it was (§9.3.3), and the server reverts all the same. Not one that is `path_failed`: it carries no 1200 bytes, or was forgotten.
+/// A client that comes back to an address validated before has that one be the last (`heard_at`), not one validated since, which it has left.
 pub open spec fn last_valid(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, n: nat) -> Option<Addr>
     decreases a.len(), 0nat, n, 1nat,
 {
     if n == 0 || n > a.len() {
         None
-    } else if exists|x: Addr| #[trigger] newly_valid(h, a, n, x) && !path_failed(h, cfg, l, a, x) {
-        Some(choose|x: Addr| #[trigger] newly_valid(h, a, n, x) && !path_failed(h, cfg, l, a, x))
+    } else if exists|x: Addr| #[trigger] heard_at(h, a, n, x) && !path_failed(h, cfg, l, a, x) {
+        Some(choose|x: Addr| #[trigger] heard_at(h, a, n, x) && !path_failed(h, cfg, l, a, x))
+    } else if exists|x: Addr| #[trigger] validated_by(h, a, n, x) && !path_failed(h, cfg, l, a, x) {
+        Some(choose|x: Addr| #[trigger] validated_by(h, a, n, x) && !path_failed(h, cfg, l, a, x))
     } else {
         last_valid(h, cfg, l, a, (n - 1) as nat)
     }
 }
 
-/// Act `n - 1` validated `x`.
+/// Act `n - 1` opened the client's newest 1-RTT packet, no probe, which came from `x`, an address validated by then; and the connection went on there
+/// (no `Act::Path` says that it could not).
+#[verifier::opaque]
+pub open spec fn heard_at(h: Seq<Ev>, a: Seq<Act>, n: nat, x: Addr) -> bool {
+    &&& 0 < n <= a.len() && !(n < a.len() && a[n as int] is Path)
+    &&& a[n - 1] matches Act::Opened { at, p, .. } && ev_peer(h[at]) == x && p.kind is OneRtt && !probing(p.frames) && largest_opened(
+        a.take(n as int),
+        p.kind,
+    ) == Some(p.pn)
+    &&& validated(h, a.take(n as int), x)
+}
+
+//= https://www.rfc-editor.org/rfc/rfc9000#section-8.2.3
+//# Path validation succeeds when a PATH_RESPONSE frame is received that
+//# contains the data that was sent in a previous PATH_CHALLENGE frame.
+/// Act `n - 1` validated `x`, for the first time or once more: it brought the answer to a challenge there (§9.3.3 has a path that was left challenged).
+#[verifier::opaque]
+pub open spec fn validated_by(h: Seq<Ev>, a: Seq<Act>, n: nat, x: Addr) -> bool {
+    ||| newly_valid(h, a, n, x)
+    ||| 0 < n <= a.len() && validated(h, a.take(n as int), x) && exists|i: int| 0 <= i < n - 1 && #[trigger] challenged(h, a.take(n as int), i, x, true)
+        && challenged(h, a.take(n - 1), i, x, false)
+}
+
+/// Act `n - 1` validated `x`, which was not.
 pub open spec fn newly_valid(h: Seq<Ev>, a: Seq<Act>, n: nat, x: Addr) -> bool {
     validated(h, a.take(n as int), x) && !validated(h, a.take(n - 1), x)
 }
