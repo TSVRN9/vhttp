@@ -1209,6 +1209,20 @@ proof fn lemma_alert_proved(h: Seq<Ev>, cfg: SpecConfig, l: Life, ls: Seq<Life>)
     crate::critic::get::whole::lemma_proved_is(h, cfg, l, ls);
 }
 
+/// The one datagram sent is the connection's.
+proof fn lemma_alert_first(h: Seq<Ev>, cfg: SpecConfig, l: Life, ls: Seq<Life>)
+    requires
+        ls.len() == 1 && ls[0] == l,
+        l.acts.len() == 3 && takes(l.acts[2], 4),
+        forall|at: int| 0 <= at < h.len() && #[trigger] h[at] is Sent ==> at == 4,
+    ensures
+        forall|at: int| 0 <= at < h.len() && #[trigger] h[at] is Sent ==> retry_first(h, cfg, ls, at),
+{
+    assert(sent_by_life(ls, 4)) by {
+        assert(takes(ls[0].acts[2], 4));
+    }
+}
+
 /// The whole history is accounted for: its one connection is, and it sent the one datagram.
 #[verifier::spinoff_prover]
 proof fn lemma_alert_accounts(h: Seq<Ev>, cfg: SpecConfig, l: Life, ls: Seq<Life>)
@@ -1240,9 +1254,7 @@ proof fn lemma_alert_accounts(h: Seq<Ev>, cfg: SpecConfig, l: Life, ls: Seq<Life
     lemma_alone(h, cfg, ls);
     crate::critic::begun::lemma_received_begun(h, cfg, ls, 3);
     lemma_alert_proved(h, cfg, l, ls);
-    assert(sent_by_life(ls, 4)) by {
-        assert(takes(ls[0].acts[2], 4));
-    }
+    lemma_alert_first(h, cfg, l, ls);
     crate::critic::begun::lemma_turn_last(h, cfg, ls);
     lemma_accounts_made(h, cfg, ls);
 }

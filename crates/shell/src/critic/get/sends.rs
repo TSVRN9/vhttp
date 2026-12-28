@@ -151,6 +151,33 @@ proof fn lemma_path_lets(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, at: 
     reveal(path_open);
 }
 
+/// What it asks of the packets one by one, and of their bytes.
+proof fn lemma_packets_let(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, at: int, ps: Seq<SpecOutPacket>, gens: Seq<nat>)
+    requires
+        wired(h, cfg, l, a, ps, gens, ev_data(h[at])),
+        fits(h, cfg, l, a, ev_now(h[at]), ev_peer(h[at]), ps, gens),
+        forall|j: int| 0 <= j < ps.len() ==> fresh_fine(h, cfg, l, at, #[trigger] ps[j]),
+    ensures
+        ev_data(h[at]) == wire(h, cfg, l, a, ps, gens),
+        forall|j: int| 0 <= j < ps.len() ==> packet_allowed(h, cfg, l, a, ev_now(h[at]), ev_peer(h[at]), ps, #[trigger] gens_at(gens, j), j),
+        forall|j: int| 0 <= j < ps.len() ==> fresh_ok(h, cfg, l, at, #[trigger] ps[j]),
+{
+    reveal(fits);
+    reveal(wired);
+    reveal(fresh_fine);
+}
+
+/// A connection that is not ending was closed by neither side and has not used up its keys.
+proof fn lemma_nothing_over(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>)
+    requires
+        !ending(h, cfg, l, a),
+    ensures
+        closed_by_us(h, a) is None,
+        !closed_by_them(h, a),
+        !spent(h, cfg, l, a),
+{
+}
+
 /// `sent_allowed` of a datagram on the validated or still small path of a connection that is not ending.
 #[verifier::spinoff_prover]
 proof fn lemma_sent_from(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, at: int, ps: Seq<SpecOutPacket>, gens: Seq<nat>)
@@ -174,10 +201,9 @@ proof fn lemma_sent_from(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, at: 
     ensures
         sendable(h, cfg, l, a, at, ps, gens),
 {
-    reveal(fits);
-    reveal(wired);
-    reveal(fresh_fine);
+    lemma_packets_let(h, cfg, l, a, at, ps, gens);
     lemma_path_lets(h, cfg, l, a, at, ps);
+    lemma_nothing_over(h, cfg, l, a);
     reveal(sendable);
 }
 
