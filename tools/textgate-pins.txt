@@ -1502,6 +1502,8 @@ mod crates/shell/src/lib.rs pub late ;
 mod crates/shell/src/lib.rs pub late_reply ;
 mod crates/shell/src/lib.rs pub home_load ;
 mod crates/shell/src/lib.rs pub home_cc ;
+mod crates/shell/src/lib.rs pub paths_home ;
+mod crates/shell/src/lib.rs pub paths_burst ;
 mod crates/shell/src/lib.rs pub home_end ;
 mod crates/shell/src/lib.rs pub home_fits ;
 mod crates/shell/src/lib.rs pub fits_run ;

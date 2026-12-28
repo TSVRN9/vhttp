@@ -27,6 +27,11 @@ Each `_end` lemma is over the whole lives of a run (`exact::lives_are`, `ls`), w
 | 7 | the window | `flight + ps <= cwnd` on the path, `grows_met` | `window_left`, `verdict_left` | yes |
 | 8 | where it goes | `to == current_path` or probing | `window_left` | row mm-path-act |
 
+## Done
+
+- Step 1 (`paths_burst::lemma_burst_end`): `burst_fits` of every life, in `act_ok::life_had`. `window_left` of a client that does not stay
+  asks nothing of the burst limit. No server fix was needed.
+
 ## Where the server and the statement differ with several paths (found reading; to fix before step 4)
 
 - M1: `master::validated` takes a PATH_RESPONSE to any PATH_CHALLENGE sent to the address since its path was last forgotten
