@@ -206,6 +206,16 @@ pub proof fn lemma_ld_on(o: LdRun, m: LdRun, n: LdRun, k: PacketKind, a: SpecAck
     }
 }
 
+/// An ACK whose processing ran a loss pass or set a loss time by a path other than the active one is refused.
+proof fn lemma_ack_other_path_rejects(o: RecSt, n: RecSt, i: nat, j: nat, x: int, path: PathId, packets: Seq<SpecPlain>, now: u64, tp: AckTp)
+    requires
+        o.ld.steps.len() <= x < n.ld.steps.len(),
+        !act_on(n.ld.steps[x].act, super::evict::path_slot(o.active)),
+    ensures
+        !rx_rec_ev_ok(o, n, RxRecEv::Ack(i, j), path, packets, now, tp),
+{
+}
+
 /// The end of a frame's steps, from its last calls: `s` had the sample or not, then `m` the reset, then the pass.
 pub proof fn lemma_ended(s: LdRun, m: LdRun, n: LdRun, k: PacketKind, a: SpecAck, now: u64, q: PathId, tp: AckTp, of: (u64, PathId, u32))
     requires

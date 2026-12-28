@@ -651,6 +651,7 @@ impl Connection {
             Connection::rx_owes_base(a, b, cx.path),
             b.paths.active_spec() == a.paths.active_spec(),
             forall|q2: PathId| #[trigger] Connection::newly_validated(a, b, q2) ==> q2 == q,
+            crate::api_spec::path_heard::answered_since(a.paths, b.paths, q, d),
         ensures
             Connection::rx_frame_work(a, b, seq![RxRecEv::Validated(q, i as nat, j as nat)], cx, i, j, ok),
     {
@@ -664,7 +665,7 @@ impl Connection {
         Connection::lemma_got_same(a, b, cx.packets[i].kind, seq![cx.packets[i].frames[j]]);
         let e = RxRecEv::Validated(q, i as nat, j as nat);
         assert(rx_frame(cx.packets, i as nat, j as nat) == Some(SpecFrame::PathResponse(d@)));
-        crate::api_spec::path_heard::lemma_heard_step(a.paths, b.paths, seq![e], a.hs_path, cx, crate::api_spec::path_heard::PathWhy::Response(d), i as nat, j as nat);
+        crate::api_spec::path_heard::lemma_heard_validated(a.paths, b.paths, q, a.hs_path, cx, i as nat, j as nat, d);
         crate::api_spec::path_by::lemma_by_step(a.paths, b.paths, a.hs_path, crate::api_spec::path_heard::PathWhy::Response(d), cx.now, cx.rand, cx.packets[i], iset![cx.packets[i]]);
         assert(seq![e][0] == e);
         lemma_sound_one(a.rec_st(), b.rec_st(), e, cx);
