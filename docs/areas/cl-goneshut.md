@@ -58,3 +58,9 @@ At 95777747e: `quick.sh` on `shell/{gone_stop,gone_idle,gone_held,act_ok,blind,g
 and `quic/conn::{rx_gone,rx_ev}`, `cargo test --workspace`, the cheap gates but `proof-callers`. It is red on `lemma_born_rtt`,
 `lemma_born_kept_view` and `lemma_born_pto`, as at `phase-cl-gone` 23396c974 (`cl-gone2`'s; its 9cf267474 reports them removed or used).
 Not run: seeds of the whole crates (`gone_stop`: seeds 0-4 by dev.sh before its last split, 0, 1, 3 after), ct-check.
+
+## Merged with `cl-gone2` (9cf267474) and `cl-goneids` (892233f45)
+
+At 0aa4e402a `gone_excused` is `!one_address`, or (`gone_else_dry` or `failed_shut`) and none of `closed_by_packet`, `closed_by_server`,
+`closed_by_stop`, `closed_by_tls`, `closed_held`, `closed_at_birth`. Checked there: 19 shell modules of the merge by `quick.sh`,
+`cargo test --workspace`, every cheap gate (`proof-callers` green again). Not run: a crate whole, seeds, ct-check.
