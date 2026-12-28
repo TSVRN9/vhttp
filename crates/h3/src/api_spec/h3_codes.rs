@@ -54,8 +54,10 @@ pub open spec fn req_err_code(e: ReqError) -> u64 {
 }
 
 /// A stream error is neither a rejection nor a cancellation, nor no error: those codes stand for what the server decided, not for what the bytes are.
+/// Nor does the bytes' connection error say that there is none.
 pub open spec fn own_code(e: ReqError) -> bool {
-    e matches ReqError::Stream(c) ==> c != H3_REQUEST_REJECTED && c != H3_REQUEST_CANCELLED && c != H3_NO_ERROR
+    &&& e matches ReqError::Stream(c) ==> c != H3_REQUEST_REJECTED && c != H3_REQUEST_CANCELLED && c != H3_NO_ERROR
+    &&& e matches ReqError::Connection(c) ==> c != H3_NO_ERROR
 }
 
 pub proof fn lemma_lines_code(b: Seq<u8>, left: u64)
@@ -112,7 +114,7 @@ pub proof fn lemma_req_code(b: Seq<u8>, ph: request::Phase, acc: Seq<SpecReqEven
 
 proof fn lemma_control_code(b: Seq<u8>, st: CtrlState, fin: bool)
     ensures
-        rfc_control(b, st, fin).1 matches Some(c) ==> h3_code(c),
+        rfc_control(b, st, fin).1 matches Some(c) ==> h3_code(c) && c != H3_NO_ERROR,
     decreases b.len(),
 {
     lemma_frame_header_bounds(b);
@@ -158,7 +160,7 @@ proof fn lemma_decoder_code(b: Seq<u8>)
 /// Every error the uni-stream spec yields is an h3 code.
 pub proof fn lemma_uni_code(b: Seq<u8>, fin: bool, seen: SeenUni)
     ensures
-        rfc_uni_stream(b, fin, seen).1 matches Some(c) ==> h3_code(c),
+        rfc_uni_stream(b, fin, seen).1 matches Some(c) ==> h3_code(c) && c != H3_NO_ERROR,
 {
     if let Some((n, ty)) = rfc_varint_decode(b) {
         let t = b.skip(n as int);

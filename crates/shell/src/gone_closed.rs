@@ -121,7 +121,7 @@ proof fn lemma_by_lasted_for(h: Seq<Ev>, cfg: SpecConfig, m: Life, a: Seq<Act>, 
 
 /// Acts that take nothing in and send nothing but a close leave the closing period as it was.
 #[verifier::spinoff_prover]
-proof fn lemma_same_kept(h: Seq<Ev>, cfg: SpecConfig, m: Life, a: Seq<Act>, k: int, n: int, x: Addr)
+pub(crate) proof fn lemma_same_kept(h: Seq<Ev>, cfg: SpecConfig, m: Life, a: Seq<Act>, k: int, n: int, x: Addr)
     requires
         0 < k <= n <= a.len(),
         homebody(h, a, x),
@@ -175,7 +175,7 @@ proof fn lemma_by_lasted_at(h: Seq<Ev>, cfg: SpecConfig, m: Life, a: Seq<Act>, s
 }
 
 /// The acts before `Gone` of such a life: at one address, the first a packet, and the clock only went on.
-proof fn lemma_before(h: Seq<Ev>, m: Life, x: Addr)
+pub(crate) proof fn lemma_before(h: Seq<Ev>, m: Life, x: Addr)
     requires
         clocked(h, m),
         one_address(h, m, x),
@@ -242,7 +242,7 @@ proof fn lemma_no_later(h: Seq<Ev>, m: Life, n: int, k: int)
 }
 
 /// The wait for the client had run out (`waited_at`).
-proof fn lemma_by_waited(h: Seq<Ev>, cfg: SpecConfig, m: Life, s: int, n: int, x: Addr)
+pub(crate) proof fn lemma_by_waited(h: Seq<Ev>, cfg: SpecConfig, m: Life, s: int, n: int, x: Addr)
     requires
         one_clock(h),
         clocked(h, m),
@@ -382,7 +382,7 @@ proof fn lemma_first_end(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, k: i
 
 /// The first end was no later than the time `lasted_at` counts from: the close went out at that time.
 #[verifier::spinoff_prover]
-proof fn lemma_end_time(h: Seq<Ev>, cfg: SpecConfig, m: Life, a: Seq<Act>, n: int) -> (e: int)
+pub(crate) proof fn lemma_end_time(h: Seq<Ev>, cfg: SpecConfig, m: Life, a: Seq<Act>, n: int) -> (e: int)
     requires
         0 < n <= a.len(),
         closed_by_us(h, a) is Some,
@@ -473,7 +473,7 @@ proof fn lemma_quiet_after(a: Seq<Act>, s: int)
 }
 
 /// The period from the first end on was over before the time `a` reached.
-proof fn lemma_ended_by(h: Seq<Ev>, cfg: SpecConfig, m: Life, a: Seq<Act>, e: int, n: int)
+pub(crate) proof fn lemma_ended_by(h: Seq<Ev>, cfg: SpecConfig, m: Life, a: Seq<Act>, e: int, n: int)
     requires
         0 < e <= a.len(),
         ending(h, cfg, m, a.take(e)),

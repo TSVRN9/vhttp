@@ -717,6 +717,234 @@ proof fn lemma_app_fresh(old: SpecServer, u: Unit, new: SpecServer, w: World, w2
     lemma_app_now(new.hist, u, w2.ls[j].acts, b, p, q, x, taken_up(old, new));
 }
 
+/// HTTP/3's bytes close with a code that says what broke: never that there is no error.
+proof fn lemma_no_error_end(fs: Seq<SpecFrame>, r: ReadTo)
+    ensures
+        !ends_with(fs, r, H3_NO_ERROR),
+{
+    let hd = quic::h3s_cut::read_of(fs, r);
+    assert forall|x: u64| !#[trigger] bytes_end(fs, r, x, H3_NO_ERROR) by {
+        h3::api_spec::h3_codes::lemma_req_code(hd(x), h3::request::Phase::AwaitHeaders, Seq::empty(), r(x).1);
+        h3::api_spec::h3_codes::lemma_uni_code(hd(x), r(x).1, heard_seen(hd, x));
+        reveal(h3::request::rfc_request_stream);
+    }
+}
+
+/// `lemma_shut_part` of one step.
+#[verifier::spinoff_prover]
+proof fn lemma_part_step(old: SpecServer, u: Unit, new: SpecServer, w: World, w2: World, c: ConnId)
+    requires
+        app_step(old, u, new, w, w2),
+        w2.who.contains_key(c),
+        new.slots.contains_key(c),
+        old.slots.contains_key(c) ==> conn_open(old.slots[c].q),
+        app_shut(new.slots[c].q),
+        shut_code(new.slots[c].q) == H3_NO_ERROR,
+    ensures
+        u is Part,
+        old.slots.contains_key(c),
+{
+    reveal(app_step);
+    lemma_conns_at(old, u, new, c);
+    let q = new.slots[c].q;
+    reveal(stepped);
+    if old.slots.contains_key(c) {
+        assert(close_told(old.slots[c].q) && why_told(old.slots[c].q)) by {
+            lemma_slot_was(old, u, new, w, w2, c);
+        }
+        assert(streams_took_log(old.slots[c].q.h3s.conn, old.slots[c].q.log)) by {
+            lemma_slot_was(old, u, new, w, w2, c);
+            reveal(h3_told);
+            lemma_logged_at(old, c);
+        }
+        if u is Transmit || u is Observe {
+            lemma_quiet_app(old, u, new, c);
+        }
+        reveal(close_told);
+        assert(sent_log(q) == sent_log(old.slots[c].q));
+    } else {
+        assert(sent_log(q).len() == 0) by {
+            lemma_new_unsent(old, u, new, c);
+        }
+    }
+    lemma_own_at(old, new, c);
+    lemma_unit_app(old, u, new, c, H3_NO_ERROR);
+    if closed_for(conn_in(old, c), q, H3_NO_ERROR) {
+        let p = conn_in(old, c);
+        assert forall|r: ReadTo| !#[trigger] h3_ended(read_before(p), got_frames(q.log, 0), r, H3_NO_ERROR) by {
+            lemma_no_error_end(got_frames(q.log, 0), r);
+        }
+    }
+}
+
+/// A connection that a unit closed with H3_NO_ERROR was parted with by a stopping server: the unit was its `Part`.
+#[verifier::spinoff_prover]
+pub proof fn lemma_shut_part(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, m: int, c: ConnId)
+    requires
+        server_ok_run(h, cfg, run, units),
+        0 <= m < units.len(),
+        run[m + 1].slots.contains_key(c),
+        run[m].slots.contains_key(c) ==> conn_open(run[m].slots[c].q),
+        shows_app(run, c, m + 1, H3_NO_ERROR),
+    ensures
+        units[m] is Part,
+        run[m].slots.contains_key(c),
+{
+    hide(server_ok_run);
+    hide(unit_ok);
+    hide(led_of);
+    hide(app_shut);
+    hide(shut_code);
+    hide(conn_open);
+    reveal(shows_app);
+    lemma_who_next(h, cfg, run, units, m, c);
+    lemma_app_step(h, cfg, run, units, m);
+    lemma_part_step(run[m], units[m], run[m + 1], led_of(run, units, m).0, acts_next(run[m], units[m], run[m + 1], led_of(run, units, m).0), c);
+}
+
+/// The slot after a step of a run has its life.
+#[verifier::spinoff_prover]
+proof fn lemma_who_next(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, m: int, c: ConnId)
+    requires
+        server_ok_run(h, cfg, run, units),
+        0 <= m < units.len(),
+        run[m + 1].slots.contains_key(c),
+    ensures
+        acts_next(run[m], units[m], run[m + 1], led_of(run, units, m).0).who.contains_key(c),
+{
+    hide(server_ok_run);
+    hide(unit_ok);
+    hide(led_of);
+    lemma_led_heard(h, cfg, run, units, m + 1);
+    assert(led_of(run, units, m + 1).0.who.dom().contains(c));
+    lemma_led_same(run, units, m);
+}
+
+/// An application close stays one over a step of a connection that was not open, and no step begins it.
+#[verifier::spinoff_prover]
+proof fn lemma_since_step(old: SpecServer, u: Unit, new: SpecServer, w: World, w2: World, c: ConnId)
+    requires
+        app_step(old, u, new, w, w2),
+        w2.who.contains_key(c),
+        new.slots.contains_key(c),
+        old.slots.contains_key(c) && !conn_open(old.slots[c].q),
+        app_shut(new.slots[c].q),
+    ensures
+        app_shut(old.slots[c].q),
+        shut_code(old.slots[c].q) == shut_code(new.slots[c].q),
+{
+    reveal(app_step);
+    lemma_conns_at(old, u, new, c);
+    let (o, q) = (old.slots[c].q, new.slots[c].q);
+    lemma_close_kept(o, q);
+    assert(q.h3s.conn.v_close_spec() == o.h3s.conn.v_close_spec());
+    if u is Transmit && u->Transmit_slot == c {
+        reveal(stepped);
+        lemma_slot_was(old, u, new, w, w2, c);
+        lemma_transmit_app(old, c, u->Transmit_now, new);
+    } else {
+        assert(sent_log(q) == sent_log(o)) by {
+            if u is Transmit {
+                reveal(stepped);
+                assert(q == o);
+            }
+        }
+    }
+}
+
+/// Slot `c` holds a connection that is not open from view `m + 1` to view `i`.
+#[verifier::opaque]
+pub open spec fn over_from(run: Seq<SpecServer>, c: ConnId, m: int, i: int) -> bool {
+    &&& forall|k: int| m < k <= i ==> (#[trigger] run[k]).slots.contains_key(c)
+    &&& forall|k: int| m < k < i ==> !conn_open((#[trigger] run[k]).slots[c].q)
+}
+
+/// `lemma_since_step` of a step of a run.
+#[verifier::spinoff_prover]
+proof fn lemma_shut_back(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, k: int, c: ConnId)
+    requires
+        server_ok_run(h, cfg, run, units),
+        0 <= k < units.len(),
+        run[k].slots.contains_key(c) && run[k + 1].slots.contains_key(c),
+        !conn_open(run[k].slots[c].q),
+        app_shut(run[k + 1].slots[c].q),
+    ensures
+        app_shut(run[k].slots[c].q),
+        shut_code(run[k].slots[c].q) == shut_code(run[k + 1].slots[c].q),
+{
+    hide(server_ok_run);
+    hide(unit_ok);
+    hide(led_of);
+    hide(app_shut);
+    hide(shut_code);
+    hide(conn_open);
+    lemma_who_next(h, cfg, run, units, k, c);
+    lemma_app_step(h, cfg, run, units, k);
+    lemma_since_step(run[k], units[k], run[k + 1], led_of(run, units, k).0, acts_next(run[k], units[k], run[k + 1], led_of(run, units, k).0), c);
+}
+
+/// What holds at `i`, and before wherever it holds after, holds at `j`.
+proof fn lemma_down(p: spec_fn(int) -> bool, j: int, i: int)
+    requires
+        j <= i,
+        p(i),
+        forall|k: int| j <= k < i && p(k + 1) ==> #[trigger] p(k),
+    ensures
+        p(j),
+    decreases i - j,
+{
+    if j < i {
+        lemma_down(p, j + 1, i);
+    }
+}
+
+/// Slot `c` of view `k` shows an application close with `x`.
+#[verifier::opaque]
+pub open spec fn shows_app(run: Seq<SpecServer>, c: ConnId, k: int, x: u64) -> bool {
+    app_shut(run[k].slots[c].q) && shut_code(run[k].slots[c].q) == x
+}
+
+/// ... one view before too, if the connection was not open then.
+#[verifier::spinoff_prover]
+proof fn lemma_shows_back(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, k: int, c: ConnId, x: u64)
+    requires
+        server_ok_run(h, cfg, run, units),
+        0 <= k < units.len(),
+        over_from(run, c, k - 1, k + 1),
+        shows_app(run, c, k + 1, x),
+    ensures
+        shows_app(run, c, k, x),
+{
+    hide(server_ok_run);
+    assert(run[k].slots.contains_key(c) && run[k + 1].slots.contains_key(c) && !conn_open(run[k].slots[c].q)) by {
+        reveal(over_from);
+    }
+    reveal(shows_app);
+    lemma_shut_back(h, cfg, run, units, k, c);
+}
+
+/// An application close that a connection shows once it is over, it showed as it left Open.
+#[verifier::spinoff_prover]
+pub proof fn lemma_shut_since(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, m: int, i: int, c: ConnId, x: u64)
+    requires
+        server_ok_run(h, cfg, run, units),
+        0 <= m < i <= units.len(),
+        over_from(run, c, m, i),
+        shows_app(run, c, i, x),
+    ensures
+        shows_app(run, c, m + 1, x),
+{
+    hide(server_ok_run);
+    let p = |k: int| shows_app(run, c, k, x);
+    assert forall|k: int| m + 1 <= k < i && p(k + 1) implies #[trigger] p(k) by {
+        assert(over_from(run, c, k - 1, k + 1)) by {
+            reveal(over_from);
+        }
+        lemma_shows_back(h, cfg, run, units, k, c, x);
+    }
+    lemma_down(p, m + 1, i);
+}
+
 /// Slot `c` over a unit.
 proof fn lemma_app_slot(old: SpecServer, u: Unit, new: SpecServer, w: World, w2: World, c: ConnId)
     requires
