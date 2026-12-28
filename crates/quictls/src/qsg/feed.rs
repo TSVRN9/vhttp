@@ -109,7 +109,7 @@ pub fn kind(l: Level) -> (k: PacketKind)
 /// `feed_read`'s charge: the read of at most `max` bytes, and the end getter that bounds the count, at the glue's
 /// largest size.
 pub open spec fn x_feed_read(max: nat) -> nat {
-    0x10_0000 * (max + 1) + 2 * k_h3s()
+    0x6_C000 * (max + 1) + 2 * k_h3s()
 }
 
 /// What TLS's step at level `l` may send (`TlsApi::on_crypto`, ruling TLSI-R3b): the flight answers Initial data only.

@@ -467,9 +467,9 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
         proof {
             lemma_conn_cost_values();
             lemma_h3s_cost_values();
-            assert(c_h3s_byte() * (d@.len() as nat + 1) == 0x10_0000 * d@.len() + 0x10_0000) by (nonlinear_arith)
+            assert(c_h3s_byte() * (d@.len() as nat + 1) == 0x6_C000 * d@.len() + 0x6_C000) by (nonlinear_arith)
                 requires
-                    c_h3s_byte() == 0x10_0000,
+                    c_h3s_byte() == 0x6_C000,
             ;
         }
         let ghost v0 = self.view();

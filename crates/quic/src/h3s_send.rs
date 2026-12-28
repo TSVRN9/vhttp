@@ -730,13 +730,13 @@ proof fn lemma_send_budget(n: nat)
     h3::api::lemma_h3_cost_values();
     lemma_h3s_cost_values();
     assert(B_PUMP == 8192);
-    assert(x_fstep() == 0x5_0070);
-    assert(x_sweep() == 104 * 0x9_0070);
-    assert(x_flush() == 0x1_6000 * 8192 + 16 * 0x9_0070);
+    assert(x_fstep() == 0x2_E070);
+    assert(x_sweep() == 104 * 0x5_0070);
+    assert(x_flush() == 0x1_6000 * 8192 + 16 * 0x5_0070);
     let k = x_h3s_call(n);
     assert(x_h3s_pump(0, n) == c_h3s_byte() * (0 + B_PUMP as nat + 1) + (0 + 1) * k);
     assert((0 + 1) * k == k) by (nonlinear_arith);
-    assert(x_h3s_pump(0, n) >= 0x10_0000 * 8193 + x_h3s_call(n));
+    assert(x_h3s_pump(0, n) >= 0x6_C000 * 8193 + x_h3s_call(n));
     assert(0x100 * (cost_log2(n) + 1) <= 0x1000 * (cost_log2(n) + 1)) by (nonlinear_arith);
 }
 

@@ -258,7 +258,7 @@ proof fn lemma_allowed_qs_body_err_rejects(v: SpecQuicServer, id: u64, d: Seq<u8
 /// Raised by Task 23 under the coordinator's rulings (b)/(c) of 2026-12-03 (RCA C23): each must cover what one call makes of `H3ServerApi`'s and `TlsApi`'s calls
 /// (`compose::lemma_qs_cost_covers`).
 pub closed spec fn c_qs_byte() -> nat {
-    0x200_0000
+    0x97_0000
 }
 
 /// Raised by QS-G under ruling QSG-R2 (2026-12-09; RCA cost-callee-fixed): a call's fixed work is its callees' fixed
@@ -282,7 +282,7 @@ pub closed spec fn mem_qs() -> nat {
 /// The constants' values, for the layers that compose them (Task 23's cost and memory sums).
 pub proof fn lemma_qs_cost_values()
     ensures
-        c_qs_byte() == 0x200_0000,
+        c_qs_byte() == 0x97_0000,
         c_qs_unit() == 0x20_0000_0000,
         c_qs_level() == 0x1_0000,
         mem_qs() == 0xd2_3000,

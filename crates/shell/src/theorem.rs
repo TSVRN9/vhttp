@@ -1805,7 +1805,7 @@ pub open spec fn log2(n: nat) -> nat
 /// docs/rca/2026-12-03-turn-cost-below-callee-costs.md) so one turn covers the calls it makes: `lemma_unit_covers` (in
 /// `units_g::costs`) proves each unit's share at least the callees' bounds.
 pub closed spec fn c_turn_byte() -> nat {
-    0x800_0000
+    0x99_0000
 }
 
 pub closed spec fn c_turn_unit() -> nat {
@@ -2193,7 +2193,7 @@ pub proof fn lemma_half_left(n0: nat, n1: nat, out: nat)
     assert(u == 0x4000_0000_0000 + 0x4000 * 25);
     assert(p * u == 1024 * u);
     assert(full == 1024 * 1200 && out_max() == 673 * 1200);
-    assert(X_TURN() == 0x800_0000 * (65535 + 1024 * 1200 + 1) + 1026 * (0x8000_0000_0000 + 0x1_0000 * 25));
+    assert(X_TURN() == 0x99_0000 * (65535 + 1024 * 1200 + 1) + 1026 * (0x8000_0000_0000 + 0x1_0000 * 25));
 }
 
 /// The halves' costs, each at the size it ran at, sum to at most `x_two`; `n2`: the size after the first half, `n4` at the
@@ -2267,7 +2267,7 @@ pub proof fn lemma_theorem_mem_values()
 
 pub proof fn lemma_turn_values()
     ensures
-        c_turn_byte() == 0x800_0000,
+        c_turn_byte() == 0x99_0000,
         c_turn_unit() == 0x8000_0000_0000,
         c_turn_level() == 0x1_0000,
         c_unit_share() == 0x4000_0000_0000,

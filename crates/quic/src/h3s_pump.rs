@@ -374,7 +374,7 @@ pub open spec fn x_fstep() -> nat {
 /// `flush`'s bound: at most `B_PUMP` bytes handed to `stream_write` over at most `F_CALLS` calls (each `x_conn(given)`),
 /// and per call `x_fstep`.
 pub open spec fn x_flush() -> nat {
-    0x1_6000 * (B_PUMP as nat) + F_CALLS as nat * (0x4_0000 + x_fstep())
+    0x1_6000 * (B_PUMP as nat) + F_CALLS as nat * (0x2_2000 + x_fstep())
 }
 
 /// `flush`'s budget over one try, `t` tries left (stated apart for the rlimit): the try's cost is there, and what it
@@ -384,17 +384,17 @@ proof fn lemma_flush_cost(left: nat, given: nat, t: nat)
         given <= left,
         t >= 1,
     ensures
-        x_conn(given) + x_fstep() <= 0x1_6000 * left + t * (0x4_0000 + x_fstep()),
-        0x1_6000 * ((left - given) as nat) + (t - 1) as nat * (0x4_0000 + x_fstep()) + x_conn(given) + x_fstep()
-            == 0x1_6000 * left + t * (0x4_0000 + x_fstep()),
+        x_conn(given) + x_fstep() <= 0x1_6000 * left + t * (0x2_2000 + x_fstep()),
+        0x1_6000 * ((left - given) as nat) + (t - 1) as nat * (0x2_2000 + x_fstep()) + x_conn(given) + x_fstep()
+            == 0x1_6000 * left + t * (0x2_2000 + x_fstep()),
 {
     lemma_conn_cost_values();
-    assert(x_conn(given) == 0x1_6000 * given + 0x4_0000);
-    assert((t - 1) as nat * (0x4_0000 + x_fstep()) == t * (0x4_0000 + x_fstep()) - (0x4_0000 + x_fstep())) by (nonlinear_arith)
+    assert(x_conn(given) == 0x1_6000 * given + 0x2_2000);
+    assert((t - 1) as nat * (0x2_2000 + x_fstep()) == t * (0x2_2000 + x_fstep()) - (0x2_2000 + x_fstep())) by (nonlinear_arith)
         requires
             t >= 1,
     ;
-    assert((t - 1) as nat * (0x4_0000 + x_fstep()) >= 0) by (nonlinear_arith);
+    assert((t - 1) as nat * (0x2_2000 + x_fstep()) >= 0) by (nonlinear_arith);
 }
 
 impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
@@ -616,7 +616,7 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
         proof {
             lemma_pump_kept_refl(c_init);
             lemma_conn_cost_values();
-            assert(x_fstep() == 0x5_0070);
+            assert(x_fstep() == 0x2_E070);
             assert(v_init.skip(0) + nd =~= v_init);
             lemma_tried_none(v_init);
             lemma_resets_none(c_init, c_init);
@@ -639,9 +639,9 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
                 self.goaways == old(self).goaways,
                 left <= B_PUMP,
                 tries <= F_CALLS,
-                x_fstep() == 0x5_0070,
-                b.n() >= 0x1_6000 * (left as nat) + (F_CALLS - tries) as nat * (0x4_0000 + x_fstep()),
-                n0 + 0x1_6000 * (left as nat) + (F_CALLS - tries) as nat * (0x4_0000 + x_fstep())
+                x_fstep() == 0x2_E070,
+                b.n() >= 0x1_6000 * (left as nat) + (F_CALLS - tries) as nat * (0x2_2000 + x_fstep()),
+                n0 + 0x1_6000 * (left as nat) + (F_CALLS - tries) as nat * (0x2_2000 + x_fstep())
                     <= b.n() + x_flush(),
                 att.len() == tries,
                 forall|j: int| 0 <= j < tries && j < v_init.len() ==> #[trigger] att[j] == v_init[j].id,
@@ -710,7 +710,7 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
 
 /// `sweep`'s cost per entry: the queue scans, the question to the transport, and a release.
 pub open spec fn x_sweep_one() -> nat {
-    F_STEP as nat + 0x4_0000 + x_rel()
+    F_STEP as nat + 0x2_2000 + x_rel()
 }
 
 /// `sweep`'s bound, at most `H3S_PENDING_CAP` entries.
@@ -854,7 +854,7 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
         proof {
             lemma_pump_kept_refl(c0);
             lemma_path_refl(v0);
-            assert(x_sweep_one() == 0x9_0070);
+            assert(x_sweep_one() == 0x5_0070);
         }
         while i < self.pend.len
             invariant
@@ -862,9 +862,9 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
                 self.wf(),
                 i <= self.pend.view().len(),
                 self.pend.view().len() - i <= k <= H3S_PENDING_CAP,
-                b.n() >= k * 0x9_0070,
-                n0 + k * 0x9_0070 <= b.n() + H3S_PENDING_CAP * 0x9_0070,
-                x_sweep_one() == 0x9_0070,
+                b.n() >= k * 0x5_0070,
+                n0 + k * 0x5_0070 <= b.n() + H3S_PENDING_CAP * 0x5_0070,
+                x_sweep_one() == 0x5_0070,
                 pump_kept(self.conn.view(), c0),
                 self.conn.view().lc == c0.lc,
                 self.conn.view().v_events_spec() == c0.v_events_spec(),
@@ -945,7 +945,7 @@ pub const A_STEP: u64 = 512;
 
 /// `apply_one`'s bound: the glue's scans and at most two connection calls.
 pub open spec fn x_apply() -> nat {
-    A_STEP as nat + 0x8_0000
+    A_STEP as nat + 0x4_4000
 }
 
 //= https://www.rfc-editor.org/rfc/rfc9000#section-20
@@ -1018,7 +1018,7 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
             h3s_batch_ok(old(self).es@, rest),
             h3s_write_ok(old(self).conn.view(), old(self).h3.view(), old(self).es@, old(self).pend.view(), tail, nw),
             code <= VARINT_MAX,
-            old(b).n() >= 0x8_0000,
+            old(b).n() >= 0x4_4000,
         ensures
             sized() && C::capped() ==> final(b).asked() <= old(b).asked() + m_c_close(0),
             rest.len() > 0 ==> outs_kept(old(self).conn.view(), final(self).conn.view()),
@@ -1041,7 +1041,7 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
             final(self).emitted == old(self).emitted,
             !(final(self).conn.view().v_phase_spec() is Open),
             forall|y: u64| tx_ready(old(self).conn.view(), old(self).es@, y) ==> #[trigger] tx_ready(final(self).conn.view(), final(self).es@, y),
-            old(b).n() - final(b).n() <= 0x8_0000,
+            old(b).n() - final(b).n() <= 0x4_4000,
     {
         proof {
             lemma_conn_cost_values();
@@ -1085,7 +1085,7 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
             h3s_batch_pend(old(self).h3.view(), old(self).pend.view(), tail),
             h3s_write_ok(old(self).conn.view(), old(self).h3.view(), old(self).es@, old(self).pend.view(), tail, nw),
             out_why(old(self).conn.view(), crate::h3s_why::grounds(old(self).h3.view(), old(self).refused@), SpecOutput::ResetStream { stream_id, code }),
-            old(b).n() >= 0x8_0000,
+            old(b).n() >= 0x4_4000,
         ensures
             sized() && C::capped() ==> final(b).asked() <= old(b).asked() + m_c_small(),
             rest.len() > 0 ==> outs_kept(old(self).conn.view(), final(self).conn.view()),
@@ -1109,7 +1109,7 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
             final(self).emitted == old(self).emitted,
             forall|y: u64| tx_ready(old(self).conn.view(), old(self).es@, y) ==> #[trigger] tx_ready(final(self).conn.view(), final(self).es@, y),
             pq_kept_order(old(self).pend.view(), final(self).pend.view()),
-            old(b).n() - final(b).n() <= 0x8_0000,
+            old(b).n() - final(b).n() <= 0x4_4000,
     {
         proof {
             lemma_conn_cost_values();
@@ -1432,7 +1432,7 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
             lemma_ans_refl(self.conn.view(), self.es@);
             assert(sv.take(0) =~= Seq::<SpecOutput>::empty());
             lemma_emitted_none(self.emitted@.to, sv.take(0));
-            assert(x_apply() == 0x8_0200);
+            assert(x_apply() == 0x4_4200);
             assert(sv.take(0) =~= Seq::<SpecOutput>::empty());
             lemma_em_none(self.emitted@.to);
         }
@@ -1491,9 +1491,9 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
                         sv[j]->Request_stream_id,
                     ),
                 n <= MAX_OUTS,
-                b.n() >= (n - k) * 0x8_0200,
-                old(b).n() - b.n() <= k * 0x8_0200,
-                old(b).n() >= n * 0x8_0200,
+                b.n() >= (n - k) * 0x4_4200,
+                old(b).n() - b.n() <= k * 0x4_4200,
+                old(b).n() >= n * 0x4_4200,
             decreases n - k,
         {
             let o = outs.replace(k, Output::CloseConnection { code: 0 });
@@ -1609,7 +1609,7 @@ pub open spec fn ev_load(e: SpecStreamEvent) -> nat {
 /// `feed_event`'s bound: h3's call, the application of at most `MAX_OUTS` outputs and their list's drop, a byte of the
 /// event at most `c_h3s_byte`.
 pub open spec fn x_feed(l: nat) -> nat {
-    0x1_0000 * l + 0x40_0000
+    0x1_0000 * l + 0x1B_0000
 }
 
 /// `feed_all`'s step in bytes: event `k`'s share of the batch's.
@@ -1980,7 +1980,7 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
             assert(h3s_held_one(es0->0, ev));
             h3::api::lemma_h3_cost_values();
             lemma_log2_mem(self.h3.mem_len());
-            assert(x_apply() == 0x8_0200);
+            assert(x_apply() == 0x4_4200);
         }
         match e {
             StreamEvent::Data { id, data, fin } => {
@@ -2197,7 +2197,7 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
             assert(h3s_held_one(es0->0, ev));
             h3::api::lemma_h3_cost_values();
             lemma_log2_mem(self.h3.mem_len());
-            assert(x_apply() == 0x8_0200);
+            assert(x_apply() == 0x4_4200);
         }
         match e {
             StreamEvent::Reset { id, code } => {
@@ -2415,7 +2415,7 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
             assert(h3s_held_one(es0->0, ev));
             h3::api::lemma_h3_cost_values();
             lemma_log2_mem(self.h3.mem_len());
-            assert(x_apply() == 0x8_0200);
+            assert(x_apply() == 0x4_4200);
         }
         match e {
             StreamEvent::StopSending { id, code } => {
@@ -2574,12 +2574,12 @@ pub proof fn lemma_load_ge_len(r: Seq<SpecStreamEvent>)
 
 /// `feed_all`'s bound: per event its bytes and a fixed charge (h3's call, its outputs, the stream's release).
 pub open spec fn x_feedall(r: Seq<SpecStreamEvent>) -> nat {
-    0x1_0000 * h3s_events_load(r) + 0x45_0000 * r.len()
+    0x1_0000 * h3s_events_load(r) + 0x1D_E000 * r.len()
 }
 
 /// The most a stream's release costs: h3's `tracked` and the connection's `stream_release`.
 pub open spec fn x_rel() -> nat {
-    0x5_0000
+    0x2_E000
 }
 
 /// Event `k`'s cost in the batch: its feed and its release fit its share of `x_feedall` (split from `feed_all` for the
@@ -2590,8 +2590,8 @@ proof fn lemma_feed_cost(rest: Seq<SpecStreamEvent>, k: int)
     ensures
         ev_load(rest[k]) <= h3s_events_load(rest) - h3s_events_load(rest.take(k)),
         h3s_events_load(rest.take(k + 1)) == h3s_events_load(rest.take(k)) + ev_load(rest[k]),
-        x_feed(ev_load(rest[k])) + x_rel() <= 0x1_0000 * ev_load(rest[k]) + 0x45_0000,
-        0x1_0000 * h3s_events_load(rest.take(k + 1)) + 0x45_0000 * (k + 1) <= x_feedall(rest),
+        x_feed(ev_load(rest[k])) + x_rel() <= 0x1_0000 * ev_load(rest[k]) + 0x1D_E000,
+        0x1_0000 * h3s_events_load(rest.take(k + 1)) + 0x1D_E000 * (k + 1) <= x_feedall(rest),
 {
     lemma_load_take_step(rest, k);
     lemma_load_take_mono(rest, k + 1, rest.len() as int);
@@ -2967,7 +2967,7 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
                 old(self).es@,
                 id,
             ) && rx_of(rk.skip(1), id).len() == 0,
-            old(b).n() >= 0x4_5C00,
+            old(b).n() >= 0x2_7C00,
         ensures
             sized() && C::capped() ==> final(b).asked() <= old(b).asked() + m_c_small(),
             final(self).wf_at(rk.skip(1), None),
@@ -2990,7 +2990,7 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
                 final(self).pend.view(),
                 id,
             ) ==> h3s_freed(final(self).conn.view(), final(self).es@, id),
-            old(b).n() - final(b).n() <= 0x4_5C00,
+            old(b).n() - final(b).n() <= 0x2_7C00,
     {
         proof {
             lemma_pump_kept_refl(self.conn.view());
@@ -3089,9 +3089,9 @@ pub proof fn lemma_feed_arith1(l: nat, b0: nat, b1: nat, c: nat, k: nat)
     ensures
         b1 >= k * x_apply(),
 {
-    assert(x_apply() == 0x8_0200);
+    assert(x_apply() == 0x4_4200);
     assert(0x1_0000 * l >= 0x100 * l) by (nonlinear_arith);
-    assert(k * 0x8_0200 <= 6 * 0x8_0200) by (nonlinear_arith)
+    assert(k * 0x4_4200 <= 6 * 0x4_4200) by (nonlinear_arith)
         requires k <= 6;
 }
 
@@ -3106,9 +3106,9 @@ pub proof fn lemma_feed_arith2(l: nat, b0: nat, b1: nat, b2: nat, c: nat, k: nat
     ensures
         b0 - b2 <= x_feed(l),
 {
-    assert(x_apply() == 0x8_0200);
+    assert(x_apply() == 0x4_4200);
     assert(0x1_0000 * l >= 0x100 * l) by (nonlinear_arith);
-    assert(k * 0x8_0200 <= 6 * 0x8_0200) by (nonlinear_arith)
+    assert(k * 0x4_4200 <= 6 * 0x4_4200) by (nonlinear_arith)
         requires k <= 6;
 }
 

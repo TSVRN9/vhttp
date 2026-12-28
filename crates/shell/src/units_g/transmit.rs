@@ -216,7 +216,7 @@ pub proof fn lemma_tx_room(calls: nat, n: nat)
     let p = MAX_POLLS as nat;
     assert(u >= 0x4000_0000_0000);
     assert(MAX_DATAGRAM == 1200);
-    assert(t == x_q(0) + 1200 * 0x200_0000);
+    assert(t == x_q(0) + 1200 * 0x97_0000);
     assert(t + 5 * x_q(0) + 2 * x_tm() <= u);
     assert(calls * t + t == (calls + 1) * t) by (nonlinear_arith);
     if calls < p {
@@ -435,7 +435,7 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
             lemma_turn_values();
             assert(b0 >= MAX_POLLS as nat * x_unit(n) + SHELL_OPS) by (nonlinear_arith)
                 requires
-                    c_turn_byte() == 0x800_0000,
+                    c_turn_byte() == 0x99_0000,
                     out_max() == 673 * 1200 && SHELL_OPS == 0x300,
                     b0 >= x_transmit(out_max(), n),
             ;
