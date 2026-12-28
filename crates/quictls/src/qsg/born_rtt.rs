@@ -20,6 +20,7 @@ use quic::api_spec::conn_view::SpecConn;
 use quic::api_spec::evict::path_slot;
 use quic::api_spec::h3s_compose::*;
 use quic::api_spec::ld_frames::*;
+use quic::api_spec::ld_path::calm;
 use quic::api_spec::ld_run::*;
 use quic::api_spec::ld_rtt::{lemma_rtt_like, rtt_like};
 use quic::conn::conn_ld_ok;
@@ -276,6 +277,73 @@ pub proof fn lemma_born_rtt(d: Seq<u8>, path: PathId, now: u64, r: SpecRand, tp:
     assert(h.at(0) == ld_init(z));
     assert(ld_init(z).v == rec_init(z));
     lemma_rtt_like(h, 0, h.steps.len() as int, z);
+}
+
+/// A call that ended an open connection on the one path leaves its RTT estimate as it was, if no packet taken had an ACK or a
+/// PATH_RESPONSE.
+pub proof fn lemma_end_rtt(old: SpecQuicServer, new: SpecQuicServer, t: u64)
+    requires
+        crate::shut::call_at(old, new, t),
+        old.h3s.conn.v_phase_spec() is Open,
+        !(new.h3s.conn.v_phase_spec() is Open),
+        quiet_log(new.log),
+        old.h3s.conn.ld.now_state().v.rtt.contains_key(0),
+        old.h3s.conn.ld.now_state().v.cc.contains_key(0),
+    ensures
+        conn_ld_ok(new.h3s.conn),
+        new.h3s.conn.ld.now_state().v.rtt[0].smoothed == old.h3s.conn.ld.now_state().v.rtt[0].smoothed,
+        new.h3s.conn.ld.now_state().v.rtt[0].var == old.h3s.conn.ld.now_state().v.rtt[0].var,
+{
+    super::unheard::lemma_call_led(old, new, t);
+    lemma_ended_by(old, new, t);
+    let (a, b) = (old.h3s.conn.ld, new.h3s.conn.ld);
+    let now = clamped(t, old.h3s.conn.now);
+    assert(exists|m: LdRun| #[trigger] calm(a, m) && log_cut(m, b, new.log, old.log.len(), now)) by {
+        reveal(ended_by);
+    }
+    let m = choose|m: LdRun| #[trigger] calm(a, m) && log_cut(m, b, new.log, old.log.len(), now);
+    lemma_quiet_cut(m, b, new.log, old.log.len(), now);
+    assert(ld_ok(b)) by {
+        reveal(conn_ld_ok);
+    }
+    lemma_calm_rtt(a, m, b);
+}
+
+/// Steps that no ACK caused and that start no estimator again, then steps no frame decides: the estimate stands.
+proof fn lemma_calm_rtt(a: LdRun, m: LdRun, b: LdRun)
+    requires
+        calm(a, m),
+        ld_idle(m, b),
+        ld_ok(b),
+        a.now_state().v.rtt.contains_key(0),
+        a.now_state().v.cc.contains_key(0),
+    ensures
+        b.now_state().v.rtt[0].smoothed == a.now_state().v.rtt[0].smoothed,
+        b.now_state().v.rtt[0].var == a.now_state().v.rtt[0].var,
+{
+    let i = a.steps.len() as int;
+    assert(m.first == a.first && a.steps.is_prefix_of(m.steps) && forall|v: int| i <= v < m.steps.len() ==> !((#[trigger] m.steps[v]).act is Sample) && !(
+        m.steps[v].act is Reset)) by {
+        reveal(calm);
+        reveal(LdRun::grew);
+    }
+    assert(b.first == m.first && m.steps.len() <= b.steps.len() && b.steps.take(m.steps.len() as int) == m.steps && forall|v: int| m.steps.len() <= v
+        < b.steps.len() ==> no_frames((#[trigger] b.steps[v]).act)) by {
+        reveal(ld_idle);
+    }
+    assert(m.first == a.first && i <= m.steps.len() && m.steps.take(i) =~= a.steps);
+    assert(b.at(i) == a.now_state()) by {
+        if i > 0 {
+            assert(b.steps[i - 1] == b.steps.take(m.steps.len() as int)[i - 1]);
+            assert(m.steps[i - 1] == m.steps.take(i)[i - 1]);
+        }
+    }
+    assert forall|v: int| i <= v < b.steps.len() implies !((#[trigger] b.steps[v]).act is Sample) && !(b.steps[v].act is Reset) by {
+        if v < m.steps.len() {
+            assert(b.steps[v] == b.steps.take(m.steps.len() as int)[v]);
+        }
+    }
+    lemma_rtt_like(b, i, b.steps.len() as int, 0);
 }
 
 } // verus!
