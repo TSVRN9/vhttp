@@ -114,12 +114,15 @@ pub open spec fn still_due(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, at
         ==> pn < number_under(h, cfg, l, a, ev_data(h[i]), g + 1, off, lg) && ev_now(h[at]) < pto3_after(ev_now(h[i]), least_wait(h, cfg, l, a))
 }
 
+/// It is some time.
+#[verifier::spinoff_prover]
 pub proof fn lemma_least_some(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>)
     ensures
         least_wait(h, cfg, l, a) >= 1_000,
 {
-    hide(their_mad);
     hide(tls);
+    hide(their_mad);
+    hide(their_tp);
 }
 
 //= https://www.rfc-editor.org/rfc/rfc9001#section-6.1
