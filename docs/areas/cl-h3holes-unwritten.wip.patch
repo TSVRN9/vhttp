@@ -1085,7 +1085,7 @@ index 9b634465e..9819ec7f3 100644
  }
  
 diff --git a/crates/quic/src/h3s_whyrun.rs b/crates/quic/src/h3s_whyrun.rs
-index c9f27b863..09f1f26ba 100644
+index c9f27b863..0d3be5284 100644
 --- a/crates/quic/src/h3s_whyrun.rs
 +++ b/crates/quic/src/h3s_whyrun.rs
 @@ -50,6 +50,9 @@ pub open spec fn bytes_why(fs: Seq<SpecFrame>, gs: Seq<u64>, x: u64, c: u64, n:
@@ -1177,7 +1177,7 @@ index c9f27b863..09f1f26ba 100644
 +}
 +
 +/// What `reset_reason` was before it read what h3 wrote on the stream.
-+spec fn reset_reason_unread(fs: Seq<SpecFrame>, gs: Seq<u64>, tight: bool, x: u64, c: u64) -> bool {
++pub open spec fn reset_reason_unread(fs: Seq<SpecFrame>, gs: Seq<u64>, tight: bool, x: u64, c: u64) -> bool {
 +    ||| frame_set(fs).contains(SpecFrame::StopSending { stream_id: x, error_code: c })
 +    ||| x % 4 == 0 && rst_in(fs, x) && (c == H3_REQUEST_INCOMPLETE || c == H3_REQUEST_CANCELLED)
 +    ||| {
