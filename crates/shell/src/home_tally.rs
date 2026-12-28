@@ -213,7 +213,7 @@ pub proof fn lemma_hs_told(h: Seq<Ev>, chains: Seq<tls::config::SpecCertChain>, 
 }
 
 /// An ACK frame of `k` came in a packet of `k`.
-proof fn lemma_named_open(h: Seq<Ev>, a: Seq<Act>, k: PacketKind)
+pub proof fn lemma_named_open(h: Seq<Ev>, a: Seq<Act>, k: PacketKind)
     requires
         top_named(frames_in(h, a), k) is Some,
     ensures

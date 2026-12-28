@@ -25,6 +25,14 @@ use crate::api_spec::evict::path_slot;
 use crate::codes::{AEAD_CONF_LIMIT, MAX_CID_LEN};
 use crate::codes::MIN_INITIAL_DATAGRAM;
 use crate::payload::PacketKind;
+#[cfg(verus_keep_ghost)]
+use super::owed::*;
+#[cfg(verus_keep_ghost)]
+use crate::api::conn::conn_inv;
+#[cfg(verus_keep_ghost)]
+use crate::conn::rxq_of;
+#[cfg(verus_keep_ghost)]
+use crate::payload::frames_elicit;
 
 verus! {
 
@@ -100,6 +108,53 @@ pub proof fn lemma_early_probe_gone(v: SpecConn, k: PacketKind)
     lemma_unfold_v_probes_out(v);
     lemma_unfold_v_probe_owed_spec(v, k);
     assert(v.v_probe_fits(k));
+}
+
+/// Nor does anything keep that probe's timer from being set.
+pub proof fn lemma_early_pto_free(v: SpecConn, k: PacketKind)
+    requires
+        early_road(v),
+        !(k is OneRtt),
+    ensures
+        !v.v_pto_blocked_spec(k),
+{
+    lemma_early_left(v, k);
+    lemma_unfold_v_pto_blocked_spec(v, k);
+}
+
+//= https://www.rfc-editor.org/rfc/rfc9000#section-13.2.1
+//# An endpoint MUST acknowledge all ack-eliciting Initial and Handshake
+//# packets immediately
+/// The ACK timer runs for Initial packet `j` of the log, over since it came.
+pub proof fn lemma_early_ack_timed(v: SpecConn, j: int)
+    requires
+        conn_inv(v),
+        acks_tied(v),
+        early_road(v),
+        may_seal(v, PacketKind::Initial),
+        v.v_phase_spec() is Open,
+        0 <= j < v.rx_log.len(),
+        v.rx_log[j].p.kind is Initial,
+        frames_elicit(v.rx_log[j].p.frames),
+        !acked_since(v.out_log, v.rx_log[j].sent, PacketKind::Initial, v.rx_log[j].p.pn),
+    ensures
+        v.v_ack_term(PacketKind::Initial) matches Some(t) && t <= v.rx_log[j].now,
+{
+    let (x, k) = (v.rx_log[j], PacketKind::Initial);
+    assert(v.spaces.recv_i.wf());
+    lemma_unfold_v_live(v, k);
+    lemma_unfold_v_phase_spec(v);
+    assert(ack_owed(v.v_recv(x.p.kind), x)) by {
+        reveal(acks_tied);
+        assert(rxq_of(v).opens(x.p.kind));
+        assert(answered_or_owed(v.out_log, v.v_recv(x.p.kind), x));
+    }
+    lemma_early_left(v, k);
+    lemma_unfold_v_sent(v, k);
+    lemma_unfold_v_recv(v, k);
+    lemma_unfold_v_ack_fits(v, k);
+    v.spaces.recv_i.lemma_full_fits(v.now, v.hs.local_tp.ack_delay_exponent, v.v_room_spec(k, v.v_left_for_ack() as nat)->0 as int);
+    lemma_answer_timed(v, j);
 }
 
 /// A poll that found nothing more to send left no CRYPTO data of the space that could go.
