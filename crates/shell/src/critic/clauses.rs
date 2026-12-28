@@ -12,6 +12,8 @@ use h3::api_spec::h3_refused::rfc_h3_abort;
 #[cfg(verus_keep_ghost)]
 use h3::conn::spec_control::ctrl_preamble;
 #[cfg(verus_keep_ghost)]
+use h3::request::{rfc_request_stream, ReqError};
+#[cfg(verus_keep_ghost)]
 use quic::api::recovery::*;
 #[cfg(verus_keep_ghost)]
 use quic::api_spec::p4d::conf_limit;
@@ -518,6 +520,38 @@ pub proof fn lemma_reset_groundless_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life
         was_replied(a, stream_id) || !over_their_limit(h, cfg, l, a, stream_id),
     ensures
         !frame_ok(h, cfg, l, a, s, k, pn, to, SpecFrame::ResetStream { stream_id, error_code, final_size }),
+{
+}
+
+//= https://www.rfc-editor.org/rfc/rfc9110#section-5.4
+//# A server that receives a request header field line, field value, or set of fields larger than it wishes to
+//# process MUST respond with an appropriate 4xx (Client Error) status code.
+/// The breach the old clause took: a head HTTP/3 answers itself (431, 421, 501) is a reason to stop reading with H3_NO_ERROR, and it was one to reset the
+/// stream instead of answering.
+pub proof fn lemma_owed_answer_reset_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, s: Seq<Fr>, k: PacketKind, pn: u64, to: Addr, stream_id: u64, final_size: u64)
+    requires
+        rfc_h3_abort(h3_seen(h, l, a), stream_id, h3_read(a, stream_id).1, h3::codes::H3_NO_ERROR),
+        times_in(frames_in(h, a), SpecFrame::StopSending { stream_id, error_code: h3::codes::H3_NO_ERROR }) == 0,
+        rfc_request_stream(h3_seen(h, l, a).req[stream_id], h3_read(a, stream_id).1).1 != Some(ReqError::Stream(h3::codes::H3_NO_ERROR)),
+    ensures
+        !frame_ok(h, cfg, l, a, s, k, pn, to, SpecFrame::ResetStream { stream_id, error_code: h3::codes::H3_NO_ERROR, final_size }),
+{
+}
+
+//= https://www.rfc-editor.org/rfc/rfc9114#section-4.1.1
+//# Servers MUST NOT use the H3_REQUEST_REJECTED error code for requests
+//# that were partially or fully processed.
+/// So was H3_REQUEST_REJECTED for such a head, when the answer was written, or the client's SETTINGS allow it: without the client's own STOP_SENDING
+/// of that code (row rt4-rejected-echo) or a GOAWAY that excluded the request, neither is taken now.
+pub proof fn lemma_answer_rejected_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, s: Seq<Fr>, k: PacketKind, pn: u64, to: Addr, stream_id: u64, final_size: u64)
+    requires
+        was_replied(a, stream_id) || !over_their_limit(h, cfg, l, a, stream_id),
+        times_in(frames_in(h, a), SpecFrame::StopSending { stream_id, error_code: h3::codes::H3_REQUEST_REJECTED }) == 0,
+        !turns_away(h, l, a, stream_id),
+        h3_seen(h, l, a).goaways.len() == 0 || stream_id < h3_seen(h, l, a).goaways.last(),
+        rfc_request_stream(h3_seen(h, l, a).req[stream_id], h3_read(a, stream_id).1).1 != Some(ReqError::Stream(h3::codes::H3_REQUEST_REJECTED)),
+    ensures
+        !frame_ok(h, cfg, l, a, s, k, pn, to, SpecFrame::ResetStream { stream_id, error_code: h3::codes::H3_REQUEST_REJECTED, final_size }),
 {
 }
 
