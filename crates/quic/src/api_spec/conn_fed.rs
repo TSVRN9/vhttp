@@ -523,19 +523,32 @@ pub proof fn lemma_counted_datagram(a: SpecConn, b: SpecConn, path: PathId, len:
 
 /// ... and so by the whole of a received datagram's work. The other side of `lemma_fed_pipe`.
 #[verifier::spinoff_prover]
-pub proof fn lemma_counted_pipe(a: SpecConn, rx: SpecRx, d: Seq<u8>, path: PathId, now: u64, rand: Seq<u8>, c: SpecConn)
+pub proof fn lemma_counted_pipe(w: PassCx, a: SpecConn, rx: SpecRx, kp: Option<SpecKeyPhase>, f: nat, c: SpecConn, kp1: Option<SpecKeyPhase>, f1: nat)
     requires
         a.rs is Some,
-        d.len() <= usize::MAX,
-        pipe_receive_rx(a, rx, d, path, now, rand, c),
-        a.v_has_path(path),
+        w.d.len() <= usize::MAX,
+        pipe_receive_rx(w, a, rx, kp, f, c, kp1, f1),
+        a.v_has_path(w.path),
         !(a.v_phase_spec() is Draining),
         !(a.v_phase_spec() is Closed),
     ensures
-        recv_sum(tr(a.paths.paths, path)) + d.len() <= recv_sum(tr(c.paths.paths, path)),
+        recv_sum(tr(a.paths.paths, w.path)) + w.d.len() <= recv_sum(tr(c.paths.paths, w.path)),
 {
-    let b = choose|b: SpecConn| #[trigger] pipe_mid(a, rx, d, path, now, rand, b, c);
-    lemma_counted_datagram(a, b, path, d.len() as usize, rx.packets, rx.error, now, rand);
+    let (m, b) = choose|m: SpecConn, b: SpecConn| #[trigger] pipe_mid(w, a, rx, kp, f, m, b, c, kp1, f1);
+    let path = w.path;
+    lemma_counted_datagram(a, m, path, w.d.len() as usize, rx.packets, rx.error, w.now, w.rand);
+    lemma_fed_datagram(a, m, path, w.d.len() as usize, rx.packets, rx.error, w.now, w.rand);
+    lemma_fed_some(a, m, Some(path), w.d.len());
+    // the passes behind it take nothing from what the path received
+    let inv = |x: SpecConn| x.rs is Some && recv_sum(tr(m.paths.paths, path)) <= recv_sum(tr(x.paths.paths, path));
+    assert forall|x: SpecConn, z: nat, k: Option<SpecKeyPhase>, g: nat, y: SpecConn| inv(x) && #[trigger] pass_at(w, x, z, k, g, y) implies inv(y) by {
+        let r = open_next_kp(w, z, k, g);
+        lemma_fed_pass(x, y, path, w.d.len() as usize, r.0, r.1, w.now, w.rand, false);
+        let n: nat = if !x.paths.paths.ever(path) { w.d.len() } else { 0 };
+        lemma_fed_some(x, y, Some(path), n);
+        lemma_fed_counts(x, y, Some(path), n, path);
+    }
+    lemma_passes_keep(w, m, rx.end, kp, f, b, kp1, f1, inv);
     if rx.reset_tail is Some {
         reveal(crate::conn::conn_rec_kept);
         lemma_fed_kept(b, c, Some(path), 0);
