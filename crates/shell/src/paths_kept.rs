@@ -442,7 +442,8 @@ proof fn lemma_keeps_unsent(h: Seq<Ev>, cfg: SpecConfig, l: Life)
 
 /// Acts that are no datagrams keep the clause, woven with any steps, with the act that says where the connection went on, or without.
 #[verifier::spinoff_prover]
-proof fn lemma_kept_quiet(h: Seq<Ev>, cfg: SpecConfig, l: Life, r: LdRun, m: Map<PathId, Addr>, tx: bool, o: int, b: Seq<Act>, xs: Seq<Act>, g: Seq<Ev>, from: Addr, to: Addr)
+proof fn lemma_kept_quiet(
+    h: Seq<Ev>, cfg: SpecConfig, l: Life, r: LdRun, m: Map<PathId, Addr>, tx: bool, o: int, b: Seq<Act>, xs: Seq<Act>, g: Seq<Ev>, from: Addr, to: Addr)
     requires
         kept_all(h, cfg, l, b),
         forall|v: int| 0 <= v < xs.len() ==> !((#[trigger] xs[v]) is Sent),
@@ -473,7 +474,8 @@ proof fn lemma_kept_quiet(h: Seq<Ev>, cfg: SpecConfig, l: Life, r: LdRun, m: Map
 
 /// A transmit's datagrams keep the clause, recovery's acts at their places, and open no packet.
 #[verifier::spinoff_prover]
-proof fn lemma_kept_sends(h: Seq<Ev>, cfg: SpecConfig, l: Life, r: LdRun, o: int, b: Seq<Act>, xs: Seq<Act>, m: Map<PathId, Addr>, g: Seq<Ev>, from: Addr, to: Addr)
+proof fn lemma_kept_sends(
+    h: Seq<Ev>, cfg: SpecConfig, l: Life, r: LdRun, o: int, b: Seq<Act>, xs: Seq<Act>, m: Map<PathId, Addr>, g: Seq<Ev>, from: Addr, to: Addr)
     requires
         polls_from(h, cfg, l, r, o, b, xs, m),
         kept_all(h, cfg, l, b),
@@ -516,7 +518,8 @@ proof fn lemma_whole_step(run: Seq<SpecServer>, units: Seq<Unit>, i: int)
 
 /// What `whole_next` makes of a life whose unit did no datagram of it.
 #[verifier::spinoff_prover]
-proof fn lemma_next_quiet(h: Seq<Ev>, cfg: SpecConfig, l: Life, old: SpecServer, u: Unit, new: SpecServer, w: World, w2: World, fs: Seq<Seq<Act>>, j: int, n: int)
+proof fn lemma_next_quiet(
+    h: Seq<Ev>, cfg: SpecConfig, l: Life, old: SpecServer, u: Unit, new: SpecServer, w: World, w2: World, fs: Seq<Seq<Act>>, j: int, n: int)
     requires
         unit_at(h, old, u, new, w, w2),
         0 <= j < w2.ls.len(),
@@ -543,7 +546,8 @@ proof fn lemma_next_quiet(h: Seq<Ev>, cfg: SpecConfig, l: Life, old: SpecServer,
 
 /// ... and of one that transmitted for it, its connection open.
 #[verifier::spinoff_prover]
-proof fn lemma_next_sends(h: Seq<Ev>, cfg: SpecConfig, l: Life, old: SpecServer, u: Unit, new: SpecServer, w: World, w2: World, fs: Seq<Seq<Act>>, c: ConnId, j: int,
+proof fn lemma_next_sends(
+    h: Seq<Ev>, cfg: SpecConfig, l: Life, old: SpecServer, u: Unit, new: SpecServer, w: World, w2: World, fs: Seq<Seq<Act>>, c: ConnId, j: int,
     b: Seq<Act>, xs: Seq<Act>)
     requires
         unit_at(h, old, u, new, w, w2),
@@ -561,7 +565,8 @@ proof fn lemma_next_sends(h: Seq<Ev>, cfg: SpecConfig, l: Life, old: SpecServer,
         kept_all(h, cfg, l, whole_next(old, u, new, w, w2, fs)[j]),
 {
     lemma_next_pathed(h, old, u, new, w, w2, fs, c);
-    lemma_kept_sends(h, cfg, l, new.slots[c].q.h3s.conn.ld, old.slots[c].q.h3s.conn.ld.steps.len() as int, b, xs, new.slots[c].addrs, new.hist, road(old, c), road(new, c));
+    lemma_kept_sends(
+        h, cfg, l, new.slots[c].q.h3s.conn.ld, old.slots[c].q.h3s.conn.ld.steps.len() as int, b, xs, new.slots[c].addrs, new.hist, road(old, c), road(new, c));
 }
 
 /// A unit that is no transmit of the life's own slot.
@@ -577,6 +582,7 @@ proof fn lemma_kept_other(h: Seq<Ev>, cfg: SpecConfig, l: Life, run: Seq<SpecSer
     ensures
         kept_all(h, cfg, l, whole_of(run, units, i + 1)[j]),
 {
+    hide(server_ok_run);
     let (w, w2) = (led_of(run, units, i).0, led_of(run, units, i + 1).0);
     let n = if j < w.ls.len() { w.ls[j].acts.len() as int } else { 0 };
     lemma_unit_unsent(h, cfg, run, units, i, j, n);
@@ -686,7 +692,9 @@ proof fn lemma_kept_open(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<Sp
     lemma_unit_at(h, cfg, run, units, i);
     lemma_whole_step(run, units, i);
     let j = w.who[c];
-    lemma_next_sends(h, cfg, ls[j], run[i], units[i], run[i + 1], w, w2, whole_of(run, units, i), c, j, whole_of(run, units, i)[j], w2.ls[j].acts.skip(w.ls[j].acts.len() as int));
+    lemma_next_sends(
+        h, cfg, ls[j], run[i], units[i], run[i + 1], w, w2, whole_of(run, units, i), c, j, whole_of(run, units, i)[j],
+        w2.ls[j].acts.skip(w.ls[j].acts.len() as int));
 }
 
 /// A datagram before the connection ended.
