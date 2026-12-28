@@ -455,20 +455,20 @@ proof fn lemma_evs_unrenewed(t: Seq<RecSt>, evs: Seq<RxRecEv>, x: int, path: Pat
     }
 }
 
-/// A datagram with no packet processed gives no new allowance.
+/// One pass over a datagram (`api_spec::passes`) with no packet processed gives no new allowance.
 #[verifier::spinoff_prover]
-pub proof fn lemma_unrenewed_datagram(a: SpecConn, b: SpecConn, path: PathId, len: usize, packets: Seq<SpecPlain>, error: Option<(u64, SpecPlain)>,
-    now: u64, rand: Seq<u8>, took: Seq<bool>)
+pub proof fn lemma_unrenewed_pass(a: SpecConn, b: SpecConn, path: PathId, len: usize, packets: Seq<SpecPlain>, error: Option<(u64, SpecPlain)>,
+    now: u64, rand: Seq<u8>, first: bool, took: Seq<bool>)
     requires
         a.rs is Some,
         b.rs is Some,
-        conn_step_on_datagram(a, b, path, len, packets, error, now, rand),
+        super::conn_step::conn_step_pass(a, b, path, len, packets, error, now, rand, first),
         b.v_dgram_took(a, path, packets, took),
         forall|z: int| 0 <= z < took.len() ==> !#[trigger] took[z],
     ensures
         !renewed(b.ld, a.ld.steps.len() as int),
 {
-    let (w, req) = (b.v_rx_paths(a, len as nat, rand), b.v_rx_rec_req(a, path));
+    let (w, req) = (crate::conn::paths_in(b.v_rx_paths(a, len as nat, rand), first), b.v_rx_rec_req(a, path));
     let at = w.a.active_spec();
     let (t0, tp) = (b.v_now_spec(), a.v_peer_ack_tp_spec());
     lemma_rx_rec_steps_unfold(a.rs, b.rs, a.ld, b.ld, path, packets, t0, tp, req, w);

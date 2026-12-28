@@ -267,6 +267,7 @@ proof fn lemma_kept_end(v0: SpecQuicServer, v3: SpecQuicServer, v3c: SpecQuicSer
     now: u64, r: SpecRand, s1: SpecQuicServer, s2: SpecQuicServer, s2b: SpecQuicServer)
     requires
         rx_post(v0, v3, d, path, now, r, s1, s2, s2b),
+        v0.keys.len() == 3,
         quic::api::conn::conn_inv(v0.h3s.conn),
         quic::api::conn::conn_inv(v3c.h3s.conn),
         v3c == (SpecQuicServer { h3s: v3c.h3s, ..v3 }),

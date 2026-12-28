@@ -32,9 +32,7 @@ use quic::api_spec::conn_step::{conn_step_on_datagram, conn_step_on_reset_candid
 #[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
 use quic::api_spec::p4d_pipe::{h3s_step_receive_kp, h3s_step_refeed_kp, rfc_protect_datagram_kp, rx_of_kp};
 #[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
-use quic::api_spec::pipe_step::{accept_counted, accept_cx, accept_datagram_step, accept_mid, all_to_spec, header_dcid, pass_cx, pipe_mid};
-#[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
-use quic::api_spec::conn_step::conn_step_on_datagram;
+use quic::api_spec::pipe_step::{accept_counted, accept_cx, accept_datagram_step, accept_mid, again_len, all_to_spec, header_dcid, pass_cx, pipe_mid};
 #[cfg(verus_keep_ghost)]  // spec and proof fns: erased in a plain build
 use quic::api_spec::passes::{first_ok, lemma_first_pass, lemma_passes_keep, open_next_kp, pass_at, passes, PassCx};
 #[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
@@ -580,7 +578,6 @@ pub proof fn lemma_accept_error(
     ensures
         accept_error_ok(d, path, now, r, tp, q),
 {
-    hide(conn_step_on_datagram);
     reveal(accepted_ok);
     reveal(accept_mid_kp);
     let (k, c, s1, s2) = choose|k: Seq<Option<SpecKeyPair>>, c: SpecConn, s1: SpecQuicServer, s2: SpecQuicServer|
