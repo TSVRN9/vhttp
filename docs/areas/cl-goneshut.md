@@ -64,3 +64,14 @@ Not run: seeds of the whole crates (`gone_stop`: seeds 0-4 by dev.sh before its 
 At 0aa4e402a `gone_excused` is `!one_address`, or (`gone_else_dry` or `failed_shut`) and none of `closed_by_packet`, `closed_by_server`,
 `closed_by_stop`, `closed_by_tls`, `closed_held`, `closed_at_birth`. Checked there: 19 shell modules of the merge by `quick.sh`,
 `cargo test --workspace`, every cheap gate (`proof-callers` green again). Not run: a crate whole, seeds, ct-check.
+
+## A failed path is no excuse at one address
+
+`gone_excused` lost `failed_shut` and the unanswered PATH_CHALLENGE of its reasons: quic sends none to a client on one path until something on it
+was answered (`Paths::may_ask`, kept by `Paths::wf`), so a connection to one address never asks (`gone_unasked`). No exec code changed.
+
+Left of `gone_excused` for one address: a close by either side that no proved case covers, the client's reset token (`cl-gone2`'s), and a close of
+ours that never went (a client that never proved its address, or packet numbers used up).
+
+Checked: `quic/{path,conn::cids,api_spec::conn_paths}`, `shell/{gone_unasked,gone_idle,act_ok,gone_pn}`, seeds 0-4 of `gone_unasked` and
+`gone_idle` by `dev.sh`, `cargo test --workspace`, every cheap gate. Not run: a crate whole, ct-check.
