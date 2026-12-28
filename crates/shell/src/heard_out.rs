@@ -295,14 +295,24 @@ proof fn lemma_came_opened(log: Seq<TlsCall>, d: Seq<u8>, g: nat, pn: u64) -> (r
     (off, seen, key)
 }
 
+/// A datagram before `h[at]` showed the generation `g` in a packet numbered `f`.
+pub open spec fn low_shown(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, at: int, g: nat, f: u64) -> bool {
+    exists|i: int, off: nat, lg: Option<u64>| 0 <= i < at && h[i] is Recv && #[trigger] shows_gen(h, cfg, l, a, ev_data(h[i]), g, off, lg)
+        && number_under(h, cfg, l, a, ev_data(h[i]), g, off, lg) == f
+}
+
+/// One before `h[at]` showed the generation `g`, and three times `least_wait` after it are over at `t`.
+pub open spec fn long_shown(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, at: int, g: nat, t: u64) -> bool {
+    exists|i: int, off: nat, lg: Option<u64>| 0 <= i < at && h[i] is Recv && #[trigger] shows_gen(h, cfg, l, a, ev_data(h[i]), g, off, lg)
+        && t >= pto3_after(ev_now(h[i]), least_wait(h, cfg, l, a))
+}
+
 /// What the key phase `x` has of the keys before its own, told by the datagrams before `h[at]`: they are gone only if one that showed `x`'s generation
 /// came three times `least_wait` before `h[at]` or earlier; and the lowest number under `x`'s own is one that such a datagram showed.
 pub open spec fn olds_shown(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, at: int, x: SpecKeyPhase) -> bool {
     x.gen > 0 ==> {
-        &&& x.prev_rx is None ==> x.first_rx is Some && exists|i: int, off: nat, lg: Option<u64>| 0 <= i < at && h[i] is Recv && #[trigger] shows_gen(h, cfg,
-            l, a, ev_data(h[i]), x.gen, off, lg) && ev_now(h[at]) >= pto3_after(ev_now(h[i]), least_wait(h, cfg, l, a))
-        &&& x.first_rx matches Some(f) ==> exists|i: int, off: nat, lg: Option<u64>| 0 <= i < at && h[i] is Recv && #[trigger] shows_gen(h, cfg,
-            l, a, ev_data(h[i]), x.gen, off, lg) && number_under(h, cfg, l, a, ev_data(h[i]), x.gen, off, lg) == f
+        &&& x.prev_rx is None ==> x.first_rx is Some && long_shown(h, cfg, l, a, at, x.gen, ev_now(h[at]))
+        &&& x.first_rx matches Some(f) ==> low_shown(h, cfg, l, a, at, x.gen, f)
     }
 }
 
@@ -319,49 +329,95 @@ proof fn lemma_least_same(h: Seq<Ev>, cfg: SpecConfig, l: Life, q: SpecQuicServe
     crate::home_log::lemma_tp_same(q.log);
 }
 
-/// So of an open connection, at the time of `h[at]` (`old_keys::olds_told`).
+/// The first packet under `x`'s keys was shown.
 #[verifier::spinoff_prover]
-proof fn lemma_olds_shown(s: SpecServer, h: Seq<Ev>, cfg: SpecConfig, l: Life, c: ConnId, at: int)
+proof fn lemma_low_shown(hist: Seq<Ev>, h: Seq<Ev>, cfg: SpecConfig, l: Life, log: Seq<TlsCall>, x: SpecKeyPhase, f: u64)
     requires
-        olds_told(s),
-        s.slots.contains_key(c),
-        s.hist.is_prefix_of(h),
-        at == s.hist.len(),
-        ev_now(h[at]) == s.last_now,
-        told_by(h, cfg.chains, l, s.slots[c].q.log),
-        least_wait(h, cfg, l, l.acts) == quictls::api_spec::qs_kp::least_pto(s.slots[c].q.log),
-        s.slots[c].q.log.len() > 0,
-        s.slots[c].q.kp is Some,
-        all_rx_came(s.hist, s.slots[c].q.log, kp_rx(s.slots[c].q.kp)),
+        hist.is_prefix_of(h),
+        told_by(h, cfg.chains, l, log),
+        log.len() > 0,
+        came_in(hist, log, x.gen, f),
     ensures
-        olds_shown(h, cfg, l, l.acts, at, s.slots[c].q.kp->0),
+        low_shown(h, cfg, l, l.acts, hist.len() as int, x.gen, f),
 {
-    hide(keys_of);
-    hide(kp_pn);
+    hide(shows_gen);
+    hide(number_under);
+    let i = choose|i: int| 0 <= i < hist.len() && (#[trigger] hist[i]) is Recv && came_as(log, ev_data(hist[i]), x.gen, f);
+    assert(h[i] == hist[i]);
+    let r = lemma_came_shown(h, cfg, l, log, ev_data(h[i]), x.gen, f);
+    assert(shows_gen(h, cfg, l, l.acts, ev_data(h[i]), x.gen, r.0, r.1));
+}
+
+/// The one that set the time of the keys before was shown.
+#[verifier::spinoff_prover]
+proof fn lemma_time_shown(hist: Seq<Ev>, h: Seq<Ev>, cfg: SpecConfig, l: Life, log: Seq<TlsCall>, x: SpecKeyPhase, w: u64, i: int, t: u64)
+    requires
+        w == least_wait(h, cfg, l, l.acts),
+        t >= x.prev_until,
+        hist.is_prefix_of(h),
+        told_by(h, cfg.chains, l, log),
+        log.len() > 0,
+        timed_from(hist, log, x, w, i),
+    ensures
+        long_shown(h, cfg, l, l.acts, hist.len() as int, x.gen, t),
+{
+    hide(shows_gen);
+    hide(pto3_after);
     hide(least_wait);
+    assert(h[i] == hist[i]);
+    let pn = choose|pn: u64| #[trigger] came_as(log, ev_data(hist[i]), x.gen, pn);
+    let r = lemma_came_shown(h, cfg, l, log, ev_data(h[i]), x.gen, pn);
+    assert(shows_gen(h, cfg, l, l.acts, ev_data(h[i]), x.gen, r.0, r.1));
+}
+
+/// What `slot_olds` says of a key phase past the first, in parts.
+#[verifier::spinoff_prover]
+proof fn lemma_olds_parts(hist: Seq<Ev>, q: SpecQuicServer, t: u64) -> (i: int)
+    requires
+        slot_olds(hist, q, t),
+        q.kp is Some && q.kp->0.gen > 0,
+    ensures
+        q.kp->0.prev_rx is None ==> q.kp->0.first_rx is Some && t >= q.kp->0.prev_until,
+        q.kp->0.first_rx matches Some(f) ==> q.kp->0.rx.contains((f, q.kp->0.gen)) && timed_from(hist, q.log, q.kp->0,
+            quictls::api_spec::qs_kp::least_pto(q.log), i),
+{
     hide(quictls::api_spec::qs_kp::least_pto);
     hide(quictls::api_spec::qs_kp::params_known);
-    let (q, hist) = (s.slots[c].q, s.hist);
-    let x = q.kp->0;
-    assert(slot_olds(hist, q, s.last_now)) by {
-        reveal(olds_told);
-    }
+    hide(timed_from);
     reveal(slot_olds);
+    choose|i: int| #[trigger] timed_from(hist, q.log, q.kp->0, quictls::api_spec::qs_kp::least_pto(q.log), i)
+}
+
+/// So of an open connection, at the time of `h[at]` (`old_keys::olds_told`).
+#[verifier::spinoff_prover]
+proof fn lemma_olds_shown(hist: Seq<Ev>, q: SpecQuicServer, h: Seq<Ev>, cfg: SpecConfig, l: Life, at: int)
+    requires
+        slot_olds(hist, q, ev_now(h[at])),
+        hist.is_prefix_of(h),
+        at == hist.len(),
+        told_by(h, cfg.chains, l, q.log),
+        least_wait(h, cfg, l, l.acts) == quictls::api_spec::qs_kp::least_pto(q.log),
+        q.log.len() > 0,
+        q.kp is Some,
+        all_rx_came(hist, q.log, kp_rx(q.kp)),
+    ensures
+        olds_shown(h, cfg, l, l.acts, at, q.kp->0),
+{
+    hide(low_shown);
+    hide(long_shown);
+    hide(timed_from);
+    hide(came_in);
+    hide(least_wait);
+    hide(quictls::api_spec::qs_kp::least_pto);
+    let x = q.kp->0;
     if x.gen > 0 {
+        let i = lemma_olds_parts(hist, q, ev_now(h[at]));
         if let Some(f) = x.first_rx {
             assert(kp_rx(q.kp).contains((f, x.gen)));
-            assert(came_in(hist, q.log, x.gen, f));
-            let i = choose|i: int| 0 <= i < hist.len() && (#[trigger] hist[i]) is Recv && came_as(q.log, ev_data(hist[i]), x.gen, f);
-            assert(h[i] == hist[i]);
-            let r = lemma_came_shown(h, cfg, l, q.log, ev_data(h[i]), x.gen, f);
-            assert(shows_gen(h, cfg, l, l.acts, ev_data(h[i]), x.gen, r.0, r.1));
+            lemma_low_shown(hist, h, cfg, l, q.log, x, f);
         }
         if x.prev_rx is None {
-            let i = choose|i: int| #[trigger] timed_from(hist, q.log, x, quictls::api_spec::qs_kp::least_pto(q.log), i);
-            assert(h[i] == hist[i]);
-            let pn = choose|pn: u64| #[trigger] came_as(q.log, ev_data(hist[i]), x.gen, pn);
-            let r = lemma_came_shown(h, cfg, l, q.log, ev_data(h[i]), x.gen, pn);
-            assert(shows_gen(h, cfg, l, l.acts, ev_data(h[i]), x.gen, r.0, r.1));
+            lemma_time_shown(hist, h, cfg, l, q.log, x, quictls::api_spec::qs_kp::least_pto(q.log), i, ev_now(h[at]));
         }
     }
 }
@@ -879,7 +935,10 @@ proof fn lemma_open_out(h: Seq<Ev>, cfg: SpecConfig, s: SpecServer, w: World, c:
             reveal(slots_led);
             reveal(early_told);
         }
-        lemma_olds_shown(s, h, cfg, l, c, at);
+        assert(slot_olds(s.hist, q, s.last_now)) by {
+            reveal(olds_told);
+        }
+        lemma_olds_shown(s.hist, q, h, cfg, l, at);
     }
     assert(opens_ready(q)) by {
         reveal(slots_sound);
