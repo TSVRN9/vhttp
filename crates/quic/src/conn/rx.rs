@@ -368,6 +368,7 @@ impl Connection {
             final(self).peer_tp == old(self).peer_tp,
             // N9: no CID issued.
             Connection::n9_kept(*old(self), *final(self)),
+            final(self).paths.active_spec() == old(self).paths.active_spec(),
     {
         let ghost b0 = *self;
         let ok = self.ensure_path(path);
