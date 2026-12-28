@@ -109,9 +109,9 @@ proof fn lemma_there_so(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, at: int, j: 
         0 <= j < ls.len(),
         there_for(h, ls[j], at),
     ensures
-        all_opened(h, cfg, ls[j], then(h, ls[j], at), in_turn(h, ls[j], at), at),
-        errors_seen(h, cfg, ls[j], then(h, ls[j], at), in_turn(h, ls[j], at), at),
-        reset_seen(h, cfg, ls[j], then(h, ls[j], at), in_turn(h, ls[j], at), at) || opened_by_one(ls, at),
+        !ends_in_ended_token(h, cfg, ls, at) ==> all_opened(h, cfg, ls[j], then(h, ls[j], at), in_turn(h, ls[j], at), at)
+            && errors_seen(h, cfg, ls[j], then(h, ls[j], at), in_turn(h, ls[j], at), at),
+        reset_seen(h, cfg, ls[j], in_turn(h, ls[j], at), at) || opened_by_one(ls, at) || given_to_another(h, ls, at, j),
 {
 }
 
@@ -153,6 +153,7 @@ proof fn lemma_corner_so(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, at: int, j:
         came_well(h, ls, at),
         0 <= j < ls.len(),
         there_for(h, ls[j], at),
+        !ends_in_ended_token(h, cfg, ls, at),
     ensures
         packet_met(h, cfg, ls[j], then(h, ls[j], at), in_turn(h, ls[j], at), at, off, g, p, bad),
 {
@@ -184,8 +185,8 @@ proof fn lemma_errors_met(h: Seq<Ev>, cfg: SpecConfig, ys: Seq<Life>, ls: Seq<Li
         errors_answered(h, cfg, ys, ls),
 {
     reveal(errors_answered);
-    assert forall|at: int, j: int, off: nat, g: nat, p: SpecPlain| came_well(h, ls, at) && 0 <= j < ls.len() && there_for(h, ls[j], at) && #[trigger] packet_corner(
-        h, cfg, ys[j], at, off, g, p, true) implies packet_met(h, cfg, ls[j], then(h, ls[j], at), in_turn(h, ls[j], at), at, off, g, p, true) by {
+    assert forall|at: int, j: int, off: nat, g: nat, p: SpecPlain| came_well(h, ls, at) && 0 <= j < ls.len() && there_for(h, ls[j], at) && !ends_in_ended_token(h, cfg, ls, at)
+        && #[trigger] packet_corner(h, cfg, ys[j], at, off, g, p, true) implies packet_met(h, cfg, ls[j], then(h, ls[j], at), in_turn(h, ls[j], at), at, off, g, p, true) by {
         lemma_corner_so(h, cfg, ls, at, j, off, g, p, true);
     }
     assert forall|j: int, off: nat, g: nat, p: SpecPlain| 0 <= j < ls.len() && ls[j].acts.len() > 0 && came_well(h, ls, born(ls[j])) && #[trigger] first_corner(
@@ -203,7 +204,7 @@ proof fn lemma_resets_met(h: Seq<Ev>, cfg: SpecConfig, ys: Seq<Life>, ls: Seq<Li
 {
     reveal(resets_answered);
     assert forall|at: int, j: int| came_well(h, ls, at) && 0 <= j < ls.len() && #[trigger] there_for(h, ls[j], at) implies reset_seen(
-        h, cfg, ls[j], then(h, ls[j], at), in_turn(h, ls[j], at), at) || opened_by_one(ls, at) by {
+        h, cfg, ls[j], in_turn(h, ls[j], at), at) || opened_by_one(ls, at) || given_to_another(h, ls, at, j) by {
         lemma_one_received(h, cfg, ls, at);
         lemma_there_so(h, cfg, ls, at, j);
     }
