@@ -242,6 +242,40 @@ proof fn lemma_match_held(q: SpecQuicServer, t: Seq<u8>)
 
 // ---- the unit ------------------------------------------------------------------------------------------------------------
 
+/// A life for which a datagram from `to` is a Stateless Reset sent there. Apart from `lemma_token_addr`, which is at the cap with it
+/// in the whole crate.
+#[verifier::spinoff_prover]
+proof fn lemma_token_went(h: Seq<Ev>, a: Seq<Act>, d: Seq<u8>, to: Addr) -> (n: int)
+    requires
+        token_alone(h, a, d, to),
+    ensures
+        0 <= n < a.len(),
+        a[n] is Sent,
+        ev_peer(h[a[n]->Sent_at]) == to,
+{
+    reveal(token_alone);
+    let i = choose|i: int| #[trigger] token_at(h, a, d, to, i);
+    let cid = frames_in(h, a)[i].f->NewConnectionId_cid;
+    choose|n: int| 0 <= n < a.len() && #[trigger] sent_with(h, a[n], cid, to)
+}
+
+/// An address that the life of a slot sent to is one of the slot's paths'.
+#[verifier::spinoff_prover]
+proof fn lemma_slot_sent(h: Seq<Ev>, s: SpecServer, w: World, c: ConnId, n: int)
+    requires
+        crate::amps::amps_told(h, s, w),
+        w.who.contains_key(c),
+        0 <= n < w.ls[w.who[c]].acts.len(),
+        w.ls[w.who[c]].acts[n] is Sent,
+    ensures
+        !crate::amps::addr_free(s.slots[c].addrs, ev_peer(h[w.ls[w.who[c]].acts[n]->Sent_at])),
+{
+    assert(crate::amps::slot_amp(h, s, w, c)) by {
+        reveal(crate::amps::amps_told);
+    }
+    crate::amps::lemma_sent_holds(h, w.owner, w.who[c], s.hist.len() as int, w.ls[w.who[c]].acts, s.slots[c].q, s.slots[c].addrs, n);
+}
+
 /// A datagram that is a Stateless Reset for a life, by the address it came from, came from an address of one of its connection's paths.
 #[verifier::spinoff_prover]
 pub(crate) proof fn lemma_token_addr(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, k: int, c: ConnId, j: int, d: Seq<u8>, to: Addr)
@@ -258,16 +292,9 @@ pub(crate) proof fn lemma_token_addr(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecS
     hide(server_ok_run);
     hide(run_ok);
     let (s, w) = (run[k], led_of(run, units, k).0);
-    let a = w.ls[j].acts;
     crate::amps::lemma_amps_upto(h, cfg, run, units, k);
-    assert(crate::amps::slot_amp(h, s, w, c)) by {
-        reveal(crate::amps::amps_told);
-    }
-    reveal(token_alone);
-    let i = choose|i: int| #[trigger] token_at(h, a, d, to, i);
-    let cid = frames_in(h, a)[i].f->NewConnectionId_cid;
-    let n = choose|n: int| 0 <= n < a.len() && #[trigger] sent_with(h, a[n], cid, to);
-    crate::amps::lemma_sent_holds(h, w.owner, j, s.hist.len() as int, a, s.slots[c].q, s.slots[c].addrs, n);
+    let n = lemma_token_went(h, w.ls[j].acts, d, to);
+    lemma_slot_sent(h, s, w, c, n);
     reveal(holds_addr);
 }
 
