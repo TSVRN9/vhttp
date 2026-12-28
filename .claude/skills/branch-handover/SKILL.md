@@ -16,8 +16,8 @@ Stop at a head that can land: three clauses proved and landed beat six half done
    stood still for 33 minutes with no line in its log.
    Without leave to run or rekey mutants it stops at its rekey step: run its other steps by hand, and say so. Run them once before the last
    proof is done: they find a generated file edited by hand, a critic lemma nobody calls and a close code that moved, and each costs a new run of the seeds.
-3. `scripts/rlimit-seeds.sh CRATE 5`: nothing above 7,000,000. Split what is. A cloud session does not run shell whole on five seeds (skill
-   cloud-engineer): changed modules and their users on seeds 0-4, the whole crate on seed 0; the batch's full check runs the rest.
+3. `scripts/rlimit-seeds.sh CRATE 5`: nothing above 7,000,000. Split what is. This step is the integrator's: a cloud session runs no crate whole (skill
+   cloud-engineer) but quick.sh on the changed modules and their direct users, and hands over.
    In a loop over crates write the exit code of each beside its name (`r=0; scripts/rlimit-seeds.sh $c 5 > $c.out 2>&1 || r=$?; echo "$c rc $r"`), and never
    judge by a `tail`: three red crates once read as green, the word "ok" being missing and nobody looking for it. `python3 -I tools/rlseeds.py CRATE --pin tools/verus-pin.txt
    --ceilings tools/rlimit-ceilings.txt target/rlimit-seeds/CRATE/seed-[0-4].json` judges a finished run again in a second.
@@ -44,7 +44,7 @@ Before you write "no exec fn gained a requires", compare the signatures of the e
 ## Merge several branches into one batch
 - Merge one branch at a time and get it through `scripts/dev.sh` on the modules that conflicted before the next. git's clean merges break too:
   two branches that each add a lemma of the same name in different places merge into a duplicate, and an import one side made private goes.
-- After a merge, check each crate whole (`scripts/quick.sh CRATE`) before you say that it passes, not the modules whose files changed: a lemma in a
+- Integrator: after a merge, check each crate whole (`scripts/quick.sh CRATE`) before you say that it passes, not the modules whose files changed: a lemma in a
   file that no side touched breaks when a definition it reads has moved (quic's `ld_from`, shell's `critic::get::asked`, `sealed`), and dev.sh on
   the changed modules is green meanwhile.
 - A merge can drop a conjunct or a line that both sides have. After you resolve, list each line that is in HEAD and in MERGE_HEAD more often
