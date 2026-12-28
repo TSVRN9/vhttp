@@ -21,3 +21,5 @@ Row mm-reply-same-turn, closed. The cause: docs/rca/2026-12-28-reply-in-the-turn
   - e4-gen-tried: `tries_gen` asks more than RFC 9001 §6.4; a narrowing is in progress. It needs too the key phase's retention and `mm-rec-acts`.
   - e4-end-wide: needs a quictls ensures, that a call which closed the connection logged each packet in error as refused unless something in front of it closed it.
   - gate-first-num and the offsets in `Opened` (turned away out of order): not started.
+- **The branch tip is WIP and not for merge**: take 06c117c28. Above it: the start of the gate-walk-errors fix in `quic` with a test that fails until it is whole, and the narrowing of
+  `tries_gen` (e4-gen-tried), not verified whole.
