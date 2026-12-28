@@ -75,7 +75,7 @@ fn long_loss(between: bool) -> Connection {
 /// Handshake packet `pn` of the client acknowledges ours, `largest`, at `at` ms.
 fn acked(c: &mut Connection, pn: u64, largest: u64, at: u64) {
     let hs = PlainPacket { kind: PacketKind::Handshake, dcid: L0.to_vec(), ..ini(pn, vec![ack(largest)]) };
-    c.on_datagram_b(0, 1200, vec![hs], None, at * MS, &rnd(2), Tracked::assume_new());
+    c.on_datagram_b(0, 1200, vec![hs], None, at * MS, &rnd(2), true, Tracked::assume_new());
     assert_eq!(c.phase(), Phase::Open);
 }
 
