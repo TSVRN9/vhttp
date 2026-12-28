@@ -156,6 +156,8 @@ pub mod paths_fated;
 #[cfg(verus_keep_ghost)]
 pub mod paths_walk;
 #[cfg(verus_keep_ghost)]
+pub mod paths_view;
+#[cfg(verus_keep_ghost)]
 pub mod paths_pto;
 #[cfg(verus_keep_ghost)]
 pub mod paths_lasting;

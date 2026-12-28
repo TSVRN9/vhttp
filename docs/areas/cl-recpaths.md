@@ -140,6 +140,13 @@ epoch is below `u32::MAX`. The session of branch phase-cl-recpaths-reset is to p
 
 `paths_walk::lemma_tab_packet`: the same to the end of the packet's steps, with those after its last frame that decide nothing.
 
-Not done: the
-packet's steps before and after its frames; the unit and the run; `settled`, `all_verdicts`, `waits` and `nears` over several paths.
-So `paths_told` at every view is not proved.
+`paths_view` is the two ends of that walk. `lemma_tab_start`: `view_tab` (every path's `rtt` of the acts, `la`, the space in use, and
+`paths_fated::aloft_tab` with `outstanding`, the `flight_told` of `paths_pto`) gives `mid_tab` of no frame. `lemma_view_told`: the round
+trips of `view_tab` are those of `paths_told`. `lemma_tab_end`: where the frames are done, acts that are `Acked`, `Lost` or `Counted`
+give `view_tab` again, under the premise that a tracked packet of the space is decided by them iff `fate` decided it (not discharged: it
+is to come of `decided::agrees` and `recs::tied` for the records `mid_tab` leaves in flight). Which of `Acked` and `Lost` each is, the
+rulings need, and nothing here says. No caller yet.
+
+Not done: the packet's steps before its frames (the other spaces' flight, `flights` and the rulings are not carried); `Pump`'s
+`Persist` and `Dropped`; the unit and the run; `settled`, `all_verdicts`, `waits` and `nears` over several paths. So `paths_told` at
+every view is not proved. The run lemma is to conclude `paths_fits_run::told_views` (branch phase-cl-recpaths3), which step 7 takes.
