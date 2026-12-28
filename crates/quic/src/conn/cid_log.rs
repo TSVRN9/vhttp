@@ -7,6 +7,8 @@
 use vstd::prelude::*;
 use super::*;
 use crate::api_spec::conn_view::SpecConn;
+use crate::datagram::SpecOutDatagram;
+use crate::payload::PacketKind;
 #[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
 use crate::cid::tokens_of_key;
 #[cfg(verus_keep_ghost)]
@@ -50,19 +52,72 @@ pub open spec fn packet_drawn(g: Seq<Seq<u8>>, p: SpecOutPacket) -> bool {
     &&& frames_drawn(g, p.frames)
 }
 
-/// The spin bit `rand` draws.
-pub open spec fn rand_spin(rand: Seq<u8>) -> bool {
-    rand[128] & 1 == 1
-}
-
 //= https://www.rfc-editor.org/rfc/rfc9000#section-17.4
 //# An
 //# endpoint that does not support this feature MUST disable it, as
 //# defined below.
-/// The spin bit a step leaves is the one before it or the op's own draw `b`, never the peer's: what §17.4 lets an
-/// endpoint that disables the feature send. A 1-RTT packet carries it (`dcid_unshared`).
-pub open spec fn conn_spin_by(o: SpecConn, n: SpecConn, b: bool) -> bool {
-    n.paths.spin == o.paths.spin || n.paths.spin == b
+//
+//= https://www.rfc-editor.org/rfc/rfc9000#section-17.4
+//# It is RECOMMENDED that endpoints set the spin bit to a random
+//# value either chosen independently for each packet or chosen
+//# independently for each connection ID.
+/// The spin bit of a 1-RTT packet to the destination connection ID `dcid`, on a connection whose drawn bit is `bit`: one value per ID,
+/// never the peer's.
+pub open spec fn spin_for(bit: bool, dcid: Seq<u8>) -> bool {
+    bit != (dcid.len() > 0 && dcid[0] & 1 == 1)
+}
+
+/// `spin_for`, run.
+pub(super) fn spin_of(bit: bool, dcid: &[u8]) -> (r: bool)
+    ensures
+        r == spin_for(bit, dcid@),
+{
+    bit != (dcid.len() > 0 && dcid[0] & 1 == 1)
+}
+
+//= https://www.rfc-editor.org/rfc/rfc9000#section-17.4
+//# Even when the spin bit is not disabled by
+//# the administrator, endpoints MUST disable their use of the spin bit
+//# for a random selection of at least one in every 16 network paths, or
+//# for one in every 16 connection IDs,
+/// Every 1-RTT packet of `log` has the spin bit its destination ID has on a connection whose drawn bit is `bit`.
+#[verifier::opaque]
+pub open spec fn log_spun(log: Seq<SpecOutDatagram>, bit: bool) -> bool {
+    forall|i: int, j: int|
+        0 <= i < log.len() && 0 <= j < log[i].packets.len() && (#[trigger] log[i].packets[j]).kind is OneRtt ==> log[i].packets[j].spin == spin_for(
+            bit,
+            log[i].packets[j].dcid,
+        )
+}
+
+/// A datagram built with the bit, logged.
+pub proof fn lemma_spun_push(log: Seq<SpecOutDatagram>, bit: bool, d: SpecOutDatagram)
+    requires
+        log_spun(log, bit),
+        forall|j: int| 0 <= j < d.packets.len() && (#[trigger] d.packets[j]).kind is OneRtt ==> d.packets[j].spin == spin_for(bit, d.packets[j].dcid),
+    ensures
+        log_spun(log.push(d), bit),
+{
+    reveal(log_spun);
+    assert forall|i: int, j: int| 0 <= i < log.push(d).len() && 0 <= j < log.push(d)[i].packets.len() && (#[trigger] log.push(d)[i].packets[j]).kind is OneRtt implies log.push(d)[i].packets[j].spin == spin_for(bit, log.push(d)[i].packets[j].dcid) by {
+        if i < log.len() {
+            assert(log.push(d)[i] == log[i]);
+            assert(log[i].packets[j].kind is OneRtt);
+        } else {
+            assert(log.push(d)[i] == d);
+            assert(d.packets[j].kind is OneRtt);
+        }
+    }
+}
+
+/// The spin bit drawn for a connection.
+pub open spec fn rand_spin(rand: Seq<u8>) -> bool {
+    rand[128] & 1 == 1
+}
+
+/// A step keeps the connection's drawn bit (drawn at `accept`), so every 1-RTT packet to one ID has one spin bit (`spin_for`).
+pub open spec fn conn_spin_kept(o: SpecConn, n: SpecConn) -> bool {
+    n.paths.spin == o.paths.spin
 }
 
 /// `i1` extends `i0` by CIDs of `ks` only.
@@ -381,10 +436,48 @@ pub proof fn lemma_chals_push(a: crate::path::Paths, b: crate::path::Paths, rand
         forall|r: PathId| r != q ==> #[trigger] b.chals(r) == a.chals(r),
     ensures
         chals_from(a, b, rand, u, u + 1),
+        chals_all(a, b, u, u + 1),
 {
     reveal(chals_from);
     assert forall|r: PathId| a.chals(r).is_prefix_of(#[trigger] b.chals(r)) by {
         assert(b.chals(r).take(a.chals(r).len() as int) =~= a.chals(r));
+    }
+    assert forall|s: int| u <= s < u + 1 implies #[trigger] chal_at(a, b, s) by {
+        assert(b.chals(q)[a.chals(q).len() as int].0 == s);
+    }
+}
+
+/// Slice `s` was spent: a challenge started from `a` to `b` has it.
+pub open spec fn chal_at(a: crate::path::Paths, b: crate::path::Paths, s: int) -> bool {
+    exists|q: PathId, i: int| a.chals(q).len() <= i < b.chals(q).len() && (#[trigger] b.chals(q)[i]).0 == s
+}
+
+/// Each of the slices `u0..u1` started a challenge: the count of them is not ahead of the validations.
+pub open spec fn chals_all(a: crate::path::Paths, b: crate::path::Paths, u0: int, u1: int) -> bool {
+    forall|s: int| u0 <= s < u1 ==> #[trigger] chal_at(a, b, s)
+}
+
+/// `chals_all` composes, the logs growing.
+pub proof fn lemma_chals_all_trans(a: crate::path::Paths, b: crate::path::Paths, c: crate::path::Paths, u0: int, u1: int, u2: int)
+    requires
+        chals_all(a, b, u0, u1),
+        chals_all(b, c, u1, u2),
+        forall|q: PathId| a.chals(q).is_prefix_of(#[trigger] b.chals(q)),
+        forall|q: PathId| b.chals(q).is_prefix_of(#[trigger] c.chals(q)),
+    ensures
+        chals_all(a, c, u0, u2),
+{
+    assert forall|s: int| u0 <= s < u2 implies #[trigger] chal_at(a, c, s) by {
+        if s < u1 {
+            assert(chal_at(a, b, s));
+            let (q, i) = choose|q: PathId, i: int| a.chals(q).len() <= i < b.chals(q).len() && (#[trigger] b.chals(q)[i]).0 == s;
+            assert(b.chals(q).is_prefix_of(c.chals(q)));
+            assert(c.chals(q)[i] == b.chals(q)[i]);
+        } else {
+            assert(chal_at(b, c, s));
+            let (q, i) = choose|q: PathId, i: int| b.chals(q).len() <= i < c.chals(q).len() && (#[trigger] c.chals(q)[i]).0 == s;
+            assert(a.chals(q).is_prefix_of(b.chals(q)));
+        }
     }
 }
 
@@ -542,6 +635,13 @@ pub proof fn lemma_adds_exists(l: Seq<CidUpdate>, a: int)
 /// N9 at `accept` (ConnApi::accept, apart from `conn_step_accept`, whose witness keeps no log): the one CID issued is
 /// the draw's first; none polled; the client's original DCID's `Add` waits.
 pub open spec fn conn_accept_cids(first: SpecPlain, rand: Seq<u8>, c: SpecConn) -> bool {
+    //= https://www.rfc-editor.org/rfc/rfc9000#section-17.4
+    //# Even when the spin bit is not disabled by
+    //# the administrator, endpoints MUST disable their use of the spin bit
+    //# for a random selection of at least one in every 16 network paths, or
+    //# for one in every 16 connection IDs,
+    // The connection's bit is the draw, never the client's: the steps keep it (`conn_spin_kept`).
+    &&& c.paths.spin == rand_spin(rand)
     &&& c.cids.issued_g == seq![rand.subrange(0, 8)]
     &&& c.cids.add_mark == 0
     &&& c.cids.od_add == seq![first.dcid]
@@ -763,17 +863,18 @@ impl Connection {
     }
 
     /// N9 inside an op: the CIDs issued and the challenges started are draws of `rand` only, none polled; the spin bit is
-    /// kept or drawn.
+    /// kept.
     pub(super) open(super) spec fn n9_from(o: Connection, c: Connection, rand: Seq<u8>) -> bool {
         &&& issued_from(o.issued_g@, c.issued_g@, rand_cids(rand))
         &&& chals_same(o.paths, c.paths) && c.chal_used == o.chal_used || chals_from(o.paths, c.paths, rand, o.chal_used as int, c.chal_used as int)
+        &&& chals_all(o.paths, c.paths, o.chal_used as int, c.chal_used as int)
         &&& c.add_mark == o.add_mark
         &&& c.od_add == o.od_add
         &&& c.routed_g == o.routed_g
         &&& c.tokens_registered == o.tokens_registered
         &&& c.dirty_g == o.dirty_g
         &&& c.hs_dl == o.hs_dl
-        &&& c.spin == o.spin || c.spin == rand_spin(rand)
+        &&& c.spin == o.spin
         &&& c.local_cids.reset_key_spec() == o.local_cids.reset_key_spec()
         &&& c.local_cids.sent_spec() == o.local_cids.sent_spec()
     }
@@ -809,6 +910,8 @@ impl Connection {
             lemma_chals_kept(b.paths, c.paths, rand, b.chal_used as int);
         }
         lemma_chals_trans(a.paths, b.paths, c.paths, rand, a.chal_used as int, b.chal_used as int, c.chal_used as int);
+        reveal(chals_from);
+        lemma_chals_all_trans(a.paths, b.paths, c.paths, a.chal_used as int, b.chal_used as int, c.chal_used as int);
         if Connection::n9_kept(a, b) {
             assert(issued_from(a.issued_g@, b.issued_g@, ks));
         }
@@ -867,7 +970,7 @@ impl Connection {
         ensures
             conn_issued_by(c0.view_spec(), c1.view_spec(), rand_cids(rand)),
             conn_chals_drawn(c0.view_spec(), c1.view_spec(), rand),
-            conn_spin_by(c0.view_spec(), c1.view_spec(), rand_spin(rand)),
+            conn_spin_kept(c0.view_spec(), c1.view_spec()),
     {
         c0.lemma_cids_inv();
         c1.lemma_cids_inv();
@@ -888,6 +991,7 @@ impl Connection {
             c1.local_cids.sent_spec() == c0.local_cids.sent_spec(),
             crate::cid::ids_stay(c0.local_cids, c1.local_cids),
             peer_ids_held(c0.peer_cids, c1.peer_cids),
+            crate::api_spec::conn_marks::local_marks(c0.local_cids, c1.local_cids),
         ensures
             conn_ids_kept(c0.view_spec(), c1.view_spec()),
     {

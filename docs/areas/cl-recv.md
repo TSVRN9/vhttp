@@ -43,8 +43,7 @@ close, and there is a reason for it) still had when it ended (`held_to`; rows e4
 
 | Corner | Why it is not proved | To close |
 |---|---|---|
-| the life was over by then (`was_over`) | the master asks for `ending`, which has no time and no failed path in the reasons `end_known` gives | row e4-end-wide |
-| a generation that `must_try` leaves out | the old keys' time | row e4-gen-tried |
+| a 1-RTT generation left behind (`packets_left::left_behind`) | the server began a generation of its own within the turn before; or two invariants of the key phase are not stated | row e4-gen-tried |
 | a packet in error in front of another | the last alone is judged | row gate-walk-errors |
 | turned away out of order (`turned_oddly`) | the acts' offsets are witnesses: a packet that is in the datagram twice may be logged at its second place, and `came_to` does not say that what came later lies behind | row gate-log-offsets: exact offsets in `Opened`, out of quictls' log |
 
@@ -56,10 +55,11 @@ The datagram that begins a connection has its own: `first_met::lemma_first_met` 
 
 | Corner | Why it is not proved | To close |
 |---|---|---|
-| the life was over when it was done with the datagram | as above | row e4-end-wide |
-| an Initial that opens with its number read against the first act's, and not with no number known | the master reads it so, the server with what it knew before the datagram | row gate-first-num |
 | a packet in error in front of another | the last alone is judged | row gate-walk-errors |
 | its number was refused out of order (`full_oddly`) | the acts' offsets, as above | as above |
+
+Of that datagram the master reads each number with none known, as the server does (`progress::read_against`, row gate-first-num, open: the server should read against the highest number received): only a client that writes an Initial number shorter than §17.1 allows before an acknowledgement
+loses a packet by it (`critic::drops::lemma_read_against_first_owed_rejects`).
 
 Proved with it: of that datagram the master asks for Initials alone, since a life has no other keys after its first act (`lemma_initial_alone`); and the ID of the life is the one in the datagram's first header (`first_heard` says it now).
 
@@ -81,18 +81,40 @@ The ways out, each with its reason:
   that connection ends the second one's token is in no table, so "gone" cannot be left out;
 - the connection was over (`was_over`), or the turn's draw was unlucky.
 
-Not said yet: a datagram whose first bytes name the connection itself (`receive` compares the tail when the first packet did not open), and one whose first bytes name another connection there, which compares its own tokens only (row cl-reset-corners).
+Where the first bytes name the connection itself (cl-resets3): `own_reset::all_own_resets_heard`, also a conjunct of `accounted_by`. Of a datagram
+with a short header, no longer than a UDP payload, that names no other connection there and that no 1-RTT key of the life opens, the number read
+against the largest opened (`own_unread`), each life that was there, was not over and has the token has a `Reset { at }` act (`own_heard`; where
+the server shuts the datagram out, the life takes none from that address and the act list has it as brought, which `reset_seen` already excuses by
+`takes_from`). quictls: `lemma_short_dropped` (the walk opens nothing and keeps the last 16 bytes) and `resets::lemma_receive_resets`. The
+table may lead the datagram there by the ID (`receive`) or, the ID retired, by the token (`reset`); both are proved. `reset_corner` asks
+`!(names_nobody || own_unread)` now.
 
-Where the two stand (read by cl-resets, not proved):
-- **Names itself.** The server does compare: `protect::open_datagram_w` gives `reset_tail` when the first packet does not open (`Ok((None, _))`, 21 bytes or more), and quictls's pipeline
-  passes it to `on_reset_candidate`. Proved of it is one direction (`resets::lemma_receive_drained`: nothing else drains). Missing: `rx.reset_tail` matching ends an open connection, through
-  `lemma_drained_pass`'s `c1`, then the `Reset` act in the server, and `reset_corner` narrowed from `!names_nobody`. Where any packet of the datagram opened, `received_ok` already excuses it
-  (`opened_by_one`).
+Not said:
+- **Names itself, another shape.** A long header, or a first packet that a key opens and that is then turned away. The second needs a narrow excuse in the statement: §10.3.1 makes the comparison
+  a MUST only where the first packet cannot be associated or decrypted. Where any packet of the datagram opened, `received_ok` already excuses it (`opened_by_one`).
 - **Names another.** A server gap, not a lawful silence: §10.3.1 has the comparison be made "when the first packet in an incoming datagram either cannot be associated with a connection or
   cannot be decrypted", against "all stateless reset tokens associated with the remote address". `quic::route::rfc_route` sends the datagram to the connection its DCID names, which looks for its
   own tokens only. An honest client's reset lands there only if its random bytes hit a live ID of ours (8 bytes drawn: about 2^-64 each). Two fixes: route by the token first where it is another
   connection's (§10.3: "endpoints MUST treat any packet ending in a valid stateless reset token as a Stateless Reset"; the packet statements then need that excuse), or a second slot's turn after a
   first packet that did not open (a two-slot unit).
+
+## What it takes to delete `resets_answered`
+
+`reset_corner` is wider than the two datagrams above, and the premise asks `reset_seen` of all of it, so proofs alone do not delete it. Each of these needs an excuse in the master's
+`reset_seen`, with the RFC sentence and a witness that the near case is refused (read by cl-resets2, not proved):
+
+| Corner | Why the server is silent, lawfully |
+|---|---|
+| `given_elsewhere` | the client broke §10.3.2 ("MUST NOT be used for multiple connection IDs"); the table keeps the first |
+| `was_over` | the connection had ended and takes in nothing (§10.2); `ending` does not cover every way of being over (row e4-end-wide) |
+| `token_alone` fails on `contradicts` | the client broke §19.15 |
+| `token_alone` fails on an ID retired between the turn's clock read and the datagram | §10.3.1: "MUST NOT check for ... connection IDs that have been retired"; the master judges at the clock read |
+
+And "names another" is the server's to fix (above).
+
+**The coordinator's plan for this premise (2026-12-28), where it stands.** R0 (resets3) and corners2 are merged. No server change or proof waits on a ruling in: R1 (the token table keyed by
+remote address and token, `reset_ok` and `held_to` at `ev_peer(h[at])`, row reset-token-addr) and the long header of R2. Held for the user, because each makes `master` excuse more and the task
+forbids that: R2c (the connection the header names no longer sees the datagram), R3 (`given_elsewhere`, `contradicts`), R4a (`reset_seen` judged at the datagram, not at the clock read), R5 (`was_over`).
 
 ## What `all_opened` and `errors_seen` needed
 

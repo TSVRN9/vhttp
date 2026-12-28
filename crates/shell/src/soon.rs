@@ -675,6 +675,57 @@ pub proof fn lemma_unread_same(h: Seq<Ev>, a: Seq<Act>, b: Seq<Act>, id: u64)
     lemma_strip_reads(b, id, tls::flight::Level::Initial);
 }
 
+/// What is said of the connection of a slot at a step that reads the clock, whatever it owes.
+#[verifier::spinoff_prover]
+pub proof fn lemma_view_at(t: Told, h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, ms: Seq<Life>, j: int, c: ConnId, k: int)
+    requires
+        told_ok(t, h, cfg, ls, ms),
+        reads_at(t.r, k),
+        leads(t.run, t.units, t.at[k], c, j),
+    ensures
+        0 <= j < ms.len(),
+        ({
+            let (q, l, n) = (t.r.views[k].slots[c].q, led_of(t.run, t.units, t.at[k]).0.ls[j], pos(t.r, k));
+            &&& t.run[t.at[k]] == t.r.views[k] && 0 <= t.at[k] < t.units.len()
+            &&& t.r.views[k].hist == h.take(n)
+            &&& known(h.take(n), cfg, l, q) && slot_sound(q) && pumped(q.h3s) && quictls::api_spec::tls_broke::unbroken(q)
+            &&& until_tick(ms[j], n) matches Some(a) && strip(a) == strip(l.acts) && starts(a) && starts(l.acts)
+            &&& crate::units::work_due(q) ==> t.r.views[k].backlog.contains(c)
+        }),
+{
+    hide(server_ok_run);
+    let (run, units, i, n) = (t.run, t.units, t.at[k], pos(t.r, k));
+    let v = t.r.views[k];
+    reveal(told_ok);
+    lemma_step_in(t.r, h, k);
+    lemma_run_len(h, cfg, run, units);
+    assert(run[i] == v && 0 <= i < run.len() && clock_next(run, units, i)) by {
+        reveal(woven_at_ok);
+        reveal(over_all);
+        assert(clock_first(t.r.ts[k], units, t.at[k], t.at[k + 1]) && t.at[k + 1] < run.len());
+        lemma_clock_unit(t, h, cfg, k);
+    }
+    assert(v.hist =~= h.take(n) && slots_sound(v) && crate::units::units_inv(v)) by {
+        reveal(over_all);
+        reveal(run_in);
+        assert(prefix_of(v.hist, h) && view_sound(v));
+    }
+    lemma_slot_ticks(h, cfg, run, units, ls, i, c);
+    lemma_slot_known(h, cfg, run, units, i, c);
+    lemma_cfg_at(h, cfg, run, units, i);
+    lemma_all_pumped(h, cfg, run, units, i);
+    lemma_led_known(h, cfg, run, units, i);
+    let q = v.slots[c].q;
+    let w = led_of(run, units, i).0;
+    assert(slot_sound(q)) by { reveal(slots_sound) }
+    assert(pumped(q.h3s)) by { reveal(all_pumped) }
+    assert(crate::why_run::led_ok(w.ls[w.who[c]], q)) by { reveal(all_led) }
+    assert(j == w.who[c] && 0 <= j < ls.len() && ls.len() == ms.len() && until_tick(ls[j], n) == Some(w.ls[j].acts)) by { reveal(same_lives) }
+    assert(same_life(ls[j], ms[j]) && life_timed(h, ls[j]) && life_timed(h, ms[j])) by { reveal(same_lives) }
+    let _ = crate::shut_owes::lemma_same_until(h, cfg, ls[j], ms[j], w.ls[j].acts, n);
+    lemma_until_value(h, ls[j], ms[j], n);
+}
+
 /// The connection that owes at step `k` is open, and what is said of it then.
 #[verifier::spinoff_prover]
 pub proof fn lemma_view_known(t: Told, h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, ms: Seq<Life>, j: int, c: ConnId, k: int, d: Duty)
@@ -697,35 +748,7 @@ pub proof fn lemma_view_known(t: Told, h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life
                 && starts(a) && starts(l.acts)
         }),
 {
-    hide(server_ok_run);
-    let (run, units, i, n) = (t.run, t.units, t.at[k], pos(t.r, k));
-    let v = t.r.views[k];
-    reveal(told_ok);
-    lemma_step_in(t.r, h, k);
-    lemma_run_len(h, cfg, run, units);
-    assert(run[i] == v && 0 <= i < run.len() && clock_next(run, units, i)) by {
-        reveal(woven_at_ok);
-        reveal(over_all);
-        assert(clock_first(t.r.ts[k], units, t.at[k], t.at[k + 1]) && t.at[k + 1] < run.len());
-        lemma_clock_unit(t, h, cfg, k);
-    }
-    assert(v.hist =~= h.take(n) && slots_sound(v)) by {
-        reveal(over_all);
-        reveal(run_in);
-        assert(prefix_of(v.hist, h) && view_sound(v));
-    }
-    lemma_slot_ticks(h, cfg, run, units, ls, i, c);
-    lemma_slot_known(h, cfg, run, units, i, c);
-    lemma_cfg_at(h, cfg, run, units, i);
-    lemma_all_pumped(h, cfg, run, units, i);
-    lemma_led_known(h, cfg, run, units, i);
-    let q = v.slots[c].q;
-    let w = led_of(run, units, i).0;
-    assert(slot_sound(q)) by { reveal(slots_sound) }
-    assert(pumped(q.h3s)) by { reveal(all_pumped) }
-    assert(crate::why_run::led_ok(w.ls[w.who[c]], q)) by { reveal(all_led) }
-    assert(same_life(ls[j], ms[j]) && life_timed(h, ls[j]) && life_timed(h, ms[j])) by { reveal(same_lives) }
-    lemma_until_value(h, ls[j], ms[j], n);
+    lemma_view_at(t, h, cfg, ls, ms, j, c, k);
     lemma_owes_open(t, h, cfg, ls, ms, j, c, k, d);
 }
 

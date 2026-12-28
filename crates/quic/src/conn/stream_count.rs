@@ -565,6 +565,7 @@ pub open spec fn conn_ids_kept(old: SpecConn, new: SpecConn) -> bool {
     &&& new.cids.issued_g.len() > 0 && new.cids.issued_g[0] == old.cids.issued_g[0]
     &&& crate::cid::ids_stay(old.cids.local_cids, new.cids.local_cids)
     &&& peer_ids_held(old.cids.peer_cids, new.cids.peer_cids)
+    &&& crate::api_spec::conn_marks::local_marks(old.cids.local_cids, new.cids.local_cids)
 }
 
 /// The same of a step that reports a packet acknowledged or lost (`ids_report` says which).
@@ -661,6 +662,8 @@ pub open spec fn rets_acked(v: Option<SpecRecovery>, o: PeerCids, c: PeerCids) -
 pub open spec fn ids_report(p: PeerCids, l: LocalCids, r: Option<(bool, SpecRecord)>, p2: PeerCids, l2: LocalCids) -> bool {
     &&& forall|s: u64| #[trigger] p2.retire_unacked_spec().contains(s) ==> p.retire_unacked_spec().contains(s)
         && !(r matches Some((_, rec)) && rec_retires(rec.frames, s))
+    // no ID of ours leaves the queue by a report
+    &&& crate::api_spec::conn_marks::local_marks(l, l2)
     &&& match r {
         Some((true, rec)) => {
             &&& p2.acked() == p.acked()
@@ -693,6 +696,7 @@ pub(super) open(super) spec fn ids_lost_to(p: PeerCids, l: LocalCids, fs: Seq<Re
         && !(exists|i: int| 0 <= i < j && #[trigger] fs[i] == RecFrame::RetireConnectionId(s))
     &&& p2.acked() == p.acked()
     &&& l2.active_spec() == l.active_spec()
+    &&& forall|s: u64| #[trigger] l.pending_spec().contains(s) ==> l2.pending_spec().contains(s)
     &&& forall|s: u64| #[trigger] p.retire_pending_spec().contains(s) ==> p2.retire_pending_spec().contains(s)
     &&& forall|s: u64| #[trigger] p.retire_unacked_spec().contains(s) ==> p2.retire_queued(s)
     &&& forall|i: int, s: u64| 0 <= i < j && #[trigger] fs[i] == RecFrame::RetireConnectionId(s) && #[trigger] p.retire_unacked_spec().contains(s)
@@ -783,6 +787,7 @@ pub(super) proof fn lemma_ids_acked_step(p: PeerCids, fs: Seq<RecFrame>, j: int,
 /// The whole record handled is its report.
 pub(super) proof fn lemma_ids_report(p: PeerCids, l: LocalCids, r: Option<(bool, SpecRecord)>, p2: PeerCids, l2: LocalCids)
     requires
+        !(r matches Some((true, _))) ==> crate::api_spec::conn_marks::local_marks(l, l2),
         r is None ==> p2.acked() == p.acked() && forall|s: u64| #[trigger] p2.retire_unacked_spec().contains(s) ==> p.retire_unacked_spec().contains(s),
         r matches Some((lost, rec)) ==> if lost {
             ids_lost_to(p, l, rec.frames, rec.frames.len() as int, p2, l2)

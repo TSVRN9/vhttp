@@ -1,8 +1,8 @@
 diff --git a/crates/quic/src/conn/timers.rs b/crates/quic/src/conn/timers.rs
-index 20c6d4401..ef7957273 100644
+index b44612742..276bda4a9 100644
 --- a/crates/quic/src/conn/timers.rs
 +++ b/crates/quic/src/conn/timers.rs
-@@ -2251,6 +2251,11 @@ fn ld_next(r: &RecSpaces, li: bool, lh: bool, lo: bool, blocked: [bool; 3], a: P
+@@ -2282,6 +2282,11 @@ fn ld_next(r: &RecSpaces, li: bool, lh: bool, lo: bool, blocked: [bool; 3], a: P
      }
      let loss = earlier_in(earlier_in(earlier_in(None, ti.0, i), th.0, h), to.0, o);
      if let Some((t, _)) = loss {

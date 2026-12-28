@@ -26,6 +26,7 @@ use crate::recs::*;
 use crate::strip::*;
 use crate::theorem::*;
 use crate::woven::*;
+use quic::api::recovery::MAX_RECORDS;
 use quic::api::recovery::AckTp;
 #[cfg(verus_keep_ghost)]
 use quic::api::recovery::{rtt_init, sp};
@@ -315,16 +316,19 @@ pub open spec fn slot_done(q: SpecQuicServer) -> bool {
     &&& !rec_has_backlog(q.h3s.conn.ld.now_state().v)
 }
 
-/// What the acts' room gives loss recovery.
+/// What the acts' room gives loss recovery: a place in the table is enough for what takes of the probes' reserve
+/// (`unheld_places`), and one below `N_DATA` for the rest (`unheld`).
 pub proof fn lemma_unheld(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, r: LdRun, m: Map<PathId, Addr>, x: Addr)
     requires
         seen_all(h, cfg, l, a, r, m, x),
         !rec_has_backlog(r.now_state().v),
-        may_go(h, cfg, l, a),
+        may_fly(h, cfg, l, a),
+        tracked(h, cfg, l, a) < MAX_RECORDS,
         crate::home_full::weighs(h, cfg, l, a, r, x),
         !given_up(r.now_state(), PacketKind::OneRtt),
     ensures
-        unheld(r.now_state().v, 0),
+        unheld_places(r.now_state().v, 0),
+        may_go(h, cfg, l, a) ==> unheld(r.now_state().v, 0),
 {
     lemma_tracked(h, cfg, l, a, r, m, x);
     assert(current_path(h, cfg, l, a) == x) by {
@@ -332,7 +336,8 @@ pub proof fn lemma_unheld(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, r: 
     }
 }
 
-/// At a view whose slot has sent all it could, by a run whose polls all ended: a full datagram may go, and no frame is owed.
+/// At a view whose slot has sent all it could, by a run whose polls all ended: where the path lets a full datagram go and the
+/// table holds a place, no HANDSHAKE_DONE is owed; and where `may_go` has it go, no frame at all.
 #[verifier::spinoff_prover]
 pub proof fn lemma_home_owed(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<SpecServer>, units: Seq<Unit>, k: int, c: ConnId, x: Addr)
     requires
@@ -349,10 +354,14 @@ pub proof fn lemma_home_owed(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Se
         ({
             let j = led_of(run, units, k).0.who[c];
             let a = whole_of(run, units, k)[j];
-            hs_complete(h, cfg, ls[j], a) && may_go(h, cfg, ls[j], a) && !spent(h, cfg, ls[j], a)
+            hs_complete(h, cfg, ls[j], a) && may_fly(h, cfg, ls[j], a) && tracked(h, cfg, ls[j], a) < MAX_RECORDS && !spent(h, cfg, ls[j], a)
         }),
     ensures
-        run[k].slots[c].q.h3s.conn.v_owed_clear(),
+        !(run[k].slots[c].q.h3s.conn.v_done_state() is Pending),
+        ({
+            let j = led_of(run, units, k).0.who[c];
+            may_go(h, cfg, ls[j], whole_of(run, units, k)[j]) ==> run[k].slots[c].q.h3s.conn.v_owed_clear()
+        }),
 {
     hide(server_ok_run);
     let (w, fs, s) = (led_of(run, units, k).0, whole_of(run, units, k), run[k].slots[c]);
@@ -373,7 +382,10 @@ pub proof fn lemma_home_owed(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Se
     lemma_sent_count(h, cfg, run, units, k, c);
     lemma_number_left(h, w.ls[j].acts, q);
     lemma_slot_zero();
-    lemma_owed_gone(q.h3s.conn);
+    lemma_done_gone(q.h3s.conn);
+    if may_go(h, cfg, l, a) {
+        lemma_owed_gone(q.h3s.conn);
+    }
 }
 
 } // verus!

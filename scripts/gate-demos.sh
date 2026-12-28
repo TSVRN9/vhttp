@@ -3294,6 +3294,13 @@ dlrepo; rm "$tmp/dl/docs/requirements.md"
 expect_fail "doclint: no requirements.md" "cannot read docs/requirements.md" dl
 dlrepo; : > "$tmp/dl/TRUSTED.md"
 expect_fail "doclint: an empty TRUSTED.md" "TRUSTED.md names nothing" dl
+# a step count quoted from the pins
+dlsteps() {
+    dlrepo; mkdir -p "$tmp/dl/tools/ct-driver"; echo 'run pass a::good_fn steps=7' > "$tmp/dl/tools/ct-driver/expected-steps.txt"
+    echo "\`a::good_fn steps=$1\`" >> "$tmp/dl/TRUSTED.md"; git -C "$tmp/dl" add -A
+}
+dlsteps 7; expect_pass "doclint: a pinned step count" dl
+dlsteps 8; expect_fail "doclint: a step count that is not the pin" "is not pinned in" dl
 
 # requirements.sh (C1; F9), on throwaway git repos of tools/gate-demos/requirements: a ticked row that is not proved:,
 # names that do not resolve, a row without a Status, open: ids that are not open phases, a bad false key, missing inputs.

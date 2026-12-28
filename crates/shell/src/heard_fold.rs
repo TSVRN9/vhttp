@@ -839,6 +839,30 @@ pub proof fn lemma_count_reach(x: Seq<TlsCall>, n: nat) -> (s: int)
     }
 }
 
+/// The largest number the log had after its first `t` entries, the life had after some of its acts.
+#[verifier::spinoff_prover]
+pub proof fn lemma_largest_held(h: Seq<Ev>, cfg: SpecConfig, l: Life, log: Seq<TlsCall>, t: int, k: PacketKind) -> (s: int)
+    requires
+        told_by(h, cfg.chains, l, log),
+        0 <= t <= log.len(),
+    ensures
+        0 <= s <= l.acts.len(),
+        largest_opened(l.acts.take(s), k) == largest_got(log.take(t), k),
+{
+    reveal(told_by);
+    let (x, y0) = (raw(h, l.acts), log.take(t));
+    lemma_count_mono(log, t, log.len() as int);
+    assert(log.take(log.len() as int) =~= log);
+    lemma_norm_len(x);
+    lemma_norm_len(log);
+    let s = lemma_count_reach(x, count(y0));
+    lemma_same_seen(x, log, s, t);
+    lemma_raw_take(h, l.acts, s);
+    lemma_largest_raw(h, l.acts.take(s), k);
+    lemma_got_same(raw(h, l.acts.take(s)), y0, k);
+    s
+}
+
 /// A datagram in which the client began the generation `g`, as the connection's log has it, is so by the acts.
 #[verifier::spinoff_prover]
 pub proof fn lemma_began(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, log: Seq<TlsCall>, at: int, g: nat)

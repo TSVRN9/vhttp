@@ -29,6 +29,9 @@ pub mod crowd;
 pub mod dropped;
 pub mod ended;
 pub mod fair;
+/// Proof only.
+#[cfg(verus_keep_ghost)]
+pub mod gated;
 pub mod flushed;
 pub mod handler;
 pub mod fed;
@@ -90,6 +93,8 @@ pub mod home_log;
 #[cfg(verus_keep_ghost)]
 pub mod home_run;
 #[cfg(verus_keep_ghost)]
+pub mod probes;
+#[cfg(verus_keep_ghost)]
 pub mod home_unit;
 #[cfg(verus_keep_ghost)]
 pub mod home_rtt;
@@ -135,6 +140,9 @@ pub mod home_crypto;
 pub mod home_over;
 #[cfg(verus_keep_ghost)]
 pub mod home_replies;
+/// Proof only.
+#[cfg(verus_keep_ghost)]
+pub mod never_out;
 #[cfg(verus_keep_ghost)]
 pub mod home_short;
 #[cfg(verus_keep_ghost)]
@@ -215,6 +223,10 @@ pub mod assembly;
 #[cfg(verus_keep_ghost)]
 pub mod shut_owes;
 #[cfg(verus_keep_ghost)]
+pub mod uses_rest;
+#[cfg(verus_keep_ghost)]
+pub mod uses_hs;
+#[cfg(verus_keep_ghost)]
 pub mod drain_told;
 #[cfg(verus_keep_ghost)]
 pub mod soon;
@@ -286,6 +298,7 @@ pub mod sealed;
 pub mod spent;
 mod rfc9110;
 pub mod reads;
+pub mod refusal;
 pub mod requests;
 pub mod given;
 pub mod parted;
@@ -335,6 +348,9 @@ pub mod packets_left;
 pub mod resets_left;
 /// Proof only.
 #[cfg(verus_keep_ghost)]
+pub mod own_reset;
+/// Proof only.
+#[cfg(verus_keep_ghost)]
 pub mod over_why;
 /// Proof only.
 #[cfg(verus_keep_ghost)]
@@ -357,6 +373,8 @@ pub mod first_read;
 /// Proof only.
 #[cfg(verus_keep_ghost)]
 pub mod timely;
+#[cfg(verus_keep_ghost)]
+pub mod refused_live;
 /// Proof only.
 #[cfg(verus_keep_ghost)]
 pub mod blind_timely;

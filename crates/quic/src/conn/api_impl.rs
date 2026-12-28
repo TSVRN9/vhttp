@@ -142,7 +142,7 @@ impl ConnApi for Connection {
             reveal(crate::rfc_conn::conn_closed_why);
             if o.view_spec().v_phase_spec() is Open {
                 let _ = lemma_dgram_tied(o.view_spec(), self.view_spec(), path, datagram_len, now, plains_view(pk@), crate::protect::error_view(er));
-                if pk@.len() > 0 && self.view_spec().v_phase_spec() is Closing {
+                if self.view_spec().v_phase_spec() is Closing {
                     crate::rfc_conn::lemma_closed_why(o.view_spec(), self.view_spec(), path, datagram_len, now, plains_view(pk@), crate::protect::error_view(er));
                 }
             } else {
@@ -155,6 +155,12 @@ impl ConnApi for Connection {
                 crate::rfc_conn::lemma_rets_below(o.view_spec()); crate::rfc_tokens::lemma_tokens_kept(o.view_spec(), self.view_spec());
             }
             crate::rfc_conn::lemma_ends_last(o.view_spec(), self.view_spec(), path, datagram_len, now, plains_view(pk@), crate::protect::error_view(er));
+            assert(self.view_spec().v_phase_spec() is Open ==> self.view_spec().v_close_spec() is None) by {
+                reveal(crate::conn::parts::wf_parts);
+                self.lc.lemma_open_no_close();
+                lemma_bridge_phase_spec();
+                lemma_bridge_close_spec();
+            }
             lemma_step_on_datagram(o, *self, path, datagram_len, pk, er, now, rand, Ghost(0));
             let (ps, e) = (plains_view(pk@), crate::protect::error_view(er));
             let took = choose|took: Seq<bool>| took.len() == ps.len() && #[trigger] self.view_spec().v_dgram_in(o.view_spec(), ps, took, e) && (
@@ -182,6 +188,11 @@ impl ConnApi for Connection {
             lemma_bridge_streams_view();
             super::api_lemmas::lemma_acks_polled(o, *self, now, r);
             lemma_step_echoes(o, *self, if r is Some { Some((r->0)@) } else { None });
+            assert(crate::conn::log_spun(self.view_spec().v_out_log(), self.view_spec().paths.spin)) by {
+                lemma_bridge_out_log();
+                reveal(super::parts::wf_went);
+                assert(self.wf_went());
+            }
             lemma_step_poll_transmit(o, *self, now, r);
             self.lemma_conn_peer_inv();
             self.lemma_rx_ok();
@@ -505,6 +516,11 @@ impl ConnApi for Connection {
 
     fn peer_uni_limit(&self, Tracked(b): Tracked<&mut Budget>) -> (r: Option<u64>) {
         Connection::peer_uni_limit(self)
+    }
+
+    fn stream_unread(&self, id: u64, Tracked(b): Tracked<&mut Budget>) -> (r: bool) {
+        proof { lemma_conn_cost_values(); lemma_api_costs(); }
+        Connection::stream_unread_b(self, id, Tracked(b))
     }
 
     fn stream_was_reset(&self, id: u64, Tracked(b): Tracked<&mut Budget>) -> (r: bool) {

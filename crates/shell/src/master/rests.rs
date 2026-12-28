@@ -23,11 +23,15 @@ pub open spec fn airborne(h: Seq<Ev>, a: Seq<Act>, id: u64) -> bool {
         } && stream_id == id && data.len() > 0)
 }
 
-/// The client's credit has no room for the next byte of stream `id`, or no full piece is left of the connection's (RFC 9000 §4.1).
+/// The client's credit has no room for the next byte of stream `id` or of the connection's (RFC 9000 §4.1); or no full piece is left of the
+/// connection's and a stream that has bytes to send is behind its own short pieces, one of them on its way. Credit left, however little, with
+/// nothing on its way is the server's own to send into: the client may give no more before it has those bytes.
 pub open spec fn unfunded(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, id: u64) -> bool {
     let ev = tls(h, cfg, l, a).1;
     let (s, g) = (frames_out(h, a), frames_in(h, a));
-    may_send(ev, g, id) <= high(s, id) || may_send_all(ev, g) - high_all(s) < quic::ranges::FLOOR
+    ||| may_send(ev, g, id) <= high(s, id)
+    ||| may_send_all(ev, g) <= high_all(s)
+    ||| may_send_all(ev, g) - high_all(s) < quic::ranges::FLOOR && exists|j: u64| #[trigger] stuck(h, l, a, j)
 }
 
 /// Stream `id` has bytes that the client has yet to acknowledge: a packet in flight has some, or they are not sent, for want of its credit.
@@ -48,12 +52,12 @@ pub open spec fn all_busy(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>) -> 
     exists|js: Seq<u64>, id: u64| #[trigger] ten_busy(h, cfg, l, a, js, id)
 }
 
-/// Request stream `id` is to be reset for what the client sent on it: its bytes, some of them read, end in a stream error and have no response; or
+/// Request stream `id` is to be reset for what the client sent on it: its bytes, some of them or the FIN alone read, end in a stream error and have no response; or
 /// the client reset it, or allows no header section as large as the response's, and nothing sent before waits for the client.
 #[verifier::opaque]
 pub open spec fn cut_ground(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, id: u64) -> bool {
     !answered(h, cfg, l, a, id) && {
-        ||| h3_read(a, id).0 > 0 && stream_error(h, a, id)
+        ||| (h3_read(a, id).0 > 0 || h3_read(a, id).1) && stream_error(h, a, id)
         ||| !clogged(h, l, a) && !all_busy(h, cfg, l, a) && (over_their_limit(h, cfg, l, a, id) || h3_read(a, id).0 > 0 && reset_by(frames_in(h, a), id))
     }
 }
@@ -89,23 +93,24 @@ pub open spec fn held_up(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, id: 
 }
 
 /// The duties proved: what was received is used, by TLS, by HTTP/3 and by the congestion controller; and a 1-RTT probe goes out when its
-/// timeout expires. And of what is sent until it is acknowledged (RFC 9000 §13.3): HANDSHAKE_DONE while the table of packets sent has room
-/// (`tracked`; row echo-held-records), RETIRE_CONNECTION_ID, STOP_SENDING, and
+/// timeout expires. And of what is sent until it is acknowledged (RFC 9000 §13.3): HANDSHAKE_DONE while the table of packets sent holds any place
+/// (`tracked` below MAX_RECORDS; row echo-held-records), RETIRE_CONNECTION_ID, STOP_SENDING, and
 /// (by a server whose configuration lets a client speak HTTP/3) the client's credit, for the connection, for each stream and for more
 /// request streams; and each byte of a stream, and its end, sent before or never (`able` has what a new one may wait for); and a RESET_STREAM once it was
-/// sent, one the client asked for (§3.5), one of a request in error or given up (`cut_ground`), and one of a request read of that a GOAWAY of ours,
-/// sent, excluded (not yet one of which only a FIN came, nor one that a GOAWAY not yet sent excludes: `turns_away`). Every request read has its response (RFC 9114 §4.1), when a full datagram may go and the streams
+/// sent, one the client asked for (§3.5), one of a request in error or given up (`cut_ground`, of one that delivered its FIN alone too), and one of
+/// a request read of that a GOAWAY of ours excludes, sent (`turned_away`) or not yet (`turns_away`). Every request read has its response (RFC 9114 §4.1), when a full datagram may go and the streams
 /// are not `all_busy`. HTTP/3's control stream is written once the handshake is complete, and the path the client is on, or left, is challenged (not yet that a second challenge, of 1200 bytes,
 /// follows an answered short one: `owes_wide`, RFC 9000 §8.2.1). No PATH_RESPONSE is owed while the table of packets sent holds any
 /// place (`tracked` below MAX_RECORDS; row echo-held-records). The wait ends by the time
 /// of `timer_at`.
 /// Of the handshake's own packets, their CRYPTO data only once it was complete, their probes from the client's first Handshake packet on
 /// (`under_way`); and of the CRYPTO data from then on, that each byte already sent was acknowledged or is in a packet not lost (`crypto_sent`), and,
-/// while none of it is out (`crypto_out`), that all of it was sent.
+/// while none of it is out (`crypto_out`), that all of it was sent; and so while `FLOOR` bytes or more were never sent and none acknowledged
+/// (`crypto_unheld`).
 pub open spec fn lifted(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, d: Duty) -> bool {
     ||| d matches Duty::Challenge(x) && !owes_wide(h, cfg, l, a, x)
     ||| d is Control || d is Tls || d is Read || d is Fin || d is Settle || d is Stop
-    ||| d is Done && tracked(h, cfg, l, a) < N_DATA
+    ||| d is Done && tracked(h, cfg, l, a) < MAX_RECORDS
     ||| d is Echo && tracked(h, cfg, l, a) < MAX_RECORDS
     ||| d is Retire
     ||| past_handshake(h, cfg, l, a, d)
@@ -113,12 +118,12 @@ pub open spec fn lifted(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, d: Du
     ||| under_way(h, cfg, l, a, d)
     ||| params_ok(cfg) && (d is Data || d is StreamData || d is Streams)
     ||| d is Stream
-    ||| d matches Duty::Reset(id) && (reset_by(frames_out(h, a), id) || stopped_by(frames_in(h, a), id) || cut_ground(h, cfg, l, a, id) || turned_away(
+    ||| d matches Duty::Reset(id) && (reset_by(frames_out(h, a), id) || stopped_by(frames_in(h, a), id) || cut_ground(h, cfg, l, a, id) || (turned_away(
         h,
         l,
         a,
         id,
-    ) && h3_read(a, id).0 > 0)
+    ) || turns_away(h, l, a, id)) && h3_read(a, id).0 > 0)
     ||| d is Reply && hs_complete(h, cfg, l, a) && may_go(h, cfg, l, a) && !spent(h, cfg, l, a) && !all_busy(h, cfg, l, a)
     ||| d matches Duty::Wake(t) && timer_at(h, cfg, l, a, t)
 }
@@ -188,11 +193,20 @@ pub open spec fn crypto_sent(h: Seq<Ev>, a: Seq<Act>, k: PacketKind, o: nat) -> 
         && offset <= o < offset + data.len())
 }
 
-/// A probe of the handshake's packets, or a byte of their CRYPTO data that was sent or while none of it is out, before the handshake is complete, once a Handshake packet of the client's validated its address (RFC
+/// At least `FLOOR` bytes of the CRYPTO data of `k` were never sent, and no ACK frame that came names a packet of `k` with CRYPTO data: then
+/// neither the count of short pieces nor the record of the ranges acknowledged can hold a byte back (RFC 9000 §13).
+pub open spec fn crypto_unheld(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, k: PacketKind) -> bool {
+    let n = tls_messages(tls(h, cfg, l, a).1, level_of(k)).len();
+    &&& n >= quic::ranges::FLOOR && !crypto_sent(h, a, k, (n - quic::ranges::FLOOR) as nat)
+    &&& forall|i: int| 0 <= i < frames_out(h, a).len() && (#[trigger] frames_out(h, a)[i]).k == k && (frames_out(h, a)[i].f matches SpecFrame::Crypto { data, .. }
+        && data.len() > 0) ==> !ack_got(h, a, k, frames_out(h, a)[i].pn)
+}
+
+/// A probe of the handshake's packets, or a byte of their CRYPTO data that was sent, or while none of it is out, or while nothing can hold it back (`crypto_unheld`), before the handshake is complete, once a Handshake packet of the client's validated its address (RFC
 /// 9000 §8.1), while the Handshake key may seal one more (RFC 9001 §6.6): `spent` counts the datagrams each key sealed a packet of, this the
 /// packets.
 pub open spec fn under_way(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, d: Duty) -> bool {
-    &&& (d matches Duty::Probe(k, _) && !(k is OneRtt)) || (d matches Duty::Crypto(k, o) && !(k is OneRtt) && (!crypto_out(h, a, k) || crypto_sent(h, a, k, o)))
+    &&& (d matches Duty::Probe(k, _) && !(k is OneRtt)) || (d matches Duty::Crypto(k, o) && !(k is OneRtt) && (!crypto_out(h, a, k) || crypto_sent(h, a, k, o) || crypto_unheld(h, cfg, l, a, k)))
     &&& !hs_complete(h, cfg, l, a) && discarded(h, cfg, l, a, PacketKind::Initial)
     &&& count_of(pkts(h, a), PacketKind::Handshake) < quic::api_spec::p4d::conf_limit()
 }

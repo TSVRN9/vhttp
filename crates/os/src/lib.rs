@@ -13,6 +13,7 @@ pub struct Os;
 const _: () = {
     assert!(cfg!(target_os = "linux") && cfg!(target_endian = "little"));
     assert!(sys::AF_INET == libc::AF_INET && sys::AF_INET6 == libc::AF_INET6);
+    assert!(sys::SOCK_KIND == libc::SOCK_DGRAM | libc::SOCK_NONBLOCK | libc::SOCK_CLOEXEC);
     assert!(sys::IPPROTO_IP == libc::IPPROTO_IP && sys::IPPROTO_IPV6 == libc::IPPROTO_IPV6);
     assert!(sys::IP_MTU_DISCOVER == libc::IP_MTU_DISCOVER && sys::IPV6_MTU_DISCOVER == libc::IPV6_MTU_DISCOVER);
     assert!(sys::IPV6_V6ONLY == libc::IPV6_V6ONLY && sys::IPV6_DONTFRAG == libc::IPV6_DONTFRAG);
@@ -68,9 +69,9 @@ impl Sys for Os {
         res(unsafe { libc::write(fd, d.as_ptr().cast(), d.len()) } as i64)
     }
 
-    fn socket(&mut self, domain: i32) -> i64 {
+    fn socket(&mut self, domain: i32, kind: i32) -> i64 {
         // SAFETY: no pointer.
-        res(unsafe { libc::socket(domain, libc::SOCK_DGRAM | libc::SOCK_CLOEXEC, 0) } as i64)
+        res(unsafe { libc::socket(domain, kind, 0) } as i64)
     }
 
     fn setsockopt(&mut self, fd: i32, level: i32, name: i32, val: i32) -> i64 {

@@ -184,7 +184,7 @@ impl Connection {
     pub open(super) spec fn crypto_fits(&self, k: PacketKind) -> bool {
         &&& self.live(k)
         &&& !self.paths.mtu_failed_spec(self.paths.active_spec())
-        &&& self.rec_room_ok(k)
+        &&& self.rec_room_for(k, false)
         &&& self.room_spec(k, self.left_for_ack() as nat) matches Some(r) && r >= FULL_ACK_LEN + 1 + crate::streams::POLL_MIN
         &&& k is Initial ==> self.left_for_ack() >= MIN_INITIAL_DATAGRAM
     }
@@ -213,10 +213,11 @@ impl Connection {
         }
     }
 
-    /// `tx_kept` keeps `stream_fits`.
+    /// `tx_kept` keeps `stream_fits`, while HANDSHAKE_DONE is where it was.
     pub(super) proof fn lemma_stream_fits_kept(&self, o: Connection)
         requires
             self.tx_kept(o),
+            self.hs_done == o.hs_done,
         ensures
             self.stream_fits() == o.stream_fits(),
     {
@@ -317,6 +318,7 @@ impl Connection {
             final(bud).n() == old(bud).n(),
             r.2 <= 1,
             r.2 <= r.0@.len(),
+            !probe ==> r.0@.len() == r.2,
             tx_frames(frames_view(r.0@), k, r.2 as int, r.1 as nat, room as nat),
             forall|i: int| 0 <= i < r.2 ==> !ack_eliciting(spec_frame_type(#[trigger] frames_view(r.0@)[i])),
             r.2 == 1 ==> frames_view(r.0@)[0] is Ack,
@@ -394,7 +396,7 @@ impl Connection {
             pend_kept_but(old(self).pend@, final(self).pend@, k),
             pend_of(final(self).pend@, k) == frame_pieces(frames_view(r.0@)),
             r.0@.len() == r.1 ==> frame_pieces(frames_view(r.0@)) == Multiset::<PieceKey>::empty(),
-            r.0@.len() > r.1 ==> old(self).room_after(k, m as nat) && (k is Initial
+            r.0@.len() > r.1 ==> old(self).room_after_for(k, m as nat, frames_view(r.0@).contains(SpecFrame::HandshakeDone)) && (k is Initial
                 ==> can_pad),
             // §13.2.1: an ACK that fits goes in, or the packet elicits anyway.
             old(self).recv(k).has_new_spec() && old(self).recv(k).full_ack_fits(now, old(self).local_tp.ack_delay_exponent, room as int)
@@ -454,6 +456,12 @@ impl Connection {
                 if fs@.len() == sf1.len() {
                     assert(frames_view(fs@) =~= sf1);
                 }
+            }
+        }
+        // Past the reserve only HANDSHAKE_DONE or a probe's PING let anything in.
+        proof {
+            if may_elicit && fs@.len() > n {
+                old(self).lemma_room_built(k, m as nat, frames_view(fs@).contains(SpecFrame::HandshakeDone));
             }
         }
         (fs, n)

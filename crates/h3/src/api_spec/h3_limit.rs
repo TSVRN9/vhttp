@@ -324,9 +324,9 @@ proof fn lemma_lim_one_control(old: SpecH3, new: SpecH3, id: u64, data: Seq<u8>,
 }
 
 /// `on_stream_reset` keeps it.
-pub proof fn lemma_lim_on_stream_reset(old: SpecH3, new: SpecH3, id: u64, code: u64, o1: Seq<Output>)
+pub proof fn lemma_lim_on_stream_reset(old: SpecH3, new: SpecH3, id: u64, code: u64, unread: bool, o1: Seq<Output>)
     requires
-        h3_step_on_stream_reset(old, new, id, code, Seq::empty(), o1),
+        h3_step_on_stream_reset(old, new, id, code, unread, Seq::empty(), o1),
         h3_lim_ok(old),
         h3_inv(old),
         h3_inv(new),

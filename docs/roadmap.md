@@ -197,6 +197,11 @@ send and recovery paths; parts of 9b/9c that do not touch them may go earlier. P
 | cl-echo | `lifted` has the answer to a PATH_CHALLENGE while the table of packets sent has a place; mm-echo-cap closed | merged | cl-debt | 637c842e7 |
 | cl-bugs | a client with a zero-length connection ID that moves is followed (docs/rca/2026-12-27-moved-client-without-a-cid.md); dq-migrate-zero-cid closed | merged | cl-falsify | b2ee54612 |
 | cl-newid | `lifted` has Retire without exception: `retires_out` counts the IDs with a RETIRE_CONNECTION_ID on its way (docs/areas/cl-newid.md) | merged | cl-debt | 16fd3dd0e |
+| cl-close-opened | the statement asks for old 1-RTT keys only until a packet of the next generation came (`shown_before`) and nothing of a connection that was over (`over_then`), so `packets_opened` leaves out only a generation left behind and a packet turned away out of its order; e4-gen-tried narrowed | merged | cl-recvfix | 5342d3418 |
+| cl-replyturn | no response of the application's to a request whose stream error was read in the same turn (`may_reply`), and two excuses had for nothing narrowed (docs/rca/2026-12-28-reply-in-the-turn.md, docs/rca/2026-12-27-excuse-had-for-nothing.md); mm-reply-same-turn closed | merged | cl-debt | 06c117c28 |
+| cl-dos | a refused Initial is answered with CONNECTION_REFUSED or INVALID_TOKEN (docs/areas/cl-dos.md); bind-maxconns closed, mem-per-address stays open | merged | cl-interop | 4e275f4e8 |
+| cl-rt4 | one spin bit for each connection ID, the draw's, over every life (`dgrams_spun`), and H3_REQUEST_REJECTED is never echoed; rt4-spin-free and rt4-rejected-echo closed | merged | cl-redteam | 4e383c7b2 |
+| cl-h3holes | a RESET_STREAM does not stand for an answer that is owed (`cuts_answer`; docs/rca/2026-12-28-owed-answer-reset.md); h3holes-rejected-unwritten opened | merged | cl-redteam | daf2c5401 |
 
 "design spec" is `docs/superpowers/specs/2026-10-27-verified-http3-design.md`; "Phase 9 spec" is
 `docs/superpowers/specs/2026-11-05-phase-9-acceptance-and-closes-design.md`; "audit" is `docs/audit-2026-11-09.md`.

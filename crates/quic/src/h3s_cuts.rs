@@ -15,7 +15,7 @@ use crate::api_spec::ld_set::set_held;
 use crate::api_spec::grants::{end_on, stream_of};
 use crate::frame::SpecFrame;
 use crate::api_spec::h3s_view::SpecH3Server;
-use crate::h3_server_api::{entry_goes, h3s_bytes_ok, h3s_bytes_on, h3s_flush_due};
+use crate::h3_server_api::{entry_goes, h3s_bytes_ok, h3s_bytes_on, h3s_flush_due, h3s_held_at};
 use crate::h3s_credit::*;
 use crate::h3s_tx::{fin_waits, tx_done, tx_entry, tx_match};
 use crate::recovery::riding::{piece_in, rides};
@@ -66,7 +66,49 @@ pub open spec fn cut_due(v: View, x: u64) -> bool {
     ||| fed_of(v, x).len() > 0 && fed_of(v, x).last() is Reset
 }
 
-/// Then we reset it, unless there was an answer.
+/// A request still held for the application has no error in the bytes read of it: h3 takes no response to a stream in error (`open_fits`).
+#[verifier::spinoff_prover]
+pub proof fn lemma_held_whole(v: View, x: u64)
+    requires
+        x % 4 == 0,
+        h3s_held_at(v.h3, v.held, None),
+        h3s_rx_ok(v),
+        !v.h3.v_closed(),
+        v.conn.streams.streams is Some,
+        v.held.contains_key(x),
+        v.v_heard(x) == data_of(fed_of(v, x)),
+    ensures
+        h3::conn::req_err(v.v_heard(x), h3s_read(v, x).1) is None,
+{
+    hide(h3::request::rfc_request_stream);
+    let s = v.conn.streams.streams->0;
+    assert(v.h3.v_req_answerable(x)) by {
+        reveal(h3s_held_at);
+    }
+    lemma_answerable_open(v, s, x);
+}
+
+/// h3's stream `x`, still to be answered, fed the events `f`, meets `open_fits`.
+#[verifier::spinoff_prover]
+proof fn lemma_answerable_open(v: View, s: Streams, x: u64)
+    requires
+        x % 4 == 0,
+        h3s_rx_ok(v),
+        !v.h3.v_closed(),
+        v.conn.streams.streams == Some(s),
+        v.h3.v_req_answerable(x),
+    ensures
+        fed_of(v, x).len() > 0 && !(fed_of(v, x).last() is Reset),
+        h3::conn::req_err(data_of(fed_of(v, x)), rx_over(fed_of(v, x))) is None,
+{
+    hide(h3::request::rfc_request_stream);
+    assert(h3s_read_on(v, s, x)) by {
+        reveal(h3s_rx_ok);
+    }
+    assert(open_fits(v.h3, fed_of(v, x), x));
+}
+
+/// Then we reset it, unless there was an answer: one that delivered its FIN alone too (RFC 9114 §4.1.2).
 pub proof fn lemma_left_cut(v: View, x: u64)
     requires
         h3s_quits_ok(v),
@@ -74,7 +116,7 @@ pub proof fn lemma_left_cut(v: View, x: u64)
         !v.h3.v_closed(),
         v.conn.streams.streams is Some,
         x % 4 == 0,
-        v.v_heard(x).len() > 0,
+        v.v_heard(x).len() > 0 || h3s_read(v, x).1,
         v.v_heard(x) == data_of(fed_of(v, x)),
         v.v_emitted(x).len() == 0,
         cut_due(v, x),

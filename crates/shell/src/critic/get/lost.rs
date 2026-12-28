@@ -684,6 +684,7 @@ pub proof fn lemma_first_pto(r: Run)
     assert(pto_count(h, r.cfg, life(r), upto(r, 15)) == 0);
 }
 
+#[verifier::spinoff_prover]
 proof fn lemma_due(r: Run)
     requires
         good_run(r),

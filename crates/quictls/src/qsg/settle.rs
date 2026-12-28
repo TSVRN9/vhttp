@@ -50,6 +50,7 @@ proof fn lemma_settle_frames(v0: SpecQuicServer, v1: SpecQuicServer, ev: Seq<App
         v1.h3s.conn.v_pns_keyed(v0.h3s.conn),
         v1.h3s.conn.v_live(PacketKind::Initial) ==> v0.h3s.conn.v_live(PacketKind::Initial),
         v1.h3s.conn.rx_log == v0.h3s.conn.rx_log,
+        v1.h3s.conn.hs.local_tp == v0.h3s.conn.hs.local_tp,
         quic::conn::conn_close_kept(v0.h3s.conn, v1.h3s.conn),
 {
     let m = choose|m: SpecH3Server| #[trigger] h3s_step_pump(v0.h3s, m, Seq::empty(), ev) && h3s_start_ok(v0.h3s, m) && (v1.h3s

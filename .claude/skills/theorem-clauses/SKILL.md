@@ -177,7 +177,7 @@ A lemma that puts an accepted history together: no `hide` (each adds an axiom ov
   back, and the duty comes back for what the server gave up. Say why it gave it up (`stream_error`, `turns_away`).
 - **Make that exception the ground of the duty that replaces it** (`owes_reset`), in the same words: then a server that does neither owes the other, and the exception needs no
   condition "while it cannot go". The same words are missing in `frame_ok` too: look there for the frame that goes first, or in one datagram with its reason.
-- **`l.out` is what was written by the end of the life.** No act says when. An exception read from it needs a duty beside it, or a limit that the acts show (`goaway_held`), or a life claims what is never sent.
+- **`l.out` is what was written by the end of the life.** No act says when. An exception read from it needs a duty beside it, or a limit that the acts show, or a life claims what is never sent.
 - **A critic lemma that opens `owes` goes in `critic/debt.rs`**: the same three lines went from 17% to 150% of the cap in another module, with what an `use` there brought in.
 
 **A liveness bound that leaves out bad steps one by one needs a server that loses one step for each.** `master::moves` drops each unlucky turn from its count; the rotation went on after such a turn, so each cost a round, and the clause was
@@ -218,6 +218,8 @@ left-out turns count in it: use one over the whole run (`asides_few`).
 - **State a new clause for the part that is provable, with a guard in the acts' own words** (`took_last`: the last packet taken, its datagram's first), thread it through the critics, and only then lift: the guard says in the row what is still missing.
 
 ## From cl-redteam
+- **Try an excuse about a resource with a little of it left**, not only all or none: "less than a piece of credit" held of every stream at once, and they excused each other (docs/rca/2026-12-27-excuse-had-for-nothing.md).
+- **A permission is no excuse until the acts show it was used** (`lapsed`: `may_close` and `!works_on`).
 - **Of each excuse ask whose it is.** "The server is full" was made true by strangers with forged addresses (`crowded`, twice), "bytes of a connection" by connections that had ended (`held_for`). Tie an excuse to a client that showed
   itself (`shown`, `tls_over`) or to a life that is not over.
 - **"It has none" is no excuse until you say who took it.** `path_followed` and `no_fallback` let the server off a path with no connection ID; the server itself had taken the ID away for an address
@@ -322,6 +324,29 @@ and the critic lemmas that build an address from nothing then need it to share `
   excuses the server because of its own count, prove an invariant over that count (`waits_held`: each that waits is carried now), not over the frames' identity,
   and word the excuse by copies on their way (`flies_with`), which is what the count bounds.
 
+## From cl-recacts3
+- **A premise that holds "until a PTO" is usually an invariant of the lives that nobody carried.** `probes owed ⇒ some space unprobed` went in `home_run::home_slot` (between units), not in `home::sync` (between datagrams of the weave),
+  and each kind of unit keeps it its own way (`probes.rs`, `home_rtt::lemma_quiet_roomed`): nothing sent, datagram by datagram, or at the PTO. A fact about where inside a poll recovery acts (eviction before the first send)
+  is proved once on the run model and lifted along the transmit chain (`probes::lemma_chain_evicts`).
+
 ## From cl-witness4
 - **A new conjunct of `accounts` goes in as one opaque predicate** (`born_turns`), with a helper for the critics that build a history. A bare
   `forall` over the events there ran five accepted histories over the cap.
+
+## From cl-lift2-moves
+- **What is proved of a wait from `at_rest` often holds at every clock read.** `view_sound` has `units::units_inv` at every view of the schedule: a connection that is not in the backlog has no `work_due`. So the facts of a wait (all fed, no
+  request unanswered) are facts of each open connection not queued (`uses_rest`), and the premise shrinks with no statement changed.
+- **Ask of each at-wait lemma what of `at_rest` it uses.** `resting::lemma_control_at` asked `used::idle` and used `pumped` alone, which holds at every view; so it serves queued connections at every clock read. `settled::clocked_ok` (flushed
+  output) is of every clock read too, slept or not.
+
+## From hs-clock
+- **At a clock read that is no wait, loss recovery's queue may hold records**, one freed a turn. A lemma that asks `!rec_has_backlog` is of waits only. What holds beside a queue: a record in it that is not
+  lost was acknowledged by a step (`crypt_kept::lemma_queue_acked`); while it holds a lost one nothing goes but a probe, so a duty to send is owed and not done there (row moves-lost-queue).
+- **To lift an at-wait lemma to clock reads**, cut the run at the read (`resting::lemma_cut_home`, `uses_hs::lemma_polls_cut`) and take `settled::owes_none` from the clock's unit; the `home_*` lemmas then apply as they are.
+
+## From cl-replyturn
+- **A clause that counts from a clock read may be laxer than the order the acts already have.** A unit's reads come before its replies (`exact::said_acts`), so
+  what the reads show binds the reply of the same turn. Before writing "no act says which came first", look at how `exact.rs` lists them. Then look for what our
+  server does with the bytes behind what it answered: h3 answers some heads itself and drops the rest (`rfc_own_status`), which is the one narrow exception.
+- **A premise on the application's answer is free at the glue.** A response goes to a request held, a held request can still be answered, and h3 takes no
+  response to a stream in error (`quic::h3s_cuts::lemma_held_whole`); no new invariant was needed, only that `send_response` reads nothing more.

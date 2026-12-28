@@ -1397,6 +1397,15 @@ impl Connection {
                     final(self).paths.path(q),
                     pto0,
                 ),
+            //= https://www.rfc-editor.org/rfc/rfc9000#section-14.2
+            //# If a QUIC endpoint determines that the PMTU between any pair of local
+            //# and remote IP addresses cannot support the smallest allowed maximum
+            //# datagram size of 1200 bytes, it MUST immediately cease sending QUIC
+            //# packets, except for those in PMTU probes or those containing
+            //# CONNECTION_CLOSE frames, on the affected path.
+            // We determine it here, when the check for 1200 bytes expires: the path is marked, and `transmit`'s P17 then holds of it.
+            forall|q: PathId| #[trigger] old(self).paths.has(q) && expired(old(self).paths.path(q), now, pto0) && mtu_fail(old(self).paths.path(q))
+                ==> final(self).paths.has(q) && final(self).paths.path(q).mtu_failed,
             // RFC 9000 §8.2.4: only an expired validation is abandoned.
             crate::api_spec::path_heard::paths_step(old(self).paths, final(self).paths, crate::api_spec::path_heard::PathWhy::Timer(pto0), now, Seq::empty()),
             Connection::rs_kept(*old(self), *final(self)),
@@ -1419,6 +1428,9 @@ impl Connection {
                 forall|q: PathId| (#[trigger] self.paths.path(q)).dcid == s.paths.path(q).dcid,
                 !active_failed ==> self.paths.path(a) == s.paths.path(a),
                 active_failed ==> expired(s.paths.path(a), now, pto0),
+                forall|q: PathId| #[trigger] s.paths.has(q) ==> self.paths.has(q) && (self.paths.path(q) == s.paths.path(q) || (mtu_fail(
+                    s.paths.path(q),
+                ) ==> self.paths.path(q).mtu_failed)),
             ensures
                 self.wf(),
                 crate::api_spec::path_heard::paths_step(s.paths, self.paths, crate::api_spec::path_heard::PathWhy::Timer(pto0), now, Seq::empty()),
@@ -1428,6 +1440,8 @@ impl Connection {
                 self.paths.active_spec() == a,
                 forall|q: PathId| (#[trigger] self.paths.path(q)).dcid == s.paths.path(q).dcid,
                 active_failed == expired(s.paths.path(a), now, pto0),
+                forall|q: PathId| #[trigger] s.paths.has(q) && expired(s.paths.path(q), now, pto0) && mtu_fail(s.paths.path(q))
+                    ==> self.paths.has(q) && self.paths.path(q).mtu_failed,
                 forall|q: PathId|
                     #[trigger] self.paths.has(q) && timed(self.paths.path(q)) ==> now < expiry(
                         self.paths.path(q),
@@ -1447,6 +1461,10 @@ impl Connection {
                 None => {
                     proof {
                         assert(s1.paths.has(a));
+                        assert forall|q: PathId| #[trigger] s.paths.has(q) && expired(s.paths.path(q), now, pto0) && mtu_fail(s.paths.path(q))
+                            implies self.paths.has(q) && self.paths.path(q).mtu_failed by {
+                            assert(s1.paths.has(q));
+                        }
                     }
                     break;
                 },
@@ -1881,6 +1899,9 @@ impl Connection {
                 ),
             crate::api_spec::path_heard::paths_step(old(self).paths, final(self).paths, crate::api_spec::path_heard::PathWhy::Timer(pto0), t, Seq::empty()),
             Connection::rs_kept(*old(self), *final(self)),
+            // RFC 9000 §14.2 (`expire_paths`): the fall back keeps the marks.
+            forall|q: PathId| #[trigger] old(self).paths.has(q) && final(self).paths.has(q) && expired(old(self).paths.path(q), t, pto0)
+                && mtu_fail(old(self).paths.path(q)) ==> final(self).paths.path(q).mtu_failed,
     {
         proof { reveal(Connection::moved_paths); reveal(Connection::moved_dcid); }
         proof { reveal(parts::wf_parts); }
@@ -1894,6 +1915,16 @@ impl Connection {
             self.fall_back(Tracked(bud));
         }
         proof { Connection::lemma_homed_same(self.paths.hist_spec(), self.paths, old(self).paths, s4.paths); }
+        proof {
+            assert forall|q: PathId| #[trigger] old(self).paths.has(q) && self.paths.has(q) && expired(old(self).paths.path(q), t, pto0)
+                && mtu_fail(old(self).paths.path(q)) implies self.paths.path(q).mtu_failed by {
+                assert(s4.paths.has(q) && s4.paths.path(q).mtu_failed);
+                reveal(crate::api_spec::path_heard::tr_same);
+                s4.paths.lemma_val(q);
+                self.paths.lemma_val(q);
+                assert(crate::api_spec::path_heard::tr(s4.paths, q) == crate::api_spec::path_heard::tr(self.paths, q));
+            }
+        }
         proof {
             let w = crate::api_spec::path_heard::PathWhy::Timer(pto0);
             crate::api_spec::path_heard::lemma_step_same(s4.paths, self.paths, w, t, Seq::empty());
@@ -2663,6 +2694,7 @@ impl Connection {
             // N9: the CIDs issued are `rand`'s.
             Connection::n9_from(*old(self), *final(self), rand@),
             crate::cid::ids_stay(old(self).local_cids, final(self).local_cids),
+            crate::api_spec::conn_marks::local_marks(old(self).local_cids, final(self).local_cids),
             peer_ids_held(old(self).peer_cids, final(self).peer_cids),
     {
         proof { reveal(Connection::moved_paths); }
@@ -2768,6 +2800,7 @@ impl Connection {
             final(self).paths.ids() == old(self).paths.ids(),
             Connection::n9_kept(*old(self), *final(self)),
             final(self).peer_cids.retire_unacked_spec() == old(self).peer_cids.retire_unacked_spec(),
+            final(self).local_cids == old(self).local_cids,
             // What `timeout_open_b` requires.
             r.0 == r.1@.pto_spec(),
             Connection::moved_paths(r.1@, *final(self)) || *final(self) == r.1@,
@@ -2798,6 +2831,7 @@ impl Connection {
         }
         proof {
             assert(s2.peer_cids == o.peer_cids) by { reveal(Connection::moved_phase); }
+            assert(self.local_cids == o.local_cids) by { reveal(Connection::moved_stamp); reveal(Connection::moved_phase); reveal(Connection::moved_paths); }
             assert(self.timed_out(o, now)) by { Connection::lemma_timed_out(o, s1, s2, *self, *self, now); }
             assert(Connection::moved_open(*self, *self)) by { reveal(Connection::moved_open); }
             Connection::lemma_timeout_frame(o, s1, s2, *self, *self);
@@ -2870,6 +2904,7 @@ impl Connection {
             // N9: the CIDs issued are `rand`'s.
             Connection::n9_from(*old(self), *final(self), rand@),
             crate::cid::ids_stay(old(self).local_cids, final(self).local_cids),
+            crate::api_spec::conn_marks::local_marks(old(self).local_cids, final(self).local_cids),
             peer_ids_held(old(self).peer_cids, final(self).peer_cids),
     {
         let ghost o = *self;
@@ -2937,6 +2972,7 @@ impl Connection {
             // N9: the CIDs issued are `rand`'s.
             Connection::n9_from(*old(self), *final(self), rand@),
             crate::cid::ids_stay(old(self).local_cids, final(self).local_cids),
+            crate::api_spec::conn_marks::local_marks(old(self).local_cids, final(self).local_cids),
             peer_ids_held(old(self).peer_cids, final(self).peer_cids),
     {
         let ghost o = *self;
@@ -3002,6 +3038,7 @@ impl Connection {
             // N9: the CIDs issued are `rand`'s.
             Connection::n9_from(*old(self), *final(self), rand@),
             crate::cid::ids_stay(old(self).local_cids, final(self).local_cids),
+            crate::api_spec::conn_marks::local_marks(old(self).local_cids, final(self).local_cids),
             peer_ids_held(old(self).peer_cids, final(self).peer_cids),
     {
         let t = if now > self.now { now } else { self.now };

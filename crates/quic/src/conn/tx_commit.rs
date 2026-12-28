@@ -266,6 +266,9 @@ impl Connection {
             super::sizes::built_sizes(old(self).rs, d@.packets),
             // §9.5: under a CID its path was given.
             super::hist::dgram_held(old(self).paths, d@),
+            // §17.4: the spin bit of its destination ID.
+            forall|j: int|
+                0 <= j < d@.packets.len() && (#[trigger] d@.packets[j]).kind is OneRtt ==> d@.packets[j].spin == spin_for(old(self).spin, d@.packets[j].dcid),
             // RFC 9001 §4.9.
             dgram_crypto(d@, old(self).tls_out@),
             // RFC 9001 §4.1.2.
@@ -303,7 +306,7 @@ impl Connection {
             self.lemma_committed(s0, q, d@);
             reveal(parts::wf_written);
             lemma_log_push(s0.out_log@, s0.tls_out@, d@);
-            super::hist::lemma_went_push(s0.peer_cids.entries(), s0.out_log@, d@);
+            super::hist::lemma_went_push(s0.peer_cids.entries(), s0.out_log@, d@, s0.spin);
             crate::api_spec::crypto_log::lemma_done_push(s0.out_log@, s0.complete, d@);
             crate::api_spec::crypto_log::lemma_below_push(s0.out_log@, s0.ctx_h.sent_end_spec() as nat, d@, self.ctx_h.sent_end_spec() as nat);
             // QC6CUT6-R7: a send pushes `Sent` on `q`'s trace; `rs` is not touched.
@@ -476,7 +479,7 @@ impl Connection {
         &&& out_packet_wf(p, self.sent(p.kind).largest_acked_spec())
         &&& self.sent(p.kind).next_pn_spec() <= p.pn
         &&& p.dcid == self.space_dcid(p.kind)
-        &&& p.kind is OneRtt ==> p.spin == self.spin
+        &&& p.kind is OneRtt ==> p.spin == spin_for(self.spin, p.dcid)
         &&& self.complete ==> p.kind is OneRtt
         &&& phase_frames(self.phase_spec() is Open, p.frames)
         &&& forall|j: int|
@@ -673,7 +676,7 @@ impl Connection {
             self.tx_open() == c.tx_open(),
             p.pn == c.sent(p.kind).next_pn_spec(),
             p.dcid == c.space_dcid(p.kind),
-            p.kind is OneRtt ==> p.spin == c.spin,
+            p.kind is OneRtt ==> p.spin == spin_for(c.spin, p.dcid),
             out_packet_wf(p, c.sent(p.kind).largest_acked_spec()),
             ack_ok(p.frames, c.recv(p.kind)),
             phase_frames(c.phase_spec() is Open, p.frames),
@@ -1049,7 +1052,7 @@ impl Connection {
             assert forall|i: int| 0 <= i < d.packets.len() && #[trigger] d.packets[i].kind is OneRtt implies self.dcid_held(
                 d.path,
                 d.packets[i].dcid,
-            ) && d.packets[i].spin == self.spin by {
+            ) && d.packets[i].spin == spin_for(self.spin, d.packets[i].dcid) by {
                 assert(o.packet_built(d.packets[i]));
                 assert(self.paths.path(d.path).dcid == o.paths.path(d.path).dcid);
                 self.lemma_held(d.path, d.packets[i].dcid);
@@ -1224,14 +1227,14 @@ impl Connection {
     //# A server MUST set the Destination Connection ID it
     //# uses for sending packets based on the first received Initial packet.
     /// P14 (§9.5), per state, at this send: a 1-RTT packet of `d` goes under the DCID `d`'s path
-    /// holds, shared only as the NAT-rebinding MAY allows, and its spin bit is the connection's (`conn_spin_by`, §17.4).
+    /// holds, shared only as the NAT-rebinding MAY allows, and its spin bit is the ID's on this connection (`spin_for`, §17.4).
     /// An Initial or Handshake packet goes to the Source Connection ID of the client's first Initial (§7.2).
     pub open(super) spec fn dcid_unshared(&self, d: SpecOutDatagram) -> bool {
         &&& forall|i: int|
             0 <= i < d.packets.len() && #[trigger] d.packets[i].kind is OneRtt ==> self.dcid_held(
                 d.path,
                 d.packets[i].dcid,
-            ) && d.packets[i].spin == self.spin
+            ) && d.packets[i].spin == spin_for(self.spin, d.packets[i].dcid)
         &&& forall|i: int|
             0 <= i < d.packets.len() && !(#[trigger] d.packets[i].kind is OneRtt) ==> d.packets[i].dcid == self.ids@.client_scid
     }
@@ -1300,7 +1303,7 @@ fn rs_record_b(rs: &mut RecSpaces, k: PacketKind, p: &OutPacket, now: u64, q: Pa
         old(rs).view().records_total < crate::api::recovery::MAX_RECORDS,
         old(rs).view().space_gen[crate::api::recovery::sp(k)] == 0,
         !pd && old(rs).view().probes_owed[crate::api::recovery::sp(k)] > 0 || out_packet_len(p@)
-            <= crate::api::recovery::gate_room(old(rs).view(), q, pd),
+            <= crate::api::recovery::gate_room(old(rs).view(), q, pd || p@.frames.contains(SpecFrame::HandshakeDone)),
         old(bud).n() >= c_tx_com(),
     ensures
         sized() ==> final(bud).asked() <= old(bud).asked() + m_record(),
@@ -1357,7 +1360,7 @@ fn rs_record_b(rs: &mut RecSpaces, k: PacketKind, p: &OutPacket, now: u64, q: Pa
     let c = rs.clock_val();
     let t = if now > c { now } else { c };
     let epoch = rs.epoch_core(q);
-    let (owed, _) = rs.probe_state_core(k, 0);
+    let (owed, _) = rs.probe_state_core(k, 0, false);
     let frames = crate::rec_frames::record_frames_b(p.frames.as_slice(), Tracked(bud));
     proof {
         if sized() {
@@ -1383,6 +1386,7 @@ fn rs_record_b(rs: &mut RecSpaces, k: PacketKind, p: &OutPacket, now: u64, q: Pa
     let ghost r0 = *rs;
     proof {
         crate::recovery::spaces::lemma_descs_pieces(p@.frames);
+        crate::rec_frames::lemma_descs_done(p@.frames);
     }
     rs.on_sent_b(k, rec, !pd && owed, Tracked(bud));
     proof {
@@ -1468,7 +1472,7 @@ impl Connection {
             self.rs.view().records_total < crate::api::recovery::MAX_RECORDS,
             self.rs.view().space_gen[crate::api::recovery::sp(p.kind)] == 0,
             !pd && self.rs.view().probes_owed[crate::api::recovery::sp(p.kind)] > 0 || out_packet_len(p)
-                <= crate::api::recovery::gate_room(self.rs.view(), path_slot(q), pd),
+                <= crate::api::recovery::gate_room(self.rs.view(), path_slot(q), pd || p.frames.contains(SpecFrame::HandshakeDone)),
             self.tx_live(p.kind),
             crate::conn::sizes::log_below(self.out_log@, p.kind, p.pn),
             frame_pieces(p.frames) == pend_of(self.pend@, p.kind),
@@ -1643,7 +1647,7 @@ impl Connection {
         &&& pend_of(c.pend@, k) == frame_pieces(p.frames)
         &&& rs_pn(o.rs, c.rs, k)
         &&& p.frames.len() <= MAX_REC_FRAMES
-        &&& if eliciting { o.room_after(k, n) } else { lone_ack(p) }
+        &&& if eliciting { o.room_after_for(k, n, p.frames.contains(SpecFrame::HandshakeDone)) } else { lone_ack(p) }
         &&& !eliciting ==> c.acks_due() < o.acks_due()
         &&& polled_in_packet(c.polled@, p)
         &&& k is Initial && eliciting ==> can_pad
@@ -1685,7 +1689,7 @@ impl Connection {
             m.paths == o.paths,
             o.packet_ok(p, k, room),
             eliciting == exists|i: int| 0 <= i < p.frames.len() && ack_eliciting(spec_frame_type(#[trigger] p.frames[i])),
-            if eliciting { o.room_after(k, n) } else { lone_ack(p) },
+            if eliciting { o.room_after_for(k, n, p.frames.contains(SpecFrame::HandshakeDone)) } else { lone_ack(p) },
             p.frames.len() <= crate::sent::MAX_REC_FRAMES,
             polled_in_packet(m.polled@, p),
             k is Initial && eliciting ==> can_pad && length_field(p) >= 64,

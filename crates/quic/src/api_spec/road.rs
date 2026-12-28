@@ -17,7 +17,7 @@ use crate::codes::{AEAD_CONF_LIMIT, MAX_CID_LEN, PN_MAX};
 use crate::datagram::PathId;
 use crate::path::{PathState, SpecPath};
 #[cfg(verus_keep_ghost)]
-use crate::api::recovery::{rec_has_backlog, stale_left, BURST, MAX_RECORDS, N_DATA};
+use crate::api::recovery::{lost_pending, rec_has_backlog, stale_left, BURST, MAX_RECORDS, N_DATA};
 #[cfg(verus_keep_ghost)]
 use crate::api_spec::evict::path_slot;
 #[cfg(verus_keep_ghost)]
@@ -244,6 +244,16 @@ pub open spec fn unheld(r: SpecRecovery, q: PathId) -> bool {
     &&& r.burst_sent + MAX_DATAGRAM <= BURST
 }
 
+/// `unheld` but for the records kept for probes, which a packet that carries HANDSHAKE_DONE may take of (`cc_gated`): the
+/// table holds a place.
+pub open spec fn unheld_places(r: SpecRecovery, q: PathId) -> bool {
+    &&& !rec_has_backlog(r)
+    &&& r.space_gen[2] == 0
+    &&& r.space_count[0] + r.space_count[1] + r.space_count[2] < MAX_RECORDS
+    &&& r.cc[q].bytes_in_flight + MAX_DATAGRAM <= r.cc[q].cwnd
+    &&& r.burst_sent + MAX_DATAGRAM <= BURST
+}
+
 /// On an open road a full 1-RTT datagram goes, unless loss recovery holds it back or no packet number is left.
 pub proof fn lemma_full_fits(v: SpecConn)
     requires
@@ -251,7 +261,8 @@ pub proof fn lemma_full_fits(v: SpecConn)
         on_open_road(v),
         v.v_live(PacketKind::OneRtt),
         v.spaces.sent_1.next_pn < PN_MAX,
-        v.rs matches Some(r) && unheld(r, path_slot(v.paths.paths.active_spec())),
+        v.rs matches Some(r) && (unheld(r, path_slot(v.paths.paths.active_spec())) || v.v_done_due(PacketKind::OneRtt) && unheld_places(r, path_slot(
+            v.paths.paths.active_spec()))),
     ensures
         v.v_stream_fits(),
 {
@@ -272,7 +283,19 @@ pub proof fn lemma_full_fits(v: SpecConn)
     lemma_unfold_v_live(v, k);
     lemma_unfold_v_tx_open(v);
     lemma_unfold_v_rec_room_ok(v, k);
+    lemma_unfold_v_rec_room_for(v, k, v.v_done_due(k));
+    lemma_unfold_v_rec_room_for(v, k, false);
     lemma_unfold_v_stream_fits(v);
+}
+
+/// Loss recovery holds back no Handshake packet of a full datagram: `unheld`; or its queue holds something, but no packet lost, and what it has
+/// to free yet leaves room in the record table.
+pub open spec fn hs_unheld(r: SpecRecovery, q: PathId) -> bool {
+    unheld(r, q) || {
+        &&& !lost_pending(r) && r.records_total < N_DATA
+        &&& r.cc[q].bytes_in_flight + MAX_DATAGRAM <= r.cc[q].cwnd
+        &&& r.burst_sent + MAX_DATAGRAM <= BURST
+    }
 }
 
 /// Before the handshake is complete, once a Handshake packet came: a poll that found nothing more to send left no CRYPTO data of the Handshake
@@ -289,7 +312,7 @@ pub proof fn lemma_hs_crypto_gone(v: SpecConn)
         v.v_crypto_out(),
         v.spaces.sent_h.next_pn < AEAD_CONF_LIMIT,
         v.v_client_scid_spec().len() <= MAX_CID_LEN,
-        v.rs matches Some(r) && unheld(r, path_slot(v.paths.paths.active_spec())) && r.space_gen[1] == 0,
+        v.rs matches Some(r) && hs_unheld(r, path_slot(v.paths.paths.active_spec())) && r.space_gen[1] == 0,
     ensures
         !v.v_crypto_due(PacketKind::Handshake),
         v.live.live_h,
@@ -301,8 +324,10 @@ pub proof fn lemma_hs_crypto_gone(v: SpecConn)
     assert(ps.ever(ps.active_spec()) ==> tr(ps, ps.active_spec()) == p.amp_trace);
     lemma_never_small(p.amp_trace);
     assert(val_of(p).mtu_failed == p.mtu_failed);
-    assert(r.backlog =~= Seq::<SpecRecBatch>::empty());
-    assert(stale_left(r) == 0);
+    if unheld(r, path_slot(ps.active_spec())) {
+        assert(r.backlog =~= Seq::<SpecRecBatch>::empty());
+        assert(stale_left(r) == 0);
+    }
     lemma_unfold_v_phase_spec(v);
     lemma_unfold_v_live(v, k);
     lemma_unfold_v_live(v, PacketKind::OneRtt);
@@ -312,6 +337,8 @@ pub proof fn lemma_hs_crypto_gone(v: SpecConn)
     lemma_unfold_v_room_spec(v, k, v.v_left_for_ack() as nat);
     lemma_unfold_v_sent(v, k);
     lemma_unfold_v_rec_room_ok(v, k);
+    lemma_unfold_v_rec_room_for(v, k, v.v_done_due(k));
+    lemma_unfold_v_rec_room_for(v, k, false);
     lemma_unfold_v_crypto_fits(v, k);
     lemma_unfold_v_crypto_out(v);
     assert(v.v_crypto_fits(k));
@@ -368,13 +395,39 @@ pub proof fn lemma_owed_gone(v: SpecConn)
         v.v_phase_spec() is Open,
         v.v_streams_out(),
         v.spaces.sent_1.next_pn < PN_MAX,
-        v.rs matches Some(r) && unheld(r, path_slot(v.paths.paths.active_spec())),
+        v.rs matches Some(r) && (unheld(r, path_slot(v.paths.paths.active_spec())) || v.v_done_due(PacketKind::OneRtt) && unheld_places(r, path_slot(
+            v.paths.paths.active_spec()))),
     ensures
         v.v_owed_clear(),
 {
     lemma_full_fits(v);
     lemma_unfold_v_phase_spec(v);
     lemma_unfold_v_streams_out(v);
+}
+
+//= https://www.rfc-editor.org/rfc/rfc9001#section-4.1.2
+//# The server MUST send a
+//# HANDSHAKE_DONE frame as soon as the handshake is complete.
+/// And no HANDSHAKE_DONE owed, while the table of packets sent holds a place.
+pub proof fn lemma_done_gone(v: SpecConn)
+    requires
+        road_ok(v),
+        on_open_road(v),
+        v.v_live(PacketKind::OneRtt),
+        v.v_phase_spec() is Open,
+        v.v_streams_out(),
+        v.spaces.sent_1.next_pn < PN_MAX,
+        v.rs matches Some(r) && unheld_places(r, path_slot(v.paths.paths.active_spec())),
+    ensures
+        !(v.v_done_state() is Pending),
+{
+    lemma_unfold_v_live(v, PacketKind::OneRtt);
+    lemma_unfold_v_done_due(v, PacketKind::OneRtt);
+    lemma_unfold_v_done_state(v);
+    if v.v_done_due(PacketKind::OneRtt) {
+        lemma_owed_gone(v);
+        lemma_unfold_v_owed_clear(v);
+    }
 }
 
 } // verus!

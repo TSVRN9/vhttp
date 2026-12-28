@@ -36,6 +36,8 @@ use crate::outs::lives_told;
 #[cfg(verus_keep_ghost)]
 use crate::turn_lives::{clock_next, leads, ticks_all};
 #[cfg(verus_keep_ghost)]
+use crate::uses_rest::{lemma_lives_asleep, lives_asleep_rest};
+#[cfg(verus_keep_ghost)]
 use crate::units::{deadline_ok, slot_due, timer_due};
 #[cfg(verus_keep_ghost)]
 use crate::wake::{slept_ok, timer_of};
@@ -60,8 +62,9 @@ pub open spec fn unproved(r: Run, h: Seq<Ev>, cfg: SpecConfig, y: Story) -> bool
     let (t, ls) = (told_of(r, y), y.whole());
     // B, C, D and E5: `life_ok`, each act is one that `act_ok` allows (`gone_ok` among them)
     &&& acts_allowed(h, cfg, ls)
-    // E1, E3 and E7: `life_ok`, each wait (`asleep_ok`); and E6, `moves`
-    &&& lives_asleep(t, h, cfg, ls)
+    // E1, E3 and E7: `life_ok`, each wait (`asleep_ok`); and E6, `moves`. What an open connection does with what it received is proved
+    // (`uses_rest::lemma_lives_asleep`)
+    &&& lives_asleep_rest(t, h, cfg, ls)
     // E4: `received_ok`, in four parts
     &&& packets_opened(h, cfg, y.ls, ls)
     &&& errors_answered(h, cfg, y.ls, ls)
@@ -215,6 +218,7 @@ proof fn lemma_not_first(h: Seq<Ev>, ys: Seq<Life>, ms: Seq<Life>, at: int, j: i
         until_tick(ms[j], tick_of(h, at)) is Some,
     ensures
         1 <= at,
+        j < ys.len() && ticks_ok(h, ys[j]),
 {
     reveal(both_lives);
     assert(ys.len() == ms.len() && same_life(ys[j], ms[j])) by {
@@ -232,6 +236,7 @@ proof fn lemma_resets_all(h: Seq<Ev>, cfg: SpecConfig, ys: Seq<Life>, ms: Seq<Li
     requires
         both_lives(h, ys, ms),
         crate::reset_out::all_resets_heard(h, cfg, ys),
+        crate::own_reset::all_own_resets_heard(h, cfg, ys),
         resets_answered(h, cfg, ys, ms),
     ensures
         resets_all(h, cfg, ms),
@@ -659,12 +664,16 @@ proof fn lemma_accounts(r: Run, v: SpecServer, next: bool, y: Story)
 {
     let (h, cfg, t, ms) = (v.hist, v.cfg, told_of(r, y), y.whole());
     lemma_told_ok(r, v, next, y);
+    assert(ms == crate::woven::whole(t.run, t.units, y.ls) && lives_told(h, cfg, y.ls)) by {
+        reveal(accounted_by);
+    }
+    lemma_lives_asleep(t, h, cfg, y.ls, ms);
     theorem_moves(r, v, next, y);
     assert(accounts_proved(h, cfg, ms) && recovery_proved(h, cfg, ms)) by {
         reveal(accounted_by);
     }
     lemma_lives_fine(t, h, cfg, y.ls, ms);
-    assert(both_lives(h, y.ls, ms) && crate::reset_out::all_resets_heard(h, cfg, y.ls) && crate::heard_out::all_heard_out(h, cfg, y.ls) && crate::early_home::all_early(h, cfg, y.ls, ms)
+    assert(both_lives(h, y.ls, ms) && crate::reset_out::all_resets_heard(h, cfg, y.ls) && crate::own_reset::all_own_resets_heard(h, cfg, y.ls) && crate::heard_out::all_heard_out(h, cfg, y.ls) && crate::early_home::all_early(h, cfg, y.ls, ms)
         && crate::first_out::all_first_heard(h, cfg, y.ls)) by {
         reveal(both_lives);
         reveal(accounted_by);
@@ -778,7 +787,7 @@ pub proof fn lemma_unproved_boot(r: Run, v: SpecServer, y: Story, led: Led)
     let ls = y.whole();
     assert(ls.len() == 0);
     reveal(acts_allowed);
-    reveal(lives_asleep);
+    reveal(lives_asleep_rest);
     reveal(packets_opened);
     reveal(errors_answered);
     reveal(resets_answered);

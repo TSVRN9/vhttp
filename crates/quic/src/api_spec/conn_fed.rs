@@ -67,6 +67,8 @@ pub open spec fn conn_fed(a: SpecConn, b: SpecConn, path: Option<PathId>, n: nat
     &&& super::echoes::echoes_fed(a, b)
     // a path new to a connection still open is there for a packet processed (§9; docs/rca/2026-12-24-slot-before-open.md)
     &&& b.v_phase_spec() is Open ==> forall|i: PathId| #[trigger] b.paths.paths.has(i) && !a.paths.paths.has(i) ==> b.rx_log.len() > a.rx_log.len()
+    // and one that was over, or closing, takes none
+    &&& !(a.v_phase_spec() is Open) ==> forall|i: PathId| #[trigger] b.paths.paths.has(i) ==> a.paths.paths.has(i)
 }
 
 /// What backs `e` from `n` on backs it in the whole log.
@@ -168,8 +170,11 @@ pub proof fn lemma_fed_trans(a: SpecConn, b: SpecConn, c: SpecConn, path: Option
     super::echoes::lemma_echoes_trans(a, b, c);
     let (p, q, r) = (a.paths.paths, b.paths.paths, c.paths.paths);
     let (la, lb, lc) = (a.rx_log, b.rx_log, c.rx_log);
-    assert(c.v_phase_spec() is Open ==> b.v_phase_spec() is Open) by {
+    assert((c.v_phase_spec() is Open ==> b.v_phase_spec() is Open) && (b.v_phase_spec() is Open ==> a.v_phase_spec() is Open)) by {
         reveal(super::echoes::echoes_fed);
+    }
+    assert forall|i: PathId| !(a.v_phase_spec() is Open) && #[trigger] r.has(i) implies p.has(i) by {
+        assert(q.has(i));
     }
     assert forall|i: PathId| c.v_phase_spec() is Open && #[trigger] r.has(i) && !p.has(i) implies lc.len() > la.len() by {
         if q.has(i) {
@@ -331,6 +336,9 @@ pub proof fn lemma_fed_datagram(a: SpecConn, b: SpecConn, path: PathId, len: usi
     if b.v_phase_spec() is Open && b.paths.paths.has(path) && !a.paths.paths.has(path) {
         lemma_new_path_logged(a, b, path, len, packets, error, now, took);
     }
+    assert(!(a.v_phase_spec() is Open) ==> b.paths.paths.ids() == a.paths.paths.ids()) by {
+        reveal(crate::conn::conn_frames_judged);
+    }
     let w = b.v_rx_paths(a, len as nat, rand);
     let evs = choose|evs: Seq<crate::conn::RxRecEv>| #[trigger] crate::conn::rx_paths_ok(w, evs, path, packets, b.v_now_spec(), a.v_peer_ack_tp_spec());
     crate::api_spec::conn_vocab::unfold::lemma_unfold_v_rx_paths(b, a, len as nat, rand);
@@ -342,6 +350,7 @@ pub proof fn lemma_fed_datagram(a: SpecConn, b: SpecConn, path: PathId, len: usi
 }
 
 /// ... from what the connection says of its paths and its log.
+#[verifier::spinoff_prover]
 proof fn lemma_fed_heard(a: SpecConn, b: SpecConn, len: usize, error: Option<(u64, SpecPlain)>, now: u64, took: Seq<bool>, evs: Seq<crate::conn::RxRecEv>,
     hs: PathId, cx: crate::conn::RxCx)
     requires
@@ -353,6 +362,7 @@ proof fn lemma_fed_heard(a: SpecConn, b: SpecConn, len: usize, error: Option<(u6
         super::conn_paths::conn_paths_fresh(a, b),
         super::echoes::echoes_fed(a, b),
         b.v_phase_spec() is Open && b.paths.paths.has(cx.path) && !a.paths.paths.has(cx.path) ==> b.rx_log.len() > a.rx_log.len(),
+        !(a.v_phase_spec() is Open) ==> b.paths.paths.ids() == a.paths.paths.ids(),
     ensures
         conn_fed(a, b, Some(cx.path), len as nat),
 {

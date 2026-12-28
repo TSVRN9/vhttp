@@ -473,11 +473,6 @@ impl HandshakeIds {
 // =============================================================================
 
 //= https://www.rfc-editor.org/rfc/rfc9000#section-8.1.3
-//# When a server receives an Initial packet with an address validation
-//# token, it MUST attempt to validate the token, unless it has already
-//# completed address validation.
-//
-//= https://www.rfc-editor.org/rfc/rfc9000#section-8.1.3
 //= type=exception
 //= reason=client-only
 //# The client

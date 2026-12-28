@@ -277,6 +277,11 @@ pub open spec fn polled(s: SpecRecv) -> nat {
     data_of(s.events.take(s.taken as int)).len()
 }
 
+/// No byte of the stream was handed to the application, taken or still queued.
+pub open spec fn recv_unread(s: SpecRecv) -> bool {
+    polled(s) == 0 && unpolled(s) == 0
+}
+
 /// What is returned as connection credit (MAX_DATA) once the application took it (H34F-R15): `retired` less the
 /// bytes still queued for the application.
 pub open spec fn credited(s: SpecRecv) -> nat {
@@ -1912,6 +1917,18 @@ impl RecvStream {
             Some(f) => f,
             None => self.high,
         }
+    }
+
+    pub fn unread_exec(&self) -> (r: bool)
+        requires
+            self.wf(),
+        ensures
+            r == recv_unread(self.rfc()),
+    {
+        proof {
+            self.lemma_wf();
+        }
+        self.credit.consumed() == 0 && self.unpolled == 0
     }
 
     pub fn retired_exec(&self) -> (r: u64)

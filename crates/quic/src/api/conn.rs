@@ -654,7 +654,7 @@ pub trait ConnApi: Sized {
             old(b).n() - final(b).n() <= x_conn(old(self).view().v_events_spec().len()),
     ;
 
-    /// The routing updates queued, then the reset-token changes since the last poll, by move.
+    /// The routing updates queued, then the reset token changes since the last poll, by move.
     fn poll_cid_updates(&mut self, Tracked(b): Tracked<&mut Budget>) -> (r: CapVec<CidUpdate>)
         requires
             old(self).wf(),
@@ -881,6 +881,18 @@ pub trait ConnApi: Sized {
             old(b).n() - final(b).n() <= x_conn(0),
     ;
 
+    /// Stream `id` is open for receiving and no byte of it was handed over (RFC 9114 §4.1: the application learns of such a
+    /// stream only from this).
+    fn stream_unread(&self, id: u64, Tracked(b): Tracked<&mut Budget>) -> (r: bool)
+        requires
+            self.wf(),
+            old(b).n() >= x_conn(0),
+        ensures
+            final(b).asked() <= old(b).asked(),
+            r == (self.view().streams.streams matches Some(s) && s.part_unread(id)),
+            old(b).n() - final(b).n() <= x_conn(0),
+    ;
+
     /// Our sending part of stream `id` is there and was reset, by us or by the peer's STOP_SENDING (RFC 9000 §3.1, §3.5).
     fn stream_was_reset(&self, id: u64, Tracked(b): Tracked<&mut Budget>) -> (r: bool)
         requires
@@ -1020,8 +1032,8 @@ pub fn sat_ConnApi() -> (r: (Ghost<SpecConn>, Ghost<SpecConn>, TransportParams, 
     let crx_i = CryptoStream::new();
     let crx_h = CryptoStream::new();
     let crx_1 = CryptoStream::new();
-    let ctx_i = SendStream::new(0);
-    let ctx_h = SendStream::new(0);
+    let ctx_i = SendStream::new(wire::varint::VARINT_MAX);
+    let ctx_h = SendStream::new(wire::varint::VARINT_MAX);
     let (local_cids, _t, _w) = LocalCids::new([0u8; 8], [0u8; 16].as_slice());
     let scid_v: Vec<u8> = Vec::new();
     let scid = scid_v.as_slice();
@@ -1449,8 +1461,8 @@ pub fn sat_ConnApi_open(Tracked(bud): Tracked<&mut byteq::budget::Budget>) -> (r
     let crx_i = CryptoStream::new();
     let crx_h = CryptoStream::new();
     let crx_1 = CryptoStream::new();
-    let ctx_i = SendStream::new(0);
-    let ctx_h = SendStream::new(0);
+    let ctx_i = SendStream::new(wire::varint::VARINT_MAX);
+    let ctx_h = SendStream::new(wire::varint::VARINT_MAX);
     let (local_cids, _t, _w) = LocalCids::new([0u8; 8], [0u8; 16].as_slice());
     let scid_v: Vec<u8> = Vec::new();
     let scid = scid_v.as_slice();

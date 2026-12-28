@@ -1217,6 +1217,22 @@ proof fn lemma_protected_shape(p: SpecOutPacket, k: SpecKeys, kp: bool)
     lemma_hp_frame(w, o, mask);
 }
 
+/// Header protection leaves a long header's first four bits (RFC 9001 §5.4.1).
+pub proof fn lemma_protected_nibble(p: SpecOutPacket, k: SpecKeys)
+    requires
+        protect_ok(p),
+        !(p.kind is OneRtt),
+        spec_header_bytes(p).len() > 0,
+        spec_header_bytes(p)[0] & 0x80u8 == 0x80u8,
+    ensures
+        rfc_protect(p, k).len() > 0,
+        rfc_protect(p, k)[0] & 0xf0u8 == spec_header_bytes(p)[0] & 0xf0u8,
+{
+    lemma_protected_shape(p, k, false);
+    lemma_protected_prefix(p, k, false, Seq::empty());
+    lemma_protect_g(p, k, false);
+}
+
 pub(crate) proof fn lemma_header_long(b: Seq<u8>)
     requires
         b.len() > 0,
@@ -1438,6 +1454,7 @@ proof fn lemma_header_pn(p: SpecOutPacket, kp: bool)
 }
 
 /// Header protection removed with the same key: the header and the sealed payload, as they were (split from `lemma_protected_open` for the rlimit).
+#[verifier::spinoff_prover]
 proof fn lemma_protected_bare(p: SpecOutPacket, k: SpecKeys, kp: bool)
     requires
         protect_ok(p),
@@ -1455,18 +1472,6 @@ proof fn lemma_protected_bare(p: SpecOutPacket, k: SpecKeys, kp: bool)
             &&& u.subrange(o + n, pkt.len() as int) == c
         }),
 {
-    hide(spec_aes128_encrypt);
-    hide(spec_gcm_seal);
-    hide(spec_gcm_open);
-    hide(rfc_payload);
-    hide(rfc_header);
-    hide(rfc_protect_g);
-    hide(rfc_hp_remove);
-    hide(rfc_hp_apply);
-    hide(rfc_decode_pn);
-    hide(pn_be);
-    hide(be_val);
-    hide(spec_header_bytes_kp);
     let h = spec_header_bytes_kp(p, kp);
     let n = p.pn_len;
     let o = (h.len() - n) as nat;
@@ -1952,6 +1957,23 @@ fn reset_candidate(d: &[u8], first_dropped: bool) -> (t: Option<[u8; 16]>)
     Some(t)
 }
 
+/// What one packet of the walk adds, in front of the rest (split from `open_datagram_w` for the rlimit).
+proof fn lemma_step_acc(acc: Seq<SpecPlain>, got: Seq<SpecPlain>, p: Option<SpecPlain>, rest: Seq<SpecPlain>, all: Seq<SpecPlain>)
+    requires
+        got == match p {
+            Some(q) => acc.push(q),
+            None => acc,
+        },
+        all == match p {
+            Some(q) => seq![q] + rest,
+            None => rest,
+        },
+    ensures
+        got + rest == acc + all,
+{
+    assert(got + rest =~= acc + all);
+}
+
 /// `open_datagram`, with its work. Opens a received datagram: `unprotect` from offset 0, advancing by the bytes each packet
 /// consumes, keeping the packets in order and the last error, but none to another connection ID than the first.
 // One largest per space for the whole datagram; coalesced same-space packets decode against it.
@@ -2047,8 +2069,7 @@ pub fn open_datagram_w(d: &[u8], keys: &[Option<&KeyPair>; 3], largest: &[Option
         proof {
             let r = open_from(d@, off as nat, kd, lv);
             assert(error_view(error) == last_error(err0, walk_own(d@, walk_step(b@, view)).2));
-            let r0 = open_from(d@, before as nat, kd, lv).0;
-            assert(plains_view(packets@) + r.0 =~= acc + r0);
+            lemma_step_acc(acc, plains_view(packets@), walk_own(d@, walk_step(b@, view)).0, r.0, open_from(d@, before as nat, kd, lv).0);
         }
     }
     let reset_tail = reset_candidate(d, first_dropped);

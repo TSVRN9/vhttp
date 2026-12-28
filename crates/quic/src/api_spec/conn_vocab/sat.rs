@@ -64,6 +64,7 @@ pub open spec fn sat_ctx(s: SendStream) -> bool {
     &&& s.td_nodes() == 0
     &&& s.ranges_held() == 0
     &&& s.flush_point() == 0
+    &&& s.max_spec() == wire::varint::VARINT_MAX
     &&& s.all_written().len() == 0
     &&& forall|o: nat| !#[trigger] s.ackd(o)
     &&& s.wf() && s.reset_spec() is None && !s.fin_written_spec()
@@ -688,6 +689,7 @@ proof fn lemma_sat_timers(z: SpecConn, zc: SpecConn, tp: TransportParams, tp_pee
         conn_step_on_timeout(z, z, 0, sat_rand()),
         conn_step_on_reset_candidate(z, z, Seq::new(16, |_i: int| 0u8), 0),
 {
+    reveal(crate::conn::log_spun);
     super::unfold::lemma_unfold_v_peer_ids(z);
     super::unfold::lemma_unfold_v_local_ids(z);
     crate::conn::lemma_ids_idle(z.rs, z.cids.peer_cids, z.cids.local_cids, None);
@@ -697,7 +699,9 @@ proof fn lemma_sat_timers(z: SpecConn, zc: SpecConn, tp: TransportParams, tp_pee
     crate::api_spec::path_heard::lemma_sent_none(z.paths.paths, z.now);
     crate::api_spec::echoes::lemma_echoes_still(z, z, None);
     crate::api_spec::ld_run::lemma_sent_refl(z.ld, z.v_peer_mad_spec());
-    crate::api_spec::ld_run::lemma_polled_some(z.ld, z.ld, z.v_peer_mad_spec(), true);
+    crate::api_spec::ld_run::lemma_sent_refl(z.ld, z.v_peer_mad_spec());
+    crate::api_spec::ld_run::lemma_dry_refl(z.ld);
+    crate::api_spec::ld_run::lemma_polled_some(z.ld, z.ld, z.ld, z.v_peer_mad_spec(), true);
     crate::api_spec::path_heard::lemma_tr_refl(z.paths.paths);
     crate::api_spec::path_heard::lemma_step_same(z.paths.paths, z.paths.paths, crate::api_spec::path_heard::PathWhy::Timer(z.v_pto_spec()), z.now, Seq::empty());
     lemma_sat_rx_none(z);
@@ -2352,6 +2356,7 @@ pub open spec fn sat_owed(r: crate::ack_track::RecvPns) -> bool {
 /// `conn_sat_open_at`'s witnesses read.
 pub open spec fn sat_open_ready(z: SpecConn, tp_peer: TransportParams) -> bool {
     &&& z.lc.lc.phase_spec() is Open
+    &&& z.lc.lc.close_spec() is None
     &&& z.live == SpecLive { live_i: false, live_h: false, complete: true }
     &&& z.hs.peer_tp == Some(tp_peer)
     &&& z.hs.local_tp.max_idle_timeout == 0
@@ -2553,6 +2558,10 @@ proof fn lemma_sat_open_quiet(w: SatOpen, p: SatOpenParts)
     lemma_sat_open_evidence(w, p);
     lemma_sat_open_limits(w, p);
     assert(sat_open_ready(w.zo, w.tp_peer));
+    assert(crate::conn::log_spun(w.zo.v_out_log(), w.zo.paths.spin)) by {
+        super::unfold::lemma_unfold_v_out_log(w.zo);
+        reveal(crate::conn::log_spun);
+    }
     lemma_sat_open_tx(w.zo, w.tp_peer);
 }
 
@@ -2656,6 +2665,7 @@ proof fn lemma_sat_open_tx(z: SpecConn, tp_peer: TransportParams)
     requires
         sat_open_ready(z, tp_peer),
         z.paths.paths.path(0).budget == 0,
+        crate::conn::log_spun(z.v_out_log(), z.paths.spin),
     ensures
         conn_step_poll_transmit(z, z, 0, None),
 {
@@ -2684,7 +2694,9 @@ proof fn lemma_sat_open_tx(z: SpecConn, tp_peer: TransportParams)
     crate::api_spec::path_heard::lemma_sent_none(z.paths.paths, z.now);
     crate::api_spec::echoes::lemma_echoes_still(z, z, None);
     crate::api_spec::ld_run::lemma_sent_refl(z.ld, z.v_peer_mad_spec());
-    crate::api_spec::ld_run::lemma_polled_some(z.ld, z.ld, z.v_peer_mad_spec(), true);
+    crate::api_spec::ld_run::lemma_sent_refl(z.ld, z.v_peer_mad_spec());
+    crate::api_spec::ld_run::lemma_dry_refl(z.ld);
+    crate::api_spec::ld_run::lemma_polled_some(z.ld, z.ld, z.ld, z.v_peer_mad_spec(), true);
     crate::conn::lemma_credits_view_same(z);
     lemma_sat_rx_none(z);
     lemma_sat_refl(z, s);
@@ -2845,6 +2857,10 @@ proof fn lemma_sat_open_send(w: SatOpen, p: SatOpenParts)
         super::unfold::lemma_unfold_v_phase_spec(n);
     }
     assert(n.hs.ids@.client_scid =~= Seq::<u8>::empty());
+    assert(crate::conn::log_spun(o.v_out_log(), o.paths.spin)) by {
+        super::unfold::lemma_unfold_v_out_log(o);
+        reveal(crate::conn::log_spun);
+    }
     lemma_sat_send_step(o, n);
 }
 
@@ -2948,9 +2964,14 @@ proof fn lemma_sat_send_step(o: SpecConn, n: SpecConn)
         sat_ctx(o.crypto.ctx_h),
         o.cids.peer_cids.entries().len() == 1,
         o.cids.peer_cids.entries()[0].2 is None,
+        crate::conn::log_spun(o.v_out_log(), o.paths.spin),
+        n.paths.spin == o.paths.spin,
     ensures
         conn_step_poll_transmit(o, n, 0, Some(sat_ping())),
 {
+    hide(v_transmit_ok);
+    assert(sat_ping().packets[0].kind is Initial);
+    crate::conn::lemma_spun_push(o.v_out_log(), o.paths.spin, sat_ping());
     lemma_sat_ping_told(o, n);
     super::unfold::lemma_unfold_v_peer_ids(o);
     super::unfold::lemma_unfold_v_peer_ids(n);
@@ -3095,6 +3116,7 @@ proof fn lemma_sat_open_rec(w: SatOpen, p: SatOpenParts)
 }
 
 /// What the send leaves: the CRYPTO state, the streams and the paths.
+#[verifier::spinoff_prover]
 proof fn lemma_sat_open_rest(w: SatOpen, p: SatOpenParts)
     requires
         sat_open_base(w, p),
@@ -3311,7 +3333,7 @@ proof fn lemma_sat_dgram_same(w: SatOpen, p: SatOpenParts)
         frame_on_datagram(w.zo, w.zs),
         conn_paths_within(w.zo, w.zs, 0),
         conn_chals_drawn(w.zo, w.zs, sat_rand()),
-        conn_spin_by(w.zo, w.zs, rand_spin(sat_rand())),
+        conn_spin_kept(w.zo, w.zs),
         conn_issued_by(w.zo, w.zs, rand_cids(sat_rand())),
 {
     let (zo, zs) = (w.zo, w.zs);
@@ -3609,7 +3631,6 @@ proof fn lemma_sat_released_terms(w: SatOpen, p: SatOpenParts)
         forall|k: PacketKind| #[trigger] w.zs.v_rs_term(k) == w.zr.v_rs_term(k),
 {
     lemma_sat_open_limits(w, p);
-    crate::api_spec::ld_run::lemma_sat_ld();
 }
 
 /// The release leaves the timers as late as they were.

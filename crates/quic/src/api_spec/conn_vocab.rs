@@ -7,7 +7,7 @@ use super::conn_view::*;
 use crate::conn::*;
 #[allow(unused_imports)]
 #[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
-use crate::conn::{ack_tells, acked_done, acked_largest, acked_ret, acks_left, acks_told, answered_in, c_dgfix, c_dgram, c_disc, c_disc_one, c_dsome, c_frame, c_frames, c_gate, c_home, c_home_first, c_issue_cids, c_new_cid, c_one_rtt_retire, c_owed, c_part, c_path_walk, c_pdrop, c_plain, c_plains, c_record, c_retire_cid, c_rs_ack, c_rs_fixed, c_rs_loss, c_rs_range, c_rs_ranges, c_rw_active, c_rw_path, c_rw_stale, c_unit, came, came_in, carries_also, carries_path_frame, chal_same, challenges_in, covers, crypto_chunks, crypto_frame_is, ctx_due, data_views, done_kept, done_moved, done_polled, done_rec, done_rec_to, done_report, done_sent, frame_drawn, frame_from, frame_in_datagram, frames_drawn, has_ack, has_eliciting_initial, ids_report, in_tail, initial_padded, known_path, later, mtu_failed_frames, no_close, one_if, one_rtt_last, only_acks, only_close, out_unanswered, owed_cap, packet_drawn, packet_refused, packets_pns, path_expanded, path_took, paths_took, plain_frames, pn_end, pns_built, pns_ok, polled_placed, polled_streams, pos_lt, pto_max, reason_cap, rec_ack_after, rec_ack_chain, rec_ack_step, rec_acked_batches, rec_gives, rec_left, rec_retires, recv_counted, removes_before_adds, responses_from, rets_acked, rx_burst_step, rx_ev_pos, rx_ev_recorded, rx_evs_in_order, rx_frame, rx_frame_has, rx_frames_len, rx_paths_ok, rx_rec_chain, rx_rec_complete, rx_rec_ev_ok, rx_rec_steps, taken_crypto, taken_frames, tokens_changed, tokens_covered, took_hs, took_pn};
+use crate::conn::{ack_tells, acked_done, acked_largest, acked_ret, acks_left, acks_told, answered_in, c_dgfix, c_dgram, c_disc, c_disc_one, c_dsome, c_frame, c_frames, c_gate, c_home, c_home_first, c_issue_cids, c_new_cid, c_one_rtt_retire, c_owed, c_part, c_path_walk, c_pdrop, c_plain, c_plains, c_record, c_retire_cid, c_rs_ack, c_rs_fixed, c_rs_loss, c_rs_range, c_rs_ranges, c_rw_active, c_rw_path, c_rw_stale, c_unit, came, came_in, carries_also, carries_path_frame, chal_same, challenges_in, covers, crypto_chunks, crypto_frame_is, ctx_due, data_views, done_kept, done_moved, done_polled, done_rec, done_rec_to, done_report, done_sent, frame_drawn, frame_from, frame_in_datagram, frames_drawn, has_ack, has_eliciting_initial, ids_report, in_tail, initial_padded, known_path, later, mtu_failed_frames, no_close, one_if, one_rtt_last, only_acks, only_close, out_unanswered, owed_cap, packet_drawn, packet_refused, packets_pns, path_expanded, path_took, paths_took, plain_frames, pn_end, pns_built, pns_ok, polled_placed, polled_streams, pos_lt, pto_max, reason_cap, rec_ack_after, rec_ack_chain, rec_ack_step, rec_acked_batches, rec_gives, rec_left, rec_retires, recv_counted, removes_before_adds, responses_from, rets_acked, rx_burst_step, rx_ev_pos, rx_ev_recorded, rx_evs_in_order, rx_frame, rx_frame_has, rx_frames_len, rx_paths_ok, rx_rec_chain, rx_rec_complete, rx_rec_ev_ok, rx_rec_steps, spin_for, taken_crypto, taken_frames, tokens_changed, tokens_covered, took_hs, took_pn};
 #[allow(unused_imports)]
 use crate::mem::exact_copy;
 #[allow(unused_imports)]
@@ -301,7 +301,7 @@ impl SpecConn {
     pub closed spec fn v_crypto_fits(&self, k: PacketKind) -> bool {
         &&& self.v_live(k)
         &&& !self.paths.paths.mtu_failed_spec(self.paths.paths.active_spec())
-        &&& self.v_rec_room_ok(k)
+        &&& self.v_rec_room_for(k, false)
         &&& self.v_room_spec(k, self.v_left_for_ack() as nat) matches Some(r) && r >= FULL_ACK_LEN + 1 + crate::streams::POLL_MIN
         &&& k is Initial ==> self.v_left_for_ack() >= MIN_INITIAL_DATAGRAM
     }
@@ -490,14 +490,14 @@ impl SpecConn {
     //# A server MUST set the Destination Connection ID it
     //# uses for sending packets based on the first received Initial packet.
     /// P14 (§9.5), per state, at this send: a 1-RTT packet of `d` goes under the DCID `d`'s path
-    /// holds, shared only as the NAT-rebinding MAY allows, and its spin bit is the connection's (`conn_spin_by`, §17.4).
+    /// holds, shared only as the NAT-rebinding MAY allows, and its spin bit is the ID's on this connection (`spin_for`, §17.4).
     /// An Initial or Handshake packet goes to the Source Connection ID of the client's first Initial (§7.2).
     pub closed spec fn v_dcid_unshared(&self, d: SpecOutDatagram) -> bool {
         &&& forall|i: int|
             0 <= i < d.packets.len() && #[trigger] d.packets[i].kind is OneRtt ==> self.v_dcid_held(
                 d.path,
                 d.packets[i].dcid,
-            ) && d.packets[i].spin == self.paths.spin
+            ) && d.packets[i].spin == spin_for(self.paths.spin, d.packets[i].dcid)
         &&& forall|i: int|
             0 <= i < d.packets.len() && !(#[trigger] d.packets[i].kind is OneRtt) ==> d.packets[i].dcid == self.hs.ids@.client_scid
     }
@@ -568,6 +568,14 @@ impl SpecConn {
         &&& crate::api_spec::ld_frames::ld_frames(o.ld, self.ld, crate::api_spec::ld_frames::taken_kinds(ps, took), self.now, self.v_peer_ack_tp_spec())
         // RFC 9000 §10.1: the idle timer restarts if one was processed, and only then.
         &&& self.lc.idle == idle_after(o.lc.idle, took.contains(true), self.now)
+    }
+
+    //= https://www.rfc-editor.org/rfc/rfc9001#section-4.1.2
+    //# The server MUST send a
+    //# HANDSHAKE_DONE frame as soon as the handshake is complete.
+    /// The next packet of space `k` takes an owed HANDSHAKE_DONE.
+    pub closed spec fn v_done_due(&self, k: PacketKind) -> bool {
+        k is OneRtt && self.live.complete && self.hs.hs_done is Pending
     }
 
     /// HANDSHAKE_DONE's state.
@@ -1094,10 +1102,11 @@ impl SpecConn {
 
     /// QC6-CUT5: an ack-eliciting packet of space `k` may be recorded on `rs`: a record slot (RFC 9002 A.5; D9's
     /// probe reserve keeps one for a probe) and, unless a probe of `k` is owed (§6.2.4: probes ignore the congestion
-    /// window), the active path's room for a full datagram (§7; quinn's check). A 1-RTT packet before the handshake
-    /// completes needs room for two and is no probe: no timer covers it, so it never spends the last of the burst
-    /// allowance (`rec_timed`).
-    pub closed spec fn v_rec_room_ok(&self, k: PacketKind) -> bool {
+    /// window), the active path's room for a full datagram (§7; quinn's check). One that carries HANDSHAKE_DONE (`done`)
+    /// is held to congestion control alone (`cc_room_spec`), so it may take of the probe reserve. A 1-RTT packet before the
+    /// handshake completes needs room for two and is no probe: no timer covers it, so it never spends the last of the
+    /// burst allowance (`rec_timed`).
+    pub closed spec fn v_rec_room_for(&self, k: PacketKind, done: bool) -> bool {
         match self.rs {
             Some(v) => {
                 &&& v.records_total < crate::api::recovery::MAX_RECORDS
@@ -1106,14 +1115,20 @@ impl SpecConn {
                 &&& if k is OneRtt && !self.live.complete {
                     crate::api::recovery::send_room_spec(v, crate::api_spec::evict::path_slot(self.paths.paths.active_spec())) >= 2 * MAX_DATAGRAM
                 } else {
-                    v.probes_owed[crate::api::recovery::sp(k)] > 0 || crate::api::recovery::send_room_spec(
-                        v,
-                        crate::api_spec::evict::path_slot(self.paths.paths.active_spec()),
-                    ) >= MAX_DATAGRAM
+                    v.probes_owed[crate::api::recovery::sp(k)] > 0 || (if done {
+                        crate::api::recovery::cc_room_spec(v, crate::api_spec::evict::path_slot(self.paths.paths.active_spec()))
+                    } else {
+                        crate::api::recovery::send_room_spec(v, crate::api_spec::evict::path_slot(self.paths.paths.active_spec()))
+                    }) >= MAX_DATAGRAM
                 }
             },
             None => false,
         }
+    }
+
+    /// `rec_room_for` of the packet built next.
+    pub closed spec fn v_rec_room_ok(&self, k: PacketKind) -> bool {
+        self.v_rec_room_for(k, self.v_done_due(k))
     }
 
     /// Space `k` waits for an acknowledgment that a timer must back: Open, the space in use, a record of it in flight in its

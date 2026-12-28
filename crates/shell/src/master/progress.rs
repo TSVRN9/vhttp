@@ -373,11 +373,10 @@ pub open spec fn owes_done(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>) ->
 //= https://www.rfc-editor.org/rfc/rfc9114#section-4.1.2
 //# For malformed requests, a server MAY send an HTTP response indicating
 //# the error prior to closing or resetting the stream.
-/// The response to request `id` was written when no earlier clock read had shown a stream error in its bytes (`error_known`): we may let it
-/// finish.
+/// The response to request `id` was written when it might be (`may_reply`): we may let it finish.
 #[verifier::opaque]
 pub open spec fn replied_first(h: Seq<Ev>, a: Seq<Act>, id: u64) -> bool {
-    exists|i: int| 0 <= i < a.len() && #[trigger] a[i] == (Act::Reply { id }) && !error_known(h, a.take(i), id)
+    exists|i: int| 0 <= i < a.len() && #[trigger] a[i] == (Act::Reply { id }) && may_reply(h, a.take(i), id)
 }
 
 /// Stream `id` is owed a RESET_STREAM: we reset it, in packets all lost; or it has not sent its end, and the client asked us to
@@ -971,6 +970,18 @@ pub open spec fn unlucky(h: Seq<Ev>, ls: Seq<Life>, at: int) -> bool {
     }
 }
 
+/// The packet at `off` of `d` opens, or is in error, under the 1-RTT keys of generation `g` that life `l` has after `a`, its number read against `lg`.
+pub open spec fn shows_gen(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, d: Seq<u8>, g: nat, off: nat, lg: Option<u64>) -> bool {
+    quic::api_spec::opened::packet_at(d, off) && keys_of(h, cfg, l, a, PacketKind::OneRtt, g) is Some && (unprotected(h, cfg, l, a, d, off, PacketKind::OneRtt, g, lg) matches Ok((p, _)) ==> p is Some)
+}
+
+/// The client showed the generation `g` before `h[at]`: a packet under it came (RFC 9001 §6.2), whether or not it was taken, and it opens as the server
+/// reads it, its number against the largest it had opened after some of the acts `a` it had done by then, or none.
+pub open spec fn shown_before(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, at: int, g: nat) -> bool {
+    exists|i: int, off: nat, s: int| 0 <= i < at && h[i] is Recv && 0 <= s <= a.len() && #[trigger] shows_gen(
+        h, cfg, l, a, ev_data(h[i]), g, off, largest_opened(a.take(s), PacketKind::OneRtt))
+}
+
 //= https://www.rfc-editor.org/rfc/rfc9001#section-6.5
 //# An endpoint SHOULD retain old read keys for no more than three times
 //# the PTO after having received a packet protected using the new keys.
@@ -979,18 +990,17 @@ pub open spec fn unlucky(h: Seq<Ev>, ls: Seq<Life>, at: int) -> bool {
 //# An endpoint MUST NOT initiate a
 //# subsequent key update unless it has received an acknowledgment for a
 //# packet that was sent protected with keys from the current key phase.
-/// The keys a server must try on the 1-RTT packet `pn`: the newest generation; the next, if the client may have begun it with that packet
-/// (`may_update`); and the one before, until a packet under the newest was opened and three PTOs
-/// went by after the first packet of the newest, received or sent: "no more than" lets it count from its own update.
-pub open spec fn tries_gen(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, k: PacketKind, g: nat, pn: u64) -> bool {
+//
+//= https://www.rfc-editor.org/rfc/rfc9001#section-6.1
+//# An endpoint MUST retain old keys until it has successfully
+//# unprotected a packet sent using the new keys.
+/// The keys a server must try on the 1-RTT packet `pn` of the datagram `h[at]`: the next after the newest used, if the client may have begun it
+/// with that packet (`may_update`); and the newest and the one before, each until a packet under its successor came (`shown_before`). Keeping them
+/// longer is what RFC 9001 §6.5 allows, not what it asks.
+pub open spec fn tries_gen(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, at: int, k: PacketKind, g: nat, pn: u64) -> bool {
     let n = if gen_got(a) > gen_sent(a) { gen_got(a) } else { gen_sent(a) };
-    ||| !(k is OneRtt) || g == n || g == n + 1 && may_update(a, n, pn)
-    //= https://www.rfc-editor.org/rfc/rfc9001#section-6.1
-    //# An endpoint MUST retain old keys until it has successfully
-    //# unprotected a packet sent using the new keys.
-    ||| g + 1 == n && gen_got(a) < n
-    ||| g + 1 == n && forall|i: int| 0 <= i < a.len() && has_gen(#[trigger] a[i], n) ==> time_of(h, a) < time_of(h, a.take(i + 1))
-        + three_ptos(h, cfg, l, a.take(i + 1))
+    ||| !(k is OneRtt) || g == n + 1 && may_update(a, n, pn)
+    ||| (g == n || g + 1 == n) && !shown_before(h, cfg, l, a, at, g + 1)
 }
 
 /// A client that keeps to RFC 9001 §6.1 may have sent the packet `pn` under the generation after `n`: `n` is the first; or a packet of `n` with a lower
@@ -1109,12 +1119,28 @@ pub open spec fn addressed(h: Seq<Ev>, cfg: SpecConfig, l: Life, at: int, p: Spe
     dcid_of(ev_data(h[at])) == Some(p.dcid) && (at == born(l) || names(h, cfg, l, at, p.dcid))
 }
 
+//= https://www.rfc-editor.org/rfc/rfc9000#section-17.1
+//# Prior to receiving an acknowledgment
+//# for a packet number space, the full packet number MUST be included; it
+//# is not to be truncated, as described below.
+/// The largest number of `k` against which a packet of `h[at]` is read when `l`, with the acts `a` done, takes the datagram up: of a later datagram that of
+/// the acts (RFC 9000 Appendix A.3); of the datagram that began `l`, none, for its client had no acknowledgement and wrote each number so that it reads
+/// right with none. Only a client that breaks that rule writes a number there that reads right against the first packet's alone, and a server that reads the
+/// datagram's numbers with none known loses that packet.
+pub open spec fn read_against(l: Life, a: Seq<Act>, at: int, k: PacketKind) -> Option<u64> {
+    if at == born(l) {
+        None
+    } else {
+        largest_opened(a, k)
+    }
+}
+
 /// The packets of the datagram `h[at]` that open were opened. The acts done before it was taken up are `a`, those by the end
 /// of its turn `b`.
 pub open spec fn all_opened(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, b: Seq<Act>, at: int) -> bool {
     forall|off: nat, k: PacketKind, g: nat, p: SpecPlain|
-        #![trigger unprotected(h, cfg, l, a, ev_data(h[at]), off, k, g, largest_opened(a, k)), taken_ok(h, cfg, l, a, at, off, g, a.len(), p)]
-        taken_ok(h, cfg, l, a, at, off, g, a.len(), p) && addressed(h, cfg, l, at, p) && p.kind == k && tries_gen(h, cfg, l, a, k, g, p.pn) && (unprotected(
+        #![trigger unprotected(h, cfg, l, a, ev_data(h[at]), off, k, g, read_against(l, a, at, k)), taken_ok(h, cfg, l, a, at, off, g, a.len(), p)]
+        taken_ok(h, cfg, l, a, at, off, g, a.len(), p) && addressed(h, cfg, l, at, p) && p.kind == k && tries_gen(h, cfg, l, a, at, k, g, p.pn) && (unprotected(
             h,
             cfg,
             l,
@@ -1123,8 +1149,8 @@ pub open spec fn all_opened(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, b
             off,
             k,
             g,
-            largest_opened(a, k),
-        ) matches Ok((Some(q), _)) && q == p) ==> was_opened(b, k, p.pn) || forgotten(a, k, p.pn) || ending(h, cfg, l, b) || passed_over(
+            read_against(l, a, at, k),
+        ) matches Ok((Some(q), _)) && q == p) ==> over_then(h, cfg, l, b, at) || was_opened(b, k, p.pn) || forgotten(a, k, p.pn) || ending(h, cfg, l, b) || passed_over(
             h,
             cfg,
             l,
@@ -1136,6 +1162,12 @@ pub open spec fn all_opened(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, b
         )
 }
 
+/// The packet `p` at `off` of `h[at]` is one for `l` to take up after `a` (`taken_ok`), and it opens to the connection error `c`.
+pub open spec fn refused_read(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, at: int, off: nat, g: nat, p: SpecPlain, c: u64) -> bool {
+    &&& taken_ok(h, cfg, l, a, at, off, g, a.len(), p)
+    &&& unprotected(h, cfg, l, a, ev_data(h[at]), off, p.kind, g, read_against(l, a, at, p.kind)) == Err::<(Option<SpecPlain>, nat), (u64, SpecPlain)>((c, p))
+}
+
 //= https://www.rfc-editor.org/rfc/rfc9000#section-12.3
 //# A receiver MUST discard a newly unprotected packet unless it is
 //# certain that it has not processed another packet with the same packet
@@ -1143,24 +1175,16 @@ pub open spec fn all_opened(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, b
 /// A packet of the datagram `h[at]` that opens to a connection error ends the connection, unless one with its number was opened by the turn's end: `a` has
 /// none (`refused_ok`), so that one came with it.
 pub open spec fn errors_seen(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, b: Seq<Act>, at: int) -> bool {
-    forall|off: nat, g: nat, p: SpecPlain, c: u64| #[trigger] refused_ok(h, cfg, l, a, at, off, g, a.len(), p, c) && addressed(h, cfg, l, at, p) && tries_gen(
-        h,
-        cfg,
-        l,
-        a,
-        p.kind,
-        g,
-        p.pn,
-    ) ==> was_opened(b, p.kind, p.pn) || forgotten(a, p.kind, p.pn) || ending(h, cfg, l, b) || passed_over(h, cfg, l, a, b, at, off, p)
+    forall|off: nat, g: nat, p: SpecPlain, c: u64| #[trigger] refused_read(h, cfg, l, a, at, off, g, p, c) && addressed(h, cfg, l, at, p) && tries_gen(h, cfg, l, a, at, p.kind, g, p.pn) ==> over_then(h, cfg, l, b, at) || was_opened(b, p.kind, p.pn) || forgotten(a, p.kind, p.pn) || ending(h, cfg, l, b) || passed_over(h, cfg, l, a, b, at, off, p)
 }
 
 //= https://www.rfc-editor.org/rfc/rfc9000#section-10.3.1
 //# However, the comparison MUST be performed
 //# when the first packet in an incoming datagram either cannot be
 //# associated with a connection or cannot be decrypted.
-/// A stateless reset ends the connection, unless a packet of its datagram opened.
+/// A stateless reset ends the connection, unless a packet of its datagram opened, or it was over already (`over_by`).
 pub open spec fn reset_seen(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, b: Seq<Act>, at: int) -> bool {
-    is_reset_to(h, a, ev_data(h[at]), ev_peer(h[at])) ==> ending(h, cfg, l, b) || exists|i: int|
+    is_reset_to(h, a, ev_data(h[at]), ev_peer(h[at])) ==> over_by(h, cfg, l, b, at) || ending(h, cfg, l, b) || exists|i: int|
         0 <= i < b.len() && ((#[trigger] b[i]) matches Act::Opened { at: n, .. } && n == at)
 }
 
@@ -1216,28 +1240,10 @@ pub open spec fn takes_from(h: Seq<Ev>, a: Seq<Act>, x: Addr) -> bool {
     at_home(h, a, x) && (addrs(h, a).contains(x) || addrs(h, a).len() < quic::path::MAX_PATHS)
 }
 
-/// Bytes of request stream `id` were sent and are not acknowledged, so that the server holds them still.
-pub open spec fn bytes_kept(h: Seq<Ev>, a: Seq<Act>, id: u64) -> bool {
-    id % 4 == 0 && !stream_stopped(h, a, id) && exists|o: nat| o < high(frames_out(h, a), id) && !#[trigger] byte_reached(h, a, id, o)
-}
-
-/// A GOAWAY we wrote is not sent, and the memory for what we send is all taken: by as many responses not acknowledged as there is room for. (It
-/// needs a buffer of its own; an acknowledgement of one of them gives it that.)
-#[verifier::opaque]
-pub open spec fn goaway_held(h: Seq<Ev>, l: Life, a: Seq<Act>) -> bool {
-    &&& last_tick(a) matches Some(t) && stopped(h, t)
-    &&& l.out.contains_key(3) && high(frames_out(h, a), 3) < l.out[3].len()
-    &&& exists|ids: Seq<u64>| #[trigger] ids.no_duplicates() && ids.len() >= send_buffers() && forall|i: int| 0 <= i < ids.len() ==> bytes_kept(h, a, #[trigger] ids[i])
-}
-
-/// How many streams may hold bytes to send at once.
-pub open spec fn send_buffers() -> nat {
-    quic::streams::MAX_SEND_BUFFER as nat / quic::send_stream::res_of(quic::send_stream::STREAM_SEND_CAP as nat)
-}
-
-/// Bytes of a response written wait to be sent for the first time, for the client's credit or a window's; or a GOAWAY does, for memory.
+/// Bytes of a response written wait to be sent for the first time, for the client's credit or a window's. (Nothing else that waits
+/// holds a response back, a GOAWAY of ours neither: docs/rca/2026-12-26-goaway-holds-replies.md.)
 pub open spec fn clogged(h: Seq<Ev>, l: Life, a: Seq<Act>) -> bool {
-    goaway_held(h, l, a) || exists|id: u64| #[trigger] was_replied(a, id) && !stream_stopped(h, a, id) && high(frames_out(h, a), id) < l.out[id].len()
+    exists|id: u64| #[trigger] was_replied(a, id) && !stream_stopped(h, a, id) && high(frames_out(h, a), id) < l.out[id].len()
 }
 
 /// Something a connection may owe: one thing to do. What comes back (a probe, credit, an answer to a challenge) is a new duty each
@@ -1294,13 +1300,14 @@ pub open spec fn dropped(g: Seq<Fr>, id: u64) -> bool {
 //# An endpoint sends a CONNECTION_CLOSE frame (Section 19.19) to
 //# terminate the connection immediately.
 /// The connection is over, though no frame says so: it has been idle too long, or its handshake took too long (the times at which `gone_ok`
-/// lets its state go); or it has a reason to close that an RFC allows (`may_close`) and its address has no room for the CONNECTION_CLOSE
-/// (`may_answer`), so that nothing shows that it closed. Nothing more is due of it.
+/// lets its state go); or it has a reason to close that an RFC allows (`may_close`), its address has no room for the CONNECTION_CLOSE
+/// (`may_answer`), so that nothing shows that it closed, and it opened and sent nothing afterwards (`works_on`): one that did had not closed.
+/// Nothing more is due of it.
 #[verifier::opaque]
 pub open spec fn lapsed(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>) -> bool {
     ||| idle_at(h, cfg, l, a, false) matches Some(t) && t <= time_of(h, a)
     ||| !hs_complete(h, cfg, l, a) && hs_deadline(time_of(h, a.take(1))) <= time_of(h, a)
-    ||| (exists|app: bool, c: u64| #[trigger] may_close(h, cfg, l, a, app, c)) && !may_answer(h, cfg, l, a)
+    ||| (exists|app: bool, c: u64| #[trigger] may_close(h, cfg, l, a, app, c)) && !may_answer(h, cfg, l, a) && !works_on(l.acts, a.len() as int)
 }
 
 /// `d` is still to be done after `a`, if the connection does nothing more until time `until` (`None`: with no limit). `h` is the

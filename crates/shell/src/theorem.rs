@@ -48,6 +48,10 @@ use quic::route::{CidUpdate, ConnId, SpecRoute, SpecTable, MAX_CONNS};
 use quic::route::find_key;
 #[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
 use quic::header::{rfc_long_header, LongType, SpecHeader};
+#[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
+use crate::refusal::refusal_of;
+#[cfg(verus_keep_ghost)]
+use quic::refusal::refusal_code;
 use quic::conn::RAND_LEN;
 #[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
 use quic::stateless::{RESET_KEY_LEN, rfc_reset_answer, rfc_reset_dcid};
@@ -462,27 +466,42 @@ pub open spec fn accept_refused(old: SpecServer, d: Seq<u8>, from: Addr, now: u6
 //= https://www.rfc-editor.org/rfc/rfc9000#section-8.1.4
 //# If the client IP address has changed, the
 //# server MUST adhere to the anti-amplification limit; see Section 8.
+/// Client Initial `d` answered with a close and no connection: no state kept, one datagram sent to `from`, the
+/// CONNECTION_CLOSE of `refusal_of` (INVALID_TOKEN for a token of ours that is no longer good, else CONNECTION_REFUSED),
+/// no longer than `d`.
+pub open spec fn refused_sent(old: SpecServer, d: Seq<u8>, from: Addr, now: u64, new: SpecServer) -> bool {
+    let recv = old.hist.push(Ev::Recv { now, from, bytes: d });
+    &&& units_frame(old, new, None) && new.slots == old.slots
+    &&& new.hist.len() == recv.len() + 1 && new.hist.take(recv.len() as int) == recv
+    &&& new.hist.last() is Sent && refused_close(old, d, from, now, new.hist.last())
+}
+
+/// `e` is the close that `refused_sent` sends.
+#[verifier::opaque]
+pub open spec fn refused_close(old: SpecServer, d: Seq<u8>, from: Addr, now: u64, e: Ev) -> bool {
+    &&& unissued(old, initial_of(d)->Some_0.0)
+    &&& e matches Ev::Sent { now: t, to, bytes, .. } && t == now && to == from && bytes == refusal_of(
+        d,
+        token_of(old, d, from, now) is Stale,
+    ) && bytes.len() <= d.len()
+}
+
 /// `dispatch_ok`'s clause for a client Initial that matches no connection, decided by `initial_adm` before any
-/// connection is made: refused with nothing sent (the table full, or a token of ours that has expired or was sent to
-/// another address), answered with a Retry, or a new slot (or refused, under `allowed_refuse_err` or by the connection).
-/// A stopping server answers it with nothing.
+/// connection is made: refused with a close (`refused_sent`: the table full, or a token of ours that has expired or was
+/// sent to another address), answered with a Retry, or a new slot (or refused, under `allowed_refuse_err` with a close,
+/// or by the connection with nothing). A stopping server refuses every one with a close.
 pub open spec fn initial_ok(old: SpecServer, d: Seq<u8>, from: Addr, now: u64, rnd: SpecRand, new: SpecServer) -> bool {
     let quiet = units_frame(old, new, None) && new.slots == old.slots && new.hist == old.hist.push(
         Ev::Recv { now, from, bytes: d },
     );
     if old.stop {
-        quiet
+        refused_sent(old, d, from, now, new)
     } else {
         match initial_adm(old, d, from, now) {
-            Admission::Refuse => quiet && (allowed_refuse_err(old) || token_of(old, d, from, now) is Stale),
+            Admission::Refuse => refused_sent(old, d, from, now, new) && (allowed_refuse_err(old) || token_of(old, d, from, now) is Stale),
             Admission::Retry => retry_sent(old, d, from, now, rnd, new),
-            Admission::New => accepted(old, d, from, now, rnd, new) || (quiet && (allowed_refuse_err(old) || accept_refused(
-                old,
-                d,
-                from,
-                now,
-                rnd,
-            ))),
+            Admission::New => accepted(old, d, from, now, rnd, new) || refused_sent(old, d, from, now, new) && allowed_refuse_err(old)
+                || quiet && accept_refused(old, d, from, now, rnd),
         }
     }
 }
@@ -582,7 +601,7 @@ pub open spec fn issued_tail(q: SpecQuicServer, d: Seq<u8>, a: Option<Seq<u8>>, 
 
 /// T1's per-datagram clause (`dispatch_ok`): the route spec over the table as it was decides the branch.
 /// - Existing(c): delivered to `c` (a CID that names no slot is dropped: the table and slots move together).
-/// - NewInitial: by its admission (`initial_ok`): a new slot, a Retry, or nothing.
+/// - NewInitial: by its admission (`initial_ok`): a new slot, a Retry, a close, or nothing.
 /// - VersionNegotiation(v): no state; the answer `v` goes out in the same unit (`Sent` with `v`'s bytes).
 /// - Reset(c): the candidate goes to `c` (`on_reset_candidate`, RFC 9000 §10.3.1).
 /// - Drop: a Stateless Reset, or nothing (`unmatched_ok`).
@@ -622,6 +641,147 @@ pub open spec fn dispatch_ok(old: SpecServer, d: Seq<u8>, from: Addr, now: u64, 
         },
         SpecRoute::Drop => unmatched_ok(old, d, from, now, rnd, new),
     }
+}
+
+/// A refusal is `initial_ok`'s: the server stops, its admission refuses, or `allowed_refuse_err`.
+#[verifier::spinoff_prover]
+proof fn lemma_refused_initial(v0: SpecServer, s1: SpecServer, d: Seq<u8>, from: Addr, now: u64, rnd: SpecRand)
+    requires
+        refused_sent(v0, d, from, now, s1),
+        v0.stop || initial_adm(v0, d, from, now) is Refuse && (allowed_refuse_err(v0) || token_of(v0, d, from, now) is Stale)
+            || initial_adm(v0, d, from, now) is New && allowed_refuse_err(v0),
+    ensures
+        initial_ok(v0, d, from, now, rnd, s1),
+{
+    hide(initial_adm);
+    hide(token_of);
+    hide(accept_refused);
+    hide(accepted);
+    hide(retry_sent);
+    hide(allowed_refuse_err);
+    reveal(refused_close);
+}
+
+/// A datagram routed as a new connection is an Initial, with IDs of at most 20 bytes.
+#[verifier::spinoff_prover]
+pub proof fn lemma_initial_ids(d: Seq<u8>, t: SpecTable)
+    requires
+        route_spec(t, d) == quic::route::SpecRoute::NewInitial,
+    ensures
+        initial_of(d) matches Some((dcid, scid, _)) && dcid.len() <= 20 && scid.len() <= 20,
+        d.len() >= quic::codes::MIN_INITIAL_DATAGRAM,
+{
+    let h = quic::header::rfc_header(d, quic::cid::LOCAL_CID_LEN as nat);
+    assert(d.len() > 0 && d[0] & 0x80u8 != 0);
+    assert(h == quic::header::rfc_long_header(d));
+    quic::protect::lemma_header_bounds(d);
+    crate::units_g::routes::lemma_od_fresh(d, t);
+}
+
+/// A Retry is no refusing close: their first bytes differ.
+#[verifier::spinoff_prover]
+pub proof fn lemma_retry_not_refused(old: SpecServer, d: Seq<u8>, from: Addr, now: u64, rnd: SpecRand, new: SpecServer)
+    requires
+        route_spec(old.route, d) == quic::route::SpecRoute::NewInitial,
+        retry_sent(old, d, from, now, rnd, new),
+    ensures
+        !refused_sent(old, d, from, now, new),
+{
+    hide(route_spec);
+    reveal(refused_close);
+    lemma_initial_ids(d, old.route);
+    let (dcid, scid, _) = initial_of(d)->Some_0;
+    let e = (retry_stamp(now) + retry_ttl_us()) as u64;
+    let x = rfc_retry_packet(scid, retry_scid(rnd), retry_token(old.cfg.retry_key, e, from.b@, dcid), dcid);
+    assert(x[0] == 0xf0u8);
+    crate::refusal::lemma_rfc_refusal_first(dcid, scid, refusal_code(token_of(old, d, from, now) is Stale));
+    assert(0xf0u8 & 0xf0u8 != 0xc0u8) by (bit_vector);
+}
+
+/// A new connection's Retry goes to a datagram without a token of ours: every other answer of `initial_ok`'s is a close,
+/// which a Retry is not, or nothing, or a connection.
+#[verifier::spinoff_prover]
+pub proof fn lemma_retry_token(old: SpecServer, d: Seq<u8>, from: Addr, now: u64, rnd: SpecRand, new: SpecServer)
+    requires
+        initial_ok(old, d, from, now, rnd, new),
+        retry_sent(old, d, from, now, rnd, new),
+        !refused_sent(old, d, from, now, new),
+    ensures
+        token_of(old, d, from, now) is NotOurs,
+{
+    hide(accept_refused);
+    let recv = old.hist.push(Ev::Recv { now, from, bytes: d });
+    assert(new.hist.len() == recv.len() + 1);
+}
+
+/// What became of a client's Initial (`initial_ok`): nothing, a connection, a close, or a Retry.
+#[verifier::spinoff_prover]
+pub proof fn lemma_initial_cases(old: SpecServer, d: Seq<u8>, from: Addr, now: u64, rnd: SpecRand, new: SpecServer)
+    requires
+        initial_ok(old, d, from, now, rnd, new),
+    ensures
+        new.hist == old.hist.push(Ev::Recv { now, from, bytes: d }) && new.slots == old.slots && units_frame(old, new, None)
+            || accepted(old, d, from, now, rnd, new) || refused_sent(old, d, from, now, new) || retry_sent(old, d, from, now, rnd, new),
+        new.last_now == old.last_now,
+{
+    hide(accept_refused);
+    hide(initial_adm);
+    hide(token_of);
+    hide(allowed_refuse_err);
+    reveal(refused_close);
+}
+
+/// No slot made: `admitted_ok`.
+proof fn lemma_refused_admitted(v0: SpecServer, s1: SpecServer)
+    requires
+        s1.slots == v0.slots,
+        v0.slots.dom().len() <= MAX_CONNS,
+    ensures
+        admitted_ok(v0, s1),
+{
+}
+
+/// A new connection's `initial_ok` with the table kept is `dispatch_ok`.
+#[verifier::spinoff_prover]
+proof fn lemma_new_dispatch(v0: SpecServer, s1: SpecServer, d: Seq<u8>, from: Addr, now: u64, rnd: SpecRand)
+    requires
+        route_spec(v0.route, d) == quic::route::SpecRoute::NewInitial,
+        s1.route == v0.route,
+        initial_ok(v0, d, from, now, rnd, s1),
+    ensures
+        dispatch_ok(v0, d, from, now, rnd, s1),
+{
+    hide(initial_ok);
+    hide(route_spec);
+    hide(delivered);
+    hide(unmatched_ok);
+}
+
+/// The close's step is `dispatch_ok` and `admitted_ok`: the datagram, the close, and no slot made.
+#[verifier::spinoff_prover]
+pub proof fn lemma_refused_dispatch(v0: SpecServer, s1: SpecServer, d: Seq<u8>, from: Addr, now: u64, rnd: SpecRand)
+    requires
+        route_spec(v0.route, d) == quic::route::SpecRoute::NewInitial,
+        s1.route == v0.route,
+        v0.slots.dom().len() <= MAX_CONNS,
+        refused_sent(v0, d, from, now, s1),
+        v0.stop || initial_adm(v0, d, from, now) is Refuse && (allowed_refuse_err(v0) || token_of(v0, d, from, now) is Stale)
+            || initial_adm(v0, d, from, now) is New && allowed_refuse_err(v0),
+    ensures
+        dispatch_ok(v0, d, from, now, rnd, s1),
+        admitted_ok(v0, s1),
+{
+    hide(initial_ok);
+    hide(initial_adm);
+    hide(token_of);
+    hide(route_spec);
+    hide(allowed_refuse_err);
+    hide(dispatch_ok);
+    hide(admitted_ok);
+    reveal(refused_close);
+    lemma_refused_initial(v0, s1, d, from, now, rnd);
+    lemma_new_dispatch(v0, s1, d, from, now, rnd);
+    lemma_refused_admitted(v0, s1);
 }
 
 //= https://www.rfc-editor.org/rfc/rfc9000#section-5.2.2
@@ -1816,9 +1976,16 @@ pub closed spec fn c_turn_level() -> nat {
     0x1_0000
 }
 
+/// Per datagram a transmit may poll for: `c_poll_share()` and, for the height the two units before it may add, twelve
+/// levels' share.
+pub closed spec fn c_turn_poll() -> nat {
+    0x40_0003_0000
+}
+
 /// T8's Verus half: the units one turn may tick, for `d_in` bytes received, `d_out` sent, and a server of size `n`.
 pub open spec fn x_turn(d_in: nat, d_out: nat, n: nat) -> nat {
-    c_turn_byte() * (d_in + d_out + 1) + (MAX_POLLS as nat + 2) * (c_turn_unit() + c_turn_level() * (log2(n) + 1))
+    c_turn_byte() * (d_in + d_out + 1) + 3 * (c_turn_unit() + c_turn_level() * (log2(n) + 1)) + 2 * MAX_POLLS as nat * (
+    c_turn_poll() + c_turn_level() * (log2(n) + 1))
 }
 
 /// The largest size `n` a server reaches: the slots and the trees' caps.
@@ -1857,10 +2024,26 @@ pub proof fn lemma_x_turn_size(d_in: nat, d_out: nat, n: nat)
         requires
             log2(n) <= log2(n_max()),
     ;
-    let x = c_turn_unit() + b * (log2(n) + 1);
-    let y = c_turn_unit() + b * (log2(n_max()) + 1);
-    let k = MAX_POLLS as nat + 2;
-    assert(k * x <= k * y) by (nonlinear_arith)
+    lemma_turn_terms(log2(n), log2(n_max()));
+}
+
+/// `x_turn`'s two level terms at a larger height cost no less.
+proof fn lemma_turn_terms(l: nat, k: nat)
+    requires
+        l <= k,
+    ensures
+        3 * (c_turn_unit() + c_turn_level() * (l + 1)) <= 3 * (c_turn_unit() + c_turn_level() * (k + 1)),
+        2 * MAX_POLLS as nat * (c_turn_poll() + c_turn_level() * (l + 1)) <= 2 * MAX_POLLS as nat * (c_turn_poll()
+            + c_turn_level() * (k + 1)),
+{
+    let b = c_turn_level();
+    assert(b * (l + 1) <= b * (k + 1)) by (nonlinear_arith)
+        requires
+            l <= k,
+    ;
+    let q = 2 * MAX_POLLS as nat;
+    let (x, y) = (c_turn_poll() + b * (l + 1), c_turn_poll() + b * (k + 1));
+    assert(q * x <= q * y) by (nonlinear_arith)
         requires
             x <= y,
     ;
@@ -1876,21 +2059,11 @@ pub proof fn lemma_x_turn_max(d_in: nat, d_out: nat, n: nat)
 {
     lemma_log2_mono(n, n_max());
     let a = c_turn_byte();
-    let b = c_turn_level();
     assert(a * (d_in + d_out + 1) <= a * (MAX_RECV + MAX_POLLS * MAX_DATAGRAM + 1)) by (nonlinear_arith)
         requires
             d_in + d_out + 1 <= MAX_RECV + MAX_POLLS * MAX_DATAGRAM + 1,
     ;
-    assert(b * (log2(n) + 1) <= b * (log2(n_max()) + 1)) by (nonlinear_arith)
-        requires
-            log2(n) <= log2(n_max()),
-    ;
-    let u = c_turn_unit();
-    assert((MAX_POLLS + 2) * (u + b * (log2(n) + 1)) <= (MAX_POLLS + 2) * (u + b * (log2(n_max()) + 1)))
-        by (nonlinear_arith)
-        requires
-            b * (log2(n) + 1) <= b * (log2(n_max()) + 1),
-    ;
+    lemma_turn_terms(log2(n), log2(n_max()));
 }
 
 // The units' shares of `x_turn` (Task 22): `turn` runs a due timer and then a datagram or a backlog step, each
@@ -1913,6 +2086,21 @@ pub closed spec fn c_unit_share() -> nat {
 
 pub closed spec fn c_level_share() -> nat {
     0x4000
+}
+
+/// One poll of a transmit: the least power of two over one `QuicServerApi::transmit` call (`units_g::transmit::lemma_tx_room`).
+pub closed spec fn c_poll_share() -> nat {
+    0x40_0000_0000
+}
+
+/// One poll's work at size `n`, bytes aside.
+pub open spec fn x_poll(n: nat) -> nat {
+    c_poll_share() + c_level_share() * (log2(n) + 1)
+}
+
+/// A transmit's work at size `n`, bytes aside: its bookkeeping (a unit) and at most `MAX_POLLS` polls.
+pub open spec fn x_polls(n: nat) -> nat {
+    x_unit(n) + MAX_POLLS as nat * x_poll(n)
 }
 
 /// One unit's work at size `n`, bytes aside; also `turn`'s own work (clock, deadline, records, dispatch).
@@ -1938,7 +2126,7 @@ pub open spec fn x_pump(n: nat) -> nat {
 
 /// `Units::transmit` for `d_out` bytes sent in at most `MAX_POLLS` datagrams.
 pub open spec fn x_transmit(d_out: nat, n: nat) -> nat {
-    c_turn_byte() * d_out + MAX_POLLS as nat * x_unit(n)
+    c_turn_byte() * d_out + x_polls(n)
 }
 
 /// Looking for one of a pool's four ranges among another pool's candidates (`units_g::draw::clash`).
@@ -2065,13 +2253,20 @@ pub proof fn lemma_units_fit_turn(d_in: nat, d_out: nat, n0: nat, n1: nat)
             x_unit(n0) == su + sl * (l0 + 1),
             su + sl * (l0 + 12) <= t,
     ;
-    assert(MAX_POLLS as nat * x_unit(n1) <= MAX_POLLS as nat * t) by (nonlinear_arith)
+    assert(x_unit(n1) <= t);
+    let tp = c_turn_poll() + cl * (l0 + 1);
+    assert(sl * (l0 + 12) <= 12 * sl + cl * (l0 + 1)) by (nonlinear_arith)
         requires
-            x_unit(n1) <= t,
+            cl == 4 * sl,
+    ;
+    assert(x_poll(n1) <= tp);
+    let p = MAX_POLLS as nat;
+    assert(p * x_poll(n1) <= 2 * p * tp) by (nonlinear_arith)
+        requires
+            x_poll(n1) <= tp,
     ;
     assert(c_turn_byte() * (d_in + 1) + c_turn_byte() * d_out == c_turn_byte() * (d_in + d_out + 1)) by (
     nonlinear_arith);
-    assert((MAX_POLLS as nat + 2) * t == MAX_POLLS as nat * t + 2 * t) by (nonlinear_arith);
 }
 
 /// A unit costs no less at a larger size.
@@ -2082,6 +2277,8 @@ pub proof fn lemma_x_mono(a: nat, b: nat)
         x_unit(a) <= x_unit(b),
         forall|d: nat| #[trigger] x_datagram(d, a) <= x_datagram(d, b),
         forall|d: nat| #[trigger] x_transmit(d, a) <= x_transmit(d, b),
+        x_poll(a) <= x_poll(b),
+        x_polls(a) <= x_polls(b),
 {
     lemma_log2_mono(a, b);
     let sl = c_level_share();
@@ -2089,9 +2286,9 @@ pub proof fn lemma_x_mono(a: nat, b: nat)
         requires
             log2(a) <= log2(b),
     ;
-    assert(MAX_POLLS as nat * x_unit(a) <= MAX_POLLS as nat * x_unit(b)) by (nonlinear_arith)
+    assert(MAX_POLLS as nat * x_poll(a) <= MAX_POLLS as nat * x_poll(b)) by (nonlinear_arith)
         requires
-            x_unit(a) <= x_unit(b),
+            x_poll(a) <= x_poll(b),
     ;
 }
 
@@ -2124,8 +2321,8 @@ proof fn lemma_log2_four(n: nat)
     }
 }
 
-/// The two units and their transmits fit `x_turn` of the turn's own bytes at its starting size: `x_turn` has a unit's
-/// share twice over for each of `MAX_POLLS + 2` calls, and the halves make `2 * MAX_POLLS + 3`.
+/// The two units and their transmits fit `x_turn` of the turn's own bytes at its starting size: `x_turn` has six unit
+/// shares for the halves' five units and the look at a pool, and a poll's share for each poll of the two transmits.
 pub proof fn lemma_two_fit(due: bool, d_in: nat, d_out: nat, n: nat)
     ensures
         x_two(due, d_in, d_out, n) <= x_turn(d_in, d_out, n),
@@ -2138,31 +2335,42 @@ pub proof fn lemma_two_fit(due: bool, d_in: nat, d_out: nat, n: nat)
     lemma_x_mono(n + 3 * size_step(), m);
     let (l, k) = (log2(n), log2(m));
     let u = x_unit(m);
+    let q = x_poll(m);
     let p = MAX_POLLS as nat;
     let c = c_turn_byte();
     assert(c * (d_in + 1) + c * d_out == c * (d_in + d_out + 1)) by (nonlinear_arith);
-    assert(x_two(due, d_in, d_out, n) <= c * (d_in + d_out + 1) + (2 * p + 3) * u + x_clash()) by {
-        assert(x_transmit(0, m) == p * u) by (nonlinear_arith)
+    assert(x_two(due, d_in, d_out, n) <= c * (d_in + d_out + 1) + 5 * u + 2 * p * q + x_clash()) by {
+        assert(x_transmit(0, m) == u + p * q) by (nonlinear_arith)
             requires
-                x_transmit(0, m) == c * 0 + p * u,
+                x_transmit(0, m) == c * 0 + (u + p * q),
         ;
-        assert((2 * p + 3) * u == p * u + p * u + 3 * u) by (nonlinear_arith);
-        assert(x_transmit(d_out, m) == c * d_out + p * u);
+        assert(2 * p * q == p * q + p * q) by (nonlinear_arith);
+        assert(x_transmit(d_out, m) == c * d_out + (u + p * q));
     }
-    let sl = c_level_share();
+    let (su, sl) = (c_unit_share(), c_level_share());
+    lemma_turn_values();
     assert(sl * (k + 1) <= sl * (l + 13)) by (nonlinear_arith)
         requires
             k <= l + 12,
     ;
-    assert(sl * (l + 13) == sl * (l + 1) + sl * 12) by (nonlinear_arith);
     let y = sl * (l + 1);
+    assert(sl * (l + 13) == y + 12 * sl) by (nonlinear_arith)
+        requires
+            y == sl * (l + 1),
+    ;
+    let t = c_turn_unit() + c_turn_level() * (l + 1);
+    let tp = c_turn_poll() + c_turn_level() * (l + 1);
     assert(c_turn_level() * (l + 1) == 4 * y) by (nonlinear_arith)
         requires
             c_turn_level() == 4 * sl,
             y == sl * (l + 1),
     ;
-    assert(u <= c_unit_share() + y + sl * 12);
-    assert(2051 * u + x_clash() <= 1026 * (c_turn_unit() + 4 * y));
+    assert(5 * u + x_clash() <= 3 * t);
+    assert(q <= tp);
+    assert(2 * p * q <= 2 * p * tp) by (nonlinear_arith)
+        requires
+            q <= tp,
+    ;
 }
 
 /// A turn's budget covers its second half once a timer's unit and its transmit of `out` bytes are paid.
@@ -2178,22 +2386,34 @@ pub proof fn lemma_half_left(n0: nat, n1: nat, out: nat)
     lemma_x_mono(n1, n_max());
     lemma_bytes_mono(out, out_max(), n_max());
     assert(log2(n_max()) == 24) by (compute);
-    let (c, p, u) = (c_turn_byte(), MAX_POLLS as nat, x_unit(n_max()));
+    lemma_turn_values();
+    let (c, p, u, q) = (c_turn_byte(), MAX_POLLS as nat, x_unit(n_max()), x_poll(n_max()));
     let full = (MAX_POLLS * MAX_DATAGRAM) as nat;
-    assert(X_TURN() == c * (MAX_RECV as nat + full + 1) + (p + 2) * (c_turn_unit() + c_turn_level() * 25)) by {
-        lemma_turn_values();
-    }
+    let t = c_turn_unit() + c_turn_level() * 25;
+    let tp = c_turn_poll() + c_turn_level() * 25;
+    assert(X_TURN() == c * (MAX_RECV as nat + full + 1) + 3 * t + 2 * p * tp);
     assert(u == c_unit_share() + c_level_share() * 25);
     assert(x_timer(n_max()) == u);
-    assert(x_transmit(out_max(), n_max()) == c * out_max() + p * u);
-    assert(x_half_max() == c * (MAX_RECV as nat + 1) + 2 * u + c * out_max() + p * u);
-    lemma_turn_values();
+    assert(x_transmit(out_max(), n_max()) == c * out_max() + (u + p * q));
+    assert(x_half_max() == c * (MAX_RECV as nat + 1) + 2 * u + (c * out_max() + (u + p * q)));
     assert(x_transmit(out, n1) <= x_transmit(out, n_max()));
     assert(x_timer(n0) <= u);
     assert(u == 0x4000_0000_0000 + 0x4000 * 25);
-    assert(p * u == 1024 * u);
+    assert(q == 0x40_0000_0000 + 0x4000 * 25);
+    assert(p == 1024);
     assert(full == 1024 * 1200 && out_max() == 673 * 1200);
-    assert(X_TURN() == 0x800_0000 * (65535 + 1024 * 1200 + 1) + 1026 * (0x8000_0000_0000 + 0x1_0000 * 25));
+    assert(t == 0x8000_0000_0000 + 0x1_0000 * 25);
+    assert(tp == 0x40_0003_0000 + 0x1_0000 * 25);
+    assert(c == 0x800_0000);
+    assert(x_timer(n1) == x_unit(n1));
+    assert(c * (MAX_RECV as nat + full + 1) == c * (MAX_RECV as nat + 1) + c * full) by (nonlinear_arith);
+    assert(p * q <= p * tp) by (nonlinear_arith)
+        requires
+            q <= tp,
+    ;
+    assert(2 * p * tp == p * tp + p * tp) by (nonlinear_arith);
+    assert(5 * u + x_clash() + 2 * (c * out_max()) <= 3 * t + c * full);
+    assert(x_transmit(out_max(), n_max()) + x_half_max() + u + x_clash() <= X_TURN());
 }
 
 /// The halves' costs, each at the size it ran at, sum to at most `x_two`; `n2`: the size after the first half, `n4` at the
@@ -2217,11 +2437,10 @@ pub proof fn lemma_two_sum(due: bool, d_in: nat, o1: nat, o2: nat, n0: nat, n1: 
         lemma_x_mono(n2, n0 + 2 * s);
         lemma_x_mono(n2 + s, n0 + 3 * s);
         lemma_x_mono(n4, n0 + 4 * s);
-        let p = MAX_POLLS as nat;
-        assert(x_transmit(o1, n0 + s) == c * o1 + p * x_unit(n0 + s));
-        assert(x_transmit(0, n0 + s) == p * x_unit(n0 + s)) by (nonlinear_arith)
+        assert(x_transmit(o1, n0 + s) == c * o1 + x_polls(n0 + s));
+        assert(x_transmit(0, n0 + s) == x_polls(n0 + s)) by (nonlinear_arith)
             requires
-                x_transmit(0, n0 + s) == c * 0 + p * x_unit(n0 + s),
+                x_transmit(0, n0 + s) == c * 0 + x_polls(n0 + s),
         ;
     } else {
         lemma_x_mono(n4, n0 + s);
@@ -2236,6 +2455,7 @@ pub proof fn lemma_shares()
         c_turn_unit() == 2 * c_unit_share(),
         c_turn_level() == 4 * c_level_share(),
         8 * c_level_share() <= c_unit_share(),
+        c_turn_poll() == c_poll_share() + 12 * c_level_share(),
 {
 }
 
@@ -2272,6 +2492,8 @@ pub proof fn lemma_turn_values()
         c_turn_level() == 0x1_0000,
         c_unit_share() == 0x4000_0000_0000,
         c_level_share() == 0x4000,
+        c_turn_poll() == 0x40_0003_0000,
+        c_poll_share() == 0x40_0000_0000,
 {
 }
 

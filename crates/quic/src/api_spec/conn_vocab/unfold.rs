@@ -304,7 +304,7 @@ pub proof fn lemma_unfold_v_crypto_fits(this: SpecConn, k: PacketKind)
         this.v_crypto_fits(k) == ({
             &&& this.v_live(k)
             &&& !this.paths.paths.mtu_failed_spec(this.paths.paths.active_spec())
-            &&& this.v_rec_room_ok(k)
+            &&& this.v_rec_room_for(k, false)
             &&& this.v_room_spec(k, this.v_left_for_ack() as nat) matches Some(r) && r >= FULL_ACK_LEN + 1 + crate::streams::POLL_MIN
             &&& k is Initial ==> this.v_left_for_ack() >= MIN_INITIAL_DATAGRAM
         }),
@@ -548,7 +548,7 @@ pub proof fn lemma_unfold_v_dcid_unshared(this: SpecConn, d: SpecOutDatagram)
                 0 <= i < d.packets.len() && #[trigger] d.packets[i].kind is OneRtt ==> this.v_dcid_held(
                     d.path,
                     d.packets[i].dcid,
-                ) && d.packets[i].spin == this.paths.spin
+                ) && d.packets[i].spin == spin_for(this.paths.spin, d.packets[i].dcid)
             &&& forall|i: int|
                 0 <= i < d.packets.len() && !(#[trigger] d.packets[i].kind is OneRtt) ==> d.packets[i].dcid == this.hs.ids@.client_scid
         }),
@@ -632,6 +632,15 @@ pub proof fn lemma_unfold_v_dgram_took(this: SpecConn, o: SpecConn, path: PathId
         }),
 {
     reveal(SpecConn::v_dgram_took);
+}
+
+/// `v_done_due`'s body.
+pub proof fn lemma_unfold_v_done_due(this: SpecConn, k: PacketKind)
+    ensures
+        this.v_done_due(k) == ({
+            k is OneRtt && this.live.complete && this.hs.hs_done is Pending
+        }),
+{
 }
 
 /// `v_done_state`'s body.
@@ -1316,10 +1325,10 @@ pub proof fn lemma_unfold_v_rec_due(this: SpecConn, k: PacketKind)
 {
 }
 
-/// `v_rec_room_ok`'s body.
-pub proof fn lemma_unfold_v_rec_room_ok(this: SpecConn, k: PacketKind)
+/// `v_rec_room_for`'s body.
+pub proof fn lemma_unfold_v_rec_room_for(this: SpecConn, k: PacketKind, done: bool)
     ensures
-        this.v_rec_room_ok(k) == ({
+        this.v_rec_room_for(k, done) == ({
             match this.rs {
                 Some(v) => {
                     &&& v.records_total < crate::api::recovery::MAX_RECORDS
@@ -1327,14 +1336,24 @@ pub proof fn lemma_unfold_v_rec_room_ok(this: SpecConn, k: PacketKind)
                     &&& if k is OneRtt && !this.live.complete {
                         crate::api::recovery::send_room_spec(v, crate::api_spec::evict::path_slot(this.paths.paths.active_spec())) >= 2 * MAX_DATAGRAM
                     } else {
-                        v.probes_owed[crate::api::recovery::sp(k)] > 0 || crate::api::recovery::send_room_spec(
-                            v,
-                            crate::api_spec::evict::path_slot(this.paths.paths.active_spec()),
-                        ) >= MAX_DATAGRAM
+                        v.probes_owed[crate::api::recovery::sp(k)] > 0 || (if done {
+                            crate::api::recovery::cc_room_spec(v, crate::api_spec::evict::path_slot(this.paths.paths.active_spec()))
+                        } else {
+                            crate::api::recovery::send_room_spec(v, crate::api_spec::evict::path_slot(this.paths.paths.active_spec()))
+                        }) >= MAX_DATAGRAM
                     }
                 },
                 None => false,
             }
+        }),
+{
+}
+
+/// `v_rec_room_ok`'s body.
+pub proof fn lemma_unfold_v_rec_room_ok(this: SpecConn, k: PacketKind)
+    ensures
+        this.v_rec_room_ok(k) == ({
+            this.v_rec_room_for(k, this.v_done_due(k))
         }),
 {
 }

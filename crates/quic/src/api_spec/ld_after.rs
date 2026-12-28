@@ -207,6 +207,7 @@ proof fn lemma_told_still(s: LdState, b: LdState, n: LdState, k: PacketKind, a: 
 }
 
 /// After the ranges (`m`): the sample if one is due (`c`), the backoff's reset (`d`), the loss pass (`e`) and the loss time (`n`).
+#[verifier::spinoff_prover]
 proof fn lemma_told_moved(s: LdState, b: LdState, m: LdState, c: LdState, d: LdState, e: LdState, n: LdState, k: PacketKind, a: SpecAck, t: u64, tp: AckTp, q: PathId, cnt: int)
     requires
         s.fl.len() == 3 && s.la.len() == 3,

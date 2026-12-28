@@ -215,7 +215,7 @@ broadcast use {crate::crx::lemma_crx_ok_closed, crate::conn::hist::lemma_hist_cl
 
 /// The randomness each call that needs it takes: `rand[0..96]` is four 24-byte slices, each led by the 8 bytes of a CID
 /// (its reset token is made from it, `stateless::reset_token`, so the 16 bytes after it are unused, but for the first
-/// slice's at `accept`: they are the server's static reset key, put there by the shell), `rand[96..128]` four 8-byte PATH_CHALLENGE slices, `rand[128]` the spin bit.
+/// slice's at `accept`: they are the server's static reset key, put there by the shell), `rand[96..128]` four 8-byte PATH_CHALLENGE slices, `rand[128]` the connection's spin bit, drawn at `accept` (`spin_for`).
 pub const RAND_LEN: usize = 129;
 
 pub const H3_ALPN: [u8; 2] = *b"h3";
@@ -1433,7 +1433,7 @@ impl Connection {
     }
 
     closed spec fn wf_went(&self) -> bool {
-        parts::wf_went(self.peer_cids.entries(), self.out_log@)
+        parts::wf_went(self.peer_cids.entries(), self.out_log@, self.spin)
     }
 
     /// RFC 9001 §4.9: the send contexts hold what TLS wrote, and the log only that.

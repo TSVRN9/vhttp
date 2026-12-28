@@ -148,7 +148,8 @@ pub open spec fn v_one_call(h0: SpecH3, h1: SpecH3, e: SpecStreamEvent, o0: Seq<
         SpecStreamEvent::Reset { id, .. } => {
             &&& v_step(h0, h1, o0, o1)
             &&& v_frame(h0, h1, Some(id))
-            &&& !h0.v_closed() && id % 4 == 0 ==> added(o0, o1) == reset_outs(id, h0.v_req_state(id)) && !h1.v_req_known(id)
+            &&& !h0.v_closed() && id % 4 == 0 ==> (added(o0, o1) == reset_outs(id, h0.v_req_state(id), false)
+                || added(o0, o1) == reset_outs(id, h0.v_req_state(id), true)) && !h1.v_req_known(id)
             &&& !h0.v_closed() && id % 4 == 2 && h0.v_uni_known(id) && critical(h3::uni::kind_of_bytes(h0.v_uni_hist(id).0))
                 ==> added(o0, o1) == seq![SpecOutput::CloseConnection { code: H3_CLOSED_CRITICAL_STREAM }]
             &&& !h0.v_closed() && id % 4 == 2 && !(h0.v_uni_known(id) && critical(
@@ -407,6 +408,8 @@ pub open spec fn h3s_ensures_send_response(old: SpecH3Server, new: SpecH3Server,
     &&& crate::conn::conn_rx_ended(old.v_conn_spec(), new.v_conn_spec())
     // Master clause A1: no frame received, and what was read of each stream is still read (api_spec/conn_rx.rs).
     &&& conn_rx_run(old.v_conn_spec(), new.v_conn_spec(), Seq::empty())
+    // and, where no event waited, nothing more is read of any stream.
+    &&& old.v_conn_spec().streams.events.len() == 0 ==> crate::api_spec::conn_rx::conn_read_still(old.v_conn_spec(), new.v_conn_spec())
     // E6: what waits to be read is no further from it (api_spec/conn_rx.rs).
     &&& conn_turned(old.v_conn_spec(), new.v_conn_spec())
     // The histories go on, and nothing is sent (api_spec/conn_on.rs).

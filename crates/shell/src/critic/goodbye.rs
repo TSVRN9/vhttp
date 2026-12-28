@@ -369,6 +369,7 @@ proof fn lemma_closed_where(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, p
 }
 
 /// The closing period is over at the last clock read.
+#[verifier::spinoff_prover]
 proof fn lemma_period_over(h: Seq<Ev>, cfg: SpecConfig, l: Life, p: SpecPlain, ch: Seq<u8>, read: u64, later: u64, pool: Seq<u8>, from: Addr,
     d: Seq<u8>, w: Seq<u8>)
     requires
@@ -677,6 +678,7 @@ proof fn lemma_parted_accounts(h: Seq<Ev>, cfg: SpecConfig, l: Life, ls: Seq<Lif
         h[1] is Clock && h[2] is Rand && h[3] is Recv && h[4] is Sent && h[5] is Clock,
         woken_by(h, cfg, l),
         born(l) == 3,
+        dgrams_spun(l),
     ensures
         accounts(h, cfg, ls),
 {
@@ -750,6 +752,7 @@ proof fn lemma_parted_over(h: Seq<Ev>, cfg: SpecConfig, l: Life)
     }
 }
 
+#[verifier::spinoff_prover]
 proof fn lemma_parted_run(h: Seq<Ev>, cfg: SpecConfig, l: Life, ls: Seq<Life>, p: SpecPlain, ch: Seq<u8>, read: u64, later: u64, pool: Seq<u8>,
     from: Addr, d: Seq<u8>, w: Seq<u8>, n: nat)
     requires
@@ -773,6 +776,7 @@ proof fn lemma_parted_run(h: Seq<Ev>, cfg: SpecConfig, l: Life, ls: Seq<Life>, p
     lemma_parted_shape(h, cfg, l, p, ch, read, later, pool, from, d, w);
     crate::critic::first::lemma_hello_first(h, cfg, l);
     lemma_parted_over(h, cfg, l);
+    crate::critic::asked::lemma_flat_spun(l);
     lemma_parted_accounts(h, cfg, l, ls);
 }
 

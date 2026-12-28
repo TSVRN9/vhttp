@@ -644,9 +644,6 @@ impl Connection {
         }
     }
 
-    // The spin bit is one value per connection (quinn's practice), redrawn only when the active path's DCID changes
-    // (`rewrite_all`), never for a new path's CID: §17.4's RECOMMENDED random value per CID, with no flip on the
-    // active path from another path's assignment.
     //= https://www.rfc-editor.org/rfc/rfc9000#section-9.5
     //# Similarly, an endpoint MUST NOT reuse a connection ID when sending to
     //# more than one destination address.
@@ -1756,6 +1753,8 @@ impl Connection {
             final(self).frames_kept(*old(self)),
             final(self).paths.path(path).peer_used == Some(dcid@),
             Connection::none_robbed(*old(self), *final(self)),
+            final(self).chal_used == old(self).chal_used,
+            Connection::probes_kept(*old(self), *final(self)),
             Connection::rs_kept(*old(self), *final(self)),
             final(self).streams == old(self).streams,
             final(self).events == old(self).events,
@@ -1801,6 +1800,8 @@ impl Connection {
         self.part_paths(path, newest, Tracked(bud));
         proof {
             crate::api_spec::path_heard::lemma_tr_trans(s0.paths, s1.paths, self.paths);
+            assert(s0.paths.wf() && self.paths.wf()) by { reveal(parts::wf_parts); }
+            Connection::lemma_probes_same(s0, *self);
             self.lemma_grew_trans(s1, s0);
             self.lemma_wf_of_weak();
             assert(Connection::none_robbed(s0, *self)) by {
@@ -2565,10 +2566,9 @@ impl Connection {
             || exists|q: PathId| #[trigger] self.paths.has(q) && self.is_home(q)
     }
 
-    /// `rewrite_stale`'s beginning (split for the rlimit): a path to go back to, then the active path. Returns the active path, and
-    /// whether its CID was a retired one.
+    /// `rewrite_stale`'s beginning (split for the rlimit): a path to go back to, then the active path. Returns the active path.
     #[verifier::spinoff_prover]
-    fn rewrite_first(&mut self, Tracked(bud): Tracked<&mut Budget>) -> (r: (PathId, bool))
+    fn rewrite_first(&mut self, Tracked(bud): Tracked<&mut Budget>) -> (r: PathId)
         requires
             old(bud).n() >= c_home_first() + crate::cid::c_pc_walk() + c_rw_active(),
             old(self).wf_rest(),
@@ -2585,8 +2585,8 @@ impl Connection {
             final(self).wf_rest(),
             final(self).dcids_weak(),
             final(self).frames_kept(*old(self)),
-            final(self).paths.active_spec() == r.0,
-            final(self).not_stale(r.0),
+            final(self).paths.active_spec() == r,
+            final(self).not_stale(r),
             final(self).paths.ids() == old(self).paths.ids(),
             Connection::rs_kept(*old(self), *final(self)),
             Connection::streams_cut(*old(self), *final(self)),
@@ -2601,13 +2601,52 @@ impl Connection {
         }
         let a = self.paths.active();
         if !self.is_stale(a, Tracked(bud)) {
-            return (a, false);
+            return a;
         }
         let b = self.rewrite_active(a, Tracked(bud));
         proof {
             Connection::lemma_rx_quiet_trans(*old(self), h1, *self);
         }
-        (b, true)
+        b
+    }
+
+    /// `rewrite_stale`'s walks (split for the rlimit): a path to go back to and the active path first (`rewrite_first`), then the others.
+    #[verifier::spinoff_prover]
+    fn walk_stale(&mut self, Tracked(bud): Tracked<&mut Budget>)
+        requires
+            old(bud).n() >= c_rw_stale(),
+            old(self).wf_rest(),
+            old(self).dcids_weak(),
+        ensures
+            final(bud).asked() <= old(bud).asked() + 8 * m_cid() + 640,
+            old(bud).n() - final(bud).n() <= c_rw_stale(),
+            final(self).spin == old(self).spin,
+            final(self).wf_rest(),
+            final(self).dcids_weak(),
+            final(self).paths.ids() == old(self).paths.ids(),
+            forall|k: int| 0 <= k < final(self).paths.ids().len() ==> final(self).not_stale(#[trigger] final(self).paths.ids()[k]),
+            final(self).phase_spec() is Closing ==> final(self).lc == old(self).lc,
+            final(self).close_spec() == old(self).close_spec() && final(self).closes() == old(self).closes(),
+            final(self).lc == old(self).lc || final(self).phase_spec() is Closed && final(self).stranded(),
+            old(self).not_stale(old(self).paths.active_spec()) ==> final(self).lc == old(self).lc,
+            Connection::n9_kept(*old(self), *final(self)),
+            Connection::rs_kept(*old(self), *final(self)),
+            final(self).amp_grew(*old(self)),
+            final(self).frames_kept(*old(self)),
+            Connection::streams_cut(*old(self), *final(self)),
+            Connection::rx_quiet(*old(self), *final(self)),
+            Connection::crx_kept(*old(self), *final(self)),
+    {
+        proof {
+            assert(self.paths.wf() && self.peer_cids.wf()) by { reveal(parts::wf_parts); }
+            self.paths.lemma_wf();
+        }
+        let a = self.rewrite_first(Tracked(bud));
+        let ghost s1 = *self;
+        self.rewrite_all(a, Tracked(bud));
+        proof {
+            Connection::lemma_rx_quiet_trans(*old(self), s1, *self);
+        }
     }
 
     /// After `on_new_cid`: every path holding a retired CID (§5.1.2 "MUST stop using") gets another,
@@ -2628,8 +2667,8 @@ impl Connection {
             // RFC 9000 §10: it closes only with no path left to send on, the active path's connection ID being retired.
             final(self).lc == old(self).lc || final(self).phase_spec() is Closed && final(self).stranded(),
             old(self).not_stale(old(self).paths.active_spec()) ==> final(self).lc == old(self).lc,
-            // §17.4: a new active CID draws the spin bit afresh; the rest is kept.
-            final(self).spin == old(self).spin || final(self).spin == rand_spin(rand@),
+            // §17.4: the drawn bit is kept; a new CID changes the bit sent with it alone (`spin_for`).
+            final(self).spin == old(self).spin,
             Connection::n9_kept(Connection { spin: final(self).spin, ..*old(self) }, *final(self)),
             Connection::n9_from(*old(self), *final(self), rand@),
             final(self).amp_grew(*old(self)),
@@ -2641,21 +2680,8 @@ impl Connection {
             Connection::rx_quiet(*old(self), *final(self)),
             Connection::crx_kept(*old(self), *final(self)),
     {
-        proof {
-            assert(self.paths.wf() && self.peer_cids.wf()) by { reveal(parts::wf_parts); }
-            self.paths.lemma_wf();
-        }
-        let (a, moved) = self.rewrite_first(Tracked(bud));
-        let ghost s1 = *self;
-        self.rewrite_all(a, Tracked(bud));
-        proof {
-            Connection::lemma_rx_quiet_trans(*old(self), s1, *self);
-        }
+        self.walk_stale(Tracked(bud));
         let ghost c0 = *self;
-        // E4: a new CID on the active path redraws the spin bit.
-        if moved {
-            self.spin = rand[128] & 1 == 1;
-        }
         proof {
             Connection::lemma_respun(*old(self), c0, *self, c0.paths.ids(), rand@);
         }
@@ -2701,11 +2727,11 @@ impl Connection {
         self.lemma_wf_of_weak();
     }
 
-    /// The end of `rewrite_stale`: the connection its walk left (`m`), the spin bit drawn afresh or not (split from it for the rlimit).
+    /// The end of `rewrite_stale`: the connection its walk left (`m`) (split from it for the rlimit).
     proof fn lemma_respun(o: Connection, m: Connection, c: Connection, ids: Seq<PathId>, rand: Seq<u8>)
         requires
             c == (Connection { spin: c.spin, ..m }),
-            c.spin == o.spin || c.spin == rand_spin(rand),
+            c.spin == o.spin,
             m.wf_rest(),
             m.dcids_weak(),
             m.paths.ids() == ids,
@@ -2821,6 +2847,8 @@ impl Connection {
             final(self).peer_cids == old(self).peer_cids,
             // §9.3.3: a probe never takes the two slices `ask_moved` needs.
             old(self).chal_used <= 2 ==> final(self).chal_used <= 2,
+            old(self).chal_used <= final(self).chal_used,
+            Connection::probes_kept(*old(self), *final(self)),
             // QC6-LIFT (CONN-ACK).
             Connection::rx_fixed(*old(self), *final(self)),
             crate::api_spec::path_heard::paths_step(old(self).paths, final(self).paths, crate::api_spec::path_heard::PathWhy::Response(data), now, rand@),
@@ -2853,6 +2881,20 @@ impl Connection {
                     assert(s1.paths.has(p) && s0.paths.has(p));
                     assert(crate::conn::path_idle(crate::conn::known_path(s0.paths, p), s1.paths.path(p)));
                 }
+                assert(Connection::probes_kept(s0, *self)) by {
+                    assert(self.paths.wf()) by { reveal(parts::wf_parts); }
+                    reveal(crate::api_spec::path_heard::paths_step);
+                    assert forall|p: PathId| #[trigger] crate::api_spec::conn_paths::path_unprobed(self.paths, p)
+                        && !crate::api_spec::conn_paths::path_unprobed(s0.paths, p) implies self.chal_used >= 2 by {
+                        if p != q {
+                            assert(self.paths.path(p) == s1.paths.path(p));
+                            assert(s1.paths.path(p) == s0.paths.path(p));
+                            assert(self.paths.ever(p) == s0.paths.ever(p));
+                        } else if self.chal_used < 2 {
+                            assert(self.paths.path(q).challenge is Some) by { self.paths.lemma_owed_asked(q); }
+                        }
+                    }
+                }
             }
         }
         res
@@ -2874,6 +2916,8 @@ impl Connection {
             r.1 is Some ==> r.0 == r.1,
             r.0 is None ==> *final(self) == *old(self),
             r.0 matches Some(q) ==> final(self).paths.has(q) && final(self).paths.state_spec(q) is Validated,
+            final(self).paths.ids() == old(self).paths.ids(),
+            r.0 matches Some(q) ==> forall|p: PathId| p != q ==> #[trigger] final(self).paths.path(p) == old(self).paths.path(p),
             final(self).chal_used == old(self).chal_used,
             final(self).rs == old(self).rs,
             final(self).amp_grew(*old(self)),
@@ -2969,6 +3013,8 @@ impl Connection {
             final(self).lc == old(self).lc,
             Connection::n9_from(*old(self), *final(self), rand@),
             old(self).chal_used <= 2 ==> final(self).chal_used <= 2,
+            old(self).chal_used <= final(self).chal_used,
+            Connection::probes_kept(*old(self), *final(self)),
             final(self).amp_grew(*old(self)),
             final(self).wf(),
             final(self).frames_kept(*old(self)),
@@ -3150,6 +3196,8 @@ impl Connection {
             },
             old(self).chal_used < 4 ==> final(self).paths.path(q).owed,
             final(self).chal_used <= old(self).chal_used + 1,
+            old(self).chal_used <= final(self).chal_used,
+            Connection::probes_kept(*old(self), *final(self)),
             Connection::rs_kept(*old(self), *final(self)),
             final(self).streams == old(self).streams,
             final(self).events == old(self).events,
@@ -3179,11 +3227,16 @@ impl Connection {
                 let i = old(self).chal_used as int;
                 assert(c@ == rand@.subrange(96 + 8 * i, 104 + 8 * i));
                 crate::api_spec::path_heard::lemma_step_one(s0.paths, self.paths, q, AmpEv::Started { data: c, now }, crate::api_spec::path_heard::PathWhy::Packet, now, rand@);
+                assert(o.paths.wf()) by { reveal(parts::wf_parts); }
+                assert(self.paths.wf()) by { reveal(parts::wf_parts); }
+                Connection::lemma_probes_step(o, *self, crate::api_spec::path_heard::PathWhy::Packet, now, rand@);
             }
         } else {
             proof {
                 assert(crate::api_spec::conn_paths::homes_stand(self.paths, o.paths)) by { reveal(crate::api_spec::conn_paths::homes_stand); }
                 crate::api_spec::path_heard::lemma_step_same(old(self).paths, self.paths, crate::api_spec::path_heard::PathWhy::Packet, now, rand@);
+                assert(o.paths.wf()) by { reveal(parts::wf_parts); }
+                Connection::lemma_probes_same(o, *self);
             }
         }
     }
@@ -3224,6 +3277,8 @@ impl Connection {
             final(self).events == old(self).events,
             // §9.3: at most two slices go to MTU probes; the two left are `ask_moved`'s.
             old(self).chal_used <= 2 ==> final(self).chal_used <= 2,
+            old(self).chal_used <= final(self).chal_used,
+            Connection::probes_kept(*old(self), *final(self)),
             // QC6-LIFT (CONN-ACK).
             Connection::rx_calm(*old(self), *final(self)),
             // RFC 9000 §8.2.1: at most validations started, each with fresh random data.
@@ -3249,12 +3304,16 @@ impl Connection {
             if self.chal_used < 2 && self.paths.needs_mtu_probe(path) {
                 self.challenge_path(path, now, rand);
             } else {
-                proof { crate::api_spec::path_heard::lemma_step_same(s1.paths, self.paths, crate::api_spec::path_heard::PathWhy::Packet, now, rand@); }
+                proof {
+                    crate::api_spec::path_heard::lemma_step_same(s1.paths, self.paths, crate::api_spec::path_heard::PathWhy::Packet, now, rand@);
+                }
             }
             proof {
                 Connection::lemma_n9_trans(*old(self), s1, *self, rand@);
                 crate::api_spec::path_heard::lemma_step_same(old(self).paths, s1.paths, crate::api_spec::path_heard::PathWhy::Packet, now, rand@);
                 crate::api_spec::path_heard::lemma_step_trans(old(self).paths, s1.paths, self.paths, crate::api_spec::path_heard::PathWhy::Packet, crate::api_spec::path_heard::PathWhy::Packet, crate::api_spec::path_heard::PathWhy::Packet, now, rand@);
+                assert(old(self).paths.wf() && self.paths.wf()) by { reveal(parts::wf_parts); }
+                Connection::lemma_probes_step(*old(self), *self, crate::api_spec::path_heard::PathWhy::Packet, now, rand@);
             }
             return;
         }
@@ -3271,6 +3330,8 @@ impl Connection {
         }
         proof {
             crate::api_spec::path_heard::lemma_step_trans(old(self).paths, s1.paths, self.paths, crate::api_spec::path_heard::PathWhy::Packet, crate::api_spec::path_heard::PathWhy::Packet, crate::api_spec::path_heard::PathWhy::Packet, now, rand@);
+            assert(old(self).paths.wf() && self.paths.wf()) by { reveal(parts::wf_parts); }
+            Connection::lemma_probes_step(*old(self), *self, crate::api_spec::path_heard::PathWhy::Packet, now, rand@);
         }
     }
 
@@ -3299,6 +3360,7 @@ impl Connection {
             final(self).streams == old(self).streams,
             final(self).events == old(self).events,
             // §9.3: at most two slices go to MTU probes; the two left are `ask_moved`'s.
+            old(self).chal_used <= final(self).chal_used,
             old(self).chal_used <= 2 ==> final(self).chal_used <= 2,
             // QC6-LIFT (CONN-ACK).
             Connection::rx_calm(*old(self), *final(self)),
@@ -3397,6 +3459,7 @@ impl Connection {
             final(self).streams == old(self).streams,
             final(self).events == old(self).events,
             // §9.3: at most two slices go to MTU probes; the two left are `ask_moved`'s.
+            old(self).chal_used <= final(self).chal_used,
             old(self).chal_used <= 2 ==> final(self).chal_used <= 2,
             // QC6-LIFT (CONN-ACK).
             Connection::rx_calm(*old(self), *final(self)),
@@ -3520,6 +3583,8 @@ impl Connection {
             Connection::rx_calm(*old(self), *final(self)),
             // RFC 9000 §8.2.1: validations started, each with fresh random data.
             crate::api_spec::path_heard::paths_step(old(self).paths, final(self).paths, crate::api_spec::path_heard::PathWhy::Packet, now, rand@),
+            old(self).chal_used <= final(self).chal_used,
+            Connection::probes_kept(*old(self), *final(self)),
     {
         hide(crate::api_spec::conn_paths::paths_stand);
         let ghost s0 = *self;
@@ -3636,6 +3701,8 @@ impl Connection {
             final(self).chal_used <= old(self).chal_used + 1,
             forall|r: PathId| r != q ==> #[trigger] final(self).paths.path(r) == old(self).paths.path(r),
             !go ==> *final(self) == *old(self),
+            old(self).chal_used <= final(self).chal_used,
+            Connection::probes_kept(*old(self), *final(self)),
             go ==> final(self).paths.path(q).owed && !(final(self).paths.path(q).state is Unvalidated),
     {
         if go {
@@ -4358,6 +4425,7 @@ impl Connection {
             // The CRYPTO context's set update (`on_data_acked_b`), one sending-part worker call (L-QS-1).
             old(bud).n() - final(bud).n() <= c_ack_part(),
     {
+        hide(Connection::rx_measure);
         proof { reveal(parts::wf_parts); }
         proof {
             Connection::lemma_report_held(*old(self), k, frame_of_desc(*d));

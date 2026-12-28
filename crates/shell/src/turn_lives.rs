@@ -64,6 +64,8 @@ pub proof fn lemma_slot_ticks(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>,
             &&& 0 <= j < ls.len()
             &&& until_tick(ls[j], n) == Some(w.ls[j].acts)
             &&& life_grows(w.ls[j], ls[j])
+            &&& led_of(run, units, k + 1).0.who == w.who
+            &&& led_of(run, units, k + 1).0.ls[j].acts == w.ls[j].acts.push(Act::Tick { at: n })
         }),
 {
     hide(server_ok_run);
@@ -118,6 +120,7 @@ proof fn lemma_tick_on(old: SpecServer, u: Unit, new: SpecServer, p: (int, int),
         ({
             let l = led_next(old, u, new, p, r).0.ls[j];
             l.acts == r.0.ls[j].acts.push(Act::Tick { at: old.hist.len() as int }) && j < led_next(old, u, new, p, r).0.ls.len()
+                && led_next(old, u, new, p, r).0.who == r.0.who
         }),
 {
     reveal(led_next);

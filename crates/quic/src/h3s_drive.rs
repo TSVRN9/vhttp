@@ -529,8 +529,8 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
             lemma_unfold_v_events_spec(c2);
             lemma_g_poll(c1, c2, h1, self.es@, p1);
             crate::h3s_resets::lemma_resets_poll(c1, c2, evs@);
-            lemma_ans_poll(c1, c2, h1, self.es@, self.emitted@.to, self.heard@);
             crate::h3s_quits::lemma_quits_poll(c1, c2, h1, self.es@, self.emitted@.to, self.heard@);
+            lemma_ans_poll(c1, c2, h1, self.es@, self.emitted@.to, self.heard@);
             lemma_pump_kept_poll(c1, c2, Seq::empty(), evs@);
             lemma_pump_kept_ensures(c2, c1);
             assert(evs@.len() <= EV_CAP);

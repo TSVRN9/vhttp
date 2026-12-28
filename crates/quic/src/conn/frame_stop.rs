@@ -358,6 +358,8 @@ pub open spec fn local_moves(l: LocalCids, l2: LocalCids) -> bool {
     &&& l2.wf()
     &&& l2.sent_spec() == l.sent_spec()
     &&& l2.issued()[0] == l.issued()[0]
+    // no ID of ours comes to count as sent
+    &&& crate::api_spec::conn_marks::local_marks(l, l2)
 }
 
 /// Our connection IDs in use stay in use, and one that comes into use is newly issued.
@@ -366,6 +368,8 @@ pub open spec fn local_adds(l: LocalCids, l2: LocalCids) -> bool {
     &&& forall|e: LocalEntry| l.active_spec().contains(e) ==> #[trigger] l2.active_spec().contains(e)
     &&& forall|e: LocalEntry| #[trigger] l2.active_spec().contains(e) ==> l.active_spec().contains(e) || e.0 >= l.next_seq_spec()
     &&& crate::cid::ids_stay(l, l2)
+    // one that comes into use is queued for the peer
+    &&& crate::api_spec::conn_marks::local_marks(l, l2)
 }
 
 /// Of our connection IDs in use only number `seq` ends, and one that comes into use is newly issued.
@@ -385,9 +389,21 @@ pub proof fn lemma_local_adds(l: LocalCids, m: LocalCids, l2: LocalCids)
         l2.next_seq_spec() == m.next_seq_spec() + 1,
         l2.issued().len() == m.issued().len() + 1,
         m.issued().len() == m.next_seq_spec(),
+        l2.pending_spec() == m.pending_spec().push(m.next_seq_spec()),
     ensures
         local_adds(l, l2),
 {
+    assert forall|s: u64| #[trigger] crate::api_spec::conn_marks::id_out(l2, s) implies crate::api_spec::conn_marks::id_out(m, s) by {
+        let (a, b, q) = (m.active_spec(), l2.active_spec(), m.pending_spec());
+        assert(l2.pending_spec()[q.len() as int] == m.next_seq_spec());
+        if q.contains(s) {
+            let j = choose|j: int| 0 <= j < q.len() && q[j] == s;
+            assert(l2.pending_spec()[j] == s);
+        }
+        let i = choose|i: int| 0 <= i < b.len() && (#[trigger] b[i]).0 == s;
+        assert(i < a.len());
+        assert(a[i] == b[i]);
+    }
     assert(crate::cid::ids_stay(l, l2)) by {
         reveal(crate::cid::ids_stay);
         assert forall|s: u64| #[trigger] crate::cid::id_ended(l2, s) implies crate::cid::id_ended(l, s) by {
@@ -425,10 +441,18 @@ pub proof fn lemma_local_retires(l: LocalCids, seq: u64, i: int, m: LocalCids, l
         m.next_seq_spec() == l.next_seq_spec(),
         m.ever_spec() == l.ever_spec(),
         !local_has_seq(m.active_spec(), seq),
+        forall|x: u64| #[trigger] m.pending_spec().contains(x) <==> l.pending_spec().contains(x) && x != seq,
         local_adds(m, l2),
     ensures
         local_retires(l, seq, l2),
+        crate::api_spec::conn_marks::local_marks(l, l2),
 {
+    assert forall|s: u64| #[trigger] crate::api_spec::conn_marks::id_out(m, s) implies crate::api_spec::conn_marks::id_out(l, s) by {
+        let (a, b) = (l.active_spec(), m.active_spec());
+        let j = choose|j: int| 0 <= j < b.len() && (#[trigger] b[j]).0 == s;
+        assert(a[if j < i { j } else { j + 1 }] == b[j]);
+        assert(m.pending_spec().contains(s) <==> l.pending_spec().contains(s) && s != seq);
+    }
     assert forall|s: u64| #[trigger] crate::cid::id_ended(l2, s) implies crate::cid::id_ended(l, s) || s == seq by {
         reveal(crate::cid::ids_stay);
         assert(crate::cid::id_ended(m, s));
@@ -833,9 +857,11 @@ pub open spec fn marks_from(v0: SpecConn, path: PathId, len: usize, ps: Seq<Spec
 }
 
 /// No packet stopped the datagram, and the connection closed: the packet in error is why, and it could have been processed after
-/// those that `took` marks: an Initial packet is one of the client's first (`first_fits`).
+/// those that `took` marks: an Initial packet is one of the client's first (`first_fits`). A packet stopped it, and the connection
+/// closed: a frame of one that `took` marks is why.
 pub open spec fn err_new(old: SpecConn, new: SpecConn, len: usize, ps: Seq<SpecPlain>, n: int, err: Option<(u64, SpecPlain)>, took: Seq<bool>) -> bool {
-    n == ps.len() && new.v_phase_spec() is Closing ==> (err matches Some((_, h)) && new.v_refused_new(old, ps, took, h) && first_fits(old, len, h))
+    &&& n == ps.len() && new.v_phase_spec() is Closing ==> (err matches Some((_, h)) && new.v_refused_new(old, ps, took, h) && first_fits(old, len, h))
+    &&& n < ps.len() && new.v_phase_spec() is Closing ==> closed_by_taken(old, new, ps, took)
 }
 
 /// `ConnApi::on_datagram`'s clause on which packets of `ps` are processed: `took` marks exactly those the gate passes, up to the
@@ -1188,6 +1214,8 @@ pub open spec fn conn_frames_judged(old: SpecConn, new: SpecConn, path: PathId, 
         && new.cids.peer_cids.largest_rpt_spec() == old.cids.peer_cids.largest_rpt_spec()
     &&& !(old.v_phase_spec() is Open) ==> new.cids.peer_cids.received_cids() == old.cids.peer_cids.received_cids()
         && new.cids.peer_cids.largest_rpt_spec() == old.cids.peer_cids.largest_rpt_spec()
+    // nor does it take a path: one that is closing, draining or closed holds the paths it held (RFC 9000 §10.2)
+    &&& !(old.v_phase_spec() is Open) ==> new.paths.paths.ids() == old.paths.paths.ids()
 }
 
 pub proof fn lemma_packets_none(v: SpecConn, path: PathId, len: usize, first: Seq<u8>, ps: Seq<SpecPlain>)
@@ -1229,6 +1257,7 @@ pub proof fn lemma_judged_empty(old: SpecConn, new: SpecConn, path: PathId, len:
     requires
         !(old.v_phase_spec() is Open) ==> new.cids.peer_cids.received_cids() == old.cids.peer_cids.received_cids()
             && new.cids.peer_cids.largest_rpt_spec() == old.cids.peer_cids.largest_rpt_spec(),
+        !(old.v_phase_spec() is Open) ==> new.paths.paths.ids() == old.paths.paths.ids(),
         if new.v_phase_spec() is Open {
             rxq_of(new) == rxq_of(old) && gate_kept(old, new, path, len) && (old.v_phase_spec() is Open ==> new.v_pns_keyed(old))
         } else {
@@ -1792,6 +1821,7 @@ impl Connection {
     /// A datagram without packets, whose error, if any, left the connection open or closed it.
     pub(super) proof fn lemma_dgram_empty(o: Connection, c: Connection, path: PathId, len: usize, ps: Seq<SpecPlain>, err: Option<(u64, SpecPlain)>)
         requires
+            o.phase_spec() is Open,
             ps.len() == 0,
             if c.phase_spec() is Open { c == o } else { Connection::err_ended(o, c, path, len, (err->0).1.dcid, err) },
         ensures
@@ -1817,6 +1847,7 @@ impl Connection {
             c.now == m.now,
             paths_stand(c.paths, m.paths),
             c.peer_cids == m.peer_cids && c.hs_path == m.hs_path,
+            c.paths.ids() == m.paths.ids(),
             gate_kept(m.view_spec(), c.view_spec(), path, len),
             conn_frames_judged(o.view_spec(), m.view_spec(), path, len, ps, err),
         ensures
@@ -1930,6 +1961,7 @@ impl Connection {
             s.phase_spec() == o.phase_spec(),
             s.pns_keyed(o),
             s.paths.has(path) == o.paths.has(path),
+            s.paths.ids() == o.paths.ids(),
             gate_kept(o.view_spec(), s.view_spec(), path, len),
             gate_reads(o.view_spec(), s.view_spec(), path),
             no_room(s.view_spec(), path) == no_room(o.view_spec(), path),

@@ -116,7 +116,7 @@ pub open spec fn all_taken(h: Seq<Ev>, a: Seq<Act>) -> bool {
         g, id, h3_read(a, id).0)
 }
 
-proof fn lemma_no_tls_due(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, until: Option<u64>, lv: Level, n: nat)
+pub proof fn lemma_no_tls_due(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, until: Option<u64>, lv: Level, n: nat)
     requires
         all_taken(h, a),
     ensures
@@ -125,7 +125,7 @@ proof fn lemma_no_tls_due(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, unt
     reveal(all_taken);
 }
 
-proof fn lemma_no_read_due(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, until: Option<u64>, id: u64, n: nat)
+pub proof fn lemma_no_read_due(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, until: Option<u64>, id: u64, n: nat)
     requires
         all_taken(h, a),
     ensures
@@ -134,7 +134,7 @@ proof fn lemma_no_read_due(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, un
     reveal(all_taken);
 }
 
-proof fn lemma_no_fin_due(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, until: Option<u64>, id: u64)
+pub proof fn lemma_no_fin_due(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, until: Option<u64>, id: u64)
     requires
         all_taken(h, a),
     ensures

@@ -1121,3 +1121,75 @@ fn queued_goaway_holds_no_response() {
     }
     assert!(waited, "no GOAWAY waited");
 }
+
+/// The stream-credit and reset frames of the server's answers to `frames`, one datagram each.
+fn answers(s: &mut H3Server, pn: &mut u64, now: &mut u64, frames: Vec<Frame>, app: &mut Vec<AppEvent>) -> Vec<OutDatagram> {
+    dgram(s, *pn, frames, *now, app);
+    *pn += 1;
+    let mut all = Vec::new();
+    for _ in 0..6 {
+        *now += 100;
+        let v = poll_all(s, *now);
+        let pns = one_rtt_pns(&v);
+        all.extend(v);
+        if !pns.is_empty() {
+            dgram(s, *pn, vec![Frame::Ack(ack_of(&pns))], *now, app);
+            *pn += 1;
+        }
+        while quic::api::conn::ConnApi::has_backlog(s.conn(), Tracked::assume_new()) {
+            own_step(s, *now, app);
+        }
+    }
+    all
+}
+
+/// RFC 9114 §4.1 (docs/rca/2026-12-28-unread-reset-request-left-open.md): a request reset before any of its bytes could
+/// be handed over (no data sent, the data lost, or only its tail here) has its response stream reset with
+/// H3_REQUEST_INCOMPLETE, and its place in MAX_STREAMS comes back: twice the first limit of requests may be cancelled so.
+#[test]
+fn a_request_reset_unread_is_closed() {
+    let g = get();
+    let n = g.len() as u64;
+    let kinds: [(&str, Option<Frame>, u64); 3] = [
+        ("no data", None, 0),
+        ("data lost", None, n),
+        ("tail only", Some(stream(0, 3, &g[3..], true)), n),
+    ];
+    for (what, first, fs) in kinds {
+        let mut s = est();
+        let (mut pn, mut now, mut app) = (0u64, 40u64, Vec::new());
+        let mut limit = ltp().initial_max_streams_bidi;
+        for i in 0..2 * ltp().initial_max_streams_bidi {
+            assert!(i < limit, "{what}: request {i} past the credit {limit}");
+            let id = 4 * i;
+            let mut all = Vec::new();
+            if let Some(Frame::Stream { offset, data, fin, .. }) = &first {
+                all.extend(answers(&mut s, &mut pn, &mut now, vec![stream(id, *offset, data, *fin)], &mut app));
+            }
+            let rst = Frame::ResetStream { stream_id: id, error_code: 0x10c, final_size: fs };
+            all.extend(answers(&mut s, &mut pn, &mut now, vec![rst], &mut app));
+            let incomplete = Frame::ResetStream { stream_id: id, error_code: 0x10d, final_size: 0 };
+            assert!(any_frame(&all, &incomplete), "{what}: request {i} left open");
+            for f in polled_frames(&all) {
+                if let Frame::MaxStreams { bidi: true, max } = f {
+                    limit = limit.max(*max);
+                }
+            }
+            assert_eq!(s.conn().phase(), Phase::Open);
+        }
+    }
+}
+
+/// A request answered before its end and then reset by the client: the answer is not cut off (the request was read).
+#[test]
+fn a_reset_after_an_early_answer_keeps_it() {
+    let c = connect();
+    let mut s = est();
+    let mut app = Vec::new();
+    dgram(&mut s, 0, vec![stream(0, 0, &c, false)], 40, &mut app);
+    let rst = Frame::ResetStream { stream_id: 0, error_code: 0x100, final_size: c.len() as u64 };
+    dgram(&mut s, 1, vec![rst], 40, &mut app);
+    let v = poll_all(&mut s, 50);
+    assert!(!polled_frames(&v).iter().any(|f| matches!(f, Frame::ResetStream { stream_id: 0, .. })));
+    assert!(collect(&v, 0, &mut Vec::new()), "the 501 and its FIN");
+}

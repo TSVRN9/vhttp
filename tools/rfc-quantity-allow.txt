@@ -18,9 +18,9 @@ root	quic::crypto_allowed_err	383916213e57d5dcc3ae92c259aa7548e193d3289aee3565a2
 root	quic::recv_allowed_err	3897050699cfb37057d737c5b366aaa51215da989858531f7566feb80914adaa
 root	quic::allowed_tp_err	c0f201f42bd311415a9c7da3c66a4158a4e4f17e6db522125ad2dca56c115068
 root	quic::allowed_tp_err_from	6722730745e2930de107605b7703ebc0d2681b527400d294f2f02ddef9bb1317
-root	h3::line_allowed_err	b93b19503cc654cdce8b7abd5fa3840403cce5777f7e57d917a40b3806a0ecd6
-root	h3::connect_allowed_err	3efa9a0031e2a703a0c36c708938406327004bad5aea873251cdaa2a1ac337cb
-root	h3::request_allowed_err	1885c8a4eada3fb93ba02f999bc99916861599fcdcd79f2f0c5efd552694b4a2
+root	h3::line_allowed_err	62b3b096c516499f45b239d6441b3fc6ca81bc367e50d4882e8487504318ff2a
+root	h3::connect_allowed_err	01fcdeb7cd67bd504458229b4a34cbf404fb44ae87bf1a6f87ec0b40854ab148
+root	h3::request_allowed_err	5237d4aec0fcbd073717a2e1edc5603c1016483ca948a672ed75937c97fa892f
 root	h3::allowed_uni_err	cf481c4ac16f04b66d8b511a3a99eea42b064ae6ccd289736c3482549c38bbf0
 root	tls::flight_kx_allowed_err	0542bc9392dacaf7e5f1ac190e3cd8e78468586f77939556c602938c777603fb
 root	quic::allowed_stream_write_err	d006f568d681af34270def9fb6e8716bffef346778f41d81772c65c7d2aa001b
@@ -204,9 +204,9 @@ name	h3::allowed_rest_err	h3::rfc_hdr	n	the HEADERS payload bytes still to come 
 name	h3::allowed_rest_err	h3::rfc_hdr	q	the HEADERS payload bytes already received; with the next n bytes they are the whole payload (RFC 9114 §7.2.2)
 name	h3::allowed_rest_err	h3::rfc_hdr	e	the error rfc_headers reports for the whole payload (RFC 9204 §4.5, RFC 9114 §4.1.2)
 name	h3::allowed_rest_err	h3::rfc_hdr	ev	the head or trailers event rfc_headers yields for the whole payload (RFC 9114 §4.1)
-root	h3::allowed_req_err	8b769bf30bea4c4289956c4ee8b7c78e36c8f7db9cd5883006dc9e87d418faa4
-root	h3::allowed_rest_err	05486dd4228e48fa92432f52bef2a8b1c6fbaeb3b5ea9ce90bdff37e6898474b
-root	h3::allowed_hdr_err	4ae31039f1de99bde1464d721917d6cd6b31bb9765fa7e3745f31af67415aacf
+root	h3::allowed_req_err	a25c6f0a8012a0ae17dd2326c42b7c11385a1aca995c2e59119174b6ccc34202
+root	h3::allowed_rest_err	6dbb3eb06aa05b53d376b52ecddd3e2252ab0de8bc6bb5e5dba31144a38f882a
+root	h3::allowed_hdr_err	97a9012d76bf3eb1a8077c2740a9f3dbe70cbfb89b13a25157bc9151f542e71f
 call	h3::allowed_section_err	h3::allowed_section_err	h3::rfc_decode_field_section_bounded	the HEADERS payload's field section decoded under the field section size limit: a prefix and field line representations (RFC 9204 §4.5), a reference beyond the Required Insert Count refused (RFC 9204 §2.2.3), the decoded size bounded (RFC 9114 §4.2.2)
 name	h3::allowed_section_err	h3::allowed_section_err	e	the error the section decoder reports at finish, compared with the one the RFC decode of the same payload reports (RFC 9204 §4.5, RFC 9114 §4.2.2)
 root	h3::allowed_section_err	0f8008b2e52c913dfe582f74d93fa4c2408ea8dd1a02d70b28c3b19065be7b05
@@ -431,4 +431,4 @@ root	quic::allowed_accept_err	30e4a6a46c07676aba042acc0e97db05e31b2bb009d4ed4432
 root	shell::allowed_file_err	6085b93f09b39774d5a59d5a4c4f29377305f35fc946df12901e3635fa1eafb4
 root	shell::allowed_socket_err	072e1dbc26f609b147659684503ad28ada4700159d2b8f1b97b6530445315815
 root	shell::allowed_signal_err	15ea5ce140eba45c9a4642c69364b6f823a7478a7da63e3fa24030189134cbd7
-root	shell::allowed_start_err	428c86fd1eedc699e69d696aa894cf6de623ae05d4cdfd7cfdb9123bdda25fe2
+root	shell::allowed_start_err	2b2a4b82a4b3e51ee842fb251dbe607ba4fc38e3686affc5b8ee48b2b76602ef

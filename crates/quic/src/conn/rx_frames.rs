@@ -256,6 +256,7 @@ impl Connection {
             // RFC 9000 §10: it closes only with no path left to send on.
             final(self).lc == old(self).lc || final(self).phase_spec() is Closed && final(self).stranded(),
             // §9.3: the challenges of the datagram's end (`ask_moved`) keep their slices.
+            final(self).chal_used == old(self).chal_used,
             old(self).chal_used <= 2 ==> final(self).chal_used <= 2,
             final(self).amp_grew(*old(self)),
             final(self).wf(),
@@ -306,9 +307,10 @@ impl Connection {
         reveal(frame_moves);
     }
 
-    /// `on_new_cid_frame` once the entry is in (split from it for the rlimit): the paths off the retired IDs, and one for each that owes.
+    /// `on_new_cid_frame`'s end (split for the rlimit): every path holding a retired CID gets another, then, unless that
+    /// closed the connection, the owed ones are assigned.
     #[verifier::spinoff_prover]
-    fn settle_new_cid(&mut self, rand: &[u8; RAND_LEN], Tracked(bud): Tracked<&mut Budget>)
+    fn restale_cids(&mut self, rand: &[u8; RAND_LEN], Tracked(bud): Tracked<&mut Budget>)
         requires
             old(bud).n() >= c_rw_stale() + c_owed(),
             old(self).wf_rest(),
@@ -319,8 +321,6 @@ impl Connection {
             final(self).phase_spec() is Closing ==> final(self).lc == old(self).lc,
             final(self).close_spec() == old(self).close_spec() && final(self).closes() == old(self).closes(),
             final(self).lc == old(self).lc || final(self).phase_spec() is Closed && final(self).stranded(),
-            old(self).not_stale(old(self).paths.active_spec()) ==> final(self).lc == old(self).lc,
-            Connection::n9_from(*old(self), *final(self), rand@),
             final(self).amp_grew(*old(self)),
             final(self).wf(),
             final(self).frames_kept(*old(self)),
@@ -328,16 +328,19 @@ impl Connection {
             Connection::streams_cut(*old(self), *final(self)),
             Connection::rx_quiet(*old(self), *final(self)),
             Connection::crx_kept(*old(self), *final(self)),
+            Connection::n9_from(*old(self), *final(self), rand@),
+            peer_ids_same(old(self).peer_cids, final(self).peer_cids),
+            rets_kept(old(self).peer_cids, final(self).peer_cids),
             final(self).chal_used == old(self).chal_used,
-            super::stream_count::peer_ids_same(old(self).peer_cids, final(self).peer_cids),
+            old(self).not_stale(old(self).paths.active_spec()) ==> final(self).lc == old(self).lc,
     {
         self.rewrite_stale(rand, Tracked(bud));
         let ghost s1 = *self;
         if !self.is_closed() {
             self.assign_owed(Tracked(bud));
-            proof {
-                Connection::lemma_rx_quiet_trans(*old(self), s1, *self);
-            }
+        }
+        proof {
+            Connection::lemma_rx_quiet_trans(*old(self), s1, *self);
         }
     }
 
@@ -360,6 +363,7 @@ impl Connection {
             // RFC 9000 §10: it closes only with no path left to send on.
             final(self).lc == old(self).lc || final(self).phase_spec() is Closed && final(self).stranded(),
             // §9.3: the challenges of the datagram's end (`ask_moved`) keep their slices.
+            final(self).chal_used == old(self).chal_used,
             old(self).chal_used <= 2 ==> final(self).chal_used <= 2,
             final(self).amp_grew(*old(self)),
             final(self).wf(),
@@ -413,7 +417,7 @@ impl Connection {
                 assert(n0.not_stale(n0.paths.active_spec()));
             }
         }
-        self.settle_new_cid(rand, Tracked(bud));
+        self.restale_cids(rand, Tracked(bud));
         proof {
             reveal(parts::wf_parts);
             assert(n0.peer_cids.retire_pending_spec() =~= s0.peer_cids.retire_pending_spec() + crate::cid::seq_range(
@@ -441,6 +445,7 @@ impl Connection {
             old(self).phase_spec() is Open ==> forall|k: PacketKind| #[trigger] Connection::frame_judged(*old(self), *final(self), k, dcid@, SpecFrame::RetireConnectionId(s), r),
             final(self).phase_spec() is Closing ==> final(self).lc == old(self).lc,
             final(self).lc == old(self).lc || final(self).phase_spec() is Closed && final(self).stranded(),
+            final(self).chal_used == old(self).chal_used,
             old(self).chal_used <= 2 ==> final(self).chal_used <= 2,
             final(self).amp_grew(*old(self)),
             final(self).wf(),
@@ -522,7 +527,7 @@ impl Connection {
         super::hist::lemma_hist_cids(o.paths, o.peer_cids.entries(), o.peer_cids.received_cids(), self.peer_cids.entries(),
             self.peer_cids.received_cids(), o.closed_spec(), o.hs_path, o.ids@.client_scid);
         super::hist::lemma_went_step(o.peer_cids.entries(), o.peer_cids.received_cids(), self.peer_cids.entries(),
-            self.peer_cids.received_cids(), o.out_log@);
+            self.peer_cids.received_cids(), o.out_log@, o.spin);
         Connection::lemma_epoch_kept(o, *self);
         reveal(parts::wf_ev);
         assert(o.wf_ev());
@@ -571,6 +576,7 @@ impl Connection {
             // T4: the verdict, and what moved (frame_stop.rs).
             forall|d: Seq<u8>| #[trigger] Connection::frame_judged(*old(self), *final(self), k, d, SpecFrame::Crypto { offset, data: data@ }, r),
             Connection::n9_kept(*old(self), *final(self)),
+            final(self).chal_used == old(self).chal_used,
             final(self).paths == old(self).paths,
             final(self).wf(),
             final(self).frames_kept_g(*old(self), data@.len()),

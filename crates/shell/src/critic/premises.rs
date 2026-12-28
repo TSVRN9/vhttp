@@ -1,6 +1,6 @@
 //! Whether `assembly::unproved` can hold of a run past boot, and not for want of anything to judge. Four of its five premises ask
 //! no more than `accounts` does, so every history that the account takes meets them: the GET of `critic::get` for one, served, with a key update, behind a Retry
-//! or with its response lost and sent again. The fifth, `lives_asleep`, is about the server's own schedule: docs/carryovers.tsv, audit-schedule-met.
+//! or with its response lost and sent again. The fifth, `lives_asleep_rest`, is about the server's own schedule: docs/carryovers.tsv, audit-schedule-met.
 use vstd::prelude::*;
 
 #[cfg(verus_keep_ghost)]
@@ -94,11 +94,11 @@ proof fn lemma_packet_so(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, b: S
         packet_met(h, cfg, l, a, b, at, off, g, p, bad),
 {
     if asked_for(h, cfg, l, a, at, off, g, p, bad) {
-        let r = unprotected(h, cfg, l, a, ev_data(h[at]), off, p.kind, g, largest_opened(a, p.kind));
+        let r = unprotected(h, cfg, l, a, ev_data(h[at]), off, p.kind, g, read_against(l, a, at, p.kind));
         if bad {
             assert(a.take(a.len() as int) =~= a);
             let c = r->Err_0.0;
-            assert(refused_ok(h, cfg, l, a, at, off, g, a.len(), p, c));
+            assert(refused_read(h, cfg, l, a, at, off, g, p, c));
         }
     }
 }

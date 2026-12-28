@@ -1,8 +1,8 @@
 diff --git a/crates/quic/src/conn/rx_frames.rs b/crates/quic/src/conn/rx_frames.rs
-index 562a2eaf4..50d4c983e 100644
+index e5dec7fce..36b34ca5c 100644
 --- a/crates/quic/src/conn/rx_frames.rs
 +++ b/crates/quic/src/conn/rx_frames.rs
-@@ -611,7 +611,6 @@ impl Connection {
+@@ -617,7 +617,6 @@ impl Connection {
          let r = self.store_crypto_b(k, offset, data, Tracked(bud));
          if let Err(c) = r {
              proof { bud.ask(0); }  // no reason phrase, so no byte

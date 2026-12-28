@@ -617,13 +617,13 @@ pub(super) proof fn lemma_bridge_crypto_end_spec()
     }
 }
 
-/// `v_rec_room_ok` is `rec_room_ok` on the view.
-pub(super) proof fn lemma_bridge_rec_room_ok()
+/// `v_rec_room_for` is `rec_room_for` on the view.
+pub(super) proof fn lemma_bridge_rec_room_for()
     ensures
-        forall|cn: Connection, k: PacketKind| #![trigger cn.view_spec().v_rec_room_ok(k)] #![trigger cn.rec_room_ok(k)] cn.view_spec().v_rec_room_ok(k) == cn.rec_room_ok(k),
+        forall|cn: Connection, k: PacketKind, done: bool| #![trigger cn.view_spec().v_rec_room_for(k, done)] #![trigger cn.rec_room_for(k, done)] cn.view_spec().v_rec_room_for(k, done) == cn.rec_room_for(k, done),
 {
-    assert forall|cn: Connection, k: PacketKind| #![trigger cn.view_spec().v_rec_room_ok(k)] #![trigger cn.rec_room_ok(k)] cn.view_spec().v_rec_room_ok(k) == cn.rec_room_ok(k) by {
-        lemma_unfold_v_rec_room_ok(cn.view_spec(), k);
+    assert forall|cn: Connection, k: PacketKind, done: bool| #![trigger cn.view_spec().v_rec_room_for(k, done)] #![trigger cn.rec_room_for(k, done)] cn.view_spec().v_rec_room_for(k, done) == cn.rec_room_for(k, done) by {
+        lemma_unfold_v_rec_room_for(cn.view_spec(), k, done);
     }
 }
 
@@ -633,7 +633,7 @@ pub(super) proof fn lemma_bridge_crypto_fits()
         forall|cn: Connection, k: PacketKind| #![trigger cn.view_spec().v_crypto_fits(k)] #![trigger cn.crypto_fits(k)] cn.view_spec().v_crypto_fits(k) == cn.crypto_fits(k),
 {
     lemma_bridge_live();
-    lemma_bridge_rec_room_ok();
+    lemma_bridge_rec_room_for();
     lemma_bridge_room_spec();
     lemma_bridge_left_for_ack();
     assert forall|cn: Connection, k: PacketKind| #![trigger cn.view_spec().v_crypto_fits(k)] #![trigger cn.crypto_fits(k)] cn.view_spec().v_crypto_fits(k) == cn.crypto_fits(k) by {
@@ -1040,6 +1040,16 @@ pub(super) proof fn lemma_bridge_dgram_took()
     assert forall|cn: Connection, o: Connection, path: PathId, ps: Seq<SpecPlain>, took: Seq<bool>| #![trigger cn.view_spec().v_dgram_took(o.view_spec(), path, ps, took)] #![trigger cn.dgram_took(o, path, ps, took)] cn.view_spec().v_dgram_took(o.view_spec(), path, ps, took) == cn.dgram_took(o, path, ps, took) by {
         reveal(Connection::dgram_took);
         lemma_unfold_v_dgram_took(cn.view_spec(), o.view_spec(), path, ps, took);
+    }
+}
+
+/// `v_done_due` is `done_due` on the view.
+pub(super) proof fn lemma_bridge_done_due()
+    ensures
+        forall|cn: Connection, k: PacketKind| #![trigger cn.view_spec().v_done_due(k)] #![trigger cn.done_due(k)] cn.view_spec().v_done_due(k) == cn.done_due(k),
+{
+    assert forall|cn: Connection, k: PacketKind| #![trigger cn.view_spec().v_done_due(k)] #![trigger cn.done_due(k)] cn.view_spec().v_done_due(k) == cn.done_due(k) by {
+        lemma_unfold_v_done_due(cn.view_spec(), k);
     }
 }
 
@@ -1548,6 +1558,18 @@ pub(super) proof fn lemma_bridge_rec_armed()
     }
 }
 
+/// `v_rec_room_ok` is `rec_room_ok` on the view.
+pub(super) proof fn lemma_bridge_rec_room_ok()
+    ensures
+        forall|cn: Connection, k: PacketKind| #![trigger cn.view_spec().v_rec_room_ok(k)] #![trigger cn.rec_room_ok(k)] cn.view_spec().v_rec_room_ok(k) == cn.rec_room_ok(k),
+{
+    lemma_bridge_rec_room_for();
+    lemma_bridge_done_due();
+    assert forall|cn: Connection, k: PacketKind| #![trigger cn.view_spec().v_rec_room_ok(k)] #![trigger cn.rec_room_ok(k)] cn.view_spec().v_rec_room_ok(k) == cn.rec_room_ok(k) by {
+        lemma_unfold_v_rec_room_ok(cn.view_spec(), k);
+    }
+}
+
 /// `v_registered` is `registered` on the view.
 pub(super) proof fn lemma_bridge_registered()
     ensures
@@ -2034,8 +2056,9 @@ pub(super) proof fn lemma_step_on_datagram(old: Connection, new: Connection, pat
         conn_paths_within(old.view_spec(), new.view_spec(), path),
         conn_paths_fresh(old.view_spec(), new.view_spec()),
         conn_chals_drawn(old.view_spec(), new.view_spec(), rand@),
-        conn_spin_by(old.view_spec(), new.view_spec(), rand_spin(rand@)),
+        conn_spin_kept(old.view_spec(), new.view_spec()),
         conn_moved_asked(old.view_spec(), new.view_spec()),
+        conn_probes_kept(old.view_spec(), new.view_spec()),
         crate::api_spec::crypto_log::hs_moved_by(old.view_spec(), new.view_spec(), crate::protect::plains_view(packets@)),
         crate::conn::conn_close_refused(old.view_spec(), new.view_spec(), crate::protect::plains_view(packets@), crate::conn::error_code_v(crate::protect::error_view(error))),
         crate::conn::conn_error_ends(new.view_spec(), path, datagram_len, crate::protect::plains_view(packets@), crate::protect::error_view(error)),
@@ -2044,6 +2067,7 @@ pub(super) proof fn lemma_step_on_datagram(old: Connection, new: Connection, pat
         crate::rfc_conn::conn_frames_lawful(old.view_spec(), new.view_spec(), crate::conn::error_code_v(crate::protect::error_view(error))),
         crate::rfc_conn::conn_ends_last(old.view_spec(), new.view_spec()),
         crate::rfc_conn::conn_closed_why(old.view_spec(), new.view_spec(), path, datagram_len, now, crate::protect::plains_view(packets@), crate::protect::error_view(error)),
+        new.view_spec().v_phase_spec() is Open ==> new.view_spec().v_close_spec() is None,
         conn_issued_by(old.view_spec(), new.view_spec(), rand_cids(rand@)),
     ensures
         conn_step_on_datagram(old.view_spec(), new.view_spec(), path, datagram_len, crate::protect::plains_view(packets@), crate::protect::error_view(error), now, rand@),
@@ -2062,6 +2086,7 @@ pub(super) proof fn lemma_step_on_datagram(old: Connection, new: Connection, pat
     lemma_bridge_crypto_came();
     lemma_bridge_dgram_in();
     lemma_bridge_dgram_took();
+    lemma_bridge_close_spec();
 }
 
 /// `on_handshake_complete_ensures`'s ensures over the views is `conn_step_on_handshake_complete`.
@@ -2076,7 +2101,7 @@ pub(super) proof fn lemma_step_on_handshake_complete(old: Connection, new: Conne
         conn_rec_kept(old.view_spec(), new.view_spec()),
         conn_ld_completed(old.view_spec(), new.view_spec()),
         conn_rx_ended(old.view_spec(), new.view_spec()),
-        conn_spin_by(old.view_spec(), new.view_spec(), rand_spin(rand@)),
+        conn_spin_kept(old.view_spec(), new.view_spec()),
         conn_issued_by(old.view_spec(), new.view_spec(), rand_cids(rand@)),
     ensures
         conn_step_on_handshake_complete(old.view_spec(), new.view_spec(), alpn@, now, rand@),
@@ -2268,6 +2293,7 @@ pub(super) proof fn lemma_step_poll_transmit(old: Connection, new: Connection, n
         conn_limited(new.view_spec(), match r { Some(d) => Some(d@), None => None }),
         crate::conn::sent_marked(new.view_spec(), match r { Some(d) => Some(d@), None => None }),
         crate::api_spec::ld_sent::conn_sent_counted(old.view_spec(), new.view_spec(), match r { Some(d) => Some(d@), None => None }),
+        crate::conn::log_spun(new.view_spec().v_out_log(), new.view_spec().paths.spin),
         crate::api_spec::crypto_log::hs_same(old.view_spec(), new.view_spec()),
         close_tx_ok(old.view_spec(), match r { Some(d) => Some(d@), None => None }),
         crate::api_spec::acks::conn_acks_told(old.view_spec(), new.view_spec(), match r { Some(d) => Some(d@), None => None }),

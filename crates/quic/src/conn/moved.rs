@@ -180,8 +180,45 @@ impl Connection {
         &&& Connection::dgram_out(o, c)
         // RFC 9000 §9.3: the packets draw at most two of the turn's four challenges; `ask_moved` has the others.
         &&& o.chal_used <= 2 ==> c.chal_used <= 2
+        // §8.2.1: a path is left without its second validation only for want of a draw.
+        &&& o.chal_used <= c.chal_used
+        &&& Connection::probes_kept(o, c)
         &&& Connection::idle_rx(o, c)
         &&& Connection::shut_rx(o, c)
+    }
+
+    pub(super) open(super) spec fn probes_kept(o: Connection, c: Connection) -> bool {
+        forall|q: PathId| #[trigger] crate::api_spec::conn_paths::path_unprobed(c.paths, q)
+            && !crate::api_spec::conn_paths::path_unprobed(o.paths, q) ==> c.chal_used >= 2
+    }
+
+    /// Events that are no answer keep `probes_kept`.
+    pub(super) proof fn lemma_probes_step(o: Connection, c: Connection, w: crate::api_spec::path_heard::PathWhy, now: u64, rand: Seq<u8>)
+        requires
+            o.paths.wf() && c.paths.wf(),
+            !(w is Response),
+            crate::api_spec::path_heard::paths_step(o.paths, c.paths, w, now, rand),
+        ensures
+            Connection::probes_kept(o, c),
+    {
+        reveal(crate::api_spec::path_heard::paths_step);
+        assert forall|q: PathId, n: int| crate::api_spec::path_heard::tr(o.paths, q).len() <= n < crate::api_spec::path_heard::tr(c.paths, q).len() implies
+            !(#[trigger] crate::api_spec::path_heard::tr(c.paths, q)[n] is Answered) by {
+            assert(crate::api_spec::path_heard::why_ok(w, crate::api_spec::path_heard::tr(c.paths, q)[n], now, rand));
+        }
+        crate::api_spec::path_heard::lemma_unanswered_lacks(o.paths, c.paths);
+    }
+
+    /// ... and so does a step with no event.
+    pub(super) proof fn lemma_probes_same(o: Connection, c: Connection)
+        requires
+            o.paths.wf() && c.paths.wf(),
+            crate::api_spec::path_heard::tr_same(o.paths, c.paths),
+        ensures
+            Connection::probes_kept(o, c),
+    {
+        crate::api_spec::path_heard::lemma_step_same(o.paths, c.paths, crate::api_spec::path_heard::PathWhy::Packet, 0, Seq::empty());
+        Connection::lemma_probes_step(o, c, crate::api_spec::path_heard::PathWhy::Packet, 0, Seq::empty());
     }
 
     /// The closing or draining period, once it begins, has a fixed end (`shut_went`).

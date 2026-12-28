@@ -225,7 +225,6 @@ pub proof fn lemma_home_old(h: Seq<Ev>, a: Seq<Act>, x: Addr, p: Pkt)
 
 /// The acts `a` of a life have the round trip to `x`, and in each space the largest packet number acknowledged, that recovery's state `s` has; and
 /// no overdue packet goes unnoticed (`waits`), nor is one slept over (`nears`). What `a` acknowledges and loses is what the packets opened decided (`rulings`).
-/// And a probe is owed only after a PTO (`owing`).
 #[verifier::opaque]
 pub open spec fn sync(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, s: LdState, z: PathId, x: Addr) -> bool {
     &&& s.v.rtt[z] == rtt(h, cfg, l, a, x)
@@ -233,7 +232,6 @@ pub open spec fn sync(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, s: LdSt
     &&& waits(h, cfg, l, a, s)
     &&& nears(h, cfg, l, a, s, x)
     &&& rulings(h, cfg, l, x, a)
-    &&& owing(a, s)
 }
 
 /// An act that leaves the round trip alone.
@@ -343,6 +341,7 @@ proof fn lemma_calm_step(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, r: L
         slot_addr(addrs, z) == x,
         !(r.steps[i].act is Named) && !(r.steps[i].act is Sample) && !(r.steps[i].act is Reset) && !(r.steps[i].act is Acked),
         timely(h, cfg, l, a, r, i, i + 1),
+        r.steps[i].act is Evicted ==> crate::late::room(h, cfg, l, a),
     ensures
         sync(h, cfg, l, a + step_acts(r.at(i), r.steps[i].act, r.steps[i].to, addrs), r.at(i + 1), z, x),
 {
@@ -366,7 +365,6 @@ proof fn lemma_calm_step(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, r: L
     }
     lemma_waits_add(h, cfg, l, a, ys, t);
     lemma_nears_add(h, cfg, l, a, ys, t, x);
-    lemma_owing_step(a, r, i, addrs);
     if act is Lost || act is Evicted {
         lemma_lost_slack(h, cfg, l, a, r, i, addrs, z, x);
         lemma_rulings_lose(h, cfg, l, x, a, ys);
@@ -482,6 +480,7 @@ pub proof fn lemma_calm_range(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>,
         slot_addr(addrs, z) == x,
         forall|m: int| i <= m < j ==> !((#[trigger] r.steps[m]).act is Named) && !(r.steps[m].act is Sample) && !(r.steps[m].act is Reset) && !(r.steps[m].act is Acked),
         timely(h, cfg, l, a, r, i, j),
+        forall|m: int| i <= m < j && (#[trigger] r.steps[m]).act is Evicted ==> crate::late::room(h, cfg, l, a),
     ensures
         sync(h, cfg, l, a + run_acts(r, addrs, i, j), r.at(j), z, x),
     decreases j - i,
@@ -495,6 +494,13 @@ pub proof fn lemma_calm_range(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>,
         let b = a + run_acts(r, addrs, i, j - 1);
         lemma_steps_rec(r, addrs, i, j - 1);
         lemma_timely_part(h, cfg, l, a, run_acts(r, addrs, i, j - 1), r, i, j, j - 1, j);
+        if r.steps[j - 1].act is Evicted {
+            let ys = run_acts(r, addrs, i, j - 1);
+            assert forall|m: int| 0 <= m < ys.len() implies crate::settling::tame(#[trigger] ys[m]) && !(ys[m] is Sent) by {
+                assert(is_rec(ys[m]));
+            }
+            crate::late::lemma_room_add(h, cfg, l, a, ys);
+        }
         lemma_calm_step(h, cfg, l, b, r, j - 1, addrs, z, x);
         assert(a + run_acts(r, addrs, i, j) =~= b + step_acts(r.at(j - 1), r.steps[j - 1].act, r.steps[j - 1].to, addrs));
     }

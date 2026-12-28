@@ -226,6 +226,33 @@ impl Streams {
         false
     }
 
+    /// `part_unread`, executable: the lookup and two reads.
+    pub fn part_unread_b(&self, id: u64, Tracked(bud): Tracked<&mut Budget>) -> (r: bool)
+        requires
+            self.wf(),
+            old(bud).n() >= c_find() + c_swap(),
+        ensures
+            r == self.part_unread(id),
+            old(bud).n() - final(bud).n() <= c_find() + c_swap(),
+            final(bud).asked() <= old(bud).asked(),
+    {
+        let (found, Ghost(k)) = self.find_b(id, Tracked(bud));
+        if found {
+            proof {
+                lemma_rx_part_at(*self, k as int);
+            }
+            let e = self.entry_b(id, Ghost(k), Tracked(bud));
+            if let Some(p) = &e.recv {
+                proof {
+                    reveal(wf_limits); reveal(wf_flow); reveal(wf_send_buf); reveal(wf_entries);
+                    assert(entry_ok(self.entries@[k as int], self.rx_bidi, self.rx_uni));
+                }
+                return p.unread_exec();
+            }
+        }
+        false
+    }
+
     /// `write`'s postcondition as a relation (design §8.1): its ensures, text unchanged.
     pub open spec fn write_ensures(old: Streams, new: Streams, id: u64, data: &[u8], fin: bool, r: Result<(), ()>) -> bool {
         &&& new.wf()

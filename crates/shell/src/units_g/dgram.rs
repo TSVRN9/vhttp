@@ -1,6 +1,6 @@
 //! The datagram unit (T1, T6; UNITS-2): the route over the table as it was decides the branch (`dispatch_ok`):
 //! delivered to its connection on its path (a new one recorded, or dropped when every path holds another address,
-//! aud-s6), a client Initial by its admission (`initial_ok`: a new connection, a Retry sent, or nothing), a Version
+//! aud-s6), a client Initial by its admission (`initial_ok`: a new connection, a Retry or a close sent, or nothing), a Version
 //! Negotiation answer sent, a reset candidate handed to its connection, or a Stateless Reset sent
 //! or nothing (`unmatched_ok`).
 use vstd::array::array_as_slice;
@@ -23,6 +23,13 @@ use crate::io::rand_of;
 use crate::io::{Io, Pool, RAND_POOL};
 #[allow(unused_imports)]
 use crate::theorem::*;
+use crate::refusal::refusal;
+#[cfg(verus_keep_ghost)]
+use crate::refusal::rfc_refusal;
+#[cfg(verus_keep_ghost)]
+use quic::refusal::refusal_code;
+#[cfg(verus_keep_ghost)]
+use crate::refusal::x_refusal;
 use crate::units::*;
 use super::draw::*;
 #[allow(unused_imports)]
@@ -122,6 +129,8 @@ proof fn lemma_new_pre<'a, S: QsNeeds<'a>>(
     requires
         routes_ok::<S>(v0.slots, v0.route),
         !v0.slots.contains_key(c),
+        v0.slots.dom().finite(),
+        v0.slots.dom().len() < MAX_CONNS,
         route_spec(v0.route, d) == quic::route::SpecRoute::NewInitial,
         accepted_ok(d, 0, now, rand_keyed(rand_of(pool), v0.cfg.reset_key), tp, Some(q), ev),
         v0.cfg.reset_key.len() == 16,
@@ -134,6 +143,10 @@ proof fn lemma_new_pre<'a, S: QsNeeds<'a>>(
     let ks = rand_ranges(rand_of(pool)).push(od0);
     let rk = rand_keyed(rand_of(pool), v0.cfg.reset_key);
     lemma_keyed_ranges(rand_of(pool), v0.cfg.reset_key);
+    lemma_room::<S>(v0, c);
+    assert(!quic::route::member(v0.route.conns, c)) by {
+        reveal(routes_ok);
+    }
     S::lemma_issues(arbitrary(), q, d, 0, now, rk, arbitrary(), ev, arbitrary(), tp, arbitrary(), arbitrary());
     S::lemma_routed(arbitrary(), q, arbitrary(), d, 0, now, rk, arbitrary(), ev, arbitrary(), tp, arbitrary(),
         arbitrary());
@@ -212,6 +225,7 @@ fn gate<'a, S: QsNeeds<'a>, R: RouteApi>(
     proof {
         assert(live == v0.slots.dom().len());
         assert(addr@ == from.b@);
+        u.adm.lemma_wf();  // the key is its 32 bytes
     }
     u.adm.decide(u.hs as u64, live as u64, MAX_CONNS as u64, tok, addr, now, Tracked(b))
 }
@@ -533,6 +547,112 @@ proof fn lemma_reset_end(v: SpecServer, m: SpecServer, c: ConnId, d: Seq<u8>, fr
     quictls::api::lemma_accept_kept(v.slots[c].q, m.slots[c].q);
     quictls::api::lemma_key_step(v.slots[c].q, m.slots[c].q);
     assert(m.slots.dom() =~= v.slots.dom());
+}
+
+/// The close sent: its history is `refused_sent`, so the step is `dispatch_ok` and `admitted_ok`. Apart from
+/// `refuse_initial`, whose body these facts do not fit beside.
+#[verifier::spinoff_prover]
+proof fn lemma_refuse_done(
+    v0: SpecServer,
+    s1: SpecServer,
+    d: Seq<u8>,
+    from: Addr,
+    now: u64,
+    rnd: SpecRand,
+    stale: bool,
+    ids: (Seq<u8>, Seq<u8>, Seq<u8>),
+    pkt: Seq<u8>,
+    ok: bool,
+)
+    requires
+        route_spec(v0.route, d) == quic::route::SpecRoute::NewInitial,
+        initial_of(d) == Some(ids),
+        ids.0.len() <= 20 && ids.1.len() <= 20,
+        stale == token_of(v0, d, from, now) is Stale,
+        v0.stop || initial_adm(v0, d, from, now) is Refuse || initial_adm(v0, d, from, now) is New
+            && handshakes(v0).len() >= RETRY_THRESHOLD,
+        v0.slots.dom().len() <= MAX_CONNS,
+        unissued(v0, ids.0),
+        pkt == rfc_refusal(ids.0, ids.1, refusal_code(stale)),
+        pkt.len() == 30 + ids.0.len() + ids.1.len(),
+        s1 == (SpecServer {
+            hist: v0.hist.push(Ev::Recv { now, from, bytes: d }).push(Ev::Sent { now, to: from, bytes: pkt, ok }),
+            ..v0
+        }),
+    ensures
+        dispatch_ok(v0, d, from, now, rnd, s1),
+        admitted_ok(v0, s1),
+{
+    hide(token_check);
+    reveal(refused_close);
+    lemma_refuse_pre(v0, d, from, now);
+    let recv = v0.hist.push(Ev::Recv { now, from, bytes: d });
+    assert(s1.hist.take(recv.len() as int) =~= recv);
+    assert(refused_sent(v0, d, from, now, s1));
+    lemma_refused_dispatch(v0, s1, d, from, now, rnd);
+}
+
+/// What `refuse_initial`'s callers know, as `lemma_refused_dispatch` takes it: the datagram holds 1200 bytes, and the
+/// refusal is the admission's, or the shell's to give (`initial_ok`).
+#[verifier::spinoff_prover]
+proof fn lemma_refuse_pre(v0: SpecServer, d: Seq<u8>, from: Addr, now: u64)
+    requires
+        route_spec(v0.route, d) == quic::route::SpecRoute::NewInitial,
+        v0.stop || initial_adm(v0, d, from, now) is Refuse || initial_adm(v0, d, from, now) is New
+            && handshakes(v0).len() >= RETRY_THRESHOLD,
+    ensures
+        d.len() >= quic::codes::MIN_INITIAL_DATAGRAM,
+        v0.stop || initial_adm(v0, d, from, now) is Refuse && (allowed_refuse_err(v0) || token_of(v0, d, from, now) is Stale)
+            || initial_adm(v0, d, from, now) is New && allowed_refuse_err(v0),
+{
+    hide(token_check);
+    lemma_od_fresh(d, v0.route);
+    reveal(initial_adm);
+    reveal(allowed_refuse_err);
+}
+
+/// A receive and a send added to `h` keep it as their start, and `wire::sent_of` gains that datagram.
+proof fn lemma_refused_hist(h: Seq<Ev>, recv: Ev, now: u64, to: Addr, bytes: Seq<u8>, ok: bool) -> (r: Seq<Ev>)
+    requires
+        recv is Recv,
+    ensures
+        r == h.push(recv).push(Ev::Sent { now, to, bytes, ok }),
+        r.len() >= h.len(),
+        r.take(h.len() as int) == h,
+        sent_of(r) == sent_of(h).push(went(to, bytes, ok)),
+{
+    let r = h.push(recv).push(Ev::Sent { now, to, bytes, ok });
+    assert(r.take(h.len() as int) =~= h);
+    lemma_sent_push(h, recv);
+    lemma_sent_push(h.push(recv), Ev::Sent { now, to, bytes, ok });
+    r
+}
+
+/// The close built and sent: what `refuse_initial` sends, apart from the table's state.
+fn send_refusal<I: Io>(
+    dcid: Vec<u8>,
+    scid: Vec<u8>,
+    stale: bool,
+    from: Addr,
+    io: &mut I,
+    Tracked(b): Tracked<&mut Budget>,
+) -> (r: (Ghost<Seq<u8>>, bool))
+    requires
+        dcid@.len() <= 20 && scid@.len() <= 20,
+        old(b).n() >= x_refusal(),
+    ensures
+        kept(*old(io), *final(io)),
+        final(io).seen().only_sent(old(io).seen()),
+        final(io).seen().sent == old(io).seen().sent.push(went(from, r.0@, r.1)),
+        r.0@ == rfc_refusal(dcid@, scid@, refusal_code(stale)),
+        r.0@.len() == 30 + dcid@.len() + scid@.len(),
+        old(b).n() - final(b).n() <= x_refusal(),
+        final(b).asked() <= old(b).asked() + 0x8000,
+{
+    let out = refusal(dcid, scid, stale, Tracked(b));
+    let pkt = out.as_slice();
+    let ok = io.send(pkt, from);
+    (Ghost(pkt@), ok)
 }
 
 impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
@@ -935,7 +1055,7 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
     }
 
     /// A client Initial that matches no connection: its token checked and the admission decided (`initial_adm`,
-    /// `AdmissionApi::decide`) before any connection is made; then nothing, a Retry, or `open`.
+    /// `AdmissionApi::decide`) before any connection is made; then a close, a Retry, or `open`.
     #[verifier::spinoff_prover]
     fn initial<I: Io>(
         &mut self,
@@ -977,9 +1097,7 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
             lemma_od_fresh(d@, self.v@.route);
             lemma_sent_push(self.v@.hist, Ev::Recv { now, from, bytes: d@ });
             quic::api::cost::lemma_conn_cost_values();
-        }
-        if self.stop {
-            return self.nothing(Ghost(d@), from, now, Ghost(rand_of(rnd@)));
+            lemma_envelope_values();
         }
         proof {
             lemma_dcid_room(d@.len());
@@ -1001,12 +1119,19 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
             },
         };
         let (a, t) = gate(self, &p, Ghost(d@), &from, now, Tracked(b));
+        let stale = match &t {
+            Token::Stale => true,
+            _ => false,
+        };
+        if self.stop {
+            return self.refuse_initial(p, Ghost(d@), from, now, Ghost(rand_of(rnd@)), stale, io, Tracked(b));
+        }
         match a {
-            Admission::Refuse => self.nothing(Ghost(d@), from, now, Ghost(rand_of(rnd@))),
+            Admission::Refuse => self.refuse_initial(p, Ghost(d@), from, now, Ghost(rand_of(rnd@)), stale, io, Tracked(b)),
             Admission::Retry => self.retry(&p, Ghost(d@), from, now, rnd, io, Tracked(b)),
             Admission::New => {
                 if self.hs >= RETRY_THRESHOLD {
-                    return self.nothing(Ghost(d@), from, now, Ghost(rand_of(rnd@)));
+                    return self.refuse_initial(p, Ghost(d@), from, now, Ghost(rand_of(rnd@)), stale, io, Tracked(b));
                 }
                 match t {
                     Token::Valid(o) => {
@@ -1023,32 +1148,111 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
         }
     }
 
-    /// Client Initial `d` answered with nothing: refused by its admission (`initial_ok`), or under `allowed_refuse_err`.
+    /// Client Initial `d` refused with a close (`refused_sent`): it stops, its admission refuses, or there are
+    /// `RETRY_THRESHOLD` handshakes.
     #[verifier::spinoff_prover]
-    fn nothing(&mut self, Ghost(d): Ghost<Seq<u8>>, from: Addr, now: u64, Ghost(rnd): Ghost<SpecRand>) -> (r: UnitOut)
+    fn refuse_initial<I: Io>(
+        &mut self,
+        p: InitialParts,
+        Ghost(d): Ghost<Seq<u8>>,
+        from: Addr,
+        now: u64,
+        Ghost(rnd): Ghost<SpecRand>,
+        stale: bool,
+        io: &mut I,
+        Tracked(b): Tracked<&mut Budget>,
+    ) -> (r: UnitOut)
         requires
             old(self).inv(),
             route_spec(old(self).v@.route, d) == quic::route::SpecRoute::NewInitial,
+            initial_of(d) == Some((p.dcid@, p.scid@, p.token@)),
+            p.dcid@.len() <= 20 && p.scid@.len() <= 20,
+            stale == token_of(old(self).v@, d, from, now) is Stale,
             ({
                 let a = initial_adm(old(self).v@, d, from, now);
-                old(self).stop || a is Refuse || a is New && old(self).hs >= RETRY_THRESHOLD
+                old(self).v@.stop || a is Refuse || a is New && handshakes(old(self).v@).len() >= RETRY_THRESHOLD
             }),
+            old(self).v@.slots.dom().len() <= MAX_CONNS,
+            old(b).n() >= x_refusal(),
         ensures
-            final(self).v@.hist == old(self).v@.hist.push(Ev::Recv { now, from, bytes: d }),
+            kept(*old(io), *final(io)),
+            final(io).seen().only_sent(old(io).seen()),
+            old(io).seen().sent == sent_of(old(self).v@.hist) ==> final(io).seen().sent == sent_of(
+                final(self).v@.hist,
+            ),
             final(self).inv(),
             dispatch_ok(old(self).v@, d, from, now, rnd, r.2@[0]),
             admitted_ok(old(self).v@, r.2@[0]),
             unit_end(old(self).v@, r, final(self).v@),
-            forall|p: Seq<u8>| #[trigger] dgram_end(old(self).v@, now, r, final(self).v@, p),
+            forall|q: Seq<u8>| #[trigger] dgram_end(old(self).v@, now, r, final(self).v@, q),
+            ring_grew(old(self).v@.backlog, final(self).v@.backlog),
+            old(b).n() - final(b).n() <= x_refusal(),
+            final(b).asked() <= old(b).asked() + 0x8000,
+    {
+        hide(token_check);
+        hide(allowed_refuse_err);
+        hide(route_spec);
+        hide(dispatch_ok);
+        hide(admitted_ok);
+        hide(initial_adm);
+        let ghost v0 = self.v@;
+        let ghost ids = (p.dcid@, p.scid@, p.token@);
+        let InitialParts { dcid, scid, .. } = p;
+        let (Ghost(pkt), ok) = send_refusal(dcid, scid, stale, from, io, Tracked(b));
+        let r = self.record_refusal(Ghost(d), from, now, Ghost(pkt), ok);
+        proof {
+            assert(route_spec(v0.route, d) == quic::route::SpecRoute::NewInitial);
+            assert(initial_of(d) == Some(ids));
+            assert(ids.0.len() <= 20 && ids.1.len() <= 20);
+            assert(stale == token_of(v0, d, from, now) is Stale);
+            assert(v0.stop || initial_adm(v0, d, from, now) is Refuse || initial_adm(v0, d, from, now) is New && handshakes(v0).len() >= RETRY_THRESHOLD);
+            assert(v0.slots.dom().len() <= MAX_CONNS);
+            assert(pkt == rfc_refusal(ids.0, ids.1, refusal_code(stale)));
+            assert(unissued(v0, ids.0));
+            assert(pkt.len() == 30 + ids.0.len() + ids.1.len());
+            assert(r.2@[0] == (SpecServer { hist: v0.hist.push(Ev::Recv { now, from, bytes: d }).push(Ev::Sent { now, to: from, bytes: pkt, ok }), ..v0 }));
+            lemma_refuse_done(v0, r.2@[0], d, from, now, rnd, stale, ids, pkt, ok);
+        }
+        r
+    }
+
+    /// The close's receive and send in the history, the table as it was.
+    #[verifier::spinoff_prover]
+    fn record_refusal(&mut self, Ghost(d): Ghost<Seq<u8>>, from: Addr, now: u64, Ghost(pkt): Ghost<Seq<u8>>, ok: bool)
+        -> (r: UnitOut)
+        requires
+            old(self).inv(),
+            route_spec(old(self).v@.route, d) == quic::route::SpecRoute::NewInitial,
+        ensures
+            unissued(old(self).v@, initial_of(d)->Some_0.0),
+            final(self).inv(),
+            final(self).v@ == (SpecServer {
+                hist: old(self).v@.hist.push(Ev::Recv { now, from, bytes: d }).push(
+                    Ev::Sent { now, to: from, bytes: pkt, ok },
+                ),
+                ..old(self).v@
+            }),
+            sent_of(final(self).v@.hist) == sent_of(old(self).v@.hist).push(went(from, pkt, ok)),
+            r.2@[0] == (SpecServer {
+                hist: old(self).v@.hist.push(Ev::Recv { now, from, bytes: d }).push(
+                    Ev::Sent { now, to: from, bytes: pkt, ok },
+                ),
+                ..old(self).v@
+            }),
+            unit_end(old(self).v@, r, final(self).v@),
+            forall|q: Seq<u8>| #[trigger] dgram_end(old(self).v@, now, r, final(self).v@, q),
             ring_grew(old(self).v@.backlog, final(self).v@.backlog),
     {
         let ghost v0 = self.v@;
-        let ghost recv = v0.hist.push(Ev::Recv { now, from, bytes: d });
+        let ghost h;
         proof {
-            assert(recv.take(v0.hist.len() as int) =~= v0.hist);
-            lemma_od_fresh(d, v0.route);
+            self.route.lemma_wf();
+            lemma_slots_at(v0);
+            self.lemma_slots_inv();
+            lemma_unissued::<S>(v0, d);
+            h = lemma_refused_hist(v0.hist, Ev::Recv { now, from, bytes: d }, now, from, pkt, ok);
         }
-        self.no_slot(Ghost(recv))
+        self.no_slot(Ghost(h))
     }
 
     /// The Retry for client Initial `d` (RFC 9000 §8.1.2, §17.2.5): a fresh CID drawn as its Source Connection ID, the
