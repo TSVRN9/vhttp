@@ -89,8 +89,9 @@ pub open spec fn stays(h: Seq<Ev>, l: Life) -> bool {
 pub open spec fn frame_left(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, s: Seq<Fr>, k: PacketKind, pn: u64, to: Addr, f: SpecFrame) -> bool {
     match f {
         SpecFrame::Padding | SpecFrame::Ping | SpecFrame::Crypto { .. } | SpecFrame::Ack(_) | SpecFrame::RetireConnectionId(_) | SpecFrame::HandshakeDone => true,
-        // `hushed`, of a life whose client stays at one address (row mm-rec-paths)
-        SpecFrame::Stream { .. } => stays(h, l) || !told_first(h, a, f),
+        // `hushed`, of a life whose client stays at one address (row mm-rec-paths); mm-resent-acked: quic may send the bytes of a stream again
+        // that the client has acknowledged to its end, until loss recovery took the last acknowledgment in
+        SpecFrame::Stream { stream_id, .. } => !all_through(h, a, stream_id) && (stays(h, l) || !told_first(h, a, f)),
         // `close_said`
         SpecFrame::ConnectionClose { .. } => true,
         // `sent_order`, `credit_open`
@@ -303,7 +304,7 @@ proof fn lemma_stream_order(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, s
 proof fn lemma_stream_arm(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, s: Seq<Fr>, k: PacketKind, pn: u64, to: Addr, f: SpecFrame)
     requires
         f is Stream,
-        !told_first(h, a, f),
+        !told_first(h, a, f) && !all_through(h, a, f->Stream_stream_id),
         !reset_by(s, f->Stream_stream_id),
         stream_said(h, cfg, l, a, f),
         crate::goaway_sent::goaway_let(h, a, f),
@@ -350,7 +351,7 @@ proof fn lemma_frame_arm(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, s: S
     if f is Stream {
         lemma_stream_had(h, cfg, l, a, s, k, pn, to, f);
         lemma_stream_order(h, cfg, l, a, s, k, pn, to, f);
-        assert(!told_first(h, a, f)) by {
+        assert(!told_first(h, a, f) && !all_through(h, a, f->Stream_stream_id)) by {
             reveal(frame_left);
         }
         lemma_stream_arm(h, cfg, l, a, s, k, pn, to, f);

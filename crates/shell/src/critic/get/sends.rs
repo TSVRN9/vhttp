@@ -761,9 +761,9 @@ pub proof fn lemma_roomy_for(t: SpecTp, g: Seq<Fr>, id: u64, n: nat, all: nat)
     lemma_unraised(g, id, if id == 0 { t.initial_max_stream_data_bidi_local } else { t.initial_max_stream_data_uni });
 }
 
-/// Recovery took in no acknowledgment of anything stream `id` could begin with.
+/// Stream `id` is not acknowledged to its end, and recovery took in no acknowledgment of anything it could begin with.
 pub open spec fn none_told(h: Seq<Ev>, a: Seq<Act>, id: u64) -> bool {
-    forall|f: SpecFrame| f is Stream && f->Stream_stream_id == id ==> !#[trigger] told_first(h, a, f)
+    !all_through(h, a, id) && forall|f: SpecFrame| f is Stream && f->Stream_stream_id == id ==> !#[trigger] told_first(h, a, f)
 }
 
 /// Of a stream of which nothing went, none was.

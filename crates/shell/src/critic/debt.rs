@@ -60,13 +60,11 @@ pub proof fn lemma_reset_owed(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>,
 proof fn lemma_reply_due(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, until: Option<u64>, id: u64)
     requires
         !ending(h, cfg, l, a) && !no_path(h, cfg, l, a) && !lapsed(h, cfg, l, a),
-        owed_reply(h, cfg, a, id) is Some,
-        !stream_stopped(h, a, id) && !reset_by(frames_in(h, a), id) && !answered(h, cfg, l, a, id) && !clogged(h, l, a),
-        !over_their_limit(h, cfg, l, a, id) && !turned_away(h, l, a, id) && !turns_away(h, l, a, id) && !stream_error(h, a, id),
+        reply_wanted(h, cfg, l, a, id),
     ensures
         debt(h, cfg, l, a, until, Duty::Reply(id)),
 {
-    hide(tls_over);
+    hide(ending);
 }
 
 proof fn lemma_reply_able(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, id: u64)
