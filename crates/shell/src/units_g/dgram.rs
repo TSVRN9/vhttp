@@ -1505,8 +1505,7 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
         let ghost cc = c as u64;
         let ghost v0 = a.v@;
         let ghost recv = v0.hist.push(Ev::Recv { now, from, bytes: d@ });
-        let mut addrs: [Option<Addr>; MAX_PATHS] = [None; MAX_PATHS];
-        addrs[0] = Some(from);
+        let addrs = first_addr(from);
         let g = SlotG { q, addrs, hshake: false };
         let ghost sl = SpecSlot { q: g.q.view(), mem: g.q.mem_len(), addrs: Map::empty().insert(0, from), started: now };
         let ghost base0 = SpecServer { slots: v0.slots.insert(cc, sl), hist: recv, size: v0.size + 1, ..v0 };
@@ -1609,6 +1608,30 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
         }
         r
     }
+}
+
+/// The addresses of a connection that has the one path it began on. A fn of its own: in `seat`'s context the array's own axioms did not
+/// always come up (docs/rca/2026-11-16-smt-order-fragility.md).
+fn first_addr(from: Addr) -> (r: [Option<Addr>; MAX_PATHS])
+    ensures
+        addrs_ok(r, Map::empty().insert(0, from)),
+{
+    let mut addrs: [Option<Addr>; MAX_PATHS] = [None; MAX_PATHS];
+    let ghost none = addrs@;
+    proof {
+        vstd::array::axiom_spec_array_fill_for_copy_type::<Option<Addr>, MAX_PATHS>(None);
+        assert forall|i: int| 0 <= i < MAX_PATHS implies #[trigger] none[i] is None by {}
+    }
+    addrs[0] = Some(from);
+    proof {
+        let m: Map<PathId, Addr> = Map::empty().insert(0, from);
+        assert forall|p: PathId| #[trigger] m.contains_key(p) <==> (p < MAX_PATHS && addrs@[p as int] is Some) by {
+            if 0 < p < MAX_PATHS {
+                assert(addrs@[p as int] == none[p as int]);
+            }
+        }
+    }
+    addrs
 }
 
 } // verus!
