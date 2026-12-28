@@ -188,6 +188,20 @@ impl Connection {
     {
     }
 
+    /// `gate_packet` with the count of `p`'s PATH_CHALLENGEs taken first.
+    fn gate_counted(&self, path: PathId, len: usize, p: &PlainPacket, Tracked(bud): Tracked<&mut Budget>) -> (ok: bool)
+        requires
+            self.wf(),
+            p.frames@.len() <= 0x10000,
+            old(bud).n() >= c_gate() + 0x10000,
+        ensures
+            final(bud).asked() <= old(bud).asked(),
+            old(bud).n() - final(bud).n() <= c_gate() + 0x10000,
+    {
+        let (_, _, ch) = scan_frames_b(p.frames.as_slice(), Tracked(bud));
+        self.gate_packet(path, len, p, ch, Tracked(bud))
+    }
+
     //= https://www.rfc-editor.org/rfc/rfc9000#section-12.2
     //# The receiver of coalesced QUIC packets MUST
     //# individually process each QUIC packet and separately acknowledge
@@ -196,10 +210,12 @@ impl Connection {
     /// Of a datagram's errors (`earlier`, then `error`), the first that the gate would not drop once `packets` are processed, for
     /// `on_datagram_b` to judge; `error` if the gate would drop each.
     pub fn judge_error_b(&self, path: PathId, len: usize, packets: &Vec<PlainPacket>, error: Option<(u64, PlainPacket)>,
-        mut earlier: Vec<(u64, PlainPacket)>, Tracked(bud): Tracked<&mut Budget>) -> (r: Option<(u64, PlainPacket)>)
+        earlier: Vec<(u64, PlainPacket)>, Tracked(bud): Tracked<&mut Budget>) -> (r: Option<(u64, PlainPacket)>)
         requires
             self.wf(),
-            earlier.len() > 0 ==> old(bud).n() >= (earlier.len() + 1) * (packets.len() + 1) * c_gate(),
+            forall|i: int| 0 <= i < packets@.len() ==> (#[trigger] packets@[i]).frames@.len() <= 0x10000,
+            forall|i: int| 0 <= i < earlier@.len() ==> (#[trigger] earlier@[i]).1.frames@.len() <= 0x10000,
+            earlier@.len() > 0 ==> old(bud).n() >= (earlier@.len() + 1) * (packets@.len() + 1) * (c_gate() + 0x10000),
         ensures
             final(bud).asked() <= old(bud).asked(),
             r == error || exists|i: int| 0 <= i < earlier@.len() && r == Some(#[trigger] earlier@[i]),
@@ -207,27 +223,87 @@ impl Connection {
         if earlier.len() == 0 {
             return error;
         }
+        let ghost es = earlier@;
+        let mut rest = earlier;
+        let ghost (ne, np, g) = (earlier@.len() as int, packets@.len() as int, (c_gate() + 0x10000) as int);
+        assert((ne + 1) * (np + 1) * g >= np * g + ne * (np + 1) * g) by (nonlinear_arith)
+            requires
+                ne >= 0,
+                np >= 0,
+                g >= 0,
+        ;
         // A Handshake packet that is processed takes the Initial keys (RFC 9001 §4.9.1).
         let mut hs = false;
         let mut j: usize = 0;
         while j < packets.len()
+            invariant
+                self.wf(),
+                j <= packets@.len(),
+                ne >= 0,
+                np == packets@.len(),
+                g == c_gate() + 0x10000,
+                bud.asked() <= old(bud).asked(),
+                bud.n() >= (np - j) * g + ne * (np + 1) * g,
+                forall|i: int| 0 <= i < packets@.len() ==> (#[trigger] packets@[i]).frames@.len() <= 0x10000,
             decreases packets.len() - j,
         {
-            if matches!(packets[j].kind, PacketKind::Handshake) && self.gate_packet(path, len, &packets[j], 0, Tracked(bud)) {
+            assert((np - j) * g == (np - j - 1) * g + g) by (nonlinear_arith);
+            assert(ne * (np + 1) * g >= 0 && (np - j - 1) * g >= 0) by (nonlinear_arith)
+                requires
+                    ne >= 0,
+                    np >= 0,
+                    g >= 0,
+                    np - j - 1 >= 0,
+            ;
+            if matches!(packets[j].kind, PacketKind::Handshake) && self.gate_counted(path, len, &packets[j], Tracked(bud)) {
                 hs = true;
             }
             j += 1;
         }
         let mut i: usize = 0;
-        while i < earlier.len()
-            decreases earlier.len() - i,
+        while i < rest.len()
+            invariant
+                self.wf(),
+                rest@ == es,
+                es == earlier@,
+                i <= es.len(),
+                ne == es.len(),
+                np == packets@.len(),
+                g == c_gate() + 0x10000,
+                bud.asked() <= old(bud).asked(),
+                bud.n() >= (ne - i) * (np + 1) * g,
+                forall|i: int| 0 <= i < packets@.len() ==> (#[trigger] packets@[i]).frames@.len() <= 0x10000,
+                forall|i: int| 0 <= i < es.len() ==> (#[trigger] es[i]).1.frames@.len() <= 0x10000,
+            decreases es.len() - i,
         {
-            let h = &earlier[i].1;
-            let mut judged = !(hs && matches!(h.kind, PacketKind::Initial)) && self.gate_packet(path, len, h, 0, Tracked(bud));
+            assert((ne - i) * (np + 1) * g == (ne - i - 1) * (np + 1) * g + np * g + g) by (nonlinear_arith);
+            assert((ne - i - 1) * (np + 1) * g >= 0 && np * g >= 0) by (nonlinear_arith)
+                requires
+                    ne - i - 1 >= 0,
+                    np >= 0,
+                    g >= 0,
+            ;
+            let h = &rest[i].1;
+            let mut judged = !(hs && matches!(h.kind, PacketKind::Initial)) && self.gate_counted(path, len, h, Tracked(bud));
             let mut k: usize = 0;
             while judged && k < packets.len()
+                invariant
+                    self.wf(),
+                    k <= packets@.len(),
+                    np == packets@.len(),
+                    g == c_gate() + 0x10000,
+                    bud.asked() <= old(bud).asked(),
+                    bud.n() >= (ne - i - 1) * (np + 1) * g + (np - k) * g,
+                    (ne - i - 1) * (np + 1) * g >= 0,
+                    forall|i: int| 0 <= i < packets@.len() ==> (#[trigger] packets@[i]).frames@.len() <= 0x10000,
                 decreases packets.len() - k,
             {
+                assert((np - k) * g == (np - k - 1) * g + g) by (nonlinear_arith);
+                assert((np - k - 1) * g >= 0) by (nonlinear_arith)
+                    requires
+                        np - k - 1 >= 0,
+                        g >= 0,
+                ;
                 let p = &packets[k];
                 let same = match (p.kind, h.kind) {
                     (PacketKind::Initial, PacketKind::Initial) => true,
@@ -236,13 +312,20 @@ impl Connection {
                     _ => false,
                 };
                 // Its number is taken by a packet processed before it is judged (§12.3).
-                if same && p.pn == h.pn && self.gate_packet(path, len, p, 0, Tracked(bud)) {
+                if same && p.pn == h.pn && self.gate_counted(path, len, p, Tracked(bud)) {
                     judged = false;
                 }
                 k += 1;
             }
+            assert((np - k) * g >= 0) by (nonlinear_arith)
+                requires
+                    np - k >= 0,
+                    g >= 0,
+            ;
             if judged {
-                return Some(earlier.swap_remove(i));
+                let x = rest.swap_remove(i);
+                assert(x == es[i as int]);
+                return Some(x);
             }
             i += 1;
         }
