@@ -1824,6 +1824,25 @@ impl RecvStream {
         }
     }
 
+    /// What `new(id, window)` returns, as a value: a stream not yet built is this one (RFC 9000 section 3.2).
+    pub closed spec fn fresh(id: u64, window: u64) -> RecvStream {
+        RecvStream {
+            id,
+            state: RecvState::Recv,
+            re: Some(Reassembly::fresh(window)),
+            high: 0,
+            final_size: None,
+            credit: RecvCredit::fresh(window, VARINT_MAX),
+            stopped: None,
+            stop_pending: false,
+            pend: 0,
+            unpolled: 0,
+            stop_ev: false,
+            trace: Ghost(Seq::empty()),
+            emitted: Ghost(Seq::empty()),
+        }
+    }
+
     pub fn new(id: u64, window: u64) -> (r: RecvStream)
         requires
             window <= MAX_RECV_WINDOW,
@@ -1836,6 +1855,7 @@ impl RecvStream {
             r.stop_code() is None,
             r.pending_stop_spec() is None,
             r.pending_credit_spec() is None,
+            r == Self::fresh(id, window),
     {
         let re = Reassembly::new(window);
         let r = RecvStream {

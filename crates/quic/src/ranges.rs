@@ -750,11 +750,17 @@ impl RangeSet {
         }
     }
 
+    /// What `new` returns, as a value.
+    pub closed spec fn fresh() -> RangeSet {
+        RangeSet { t: None, n: 0 }
+    }
+
     pub fn new() -> (r: RangeSet)
         ensures
             r.wf(),
             r@.len() == 0,
             r.ht() == 0,
+            r == Self::fresh(),
     {
         RangeSet { t: None, n: 0 }
     }
@@ -1334,11 +1340,17 @@ impl PieceSet {
         }
     }
 
+    /// What `new` returns, as a value.
+    pub closed spec fn fresh() -> PieceSet {
+        PieceSet { t: None, n: 0 }
+    }
+
     pub fn new() -> (r: PieceSet)
         ensures
             r.wf(),
             r@.len() == 0,
             r.ht() == 0,
+            r == Self::fresh(),
     {
         PieceSet { t: None, n: 0 }
     }

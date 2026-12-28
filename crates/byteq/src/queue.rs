@@ -24,8 +24,9 @@ verus! {
 pub const MAX_QUEUE: usize = 0x1000_0000;
 
 pub struct ByteQueue {
-    /// The mirrored buffer: `buf[t] == buf[t + c]` for every `t < c`; length `2c`, never changed.
-    buf: Vec<u8>,
+    /// The mirrored buffer: `buf[t] == buf[t + c]` for every `t < c`; length `2c`, never changed. None at capacity 0, so
+    /// that a queue of no capacity is one value (`none`).
+    buf: Option<Vec<u8>>,
     c: usize,
     /// The first byte's slot, below `c` (0 when `c` is 0).
     pos: usize,
@@ -36,7 +37,7 @@ impl View for ByteQueue {
     type V = Seq<u8>;
 
     closed spec fn view(&self) -> Seq<u8> {
-        Seq::new(self.n as nat, |j: int| self.buf@[self.pos + j])
+        Seq::new(self.n as nat, |j: int| self.bs()[self.pos + j])
     }
 }
 
@@ -46,13 +47,26 @@ spec fn mirrored(b: Seq<u8>, c: int) -> bool {
 }
 
 impl ByteQueue {
+    /// The buffer's bytes.
+    spec fn bs(&self) -> Seq<u8> {
+        match self.buf {
+            Some(b) => b@,
+            None => Seq::empty(),
+        }
+    }
+
+    /// The queue of capacity 0: what `new(0)` returns, as a value.
+    pub closed spec fn none() -> ByteQueue {
+        ByteQueue { buf: None, c: 0, pos: 0, n: 0 }
+    }
+
     pub closed spec fn wf(&self) -> bool {
-        &&& self.buf@.len() == 2 * self.c
+        &&& self.bs().len() == 2 * self.c
         &&& self.c <= MAX_QUEUE
         &&& self.n <= self.c
         &&& self.pos < self.c || self.pos == 0
         &&& self.n == 0 ==> self.pos == 0
-        &&& mirrored(self.buf@, self.c as int)
+        &&& mirrored(self.bs(), self.c as int)
     }
 
     /// The capacity `new` was given: the most bytes the queue holds.
@@ -67,7 +81,7 @@ impl ByteQueue {
 
     /// The bytes the buffer asked the allocator for: `2·cap`, fixed for the queue's life.
     pub closed spec fn requested(&self) -> nat {
-        self.buf@.len()
+        self.bs().len()
     }
 
     pub proof fn lemma_wf(&self)
@@ -90,14 +104,20 @@ impl ByteQueue {
             r.cap() == c,
             r.requested() == 2 * c,
             r.front_clean(),
+            c == 0 ==> r == Self::none(),
     {
+        if c == 0 {
+            let r = ByteQueue { buf: None, c, pos: 0, n: 0 };
+            assert(r@ =~= Seq::<u8>::empty());
+            return r;
+        }
         let buf: Vec<u8> = vec![0u8; 2 * c];
         proof {
             assert forall|t: int| 0 <= t < 2 * c implies #[trigger] buf@[t] == 0u8 by {
                 assert(cloned(0u8, buf@[t]));
             }
         }
-        let r = ByteQueue { buf, c, pos: 0, n: 0 };
+        let r = ByteQueue { buf: Some(buf), c, pos: 0, n: 0 };
         assert(r@ =~= Seq::<u8>::empty());
         r
     }
@@ -126,7 +146,10 @@ impl ByteQueue {
         ensures
             r == self@[i as int],
     {
-        self.buf[self.pos + i]
+        match &self.buf {
+            Some(b) => b[self.pos + i],
+            None => 0,
+        }
     }
 
     pub fn as_slice(&self) -> (r: &[u8])
@@ -135,7 +158,13 @@ impl ByteQueue {
         ensures
             r@ == self@,
     {
-        let s = vstd::slice::slice_subrange(self.buf.as_slice(), self.pos, self.pos + self.n);
+        let s = match &self.buf {
+            Some(b) => vstd::slice::slice_subrange(b.as_slice(), self.pos, self.pos + self.n),
+            None => {
+                let e: &[u8] = &[];
+                e
+            },
+        };
         assert(s@ =~= self@);
         s
     }
@@ -153,18 +182,20 @@ impl ByteQueue {
             final(self).n == old(self).n + 1,
     {
         let ghost v0 = self@;
-        let ghost b0 = self.buf@;
+        let ghost b0 = self.bs();
         let c = self.c;
         let t = if self.pos + self.n >= c {
             self.pos + self.n - c
         } else {
             self.pos + self.n
         };
-        self.buf.set(t, x);
-        self.buf.set(t + c, x);
+        if let Some(b) = &mut self.buf {
+            b.set(t, x);
+            b.set(t + c, x);
+        }
         self.n = self.n + 1;
         proof {
-            let b1 = self.buf@;
+            let b1 = self.bs();
             assert(b1 == b0.update(t as int, x).update(t + c, x));
             assert forall|q: int| 0 <= q < c implies #[trigger] b1[q] == b1[q + c] by {
                 assert(b0[q] == b0[q + c]);
@@ -269,9 +300,9 @@ impl ByteQueue {
         self.pos = p;
         self.n = self.n - n;
         proof {
-            assert forall|j: int| 0 <= j < self.n implies #[trigger] self.buf@[p + j] == v0[n + j] by {
+            assert forall|j: int| 0 <= j < self.n implies #[trigger] self.bs()[p + j] == v0[n + j] by {
                 if p0 + n >= c {
-                    assert(self.buf@[p + j] == self.buf@[p + j + c]);
+                    assert(self.bs()[p + j] == self.bs()[p + j + c]);
                 }
             }
             assert(self@ =~= v0.skip(n as int));
@@ -342,7 +373,11 @@ impl ByteQueue {
             r.1@ == 0,
     {
         let ghost v = self@;
-        let ByteQueue { buf: mut out, n: len, .. } = self;
+        let ByteQueue { buf, n: len, .. } = self;
+        let mut out = match buf {
+            Some(b) => b,
+            None => Vec::new(),
+        };
         out.truncate(len);
         assert(out@ =~= v);
         (out, Ghost(0))
@@ -356,13 +391,13 @@ impl ByteQueue {
     /// Test support: the buffer's allocated capacity (`2·cap` requested).
     #[doc(hidden)]
     pub fn allocated(&self) -> usize {
-        self.buf.capacity()
+        self.buf.as_ref().map_or(0, Vec::capacity)
     }
 
     /// Test support: the buffer's address, which changes exactly when the queue's buffer is replaced (never, for a
     /// fixed-capacity queue).
     #[doc(hidden)]
     pub fn newest(&self) -> *const u8 {
-        self.buf.as_ptr()
+        self.buf.as_ref().map_or(core::ptr::null(), |b| b.as_ptr())
     }
 }

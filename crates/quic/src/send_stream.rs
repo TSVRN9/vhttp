@@ -2136,6 +2136,34 @@ impl SendStream {
         self.buf.len()
     }
 
+    /// What `new(max)` returns, as a value: a stream not yet built is this one (RFC 9000 section 3.2).
+    pub closed spec fn fresh(max: u64) -> SendStream {
+        SendStream {
+            state: SendState::Ready,
+            buf: ByteQueue::none(),
+            peak: 0,
+            cap: STREAM_SEND_CAP,
+            acked_base: 0,
+            written: 0,
+            sent_end: 0,
+            fin_written: false,
+            fin_acked: false,
+            acked: RangeSet::fresh(),
+            lost: RangeSet::fresh(),
+            flight: PieceSet::fresh(),
+            slots: [(0, 0), (0, 0), (0, 0), (0, 0)],
+            nslots: 0,
+            flush_to: 0,
+            fin_lost: false,
+            credit: SendCredit::fresh(max),
+            reset: None,
+            reset_pending: false,
+            td: TdSets { acked: RangeSet::fresh(), lost: RangeSet::fresh(), flight: PieceSet::fresh() },
+            td_w: 0,
+            all_written: Ghost(Seq::empty()),
+        }
+    }
+
     /// An application stream's part: its queue's capacity `STREAM_SEND_CAP`, made on the first write. Allocates
     /// nothing.
     pub fn new(max: u64) -> (r: SendStream)
@@ -2158,6 +2186,7 @@ impl SendStream {
             r.td_window() == 0,
             r.pending_reset_spec() is None && !r.data_owed_spec() && !r.dat_due_spec(),
             r.ranges_held() == 0,
+            r == Self::fresh(max),
     {
         Self::with_cap(max, STREAM_SEND_CAP)
     }
@@ -2186,6 +2215,7 @@ impl SendStream {
             r.pending_reset_spec() is None && !r.data_owed_spec() && !r.dat_due_spec(),
             r.ranges_held() == 0,
             tx_untold(r),
+            cap == STREAM_SEND_CAP ==> r == Self::fresh(max),
     {
         let r = SendStream {
             state: SendState::Ready,
@@ -2218,6 +2248,7 @@ impl SendStream {
             r.flight@.to_set_ensures();
             assert(r.flight_spec() =~= Set::<(u64, u64)>::empty());
             reveal(td_ok);
+            assert(r.slots =~= Self::fresh(max).slots);
         }
         r
     }

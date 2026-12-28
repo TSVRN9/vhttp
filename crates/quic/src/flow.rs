@@ -127,6 +127,11 @@ impl RecvCredit {
     {
     }
 
+    /// What `new` returns, as a value.
+    pub closed spec fn fresh(window: u64, cap: u64) -> RecvCredit {
+        RecvCredit { limit: window, consumed: 0, window, cap, next: None }
+    }
+
     pub fn new(window: u64, cap: u64) -> (r: RecvCredit)
         requires
             window <= cap <= VARINT_MAX,
@@ -137,6 +142,7 @@ impl RecvCredit {
             r.pending_spec() is None,
             r.window_spec() == window,
             r.cap_spec() == cap,
+            r == Self::fresh(window, cap),
     {
         RecvCredit { limit: window, consumed: 0, window, cap, next: None }
     }
@@ -264,11 +270,17 @@ impl SendCredit {
     {
     }
 
+    /// What `new` returns, as a value.
+    pub closed spec fn fresh(max: u64) -> SendCredit {
+        SendCredit { max, used: 0 }
+    }
+
     pub fn new(max: u64) -> (r: SendCredit)
         ensures
             r.wf(),
             r.max_spec() == max,
             r.used_spec() == 0,
+            r == Self::fresh(max),
     {
         SendCredit { max, used: 0 }
     }

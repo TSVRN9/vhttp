@@ -1240,6 +1240,11 @@ impl Ring {
         }
     }
 
+    /// What `new(w)` returns, as a value.
+    pub closed spec fn fresh(w: u64) -> Ring {
+        Ring { base: 0, first: 0, np: (((w + (PAGE - 1)) / PAGE as int) as usize + 1) as usize, w, slots: None }
+    }
+
     /// An empty ring for window `w`: no slot vector yet.
     pub fn new(w: u64) -> (r: Ring)
         requires
@@ -1251,6 +1256,7 @@ impl Ring {
             r.window() == w,
             r.pages() == 0,
             r.slots_none(),
+            r == Self::fresh(w),
     {
         let r = Ring { base: 0, first: 0, np: ((w + (PAGE - 1)) / PAGE) as usize + 1, w, slots: None };
         proof {
