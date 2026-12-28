@@ -352,7 +352,6 @@ proof fn lemma_idle_unit(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, unit
 /// What none of the acts past `a` hears, at its place among them all.
 proof fn lemma_skip_unheard(a: Seq<Act>, b: Seq<Act>)
     requires
-        a.len() <= b.len(),
         forall|v: int| 0 <= v < b.skip(a.len() as int).len() ==> !is_rx(#[trigger] b.skip(a.len() as int)[v]),
     ensures
         forall|v: int| a.len() <= v < b.len() ==> !is_rx(#[trigger] b[v]),
@@ -360,6 +359,32 @@ proof fn lemma_skip_unheard(a: Seq<Act>, b: Seq<Act>)
     assert forall|v: int| a.len() <= v < b.len() implies !is_rx(#[trigger] b[v]) by {
         assert(b.skip(a.len() as int)[v - a.len()] == b[v]);
     }
+}
+
+/// Of the worlds alone: a timer adds no act that hears.
+#[verifier::spinoff_prover]
+proof fn lemma_timer_unheard(old: SpecServer, u: Unit, new: SpecServer, w: World, w2: World, c: ConnId)
+    requires
+        u is Timer,
+        world_ok(old, w),
+        unit_ok(old, u, new),
+        acts_as(w2, acts_next(old, u, new, w)),
+        w.who.contains_key(c) && w2.who.contains_key(c),
+        w2.who[c] == w.who[c],
+        old.slots.contains_key(c) && new.slots.contains_key(c),
+    ensures
+        ({
+            let j = w.who[c];
+            let (a, b) = (w.ls[j].acts, w2.ls[j].acts);
+            forall|v: int| a.len() <= v < b.len() ==> !is_rx(#[trigger] b[v])
+        }),
+{
+    assert(!crate::home_unit::hears(old, u, new, c)) by {
+        reveal(crate::home_unit::hears);
+    }
+    crate::home_unit::lemma_more_quiet(old, u, new, w, w2, c);
+    let j = w.who[c];
+    lemma_skip_unheard(w.ls[j].acts, w2.ls[j].acts);
 }
 
 /// The timer's unit.
@@ -381,14 +406,13 @@ proof fn lemma_timer_idle(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, uni
     let (w, w2) = (led_of(run, units, i).0, led_of(run, units, i + 1).0);
     lemma_led_heard(h, cfg, run, units, i);
     lemma_led_step(h, cfg, run, units, i);
-    assert(!crate::home_unit::hears(old, u, new, c)) by {
-        reveal(crate::home_unit::hears);
-    }
     assert(acts_as(w2, acts_next(old, u, new, w))) by {
         reveal(led_next);
     }
-    crate::home_unit::lemma_more_quiet(old, u, new, w, w2, c);
-    lemma_skip_unheard(w.ls[j].acts, w2.ls[j].acts);
+    lemma_timer_unheard(old, u, new, w, w2, c);
+    let (a, b) = (w.ls[w.who[c]].acts, w2.ls[w.who[c]].acts);
+    assert forall|v: int| a.len() <= v < b.len() implies !is_rx(#[trigger] b[v]) by {}
+    assert(w.who[c] == j);
 }
 
 /// A unit after its end.
