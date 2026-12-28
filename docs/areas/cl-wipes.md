@@ -50,3 +50,14 @@ private fns (`accept_keyed`, `zero_slot`, `prod_step`, `key_rsa_judge`, `lemma_c
 
 Not run on the last tree: shell whole, and ct-check since the signer's steps were re-pinned (its one failure before that was the pin).
 `quic::conn::Connection::rewrite_stale`, which this branch does not touch, takes 7.53M on seed 4.
+
+## Stopped at 05:45 UTC 2026-12-28 (usage limit): not handed over as Ready
+
+Done, pushed: cl-zeroise3's branch merged (one `accept_keyed`); sc-wipe-rsa-ints open again; the signer's step pin (380290606) and the
+crypto step budget (398465013) set from the first ct-check on the merged tree; TRUSTED.md's signing CPU line (cl-zeroise3's numbers,
+4096 bits and the whole handshake not measured again). `quick.sh crypto/rsa quictls/qsg::accept` ok.
+
+Left, not run on the merged tree: a whole ct-check after the re-pin (stopped part way), the cheap gates, `cargo test`, the rlimit seeds.
+
+Next: run those four; if green, hand over the tip. The master-theorem work is in `docs/areas/wip-master.md`.
+

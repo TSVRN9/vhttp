@@ -1,0 +1,14 @@
+diff --git a/crates/shell/src/resting.rs b/crates/shell/src/resting.rs
+index 02e49474d..3f4ca007f 100644
+--- a/crates/shell/src/resting.rs
++++ b/crates/shell/src/resting.rs
+@@ -463,6 +463,9 @@ proof fn lemma_same_out(l: Life, m: Life)
+     ensures
+         m.out == l.out,
+ {
++    let n = Life { acts: m.acts, ..l };
++    assert(m == n);
++    assert(n.out == l.out);
+ }
+ 
+ /// ... as they went on: no GOAWAY they wrote later turns away what was accepted.
