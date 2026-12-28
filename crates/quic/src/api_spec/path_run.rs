@@ -20,6 +20,7 @@ verus! {
 pub struct PathVal {
     pub state: PathState,
     pub challenge: Option<([u8; 8], u64, bool)>,
+    pub wait: u64,
     pub owed: bool,
     pub mtu_ok: bool,
     pub mtu_failed: bool,
@@ -33,6 +34,7 @@ pub open spec fn val_of(p: SpecPath) -> PathVal {
     PathVal {
         state: p.state,
         challenge: p.challenge,
+        wait: p.wait,
         owed: p.owed,
         mtu_ok: p.mtu_ok,
         mtu_failed: p.mtu_failed,
@@ -48,6 +50,7 @@ pub open spec fn val0() -> PathVal {
     PathVal {
         state: PathState::Unvalidated,
         challenge: None,
+        wait: 0,
         owed: false,
         mtu_ok: false,
         mtu_failed: false,
@@ -61,8 +64,8 @@ pub open spec fn val0() -> PathVal {
 /// When the challenge sent is given up.
 //= https://www.rfc-editor.org/rfc/rfc9000#section-8.2.4
 //# Endpoints SHOULD abandon path validation based on a timer.
-pub open spec fn val_expiry(v: PathVal, pto_us: u64) -> u64 {
-    spec_sat_add((v.challenge->0).1, spec_sat3(pto_us))
+pub open spec fn val_expiry(v: PathVal) -> u64 {
+    spec_sat_add((v.challenge->0).1, spec_sat3(v.wait))
 }
 
 /// Event `e` may happen to a path at `v`.
@@ -76,7 +79,7 @@ pub open spec fn val_may(v: PathVal, e: AmpEv) -> bool {
         //# Path validation succeeds when a PATH_RESPONSE frame is received that
         //# contains the data that was sent in a previous PATH_CHALLENGE frame.
         AmpEv::Answered(x) => (!v.owed && (v.challenge matches Some(c) && c.0 == x)) || past_has(v.past, x),
-        AmpEv::Expired { now, pto_us } => !v.owed && v.challenge is Some && now >= val_expiry(v, pto_us),
+        AmpEv::Expired { now, pto_us } => !v.owed && v.challenge is Some && pto_us == v.wait && now >= val_expiry(v),
         _ => true,
     }
 }
@@ -103,7 +106,7 @@ pub open spec fn val_step(v: PathVal, e: AmpEv) -> PathVal {
             state: if v.state is Unvalidated { PathState::Validating } else { v.state },
             ..v
         },
-        AmpEv::Asked { data, padded, now } => PathVal { challenge: Some((data, now, padded)), owed: false, ..v },
+        AmpEv::Asked { data, padded, now, pto_us } => PathVal { challenge: Some((data, now, padded)), wait: pto_us, owed: false, ..v },
         // (`path::answered_path`)
         AmpEv::Answered(x) => {
             let cur = !v.owed && (v.challenge matches Some(c) && c.0 == x);

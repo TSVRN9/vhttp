@@ -3621,7 +3621,7 @@ impl Connection {
         ensures
             final(self).asked(before),
             // §8.2.3: the challenge out to the path left is not replaced while its time runs, so its answer is still taken.
-            old(self).paths.path(before).challenge is Some && !crate::path::expired(old(self).paths.path(before), now, old(self).pto_spec())
+            old(self).paths.path(before).challenge is Some && !crate::path::expired(old(self).paths.path(before), now)
                 ==> final(self).paths.path(before) == old(self).paths.path(before),
             crate::api_spec::conn_paths::paths_stand(final(self).paths, old(self).paths),
             Connection::n9_from(*old(self), *final(self), rand@),
@@ -3666,7 +3666,7 @@ impl Connection {
             assert(s1.paths.path(before) == s0.paths.path(before));
             assert(pto == s0.pto_spec());
         }
-        let waits = self.paths.challenge_waits(before, self.now, pto);
+        let waits = self.paths.challenge_waits(before, self.now);
         self.ask_if(!waits, before, now, rand);
         proof {
             assert(self.paths.wf()) by { reveal(parts::wf_parts); }
@@ -3791,7 +3791,7 @@ impl Connection {
     /// RFC 9000 §9.3, §9.3.3 after a move from `before`: a challenge to it is owed or out, and the active path's validation
     /// is underway or done.
     pub(super) open(super) spec fn asked(&self, before: PathId) -> bool {
-        crate::api_spec::conn_paths::paths_asked(self.paths, before, self.now, self.pto_spec())
+        crate::api_spec::conn_paths::paths_asked(self.paths, before, self.now)
     }
 
     /// A datagram's step from `o` that moved the connection, left open, left both paths asked.

@@ -477,6 +477,39 @@ impl Connection {
         pto_max(self.rs_view()->0, crate::api_spec::evict::slots(self.paths.ids()), self.peer_mad_spec())
     }
 
+    /// The PTO a challenge on path `q` is waited by, as it goes out (RFC 9000 §8.2.4: three times the larger of the current PTO
+    /// and the new path's): the larger of `q`'s and the active path's by the round trips then, without backoff.
+    pub(super) open(super) spec fn chal_pto_spec(&self, q: PathId) -> u64 {
+        let v = self.rs_view()->0;
+        let a = crate::api::recovery::rtt_base(v.rtt[path_slot(q)], self.peer_mad_spec(), PacketKind::OneRtt);
+        let b = crate::api::recovery::rtt_base(v.rtt[path_slot(self.paths.active_spec())], self.peer_mad_spec(), PacketKind::OneRtt);
+        if a < b { b } else { a }
+    }
+
+    pub(super) fn chal_pto(&self, q: PathId) -> (r: u64)
+        requires
+            self.wf(),
+            self.paths.has(q),
+        ensures
+            r == self.chal_pto_spec(q),
+    {
+        proof {
+            reveal(parts::wf_parts);
+            reveal(parts::wf_pn);
+            self.paths.lemma_wf();
+            self.rs.lemma_wf();
+            crate::api_spec::evict::lemma_slots(self.paths.ids());
+            assert(self.paths.ids().contains(q));
+            assert(self.paths.ids().contains(self.paths.active_spec()));
+            assert(slots(self.paths.ids()).contains(path_slot(q)));
+            assert(slots(self.paths.ids()).contains(path_slot(self.paths.active_spec())));
+        }
+        let mad = self.peer_mad();
+        let a = self.rs.rec().base_core(slot_of(q), mad);
+        let b = self.rs.rec().base_core(slot_of(self.paths.active()), mad);
+        if a < b { b } else { a }
+    }
+
     /// The current 1-RTT probe timeout. On `rs`, a loop over the paths (at most `MAX_PATHS`).
     pub(super) fn pto(&self) -> (r: u64)
         requires

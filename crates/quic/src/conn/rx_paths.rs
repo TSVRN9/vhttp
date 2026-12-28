@@ -44,7 +44,7 @@ pub open spec fn answered_in(p: SpecPath, fs: Seq<SpecFrame>) -> bool {
 
 /// `r`'s sent challenge, if any, is `p`'s: one drawn since is owed. And `r` answers for no data that `p` did not.
 pub open spec fn chal_same(p: SpecPath, r: SpecPath) -> bool {
-    &&& r.challenge is Some && !r.owed ==> p.challenge == r.challenge && !p.owed
+    &&& r.challenge is Some && !r.owed ==> p.challenge == r.challenge && p.wait == r.wait && !p.owed
     &&& forall|d: [u8; 8]| #[trigger] crate::path::takes(r, d) ==> crate::path::takes(p, d)
 }
 
