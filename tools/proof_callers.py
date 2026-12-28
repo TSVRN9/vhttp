@@ -39,6 +39,9 @@ noticed; a citation counts whatever its sentence says. The gate is an unproved s
 puts each unused lemma in front of review.
 --print lists the uncalled keys (not exempt), --unshipped each proof fn of the last kind under the exec fns that hold it,
 the largest group first; both exit 0.
+
+An exec witness (`sat_*`, `sanity_*`) listed in tools/proof-witnesses.txt is a root too: it builds by exec
+constructors the values its proofs' requires speak of, which no ghost code can. It must be the only way to some proof.
 """
 import glob
 import os
