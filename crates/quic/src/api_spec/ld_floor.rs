@@ -222,6 +222,24 @@ proof fn lemma_stamped_step(r: LdRun, i: int, k: PacketKind)
     }
 }
 
+/// Steps that acknowledge nothing keep `acked_at` past what was.
+proof fn lemma_stamped_range(r: LdRun, i: int, j: int, k: PacketKind)
+    requires
+        ld_ok(r),
+        0 <= i <= j <= r.steps.len(),
+        stamped(r, i, k),
+        forall|n: int| i <= n < j ==> !((#[trigger] r.steps[n]).act is Acked),
+    ensures
+        stamped(r, j, k),
+    decreases j - i,
+{
+    if i < j {
+        lemma_stamped_range(r, i, j - 1, k);
+        assert(!(r.steps[j - 1].act is Acked));
+        lemma_stamped_step(r, j - 1, k);
+    }
+}
+
 proof fn lemma_floored_step(r: LdRun, i: int, kc: Option<PacketKind>)
     requires
         ld_ok(r),
@@ -384,6 +402,7 @@ pub proof fn lemma_floors_cut(o: LdRun, r: LdRun, v: int)
         forall|n: int| o.steps.len() <= n < v ==> !((#[trigger] r.steps[n]).act is Named) && !(r.steps[n].act is Acked),
     ensures
         floored(r, v),
+        forall|k: PacketKind| #[trigger] stamped(r, v, k),
         r.at(o.steps.len() as int) == o.now_state(),
         forall|k: PacketKind| (#[trigger] r.at(v).la[sp(k)]) == o.now_state().la[sp(k)],
 {
@@ -391,6 +410,10 @@ pub proof fn lemma_floors_cut(o: LdRun, r: LdRun, v: int)
     lemma_floors_in(o, r);
     lemma_same_at(o, r, i);
     lemma_floored_range(r, i, v, None);
+    assert forall|k: PacketKind| #[trigger] stamped(r, v, k) by {
+        assert(stamped(r, i, k));
+        lemma_stamped_range(r, i, v, k);
+    }
 }
 
 proof fn lemma_same_at(o: LdRun, n: LdRun, i: int)

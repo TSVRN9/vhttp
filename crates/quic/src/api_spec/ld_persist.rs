@@ -148,6 +148,7 @@ pub proof fn theorem_persistent(r: LdRun, v: int, q: PathId, w: SpecRecovery) ->
         0 <= v < r.steps.len(),
         declares(r.at(v), r.steps[v].act, w, q),
         floored(r, v),
+        forall|j: PacketKind| #[trigger] stamped(r, v, j),
         ordered(r.at(v)),
     ensures
         persists(r, v, q, w.rtt[q], est_dur(r.at(o.0).v.rtt, q, r.steps[v].act->Pump_mad), o.0, o.1, o.2, o.3),
@@ -192,15 +193,29 @@ pub proof fn theorem_persistent(r: LdRun, v: int, q: PathId, w: SpecRecovery) ->
         reveal(floored);
         assert(big(s.v.backlog[0]));
     }
-    assert(!later(s, b.space)) by {
-        if later(s, b.space) {
-            let j = choose|j: PacketKind| sp(j) > b.space && (#[trigger] s.la[sp(j)]) is Some;
-            assert(given_up(s, k));
+    // a space in use has no later one's ACK frame; a discarded space's batch is judged only while its floor holds
+    let live = b.gen == s.v.space_gen[b.space as int];
+    if live {
+        assert(!later(s, b.space)) by {
+            if later(s, b.space) {
+                let j = choose|j: PacketKind| sp(j) > b.space && (#[trigger] s.la[sp(j)]) is Some;
+                assert(given_up(s, k));
+            }
         }
     }
     assert forall|j: PacketKind, g: int, x: int| 0 <= g < v && #[trigger] acks_at(r, g, j, x) && j != k implies r.at(g).fl[sp(j)][x].time < fl[y].time by {
-        reveal(floor_ok);
         assert(sp(j) != b.space);
+        assert(b.records[y].time > b.floor);
+        if live {
+            reveal(floor_ok);
+        } else {
+            assert(pc_floor(s.v, k) <= b.floor);
+            assert(stamped(r, v, j));
+            reveal(stamped);
+            assert(r.at(g).fl[sp(j)][x].time <= s.v.acked_at[sp(j)]);
+            match k { PacketKind::Initial => {}, PacketKind::Handshake => {}, PacketKind::OneRtt => {} }
+            match j { PacketKind::Initial => {}, PacketKind::Handshake => {}, PacketKind::OneRtt => {} }
+        }
     }
     (u, k, y, z)
 }

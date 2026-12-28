@@ -215,6 +215,7 @@ pub proof fn lemma_ripe(o: LdRun, r: LdRun, v: int)
         forall|n: int| o.steps.len() <= n < v ==> !((#[trigger] r.steps[n]).act is Named) && !(r.steps[n].act is Acked),
     ensures
         floored(r, v),
+        forall|k: PacketKind| #[trigger] stamped(r, v, k),
         ordered(r.at(v)),
 {
     let i = o.steps.len() as int;
