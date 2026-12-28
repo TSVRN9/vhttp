@@ -241,7 +241,7 @@ pub proof fn lemma_echoes_still(a: SpecConn, b: SpecConn, r: Option<SpecOutDatag
     requires
         forall|q: PathId| #[trigger] a.paths.paths.has(q) ==> b.paths.paths.has(q),
         forall|q: PathId| #[trigger] b.paths.paths.has(q) ==> a.paths.paths.has(q) && b.paths.paths.path(q).responses == a.paths.paths.path(q).responses
-            && b.paths.paths.path(q).challenge == a.paths.paths.path(q).challenge && b.paths.paths.path(q).wait == a.paths.paths.path(q).wait && b.paths.paths.path(q).owed == a.paths.paths.path(q).owed,
+            && b.paths.paths.path(q).challenge == a.paths.paths.path(q).challenge && b.paths.paths.path(q).owed == a.paths.paths.path(q).owed,
         r matches Some(d) ==> path_frames(d).len() == 0,
     ensures
         echoes_out(a, b, r),

@@ -181,7 +181,7 @@ pub proof fn lemma_let_before(o: SpecConn, n: SpecConn, e: crate::api::ld_timer:
         let (x, y) = (crate::api_spec::path_heard::tr(o.paths.paths, q), crate::api_spec::path_heard::tr(n.paths.paths, q));
         assert(crate::api_spec::path_heard::tr_grew(x, y));
         assert forall|i: int| x.len() <= i < y.len() implies (#[trigger] y[i]) is Expired by {
-            let w = crate::api_spec::path_heard::PathWhy::Timer;
+            let w = crate::api_spec::path_heard::PathWhy::Timer(o.v_pto_spec());
             assert(crate::api_spec::path_heard::why_ok(w, crate::api_spec::path_heard::tr(n.paths.paths, q)[i], n.now, Seq::empty()));
         }
         crate::api_spec::path_run::lemma_may_before(x, y);

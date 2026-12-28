@@ -858,7 +858,7 @@ impl SpecConn {
         &&& later(self.v_hs_term(), now)
         &&& self.v_acks_later(now)
         &&& forall|q: PathId|
-            #[trigger] self.paths.paths.has(q) && timed(self.paths.paths.path(q)) ==> now < expiry(self.paths.paths.path(q))
+            #[trigger] self.paths.paths.has(q) && timed(self.paths.paths.path(q)) ==> now < expiry(self.paths.paths.path(q), self.v_pto_spec())
     }
 
     pub closed spec fn v_open_weight(&self) -> nat {
@@ -1332,7 +1332,7 @@ impl SpecConn {
     pub closed spec fn v_timed_out(&self, o: SpecConn, now: u64) -> bool {
         // P15 (§9.3.2, §14.2), in every phase: the active path's challenge expired, so the active path
         // is usable.
-        &&& expired(o.paths.paths.path(o.paths.paths.active_spec()), now) ==> usable(
+        &&& expired(o.paths.paths.path(o.paths.paths.active_spec()), now, o.v_pto_spec()) ==> usable(
             self.paths.paths.path(self.paths.paths.active_spec()),
         ) || self.lc.lc.phase_spec() is Closed
         // §10.1.
@@ -1344,7 +1344,7 @@ impl SpecConn {
         &&& (o.lc.lc.phase_spec() is Closing || o.lc.lc.phase_spec() is Draining) && o.lc.lc.deadline_spec() is Some
             && now >= o.lc.lc.deadline_spec()->0 ==> self.lc.lc.phase_spec() is Closed
         // §9.3.2: the active path moves only when its validation failed, to the last validated path (`fallback_home`).
-        &&& self.paths.paths.active_spec() != o.paths.paths.active_spec() ==> expired(o.paths.paths.path(o.paths.paths.active_spec()), self.now)
+        &&& self.paths.paths.active_spec() != o.paths.paths.active_spec() ==> expired(o.paths.paths.path(o.paths.paths.active_spec()), self.now, o.v_pto_spec())
             && crate::api_spec::p10a::fallback_home(self.paths.paths, o.paths.paths, o.cids.peer_cids.entries()) == Some(self.paths.paths.active_spec())
         // §9.3.2, §10.1, §10.2: it closes only at a deadline, or when that validation failed and nothing is left to
         // revert to; and silently, with no CONNECTION_CLOSE.
@@ -1352,7 +1352,7 @@ impl SpecConn {
         &&& self.lc.lc.phase_spec() is Draining ==> o.lc.lc.phase_spec() is Draining
         &&& self.lc.lc.phase_spec() is Open ==> self.v_closes() == o.v_closes()
         &&& self.lc.lc.phase_spec() is Closed && !(o.lc.lc.phase_spec() is Closed) ==> o.v_deadline_passed(self.now) || (
-            expired(o.paths.paths.path(o.paths.paths.active_spec()), self.now)
+            expired(o.paths.paths.path(o.paths.paths.active_spec()), self.now, o.v_pto_spec())
             && crate::api_spec::p10a::no_fallback(self.paths.paths, self.cids.peer_cids, self.hs.hs_path)
             && crate::api_spec::p10a::none_before(self.paths.paths, o.paths.paths, o.cids.peer_cids.entries()))
     }
@@ -1369,7 +1369,7 @@ impl SpecConn {
                 &&& forall|q: PathId|
                     #[trigger] self.paths.paths.has(q) && timed(self.paths.paths.path(q)) ==> covers(
                         r,
-                        Some(expiry(self.paths.paths.path(q))),
+                        Some(expiry(self.paths.paths.path(q), self.v_pto_spec())),
                     )
             },
             Phase::Closing | Phase::Draining => {
@@ -1377,7 +1377,7 @@ impl SpecConn {
                 &&& forall|q: PathId|
                     #[trigger] self.paths.paths.has(q) && timed(self.paths.paths.path(q)) ==> covers(
                         r,
-                        Some(expiry(self.paths.paths.path(q))),
+                        Some(expiry(self.paths.paths.path(q), self.v_pto_spec())),
                     )
             },
             Phase::Closed => r is None,
@@ -1393,13 +1393,17 @@ impl SpecConn {
                 &&& forall|k: PacketKind| later(#[trigger] self.v_rs_term(k), now)
                 &&& forall|q: PathId|
                     #[trigger] self.paths.paths.has(q) && timed(self.paths.paths.path(q)) ==> now < expiry(
-                        self.paths.paths.path(q))
+                        self.paths.paths.path(q),
+                        self.v_pto_spec(),
+                    )
             },
             Phase::Closing | Phase::Draining => {
                 &&& later(self.lc.lc.deadline_spec(), now)
                 &&& forall|q: PathId|
                     #[trigger] self.paths.paths.has(q) && timed(self.paths.paths.path(q)) ==> now < expiry(
-                        self.paths.paths.path(q))
+                        self.paths.paths.path(q),
+                        self.v_pto_spec(),
+                    )
             },
             Phase::Closed => true,
         }

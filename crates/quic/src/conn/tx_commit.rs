@@ -210,7 +210,7 @@ impl Connection {
         assert forall|t: u64| #[trigger] self.tx_timers(s0, t) by {
             assert forall|r: PathId|
                 #[trigger] self.paths.has(r) && timed(self.paths.path(r)) implies s0.paths.has(r) && (self.paths.path(r).challenge
-                    == s0.paths.path(r).challenge && self.paths.path(r).wait == s0.paths.path(r).wait && timed(s0.paths.path(r)) || t <= self.paths.path(r).challenge.unwrap().1) by {
+                    == s0.paths.path(r).challenge && timed(s0.paths.path(r)) || t <= self.paths.path(r).challenge.unwrap().1) by {
                 assert(s0.paths.path(r).owed == self.paths.path(r).owed);
             }
         }
@@ -362,7 +362,7 @@ impl Connection {
         &&& self.paths.path(q).chals == o.paths.path(q).chals
         &&& self.paths.path(q).responses == o.paths.path(q).responses
         &&& self.paths.path(q).responses_taken == o.paths.path(q).responses_taken
-        &&& self.paths.path(q).challenge == o.paths.path(q).challenge && self.paths.path(q).wait == o.paths.path(q).wait
+        &&& self.paths.path(q).challenge == o.paths.path(q).challenge
     }
 
     /// Only the path's budget and the log differ.

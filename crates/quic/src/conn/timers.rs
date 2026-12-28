@@ -316,7 +316,7 @@ impl Connection {
         &&& later(self.hs_term(), now)
         &&& self.acks_later(now)
         &&& forall|q: PathId|
-            #[trigger] self.paths.has(q) && timed(self.paths.path(q)) ==> now < expiry(self.paths.path(q))
+            #[trigger] self.paths.has(q) && timed(self.paths.path(q)) ==> now < expiry(self.paths.path(q), self.pto_spec())
     }
 
     /// The other half: of the recovery, an Open connection's `r` reads the one loss detection timer only. `r` is later than
@@ -390,7 +390,7 @@ impl Connection {
                 &&& forall|q: PathId|
                     #[trigger] self.paths.has(q) && timed(self.paths.path(q)) ==> covers(
                         r,
-                        Some(expiry(self.paths.path(q))),
+                        Some(expiry(self.paths.path(q), self.pto_spec())),
                     )
             },
             Phase::Closing | Phase::Draining => {
@@ -398,7 +398,7 @@ impl Connection {
                 &&& forall|q: PathId|
                     #[trigger] self.paths.has(q) && timed(self.paths.path(q)) ==> covers(
                         r,
-                        Some(expiry(self.paths.path(q))),
+                        Some(expiry(self.paths.path(q), self.pto_spec())),
                     )
             },
             Phase::Closed => r is None,
@@ -412,7 +412,7 @@ impl Connection {
         &&& self.rs_view() == o.rs_view()
         &&& self.peer_tp == o.peer_tp
         &&& forall|q: PathId|
-            (#[trigger] self.paths.path(q)).challenge == o.paths.path(q).challenge && self.paths.path(q).wait == o.paths.path(q).wait && self.paths.path(q).owed
+            (#[trigger] self.paths.path(q)).challenge == o.paths.path(q).challenge && self.paths.path(q).owed
                 == o.paths.path(q).owed
     }
 
@@ -487,7 +487,7 @@ impl Connection {
             &&& Connection::burst_kept(o, *self)
             &&& forall|q: PathId|
                 #[trigger] self.paths.has(q) && timed(self.paths.path(q)) ==> o.paths.has(q) && (self.paths.path(q).challenge
-                    == o.paths.path(q).challenge && self.paths.path(q).wait == o.paths.path(q).wait && timed(o.paths.path(q)) || t <= self.paths.path(q).challenge.unwrap().1)
+                    == o.paths.path(q).challenge && timed(o.paths.path(q)) || t <= self.paths.path(q).challenge.unwrap().1)
         }
     }
 
@@ -502,9 +502,9 @@ impl Connection {
         if !(self.lc.phase_spec() is Closed) {
             assert forall|q: PathId|
                 #[trigger] self.paths.has(q) && timed(self.paths.path(q)) implies o.paths.has(q) && (self.paths.path(q).challenge
-                    == o.paths.path(q).challenge && self.paths.path(q).wait == o.paths.path(q).wait && timed(o.paths.path(q)) || t <= self.paths.path(q).challenge.unwrap().1) by {
+                    == o.paths.path(q).challenge && timed(o.paths.path(q)) || t <= self.paths.path(q).challenge.unwrap().1) by {
                 assert(m.paths.has(q));
-                if self.paths.path(q).challenge == m.paths.path(q).challenge && self.paths.path(q).wait == m.paths.path(q).wait && timed(m.paths.path(q)) {
+                if self.paths.path(q).challenge == m.paths.path(q).challenge && timed(m.paths.path(q)) {
                     assert(m.paths.has(q) && timed(m.paths.path(q)));
                 }
             }
@@ -689,11 +689,11 @@ impl Connection {
             assert forall|k: PacketKind| later(#[trigger] self.rs_term(k), now) by {
                 assert(later(o.rs_term(k), now));
             }
-            assert forall|q: PathId| #[trigger] self.paths.has(q) && timed(self.paths.path(q)) implies now < expiry(self.paths.path(q)) by {
+            assert forall|q: PathId| #[trigger] self.paths.has(q) && timed(self.paths.path(q)) implies now < expiry(self.paths.path(q), self.pto_spec()) by {
                 assert(o.paths.has(q));
-                if self.paths.path(q).challenge == o.paths.path(q).challenge && self.paths.path(q).wait == o.paths.path(q).wait && timed(o.paths.path(q)) {
+                if self.paths.path(q).challenge == o.paths.path(q).challenge && timed(o.paths.path(q)) {
                     assert(o.paths.has(q) && timed(o.paths.path(q)));
-                    assert(now < expiry(o.paths.path(q)));
+                    assert(now < expiry(o.paths.path(q), o.pto_spec()));
                 }
             }
         }
@@ -708,13 +708,17 @@ impl Connection {
                 &&& forall|k: PacketKind| later(#[trigger] self.rs_term(k), now)
                 &&& forall|q: PathId|
                     #[trigger] self.paths.has(q) && timed(self.paths.path(q)) ==> now < expiry(
-                        self.paths.path(q))
+                        self.paths.path(q),
+                        self.pto_spec(),
+                    )
             },
             Phase::Closing | Phase::Draining => {
                 &&& later(self.lc.deadline_spec(), now)
                 &&& forall|q: PathId|
                     #[trigger] self.paths.has(q) && timed(self.paths.path(q)) ==> now < expiry(
-                        self.paths.path(q))
+                        self.paths.path(q),
+                        self.pto_spec(),
+                    )
             },
             Phase::Closed => true,
         }
@@ -833,7 +837,7 @@ impl Connection {
     pub(super) proof fn lemma_proved_step(o: Connection, c: Connection)
         requires
             o.wf() && c.wf(),
-            crate::api_spec::path_heard::paths_step(o.paths, c.paths, crate::api_spec::path_heard::PathWhy::Timer, c.now, Seq::empty()),
+            crate::api_spec::path_heard::paths_step(o.paths, c.paths, crate::api_spec::path_heard::PathWhy::Timer(o.pto_spec()), c.now, Seq::empty()),
             c.paths.ids() == o.paths.ids(),
             c.hs_path == o.hs_path,
         ensures
@@ -954,7 +958,7 @@ impl Connection {
             s2.lc.phase_spec() is Open ==> later(s2.idle_term(), t) && later(s2.hs_term(), t),
             s5.lc == s2.lc || s5.lc.phase_spec() is Closed,
             pto0 == s2.pto_spec(),
-            forall|q: PathId| #[trigger] s5.paths.has(q) && timed(s5.paths.path(q)) ==> t < expiry(s5.paths.path(q)),
+            forall|q: PathId| #[trigger] s5.paths.has(q) && timed(s5.paths.path(q)) ==> t < expiry(s5.paths.path(q), pto0),
         ensures
             self.timers_later(t),
     {
@@ -975,9 +979,9 @@ impl Connection {
                 }
             }
         }
-        assert forall|q: PathId| #[trigger] self.paths.has(q) && timed(self.paths.path(q)) implies t < expiry(self.paths.path(q)) by {
+        assert forall|q: PathId| #[trigger] self.paths.has(q) && timed(self.paths.path(q)) implies t < expiry(self.paths.path(q), self.pto_spec()) by {
             assert(s5.paths.has(q));
-            assert(t < expiry(self.paths.path(q)));
+            assert(t < expiry(self.paths.path(q), pto0));
         }
     }
 
@@ -992,12 +996,12 @@ impl Connection {
             assert forall|k: PacketKind| later(#[trigger] self.rs_term(k), now) by {
                 assert(later(self.rs_term(k), t));
             }
-            assert forall|q: PathId| #[trigger] self.paths.has(q) && timed(self.paths.path(q)) implies now < expiry(self.paths.path(q)) by {
-                assert(t < expiry(self.paths.path(q)));
+            assert forall|q: PathId| #[trigger] self.paths.has(q) && timed(self.paths.path(q)) implies now < expiry(self.paths.path(q), self.pto_spec()) by {
+                assert(t < expiry(self.paths.path(q), self.pto_spec()));
             }
         } else if !(self.lc.phase_spec() is Closed) {
-            assert forall|q: PathId| #[trigger] self.paths.has(q) && timed(self.paths.path(q)) implies now < expiry(self.paths.path(q)) by {
-                assert(t < expiry(self.paths.path(q)));
+            assert forall|q: PathId| #[trigger] self.paths.has(q) && timed(self.paths.path(q)) implies now < expiry(self.paths.path(q), self.pto_spec()) by {
+                assert(t < expiry(self.paths.path(q), self.pto_spec()));
             }
         }
     }
@@ -1016,7 +1020,7 @@ impl Connection {
     pub open(super) spec fn timed_out(&self, o: Connection, now: u64) -> bool {
         // P15 (§9.3.2, §14.2), in every phase: the active path's challenge expired, so the active path
         // is usable.
-        &&& expired(o.paths.path(o.paths.active_spec()), now) ==> usable(
+        &&& expired(o.paths.path(o.paths.active_spec()), now, o.pto_spec()) ==> usable(
             self.paths.path(self.paths.active_spec()),
         ) || self.lc.phase_spec() is Closed
         // §10.1.
@@ -1028,7 +1032,7 @@ impl Connection {
         &&& (o.lc.phase_spec() is Closing || o.lc.phase_spec() is Draining) && o.lc.deadline_spec() is Some
             && now >= o.lc.deadline_spec()->0 ==> self.lc.phase_spec() is Closed
         // §9.3.2: the active path moves only when its validation failed, to the last validated path (`fallback_home`).
-        &&& self.paths.active_spec() != o.paths.active_spec() ==> expired(o.paths.path(o.paths.active_spec()), self.now)
+        &&& self.paths.active_spec() != o.paths.active_spec() ==> expired(o.paths.path(o.paths.active_spec()), self.now, o.pto_spec())
             && crate::api_spec::p10a::fallback_home(self.paths, o.paths, o.peer_cids.entries()) == Some(self.paths.active_spec())
         // §9.3.2, §10.1, §10.2: it closes only at a deadline, or when that validation failed and nothing is left to
         // revert to; and silently, with no CONNECTION_CLOSE.
@@ -1036,7 +1040,7 @@ impl Connection {
         &&& self.lc.phase_spec() is Draining ==> o.lc.phase_spec() is Draining
         &&& self.lc.phase_spec() is Open ==> self.closes() == o.closes()
         &&& self.lc.phase_spec() is Closed && !(o.lc.phase_spec() is Closed) ==> o.deadline_passed(self.now) || (
-            expired(o.paths.path(o.paths.active_spec()), self.now)
+            expired(o.paths.path(o.paths.active_spec()), self.now, o.pto_spec())
             && crate::api_spec::p10a::no_fallback(self.paths, self.peer_cids, self.hs_path)
             && crate::api_spec::p10a::none_before(self.paths, o.paths, o.peer_cids.entries()))
     }
@@ -1191,7 +1195,7 @@ impl Connection {
         //# [QUIC-RECOVERY] and MUST NOT be more aggressive.
         let ld = self.ld_deadline();
         let r8 = earlier(m3, ld);
-        let pd = self.paths.deadline();
+        let pd = self.paths.deadline(self.pto());
         let m7 = earlier(r8, pd);
         proof {
             lemma_covers_chain(m7, r8, m3);
@@ -1223,10 +1227,10 @@ impl Connection {
             }
             assert forall|q: PathId| #[trigger] self.paths.has(q) && timed(self.paths.path(q)) implies covers(
                 m7,
-                Some(expiry(self.paths.path(q))),
+                Some(expiry(self.paths.path(q), self.pto_spec())),
             ) by {
                 assert(pd is Some);
-                assert(pd->0 <= expiry(self.paths.path(q)));
+                assert(pd->0 <= expiry(self.paths.path(q), self.pto_spec()));
             }
             assert forall|now: u64| #[trigger] self.timers_later(now) && self.acks_later(now) implies later(m7, now) by {
                 assert(later(self.ack_term(PacketKind::Initial), now));
@@ -1237,14 +1241,14 @@ impl Connection {
                 assert(later(self.rs_term(PacketKind::OneRtt), now));
                 assert(later(ld, now));
                 if let Some(d) = pd {
-                    let q = choose|q: PathId| #[trigger] self.paths.has(q) && timed(self.paths.path(q)) && d == expiry(self.paths.path(q));
+                    let q = choose|q: PathId| #[trigger] self.paths.has(q) && timed(self.paths.path(q)) && d == expiry(self.paths.path(q), self.pto_spec());
                     assert(self.paths.has(q) && timed(self.paths.path(q)));
                 }
             }
             assert forall|now: u64|
                 #[trigger] later(self.ld_timer(), now) && later(self.idle_term(), now) && later(self.hs_term(), now)
                     && self.acks_later(now) && (forall|q: PathId|
-                    #[trigger] self.paths.has(q) && timed(self.paths.path(q)) ==> now < expiry(self.paths.path(q)))
+                    #[trigger] self.paths.has(q) && timed(self.paths.path(q)) ==> now < expiry(self.paths.path(q), self.pto_spec()))
                 implies later(m7, now) by {
                 assert(later(self.rs_term(PacketKind::Initial), now));
                 assert(later(self.rs_term(PacketKind::Handshake), now));
@@ -1296,7 +1300,7 @@ impl Connection {
         let idle = due(self.idle_deadline(), t);
         let hs = !self.complete && self.hs_dl <= t;
         let ld = due(self.ld_deadline(), t);
-        let pd = self.paths.deadline();
+        let pd = self.paths.deadline(self.pto());
         proof {
             lemma_ld_terms(self.rs.view(), self.ld_env());
             if !ld {
@@ -1314,7 +1318,7 @@ impl Connection {
                     || !later(self.rs_term(PacketKind::OneRtt), t));
             }
             if let Some(d) = pd {
-                let q = choose|q: PathId| #[trigger] self.paths.has(q) && timed(self.paths.path(q)) && d == expiry(self.paths.path(q));
+                let q = choose|q: PathId| #[trigger] self.paths.has(q) && timed(self.paths.path(q)) && d == expiry(self.paths.path(q), self.pto_spec());
                 assert(self.paths.has(q) && timed(self.paths.path(q)));
             }
         }
@@ -1357,19 +1361,19 @@ impl Connection {
             forall|now: u64| #[trigger] self.timers_later(now) && self.acks_later(now) ==> later(r, now),
     {
         proof { reveal(parts::wf_parts); }
-        let pd = self.paths.deadline();
+        let pd = self.paths.deadline(self.pto());
         let r = earlier(self.lc.deadline(), pd);
         proof {
             assert forall|q: PathId| #[trigger] self.paths.has(q) && timed(self.paths.path(q)) implies covers(
                 r,
-                Some(expiry(self.paths.path(q))),
+                Some(expiry(self.paths.path(q), self.pto_spec())),
             ) by {
                 assert(pd is Some);
-                assert(pd->0 <= expiry(self.paths.path(q)));
+                assert(pd->0 <= expiry(self.paths.path(q), self.pto_spec()));
             }
             assert forall|now: u64| #[trigger] self.timers_later(now) && self.acks_later(now) implies later(r, now) by {
                 if let Some(d) = pd {
-                    let q = choose|q: PathId| #[trigger] self.paths.has(q) && timed(self.paths.path(q)) && d == expiry(self.paths.path(q));
+                    let q = choose|q: PathId| #[trigger] self.paths.has(q) && timed(self.paths.path(q)) && d == expiry(self.paths.path(q), self.pto_spec());
                     assert(self.paths.has(q) && timed(self.paths.path(q)));
                 }
             }
@@ -1388,11 +1392,13 @@ impl Connection {
             final(self).frames_kept(*old(self)),
             *final(self) == (Connection { paths: final(self).paths, ..*old(self) }),
             final(self).paths.active_spec() == old(self).paths.active_spec(),
-            active_failed == expired(old(self).paths.path(old(self).paths.active_spec()), now),
+            active_failed == expired(old(self).paths.path(old(self).paths.active_spec()), now, pto0),
             forall|q: PathId| (#[trigger] final(self).paths.path(q)).dcid == old(self).paths.path(q).dcid,
             forall|q: PathId|
                 #[trigger] final(self).paths.has(q) && timed(final(self).paths.path(q)) ==> now < expiry(
-                    final(self).paths.path(q)),
+                    final(self).paths.path(q),
+                    pto0,
+                ),
             //= https://www.rfc-editor.org/rfc/rfc9000#section-14.2
             //# If a QUIC endpoint determines that the PMTU between any pair of local
             //# and remote IP addresses cannot support the smallest allowed maximum
@@ -1400,10 +1406,10 @@ impl Connection {
             //# packets, except for those in PMTU probes or those containing
             //# CONNECTION_CLOSE frames, on the affected path.
             // We determine it here, when the check for 1200 bytes expires: the path is marked, and `transmit`'s P17 then holds of it.
-            forall|q: PathId| #[trigger] old(self).paths.has(q) && expired(old(self).paths.path(q), now) && mtu_fail(old(self).paths.path(q))
+            forall|q: PathId| #[trigger] old(self).paths.has(q) && expired(old(self).paths.path(q), now, pto0) && mtu_fail(old(self).paths.path(q))
                 ==> final(self).paths.has(q) && final(self).paths.path(q).mtu_failed,
             // RFC 9000 §8.2.4: only an expired validation is abandoned.
-            crate::api_spec::path_heard::paths_step(old(self).paths, final(self).paths, crate::api_spec::path_heard::PathWhy::Timer, now, Seq::empty()),
+            crate::api_spec::path_heard::paths_step(old(self).paths, final(self).paths, crate::api_spec::path_heard::PathWhy::Timer(pto0), now, Seq::empty()),
             Connection::rs_kept(*old(self), *final(self)),
             chals_same(old(self).paths, final(self).paths),
     {
@@ -1411,11 +1417,11 @@ impl Connection {
         let ghost s = *self;
         let a = self.paths.active();
         let mut active_failed = false;
-        proof { crate::api_spec::path_heard::lemma_step_same(s.paths, s.paths, crate::api_spec::path_heard::PathWhy::Timer, now, Seq::empty()); }
+        proof { crate::api_spec::path_heard::lemma_step_same(s.paths, s.paths, crate::api_spec::path_heard::PathWhy::Timer(pto0), now, Seq::empty()); }
         loop
             invariant
                 self.wf(),
-                crate::api_spec::path_heard::paths_step(s.paths, self.paths, crate::api_spec::path_heard::PathWhy::Timer, now, Seq::empty()),
+                crate::api_spec::path_heard::paths_step(s.paths, self.paths, crate::api_spec::path_heard::PathWhy::Timer(pto0), now, Seq::empty()),
                 self.frames_kept(s),
                 *self == (Connection { paths: self.paths, ..s }),
                 chals_same(s.paths, self.paths),
@@ -1423,24 +1429,26 @@ impl Connection {
                 a == s.paths.active_spec(),
                 forall|q: PathId| (#[trigger] self.paths.path(q)).dcid == s.paths.path(q).dcid,
                 !active_failed ==> self.paths.path(a) == s.paths.path(a),
-                active_failed ==> expired(s.paths.path(a), now),
+                active_failed ==> expired(s.paths.path(a), now, pto0),
                 forall|q: PathId| #[trigger] s.paths.has(q) ==> self.paths.has(q) && (self.paths.path(q) == s.paths.path(q) || (mtu_fail(
                     s.paths.path(q),
                 ) ==> self.paths.path(q).mtu_failed)),
             ensures
                 self.wf(),
-                crate::api_spec::path_heard::paths_step(s.paths, self.paths, crate::api_spec::path_heard::PathWhy::Timer, now, Seq::empty()),
+                crate::api_spec::path_heard::paths_step(s.paths, self.paths, crate::api_spec::path_heard::PathWhy::Timer(pto0), now, Seq::empty()),
                 self.frames_kept(s),
                 *self == (Connection { paths: self.paths, ..s }),
                 chals_same(s.paths, self.paths),
                 self.paths.active_spec() == a,
                 forall|q: PathId| (#[trigger] self.paths.path(q)).dcid == s.paths.path(q).dcid,
-                active_failed == expired(s.paths.path(a), now),
-                forall|q: PathId| #[trigger] s.paths.has(q) && expired(s.paths.path(q), now) && mtu_fail(s.paths.path(q))
+                active_failed == expired(s.paths.path(a), now, pto0),
+                forall|q: PathId| #[trigger] s.paths.has(q) && expired(s.paths.path(q), now, pto0) && mtu_fail(s.paths.path(q))
                     ==> self.paths.has(q) && self.paths.path(q).mtu_failed,
                 forall|q: PathId|
                     #[trigger] self.paths.has(q) && timed(self.paths.path(q)) ==> now < expiry(
-                        self.paths.path(q)),
+                        self.paths.path(q),
+                        pto0,
+                    ),
             decreases self.paths.timed_count(),
         {
             proof { reveal(parts::wf_parts); }
@@ -1451,11 +1459,11 @@ impl Connection {
             //= https://www.rfc-editor.org/rfc/rfc9000#section-9.4
             //# This timer SHOULD be set as described in Section 6.2.1 of
             //# [QUIC-RECOVERY] and MUST NOT be more aggressive.
-            match self.paths.on_timeout(now) {
+            match self.paths.on_timeout(now, pto0) {
                 None => {
                     proof {
                         assert(s1.paths.has(a));
-                        assert forall|q: PathId| #[trigger] s.paths.has(q) && expired(s.paths.path(q), now) && mtu_fail(s.paths.path(q))
+                        assert forall|q: PathId| #[trigger] s.paths.has(q) && expired(s.paths.path(q), now, pto0) && mtu_fail(s.paths.path(q))
                             implies self.paths.has(q) && self.paths.path(q).mtu_failed by {
                             assert(s1.paths.has(q));
                         }
@@ -1464,7 +1472,7 @@ impl Connection {
                 },
                 Some(f) => {
                     proof {
-                        let (e, w) = (AmpEv::Expired { now, pto_us: s1.paths.path(f).wait }, crate::api_spec::path_heard::PathWhy::Timer);
+                        let (e, w) = (AmpEv::Expired { now, pto_us: pto0 }, crate::api_spec::path_heard::PathWhy::Timer(pto0));
                         assert(s1.paths.amp_trace(f).push(e).drop_last() =~= s1.paths.amp_trace(f));
                         crate::api_spec::path_heard::lemma_step_one(s1.paths, self.paths, f, e, w, now, Seq::empty());
                         crate::api_spec::path_heard::lemma_step_trans(s.paths, s1.paths, self.paths, w, w, w, now, Seq::empty());
@@ -1882,17 +1890,19 @@ impl Connection {
             Connection::reverted(*old(self), *final(self)),
             // Only the active path's failed validation moves it or closes.
             final(self).paths.active_spec() != old(self).paths.active_spec() || final(self).lc != old(self).lc
-                ==> expired(old(self).paths.path(old(self).paths.active_spec()), t),
-            expired(old(self).paths.path(old(self).paths.active_spec()), t) ==> usable(
+                ==> expired(old(self).paths.path(old(self).paths.active_spec()), t, pto0),
+            expired(old(self).paths.path(old(self).paths.active_spec()), t, pto0) ==> usable(
                 final(self).paths.path(final(self).paths.active_spec()),
             ) || final(self).lc.phase_spec() is Closed,
             forall|q: PathId|
                 #[trigger] final(self).paths.has(q) && timed(final(self).paths.path(q)) ==> t < expiry(
-                    final(self).paths.path(q)),
-            crate::api_spec::path_heard::paths_step(old(self).paths, final(self).paths, crate::api_spec::path_heard::PathWhy::Timer, t, Seq::empty()),
+                    final(self).paths.path(q),
+                    pto0,
+                ),
+            crate::api_spec::path_heard::paths_step(old(self).paths, final(self).paths, crate::api_spec::path_heard::PathWhy::Timer(pto0), t, Seq::empty()),
             Connection::rs_kept(*old(self), *final(self)),
             // RFC 9000 §14.2 (`expire_paths`): the fall back keeps the marks.
-            forall|q: PathId| #[trigger] old(self).paths.has(q) && final(self).paths.has(q) && expired(old(self).paths.path(q), t)
+            forall|q: PathId| #[trigger] old(self).paths.has(q) && final(self).paths.has(q) && expired(old(self).paths.path(q), t, pto0)
                 && mtu_fail(old(self).paths.path(q)) ==> final(self).paths.path(q).mtu_failed,
     {
         proof { reveal(Connection::moved_paths); reveal(Connection::moved_dcid); }
@@ -1908,7 +1918,7 @@ impl Connection {
         }
         proof { Connection::lemma_homed_same(self.paths.hist_spec(), self.paths, old(self).paths, s4.paths); }
         proof {
-            assert forall|q: PathId| #[trigger] old(self).paths.has(q) && self.paths.has(q) && expired(old(self).paths.path(q), t)
+            assert forall|q: PathId| #[trigger] old(self).paths.has(q) && self.paths.has(q) && expired(old(self).paths.path(q), t, pto0)
                 && mtu_fail(old(self).paths.path(q)) implies self.paths.path(q).mtu_failed by {
                 assert(s4.paths.has(q) && s4.paths.path(q).mtu_failed);
                 reveal(crate::api_spec::path_heard::tr_same);
@@ -1918,12 +1928,12 @@ impl Connection {
             }
         }
         proof {
-            let w = crate::api_spec::path_heard::PathWhy::Timer;
+            let w = crate::api_spec::path_heard::PathWhy::Timer(pto0);
             crate::api_spec::path_heard::lemma_step_same(s4.paths, self.paths, w, t, Seq::empty());
             crate::api_spec::path_heard::lemma_step_trans(old(self).paths, s4.paths, self.paths, w, w, w, t, Seq::empty());
         }
         proof {
-            assert forall|q: PathId| #[trigger] self.paths.has(q) && timed(self.paths.path(q)) implies t < expiry(self.paths.path(q)) by {
+            assert forall|q: PathId| #[trigger] self.paths.has(q) && timed(self.paths.path(q)) implies t < expiry(self.paths.path(q), pto0) by {
                 assert(s4.paths.has(q));
                 assert(timed(s4.paths.path(q)));
             }
@@ -2827,7 +2837,7 @@ impl Connection {
             s2.lc.phase_spec() is Open ==> later(s2.idle_term(), t) && later(s2.hs_term(), t),
             old(self).lc == s2.lc || old(self).lc.phase_spec() is Closed,
             pto0 == s2.pto_spec(),
-            forall|q: PathId| #[trigger] old(self).paths.has(q) && timed(old(self).paths.path(q)) ==> t < expiry(old(self).paths.path(q)),
+            forall|q: PathId| #[trigger] old(self).paths.has(q) && timed(old(self).paths.path(q)) ==> t < expiry(old(self).paths.path(q), pto0),
         ensures
             final(bud).asked() <= old(bud).asked() + 6 * node_bytes::<crate::sent::SentRecord>() + 32,
             Connection::moved_open(*old(self), *final(self)),
@@ -2885,8 +2895,8 @@ impl Connection {
             !(s2.lc.phase_spec() is Closed) ==> {
                 &&& s5.lc == s2.lc || s5.lc.phase_spec() is Closed
                 &&& Connection::reverted(s2, s5)
-                &&& s5.paths.active_spec() != s2.paths.active_spec() || s5.lc != s2.lc ==> expired(s2.paths.path(s2.paths.active_spec()), s1.now)
-                &&& expired(s2.paths.path(s2.paths.active_spec()), s1.now) ==> usable(s5.paths.path(s5.paths.active_spec())) || s5.lc.phase_spec() is Closed
+                &&& s5.paths.active_spec() != s2.paths.active_spec() || s5.lc != s2.lc ==> expired(s2.paths.path(s2.paths.active_spec()), s1.now, s1.pto_spec())
+                &&& expired(s2.paths.path(s2.paths.active_spec()), s1.now, s1.pto_spec()) ==> usable(s5.paths.path(s5.paths.active_spec())) || s5.lc.phase_spec() is Closed
             },
             c.lc == s5.lc,
             c.paths == s5.paths,
@@ -2962,7 +2972,7 @@ impl Connection {
             r.1@.lc.phase_spec() is Open ==> later(r.1@.idle_term(), final(self).now) && later(r.1@.hs_term(), final(self).now),
             final(self).lc == r.1@.lc || final(self).lc.phase_spec() is Closed,
             final(self).lc.phase_spec() is Open ==> forall|q: PathId| #[trigger] final(self).paths.has(q) && timed(final(self).paths.path(q)) ==>
-                final(self).now < expiry(final(self).paths.path(q)),
+                final(self).now < expiry(final(self).paths.path(q), r.0),
     {
         let ghost o = *self;
         if now > self.now {
@@ -2990,7 +3000,7 @@ impl Connection {
             Connection::lemma_timeout_frame(o, s1, s2, *self, *self);
             assert(pto0 == o.pto_spec());
             if self.lc.phase_spec() is Closed && self.paths == o.paths {
-                crate::api_spec::path_heard::lemma_step_same(o.paths, o.paths, crate::api_spec::path_heard::PathWhy::Timer, self.now, Seq::empty());
+                crate::api_spec::path_heard::lemma_step_same(o.paths, o.paths, crate::api_spec::path_heard::PathWhy::Timer(o.pto_spec()), self.now, Seq::empty());
             }
             if !(self.lc.phase_spec() is Open) {
                 assert(self.pto_spec() == pto0);
@@ -3149,11 +3159,11 @@ impl Connection {
             assert forall|k: PacketKind| later(#[trigger] ld_term(o.rs.view(), o.ld_env(), k), self.now) by {
                 assert(later(o.rs_term(k), self.now));
             }
-            crate::api_spec::path_heard::lemma_step_same(o.paths, o.paths, crate::api_spec::path_heard::PathWhy::Timer, self.now, Seq::empty());
+            crate::api_spec::path_heard::lemma_step_same(o.paths, o.paths, crate::api_spec::path_heard::PathWhy::Timer(o.pto_spec()), self.now, Seq::empty());
             lemma_pto_quiet(o.rs.view(), o.ld_env(), self.now);
             self.lemma_timers_weaken(self.now, now);
             let a = o.paths.active_spec();
-            assert(!expired(o.paths.path(a), now)) by {
+            assert(!expired(o.paths.path(a), now, o.pto_spec())) by {
                 reveal(parts::wf_parts);
                 o.paths.lemma_wf();
                 assert(o.paths.has(a));
