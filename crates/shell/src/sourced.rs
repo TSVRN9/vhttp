@@ -57,6 +57,7 @@ pub open spec fn sourced(s: SpecServer, w: World) -> bool {
 proof fn lemma_slot_sourced(old: SpecServer, u: Unit, new: SpecServer, w: World, g: World, at: (int, int), c: ConnId)
     requires
         unit_ok(old, u, new),
+        unit_turn(old, u),
         draws(u) ==> drew_at(old.hist, u, at),
         old.hist.len() > 0 && old.hist[0] is Start,
         forall|c: ConnId| #[trigger] old.slots.contains_key(c) ==> ids_differ(old.slots[c].q),
@@ -165,6 +166,7 @@ proof fn lemma_life_sourced(old: SpecServer, u: Unit, new: SpecServer, w: World,
 proof fn lemma_step_sourced(old: SpecServer, u: Unit, new: SpecServer, w: World, g: World, at: (int, int))
     requires
         unit_ok(old, u, new),
+        unit_turn(old, u),
         draws(u) ==> drew_at(old.hist, u, at),
         old.hist.len() > 0 && old.hist[0] is Start,
         forall|c: ConnId| #[trigger] old.slots.contains_key(c) ==> ids_differ(old.slots[c].q),
@@ -214,6 +216,7 @@ proof fn lemma_unit_sourced(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, u
 {
     hide(server_ok_run);
     lemma_led_step(h, cfg, run, units, i);
+    lemma_led_recs(h, cfg, run, units, i);
     lemma_step_known(h, cfg, run, units, i);
     lemma_step_sourced(run[i], units[i], run[i + 1], led_of(run, units, i).0, led_of(run, units, i + 1).0, place_of(run, units, i));
 }

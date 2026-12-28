@@ -980,7 +980,7 @@ proof fn lemma_slot_pto(h: Seq<Ev>, cfg: SpecConfig, l: Life, s: SpecSlot, a: Se
 /// All of it, of slot `c` of the view `s` that a wait until `until` began in.
 #[verifier::opaque]
 pub open spec fn wait_seen(h: Seq<Ev>, cfg: SpecConfig, l: Life, s: SpecServer, c: ConnId, a: Seq<Act>, until: Option<u64>, x: Addr) -> bool {
-    &&& crate::settled::clocked_ok(s, Some(until))
+    &&& crate::settled::slot_waited(s, c, until)
     &&& s.slots.contains_key(c)
     &&& counts_seen(h, cfg, l, a, s.slots[c], s.last_now, x)
     &&& times_seen(h, a, s.slots[c])
@@ -998,24 +998,21 @@ proof fn lemma_slot_early(h: Seq<Ev>, cfg: SpecConfig, l: Life, s: SpecServer, c
         time_of(h, a) == s.last_now,
         timer_of(s, c) matches Some(t) ==> s.last_now < t,
 {
-    assert(counts_seen(h, cfg, l, a, s.slots[c], s.last_now, x) && crate::settled::clocked_ok(s, Some(until))) by {
+    assert(counts_seen(h, cfg, l, a, s.slots[c], s.last_now, x) && crate::settled::slot_waited(s, c, until)) by {
         reveal(wait_seen);
     }
     assert(home_slot(h, cfg, l, s.slots[c], a, s.last_now, x)) by {
         reveal(counts_seen);
     }
     reveal(home_slot);
-    assert(crate::requests::at_rest(s)) by {
-        reveal(crate::settled::clocked_ok);
-    }
-    assert(!crate::units::timer_due(s, s.last_now));
+    reveal(crate::settled::slot_waited);
 }
 
 /// A wait from the view `s` until `until` was to end by slot `c`'s idle end and by its handshake's deadline.
 #[verifier::spinoff_prover]
 proof fn lemma_slot_set(s: SpecServer, c: ConnId, until: Option<u64>)
     requires
-        crate::settled::clocked_ok(s, Some(until)),
+        crate::settled::slot_waited(s, c, until),
         s.slots.contains_key(c),
         s.slots[c].q.h3s.conn.v_phase_spec() is Open,
         timer_of(s, c) matches Some(t) ==> s.last_now < t,
@@ -1029,10 +1026,9 @@ proof fn lemma_slot_set(s: SpecServer, c: ConnId, until: Option<u64>)
     let r = timer_of(s, c);
     lemma_unfold_v_phase_spec(k);
     lemma_unfold_v_timers_cover(k, r);
-    reveal(crate::settled::clocked_ok);
-    reveal(crate::dropped::slots_sound);
+    reveal(crate::settled::slot_waited);
+    reveal(crate::settled::slot_flushed);
     assert(armed(s, c));
-    assert(slept_ok(s, Some(until)));
     assert(r matches Some(t) ==> until matches Some(u) && u <= t);
 }
 
@@ -1127,6 +1123,8 @@ pub proof fn lemma_read_state(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>,
         led_of(run, units, k).0.who.contains_key(c),
     ensures
         crate::settled::clocked_ok(run[k], Some(until)),
+        crate::settled::slot_waited(run[k], c, until),
+        crate::settled::slot_flushed(run[k], c),
         run[k].slots.contains_key(c),
         crate::dropped::slot_sound(run[k].slots[c].q),
         hs_at(run[k].slots[c]),
@@ -1137,11 +1135,25 @@ pub proof fn lemma_read_state(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>,
     lemma_led_heard(h, cfg, run, units, k);
     assert(led_of(run, units, k).0.who.dom().contains(c));
     assert(s.slots.contains_key(c));
+    lemma_view_slot(h, cfg, run, units, k, c);
+    crate::settled::lemma_waited_slot(s, c, until);
+    reveal(crate::settled::slot_waited);
+    reveal(crate::settled::slot_flushed);
+}
+
+/// What is so of a slot at every view of the run.
+pub proof fn lemma_view_slot(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, k: int, c: ConnId)
+    requires
+        server_ok_run(h, cfg, run, units),
+        0 <= k <= units.len(),
+        run[k].slots.contains_key(c),
+    ensures
+        hs_at(run[k].slots[c]),
+        crate::slot_paths::slot_on_paths(run[k].slots[c]),
+{
     lemma_slot_from(h, cfg, run, units, k, c);
     crate::slot_paths::lemma_slots_on_paths(h, cfg, run, units, k);
     reveal(crate::slot_paths::slots_on_paths);
-    reveal(crate::settled::clocked_ok);
-    reveal(crate::dropped::slots_sound);
 }
 
 /// What the acts of the life tell of the slot's timers, at the view the wait began in.

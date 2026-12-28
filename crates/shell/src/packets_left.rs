@@ -748,7 +748,7 @@ proof fn lemma_brought_had(h: Seq<Ev>, l: Life, at: int, m: int, e: int)
 
 /// What the life had when the datagram came, or within its turn, is among the acts of the turn.
 #[verifier::spinoff_prover]
-proof fn lemma_had_in_turn(h: Seq<Ev>, z: Life, at: int, t: int, n: int)
+pub(crate) proof fn lemma_had_in_turn(h: Seq<Ev>, z: Life, at: int, t: int, n: int)
     requires
         had_by(z, t, n),
         t == at || t == at + 1,

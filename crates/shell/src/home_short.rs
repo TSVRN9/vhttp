@@ -579,6 +579,21 @@ proof fn lemma_heard_frame(v: SpecConn, id: u64, o: nat) -> (g: RecFrame)
     fs[i]
 }
 
+/// A frame kept that has byte `o` carries it.
+#[verifier::spinoff_prover]
+proof fn lemma_kept_carries(h: Seq<Ev>, a: Seq<Act>, g: RecFrame, id: u64, o: nat)
+    requires
+        kept_in(h, a, g),
+        has_byte(g, id, o),
+    ensures
+        carried_by(h, a, |x: Fr| covers(x, id, o)),
+{
+    let fo = frames_out(h, a);
+    let i = choose|i: int| 0 <= i < fo.len() && (|y: Fr| desc_spec(y.f) == Some(g))(#[trigger] fo[i]) && !missing(h, a, fo[i].k, fo[i].pn);
+    let p = |y: Fr| covers(y, id, o);
+    assert(p(fo[i]));
+}
+
 /// What flies is on its way.
 #[verifier::spinoff_prover]
 pub proof fn lemma_flies_way(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<SpecServer>, units: Seq<Unit>, k: int, c: ConnId, x: Addr, id: u64, o: nat)
@@ -598,10 +613,7 @@ pub proof fn lemma_flies_way(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Se
     lemma_view_phase(h, cfg, ls, run, units, k, c, x);
     lemma_seen_all(h, cfg, ls, run, units, k, c, x);
     lemma_carry_kept(h, cfg, ls[j], a, r, run[k].slots[c].addrs, x, g);
-    let fo = frames_out(h, a);
-    let i = choose|i: int| 0 <= i < fo.len() && (|y: Fr| desc_spec(y.f) == Some(g))(#[trigger] fo[i]) && !missing(h, a, fo[i].k, fo[i].pn);
-    let p = |y: Fr| covers(y, id, o);
-    assert(p(fo[i]));
+    lemma_kept_carries(h, a, g, id, o);
     if byte_reached(h, a, id, o) {
         lemma_unreached(h, cfg, ls, run, units, k, c, x, id, o);
     }

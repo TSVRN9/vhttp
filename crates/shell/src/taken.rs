@@ -124,7 +124,7 @@ pub open spec fn sent_by(old: SpecServer, u: Unit, new: SpecServer, i: int) -> b
         Unit::Datagram { d, from, now, rnd } => {
             &&& i == old.hist.len() + 1 && new.hist[i - 1] == (Ev::Recv { now, from, bytes: d })
             &&& new.slots == old.slots && new.hist.len() == i + 1
-            &&& new.hist[i] matches Ev::Sent { to, bytes, .. } && to == from && match route_spec(old.route, d) {
+            &&& new.hist[i] matches Ev::Sent { to, bytes, .. } && to == from && match shell_route(old, d, from) {
                 SpecRoute::VersionNegotiation(v) => bytes == v,
                 SpecRoute::NewInitial => (!old.stop && token_of(old, d, from, now) is NotOurs && retry_sent(
                     old,
@@ -192,7 +192,7 @@ pub(crate) proof fn lemma_drops_known(old: SpecServer, c: ConnId, d: Seq<u8>, fr
 #[verifier::spinoff_prover]
 proof fn lemma_unmatched_adds(old: SpecServer, d: Seq<u8>, from: Addr, now: u64, rnd: SpecRand, new: SpecServer)
     requires
-        route_spec(old.route, d) is Drop,
+        shell_route(old, d, from) is Drop,
         unmatched_ok(old, d, from, now, rnd, new),
     ensures
         old.hist.len() < new.hist.len() <= old.hist.len() + 2,
@@ -239,12 +239,12 @@ proof fn lemma_dispatch_adds(old: SpecServer, d: Seq<u8>, from: Addr, now: u64, 
     let recv = old.hist.push(Ev::Recv { now, from, bytes: d });
     assert(new.hist.take(n + 1)[n] == recv[n]);
     assert(new.hist[n] == recv[n]);
-    if route_spec(old.route, d) is Drop {
+    if shell_route(old, d, from) is Drop {
         lemma_unmatched_adds(old, d, from, now, rnd, new);
         assert(took(old, Unit::Datagram { d, from, now, rnd }, new, d, from, now));
         return;
     }
-    if let SpecRoute::Existing(c) = route_spec(old.route, d) {
+    if let SpecRoute::Existing(c) = shell_route(old, d, from) {
         lemma_drops_known(old, c, d, from, now, rnd, new);
     }
     if route_spec(old.route, d) is NewInitial && opens_first(d) && has_room(old) && !(token_of(old, d, from, now) is Stale) {
