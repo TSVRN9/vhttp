@@ -149,7 +149,7 @@
   {
    "src": "crates/h3/src/conn",
    "name": "h3_step_on_stream_reset",
-   "sig": "old: SpecH3, new: SpecH3, stream_id: u64, code: u64, o0: Seq<Output>, o1: Seq<Output>",
+   "sig": "old: SpecH3, new: SpecH3, stream_id: u64, code: u64, unread: bool, o0: Seq<Output>, o1: Seq<Output>",
    "outs": {
     "out": [
      "o0",

@@ -845,7 +845,7 @@ pub proof fn lemma_ans_reset(
     em: spec_fn(u64) -> Seq<u8>,
     hd: spec_fn(u64) -> Seq<u8>,
     id: u64,
-    code: u64,
+    code: u64, unread: bool,
     o1: Seq<h3::conn::Output>,
 )
     requires
@@ -856,7 +856,7 @@ pub proof fn lemma_ans_reset(
         h3s_batch_ok(es, rest),
         c.streams.events.len() == 0,
         !h0.v_closed(),
-        h3_step_on_stream_reset(h0, h1, id, code, Seq::empty(), o1),
+        h3_step_on_stream_reset(h0, h1, id, code, unread, Seq::empty(), o1),
         h3_writes_new(h0, h1, outs_view(o1)),
         h3_writes_only(outs_view(o1), id),
         ans_ok(c, h0, es, rest, em, hd),
@@ -870,8 +870,8 @@ pub proof fn lemma_ans_reset(
     assert(event_views(c.streams.events) =~= Seq::<SpecStreamEvent>::empty());
     h3::api_spec::h3_codes::lemma_added_empty(o1);
     reveal(ans_ok);
-    lemma_tops_reset(h0, h1, em, hd, id, code, o1);
-    lemma_uni_reset(h0, h1, hd, id, code, o1);
+    lemma_tops_reset(h0, h1, em, hd, id, code, unread, o1);
+    lemma_uni_reset(h0, h1, hd, id, code, unread, o1);
     lemma_heard_batch(c, es, rest, hd);
     reveal(h3s_talked);
     lemma_emit_grows(em, o);
@@ -882,7 +882,7 @@ pub proof fn lemma_ans_reset(
         assert(ans_one(c, h0, es, rest, em(x), hd(x), x));
         lemma_first_of(rest, x);
         if x == id {
-            lemma_reset_writes(id, h0.v_req_state(id));
+            lemma_reset_writes(id, h0.v_req_state(id), unread);
         } else {
             lemma_writes_other(o, id, x);
             assert(h1.v_req_state(x) == h0.v_req_state(x) && h1.v_req_hist(x) == h0.v_req_hist(x));
@@ -893,11 +893,11 @@ pub proof fn lemma_ans_reset(
 }
 
 /// A reset's outputs write nothing.
-proof fn lemma_reset_writes(id: u64, s: Option<ReqState>)
+proof fn lemma_reset_writes(id: u64, s: Option<ReqState>, unread: bool)
     ensures
-        writes_on(reset_outs(id, s), id) == Seq::<u8>::empty(),
+        writes_on(reset_outs(id, s, unread), id) == Seq::<u8>::empty(),
 {
-    let o = reset_outs(id, s);
+    let o = reset_outs(id, s, unread);
     reveal_with_fuel(writes_on, 3);
     assert(writes_on(o, id) =~= Seq::<u8>::empty());
 }

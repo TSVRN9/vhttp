@@ -459,6 +459,7 @@ proof fn lemma_beside(h: Seq<Ev>, cfg: SpecConfig, l: Life, ls: Seq<Life>)
         theirs_last(h, cfg, l),
         resets_last(l),
         closes_timely(h, cfg, l),
+        refused_live(h, cfg, l),
         accounts_woven(h, cfg, ls),
     ensures
         accounts_proved(h, cfg, ls),

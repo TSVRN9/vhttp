@@ -292,7 +292,7 @@ impl Connection {
         &&& log_below(self.out_log@, k, p.pn)
         &&& pend_of(self.pend@, k) == frame_pieces(p.frames)
         &&& !on_path(p)
-        &&& if elic(p) { self.room_after(k, n_elic(s.take(i))) } else { lone_ack(p) }
+        &&& if elic(p) { self.room_after_for(k, n_elic(s.take(i)), p.frames.contains(SpecFrame::HandshakeDone)) } else { lone_ack(p) }
     }
 
     /// The datagram's packets `s`, at most one per space in order, are built and none is recorded.
@@ -443,7 +443,7 @@ impl Connection {
             out_packet_sized(p),
             p.frames.len() <= MAX_REC_FRAMES,
             !on_path(p),
-            if elic(p) { o.room_after(k, n_elic(s)) } else { lone_ack(p) },
+            if elic(p) { o.room_after_for(k, n_elic(s), p.frames.contains(SpecFrame::HandshakeDone)) } else { lone_ack(p) },
             packets_len(s.push(p)) <= MAX_DATAGRAM,
             0 <= i <= s.len(),
         ensures
@@ -483,7 +483,7 @@ impl Connection {
             out_packet_sized(p),
             p.frames.len() <= MAX_REC_FRAMES,
             !on_path(p),
-            if elic(p) { o.room_after(k, n_elic(s)) } else { lone_ack(p) },
+            if elic(p) { o.room_after_for(k, n_elic(s), p.frames.contains(SpecFrame::HandshakeDone)) } else { lone_ack(p) },
             packets_len(s.push(p)) <= MAX_DATAGRAM,
         ensures
             self.unrec(s.push(p)),
@@ -520,7 +520,7 @@ impl Connection {
             out_packet_sized(v),
             v.frames.len() <= MAX_REC_FRAMES,
             no_path_frames(v.frames),
-            if elic(v) { c.room_after(k, n_elic(s)) } else { lone_ack(v) },
+            if elic(v) { c.room_after_for(k, n_elic(s), v.frames.contains(SpecFrame::HandshakeDone)) } else { lone_ack(v) },
             packets_len(s.push(v)) <= MAX_DATAGRAM,
         ensures
             self.unrec(s.push(v)),
@@ -726,7 +726,7 @@ impl Connection {
         // N8: a discarded space records nothing.
         &&& v.space_gen[sp(p.kind)] == 0
         &&& v.records_total < MAX_RECORDS
-        &&& !pd && v.probes_owed[sp(p.kind)] > 0 || out_packet_len(p) <= gate_room(v, path_slot(q), pd)
+        &&& !pd && v.probes_owed[sp(p.kind)] > 0 || out_packet_len(p) <= gate_room(v, path_slot(q), pd || p.frames.contains(SpecFrame::HandshakeDone))
         // Before the handshake completes a 1-RTT packet leaves the burst allowance room (`rec_room_ok`).
         &&& p.kind is OneRtt ==> self.complete || out_packet_len(p) + MAX_DATAGRAM <= send_room_spec(v, path_slot(q))
     }
@@ -845,7 +845,7 @@ impl Connection {
         &&& rec_left(v1) + n_elic(s) <= rec_left(v0)
         &&& v1.cc[q].bytes_in_flight == v0.cc[q].bytes_in_flight + flight_len(s)
         &&& forall|i: int| 0 <= i < s.len() && in_flight(#[trigger] s[i]) && !o.probe_owed_spec(s[i].kind) ==> packets_len(s)
-            <= send_room_spec(v0, q)
+            <= gate_room(v0, q, s[i].frames.contains(SpecFrame::HandshakeDone))
         &&& probes_elicit(v0, v1, s)
         // The history of loss recovery took each of them, and nothing else (`conn_sent_counted`).
         &&& sent_more(sents(o.rs.ld().steps), sents(c.rs.ld().steps), s, q, clamped(now, o.rs.clock()))
@@ -915,7 +915,7 @@ impl Connection {
             assert(v1.probes_owed[sp(k)] == v0.probes_owed[sp(k)] || probe_in(s, s.len() as int, k));
         }
         assert forall|i: int| 0 <= i < s.len() && in_flight(#[trigger] s[i]) && !o.probe_owed_spec(s[i].kind) implies packets_len(s)
-            <= send_room_spec(o.rs.view(), path_slot(o.paths.active_spec())) by {
+            <= gate_room(o.rs.view(), path_slot(o.paths.active_spec()), s[i].frames.contains(SpecFrame::HandshakeDone)) by {
             assert(o.unrec_at(s, i));
             if !elic(s[i]) {
                 lemma_lone_ack(s[i]);

@@ -115,7 +115,7 @@ pub open spec fn option_calls(fd: i32, v4: bool) -> Seq<Call> {
 /// The calls that make the socket for `a`: made, its options set, bound.
 pub open spec fn socket_calls(fd: i32, a: loader::Addr) -> Seq<Call> {
     let v4 = a.b@[0] == 4;
-    seq![Call::Socket { domain: if v4 { AF_INET } else { AF_INET6 }, fd: fd as i64 }]  // rfc-quantity: seq!: POSIX.1 socket: the call that makes the socket, before its options
+    seq![Call::Socket { domain: if v4 { AF_INET } else { AF_INET6 }, kind: SOCK_KIND, fd: fd as i64 }]  // rfc-quantity: seq!: POSIX.1 socket: the call that makes the socket, before its options
         + option_calls(fd, v4) + seq![  // rfc-quantity: seq!: POSIX.1 bind: the bind, after the options
         Call::Bind { fd, sa: sockaddr_bytes(a.b@, no_link()), r: 0 },
     ]
@@ -516,6 +516,13 @@ pub proof fn lemma_allowed_socket_err_rejects(fd: i32, sa: Seq<u8>, e: Refusal)
 {
 }
 
+/// A socket that may block is not the one start-up makes, so no run `served` speaks of has one.
+pub proof fn lemma_socket_calls_blocking_rejects(fd: i32, a: loader::Addr, domain: i32)
+    ensures
+        socket_calls(fd, a)[0] != (Call::Socket { domain, kind: 0x8_0002, fd: fd as i64 }),
+{
+}
+
 /// A set that was blocked is no refusal.
 pub proof fn lemma_allowed_signal_err_rejects(mask: u64, e: Refusal)
     ensures
@@ -703,7 +710,7 @@ fn make_socket<S: Sys>(h: &mut Rec<S>, a: &loader::Addr) -> (r: Result<i32, Refu
         AF_INET
     } else {
         AF_INET6
-    });
+    }, SOCK_KIND);
     if s < 0 || s > i32::MAX as i64 {
             proof {
                 lemma_cut(l0, h.log(), socket_calls(0, *a));

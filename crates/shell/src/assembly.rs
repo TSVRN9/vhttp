@@ -36,6 +36,8 @@ use crate::outs::lives_told;
 #[cfg(verus_keep_ghost)]
 use crate::turn_lives::{clock_next, leads, ticks_all};
 #[cfg(verus_keep_ghost)]
+use crate::uses_rest::{lemma_lives_asleep, lives_asleep_rest};
+#[cfg(verus_keep_ghost)]
 use crate::units::{deadline_ok, slot_due, timer_due};
 #[cfg(verus_keep_ghost)]
 use crate::wake::{slept_ok, timer_of};
@@ -60,8 +62,9 @@ pub open spec fn unproved(r: Run, h: Seq<Ev>, cfg: SpecConfig, y: Story) -> bool
     let (t, ls) = (told_of(r, y), y.whole());
     // B, C, D and E5: `life_ok`, each act is one that `act_ok` allows (`gone_ok` among them)
     &&& acts_allowed(h, cfg, ls)
-    // E1, E3 and E7: `life_ok`, each wait (`asleep_ok`); and E6, `moves`
-    &&& lives_asleep(t, h, cfg, ls)
+    // E1, E3 and E7: `life_ok`, each wait (`asleep_ok`); and E6, `moves`. What an open connection does with what it received is proved
+    // (`uses_rest::lemma_lives_asleep`)
+    &&& lives_asleep_rest(t, h, cfg, ls)
     // E4: `received_ok`, in four parts
     &&& packets_opened(h, cfg, y.ls, ls)
     &&& errors_answered(h, cfg, y.ls, ls)
@@ -661,6 +664,10 @@ proof fn lemma_accounts(r: Run, v: SpecServer, next: bool, y: Story)
 {
     let (h, cfg, t, ms) = (v.hist, v.cfg, told_of(r, y), y.whole());
     lemma_told_ok(r, v, next, y);
+    assert(ms == crate::woven::whole(t.run, t.units, y.ls) && lives_told(h, cfg, y.ls)) by {
+        reveal(accounted_by);
+    }
+    lemma_lives_asleep(t, h, cfg, y.ls, ms);
     theorem_moves(r, v, next, y);
     assert(accounts_proved(h, cfg, ms) && recovery_proved(h, cfg, ms)) by {
         reveal(accounted_by);
@@ -780,7 +787,7 @@ pub proof fn lemma_unproved_boot(r: Run, v: SpecServer, y: Story, led: Led)
     let ls = y.whole();
     assert(ls.len() == 0);
     reveal(acts_allowed);
-    reveal(lives_asleep);
+    reveal(lives_asleep_rest);
     reveal(packets_opened);
     reveal(errors_answered);
     reveal(resets_answered);

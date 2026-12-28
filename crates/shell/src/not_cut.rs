@@ -371,9 +371,31 @@ pub proof fn lemma_not_cut(t: Told, h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, 
     ensures
         !cut_off(t.r.views[k].slots[c].q, id),
 {
-    let d = Duty::Reply(id);
+    lemma_view_known(t, h, cfg, ls, ms, j, c, k, Duty::Reply(id));
+    lemma_cut_excused(t, h, cfg, ls, ms, j, c, k, id);
+}
+
+/// The same from what is said of the connection at the step (`soon::lemma_view_at`), open.
+#[verifier::spinoff_prover]
+pub proof fn lemma_cut_excused(t: Told, h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, ms: Seq<Life>, j: int, c: ConnId, k: int, id: u64)
+    requires
+        told_ok(t, h, cfg, ls, ms),
+        reads_at(t.r, k),
+        0 <= j < ms.len(),
+        leads(t.run, t.units, t.at[k], c, j),
+        ({
+            let (q, l, n) = (t.r.views[k].slots[c].q, led_of(t.run, t.units, t.at[k]).0.ls[j], pos(t.r, k));
+            &&& t.run[t.at[k]] == t.r.views[k] && 0 <= t.at[k] < t.units.len()
+            &&& t.r.views[k].hist == h.take(n)
+            &&& known(h.take(n), cfg, l, q) && pumped(q.h3s)
+            &&& q.h3s.conn.v_phase_spec() is Open
+            &&& until_tick(ms[j], n) matches Some(a) && debt(h.take(n), cfg, ms[j], a, Some(ev_now(h[n])), Duty::Reply(id)) && strip(a) == strip(l.acts)
+                && starts(a) && starts(l.acts)
+        }),
+    ensures
+        !cut_off(t.r.views[k].slots[c].q, id),
+{
     let n = pos(t.r, k);
-    lemma_view_known(t, h, cfg, ls, ms, j, c, k, d);
     let (q, l) = (t.r.views[k].slots[c].q, led_of(t.run, t.units, t.at[k]).0.ls[j]);
     let (g, a) = (h.take(n), until_tick(ms[j], n)->0);
     if cut_off(q, id) {

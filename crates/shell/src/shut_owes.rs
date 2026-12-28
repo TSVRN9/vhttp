@@ -58,7 +58,7 @@ proof fn lemma_last_close_same(fs: Seq<Fr>, gs: Seq<Fr>)
 
 /// The acts `a` of the life `l` until the clock read `n`, and `b` of the same life with other acts of loss recovery among them.
 #[verifier::spinoff_prover]
-proof fn lemma_same_until(h: Seq<Ev>, cfg: SpecConfig, l: Life, m: Life, a: Seq<Act>, n: int) -> (b: Seq<Act>)
+pub proof fn lemma_same_until(h: Seq<Ev>, cfg: SpecConfig, l: Life, m: Life, a: Seq<Act>, n: int) -> (b: Seq<Act>)
     requires
         same_life(l, m),
         life_timed(h, m),

@@ -129,6 +129,7 @@ impl Connection {
         ensures
             super::ids_acked_to(old(self).peer_cids, p.frames@, p.frames@.len() as int, final(self).peer_cids),
             final(bud).asked() <= old(bud).asked() + p.frames@.len() * crate::streams::frame_ask(),
+            final(self).local_cids == old(self).local_cids,
             final(self).hs_done == (if done_rec(p.frames@) { HsDone::Acked } else { old(self).hs_done }),
             final(self).wf(),
             Connection::rec_kept(*old(self), *final(self)),
@@ -165,6 +166,7 @@ impl Connection {
                 pre == *old(self),
                 Connection::rec_kept(pre, *self),
                 super::ids_acked_to(pre.peer_cids, fs, j as int, self.peer_cids),
+                self.local_cids == pre.local_cids,
                 Connection::streams_quiet(pre, *self),
                 super::told_to(pre.streams, false, fs, j as int, self.streams),
                 self.events == pre.events,
@@ -460,6 +462,7 @@ impl Connection {
         ensures
             lost ==> super::ids_lost_to(old(self).peer_cids, old(self).local_cids, p.frames@, p.frames@.len() as int, final(self).peer_cids, final(self).local_cids),
             !lost ==> super::ids_acked_to(old(self).peer_cids, p.frames@, p.frames@.len() as int, final(self).peer_cids),
+            !lost ==> final(self).local_cids == old(self).local_cids,
             final(bud).asked() <= old(bud).asked() + rec_ask(),
             final(self).hs_done == (if !done_rec(p.frames@) {
                 old(self).hs_done

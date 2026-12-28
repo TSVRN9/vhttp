@@ -19,6 +19,8 @@ use quic::aead::{SpecKeyPair, SpecKeys};
 use quic::api::conn::conn_inv;
 use quic::api_spec::conn_view::{RxPkt, SpecConn};
 use quic::api_spec::conn_vocab::*;
+#[cfg(verus_keep_ghost)]
+use quic::api_spec::conn_vocab::unfold::{lemma_unfold_v_client_scid_spec, lemma_unfold_v_out_log};
 use quic::api_spec::opened::*;
 use quic::api_spec::p4d::*;
 #[cfg(verus_keep_ghost)]
@@ -57,10 +59,39 @@ pub open spec fn none_refused(log: Seq<TlsCall>) -> bool {
 //= https://www.rfc-editor.org/rfc/rfc9000#section-11
 //# An endpoint that detects an error SHOULD signal the existence of that
 //# error to its peer.
-/// The connection closed with the code of every packet refused in the log: no other reason came before it, or in its place.
+/// No frame the connection processed had to end it, nor was one the peer's CONNECTION_CLOSE.
+#[verifier::opaque]
+pub open spec fn judged_clean(c: SpecConn) -> bool {
+    quic::rfc_conn::all_judged(quic::rfc_conn::ends_of(c), c.rx_log, c.out_log)
+}
+
+/// It says so of the connection as long as it processes no packet.
+pub proof fn lemma_judged_on(c: SpecConn, o: SpecConn)
+    requires
+        c.hs.local_tp == o.hs.local_tp,
+        c.v_client_scid_spec() == o.v_client_scid_spec(),
+        c.rx_log == o.rx_log,
+        quic::conn::log_grown(o.v_out_log(), c.v_out_log()),
+    ensures
+        judged_clean(o) ==> judged_clean(c),
+{
+    reveal(judged_clean);
+    lemma_unfold_v_client_scid_spec(c);
+    lemma_unfold_v_client_scid_spec(o);
+    lemma_unfold_v_out_log(c);
+    lemma_unfold_v_out_log(o);
+    if judged_clean(o) {
+        assert(c.out_log.take(o.out_log.len() as int) =~= o.out_log);
+        quic::rfc_conn::lemma_judged_longer(quic::rfc_conn::ends_of(o), o.rx_log, o.out_log, c.out_log);
+    }
+}
+
+/// The connection closed with the code of every packet refused in the log: no other reason came before it, or in its place, no
+/// frame processed either (`judged_clean`).
 #[verifier::opaque]
 pub open spec fn refused_said(c: SpecConn, log: Seq<TlsCall>) -> bool {
-    forall|i: int| 0 <= i < log.len() ==> (#[trigger] log[i] matches TlsCall::Bad { code, .. } ==> (c.v_close_spec() matches Some((app, x, _)) && !app && x == code))
+    forall|i: int| 0 <= i < log.len() ==> (#[trigger] log[i] matches TlsCall::Bad { code, .. } ==> (c.v_close_spec() matches Some((app, x, _)) && !app && x == code)
+        && judged_clean(c))
 }
 
 /// A log without one, whatever the connection.
@@ -78,7 +109,7 @@ pub proof fn lemma_none_said(c: SpecConn, log: Seq<TlsCall>)
 pub proof fn lemma_said_push(c: SpecConn, log: Seq<TlsCall>, e: TlsCall)
     requires
         refused_said(c, log),
-        e matches TlsCall::Bad { code, .. } ==> (c.v_close_spec() matches Some((app, x, _)) && !app && x == code),
+        e matches TlsCall::Bad { code, .. } ==> (c.v_close_spec() matches Some((app, x, _)) && !app && x == code) && judged_clean(c),
     ensures
         refused_said(c, log.push(e)),
 {
@@ -90,7 +121,7 @@ pub proof fn lemma_said_push(c: SpecConn, log: Seq<TlsCall>, e: TlsCall)
 pub proof fn lemma_said_kept(c: SpecConn, o: SpecConn, log: Seq<TlsCall>)
     requires
         refused_said(o, log),
-        c.v_close_spec() == o.v_close_spec() || none_refused(log),
+        c.v_close_spec() == o.v_close_spec() && (judged_clean(o) ==> judged_clean(c)) || none_refused(log),
     ensures
         refused_said(c, log),
 {
@@ -225,10 +256,18 @@ pub proof fn lemma_taken_kept(c: SpecConn, o: SpecConn, log: Seq<TlsCall>)
         c.v_live(PacketKind::Initial) ==> o.v_live(PacketKind::Initial),
         c.v_keyed_same(o),
         !(o.v_phase_spec() is Open) ==> c.v_close_spec() == o.v_close_spec(),
+        !(o.v_phase_spec() is Open) ==> quic::conn::log_grown(o.v_out_log(), c.v_out_log()),
+        c.hs.local_tp == o.hs.local_tp,
     ensures
         taken_same(c, log),
 {
     reveal(taken_same);
+    if !(o.v_phase_spec() is Open) {
+        unfold::lemma_unfold_v_pns_same(c, o);
+        lemma_unfold_v_client_scid_spec(c);
+        lemma_unfold_v_client_scid_spec(o);
+        lemma_judged_on(c, o);
+    }
     lemma_said_kept(c, o, log);
     lemma_initial_kept(c, o, log);
     unfold::lemma_unfold_v_pns_same(c, o);
@@ -387,6 +426,7 @@ pub open spec fn rx_ready(v: SpecQuicServer) -> bool {
 }
 
 /// The number decoded against is the largest the log took.
+#[verifier::spinoff_prover]
 pub(super) proof fn lemma_largest(v: SpecQuicServer, k: PacketKind)
     requires
         rx_ready(v),
@@ -395,7 +435,6 @@ pub(super) proof fn lemma_largest(v: SpecQuicServer, k: PacketKind)
         largest3(v.h3s.conn)[space_idx(k)] == largest_got(v.log, k),
 {
     hide(rfc_initial_keys);
-    hide(key_sel);
     reveal(rx_ready);
     reveal(largest_ok);
     reveal(taken_same);

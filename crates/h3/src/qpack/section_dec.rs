@@ -125,6 +125,7 @@ pub struct ValAuto {
     pub first: bool,
     pub last: bool,
     pub tok: bool,
+    pub pch: bool,
     pub d: u32,
     pub pre: u8,
     pub noat: bool,
@@ -140,6 +141,7 @@ pub open spec fn va_ok(a: ValAuto, q: Seq<u8>, t: Option<Seq<u8>>) -> bool {
     &&& value_run(value_init(), q) == ValueS { n: a.n as nat, ok: a.vok, first: a.first, last: a.last, tok: a.tok }
     &&& af_run(af_init(), q) == AfS { n: a.n as nat, d: a.d as nat, pre: a.pre, noat: a.noat }
     &&& uri_ok(a.u, q)
+    &&& a.pch == path_chars(q)
     &&& cl_run(cl_init(), q) == ClS {
         n: a.n as nat,
         digits: a.digits,
@@ -165,6 +167,7 @@ fn va_new(Ghost(t): Ghost<Option<Seq<u8>>>) -> (r: ValAuto)
         first: false,
         last: false,
         tok: true,
+        pch: true,
         d: 0,
         pre: 0,
         noat: true,
@@ -307,6 +310,7 @@ spec fn va_step(a: ValAuto, b: ValAuto, c: u8) -> bool {
     &&& b.first == if a.n == 0 { vchar_spec(c) } else { a.first }
     &&& b.last == vchar_spec(c)
     &&& b.tok == (a.tok && tchar_spec(c))
+    &&& b.pch == (a.pch && path_char(c))
     &&& b.d == if is_digit(c) { a.d + 1 } else { 0 }
     &&& b.pre == if is_digit(c) { a.pre } else { c }
     &&& b.noat == (a.noat && c != 64)
@@ -366,6 +370,7 @@ fn va_push_val(a: &mut ValAuto, c: u8)
             first: if old(a).n == 0 { vchar_spec(c) } else { old(a).first },
             last: vchar_spec(c),
             tok: old(a).tok && tchar_spec(c),
+            pch: old(a).pch && path_char(c),
             ..*old(a)
         }),
 {
@@ -377,6 +382,8 @@ fn va_push_val(a: &mut ValAuto, c: u8)
     a.last = v;
     let k = tchar(c);
     a.tok = a.tok && k;
+    let p = path_char_x(c);
+    a.pch = a.pch && p;
 }
 
 /// `va_push`'s digits: the trailing ones, and the content length so far (split for the rlimit).
@@ -653,7 +660,7 @@ fn bits7(b0: bool, b1: bool, b2: bool, b3: bool, b4: bool, b5: bool, b6: bool) -
 #[verifier::spinoff_prover]
 fn pack(s: &LineSum) -> (r: u16)
     ensures
-        flags_sum(s.class, r) == *s,
+        flags_sum(s.class, r, s.pch) == *s,
 {
     let a = bits7(s.name_ok, s.pseudo, s.value_ok, s.no_at, s.af, s.trailers, s.connect);
     let b = bits7(s.http, s.https, s.cl, s.eq_prev, s.tok, s.auth, s.sch);
@@ -782,6 +789,7 @@ fn blank_sum(class: u8) -> (r: LineSum)
         tok: false,
         auth: false,
         sch: false,
+        pch: false,
     }
 }
 
@@ -1394,7 +1402,7 @@ impl SectionDec {
             opt_idx(old(self).auth_line) == find_name(old(self).sec@, lit_authority()),
             rec_ok(old(self).alen(), rec),
             x == (rec_name(old(self).sec.arena@, rec), rec_value(old(self).sec.arena@, rec)),
-            line_sum_ok(old(self).sec@.push(x), old(self).rlen() as int, flags_sum(rec.class, rec.flags)),
+            line_sum_ok(old(self).sec@.push(x), old(self).rlen() as int, flags_sum(rec.class, rec.flags, rec.pch)),
             rec.class == name_class(x.0),
             cl == rfc_content_length(old(self).sec@.push(x)),
             old(self).rlen() < MAX_LINES,
@@ -1447,7 +1455,7 @@ impl SectionDec {
             old(self).fail is None,
             rec_ok(old(self).alen(), rec),
             x == (rec_name(old(self).sec.arena@, rec), rec_value(old(self).sec.arena@, rec)),
-            line_sum_ok(old(self).sec@.push(x), old(self).rlen() as int, flags_sum(rec.class, rec.flags)),
+            line_sum_ok(old(self).sec@.push(x), old(self).rlen() as int, flags_sum(rec.class, rec.flags, rec.pch)),
             rec.class == name_class(x.0),
             cl == rfc_content_length(old(self).sec@.push(x)),
             fls == field_line_size(x),
@@ -1504,7 +1512,7 @@ impl SectionDec {
             line_sum_ok(
                 self.sec@.push(spec_static_entry(i as nat)->Some_0),
                 self.rlen() as int,
-                flags_sum(r.0.class, r.0.flags),
+                flags_sum(r.0.class, r.0.flags, r.0.pch),
             ),
             r.1 == rfc_content_length(self.sec@.push(spec_static_entry(i as nat)->Some_0)),
             r.0.class == name_class(spec_static_entry(i as nat)->Some_0.0),
@@ -1532,11 +1540,12 @@ impl SectionDec {
             tok: ss.tok,
             auth: ss.auth,
             sch: ss.sch,
+            pch: ss.pch,
         };
         proof {
             lemma_line_sum(self.sec@, x, sum);
         }
-        (LineRec { at: 0, nlen: 0, vlen: 0, sidx: i, kind: 2, class: sum.class, flags: pack(&sum) }, tail.1)
+        (LineRec { at: 0, nlen: 0, vlen: 0, sidx: i, kind: 2, class: sum.class, flags: pack(&sum), pch: sum.pch }, tail.1)
     }
 
     /// An Indexed Field Line's static index `i`: the line is the entry (`sec_line`).
@@ -1736,6 +1745,7 @@ impl SectionDec {
             tok: va.n > 0 && va.tok,
             auth,
             sch: uri_is_scheme(&va.u, Ghost(v)),
+            pch: va.pch,
         };
         let kind: u8 = if self.nstatic {
             1
@@ -1750,6 +1760,7 @@ impl SectionDec {
             kind,
             class: sum.class,
             flags: pack(&sum),
+            pch: sum.pch,
         };
         proof {
             assert(self.sec@.push(x).take(self.rlen() as int) =~= self.sec@);

@@ -6,6 +6,10 @@ use vstd::prelude::*;
 #[cfg(verus_keep_ghost)]
 use crate::amp::{recv_sum, AmpEv};
 #[cfg(verus_keep_ghost)]
+use super::conn_paths::path_unprobed;
+#[cfg(verus_keep_ghost)]
+use super::path_run::{val_run, PathVal};
+#[cfg(verus_keep_ghost)]
 use crate::conn::{rx_frame, RxCx, RxRecEv};
 #[cfg(verus_keep_ghost)]
 use crate::conn::{path_frames_of, sent_entries};
@@ -610,6 +614,52 @@ pub proof fn lemma_sent_owed(a: Paths, m: Paths, b: Paths, d: SpecOutDatagram, p
     assert(path_frame(fs[0]));
     assert forall|i: int| 0 <= i < fs.len() implies frame_out(#[trigger] u[t.len() + i], fs[i], now, out_datagram_len(d)) by {
         assert(u[t.len() + i] == es[i]);
+    }
+}
+
+/// The second validation is still to start: validated below 1200 bytes, none underway or given up.
+pub open spec fn lacks_probe(v: PathVal) -> bool {
+    v.state is Validated && !v.mtu_ok && v.challenge is None && !v.mtu_failed
+}
+
+/// Only an answer leaves a path so.
+proof fn lemma_run_lacks(t: Seq<AmpEv>, t2: Seq<AmpEv>)
+    requires
+        tr_grew(t, t2),
+        forall|n: int| t.len() <= n < t2.len() ==> !(#[trigger] t2[n] is Answered),
+        lacks_probe(val_run(t2)),
+    ensures
+        lacks_probe(val_run(t)),
+    decreases t2.len(),
+{
+    if t2.len() == t.len() {
+        assert(t2 =~= t);
+    } else {
+        let p = t2.drop_last();
+        assert(!(t2[t2.len() - 1] is Answered));
+        assert(lacks_probe(val_run(p)));
+        lemma_run_lacks(t, p);
+    }
+}
+
+/// Events that are no answer leave no path newly without its second validation (RFC 9000 §8.2.1).
+pub proof fn lemma_unanswered_lacks(a: Paths, b: Paths)
+    requires
+        a.wf(),
+        b.wf(),
+        forall|q: PathId| tr_grew(tr(a, q), #[trigger] tr(b, q)),
+        forall|q: PathId, n: int| tr(a, q).len() <= n < tr(b, q).len() ==> !(#[trigger] tr(b, q)[n] is Answered),
+    ensures
+        forall|q: PathId| #[trigger] path_unprobed(b, q) ==> path_unprobed(a, q),
+{
+    assert forall|q: PathId| #[trigger] path_unprobed(b, q) implies path_unprobed(a, q) by {
+        b.lemma_val(q);
+        assert(tr(b, q) == b.path(q).amp_trace);
+        assert(tr_grew(tr(a, q), tr(b, q)));
+        lemma_run_lacks(tr(a, q), tr(b, q));
+        if a.ever(q) {
+            a.lemma_val(q);
+        }
     }
 }
 

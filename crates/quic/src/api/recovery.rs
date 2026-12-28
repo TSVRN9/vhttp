@@ -495,10 +495,19 @@ pub open spec fn cc_room_spec(v: SpecRecovery, q: PathId) -> u64 {
 //# An endpoint MUST NOT delay transmission of a
 //# packet containing a PATH_RESPONSE frame unless constrained by
 //# congestion control.
-/// What a non-probe packet on `q` is gated on: one of a path datagram (`pd`) on congestion control alone, so it may take of the
-/// records kept for probes; any other on `send_room_spec`.
-pub open spec fn gate_room(v: SpecRecovery, q: PathId, pd: bool) -> u64 {
-    if pd { cc_room_spec(v, q) } else { send_room_spec(v, q) }
+/// What a non-probe packet on `q` is gated on: one gated on congestion control alone (`cc`, `cc_gated`) may take of the records kept
+/// for probes; any other is gated on `send_room_spec`.
+pub open spec fn gate_room(v: SpecRecovery, q: PathId, cc: bool) -> u64 {
+    if cc { cc_room_spec(v, q) } else { send_room_spec(v, q) }
+}
+
+//= https://www.rfc-editor.org/rfc/rfc9001#section-4.1.2
+//# The server MUST send a
+//# HANDSHAKE_DONE frame as soon as the handshake is complete.
+/// A path datagram (`pd`, RFC 9000 §8.2.2) and a packet with HANDSHAKE_DONE: no limit of ours on records holds either back, short of
+/// a table with none free.
+pub open spec fn cc_gated(pd: bool, frames: Seq<crate::sent::RecFrame>) -> bool {
+    pd || frames.contains(crate::sent::RecFrame::HandshakeDone)
 }
 
 /// Space `k` has a record in flight: counted, and not one of the backlog's unprocessed acknowledged or lost ones.

@@ -91,7 +91,7 @@ fn h3api_request_lifecycle() {
     assert_eq!((res, kinds(o)), (Ok(()), vec!["write 0".to_string()]));
     assert_eq!(c.send_response(0, &r, true, Tracked::assume_new()).0, Err(()));
     assert_eq!(kinds(c.on_stream_data(4, &get("/a"), false, Tracked::assume_new())), vec!["req 4"]);
-    assert_eq!(kinds(c.on_stream_reset(4, 0, Tracked::assume_new())), vec![format!("reset 4 {H3_REQUEST_INCOMPLETE}")]);
+    assert_eq!(kinds(c.on_stream_reset(4, 0, false, Tracked::assume_new())), vec![format!("reset 4 {H3_REQUEST_INCOMPLETE}")]);
     assert_eq!(c.send_response(4, &r, true, Tracked::assume_new()).0, Err(()));
     assert_eq!(kinds(c.on_stop_sending(3, 0, Tracked::assume_new())), vec![format!("close {H3_CLOSED_CRITICAL_STREAM}")]);
 }

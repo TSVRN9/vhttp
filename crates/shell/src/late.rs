@@ -1,5 +1,5 @@
 //! The losses that no packet opened decided (RFC 9002 §6.1.2, §6.2.4; master clause B7): a timeout found them, so by the acts so far they are
-//! overtaken at the time of the last clock reading (`master::overtaken`); or a PTO expired before, and its probe needs their room.
+//! overtaken at the time of the last clock reading (`master::overtaken`); or a space waits for its probe, which needs their room.
 #![allow(unused_imports)]
 use vstd::prelude::*;
 
@@ -24,75 +24,161 @@ use quic::api_spec::ld_aloft::{lemma_queued_ok, queued_ok};
 #[cfg(verus_keep_ghost)]
 use quic::api_spec::ld_fold::{lemma_queue_step, waiting};
 #[cfg(verus_keep_ghost)]
-use quic::api_spec::ld_run::{first_lost, ld_ok, probe_owed, rfc_lost, sents};
+use quic::api_spec::ld_run::{first_lost, ld_ok, rfc_lost, sents};
 use quic::api_spec::ld_run::{LdAct, LdRun, LdState};
-use quic::datagram::PathId;
+use quic::datagram::{PathId, SpecOutPacket};
+#[cfg(verus_keep_ghost)]
+use quic::api_spec::ld_held::lemma_flying_has;
+#[cfg(verus_keep_ghost)]
+use quic::api_spec::ld_sent::{elic, flying, in_flight};
+#[cfg(verus_keep_ghost)]
+use quic::frame::spec_frame_type;
+#[cfg(verus_keep_ghost)]
+use quic::payload::ack_eliciting;
 use quic::payload::PacketKind;
 
 verus! {
 
 // =====================================================================================================================
-// A PTO came first
+// A probe is owed
 // =====================================================================================================================
 
-/// A PTO expired in `a`.
-pub open spec fn had_pto(a: Seq<Act>) -> bool {
-    exists|i: int| 0 <= i < a.len() && (#[trigger] a[i]) is Pto
+/// A space in use waits for its probe.
+pub open spec fn room(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>) -> bool {
+    exists|j: PacketKind| #[trigger] unprobed(h, cfg, l, a, j) && !discarded(h, cfg, l, a, j)
 }
 
-/// Recovery owes a probe only if the acts have a PTO.
-pub open spec fn owing(a: Seq<Act>, s: LdState) -> bool {
-    probe_owed(s.v) ==> had_pto(a)
+/// Every space that recovery says owes a probe, the acts `a` leave waiting for one.
+#[verifier::opaque]
+pub open spec fn probes_waited(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, s: LdState) -> bool {
+    forall|k: PacketKind| #[trigger] s.v.probes_owed[sp(k)] > 0 ==> unprobed(h, cfg, l, a, k)
 }
 
-pub proof fn lemma_owing_more(a: Seq<Act>, ys: Seq<Act>, s: LdState)
+/// No packet in flight is sent by the acts `ys`.
+pub open spec fn unsent_in(ys: Seq<Act>) -> bool {
+    forall|i: int| 0 <= i < ys.len() ==> ((#[trigger] ys[i]) matches Act::Sent { ps, .. } ==> flying(ps).len() == 0)
+}
+
+/// A datagram that probes a space has a packet in flight.
+pub proof fn lemma_probe_flies(ps: Seq<SpecOutPacket>, k: PacketKind)
     requires
-        owing(a, s),
+        probed_in(ps, k),
     ensures
-        owing(a + ys, s),
+        flying(ps).len() > 0,
 {
-    if had_pto(a) {
-        let i = choose|i: int| 0 <= i < a.len() && (#[trigger] a[i]) is Pto;
-        assert((a + ys)[i] is Pto);
+    let i = choose|i: int| 0 <= i < ps.len() && (#[trigger] ps[i]).kind == k && eliciting(ps[i].frames) && !path_probe(ps[i].frames);
+    assert(elic(ps[i])) by {
+        let f = choose|f: int| 0 <= f < ps[i].frames.len() && ack_eliciting(spec_frame_type(#[trigger] ps[i].frames[f]));
     }
+    assert(in_flight(ps[i]));
+    let y = lemma_flying_has(ps, i);
 }
 
-pub proof fn lemma_owing_step(a: Seq<Act>, r: LdRun, i: int, addrs: Map<PathId, Addr>)
+pub proof fn lemma_unprobed_add(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, ys: Seq<Act>, k: PacketKind)
     requires
-        ld_ok(r),
-        0 <= i < r.steps.len(),
-        owing(a, r.at(i)),
+        unsent_in(ys),
+        unprobed(h, cfg, l, a, k),
     ensures
-        owing(a + step_acts(r.at(i), r.steps[i].act, r.steps[i].to, addrs), r.at(i + 1)),
+        unprobed(h, cfg, l, a + ys, k),
+    decreases ys.len(),
 {
-    let ys = step_acts(r.at(i), r.steps[i].act, r.steps[i].to, addrs);
-    if r.steps[i].act is Pto {
-        quic::api_spec::ld_thm::lemma_at(r, i);
-        assert((a + ys)[a.len() as int] is Pto);
+    if ys.len() == 0 {
+        assert(a + ys =~= a);
     } else {
-        if probe_owed(r.at(i + 1).v) {
-            lemma_owed(r, i);
+        let zs = ys.drop_last();
+        assert(unsent_in(zs)) by {
+            assert forall|i: int| 0 <= i < zs.len() implies ((#[trigger] zs[i]) matches Act::Sent { ps, .. } ==> flying(ps).len() == 0) by {
+                assert(zs[i] == ys[i]);
+            }
         }
-        lemma_owing_more(a, ys, r.at(i));
+        lemma_unprobed_add(h, cfg, l, a, zs, k);
+        if let Act::Sent { ps, .. } = ys[ys.len() - 1] {
+            if probed_in(ps, k) {
+                lemma_probe_flies(ps, k);
+            }
+        }
+        assert((a + ys).drop_last() =~= a + zs);
+        assert((a + ys).last() == ys.last());
     }
 }
 
-pub proof fn lemma_owing_run(a: Seq<Act>, r: LdRun, i: int, j: int, addrs: Map<PathId, Addr>)
+pub proof fn lemma_probing_add(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, ys: Seq<Act>, s: LdState)
+    requires
+        unsent_in(ys),
+        probes_waited(h, cfg, l, a, s),
+    ensures
+        probes_waited(h, cfg, l, a + ys, s),
+{
+    reveal(probes_waited);
+    assert forall|k: PacketKind| #[trigger] s.v.probes_owed[sp(k)] > 0 implies unprobed(h, cfg, l, a + ys, k) by {
+        lemma_unprobed_add(h, cfg, l, a, ys, k);
+    }
+}
+
+/// Acts that neither send nor discard keep the room.
+pub proof fn lemma_room_add(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, ys: Seq<Act>)
+    requires
+        forall|i: int| 0 <= i < ys.len() ==> tame(#[trigger] ys[i]) && !(ys[i] is Sent),
+        room(h, cfg, l, a),
+    ensures
+        room(h, cfg, l, a + ys),
+{
+    let j = choose|j: PacketKind| #[trigger] unprobed(h, cfg, l, a, j) && !discarded(h, cfg, l, a, j);
+    lemma_unprobed_add(h, cfg, l, a, ys, j);
+    lemma_rec_keep(h, cfg, l, a, ys, j);
+}
+
+/// With no PTO, a space owes no probe that it did not owe.
+pub proof fn lemma_probing_on(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, r: LdRun, i: int, j: int)
     requires
         ld_ok(r),
         0 <= i <= j <= r.steps.len(),
-        owing(a, r.at(i)),
+        forall|v: int| i <= v < j ==> !((#[trigger] r.steps[v]).act is Pto),
+        probes_waited(h, cfg, l, a, r.at(i)),
     ensures
-        owing(a + run_acts(r, addrs, i, j), r.at(j)),
+        probes_waited(h, cfg, l, a, r.at(j)),
     decreases j - i,
 {
-    if i == j {
-        assert(a + run_acts(r, addrs, i, j) =~= a);
+    if i < j {
+        lemma_probing_on(h, cfg, l, a, r, i, j - 1);
+        reveal(probes_waited);
+        assert forall|k: PacketKind| #[trigger] r.at(j).v.probes_owed[sp(k)] > 0 implies unprobed(h, cfg, l, a, k) by {
+            assert(!(r.steps[j - 1].act is Pto));
+            lemma_owed(r, j - 1, sp(k));
+            assert(r.at(j - 1).v.probes_owed[sp(k)] > 0);
+        }
+    }
+}
+
+/// A packet given up: some space in use waits for its probe.
+pub proof fn lemma_evicted_room(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, r: LdRun, v: int)
+    requires
+        ld_ok(r),
+        0 <= v < r.steps.len(),
+        r.steps[v].act is Evicted,
+        probes_waited(h, cfg, l, a, r.at(v)),
+        given_too(h, cfg, l, a, r.at(v)),
+    ensures
+        room(h, cfg, l, a),
+{
+    lemma_evicted_owed(r, v);
+    quic::api_spec::ld_fate::lemma_fit(r, v);
+    let s = r.at(v);
+    let k = if s.v.probes_owed[0] > 0 {
+        PacketKind::Initial
+    } else if s.v.probes_owed[1] > 0 {
+        PacketKind::Handshake
     } else {
-        lemma_owing_run(a, r, i, j - 1, addrs);
-        let ys = run_acts(r, addrs, i, j - 1);
-        lemma_owing_step(a + ys, r, j - 1, addrs);
-        assert(a + run_acts(r, addrs, i, j) =~= a + ys + step_acts(r.at(j - 1), r.steps[j - 1].act, r.steps[j - 1].to, addrs));
+        PacketKind::OneRtt
+    };
+    assert(s.v.probes_owed[sp(k)] > 0);
+    reveal(probes_waited);
+    assert(unprobed(h, cfg, l, a, k));
+    reveal(given_too);
+    if discarded(h, cfg, l, a, k) {
+        assert(given_up(s, k));
+        assert(s.v.space_gen[sp(k)] > 0);
+        assert(false);
     }
 }
 
@@ -103,7 +189,7 @@ pub proof fn lemma_owing_run(a: Seq<Act>, r: LdRun, i: int, j: int, addrs: Map<P
 /// Packet `pn` of `k`, a space in use, undecided by the last packet opened, may be declared lost after `a`, by the round trip to `at`.
 #[verifier::opaque]
 pub open spec fn slack(h: Seq<Ev>, cfg: SpecConfig, l: Life, at: Addr, a: Seq<Act>, k: PacketKind, pn: u64) -> bool {
-    !discarded(h, cfg, l, a, k) && (had_pto(a) || forall|j: int| #[trigger] known(h, a, k, pn, j) ==> overtaken(
+    !discarded(h, cfg, l, a, k) && (room(h, cfg, l, a) || forall|j: int| #[trigger] known(h, a, k, pn, j) ==> overtaken(
         pkts(h, a)[j],
         top_named(frames_in(h, a), k),
         time_of(h, a),
@@ -167,9 +253,12 @@ pub proof fn lemma_rulings_lose(h: Seq<Ev>, cfg: SpecConfig, l: Life, at: Addr, 
         assert(slack(h, cfg, l, at, a + zs, k, pn)) by {
             reveal(slack);
             lemma_rec_keep(h, cfg, l, a, zs, k);
-            if had_pto(a) {
-                let i = choose|i: int| 0 <= i < a.len() && (#[trigger] a[i]) is Pto;
-                assert((a + zs)[i] is Pto);
+            if room(h, cfg, l, a) {
+                assert forall|i: int| 0 <= i < zs.len() implies tame(#[trigger] zs[i]) && !(zs[i] is Sent) by {
+                    assert(zs[i] == ys[i]);
+                    assert(slack_act(h, cfg, l, at, a, ys[i]));
+                }
+                lemma_room_add(h, cfg, l, a, zs);
             } else {
                 assert forall|j: int| #[trigger] known(h, a + zs, k, pn, j) implies overtaken(
                     pkts(h, a + zs)[j],
@@ -403,7 +492,7 @@ pub proof fn lemma_lost_slack(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>,
         0 <= v < r.steps.len(),
         r.steps[v].act is Lost || r.steps[v].act is Evicted,
         timely(h, cfg, l, a, r, v, v + 1),
-        owing(a, r.at(v)),
+        r.steps[v].act is Evicted ==> room(h, cfg, l, a),
         r.at(v).v.rtt.dom() == set![z],
         r.at(v).v.rtt[z] == rtt(h, cfg, l, a, x),
         forall|k: PacketKind| #[trigger] r.at(v).la[sp(k)] == top_named(frames_in(h, a), k),

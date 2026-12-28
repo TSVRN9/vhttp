@@ -629,7 +629,9 @@ pub struct RxPaths {
 
 /// The paths' step over the datagram whose packets' work is `evs` (RFC 9000 §8, §9).
 pub open spec fn rx_paths_ok(w: RxPaths, evs: Seq<RxRecEv>, path: PathId, packets: Seq<SpecPlain>, now: u64, tp: AckTp) -> bool {
-    crate::api_spec::path_heard::paths_heard(w.a, w.b, evs, w.hs, RxCx { path, packets, now, tp, len: w.len, rand: w.rand }, true)
+    &&& crate::api_spec::path_heard::paths_heard(w.a, w.b, evs, w.hs, RxCx { path, packets, now, tp, len: w.len, rand: w.rand }, true)
+    // RFC 9000 §9.4: what is reset is the state of a path whose trace says why.
+    &&& crate::api_spec::path_reset::resets_traced(w.a, w.b, evs, packets)
 }
 
 /// `t` is a chain of the recovery and its history from `o` to `n` through the events `evs`, each sound.

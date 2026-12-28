@@ -343,12 +343,12 @@ pub proof fn lemma_acked_kept(h: Seq<Ev>, cfg: SpecConfig, l: Life, run: Seq<Spe
     lemma_told_kept(h, a, PacketKind::OneRtt, r.at(t).fl[2][y].pn, g);
 }
 
-/// A connection with nothing it owes to send has a HANDSHAKE_DONE in flight or waiting for its report, or one was acknowledged.
+/// A connection whose HANDSHAKE_DONE does not wait to be sent has a HANDSHAKE_DONE in flight or waiting for its report, or one was acknowledged.
 proof fn lemma_done_begun(q: SpecQuicServer)
     requires
         crate::dropped::slot_sound(q),
         q.h3s.conn.v_phase_spec() is Open,
-        q.h3s.conn.v_owed_clear(),
+        !(q.h3s.conn.v_done_state() is Pending),
         q.tls.hs.phase is Complete,
         !given_up(q.h3s.conn.ld.now_state(), PacketKind::OneRtt),
     ensures
@@ -359,7 +359,7 @@ proof fn lemma_done_begun(q: SpecQuicServer)
 {
     let v = q.h3s.conn;
     lemma_slot_inv(q);
-    quic::api_spec::conn_vocab::unfold::lemma_unfold_v_owed_clear(v);
+    quic::api_spec::conn_vocab::unfold::lemma_unfold_v_done_state(v);
     quic::api_spec::conn_vocab::unfold::lemma_unfold_v_live(v, PacketKind::OneRtt);
     quic::api_spec::conn_vocab::unfold::lemma_unfold_v_phase_spec(v);
     reveal(told_held);
@@ -389,7 +389,7 @@ pub proof fn lemma_done_kept(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Se
         stayed(h, led_of(run, units, k).0, led_of(run, units, k).0.who[c], x),
         slot_done(run[k].slots[c].q),
         crate::dropped::slot_sound(run[k].slots[c].q),
-        run[k].slots[c].q.h3s.conn.v_owed_clear(),
+        !(run[k].slots[c].q.h3s.conn.v_done_state() is Pending),
         hs_complete(h, cfg, ls[led_of(run, units, k).0.who[c]], whole_of(run, units, k)[led_of(run, units, k).0.who[c]]),
     ensures
         ({
