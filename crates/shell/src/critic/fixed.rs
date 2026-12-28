@@ -147,14 +147,13 @@ pub proof fn lemma_secret_on_the_wire_rejects(h: Seq<Ev>, at: int, u: Use, x: Se
 {
 }
 
-/// MM-117 (O4): the bytes `h[q]` drew at `o`, no spare ones, are the connection ID of one connection and, once that is gone, of
+/// MM-117 (O4): the bytes `h[q]` drew at `o` are the connection ID of one connection and, once that is gone, of
 /// another (RFC 9000 §10.3.2). The place each life gives for its ID did not have to be the ID's own, so any two would do.
 pub proof fn lemma_id_reused_rejects(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, j: int, k: int, m: u64, n: u64, c: Seq<u8>, q: int, o: int)
     requires
         0 <= j < k < ls.len(),
         id_given(h, ls[j], m, c) && id_given(h, ls[k], n, c),
         forall|p: int, r: int| #[trigger] drawn_at(h, h.len() as int, Use::Id, c, p, r) ==> p == q && r == o,
-        forall|x: int| !#[trigger] spare_for(x, o),
     ensures
         !accounts(h, cfg, ls),
 {
@@ -164,6 +163,27 @@ pub proof fn lemma_id_reused_rejects(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>,
         assert(rand_apart(x, y));
         assert(id_made_at(h, c, x.ids[m]) && id_made_at(h, c, y.ids[n]));
         assert(x.ids[m] == (q, o) && y.ids[n] == (q, o));
+    }
+}
+
+/// cl-holeids (RFC 9000 §8.1): a connection counts for its own, toward the three times it may send, a datagram that names another
+/// connection's ID: the bytes `c`, drawn at one place only, were given to `y` (`ids_drawn_for` and `rand_apart` are clauses of
+/// `accounts`). `x` kept in `x.ids` a place it was free to choose among those of the draw, so it could claim them.
+pub proof fn lemma_id_claimed_twice_rejects(h: Seq<Ev>, x: Life, y: Life, m: u64, c: Seq<u8>, at: int, q: int, o: int)
+    requires
+        0 <= at <= h.len(),
+        ids_drawn_for(h, y),
+        id_given(h, y, m, c),
+        rand_apart(x, y) || rand_apart(y, x),
+        forall|p: int, r: int| #[trigger] drawn_at(h, h.len() as int, Use::Id, c, p, r) ==> p == q && r == o,
+    ensures
+        !id_drawn_by(h, x, at, c),
+{
+    if id_drawn_by(h, x, at, c) {
+        let n = choose|n: u64| #[trigger] x.ids.contains_key(n) && drawn_at(h, at, Use::Id, c, x.ids[n].0, x.ids[n].1);
+        assert(drawn_at(h, h.len() as int, Use::Id, c, x.ids[n].0, x.ids[n].1));
+        assert(y.ids.contains_key(m) && id_made_at(h, c, y.ids[m]));
+        assert(x.ids[n] == (q, o) && y.ids[m] == (q, o));
     }
 }
 

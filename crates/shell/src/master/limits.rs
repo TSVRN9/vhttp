@@ -36,10 +36,10 @@ pub open spec fn bytes_from(h: Seq<Ev>, cfg: SpecConfig, l: Life, n: nat, from: 
     }
 }
 
-/// An ID drawn for the connection, by its place in `l.ids`, before `h[at]`: whether the client was told of it, and whether it retired
+/// An ID drawn for the connection, at the place `l.ids` keeps for it (one place is one connection's, `rand_apart`), before `h[at]`: whether the client was told of it, and whether it retired
 /// it since, is no matter, for the ID leads to this connection and to no other.
 pub open spec fn id_drawn_by(h: Seq<Ev>, l: Life, at: int, c: Seq<u8>) -> bool {
-    exists|n: u64, o: int| l.ids.contains_key(n) && #[trigger] drawn_at(h, at, Use::Id, c, l.ids[n].0, o)
+    exists|n: u64| #[trigger] l.ids.contains_key(n) && drawn_at(h, at, Use::Id, c, l.ids[n].0, l.ids[n].1)
 }
 
 /// No packet was opened after a Handshake packet.

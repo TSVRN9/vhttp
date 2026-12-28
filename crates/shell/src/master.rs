@@ -582,16 +582,10 @@ pub open spec fn id_given(h: Seq<Ev>, l: Life, seq: u64, c: Seq<u8>) -> bool {
     } && q == seq && cid == c)
 }
 
-/// `c` is a connection ID made of the bytes of a draw at `x` (the `Rand` event and the offset in it), or, where those were in use
-/// already, of spare ones of the same pool. So bytes that are no spare make one ID in all (`rand_apart`).
+/// `c` is the connection ID made of the bytes of a draw at `x`: the `Rand` event and the offset in it, a spare's where the server took
+/// spare bytes. So one place makes one ID, and no two connections have one place (`rand_apart`).
 pub open spec fn id_made_at(h: Seq<Ev>, c: Seq<u8>, x: (int, int)) -> bool {
-    exists|o: int| #[trigger] drawn_at(h, h.len() as int, Use::Id, c, x.0, o) && (o == x.1 || spare_for(x.1, o))
-}
-
-/// The spare bytes at offset `o` of a draw are of the pool that offset `x` is in.
-pub open spec fn spare_for(x: int, o: int) -> bool {
-    let z = if x >= crate::io::RAND_POOL { crate::io::RAND_POOL as int } else { 0 };
-    exists|c: int| N_RANGES <= c < n_cands() && o == z + #[trigger] cand_off(c)
+    drawn_at(h, h.len() as int, Use::Id, c, x.0, x.1)
 }
 
 /// Every connection ID given has a place in a draw of its own: `l.ids` says which.

@@ -53,7 +53,7 @@ proof fn lemma_made_early(s: Seq<Ev>, h: Seq<Ev>, r: int, x: Seq<u8>, y: (int, i
     ensures
         was_drawn(h, r - 1, Use::Id, x) || exists|c: int| 0 <= c < n_cands() && #[trigger] cand(first_of(s[r]->Rand_bytes), c) == x,
 {
-    let o = choose|o: int| #[trigger] drawn_at(s, s.len() as int, Use::Id, x, y.0, o) && (o == y.1 || spare_for(y.1, o));
+    let o = choose|o: int| #[trigger] drawn_at(s, s.len() as int, Use::Id, x, y.0, o) && o == y.1;
     assert(quic::conn::RAND_LEN == 129 && RAND_POOL == 579 && DRAW_K == 12 && N_RANGES == 12);
     assert(s[y.0] is Rand);
     if y.0 < r {

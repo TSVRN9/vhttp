@@ -328,7 +328,7 @@ proof fn lemma_made_before(s: Seq<Ev>, h: Seq<Ev>, x: Seq<u8>, y: (int, int))
     ensures
         was_drawn(h, s.len() as int, Use::Id, x),
 {
-    let o = choose|o: int| #[trigger] drawn_at(s, s.len() as int, Use::Id, x, y.0, o) && (o == y.1 || spare_for(y.1, o));
+    let o = choose|o: int| #[trigger] drawn_at(s, s.len() as int, Use::Id, x, y.0, o) && o == y.1;
     lemma_tick_prefix(s, h, y.0);
     assert(h[y.0] == s[y.0]);
     assert(drawn_at(h, s.len() as int, Use::Id, x, y.0, o));
