@@ -15,9 +15,11 @@ A close keeps no state, is one Initial packet under the client's Initial keys an
 nothing (`quic::refusal`, `shell::refusal`). quinn's `Endpoint::initial_close` does the same. The statement: `theorem::refused_sent` in the step,
 `master::close_made` over the run. A server that closes with no reason is refused (`critic::caused::lemma_close_without_reason_rejects`).
 
-The Retry token's key is a source of the secret-reach check at `RetryKey::mac` (tools/ct-driver/taint.txt), with two reviewed claims: the MAC is
-sent in the Retry, and `mac_eq`'s answer is branched on. `sha256_work` passes an empty buffer of its own instead of a promoted `&[]`, which the
-check counts as a global pointer and follows into every argument of the same call.
+## The token key and the secret-reach check
+
+The key of the Retry token is not a source of that check (row bind-retry, open). Its marks for global pointers follow each fn once for all its
+callers: a promoted constant in `quic::tp::put_server_end` goes through `Vec::<u8>::as_slice` into `sha256_cat` and `compress`, and the key's
+one read and its message pass through the same calls. Changing what `sha256_work` passes does not help.
 
 ## Slots
 
