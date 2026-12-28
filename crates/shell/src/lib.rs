@@ -135,6 +135,9 @@ pub mod home_crypto;
 pub mod home_over;
 #[cfg(verus_keep_ghost)]
 pub mod home_replies;
+/// Proof only.
+#[cfg(verus_keep_ghost)]
+pub mod never_out;
 #[cfg(verus_keep_ghost)]
 pub mod home_short;
 #[cfg(verus_keep_ghost)]
