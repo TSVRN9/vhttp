@@ -30,3 +30,17 @@ datagram began).
   holds: a packet in front of another has a long header, its keys are not discarded, and a 1-RTT packet is tried only once the handshake is
   complete, which discards them. If so, removing it takes nothing off what the premise asks. Not proved (the Initial case needs that a complete
   handshake opened a Handshake packet).
+
+## gate-walk-errors: a second look (2026-12-28, cl-walk-errors; read, nothing proved or run)
+
+Not done. A smaller cut of the parent's design (all errors handed over, one chosen after the packets), for whoever takes it:
+
+- In the connection the handed error is used to close in one place, the call of `close_on_error` in `conn/rx.rs` (`on_counted_open_b`). `gate_packet`
+  is `&self` and `ok == gate_spec`, so choosing is a loop before that call, over the errors, for the first that passes.
+- `walk_own` keeps only errors to the first packet's ID, so `close_on_error`'s ID check is the same for all of them.
+- `SpecRx.error` can stay the last one, with the earlier ones in a new field. The walk's specs then only gain a component, and the inner connection specs
+  keep `Option<(u64, SpecPlain)>`, read as "the chosen one".
+- What still cascades: every caller of `conn_step_on_datagram(.., rx.packets, rx.error, ..)` in quictls must say which error was chosen (`exists`), so
+  quic, quictls and shell have to move in one commit. There is no smaller step that verifies and fixes the server.
+- To pay for: one `c_gate` for each earlier error (`c_dgram` pays one), and the list's memory in the walk.
+- It does not close the ordering arm (`turned_oddly` with a good packet behind); judging each error at its turn would.
