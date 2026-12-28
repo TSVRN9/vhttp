@@ -693,7 +693,7 @@ pub open spec fn waits_probe(h: Seq<Ev>, a: Seq<Act>, k: PacketKind) -> bool
 
 /// How many spaces wait for their probe (`waits_probe`).
 #[verifier::opaque]
-pub open spec fn waiting(h: Seq<Ev>, a: Seq<Act>) -> nat {
+pub open spec fn probes_waiting(h: Seq<Ev>, a: Seq<Act>) -> nat {
     (if waits_probe(h, a, PacketKind::Initial) { 1nat } else { 0 }) + (if waits_probe(h, a, PacketKind::Handshake) { 1nat } else { 0 }) + (
     if waits_probe(h, a, PacketKind::OneRtt) { 1nat } else { 0 })
 }
@@ -725,7 +725,7 @@ pub open spec fn probes(h: Seq<Ev>, a: Seq<Act>) -> nat
             //# expiration due to a single lost datagram or to transmit data from
             //# multiple packet number spaces.
             Act::Pto { .. } => 2,
-            Act::Acked { .. } => if n > waiting(h, a) { waiting(h, a) } else { n },
+            Act::Acked { .. } => if n > probes_waiting(h, a) { probes_waiting(h, a) } else { n },
             // a datagram that only validates a path is none of the two, and the window holds it
             Act::Sent { ps, .. } if n > 0 && can_probe(ps) => (n - 1) as nat,
             _ => n,

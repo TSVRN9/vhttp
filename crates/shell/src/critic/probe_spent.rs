@@ -53,8 +53,8 @@ pub proof fn lemma_probe_kept_past_ack_rejects(h: Seq<Ev>, cfg: SpecConfig, l: L
         }
         assert(!waits_probe(h, d, j));
     }
-    assert(waiting(h, a) == 0) by {
-        reveal(waiting);
+    assert(probes_waiting(h, a) == 0) by {
+        reveal(probes_waiting);
     }
     assert(probes(h, c) == 1 && probes(h, d) == 1);
 }
@@ -102,8 +102,8 @@ pub proof fn lemma_owed_probe_after_ack(h: Seq<Ev>, cfg: SpecConfig, l: Life, b:
     assert(waits_probe(h, a, k) && unprobed(h, cfg, l, a, k));
     assert(probes(h, b) == 2);
     assert(probes(h, c) == 2);
-    assert(waiting(h, a) >= 1) by {
-        reveal(waiting);
+    assert(probes_waiting(h, a) >= 1) by {
+        reveal(probes_waiting);
     }
     assert(probes(h, a) >= 1);
 }
