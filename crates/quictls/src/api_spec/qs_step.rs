@@ -164,6 +164,8 @@ pub open spec fn receive_step(
     &&& super::qs_keyed::keyed(new)
     // Once TLS's handshake is complete, it reads 1-RTT packets (RFC 9001 §5.7).
     &&& new.h3s.conn.v_phase_spec() is Open && new.tls.hs.phase is Complete ==> new.h3s.conn.v_live(PacketKind::OneRtt)
+    // RFC 9000 §7.4: the client's parameters it goes by are those TLS has from it, also once it has ended.
+    &&& peer_told(new.h3s.conn, new.tls)
 }
 
 /// `a` and `b` are connections as `quic::api::conn::conn_inv` keeps them: every invariant of theirs may be read off the step.
@@ -427,6 +429,8 @@ pub open spec fn accepted_ok(
     &&& res is None ==> allowed_accept_err(d, tp, accept_keys(d))
     // C34 (ruling COORD-R6): nothing owed yet is lost.
     &&& res matches Some(q) ==> h3s_held_ok(q.h3s)
+    // RFC 9000 §7.4: the client's parameters it goes by are those TLS has from it, also once it has ended.
+    &&& res matches Some(q) ==> peer_told(q.h3s.conn, q.tls)
 }
 
 //= https://www.rfc-editor.org/rfc/rfc9001#section-5.2
@@ -622,6 +626,8 @@ pub open spec fn pump_step(
     &&& exists|v2: SpecQuicServer, v3: SpecQuicServer| #[trigger] pump_chals(old, now, r, new, v2, v3)
     // RFC 9002 §6: its recovery is where its history led, open or not (so what a closing period's probe timeout is made of is told).
     &&& quic::conn::conn_ld_ok(old.v_conn_spec()) && quic::conn::conn_ld_ok(new.v_conn_spec())
+    // RFC 9000 §7.4: the client's parameters it goes by are those TLS has from it, also once it has ended.
+    &&& peer_told(new.h3s.conn, new.tls)
 }
 
 /// The path of the datagram kept.
