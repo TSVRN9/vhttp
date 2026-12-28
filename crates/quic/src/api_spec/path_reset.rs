@@ -297,7 +297,7 @@ pub proof fn theorem_reset_traced_rfc9000_9_4(
 
 /// Critic: a server that reset slot `s` while no trace says why (another path's state, or no validation and no new path
 /// at all) does not meet the datagram's relation, with any events.
-pub proof fn critic_reset_untraced_refused(
+pub proof fn lemma_reset_untraced_rejects(
     o: SpecRecovery,
     n: SpecRecovery,
     ol: super::ld_run::LdRun,
