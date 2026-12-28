@@ -19,7 +19,7 @@ use crate::home_unit::seen_at;
 use crate::judged_run::*;
 use crate::lives::*;
 use crate::master::*;
-use crate::recs::flights;
+use crate::recs::{flights, flown, recorded, Flown};
 use crate::pathed::{lemma_last_opened, lemma_pathed_strip, lemma_turned_last, lemma_turned_strip, on_road, pathed, road, turned};
 use crate::recs::{all_close, closes_from};
 use crate::wrote::lemma_led_heard;
@@ -41,6 +41,18 @@ use quic::api_spec::ld_run::ld_ok;
 #[cfg(verus_keep_ghost)]
 use quic::api_spec::ld_run::sents;
 use quic::api_spec::ld_run::LdRun;
+#[cfg(verus_keep_ghost)]
+use quic::api_spec::ld_run::{sents as sents_of, LdAct, LdStep};
+#[cfg(verus_keep_ghost)]
+use quic::api_spec::ld_held::{low_ok, sends_low};
+#[cfg(verus_keep_ghost)]
+use quic::api_spec::ld_sent::{elic, flying, in_flight};
+#[cfg(verus_keep_ghost)]
+use quic::frame::spec_frame_type;
+#[cfg(verus_keep_ghost)]
+use quic::payload::ack_eliciting;
+#[cfg(verus_keep_ghost)]
+use quic::rec_frames::{desc_spec, descs};
 #[cfg(verus_keep_ghost)]
 use quic::api_spec::ld_caught::all_low;
 use quic::datagram::{PathId, SpecOutPacket};
@@ -521,14 +533,173 @@ pub proof fn lemma_linked_upto(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>
 // What was sent
 // =====================================================================================================================
 
-/// Recovery has counted each 1-RTT packet the client has acknowledged.
-pub open spec fn settled(a: Seq<Act>) -> bool {
-    forall|pn: u64| #[trigger] is_acked(a, PacketKind::OneRtt, pn) ==> is_counted(a, PacketKind::OneRtt, pn)
+/// Each frame of a stream sent is in a 1-RTT packet (RFC 9000 §12.4).
+pub open spec fn streams_late(h: Seq<Ev>, a: Seq<Act>) -> bool {
+    forall|i: int| 0 <= i < frames_out(h, a).len() && stream_of((#[trigger] frames_out(h, a)[i]).f) is Some ==> frames_out(h, a)[i].k is OneRtt
+}
+
+/// Recovery has counted each 1-RTT packet the client has acknowledged, and only those carry frames of streams.
+pub open spec fn settled(h: Seq<Ev>, a: Seq<Act>) -> bool {
+    &&& forall|pn: u64| #[trigger] is_acked(a, PacketKind::OneRtt, pn) ==> is_counted(a, PacketKind::OneRtt, pn)
+    &&& streams_late(h, a)
+}
+
+proof fn lemma_sent_step(s: Seq<LdStep>, z: int) -> (t: int)
+    requires
+        0 <= z < sents_of(s).len(),
+    ensures
+        0 <= t < s.len(),
+        s[t].act matches LdAct::Sent { k, r, .. } && sents_of(s)[z] == (k, r),
+    decreases s.len(),
+{
+    reveal_with_fuel(sents_of, 2);
+    assert(s.len() > 0);
+    let d = s.drop_last();
+    if z < sents_of(d).len() {
+        let t = lemma_sent_step(d, z);
+        assert(d[t] == s[t]);
+        t
+    } else {
+        s.len() - 1
+    }
+}
+
+proof fn lemma_in_dgram(now: u64, to: Addr, ps: Seq<SpecOutPacket>, i: int) -> (o: (int, int))
+    requires
+        0 <= i < frames_of(now, to, ps).len(),
+    ensures
+        0 <= o.0 < ps.len() && 0 <= o.1 < ps[o.0].frames.len(),
+        frames_of(now, to, ps)[i].k == ps[o.0].kind,
+        frames_of(now, to, ps)[i].f == ps[o.0].frames[o.1],
+    decreases ps.len(),
+{
+    let d = ps.drop_last();
+    if i < frames_of(now, to, d).len() {
+        let (j, y) = lemma_in_dgram(now, to, d, i);
+        assert(d[j] == ps[j]);
+        (j, y)
+    } else {
+        (ps.len() - 1, i - frames_of(now, to, d).len())
+    }
+}
+
+proof fn lemma_flies(ps: Seq<SpecOutPacket>, j: int) -> (z: int)
+    requires
+        0 <= j < ps.len(),
+        in_flight(ps[j]),
+    ensures
+        0 <= z < flying(ps).len(),
+        flying(ps)[z] == ps[j],
+    decreases ps.len(),
+{
+    let d = ps.drop_last();
+    if j == ps.len() - 1 {
+        flying(d).len() as int
+    } else {
+        assert(d[j] == ps[j]);
+        lemma_flies(d, j)
+    }
+}
+
+proof fn lemma_described(fs: Seq<SpecFrame>, y: int) -> (z: int)
+    requires
+        0 <= y < fs.len(),
+        desc_spec(fs[y]) is Some,
+    ensures
+        0 <= z < descs(fs).len(),
+        descs(fs)[z] == desc_spec(fs[y])->0,
+    decreases fs.len(),
+{
+    let d = fs.drop_last();
+    if y == fs.len() - 1 {
+        descs(d).len() as int
+    } else {
+        assert(d[y] == fs[y]);
+        lemma_described(d, y)
+    }
+}
+
+/// Recovery's records below 1-RTT are of CRYPTO alone, and each packet in flight is one of them.
+#[verifier::spinoff_prover]
+proof fn lemma_streams_late(h: Seq<Ev>, r: LdRun, a: Seq<Act>, rest: Seq<Flown>, m: Map<PathId, Addr>)
+    requires
+        all_low(r),
+        tied(sents_of(r.steps), flights(h, a) + rest, m),
+    ensures
+        streams_late(h, a),
+    decreases a.len(),
+{
+    if a.len() > 0 {
+        let d = a.drop_last();
+        match a.last() {
+            Act::Sent { at, ps, .. } => {
+                let fl = flown(h[at], ps);
+                assert(flights(h, a) + rest =~= flights(h, d) + (fl + rest));
+                lemma_streams_late(h, r, d, fl + rest, m);
+                let (now, to) = (ev_now(h[at]), ev_peer(h[at]));
+                let fo = frames_out(h, a);
+                assert forall|i: int| 0 <= i < fo.len() && stream_of((#[trigger] fo[i]).f) is Some implies fo[i].k is OneRtt by {
+                    let n = frames_out(h, d).len() as int;
+                    if i < n {
+                        assert(fo[i] == frames_out(h, d)[i]);
+                    } else {
+                        assert(fo[i] == frames_of(now, to, ps)[i - n]);
+                        let (j, y) = lemma_in_dgram(now, to, ps, i - n);
+                        let p = ps[j];
+                        assert(elic(p)) by {
+                            if let SpecFrame::Stream { offset, fin, .. } = p.frames[y] {
+                                quic::frame::lemma_stream_type_bits(if offset > 0 { 4 } else { 0 }, if fin { 1 } else { 0 });
+                            }
+                            assert(ack_eliciting(spec_frame_type(p.frames[y])));
+                        }
+                        let z = lemma_flies(ps, j);
+                        let q = flights(h, d).len() + z;
+                        let all = flights(h, a) + rest;
+                        assert(all[q] == fl[z]);
+                        reveal(tied);
+                        let x = sents_of(r.steps)[q];
+                        assert(recorded(x, all[q], m));
+                        assert(x.0 == p.kind && x.1.frames == descs(p.frames));
+                        if !(p.kind is OneRtt) {
+                            let t = lemma_sent_step(r.steps, q);
+                            reveal(all_low);
+                            assert(sends_low(r.steps[t].act));
+                            let w = lemma_described(p.frames, y);
+                            assert(low_ok(x.1));
+                            assert(x.1.frames[w] is Crypto);
+                        }
+                    }
+                }
+            },
+            _ => {
+                assert(flights(h, a) =~= flights(h, d));
+                lemma_streams_late(h, r, d, rest, m);
+                assert(frames_out(h, a) =~= frames_out(h, d));
+            },
+        }
+    }
+}
+
+/// So each frame of a stream is in a 1-RTT packet, in a transmit's history too.
+proof fn lemma_late_at(h: Seq<Ev>, r: LdRun, o: int, b: Seq<Act>, xs: Seq<Act>, m: Map<PathId, Addr>, v: int, f: Seq<Act>)
+    requires
+        starts_at(h, r, true, o, b, xs, m),
+        all_low(r),
+        0 <= v <= xs.len(),
+        flights(h, f) == flights(h, b) + flights(h, xs.take(v)),
+    ensures
+        streams_late(h, f),
+{
+    crate::judged_run::lemma_flights_cat(h, xs.take(v), xs.skip(v));
+    assert(xs.take(v) + xs.skip(v) =~= xs);
+    assert(flights(h, f) + flights(h, xs.skip(v)) =~= flights(h, b) + flights(h, xs));
+    reveal(starts_at);
+    lemma_streams_late(h, r, f, flights(h, xs.skip(v)), m);
 }
 
 /// A datagram of `ps` sent after `a` says nothing again, and unless it only closes, `a` is settled.
 pub open spec fn calm(h: Seq<Ev>, a: Seq<Act>, ps: Seq<SpecOutPacket>) -> bool {
-    hushed(h, a, ps) && (!all_close(ps) ==> settled(a))
+    hushed(h, a, ps) && (!all_close(ps) ==> settled(h, a))
 }
 
 /// No datagram of the acts says again what recovery had taken in the acknowledgment of, when it was sent.
@@ -538,14 +709,15 @@ pub open spec fn sent_hushed(h: Seq<Ev>, a: Seq<Act>) -> bool {
 }
 
 /// Acts that acknowledge nothing keep it.
-proof fn lemma_settled_on(b: Seq<Act>, a: Seq<Act>)
+proof fn lemma_settled_on(h: Seq<Ev>, b: Seq<Act>, a: Seq<Act>)
     requires
-        settled(b),
+        settled(h, b),
+        streams_late(h, a),
         b.len() <= a.len(),
         a.take(b.len() as int) =~= b,
         forall|x: int| b.len() <= x < a.len() ==> !((#[trigger] a[x]) is Acked),
     ensures
-        settled(a),
+        settled(h, a),
 {
     let one = PacketKind::OneRtt;
     assert forall|pn: u64| #[trigger] is_acked(a, one, pn) implies is_counted(a, one, pn) by {
@@ -596,7 +768,6 @@ proof fn lemma_settled_weave(h: Seq<Ev>, r: LdRun, m: Map<PathId, Addr>, o: int,
         starts_at(h, r, true, o, b, xs, m),
         polls_on(r, o),
         b.len() > 0,
-        settled(b),
         forall|v: int| 0 <= v < xs.len() ==> (#[trigger] xs[v]) is Sent,
         0 <= n <= xs.len(),
     ensures
@@ -659,8 +830,9 @@ proof fn lemma_settled_at(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, uni
         ld_ok(r),
         r.grew(run[i].slots[c].q.h3s.conn.ld),
         linked(b, r, run[i].slots[c].q.h3s.conn.ld.steps.len() as int),
+        streams_late(h, b),
     ensures
-        settled(b),
+        settled(h, b),
 {
     hide(server_ok_run);
     let w = led_of(run, units, i).0;
@@ -845,6 +1017,9 @@ proof fn lemma_turned_says(h: Seq<Ev>, a: Seq<Act>, i: int, to: Addr, ps: Seq<Sp
         ) by {}
     }
     if !all_close(ps) {
+        assert(streams_late(h, b)) by {
+            assert(frames_out(h, b) == frames_out(h, a));
+        }
         assert forall|pn: u64| #[trigger] is_acked(b, PacketKind::OneRtt, pn) implies is_counted(b, PacketKind::OneRtt, pn) by {
             assert(is_acked(a, PacketKind::OneRtt, pn));
         }
@@ -1143,7 +1318,7 @@ proof fn lemma_hushed_sent(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, un
             &&& linked(b, r, o)
             &&& b.len() > 0
             &&& apart_all(pkts(h, woven(r, m, true, o, b, xs)))
-            &&& settled(b)
+            &&& settled(h, b)
         }),
 {
     hide(server_ok_run);
@@ -1184,9 +1359,13 @@ proof fn lemma_hushed_sent(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, un
     assert(ld_ok(r)) by {
         reveal(starts_at);
     }
-    lemma_settled_at(h, cfg, run, units, i, c, b, r);
     lemma_open_polled(h, cfg, run, units, i, c);
     lemma_polls_low(e, r);
+    assert(streams_late(h, b)) by {
+        assert(flights(h, b) =~= flights(h, b) + flights(h, xs.take(0)));
+        lemma_late_at(h, r, o, b, xs, m, 0, b);
+    }
+    lemma_settled_at(h, cfg, run, units, i, c, b, r);
     lemma_whole_flights(h, w.ls, fs, j);
     assert(even(h, r, o, b)) by {
         reveal(even);
@@ -1226,7 +1405,7 @@ proof fn lemma_hushed_each(h: Seq<Ev>, r: LdRun, o: int, b: Seq<Act>, xs: Seq<Ac
         all_low(r),
         linked(b, r, o),
         b.len() > 0,
-        settled(b),
+        settled(h, b),
         forall|v: int| 0 <= v < xs.len() ==> (#[trigger] xs[v]) is Sent,
         apart_all(pkts(h, woven(r, m, true, o, b, xs))),
     ensures
@@ -1245,7 +1424,9 @@ proof fn lemma_hushed_each(h: Seq<Ev>, r: LdRun, o: int, b: Seq<Act>, xs: Seq<Ac
         }
         lemma_hushed_act(h, r, o, b, xs, m, v, f);
         lemma_settled_weave(h, r, m, o, b, xs, v);
-        lemma_settled_on(b, f);
+        let p = lemma_linked_before(h, r, o, b, xs, m, v, f);
+        lemma_late_at(h, r, o, b, xs, m, v, f);
+        lemma_settled_on(h, b, f);
     }
 }
 
@@ -1350,15 +1531,6 @@ proof fn lemma_hushed_before(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, 
         }
         assert(run[i].slots.dom().contains(c));
     }
-    lemma_settled_at(h, cfg, run, units, i, c, b, y.r);
-    assert(settled(b + xs.take(v))) by {
-        let f = b + xs.take(v);
-        assert(f.take(b.len() as int) =~= b);
-        assert forall|x: int| b.len() <= x < f.len() implies !((#[trigger] f[x]) is Acked) by {
-            assert(f[x] == xs[x - b.len()]);
-        }
-        lemma_settled_on(b, f);
-    }
     lemma_polls_low(e, y.r);
     assert(even(h, y.r, o, b)) by {
         reveal(even);
@@ -1382,6 +1554,24 @@ proof fn lemma_hushed_before(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, 
         crate::strip::lemma_strip_len(b);
     }
     assert(zs.take(v) =~= xs.take(v));
+    assert(starts_at(h, y.r, true, o, b, zs, y.addrs));
+    assert(streams_late(h, b)) by {
+        assert(flights(h, b) =~= flights(h, b) + flights(h, zs.take(0)));
+        lemma_late_at(h, y.r, o, b, zs, y.addrs, 0, b);
+    }
+    lemma_settled_at(h, cfg, run, units, i, c, b, y.r);
+    assert(settled(h, b + xs.take(v))) by {
+        let f = b + xs.take(v);
+        assert(f.take(b.len() as int) =~= b);
+        assert forall|x: int| b.len() <= x < f.len() implies !((#[trigger] f[x]) is Acked) by {
+            assert(f[x] == xs[x - b.len()]);
+        }
+        assert(streams_late(h, f)) by {
+            crate::judged_run::lemma_flights_cat(h, b, zs.take(v));
+            lemma_late_at(h, y.r, o, b, zs, y.addrs, v, f);
+        }
+        lemma_settled_on(h, b, f);
+    }
     let f = b + xs.take(v);
     assert(apart_all(pkts(h, f))) by {
         lemma_cfg_upto(h, cfg, run, units, i + 1);
