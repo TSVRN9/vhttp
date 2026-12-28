@@ -26,6 +26,11 @@ only for a packet in error (the premise `errors_answered`).
    (a) `came_to` to say of the acts after the turn that they lie behind (the places above; the second pass's are 1-RTT, the last packet), and
    (b) that no act after the datagram's unit in its turn opens a packet. A turn runs at most one datagram or pump unit (`Server::turn`), but no
    clause over the run says so: it has to be added for the stash, whose refeed opens an earlier datagram's packet.
+   Where to take (b) from: `fair::woven` (in the server's invariant) allows one `compose::is_work` unit a turn, each turn with its clock read
+   first (`clock_first`; boot's steps are outside it), and only `exact::moved_next`'s Datagram and Pump arms add an `Opened` act. It has to be
+   brought to the run that `story.rs` proves the clauses of, then to `packets_left::lemma_turned_there`.
+   For (a)'s second pass, `places_by` gives `only_app` for the entries past the marked ones; that each lies at or behind the dropped packet
+   needs that a 1-RTT entry is at the datagram's short header (`walk_gen::lemma_short_is_last`).
 2. The first datagram: `qs_first` to expose the walk's places for `first_met::full_oddly`.
 3. `left_behind` (row e4-gen-tried): given to the session gentried on 2026-12-28.
 
