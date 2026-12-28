@@ -56,3 +56,13 @@ docs/rca/2026-12-28-abandoned-challenge-answer.md. Both fixed in the server; the
   a client that stays at an address and answers no challenge. Sent back to the coordinator.
 - What the gap is: `validated` and `confirms` only turn once, so an answer ignored on a path already validated changes neither (it may
   still change `carried_full`). The gap is of paths never validated.
+
+## Step 4 (`paths_rtt`)
+
+On branch phase-cl-recpaths-rtt (not merged: its lemma has no caller yet): bytes in flight of every path and the unmet addresses,
+at every view. Not proved: round trip and window. They need `current_path(acts) ==` the active path as a datagram arrives (row
+mm-path-act) and that `master::confirms` and recovery's `LdAct::Reset` happen at the same packets, where no path's kept list
+overflowed (row mm-past-full).
+
+- Fixed on the way: an ACK after a NEW_CONNECTION_ID that moved the connection took the new path's threshold
+  (docs/rca/2026-12-28-ack-after-a-move-took-the-new-paths-threshold.md).

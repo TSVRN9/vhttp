@@ -157,7 +157,7 @@ pub proof fn lemma_response_validates_rejects(old: SpecConn, new: SpecConn, path
     crate::conn::lemma_rx_rec_steps_unfold(old.rs, new.rs, old.ld, new.ld, path, ps, new.v_now_spec(), old.v_peer_ack_tp_spec(), new.v_rx_rec_req(old, path), w);
     let evs = choose|evs: Seq<crate::conn::RxRecEv>| #[trigger] crate::conn::rx_paths_ok(w, evs, path, ps, new.v_now_spec(), old.v_peer_ack_tp_spec());
     super::conn_vocab::unfold::lemma_unfold_v_rx_paths(new, old, len as nat, rand);
-    let cx = crate::conn::RxCx { path, packets: ps, now: new.v_now_spec(), tp: old.v_peer_ack_tp_spec(), len: len as nat, rand };
+    let cx = crate::conn::RxCx { path, packets: ps, now: new.v_now_spec(), tp: old.v_peer_ack_tp_spec(), at: old.paths.paths.active_spec(), len: len as nat, rand };
     assert(paths_heard(old.paths.paths, new.paths.paths, evs, w.hs, cx, true));
     let (a, b) = (old.paths.paths, new.paths.paths);
     let (t, u) = (tr(a, q), tr(b, q));

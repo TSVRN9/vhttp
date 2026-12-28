@@ -114,10 +114,10 @@ pub proof fn lemma_homed_sent(o: LdRun, n: LdRun, mad: u64, z: PathId, none: boo
 }
 
 /// One event of a datagram on `path`.
-proof fn lemma_homed_ev(o: RecSt, n: RecSt, e: RxRecEv, path: PathId, packets: Seq<SpecPlain>, now: u64, tp: AckTp)
+proof fn lemma_homed_ev(o: RecSt, n: RecSt, e: RxRecEv, path: PathId, packets: Seq<SpecPlain>, now: u64, tp: AckTp, at: PathId)
     requires
         homed(o.ld, path_slot(path)),
-        rx_rec_ev_ok(o, n, e, path, packets, now, tp),
+        rx_rec_ev_ok(o, n, e, path, packets, now, tp, at),
     ensures
         homed(n.ld, path_slot(path)),
 {
@@ -144,20 +144,20 @@ proof fn lemma_homed_ev(o: RecSt, n: RecSt, e: RxRecEv, path: PathId, packets: S
     }
 }
 
-proof fn lemma_homed_evs(t: Seq<RecSt>, evs: Seq<RxRecEv>, x: int, path: PathId, packets: Seq<SpecPlain>, now: u64, tp: AckTp)
+proof fn lemma_homed_evs(t: Seq<RecSt>, evs: Seq<RxRecEv>, x: int, path: PathId, packets: Seq<SpecPlain>, now: u64, tp: AckTp, at: PathId)
     requires
         t.len() == evs.len() + 1,
         0 <= x <= evs.len(),
         homed(t[0].ld, path_slot(path)),
-        forall|x: int| 0 <= x < evs.len() ==> rx_rec_ev_ok(t[x], t[x + 1], #[trigger] evs[x], path, packets, now, tp),
+        forall|x: int| 0 <= x < evs.len() ==> rx_rec_ev_ok(t[x], t[x + 1], #[trigger] evs[x], path, packets, now, tp, at),
     ensures
         homed(t[x].ld, path_slot(path)),
     decreases x,
 {
     if x > 0 {
-        lemma_homed_evs(t, evs, x - 1, path, packets, now, tp);
-        assert(rx_rec_ev_ok(t[x - 1], t[x - 1 + 1], evs[x - 1], path, packets, now, tp));
-        lemma_homed_ev(t[x - 1], t[x], evs[x - 1], path, packets, now, tp);
+        lemma_homed_evs(t, evs, x - 1, path, packets, now, tp, at);
+        assert(rx_rec_ev_ok(t[x - 1], t[x - 1 + 1], evs[x - 1], path, packets, now, tp, at));
+        lemma_homed_ev(t[x - 1], t[x], evs[x - 1], path, packets, now, tp, at);
     }
 }
 
@@ -174,11 +174,12 @@ pub proof fn lemma_homed_datagram(a: SpecConn, b: SpecConn, path: PathId, len: u
 {
     reveal(crate::conn::conn_rec_kept);
     let (w, req) = (b.v_rx_paths(a, len as nat, rand), b.v_rx_rec_req(a, path));
+    let at = w.a.active_spec();
     let (t0, tp) = (b.v_now_spec(), a.v_peer_ack_tp_spec());
     lemma_rx_rec_steps_unfold(a.rs, b.rs, a.ld, b.ld, path, packets, t0, tp, req, w);
     let (evs, t) = choose|evs: Seq<RxRecEv>, t: Seq<RecSt>| #[trigger] rx_rec_chain(RecSt { v: a.rs->0, ld: a.ld, active: w.a.active_spec() }, RecSt { v: b.rs->0, ld: b.ld, active: w.b.active_spec() },
-        evs, t, path, packets, t0, tp, req) && crate::conn::rx_paths_ok(w, evs, path, packets, t0, tp);
-    lemma_homed_evs(t, evs, evs.len() as int, path, packets, t0, tp);
+        evs, t, path, packets, t0, tp, at, req) && crate::conn::rx_paths_ok(w, evs, path, packets, t0, tp);
+    lemma_homed_evs(t, evs, evs.len() as int, path, packets, t0, tp, at);
 }
 
 /// The history went on from `o` to `n` by steps that no frame received makes, and that give up no space.
