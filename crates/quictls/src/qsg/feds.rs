@@ -34,7 +34,7 @@ use quic::api_spec::h3s_view::SpecH3Server;
 #[cfg(verus_keep_ghost)]
 use quic::api_spec::p4d_pipe::*;
 #[cfg(verus_keep_ghost)]
-use quic::api_spec::pipe_step::accept_datagram_step;
+use quic::api_spec::pipe_step::{accept_datagram_step, again_len, lemma_again_len};
 #[cfg(verus_keep_ghost)]
 use quic::conn::conn_accept_ld;
 #[allow(unused_imports)]
@@ -60,7 +60,7 @@ pub open spec fn feds_on(a: SpecQuicServer, b: SpecQuicServer, path: Option<Path
 }
 
 /// `settle`: h3's pump, then at most `crypto_drop` on a connection not open.
-proof fn lemma_feds_settle(o: SpecQuicServer, n: SpecQuicServer, a0: Seq<AppEvent>, a1: Seq<AppEvent>)
+pub(super) proof fn lemma_feds_settle(o: SpecQuicServer, n: SpecQuicServer, a0: Seq<AppEvent>, a1: Seq<AppEvent>)
     requires
         qs_ensures_settle(o, n, a0, a1),
     ensures
@@ -79,7 +79,7 @@ proof fn lemma_feds_settle(o: SpecQuicServer, n: SpecQuicServer, a0: Seq<AppEven
 }
 
 /// AEAD_LIMIT_REACHED's check: nothing, or a close.
-proof fn lemma_feds_aead(o: SpecQuicServer, n: SpecQuicServer, now: u64)
+pub(super) proof fn lemma_feds_aead(o: SpecQuicServer, n: SpecQuicServer, now: u64)
     requires
         qs_aead_close(o, n, now),
     ensures
@@ -89,26 +89,28 @@ proof fn lemma_feds_aead(o: SpecQuicServer, n: SpecQuicServer, now: u64)
     lemma_fed_kept(o.h3s.conn, n.h3s.conn, None, 0);
 }
 
-/// A datagram read again counts no bytes: its first reading did.
+/// A datagram read again counts its bytes only on a path not held yet, where the first reading counted none.
 proof fn lemma_feds_refeed(o: SpecQuicServer, d: Seq<u8>, path: PathId, now: u64, rand: Seq<u8>, n: SpecQuicServer)
     requires
         o.h3s.conn.rs is Some,
         h3s_step_refeed_kp(o.h3s, o.keys, o.kp, o.failed_lh, qs_nn(o), d, path, now, rand, n.h3s, n.kp, n.failed_lh),
     ensures
-        feds_on(o, n, Some(path), 0),
+        feds_on(o, n, Some(path), again_len(o.h3s.conn, path, d) as nat),
 {
     reveal(h3s_step_refeed_kp);
     let (c0, c1) = (o.h3s.conn, n.h3s.conn);
     let rx = rx_of_kp(c0, seq![None, None, o.keys[2]], o.kp, o.failed_lh, qs_nn(o), d, now).0;
+    quic::api_spec::conn_vocab::unfold::lemma_unfold_v_has_path(c0, path);
+    lemma_again_len(c0, path, d);
     if c1 == c0 {
-        lemma_fed_kept(c0, c1, Some(path), 0);
+        lemma_fed_kept(c0, c1, Some(path), again_len(c0, path, d) as nat);
     } else {
-        lemma_fed_datagram(c0, c1, path, 0, rx.packets, rx.error, now, rand);
+        lemma_fed_datagram(c0, c1, path, again_len(c0, path, d), rx.packets, rx.error, now, rand);
     }
 }
 
 /// TLS's feed.
-proof fn lemma_feds_feed(o: SpecQuicServer, n: SpecQuicServer, l: Level, was: bool, now: u64, r: SpecRand, max: nat)
+pub(super) proof fn lemma_feds_feed(o: SpecQuicServer, n: SpecQuicServer, l: Level, was: bool, now: u64, r: SpecRand, max: nat)
     requires
         exists|ok: bool, w: SpecQuicServer, wb: Seq<u8>| #[trigger] qs_ensures_feed(o, n, l, now, r, was, max, ok, w, wb),
     ensures
@@ -119,7 +121,7 @@ proof fn lemma_feds_feed(o: SpecQuicServer, n: SpecQuicServer, l: Level, was: bo
     lemma_feds_fed(o, n, l, was, now, r, max, ok, w, wb);
 }
 
-proof fn lemma_feds_fed(o: SpecQuicServer, n: SpecQuicServer, l: Level, was: bool, now: u64, r: SpecRand, max: nat, ok: bool,
+pub(super) proof fn lemma_feds_fed(o: SpecQuicServer, n: SpecQuicServer, l: Level, was: bool, now: u64, r: SpecRand, max: nat, ok: bool,
     w: SpecQuicServer, wb: Seq<u8>)
     requires
         qs_ensures_feed(o, n, l, now, r, was, max, ok, w, wb),
@@ -128,18 +130,81 @@ proof fn lemma_feds_fed(o: SpecQuicServer, n: SpecQuicServer, l: Level, was: boo
 {
 }
 
-/// Two calls, the second with no bytes and perhaps no path.
+/// A call with no path after one that counted.
+pub proof fn lemma_feds_quiet(a: SpecConn, b: SpecConn, c: SpecConn, path: Option<PathId>, n: nat)
+    requires
+        conn_fed(a, b, path, n),
+        conn_fed(b, c, None, 0),
+    ensures
+        conn_fed(a, c, path, n),
+{
+    lemma_feds_then(a, b, c, path, n);
+}
+
+/// Two readings of a datagram, the second counting it if the first left its path unheld; or then a call with no path.
 pub proof fn lemma_feds_then(a: SpecConn, b: SpecConn, c: SpecConn, path: Option<PathId>, n: nat)
     requires
         conn_fed(a, b, path, n),
-        conn_fed(b, c, None, 0) || conn_fed(b, c, path, 0),
+        conn_fed(b, c, None, 0) || n == 0 && conn_fed(b, c, path, 0) || (path matches Some(p) && conn_fed(b, c, path, if b.paths.paths.has(p) {
+            0
+        } else {
+            n
+        })),
     ensures
         conn_fed(a, c, path, n),
 {
     if conn_fed(b, c, None, 0) {
-        lemma_fed_any(b, c, path, 0);
+        lemma_fed_any(b, c, path);
+        assert(path matches Some(p) ==> c.paths.paths.has(p) ==> b.paths.paths.has(p)) by {
+            reveal(conn_fed);
+        }
+        lemma_fed_trans(a, b, c, path, n, 0);
+    } else if n == 0 && conn_fed(b, c, path, 0) || b.paths.paths.has(path->0) {
+        lemma_fed_trans(a, b, c, path, n, 0);
+    } else {
+        lemma_fed_unheld(a, b, path->0, n);
+        lemma_fed_trans(a, b, c, path, 0, n);
     }
-    lemma_fed_trans(a, b, c, path, n, 0);
+}
+
+/// The second reading in a `receive`, once TLS has given the 1-RTT keys, and TLS on what it brought.
+#[verifier::spinoff_prover]
+proof fn lemma_feds_again(c0: SpecConn, s2: SpecQuicServer, d: Seq<u8>, path: PathId, now: u64, r: SpecRand, s2b: SpecQuicServer, s3: SpecQuicServer)
+    requires
+        c0.rs is Some,
+        d.len() <= usize::MAX,
+        conn_fed(c0, s2.h3s.conn, Some(path), d.len()),
+        h3s_step_refeed_kp(s2.h3s, s2.keys, s2.kp, s2.failed_lh, qs_nn(s2), d, path, now, r.refeed, s2b.h3s, s2b.kp, s2b.failed_lh),
+        exists|ok: bool, w: SpecQuicServer, wb: Seq<u8>| #[trigger] qs_ensures_feed(s2b, s3, Level::OneRtt, now, r, true, feed_max(d), ok, w, wb),
+    ensures
+        conn_fed(c0, s3.h3s.conn, Some(path), d.len()),
+{
+    let (c2, p) = (s2.h3s.conn, Some(path));
+    lemma_fed_some(c0, c2, p, d.len());
+    lemma_feds_refeed(s2, d, path, now, r.refeed, s2b);
+    quic::api_spec::conn_vocab::unfold::lemma_unfold_v_has_path(c2, path);
+    lemma_again_len(c2, path, d);
+    lemma_feds_feed(s2b, s3, Level::OneRtt, true, now, r, feed_max(d));
+    lemma_feds_then(c0, c2, s2b.h3s.conn, p, d.len());
+    lemma_feds_then(c0, s2b.h3s.conn, s3.h3s.conn, p, d.len());
+}
+
+/// The end of a `receive`: AEAD_LIMIT_REACHED's check, and `settle`.
+#[verifier::spinoff_prover]
+proof fn lemma_feds_ended(c0: SpecConn, s3: SpecQuicServer, s3c: SpecQuicServer, m: SpecQuicServer, new: SpecQuicServer, now: u64, ev: Seq<AppEvent>,
+    p: Option<PathId>, n: nat)
+    requires
+        conn_fed(c0, s3.h3s.conn, p, n),
+        qs_aead_close(s3, s3c, now),
+        m.h3s == s3c.h3s,
+        qs_ensures_settle(m, new, Seq::empty(), ev),
+    ensures
+        conn_fed(c0, new.h3s.conn, p, n),
+{
+    lemma_feds_aead(s3, s3c, now);
+    lemma_feds_settle(m, new, Seq::empty(), ev);
+    lemma_feds_quiet(c0, s3.h3s.conn, s3c.h3s.conn, p, n);
+    lemma_feds_quiet(c0, s3c.h3s.conn, new.h3s.conn, p, n);
 }
 
 #[verifier::spinoff_prover]
@@ -155,23 +220,16 @@ pub proof fn lemma_feds_receive(old: SpecQuicServer, d: Seq<u8>, path: PathId, n
         s3c: SpecQuicServer| #[trigger] receive_mid_kp(old, d, path, now, r, new, ev, s1, s2, s2b, s3, s3c);
     let (c0, c1, c2) = (old.h3s.conn, s1.h3s.conn, s2.h3s.conn);
     let p = Some(path);
-    assert(conn_fed(c0, c1, p, d.len())) by {
+    assert(conn_fed(c0, c1, p, d.len()) && d.len() <= usize::MAX) by {
         reveal(h3s_step_receive_kp);
         let rx = rx_of_kp(c0, old.keys, old.kp, old.failed_lh, qs_nn(old), d, now).0;
         lemma_fed_pipe(c0, rx, d, path, now, r.conn, c1);
     }
-    lemma_feds_then(c0, c1, c2, p, d.len());
+    lemma_feds_quiet(c0, c1, c2, p, d.len());
     if !old.v_conn_spec().v_live(PacketKind::OneRtt) && s2.v_conn_spec().v_live(PacketKind::OneRtt) {
-        lemma_fed_some(c0, c2, p, d.len());
-        lemma_feds_refeed(s2, d, path, now, r.refeed, s2b);
-        lemma_feds_feed(s2b, s3, Level::OneRtt, true, now, r, feed_max(d));
-        lemma_feds_then(c0, c2, s2b.h3s.conn, p, d.len());
-        lemma_feds_then(c0, s2b.h3s.conn, s3.h3s.conn, p, d.len());
+        lemma_feds_again(c0, s2, d, path, now, r, s2b, s3);
     }
-    lemma_feds_aead(s3, s3c, now);
-    lemma_feds_settle(SpecQuicServer { stash: new.stash, ..s3c }, new, Seq::empty(), ev);
-    lemma_feds_then(c0, s3.h3s.conn, s3c.h3s.conn, p, d.len());
-    lemma_feds_then(c0, s3c.h3s.conn, new.h3s.conn, p, d.len());
+    lemma_feds_ended(c0, s3, s3c, SpecQuicServer { stash: new.stash, ..s3c }, new, now, ev, p, d.len());
 }
 
 /// `transmit`: to some `m` with nothing received, then one poll of the connection, for the datagram logged.
@@ -235,6 +293,7 @@ proof fn lemma_feds_stash(v2: SpecQuicServer, v3: SpecQuicServer, now: u64, r: S
     requires
         v2.h3s.conn.rs is Some,
         pump_refeed(v2, v3, now, r),
+        stash_path(v2) matches Some(p) ==> v2.h3s.conn.paths.paths.has(p),
     ensures
         feds_on(v2, v3, stash_path(v2), 0),
 {
@@ -245,6 +304,8 @@ proof fn lemma_feds_stash(v2: SpecQuicServer, v3: SpecQuicServer, now: u64, r: S
     } else {
         let (d, p, s2b, s3) = choose|d: Seq<u8>, p: PathId, s2b: SpecQuicServer, s3: SpecQuicServer| #[trigger]
             pump_refed(v2, s3, now, r, d, p, s2b) && qs_aead_close(s3, v3, now);
+        quic::api_spec::conn_vocab::unfold::lemma_unfold_v_has_path(v2.h3s.conn, p);
+        lemma_again_len(v2.h3s.conn, p, d);
         lemma_feds_refeed(v2, d, p, now, r.refeed, s2b);
         lemma_feds_feed(s2b, s3, Level::OneRtt, true, now, r, d.len());
         lemma_feds_aead(s3, v3, now);
@@ -265,6 +326,7 @@ pub proof fn lemma_pump_feds(v0: SpecQuicServer, va: SpecQuicServer, v1: SpecQui
         v2.stash == v0.stash,
         pump_refeed(v2, v3, now, r),
         qs_ensures_settle(v3, v4, Seq::empty(), ev),
+        stash_on_path(v0),
     ensures
         feds_on(v0, v4, stash_path(v0), 0),
 {
@@ -286,9 +348,16 @@ pub proof fn lemma_pump_feds(v0: SpecQuicServer, va: SpecQuicServer, v1: SpecQui
             lemma_feds_fed(v1, v2, l, v1.v_conn_spec().v_live(PacketKind::OneRtt), now, r, quic::conn::B_PUMP as nat, ok, w, wb);
         }
     }
-    lemma_fed_any(c0, c1, p, 0);
+    lemma_fed_any(c0, c1, p);
     lemma_feds_then(c0, c1, c2, p, 0);
     lemma_fed_some(c0, c2, p, 0);
+    assert(p matches Some(x) ==> c2.paths.paths.has(x)) by {
+        if let Some(x) = p {
+            assert(qs_paths(v0).contains(x));
+            assert(c0.paths.paths.has(x));
+        }
+        reveal(conn_fed);
+    }
     lemma_feds_stash(v2, v3, now, r);
     lemma_feds_settle(v3, v4, Seq::empty(), ev);
     lemma_feds_then(c0, c2, v3.h3s.conn, p, 0);
@@ -298,6 +367,7 @@ pub proof fn lemma_pump_feds(v0: SpecQuicServer, va: SpecQuicServer, v1: SpecQui
 pub proof fn lemma_feds_pump(old: SpecQuicServer, now: u64, r: SpecRand, new: SpecQuicServer, ev: Seq<AppEvent>, prog: (nat, nat, nat))
     requires
         pump_step(old, now, r, new, ev, prog),
+        stash_on_path(old),
     ensures
         feds_on(old, new, stash_path(old), 0),
 {

@@ -369,7 +369,7 @@ proof fn lemma_echo_room(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<Sp
         reveal(crate::home_full::stands_met);
     }
     lemma_seen_all(h, cfg, ls, run, units, k, c, x);
-    crate::home_fits::lemma_tracked(h, cfg, l, a, r, s.addrs, x);
+    crate::home_owed::lemma_tracked(h, cfg, l, a, r, s.addrs, x);
 }
 
 /// The queue of the client's one path is empty, where a full datagram may go there.

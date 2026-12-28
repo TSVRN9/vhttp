@@ -11,8 +11,10 @@ use crate::api_spec::qs_ensures::*;
 use crate::api_spec::qs_kp::*;
 use crate::api_spec::qs_step::*;
 use crate::api_spec::qs_view::*;
+#[cfg(verus_keep_ghost)]
+use crate::told::{h3s_told_kept, lemma_told};
 #[cfg(verus_keep_ghost)]  // spec and proof fns: erased in a plain build
-use h3::api_spec::h3_own::{lemma_own_status_stays, own_answer};
+use h3::api_spec::h3_own::{lemma_own_status_stays, own_answer, rfc_own_status};
 #[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
 use h3::conn::{one_response_f, response_wire, writes_on};
 use h3::conn::SpecOutput;
@@ -41,6 +43,8 @@ use quic::h3s_event::AppEvent;
 use quic::h3s_ans::{lemma_talked_refl, lemma_talked_trans};
 #[cfg(verus_keep_ghost)]  // proof fns: erased in a plain build
 use quic::h3s_own::{lemma_own_fresh, lemma_own_pump, lemma_own_respond, lemma_own_same};
+#[cfg(verus_keep_ghost)]
+use quic::h3s_once::{h3s_gone, h3s_once};
 use quic::payload::PacketKind;
 use quic::route::CidUpdate;
 use tls::flight::Level;
@@ -64,10 +68,15 @@ pub open spec fn refused_so(ans: spec_fn(SpecRequest) -> SpecResponse, hd: Seq<u
     rfc_request_head(hd) == Some(f.req) && f.resp == ans(f.req) && f.fin
 }
 
-/// `refused_so` of every request cancelled for a refused response.
+/// `refused_so` of every request cancelled for a refused response; and while the connection is open, nothing was written on its stream,
+/// nor will be: h3 does not let the application answer it (any more).
 #[verifier::opaque]
 pub open spec fn all_refused_so(ans: spec_fn(SpecRequest) -> SpecResponse, v: SpecH3Server) -> bool {
-    forall|x: u64| #[trigger] v.refused.contains_key(x) ==> x % 4 == 0 && refused_so(ans, v.v_heard(x), v.refused[x])
+    forall|x: u64| #[trigger] v.refused.contains_key(x) ==> x % 4 == 0 && refused_so(ans, v.v_heard(x), v.refused[x]) && kept_silent(v, x)
+}
+
+pub open spec fn kept_silent(v: SpecH3Server, x: u64) -> bool {
+    v.conn.v_phase_spec() is Open ==> v.v_emitted(x).len() == 0 && h3s_gone(v, x)
 }
 
 /// `said` of every request stream of the connection; and of our own streams, the control stream holds what h3 says it wrote
@@ -295,21 +304,30 @@ pub proof fn lemma_quiet_backlog(v0: SpecQuicServer, v1: SpecQuicServer, v2: Spe
         reveal(pump_feed);
     }
     lemma_quiet_conn(v0.h3s, v2.h3s);
-    assert(h3s_quiet(v2.h3s, v3.h3s)) by {
-        reveal(pump_refeed);
-        lemma_talked_refl(v2.h3s.emitted, v2.h3s.heard);
-        if !(v3 == (SpecQuicServer { stash: v3.stash, ..v2 })) {
-            let (d, p, s2b, s3) = choose|d: Seq<u8>, p: PathId, s2b: SpecQuicServer, s3: SpecQuicServer| #[trigger]
-                pump_refed(v2, s3, now, r, d, p, s2b) && qs_aead_close(s3, v3, now);
-            lemma_quiet_pipe(v2.h3s, v2.keys, v2.kp, v2.failed_lh, qs_nn(v2), d, p, now, r.refeed, s2b.h3s, s2b.kp,
-                s2b.failed_lh);
-            lemma_quiet_conn(s2b.h3s, v3.h3s);
-            lemma_quiet_trans(v2.h3s, s2b.h3s, v3.h3s);
-        }
-    }
+    lemma_quiet_refeed(v2, v3, now, r);
     lemma_quiet_settle(v3, v4, Seq::empty(), ev);
     lemma_quiet_trans(v0.h3s, v2.h3s, v3.h3s);
     lemma_quiet_trans(v0.h3s, v3.h3s, v4.h3s);
+}
+
+/// The stash's refeed (split from `lemma_quiet_backlog` for the rlimit).
+#[verifier::spinoff_prover]
+proof fn lemma_quiet_refeed(v2: SpecQuicServer, v3: SpecQuicServer, now: u64, r: SpecRand)
+    requires
+        pump_refeed(v2, v3, now, r),
+    ensures
+        h3s_quiet(v2.h3s, v3.h3s),
+{
+    reveal(pump_refeed);
+    lemma_talked_refl(v2.h3s.emitted, v2.h3s.heard);
+    if !(v3 == (SpecQuicServer { stash: v3.stash, ..v2 })) {
+        let (d, p, s2b, s3) = choose|d: Seq<u8>, p: PathId, s2b: SpecQuicServer, s3: SpecQuicServer| #[trigger]
+            pump_refed(v2, s3, now, r, d, p, s2b) && qs_aead_close(s3, v3, now);
+        lemma_quiet_pipe(v2.h3s, v2.keys, v2.kp, v2.failed_lh, qs_nn(v2), d, p, now, r.refeed, s2b.h3s, s2b.kp,
+            s2b.failed_lh);
+        lemma_quiet_conn(s2b.h3s, v3.h3s);
+        lemma_quiet_trans(v2.h3s, s2b.h3s, v3.h3s);
+    }
 }
 
 /// `said` of one request stream over calls in which the application answered nothing.
@@ -365,6 +383,7 @@ proof fn lemma_answered_quiet(ans: spec_fn(SpecRequest) -> SpecResponse, o: Spec
         h3s_own_kept(o, n),
         n.refused == o.refused,
         n.parts == o.parts,
+        h3s_told_kept(o, n) || forall|x: u64| !#[trigger] o.refused.contains_key(x),
     ensures
         answered(ans, n),
 {
@@ -386,12 +405,14 @@ proof fn lemma_refused_quiet(ans: spec_fn(SpecRequest) -> SpecResponse, o: SpecH
     requires
         h3s_talked(o.emitted, o.heard, n.emitted, n.heard),
         n.refused == o.refused,
+        h3s_told_kept(o, n) || forall|x: u64| !#[trigger] o.refused.contains_key(x),
     ensures
         all_refused_so(ans, o) ==> all_refused_so(ans, n),
 {
     reveal(all_refused_so);
     if all_refused_so(ans, o) {
-        assert forall|x: u64| #[trigger] n.refused.contains_key(x) implies x % 4 == 0 && refused_so(ans, n.v_heard(x), n.refused[x]) by {
+        assert forall|x: u64| #[trigger] n.refused.contains_key(x) implies x % 4 == 0 && refused_so(ans, n.v_heard(x), n.refused[x])
+            && kept_silent(n, x) by {
             reveal(h3s_talked);
             assert(o.refused.contains_key(x));
             let (h0, h1) = (o.v_heard(x), n.v_heard(x));
@@ -399,25 +420,71 @@ proof fn lemma_refused_quiet(ans: spec_fn(SpecRequest) -> SpecResponse, o: SpecH
             assert(h0.is_prefix_of(h1));
             assert(h1 =~= h0 + h1.skip(h0.len() as int));
             lemma_request_head_stays(h0, h1.skip(h0.len() as int));
+            if n.conn.v_phase_spec() is Open {
+                assert(h3s_gone(o, x) && h3s_gone(n, x)) by { reveal(h3s_once) }
+                lemma_asked_not_own(h1);
+            }
         }
     }
 }
 
+/// Bytes that carry a request ask h3 for no answer of its own.
+proof fn lemma_asked_not_own(b: Seq<u8>)
+    ensures
+        rfc_request_head(b) is Some ==> rfc_own_status(b) is None,
+{
+    reveal(rfc_own_status);
+    reveal(rfc_request_head);
+}
+
 /// The application's response `ans` to the request held on stream `id`, taken or refused.
+#[verifier::spinoff_prover]
 proof fn lemma_refused_respond(ans: spec_fn(SpecRequest) -> SpecResponse, o: SpecH3Server, n: SpecH3Server, id: u64, ev: Seq<AppEvent>,
     r: Result<(), SendError>)
     requires
         all_refused_so(ans, o),
         h3s_step_send_response(o, n, id, ans(o.held[id]), true, Seq::empty(), ev, r),
+        h3s_told_kept(o, n),
     ensures
         all_refused_so(ans, n),
 {
     reveal(h3s_step_send_response);
     reveal(all_refused_so);
-    assert forall|x: u64| #[trigger] n.refused.contains_key(x) implies x % 4 == 0 && refused_so(ans, n.v_heard(x), n.refused[x]) by {
+    assert forall|x: u64| #[trigger] n.refused.contains_key(x) implies x % 4 == 0 && refused_so(ans, n.v_heard(x), n.refused[x])
+        && kept_silent(n, x) by {
         if x != id || n.refused == o.refused {
             assert(o.refused.contains_key(x));
+            if n.conn.v_phase_spec() is Open {
+                assert(h3s_gone(o, x) && h3s_gone(n, x)) by { reveal(h3s_once) }
+                lemma_respond_other(o, n, id, ans(o.held[id]), ev, r, x);
+            }
+        } else if n.conn.v_phase_spec() is Open {
+            assert(n.v_emitted(x) == o.v_emitted(x));
+            assert(!n.h3.v_closed());
         }
+    }
+}
+
+/// A request the application cannot answer stays silent when it answers.
+proof fn lemma_respond_other(o: SpecH3Server, n: SpecH3Server, id: u64, resp: SpecResponse, ev: Seq<AppEvent>, r: Result<(), SendError>, x: u64)
+    requires
+        h3s_step_send_response(o, n, id, resp, true, Seq::empty(), ev, r),
+        o.v_emitted(x).len() == 0,
+        !o.h3.v_req_answerable(x),
+    ensures
+        n.v_emitted(x).len() == 0,
+{
+    reveal(h3s_step_send_response);
+    if r is Ok {
+        assert(x != id);
+        let a = choose|a: Seq<SpecOutput>| #[trigger] one_response_f(a, id, resp, true) && forall|j: u64| #[trigger]
+            n.v_emitted(j) == o.v_emitted(j) + writes_on(a, j);
+        assert(a.drop_last() =~= Seq::<SpecOutput>::empty());
+        reveal_with_fuel(writes_on, 2);
+        assert(a.last() == a[0]);
+        assert(n.v_emitted(x) =~= o.v_emitted(x));
+    } else {
+        assert(n.v_emitted(x) == o.v_emitted(x));
     }
 }
 
@@ -434,6 +501,7 @@ pub proof fn lemma_answered_respond(ans: spec_fn(SpecRequest) -> SpecResponse, o
     lemma_own_respond(old.h3s, new.h3s, id, ans(old.h3s.held[id]), true, Seq::empty(), ev, r);
     reveal(h3s_step_send_response);
     reveal(answered);
+    lemma_told(old, new);
     lemma_refused_respond(ans, old.h3s, new.h3s, id, ev, r);
     let (o, n) = (old.h3s, new.h3s);
     let resp = ans(o.held[id]);
@@ -563,7 +631,9 @@ pub proof fn lemma_answered_step(ans: spec_fn(SpecRequest) -> SpecResponse, old:
         forall|t: u64| #[trigger] qs_end_step(old, new, t) ==> answered(ans, new.h3s),
 {
     let (o, n) = (old.h3s, new.h3s);
-    if h3s_talked(o.emitted, o.heard, n.emitted, n.heard) && h3s_own_kept(o, n) && n.parts == o.parts && n.refused == o.refused {
+    lemma_told(old, new);
+    if h3s_talked(o.emitted, o.heard, n.emitted, n.heard) && h3s_own_kept(o, n) && n.parts == o.parts && n.refused == o.refused
+        && h3s_told_kept(o, n) {
         lemma_answered_quiet(ans, o, n);
     }
     if n.emitted == o.emitted && n.heard == o.heard && n.parts == o.parts && n.refused == o.refused && n.h3 == o.h3 && n.started == o.started {
@@ -616,10 +686,21 @@ proof fn lemma_shut_grows(o: SpecH3Server, n: SpecH3Server, a0: Seq<AppEvent>, a
     }
 }
 
-/// What h3 emitted on each stream only grows, and a response, written whole, stays as it is.
+/// What h3 emitted on each stream only grows, and a response, written whole, stays as it is; and `began_one` of each request stream.
 pub open spec fn spoke_on(o: SpecH3Server, n: SpecH3Server) -> bool {
     &&& h3s_em_grew(o.emitted, n.emitted)
     &&& forall|x: u64| x % 4 == 0 && (#[trigger] (o.emitted)(x)).len() > 0 ==> (n.emitted)(x) == (o.emitted)(x)
+    &&& forall|x: u64| x % 4 == 0 ==> #[trigger] began_one(o, n, x)
+}
+
+/// The bytes heard on request stream `x` only grow; and if something was first written there, the application could answer the request, or h3 did so
+/// itself (`own_answer`), for what it heard only now.
+pub open spec fn began_one(o: SpecH3Server, n: SpecH3Server, x: u64) -> bool {
+    &&& o.v_heard(x).is_prefix_of(n.v_heard(x))
+    &&& o.v_emitted(x).len() == 0 && n.v_emitted(x).len() > 0 ==> o.h3.v_req_answerable(x) || rfc_own_status(o.v_heard(x)) is None && own_answer(
+        n.v_heard(x),
+        n.v_emitted(x),
+    )
 }
 
 proof fn lemma_spoke_talked(o: SpecH3Server, n: SpecH3Server)
@@ -630,6 +711,9 @@ proof fn lemma_spoke_talked(o: SpecH3Server, n: SpecH3Server)
 {
     reveal(h3s_talked);
     assert forall|x: u64| x % 4 == 0 && (#[trigger] (o.emitted)(x)).len() > 0 implies (n.emitted)(x) == (o.emitted)(x) by {
+        assert(h3s_talk_one((o.emitted)(x), (o.heard)(x), (n.emitted)(x), (n.heard)(x)));
+    }
+    assert forall|x: u64| x % 4 == 0 implies #[trigger] began_one(o, n, x) by {
         assert(h3s_talk_one((o.emitted)(x), (o.heard)(x), (n.emitted)(x), (n.heard)(x)));
     }
 }
@@ -665,6 +749,29 @@ proof fn lemma_spoke_respond(old: SpecQuicServer, id: u64, resp: SpecResponse, f
             assert(n.v_emitted(x) == o.v_emitted(x));
         }
     }
+    assert forall|x: u64| x % 4 == 0 implies #[trigger] began_one(o, n, x) by {
+        lemma_whole_prefix(o.v_heard(x));
+        if r is Ok && x != id {
+            assert((n.emitted)(x) == (o.emitted)(x) || (o.emitted)(x).len() > 0) by {
+                let a = choose|a: Seq<SpecOutput>| #[trigger] one_response_f(a, id, resp, fin) && forall|j: u64| #[trigger]
+                    n.v_emitted(j) == o.v_emitted(j) + writes_on(a, j);
+                assert(a.drop_last() =~= Seq::<SpecOutput>::empty());
+                reveal_with_fuel(writes_on, 2);
+                assert(a.last() == a[0]);
+                assert(n.v_emitted(x) =~= o.v_emitted(x));
+            }
+        }
+        if r is Err {
+            assert(n.v_emitted(x) == o.v_emitted(x));
+        }
+    }
+}
+
+proof fn lemma_whole_prefix(b: Seq<u8>)
+    ensures
+        b.is_prefix_of(b),
+{
+    assert(b.take(b.len() as int) =~= b);
 }
 
 /// Every relation of a live connection only adds to what h3 emitted.
@@ -693,7 +800,9 @@ pub proof fn lemma_spoke_step(old: SpecQuicServer, new: SpecQuicServer)
     }
     if n.emitted == o.emitted {
         lemma_talked_refl(o.emitted, o.heard);
-        lemma_spoke_talked(o, SpecH3Server { heard: o.heard, ..n });
+        if n.heard == o.heard {
+            lemma_spoke_talked(o, n);
+        }
     }
     assert forall|d: Seq<u8>, path: PathId, now: u64, r: SpecRand, ev: Seq<AppEvent>| #[trigger]
         receive_step(old, d, path, now, r, new, ev) implies h3s_quiet(o, n) by {
@@ -715,6 +824,10 @@ pub proof fn lemma_spoke_step(old: SpecQuicServer, new: SpecQuicServer)
         lemma_shut_grows(o, n, Seq::empty(), e);
         reveal(h3s_step_shutdown);
         assert forall|x: u64| x % 4 == 0 implies (n.emitted)(x) == #[trigger] (o.emitted)(x) by {
+            assert(n.v_emitted(x) == o.v_emitted(x));
+        }
+        assert forall|x: u64| x % 4 == 0 implies #[trigger] began_one(o, n, x) by {
+            lemma_whole_prefix(o.v_heard(x));
             assert(n.v_emitted(x) == o.v_emitted(x));
         }
     }

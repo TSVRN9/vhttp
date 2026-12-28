@@ -519,6 +519,7 @@ pub proof fn lemma_rests(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, unit
         one_clock(h),
         crate::flushed::polls_end(run, units, 0, units.len() as int),
         crate::gone_told::run_told(h, cfg, run, units, ts),
+        one_clock(h),
         ts == led_of(run, units, units.len() as int).0.ls,
         0 <= j < led_of(run, units, units.len() as int).0.ls.len(),
         same_life(ts[j], ls[j]),

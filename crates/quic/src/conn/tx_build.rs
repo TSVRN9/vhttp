@@ -20,9 +20,16 @@ use crate::api_spec::conn_marks::{marks_got, marks_out};
 #[cfg(verus_keep_ghost)]
 use crate::api_spec::conn_held::held;
 #[cfg(verus_keep_ghost)]
+use crate::api_spec::ld_reported::{dgram_anew, poll_anew};
+#[cfg(verus_keep_ghost)]
 use crate::api_spec::p6::has_response;
 
 verus! {
+
+/// The packets `xs`, then `v`.
+pub open spec fn and_one(xs: Seq<SpecOutPacket>, v: SpecOutPacket) -> Seq<SpecOutPacket> {
+    xs.push(v)
+}
 
 broadcast use {crate::crx::lemma_crx_ok_closed, crate::conn::hist::lemma_hist_closed};
 
@@ -94,7 +101,9 @@ impl Connection {
                 (#[trigger] d@.packets[i]).frames, d@.packets[i].kind),
             Connection::streams_first(m, n, r),
             n.phase_spec() is Open ==> dues_sent(m.dues(), n.dues(), match r { Some(d) => Some(d@), None => None }),
+            r matches Some(d) ==> transmit_ok(m, n, d@),
         ensures
+            held(o.view_spec()) ==> poll_anew(f.view_spec(), match r { Some(d) => Some(d@), None => None }),
             conn_ld_sent(o.view_spec(), f.view_spec(), r is None),
             crate::api_spec::ld_sent::conn_sent_counted(o.view_spec(), f.view_spec(), match r { Some(d) => Some(d@), None => None }),
             held(o.view_spec()) ==> held(f.view_spec()),
@@ -109,11 +118,8 @@ impl Connection {
         let mad = o.peer_mad_spec();
         let m2 = Connection { now: n.now, polled: Ghost(Seq::empty()), ..m };
         assert(m2.peer_mad_spec() == mad);
-        assert(crate::api_spec::ld_run::ld_sent(o.rs.ld(), m.rs.ld(), mad));
-        assert(crate::api_spec::ld_run::ld_sent(m.rs.ld(), n.rs.ld(), mad));
-        assert(crate::api_spec::ld_run::ld_sent(o.rs.ld(), n.rs.ld(), mad));
+        assert(crate::api_spec::ld_run::ld_room(o.rs.ld(), m.rs.ld(), mad));
         assert(crate::api_spec::ld_run::ld_dry(m.rs.ld(), n.rs.ld()));
-        crate::api_spec::ld_run::lemma_dry_roomed(m.rs.ld(), n.rs.ld());
         if r is None {
             crate::api_spec::ld_run::lemma_polled_none(o.rs.ld(), m.rs.ld(), n.rs.ld(), f.rs.ld(), mad);
         } else {
@@ -126,8 +132,28 @@ impl Connection {
             Connection::lemma_poll_held(m, n, r);
             if r is None {
                 Connection::lemma_mark_held(n, f);
+            } else {
+                Connection::lemma_poll_anew(m, n, (r->0)@);
+                assert(crate::api_spec::ld_caught::all_low(n.rs.ld())) by {
+                    reveal(crate::api_spec::ld_caught::caught);
+                }
             }
         }
+    }
+
+    /// RFC 9000 §13.3: no STREAM frame begins with what a report said is acknowledged.
+    #[verifier::spinoff_prover]
+    proof fn lemma_poll_anew(m: Connection, n: Connection, d: SpecOutDatagram)
+        requires
+            n.rs.wf(),
+            crate::api_spec::ld_caught::caught(m.rs.ld(), m.streams),
+            crate::api_spec::ld_run::ld_dry(m.rs.ld(), n.rs.ld()),
+            transmit_ok(m, n, d),
+        ensures
+            dgram_anew(n.rs.ld(), d),
+    {
+        n.rs.lemma_wf();
+        crate::api_spec::ld_reported::lemma_dgram_anew(m.rs.ld(), n.rs.ld(), m.streams, d);
     }
 
     /// RFC 9000 §13.3: what a datagram carries has its record.
@@ -149,7 +175,6 @@ impl Connection {
             Connection::marked_held(n),
     {
         m.rs.lemma_wf();
-        crate::api_spec::ld_run::lemma_dry_roomed(m.rs.ld(), n.rs.ld());
         let (o1, g1) = (marks_out(m.streams, m.local_cids, m.peer_cids), marks_got(m.streams, m.local_cids, m.peer_cids));
         let (o2, g2) = (marks_out(n.streams, n.local_cids, n.peer_cids), marks_got(n.streams, n.local_cids, n.peer_cids));
         let ps = match r { Some(d) => d@.packets, None => Seq::empty() };
@@ -163,6 +188,7 @@ impl Connection {
                 crate::api_spec::ld_held::lemma_told_unsent(m.rs.ld(), n.rs.ld(), m.hs_done);
                 crate::api_spec::ld_set::lemma_set_unsent(m.rs.ld(), n.rs.ld(), o1, g1, o2, g2);
                 reveal(crate::api_spec::ld_run::ld_dry);
+                reveal(crate::api_spec::ld_run::ld_unloaded);
                 crate::api_spec::ld_set::lemma_waits_on(m.rs.ld(), n.rs.ld(), m.peer_cids.retire_unacked_spec(), n.peer_cids.retire_unacked_spec());
                 crate::api_spec::ld_caught::lemma_caught_unsent(m.rs.ld(), n.rs.ld(), m.streams, n.streams);
             },
@@ -750,6 +776,9 @@ impl Connection {
             reveal(retires_other);
         }
         let s = d.packets;
+        assert(one_a_level(s)) by {
+            reveal(one_a_level);
+        }
         assert(forall|i: int| 0 <= i < s.len() ==> i == 0 && #[trigger] s[i] == p);
         assert forall|k: PacketKind| #[trigger] acks_told(o.recv(k), self.recv(k), k, s) by {
             assert(!(p.frames[0] is Ack) && !(p.frames[0] is Padding));
@@ -1600,6 +1629,8 @@ impl Connection {
             conn_ld_sent(old(self).view_spec(), final(self).view_spec(), r is None),
             // RFC 9000 §13.3: a HANDSHAKE_DONE that counts as sent is in a packet in flight, or acknowledged.
             held(old(self).view_spec()) ==> held(final(self).view_spec()),
+            // ... and no STREAM frame begins with what the client is known to have.
+            held(old(self).view_spec()) ==> poll_anew(final(self).view_spec(), match r { Some(d) => Some(d@), None => None }),
             crate::api_spec::ld_sent::conn_sent_counted(old(self).view_spec(), final(self).view_spec(), match r { Some(d) => Some(d@), None => None }),
             // RFC 9000 §8, §9: what the send did to the paths.
             crate::api_spec::conn_paths::conn_paths_sent(old(self).view_spec(), final(self).view_spec(), match r { Some(d) => Some(d@), None => None }),
@@ -1635,6 +1666,7 @@ impl Connection {
             self.mark_went(d, Tracked(bud));
             proof {
                 Connection::lemma_went_done(*old(self), c, *self, now, *d);
+                Connection::lemma_went_held(c, *self, d@.packets[0].dcid);
             }
         }
         r
@@ -1924,6 +1956,75 @@ impl Connection {
         }
     }
 
+    /// `lemma_added`'s connection: `self` is `o` with the packets of `d` built, `v` among them.
+    #[verifier::spinoff_prover]
+    proof fn lemma_added_built(
+        &self,
+        c: Connection,
+        o: Connection,
+        d0: SpecOutDatagram,
+        v: SpecOutPacket,
+        d: SpecOutDatagram,
+        k: PacketKind,
+        left: usize,
+        room: usize,
+        can_pad: bool,
+        budget: usize,
+        pad0: bool,
+        pad1: bool,
+        eliciting: bool,
+        n: int,
+        now: u64,
+    )
+        requires
+            // Before the packet: `c`, with `d0` built.
+            c.wf(),
+            c.polled@.len() == 0,
+            polled_placed(c.polled@, d0),
+            c.phase_spec() is Open,
+            c.tx_live(k),
+            c.tx_keyed(k),
+            k is OneRtt ==> c.complete || d0.packets.len() == 0,
+            c.built_ok(o, d0.packets),
+            c.unrec(d0.packets),
+            kinds_to(d0.packets, sp(k)),
+            init_first(d0.packets),
+            k is Initial ==> d0.packets.len() == 0,
+            d0.packets.len() <= 2,
+            out_datagram_sized(d0),
+            pad0 == has_eliciting_initial(d0.packets),
+            forall|n: nat| #[trigger] min_pn_len(c.sent(k).next_pn_spec(), c.sent(k).largest_acked_spec(), n)
+                ==> room + c.header_bytes_spec(k) + n + AEAD_TAG_LEN + 3 <= left,
+            left as int == budget - out_datagram_len(d0),
+            budget <= MAX_DATAGRAM,
+            // What `build_space_packet_b` gave.
+            Connection::packet_added(c, *self, k, room as nat, can_pad, n_elic(d0.packets), v, eliciting),
+            writes_kept(c.streams, self.streams),
+            self.out_log() == c.out_log(),
+            // The datagram and the flag after the push.
+            d.packets == and_one(d0.packets, v),
+            pad1 == (pad0 || (k is Initial && eliciting)),
+            forall|i: int, j: int|
+                0 <= i < d0.packets.len() && 0 <= j < d0.packets[i].frames.len() ==> !tx_data(#[trigger] d0.packets[i].frames[j]),
+            pad0 ==> can_pad,
+            n == n_elic(d0.packets) + if eliciting { 1int } else { 0 },
+            // `lemma_added_dgram`'s.
+            packets_len(d.packets) <= MAX_DATAGRAM,
+        ensures
+            self.built_ok(o, d.packets),
+            self.unrec(d.packets),
+    {
+        reveal(Connection::packet_added);
+        let s = d0.packets;
+        self.lemma_built_push(c, o, s, v);
+        assert(d.packets.drop_last() =~= s);
+        assert(eliciting == elic(v));
+        assert forall|m: int| 0 <= m < s.len() implies plain_frames((#[trigger] s[m]).frames) by {
+            assert(m < s.len() - 1 || m == s.len() - 1);
+        }
+        self.lemma_built_unrec_push(c, s, v, k);
+    }
+
     /// `lemma_added`'s part on the datagram alone (split from it: out of rlimit on one of five seeds, 1.7M on the others).
     #[verifier::spinoff_prover]
     proof fn lemma_added_dgram(
@@ -1955,7 +2056,7 @@ impl Connection {
             left as int == budget - out_datagram_len(d0),
             budget <= MAX_DATAGRAM,
             Connection::packet_added(c, *self, k, room as nat, can_pad, n_elic(d0.packets), v, eliciting),
-            ({ let s = d0.packets; d.packets == s.push(v) }),
+            d.packets == and_one(d0.packets, v),
             pad1 == (pad0 || (k is Initial && eliciting)),
             forall|i: int, j: int|
                 0 <= i < d0.packets.len() && 0 <= j < d0.packets[i].frames.len() ==> !tx_data(#[trigger] d0.packets[i].frames[j]),
@@ -2033,7 +2134,7 @@ impl Connection {
             writes_kept(c.streams, self.streams),
             self.out_log() == c.out_log(),
             // The datagram and the flag after the push.
-            d.packets == d0.packets.push(v),
+            d.packets == and_one(d0.packets, v),
             pad1 == (pad0 || (k is Initial && eliciting)),
             forall|i: int, j: int|
                 0 <= i < d0.packets.len() && 0 <= j < d0.packets[i].frames.len() ==> !tx_data(#[trigger] d0.packets[i].frames[j]),
@@ -2053,12 +2154,11 @@ impl Connection {
             reveal(Connection::none_left);
         }
         self.lemma_added_dgram(c, d0, v, d, k, left, room, can_pad, budget, pad0, pad1, eliciting, n);
+        self.lemma_added_built(c, o, d0, v, d, k, left, room, can_pad, budget, pad0, pad1, eliciting, n, now);
+        assert(self.space_done(o, d, k, budget, pad1, can_pad, n)) by {
+            reveal(Connection::space_done);
+        }
         reveal(Connection::packet_added);
-        let s = d0.packets;
-        assert(eliciting == elic(v));
-        self.lemma_built_push(c, o, s, v);
-        self.lemma_built_unrec_push(c, s, v, k);
-        reveal(Connection::space_done);
     }
 
     /// `add_built_b` built no packet of space `k` (split from it for the rlimit): `d` stands, and a fresh datagram at the
@@ -2285,7 +2385,7 @@ impl Connection {
             Connection::packet_added(c, *self, k, room as nat, can_pad, n0 as nat, v, eliciting),
             Connection::streams_tx(c, *self),
             self.out_log() == c.out_log(),
-            d.packets == d0.packets.push(v),
+            d.packets == and_one(d0.packets, v),
             pad1 == (pad0 || (k is Initial && eliciting)),
             n == n0 + if eliciting { 1int } else { 0 },
         ensures
@@ -2298,8 +2398,12 @@ impl Connection {
             !eliciting ==> self.acks_due() < c.acks_due(),
             forall|j: PacketKind| j != k ==> #[trigger] self.sent(j).next_pn_spec() == c.sent(j).next_pn_spec(),
     {
+        hide(Connection::wf);
+        hide(Connection::built_ok);
         reveal(Connection::built_pre);
-        Connection::lemma_stx_writes(c, *self);
+        assert(writes_kept(c.streams, self.streams)) by {
+            Connection::lemma_stx_writes(c, *self);
+        }
         self.lemma_added(c, o, d0, v, d, k, left, room, can_pad, budget, pad0, pad1, eliciting, n, now);
     }
 
@@ -3470,7 +3574,7 @@ impl Connection {
                 reveal(parts::wf_pn);
                 assert(self.wf_pn());
                 assert(self.sent(o).next_pn_spec() == 0);
-                vstd::arithmetic::power2::lemma_pow2_pos(32);
+                vstd::arithmetic::power2::lemma2_to64();
             }
             assert forall|k: PacketKind| #[trigger] self.no_pn(k) implies !self.live(k) && !(k is OneRtt) by {
                 match k { PacketKind::Initial => {}, PacketKind::Handshake => {}, PacketKind::OneRtt => {} }
@@ -3679,6 +3783,7 @@ impl Connection {
             // RFC 9000 §10.2: an owed CONNECTION_CLOSE that fits went out.
             r is None ==> final(self).close_out(),
             r is None && old(self).phase_spec() is Closing ==> final(self).closes() == old(self).closes(),
+            r is None ==> final(self).owed_kept(*old(self)),
             r is None && !(old(self).phase_spec() is Open) ==> final(self).tx_pns_same(*old(self)),
             r is Some ==> !(final(self).phase_spec() is Closed),
             final(self).phase_spec() is Draining ==> old(self).phase_spec() is Draining,

@@ -7,10 +7,9 @@ fn a2_encode() {
     assert_eq!(pn_encode_len(0xac5c02, Some(0xabe8b3)), Some(4));
     assert_eq!(pn_encode_len(0xace8fe, Some(0xabe8b3)), Some(4));
     // pn_fits's selftest vectors (tools/ct-driver/selftest.txt)
-    assert!(pn_fits(0xac5c02, true, 0xabe8b3));
-    assert!(pn_fits((1 << 31) - 1, true, 0));
-    assert!(!pn_fits(1 << 31, true, 0));
-    assert!(!pn_fits(1 << 32, false, 0));
+    assert!(pn_fits(0xac5c02, 0xabe8b3));
+    assert!(pn_fits((1 << 31) - 1, 0));
+    assert!(!pn_fits(1 << 31, 0));
 }
 
 /// `pad_to` at its edges, against the arithmetic it replaces.
@@ -42,8 +41,9 @@ fn pn_len_boundary() {
     assert_eq!(pn_encode_len((1 << 31) - 1, Some(0)), Some(4));
     assert_eq!(pn_encode_len(1 << 31, Some(0)), None);
     assert_eq!(pn_encode_len(0, None), Some(4));
-    assert_eq!(pn_encode_len((1 << 32) - 1, None), Some(4));
-    assert_eq!(pn_encode_len(1 << 32, None), None);
+    // Appendix A.2 doubles what is unacknowledged before the first acknowledgment too
+    assert_eq!(pn_encode_len((1 << 31) - 1, None), Some(4));
+    assert_eq!(pn_encode_len(1 << 31, None), None);
 }
 
 #[test]

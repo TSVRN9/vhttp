@@ -53,7 +53,7 @@ pub open spec fn calm_on(a: Seq<Act>, b: Seq<Act>) -> bool {
     &&& forall|i: int| a.len() <= i < b.len() ==> !(#[trigger] b[i] is Opened) && !(b[i] is Read)
 }
 
-proof fn lemma_same_bytes(h: Seq<Ev>, h2: Seq<Ev>, a: Seq<Act>, id: u64)
+pub proof fn lemma_same_bytes(h: Seq<Ev>, h2: Seq<Ev>, a: Seq<Act>, id: u64)
     ensures
         read_bytes(h2, a, id) == read_bytes(h, a, id),
 {
@@ -65,7 +65,7 @@ proof fn lemma_same_bytes(h: Seq<Ev>, h2: Seq<Ev>, a: Seq<Act>, id: u64)
 }
 
 /// The bytes read of a stream are the same after them, and in any history.
-proof fn lemma_calm_bytes(h: Seq<Ev>, h2: Seq<Ev>, a: Seq<Act>, b: Seq<Act>, id: u64)
+pub proof fn lemma_calm_bytes(h: Seq<Ev>, h2: Seq<Ev>, a: Seq<Act>, b: Seq<Act>, id: u64)
     requires
         calm_on(a, b),
     ensures

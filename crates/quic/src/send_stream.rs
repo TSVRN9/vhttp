@@ -709,12 +709,14 @@ proof fn lemma_piece_space(
         ab <= l[0].0,
         l[0].1 <= se,
         forall|x: nat| l[0].0 <= x < end ==> !covers(f, x),
+        !covers(a, l[0].0 as nat),
 {
     reveal(parts);
-    assert forall|x: nat| l[0].0 <= x < end implies !covers(f, x) by {
+    assert forall|x: nat| l[0].0 <= x < end implies !covers(f, x) && !covers(a, x) by {
         assert(inr(l[0], x));
         assert(covers(l, x));
     }
+    assert(l[0].0 <= l[0].0 as nat);
 }
 
 /// A piece over bytes no piece in flight covers is not in flight: a poll's piece is fresh (D10 (b)).
@@ -990,6 +992,15 @@ pub open spec fn chunk_ok(
     &&& c.new_bytes > 0 ==> end == s2.sent_end_spec()
     &&& s1.next_off_spec() == Some(c.off)
     &&& !(s2.state() is Ready)
+    &&& not_heard(s1, c)
+}
+
+//= https://www.rfc-editor.org/rfc/rfc9000#section-13.3
+//# A sender SHOULD avoid retransmitting information from packets once
+//# they are acknowledged.
+/// What chunk `c` of part `p` begins with is not acknowledged: its first byte, or the end if it has none.
+pub open spec fn not_heard(p: SendStream, c: SpecChunk) -> bool {
+    if c.data.len() > 0 { !p.ackd(c.off as nat) } else { !p.fin_acked_spec() }
 }
 
 impl SendStream {
@@ -1578,6 +1589,7 @@ impl SendStream {
     }
 
     /// With nothing in flight and nothing lost, all that was sent is acknowledged and no place is taken.
+#[verifier::spinoff_prover]
     pub proof fn lemma_idle_parts(&self)
         requires
             self.wf(),
@@ -1595,6 +1607,7 @@ impl SendStream {
             assert(f[0].0 < f[0].1);
         }
         if l.len() == 0 {
+            assert(f.len() == 0);
             if ab < se {
                 assert(covers(a, ab as nat) || covers(l, ab as nat) || covers(f, ab as nat));
                 assert(!covers(l, ab as nat) && !covers(f, ab as nat));
@@ -2635,6 +2648,11 @@ impl SendStream {
             self.credit.lemma_wf();
         }
         let off = self.sent_end;
+        proof {
+            lemma_parts_end(s0.acked@, s0.lost@, s0.flight@, s0.open_slots(), s0.acked_base, off);
+            lemma_covers_in(s0.acked@, s0.acked_base, off);
+            assert(!s0.ackd(off as nat));
+        }
         let (len, short) = self.new_len(max_len, conn_avail, new_ok);
         let end = off + len;
         let owed = self.fin_written && match self.state {
@@ -4301,6 +4319,11 @@ impl SendStream {
             self.credit.lemma_wf();
         }
         let off = self.sent_end;
+        proof {
+            lemma_parts_end(s0.acked@, s0.lost@, s0.flight@, s0.open_slots(), s0.acked_base, off);
+            lemma_covers_in(s0.acked@, s0.acked_base, off);
+            assert(!s0.ackd(off as nat));
+        }
         let (len, short) = self.new_len(max_len, conn_avail, new_ok);
         let end = off + len;
         let owed = self.fin_written && match self.state {

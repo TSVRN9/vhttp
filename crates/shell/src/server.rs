@@ -1465,7 +1465,7 @@ proof fn lemma_part_none(
         mem == slots_mem(v0.slots) + tables,
         tables <= mem_tables(),
         mem <= MEM_TOTAL(),
-        params_ok(v0.cfg) && params_wide(v0.cfg),
+        params_ok(v0.cfg) && params_plain(v0.cfg) && params_wide(v0.cfg),
         key_drawn(v0.hist, v0.cfg),
         df_asked(v0.hist),
         cost_ok(v0.hist, Res { conns: Seq::empty(), mem: 0, steps, asked: Seq::empty(), boot: 0 }),
@@ -1554,7 +1554,7 @@ proof fn lemma_part_end(
         mem == slots_mem(v4.slots) + tables,
         tables <= mem_tables(),
         mem <= MEM_TOTAL(),
-        params_ok(v4.cfg) && params_wide(v4.cfg),
+        params_ok(v4.cfg) && params_plain(v4.cfg) && params_wide(v4.cfg),
     ensures
         run_at(r.0, v4, an) && run_aside(sched, r.0) && slot_at(r.0.ts) == slot_at(sched.ts) && asks_of(r.0.ts) == asks_of(sched.ts),
         backlog_served(r.0) && ended_dropped(r.0) && socket_asked(r.0) && woven(r.0, run4, units4) && sched_real(r.0, v4),

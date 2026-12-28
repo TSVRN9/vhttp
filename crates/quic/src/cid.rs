@@ -125,6 +125,48 @@ pub open spec fn ids_stay(l: LocalCids, l2: LocalCids) -> bool {
     forall|s: u64| #[trigger] id_ended(l2, s) ==> id_ended(l, s)
 }
 
+/// How many of the IDs sent, `t`, are not in use by `a`: a NEW_CONNECTION_ID of an ID in use leaves it as it is.
+pub open spec fn ids_stale(t: Seq<(u64, Seq<u8>)>, a: Seq<LocalEntry>) -> nat
+    decreases t.len(),
+{
+    if t.len() == 0 {
+        0
+    } else {
+        ids_stale(t.drop_last(), a) + if local_has_seq(a, t.last().0) { 0nat } else { 1nat }
+    }
+}
+
+pub proof fn lemma_stale_push(t: Seq<(u64, Seq<u8>)>, a: Seq<LocalEntry>, x: (u64, Seq<u8>))
+    requires
+        local_has_seq(a, x.0),
+    ensures
+        ids_stale(t.push(x), a) == ids_stale(t, a),
+{
+    assert(t.push(x).drop_last() =~= t);
+}
+
+/// So all that were sent since are in use.
+pub proof fn lemma_stale_none(t: Seq<(u64, Seq<u8>)>, y: Seq<(u64, Seq<u8>)>, a: Seq<LocalEntry>)
+    requires
+        ids_stale(t + y, a) <= ids_stale(t, a),
+    ensures
+        ids_stale(t + y, a) == ids_stale(t, a),
+        forall|i: int| 0 <= i < y.len() ==> local_has_seq(a, (#[trigger] y[i]).0),
+    decreases y.len(),
+{
+    if y.len() > 0 {
+        assert((t + y).drop_last() =~= t + y.drop_last());
+        lemma_stale_none(t, y.drop_last(), a);
+        assert forall|i: int| 0 <= i < y.len() implies local_has_seq(a, (#[trigger] y[i]).0) by {
+            if i < y.len() - 1 {
+                assert(y.drop_last()[i] == y[i]);
+            }
+        }
+    } else {
+        assert(t + y =~= t);
+    }
+}
+
 pub broadcast proof fn lemma_stay_same(l: LocalCids, l2: LocalCids)
     requires
         l2.active_spec() == l.active_spec(),
@@ -3492,6 +3534,9 @@ impl PeerCids {
             old(bud).n() - final(bud).n() <= c_pc_retired(),
             final(self).wf(),
             forall|s: u64| #[trigger] final(self).acked().contains(s) ==> old(self).acked().contains(s) || s == seq,
+            forall|s: u64| #[trigger] old(self).acked().contains(s) ==> final(self).acked().contains(s),
+            forall|s: u64| #[trigger] old(self).retire_unacked_spec().contains(s) ==> final(self).retire_unacked_spec().contains(s)
+                || final(self).acked().contains(s),
             !old(self).retire_unacked_spec().contains(seq) && !old(self).evict_unacked_spec().contains(seq) ==> *final(self) == *old(self),
             !old(self).retire_unacked_spec().contains(seq) ==> {
                 &&& final(self).retire_pending_spec() == old(self).retire_pending_spec()
@@ -3538,6 +3583,13 @@ impl PeerCids {
                     if s != seq && ru0.contains(s) {
                         let w = choose|w: int| 0 <= w < ru0.len() && ru0[w] == s;
                         assert(w != i);
+                        let wn = if w < i { w } else { w - 1 };
+                        assert(ru[wn] == s);
+                    }
+                }
+                assert forall|s: u64| #[trigger] ru0.contains(s) implies ru.contains(s) || s == seq by {
+                    let w = choose|w: int| 0 <= w < ru0.len() && ru0[w] == s;
+                    if s != seq {
                         let wn = if w < i { w } else { w - 1 };
                         assert(ru[wn] == s);
                     }

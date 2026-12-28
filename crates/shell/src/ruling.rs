@@ -25,6 +25,9 @@ use quic::datagram::PathId;
 use quic::frame::SpecFrame;
 use quic::payload::PacketKind;
 
+#[allow(unused_imports)]
+use quic::api_spec::conn_api::SpecPathRtt;
+
 verus! {
 
 /// Space `k` is not discarded.
@@ -40,7 +43,7 @@ pub open spec fn ruled_as(h: Seq<Ev>, cfg: SpecConfig, l: Life, at: Addr, a: Seq
     match y {
         Act::Acked { k, pn } => !decided(a, k, pn) ==> fresh(a) && forall|j: int| #[trigger] known(h, a, k, pn, j) ==> fated(h, cfg, l, a, pkts(h, a)[j])
             == Some(false),
-        Act::Lost { k, pn } => !decided(a, k, pn) ==> forall|j: int| #[trigger] known(h, a, k, pn, j) ==> fated(h, cfg, l, a, pkts(h, a)[j]) != Some(
+        Act::Lost { k, pn, est } => !decided(a, k, pn) ==> forall|j: int| #[trigger] known(h, a, k, pn, j) ==> est == est_lost(h, cfg, l, a, pkts(h, a)[j], at) && fated(h, cfg, l, a, pkts(h, a)[j]) != Some(
             false,
         ) && (fated(h, cfg, l, a, pkts(h, a)[j]) is Some ==> fresh(a)) && (fated(h, cfg, l, a, pkts(h, a)[j]) is None ==> slack(
             h,
@@ -130,7 +133,7 @@ pub proof fn lemma_rulings_push(h: Seq<Ev>, cfg: SpecConfig, l: Life, at: Addr, 
     requires
         rulings(h, cfg, l, at, a),
         !(y is Opened) && !(y is Acked) && !(y is Sent),
-        y matches Act::Lost { k, pn } ==> slack(h, cfg, l, at, a, k, pn),
+        y matches Act::Lost { k, pn, est } ==> slack(h, cfg, l, at, a, k, pn) && est == rtt(h, cfg, l, a, at),
         y matches Act::Counted { k, .. } ==> held(h, cfg, l, a, k),
     ensures
         rulings(h, cfg, l, at, a.push(y)),
@@ -142,7 +145,7 @@ pub proof fn lemma_rulings_push(h: Seq<Ev>, cfg: SpecConfig, l: Life, at: Addr, 
     lemma_unopened_push(h, cfg, l, a, y);
     lemma_one_more(a, y);
     assert(ruled_as(h, cfg, l, at, a, y)) by {
-        if let Act::Lost { k, pn } = y {
+        if let Act::Lost { k, pn, .. } = y {
             if !decided(a, k, pn) {
                 assert forall|j: int| #[trigger] known(h, a, k, pn, j) implies fated(h, cfg, l, a, pkts(h, a)[j]) is None by {
                     reveal(over);
@@ -356,6 +359,7 @@ proof fn lemma_risen_split(h: Seq<Ev>, a: Seq<Act>, zs: Seq<Act>, y: Act)
 }
 
 /// So one by one.
+#[verifier::spinoff_prover]
 pub proof fn lemma_risen_at(h: Seq<Ev>, a: Seq<Act>, xs: Seq<Act>, n: int)
     requires
         risen(h, a, xs),
@@ -443,6 +447,57 @@ pub proof fn lemma_fated_rec(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, 
     }
 }
 
+/// ... and the round trip that a frame of it left is the same.
+proof fn lemma_rtt_rec(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, y: Act, ys: Seq<Act>, x: Pkt, to: Addr)
+    requires
+        y is Opened,
+        forall|i: int| 0 <= i < ys.len() ==> is_rec(#[trigger] ys[i]),
+    ensures
+        rtt_fated(h, cfg, l, a.push(y) + ys, x, to) == rtt_upto(h, cfg, l, a, y, y->Opened_p.frames.len() as int, x, to),
+    decreases ys.len(),
+{
+    let b = a.push(y);
+    if ys.len() == 0 {
+        assert(b + ys =~= b);
+        assert(b.drop_last() =~= a && b.last() == y);
+    } else {
+        let zs = ys.drop_last();
+        assert forall|i: int| 0 <= i < zs.len() implies is_rec(#[trigger] zs[i]) by {
+            assert(zs[i] == ys[i]);
+        }
+        lemma_rtt_rec(h, cfg, l, a, y, zs, x, to);
+        assert(is_rec(ys[ys.len() - 1]));
+        assert((b + ys).drop_last() =~= b + zs);
+    }
+}
+
+/// The verdict on `f`, which the last packet decided, is right after acts `us` of recovery.
+#[verifier::spinoff_prover]
+proof fn lemma_verdict_right(h: Seq<Ev>, cfg: SpecConfig, l: Life, at: Addr, a: Seq<Act>, y: Act, us: Seq<Act>, est: Map<PathId, SpecPathRtt>, f: Fate)
+    requires
+        y is Opened,
+        forall|i: int| 0 <= i < us.len() ==> is_rec(#[trigger] us[i]),
+        doom(h, cfg, l, a, y, y->Opened_p.frames.len() as int, f),
+        f.lost ==> doom_est(h, cfg, l, a, y, y->Opened_p.frames.len() as int, est, f),
+        current_path(h, cfg, l, a) == at,
+        est.contains_key(f.r.path),
+        fresh(a.push(y) + us),
+    ensures
+        ruled_as(h, cfg, l, at, a.push(y) + us, verdict(f, est)),
+{
+    let (c, n) = (a.push(y) + us, y->Opened_p.frames.len() as int);
+    lemma_fated_rec(h, cfg, l, a, y, us);
+    assert(space_kind(sp(y->Opened_p.kind) as nat) == y->Opened_p.kind);
+    if f.lost {
+        assert forall|j: int| #[trigger] known(h, c, space_kind(f.space), f.r.pn, j) implies est[f.r.path] == est_lost(h, cfg, l, c, pkts(h, c)[j], at) by {
+            let x = pkts(h, c)[j];
+            assert(x == pkts(h, a)[j]);
+            lemma_rtt_rec(h, cfg, l, a, y, us, x, at);
+            assert(fate(h, cfg, l, a, y, n, x) == Some(true));
+        }
+    }
+}
+
 /// The verdicts of one step.
 #[verifier::spinoff_prover]
 proof fn lemma_ruled_step(h: Seq<Ev>, cfg: SpecConfig, l: Life, at: Addr, a: Seq<Act>, y: Act, zs: Seq<Act>, s: LdState, act: LdAct, t: LdState, addrs: Map<PathId, Addr>, n: int)
@@ -451,6 +506,8 @@ proof fn lemma_ruled_step(h: Seq<Ev>, cfg: SpecConfig, l: Life, at: Addr, a: Seq
         forall|i: int| 0 <= i < zs.len() ==> is_rec(#[trigger] zs[i]),
         all_ruled(h, cfg, l, at, a.push(y) + zs),
         doom_at(h, cfg, l, a, y, y->Opened_p.frames.len() as int, s, act),
+        current_path(h, cfg, l, a) == at,
+        forall|m: int| 0 <= m < detects(s, act).len() ==> s.v.rtt.contains_key((#[trigger] detects(s, act)[m]).r.path),
         picks_in(s, act),
         !(act is Pump),
         0 <= n <= step_acts(s, act, t, addrs).len(),
@@ -470,7 +527,6 @@ proof fn lemma_ruled_step(h: Seq<Ev>, cfg: SpecConfig, l: Life, at: Addr, a: Seq
         assert forall|i: int| 0 <= i < us.len() implies is_rec(#[trigger] us[i]) by {
             assert(us[i] == if i < zs.len() { zs[i] } else { ys[i - zs.len()] });
         }
-        lemma_fated_rec(h, cfg, l, a, y, us);
         assert(b + (zs + ys.take(n)) =~= (b + us).push(x));
         assert(fresh(b + us)) by {
             assert((b + us)[a.len() as int] == y);
@@ -482,9 +538,9 @@ proof fn lemma_ruled_step(h: Seq<Ev>, cfg: SpecConfig, l: Life, at: Addr, a: Seq
             lemma_step_is(s, act, t, addrs);
             let d = detects(s, act);
             if x is Acked || x is Lost {
-                assert(x == verdict(d[n - 1]));
+                assert(x == verdict(d[n - 1], s.v.rtt));
                 assert(doom(h, cfg, l, a, y, y->Opened_p.frames.len() as int, d[n - 1]));
-                assert(space_kind(sp(y->Opened_p.kind) as nat) == y->Opened_p.kind);
+                lemma_verdict_right(h, cfg, l, at, a, y, us, s.v.rtt, d[n - 1]);
             }
         }
         lemma_all_ruled_push(h, cfg, l, at, b + us, x);
@@ -496,6 +552,34 @@ pub open spec fn picks_in(s: LdState, act: LdAct) -> bool {
     quic::api_spec::ld_fate::picks(act) matches Some((k, x, y)) ==> 0 <= x <= y <= s.fl[sp(k)].len()
 }
 
+/// What a step detects went on a path that has a round trip.
+proof fn lemma_detects_pathed(r: LdRun, i: int)
+    requires
+        ld_ok(r),
+        0 <= i < r.steps.len(),
+        picks_in(r.at(i), r.steps[i].act),
+    ensures
+        forall|m: int| 0 <= m < detects(r.at(i), r.steps[i].act).len() ==> r.at(i).v.rtt.contains_key((#[trigger] detects(r.at(i), r.steps[i].act)[m]).r.path),
+{
+    let (s, act) = (r.at(i), r.steps[i].act);
+    let d = detects(s, act);
+    crate::late::lemma_flight_pathed(r, i);
+    assert forall|m: int| 0 <= m < d.len() implies s.v.rtt.contains_key((#[trigger] d[m]).r.path) by {
+        match act {
+            LdAct::Acked { k, i, .. } => {
+                assert(d[m].r == s.fl[sp(k)][i + m]);
+            },
+            LdAct::Lost { k, .. } => {
+                assert(d[m].r == s.fl[sp(k)][m]);
+            },
+            LdAct::Evicted { k } => {
+                assert(d[m].r == s.fl[sp(k)][m]);
+            },
+            _ => {},
+        }
+    }
+}
+
 /// The verdicts of steps `i` to `j`, the packet's.
 pub proof fn lemma_ruled_run(h: Seq<Ev>, cfg: SpecConfig, l: Life, at: Addr, a: Seq<Act>, y: Act, r: LdRun, addrs: Map<PathId, Addr>, i: int, j: int)
     requires
@@ -503,6 +587,7 @@ pub proof fn lemma_ruled_run(h: Seq<Ev>, cfg: SpecConfig, l: Life, at: Addr, a: 
         ld_ok(r),
         0 <= i <= j <= r.steps.len(),
         rulings(h, cfg, l, at, a),
+        current_path(h, cfg, l, a) == at,
         doomed(h, cfg, l, a, y, y->Opened_p.frames.len() as int, r, i, j),
         forall|v: int| i <= v < j ==> !((#[trigger] r.steps[v]).act is Pump),
     ensures
@@ -526,6 +611,7 @@ pub proof fn lemma_ruled_run(h: Seq<Ev>, cfg: SpecConfig, l: Life, at: Addr, a: 
             quic::api_spec::ld_thm::lemma_shaped(r, j - 1);
             quic::api_spec::ld_fate::lemma_picks(s, act, t);
         }
+        lemma_detects_pathed(r, j - 1);
         lemma_ruled_step(h, cfg, l, at, a, y, zs, s, act, t, addrs, ys.len() as int);
         assert(ys.take(ys.len() as int) =~= ys);
         assert(run_acts(r, addrs, i, j) == zs + ys);

@@ -206,17 +206,19 @@ impl Connection {
         Connection::lemma_retired_same(m, n);
     }
 
-    proof fn lemma_went_held(m: Connection, n: Connection, c: Seq<u8>)
+    /// Nothing more counts as sent or as acknowledged by the mark (RFC 9000 §13.3).
+    pub(super) proof fn lemma_went_held(m: Connection, n: Connection, c: Seq<u8>)
         requires
+            m.wf(),
             Connection::went(m, n, c),
         ensures
             crate::api_spec::conn_held::held(m.view_spec()) ==> crate::api_spec::conn_held::held(n.view_spec()),
     {
         PeerCids::lemma_but_marks(m.peer_cids, n.peer_cids, c);
-        crate::api_spec::conn_vocab::unfold::lemma_unfold_v_phase_spec(m.view_spec());
-        crate::api_spec::conn_vocab::unfold::lemma_unfold_v_phase_spec(n.view_spec());
-        if crate::api_spec::conn_held::held(m.view_spec()) {
-            crate::api_spec::conn_held::lemma_held_went(m.view_spec(), n.view_spec());
+        super::bridge::lemma_bridge_phase_spec();
+        let (a, b) = (m.view_spec(), n.view_spec());
+        if crate::api_spec::conn_held::held(a) && b.v_phase_spec() is Open {
+            crate::api_spec::conn_held::lemma_held_went(a, b);
         }
     }
 
@@ -259,9 +261,13 @@ impl Connection {
             crate::api_spec::crypto_log::hs_same(o.view_spec(), n.view_spec()),
             conn_limited(n.view_spec(), Some(d@)),
             sent_marked(n.view_spec(), Some(d@)),
+            crate::api_spec::ld_reported::poll_anew(m.view_spec(), Some(d@)) ==> crate::api_spec::ld_reported::poll_anew(n.view_spec(), Some(d@)),
             crate::api_spec::conn_held::held(m.view_spec()) ==> crate::api_spec::conn_held::held(n.view_spec()),
     {
         Connection::lemma_went_held(m, n, d@.packets[0].dcid);
+        assert(n.view_spec().ld == m.view_spec().ld && n.view_spec().v_phase_spec() == m.view_spec().v_phase_spec()) by {
+            super::bridge::lemma_bridge_phase_spec();
+        }
         PeerCids::lemma_but_marks(m.peer_cids, n.peer_cids, d@.packets[0].dcid);
         crate::cid_went::lemma_went_marked(m.peer_cids.entries(), n.peer_cids.entries(), d@.packets[0].dcid);
         assert(rets_acked(o.rs_view(), o.peer_cids, n.peer_cids)) by { reveal(rets_acked); }

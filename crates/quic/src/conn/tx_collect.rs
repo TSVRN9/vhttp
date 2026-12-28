@@ -832,6 +832,9 @@ impl Connection {
                         assert(crate::api_spec::conn_marks::id_out(c.local_cids, s));
                     }
                 }
+                crate::cid::lemma_stale_push(c.local_cids.sent_spec(), c.local_cids.active_spec(), (g->NewConnectionId_seq, g->NewConnectionId_cid));
+                assert(self.local_cids.sent_spec() =~= c.local_cids.sent_spec().push((g->NewConnectionId_seq, g->NewConnectionId_cid)));
+                crate::api_spec::ids_held::lemma_allowed_less(c.local_cids, self.local_cids, self.peer_tp);
                 lemma_new_cid_out(s0.local_cids.sent_spec(), sf0, c.local_cids.sent_spec(), sf1, g, frames_view(fs@));
                 assert(no_tx_from(v, sf0.len() as int)) by {
                     assert forall|i: int| sf0.len() <= i < v.len() implies !((#[trigger] v[i]) is Stream) && !(v[i] is ResetStream) by {
@@ -1040,6 +1043,7 @@ impl Connection {
             out_packet_len(p@) <= room + self.header_bytes_spec(k) + p@.pn_len + AEAD_TAG_LEN + 3,
             // An ACK alone spans the sample (RFC 9001 §5.4.2) unpadded, so it stays out of flight (RFC 9002 §2).
             fs@.len() == 1 && frames_view(fs@)[0] is Ack ==> p@.padding == 0,
+            pn_len + frames_len(p@) >= MIN_PN_AND_PAYLOAD ==> p@.padding == 0,
     {
         proof { reveal(parts::wf_dcids); reveal(parts::wf_parts); }
         proof {
@@ -1425,10 +1429,12 @@ impl Connection {
 
     /// QC6-CUT5: an ack-eliciting packet of space `k` may be recorded on `rs`: a record slot (RFC 9002 A.5; D9's
     /// probe reserve keeps one for a probe) and, unless a probe of `k` is owed (§6.2.4: probes ignore the congestion
-    /// window), the active path's room for a full datagram (§7; quinn's check). One that carries HANDSHAKE_DONE (`done`)
-    /// is held to congestion control alone (`cc_room_spec`), so it may take of the probe reserve. A 1-RTT packet before the
-    /// handshake completes needs room for two and is no probe: no timer covers it, so it never spends the last of the
-    /// burst allowance (`rec_timed`).
+    /// window), the active path's room for a full datagram (§7; quinn's check). A 1-RTT packet before the handshake
+    /// completes needs room for two and is no probe: no timer covers it, so it never spends the last of the burst
+    /// allowance (`rec_timed`). While any space owes a probe only one that owes one sends more than an ACK: a PTO lets two datagrams
+    /// past the window (§6.2.4), and a packet of another space sent first would take one of them from a probe still owed.
+    /// One that carries HANDSHAKE_DONE (`done`) is held to congestion control alone (`cc_room_spec`), so it may take of
+    /// the probe reserve.
     pub(super) open(super) spec fn rec_room_for(&self, k: PacketKind, done: bool) -> bool {
         match self.rs_view() {
             Some(v) => {
@@ -1436,9 +1442,9 @@ impl Connection {
                 // N8: a discarded space records nothing (the 1-RTT one at Closed).
                 &&& v.space_gen[crate::api::recovery::sp(k)] == 0
                 &&& if k is OneRtt && !self.complete {
-                    crate::api::recovery::send_room_spec(v, crate::api_spec::evict::path_slot(self.paths.active_spec())) >= 2 * MAX_DATAGRAM
+                    !crate::api_spec::ld_run::probe_owed(v) && crate::api::recovery::send_room_spec(v, crate::api_spec::evict::path_slot(self.paths.active_spec())) >= 2 * MAX_DATAGRAM
                 } else {
-                    v.probes_owed[crate::api::recovery::sp(k)] > 0 || (if done {
+                    v.probes_owed[crate::api::recovery::sp(k)] > 0 || !crate::api_spec::ld_run::probe_owed(v) && (if done {
                         crate::api::recovery::cc_room_spec(v, crate::api_spec::evict::path_slot(self.paths.active_spec()))
                     } else {
                         crate::api::recovery::send_room_spec(v, crate::api_spec::evict::path_slot(self.paths.active_spec()))
@@ -1512,11 +1518,15 @@ impl Connection {
         if !slot || !r.space_live(k) {
             return false;
         }
+        let some = r.room_state_core().0;
         if matches!(k, PacketKind::OneRtt) && !self.complete {
-            return n == 0 && r.rec().window_room(slot_of(q), Tracked(bud)) >= 2 * MAX_DATAGRAM as u64;
+            return n == 0 && !some && r.rec().window_room(slot_of(q), Tracked(bud)) >= 2 * MAX_DATAGRAM as u64;
         }
         if owed {
             return true;
+        }
+        if some {
+            return false;
         }
         let room = if done {
             r.rec().cc_room(slot_of(q), Tracked(bud))

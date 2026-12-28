@@ -699,6 +699,23 @@ proof fn lemma_parted_kept(h: Seq<Ev>, l: Life, m: Life)
     }
 }
 
+/// Each life's GOAWAYs, once it is over.
+pub proof fn lemma_life_parted(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ls: Seq<Life>, j: int)
+    requires
+        server_ok_run(h, cfg, run, units),
+        lives_are(run, units, ls),
+        0 <= j < ls.len(),
+    ensures
+        parted(h, ls[j]),
+{
+    assert(run_ok(h, cfg, run, units)) by {
+        reveal(server_ok_run);
+    }
+    lemma_parted_upto(h, cfg, run, units, units.len() as int);
+    reveal(lives_are);
+    reveal(all_parted);
+}
+
 /// `parted`, of every life of the run.
 #[verifier::spinoff_prover]
 pub proof fn lemma_parted_end(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, j: int)

@@ -788,6 +788,8 @@ pub proof fn lemma_pump_post(v0: SpecQuicServer, va: SpecQuicServer, v1: SpecQui
         crate::api_spec::qs_gone::gone_told(v4),
         quic::conn::conn_ld_ok(v0.v_conn_spec()) && quic::conn::conn_ld_ok(v4.v_conn_spec()),
         crate::api_spec::qs_gone::timer_told(v0),
+        quic::api_spec::conn_fed::trs_lawful(v0.v_conn_spec()),
+        quic::api_spec::conn_fed::trs_lawful(v4.v_conn_spec()),
     ensures
         pump_step(v0, now, r, v4, ev, pump_prog(va, v1, v2, drained)),
 {
@@ -822,7 +824,10 @@ pub proof fn lemma_pump_post(v0: SpecQuicServer, va: SpecQuicServer, v1: SpecQui
     super::sends::lemma_pump_sent(v0, va, v1, v2, v3, v4, drained, now, r, ev);
     super::recs::lemma_pump_recs(v0, va, v1, v2, v3, v4, drained, now, r, ev);
     crate::shut::lemma_pump_rest(v1, v2, v3, v4, now, r, ev);
-    super::feds::lemma_pump_feds(v0, va, v1, v2, v3, v4, drained, now, r, ev);
+    if stash_on_path(v0) {
+        super::feds::lemma_pump_feds(v0, va, v1, v2, v3, v4, drained, now, r, ev);
+    }
+    super::stamps::lemma_pump_stamps(v0, va, v1, v2, v3, v4, drained, now, r, ev);
     reveal(pump_step);
 }
 
@@ -876,6 +881,8 @@ proof fn lemma_pump_end(v0: SpecQuicServer, va: SpecQuicServer, v1: SpecQuicServ
         quic::conn::conn_ld_ok(v0.v_conn_spec()) && quic::conn::conn_ld_ok(v4.v_conn_spec()),
         crate::api_spec::qs_gone::timer_told(v0),
         crate::api_spec::qs_link::rx_pkts(v4.v_conn_spec()) == crate::api_spec::qs_acts::got_pkts(v4.log),
+        quic::api_spec::conn_fed::trs_lawful(v0.v_conn_spec()),
+        quic::api_spec::conn_fed::trs_lawful(v4.v_conn_spec()),
     ensures
         pump_step(v0, now, r, v4, ev, pump_prog(va, v1, v2, drained)),
 {
@@ -1611,6 +1618,7 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
             crate::api_spec::qs_gone::gone_told(self.view()),
             quic::conn::conn_ld_ok(self.view().v_conn_spec()),
             crate::api_spec::qs_link::rx_pkts(self.view().v_conn_spec()) == crate::api_spec::qs_acts::got_pkts(self.view().log),
+            quic::api_spec::conn_fed::trs_lawful(self.view().v_conn_spec()),
     {
         self.s.lemma_wf();
         self.lemma_unbroken();
@@ -1639,6 +1647,7 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
             old(b).n() >= x_settle(qs_events(old(self).view())),
             run_to(g.0, g.1, g.2, g.3, old(self).view(), drained, refed, was, now, qs_rand(*r)),
             crate::api_spec::qs_gone::timer_told(g.0) && quic::conn::conn_ld_ok(g.0.v_conn_spec()),
+            quic::api_spec::conn_fed::trs_lawful(g.0.v_conn_spec()),
         ensures
             final(self).wf(),
             ev.wf(),
@@ -1675,6 +1684,7 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
     {
         let ghost v0 = self.view();
         proof {
+            self.s.lemma_wf();
             self.lemma_run_ready();
             self.lemma_timer();
         }

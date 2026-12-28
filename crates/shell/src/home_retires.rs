@@ -132,7 +132,7 @@ use quic::api_spec::ld_thm::{in_order, lemma_flight};
 use quic::rec_link::store_link;
 
 use crate::acked_run::lemma_step_got;
-use crate::home_fits::*;
+use crate::home_owed::*;
 #[cfg(verus_keep_ghost)]
 use crate::home_streams::{fed, lemma_clear, sent_all};
 use quic::sent::RecFrame;

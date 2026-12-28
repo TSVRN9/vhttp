@@ -12,7 +12,8 @@ use crate::home_rtt::*;
 use crate::home_run::*;
 use crate::decided::*;
 use crate::judged_run::*;
-use crate::late::{had_pto, slack};
+use crate::late::slack;
+use crate::probe_owed::spare;
 use crate::live_rx::*;
 use crate::master::*;
 use crate::ruling::*;
@@ -27,6 +28,8 @@ use quic::route::ConnId;
 use quic::api::recovery::loss_delay_spec;
 #[cfg(verus_keep_ghost)]
 use quictls::api_spec::qs_gone::gone_told;
+#[allow(unused_imports)]
+use quic::api_spec::conn_api::SpecPathRtt;
 
 verus! {
 
@@ -36,11 +39,11 @@ pub open spec fn all_settled(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>) 
     forall|m: int| 0 <= m < a.len() && ((#[trigger] a[m]) is Tick || a[m] is Opened || a[m] is Sent) ==> settled(h, cfg, l, a.take(m))
 }
 
-/// `pn` of `k` left, counts and is outstanding after `a`; the last packet opened acknowledged it iff `acked`. A loss is one the model allows
-/// (`master::lost_ok`), at least until the first PTO expires: whether a probe is still owed at a later one is open (row mm-evict-owed).
-pub open spec fn verdict_ok(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, k: PacketKind, pn: u64, acked: bool) -> bool {
-    &&& find_pkt(pkts(h, a), k, pn) matches Some(x) && x.counts && outstanding(h, cfg, l, a, x) && (fated(h, cfg, l, a, x) == Some(false)) == acked
-    &&& !acked ==> lost_ok(h, cfg, l, a, k, pn) || had_pto(a)
+/// `pn` of `k` left, counts and is outstanding after `a`; the last packet opened acknowledged it iff it is not lost. A loss, by the round trip
+/// `lost`, is one the model allows (`master::lost_ok`).
+pub open spec fn verdict_ok(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, k: PacketKind, pn: u64, lost: Option<SpecPathRtt>) -> bool {
+    &&& find_pkt(pkts(h, a), k, pn) matches Some(x) && x.counts && outstanding(h, cfg, l, a, x) && (fated(h, cfg, l, a, x) == Some(false)) == (lost is None)
+    &&& lost matches Some(est) ==> lost_ok(h, cfg, l, a, k, pn, est)
 }
 
 /// An act of recovery, a datagram sent, what HTTP/3 read or answered, or the client's reset.
@@ -129,8 +132,8 @@ proof fn lemma_live_take(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, m: i
 #[verifier::opaque]
 pub open spec fn all_verdicts(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>) -> bool {
     forall|m: int| 0 <= m < a.len() ==> match #[trigger] a[m] {
-        Act::Acked { k, pn } => verdict_ok(h, cfg, l, a.take(m), k, pn, true),
-        Act::Lost { k, pn } => verdict_ok(h, cfg, l, a.take(m), k, pn, false),
+        Act::Acked { k, pn } => verdict_ok(h, cfg, l, a.take(m), k, pn, None),
+        Act::Lost { k, pn, est } => verdict_ok(h, cfg, l, a.take(m), k, pn, Some(est)),
         Act::Counted { k, pn, .. } => to_count(h, cfg, l, a.take(m), k, pn),
         _ => true,
     }
@@ -145,20 +148,21 @@ proof fn lemma_taken_ok(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, m: in
         judged(h, a.take(m), Act::Counted { k, pn, grow: false }),
         crate::ruling::held(h, cfg, l, a.take(m), k),
         forall|i: int| 0 <= i < m ==> match #[trigger] a[i] {
-            Act::Acked { k, pn } => verdict_ok(h, cfg, l, a.take(i), k, pn, true),
-            Act::Lost { k, pn } => verdict_ok(h, cfg, l, a.take(i), k, pn, false),
+            Act::Acked { k, pn } => verdict_ok(h, cfg, l, a.take(i), k, pn, None),
+            Act::Lost { k, pn, est } => verdict_ok(h, cfg, l, a.take(i), k, pn, Some(est)),
             _ => true,
         },
     ensures
         to_count(h, cfg, l, a.take(m), k, pn),
 {
+    hide(tls::server::spec_on_crypto);
     reveal(to_count);
     reveal(crate::ruling::held);
     let b = a.take(m);
     let i = if is_acked(b, k, pn) {
         choose|i: int| 0 <= i < b.len() && #[trigger] b[i] == (Act::Acked { k, pn })
     } else {
-        choose|i: int| 0 <= i < b.len() && #[trigger] b[i] == (Act::Lost { k, pn })
+        choose|i: int| 0 <= i < b.len() && (#[trigger] b[i] matches Act::Lost { k: k2, pn: n, .. } && k2 == k && n == pn)
     };
     assert(a[i] == b[i]);
     let c = a.take(i);
@@ -235,17 +239,23 @@ proof fn lemma_apart_take(h: Seq<Ev>, a: Seq<Act>, m: int)
     }
 }
 
+/// The packets of `a` that count went to `x`.
+pub open spec fn all_to(h: Seq<Ev>, a: Seq<Act>, x: Addr) -> bool {
+    forall|j: int| 0 <= j < pkts(h, a).len() && (#[trigger] pkts(h, a)[j]).counts ==> pkts(h, a)[j].to == x
+}
+
 proof fn lemma_verdict(h: Seq<Ev>, cfg: SpecConfig, l: Life, at: Addr, a: Seq<Act>, k: PacketKind, pn: u64, y: Act)
     requires
-        y == (Act::Acked { k, pn }) || y == (Act::Lost { k, pn }),
+        y == (Act::Acked { k, pn }) || (y matches Act::Lost { k: k2, pn: n, .. } && k2 == k && n == pn),
         judged(h, a, y),
         ruled_as(h, cfg, l, at, a, y),
         apart_all(pkts(h, a)),
         opened_live(h, cfg, l, a),
         homebody(h, a, at),
+        all_to(h, a, at),
         a.len() > 0 ==> a[0] is Opened || a[0] is Refused,
     ensures
-        verdict_ok(h, cfg, l, a, k, pn, y is Acked),
+        verdict_ok(h, cfg, l, a, k, pn, if y is Acked { None } else { Some(y->Lost_est) }),
 {
     let f = choose|f: int| 0 <= f < crate::recs::flights(h, a).len() && (#[trigger] crate::recs::flights(h, a)[f]).p.kind == k && crate::recs::flights(h, a)[f].p.pn == pn
         && quic::api_spec::ld_sent::elic(crate::recs::flights(h, a)[f].p);
@@ -262,7 +272,7 @@ proof fn lemma_verdict(h: Seq<Ev>, cfg: SpecConfig, l: Life, at: Addr, a: Seq<Ac
         assert(a.len() > 0);
         lemma_home_path(h, cfg, l, a, at);
         assert(!discarded(h, cfg, l, a, k));
-        if !had_pto(a) {
+        if !spare(h, cfg, l, a) {
             assert(overtaken(pkts(h, a)[i], top_named(frames_in(h, a), k), time_of(h, a), loss_delay_spec(rtt(h, cfg, l, a, at))));
         }
     }
@@ -270,8 +280,11 @@ proof fn lemma_verdict(h: Seq<Ev>, cfg: SpecConfig, l: Life, at: Addr, a: Seq<Ac
     assert(!is_acked(a, k, pn) && !is_lost(a, k, pn));
     assert(outstanding(h, cfg, l, a, x));
     assert((fated(h, cfg, l, a, x) == Some(false)) == (y is Acked));
-    if y is Lost && !had_pto(a) {
-        if fated(h, cfg, l, a, x) is None {
+    if y is Lost {
+        if fated(h, cfg, l, a, x) is None && spare(h, cfg, l, a) {
+            reveal(spare);
+            assert(x.eliciting);
+        } else if fated(h, cfg, l, a, x) is None {
             assert(current_path(h, cfg, l, a) == at);
             assert(rtt(h, cfg, l, a, current_path(h, cfg, l, a)) == rtt(h, cfg, l, a, at));
             assert(overtaken(
@@ -283,7 +296,7 @@ proof fn lemma_verdict(h: Seq<Ev>, cfg: SpecConfig, l: Life, at: Addr, a: Seq<Ac
         } else {
             assert(fated(h, cfg, l, a, x) == Some(true));
         }
-        assert(lost_ok(h, cfg, l, a, k, pn));
+        assert(lost_ok(h, cfg, l, a, k, pn, y->Lost_est));
     }
 }
 
@@ -295,12 +308,13 @@ proof fn lemma_verdict_at(h: Seq<Ev>, cfg: SpecConfig, l: Life, at: Addr, a: Seq
         apart_all(pkts(h, a)),
         opened_live(h, cfg, l, a),
         homebody(h, a, at),
+        all_to(h, a, at),
         a.len() > 0 ==> a[0] is Opened || a[0] is Refused,
         0 <= m < a.len(),
         a[m] is Acked || a[m] is Lost,
     ensures
-        a[m] matches Act::Acked { k, pn } ==> verdict_ok(h, cfg, l, a.take(m), k, pn, true),
-        a[m] matches Act::Lost { k, pn } ==> verdict_ok(h, cfg, l, a.take(m), k, pn, false),
+        a[m] matches Act::Acked { k, pn } ==> verdict_ok(h, cfg, l, a.take(m), k, pn, None),
+        a[m] matches Act::Lost { k, pn, est } ==> verdict_ok(h, cfg, l, a.take(m), k, pn, Some(est)),
 {
     reveal(all_ruled);
     reveal(all_judged);
@@ -308,10 +322,14 @@ proof fn lemma_verdict_at(h: Seq<Ev>, cfg: SpecConfig, l: Life, at: Addr, a: Seq
     lemma_apart_take(h, a, m);
     lemma_live_take(h, cfg, l, a, m);
     lemma_home_take(h, a.take(m), a, at);
+    crate::act_ok::lemma_pkts_prefix(h, a, m);
+    assert(all_to(h, a.take(m), at)) by {
+        assert forall|j: int| 0 <= j < pkts(h, a.take(m)).len() implies #[trigger] pkts(h, a.take(m))[j] == pkts(h, a)[j] by {}
+    }
     assert(m > 0 ==> a.take(m)[0] == a[0]);
     match a[m] {
         Act::Acked { k, pn } => lemma_verdict(h, cfg, l, at, a.take(m), k, pn, a[m]),
-        Act::Lost { k, pn } => lemma_verdict(h, cfg, l, at, a.take(m), k, pn, a[m]),
+        Act::Lost { k, pn, .. } => lemma_verdict(h, cfg, l, at, a.take(m), k, pn, a[m]),
         _ => {},
     }
 }
@@ -325,6 +343,7 @@ pub proof fn lemma_rulings_say(h: Seq<Ev>, cfg: SpecConfig, l: Life, at: Addr, a
         apart_all(pkts(h, a)),
         opened_live(h, cfg, l, a),
         homebody(h, a, at),
+        all_to(h, a, at),
         a.len() > 0 ==> a[0] is Opened || a[0] is Refused,
     ensures
         all_settled(h, cfg, l, a),
@@ -343,8 +362,8 @@ pub proof fn lemma_rulings_say(h: Seq<Ev>, cfg: SpecConfig, l: Life, at: Addr, a
     reveal(all_verdicts);
     reveal(all_judged);
     assert forall|m: int| 0 <= m < a.len() implies match #[trigger] a[m] {
-        Act::Acked { k, pn } => verdict_ok(h, cfg, l, a.take(m), k, pn, true),
-        Act::Lost { k, pn } => verdict_ok(h, cfg, l, a.take(m), k, pn, false),
+        Act::Acked { k, pn } => verdict_ok(h, cfg, l, a.take(m), k, pn, None),
+        Act::Lost { k, pn, est } => verdict_ok(h, cfg, l, a.take(m), k, pn, Some(est)),
         Act::Counted { k, pn, .. } => to_count(h, cfg, l, a.take(m), k, pn),
         _ => true,
     } by {
@@ -354,8 +373,8 @@ pub proof fn lemma_rulings_say(h: Seq<Ev>, cfg: SpecConfig, l: Life, at: Addr, a
             Act::Lost { .. } => lemma_verdict_at(h, cfg, l, at, a, m),
             Act::Counted { k, pn, .. } => {
                 assert forall|i: int| 0 <= i < m implies match #[trigger] a[i] {
-                    Act::Acked { k, pn } => verdict_ok(h, cfg, l, a.take(i), k, pn, true),
-                    Act::Lost { k, pn } => verdict_ok(h, cfg, l, a.take(i), k, pn, false),
+                    Act::Acked { k, pn } => verdict_ok(h, cfg, l, a.take(i), k, pn, None),
+                    Act::Lost { k, pn, est } => verdict_ok(h, cfg, l, a.take(i), k, pn, Some(est)),
                     _ => true,
                 } by {
                     if a[i] is Acked || a[i] is Lost {
@@ -401,6 +420,11 @@ pub proof fn lemma_home_settled(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run:
     assert(apart_all(pkts(h, a)) && homebody(h, a, x) && (a[0] is Opened || a[0] is Refused)) by {
         reveal(seen_all);
         reveal(stands);
+    }
+    assert(all_to(h, a, x)) by {
+        reveal(seen_all);
+        let r = run[k].slots[c].q.h3s.conn.ld;
+        crate::home_ack::lemma_stands_pkts(h, a, r, r.steps.len() as int, run[k].slots[c].addrs, 0, x);
     }
     assert(0 <= j < fs.len()) by {
         lemma_view_in(h, cfg, run, units, k);

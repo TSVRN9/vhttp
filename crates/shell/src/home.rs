@@ -223,7 +223,6 @@ pub proof fn lemma_home_old(h: Seq<Ev>, a: Seq<Act>, x: Addr, p: Pkt)
 
 /// The acts `a` of a life have the round trip to `x`, and in each space the largest packet number acknowledged, that recovery's state `s` has; and
 /// no overdue packet goes unnoticed (`waits`), nor is one slept over (`nears`). What `a` acknowledges and loses is what the packets opened decided (`rulings`).
-/// And a probe is owed only after a PTO (`owing`).
 #[verifier::opaque]
 pub open spec fn sync(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, s: LdState, z: PathId, x: Addr) -> bool {
     &&& s.v.rtt[z] == rtt(h, cfg, l, a, x)
@@ -231,7 +230,6 @@ pub open spec fn sync(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, s: LdSt
     &&& waits(h, cfg, l, a, s)
     &&& nears(h, cfg, l, a, s, x)
     &&& rulings(h, cfg, l, x, a)
-    &&& owing(a, s)
 }
 
 /// An act that leaves the round trip alone.
@@ -364,7 +362,6 @@ proof fn lemma_calm_step(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, r: L
     }
     lemma_waits_add(h, cfg, l, a, ys, t);
     lemma_nears_add(h, cfg, l, a, ys, t, x);
-    lemma_owing_step(a, r, i, addrs);
     if act is Lost || act is Evicted {
         lemma_lost_slack(h, cfg, l, a, r, i, addrs, z, x);
         lemma_rulings_lose(h, cfg, l, x, a, ys);

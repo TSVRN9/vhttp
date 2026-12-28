@@ -1552,6 +1552,21 @@ impl Paths {
         }
     }
 
+    /// A path whose budget is under `n` has no room for `n` by its history (§8.1).
+    pub proof fn lemma_lacks_room(&self, id: PathId, n: nat)
+        requires
+            self.wf(),
+            self.has(id),
+            self.path(id).budget < n <= u64::MAX,
+        ensures
+            crate::amp::lacks_room(self.path(id).amp_trace, n),
+    {
+        let i = self.index_spec(id)->0 as int;
+        assert(self.ids()[i] == id);
+        assert(path_wf(self.paths@[i]));
+        AmpBudget::lemma_budget_lacks(&self.paths@[i].amp, n);
+    }
+
     /// A datagram of `n` bytes arrived on path `id` (§8.1, per path).
     pub fn on_recv(&mut self, id: PathId, n: u64)
         requires
@@ -1826,6 +1841,7 @@ impl Paths {
         }
         self.paths.at_mut(i).amp.note(Ghost(AmpEv::Started { data, now }));
         proof {
+            assert(self.paths@[i as int]@.chals == a.paths@[i as int]@.chals.push((slice, data@)));
             lemma_ran_step(a.paths@[i as int]@, self.paths@[i as int]@, AmpEv::Started { data, now });
             Paths::lemma_set(a, *self, i as int);
             assert forall|q: PathId| #![trigger self.has(q)] #![trigger a.has(q)] self.has(q) == a.has(q) by {
@@ -2446,6 +2462,7 @@ impl Paths {
             final(self).path(id) == (SpecPath {
                 peer_used: Some(d@),
                 peer_dcids: old(self).path(id).peer_dcids.push(d@),
+                amp_trace: old(self).path(id).amp_trace.push(AmpEv::Used(d@)),
                 ..old(self).path(id)
             }),
     {
@@ -2456,9 +2473,10 @@ impl Paths {
         }
         self.paths.at_mut(i).peer_used = Some(exact_copy(d));
         self.paths.at_mut(i).peer_dcids = Ghost(a.path(id).peer_dcids.push(d@));
+        self.paths.at_mut(i).amp.note(Ghost(AmpEv::Used(d@)));
         proof {
             assert(a.path(id).peer_dcids.push(d@).last() == d@);
-            lemma_ran_same(a.paths@[i as int]@, self.paths@[i as int]@);
+            lemma_ran_step(a.paths@[i as int]@, self.paths@[i as int]@, AmpEv::Used(d@));
             Paths::lemma_set(a, *self, i as int);
         }
     }

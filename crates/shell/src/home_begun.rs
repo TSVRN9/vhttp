@@ -135,7 +135,7 @@ use quic::api_spec::ld_thm::{in_order, lemma_flight};
 use quic::rec_link::store_link;
 
 use crate::acked_run::lemma_step_got;
-use crate::home_fits::*;
+use crate::home_owed::*;
 use quic::sent::RecFrame;
 #[cfg(verus_keep_ghost)]
 use quic::api_spec::conn_held::*;
@@ -429,6 +429,7 @@ proof fn lemma_probe_none(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, unt
     ensures
         !debt(h, cfg, l, a, until, Duty::Probe(k, n)),
 {
+    hide(tls::server::spec_on_crypto);
 }
 
 proof fn lemma_keys_gone(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, k: PacketKind)
@@ -512,6 +513,7 @@ proof fn lemma_challenge_paid(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>,
     ensures
         !debt(h, cfg, l, a, until, Duty::Challenge(x)),
 {
+    hide(tls::server::spec_on_crypto);
     if hs_complete(h, cfg, l, a) {
         lemma_none_left(h, cfg, l, a, x);
     }

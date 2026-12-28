@@ -54,24 +54,6 @@ pub open spec fn rx_over(evs: Seq<SpecStreamEvent>) -> bool {
     evs.len() > 0 && ends_stream(evs.last())
 }
 
-/// While h3 may still answer request stream `x`, fed the events `f`: they hold no reset by the client and no error of the request, h3 reads them on
-/// or has seen the end, and no GOAWAY of ours has turned the request away: it is one accepted.
-pub open spec fn open_fits(h: SpecH3, f: Seq<SpecStreamEvent>, x: u64) -> bool {
-    h.v_req_known(x) && h.v_req_state(x)->0.send_open ==> {
-        &&& h.v_req_receiving(x) || h.v_req_state(x)->0.fin_seen
-        &&& f.len() > 0 && !(f.last() is Reset)
-        &&& h3::conn::req_err(data_of(f), rx_over(f)) is None
-        &&& h.v_highest_accepted() matches Some(t) && x <= t
-        // It owes an answer, or is owed the rest of the request.
-        &&& h3::api_spec::h3_silent::h3_silent(h, x)
-    }
-}
-
-/// The highest request accepted never falls.
-pub open spec fn top_kept(h0: SpecH3, h1: SpecH3) -> bool {
-    h0.v_highest_accepted() matches Some(t) ==> h1.v_highest_accepted() matches Some(u) && t <= u
-}
-
 /// The events `f` carry no byte and no FIN.
 pub open spec fn rx_unread(f: Seq<SpecStreamEvent>) -> bool {
     data_of(f).len() == 0 && !(rx_over(f) && f.last() is Data)
@@ -89,6 +71,24 @@ pub open spec fn rx_judged(h: SpecH3, f: Seq<SpecStreamEvent>, x: u64) -> bool {
         &&& !req_bad(data_of(f), rx_fin(f))
         &&& h.v_req_known(x) && !h.v_req_receiving(x) ==> rx_over(f) || req_settled(data_of(f))
     }
+}
+
+/// While h3 may still answer request stream `x`, fed the events `f`: they hold no reset by the client and no error of the request, h3 reads them on
+/// or has seen the end, and no GOAWAY of ours has turned the request away: it is one accepted.
+pub open spec fn open_fits(h: SpecH3, f: Seq<SpecStreamEvent>, x: u64) -> bool {
+    h.v_req_known(x) && h.v_req_state(x)->0.send_open ==> {
+        &&& h.v_req_receiving(x) || h.v_req_state(x)->0.fin_seen
+        &&& f.len() > 0 && !(f.last() is Reset)
+        &&& h3::conn::req_err(data_of(f), rx_over(f)) is None
+        &&& h.v_highest_accepted() matches Some(t) && x <= t
+        // It owes an answer, or is owed the rest of the request.
+        &&& h3::api_spec::h3_silent::h3_silent(h, x)
+    }
+}
+
+/// The highest request accepted never falls.
+pub open spec fn top_kept(h0: SpecH3, h1: SpecH3) -> bool {
+    h0.v_highest_accepted() matches Some(t) ==> h1.v_highest_accepted() matches Some(u) && t <= u
 }
 
 /// h3 on stream `x`, fed the events `f`.
@@ -566,8 +566,8 @@ proof fn lemma_rx_feed(c: SpecConn, h0: SpecH3, h1: SpecH3, s: Streams, bt: Seq<
         h3s_rx_all(c, h0, Some(s), bt, None),
         v_frame(h0, h1, Some(id)),
         h1.v_goaways() == h0.v_goaways(),
-        top_kept(h0, h1),
         h1.v_highest_accepted() == h0.v_highest_accepted() || h1.v_highest_accepted() == Some(id),
+        top_kept(h0, h1),
         rx_h3(h0, rx_fed(c, s, bt, id), id) && !h1.v_closed() ==> rx_h3(h1, rx_fed(c, s, bt.skip(1), id), id),
     ensures
         h3s_rx_all(c, h1, Some(s), bt, Some(id)),

@@ -224,6 +224,9 @@ proof fn lemma_spoke_same(a: SpecQuicServer)
     assert forall|x: u64| (#[trigger] (a.h3s.emitted)(x)).is_prefix_of((a.h3s.emitted)(x)) by {
         assert((a.h3s.emitted)(x).take((a.h3s.emitted)(x).len() as int) =~= (a.h3s.emitted)(x));
     }
+    assert forall|x: u64| x % 4 == 0 implies #[trigger] quictls::talked::began_one(a.h3s, a.h3s, x) by {
+        assert((a.h3s.heard)(x).take((a.h3s.heard)(x).len() as int) =~= (a.h3s.heard)(x));
+    }
 }
 
 /// The datagrams sent stay pieces of what was written.
@@ -823,7 +826,7 @@ proof fn lemma_led_on(old: SpecServer, u: Unit, new: SpecServer, w: World, w2: W
 }
 
 /// The connections of the table issued distinct IDs.
-proof fn lemma_told_ids(s: SpecServer, w: World, tk: IdPlaces, b: int)
+pub proof fn lemma_told_ids(s: SpecServer, w: World, tk: IdPlaces, b: int)
     requires
         id_places_told(s, w, tk, b),
         world_ok(s, w),

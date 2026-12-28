@@ -50,7 +50,7 @@ pub open spec fn c_life(cfg: SpecConfig, p: SpecPlain, ch: Seq<u8>, pool: Seq<u8
 
 /// The clocks of the run: the closing period is over when it wakes.
 pub open spec fn long_enough(read: u64, later: u64) -> bool {
-    read + first_closing() <= later < u64::MAX
+    read + first_closing() <= later < crate::io::CLOCK_END
 }
 
 proof fn lemma_first_period()
@@ -368,6 +368,17 @@ proof fn lemma_closed_where(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, p
     lemma_close_in_first(a, 2);
 }
 
+/// The time of the last reading of the clock.
+#[verifier::spinoff_prover]
+proof fn lemma_period_time(h: Seq<Ev>, a: Seq<Act>, read: u64, later: u64)
+    requires
+        h.len() == 6 && h[5] == woken(read, later),
+        a.len() == 4 && a[3] == (Act::Tick { at: 5 }),
+    ensures
+        time_of(h, a) == later,
+{
+}
+
 /// The closing period is over at the last clock read.
 #[verifier::spinoff_prover]
 proof fn lemma_period_over(h: Seq<Ev>, cfg: SpecConfig, l: Life, p: SpecPlain, ch: Seq<u8>, read: u64, later: u64, pool: Seq<u8>, from: Addr,
@@ -378,8 +389,21 @@ proof fn lemma_period_over(h: Seq<Ev>, cfg: SpecConfig, l: Life, p: SpecPlain, c
         end_at(h, cfg, l, l.acts.take(4), false) == Some(read + first_closing()),
         time_of(h, l.acts.take(4)) == later,
 {
-    let a = l.acts.take(3);
     lemma_closed(h, cfg, l, p, ch, read, pool, from, d, w, false);
+    lemma_period_time(h, l.acts.take(4), read, later);
+    lemma_period_end(h, cfg, l);
+}
+
+#[verifier::spinoff_prover]
+proof fn lemma_period_end(h: Seq<Ev>, cfg: SpecConfig, l: Life)
+    requires
+        l.acts.len() == 5,
+        end_at(h, cfg, l, l.acts.take(3), false) is Some,
+    ensures
+        end_at(h, cfg, l, l.acts.take(4), false) == end_at(h, cfg, l, l.acts.take(3), false),
+{
+    hide(end_at);
+    let a = l.acts.take(3);
     lemma_end_stays(h, cfg, l, a, l.acts[3], false);
     assert(l.acts.take(4) =~= a.push(l.acts[3]));
 }
@@ -423,31 +447,45 @@ proof fn lemma_parted_gone(h: Seq<Ev>, cfg: SpecConfig, l: Life, p: SpecPlain, c
     lemma_gone_at_end(h, l.acts.take(4));
 }
 
-proof fn lemma_last_tick(h: Seq<Ev>, cfg: SpecConfig, l: Life)
+proof fn lemma_last_acts(h: Seq<Ev>, cfg: SpecConfig, l: Life)
     requires
         h.len() == 6 && h[5] is Clock,
-        l.acts.len() == 5 && l.acts[2] is Sent && l.acts[3] == (Act::Tick { at: 5 }),
+        l.acts.len() == 5 && l.acts[2] is Sent && l.acts[3] == (Act::Tick { at: 5 }) && l.acts[4] == (Act::Gone { at: 6 }),
         ending(h, cfg, l, l.acts.take(3)),
-    ensures
-        act_fine(h, cfg, l, l.acts.take(3), l.acts[3]),
-{
-    hide(ending);
-    reveal(act_fine);
-    assert(l.acts.take(3).last() == l.acts[2]);
-}
-
-proof fn lemma_last_gone(h: Seq<Ev>, cfg: SpecConfig, l: Life)
-    requires
-        h.len() == 6,
-        l.acts.len() == 5 && l.acts[3] == (Act::Tick { at: 5 }) && l.acts[4] == (Act::Gone { at: 6 }),
         gone_ok(h, cfg, l, l.acts.take(4)),
         gone_in(h, l.acts.take(4), 6),
     ensures
+        act_fine(h, cfg, l, l.acts.take(3), l.acts[3]),
         act_fine(h, cfg, l, l.acts.take(4), l.acts[4]),
 {
     hide(gone_ok);
-    reveal(act_fine);
+    assert(l.acts.take(3).last() == l.acts[2]);
     assert(l.acts.take(4).last() == l.acts[3]);
+    lemma_tick_act(h, cfg, l, l.acts.take(3), 5);
+    lemma_last_act(h, cfg, l, l.acts.take(4), 6);
+}
+
+proof fn lemma_tick_act(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, at: int)
+    requires
+        a.len() > 0 && !(a.last() is Gone),
+        ending(h, cfg, l, a),
+        0 <= at < h.len() && h[at] is Clock,
+    ensures
+        act_fine(h, cfg, l, a, Act::Tick { at }),
+{
+    reveal(act_fine);
+}
+
+#[verifier::spinoff_prover]
+proof fn lemma_last_act(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, at: int)
+    requires
+        a.len() > 0 && !(a.last() is Gone),
+        gone_ok(h, cfg, l, a),
+        gone_in(h, a, at),
+    ensures
+        act_fine(h, cfg, l, a, Act::Gone { at }),
+{
+    reveal(act_fine);
 }
 
 proof fn lemma_parted_acts(h: Seq<Ev>, cfg: SpecConfig, l: Life, p: SpecPlain, ch: Seq<u8>, read: u64, later: u64, pool: Seq<u8>, from: Addr,
@@ -465,8 +503,7 @@ proof fn lemma_parted_acts(h: Seq<Ev>, cfg: SpecConfig, l: Life, p: SpecPlain, c
     lemma_alert_act_2(h, cfg, l, p, ch, read, pool, from, d, w, n);
     lemma_dropped(h, cfg, l, p, ch, read, later, pool, from, d, w);
     lemma_parted_gone(h, cfg, l, p, ch, read, later, pool, from, d, w);
-    lemma_last_tick(h, cfg, l);
-    lemma_last_gone(h, cfg, l);
+    lemma_last_acts(h, cfg, l);
     reveal(acts_fine);
     assert forall|i: int| 0 <= i < l.acts.len() implies act_fine(h, cfg, l, l.acts.take(i), #[trigger] l.acts[i]) by {
         assert(i == 0 || i == 1 || i == 2 || i == 3 || i == 4);
@@ -666,11 +703,11 @@ proof fn lemma_parted_accounts(h: Seq<Ev>, cfg: SpecConfig, l: Life, ls: Seq<Lif
         forall|i: int| 0 <= i < l.acts.len() ==> !(#[trigger] l.acts[i] is Pto),
         close_last(l),
         closes_first(h, cfg, l),
-        crate::critic::first::none_piled(h, cfg, l),
         gone_known(h, cfg, l),
         gone_waited(h, cfg, l),
         gone_kept(h, cfg, l),
         gone_took(h, cfg, l),
+        crate::critic::first::none_piled(h, cfg, l),
         one_clock(h),
         clocks(h).len() == 2,
         heard(h, cfg, ls),

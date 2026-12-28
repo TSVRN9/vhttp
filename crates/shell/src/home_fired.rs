@@ -467,7 +467,8 @@ pub proof fn lemma_timer_acts(o: LdRun, r: LdRun, e: LdEnv, t: u64)
         calm(o, r),
         hushed(r, o.steps.len() as int),
         lost_by(r, o.steps.len() as int, t),
-        forall|v: int| o.steps.len() <= v < r.steps.len() ==> !((#[trigger] r.steps[v]).act is Sent) && !(r.steps[v].act is Named),
+        forall|v: int| o.steps.len() <= v < r.steps.len() ==> !((#[trigger] r.steps[v]).act is Sent) && !(r.steps[v].act is Named)
+            && !(r.steps[v].act is Evicted),
 {
     lemma_calm_timed(o, r, e, t);
     lemma_late_timed(o, r, e, t);
@@ -475,7 +476,7 @@ pub proof fn lemma_timer_acts(o: LdRun, r: LdRun, e: LdEnv, t: u64)
     reveal(LdRun::grew);
     reveal(hushed);
     assert forall|v: int| o.steps.len() <= v < r.steps.len() implies !((#[trigger] r.steps[v]).act is Sent) && !(r.steps[v].act is Named) && !(
-    r.steps[v].act is Sample) && !(r.steps[v].act is Reset) && !(r.steps[v].act is Acked) by {
+    r.steps[v].act is Evicted) && !(r.steps[v].act is Sample) && !(r.steps[v].act is Reset) && !(r.steps[v].act is Acked) by {
         assert(quic::api_spec::ld_run::caused(LdCause::Timer { e, t }, r.steps[v].act));
     }
 }
@@ -635,6 +636,10 @@ proof fn lemma_paused_slot(h: Seq<Ev>, cfg: SpecConfig, l: Life, s: SpecSlot, n:
         assert(pkts(h, xs).len() == 0);
     }
     assert(flights(h, a) + flights(h, xs) =~= flights(h, a));
+    assert forall|w: int| j <= w < p.steps.len() implies !((#[trigger] p.steps[w]).act is Evicted) by {
+        assert(p.steps[w] == r.steps[w]);
+    }
+    crate::probe_owed::lemma_made_none(h, cfg, l, p, c.addrs, false, j, a, xs);
     lemma_quiet_slot(h, cfg, l, s, c, a, xs, false, t, x);
     lemma_paused_woven(r, m, j, i, a);
     reveal(home_slot);
@@ -784,6 +789,7 @@ proof fn lemma_paused_seen(h: Seq<Ev>, cfg: SpecConfig, l: Life, s: SpecSlot, n:
 proof fn lemma_step_due(h: Seq<Ev>, cfg: SpecConfig, l: Life, s: SpecSlot, n: SpecSlot, a: Seq<Act>, t: u64, x: Addr, e: LdEnv, i: int) -> (k: PacketKind)
     requires
         timer_unit(h, cfg, l, s, n, a, t, x, e),
+        t < crate::io::CLOCK_END,
         all_judged(h, a),
         s.q.h3s.conn.ld.steps.len() <= i < n.q.h3s.conn.ld.steps.len(),
         n.q.h3s.conn.ld.steps[i].act is Pto,
@@ -805,18 +811,15 @@ proof fn lemma_step_due(h: Seq<Ev>, cfg: SpecConfig, l: Life, s: SpecSlot, n: Sp
         reveal(ld_by);
         assert(quic::api_spec::ld_run::caused(LdCause::Timer { e, t: n.q.h3s.conn.now }, r.steps[i].act));
     }
-    if t < long_time() {
-        lemma_homed(r, 0, r.steps.len() as int);
-        assert(e.active == 0);
-        assert(o.now_state().v.pto_count <= quic::api::recovery::MAX_PTO_SHIFT) by {
-            reveal(seen_all);
-        }
-        let k = theorem_fired(o, r, e, n.q.h3s.conn.now, i, full, t);
-        lemma_pto_is(h, cfg, l, b, cut(r, i), n.addrs, x, k);
-        k
-    } else {
-        lemma_pto_some(o, r, e, n.q.h3s.conn.now, i)
+    assert(t < long_time());
+    lemma_homed(r, 0, r.steps.len() as int);
+    assert(e.active == 0);
+    assert(o.now_state().v.pto_count <= quic::api::recovery::MAX_PTO_SHIFT) by {
+        reveal(seen_all);
     }
+    let k = theorem_fired(o, r, e, n.q.h3s.conn.now, i, full, t);
+    lemma_pto_is(h, cfg, l, b, cut(r, i), n.addrs, x, k);
+    k
 }
 
 /// A PTO's step names a space.
@@ -839,6 +842,7 @@ pub proof fn lemma_pto_some(o: LdRun, r: LdRun, e: LdEnv, t: u64, i: int) -> (k:
 proof fn lemma_timer_due(h: Seq<Ev>, cfg: SpecConfig, l: Life, s: SpecSlot, n: SpecSlot, a: Seq<Act>, xs: Seq<Act>, tx: bool, t: u64, x: Addr, e: LdEnv)
     requires
         timer_unit(h, cfg, l, s, n, a, t, x, e),
+        t < crate::io::CLOCK_END,
         all_judged(h, a),
         a.len() > 0,
         all_due(h, cfg, l, a),
@@ -1080,6 +1084,8 @@ proof fn lemma_unit_due(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<Spe
         assert(!(u is Observe)) by {
             reveal(hears);
         }
+        lemma_woven_still(r, n.addrs, u is Transmit, o, a, xs);
+        lemma_due_on(h, cfg, ls[j], a, woven(r, n.addrs, u is Transmit, o, a, xs));
     } else {
         lemma_unit_quiet(old, u, new, c);
         assert(forall|v: int| e.steps.len() <= v < r.steps.len() ==> !((#[trigger] r.steps[v]).act is Sample)) by {
@@ -1092,15 +1098,33 @@ proof fn lemma_unit_due(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<Spe
         } else {
             lemma_sampled_on(e, r, new.last_now);
         }
-    }
-    if unfired(r, o) {
-        lemma_woven_still(r, n.addrs, u is Transmit, o, a, xs);
-        lemma_due_on(h, cfg, ls[j], a, woven(r, n.addrs, u is Transmit, o, a, xs));
-    } else {
         reveal(fired_right);
-        let env = choose|env: LdEnv| #[trigger] timed_by(s.q, n.q, env);
-        lemma_timer_here(h, cfg, ls, run, units, i, c, x, env);
-        lemma_timer_due(h, cfg, ls[j], s, n, a, xs, u is Transmit, old.last_now, x, env);
+        if unfired(r, o) {
+            lemma_woven_still(r, n.addrs, u is Transmit, o, a, xs);
+            lemma_due_on(h, cfg, ls[j], a, woven(r, n.addrs, u is Transmit, o, a, xs));
+        } else {
+            let env = choose|env: LdEnv| #[trigger] timed_by(s.q, n.q, env);
+            lemma_timer_here(h, cfg, ls, run, units, i, c, x, env);
+            lemma_clock_held(h, cfg, run, units, i);
+            lemma_timer_due(h, cfg, ls[j], s, n, a, xs, u is Transmit, old.last_now, x, env);
+        }
+    }
+}
+
+/// At every view the last clock reading is before `CLOCK_END`.
+#[verifier::spinoff_prover]
+proof fn lemma_clock_held(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, k: int)
+    requires
+        server_ok_run(h, cfg, run, units),
+        0 <= k <= units.len(),
+    ensures
+        run[k].last_now < crate::io::CLOCK_END,
+    decreases k,
+{
+    if k > 0 {
+        lemma_clock_held(h, cfg, run, units, k - 1);
+        assert(unit_ok(run[k - 1], units[k - 1], run[k]));
+        lemma_quiet_now(run[k - 1], units[k - 1], run[k]);
     }
 }
 

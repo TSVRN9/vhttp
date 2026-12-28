@@ -94,7 +94,7 @@ pub proof fn lemma_frame_came(h: Seq<Ev>, a: Seq<Act>, rx: Seq<RxPkt>, n: int, i
 }
 
 /// The last packet that the connection took is the last act that opened one.
-proof fn lemma_last_took(h: Seq<Ev>, a: Seq<Act>, rx: Seq<RxPkt>) -> (n: int)
+pub proof fn lemma_last_took(h: Seq<Ev>, a: Seq<Act>, rx: Seq<RxPkt>) -> (n: int)
     requires
         took(h, a, rx),
         rx.len() > 0,
@@ -337,7 +337,7 @@ pub proof fn lemma_logs_gone(h: Seq<Ev>, a: Seq<Act>, at: int, c: SpecConn)
 }
 
 /// Acts that open nothing bring no frame.
-proof fn lemma_in_quiet(h: Seq<Ev>, a: Seq<Act>, b: Seq<Act>)
+pub proof fn lemma_in_quiet(h: Seq<Ev>, a: Seq<Act>, b: Seq<Act>)
     requires
         a.is_prefix_of(b),
         !works_on(b, a.len() as int),

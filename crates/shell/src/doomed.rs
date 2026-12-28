@@ -28,6 +28,8 @@ use quic::api_spec::ld_rtt::lemma_steps_kept;
 use quic::api_spec::ld_after::*;
 #[cfg(verus_keep_ghost)]
 use quic::api_spec::ld_verdict::ruled;
+#[allow(unused_imports)]
+use quic::api_spec::conn_api::SpecPathRtt;
 use quic::datagram::PathId;
 use quic::frame::SpecFrame;
 use quic::payload::PacketKind;
@@ -41,9 +43,24 @@ pub open spec fn doom(h: Seq<Ev>, cfg: SpecConfig, l: Life, q: Seq<Act>, o: Act,
         ==> fate(h, cfg, l, q, o, n, pkts(h, q)[j]) == Some(f.lost)
 }
 
+/// The round trips `est` are the one that the frame left which decided the lost packet `f`.
+pub open spec fn doom_est(h: Seq<Ev>, cfg: SpecConfig, l: Life, q: Seq<Act>, o: Act, n: int, est: Map<PathId, SpecPathRtt>, f: Fate) -> bool {
+    forall|p: PathId, j: int| #[trigger] est.contains_key(p) && 0 <= j < pkts(h, q).len() && (#[trigger] pkts(h, q)[j]).k == o->Opened_p.kind && pkts(h, q)[j].pn == f.r.pn
+        && pkts(h, q)[j].counts ==> est[p] == rtt_upto(h, cfg, l, q, o, n, pkts(h, q)[j], current_path(h, cfg, l, q))
+}
+
 /// So of all that a step detects.
 pub open spec fn doom_at(h: Seq<Ev>, cfg: SpecConfig, l: Life, q: Seq<Act>, o: Act, n: int, s: LdState, act: LdAct) -> bool {
-    forall|m: int| 0 <= m < detects(s, act).len() ==> doom(h, cfg, l, q, o, n, #[trigger] detects(s, act)[m])
+    forall|m: int| 0 <= m < detects(s, act).len() ==> doom(h, cfg, l, q, o, n, #[trigger] detects(s, act)[m]) && (detects(s, act)[m].lost ==> doom_est(
+        h,
+        cfg,
+        l,
+        q,
+        o,
+        n,
+        s.v.rtt,
+        detects(s, act)[m],
+    ))
 }
 
 /// And of the steps `i` to `j` of `r`.
@@ -62,6 +79,20 @@ proof fn lemma_doom_on(h: Seq<Ev>, cfg: SpecConfig, l: Life, q: Seq<Act>, o: Act
 {
     assert forall|j: int| 0 <= j < pkts(h, q).len() && (#[trigger] pkts(h, q)[j]).k == o->Opened_p.kind && pkts(h, q)[j].pn == f.r.pn && pkts(h, q)[j].counts implies
         fate(h, cfg, l, q, o, n + 1, pkts(h, q)[j]) == Some(f.lost) by {
+        assert(fate(h, cfg, l, q, o, n, pkts(h, q)[j]) == Some(f.lost));
+    }
+}
+
+proof fn lemma_est_on(h: Seq<Ev>, cfg: SpecConfig, l: Life, q: Seq<Act>, o: Act, n: int, est: Map<PathId, SpecPathRtt>, f: Fate)
+    requires
+        doom(h, cfg, l, q, o, n, f),
+        doom_est(h, cfg, l, q, o, n, est, f),
+        0 <= n < o->Opened_p.frames.len(),
+    ensures
+        doom_est(h, cfg, l, q, o, n + 1, est, f),
+{
+    assert forall|p: PathId, j: int| #[trigger] est.contains_key(p) && 0 <= j < pkts(h, q).len() && (#[trigger] pkts(h, q)[j]).k == o->Opened_p.kind && pkts(h, q)[j].pn
+        == f.r.pn && pkts(h, q)[j].counts implies est[p] == rtt_upto(h, cfg, l, q, o, n + 1, pkts(h, q)[j], current_path(h, cfg, l, q)) by {
         assert(fate(h, cfg, l, q, o, n, pkts(h, q)[j]) == Some(f.lost));
     }
 }
@@ -94,7 +125,16 @@ pub proof fn lemma_doomed_ack(h: Seq<Ev>, cfg: SpecConfig, l: Life, q: Seq<Act>,
             assert(b.steps[w] == a.steps[w]);
         } else {
             assert(ruled(a.now_state(), b, w, k, x));
-            assert forall|v: int| 0 <= v < d.len() implies doom(h, cfg, l, q, o, n + 1, #[trigger] d[v]) by {
+            assert forall|v: int| 0 <= v < d.len() implies doom(h, cfg, l, q, o, n + 1, #[trigger] d[v]) && (d[v].lost ==> doom_est(
+                h,
+                cfg,
+                l,
+                q,
+                o,
+                n + 1,
+                b.at(w).v.rtt,
+                d[v],
+            )) by {
                 let y = choose|y: int| 0 <= y < f.len() && (#[trigger] f[y]).pn == d[v].r.pn;
                 assert forall|j: int| 0 <= j < xs.len() && (#[trigger] xs[j]).k == k && xs[j].pn == d[v].r.pn && xs[j].counts implies fate(
                     h,
@@ -104,7 +144,7 @@ pub proof fn lemma_doomed_ack(h: Seq<Ev>, cfg: SpecConfig, l: Life, q: Seq<Act>,
                     o,
                     n + 1,
                     xs[j],
-                ) == Some(d[v].lost) by {
+                ) == Some(d[v].lost) && fate(h, cfg, l, q, o, n, xs[j]) is None by {
                     reveal(mid);
                     assert(of_pkt(xs, k, a.now_state(), z, y));
                     let i = choose|i: int| 0 <= i < xs.len() && (#[trigger] xs[i]).k == k && xs[i].counts && rec_is(f[y], xs[i], z);
@@ -116,6 +156,14 @@ pub proof fn lemma_doomed_ack(h: Seq<Ev>, cfg: SpecConfig, l: Life, q: Seq<Act>,
                         assert(holds(g, d[v].r.pn));
                     }
                     assert(fate(h, cfg, l, q, o, n + 1, xs[j]) is Some);
+                }
+                if d[v].lost {
+                    assert(b.at(w).v.rtt == b.now_state().v.rtt);
+                    assert forall|p: PathId, j: int| #[trigger] b.at(w).v.rtt.contains_key(p) && 0 <= j < xs.len() && (#[trigger] xs[j]).k == k && xs[j].pn == d[v].r.pn
+                        && xs[j].counts implies b.at(w).v.rtt[p] == rtt_upto(h, cfg, l, q, o, n + 1, xs[j], current_path(h, cfg, l, q)) by {
+                        reveal(mid);
+                        assert(fate(h, cfg, l, q, o, n, xs[j]) is None);
+                    }
                 }
             }
         }
@@ -153,8 +201,20 @@ pub proof fn lemma_doomed_on(h: Seq<Ev>, cfg: SpecConfig, l: Life, q: Seq<Act>, 
             }
             let d = detects(m.at(w), m.steps[w].act);
             assert(doom_at(h, cfg, l, q, o, n, m.at(w), m.steps[w].act));
-            assert forall|v: int| 0 <= v < d.len() implies doom(h, cfg, l, q, o, n + 1, #[trigger] d[v]) by {
+            assert forall|v: int| 0 <= v < d.len() implies doom(h, cfg, l, q, o, n + 1, #[trigger] d[v]) && (d[v].lost ==> doom_est(
+                h,
+                cfg,
+                l,
+                q,
+                o,
+                n + 1,
+                m.at(w).v.rtt,
+                d[v],
+            )) by {
                 lemma_doom_on(h, cfg, l, q, o, n, d[v]);
+                if d[v].lost {
+                    lemma_est_on(h, cfg, l, q, o, n, m.at(w).v.rtt, d[v]);
+                }
             }
         }
     }

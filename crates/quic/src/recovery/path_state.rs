@@ -144,15 +144,6 @@ impl PathRtt {
         }
     }
 
-    /// §7.6.1's persistent-congestion duration.
-    pub fn pc_dur(&self, mad: u64) -> (r: u64)
-        ensures
-            r == pc_duration(self@, mad),
-    {
-        let b = self.base(mad, PacketKind::OneRtt);
-        b.saturating_add(b).saturating_add(b)
-    }
-
     pub fn has_sample(&self) -> (r: bool)
         ensures
             r == self@.has_sample,

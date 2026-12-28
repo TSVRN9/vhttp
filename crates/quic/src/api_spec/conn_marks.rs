@@ -181,7 +181,7 @@ proof fn lemma_rec_gives(fs: Seq<RecFrame>, s: u64)
     }
 }
 
-proof fn lemma_rec_retires(fs: Seq<RecFrame>, s: u64)
+pub(super) proof fn lemma_rec_retires(fs: Seq<RecFrame>, s: u64)
     ensures
         rec_retires(fs, s) == bears(fs, Claim::Is(RecFrame::RetireConnectionId(s))),
 {

@@ -108,7 +108,6 @@ pub open spec fn lifted(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, d: Du
     ||| d is Control || d is Tls || d is Read || d is Fin || d is Settle || d is Stop
     ||| d is Done && tracked(h, cfg, l, a) < MAX_RECORDS
     ||| d is Echo && tracked(h, cfg, l, a) < MAX_RECORDS
-    ||| d is Retire
     ||| past_handshake(h, cfg, l, a, d)
     ||| d matches Duty::Probe(k, _) && k is OneRtt
     ||| under_way(h, cfg, l, a, d)
@@ -213,7 +212,8 @@ pub open spec fn rested_ok(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, un
     forall|d: Duty| lifted(h, cfg, l, a, d) ==> !#[trigger] owes(h, cfg, l, a, until, d)
 }
 
-/// The state of the connection was dropped for no ground but that its time was up (`gone_else` and `failed_shut` have the others, `waited_at` the time), and that
+/// The state of the connection was dropped for no ground but that its time was up (`gone_else` and `failed_shut` have the others, as in
+/// `gone_waited`; `waited_at` the time), and that
 /// had not come at any of its first `n` acts: it was open then, though it did nothing more.
 #[verifier::opaque]
 pub open spec fn timed_later(h: Seq<Ev>, cfg: SpecConfig, l: Life, n: int) -> bool {

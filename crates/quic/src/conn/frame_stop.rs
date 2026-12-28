@@ -893,7 +893,7 @@ pub open spec fn conn_firsts(old: SpecConn, new: SpecConn, len: usize, ps: Seq<S
         old,
         len,
         h,
-    ))
+    ) && initial_first(ps, took, h))
 }
 
 /// A frame of a packet `took` marks is why the connection closed.
@@ -1114,6 +1114,23 @@ pub proof fn lemma_marked_initials(old: SpecConn, new: SpecConn, path: PathId, l
     }
 }
 
+/// No Initial packet is refused after a Handshake one of its datagram: its keys are gone.
+pub open spec fn initial_first(ps: Seq<SpecPlain>, took: Seq<bool>, h: SpecPlain) -> bool {
+    h.kind is Initial ==> forall|i: int| 0 <= i < took.len() && #[trigger] took[i] ==> !(ps[i].kind is Handshake)
+}
+
+/// `initial_first` of a packet that the gate passes after those of `ps`.
+pub proof fn lemma_err_first(v0: SpecConn, path: PathId, len: usize, first: Seq<u8>, ps: Seq<SpecPlain>, v: SpecConn, took: Seq<bool>, h: SpecPlain)
+    requires
+        marks_run(v0, path, len, first, ps, took, v),
+        v.v_gate_spec(path, len, h),
+    ensures
+        initial_first(ps, took, h),
+{
+    lemma_marks_first_kind(v0, path, len, first, ps, took, v);
+    unfold::lemma_unfold_v_gate_spec(v, path, len, h);
+}
+
 /// `v0` is `old` with the datagram counted (§8.1): it takes and judges as `old` does.
 pub open spec fn conn_counted(old: SpecConn, path: PathId, len: usize, v0: SpecConn) -> bool {
     &&& rxq_of(v0) == rxq_of(old)
@@ -1214,6 +1231,8 @@ pub open spec fn conn_frames_judged(old: SpecConn, new: SpecConn, path: PathId, 
         && new.cids.peer_cids.largest_rpt_spec() == old.cids.peer_cids.largest_rpt_spec()
     // nor does it take a path: one that is closing, draining or closed holds the paths it held (RFC 9000 §10.2)
     &&& !(old.v_phase_spec() is Open) ==> new.paths.paths.ids() == old.paths.paths.ids()
+    // §10.2.1: a closing connection owes its close again to the bytes of a datagram on a path it has, and to nothing else.
+    &&& len == 0 || !old.v_has_path(path) ==> conn_owed_kept(old, new)
 }
 
 pub proof fn lemma_packets_none(v: SpecConn, path: PathId, len: usize, first: Seq<u8>, ps: Seq<SpecPlain>)
@@ -1256,6 +1275,7 @@ pub proof fn lemma_judged_empty(old: SpecConn, new: SpecConn, path: PathId, len:
         !(old.v_phase_spec() is Open) ==> new.cids.peer_cids.received_cids() == old.cids.peer_cids.received_cids()
             && new.cids.peer_cids.largest_rpt_spec() == old.cids.peer_cids.largest_rpt_spec(),
         !(old.v_phase_spec() is Open) ==> new.paths.paths.ids() == old.paths.paths.ids(),
+        len == 0 || !old.v_has_path(path) ==> conn_owed_kept(old, new),
         if new.v_phase_spec() is Open {
             rxq_of(new) == rxq_of(old) && gate_kept(old, new, path, len) && (old.v_phase_spec() is Open ==> new.v_pns_keyed(old))
         } else {
@@ -1821,6 +1841,7 @@ impl Connection {
         requires
             o.phase_spec() is Open,
             ps.len() == 0,
+            o.phase_spec() is Open,
             if c.phase_spec() is Open { c == o } else { Connection::err_ended(o, c, path, len, (err->0).1.dcid, err) },
         ensures
             conn_frames_judged(o.view_spec(), c.view_spec(), path, len, ps, err),
@@ -1949,6 +1970,7 @@ impl Connection {
         requires
             s.rxq() == o.rxq(),
             s.phase_spec() == o.phase_spec(),
+            s.lc.owed_spec() == o.lc.owed_spec(),
             s.pns_keyed(o),
             s.paths.has(path) == o.paths.has(path),
             s.paths.ids() == o.paths.ids(),

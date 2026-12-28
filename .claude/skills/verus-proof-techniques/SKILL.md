@@ -178,6 +178,7 @@ description: Use when a Verus fn is near or over the 8M rlimit, a proof passes o
     `lemma_packet_made`, and `make_packet` asking for less (seed 0).
 66. **Scope the `reveal` of a step fn.** `shell::shut::lemma_shut_upto` 72% to 24% with `reveal(led_next)` inside one `assert .. by` and the filled case in its own lemma (dev, seed 0).
 67. **A `hide` of what the fn cannot reach crashes the whole-crate run only.** `dev.sh` warns "hide(..) reaches nothing here": delete that `hide` before `quick.sh`. It does not name the fn: look for one with `hide(f)` whose `requires` reach `f` only through an opaque predicate that the body never reveals (`replies::lemma_owed_waits`, `told_ok`).
+    A `hide` of an opaque fn does nothing and crashes the same way, even of one the `ensures` names (`Connection::lemma_added_from`: "use of undeclared variable fuel%.." in the log, no fn named; dev passed).
 68. **A closed `wf` handed to pure lemmas: one opaque name for the facts they read.** `quic::RecvPns::lemma_held_why` ran out (150%) with `wf` and the lemma calls in one body; with `held_at`, revealed in one
     lemma each side, the module's dearest is what it was before (dev, seed 0). `(x - 1) as u64` at `x == 0` is no known value: write `x == 0 || ..`.
 69. **Cut where the run ends and one step begins.** When: a lemma over `run[k]`, `run[k + 1]` calls a step theorem and then indexes into the result. Move: the indexing in a lemma of the two states and the step fn
@@ -477,20 +478,22 @@ return may leave a copy. Cut where the secret stays with one owner. A lone `hide
 - **A cut that shows on seed 0 can raise the dearest seed.** `QuicServerG::accept` without one `hide`: 65.6% to 59.1% in dev.sh, and 7.03M to 7.15M over the seeds. A split (`open_first`) took it off the list. For a fn
   near 7M judge only by `rlimit-seeds.sh`. When the part split off makes keys, let the caller own the slots and pass `&mut`: a key returned by value is one more copy nobody wipes.
 
-**A field that becomes two: keep the view, hide the join.** `PeerCids::retire_pending` was a queue and is a queue and a range; `retire_pending_spec()` is still the whole list, by an opaque fn of the two parts (`owed_of`), revealed in the
-four fns that move them. The other forty clauses held word for word. With the join open, `evict_entry`, which touches neither part, ran out (150%; its closing block in a lemma, under 42%; dev, seed 0).
 60. **Print the whole spec before you trim a lemma's `requires`.** A lemma cut below what its spec asks runs out of rlimit, it does not say "false", so each
     try after that measures nothing (move 39). `shell::critic::alert::lemma_sent_parts`: `sent_allowed` was read up to a page's end, five clauses short, and
     all of ten tries with other hides ended at 150%. With the facts back: 77% as it was, 39% with the witness in place of an `exists`, 12% with `hide(wire)` too (all in
     dev); a second hide put it over again. What named `wire` was the profile (move 15): thousands of `crypto!aes` instantiations in a lemma about frames.
+
 **From cl-r9 (dev, seed 0).** A big witness passed in as a parameter and not returned with its ensures: 124% to 41%. A lemma over a huge step relation: one lemma that opens it and gives a flat predicate, a second that does the
 arithmetic. A lemma that names `rx_of_kp(..)` ran out until it was stated over an abstract `rx: SpecRx`. Two `forall`-made closed predicates are equal only with the triggers of both. A `forall` with two parts triggered on
 `w.ls[j].acts[i]` did not match; one `forall` per named spec fn did. `Map::submap_of` may not fire by itself (`lives::lemma_sub`). In an exec fn, a getter pair with its proof in a small fn of its own turned a hang into 67%.
-**Hides were the whole cost (move 24), and the split hid it.** `shell::key_early::lemma_came_acts` passed on seed 0 with 2.7M and ran out on seeds 1, 2 and 3. More hides: 46%. Split with the hides kept: still 46%, and 30% for a piece with nothing to
-prove. The same pieces with no `hide` at all: under 4% each. A trivial piece that is dear means: take the hides out before you cut again.
 **`dev.sh` does not compile the modules it is not given.** Two pushed commits were red though every module in them was green: callers of a changed signature (`closing_read.rs`), and a new `pub spec fn` in `master` whose name a glob import of
 another crate already had (E0659, `closed_for`). Before a push: grep the name in all crates (`grep -rnE 'fn NAME\b' crates`) and all callers, and run `cargo check` or `scripts/quick.sh` of the crate and of the ones above it. A `use` that names a
 proof fn fails in the plain `cargo check` too (it is erased): glob the module.
+
+**A field that becomes two: keep the view, hide the join.** `PeerCids::retire_pending` was a queue and is a queue and a range; `retire_pending_spec()` is still the whole list, by an opaque fn of the two parts (`owed_of`), revealed in the
+four fns that move them. The other forty clauses held word for word. With the join open, `evict_entry`, which touches neither part, ran out (150%; its closing block in a lemma, under 42%; dev, seed 0).
+**Hides were the whole cost (move 24), and the split hid it.** `shell::key_early::lemma_came_acts` passed on seed 0 with 2.7M and ran out on seeds 1, 2 and 3. More hides: 46%. Split with the hides kept: still 46%, and 30% for a piece with nothing to
+prove. The same pieces with no `hide` at all: under 4% each. A trivial piece that is dear means: take the hides out before you cut again.
 
 ## From cl-r8
 - **Out of rlimit at a call: first ask whether each premise is there.** `H3ServerG::cancel` went from 3.0M to over 12M with a lemma call that asked for a fact true only with an exemption (`h3s_tx_all` at `None`) and
@@ -503,45 +506,6 @@ proof fn fails in the plain `cargo check` too (it is erased): glob the module.
 - **A new conjunct of a step relation (`observe_ok`) breaks the critics that build such a step**, in files no diff names (`critic::silent`): dev.sh on the
   changed modules was green, the whole shell run red. The history they build may be one the clause now rightly refuses: then narrow the history and its row, not the clause.
 - **`forall` with an exemption: two facts, two `forall`s.** One quantifier with triggers for both the exempt stream and the others found neither; a twin for each (`h3s_quits::ends_kept`) passes.
-
-## From cl-owes3
-- **A small lemma that runs out: first without any `hide`.** `hide(cut_told)` alone took a lemma of two calls from a few percent to 150%; four lemmas of `shell::home_replies` fell from 150% to 10% when every `hide` but
-  `hide(server_ok_run)` went. A hidden spec fn cannot be matched by its body, and Z3 looks elsewhere.
-- **`hide` helps where the body is dear and not needed**: `rfc_request_stream` in a lemma that only asks whether its result is an error (150% to under 10%), the entry's specs in `send_op_at`.
-- **The names of the server's run cost by themselves.** In shell, a lemma over `run[k].slots[c].q` that also reasons on `q` runs out; state the reasoning of any `q` with the facts it needs, and call that (`lemma_gone_cut`, then `lemma_view_gone`).
-- **Find a dear branch with a temporary `assume(false)`** at its start, in a copy: if the fn turns cheap, split that branch off.
-- **Take out calls before you split.** Lemma calls left from an earlier version are the cheapest cut: each brings its `ensures`.
-- **A step's lemma over a fold** (`ld_step`): prove what the step does to the one field in a lemma of its own, then `hide(ld_step)` in the lemma over the run.
-- **A refutation of a clause with quantifiers in it** (`if owes_data(..) { .. }` in a lemma over the run's names) ran out at 150% whatever was hidden, and fell under 7% in three lemmas: one takes the clause apart
-  into plain facts and one opaque predicate for its quantifiers, one shows the server's facts from that predicate, and the last, with the clause itself hidden, only calls them (`home_streams::lemma_data_kept`,
-  `home_over::lemma_opens_kept`). The same for a list of ten `requires` handed on: one opaque predicate (`slot_view`).
-- **"Holds nothing" as `forall|q| !s.contains(q)`**, not `s == Set::empty()`: the equation needs extensionality at each use.
-- **A conjunct in a relation used both ways** (what a poll sent and what a loss took back) must hold both ways; put it in the caller's relation else.
-- **A ghost mark in place of a `requires`**: a precondition that would go through many exec fns can be a field of the ghost state, set where it is known.
-- **A stronger spec that many modules share: dev.sh on every module that names it, then the whole crate before the push.** dev.sh prints `NOT RECHECKED`; grep those names.
-- **`git commit -a` with half-adapted files in the tree** pushed a head that did not verify. Stage by name.
-
-- **`reveal(tx_frame)` at the top of an exec fn, once more.** `Connection::build_space_packet_b` 95% on all five seeds, 46% with the reveal inside `assert(..) by` at the two facts that read it and
-  `lemma_tx_frame_trans` for the relation it ensures.
-- **A long postcondition shared by two halves of a split fn is a spec fn with a name** (`Connection::collected`): the halves then hand on one fact, not twenty (150% to 49%).
-- **An assert chain that a merge breaks on one seed of five** (`SendStream::lemma_idle_parts`) usually repeats a lemma that is there (`lemma_empty_window`): call it.
-- **After a merge, `cargo check` says nothing of ghost code.** Two branches had each a spec fn `slots_held`, and a module that glob-imports both failed under Verus alone. A dev.sh run of one small module
-  type-checks the names and signatures of its crate in a minute, but not the bodies outside its targets: a call with the old arguments passes (`lemma_next_woven`). Before the merge is pushed, type-check all of it:
-  `cd crates/CRATE && cargo verus focus $(../../scripts/verus-features.sh CRATE) -- --no-verify` (5 min on shell). An explicit `use` of the one meant, under `cfg(verus_keep_ghost)`, goes before the globs.
-- **Memory of the seed runs**: rust_verify takes 9 GB on quic. A dev run of 150 shell modules beside it had Z3 killed, and `rlreplay` then says "Z3 exited -9" for every other seed, so each runs whole.
-  Beside a seed run, 45 modules at most and none while rust_verify is up. After a `timeout` on dev.sh look for the rust_verify it left behind.
-
-## `hide` of an opaque function can crash a whole run
-
-`hide(f)` where `f` is already `#[verifier::opaque]` says nothing, and in a module that reaches `f` in no other way Verus stops the
-whole crate with `internal error: generated ill-typed AIR code: ... undeclared variable fuel%...`. `scripts/dev.sh` does not show it.
-Leave such a `hide` out.
-
-## A step relation that carries an invariant
-
-To carry an invariant through many ops that already have a step relation (`written_same`, `crypto_kept`), add the conjunct
-`inv(old) ==> inv(new)` to the relation. It is reflexive and transitive by its form, so the composition lemmas hold as they are, and only
-the ops that move what the invariant reads have something to prove.
 
 ## From cl-peak
 - **A premise about a type's size can be asked at run time.** vstd specifies `core::mem::size_of`: its answer is the spec `size_of`. An exec `sizes_ok() -> r` with `r ==> sized()`, called once before
@@ -558,6 +522,37 @@ the ops that move what the invariant reads have something to prove.
 - **A `return` inside a loop does not know that the ghost copy made before the loop is `old(x)`**: put `l0 == old(x)@` in the invariant when the ensures of the early exit needs it.
 - **What a text gate cannot see, ask of the MIR.** `ctmir` decodes the shipped build's dumps; a pass over them is one spec (`marks`, closed under calls), a fixpoint that is checked and not trusted, and a pin file compared both ways
   (`ctmir::asks`). Write the prototype in Python over `target/ct/out/shipped/mir-*.json` first: it settles the rules in an hour and is a second opinion on the result.
+
+**From cl-r9 (dev, seed 0).** A big witness passed in as a parameter and not returned with its ensures: 124% to 41%. A lemma over a huge step relation: one lemma that opens it and gives a flat predicate, a second that does the
+arithmetic. A lemma that names `rx_of_kp(..)` ran out until it was stated over an abstract `rx: SpecRx`. Two `forall`-made closed predicates are equal only with the triggers of both. A `forall` with two parts triggered on
+`w.ls[j].acts[i]` did not match; one `forall` per named spec fn did. `Map::submap_of` may not fire by itself (`lives::lemma_sub`). In an exec fn, a getter pair with its proof in a small fn of its own turned a hang into 67%.
+**Hides were the whole cost (move 24), and the split hid it.** `shell::key_early::lemma_came_acts` passed on seed 0 with 2.7M and ran out on seeds 1, 2 and 3. More hides: 46%. Split with the hides kept: still 46%, and 30% for a piece with nothing to
+prove. The same pieces with no `hide` at all: under 4% each. A trivial piece that is dear means: take the hides out before you cut again.
+**`dev.sh` does not compile the modules it is not given.** Two pushed commits were red though every module in them was green: callers of a changed signature (`closing_read.rs`), and a new `pub spec fn` in `master` whose name a glob import of
+another crate already had (E0659, `closed_for`). Before a push: grep the name in all crates (`grep -rnE 'fn NAME\b' crates`) and all callers, and run `cargo check` or `scripts/quick.sh` of the crate and of the ones above it. A `use` that names a
+proof fn fails in the plain `cargo check` too (it is erased): glob the module.
+
+## From cl-actok
+- **Too many hides can be the blow-up.** A lemma that takes one conjunct out of `sent_allowed` (`shell::critic::fits::lemma_let_window`) ran out at 150% with twenty `hide`s, even with a goal that is one of its premises, and passed
+  at 39% (1% for that goal) with none. Before you split, try the lemma bare, and with a trivial goal: if that one runs out, the context is at fault and not the goal.
+- **An `if` in a trigger makes the quantifier useless** ("'if' cannot be used in patterns"): give the value as a parameter.
+- **After a new clause, run the sat witnesses and the critics that build such a step**: dev.sh of the module you changed shows neither. Whole-crate runs in a worktree of their own let you go on editing.
+- **Put a missing fact into the one shared definition its users already carry** (`only_close`: no padding), not into a new predicate beside it.
+- **A lemma runs out with only a few hundred instantiations: look for a literal table that its context reaches.** `--profile` (in a copy of tools/dev.py: put it in `a`) showed `lemma_array_index` 211 times and nothing else: the 99 rows of the
+  QPACK static table, in reach of every proof over `answered` or `rfc_decode_field_section`. `hide` does not take a body out of the context, `#[verifier::opaque]` does (no `reveal` in reach, no axiom). With `spec_static_entry` opaque critics fell from 120% to 35%.
+  A `by (compute_only)` over an opaque fn needs its `reveal` in front.
+- **A lemma that builds one arm of a big `match` takes what the arm needs under one opaque name** (`act_ok::ack_fine`, `count_fine`), and a second lemma gives that name: the same facts spelled out in `requires` ran out.
+- **A lemma that fails with "rlimit" after a merge may be false.** Compare the definitions it opens with the merge's diff first: `frame_ok` had got narrower and our copy of the clause had not.
+- **A lemma can pass or fail by which modules are checked with it.** `SendStream::lemma_idle_parts` passed in dev.sh and in one whole run, and failed in the next with its file unchanged. Say each case's conclusion as an `assert`, and do
+  not lean on a trigger that happens to be there.
+- **A dead `hide(x)`** (nothing left in the lemma that names `x`) passes in dev.sh and crashes the whole crate's run ("generated ill-typed AIR", fuel). `cargo check` does not see ghost-only modules, spec fns defined twice, or a
+  private import after a merge that only they use.
+- **One lookup in the run for each lemma**, and `lemma_run_len` rather than a reveal of `server_ok_run`.
+- **After a spec fn becomes opaque, grep every `by (compute)` that runs through it.**
+- **A clause of a connection step goes into the `*_STEP` tables of tools/sc_conn_view.py**, never into the generated files: a hand edit there is lost, and the gate that says so runs late. Run the text gates (sc_conn_view, proof-callers,
+  rfc-quantity, carryovers) with each commit, not at the end.
+- **What the statement counts over the acts against what the code counts in a field** (`burst` and `burst_sent`, `shell::burst_run`): prove `<=` and not `==`, and one lemma for each side of a restart: an act that starts the statement's
+  count again needs nothing; where the code starts its own, name the act. Ask the crate below for the converse too ("nothing else starts it"), or the quiet steps have no proof.
 
 ## From cl-r7
 - **Reproduce a seed's failure in dev under that seed**: copy tools/dev.py to a scratch directory with `--smt-option smt.random_seed=N` among its Verus arguments. Ten seconds a try, against half an hour for
@@ -576,15 +571,77 @@ the ops that move what the invariant reads have something to prove.
 - A trigger cannot be an enum's constructor: name the thing in a spec fn. A new ghost module needs `#[cfg(verus_keep_ghost)]` at its `pub mod` (shell/src/lib.rs, quictls/src/api_spec/mod.rs) and at each `use` of it in a file the plain build compiles.
 - **`dev.sh` green on the modules you touched hides failures in the users**: a merge or a changed definition needs the whole `quick.sh`. Two heavy Verus runs at once on 16 GB get one of them killed: one quick and one dev run at most.
 - A merge resolved by a script: anchor the markers to the line's start, and grep the merged files for markers before the commit.
+
   Then compare the keys of docs/carryovers.tsv with every parent: a row whose text quotes a marker was swallowed by a pattern without the anchor, and only this comparison showed it.
 - **Try the new modules on seeds 1 to 4 in dev before the crate's run** (move 65's copy of tools/dev.py; 13 s a seed). `walk_order::lemma_missed_more` 1.3M on seed 0 and 12M on two others, `sat::lemma_sat_open_inv_sent` 1.8M and 12M on three: the
   crate's run took 100 minutes to say so. The first was cut into one lemma for "a packet behind this one" and one for the longer list, with one `hide(opens_at)`; the second lost its two `assert .. by` around lemma calls and took the one fact it
-  needs of a lemma with sixteen from a wrapper (`lemma_sat_zy_tied`): at most 5% and 31% on five seeds.
-- **A lemma that runs out on one seed in the crate's run and never in dev** (`critic::retried::lemma_beside`: 15% to 17% there, 12M on seed 1 in shell): take its text from target/rlimit-seeds/CRATE/logs.*/smt while the run stands, or from a run with
-  `--verify-only-module M --verify-function F --log smt --log-dir D`, and give it to the pinned z3 with line 10's `random_seed` changed (a seed set before it is overwritten by the file). A second a seed. One `hide(accounts_woven)`: 2.8M to 3.1M on eight.
+  needs of a lemma with sixteen from a wrapper: at most 5% and 31% on five seeds.
 - `dev.sh` does not run the borrow checker: `match r { Some(d) => Some(d@), .. }` in a ghost argument moves `r`, and only `cargo check`'s neighbour, the whole Verus run, says so. Write `(r->0)@`.
 - **`reveal` of an opaque conjunction for the whole body lets every conjunct loose.** `key_early::lemma_came_acts` needed three of `told_by`'s four and died on three seeds of five after a merge that did not touch it (150% in dev). Splits and
   hides gave 9% to 50%, by the seed; `assert(the three) by { reveal(told_by); }` gave 5.5% on all of seven.
+## From cl-owes3
+- **A small lemma that runs out: first without any `hide`.** `hide(cut_told)` alone took a lemma of two calls from a few percent to 150%; four lemmas of `shell::home_replies` fell from 150% to 10% when every `hide` but
+  `hide(server_ok_run)` went. A hidden spec fn cannot be matched by its body, and Z3 looks elsewhere.
+- **`hide` helps where the body is dear and not needed**: `rfc_request_stream` in a lemma that only asks whether its result is an error (150% to under 10%), the entry's specs in `send_op_at`.
+- **The names of the server's run cost by themselves.** In shell, a lemma over `run[k].slots[c].q` that also reasons on `q` runs out; state the reasoning of any `q` with the facts it needs, and call that (`lemma_gone_cut`, then `lemma_view_gone`).
+- **Find a dear branch with a temporary `assume(false)`** at its start, in a copy: if the fn turns cheap, split that branch off.
+- **Take out calls before you split.** Lemma calls left from an earlier version are the cheapest cut: each brings its `ensures`.
+- **A step's lemma over a fold** (`ld_step`): prove what the step does to the one field in a lemma of its own, then `hide(ld_step)` in the lemma over the run.
+- **A refutation of a clause with quantifiers in it** (`if owes_data(..) { .. }` in a lemma over the run's names) ran out at 150% whatever was hidden, and fell under 7% in three lemmas: one takes the clause apart
+  into plain facts and one opaque predicate for its quantifiers, one shows the server's facts from that predicate, and the last, with the clause itself hidden, only calls them (`home_streams::lemma_data_kept`,
+  `home_over::lemma_opens_kept`). The same for a list of ten `requires` handed on: one opaque predicate (`slot_view`).
+- **"Holds nothing" as `forall|q| !s.contains(q)`**, not `s == Set::empty()`: the equation needs extensionality at each use.
+- **A conjunct in a relation used both ways** (what a poll sent and what a loss took back) must hold both ways; put it in the caller's relation else.
+- **A ghost mark in place of a `requires`**: a precondition that would go through many exec fns can be a field of the ghost state, set where it is known.
+- **A stronger spec that many modules share: dev.sh on every module that names it, then the whole crate before the push.** dev.sh prints `NOT RECHECKED`; grep those names.
+- **`git commit -a` with half-adapted files in the tree** pushed a head that did not verify. Stage by name.
+- **A lemma that runs out on one seed in the crate's run and never in dev** (`critic::retried::lemma_beside`: 15% to 17% there, 12M on seed 1 in shell): take its text from target/rlimit-seeds/CRATE/logs.*/smt while the run stands, or from a run with
+  `--verify-only-module M --verify-function F --log smt --log-dir D`, and give it to the pinned z3 with line 10's `random_seed` changed (a seed set before it is overwritten by the file). A second a seed. One `hide(accounts_woven)`: 2.8M to 3.1M on eight.
+- **After a merge, `cargo check` says nothing of ghost code.** Two branches had each a spec fn `slots_held`, and a module that glob-imports both failed under Verus alone. A dev.sh run of one small module
+  type-checks the names and signatures of its crate in a minute, but not the bodies outside its targets: a call with the old arguments passes (`lemma_next_woven`). Before the merge is pushed, type-check all of it:
+  `cd crates/CRATE && cargo verus focus $(../../scripts/verus-features.sh CRATE) -- --no-verify` (5 min on shell). An explicit `use` of the one meant, under `cfg(verus_keep_ghost)`, goes before the globs.
+- **Memory of the seed runs**: rust_verify takes 9 GB on quic. A dev run of 150 shell modules beside it had Z3 killed, and `rlreplay` then says "Z3 exited -9" for every other seed, so each runs whole.
+  Beside a seed run, 45 modules at most and none while rust_verify is up. After a `timeout` on dev.sh look for the rust_verify it left behind.
+
+## `hide` of an opaque function can crash a whole run
+
+`hide(f)` where `f` is already `#[verifier::opaque]` says nothing, and in a module that reaches `f` in no other way Verus stops the
+whole crate with `internal error: generated ill-typed AIR code: ... undeclared variable fuel%...`. `scripts/dev.sh` does not show it.
+Leave such a `hide` out.
+
+## A step relation that carries an invariant
+
+To carry an invariant through many ops that already have a step relation (`written_same`, `crypto_kept`), add the conjunct
+`inv(old) ==> inv(new)` to the relation. It is reflexive and transitive by its form, so the composition lemmas hold as they are, and only
+the ops that move what the invariant reads have something to prove.
+
+**From cl-actok, the last seed run**
+- **Before you delete a broadcast lemma, look for its group.** "Uncalled" counts calls by name. A member of a `broadcast group` is used by every module that has `broadcast use` of the group; run those modules
+  (docs/rca/2026-12-26-broadcast-lemma-deleted.md). Better: make it a plain lemma and call it.
+- **A seed run whose seed 0 fails costs five Verus runs**, 75 minutes for quic. Run `scripts/quick.sh CRATE` (one run) first.
+- **Four fns over the budget, one cut each**: an exec fn's rare branch (a close, a refusal) in a fn of its own whose contract is copied from the fn it ends in (`shut_gated_b`: 92% to 42%); two state steps in a row as one fn with the
+  first one's contract (`settle_ids`: 78% to 55%); a loop's body as a fn (`stop_at`: 87% to 23%); the arithmetic half of a step lemma apart from its quantifiers (`lemma_mid_sums`: 113% to 28%).
+- **`reveal` of four opaque halves of `wf` where one is read** (`ctl_credit_b`): 11.2M on one seed; `assert(entry_ok(..)) by { reveal(wf_entries); }` alone is 61% at most.
+- **`hide(tls)` in a lemma that only carries `owes` or `owing`** (`critic::cut::lemma_fin_due` 94% to 7%, `rests_sent::lemma_cut_owed` 122% to 21%): the profile names `tls!ext.spec_find` and `subrange` at generation 25. The same
+  lemma with sixty hides ran out: a `hide` has a price (`.._nondefault_fuel_definition`), and with three needless ones `born_on::lemma_takes_new` was at 88%; under 5% without them.
+- **A definition that gains a conjunct breaks the lemma that carries it over a cut** (`polls_end` gained `work_ends`; `rest_held::lemma_cut_polls`): after a merge, `grep -rn` each opaque spec fn it touched and run every module that
+  has a `reveal` of it.
+- **A failed seed 0 need not waste its logs**: hard-link `logs.*` away before the run ends; tools/rlreplay.py's `run` gives each file under the other seeds. The dear files alone (153 of 3110 above 3.5M) say in a quarter of an hour
+  what a new run says in two. It is no gate.
+
+## From cl-recacts2
+- **Hides again (move 14), measured on glue lemmas.** `quictls::followed::lemma_told_passes`, `lemma_told_stash`, `lemma_followed_receive`: over 150% of the cap with two or three `hide`s, 13% and less without. `shell::roads::lemma_road_at`: 72% to 97%
+  with four to six, under 10% without, after five splits that gained nothing. Take the hides out first.
+- **Two whole-crate runs at once do not fit in 15 GB** (6 to 7 GB each): one was killed, and `cmd > log; tail log` reported exit 0 for it. Keep `$?` of the check itself.
+
+## From cl-actok, after the whole-crate seeds
+- **A sequence literal beside a big spec: build it in a lemma that returns it.** `shell::critic::hello::lemma_a_header` made `Seq::new(3, |i| if i == 0 { .. })` of keys in the lemma that called
+  `rfc_unprotect`'s reading: 7.1M; with `hide`s, or with `seq![..]`, over 150% of the cap. `lemma_only_keys(k) -> (keys, lg)`, which says only the lengths and element 0: under 5%.
+- **An induction that chooses witnesses in its step: the step for one pushed element in its own lemma.** `shell::home_fits::lemma_sent_keys` 47% to 108% by the seed; with `lemma_sent_key` over `a.push(e)` 48% on all five.
+- **dev.sh's cost can say the opposite of the whole crate's.** `quic::Connection::on_datagram_b`: an assert took it from 61% to 44% in dev, and from 7.16M to 7.26M in the whole crate. `scripts/quick.sh CRATE/MODULE` (real Verus, one module, 84 s)
+  gave the whole crate's figure of its neighbours to the digit: take the cost of a cut from that. What helped was moving the proof of the one long `*_ensures_b` into a lemma over ghost states, with that spec hidden in the exec fn: 2.1M.
+- **dev passes what real Verus refuses, both ways of `hide`**: a `hide` left behind when a step moved to its own lemma crashes the whole crate (`fuel%`), and a two-line wrapper with `hide(lifted); hide(owes)` ran out (150%)
+  that passes with none. After any change to `hide`s run real Verus on the module: `cargo verus focus $vf -- --rlimit 4 --verify-only-module M` takes many `--verify-only-module` at once (40 of shell: 8 min).
 
 ## From cl-wake
 - **Life and acts as parameters, not `let`s in the ensures.** A glue lemma whose contract said `let j = w.who[c]; let f = whole_of(run, units, m)[j]` in each clause ran out at 150%, with any choice of `hide`; with `j` and `f` as
@@ -613,6 +670,13 @@ the ops that move what the invariant reads have something to prove.
 - **A match over the acts of a run is dear for the one act that cuts a sequence.** `quic::api_spec::ld_thm::lemma_came`: 8.4M to 10.9M by seed. One lemma per kind of act, and the cut stated over plain sequences (`lemma_cut_kept`), gave 1.3M at most.
 - **A `hide` has a price of its own, and two can cost more than none.** `critic::debt::lemma_due_stream`: 60 to 72% with `hide(tls)`, 124% with `hide(owes_stream)`, out of budget with both, or with either and any third. Its profile showed 376,000
   instances of `.._nondefault_fuel_definition`, the axiom that a `hide` brings in, and Z3 goes through it again at each case split. Try each `hide` alone before you add one to another. What held: the `match` arm as one equation with no premises (`lemma_stream_debt`, `debt(..Stream..) == (its conjuncts)`, `hide(tls)`: 28 to 30% on five seeds), and the old lemma calls it with `hide(debt)`. To see it: `--log smt --log-dir DIR` on the Verus command, then `z3 smt.qi.profile=true FILE`.
+
+## From cl-actok, at the merge of cl-wake
+- **Rebuild a `forall|n|` over a predicate in two steps.** `critic::gone::lemma_hasty_kept_rejects`, 97%: its two `assert forall`s moved to one lemma ran out on two seeds of five, with the same facts as premises.
+  One lemma for one `n` (no quantifier), and the `forall` over it with every spec fn it names hidden: under 40% on five.
+- **`x matches P { at, .. } && Q ==> R` does not bind `at` in `R`**: write `x matches P { at, .. } ==> Q ==> R`.
+- **A predicate that both sides of a merge strengthened keeps both conjuncts, and then each `sat_*` lemma that builds it needs the premises of both.** `grep` the lemmas that prove its parts (`lemma_timer_told` had gained
+  `tp_told`; three callers new on the other side did not have it). Two branches that split the same proof the same way leave twins: keep one.
 
 ## From cl-replies
 - **Two arms that call fns with one big shared `requires`: prove it once before the branch.** `UnitsG::finish` 88% to 62% (dev, seed 0) by `assert(self.mid(..));` before its `if`; the closing lemmas of an arm in one lemma had gained nothing.
@@ -662,12 +726,26 @@ acts' folds in one query. Now one lemma reads the timers off the view, one each 
 - **Before a `hide`, measure with none (moves 14, 24, once more).** `shell::critic::cut_short`: `lemma_shuts` 88% to 150% with its hides, under 8% with none; `lemma_silent_with_room_rejects` 150% with eight, 30% with none; `lemma_none_unsaid` 135% with six, under 8% with none (dev, seeds 0 and 2). What did the work was
   `#[verifier::opaque]` on the new arm (`shut_unsaid`), revealed in one lemma that only says what it is.
 
+## From cl-actok
+- **A lemma of nothing but calls, near the cap: a `forall` that it hands over in a `requires`.** `shell::attributed::lemma_for_dgram` took 86% to 126% for one call, though every premise asserted alone cost under 1%. The premise
+  `forall|j| 0 <= j < ls.len() ==> ticks_ok(h, ls[j])` was proved again at each call; `hide`s and splits only moved the cost. One opaque name for it (`all_tick`): under 5%.
+- **An induction over a run whose step does more than hand on**: name the run (`runs_whole`) and the view's lives (`world_at`) with opaque names, and keep the lemma that opens them apart from the one that has the `forall`.
+  `shell::keys_live::lemma_live_upto`: 98% in the whole crate; its step in a lemma of its own with `hide(run_ok)`, `hide(led_of)`, `hide(grows)` still took 82% to 110%; with the two opaque names and no `hide` there, 16% at most.
+- **Open the meaning of a value away from the run.** `shell::home_reset::lemma_whole_through` went from 1.8M to 12M at a merge that did not touch it, and `home_short::lemma_reached` stood at 7.2M: both opened `desc_spec` (what frame a descriptor
+  stands for) among the facts of a run. One lemma of the frame, the descriptor and the byte alone (`lemma_desc_reached`), and the `choose` of the descriptor in a lemma of the connection alone: 2.3% on five seeds. Seven `hide`s instead ran out.
+- **The numbers of `dev.sh` are for the modules named with it**: the same lemma read 86% alone and 126% beside two more modules, and only the four dearest are printed. Compare variants in one run, and give a margin.
+- **A cap summed over the parts that a constant raises**: search the shell for the total (`theorem_mem_shipped`) before you raise it. The dev runs of the changed modules do not see it.
+
 ## From cl-speed
 - **`by (bit_vector)` on 128-bit words**: a shift by a variable amount runs out of rlimit, and so does an XOR of sixteen 128-bit variables. Keep every shift a constant (recurse by `>> 1`, `<< 1`; a doubling chain for large ones), take a symbolic
   shift through vstd's `lemma_u128_shr_is_div`, and regroup a long XOR by small swap and rotate lemmas. A `broadcast` of commutativity and associativity together does not end. `crypto::clmul`.
 - **A carry-less product by integer products** (`crypto::clmul`): operand classes four bits apart keep each nibble's sum under 16, so no carry is lost; the top four bits go by masked shifts. State the product as a Horner spec and prove it linear first.
 - **A new exec fn in a constant-time path** needs `#[ct::secret(..)]` on every parameter derived from a secret, the public-looking ones too (`table_ct`'s point): ct-check says `reject .. ArgLabel`, after twenty minutes.
 - **The object code of unrelated fns moves** when a crate gains a fn (two codegen units, other inlining): `rsasp1` took in five bignum helpers. Read for ct-binary per function against a build of the base on the same machine.
+- **A lemma that gathers facts for one closing call: each group of its premises in a lemma, and no `hide` in what is left.** `shell::when_came::lemma_delivered_come` stood at 45% to 90% over the seeds. What the call took (`lemma_took_dgram`, 1.6%) and
+  what is kept (`lemma_stash_next`) apart left 62% to 79%; whose the datagram is (`lemma_dgram_owned`, 8%) apart left 8.5% on all five seeds, and 131% on all five with `hide` of the two world predicates.
+- **A lemma that opens anything of `master` with `hs_complete` in it (`debt`, `ending`, `no_path`, `discarded`) hides one name: `tls::server::spec_on_crypto`.** `shell::home_begun::lemma_challenge_paid` 129% to 4.3%, `critic::debt::lemma_due_probe` 120% to 6.5%,
+  `settling::lemma_taken_ok` 110% to 20% on five seeds (dev). `hide` of the predicates themselves (`tls`, `hs_complete`, `ending`, the `owes_*`), alone or all twenty-five together, ran out on every try: they leave the step in the query.
 
 ## From cl-recacts2
 - **A conjunct added to a spec that a proof rebuilds on another state** needs, for both states, the unfold of each field the conjunct reads: `quic::rfc_conn::lemma_rx_logged` takes `refused_new` to the connection with its log set, and failed only in the

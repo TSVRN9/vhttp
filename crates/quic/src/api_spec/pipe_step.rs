@@ -114,9 +114,30 @@ pub open spec fn all_to_spec(rx: SpecRx, dcid: Seq<u8>) -> bool {
     &&& rx.error matches Some((_, h)) ==> h.dcid == dcid
 }
 
+/// The bytes a second reading of the datagram `d` counts on `path` (RFC 9000 §8.1): none if the path is held, whose first reading
+/// counted them, else all, which no reading counted yet: the path may begin with a packet that only opens now. (No slice is longer than
+/// `usize` holds.)
+#[verifier::opaque]
+pub open spec fn again_len(c: SpecConn, path: PathId, d: Seq<u8>) -> usize {
+    if c.v_has_path(path) || d.len() > usize::MAX {
+        0
+    } else {
+        d.len() as usize
+    }
+}
+
+pub proof fn lemma_again_len(c: SpecConn, path: PathId, d: Seq<u8>)
+    ensures
+        again_len(c, path, d) == 0 || again_len(c, path, d) == d.len(),
+        d.len() <= usize::MAX && !c.v_has_path(path) ==> again_len(c, path, d) == d.len(),
+        c.v_has_path(path) ==> again_len(c, path, d) == 0,
+{
+    reveal(again_len);
+}
+
 /// `pipeline::refeed_one_rtt(c, d, path, now, rand, keys)`: only an open, complete connection is refed; only the
 /// 1-RTT packet can open; it is processed only if it, and any error, has the first header's DCID (RFC 9000 §12.2); the
-/// datagram was already counted, so it counts 0 bytes.
+/// datagram counts `again_len` bytes.
 #[verifier::opaque]
 pub open spec fn refeed_step(
     c: SpecConn,
@@ -135,7 +156,7 @@ pub open spec fn refeed_step(
             Some(h) => {
                 let rx = rx_of(c, seq![None, None, keys[2]], d);
                 if all_to_spec(rx, header_dcid(h)) {
-                    conn_step_on_datagram(c, n, path, 0, rx.packets, rx.error, now, rand)
+                    conn_step_on_datagram(c, n, path, again_len(c, path, d), rx.packets, rx.error, now, rand)
                 } else {
                     n == c
                 }

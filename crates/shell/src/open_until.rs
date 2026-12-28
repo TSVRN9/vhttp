@@ -123,6 +123,7 @@ pub proof fn lemma_open_later(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>,
         0 <= k <= units.len(),
         j < led_of(run, units, k).0.ls.len(),
         timed_later(h, cfg, ls[j], whole_of(run, units, k)[j].len() as int),
+        one_clock(h),
     ensures
         !shut_at(run[k], led_of(run, units, k).0, j),
 {

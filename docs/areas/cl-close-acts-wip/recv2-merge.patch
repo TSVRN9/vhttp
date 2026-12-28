@@ -1,0 +1,1620 @@
+diff --git a/crates/quic/src/conn/api_impl.rs b/crates/quic/src/conn/api_impl.rs
+index c2ddb1fc4..4c7602e51 100644
+--- a/crates/quic/src/conn/api_impl.rs
++++ b/crates/quic/src/conn/api_impl.rs
+@@ -142,7 +142,7 @@ impl ConnApi for Connection {
+             reveal(crate::rfc_conn::conn_closed_why);
+             if o.view_spec().v_phase_spec() is Open {
+                 let _ = lemma_dgram_tied(o.view_spec(), self.view_spec(), path, datagram_len, now, plains_view(pk@), crate::protect::error_view(er));
+-                if pk@.len() > 0 && self.view_spec().v_phase_spec() is Closing {
++                if self.view_spec().v_phase_spec() is Closing {
+                     crate::rfc_conn::lemma_closed_why(o.view_spec(), self.view_spec(), path, datagram_len, now, plains_view(pk@), crate::protect::error_view(er));
+                 }
+             } else {
+diff --git a/crates/quic/src/conn/frame_stop.rs b/crates/quic/src/conn/frame_stop.rs
+index 69b331fde..287ffe840 100644
+--- a/crates/quic/src/conn/frame_stop.rs
++++ b/crates/quic/src/conn/frame_stop.rs
+@@ -831,9 +831,11 @@ pub open spec fn marks_from(v0: SpecConn, path: PathId, len: usize, ps: Seq<Spec
+ }
+ 
+ /// No packet stopped the datagram, and the connection closed: the packet in error is why, and it could have been processed after
+-/// those that `took` marks: an Initial packet is one of the client's first (`first_fits`).
++/// those that `took` marks: an Initial packet is one of the client's first (`first_fits`). A packet stopped it, and the connection
++/// closed: a frame of one that `took` marks is why.
+ pub open spec fn err_new(old: SpecConn, new: SpecConn, len: usize, ps: Seq<SpecPlain>, n: int, err: Option<(u64, SpecPlain)>, took: Seq<bool>) -> bool {
+-    n == ps.len() && new.v_phase_spec() is Closing ==> (err matches Some((_, h)) && new.v_refused_new(old, ps, took, h) && first_fits(old, len, h))
++    &&& n == ps.len() && new.v_phase_spec() is Closing ==> (err matches Some((_, h)) && new.v_refused_new(old, ps, took, h) && first_fits(old, len, h))
++    &&& n < ps.len() && new.v_phase_spec() is Closing ==> closed_by_taken(old, new, ps, took)
+ }
+ 
+ /// `ConnApi::on_datagram`'s clause on which packets of `ps` are processed: `took` marks exactly those the gate passes, up to the
+diff --git a/crates/quic/src/conn/took.rs b/crates/quic/src/conn/took.rs
+index 1be614cea..bf1d54e0f 100644
+--- a/crates/quic/src/conn/took.rs
++++ b/crates/quic/src/conn/took.rs
+@@ -721,6 +721,11 @@ impl Connection {
+             }
+         }
+         assert(marks_from(v0, path, len, ps, n, v, z, None, w));
++        assert(err_new(v0, z, len, ps, n, None, w)) by {
++            super::bridge::lemma_bridge_close_spec();
++            super::bridge::lemma_bridge_out_log();
++            assert(w[n] == t);
++        }
+         assert(conn_counted(v0, path, len, v0));
+         assert(conn_firsts(v0, z, len, ps, None, w)) by {
+             lemma_marks_first_fit(v0, path, len, f, ps.take(n), took, v);
+diff --git a/crates/quic/src/rfc_conn.rs b/crates/quic/src/rfc_conn.rs
+index ec0519734..7300dd4a1 100644
+--- a/crates/quic/src/rfc_conn.rs
++++ b/crates/quic/src/rfc_conn.rs
+@@ -1870,10 +1870,18 @@ pub proof fn lemma_frame_ended_kept(old: SpecConn, new: SpecConn)
+ /// (`initial_first`).
+ #[verifier::opaque]
+ pub open spec fn conn_closed_why(old: SpecConn, new: SpecConn, path: PathId, len: usize, now: u64, ps: Seq<SpecPlain>, err: Option<(u64, SpecPlain)>) -> bool {
+-    old.v_phase_spec() is Open && new.v_phase_spec() is Closing && ps.len() > 0 ==> forall|took: Seq<bool>|
+-        #[trigger] conn_took_logged(old, new, path, len, now, ps, err, took) ==> frame_ended(new) || ended_by(new, error_code_v(err))
+-            && new.v_refused_new(old, ps, took, (err->0).1) && crate::conn::first_fits(old, len, (err->0).1)
+-            && crate::conn::initial_first(ps, took, (err->0).1)
++    &&& old.v_phase_spec() is Open && new.v_phase_spec() is Closing && ps.len() > 0 ==> forall|took: Seq<bool>|
++        #[trigger] conn_took_logged(old, new, path, len, now, ps, err, took) ==> closed_why_of(old, new, len, ps, err, took)
++    // no packet was processed: none had to end the connection
++    &&& old.v_phase_spec() is Open && new.v_phase_spec() is Closing && ps.len() == 0 ==> all_judged(ends_of(new), new.rx_log, new.out_log)
++}
++
++/// A frame ended the connection, one of a packet processed; or the packet in error did, and then no frame processed had to, nor was
++/// one the peer's CONNECTION_CLOSE (`all_judged`).
++pub open spec fn closed_why_of(old: SpecConn, new: SpecConn, len: usize, ps: Seq<SpecPlain>, err: Option<(u64, SpecPlain)>, took: Seq<bool>) -> bool {
++    ||| frame_ended(new) && crate::conn::closed_by_taken(old, new, ps, took)
++    ||| ended_by(new, error_code_v(err)) && new.v_refused_new(old, ps, took, (err->0).1) && crate::conn::first_fits(old, len, (err->0).1)
++        && crate::conn::initial_first(ps, took, (err->0).1) && all_judged(ends_of(new), new.rx_log, new.out_log)
+ }
+ 
+ pub proof fn lemma_closed_why(old: SpecConn, new: SpecConn, path: PathId, len: usize, now: u64, ps: Seq<SpecPlain>, err: Option<(u64, SpecPlain)>)
+@@ -1885,19 +1893,23 @@ pub proof fn lemma_closed_why(old: SpecConn, new: SpecConn, path: PathId, len: u
+         old.v_phase_spec() is Open,
+         new.v_phase_spec() is Closing,
+         conn_frames_judged(old, new, path, len, ps, err),
++        conn_rx_logged(old, new, path, len, now, ps, err),
+         new.out_log == old.out_log,
+         new.cids.local_cids.sent_spec() == old.cids.local_cids.sent_spec(),
+         ends_of(new) == ends_of(old),
+         peer_tp_stands(old, new),
+-        ps.len() > 0,
+     ensures
+         conn_closed_why(old, new, path, len, now, ps, err),
+ {
+     reveal(conn_closed_why);
+-    assert forall|took: Seq<bool>| #[trigger] conn_took_logged(old, new, path, len, now, ps, err, took) implies frame_ended(new) || ended_by(
+-        new, error_code_v(err)) && new.v_refused_new(old, ps, took, (err->0).1) && crate::conn::first_fits(old, len, (err->0).1)
+-            && crate::conn::initial_first(ps, took, (err->0).1) by {
+-        lemma_closed_why_by(old, new, path, len, now, ps, err, took);
++    if ps.len() > 0 {
++        assert forall|took: Seq<bool>| #[trigger] conn_took_logged(old, new, path, len, now, ps, err, took) implies closed_why_of(old, new, len, ps, err, took) by {
++            lemma_closed_why_by(old, new, path, len, now, ps, err, took);
++        }
++    } else {
++        reveal(conn_rx_logged);
++        lemma_lawful_open(old);
++        assert(new.rx_log == old.rx_log);
+     }
+ }
+ 
+@@ -1917,8 +1929,7 @@ proof fn lemma_closed_why_by(old: SpecConn, new: SpecConn, path: PathId, len: us
+         peer_tp_stands(old, new),
+         ps.len() > 0,
+     ensures
+-        frame_ended(new) || ended_by(new, error_code_v(err)) && new.v_refused_new(old, ps, took, (err->0).1) && crate::conn::first_fits(old, len, (err->0).1)
+-            && crate::conn::initial_first(ps, took, (err->0).1),
++        closed_why_of(old, new, len, ps, err, took),
+ {
+     reveal(conn_took_logged);
+     reveal(crate::conn::conn_marked);
+@@ -1943,6 +1954,14 @@ proof fn lemma_closed_why_by(old: SpecConn, new: SpecConn, path: PathId, len: us
+     } else {
+         assert(ps.take(n) =~= ps && took.take(n) =~= took);
+         crate::conn::lemma_err_first(v0, path, len, ps[0].dcid, ps, v, took, (err->0).1);
++        let (sent, t0) = (old.out_log.len(), rx_time(old, now));
++        let a = marked_pkts(path, t0, sent, ps.take(n), took.take(n));
++        lemma_marks_got(v0, path, len, t0, sent, ps[0].dcid, ps.take(n), took.take(n), v);
++        lemma_marked_same(path, t0, sent, ps, ps.take(n), took.take(n));
++        assert(new.rx_log =~= old.rx_log + a);
++        assert(rx_logged_by(old, new, path, len, now, ps, err, v0, n, v, a));
++        assert(conn_rx_logged(old, new, path, len, now, ps, err)) by { reveal(conn_rx_logged); }
++        lemma_dgram_tied_all(old, new, path, len, now, ps, err, v0, n, v, a);
+     }
+ }
+ 
+@@ -2032,6 +2051,7 @@ proof fn lemma_dgram_tied_all(old: SpecConn, new: SpecConn, path: PathId, len: u
+         rx_step_ok(old, new, error_code_v(err), None),
+         conn_frames_lawful(old, new, error_code_v(err)),
+         conn_tied(new),
++        all_judged(ends_of(new), new.rx_log, new.out_log),
+ {
+     new.cids.local_cids.lemma_wf();
+     reveal(ids_logged);
+diff --git a/crates/quictls/src/api_spec/qs_link.rs b/crates/quictls/src/api_spec/qs_link.rs
+index db95a8803..5f17d259a 100644
+--- a/crates/quictls/src/api_spec/qs_link.rs
++++ b/crates/quictls/src/api_spec/qs_link.rs
+@@ -19,6 +19,8 @@ use quic::aead::{SpecKeyPair, SpecKeys};
+ use quic::api::conn::conn_inv;
+ use quic::api_spec::conn_view::{RxPkt, SpecConn};
+ use quic::api_spec::conn_vocab::*;
++#[cfg(verus_keep_ghost)]
++use quic::api_spec::conn_vocab::unfold::{lemma_unfold_v_client_scid_spec, lemma_unfold_v_out_log};
+ use quic::api_spec::opened::*;
+ use quic::api_spec::p4d::*;
+ #[cfg(verus_keep_ghost)]
+@@ -67,11 +69,39 @@ pub open spec fn hs_among(log: Seq<TlsCall>) -> bool {
+ //= https://www.rfc-editor.org/rfc/rfc9000#section-11
+ //# An endpoint that detects an error SHOULD signal the existence of that
+ //# error to its peer.
+-/// The connection closed with the code of every packet refused in the log: no other reason came before it, or in its place. And it refused
+-/// one at most, no Initial one after a Handshake one was taken.
++/// No frame the connection processed had to end it, nor was one the peer's CONNECTION_CLOSE.
++#[verifier::opaque]
++pub open spec fn judged_clean(c: SpecConn) -> bool {
++    quic::rfc_conn::all_judged(quic::rfc_conn::ends_of(c), c.rx_log, c.out_log)
++}
++
++/// It says so of the connection as long as it processes no packet.
++pub proof fn lemma_judged_on(c: SpecConn, o: SpecConn)
++    requires
++        c.hs.local_tp == o.hs.local_tp,
++        c.v_client_scid_spec() == o.v_client_scid_spec(),
++        c.rx_log == o.rx_log,
++        quic::conn::log_grown(o.v_out_log(), c.v_out_log()),
++    ensures
++        judged_clean(o) ==> judged_clean(c),
++{
++    reveal(judged_clean);
++    lemma_unfold_v_client_scid_spec(c);
++    lemma_unfold_v_client_scid_spec(o);
++    lemma_unfold_v_out_log(c);
++    lemma_unfold_v_out_log(o);
++    if judged_clean(o) {
++        assert(c.out_log.take(o.out_log.len() as int) =~= o.out_log);
++        quic::rfc_conn::lemma_judged_longer(quic::rfc_conn::ends_of(o), o.rx_log, o.out_log, c.out_log);
++    }
++}
++
++/// The connection closed with the code of every packet refused in the log: no other reason came before it, or in its place, no
++/// frame processed either (`judged_clean`). And it refused one at most, no Initial one after a Handshake one was taken.
+ #[verifier::opaque]
+ pub open spec fn refused_said(c: SpecConn, log: Seq<TlsCall>) -> bool {
+-    &&& forall|i: int| 0 <= i < log.len() ==> (#[trigger] log[i] matches TlsCall::Bad { code, .. } ==> (c.v_close_spec() matches Some((app, x, _)) && !app && x == code))
++    &&& forall|i: int| 0 <= i < log.len() ==> (#[trigger] log[i] matches TlsCall::Bad { code, .. } ==> (c.v_close_spec() matches Some((app, x, _)) && !app && x == code)
++        && judged_clean(c))
+     &&& forall|i: int, j: int| 0 <= i < j < log.len() && #[trigger] log[i] is Bad ==> !(#[trigger] log[j] is Bad)
+     &&& refused_early(log)
+ }
+@@ -91,7 +121,7 @@ pub proof fn lemma_none_said(c: SpecConn, log: Seq<TlsCall>)
+ pub proof fn lemma_said_push(c: SpecConn, log: Seq<TlsCall>, e: TlsCall)
+     requires
+         refused_said(c, log),
+-        e matches TlsCall::Bad { code, .. } ==> none_refused(log) && (c.v_close_spec() matches Some((app, x, _)) && !app && x == code),
++        e matches TlsCall::Bad { code, .. } ==> none_refused(log) && (c.v_close_spec() matches Some((app, x, _)) && !app && x == code) && judged_clean(c),
+         e is Bad && e->Bad_p.kind is Initial ==> !hs_among(log),
+     ensures
+         refused_said(c, log.push(e)),
+@@ -113,7 +143,7 @@ pub proof fn lemma_said_push(c: SpecConn, log: Seq<TlsCall>, e: TlsCall)
+ pub proof fn lemma_said_kept(c: SpecConn, o: SpecConn, log: Seq<TlsCall>)
+     requires
+         refused_said(o, log),
+-        c.v_close_spec() == o.v_close_spec() || none_refused(log),
++        c.v_close_spec() == o.v_close_spec() && (judged_clean(o) ==> judged_clean(c)) || none_refused(log),
+     ensures
+         refused_said(c, log),
+ {
+@@ -248,10 +278,18 @@ pub proof fn lemma_taken_kept(c: SpecConn, o: SpecConn, log: Seq<TlsCall>)
+         c.v_live(PacketKind::Initial) ==> o.v_live(PacketKind::Initial),
+         c.v_keyed_same(o),
+         !(o.v_phase_spec() is Open) ==> c.v_close_spec() == o.v_close_spec(),
++        !(o.v_phase_spec() is Open) ==> quic::conn::log_grown(o.v_out_log(), c.v_out_log()),
++        c.hs.local_tp == o.hs.local_tp,
+     ensures
+         taken_same(c, log),
+ {
+     reveal(taken_same);
++    if !(o.v_phase_spec() is Open) {
++        unfold::lemma_unfold_v_pns_same(c, o);
++        lemma_unfold_v_client_scid_spec(c);
++        lemma_unfold_v_client_scid_spec(o);
++        lemma_judged_on(c, o);
++    }
+     lemma_said_kept(c, o, log);
+     lemma_initial_kept(c, o, log);
+     unfold::lemma_unfold_v_pns_same(c, o);
+diff --git a/crates/quictls/src/qsg/events.rs b/crates/quictls/src/qsg/events.rs
+index f11d0c674..b88dc1d19 100644
+--- a/crates/quictls/src/qsg/events.rs
++++ b/crates/quictls/src/qsg/events.rs
+@@ -798,6 +798,7 @@ proof fn lemma_kp_wrote(s: SpecQuicServer, v0: SpecQuicServer, v1: SpecQuicServe
+         v1.h3s.conn.v_pns_keyed(v0.h3s.conn),
+         v1.h3s.conn.rx_log == v0.h3s.conn.rx_log,
+         v1.h3s.conn.v_out_log() == v0.h3s.conn.v_out_log(),
++        v1.h3s.conn.hs.local_tp == v0.h3s.conn.hs.local_tp,
+         quic::conn::conn_close_kept(v0.h3s.conn, v1.h3s.conn),
+         v1.h3s.conn.v_live(PacketKind::Initial) ==> v0.h3s.conn.v_live(PacketKind::Initial),
+         e is Sent,
+diff --git a/crates/quictls/src/qsg/feed.rs b/crates/quictls/src/qsg/feed.rs
+index 40d7ff89f..3739b1fef 100644
+--- a/crates/quictls/src/qsg/feed.rs
++++ b/crates/quictls/src/qsg/feed.rs
+@@ -450,6 +450,7 @@ pub open spec fn feed_read_post(v0: SpecQuicServer, w: SpecQuicServer, l: Level,
+     &&& w.h3s.conn.v_phase_spec() == v0.h3s.conn.v_phase_spec()
+     &&& quic::conn::conn_close_kept(v0.h3s.conn, w.h3s.conn)
+     &&& w.h3s.conn.v_read_same(v0.h3s.conn)
++    &&& w.h3s.conn.hs.local_tp == v0.h3s.conn.hs.local_tp
+     &&& w.h3s.conn.v_out_log() == v0.h3s.conn.v_out_log()
+     &&& v_fed_kept(w.h3s.conn, v0.h3s.conn)
+     &&& w.h3s.conn.now == v0.h3s.conn.now
+@@ -1222,6 +1223,7 @@ proof fn lemma_failed_step(v0: SpecQuicServer, vf: SpecQuicServer, v: SpecQuicSe
+         v.h3s.conn.v_live(PacketKind::Initial) ==> v0.h3s.conn.v_live(PacketKind::Initial),
+         v.h3s.conn.v_live(PacketKind::OneRtt) == v0.h3s.conn.v_live(PacketKind::OneRtt),
+         v.h3s.conn.v_out_log() == v0.h3s.conn.v_out_log(),
++        v.h3s.conn.hs.local_tp == v0.h3s.conn.hs.local_tp,
+         !(v.h3s.conn.v_phase_spec() is Open),
+         !(v0.h3s.conn.v_phase_spec() is Open) ==> v.h3s.conn.v_close_spec() == v0.h3s.conn.v_close_spec(),
+     ensures
+diff --git a/crates/quictls/src/qsg/kp.rs b/crates/quictls/src/qsg/kp.rs
+index 5e95396f8..00caec6fb 100644
+--- a/crates/quictls/src/qsg/kp.rs
++++ b/crates/quictls/src/qsg/kp.rs
+@@ -143,6 +143,7 @@ pub proof fn lemma_kp_same(o: SpecQuicServer, n: SpecQuicServer)
+         n.h3s.conn.v_pns_keyed(o.h3s.conn),
+         n.h3s.conn.rx_log == o.h3s.conn.rx_log,
+         n.h3s.conn.v_out_log() == o.h3s.conn.v_out_log(),
++        n.h3s.conn.hs.local_tp == o.h3s.conn.hs.local_tp,
+         !(o.v_conn_spec().v_phase_spec() is Open) ==> !(n.v_conn_spec().v_phase_spec() is Open) && n.v_conn_spec().v_close_spec()
+             == o.v_conn_spec().v_close_spec(),
+         n.h3s.conn.v_live(PacketKind::Initial) ==> o.h3s.conn.v_live(PacketKind::Initial),
+diff --git a/crates/quictls/src/qsg/logrx.rs b/crates/quictls/src/qsg/logrx.rs
+index 59fb7f291..1c4981fd0 100644
+--- a/crates/quictls/src/qsg/logrx.rs
++++ b/crates/quictls/src/qsg/logrx.rs
+@@ -121,8 +121,8 @@ pub proof fn lemma_rx_took(c0: SpecConn, c1: SpecConn, path: PathId, len: usize,
+         quic::rfc_conn::conn_took_logged(c0, c1, path, len, now, ps, e, took),
+         quic::conn::conn_marked(c0, c1, path, len, ps, e, took),
+         c1.rx_log == c0.rx_log + quic::rfc_conn::marked_pkts(path, quic::rfc_conn::rx_time(c0, now), c0.out_log.len(), ps, took),
+-        c0.v_phase_spec() is Open && c1.v_phase_spec() is Closing && ps.len() > 0 ==> quic::rfc_conn::frame_ended(c1) || quic::conn::ended_by(c1,
+-            quic::conn::error_code_v(e)) && c1.v_refused_new(c0, ps, took, (e->0).1) && quic::conn::first_fits(c0, len, (e->0).1) && quic::conn::initial_first(ps, took, (e->0).1),
++        c0.v_phase_spec() is Open && c1.v_phase_spec() is Closing && ps.len() > 0 ==> quic::rfc_conn::closed_why_of(c0, c1, len, ps, e, took),
++        c0.v_phase_spec() is Open && c1.v_phase_spec() is Closing && ps.len() == 0 ==> quic::rfc_conn::all_judged(quic::rfc_conn::ends_of(c1), c1.rx_log, c1.out_log),
+ {
+     reveal(quic::rfc_conn::conn_closed_why);
+     reveal(quic::rfc_conn::conn_took_logged);
+@@ -720,6 +720,7 @@ proof fn lemma_rx_refused(v: SpecQuicServer, ks: Seq<Option<SpecKeyPair>>, d: Se
+         c1.v_phase_spec() is Closing,
+         rx_pkts(c1) == got_pkts(g),
+         c1.v_close_spec() matches Some((app, c, _)) && !app && c == code,
++        judged_clean(c1),
+         e is Some && c1.v_refused_new(v.h3s.conn, ps, took, e->Some_0.1),
+         quic::conn::initial_first(ps, took, e->Some_0.1),
+         e->Some_0.0 == code,
+@@ -1179,6 +1180,40 @@ proof fn lemma_params_given(v: SpecQuicServer)
+     }
+ }
+ 
++/// Which packet the connection's close names: a frame of one taken, unless the error did with no frame processed
++/// ending the connection before it.
++proof fn lemma_by_frame(c0: SpecConn, c1: SpecConn, path: PathId, len: usize, ps: Seq<SpecPlain>, e: Option<(u64, SpecPlain)>, took: Seq<bool>, code: u64) -> (frame: bool)
++    requires
++        took.len() == ps.len(),
++        c0.v_phase_spec() is Open,
++        c1.v_phase_spec() is Closing,
++        c1.v_close_spec() matches Some((_, c, _)) && c == code,
++        c1.v_closed_for(c0, ps, took, e, code),
++        quic::conn::conn_marked(c0, c1, path, len, ps, e, took),
++        ps.len() > 0 ==> quic::rfc_conn::closed_why_of(c0, c1, len, ps, e, took),
++        ps.len() == 0 ==> quic::rfc_conn::all_judged(quic::rfc_conn::ends_of(c1), c1.rx_log, c1.out_log),
++    ensures
++        frame ==> quic::rfc_conn::frame_ended(c1) && exists|i: int| 0 <= i < took.len() && #[trigger] took[i] && packet_refused(c0.v_out_log(), ps[i], code),
++        !frame ==> e is Some && c1.v_refused_new(c0, ps, took, e->Some_0.1) && e->Some_0.0 == code && quic::conn::first_fits(c0, len, e->Some_0.1)
++            && quic::conn::initial_first(ps, took, e->Some_0.1) && judged_clean(c1),
++{
++    lemma_unfold_v_closed_for(c1, c0, ps, took, e, code);
++    if ps.len() > 0 && !(quic::conn::ended_by(c1, quic::conn::error_code_v(e)) && c1.v_refused_new(c0, ps, took, (e->0).1)
++        && quic::conn::first_fits(c0, len, (e->0).1) && quic::conn::initial_first(ps, took, (e->0).1) && quic::rfc_conn::all_judged(quic::rfc_conn::ends_of(c1), c1.rx_log, c1.out_log)) {
++        assert(quic::rfc_conn::frame_ended(c1) && quic::conn::closed_by_taken(c0, c1, ps, took));
++        true
++    } else {
++        assert(e is Some && c1.v_refused_new(c0, ps, took, e->Some_0.1) && e->Some_0.0 == code);
++        assert(quic::conn::first_fits(c0, len, e->Some_0.1)) by {
++            reveal(quic::conn::conn_marked);
++        }
++        assert(judged_clean(c1)) by {
++            reveal(judged_clean);
++        }
++        false
++    }
++}
++
+ /// A datagram closes the connection without a reason phrase.
+ #[verifier::spinoff_prover]
+ proof fn lemma_dgram_wordless(c0: SpecConn, c1: SpecConn, path: PathId, len: usize, ps: Seq<SpecPlain>, e: Option<(u64, SpecPlain)>, now: u64, rand: Seq<u8>)
+@@ -1341,6 +1376,7 @@ proof fn lemma_rx_bad(v: SpecQuicServer, ks: Seq<Option<SpecKeyPair>>, d: Seq<u8
+         c1.v_phase_spec() is Closing,
+         c1.v_close_spec() matches Some((app, c, w)) && !app && w.len() == 0,
+         none_refused(g),
++        judged_clean(c1),
+         quic::conn::first_fits(v.h3s.conn, len, e->Some_0.1),
+         quic::conn::initial_first(ps, took, e->Some_0.1),
+         e is Some && c1.v_refused_new(v.h3s.conn, ps, took, e->Some_0.1) && e->Some_0.0 == c1.v_close_spec()->Some_0.1,
+@@ -1404,28 +1440,29 @@ proof fn lemma_rx_frames(top: nat, cfg: Seq<tls::config::SpecCertChain>, tp: Seq
+ 
+ /// Why the connection closed in that call: a packet it processed, or the one refused.
+ #[verifier::spinoff_prover]
+-proof fn lemma_shut_why(c0: SpecConn, c1: SpecConn, path: PathId, len: usize, ps: Seq<SpecPlain>, e: Option<(u64, SpecPlain)>, now: u64, rand: Seq<u8>, took: Seq<bool>)
++proof fn lemma_shut_why(c0: SpecConn, c1: SpecConn, path: PathId, len: usize, ps: Seq<SpecPlain>, e: Option<(u64, SpecPlain)>, now: u64, rand: Seq<u8>, took: Seq<bool>) -> (frame: bool)
+     requires
+         conn_step_on_datagram(c0, c1, path, len, ps, e, now, rand),
+         c0.v_phase_spec() is Open,
+         c1.v_phase_spec() is Closing,
+         c1.v_dgram_in(c0, ps, took, e),
++        took.len() == ps.len(),
+         quic::conn::conn_marked(c0, c1, path, len, ps, e, took),
+-        ps.len() > 0 ==> quic::rfc_conn::frame_ended(c1) || quic::conn::ended_by(c1, quic::conn::error_code_v(e)) && c1.v_refused_new(c0, ps, took, (e->0).1)
+-            && quic::conn::first_fits(c0, len, (e->0).1) && quic::conn::initial_first(ps, took, (e->0).1),
++        ps.len() > 0 ==> quic::rfc_conn::closed_why_of(c0, c1, len, ps, e, took),
++        ps.len() == 0 ==> quic::rfc_conn::all_judged(quic::rfc_conn::ends_of(c1), c1.rx_log, c1.out_log),
+     ensures
+         c1.v_close_spec() matches Some((app, c, w)) && !app && w.len() == 0,
+         ({
+             let code = c1.v_close_spec()->Some_0.1;
+-            ||| quic::rfc_conn::frame_ended(c1) && exists|i: int| 0 <= i < took.len() && #[trigger] took[i] && packet_refused(c0.v_out_log(), ps[i], code)
+-            ||| quic::conn::first_fits(c0, len, e->Some_0.1) && quic::conn::initial_first(ps, took, e->Some_0.1) && e is Some && c1.v_refused_new(c0, ps, took, e->Some_0.1) && e->Some_0.0 == code
++            &&& frame ==> quic::rfc_conn::frame_ended(c1) && exists|i: int| 0 <= i < took.len() && #[trigger] took[i] && packet_refused(c0.v_out_log(), ps[i], code)
++            &&& !frame ==> e is Some && c1.v_refused_new(c0, ps, took, e->Some_0.1) && e->Some_0.0 == code && quic::conn::first_fits(c0, len, e->Some_0.1)
++                && quic::conn::initial_first(ps, took, e->Some_0.1) && judged_clean(c1)
+         }),
+ {
+     hide(conn_step_on_datagram);
+     lemma_dgram_wordless(c0, c1, path, len, ps, e, now, rand);
+     lemma_unfold_v_dgram_in(c1, c0, ps, took, e);
+-    lemma_unfold_v_closed_for(c1, c0, ps, took, e, c1.v_close_spec()->Some_0.1);
+-    reveal(quic::conn::conn_marked);
++    lemma_by_frame(c0, c1, path, len, ps, e, took, c1.v_close_spec()->Some_0.1)
+ }
+ 
+ /// The log over one datagram given to `on_datagram`: the packets it processed, then, if that is why it closed, the one refused.
+@@ -1474,8 +1511,7 @@ pub proof fn lemma_rx_log(v: SpecQuicServer, ks: Seq<Option<SpecKeyPair>>, d: Se
+     lemma_rx_first(v, d, ps, e, c1, path, len, now, rand, top, took, g);
+     if c1.v_phase_spec() is Closing {
+         let code = c1.v_close_spec()->Some_0.1;
+-        lemma_shut_why(c0, c1, path, len, ps, e, now, rand, took);
+-        if quic::rfc_conn::frame_ended(c1) && exists|i: int| 0 <= i < took.len() && #[trigger] took[i] && packet_refused(c0.v_out_log(), ps[i], code) {
++        if lemma_shut_why(c0, c1, path, len, ps, e, now, rand, took) {
+             lemma_rx_framed(v, d, ps, c1, top, took, g, code);
+             lemma_enters_gots(c0, c1, path, len, now, rand, d, gn, ps, e, took, a, g);
+             g
+@@ -1564,6 +1600,15 @@ proof fn lemma_dgram_shut(v: SpecQuicServer, ks: Seq<Option<SpecKeyPair>>, d: Se
+         reveal(conn_step_on_datagram);
+         reveal(quic::rfc_conn::conn_ends_last);
+     }
++    assert(judged_clean(v.h3s.conn) ==> judged_clean(c1)) by {
++        reveal(conn_step_on_datagram);
++        lemma_kept_elim(c1, v.h3s.conn);
++        assert(c1.v_pns_same(v.h3s.conn) && c1.v_out_log() == v.h3s.conn.v_out_log());
++        quic::api_spec::conn_vocab::unfold::lemma_unfold_v_pns_same(c1, v.h3s.conn);
++        quic::api_spec::conn_vocab::unfold::lemma_unfold_v_client_scid_spec(c1);
++        quic::api_spec::conn_vocab::unfold::lemma_unfold_v_client_scid_spec(v.h3s.conn);
++        lemma_judged_on(c1, v.h3s.conn);
++    }
+     lemma_logs_none(v, kp2, c1, d);
+     lemma_app_refl(v.log);
+     reveal(enters);
+@@ -1653,6 +1698,7 @@ proof fn lemma_logs_none(v: SpecQuicServer, kp: Option<SpecKeyPhase>, c: SpecCon
+         c.v_live(PacketKind::Initial) ==> v.h3s.conn.v_live(PacketKind::Initial),
+         c == v.h3s.conn || c.v_keyed_same(v.h3s.conn),
+         c.v_close_spec() == v.h3s.conn.v_close_spec(),
++        c != v.h3s.conn ==> (judged_clean(v.h3s.conn) ==> judged_clean(c)),
+         kp_led(v.kp, kp, v.log, d),
+         c.v_odcid_spec() == v.h3s.conn.v_odcid_spec(),
+         c.v_client_scid_spec() == v.h3s.conn.v_client_scid_spec(),
+@@ -1721,6 +1767,9 @@ proof fn lemma_logs_reset(v: SpecQuicServer, kp: Option<SpecKeyPhase>, c1: SpecC
+     lemma_unfold_v_pns_same(c2, c1);
+     lemma_unfold_v_client_scid_spec(c2);
+     lemma_unfold_v_client_scid_spec(c1);
++    assert(c2.v_out_log() == c1.v_out_log()) by {
++        reveal(conn_step_on_reset_candidate);
++    }
+     lemma_taken_kept(c2, c1, b);
+     assert(conn_ran(v.h3s.conn.ld, c2, v.log, b));
+     assert(v.log.len() <= b.len()) by {
+diff --git a/crates/quictls/src/qsg/ops.rs b/crates/quictls/src/qsg/ops.rs
+index 6f2f610f2..880d5ebff 100644
+--- a/crates/quictls/src/qsg/ops.rs
++++ b/crates/quictls/src/qsg/ops.rs
+@@ -370,6 +370,7 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
+             old(self).view() == (SpecQuicServer { h3s: old(self).view().h3s, kp: old(self).view().kp, ..v0 }),
+             old(self).view().h3s.conn.v_crypto_kept(v0.h3s.conn),
+             tp_kept(old(self).view().h3s.conn, v0.h3s.conn),
++            quic::conn::log_grown(v0.h3s.conn.v_out_log(), old(self).view().h3s.conn.v_out_log()),
+             opt_kp_wf(old(self).kp),
+             kp_slots(SpecQuicServer { kp: old(self).view().kp, ..v0 }),
+             link_ok(v0),
+diff --git a/crates/quictls/src/qsg/settle.rs b/crates/quictls/src/qsg/settle.rs
+index d4bfb9bcb..cdc6d98b9 100644
+--- a/crates/quictls/src/qsg/settle.rs
++++ b/crates/quictls/src/qsg/settle.rs
+@@ -50,6 +50,7 @@ proof fn lemma_settle_frames(v0: SpecQuicServer, v1: SpecQuicServer, ev: Seq<App
+         v1.h3s.conn.v_pns_keyed(v0.h3s.conn),
+         v1.h3s.conn.v_live(PacketKind::Initial) ==> v0.h3s.conn.v_live(PacketKind::Initial),
+         v1.h3s.conn.rx_log == v0.h3s.conn.rx_log,
++        v1.h3s.conn.hs.local_tp == v0.h3s.conn.hs.local_tp,
+         quic::conn::conn_close_kept(v0.h3s.conn, v1.h3s.conn),
+ {
+     let m = choose|m: SpecH3Server| #[trigger] h3s_step_pump(v0.h3s, m, Seq::empty(), ev) && h3s_start_ok(v0.h3s, m) && (v1.h3s
+diff --git a/crates/quictls/src/unbroken.rs b/crates/quictls/src/unbroken.rs
+index 13190a64b..5f096f84c 100644
+--- a/crates/quictls/src/unbroken.rs
++++ b/crates/quictls/src/unbroken.rs
+@@ -313,6 +313,11 @@ pub proof fn lemma_unbroken_step(old: SpecQuicServer, new: SpecQuicServer)
+                 reveal(clean);
+             }
+         }
++        if !(old.h3s.conn.v_phase_spec() is Open) {
++            quic::api_spec::conn_vocab::unfold::lemma_unfold_v_client_scid_spec(new.h3s.conn);
++            quic::api_spec::conn_vocab::unfold::lemma_unfold_v_client_scid_spec(old.h3s.conn);
++            lemma_judged_on(new.h3s.conn, old.h3s.conn);
++        }
+         lemma_said_kept(new.h3s.conn, old.h3s.conn, old.log);
+         if old.h3s.conn.v_phase_spec() is Open {
+             if exists|now: u64, p: Option<PathId>, o: Seq<u8>| #[trigger] transmit_step(old, now, new, p, o) {
+diff --git a/crates/shell/src/blind_rest.rs b/crates/shell/src/blind_rest.rs
+index f82d0475e..bc1ad3ba8 100644
+--- a/crates/shell/src/blind_rest.rs
++++ b/crates/shell/src/blind_rest.rs
+@@ -208,7 +208,7 @@ proof fn lemma_act_broken(h: Seq<Ev>, cfg: SpecConfig, l: Life, m: Life, a: Seq<
+     assert(act_broken(h, cfg, b, k, c));
+ }
+ 
+-proof fn lemma_act_ends(h: Seq<Ev>, cfg: SpecConfig, l: Life, m: Life, a: Seq<Act>, b: Seq<Act>, n: int)
++pub proof fn lemma_act_ends(h: Seq<Ev>, cfg: SpecConfig, l: Life, m: Life, a: Seq<Act>, b: Seq<Act>, n: int)
+     requires
+         alike(l, m, a, b),
+         act_ends(h, cfg, a, n),
+@@ -880,6 +880,10 @@ pub proof fn lemma_blind_proved(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, ms:
+         assert(stays_home(h, ls[j]));
+         lemma_blind_home(h, cfg, ls[j], ms[j]);
+     }
++    assert forall|j: int| 0 <= j < ms.len() implies refused_live(h, cfg, #[trigger] ms[j]) by {
++        assert(refused_live(h, cfg, ls[j]));
++        crate::blind_timely::lemma_rest_refused(h, cfg, ls[j], ms[j]);
++    }
+     assert forall|j: int| 0 <= j < ms.len() implies closes_first(h, cfg, #[trigger] ms[j]) && closes_timely(h, cfg, ms[j]) by {
+         assert(closes_first(h, cfg, ls[j]) && closes_timely(h, cfg, ls[j]));
+         crate::blind_first::lemma_rest_first(h, cfg, ls[j], ms[j]);
+diff --git a/crates/shell/src/blind_timely.rs b/crates/shell/src/blind_timely.rs
+index bb9486ef4..2831d3ac1 100644
+--- a/crates/shell/src/blind_timely.rs
++++ b/crates/shell/src/blind_timely.rs
+@@ -222,6 +222,102 @@ proof fn lemma_close_same(h: Seq<Ev>, cfg: SpecConfig, l: Life, m: Life, a: Seq<
+     lemma_arm_of(h, cfg, m, b, k, app, c, y);
+ }
+ 
++/// No frame of `b` had to end it if none of `a` had.
++#[verifier::spinoff_prover]
++proof fn lemma_unended_same(h: Seq<Ev>, cfg: SpecConfig, l: Life, m: Life, a: Seq<Act>, b: Seq<Act>)
++    requires
++        alike(l, m, a, b),
++        unended(h, cfg, a),
++    ensures
++        unended(h, cfg, b),
++{
++    hide(act_ends);
++    hide(alike);
++    reveal(unended);
++    lemma_turn(l, m, a, b);
++    assert forall|k: int| !#[trigger] act_ends(h, cfg, b, k) by {
++        if act_ends(h, cfg, b, k) {
++            lemma_act_ends(h, cfg, m, l, b, a, k);
++        }
++    }
++}
++
++/// The client had closed by `b` only if it had by `a`.
++#[verifier::spinoff_prover]
++proof fn lemma_unclosed_same(h: Seq<Ev>, cfg: SpecConfig, l: Life, m: Life, a: Seq<Act>, b: Seq<Act>)
++    requires
++        alike(l, m, a, b),
++        last_close(frames_in(h, a)) is None,
++    ensures
++        last_close(frames_in(h, b)) is None,
++{
++    hide(alike);
++    lemma_folds(h, cfg, l, m, a, b);
++}
++
++/// The server had closed by `b` as by `a`.
++#[verifier::spinoff_prover]
++proof fn lemma_unsent_same(h: Seq<Ev>, l: Life, m: Life, a: Seq<Act>, b: Seq<Act>)
++    requires
++        alike(l, m, a, b),
++    ensures
++        closed_by_us(h, a) == closed_by_us(h, b),
++{
++    lemma_strip_shut(h, a);
++    lemma_strip_shut(h, b);
++}
++
++#[verifier::spinoff_prover]
++proof fn lemma_quiet_same(h: Seq<Ev>, cfg: SpecConfig, l: Life, m: Life, a: Seq<Act>, b: Seq<Act>)
++    requires
++        alike(l, m, a, b),
++        quiet_before(h, cfg, a),
++    ensures
++        quiet_before(h, cfg, b),
++{
++    hide(alike);
++    hide(last_close);
++    hide(frames_in);
++    lemma_unclosed_same(h, cfg, l, m, a, b);
++    lemma_unsent_same(h, l, m, a, b);
++    lemma_unended_same(h, cfg, l, m, a, b);
++}
++
++/// Of one `Refused` act.
++#[verifier::spinoff_prover]
++proof fn lemma_refused_at(h: Seq<Ev>, cfg: SpecConfig, l: Life, m: Life, a: Seq<Act>, b: Seq<Act>)
++    requires
++        alike(l, m, a, b),
++        live_before(h, cfg, l, a),
++    ensures
++        live_before(h, cfg, m, b),
++{
++    hide(closed_promptly);
++    hide(quiet_before);
++    hide(alike);
++    reveal(live_before);
++    lemma_timely_same(h, cfg, l, m, a, b);
++    lemma_quiet_same(h, cfg, l, m, a, b);
++}
++
++/// Nor does `master::refused_live`.
++#[verifier::spinoff_prover]
++pub proof fn lemma_rest_refused(h: Seq<Ev>, cfg: SpecConfig, l: Life, m: Life)
++    requires
++        same_life(l, m),
++        refused_live(h, cfg, l),
++    ensures
++        refused_live(h, cfg, m),
++{
++    hide(alike);
++    hide(strip);
++    assert forall|i: int| 0 <= i < m.acts.len() && (#[trigger] m.acts[i]) is Refused implies live_before(h, cfg, m, m.acts.take(i)) by {
++        let n = lemma_at(l, m, i);
++        assert(l.acts[n] is Refused);
++        lemma_refused_at(h, cfg, l, m, l.acts.take(n), m.acts.take(i));
++    }
++}
++
+ pub proof fn lemma_rest_timely(h: Seq<Ev>, cfg: SpecConfig, l: Life, m: Life)
+     requires
+         same_life(l, m),
+diff --git a/crates/shell/src/critic/alert.rs b/crates/shell/src/critic/alert.rs
+index be50d79c3..230014358 100644
+--- a/crates/shell/src/critic/alert.rs
++++ b/crates/shell/src/critic/alert.rs
+@@ -1194,6 +1194,7 @@ proof fn lemma_alert_proved(h: Seq<Ev>, cfg: SpecConfig, l: Life, ls: Seq<Life>)
+         gone_kept(h, cfg, l),
+         gone_took(h, cfg, l),
+         crate::critic::first::none_piled(h, cfg, l),
++        refused_live(h, cfg, l),
+         one_clock(h),
+         h.len() > 0 && h[0] == (Ev::Start { cfg }),
+         forall|at: int| 0 <= at < h.len() && #[trigger] h[at] is Sent ==> at == 4,
+@@ -1223,6 +1224,7 @@ proof fn lemma_alert_accounts(h: Seq<Ev>, cfg: SpecConfig, l: Life, ls: Seq<Life
+         gone_kept(h, cfg, l),
+         gone_took(h, cfg, l),
+         crate::critic::first::none_piled(h, cfg, l),
++        refused_live(h, cfg, l),
+         one_clock(h),
+         clocks(h).len() == 1,
+         received_ok(h, cfg, ls, 3) && answered_ok(h, cfg, ls, 3),
+@@ -1326,6 +1328,7 @@ proof fn lemma_alert_run(h: Seq<Ev>, cfg: SpecConfig, l: Life, ls: Seq<Life>, p:
+     }
+     crate::critic::slept::lemma_no_wait(h, cfg, l);
+     assert(gone_known(h, cfg, l) && gone_waited(h, cfg, l) && gone_kept(h, cfg, l) && gone_took(h, cfg, l));
++    crate::critic::refused::lemma_none_refused(h, cfg, l);
+     lemma_alert_accounts(h, cfg, l, ls);
+ }
+ 
+diff --git a/crates/shell/src/critic/get/whole.rs b/crates/shell/src/critic/get/whole.rs
+index ac9e397c6..c0d8f8cae 100644
+--- a/crates/shell/src/critic/get/whole.rs
++++ b/crates/shell/src/critic/get/whole.rs
+@@ -770,6 +770,7 @@ pub proof fn lemma_accounts_each(h: Seq<Ev>, cfg: SpecConfig, l: Life, ls: Seq<L
+         gone_kept(h, cfg, l),
+         gone_took(h, cfg, l),
+         crate::critic::first::none_piled(h, cfg, l),
++        refused_live(h, cfg, l),
+         one_clock(h),
+         clocks(h).len() < 1024,
+         h.len() > 0 && h[0] == (Ev::Start { cfg }),
+@@ -818,6 +819,7 @@ pub proof fn lemma_proved_each(h: Seq<Ev>, cfg: SpecConfig, l: Life, ls: Seq<Lif
+         gone_kept(h, cfg, l),
+         gone_took(h, cfg, l),
+         crate::critic::first::none_piled(h, cfg, l),
++        refused_live(h, cfg, l),
+         one_clock(h),
+         h.len() > 0 && h[0] == (Ev::Start { cfg }),
+         forall|at: int| 0 <= at < h.len() && #[trigger] h[at] is Sent ==> answered_for(h, cfg, ls, at),
+@@ -846,6 +848,7 @@ pub proof fn lemma_accounts_is(h: Seq<Ev>, cfg: SpecConfig, l: Life, ls: Seq<Lif
+         gone_kept(h, cfg, l),
+         gone_took(h, cfg, l),
+         crate::critic::first::none_piled(h, cfg, l),
++        refused_live(h, cfg, l),
+         one_clock(h),
+         clocks(h).len() < 1024,
+         h.len() > 0 && h[0] == (Ev::Start { cfg }),
+@@ -921,6 +924,7 @@ pub open spec fn life_proved(h: Seq<Ev>, cfg: SpecConfig, l: Life) -> bool {
+     &&& crate::spent::dgrams_unspent(h, cfg, l) && stays_home(h, l)
+     &&& reads_heard(h, l) && replies_owed(h, cfg, l) && crypto_said(h, cfg, l) && crypto_given(h, cfg, l)
+     &&& crate::tp_ids::params_plain(cfg) ==> params_told(h, cfg, l)
++    &&& refused_live(h, cfg, l)
+ }
+ 
+ proof fn lemma_life_given(h: Seq<Ev>, cfg: SpecConfig, l: Life)
+@@ -941,6 +945,7 @@ pub proof fn lemma_life_proved(h: Seq<Ev>, cfg: SpecConfig, l: Life)
+         closes_first(h, cfg, l),
+         gone_known(h, cfg, l),
+         crate::critic::first::none_piled(h, cfg, l),
++        refused_live(h, cfg, l),
+     ensures
+         life_proved(h, cfg, l),
+ {
+@@ -985,6 +990,7 @@ pub proof fn lemma_proved_is(h: Seq<Ev>, cfg: SpecConfig, l: Life, ls: Seq<Life>
+         gone_kept(h, cfg, l),
+         gone_took(h, cfg, l),
+         crate::critic::first::none_piled(h, cfg, l),
++        refused_live(h, cfg, l),
+         one_clock(h),
+         begins_with(h, cfg),
+         forall|at: int| 0 <= at < h.len() && #[trigger] h[at] is Sent ==> exists|i: int| 0 <= i < l.acts.len() && takes(#[trigger] l.acts[i], at),
+@@ -1095,6 +1101,12 @@ pub proof fn lemma_good_get(r: Run)
+     crate::critic::slept::lemma_good_woken(r);
+     crate::critic::gone::lemma_good_gone(r);
+     lemma_good_turns(r);
++    assert(refused_live(h, r.cfg, l)) by {
++        assert forall|i: int| 0 <= i < l.acts.len() implies !(#[trigger] l.acts[i] is Refused) by {
++            assert(l.acts[i] == act(r, i));
++        }
++        crate::critic::refused::lemma_none_refused(h, r.cfg, l);
++    }
+     lemma_accounts_each(h, r.cfg, l, ls);
+ }
+ 
+diff --git a/crates/shell/src/critic/goodbye.rs b/crates/shell/src/critic/goodbye.rs
+index e74cea5b8..78d8321f1 100644
+--- a/crates/shell/src/critic/goodbye.rs
++++ b/crates/shell/src/critic/goodbye.rs
+@@ -707,6 +707,7 @@ proof fn lemma_parted_accounts(h: Seq<Ev>, cfg: SpecConfig, l: Life, ls: Seq<Lif
+         gone_kept(h, cfg, l),
+         gone_took(h, cfg, l),
+         crate::critic::first::none_piled(h, cfg, l),
++        refused_live(h, cfg, l),
+         one_clock(h),
+         clocks(h).len() == 2,
+         heard(h, cfg, ls),
+@@ -809,6 +810,7 @@ proof fn lemma_parted_run(h: Seq<Ev>, cfg: SpecConfig, l: Life, ls: Seq<Life>, p
+     lemma_parted_heard(h, cfg, ls, p);
+     lemma_parted_shape(h, cfg, l, p, ch, read, later, pool, from, d, w);
+     crate::critic::first::lemma_hello_first(h, cfg, l);
++    crate::critic::refused::lemma_none_refused(h, cfg, l);
+     lemma_parted_over(h, cfg, l);
+     lemma_parted_accounts(h, cfg, l, ls);
+ }
+diff --git a/crates/shell/src/critic/hello.rs b/crates/shell/src/critic/hello.rs
+index f67a01ae8..a6556a1ea 100644
+--- a/crates/shell/src/critic/hello.rs
++++ b/crates/shell/src/critic/hello.rs
+@@ -485,6 +485,7 @@ proof fn lemma_hello_accounts(h: Seq<Ev>, cfg: SpecConfig, l: Life, ls: Seq<Life
+         gone_kept(h, cfg, l),
+         gone_took(h, cfg, l),
+         crate::critic::first::none_piled(h, cfg, l),
++        refused_live(h, cfg, l),
+         one_clock(h),
+         clocks(h).len() == 1,
+         received_ok(h, cfg, ls, 3) && answered_ok(h, cfg, ls, 3),
+@@ -634,6 +635,7 @@ proof fn lemma_good_first(h: Seq<Ev>, cfg: SpecConfig, l: Life, ls: Seq<Life>, p
+     }
+     crate::critic::slept::lemma_no_wait(h, cfg, l);
+     assert(gone_known(h, cfg, l) && gone_waited(h, cfg, l) && gone_kept(h, cfg, l) && gone_took(h, cfg, l));
++    crate::critic::refused::lemma_none_refused(h, cfg, l);
+     lemma_hello_accounts(h, cfg, l, ls);
+ }
+ 
+diff --git a/crates/shell/src/critic/mod.rs b/crates/shell/src/critic/mod.rs
+index 0152ac2be..b5369a5c2 100644
+--- a/crates/shell/src/critic/mod.rs
++++ b/crates/shell/src/critic/mod.rs
+@@ -32,6 +32,7 @@ pub mod first;
+ pub mod fits;
+ 
+ pub mod timely;
++pub mod refused;
+ pub mod fixed;
+ pub mod frames;
+ pub mod get;
+diff --git a/crates/shell/src/critic/refused.rs b/crates/shell/src/critic/refused.rs
+new file mode 100644
+index 000000000..937fa23d8
+--- /dev/null
++++ b/crates/shell/src/critic/refused.rs
+@@ -0,0 +1,31 @@
++//! `master::refused_live`, of the acts before a `Refused` one: the accounts ask it beside `act_ok`'s `still_up`, which lets a packet
++//! before it in its datagram break a rule. A life that takes a packet in error behind the client's CONNECTION_CLOSE is refused.
++#![allow(unused_imports)]
++use vstd::prelude::*;
++
++use crate::master::*;
++use crate::theorem::*;
++
++verus! {
++
++/// A life that took no packet in error keeps it.
++pub proof fn lemma_none_refused(h: Seq<Ev>, cfg: SpecConfig, l: Life)
++    requires
++        forall|i: int| 0 <= i < l.acts.len() ==> !(#[trigger] l.acts[i] is Refused),
++    ensures
++        refused_live(h, cfg, l),
++{
++}
++
++/// And it refuses a server that takes a packet in error once the client has closed.
++pub proof fn lemma_refused_after_close_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, i: int)
++    requires
++        0 <= i < l.acts.len() && l.acts[i] is Refused,
++        last_close(frames_in(h, l.acts.take(i))) is Some,
++    ensures
++        !refused_live(h, cfg, l),
++{
++    reveal(live_before);
++}
++
++} // verus!
+diff --git a/crates/shell/src/critic/retried.rs b/crates/shell/src/critic/retried.rs
+index 90c09cb50..cc98a08e8 100644
+--- a/crates/shell/src/critic/retried.rs
++++ b/crates/shell/src/critic/retried.rs
+@@ -460,6 +460,7 @@ proof fn lemma_beside(h: Seq<Ev>, cfg: SpecConfig, l: Life, ls: Seq<Life>)
+         theirs_last(h, cfg, l),
+         resets_last(l),
+         closes_timely(h, cfg, l),
++        refused_live(h, cfg, l),
+         accounts_woven(h, cfg, ls),
+     ensures
+         accounts_proved(h, cfg, ls),
+@@ -559,6 +560,7 @@ proof fn lemma_all(h: Seq<Ev>, cfg: SpecConfig, l: Life, ls: Seq<Life>, p: SpecP
+     crate::critic::get::whole::lemma_recovery_is(h, cfg, l, ls);
+     crate::critic::shut::lemma_one_datagram(l, 0);
+     crate::critic::first::lemma_open_first(h, cfg, l, 0);
++    crate::critic::refused::lemma_none_refused(h, cfg, l);
+     crate::critic::get::whole::lemma_life_proved(h, cfg, l);
+     lemma_proved(h, cfg, l, ls);
+     crate::critic::begun::lemma_turn_last(h, cfg, ls);
+diff --git a/crates/shell/src/first_ended.rs b/crates/shell/src/first_ended.rs
+index a65b31f3b..f9fb120ef 100644
+--- a/crates/shell/src/first_ended.rs
++++ b/crates/shell/src/first_ended.rs
+@@ -221,7 +221,7 @@ proof fn lemma_first_frame(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, v:
+ }
+ 
+ /// No CONNECTION_CLOSE among the frames.
+-proof fn lemma_unclosed(fs: Seq<Fr>)
++pub proof fn lemma_unclosed(fs: Seq<Fr>)
+     requires
+         forall|i: int| 0 <= i < fs.len() ==> !((#[trigger] fs[i]).f is ConnectionClose),
+     ensures
+diff --git a/crates/shell/src/lib.rs b/crates/shell/src/lib.rs
+index 60f80cf0d..cbb705206 100644
+--- a/crates/shell/src/lib.rs
++++ b/crates/shell/src/lib.rs
+@@ -448,6 +448,8 @@ pub mod first_read;
+ /// Proof only.
+ #[cfg(verus_keep_ghost)]
+ pub mod timely;
++#[cfg(verus_keep_ghost)]
++pub mod refused_live;
+ /// Proof only.
+ #[cfg(verus_keep_ghost)]
+ pub mod refused_when;
+diff --git a/crates/shell/src/lifted.rs b/crates/shell/src/lifted.rs
+index 119c0d810..763de1381 100644
+--- a/crates/shell/src/lifted.rs
++++ b/crates/shell/src/lifted.rs
+@@ -689,8 +689,10 @@ proof fn lemma_lift_each(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, unit
+         life_timed(h, ls[j]) && numbers_rise(h, ls[j]) && credit_kept(h, cfg, ls[j]) && causes_kept(h, ls[j]) && ids_numbered(h, ls[j]),
+         close_last(ls[j]) && closes_known(h, cfg, ls[j]) && closes_first(h, cfg, ls[j]) && closes_timely(h, cfg, ls[j]) && errors_end(h, cfg, ls[j]) && theirs_last(h, cfg, ls[j]) && resets_last(ls[j]) && reads_heard(h, ls[j]) && replies_owed(h, cfg, ls[j]) && crypto_said(h, cfg, ls[j]) && crypto_given(h, cfg, ls[j]),
+         crate::tp_ids::params_plain(cfg) ==> params_told(h, cfg, ls[j]),
++        refused_live(h, cfg, ls[j]),
+ {
+     hide(server_ok_run);
++    crate::refused_live::lemma_lift_refused(h, cfg, run, units, ls, j);
+     lemma_lift_timed(h, ls, j);
+     lemma_lift_numbers(h, cfg, run, units, ls, j);
+     lemma_lift_credit(h, cfg, run, units, ls, j);
+@@ -729,6 +731,9 @@ pub proof fn lemma_accounts_proved(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecSer
+         && replies_owed(h, cfg, ls[j]) && crypto_said(h, cfg, ls[j]) && crypto_given(h, cfg, ls[j]) && (crate::tp_ids::params_plain(cfg) ==> params_told(h, cfg, ls[j])) by {
+         lemma_lift_each(h, cfg, run, units, ls, j);
+     }
++    assert forall|j: int| 0 <= j < ls.len() implies refused_live(h, cfg, #[trigger] ls[j]) by {
++        lemma_lift_each(h, cfg, run, units, ls, j);
++    }
+     assert forall|at: int| 0 <= at < h.len() && #[trigger] h[at] is Sent implies sent_for(h, cfg, ls, at) && retry_first(h, cfg, ls, at) by {
+         let k = lemma_sent_how(h, cfg, run, units, ls, at);
+         lemma_lift_sent(h, cfg, run, units, ls, k, at);
+diff --git a/crates/shell/src/master.rs b/crates/shell/src/master.rs
+index c576ace29..a17fed3bb 100644
+--- a/crates/shell/src/master.rs
++++ b/crates/shell/src/master.rs
+@@ -188,6 +188,32 @@ pub open spec fn act_ok(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, x: Ac
+     }
+ }
+ 
++/// No frame of the acts `a` had to end the connection, and none is the client's CONNECTION_CLOSE.
++pub open spec fn quiet_before(h: Seq<Ev>, cfg: SpecConfig, a: Seq<Act>) -> bool {
++    &&& last_close(frames_in(h, a)) is None
++    &&& closed_by_us(h, a) is None
++    &&& unended(h, cfg, a)
++}
++
++/// No frame among them ends a connection (`act_ends`).
++#[verifier::opaque]
++pub open spec fn unended(h: Seq<Ev>, cfg: SpecConfig, a: Seq<Act>) -> bool {
++    forall|n: int| !#[trigger] act_ends(h, cfg, a, n)
++}
++
++/// Beside what `act_ok` asks before a `Refused` act (`still_up`): nothing that came before the packet's datagram had to end the connection
++/// (`closed_promptly`), no frame before the packet did, and the client had sent no CONNECTION_CLOSE (RFC 9000 §11.1: the error of the
++/// packet is why the connection closes).
++pub open spec fn refused_live(h: Seq<Ev>, cfg: SpecConfig, l: Life) -> bool {
++    forall|i: int| 0 <= i < l.acts.len() && (#[trigger] l.acts[i]) is Refused ==> live_before(h, cfg, l, l.acts.take(i))
++}
++
++/// Of the acts `a` before it. (Opaque for the proofs that carry it from act to act.)
++#[verifier::opaque]
++pub open spec fn live_before(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>) -> bool {
++    closed_promptly(h, cfg, l, a) && quiet_before(h, cfg, a)
++}
++
+ /// The state goes before `h[at]`: after every datagram that `a` took, and in the turn the connection is in.
+ pub open spec fn gone_in(h: Seq<Ev>, a: Seq<Act>, at: int) -> bool {
+     &&& 0 <= last_read(a) < at <= h.len()
+@@ -1191,6 +1217,7 @@ pub open spec fn accounts_proved(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>) ->
+     &&& forall|j: int| 0 <= j < ls.len() ==> crate::spent::dgrams_unspent(h, cfg, #[trigger] ls[j])
+     &&& forall|j: int| 0 <= j < ls.len() ==> stays_home(h, #[trigger] ls[j])
+     &&& forall|j: int| 0 <= j < ls.len() ==> closes_first(h, cfg, #[trigger] ls[j]) && closes_timely(h, cfg, ls[j]) && theirs_last(h, cfg, ls[j]) && resets_last(ls[j])
++    &&& forall|j: int| 0 <= j < ls.len() ==> refused_live(h, cfg, #[trigger] ls[j])
+ }
+ 
+ /// The first part of them: all but why the server closed, that an error ended a connection, which keys were in use, whose the tokens and IDs
+diff --git a/crates/shell/src/refused_live.rs b/crates/shell/src/refused_live.rs
+new file mode 100644
+index 000000000..47a18848b
+--- /dev/null
++++ b/crates/shell/src/refused_live.rs
+@@ -0,0 +1,371 @@
++//! A packet in error is taken only by a connection that nothing had ended (`master::refused_live`, beside the `still_up` of `act_ok`, of a `Refused`
++//! act): nothing that came before its datagram had to end the connection, and no frame before it did, nor was one the client's
++//! CONNECTION_CLOSE. By induction over the run, from what quictls says of a log with a refusal (`refused_said`).
++#![allow(unused_imports)]
++use vstd::prelude::*;
++
++use crate::closing_frame::took;
++use crate::exact::*;
++use crate::credit::lemma_pkts_norm;
++use crate::frame_ends::lemma_none_ends;
++use crate::heard::*;
++use crate::heard_fold::*;
++use crate::heard_step::*;
++use crate::lives::*;
++use crate::master::*;
++use crate::outs::*;
++use crate::theorem::*;
++use crate::timely::*;
++use crate::tp_ids::ids_told;
++use crate::why_run::*;
++use crate::wrote::*;
++use quic::datagram::SpecOutDatagram;
++use quic::frame::SpecFrame;
++use quic::route::ConnId;
++use quictls::api_spec::qs_link::{ends_told, judged_clean, pkts_told};
++use quictls::api_spec::qs_view::SpecQuicServer;
++use quictls::glue::TlsCall;
++
++verus! {
++
++/// Each life's, before each packet in error it took.
++#[verifier::opaque]
++pub open spec fn all_quiet(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>) -> bool {
++    forall|j: int, i: int| 0 <= j < ls.len() && 0 <= i < ls[j].acts.len() && #[trigger] ls[j].acts[i] is Refused && tp_known(h, cfg, ls[j].tp) ==> quiet_before(
++        h, cfg, ls[j].acts.take(i))
++}
++
++/// The frames of a start of the acts are the start of theirs.
++proof fn lemma_frames_start(h: Seq<Ev>, a: Seq<Act>, i: int)
++    requires
++        0 <= i <= a.len(),
++    ensures
++        frames_in(h, a.take(i)).is_prefix_of(frames_in(h, a)),
++    decreases a.len(),
++{
++    if i < a.len() {
++        let b = a.drop_last();
++        assert(b.take(i) =~= a.take(i));
++        lemma_frames_start(h, b, i);
++        assert(frames_in(h, b).is_prefix_of(frames_in(h, a)));
++    } else {
++        assert(a.take(i) =~= a);
++    }
++}
++
++/// `quiet_before` but for the server's own close: what the frames of the packets taken say.
++pub open spec fn unfed(h: Seq<Ev>, cfg: SpecConfig, a: Seq<Act>) -> bool {
++    last_close(frames_in(h, a)) is None && unended(h, cfg, a)
++}
++
++/// A frame of packets sent is one of one of them.
++proof fn lemma_frame_in(ps: Seq<quic::datagram::SpecOutPacket>, k: int) -> (x: (int, int))
++    requires
++        0 <= k < frames_of(0, arbitrary(), ps).len(),
++    ensures
++        0 <= x.0 < ps.len() && 0 <= x.1 < ps[x.0].frames.len() && frames_of(0, arbitrary(), ps)[k].f == ps[x.0].frames[x.1],
++    decreases ps.len(),
++{
++    let front = frames_of(0, arbitrary(), ps.drop_last());
++    if k < front.len() {
++        let x = lemma_frame_in(ps.drop_last(), k);
++        assert(ps.drop_last()[x.0] == ps[x.0]);
++        x
++    } else {
++        (ps.len() - 1, k - front.len())
++    }
++}
++
++/// No datagram sent has a close, so the server has said none.
++proof fn lemma_unsaid(h: Seq<Ev>, a: Seq<Act>, v: quic::api_spec::conn_view::SpecConn)
++    requires
++        crate::shut::shut_by(sents(a), v),
++        v.v_phase_spec() is Open,
++    ensures
++        closed_by_us(h, a) is None,
++    decreases a.len(),
++{
++    reveal(crate::shut::shut_by);
++    if a.len() > 0 {
++        let b = a.drop_last();
++        assert(sents(b).is_prefix_of(sents(a)));
++        assert(crate::shut::shut_by(sents(b), v)) by {
++            assert forall|k: int| 0 <= k < sents(b).len() implies crate::shut::recorded(#[trigger] sents(b)[k], v) by {
++                assert(sents(b)[k] == sents(a)[k]);
++            }
++        }
++        lemma_unsaid(h, b, v);
++        if let Act::Sent { ps, .. } = a.last() {
++            assert(sents(a).last() == ps);
++            assert(crate::shut::recorded(sents(a)[sents(a).len() - 1], v));
++            let fs = frames_of(0, arbitrary(), ps);
++            assert forall|k: int| 0 <= k < fs.len() implies !((#[trigger] fs[k]).f is ConnectionClose) by {
++                let x = lemma_frame_in(ps, k);
++            }
++            crate::first_ended::lemma_unclosed(fs);
++        }
++    }
++}
++
++/// Acts that send nothing say no more.
++proof fn lemma_unsaid_more(h: Seq<Ev>, a: Seq<Act>, b: Seq<Act>)
++    requires
++        a.is_prefix_of(b),
++        forall|k: int| a.len() <= k < b.len() ==> !(#[trigger] b[k] is Sent),
++    ensures
++        closed_by_us(h, b) == closed_by_us(h, a),
++    decreases b.len(),
++{
++    if b.len() > a.len() {
++        let d = b.drop_last();
++        assert(!(b[b.len() - 1] is Sent));
++        assert(a.is_prefix_of(d));
++        assert forall|k: int| a.len() <= k < d.len() implies !(#[trigger] d[k] is Sent) by {
++            assert(d[k] == b[k]);
++        }
++        lemma_unsaid_more(h, a, d);
++    } else {
++        assert(a =~= b);
++    }
++}
++
++/// A record that judged every packet it took clean, of the life that took them: so of every start of its acts.
++#[verifier::spinoff_prover]
++proof fn lemma_clean_quiet(h: Seq<Ev>, cfg: SpecConfig, l: Life, q: SpecQuicServer, i: int)
++    requires
++        0 <= i <= l.acts.len(),
++        tp_known(h, cfg, l.tp),
++        pkts_told(q),
++        ends_told(q),
++        judged_clean(q.h3s.conn),
++        placed(l.acts, q.h3s.conn.rx_log),
++        q.tls.cfg == cfg.chains && q.tls.tp == l.tp,
++        norm(raw(h, l.acts)) == norm(q.log),
++        sents(l.acts) == sent_log(q),
++        l.acts.len() > 0 && (l.acts[0] is Opened || l.acts[0] is Refused),
++        first_scid(l.acts) == quictls::api_spec::qs_acts::scid_of(q.log),
++        q.h3s.conn.v_client_scid_spec() == quictls::api_spec::qs_acts::scid_of(q.log),
++    ensures
++        unfed(h, cfg, l.acts.take(i)),
++{
++    hide(act_ends);
++    hide(last_close);
++    hide(frames_in);
++    let (a, v) = (l.acts, q.h3s.conn);
++    assert(took(h, a, v.rx_log)) by {
++        reveal(pkts_told);
++        lemma_pkts_norm(raw(h, a));
++        lemma_pkts_norm(q.log);
++    }
++    quic::api_spec::conn_vocab::unfold::lemma_unfold_v_out_log(v);
++    quic::api_spec::conn_vocab::unfold::lemma_unfold_v_client_scid_spec(v);
++    reveal(ends_told);
++    reveal(ids_told);
++    reveal(judged_clean);
++    assert(quic::rfc_conn::all_judged(quic::rfc_conn::ends_of(v), v.rx_log, v.out_log) && quic::rfc_conn::none_closes(v.rx_log));
++    lemma_unclosed_start(h, a, v.rx_log, i);
++    lemma_unended_start(h, cfg, a, quic::rfc_conn::ends_of(v), v.rx_log, v.out_log, i);
++    reveal(unended);
++}
++
++/// No close among the packets taken: none among the frames of any start of the acts.
++proof fn lemma_unclosed_start(h: Seq<Ev>, a: Seq<Act>, rx: Seq<quic::api_spec::conn_view::RxPkt>, i: int)
++    requires
++        0 <= i <= a.len(),
++        took(h, a, rx),
++        quic::rfc_conn::none_closes(rx),
++    ensures
++        last_close(frames_in(h, a.take(i))) is None,
++{
++    crate::closing_frame::lemma_took_alike(h, a, rx);
++    lemma_frames_start(h, a, i);
++    let fs = frames_in(h, a.take(i));
++    assert forall|k: int| 0 <= k < fs.len() implies !((#[trigger] fs[k]).f is ConnectionClose) by {
++        assert(fs[k] == frames_in(h, a)[k]);
++        crate::first_ended::lemma_no_close(rx, k);
++    }
++    crate::first_ended::lemma_unclosed(fs);
++}
++
++/// No frame of a packet taken had to end it: none of any start of the acts.
++proof fn lemma_unended_start(h: Seq<Ev>, cfg: SpecConfig, a: Seq<Act>, p: quic::rfc_conn::Ends, rx: Seq<quic::api_spec::conn_view::RxPkt>, log: Seq<SpecOutDatagram>, i: int)
++    requires
++        0 <= i <= a.len(),
++        quic::rfc_conn::all_judged(p, rx, log),
++        took(h, a, rx),
++        placed(a, rx),
++        sents(a).is_prefix_of(log.map_values(|l: SpecOutDatagram| l.packets)),
++        quic::api_spec::conn_paths::tp_rest(p.us, cfg.params@),
++        p.cs == first_scid(a),
++    ensures
++        forall|n: int| !#[trigger] act_ends(h, cfg, a.take(i), n),
++{
++    let b = a.take(i);
++    assert forall|n: int| !#[trigger] act_ends(h, cfg, b, n) by {
++        if act_ends(h, cfg, b, n) {
++            assert(b.take(n) =~= a.take(n));
++            assert(b.take(n + 1) =~= a.take(n + 1));
++            assert(first_scid(b) == first_scid(a));
++            assert(act_ends(h, cfg, a, n));
++            lemma_none_ends(h, cfg, a, p, rx, log, n);
++        }
++    }
++}
++
++/// Of the life that slot `c` leads, if it took a packet in error.
++#[verifier::spinoff_prover]
++proof fn lemma_slot_quiet(h: Seq<Ev>, cfg: SpecConfig, s: SpecServer, w: World, c: ConnId, i: int)
++    requires
++        world_ok(s, w),
++        logs_ok(s, w),
++        heard_ok(s, w),
++        all_led(s, w),
++        s.hist.is_prefix_of(h),
++        s.cfg == cfg,
++        w.who.contains_key(c),
++        0 <= w.who[c] < w.ls.len(),
++        0 <= i < w.ls[w.who[c]].acts.len(),
++        w.ls[w.who[c]].acts[i] is Refused,
++        tp_known(h, cfg, w.ls[w.who[c]].tp),
++    ensures
++        unfed(h, cfg, w.ls[w.who[c]].acts.take(i)),
++{
++    let (l, q) = (w.ls[w.who[c]], s.slots[c].q);
++    assert(led_ok(l, q)) by { reveal(all_led) }
++    assert(slot_told(s.hist, cfg, l, q)) by { reveal(heard_ok) }
++    lemma_told_idle(s.hist, h, cfg.chains, l, l, q.log);
++    assert(norm(raw(h, l.acts)) == norm(q.log)) by { reveal(told_by) }
++    assert(sents(l.acts) == sent_log(q));
++    assert(ends_told(q)) by { reveal(quictls::why_known::why_told) }
++    assert forall|k: int| 0 <= k < l.acts.len() implies !(#[trigger] l.acts[k] matches Act::Refused { code, .. } && code == quic::codes::KEY_UPDATE_ERROR) by {
++        reveal(told_by);
++        reveal(acts_in);
++    }
++    assert(ticks_ok(s.hist, l));
++    assert(l.acts.len() > 0 && (l.acts[0] is Opened || l.acts[0] is Refused));
++    reveal(first_rx);
++    crate::tls_judged::lemma_scid_first(h, l.acts, q.log);
++    reveal(ends_told);
++    quic::api_spec::conn_vocab::unfold::lemma_unfold_v_client_scid_spec(q.h3s.conn);
++    // the refusal is in the log, so the record judged every frame
++    assert(judged_clean(q.h3s.conn)) by {
++        let r = raw(h, l.acts);
++        assert(r[i] == raw1(h, l.acts[i]));
++        let m = lemma_twin(r, q.log, i);
++        assert(q.log[m] is Bad);
++        reveal(quictls::api_spec::qs_link::refused_said);
++    }
++    lemma_clean_quiet(h, cfg, l, q, i);
++}
++
++/// Before each packet in error, at every view of a run.
++#[verifier::spinoff_prover]
++pub proof fn lemma_quiet_upto(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, k: int)
++    requires
++        server_ok_run(h, cfg, run, units),
++        run_ok(h, cfg, run, units),
++        0 <= k <= units.len(),
++    ensures
++        all_quiet(h, cfg, led_of(run, units, k).0.ls),
++    decreases k,
++{
++    hide(server_ok_run);
++    if k > 0 {
++        let i = k - 1;
++        lemma_quiet_upto(h, cfg, run, units, i);
++        crate::shut::lemma_shut_upto(h, cfg, run, units, i);
++        lemma_adds(h, cfg, run, units, i);
++        lemma_led_heard(h, cfg, run, units, k);
++        lemma_led_known(h, cfg, run, units, k);
++        crate::compose::lemma_run_cfg(h, cfg, run, units, k);
++        lemma_view_logs(h, cfg, run, units, k);
++        lemma_quiet_unit(h, cfg, run[i], units[i], run[k], led_of(run, units, i).0, led_of(run, units, k).0);
++    } else {
++        reveal(all_quiet);
++    }
++}
++
++proof fn lemma_quiet_unit(h: Seq<Ev>, cfg: SpecConfig, old: SpecServer, u: Unit, new: SpecServer, w: World, w2: World)
++    requires
++        unit_adds(old, u, new, w, w2),
++        all_quiet(h, cfg, w.ls),
++        crate::shut::lives_shut(old, w),
++        world_ok(new, w2),
++        logs_ok(new, w2),
++        heard_ok(new, w2),
++        all_led(new, w2),
++        new.hist.is_prefix_of(h),
++        new.cfg == cfg,
++    ensures
++        all_quiet(h, cfg, w2.ls),
++{
++    assert forall|j: int, i: int| 0 <= j < w2.ls.len() && 0 <= i < w2.ls[j].acts.len() && #[trigger] w2.ls[j].acts[i] is Refused && tp_known(h, cfg, w2.ls[j].tp)
++        implies quiet_before(h, cfg, w2.ls[j].acts.take(i)) by {
++        reveal(unit_adds);
++        let (a, m) = (crate::h3_run::acts_before(w, j), w2.ls[j]);
++        if j < w.ls.len() {
++            assert(life_grows(w.ls[j], m));
++        }
++        if i < a.len() {
++            let l = w.ls[j];
++            assert(l.acts[i] == m.acts[i]);
++            assert(l.acts.take(i) =~= m.acts.take(i));
++            assert(l.tp == m.tp);
++            assert(quiet_before(h, cfg, l.acts.take(i))) by { reveal(all_quiet) }
++        } else {
++            let c = choose|c: ConnId| #[trigger] w2.who.contains_key(c) && w2.who[c] == j;
++            lemma_slot_quiet(h, cfg, new, w2, c, i);
++            // the connection took it, so it was open, and no transmit added it
++            assert(takes_in(m.acts[i]));
++            assert(!(u is Transmit));
++            assert forall|k: int| a.len() <= k < i implies !(#[trigger] m.acts.take(i)[k] is Sent) by {
++                assert(m.acts.take(i)[k] == w2.ls[j].acts[k]);
++            }
++            assert(a =~= m.acts.take(a.len() as int));
++            assert(closed_by_us(h, a) is None) by {
++                if old.slots.contains_key(c) {
++                    assert(!gone_quiet(old, c));
++                    assert(w.who.contains_key(c) && w.who[c] == j && j < w.ls.len());
++                    assert(a == w.ls[j].acts);
++                    let v = old.slots[c].q.v_conn_spec();
++                    assert(crate::shut::shut_by(sents(a), v)) by {
++                        reveal(crate::shut::lives_shut);
++                    }
++                    lemma_unsaid(h, a, v);
++                } else {
++                    assert(a =~= Seq::<Act>::empty());
++                }
++            }
++            lemma_unsaid_more(h, a, m.acts.take(i));
++        }
++    }
++    reveal(all_quiet);
++}
++
++/// `refused_live` of every life of a run.
++pub proof fn lemma_lift_refused(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ls: Seq<Life>, j: int)
++    requires
++        server_ok_run(h, cfg, run, units),
++        run_ok(h, cfg, run, units),
++        lives_are(run, units, ls),
++        lives_told(h, cfg, ls),
++        0 <= j < ls.len(),
++    ensures
++        refused_live(h, cfg, ls[j]),
++{
++    hide(server_ok_run);
++    let l = ls[j];
++    lemma_due_upto(h, cfg, run, units, units.len() as int);
++    lemma_quiet_upto(h, cfg, run, units, units.len() as int);
++    assert(lives_due(h, cfg, ls) && all_quiet(h, cfg, ls)) by { reveal(lives_are) }
++    crate::reasons::lemma_began(h, cfg, ls, j);
++    crate::parted::lemma_lift_goaways(h, cfg, run, units, ls, j);
++    assert forall|i: int| 0 <= i < l.acts.len() && (#[trigger] l.acts[i]) is Refused implies live_before(h, cfg, l, l.acts.take(i)) by {
++        reveal(live_before);
++        assert(sent_due(h, cfg, l, i)) by { reveal(lives_due) }
++        lemma_due_timely(h, cfg, l, l.acts.take(i));
++        assert(quiet_before(h, cfg, l.acts.take(i))) by { reveal(all_quiet) }
++    }
++}
++
++} // verus!
+diff --git a/crates/shell/src/timely.rs b/crates/shell/src/timely.rs
+index 131532578..60b69dfa1 100644
+--- a/crates/shell/src/timely.rs
++++ b/crates/shell/src/timely.rs
+@@ -112,7 +112,7 @@ pub open spec fn open_view(h: Seq<Ev>, cfg: SpecConfig, l: Life, q: SpecQuicServ
+     &&& forall|x: u64| x % 2 == 1 ==> #[trigger] h3_read(l.acts, x) == (0nat, false)
+ }
+ 
+-proof fn lemma_view_scid(h: Seq<Ev>, cfg: SpecConfig, l: Life, q: SpecQuicServer)
++pub proof fn lemma_view_scid(h: Seq<Ev>, cfg: SpecConfig, l: Life, q: SpecQuicServer)
+     requires
+         open_view(h, cfg, l, q),
+     ensures
+@@ -278,7 +278,7 @@ proof fn lemma_slots_fine(h: Seq<Ev>, cfg: SpecConfig, s: SpecServer, w: World)
+ }
+ 
+ /// The logs of a view of the run, and its history.
+-proof fn lemma_view_logs(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, k: int)
++pub proof fn lemma_view_logs(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, k: int)
+     requires
+         server_ok_run(h, cfg, run, units),
+         run_ok(h, cfg, run, units),
+@@ -697,9 +697,9 @@ pub open spec fn all_due(h: Seq<Ev>, cfg: SpecConfig, w: World) -> bool {
+     forall|c: ConnId| #[trigger] w.who.contains_key(c) ==> due(h, cfg, w.ls[w.who[c]], w.ls[w.who[c]].acts)
+ }
+ 
+-/// Before each datagram that `l` sent.
++/// Before each datagram that `l` sent, and each packet in error that it took.
+ pub open spec fn sent_due(h: Seq<Ev>, cfg: SpecConfig, l: Life, i: int) -> bool {
+-    l.acts[i] is Sent ==> due(h, cfg, l, l.acts.take(i))
++    l.acts[i] is Sent || l.acts[i] is Refused ==> due(h, cfg, l, l.acts.take(i))
+ }
+ 
+ #[verifier::opaque]
+@@ -721,6 +721,9 @@ pub open spec fn unit_adds(old: SpecServer, u: Unit, new: SpecServer, w: World,
+     // only a slot's life sends, and in a transmit
+     &&& forall|j: int, i: int| 0 <= j < w2.ls.len() && crate::h3_run::acts_before(w, j).len() <= i < w2.ls[j].acts.len() && #[trigger] w2.ls[j].acts[i] is Sent
+         ==> u is Transmit && j < w.ls.len() && exists|c: ConnId| #[trigger] w.who.contains_key(c) && w2.who.contains_key(c) && w.who[c] == j && w2.who[c] == j
++    // and only a slot's life refuses a packet
++    &&& forall|j: int, i: int| 0 <= j < w2.ls.len() && crate::h3_run::acts_before(w, j).len() <= i < w2.ls[j].acts.len() && #[trigger] w2.ls[j].acts[i] is Refused
++        ==> exists|c: ConnId| #[trigger] w2.who.contains_key(c) && w2.who[c] == j
+ }
+ 
+ /// The life of slot `c`, one unit on.
+@@ -794,6 +797,55 @@ proof fn lemma_sent_step(h: Seq<Ev>, cfg: SpecConfig, old: SpecServer, u: Unit,
+     }
+ }
+ 
++/// Act `i` of life `j`, a packet in error.
++#[verifier::spinoff_prover]
++proof fn lemma_refused_step(h: Seq<Ev>, cfg: SpecConfig, old: SpecServer, u: Unit, new: SpecServer, w: World, w2: World, j: int, i: int)
++    requires
++        unit_adds(old, u, new, w, w2),
++        all_due(h, cfg, w),
++        lives_due(h, cfg, w.ls),
++        opens_fine(h, cfg, old, w),
++        0 <= j < w2.ls.len(),
++        0 <= i < w2.ls[j].acts.len(),
++        w2.ls[j].acts[i] is Refused,
++    ensures
++        due(h, cfg, w2.ls[j], w2.ls[j].acts.take(i)),
++{
++    reveal(unit_adds);
++    let (a, m) = (crate::h3_run::acts_before(w, j), w2.ls[j]);
++    if j < w.ls.len() {
++        assert(life_grows(w.ls[j], m));
++        assert(a =~= m.acts.take(a.len() as int));
++    }
++    let b = m.acts.take(i);
++    if i < a.len() {
++        let l = w.ls[j];
++        assert(l.acts[i] == m.acts[i]);
++        assert(l.acts.take(i) =~= b);
++        assert(sent_due(h, cfg, l, i)) by { reveal(lives_due) }
++        lemma_due_more(h, cfg, l, m, b, b);
++    } else {
++        let c = choose|c: ConnId| #[trigger] w2.who.contains_key(c) && w2.who[c] == j;
++        let n = a.len() as int;
++        assert(at_once(m.acts, n));
++        assert(at_once(b, n));
++        assert(b.take(n) =~= m.acts.take(n));
++        if !old.slots.contains_key(c) {
++            assert(a =~= Seq::<Act>::empty());
++            assert(b.take(0) =~= Seq::<Act>::empty());
++            lemma_empty_end(h, cfg, m);
++            lemma_due_at(h, cfg, m, b, 0);
++        } else {
++            assert(takes_in(m.acts[i]));
++            let l = w.ls[j];
++            assert(no_end(h, cfg, l, a)) by { reveal(opens_fine) }
++            lemma_no_end_grows(h, cfg, l, m, a);
++            assert(b.take(n) =~= a);
++            lemma_due_at(h, cfg, m, b, n);
++        }
++    }
++}
++
+ /// The lives one unit on have the acts that the unit gave them.
+ pub proof fn lemma_filled_acts(run: Seq<SpecServer>, units: Seq<Unit>, i: int)
+     requires
+@@ -855,6 +907,13 @@ proof fn lemma_adds_unit(h: Seq<Ev>, cfg: SpecConfig, old: SpecServer, u: Unit,
+         implies u is Transmit && j < w.ls.len() && exists|c: ConnId| #[trigger] w.who.contains_key(c) && w2.who.contains_key(c) && w.who[c] == j && w2.who[c] == j by {
+         lemma_sender(old, u, new, w, w1, j, i);
+     }
++    assert forall|j: int, i: int| 0 <= j < w2.ls.len() && crate::h3_run::acts_before(w, j).len() <= i < w2.ls[j].acts.len() && #[trigger] w2.ls[j].acts[i] is Refused
++        implies exists|c: ConnId| #[trigger] w2.who.contains_key(c) && w2.who[c] == j by {
++        assert(w2.ls[j].acts == w1.ls[j].acts);
++        lemma_refuser(old, u, new, w, w1, j, i);
++        let c = choose|c: ConnId| #[trigger] w1.who.contains_key(c) && w1.who[c] == j;
++        assert(w2.who.contains_key(c));
++    }
+     reveal(unit_adds);
+ }
+ 
+@@ -891,6 +950,118 @@ proof fn lemma_sender(old: SpecServer, u: Unit, new: SpecServer, w: World, w1: W
+     }
+ }
+ 
++/// Who refuses.
++#[verifier::spinoff_prover]
++proof fn lemma_refuser(old: SpecServer, u: Unit, new: SpecServer, w: World, w1: World, j: int, i: int)
++    requires
++        crate::h3_run::stepped(old, u, new),
++        crate::h3_run::worlds_on(old, u, new, w, w1),
++        0 <= j < w1.ls.len(),
++        crate::h3_run::acts_before(w, j).len() <= i < w1.ls[j].acts.len(),
++        w1.ls[j].acts[i] is Refused,
++    ensures
++        exists|c: ConnId| #[trigger] w1.who.contains_key(c) && w1.who[c] == j,
++{
++    reveal(crate::h3_run::stepped);
++    reveal(crate::h3_run::worlds_on);
++    let m = moved_next(old, u, new, w);
++    lemma_moved(old, u, new, w);
++    assert(said_on(m.ls[j], w1.ls[j]));
++    assert(i < m.ls[j].acts.len() && m.ls[j].acts[i] == w1.ls[j].acts[i]);
++    reveal(moved_next);
++    assert forall|c: ConnId| old.slots.contains_key(c) implies w.who.contains_key(c) && 0 <= w.who[c] < w.ls.len() by {
++        assert(old.slots.dom().contains(c));
++        assert(w.who.dom().contains(c));
++    }
++    match u {
++        Unit::Observe { e } => {
++            assert(e is Clock ==> m.ls[j].acts.len() > 0 && crate::h3_run::acts_before(w, j) =~= m.ls[j].acts.take(crate::h3_run::acts_before(w, j).len() as int));
++        },
++        Unit::Datagram { .. } => {
++            lemma_refuser_dgram(old, u, new, w, w1, j);
++        },
++        Unit::Pump { now, rnd } => {
++            let c = pumped(old, u, new).0;
++            lemma_pumped_step(old, u, new);
++            crate::fed_once::lemma_pumped(old, u, new);
++            assert(w.who.contains_key(c));
++            assert(w.who[c] == j);
++            assert(w1.who.contains_key(c));
++        },
++        Unit::Transmit { slot, now } => {
++            lemma_sender_not(old, u, new, w, w1, j, i);
++        },
++        Unit::Slot { c } => {
++            if !new.slots.contains_key(c) && w.who.contains_key(c) && w.who[c] == j {
++                assert(m.ls[j].acts.take(crate::h3_run::acts_before(w, j).len() as int) =~= crate::h3_run::acts_before(w, j));
++            }
++        },
++        _ => {},
++    }
++}
++
++/// Of a datagram.
++#[verifier::spinoff_prover]
++proof fn lemma_refuser_dgram(old: SpecServer, u: Unit, new: SpecServer, w: World, w1: World, j: int)
++    requires
++        u is Datagram,
++        world_ok(old, w),
++        unit_ok(old, u, new),
++        w1.who == moved_next(old, u, new, w).who,
++        0 <= j < moved_next(old, u, new, w).ls.len(),
++        crate::h3_run::acts_before(w, j) != moved_next(old, u, new, w).ls[j].acts,
++    ensures
++        exists|c: ConnId| #[trigger] w1.who.contains_key(c) && w1.who[c] == j,
++{
++    reveal(moved_next);
++    let (d, from, now, rnd) = (u->Datagram_d, u->Datagram_from, u->Datagram_now, u->Datagram_rnd);
++    match route_spec(old.route, d) {
++        SpecRoute::Existing(c) => {
++            if old.slots.contains_key(c) && delivered(old, c, d, from, now, rnd, new) {
++                assert(old.slots.dom().contains(c));
++                assert(w.who.dom().contains(c));
++                assert(w.who[c] == j);
++                assert(w1.who.contains_key(c));
++            }
++        },
++        SpecRoute::NewInitial => {
++            if new.slots != old.slots {
++                lemma_born_slot(old, u, new);
++                assert(j == w.ls.len());
++                assert(w1.who.contains_key(new_slot(old, new)));
++            }
++        },
++        _ => {},
++    }
++}
++
++/// A transmit adds only datagrams.
++proof fn lemma_sender_not(old: SpecServer, u: Unit, new: SpecServer, w: World, w1: World, j: int, i: int)
++    requires
++        u is Transmit,
++        w1 == acts_next(old, u, new, w),
++        world_ok(old, w),
++        unit_ok(old, u, new),
++        0 <= j < w1.ls.len(),
++        crate::h3_run::acts_before(w, j).len() <= i < w1.ls[j].acts.len(),
++    ensures
++        !(w1.ls[j].acts[i] is Refused),
++{
++    lemma_moved(old, u, new, w);
++    reveal(moved_next);
++    let c = u->Transmit_slot;
++    assert(old.slots.dom().contains(c));
++    assert(w.who.dom().contains(c));
++    let a = crate::h3_run::acts_before(w, j);
++    if w.who[c] != j {
++        assert(w1.ls[j].acts == w.ls[j].acts);
++    } else {
++        let xs = sent_acts(old.hist.len() as int, old.slots[c].q, new.slots[c].q, new.hist.len() - old.hist.len(), crate::sealed::unit_gens(old, c, u->Transmit_now, new));
++        assert(w1.ls[j].acts == a + xs);
++        assert(w1.ls[j].acts[i] == xs[i - a.len()]);
++    }
++}
++
+ /// The acts before a unit begin those after it.
+ #[verifier::spinoff_prover]
+ pub proof fn lemma_kept_acts(old: SpecServer, u: Unit, new: SpecServer, w: World, j: int)
+@@ -949,6 +1120,9 @@ proof fn lemma_due_unit(h: Seq<Ev>, cfg: SpecConfig, old: SpecServer, u: Unit, n
+         if w2.ls[j].acts[i] is Sent {
+             lemma_sent_step(h, cfg, old, u, new, w, w2, j, i);
+         }
++        if w2.ls[j].acts[i] is Refused {
++            lemma_refused_step(h, cfg, old, u, new, w, w2, j, i);
++        }
+     }
+     reveal(lives_due);
+ }
+@@ -957,7 +1131,7 @@ proof fn lemma_due_unit(h: Seq<Ev>, cfg: SpecConfig, old: SpecServer, u: Unit, n
+ // The clause
+ // =====================================================================================================================
+ 
+-proof fn lemma_due_timely(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>)
++pub proof fn lemma_due_timely(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>)
+     requires
+         due(h, cfg, l, a),
+         wrote_on(l, l),
+diff --git a/docs/areas/cl-exact.md b/docs/areas/cl-exact.md
+index a205bcb15..fa03de5e9 100644
+--- a/docs/areas/cl-exact.md
++++ b/docs/areas/cl-exact.md
+@@ -35,8 +35,8 @@ datagrams, which may come from different addresses; it is now the last equal one
+ clears it (`stash_after`).
+ 
+ And: a history is its connection's as of its last open state, or its last datagram that was no close, so what the step that closed it did (an ACK in the datagram that closed it) is not in
+-it. The step fn's `out`, `ids` and `chals` are not read back in the critic, only the acts. A `Sent` act's `gens` is empty: the key generations of what was sent are not told yet
+-(master's B2). `accounted` holds of some run that explains the history; `accounted_by` is of the server's own.
++it. The step fn's `out`, `ids` and `chals` are not read back in the critic, only the acts. A `Sent` act's `gens` are those of the states its transmit unit passed through
++(`sealed::unit_gens`), so they read `chain_of` too. `accounted` holds of some run that explains the history; `accounted_by` is of the server's own.
+ 
+ ## What piece 3 needs
+ 
+diff --git a/docs/areas/cl-received.md b/docs/areas/cl-received.md
+index b4ed17187..700a5e871 100644
+--- a/docs/areas/cl-received.md
++++ b/docs/areas/cl-received.md
+@@ -64,7 +64,7 @@ What these do not say:
+ | ~~`taken_rest`: the packet went to an ID of ours~~ | Done (cl-parts): `rested.rs`, `acts_rested` |
+ | ~~`taken_rest`: an Initial's datagram has 1200 bytes, and its Source Connection ID is the first's~~ | Done (cl-parts): `rested.rs`, `acts_rested` |
+ | ~~`taken_rest`: generations rise with the packet numbers (RFC 9001 §6.4)~~ | Done (cl-parts): `rested.rs`, `acts_rested` |
+-| `act_ok` beside them: not `ending` | The quic half is done (cl-closejoin): `conn_step_on_datagram` ensures `conn_ends_last` (rfc_conn.rs): a connection that is not Open logs no packet and keeps its close, and a packet with a CONNECTION_CLOSE is the last one logged. A reset is `on_reset_candidate`, after which the connection is not Open. Left: the lift to the acts of the lives |
++| `act_ok` beside them: not `ending` | Before a `Refused` act (cl-recv2): `master::refused_live`, in `accounts_proved` (`refused_live.rs`; `blind_timely::lemma_rest_refused`; `critic::refused`). quic says where a packet in error closed the connection that no frame processed had to (`conn_closed_why`), and quictls keeps it with the log's refusal (`qs_link::refused_said`, `judged_clean`). Left: a reset before it, the other arms of `must_close` over its own datagram, `spent`, and a ruling on `left_behind` (the row) |
+ | ~~The first act's packet names `l.odcid` itself~~ | Done (cl-processed): `begins` (shell/came.rs) |
+ | ~~3. `tls_ok` at 1-RTT~~ | Done (cl-fed): `arrived_ok` has the 1-RTT stream, and `next_ok` no exception |
+ | ~~3. C4: the rest of `tp_ok`~~ | Done (cl-fed): `conn_accept_tp`, `params_told` |
+diff --git a/docs/carryovers.tsv b/docs/carryovers.tsv
+index 9b6e551c8..b758f29f4 100644
+--- a/docs/carryovers.tsv
++++ b/docs/carryovers.tsv
+@@ -321,13 +321,13 @@ mm-replace-ids	12	closed	fn:lemma_retired_ids_count_rejects	docs/areas/cl-master
+ mm-one-cc	12	open	-	docs/areas/cl-mastercheck.md	RFC 9002 §7 lets a sender use another congestion controller, and §7.4 ignore the loss of packets sent before the peer had keys. The master statement's `cc` is one NewReno to the byte (MM-89, `critic::closed::lemma_early_loss_counts`), so it refuses the others. Ours is that NewReno. Missing: a bound that any allowed controller meets.
+ mm-stale-token	12	open	-	docs/areas/cl-mastercheck.md	RFC 9000 §8.1.2 "the server SHOULD immediately close (Section 10.2) the connection with an INVALID_TOKEN error". Ours sends nothing on an expired or forged Retry token (`critic::retry::lemma_stale_token_unanswered`). The master statement now allows the close (`may_close`, `critic::closes_lawful::lemma_invalid_token_no_ground_rejects`; cl-redteam) and asks for none, for ours would not meet it. Missing: the close, in `accept`'s refusal path, and then the duty in `received_ok`.
+ mm-token-validates	12	closed	fn:lemma_token_validates_nothing_rejects	docs/areas/cl-mastercheck.md	RFC 9000 §8.1 "a server might wish to validate the client address before starting the cryptographic handshake", by a Retry token. The master statement's `validated` does not count a returned token (MM-93, `critic::retry::lemma_token_validates_nothing`), so three times the bytes received stays the limit until the first Handshake packet: stricter than the RFC, and what ours does. Missing: the ground, and quic's use of it. Closed (cl-redteam): `amp_ok` has the ground `token_from`. What excuses a server from sending does not read it, so ours, which keeps the limit until a Handshake packet, still meets the statement.
+-cl-received	12	open	-	docs/areas/cl-received.md	The received half of the master theorem (rows B1, C1, C2, C4, MC-8). Proved: `acts_heard` of every life, that its first packet names the ID it goes by (`begins`), and that it leaves out nothing its connection logged (`conns_told`). `taken_rest` is proved too (`acts_rested`, cl-parts). Missing: not `ending` of the received acts. (C1 at 1-RTT and the rest of `tp_ok` are proved, cl-fed; that the CRYPTO bytes that came are given is proved at every wait of an open connection, `lives_rest`, cl-r8.) Done since: every packet of a datagram that opens is an act of a life or the lives say why not, packets in error too (`heard_out.rs`, `first_out.rs`, `second_out.rs`); and of `ending`, `errors_end`, `closes_first`, `close_last` and `theirs_last`. Left: not `ending` before a `Refused` act (`act_ok` asks it; nothing asks it of an Opened one), and `received_ok` in its own words: rows cl-recv, cl-reset-corners, e4-end-wide, e4-gen-tried, e4-token-retired, gate-first-num, gate-log-offsets, gate-walk-errors. For the first quic has to say more: where a frame of a processed packet and the packet in error behind it have one code, `closed_for` leaves open which of the two closed the connection, and quictls logs the refusal by the code (`qsg::logrx::lemma_rx_refused`). Close: `v_refused_new` says that no frame processed ended the connection (`rfc_conn::all_judged`), and `qs_link::refused_said` carries it.
++cl-received	12	open	-	docs/areas/cl-received.md	The received half of the master theorem (rows B1, C1, C2, C4, MC-8). Proved: `acts_heard` of every life, that its first packet names the ID it goes by (`begins`), and that it leaves out nothing its connection logged (`conns_told`). `taken_rest` is proved too (`acts_rested`, cl-parts). Missing: not `ending` of the received acts. (C1 at 1-RTT and the rest of `tp_ok` are proved, cl-fed; that the CRYPTO bytes that came are given is proved at every wait of an open connection, `lives_rest`, cl-r8.) Done since: every packet of a datagram that opens is an act of a life or the lives say why not, packets in error too (`heard_out.rs`, `first_out.rs`, `second_out.rs`); and of `ending`, `errors_end`, `closes_first`, `close_last` and `theirs_last`. Before a `Refused` act `act_ok` asks `still_up`, which is proved (`shell/refused_when.rs`), and nothing asks not `ending` of an Opened one. Beside `still_up`, `refused_live` is proved of every life (cl-recv2): before its datagram nothing had to end the connection, no frame before the packet did, and neither the client nor the server had sent a CONNECTION_CLOSE. Of not `ending` neither says: that no stateless reset came (`was_reset`; the act is added only as the connection starts draining, `exact::said_acts`, so it takes an induction that a slot's connection that is Open now was Open before, over every unit kind, which the shell has not stated); the TLS, HTTP/3 and critical-stream arms of `must_close` over the packets of the same datagram before it; `spent` (row cl-spent-ack; and the server's own count may reach the AEAD limit with no act between); and `left_behind`, which the statement may not ask: an Initial with new CRYPTO bytes at a level TLS has left, then a Handshake packet in error in the same datagram, makes it true before the `Refused` act, though closing for the packet's error is lawful. That needs a ruling before a proof. Left too: `received_ok` in its own words: rows cl-recv, cl-reset-corners, e4-end-wide, e4-gen-tried, e4-token-retired, gate-first-num, gate-log-offsets, gate-walk-errors.
+ mm-rec-acts	12	open	-	docs/areas/cl-exact.md	RFC 9002 over the lives (rows B7, B8). Proved: every life has a history that RFC 9002 allows whose sends are, in order, the life's packets in flight (`acts_rec`), and that history is its own connection's as of its last open state or last datagram that was no close, not one made up (`recovered`, crates/shell/src/recovered.rs); the steps of that history stand as acts in the server's whole lives (`woven::whole`), and each packet is decided once, after it was sent, counted once at most, and acknowledged only if an ACK frame of an `Opened` act before it names it (`decided_once`, cl-recov2). Proved of an open connection at every view, for a life whose datagrams all came from one address and brought no PATH_RESPONSE (cl-recacts, docs/areas/cl-recacts.md): `rtt`, `flight_bytes` and `cc` of the acts are the recovery's state; `pto_at` too, while no loss time is set; nothing decided is left undone at a `Tick`, `Opened` or `Sent` (`settled`); each packet of an `Acked` or `Lost` act was outstanding and is acknowledged by the last packet opened iff the act is `Acked`; and `lost_ok` of each `Lost`. In `accounts`, of the whole lives at the end of a run (`recovery_proved`, crates/shell/src/home_end.rs), for a client that stayed at one address: `ruled_right` of each act (the last packet acknowledges what is `Acked` and does not what is `Lost`; `to_count` of a `Counted`; `pto_due` of a `Pto`; `lasts` of a `Persist`; `settled` before a `Tick`, `Opened` or `Sent`, but for a connection that only closes) and `probes_let` (no `Pto` while the amplification limit lets nothing go) and `grows_met` (`grow` of a `Counted` only for a packet acknowledged that left before the window or the burst limit had no room for a full datagram; `window_used` with `burst_most`, row mm-burst-used). Not proved: what the step that closed a connection did to its history; `pto_due` where a packet held two ACK frames; that every persistent congestion was counted (mm-persist-all); lives of several paths (mm-rec-paths). Since cl-actok also of such a client: `lost_ok` of each `Lost`, `lasts_anew` of each `Persist`, and that every datagram goes on the current path and fits its window or is a probe (`fits_run::all_fits`).
+ mm-logged-unsent	12	closed	fn:tx_sealed	docs/rca/2026-12-24-logged-not-sent.md	The connection's log, and so the life's act, can name a packet that was not sent: quictls's seal passes over a packet it has no keys for, or a 1-RTT one at the AEAD's confidentiality limit. Two cases, both while closing. (1) A close before TLS gives the Handshake keys is logged as an Initial and a Handshake packet; the client gets the Initial one, which is all it could read, so what is sent is right. (2) After about 2^10 closes under a 1-RTT key that had already reached the limit, `transmit` returns a path and no bytes, and the shell sends an empty UDP datagram: nothing false reaches the client, but nothing should be sent. `dgrams_sealed` leaves such datagrams out and `life_ok` refuses them, so B2 stays open. That an open connection logs no such packet is read from the code, not proved. Missing, in quic: no packet built at a level without keys, no close once the limit is reached; then `out.len() == packets_len(..)` in `transmit_step`, and the premise in `sealed_ok` goes. Closed (cl-owes2 2026-12-24): a Handshake packet is built only where TLS wrote or the client's Handshake packet was taken (`v_hs_keyed`), closes are at most `CLOSES_MAX`, and quictls keeps the keys of each level that may send (`keyed`), so `transmit_step` ensures that the bytes are as long as the log's packets (`tx_sealed`) and no datagram is without a packet; the premise in `sealed_ok` is gone.
+ mm-spent-silent	12	closed	doc:docs/rca/2026-12-25-close-from-a-spent-connection.md	docs/areas/cl-recov2.md	D4, `!spent` in `sent_allowed`, closed by cl-r9 but for its last arm: of the server's own lives, no datagram goes, a close neither, once an Initial or Handshake key still in use sealed all it may or the 1-RTT numbers are used up (shell spent.rs, `dgrams_unspent` in `accounts_proved`). The last arm, that four bytes tell no number more, is row cl-spent-ack.
+ mm-client-reset	12	closed	doc:docs/rca/2026-12-25-token-before-use.md	docs/areas/cl-recov2.md	D5, closed by cl-r9: the server's own lives have a `Reset` act where the client's token ended a connection, and `reset_ok` is proved of each (shell client_reset.rs, `acts_reset` in `accounts_proved`). A token counts only once a datagram went under its connection ID, RFC 9000 §10.3.1, in quic and in the route table. Left: rows cl-reset-corners and e4-token-table.
+ mm-woven-rest	12	closed	fn:lemma_blind_proved	docs/areas/cl-stmt.md	The server's whole lives, with loss recovery's acts (`woven::whole`), keep `master::accounts_woven`; `closes_known`, `errors_end` (D1, D2) and of `sealed_ok` that no key used is `discarded` and `gens_led` (B5, B4), and `tokens_ok`, `ids_drawn_for`, `goaways_ok` and `rested::acts_rested`, are proved only of the same lives without these acts (`accounts_proved`). `accounts` needs them of the whole ones. Missing in crates/shell/src/blind.rs: that they read nothing of these acts. For `gens_led`, which reads the `seen` of an act, `strip::same_life` must say that it is the same prefix in both lives (`woven::upto` makes it so). Done (cl-stmt): blind_rest.rs has a lemma for each, and `story::accounted_by` says `accounts_proved` of the whole lives. `same_life` stays as it was: `gens_led` reads no act's `seen`, only that some place in the life has the packet numbers opened by then (`authentic`), and `lemma_cut` gives the other life's place.
+-cl-exact	12	open	-	docs/areas/cl-exact.md	The lives of a run are the value of one spec fn (`led_of`, `recs_of`), but that fn chooses among names of one thing: which of two equal places of a draw an ID or a challenge is from (`id_offs`, `chal_mid`), and the states inside a transmit unit that ended with the connection not open (`chain_of`). Any choice meets the other clauses. Missing: one name fixed for each, as `place_of` and `stash_ix` do. Also not told: the key generations of a `Sent` act (`gens` is empty).
++cl-exact	12	open	-	docs/areas/cl-exact.md	The lives of a run are the value of one spec fn (`led_of`, `recs_of`), but that fn chooses among names of one thing: which of two equal places of a draw an ID or a challenge is from (`id_offs`, `chal_mid`), and the states inside a transmit unit that ended with the connection not open (`chain_of`). Any choice meets the other clauses. Missing: one name fixed for each, as `place_of` and `stash_ix` do.
+ sc-wipe-error-path	12	closed	fn:shell::host::serve_keyed	docs/rca/2026-12-23-key-file-on-refusal.md	A fn that frees a secret buffer on an error path without wiping it verifies: each wipe has an assert beside it, but nothing asks for the wipe where it is missing. The four such paths of the key file (shell::host::read_file and start) are fixed; other fns that return early while they own a secret Vec were not swept. A verified Drop cannot do it for a Vec: vstd gives Vec::len and index_mut no opens_invariants none (tr-43). To close: such a fn takes the buffer from its caller as a &mut and ensures it zeroed on every Err (start and read_file first), so that a path that forgets it fails its ensures, and the one owner wipes it. Closed (cl-wipeerr): done so in shell, loader, tls, crypto and quic, every such fn listed with its proof in docs/areas/cl-wipeerr.md; four more unwiped paths found and fixed. Left: sc-wipe-accept, sc-wipe-owners.
+ sc-wipe-accept	12	open	-	docs/rca/2026-12-23-key-file-on-refusal.md (cl-wipeerr)	crates/quictls/src/qsg/accept.rs `accept` owns the Initial keys across `first_conn`, which can refuse. Both paths wipe them today (`forget_pair`, whose assert says zero), but a new early return there would verify without. The keys come from a public value (RFC 9001 §5.2), so nothing secret is at stake. Left because another branch was changing the file. To close: the part after `first_keys` in a fn that takes `keys` as `&mut` and ensures slot 0 empty or zeroed in every outcome.
+ sc-wipe-take	12	closed	fn:tls::config::build_config	docs/rca/2026-12-23-key-file-on-refusal.md	crates/tls/src/config.rs `build_config` took the chains out of the caller's `&mut Vec` by `split_off(0)`, which left a P-256 scalar in the block it freed. It borrows them now, `ServerConfig::new` takes the `Vec` by value, and the scalar has a buffer of its own (cl-wipeerr2).
+@@ -338,7 +338,7 @@ sc-wipe-owners	12	open	-	docs/rca/2026-12-23-key-file-on-refusal.md (class statu
+ gate-acks-full	11	closed	fn:lemma_joining_number_drops_rejects	review of phase-cl-processed 2026-12-23 (docs/areas/cl-processed.md)	A packet is dropped that no RFC sentence lets a server drop. `is_duplicate_spec` (its third disjunct) refuses every fresh number while the space's record holds MAX_ACK_RANGES (32) ranges and the lowest holds an ack-eliciting packet not yet acknowledged, until an ACK leaves. RFC 9000 §13.2.3 lets a receiver limit the ranges it keeps, not the packets it takes; the peer sees a loss. And `grew_by` says nothing of the duplicate verdicts of a full record, so there a coalesced packet of the same space can be called a duplicate unproved. Close: forget the lowest range and refuse only the numbers below what is kept (§12.3), and state `grew_by` for a full record. Done otherwise (cl-quicens2): the hold stays, as RFC 9000 §13.2.1 has every ack-eliciting packet acknowledged at least once; `grew_by` states the verdicts of a full record, and `passed_over` (master.rs) names the drop by its reason. That the lives meet it is row cl-quicens2. Left (review of cl-quicens2): the hold also refuses a number that would only lengthen a kept run or join two; to take it forgets nothing, so §13.2.1 is no reason to drop it. Close: is_duplicate refuses, of a held record, only a number that would begin a run, and `ack_awaited` (master/progress.rs) excuses no other. Done (cl-quicens3): `is_duplicate_spec` has it (`touches`), and `full_record` asks for `new_run`.
+ gate-walk-ends	11	closed	fn:to_first	review of phase-cl-processed 2026-12-23 (docs/areas/cl-processed.md)	What the walk over a datagram's packets (`rfc_open_datagram`, `packets_from`) leaves out, though the code may be right. (1) It ends at the first packet whose payload is in error, also when the gate drops that packet or its address has no path: the packets after it are dropped and nothing closes, where RFC 9000 §12.2 says each MUST be processed individually. (2) The ID the later packets are held to is that of the first packet that opened, not of the datagram's first header (§12.2, a SHOULD). (3) A packet in error on a path the full table has no room for closes nothing, by `no_room`. Close: the walk goes on past a packet the gate drops, or each is shown to be allowed. Done (cl-recv): over the run it is said what is left out (`qs_drops::whole_by`, `error_dropped`, in `taken::drops_known`): every packet of the datagram that opens is opened, but those behind a packet in error or past the integrity limit; and a packet in error that closed nothing was dropped for one of `dropped_for`'s reasons, so (3) is `no_room`, the full table's (RFC 9000 §9 leaves that to the server; a path that has room now closes: `conn_error_ends`). (1) is mended (cl-recvfix, docs/rca/2026-12-26-walk-before-the-gate.md): the walk goes on behind a packet in error, every packet that opens is handed to the gate, and the one in error is judged after them; what that leaves is row gate-walk-errors. (2) is mended by row gate-first-id: the walk holds each packet to the first header's ID, so also a client's first datagram whose first Initial is in error begins the connection that this error closes, whatever lies behind it to another ID.
+ gate-first-num	12	open	-	docs/areas/cl-recv.md	Of the datagram a connection begins with, the server reads each packet number with no other known (the walk knows what was opened before the datagram: `largest3`), and `master::received_ok` reads those behind the first act against that act's number (`all_opened` and `errors_seen` of `acts.take(1)`; RFC 9000 Appendix A.3: the largest processed so far). They differ only for an Initial whose number is written shorter than §17.1 allows a client that has no acknowledgement yet (Appendix A.2), so no client that follows the RFC loses a packet; the master asks for it all the same, and `first_met::first_corner` leaves it out by name. Of later datagrams the master asks by what was known when they came, as the server reads them. Close: the master takes the number known before the datagram there too, with a critic for the packet that a server then may lose; or the walk reads each packet with the numbers of those in front of it.
+-gate-log-offsets	12	open	-	docs/areas/cl-recv.md	The offset that an `Opened` act has is a place in its datagram where that packet opens (`quictls::qs_taken::got_entry` chooses one), not said to be the one where the walk took it. They can differ only for a datagram that has one packet twice, copied octet for octet: the packet is taken at its first place and may be logged at its second. Then the acts do not say what came before a third packet between the two, and `packets_left::turned_oddly` and `first_met::full_oddly` leave out by name a packet that was turned away for an ID or keys out of use, or a full record, where the master asks for the order. Close: `got_run` takes the offsets of the walk (`qs_met::walked`), `lemma_takes` and `lemma_refuses` prove `got_ok` there in place of a `choose`, the log says that the entries of one datagram rise, and `whys::came_to` that what came later lies behind; both corners then go.
++gate-log-offsets	12	open	-	docs/areas/cl-recv.md	The offset that an `Opened` act has is a place in its datagram where that packet opens (`quictls::qs_taken::got_entry` chooses one), not said to be the one where the walk took it. They can differ only for a datagram that has one packet twice, copied octet for octet: the packet is taken at its first place and may be logged at its second. Then the acts do not say what came before a third packet between the two, and `packets_left::turned_oddly` and `first_met::full_oddly` leave out by name a packet that was turned away for an ID or keys out of use, or a full record, where the master asks for the order. Close: `got_run` takes the offsets of the walk (`qs_met::walked`), `lemma_takes` and `lemma_refuses` prove `got_ok` there in place of a `choose`, the log says that the entries of one datagram rise, and `whys::came_to` that what came later lies behind; both corners then go. Read for cl-recv2, not built, two things more: (1) the offsets the log takes and those a reason is said of (`qs_met::left_out`) are two witnesses of `walk_placed`, so both must be one spec fn's `choose` (or the walk's offsets proved unique); (2) `opened_by` says of each packet that it opens at some offset under keys not newer than the walk left, not at the walk's: `lemma_walked_from` has to give rising offsets with that bound.
+ gate-walk-errors	12	open	-	docs/rca/2026-12-26-walk-before-the-gate.md	Of several packets in error in one datagram the server judges the last alone (`protect::last_error`): RFC 9000 §12.2 has each processed individually, so if the gate drops that last one (a duplicate, say), an earlier one that would have closed the connection is passed over. No packet that opens is lost by it. The history's statement excuses it (`whys::before_error`, `qs_first::first_behind`), and is wider still by one case: a packet in error in front of a 1-RTT packet that opens, since the acts do not say here whether that one broke the rules of key updates (RFC 9001 §6.2, §6.4). Close: the walk hands over every error with its place, `on_datagram` judges each in turn, and both excuses go.
+ gate-first-id	12	closed	fn:to_first	docs/areas/cl-recv.md	Closed: RFC 9000 §12.2: a receiver SHOULD ignore a packet to another Destination Connection ID than the datagram's first packet has. The connection compared with the first packet that opened (`packets[0]` in `quic::Connection::on_datagram_b`, `rfcq::first_dcid`; for one in error in front of all that open, its own). So if the first packet does not open (its keys are not there, say), a packet to another of the connection's IDs was processed, and one behind it to the first packet's ID was dropped. Only a client that breaks §12.2 ("Senders MUST NOT coalesce") sends such a datagram; the pass over the datagram that completed the handshake compares with the first header (`all_to_spec`) and is right. The history's statement excused it (`whys::mixed`), and `packets_left::corner_at` left it to `assembly::packets_opened`. Now the walk over the datagram (`protect::walk_own`, `walk_own::first_id`) hands over no packet and no error to another ID than the first header's, and the excuse is `second_out::to_another`, which no packet that the master asks for (`addressed`) meets; `corner_at` lost its arm. docs/rca/2026-12-27-first-that-opened.md, test `other_dcid_behind_an_unopened_first_ignored`.
+ cl-lift	12	open	-	docs/areas/cl-lift.md	The conjuncts of master::accounts not yet carried to the lives: life_ok (its act_ok holds B1, B2, B4 to B10, C, D and E5), moves and received_ok; docs/areas/cl-lift.md says what each needs. The client's first connection ID (retry_first, ids_apart) is proved (crates/shell/src/firsts.rs). Also of D3 (sent_allowed): a close goes out again only when something came (`heard_since`, which must first allow an ID drawn but never sent; docs/areas/cl-lift.md, D3).
+@@ -481,4 +481,4 @@ rt4-rejected-echo	12	open	-	docs/areas/cl-redteam4.md	RFC 9114 §4.1.1 "Servers
+ rt4-spin-free	12	open	-	docs/areas/cl-redteam4.md	RFC 9000 §17.4 "MUST disable their use of the spin bit for a random selection of at least one in every 16 network paths, or for one in every 16 connection IDs": `packet_allowed` reads no spin bit, so a server that follows the client's on every path is accepted (`critic::asked::lemma_any_spin`). Ours is lawful: its bit is a draw, kept per connection ID (`conn_spin_by`, row dq-spin). Close: the 1-RTT packets sent with one destination connection ID have one spin bit, which `conn_spin_by` gives of a connection and the lives need lifted.
+ rt4-small-path	12	open	-	docs/areas/cl-redteam4.md	RFC 9000 §14.2 "MUST immediately cease sending QUIC packets, except for those in PMTU probes or those containing CONNECTION_CLOSE frames, on the affected path": `too_small` only excuses (`owing`, `may_fly`, `ack_room`, `path_ok`); neither `sent_allowed` nor `frame_ok` names it, so data sent there is accepted (`critic::asked::lemma_small_path_ping`). Ours returns no datagram once the path failed (`paths.mtu_failed` in `quic::conn` transmit). Close: `sent_allowed` asks that where `too_small(.., to)` the datagram is a close or a probe; needs quic's `mtu_failed` flag tied to `too_small` of the life.
+ rt4-turns-free	12	open	-	docs/areas/cl-redteam4.md	No RFC sentence, a cost the statement does not bound: `cost_ok` bounds the steps and bytes of each turn and nothing bounds the number of turns, so a server that turns without sleeping and does nothing is within it (`critic::asked::lemma_idle_turns`). Close: a clause on consecutive turns, such as that a turn which took no datagram and sent none is followed by a sleep (`Clock { slept }`) unless a deadline is due.
+-owes-uncounted	12	open	-	docs/areas/cl-shake.md	A datagram of a turn whose pool is starved is dropped uncounted: units_g::dgram existing goes to unserved when draw fails, before quic's receive, so quic's path counts no byte of it, while master::bytes_from counts every Ev::Recv from the address that names the connection. RFC 9000 section 8.1: servers MUST count all of the payload bytes received in datagrams that are uniquely attributed to a single connection. After such a drop the server's budget is below the statement's, so a duty of asleep_ok that rests on roomy or may_fly before the address is validated (Crypto and Probe before the client's first Handshake packet, an Initial ACK's wake, the Initial probe timeout) is false of that run. Reachable only when more than DRAW_K of the draws collide (progress::unlucky). To close: the server counts the datagram on its path without processing it (a count-only call of quic), or bytes_from leaves out the datagrams of an unlucky turn, with a critic that refuses a server leaving out any other; the first matches the MUST. Found by reading the code, not by a proof or a test.
++owes-uncounted	12	open	-	docs/areas/cl-shake.md	A datagram of a turn whose pool is starved is dropped uncounted: units_g::dgram existing goes to unserved when draw fails, before quic's receive, so quic's path counts no byte of it, while master::bytes_from counts every Ev::Recv from the address that names the connection. RFC 9000 section 8.1: servers MUST count all of the payload bytes received in datagrams that are uniquely attributed to a single connection. After such a drop the server's budget is below the statement's, so a duty of asleep_ok that rests on roomy or may_fly before the address is validated (Crypto and Probe before the client's first Handshake packet, an Initial ACK's wake, the Initial probe timeout) is false of that run. Reachable only when more than DRAW_K of the draws collide (progress::unlucky). To close: the server counts the datagram on its path without processing it (a count-only call of quic), or bytes_from leaves out the datagrams of an unlucky turn, with a critic that refuses a server leaving out any other; the first matches the MUST. What the first takes (read for cl-recv2, not built): the call must also set the loss detection timer when the bytes unblock the server from the limit (RFC 9002 A.6 OnDatagramReceived) and the shell must re-arm the slot's timer; `Unit::Dropped` then changes the slot (theorem.rs, and each proof that reads it as leaving the connections as they were), and quictls needs a step for it that keeps its logs. Found by reading the code, not by a proof or a test.
+diff --git a/docs/master-theorem.md b/docs/master-theorem.md
+index e6b7a5bef..8365c38b1 100644
+--- a/docs/master-theorem.md
++++ b/docs/master-theorem.md
+@@ -125,7 +125,7 @@ not), **missing**.
+ | A1 the requests are those the received bytes encode | `owed_reply`, `read_ok` | `rfc_request_stream`, `rfc_scheme`, `rfc_authority` | proved over the run: `reads_ok` (shell/reads.rs): of each stream of an open connection HTTP/3 has read the first bytes, in order, that the STREAM frames of the packets it processed carry, an end only a FIN's, and never fewer later; `slots_answered` ties what it heard to its request (`h3s_ans.rs`). Of the lives: a `Read` act for every step of HTTP/3's reading, each as `read_ok` allows (`reads_heard`, in `accounts_proved`), and `h3_seen` of the acts is HTTP/3's state (shell/h3_run.rs, `lemma_seen_run`). All that came is read when the server waits (E2). Left: what was read in the very step that closed has no act: docs/areas/cl-fed.md | cl-live, cl-fed | proved (`accounted_by`), but for the closing step |
+ | A2 the response is the one RFC 9110 and the configuration give | `reply_to` | `response_wire` | the statement uses the run's own `reply_to`, so nothing is left but A3 | httpgapsh | proved over the run (`answers_ok`) |
+ | A3 a stream's bytes are a piece of that response, and nothing else is sent | `answered`, `frame_ok` (Stream) | `response_wire`, `ctrl_preamble` | `answers_ok`: `v_emitted` is the whole response. `wire_ok` (shell/said.rs), over the run: each STREAM frame of each datagram sent is a piece of `v_emitted` at its offset, with bytes or a request stream's end, and on no stream but the requests' and 3. `goaways_ok` (shell/goaway.rs), over the run: stream 3 holds SETTINGS alone until the server is asked to stop, and each GOAWAY names a request past those answered and those read before that. `said_all` and `out_formed` (shell/wrote.rs) say the first two of the lives: `l.out` is `v_emitted`, the datagrams are the acts', and stream 3 is SETTINGS, then GOAWAYs. `replies_owed` (shell/owed.rs, in `accounts_proved`): each `Reply` act is of a request with nothing written before, whose `l.out[id]` is the response owed to the bytes the acts read, and each STREAM frame of each act sent is a piece of a response said before it or of stream 3, a FIN at its end and only where something was said. Left: a response written in the very step that closed has no `Reply` act | cl-live, cl-fed | proved (`accounted_by`), but for the closing step |
+-| B1 received packets are the client's, once each | `opened_ok` | `rfc_unprotect` | quictls, in the glue's invariant (`link_ok`): each connection keeps a log of the packets taken and of TLS's calls, and `acts_ok` (quictls/api_spec/qs_acts.rs) says of each packet taken what `opened_ok` asks: it is what `unprotected_at` gives at its offset of a datagram, under this connection's key of its kind and generation, before those keys were discarded, once, and a 1-RTT one only after the handshake. Over the run the log only grows (`keys_ok`, shell/phases.rs). Proved over the run, of each life (`acts_heard`, shell/heard.rs, in `accounted`): an Opened act for every packet taken and a Refused one for every packet that closed the connection, at the index of its datagram in the history, each as `opened_ok` or `refused_ok` asks of the history's bytes, less `taken_rest`, and in the turn that received it or `held_back` (`all_came`, shell/came.rs), by the clock reads of the history in their order; and that none the connection logged is left out (`conns_told`, shell/outs.rs), but a key update that came too early. Left: that the life has no packet its connection did not log (such an act must still be a packet of the client's that opens); `taken_rest` (that the packet went to an ID of this connection, an Initial's datagram size and Source Connection ID, and the order of the generations, RFC 9001 §6.4) and `ending`; that a packet that opens is taken, or dropped for a reason, of the acts (E4). Of the packets of a datagram that open, up to one that ends the connection, it takes exactly those its gate passes (`conn_took_logged`, quic rfc_conn.rs), and the first act of a life is the packet its connection was accepted for, an Initial that names `l.odcid` (`begins`, shell/came.rs): docs/areas/cl-processed.md, cl-received.md | halfrtt | partial |
++| B1 received packets are the client's, once each | `opened_ok` | `rfc_unprotect` | quictls, in the glue's invariant (`link_ok`): each connection keeps a log of the packets taken and of TLS's calls, and `acts_ok` (quictls/api_spec/qs_acts.rs) says of each packet taken what `opened_ok` asks: it is what `unprotected_at` gives at its offset of a datagram, under this connection's key of its kind and generation, before those keys were discarded, once, and a 1-RTT one only after the handshake. Over the run the log only grows (`keys_ok`, shell/phases.rs). Proved over the run, of each life (`acts_heard`, shell/heard.rs, in `accounted`): an Opened act for every packet taken and a Refused one for every packet that closed the connection, at the index of its datagram in the history, each as `opened_ok` or `refused_ok` asks of the history's bytes, less `taken_rest`, and in the turn that received it or `held_back` (`all_came`, shell/came.rs), by the clock reads of the history in their order; and that none the connection logged is left out (`conns_told`, shell/outs.rs), but a key update that came too early. Left: that the life has no packet its connection did not log (such an act must still be a packet of the client's that opens); `taken_rest` (that the packet went to an ID of this connection, an Initial's datagram size and Source Connection ID, and the order of the generations, RFC 9001 §6.4) and `ending` (before a `Refused` act, part of it is proved: `refused_live`, shell/refused_live.rs); that a packet that opens is taken, or dropped for a reason, of the acts (E4). Of the packets of a datagram that open, up to one that ends the connection, it takes exactly those its gate passes (`conn_took_logged`, quic rfc_conn.rs), and the first act of a life is the packet its connection was accepted for, an Initial that names `l.odcid` (`begins`, shell/came.rs): docs/areas/cl-processed.md, cl-received.md | halfrtt | partial |
+ | B2 sent packets are well-formed and protected with the handshake's keys | `sent_allowed`, `wire`, `packet_allowed` | `protect_ok`, `rfc_protect_g` | quictls: `qs_tx_kp`: a datagram is `rfc_protect_datagram_kp` of the connection's last out-log entry, under the keys held; `lemma_wf` ensures that the Handshake and first 1-RTT keys held are those of the secrets of TLS's record (`v_keys_tls`) and those after an update are derived from them (`v_keys_ordered`). Left: that the Initial keys are `rfc_initial_keys` of the first ID is proved (`link_ok`) but not ensured. Over the lives (cl-tlsens2): every act names the generation of each packet, and every datagram is `wire` of its act, `keys_of` giving each key (`dgrams_sealed`, in `accounts_proved`; cl-owes2 for the closes that left a packet out). `!discarded` is B5's | halfrtt, cl-lift, cl-tlsens2 | partial |
+ | B3 no packet number twice | `packet_allowed`, `numbers_rise` | | quic: `pn_inv` after each transmit; shell: numbers.rs, of every life (`numbers_rise`, in `accounts_proved`), over or not. It is what `packet_allowed` asks of each packet's number (`critic/numbers.rs`) | cl-lift | proved (`accounted_by`) |
+ | B4 key generations | `gen_ok`, `gens_led`, `taken_ok` | `rfc_next_secret`, `kp_bit` | quictls, ensured by `lemma_wf` (`v_keys_ordered`): the keys of update `n` are those of the `n`th secret after TLS's (`pair_gen`), a higher packet number never goes with older keys, sent or received, and the packets sealed are the out-log's. Over the run the generation never falls and the 1-RTT keys are installed once (`keys_ok`). Over the lives (`gens_led`, in `dgrams_sealed`, shell/gens.rs): the generation of each 1-RTT packet sent is the last one used, sent or opened, or the next; and the next only when the client began it, in a packet of a datagram received, or when the handshake is complete and a packet sent in the last one is acknowledged, by an ACK frame of a packet received (`gen_acked`). Every datagram holds a packet, and a 1-RTT packet only as its last (`shape_ok`). It is asked of closes too. That is all of `gen_ok`. So of the lives with loss recovery's acts too (`lemma_blind_proved`) | halfrtt, cl-tlsens3, cl-ensures4, cl-stmt | proved |
+diff --git a/tools/textgate-pins.txt b/tools/textgate-pins.txt
+index 53a170801..93236359f 100644
+--- a/tools/textgate-pins.txt
++++ b/tools/textgate-pins.txt
+@@ -1337,6 +1337,7 @@ mod crates/shell/src/critic/mod.rs pub exact ;
+ mod crates/shell/src/critic/mod.rs pub first ;
+ mod crates/shell/src/critic/mod.rs pub fits ;
+ mod crates/shell/src/critic/mod.rs pub timely ;
++mod crates/shell/src/critic/mod.rs pub refused ;
+ mod crates/shell/src/critic/mod.rs pub fixed ;
+ mod crates/shell/src/critic/mod.rs pub frames ;
+ mod crates/shell/src/critic/mod.rs pub get ;
+@@ -1643,6 +1644,7 @@ mod crates/shell/src/lib.rs pub heeds ;
+ mod crates/shell/src/lib.rs pub blind_reads ;
+ mod crates/shell/src/lib.rs pub first_read ;
+ mod crates/shell/src/lib.rs pub timely ;
++mod crates/shell/src/lib.rs pub refused_live ;
+ mod crates/shell/src/lib.rs pub refused_when ;
+ mod crates/shell/src/lib.rs pub blind_timely ;
+ mod crates/shell/src/lib.rs pub close_said ;

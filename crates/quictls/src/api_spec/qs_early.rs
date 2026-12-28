@@ -1,4 +1,4 @@
-//! A packet is taken while its space is in use, whatever came before it in its own datagram (`lemma_got_live`; RFC 9001 §4.9.1, §4.9.2):
+//! A packet is taken while its space is in use, whatever came before it in its own datagram (`lemma_got_live`), and so is one refused (`lemma_bad_live`; RFC 9001 §4.9.1, §4.9.2):
 //! `may_take` says it of the log when the datagram was taken up.
 #![allow(unused_imports)]
 use vstd::prelude::*;
@@ -122,6 +122,34 @@ pub proof fn lemma_got_live(cfg: Seq<tls::config::SpecCertChain>, tp: Seq<u8>, l
             lemma_fold_idle(cfg, tp, a, seen as int);
         },
         PacketKind::OneRtt => {},
+    }
+}
+
+/// So is that of a packet refused.
+#[verifier::spinoff_prover]
+pub proof fn lemma_bad_live(cfg: Seq<tls::config::SpecCertChain>, tp: Seq<u8>, log: Seq<TlsCall>, m: int)
+    requires
+        acts_ok(cfg, tp, log),
+        refused_early(log),
+        0 <= m < log.len(),
+        log[m] is Bad,
+    ensures
+        !gone(cfg, tp, log.take(m), log[m]->Bad_p.kind),
+{
+    hide(spec_on_crypto);
+    let a = log.take(m);
+    let (d, off, gen, seen, code, p) = (log[m]->Bad_d, log[m]->Bad_off, log[m]->Bad_gen, log[m]->Bad_seen, log[m]->Bad_code, log[m]->Bad_p);
+    assert(may_follow(cfg, tp, a, log[m])) by {
+        reveal(acts_ok);
+    }
+    reveal(bad_ok);
+    let key = choose|key: SpecKeyPair| #[trigger] may_take(cfg, tp, a, d, off, gen, seen, p, key) && is_bad(removed(a, d, off, seen, p.kind, key), gen, code, p);
+    reveal(may_take);
+    if p.kind is Handshake {
+        assert forall|i: int| seen <= i < a.len() implies (#[trigger] a[i]) is Got by {
+            assert(got_from(a[i], d));
+        }
+        lemma_fold_idle(cfg, tp, a, seen as int);
     }
 }
 

@@ -244,7 +244,7 @@ pub proof fn lemma_refeed_pipe(
         lemma_tp_kept_of(n, c);
         lemma_open_datagram_kp_kinds(d, ks, kp, f, largest3(c), nn, now, c.v_pto_spec());
         lemma_quiet_moved(n, c, rx.packets, ks);
-        lemma_events_on_datagram(c, n, path, 0, rx.packets, rx.error, now, rand);
+        lemma_events_on_datagram(c, n, path, quic::api_spec::pipe_step::again_len(c, path, d), rx.packets, rx.error, now, rand);
         lemma_kept_g_mono(n, c, quic::crypto_count::plains_crypto(rx.packets), dgram_g(d));
     }
 }

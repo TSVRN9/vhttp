@@ -79,14 +79,15 @@ pub open spec fn tied(xs: Seq<(PacketKind, SpecRecord)>, fs: Seq<Flown>, addrs: 
     &&& forall|i: int| 0 <= i < xs.len() ==> recorded(#[trigger] xs[i], fs[i], addrs)
 }
 
-/// Every datagram of the acts `a` from the `n`th on carries CONNECTION_CLOSE frames alone.
+/// Every datagram of the acts `a` from the `n`th on carries CONNECTION_CLOSE frames alone, unpadded.
 #[verifier::opaque]
 pub open spec fn closes_from(a: Seq<Act>, n: int) -> bool {
     forall|i: int| n <= i < a.len() ==> (#[trigger] a[i] matches Act::Sent { ps, .. } ==> all_close(ps))
 }
 
 pub open spec fn all_close(ps: Seq<SpecOutPacket>) -> bool {
-    forall|i: int, j: int| 0 <= i < ps.len() && 0 <= j < ps[i].frames.len() ==> #[trigger] ps[i].frames[j] is ConnectionClose
+    &&& forall|i: int, j: int| 0 <= i < ps.len() && 0 <= j < ps[i].frames.len() ==> #[trigger] ps[i].frames[j] is ConnectionClose
+    &&& forall|i: int| 0 <= i < ps.len() ==> (#[trigger] ps[i]).padding == 0
 }
 
 /// `r` is a history that RFC 9002 allows, of the packets in flight the acts `a` sent up to the `n`th; `addrs` are the
@@ -634,7 +635,7 @@ pub proof fn lemma_ld_on(old: SpecServer, u: Unit, new: SpecServer, c: ConnId, a
     }
 }
 
-proof fn lemma_chain_grew(old: SpecServer, c: ConnId, now: u64, new: SpecServer, chain: Seq<SpecQuicServer>, paths: Seq<PathId>, i: int)
+pub proof fn lemma_chain_grew(old: SpecServer, c: ConnId, now: u64, new: SpecServer, chain: Seq<SpecQuicServer>, paths: Seq<PathId>, i: int)
     requires
         sends_chain(old, c, now, new, chain, paths),
         old.slots[c].q.h3s.conn.v_phase_spec() is Open ==> rec_at(old.slots[c].q.h3s.conn, now),

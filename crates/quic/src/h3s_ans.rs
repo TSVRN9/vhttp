@@ -742,12 +742,24 @@ proof fn lemma_ans_data_one(
     lemma_data_kept(h0, h1, id, data, fin, o1);
     if w.len() > 0 {
         lemma_unwritten(h0, o, id);
+        if h0.v_req_known(id) {
+            assert(h3::api_spec::h3_glue::h3_head_one(h0, id));
+        }
     }
     if fin {
         lemma_batch_terminal(es, rest, id);
     }
     lemma_first_of(rest, id);
     lemma_ans_data_fed(c, h0, h1, es, rest, em, hd, id, data, fin, w);
+}
+
+/// No bytes ask for no answer.
+proof fn lemma_nothing_asked()
+    ensures
+        rfc_own_status(Seq::<u8>::empty()) is None,
+{
+    reveal(rfc_own_status);
+    assert(h3::frame::rfc_frame_header(Seq::<u8>::empty()) is None);
 }
 
 /// `lemma_ans_data_one` from what the call did to the stream (`data_kept`).
@@ -772,7 +784,7 @@ proof fn lemma_ans_data_fed(
         c.streams.events.len() == 0,
         !h0.v_closed(),
         data_kept(h0, h1, id, data, w),
-        w.len() > 0 && h0.v_req_known(id) ==> !h0.v_req_state(id)->0.resp_open,
+        w.len() > 0 && h0.v_req_known(id) ==> !h0.v_req_state(id)->0.resp_open && h0.v_req_receiving(id) && rfc_own_status(h0.v_req_hist(id).0) is None,
         fin ==> es->0.rx_ended(id) && rx_of(rest.skip(1), id).len() == 0,
         !h1.v_req_known(id) && !h1.v_closed() ==> fin,
         ans_one(c, h0, es, rest, em, hd, id),
@@ -795,6 +807,7 @@ proof fn lemma_ans_data_fed(
     if w.len() > 0 {
         assert(em =~= Seq::<u8>::empty());
         assert(em + w =~= w);
+        lemma_nothing_asked();
     } else {
         assert(em + w =~= em);
     }
@@ -1250,6 +1263,9 @@ pub proof fn lemma_talked_trans(
         let d = hd2(x).skip(hd1(x).len() as int);
         assert(hd1(x) + d =~= hd2(x));
         lemma_own_status_stays(hd1(x), d);
+        let e = hd1(x).skip(hd0(x).len() as int);
+        assert(hd0(x) + e =~= hd1(x));
+        lemma_own_status_stays(hd0(x), e);
         assert(hd0(x).is_prefix_of(hd2(x))) by {
             assert(hd2(x).take(hd0(x).len() as int) =~= hd0(x)) by {
                 assert(hd1(x).take(hd0(x).len() as int) =~= hd0(x));

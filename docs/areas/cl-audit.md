@@ -26,7 +26,7 @@ Four of five: yes. `acts_allowed`, `packets_opened`, `errors_answered` and `rese
 `lives_asleep` reads the server's views: open (row audit-schedule-met). It is known to be false of some lawful runs (docs/master-theorem.md, "What is left").
 
 MM-195 and our server: quic's gate reads the connection as the packets before left it (`Connection::packet_in`: the first Handshake packet taken ends `live(Initial)`; `close_on_error` comes after them), so the late Initial is
-dropped. Of `Opened` acts `live_rx::opened_live` has it over the lives; of `Refused` ones it is not lifted (row audit-late-initial); the duty to open what came does not ask for it (`misplaced`).
+dropped. Of `Opened` acts `live_rx::opened_live` has it over the lives; of `Refused` ones `refused_when::refused_up` does; the duty to open what came does not ask for it (`misplaced`).
 
 ## Open: a server that forgeries never stop
 

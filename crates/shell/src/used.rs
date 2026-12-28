@@ -20,15 +20,13 @@ use crate::requests::at_rest;
 use crate::theorem::*;
 use crate::units::work_due;
 use crate::why_run::*;
-#[cfg(verus_keep_ghost)]
-use quic::streams::rst_in;
 use quic::api::conn::conn_inv;
 use quic::h3s_rxall::h3s_read;
 use quic::payload::PacketKind;
 use quic::reassembly::{lemma_contiguous_exists, rfc_contiguous, rfc_prefix, rfc_received};
 use quic::route::ConnId;
 use quic::recv_stream::rfc_recv;
-use quic::streams::{chunks_in, cut_off, fin_in, had_all, is_rst};
+use quic::streams::{chunks_in, cut_off, fin_in, had_all, is_rst, rst_in};
 use quictls::api_spec::qs_tls::read_of;
 use quictls::api_spec::qs_acts::*;
 use quictls::api_spec::qs_ate::ate;
@@ -129,7 +127,7 @@ pub proof fn lemma_no_read_due(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>
     requires
         all_taken(h, a),
     ensures
-        !owes(h, cfg, l, a, until, Duty::Read(id, n)),
+        !(owes(h, cfg, l, a, until, Duty::Read(id, n)) && !h3_read(a, id).1),
 {
     reveal(all_taken);
 }
@@ -153,26 +151,13 @@ pub proof fn lemma_taken_unused(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act
     assert forall|lv: Level, n: nat| !#[trigger] owes(h, cfg, l, a, until, Duty::Tls(lv, n)) by {
         lemma_no_tls_due(h, cfg, l, a, until, lv, n);
     }
-    assert forall|id: u64, n: nat| !#[trigger] owes(h, cfg, l, a, until, Duty::Read(id, n)) by {
+    assert forall|id: u64, n: nat| !(#[trigger] owes(h, cfg, l, a, until, Duty::Read(id, n)) && !h3_read(a, id).1) by {
         lemma_no_read_due(h, cfg, l, a, until, id, n);
     }
     assert forall|id: u64| !#[trigger] owes(h, cfg, l, a, until, Duty::Fin(id)) by {
         lemma_no_fin_due(h, cfg, l, a, until, id);
     }
     reveal(none_unused);
-}
-
-/// The client reset stream `id` by the acts exactly if the log says so.
-pub proof fn lemma_bare_reset(g: Seq<Fr>, id: u64)
-    ensures
-        reset_by(g, id) == rst_in(bare(g), id),
-{
-    let b = bare(g);
-    assert forall|i: int| 0 <= i < g.len() implies (#[trigger] g[i]).f == b[i] by {}
-    if rst_in(b, id) {
-        let i = choose|i: int| 0 <= i < b.len() && (#[trigger] b[i] matches quic::frame::SpecFrame::ResetStream { stream_id, .. } && stream_id == id);
-        assert(g[i].f == b[i]);
-    }
 }
 
 /// The bytes there in order are as many as the contiguous ones.
@@ -210,6 +195,19 @@ proof fn lemma_no_tls(h: Seq<Ev>, cfg: SpecConfig, l: Life, q: SpecQuicServer, l
         tls_fed(l.acts, lv) >= in_order_of(crypto_chunks(frames_in(h, l.acts), kind_at(lv))).len(),
 {
     lemma_tls_told(h, cfg, l, q, lv);
+}
+
+/// The client reset stream `id` by the acts exactly if the log says so.
+pub proof fn lemma_bare_reset(g: Seq<Fr>, id: u64)
+    ensures
+        reset_by(g, id) == rst_in(bare(g), id),
+{
+    let b = bare(g);
+    assert forall|i: int| 0 <= i < g.len() implies (#[trigger] g[i]).f == b[i] by {}
+    if rst_in(b, id) {
+        let i = choose|i: int| 0 <= i < b.len() && (#[trigger] b[i] matches quic::frame::SpecFrame::ResetStream { stream_id, .. } && stream_id == id);
+        assert(g[i].f == b[i]);
+    }
 }
 
 /// A reset that cut the stream off in the connection lets its bytes go unread by the acts.

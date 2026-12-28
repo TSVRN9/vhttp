@@ -107,6 +107,9 @@ pub mod h3s_send;
 pub mod h3s_shed;
 pub mod h3s_tx;
 pub mod h3s_why;
+/// Proof only.
+#[cfg(verus_keep_ghost)]
+pub mod h3s_whyread;
 pub mod h3s_whyrun;
 pub mod handshake;
 pub mod header;
@@ -133,7 +136,11 @@ pub mod recv_stream;
 pub mod rfc_cids;
 pub mod rfc_close;
 pub mod rfc_conn;
+pub mod rfc_dcids;
 pub mod rfc_resets;
+/// Proof only.
+#[cfg(verus_keep_ghost)]
+pub mod rfc_stops;
 pub mod rfc_tokens;
 pub mod rfc_crypto;
 pub mod ring;

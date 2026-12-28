@@ -84,6 +84,36 @@ pub proof fn lemma_tr_edit(a: Paths, b: Paths, id: PathId)
     }
 }
 
+/// The peer used our ID `x` on `path`, and nothing else happened to any path.
+#[verifier::opaque]
+pub open spec fn used_on(a: Paths, b: Paths, path: PathId, x: Seq<u8>) -> bool {
+    &&& forall|q: PathId| #[trigger] b.ever(q) == a.ever(q)
+    &&& forall|q: PathId| #[trigger] tr(b, q) == if q == path { tr(a, q).push(AmpEv::Used(x)) } else { tr(a, q) }
+}
+
+/// The edit of `path` that records the ID, then one that leaves every history alone.
+pub proof fn lemma_used_then(a: Paths, b: Paths, c: Paths, path: PathId, x: Seq<u8>)
+    requires
+        a.has(path),
+        kept(a, b, path),
+        b.amp_trace(path) == a.amp_trace(path).push(AmpEv::Used(x)),
+        tr_same(b, c),
+    ensures
+        used_on(a, c, path, x),
+{
+    reveal(tr_same);
+    reveal(used_on);
+    assert forall|q: PathId| #[trigger] c.ever(q) == a.ever(q) by {
+        assert(b.ever(q) == a.ever(q));
+    }
+    assert forall|q: PathId| #[trigger] tr(c, q) == if q == path { tr(a, q).push(AmpEv::Used(x)) } else { tr(a, q) } by {
+        assert(tr(c, q) == tr(b, q));
+        if q != path {
+            assert(b.path(q) == a.path(q));
+        }
+    }
+}
+
 /// Only what is not a path's moved (the active path).
 pub proof fn lemma_tr_table(a: Paths, b: Paths)
     requires
@@ -236,6 +266,7 @@ pub open spec fn path_ev_ok(e: AmpEv, q: PathId, evs: Seq<RxRecEv>, hs: PathId, 
         //# it can consider the peer address to have been validated.
         AmpEv::Validated => q == hs && exists|i: nat| #[trigger] evs.contains(RxRecEv::Burst(i)) && i < cx.packets.len()
             && cx.packets[i as int].kind is Handshake,
+        AmpEv::Used(x) => q == cx.path && exists|i: int| 0 <= i < cx.packets.len() && (#[trigger] cx.packets[i]).dcid == x,
         AmpEv::Started { data, now } => now == cx.now && drawn(cx.rand, data),
         AmpEv::Sent(_) | AmpEv::Echoed(_) | AmpEv::Asked { .. } | AmpEv::Expired { .. } => false,
     }
@@ -243,14 +274,14 @@ pub open spec fn path_ev_ok(e: AmpEv, q: PathId, evs: Seq<RxRecEv>, hs: PathId, 
 
 /// The paths' step over the datagram `cx`, `evs` its packets' work. Each event has its cause there; the challenges that
 /// arrived are those of the PATH_CHALLENGE frames processed, each once, in order; and the datagram's bytes count once,
-/// for its own path (`first`: its count is part of the step; else only a path new to the connection counts it).
+/// for its own path (`first`: its count is part of the step; else only a path new to the connection counts it), and not on one retired.
 #[verifier::opaque]
 pub open spec fn paths_heard(a: Paths, b: Paths, evs: Seq<RxRecEv>, hs: PathId, cx: RxCx, first: bool) -> bool {
     &&& forall|q: PathId| #[trigger] a.ever(q) ==> b.ever(q)
     &&& forall|q: PathId| tr_grew(tr(a, q), #[trigger] tr(b, q))
     &&& forall|q: PathId, n: int| tr(a, q).len() <= n < tr(b, q).len() ==> path_ev_ok(#[trigger] tr(b, q)[n], q, evs, hs, cx)
     &&& chals(tr(b, cx.path)) == chals(tr(a, cx.path)) + ev_chals(evs, cx.packets)
-    &&& forall|q: PathId| recv_sum(#[trigger] tr(b, q)) <= recv_sum(tr(a, q)) + if q == cx.path && (first || !a.ever(q)) {
+    &&& forall|q: PathId| recv_sum(#[trigger] tr(b, q)) <= recv_sum(tr(a, q)) + if q == cx.path && (first && a.has(q) || !a.ever(q)) {
         cx.len
     } else {
         0
@@ -332,6 +363,25 @@ pub proof fn lemma_heard_same(a: Paths, b: Paths, evs: Seq<RxRecEv>, hs: PathId,
     assert(chals(tr(a, cx.path)) + Seq::<Seq<u8>>::empty() =~= chals(tr(a, cx.path)));
 }
 
+/// Packet `i` came under the ID it names.
+pub proof fn lemma_heard_used(a: Paths, b: Paths, hs: PathId, cx: RxCx, i: int)
+    requires
+        0 <= i < cx.packets.len(),
+        used_on(a, b, cx.path, cx.packets[i].dcid),
+    ensures
+        paths_heard(a, b, Seq::empty(), hs, cx, false),
+{
+    reveal(used_on);
+    reveal(paths_heard);
+    lemma_ev_chals_none(Seq::empty(), cx.packets);
+    let e = AmpEv::Used(cx.packets[i].dcid);
+    assert(path_ev_ok(e, cx.path, Seq::empty(), hs, cx));
+    let (t, u) = (tr(a, cx.path), tr(b, cx.path));
+    assert(u.drop_last() =~= t);
+    assert(chals(t) + Seq::<Seq<u8>>::empty() =~= chals(t));
+    assert forall|q: PathId| recv_sum(#[trigger] tr(b, q)) == recv_sum(tr(a, q)) by {}
+}
+
 /// A step for a packet (`paths_step`) is the datagram's; for a PATH_RESPONSE, if it is one of its frames.
 pub proof fn lemma_heard_step(a: Paths, b: Paths, evs: Seq<RxRecEv>, hs: PathId, cx: RxCx, w: PathWhy, i: nat, j: nat)
     requires
@@ -362,7 +412,7 @@ pub proof fn lemma_heard_one(a: Paths, b: Paths, id: PathId, e: AmpEv, evs: Seq<
         forall|q: PathId| q != id ==> #[trigger] b.ever(q) == a.ever(q),
         forall|q: PathId| q != id && b.ever(q) ==> #[trigger] b.path(q) == a.path(q),
         path_ev_ok(e, id, evs, hs, cx),
-        e is Recv ==> first || !a.ever(id),
+        e is Recv ==> first && a.has(id) || !a.ever(id),
         ev_chals(evs, cx.packets) == if e is Challenged {
             seq![e->Challenged_0@]
         } else {
@@ -424,12 +474,12 @@ pub proof fn lemma_heard_cat(a: Paths, b: Paths, c: Paths, e1: Seq<RxRecEv>, e2:
     }
     let (x, y, z) = (chals(tr(a, cx.path)), ev_chals(e1, cx.packets), ev_chals(e2, cx.packets));
     assert(x + y + z =~= x + (y + z));
-    assert forall|q: PathId| recv_sum(#[trigger] tr(c, q)) <= recv_sum(tr(a, q)) + if q == cx.path && (first || !a.ever(q)) {
+    assert forall|q: PathId| recv_sum(#[trigger] tr(c, q)) <= recv_sum(tr(a, q)) + if q == cx.path && (first && a.has(q) || !a.ever(q)) {
         cx.len
     } else {
         0
     } by {
-        assert(recv_sum(tr(b, q)) <= recv_sum(tr(a, q)) + if q == cx.path && (first || !a.ever(q)) { cx.len } else { 0 });
+        assert(recv_sum(tr(b, q)) <= recv_sum(tr(a, q)) + if q == cx.path && (first && a.has(q) || !a.ever(q)) { cx.len } else { 0 });
         if q == cx.path && !b.ever(q) {
             assert(!a.ever(q));
         }

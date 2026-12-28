@@ -218,6 +218,7 @@ proof fn lemma_run_composes(v0: SpecQuicServer, m0: SpecQuicServer, now: u64, ne
         quic::api_spec::p9c::closes_ok(new.v_conn_spec()),
         quic::conn::conn_ld_ok(v0.v_conn_spec()) && quic::conn::conn_ld_ok(new.v_conn_spec()),
         crate::api_spec::qs_link::rx_pkts(new.v_conn_spec()) == crate::api_spec::qs_acts::got_pkts(new.log),
+        quic::api::conn::conn_inv(new.h3s.conn),
     ensures
         transmit_step(v0, now, new, r, out),
 {
@@ -232,6 +233,9 @@ proof fn lemma_run_composes(v0: SpecQuicServer, m0: SpecQuicServer, now: u64, ne
         reveal(crate::api_spec::qs_link::taken_same);
     }
     crate::updates::lemma_tx_turned(v0, now, m0, m, new, r, out);
+    assert(crate::api_spec::qs_step::both_kept(v0.v_conn_spec(), new.v_conn_spec())) by {
+        reveal(crate::api_spec::qs_step::both_kept);
+    }
     lemma_transmit_composes(v0, now, m, new, r, out);
 }
 

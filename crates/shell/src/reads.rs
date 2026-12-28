@@ -319,7 +319,7 @@ proof fn lemma_quiet_twice(a: SpecQuicServer, b: SpecQuicServer, c: SpecQuicServ
     assert(Seq::<SpecFrame>::empty() + Seq::<SpecFrame>::empty() =~= Seq::<SpecFrame>::empty());
 }
 
-proof fn lemma_chain_took(
+pub proof fn lemma_chain_took(
     h: Seq<Ev>,
     n0: int,
     s0: SpecSlot,

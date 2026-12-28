@@ -537,19 +537,30 @@ pub proof fn theorem_probes_rfc9002_6_2_4(r: LdRun, m: int, k: PacketKind)
         probes_sent(r, m, k) + r.at(m).v.probes_owed[sp(k)] <= ptos(r, m),
     decreases m,
 {
-    reveal(ld_ok);
-    reveal(ld_fit);
+    hide(ld_step);
     if m > 0 {
         let i = m - 1;
         theorem_probes_rfc9002_6_2_4(r, i, k);
         lemma_at(r, i);
-        assert(ld_fit(r.steps[i].to));
-        assert(r.at(i).v.probes_owed.len() == 3) by {
-            if i > 0 {
-                assert(ld_fit(r.steps[i - 1].to));
-            }
-        }
+        lemma_owed_len(r, i);
         lemma_probes_step(r.at(i), r.steps[i].act, r.at(m), k);
+    }
+}
+
+/// Probes are owed of the three spaces.
+#[verifier::spinoff_prover]
+proof fn lemma_owed_len(r: LdRun, i: int)
+    requires
+        ld_ok(r),
+        0 <= i < r.steps.len(),
+    ensures
+        r.at(i).v.probes_owed.len() == 3,
+{
+    hide(ld_step);
+    reveal(ld_ok);
+    reveal(ld_fit);
+    if i > 0 {
+        assert(ld_fit(r.steps[i - 1].to));
     }
 }
 

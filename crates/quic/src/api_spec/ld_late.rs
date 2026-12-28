@@ -1,5 +1,5 @@
 //! When a loss is declared that no ACK frame brought: at the time of the timeout that found it (`lost_by`; RFC 9002 §6.1.2, A.9), or to make
-//! room for a probe, which only a PTO owes (`lemma_owed`; §6.2.4). And a packet in flight is known by its number (`lemma_sent_apart`).
+//! room for a probe, which only a PTO owes (§6.2.4). And a packet in flight is known by its number (`lemma_sent_apart`).
 #![allow(unused_imports)]
 use vstd::prelude::*;
 

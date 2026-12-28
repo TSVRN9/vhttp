@@ -244,7 +244,7 @@ impl RecvPns {
             Some(u) => self.unreported@.contains(u) && forall|p: u64| #[trigger] self.unreported@.contains(p) ==> u <= p,
             None => self.unreported@ == Set::<u64>::empty(),
         }
-        &&& self.unacked_low is Some ==> self.eliciting_since_ack > 0
+        &&& self.unacked_low is Some <==> self.eliciting_since_ack > 0
     }
 
     /// An ACK owed has something to report.
@@ -277,6 +277,25 @@ impl RecvPns {
         ensures
             !self.ack_only_allowed_spec() ==> self.first_unacked() is None && self.eliciting_since_ack() == 0,
     {
+    }
+
+    /// A lone ACK is allowed while an ACK is owed.
+    pub proof fn lemma_lone_owes(&self)
+        ensures
+            self.ack_only_allowed_spec() == (self.eliciting_since_ack() > 0),
+    {
+    }
+
+    /// An ACK is owed for some packet.
+    pub proof fn lemma_owed_some(&self)
+        requires
+            self.wf(),
+        ensures
+            self.eliciting_since_ack() > 0 ==> exists|n: u64| #[trigger] self.unreported().contains(n),
+    {
+        if self.eliciting_since_ack() > 0 {
+            assert(self.unreported().contains(self.unacked_low->0));
+        }
     }
 
     /// The smallest ack-eliciting packet number received since the last ACK was sent.

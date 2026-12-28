@@ -15,7 +15,7 @@ use h3::uni::kind_of_bytes;
 #[cfg(verus_keep_ghost)]
 use quic::ack::ack_contains;
 #[cfg(verus_keep_ghost)]
-use quic::api::recovery::{loss_delay_spec, rtt_base};
+use quic::api::recovery::{loss_delay_spec, rtt_base, rtt_init};
 #[allow(unused_imports)]
 use quic::api::recovery::{BURST, N_DATA};
 #[cfg(verus_keep_ghost)]
@@ -500,14 +500,40 @@ pub open spec fn challenge_out(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>
     ) && exists|j: int| 0 <= j < a[n]->Sent_ps.len() && !missing(h, a, (#[trigger] a[n]->Sent_ps[j]).kind, a[n]->Sent_ps[j].pn)
 }
 
+//= https://www.rfc-editor.org/rfc/rfc9000#section-8.2.4
+//# Path validation only fails when the endpoint attempting to validate
+//# the path abandons its attempt to validate the path.
+//
+//= https://www.rfc-editor.org/rfc/rfc9000#section-8.2.4
+//# A value of three times the larger of the current PTO or the PTO for
+//# the new path (using kInitialRtt, as defined in [QUIC-RECOVERY]) is
+//# RECOMMENDED.
+/// A validation of `x` is underway: a challenge that went there has no answer, and it went less than three PTOs ago, the longest of the
+/// paths heard from or that of a new one. One whose packet was lost is underway still.
+pub open spec fn underway(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, x: Addr) -> bool {
+    exists|n: int| 0 <= n < a.len() && #[trigger] challenged(h, a, n, x, false) && {
+        let p = 3 * rtt_base(rtt_init(), their_mad(tls(h, cfg, l, a).1), PacketKind::OneRtt);
+        let q = longest_ptos(h, cfg, l, a, a.len());
+        time_of(h, a) < ev_now(h[a[n]->Sent_at]) + if p < q { q } else { p as int }
+    }
+}
+
 //= https://www.rfc-editor.org/rfc/rfc9000#section-9.3.3
 //# In response to an apparent migration, endpoints MUST validate the
 //# previously active path using a PATH_CHALLENGE frame.
-/// The client seems to have left `x`, by act `m`, and `x` was sent no challenge since, nor waits for the answer to an earlier one.
-/// (One is asked for, not a second when it is lost: §9.3.3 has the validation time out then.)
+//
+//= https://www.rfc-editor.org/rfc/rfc9000#section-9.3
+//# If the recipient permits the migration, it MUST send subsequent
+//# packets to the new peer address and MUST initiate path validation
+//# (Section 8.2) to verify the peer's ownership of the address if
+//# validation is not already underway.
+/// The client seems to have left `x`, by act `m`, when no validation of `x` was underway, and `x` was sent no challenge since, nor waits
+/// for the answer to an earlier one. (One is asked for, not a second when it is lost or its time ends after the leave: §9.3.3 has the
+/// validation time out then.)
 pub open spec fn owes_left(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, x: Addr) -> bool {
     &&& x != current_path(h, cfg, l, a) && !challenge_out(h, cfg, l, a, x)
-    &&& exists|m: int| #[trigger] left_by(h, cfg, l, a, m, x) && forall|n: int, b: bool| m < n < a.len() ==> !#[trigger] challenged(h, a, n, x, b)
+    &&& exists|m: int| #[trigger] left_by(h, cfg, l, a, m, x) && !underway(h, cfg, l, a.take(m + 1), x) && forall|n: int, b: bool|
+        m < n < a.len() ==> !#[trigger] challenged(h, a, n, x, b)
 }
 
 /// The packet act `m` opened came from elsewhere than `x`, the path until then, and moved the connection there; it did not stay on `x`.
@@ -852,16 +878,30 @@ pub open spec fn cid_for(h: Seq<Ev>, a: Seq<Act>, c: Seq<u8>, x: Addr) -> bool {
     &&& id_goes(h, a, c, x)
 }
 
-/// Nothing was sent with `c` yet, or something to `x` or to an address the client's own packets join to `x` (§9.5): they came from there and from `x`
-/// with one ID. An empty ID joins nothing (§5.1). Each packet is judged so, thus all addresses that `c` went to are joined, some through others.
+/// Unless it is empty (§5.1), ID `c` went to another address than `x` only if the client's own packets lead from there to `x` (`same_id`), or if
+/// the client gave the ID twice, so that one use is of the one number and one of the other (`twice_given`).
 pub open spec fn id_goes(h: Seq<Ev>, a: Seq<Act>, c: Seq<u8>, x: Addr) -> bool {
-    ||| c.len() == 0
-    ||| forall|n: int, y: Addr| 0 <= n < a.len() ==> !#[trigger] sent_with(h, a[n], c, y)
-    ||| exists|n: int, y: Addr| 0 <= n < a.len() && #[trigger] sent_with(h, a[n], c, y) && (y == x || same_id(h, a, x, y))
+    forall|n: int, y: Addr| 0 <= n < a.len() && #[trigger] sent_with(h, a[n], c, y) ==> y == x || c.len() == 0 || same_id(h, a, x, y) || twice_given(
+        h,
+        a,
+        c,
+    )
+}
+
+/// The client moved from the one address to the other, or back, under one ID of ours at each step: a server that kept its ID at the first step
+/// uses it at the second too, for that is the current one then.
+pub open spec fn same_id(h: Seq<Ev>, a: Seq<Act>, x: Addr, y: Addr) -> bool {
+    exists|s: Seq<Addr>| #[trigger] id_chain(h, a, s) && s[0] == x && s.last() == y
+}
+
+/// Each address of `s` and the next one are `one_id`.
+pub open spec fn id_chain(h: Seq<Ev>, a: Seq<Act>, s: Seq<Addr>) -> bool {
+    &&& s.len() > 0
+    &&& forall|i: int, j: int| 0 <= i && j == i + 1 && j < s.len() ==> one_id(h, a, #[trigger] s[i], #[trigger] s[j])
 }
 
 /// Packets came from `x` and from `y` with the same Destination Connection ID.
-pub open spec fn same_id(h: Seq<Ev>, a: Seq<Act>, x: Addr, y: Addr) -> bool {
+pub open spec fn one_id(h: Seq<Ev>, a: Seq<Act>, x: Addr, y: Addr) -> bool {
     exists|i: int, j: int| #![trigger a[i]->Opened_p, a[j]->Opened_p]
         0 <= i < a.len() && 0 <= j < a.len() && a[i] is Opened && a[j] is Opened && ev_peer(h[a[i]->Opened_at]) == x && ev_peer(
             h[a[j]->Opened_at],
@@ -1300,7 +1340,8 @@ pub open spec fn debt(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, until: 
         //# A
         //# server SHOULD also send a CONNECTION_CLOSE frame in an Initial
         //# packet.
-        // in every space whose keys there are
+        // in every space whose keys there are: once the handshake was complete that is 1-RTT's, also where TLS refused a message since
+        // (RFC 9000 §10.2.3)
         Duty::Close(k) => must_close(h, cfg, l, a) && !closed_by_them(h, a) && !spent(h, cfg, l, a) && !close_in(a, k) && keys_of(
             h,
             cfg,
@@ -1308,7 +1349,7 @@ pub open spec fn debt(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, until: 
             a,
             k,
             0,
-        ) is Some && !discarded(h, cfg, l, a, k) && (k is OneRtt ==> hs_complete(h, cfg, l, a)),
+        ) is Some && !space_done(h, cfg, l, a, k) && (k is OneRtt ==> hs_complete(h, cfg, l, a) || tls_over(h, cfg, l, a)),
         // everything received is used: by TLS, by HTTP/3, by loss detection
         Duty::Tls(lv, n) => live && tls_fed(a, lv) <= n < in_order_of(crypto_chunks(g, kind_at(lv))).len() && tls(h, cfg, l, a).2 is None,
         // (what the client reset, or we asked it to stop, may be dropped: RFC 9000 §3.2, §3.5; not so a critical stream that was whole when

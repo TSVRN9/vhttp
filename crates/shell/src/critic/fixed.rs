@@ -86,7 +86,7 @@ pub proof fn lemma_no_probe_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq
 pub proof fn lemma_silent_violation_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, until: Option<u64>, k: PacketKind)
     requires
         must_close(h, cfg, l, a),
-        !close_in(a, k) && keys_of(h, cfg, l, a, k, 0) is Some && !discarded(h, cfg, l, a, k),
+        !close_in(a, k) && keys_of(h, cfg, l, a, k, 0) is Some && !space_done(h, cfg, l, a, k),
         k is OneRtt ==> hs_complete(h, cfg, l, a),
         !closed_by_them(h, a),
         !spent(h, cfg, l, a),
@@ -313,6 +313,10 @@ pub proof fn lemma_persist_again_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a
             lemma_counted_before(a, xs[j].k, xs[j].pn);
         }
     }
+    assert(!lasts_anew(h, cfg, l, a, to)) by {
+        reveal(lasts_anew);
+    }
+    crate::critic::clauses::lemma_persist_must(h, cfg, l, a, to);
 }
 
 /// MM-5: the server sleeps after the handshake with its SETTINGS neither sent nor in what it will send.
@@ -395,7 +399,7 @@ pub proof fn lemma_small_challenge_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life,
         0 <= j < ps[i].frames.len(),
         ps[i].frames[j] is PathChallenge || ps[i].frames[j] is PathResponse,
         ev_data(h[at]).len() < MIN_INITIAL_DATAGRAM,
-        roomy(h, cfg, l, a, at as nat, ev_peer(h[at])),
+        validated(h, a, ev_peer(h[at])) || full_fits(h, a, at as nat, ev_peer(h[at])),
     ensures
         !sent_allowed(h, cfg, l, a, at, ps, gens),
 {

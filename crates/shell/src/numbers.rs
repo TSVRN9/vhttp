@@ -245,18 +245,16 @@ pub proof fn lemma_count_nums(s: Seq<Pkt>, k: PacketKind)
 pub proof fn lemma_room_kept(h: Seq<Ev>, l: Life)
     requires
         all_rise(sents(l.acts)),
-        crate::worn::wires_kept(h, l.acts),
+        crate::worn::wires_kept(l.acts),
     ensures
         room_kept(h, l),
 {
-    assert forall|i: int| 0 <= i < l.acts.len() implies ((#[trigger] l.acts[i]) matches Act::Sent { at, ps, gens } ==> room_for(h, l.acts.take(i), at, ps, gens)) by {
+    assert forall|i: int| 0 <= i < l.acts.len() implies ((#[trigger] l.acts[i]) matches Act::Sent { at, ps, gens } ==> room_for(h, l.acts.take(i), ps, gens)) by {
         if let Act::Sent { at, ps, gens } = l.acts[i] {
             let a = l.acts.take(i);
-            assert forall|j: int| 0 <= j < ps.len() implies if (#[trigger] ps[j]).kind is OneRtt {
-                &&& count_of(pkts(h, a), PacketKind::OneRtt) < quic::codes::PN_MAX
-                &&& ev_data(h[at]).len() == quic::datagram::packets_len(ps) ==> wired(h, a, gens[j]) < quic::api_spec::p4d::conf_limit()
-            } else {
-                sealed(a, ps[j].kind, gens[j]) < quic::api_spec::p4d::conf_limit()
+            assert forall|j: int| 0 <= j < ps.len() implies {
+                &&& sealed(a, (#[trigger] ps[j]).kind, gens[j]) < quic::api_spec::p4d::conf_limit()
+                &&& ps[j].kind is OneRtt ==> count_of(pkts(h, a), PacketKind::OneRtt) < quic::codes::PN_MAX
             } by {
                 let k = ps[j].kind;
                 lemma_packet_counts(ps, j);
@@ -264,7 +262,7 @@ pub proof fn lemma_room_kept(h: Seq<Ev>, l: Life)
                 lemma_sealed_said(a, k, gens[j]);
                 lemma_acts_nums(h, a, k);
                 lemma_count_nums(pkts(h, a), k);
-                assert(k is OneRtt ==> crate::worn::wire_room(h, a, at, ps, gens)) by {
+                assert(k is OneRtt ==> crate::worn::wire_room(a, ps, gens)) by {
                     reveal(crate::worn::wires_kept);
                 }
                 assert(said_pns(sents(l.acts), k).len() <= pn_end(k)) by {

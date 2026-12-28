@@ -483,6 +483,7 @@ proof fn lemma_rel_sent(v0: SpecH3Server, v1: SpecH3Server, id: u64, resp: SpecR
         v0.v_idle_spec(),
         !h3s_resp_over(resp),
         h3s_answers(v0, id),
+        v0.h3.v_req_answerable(id),
         pump_kept(v1.conn, v0.conn),
         h3s_h3_called(v0.h3, v1.h3),
         h3s_app_call(v0.h3, v1.h3, id),

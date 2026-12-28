@@ -61,6 +61,8 @@ pub mod recs;
 pub mod acked;
 pub mod limit;
 #[cfg(verus_keep_ghost)]
+pub mod polls;
+#[cfg(verus_keep_ghost)]
 pub mod gen_why;
 pub mod worn;
 pub mod rans;
@@ -70,6 +72,10 @@ pub mod cuts;
 pub mod idled;
 #[cfg(verus_keep_ghost)]
 pub mod went;
+#[cfg(verus_keep_ghost)]
+pub mod newpath;
+#[cfg(verus_keep_ghost)]
+pub mod stamps;
 pub mod pipe;
 pub mod pump;
 pub mod receive;

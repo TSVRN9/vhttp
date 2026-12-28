@@ -517,6 +517,7 @@ impl Connection {
         &&& forall|i: int| 0 <= i < s.len() ==> self.packet_timed(#[trigger] s[i])
         &&& lone_early(o.complete, s)
         &&& one_rtt_last(s)
+        &&& one_a_level(s)
         &&& forall|k: PacketKind| #[trigger] acks_told(o.recv(k), self.recv(k), k, s)
         &&& forall|k: PacketKind|
             pns_built(#[trigger] packets_pns(s, k), o.sent(k).next_pn_spec(), self.sent(k).next_pn_spec())
@@ -563,6 +564,7 @@ impl Connection {
             self.built_ok(o, Seq::empty()),
     {
         self.lemma_tx_kept(o);
+        assert(one_a_level(Seq::empty())) by { reveal(one_a_level); }
         assert forall|k: PacketKind|
             pns_built(#[trigger] packets_pns(Seq::empty(), k), o.sent(k).next_pn_spec(), self.sent(k).next_pn_spec()) by {
             assert(packets_pns(Seq::empty(), k) =~= Seq::<u64>::empty());
@@ -662,6 +664,7 @@ impl Connection {
             c.built_ok(o, s),
             // §12.2: it can only be the last.
             forall|i: int| 0 <= i < s.len() ==> !(#[trigger] s[i].kind is OneRtt),
+            forall|i: int| 0 <= i < s.len() ==> (#[trigger] s[i]).kind != p.kind,
             c.tx_live(p.kind),
             c.tx_keyed(p.kind),
             // Before the handshake completes a 1-RTT packet goes alone.
@@ -705,6 +708,7 @@ impl Connection {
         reveal(parts::wf_parts);
         let k = p.kind;
         let s2 = s.push(p);
+        assert(one_a_level(s2)) by { reveal(one_a_level); }
         assert forall|j: PacketKind| #[trigger] acks_told(o.recv(j), self.recv(j), j, s2) by {
             assert(acks_told(o.recv(j), c.recv(j), j, s));
             assert(acks_told(c.recv(j), self.recv(j), j, seq![p]));
@@ -796,6 +800,11 @@ impl Connection {
             self.built_ok(o, s2),
             has_eliciting_initial(s2) == has_eliciting_initial(s),
     {
+        assert(one_a_level(s2)) by {
+            reveal(one_a_level);
+            assert forall|a: int| 0 <= a < s2.len() implies (#[trigger] s2[a]).kind == s[a].kind by {
+            }
+        }
         assert forall|m: int| 0 <= m < s2.len() implies o.packet_built(#[trigger] s2[m]) by {
             assert(o.packet_built(s[m]));
             assert(s2[m].kind == s[m].kind);
@@ -1209,12 +1218,12 @@ impl Connection {
         self.paths.lemma_wf();
     }
 
-    /// Path `q` holds DCID `c`, and any other path holding `c` has the `peer_used` `q` has, unless `c` is empty
-    /// (§9.5's linking rule is of IDs with octets, `wf_dcids`).
+    /// Path `q` holds DCID `c`, and any other path holding `c` has the `peer_used` `q` has, unless `c` is the zero-length one, which goes
+    /// to every address of the peer that chose it (RFC 9000 §5.1.1).
     pub(super) open(super) spec fn dcid_held(&self, q: PathId, c: Seq<u8>) -> bool {
-        &&& self.paths.path(q).dcid == Some(c)
-        &&& forall|r: PathId|
-            #[trigger] self.paths.has(r) && c.len() > 0 && r != q && self.paths.path(r).dcid == Some(c)
+        &&& self.paths.has(q) && self.paths.path(q).dcid == Some(c)
+        &&& c.len() > 0 ==> forall|r: PathId|
+            #[trigger] self.paths.has(r) && r != q && self.paths.path(r).dcid == Some(c)
                 ==> self.paths.path(r).peer_used == self.paths.path(q).peer_used
     }
 
@@ -1249,6 +1258,7 @@ impl Connection {
     pub open(super) spec fn close_sent(&self, o: Connection, n: nat) -> bool {
         &&& n <= u64::MAX
         &&& o.lc.may_send_spec(n as u64)
+        &&& self.lc.phase_spec() == o.lc.phase_spec()
         &&& self.closes() == o.closes() + 1
         &&& !self.lc.owed_spec()
         &&& o.lc.first_sent_spec() ==> self.lc.budget_trace() == o.lc.budget_trace().push(AmpEv::Sent(n))
@@ -1299,6 +1309,7 @@ fn rs_record_b(rs: &mut RecSpaces, k: PacketKind, p: &OutPacket, now: u64, q: Pa
         old(rs).view().space_gen[crate::api::recovery::sp(k)] == 0,
         !pd && old(rs).view().probes_owed[crate::api::recovery::sp(k)] > 0 || out_packet_len(p@)
             <= crate::api::recovery::gate_room(old(rs).view(), q, pd || p@.frames.contains(SpecFrame::HandshakeDone)),
+        pd || old(rs).view().probes_owed[crate::api::recovery::sp(k)] > 0 || !crate::api_spec::ld_run::probe_owed(old(rs).view()),
         old(bud).n() >= c_tx_com(),
     ensures
         sized() ==> final(bud).asked() <= old(bud).asked() + m_record(),
@@ -1468,6 +1479,7 @@ impl Connection {
             self.rs.view().space_gen[crate::api::recovery::sp(p.kind)] == 0,
             !pd && self.rs.view().probes_owed[crate::api::recovery::sp(p.kind)] > 0 || out_packet_len(p)
                 <= crate::api::recovery::gate_room(self.rs.view(), path_slot(q), pd || p.frames.contains(SpecFrame::HandshakeDone)),
+            pd || self.rs.view().probes_owed[crate::api::recovery::sp(p.kind)] > 0 || !crate::api_spec::ld_run::probe_owed(self.rs.view()),
             self.tx_live(p.kind),
             crate::conn::sizes::log_below(self.out_log@, p.kind, p.pn),
             frame_pieces(p.frames) == pend_of(self.pend@, p.kind),
@@ -1846,8 +1858,9 @@ impl Connection {
         }
         self.commit_space_packet_b(k, &p, ack_only, Ghost(now));
         proof {
-            assert(Connection::shut_on(c1, *self) && self.rx_log == c1.rx_log && self.now == c1.now && self.tls_out == c1.tls_out && self.events == c1.events
+            assert(self.rx_log == c1.rx_log && self.now == c1.now && self.tls_out == c1.tls_out && self.events == c1.events
                 && self.peer_tp == c1.peer_tp && self.local_tp == c1.local_tp) by { reveal(Connection::tx_frame); }
+            assert(Connection::shut_on(c1, *self)) by { reveal(Connection::tx_frame); }
             Connection::lemma_stx_cut(c1, *self);
             Connection::lemma_tx_frame_trans(s0, s1, *self);
             Connection::lemma_stx_trans(s0, c1, *self);

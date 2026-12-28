@@ -61,7 +61,7 @@ pub open spec fn heard(h: Seq<Ev>, i: int) -> bool {
         Ev::Recv { now, bytes, .. } => bytes.len() <= MAX_RECV && now == clock_after(h.take(i)) && drew(h, i - 1)
             && turn_drew(h.take(i)),
         // with no connection there is no timer to wait for
-        Ev::Clock { read, now, slept } => read < u64::MAX && now == (if read > clock_after(h.take(i)) { read } else { clock_after(h.take(i)) }) && (slept matches Some(
+        Ev::Clock { read, now, slept } => read < crate::io::CLOCK_END && now == (if read > clock_after(h.take(i)) { read } else { clock_after(h.take(i)) }) && (slept matches Some(
             until,
         ) ==> until is None),
         Ev::Rand { .. } => true,
@@ -213,12 +213,11 @@ proof fn lemma_idle_step(h: Seq<Ev>, cfg: SpecConfig, t: SpecTable, run: Seq<Spe
             let new = idle(h.push(e), cfg, t);
             assert(h.push(e).take(h.len() as int) =~= h);
             assert(h.push(e).drop_last() =~= h);
-            if let Ev::Clock { slept, .. } = e {
-                lemma_clocked_empty(v, slept);
-                assert(v.slots.dom() =~= Set::<ConnId>::empty());
-            }
             assert(slots_sound(v)) by {
                 reveal(slots_sound);
+            }
+            if let Ev::Clock { slept, .. } = e {
+                lemma_clocked_empty(v, slept);
             }
             lemma_unit_preserves_observe(v, run, units, e, new);
             (run.push(new), units.push(Unit::Observe { e }))
@@ -293,6 +292,7 @@ pub proof fn lemma_silent_deaf(h: Seq<Ev>, cfg: SpecConfig)
 /// every clause (its memory and its ticks are 0).
 pub proof fn lemma_silent_turn(h: Seq<Ev>, cfg: SpecConfig, read: u64, pool: Seq<u8>, d: Seq<u8>, from: Addr)
     requires
+        read < crate::io::CLOCK_END,
         mute(h, cfg),
         asks_nothing(h, route_empty()),
         pool.len() == crate::io::RAND_DRAW,
@@ -389,7 +389,7 @@ pub open spec fn unheard(v: SpecServer, g: Seq<Ev>, i: int) -> bool {
             from,
             now,
         ) is Retry),
-        Ev::Clock { read, now, slept } => read < u64::MAX && now == (if read > later_clock(v.last_now, g.take(i)) {
+        Ev::Clock { read, now, slept } => read < crate::io::CLOCK_END && now == (if read > later_clock(v.last_now, g.take(i)) {
             read
         } else {
             later_clock(v.last_now, g.take(i))

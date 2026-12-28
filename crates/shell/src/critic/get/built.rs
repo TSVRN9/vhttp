@@ -62,7 +62,7 @@ pub open spec fn began(r: Run) -> bool {
     match r.asked {
         Some(x) => {
             &&& x.pool.len() == crate::io::RAND_POOL && crate::critic::retry_run::first_initial(x.d, x.pool)
-            &&& x.t <= r.t1 < crate::critic::retried::ends_at(x.t)
+            &&& x.t <= r.t1 < crate::critic::retried::ends_at(x.t) && r.t1 < crate::io::CLOCK_END
             &&& r.p == token::answer_plain(r.cfg, x.t, x.pool, r.from, x.d, r.ch)
             &&& r.d1 == token::answer_to(r.cfg, x.t, x.pool, r.from, x.d, r.ch)
         },
@@ -399,6 +399,7 @@ pub proof fn lemma_good_get_page(r: Run)
         sized(r),
         wired_up(r),
         crate::critic::get::lost::waited(r),
+        lossy(r) ==> r.est == rtt(hist(r), r.cfg, life(r), upto(r, 17), r.from),
     ensures
         accounts(hist(r), r.cfg, Seq::empty().push(life(r))),
 {

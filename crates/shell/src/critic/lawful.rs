@@ -17,6 +17,7 @@ use quic::ack::SpecAck;
 #[cfg(verus_keep_ghost)]
 use quic::api::recovery::loss_delay_spec;
 use quic::api::recovery::BURST;
+use quic::api_spec::conn_api::SpecPathRtt;
 use quic::datagram::{SpecOutPacket, MAX_DATAGRAM};
 use quic::frame::SpecFrame;
 use quic::payload::PacketKind;
@@ -39,7 +40,7 @@ pub proof fn lemma_probe_no_burst_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, 
         find_pkt(pkts(h, b.push(x)), k, pn) matches Some(y) && uncounted(h, cfg, l, b.push(x), y),
         is_acked(b.push(x), k, pn),
     ensures
-        burst(h, b.push(x), false) == burst(h, b, false),
+        burst(h, cfg, l, b.push(x), false) == burst(h, cfg, l, b, false),
         act_ok(h, cfg, l, b.push(x), Act::Counted { k, pn, grow: true }),
 {
     let a = b.push(x);
@@ -112,6 +113,7 @@ pub proof fn lemma_persist_by_losses_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Lif
         act_ok(h, cfg, l, a, Act::Persist { to }),
 {
     assert(lasts_anew(h, cfg, l, a, to)) by {
+        reveal(lasts_anew);
         assert(persist_new(h, a, to, i, j));
     }
     lemma_persist_may(h, cfg, l, a, to);
@@ -124,7 +126,6 @@ proof fn lemma_persist_may(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, to
     ensures
         act_ok(h, cfg, l, a, Act::Persist { to }),
 {
-    hide(lasts_anew);
 }
 
 /// Persistent congestion counted once more for packets that the controller had taken when it counted the last one is refused.
@@ -139,9 +140,29 @@ pub proof fn lemma_persist_twice_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a
     ensures
         !act_ok(h, cfg, l, a, Act::Persist { to }),
 {
-    assert forall|i: int, j: int| #[trigger] persistent_loss(h, cfg, l, a, to, i, j) implies !persist_new(h, a, to, i, j) by {
-        assert(a[n] == (Act::Persist { to }));
+    if lasts_anew(h, cfg, l, a, to) {
+        lemma_persist_old(h, cfg, l, a, to, n);
     }
+}
+
+#[verifier::spinoff_prover]
+proof fn lemma_persist_old(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, to: Addr, n: int)
+    requires
+        0 <= n < a.len(),
+        a[n] == (Act::Persist { to }),
+        forall|i: int, j: int| #[trigger] persistent_loss(h, cfg, l, a, to, i, j) ==> {
+            &&& is_counted(a, pkts(h, a)[i].k, pkts(h, a)[i].pn) ==> is_counted(a.take(n), pkts(h, a)[i].k, pkts(h, a)[i].pn)
+            &&& is_counted(a, pkts(h, a)[j].k, pkts(h, a)[j].pn) ==> is_counted(a.take(n), pkts(h, a)[j].k, pkts(h, a)[j].pn)
+        },
+        lasts_anew(h, cfg, l, a, to),
+    ensures
+        false,
+{
+    hide(persistent_loss);
+    hide(is_counted);
+    reveal(lasts_anew);
+    let (i, j) = choose|i: int, j: int| #[trigger] persistent_loss(h, cfg, l, a, to, i, j) && persist_new(h, a, to, i, j);
+    assert(a[n] == (Act::Persist { to }));
 }
 
 /// Frames that are no news leave the number to wait by.
@@ -243,7 +264,7 @@ pub proof fn lemma_path_pays_probe_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life,
         fated(h, cfg, l, a.push(x).push(y), z) is None,
     ensures
         probes(h, a.push(x).push(y)) == 2,
-        act_ok(h, cfg, l, a.push(x).push(y), Act::Lost { k, pn }),
+        act_ok(h, cfg, l, a.push(x).push(y), Act::Lost { k, pn, est: rtt(h, cfg, l, a.push(x).push(y), z.to) }),
 {
     let b = a.push(x);
     let c = b.push(y);
@@ -264,7 +285,7 @@ proof fn lemma_evict_may(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, k: P
         find_pkt(pkts(h, a), k, pn) == Some(x) && x.counts && x.eliciting && outstanding(h, cfg, l, a, x) && fated(h, cfg, l, a, x) is None,
         unprobed(h, cfg, l, a, j) && !discarded(h, cfg, l, a, j),
     ensures
-        act_ok(h, cfg, l, a, Act::Lost { k, pn }),
+        act_ok(h, cfg, l, a, Act::Lost { k, pn, est: rtt(h, cfg, l, a, x.to) }),
 {
 }
 
@@ -282,7 +303,7 @@ pub proof fn lemma_evict_probed_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a:
             loss_delay_spec(rtt(h, cfg, l, a.push(x), current_path(h, cfg, l, a.push(x)))),
         ),
     ensures
-        !act_ok(h, cfg, l, a.push(x), Act::Lost { k, pn }),
+        forall|est: SpecPathRtt| !#[trigger] act_ok(h, cfg, l, a.push(x), Act::Lost { k, pn, est }),
 {
     let b = a.push(x);
     assert(b.drop_last() =~= a);

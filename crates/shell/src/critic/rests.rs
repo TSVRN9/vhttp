@@ -154,11 +154,6 @@ pub proof fn lemma_waited_uncounted_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life
     ensures
         !rests(h, cfg, l),
 {
-    let (g, a) = (h.take(at), l.acts.take(i));
-    assert(owes(g, cfg, l, a, until, Duty::Settle(m))) by {
-        crate::critic::held::lemma_settle_due(g, cfg, l, a, until, m);
-        crate::critic::held::lemma_settle_able(g, cfg, l, a, m);
-    }
     lemma_waited_owing_rejects(h, cfg, l, at, i, until, Duty::Settle(m));
 }
 

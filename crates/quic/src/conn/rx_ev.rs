@@ -533,6 +533,7 @@ impl Connection {
         reveal_with_fuel(crate::api_spec::path_heard::ev_chals, 2);
         assert(Seq::<Seq<u8>>::empty().push(d@) =~= seq![d@]);
         crate::api_spec::path_heard::lemma_heard_one(a.paths, b.paths, cx.path, AmpEv::Challenged(d), seq![e], a.hs_path, cx, false);
+        assert(iset![cx.packets[i]].contains(cx.packets[i]) && cx.packets[i].frames.contains(SpecFrame::PathChallenge(d@)));
         crate::api_spec::path_by::lemma_by_one(a.paths, b.paths, cx.path, AmpEv::Challenged(d), a.hs_path, iset![cx.packets[i]]);
         Connection::lemma_work_one(a, b, e, cx);
         assert(seq![e][0] == e);
@@ -933,17 +934,22 @@ impl Connection {
         &&& forall|q: PathId| q != a.hs_path ==> #[trigger] d.paths.path(q) == a.paths.path(q)
     }
 
-    pub(super) proof fn lemma_after_still(a: Connection, b: Connection, c: Connection, e: Seq<RxRecEv>, cx: RxCx, i: int)
+    /// The ID of ours that the packet came under (`note_peer_used`), after its record.
+    pub(super) proof fn lemma_after_used(a: Connection, b: Connection, c: Connection, e: Seq<RxRecEv>, cx: RxCx, i: int)
         requires
+            0 <= i < cx.packets.len(),
             Connection::rx_after_work(a, b, e, cx, i),
-            Connection::rx_still(b, c, cx.path),
+            Connection::rx_hush(b, c),
+            c.frames_kept_g(b, 0),
+            crate::api_spec::path_heard::used_on(b.paths, c.paths, cx.path, cx.packets[i].dcid),
+            b.paths.has(cx.path),
             b.amp_grew(a),
         ensures
             Connection::rx_after_work(a, c, e, cx, i),
     {
-        reveal(Connection::rx_still);
-        crate::api_spec::path_heard::lemma_heard_same(b.paths, c.paths, Seq::empty(), a.hs_path, cx, false);
-        crate::api_spec::path_by::lemma_by_same(b.paths, c.paths, a.hs_path, ISet::empty());
+        Connection::lemma_calm_parts(b, c, cx.path, 0);
+        crate::api_spec::path_heard::lemma_heard_used(b.paths, c.paths, a.hs_path, cx, i);
+        crate::api_spec::path_by::lemma_by_used(b.paths, c.paths, cx.path, cx.packets[i], a.hs_path, iset![cx.packets[i]]);
         Connection::lemma_after_moved(a, b, c, e, cx, i);
     }
 
@@ -955,7 +961,7 @@ impl Connection {
             Connection::rx_owes_base(b, c, cx.path),
             Connection::rx_no_validated(b, c),
             crate::api_spec::path_heard::paths_heard(b.paths, c.paths, Seq::empty(), a.hs_path, cx, false),
-            crate::api_spec::path_by::paths_by(b.paths, c.paths, a.hs_path, ISet::empty()),
+            crate::api_spec::path_by::paths_by(b.paths, c.paths, a.hs_path, iset![cx.packets[i]]),
             b.amp_grew(a),
         ensures
             Connection::rx_after_work(a, c, e, cx, i),
@@ -975,7 +981,7 @@ impl Connection {
         }
         crate::api_spec::path_heard::lemma_heard_cat(a.paths, b.paths, c.paths, e, Seq::empty(), a.hs_path, cx, false);
         assert(e + Seq::<RxRecEv>::empty() =~= e);
-        crate::api_spec::path_by::lemma_by_cat(a.paths, b.paths, c.paths, a.hs_path, iset![cx.packets[i]], ISet::empty(), iset![cx.packets[i]]);
+        crate::api_spec::path_by::lemma_by_cat(a.paths, b.paths, c.paths, a.hs_path, iset![cx.packets[i]], iset![cx.packets[i]], iset![cx.packets[i]]);
         assert(r.new_path ==> r1.new_path);
         assert(r.discarded == r1.discarded);
     }
@@ -1291,8 +1297,11 @@ impl Connection {
             Connection::rx_one_work(a, b, e, cx, i),
         ensures
             crate::api_spec::path_by::paths_by(a.paths, b.paths, a.hs_path, crate::api_spec::path_by::one_if(cx.packets[i], true)),
+            crate::api_spec::chals_by::chals_by(a.paths, b.paths, cx.path, seq![cx.packets[i]], seq![true]),
     {
         reveal(Connection::rx_one_work);
+        reveal(Connection::rx_work);
+        crate::api_spec::chals_by::lemma_chals_one(a.paths, b.paths, e, a.hs_path, cx, i);
         assert(crate::api_spec::path_by::one_if(cx.packets[i], true) =~= iset![cx.packets[i]]);
     }
 

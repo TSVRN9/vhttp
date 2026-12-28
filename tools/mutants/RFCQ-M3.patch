@@ -1,9 +1,9 @@
-diff --git a/crates/quic/src/conn/rx.rs b/crates/quic/src/conn/rx.rs
-index aae2be019..da9333bbe 100644
---- a/crates/quic/src/conn/rx.rs
-+++ b/crates/quic/src/conn/rx.rs
-@@ -2955,7 +2955,7 @@ impl Connection {
-     {
+diff --git a/crates/quic/src/conn/rx_gone.rs b/crates/quic/src/conn/rx_gone.rs
+index fd3a7ff43..e4205ebc4 100644
+--- a/crates/quic/src/conn/rx_gone.rs
++++ b/crates/quic/src/conn/rx_gone.rs
+@@ -304,7 +304,7 @@ impl Connection {
+         let ghost m = *self;
          if let Err(c) = r {
              proof { bud.ask(0); }  // no reason phrase, so no byte
 -            self.close_internal(c);

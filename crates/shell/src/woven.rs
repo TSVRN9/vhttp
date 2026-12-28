@@ -21,8 +21,8 @@ use crate::wrote::*;
 #[cfg(verus_keep_ghost)]
 use quic::api::ld_timer::rfc_pto_time_and_space;
 #[cfg(verus_keep_ghost)]
-use quic::api::recovery::{pc_declared, pc_duration, pc_rtt};
-use quic::api_spec::conn_api::{SpecRecBatch, SpecRecord, SpecRecovery};
+use quic::api::recovery::{est_dur, pc_declared, pc_rtt};
+use quic::api_spec::conn_api::{SpecPathRtt, SpecRecBatch, SpecRecord, SpecRecovery};
 #[cfg(verus_keep_ghost)]
 use quic::api::recovery::sp;
 #[cfg(verus_keep_ghost)]
@@ -62,7 +62,7 @@ pub open spec fn slot_addr(addrs: Map<PathId, Addr>, s: PathId) -> Addr {
 
 /// The lost batch `rs` showed persistent congestion on slot `q` (RFC 9002 §7.6), as `pc_apply` judges it.
 pub open spec fn persists_on(v: SpecRecovery, b: SpecRecBatch, mad: u64, q: PathId) -> bool {
-    v.cc.contains_key(q) && pc_declared(b.records, q, v.cc[q], pc_rtt(v.rtt[q], b.floor), pc_duration(v.rtt[q], mad))
+    v.cc.contains_key(q) && pc_declared(b.records, q, v.cc[q], pc_rtt(v.rtt[q], b.floor), est_dur(b.est, q, mad))
 }
 
 /// One act for each path that the first `n` records of the batch are of, if it did.
@@ -102,9 +102,9 @@ pub open spec fn acked_acts(k: PacketKind, s: Seq<SpecRecord>, i: int, j: int) -
     Seq::new((j - i) as nat, |x: int| Act::Acked { k, pn: s[i + x].pn })
 }
 
-/// The first `n` packets of `s`, lost.
-pub open spec fn lost_acts(k: PacketKind, s: Seq<SpecRecord>, n: int) -> Seq<Act> {
-    Seq::new(n as nat, |x: int| Act::Lost { k, pn: s[x].pn })
+/// The first `n` packets of `s`, lost by the round trips `est`.
+pub open spec fn lost_acts(k: PacketKind, s: Seq<SpecRecord>, n: int, est: Map<PathId, SpecPathRtt>) -> Seq<Act> {
+    Seq::new(n as nat, |x: int| Act::Lost { k, pn: s[x].pn, est: est[s[x].path] })
 }
 
 /// What step `act` from `a` to `b` is to the master theorem. A path's start, a new burst, a packet number given, a timer set and an RTT
@@ -112,8 +112,8 @@ pub open spec fn lost_acts(k: PacketKind, s: Seq<SpecRecord>, n: int) -> Seq<Act
 pub open spec fn step_acts(a: LdState, act: LdAct, b: LdState, addrs: Map<PathId, Addr>) -> Seq<Act> {
     match act {
         LdAct::Acked { k, i, j, .. } => acked_acts(k, a.fl[sp(k)], i, j),
-        LdAct::Lost { k, n, .. } => lost_acts(k, a.fl[sp(k)], n),
-        LdAct::Evicted { k } => lost_acts(k, a.fl[sp(k)], 1),
+        LdAct::Lost { k, n, .. } => lost_acts(k, a.fl[sp(k)], n, a.v.rtt),
+        LdAct::Evicted { k } => lost_acts(k, a.fl[sp(k)], 1, a.v.rtt),
         LdAct::Pto { e, .. } => match rfc_pto_time_and_space(a.v, e) {
             Some((_, k)) => seq![Act::Pto { k }],
             None => Seq::empty(),
@@ -711,10 +711,10 @@ pub proof fn lemma_whole_same(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>,
     }
 }
 
-/// No act is recovery's.
+/// No act is recovery's, nor does one forget a path (`kept_paths`).
 #[verifier::opaque]
 pub open spec fn plain_acts(a: Seq<Act>) -> bool {
-    forall|i: int| 0 <= i < a.len() ==> !is_rec(#[trigger] a[i])
+    forall|i: int| 0 <= i < a.len() ==> !is_rec(#[trigger] a[i]) && !(a[i] is Dropped)
 }
 
 proof fn lemma_gone_too(a: Seq<Act>, b: Seq<Act>)

@@ -6,6 +6,8 @@
 use vstd::prelude::*;
 
 #[cfg(verus_keep_ghost)]
+use crate::act_ok::{acts_left, lemma_lives_ok, slept_well};
+#[cfg(verus_keep_ghost)]
 use crate::exact::*;
 #[cfg(verus_keep_ghost)]
 use crate::fair::*;
@@ -19,6 +21,8 @@ use crate::soon::{lemma_clock_unit, lemma_hist_kept};
 use crate::story::*;
 #[allow(unused_imports)]
 use crate::theorem::*;
+#[cfg(verus_keep_ghost)]
+use crate::tp_ids::params_plain;
 #[cfg(verus_keep_ghost)]
 use crate::blind::lemma_blind_until;
 #[cfg(verus_keep_ghost)]
@@ -60,8 +64,8 @@ verus! {
 /// `theorem_master` and of nothing else; no other is hidden in it (carryover cl-final).
 pub open spec fn unproved(r: Run, h: Seq<Ev>, cfg: SpecConfig, y: Story) -> bool {
     let (t, ls) = (told_of(r, y), y.whole());
-    // B, C, D and E5: `life_ok`, each act is one that `act_ok` allows (`gone_ok` among them)
-    &&& acts_allowed(h, cfg, ls)
+    // B, C, D and E5: `life_ok`, each act: what the arms of `act_ok` leave open, by name (`act_ok::act_left`)
+    &&& acts_left(h, cfg, ls)
     // E1, E3 and E7: `life_ok`, each wait (`asleep_ok`); and E6, `moves`. What an open connection does with what it received is proved
     // (`uses_rest::lemma_lives_asleep`)
     &&& lives_asleep_rest(t, h, cfg, ls)
@@ -69,13 +73,6 @@ pub open spec fn unproved(r: Run, h: Seq<Ev>, cfg: SpecConfig, y: Story) -> bool
     &&& packets_opened(h, cfg, y.ls, ls)
     &&& errors_answered(h, cfg, y.ls, ls)
     &&& resets_answered(h, cfg, y.ls, ls)
-}
-
-/// Every act of every life is allowed after those before it (`act_ok`).
-#[verifier::opaque]
-pub open spec fn acts_allowed(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>) -> bool {
-    forall|j: int, i: int| #![trigger ls[j].acts[i]]
-        0 <= j < ls.len() && 0 <= i < ls[j].acts.len() ==> act_ok(h, cfg, ls[j], ls[j].acts.take(i), ls[j].acts[i])
 }
 
 /// The datagram `h[at]` came, in a turn whose draw was of use.
@@ -528,22 +525,16 @@ proof fn lemma_slept(t: Told, h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, ms: Se
 }
 
 /// Every wait of life `l` was allowed.
-#[verifier::opaque]
-spec fn waits_fine(h: Seq<Ev>, cfg: SpecConfig, l: Life) -> bool {
-    forall|at: int| 0 <= at < h.len() ==> ((#[trigger] h[at]) matches Ev::Clock { slept: Some(until), .. } ==> (until_tick(l, at) matches Some(a)
-        ==> asleep_ok(h.take(at), cfg, l, a, until)))
-}
-
 proof fn lemma_waits_fine(t: Told, h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, ms: Seq<Life>, j: int)
     requires
         told_ok(t, h, cfg, ls, ms),
         lives_asleep(t, h, cfg, ms),
         0 <= j < ms.len(),
     ensures
-        waits_fine(h, cfg, ms[j]),
+        slept_well(h, cfg, ms[j]),
 {
     hide(asleep_ok);
-    reveal(waits_fine);
+    reveal(slept_well);
     assert forall|at: int| 0 <= at < h.len() implies ((#[trigger] h[at]) matches Ev::Clock { slept: Some(until), .. } ==> (until_tick(ms[j], at)
         matches Some(a) ==> asleep_ok(h.take(at), cfg, ms[j], a, until))) by {
         if h[at] is Clock && h[at]->Clock_slept is Some && until_tick(ms[j], at) is Some {
@@ -558,52 +549,62 @@ spec fn lives_fine(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>) -> bool {
     forall|j: int| 0 <= j < ls.len() ==> life_ok(h, cfg, #[trigger] ls[j])
 }
 
-/// What of `life_ok` is proved.
-#[verifier::opaque]
-spec fn life_known(h: Seq<Ev>, cfg: SpecConfig, l: Life) -> bool {
-    life_timed(h, l) && tokens_ok(h, cfg, l) && ids_drawn_for(h, l) && goaways_ok(h, l)
-}
-
-proof fn lemma_life_known(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, j: int)
+proof fn lemma_run_clock(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>)
     requires
-        accounts_proved(h, cfg, ls),
-        0 <= j < ls.len(),
+        run_ok(h, cfg, run, units),
     ensures
-        life_known(h, cfg, ls[j]),
+        one_clock(h),
 {
-    reveal(life_known);
+    crate::master_proof::lemma_clocked_run(h, cfg, run, units, run.len() - 1);
+    reveal(crate::master_proof::clocked);
 }
 
-proof fn lemma_life(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, j: int)
+proof fn lemma_one_clock_of(h: Seq<Ev>, cfg: SpecConfig, y: Story)
     requires
-        life_known(h, cfg, ls[j]),
-        acts_allowed(h, cfg, ls),
-        waits_fine(h, cfg, ls[j]),
-        0 <= j < ls.len(),
+        accounted_by(h, cfg, y),
     ensures
-        life_ok(h, cfg, ls[j]),
+        one_clock(h),
 {
-    reveal(life_known);
-    reveal(acts_allowed);
-    reveal(waits_fine);
+    hide(server_ok_run);
+    assert(server_ok_run(h, cfg, y.run, y.units)) by {
+        reveal(accounted_by);
+    }
+    assert(run_ok(h, cfg, y.run, y.units)) by {
+        reveal(server_ok_run);
+    }
+    lemma_run_clock(h, cfg, y.run, y.units);
 }
 
-proof fn lemma_lives_fine(t: Told, h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, ms: Seq<Life>)
+proof fn lemma_lives_named(h: Seq<Ev>, cfg: SpecConfig, y: Story)
     requires
-        told_ok(t, h, cfg, ls, ms),
-        accounts_proved(h, cfg, ms),
-        acts_allowed(h, cfg, ms),
-        lives_asleep(t, h, cfg, ms),
+        accounted_by(h, cfg, y),
+        one_clock(h) && params_plain(cfg),
+        acts_left(h, cfg, y.whole()),
+        forall|j: int| 0 <= j < y.whole().len() ==> slept_well(h, cfg, #[trigger] y.whole()[j]),
     ensures
-        lives_fine(h, cfg, ms),
+        lives_fine(h, cfg, y.whole()),
 {
     hide(life_ok);
+    lemma_lives_ok(h, cfg, y);
     reveal(lives_fine);
-    assert forall|j: int| 0 <= j < ms.len() implies life_ok(h, cfg, #[trigger] ms[j]) by {
-        lemma_life_known(h, cfg, ms, j);
-        lemma_waits_fine(t, h, cfg, ls, ms, j);
-        lemma_life(h, cfg, ms, j);
+}
+
+/// `life_ok` of every life: what is open of each act and each wait is in `acts_left` and `lives_asleep`.
+proof fn lemma_lives_fine(t: Told, h: Seq<Ev>, cfg: SpecConfig, y: Story)
+    requires
+        told_ok(t, h, cfg, y.ls, y.whole()),
+        accounted_by(h, cfg, y),
+        params_plain(cfg),
+        acts_left(h, cfg, y.whole()),
+        lives_asleep(t, h, cfg, y.whole()),
+    ensures
+        lives_fine(h, cfg, y.whole()),
+{
+    assert forall|j: int| 0 <= j < y.whole().len() implies slept_well(h, cfg, #[trigger] y.whole()[j]) by {
+        lemma_waits_fine(t, h, cfg, y.ls, y.whole(), j);
     }
+    lemma_one_clock_of(h, cfg, y);
+    lemma_lives_named(h, cfg, y);
 }
 
 // =====================================================================================================================
@@ -657,7 +658,7 @@ proof fn lemma_accounts(r: Run, v: SpecServer, next: bool, y: Story)
         woven(r, y.run, y.units),
         accounted_by(v.hist, v.cfg, y),
         asides_few(r.ts),
-        params_ok(v.cfg) && crate::tp_ids::params_wide(v.cfg),
+        params_ok(v.cfg) && params_plain(v.cfg) && crate::tp_ids::params_wide(v.cfg),
         unproved(r, v.hist, v.cfg, y),
     ensures
         accounts(v.hist, v.cfg, y.whole()),
@@ -672,7 +673,7 @@ proof fn lemma_accounts(r: Run, v: SpecServer, next: bool, y: Story)
     assert(accounts_proved(h, cfg, ms) && recovery_proved(h, cfg, ms)) by {
         reveal(accounted_by);
     }
-    lemma_lives_fine(t, h, cfg, y.ls, ms);
+    lemma_lives_fine(t, h, cfg, y);
     assert(both_lives(h, y.ls, ms) && crate::reset_out::all_resets_heard(h, cfg, y.ls) && crate::own_reset::all_own_resets_heard(h, cfg, y.ls) && crate::heard_out::all_heard_out(h, cfg, y.ls) && crate::early_home::all_early(h, cfg, y.ls, ms)
         && crate::first_out::all_first_heard(h, cfg, y.ls)) by {
         reveal(both_lives);
@@ -703,7 +704,7 @@ pub proof fn theorem_master(r: Run, v: SpecServer, next: bool, y: Story, x: Res)
         run_at(r, v, next),
         woven(r, y.run, y.units),
         accounted_by(v.hist, v.cfg, y),
-        params_ok(v.cfg) && crate::tp_ids::params_wide(v.cfg),
+        params_ok(v.cfg) && params_plain(v.cfg) && crate::tp_ids::params_wide(v.cfg),
         key_drawn(v.hist, v.cfg),
         df_asked(v.hist),
         mem_bounded(x),
@@ -729,7 +730,7 @@ pub proof fn theorem_master_led(r: Run, v: SpecServer, next: bool, run: Seq<Spec
         crate::compose::explained(v, run, units),
         led_ok(run, units, led),
         accounted_by(v.hist, v.cfg, Story { run, units, ls: led.0.ls }),
-        params_ok(v.cfg) && crate::tp_ids::params_wide(v.cfg),
+        params_ok(v.cfg) && params_plain(v.cfg) && crate::tp_ids::params_wide(v.cfg),
         key_drawn(v.hist, v.cfg),
         df_asked(v.hist),
         x.conns == crate::master_proof::slot_bytes(v.slots),
@@ -786,7 +787,7 @@ pub proof fn lemma_unproved_boot(r: Run, v: SpecServer, y: Story, led: Led)
     }
     let ls = y.whole();
     assert(ls.len() == 0);
-    reveal(acts_allowed);
+    reveal(acts_left);
     reveal(lives_asleep_rest);
     reveal(packets_opened);
     reveal(errors_answered);
@@ -815,7 +816,7 @@ pub proof fn lemma_boot_master(r: Run, v: SpecServer, next: bool, run: Seq<SpecS
         run_at(r, v, next),
         woven(r, run, units),
         accounted_by(v.hist, v.cfg, Story { run, units, ls: led.0.ls }),
-        params_ok(v.cfg) && crate::tp_ids::params_wide(v.cfg),
+        params_ok(v.cfg) && params_plain(v.cfg) && crate::tp_ids::params_wide(v.cfg),
         key_drawn(v.hist, v.cfg),
         df_asked(v.hist),
         mem_bounded(x),

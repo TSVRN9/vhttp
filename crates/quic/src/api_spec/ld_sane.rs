@@ -206,6 +206,56 @@ proof fn lemma_short_delay(r: SpecPathRtt, t: u64, x: u64)
 {
 }
 
+/// Such a step that measures a round trip.
+#[verifier::spinoff_prover]
+proof fn lemma_sane_sample(a: LdState, act: LdAct, b: LdState, t: u64)
+    requires
+        act is Sample,
+        ld_step(a, act, b),
+        sized(a),
+        sane(a, t),
+        a.v.cc.dom() == a.v.rtt.dom(),
+        forall|k: PacketKind| #[trigger] by_last(a, k),
+        a.clock <= t < long_time(),
+        act matches LdAct::Sample { now, .. } ==> now <= t,
+    ensures
+        sane(b, t),
+{
+    reveal(sane);
+    if let LdAct::Sample { k, r, ack_delay, mad, now } = act {
+        assert(a.v.cc.dom().contains(r.path) && a.v.rtt.contains_key(r.path));
+        lemma_short_update(a.v.rtt[r.path], sub0(now, r.time), rtt_ack_delay(k, ack_delay, mad), now, t);
+    }
+}
+
+/// Such a step that sets a loss time.
+#[verifier::spinoff_prover]
+proof fn lemma_sane_time(a: LdState, act: LdAct, b: LdState, t: u64)
+    requires
+        act is LossTime,
+        ld_step(a, act, b),
+        sized(a),
+        sane(a, t),
+        a.v.cc.dom() == a.v.rtt.dom(),
+        forall|k: PacketKind| #[trigger] by_last(a, k),
+        a.clock <= t < long_time(),
+        act matches LdAct::Sample { now, .. } ==> now <= t,
+    ensures
+        sane(b, t),
+{
+    reveal(sane);
+    if let LdAct::LossTime { k, q } = act {
+        let f = a.fl[sp(k)];
+        assert(by_last(a, k));
+        assert(a.v.rtt.contains_key(q));
+        if f.len() > 0 {
+            assert(f[0].time <= t);
+            lemma_short_delay(a.v.rtt[q], t, f[0].time);
+        }
+        assert(b.v.rtt == a.v.rtt);
+    }
+}
+
 #[verifier::spinoff_prover]
 proof fn lemma_sane_step(a: LdState, act: LdAct, b: LdState, t: u64)
     requires
@@ -219,23 +269,12 @@ proof fn lemma_sane_step(a: LdState, act: LdAct, b: LdState, t: u64)
     ensures
         sane(b, t),
 {
-    reveal(sane);
-    match act {
-        LdAct::Sample { k, r, ack_delay, mad, now } => {
-            assert(a.v.cc.dom().contains(r.path) && a.v.rtt.contains_key(r.path));
-            lemma_short_update(a.v.rtt[r.path], sub0(now, r.time), rtt_ack_delay(k, ack_delay, mad), now, t);
-        },
-        LdAct::LossTime { k, q } => {
-            let f = a.fl[sp(k)];
-            assert(by_last(a, k));
-            assert(a.v.rtt.contains_key(q));
-            if f.len() > 0 {
-                assert(f[0].time <= t);
-                lemma_short_delay(a.v.rtt[q], t, f[0].time);
-            }
-            assert(b.v.rtt == a.v.rtt);
-        },
-        _ => {},
+    if act is Sample {
+        lemma_sane_sample(a, act, b, t);
+    } else if act is LossTime {
+        lemma_sane_time(a, act, b, t);
+    } else {
+        reveal(sane);
     }
 }
 

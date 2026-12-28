@@ -185,6 +185,37 @@ proof fn lemma_over(h: Seq<Ev>, cfg: SpecConfig, l: Life, q: SpecQuicServer, id:
     assert(events_fs(rfc_uni_stream(t.uni[y], false, s).0, None) == q.h3s.h3.v_peer_max_field_section());
 }
 
+/// A response that was refused was refused for a limit that the life has read, and nothing was answered.
+#[verifier::spinoff_prover]
+pub proof fn lemma_refused_over(h: Seq<Ev>, cfg: SpecConfig, l: Life, q: SpecQuicServer, id: u64)
+    requires
+        known(h, cfg, l, q),
+        q.h3s.conn.v_phase_spec() is Open,
+        q.h3s.refused.contains_key(id),
+        refusal_ok(q.h3s.h3.v_peer_max_field_section(), q.h3s.refused[id]),
+    ensures
+        over_their_limit(h, cfg, l, l.acts, id),
+        !was_replied(l.acts, id),
+{
+    assert(id % 4 == 0 && q.h3s.v_emitted(id).len() == 0) by {
+        assert(conn_replied(cfg, q.h3s)) by { reveal(known) }
+        reveal(conn_replied);
+        reveal(all_refused_so);
+        assert(quictls::talked::kept_silent(q.h3s, id));
+    }
+    crate::wrote::lemma_out_of(q);
+    assert(says_of(l.acts, q, id) && conn_replied(cfg, q.h3s)) by {
+        reveal(known);
+        reveal(h3_at);
+    }
+    assert(q.h3s.v_heard(id) == read_bytes(h, l.acts, id)) by {
+        reveal(known);
+        lemma_open_heard(h, cfg, l, q, id);
+    }
+    lemma_refused_big(cfg, q, id);
+    lemma_over(h, cfg, l, q, id);
+}
+
 /// Why a response that is owed cannot go out on a stream that was cut off.
 pub open spec fn excused(h: Seq<Ev>, cfg: SpecConfig, l: Life, q: SpecQuicServer, id: u64) -> bool {
     ||| stopped_by(frames_in(h, l.acts), id)

@@ -9,7 +9,7 @@ use vstd::prelude::*;
 use crate::blind::lemma_until_value;
 use crate::blind_rest::lemma_strip_reads;
 use crate::compose::{is_work, served_at, stretch, works_as};
-use crate::dropped::{slot_ran, slot_sound, slots_sound};
+use crate::dropped::{slot_fit, slot_sound, slots_sound};
 use crate::exact::*;
 use crate::fair::*;
 use crate::h3_run::*;
@@ -153,7 +153,7 @@ proof fn lemma_fell_turned(a: SpecQuicServer, b: SpecQuicServer)
 proof fn lemma_fell_pump(a: SpecQuicServer, now: u64, r: SpecRand, b: SpecQuicServer, ev: Seq<AppEvent>, prog: (nat, nat, nat))
     requires
         pump_step(a, now, r, b, ev, prog),
-        slot_sound(a) && slot_ran(b),
+        slot_sound(a) && slot_fit(b),
         pumped(a.h3s),
         log_ext(a.log, b.log),
     ensures
@@ -166,7 +166,7 @@ proof fn lemma_fell_pump(a: SpecQuicServer, now: u64, r: SpecRand, b: SpecQuicSe
     if c.v_phase_spec() is Open {
         assert(all_waits(a) && all_waits(b)) by {
             reveal(slot_sound);
-            reveal(slot_ran);
+            reveal(slot_fit);
         }
         assert forall|l: Level, n: nat| #[trigger] given_one(a, b, l, n, 1) by {
             if got_to(a.log, l, n) && read_of(b.log, l).len() <= n {
@@ -573,7 +573,7 @@ pub open spec fn stuck(q: SpecQuicServer, id: u64, n: nat) -> bool {
     &&& conn_turns(c, id, n) <= TURNS_MOST
 }
 
-/// What the acts `a` say of stream `id` that HTTP/3 has not read: no reset lets it go unread, byte `n` came in order, or the end is at `n`.
+/// What the acts `a` say of stream `id` that HTTP/3 has not read: not dropped by a reset, byte `n` came in order, or the end is at `n`.
 pub open spec fn unread(h: Seq<Ev>, a: Seq<Act>, id: u64, n: nat) -> bool {
     let (g, r) = (frames_in(h, a), h3_read(a, id));
     id % 2 == 0 && !dropped(g, id) && !r.1 && r.0 <= n && (n < bytes_in(g, id).len() || r.0 == n && ended_at(g, id, n))
@@ -612,8 +612,8 @@ proof fn lemma_unread_stuck(h: Seq<Ev>, cfg: SpecConfig, l: Life, q: SpecQuicSer
     assert(qs_inv(q) && conn_inv(q.h3s.conn)) by { reveal(slot_sound) }
     lemma_told_frames(h, cfg.chains, l, q.log);
     lemma_bare_chunks(g, id);
-    if quic::streams::cut_off(quic::recv_stream::rfc_recv(id, 0, Seq::empty()), fs, id) {
-        lemma_cut_dropped(g, id);
+    if quic::streams::cut_off(quic::recv_stream::rfc_recv(id, 0, Seq::empty()), bare(g), id) {
+        crate::used::lemma_cut_dropped(g, id);
     }
     assert forall|m: nat| #[trigger] ended_at(g, id, m) == fin_in(fs, id, m) by {
         lemma_bare_end(g, id, m);
@@ -763,6 +763,7 @@ pub proof fn lemma_clock_unit(t: Told, h: Seq<Ev>, cfg: SpecConfig, k: int)
     ensures
         clock_next(t.run, t.units, t.at[k]),
 {
+    hide(server_ok_run);
     reveal(woven_at_ok);
     let (i, i2) = (t.at[k], t.at[k + 1]);
     assert(clock_first(t.r.ts[k], t.units, i, i2) && i2 < t.run.len());
@@ -770,6 +771,7 @@ pub proof fn lemma_clock_unit(t: Told, h: Seq<Ev>, cfg: SpecConfig, k: int)
     let (v0, v1) = (t.r.views[k], t.r.views[k + 1]);
     assert(t.run[i] == v0 && t.run[i2] == v1);
     if t.units[i] matches Unit::Observe { e } && e is Stop {
+        crate::wrote::lemma_led_step(h, cfg, t.run, t.units, i);
         assert(unit_ok(t.run[i], t.units[i], t.run[i + 1]));
         lemma_later(h, cfg, t.run, t.units, i + 1, i2);
         assert(t.run[i + 1].hist == v0.hist.push(t.units[i]->Observe_e));
