@@ -5,6 +5,8 @@ use super::conn_view::SpecConn;
 #[cfg(verus_keep_ghost)]
 use super::conn_vocab::unfold::lemma_unfold_v_sent;
 #[cfg(verus_keep_ghost)]
+use super::conn_vocab::unfold::lemma_unfold_v_tx_live;
+#[cfg(verus_keep_ghost)]
 use crate::conn::{conn_pn_spent, conn_rec_kept, log_pns, packets_pns, pn_end, pns_built};
 use crate::datagram::SpecOutDatagram;
 use crate::payload::PacketKind;
@@ -141,6 +143,13 @@ proof fn lemma_no_pn_count(v: SpecConn, k: PacketKind)
     }
 }
 
+/// Space `k` could number no packet more, by the largest number acknowledged that `o` had, or that `n` has, and it took no number
+/// between them; one in use.
+pub open spec fn dry_space(o: SpecConn, n: SpecConn, k: PacketKind) -> bool {
+    &&& o.v_no_pn(k) || n.v_no_pn(k) && n.v_sent(k).next_pn_spec() == o.v_sent(k).next_pn_spec()
+    &&& !(k is OneRtt) ==> o.v_live(k) || n.v_live(k)
+}
+
 /// A poll that closes the connection found a space that had sent all it could number.
 pub proof fn lemma_end_count(o: SpecConn, n: SpecConn)
     requires
@@ -153,12 +162,18 @@ pub proof fn lemma_end_count(o: SpecConn, n: SpecConn)
         crate::api_spec::conn_step::frame_poll_transmit(o, n),
     ensures
         spent_all(o.out_log),
+        // which space: one in use that could number no packet more, by the largest number acknowledged that `o` had, or, of
+        // an `o` not open, that `n` has; the space took no number
+        exists|k: PacketKind| #[trigger] dry_space(o, n, k),
 {
     super::conn_vocab::unfold::lemma_unfold_v_phase_spec(o);
     super::conn_vocab::unfold::lemma_unfold_v_phase_spec(n);
     if o.v_phase_spec() is Open {
         let k = choose|k: PacketKind| (o.v_tx_live(k) || n.v_tx_live(k)) && #[trigger] o.v_no_pn(k);
         lemma_no_pn_count(o, k);
+        lemma_unfold_v_tx_live(o, k);
+        lemma_unfold_v_tx_live(n, k);
+        assert(dry_space(o, n, k));
     } else {
         let k = choose|k: PacketKind| #[trigger] conn_pn_spent(n, k);
         assert(n.v_sent(k).next_pn_spec() == o.v_sent(k).next_pn_spec());
@@ -168,6 +183,9 @@ pub proof fn lemma_end_count(o: SpecConn, n: SpecConn)
             vstd::arithmetic::power2::lemma2_to64();
         }
         assert(log_pns(o.out_log, k).len() >= spent_count(k));
+        lemma_unfold_v_tx_live(n, k);
+        super::conn_vocab::unfold::lemma_unfold_v_no_pn(n, k);
+        assert(dry_space(o, n, k));
     }
 }
 
