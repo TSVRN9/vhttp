@@ -824,6 +824,18 @@ proof fn lemma_keyed_kp_step(ps: Seq<SpecOutPacket>, keys: Seq<Option<SpecKeyPai
 /// Pass 2 of the seal (`protect_kept_c` with the key phase): each keyed packet protected in order, a 1-RTT one under
 /// the current keys and Key Phase bit while one more stays under the confidentiality limit (`KeyPhaseApi::can_seal`).
 /// Per packet at most `c_protect_byte()` per byte plus `c_protect_pkt() - 2` (the scan and count take the other 2).
+/// The output after one more packet (split from `protect_kept_kp_c` for the rlimit).
+proof fn lemma_kp_appended(start: Seq<u8>, done: Seq<u8>, add: Seq<u8>, before: Seq<u8>, after: Seq<u8>, all: Seq<u8>)
+    requires
+        before == start + done,
+        after == before + add,
+        all == done + add,
+    ensures
+        after == start + all,
+{
+    assert(after =~= start + all);
+}
+
 #[verifier::spinoff_prover]
 fn protect_kept_kp_c(
     d: &OutDatagram,
@@ -899,6 +911,8 @@ fn protect_kept_kp_c(
             lemma_keyed_kp_le(ps.take(i as int), kd, k0);
         }
         let ghost kv = k.view();
+        let ghost before = out@;
+        let ghost mut add: Seq<u8> = Seq::empty();
         let ghost s0 = bud.n();
         proof {
             lemma_kept_kp_budget(
@@ -923,12 +937,16 @@ fn protect_kept_kp_c(
                         if k.can_seal(Tracked(bud)) {
                             k.seal_1rtt(p, out, Tracked(bud));
                             proof {
+                                add = rfc_protect_kp(p@, kv.cur.tx, kv.phase);
                                 lemma_kp_tx_next(kv, k.view(), p@);
                             }
                         }
                     },
                     _ => {
                         protect_c(p, &kp.tx, out, Tracked(bud));
+                        proof {
+                            add = rfc_protect(p@, kp.tx.deep_view());
+                        }
                     },
                 }
             },
@@ -937,7 +955,10 @@ fn protect_kept_kp_c(
             },
         }
         i += 1;
-        assert(out@ =~= start + protect_keyed_kp(ps.take(i as int), kd, k0).0);
+        proof {
+            let r = protect_keyed_kp(ps.take(i - 1), kd, k0);
+            lemma_kp_appended(start, r.0, add, before, out@, protect_keyed_kp(ps.take(i as int), kd, k0).0);
+        }
     }
     assert(ps.take(ps.len() as int) =~= ps);
     proof {
