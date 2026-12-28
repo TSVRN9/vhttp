@@ -34,6 +34,7 @@ Each `_end` lemma is over the whole lives of a run (`exact::lives_are`, `ls`), w
 - Step 2 (`paths_kept::lemma_kept_end`): `lost_counted` of every life. Of a client that does not stay, `window_left` asks that the losses
   are counted only of a datagram that may take of the records kept for probes (`takes_reserve`); of any other, `persists_counted`
   (mm-persist-all, as of a client that stays) is enough.
+- Steps 1 and 2 are handed over (`Ready:` commits of this branch).
 - Left of step 2: whether the `takes_reserve` escape can go. Recovery's gate blocks every non-probe packet while a lost record waits, so of
   a connection still open after the transmit it should hold without it (not proved). A transmit that ends the connection drops that unit's
   recovery acts (`put_all`): a `Counted` before a HANDSHAKE_DONE or path datagram of it would be missing from the life. No such history was
