@@ -2499,24 +2499,167 @@ impl Connection {
             // The frame (G2) and the streams' step (G1): kept, or closed with no event.
             crate::api_spec::conn_step::frame_on_timeout(old(self).view_spec(), final(self).view_spec()),
             conn_peer_step(old(self).view_spec(), final(self).view_spec()),
-            // RFC 9000 §8.2.4: the timer only abandons a validation whose time is over.
+            // RFC 9000 §8.2.4: a validation abandoned once its time is over; §8.2.1: one started, after a fall back.
             crate::api_spec::conn_paths::conn_paths_timed(old(self).view_spec(), final(self).view_spec()),
             conn_hist_step(old(self).view_spec(), final(self).view_spec(), ISet::empty(), None),
             conn_turn(old(self).view_spec(), final(self).view_spec()),
             conn_judges_kept(old(self).view_spec(), final(self).view_spec()),
             // N7 (COORD-R3): no path added or removed (a failed one is kept, §8.2.4).
-            conn_paths_kept(old(self).view_spec(), final(self).view_spec()),
+            crate::api_spec::conn_paths::conn_paths_timer(old(self).view_spec(), final(self).view_spec(), rand@),
             // N9: the CIDs issued are `rand`'s.
             conn_issued_by(old(self).view_spec(), final(self).view_spec(), rand_cids(rand@)),
             conn_ids_kept(old(self).view_spec(), final(self).view_spec()),
     {
         let ghost o_rk = *self;
+        let before = self.paths.active();
         let r_rk = {
             self.on_timeout_body_b(now, rand, Tracked(bud));
             proof { Connection::lemma_conn_opened(o_rk, *self); reveal(Connection::moved_timeout); }
         };
         proof { Connection::lemma_ended_less_view(o_rk, *self); lemma_rs_kept_view(o_rk, *self); Connection::lemma_issued_by_fields(o_rk, *self, rand@); Connection::lemma_ids_fields(o_rk, *self, rand_cids(rand@)); reveal(Connection::moved_timeout); Connection::lemma_op_chals_kept(o_rk, *self, rand@); super::bridge::lemma_bridge_ld_env(); super::bridge::lemma_bridge_now_spec(); super::bridge::lemma_bridge_pto_spec(); self.lemma_active_rtt(); self.lemma_active_room(); self.lemma_burst_state(); }
+        let ghost m = *self;
+        proof {
+            crate::api_spec::conn_paths::lemma_kept_timer(o_rk.view_spec(), m.view_spec(), rand@);
+        }
+        self.timeout_probe(before, rand);
+        proof { Connection::lemma_probed_timeout(o_rk, m, *self, now, rand); }
         r_rk
+    }
+
+    /// What a timeout ensured before its last step (`timeout_probe`), it ensures after: that step starts a challenge and no more.
+    #[verifier::spinoff_prover]
+    proof fn lemma_probed_timeout(o: Connection, m: Connection, c: Connection, now: u64, rand: &[u8; RAND_LEN])
+        requires
+            Connection::on_timeout_ensures(o, m, now, rand),
+            o.wf(),
+            o.settled(),
+            m.wf(),
+            Connection::rs_kept(o, m),
+            conn_rec_kept(o.view_spec(), m.view_spec()),
+            conn_ended_less(o.view_spec(), m.view_spec()),
+            conn_ld_timed(o.view_spec(), m.view_spec()),
+            crate::api_spec::conn_step::frame_on_timeout(o.view_spec(), m.view_spec()),
+            conn_peer_step(o.view_spec(), m.view_spec()),
+            crate::api_spec::conn_paths::conn_paths_timed(o.view_spec(), m.view_spec()),
+            conn_hist_step(o.view_spec(), m.view_spec(), ISet::empty(), None),
+            conn_turn(o.view_spec(), m.view_spec()),
+            conn_judges_kept(o.view_spec(), m.view_spec()),
+            conn_paths_kept(o.view_spec(), m.view_spec()),
+            conn_issued_by(o.view_spec(), m.view_spec(), rand_cids(rand@)),
+            conn_ids_kept(o.view_spec(), m.view_spec()),
+            // the last step
+            c == (Connection { paths: c.paths, ..m }),
+            c.wf(),
+            c.settled(),
+            c.frames_kept(m),
+            c.amp_grew(m),
+            c.paths.active_spec() == m.paths.active_spec(),
+            c.paths.ids() == m.paths.ids(),
+            forall|q: PathId| #[trigger] c.paths.path(q).state == m.paths.path(q).state && c.paths.path(q).mtu_failed == m.paths.path(q).mtu_failed
+                && (crate::path::timed(c.paths.path(q)) ==> c.paths.path(q) == m.paths.path(q)),
+            crate::api_spec::path_heard::paths_step(m.paths, c.paths, crate::api_spec::path_heard::PathWhy::Packet, m.now, rand@),
+            crate::conn::chals_from(m.paths, c.paths, rand@, 0, 1),
+            forall|q: PathId| #[trigger] c.paths.chals(q) != m.paths.chals(q) ==> q == c.paths.active_spec() && q != o.paths.active_spec(),
+        ensures
+            Connection::on_timeout_ensures(o, c, now, rand),
+            Connection::rs_kept(o, c),
+            conn_rec_kept(o.view_spec(), c.view_spec()),
+            conn_ended_less(o.view_spec(), c.view_spec()),
+            conn_ld_timed(o.view_spec(), c.view_spec()),
+            crate::api_spec::conn_step::frame_on_timeout(o.view_spec(), c.view_spec()),
+            conn_peer_step(o.view_spec(), c.view_spec()),
+            crate::api_spec::conn_paths::conn_paths_timed(o.view_spec(), c.view_spec()),
+            conn_hist_step(o.view_spec(), c.view_spec(), ISet::empty(), None),
+            conn_turn(o.view_spec(), c.view_spec()),
+            conn_judges_kept(o.view_spec(), c.view_spec()),
+            crate::api_spec::conn_paths::conn_paths_timer(o.view_spec(), c.view_spec(), rand@),
+            conn_issued_by(o.view_spec(), c.view_spec(), rand_cids(rand@)),
+            conn_ids_kept(o.view_spec(), c.view_spec()),
+    {
+        let (x, y, z) = (o.view_spec(), m.view_spec(), c.view_spec());
+        let w = crate::api_spec::path_heard::PathWhy::Timer(x.v_pto_spec());
+        assert(z == crate::api_spec::conn_view::SpecConn { paths: crate::api_spec::conn_view::SpecPaths { paths: c.paths, ..y.paths }, ..y });
+        crate::api_spec::path_heard::lemma_step_timed(m.paths, c.paths, x.v_pto_spec(), m.now, rand@, Seq::empty());
+        crate::api_spec::path_heard::lemma_step_trans(x.paths.paths, y.paths.paths, z.paths.paths, w, w, w, y.now, Seq::empty());
+        assert forall|q: PathId| #[trigger] z.paths.paths.chals(q) != x.paths.paths.chals(q) implies q == z.paths.paths.active_spec() && q
+            != x.paths.paths.active_spec() by {
+            assert(y.paths.paths.chals(q) == x.paths.paths.chals(q));
+        }
+        crate::conn::lemma_chals_ext(y.paths.paths, z.paths.paths, x.paths.paths, z.paths.paths, rand@, 1, 1);
+    }
+
+    //= https://www.rfc-editor.org/rfc/rfc9000#section-8.2.3
+    //# However, the endpoint MUST initiate
+    //# another path validation with an expanded datagram to verify that the
+    //# path supports the required MTU.
+    /// The last step of a timeout: a fall back may leave an open connection on a path validated by a short challenge alone, whose packets
+    /// all came while it was not active, so that no packet starts its second validation (RFC 9000 §8.2.1). It starts here, from the
+    /// first challenge slice of the timer's draw; the count of slices of the datagram before stays.
+    #[verifier::spinoff_prover]
+    fn timeout_probe(&mut self, before: PathId, rand: &[u8; RAND_LEN])
+        requires
+            old(self).wf(),
+            old(self).settled(),
+        ensures
+            *final(self) == (Connection { paths: final(self).paths, ..*old(self) }),
+            final(self).wf(),
+            final(self).settled(),
+            final(self).frames_kept(*old(self)),
+            final(self).amp_grew(*old(self)),
+            Connection::rx_calm(*old(self), *final(self)),
+            Connection::crx_kept(*old(self), *final(self)),
+            final(self).paths.active_spec() == old(self).paths.active_spec(),
+            final(self).paths.ids() == old(self).paths.ids(),
+            forall|q: PathId| #[trigger] final(self).paths.path(q).state == old(self).paths.path(q).state && final(self).paths.path(q).mtu_failed
+                == old(self).paths.path(q).mtu_failed && (crate::path::timed(final(self).paths.path(q)) ==> final(self).paths.path(q)
+                == old(self).paths.path(q)),
+            crate::api_spec::path_heard::paths_step(old(self).paths, final(self).paths, crate::api_spec::path_heard::PathWhy::Packet, old(self).now, rand@),
+            crate::conn::chals_from(old(self).paths, final(self).paths, rand@, 0, 1),
+            forall|q: PathId| #[trigger] final(self).paths.chals(q) != old(self).paths.chals(q) ==> q == final(self).paths.active_spec() && q != before,
+    {
+        proof {
+            reveal(parts::wf_parts);
+            self.paths.lemma_wf();
+        }
+        let ghost o = *self;
+        let q = self.paths.active();
+        if matches!(self.lc.phase(), Phase::Open) && q != before && self.paths.needs_mtu_probe(q) {
+            let used = self.chal_used;
+            self.chal_used = 0;
+            let ghost s0 = *self;
+            let now = self.now;
+            proof {
+                assert(s0.wf()) by { reveal(parts::wf_parts); }
+            }
+            self.challenge_path(q, now, rand);
+            let ghost s1 = *self;
+            self.chal_used = used;
+            proof {
+                assert(self.wf()) by { reveal(parts::wf_parts); }
+                assert(crate::conn::chals_from(o.paths, self.paths, rand@, 0, 1)) by {
+                    if crate::conn::chals_same(s0.paths, s1.paths) && s1.chal_used == 0 {
+                        crate::conn::lemma_chals_kept(o.paths, self.paths, rand@, 0);
+                        crate::conn::lemma_chals_ext(o.paths, self.paths, o.paths, self.paths, rand@, 0, 1);
+                    } else {
+                        crate::conn::lemma_chals_ext(s0.paths, s1.paths, o.paths, self.paths, rand@, s1.chal_used as int, 1);
+                    }
+                }
+                assert forall|p: PathId| #[trigger] self.paths.path(p).state == o.paths.path(p).state && self.paths.path(p).mtu_failed
+                    == o.paths.path(p).mtu_failed && (crate::path::timed(self.paths.path(p)) ==> self.paths.path(p) == o.paths.path(p)) by {
+                    if p == q {
+                        assert(self.paths.path(q).owed);
+                    }
+                }
+                assert(self.settled() && self.frames_kept(o) && self.amp_grew(o) && Connection::rx_calm(o, *self) && Connection::crx_kept(o, *self));
+            }
+        } else {
+            proof {
+                crate::conn::lemma_chals_kept(o.paths, self.paths, rand@, 0);
+                crate::conn::lemma_chals_ext(o.paths, self.paths, o.paths, self.paths, rand@, 0, 1);
+                crate::api_spec::path_heard::lemma_step_same(o.paths, self.paths, crate::api_spec::path_heard::PathWhy::Packet, self.now, rand@);
+                self.lemma_calm_same(self.now, rand@);
+            }
+        }
     }
 
     /// Step 3 of `on_timeout_body_b`: the timers on `rs` (`rs_timeout_b`). Split from `on_timeout_body_b` for the rlimit.

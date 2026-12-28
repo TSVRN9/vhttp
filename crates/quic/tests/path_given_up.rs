@@ -243,3 +243,23 @@ fn a_path_come_back_to_gets_its_second_probe() {
     assert_eq!(t.c.active_path(), 3);
     assert_eq!(t.asked(3).0, 160 * MS);
 }
+
+/// That packet may come late, from a path the client has left: it moves nothing. When the client's next path fails its validation the server is
+/// back on path 3, and the probe is owed there, though the client may never be heard from it again.
+#[test]
+fn a_path_gone_back_to_gets_its_second_probe() {
+    let mut t = three_answered();
+    let id = t.ids[2].clone();
+    let late = t.pn;
+    t.pn += 1;
+    t.send_of(4, &L0, vec![Frame::Ping], 160 * MS, 100);
+    assert_eq!(t.c.active_path(), 4);
+    let next = std::mem::replace(&mut t.pn, late);
+    t.send(3, &id, vec![Frame::Ping], 161 * MS);
+    t.pn = next;
+    assert_eq!(t.c.active_path(), 4);
+    // past the time of path 4's validation, not of one that starts then
+    t.wait(160 * MS + THREE + THREE / 2);
+    assert_eq!((t.c.active_path(), t.c.phase()), (3, Phase::Open));
+    assert!(t.asked(3).0 > 160 * MS, "no second validation: {}", t.asked(3).0 / MS);
+}

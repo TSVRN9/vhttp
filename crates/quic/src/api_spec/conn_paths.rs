@@ -38,6 +38,35 @@ pub open spec fn conn_paths_kept(old: SpecConn, new: SpecConn) -> bool {
     &&& conn_chals_kept(old, new)
 }
 
+//= https://www.rfc-editor.org/rfc/rfc9000#section-8.2.1
+//# To ensure that the path MTU is large enough, the endpoint
+//# MUST perform a second path validation by sending a PATH_CHALLENGE
+//# frame in a datagram of at least 1200 bytes.
+/// The timer starts at most one challenge, from the first challenge slice of `rand`, and only on a path that its fall back moved the
+/// connection to (docs/rca/2026-12-28-probe-owed-on-a-path-come-back-to.md).
+pub open spec fn conn_timer_chals(old: SpecConn, new: SpecConn, rand: Seq<u8>) -> bool {
+    &&& chals_from(old.paths.paths, new.paths.paths, rand, 0, 1)
+    &&& forall|q: PathId| #[trigger] new.paths.paths.chals(q) != old.paths.paths.chals(q) ==> q == new.paths.paths.active_spec() && q
+        != old.paths.paths.active_spec()
+}
+
+/// The timer keeps the paths held, and starts no challenge but that one.
+pub open spec fn conn_paths_timer(old: SpecConn, new: SpecConn, rand: Seq<u8>) -> bool {
+    &&& forall|q: PathId| #[trigger] new.paths.paths.has(q) == old.paths.paths.has(q)
+    &&& conn_timer_chals(old, new, rand)
+}
+
+/// A step that started none is one the timer may take.
+pub proof fn lemma_kept_timer(old: SpecConn, new: SpecConn, rand: Seq<u8>)
+    requires
+        conn_paths_kept(old, new),
+    ensures
+        conn_paths_timer(old, new, rand),
+{
+    crate::conn::lemma_chals_kept(old.paths.paths, new.paths.paths, rand, 0);
+    crate::conn::lemma_chals_ext(old.paths.paths, new.paths.paths, old.paths.paths, new.paths.paths, rand, 0, 1);
+}
+
 /// A step holds at most path `p` more, and every path it held.
 pub open spec fn conn_paths_within(old: SpecConn, new: SpecConn, p: PathId) -> bool {
     &&& forall|q: PathId| #[trigger] new.paths.paths.has(q) ==> old.paths.paths.has(q) || q == p
@@ -200,8 +229,8 @@ pub open spec fn conn_paths_sent(old: SpecConn, new: SpecConn, r: Option<SpecOut
     super::path_heard::paths_sent(old.paths.paths, new.paths.paths, r, new.now)
 }
 
-/// What the timer did to the paths' histories: it only abandoned validations, each at least three PTOs after its
-/// challenge went out (`path_run`'s `Expired`; RFC 9000 §8.2.4).
+/// What the timer did to the paths' histories: it abandoned validations, each at least three PTOs after its
+/// challenge went out (`path_run`'s `Expired`; RFC 9000 §8.2.4), and started at most the one of `conn_timer_chals`.
 pub open spec fn conn_paths_timed(old: SpecConn, new: SpecConn) -> bool {
     super::path_heard::paths_step(old.paths.paths, new.paths.paths, super::path_heard::PathWhy::Timer(old.v_pto_spec()), new.now, Seq::empty())
 }
