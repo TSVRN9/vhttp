@@ -1,7 +1,7 @@
 //! `SpecH3Server`: the view of the h3-over-QUIC glue (today's `quic::h3_server::H3Server`, `H3ServerApi`'s planned
 //! `H3ServerG<C, H>`, design §9.6): the connection's and h3's views, the pending response queue, and the ghost write
 //! history `H3Server` keeps (`emitted`, `written`, `parts`). The accessors below have `H3Server`'s names and bodies,
-//! so its ensures read the same over the view. `refused` is 9b4 D12's reset-id set (fill H3-4); no relation of
+//! so its ensures read the same over the view. `refused` is 9b4 D12's reset ID set (fill H3-4); no relation of
 //! today's reads it.
 use vstd::prelude::*;
 
