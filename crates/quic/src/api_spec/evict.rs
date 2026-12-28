@@ -11,7 +11,7 @@
 //! forwards the client's own packets, can push out a path a client is still validating; the client's next packet from
 //! that address takes a slot again, where refusing the new address would shut the client out for good. A client that
 //! has moved (a non-probing packet, §9.3) is on the active path, which is never evicted; the last validated one is its
-//! fallback (§9.3.2). A full table always has a victim (`lemma_has_victim`).
+//! fallback (§9.3.2). A full table always has a victim (`PathEvictApi::evict_for_new`).
 use vstd::prelude::*;
 
 use super::conn_view::SpecConn;
@@ -226,7 +226,7 @@ pub proof fn lemma_conn_evicts(old: SpecConn, new: SpecConn, v: PathId)
     p0.lemma_wf();
     lemma_slots(i0);
     assert(i0.contains(v) && i0[n] == v);
-    lemma_victim(p0);
+    lemma_victim(i0, p0);
     lemma_slot_next(v);
     lemma_replaced(i0, i1, n, q);
     assert(r0.cc.contains_key(path_slot(v)));
@@ -289,72 +289,21 @@ proof fn lemma_replaced(i0: Seq<PathId>, i1: Seq<PathId>, n: int, q: PathId)
     }
 }
 
-/// The first evictable path of `ids` is one of them, and evictable; with none, no entry is.
-pub proof fn lemma_first_evictable(ids: Seq<PathId>, ps: Paths)
-    ensures
-        first_evictable(ids, ps) matches Some(v) ==> ids.contains(v) && evict_ok(ps, v),
-        first_evictable(ids, ps) is None ==> forall|i: int| 0 <= i < ids.len() ==> !evict_ok(ps, #[trigger] ids[i]),
-    decreases ids.len(),
-{
-    if ids.len() > 0 && !evict_ok(ps, ids[0]) {
-        lemma_first_evictable(ids.drop_first(), ps);
-        if let Some(v) = first_evictable(ids.drop_first(), ps) {
-            let i = choose|i: int| 0 <= i < ids.drop_first().len() && ids.drop_first()[i] == v;
-            assert(ids[i + 1] == v);
-        } else {
-            assert forall|i: int| 0 <= i < ids.len() implies !evict_ok(ps, #[trigger] ids[i]) by {
-                if i > 0 {
-                    assert(ids.drop_first()[i - 1] == ids[i]);
-                }
-            }
-        }
-    } else if ids.len() > 0 {
-        assert(ids.contains(ids[0]));
-    }
-}
-
-/// The first unvalidated evictable path of `ids` is one of them, and evictable.
-pub proof fn lemma_first_unproved(ids: Seq<PathId>, ps: Paths)
+/// Either search of `victim` finds a path of `ids` that is evictable.
+pub proof fn lemma_victim(ids: Seq<PathId>, ps: Paths)
     ensures
         first_unproved(ids, ps) matches Some(v) ==> ids.contains(v) && evict_ok(ps, v),
+        first_evictable(ids, ps) matches Some(v) ==> ids.contains(v) && evict_ok(ps, v),
     decreases ids.len(),
 {
-    if ids.len() > 0 && !(evict_ok(ps, ids[0]) && !(ps.state_spec(ids[0]) is Validated)) {
-        lemma_first_unproved(ids.drop_first(), ps);
-        if let Some(v) = first_unproved(ids.drop_first(), ps) {
-            let i = choose|i: int| 0 <= i < ids.drop_first().len() && ids.drop_first()[i] == v;
+    if ids.len() > 0 {
+        let t = ids.drop_first();
+        lemma_victim(t, ps);
+        assert(ids.contains(ids[0]));
+        assert forall|v: PathId| #[trigger] t.contains(v) implies ids.contains(v) by {
+            let i = choose|i: int| 0 <= i < t.len() && t[i] == v;
             assert(ids[i + 1] == v);
         }
-    } else if ids.len() > 0 {
-        assert(ids.contains(ids[0]));
-    }
-}
-
-/// The victim is evictable.
-pub proof fn lemma_victim(ps: Paths)
-    ensures
-        victim(ps) matches Some(v) ==> ps.ids().contains(v) && evict_ok(ps, v),
-{
-    lemma_first_unproved(ps.ids(), ps);
-    lemma_first_evictable(ps.ids(), ps);
-}
-
-/// A table of three paths or more has a victim: only the active path and the last one validated are spared.
-pub proof fn lemma_has_victim(ps: Paths)
-    requires
-        ps.wf(),
-        ps.ids().len() >= 3,
-    ensures
-        victim(ps) is Some,
-{
-    lemma_first_evictable(ps.ids(), ps);
-    if first_evictable(ps.ids(), ps) is None {
-        let ids = ps.ids();
-        ps.lemma_wf();
-        assert(!evict_ok(ps, ids[0]));
-        assert(!evict_ok(ps, ids[1]));
-        assert(!evict_ok(ps, ids[2]));
-        assert(ids[0] != ids[1] && ids[0] != ids[2] && ids[1] != ids[2]);
     }
 }
 

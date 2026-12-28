@@ -1421,6 +1421,7 @@ mod crates/shell/src/lib.rs pub crowd ;
 mod crates/shell/src/lib.rs pub dropped ;
 mod crates/shell/src/lib.rs pub ended ;
 mod crates/shell/src/lib.rs pub fair ;
+mod crates/shell/src/lib.rs pub gated ;
 mod crates/shell/src/lib.rs pub flushed ;
 mod crates/shell/src/lib.rs pub handler ;
 mod crates/shell/src/lib.rs pub fed ;

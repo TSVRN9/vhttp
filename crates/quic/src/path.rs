@@ -2551,9 +2551,6 @@ impl crate::api::p10a::PathEvictApi for Paths {
         proof {
             crate::api::cost::lemma_conn_cost_values();
             assert(self.ids().skip(0) =~= self.ids());
-            if self.ids().len() >= 3 {
-                crate::api_spec::evict::lemma_has_victim(*self);
-            }
         }
         tick(Tracked(b), 1 + 2 * MAX_PATHS as u64);
         let last = self.last_validated();
@@ -2566,7 +2563,6 @@ impl crate::api::p10a::PathEvictApi for Paths {
                 last == self.last_validated_spec(),
                 i <= self.paths@.len(),
                 self.ids().len() == self.paths@.len(),
-                self.ids().len() >= 3 ==> crate::api_spec::p10a::victim(*self) is Some,
                 // The scans' charge; `evict_at` takes its own.
                 old(b).n() - b.n() == 1 + 2 * MAX_PATHS,
                 b.n() >= c_evict_at(),
@@ -2606,11 +2602,12 @@ impl crate::api::p10a::PathEvictApi for Paths {
                 last == self.last_validated_spec(),
                 j <= self.paths@.len(),
                 self.ids().len() == self.paths@.len(),
-                self.ids().len() >= 3 ==> crate::api_spec::p10a::victim(*self) is Some,
                 old(b).n() - b.n() == 1 + 2 * MAX_PATHS,
                 b.n() >= c_evict_at(),
                 1 + 2 * MAX_PATHS + c_evict_at() <= crate::api::cost::x_conn(0),
                 first_unproved(self.ids(), *self) is None,
+                // Those passed over are the two that are spared.
+                forall|k: int| 0 <= k < j ==> #[trigger] self.ids()[k] == self.active_spec() || last == Some(self.ids()[k]),
                 first_evictable(self.ids().skip(j as int), *self) == first_evictable(self.ids(), *self),
             decreases self.paths@.len() - j,
         {
@@ -2633,6 +2630,15 @@ impl crate::api::p10a::PathEvictApi for Paths {
         }
         proof {
             assert(self.ids().skip(j as int).len() == 0);
+            // three paths or more are not all spared
+            if self.ids().len() >= 3 {
+                self.lemma_wf();
+                let ids = self.ids();
+                assert(ids[0] != ids[1] && ids[0] != ids[2] && ids[1] != ids[2]);
+                assert(ids[0] == self.active_spec() || last == Some(ids[0]));
+                assert(ids[1] == self.active_spec() || last == Some(ids[1]));
+                assert(ids[2] == self.active_spec() || last == Some(ids[2]));
+            }
         }
         None
     }
