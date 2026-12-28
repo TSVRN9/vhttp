@@ -526,7 +526,7 @@ impl Recovery {
             },
             forall|m: int| 0 <= m < MAX_PATHS ==> same_proj(#[trigger] new.slots@[m], s3[m]),
             forall|m: int| 0 <= m < old.n ==> (#[trigger] new.slots@[m]).run@ == run_empty(),
-            forall|m: int| 0 <= m < old.n ==> (#[trigger] new.slots@[m]).lag == noted(old.at(0), m, old.slots@[m].cc@.epoch, old.slots@[m].lag),
+            forall|m: int| 0 <= m < old.n ==> (#[trigger] new.slots@[m]).lag == if old.at(0).upd == m && old.at(0).upd_epoch == old.slots@[m].cc@.epoch { old.at(0).upd_lag } else { old.slots@[m].lag },
         ensures
             new.wf_r(),
             rec_step_pump(old.v(), new.v(), now),
@@ -631,6 +631,10 @@ impl Recovery {
             old(b).n() - final(b).n() <= c_pop() * 22 + 4 * MAX_PATHS,
             final(b).asked() <= old(b).asked(),
     {
+        hide(rec_step_pump);
+        hide(pc_fold);
+        hide(dur_of);
+        hide(rec_acct);
         let ghost o = old(self).v();
         let h = self.head;
         proof {

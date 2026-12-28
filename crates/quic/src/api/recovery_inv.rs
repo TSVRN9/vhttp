@@ -1221,16 +1221,19 @@ proof fn lemma_pump_acct_batches(old: SpecRecovery, b2: SpecRecBatch, nb: Seq<Sp
     }
 }
 
-/// The step keeps `rec_acct`.
+/// `lemma_pump_acct`'s sums over the batches.
 #[verifier::spinoff_prover]
-proof fn lemma_pump_acct(old: SpecRecovery, b2: SpecRecBatch, nb: Seq<SpecRecBatch>, mid: SpecRecovery, done: SpecRecovery, now: u64)
+proof fn lemma_pump_acct_sums(old: SpecRecovery, b2: SpecRecBatch, nb: Seq<SpecRecBatch>, mid: SpecRecovery, done: SpecRecovery, now: u64)
     requires
         rec_inv(old),
         rec_acct(old),
         old.teardown == 0,
         pump_shape(old, b2, nb, mid, done, now),
     ensures
-        rec_acct(done),
+        forall|k: PacketKind| #[trigger] bl_count(done, k) <= done.space_count[sp(k)],
+        forall|k: PacketKind, q: PathId| #[trigger] bl_bytes(done, k, q) <= sb(done, sp(k), q),
+        forall|k: PacketKind, q: PathId|
+            sb(done, sp(k), q) - #[trigger] bl_bytes(done, k, q) <= MAX_DATAGRAM * (done.space_count[sp(k)] - bl_count(done, k)),
 {
     let b = old.backlog[0];
     let r = b.records[b.next as int];
@@ -1268,9 +1271,25 @@ proof fn lemma_pump_acct(old: SpecRecovery, b2: SpecRecBatch, nb: Seq<SpecRecBat
     assert forall|k: PacketKind| #[trigger] bl_count(done, k) <= done.space_count[sp(k)] by {
         assert(bl_count(old, k) <= old.space_count[sp(k)]);
     }
+}
+
+/// The step keeps `rec_acct`.
+#[verifier::spinoff_prover]
+proof fn lemma_pump_acct(old: SpecRecovery, b2: SpecRecBatch, nb: Seq<SpecRecBatch>, mid: SpecRecovery, done: SpecRecovery, now: u64)
+    requires
+        rec_inv(old),
+        rec_acct(old),
+        old.teardown == 0,
+        pump_shape(old, b2, nb, mid, done, now),
+    ensures
+        rec_acct(done),
+{
+    lemma_pump_sb(old, b2, nb, mid, done, now);
+    lemma_pump_sums(old, b2, nb, 0, 0);
     assert forall|j: int, q: PathId| 0 <= j < 3 && !done.cc.contains_key(q) implies #[trigger] sb(done, j, q) == 0 by {
         assert(sb(old, j, q) == 0);
     }
+    lemma_pump_acct_sums(old, b2, nb, mid, done, now);
     lemma_pump_acct_batches(old, b2, nb, mid, done, now);
 }
 

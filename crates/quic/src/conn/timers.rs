@@ -1907,7 +1907,7 @@ fn rs_lost_step(r: &mut RecSpaces, k: PacketKind, t: u64, delay: u64, mad: u64, 
         forall|k2: PacketKind| #[trigger] final(r).store(k2).largest_acked_spec() == old(r).store(k2).largest_acked_spec()
             && final(r).store(k2).next_pn_spec() == old(r).store(k2).next_pn_spec(),
         crate::recovery::spaces::loss_time_of(final(r).store(k), delay) matches Some(x) ==> t < x || x == u64::MAX,
-        final(r).view() == (crate::api_spec::conn_api::SpecRecovery { backlog: final(r).view().backlog, ..old(r).view() }),
+        final(r).view() == (crate::api_spec::conn_api::SpecRecovery { backlog: final(r).view().backlog, sampled: final(r).view().sampled, ..old(r).view() }),
         forall|k2: PacketKind| crate::api::recovery::sp(k2) != crate::api::recovery::sp(k) ==> #[trigger] final(r).store(k2) == old(r).store(k2),
         super::sizes::ents_sub(old(r).store(k).ents(), final(r).store(k).ents()),
         old(bud).n() - final(bud).n() <= crate::sent_store::c_st_lost() + crate::api::cost::x_rec(0),
