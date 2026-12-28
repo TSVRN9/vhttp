@@ -337,12 +337,16 @@ proof fn lemma_idle_unit(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, unit
         }),
 {
     hide(server_ok_run);
-    let u = units[i];
-    let j = led_of(run, units, i).0.who[c];
+    let (old, u, new) = (run[i], units[i], run[i + 1]);
+    let (w, w2) = (led_of(run, units, i).0, led_of(run, units, i + 1).0);
     assert(server_ok_run(h, cfg, run, units) && lives_are(run, units, ls)) by {
         reveal(run_told);
     }
-    let (a, b) = (led_of(run, units, i).0.ls[j].acts, led_of(run, units, i + 1).0.ls[j].acts);
+    lemma_unit_at(h, cfg, run, units, i);
+    reveal(unit_at);
+    let j = w.who[c];
+    let (a, b) = (w.ls[j].acts, w2.ls[j].acts);
+    assert(life_grows(w.ls[j], w2.ls[j]));
     let xs = b.skip(a.len() as int);
     lemma_idle_plain(h, cfg, run, units, i, c);
     assert(old.slots.dom().contains(c));

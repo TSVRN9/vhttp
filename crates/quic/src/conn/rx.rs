@@ -1694,7 +1694,7 @@ impl Connection {
         let ghost m = *self;
         self.arm_redraw();
         proof {
-            let cx = RxCx { path, packets: pv, now: self.now, tp: old(self).peer_ack_tp_spec(), len: datagram_len as nat, rand: rand@ };
+            let cx = RxCx { path, packets: pv, now: self.now, tp: old(self).peer_ack_tp_spec(), at: old(self).paths.active_spec(), len: datagram_len as nat, rand: rand@ };
             Connection::lemma_armed(*old(self), m, *self, cx, crate::protect::error_view(e0), packets_frames(pv));
         }
     }
