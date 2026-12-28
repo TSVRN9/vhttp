@@ -194,7 +194,7 @@ pub proof fn lemma_started_timeout(old: SpecQuicServer, now: u64, rand: Seq<u8>,
     let (a, mp, b) = (paths_of(old), m.conn.paths.paths, paths_of(new));
     assert(conn_timer_chals(old.h3s.conn, m.conn, rand));
     assert(chals_same(mp, b));
-    lemma_chals_ext(a, mp, a, b, rand, 0, 1);
+    lemma_chals_ext(a, mp, a, b, rand, 1, 1);
 }
 
 /// The other calls start none.

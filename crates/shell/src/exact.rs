@@ -435,12 +435,12 @@ pub open spec fn moved_next(old: SpecServer, u: Unit, new: SpecServer, w: World)
 }
 
 /// The slot that started path challenges in the unit, and how many of each path's came of the first of the draw's two slices.
-pub open spec fn mid_ok(old: SpecServer, u: Unit, new: SpecServer, q: int, x: (Option<ConnId>, spec_fn(PathId) -> int)) -> bool {
-    unit_started(old, new, x.0, x.1, q) && (x.0 is Some ==> u is Datagram || u is Pump)
+pub open spec fn mid_ok(old: SpecServer, u: Unit, new: SpecServer, at: (int, int), x: (Option<ConnId>, spec_fn(PathId) -> int)) -> bool {
+    unit_started(old, new, x.0, x.1, at) && (x.0 is Some ==> u is Datagram || u is Pump || u is Timer)
 }
 
-pub open spec fn chal_mid(old: SpecServer, u: Unit, new: SpecServer, q: int) -> (Option<ConnId>, spec_fn(PathId) -> int) {
-    choose|x: (Option<ConnId>, spec_fn(PathId) -> int)| #[trigger] mid_ok(old, u, new, q, x)
+pub open spec fn chal_mid(old: SpecServer, u: Unit, new: SpecServer, at: (int, int)) -> (Option<ConnId>, spec_fn(PathId) -> int) {
+    choose|x: (Option<ConnId>, spec_fn(PathId) -> int)| #[trigger] mid_ok(old, u, new, at, x)
 }
 
 /// The slot that issued connection IDs in the unit, and where in part `at` of the draw each was made.
@@ -457,7 +457,7 @@ pub open spec fn id_offs(old: SpecServer, u: Unit, new: SpecServer, at: (int, in
 #[verifier::opaque]
 pub open spec fn led_next(old: SpecServer, u: Unit, new: SpecServer, at: (int, int), r: Led) -> Led {
     let w2 = acts_next(old, u, new, r.0);
-    let ch2 = placed_on(old, new, r.0, w2, r.1, (chal_mid(old, u, new, at.0).1, at.0));
+    let ch2 = placed_on(old, new, r.0, w2, r.1, (chal_mid(old, u, new, at).1, at));
     let tk2 = issued_on(old, new, r.0, w2, r.2, id_offs(old, u, new, at).1);
     (filled(new, w2, ch2, tk2), ch2, tk2)
 }
