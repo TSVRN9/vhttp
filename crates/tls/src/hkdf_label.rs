@@ -14,6 +14,8 @@ use crypto::hkdf::*;
 use crypto::bytes::copy_at;
 use byteq::wipe::*;
 use vstd::prelude::*;
+use byteq::budget::Room;
+use byteq::room::zeros_in;
 
 verus! {
 
@@ -69,15 +71,17 @@ proof fn lemma_label_bytes(label: Seq<u8>, context: Seq<u8>, len: u16, b0: u8, b
 }
 
 #[ct::secret(context)] #[ct::public(label, len)]
-pub fn hkdf_label(label: &[u8], context: &[u8], len: u16) -> (r: Vec<u8>)
+pub fn hkdf_label(label: &[u8], context: &[u8], len: u16, Tracked(rm): Tracked<&mut Room>) -> (r: Vec<u8>)
     requires
+        old(rm).bytes() >= 10 + label@.len() + context@.len(),
         label_ok(label@),
         context@.len() <= 255,
     ensures
+        final(rm).bytes() == old(rm).bytes() - (10 + label@.len() + context@.len()),
         r@ == spec_hkdf_label(label@, context@, len as nat),
         r@.len() <= 2 + 1 + 255 + 1 + 255,
 {
-    hkdf_label_w(label, context, len).0
+    hkdf_label_w(label, context, len, Tracked(rm)).0
 }
 
 /// `hkdf_expand_label_w`'s work (AEAD-COST, one unit per loop iteration and per allocated octet): the HkdfLabel
@@ -89,11 +93,13 @@ pub open spec fn c_expand_label(ll: nat, cl: nat, len: nat) -> nat {
 
 /// `hkdf_label`, with its work: the buffer's allocation and the five copies.
 #[ct::secret(context)] #[ct::public(label, len)]
-pub fn hkdf_label_w(label: &[u8], context: &[u8], len: u16) -> (r: (Vec<u8>, Ghost<nat>))
+pub fn hkdf_label_w(label: &[u8], context: &[u8], len: u16, Tracked(rm): Tracked<&mut Room>) -> (r: (Vec<u8>, Ghost<nat>))
     requires
+        old(rm).bytes() >= 10 + label@.len() + context@.len(),
         label_ok(label@),
         context@.len() <= 255,
     ensures
+        final(rm).bytes() == old(rm).bytes() - (10 + label@.len() + context@.len()),
         r.0@ == spec_hkdf_label(label@, context@, len as nat),
         r.0@.len() <= 2 + 1 + 255 + 1 + 255,
         r.0@.len() == 10 + label@.len() + context@.len(),
@@ -102,7 +108,7 @@ pub fn hkdf_label_w(label: &[u8], context: &[u8], len: u16) -> (r: (Vec<u8>, Gho
     // One exact buffer (9b4 T11), made at its final length and written in place (crypto's `vec![0u8; n]` and
     // `copy_at`, a CT path for the secret context, 9t3): the length, the prefixed label, the context.
     let n = 2 + 1 + 6 + label.len() + 1 + context.len();
-    let mut out: Vec<u8> = vec![0u8; n];
+    let mut out: Vec<u8> = zeros_in(n, Tracked(rm));
     let b0 = (len / 256) as u8;
     let b1 = (len % 256) as u8;
     let b2 = (6 + label.len()) as u8;
@@ -140,32 +146,42 @@ pub fn hkdf_label_w(label: &[u8], context: &[u8], len: u16) -> (r: (Vec<u8>, Gho
 }
 
 #[ct::secret(secret, context)] #[ct::public(label, len)]
-pub fn hkdf_expand_label(secret: &[u8; 32], label: &[u8], context: &[u8], len: usize) -> (r: Vec<u8>)
+pub fn hkdf_expand_label(secret: &[u8; 32], label: &[u8], context: &[u8], len: usize, Tracked(rm): Tracked<&mut Room>) -> (r: Vec<u8>)
     requires
+        old(rm).bytes() >= m_expand_label(label@.len(), context@.len(), len as nat),
         label_ok(label@),
         context@.len() <= 255,
         len <= 8160,
     ensures
+        final(rm).bytes() >= old(rm).bytes() - (m_expand_label(label@.len(), context@.len(), len as nat)),
         r@ == spec_hkdf_expand_label(secret@, label@, context@, len as nat),
         r@.len() == len,
 {
-    hkdf_expand_label_w(secret, label, context, len).0
+    hkdf_expand_label_w(secret, label, context, len, Tracked(rm)).0
+}
+
+/// What one `hkdf_expand_label` asks of the allocator: the HkdfLabel (10 + the label and the context), the output, and
+/// `hkdf_expand_work`'s input (the HkdfLabel and 33).
+pub open spec fn m_expand_label(label: nat, context: nat, len: nat) -> nat {
+    2 * (label + context) + len + 53
 }
 
 /// `hkdf_expand_label`, with its work (`c_expand_label`).
 #[ct::secret(secret, context)] #[ct::public(label, len)]
-pub fn hkdf_expand_label_w(secret: &[u8; 32], label: &[u8], context: &[u8], len: usize) -> (r: (Vec<u8>, Ghost<nat>))
+pub fn hkdf_expand_label_w(secret: &[u8; 32], label: &[u8], context: &[u8], len: usize, Tracked(rm): Tracked<&mut Room>) -> (r: (Vec<u8>, Ghost<nat>))
     requires
+        old(rm).bytes() >= m_expand_label(label@.len(), context@.len(), len as nat),
         label_ok(label@),
         context@.len() <= 255,
         len <= 8160,
     ensures
+        final(rm).bytes() >= old(rm).bytes() - (m_expand_label(label@.len(), context@.len(), len as nat)),
         r.0@ == spec_hkdf_expand_label(secret@, label@, context@, len as nat),
         r.0@.len() == len,
         r.1@ <= c_expand_label(label@.len(), context@.len(), len as nat),
 {
-    let (info, Ghost(wl)) = hkdf_label_w(label, context, len as u16);
-    let (r, Ghost(we)) = hkdf_expand_work(secret.as_slice(), info.as_slice(), len);
+    let (info, Ghost(wl)) = hkdf_label_w(label, context, len as u16, Tracked(rm));
+    let (r, Ghost(we)) = hkdf_expand_work(secret.as_slice(), info.as_slice(), len, Tracked(rm));
     proof {
         lemma_spec_hkdf_expand_len(secret@, info@, len as nat);
     }
@@ -174,40 +190,46 @@ pub fn hkdf_expand_label_w(secret: &[u8; 32], label: &[u8], context: &[u8], len:
 
 /// HKDF-Expand-Label with Length = Hash.length = 32, as an array.
 #[ct::secret(secret, context)] #[ct::public(label)]
-pub fn hkdf_expand_label_32(secret: &[u8; 32], label: &[u8], context: &[u8]) -> (r: [u8; 32])
+pub fn hkdf_expand_label_32(secret: &[u8; 32], label: &[u8], context: &[u8], Tracked(rm): Tracked<&mut Room>) -> (r: [u8; 32])
     requires
+        old(rm).bytes() >= m_expand_label(label@.len(), context@.len(), 32),
         label_ok(label@),
         context@.len() <= 255,
     ensures
+        final(rm).bytes() >= old(rm).bytes() - (m_expand_label(label@.len(), context@.len(), 32)),
         r@ == spec_hkdf_expand_label(secret@, label@, context@, 32),
 {
-    hkdf_expand_label_32_w(secret, label, context).0
+    hkdf_expand_label_32_w(secret, label, context, Tracked(rm)).0
 }
 
 /// `hkdf_expand_label_32`, with its work: the expansion and the 32-octet copy.
 #[ct::secret(secret, context)] #[ct::public(label)]
-pub fn hkdf_expand_label_32_w(secret: &[u8; 32], label: &[u8], context: &[u8]) -> (r: ([u8; 32], Ghost<nat>))
+pub fn hkdf_expand_label_32_w(secret: &[u8; 32], label: &[u8], context: &[u8], Tracked(rm): Tracked<&mut Room>) -> (r: ([u8; 32], Ghost<nat>))
     requires
+        old(rm).bytes() >= m_expand_label(label@.len(), context@.len(), 32),
         label_ok(label@),
         context@.len() <= 255,
     ensures
+        final(rm).bytes() >= old(rm).bytes() - (m_expand_label(label@.len(), context@.len(), 32)),
         r.0@ == spec_hkdf_expand_label(secret@, label@, context@, 32),
         r.1@ <= c_expand_label(label@.len(), context@.len(), 32) + 32,
 {
-    let (mut v, Ghost(we)) = hkdf_expand_label_w(secret, label, context, 32);
+    let (mut v, Ghost(we)) = hkdf_expand_label_w(secret, label, context, 32, Tracked(rm));
     let (r, Ghost(wt)) = take32(&mut v);
     assert(v@ == zeroed(32));
     (r, Ghost(we + wt))
 }
 
 #[ct::secret(secret, transcript_hash)] #[ct::public(label)]
-pub fn derive_secret(secret: &[u8; 32], label: &[u8], transcript_hash: &[u8; 32]) -> (r: [u8; 32])
+pub fn derive_secret(secret: &[u8; 32], label: &[u8], transcript_hash: &[u8; 32], Tracked(rm): Tracked<&mut Room>) -> (r: [u8; 32])
     requires
+        old(rm).bytes() >= m_expand_label(label@.len(), 32, 32),
         label_ok(label@),
     ensures
+        final(rm).bytes() >= old(rm).bytes() - (m_expand_label(label@.len(), 32, 32)),
         r@ == spec_hkdf_expand_label(secret@, label@, transcript_hash@, 32),
 {
-    hkdf_expand_label_32(secret, label, transcript_hash.as_slice())
+    hkdf_expand_label_32(secret, label, transcript_hash.as_slice(), Tracked(rm))
 }
 
 } // verus!

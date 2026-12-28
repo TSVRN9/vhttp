@@ -5,6 +5,8 @@ use crate::bytes::*;
 use crate::hmac::*;
 use byteq::wipe::*;
 use vstd::prelude::*;
+use byteq::budget::Room;
+use byteq::room::zeros_in;
 
 verus! {
 
@@ -181,28 +183,32 @@ pub fn hkdf_extract_work(salt: &[u8], ikm: &[u8]) -> (r: ([u8; 32], Ghost<nat>))
 
 /// RFC 5869 §2.3; verified against spec_hkdf_expand. 8160 = 255 * HashLen is the output bound.
 #[ct::secret(prk, info)] #[ct::public(len)]
-pub fn hkdf_expand(prk: &[u8], info: &[u8], len: usize) -> (r: Vec<u8>)
+pub fn hkdf_expand(prk: &[u8], info: &[u8], len: usize, Tracked(rm): Tracked<&mut Room>) -> (r: Vec<u8>)
     requires
+        old(rm).bytes() >= len + info@.len() + 33,
         prk@.len() == 32,
         info@.len() <= MAX_INPUT_LEN,
         info@.len() + 33 <= usize::MAX,  // buf's length; implied by MAX_INPUT_LEN on 64-bit targets
         len <= 8160,
     ensures
+        final(rm).bytes() >= old(rm).bytes() - (len + info@.len() + 33),
         r@ == spec_hkdf_expand(prk@, info@, len as nat),
 {
-    hkdf_expand_work(prk, info, len).0
+    hkdf_expand_work(prk, info, len, Tracked(rm)).0
 }
 
 /// RFC 5869 §2.3, with its work.
 #[verifier::spinoff_prover]
 #[ct::secret(prk, info)] #[ct::public(len)]
-pub fn hkdf_expand_work(prk: &[u8], info: &[u8], len: usize) -> (r: (Vec<u8>, Ghost<nat>))
+pub fn hkdf_expand_work(prk: &[u8], info: &[u8], len: usize, Tracked(rm): Tracked<&mut Room>) -> (r: (Vec<u8>, Ghost<nat>))
     requires
+        old(rm).bytes() >= len + info@.len() + 33,
         prk@.len() == 32,
         info@.len() <= MAX_INPUT_LEN,
         info@.len() + 33 <= usize::MAX,  // buf's length; implied by MAX_INPUT_LEN on 64-bit targets
         len <= 8160,
     ensures
+        final(rm).bytes() >= old(rm).bytes() - (len + info@.len() + 33),
         r.0@ == spec_hkdf_expand(prk@, info@, len as nat),
         // per output block one HMAC over T(i-1) | info | i and the copies; the buffers' allocations
         r.1@ <= ((len + 31) / 32) as nat * (3 * info@.len() + 1000) + 2 * info@.len() + len + 100,
@@ -213,7 +219,7 @@ pub fn hkdf_expand_work(prk: &[u8], info: &[u8], len: usize) -> (r: (Vec<u8>, Gh
     let ghost iln: nat = info@.len();
     let ghost k1: nat = 3 * iln + 1000;
     // Made at their final lengths: out is len octets (filled to pos), buf is T(i-1) | info | i, rewritten in place.
-    let mut out: Vec<u8> = vec![0u8; len];
+    let mut out: Vec<u8> = zeros_in(len, Tracked(rm));
     let ghost mut work: nat = len as nat + 1;
     if n == 0 {
         assert(out@ =~= spec_hkdf_expand(prk@, info@, len as nat));
@@ -221,7 +227,7 @@ pub fn hkdf_expand_work(prk: &[u8], info: &[u8], len: usize) -> (r: (Vec<u8>, Gh
     }
     // info is copied once into buf (TLS HkdfLabel is <= 520 bytes); a streaming HMAC would avoid the copy.
     // buf is T(i-1) | info | i; T(0) is empty, so T(1) hashes buf[32..].
-    let mut buf: Vec<u8> = vec![0u8; info.len() + 33];
+    let mut buf: Vec<u8> = zeros_in(info.len() + 33, Tracked(rm));
     let ghost z = buf@;
     let Ghost(wi) = copy_at(&mut buf, 32, info);
     let ghost il = info@.len() as int;

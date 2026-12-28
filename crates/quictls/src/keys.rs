@@ -5,6 +5,7 @@ use byteq::wipe::*;
 use crypto::hkdf::*;
 use quic::aead::*;
 use vstd::prelude::*;
+use byteq::budget::Room;
 use byteq::budget::{tick, Budget};
 use byteq::wipe::*;
 
@@ -139,13 +140,15 @@ pub fn packet_keys(secret: &[u8; 32]) -> (r: PacketKeys)
 }
 
 #[ct::secret(dcid)]
-pub fn initial_keys(dcid: &[u8]) -> (r: KeyPair)
+pub fn initial_keys(dcid: &[u8], Tracked(rm): Tracked<&mut Room>) -> (r: KeyPair)
     requires
+        old(rm).bytes() >= A_INITIAL,
         dcid@.len() <= quic::codes::MAX_CID_LEN,
     ensures
+        final(rm).bytes() >= old(rm).bytes() - (A_INITIAL),
         r@ == rfc_initial_keys(dcid@),
 {
-    initial_keys_w(dcid).0
+    initial_keys_w(dcid, Tracked(rm)).0
 }
 
 /// `packet_keys`' work (AEAD-COST): three HKDF-Expand-Label calls of one output block each, their copies and the
@@ -195,10 +198,12 @@ pub fn packet_keys_w(secret: &[u8; 32]) -> (r: (PacketKeys, Ghost<nat>))
 
 /// `initial_keys`, with its work.
 #[ct::secret(dcid)]
-pub fn initial_keys_w(dcid: &[u8]) -> (r: (KeyPair, Ghost<nat>))
+pub fn initial_keys_w(dcid: &[u8], Tracked(rm): Tracked<&mut Room>) -> (r: (KeyPair, Ghost<nat>))
     requires
+        old(rm).bytes() >= A_INITIAL,
         dcid@.len() <= quic::codes::MAX_CID_LEN,
     ensures
+        final(rm).bytes() >= old(rm).bytes() - (A_INITIAL),
         r.0@ == rfc_initial_keys(dcid@),
         r.1@ <= x_initial_keys(dcid@.len()),
 {
@@ -210,8 +215,8 @@ pub fn initial_keys_w(dcid: &[u8]) -> (r: (KeyPair, Ghost<nat>))
     let (mut init, Ghost(wx)) = hkdf_extract_work(&INITIAL_SALT, dcid);
     let e: Vec<u8> = Vec::new();
     assert(e@ =~= Seq::<u8>::empty());
-    let (mut c, Ghost(wc)) = hkdf_expand_label_32_w(&init, &LABEL_CLIENT_IN, e.as_slice());
-    let (mut s, Ghost(ws)) = hkdf_expand_label_32_w(&init, &LABEL_SERVER_IN, e.as_slice());
+    let (mut c, Ghost(wc)) = hkdf_expand_label_32_w(&init, &LABEL_CLIENT_IN, e.as_slice(), Tracked(rm));
+    let (mut s, Ghost(ws)) = hkdf_expand_label_32_w(&init, &LABEL_SERVER_IN, e.as_slice(), Tracked(rm));
     let (rx, Ghost(wr)) = packet_keys_w(&c);
     let (tx, Ghost(wt)) = packet_keys_w(&s);
     wipe32(&mut init);
@@ -324,10 +329,11 @@ pub fn initial_keys_b(dcid: &[u8], Tracked(bud): Tracked<&mut Budget>) -> (r: Ke
         old(bud).n() - final(bud).n() <= x_initial_keys(dcid@.len()),
         final(bud).asked() <= old(bud).asked() + A_INITIAL,
 {
-    let (r, Ghost(w)) = initial_keys_w(dcid);
+    let tracked mut rm;
     proof {
-        Budget::ask(bud, A_INITIAL as nat);
+        rm = Budget::room(bud, A_INITIAL as nat);
     }
+    let (r, Ghost(w)) = initial_keys_w(dcid, Tracked(&mut rm));
     // dcid is at most MAX_CID_LEN (20) octets
     tick(Tracked(bud), 3 * (dcid.len() as u64) + 0x4000);
     assert(w <= 3 * dcid@.len() + 0x4000);

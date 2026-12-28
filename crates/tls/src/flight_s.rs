@@ -1019,10 +1019,11 @@ fn flight_mid_b(
     let _ = hash.absorb_b(sh.as_slice(), Tracked(b));
     let th1 = snap_b(hash, Tracked(b));
     tick(Tracked(b), 6 * K_KDF);
-    let hs = handshake_secrets(z, &th1);
+    let tracked mut rk;
     proof {
-        Budget::ask(b, A_HS_SECRETS as nat);
+        rk = Budget::room(b, A_HS_SECRETS as nat);
     }
+    let hs = handshake_secrets(z, &th1, Tracked(&mut rk));
     //= https://www.rfc-editor.org/rfc/rfc8446#section-4.3.1
     //# In all handshakes, the server MUST send the EncryptedExtensions
     //# message immediately after the ServerHello message.
@@ -1106,10 +1107,11 @@ fn flight_tail_b(
     let _ = hash.absorb_b(cv.as_slice(), Tracked(b));
     let th3 = snap_b(hash, Tracked(b));
     tick(Tracked(b), 3 * K_KDF);
-    let sfin = verify_data(&hs.server, &th3);
+    let tracked mut rk;
     proof {
-        Budget::ask(b, A_VERIFY as nat);
+        rk = Budget::room(b, A_VERIFY as nat);
     }
+    let sfin = verify_data(&hs.server, &th3, Tracked(&mut rk));
     let fin = ser_36_b(HT_FINISHED, &sfin, Tracked(b));
     proof {
         reveal(spec_finished_bytes);
@@ -1118,19 +1120,22 @@ fn flight_tail_b(
     let _ = hash.absorb_b(fin.as_slice(), Tracked(b));
     let th4 = snap_b(hash, Tracked(b));
     tick(Tracked(b), 7 * K_KDF);
-    let mut master = master_secret(&hs.hs);
+    let tracked mut rk;
     proof {
-        Budget::ask(b, A_MASTER as nat);
+        rk = Budget::room(b, A_MASTER as nat);
     }
+    let mut master = master_secret(&hs.hs, Tracked(&mut rk));
     let ghost master_v = master@;
-    let (c_ap, s_ap) = app_secrets(&master, &th4);
+    let tracked mut rk;
     proof {
-        Budget::ask(b, A_APP as nat);
+        rk = Budget::room(b, A_APP as nat);
     }
-    let cfin = verify_data(&hs.client, &th4);
+    let (c_ap, s_ap) = app_secrets(&master, &th4, Tracked(&mut rk));
+    let tracked mut rk;
     proof {
-        Budget::ask(b, A_VERIFY as nat);
+        rk = Budget::room(b, A_VERIFY as nat);
     }
+    let cfin = verify_data(&hs.client, &th4, Tracked(&mut rk));
     //= https://www.rfc-editor.org/rfc/rfc8446#section-4.4.3
     //# When sent, this message MUST appear immediately after
     //# the Certificate message and immediately prior to the Finished

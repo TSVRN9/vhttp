@@ -32,6 +32,16 @@ impl Room {
     pub closed spec fn bytes(&self) -> nat {
         self.bytes
     }
+
+    /// Gives up `k` of the bytes, for one buffer of `k`.
+    pub proof fn take(tracked &mut self, k: nat)
+        requires
+            k <= old(self).bytes(),
+        ensures
+            final(self).bytes() == old(self).bytes() - k,
+    {
+        self.bytes = (self.bytes - k) as nat;
+    }
 }
 
 impl Budget {

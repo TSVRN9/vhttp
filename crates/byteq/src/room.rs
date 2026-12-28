@@ -63,6 +63,24 @@ pub fn copy_in(s: &[u8], Tracked(rm): Tracked<Room>) -> (r: Vec<u8>)
     vstd::slice::slice_to_vec(s)
 }
 
+/// `n` zero octets, taken from a `Room` that a fn whose signature takes no Budget was lent: what it makes this way is within
+/// what its caller counted.
+#[ct::public(n)]
+pub fn zeros_in(n: usize, Tracked(rm): Tracked<&mut Room>) -> (r: Vec<u8>)
+    requires
+        n <= old(rm).bytes(),
+    ensures
+        r@ == Seq::new(n as nat, |i: int| 0u8),
+        final(rm).bytes() == old(rm).bytes() - n,
+{
+    proof {
+        rm.take(n as nat);
+    }
+    let r = vec![0u8; n];
+    assert(r@ =~= Seq::new(n as nat, |i: int| 0u8));
+    r
+}
+
 /// `x` in a box of its own, whose bytes were reported.
 pub fn box_in<T>(x: T, Tracked(rm): Tracked<Room>) -> (r: Box<T>)
     requires

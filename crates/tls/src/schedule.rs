@@ -57,6 +57,8 @@ use crypto::hkdf::*;
 use crypto::hmac::*;
 use crypto::sha256::*;
 use vstd::prelude::*;
+use byteq::budget::Room;
+use crate::ask::*;
 
 verus! {
 
@@ -135,14 +137,17 @@ impl View for HsSecrets {
 
 /// `Derive-Secret(secret, "derived", "")`.
 #[ct::secret(secret)]
-fn derived(secret: &[u8; 32]) -> (r: [u8; 32])
+fn derived(secret: &[u8; 32], Tracked(rm): Tracked<&mut Room>) -> (r: [u8; 32])
+    requires
+        old(rm).bytes() >= A_LABEL,
     ensures
+        final(rm).bytes() >= old(rm).bytes() - (A_LABEL),
         r@ == spec_derive_secret(secret@, LABEL_DERIVED@, seq![]),
 {
     let empty: Vec<u8> = Vec::new();
     let h = sha256(empty.as_slice());
     assert(empty@ == Seq::<u8>::empty());
-    derive_secret(secret, &LABEL_DERIVED, &h)
+    derive_secret(secret, &LABEL_DERIVED, &h, Tracked(rm))
 }
 
 fn zeros() -> (r: [u8; 32])
@@ -156,18 +161,21 @@ fn zeros() -> (r: [u8; 32])
 
 /// `th` is Transcript-Hash(ClientHello...ServerHello).
 #[ct::secret(ecdhe)] #[ct::public(th)]
-pub fn handshake_secrets(ecdhe: &[u8; 32], th: &[u8; 32]) -> (r: HsSecrets)
+pub fn handshake_secrets(ecdhe: &[u8; 32], th: &[u8; 32], Tracked(rm): Tracked<&mut Room>) -> (r: HsSecrets)
+    requires
+        old(rm).bytes() >= A_HS_SECRETS,
     ensures
+        final(rm).bytes() >= old(rm).bytes() - (A_HS_SECRETS),
         r.hs@ == spec_handshake_secret(ecdhe@),
         r.client@ == spec_hkdf_expand_label(r.hs@, LABEL_C_HS@, th@, 32),
         r.server@ == spec_hkdf_expand_label(r.hs@, LABEL_S_HS@, th@, 32),
 {
     let z = zeros();
     let mut early = hkdf_extract(z.as_slice(), z.as_slice());
-    let mut salt = derived(&early);
+    let mut salt = derived(&early, Tracked(rm));
     let hs = hkdf_extract(salt.as_slice(), ecdhe.as_slice());
-    let client = derive_secret(&hs, &LABEL_C_HS, th);
-    let server = derive_secret(&hs, &LABEL_S_HS, th);
+    let client = derive_secret(&hs, &LABEL_C_HS, th, Tracked(rm));
+    let server = derive_secret(&hs, &LABEL_S_HS, th, Tracked(rm));
     wipe32(&mut early);
     wipe32(&mut salt);
     assert(early@ == zeroed(32) && salt@ == zeroed(32));
@@ -175,12 +183,15 @@ pub fn handshake_secrets(ecdhe: &[u8; 32], th: &[u8; 32]) -> (r: HsSecrets)
 }
 
 #[ct::secret(hs)]
-pub fn master_secret(hs: &[u8; 32]) -> (r: [u8; 32])
+pub fn master_secret(hs: &[u8; 32], Tracked(rm): Tracked<&mut Room>) -> (r: [u8; 32])
+    requires
+        old(rm).bytes() >= A_MASTER,
     ensures
+        final(rm).bytes() >= old(rm).bytes() - (A_MASTER),
         r@ == spec_master_secret(hs@),
 {
     let z = zeros();
-    let mut salt = derived(hs);
+    let mut salt = derived(hs, Tracked(rm));
     let r = hkdf_extract(salt.as_slice(), z.as_slice());
     wipe32(&mut salt);
     assert(salt@ == zeroed(32));
@@ -189,31 +200,41 @@ pub fn master_secret(hs: &[u8; 32]) -> (r: [u8; 32])
 
 /// `th` is Transcript-Hash(ClientHello...server Finished); returns (client, server).
 #[ct::secret(master)] #[ct::public(th)]
-pub fn app_secrets(master: &[u8; 32], th: &[u8; 32]) -> (r: ([u8; 32], [u8; 32]))
+pub fn app_secrets(master: &[u8; 32], th: &[u8; 32], Tracked(rm): Tracked<&mut Room>) -> (r: ([u8; 32], [u8; 32]))
+    requires
+        old(rm).bytes() >= A_APP,
     ensures
+        final(rm).bytes() >= old(rm).bytes() - (A_APP),
         r.0@ == spec_hkdf_expand_label(master@, LABEL_C_AP@, th@, 32),
         r.1@ == spec_hkdf_expand_label(master@, LABEL_S_AP@, th@, 32),
 {
-    (derive_secret(master, &LABEL_C_AP, th), derive_secret(master, &LABEL_S_AP, th))
+    let c = derive_secret(master, &LABEL_C_AP, th, Tracked(rm));
+    (c, derive_secret(master, &LABEL_S_AP, th, Tracked(rm)))
 }
 
 #[ct::secret(base)]
-pub fn finished_key(base: &[u8; 32]) -> (r: [u8; 32])
+pub fn finished_key(base: &[u8; 32], Tracked(rm): Tracked<&mut Room>) -> (r: [u8; 32])
+    requires
+        old(rm).bytes() >= A_VERIFY,
     ensures
+        final(rm).bytes() >= old(rm).bytes() - (A_VERIFY),
         r@ == spec_finished_key(base@),
 {
     let empty: Vec<u8> = Vec::new();
     assert(empty@ == Seq::<u8>::empty());
-    hkdf_expand_label_32(base, &LABEL_FINISHED, empty.as_slice())
+    hkdf_expand_label_32(base, &LABEL_FINISHED, empty.as_slice(), Tracked(rm))
 }
 
 /// `th` is Transcript-Hash(Handshake Context, Certificate*, CertificateVerify*).
 #[ct::secret(base)] #[ct::public(th)]
-pub fn verify_data(base: &[u8; 32], th: &[u8; 32]) -> (r: [u8; 32])
+pub fn verify_data(base: &[u8; 32], th: &[u8; 32], Tracked(rm): Tracked<&mut Room>) -> (r: [u8; 32])
+    requires
+        old(rm).bytes() >= A_VERIFY,
     ensures
+        final(rm).bytes() >= old(rm).bytes() - (A_VERIFY),
         r@ == spec_hmac_sha256(spec_finished_key(base@), th@),
 {
-    let mut k = finished_key(base);
+    let mut k = finished_key(base, Tracked(rm));
     let r = hmac_sha256(k.as_slice(), th.as_slice());
     wipe32(&mut k);
     assert(k@ == zeroed(32));
