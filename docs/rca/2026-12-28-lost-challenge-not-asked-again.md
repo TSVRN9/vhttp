@@ -5,7 +5,7 @@
   "A liveness or path validation check using PATH_CHALLENGE frames is sent periodically until a matching PATH_RESPONSE frame is received or until there is no remaining need for liveness or path validation checking."
   Nor is a lost challenge sent again on a path that no move leaves.
 - **And in the statement**: the first `master::underway` (the same day) excused that run. Mended: it asks that the challenge's packet be not `missing`, and that no
-  later challenge there was answered (`critic::debt::lemma_lost_challenge_underway_rejects`, `lemma_answered_since_underway_rejects`).
+  later challenge there was answered; the loss is asked of all the acts, so one declared lost after the leave is owed too (second review) (`critic::debt::lemma_lost_challenge_underway_rejects`, `lemma_answered_since_underway_rejects`).
 - **Escape**: the excuse was written to what the server does (its timer), not to the RFC's sentences on a lost frame. `challenge_out`, next to it, had the clause.
 - **Class**: a new excuse narrower than the clause beside it was not compared with that clause.
 - **Sweep**: `challenge_out` and `owes_challenge` ask of loss already.
