@@ -155,6 +155,7 @@ proof fn lemma_sent_from(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, at: 
     ensures
         sendable(h, cfg, l, a, at, ps, gens),
 {
+    hide(past_window);
     reveal(fits);
     reveal(wired);
     reveal(fresh_fine);
