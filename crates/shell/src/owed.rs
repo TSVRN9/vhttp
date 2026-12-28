@@ -40,6 +40,9 @@ use quictls::qsg::got::*;
 #[cfg(verus_keep_ghost)]
 use quictls::qsg::recs::last_dgram;
 
+#[cfg(verus_keep_ghost)]
+use quic::datagram::SpecOutPacket;
+
 verus! {
 
 // =====================================================================================================================
@@ -123,7 +126,27 @@ pub proof fn lemma_unspoilt_hist(h: Seq<Ev>, h2: Seq<Ev>, a: Seq<Act>, id: u64)
     reveal(stream_error);
 }
 
+/// A datagram sent stays answered where the responses written stay.
+#[verifier::spinoff_prover]
+proof fn lemma_frames_keep(h: Seq<Ev>, h2: Seq<Ev>, cfg: SpecConfig, l: Life, m: Life, a: Seq<Act>, ps: Seq<SpecOutPacket>)
+    requires
+        holds_on(l, m),
+        forall|x: int, y: int| 0 <= x < ps.len() && 0 <= y < ps[x].frames.len() ==> owed_frame(h, cfg, l, a, #[trigger] ps[x].frames[y]),
+    ensures
+        forall|x: int, y: int| 0 <= x < ps.len() && 0 <= y < ps[x].frames.len() ==> owed_frame(h2, cfg, m, a, #[trigger] ps[x].frames[y]),
+{
+    hide(read_bytes);
+    assert forall|id: u64| #[trigger] read_bytes(h2, a, id) == read_bytes(h, a, id) by {
+        lemma_same_bytes(h, h2, a, id);
+    }
+    assert forall|x: int, y: int| 0 <= x < ps.len() && 0 <= y < ps[x].frames.len() implies owed_frame(
+        h2, cfg, m, a, #[trigger] ps[x].frames[y]) by {
+        assert(owed_frame(h, cfg, l, a, ps[x].frames[y]));
+    }
+}
+
 /// The acts there were stay as they should be.
+#[verifier::spinoff_prover]
 proof fn lemma_owed_keeps(h: Seq<Ev>, h2: Seq<Ev>, cfg: SpecConfig, l: Life, m: Life, i: int)
     requires
         owed_all(h, cfg, l),
@@ -132,24 +155,19 @@ proof fn lemma_owed_keeps(h: Seq<Ev>, h2: Seq<Ev>, cfg: SpecConfig, l: Life, m: 
     ensures
         owed_act(h2, cfg, m, i),
 {
+    hide(read_bytes);
     reveal(owed_all);
     assert(owed_act(h, cfg, l, i));
     let a = l.acts.take(i);
     assert(m.acts.take(i) =~= a && m.acts[i] == l.acts[i]) by {
         assert(l.acts =~= m.acts.take(l.acts.len() as int));
     }
-    assert forall|id: u64| #[trigger] read_bytes(h2, a, id) == read_bytes(h, a, id) by {
-        assert(a.take(a.len() as int) =~= a);
-        lemma_calm_bytes(h, h2, a, a, id);
-    }
-    assert forall|id: u64| #[trigger] unspoilt(h2, a, id) == unspoilt(h, a, id) by {
+    if let Act::Reply { id } = l.acts[i] {
+        lemma_same_bytes(h, h2, a, id);
         lemma_unspoilt_hist(h, h2, a, id);
     }
     if let Act::Sent { ps, .. } = l.acts[i] {
-        assert forall|x: int, y: int| 0 <= x < ps.len() && 0 <= y < ps[x].frames.len() implies owed_frame(
-            h2, cfg, m, a, #[trigger] ps[x].frames[y]) by {
-            assert(owed_frame(h, cfg, l, a, ps[x].frames[y]));
-        }
+        lemma_frames_keep(h, h2, cfg, l, m, a, ps);
     }
 }
 
