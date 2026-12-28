@@ -89,6 +89,17 @@ use quic::protect::*;
 #[allow(unused_imports)]
 use tls::flight::Level;
 
+#[cfg(verus_keep_ghost)]
+use crate::api_spec::qs_drops::{cx_of, lemma_tail_quiet};
+#[cfg(verus_keep_ghost)]
+use quic::api_spec::passes::{open_next_kp, pass_at, pass_due, passes, PassCx};
+#[cfg(verus_keep_ghost)]
+use quic::api_spec::passes_flat::{all_over, lemma_all_same};
+#[cfg(verus_keep_ghost)]
+use quic::api_spec::pipe_step::{pass_cx, pipe_mid};
+#[cfg(verus_keep_ghost)]
+use quic::api_spec::conn_step::conn_step_on_datagram;
+
 verus! {
 
 /// From `a` to `b` the count did not fall, unless the keys were forgotten; and keys forgotten do not come back.
@@ -221,6 +232,93 @@ pub proof fn lemma_limit_ends(s1: SpecQuicServer, s3: SpecQuicServer, s3c: SpecQ
     }
 }
 
+// ---- the passes behind the first walk --------------------------------------------------------------------------------
+
+/// Passes that would run past the integrity limit end with the connection ended, or with the limit passed.
+#[verifier::spinoff_prover]
+proof fn lemma_passes_past(w: PassCx, m: SpecConn, off: nat, kp: Option<SpecKeyPhase>, f: nat, n: SpecConn, kp1: Option<SpecKeyPhase>, f1: nat)
+    requires
+        passes(w, m, off, kp, f, n, kp1, f1),
+        all_over(w, off, kp, f),
+    ensures
+        n.v_phase_spec() is Open ==> rx_over(kp1, f1),
+    decreases w.d.len() - off,
+{
+    hide(rfc_unprotect_kp);
+    hide(pass_at);
+    if pass_due(w, m, off, kp, f) {
+        let r = open_next_kp(w, off, kp, f);
+        if r.0.len() == 0 && r.1 is None {
+            lemma_passes_past(w, m, r.4, r.2, r.3, n, kp1, f1);
+        } else {
+            let b = choose|b: SpecConn| #[trigger] pass_at(w, m, off, kp, f, b) && passes(w, b, r.4, r.2, r.3, n, kp1, f1);
+            lemma_passes_past(w, b, r.4, r.2, r.3, n, kp1, f1);
+        }
+    }
+}
+
+/// The pipeline past the limit (`past_limit`) leaves the connection ended, or the limit passed for the close to come.
+#[verifier::spinoff_prover]
+proof fn lemma_received_past(s0: SpecQuicServer, s1: SpecQuicServer, d: Seq<u8>, path: PathId, now: u64, rand: Seq<u8>)
+    requires
+        h3s_step_receive_kp(s0.h3s, s0.keys, s0.kp, s0.failed_lh, qs_nn(s0), d, path, now, rand, s1.h3s, s1.kp, s1.failed_lh),
+        past_limit(s0, d, now),
+    ensures
+        s1.h3s.conn.v_phase_spec() is Open ==> rx_over(s1.kp, s1.failed_lh),
+{
+    hide(rfc_open_datagram_kp);
+    hide(conn_step_on_datagram);
+    reveal(h3s_step_receive_kp);
+    let c = s0.h3s.conn;
+    let rx = rx_of_kp(c, s0.keys, s0.kp, s0.failed_lh, qs_nn(s0), d, now);
+    let w = pass_cx(c, s0.keys, qs_nn(s0), d, path, now, rand);
+    let (m, c1) = choose|m: SpecConn, c1: SpecConn| #[trigger] pipe_mid(w, c, rx.0, rx.1, rx.2, m, c1, s1.h3s.conn, s1.kp, s1.failed_lh);
+    if let Some(t) = rx.0.reset_tail {
+        lemma_tail_quiet(c1, s1.h3s.conn, t, now);
+    }
+    if !rx_over(rx.1, rx.2) {
+        lemma_all_same(cx_of(s0, d, now), w, rx.0.end, rx.1, rx.2);
+        lemma_passes_past(w, m, rx.0.end, rx.1, rx.2, c1, s1.kp, s1.failed_lh);
+    }
+}
+
+/// `lemma_limit_receive`, between its middle states.
+#[verifier::spinoff_prover]
+proof fn lemma_limit_mid(old: SpecQuicServer, d: Seq<u8>, path: PathId, now: u64, r: SpecRand, new: SpecQuicServer, ev: Seq<AppEvent>,
+    s1: SpecQuicServer, s2: SpecQuicServer, s2b: SpecQuicServer, s3: SpecQuicServer, s3c: SpecQuicServer)
+    requires
+        receive_mid_kp(old, d, path, now, r, new, ev, s1, s2, s2b, s3, s3c),
+        kept_of(old),
+        past_limit(old, d, now),
+        keyed(new),
+    ensures
+        !(new.h3s.conn.v_phase_spec() is Open),
+{
+    if new.h3s.conn.v_phase_spec() is Open {
+        lemma_worn_received(old, s1, d, path, now, r.conn);
+        assert(kept_of(s1)) by {
+            reveal(worn_on);
+        }
+        lemma_fails_glue(s1, s2);
+        if s2b != s2 || s3 != s2 {
+            lemma_fails_refed(s2, s2b, d, path, now, r.refeed);
+            lemma_fails_glue(s2b, s3);
+            lemma_fails_trans(s2, s2b, s3);
+            lemma_fails_trans(s1, s2, s3);
+            super::kp::lemma_refeed_conn(s2, s2b, qs_nn(s2), d, path, now, r.refeed);
+        }
+        lemma_fails_glue(s3c, new);
+        assert(fails_on(s3, new)) by {
+            reveal(fails_on);
+            assert(s3c.kp == s3.kp && s3c.log == s3.log && s3c.failed_lh == s3.failed_lh);
+        }
+        // nothing behind the pipeline reopens the connection
+        assert(s1.h3s.conn.v_phase_spec() is Open);
+        lemma_received_past(old, s1, d, path, now, r.conn);
+        lemma_limit_ends(s1, s3, s3c, new, now);
+    }
+}
+
 //= https://www.rfc-editor.org/rfc/rfc9001#section-6.6
 //# If the total number of received packets that fail authentication within
 //# the connection, across all keys, exceeds the integrity limit for the
@@ -236,29 +334,11 @@ pub proof fn lemma_limit_receive(old: SpecQuicServer, d: Seq<u8>, path: PathId, 
     ensures
         !(new.h3s.conn.v_phase_spec() is Open),
 {
+    hide(receive_mid_kp);
     reveal(receive_step);
     let (s1, s2, s2b, s3, s3c) = choose|s1: SpecQuicServer, s2: SpecQuicServer, s2b: SpecQuicServer, s3: SpecQuicServer, s3c: SpecQuicServer|
         #[trigger] receive_mid_kp(old, d, path, now, r, new, ev, s1, s2, s2b, s3, s3c);
-    lemma_worn_received(old, s1, d, path, now, r.conn);
-    assert(kept_of(s1)) by {
-        reveal(worn_on);
-    }
-    assert(rx_over(s1.kp, s1.failed_lh)) by {
-        reveal(h3s_step_receive_kp);
-    }
-    lemma_fails_glue(s1, s2);
-    if s2b != s2 || s3 != s2 {
-        lemma_fails_refed(s2, s2b, d, path, now, r.refeed);
-        lemma_fails_glue(s2b, s3);
-        lemma_fails_trans(s2, s2b, s3);
-        lemma_fails_trans(s1, s2, s3);
-    }
-    lemma_fails_glue(s3c, new);
-    assert(fails_on(s3, new)) by {
-        reveal(fails_on);
-        assert(s3c.kp == s3.kp && s3c.log == s3.log && s3c.failed_lh == s3.failed_lh);
-    }
-    lemma_limit_ends(s1, s3, s3c, new, now);
+    lemma_limit_mid(old, d, path, now, r, new, ev, s1, s2, s2b, s3, s3c);
 }
 
 } // verus!
