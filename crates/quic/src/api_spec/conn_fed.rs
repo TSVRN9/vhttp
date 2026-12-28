@@ -401,6 +401,8 @@ pub proof fn lemma_fed_pass(a: SpecConn, b: SpecConn, path: PathId, len: usize, 
     requires
         a.rs is Some,
         conn_step_pass(a, b, path, len, packets, error, now, rand, first),
+        // a further pass is of an open connection (`pass_due`)
+        first || a.v_phase_spec() is Open,
     ensures
         conn_fed(a, b, Some(path), if first || !a.paths.paths.ever(path) { len as nat } else { 0 }),
 {
@@ -411,7 +413,7 @@ pub proof fn lemma_fed_pass(a: SpecConn, b: SpecConn, path: PathId, len: usize, 
         reveal(crate::rfc_conn::conn_took_logged);
         super::echoes::lemma_echoes_took(a, b, path, len, now, packets, error, took);
     }
-    assert(len == 0 || !a.v_has_path(path) ==> crate::conn::conn_owed_kept(a, b)) by {
+    assert(len == 0 || !a.v_has_path(path) || !first && a.v_phase_spec() is Open ==> crate::conn::conn_owed_kept(a, b)) by {
         reveal(crate::conn::conn_frames_judged);
     }
     if b.v_phase_spec() is Open && b.paths.paths.has(path) && !a.paths.paths.has(path) {
@@ -444,7 +446,8 @@ proof fn lemma_fed_heard(a: SpecConn, b: SpecConn, len: usize, error: Option<(u6
         super::conn_paths::conn_paths_fresh(a, b),
         super::echoes::echoes_fed(a, b),
         b.hs.hs_path == a.hs.hs_path,
-        len == 0 || !a.v_has_path(cx.path) ==> crate::conn::conn_owed_kept(a, b),
+        len == 0 || !a.v_has_path(cx.path) || !first && a.v_phase_spec() is Open ==> crate::conn::conn_owed_kept(a, b),
+        first || a.v_phase_spec() is Open,
         b.v_phase_spec() is Open && b.paths.paths.has(cx.path) && !a.paths.paths.has(cx.path) ==> b.rx_log.len() > a.rx_log.len(),
         !(a.v_phase_spec() is Open) ==> b.paths.paths.ids() == a.paths.paths.ids(),
         first && a.v_has_path(cx.path) && a.v_phase_spec() is Open ==> crate::conn::recv_counted(a.v_amp_trace(cx.path), b.v_amp_trace(cx.path), cx.len),
@@ -511,15 +514,17 @@ proof fn lemma_fed_more(a: SpecConn, x: SpecConn, y: SpecConn, path: PathId, len
     ensures
         conn_fed(a, y, Some(path), len),
 {
-    let m = if x.paths.paths.ever(path) { 0 } else { len };
-    lemma_fed_trans(a, x, y, Some(path), len, m);
-    reveal(conn_fed);
-    assert forall|i: PathId| recv_sum(#[trigger] tr(y.paths.paths, i)) <= recv_sum(tr(a.paths.paths, i)) + if Some(path) == Some(i) { len } else { 0 } by {
-        assert(recv_sum(tr(y.paths.paths, i)) <= recv_sum(tr(x.paths.paths, i)) + if Some(path) == Some(i) { m } else { 0 });
-        assert(recv_sum(tr(x.paths.paths, i)) <= recv_sum(tr(a.paths.paths, i)) + if Some(path) == Some(i) { len } else { 0 });
-        if i == path && !x.paths.paths.ever(path) {
-            assert(tr(x.paths.paths, i).len() == 0);
+    if x.paths.paths.ever(path) {
+        // the path was the connection's, so the pass takes up none under its id
+        assert(y.paths.paths.has(path) ==> x.paths.paths.has(path)) by {
+            reveal(conn_fed);
         }
+        lemma_fed_trans(a, x, y, Some(path), len, 0);
+    } else {
+        // the first passes took up no path: they counted nothing on one
+        assert(!x.paths.paths.has(path));
+        lemma_fed_unheld(a, x, path, len);
+        lemma_fed_trans(a, x, y, Some(path), 0, len);
     }
 }
 
