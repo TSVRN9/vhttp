@@ -1034,6 +1034,17 @@ proof fn lemma_moved(cfg: SpecConfig, xs: Seq<Addr>, d: Seq<u8>, p: SpecPlain, n
     }
 }
 
+proof fn lemma_moved_unasked(h: Seq<Ev>, n: nat, p: SpecPlain, to: Addr)
+    ensures
+        challenges_to(h, moved_acts(n, p), to) == 0,
+    decreases n,
+{
+    if n > 0 {
+        assert(moved_acts(n, p).drop_last() =~= moved_acts((n - 1) as nat, p));
+        lemma_moved_unasked(h, (n - 1) as nat, p, to);
+    }
+}
+
 /// MM-115: a connection that opened packets from as many addresses as it keeps takes none from a further one, `y`. Once it forgot the
 /// first it does; and forgetting the second too, for want of room there now is, is refused.
 #[verifier::spinoff_prover]
@@ -1059,6 +1070,7 @@ pub proof fn lemma_forgets_two_rejects(cfg: SpecConfig, l: Life, xs: Seq<Addr>, 
     assert(at_home(h, a, y)) by {
         assert(a[0]->Opened_at == 1 && ev_peer(h[1]) == xs[0]);
     }
+    lemma_moved_unasked(h, xs.len(), p, xs[1]);
     lemma_forgotten_makes_room(h, cfg, l, a, xs[0], y, xs[1]);
 }
 

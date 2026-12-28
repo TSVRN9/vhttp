@@ -1,8 +1,8 @@
 diff --git a/crates/quic/src/h3s_pump.rs b/crates/quic/src/h3s_pump.rs
-index 5b2275717..7a21f07cf 100644
+index cb414d588..d1260b3b3 100644
 --- a/crates/quic/src/h3s_pump.rs
 +++ b/crates/quic/src/h3s_pump.rs
-@@ -1316,7 +1316,7 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
+@@ -1318,7 +1318,7 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
                  self.es = Ghost(h3s_es_next(c0, self.conn.view(), self.es@));
              },
              Output::CloseConnection { code } => {

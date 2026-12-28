@@ -579,6 +579,7 @@ proof fn lemma_came_there(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, at:
 }
 
 /// A packet that came, as the connection's log has it, came by the acts.
+#[verifier::spinoff_prover]
 proof fn lemma_came_acts(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, log: Seq<TlsCall>, at: int, g: nat, pn: u64)
     requires
         told_by(h, cfg.chains, Life { acts: a, ..l }, log),

@@ -53,7 +53,7 @@ pub open spec fn refusable(cfg: SpecConfig, d: Seq<u8>, from: Addr, now: u64) ->
 /// owes no Retry and no close (RFC 9000 §5.2.2).
 pub proof fn lemma_refused_unasked(s: SpecServer, d: Seq<u8>, from: Addr, now: u64, r: SpecRand)
     requires
-        route_spec(s.route, d) is NewInitial,
+        shell_route(s, d, from) is NewInitial,
         refusable(s.cfg, d, from, now),
         initial_adm(s, d, from, now) is New,
         !s.stop,

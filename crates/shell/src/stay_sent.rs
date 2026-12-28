@@ -22,13 +22,13 @@ pub open spec fn windows_fit(h: Seq<Ev>, cfg: SpecConfig, l: Life) -> bool {
 }
 
 /// Of the datagram `h[at]`, after the acts `a` of a life that stayed: where it goes, and that it may go now, but for a persistent congestion
-/// not counted, and for the window of one that validates a path or brings HANDSHAKE_DONE (`takes_reserve`).
+/// not counted, and for the window of one that validates a path or brings HANDSHAKE_DONE (`takes_reserve`) at the last time a life that `ran_out` sends.
 #[verifier::opaque]
 pub open spec fn window_had(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, at: int, ps: Seq<SpecOutPacket>) -> bool {
     let to = ev_peer(h[at]);
     stays(h, l) ==> {
         &&& to == current_path(h, cfg, l, a)
-        &&& weighs_any(h, at, ps) ==> (none_kept(h, cfg, l, a) && flight_bytes(h, cfg, l, a, to) + ps_flight(ps) <= cc(h, a, to).cwnd || takes_reserve(ps)) && burst(
+        &&& weighs_any(h, at, ps) ==> (none_kept(h, cfg, l, a) && flight_bytes(h, cfg, l, a, to) + ps_flight(ps) <= cc(h, a, to).cwnd || takes_reserve(ps) && no_later_send(h, l, at) && ran_out(h, l)) && burst(
             h,
             cfg,
             l,
@@ -72,25 +72,6 @@ proof fn lemma_goes_to(h: Seq<Ev>, cfg: SpecConfig, l: Life, n: int, x: Addr)
     reveal(dgram_from);
     let i = choose|i: int| 0 <= i < a.len() && crate::when_came::from_there(h, #[trigger] a[i], ev_peer(h[at]));
     assert(a[i] == l.acts[i]);
-}
-
-/// ... and says no stream data again whose acknowledgment recovery took in.
-#[verifier::spinoff_prover]
-pub proof fn lemma_stay_hushed(h: Seq<Ev>, cfg: SpecConfig, l: Life, n: int)
-    requires
-        windows_fit(h, cfg, l),
-        stays(h, l),
-        0 <= n < l.acts.len(),
-        l.acts[n] is Sent,
-    ensures
-        crate::hushed::hushed(h, l.acts.take(n), l.acts[n]->Sent_ps),
-{
-    let x = choose|x: Addr| #[trigger] one_address(h, l, x);
-    assert(act_fits(h, cfg, l, x, l.acts.take(n), l.acts[n])) by {
-        reveal(windows_fit);
-        reveal(all_fits);
-    }
-    reveal(act_fits);
 }
 
 #[verifier::spinoff_prover]

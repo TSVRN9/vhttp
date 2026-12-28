@@ -18,6 +18,10 @@ Of a connection that is no longer open and shows none of its end, the premise no
 is over for one of the reasons of `shut_silent::unshown`: the client's reset token came, its last packet retired the IDs, a packet number space is
 spent, a challenge has no answer, or it went still. For every other one the duty is proved absent (`lemma_silent_owes_none`).
 
+## Step 3: queued connections with recovery's queue empty (`cl-close-asleep/queued.patch`, applied)
+Of an open connection, queued or not, whose client had not moved and whose recovery queue holds no record (`uses_rest::again_owed`): what
+`resting::again_duty` names is not owed. With a record waiting it may be (row moves-lost-queue).
+
 ## Not merged, and why
 - `claude/lift2-echo-done-duty-nigzee`: the record bound (`home_fits::lemma_tracked_any`); only the carryovers rows conflict.
 - `phase-cl-lift2-stream`: conflicts with the change of `reset_corner` that `phase-srv-int` already has. It is about `resets_answered`.
@@ -42,3 +46,7 @@ Handed over at 794dfb118 (was eaf6956e9 on phase-cl-asleep2, before its attribut
 Not run: ct-check (the exec code changed is what the merged branches bring), interop, mutant runs.
 
 phase-srv-int up to 4b294e2dd merged in and handed over at 86ea8ba47, with the same checks and h3 whole on seed 0.
+
+Step 2 handed over at c2fd82b1e: shell whole on seed 0, its changed modules on seeds 1 to 4, cargo test, the cheap gates, the mutant registry.
+
+Step 3 handed over at d2acf6b6a: its changed modules and their direct users on seeds 1 to 4, shell whole on seed 0 but home_over (then fixed and checked by module), cargo test, the cheap gates (carryovers.sh complains only of the roadmap cell of phase cl-asleep2, the merge's to fill).

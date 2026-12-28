@@ -123,10 +123,28 @@ pub open spec fn flies(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, x: Pkt
 }
 
 /// The path to `to` may be forgotten: it was never validated, the connection is not on it, and it knows as many addresses as
-/// it keeps paths. RFC 9000 §9.3 leaves the number of paths kept to the server.
+/// it keeps paths, or `quic::path::MAX_PAST` challenges went there and none was answered (`validated` counts an answer to any).
+/// RFC 9000 §9.3 leaves the number of paths kept to the server, and §8.2.4 when it abandons a validation.
 pub open spec fn drop_ok(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, to: Addr) -> bool {
     &&& addrs(h, a).contains(to) && !validated(h, a, to) && to != current_path(h, cfg, l, a)
-    &&& addrs(h, a).len() >= quic::path::MAX_PATHS
+    &&& addrs(h, a).len() >= quic::path::MAX_PATHS || challenges_to(h, a, to) >= quic::path::MAX_PAST
+}
+
+/// The datagrams with a PATH_CHALLENGE that went to `to` since its path was last forgotten.
+pub open spec fn challenges_to(h: Seq<Ev>, a: Seq<Act>, to: Addr) -> nat
+    decreases a.len(),
+{
+    if a.len() == 0 || a.last() == (Act::Dropped { to }) {
+        0
+    } else {
+        challenges_to(h, a.drop_last(), to) + if challenges(h, a.last(), to) { 1nat } else { 0 }
+    }
+}
+
+/// Act `x` sent `to` a PATH_CHALLENGE.
+pub open spec fn challenges(h: Seq<Ev>, x: Act, to: Addr) -> bool {
+    x matches Act::Sent { at, ps, .. } && ev_peer(h[at]) == to && exists|i: int, j: int|
+        0 <= i < ps.len() && 0 <= j < ps[i].frames.len() && #[trigger] ps[i].frames[j] is PathChallenge
 }
 
 /// Packet `x` left before its path was last forgotten.

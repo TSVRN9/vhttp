@@ -186,6 +186,22 @@ fn a2_closes_0x178() {
     assert_eq!(ps[0].frames, vec![CC(0x178)]);
     assert_eq!(key_slots(&s), [true, false, false]);
 }
+/// RFC 9000 §10.2: a connection closed by its first datagram is kept for three probe timeouts from that close, its close sent or not.
+#[test]
+fn refused_first_datagram_kept_three_pto() {
+    for send in [true, false] {
+        let mut s = accept(&qc::A2);
+        if send {
+            tx(&mut s, 0).expect("the close");
+        }
+        let t = s.next_timeout(Tracked::assume_new()).expect("the closing period's end");
+        assert!(t >= 2_997_000, "{t}"); // three times the initial PTO, 999 ms (RFC 9002 §6.2.2)
+        s.on_timeout(t - 1, &R(2).conn, Tracked::assume_new());
+        assert!(!s.is_closed(Tracked::assume_new()));
+        s.on_timeout(t, &R(3).conn, Tracked::assume_new());
+        assert!(s.is_closed(Tracked::assume_new()));
+    }
+}
 /// The `initial_source_connection_id` of curl's ClientHello.
 fn curl_scid() -> Vec<u8> {
     let (_, e) = tc::split_ch(tc::CURL_CH);

@@ -386,7 +386,7 @@ proof fn lemma_begun_born(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, uni
         lives_are(run, units, ls),
         0 <= k < units.len(),
         units[k] is Datagram,
-        route_spec(run[k].route, units[k]->Datagram_d) is NewInitial,
+        shell_route(run[k], units[k]->Datagram_d, units[k]->Datagram_from) is NewInitial,
         run[k + 1].slots != run[k].slots,
     ensures
         begins_at(ls, run[k].hist.len() as int),
@@ -643,7 +643,7 @@ proof fn lemma_begun_new(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, unit
         h[at] is Recv,
         took(run[k], units[k], run[k + 1], ev_data(h[at]), ev_peer(h[at]), ev_now(h[at])),
         units[k] is Datagram,
-        route_spec(run[k].route, ev_data(h[at])) is NewInitial,
+        shell_route(run[k], ev_data(h[at]), ev_peer(h[at])) is NewInitial,
         opens_first(ev_data(h[at])),
         has_room(run[k]),
         !(token_of(run[k], ev_data(h[at]), ev_peer(h[at]), ev_now(h[at])) is Stale),
@@ -671,7 +671,7 @@ proof fn lemma_met_how(old: SpecServer, u: Unit, new: SpecServer, d: Seq<u8>, fr
     requires
         took(old, u, new, d, from, now),
         u is Datagram,
-        route_spec(old.route, d) is NewInitial,
+        shell_route(old, d, from) is NewInitial,
         opens_first(d),
         has_room(old),
         !(token_of(old, d, from, now) is Stale),
@@ -700,7 +700,7 @@ proof fn lemma_begun_retry(h: Seq<Ev>, cfg: SpecConfig, old: SpecServer, u: Unit
         new.hist.len() <= h.len(),
         at == old.hist.len(),
         h[at] == (Ev::Recv { now: u->Datagram_now, from: u->Datagram_from, bytes: u->Datagram_d }),
-        route_spec(old.route, u->Datagram_d) is NewInitial,
+        shell_route(old, u->Datagram_d, u->Datagram_from) is NewInitial,
         token_of(old, u->Datagram_d, u->Datagram_from, u->Datagram_now) is NotOurs,
         retry_sent(old, u->Datagram_d, u->Datagram_from, u->Datagram_now, u->Datagram_rnd, new),
     ensures
@@ -738,7 +738,7 @@ proof fn lemma_retry_next(h: Seq<Ev>, old: SpecServer, d: Seq<u8>, from: Addr, n
 proof fn lemma_not_ours(old: SpecServer, d: Seq<u8>, from: Addr, now: u64, rnd: quictls::api_spec::qs_view::SpecRand, new: SpecServer)
     requires
         dispatch_ok(old, d, from, now, rnd, new),
-        route_spec(old.route, d) is NewInitial,
+        shell_route(old, d, from) is NewInitial,
         retry_sent(old, d, from, now, rnd, new),
     ensures
         token_of(old, d, from, now) is NotOurs,
