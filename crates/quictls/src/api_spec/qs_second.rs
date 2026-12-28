@@ -5,6 +5,8 @@ use vstd::prelude::*;
 
 use super::qs_acts::got_pkts;
 use super::qs_kp::*;
+#[cfg(verus_keep_ghost)]
+use super::qs_late::{lemma_app_refl, lemma_app_tls};
 use super::qs_tls::ran_ok;
 use super::qs_acts::*;
 use super::qs_drops::*;
@@ -479,6 +481,8 @@ proof fn lemma_from_mid(old: SpecQuicServer, d: Seq<u8>, path: PathId, now: u64,
             reveal(super::qs_drops::places_by);
             reveal(qs_keys_discarded);
         }
+        lemma_app_refl(s2b.log);
+        lemma_app_tls(s2b.log, s2b.log, s3.log, r.tls);
         lemma_drops_seen(s2, s2b, new, d, path, now, took);
         lemma_drops_are(s2, new, d, path, now, took);
     }

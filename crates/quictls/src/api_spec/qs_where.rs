@@ -51,12 +51,12 @@ pub open spec fn lies_before(v: SpecQuicServer, d: Seq<u8>, off: nat, p: SpecPla
     exists|x: nat| x < off && #[trigger] lies_at(v, d, x, p, false)
 }
 
-/// While the handshake's keys are there: the log went on by entries at the places of the marked packets (`places_by`), those before packet `i` in
-/// front of `off` and those after it not.
+/// While the handshake's keys are there: the log went on by entries at the places of the marked packets and then 1-RTT packets alone
+/// (`places_by`), and those before packet `i` lie in front of `off`, those after it not.
 pub open spec fn turn_places(o: SpecQuicServer, n: SpecQuicServer, d: Seq<u8>, now: u64, off: nat, took: Seq<bool>, i: int) -> bool {
     let offs = walk_offs(o, d, now);
-    d.len() <= quic::aead::MAX_UDP_PAYLOAD && (o.keys[0] is Some || o.keys[1] is Some) ==> {
-        &&& (got_places(o.log) + marked_off(offs, took)).is_prefix_of(got_places(n.log))
+    &&& places_by(o, n, d, now, took)
+    &&& d.len() <= quic::aead::MAX_UDP_PAYLOAD && (o.keys[0] is Some || o.keys[1] is Some) ==> {
         &&& forall|j: int| 0 <= j < i ==> #[trigger] offs[j] < off
         &&& forall|j: int| i < j < took.len() ==> off <= #[trigger] offs[j]
     }
@@ -352,9 +352,6 @@ proof fn lemma_left_turn(o: SpecQuicServer, n: SpecQuicServer, d: Seq<u8>, path:
     lemma_in_front(o, d, now, offs, stop, i, off);
     lemma_all_first(o, d, now);
     lemma_offs_order(o, d, now, offs, stop, i, off);
-    assert(turn_places(o, n, d, now, off, took, i)) by {
-        reveal(places_by);
-    }
     reveal(turn_lost);
 }
 
@@ -407,10 +404,7 @@ proof fn lemma_error_turn(o: SpecQuicServer, n: SpecQuicServer, d: Seq<u8>, path
     }
     assert(took.push(false).drop_last() =~= took);
     assert(marked_off(offs, took.push(false)) == marked_off(offs, took));
-    assert(turn_places(o, n, d, now, d.len(), took.push(false), i)) by {
-        reveal(places_by);
-    }
-    assert(h.kind is OneRtt ==> turn_places(o, n, d, now, stop, took.push(false), i)) by {
+    assert(places_by(o, n, d, now, took.push(false))) by {
         reveal(places_by);
     }
     assert forall|j: int| 0 <= j <= i implies first_id(d, (#[trigger] ps.push(h)[j]).dcid) by {
