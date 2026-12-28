@@ -1,0 +1,18 @@
+# cl-quits: rows mm-quits-settled and mm-path-window of the master theorem (premise acts_allowed)
+
+On phase-cl-acts2 (dcd0f7d1e).
+
+## mm-quits-settled
+Step 1: a datagram of a connection that only closes is allowed (`quits_told`), so `act_ok::order_left` no longer assumes anything of
+such a `Sent`. Every one finds `settled`, or goes with a CONNECTION_CLOSE after which nothing of an open connection comes, and `shuts`
+holds with the reason `closes_known` has of that close. No statement changed; `order_left` is narrower.
+
+Left in `order_left`, of a client that stays at one address:
+- a clock read where `shut_ticks::went_silent` (a reset token, told to retire IDs, numbers used up);
+- an `Opened` behind another packet of the datagram that ended the connection (`quits_told::shut_in`): the acts have none of what
+  recovery did in that unit (`woven::whole_one`).
+
+Ruling to make for the silent end by Retire Prior To: quic closes at the NEW_CONNECTION_ID frame when no ID is left to send with
+(RFC 9000 §10 "MAY discard"), and an ACK frame behind it in that packet is then not taken; a clock read before the slot is dropped is
+refused by `act_ok`. It needs an ID we retired with its path, sent again with a higher Retire Prior To, so two paths: of a client that
+stays at one address it should not happen, and proving that is a quic invariant (no path removed, so no ID evicted).
