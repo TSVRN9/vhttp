@@ -567,6 +567,35 @@ index c19d91083..7d71ceb5e 100644
  {
      lemma_find_names(pkts(h, a), k, pn);
  }
+diff --git a/crates/shell/src/critic/closed.rs b/crates/shell/src/critic/closed.rs
+index 7689bb92a..cf730dca4 100644
+--- a/crates/shell/src/critic/closed.rs
++++ b/crates/shell/src/critic/closed.rs
+@@ -50,11 +50,13 @@ pub proof fn lemma_sent_after_all_acked_rejects(h: Seq<Ev>, cfg: SpecConfig, l:
+ //# loss of Handshake, 0-RTT, and 1-RTT packets that might have arrived
+ //# before the peer had packet protection keys to process those packets.
+ /// MM-89, too strict: the window is NewReno's to the byte. A lost Handshake packet always cuts it, whatever keys the client had, and a
+-/// server that ignores the loss, or has another controller (RFC 9002 §7 lets it), is refused once it sends more.
++/// server that ignores the loss, or has another controller (RFC 9002 §7 lets it), is refused once it sends more. (A spared loss, one given
++/// up for room or of a path probe, cuts nothing.)
+ pub proof fn lemma_early_loss_counts(h: Seq<Ev>, a: Seq<Act>, to: Addr, pn: u64)
+     requires
+         find_pkt(pkts(h, a), PacketKind::Handshake, pn) matches Some(x) && x.to == to && x.counts && !too_old(h, a, x),
+         !is_acked(a, PacketKind::Handshake, pn),
++        !is_spared(a, PacketKind::Handshake, pn),
+     ensures
+         cc(h, a.push(Act::Counted { k: PacketKind::Handshake, pn, grow: false }), to) == cc_on_lost(
+             cc(h, a, to),
+@@ -70,7 +72,8 @@ pub proof fn lemma_closed_findings(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<
+ {
+     let s = frames_out(h, a);
+     let ev = tls(h, cfg, l, a).1;
+-    if find_pkt(pkts(h, a), PacketKind::Handshake, pn) matches Some(x) && x.to == to && x.counts && !too_old(h, a, x) && !is_acked(a, PacketKind::Handshake, pn) {
++    if find_pkt(pkts(h, a), PacketKind::Handshake, pn) matches Some(x) && x.to == to && x.counts && !too_old(h, a, x) && !is_acked(a, PacketKind::Handshake, pn)
++        && !is_spared(a, PacketKind::Handshake, pn) {
+         lemma_early_loss_counts(h, a, to, pn);
+     }
+ }
 diff --git a/crates/shell/src/critic/decided.rs b/crates/shell/src/critic/decided.rs
 index 6f57f33c6..689dbcfd2 100644
 --- a/crates/shell/src/critic/decided.rs
@@ -627,10 +656,18 @@ index 6f57f33c6..689dbcfd2 100644
          !recovery_proved(h, cfg, ls),
  {
 diff --git a/crates/shell/src/critic/get/lost.rs b/crates/shell/src/critic/get/lost.rs
-index 520bbe29a..e94e6bd9f 100644
+index 520bbe29a..7c92e815d 100644
 --- a/crates/shell/src/critic/get/lost.rs
 +++ b/crates/shell/src/critic/get/lost.rs
-@@ -745,7 +745,7 @@ proof fn lemma_lost_step(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, k: P
+@@ -684,6 +684,7 @@ pub proof fn lemma_first_pto(r: Run)
+     assert(pto_count(h, r.cfg, life(r), upto(r, 15)) == 0);
+ }
+ 
++#[verifier::spinoff_prover]
+ proof fn lemma_due(r: Run)
+     requires
+         good_run(r),
+@@ -745,7 +746,7 @@ proof fn lemma_lost_step(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, k: P
          fated(h, cfg, l, a, x) is None,
          unprobed(h, cfg, l, a, PacketKind::OneRtt) && !discarded(h, cfg, l, a, PacketKind::OneRtt),
      ensures
@@ -712,7 +749,7 @@ index 27718e0fe..9c24eb1ad 100644
  
  //= https://www.rfc-editor.org/rfc/rfc9002#section-7
 diff --git a/crates/shell/src/decided.rs b/crates/shell/src/decided.rs
-index 40b3875f5..89006487f 100644
+index 40b3875f5..5395b605f 100644
 --- a/crates/shell/src/decided.rs
 +++ b/crates/shell/src/decided.rs
 @@ -5,6 +5,8 @@
@@ -812,10 +849,24 @@ index 40b3875f5..89006487f 100644
          }
          lemma_judged_push(h, b, x);
          assert forall|k: PacketKind, pn: u64| #[trigger] decided(a + verdicts(d, n), k, pn) == (decided(a, k, pn) || among(d, n, k, pn)) by {
-@@ -615,6 +637,172 @@ proof fn lemma_flew(h: Seq<Ev>, a: Seq<Act>, r: LdRun, i: int, fs: Seq<Flown>, a
+@@ -615,6 +637,186 @@ proof fn lemma_flew(h: Seq<Ev>, a: Seq<Act>, r: LdRun, i: int, fs: Seq<Flown>, a
      assert(sents(r.steps)[x].1.ack_eliciting);
  }
  
++/// `unfated` reads only what is decided.
++pub proof fn lemma_unfated_same(a: Seq<Act>, b: Seq<Act>, xs: Seq<Pkt>)
++    requires
++        forall|k: PacketKind, pn: u64| #[trigger] decided(b, k, pn) == decided(a, k, pn),
++    ensures
++        unfated(b, xs) == unfated(a, xs),
++    decreases xs.len(),
++{
++    if xs.len() > 0 {
++        lemma_unfated_same(a, b, xs.drop_last());
++        assert(decided(b, xs.last().k, xs.last().pn) == decided(a, xs.last().k, xs.last().pn));
++    }
++}
++
 +/// Each key of `keys` is that of a packet of `xs` that counts and that no act of `a` found acknowledged or lost.
 +proof fn lemma_unfated(a: Seq<Act>, xs: Seq<Pkt>, keys: Seq<(PacketKind, u64)>)
 +    requires
@@ -985,7 +1036,7 @@ index 40b3875f5..89006487f 100644
  /// The packet that a step takes is of one of the three spaces.
  proof fn lemma_front_space(r: LdRun, i: int)
      requires
-@@ -662,6 +850,9 @@ pub proof fn lemma_judged_step(h: Seq<Ev>, a: Seq<Act>, r: LdRun, i: int, fs: Se
+@@ -662,6 +864,9 @@ pub proof fn lemma_judged_step(h: Seq<Ev>, a: Seq<Act>, r: LdRun, i: int, fs: Se
                  lemma_flew(h, a, r, i, fs, m, k, d[x].r.pn);
                  reveal(agrees);
              }
@@ -1410,6 +1461,43 @@ index 8bf03e714..e3d99af10 100644
  }
  
  /// Persistent congestion on the path to `to` was counted since packets `i` and `j` were both declared lost.
+diff --git a/crates/shell/src/pathed.rs b/crates/shell/src/pathed.rs
+index 8179aeee1..fb5d937ed 100644
+--- a/crates/shell/src/pathed.rs
++++ b/crates/shell/src/pathed.rs
+@@ -213,6 +213,7 @@ proof fn lemma_turned_decided(h: Seq<Ev>, a: Seq<Act>, i: int, to: Addr)
+         0 <= i <= a.len(),
+     ensures
+         flights(h, turned(a, i, to)) == flights(h, a),
++        pkts(h, turned(a, i, to)) == pkts(h, a),
+         forall|k: PacketKind, pn: u64| #[trigger] decided(turned(a, i, to), k, pn) == decided(a, k, pn),
+         forall|k: PacketKind, pn: u64| #[trigger] is_counted(turned(a, i, to), k, pn) == is_counted(a, k, pn),
+         forall|k: PacketKind, pn: u64| #[trigger] is_acked(turned(a, i, to), k, pn) == is_acked(a, k, pn),
+@@ -223,6 +224,7 @@ proof fn lemma_turned_decided(h: Seq<Ev>, a: Seq<Act>, i: int, to: Addr)
+         lemma_one_more(a, Act::Path { to });
+         assert(a.push(Act::Path { to }).drop_last() =~= a);
+         assert(flights(h, a.push(Act::Path { to })) =~= flights(h, a));
++        assert(pkts(h, a.push(Act::Path { to })) =~= pkts(h, a));
+     } else {
+         let (b, c) = (a.drop_last(), turned(a.drop_last(), i, to));
+         lemma_turned_decided(h, b, i, to);
+@@ -230,6 +232,8 @@ proof fn lemma_turned_decided(h: Seq<Ev>, a: Seq<Act>, i: int, to: Addr)
+         lemma_one_more(b, a.last());
+         lemma_one_more(c, a.last());
+         assert(c.push(a.last()).drop_last() =~= c);
++        assert(b.push(a.last()).drop_last() =~= b);
++        assert(pkts(h, c.push(a.last())) =~= pkts(h, b.push(a.last())));
+     }
+ }
+ 
+@@ -256,6 +260,7 @@ pub proof fn lemma_turned_judged(h: Seq<Ev>, a: Seq<Act>, i: int, to: Addr)
+         }
+         lemma_turned_judged(h, b, i, to);
+         lemma_turned_decided(h, b, i, to);
++        lemma_unfated_same(b, c, pkts(h, b));
+         assert(judged(h, c, x));
+         lemma_judged_push(h, c, x);
+     }
 diff --git a/crates/shell/src/ruling.rs b/crates/shell/src/ruling.rs
 index 53dd8789c..20db99b29 100644
 --- a/crates/shell/src/ruling.rs
