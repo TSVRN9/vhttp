@@ -7,9 +7,7 @@ Branch `phase-cl-gone`, on `phase-cl-acts2`.
 | Step | What | Where |
 |---|---|---|
 | 1 | of a connection to one address that its client closed: the CONNECTION_CLOSE was in the first packet of its datagram, nothing had ended the connection before it, the packet asked for no retirement, and there is no other ground (reset token, numbers used up, path asked). It is kept three PTOs from that packet on (RFC 9000 §10.2), the period `end_at` names | `gone_closed::lemma_gone_closed`, from `gone_took` |
-
 | 2 | of a connection to one address that we closed: a close of ours went out, the client had proved its address, and nothing had ended the connection before the last thing it did while open (a datagram, or a packet that itself ended it) | `gone_closed::lemma_gone_ours`, from `gone_kept` and `gone_took` |
-
 | 3 | a client that never proved its address is excused only if the acts show a reason a close of ours would carry and nothing live after it (`shut_said`); an abandoned handshake is proved through the timer | `over_why::lemma_held_said`, `gone_told::lemma_gone_how_said`, `gone_idle` |
 
 `gone_idle::gone_excused` is what `act_ok::gone_left` still assumes: several addresses, or a ground of `gone_else_said` (`end_told`, or `unproved` and `shut_said`) or `failed_shut`, and not
