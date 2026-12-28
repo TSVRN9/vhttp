@@ -1905,6 +1905,7 @@ impl RecSpaces {
         ensures
             forall|mad: u64| send_act(act, mad) ==> #[trigger] ld_sent(o.ld(), self.ld(), mad),
             dry_act(act) ==> ld_dry(o.ld(), self.ld()),
+            room_act(act) ==> ld_roomed(o.ld(), self.ld()),
             quiet_act(act) ==> ld_quiet(o.ld(), self.ld()),
             act is Limited ==> ld_marked(o.ld(), self.ld()),
     {

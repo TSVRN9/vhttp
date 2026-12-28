@@ -698,7 +698,9 @@ proof fn lemma_sat_timers(z: SpecConn, zc: SpecConn, tp: TransportParams, tp_pee
     crate::api_spec::path_heard::lemma_sent_none(z.paths.paths, z.now);
     crate::api_spec::echoes::lemma_echoes_still(z, z, None);
     crate::api_spec::ld_run::lemma_sent_refl(z.ld, z.v_peer_mad_spec());
-    crate::api_spec::ld_run::lemma_polled_some(z.ld, z.ld, z.v_peer_mad_spec(), true);
+    crate::api_spec::ld_run::lemma_sent_refl(z.ld, z.v_peer_mad_spec());
+    crate::api_spec::ld_run::lemma_dry_refl(z.ld);
+    crate::api_spec::ld_run::lemma_polled_some(z.ld, z.ld, z.ld, z.v_peer_mad_spec(), true);
     crate::api_spec::path_heard::lemma_tr_refl(z.paths.paths);
     crate::api_spec::path_heard::lemma_step_same(z.paths.paths, z.paths.paths, crate::api_spec::path_heard::PathWhy::Timer(z.v_pto_spec()), z.now, Seq::empty());
     lemma_sat_rx_none(z);
@@ -2673,7 +2675,9 @@ proof fn lemma_sat_open_tx(z: SpecConn, tp_peer: TransportParams)
     crate::api_spec::path_heard::lemma_sent_none(z.paths.paths, z.now);
     crate::api_spec::echoes::lemma_echoes_still(z, z, None);
     crate::api_spec::ld_run::lemma_sent_refl(z.ld, z.v_peer_mad_spec());
-    crate::api_spec::ld_run::lemma_polled_some(z.ld, z.ld, z.v_peer_mad_spec(), true);
+    crate::api_spec::ld_run::lemma_sent_refl(z.ld, z.v_peer_mad_spec());
+    crate::api_spec::ld_run::lemma_dry_refl(z.ld);
+    crate::api_spec::ld_run::lemma_polled_some(z.ld, z.ld, z.ld, z.v_peer_mad_spec(), true);
     crate::conn::lemma_credits_view_same(z);
     lemma_sat_rx_none(z);
     lemma_sat_refl(z, s);

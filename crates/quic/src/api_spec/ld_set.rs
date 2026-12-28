@@ -453,14 +453,14 @@ proof fn lemma_packed_carry(o: LdRun, n: LdRun, ps: Seq<SpecOutPacket>, d: PathI
 pub proof fn lemma_set_unsent(o: LdRun, n: LdRun, out: spec_fn(Claim) -> bool, got: spec_fn(Claim) -> bool, out2: spec_fn(Claim) -> bool, got2: spec_fn(Claim) -> bool)
     requires
         ld_ok(o),
-        ld_dry(o, n),
+        ld_roomed(o, n),
         set_held(o, out, got),
         forall|q: Claim| #[trigger] out2(q) ==> out(q),
         forall|q: Claim| #[trigger] got2(q) ==> got(q),
     ensures
         set_held(n, out2, got2),
 {
-    reveal(ld_dry);
+    reveal(ld_roomed);
     lemma_set_on(o, n, out, got, out2, got2);
 }
 

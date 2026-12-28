@@ -494,6 +494,7 @@ pub open spec fn heard_at(old: SpecServer, u: Unit, w: World, c: ConnId) -> int 
 
 /// A unit that ended the connection and has no act that takes something in: the connection's log has none either, and all the unit's acts are
 /// datagrams sent, packets refused, and what HTTP/3 read and answered.
+#[verifier::spinoff_prover]
 proof fn lemma_unit_deaf(h: Seq<Ev>, old: SpecServer, u: Unit, new: SpecServer, w: World, w2: World, c: ConnId)
     requires
         went_on(h, old, u, new, w, w2),

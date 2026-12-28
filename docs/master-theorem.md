@@ -28,7 +28,7 @@ waits for time is owed only if its timer is due; and a connection no longer open
 
 | Premise | Conjunct of `accounts` it is for | Clauses | Rows |
 |---|---|---|---|
-| `acts_allowed` | `life_ok`: `act_ok` of every act | B, C, D, E5 | cl-lift, mm-rec-acts, mm-rec-paths, mm-path-act, mm-evict-owed, cl-spent-ack, cl-reset-corners, e5-deadlines, the mm-close and mm-end rows |
+| `acts_allowed` | `life_ok`: `act_ok` of every act | B, C, D, E5 | cl-lift, mm-rec-acts, mm-rec-paths, mm-path-act, cl-spent-ack, cl-reset-corners, e5-deadlines, the mm-close and mm-end rows |
 | `lives_asleep_rest` | `life_ok`: `asleep_ok` at every wait; and `moves` | E1, E2, E3, E6, E7 | owes-lift, moves-lift, cl-fed-duties, mm-loss-time-kept, echo-held-records |
 | `packets_opened` | `received_ok`: `all_opened`, of the packets of `packets_left::packet_corner` alone: the life was over; a key generation that `must_try` leaves out; turned away out of its order in the datagram; and for the life that the datagram began, of `first_met::first_corner` alone: the life was over by the end of it; an Initial whose number the server reads otherwise; turned away out of its order | E4 | cl-recv, e4-end-wide, e4-gen-tried, gate-first-num |
 | `errors_answered` | `received_ok`: `errors_seen`, of the same corners, and of a packet in error in front of another | E4, D2 | cl-recv, e4-end-wide, e4-gen-tried, gate-first-num, gate-walk-errors |

@@ -112,10 +112,12 @@ impl Connection {
         assert(crate::api_spec::ld_run::ld_sent(o.rs.ld(), m.rs.ld(), mad));
         assert(crate::api_spec::ld_run::ld_sent(m.rs.ld(), n.rs.ld(), mad));
         assert(crate::api_spec::ld_run::ld_sent(o.rs.ld(), n.rs.ld(), mad));
+        assert(crate::api_spec::ld_run::ld_dry(m.rs.ld(), n.rs.ld()));
+        crate::api_spec::ld_run::lemma_dry_roomed(m.rs.ld(), n.rs.ld());
         if r is None {
-            crate::api_spec::ld_run::lemma_polled_none(o.rs.ld(), n.rs.ld(), f.rs.ld(), mad);
+            crate::api_spec::ld_run::lemma_polled_none(o.rs.ld(), m.rs.ld(), n.rs.ld(), f.rs.ld(), mad);
         } else {
-            crate::api_spec::ld_run::lemma_polled_some(o.rs.ld(), n.rs.ld(), mad, false);
+            crate::api_spec::ld_run::lemma_polled_some(o.rs.ld(), m.rs.ld(), n.rs.ld(), mad, false);
         }
         assert(o.rs.ld().now_state().clock == o.rs.clock());
         assert(f.now == n.now);
@@ -147,6 +149,7 @@ impl Connection {
             Connection::marked_held(n),
     {
         m.rs.lemma_wf();
+        crate::api_spec::ld_run::lemma_dry_roomed(m.rs.ld(), n.rs.ld());
         let (o1, g1) = (marks_out(m.streams, m.local_cids, m.peer_cids), marks_got(m.streams, m.local_cids, m.peer_cids));
         let (o2, g2) = (marks_out(n.streams, n.local_cids, n.peer_cids), marks_got(n.streams, n.local_cids, n.peer_cids));
         let ps = match r { Some(d) => d@.packets, None => Seq::empty() };

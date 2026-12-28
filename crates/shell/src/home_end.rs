@@ -14,7 +14,6 @@ use crate::home_run::*;
 use crate::home_unit::*;
 use crate::decided::*;
 use crate::judged_run::*;
-use crate::late::had_pto;
 use crate::lives::*;
 use crate::master::*;
 use crate::outs::*;
