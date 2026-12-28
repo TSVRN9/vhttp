@@ -85,14 +85,31 @@ Not said yet: a datagram whose first bytes name the connection itself (`receive`
 
 Where the two stand (read by cl-resets, not proved):
 - **Names itself.** The server does compare: `protect::open_datagram_w` gives `reset_tail` when the first packet does not open (`Ok((None, _))`, 21 bytes or more), and quictls's pipeline
-  passes it to `on_reset_candidate`. Proved of it is one direction (`resets::lemma_receive_drained`: nothing else drains). Missing: `rx.reset_tail` matching ends an open connection, through
-  `lemma_drained_pass`'s `c1`, then the `Reset` act in the server, and `reset_corner` narrowed from `!names_nobody`. Where any packet of the datagram opened, `received_ok` already excuses it
-  (`opened_by_one`).
+  passes it to `on_reset_candidate`. Proved in quictls, the whole of `receive`: nothing else drains (`resets::lemma_receive_drained`), and where nothing of the datagram opened a tail looked for
+  leaves an open connection draining with no close (`resets::lemma_receive_resets`, which `lemma_receive_drained` ensures too; for it `conn_step_on_datagram` now says that a connection that stays open has no close). Missing, in the
+  shell: the route (`Existing`, not `Reset`), that the server opens nothing where no key of the life opens (its keys are `keys_of`'s; the statement of it is over every largest number, since
+  the number reconstructed feeds the nonce), the `Reset` act (`reset_now`), and `reset_corner` narrowed from `!names_nobody`. An honest client's reset has a short header, so one packet: that
+  case alone is a narrow first step. Where any packet of the datagram opened, `received_ok` already excuses it (`opened_by_one`). A first packet that decrypts and is then turned away needs a
+  narrow excuse in the statement: §10.3.1 makes the comparison a MUST only where the first packet cannot be associated or decrypted.
 - **Names another.** A server gap, not a lawful silence: §10.3.1 has the comparison be made "when the first packet in an incoming datagram either cannot be associated with a connection or
   cannot be decrypted", against "all stateless reset tokens associated with the remote address". `quic::route::rfc_route` sends the datagram to the connection its DCID names, which looks for its
   own tokens only. An honest client's reset lands there only if its random bytes hit a live ID of ours (8 bytes drawn: about 2^-64 each). Two fixes: route by the token first where it is another
   connection's (§10.3: "endpoints MUST treat any packet ending in a valid stateless reset token as a Stateless Reset"; the packet statements then need that excuse), or a second slot's turn after a
   first packet that did not open (a two-slot unit).
+
+## What it takes to delete `resets_answered`
+
+`reset_corner` is wider than the two datagrams above, and the premise asks `reset_seen` of all of it, so proofs alone do not delete it. Each of these needs an excuse in the master's
+`reset_seen`, with the RFC sentence and a witness that the near case is refused (read by cl-resets2, not proved):
+
+| Corner | Why the server is silent, lawfully |
+|---|---|
+| `given_elsewhere` | the client broke §10.3.2 ("MUST NOT be used for multiple connection IDs"); the table keeps the first |
+| `was_over` | the connection had ended and takes in nothing (§10.2); `ending` does not cover every way of being over (row e4-end-wide) |
+| `token_alone` fails on `contradicts` | the client broke §19.15 |
+| `token_alone` fails on an ID retired between the turn's clock read and the datagram | §10.3.1: "MUST NOT check for ... connection IDs that have been retired"; the master judges at the clock read |
+
+And "names another" is the server's to fix (above).
 
 ## What `all_opened` and `errors_seen` needed
 

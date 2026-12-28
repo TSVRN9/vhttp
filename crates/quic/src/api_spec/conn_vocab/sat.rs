@@ -2339,6 +2339,7 @@ pub open spec fn sat_owed(r: crate::ack_track::RecvPns) -> bool {
 /// `conn_sat_open_at`'s witnesses read.
 pub open spec fn sat_open_ready(z: SpecConn, tp_peer: TransportParams) -> bool {
     &&& z.lc.lc.phase_spec() is Open
+    &&& z.lc.lc.close_spec() is None
     &&& z.live == SpecLive { live_i: false, live_h: false, complete: true }
     &&& z.hs.peer_tp == Some(tp_peer)
     &&& z.hs.local_tp.max_idle_timeout == 0
