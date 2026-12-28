@@ -255,7 +255,7 @@ proof fn lemma_open_slot_findings(
     if h3s_step_pump(s.slots[c].q.h3s, new.h3s, Seq::empty(), ev) {
         http::lemma_pump_swaps_queue(s.slots[c].q.h3s, new.h3s, Seq::empty(), ev, Seq::empty(), new.h3s.held);
     }
-    if s.slots.contains_key(c) && route_spec(s.route, d) == SpecRoute::Reset(c) && dispatch_ok(s, d, from, now, rnd, t) && conns::rekeyed(
+    if s.slots.contains_key(c) && shell_route(s, d, from) == SpecRoute::Reset(c) && dispatch_ok(s, d, from, now, rnd, t) && conns::rekeyed(
         t.slots[c].q,
         s.slots[c].q,
         new.keys,
