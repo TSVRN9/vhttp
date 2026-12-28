@@ -279,10 +279,10 @@ pub open spec fn put_all(b: Seq<Act>, xs: Seq<Act>) -> Seq<Act>
 pub open spec fn whole_one(old: SpecServer, u: Unit, new: SpecServer, c: ConnId, b: Seq<Act>, xs: Seq<Act>) -> Seq<Act> {
     let q = new.slots[c].q.h3s.conn;
     let o = if old.slots.contains_key(c) { old.slots[c].q.h3s.conn.ld.steps.len() as int } else { 0 };
+    let a = woven(q.ld, new.slots[c].addrs, u is Transmit, o, b, xs);
     if !(q.v_phase_spec() is Open) {
-        put_all(b, xs)
+        a
     } else {
-        let a = woven(q.ld, new.slots[c].addrs, u is Transmit, o, b, xs);
         if on_road(old, new, c) {
             pathed(new.hist, a, b.len() as int, road(old, c), road(new, c))
         } else {
