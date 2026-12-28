@@ -1,6 +1,6 @@
 # cl-quits: rows mm-quits-settled and mm-path-window of the master theorem (premise acts_allowed)
 
-On phase-cl-acts2 (dcd0f7d1e).
+On phase-cl-acts2 (a52547ee7).
 
 ## mm-quits-settled
 Step 1: a datagram of a connection that only closes is allowed (`quits_told`), so `act_ok::order_left` no longer assumes anything of
@@ -23,3 +23,35 @@ Ruling to make for the silent end by Retire Prior To: quic closes at the NEW_CON
 (RFC 9000 §10 "MAY discard"), and an ACK frame behind it in that packet is then not taken; a clock read before the slot is dropped is
 refused by `act_ok`. It needs an ID we retired with its path, sent again with a higher Retire Prior To, so two paths: of a client that
 stays at one address it should not happen, and proving that is a quic invariant (no path removed, so no ID evicted).
+
+## mm-path-window
+Step 1: `act_ok::window_left` now assumes the window only of a datagram that takes of the probes' records at the LAST time its life
+sends anything but CONNECTION_CLOSE (`home_fits::no_later_send`). A transmit's polls make room among the records only between
+datagrams (`rooms::lemma_unit_rooms`). Narrower; no premise or excuse added; no server fault found.
+
+Step 2: and only of a life that `home_fits::ran_out`: as many 1-RTT or other packets sealed as `ku_close_at`, or more received than
+`integ_limit`. A poll of an open connection that gives a datagram leaves it open (RFC 9000 §10), so a transmit that sent such a datagram
+and left the connection not open closed it for a limit (RFC 9001 §6.6), in a later poll of the same transmit (`ran_out::lemma_data_cut`).
+Narrower; no premise or excuse added.
+
+Left: the transmit that ends its connection that way. `woven::whole_one` adds its acts without recovery's steps, so a packet given up
+in it still counts in the acts' flight. The same gap as the second `Opened` case above: weaving the ending unit would take both.
+
+Checked on the tree with phase-cl-acts2 a52547ee7: the changed modules and their users verify on seeds 0-4 (`home_fits` alone after
+`lemma_sent_flight` got its own solver). Highest: `ran_out::lemma_lift_keys` 91.6% of the rlimit on each seed. Whole crates not run.
+
+Step 3: closed. `woven::whole_one` weaves recovery's steps into the transmit that ends its connection, up to the last datagram the
+connection was open after (`woven::end_ld`, `ending_home::lemma_ending_split`); what it sent after that only closes. The window is then
+proved of those datagrams as of any other, and the statement says it of every datagram: `takes_reserve`, `no_later_send` and `ran_out`
+are gone from `home_fits::fits_in`, `stay_sent::window_had`, `act_ok::window_left` and the critic. `ran_out.rs` had no other use and is
+gone. The acts the weave adds (`Lost`, `Counted`, `Persist`) keep every other clause of the whole lives: rulings and verdicts
+(`ending_home::lemma_ended_right`), persistent congestion (`lemma_ended_lasting`), the window's use (`home_used::lemma_ended_met`),
+names (`acked_run::lemma_end_begins`). No premise or excuse added; no server fault found.
+
+The second `Opened` case above is not taken by this: it is the unit of a datagram, which `whole_one` still adds by `put_all`.
+
+Checked at a454a1f9d: the changed modules of quic, quictls and shell verify on seeds 0-4, `cargo test -p shell -p quic -p quictls` passes,
+and the whole shell crate was run once on seed 0 (before the last rlimit splits and dead-lemma removal). Open, and there before this
+branch (so left): `home_crypto::lemma_hs_free` fails (fixed on phase-cl-acts2 b39e1fd5e); `proof-callers` names
+`quictls::lemma_gots_kept` and `lemma_hs_stays` (uncalled); `check-quotes` has bad quotes in files not touched here.
+`mm-quits-settled` stays open in part.

@@ -1510,6 +1510,7 @@ mod crates/shell/src/lib.rs pub paths_rtt ;
 mod crates/shell/src/lib.rs pub paths_load ;
 mod crates/shell/src/lib.rs pub paths_counted ;
 mod crates/shell/src/lib.rs pub home_end ;
+mod crates/shell/src/lib.rs pub ending_home ;
 mod crates/shell/src/lib.rs pub rooms ;
 mod crates/shell/src/lib.rs pub home_fits ;
 mod crates/shell/src/lib.rs pub fits_run ;
