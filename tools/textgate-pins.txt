@@ -1511,7 +1511,6 @@ mod crates/shell/src/lib.rs pub home_used ;
 mod crates/shell/src/lib.rs pub home_ack ;
 mod crates/shell/src/lib.rs pub home_log ;
 mod crates/shell/src/lib.rs pub home_run ;
-mod crates/shell/src/lib.rs pub probes ;
 mod crates/shell/src/lib.rs pub home_unit ;
 mod crates/shell/src/lib.rs pub home_rtt ;
 mod crates/shell/src/lib.rs pub when_came ;

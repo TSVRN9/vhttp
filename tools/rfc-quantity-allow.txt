@@ -18,9 +18,9 @@ root	quic::crypto_allowed_err	383916213e57d5dcc3ae92c259aa7548e193d3289aee3565a2
 root	quic::recv_allowed_err	2d5caa6398c6b48b7b71d53fa166033cf91692a897de766489ac23566bcd27c6
 root	quic::allowed_tp_err	c0f201f42bd311415a9c7da3c66a4158a4e4f17e6db522125ad2dca56c115068
 root	quic::allowed_tp_err_from	6722730745e2930de107605b7703ebc0d2681b527400d294f2f02ddef9bb1317
-root	h3::line_allowed_err	323179b9dc72332894d913404b07db9e134ecf83f092332db7f91934d57724a4
-root	h3::connect_allowed_err	3efa9a0031e2a703a0c36c708938406327004bad5aea873251cdaa2a1ac337cb
-root	h3::request_allowed_err	1885c8a4eada3fb93ba02f999bc99916861599fcdcd79f2f0c5efd552694b4a2
+root	h3::line_allowed_err	87cecce611b021f7d9971f3f96b08b4983ea9d387d76c70ce302c3dc172f1b57
+root	h3::connect_allowed_err	01fcdeb7cd67bd504458229b4a34cbf404fb44ae87bf1a6f87ec0b40854ab148
+root	h3::request_allowed_err	5237d4aec0fcbd073717a2e1edc5603c1016483ca948a672ed75937c97fa892f
 root	h3::allowed_uni_err	cf481c4ac16f04b66d8b511a3a99eea42b064ae6ccd289736c3482549c38bbf0
 root	tls::flight_kx_allowed_err	0542bc9392dacaf7e5f1ac190e3cd8e78468586f77939556c602938c777603fb
 root	quic::allowed_stream_write_err	d006f568d681af34270def9fb6e8716bffef346778f41d81772c65c7d2aa001b
@@ -204,9 +204,9 @@ name	h3::allowed_rest_err	h3::rfc_hdr	n	the HEADERS payload bytes still to come 
 name	h3::allowed_rest_err	h3::rfc_hdr	q	the HEADERS payload bytes already received; with the next n bytes they are the whole payload (RFC 9114 §7.2.2)
 name	h3::allowed_rest_err	h3::rfc_hdr	e	the error rfc_headers reports for the whole payload (RFC 9204 §4.5, RFC 9114 §4.1.2)
 name	h3::allowed_rest_err	h3::rfc_hdr	ev	the head or trailers event rfc_headers yields for the whole payload (RFC 9114 §4.1)
-root	h3::allowed_req_err	51b4ed258f4f3a21e9320d727d99ac55fe6e12de6e30783f982e8db2a6f27d1d
-root	h3::allowed_rest_err	b94d9d47fa22635de5b4d0b95faa4126f16dd223ab38a79db077ce5a4e4eb342
-root	h3::allowed_hdr_err	43fcd72d65627cfbfe69dbe1fe10676f3a89690a1abc2f16f6c3ca0dad6edf98
+root	h3::allowed_req_err	3a5538f4c0150699d8b6464e5ae13e7217eecfa34a24aa12d54c6f3c9ce9d869
+root	h3::allowed_rest_err	072313d0a6b20f256b132a3f198e8e59e17c3e77eebc3ed083ee5824fce6b1c5
+root	h3::allowed_hdr_err	fa3fd512a5d56e16030879763363842c01496166a980baaf6a00883b07acb6e5
 call	h3::allowed_section_err	h3::allowed_section_err	h3::rfc_decode_field_section_bounded	the HEADERS payload's field section decoded under the field section size limit: a prefix and field line representations (RFC 9204 §4.5), a reference beyond the Required Insert Count refused (RFC 9204 §2.2.3), the decoded size bounded (RFC 9114 §4.2.2)
 name	h3::allowed_section_err	h3::allowed_section_err	e	the error the section decoder reports at finish, compared with the one the RFC decode of the same payload reports (RFC 9204 §4.5, RFC 9114 §4.2.2)
 root	h3::allowed_section_err	37c5c20be62c7dcbcfe60917612d8d6899f1c403392e6987cae2dd8b38e9ddba
@@ -228,13 +228,13 @@ root	quic::allowed_key_update_err	09eb8deea4ba5bfa285321eb066a0834a5245edeb3103e
 root	quic::allowed_open_1rtt_err	981f4414ba5c5f0ba215183f37749642f99e3543a6095fbe0be02c6acc2a3b07
 root	quic::allowed_aead_limit_err	102d3d6640d6866c13d807d2c22f44c0b3647c0a5c600cc1f84a0108d7e910d8
 root	quictls::allowed_qs_aead_err	572d0ee58321ad7886d96985bf010c74b1e8dd3c1e59d9570fb209014d9a2061
-root	quictls::allowed_qs_superseded_err	b55abc25e661d59e8fac69270c27ca23c548a57f19405dd429725d8c23bb303a
+root	quictls::allowed_qs_superseded_err	c855299562e20dfc98ca41463373cf4648af0e2acd2fea8743eef4c4da815e1f
 pin	quictls::allowed_qs_superseded_err	quictls::qsg_core_ok
 pin	quictls::allowed_qs_superseded_err	quictls::QuicServerG::to_handshake
 pin	quictls::allowed_qs_superseded_err	quictls::QuicServerG::on_complete
 call	quictls::allowed_qs_superseded_err	quictls::allowed_qs_superseded_err	quictls::v_past_received	some position p >= end of level k's CRYPTO stream arrived in a CRYPTO frame: SpecConn::v_crypto_received is CryptoStream::received, rfc_received over hist, the frames inserted, so a record of inputs and not a running summary: data that extends past end in that flow (RFC 9001 §4.1.3)
 name	quictls::allowed_qs_superseded_err	quictls::allowed_qs_superseded_err	s.init_end	the end of the Initial data received when TLS left Initial: to_handshake and on_complete (its only writers after accept's 0) set it from crypto_end(Initial) as the level leaves Initial, and qsg_init_ok keeps every Initial byte received by then below it, the byte before it received, and it equal to fed_i: the end of previously received data in that flow (RFC 9001 §4.1.3)
-root	quictls::allowed_qs_key_changes_err	40148d1920214b7cd00921a1f48ca87282e0a13d08db9ca51e79295d71d40b65
+root	quictls::allowed_qs_key_changes_err	ef78488bf0bbcf24186c1547cc411de8f8f918955964b96848042012d23759c3
 pin	quictls::allowed_qs_key_changes_err	quictls::qsg_core_ok
 pin	quictls::allowed_qs_key_changes_err	quictls::QuicServerG::feed_read
 pin	quictls::allowed_qs_key_changes_err	quictls::QuicServerG::feed_tls
