@@ -698,6 +698,11 @@ pub open spec fn whole_request(v: SpecH3Server, x: u64) -> bool {
     rfc_own_status(v.v_heard(x)) is Some || !(rfc_request_stream(v.v_heard(x), h3s_read(v, x).1).1 matches Some(ReqError::Stream(_)))
 }
 
+/// What a connection just made had written: nothing.
+pub open spec fn silent() -> spec_fn(u64) -> Seq<u8> {
+    |x: u64| Seq::<u8>::empty()
+}
+
 /// Each request stream written first between `em0` and `n` had a request that may have a response.
 #[verifier::opaque]
 pub open spec fn answers_whole(em0: spec_fn(u64) -> Seq<u8>, n: SpecH3Server) -> bool {
@@ -902,7 +907,7 @@ pub proof fn lemma_whole_accept(d: Seq<u8>, path: PathId, now: u64, r: SpecRand,
     requires
         accepted_ok(d, path, now, r, tp, Some(q), ev),
     ensures
-        answers_whole(|x: u64| Seq::<u8>::empty(), q.h3s),
+        answers_whole(silent(), q.h3s),
 {
     reveal(accepted_ok);
     reveal(accept_mid_kp);
@@ -924,11 +929,11 @@ proof fn lemma_whole_from(o: SpecH3Server, n: SpecH3Server)
         h3s_quiet(o, n),
         forall|x: u64| (#[trigger] (o.emitted)(x)).len() == 0,
     ensures
-        answers_whole(|x: u64| Seq::<u8>::empty(), n),
+        answers_whole(silent(), n),
 {
     lemma_whole_talked(o, n);
     reveal(answers_whole);
-    let none = |x: u64| Seq::<u8>::empty();
+    let none = silent();
     assert forall|x: u64| x % 4 == 0 && (#[trigger] none(x)).len() == 0 && (n.emitted)(x).len() > 0 && n.conn.v_phase_spec() is Open implies whole_request(n, x) by {
         assert((o.emitted)(x).len() == 0);
     }

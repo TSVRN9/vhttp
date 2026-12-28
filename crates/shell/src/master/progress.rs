@@ -347,11 +347,10 @@ pub open spec fn owes_done(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>) ->
 //= https://www.rfc-editor.org/rfc/rfc9114#section-4.1.2
 //# For malformed requests, a server MAY send an HTTP response indicating
 //# the error prior to closing or resetting the stream.
-/// The response to request `id` was written when no earlier clock read had shown a stream error in its bytes (`error_known`): we may let it
-/// finish.
+/// The response to request `id` was written when it might be (`may_reply`): we may let it finish.
 #[verifier::opaque]
 pub open spec fn replied_first(h: Seq<Ev>, a: Seq<Act>, id: u64) -> bool {
-    exists|i: int| 0 <= i < a.len() && #[trigger] a[i] == (Act::Reply { id }) && !error_known(h, a.take(i), id)
+    exists|i: int| 0 <= i < a.len() && #[trigger] a[i] == (Act::Reply { id }) && may_reply(h, a.take(i), id)
 }
 
 /// Stream `id` is owed a RESET_STREAM: we reset it, in packets all lost; or it has not sent its end, and the client asked us to
