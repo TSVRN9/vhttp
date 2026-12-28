@@ -41,13 +41,18 @@ Proved away here (2026-12-28): of a connection that is no longer open and shows 
 ## `Close` with none logged (looked at, not narrowed)
 
 No server bug: a first close held back by the anti-amplification limit stays owed and goes on the first poll after datagrams,
-undecryptable ones too, raise the limit (`closing_packet::a_held_back_first_close_goes_later`). To narrow the premise for a
-closing connection that logged none:
-1. `quic` exports, of a poll that sends nothing while Closing with no close sent yet, that the path's budget is below
-   `CLOSE_DATAGRAM_MAX` or the numbers are spent (`closing_polled` is private; `may_send_close` and `build_close` have it).
-2. `quictls` lifts it, and `shell` keeps it as a run fact of every closing slot not queued, as `flushed::polls_end` does.
-3. `home_room::lemma_roomy_upto` then turns the statement's `may_answer` into that budget, against (1).
-A connection that is over some other way (Closed or Draining without a close) is not covered by this.
+undecryptable ones too, raise the limit (`closing_packet::a_held_back_first_close_goes_later`). The first two steps of the narrowing are there already: `v_close_out` says of a poll that returns nothing that a Closing
+connection with no close sent has less than `CLOSE_DATAGRAM_MAX` (292) of budget on its active path, `owes_none` keeps it
+at every clock read, and `gone::lemma_clock_holds` gives it. What is left is that the statement's `may_answer` is false
+there, and the run has none of these (all of them inequalities the other way from what `amps.rs` proves):
+1. `master::bytes_from` is at most what the active path counts as received. `bytes_from` counts by the names of the life;
+   `amps_low` bounds the path from below by `World::owner`, at open slots only, and its header says the statement's count
+   is not tied to it (row owes-pathless). Needed: every datagram that names a life was attributed to it (`heard_out`
+   reaches this only per datagram, but for unlucky turns), and the bound kept while Closing.
+2. A path the statement calls `validated` is validated in `quic` (`amps.rs` has the converse).
+3. `current_path` is the active path's address (proved for a client that stayed, not for one that moved).
+So the premise is not narrowed. A connection that is over some other way (Closed or Draining without a close) is not
+covered by this.
 
 ## Open
 
