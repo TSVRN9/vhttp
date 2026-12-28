@@ -11,20 +11,27 @@ Branch phase-cl-opened2, on phase-srv-int with phase-cl-close-opened merged in.
   `qs_met::left_out` names the same `walk_offs`.
 - A datagram longer than `MAX_UDP_PAYLOAD` has no walk; its entries name some places where its packets open.
 
-Not yet used by the shell: `packets_left::turned_oddly`, `first_met::full_oddly` and `left_behind` stand, and so does the premise.
+## Done: a packet in order is not excused for an ID or keys out of use
+
+`turn_lost` says the log went on by the places of the marked packets and then 1-RTT packets alone (`places_by`, `qs_where::turn_places`), that
+those before the dropped packet lie in front of it and those after it not, and that with only 1-RTT keys left nothing was opened before it.
+`shell` reads the first half: `whys::came_to` puts what the life had opened in front, and `packets_left::turned_oddly`'s ID-or-keys arm is left
+only for a packet in error (the premise `errors_answered`).
 
 ## Left
 
-1. `turn_lost` to say that the walk's places of the entries before the dropped packet lie in front of it, and of those after it behind; the
-   entries of the second pass are 1-RTT, so the last packet (`second_pass.rs`).
-2. `shell` to read that: `came_to` becomes `master::in_order_at`, and `turned_oddly` goes (for a packet in error, which is judged after all the
-   others, a later one may still be in the full record: narrow the corner to that, do not widen it).
-3. The first datagram: `qs_first` to expose the walk's places for `first_met::full_oddly`.
-4. `left_behind` (row e4-gen-tried): two invariants are not stated (the server moves on only with a packet of the last keys used opened; it
-   begins no generation without a 1-RTT packet of the client's), and `tries_gen` read at the start of a turn may ask for keys dropped since.
+`turned_oddly`'s full-record arm, `first_met::full_oddly` and `left_behind` stand, and so does the premise.
 
-## Checked, at 5c996e591
+1. Full record, a packet not in error: `in_order_at`'s first half is now proved (`lemma_opened_first`). Its second half needs
+   (a) `came_to` to say of the acts after the turn that they lie behind (the places above; the second pass's are 1-RTT, the last packet), and
+   (b) that no act after the datagram's unit in its turn opens a packet. A turn runs at most one datagram or pump unit (`Server::turn`), but no
+   clause over the run says so: it has to be added for the stash, whose refeed opens an earlier datagram's packet.
+2. The first datagram: `qs_first` to expose the walk's places for `first_met::full_oddly`.
+3. `left_behind` (row e4-gen-tried): given to the session gentried on 2026-12-28.
 
-quictls whole, seeds 0-4 (max `pump_front` 6,748,198); shell whole, seed 0 (max `used::lemma_idle_used` 6,869,178); `shell::credit` seeds 1-4;
-`cargo test` of quic, h3, quictls, shell; the text gates of `prepush.sh` but `check-quotes`, whose 19 bad citations are in crates/tls and
-crates/wire, which this branch does not change. Not run: verify.sh, shell on five seeds, ct-check, ct-binary, interop, mutants.
+## Checked, at 2776fddd4 (with srv-int 24f43e318)
+
+quic, quictls and shell whole, seed 0 (max `new_cid_frames` 7,340,354, `pump_front` 6,748,198, `UnitsG::existing` 7,177,711); seeds 1-4 of
+quic `walk_gen`, quictls `qs_where`, `qs_drops`, `qs_met`, `qs_late`, `qs_second`, `qs_kp`, `receive`, and shell `whys`, `left`, `excused`,
+`excused_run`, `packets_left`, `second_out`; `cargo test` of quic, h3, quictls, shell; the cheap gates of `prepush.sh` but `carryovers`, red on
+`docs/roadmap.md`'s cl-asleep2 row, which this branch does not change. Not run: verify.sh, ct-check, ct-binary, interop, mutants.
