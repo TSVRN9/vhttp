@@ -1024,9 +1024,39 @@ pub open spec fn dgram_timely(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>,
     } ==> close_timely(h, cfg, l, a, ps[j].kind, app, error_code))
 }
 
+/// Some packet of `ps` says H3_NO_ERROR.
+#[verifier::opaque]
+pub open spec fn says_no_error(ps: Seq<SpecOutPacket>) -> bool {
+    exists|m: int, x: int| 0 <= m < ps.len() && 0 <= x < ps[m].frames.len() && (#[trigger] ps[m].frames[x] matches SpecFrame::ConnectionClose {
+        app,
+        error_code,
+        ..
+    } && app && error_code == h3::codes::H3_NO_ERROR)
+}
+
+/// By the acts `a` there had been a point, after a clock read that followed the request to stop, with nothing to end the connection.
+#[verifier::opaque]
+pub open spec fn quiet_once(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>) -> bool {
+    exists|n: int, t: int| 0 <= t < n <= a.len() && (#[trigger] a[t] matches Act::Tick { at } && stopped(h, at)) && !must_close(h, cfg, l, #[trigger] a.take(n))
+}
+
+//= https://www.rfc-editor.org/rfc/rfc9114#section-5.2
+//# An endpoint that completes a
+//# graceful shutdown SHOULD use the H3_NO_ERROR error code when closing
+//# the connection.
+/// H3_NO_ERROR is not the code for an error (RFC 9000 §11): a server that says it had, since it was asked to stop, a moment with nothing to end
+/// the connection. One that found its violation before it was asked has none. A violation that arrives once the server has closed the
+/// connection, before the close goes out, is not told from one behind the close, and is accepted.
+#[verifier::opaque]
+pub open spec fn closes_quiet(h: Seq<Ev>, cfg: SpecConfig, l: Life) -> bool {
+    forall|n: int| 0 <= n < l.acts.len() ==> ((#[trigger] l.acts[n]) matches Act::Sent { ps, .. } ==> says_no_error(ps) ==> quiet_once(h, cfg, l,
+        l.acts.take(n)))
+}
+
 /// Of every datagram of the life.
 pub open spec fn closes_timely(h: Seq<Ev>, cfg: SpecConfig, l: Life) -> bool {
-    forall|n: int| 0 <= n < l.acts.len() ==> ((#[trigger] l.acts[n]) matches Act::Sent { ps, .. } ==> dgram_timely(h, cfg, l, l.acts.take(n), ps))
+    &&& forall|n: int| 0 <= n < l.acts.len() ==> ((#[trigger] l.acts[n]) matches Act::Sent { ps, .. } ==> dgram_timely(h, cfg, l, l.acts.take(n), ps))
+    &&& closes_quiet(h, cfg, l)
 }
 
 /// The bytes that HTTP/3 has read by the acts `a` of a unidirectional stream of the client's are in error: its control stream or a QPACK

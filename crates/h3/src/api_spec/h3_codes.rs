@@ -168,6 +168,67 @@ pub proof fn lemma_uni_code(b: Seq<u8>, fin: bool, seen: SeenUni)
     }
 }
 
+/// Bytes are never no error: H3_NO_ERROR stands for what the server decided, as the codes `own_code` names do.
+pub proof fn lemma_req_loud(b: Seq<u8>, ph: request::Phase, acc: Seq<SpecReqEvent>, fin: bool)
+    ensures
+        rfc_req(b, ph, acc, fin).1 != Some(ReqError::Connection(H3_NO_ERROR)),
+    decreases b.len(),
+{
+    lemma_frame_header_bounds(b);
+    if let Some((h, ty, len)) = rfc_frame_header(b) {
+        let p = b.skip(h as int);
+        if rfc_req_header_error(ph, ty, len) is None {
+            if ty == FRAME_DATA {
+                if !data_over(ph, min_len(len, p)) && p.len() >= len {
+                    lemma_req_loud(p.skip(len as int), sub_cl(ph, len), add_body(acc, p.take(len as int)), fin);
+                }
+            } else if p.len() >= len {
+                if ty == FRAME_HEADERS {
+                    let q = p.take(len as int);
+                    if let Some(c) = rfc_section_start(q) {
+                        lemma_lines_code(q.skip(c as int), MAX_FIELD_SECTION_SIZE);
+                    }
+                    if let Ok((ev, ph2)) = rfc_headers(ph, q) {
+                        lemma_req_loud(p.skip(len as int), ph2, acc.push(ev), fin);
+                    }
+                } else {
+                    lemma_req_loud(p.skip(len as int), ph, acc, fin);
+                }
+            }
+        }
+    }
+}
+
+proof fn lemma_control_loud(b: Seq<u8>, st: CtrlState, fin: bool)
+    ensures
+        rfc_control(b, st, fin).1 != Some(H3_NO_ERROR),
+    decreases b.len(),
+{
+    lemma_frame_header_bounds(b);
+    if let Some((h, ty, len)) = rfc_frame_header(b) {
+        if rfc_control_header_error(st, ty, len) is None && b.len() >= h + len {
+            if let Ok(f) = rfc_frame_payload(ty, b.subrange(h as int, h + len)) {
+                if let Ok((evs, st2)) = rfc_control_frame(st, f) {
+                    lemma_control_loud(b.skip(h + len), st2, fin);
+                }
+            }
+        }
+    }
+}
+
+/// So of a unidirectional stream.
+pub proof fn lemma_uni_loud(b: Seq<u8>, fin: bool, seen: SeenUni)
+    ensures
+        rfc_uni_stream(b, fin, seen).1 != Some(H3_NO_ERROR),
+{
+    if let Some((n, ty)) = rfc_varint_decode(b) {
+        let t = b.skip(n as int);
+        lemma_control_loud(t, ctrl_init(), fin);
+        lemma_encoder_code(t);
+        lemma_decoder_code(t);
+    }
+}
+
 /// Request-call outputs: a CloseConnection carries the machine's connection error's code.
 proof fn lemma_req_outs_codes(id: u64, evs: Seq<SpecReqEvent>, tr: Seq<(Seq<u8>, Seq<u8>)>, err: Option<ReqError>, cx: Ctx, o: Seq<SpecOutput>)
     requires

@@ -261,7 +261,7 @@ proof fn lemma_slots_fine(h: Seq<Ev>, cfg: SpecConfig, s: SpecServer, w: World)
 
 /// The logs of a view of the run, and its history.
 #[verifier::spinoff_prover]
-proof fn lemma_view_logs(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, k: int)
+pub proof fn lemma_view_logs(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, k: int)
     requires
         server_ok_run(h, cfg, run, units),
         run_ok(h, cfg, run, units),
@@ -280,7 +280,7 @@ proof fn lemma_view_logs(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, unit
 
 /// At every view of a run.
 #[verifier::spinoff_prover]
-proof fn lemma_opens_fine(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, k: int)
+pub proof fn lemma_opens_fine(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, k: int)
     requires
         server_ok_run(h, cfg, run, units),
         run_ok(h, cfg, run, units),
@@ -642,7 +642,7 @@ proof fn lemma_due_at(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, n: int)
 
 /// It holds of a life that `l` grew to.
 #[verifier::spinoff_prover]
-proof fn lemma_no_end_grows(h: Seq<Ev>, cfg: SpecConfig, l: Life, m: Life, a: Seq<Act>)
+pub proof fn lemma_no_end_grows(h: Seq<Ev>, cfg: SpecConfig, l: Life, m: Life, a: Seq<Act>)
     requires
         no_end(h, cfg, l, a),
         life_grows(l, m),
@@ -786,7 +786,7 @@ proof fn lemma_sent_step(h: Seq<Ev>, cfg: SpecConfig, old: SpecServer, u: Unit, 
 
 /// The lives one unit on have the acts that the unit gave them.
 #[verifier::spinoff_prover]
-proof fn lemma_filled_acts(run: Seq<SpecServer>, units: Seq<Unit>, i: int)
+pub proof fn lemma_filled_acts(run: Seq<SpecServer>, units: Seq<Unit>, i: int)
     requires
         0 <= i < units.len(),
     ensures
@@ -800,7 +800,7 @@ proof fn lemma_filled_acts(run: Seq<SpecServer>, units: Seq<Unit>, i: int)
 
 /// What a step of a run adds.
 #[verifier::spinoff_prover]
-proof fn lemma_adds(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, i: int)
+pub proof fn lemma_adds(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, i: int)
     requires
         server_ok_run(h, cfg, run, units),
         run_ok(h, cfg, run, units),
@@ -974,6 +974,7 @@ proof fn lemma_life_timely(h: Seq<Ev>, cfg: SpecConfig, l: Life)
         forall|i: int| 0 <= i < l.acts.len() ==> #[trigger] sent_due(h, cfg, l, i),
         wrote_on(l, l),
         tp_known(h, cfg, l.tp),
+        closes_quiet(h, cfg, l),
     ensures
         closes_timely(h, cfg, l),
 {
@@ -1004,6 +1005,7 @@ pub proof fn lemma_lift_timely(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>
     crate::reasons::lemma_began(h, cfg, ls, j);
     crate::parted::lemma_lift_goaways(h, cfg, run, units, ls, j);
     assert(forall|i: int| 0 <= i < ls[j].acts.len() ==> #[trigger] sent_due(h, cfg, ls[j], i)) by { reveal(lives_due) }
+    crate::hushed::lemma_lift_quiet(h, cfg, run, units, ls, j);
     lemma_life_timely(h, cfg, ls[j]);
 }
 

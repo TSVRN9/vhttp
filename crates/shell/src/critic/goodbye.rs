@@ -678,6 +678,7 @@ proof fn lemma_parted_accounts(h: Seq<Ev>, cfg: SpecConfig, l: Life, ls: Seq<Lif
         close_last(l),
         closes_first(h, cfg, l),
         crate::critic::first::none_piled(h, cfg, l),
+        closes_quiet(h, cfg, l),
         gone_known(h, cfg, l),
         gone_waited(h, cfg, l),
         gone_kept(h, cfg, l),
@@ -778,6 +779,7 @@ proof fn lemma_parted_run(h: Seq<Ev>, cfg: SpecConfig, l: Life, ls: Seq<Life>, p
     lemma_parted_heard(h, cfg, ls, p);
     lemma_parted_shape(h, cfg, l, p, ch, read, later, pool, from, d, w);
     crate::critic::first::lemma_hello_first(h, cfg, l);
+    crate::critic::first::lemma_unsaid_quiet(h, cfg, l);
     lemma_parted_over(h, cfg, l);
     lemma_parted_accounts(h, cfg, l, ls);
 }

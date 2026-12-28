@@ -113,6 +113,31 @@ proof fn lemma_timely_same(h: Seq<Ev>, cfg: SpecConfig, l: Life, m: Life, a: Seq
     }
 }
 
+/// So of the clock read and the moment after it that `closes_quiet` asks for.
+#[verifier::spinoff_prover]
+proof fn lemma_quiet_same(h: Seq<Ev>, cfg: SpecConfig, l: Life, m: Life, a: Seq<Act>, b: Seq<Act>)
+    requires
+        alike(l, m, a, b),
+        quiet_once(h, cfg, l, a),
+    ensures
+        quiet_once(h, cfg, m, b),
+{
+    hide(must_close);
+    reveal(quiet_once);
+    let (n, t) = choose|n: int, t: int| 0 <= t < n <= a.len() && (#[trigger] a[t] matches Act::Tick { at } && stopped(h, at)) && !must_close(h, cfg, l,
+        #[trigger] a.take(n));
+    let k = lemma_cut(a, b, n);
+    let (x, y) = (a.take(n), b.take(k));
+    if must_close(h, cfg, m, y) {
+        assert(starts(x) && starts(y));
+        lemma_turn(l, m, x, y);
+        lemma_must_shut(h, cfg, m, l, y, x);
+    }
+    assert(x[t] == a[t]);
+    let p = lemma_act_in(x, y, t);
+    assert(b[p] == y[p]);
+}
+
 pub proof fn lemma_strip_shut(h: Seq<Ev>, a: Seq<Act>)
     ensures
         closed_by_us(h, a) == closed_by_us(h, strip(a)),
@@ -238,6 +263,15 @@ pub proof fn lemma_rest_timely(h: Seq<Ev>, cfg: SpecConfig, l: Life, m: Life)
         closes_timely(h, cfg, m),
 {
     hide(close_timely);
+    reveal(closes_quiet);
+    assert forall|i: int| 0 <= i < m.acts.len() implies ((#[trigger] m.acts[i]) matches Act::Sent { ps, .. } ==> says_no_error(ps) ==> quiet_once(h, cfg,
+        m, m.acts.take(i))) by {
+        if m.acts[i] is Sent && says_no_error(m.acts[i]->Sent_ps) {
+            let n = lemma_at(l, m, i);
+            assert(l.acts[n] == m.acts[i]);
+            lemma_quiet_same(h, cfg, l, m, l.acts.take(n), m.acts.take(i));
+        }
+    }
     assert forall|i: int| 0 <= i < m.acts.len() implies ((#[trigger] m.acts[i]) matches Act::Sent { ps, .. } ==> dgram_timely(
         h, cfg, m, m.acts.take(i), ps)) by {
         if let Act::Sent { ps, .. } = m.acts[i] {

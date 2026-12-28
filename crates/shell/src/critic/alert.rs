@@ -1198,6 +1198,7 @@ proof fn lemma_alert_proved(h: Seq<Ev>, cfg: SpecConfig, l: Life, ls: Seq<Life>)
         close_last(l),
         closes_first(h, cfg, l),
         crate::critic::first::none_piled(h, cfg, l),
+        closes_quiet(h, cfg, l),
         gone_known(h, cfg, l),
         gone_waited(h, cfg, l),
         gone_kept(h, cfg, l),
@@ -1227,6 +1228,7 @@ proof fn lemma_alert_accounts(h: Seq<Ev>, cfg: SpecConfig, l: Life, ls: Seq<Life
         close_last(l),
         closes_first(h, cfg, l),
         crate::critic::first::none_piled(h, cfg, l),
+        closes_quiet(h, cfg, l),
         gone_known(h, cfg, l),
         gone_waited(h, cfg, l),
         gone_kept(h, cfg, l),
@@ -1325,6 +1327,7 @@ proof fn lemma_alert_run(h: Seq<Ev>, cfg: SpecConfig, l: Life, ls: Seq<Life>, p:
         assert(l.acts[0] == (Act::Opened { at: 3, off: 0, gen: 0, seen: 0, p }) && l.acts[1] is Tls && l.acts[2] is Sent);
     }
     crate::critic::first::lemma_hello_first(h, cfg, l);
+    crate::critic::first::lemma_unsaid_quiet(h, cfg, l);
     assert forall|i: int| 0 <= i < l.acts.len() implies !(#[trigger] l.acts[i] is Pto) by {
         assert(l.acts == b_acts(p, ch, pool));
         assert(i == 0 || i == 1 || i == 2);
