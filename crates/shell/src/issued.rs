@@ -1,13 +1,13 @@
 //! Every connection ID a run gives out was made of a place in a random draw that no other ID has, in the same connection or in
 //! another (master clause B, `ids_drawn_for`, `rand_apart`). `IdPlaces` says which place the ID of each number has: two IDs of one
-//! unit have different ones since a connection's IDs differ, and no two units take the same pool (`draws.rs`). Its reset token is
-//! the static key's (`theorem::tokens_sent`), so no two IDs of a run share one unless HMAC makes them equal.
+//! unit have different ones since a connection's IDs differ, and no two units take the same part of a pool nor the same spare
+//! (`draws.rs`; `spares_free` is what a timer finds, by `spares.rs`). Its reset token is the static key's (`theorem::tokens_sent`), so no two IDs of a run share one unless HMAC makes them equal.
 #![allow(unused_imports)]
 use vstd::imap::*;
 use vstd::prelude::*;
 
 #[cfg(verus_keep_ghost)]
-use crate::challenged::{lemma_leader, rank_of};
+use crate::challenged::lemma_leader;
 use crate::draws::*;
 use crate::drawn::*;
 #[cfg(verus_keep_ghost)]
@@ -59,9 +59,28 @@ pub open spec fn given_of(tk: IdPlaces, j: int) -> IMap<u64, (int, int)> {
     IMap::new(|n: u64| issued(tk, j, n as int), |n: u64| (tk.loc)(j, n as int))
 }
 
+/// The rank (`rank`) of the first part of a draw whose unit may take the ID at offset `x.1` of the event `x.0`: a spare of the first
+/// pool may go to either timer unit of the turn.
+pub open spec fn id_rank(x: (int, int)) -> int {
+    rank((x.0, if x.1 >= RAND_POOL {
+        1
+    } else if RAND_LEN <= x.1 < SPARE_OFF {
+        2
+    } else {
+        0
+    }))
+}
+
+/// The unit on part `at` may take the ID at offset `o` of the draw `at.0`.
+pub open spec fn own_place(at: (int, int), o: int) -> bool {
+    &&& id_rank((at.0, o)) <= rank(at)
+    &&& id_rank((at.0, o)) == rank(at) || at.1 == 2
+    &&& o >= RAND_POOL <==> at.1 == 1
+}
+
 /// No two connection IDs of the first `m` lives have one place, and each is before rank `bound`.
 pub open spec fn id_places_apart(tk: IdPlaces, m: int, bound: int) -> bool {
-    &&& forall|j: int, n: int| 0 <= j < m && #[trigger] issued(tk, j, n) ==> 0 <= (tk.loc)(j, n).0 && rank_of((tk.loc)(j, n)) < bound
+    &&& forall|j: int, n: int| 0 <= j < m && #[trigger] issued(tk, j, n) ==> 0 <= (tk.loc)(j, n).0 && id_rank((tk.loc)(j, n)) < bound
     &&& forall|j: int, n: int, k: int, i: int|
         0 <= j < m && 0 <= k < m && #[trigger] issued(tk, j, n) && #[trigger] issued(tk, k, i) && (tk.loc)(j, n) == (tk.loc)(k, i) ==> j == k && n
             == i
@@ -100,16 +119,14 @@ pub open spec fn had(old: SpecServer, d: ConnId) -> Seq<Seq<u8>> {
     }
 }
 
-/// `g` is what slot `d` had issued, and new IDs, each at an offset of its own in the part `off.1` of the
-/// draws in `old`'s history.
+/// `g` is what slot `d` had issued, and new IDs, each at an offset of its own that the unit on part `off.1` of the
+/// draws in `old`'s history may take.
 #[verifier::opaque]
 pub open spec fn issued_more(old: SpecServer, d: ConnId, g: Seq<Seq<u8>>, off: (spec_fn(int) -> int, (int, int))) -> bool {
     let g0 = had(old, d);
     &&& g0.len() <= g.len()
     &&& forall|n: int| 0 <= n < g0.len() ==> #[trigger] g[n] == g0[n]
-    &&& forall|n: int| g0.len() <= n < g.len() ==> id_made_at(old.hist, #[trigger] g[n], (off.1.0, (off.0)(n))) && rank_of(
-        (off.1.0, (off.0)(n)),
-    ) == rank(off.1)
+    &&& forall|n: int| g0.len() <= n < g.len() ==> id_made_at(old.hist, #[trigger] g[n], (off.1.0, (off.0)(n))) && own_place(off.1, (off.0)(n))
     &&& forall|n: int, m: int| #![trigger g[n], g[m]] g0.len() <= n < g.len() && g0.len() <= m < g.len() && (off.0)(n) == (off.0)(m) ==> n == m
 }
 
@@ -126,12 +143,25 @@ pub open spec fn unit_issued(old: SpecServer, new: SpecServer, c: Option<ConnId>
     }
 }
 
-/// The IDs `ks` have their places in part `at` of the draws, in the order of the ranges from offset `base` on.
-pub open spec fn keys_at(h: Seq<Ev>, ks: Seq<Seq<u8>>, base: int, at: (int, int)) -> bool {
-    &&& ks.len() <= 12
-    &&& forall|j: int| 0 <= j < ks.len() ==> id_made_at(h, #[trigger] ks[j], (at.0, base + range_off(j))) && rank_of(
-        (at.0, base + range_off(j)),
-    ) == rank(at)
+/// The new IDs of slot `c` are ones of `ks`.
+pub open spec fn issued_of(old: SpecServer, new: SpecServer, c: Option<ConnId>, ks: Seq<Seq<u8>>) -> bool {
+    c matches Some(d) ==> forall|n: int|
+        had(old, d).len() <= n < draws_of(new.slots[d].q).len() ==> ks.contains(#[trigger] draws_of(new.slots[d].q)[n])
+}
+
+/// A unit that is a timer issued only IDs of its random input.
+pub open spec fn issued_by(old: SpecServer, u: Unit, new: SpecServer, c: Option<ConnId>) -> bool {
+    u is Timer ==> issued_of(old, new, c, rand_cids(u->Timer_rnd.conn))
+}
+
+/// The unit on part `at` may take ID `x`, at offset `o`.
+pub open spec fn key_at(h: Seq<Ev>, x: Seq<u8>, at: (int, int), o: int) -> bool {
+    id_made_at(h, x, (at.0, o)) && own_place(at, o)
+}
+
+/// The IDs `ks` have places that the unit on part `at` of the draws may take.
+pub open spec fn keys_at(h: Seq<Ev>, ks: Seq<Seq<u8>>, at: (int, int)) -> bool {
+    forall|x: Seq<u8>| #[trigger] ks.contains(x) ==> exists|o: int| #[trigger] key_at(h, x, at, o)
 }
 
 /// The work's.
@@ -141,16 +171,16 @@ proof fn lemma_work_keys(h: Seq<Ev>, rnd: SpecRand, at: (int, int))
         work_drew(h, at.0, rnd),
         at.1 == 1,
     ensures
-        keys_at(h, qs_rand_cids(rnd), RAND_POOL as int, at),
+        keys_at(h, qs_rand_cids(rnd), at),
 {
     let (p, p2) = choose|p: Seq<u8>, p2: Seq<u8>| half_at(h, at.0, false, p) && #[trigger] drawn_pool(p2, p) && rnd == rand_of(p2);
     let ks = qs_rand_cids(rnd);
     lemma_work_cid(p2, 0);
-    assert forall|j: int| 0 <= j < ks.len() implies id_made_at(h, #[trigger] ks[j], (at.0, RAND_POOL + range_off(j))) && rank_of(
-        (at.0, RAND_POOL + range_off(j)),
-    ) == rank(at) by {
-        lemma_range_drawn(h, at.0, false, p, p2, j);
+    assert forall|x: Seq<u8>| #[trigger] ks.contains(x) implies exists|o: int| #[trigger] key_at(h, x, at, o) by {
+        let j = choose|j: int| 0 <= j < ks.len() && ks[j] == x;
+        let c = lemma_range_drawn(h, at.0, false, p, p2, j);
         lemma_work_cid(p2, j);
+        assert(key_at(h, x, at, RAND_POOL + cand_off(c)));
     }
 }
 
@@ -162,31 +192,40 @@ proof fn lemma_timer_keys(h: Seq<Ev>, conn: Seq<u8>, at: (int, int))
         at.1 == 0 || at.1 == 2,
         timer_drew(h, at.0, at.1 == 2, conn),
     ensures
-        keys_at(h, rand_cids(conn), if at.1 == 2 { RAND_LEN as int } else { 0 }, at),
+        keys_at(h, rand_cids(conn), at),
 {
     let again = at.1 == 2;
     let o = if again { RAND_LEN as int } else { 0 };
     let (p, p2) = choose|p: Seq<u8>, p2: Seq<u8>| half_at(h, at.0, true, p) && #[trigger] drawn_pool(p2, p) && conn == p2.subrange(o, o + RAND_LEN);
     let ks = rand_cids(conn);
     lemma_timer_cid(p2, again, 0);
-    assert(RAND_LEN == 129 && RAND_POOL == 579);
-    assert forall|j: int| 0 <= j < ks.len() implies id_made_at(h, #[trigger] ks[j], (at.0, o + range_off(j))) && rank_of(
-        (at.0, o + range_off(j)),
-    ) == rank(at) by {
+    assert(RAND_LEN == 129 && RAND_POOL == 579 && SPARE_OFF == 419);
+    assert forall|x: Seq<u8>| #[trigger] ks.contains(x) implies exists|o: int| #[trigger] key_at(h, x, at, o) by {
+        let j = choose|j: int| 0 <= j < ks.len() && ks[j] == x;
         let r = if again { j + 4 } else { j };
-        lemma_range_drawn(h, at.0, true, p, p2, r);
+        let c = lemma_range_drawn(h, at.0, true, p, p2, r);
         lemma_timer_cid(p2, again, j);
-        assert(range_off(r) == o + range_off(j));
+        assert(key_at(h, x, at, cand_off(c)));
     }
 }
 
+/// Two IDs made at one place are one.
+pub proof fn lemma_one_made(h: Seq<Ev>, a: Seq<u8>, b: Seq<u8>, x: (int, int))
+    requires
+        id_made_at(h, a, x),
+        id_made_at(h, b, x),
+    ensures
+        a == b,
+{
+}
+
 /// A connection that issued draws of `ks`, its IDs all different.
-proof fn lemma_issued_more(old: SpecServer, d: ConnId, q: SpecQuicServer, ks: Seq<Seq<u8>>, base: int, at: (int, int)) -> (off: (
+proof fn lemma_issued_more(old: SpecServer, d: ConnId, q: SpecQuicServer, ks: Seq<Seq<u8>>, at: (int, int)) -> (off: (
     spec_fn(int) -> int,
     (int, int),
 ))
     requires
-        keys_at(old.hist, ks, base, at),
+        keys_at(old.hist, ks, at),
         quic::conn::issued_from(had(old, d), draws_of(q), ks),
         ids_differ(q),
     ensures
@@ -195,24 +234,13 @@ proof fn lemma_issued_more(old: SpecServer, d: ConnId, q: SpecQuicServer, ks: Se
 {
     reveal(issued_more);
     let (g0, g) = (had(old, d), draws_of(q));
-    let which = |n: int| choose|j: int| 0 <= j < ks.len() && #[trigger] ks[j] == g[n];
-    let place = |n: int| base + range_off(which(n));
-    assert forall|n: int| g0.len() <= n < g.len() implies 0 <= which(n) < ks.len() && ks[which(n)] == #[trigger] g[n] by {
+    let place = |n: int| choose|o: int| #[trigger] key_at(old.hist, g[n], at, o);
+    assert forall|n: int| g0.len() <= n < g.len() implies key_at(old.hist, #[trigger] g[n], at, place(n)) by {
         assert(ks.contains(g[n]));
-        let j = choose|j: int| 0 <= j < ks.len() && ks[j] == g[n];
-        assert(0 <= j < ks.len() && ks[j] == g[n]);
-    }
-    assert forall|n: int| g0.len() <= n < g.len() implies id_made_at(old.hist, #[trigger] g[n], (at.0, place(n))) && rank_of((at.0, place(n)))
-        == rank(at) by {
-        assert(ks[which(n)] == g[n]);
     }
     assert forall|n: int, m: int| #![trigger g[n], g[m]] g0.len() <= n < g.len() && g0.len() <= m < g.len() && place(n) == place(m) implies n
         == m by {
-        assert(ks[which(n)] == g[n] && ks[which(m)] == g[m]);
-        let (a, b) = (which(n), which(m));
-        assert(RAND_LEN == 129);
-        assert(a == b);
-        assert(g[n] == g[m]);
+        lemma_one_made(old.hist, g[n], g[m], (at.0, place(n)));
     }
     (place, at)
 }
@@ -235,12 +263,12 @@ proof fn lemma_only_issued(old: SpecServer, new: SpecServer, c: ConnId, moved: b
 }
 
 /// One of the units that draw, on a slot there was.
-proof fn lemma_slot_issued(old: SpecServer, new: SpecServer, c: ConnId, ks: Seq<Seq<u8>>, base: int, at: (int, int)) -> (off: (
+proof fn lemma_slot_issued(old: SpecServer, new: SpecServer, c: ConnId, ks: Seq<Seq<u8>>, at: (int, int)) -> (off: (
     spec_fn(int) -> int,
     (int, int),
 ))
     requires
-        keys_at(old.hist, ks, base, at),
+        keys_at(old.hist, ks, at),
         units_frame(old, new, Some(c)),
         old.slots.contains_key(c) && new.slots.contains_key(c),
         drew(old.slots[c].q, new.slots[c].q, ks),
@@ -248,8 +276,9 @@ proof fn lemma_slot_issued(old: SpecServer, new: SpecServer, c: ConnId, ks: Seq<
     ensures
         unit_issued(old, new, Some(c), off),
         off.1 == at,
+        issued_of(old, new, Some(c), ks),
 {
-    let off = lemma_issued_more(old, c, new.slots[c].q, ks, base, at);
+    let off = lemma_issued_more(old, c, new.slots[c].q, ks, at);
     lemma_only_issued(old, new, c, true, off);
     off
 }
@@ -275,13 +304,13 @@ proof fn lemma_datagram_issued(old: SpecServer, d: Seq<u8>, from: Addr, now: u64
             let (path, ev) = choose|path: PathId, ev: Seq<AppEvent>|
                 path_of(old.slots[c], from, path, new.slots[c]) && #[trigger] receive_step(old.slots[c].q, d, path, now, rnd, new.slots[c].q, ev);
             lemma_drew(old.slots[c].q, new.slots[c].q, d, path, now, rnd, Seq::empty(), ev, (0, 0, 0));
-            (Some(c), lemma_slot_issued(old, new, c, qs_rand_cids(rnd), RAND_POOL as int, at))
+            (Some(c), lemma_slot_issued(old, new, c, qs_rand_cids(rnd), at))
         },
         SpecRoute::Reset(c) if old.slots.contains_key(c) => {
             let tail = d.subrange(d.len() - 16, d.len() as int);
             let ev = choose|ev: Seq<AppEvent>| #[trigger] qs_reset_step(old.slots[c].q, tail, now, new.slots[c].q, ev);
             lemma_drew(old.slots[c].q, new.slots[c].q, tail, 0, now, rnd, Seq::empty(), ev, (0, 0, 0));
-            (Some(c), lemma_slot_issued(old, new, c, Seq::empty(), 0, at))
+            (Some(c), lemma_slot_issued(old, new, c, Seq::empty(), at))
         },
         SpecRoute::NewInitial if accepted(old, d, from, now, rnd, new) => {
             let kr = rand_keyed(rnd, old.cfg.reset_key);
@@ -291,7 +320,7 @@ proof fn lemma_datagram_issued(old: SpecServer, d: Seq<u8>, from: Addr, now: u64
                     && units_frame(old, new, Some(c));
             let q = new.slots[c].q;
             lemma_accept_state(d, 0, now, kr, tp, q, ev);
-            let off = lemma_issued_more(old, c, q, qs_rand_cids(rnd), RAND_POOL as int, at);
+            let off = lemma_issued_more(old, c, q, qs_rand_cids(rnd), at);
             lemma_only_issued(old, new, c, true, off);
             (Some(c), off)
         },
@@ -314,6 +343,7 @@ pub proof fn lemma_unit_issued(old: SpecServer, u: Unit, new: SpecServer, at: (i
         unit_issued(old, new, r.0, r.1),
         r.0 is Some ==> draws(u),
         r.1.1 == at,
+        issued_by(old, u, new, r.0),
 {
     let none = (|n: int| 0int, at);
     match u {
@@ -324,7 +354,7 @@ pub proof fn lemma_unit_issued(old: SpecServer, u: Unit, new: SpecServer, at: (i
                     old.slots[c].q, now, rnd.conn, new.slots[c].q, ev) && units_frame(old, new, Some(c));
             lemma_drew(old.slots[c].q, new.slots[c].q, Seq::empty(), 0, now, rnd, rnd.conn, ev, (0, 0, 0));
             lemma_timer_keys(old.hist, rnd.conn, at);
-            (Some(c), lemma_slot_issued(old, new, c, rand_cids(rnd.conn), if at.1 == 2 { RAND_LEN as int } else { 0 }, at))
+            (Some(c), lemma_slot_issued(old, new, c, rand_cids(rnd.conn), at))
         },
         Unit::Pump { now, rnd } => {
             let (c, ev, prog) = choose|c: ConnId, ev: Seq<AppEvent>, prog: (nat, nat, nat)|
@@ -332,7 +362,7 @@ pub proof fn lemma_unit_issued(old: SpecServer, u: Unit, new: SpecServer, at: (i
                     old.slots[c].q, now, rnd, new.slots[c].q, ev, prog) && units_frame(old, new, Some(c));
             lemma_work_keys(old.hist, rnd, at);
             lemma_drew(old.slots[c].q, new.slots[c].q, Seq::empty(), 0, now, rnd, Seq::empty(), ev, prog);
-            (Some(c), lemma_slot_issued(old, new, c, qs_rand_cids(rnd), RAND_POOL as int, at))
+            (Some(c), lemma_slot_issued(old, new, c, qs_rand_cids(rnd), at))
         },
         Unit::Transmit { slot, now } => {
             lemma_sent_issues(old, slot, now, new);
@@ -386,7 +416,87 @@ pub open spec fn id_places_on(old: SpecServer, new: SpecServer, w: World, w2: Wo
     &&& carried(w, w2) && w.ls.len() <= w2.ls.len()
     &&& old.hist.is_prefix_of(new.hist)
     &&& unit_issued(old, new, c, off)
-    &&& c is Some ==> 0 <= off.1.0 && b <= rank(off.1)
+    &&& c is Some ==> 0 <= off.1.0
+    &&& c matches Some(d) ==> new.slots.contains_key(d) ==> places_free(tk, w.ls.len() as int, had(old, d).len() as int, draws_of(new.slots[d].q).len() as int, off)
+}
+
+/// None of the places `off` of the IDs from number `n0` to `n1` is an ID's of the first `m` lives.
+pub open spec fn places_free(tk: IdPlaces, m: int, n0: int, n1: int, off: (spec_fn(int) -> int, (int, int))) -> bool {
+    forall|j: int, n: int, i: int|
+        0 <= j < m && #[trigger] issued(tk, j, n) && n0 <= i < n1 ==> (tk.loc)(j, n) != (off.1.0, #[trigger] (off.0)(i))
+}
+
+/// The IDs of timer `u`'s random input were not given to the first `m` lives from its pool, by the timer that ran before it in the turn.
+pub open spec fn spares_free(h: Seq<Ev>, tk: IdPlaces, m: int, u: Unit, at: (int, int)) -> bool {
+    u is Timer ==> forall|j: int, n: int, x: Seq<u8>|
+        0 <= j < m && #[trigger] issued(tk, j, n) && (tk.loc)(j, n).0 == at.0 && (tk.loc)(j, n).1 < RAND_POOL && #[trigger] rand_cids(
+            u->Timer_rnd.conn,
+        ).contains(x) ==> !id_made_at(h, x, (tk.loc)(j, n))
+}
+
+/// Unit `u`, a timer, ran in the turn of the draw `x.0`, and its random input had the ID made at `x`.
+pub open spec fn timer_made(s: SpecServer, u: Unit, h: Seq<Ev>, x: (int, int)) -> bool {
+    &&& u is Timer
+    &&& turn_draw(s.hist, x.0)
+    &&& exists|c: Seq<u8>| #[trigger] rand_cids(u->Timer_rnd.conn).contains(c) && id_made_at(h, c, x)
+}
+
+/// Each ID of the first `m2` lives that is from a first pool was one before the unit `u` (`tk`, `m`), or `u` is the timer that had it.
+pub open spec fn spares_on(old: SpecServer, u: Unit, tk: IdPlaces, m: int, tk2: IdPlaces, m2: int) -> bool {
+    forall|j: int, n: int|
+        0 <= j < m2 && #[trigger] issued(tk2, j, n) && (tk2.loc)(j, n).1 < RAND_POOL ==> (j < m && issued(tk, j, n) && (tk2.loc)(j, n) == (
+        tk.loc)(j, n)) || timer_made(old, u, old.hist, (tk2.loc)(j, n))
+}
+
+/// The unit's places are no older ID's: those of its own part since no unit took it before, and those of spares by `spares_free`.
+#[verifier::spinoff_prover]
+pub proof fn lemma_places_free(old: SpecServer, u: Unit, new: SpecServer, w: World, tk: IdPlaces, b: int, c: ConnId, off: (spec_fn(int) -> int, (int, int)))
+    requires
+        id_places_apart(tk, w.ls.len() as int, b),
+        new.slots.contains_key(c),
+        unit_issued(old, new, Some(c), off),
+        issued_by(old, u, new, Some(c)),
+        drew_at(old.hist, u, off.1),
+        b <= rank(off.1),
+        spares_free(old.hist, tk, w.ls.len() as int, u, off.1),
+    ensures
+        places_free(tk, w.ls.len() as int, had(old, c).len() as int, draws_of(new.slots[c].q).len() as int, off),
+{
+    let g = draws_of(new.slots[c].q);
+    assert forall|j: int, n: int, i: int| 0 <= j < w.ls.len() && #[trigger] issued(tk, j, n) && had(old, c).len() <= i < g.len() implies (tk.loc)(j, n)
+        != (off.1.0, #[trigger] (off.0)(i)) by {
+        reveal(issued_more);
+        assert(issued_more(old, c, g, off));
+        assert(id_made_at(old.hist, g[i], (off.1.0, (off.0)(i))) && own_place(off.1, (off.0)(i)));
+        if (tk.loc)(j, n) == (off.1.0, (off.0)(i)) {
+            assert(id_rank((tk.loc)(j, n)) < b);
+            assert(off.1.1 == 2 && u is Timer);
+            assert(rand_cids(u->Timer_rnd.conn).contains(g[i]));
+        }
+    }
+}
+
+/// What the unit adds to the IDs from first pools.
+#[verifier::spinoff_prover]
+pub proof fn lemma_spares_on(old: SpecServer, u: Unit, new: SpecServer, w: World, w2: World, tk: IdPlaces, b: int, c: Option<ConnId>, off: (spec_fn(int) -> int, (int, int)))
+    requires
+        id_places_on(old, new, w, w2, tk, b, c, off),
+        issued_by(old, u, new, c),
+        c is Some ==> drew_at(old.hist, u, off.1),
+    ensures
+        spares_on(old, u, tk, w.ls.len() as int, issued_on(old, new, w, w2, tk, off), w2.ls.len() as int),
+{
+    let tk2 = issued_on(old, new, w, w2, tk, off);
+    assert forall|j: int, n: int| 0 <= j < w2.ls.len() && #[trigger] issued(tk2, j, n) && (tk2.loc)(j, n).1 < RAND_POOL implies (j < w.ls.len()
+        && issued(tk, j, n) && (tk2.loc)(j, n) == (tk.loc)(j, n)) || timer_made(old, u, old.hist, (tk2.loc)(j, n)) by {
+        lemma_issued(old, new, w, w2, tk, b, c, off, j, n);
+        if !(j < w.ls.len() && issued(tk, j, n)) {
+            let x = draws_of(new.slots[c->0].q)[n];
+            assert(u is Timer);
+            assert(rand_cids(u->Timer_rnd.conn).contains(x));
+            assert(id_made_at(old.hist, x, (tk2.loc)(j, n)));
+        }
+    }
 }
 
 /// What a led life had, by its slot.
@@ -424,7 +534,7 @@ proof fn lemma_issued(old: SpecServer, new: SpecServer, w: World, w2: World, tk:
             &&& issued(tk2, j, n) && !(j < w.ls.len() && issued(tk, j, n)) ==> {
                 &&& c matches Some(d) && w2.who.contains_key(d) && w2.who[d] == j
                 &&& c matches Some(d) && had(old, d).len() <= n < draws_of(new.slots[d].q).len() && (tk2.loc)(j, n) == (off.1.0, (off.0)(n))
-                    && rank_of((tk2.loc)(j, n)) == rank(off.1)
+                    && own_place(off.1, (off.0)(n)) && id_made_at(old.hist, draws_of(new.slots[d].q)[n], (tk2.loc)(j, n))
             }
         }),
 {
@@ -454,7 +564,7 @@ proof fn lemma_id_places_apart(old: SpecServer, new: SpecServer, w: World, w2: W
 {
     let tk2 = issued_on(old, new, w, w2, tk, off);
     let m = w2.ls.len() as int;
-    assert forall|j: int, n: int| 0 <= j < m && #[trigger] issued(tk2, j, n) implies 0 <= (tk2.loc)(j, n).0 && rank_of((tk2.loc)(j, n)) < b2 by {
+    assert forall|j: int, n: int| 0 <= j < m && #[trigger] issued(tk2, j, n) implies 0 <= (tk2.loc)(j, n).0 && id_rank((tk2.loc)(j, n)) < b2 by {
         lemma_issued(old, new, w, w2, tk, b, c, off, j, n);
     }
     assert forall|j: int, n: int, k: int, i: int|
@@ -471,6 +581,10 @@ proof fn lemma_id_places_apart(old: SpecServer, new: SpecServer, w: World, w2: W
             reveal(issued_more);
             assert(issued_more(old, d, g, off));
             assert(g[n] == g[n] && g[i] == g[i]);
+        } else if x != y {
+            let d = c->0;
+            assert(places_free(tk, w.ls.len() as int, had(old, d).len() as int, draws_of(new.slots[d].q).len() as int, off));
+            assert((off.0)(n) == (off.0)(n) && (off.0)(i) == (off.0)(i));
         }
     }
 }
@@ -655,10 +769,9 @@ pub proof fn lemma_made_later(h: Seq<Ev>, h2: Seq<Ev>, c: Seq<u8>, x: (int, int)
     ensures
         id_made_at(h2, c, x),
 {
-    let o = choose|o: int| #[trigger] drawn_at(h, h.len() as int, Use::Id, c, x.0, o) && o == x.1;
     lemma_tick_prefix(h, h2, x.0);
     assert(h2.take(h.len() as int)[x.0] == h2[x.0]);
-    assert(drawn_at(h2, h2.len() as int, Use::Id, c, x.0, o));
+    assert(drawn_at(h2, h2.len() as int, Use::Id, c, x.0, x.1));
 }
 
 /// A packet sent before, over a longer history and a life with more IDs.

@@ -410,6 +410,7 @@ pub mod cut_run;
 pub mod resting;
 pub mod owed;
 pub mod sourced;
+pub mod spares;
 pub mod spoken;
 pub mod draws;
 pub mod recovered;

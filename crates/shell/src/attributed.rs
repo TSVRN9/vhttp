@@ -178,7 +178,6 @@ proof fn lemma_draw_for(s: SpecServer, w: World, tk: IdPlaces, b: int, h: Seq<Ev
     assert(issued(tk, j, i));
     let y = (tk.loc)(j, i);
     assert(id_made_at(s.hist, x, y));
-    let o = choose|o: int| #[trigger] drawn_at(s.hist, s.hist.len() as int, Use::Id, x, y.0, o);
     let n = i as u64;
     assert(l.ids == given_of(tk, j));
     assert(l.ids.contains_key(n) && l.ids[n] == y);
@@ -186,7 +185,7 @@ proof fn lemma_draw_for(s: SpecServer, w: World, tk: IdPlaces, b: int, h: Seq<Ev
     assert(h.take(at) =~= s.hist);
     lemma_tick_prefix(s.hist, h, y.0);
     assert(h[y.0] == s.hist[y.0]);
-    assert(drawn_at(h, at, Use::Id, x, m.ids[n].0, o));
+    assert(drawn_at(h, at, Use::Id, x, m.ids[n].0, m.ids[n].1));
 }
 
 // =====================================================================================================================

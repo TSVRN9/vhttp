@@ -3,10 +3,14 @@
 //! the operating system's.
 //!
 //! A turn draws once (`Ev::Rand`) and runs up to three units on it, each on a part of its own (`drew_at`): a due timer, the
-//! turn's work, then that timer again. `rank` orders the parts of all draws in the order the units take them.
+//! turn's work, then that timer again. `rank` orders the parts of all draws in the order the units take them. The two timer units
+//! share the first pool's spares: the second runs on the pool as the first left it, whose connection IDs all differ (`timers_apart`).
 use vstd::prelude::*;
 
 use crate::theorem::*;
+use quic::conn::RAND_LEN;
+#[cfg(verus_keep_ghost)]
+use quic::conn::rand_cids;
 
 verus! {
 
@@ -23,10 +27,43 @@ pub open spec fn taken_by(run: Seq<SpecServer>, units: Seq<Unit>, ks: Seq<(int, 
         0 <= i < j < units.len() && draws(#[trigger] units[i]) && draws(#[trigger] units[j]) ==> rank(ks[i]) < rank(ks[j])
 }
 
-/// No part of rank `b` or later was taken, and none twice.
+/// The histories `a` and `b` end in one turn, by its draw.
+pub open spec fn same_draw(a: Seq<Ev>, b: Seq<Ev>) -> bool {
+    exists|q: int| #[trigger] turn_draw(a, q) && turn_draw(b, q)
+}
+
+/// Random inputs `a` and `b` of two timers give no connection ID in common.
+pub open spec fn cids_apart(a: Seq<u8>, b: Seq<u8>) -> bool {
+    forall|x: Seq<u8>| !(#[trigger] rand_cids(a).contains(x) && rand_cids(b).contains(x))
+}
+
+/// No two timers of one turn were given a connection ID in common: a spare that one of them took, the other did not.
+pub open spec fn timers_apart(run: Seq<SpecServer>, units: Seq<Unit>) -> bool {
+    forall|i: int, j: int|
+        0 <= i < j < units.len() && (#[trigger] units[i]) is Timer && (#[trigger] units[j]) is Timer && same_draw(run[i].hist, run[j].hist)
+            ==> cids_apart(units[i]->Timer_rnd.conn, units[j]->Timer_rnd.conn)
+}
+
+/// No part of rank `b` or later was taken, and none twice, nor a spare by two timers.
 #[verifier::opaque]
 pub open spec fn taken(run: Seq<SpecServer>, units: Seq<Unit>, b: int) -> bool {
-    exists|ks: Seq<(int, int)>| taken_by(run, units, ks, b)
+    &&& exists|ks: Seq<(int, int)>| taken_by(run, units, ks, b)
+    &&& timers_apart(run, units)
+}
+
+/// The part of pool `p` that a timer served again in the turn runs on.
+pub open spec fn second_part(p: Seq<u8>) -> Seq<u8> {
+    p.subrange(RAND_LEN as int, 2 * RAND_LEN as int)
+}
+
+/// While the timer may yet be served again (`z < 3`), on the second part of `p`: the timer that ran on the draw `h[q]` was given none of
+/// the connection IDs there, and none ran before the first part was taken.
+pub open spec fn timers_by(run: Seq<SpecServer>, units: Seq<Unit>, q: int, z: int, p: Seq<u8>) -> bool {
+    z < 3 ==> forall|i: int|
+        0 <= i < units.len() && (#[trigger] units[i]) is Timer && turn_draw(run[i].hist, q) ==> z > 0 && cids_apart(
+            units[i]->Timer_rnd.conn,
+            second_part(p),
+        )
 }
 
 /// No two units take the same part of a draw.
@@ -37,7 +74,8 @@ pub open spec fn draws_once(run: Seq<SpecServer>, units: Seq<Unit>) -> bool {
 /// The units from one run to a longer one draw nothing.
 #[verifier::opaque]
 pub open spec fn none_drew(run: Seq<SpecServer>, units: Seq<Unit>, run2: Seq<SpecServer>, units2: Seq<Unit>) -> bool {
-    forall|b: int| #[trigger] taken(run, units, b) ==> taken(run2, units2, b)
+    &&& forall|b: int| #[trigger] taken(run, units, b) ==> taken(run2, units2, b)
+    &&& forall|q: int, z: int, p: Seq<u8>| #[trigger] timers_by(run, units, q, z, p) ==> timers_by(run2, units2, q, z, p)
 }
 
 pub proof fn lemma_none_drew(run: Seq<SpecServer>, units: Seq<Unit>, run2: Seq<SpecServer>, units2: Seq<Unit>, b: int)
@@ -46,6 +84,16 @@ pub proof fn lemma_none_drew(run: Seq<SpecServer>, units: Seq<Unit>, run2: Seq<S
         taken(run, units, b),
     ensures
         taken(run2, units2, b),
+{
+    reveal(none_drew);
+}
+
+proof fn lemma_timers_kept(run: Seq<SpecServer>, units: Seq<Unit>, run2: Seq<SpecServer>, units2: Seq<Unit>, q: int, z: int, p: Seq<u8>)
+    requires
+        none_drew(run, units, run2, units2),
+        timers_by(run, units, q, z, p),
+    ensures
+        timers_by(run2, units2, q, z, p),
 {
     reveal(none_drew);
 }
@@ -74,6 +122,9 @@ pub proof fn lemma_none_drew_trans(
     reveal(none_drew);
     assert forall|b: int| #[trigger] taken(run, units, b) implies taken(run3, units3, b) by {
         assert(taken(run2, units2, b));
+    }
+    assert forall|q: int, z: int, p: Seq<u8>| #[trigger] timers_by(run, units, q, z, p) implies timers_by(run3, units3, q, z, p) by {
+        assert(timers_by(run2, units2, q, z, p));
     }
 }
 
@@ -107,6 +158,11 @@ pub proof fn lemma_taken_unit(run: Seq<SpecServer>, units: Seq<Unit>, b: int, u:
         taken(run, units, b),
         b <= rank(at),
         drew_at(run.last().hist, u, at),
+        u is Timer ==> forall|i: int|
+            0 <= i < units.len() && (#[trigger] units[i]) is Timer && same_draw(run[i].hist, run.last().hist) ==> cids_apart(
+                units[i]->Timer_rnd.conn,
+                u->Timer_rnd.conn,
+            ),
     ensures
         taken(run.push(new), units.push(u), rank(at) + 1),
 {
@@ -130,6 +186,16 @@ pub proof fn lemma_taken_unit(run: Seq<SpecServer>, units: Seq<Unit>, b: int, u:
         }
     }
     assert(taken_by(run2, units2, ks2, rank(at) + 1));
+    assert forall|i: int, j: int|
+        0 <= i < j < units2.len() && (#[trigger] units2[i]) is Timer && (#[trigger] units2[j]) is Timer && same_draw(run2[i].hist, run2[j].hist)
+            implies cids_apart(units2[i]->Timer_rnd.conn, units2[j]->Timer_rnd.conn) by {
+        assert(units2[i] == units[i] && run2[i] == run[i]);
+        if j < n {
+            assert(units2[j] == units[j] && run2[j] == run[j]);
+        } else {
+            assert(run2[j] == run.last());
+        }
+    }
 }
 
 /// More units, none of which draws.
@@ -144,6 +210,16 @@ pub proof fn lemma_rest_drew(run: Seq<SpecServer>, units: Seq<Unit>, run2: Seq<S
 {
     reveal(none_drew);
     reveal(taken);
+    assert forall|i: int| 0 <= i < units2.len() && (#[trigger] units2[i]) is Timer implies i < units.len() && units2[i] == units[i] && run2[i]
+        == run[i] by {
+        assert(!(i >= units.len())) by {
+            if i >= units.len() {
+                assert(!draws(units2[i]));
+            }
+        }
+        assert(units2.take(units.len() as int)[i] == units2[i] && run2.take(run.len() as int)[i] == run2[i]);
+    }
+    assert forall|q: int, z: int, p: Seq<u8>| #[trigger] timers_by(run, units, q, z, p) implies timers_by(run2, units2, q, z, p) by {}
     assert forall|b: int| #[trigger] taken(run, units, b) implies taken(run2, units2, b) by {
         let ks = choose|ks: Seq<(int, int)>| taken_by(run, units, ks, b);
         let ks2 = ks + Seq::new((units2.len() - units.len()) as nat, |i: int| (0int, 0int));
@@ -162,6 +238,15 @@ pub proof fn lemma_rest_drew(run: Seq<SpecServer>, units: Seq<Unit>, run2: Seq<S
             assert(draws(units[i]) && draws(units[j]));
         }
         assert(taken_by(run2, units2, ks2, b));
+        assert(timers_apart(run2, units2)) by {
+            assert forall|i: int, j: int|
+                0 <= i < j < units2.len() && (#[trigger] units2[i]) is Timer && (#[trigger] units2[j]) is Timer && same_draw(
+                    run2[i].hist,
+                    run2[j].hist,
+                ) implies cids_apart(units2[i]->Timer_rnd.conn, units2[j]->Timer_rnd.conn) by {
+                assert(units[i] is Timer && units[j] is Timer);
+            }
+        }
     }
 }
 
@@ -277,6 +362,43 @@ pub proof fn lemma_taken_to(run: Seq<SpecServer>, units: Seq<Unit>, k: int)
     lemma_taken_last(run, units, k);
 }
 
+/// A connection ID that timer `i` was given, timer `j` of the same turn was not.
+pub proof fn lemma_timers_apart(run: Seq<SpecServer>, units: Seq<Unit>, i: int, j: int, q: int, x: Seq<u8>)
+    requires
+        draws_once(run, units),
+        0 <= i < j < units.len(),
+        units[i] is Timer && units[j] is Timer,
+        turn_draw(run[i].hist, q) && turn_draw(run[j].hist, q),
+        rand_cids(units[i]->Timer_rnd.conn).contains(x),
+    ensures
+        !rand_cids(units[j]->Timer_rnd.conn).contains(x),
+{
+    reveal(taken);
+    assert(same_draw(run[i].hist, run[j].hist));
+    assert(cids_apart(units[i]->Timer_rnd.conn, units[j]->Timer_rnd.conn));
+}
+
+/// The two parts for timers of a pool whose connection IDs are fresh have none in common.
+pub proof fn lemma_parts_apart(p: Seq<u8>, t: quic::route::SpecTable, od: Option<Seq<u8>>)
+    requires
+        p.len() == crate::io::RAND_POOL,
+        fresh_pool(p, t, od),
+    ensures
+        cids_apart(p.subrange(0, RAND_LEN as int), second_part(p)),
+{
+    let (a, b) = (p.subrange(0, RAND_LEN as int), second_part(p));
+    assert forall|x: Seq<u8>| !(#[trigger] rand_cids(a).contains(x) && rand_cids(b).contains(x)) by {
+        if rand_cids(a).contains(x) && rand_cids(b).contains(x) {
+            let i = choose|i: int| 0 <= i < rand_cids(a).len() && rand_cids(a)[i] == x;
+            let j = choose|j: int| 0 <= j < rand_cids(b).len() && rand_cids(b)[j] == x;
+            crate::drawn::lemma_timer_cid(p, false, i);
+            crate::drawn::lemma_timer_cid(p, true, j);
+            assert(cand(p, i) == x && cand(p, j + 4) == x);
+            assert(cand(p, i) != cand(p, j + 4));
+        }
+    }
+}
+
 // =====================================================================================================================
 // Within one turn: what is left of its draw
 // =====================================================================================================================
@@ -297,6 +419,7 @@ pub open spec fn quiet_on(h: Seq<Ev>, h2: Seq<Ev>) -> bool {
 pub open spec fn draw_by(h: Seq<Ev>, run: Seq<SpecServer>, units: Seq<Unit>, q: int, z: int, p: Seq<u8>, m: Seq<u8>) -> bool {
     &&& z < 2 ==> half_at(h, q, false, m)
     &&& taken(run, units, 3 * q + z)
+    &&& timers_by(run, units, q, z, p)
     &&& if z == 0 {
         half_at(h, q, true, p)
     } else {
@@ -378,6 +501,17 @@ pub proof fn lemma_draw_start(h: Seq<Ev>, run: Seq<SpecServer>, units: Seq<Unit>
     let q = h.len() - 1;
     assert(crate::io::first_of(p + m) =~= p);
     assert(crate::io::second_of(p + m) =~= m);
+    assert(timers_by(run, units, q, 0, p)) by {
+        reveal(taken);
+        let b = 3 * q;
+        assert(taken(run, units, b));
+        let ks = choose|ks: Seq<(int, int)>| taken_by(run, units, ks, b);
+        assert forall|i: int| 0 <= i < units.len() && (#[trigger] units[i]) is Timer && turn_draw(run[i].hist, q) implies false by {
+            assert(draws(units[i]));
+            assert(drew_at(run[i].hist, units[i], ks[i]) && rank(ks[i]) < 3 * q);
+            assert(turn_draw(run[i].hist, ks[i].0));
+        }
+    }
     assert(draw_by(h, run, units, q, 0, p, m));
 }
 
@@ -429,6 +563,7 @@ pub proof fn lemma_draw_on(
         lemma_half_on(h, h2, q, false, m);
     }
     lemma_none_drew(run, units, run2, units2, 3 * q + z);
+    lemma_timers_kept(run, units, run2, units2, q, z, p);
     lemma_taken_more(run2, units2, 3 * q + z, 3 * q + z2);
     if z == 0 {
         lemma_half_on(h, h2, q, true, p);
@@ -461,6 +596,7 @@ pub proof fn lemma_draw_drop(
     reveal(at_draw);
     let q = choose|q: int| #[trigger] draw_by(h, run, units, q, 1, p, m);
     lemma_none_drew(run, units, run2, units2, 3 * q + 1);
+    lemma_timers_kept(run, units, run2, units2, q, 1, p);
     lemma_taken_more(run2, units2, 3 * q + 1, 3 * q + 2);
     let p0 = choose|p0: Seq<u8>| half_at(h, q, true, p0) && #[trigger] drawn_pool(p, p0);
     lemma_half_on(h, h2, q, true, p0);
@@ -493,7 +629,7 @@ pub proof fn lemma_draw_unit(
                 && rnd == crate::io::rand_of(m2),
             Unit::Dropped { pool, .. } => y == 1 && z == 1 && p2 == p && pool == m,
             Unit::Timer { rnd, .. } => if y == 0 {
-                drawn_pool(p2, p) && rnd.conn == p2.subrange(0, quic::conn::RAND_LEN as int)
+                drawn_pool(p2, p) && rnd.conn == p2.subrange(0, quic::conn::RAND_LEN as int) && cids_apart(rnd.conn, second_part(p2))
             } else {
                 y == 2 && z > 0 && p2 == p && rnd.conn == p.subrange(quic::conn::RAND_LEN as int, 2 * quic::conn::RAND_LEN as int)
             },
@@ -521,7 +657,25 @@ pub proof fn lemma_draw_unit(
             assert(!(u is Dropped) ==> drawn_pool(m2, m));
         }
     }
+    assert forall|i: int| 0 <= i < units.len() && u is Timer && (#[trigger] units[i]) is Timer && same_draw(run[i].hist, h) implies cids_apart(
+        units[i]->Timer_rnd.conn,
+        u->Timer_rnd.conn,
+    ) by {
+        let x = choose|x: int| #[trigger] turn_draw(run[i].hist, x) && turn_draw(h, x);
+        assert(x == q);
+    }
     lemma_taken_unit(run, units, 3 * q + z, u, at, new);
+    assert(timers_by(run.push(new), units.push(u), q, y + 1, p2)) by {
+        let (run2, units2) = (run.push(new), units.push(u));
+        assert forall|i: int| y < 2 && 0 <= i < units2.len() && (#[trigger] units2[i]) is Timer && turn_draw(run2[i].hist, q) implies cids_apart(
+            units2[i]->Timer_rnd.conn,
+            second_part(p2),
+        ) by {
+            if i < units.len() {
+                assert(units2[i] == units[i] && run2[i] == run[i]);
+            }
+        }
+    }
     if y == 0 {
         lemma_half_on(h, new.hist, q, false, m);
     }

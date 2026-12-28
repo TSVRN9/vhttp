@@ -2164,7 +2164,11 @@ proof fn lemma_timer_run(
         if again {
             p == p0 && unit_ok(v, Unit::Timer { now, rnd: rand_of(again_of(p)) }, vs[0])
         } else {
-            drawn_pool(p, p0) && (unit_ok(v, Unit::Timer { now, rnd: rand_of(p) }, vs[0]) || unit_ok(v, Unit::Deferred { pool: p0 }, vs[0]))
+            drawn_pool(p, p0) && (fresh_pool(p, v.route, None) && unit_ok(v, Unit::Timer { now, rnd: rand_of(p) }, vs[0]) || unit_ok(
+                v,
+                Unit::Deferred { pool: p0 },
+                vs[0],
+            ))
         },
         unit_served(v, c, vs),
         slot_tail(c, vs),
@@ -2178,7 +2182,7 @@ proof fn lemma_timer_run(
     let z = if again { 2int } else { 0 };
     let y = if again { 3int } else { 1 };
     let rnd = if again { rand_of(again_of(p)) } else { rand_of(p) };
-    let timer = unit_ok(v, Unit::Timer { now, rnd }, vs[0]);
+    let timer = unit_ok(v, Unit::Timer { now, rnd }, vs[0]) && (again || fresh_pool(p, v.route, None));
     let u = if timer { Unit::Timer { now, rnd } } else { Unit::Deferred { pool: p0 } };
     let (run1, units1) = (run.push(vs[0]), units.push(u));
     lemma_draw_seen(v.hist, run, units, z, p0, m);
@@ -2188,6 +2192,8 @@ proof fn lemma_timer_run(
     if timer {
         if again {
             assert(rnd.conn =~= p.subrange(RAND_LEN as int, 2 * RAND_LEN as int));
+        } else {
+            lemma_parts_apart(p, v.route, None);
         }
         lemma_draw_unit(v.hist, run, units, z, p0, m, u, z, p, m, vs[0]);
         lemma_unit_preserves_timer(v, run, units, now, rnd, vs[0]);

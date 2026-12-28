@@ -560,11 +560,11 @@ pub trait Units<'a>: Sized + private::Sealed {
         ensures
             final(self).wf(),
             drawn_pool(final(rnd)@, old(rnd)@),
-            unit_ok(old(self).view(), Unit::Timer { now, rnd: rand_of(final(rnd)@) }, r.2@[0]) || unit_ok(
+            fresh_pool(final(rnd)@, old(self).view().route, None) && unit_ok(
                 old(self).view(),
-                Unit::Deferred { pool: old(rnd)@ },
+                Unit::Timer { now, rnd: rand_of(final(rnd)@) },
                 r.2@[0],
-            ),
+            ) || unit_ok(old(self).view(), Unit::Deferred { pool: old(rnd)@ }, r.2@[0]),
             tail_ok(r, final(self).view()),
             unit_served(old(self).view(), r.1@, r.2@),
             units_frame(old(self).view(), final(self).view(), Some(r.1@)),
