@@ -38,10 +38,12 @@ use quic::conn::MAX_POLL_DGRAMS;
 verus! {
 
 /// What a process that began with `b` gave and took through its calls, `s`, is what history `h` lists, in order (`tallies`), with `w` received
-/// and not yet in it; and `h` is one the server theorem and the master statement hold of, for the configuration the loader took.
+/// and not yet in it; and `h` is one the server theorem and the master statement hold of, for the configuration the loader took
+/// and the transport parameters the server is shipped with.
 pub open spec fn course_of(b: Began, s: Seen, h: Seq<Ev>, cfg: SpecConfig, w: Seq<Came>) -> bool {
     &&& b.loaded
     &&& config_of(b.argv, b.files) matches Some(c) && cfg.chains == c.chains
+    &&& cfg.params@ == crate::tp_ids::shipped_tp()
     &&& server_ok(h, cfg) && datagrams_ok(h, cfg)
     &&& tallies(s, h, w) && w.len() <= 1
     &&& turns_fair(s.asks, h, cfg)
@@ -144,6 +146,7 @@ pub proof fn lemma_course(b: Began, s: Seen, r: Run, v: SpecServer, next: bool, 
     requires
         b.loaded,
         config_of(b.argv, b.files) matches Some(c) && v.cfg.chains == c.chains,
+        v.cfg.params@ == crate::tp_ids::shipped_tp(),
         server_ok(v.hist, v.cfg),
         tallies(s, v.hist, w) && w.len() <= 1,
         run_at(r, v, next) && sched_real(r, v) && placed(r) && asks_of(r.ts) == s.asks,

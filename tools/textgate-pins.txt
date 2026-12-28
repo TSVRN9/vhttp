@@ -1386,8 +1386,6 @@ ask crates/shell/src/handler.rs Vec
 ask crates/shell/src/handler.rs with_capacity
 ask crates/shell/src/handler.rs push
 ask crates/shell/src/host.rs push
-ask crates/shell/src/host.rs extend_from_slice
-ask crates/shell/src/host.rs push
 ask crates/shell/src/host.rs push
 ask crates/shell/src/host.rs extend_from_slice
 ask crates/shell/src/host.rs extend_from_slice

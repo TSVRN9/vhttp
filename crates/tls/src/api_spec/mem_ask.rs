@@ -18,7 +18,7 @@ pub closed spec fn sized() -> bool {
 /// `const` assertions below say the same at build time, so no build of the server ever takes the other way.
 pub fn sizes_ok() -> (r: bool)
     ensures
-        r ==> sized(),
+        r == sized(),
 {
     x_slot_bytes::<crate::flight::TlsEvent>() <= 32
         && core::mem::size_of::<crate::flight::Traffic>() <= 64

@@ -453,7 +453,7 @@ pub open spec fn cfg_sized() -> bool {
 
 pub fn cfg_sizes_ok() -> (r: bool)
     ensures
-        r ==> cfg_sized(),
+        r == cfg_sized(),
 {
     core::mem::size_of::<u16>() <= 2 && core::mem::size_of::<u64>() <= 8 && core::mem::size_of::<u8>() <= 1 && core::mem::size_of::<
         Vec<u8>,

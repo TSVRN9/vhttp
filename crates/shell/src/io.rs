@@ -150,15 +150,6 @@ pub trait Io {
             old(self).asked() ==> final(self).asked(),
             final(self).seen() == old(self).seen(),
     ;
-
-    /// One log line (§11.2 aud-prod). Output only: it returns nothing and no verified state reads what the OS does with
-    /// it, so it is not an `Ev` and the theorem does not mention it.
-    fn log(&mut self, line: &[u8])
-        ensures
-            final(self).origin() == old(self).origin(),
-            old(self).asked() ==> final(self).asked(),
-            final(self).seen() == old(self).seen(),
-    ;
 }
 
 /// The pool `random` filled, split the way `quictls::glue::Rand` is (today's `crates/server` layout): the

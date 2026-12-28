@@ -42,6 +42,8 @@ use crate::units_g::qsg_needs::ShippedUnits;
 use byteq::budget::mint;
 #[cfg(verus_keep_ghost)]
 use byteq::live::within;
+#[cfg(verus_keep_ghost)]  // a spec fn: erased in a plain build
+use quictls::api_spec::mem_ask::sized;
 use byteq::live::{meter, octets, Live};
 use crate::units::Units;
 use loader::load::args::args;
@@ -176,7 +178,7 @@ pub open spec fn started_by(
         + file_calls(argv[a.key], kfd, key) + socket_calls(sock, at) + signal_calls(sig, acts)
 }
 
-/// The calls a turn's `Io` makes, on the socket and the log alone: none opens, configures or binds anything.
+/// The calls a turn's `Io` makes, on the socket alone: none opens, configures or binds anything, and none writes to a descriptor.
 pub open spec fn turn_call(c: Call, sock: i32) -> bool {
     match c {
         Call::Wait { fd, .. } => fd == sock,
@@ -186,7 +188,6 @@ pub open spec fn turn_call(c: Call, sock: i32) -> bool {
         Call::Clock { .. } => true,
         Call::Random { .. } => true,
         Call::RandomErr { .. } => true,
-        Call::Write { fd, .. } => fd == 2,
         _ => false,
     }
 }
@@ -254,7 +255,8 @@ impl Began {
 
 /// **The whole life of a process that served** (`program`'s exit code 0), over every system call `l` it made: it read its
 /// arguments, read the two files they name and made the socket (`started`), the loader took those bytes as a
-/// configuration (`config_of`), and every later call is a turn's (`turn_call`): it opens, configures and binds nothing. It
+/// configuration (`config_of`), its transport parameters are those it is shipped with (`shipped_tp`), and every later call is a
+/// turn's (`turn_call`): it opens, configures and binds nothing, and writes nothing (`lemma_served_rejects`). It
 /// ended because a stop signal came (`asked`), with every connection ended (`all_ended`). While it runs, the same holds at every wait
 /// (`crate::course`).
 /// The datagrams `recvmsg` gave and `sendmsg` took, the times `clock_gettime` read and the bytes `getrandom` drew are
@@ -372,21 +374,150 @@ proof fn lemma_begun_quiet(b: Began, sock: i32, sig: i32)
     lemma_no_wire(l, sig);
 }
 
-/// **The whole life of a process that did not serve** (exit code 1): it made start-up's calls up to the one that failed
-/// (`allowed_start_err`), or all of them and drew its random bytes before the loader refused the files
-/// (`allowed_load_err`); then it wrote one line to the operator, its last call. Left out, since no code runs after it to
-/// state it: a process whose getrandom failed, at start-up or while it served, writes a line and ends there with exit
-/// code 1 too (`Host::random`, by `Turns::stop_failed`); and so would one built with a type larger than the memory bound counts
-/// (`serve_keyed`), which rustc refuses to build.
+/// The line `d` written to the operator: standard error, the one descriptor written to.
+pub open spec fn line_call(d: Seq<u8>) -> Call {
+    Call::Write { fd: 2, d }
+}
+
+/// **The whole life of a process that did not serve** (`program`'s exit code 1): it made start-up's calls up to the one that failed
+/// (`allowed_start_err`; none after the arguments when they are what is wrong), or all of them and drew its random bytes before the
+/// loader refused the files (`allowed_load_err`); then it wrote one line to the operator, its last call and its only write: the one
+/// that names the refusal (`refusal_text`), which holds of what was read the arguments alone. A process that ends with exit code 1
+/// by a call of its own is `cut_off`.
 pub open spec fn not_served(l: Seq<Call>) -> bool {
     &&& l.len() > 1
     &&& l.last() is Write && l.last()->Write_fd == 2
     &&& {
         ||| exists|argv: Strs, e: Refusal|
-            l[0] == Call::Args(argv) && #[trigger] allowed_start_err(argv, l.subrange(1, l.len() - 1), e)
+            l[0] == Call::Args(argv) && #[trigger] allowed_start_err(argv, l.subrange(1, l.len() - 1), e) && l.last() == line_call(
+                refusal_text(e, argv),
+            ) && (e is Load ==> l.len() == 2)
         ||| exists|b: Began, sock: i32, sig: i32, e: LoadErr| #[trigger]
-            b.ok(sock, sig) && turned(b.log(), l, sock) && #[trigger] allowed_load_err(b.argv, b.files, e)
+            b.ok(sock, sig) && turned(b.log(), l.drop_last(), sock) && #[trigger] allowed_load_err(b.argv, b.files, e) && l.last()
+                == line_call(refusal_text(Refusal::Load(e), b.argv)) && drew_only(l.drop_last(), sig)
     }
+}
+
+/// `l` made one draw of the random pools: no datagram went either way, no clock was read and nothing was waited for.
+pub open spec fn drew_only(l: Seq<Call>, sig: i32) -> bool {
+    exists|p: Seq<u8>| seen_by(l, sig) == #[trigger] Seen::none().drew(p)
+}
+
+/// The line of a process that has no fresh random bytes.
+pub open spec fn draw_text() -> Seq<u8> {
+    b"server: getrandom failed\n"@
+}
+
+/// The line of a process whose build its memory bound does not cover.
+pub open spec fn build_text() -> Seq<u8> {
+    b"server: built with sizes its memory bound does not cover\n"@
+}
+
+/// **The whole life of a process that ended itself with exit code 1** (`Turns::stop_failed`, the one call of `exit`): start-up's calls
+/// and then turns', none of them a write; then the cause, the last thing before the line; then that cause's line, the only write.
+/// The cause is a `getrandom` that gave no `RAND_CHUNK` bytes, at start-up or while it served, or, before any turn, a type larger
+/// than the memory bound counts (`serve_keyed`), which rustc refuses to build. Every other call of a process that is running is
+/// possible before a failed draw, so this says of the log up to it only what `turned` does; each wait and each datagram sent in it was
+/// asked for by a server on course (`crate::course`).
+pub open spec fn cut_off(l: Seq<Call>) -> bool {
+    exists|b: Began, sock: i32, sig: i32| #[trigger] cut_off_by(l, b, sock, sig)
+}
+
+pub open spec fn cut_off_by(l: Seq<Call>, b: Began, sock: i32, sig: i32) -> bool {
+    let m = l.drop_last();
+    &&& l.len() > 1 && b.ok(sock, sig) && turned(b.log(), m, sock)
+    &&& {
+        ||| (m.last() matches Call::RandomErr { r } && r != RAND_CHUNK) && l.last() == line_call(draw_text())
+        ||| m == b.log() && !(sized() && <ShippedUnits<'static> as Units<'static>>::laid()) && l.last() == line_call(build_text())
+    }
+}
+
+/// `c` writes nothing.
+pub open spec fn mute(c: Call) -> bool {
+    !(c is Write)
+}
+
+/// Start-up that got through wrote nothing.
+proof fn lemma_begun_mute(b: Began, sock: i32, sig: i32)
+    requires
+        b.ok(sock, sig),
+    ensures
+        forall|i: int| 0 <= i < b.log().len() ==> mute(#[trigger] b.log()[i]),
+{
+    let l = b.log();
+    assert forall|i: int| 0 <= i < l.len() implies mute(#[trigger] l[i]) by {
+        if i > 0 {
+            assert(l[i] == b.calls[i - 1]);
+        }
+    }
+}
+
+/// A process that served wrote nothing, to any descriptor.
+pub proof fn lemma_served_rejects(l: Seq<Call>, i: int)
+    requires
+        0 <= i < l.len(),
+        l[i] is Write,
+    ensures
+        !served(l),
+{
+    if served(l) {
+        let (b, sock, sig, h, cfg, w) = choose|b: Began, sock: i32, sig: i32, h: Seq<Ev>, cfg: SpecConfig, w: Seq<Came>| #[trigger]
+            served_by(l, b, sock, sig, h, cfg, w);
+        lemma_begun_mute(b, sock, sig);
+        assert(i < b.log().len() ==> l[i] == b.log()[i]);
+        assert(i >= b.log().len() ==> turn_call(l[i], sock));
+    }
+}
+
+/// No other transport parameters: here, a server that lets a connection idle for another time than 30 s, or one that lets a client
+/// have more under way.
+pub proof fn lemma_served_by_rejects(l: Seq<Call>, b: Began, sock: i32, sig: i32, h: Seq<Ev>, cfg: SpecConfig, w: Seq<Came>)
+    requires
+        cfg.params.max_idle_timeout != 30000 || cfg.params.initial_max_data > 0x10_0000,
+    ensures
+        !served_by(l, b, sock, sig, h, cfg, w),
+{
+}
+
+/// A process that did not serve wrote once, and what its line says begins as every line does: arguments that miss their grammar give
+/// the usage line and nothing else, whatever `l` claims.
+pub proof fn lemma_not_served_rejects(argv: Strs, l: Seq<Call>)
+    requires
+        l.len() > 0 && l[0] == Call::Args(argv) && spec_args(argv) is None,
+        l != seq![Call::Args(argv), line_call(refusal_text(Refusal::Load(LoadErr::Usage), argv))],
+    ensures
+        !not_served(l),
+{
+    if not_served(l) {
+        assert forall|b: Began, sock: i32, sig: i32| #[trigger] b.ok(sock, sig) && turned(b.log(), l.drop_last(), sock) implies false by {
+            assert(l.drop_last()[0] == b.log()[0]);
+        }
+        let e = choose|e: Refusal| #[trigger]
+            allowed_start_err(argv, l.subrange(1, l.len() - 1), e) && l.last() == line_call(refusal_text(e, argv)) && (e is Load ==> l.len()
+                == 2);
+        assert(e == Refusal::Load(LoadErr::Usage));
+        assert(l =~= seq![Call::Args(argv), line_call(refusal_text(e, argv))]);
+    }
+}
+
+/// Exit code 1 in the middle of a process whose last call was not a failed draw is refused, unless the build is one rustc refuses.
+pub proof fn lemma_cut_off_rejects(l: Seq<Call>, d: Seq<u8>)
+    requires
+        l.len() > 0 && !(l.last() is RandomErr),
+        sized() && <ShippedUnits<'static> as Units<'static>>::laid(),
+    ensures
+        !cut_off(l.push(line_call(d))),
+{
+    assert(l.push(line_call(d)).drop_last() =~= l);
+}
+
+/// And so is any other line, whatever the cause: no byte of the process's state goes out on it.
+pub proof fn lemma_cut_off_text_rejects(l: Seq<Call>, d: Seq<u8>)
+    requires
+        d != draw_text() && d != build_text(),
+    ensures
+        !cut_off(l.push(line_call(d))),
+{
 }
 
 // =====================================================================================================================
@@ -954,6 +1085,7 @@ pub fn start<S: Sys>(h: &mut Rec<S>, argv: &Vec<Vec<u8>>, key: &mut Vec<u8>, Tra
             final(h).log().skip(old(h).log().len() as int),
             e,
         ),
+        r matches Err(Refusal::Load(_)) ==> final(h).log() == old(h).log(),
 {
     let ghost l0 = h.log();
     let ghost sa = strs(argv@);
@@ -1190,8 +1322,13 @@ fn draw<S: Sys>(t: &mut Turns<S>, b: &mut [u8; RAND_CHUNK])
         assert(random_calls(l1, seq![b@]) =~= l1.push(Call::Random { got: b@ }));
     }
     if r != RAND_CHUNK as i64 {
-        t.write(b"server: getrandom failed\n");
-        t.stop_failed();
+        let began = t.history();
+        proof {
+            let l = l1.push(Call::RandomErr { r }).push(line_call(draw_text()));
+            assert(l.drop_last() =~= began@);
+            assert(cut_off_by(l, t.began(), t.sock(), t.sig()));
+        }
+        t.stop_failed(b"server: getrandom failed\n");
     }
 }
 
@@ -1522,105 +1659,206 @@ impl<S: Sys> Io for Host<S> {
 
         self.until = Some(t);
     }
-
-    fn log(&mut self, line: &[u8])
-        ensures
-            final(self).until == old(self).until,
-            final(self).t.same(&old(self).t),
-            turned(old(self).t.log(), final(self).t.log(), old(self).t.sock()),
-    {
-        broadcast use {group_wire, lemma_asked_more};
-
-        let mut v: Vec<u8> = Vec::new();
-        v.extend_from_slice(line);
-        v.push(10);
-        let ghost l0 = self.t.log();
-        self.t.write(v.as_slice());
-        proof {
-            lemma_turned_refl(l0, self.t.sock());
-            lemma_turned_push(l0, l0, self.t.sock(), Call::Write { fd: 2, d: v@ });
-        }
-    }
 }
 
 // =====================================================================================================================
 // The process
 // =====================================================================================================================
 
+/// `n` in decimal, no leading zero but `0` itself.
+pub open spec fn decimal(n: nat) -> Seq<u8>
+    decreases n,
+{
+    if n < 10 {
+        seq![(48 + n) as u8]
+    } else {
+        decimal(n / 10).push((48 + n % 10) as u8)
+    }
+}
+
+/// The errno of the result `r` in decimal: `-r`, or 0 for what is no errno.
+pub open spec fn errno_text(r: i64) -> Seq<u8> {
+    decimal(if i64::MIN < r < 0 { -r as nat } else { 0 })
+}
+
+/// A number with at most `k` digits is less than this.
+spec fn tens(k: nat) -> nat
+    decreases k,
+{
+    if k == 0 { 1 } else { 10 * tens((k - 1) as nat) }
+}
+
+/// The line that says why the server does not start (`refusal_line` writes it): fixed text, the errno of the call that failed, and
+/// the name of a file as the operator gave it. Nothing of a file's bytes.
+pub open spec fn refusal_text(e: Refusal, argv: Strs) -> Seq<u8> {
+    b"server: "@ + (match e {
+        Refusal::Load(e) => load_line(e),
+        Refusal::File { i, r } => b"cannot read "@ + (if i < argv.len() { argv[i as int] } else { Seq::empty() }) + (match r {
+            Some(r) => b": errno "@ + errno_text(r),
+            None => b": longer than 1 MiB"@,
+        }),
+        Refusal::Socket(r) => b"cannot make a UDP socket: errno "@ + errno_text(r),
+        Refusal::Option(r) => b"cannot set the socket's options (don't fragment, IPv4 peers): errno "@ + errno_text(r),
+        Refusal::Bind(r) => b"cannot bind the address: errno "@ + errno_text(r),
+        Refusal::Signals(r) => b"cannot watch for SIGTERM and SIGINT: errno "@ + errno_text(r),
+    }) + seq![10u8]
+}
+
 /// `-n` in decimal: an errno, or whatever else the call returned, held at 0.
-fn put_errno(out: &mut Vec<u8>, r: i64) {
+fn put_errno(out: &mut Vec<u8>, r: i64)
+    ensures
+        final(out)@ == old(out)@ + errno_text(r),
+{
     let mut n: u64 = if r < 0 && r > i64::MIN {
         (-r) as u64
     } else {
         0
     };
+    let ghost n0 = n as nat;
+    let ghost o0 = out@;
     let mut b = [0u8; 20];
     let mut k: usize = 20;
+    proof {
+        assert(tens(20) > 0x8000_0000_0000_0000) by (compute);
+        assert(b@.subrange(20, 20) =~= Seq::empty());
+    }
     loop
+        invariant_except_break
+            k == 20 || n > 0,
+            n < tens(k as nat),
+            decimal(n0) =~= decimal(n as nat) + b@.subrange(k as int, 20) || (k == 20 && n == n0),
+            k < 20 ==> decimal(n0) == decimal(n as nat) + b@.subrange(k as int, 20),
         invariant
             k <= 20,
+        ensures
+            decimal(n0) == b@.subrange(k as int, 20),
         decreases k,
     {
         if k == 0 {
+            assert(false);
             break ;
         }
+        let ghost b0 = b@;
         k -= 1;
         b[k] = 48 + (n % 10) as u8;
+        proof {
+            assert(b@.subrange(k as int, 20) =~= seq![(48 + n % 10) as u8] + b0.subrange(k + 1, 20));
+        }
         n = n / 10;
         if n == 0 {
             break ;
         }
     }
+    let ghost k0 = k as int;
+    assert(o0 + b@.subrange(k0, k0) =~= o0);
     while k < 20
+        invariant
+            0 <= k0 <= k <= 20,
+            out@ == o0 + b@.subrange(k0, k as int),
         decreases 20 - k,
     {
         out.push(b[k]);
+        assert(b@.subrange(k0, k + 1) =~= b@.subrange(k0, k as int).push(b@[k as int]));
         k += 1;
     }
 }
 
 /// The line that tells the operator why the server does not start.
-fn refusal_line(e: &Refusal, argv: &Vec<Vec<u8>>) -> (v: Vec<u8>) {
+fn refusal_line(e: &Refusal, argv: &Vec<Vec<u8>>) -> (v: Vec<u8>)
+    ensures
+        v@ == refusal_text(*e, strs(argv@)),
+{
     let mut v: Vec<u8> = Vec::new();
     v.extend_from_slice(b"server: ");
+    let ghost o = b"server: "@;
+    let ghost a = strs(argv@);
+    assert(v@ =~= o);
     match e {
-        Refusal::Load(e) => v.extend_from_slice(load_text(e)),
+        Refusal::Load(e) => {
+            v.extend_from_slice(load_text(e));
+            assert(v@ =~= o + load_line(*e));
+        },
         Refusal::File { i, r } => {
             v.extend_from_slice(b"cannot read ");
+            let ghost c = b"cannot read "@;
+            assert(v@ =~= o + c);
+            let ghost p = if *i < a.len() { a[*i as int] } else { Seq::empty() };
             if *i < argv.len() {
                 v.extend_from_slice(argv[*i].as_slice());
             }
+            assert(v@ =~= o + (c + p));
             match r {
                 Some(r) => {
                     v.extend_from_slice(b": errno ");
+                    assert(v@ =~= o + (c + p) + b": errno "@);
                     put_errno(&mut v, *r);
+                    assert(v@ =~= o + (c + p + (b": errno "@ + errno_text(*r))));
                 },
-                None => v.extend_from_slice(b": longer than 1 MiB"),
+                None => {
+                    v.extend_from_slice(b": longer than 1 MiB");
+                    assert(v@ =~= o + (c + p + b": longer than 1 MiB"@));
+                },
             }
         },
         Refusal::Socket(r) => {
             v.extend_from_slice(b"cannot make a UDP socket: errno ");
+            assert(v@ =~= o + b"cannot make a UDP socket: errno "@);
             put_errno(&mut v, *r);
+            assert(v@ =~= o + (b"cannot make a UDP socket: errno "@ + errno_text(*r)));
         },
         Refusal::Option(r) => {
             v.extend_from_slice(b"cannot set the socket's options (don't fragment, IPv4 peers): errno ");
+            assert(v@ =~= o + b"cannot set the socket's options (don't fragment, IPv4 peers): errno "@);
             put_errno(&mut v, *r);
+            assert(v@ =~= o + (b"cannot set the socket's options (don't fragment, IPv4 peers): errno "@ + errno_text(*r)));
         },
         Refusal::Bind(r) => {
             v.extend_from_slice(b"cannot bind the address: errno ");
+            assert(v@ =~= o + b"cannot bind the address: errno "@);
             put_errno(&mut v, *r);
+            assert(v@ =~= o + (b"cannot bind the address: errno "@ + errno_text(*r)));
         },
         Refusal::Signals(r) => {
             v.extend_from_slice(b"cannot watch for SIGTERM and SIGINT: errno ");
+            assert(v@ =~= o + b"cannot watch for SIGTERM and SIGINT: errno "@);
             put_errno(&mut v, *r);
+            assert(v@ =~= o + (b"cannot watch for SIGTERM and SIGINT: errno "@ + errno_text(*r)));
         },
     }
+    let ghost w = v@;
     v.push(10);
+    assert(v@ =~= w + seq![10u8]);
     v
 }
 
+/// What each `LoadErr` tells the operator (`load_text`).
+pub open spec fn load_line(e: LoadErr) -> Seq<u8> {
+    match e {
+        LoadErr::Usage => b"usage: os --cert FILE --key FILE [ADDRESS]"@,
+        LoadErr::Address => b"ADDRESS is not A.B.C.D:PORT or [IPV6]:PORT"@,
+        LoadErr::CertFile => b"the certificate file is not PEM holding CERTIFICATE blocks and nothing else"@,
+        LoadErr::KeyFile => b"the key file is not PEM holding one PRIVATE KEY block (and, for RSA, one RSA KEY CERTIFICATE block)"@,
+        LoadErr::KeyFormat => b"the private key is not PKCS#8 holding an EC or a two-prime RSA key"@,
+        LoadErr::KeyAlgorithm => b"the private key is neither P-256 nor RSA"@,
+        LoadErr::KeyRange => b"the P-256 private key is out of range"@,
+        LoadErr::RsaKey => b"the RSA key is not consistent or not 2048 to 4096 bits"@,
+        LoadErr::RsaPrimality => b"the RSA KEY CERTIFICATE does not prove the key's primes"@,
+        LoadErr::CertFormat => b"a certificate is not DER X.509"@,
+        LoadErr::CertVersion => b"the server's certificate is not X.509 version 3"@,
+        LoadErr::CertKeyUsage => b"the server's certificate has a keyUsage without digitalSignature"@,
+        LoadErr::CertKeyMismatch => b"the server's certificate does not hold the private key's public key"@,
+        LoadErr::ChainOrder => b"a certificate does not certify the one before it"@,
+        LoadErr::CertSignature => b"a certificate is signed with an algorithm TLS 1.3 does not name"@,
+        LoadErr::ChainSize => b"the certificate chain is too long"@,
+        LoadErr::CertName => b"the server's certificate names no DNS name or IP address (subjectAltName)"@,
+    }
+}
+
 /// The clause each `LoadErr` names (`loader::load::LoadErr`), for the operator.
-fn load_text(e: &LoadErr) -> &'static [u8] {
+fn load_text(e: &LoadErr) -> (r: &'static [u8])
+    ensures
+        r@ == load_line(*e),
+{
     match e {
         LoadErr::Usage => b"usage: os --cert FILE --key FILE [ADDRESS]",
         LoadErr::Address => b"ADDRESS is not A.B.C.D:PORT or [IPV6]:PORT",
@@ -1650,7 +1888,8 @@ proof fn lemma_start_refused(argv: Strs, l1: Seq<Call>, l: Seq<Call>, e: Refusal
         allowed_start_err(argv, l1.skip(1), e),
         l.len() == l1.len() + 1,
         l.drop_last() == l1,
-        l.last() is Write && l.last()->Write_fd == 2,
+        l.last() == line_call(refusal_text(e, argv)),
+        e is Load ==> l1.len() == 1,
     ensures
         not_served(l),
 {
@@ -1731,8 +1970,13 @@ fn serve_keyed<S: Sys>(s: S, key: &mut Vec<u8>) -> (r: (i32, Ghost<Seq<Call>>))
     if !(sizes_ok() && ShippedUnits::lays()) {
         // the compiler gave a type more bytes than the caps of a turn and of the start count: no build does (`mem_ask`'s assertions)
         let _ = forget(key);
-        io.t.write(b"server: built with sizes its memory bound does not cover\n");
-        io.t.stop_failed();
+        proof {
+            let l = b.log().push(line_call(build_text()));
+            assert(l.drop_last() =~= b.log());
+            lemma_turned_refl(b.log(), sock);
+            assert(cut_off_by(l, b, sock, sig));
+        }
+        io.t.stop_failed(b"server: built with sizes its memory bound does not cover\n");
     }
     let mut cfg: Option<ServerConfig> = None;
     let booted = Server::<ShippedUnits<'_>>::boot(argv.as_slice(), cert.as_slice(), key.as_slice(), true, &mut io, &mut cfg, Tracked(&mut lv));
@@ -1774,12 +2018,13 @@ fn serve_keyed<S: Sys>(s: S, key: &mut Vec<u8>) -> (r: (i32, Ghost<Seq<Call>>))
             (1, io.t.history())
         },
         Err(Some(e)) => {
-            io.t.write(refusal_line(&Refusal::Load(e), &argv).as_slice());
-            let ghost l = io.t.log();
+            let line = refusal_line(&Refusal::Load(e), &argv);
             proof {
-                assert(b.ok(sock, sig) && turned(b.log(), l, sock) && allowed_load_err(b.argv, b.files, e));
+                let l = io.t.log().push(line_call(line@));
+                assert(l.drop_last() =~= io.t.log());
+                assert(b.ok(sock, sig) && turned(b.log(), l.drop_last(), sock) && allowed_load_err(b.argv, b.files, e));
             }
-            (1, Ghost(l))
+            (1, io.t.refuse(line.as_slice()))
         },
     }
 }

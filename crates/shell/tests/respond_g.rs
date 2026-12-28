@@ -563,7 +563,6 @@ impl Io for MockIo {
     fn wake_by(&mut self, t: u64) {
         self.until = Some(t);
     }
-    fn log(&mut self, _line: &[u8]) {}
 }
 
 const DATA: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../os/tests/data/");

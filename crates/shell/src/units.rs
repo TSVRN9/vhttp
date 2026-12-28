@@ -404,7 +404,7 @@ pub trait Units<'a>: Sized + private::Sealed {
     /// `laid()` holds, by the compiler's answer: asked before `boot`.
     fn lays() -> (r: bool)
         ensures
-            r ==> Self::laid(),
+            r == Self::laid(),
     ;
 
     /// Builds the configuration from the operator's bytes (§9.2's `boot`; the loader clause is `loader::load::config_of`'s,
@@ -427,6 +427,7 @@ pub trait Units<'a>: Sized + private::Sealed {
         ensures
             within(*old(lv), *final(lv), m_units_boot(cert@.len(), key@.len()), m_units_boot(cert@.len(), key@.len())),
             r matches Ok(u) ==> u.view().cfg.retry_key == rkey@ && u.view().cfg.reset_key == skey@,
+            r matches Ok(u) ==> u.view().cfg.params@ == crate::tp_ids::shipped_tp(),
             r matches Ok(u) ==> u.wf() && booted(u.view()),
             r is Ok ==> config_of(args@.map_values(|v: Vec<u8>| v@), files_of(args@.map_values(|v: Vec<u8>| v@), cert@, key@)) is Some,
             r matches Err(e) ==> allowed_load_err(args@.map_values(|v: Vec<u8>| v@), files_of(args@.map_values(|v: Vec<u8>| v@), cert@, key@), e),
