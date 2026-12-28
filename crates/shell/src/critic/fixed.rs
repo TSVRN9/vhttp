@@ -187,6 +187,39 @@ pub proof fn lemma_id_claimed_twice_rejects(h: Seq<Ev>, x: Life, y: Life, m: u64
     }
 }
 
+/// The lawful case beside it: the ID is of the draw's spare bytes (those of its range were in use already), and `x` keeps the spare's own
+/// place, so the datagram `h[at]` that names it counts for `x`. The life `y` that keeps the range's place `j` for the same ID, as the
+/// statement let it before cl-holeids, is refused.
+pub proof fn lemma_spare_by_its_range_rejects(h: Seq<Ev>, x: Life, y: Life, n: u64, pool: Seq<u8>, q: int, s: int, j: int, at: int)
+    requires
+        pool.len() == crate::io::RAND_POOL,
+        0 <= q < at < h.len() && tick_of(h, q) > 0,
+        h[q] == (Ev::Rand { bytes: crate::critic::hello::two_pools(pool) }),
+        N_RANGES <= s < n_cands() && 0 <= j < N_RANGES,
+        cand(pool, j) != cand(pool, s),
+        h[at] is Recv && dcid_of(ev_data(h[at])) == Some(cand(pool, s)),
+        x.ids.contains_key(n) && x.ids[n] == (q, crate::io::RAND_POOL + cand_off(s)),
+        y.ids.contains_key(n) && y.ids[n] == (q, crate::io::RAND_POOL + cand_off(j)),
+        id_given(h, y, n, cand(pool, s)),
+    ensures
+        id_made_at(h, cand(pool, s), x.ids[n]),
+        came_for(h, x, at),
+        bytes_for(h, x, (at + 1) as nat, ev_peer(h[at])) >= ev_data(h[at]).len(),
+        !ids_drawn_for(h, y),
+{
+    let (c, d) = (cand(pool, s), cand(pool, j));
+    let len = h.len() as int;
+    crate::critic::hello::lemma_drawn_two(h, at, Use::Id, pool, q, cand_off(s));
+    crate::critic::hello::lemma_drawn_two(h, len, Use::Id, pool, q, cand_off(s));
+    crate::critic::hello::lemma_drawn_two(h, len, Use::Id, pool, q, cand_off(j));
+    assert(id_drawn_by(h, x, at, c));
+    assert(attributed(h, x, at, c));
+    if ids_drawn_for(h, y) {
+        assert(id_made_at(h, c, y.ids[n]));
+        assert(c == d);
+    }
+}
+
 /// MM-7b: two connections were given connection IDs made at one place of a draw. (A reset token is the MAC of its ID, so two that
 /// are equal come from equal IDs, or the MAC gave two one value.)
 pub proof fn lemma_id_twice_rejects(x: Life, y: Life, m: u64, n: u64)
