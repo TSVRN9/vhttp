@@ -372,15 +372,6 @@ pub trait Units<'a>: Sized + private::Sealed {
             quictls::api_spec::mem_ask::sized() ==> Self::capped(),
     ;
 
-    /// What callers may use of `wf`.
-    /// The ring holds a slot once.
-    proof fn lemma_ring_unique(&self)
-        requires
-            self.wf(),
-        ensures
-            self.view().backlog.no_duplicates(),
-    ;
-
     proof fn lemma_wf(&self)
         requires
             self.wf(),

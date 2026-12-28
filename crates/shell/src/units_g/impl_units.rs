@@ -2045,10 +2045,6 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> Units<'a> for UnitsG<'a, S, R> {
         <RetryKey as quic::api::p10a::AdmissionApi>::lemma_capped();
     }
 
-    proof fn lemma_ring_unique(&self) {
-        self.backlog.lemma_unique();
-    }
-
     proof fn lemma_wf(&self) {
         self.route.lemma_wf();
         self.tp.lemma_mem();
