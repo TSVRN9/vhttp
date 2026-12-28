@@ -4,9 +4,21 @@
 use vstd::prelude::*;
 
 use crate::exact::*;
+use quic::aead::SpecKeyPair;
+use quic::api_spec::opened::*;
+use quic::api_spec::walk_gen::*;
+use quic::conn::*;
+use quic::cid::*;
+use quic::header::*;
+use quic::protect::*;
+use quic::datagram::SpecPlain;
+use quic::payload::PacketKind;
+
 use crate::fair::*;
+use crate::heard::*;
 use crate::lives::*;
 use crate::master::*;
+use crate::master::opened::*;
 use crate::theorem::*;
 use crate::wrote::*;
 
@@ -18,10 +30,48 @@ pub open spec fn opens_after_clock(l: Life, at: int, e: int) -> bool {
     forall|i: int| e <= i < l.acts.len() && #[trigger] l.acts[i] is Opened ==> ticked_since(l, at, e, i)
 }
 
-/// Every packet of the acts `m`..`e` of `l` is one of the datagram `h[at]`.
+/// Every packet of the acts `m`..`e` of `l` is one of the datagram `h[at]`, and its 1-RTT one is at its short header.
 #[verifier::opaque]
-pub open spec fn opens_here_alone(l: Life, at: int, m: int, e: int) -> bool {
-    forall|i: int| m <= i < e && #[trigger] l.acts[i] is Opened ==> l.acts[i]->Opened_at == at
+pub open spec fn opens_here_alone(h: Seq<Ev>, l: Life, at: int, m: int, e: int) -> bool {
+    forall|i: int| m <= i < e && #[trigger] l.acts[i] is Opened ==> l.acts[i]->Opened_at == at && (l.acts[i]->Opened_p.kind is OneRtt ==> short_at(
+        ev_data(h[at]), l.acts[i]->Opened_off))
+}
+
+/// A 1-RTT packet that opened under a key of the life lies at a short header (RFC 9000 §17.3.1).
+proof fn lemma_heard_short(h: Seq<Ev>, cfg: SpecConfig, l: Life, i: int)
+    requires
+        acts_heard(h, cfg, l),
+        0 <= i < l.acts.len(),
+        l.acts[i] is Opened,
+        l.acts[i]->Opened_p.kind is OneRtt,
+    ensures
+        short_at(ev_data(h[l.acts[i]->Opened_at]), l.acts[i]->Opened_off),
+{
+    reveal(acts_heard);
+    if let Act::Opened { at, off, gen, seen, p } = l.acts[i] {
+        let a = l.acts.take(i);
+        assert(opened_heard(h, cfg, l, a, at, off, gen, seen, p));
+        let d = ev_data(h[at]);
+        let lg = largest_opened(a.take(seen as int), p.kind);
+        let ks = Seq::new(3, |x: int| if x == space_idx(p.kind) { keys_of(h, cfg, l, a, p.kind, gen) } else { None });
+        let lgs = Seq::new(3, |x: int| lg);
+        assert(crate::master::opened::packet_at(d, off));
+        assert(rfc_unprotect(d.skip(off as int), ks, lgs) matches Ok((Some(q), _)) && q == p);
+        crate::opens_here::lemma_there(d, off);
+        lemma_short_opened(d, off, ks, lgs, p);
+    }
+}
+
+proof fn lemma_short_opened(d: Seq<u8>, off: nat, ks: Seq<Option<SpecKeyPair>>, lgs: Seq<Option<u64>>, p: SpecPlain)
+    requires
+        p.kind is OneRtt,
+        quic::api_spec::opened::packet_at(d, off),
+        rfc_unprotect(d.skip(off as int), ks, lgs) matches Ok((Some(q), _)) && q == p,
+    ensures
+        short_at(d, off),
+{
+    hide(quic::api_spec::opened::packet_at);
+    assert(rfc_header(d.skip(off as int), LOCAL_CID_LEN as nat) matches Some(SpecHeader::Short { .. }));
 }
 
 proof fn lemma_log_here(log: Seq<quictls::glue::TlsCall>, n: int, k: int, at: int, r: int, m: nat)
@@ -439,13 +489,14 @@ proof fn lemma_here_alone(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, uni
     requires
         server_ok_run(h, cfg, run, units),
         lives_are(run, units, ls),
+        forall|j: int| 0 <= j < ls.len() ==> acts_heard(h, cfg, #[trigger] ls[j]),
         0 <= k < units.len(),
         units[k] is Datagram,
         at == run[k].hist.len(),
         0 <= j < led_of(run, units, k).0.ls.len(),
     ensures
         j < ls.len(),
-        opens_here_alone(ls[j], at, led_of(run, units, k).0.ls[j].acts.len() as int, led_of(run, units, k + 1).0.ls[j].acts.len() as int),
+        opens_here_alone(h, ls[j], at, led_of(run, units, k).0.ls[j].acts.len() as int, led_of(run, units, k + 1).0.ls[j].acts.len() as int),
 {
     hide(server_ok_run);
     lemma_step_grows(h, cfg, run, units, k, j);
@@ -455,9 +506,13 @@ proof fn lemma_here_alone(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, uni
     let (a, z) = (led_of(run, units, k + 1).0.ls, ls);
     let (m, e) = (led_of(run, units, k).0.ls[j].acts.len() as int, a[j].acts.len() as int);
     reveal(opens_here_alone);
-    assert forall|i: int| m <= i < e && #[trigger] z[j].acts[i] is Opened implies z[j].acts[i]->Opened_at == at by {
+    assert forall|i: int| m <= i < e && #[trigger] z[j].acts[i] is Opened implies z[j].acts[i]->Opened_at == at && (z[j].acts[i]->Opened_p.kind is OneRtt ==> short_at(
+        ev_data(h[at]), z[j].acts[i]->Opened_off)) by {
         assert(z[j].acts.take(e)[i] == z[j].acts[i]);
         assert(z[j].acts[i] == a[j].acts[i]);
+        if z[j].acts[i]->Opened_p.kind is OneRtt {
+            lemma_heard_short(h, cfg, z[j], i);
+        }
     }
 }
 
@@ -467,6 +522,7 @@ pub proof fn lemma_opens_later(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>
         server_ok_run(h, cfg, run, units),
         lives_are(run, units, ls),
         one_opener_a_turn(units),
+        forall|j: int| 0 <= j < ls.len() ==> acts_heard(h, cfg, #[trigger] ls[j]),
         0 <= k < units.len(),
         units[k] is Datagram,
         at == run[k].hist.len(),
@@ -475,7 +531,7 @@ pub proof fn lemma_opens_later(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>
     ensures
         j < ls.len(),
         opens_after_clock(ls[j], at, led_of(run, units, k + 1).0.ls[j].acts.len() as int),
-        j < led_of(run, units, k).0.ls.len() ==> opens_here_alone(ls[j], at, led_of(run, units, k).0.ls[j].acts.len() as int, led_of(run, units, k + 1).0.ls[j].acts.len() as int),
+        j < led_of(run, units, k).0.ls.len() ==> opens_here_alone(h, ls[j], at, led_of(run, units, k).0.ls[j].acts.len() as int, led_of(run, units, k + 1).0.ls[j].acts.len() as int),
 {
     hide(server_ok_run);
     reveal(since);

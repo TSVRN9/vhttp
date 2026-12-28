@@ -1240,7 +1240,7 @@ proof fn lemma_no_corner(h: Seq<Ev>, cfg: SpecConfig, l: Life, z: Life, at: int,
 /// What `heard_out` says of the acts `m` to `e` of the datagram's turn.
 #[verifier::opaque]
 spec fn came_out(h: Seq<Ev>, cfg: SpecConfig, l: Life, at: int, m: int, e: int) -> bool {
-    brought(h, l, at, m, e) && crate::later::opens_after_clock(l, at, e) && crate::later::opens_here_alone(l, at, m, e) && (was_over(h, cfg, l, m, at) || !takes_from(h, l.acts.take(m), ev_peer(h[at])) || each_answered(h, cfg, l, at, m, e))
+    brought(h, l, at, m, e) && crate::later::opens_after_clock(l, at, e) && crate::later::opens_here_alone(h, l, at, m, e) && (was_over(h, cfg, l, m, at) || !takes_from(h, l.acts.take(m), ev_peer(h[at])) || each_answered(h, cfg, l, at, m, e))
 }
 
 #[verifier::spinoff_prover]
@@ -1256,7 +1256,7 @@ proof fn lemma_came_out(h: Seq<Ev>, cfg: SpecConfig, l: Life, at: int, x: Seq<u8
     reveal(heard_out);
     reveal(came_out);
     choose|m: int, e: int| #[trigger]
-        brought(h, l, at, m, e) && crate::later::opens_after_clock(l, at, e) && crate::later::opens_here_alone(l, at, m, e) && (was_over(h, cfg, l, m, at) || !takes_from(h, l.acts.take(m), ev_peer(h[at])) || each_answered(h, cfg, l, at, m, e))
+        brought(h, l, at, m, e) && crate::later::opens_after_clock(l, at, e) && crate::later::opens_here_alone(h, l, at, m, e) && (was_over(h, cfg, l, m, at) || !takes_from(h, l.acts.take(m), ev_peer(h[at])) || each_answered(h, cfg, l, at, m, e))
 }
 
 /// Each life of the list heard the datagram out.
@@ -1326,7 +1326,7 @@ proof fn lemma_heard_met(h: Seq<Ev>, cfg: SpecConfig, l: Life, z: Life, at: int,
     lemma_blind_ends(h, l, z);
     lemma_was_named(h, cfg, l, z, at, p);
     let (m, e) = lemma_came_out(h, cfg, l, at, p.dcid);
-    assert(brought(h, l, at, m, e) && crate::later::opens_after_clock(l, at, e) && crate::later::opens_here_alone(l, at, m, e) && (was_over(h, cfg, l, m, at) || !takes_from(h, l.acts.take(m), ev_peer(h[at])) || each_answered(h, cfg, l, at, m, e))) by {
+    assert(brought(h, l, at, m, e) && crate::later::opens_after_clock(l, at, e) && crate::later::opens_here_alone(h, l, at, m, e) && (was_over(h, cfg, l, m, at) || !takes_from(h, l.acts.take(m), ev_peer(h[at])) || each_answered(h, cfg, l, at, m, e))) by {
         reveal(came_out);
     }
     if !(p.kind is OneRtt) {
