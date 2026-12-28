@@ -26,6 +26,10 @@ RCA of MM-101 and MM-102: docs/rca/2026-12-26-small-pieces-owed.md.
 
 MM-167 to MM-169, and MM-173 and MM-174 in the log of this branch, are what cl-causes landed as MM-155, MM-152, MM-153 and in rows mm-close-hsdone and mm-close-refused: its form was kept at the merge, and the numbers are not used.
 
-Left open: `mm-slow-handshake` (a server that never waits may still go on with a handshake past its deadline), `mm-stop-told` (nothing is owed after the operator's stop).
+`mm-slow-handshake` is closed (cl-conduct2): `master::hs_given_up` refuses a server that, kept busy, goes on with a handshake more than 307 turns past its deadline
+(`critic::slow::lemma_serves_past_deadline_rejects`), of a client at whatever addresses; `master::woken_to_shake` refuses the wait set past it that the connection outlived
+(`lemma_waits_past_deadline_rejects`). The accepted histories meet both (`lemma_hs_given_up_short`, `lemma_woken_to_shake_too`).
+
+Left open: `mm-wake-paths` (the rest of `woken_by` for a client at several addresses), `mm-stop-told` (nothing is owed after the operator's stop).
 
 Entry points: `Server::turn`, `part` and `stop` have no `requires`; those of `boot` are met by `serve_keyed` (host.rs), as read.
