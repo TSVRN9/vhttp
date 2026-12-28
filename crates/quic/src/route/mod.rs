@@ -1259,6 +1259,7 @@ pub fn route(datagram: &[u8], table: &CidTable, Tracked(bud): Tracked<&mut Budge
             bud.ask(datagram@.len() + 521);
         }
         if let Some(v) = v {
+            assert(v.deep_view() =~= v@);
             return Route::VersionNegotiation(v);
         }
     }

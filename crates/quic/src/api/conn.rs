@@ -842,6 +842,8 @@ pub trait ConnApi: Sized {
         ensures
             final(b).asked() <= old(b).asked(),
             r == self.view().v_crypto_contiguous_spec(level) - self.view().v_crypto_base_spec(level),
+            // A buffer that bounds what it holds: the count fits a `usize` of any width.
+            r <= u32::MAX,
             old(b).n() - final(b).n() <= x_conn(0),
     ;
 

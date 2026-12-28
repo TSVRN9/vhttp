@@ -450,6 +450,7 @@ impl Reassembly {
     {
         hide(rfc_contiguous);
         hide(from);
+        self.r.lemma_wf();
     }
 
     /// An empty buffer for window `w`: no ring memory until the first byte.

@@ -327,6 +327,7 @@ pub(super) fn fill_all(cl: &CapVec<(u64, CapVec<u8>)>, data: &[u8], off: u64, s0
         _e == off + data@.len(),
         s0 < me2 <= VARINT_MAX,
         me2 - s0 <= (_e - _s) + 4 * K,
+        _e - _s <= isize::MAX,
     ensures
         r.0.wf(),
         cwf(r.0@),
@@ -914,6 +915,7 @@ pub(super) fn gather(m: Tree<CapVec<u8>>, b: Tree<CapVec<u8>>, _s: u64, e: u64, 
         mfacts(mp(seq(m)), mp(seq(b)), _s0 as nat, _s as nat, e as nat, lc),
         // `split_frame`'s bound on the chunks the frame meets: the list below is exact for them.
         seq(m).len() <= e - _s,
+        e - _s <= isize::MAX,
     ensures
         r.0.0.wf(),
         cwf(r.0.0@),
@@ -1699,6 +1701,7 @@ pub(super) fn open_up(t: Tree<CapVec<u8>>, s: u64, e: u64, _f: Ghost<Seq<(nat, S
         _f@ == mp(seq(t)),
         _f@.len() <= VARINT_MAX,
         s < e <= VARINT_MAX,
+        e - s <= isize::MAX,
     ensures
         r.0.1.wf() && cwf(r.0.1@) && zwf(r.0.2) && cwf(seq(r.0.0)) && cwf(seq(r.0.3)),
         r.0.1.cap() <= (e - s) + 1,
@@ -2076,6 +2079,7 @@ pub(super) fn rebuild(
             (off + data@.len()) as nat,
         ),
         off + data@.len() <= VARINT_MAX,
+        data@.len() <= isize::MAX,
         s0 <= (if lo >= off { lo } else { off }) < me2 <= VARINT_MAX,
         crate::avl::wf(a),
         keys_lt(a, s0),
@@ -2150,6 +2154,7 @@ pub(super) fn merge(
         hi0 == hi_of(_f@),
         s == (if lo >= off { lo } else { off }),
         e == off + data@.len(),
+        data@.len() <= isize::MAX,
         s < e <= VARINT_MAX,
     ensures
         cwf(seq(r.0)),
@@ -2233,11 +2238,12 @@ impl Frags {
 
     /// D3 steps 1-6 for a frame `[s, e)` adding a position: split out the chunks meeting `[s0, e)`, merge them and the
     /// frame into fresh pieces, and join the pieces back. `nh` and `nc` are `after_insert`'s counts.
-    pub(super) fn merge_w(&mut self, _lo: u64, off: u64, data: &[u8], s: u64, e: u64, nh: u64, nc: usize) -> (r: Ghost<nat>)
+    pub(super) fn merge_w(&mut self, _lo: u64, off: u64, data: &[u8], s: u64, e: u64, nh: u64, nc: u64) -> (r: Ghost<nat>)
         requires
             old(self).wf(),
             s == (if _lo >= off { _lo } else { off }),
             e == off + data@.len(),
+            data@.len() <= isize::MAX,
             s < e <= VARINT_MAX,
             nh == put(old(self).view(), _lo as nat, off as nat, data@).dom().len(),
             nc == runs(put(old(self).view(), _lo as nat, off as nat, data@).dom()),
@@ -2297,6 +2303,13 @@ impl Frags {
             off
         };
         let e = off + data.len() as u64;
+        // The frame is a slice in memory, so its length is at most `isize::MAX` on any width: what the chunk list and the
+        // pieces below are sized from fits a `usize`.
+        vstd::layout::layout_for_val_is_valid::<[u8]>(Tracked(data));
+        proof {
+            broadcast use {vstd::layout::layout_of_slices, vstd::layout::layout_of_primitives};
+            assert(vstd::layout::size_of::<u8>() == 1);
+        }
         if s >= e {
             proof {
                 assert(put(self.view(), lo as nat, off as nat, data@) =~= self.view());
@@ -2482,6 +2495,7 @@ pub(super) fn fill_all_b(cl: &CapVec<(u64, CapVec<u8>)>, data: &[u8], off: u64, 
         _e == off + data@.len(),
         s0 < me2 <= VARINT_MAX,
         me2 - s0 <= (_e - _s) + 4 * K,
+        _e - _s <= isize::MAX,
         old(bud).n() >= 2 * (me2 - s0) + 3 * npc(me2 - s0) + 1,
     ensures
         crate::api_spec::mem_ask::sized() ==> final(bud).asked() <= old(bud).asked() + 40 * npc(me2 - s0) + (me2 - s0),
@@ -2743,6 +2757,7 @@ pub(super) fn gather_b(m: Tree<CapVec<u8>>, b: Tree<CapVec<u8>>, _s: u64, e: u64
         keys_ge(b, e),
         mfacts(mp(seq(m)), mp(seq(b)), _s0 as nat, _s as nat, e as nat, lc),
         seq(m).len() <= e - _s,
+        e - _s <= isize::MAX,
         old(bud).n() >= 5 * seq(m).len() + 7 * (ht(b) + 1) + 4,
     ensures
         crate::api_spec::mem_ask::sized() ==> final(bud).asked() <= old(bud).asked() + 40 * (seq(m).len() + 1),
@@ -2936,6 +2951,7 @@ pub(super) fn open_up_b(t: Tree<CapVec<u8>>, s: u64, e: u64, _f: Ghost<Seq<(nat,
         _f@ == mp(seq(t)),
         _f@.len() <= VARINT_MAX,
         s < e <= VARINT_MAX,
+        e - s <= isize::MAX,
         old(bud).n() >= 82 * (ht(t) + 1) + 5 * (e - s) + 6,
     ensures
         crate::api_spec::mem_ask::sized() ==> final(bud).asked() <= old(bud).asked() + 40 * r.0.1.cap(),
@@ -3157,6 +3173,7 @@ pub(super) fn rebuild_b(
             (off + data@.len()) as nat,
         ),
         off + data@.len() <= VARINT_MAX,
+        data@.len() <= isize::MAX,
         s0 <= (if lo >= off { lo } else { off }) < me2 <= VARINT_MAX,
         crate::avl::wf(a),
         keys_lt(a, s0),
@@ -3238,6 +3255,7 @@ pub(super) fn merge_b(
         hi0 == hi_of(_f@),
         s == (if lo >= off { lo } else { off }),
         e == off + data@.len(),
+        data@.len() <= isize::MAX,
         s < e <= VARINT_MAX,
         old(bud).n() >= 108 * (ht(t) + 1) + 9 * data@.len() + 1691,
     ensures
@@ -3285,11 +3303,12 @@ pub(super) fn merge_b(
 
 impl Frags {
     /// `merge_w` on the budget.
-    pub(super) fn merge_w_b(&mut self, _lo: u64, off: u64, data: &[u8], s: u64, e: u64, nh: u64, nc: usize, Tracked(bud): Tracked<&mut Budget>)
+    pub(super) fn merge_w_b(&mut self, _lo: u64, off: u64, data: &[u8], s: u64, e: u64, nh: u64, nc: u64, Tracked(bud): Tracked<&mut Budget>)
         requires
             old(self).wf(),
             s == (if _lo >= off { _lo } else { off }),
             e == off + data@.len(),
+            data@.len() <= isize::MAX,
             s < e <= VARINT_MAX,
             nh == put(old(self).view(), _lo as nat, off as nat, data@).dom().len(),
             nc == runs(put(old(self).view(), _lo as nat, off as nat, data@).dom()),
@@ -3358,6 +3377,13 @@ impl Frags {
             off
         };
         let e = off + data.len() as u64;
+        // The frame is a slice in memory, so its length is at most `isize::MAX` on any width: what the chunk list and the
+        // pieces below are sized from fits a `usize`.
+        vstd::layout::layout_for_val_is_valid::<[u8]>(Tracked(data));
+        proof {
+            broadcast use {vstd::layout::layout_of_slices, vstd::layout::layout_of_primitives};
+            assert(vstd::layout::size_of::<u8>() == 1);
+        }
         if s >= e {
             proof {
                 assert(put(self.view(), lo as nat, off as nat, data@) =~= self.view());

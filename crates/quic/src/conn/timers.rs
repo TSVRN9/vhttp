@@ -1088,7 +1088,7 @@ impl Connection {
         // A full ACK only grows with the clock (the ACK Delay field), so one that does not fit now
         // stays unplaceable until the budget changes.
         match self.recv_ref(k).build_ack(self.now, self.local_tp.ack_delay_exponent, room) {
-            Some(a) => if a.ranges.len() + 1 != self.recv_ref(k).range_len() {
+            Some(a) => if a.ranges.len() >= self.recv_ref(k).range_len() || a.ranges.len() + 1 != self.recv_ref(k).range_len() {
                 return None;
             },
             None => return None,
