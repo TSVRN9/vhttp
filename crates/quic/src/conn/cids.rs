@@ -606,6 +606,7 @@ impl Connection {
                 ),
             final(self).peer_used_kept(*old(self)),
             r ==> final(self).not_stale(q) && final(self).paths.path(q).dcid is Some,
+            r ==> !crate::api_spec::p10a::all_used(old(self).peer_cids.entries()),
             final(self).paths.path(q).state == old(self).paths.path(q).state,
             final(self).paths.path(q).mtu_failed == old(self).paths.path(q).mtu_failed,
             final(self).paths.path(q).mtu_ok == old(self).paths.path(q).mtu_ok,

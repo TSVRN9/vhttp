@@ -29,6 +29,8 @@ for those, and nobody asked it for IDs with octets.
   also asks that no usable path has an ID and that none is unused.
 - Refused, by proof: `lemma_home_ids_rejects`, `lemma_no_fallback_rejects`, `lemma_path_followed_robbed_rejects`, `lemma_fallback_home_rejects` (a revert past a path that has an ID),
   `lemma_none_robbed_rejects` (a packet's split that takes a proven path's ID for one less proven).
+- `timed_out` asks who had an ID, and whether one was unused, of the state before the timer (`fallback_home`, `none_before`). First written of the state after it, it let a server spend the last unused ID
+  on another path and then revert to an older one, or close. Refused now: `conn_vocab::critic::lemma_reverts_past_the_last_rejects`, `lemma_spends_the_last_id_and_closes_rejects`.
 - `dcid_free`: a proven path's ID goes only if retired, or if another proven path holds it. Every step of the connection is proved to keep it.
 
 **Statement.** `conn_step_on_timeout` (`timed_out`), `conn_step_on_datagram` (`rx_followed`), `roads::roads_told`. What they do not yet refuse has its rows: `cl-pathfix-later` (a path validated after the

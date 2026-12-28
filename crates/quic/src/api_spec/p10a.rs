@@ -305,16 +305,16 @@ pub open spec fn all_used(e: Seq<crate::cid::PeerEntry>) -> bool {
     forall|i: int| 0 <= i < e.len() ==> (#[trigger] e[i]).3
 }
 
-/// `fallback_target` among the paths that have a connection ID to send under.
-pub open spec fn homed_target(hist: Seq<PathId>, ps: Paths) -> Option<PathId>
+/// `fallback_target` among the paths that had a connection ID to send under in `o`, the table before the step.
+pub open spec fn homed_target(hist: Seq<PathId>, ps: Paths, o: Paths) -> Option<PathId>
     decreases hist.len(),
 {
     if hist.len() == 0 {
         None
-    } else if usable(ps, hist.last()) && ps.path(hist.last()).dcid is Some {
+    } else if usable(ps, hist.last()) && o.path(hist.last()).dcid is Some {
         Some(hist.last())
     } else {
-        homed_target(hist.drop_last(), ps)
+        homed_target(hist.drop_last(), ps, o)
     }
 }
 
@@ -323,13 +323,21 @@ pub open spec fn homed_target(hist: Seq<PathId>, ps: Paths) -> Option<PathId>
 //# paths or initiate migration, nor can it respond to probes or attempts
 //# by its peer to migrate.
 /// Where the connection reverts to: the last validated path, which takes an unused connection ID if it has none. Only when none is
-/// unused, so that nothing can be sent to a path without one, the last validated path that has one.
-pub open spec fn fallback_home(ps: Paths, e: Seq<crate::cid::PeerEntry>) -> Option<PathId> {
+/// unused, so that nothing can be sent to a path without one, the last validated path that has one. Who had an ID (`o`) and which were
+/// unused (`e`) is asked of the state before the step: a server that spends the last unused ID elsewhere, or takes the ID away from the
+/// last validated path, and then finds none for it has no excuse.
+pub open spec fn fallback_home(ps: Paths, o: Paths, e: Seq<crate::cid::PeerEntry>) -> Option<PathId> {
     if all_used(e) {
-        homed_target(ps.hist_spec(), ps)
+        homed_target(ps.hist_spec(), ps, o)
     } else {
         fallback_target(ps.hist_spec(), ps)
     }
+}
+
+/// No path that is usable had an ID in `o`, the table before the step, and none of `e`, the IDs then, was unused: nothing to revert to,
+/// and not for what the step itself did (`no_fallback` asks the same of the state after it).
+pub open spec fn none_before(ps: Paths, o: Paths, e: Seq<crate::cid::PeerEntry>) -> bool {
+    forall|q: PathId| #[trigger] ps.has(q) && crate::path::usable(ps.path(q)) ==> o.path(q).dcid is None && all_used(e)
 }
 
 //= https://www.rfc-editor.org/rfc/rfc9000#section-9.3.2
@@ -362,14 +370,14 @@ pub proof fn lemma_no_fallback_rejects(ps: Paths, ids: crate::cid::PeerCids, h: 
 {
 }
 
-/// `fallback_home` passes over the last validated path `b` only when it has no ID and none is unused.
-pub proof fn lemma_fallback_home_rejects(ps: Paths, e: Seq<crate::cid::PeerEntry>, a: PathId, b: PathId)
+/// `fallback_home` passes over the last validated path `b` only when it had no ID and none was unused before the step.
+pub proof fn lemma_fallback_home_rejects(ps: Paths, o: Paths, e: Seq<crate::cid::PeerEntry>, a: PathId, b: PathId)
     requires
         ps.hist_spec() == seq![a, b],
         usable(ps, b),
-        ps.path(b).dcid is Some || !all_used(e),
+        o.path(b).dcid is Some || !all_used(e),
     ensures
-        fallback_home(ps, e) == Some(b),
+        fallback_home(ps, o, e) == Some(b),
 {
     assert(seq![a, b].last() == b);
 }

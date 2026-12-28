@@ -1318,7 +1318,7 @@ impl SpecConn {
             && now >= o.lc.lc.deadline_spec()->0 ==> self.lc.lc.phase_spec() is Closed
         // §9.3.2: the active path moves only when its validation failed, to the last validated path (`fallback_home`).
         &&& self.paths.paths.active_spec() != o.paths.paths.active_spec() ==> expired(o.paths.paths.path(o.paths.paths.active_spec()), self.now, o.v_pto_spec())
-            && crate::api_spec::p10a::fallback_home(self.paths.paths, self.cids.peer_cids.entries()) == Some(self.paths.paths.active_spec())
+            && crate::api_spec::p10a::fallback_home(self.paths.paths, o.paths.paths, o.cids.peer_cids.entries()) == Some(self.paths.paths.active_spec())
         // §9.3.2, §10.1, §10.2: it closes only at a deadline, or when that validation failed and nothing is left to
         // revert to; and silently, with no CONNECTION_CLOSE.
         &&& self.lc.lc.phase_spec() is Closing ==> o.lc.lc.phase_spec() is Closing && self.v_closes() == o.v_closes()
@@ -1326,7 +1326,8 @@ impl SpecConn {
         &&& self.lc.lc.phase_spec() is Open ==> self.v_closes() == o.v_closes()
         &&& self.lc.lc.phase_spec() is Closed && !(o.lc.lc.phase_spec() is Closed) ==> o.v_deadline_passed(self.now) || (
             expired(o.paths.paths.path(o.paths.paths.active_spec()), self.now, o.v_pto_spec())
-            && crate::api_spec::p10a::no_fallback(self.paths.paths, self.cids.peer_cids, self.hs.hs_path))
+            && crate::api_spec::p10a::no_fallback(self.paths.paths, self.cids.peer_cids, self.hs.hs_path)
+            && crate::api_spec::p10a::none_before(self.paths.paths, o.paths.paths, o.cids.peer_cids.entries()))
     }
 
     /// `r` is no later than every deadline `on_timeout` and `poll_transmit` act on, so a shell that

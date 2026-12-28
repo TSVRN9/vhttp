@@ -773,7 +773,7 @@ impl Paths {
             0 <= n <= self.hist_spec().len(),
             forall|k: int| n <= k < self.hist_spec().len() ==> (#[trigger] self.path(self.hist_spec()[k]).dcid) is None,
         ensures
-            crate::api_spec::p10a::homed_target(self.hist_spec(), *self) == crate::api_spec::p10a::homed_target(self.hist_spec().take(n), *self),
+            crate::api_spec::p10a::homed_target(self.hist_spec(), *self, *self) == crate::api_spec::p10a::homed_target(self.hist_spec().take(n), *self, *self),
         decreases self.hist_spec().len() - n,
     {
         let h = self.hist_spec();
@@ -793,7 +793,7 @@ impl Paths {
         requires
             self.wf(),
         ensures
-            r == crate::api_spec::p10a::homed_target(self.hist_spec(), *self),
+            r == crate::api_spec::p10a::homed_target(self.hist_spec(), *self, *self),
             r matches Some(q) ==> self.has(q) && usable(self.path(q)) && self.path(q).dcid is Some,
             r is None ==> forall|q: PathId| #[trigger] self.has(q) && usable(self.path(q)) ==> self.path(q).dcid is None,
     {

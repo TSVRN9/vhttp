@@ -223,6 +223,7 @@ left-out turns count in it: use one over the whole run (`asides_few`).
 - **"It has none" is no excuse until you say who took it.** `path_followed` and `no_fallback` let the server off a path with no connection ID; the server itself had taken the ID away for an address
   that proved nothing (docs/rca/2026-12-28-validated-path-robbed.md). Read every writer of the field an excuse reads, then put into the excuse what only the peer can do (`taken_back`), and into the invariant that the server
   does not do the rest (`home_ids`). Say who had it from the history (`cid_held`): the state no longer shows it.
+  An excuse of a step ("none was unused") is asked of the state BEFORE the step, or the step can make it true (`p10a::fallback_home`, `none_before`).
 - **An unproved clause beside a proved one: compare them.** Where the proved one is laxer it is often right, and the full statement refuses a lawful server (`gone_waited` against `due_at`).
 - **A deadline clause says what holds when the wait begins** (`wakes_for`): "it woke in time" is met by a server that then goes on as if nothing were due.
 - **A duty "at once" needs an RFC sentence.** Without one, give it the exception that the code has (`kept_back`), read off the acts, and refuse the server that waits though the client acknowledged all.
