@@ -215,7 +215,7 @@ pub open spec fn drawn_on(a: Seq<Act>, e: int) -> bool {
 }
 
 /// The bytes of the datagrams among the first `n` events that came from `from` and that `a` took up: no more than `bytes_from`, which has those
-/// of which no packet opened too (row owes-uncounted).
+/// of which no packet opened too (row owes-pathless).
 pub open spec fn bytes_taken(h: Seq<Ev>, a: Seq<Act>, n: nat, from: Addr) -> nat
     decreases n,
 {

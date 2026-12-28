@@ -1491,7 +1491,7 @@ impl Paths {
         let i = self.index_spec(id)->0 as int;
         assert(self.ids()[i] == id);
         assert(path_wf(self.paths@[i]));
-        self.paths@[i].amp.lemma_budget_is();
+        crate::amp::AmpBudget::lemma_budget_is(&self.paths@[i].amp);
     }
 
     /// A validated path's budget holds nothing back, however much went to it (§8.1 limits what goes "Prior to validating").
