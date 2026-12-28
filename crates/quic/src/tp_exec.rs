@@ -224,7 +224,6 @@ impl TpParser {
     }
 
     /// `tp_end`.
-    #[verifier::spinoff_prover]
     fn end(&mut self, Tracked(bud): Tracked<&mut Budget>)
         requires
             old(self).base(),
@@ -283,7 +282,6 @@ impl TpParser {
     }
 
     /// A complete token `x`: `tp_got`.
-    #[verifier::spinoff_prover]
     fn got(&mut self, x: u64, Tracked(bud): Tracked<&mut Budget>)
         requires
             old(self).inv(),

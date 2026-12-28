@@ -64,7 +64,6 @@ proof fn lemma_none_new(o: SpecConn, c: SpecConn)
 }
 
 /// `lemma_unopened_pass`, of what the datagram opened to.
-#[verifier::spinoff_prover]
 proof fn lemma_unopened_pipe(c0: SpecConn, rx: SpecRx, d: Seq<u8>, path: PathId, now: u64, rand: Seq<u8>, c2: SpecConn)
     requires
         pipe_receive_rx(c0, rx, d, path, now, rand, c2),
@@ -82,7 +81,6 @@ proof fn lemma_unopened_pipe(c0: SpecConn, rx: SpecRx, d: Seq<u8>, path: PathId,
 }
 
 /// The pipeline's pass over a datagram none of whose packets opened.
-#[verifier::spinoff_prover]
 pub proof fn lemma_unopened_pass(o: SpecQuicServer, d: Seq<u8>, path: PathId, now: u64, rand: Seq<u8>, s1: SpecQuicServer)
     requires
         h3s_step_receive_kp(o.h3s, o.keys, o.kp, o.failed_lh, qs_nn(o), d, path, now, rand, s1.h3s, s1.kp, s1.failed_lh),

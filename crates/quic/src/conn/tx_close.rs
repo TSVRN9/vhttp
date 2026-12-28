@@ -10,7 +10,6 @@ broadcast use {crate::crx::lemma_crx_ok_closed, crate::conn::hist::lemma_hist_cl
 
 impl Connection {
     /// The packet number length the next packet of space `k` takes; None if the space cannot number one.
-    #[verifier::spinoff_prover]
     pub(super) fn next_pn_len(&self, k: PacketKind) -> (r: Option<u8>)
         requires
             self.wf(),
@@ -31,7 +30,6 @@ impl Connection {
     }
 
     /// The close's packet for space `k`; its packet number is not taken yet.
-    #[verifier::spinoff_prover]
     pub(super) fn close_packet(&self, k: PacketKind, pn_len: u8, app: bool, code: u64, reason: &[u8], Tracked(bud): Tracked<&mut Budget>) -> (p: OutPacket)
         requires
             self.wf(),
@@ -115,7 +113,6 @@ impl Connection {
     }
 
     /// What `close_tx` reads of `close_built`.
-    #[verifier::spinoff_prover]
     proof fn lemma_built_frame(&self, p: SpecOutPacket, k: PacketKind)
         requires
             self.close_built(p, k),
@@ -126,7 +123,6 @@ impl Connection {
     }
 
     /// Packets of one close frame each, one per space of `close_spaces`, are `close_carries_at`.
-    #[verifier::spinoff_prover]
     proof fn lemma_close_carries(li: bool, lh: bool, l1: bool, c: (bool, u64, Seq<u8>), d: SpecOutDatagram, ks: Seq<PacketKind>)
         requires
             ks.len() > 0,
@@ -142,7 +138,6 @@ impl Connection {
     }
 
     /// The datagram of `close_packets` for `close_spaces`' spaces is `close_tx`.
-    #[verifier::spinoff_prover]
     proof fn lemma_close_tx(&self, d: OutDatagram, spaces: Seq<PacketKind>)
         requires
             d@.packets.len() == spaces.len(),
@@ -432,7 +427,6 @@ impl Connection {
 
     /// A space in use is out of packet numbers (§12.3), or its next one can't be encoded against `largest_acked`: nothing more may go,
     /// in another space either. The connection ends without a close (`build_close`, split for the rlimit).
-    #[verifier::spinoff_prover]
     fn close_unnumbered(&mut self)
         requires
             old(self).wf(),
@@ -468,7 +462,6 @@ impl Connection {
     }
 
     /// `close_packets`' datagram is under the cap, packet by packet and whole.
-    #[verifier::spinoff_prover]
     proof fn lemma_close_sized(&self, d: OutDatagram, spaces: Seq<PacketKind>)
         requires
             d.packets@.len() == spaces.len(),

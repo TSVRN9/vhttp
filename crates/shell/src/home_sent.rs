@@ -320,7 +320,6 @@ pub open spec fn outs_as(w: World, ls: Seq<Life>) -> bool {
 }
 
 /// What the lives had answered at a view stays.
-#[verifier::spinoff_prover]
 pub proof fn lemma_outs_at(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ls: Seq<Life>, k: int, m: int)
     requires
         server_ok_run(h, cfg, run, units),
@@ -432,7 +431,6 @@ pub open spec fn ends_quiet(h: Seq<Ev>, l: Life, a: Seq<Act>) -> bool {
 }
 
 /// A frame with the end of stream `id`, in a packet not lost: it is the end of what was written.
-#[verifier::spinoff_prover]
 proof fn lemma_end_covers(h: Seq<Ev>, a: Seq<Act>, q: SpecQuicServer, id: u64, g: RecFrame)
     requires
         kept_in(h, a, g),

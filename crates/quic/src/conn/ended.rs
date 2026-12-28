@@ -57,7 +57,6 @@ proof fn lemma_weight_zero(r: SpecRecovery)
 
 impl Connection {
     /// `conn_left_ok` from `wf`: a retired connection's Initial and Handshake spaces are discarded, and hold no record.
-    #[verifier::spinoff_prover]
     pub(super) proof fn lemma_left_ok(&self)
         requires
             self.wf(),

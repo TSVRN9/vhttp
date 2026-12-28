@@ -293,7 +293,6 @@ pub proof fn lemma_first_fresh(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>
 }
 
 /// Nothing came before it.
-#[verifier::spinoff_prover]
 proof fn lemma_first_settled(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>)
     requires
         a.len() == 0,
@@ -314,7 +313,6 @@ proof fn lemma_first_unstopped(h: Seq<Ev>, cfg: SpecConfig, read: u64, from: Add
 }
 
 /// The act is allowed.
-#[verifier::spinoff_prover]
 proof fn lemma_first_act(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, p: SpecPlain, read: u64, from: Addr, d: Seq<u8>, n: nat)
     requires
         hello(h, cfg, read, from, d),
@@ -475,7 +473,6 @@ proof fn lemma_hello_events(h: Seq<Ev>, cfg: SpecConfig, read: u64, from: Addr, 
     }
 }
 
-#[verifier::spinoff_prover]
 proof fn lemma_hello_accounts(h: Seq<Ev>, cfg: SpecConfig, l: Life, ls: Seq<Life>)
     requires
         ls.len() == 1 && ls[0] == l,
@@ -495,12 +492,17 @@ proof fn lemma_hello_accounts(h: Seq<Ev>, cfg: SpecConfig, l: Life, ls: Seq<Life
         forall|at: int| 0 <= at < h.len() && #[trigger] h[at] is Recv ==> at == 3,
         forall|at: int| 0 <= at < h.len() ==> !(#[trigger] h[at] is Sent),
         woken_by(h, cfg, l),
+        l.acts.len() > 0 && born(l) == 3,
     ensures
         accounts(h, cfg, ls),
 {
     lemma_alone(h, cfg, ls);
     crate::critic::begun::lemma_received_begun(h, cfg, ls, 3);
     crate::critic::get::whole::lemma_proved_is(h, cfg, l, ls);
+    assert(born_turns(h, cfg, ls)) by {
+        reveal(born_turns);
+        assert(born(l) == 3);
+    }
 }
 
 pub proof fn lemma_hello_act(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, p: SpecPlain, read: u64, from: Addr, d: Seq<u8>, n: nat)

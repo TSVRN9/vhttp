@@ -178,7 +178,6 @@ pub proof fn lemma_begun_on(h: Seq<Ev>, h2: Seq<Ev>, a: Seq<TlsCall>, b: Seq<Tls
 }
 
 /// Every step but `transmit`.
-#[verifier::spinoff_prover]
 proof fn lemma_quiet(h: Seq<Ev>, h2: Seq<Ev>, cfg: SpecConfig, l: Life, m: Life, p: SpecQuicServer, q: SpecQuicServer, d: Option<Seq<u8>>)
     requires
         gens_told(h, l.acts, p),
@@ -220,7 +219,6 @@ proof fn lemma_quiet(h: Seq<Ev>, h2: Seq<Ev>, cfg: SpecConfig, l: Life, m: Life,
 }
 
 /// `kp_went` as `lemma_quiet` reads it.
-#[verifier::spinoff_prover]
 proof fn lemma_went_kept(p: SpecQuicServer, q: SpecQuicServer, d: Option<Seq<u8>>)
     requires
         kp_went(p.kp, p.log, q.kp, q.log, d),
@@ -237,7 +235,6 @@ proof fn lemma_went_kept(p: SpecQuicServer, q: SpecQuicServer, d: Option<Seq<u8>
     }
 }
 
-#[verifier::spinoff_prover]
 proof fn lemma_gens_on(p: SpecQuicServer, q: SpecQuicServer, d: Option<Seq<u8>>)
     requires
         kp_went(p.kp, p.log, q.kp, q.log, d),
@@ -343,7 +340,6 @@ proof fn lemma_sent(h: Seq<Ev>, a: Seq<Act>, p: SpecQuicServer, now: u64, q: Spe
 }
 
 /// The transmit that gave none.
-#[verifier::spinoff_prover]
 proof fn lemma_unsent_poll(h: Seq<Ev>, a: Seq<Act>, p: SpecQuicServer, now: u64, q: SpecQuicServer, out: Seq<u8>)
     requires
         gens_told(h, a, p),
@@ -356,7 +352,6 @@ proof fn lemma_unsent_poll(h: Seq<Ev>, a: Seq<Act>, p: SpecQuicServer, now: u64,
     quictls::qsg::sends::lemma_sent_transmit(p, now, q, None, out);
 }
 
-#[verifier::spinoff_prover]
 pub proof fn lemma_under_keys(p: SpecQuicServer, now: u64, q: SpecQuicServer, path: PathId, out: Seq<u8>)
     requires
         transmit_step(p, now, q, Some(path), out),
@@ -791,7 +786,6 @@ pub proof fn lemma_chain_is(old: SpecServer, c: ConnId, now: u64, new: SpecServe
 }
 
 /// A transmit unit.
-#[verifier::spinoff_prover]
 proof fn lemma_unit_told(old: SpecServer, c: ConnId, now: u64, new: SpecServer, a: Seq<Act>)
     requires
         sent_ok(old, c, now, new),
@@ -1002,7 +996,6 @@ proof fn lemma_sent_slots(old: SpecServer, slot: ConnId, now: u64, new: SpecServ
 }
 
 /// At every view of a run.
-#[verifier::spinoff_prover]
 pub proof fn lemma_slots_upto(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, k: int)
     requires
         server_ok_run(h, cfg, run, units),

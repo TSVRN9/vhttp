@@ -13,7 +13,6 @@ use quic::frame::SpecFrame;
 verus! {
 
 /// Act `n` of `a`, a packet opened, in `b`.
-#[verifier::spinoff_prover]
 proof fn lemma_spot(h: Seq<Ev>, a: Seq<Act>, b: Seq<Act>, n: int) -> (k: int)
     requires
         strip(a) == strip(b),
@@ -39,7 +38,6 @@ proof fn lemma_spot(h: Seq<Ev>, a: Seq<Act>, b: Seq<Act>, n: int) -> (k: int)
 }
 
 /// If act `k` of `b` had to end the connection, so had an act of `a`, at the same place.
-#[verifier::spinoff_prover]
 proof fn lemma_ends_at(h: Seq<Ev>, cfg: SpecConfig, l: Life, m: Life, a: Seq<Act>, b: Seq<Act>, k: int) -> (n: int)
     requires
         alike(l, m, a, b),
@@ -84,7 +82,6 @@ proof fn lemma_closed_for(h: Seq<Ev>, cfg: SpecConfig, l: Life, m: Life, a: Seq<
     k
 }
 
-#[verifier::spinoff_prover]
 proof fn lemma_first_same(h: Seq<Ev>, cfg: SpecConfig, l: Life, m: Life, a: Seq<Act>, b: Seq<Act>, app: bool, c: u64)
     requires
         alike(l, m, a, b),
@@ -114,7 +111,6 @@ proof fn lemma_first_same(h: Seq<Ev>, cfg: SpecConfig, l: Life, m: Life, a: Seq<
 }
 
 /// What broke the rule before the client's close in the one, did in the other.
-#[verifier::spinoff_prover]
 pub proof fn lemma_broke(h: Seq<Ev>, cfg: SpecConfig, l: Life, m: Life, a: Seq<Act>, b: Seq<Act>, c: u64)
     requires
         alike(l, m, a, b),

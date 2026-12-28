@@ -81,7 +81,6 @@ proof fn lemma_slot_sourced(old: SpecServer, u: Unit, new: SpecServer, w: World,
 }
 
 /// A connection keeps its parameters: they are its life's.
-#[verifier::spinoff_prover]
 proof fn lemma_same_tp(old: SpecServer, u: Unit, new: SpecServer, w: World, g: World, c: ConnId)
     requires
         step_known(old, u, new, w, g),
@@ -133,7 +132,6 @@ proof fn lemma_sent_sourced(old: SpecServer, u: Unit, new: SpecServer, w: World,
     assert(life_grows(w.ls[j], g.ls[j]));
 }
 
-#[verifier::spinoff_prover]
 proof fn lemma_life_sourced(old: SpecServer, u: Unit, new: SpecServer, w: World, g: World, j: int)
     requires
         step_known(old, u, new, w, g),
@@ -164,7 +162,6 @@ proof fn lemma_life_sourced(old: SpecServer, u: Unit, new: SpecServer, w: World,
 }
 
 /// One step of a run.
-#[verifier::spinoff_prover]
 proof fn lemma_step_sourced(old: SpecServer, u: Unit, new: SpecServer, w: World, g: World, at: (int, int))
     requires
         unit_ok(old, u, new),
@@ -189,7 +186,6 @@ proof fn lemma_step_sourced(old: SpecServer, u: Unit, new: SpecServer, w: World,
 }
 
 /// At every view of a run.
-#[verifier::spinoff_prover]
 pub proof fn lemma_sourced_upto(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, k: int)
     requires
         server_ok_run(h, cfg, run, units),
@@ -223,7 +219,6 @@ proof fn lemma_unit_sourced(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, u
 }
 
 /// C4 of every life of a run.
-#[verifier::spinoff_prover]
 pub proof fn lemma_lift_params(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ls: Seq<Life>, j: int)
     requires
         server_ok_run(h, cfg, run, units),

@@ -13,7 +13,6 @@ use quic::frame::SpecFrame;
 verus! {
 
 /// A life that is `life_ok` has `replies_owed`.
-#[verifier::spinoff_prover]
 pub proof fn lemma_life_owed(h: Seq<Ev>, cfg: SpecConfig, l: Life)
     requires
         life_ok(h, cfg, l),

@@ -123,7 +123,6 @@ pub proof fn lemma_said_sents(l: Life, m: Life)
 }
 
 /// One life.
-#[verifier::spinoff_prover]
 proof fn lemma_said_life(h: Seq<Ev>, owner: Map<int, int>, l: Life, m: Life, j: int)
     requires
         ticks_ok(h, l),
@@ -167,7 +166,6 @@ proof fn lemma_said_life(h: Seq<Ev>, owner: Map<int, int>, l: Life, m: Life, j: 
     }
 }
 
-#[verifier::spinoff_prover]
 proof fn lemma_said_world(s: SpecServer, w: World, w2: World)
     requires
         world_ok(s, w),
@@ -233,7 +231,6 @@ proof fn lemma_told_said(s: SpecServer, w: World, w2: World)
 }
 
 /// From `w` to `w2` a unit, then to `w3` what HTTP/3 read and answered in it.
-#[verifier::spinoff_prover]
 proof fn lemma_said_unit(old: SpecServer, new: SpecServer, w: World, w2: World, w3: World)
     requires
         world_ok(new, w2),

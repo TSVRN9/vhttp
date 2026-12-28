@@ -83,7 +83,6 @@ pub open spec fn pq_swapped(v0: Seq<SpecPending>, v2: Seq<SpecPending>, i: int) 
 }
 
 /// The swap keeps ids distinct and drops stream `id`'s.
-#[verifier::spinoff_prover]
 proof fn lemma_swap_remove(v0: Seq<SpecPending>, v2: Seq<SpecPending>, i: int, id: u64)
     requires
         pq_ids_distinct(v0),

@@ -79,7 +79,6 @@ proof fn lemma_came_more(h: Seq<Ev>, a: Seq<Act>, b: Seq<Act>, to: Addr)
 }
 
 /// A step that sends nothing.
-#[verifier::spinoff_prover]
 pub proof fn lemma_from_fed(h: Seq<Ev>, a: Seq<Act>, b: Seq<Act>, c: SpecConn, c2: SpecConn, path: Option<PathId>, len: nat, m: Map<PathId, Addr>, m2: Map<PathId, Addr>)
     requires
         heard_from(h, a, c, m),
@@ -188,7 +187,6 @@ proof fn lemma_got_len(log: Seq<TlsCall>, n: int, k: int)
 }
 
 /// What a step heard, by the log.
-#[verifier::spinoff_prover]
 pub proof fn lemma_fresh_heard(h: Seq<Ev>, a: Seq<Act>, b: Seq<Act>, q: SpecQuicServer, q2: SpecQuicServer, log: Seq<TlsCall>, m2: Map<PathId, Addr>, path: Option<PathId>,
     at: int, r: int, k0: nat)
     requires
@@ -281,7 +279,6 @@ proof fn lemma_apart_len(s: Set<Addr>, m: Map<PathId, Addr>, n: u64)
 }
 
 /// The shell finds no path for a datagram from `from`: nor does the connection take from there by its acts.
-#[verifier::spinoff_prover]
 pub proof fn lemma_full_shut(h: Seq<Ev>, a: Seq<Act>, s: SpecSlot, from: Addr)
     requires
         heard_from(h, a, s.q.h3s.conn, s.addrs),

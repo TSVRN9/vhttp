@@ -152,7 +152,6 @@ pub open spec fn receive_events(
 }
 
 /// `h3s_conn_only` composes.
-#[verifier::spinoff_prover]
 proof fn lemma_conn_only_trans(a: SpecH3Server, b: SpecH3Server, c: SpecH3Server)
     requires
         h3s_conn_only(a, b),
@@ -162,7 +161,6 @@ proof fn lemma_conn_only_trans(a: SpecH3Server, b: SpecH3Server, c: SpecH3Server
 {
 }
 
-#[verifier::spinoff_prover]
 proof fn lemma_conn_only_refl(a: SpecH3Server)
     ensures
         h3s_conn_only(a, a),
@@ -170,7 +168,6 @@ proof fn lemma_conn_only_refl(a: SpecH3Server)
 }
 
 /// One TLS feed leaves h3's state alone and queues no stream event.
-#[verifier::spinoff_prover]
 proof fn lemma_feed_h3(o: SpecQuicServer, n: SpecQuicServer, l: Level, now: u64, r: SpecRand, was: bool, max: nat,
     ok: bool, w: SpecQuicServer, wb: Seq<u8>)
     requires
@@ -184,7 +181,6 @@ proof fn lemma_feed_h3(o: SpecQuicServer, n: SpecQuicServer, l: Level, now: u64,
 }
 
 /// `lemma_feed_h3` of TLS's step.
-#[verifier::spinoff_prover]
 proof fn lemma_tls_h3(o: SpecQuicServer, n: SpecQuicServer, now: u64, r: SpecRand, max: nat)
     requires
         qs_ensures_tls_step(o, n, now, r, max),
@@ -197,7 +193,6 @@ proof fn lemma_tls_h3(o: SpecQuicServer, n: SpecQuicServer, now: u64, r: SpecRan
 }
 
 /// AEAD_LIMIT_REACHED's step leaves h3's state alone, and everything when the connection stays Open.
-#[verifier::spinoff_prover]
 proof fn lemma_aead_h3(o: SpecQuicServer, n: SpecQuicServer, now: u64)
     requires
         qs_aead_close(o, n, now),
@@ -208,7 +203,6 @@ proof fn lemma_aead_h3(o: SpecQuicServer, n: SpecQuicServer, now: u64)
 }
 
 /// The pipeline leaves h3's state alone.
-#[verifier::spinoff_prover]
 proof fn lemma_pipe_h3(o: SpecH3Server, keys: Seq<Option<SpecKeyPair>>, kp: Option<SpecKeyPhase>, f: nat,
     nn: SpecKeyPair, d: Seq<u8>, path: PathId, now: u64, rand: Seq<u8>, n: SpecH3Server, kp1: Option<SpecKeyPhase>,
     f1: nat)
@@ -221,7 +215,6 @@ proof fn lemma_pipe_h3(o: SpecH3Server, keys: Seq<Option<SpecKeyPair>>, kp: Opti
 }
 
 /// The refeed's pipeline leaves h3's state alone.
-#[verifier::spinoff_prover]
 proof fn lemma_repipe_h3(o: SpecH3Server, keys: Seq<Option<SpecKeyPair>>, kp: Option<SpecKeyPhase>, f: nat,
     nn: SpecKeyPair, d: Seq<u8>, path: PathId, now: u64, rand: Seq<u8>, n: SpecH3Server, kp1: Option<SpecKeyPhase>,
     f1: nat)
@@ -332,7 +325,6 @@ proof fn lemma_pump_refeed_h3(v2: SpecQuicServer, v3: SpecQuicServer, now: u64, 
 }
 
 /// `pump_backlog`'s steps before its pump leave h3's state alone.
-#[verifier::spinoff_prover]
 pub proof fn lemma_pump_step_kept(
     old: SpecQuicServer,
     now: u64,
@@ -355,7 +347,6 @@ pub proof fn lemma_pump_step_kept(
 }
 
 /// `h3_closes_from` from the pump's clause.
-#[verifier::spinoff_prover]
 proof fn lemma_closes_from(old: SpecQuicServer, m: SpecH3Server, new: SpecQuicServer)
     requires
         h3_pump_at(old, m, new),
@@ -422,7 +413,6 @@ pub proof fn lemma_backlog_h3_closes(
 }
 
 /// S3 at `on_timeout`.
-#[verifier::spinoff_prover]
 pub proof fn lemma_timeout_h3_closes(
     old: SpecQuicServer,
     now: u64,
@@ -449,7 +439,6 @@ pub proof fn lemma_timeout_h3_closes(
 }
 
 /// S3 at `on_reset_candidate`.
-#[verifier::spinoff_prover]
 pub proof fn lemma_reset_h3_closes(old: SpecQuicServer, tail: Seq<u8>, now: u64, new: SpecQuicServer, ev: Seq<AppEvent>)
     requires
         qs_reset_step(old, tail, now, new, ev),
@@ -584,7 +573,6 @@ pub open spec fn server_step(o: SpecQuicServer, n: SpecQuicServer) -> bool {
 }
 
 /// `lemma_close_kept` of one call.
-#[verifier::spinoff_prover]
 proof fn lemma_step_kept(o: SpecQuicServer, n: SpecQuicServer)
     requires
         server_step(o, n),
@@ -638,7 +626,6 @@ pub open spec fn sends_only_close(v: SpecQuicServer, k: (bool, u64, Seq<u8>)) ->
 }
 
 /// `lemma_close_dgram` after a run of calls.
-#[verifier::spinoff_prover]
 proof fn lemma_close_sent(
     vs: Seq<SpecQuicServer>,
     k: (bool, u64, Seq<u8>),
@@ -661,7 +648,6 @@ proof fn lemma_close_sent(
 }
 
 /// `sends_only_close` of a recorded close.
-#[verifier::spinoff_prover]
 proof fn lemma_sends_only_close(v: SpecQuicServer, k: (bool, u64, Seq<u8>))
     requires
         !(v.v_conn_spec().v_phase_spec() is Open),
@@ -701,7 +687,6 @@ pub open spec fn h3_error_closes(
 }
 
 /// `h3_error_closes` from the pump's clause.
-#[verifier::spinoff_prover]
 proof fn lemma_error_closes(old: SpecQuicServer, m: SpecH3Server, new: SpecQuicServer) -> (t: (
     Seq<SpecH3>,
     Seq<Seq<Output>>,
@@ -723,7 +708,6 @@ proof fn lemma_error_closes(old: SpecQuicServer, m: SpecH3Server, new: SpecQuicS
     t
 }
 
-#[verifier::spinoff_prover]
 proof fn lemma_trace_closed(m: SpecH3Server, n: SpecQuicServer, t: (Seq<SpecH3>, Seq<Seq<Output>>), c: u64)
     requires
         m.conn.v_phase_spec() is Open,

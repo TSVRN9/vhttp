@@ -57,7 +57,6 @@ proof fn lemma_close_place(fs: Seq<Fr>) -> (i: int)
 }
 
 /// The client's first close is the first frame of act `q`'s packet: nothing came before it in that packet, so nothing `broke_first`.
-#[verifier::spinoff_prover]
 proof fn lemma_none_before(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, q: int, c: u64)
     requires
         0 <= q < a.len(),

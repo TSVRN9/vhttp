@@ -82,7 +82,6 @@ pub proof fn lemma_replay_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<A
 }
 
 /// What a packet taken up says of the turn it came in: no clock was read since, and the keys of its kind were there.
-#[verifier::spinoff_prover]
 proof fn lemma_taken_turn(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, at: int, off: nat, gen: nat, seen: nat, p: SpecPlain)
     requires
         taken_ok(h, cfg, l, a, at, off, gen, seen, p),
@@ -94,7 +93,6 @@ proof fn lemma_taken_turn(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, at:
 }
 
 /// No turn began after `seen`, and `a` ends with one that did: `seen` is all of it.
-#[verifier::spinoff_prover]
 proof fn lemma_turn_over(a: Seq<Act>, seen: nat)
     requires
         a.len() > 0,
@@ -267,7 +265,6 @@ pub proof fn lemma_past_credit_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: 
 // ---------------------------------------------------------------------------------------------------------------------
 
 /// A HANDSHAKE_DONE that may be sent finds the handshake complete, whatever was sent before it.
-#[verifier::spinoff_prover]
 proof fn lemma_done_complete(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, s: Seq<Fr>, k: PacketKind, pn: u64, to: Addr, f: SpecFrame)
     requires
         f is HandshakeDone,
@@ -278,7 +275,6 @@ proof fn lemma_done_complete(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, 
 }
 
 /// HANDSHAKE_DONE is sent before the handshake is complete (RFC 9001 §4.1.2).
-#[verifier::spinoff_prover]
 pub proof fn lemma_early_done_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, at: int, ps: Seq<SpecOutPacket>, gens: Seq<nat>, j: int,
     i: int)
     requires

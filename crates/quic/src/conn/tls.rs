@@ -506,7 +506,6 @@ impl Connection {
     //# code from the range reserved for CRYPTO_ERROR; see Section 20.1 of
     //# [QUIC-TRANSPORT].  The resulting value is sent in a QUIC
     //# CONNECTION_CLOSE frame of type 0x1c.
-    #[verifier::spinoff_prover]
     pub(super) fn on_tls_alert_body(&mut self, alert: u8, now: u64)
         requires
             old(self).wf(),
@@ -1028,7 +1027,6 @@ impl Connection {
 
     /// `read_open_b`'s read of level `level`'s stream (split from it for the rlimit): the stream's `read_b`, in
     /// `lemma_read_done_same`'s terms.
-    #[verifier::spinoff_prover]
     pub(super) fn read_crx_b(&mut self, level: PacketKind, max: u64, out: &mut CapVec<u8>, Tracked(bud): Tracked<&mut Budget>)
         requires
             old(self).crx_spec(level).wf(),
@@ -1127,7 +1125,6 @@ impl Connection {
     }
 
     /// The connection's clock is the turn's.
-    #[verifier::spinoff_prover]
     fn turn_to(&mut self, now: u64)
         requires
             old(self).wf(),
@@ -1149,7 +1146,6 @@ impl Connection {
 
     /// `backlog_step_body_b`'s progress: the pump frees a record when it has work, else leaves the recovery as it was, so the 1-RTT
     /// records left are still there for the move, which lowers the weight (split for the rlimit).
-    #[verifier::spinoff_prover]
     proof fn lemma_bstep_weighs(c0: Connection, c2: Connection, c3: Connection, c4: Connection)
         requires
             c2.rs == c0.rs,
@@ -1175,7 +1171,6 @@ impl Connection {
     }
 
     /// `backlog_step_body_b`'s recovery pump keeps the CRYPTO streams (split for the rlimit).
-    #[verifier::spinoff_prover]
     proof fn lemma_bstep_kept(c0: Connection, c2: Connection, c3: Connection, c4: Connection)
         requires
             c2.crypto_kept(c0),
@@ -1350,7 +1345,6 @@ impl Connection {
         }
     }
 
-    #[verifier::spinoff_prover]
     pub(super) fn free_teardown_body_b(&mut self, Tracked(bud): Tracked<&mut Budget>)
         requires
             old(self).wf(),
@@ -1501,7 +1495,6 @@ impl Connection {
         }
     }
 
-    #[verifier::spinoff_prover]
     pub(super) fn reap_ctx_i_b(&mut self, Tracked(bud): Tracked<&mut Budget>)
         requires
             old(self).wf(),
@@ -1539,7 +1532,6 @@ impl Connection {
         }
     }
 
-    #[verifier::spinoff_prover]
     pub(super) fn reap_ctx_h_b(&mut self, Tracked(bud): Tracked<&mut Budget>)
         requires
             old(self).wf(),
@@ -1611,7 +1603,6 @@ impl Connection {
         }
     }
 
-    #[verifier::spinoff_prover]
     pub(super) fn drop_dead_b(&mut self, Tracked(bud): Tracked<&mut Budget>)
         requires
             old(self).wf(),
@@ -1648,7 +1639,6 @@ impl Connection {
         }
     }
 
-    #[verifier::spinoff_prover]
     pub(super) fn step_dead_b(&mut self, Tracked(bud): Tracked<&mut Budget>)
         requires
             old(self).wf(),
@@ -2056,7 +2046,6 @@ impl Connection {
         r_rk
     }
 
-    #[verifier::spinoff_prover]
     pub(super) fn crypto_write_body_b(&mut self, level: PacketKind, data: &[u8], Tracked(bud): Tracked<&mut Budget>)
         requires
             old(self).wf(),
@@ -2224,7 +2213,6 @@ impl Connection {
     }
 
     /// `crypto_write_ctx_b`'s flush (split for the rlimit): level `level`'s send context flushed, nothing else moved.
-    #[verifier::spinoff_prover]
     fn crypto_flush_ctx(&mut self, level: PacketKind)
         requires
             old(self).ctx_i.wf(),

@@ -95,7 +95,6 @@ proof fn lemma_heads_take(tp: Seq<u8>, b: Seq<Act>, x: int)
 }
 
 /// Keys that the life has not discarded, its connection has not.
-#[verifier::spinoff_prover]
 proof fn lemma_held_still(h: Seq<Ev>, cfg: SpecConfig, l: Life, q: SpecQuicServer, d: Seq<u8>, off: nat, g: nat, p: SpecPlain, bad: bool)
     requires
         stands(h, cfg, l, q),
@@ -113,7 +112,6 @@ proof fn lemma_held_still(h: Seq<Ev>, cfg: SpecConfig, l: Life, q: SpecQuicServe
 }
 
 /// The turn's own reason, by the arms of `dropped_for`.
-#[verifier::spinoff_prover]
 proof fn lemma_turn_away(h: Seq<Ev>, cfg: SpecConfig, l: Life, q: SpecQuicServer, n: SpecQuicServer, a: Seq<Act>, path: PathId, from: Addr, d: Seq<u8>, t: u64, ps: Seq<SpecPlain>,
     taken: Seq<bool>, i: int)
     requires
@@ -233,7 +231,6 @@ proof fn lemma_passed_other(h: Seq<Ev>, cfg: SpecConfig, l: Life, d: Seq<u8>, of
 }
 
 /// A packet that the connection has a reason to leave out, while it stays open and within its keys' limit, is excused.
-#[verifier::spinoff_prover]
 pub proof fn lemma_excused(h: Seq<Ev>, cfg: SpecConfig, l: Life, q: SpecQuicServer, n: SpecQuicServer, b: Seq<Act>, d: Seq<u8>, path: PathId, now: u64, from: Addr, off: nat, g: nat,
     p: SpecPlain, bad: bool)
     requires

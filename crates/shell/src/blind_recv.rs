@@ -81,7 +81,6 @@ proof fn lemma_twin_alive(h: Seq<Ev>, ls: Seq<Life>, ms: Seq<Life>, at: int)
 }
 
 /// A token that excuses a datagram by the one list of lives does by the other.
-#[verifier::spinoff_prover]
 proof fn lemma_twin_token(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, ms: Seq<Life>, at: int)
     requires
         twins(h, ls, ms),
@@ -103,7 +102,6 @@ proof fn lemma_twin_token(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, ms: Seq<Li
 }
 
 /// `answered_ok`, by the lives without loss recovery's acts.
-#[verifier::spinoff_prover]
 pub proof fn lemma_blind_answered(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, ms: Seq<Life>, at: int)
     requires
         same_lives(ls, ms),
@@ -163,7 +161,6 @@ proof fn lemma_twin_opens(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, ms: Seq<Li
 }
 
 /// The handshakes in progress are the same.
-#[verifier::spinoff_prover]
 proof fn lemma_twin_unfinished(h: Seq<Ev>, ls: Seq<Life>, ms: Seq<Life>, at: int)
     requires
         twins(h, ls, ms),
@@ -203,7 +200,6 @@ proof fn lemma_twin_known(h: Seq<Ev>, ls: Seq<Life>, ms: Seq<Life>, at: int, x: 
     }
 }
 
-#[verifier::spinoff_prover]
 proof fn lemma_twin_fresh(h: Seq<Ev>, ls: Seq<Life>, ms: Seq<Life>, at: int, p: Seq<u8>)
     requires
         twins(h, ls, ms),
@@ -316,7 +312,6 @@ proof fn lemma_strip_all(a: Seq<Act>, at: int)
 }
 
 /// The server was as crowded beside the others.
-#[verifier::spinoff_prover]
 proof fn lemma_twin_crowded(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, ms: Seq<Life>, at: int)
     requires
         twins(h, ls, ms),

@@ -387,7 +387,6 @@ pub proof fn lemma_pump_link(v: SpecRecovery, w: SpecRecovery, mad: u64, now: u6
 }
 
 /// `lemma_pump_link` with no record processed (a teardown slot, or no backlog): no count, sum or epoch moves.
-#[verifier::spinoff_prover]
 proof fn lemma_pump_link_idle(v: SpecRecovery, w: SpecRecovery, mad: u64, now: u64, k: PacketKind, r: Seq<SpecRecord>)
     requires
         rec_inv(v),
@@ -458,7 +457,6 @@ proof fn lemma_pump_link_store(v: SpecRecovery, w: SpecRecovery, mad: u64, now: 
 }
 
 /// `lemma_pump_link`'s send-time half: the backlog after is the one before less a record.
-#[verifier::spinoff_prover]
 proof fn lemma_pump_link_by(v: SpecRecovery, w: SpecRecovery, t: u64)
     requires
         v.backlog.len() > 0,

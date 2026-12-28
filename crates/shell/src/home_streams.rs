@@ -226,7 +226,6 @@ proof fn lemma_took(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Se
 }
 
 /// Each life a slot leads is among those at the end.
-#[verifier::spinoff_prover]
 proof fn lemma_life_in(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ls: Seq<Life>, k: int, c: ConnId)
     requires
         server_ok_run(h, cfg, run, units),
@@ -244,7 +243,6 @@ proof fn lemma_life_in(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units:
 }
 
 /// The connection's transport parameters are the configuration's: `ts` are lives whose beginnings the history tells.
-#[verifier::spinoff_prover]
 proof fn lemma_ours_at(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ts: Seq<Life>, ls: Seq<Life>, k: int, c: ConnId, x: Addr)
     requires
         server_ok_run(h, cfg, run, units),
@@ -266,7 +264,6 @@ proof fn lemma_ours_at(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units:
 }
 
 /// The streams took the frames the log has.
-#[verifier::spinoff_prover]
 proof fn lemma_took_at(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, k: int, c: ConnId, x: Addr)
     requires
         server_ok_run(h, cfg, run, units),
@@ -299,7 +296,6 @@ proof fn lemma_fed_of(cfg: SpecConfig, q: SpecQuicServer)
 }
 
 /// `fed` at the wait of unit `k`.
-#[verifier::spinoff_prover]
 pub proof fn lemma_fed_at(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ts: Seq<Life>, ls: Seq<Life>, k: int, c: ConnId, x: Addr, until: Option<u64>)
     requires
         server_ok_run(h, cfg, run, units),
@@ -324,7 +320,6 @@ pub proof fn lemma_fed_at(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, uni
 }
 
 /// What quic asks of the connection, of the slot.
-#[verifier::spinoff_prover]
 pub proof fn lemma_clear(cfg: SpecConfig, q: SpecQuicServer) -> (c0: SpecConn)
     requires
         fed(cfg, q),
@@ -473,7 +468,6 @@ pub open spec fn sent_all(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<S
 }
 
 /// What a connection that sent all it could says, a packet not lost says.
-#[verifier::spinoff_prover]
 pub proof fn lemma_told_out(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<SpecServer>, units: Seq<Unit>, k: int, c: ConnId, x: Addr, g: RecFrame)
     requires
         sent_all(h, cfg, ls, run, units, k, c, x),
@@ -537,7 +531,6 @@ pub proof fn lemma_here_len(g: Seq<Fr>, id: u64)
 }
 
 /// quic of a client that used up all it may send, with no byte missing: `g` are the frames received.
-#[verifier::spinoff_prover]
 proof fn lemma_data_said(cfg: SpecConfig, q: SpecQuicServer, g: Seq<Fr>)
     requires
         fed(cfg, q),
@@ -570,7 +563,6 @@ proof fn lemma_data_said(cfg: SpecConfig, q: SpecQuicServer, g: Seq<Fr>)
 }
 
 /// quic of a stream the client sent on and did not end.
-#[verifier::spinoff_prover]
 proof fn lemma_window_said(cfg: SpecConfig, q: SpecQuicServer, g: Seq<Fr>, id: u64) -> (code: Option<u64>)
     requires
         fed(cfg, q),
@@ -601,7 +593,6 @@ proof fn lemma_window_said(cfg: SpecConfig, q: SpecQuicServer, g: Seq<Fr>, id: u
 }
 
 /// A limit on all data in a packet not lost is one the statement counts.
-#[verifier::spinoff_prover]
 proof fn lemma_data_in(h: Seq<Ev>, a: Seq<Act>, first: u64, m: u64)
     requires
         m > first ==> kept_in(h, a, RecFrame::MaxData(m)),
@@ -623,7 +614,6 @@ spec fn none_missing(g: Seq<Fr>) -> bool {
 }
 
 /// What the statement says of a credit owed.
-#[verifier::spinoff_prover]
 proof fn lemma_data_owed(h: Seq<Ev>, cfg: SpecConfig, a: Seq<Act>, n: u64)
     requires
         owes_data(h, cfg, a, n),
@@ -654,7 +644,6 @@ proof fn lemma_data_room(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<Sp
 }
 
 /// Nor credit for the connection.
-#[verifier::spinoff_prover]
 pub proof fn lemma_data_kept(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<SpecServer>, units: Seq<Unit>, k: int, c: ConnId, x: Addr, n: u64)
     requires
         sent_all(h, cfg, ls, run, units, k, c, x),
@@ -682,7 +671,6 @@ pub proof fn lemma_data_kept(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Se
 }
 
 /// What a packet not lost says of the limit `m` of stream `id`, or that we stopped it, leaves no credit owed.
-#[verifier::spinoff_prover]
 proof fn lemma_window_given(h: Seq<Ev>, cfg: SpecConfig, a: Seq<Act>, id: u64, n: u64, code: Option<u64>, m: nat)
     requires
         match code {

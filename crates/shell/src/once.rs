@@ -11,6 +11,8 @@ use crate::lives::*;
 use crate::master::*;
 use crate::named::*;
 #[cfg(verus_keep_ghost)]
+use crate::outs::lives_told;
+#[cfg(verus_keep_ghost)]
 use crate::taken::lemma_added;
 use crate::theorem::*;
 use crate::wrote::*;
@@ -18,7 +20,6 @@ use crate::wrote::*;
 verus! {
 
 /// No datagram came between a turn's draw and the one its work takes.
-#[verifier::spinoff_prover]
 proof fn lemma_only_one(h: Seq<Ev>, q: int, x: int, y: int)
     requires
         1 <= x < y < h.len(),
@@ -86,7 +87,6 @@ proof fn lemma_none_born(old: SpecServer, u: Unit, new: SpecServer, p: (int, int
 }
 
 /// The datagram that unit `k` answered without a connection began none.
-#[verifier::spinoff_prover]
 proof fn lemma_begins_none(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ls: Seq<Life>, k: int, j: int)
     requires
         server_ok_run(h, cfg, run, units),
@@ -112,6 +112,32 @@ proof fn lemma_begins_none(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, un
         lemma_born_of(run[k].hist, run[k].cfg, a[j]);
         assert(life_grows(a[j], ls[j]));
         assert(ls[j].acts.take(a[j].acts.len() as int)[0] == a[j].acts[0]);
+    }
+}
+
+/// No connection was born in the turn of a datagram received after its first: a turn takes one (`master::born_turn_heard`).
+#[verifier::spinoff_prover]
+pub proof fn lemma_born_apart(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ls: Seq<Life>, at: int)
+    requires
+        server_ok_run(h, cfg, run, units),
+        run_ok(h, cfg, run, units),
+        lives_told(h, cfg, ls),
+        h.len() > 0 && h[0] is Start,
+        0 <= at < h.len() && h[at] is Recv,
+    ensures
+        forall|j: int| 0 <= j < ls.len() ==> !born_with(h, #[trigger] ls[j], at),
+{
+    hide(server_ok_run);
+    assert forall|j: int| 0 <= j < ls.len() implies !born_with(h, #[trigger] ls[j], at) by {
+        let l = ls[j];
+        if born_with(h, l, at) {
+            assert(all_came(h, cfg, l));
+            reveal(all_came);
+            assert(came(h, cfg, l, l.acts.take(0), l.acts[0]));
+            let x = born(l);
+            assert(0 <= x < h.len() && h[x] is Recv);
+            lemma_one_a_turn(h, cfg, run, units, x, at);
+        }
     }
 }
 

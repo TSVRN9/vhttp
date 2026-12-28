@@ -244,7 +244,6 @@ pub proof fn lemma_sents_push(a: Seq<Act>, x: Act, p: SpecQuicServer, q: SpecQui
 }
 
 /// A datagram sent from `p`: its 1-RTT packet is numbered above every one before it.
-#[verifier::spinoff_prover]
 proof fn lemma_above(a: Seq<Act>, x: Act, p: SpecQuicServer, q: SpecQuicServer, i: int)
     requires
         shaped(a),
@@ -273,7 +272,6 @@ proof fn lemma_above(a: Seq<Act>, x: Act, p: SpecQuicServer, q: SpecQuicServer, 
 }
 
 /// So a packet more of the generation `g`, that one was sent in, is above its first.
-#[verifier::spinoff_prover]
 pub proof fn lemma_from_more(a: Seq<Act>, x: Act, p: SpecQuicServer, q: SpecQuicServer, n: u64, g: nat, i: int)
     requires
         from_first(a, Some(n), g),
@@ -305,7 +303,6 @@ pub proof fn lemma_from_more(a: Seq<Act>, x: Act, p: SpecQuicServer, q: SpecQuic
 }
 
 /// The first of a generation.
-#[verifier::spinoff_prover]
 pub proof fn lemma_from_new(a: Seq<Act>, x: Act, f: Option<u64>, g: nat)
     requires
         from_first(a, None, g),
@@ -404,7 +401,6 @@ proof fn lemma_frame_in(h: Seq<Ev>, a: Seq<Act>, i: int, f: SpecFrame) -> (x: in
 }
 
 /// A packet that the connection's log has acknowledged is so by the acts.
-#[verifier::spinoff_prover]
 proof fn lemma_ack_heard(h: Seq<Ev>, cfg: SpecConfig, l: Life, log: Seq<TlsCall>, n: u64)
     requires
         told_by(h, cfg.chains, l, log),
@@ -430,7 +426,6 @@ proof fn lemma_ack_heard(h: Seq<Ev>, cfg: SpecConfig, l: Life, log: Seq<TlsCall>
 //# subsequent key update unless it has received an acknowledgment for a
 //# packet that was sent protected with keys from the current key phase.
 /// Where quictls has a packet of the key phase acknowledged, the acts sent one in its generation, and opened the frame.
-#[verifier::spinoff_prover]
 pub proof fn lemma_acked(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, p: SpecQuicServer, n: u64)
     requires
         told_by(h, cfg.chains, Life { acts: a, ..l }, p.log),

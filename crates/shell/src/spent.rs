@@ -74,7 +74,6 @@ pub open spec fn dgrams_unspent(h: Seq<Ev>, cfg: SpecConfig, l: Life) -> bool {
 }
 
 /// The packets of a space with a number left are fewer than its numbers.
-#[verifier::spinoff_prover]
 proof fn lemma_count_left(q: SpecQuicServer, a: Seq<Act>, k: PacketKind)
     requires
         nums_told(q),
@@ -94,7 +93,6 @@ proof fn lemma_count_left(q: SpecQuicServer, a: Seq<Act>, k: PacketKind)
 }
 
 /// A space the log has behind it is behind the acts.
-#[verifier::spinoff_prover]
 proof fn lemma_behind_acts(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, q: SpecQuicServer, k: PacketKind)
     requires
         told_by(h, cfg.chains, Life { acts: a, ..l }, q.log),
@@ -117,7 +115,6 @@ proof fn lemma_behind_acts(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, q:
 }
 
 /// `nums_told` by the acts.
-#[verifier::spinoff_prover]
 pub proof fn lemma_unspent(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, q: SpecQuicServer)
     requires
         told_by(h, cfg.chains, Life { acts: a, ..l }, q.log),

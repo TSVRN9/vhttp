@@ -65,7 +65,6 @@ pub(super) open spec fn acked_by(m: Marks, d: Option<RecFrame>) -> Marks {
 }
 
 /// What the acknowledgement adds, all of stream `id`.
-#[verifier::spinoff_prover]
 proof fn lemma_acked_by(m: Marks, id: u64, op: u8, off: u64, len: u64, fin: bool, d: Option<RecFrame>)
     requires
         op_of(id, op, off, len, fin, d),
@@ -126,7 +125,6 @@ pub(super) open spec fn part_did(p0: SendStream, p1: SendStream, op: u8, off: u6
 }
 
 /// ... and the stream's part, having heard it.
-#[verifier::spinoff_prover]
 proof fn lemma_acked_ent(s0: Streams, e0: Entry, ne: Entry, op: u8, off: u64, len: u64, fin: bool, d: Option<RecFrame>)
     requires
         said_ok(s0.ids, s0.marks@),
@@ -176,7 +174,6 @@ proof fn lemma_acked_ent(s0: Streams, e0: Entry, ne: Entry, op: u8, off: u64, le
 }
 
 /// ... of a stream with no entry left.
-#[verifier::spinoff_prover]
 proof fn lemma_acked_gone(s0: Streams, s1: Streams, id: u64, op: u8, off: u64, len: u64, fin: bool, d: Option<RecFrame>)
     requires
         s0.wf(),
@@ -205,7 +202,6 @@ proof fn lemma_acked_gone(s0: Streams, s1: Streams, id: u64, op: u8, off: u64, l
 }
 
 /// ... of no stream's sending part.
-#[verifier::spinoff_prover]
 proof fn lemma_acked_other(s0: Streams, s1: Streams, d: Option<RecFrame>)
     requires
         s0.wf(),
@@ -586,7 +582,6 @@ impl Streams {
     }
 
     /// `send_op_at` on the entry's sending part (split from it for the rlimit).
-    #[verifier::spinoff_prover]
     fn part_op(p: &mut SendStream, op: u8, off: u64, len: u64, fin: bool)
         requires
             old(p).wf(),
@@ -1029,7 +1024,6 @@ impl Streams {
     }
 
     /// `part_op` with its ghost cost ticked on `bud`.
-    #[verifier::spinoff_prover]
     fn part_op_b(p: &mut SendStream, op: u8, off: u64, len: u64, fin: bool, Tracked(bud): Tracked<&mut Budget>)
         requires
             old(p).wf(),

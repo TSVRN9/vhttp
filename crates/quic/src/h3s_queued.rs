@@ -50,7 +50,6 @@ pub open spec fn end_heard(c: SpecConn, id: u64) -> bool {
 }
 
 /// We reset request stream `id`: the client was told, or it acknowledged the stream's end.
-#[verifier::spinoff_prover]
 pub proof fn lemma_cut_heard(c: SpecConn, t: Streams, id: u64)
     requires
         clear(c),
@@ -71,7 +70,6 @@ pub proof fn lemma_cut_heard(c: SpecConn, t: Streams, id: u64)
 }
 
 /// RFC 9000 §3.5: so it is when the client asked us to stop sending there.
-#[verifier::spinoff_prover]
 pub proof fn lemma_stop_heard(c: SpecConn, id: u64)
     requires
         clear(c),
@@ -132,7 +130,6 @@ pub open spec fn queued_why(v: SpecH3Server) -> bool {
 }
 
 /// What h3 emitted on stream `i` of the first entry that waits is not all written.
-#[verifier::spinoff_prover]
 proof fn lemma_front(v: SpecH3Server, t: Streams) -> (i: u64)
     requires
         clear(v.conn),
@@ -159,7 +156,6 @@ proof fn lemma_front(v: SpecH3Server, t: Streams) -> (i: u64)
 }
 
 /// Answers wait only for a reason.
-#[verifier::spinoff_prover]
 pub proof fn lemma_queued_why(v: SpecH3Server)
     requires
         clear(v.conn),

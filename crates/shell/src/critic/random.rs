@@ -114,7 +114,6 @@ proof fn lemma_dispatched(s: SpecServer, d: Seq<u8>, from: Addr, now: u64, rnd: 
 }
 
 /// Where a datagram unit drew: one draw, with nothing of the turn after it.
-#[verifier::spinoff_prover]
 proof fn lemma_datagram_draw(s: SpecServer, u: Unit)
     requires
         unit_turn(s, u),
@@ -268,7 +267,6 @@ proof fn lemma_clocked_step(s: SpecServer, u: Unit, t: SpecServer)
 }
 
 /// A run starts on time.
-#[verifier::spinoff_prover]
 proof fn lemma_clocked_start(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>)
     requires
         run_ok(h, cfg, run, units),
@@ -282,7 +280,6 @@ proof fn lemma_clocked_start(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, 
 }
 
 /// And each unit keeps it so.
-#[verifier::spinoff_prover]
 proof fn lemma_clocked_on(s: SpecServer, u: Unit, t: SpecServer)
     requires
         clocked(s),

@@ -7,6 +7,7 @@ pub mod account;
 pub mod acks;
 pub mod acts;
 pub mod alert;
+pub mod asked;
 pub mod answers;
 pub mod amp;
 pub mod begun;
@@ -97,7 +98,9 @@ pub mod used;
 #[cfg(verus_keep_ghost)]
 use crate::compose::explained;
 #[cfg(verus_keep_ghost)]
-use crate::master::{Act, Life};
+use crate::master::{all_through, clocks, frames_in, high, times_in, too_small, was_replied, Act, Life, Res};
+#[cfg(verus_keep_ghost)]
+use quic::frame::SpecFrame;
 #[cfg(verus_keep_ghost)]
 use crate::theorem::*;
 #[cfg(verus_keep_ghost)]
@@ -172,6 +175,17 @@ pub proof fn lemma_open_findings(
         == get::http::page_bytes() && loader::load::names::covers(cert_names(r.cfg), seq![0x61u8]) && get::built::sized(r) && get::built::wired_up(r) && get::lost::waited(r) {
         get::built::lemma_good_get_page(r);
     }
+    // redteam4's open rows (`rt4-*`)
+    let id = w.3.0;
+    let rejected = SpecFrame::StopSending { stream_id: id, error_code: h3::codes::H3_REQUEST_REJECTED };
+    if was_replied(w.1, id) && id % 4 == 0 && !all_through(h, w.1, id) && times_in(frames_in(h, w.1), rejected) > 0 && high(Seq::empty(), id) == 0 {
+        asked::lemma_rejected_after_reply(h, cfg, w.0, w.1, Seq::empty(), y.6, w.3.1, from, id, 0u64);
+    }
+    asked::lemma_any_spin(h, cfg, w.0, w.1, w.4, 0);
+    if too_small(h, cfg, w.0, w.1, from) {
+        asked::lemma_small_path_ping(h, cfg, w.0, w.1, Seq::empty(), y.6, w.3.1, from);
+    }
+    asked::lemma_idle_turns(h, Res { conns: Seq::empty(), mem: 0, steps: Seq::new(clocks(h).len(), |i: int| 0nat), asked: Seq::empty(), boot: 0 });
     debt::lemma_forgeries_finding(h, cfg, w.0, w.1, Some(now), y.6);
     account::lemma_account_findings(h, cfg, w.0, w.1, w.2, w.3, w.4, w.5, from);
     cut_short::lemma_lawful_ends(h, cfg, w.0, w.1, w.2.0, w.2.1, w.3.0, h.len() - 1, seq![w.4], seq![0nat]);

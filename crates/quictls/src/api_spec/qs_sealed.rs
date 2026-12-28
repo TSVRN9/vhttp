@@ -113,7 +113,6 @@ pub open spec fn acked_since(v: SpecQuicServer, n: u64) -> bool {
 }
 
 /// An open connection whose key phase may be followed by an update of ours has such a packet.
-#[verifier::spinoff_prover]
 pub proof fn lemma_may_acked(v: SpecQuicServer, now: u64) -> (n: u64)
     requires
         quic::api::conn::conn_inv(v.h3s.conn),
@@ -311,7 +310,6 @@ proof fn lemma_pair_held(v: SpecQuicServer, k: PacketKind)
 }
 
 /// Our key update leaves the keys the log's, one generation on.
-#[verifier::spinoff_prover]
 proof fn lemma_updated_held(old: SpecQuicServer, now: u64, sends: bool)
     requires
         qs_kp_inv(old),
@@ -333,7 +331,6 @@ proof fn lemma_updated_held(old: SpecQuicServer, now: u64, sends: bool)
 }
 
 /// The datagram of a transmit is the seal of the one logged, whose packets can be protected.
-#[verifier::spinoff_prover]
 proof fn lemma_tx_parts(m: SpecQuicServer, now: u64, new: SpecQuicServer, r: Option<PathId>, out: Seq<u8>)
     requires
         qs_tx_kp(m, now, new, r, out),
@@ -355,7 +352,6 @@ proof fn lemma_tx_parts(m: SpecQuicServer, now: u64, new: SpecQuicServer, r: Opt
 }
 
 /// The packets that have keys are sealed under the log's.
-#[verifier::spinoff_prover]
 proof fn lemma_under(ps: Seq<SpecOutPacket>, v: SpecQuicServer)
     requires
         all_keyed(ps, v.keys),
@@ -374,7 +370,6 @@ proof fn lemma_under(ps: Seq<SpecOutPacket>, v: SpecQuicServer)
 }
 
 /// The keys held are in use: a discarded level's are not held.
-#[verifier::spinoff_prover]
 proof fn lemma_held_used(v: SpecQuicServer, ps: Seq<SpecOutPacket>)
     requires
         all_keyed(ps, v.keys),
@@ -489,7 +484,6 @@ proof fn lemma_seal_counts(l: SpecOutDatagram, v: SpecQuicServer, new: SpecQuicS
 }
 
 /// The two of the bytes `out`.
-#[verifier::spinoff_prover]
 proof fn lemma_seal_whole(l: SpecOutDatagram, v: SpecQuicServer, out: Seq<u8>)
     requires
         out == rfc_protect_datagram_kp(l, v.keys, v.kp).0,

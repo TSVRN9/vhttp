@@ -10,7 +10,6 @@ use quic::datagram::SpecOutPacket;
 verus! {
 
 /// What `packet_allowed` says of packet `j`'s number.
-#[verifier::spinoff_prover]
 proof fn lemma_number_new(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, at: int, ps: Seq<SpecOutPacket>, gens: Seq<nat>, j: int)
     requires
         act_ok(h, cfg, l, a, Act::Sent { at, ps, gens }),

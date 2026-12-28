@@ -182,7 +182,6 @@ proof fn lemma_still_emptied(o: LdRun, n: LdRun, li: bool, lh: bool)
 }
 
 /// Every call but `backlog_step` and `poll_transmit`.
-#[verifier::spinoff_prover]
 pub proof fn lemma_held_kept(o: SpecConn, n: SpecConn)
     requires
         held(o),
@@ -252,7 +251,6 @@ proof fn lemma_waits_acked(o: LdRun, n: LdRun, act: LdAct, a: crate::api_spec::c
 }
 
 /// `backlog_step`: the record it reports.
-#[verifier::spinoff_prover]
 pub proof fn lemma_held_pumped(o: SpecConn, n: SpecConn)
     requires
         held(o),
@@ -310,7 +308,6 @@ pub proof fn lemma_held_pumped(o: SpecConn, n: SpecConn)
 }
 
 /// `on_datagram`: ACK frames only move packets from those in flight to those whose report waits.
-#[verifier::spinoff_prover]
 pub proof fn lemma_held_dgram(o: SpecConn, n: SpecConn, path: PathId, len: usize, now: u64, ps: Seq<SpecPlain>, err: Option<(u64, SpecPlain)>, took: Seq<bool>)
     requires
         held(o),

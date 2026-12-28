@@ -31,7 +31,6 @@ use h3::api_spec::h3_vocab::*;
 verus! {
 
 /// `PendQ::remove_id` of the stream the step is about keeps the queue's invariants.
-#[verifier::spinoff_prover]
 pub proof fn lemma_queue_cut(
     c: SpecConn,
     h: SpecH3,
@@ -77,7 +76,6 @@ pub proof fn lemma_queue_cut(
 }
 
 /// The reset itself, once the stream's entry is out of the queue: what the glue keeps over it.
-#[verifier::spinoff_prover]
 pub proof fn lemma_reset_kept(
     c0: SpecConn,
     c1: SpecConn,
@@ -153,7 +151,6 @@ pub proof fn lemma_reset_kept(
 }
 
 /// The front entry, written whole or refused, leaves the queue: a request stream's release is then the one owed.
-#[verifier::spinoff_prover]
 pub proof fn lemma_front_popped(c: SpecConn, h: SpecH3, es: Option<Streams>, v: Seq<SpecPending>, held: Map<u64, h3::message::SpecRequest>, g: nat)
     requires
         v.len() > 0,
@@ -192,7 +189,6 @@ pub proof fn lemma_front_popped(c: SpecConn, h: SpecH3, es: Option<Streams>, v: 
 }
 
 /// The front entry, written in part, goes behind the others.
-#[verifier::spinoff_prover]
 pub proof fn lemma_front_turned(c: SpecConn, h: SpecH3, es: Option<Streams>, v: Seq<SpecPending>, off: nat, g: nat)
     requires
         v.len() > 0,
