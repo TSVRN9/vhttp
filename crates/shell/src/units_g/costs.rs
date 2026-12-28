@@ -75,6 +75,13 @@ pub open spec fn x_finish() -> nat {
     x_tail() + 5 * x_q(0) + quic::api::route::x_route_remove(ROUTE_N as nat) + 2 * x_tm()
 }
 
+/// `drain`'s calls: the slot's look and count of each of at most `2 * MAX_RECORDS` records, one look more, the timer's
+/// re-arm (`settle`) and the slot's moves.
+pub open spec fn x_drain() -> nat {
+    2 * quic::api::recovery::MAX_RECORDS as nat * (quic::api::cost::x_conn(0) + quictls::api::x_qs_count())
+        + 2 * quic::api::cost::x_conn(0) + quictls::api::x_qs_count() + 4 * x_q(0) + x_tm() + 4
+}
+
 /// A datagram unit's fixed calls besides the connection's main call: the lookup, the room check, whether the path is the
 /// connection's (`has_path`), its first connection ID (`first_cid`), `finish`.
 pub open spec fn x_dgram_fixed() -> nat {

@@ -99,6 +99,27 @@ pub open spec fn tokens_held(v: SpecConn) -> bool {
     v.v_phase_spec() is Open ==> forall|t: [u8; 16]| #[trigger] v.cids.tokens_registered.contains(t) ==> reset_told(v, t@)
 }
 
+/// A step that keeps the registered tokens, the phase and both logs keeps them told.
+pub proof fn lemma_held_same(a: SpecConn, b: SpecConn)
+    requires
+        tokens_held(a),
+        b.v_phase_spec() == a.v_phase_spec(),
+        b.cids.tokens_registered == a.cids.tokens_registered,
+        b.rx_log == a.rx_log,
+        b.out_log == a.out_log,
+    ensures
+        tokens_held(b),
+{
+    if b.v_phase_spec() is Open {
+        assert forall|t: [u8; 16]| #[trigger] b.cids.tokens_registered.contains(t) implies reset_told(b, t@) by {
+            assert(a.cids.tokens_registered.contains(t));
+            assert(reset_told(a, t@));
+            let (i, s, c) = choose|i: int, s: u64, c: Seq<u8>| #[trigger] reset_by(frames_of(rx_of(a.rx_log)), a.out_log, i, s, c, t@);
+            assert(reset_by(frames_of(rx_of(b.rx_log)), b.out_log, i, s, c, t@));
+        }
+    }
+}
+
 /// The poll registers the tokens looked for.
 pub proof fn lemma_polled_held(v: SpecConn)
     requires
