@@ -209,6 +209,8 @@ pub proof fn lemma_reset_ahead_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: 
         stream_id % 4 == 0 && read_ids(a).contains(stream_id),
         !all_through(h, a, stream_id) && !reset_by(s, stream_id),
         high(s, stream_id) <= u64::MAX,
+        // an answered one was processed (RFC 9114 §4.1.1)
+        !was_replied(a, stream_id),
     ensures
         frame_ok(h, cfg, l, a, s, k, pn, to, SpecFrame::ResetStream { stream_id, error_code: h3::codes::H3_REQUEST_REJECTED, final_size: high(s, stream_id) as u64 }),
 {
@@ -218,7 +220,7 @@ pub proof fn lemma_reset_ahead_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: 
 pub proof fn lemma_unread_reset_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, s: Seq<Fr>, k: PacketKind, pn: u64, to: Addr, stream_id: u64, error_code: u64, final_size: u64)
     requires
         !read_ids(a).contains(stream_id),
-        times_in(frames_in(h, a), SpecFrame::StopSending { stream_id, error_code }) == 0,
+        !echoes_stop(frames_in(h, a), stream_id, error_code),
         !reset_by(frames_in(h, a), stream_id),
         !over_their_limit(h, cfg, l, a, stream_id),
     ensures

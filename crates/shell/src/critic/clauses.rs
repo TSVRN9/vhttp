@@ -511,7 +511,7 @@ pub proof fn lemma_final_size_wrong_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life
 /// A response is given up with no reason: no error in the request, no stop, and room for it.
 pub proof fn lemma_reset_groundless_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, s: Seq<Fr>, k: PacketKind, pn: u64, to: Addr, stream_id: u64, error_code: u64, final_size: u64)
     requires
-        times_in(frames_in(h, a), SpecFrame::StopSending { stream_id, error_code }) == 0,
+        !echoes_stop(frames_in(h, a), stream_id, error_code),
         !(error_code == h3::codes::H3_REQUEST_REJECTED && turns_away(h, l, a, stream_id)),
         !rfc_h3_abort(h3_seen(h, l, a), stream_id, h3_read(a, stream_id).1, error_code),
         !reset_by(frames_in(h, a), stream_id),

@@ -38,6 +38,33 @@ use quic::payload::PacketKind;
 
 verus! {
 
+/// Act `i` is a datagram whose packet `k` is a 1-RTT packet.
+pub open spec fn one_rtt_at(a: Seq<Act>, i: int, k: int) -> bool {
+    0 <= i < a.len() && a[i] is Sent && 0 <= k < a[i]->Sent_ps.len() && a[i]->Sent_ps[k].kind is OneRtt
+}
+
+//= https://www.rfc-editor.org/rfc/rfc9000#section-17.4
+//# Even when the spin bit is not disabled by
+//# the administrator, endpoints MUST disable their use of the spin bit
+//# for a random selection of at least one in every 16 network paths, or
+//# for one in every 16 connection IDs,
+/// The 1-RTT packets a life sent to one destination connection ID have one spin bit: what it says on a path is not the client's
+/// bit reflected, nor anything else that changes (the RECOMMENDED way: a random value chosen independently for each ID).
+#[verifier::opaque]
+pub open spec fn dgrams_spun(l: Life) -> bool {
+    forall|i: int, k: int, j: int, n: int|
+        #[trigger] one_rtt_at(l.acts, i, k) && #[trigger] one_rtt_at(l.acts, j, n) && l.acts[i]->Sent_ps[k].dcid == l.acts[j]->Sent_ps[n].dcid ==> l.acts[i]->Sent_ps[k].spin
+            == l.acts[j]->Sent_ps[n].spin
+}
+
+/// The same of datagrams by their packets.
+#[verifier::opaque]
+pub open spec fn spins_agree(s: Seq<Seq<SpecOutPacket>>) -> bool {
+    forall|i: int, k: int, j: int, n: int|
+        0 <= i < s.len() && 0 <= k < s[i].len() && 0 <= j < s.len() && 0 <= n < s[j].len() && (#[trigger] s[i][k]).kind is OneRtt && (#[trigger] s[j][n]).kind is OneRtt
+            && s[i][k].dcid == s[j][n].dcid ==> s[i][k].spin == s[j][n].spin
+}
+
 /// The bytes `ps` protect to (RFC 9001 §5.3, §5.4), one after another (RFC 9000 §12.2).
 pub open spec fn wire(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, ps: Seq<SpecOutPacket>, gens: Seq<nat>) -> Seq<u8>
     decreases ps.len(),
@@ -112,7 +139,11 @@ pub open spec fn frame_ok(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, s: 
             //# complete response, the server SHOULD abort its response stream with
             //# the error code H3_REQUEST_INCOMPLETE.
             // (HTTP/3 judges what it has read of: a stream it read nothing of has no request to abort or to turn away)
-            &&& times_in(g, SpecFrame::StopSending { stream_id, error_code }) > 0 || read_ids(a).contains(stream_id) && (rfc_h3_abort(
+            //= https://www.rfc-editor.org/rfc/rfc9114#section-4.1.1
+            //# Servers MUST NOT use the H3_REQUEST_REJECTED error code for requests
+            //# that were partially or fully processed.
+            &&& error_code == h3::codes::H3_REQUEST_REJECTED ==> !was_replied(a, stream_id)
+            &&& echoes_stop(g, stream_id, error_code) || read_ids(a).contains(stream_id) && (rfc_h3_abort(
                 h3_seen(h, l, a),
                 stream_id,
                 h3_read(a, stream_id).1,
@@ -181,6 +212,17 @@ pub open spec fn frame_ok(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, s: 
             && frame_type == 0 && reason.len() == 0,
         SpecFrame::HandshakeDone => k is OneRtt && hs_complete(h, cfg, l, a),
     }
+}
+
+//= https://www.rfc-editor.org/rfc/rfc9000#section-3.5
+//# An endpoint SHOULD copy the error
+//# code from the STOP_SENDING frame to the RESET_STREAM frame it sends,
+//# but it can use any application error code.
+/// The client stopped stream `id` and `c` answers its code: the same one, but H3_REQUEST_CANCELLED for H3_REQUEST_REJECTED,
+/// which of an answered request would be a lie (RFC 9114 §4.1.1, quoted at `frame_ok`).
+pub open spec fn echoes_stop(g: Seq<Fr>, id: u64, c: u64) -> bool {
+    ||| c != h3::codes::H3_REQUEST_REJECTED && times_in(g, SpecFrame::StopSending { stream_id: id, error_code: c }) > 0
+    ||| c == h3::codes::H3_REQUEST_CANCELLED && times_in(g, SpecFrame::StopSending { stream_id: id, error_code: h3::codes::H3_REQUEST_REJECTED }) > 0
 }
 
 /// ID `cid` may go out as number `seq` after the frames `s`: a number sent before, for the same ID, or the next.

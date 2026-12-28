@@ -477,15 +477,15 @@ pub open spec fn frame_post(
 }
 
 /// §3.5: an accepted STOP_SENDING for a sending part in Ready, Send or Data Sent resets it with
-/// the peer's code; one for a stream that is not there yet opens it, then resets it.
+/// `echo_code` of the peer's; one for a stream that is not there yet opens it, then resets it.
 pub open spec fn stop_resets(s0: Streams, s1: Streams, f: SpecFrame, r: Result<(), u64>) -> bool {
     match f {
         SpecFrame::StopSending { stream_id, error_code } => r is Ok ==> match s0.tx_part(
             stream_id,
         ) {
             Some(p) => (p.state() is Ready || p.state() is Send || p.state() is DataSent)
-                ==> s1.reset_code(stream_id) == Some(error_code),
-            None => stream_id % 4 == 0 && !s0.ids_spec().peer_created_spec(stream_id) ==> s1.reset_code(stream_id) == Some(error_code),
+                ==> s1.reset_code(stream_id) == Some(crate::send_stream::echo_code(error_code)),
+            None => stream_id % 4 == 0 && !s0.ids_spec().peer_created_spec(stream_id) ==> s1.reset_code(stream_id) == Some(crate::send_stream::echo_code(error_code)),
         },
         _ => true,
     }

@@ -213,25 +213,28 @@ pub(super) proof fn lemma_hist_cids(ps: Paths, e0: Seq<PeerEntry>, rc0: CidRec, 
 }
 
 /// The log grew.
-pub(super) proof fn lemma_went_push(e: Seq<PeerEntry>, log: Seq<SpecOutDatagram>, d: SpecOutDatagram)
+pub(super) proof fn lemma_went_push(e: Seq<PeerEntry>, log: Seq<SpecOutDatagram>, d: SpecOutDatagram, spin: bool)
     requires
-        parts::wf_went(e, log),
+        parts::wf_went(e, log, spin),
+        forall|j: int|
+            0 <= j < d.packets.len() && (#[trigger] d.packets[j]).kind is OneRtt ==> d.packets[j].spin == super::spin_for(spin, d.packets[j].dcid),
     ensures
-        parts::wf_went(e, log.push(d)),
+        parts::wf_went(e, log.push(d), spin),
 {
     reveal(parts::wf_went);
+    super::lemma_spun_push(log, spin, d);
     assert forall|i: int| 0 <= i < e.len() && (#[trigger] e[i]).4 implies crate::cid_went::gone_under(log.push(d), e[i].1@) by {
         crate::cid_went::lemma_gone_more(log, d, e[i].1@);
     }
 }
 
 /// The IDs sent with after the peer's IDs moved.
-pub(super) proof fn lemma_went_step(e0: Seq<PeerEntry>, rc0: CidRec, e1: Seq<PeerEntry>, rc1: CidRec, log: Seq<SpecOutDatagram>)
+pub(super) proof fn lemma_went_step(e0: Seq<PeerEntry>, rc0: CidRec, e1: Seq<PeerEntry>, rc1: CidRec, log: Seq<SpecOutDatagram>, spin: bool)
     requires
-        parts::wf_went(e0, log),
+        parts::wf_went(e0, log, spin),
         cids_step(e0, rc0, e1, rc1),
     ensures
-        parts::wf_went(e1, log),
+        parts::wf_went(e1, log, spin),
 {
     reveal(parts::wf_went);
     reveal(cids_step);

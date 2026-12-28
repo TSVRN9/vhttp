@@ -124,6 +124,8 @@ impl Connection {
             r matches Some(c) ==> forall|k: PacketKind| (#[trigger] c.recv(k)).received_pns() == Set::<u64>::empty() && c.recv(k).largest_spec() is None && c.recv(k).top() is None
                 && c.recv(k).first_unacked() is None && c.recv(k).min_kept() == 0 && c.recv(k).unreported() == Set::<u64>::empty(),
             conn_accept_rx(match r { Some(c) => Some(c.view_spec()), None => None }, path),
+            // RFC 9000 §17.4: the spin bit is a draw (`conn_accept_cids`).
+            r matches Some(c) ==> c.view_spec().paths.spin == (rand@[128] & 1 == 1),
             // Each side has given its handshake connection ID and no other (RFC 9000 §5.1.1).
             r matches Some(c) ==> crate::rfc_conn::conn_cids_fresh(c.view_spec()) && c.tokens_registered@.len() == 0,
             r matches Some(c) ==> crate::rfc_conn::levels_fresh(rxq_of(c.view_spec())),
@@ -212,7 +214,7 @@ impl Connection {
             routed_g: Ghost(Set::empty()),
             dirty_g: Ghost(0),
             hs_done: HsDone::No,
-            spin: false,
+            spin: rand[128] & 1 == 1,
             chal_used: 0,
             out_log: Ghost(Seq::empty()),
             rx_log: Ghost(Seq::empty()),
@@ -262,7 +264,7 @@ impl Connection {
             }
             assert(c.wf_dcids());
             assert(c.wf_solo()) by { reveal(parts::wf_solo); }
-            assert(c.wf_went()) by { reveal(parts::wf_went); }
+            assert(c.wf_went()) by { reveal(parts::wf_went); reveal(crate::conn::log_spun); }
             assert(c.wf_hist()) by {
                 super::hist::lemma_hist_first(c.paths, e, c.peer_cids.received_cids(), path, first.scid@);
             }
