@@ -855,7 +855,7 @@ impl J<'_> {
             let least = (0..2).map(|s| x86::tv_term::range(&self.a[s], self.f[s], sides[s]).0).min().unwrap();
             if made { let v0: Vec<u64> = self.asked.iter().rev().copied().filter(|c| *c <= least).take(2).collect(); for c in v0 { let t = bin_c(&mut self.out, Op::Lt, x, c, 8); v.push(Fact { t, v: 0 }); } }
             if made { let t = bin_c(&mut self.out, Op::Eq, x, 0, 8); v.push(Fact { t, v: 0 }); }
-            for c in [15, 7, 3, 1] { let t = bin_c(&mut self.out, Op::And, x, c, 8); v.push(Fact { t, v: 0 }); }
+            if made { for c in [15, 7, 3, 1] { let t = bin_c(&mut self.out, Op::And, x, c, 8); v.push(Fact { t, v: 0 }); } }
             // (a cut inside a lap of the machine's that is two of MIR's has the odd ones)
             if made { let t = bin_c(&mut self.out, Op::And, x, 1, 8); v.push(Fact { t, v: 1 }); }
             // the capacity 0 and the one that stands for no vector: the machine asks for both at once, whether it is above 0
@@ -976,7 +976,7 @@ impl J<'_> {
             let t = x86::tv_term::bin(&mut self.out, Op::Lt, y, x, 8);
             v.push(Fact { t, v: 0 });
         }
-        let mut bs: Vec<(usize, [Option<u64>; 2])> = vec![];
+        let mut bs: Vec<(usize, [Option<u64>; 2], bool)> = vec![];
         for k in 0..self.ps.len() {
             let sides = [self.ps[k].0, self.ps[k].1];
             let c = [0, 1].map(|s| lows(&mut self.a[s], self.f[s], 1, sides[s]));
@@ -985,11 +985,12 @@ impl J<'_> {
             if (c[0].is_none() && !named[0]) || (c[1].is_none() && !named[1]) { continue; }
             let x = var(&mut self.out, V_CUT + k);
             let l = if top <= 0xff { x } else { low(&mut self.out, 1, x) };
-            bs.push((l, c));
+            // (of two that have a name on both sides and are the same number, if any, the facts tell already)
+            bs.push((l, c, c[0] != c[1] || (0..2).any(|s| !matches!(self.a[s].ns[sides[s]], Node::Var(_)))));
         }
         for i in 0..bs.len() { for j in 0..bs.len() {
-            let ((x, c), (y, d)) = (bs[i], bs[j]);
-            if i == j || x == y { continue; }
+            let ((x, c, p), (y, d, q)) = (bs[i], bs[j]);
+            if i == j || x == y || !(p || q) { continue; }
             // what the larger of them is, where the two sides know it of another one
             let m = [0, 1].map(|s| c[s].max(d[s]));
             if m[0] == m[1] && c[0] != c[1] && d[0] != d[1] { if let Some(m) = m[0] { let t = greater(&mut self.out, x, y, 1); v.push(Fact { t, v: m + 1 }); } }

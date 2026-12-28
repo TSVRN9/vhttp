@@ -80,6 +80,34 @@ fn pairs(h: &x86::ef_walk::Hit, c: &Stop) -> Vec<(usize, usize)> {
     c.st.frs[0].locs.iter().zip(&f.locs).filter_map(|(x, y)| match (x, y) { (LK::Priv(o), LK::Priv(p)) => Some((*o, *p)), _ => None }).collect()
 }
 
+/// The entry of a function some of whose arguments nothing reads: LLVM drops those of an internal function, and the others move up. That is a guess, made where the code reads (`asks`) a register that
+/// rustc's convention has no argument in that is read (`live`), and none that the guess has not.
+pub fn closed(c: &Stop, live: impl Fn(usize) -> bool, asks: u16) -> Option<Stop> {
+    let place = |r: usize| PASS.iter().position(|x| *x == r).or((r >= 16).then_some(r.wrapping_sub(10)));
+    let reg = |p: usize| if p < 6 { PASS[p] } else { p + 10 };
+    // the places of the arguments, in order, and whether each is read
+    let mut all = std::collections::BTreeMap::<usize, bool>::new();
+    let f = &c.st.frs[0];
+    for (l, k) in f.locs.iter().enumerate() {
+        match k {
+            LK::Pub(t, ..) => if let Node::Var(v) = c.a.ns[*t] { if v >= V_GPR && v < V_CUT { all.insert(place(v - V_GPR)?, true); } },
+            LK::Priv(o) => for k in &c.st.obs[*o].cs { if let Some(In::Reg(r, _)) = base(c, k) { *all.entry(place(r)?).or_default() |= live(l); } },
+        }
+    }
+    // (a register that no argument is in has the place of the result)
+    for p in 0..all.keys().max().map_or(0, |p| *p) { all.entry(p).or_insert(true); }
+    let kept: Vec<usize> = all.iter().filter(|x| *x.1).map(|x| *x.0).collect();
+    let set = |v: &[usize]| v.iter().filter(|p| **p < 6).fold(0u16, |s, p| s | 1 << PASS[*p]);
+    let up: Vec<usize> = (0..kept.len()).collect();
+    if kept.len() == all.len() || asks & !set(&kept) == 0 || asks & !set(&up) != 0 { return None; }
+    let mut v = Fits { of: vec![vec![]; c.st.obs.len()], not: vec![], via: vec![], hi: vec![vec![]; c.st.obs.len()] };
+    for k in f.locs.iter() { if let LK::Priv(o) = k { for k in &c.st.obs[*o].cs {
+        v.of[*o].push(match base(c, k) { Some(In::Reg(r, s)) => vec![place(r).and_then(|p| kept.iter().position(|q| *q == p)).map_or(In::Any, |p| In::Reg(reg(p), s))], _ => vec![] });
+        v.hi[*o].push((0, 0));
+    } } }
+    Some(v.entry(c))
+}
+
 /// The least power of two that the number is below, 0 if none is found.
 fn top(a: &mut Arena, fs: &Vec<Fact>, t: usize, n: usize) -> u64 {
     let below = |a: &mut Arena, k: u32| { let z = konst(a, 1 << k); let l = x86::tv_term::bin(a, Op::Lt, t, z, 8); x86::ef_same::is_val(a, fs, l, 1) };
@@ -155,7 +183,17 @@ pub fn fits(z: &Cx, h: &x86::ef_walk::Hit, u: &Fun, stk: u64, c: &Stop) -> Optio
             v.hi[o].push(if let CK::Int(t) = y.cs[i].k { match known(&a, fs, t) { Some(k) if k < u64::MAX => (k + 1, k), _ => (top(&mut a, fs, t, x.cs[i].n), least(&mut a, fs, t)) } } else { (0, 0) });
         }
     }
-    for (i, f) in c.facts.iter().enumerate() { if !facts_join(&c.a, &vec![Fact { t: f.t, v: f.v }], &ids, Ghost::assume_new(), &mut a, fs) {
+    // the facts are of the arguments, wherever they are: a register of the convention stands for the value that MIR has, or for what is in the register that the argument is in
+    let mut vals = ids.clone();
+    for (o, p) in pairs(h, c) { for i in 0..c.st.obs[o].cs.len() {
+        let Some(In::Reg(r, 0)) = base(c, &c.st.obs[o].cs[i]) else { continue };
+        match (h.st.obs[p].cs[i].k, v.of[o][i].first()) {
+            (_, Some(In::Reg(q, 0))) => vals[V_GPR + r] = ids[V_GPR + q],
+            (CK::Int(t) | CK::Word(t), _) if c.st.obs[o].cs[i].n == 8 => vals[V_GPR + r] = t,
+            _ => {}
+        }
+    } }
+    for (i, f) in c.facts.iter().enumerate() { if !facts_join(&c.a, &vec![Fact { t: f.t, v: f.v }], &vals, Ghost::assume_new(), &mut a, fs) {
         v.not.push(i);
         if std::env::var("SHOW").is_ok() { eprintln!("  NOT {} {}: {} = {:#x}", c.st.frs[0].inst, h.st.frs[0].inst, show(&c.a, f.t, 9), f.v); }
     } }
@@ -224,14 +262,14 @@ impl Fits {
     pub fn entry(&self, c: &Stop) -> Stop {
         let mut r = copy(c);
         r.cans.clear();
-        let mut moved = vec![];
+        let (mut moved, mut away) = (Vec::<(usize, Option<usize>)>::new(), vec![]);
         for (o, ws) in self.of.iter().enumerate() {
             for (i, w) in ws.iter().enumerate() {
                 let (Some(e), Some(h)) = (w.first(), base(c, &c.st.obs[o].cs[i])) else { continue };
                 let k = put(&mut r.a, *e, &c.st.obs[o].cs[i], &mut r.nv);
                 r.st.obs[o].cs[i] = k;
                 let (CK::Int(t) | CK::Word(t)) = c.st.obs[o].cs[i].k else { continue };
-                if *e != h { moved.push(t); }
+                if *e != h { moved.push((t, if let (CK::Int(u) | CK::Word(u), In::Reg(q, _)) = (k.k, h) { away.push(q); Some(u) } else { if let In::Reg(q, _) = h { away.push(q); } None })); }
                 if let (In::Reg(..), CK::Word(q)) = (e, k.k) { if let Some(d) = c.cans.iter().find(|d| d.t == t) { r.cans.push(Rd { t: q, n: d.n, w: None, h: 0 }); } }
             }
         }
@@ -245,10 +283,26 @@ impl Fits {
             r.cans.push(Rd { t, n: x.n as u64, w: Some(x86::ef_act::Old { n: x.n, t: g }), h: x.n as u64 });
         }
         for l in &c.st.frs[0].locs { if let LK::Pub(t, ..) = l { if let Some(d) = c.cans.iter().find(|d| d.t == *t) { r.cans.push(Rd { t: d.t, n: d.n, w: None, h: 0 }); } } }
-        // a fact on an argument that is elsewhere now says nothing
-        fn has(a: &Arena, t: usize, v: &[usize]) -> bool { v.contains(&t) || match a.ns[t] { Node::Bin(_, x, y) => has(a, x, v) || has(a, y, v), Node::Low(_, x) => has(a, x, v), _ => false } }
-        let mut n = 0;
-        r.facts.retain(|f| { n += 1; !self.not.contains(&(n - 1)) && !has(&c.a, f.t, &moved) });
+        // a fact on an argument that is elsewhere now is one on what is there
+        fn put_in(a: &mut Arena, t: usize, to: &[(usize, Option<usize>)], away: &[usize]) -> Option<usize> {
+            if let Some(x) = to.iter().find(|x| x.0 == t) { return x.1; }
+            Some(match a.ns[t] {
+                Node::Var(v) => if v >= V_GPR && away.contains(&(v - V_GPR)) { return None } else { t },
+                Node::Const(_) => t,
+                Node::Bin(op, x, y) => { let (p, q) = (put_in(a, x, to, away)?, put_in(a, y, to, away)?); if (p, q) == (x, y) { t } else { x86::tv_term::bin(a, op, p, q, 8) } }
+                Node::Low(n, x) => { let p = put_in(a, x, to, away)?; if p == x { t } else { x86::tv_term::low(a, n, p) } }
+                Node::Load(n, x) => { let p = put_in(a, x, to, away)?; if p == x { t } else { intern(a, Node::Load(n, p)) } }
+                Node::Can(w, x, n) => { let (p, q) = (put_in(a, x, to, away)?, put_in(a, n, to, away)?); if (p, q) == (x, n) { t } else { intern(a, Node::Can(w, p, q)) } }
+                Node::Live(x, n) => { let (p, q) = (put_in(a, x, to, away)?, put_in(a, n, to, away)?); if (p, q) == (x, n) { t } else { intern(a, Node::Live(p, q)) } }
+            })
+        }
+        let old = std::mem::take(&mut r.facts);
+        for (n, f) in old.into_iter().enumerate() {
+            if self.not.contains(&n) { continue; }
+            let Some(t) = put_in(&mut r.a, f.t, &moved, &away) else { continue };
+            if matches!(r.a.ns[t], Node::Const(_)) || r.facts.iter().any(|g| g.t == t) { continue; }
+            r.facts.push(Fact { t, v: f.v });
+        }
         for (o, ws) in self.hi.iter().enumerate() {
             for (i, h) in ws.iter().enumerate() {
                 let CK::Int(t) = r.st.obs[o].cs[i].k else { continue };

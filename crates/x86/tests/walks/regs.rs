@@ -51,7 +51,13 @@ fn does(i: &Instr) -> Option<(u16, u16)> {
 }
 
 /// The registers that are live at each instruction, a bit each.
-pub fn lives(is: &[(u64, Instr)]) -> Vec<u16> {
+pub fn lives(is: &[(u64, Instr)]) -> Vec<u16> { lives_by(is, ARGS) }
+
+/// The registers of arguments that the function reads itself, whatever it calls.
+pub fn asks(is: &[(u64, Instr)]) -> u16 { lives_by(is, 0).first().map_or(0, |l| l & bits(&[7, 6, 2, 1, 8, 9])) }
+
+/// The same where a call reads `args`.
+fn lives_by(is: &[(u64, Instr)], args: u16) -> Vec<u16> {
     let at: std::collections::BTreeMap<u64, usize> = is.iter().enumerate().map(|(k, x)| (x.0, k)).collect();
     let mut v = vec![0u16; is.len()];
     loop {
@@ -59,9 +65,9 @@ pub fn lives(is: &[(u64, Instr)]) -> Vec<u16> {
         for k in (0..is.len()).rev() {
             let next = if k + 1 < is.len() { v[k + 1] } else { ALL };
             // a jump out of the function is a call of another, a jump through a table may go anywhere
-            let to = |t: &u64| at.get(t).map_or(KEPT | ARGS, |j| v[*j]);
-            let out = match &is[k].1 { Instr::Jmp { t: Target::Direct(t) } => to(t), Instr::Jmp { .. } => ALL, Instr::Jcc { t, .. } => next | to(t), _ => next };
-            let l = match does(&is[k].1) { Some((r, w)) => r | out & !w, None if matches!(is[k].1, Instr::Jmp { .. }) => out, None => ALL };
+            let to = |t: &u64| at.get(t).map_or(KEPT | args, |j| v[*j]);
+            let out = match &is[k].1 { Instr::Jmp { t: Target::Direct(t) } => to(t), Instr::Jmp { .. } => ALL & !ARGS | args, Instr::Jcc { t, .. } => next | to(t), _ => next };
+            let l = match does(&is[k].1) { Some((r, w)) => (if matches!(is[k].1, Instr::Call { .. }) { r & !ARGS | args } else { r }) | out & !w, None if matches!(is[k].1, Instr::Jmp { .. }) => out, None => ALL };
             if l | v[k] != v[k] { v[k] |= l; more = true; }
         }
         if !more { return v; }

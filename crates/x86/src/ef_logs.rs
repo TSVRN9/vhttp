@@ -379,6 +379,48 @@ pub open spec fn all_agree(ns: Seq<Node>, fs: Seq<Fact>, l1: Seq<Wr>, l2: Seq<Wr
     forall|i: int| 0 <= i < k ==> agree(ns, fs, l1, l2, but, (#[trigger] ws[i]).at, 0, ws[i].n as int)
 }
 
+/// The logs are the same at the place if those without the writes elsewhere (`l1`, `l2`), and without the last `k`, are.
+proof fn lemma_agree_far(ns: Seq<Node>, fs: Seq<Fact>, m: Seq<Wr>, st: Seq<Wr>, l1: Seq<Wr>, l2: Seq<Wr>, k: int, but: Option<u64>, at: usize, n: u8)
+    requires
+        crate::ef_apart::like_far(ns, fs, m, l1, at, n), crate::ef_apart::like_far(ns, fs, st, l2, at, n), k >= 0, forall|q: Rho| #[trigger] facts_ok(ns, q, fs) ==> ends_as(ns, q, l1, l2, k),
+        agree(ns, fs, l1.take(l1.len() - k), l2.take(l2.len() - k), but, at, 0, n as int),
+    ensures agree(ns, fs, m, st, but, at, 0, n as int),
+{
+    reveal(agree);
+    assert forall|q: Rho, j: int| lit(q, but) && #[trigger] facts_ok(ns, q, fs) && 0 <= j < 0 + n implies lmem(ns, q, m)[#[trigger] wrap(val(ns, q, at) + j)] == lmem(ns, q, st)[wrap(val(ns, q, at) + j)] by {
+        let x = wrap(val(ns, q, at) + j);
+        assert(lmem(ns, q, l1.take(l1.len() - k))[x] == lmem(ns, q, l2.take(l2.len() - k))[x]);
+        lemma_ends(ns, q, l1, l2, k, x);
+    }
+}
+
+fn all_but_far(a: &Arena, fs: &Vec<Fact>, log: &Vec<Wr>, at: usize, n: u8) -> (r: Vec<Wr>)
+    requires a.wf(), a.has(at), facts_in(a.ns@, fs@), log_in(a.ns@, log@),
+    ensures log_in(a.ns@, r@), crate::ef_apart::like_far(a.ns@, fs@, log@, r@, at, n),
+{
+    match crate::ef_apart::far_log(a, fs, log, at, n) { Some(l) => l, None => { let r = head(log, log.len()); proof { assert(r@ =~= log@); } r } }
+}
+
+/// The `n` bytes at `at` read from both without the writes that are elsewhere, and then without those that both end with: a write to a place that may be this one, as through another
+/// `&mut`, does the same to both.
+fn agree_far(a: &mut Arena, fs: &Vec<Fact>, l1: &Vec<Wr>, l2: &Vec<Wr>, Ghost(but): Ghost<Option<u64>>, at: usize, n: u8) -> (r: bool)
+    requires old(a).wf(), old(a).has(at), facts_in(old(a).ns@, fs@), n_ok(n), log_in(old(a).ns@, l1@), log_in(old(a).ns@, l2@),
+    ensures final(a).wf(), ext(*old(a), *final(a)), r ==> agree(old(a).ns@, fs@, l1@, l2@, but, at, 0, n as int),
+{
+    let ghost a0 = *a;
+    let (m, s) = (all_but_far(a, fs, l1, at, n), all_but_far(a, fs, l2, at, n));
+    let k = ends(a, fs, &m, &s);
+    if k == 0 { proof { lemma_ext(a0, *a); } return false; }
+    let (m1, s1) = (head(&m, m.len() - k), head(&s, s.len() - k));
+    proof {
+        assert forall|i: int| 0 <= i < m1@.len() implies wr_in(a.ns@, #[trigger] m1@[i]) by { assert(wr_in(a.ns@, m@[i])); }
+        assert forall|i: int| 0 <= i < s1@.len() implies wr_in(a.ns@, #[trigger] s1@[i]) by { assert(wr_in(a.ns@, s@[i])); }
+    }
+    let r = agree_x(a, fs, &m1, &s1, Ghost(but), at, 0, n);
+    proof { if r { lemma_agree_far(a0.ns@, fs@, l1@, l2@, m@, s@, k as int, but, at, n); } }
+    r
+}
+
 /// Every place that a write of `ws` meets.
 fn each(a: &mut Arena, fs: &Vec<Fact>, l1: &Vec<Wr>, l2: &Vec<Wr>, Ghost(but): Ghost<Option<u64>>, ws: &Vec<Wr>) -> (r: bool)
     requires old(a).wf(), facts_in(old(a).ns@, fs@), log_in(old(a).ns@, l1@), log_in(old(a).ns@, l2@), log_in(old(a).ns@, ws@),
@@ -386,6 +428,7 @@ fn each(a: &mut Arena, fs: &Vec<Fact>, l1: &Vec<Wr>, l2: &Vec<Wr>, Ghost(but): G
 {
     let ghost a0 = *a;
     let mut k: usize = 0;
+    let mut far = false;
     while k < ws.len()
         invariant
             k <= ws@.len(), a0 == *old(a), a.wf(), a0.wf(), ext(a0, *a), facts_in(a0.ns@, fs@), log_in(a0.ns@, l1@), log_in(a0.ns@, l2@), log_in(a0.ns@, ws@),
@@ -394,7 +437,14 @@ fn each(a: &mut Arena, fs: &Vec<Fact>, l1: &Vec<Wr>, l2: &Vec<Wr>, Ghost(but): G
     {
         let ghost a1 = *a;
         proof { assert(wr_in(a0.ns@, ws@[k as int])); crate::tv_cut::lemma_facts_ext(a0, a1, fs@); lemma_lmem_ext(a0, a1, rho0(), l1@); lemma_lmem_ext(a0, a1, rho0(), l2@); }
-        let ok = agree_x(a, fs, l1, l2, Ghost(but), ws[k].at, 0, ws[k].n);
+        let n1 = a.ns.len();
+        // (by the way that did for the last)
+        let mut ok = if far { agree_far(a, fs, l1, l2, Ghost(but), ws[k].at, ws[k].n) } else { agree_x(a, fs, l1, l2, Ghost(but), ws[k].at, 0, ws[k].n) };
+        if !ok {
+            crate::tv_case::back_to(a, n1, Ghost(a1));
+            far = !far;
+            ok = if far { agree_far(a, fs, l1, l2, Ghost(but), ws[k].at, ws[k].n) } else { agree_x(a, fs, l1, l2, Ghost(but), ws[k].at, 0, ws[k].n) };
+        }
         proof { lemma_ext_trans(a0, a1, *a); }
         if !ok { return false; }
         proof { lemma_agree_back(a0, a1, fs@, l1@, l2@, but, ws@[k as int].at, 0, ws@[k as int].n as int); }

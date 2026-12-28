@@ -1223,7 +1223,7 @@ fn anew_x(z: &Wk, f: usize, bs: &Vec<usize>, a: &mut Arena, facts: &Vec<Fact>, m
         }
     }
     let ghost at = a3;
-    let hint = crate::ef_peek::peek(g, a, facts, m);
+    let hint = crate::ef_peek::peek(z.img, g, a, facts, m);
     let ghost a1 = *a;
     proof { lemma_ext_trans(a0, at, a1); lemma_node_ext(*z, f, bs@, a0, a1, facts@, *m, st); }
     let ok = mir_on(z, f, bs, a, facts, m, st, h, fuel, lg, &hint);

@@ -1,6 +1,7 @@
 //! **What the machine would write next.** At a store the machine waits until MIR has shown that the place may be written, so MIR's write comes first, and MIR says nothing of the padding in what it writes
 //! (`ef_store::log_un`). Here the machine goes on over a copy of the facts to which each such place, and each that it reads, is added. Nothing is claimed of the writes that come out: they are hints.
 use crate::decode::decode;
+use crate::elf::Image;
 use crate::isa::{Instr, Mem, Opnd};
 #[cfg(verus_keep_ghost)]
 use crate::tv_cut::{lemma_facts_ext, lemma_ms_ext};
@@ -65,8 +66,24 @@ fn allow(g: &Gl, a: &mut Arena, fs: &mut Vec<Fact>, m: &MS)
     }
 }
 
-/// `n` instructions from `m` on, or as many as go: how many did, and the state after them if all did.
-fn ahead(g: &Gl, a: &mut Arena, facts: &Vec<Fact>, m: &MS, n: usize) -> (r: (usize, Option<MS>))
+/// The facts with the permissions for a copy as the registers `m` tell it: to `rdi`, from `rsi`, `rdx` bytes.
+fn allow_copy(g: &Gl, a: &mut Arena, fs: &mut Vec<Fact>, m: &MS)
+    requires old(a).wf(), ms_in(old(a).ns@, g.stk, *m), facts_in(old(a).ns@, old(fs)@),
+    ensures final(a).wf(), ext(*old(a), *final(a)), facts_in(final(a).ns@, final(fs)@),
+{
+    let ghost (a0, f0) = (*a, fs@);
+    proof { assert(m.g@[2] < a0.ns@.len() && m.g@[6] < a0.ns@.len() && m.g@[7] < a0.ns@.len()); }
+    let t = intern(a, Node::Can(true, m.g[7], m.g[2]));
+    let ghost a1 = *a;
+    let u = intern(a, Node::Can(false, m.g[6], m.g[2]));
+    proof { lemma_ext_trans(a0, a1, *a); lemma_facts_ext(a0, *a, f0); }
+    fs.push(Fact { t, v: 1 });
+    fs.push(Fact { t: u, v: 1 });
+    proof { assert forall|j: int| 0 <= j < fs@.len() implies (#[trigger] fs@[j]).t < a.ns@.len() by { if j < f0.len() { assert(fs@[j] == f0[j]); } } }
+}
+
+/// `n` instructions from `m` on, a copy by `memcpy` as one, or as many as go: how many did, and the state after them if all did.
+fn ahead(img: &Image, g: &Gl, a: &mut Arena, facts: &Vec<Fact>, m: &MS, n: usize) -> (r: (usize, Option<MS>))
     requires old(a).wf(), ms_in(old(a).ns@, g.stk, *m), facts_in(old(a).ns@, facts@),
     ensures r.1 is Some ==> final(a).wf() && ext(*old(a), *final(a)),
 {
@@ -80,14 +97,22 @@ fn ahead(g: &Gl, a: &mut Arena, facts: &Vec<Fact>, m: &MS, n: usize) -> (r: (usi
         decreases n - k,
     {
         let ghost a1 = *a;
+        k += 1;
+        if m1.pc < g.sym || m1.pc - g.sym >= g.code.len() as u64 {
+            allow_copy(g, a, &mut fs, &m1);
+            let ghost a2 = *a;
+            proof { lemma_ms_ext(a1, a2, g.stk, m1); lemma_ext_trans(a0, a1, a2); }
+            match crate::ef_copy::copy(img, g, a, &fs, &m1) { Some((m2, _)) => { m1 = m2; }, None => return (k - 1, None) }
+            proof { lemma_ext_trans(a0, a2, *a); lemma_facts_ext(a2, *a, fs@); }
+            continue;
+        }
         allow(g, a, &mut fs, &m1);
         let ghost a2 = *a;
         proof { lemma_ms_ext(a1, a2, g.stk, m1); lemma_ext_trans(a0, a1, a2); }
         match one(g, a, &fs, &mut m1) {
             Some((Go::On, _)) => { proof { lemma_ext_trans(a0, a2, *a); lemma_facts_ext(a2, *a, fs@); } },
-            _ => return (k, None),
+            _ => return (k - 1, None),
         }
-        k += 1;
     }
     (k, Some(m1))
 }
@@ -117,7 +142,7 @@ fn placed(a: &mut Arena, facts: &Vec<Fact>, log: Vec<Wr>) -> (r: Vec<Wr>)
 }
 
 /// The log as it may be when the machine comes to the next branch, call or return.
-fn peek_raw(g: &Gl, a: &mut Arena, facts: &Vec<Fact>, m: &MS) -> (r: Vec<Wr>)
+fn peek_raw(img: &Image, g: &Gl, a: &mut Arena, facts: &Vec<Fact>, m: &MS) -> (r: Vec<Wr>)
     requires old(a).wf(), ms_in(old(a).ns@, g.stk, *m), facts_in(old(a).ns@, facts@),
     ensures final(a).wf(), ext(*old(a), *final(a)),
 {
@@ -125,20 +150,20 @@ fn peek_raw(g: &Gl, a: &mut Arena, facts: &Vec<Fact>, m: &MS) -> (r: Vec<Wr>)
     proof { lemma_ext(a0, a0); }
     let mut b = arena_clone(a);
     proof { assert(b.ns@ == a0.ns@); }
-    let (k, all) = ahead(g, &mut b, facts, m, FAR);
+    let (k, all) = ahead(img, g, &mut b, facts, m, FAR);
     if let Some(m1) = all { *a = b; return m1.log; }
     let mut b = arena_clone(a);
     proof { assert(b.ns@ == a0.ns@); }
-    match ahead(g, &mut b, facts, m, k).1 { Some(m1) => { *a = b; m1.log }, None => m.log.clone() }
+    match ahead(img, g, &mut b, facts, m, k).1 { Some(m1) => { *a = b; m1.log }, None => m.log.clone() }
 }
 
 /// The same, by `placed`.
-pub fn peek(g: &Gl, a: &mut Arena, facts: &Vec<Fact>, m: &MS) -> (r: Vec<Wr>)
+pub fn peek(img: &Image, g: &Gl, a: &mut Arena, facts: &Vec<Fact>, m: &MS) -> (r: Vec<Wr>)
     requires old(a).wf(), ms_in(old(a).ns@, g.stk, *m), facts_in(old(a).ns@, facts@),
     ensures final(a).wf(), ext(*old(a), *final(a)),
 {
     let ghost a0 = *a;
-    let log = peek_raw(g, a, facts, m);
+    let log = peek_raw(img, g, a, facts, m);
     let ghost a1 = *a;
     proof { lemma_facts_ext(a0, a1, facts@); }
     let r = placed(a, facts, log);

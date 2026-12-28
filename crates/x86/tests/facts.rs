@@ -111,6 +111,28 @@ fn a_value_stored_by_its_tag_and_its_rest() {
     }
 }
 
+/// Two `&mut` of which nobody knows that they are apart: both sides write the one and then the other, MIR the first in smaller pieces, and one of them its frame after that. The other way
+/// round it is not the same memory, and nor is it with another value in the second place.
+#[test]
+fn two_places_that_may_be_one() {
+    for wrong in 0..3 {
+        let mut a = Arena { ns: vec![Node::Var(5), Node::Var(10), Node::Var(3)] };
+        let (p, q, sp) = (0, 1, 2);
+        let [w, x, y] = [30, 31, 32].map(|v| intern(&mut a, Node::Var(v)));
+        let mut facts = vec![];
+        let (n8, slot) = (konst(&mut a, 8), bin_c(&mut a, Op::Add, sp, 0u64.wrapping_sub(16), 8));
+        for (t, k) in [(p, n8), (q, n8), (slot, n8)] { facts.push(Fact { t: intern(&mut a, Node::Can(true, t, k)), v: 1 }); }
+        for t in [p, q] { for (x, y) in [(t, slot), (slot, t)] { let d = intern(&mut a, Node::Bin(Op::Sub, x, y)); facts.push(Fact { t: intern(&mut a, Node::Bin(Op::Lt, d, n8)), v: 0 }); } }
+        let (lo, hi) = (low(&mut a, 4, w), bin_c(&mut a, Op::Shr, w, 32, 8));
+        let p4 = bin_c(&mut a, Op::Add, p, 4, 8);
+        let mut m = vec![Wr { at: p, n: 8, t: w }, Wr { at: q, n: 8, t: x }];
+        let st = vec![Wr { at: p, n: 4, t: lo }, Wr { at: p4, n: 4, t: hi }, Wr { at: q, n: 8, t: if wrong == 2 { y } else { x } }, Wr { at: slot, n: 8, t: y }];
+        if wrong == 1 { m.swap(0, 1); }
+        m.insert(0, Wr { at: slot, n: 8, t: y });
+        assert_eq!(x86::ef_logs::logs_same(&mut a, &facts, &m, &st, None), wrong == 0, "{wrong}");
+    }
+}
+
 /// `big::add`: MIR has gone on to a round of the copy that the machine does not have: the place in the array is below its length, and the machine has found that it is not.
 #[test]
 fn a_round_too_many() {

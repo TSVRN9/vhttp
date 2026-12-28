@@ -76,6 +76,9 @@ fn body(b: &Body) -> Vec<[Set; 2]> {
 impl Lives {
     pub fn new(m: &MirCrate) -> Lives { Lives(m.insts.iter().map(|i| i.body.as_ref().map(body)).collect()) }
 
+    /// Whether the function reads its argument `l`.
+    pub fn asks(&self, inst: usize, l: usize) -> bool { self.0[inst].as_ref().is_none_or(|v| v[0][0].contains(&l)) }
+
     /// Of the locals that are not read again nothing is said, but that one has not been written: a callee that has just been entered has such.
     pub fn dim(&self, st: &mut SSt) {
         for i in 0..st.frs.len() {

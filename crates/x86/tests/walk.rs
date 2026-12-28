@@ -101,13 +101,19 @@ fn unwritten(is: &[(u64, x86::isa::Instr)], pc: u64, at: Option<&(x86::tv_term::
     use x86::tv_term::{Node, Op};
     let (Some((a, _, _, m)), Some(i)) = (at, is.iter().find(|x| x.0 == pc)) else { return vec![] };
     let Some((mm, w)) = x86::tv_rom::mem_of(&i.1) else { return vec![] };
-    let (Some(b), None, false) = (mm.base, mm.index, mm.rip) else { return vec![] };
+    let (Some(b), false) = (mm.base, mm.rip) else { return vec![] };
+    // (by a register that is a constant now: a loop that goes through the frame, as LLVM swaps two large values word by word)
+    let by = match mm.index { None => 0, Some(r) => match a.ns[m.g[r as usize]] { Node::Const(c) => c.wrapping_mul(mm.scale as u64), _ => return vec![] } };
     let t = m.g[b as usize];
     let top = |t: usize| matches!(a.ns[t], Node::Var(x86::tv_sym::V_RSP));
     let c = match a.ns[t] { Node::Bin(Op::Add, x, y) if top(x) => match a.ns[y] { Node::Const(c) => c, _ => return vec![] }, _ if top(t) => 0, _ => return vec![] };
-    let off = 0u64.wrapping_sub(c.wrapping_add(mm.disp as u64));
+    let off = 0u64.wrapping_sub(c.wrapping_add(mm.disp as u64).wrapping_add(by));
     if off > u.g.stk || off < w as u64 { return vec![]; }
-    (0..w as u64).map(|k| off - k).filter(|o| !m.stk.iter().any(|s| s.off >= *o && s.off - (s.n as u64) < *o) && !m.hs.iter().any(|h| h.off >= *o && h.off - h.n < *o) && !u.raws.contains(&(*o, 1))).collect()
+    let bare = |o: &u64| !m.stk.iter().any(|s| s.off >= *o && s.off - (s.n as u64) < *o) && !m.hs.iter().any(|h| h.off >= *o && h.off - h.n < *o) && !u.raws.contains(&(*o, 1));
+    let v: Vec<u64> = (0..w as u64).map(|k| off - k).filter(&bare).collect();
+    // the laps to come read what lies above, as far as nobody has written it
+    if mm.index.is_none() || v.is_empty() { return v; }
+    v.into_iter().chain((1..=off - w as u64).rev().take(1024).take_while(&bare)).collect()
 }
 
 /// Where the last `n` writes before `p` begin, in the straight piece of code that leads there.
@@ -168,6 +174,19 @@ fn counted(is: &[(u64, x86::isa::Instr)], head: u64, g: impl Fn(usize) -> bool) 
         _ => false,
     })
 }
+
+/// Whether the loop at `head`, which is `counted`, does nothing but move words from one place to another, at most `MOVES` times round: it is one assignment or swap, whatever loop MIR may be at.
+fn moves(is: &[(u64, x86::isa::Instr)], head: u64) -> bool {
+    use x86::isa::{Alu, Instr, Opnd, Target};
+    let Some(i) = is.iter().position(|x| x.0 == head) else { return false };
+    let Some(j) = is.iter().rposition(|x| matches!(x.1, Instr::Jmp { t: Target::Direct(t) } | Instr::Jcc { t, .. } if t == head)).filter(|j| *j >= i) else { return false };
+    let mem = |o: &Opnd| matches!(o, Opnd::Mem(_));
+    let ends: Vec<(u8, i64)> = is[i..=j].iter().filter_map(|x| match x.1 { Instr::Alu { op: Alu::Cmp, dst: Opnd::Reg(d), src: Opnd::Imm(n), .. } => Some((d as u8, n)), _ => None }).collect();
+    let steps: Vec<(u8, i64)> = is[i..=j].iter().filter_map(|x| match x.1 { Instr::Alu { op: Alu::Add, dst: Opnd::Reg(d), src: Opnd::Imm(n), .. } => Some((d as u8, n)), Instr::Un { op: x86::isa::Unary::Inc, dst: Opnd::Reg(d), .. } => Some((d as u8, 1)), _ => None }).collect();
+    matches!((&ends[..], &steps[..]), ([(r, n)], [(q, k)]) if r == q && *k > 0 && *n > 0 && n / k <= MOVES)
+        && is[i..=j].iter().all(|x| match x.1 { Instr::Mov { dst, src, .. } | Instr::Sse { dst, src, .. } => mem(&dst) || mem(&src), Instr::Alu { op: Alu::Cmp | Alu::Add, dst: Opnd::Reg(_), .. } | Instr::Un { .. } | Instr::Nop | Instr::Jmp { .. } | Instr::Jcc { .. } => true, _ => false })
+}
+const MOVES: i64 = 64;
 
 /// The blocks of a body that a loop begins at.
 fn rounds(b: &ctmir::mir::Body) -> Vec<usize> { heads(b.blocks.len(), |k| nexts(&b.blocks[k])) }
@@ -248,6 +267,22 @@ fn straight(m: &ctmir::mir::MirCrate, h: &[(usize, usize)], g: &[(usize, usize)]
     false
 }
 
+/// The places where the two logs leave something else, in pieces as small as `ef_logs` makes them.
+fn differ(a: &mut x86::tv_term::Arena, fs: &Vec<x86::tv_term::Fact>, ml: &[x86::tv_mem::Wr], sl: &[x86::tv_mem::Wr]) {
+    // without what both end with, as `logs_same` leaves it out
+    let k = ml.iter().rev().zip(sl.iter().rev()).take_while(|(x, y)| x.n == y.n && walks::trial::same(a, fs, x.at, y.at, x86::ef_same::NEST) && walks::trial::same(a, fs, x.t, y.t, x86::ef_same::NEST)).count();
+    let [l1, l2] = [ml, sl].map(|l| l[..l.len() - k].iter().map(|w| x86::tv_mem::Wr { at: w.at, n: w.n, t: w.t }).collect::<Vec<_>>());
+    for w in l1.iter().chain(&l2) { // as `ef_logs::agree_x` halves it
+        let mut todo = vec![(0u64, w.n)];
+        while let Some((j, n)) = todo.pop() {
+        let p = x86::tv_term::bin_c(a, x86::tv_term::Op::Add, w.at, j, 8);
+        let r = [&l1, &l2].map(|l| x86::ef_logs::read(a, fs, l, p, n));
+        if let [Some(x), Some(y)] = r { if walks::trial::same(a, fs, x, y, x86::ef_same::NEST) { continue; } }
+        eprintln!("  DIF {} of {}: {}", n, walks::show(a, p, 6), r.map(|x| x.map_or("?".into(), |x| walks::show(a, x, 8))).join(" / "));
+        if n > 1 { todo.push((j + n as u64 / 2, n / 2)); todo.push((j, n / 2)); }
+    } }
+}
+
 /// A cut at one of the nodes `v` with the machine at one stop: one like a cut `on` that there is, else one where a loop of MIR begins, else the last, where MIR could not go on; but only
 /// where both have written the same.
 fn pin(m: &ctmir::mir::MirCrate, u: &x86::ef_act::Fun, v: &[x86::ef_walk::Hit], on: &[(usize, &x86::ef_cut::Stop)], to: &[usize], calls: &[usize], dead: &[usize], deep: usize, gone: bool, clear: Option<usize>, back: Option<&x86::ef_state::SSt>, early: &mut Early, flags: &mut Early) -> Result<(Option<usize>, x86::ef_cut::Stop), &'static str> {
@@ -257,18 +292,7 @@ fn pin(m: &ctmir::mir::MirCrate, u: &x86::ef_act::Fun, v: &[x86::ef_walk::Hit], 
     if same.is_empty() && std::env::var("DIF").is_ok() { for h in v.iter().take(4) {
         let mut a = x86::tv_term::Arena { ns: h.a.ns.clone() };
         eprintln!("DIF {:x} {:?}", h.m.pc, way(&h.st));
-        // without what both end with, as `logs_same` leaves it out
-        let k = h.m.log.iter().rev().zip(h.st.log.iter().rev()).take_while(|(x, y)| x.n == y.n && walks::trial::same(&mut a, &h.facts, x.at, y.at, x86::ef_same::NEST) && walks::trial::same(&mut a, &h.facts, x.t, y.t, x86::ef_same::NEST)).count();
-        let [l1, l2] = [&h.m.log, &h.st.log].map(|l| l[..l.len() - k].iter().map(|w| x86::tv_mem::Wr { at: w.at, n: w.n, t: w.t }).collect::<Vec<_>>());
-        for w in l1.iter().chain(&l2) { // as `ef_logs::agree_x` halves it
-            let mut todo = vec![(0u64, w.n)];
-            while let Some((j, n)) = todo.pop() {
-            let p = x86::tv_term::bin_c(&mut a, x86::tv_term::Op::Add, w.at, j, 8);
-            let r = [&l1, &l2].map(|l| x86::ef_logs::read(&mut a, &h.facts, l, p, n));
-            if let [Some(x), Some(y)] = r { if walks::trial::same(&mut a, &h.facts, x, y, x86::ef_same::NEST) { continue; } }
-            eprintln!("  DIF {} of {}: {}", n, walks::show(&a, p, 6), r.map(|x| x.map_or("?".into(), |x| walks::show(&a, x, 8))).join(" / "));
-            if n > 1 { todo.push((j + n as u64 / 2, n / 2)); todo.push((j, n / 2)); }
-        } }
+        differ(&mut a, &h.facts, &h.m.log, &h.st.log);
     } }
     let make = |h: &x86::ef_walk::Hit| -> Result<x86::ef_cut::Stop, &'static str> {
         let k = x86::ef_match::past(&h.a, h.m.g[4], x86::tv_sym::V_RSP).ok_or("a pin: the stack pointer")?;
@@ -414,7 +438,9 @@ fn pin(m: &ctmir::mir::MirCrate, u: &x86::ef_act::Fun, v: &[x86::ef_walk::Hit], 
     // MIR goes round a loop with a counter that it knows without a stop, and is at one place many times: first where it holds the most of what is in the machine's registers
     // (by what they come to: each side has its own words for the same; and of these, where the most of MIR's own places have one: a loop begins with copies of what it was given)
     let holds = |h: &x86::ef_walk::Hit| {
-        let made = |t: &usize| !matches!(h.a.ns[*t], x86::tv_term::Node::Const(_));
+        // (not what the facts tell to be a number: a flag of MIR's that is 0 is no register that happens to be)
+        let told: std::collections::BTreeSet<usize> = h.facts.iter().map(|f| f.t).collect();
+        let made = |t: &usize| !matches!(h.a.ns[*t], x86::tv_term::Node::Const(_)) && !told.contains(t);
         let has = walks::trial::prints(&h.a, &h.facts, h.st.obs.iter().filter(|o| o.live).flat_map(|o| &o.cs).filter_map(|c| if let x86::ef_val::CK::Int(t) = c.k { Some(t) } else { None }).filter(|t| made(t)));
         let regs: std::collections::BTreeSet<_> = walks::trial::prints(&h.a, &h.facts, h.m.g.iter().copied().filter(|t| made(t))).into_iter().collect();
         (regs.iter().filter(|t| has.contains(t)).count(), has.iter().filter(|t| regs.contains(*t)).count())
@@ -687,6 +713,16 @@ fn all() {
     // the time that a function has taken, of the walk and of its cuts; past `most` it is given up. A function asked for by name has all there is
     let (mut spent, most) = (vec![std::time::Duration::ZERO; us.len()], std::time::Duration::from_secs(if std::env::var("ROOT").is_ok() { 600 } else { 100 }));
     // the entries by rustc's convention, and what of the arguments fits all calls seen
+    if !cold {
+        let lives = walks::live::Lives::new(z.m);
+        for f in 0..n.min(cuts.len()) {
+            let s = &ss[at[f]];
+            if let Some(c) = args::closed(&cuts[f], |l| lives.asks(us[f].inst, l), walks::regs::asks(&dis(&bytes(&img, s.at, s.size), s.at))) {
+                if std::env::var("SHOW").is_ok() { eprintln!("CLOSED {}", s.name); }
+                cuts[f] = c;
+            }
+        }
+    }
     let (home, mut fit) = (args::copies(&cuts), vec![None::<args::Fits>; n]);
     // an entry that says nothing of an argument is an attempt: if the function is lost from it, the calls that asked for it are at fault, and it is not tried again
     let (mut forgot, mut dead) = (vec![0; n], vec![false; n]);
@@ -998,7 +1034,7 @@ fn all() {
                 let on: Vec<(usize, &x86::ef_cut::Stop)> = (n..t.t.cuts.len()).filter(|k| t.t.cuts[*k].f == f && t.t.cuts[*k].m.pc == pc && !t.t.leafs.iter().any(|l| l.to == *k) && !t.t.hauls.iter().any(|l| l.to == *k)).map(|k| (k, &t.t.cuts[k])).collect();
                 let own = |h: &x86::ef_walk::Hit| { let f = h.st.frs.last().unwrap(); m.insts[f.inst].body.as_ref().is_some_and(|b| rounds(b).contains(&f.bb)) };
                 let rounds = loops(&dis(&bytes(&img, s.at, s.size), s.at)).contains(&pc);
-                let lap = on.is_empty() && !v.iter().any(own) && counted(&dis(&bytes(&img, s.at, s.size), s.at), pc, |r| v.iter().all(|h| matches!(h.a.ns[h.m.g[r]], x86::tv_term::Node::Const(_))));
+                let lap = on.is_empty() && (!v.iter().any(own) || moves(&dis(&bytes(&img, s.at, s.size), s.at), pc)) && counted(&dis(&bytes(&img, s.at, s.size), s.at), pc, |r| v.iter().all(|h| matches!(h.a.ns[h.m.g[r]], x86::tv_term::Node::Const(_))));
                 // nor out of the comparison that the machine has left
                 if lg.left == 0 && nodes[f] < MOST && took.as_millis() < LONG {
                     if let Some(d) = clear_at(&dis(&bytes(&img, s.at, s.size), s.at), pc) {
@@ -1432,7 +1468,7 @@ fn ungiven(r: &Tables, mut a: x86::tv_term::Arena, c: &ctmir::sem_eff_xt::Cx, f:
     let Some((y, cs, _)) = x86::ef_block::ret_block_x(r, &mut a, c, f, x86::ef_end::st_copy(st), &u.res) else { return "none" };
     let Some(cs) = x86::ef_recut::recut(&mut a, &cs, &u.res) else { return "shape" };
     if std::env::var("SHOW").is_ok() { parts(&mut a, &y.facts, m, u, &cs); }
-    if x86::ef_logs::logs_same(&mut a, &y.facts, &m.log, &y.st.log, x86::ef_arrive::but_x(u)) { "value" } else { "memory" }
+    if x86::ef_logs::logs_same(&mut a, &y.facts, &m.log, &y.st.log, x86::ef_arrive::but_x(u)) { "value" } else { if std::env::var("DIF").is_ok() { differ(&mut a, &y.facts, &m.log, &y.st.log); } "memory" }
 }
 
 /// The statement of the block that is refused, in short.
