@@ -3308,7 +3308,7 @@ impl Connection {
             final(self).paths.path(path).peer_used == Some(dcid@),
             final(self).paths.ids() == old(self).paths.ids(),
             final(self).crypto_kept_g(*old(self), 0),
-            old(bud).n() - final(bud).n() + crate::cid::c_pc_walk() <= c_record(k),
+            old(bud).n() - final(bud).n() + super::cids::c_assign() <= c_record(k),
             Connection::rs_left(*old(self), *final(self)),
             final(self).burst_live(),
             Connection::streams_cut(*old(self), *final(self)),
