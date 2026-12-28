@@ -34,14 +34,9 @@ use quictls::api_spec::qs_view::SpecQuicServer;
 use quictls::worn_out::pkts_from;
 use quictls::qsg::recs::last_dgram;
 use quictls::why_known::{lemma_accept_known, lemma_close_by, lemma_spend_step, lemma_transmit_known, lemma_why_more, reason_by, reasoned_by, why_so};
+use crate::tabled_chain::{both_full, lemma_dgram_reasoned, lemma_end_tabled, lemma_dgram_known};
 
 verus! {
-
-/// Both lists of acts of a life have a full table: the plain `la`, of the life `l`, and the whole `wa`, of `m`.
-#[verifier::opaque]
-pub open spec fn both_full(h: Seq<Ev>, cfg: SpecConfig, l: Life, m: Life, la: Seq<Act>, wa: Seq<Act>) -> bool {
-    full_table(h, cfg, l, la) && full_table(h, cfg, m, wa)
-}
 
 /// If act `i` of `a` is a datagram with a CONNECTION_CLOSE of INTERNAL_ERROR, that close is known after the acts before it.
 pub open spec fn internal_known(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, i: int) -> bool {
@@ -90,7 +85,7 @@ proof fn lemma_filter_more<T>(s: Seq<T>, p: spec_fn(T) -> bool, q: spec_fn(T) ->
 }
 
 /// Acts that differ only in recovery's have no fewer packets outstanding where nothing more is acknowledged or lost.
-proof fn lemma_tracked_more(h: Seq<Ev>, cfg: SpecConfig, l: Life, m: Life, a: Seq<Act>, b: Seq<Act>)
+pub proof fn lemma_tracked_more(h: Seq<Ev>, cfg: SpecConfig, l: Life, m: Life, a: Seq<Act>, b: Seq<Act>)
     requires
         alike(l, m, a, b),
         forall|k: PacketKind, pn: u64| #[trigger] is_acked(b, k, pn) ==> is_acked(a, k, pn),
@@ -121,7 +116,7 @@ proof fn lemma_tracked_more(h: Seq<Ev>, cfg: SpecConfig, l: Life, m: Life, a: Se
 }
 
 /// Datagrams sent have acknowledged and lost nothing.
-proof fn lemma_sends_decide(a: Seq<Act>, xs: Seq<Act>)
+pub proof fn lemma_sends_decide(a: Seq<Act>, xs: Seq<Act>)
     requires
         forall|i: int| 0 <= i < xs.len() ==> (#[trigger] xs[i]) is Sent,
     ensures
@@ -146,7 +141,7 @@ proof fn lemma_sends_decide(a: Seq<Act>, xs: Seq<Act>)
 }
 
 /// A full table stays one while only closes are sent after it, or nothing.
-proof fn lemma_full_grows(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, b: Seq<Act>)
+pub proof fn lemma_full_grows(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, b: Seq<Act>)
     requires
         full_table(h, cfg, l, a),
         a.is_prefix_of(b),
@@ -239,120 +234,8 @@ proof fn lemma_put_sends(a: Seq<Act>, xs: Seq<Act>)
 // A transmit unit
 // =====================================================================================================================
 
-/// What the unit `n` of a run, a transmit on `c`, is made of.
-pub open spec fn transmit_of(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ls: Seq<Life>, n: int, c: ConnId, now: u64,
-    chain: Seq<SpecQuicServer>, paths: Seq<PathId>) -> bool {
-    &&& server_ok_run(h, cfg, run, units)
-    &&& one_clock(h)
-    &&& run_ok(h, cfg, run, units)
-    &&& lives_are(run, units, ls)
-    &&& lives_told(h, cfg, ls)
-    &&& 0 <= n < units.len()
-    &&& units[n] == (Unit::Transmit { slot: c, now })
-    &&& sends_chain(run[n], c, now, run[n + 1], chain, paths)
-    &&& chain == crate::recovered::chain_of(run[n], c, now, run[n + 1]).0
-    &&& paths == crate::recovered::chain_of(run[n], c, now, run[n + 1]).1
-}
-
-/// Where the glue finds the table stuck, both lists of acts so far are full.
-#[verifier::spinoff_prover]
-proof fn lemma_stuck_full(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ls: Seq<Life>, n: int, c: ConnId, now: u64,
-    chain: Seq<SpecQuicServer>, paths: Seq<PathId>, m: int)
-    requires
-        transmit_of(h, cfg, run, units, ls, n, c, now, chain, paths),
-        0 <= m <= run[n + 1].hist.len() - run[n].hist.len(),
-        conn_table_stuck(chain[m].h3s.conn),
-    ensures
-        ({
-            let (j, xs) = (led_of(run, units, n).0.who[c], chain_acts(run[n], c, now, run[n + 1]).take(m));
-            both_full(h, cfg, ls[j], whole(run, units, ls)[j], led_of(run, units, n).0.ls[j].acts + xs, whole_of(run, units, n)[j] + xs)
-        }),
-{
-    hide(server_ok_run);
-    hide(run_ok);
-    hide(one_clock);
-    hide(lives_told);
-    reveal(both_full);
-    let (old, new, w) = (run[n], run[n + 1], led_of(run, units, n).0);
-    let k = new.hist.len() - old.hist.len();
-    let v = chain[m].h3s.conn;
-    crate::wrote::lemma_led_step(h, cfg, run, units, n);
-    assert(sent_ok(old, c, now, new) && old.hist.is_prefix_of(new.hist) && new.hist.is_prefix_of(h)) by {
-        reveal(server_ok_run);
-        crate::taken::lemma_prefix(h, cfg, run, units, n + 1);
-    }
-    assert(w.who.contains_key(c)) by {
-        assert(old.slots.dom().contains(c));
-        assert(w.who.dom().contains(c));
-    }
-    let j = w.who[c];
-    assert(crate::home_rtt::tps_as(led_of(run, units, units.len() as int).0, ls)) by {
-        reveal(lives_are);
-    }
-    crate::resting::lemma_tps_back(h, cfg, run, units, ls, n, units.len() as int);
-    let gs = unit_gens(old, c, now, new);
-    let xs = chain_acts(old, c, now, new);
-    let ys = sent_acts(old.hist.len() as int, old.slots[c].q, chain[m], m, gs);
-    lemma_sent_so_far(old, c, now, new, chain, paths, m);
-    assert(ys == xs.take(m));
-    // the records
-    crate::table_at::lemma_tracked_chain(h, cfg, ls, run, units, n, c, now, chain, paths, gs, m);
-    let r = v.ld.now_state().v;
-    assert(r.records_total >= MAX_RECORDS && !rec_has_backlog(r)) by {
-        }
-    assert(r.records_total == r.space_count[0] + r.space_count[1] + r.space_count[2]) by {
-        reveal_with_fuel(quic::api::recovery::stale_left_s, 1);
-    }
-    let l = ls[j];
-    let mm = whole(run, units, ls)[j];
-    let (a0, b0) = (w.ls[j].acts, whole_of(run, units, n)[j]);
-    let (a, b) = (a0 + ys, b0 + ys);
-    // the echo, by the acts
-    lemma_amps_upto(h, cfg, run, units, n);
-    assert(slot_amp(h, old, w, c)) by {
-        reveal(amps_told);
-    }
-    lemma_chain_amp(h, w.owner, j, old.hist.len() as int, new.hist, old.slots[c], now, paths, chain, k, a0, gs, m);
-    let am = old.slots[c].addrs;
-    assert(echoes_by(h, a, v, am)) by {
-        reveal(amp_told);
-    }
-    let p = choose|p: PathId| #[trigger] owed_ch(v, p) > 0;
-    reveal(crate::echo_from::echoes_by);
-    assert(am.contains_key(p));
-    let x = am[p];
-    assert(echoes_due(h, a, x) > 0);
-    // whole and plain agree but for recovery's
-    crate::woven::lemma_wholes_upto(h, cfg, run, units, n, n);
-    crate::plain::lemma_plain_upto(h, cfg, run, units, n);
-    assert(strip(b0) == strip(a0) && starts(b0) && starts(a0) && a0.len() > 0 && b0.len() > 0) by {
-        lemma_began(h, cfg, ls, j);
-        lemma_life_here(h, cfg, run, units, ls, n, c);
-    }
-    crate::woven::lemma_strip_add(a0, ys);
-    crate::woven::lemma_strip_add(b0, ys);
-    assert(strip(a) == strip(b) && starts(a) && starts(b)) by {
-        assert(a[0] == a0[0]);
-        assert(b[0] == b0[0]);
-    }
-    assert(alike(l, mm, b, b) && alike(l, l, b, a) && alike(l, mm, a, b));
-    lemma_tracked_more(h, cfg, l, mm, b, b);
-    assert(crate::woven::plain_acts(a0));
-    assert(forall|kd: PacketKind, pn: u64| !is_acked(a0, kd, pn) && !is_lost(a0, kd, pn)) by {
-        reveal(crate::woven::plain_acts);
-    }
-    lemma_sends_decide(a0, ys);
-    lemma_tracked_more(h, cfg, l, l, b, a);
-    lemma_folds(h, cfg, l, mm, a, b);
-    assert(echoes_due(h, b, x) == echoes_due(h, a, x));
-    assert(tracked(h, cfg, l, b) >= MAX_RECORDS);
-    assert(a.take(a.len() as int) =~= a && b.take(b.len() as int) =~= b);
-    assert(full_at(h, cfg, l, a, a.len() as int));
-    assert(full_at(h, cfg, mm, b, b.len() as int));
-}
-
 /// The life that slot `c` leads at view `n` has begun, and the whole life goes on from its acts at the view.
-proof fn lemma_life_here(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ls: Seq<Life>, n: int, c: ConnId)
+pub proof fn lemma_life_here(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ls: Seq<Life>, n: int, c: ConnId)
     requires
         server_ok_run(h, cfg, run, units),
         run_ok(h, cfg, run, units),
@@ -402,7 +285,7 @@ proof fn lemma_life_here(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, unit
     assert(starts(a));
     assert(b.len() > 0) by {
         reveal_with_fuel(strip, 1);
-        crate::woven::lemma_strip_add(a, Seq::empty());
+        crate::woven::lemma_strip_cat(a, Seq::empty());
         assert(a.len() > 0 && !is_rec(a[0]));
     }
     assert(b.is_prefix_of(whole_of(run, units, end)[j])) by {
@@ -412,7 +295,7 @@ proof fn lemma_life_here(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, unit
 }
 
 /// The first `m` datagrams that the unit sends, by the state after them.
-proof fn lemma_sent_so_far(old: SpecServer, c: ConnId, now: u64, new: SpecServer, chain: Seq<SpecQuicServer>, paths: Seq<PathId>, m: int)
+pub proof fn lemma_sent_so_far(old: SpecServer, c: ConnId, now: u64, new: SpecServer, chain: Seq<SpecQuicServer>, paths: Seq<PathId>, m: int)
     requires
         sends_chain(old, c, now, new, chain, paths),
         0 <= m <= new.hist.len() - old.hist.len(),
@@ -437,7 +320,7 @@ proof fn lemma_sent_so_far(old: SpecServer, c: ConnId, now: u64, new: SpecServer
 }
 
 /// The datagrams of the unit: from a state `chain[i]`, closed or stuck, only closes; and it stays closed.
-proof fn lemma_only_closes_at(old: SpecServer, c: ConnId, now: u64, new: SpecServer, chain: Seq<SpecQuicServer>, paths: Seq<PathId>, m: int)
+pub proof fn lemma_only_closes_at(old: SpecServer, c: ConnId, now: u64, new: SpecServer, chain: Seq<SpecQuicServer>, paths: Seq<PathId>, m: int)
     requires
         sends_chain(old, c, now, new, chain, paths),
         0 <= m < new.hist.len() - old.hist.len(),
@@ -456,7 +339,7 @@ proof fn lemma_only_closes_at(old: SpecServer, c: ConnId, now: u64, new: SpecSer
 
 /// Closed, a connection keeps its close and its reason to the end of the unit.
 #[verifier::spinoff_prover]
-proof fn lemma_closed_keeps(w: (bool, bool), old: SpecServer, c: ConnId, now: u64, new: SpecServer, chain: Seq<SpecQuicServer>, paths: Seq<PathId>,
+pub proof fn lemma_closed_keeps(w: (bool, bool), old: SpecServer, c: ConnId, now: u64, new: SpecServer, chain: Seq<SpecQuicServer>, paths: Seq<PathId>,
     m: int, i: int)
     requires
         sends_chain(old, c, now, new, chain, paths),
@@ -491,295 +374,8 @@ proof fn lemma_closed_keeps(w: (bool, bool), old: SpecServer, c: ConnId, now: u6
     }
 }
 
-/// The states of the unit: `why_so` holds at each, with the table full, or not, by the acts so far.
-#[verifier::spinoff_prover]
-proof fn lemma_chain_tabled(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ls: Seq<Life>, n: int, c: ConnId, now: u64,
-    chain: Seq<SpecQuicServer>, paths: Seq<PathId>, m: int)
-    requires
-        transmit_of(h, cfg, run, units, ls, n, c, now, chain, paths),
-        0 <= m <= run[n + 1].hist.len() - run[n].hist.len(),
-        ({
-            let j = led_of(run, units, n).0.who[c];
-            why_so(false, (true, both_full(h, cfg, ls[j], whole(run, units, ls)[j], led_of(run, units, n).0.ls[j].acts, whole_of(run, units, n)[j])),
-                run[n].slots[c].q)
-        }),
-    ensures
-        ({
-            let j = led_of(run, units, n).0.who[c];
-            let xs = chain_acts(run[n], c, now, run[n + 1]);
-            why_so(false, (true, both_full(h, cfg, ls[j], whole(run, units, ls)[j], led_of(run, units, n).0.ls[j].acts + xs.take(m),
-                whole_of(run, units, n)[j] + xs.take(m))), chain[m])
-        }),
-    decreases m,
-{
-    hide(full_table);
-    hide(crate::recovered::chain_of);
-    hide(whole_of);
-    hide(led_of);
-    hide(chain_acts);
-    hide(server_ok_run);
-    hide(run_ok);
-    hide(one_clock);
-    hide(lives_told);
-    reveal(both_full);
-    let (old, new) = (run[n], run[n + 1]);
-    let j = led_of(run, units, n).0.who[c];
-    let (l, mm, a, b) = (ls[j], whole(run, units, ls)[j], led_of(run, units, n).0.ls[j].acts, whole_of(run, units, n)[j]);
-    let xs = chain_acts(old, c, now, new);
-    if m == 0 {
-        assert(a + xs.take(0) =~= a && b + xs.take(0) =~= b);
-    } else {
-        let y = m - 1;
-        lemma_chain_tabled(h, cfg, run, units, ls, n, c, now, chain, paths, y);
-        let t = both_full(h, cfg, l, mm, a + xs.take(y), b + xs.take(y));
-        let t2 = both_full(h, cfg, l, mm, a + xs.take(m), b + xs.take(m));
-        let h0 = old.hist.len() as int;
-        let out = ev_data(new.hist[h0 + y]);
-        assert(sent_at(new.hist, h0, old.slots[c], now, paths, chain, y));
-        lemma_sent_so_far(old, c, now, new, chain, paths, m);
-        lemma_chain_dgram(old, c, now, new, chain, paths, y);
-        let (p, q) = (chain[y], chain[m]);
-        let stuck = conn_table_stuck(p.h3s.conn);
-        if stuck {
-            lemma_stuck_full(h, cfg, run, units, ls, n, c, now, chain, paths, y);
-        }
-        if p.h3s.conn.v_phase_spec() is Open && !stuck {
-            assert(why_so(false, (true, false), p)) by {
-                reveal(why_so);
-            }
-            lemma_transmit_known(false, (true, false), p, now, q, Some(paths[y]), out);
-            lemma_why_more(false, (true, false), (true, t2), q);
-        } else {
-            lemma_only_closes_at(old, c, now, new, chain, paths, y);
-            if t {
-                let (a1, b1, a2, b2) = (a + xs.take(y), b + xs.take(y), a + xs.take(m), b + xs.take(m));
-                assert(a1.is_prefix_of(a2) && b1.is_prefix_of(b2)) by {
-                    assert(a1 =~= a2.take(a1.len() as int));
-                    assert(b1 =~= b2.take(b1.len() as int));
-                }
-                assert forall|i: int| a1.len() <= i < a2.len() implies ((#[trigger] a2[i]) matches Act::Sent { ps, .. } ==> only_closes(ps)) by {
-                    assert(a2[i] == xs[y]);
-                }
-                assert forall|i: int| b1.len() <= i < b2.len() implies ((#[trigger] b2[i]) matches Act::Sent { ps, .. } ==> only_closes(ps)) by {
-                    assert(b2[i] == xs[y]);
-                }
-                lemma_full_grows(h, cfg, l, a1, a2);
-                lemma_full_grows(h, cfg, mm, b1, b2);
-            }
-            lemma_transmit_known(false, (true, t), p, now, q, Some(paths[y]), out);
-            lemma_why_more(false, (true, t), (true, t2), q);
-        }
-    }
-}
-
-/// A datagram with a close is sent by a connection with a reason, by the table full before it.
-#[verifier::spinoff_prover]
-proof fn lemma_dgram_reasoned(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ls: Seq<Life>, n: int, c: ConnId, now: u64,
-    chain: Seq<SpecQuicServer>, paths: Seq<PathId>, i: int)
-    requires
-        transmit_of(h, cfg, run, units, ls, n, c, now, chain, paths),
-        0 <= i < run[n + 1].hist.len() - run[n].hist.len(),
-        has_close(chain_acts(run[n], c, now, run[n + 1])[i]->Sent_ps),
-        ({
-            let j = led_of(run, units, n).0.who[c];
-            why_so(false, (true, both_full(h, cfg, ls[j], whole(run, units, ls)[j], led_of(run, units, n).0.ls[j].acts, whole_of(run, units, n)[j])),
-                run[n].slots[c].q)
-        }),
-    ensures
-        ({
-            let j = led_of(run, units, n).0.who[c];
-            let xs = chain_acts(run[n], c, now, run[n + 1]);
-            reasoned_by((true, both_full(h, cfg, ls[j], whole(run, units, ls)[j], led_of(run, units, n).0.ls[j].acts + xs.take(i),
-                whole_of(run, units, n)[j] + xs.take(i))), chain[i + 1])
-        }),
-{
-    hide(server_ok_run);
-    hide(run_ok);
-    hide(one_clock);
-    hide(lives_told);
-    hide(whole_of);
-    hide(led_of);
-    let (old, new) = (run[n], run[n + 1]);
-    let j = led_of(run, units, n).0.who[c];
-    let xs = chain_acts(old, c, now, new);
-    let t = both_full(h, cfg, ls[j], whole(run, units, ls)[j], led_of(run, units, n).0.ls[j].acts + xs.take(i), whole_of(run, units, n)[j] + xs.take(i));
-    lemma_chain_tabled(h, cfg, run, units, ls, n, c, now, chain, paths, i);
-    if conn_table_stuck(chain[i].h3s.conn) {
-        lemma_stuck_full(h, cfg, run, units, ls, n, c, now, chain, paths, i);
-    }
-    let h0 = old.hist.len() as int;
-    assert(sent_at(new.hist, h0, old.slots[c], now, paths, chain, i));
-    lemma_chain_dgram(old, c, now, new, chain, paths, i);
-    let q = chain[i + 1];
-    lemma_has_close(q.h3s.conn.v_out_log().last(), xs[i]->Sent_ps);
-    lemma_close_by((true, t), chain[i], now, q, Some(paths[i]), ev_data(new.hist[h0 + i]));
-}
-
-proof fn lemma_has_close(d: quic::datagram::SpecOutDatagram, ps: Seq<SpecOutPacket>)
-    requires
-        ps == d.packets,
-        has_close(ps),
-    ensures
-        !quic::conn::no_close(d),
-{
-    let (p, x) = choose|p: int, x: int| 0 <= p < ps.len() && 0 <= x < ps[p].frames.len() && #[trigger] ps[p].frames[x] is ConnectionClose;
-    assert(d.packets[p].frames[x] is ConnectionClose);
-}
-
-/// The last call of the unit, which sends nothing, keeps `why_so`.
-#[verifier::spinoff_prover]
-proof fn lemma_end_tabled(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ls: Seq<Life>, n: int, c: ConnId, now: u64,
-    chain: Seq<SpecQuicServer>, paths: Seq<PathId>)
-    requires
-        transmit_of(h, cfg, run, units, ls, n, c, now, chain, paths),
-        ({
-            let j = led_of(run, units, n).0.who[c];
-            why_so(false, (true, both_full(h, cfg, ls[j], whole(run, units, ls)[j], led_of(run, units, n).0.ls[j].acts, whole_of(run, units, n)[j])),
-                run[n].slots[c].q)
-        }),
-    ensures
-        ({
-            let j = led_of(run, units, n).0.who[c];
-            let xs = chain_acts(run[n], c, now, run[n + 1]);
-            why_so(false, (true, both_full(h, cfg, ls[j], whole(run, units, ls)[j], led_of(run, units, n).0.ls[j].acts + xs,
-                whole_of(run, units, n)[j] + xs)), run[n + 1].slots[c].q)
-        }),
-{
-    hide(crate::recovered::chain_of);
-    hide(whole_of);
-    hide(led_of);
-    hide(chain_acts);
-    hide(server_ok_run);
-    hide(run_ok);
-    hide(one_clock);
-    hide(lives_told);
-    let (old, new) = (run[n], run[n + 1]);
-    let k = new.hist.len() - old.hist.len();
-    let j = led_of(run, units, n).0.who[c];
-    let (l, mm, a, b) = (ls[j], whole(run, units, ls)[j], led_of(run, units, n).0.ls[j].acts, whole_of(run, units, n)[j]);
-    let xs = chain_acts(old, c, now, new);
-    assert(chain.len() == k + 2 && chain.last() == new.slots[c].q && (k > 0 && chain[k + 1] == chain[k] || transmit_step(
-        chain[k], now, chain[k + 1], None, Seq::empty())));
-    assert(chain[k + 1] == new.slots[c].q);
-    lemma_chain_tabled(h, cfg, run, units, ls, n, c, now, chain, paths, k);
-    lemma_sent_so_far(old, c, now, new, chain, paths, k);
-    assert(xs.take(k) =~= xs);
-    let t = both_full(h, cfg, l, mm, a + xs, b + xs);
-    assert(why_so(false, (true, t), chain[k]));
-    if chain[k + 1] != chain[k] {
-        if conn_table_stuck(chain[k].h3s.conn) {
-            lemma_stuck_full(h, cfg, run, units, ls, n, c, now, chain, paths, k);
-        }
-        lemma_transmit_known(false, (true, t), chain[k], now, chain[k + 1], None, Seq::empty());
-    }
-    assert(why_so(false, (true, t), chain[k + 1]));
-}
-
-/// A datagram of the unit with a close of INTERNAL_ERROR, the connection closed at the unit's end.
-#[verifier::spinoff_prover]
-proof fn lemma_dgram_known(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ls: Seq<Life>, n: int, c: ConnId, now: u64,
-    chain: Seq<SpecQuicServer>, paths: Seq<PathId>, i: int, p: int, x: int)
-    requires
-        transmit_of(h, cfg, run, units, ls, n, c, now, chain, paths),
-        0 <= i < run[n + 1].hist.len() - run[n].hist.len(),
-        ({
-            let j = led_of(run, units, n).0.who[c];
-            why_so(false, (true, both_full(h, cfg, ls[j], whole(run, units, ls)[j], led_of(run, units, n).0.ls[j].acts, whole_of(run, units, n)[j])),
-                run[n].slots[c].q)
-        }),
-        ({
-            let ps = chain_acts(run[n], c, now, run[n + 1])[i]->Sent_ps;
-            &&& 0 <= p < ps.len() && 0 <= x < ps[p].frames.len()
-            &&& ps[p].frames[x] matches SpecFrame::ConnectionClose { app, error_code, .. } && !app && error_code == INTERNAL_ERROR
-        }),
-    ensures
-        ({
-            let j = led_of(run, units, n).0.who[c];
-            let xs = chain_acts(run[n], c, now, run[n + 1]);
-            let k = xs[i]->Sent_ps[p].kind;
-            &&& close_known(h, cfg, ls[j], led_of(run, units, n).0.ls[j].acts + xs.take(i), k, false, INTERNAL_ERROR)
-            &&& close_known(h, cfg, whole(run, units, ls)[j], whole_of(run, units, n)[j] + xs.take(i), k, false, INTERNAL_ERROR)
-        }),
-{
-    hide(full_table);
-    hide(crate::recovered::chain_of);
-    hide(whole_of);
-    hide(led_of);
-    hide(chain_acts);
-    hide(server_ok_run);
-    hide(run_ok);
-    hide(one_clock);
-    hide(lives_told);
-    reveal(both_full);
-    let (old, new) = (run[n], run[n + 1]);
-    let kn = new.hist.len() - old.hist.len();
-    let w = led_of(run, units, n).0;
-    let j = w.who[c];
-    let (l, mm, a, b) = (ls[j], whole(run, units, ls)[j], w.ls[j].acts, whole_of(run, units, n)[j]);
-    let xs = chain_acts(old, c, now, new);
-    let (a1, b1) = (a + xs.take(i), b + xs.take(i));
-    let ps = xs[i]->Sent_ps;
-    assert(has_close(ps)) by {
-        assert(ps[p].frames[x] is ConnectionClose);
-    }
-    lemma_dgram_reasoned(h, cfg, run, units, ls, n, c, now, chain, paths, i);
-    let t = both_full(h, cfg, l, mm, a1, b1);
-    assert(reasoned_by((true, t), chain[i + 1]));
-    let q = new.slots[c].q;
-    assert(chain[kn + 1] == q);
-    lemma_closed_keeps((false, false), old, c, now, new, chain, paths, i + 1, kn + 1);
-    // the end's connection is behind the datagram
-    lemma_unit_grounds(h, cfg, run, units, n);
-    let w2 = led_of(run, units, n + 1).0;
-    lemma_unit_acts(h, cfg, run, units, n, c, now);
-    let m2 = w2.ls[j];
-    let at = a.len() + i;
-    assert(m2.acts == a + xs);
-    lemma_sent_so_far(old, c, now, new, chain, paths, 0);
-    assert(m2.acts[at] == xs[i]);
-    assert(m2.acts.take(at) =~= a1);
-    assert(xs[i] is Sent);
-    assert(ground(h, cfg.chains, m2.tp, a1, ps, q));
-    lemma_life_here(h, cfg, run, units, ls, n, c);
-    crate::wrote::lemma_led_step(h, cfg, run, units, n);
-    assert(m2.tp == l.tp) by {
-        assert(crate::master::life_grows(w.ls[j], w2.ls[j]));
-    }
-    lemma_ground_why(h, cfg.chains, l.tp, a1, ps, q, p, x);
-    let (app, code, why) = q.h3s.conn.v_close_spec()->0;
-    assert(!app && code == INTERNAL_ERROR) by {
-        assert(ps[p].frames[x] == close_frame_spec(app, code, why, ps[p].kind));
-    }
-    assert(chain[i + 1].h3s.conn.v_close_spec() == q.h3s.conn.v_close_spec());
-    let kind = ps[p].kind;
-    if t {
-        assert(may_close(h, cfg, l, a1, false, INTERNAL_ERROR));
-        assert(may_close(h, cfg, mm, b1, false, INTERNAL_ERROR));
-    } else {
-        assert(reason_by((false, false), chain[i + 1], INTERNAL_ERROR));
-        assert(reasoned_by((false, false), chain[i + 1]));
-        assert(reason_by((false, false), q, INTERNAL_ERROR));
-        lemma_began(h, cfg, ls, j);
-        assert(a1.len() > 0 && a1[0] == a[0]);
-        lemma_reason_judged(h, cfg, l, a1, ps, q, INTERNAL_ERROR);
-        // blind to what recovery did
-        crate::woven::lemma_strip_add(a, xs.take(i));
-        crate::woven::lemma_strip_add(b, xs.take(i));
-        assert(alike(l, mm, a1, b1)) by {
-            assert(a1[0] == a[0]);
-            assert(b1[0] == b[0]);
-        }
-        reveal(acts_so);
-        if broken(h, cfg, l, a1, false, INTERNAL_ERROR) {
-            lemma_broken(h, cfg, l, mm, a1, b1, false, INTERNAL_ERROR);
-        } else {
-            lemma_may(h, cfg, l, mm, a1, b1, false, INTERNAL_ERROR);
-        }
-    }
-}
-
 /// What a transmit unit adds to the acts of the lives.
-proof fn lemma_unit_acts(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, n: int, c: ConnId, now: u64)
+pub proof fn lemma_unit_acts(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, n: int, c: ConnId, now: u64)
     requires
         server_ok_run(h, cfg, run, units),
         0 <= n < units.len(),
@@ -850,7 +446,6 @@ proof fn lemma_transmit_tabled(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>
     let xs = chain_acts(old, c, now, new);
     let (chain, paths) = lemma_chain_is(old, c, now, new);
     assert(sends_chain(old, c, now, new, chain, paths));
-    assert(transmit_of(h, cfg, run, units, ls, n, c, now, chain, paths));
     let kn = new.hist.len() - old.hist.len();
     lemma_sent_so_far(old, c, now, new, chain, paths, 0);
     let t = both_full(h, cfg, ls[j], ms[j], w.ls[j].acts, fs[j]);
