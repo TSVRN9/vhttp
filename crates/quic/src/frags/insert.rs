@@ -916,6 +916,7 @@ pub(super) fn gather(m: Tree<CapVec<u8>>, b: Tree<CapVec<u8>>, _s: u64, e: u64, 
         mfacts(mp(seq(m)), mp(seq(b)), _s0 as nat, _s as nat, e as nat, lc),
         // `split_frame`'s bound on the chunks the frame meets: the list below is exact for them.
         seq(m).len() <= e - _s,
+        e - _s <= usize::MAX,
     ensures
         r.0.0.wf(),
         cwf(r.0.0@),
@@ -933,6 +934,9 @@ pub(super) fn gather(m: Tree<CapVec<u8>>, b: Tree<CapVec<u8>>, _s: u64, e: u64, 
 {
     let ghost fm = mp(seq(m));
     let ghost fb = mp(seq(b));
+    proof {
+        lemma_m_fits(fm, fb, _s0 as nat, _s as nat, e as nat, lc);
+    }
     let ghost mut work: nat = 1;
     proof {
         lemma_gather_ok(fm, fb, _s0 as nat, _s as nat, e as nat, lc);
@@ -1614,6 +1618,24 @@ proof fn lemma_m_gap(fm: Seq<(nat, Seq<u8>)>, s: nat, k: int, j: int)
     }
 }
 
+/// `M`'s chunks leave room for one more in a `usize`: every other one is at least two positions on (`lemma_m_gap`).
+proof fn lemma_m_fits(fm: Seq<(nat, Seq<u8>)>, fb: Seq<(nat, Seq<u8>)>, s0: nat, s: nat, e: nat, lc: bool)
+    requires
+        mfacts(fm, fb, s0, s, e, lc),
+        e - s <= usize::MAX,
+    ensures
+        fm.len() < usize::MAX,
+{
+    let n = fm.len() as int;
+    if n >= 3 {
+        reveal(mfacts);
+        lemma_ok_split(fm, fb);
+        assert(fm[1].0 > s);
+        assert(fm[n - 1].0 < e);
+        lemma_m_gap(fm, s, 1, n - 1);
+    }
+}
+
 /// `2 |M| <= (e - s) + 3`: what pays for freeing `M`'s chunks within `merge`'s bound.
 pub(super) proof fn lemma_m_half(fm: Seq<(nat, Seq<u8>)>, fb: Seq<(nat, Seq<u8>)>, s0: nat, s: nat, e: nat, lc: bool)
     requires
@@ -1701,6 +1723,7 @@ pub(super) fn open_up(t: Tree<CapVec<u8>>, s: u64, e: u64, _f: Ghost<Seq<(nat, S
         _f@ == mp(seq(t)),
         _f@.len() <= VARINT_MAX,
         s < e <= VARINT_MAX,
+        e - s <= usize::MAX,
     ensures
         r.0.1.wf() && cwf(r.0.1@) && zwf(r.0.2) && cwf(seq(r.0.0)) && cwf(seq(r.0.3)),
         r.0.1.cap() <= (e - s) + 1,
@@ -2165,6 +2188,9 @@ pub(super) fn merge(
     let ghost f = _f@;
     let ghost h = ht(t);
     let ghost mut work: nat = 1;
+    proof {
+        assert(data@.len() == data.len());
+    }
     let ((a, mv, z, b2), (s0, me2), Ghost(c1)) = open_up(t, s, e, Ghost(f));
     let ghost rest = zs(z) + mp(seq(b2));
     let hi = if z.is_none() && b2.is_none() {
@@ -2747,6 +2773,7 @@ pub(super) fn gather_b(m: Tree<CapVec<u8>>, b: Tree<CapVec<u8>>, _s: u64, e: u64
         keys_ge(b, e),
         mfacts(mp(seq(m)), mp(seq(b)), _s0 as nat, _s as nat, e as nat, lc),
         seq(m).len() <= e - _s,
+        e - _s <= usize::MAX,
         old(bud).n() >= 5 * seq(m).len() + 7 * (ht(b) + 1) + 4,
     ensures
         crate::api_spec::mem_ask::sized() ==> final(bud).asked() <= old(bud).asked() + 40 * (seq(m).len() + 1),
@@ -2770,6 +2797,9 @@ pub(super) fn gather_b(m: Tree<CapVec<u8>>, b: Tree<CapVec<u8>>, _s: u64, e: u64
     }
     let ghost fm = mp(seq(m));
     let ghost fb = mp(seq(b));
+    proof {
+        lemma_m_fits(fm, fb, _s0 as nat, _s as nat, e as nat, lc);
+    }
     tick(Tracked(bud), 1);
     proof {
         lemma_gather_ok(fm, fb, _s0 as nat, _s as nat, e as nat, lc);
@@ -2940,6 +2970,7 @@ pub(super) fn open_up_b(t: Tree<CapVec<u8>>, s: u64, e: u64, _f: Ghost<Seq<(nat,
         _f@ == mp(seq(t)),
         _f@.len() <= VARINT_MAX,
         s < e <= VARINT_MAX,
+        e - s <= usize::MAX,
         old(bud).n() >= 82 * (ht(t) + 1) + 5 * (e - s) + 6,
     ensures
         crate::api_spec::mem_ask::sized() ==> final(bud).asked() <= old(bud).asked() + 40 * r.0.1.cap(),
@@ -3261,6 +3292,9 @@ pub(super) fn merge_b(
     let ghost f = _f@;
     let ghost h = ht(t);
     tick(Tracked(bud), 1);
+    proof {
+        assert(data@.len() == data.len());
+    }
     let ((a, mv, z, b2), (s0, me2)) = open_up_b(t, s, e, Ghost(f), Tracked(bud));
     let ghost rest = zs(z) + mp(seq(b2));
     proof {

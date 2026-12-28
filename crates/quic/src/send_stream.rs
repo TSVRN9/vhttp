@@ -2502,9 +2502,12 @@ impl SendStream {
             assert(s0.lost@[0] == (s, e));
             lemma_piece_space(s0.acked@, s0.lost@, s0.flight@, s0.open_slots(), ab, s0.sent_end, end);
         }
+        // a slice's length is a `usize`, so the two offsets into it cast exactly
+        let held = self.buf.as_slice();
+        let _len = held.len();
         let data = slice_to_vec(
             slice_subrange(
-                self.buf.as_slice(),
+                held,
                 (s - self.acked_base) as usize,
                 (end - self.acked_base) as usize,
             ),
@@ -2647,9 +2650,12 @@ impl SendStream {
         }
         let ghost aw = self.all_written@;
         let ghost old_state = self.state;
+        // a slice's length is a `usize`, so the two offsets into it cast exactly
+        let held = self.buf.as_slice();
+        let _len = held.len();
         let data = slice_to_vec(
             slice_subrange(
-                self.buf.as_slice(),
+                held,
                 (off - self.acked_base) as usize,
                 (end - self.acked_base) as usize,
             ),
@@ -4174,9 +4180,12 @@ impl SendStream {
             assert(s < e);
             lemma_piece_space(s0.acked@, s0.lost@, s0.flight@, s0.open_slots(), ab, s0.sent_end, end);
         }
+        // a slice's length is a `usize`, so the two offsets into it cast exactly
+        let held = self.buf.as_slice();
+        let _len = held.len();
         let data = slice_to_vec(
             slice_subrange(
-                self.buf.as_slice(),
+                held,
                 (s - self.acked_base) as usize,
                 (end - self.acked_base) as usize,
             ),
@@ -4313,9 +4322,12 @@ impl SendStream {
         }
         let ghost aw = self.all_written@;
         let ghost old_state = self.state;
+        // a slice's length is a `usize`, so the two offsets into it cast exactly
+        let held = self.buf.as_slice();
+        let _len = held.len();
         let data = slice_to_vec(
             slice_subrange(
-                self.buf.as_slice(),
+                held,
                 (off - self.acked_base) as usize,
                 (end - self.acked_base) as usize,
             ),

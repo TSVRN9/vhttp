@@ -428,7 +428,7 @@ impl Connection {
         match self.recv_ref(k).build_ack(now, self.local_tp.ack_delay_exponent, room) {
             None => (fs, room),
             // Every range or none, so an ACK reports every packet number not yet reported.
-            Some(a) => if a.ranges.len() + 1 != self.recv_ref(k).range_len() {
+            Some(a) => if a.ranges.len() >= self.recv_ref(k).range_len() || a.ranges.len() + 1 != self.recv_ref(k).range_len() {
                 (fs, room)
             } else {
                 let ghost g = a@;
