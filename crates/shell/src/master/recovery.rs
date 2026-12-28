@@ -687,10 +687,21 @@ pub open spec fn persistent_seen(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Ac
     exists|n: int| 0 < n <= a.len() && #[trigger] persistent_judged(h, cfg, l, a.take(n), to, i, j)
 }
 
+//= https://www.rfc-editor.org/rfc/rfc9002#section-7.6.2
+//# *  across all packet number spaces, none of the packets sent between
+//#    the send times of these two packets are acknowledged;
+/// An ACK frame read named one of the packets `i` to `j`: acknowledged, though the acts say `Acked` only of one that counted and was
+/// still outstanding.
+pub open spec fn named_between(h: Seq<Ev>, a: Seq<Act>, i: int, j: int) -> bool {
+    let xs = pkts(h, a);
+    exists|m: int, n: int| i <= m <= j && 0 <= n < frames_in(h, a).len() && names_pkt((#[trigger] frames_in(h, a)[n]).f, frames_in(h, a)[n].k, #[trigger] xs[m])
+}
+
 /// The last act of `b` counted the second of packets `i` and `j`, and they showed persistent congestion then.
 pub open spec fn persistent_judged(h: Seq<Ev>, cfg: SpecConfig, l: Life, b: Seq<Act>, to: Addr, i: int, j: int) -> bool {
     let xs = pkts(h, b);
     &&& persistent_loss(h, cfg, l, b, to, i, j) && xs[i].k == xs[j].k && lost_together(h, cfg, l, b, xs[i], xs[j])
+    &&& !named_between(h, b, i, j)
     &&& b.last() matches Act::Counted { k, pn, .. } && k == xs[i].k && (pn == xs[i].pn || pn == xs[j].pn)
     &&& is_counted(b, xs[i].k, xs[i].pn) && is_counted(b, xs[j].k, xs[j].pn)
     &&& forall|n: int| 0 <= n < b.len() && ((#[trigger] b[n]) matches Act::Acked { k, .. } && k != xs[i].k) ==> time_of(h, b.take(n))

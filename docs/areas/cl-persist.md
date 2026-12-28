@@ -44,9 +44,9 @@ Left before `persists_counted` can leave `act_ok::window_left`:
   (Initial packets sent at 110, 1150, 1155 and 1300 ms, the last acknowledged at 1410 ms, then a Handshake packet of the client's after `k`
   calls of `backlog_step`): with the acknowledged record, both of the pair and one more lost one taken (`k` = 4) the window is the minimum
   2400; with `k` = 3 (the last lost one not taken) 5985 bytes go. RFC 9002 B.8 judges the lot when it is declared lost.
-- **A number named between: the master clause demands more than the RFC.** `persistent_loss` bars only `is_acked`, and `Act::Acked` is only of
-  a packet that counts and is outstanding. An ACK frame that names an ACK-only packet (or one already declared lost) sent between the two acts
-  on nothing in the master, while quic flags the next record (`acked_step` with `i == j`) and counts no persistent congestion, as §7.6.2 says
-  ("none of the packets sent between ... are acknowledged"). Run the same way, pair at 110 and 1150 ms, the server's ACK-only packet at 600 ms:
-  5988 bytes go if the client's ACK names it, 2397 if not. So `persists_counted` is false of such a life; the clause needs the bar widened to a
-  number any ACK frame named (`ack_got`), which the coordinator rules on.
+- **A number named between: ruled, on the RFC's side.** `persistent_judged` now also bars `named_between`: an ACK frame read named one of the
+  packets `i` to `j`. RFC 9002 §7.6.2: "none of the packets sent between the send times of these two packets are acknowledged"; an ACK that
+  names an ACK-only packet, or one already declared lost, acknowledges it though no `Acked` act says so. Only the demand narrows
+  (`persistent_judged`); `persistent_loss`, and so the excuse `lasts_anew`, are as they were. The near case, no ACK naming one, is still
+  refused (`critic::rtt::lemma_one_frame_counted_between_rejects`). Before the ruling, quic did this and the statement refused it: pair at
+  110 and 1150 ms, the server's ACK-only packet at 600 ms, 5988 bytes go if the client's ACK names it, 2397 if not.
