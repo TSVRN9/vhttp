@@ -1,0 +1,72 @@
+# cl-audit-trusted: TRUSTED.md against the guarantee
+
+## The guarantee and what it rests on
+
+If rustc, Verus and Z3 are correct and the seven premises hold, every line of the program runs according to its spec.
+Behind that sentence stand: the seven premises, the "Trusted base" bullets, the pinned versions, the rows of the
+table, and the unverified scripts of "Scripts" below.
+
+## Removed by this audit
+
+| Was trusted | How it went |
+|---|---|
+| vest_lib 0.2.2: 31 `external_body`, 3 `assume_specification`, 1 axiom, 1 external type, 1 `global size_of usize == 8` (tr-28) | dependency removed. The varint spec (`wire::varint::spec_varint`), its RFC 9000 §16 theorem and the writer are ours; the parser already was. |
+| `usize` taken as 64 bits by wire, quic and h3 proofs (came with the row above; `--no-cheating` does not look into dependencies) | the proofs that used it now hold on any width Verus admits (below). |
+| derived `Clone`/`Copy` rows (tls `Level`, quic types) | not trusted: Verus verifies `derive(Clone)` inside `verus!` and `derive(Copy)` makes no fn; `e9_report_sound` admits no other shipped fn outside. The rows' text was also false (quic derives `Clone, Copy` without `test-support`). |
+| "a `ghost` line's fn returns unit and does nothing", for any fn a manifest names | `ctmir::policy::ghost_shape` admits one path, the fixtures' shim. |
+
+What replaced the width assumption:
+
+- `walk`, `walk_b`, the fragment count and the CRYPTO run count are `u64`.
+- `Arena::lemma_len_fits`: a view's length fits `usize`.
+- New `requires`, each met by its callers: `encode_section_c` (`fs + 2 <= usize::MAX`), `H3ServerApi::crypto_read`
+  (`max <= usize::MAX`).
+- `ack_deadline_of` returns `None` on a range count that would not fit.
+
+## The list
+
+"Kept" means nothing here could be proved away: the reason is in the row's own last cell.
+
+| Item | State after the audit |
+|---|---|
+| Premises 1 to 7 | the owner's fixed list; not work of this audit |
+| Base: rustc, Verus with `by (compute)`, Z3, vstd | kept |
+| Base: UDP stack, clock, getrandom | kept |
+| Base: `crates/os` | kept (ct-front-os-forward) |
+| Base: RFC formalizations | kept: no proof reaches the English |
+| Base: `Vec` lengths not capacity; one std sentence on `capacity` | kept |
+| Pinned versions; test-only dependency list | match `Cargo.lock` and the pin files; vest_lib lines gone |
+| Timing rows: AES/GCM/SHA/HMAC/HKDF, P-256/ECDSA, RSA | kept (below MIR) |
+| CT check scope | counts match `tools/ct-driver/taint.txt` (11 public, 2 length, 5 verdict, 26 exclusions; the text said 28, fixed) |
+| Secret lifetime | kept (tr-43; erasure cannot be stated) |
+| CT front end: MIR dump | kept; vest_lib sentences gone |
+| E9's Verus-configuration record | kept (fd6-vrun-flags) |
+| `ct-front` | kept; 37 cost roots matches `cost-targets.txt` |
+| CT manifest | kept; the `ghost` sentence narrowed (above) |
+| CT semantics | kept |
+| Compiler and CPU | kept |
+| Cost model | kept; said `ct-check.sh` diffs 36 parser verdicts, it is `claim_ok` over 37 cost roots, fixed |
+| Four `ct-declassify` outcome rows (gcm, p256, ecdsa) and three retry rows of `attempt` | kept: the first are proved equal to the return and listed for the gate; the retry ones are public only by probability |
+| Generated specs; SHA-256, HMAC/HKDF, AES-GCM, P-256, ECDSA, RSA-PSS specs | kept: transcriptions. `ECDSA_SIGN_MAX_ATTEMPTS` is 4, as said |
+| `by (compute)` results | kept (part of Verus) |
+| RFC-quantity gate | kept (sc-rfcq-resolve, sc-rfcq-meaning) |
+| Kernel duvet exceptions | kept (sc-cf-shell-exceptions) |
+| Cost-charge gate | kept (cat-C15-semantic-cost) |
+| Text gates' `main` and script | kept (9t7) |
+
+How far "the text is true" was checked: `tools/doclint.py` finds every identifier, path and line TRUSTED.md names
+(it reports nothing for TRUSTED.md); the counts, versions and pins above were compared by hand. The long prose of the
+timing, CT scope, CT semantics and `Vec` bullets was not re-read sentence by sentence against the code.
+
+## Scripts a claim rests on
+
+Proved checkers with an unverified caller: `ct-check.sh` (ct-front row), `textgate.sh` (text gates row).
+With a row or a named gap: `cost-charge.sh`, `rfc-quantity.sh` (rows), `ct-binary.sh` (compiler row),
+`declassify-gate.sh` (ct-front row), `acceptance.sh` (aud-F6, cat-C5), `ask-sites.sh` (mem-ask-sites).
+Without: the run of record itself (tr-run-record) and the rest (tr-scripts). TRUSTED.md may not grow, so these are
+open rows in `docs/carryovers.tsv`.
+
+## Left behind
+
+Names of `vest_lib` in ctmir's std-model and ghost tables match nothing any more (dead branches, not removed).
+`tools/rfc-quantity-allow.txt` still vouches for the two removed varint predicates (the merge's file).
