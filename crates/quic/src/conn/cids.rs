@@ -2385,6 +2385,7 @@ impl Connection {
         requires
             old(self).wf(),
             old(self).paths.has(q),
+            old(self).paths.may_ask(q),
         ensures
             Connection::n9_from(*old(self), *final(self), rand@),
             final(self).amp_grew(*old(self)),
@@ -2804,6 +2805,7 @@ impl Connection {
         let path = self.paths.active();
         // §9, §9.3: not if validation is already underway (preflight M9).
         let fresh = matches!(self.paths.state(path), PathState::Unvalidated);
+        proof { self.paths.lemma_two_paths(path, before); }
         self.ask_if(fresh, path, now, rand);
         let ghost s1 = *self;
         proof {
@@ -2817,6 +2819,10 @@ impl Connection {
             assert(pto == s0.pto_spec());
         }
         let waits = self.paths.challenge_waits(before, self.now, pto);
+        proof {
+            assert(s1.paths.has(path));
+            self.paths.lemma_two_paths(path, before);
+        }
         self.ask_if(!waits, before, now, rand);
         proof {
             assert(self.paths.wf()) by { reveal(parts::wf_parts); }
@@ -2902,6 +2908,7 @@ impl Connection {
             old(self).wf(),
             old(self).paths.has(q),
             old(self).chal_used <= 3,
+            go ==> old(self).paths.may_ask(q),
         ensures
             Connection::asks(*old(self), *final(self), now, rand@),
             final(self).wf(),
