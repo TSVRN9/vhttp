@@ -557,11 +557,12 @@ pub proof fn lemma_rested_told(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>
     lemma_rested_at(h, cfg, run, units, ls, k, c, x, until);
 }
 
-/// What of `lifted` rests on the output alone, not on the work left: the probes, the challenges, and what waits for time. So it is said of a
+/// What of `lifted` rests on the output alone, not on the work left: the probes (of a handshake under way or not yet, too), the challenges, and
+/// what waits for time. So it is said of a
 /// connection in the backlog too.
 pub open spec fn sent_duty(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, d: Duty) -> bool {
     ||| d matches Duty::Probe(k, _) && k is OneRtt
-    ||| d is Probe && under_way(h, cfg, l, a, d)
+    ||| d is Probe && (under_way(h, cfg, l, a, d) || early(h, cfg, l, a, d))
     ||| d matches Duty::Challenge(x) && !owes_wide(h, cfg, l, a, x)
     ||| d matches Duty::Wake(t) && timer_at(h, cfg, l, a, t)
 }
@@ -596,8 +597,10 @@ pub proof fn lemma_sent_told(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, 
             lemma_probed_at(h, cfg, run, units, ls, k, c, x);
             if kd is OneRtt {
                 lemma_probe_debt(g, cfg, l, a, until, n);
-            } else {
+            } else if under_way(g, cfg, l, a, d) {
                 lemma_early_debt(g, cfg, l, a, until, kd, n);
+            } else {
+                lemma_first_debt(g, cfg, l, a, until, kd, n);
             }
         },
         Duty::Challenge(_) => {
@@ -625,7 +628,7 @@ pub open spec fn again_duty(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, d
     ||| d is Settle || d is Retire || d is Stop
     ||| d is Echo && tracked(h, cfg, l, a) < quic::api::recovery::MAX_RECORDS
     ||| d is Done && tracked(h, cfg, l, a) < quic::api::recovery::MAX_RECORDS
-    ||| d is Crypto && under_way(h, cfg, l, a, d)
+    ||| d is Crypto && (under_way(h, cfg, l, a, d) || early(h, cfg, l, a, d))
     ||| d matches Duty::Stream(id, o) && o < high(frames_out(h, a), id)
     ||| d matches Duty::Reset(id) && reset_by(frames_out(h, a), id)
 }
