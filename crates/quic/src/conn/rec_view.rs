@@ -167,7 +167,7 @@ pub open spec fn let_out(c: SpecConn, e: crate::api::ld_timer::LdEnv) -> bool {
 /// The timer makes no room.
 pub proof fn lemma_let_before(o: SpecConn, n: SpecConn, e: crate::api::ld_timer::LdEnv)
     requires
-        crate::api_spec::conn_paths::conn_paths_kept(o, n),
+        forall|q: PathId| #[trigger] n.paths.paths.has(q) == o.paths.paths.has(q),
         crate::api_spec::conn_paths::conn_paths_timed(o, n),
         let_out(n, e),
     ensures
