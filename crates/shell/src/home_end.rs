@@ -173,86 +173,6 @@ pub proof fn lemma_right_quits(h: Seq<Ev>, cfg: SpecConfig, l: Life, b: Seq<Act>
     }
 }
 
-/// Datagrams sent by a connection that had everything done.
-#[verifier::spinoff_prover]
-pub proof fn lemma_settled_sent(h: Seq<Ev>, cfg: SpecConfig, l: Life, x: Addr, b: Seq<Act>, xs: Seq<Act>, n: int)
-    requires
-        all_settled(h, cfg, l, b),
-        all_verdicts(h, cfg, l, b),
-        rulings(h, cfg, l, x, b),
-        risen(h, b, xs),
-        forall|i: int| 0 <= i < xs.len() ==> (#[trigger] xs[i]) is Sent,
-        0 <= n <= xs.len(),
-    ensures
-        all_settled(h, cfg, l, b + xs.take(n)),
-        all_verdicts(h, cfg, l, b + xs.take(n)),
-        rulings(h, cfg, l, x, b + xs.take(n)),
-        frames_in(h, b + xs.take(n)) == frames_in(h, b),
-    decreases n,
-{
-    let g = b + xs.take(n);
-    if n == 0 {
-        assert(g =~= b);
-    } else {
-        lemma_settled_sent(h, cfg, l, x, b, xs, n - 1);
-        let (f, y) = (b + xs.take(n - 1), xs[n - 1]);
-        assert(y is Sent);
-        assert(g =~= f + seq![y]);
-        assert(g.drop_last() =~= f && g.last() == y);
-        lemma_said_rulings(h, cfg, l, f, b, xs, n - 1, x);
-        lemma_over_settled(h, cfg, l, f);
-        assert(frames_in(h, g) =~= frames_in(h, f));
-        lemma_settled_push(h, cfg, l, f, y);
-        lemma_verdicts_push(h, cfg, l, f, y);
-        assert(g =~= f.push(y));
-    }
-}
-
-/// One more, sent when nothing was left to say.
-#[verifier::spinoff_prover]
-proof fn lemma_settled_push(h: Seq<Ev>, cfg: SpecConfig, l: Life, f: Seq<Act>, y: Act)
-    requires
-        all_settled(h, cfg, l, f),
-        settled(h, cfg, l, f),
-    ensures
-        all_settled(h, cfg, l, f.push(y)),
-{
-    hide(settled);
-    reveal(all_settled);
-    let g = f.push(y);
-    assert forall|m: int| 0 <= m < g.len() && ((#[trigger] g[m]) is Tick || g[m] is Opened || g[m] is Sent) implies settled(h, cfg, l, g.take(m)) by {
-        assert(g.take(m) =~= f.take(m));
-        assert(f.take(f.len() as int) =~= f);
-        if m < f.len() {
-            assert(g[m] == f[m]);
-        }
-    }
-}
-
-#[verifier::spinoff_prover]
-proof fn lemma_verdicts_push(h: Seq<Ev>, cfg: SpecConfig, l: Life, f: Seq<Act>, y: Act)
-    requires
-        all_verdicts(h, cfg, l, f),
-        y is Sent,
-    ensures
-        all_verdicts(h, cfg, l, f.push(y)),
-{
-    hide(verdict_ok);
-    reveal(all_verdicts);
-    let g = f.push(y);
-    assert forall|m: int| 0 <= m < g.len() implies match #[trigger] g[m] {
-        Act::Acked { k, pn } => verdict_ok(h, cfg, l, g.take(m), k, pn, None),
-        Act::Lost { k, pn, est } => verdict_ok(h, cfg, l, g.take(m), k, pn, Some(est)),
-        Act::Counted { k, pn, .. } => to_count(h, cfg, l, g.take(m), k, pn),
-        _ => true,
-    } by {
-        if m < f.len() {
-            assert(g[m] == f[m]);
-            assert(g.take(m) =~= f.take(m));
-        }
-    }
-}
-
 pub proof fn lemma_put_all_sent(b: Seq<Act>, xs: Seq<Act>)
     requires
         forall|i: int| 0 <= i < xs.len() ==> (#[trigger] xs[i]) is Sent,
@@ -527,46 +447,6 @@ proof fn lemma_right_transmit(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: S
         assert(xs[v] == a2[m + v]);
     }
     lemma_right_quits(h, cfg, l, b, xs);
-}
-
-/// `n` datagrams sent by a connection that had everything done, and then closes.
-#[verifier::spinoff_prover]
-proof fn lemma_right_mixed(h: Seq<Ev>, cfg: SpecConfig, l: Life, x: Addr, b: Seq<Act>, xs: Seq<Act>, n: int)
-    requires
-        all_settled(h, cfg, l, b),
-        all_verdicts(h, cfg, l, b),
-        all_due(h, cfg, l, b),
-        all_lasting(h, cfg, l, b),
-        rulings(h, cfg, l, x, b),
-        0 <= n <= xs.len(),
-        risen(h, b, xs.take(n)),
-        forall|i: int| 0 <= i < xs.len() ==> (#[trigger] xs[i]) is Sent,
-        forall|i: int| n <= i < xs.len() ==> quit_act(#[trigger] xs[i]),
-    ensures
-        all_right(h, cfg, l, put_all(b, xs)),
-{
-    hide(rulings);
-    let zs = xs.take(n);
-    assert(zs.take(n) =~= zs);
-    assert forall|v: int| 0 <= v < zs.len() implies (#[trigger] zs[v]) is Sent by {
-        assert(zs[v] == xs[v]);
-    }
-    lemma_settled_sent(h, cfg, l, x, b, zs, n);
-    let g = b + zs;
-    assert(still_on(b, g)) by {
-        assert(g.take(b.len() as int) =~= b);
-    }
-    lemma_due_on(h, cfg, l, b, g);
-    lemma_lasting_more(h, cfg, l, b, zs);
-    lemma_right_settled(h, cfg, l, g);
-    let us = xs.skip(n);
-    assert forall|v: int| 0 <= v < us.len() implies quit_act(#[trigger] us[v]) && us[v] is Sent by {
-        assert(us[v] == xs[n + v]);
-    }
-    lemma_right_quits(h, cfg, l, g, us);
-    lemma_put_all_sent(g, us);
-    lemma_put_all_sent(b, xs);
-    assert(g + us =~= b + xs);
 }
 
 /// What such a unit sent before the connection ended, and the history that ended.
