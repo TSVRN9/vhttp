@@ -87,6 +87,8 @@ FRAME_KEPT = {op: KEPT_CIDS for op in ('backlog_step', 'discard_closed', 'poll_t
 # Connection's fields (read from its struct by main): one a vocabulary body reads must have a DOMAIN entry.
 FIELDS_ALL = set()
 OPAQUE = set()  # vocabulary accessors marked #[verifier::opaque]: their unfold and bridge reveal them
+# Accessors whose body is one `forall` that Z3 does not see to be its own copy when the module is large: the unfold says it (`assert forall`).
+STATED = {'crypto_held_ok'}
 VIEWED = {'events', 'cid_updates', 'tokens_registered', 'out_log', 'rx_log', 'polled', 'tls_out', 'issued_g', 'add_mark', 'od_add', 'routed_g', 'dirty_g', 'tls_left'}  # Vec / Ghost: the view holds `@`
 
 # Ops that only set the clock, to `clamped` of the call's time (each caller's own ensures says so).
@@ -664,6 +666,10 @@ def unfold_file(vdefs):
               '    ensures', '        %s == ({' % call] + ['            ' + l for l in b] + ['        }),', '{']
         if n in OPAQUE:
             o.append('    reveal(%sv_%s);' % ('SpecConn::' if method else '', n))
+        if n in STATED:
+            if not b[0].startswith('forall|') or '==>' in ''.join(b):
+                sys.exit('sc_conn_view: %s: STATED takes a body that is one forall without an implication' % n)
+            o += ['    if %s {' % call, '        assert ' + b[0]] + ['        ' + l for l in b[1:]] + ['        by {}', '    }']
         o += ['}', '']
     o.append('} // verus!')
     return '\n'.join(o) + '\n'
