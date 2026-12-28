@@ -38,8 +38,14 @@ bound on the backlog steps that takes (`rec_measure` falls with each). It is no 
   (`SendStream::lemma_new_held`). `able` has no such excuse, so it needs a ruling and a `kept_back` of CRYPTO frames. The proof then needs of quic,
   for the Handshake context, what `streams::told` has of a stream: each of the 4 places holds a piece that was sent as a frame (`cuts_said`), and a
   byte whose acknowledgement recovery reported is `ackd` (`tx_known`). `conn_crypt` has only the other direction (`low_heard`).
-- Crypto and Probe before the client's first Handshake packet, and an Initial ACK's wake and the Initial probe timeout: unchanged from
-  docs/areas/cl-shake.md. They need that a path counts at least `bytes_from`; row owes-uncounted, which stood before it, is closed.
+- Before the client's first Handshake packet: CRYPTO data of the Initial level (the CRYPTO lemmas are of the Handshake level only); the duties where
+  `master::bytes_from` leaves room though the datagrams the acts opened or refused do not (`heard_room`; row owes-pathless keeps the two apart).
+- `due_at` dates an unanswered packet by `time_of(h, a.take(i))`, which is 0 for a life's first act: for the first Initial the statement asks the
+  wait to end by time 0, so `first_ack_by` has only later ones. Needs the statement or `time_of` looked at.
+
+## Before the first Handshake packet (`early`)
+A path counts at least the bytes of the datagrams its life was given (`shell::amps_low::lemma_lows_upto`), so `lifted` has, at a wait, the probes and
+Handshake CRYPTO data (`home_first`) and the wakes for an Initial ACK and the Initial and Handshake probe timeouts (`home_first_wake`).
 
 ## Checked
 quic and shell whole on seed 0 (`scripts/quick.sh`; dearest `quic::conn::Connection::rewrite_stale` 7,524,521 and
