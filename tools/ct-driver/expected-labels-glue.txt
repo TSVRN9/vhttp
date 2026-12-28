@@ -170,6 +170,7 @@ quic checked quic::pn::read_pn_masked secret=b,pn_len ret=s
 quic checked quic::route::ct_eq_token secret=a,b ret=s
 quic checked quic::stateless::ResetKey::answer secret=self,rand ret=s
 quic checked quic::stateless::reset_token secret=key ret=s
+quic checked vstd::prelude::Ghost::assume_new_fallback secret= ret=p
 quictls checked vstd::prelude::Tracked::assume_new_fallback secret= ret=p
 loader checked byteq::live::copy secret=s ret=s
 loader checked byteq::live::free secret=v ret=p
