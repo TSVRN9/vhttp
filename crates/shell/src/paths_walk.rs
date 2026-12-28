@@ -167,6 +167,7 @@ pub proof fn lemma_tab_upto(h: Seq<Ev>, cfg: SpecConfig, l: Life, q: Seq<Act>, o
 }
 
 /// All the frames of a packet, and the steps after them that no frame decides: where the history ends every path is the model's.
+#[verifier::spinoff_prover]
 pub proof fn lemma_tab_packet(h: Seq<Ev>, cfg: SpecConfig, l: Life, q: Seq<Act>, o: Act, r: LdRun, e: LdRun, m: Map<PathId, Addr>, w: PathId, at: u64, tp: AckTp)
     requires
         tab_home(h, q, o, m),
@@ -185,14 +186,36 @@ pub proof fn lemma_tab_packet(h: Seq<Ev>, cfg: SpecConfig, l: Life, q: Seq<Act>,
         mid_tab(h, cfg, l, q, o, o->Opened_p.frames.len() as int, e.now_state(), m),
         e.now_state().clock == r.now_state().clock,
 {
-    let (k, n) = (o->Opened_p.kind, o->Opened_p.frames.len() as int);
+    hide(tp_is);
+    hide(tab_home);
+    hide(current_path);
+    let n = o->Opened_p.frames.len() as int;
     assert(o->Opened_p.frames.take(n) =~= o->Opened_p.frames);
     let d = lemma_tab_upto(h, cfg, l, q, o, n, r, e, m, w, at, tp);
+    lemma_tab_tail(h, cfg, l, q, o, n, r, d, e, m);
+}
+
+/// The steps from `d` to `e` that no frame decides, of a history from `r` that starts no path: they leave every path the model's.
+#[verifier::spinoff_prover]
+proof fn lemma_tab_tail(h: Seq<Ev>, cfg: SpecConfig, l: Life, q: Seq<Act>, o: Act, n: int, r: LdRun, d: LdRun, e: LdRun, m: Map<PathId, Addr>)
+    requires
+        mid_tab(h, cfg, l, q, o, n, d.now_state(), m),
+        d.grew(r),
+        ld_ok(e),
+        ld_idle(d, e),
+        one_path(r, e),
+        o->Opened_p.kind is OneRtt || e.now_state().v.space_gen[sp(o->Opened_p.kind)] == 0,
+    ensures
+        mid_tab(h, cfg, l, q, o, n, e.now_state(), m),
+        e.now_state().clock == d.now_state().clock,
+{
+    let k = o->Opened_p.kind;
     assert(one_path(d, e)) by {
         reveal(LdRun::grew);
-        assert forall|i: int| d.steps.len() <= i < e.steps.len() implies !((#[trigger] e.steps[i]).act is Path) && !(e.steps[i].act is Reset) by {
-            assert(r.steps.len() <= d.steps.len());
-        }
+        assert(r.steps.len() <= d.steps.len());
+    }
+    assert(d.steps.len() <= e.steps.len()) by {
+        reveal(ld_idle);
     }
     lemma_still(d, e, k, e.steps.len() as int);
     assert(e.at(e.steps.len() as int) == e.now_state());
