@@ -20,8 +20,8 @@ mm-persist-all.patch is applied, with its four failures against this tree fixed:
 lost with only losses between). Critic `critic::rtt::lemma_one_frame_counted_between_rejects` covers the second arm.
 
 Left before `persists_counted` can leave `act_ok::window_left`:
-1. Nothing calls `home_judged::lemma_judged_taken`, `lemma_judged_more`, `home_lots::lemma_lotted_step` or `lemma_stamps_step`: no induction
-   over a life carries `lotted`, `stamps` and `judged_all` (`home_lasting`'s unit and run lemmas are the pattern).
+1. One step of a run carries `judged_at` (`home_judged::lemma_judged_step`, five seeds), and nothing calls it: still to write are the range,
+   the unit's weave and the life (`home_lasting::lemma_lasting_range`, `lemma_lasting_woven`, `lemma_unit_lasting`, `lemma_lasting_upto`).
 2. What `judged_all` excepts is to be disproved: the space given up, a number between the two named, another `max_ack_delay` (the mad
    lemma: the client's parameters are in before the first sample), and a batch still waiting at a datagram sent.
 3. The second arm: that two losses of one look for losses come from one step of the run, so that no act of the controller lies between them.
