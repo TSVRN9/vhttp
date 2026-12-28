@@ -27,6 +27,7 @@ impl Connection {
         &&& rx_evs_in_order(cx.packets, evs)
         &&& rx_rec_complete(evs, cx.path, cx.packets, b.rx_rec_req(a, cx.path))
         &&& crate::api_spec::path_heard::paths_heard(a.paths, b.paths, evs, a.hs_path, cx, false)
+        &&& crate::api_spec::path_reset::resets_traced(a.paths, b.paths, evs, cx.packets)
     }
 
     /// The received histories only grow (`RecvPns::received_pns`), the Initial space does not come back, nor does an ended connection.
@@ -195,7 +196,7 @@ impl Connection {
     pub(super) proof fn lemma_work_one(a: Connection, b: Connection, e: RxRecEv, cx: RxCx)
         requires
             rx_rec_ev_ok(a.rec_st(), b.rec_st(), e, cx.path, cx.packets, cx.now, cx.tp),
-            !(e is Burst) && !(e is DiscardInitial) && !(e is AddPath),
+            !(e is Burst) && !(e is DiscardInitial) && !(e is AddPath) && !(e is Validated),
             crate::api_spec::path_heard::paths_heard(a.paths, b.paths, seq![e], a.hs_path, cx, false),
             Connection::rx_owes_base(a, b, cx.path),
             Connection::rx_no_validated(a, b),
@@ -240,6 +241,9 @@ impl Connection {
         }
         lemma_complete_cat(e1, e2, cx.path, cx.packets, r1, r2, r);
         crate::api_spec::path_heard::lemma_heard_cat(a.paths, b.paths, c.paths, e1, e2, a.hs_path, cx, false);
+        crate::api_spec::path_reset::lemma_heard_grew(a.paths, b.paths, e1, a.hs_path, cx, false);
+        crate::api_spec::path_reset::lemma_heard_grew(b.paths, c.paths, e2, a.hs_path, cx, false);
+        crate::api_spec::path_reset::lemma_resets_cat(a.paths, b.paths, c.paths, e1, e2, cx.packets);
     }
 
     /// The datagram's work, and what its paths did (`paths_heard` with the count), is `rx_rec_steps` (the relation
@@ -296,6 +300,12 @@ impl Connection {
         Connection::lemma_came_trans(a, b, c, cx.packets);
         crate::api_spec::path_heard::lemma_heard_cat(a.paths, b.paths, c.paths, Seq::empty(), e, a.hs_path, cx, true);
         assert(Seq::<RxRecEv>::empty() + e =~= e);
+        assert(crate::api_spec::path_reset::resets_traced(b.paths, c.paths, e, cx.packets)) by {
+            reveal(Connection::rx_work);
+        }
+        crate::api_spec::path_reset::lemma_heard_grew(a.paths, b.paths, Seq::empty(), a.hs_path, cx, true);
+        crate::api_spec::path_reset::lemma_heard_grew(b.paths, c.paths, e, a.hs_path, cx, false);
+        crate::api_spec::path_reset::lemma_resets_cat(a.paths, b.paths, c.paths, Seq::empty(), e, cx.packets);
         Connection::lemma_steps_pre(a, b, c, e, cx);
     }
 
@@ -351,6 +361,7 @@ impl Connection {
             b.amp_grew(a),
             b.hs_path == a.hs_path,
             crate::api_spec::path_heard::paths_heard(a.paths, c.paths, e, a.hs_path, cx, true),
+            crate::api_spec::path_reset::resets_traced(a.paths, c.paths, e, cx.packets),
         ensures
             Connection::rx_steps(a, c, cx),
     {
@@ -582,6 +593,33 @@ impl Connection {
         assert(rx_evs_in_order(cx.packets, Seq::<RxRecEv>::empty()));
     }
 
+    /// A path the PATH_RESPONSE step validated has, in its trace, the answer that did it.
+    proof fn lemma_answer_traced(a: Paths, b: Paths, q: PathId, cx: RxCx, i: nat, j: nat, d: [u8; 8])
+        requires
+            a.wf(),
+            b.wf(),
+            a.has(q),
+            !(a.state_spec(q) is Validated),
+            b.state_spec(q) is Validated,
+            crate::api_spec::path_heard::paths_step(a, b, crate::api_spec::path_heard::PathWhy::Response(d), cx.now, cx.rand),
+            rx_frame(cx.packets, i, j) == Some(SpecFrame::PathResponse(d@)),
+        ensures
+            crate::api_spec::path_reset::answered_by(a, b, q, cx.packets, i, j),
+    {
+        reveal(crate::api_spec::path_heard::paths_step);
+        let (t, u) = (crate::api_spec::path_heard::tr(a, q), crate::api_spec::path_heard::tr(b, q));
+        assert(b.ever(q) == a.ever(q));
+        a.lemma_val(q);
+        b.lemma_val(q);
+        assert(crate::api_spec::path_heard::tr_grew(t, u));
+        assert forall|m: int| t.len() <= m < u.len() implies !(#[trigger] u[m] is Validated) by {
+            assert(crate::api_spec::path_heard::why_ok(crate::api_spec::path_heard::PathWhy::Response(d), u[m], cx.now, cx.rand));
+        }
+        let n = crate::api_spec::path_reset::lemma_validating(t, u);
+        assert(crate::api_spec::path_heard::why_ok(crate::api_spec::path_heard::PathWhy::Response(d), u[n], cx.now, cx.rand));
+        assert(crate::api_spec::path_reset::validates_at(t, u, n, d));
+    }
+
     /// RFC 9000 §9.4 on frame `j` of packet `i`, a PATH_RESPONSE that validated `q` (and only `q`).
     pub(super) proof fn lemma_frame_validated(a: Connection, b: Connection, q: PathId, cx: RxCx, i: int, j: int, ok: bool, d: [u8; 8])
         requires
@@ -594,6 +632,9 @@ impl Connection {
             crate::api_spec::ld_heard::did_one(a.ld_run(), b.ld_run(), crate::api_spec::ld_run::LdAct::Reset { q: path_slot(q) }),
             Connection::rx_owes_base(a, b, cx.path),
             forall|q2: PathId| #[trigger] Connection::newly_validated(a, b, q2) ==> q2 == q,
+            Connection::newly_validated(a, b, q),
+            a.paths.wf(),
+            b.paths.wf(),
         ensures
             Connection::rx_frame_work(a, b, seq![RxRecEv::Validated(q, i as nat, j as nat)], cx, i, j, ok),
     {
@@ -610,6 +651,8 @@ impl Connection {
         crate::api_spec::path_heard::lemma_heard_step(a.paths, b.paths, seq![e], a.hs_path, cx, crate::api_spec::path_heard::PathWhy::Response(d), i as nat, j as nat);
         crate::api_spec::path_by::lemma_by_step(a.paths, b.paths, a.hs_path, crate::api_spec::path_heard::PathWhy::Response(d), cx.now, cx.rand, cx.packets[i], iset![cx.packets[i]]);
         assert(seq![e][0] == e);
+        Connection::lemma_answer_traced(a.paths, b.paths, q, cx, i as nat, j as nat, d);
+        assert(crate::api_spec::path_reset::resets_traced(a.paths, b.paths, seq![e], cx.packets));
         lemma_sound_one(a.rec_st(), b.rec_st(), e, cx);
         let req = b.rx_rec_req(a, cx.path);
         assert forall|k: PacketKind, pn: u64| !#[trigger] (req.recorded)((k, pn)) by {
@@ -963,6 +1006,8 @@ impl Connection {
         assert(e + Seq::<RxRecEv>::empty() =~= e);
         Connection::lemma_came_same(b, c, cx.packets);
         Connection::lemma_came_trans(a, b, c, cx.packets);
+        crate::api_spec::path_reset::lemma_heard_grew(b.paths, c.paths, Seq::empty(), a.hs_path, cx, false);
+        crate::api_spec::path_reset::lemma_resets_later(a.paths, b.paths, c.paths, e, Seq::empty(), cx.packets);
     }
 
     // ---- A packet (`on_packet_b`).
@@ -1096,6 +1141,11 @@ impl Connection {
             }
         }
         assert(rx_rec_complete(e, cx.path, cx.packets, r));
+        assert(crate::api_spec::path_reset::resets_traced(a.paths, c.paths, e, cx.packets)) by {
+            reveal(Connection::rx_work);
+            crate::api_spec::path_reset::lemma_heard_grew(b.paths, c.paths, e2, a.hs_path, cx, false);
+            crate::api_spec::path_reset::lemma_resets_later(a.paths, b.paths, c.paths, e1, e2, cx.packets);
+        }
         assert forall|x: int| 0 <= x < e.len() implies rx_ev_pos(cx.packets, #[trigger] e[x]).0 == i by {
             if x < e1.len() {
                 assert(e[x] == e1[x]);
