@@ -866,6 +866,8 @@ pub proof fn lemma_first_dropped_rejects(o: SpecQuicServer, n: SpecQuicServer, d
     ensures
         !drops_by(o, n, d, path, now, took),
 {
+    hide(listed_by);
+    hide(app_after);
     let (c, ps) = (o.h3s.conn, heads(listed_by(o, d, now)).take(took.len() as int));
     let l = c.rx_log + marked_pkts(path, rx_time(c, now), c.out_log.len(), ps, took.take(0));
     assert(l =~= c.rx_log);

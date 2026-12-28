@@ -175,6 +175,24 @@ pub proof fn lemma_refused_head(v: SpecQuicServer, d: Seq<u8>, off: nat, c: u64,
     }
 }
 
+/// `turn_lost`, from what it asks.
+proof fn lemma_turn_intro(o: SpecQuicServer, n: SpecQuicServer, d: Seq<u8>, path: PathId, now: u64, off: nat, p: SpecPlain, ps: Seq<SpecPlain>, took: Seq<bool>,
+    i: int)
+    requires
+        took.len() == ps.len() && 0 <= i < ps.len() && ps[i] == p && !took[i],
+        (got_pkts(o.log) + marked(ps, took)).is_prefix_of(got_pkts(n.log)),
+        app_after(o.log, n.log, marked(ps, took)),
+        o.keys[0] is None && o.keys[1] is None ==> forall|j: int| 0 <= j < ps.len() ==> (#[trigger] ps[j]).kind is OneRtt,
+        dropped_for(o.h3s.conn, n.h3s.conn, path, d.len() as usize, rx_time(o.h3s.conn, now), ps, took, i),
+        forall|j: int| 0 <= j < i && #[trigger] took[j] ==> lies_before(o, d, off, ps[j]),
+        forall|j: int| 0 <= j <= i ==> first_id(d, (#[trigger] ps[j]).dcid),
+        turn_places(o, n, d, now, off, took, i),
+    ensures
+        turn_lost(o, n, d, path, now, off, p, ps, took, i),
+{
+    reveal(turn_lost);
+}
+
 proof fn lemma_left_turn(o: SpecQuicServer, n: SpecQuicServer, d: Seq<u8>, path: PathId, now: u64, off: nat, p: SpecPlain, bad: bool, took: Seq<bool>, offs: Seq<nat>, i: int)
     requires
         opens_ready(o),
@@ -186,6 +204,10 @@ proof fn lemma_left_turn(o: SpecQuicServer, n: SpecQuicServer, d: Seq<u8>, path:
 {
     hide(listed_by);
     hide(over_by);
+    hide(walk_offs);
+    hide(cx_of);
+    hide(app_after);
+    hide(placed_all);
     let all = listed_by(o, d, now);
     let ps = heads(all).take(took.len() as int);
     assert(placed_all(cx_of(o, d, now), 0, o.kp, all, offs)) by {
@@ -198,11 +220,20 @@ proof fn lemma_left_turn(o: SpecQuicServer, n: SpecQuicServer, d: Seq<u8>, path:
     lemma_listed_front(o, d, now, offs, took, off, p, bad, i);
     assert((got_pkts(o.log) + marked(ps, took)).is_prefix_of(got_pkts(n.log)));
     assert(app_after(o.log, n.log, marked(ps, took)));
-    assert(turn_places(o, n, d, now, off, took, i)) by {
-        lemma_listed_places(o, n, d, now, offs, took, i);
+    assert(o.keys.len() == 3) by {
+        reveal(crate::api_spec::qs_link::rx_ready);
+        reveal(crate::api_spec::qs_opens::opens_ready);
     }
+    lemma_listed_places(o, n, d, now, offs, took, i);
     assert(dropped_for(o.h3s.conn, n.h3s.conn, path, d.len() as usize, rx_time(o.h3s.conn, now), ps, took, i));
-    reveal(turn_lost);
+    assert(o.keys[0] is None && o.keys[1] is None ==> forall|j: int| 0 <= j < ps.len() ==> (#[trigger] ps[j]).kind is OneRtt) by {
+        if o.keys[0] is None && o.keys[1] is None {
+            assert forall|j: int| 0 <= j < ps.len() implies (#[trigger] ps[j]).kind is OneRtt by {
+                assert(ps[j] == heads(all)[j]);
+            }
+        }
+    }
+    lemma_turn_intro(o, n, d, path, now, off, p, ps, took, i);
 }
 
 /// The offsets rise, so the entries in front of `i` lie in front of it and those behind it do not; and with only 1-RTT keys left nothing is listed in
@@ -221,7 +252,6 @@ proof fn lemma_listed_places(o: SpecQuicServer, n: SpecQuicServer, d: Seq<u8>, n
         o.keys[0] is None && o.keys[1] is None ==> forall|j: int| 0 <= j < took.len() ==> (#[trigger] heads(listed_by(o, d, now))[j]).kind is OneRtt,
 {
     hide(listed_by);
-    hide(places_by);
     hide(opened_at);
     hide(refused_at);
     let all = listed_by(o, d, now);
