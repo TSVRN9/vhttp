@@ -267,7 +267,7 @@ impl Client {
             odcid,
             scid,
             dcid: odcid.to_vec(),
-            keys: [Some(swapped(initial_keys(&odcid))), None, None],
+            keys: [Some(swapped(initial_keys(&odcid, vstd::prelude::Tracked::assume_new()))), None, None],
             pn: [0; 3],
             rx: Default::default(),
             tx_off: [0; 3],
@@ -1225,7 +1225,7 @@ fn retry_of(out: &[Vec<u8>]) -> (Vec<u8>, Vec<u8>) {
 
 /// A padded client Initial to `dcid` with `token`, carrying `ch`.
 fn token_initial(dcid: &[u8], token: &[u8], ch: &[u8], pn: u64) -> Vec<u8> {
-    let k = swapped(initial_keys(dcid)).tx;
+    let k = swapped(initial_keys(dcid, vstd::prelude::Tracked::assume_new())).tx;
     let mut pt = Vec::new();
     pt.extend_from_slice(&[0x06, 0x00, 0x40 | (ch.len() >> 8) as u8, ch.len() as u8]);
     pt.extend_from_slice(ch);

@@ -5,6 +5,8 @@ use crypto::ecdsa::*;
 use crypto::rsa::*;
 use byteq::capvec::CapVec;
 use vstd::prelude::*;
+use crate::ask::A_SIGN;
+use byteq::budget::Room;
 
 verus! {
 
@@ -129,14 +131,17 @@ pub proof fn lemma_cv_sig_len(key: SpecSigningKey, th: Seq<u8>, salt: Seq<u8>)
     }
 }
 
-pub fn cv_content(th: &[u8; 32]) -> (res: (Vec<u8>, Ghost<nat>))
+pub fn cv_content(th: &[u8; 32], Tracked(rm): Tracked<&mut Room>) -> (res: (Vec<u8>, Ghost<nat>))
+    requires
+        old(rm).bytes() >= 130,
     ensures
+        final(rm).bytes() == old(rm).bytes() - 130,
         res.0@ == spec_cv_content(th@),
         res.0@.len() == 130,
         res.1@ == c_cv_content(),
 {
     // One exact buffer (9b4 T11): 64 spaces, the context string, the separator, the hash.
-    let mut r: CapVec<u8> = CapVec::new(130);
+    let mut r: CapVec<u8> = CapVec::new_in(130, Tracked(rm));
     let mut i: usize = 0;
     while i < 64
         invariant
@@ -163,11 +168,13 @@ pub open spec fn c_cv_content() -> nat {
     131 + 64 + 33 + 32
 }
 
-fn sign_ecdsa(d: &Vec<u8>, content: &Vec<u8>) -> (r: (Option<Vec<u8>>, Ghost<nat>))
+fn sign_ecdsa(d: &Vec<u8>, content: &Vec<u8>, Tracked(rm): Tracked<&mut Room>) -> (r: (Option<Vec<u8>>, Ghost<nat>))
     requires
+        old(rm).bytes() >= 73,
         d@.len() == 32,
         content@.len() == 130,
     ensures
+        final(rm).bytes() >= old(rm).bytes() - (73),
         r.0.deep_view() == spec_cv_raw(SpecSigningKey::EcdsaP256(d@), content@, Seq::empty()),
         r.1@ <= c_sign_ecdsa(),
 {
@@ -183,7 +190,11 @@ fn sign_ecdsa(d: &Vec<u8>, content: &Vec<u8>) -> (r: (Option<Vec<u8>>, Ghost<nat
                 lemma_ecdsa_der_len(rs@);
             }
             let (dl, Ghost(w1)) = ecdsa_der_len(&rs);
-            let mut der: CapVec<u8> = CapVec::new(dl);
+            proof {
+                byteq::capvec::lemma_slot_bytes();
+            }
+            assert(dl * byteq::capvec::slot_bytes::<u8>() == dl);
+            let mut der: CapVec<u8> = CapVec::new_in(dl, Tracked(rm));
             let Ghost(w2) = serialize_ecdsa_der_cap(&rs, &mut der);
             assert(spec_ecdsa_p256_sha256_sign(d@, content@) == Some(rs@));
             assert(der@ == spec_ecdsa_der(rs@));
@@ -192,15 +203,17 @@ fn sign_ecdsa(d: &Vec<u8>, content: &Vec<u8>) -> (r: (Option<Vec<u8>>, Ghost<nat
     }
 }
 
-fn sign_rsa(k: &RsaKey, content: &Vec<u8>, salt: &[u8; 32]) -> (r: (Vec<u8>, Ghost<nat>))
+fn sign_rsa(k: &RsaKey, content: &Vec<u8>, salt: &[u8; 32], Tracked(rm): Tracked<&mut Room>) -> (r: (Vec<u8>, Ghost<nat>))
     requires
+        old(rm).bytes() >= M_RSA_SIGN,
         key_wf(SpecSigningKey::Rsa(k@)),
         content@.len() == 130,
     ensures
+        final(rm).bytes() >= old(rm).bytes() - (M_RSA_SIGN),
         r.0@ == spec_rsassa_pss_sign(k@.0, content@, salt@),
         r.1@ <= c_rsa_sign_max(),
 {
-    let (s, Ghost(w)) = rsa_pss_sha256_sign(&k.0, content, salt);
+    let (s, Ghost(w)) = rsa_pss_sha256_sign(&k.0, content, salt, Tracked(rm));
     proof {
         lemma_c_rsa_sign_max(k.0.n@.len(), k.0.d@.len(), bitlen(k.0@.n), 130);
     }
@@ -216,29 +229,31 @@ fn sign_rsa(k: &RsaKey, content: &Vec<u8>, salt: &[u8; 32]) -> (r: (Vec<u8>, Gho
 /// The two key kinds sign with `ecdsa_secp256r1_sha256` (SHA-256) and `rsa_pss_rsae_sha256`
 /// (RSASSA-PSS, SHA-256) only. `salt` is ignored for ECDSA (RFC 6979).
 #[verifier::spinoff_prover]
-pub fn sign_cv(key: &SigningKey, th: &[u8; 32], salt: &[u8; 32]) -> (res: (Result<Vec<u8>, u64>, Ghost<nat>))
+pub fn sign_cv(key: &SigningKey, th: &[u8; 32], salt: &[u8; 32], Tracked(rm): Tracked<&mut Room>) -> (res: (Result<Vec<u8>, u64>, Ghost<nat>))
     requires
+        old(rm).bytes() >= A_SIGN,
         key_wf(key@),
     ensures
+        final(rm).bytes() >= old(rm).bytes() - (A_SIGN),
         res.0 matches Ok(s) ==> spec_cv_signature(key@, th@, salt@) == Some(s@),
         res.0 matches Err(e) ==> e == ALERT_INTERNAL_ERROR,
         res.0 is Ok <==> spec_cv_signature(key@, th@, salt@) is Some,
         res.0 matches Err(e) ==> allowed_sign_err(key@, th@, salt@, e),
         res.1@ <= c_sign_pk(),
 {
-    let (content, Ghost(wc)) = cv_content(th);
+    let (content, Ghost(wc)) = cv_content(th, Tracked(rm));
     let (sig, w): (Vec<u8>, Ghost<nat>) = match key {
         SigningKey::EcdsaP256(d) => {
             proof {
                 lemma_sign_ecdsa_le();
             }
-            match sign_ecdsa(d, &content) {
+            match sign_ecdsa(d, &content, Tracked(rm)) {
                 (Some(s), w) => (s, Ghost(wc + w@)),
                 (None, w) => return (Err(ALERT_INTERNAL_ERROR), Ghost(wc + w@)),
             }
         },
         SigningKey::Rsa(k) => {
-            let (s, Ghost(w)) = sign_rsa(k, &content, salt);
+            let (s, Ghost(w)) = sign_rsa(k, &content, salt, Tracked(rm));
             (s, Ghost(wc + w))
         },
     };

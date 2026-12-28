@@ -268,7 +268,7 @@ impl Client {
             odcid,
             scid: qc::C1,
             dcid: odcid.to_vec(),
-            keys: [Some(swapped(initial_keys(&odcid))), None, None],
+            keys: [Some(swapped(initial_keys(&odcid, vstd::prelude::Tracked::assume_new()))), None, None],
             pn: [0; 3],
             rx: Default::default(),
             tx_off: [0; 3],

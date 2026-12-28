@@ -4,6 +4,7 @@
 //! (u8, bool, u64, the `Copy` tuples below; h3's `FieldLine`, quic's `Frame` and `PlainPacket`) is its own slot, so `CapVec<u8>`'s bytes are a `Vec<u8>` and `as_slice`/`into_vec` copy nothing;
 //! any other type opts in with `SlotType` and sits in a `Slot<T>`. Making any `CapVec` writes every slot (a `Plain` one
 //! zero-fills: cost `cap`, ruling R8, charged at the callers) and dropping a slot-type one visits every slot: O(cap).
+use crate::budget::Room;
 #[cfg(verus_keep_ghost)]
 use crate::budget::{lemma_owed_k, owed};
 use crate::budget::{tick, Budget};
@@ -517,6 +518,24 @@ impl<T: Elem> CapVec<T> {
         let r = CapVec { buf, len: 0 };
         assert(r@ =~= Seq::<T>::empty());
         r
+    }
+
+    /// `new`, its slots taken from a `Room` (`byteq::room`): for a fn whose signature takes no Budget.
+    pub fn new_in<S: Clone>(c: usize, Tracked(rm): Tracked<&mut Room>) -> (r: CapVec<T>)
+        where
+            T: Elem<S = S>,
+        requires
+            c * slot_bytes::<T>() <= old(rm).bytes(),
+        ensures
+            r.wf(),
+            r@ == Seq::<T>::empty(),
+            r.cap() == c,
+            final(rm).bytes() == old(rm).bytes() - c * slot_bytes::<T>(),
+    {
+        proof {
+            rm.take((c * slot_bytes::<T>()) as nat);
+        }
+        CapVec::new(c)
     }
 
     /// `new` on the budget: the allocation and its `c` slot writes are ticked where they are done, so ctmir's relative

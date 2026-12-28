@@ -79,7 +79,7 @@ fn hkdf_expand_exact() {
     let prk = [7u8; 32];
     for (il, len) in [(0, 0), (10, 1), (10, 32), (10, 33), (520, 100), (520, 8160)] {
         let info = vec![3u8; il];
-        let (r, sizes) = measure(|| hkdf_expand(&prk, &info, len));
+        let (r, sizes) = measure(|| hkdf_expand(&prk, &info, len, vstd::prelude::Tracked::assume_new()));
         let want = if len == 0 { vec![] } else { vec![len, il + 33] };
         assert_eq!(sizes, want, "info {il} len {len}");
         assert_eq!((r.len(), r.capacity()), (len, len));
@@ -142,7 +142,7 @@ const SIG2048: &str = "8febad92958e60a78526f46a4054d7f864a71c7821b5a320dd941eaff
 fn rsa_pss_sign_exact() {
     let key = RsaPrivateKey { n: h(N2048), e: vec![1, 0, 1], d: h(D2048), p: vec![], q: vec![] };
     let salt: Vec<u8> = (0..32).collect();
-    let (s, sizes) = measure(|| rsa_pss_sha256_sign(&key, b"TLS 1.3, server CertificateVerify", &salt).0);
+    let (s, sizes) = measure(|| rsa_pss_sha256_sign(&key, b"TLS 1.3, server CertificateVerify", &salt, vstd::prelude::Tracked::assume_new()).0);
     assert_eq!(s, h(SIG2048));
     let mut want = vec![72, 223, 224];
     want.extend([36; 7]);

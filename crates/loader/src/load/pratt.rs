@@ -1773,7 +1773,7 @@ fn modpow_is_one(q: &[u8], e: &[u8], a: &[u8], Tracked(lv): Tracked<&mut Live>) 
     ensures
         r.0 == (pow(os2ip(a@) as int, os2ip(e@)) % (os2ip(q@) as int) == 1),
         r.1@ == c_modpow_is_one(q@.len(), e@.len(), a@.len()),
-        within(*old(lv), *final(lv), 0nat, 2_064nat),
+        within(*old(lv), *final(lv), 0nat, 2_562nat),
 {
     let k = q.len();
     proof {
@@ -1783,11 +1783,12 @@ fn modpow_is_one(q: &[u8], e: &[u8], a: &[u8], Tracked(lv): Tracked<&mut Live>) 
             lemma_pow_increases(256, a@.len(), k as nat);
         }
     }
-    let (s, Ghost(w1)) = rsasp1(q, e, a, k);
+    // rsasp1 takes no meter but a Room, for its copies and what it returns (k)
+    let tracked mut rm;
     proof {
-        // rsasp1 takes no meter: three padded copies (8 nl <= k + 7 octets, k, 8 nl) and what it returns (k)
-        Live::passed(lv, k as nat, (4 * k + 14) as nat);
+        rm = Live::lend(lv, k as nat, crypto::rsa::m_rsasp1(k as nat));
     }
+    let (s, Ghost(w1)) = rsasp1(q, e, a, k, Tracked(&mut rm));
     proof {
         let v = pow(os2ip(a@) as int, os2ip(e@)) % (os2ip(q@) as int);
         lemma_mod_bound(pow(os2ip(a@) as int, os2ip(e@)), os2ip(q@) as int);

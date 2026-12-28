@@ -1195,9 +1195,12 @@ fn flight_sig_b(cfg: &ServerConfig, chain: usize, th2: &[u8; 32], rand: &TlsRand
     }
     tick(Tracked(b), K_SIGN);
     // the signing key's failure becomes internal_error at the caller (flight_rest_b, allowed_flight_err)
-    let (sg, Ghost(w)) = sign_cv(cfg.key_at(chain), th2, &salt);
+    let tracked mut rk;
     proof {
-        Budget::ask(b, A_SIGN as nat);
+        rk = Budget::room(b, A_SIGN as nat);
+    }
+    let (sg, Ghost(w)) = sign_cv(cfg.key_at(chain), th2, &salt, Tracked(&mut rk));
+    proof {
         assert(c_sign_pk() <= K_SIGN) by (compute);
         assert(w <= K_SIGN);
     }

@@ -262,7 +262,7 @@ fn rsa_pss_sha256_sign_d() {
                 p: pad(k.primes()[0].to_be_bytes().to_vec(), 0),
                 q: pad(k.primes()[1].to_be_bytes().to_vec(), 0),
             };
-            let s = rsa_pss_sha256_sign(&ours, msg, &salt).0;
+            let s = rsa_pss_sha256_sign(&ours, msg, &salt, vstd::prelude::Tracked::assume_new()).0;
             k.to_public_key().verify(rsa::Pss::<sha2::Sha256>::new_with_salt(32), &sha256(msg), &s).unwrap();
             keys.push(ours);
         }
@@ -270,7 +270,7 @@ fn rsa_pss_sha256_sign_d() {
     }
     assert!(keys.iter().all(|k| k.n == keys[0].n && k.d.len() == 256));
     check("rsa_pss_sha256_sign 2048 (d, same n)", 10_000, 0usize, |r| 1 + r.next() as usize % 64, |&i| {
-        black_box(rsa_pss_sha256_sign(&keys[i], msg, &salt).0);
+        black_box(rsa_pss_sha256_sign(&keys[i], msg, &salt, vstd::prelude::Tracked::assume_new()).0);
     });
 }
 

@@ -33,6 +33,14 @@ impl Room {
         self.bytes
     }
 
+    /// For byteq's other meter (`live::Live::lend`), which counts before it calls this.
+    pub(crate) proof fn counted(k: nat) -> (tracked r: Room)
+        ensures
+            r.bytes() == k,
+    {
+        Room { bytes: k }
+    }
+
     /// Gives up `k` of the bytes, for one buffer of `k`.
     pub proof fn take(tracked &mut self, k: nat)
         requires

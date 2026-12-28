@@ -49,6 +49,6 @@ fn keys_ask() {
     assert_eq!(asked(|| packet_keys_w(&k)), 0);
     assert_eq!(asked(|| tls::label_block::label_1(&k, &LABEL_QUIC_KU, 32)), 0);
     for n in [0usize, 8, 20] {
-        assert_eq!(asked(|| initial_keys_w(&vec![9u8; n][..])) - n, A_INITIAL);
+        assert_eq!(asked(|| initial_keys_w(&vec![9u8; n][..], vstd::prelude::Tracked::assume_new())) - n, A_INITIAL);
     }
 }

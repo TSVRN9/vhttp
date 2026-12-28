@@ -54,26 +54,26 @@ fn asked<R>(f: impl FnOnce() -> R) -> usize {
 fn key_schedule_asks() {
     let (k, th) = ([7u8; 32], [9u8; 32]);
     // "c hs traffic" and "s hs traffic" are the longest labels: two calls at A_LABEL exactly, "derived" is 5 shorter, twice
-    assert_eq!(asked(|| handshake_secrets(&k, &th)), A_HS_SECRETS - 10);
-    assert_eq!(asked(|| app_secrets(&k, &th)), A_APP);
-    assert_eq!(asked(|| master_secret(&k)), A_MASTER - 10);
+    assert_eq!(asked(|| handshake_secrets(&k, &th, vstd::prelude::Tracked::assume_new())), A_HS_SECRETS - 10);
+    assert_eq!(asked(|| app_secrets(&k, &th, vstd::prelude::Tracked::assume_new())), A_APP);
+    assert_eq!(asked(|| master_secret(&k, vstd::prelude::Tracked::assume_new())), A_MASTER - 10);
     // "finished", with no context
-    assert_eq!(asked(|| verify_data(&k, &th)), A_VERIFY - 2 * (4 + 32));
+    assert_eq!(asked(|| verify_data(&k, &th, vstd::prelude::Tracked::assume_new())), A_VERIFY - 2 * (4 + 32));
 }
 
 #[test]
 fn signature_asks() {
     let (th, salt) = ([0x5a; 32], [3u8; 32]);
     let ec = SigningKey::EcdsaP256(ECDSA_D.to_vec());
-    assert!(asked(|| sign_cv(&ec, &th, &salt)) <= 130 + 72);
+    assert!(asked(|| sign_cv(&ec, &th, &salt, vstd::prelude::Tracked::assume_new())) <= 130 + 72);
     // the largest modulus rsa_key_wf admits; the sizes depend on its length alone, so any odd number of 4096 bits serves
     let mut big = rsa_key();
     big.n = vec![0xff; 512];
     big.d = vec![1; 512];
     let big = SigningKey::Rsa(RsaKey(big));
-    assert_eq!(asked(|| sign_cv(&big, &th, &salt)), A_SIGN);
+    assert_eq!(asked(|| sign_cv(&big, &th, &salt, vstd::prelude::Tracked::assume_new())), A_SIGN);
     let small = SigningKey::Rsa(RsaKey(rsa_key()));
-    assert!(asked(|| sign_cv(&small, &th, &salt)) <= A_SIGN);
+    assert!(asked(|| sign_cv(&small, &th, &salt, vstd::prelude::Tracked::assume_new())) <= A_SIGN);
 }
 
 #[test]

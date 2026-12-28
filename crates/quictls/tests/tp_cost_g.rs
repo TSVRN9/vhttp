@@ -149,7 +149,7 @@ fn summary(name: &str, c: &[Call]) {
 /// A 1200-byte client Initial to S1 from C1 carrying CRYPTO byte `b` at `offset`, pn length 4; `pad` is the padding
 /// guess, corrected in place.
 fn pkt(pn: u64, offset: u64, b: u8, pad: &mut usize) -> Vec<u8> {
-    let k = initial_keys(&qc::S1).rx;
+    let k = initial_keys(&qc::S1, vstd::prelude::Tracked::assume_new()).rx;
     loop {
         let p = OutPacket {
             kind: PacketKind::Initial,

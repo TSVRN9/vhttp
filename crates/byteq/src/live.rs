@@ -6,6 +6,7 @@
 //! the buffer away for good, and lowers `live()` by no more than the buffer had. A buffer dropped without it stays counted.
 #[cfg(verus_keep_ghost)]
 use vstd::layout::size_of;
+use crate::budget::Room;
 use vstd::prelude::*;
 
 verus! {
@@ -57,6 +58,19 @@ impl Live {
     {
         self.ask(top);
         self.live = (self.live - (top - keep)) as nat;
+    }
+
+    /// `passed` for a fn that takes a `Room`: the `top` bytes are counted, and the leave to ask for them is given.
+    pub proof fn lend(tracked &mut self, keep: nat, top: nat) -> (tracked r: Room)
+        requires
+            keep <= top,
+        ensures
+            final(self).live() == old(self).live() + keep,
+            within(*old(self), *final(self), keep, top),
+            r.bytes() == top,
+    {
+        self.passed(keep, top);
+        Room::counted(top)
     }
 
     /// Takes `k` bytes off, or all.

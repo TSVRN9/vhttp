@@ -15,6 +15,8 @@ use vstd::arithmetic::power::*;
 #[allow(unused_imports)]
 use vstd::arithmetic::power2::*;
 use vstd::prelude::*;
+use byteq::budget::Room;
+use byteq::room::zeros_in;
 
 verus! {
 
@@ -965,16 +967,18 @@ proof fn lemma_os2ip_zeros(n: nat)
 }
 
 #[ct::secret(b)] #[ct::public(len)]
-pub(crate) fn pad_be(b: &[u8], len: usize) -> (r: (Vec<u8>, Ghost<nat>))
+pub(crate) fn pad_be(b: &[u8], len: usize, Tracked(rm): Tracked<&mut Room>) -> (r: (Vec<u8>, Ghost<nat>))
     requires
+        old(rm).bytes() >= len,
         os2ip(b@) < pow(256, len as nat),
     ensures
+        final(rm).bytes() == old(rm).bytes() - len,
         r.0@.len() == len,
         os2ip(r.0@) == os2ip(b@),
         r.1@ == c_pad_be(b@.len(), len as nat),
 {
     // Made at its final length: every branch writes len octets (the zero prefix is vec!'s fill).
-    let mut r: Vec<u8> = vec![0u8; len];
+    let mut r: Vec<u8> = zeros_in(len, Tracked(rm));
     let ghost mut work: nat = len as nat;
     let ghost r0 = r@;
     // ct: branch on public lengths
@@ -1091,18 +1095,20 @@ proof fn lemma_limbs_be_step(l: Seq<u64>, nl: nat, j: nat, before: Seq<u8>, out:
 // big-endian octets of limbs, low k octets.
 #[verifier::spinoff_prover]
 #[ct::secret(l)] #[ct::public(nl, k)]
-pub(crate) fn limbs_to_be_n(l: &[u64; 64], nl: usize, k: usize) -> (r: (Vec<u8>, Ghost<nat>))
+pub(crate) fn limbs_to_be_n(l: &[u64; 64], nl: usize, k: usize, Tracked(rm): Tracked<&mut Room>) -> (r: (Vec<u8>, Ghost<nat>))
     requires
+        old(rm).bytes() >= 8 * nl + k,
         1 <= nl <= 64,
         8 * (nl - 1) < k <= 8 * nl,
         limbs(l@, nl as nat) < pow(256, k as nat),
     ensures
+        final(rm).bytes() == old(rm).bytes() - (8 * nl + k),
         r.0@ == i2osp(limbs(l@, nl as nat) as nat, k as nat),
         r.1@ == c_limbs_to_be_n(nl as nat, k as nat),
 {
     let total: usize = 8 * nl;
     // Made at their final lengths: out is the 8 * nl octets of the limbs, r their low k.
-    let mut out: Vec<u8> = vec![0u8; total];
+    let mut out: Vec<u8> = zeros_in(total, Tracked(rm));
     let ghost mut work: nat = total as nat;
     let mut j: usize = 0;
     proof {
@@ -1142,7 +1148,7 @@ pub(crate) fn limbs_to_be_n(l: &[u64; 64], nl: usize, k: usize) -> (r: (Vec<u8>,
         assert(os2ip(out@) == lv);
         lemma_os2ip_tail(out@, k as nat);
     }
-    let mut r: Vec<u8> = vec![0u8; k];
+    let mut r: Vec<u8> = zeros_in(k, Tracked(rm));
     let ghost r0 = r@;
     let Ghost(wc) = copy_at(&mut r, 0, vstd::slice::slice_subrange(out.as_slice(), total - k, total));
     proof {
@@ -1330,17 +1336,17 @@ mod tests {
                     *b = xorshift(&mut s) as u8;
                 }
                 let l = limbs_from_be_n(&input, nl).0;
-                assert_eq!(limbs_to_be_n(&l, nl, k).0, &input[8 * nl - k..], "nl {nl} k {k}");
+                assert_eq!(limbs_to_be_n(&l, nl, k, vstd::prelude::Tracked::assume_new()).0, &input[8 * nl - k..], "nl {nl} k {k}");
             }
         }
     }
 
     #[test]
     fn pad_be_lengths() {
-        assert_eq!(pad_be(&[1, 2], 4).0, [0, 0, 1, 2]);
-        assert_eq!(pad_be(&[1, 2], 2).0, [1, 2]);
-        assert_eq!(pad_be(&[0, 0, 1, 2], 2).0, [1, 2]);
-        assert_eq!(pad_be(&[], 2).0, [0, 0]);
-        assert!(pad_be(&[0], 0).0.is_empty());
+        assert_eq!(pad_be(&[1, 2], 4, vstd::prelude::Tracked::assume_new()).0, [0, 0, 1, 2]);
+        assert_eq!(pad_be(&[1, 2], 2, vstd::prelude::Tracked::assume_new()).0, [1, 2]);
+        assert_eq!(pad_be(&[0, 0, 1, 2], 2, vstd::prelude::Tracked::assume_new()).0, [1, 2]);
+        assert_eq!(pad_be(&[], 2, vstd::prelude::Tracked::assume_new()).0, [0, 0]);
+        assert!(pad_be(&[0], 0, vstd::prelude::Tracked::assume_new()).0.is_empty());
     }
 }
