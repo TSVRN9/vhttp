@@ -536,7 +536,7 @@ pub proof fn lemma_none_kept(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, 
 }
 
 /// What the history was at step `i` it is in the run cut there.
-proof fn lemma_agrees_cut(a: Seq<Act>, r: LdRun, i: int)
+pub proof fn lemma_agrees_cut(a: Seq<Act>, r: LdRun, i: int)
     requires
         ld_ok(r),
         agrees(a, r, i),
@@ -552,7 +552,7 @@ proof fn lemma_agrees_cut(a: Seq<Act>, r: LdRun, i: int)
     reveal(agrees);
 }
 
-proof fn lemma_tied_take(xs: Seq<(PacketKind, quic::api_spec::conn_api::SpecRecord)>, fs: Seq<Flown>, m: Map<PathId, Addr>, q: int)
+pub proof fn lemma_tied_take(xs: Seq<(PacketKind, quic::api_spec::conn_api::SpecRecord)>, fs: Seq<Flown>, m: Map<PathId, Addr>, q: int)
     requires
         tied(xs, fs, m),
         0 <= q <= xs.len(),
@@ -566,7 +566,7 @@ proof fn lemma_tied_take(xs: Seq<(PacketKind, quic::api_spec::conn_api::SpecReco
 }
 
 /// The flights of one datagram.
-proof fn lemma_one_flown(h: Seq<Ev>, y: Act)
+pub proof fn lemma_one_flown(h: Seq<Ev>, y: Act)
     requires
         y is Sent,
     ensures
@@ -795,7 +795,7 @@ proof fn lemma_keys_woven(h: Seq<Ev>, cfg: SpecConfig, l: Life, r: LdRun, m: Map
 
 /// No record made room between a datagram's first packet and its last: a poll makes room before it sends (`rooms::rooms_between`).
 #[verifier::spinoff_prover]
-proof fn lemma_no_room(h: Seq<Ev>, r: LdRun, o: int, b: Seq<Act>, xs: Seq<Act>, p: int, u: int, n: int)
+pub proof fn lemma_no_room(h: Seq<Ev>, r: LdRun, o: int, b: Seq<Act>, xs: Seq<Act>, p: int, u: int, n: int)
     requires
         crate::rooms::rooms_between(h, r, o, b, xs),
         0 <= o <= p <= u < r.steps.len(),

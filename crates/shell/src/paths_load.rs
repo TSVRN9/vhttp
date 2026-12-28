@@ -252,7 +252,7 @@ proof fn lemma_sum_to(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, xs: Seq
 
 /// Where recovery's history agrees with the acts, path `q`'s bytes in flight are theirs to its address.
 #[verifier::spinoff_prover]
-proof fn lemma_load_to(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, r: LdRun, m: Map<PathId, Addr>, q: PathId)
+pub proof fn lemma_load_to(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, r: LdRun, m: Map<PathId, Addr>, q: PathId)
     requires
         ld_ok(r),
         tied(sents(r.steps), flights(h, a), m),
