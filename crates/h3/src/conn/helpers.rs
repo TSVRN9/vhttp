@@ -696,6 +696,7 @@ fn encode_section_c(r: &Response, fs: u64, Tracked(bud): Tracked<&mut Budget>) -
         valid_response_f(r@, false, false) || valid_response_f(r@, true, false),
         fs as int == fields_size(resp_fields(r@)),
         fs + 2 <= VARINT_MAX,
+        fs + 2 <= usize::MAX,
         old(bud).n() >= 101 * fs + 5,
     ensures
         owed(*final(bud), ask_z()) <= owed(*old(bud), ask_z()),

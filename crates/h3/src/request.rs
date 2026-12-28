@@ -2052,6 +2052,9 @@ fn step_data_b(
             Some(b) => b,
             None => {
                 // the allocation and its zero-fill (ruling R8), paid from `fill_credit`
+                proof {
+                    byteq::capvec::lemma_slot_bytes();
+                }
                 CapVec::with_slots_b(r.len() + more, Tracked(bud))
             },
         };

@@ -1003,6 +1003,7 @@ impl Section {
             self@.len() == self.recs@.len(),
             rec_ok(self.arena@.len(), self.recs@[i]),
             self@[i].1 == rec_value(self.arena@, self.recs@[i]),
+            self.arena@.len() <= MAX_FIELD_SECTION_SIZE,
     {
     }
 

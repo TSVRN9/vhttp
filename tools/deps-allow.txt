@@ -6,13 +6,13 @@ ctcore: vstd@0.0.0-2026-10-04-0306
 ctmir: ctcore vstd@0.0.0-2026-10-04-0306
 h3: byteq vstd@0.0.0-2026-10-04-0306 wire
 h3 dev: h3
-quic: byteq crypto h3 vest_lib@0.2.2 vstd@0.0.0-2026-10-04-0306 wire
+quic: byteq crypto h3 vstd@0.0.0-2026-10-04-0306 wire
 quic dev: quic
 quictls: byteq crypto h3 quic tls vstd@0.0.0-2026-10-04-0306
 quictls dev: quictls ring@0.17.14 rustls@0.23.45
 tls: byteq crypto vstd@0.0.0-2026-10-04-0306
 tls dev: ring@0.17.14 rustls@0.23.45 tls
-wire: byteq vest_lib@0.2.2 vstd@0.0.0-2026-10-04-0306
+wire: byteq vstd@0.0.0-2026-10-04-0306
 loader: byteq crypto tls vstd@0.0.0-2026-10-04-0306
 shell: byteq crypto h3 loader quic quictls tls vstd@0.0.0-2026-10-04-0306
 shell dev: h3 quic ring@0.17.14 rustls@0.23.45 tls
@@ -91,7 +91,6 @@ pin verus_builtin_macros 0.0.0-2026-09-20-0158 registry+https://github.com/rust-
 pin verus_prettyplease 0.0.0-2026-09-06-0133 registry+https://github.com/rust-lang/crates.io-index 71956c0dcf55f57fd5a5335fff16981f7e0912d2e887914518c5a64fe36c063c
 pin verus_state_machines_macros 0.0.0-2026-09-06-0133 registry+https://github.com/rust-lang/crates.io-index 5f78ea16629331605a440e9e0a259dd3492a78212186ba82253ad0988127407f
 pin verus_syn 0.0.0-2026-09-06-0133 registry+https://github.com/rust-lang/crates.io-index 7d8b53574934e1f608dfccd809ce17f3733d6eb99c14ce8220326121929e1637
-pin vest_lib 0.2.2 registry+https://github.com/rust-lang/crates.io-index 3cb28df47c42c88e5787d00cc4ab8b8f4dec2c87269df2f8a2b30e33cdf91d26
 pin vstd 0.0.0-2026-10-04-0306 registry+https://github.com/rust-lang/crates.io-index f22e1cad7b5f35642a5a020b25e9b49915066d836bab77f8431bbc80228290a7
 pin wasi 0.11.1+wasi-snapshot-preview1 registry+https://github.com/rust-lang/crates.io-index ccf3ec651a847eb01de73ccad15eb7d99f80485de043efb2f370cd654f4ea44b
 pin windows-sys 0.52.0 registry+https://github.com/rust-lang/crates.io-index 282be5f36a8ce781fad8c8ae18fa3f9beff57ec1b52cb3de0789201425d9a33d

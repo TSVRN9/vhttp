@@ -1,6 +1,6 @@
 # E9's manifest for the shipped build (lane C's real-tree run): the workspace members, each with a dump (os's bin
 # included, crate name os), their source directory (every crate under crates/: a workspace crate that is not a member is caught too), and the crates outside E9: the Rust toolchain's, Verus's (vstd, verus_builtin), and
-# the registry crates the tree still uses (vest_lib, being dropped; libc, until the os adapter lands).
+# the registry crates the tree still uses (libc, until the os adapter lands).
 member byteq
 member crypto
 member h3
@@ -17,7 +17,6 @@ external alloc
 external std
 external verus_builtin
 external vstd
-external vest_lib
 external libc
 external addr2line
 external adler2
