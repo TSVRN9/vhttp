@@ -1,0 +1,331 @@
+//! No credit to send is owed at a clock read by an open connection that is not in the backlog and whose client has not moved
+//! (`credit_quiet`, a part of `uses_rest::settled_duty`): it has no work left, so HTTP/3 read all that came (`home_streams::fed`), and
+//! the output of the clock read is flushed, so what quic had to say is in a packet not lost (`home_fits`, `home_held`). That is what
+//! `rest_held` says of a wait, here at every clock read.
+//! Not of a connection in the backlog: credit is given as data is read (RFC 9000 §4.2), and it may hold data not read yet, or records of
+//! lost packets that loss recovery has not handed on.
+#![allow(unused_imports)]
+use vstd::prelude::*;
+
+use crate::cut_run::{cut, lemma_cut_lives};
+use crate::exact::*;
+use crate::flushed::{lemma_flushed_polls, moves_one, poll_goes_on, polls_end, spent_at, work_ends, work_served};
+use crate::home_begun::{begun_as, control_begun};
+use crate::home_end::lemma_stayed_till;
+use crate::home_fits::{lemma_home_owed, slot_done};
+use crate::home_rtt::{stayed, tps_as};
+use crate::home_sent::{lemma_outs_at, outs_as};
+use crate::home_streams::{fed, lemma_data_kept, lemma_fed_of, lemma_ours_at, lemma_took_at, lemma_windows_kept, sent_all};
+use crate::lives::{led, ticks_ok};
+use crate::master::*;
+use crate::moves::*;
+use crate::outs::lives_told;
+use crate::resting::{lemma_cut_home, lemma_run_len, lemma_tps_back};
+use crate::soon::*;
+use crate::theorem::*;
+use crate::turn_lives::*;
+use crate::uses_rest::{lemma_acts_now, lemma_no_work};
+use crate::woven::{whole, whole_of};
+use crate::wake::timer_of;
+use crate::strip::{same_life, same_lives};
+use quic::route::ConnId;
+
+verus! {
+
+/// Credit, of a server whose configuration lets a client speak HTTP/3 and a client that had not moved by the clock read `h[n]`.
+pub open spec fn credit_quiet(h: Seq<Ev>, cfg: SpecConfig, l: Life, n: int, d: Duty) -> bool {
+    &&& d is Data || d is StreamData || d is Streams
+    &&& params_ok(cfg)
+    &&& until_tick(l, n) matches Some(a) && exists|x: Addr| #[trigger] stayed_till(h, l, a, n, x)
+}
+
+/// The polls before view `k` of the run are those of the run cut there.
+#[verifier::spinoff_prover]
+proof fn lemma_polls_cut(run: Seq<SpecServer>, units: Seq<Unit>, k: int)
+    requires
+        run.len() == units.len() + 1,
+        0 <= k < units.len(),
+        !(units[k] is Transmit),
+        !(units[k] is Slot),
+        polls_end(run, units, 0, k),
+    ensures
+        polls_end(cut(run, units, k).0, cut(run, units, k).1, 0, k),
+{
+    reveal(polls_end);
+    let (r2, u2) = cut(run, units, k);
+    assert forall|i: int| 0 <= i < k implies #[trigger] poll_goes_on(r2, u2, i, k) by {
+        assert(poll_goes_on(run, units, i, k));
+        if let Unit::Transmit { slot: c, .. } = units[i] {
+            if spent_at(run, units, i, c) {
+                assert(spent_at(r2, u2, i, c));
+            }
+        }
+    }
+    assert forall|i: int| 0 <= i < k implies #[trigger] work_ends(r2, u2, i, k) by {
+        assert(work_ends(run, units, i, k));
+        if moves_one(u2[i]) {
+            let (c, e) = choose|c: ConnId, e: int| #[trigger] work_served(run, units, i, k, c, e);
+            assert(r2.subrange(i + 1, e) =~= run.subrange(i + 1, e));
+            assert(work_served(r2, u2, i, k, c, e));
+        }
+    }
+}
+
+/// The run at the clock read of view `k`.
+#[verifier::spinoff_prover]
+proof fn lemma_read_view(t: Told, h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, ms: Seq<Life>, j: int, c: ConnId, k: int)
+    requires
+        told_ok(t, h, cfg, ls, ms),
+        reads_at(t.r, k),
+        leads(t.run, t.units, t.at[k], c, j),
+    ensures
+        ({
+            let (run, units, i) = (t.run, t.units, t.at[k]);
+            &&& server_ok_run(h, cfg, run, units)
+            &&& run.len() == units.len() + 1 && 0 <= i < units.len()
+            &&& clock_next(run, units, i)
+            &&& polls_end(run, units, 0, i)
+            &&& lives_are(run, units, ls) && same_lives(ls, ms) && ticks_all(h, ls)
+            &&& 0 <= j < ls.len() && 0 <= j < ms.len()
+            &&& life_timed(h, ls[j]) && life_timed(h, ms[j])
+            &&& run[i] == t.r.views[k]
+            &&& pos(t.r, k) < h.len() && h[pos(t.r, k)] is Clock
+        }),
+{
+    hide(server_ok_run);
+    lemma_view_at(t, h, cfg, ls, ms, j, c, k);
+    assert(server_ok_run(h, cfg, t.run, t.units) && lives_are(t.run, t.units, ls) && same_lives(ls, ms) && ticks_all(h, ls) && life_timed(h, ms[j])
+        && 0 <= j < ls.len() && life_timed(h, ls[j])) by {
+        reveal(told_ok);
+        reveal(same_lives);
+    }
+    lemma_run_len(h, cfg, t.run, t.units);
+    assert(over_all(t.r, h) && woven_at_ok(t)) by {
+        reveal(told_ok);
+    }
+    assert(t.r.views.len() == t.r.ts.len() + 1) by {
+        reveal(over_all);
+    }
+    lemma_step_in(t.r, h, k);
+    lemma_clock_unit(t, h, cfg, k);
+    assert(polls_end(t.run, t.units, 0, t.at[k])) by {
+        reveal(woven_at_ok);
+    }
+}
+
+/// An open slot with no work left has sent all it could at a clock read: the output of every one of them is flushed.
+#[verifier::spinoff_prover]
+proof fn lemma_slot_flushed(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, i: int, c: ConnId)
+    requires
+        server_ok_run(h, cfg, run, units),
+        clock_next(run, units, i),
+        led_of(run, units, i).0.who.contains_key(c),
+        run[i].slots[c].q.h3s.conn.v_phase_spec() is Open,
+        crate::dropped::slot_sound(run[i].slots[c].q),
+        !crate::units::work_due(run[i].slots[c].q),
+    ensures
+        ({
+            let q = run[i].slots[c].q;
+            &&& run[i].slots.contains_key(c)
+            &&& slot_done(q)
+            &&& crate::slot_paths::slot_on_paths(run[i].slots[c])
+            &&& !quic::h3_server_api::h3s_flush_due(q.h3s)
+            &&& !quic::h3_server_api::h3s_req_due(q.h3s)
+        }),
+{
+    hide(server_ok_run);
+    let q = run[i].slots[c].q;
+    assert(run_ok(h, cfg, run, units)) by {
+        reveal(server_ok_run);
+    }
+    assert(run.len() == units.len() + 1) by {
+        reveal(run_ok);
+    }
+    assert(unit_ok(run[i], units[i], run[i + 1])) by {
+        reveal(run_ok);
+    }
+    crate::home_pto::lemma_view_in(h, cfg, run, units, i);
+    assert(run[i].slots.contains_key(c)) by {
+        assert(led_of(run, units, i).0.who.dom().contains(c));
+    }
+    assert(crate::settled::owes_none(q)) by {
+        reveal(crate::settled::clocked_ok);
+    }
+    assert(crate::slot_paths::slot_on_paths(run[i].slots[c])) by {
+        crate::slot_paths::lemma_slots_on_paths(h, cfg, run, units, i);
+        reveal(crate::slot_paths::slots_on_paths);
+    }
+    assert(slot_done(q)) by {
+        reveal(crate::settled::owes_none);
+        reveal(crate::units::work_due);
+    }
+    assert(!quic::h3_server_api::h3s_flush_due(q.h3s) && !quic::h3_server_api::h3s_req_due(q.h3s)) by {
+        reveal(crate::units::work_due);
+    }
+}
+
+/// HTTP/3 of such a slot was fed, its client not moved.
+#[verifier::spinoff_prover]
+proof fn lemma_slot_fed(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ls: Seq<Life>, i: int, c: ConnId, x: Addr)
+    requires
+        server_ok_run(h, cfg, run, units),
+        lives_told(h, cfg, ls),
+        0 <= i < units.len(),
+        tps_as(led_of(run, units, i).0, ls),
+        led_of(run, units, i).0.who.contains_key(c),
+        run[i].slots.contains_key(c),
+        run[i].slots[c].q.h3s.conn.v_phase_spec() is Open,
+        stayed(h, led_of(run, units, i).0, led_of(run, units, i).0.who[c], x),
+        crate::dropped::slot_sound(run[i].slots[c].q),
+        quictls::rested::pumped(run[i].slots[c].q.h3s),
+        quictls::api_spec::tls_broke::unbroken(run[i].slots[c].q),
+        !crate::units::work_due(run[i].slots[c].q),
+    ensures
+        fed(cfg, run[i].slots[c].q),
+{
+    hide(server_ok_run);
+    let q = run[i].slots[c].q;
+    lemma_no_work(q);
+    lemma_ours_at(h, cfg, run, units, ls, ls, i, c, x);
+    lemma_took_at(h, cfg, run, units, i, c, x);
+    lemma_fed_of(cfg, q);
+}
+
+/// Of a slot that sent all it could, by the run cut at its view: no credit is owed.
+#[verifier::spinoff_prover]
+proof fn lemma_credit_sent(
+    g: Seq<Ev>,
+    cfg: SpecConfig,
+    ls: Seq<Life>,
+    run: Seq<SpecServer>,
+    units: Seq<Unit>,
+    i: int,
+    c: ConnId,
+    x: Addr,
+    until: Option<u64>,
+    d: Duty,
+)
+    requires
+        server_ok_run(g, cfg, run, units),
+        polls_end(run, units, 0, units.len() as int),
+        i == units.len(),
+        tps_as(led_of(run, units, i).0, ls),
+        outs_as(led_of(run, units, i).0, ls),
+        led_of(run, units, i).0.who.contains_key(c),
+        run[i].hist == g,
+        run[i].slots[c].q.h3s.conn.v_phase_spec() is Open,
+        stayed(g, led_of(run, units, i).0, led_of(run, units, i).0.who[c], x),
+        slot_done(run[i].slots[c].q),
+        crate::dropped::slot_sound(run[i].slots[c].q),
+        crate::slot_paths::slot_on_paths(run[i].slots[c]),
+        fed(cfg, run[i].slots[c].q),
+        !quic::h3_server_api::h3s_flush_due(run[i].slots[c].q.h3s),
+        !quic::h3_server_api::h3s_req_due(run[i].slots[c].q.h3s),
+        d is Data || d is StreamData || d is Streams,
+        params_ok(cfg),
+    ensures
+        !owes(g, cfg, ls[led_of(run, units, i).0.who[c]], whole_of(run, units, i)[led_of(run, units, i).0.who[c]], until, d),
+{
+    hide(server_ok_run);
+    let j = led_of(run, units, i).0.who[c];
+    let (l, a) = (ls[j], whole_of(run, units, i)[j]);
+    if owes(g, cfg, l, a, until, d) {
+        assert(hs_complete(g, cfg, l, a) && may_go(g, cfg, l, a) && !spent(g, cfg, l, a));
+        lemma_home_owed(g, cfg, ls, run, units, i, c, x);
+        assert(sent_all(g, cfg, ls, run, units, i, c, x));
+        match d {
+            Duty::Data(m) => lemma_data_kept(g, cfg, ls, run, units, i, c, x, m),
+            Duty::StreamData(id, m) => lemma_windows_kept(g, cfg, ls, run, units, i, c, x, id, m),
+            Duty::Streams(m) => {
+                crate::home_over::lemma_opens_quiet(g, cfg, ls, run, units, i, c, x);
+                reveal(crate::home_over::opens_quiet);
+            },
+            _ => {},
+        }
+    }
+}
+
+/// The client of `m` had not moved by view `i`, by the lives the run has.
+#[verifier::spinoff_prover]
+proof fn lemma_had_stayed(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ls: Seq<Life>, m: Life, j: int, i: int, x: Addr)
+    requires
+        server_ok_run(h, cfg, run, units),
+        lives_are(run, units, ls),
+        ticks_all(h, ls),
+        0 <= i <= units.len(),
+        0 <= j < ls.len(),
+        j < led_of(run, units, i).0.ls.len(),
+        same_lives(ls, whole(run, units, ls)),
+        m == whole(run, units, ls)[j],
+        life_timed(h, ls[j]),
+        life_timed(h, m),
+        stayed_till(h, m, whole_of(run, units, i)[j], run[i].hist.len() as int, x),
+    ensures
+        stayed(h, led_of(run, units, i).0, j, x),
+{
+    hide(server_ok_run);
+    assert(run_ok(h, cfg, run, units)) by {
+        reveal(server_ok_run);
+    }
+    assert forall|q: int| 0 <= q < ls.len() implies ticks_ok(h, #[trigger] ls[q]) by {
+        reveal(ticks_all);
+    }
+    assert(same_life(ls[j], m)) by {
+        reveal(same_lives);
+    }
+    lemma_stayed_till(h, cfg, run, units, ls, m, j, i, x);
+}
+
+/// **An open connection that is not queued, its client not moved, owes no credit at a clock read.**
+#[verifier::spinoff_prover]
+pub proof fn lemma_credit_done(t: Told, h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, ms: Seq<Life>, j: int, c: ConnId, k: int, d: Duty)
+    requires
+        told_ok(t, h, cfg, ls, ms),
+        ms == whole(t.run, t.units, ls),
+        lives_told(h, cfg, ls),
+        reads_at(t.r, k),
+        leads(t.run, t.units, t.at[k], c, j),
+        t.r.views[k].slots[c].q.h3s.conn.v_phase_spec() is Open,
+        !t.r.views[k].backlog.contains(c),
+        credit_quiet(h, cfg, ms[j], pos(t.r, k), d),
+    ensures
+        !owing(h, cfg, ms[j], pos(t.r, k), timer_of(t.r.views[k], c), d),
+{
+    hide(server_ok_run);
+    let (v, n, i) = (t.r.views[k], pos(t.r, k), t.at[k]);
+    let (run, units, len) = (t.run, t.units, t.units.len() as int);
+    lemma_view_at(t, h, cfg, ls, ms, j, c, k);
+    lemma_read_view(t, h, cfg, ls, ms, j, c, k);
+    lemma_acts_now(h, cfg, run, units, ls, ms, i, c, j);
+    let a = whole_of(run, units, i)[j];
+    assert(led_of(run, units, len).0.ls == ls) by {
+        reveal(lives_are);
+    }
+    let w = led_of(run, units, i).0;
+    assert(w.who.contains_key(c) && w.who[c] == j);
+    crate::home_pto::lemma_view_in(h, cfg, run, units, i);
+    assert(0 <= j < w.ls.len()) by {
+        assert(w.who.dom().contains(c));
+    }
+    assert(tps_as(led_of(run, units, len).0, ms) && tps_as(led_of(run, units, len).0, ls) && outs_as(led_of(run, units, len).0, ms)) by {
+        reveal(same_lives);
+    }
+    lemma_tps_back(h, cfg, run, units, ms, i, len);
+    lemma_tps_back(h, cfg, run, units, ls, i, len);
+    lemma_outs_at(h, cfg, run, units, ms, i, len);
+    let x = choose|x: Addr| #[trigger] stayed_till(h, ms[j], a, n, x);
+    lemma_had_stayed(h, cfg, run, units, ls, ms[j], j, i, x);
+    let q = v.slots[c].q;
+    assert(!crate::units::work_due(q));
+    lemma_slot_flushed(h, cfg, run, units, i, c);
+    lemma_slot_fed(h, cfg, run, units, ls, i, c, x);
+    lemma_polls_cut(run, units, i);
+    lemma_cut_home(h, cfg, run, units, i, c, x);
+    let (r2, u2) = cut(run, units, i);
+    let g = run[i].hist;
+    assert(g == h.take(n));
+    lemma_credit_sent(g, cfg, ms, r2, u2, i, c, x, timer_of(v, c), d);
+    reveal(owing);
+}
+
+} // verus!

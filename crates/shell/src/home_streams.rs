@@ -243,7 +243,7 @@ proof fn lemma_life_in(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units:
 }
 
 /// The connection's transport parameters are the configuration's: `ts` are lives whose beginnings the history tells.
-proof fn lemma_ours_at(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ts: Seq<Life>, ls: Seq<Life>, k: int, c: ConnId, x: Addr)
+pub proof fn lemma_ours_at(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ts: Seq<Life>, ls: Seq<Life>, k: int, c: ConnId, x: Addr)
     requires
         server_ok_run(h, cfg, run, units),
         lives_told(h, cfg, ts),
@@ -264,7 +264,7 @@ proof fn lemma_ours_at(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units:
 }
 
 /// The streams took the frames the log has.
-proof fn lemma_took_at(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, k: int, c: ConnId, x: Addr)
+pub proof fn lemma_took_at(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, k: int, c: ConnId, x: Addr)
     requires
         server_ok_run(h, cfg, run, units),
         0 <= k < units.len(),
@@ -284,7 +284,7 @@ proof fn lemma_took_at(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units:
     assert(conn_rx_run(c0, q.h3s.conn, logs(q.h3s.conn).1));
 }
 
-proof fn lemma_fed_of(cfg: SpecConfig, q: SpecQuicServer)
+pub proof fn lemma_fed_of(cfg: SpecConfig, q: SpecQuicServer)
     requires
         idle(q),
         tp_rest(q.h3s.conn.hs.local_tp@, cfg.params@),
