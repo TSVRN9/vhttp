@@ -15,7 +15,17 @@ phase-srv-int already. `acts-lives` asks both `still_up` (in `act_ok`) and `refu
 | `life_ok` | now also asks `refused_live` | phase-srv-int proved "`act_ok` asks no less than `refused_live`" (`critic::refused`); acts-lives' `still_up` asks less. `accounts` asked both of every life already, so the theorem says the same |
 | `ld_fits`, `home_fits` | a datagram with HANDSHAKE_DONE is left with a path datagram in what is not said of the window (`window_left`, `takes_reserve`) | since lift2 the server takes of the probes' records for HANDSHAKE_DONE (`cc_gated`, RFC 9001 §4.1.2), so it may follow, in one transmit, a poll that made room. The proof of cl-close-acts assumed no datagram but a path one could. The premise is wider than on that branch by those datagrams, and narrower than on phase-srv-int, which assumed the clause whole. The burst limit is proved of them. Closes with mm-path-window |
 
-## Left
+## Merged with phase-srv-int 24f43e318
+
+Both had moved the same functions. `rewrite_ids`/`rewrite_walk` stay split, with phase-srv-int's spin fix (no redraw); `units_g/dgram.rs` is theirs. What the merge changed in proofs:
+
+- `frame_ok` gained reasons for RESET_STREAM there, so `act_ok::frame_left` (in `acts_left`) now leaves them too: no H3_REQUEST_REJECTED after a reply, and, of a
+  code read in the request, that it is one to give up the answer (`reset_reasons`). Both are row mm-reset-through. `acts_left` still asks less than the
+  `acts_allowed` it stands for.
+- RFC 9000 §3.5 lets us choose the code of the RESET_STREAM that answers a STOP_SENDING. phase-srv-int answers H3_REQUEST_REJECTED with
+  H3_REQUEST_CANCELLED, so `h3s_whyread::heard_reason` and `aborted::abort_let` now say the echoed code (`stop_echoed`, `echoes_stop`).
+- `rec_room_for` (no new packet while a probe is owed) made `road_early::lemma_early_crypto_gone` ask that probes are sent out; `home_crypto` has it from the run.
+
 
 mm-reset-through, mm-path-room, mm-persist-all, mm-path-window (patches in docs/areas/cl-close-acts-wip/), then cl-actok's rest (MM-203, MM-198 second half,
 mm-resent-acked). `assembly::unproved` still has `acts_left`.
