@@ -220,10 +220,92 @@ proof fn lemma_close_opens(r: Run)
 
 #[verifier::spinoff_prover]
 proof fn lemma_close_tried(r: Run)
+    requires
+        good_run(r) && bytes_good(r),
+        r.asked is None,
     ensures
         tries_gen(hist(r), r.cfg, life(r), upto(r, 16), PacketKind::OneRtt, late_gen(r), c_close(r).pn),
 {
     lemma_gens(r, 16);
+    reveal(still_tried);
+    reveal(gen_shown);
+    let (h, a, g) = (hist(r), upto(r, 16), late_gen(r) + 1);
+    assert(!gen_shown(h, r.cfg, life(r), a, g)) by {
+        if gen_shown(h, r.cfg, life(r), a, g) {
+            let (i, off, seen, q) = choose|i: int, off: nat, seen: nat, q: u64| #[trigger] shows(h, r.cfg, life(r), a, i, off, seen, g, q);
+            lemma_none_later(r, i, off, seen, q);
+        }
+    }
+    assert forall|i: int, off: nat, seen: nat, q: u64| #[trigger] shows(h, r.cfg, life(r), a, i, off, seen, g, q) implies c_close(r).pn < q && !keys_over(
+        h, r.cfg, life(r), a, i) by {
+        assert(gen_shown(h, r.cfg, life(r), a, g));
+    }
+}
+
+/// The client's datagrams before its last.
+#[verifier::spinoff_prover]
+proof fn lemma_came_at(r: Run, i: int)
+    requires
+        good_run(r),
+        r.asked is None,
+        came_by(upto(r, 16), i),
+        0 <= i < hist(r).len() && hist(r)[i] is Recv,
+    ensures
+        i == 3 || i == 7 || i == 11,
+{
+    let a = upto(r, 16);
+    lemma_event(r);
+    lemma_when(r, 16);
+    if exists|j: int| 0 <= j < a.len() && ((#[trigger] a[j]) matches Act::Opened { at, .. } && at == i) {
+        let j = choose|j: int| 0 <= j < a.len() && ((#[trigger] a[j]) matches Act::Opened { at, .. } && at == i);
+        assert(a[j] == act(r, j));
+        lemma_each(j);
+    } else {
+        assert(hist(r)[i] == event(r, i));
+    }
+}
+
+/// Each holds one packet.
+#[verifier::spinoff_prover]
+proof fn lemma_one_held(r: Run, i: int, off: nat)
+    requires
+        good_run(r) && bytes_good(r),
+        r.asked is None,
+        i == 3 || i == 7 || i == 11,
+        packet_at(ev_data(hist(r)[i]), off),
+    ensures
+        off == 0,
+{
+    hide(packet_after);
+    lemma_event(r);
+    assert(hist(r)[i] == event(r, i));
+    reveal(bytes_good);
+    if i == 3 {
+        reveal(crate::critic::hello::opens_to);
+        lemma_holds_header(r.d1, quictls::keys::rfc_initial_keys(r.p.dcid), false, r.p);
+    } else if i == 7 {
+        lemma_holds_header(r.d2, r.hk, false, plain(c_fin(r)));
+    } else {
+        lemma_holds_header(r.d3, late_keys(r), r.upd, plain(c_get(r)));
+    }
+    lemma_one_packet(ev_data(hist(r)[i]), off);
+}
+
+/// It was opened, and not with keys after those in use.
+#[verifier::spinoff_prover]
+proof fn lemma_none_later(r: Run, i: int, off: nat, seen: nat, q: u64)
+    requires
+        good_run(r) && bytes_good(r),
+        r.asked is None,
+        shows(hist(r), r.cfg, life(r), upto(r, 16), i, off, seen, late_gen(r) + 1, q),
+    ensures
+        false,
+{
+    hide(unprotected);
+    let a = upto(r, 16);
+    lemma_came_at(r, i);
+    lemma_one_held(r, i, off);
+    assert(a[0] == act(r, 0) && a[4] == act(r, 4) && a[8] == act(r, 8));
 }
 
 /// Were it left, it is missed.
