@@ -19,8 +19,8 @@ use crate::theorem::*;
 
 verus! {
 
-/// Where nothing is proved of a Stateless Reset for life `j` in `h[at]`: the datagram's first bytes name a connection there, but not life `j` alone with
-/// a packet it cannot decrypt (`own_unread`), or another life was given
+/// Where nothing is proved of a Stateless Reset for life `j` in `h[at]`: the datagram's first bytes name a connection there, but not life `j` alone, or a key
+/// of the life opens one of its packets (`own_unread`), or another life was given
 /// the token too (the client's fault, §10.3.1), or the life was over when it came, or the token is of no ID in use that its client gave without
 /// contradiction (§19.15) and that was not retired by the time the datagram was read.
 pub open spec fn reset_corner(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, at: int, j: int) -> bool {
@@ -141,7 +141,7 @@ proof fn lemma_one_heard(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, m: Life, at
     lemma_reset_ends(h, cfg, m, at, k);
 }
 
-/// The same where the life cannot decrypt the datagram: it takes datagrams from where this one came, so that is no way out.
+/// The same where the life can decrypt no packet of the datagram: it takes datagrams from where this one came, so that is no way out.
 #[verifier::spinoff_prover]
 proof fn lemma_own_met(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, m: Life, at: int, j: int)
     requires
