@@ -26,10 +26,9 @@ datagram began).
 ## Not to mistake for progress
 
 - Adding `!ending(..)` to the corner: `ending` is already a disjunct of `seen_to`, so the premise would ask the same.
-- The 1-RTT half of `before_error` ("a 1-RTT packet behind", row gate-walk-errors, "wider by one case") looks unreachable where `asked_for`
-  holds: a packet in front of another has a long header, its keys are not discarded, and a 1-RTT packet is tried only once the handshake is
-  complete, which discards them. If so, removing it takes nothing off what the premise asks. Not proved (the Initial case needs that a complete
-  handshake opened a Handshake packet).
+- The 1-RTT half of `before_error` ("a 1-RTT packet behind") is gone (E9, `whys::lemma_errs_front`), but it was unreachable: a packet in front of
+  another has a long header, its keys are not discarded, and a 1-RTT packet is tried only once the handshake is complete, which discards them
+  (`qs_opens::lemma_done_long_gone`). So no run left the premise by it; the arm of two packets in error stays.
 
 ## gate-walk-errors: a second look (2026-12-28, cl-walk-errors; read, nothing proved or run)
 
