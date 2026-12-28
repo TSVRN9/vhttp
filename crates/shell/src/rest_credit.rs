@@ -204,6 +204,29 @@ proof fn lemma_kept_data(g: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<Sp
     lemma_data_kept(g, cfg, ls, run, units, i, c, x, m);
 }
 
+/// `lemma_windows_kept`, apart from the duties (split from `lemma_kept_window` for the rlimit).
+#[verifier::spinoff_prover]
+proof fn lemma_window_unowed(g: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<SpecServer>, units: Seq<Unit>, i: int, c: ConnId, x: Addr, id: u64, m: u64)
+    requires
+        sent_all(g, cfg, ls, run, units, i, c, x),
+        params_ok(cfg),
+    ensures
+        !owes_stream_data(g, cfg, whole_of(run, units, i)[led_of(run, units, i).0.who[c]], id, m),
+{
+    hide(sent_all);
+    lemma_windows_kept(g, cfg, ls, run, units, i, c, x, id, m);
+}
+
+/// No credit owed for a stream's data is no such duty, read out of the duties alone (split likewise).
+#[verifier::spinoff_prover]
+proof fn lemma_unowed_stream_data(g: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, until: Option<u64>, id: u64, m: u64)
+    requires
+        !owes_stream_data(g, cfg, a, id, m),
+    ensures
+        !owes(g, cfg, l, a, until, Duty::StreamData(id, m)),
+{
+}
+
 /// Nor for a stream's.
 #[verifier::spinoff_prover]
 proof fn lemma_kept_window(g: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<SpecServer>, units: Seq<Unit>, i: int, c: ConnId, x: Addr, until: Option<u64>, id: u64, m: u64)
@@ -214,7 +237,9 @@ proof fn lemma_kept_window(g: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<
         !owes(g, cfg, ls[led_of(run, units, i).0.who[c]], whole_of(run, units, i)[led_of(run, units, i).0.who[c]], until, Duty::StreamData(id, m)),
 {
     hide(sent_all);
-    lemma_windows_kept(g, cfg, ls, run, units, i, c, x, id, m);
+    lemma_window_unowed(g, cfg, ls, run, units, i, c, x, id, m);
+    let j = led_of(run, units, i).0.who[c];
+    lemma_unowed_stream_data(g, cfg, ls[j], whole_of(run, units, i)[j], until, id, m);
 }
 
 /// Nor for streams to open.
