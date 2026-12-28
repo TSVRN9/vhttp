@@ -349,3 +349,9 @@ and the critic lemmas that build an address from nothing then need it to share `
   server does with the bytes behind what it answered: h3 answers some heads itself and drops the rest (`rfc_own_status`), which is the one narrow exception.
 - **A premise on the application's answer is free at the glue.** A response goes to a request held, a held request can still be answered, and h3 takes no
   response to a stream in error (`quic::h3s_cuts::lemma_held_whole`); no new invariant was needed, only that `send_response` reads nothing more.
+
+## From cl-opened2
+- **"Not in order" is read off a log only if the log names places.** An excuse for a packet judged out of its turn stayed until each log entry said
+  where the walk took it (`qs_taken::got_run`, `born_walked`); then it was proved away for every packet that opens, the server unchanged.
+- **Two sessions may each empty half of a corner set.** After merging, check whether the premise is still needed before writing its new row: here
+  nothing was left of `packets_opened`, and one lemma (`packets_left::lemma_no_packet_corner`) let its conjunct go.
