@@ -555,6 +555,20 @@ pub proof fn lemma_answer_rejected_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life,
 {
 }
 
+/// The near case is taken: the client's SETTINGS have no room for the answer to such a head, and none was written.
+pub proof fn lemma_no_room_rejected_taken(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, s: Seq<Fr>, k: PacketKind, pn: u64, to: Addr, stream_id: u64)
+    requires
+        stream_id % 4 == 0 && read_ids(a).contains(stream_id),
+        !all_through(h, a, stream_id) && !reset_by(s, stream_id),
+        high(s, stream_id) <= u64::MAX,
+        rfc_h3_abort(h3_seen(h, l, a), stream_id, h3_read(a, stream_id).1, h3::codes::H3_REQUEST_REJECTED),
+        !was_replied(a, stream_id),
+        over_their_limit(h, cfg, l, a, stream_id),
+    ensures
+        frame_ok(h, cfg, l, a, s, k, pn, to, SpecFrame::ResetStream { stream_id, error_code: h3::codes::H3_REQUEST_REJECTED, final_size: high(s, stream_id) as u64 }),
+{
+}
+
 /// A request is refused before it is answered, with no reason.
 pub proof fn lemma_stop_groundless_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, s: Seq<Fr>, k: PacketKind, pn: u64, to: Addr, stream_id: u64, error_code: u64)
     requires
