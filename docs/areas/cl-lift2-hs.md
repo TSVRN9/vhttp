@@ -27,8 +27,9 @@ Read off the code, not shown by a run. A turn takes one datagram or one step of 
 3. The next turn reads the clock with the queue not empty. By the acts, packet 0 is lost, no other packet has its bytes and a full datagram may go: `Duty::Crypto` is
    owed. `moves::keeps` counts only what was received as in hand of the backlog, so `lives_asleep_rest` (and `moves::lives_asleep`) refuse this lawful run.
 The bytes go once the queue is worked off, a turn or two for each record. A wait is not concerned: nothing is queued then.
-Mend: `keeps` has to count what is sent as in hand while the connection is in the backlog and recovery's queue is not empty, and `moves::done_soon` then needs a
-bound on the backlog steps that takes (`rec_measure` falls with each). It is no matter of the handshake alone: a stream's lost bytes are held the same way.
+Mend: the server, not the statement (`keeps` is not to be widened): a clock read must not leave a lost packet waiting in recovery's queue, for
+instance by working the queue off in the turn that fills it, within that turn's bounds, or by letting data that other loss did not touch go while a
+record waits, as RFC 9002 §7.6.2 allows. Neither is designed yet. It is no matter of the handshake alone: a stream's lost bytes are held the same way.
 
 ## Left
 - The duties of `under_way` at a clock read when the client had moved: a datagram that named the connection came from another address, though before the
