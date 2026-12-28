@@ -33,3 +33,17 @@ No limit, as decided: quinn-proto 0.11.19 and quiche 0.30.2 have none in their e
 application (quinn's `Incoming::refuse`). A client that completes handshakes can therefore hold all 102 slots, each until its idle timeout ends if
 it stays silent, and longer if it keeps talking. Many clients behind one address look the same as one hostile host: h2load opens 100 connections
 from one.
+
+## Handover: what reads differently
+
+| Item | Now | Why |
+|---|---|---|
+| `theorem::initial_ok` | a stopping server and a refusal send `refused_sent`'s close; nothing but a connection's own refusal is silent | RFC 9000 §5.2.2, §8.1.2 |
+| `master::sent_for`, `retry_first`, `stateless_at`, `taken::sent_by`, `lifted::sent_how` | one more disjunct, the close (`close_made`, `close_bytes`, `refused_by`, `closed_how`) | the close is a datagram sent with no connection |
+| `lifted::lemma_lift_sent`, `lemma_lift_first` | require `run_ok` | the close's proof reads the unit that sent it |
+| `units_g::routes::lemma_od_fresh` | ensures `d.len() >= MIN_INITIAL_DATAGRAM` in place of the table's room | a new connection is routed though the table is full, to be refused |
+| `quic::route` `opens_connection`, `opens_part` | no table room needed | the same |
+| `units_g` `lemma_new_pre` | requires the room itself | the route no longer says it |
+| critic `lemma_uncaused_rejects`, `lemma_retry_to_first_rejects`, `lemma_retry_unlawful_rejects` | require `!close_made` | a close is now a lawful cause; `lemma_close_without_reason_rejects` refuses one with none |
+| critic `lemma_refused_unasked`, `unheard` | `!stop` in place of `!(Retry)` | a refusal is now owed a close |
+| critic `lemma_no_load`, `untokened` | requires `initial_of(d) is Some`; a stale token is no longer untokened | it is owed a close |
