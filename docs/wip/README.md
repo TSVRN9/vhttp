@@ -1,1 +1,2 @@
 Superseded (cl-close-resets): both patches are history only. r1-snapshot.patch is in the tree as merged commits (R1, row reset-token-addr); fallthrough-lookup.patch is not needed. Do not apply either; the integrator may drop this directory.
+- rulings-draft.patch: R2c, R3, R4a of docs/areas/cl-recv.md, NOT APPLIED. They widen what the statement excuses; do not apply without the owner's own confirmation. Seed 0, by module, only.
