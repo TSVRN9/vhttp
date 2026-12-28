@@ -742,10 +742,13 @@ none quic::recovery::state::ops::<impl quic::recovery::state::Recovery>::on_sent
 none quic::recovery::state::ops::<impl quic::recovery::state::Recovery>::set_app_limited Unsupported
 none quic::recovery::state::ops::<impl quic::recovery::state::Recovery>::set_loss_time Unsupported
 none quic::recovery::state::pump::<impl quic::recovery::state::Recovery>::account Unsupported
+none quic::recovery::state::pump::<impl quic::recovery::state::Recovery>::answer_late Unsupported
 none quic::recovery::state::pump::<impl quic::recovery::state::Recovery>::pump_front Unsupported
 none quic::recovery::state::pump::<impl quic::recovery::state::Recovery>::pump_step Unsupported
 none quic::recovery::state::pump::<impl quic::recovery::state::Recovery>::pump_step_sp Unsupported
 none quic::recovery::state::pump::<impl quic::recovery::state::Recovery>::pump_td Unsupported
+none quic::recovery::state::pump::<impl quic::recovery::state::Recovery>::take_record Unsupported
+none quic::recovery::state::pump::judge Unresolved
 none quic::recv_stream::RecvStream::data_buffer_b Unsupported
 none quic::recv_stream::RecvStream::deliver_b Unsupported
 none quic::recv_stream::RecvStream::on_data_b Unsupported
