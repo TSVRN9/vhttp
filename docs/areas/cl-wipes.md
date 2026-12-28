@@ -16,6 +16,12 @@
   same crate as the drop is deleted by rustc).
 - **A secret type with a verified `Drop` is possible but not done** (row sc-wipe-owners).
 
+## A whole connection
+
+crates/quictls/tests/e2e_g.rs `a_connection_frees_no_secret`: over a handshake and the drop of the connection, no heap block the
+server frees holds a traffic secret, a packet key or a header protection key. One IV did turn up, as stale stack octets in a freed
+frame list (debug test build only): row sc-wipe-padding.
+
 ## Cost
 
 The wipes are counted: the exact cost specs of `load::big`, `fixw`, `pratt`, `rsakey`, `limbs_to_be_n` and `rsasp1` grew by the

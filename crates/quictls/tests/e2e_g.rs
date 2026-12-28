@@ -1099,3 +1099,91 @@ fn consecutive_key_updates_refused() {
     assert!(close_in(&log, PacketKind::OneRtt, 0x0e));
     assert_eq!(phase(&s), Phase::Closing);
 }
+
+// ---------------------------------------------------------------------------------------------
+// What a connection leaves in freed memory (docs/areas/cl-wipes.md)
+// ---------------------------------------------------------------------------------------------
+
+mod scan {
+    use std::alloc::{GlobalAlloc, Layout, System};
+    use std::cell::{Cell, RefCell};
+
+    thread_local! {
+        static ARMED: Cell<bool> = const { Cell::new(false) };
+        static FREED: RefCell<Vec<Vec<u8>>> = const { RefCell::new(Vec::new()) };
+    }
+
+    struct Keeping;
+
+    unsafe impl GlobalAlloc for Keeping {
+        unsafe fn alloc(&self, l: Layout) -> *mut u8 {
+            // zeroed, so that no block is read before it was written
+            System.alloc_zeroed(l)
+        }
+        unsafe fn dealloc(&self, p: *mut u8, l: Layout) {
+            if ARMED.try_with(|a| a.replace(false)).unwrap_or(false) {
+                let block = (0..l.size()).map(|i| unsafe { p.add(i).read_volatile() }).collect();
+                FREED.with(|f| f.borrow_mut().push(block));
+                ARMED.with(|a| a.set(true));
+            }
+            System.dealloc(p, l)
+        }
+        // `realloc` is the trait's own: alloc, copy, dealloc, so a block that grows is read too
+    }
+
+    #[global_allocator]
+    static ALLOC: Keeping = Keeping;
+
+    /// `f`, keeping a copy of each block it frees.
+    pub fn watched<T>(f: impl FnOnce() -> T) -> T {
+        ARMED.with(|a| a.set(true));
+        let r = f();
+        ARMED.with(|a| a.set(false));
+        r
+    }
+
+    /// The blocks kept so far that hold `needle`.
+    pub fn holding(needle: &[u8]) -> usize {
+        FREED.with(|f| f.borrow().iter().filter(|b| b.windows(needle.len()).any(|w| w == needle)).count())
+    }
+}
+
+/// No heap block the server frees, over a handshake and the drop of the connection, holds a traffic secret, a packet key
+/// or a header protection key. The client (rustls, which wipes by its own rules) is not watched. It reads freed heap
+/// blocks only: not stacks, registers or the connection's own place. The IVs are not asked for: stale stack octets that
+/// the compiler copies into the unused part of an enum element have held one (row sc-wipe-padding).
+#[test]
+fn a_connection_frees_no_secret() {
+    // the scan sees what it looks for
+    scan::watched(|| drop(vec![0xA5u8; 32]));
+    assert_eq!(scan::holding(&[0xA5; 16]), 1);
+    let mut c = Client::new();
+    let ds = c.datagrams(None);
+    let mut s = scan::watched(|| do_accept(&ds[0]));
+    let mut keys: Vec<PacketKeys> = Vec::new();
+    for round in 0..8u8 {
+        loop {
+            let (p, out) = scan::watched(|| s.transmit(NOW, Tracked::assume_new()));
+            if p.is_none() {
+                break;
+            }
+            c.absorb(out.as_slice());
+        }
+        for k in c.keys.iter().flatten() {
+            keys.push(k.rx.copied());
+            keys.push(k.tx.copied());
+        }
+        for (j, d) in c.datagrams(None).into_iter().enumerate() {
+            scan::watched(|| drop(send(&mut s, &d, 2 + round * 4 + j as u8)));
+        }
+    }
+    assert!(!c.tls.is_handshaking() && s.s.conn.handshake_complete());
+    scan::watched(|| drop(s));
+    for label in ["CLIENT_HANDSHAKE_TRAFFIC_SECRET", "SERVER_HANDSHAKE_TRAFFIC_SECRET", "CLIENT_TRAFFIC_SECRET_0", "SERVER_TRAFFIC_SECRET_0"] {
+        assert_eq!(scan::holding(&c.log.get(label)[..16]), 0, "{label}");
+    }
+    assert!(keys.len() >= 4);
+    for (i, k) in keys.iter().enumerate() {
+        assert_eq!((scan::holding(&k.key), scan::holding(&k.hp)), (0, 0), "packet keys {i}");
+    }
+}
