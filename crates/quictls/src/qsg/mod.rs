@@ -92,6 +92,9 @@ pub mod heard_one;
 #[cfg(verus_keep_ghost)]
 pub mod unheard;
 pub mod tls_tp;
+/// Proof only.
+#[cfg(verus_keep_ghost)]
+pub mod born_rtt;
 
 use inv::*;
 #[cfg(verus_keep_ghost)]
