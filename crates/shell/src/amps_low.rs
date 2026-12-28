@@ -385,7 +385,33 @@ proof fn lemma_slot_was(h: Seq<Ev>, s: SpecServer, w: World, c: ConnId)
     }
 }
 
-/// What `low_step` says of a slot that was there.
+/// What `low_step` says of a slot that was there, of the step.
+#[verifier::spinoff_prover]
+proof fn lemma_step_there(h: Seq<Ev>, old: SpecServer, u: Unit, new: SpecServer, w: World, w2: World, c: ConnId)
+    requires
+        low_step(h, old, u, new, w, w2),
+        w.who.contains_key(c) && w2.who.contains_key(c),
+    ensures
+        unit_ok(old, u, new) && world_ok(old, w) && world_ok(new, w2),
+        old.hist.is_prefix_of(new.hist) && new.hist.is_prefix_of(h),
+        w2.who[c] == w.who[c],
+        old.slots.contains_key(c) && new.slots.contains_key(c),
+        unit_turn(old, u),
+        amps_told(h, old, w) && slots_on_paths(old),
+{
+    hide(unit_ok);
+    hide(unit_turn);
+    lemma_step_unit(h, old, u, new, w, w2);
+    assert(new.slots.contains_key(c)) by {
+        assert(w2.who.dom().contains(c));
+    }
+    assert(old.slots.contains_key(c)) by {
+        assert(w.who.dom().contains(c));
+    }
+    assert(w2.who.contains_key(c) && w.who.contains_key(c));
+}
+
+/// And of the slot it was.
 #[verifier::spinoff_prover]
 proof fn lemma_step_slot(h: Seq<Ev>, old: SpecServer, u: Unit, new: SpecServer, w: World, w2: World, c: ConnId)
     requires
@@ -405,17 +431,38 @@ proof fn lemma_step_slot(h: Seq<Ev>, old: SpecServer, u: Unit, new: SpecServer, 
 {
     hide(unit_ok);
     hide(unit_turn);
-    lemma_step_unit(h, old, u, new, w, w2);
-    assert(new.slots.contains_key(c)) by {
-        assert(w2.who.dom().contains(c));
-    }
-    assert(old.slots.contains_key(c)) by {
-        assert(w.who.dom().contains(c));
-    }
-    assert(w2.who.contains_key(c) && w.who.contains_key(c));
+    hide(world_ok);
+    lemma_step_there(h, old, u, new, w, w2, c);
     lemma_counted_before(old, u, new, c);
     lemma_slot_was(h, old, w, c);
+    lemma_first_kept(old, u, new, c);
+}
+
+/// Path 0 keeps its address.
+#[verifier::spinoff_prover]
+proof fn lemma_first_kept(old: SpecServer, u: Unit, new: SpecServer, c: ConnId)
+    requires
+        unit_ok(old, u, new),
+        unit_turn(old, u),
+        old.slots[c].q.h3s.conn.rs is Some,
+        old.slots.contains_key(c) && new.slots.contains_key(c),
+        old.slots[c].addrs.contains_key(0),
+    ensures
+        new.slots[c].addrs[0] == old.slots[c].addrs[0],
+{
+    hide(unit_ok);
+    hide(unit_turn);
     lemma_addrs_on(old, u, new, c);
+    lemma_grew_first(old.slots[c].addrs, new.slots[c].addrs);
+}
+
+proof fn lemma_grew_first(a: Map<PathId, Addr>, b: Map<PathId, Addr>)
+    requires
+        crate::recs::addrs_grew(a, b),
+        a.contains_key(0),
+    ensures
+        b[0] == a[0],
+{
 }
 
 /// A slot that was there.
