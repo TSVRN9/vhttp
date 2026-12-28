@@ -2164,7 +2164,8 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> Units<'a> for UnitsG<'a, S, R> {
     }
 
     fn holds(&self, c: ConnId) -> (r: bool) {
-        (c as usize) < self.slots.len() && self.slots[c as usize].is_some()
+        // Compared as `u64`: cast first, an id past a 32-bit `usize` would name another slot.
+        c < self.slots.len() as u64 && self.slots[c as usize].is_some()
     }
 
     fn is_empty(&self) -> (r: bool) {
