@@ -113,3 +113,8 @@ number named, and the records in flight are the tracked packets `fate` leaves un
 quic's loss pass; no address of `m` is confirmed by the frames so far (that is a `Reset`). No caller yet: the walk over a datagram's
 steps (`fated::lemma_mid_upto`), the unit and the run are not done, and neither are the rulings.
 
+`paths_pto::lemma_tab_pto` (step 6, `Pto`, several paths): at a view, `pto_at` is `probe_on`, the time recovery's state gives by the round
+trip of the path `w` the connection is on. Premises: `pto_view` (the road hypothesis, `w`'s round trip as `paths_told` has it, `waits`,
+the PTO count, the spaces given up) and, in each space in use, `flight_told` (`paths_fated::aloft_tab` with `outstanding`). The walk
+(branch phase-cl-recpaths-walk) is to give them; no caller yet.
+
