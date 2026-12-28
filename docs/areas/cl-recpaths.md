@@ -107,3 +107,9 @@ datagram. It has no caller yet; its premise `batch_known` is what `recs::tied` s
 or starts again has `rtt_init`. With `lemma_paths_calm` this is every step's effect on a path's round trip but a `Sample` of that path
 itself, which needs the rulings (the induction over an ACK frame's steps, not started).
 
+`paths_fated` (several paths): one ACK frame keeps `mid_tab`, i.e. every path of the table `m` has `rtt_acked` to its address, the largest
+number named, and the records in flight are the tracked packets `fate` leaves undecided. `lemma_tab_ack` (an ACK) and `lemma_tab_other`
+(another frame). Premises: `addrs_apart(m)`; the road hypothesis `m[w] == current_path(acts before the datagram)` for the path `w` of
+quic's loss pass; no address of `m` is confirmed by the frames so far (that is a `Reset`). No caller yet: the walk over a datagram's
+steps (`fated::lemma_mid_upto`), the unit and the run are not done, and neither are the rulings.
+
