@@ -66,7 +66,7 @@ impl Streams {
             lemma_part_at(s0, i as int);
             lemma_part_at(s1, i as int);
             lemma_swap_pending(s0, s1, i as int);
-            assert forall|j: u64| #[trigger] s1.tx_flight(j) == s0.tx_flight(j) by {
+            assert forall|j: u64| #[trigger] s1.tx_out(j) == s0.tx_out(j) by {
                 if j != id {
                     lemma_part_other(s0, s1, i as int, j);
                 }
@@ -151,7 +151,7 @@ impl Streams {
             lemma_part_at(s0, i as int);
             lemma_part_at(s1, i as int);
             lemma_swap_pending(s0, s1, i as int);
-            assert forall|j: u64| #[trigger] s1.tx_flight(j) == s0.tx_flight(j) by {
+            assert forall|j: u64| #[trigger] s1.tx_out(j) == s0.tx_out(j) by {
                 if j != id {
                     lemma_part_other(s0, s1, i as int, j);
                 }

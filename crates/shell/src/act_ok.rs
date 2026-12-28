@@ -94,7 +94,8 @@ pub open spec fn reset_reasons(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>
     ||| c == h3::codes::H3_REQUEST_CANCELLED && !was_replied(a, id) && over_their_limit(h, cfg, l, a, id)
 }
 
-/// Of frame `f` sent in a packet of kind `k` to `to`, after the acts `a` and the frames `s`: what of `frame_ok` is not proved (carryover mm-reset-through).
+/// Of frame `f` sent in a packet of kind `k` to `to`, after the acts `a` and the frames `s`: what of `frame_ok` is not proved (carryovers mm-reset-through,
+/// mm-rec-paths).
 #[verifier::opaque]
 pub open spec fn frame_left(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, s: Seq<Fr>, k: PacketKind, pn: u64, to: Addr, f: SpecFrame) -> bool {
     match f {
@@ -107,9 +108,9 @@ pub open spec fn frame_left(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, s
         // `sent_order`, `credit_open`
         SpecFrame::MaxData(_) | SpecFrame::MaxStreamData { .. } | SpecFrame::MaxStreams { .. } | SpecFrame::DataBlocked(_) | SpecFrame::StreamDataBlocked { .. } | SpecFrame::StreamsBlocked { .. } => true,
         SpecFrame::ResetStream { stream_id, error_code, .. } => {
-            // mm-reset-through: quic forgets at a reset what of the stream was acknowledged; and `aborts_let` does not yet say that a
+            // `cut_let`, of such a life, once each acknowledgment of the stream was taken in; `aborts_let` does not yet say that a
             // reason read in the request is one to give up the answer too, nor that no H3_REQUEST_REJECTED follows a reply
-            &&& !all_through(h, a, stream_id)
+            &&& stays(h, l) && crate::cut_let::counted_on(h, a, stream_id) || !all_through(h, a, stream_id)
             &&& error_code == h3::codes::H3_REQUEST_REJECTED ==> !was_replied(a, stream_id)
             &&& crate::aborted::read_reason(h, l, a, stream_id, error_code) ==> reset_reasons(h, cfg, l, a, s, stream_id, error_code)
         },
@@ -336,6 +337,7 @@ proof fn lemma_other_arm(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, s: S
         !(f is Stream),
         frame_left(h, cfg, l, a, s, k, pn, to, f),
         frame_had(h, cfg, l, a, s, k, pn, to, f),
+        f matches SpecFrame::ResetStream { stream_id, .. } ==> !all_through(h, a, stream_id),
     ensures
         frame_fine(h, cfg, l, a, s, k, pn, to, f),
 {
@@ -359,6 +361,7 @@ proof fn lemma_frame_arm(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, s: S
         frame_left(h, cfg, l, a, s, k, pn, to, f),
         frame_had(h, cfg, l, a, s, k, pn, to, f),
         stays(h, l) && f is Stream ==> !told_first(h, a, f),
+        stays(h, l) ==> (f matches SpecFrame::ResetStream { stream_id, .. } ==> crate::cut_let::counted_on(h, a, stream_id) ==> !all_through(h, a, stream_id)),
     ensures
         frame_fine(h, cfg, l, a, s, k, pn, to, f),
 {
@@ -370,6 +373,9 @@ proof fn lemma_frame_arm(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, s: S
         }
         lemma_stream_arm(h, cfg, l, a, s, k, pn, to, f);
     } else {
+        assert(f matches SpecFrame::ResetStream { stream_id, .. } ==> !all_through(h, a, stream_id)) by {
+            reveal(frame_left);
+        }
         lemma_other_arm(h, cfg, l, a, s, k, pn, to, f);
     }
 }
@@ -540,6 +546,38 @@ spec fn packet_fine(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, now: u64,
     packet_allowed(h, cfg, l, a, now, to, ps, gens, j)
 }
 
+/// `cut_let::lemma_cut_let`, of packet `j`.
+#[verifier::opaque]
+spec fn cuts_let(h: Seq<Ev>, a: Seq<Act>, ps: Seq<SpecOutPacket>, j: int) -> bool {
+    forall|i: int| 0 <= i < ps[j].frames.len() ==> ((#[trigger] ps[j].frames[i]) matches SpecFrame::ResetStream { stream_id, .. } ==> crate::cut_let::counted_on(
+        h, a, stream_id) ==> !all_through(h, a, stream_id))
+}
+
+#[verifier::spinoff_prover]
+proof fn lemma_cuts_arm(h: Seq<Ev>, cfg: SpecConfig, l: Life, n: int, j: int)
+    requires
+        life_had(h, cfg, l),
+        0 <= n < l.acts.len(),
+        l.acts[n] is Sent,
+        0 <= j < l.acts[n]->Sent_ps.len(),
+        crate::hushed::hushed(h, l.acts.take(n), l.acts[n]->Sent_ps),
+    ensures
+        cuts_let(h, l.acts.take(n), l.acts[n]->Sent_ps, j),
+{
+    reveal(cuts_let);
+    let (a, ps) = (l.acts.take(n), l.acts[n]->Sent_ps);
+    assert(replies_owed(h, cfg, l) && dgrams_ordered(h, cfg, l)) by {
+        reveal(life_had);
+    }
+    assert forall|i: int| 0 <= i < ps[j].frames.len() implies ((#[trigger] ps[j].frames[i]) matches SpecFrame::ResetStream { stream_id, .. } ==>
+        crate::cut_let::counted_on(h, a, stream_id) ==> !all_through(h, a, stream_id)) by {
+        assert(crate::hushed::says_new(h, a, ps[j].frames[i])) by {
+            reveal(crate::hushed::hushed);
+        }
+        crate::cut_let::lemma_cut_let(h, cfg, l, n, j, i);
+    }
+}
+
 /// The frames of packet `j`.
 #[verifier::opaque]
 spec fn frames_fine(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, now: u64, to: Addr, ps: Seq<SpecOutPacket>, j: int) -> bool {
@@ -554,6 +592,7 @@ proof fn lemma_frames_arm(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, now
         packet_had(h, cfg, l, a, now, to, ps, gens, j),
         packet_left(h, cfg, l, a, now, to, ps, gens, j),
         stays(h, l) ==> crate::hushed::hushed(h, a, ps),
+        stays(h, l) ==> cuts_let(h, a, ps, j),
     ensures
         frames_fine(h, cfg, l, a, now, to, ps, j),
 {
@@ -565,6 +604,7 @@ proof fn lemma_frames_arm(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, now
         assert(stays(h, l) && ps[j].frames[i] is Stream ==> !told_first(h, a, ps[j].frames[i])) by {
             reveal(crate::hushed::hushed);
         }
+        reveal(cuts_let);
         lemma_frame_arm(h, cfg, l, a, sent_before(h, a, now, to, ps, j, i), ps[j].kind, ps[j].pn, to, ps[j].frames[i]);
     }
 }
@@ -830,6 +870,9 @@ proof fn lemma_packets_arm(h: Seq<Ev>, cfg: SpecConfig, l: Life, n: int)
         lemma_had_packets(h, cfg, l);
         lemma_packet_had(h, cfg, l, n, j);
         assert(packet_left(h, cfg, l, a, ev_now(h[at]), ev_peer(h[at]), ps, gens_at(gens, j), j));
+        if stays(h, l) {
+            lemma_cuts_arm(h, cfg, l, n, j);
+        }
         lemma_frames_arm(h, cfg, l, a, ev_now(h[at]), ev_peer(h[at]), ps, gens, j);
         lemma_packet_arm(h, cfg, l, a, ev_now(h[at]), ev_peer(h[at]), ps, gens, j);
     }

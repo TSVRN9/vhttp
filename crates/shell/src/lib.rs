@@ -148,6 +148,8 @@ pub mod fits_run;
 #[cfg(verus_keep_ghost)]
 pub mod hushed;
 #[cfg(verus_keep_ghost)]
+pub mod cut_let;
+#[cfg(verus_keep_ghost)]
 pub mod stay_sent;
 #[cfg(verus_keep_ghost)]
 pub mod home_fired;

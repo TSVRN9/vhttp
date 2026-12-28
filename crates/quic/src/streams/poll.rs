@@ -283,6 +283,7 @@ impl Streams {
             let p = self.entries@[i as int].send->0;
             p.lemma_wf();
             assert(self.resets@.contains_key(id) && self.resets@[id].0 == code);
+            lemma_cut_owed(s0, *self, i as int);
             lemma_part_at(*self, i as int);
         }
         let ghost oo = out@;
@@ -1788,6 +1789,7 @@ fn poll_chunk_b(
                 lemma_says_end(id, cv.off, cv.data, cv.fin);
                 lemma_gained_one(p0.flight_spec(), p.flight_spec(), out@.last()@, id);
                 lemma_cuts_one(p0, *p, id, cv, out@.last()@);
+                assert(p0.ended_spec() || cv.fin ==> p.ended_spec());
             }
             true
         },
@@ -2516,6 +2518,7 @@ impl Streams {
                 let p = self.entries@[i as int].send->0;
                 p.lemma_wf();
                 assert(self.resets@.contains_key(id) && self.resets@[id].0 == code);
+            lemma_cut_owed(s0, *self, i as int);
                 lemma_part_at(*self, i as int);
             }
             proof {

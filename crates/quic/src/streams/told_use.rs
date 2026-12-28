@@ -322,10 +322,11 @@ pub(super) proof fn lemma_part_reset(id: u64, p: SendStream, m: Marks)
         tx_told(id, p, m),
         p.pending_reset_spec() is None,
     ensures
-        reset_said(id, m),
+        reset_said(id, m) || p.state() is ResetRecvd && p.fin_written_spec() && over_told(id, p.sent_end_spec() as nat, m),
 {
     p.lemma_wf();
-    if p.state() is ResetRecvd {
+    if p.state() is ResetRecvd && !reset_got(id, m) {
+    } else if p.state() is ResetRecvd {
         let (code, final_size) = choose|code: u64, final_size: u64| m.got.contains(#[trigger] is(RecFrame::ResetStream { id, code, final_size }));
         assert(m.has(is(RecFrame::ResetStream { id, code, final_size })));
     } else {

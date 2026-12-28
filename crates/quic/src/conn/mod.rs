@@ -1606,6 +1606,8 @@ impl Connection {
     {
         broadcast use vstd::multiset::group_multiset_axioms;
         reveal(crate::api_spec::conn_flown::flown);
+        reveal(parts::wf_streams);
+        reveal(parts::wf_parts);
         reveal(parts::wf_pn);
         reveal(parts::wf_pieces);
         reveal(pieces_ok);
@@ -1626,10 +1628,12 @@ impl Connection {
         if let Some(s) = self.streams {
             assert forall|id: u64, p: (u64, u64)| !s.send_reset(id) && #[trigger] s.tx_flight(id).contains(p) && p.0 < p.1 implies rides(
                 v.ld.now_state(), 2, (Some(id), p)) by {
-                assert(s.tx_view()(id) == (s.send_reset(id), s.tx_flight(id)));
+                assert(s.wf());
+                s.lemma_let_go(id);
+                assert(s.tx_view()(id) == s.tx_out(id));
                 assert(rec_pieces(Seq::<SentPacket>::empty()).add(x.o).count((Some(id), p)) == 1);
-            assert(rec_pieces(Seq::<SentPacket>::empty()).count((Some(id), p)) == 0);
-            assert(self.rs.pieces(o).count((Some(id), p)) == 1);
+                assert(rec_pieces(Seq::<SentPacket>::empty()).count((Some(id), p)) == 0);
+                assert(self.rs.pieces(o).count((Some(id), p)) == 1);
                 self.rs.lemma_rides(o, (Some(id), p));
             }
         }
@@ -1936,6 +1940,7 @@ impl Connection {
         );
         if !(k is OneRtt) && crypto_piece_of(f) is Some {
             let x = if k is Initial { c0.ctx_i } else { c0.ctx_h };
+            lemma_ctx_both(c0);
             x.lemma_wf();
             x.lemma_flight_idle();
             x.lemma_in_flight(f->Crypto_offset, f->Crypto_data.len() as u64);

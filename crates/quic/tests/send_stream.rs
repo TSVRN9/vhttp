@@ -454,3 +454,43 @@ fn reset_moves_trees() {
     assert!(calls >= 2 && calls < a + l, "{calls} calls for {} nodes", a + l);
     assert!(!s.reset(4));
 }
+
+/// RFC 9000 §3.3, §13.3: a stream reset after its data and FIN went out is over once all of that is acknowledged, and no RESET_STREAM goes any
+/// more: one owed is dropped, whether it never went or was lost.
+#[test]
+fn reset_dropped_once_all_acknowledged() {
+    for went in [false, true] {
+        let mut s = SendStream::new(100);
+        assert_eq!(s.write_b(b"abcdef", true, Tracked::assume_new()), Ok(()));
+        assert_eq!(s.poll_data(100, 100), Some(C(0, b"abcdef", true, 6)));
+        assert!(s.on_stop_sending(5).0);
+        assert_eq!(s.pending_reset(), Some((5, 6)));
+        if went {
+            s.commit_reset();
+            s.on_reset_lost();
+            assert_eq!(s.pending_reset(), Some((5, 6)));
+        }
+        s.on_data_acked(0, 6, true);
+        assert_eq!(s.state_exec(), SendState::ResetRecvd);
+        assert_eq!(s.pending_reset(), None);
+    }
+}
+
+/// ... but a stream of which something was lost, or whose FIN never went, still owes it.
+#[test]
+fn reset_kept_while_something_is_missing() {
+    let mut s = SendStream::new(100);
+    assert_eq!(s.write_b(b"abcdef", true, Tracked::assume_new()), Ok(()));
+    assert_eq!(s.poll_data(100, 100), Some(C(0, b"abcdef", true, 6)));
+    assert!(s.on_stop_sending(5).0);
+    s.on_data_lost(0, 6, true);
+    assert_eq!(s.pending_reset(), Some((5, 6)));
+
+    let mut s = SendStream::new(100);
+    assert_eq!(s.write_b(b"abcdef", false, Tracked::assume_new()), Ok(()));
+    assert_eq!(s.poll_data(100, 100), Some(C(0, b"abcdef", false, 6)));
+    assert!(s.on_stop_sending(5).0);
+    s.on_data_acked(0, 6, false);
+    assert_eq!(s.state_exec(), SendState::ResetSent);
+    assert_eq!(s.pending_reset(), Some((5, 6)));
+}

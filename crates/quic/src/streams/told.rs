@@ -82,10 +82,10 @@ pub open spec fn reset_got(id: u64, m: Marks) -> bool {
     exists|code: u64, final_size: u64| m.got.contains(#[trigger] is(RecFrame::ResetStream { id, code, final_size }))
 }
 
-/// ... and a sending part: our RESET_STREAM.
+/// ... and a sending part: our RESET_STREAM. One reset and over had that acknowledged, or all it sent (RFC 9000 §3.1, §3.3).
 pub open spec fn tx_told(id: u64, p: SendStream, m: Marks) -> bool {
     if p.state() is ResetRecvd {
-        reset_got(id, m)
+        over_told(id, p.sent_end_spec() as nat, m) && (reset_got(id, m) || p.fin_written_spec())
     } else {
         &&& p.claim_reset() matches Some((code, final_size)) ==> m.has(is(RecFrame::ResetStream { id, code, final_size }))
         &&& forall|o: nat| #[trigger] p.ackd(o) ==> m.got.contains(byte(id, o))
@@ -121,9 +121,9 @@ pub open spec fn reset_heard(id: u64, m: Marks) -> bool {
 /// The other half of `tx_told`: a sending part knows of each acknowledgement, of its bytes, its end and its RESET_STREAM; and it said
 /// its end or reset itself if a frame ever did.
 pub open spec fn tx_known(id: u64, p: SendStream, m: Marks) -> bool {
-    &&& !is_reset(p.state()) ==> {
+    &&& !(p.state() is ResetRecvd) ==> {
         &&& forall|o: nat| m.heard.contains(#[trigger] byte(id, o)) ==> p.ackd(o)
-        &&& m.all.contains(Claim::End { id }) ==> p.state() is DataSent || p.state() is DataRecvd
+        &&& m.all.contains(Claim::End { id }) ==> p.ended_spec()
         &&& m.heard.contains(Claim::End { id }) ==> p.fin_acked_spec()
     }
     &&& forall|code: u64, final_size: u64| m.all.contains(#[trigger] is(RecFrame::ResetStream { id, code, final_size })) ==> is_reset(p.state())
@@ -291,6 +291,32 @@ pub open spec fn over_told(id: u64, n: nat, m: Marks) -> bool {
     reset_got(id, m) || m.got.contains(Claim::End { id }) && forall|o: nat| o < n ==> m.got.contains(#[trigger] byte(id, o))
 }
 
+/// So the sending part knows (`tx_known`): it is over then, and sends no RESET_STREAM any more.
+//= https://www.rfc-editor.org/rfc/rfc9000#section-3.3
+//# A sender MUST NOT send any of these frames from a terminal state
+//# ("Data Recvd" or "Reset Recvd").
+pub open spec fn over_heard(id: u64, n: nat, m: Marks) -> bool {
+    reset_heard(id, m) || m.heard.contains(Claim::End { id }) && forall|o: nat| o < n ==> m.heard.contains(#[trigger] byte(id, o))
+}
+
+/// A part that owes its RESET_STREAM is not over.
+pub(super) proof fn lemma_unheard_cut(id: u64, p: SendStream, m: Marks)
+    requires
+        p.wf(),
+        tx_known(id, p, m),
+        p.pending_reset_spec() is Some,
+        m.heard.contains(Claim::End { id }) ==> m.all.contains(Claim::End { id }),
+    ensures
+        !over_heard(id, p.sent_end_spec() as nat, m),
+{
+    p.lemma_wf();
+    if over_heard(id, p.sent_end_spec() as nat, m) {
+        p.lemma_cut_short();
+        let o = choose|o: nat| o < p.sent_end_spec() && !#[trigger] p.ackd(o);
+        assert(m.heard.contains(byte(id, o)));
+    }
+}
+
 /// So is each, `ends` the bytes sent on the streams; and each of ours that has no entry any more.
 #[verifier::opaque]
 pub(super) open(super) spec fn wf_over(a: Seq<Entry>, removed: Set<u64>, ends: Map<u64, nat>, m: Marks) -> bool {
@@ -357,12 +383,13 @@ pub(super) proof fn lemma_over_up(a0: Seq<Entry>, a1: Seq<Entry>, removed: Set<u
     }
 }
 
-proof fn lemma_over_more(x: u64, n: nat, m0: Marks, m1: Marks)
+pub(super) proof fn lemma_over_more(x: u64, n: nat, m0: Marks, m1: Marks)
     requires
         over_told(x, n, m0),
         m0.got.subset_of(m1.got),
     ensures
         over_told(x, n, m1),
+        reset_got(x, m0) ==> reset_got(x, m1),
 {
     if reset_got(x, m0) {
         let (code, final_size) = choose|code: u64, final_size: u64| m0.got.contains(#[trigger] is(RecFrame::ResetStream { id: x, code, final_size }));

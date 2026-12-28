@@ -397,7 +397,7 @@ spec fn take_post(s0: Streams, s1: Streams, i: int, ne: Entry, stop: bool) -> bo
     &&& s1.measure() <= s0.measure()
     &&& tops_kept(s0, s1)
     &&& line_kept(s0.q@, s1.q@)
-    &&& forall|j: u64| #[trigger] s1.tx_flight(j) == s0.tx_flight(j)
+    &&& forall|j: u64| #[trigger] s1.tx_out(j) == s0.tx_out(j)
     &&& s1.entries@.len() == s0.entries@.len()
     &&& s1.entries@[i].id == s0.entries@[i].id
 }
@@ -426,7 +426,7 @@ proof fn lemma_take_facts(s0: Streams, s1: Streams, s2: Streams, e: SpecStreamEv
         s1.measure() <= s0.measure(),
         tops_kept(s0, s1),
         line_kept(s0.q@, s1.q@),
-        forall|j: u64| #[trigger] s1.tx_flight(j) == s0.tx_flight(j),
+        forall|j: u64| #[trigger] s1.tx_out(j) == s0.tx_out(j),
         s2.same_traces(s1),
         s2.resets == s1.resets,
         s2.failed == s1.failed,
@@ -477,8 +477,7 @@ proof fn lemma_take_facts(s0: Streams, s1: Streams, s2: Streams, e: SpecStreamEv
     assert forall|x: u64| #[trigger] s2.is_removed(x) implies s0.is_removed(x) || s0.is_released(x) by {
         assert(s2.is_released(x) == s0.is_released(x));
     }
-    assert forall|x: u64| !#[trigger] s2.send_reset(x) implies s2.tx_flight(x) == s0.tx_flight(x) && s2.send_reset(x)
-        == s0.send_reset(x) by {
+    assert forall|x: u64| !#[trigger] s2.let_go(x) implies s2.tx_out(x) == s0.tx_out(x) by {
         assert(s1.send_reset(x) == s2.send_reset(x));
     }
 }
@@ -546,7 +545,7 @@ impl Streams {
             lemma_take_step(s0, s1, i as int, ne, k, enq, stop);
             lemma_part_at(s0, i as int);
             lemma_part_at(s1, i as int);
-            assert forall|j: u64| #[trigger] s1.tx_flight(j) == s0.tx_flight(j) by {
+            assert forall|j: u64| #[trigger] s1.tx_out(j) == s0.tx_out(j) by {
                 if j != id {
                     lemma_part_other(s0, s1, i as int, j);
                 }
@@ -623,7 +622,7 @@ impl Streams {
             lemma_take_step(s0, s1, i as int, ne, k, enq, stop);
             lemma_part_at(s0, i as int);
             lemma_part_at(s1, i as int);
-            assert forall|j: u64| #[trigger] s1.tx_flight(j) == s0.tx_flight(j) by {
+            assert forall|j: u64| #[trigger] s1.tx_out(j) == s0.tx_out(j) by {
                 if j != id {
                     lemma_part_other(s0, s1, i as int, j);
                 }
