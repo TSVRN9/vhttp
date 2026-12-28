@@ -24,7 +24,7 @@ use quic::api_spec::chals_by::asked_n;
 use quic::api_spec::conn_view::SpecConn;
 #[cfg(verus_keep_ghost)]
 use quic::api_spec::path_heard::tr;
-use quic::datagram::{PathId, SpecPlain};
+use quic::datagram::{PathId, SpecOutPacket, SpecPlain};
 #[cfg(verus_keep_ghost)]
 use quic::api_spec::conn_fed::trs_lawful;
 use quictls::api_spec::qs_view::SpecQuicServer;
@@ -333,6 +333,7 @@ pub proof fn lemma_unfailed(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, u
         stayed(h, led_of(run, units, units.len() as int).0, j, x),
     ensures
         !failed_shut(h, cfg, ls[j], ls[j].acts.drop_last()),
+        !asked_ever(h, ls[j].acts.drop_last()),
 {
     assert(server_ok_run(h, cfg, run, units) && lives_are(run, units, ls)) by {
         reveal(run_told);
@@ -346,6 +347,73 @@ pub proof fn lemma_unfailed(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, u
     lemma_unasked_first(h, cfg, run, units, ls, j, ls[j].acts.len() - 1, x);
     assert(ls[j].acts.drop_last() =~= ls[j].acts.take(ls[j].acts.len() - 1));
     reveal(failed_shut);
+}
+
+/// A frame of one packet of `ps` is one of the frames that `ps` sent.
+proof fn lemma_frame_sent(now: u64, to: Addr, ps: Seq<SpecOutPacket>, j: int, f: SpecFrame) -> (n: int)
+    requires
+        0 <= j < ps.len(),
+        ps[j].frames.contains(f),
+    ensures
+        0 <= n < frames_of(now, to, ps).len() && frames_of(now, to, ps)[n].f == f,
+    decreases ps.len(),
+{
+    let head = frames_of(now, to, ps.drop_last());
+    let tail = frs(ps.last().kind, ps.last().pn, now, to, ps.last().frames);
+    assert(frames_of(now, to, ps) == head + tail);
+    if j == ps.len() - 1 {
+        let k = choose|k: int| 0 <= k < ps[j].frames.len() && ps[j].frames[k] == f;
+        assert(tail[k].f == f);
+        assert((head + tail)[head.len() + k] == tail[k]);
+        head.len() + k
+    } else {
+        assert(ps.drop_last()[j] == ps[j]);
+        let n = lemma_frame_sent(now, to, ps.drop_last(), j, f);
+        assert((head + tail)[n] == head[n]);
+        n
+    }
+}
+
+/// A challenge that an act sent is one the life sent.
+proof fn lemma_ask_sent(h: Seq<Ev>, a: Seq<Act>, i: int, d: Seq<u8>, x: Addr) -> (n: int)
+    requires
+        asks_at(h, a, i, d, x),
+    ensures
+        0 <= n < frames_out(h, a).len() && frames_out(h, a)[n].f == SpecFrame::PathChallenge(d),
+    decreases a.len(),
+{
+    let head = frames_out(h, a.drop_last());
+    let tail = match a.last() {
+        Act::Sent { at, ps, .. } => frames_of(ev_now(h[at]), ev_peer(h[at]), ps),
+        _ => Seq::empty(),
+    };
+    assert(frames_out(h, a) == head + tail);
+    if i == a.len() - 1 {
+        let (at, ps) = (a[i]->Sent_at, a[i]->Sent_ps);
+        let j = choose|j: int| 0 <= j < ps.len() && (#[trigger] ps[j]).frames.contains(SpecFrame::PathChallenge(d));
+        let n = lemma_frame_sent(ev_now(h[at]), ev_peer(h[at]), ps, j, SpecFrame::PathChallenge(d));
+        assert((head + tail)[head.len() + n] == tail[n]);
+        head.len() + n
+    } else {
+        assert(a.drop_last()[i] == a[i]);
+        let n = lemma_ask_sent(h, a.drop_last(), i, d, x);
+        assert((head + tail)[n] == head[n]);
+        n
+    }
+}
+
+/// Acts that sent no PATH_CHALLENGE have none without an answer.
+pub proof fn lemma_unsent_unasked(h: Seq<Ev>, a: Seq<Act>)
+    requires
+        !asked_ever(h, a),
+    ensures
+        !asked_path(h, a),
+{
+    if asked_path(h, a) {
+        let (i, d, x) = choose|i: int, d: Seq<u8>, x: Addr| #[trigger] asks_open(h, a, i, d, x);
+        let n = lemma_ask_sent(h, a, i, d, x);
+        assert(frames_out(h, a)[n].f is PathChallenge);
+    }
 }
 
 } // verus!
