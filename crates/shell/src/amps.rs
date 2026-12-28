@@ -128,7 +128,7 @@ pub open spec fn no_drop(a: Seq<Act>) -> bool {
     forall|i: int| 0 <= i < a.len() ==> !((#[trigger] a[i]) is Dropped)
 }
 
-proof fn lemma_since_all(a: Seq<Act>, to: Addr)
+pub proof fn lemma_since_all(a: Seq<Act>, to: Addr)
     requires
         no_drop(a),
     ensures
@@ -151,7 +151,7 @@ proof fn lemma_since_all(a: Seq<Act>, to: Addr)
 }
 
 /// What a life did stays, as it does more.
-proof fn lemma_more_acts(h: Seq<Ev>, a: Seq<Act>, b: Seq<Act>, to: Addr)
+pub proof fn lemma_more_acts(h: Seq<Ev>, a: Seq<Act>, b: Seq<Act>, to: Addr)
     requires
         a.is_prefix_of(b),
     ensures

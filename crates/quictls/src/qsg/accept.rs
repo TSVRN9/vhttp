@@ -388,6 +388,7 @@ pub proof fn lemma_accepted_ok(
         crate::api_spec::qs_credit::few_told(q),
         crate::api_spec::qs_link::rx_pkts(q.v_conn_spec()) == crate::api_spec::qs_acts::got_pkts(q.log),
         crate::api_spec::qs_gone::gone_told(q),
+        quic::api_spec::conn_fed::trs_lawful(q.v_conn_spec()),
     ensures
         accepted_ok(d, path, now, r, tp, Some(q), ev),
 {
@@ -737,6 +738,7 @@ proof fn lemma_started(d: Seq<u8>, path: PathId, now: u64, r: SpecRand, tp: Tran
         crate::api_spec::qs_credit::few_told(q),
         crate::api_spec::qs_link::rx_pkts(q.v_conn_spec()) == crate::api_spec::qs_acts::got_pkts(q.log),
         crate::api_spec::qs_gone::gone_told(q),
+        quic::api_spec::conn_fed::trs_lawful(q.v_conn_spec()),
     ensures
         accepted_ok(d, path, now, r, tp, Some(q), ev),
 {
@@ -1080,6 +1082,7 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
         let ev = q.settle(Tracked(b));
         proof {
             q.s.lemma_wf();
+            assert(quic::api_spec::conn_fed::trs_lawful(q.view().h3s.conn));
             q.lemma_unbroken();
             q.lemma_credit();
             lemma_started(d@, path, now, qs_rand(*r), tp, q.view(), ev@, k, c, failed as nat, s1@, s2);
