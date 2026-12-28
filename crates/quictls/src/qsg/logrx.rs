@@ -224,61 +224,11 @@ pub open spec fn app_alone(ks: Seq<Option<SpecKeyPair>>) -> bool {
     ks[0] is None && ks[1] is None
 }
 
-/// The entries of 1-RTT packets.
-proof fn lemma_run_app(top: nat, cfg: Seq<tls::config::SpecCertChain>, tp: Seq<u8>, a: Seq<TlsCall>, d: Seq<u8>, offs: Seq<nat>, gn: nat, ps: Seq<SpecPlain>, took: Seq<bool>)
-    requires
-        forall|i: int| 0 <= i < took.len() && #[trigger] took[i] ==> ps[i].kind is OneRtt,
-    ensures
-        only_app(a, got_run(top, cfg, tp, a, d, offs, gn, ps, took)),
-        got_run(top, cfg, tp, a, d, offs, gn, ps, took).len() >= a.len(),
-    decreases took.len(),
-{
-    reveal(only_app);
-    if took.len() > 0 {
-        let t = took.drop_last();
-        assert forall|i: int| 0 <= i < t.len() && #[trigger] t[i] implies ps[i].kind is OneRtt by {
-            assert(took[i]);
-        }
-        lemma_run_app(top, cfg, tp, a, d, offs, gn, ps, t);
-        assert(took.last() == took[took.len() - 1]);
-    }
-}
-
 /// Each entry that `b` adds to `a` is a packet of `ps` that `took` marks, taken from `d`; a 1-RTT one under the keys of number `gn`.
 #[verifier::opaque]
 spec fn run_pkts(d: Seq<u8>, gn: nat, ps: Seq<SpecPlain>, took: Seq<bool>, a: Seq<TlsCall>, b: Seq<TlsCall>) -> bool {
     forall|i: int| a.len() <= i < b.len() ==> (#[trigger] b[i] matches TlsCall::Got { d: x, gen, p, .. } && x == d && gen_is(gn, gen, p) && exists|j: int|
         0 <= j < took.len() && #[trigger] took[j] && ps[j] == p)
-}
-
-proof fn lemma_run_pkts_of(top: nat, cfg: Seq<tls::config::SpecCertChain>, tp: Seq<u8>, a: Seq<TlsCall>, d: Seq<u8>, offs: Seq<nat>, gn: nat, ps: Seq<SpecPlain>, took: Seq<bool>)
-    requires
-        forall|i: int| 0 <= i < took.len() && #[trigger] took[i] ==> takes(top, cfg, tp, a, d, offs[i], gn, ps[i]),
-    ensures
-        run_pkts(d, gn, ps, took, a, got_run(top, cfg, tp, a, d, offs, gn, ps, took)),
-    decreases took.len(),
-{
-    reveal(run_pkts);
-    if took.len() > 0 {
-        let t = took.drop_last();
-        let (b, c) = (got_run(top, cfg, tp, a, d, offs, gn, ps, took), got_run(top, cfg, tp, a, d, offs, gn, ps, t));
-        assert forall|i: int| 0 <= i < t.len() && #[trigger] t[i] implies takes(top, cfg, tp, a, d, offs[i], gn, ps[i]) by {
-            assert(took[i]);
-        }
-        lemma_run_pkts_of(top, cfg, tp, a, d, offs, gn, ps, t);
-        assert forall|i: int| a.len() <= i < b.len() implies (#[trigger] b[i] matches TlsCall::Got { d: x, gen, p, .. } && x == d && gen_is(gn, gen, p)
-            && exists|j: int| 0 <= j < took.len() && #[trigger] took[j] && ps[j] == p) by {
-            if i < c.len() {
-                assert(b[i] == c[i]);
-                let j = choose|j: int| 0 <= j < t.len() && #[trigger] t[j] && ps[j] == b[i]->Got_p;
-                assert(took[j]);
-            } else {
-                let j = took.len() - 1;
-                assert(took[j]);
-                reveal(takes);
-            }
-        }
-    }
 }
 
 proof fn lemma_gots_rx(a: Seq<TlsCall>, b: Seq<TlsCall>, d: Seq<u8>)
@@ -1183,7 +1133,7 @@ proof fn lemma_evs_on(t: Seq<RecSt>, evs: Seq<RxRecEv>, x: int, path: PathId, pa
     }
 }
 
-/// A pass with a packet processed gives a new allowance (quic's `lemma_renewed_datagram`, for any pass).
+/// A pass with a packet processed gives a new allowance.
 #[verifier::spinoff_prover]
 proof fn lemma_pass_renewed(a: SpecConn, b: SpecConn, path: PathId, len: usize, packets: Seq<SpecPlain>, error: Option<(u64, SpecPlain)>,
     now: u64, rand: Seq<u8>, first: bool, took: Seq<bool>, z: int)
@@ -4101,16 +4051,6 @@ proof fn lemma_accept_streams(c0: SpecConn, c: SpecConn, d: Seq<u8>, od: Seq<u8>
     lemma_got_frames_cat(a, b, 0);
     assert(Seq::<quic::frame::SpecFrame>::empty() + got_frames(b, 1) =~= got_frames(b, 1));
     reveal(streams_took_log);
-}
-
-/// With no 1-RTT keys held, the walk opens with the keys as they are.
-proof fn lemma_keys_gated(k: Seq<Option<SpecKeyPair>>)
-    requires
-        k.len() == 3 && k[2] is None,
-    ensures
-        rx_keys(k, false) == k,
-{
-    assert(rx_keys(k, false) =~= k);
 }
 
 /// What a connection just accepted for `p` holds.

@@ -1031,6 +1031,8 @@ pub open spec fn conn_sat(z: SpecConn, zc: SpecConn, tp: TransportParams, tp_pee
     &&& conn_step_accept(sat_first(z.v_odcid_spec()), 0, 0, 0, sat_rand(), tp, None)
     // on_datagram: no packet on a path the connection does not have.
     &&& conn_step_on_datagram(z, z, 1, 0, Seq::empty(), None, 0, sat_rand())
+    // on_more: a further pass with nothing in it.
+    &&& conn_step_pass(z, z, 1, 0, Seq::empty(), None, 0, sat_rand(), false)
     &&& conn_step_poll_transmit(z, z, 0, None)
     &&& next_timeout_ok(z, z.lc.lc.deadline_spec())
     &&& conn_step_on_timeout(z, z, 0, sat_rand())
@@ -1321,6 +1323,7 @@ pub open spec fn conn_sat_open_trace(w: SatOpen) -> bool {
 #[verifier::opaque]
 pub open spec fn conn_sat_open_at(z: SpecConn, tp_peer: TransportParams) -> bool {
     &&& conn_step_on_datagram(z, z, 1, 0, Seq::empty(), None, 0, sat_rand())
+    &&& conn_step_pass(z, z, 1, 0, Seq::empty(), None, 0, sat_rand(), false)
     // The ACK owed for the datagram's packet, if one fits (`sat_ConnApi_open`).
     &&& next_timeout_ok(z, z.v_ack_term(PacketKind::OneRtt))
     &&& conn_step_on_timeout(z, z, 0, sat_rand())

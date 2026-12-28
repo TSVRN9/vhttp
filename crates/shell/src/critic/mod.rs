@@ -141,7 +141,6 @@ verus! {
 
 /// Every open finding, called: each branch is the finding's own premise, so none is vacuous for want of a caller. The
 /// good runs (`runs`, `get`) are called here too.
-#[verifier::spinoff_prover]
 pub proof fn lemma_open_findings(
     h: Seq<Ev>,
     cfg: SpecConfig,
@@ -177,11 +176,7 @@ pub proof fn lemma_open_findings(
         == get::http::page_bytes() && loader::load::names::covers(cert_names(r.cfg), seq![0x61u8]) && get::built::sized(r) && get::built::wired_up(r) && get::lost::waited(r) {
         get::built::lemma_good_get_page(r);
     }
-    lemma_open_asked_findings(h, cfg, from, y.6, w);
-    asked::lemma_idle_turns(h, Res { conns: Seq::empty(), mem: 0, steps: Seq::new(clocks(h).len(), |i: int| 0nat), asked: Seq::empty(), boot: 0 });
-    debt::lemma_forgeries_finding(h, cfg, w.0, w.1, Some(now), y.6);
-    account::lemma_account_findings(h, cfg, w.0, w.1, w.2, w.3, w.4, w.5, from);
-    cut_short::lemma_lawful_ends(h, cfg, w.0, w.1, w.2.0, w.2.1, w.3.0, h.len() - 1, seq![w.4], seq![0nat]);
+    lemma_open_life_findings(h, cfg, from, now, y.6, w);
     lemma_open_slot_findings(v, t, c, d, from, now, rnd, x.1, x.2, x.3, x.4);
     lemma_conn_findings_refused(y.0, y.1, x.1, y.2, y.3, y.4, now, y.5, y.6);
     if silent::mute(h, cfg) && silent::asks_nothing(h, route_empty()) {
@@ -199,47 +194,19 @@ pub proof fn lemma_open_findings(
         0 <= i < g.len() ==> #[trigger] silent::unheard(v, g, i) {
         let _ = silent::lemma_stop_dead(v, run, units, g);
     }
-    lemma_open_first_findings(cfg, now, d, from, y.5, x.0);
-    if frames::timed(v, c, now, rnd, t) {
-        frames::lemma_timer_unwinds(v, c, now, rnd, t, 0, 0, 0);
-    }
-    cost::lemma_turn_bound_is_a_constant();
-    if d.len() <= MAX_RECV && g.len() <= MAX_POLLS * MAX_DATAGRAM {
-        cost::lemma_quadratic_turn_fits(d.len(), g.len(), v.size);
-    }
+    lemma_open_run_findings(cfg, v, g, d, from, now, rnd, t, c, x.0, y.5);
 }
 
-/// `lemma_open_findings` for a run's first datagram: the good runs that begin with it.
-#[verifier::spinoff_prover]
-proof fn lemma_open_first_findings(cfg: SpecConfig, now: u64, d: Seq<u8>, from: Addr, rand: Seq<u8>, later: u64) {
-    if d.len() == crate::io::RAND_DRAW && now < u64::MAX {
-        runs::lemma_good_vn(cfg, now, d, from, true);
-    }
-    if now < u64::MAX {
-        master_runs::lemma_master_good_vn(cfg, now, d, from, true);
-    }
-    if now < u64::MAX && rand.len() == crate::io::RAND_POOL && retry_run::first_initial(d, rand) {
-        retry_run::lemma_master_good_retry(cfg, now, rand, from, true, d);
-    }
-    if d.len() == 241 && now < u64::MAX {
-        hello::lemma_good_first_packet(cfg, now, Seq::empty(), from, d);
-        if rand.subrange(0, 8) != hello::a_dcid() {
-            retry_run::lemma_a_is_first(d, rand);
-        }
-        if d[0] != tls::codes::HT_CLIENT_HELLO && rand.len() == crate::io::RAND_POOL && quic::tp::server_tp_wf(
-            alert::b_params(cfg, rand, hello::a_dcid()),
-        ) {
-            alert::lemma_good_alert(cfg, now, rand, from, d);
-            if goodbye::long_enough(now, later) {
-                goodbye::lemma_good_end(cfg, now, later, rand, from, d);
-            }
-        }
-    }
-}
-
-/// `lemma_open_findings` for redteam4's (`asked`).
-#[verifier::spinoff_prover]
-proof fn lemma_open_asked_findings(h: Seq<Ev>, cfg: SpecConfig, from: Addr, k: PacketKind, w: (Life, Seq<Act>, (int, int), (u64, u64), SpecOutPacket, Life)) {
+/// `lemma_open_findings` for what a life did (redteam4's findings and the account's).
+proof fn lemma_open_life_findings(
+    h: Seq<Ev>,
+    cfg: SpecConfig,
+    from: Addr,
+    now: u64,
+    k: PacketKind,
+    w: (Life, Seq<Act>, (int, int), (u64, u64), SpecOutPacket, Life),
+) {
+    // redteam4's findings
     let id = w.3.0;
     let rejected = SpecFrame::StopSending { stream_id: id, error_code: h3::codes::H3_REQUEST_REJECTED };
     if was_replied(w.1, id) {
@@ -265,6 +232,56 @@ proof fn lemma_open_asked_findings(h: Seq<Ev>, cfg: SpecConfig, from: Addr, k: P
     }
     if too_small(h, cfg, w.0, w.1, from) {
         asked::lemma_small_path_ping(h, cfg, w.0, w.1, Seq::empty(), k, w.3.1, from);
+    }
+    asked::lemma_idle_turns(h, Res { conns: Seq::empty(), mem: 0, steps: Seq::new(clocks(h).len(), |i: int| 0nat), asked: Seq::empty(), boot: 0 });
+    debt::lemma_forgeries_finding(h, cfg, w.0, w.1, Some(now), k);
+    account::lemma_account_findings(h, cfg, w.0, w.1, w.2, w.3, w.4, w.5, from);
+    cut_short::lemma_lawful_ends(h, cfg, w.0, w.1, w.2.0, w.2.1, w.3.0, h.len() - 1, seq![w.4], seq![0nat]);
+}
+
+/// `lemma_open_findings` for the runs of one datagram or timer (MC-22, MC-29 and the good runs).
+proof fn lemma_open_run_findings(
+    cfg: SpecConfig,
+    v: SpecServer,
+    g: Seq<Ev>,
+    d: Seq<u8>,
+    from: Addr,
+    now: u64,
+    rnd: SpecRand,
+    t: SpecServer,
+    c: ConnId,
+    x0: u64,
+    rand: Seq<u8>,
+) {
+    if d.len() == crate::io::RAND_DRAW && now < u64::MAX {
+        runs::lemma_good_vn(cfg, now, d, from, true);
+    }
+    if now < u64::MAX {
+        master_runs::lemma_master_good_vn(cfg, now, d, from, true);
+    }
+    if now < u64::MAX && rand.len() == crate::io::RAND_POOL && retry_run::first_initial(d, rand) {
+        retry_run::lemma_master_good_retry(cfg, now, rand, from, true, d);
+    }
+    if frames::timed(v, c, now, rnd, t) {
+        frames::lemma_timer_unwinds(v, c, now, rnd, t, 0, 0, 0);
+    }
+    if d.len() == 241 && now < u64::MAX {
+        hello::lemma_good_first_packet(cfg, now, Seq::empty(), from, d);
+        if rand.subrange(0, 8) != hello::a_dcid() {
+            retry_run::lemma_a_is_first(d, rand);
+        }
+        if d[0] != tls::codes::HT_CLIENT_HELLO && rand.len() == crate::io::RAND_POOL && quic::tp::server_tp_wf(
+            alert::b_params(cfg, rand, hello::a_dcid()),
+        ) {
+            alert::lemma_good_alert(cfg, now, rand, from, d);
+            if goodbye::long_enough(now, x0) {
+                goodbye::lemma_good_end(cfg, now, x0, rand, from, d);
+            }
+        }
+    }
+    cost::lemma_turn_bound_is_a_constant();
+    if d.len() <= MAX_RECV && g.len() <= MAX_POLLS * MAX_DATAGRAM {
+        cost::lemma_quadratic_turn_fits(d.len(), g.len(), v.size);
     }
 }
 
