@@ -244,7 +244,8 @@ fn evict(p: &mut Paths) -> Option<u64> {
     p.evict_for_new(Tracked::assume_new())
 }
 
-/// sc-cf-path-evict: a full table gives up its oldest path that is neither active nor validated.
+/// sc-cf-path-evict: a full table gives up its oldest path neither active nor the last validated, one not validated
+/// before one that is.
 #[test]
 fn evicts_oldest_unvalidated() {
     let mut p = Paths::new(0);
@@ -266,8 +267,31 @@ fn evicts_oldest_unvalidated() {
         assert_eq!(evict(&mut p), Some(id));
     }
     assert_eq!(evict(&mut p), Some(2 + m));
+    // Only then path 0, the last one validated: it stays, and so does the active one.
     assert_eq!(evict(&mut p), None);
     assert_eq!(p.len(), 2);
+}
+
+/// A client that moves validates each path: the table still has room, at the cost of its oldest validated one.
+#[test]
+fn evicts_oldest_validated_of_a_mover() {
+    let mut p = Paths::new(0);
+    p.set_validated(0);
+    let m = MAX_PATHS as u64;
+    for id in 1..m {
+        assert!(p.insert(id));
+        p.set_validated(id);
+        p.set_active(id);
+    }
+    assert_eq!(p.last_validated(), Some(m - 1));
+    assert_eq!(evict(&mut p), Some(0));
+    assert!(p.insert(m));
+    assert_eq!(evict(&mut p), Some(m));
+    assert!(p.insert(2 * m));
+    p.set_validated(2 * m);
+    p.set_active(2 * m);
+    assert_eq!(evict(&mut p), Some(1));
+    assert_eq!((p.last_validated(), p.len()), (Some(2 * m), MAX_PATHS - 1));
 }
 
 #[test]

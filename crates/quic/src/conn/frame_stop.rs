@@ -1212,6 +1212,8 @@ pub open spec fn conn_frames_judged(old: SpecConn, new: SpecConn, path: PathId, 
         && new.cids.peer_cids.largest_rpt_spec() == old.cids.peer_cids.largest_rpt_spec()
     &&& !(old.v_phase_spec() is Open) ==> new.cids.peer_cids.received_cids() == old.cids.peer_cids.received_cids()
         && new.cids.peer_cids.largest_rpt_spec() == old.cids.peer_cids.largest_rpt_spec()
+    // nor does it take a path: one that is closing, draining or closed holds the paths it held (RFC 9000 §10.2)
+    &&& !(old.v_phase_spec() is Open) ==> new.paths.paths.ids() == old.paths.paths.ids()
 }
 
 pub proof fn lemma_packets_none(v: SpecConn, path: PathId, len: usize, first: Seq<u8>, ps: Seq<SpecPlain>)
@@ -1253,6 +1255,7 @@ pub proof fn lemma_judged_empty(old: SpecConn, new: SpecConn, path: PathId, len:
     requires
         !(old.v_phase_spec() is Open) ==> new.cids.peer_cids.received_cids() == old.cids.peer_cids.received_cids()
             && new.cids.peer_cids.largest_rpt_spec() == old.cids.peer_cids.largest_rpt_spec(),
+        !(old.v_phase_spec() is Open) ==> new.paths.paths.ids() == old.paths.paths.ids(),
         if new.v_phase_spec() is Open {
             rxq_of(new) == rxq_of(old) && gate_kept(old, new, path, len) && (old.v_phase_spec() is Open ==> new.v_pns_keyed(old))
         } else {
@@ -1816,6 +1819,7 @@ impl Connection {
     /// A datagram without packets, whose error, if any, left the connection open or closed it.
     pub(super) proof fn lemma_dgram_empty(o: Connection, c: Connection, path: PathId, len: usize, ps: Seq<SpecPlain>, err: Option<(u64, SpecPlain)>)
         requires
+            o.phase_spec() is Open,
             ps.len() == 0,
             if c.phase_spec() is Open { c == o } else { Connection::err_ended(o, c, path, len, (err->0).1.dcid, err) },
         ensures
@@ -1840,6 +1844,7 @@ impl Connection {
             c.pns_keyed(m),
             c.now == m.now,
             paths_stand(c.paths, m.paths),
+            c.paths.ids() == m.paths.ids(),
             gate_kept(m.view_spec(), c.view_spec(), path, len),
             conn_frames_judged(o.view_spec(), m.view_spec(), path, len, ps, err),
         ensures
@@ -1946,6 +1951,7 @@ impl Connection {
             s.phase_spec() == o.phase_spec(),
             s.pns_keyed(o),
             s.paths.has(path) == o.paths.has(path),
+            s.paths.ids() == o.paths.ids(),
             gate_kept(o.view_spec(), s.view_spec(), path, len),
             gate_reads(o.view_spec(), s.view_spec(), path),
             no_room(s.view_spec(), path) == no_room(o.view_spec(), path),
