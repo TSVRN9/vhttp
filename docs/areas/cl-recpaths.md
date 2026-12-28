@@ -68,14 +68,11 @@ to `woven::whole_one` for units that close a connection does not touch it.
 Not proved: `s.v.rtt[q] == rtt(..)` and `same_window(cc(..), s.v.cc[q])`.
 - A packet with two or more ACK frames: whether a later frame gives a sample depends on what an earlier one declared lost
   (`master::fate`), which reads the delay of `current_path(acts before the packet)`; recovery uses the path active as the
-  frame is processed. So the round trip needs `current_path` to be the active path at each packet opened (row
-  mm-path-act, not proved for a client that moves).
-- `cids.rs` `rewrite_active` moves the active path between two frames of one packet (NEW_CONNECTION_ID retiring the
-  active CID with no replacement; `tests/stranded.rs` reaches the move). The verified step relation
-  (`rx_rec_ev_ok`: `Moved` changes `active`, `Ack` takes `ld_on(.., o.active)`) says a later ACK of that packet uses
-  the new path's delay; the statement uses that of the path before the packet. So the difference is real; no test shows
-  a different loss verdict, and it is not fixed. A fix would have `on_ack_frame_rs` take the path active when the packet
-  began, which the event chain (`RecSt`, `rx.rs`) would have to carry.
+  datagram arrived. So the round trip needs `current_path(acts before the datagram)` to be the active path then
+  (not proved for a client that moves: `roads::roads_told` says it only of units with a packet to follow; a validation
+  that fails and takes the connection back is not in it).
+- (Fixed: an ACK after a NEW_CONNECTION_ID that moved the connection took the new path's threshold; recovery now takes
+  the path active as the datagram arrived. docs/rca/2026-12-28-ack-after-a-move-took-the-new-paths-threshold.md.)
 - Both the round trip and the window reset on `master::confirms`, recovery on `LdAct::Reset`. That the two happen at
   the same packets is proved only of a client that never moved (which has no challenge at all). Over several paths it
   needs a history where no path's challenge list overflowed (`path::MAX_PAST`, row mm-past-full).

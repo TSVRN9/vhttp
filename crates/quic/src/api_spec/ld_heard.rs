@@ -207,12 +207,12 @@ pub proof fn lemma_ld_on(o: LdRun, m: LdRun, n: LdRun, k: PacketKind, a: SpecAck
 }
 
 /// An ACK whose processing ran a loss pass or set a loss time by a path other than the active one is refused.
-proof fn lemma_ack_other_path_rejects(o: RecSt, n: RecSt, i: nat, j: nat, x: int, path: PathId, packets: Seq<SpecPlain>, now: u64, tp: AckTp)
+proof fn lemma_ack_other_path_rejects(o: RecSt, n: RecSt, i: nat, j: nat, x: int, path: PathId, packets: Seq<SpecPlain>, now: u64, tp: AckTp, at: PathId)
     requires
         o.ld.steps.len() <= x < n.ld.steps.len(),
-        !act_on(n.ld.steps[x].act, super::evict::path_slot(o.active)),
+        !act_on(n.ld.steps[x].act, super::evict::path_slot(at)),
     ensures
-        !rx_rec_ev_ok(o, n, RxRecEv::Ack(i, j), path, packets, now, tp),
+        !rx_rec_ev_ok(o, n, RxRecEv::Ack(i, j), path, packets, now, tp, at),
 {
 }
 
@@ -344,9 +344,9 @@ proof fn lemma_heard_one(o: LdRun, n: LdRun, act: LdAct, packets: Seq<SpecPlain>
     assert(n.steps.subrange(0, o.steps.len() as int) =~= o.steps);
 }
 
-proof fn lemma_heard_ev(o: RecSt, n: RecSt, e: RxRecEv, path: PathId, packets: Seq<SpecPlain>, now: u64, tp: AckTp)
+proof fn lemma_heard_ev(o: RecSt, n: RecSt, e: RxRecEv, path: PathId, packets: Seq<SpecPlain>, now: u64, tp: AckTp, at: PathId)
     requires
-        rx_rec_ev_ok(o, n, e, path, packets, now, tp),
+        rx_rec_ev_ok(o, n, e, path, packets, now, tp, at),
     ensures
         all_heard(o.ld, n.ld, packets),
 {
@@ -389,17 +389,17 @@ proof fn lemma_heard_ev(o: RecSt, n: RecSt, e: RxRecEv, path: PathId, packets: S
     }
 }
 
-proof fn lemma_heard_chain(o: RecSt, n: RecSt, evs: Seq<RxRecEv>, t: Seq<RecSt>, path: PathId, packets: Seq<SpecPlain>, now: u64, tp: AckTp, req: RxRecReq, x: int)
+proof fn lemma_heard_chain(o: RecSt, n: RecSt, evs: Seq<RxRecEv>, t: Seq<RecSt>, path: PathId, packets: Seq<SpecPlain>, now: u64, tp: AckTp, at: PathId, req: RxRecReq, x: int)
     requires
-        rx_rec_chain(o, n, evs, t, path, packets, now, tp, req),
+        rx_rec_chain(o, n, evs, t, path, packets, now, tp, at, req),
         0 <= x <= evs.len(),
     ensures
         all_heard(o.ld, t[x].ld, packets),
     decreases x,
 {
     if x > 0 {
-        lemma_heard_chain(o, n, evs, t, path, packets, now, tp, req, x - 1);
-        lemma_heard_ev(t[x - 1], t[x], evs[x - 1], path, packets, now, tp);
+        lemma_heard_chain(o, n, evs, t, path, packets, now, tp, at, req, x - 1);
+        lemma_heard_ev(t[x - 1], t[x], evs[x - 1], path, packets, now, tp, at);
         lemma_heard_cat(o.ld, t[x - 1].ld, t[x].ld, packets);
     } else {
         lemma_grew_refl(o.ld);
@@ -431,9 +431,9 @@ pub proof fn theorem_heard_rfc9002_2(
 {
     lemma_rx_rec_steps_unfold(Some(o), Some(n), ol, nl, path, packets, now, tp, req, w);
     let (a, b) = (RecSt { v: o, ld: ol, active: w.a.active_spec() }, RecSt { v: n, ld: nl, active: w.b.active_spec() });
-    let (evs, t) = choose|evs: Seq<RxRecEv>, t: Seq<RecSt>| #[trigger] rx_rec_chain(a, b, evs, t, path, packets, now, tp, req)
+    let (evs, t) = choose|evs: Seq<RxRecEv>, t: Seq<RecSt>| #[trigger] rx_rec_chain(a, b, evs, t, path, packets, now, tp, w.a.active_spec(), req)
         && rx_paths_ok(w, evs, path, packets, now, tp);
-    lemma_heard_chain(a, b, evs, t, path, packets, now, tp, req, evs.len() as int);
+    lemma_heard_chain(a, b, evs, t, path, packets, now, tp, w.a.active_spec(), req, evs.len() as int);
     assert(t[evs.len() as int] == b);
 }
 

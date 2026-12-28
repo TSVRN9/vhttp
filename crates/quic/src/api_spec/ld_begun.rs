@@ -90,19 +90,19 @@ pub proof fn lemma_begun_keys(r: LdRun, z: PathId)
 }
 
 /// The events after one take its history on.
-proof fn lemma_chain_grew(t: Seq<RecSt>, evs: Seq<RxRecEv>, x: int, y: int, path: PathId, packets: Seq<SpecPlain>, now: u64, tp: crate::api::recovery::AckTp)
+proof fn lemma_chain_grew(t: Seq<RecSt>, evs: Seq<RxRecEv>, x: int, y: int, path: PathId, packets: Seq<SpecPlain>, now: u64, tp: crate::api::recovery::AckTp, at: PathId)
     requires
         t.len() == evs.len() + 1,
         0 <= x <= y <= evs.len(),
-        forall|x: int| 0 <= x < evs.len() ==> rx_rec_ev_ok(t[x], t[x + 1], #[trigger] evs[x], path, packets, now, tp),
+        forall|x: int| 0 <= x < evs.len() ==> rx_rec_ev_ok(t[x], t[x + 1], #[trigger] evs[x], path, packets, now, tp, at),
     ensures
         t[y].ld.grew(t[x].ld),
     decreases y - x,
 {
     if x < y {
-        lemma_chain_grew(t, evs, x, y - 1, path, packets, now, tp);
-        assert(rx_rec_ev_ok(t[y - 1], t[y - 1 + 1], evs[y - 1], path, packets, now, tp));
-        super::ld_marks::lemma_ev_grew(t[y - 1], t[y], evs[y - 1], path, packets, now, tp);
+        lemma_chain_grew(t, evs, x, y - 1, path, packets, now, tp, at);
+        assert(rx_rec_ev_ok(t[y - 1], t[y - 1 + 1], evs[y - 1], path, packets, now, tp, at));
+        super::ld_marks::lemma_ev_grew(t[y - 1], t[y], evs[y - 1], path, packets, now, tp, at);
         lemma_grew_trans(t[x].ld, t[y - 1].ld, t[y].ld);
     } else {
         lemma_grew_refl(t[x].ld);
@@ -121,21 +121,22 @@ pub proof fn lemma_begun_datagram(a: SpecConn, b: SpecConn, path: PathId, len: u
         slot_begun(b.ld, path_slot(path)),
 {
     let (w, req) = (b.v_rx_paths(a, len as nat, rand), b.v_rx_rec_req(a, path));
+    let at = w.a.active_spec();
     let (t0, tp) = (b.v_now_spec(), a.v_peer_ack_tp_spec());
     lemma_rx_rec_steps_unfold(a.rs, b.rs, a.ld, b.ld, path, packets, t0, tp, req, w);
     let (evs, t) = choose|evs: Seq<RxRecEv>, t: Seq<RecSt>| #[trigger] rx_rec_chain(RecSt { v: a.rs->0, ld: a.ld, active: w.a.active_spec() }, RecSt { v: b.rs->0, ld: b.ld, active: w.b.active_spec() },
-        evs, t, path, packets, t0, tp, req) && crate::conn::rx_paths_ok(w, evs, path, packets, t0, tp);
+        evs, t, path, packets, t0, tp, at, req) && crate::conn::rx_paths_ok(w, evs, path, packets, t0, tp);
     super::conn_vocab::unfold::lemma_unfold_v_rx_rec_req(b, a, path);
     assert(req.new_path);
     assert(evs.contains(RxRecEv::AddPath(path)));
     let x = choose|x: int| 0 <= x < evs.len() && evs[x] == RxRecEv::AddPath(path);
-    assert(rx_rec_ev_ok(t[x], t[x + 1], evs[x], path, packets, t0, tp));
+    assert(rx_rec_ev_ok(t[x], t[x + 1], evs[x], path, packets, t0, tp, at));
     let z = path_slot(path);
     let n = t[x + 1].ld;
     assert(slot_begun(n, z)) by {
         assert(begins(n.steps[n.steps.len() - 1].act, z));
     }
-    lemma_chain_grew(t, evs, x + 1, evs.len() as int, path, packets, t0, tp);
+    lemma_chain_grew(t, evs, x + 1, evs.len() as int, path, packets, t0, tp, at);
     lemma_begun_grew(n, b.ld, z);
 }
 
