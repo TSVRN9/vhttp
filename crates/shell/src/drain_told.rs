@@ -17,7 +17,6 @@ use quic::api_spec::conn_api::route_spec;
 use quic::api_spec::conn_view::SpecConn;
 use quic::datagram::PathId;
 use quic::h3s_event::AppEvent;
-use quic::api_spec::numbered::spent_all;
 use quic::rfc_conn::pkt_closes;
 use quic::route::{ConnId, SpecRoute};
 use quictls::api::qs_reset_step;
@@ -29,10 +28,7 @@ use quictls::resets::{peer_closed, quiet, tail_of};
 verus! {
 
 /// What a call does that concerns this: `datagram`, one that came for the connection.
-pub open spec fn moved_as(a: SpecConn, b: SpecConn, datagram: bool, timer: bool) -> bool {
-    &&& quic::conn::log_grown(a.out_log, b.out_log)
-    // A connection is over for a frame that retires IDs, for numbers used up, or by a timer.
-    &&& !(a.v_phase_spec() is Closed) && b.v_phase_spec() is Closed ==> crate::gone::retire_end(b) || spent_all(b.out_log) || timer
+pub open spec fn moved_as(a: SpecConn, b: SpecConn, datagram: bool) -> bool {
     &&& !(a.v_phase_spec() is Open) ==> b.rx_log == a.rx_log
     &&& b.v_phase_spec() is Open ==> a.v_phase_spec() is Open
     &&& b.v_phase_spec() is Closing ==> a.v_phase_spec() is Open || a.v_phase_spec() is Closing
@@ -47,14 +43,14 @@ proof fn lemma_as_over(a: SpecConn, b: SpecConn, t: Option<Seq<u8>>, timed: bool
         call_over(a, b, t, timed),
         t is Some ==> datagram,
     ensures
-        moved_as(a, b, datagram, timed),
+        moved_as(a, b, datagram),
 {
     reveal(call_over);
 }
 
 proof fn lemma_still_as(a: SpecConn)
     ensures
-        moved_as(a, a, false, false),
+        moved_as(a, a, false),
 {
 }
 
@@ -65,7 +61,7 @@ proof fn lemma_chain_as(old: SpecServer, c: ConnId, now: u64, new: SpecServer, c
         old.hist.len() <= new.hist.len(),
         0 <= i < chain.len(),
     ensures
-        moved_as(chain[0].h3s.conn, chain[i].h3s.conn, false, false),
+        moved_as(chain[0].h3s.conn, chain[i].h3s.conn, false),
     decreases i,
 {
     if i > 0 {
@@ -82,22 +78,19 @@ proof fn lemma_chain_as(old: SpecServer, c: ConnId, now: u64, new: SpecServer, c
             lemma_over_transmit(p, now, q, None, Seq::empty());
             lemma_as_over(p.h3s.conn, q.h3s.conn, None, false, false);
         }
-        quic::api_spec::numbered::lemma_spent_grown(p.h3s.conn.out_log, q.h3s.conn.out_log);
     }
 }
 
 /// Any unit, of a slot there before and after.
 #[verifier::spinoff_prover]
-pub proof fn lemma_unit_as(old: SpecServer, u: Unit, new: SpecServer, c: ConnId)
+proof fn lemma_unit_as(old: SpecServer, u: Unit, new: SpecServer, c: ConnId)
     requires
         unit_ok(old, u, new),
         old.hist.is_prefix_of(new.hist),
         old.slots.contains_key(c),
         new.slots.contains_key(c),
     ensures
-        moved_as(old.slots[c].q.h3s.conn, new.slots[c].q.h3s.conn, u is Datagram, u is Timer),
-        // and a timer that does so is one that would by itself
-        u is Timer && old.slots[c].q.h3s.conn.v_phase_spec() is Open && new.slots[c].q.h3s.conn.v_phase_spec() is Closed ==> crate::gone::times_out(old, u, new, c),
+        moved_as(old.slots[c].q.h3s.conn, new.slots[c].q.h3s.conn, u is Datagram),
 {
     let (p, q) = (old.slots[c].q, new.slots[c].q);
     lemma_still_as(p.h3s.conn);

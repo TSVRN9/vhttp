@@ -34,9 +34,6 @@ pub mod sent_known;
 pub mod sent_shut;
 /// Proof only.
 #[cfg(verus_keep_ghost)]
-pub mod shut_why;
-/// Proof only.
-#[cfg(verus_keep_ghost)]
 pub mod sent_from;
 /// Proof only.
 #[cfg(verus_keep_ghost)]

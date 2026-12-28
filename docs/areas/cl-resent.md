@@ -31,3 +31,16 @@ Half (1), a clock read where `shut_ticks::went_silent`: nothing proved yet. The 
   nothing of it opened (`lemma_receive_resets`); the clause added to `lemma_drained_pass` ran over the cap. Open: a datagram whose first packet fails
   and ends in a token, with a later packet that opens and closes: `on_reset_candidate` then drains a `Closing` connection.
 - Left after that: `told_retire` (needs the quic invariant that no path was removed, docs/areas/cl-quits.md) and the numbers of the long spaces.
+
+## The clock read of a silent end: open at one datagram
+
+`cl-resent-wip/silent-end-by-why.patch` (on 9ab8184f4's parent) judges such a clock read by why the connection ended (new `shell/shut_why.rs`: from
+the view where it stopped being open), so that `went_silent` would no longer need `token_came`. All of it proves but one case, and `went_silent` is unchanged.
+
+The case is one datagram: a packet of it has the server close (Open to Closing, CONNECTION_CLOSE owed, none sent) and its last 16 bytes are a token of the
+client's. `on_reset_candidate` then drains it. That no CONNECTION_CLOSE goes out is right (RFC 9000 §10.3.1 MUST), so this is no server fault. But the
+connection is not `quictls::resets::quiet` (it records a close), so `exact::reset_now` is false, the life says no `Reset`, and no view shows why it ended.
+To close it: `reset_now` asks Draining and not `peer_closed`, and quictls gives `reset_told` there too. quic's `lemma_reset_told` asks Open, as `q_tied` is
+kept only of an open connection (`rfc_conn.rs`), so it needs the token followed from the state before the datagram. Those are close-resets' files.
+
+The rest of `mm-quits-settled` (`Opened` with only closes behind it) is being done on phase-cl-quits.
