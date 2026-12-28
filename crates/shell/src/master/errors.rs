@@ -809,7 +809,16 @@ pub open spec fn spent(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>) -> boo
     //# twice as large a range as the difference between the largest
     //# acknowledged packet number and the packet number being sent.
     // no size (4 bytes at most) can: 2^31 packets went since the last one acknowledged
-    ||| exists|k: PacketKind| !#[trigger] discarded(h, cfg, l, a, k) && sent_since_ack(h, a, k) + 1 >= pow2(31)
+    //= https://www.rfc-editor.org/rfc/rfc9000#section-17.1
+    //# Prior to receiving an acknowledgment for a packet number space, the
+    //# full packet number MUST be included; it is not to be truncated, as
+    //# described below.
+    // and before any is acknowledged, 4 bytes hold every number below 2^32
+    ||| exists|k: PacketKind| !#[trigger] discarded(h, cfg, l, a, k) && sent_since_ack(h, a, k) >= if top_named(frames_in(h, a), k) is Some {
+        0x7fff_ffffnat
+    } else {
+        0x1_0000_0000nat
+    }
 }
 
 /// The packets of `k` sent with a number past every acknowledged one.

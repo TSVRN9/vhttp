@@ -67,4 +67,24 @@ pub proof fn lemma_numbers_out_rejects(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life
     assert(!dgrams_unspent(h, cfg, ls[j]));
 }
 
+//= https://www.rfc-editor.org/rfc/rfc9000#section-17.1
+//# Prior to receiving an acknowledgment for a packet number space, the
+//# full packet number MUST be included; it is not to be truncated, as
+//# described below.
+/// Refused as `spent`: a connection past its handshake with fewer than 2^32 1-RTT packets sent, 2^31 of them or more, none acknowledged.
+/// Four bytes still hold its next number in full, so what it owes it owes.
+pub proof fn lemma_unacked_numbers_left_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>)
+    requires
+        discarded(h, cfg, l, a, PacketKind::Initial),
+        discarded(h, cfg, l, a, PacketKind::Handshake),
+        count_of(pkts(h, a), PacketKind::OneRtt) < PN_MAX,
+        top_named(frames_in(h, a), PacketKind::OneRtt) is None,
+        sent_since_ack(h, a, PacketKind::OneRtt) < 0x1_0000_0000,
+    ensures
+        !spent(h, cfg, l, a),
+{
+    hide(discarded);
+    assert forall|k: PacketKind| !#[trigger] discarded(h, cfg, l, a, k) implies k is OneRtt by {}
+}
+
 } // verus!
