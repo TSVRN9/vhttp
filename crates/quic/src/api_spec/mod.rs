@@ -117,6 +117,8 @@ pub mod ld_named;
 #[cfg(verus_keep_ghost)]
 pub mod ld_path;
 #[cfg(verus_keep_ghost)]
+pub mod ld_begun;
+#[cfg(verus_keep_ghost)]
 pub mod ld_rtt;
 #[cfg(verus_keep_ghost)]
 pub mod ld_fence;
