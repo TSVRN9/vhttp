@@ -82,6 +82,7 @@ pub mod retried;
 pub mod retry_run;
 pub mod rtt;
 pub mod runs;
+pub mod second_error;
 pub mod settled;
 pub mod silent;
 pub mod rests;

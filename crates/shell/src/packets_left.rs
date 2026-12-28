@@ -138,7 +138,7 @@ pub open spec fn packet_corner(h: Seq<Ev>, cfg: SpecConfig, l: Life, at: int, of
 
 /// Acts that receive nothing do not change what TLS said.
 #[verifier::spinoff_prover]
-proof fn lemma_quiet_tls(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, x: int, y: int)
+pub proof fn lemma_quiet_tls(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, x: int, y: int)
     requires
         0 <= x <= y <= a.len(),
         forall|i: int| x <= i < y ==> !is_rx(#[trigger] a[i]),
