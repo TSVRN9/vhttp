@@ -292,6 +292,37 @@ proof fn lemma_opens_fine(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, uni
     lemma_slots_fine(h, cfg, run[k], led_of(run, units, k).0);
 }
 
+/// Of one open connection of a view: nothing its life took in must end it, and the life has its first datagram.
+#[verifier::spinoff_prover]
+pub proof fn lemma_open_at(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, k: int, c: ConnId)
+    requires
+        server_ok_run(h, cfg, run, units),
+        run_ok(h, cfg, run, units),
+        0 <= k <= units.len(),
+        led_of(run, units, k).0.who.contains_key(c),
+        run[k].slots[c].q.v_conn_spec().v_phase_spec() is Open,
+    ensures
+        ({
+            let l = led_of(run, units, k).0.ls[led_of(run, units, k).0.who[c]];
+            &&& no_end(h, cfg, l, l.acts)
+            &&& l.acts.len() > 0 && (l.acts[0] is Opened || l.acts[0] is Refused)
+        }),
+{
+    hide(server_ok_run);
+    lemma_opens_fine(h, cfg, run, units, k);
+    let w = led_of(run, units, k).0;
+    reveal(opens_fine);
+    crate::h3_run::lemma_h3_upto(h, cfg, run, units, k);
+    lemma_led_heard(h, cfg, run, units, k);
+    lemma_led_known(h, cfg, run, units, k);
+    lemma_opens_quiet(h, cfg, run, units, k);
+    lemma_opens_heed(h, cfg, run, units, k);
+    crate::compose::lemma_run_cfg(h, cfg, run, units, k);
+    lemma_view_logs(h, cfg, run, units, k);
+    lemma_slot_view(h, cfg, run[k], w, c);
+    reveal(open_view);
+}
+
 /// The last view.
 proof fn lemma_view_end(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>)
     requires

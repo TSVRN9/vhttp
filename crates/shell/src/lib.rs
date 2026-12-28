@@ -237,6 +237,8 @@ pub mod shut_silent;
 #[cfg(verus_keep_ghost)]
 pub mod uses_rest;
 #[cfg(verus_keep_ghost)]
+pub mod uses_close;
+#[cfg(verus_keep_ghost)]
 pub mod uses_hs;
 #[cfg(verus_keep_ghost)]
 pub mod drain_told;
