@@ -221,6 +221,7 @@ proof fn lemma_own_unit(h: Seq<Ev>, cfg: SpecConfig, l: Life, old: SpecServer, u
         token_alone(h, l.acts, u->Datagram_d, u->Datagram_from),
         unread(h, cfg, l, l.acts, u->Datagram_d),
         route_spec(old.route, u->Datagram_d) == SpecRoute::Existing(c) || route_spec(old.route, u->Datagram_d) == SpecRoute::Reset(c),
+        holds_addr(old.slots[c], u->Datagram_from),
         !shut_out(old.slots[c], u->Datagram_from),
     ensures
         new.slots.contains_key(c),
@@ -408,6 +409,7 @@ proof fn lemma_open_own(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units
             reveal(token_alone);
         }
         lemma_own_route(h, cfg, run, units, ls, k, c, j, at);
+        crate::reset_out::lemma_token_addr(h, cfg, run, units, k, c, j, d, from);
         lemma_own_unit(h, cfg, l, s, units[k], run[k + 1], c);
         lemma_own_led(h, cfg, run, units, ls, k, c, j);
     }
