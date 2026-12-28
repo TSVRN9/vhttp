@@ -59,12 +59,18 @@ Both were places where `owes(.., NewId(n))` held of a server that does all it ma
    §10.3.2: "The same stateless reset token MUST NOT be used for multiple connection IDs." With no draw since the client was last heard from,
    nothing is excused (`critic::silences::lemma_no_draw_no_id_rejects`).
 
-## Plan of the rest
+## Where the lift stands
 
-- Done: quic says that a connection left short was refused a repeat (`conn_paths::v_short_refused`, on `on_timeout` and the completing
-  `on_handshake_complete`; `on_datagram` arms the redraw).
-- quic: no active number is one the client retired; each number below `next_seq` that waits for no frame was sent, or `max_sent` is at least it.
-- shell: every ID in `LocalCids::ever` of a slot was drawn; so a refusal is `id_draw_repeated`.
-- shell, over the run: a slot open and short has its redraw armed, or a draw was refused since the client was last heard from.
-- shell, at a clock read: as `home_retires` for RETIRE_CONNECTION_ID (`set_held` puts each active ID with no frame waiting in a packet not lost),
-  then `NewId` into `master::lifted`, with the critic for the near case.
+Done in quic:
+
+- A connection left short was refused a repeated draw (`conn_paths::v_short_refused`, on `on_timeout` and the completing
+  `on_handshake_complete`; `on_datagram` arms the redraw instead).
+- A number the client retired is not in use (`rfc_conn::ids_gone`, both ways; `cid::ids_stay` says no ID went out of use or came back).
+- Each number below `ever.len()` that waits for no frame was sent: already in `LocalCids::wf` (`local_steps_ok`).
+
+Left, all in shell:
+
+- Every ID in a slot's `LocalCids::ever` was drawn, so a refusal is `id_draw_repeated`.
+- Over the run: a slot open and short has its redraw armed, or a draw was refused since the client was last heard from.
+- At a clock read, as `home_retires` does for RETIRE_CONNECTION_ID: `set_held` puts each active ID with no frame waiting in a packet not
+  lost. Then `NewId` goes into `master::lifted`, with the critic for the near case.
