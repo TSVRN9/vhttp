@@ -123,3 +123,6 @@ the PTO count, the spaces given up) and, in each space in use, `flight_told` (`p
 `known`, `level` at `m[q]`, `counted_anew`, the run facts `floored` and `ordered`, and `fresh`: a batch packet of the path's current epoch
 left after the address was last confirmed. `ld_persist::theorem_persistent` now says the two packets are of that epoch. No caller yet.
 
+`paths_lasting::lemma_tab_step_lasting`: a pump step keeps `all_lasting` of the acts, one `Persist` per declared path, so an induction over
+the steps can call it (`ripe`: `level`, `fresh` and the paths' estimators per declared path; `counted_anew` as `home_lasting` has it).
+
