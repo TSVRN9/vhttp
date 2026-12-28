@@ -291,8 +291,8 @@ pub open spec fn same_batch(c: SpecRecBatch, d: SpecRecBatch) -> bool {
 pub open spec fn pushed(a: LdState, act: LdAct, c: SpecRecBatch) -> bool {
     match act {
         LdAct::Acked { k, i, j, .. } => !c.lost && c.space == sp(k) && c.records == a.fl[sp(k)].subrange(i, j),
-        LdAct::Lost { k, n, .. } => c.lost && c.space == sp(k) && c.records == a.fl[sp(k)].take(n) && c.floor == lot_floor(a.v, k, c.records) && c.est == a.v.rtt && c.gen == a.v.space_gen[sp(k)],
-        LdAct::Evicted { k } => c.lost && c.space == sp(k) && c.records == a.fl[sp(k)].take(evict_n(a, k)) && c.floor == lot_floor(a.v, k, c.records) && c.est == a.v.rtt && c.gen == a.v.space_gen[sp(k)],
+        LdAct::Lost { k, n, mad, .. } => c.mad == mad && c.lost && c.space == sp(k) && c.records == a.fl[sp(k)].take(n) && c.floor == lot_floor(a.v, k, c.records) && c.est == a.v.rtt && c.gen == a.v.space_gen[sp(k)],
+        LdAct::Evicted { k, mad } => c.mad == mad && c.lost && c.space == sp(k) && c.records == a.fl[sp(k)].take(evict_n(a, k)) && c.floor == lot_floor(a.v, k, c.records) && c.est == a.v.rtt && c.gen == a.v.space_gen[sp(k)],
         _ => false,
     }
 }
@@ -495,7 +495,7 @@ proof fn lemma_fence_lost(r: LdRun, i: int, k: PacketKind, ac: ISet<u64>, ad: IS
         r.steps[i].act is Acked && r.steps[i].act->Acked_k == k || ad == ac,
         forall|p: u64| #[trigger] ad.contains(p) ==> ac.contains(p) || exists|x: int| #[trigger] acks_at(r, i, k, x) && r.at(i).fl[sp(k)][x].pn == p,
         r.steps[i].act is Sent && r.steps[i].act->Sent_k == k ==> batches_spent(r, i, k) && forall|q: u64| #[trigger] ac.contains(q) ==> q < r.steps[i].act->Sent_r.pn,
-        (r.steps[i].act matches LdAct::Lost { k: k2, .. } && k2 == k) || (r.steps[i].act matches LdAct::Evicted { k: k2 } && k2 == k),
+        (r.steps[i].act matches LdAct::Lost { k: k2, .. } && k2 == k) || (r.steps[i].act matches LdAct::Evicted { k: k2, .. } && k2 == k),
     ensures
         ({
             let (a, act, b) = (r.at(i), r.steps[i].act, r.at(i + 1));
@@ -516,13 +516,13 @@ proof fn lemma_fence_lost(r: LdRun, i: int, k: PacketKind, ac: ISet<u64>, ad: IS
             assert forall|c: SpecRecBatch| #[trigger] pushed(a, act, c) implies batch_fenced(c, k, f, ad) by {
                 lemma_shed(a, k, ac, n, c);
             }
-            lemma_shed(a, k, ac, n, SpecRecBatch { lost: true, space: 0, gen: 0, records: g.take(n), next: 0, floor: 0, est: Map::empty() });
+            lemma_shed(a, k, ac, n, SpecRecBatch { lost: true, space: 0, gen: 0, records: g.take(n), next: 0, floor: 0, est: Map::empty(), mad: 0 });
         },
-        LdAct::Evicted { k: k2 } if k2 == k => {
+        LdAct::Evicted { k: k2, .. } if k2 == k => {
             assert forall|c: SpecRecBatch| #[trigger] pushed(a, act, c) implies batch_fenced(c, k, f, ad) by {
                 lemma_shed(a, k, ac, evict_n(a, k), c);
             }
-            lemma_shed(a, k, ac, evict_n(a, k), SpecRecBatch { lost: true, space: 0, gen: 0, records: g.take(evict_n(a, k)), next: 0, floor: 0, est: Map::empty() });
+            lemma_shed(a, k, ac, evict_n(a, k), SpecRecBatch { lost: true, space: 0, gen: 0, records: g.take(evict_n(a, k)), next: 0, floor: 0, est: Map::empty(), mad: 0 });
         },
         _ => {},
     }
@@ -608,7 +608,7 @@ proof fn lemma_fence_step(r: LdRun, i: int, k: PacketKind, ac: ISet<u64>, ad: IS
         match act {
             LdAct::Acked { k: k2, .. } if k2 == k => { lemma_fence_acked(r, i, k, ac, ad); },
             LdAct::Lost { k: k2, .. } if k2 == k => { lemma_fence_lost(r, i, k, ac, ad); },
-            LdAct::Evicted { k: k2 } if k2 == k => { lemma_fence_lost(r, i, k, ac, ad); },
+            LdAct::Evicted { k: k2, .. } if k2 == k => { lemma_fence_lost(r, i, k, ac, ad); },
             LdAct::Sent { k: k2, .. } if k2 == k => { lemma_fence_sent(r, i, k, ac, ad); },
             LdAct::Discard { k: k2 } if k2 == k => {
                 reveal(fenced);

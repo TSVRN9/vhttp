@@ -126,7 +126,7 @@ pub open spec fn picks(a: LdState, act: LdAct) -> Option<(PacketKind, int, int)>
     match act {
         LdAct::Acked { k, i, j, .. } => Some((k, i, j)),
         LdAct::Lost { k, n, .. } => Some((k, 0, n)),
-        LdAct::Evicted { k } => Some((k, 0, evict_n(a, k))),
+        LdAct::Evicted { k, .. } => Some((k, 0, evict_n(a, k))),
         _ => None,
     }
 }
@@ -312,7 +312,7 @@ pub proof fn lemma_flight_step(r: LdRun, i: int, k: PacketKind, pn: u64)
         LdAct::Lost { k: k2, n, .. } if sp(k2) == sp(k) => {
             assert(s[z + n].pn == pn);
         },
-        LdAct::Evicted { k: k2 } if sp(k2) == sp(k) => {
+        LdAct::Evicted { k: k2, .. } if sp(k2) == sp(k) => {
             assert(s[z + evict_n(r.at(i), k2)].pn == pn);
         },
         _ => {
@@ -329,7 +329,7 @@ proof fn lemma_other_space(a: LdState, act: LdAct, b: LdState, k: PacketKind)
         !(act matches LdAct::Sent { k: k2, .. } && sp(k2) == sp(k)),
         !(act matches LdAct::Acked { k: k2, .. } && sp(k2) == sp(k)),
         !(act matches LdAct::Lost { k: k2, .. } && sp(k2) == sp(k)),
-        !(act matches LdAct::Evicted { k: k2 } && sp(k2) == sp(k)),
+        !(act matches LdAct::Evicted { k: k2, .. } && sp(k2) == sp(k)),
         b.fl[sp(k)].len() > 0,
     ensures
         b.fl[sp(k)] == a.fl[sp(k)],

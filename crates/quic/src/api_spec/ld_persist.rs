@@ -67,7 +67,7 @@ pub proof fn lemma_batch_lost(r: LdRun, n: int, m: int) -> (z: (int, PacketKind)
                     assert(c.records.len() == w);
                     (i, k)
                 },
-                LdAct::Evicted { k } => (i, k),
+                LdAct::Evicted { k, .. } => (i, k),
                 _ => arbitrary(),
             }
         }

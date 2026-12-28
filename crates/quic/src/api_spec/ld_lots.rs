@@ -310,7 +310,7 @@ proof fn lemma_pushed_whole(r: LdRun, u: int, c: SpecRecBatch) -> (k: PacketKind
     match r.steps[u].act {
         LdAct::Acked { k, .. } => k,
         LdAct::Lost { k, .. } => k,
-        LdAct::Evicted { k } => k,
+        LdAct::Evicted { k, .. } => k,
         _ => arbitrary(),
     }
 }

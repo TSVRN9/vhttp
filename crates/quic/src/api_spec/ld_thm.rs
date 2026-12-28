@@ -110,7 +110,7 @@ spec fn came(a: LdState, act: LdAct, k: PacketKind, x: int) -> int {
     match act {
         LdAct::Acked { k: k2, i, j, .. } => if sp(k2) != sp(k) || x < i { x } else { x - i + j },
         LdAct::Lost { k: k2, n, .. } => if sp(k2) == sp(k) { x + n } else { x },
-        LdAct::Evicted { k: k2 } => if sp(k2) == sp(k) { x + evict_n(a, k2) } else { x },
+        LdAct::Evicted { k: k2, .. } => if sp(k2) == sp(k) { x + evict_n(a, k2) } else { x },
         _ => x,
     }
 }
@@ -302,7 +302,7 @@ pub open spec fn detected_at(r: LdRun, i: int, k: PacketKind, x: int) -> bool {
     &&& match r.steps[i].act {
         LdAct::Acked { k: k2, i: a, j: b, .. } => k2 == k && a <= x < b,
         LdAct::Lost { k: k2, n: c, .. } => k2 == k && x < c,
-        LdAct::Evicted { k: k2 } => k2 == k && x < evict_n(r.at(i), k2),
+        LdAct::Evicted { k: k2, .. } => k2 == k && x < evict_n(r.at(i), k2),
         _ => false,
     }
 }

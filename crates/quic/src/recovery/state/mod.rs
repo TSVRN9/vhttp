@@ -64,7 +64,9 @@ pub struct Batch {
     pub lost: bool,
     /// `lot_floor` when the batch was made.
     pub floor: u64,
-    /// Each slot's `est_base` when the batch was made.
+    /// The peer's max_ack_delay when the batch was made, if it is a lost one.
+    pub mad: Ghost<u64>,
+    /// Each slot's persistent congestion duration (`base_dur`) as of when the batch was made (RFC 9002 B.8).
     pub bases: [u64; MAX_PATHS],
     pub est: Ghost<Map<PathId, SpecPathRtt>>,
     pub recs: Ghost<Seq<SpecRecord>>,
@@ -76,7 +78,7 @@ impl SlotType for Batch {
 }
 
 pub open spec fn bview(b: Batch) -> SpecRecBatch {
-    SpecRecBatch { lost: b.lost, space: b.space as nat, gen: b.gen, records: b.recs@, next: b.next@, floor: b.floor, est: b.est@ }
+    SpecRecBatch { lost: b.lost, space: b.space as nat, gen: b.gen, records: b.recs@, next: b.next@, floor: b.floor, est: b.est@, mad: b.mad@ }
 }
 
 /// A store or batch tree: a search tree of at most `N` exact records.
@@ -110,7 +112,7 @@ pub open spec fn slot_fold(s: PathSlot, pre: Seq<SpecRecord>, floor: u64) -> Spe
 /// The bases of the batch `b` are those of the first `n` slots, by its estimates, which are of no other path.
 #[verifier::opaque]
 pub open spec fn est_ok(b: Batch, s: Seq<PathSlot>, n: nat) -> bool {
-    &&& forall|m: int| 0 <= m < MAX_PATHS ==> #[trigger] b.bases@[m] == if m < n { est_base(b.est@, s[m].id) } else { u64::MAX }
+    &&& forall|m: int| 0 <= m < MAX_PATHS ==> #[trigger] b.bases@[m] == if m < n { base_dur(est_base(b.est@, s[m].id), b.mad@) } else { u64::MAX }
     &&& forall|q: PathId| #[trigger] b.est@.contains_key(q) ==> smap(s, n, f_rtt()).contains_key(q)
 }
 
@@ -275,7 +277,7 @@ impl Recovery {
         ensures
             blank_ok(r),
     {
-        Batch { tree: None, space: 0, gen: 0, lost: false, floor: 0, bases: [u64::MAX; MAX_PATHS], est: Ghost(Map::empty()), recs: Ghost(Seq::empty()), next: Ghost(0) }
+        Batch { tree: None, space: 0, gen: 0, lost: false, floor: 0, mad: Ghost(0), bases: [u64::MAX; MAX_PATHS], est: Ghost(Map::empty()), recs: Ghost(Seq::empty()), next: Ghost(0) }
     }
 
     pub(in crate::recovery::state) proof fn lemma_view_init(&self, first: PathId)

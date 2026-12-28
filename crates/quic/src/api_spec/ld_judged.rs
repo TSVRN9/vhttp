@@ -214,7 +214,7 @@ proof fn lemma_flag_step(r: LdRun, i: int, k: PacketKind)
     match k { PacketKind::Initial => {}, PacketKind::Handshake => {}, PacketKind::OneRtt => {} }
     let d: int = match act {
         LdAct::Lost { k: j, n, .. } if j == k => n,
-        LdAct::Evicted { k: j } if j == k => evict_n(a, k),
+        LdAct::Evicted { k: j, .. } if j == k => evict_n(a, k),
         LdAct::Discard { k: j } if j == k => g.len() as int,
         _ => 0,
     };

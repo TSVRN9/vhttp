@@ -145,20 +145,19 @@ pub proof fn lemma_push_link(
     a: Seq<SpecRecord>,
     m: Seq<SpecRecord>,
     c: Seq<SpecRecord>,
-    c2: Seq<SpecRecord>,
-)
+    c2: Seq<SpecRecord>, mad: u64)
     requires
         rec_inv(v),
         store_link(v, k, a + m + c),
         same_acct(c, c2),
-        rec_step_push(v, w, k, lost, m),
+        rec_step_push(v, w, k, lost, m, mad),
     ensures
         store_link(w, k, a + c2),
         forall|k2: PacketKind, r2: Seq<SpecRecord>| sp(k2) != sp(k) && store_link(v, k2, r2) ==> #[trigger] store_link(w, k2, r2),
         forall|t: u64| backlog_by(v, t) && (forall|j: int| 0 <= j < m.len() ==> (#[trigger] m[j]).time <= t) ==> #[trigger] backlog_by(w, t),
 {
     let i = sp(k);
-    let x = SpecRecBatch { lost, space: i as nat, gen: v.space_gen[i], records: m, next: 0, floor: lot_floor(v, k, m), est: v.rtt };
+    let x = SpecRecBatch { lost, space: i as nat, gen: v.space_gen[i], records: m, next: 0, floor: lot_floor(v, k, m), est: v.rtt, mad };
     assert(w.backlog == v.backlog.push(x));
     assert(left_of(x) =~= m);
     let r = a + m + c;

@@ -73,6 +73,7 @@ impl Recovery {
         k: PacketKind,
         lost: bool,
         tree: Tree<SentRecord>,
+        mad: u64,
         recs: Ghost<Seq<SpecRecord>>,
         Tracked(b): Tracked<&mut Budget>,
     )
@@ -98,7 +99,7 @@ impl Recovery {
             old(b).n() >= x_rec(0),
         ensures
             final(self).wf_r(),
-            rec_step_push(old(self).v(), final(self).v(), k, lost, recs@),
+            rec_step_push(old(self).v(), final(self).v(), k, lost, recs@, mad),
             old(b).n() - final(b).n() <= x_rec(0),
             final(b).asked() <= old(b).asked(),
     {
@@ -107,7 +108,7 @@ impl Recovery {
             let o = old(self).v();
             assert(o.space_count[sp(k)] <= o.records_total);
             lemma_push_room(o, k, recs@.len());
-            assert(bwf(Batch { tree, space: sp(k) as u8, gen: o.space_gen[sp(k)], lost, floor: 0, bases: arbitrary(), est: Ghost(o.rtt), recs, next: Ghost(0) })) by {
+            assert(bwf(Batch { tree, space: sp(k) as u8, gen: o.space_gen[sp(k)], lost, floor: 0, bases: arbitrary(), est: Ghost(o.rtt), recs, next: Ghost(0), mad: Ghost(mad) })) by {
                 assert forall|j: int| 0 <= j < seq(tree).len() implies rec_matches(#[trigger] seq(tree)[j].1, recs@[0 + j]) by {}
             }
         }
@@ -147,8 +148,8 @@ impl Recovery {
         let before = if sent0 > 0 { sent0 - 1 } else { 0 };
         let known = if a > c { a } else { c };
         let floor = if known > before { known } else { before };
-        let bases = bases_of(&self.slots, self.n, Tracked(b));
-        let x = Batch { tree, space: i as u8, gen: self.space_gen[i], lost, floor, bases, est: Ghost(old(self).v().rtt), recs, next: Ghost(0) };
+        let bases = bases_of(&self.slots, self.n, mad, Tracked(b));
+        let x = Batch { tree, space: i as u8, gen: self.space_gen[i], lost, floor, bases, est: Ghost(old(self).v().rtt), recs, next: Ghost(0), mad: Ghost(mad) };
         proof {
             Self::lemma_est_push(old(self), x);
         }
@@ -193,12 +194,12 @@ impl Recovery {
         requires
             old.parts_ok(),
             x.est@ == old.v().rtt,
-            forall|m: int| 0 <= m < MAX_PATHS ==> #[trigger] x.bases@[m] == if m < old.n { rtt_base(old.slots@[m].rtt@, 0, PacketKind::OneRtt) } else { u64::MAX },
+            forall|m: int| 0 <= m < MAX_PATHS ==> #[trigger] x.bases@[m] == if m < old.n { base_dur(rtt_base(old.slots@[m].rtt@, 0, PacketKind::OneRtt), x.mad@) } else { u64::MAX },
         ensures
             est_ok(x, old.slots@, old.n as nat),
     {
         reveal(est_ok);
-        assert forall|m: int| 0 <= m < MAX_PATHS implies #[trigger] x.bases@[m] == if m < old.n { est_base(x.est@, old.slots@[m].id) } else { u64::MAX } by {
+        assert forall|m: int| 0 <= m < MAX_PATHS implies #[trigger] x.bases@[m] == if m < old.n { base_dur(est_base(x.est@, old.slots@[m].id), x.mad@) } else { u64::MAX } by {
             if m < old.n {
                 old.lemma_slot(m);
             }
@@ -264,17 +265,17 @@ impl Recovery {
             new.td2 == old.td2,
         ensures
             new.wf_r(),
-            rec_step_push(old.v(), new.v(), k, lost, recs),
+            rec_step_push(old.v(), new.v(), k, lost, recs, x.mad@),
     {
         let o = old.v();
-        let sx = SpecRecBatch { lost, space: sp(k) as nat, gen: o.space_gen[sp(k)], records: recs, next: 0, floor: lot_floor(o, k, recs), est: o.rtt };
+        let sx = SpecRecBatch { lost, space: sp(k) as nat, gen: o.space_gen[sp(k)], records: recs, next: 0, floor: lot_floor(o, k, recs), est: o.rtt, mad: x.mad@ };
         assert(bview(x) == sx);
         Self::lemma_ring_push(old, new, x);
         Self::lemma_v_frame_ring(old, new);
         let v = new.v();
         assert(v.backlog == o.backlog.push(sx));
         assert(v == (SpecRecovery { backlog: o.backlog.push(sx), acked_sent: v.acked_sent, ..o }));
-        lemma_pres_push(o, v, k, lost, recs);
+        lemma_pres_push(o, v, k, lost, recs, x.mad@);
         assert forall|j: int| 0 <= j < new.len implies #[trigger] bwf(new.at(j)) by {
             if j < old.len {
                 assert(new.at(j) == old.at(j));

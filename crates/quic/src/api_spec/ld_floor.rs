@@ -514,7 +514,7 @@ proof fn lemma_drawn_step(a: LdState, act: LdAct, b: LdState, k: PacketKind)
     let (f, g) = (b.fl[sp(k)], a.fl[sp(k)]);
     let d: int = match act {
         LdAct::Lost { k: j, n, .. } if j == k => n,
-        LdAct::Evicted { k: j } if j == k => evict_n(a, k),
+        LdAct::Evicted { k: j, .. } if j == k => evict_n(a, k),
         _ => 0,
     };
     assert forall|y: int| 0 <= y < f.len() implies has_pn(g, (#[trigger] f[y]).pn) by {

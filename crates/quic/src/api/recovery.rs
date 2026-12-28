@@ -996,10 +996,11 @@ pub open spec fn rec_step_push(
     k: PacketKind,
     lost: bool,
     recs: Seq<SpecRecord>,
+    mad: u64,
 ) -> bool {
     new == SpecRecovery {
         backlog: old.backlog.push(
-            SpecRecBatch { lost, space: sp(k) as nat, gen: old.space_gen[sp(k)], records: recs, next: 0, floor: lot_floor(old, k, recs), est: old.rtt },
+            SpecRecBatch { lost, space: sp(k) as nat, gen: old.space_gen[sp(k)], records: recs, next: 0, floor: lot_floor(old, k, recs), est: old.rtt, mad },
         ),
         acked_sent: if lost || recs.len() == 0 {
             old.acked_sent
@@ -1107,6 +1108,7 @@ pub open spec fn pump_account(v: SpecRecovery, b: SpecRecBatch, r: SpecRecord, n
 /// discarded space's acknowledged record is only skipped, D11; either way it leaves `records_total`, R7); a batch done
 /// leaves the FIFO, and a lost one then applies §7.6's persistent congestion (`pc_due`). Every detected record of a live space reaches
 /// `cc_on_lost` or `cc_on_acked`, and every lost one `cc_on_lost`.
+/// A lost batch is judged by its own `mad`, held since it was declared; the step's `mad`, the peer's now, judges nothing.
 pub open spec fn rec_step_pump(old: SpecRecovery, new: SpecRecovery, mad: u64, now: u64) -> bool {
     if old.teardown > 0 {
         new == SpecRecovery { teardown: (old.teardown - 1) as nat, ..pump_skip(old) }
@@ -1119,7 +1121,7 @@ pub open spec fn rec_step_pump(old: SpecRecovery, new: SpecRecovery, mad: u64, n
         if b.next + 1 >= b.records.len() {
             let done = SpecRecovery { backlog: old.backlog.skip(1), ..mid };
             new == if b.lost && pc_due(old, b) {
-                pc_apply(done, b.records, b.floor, b.est, mad)
+                pc_apply(done, b.records, b.floor, b.est, b.mad)
             } else {
                 done
             }
@@ -1567,6 +1569,7 @@ pub trait RecoveryApi: Sized {
         k: PacketKind,
         lost: bool,
         tree: Tree<SentRecord>,
+        mad: u64,
         recs: Ghost<Seq<SpecRecord>>,
         Tracked(b): Tracked<&mut Budget>,
     )
@@ -1598,7 +1601,7 @@ pub trait RecoveryApi: Sized {
             old(b).n() >= x_rec(0),
         ensures
             final(self).wf(),
-            rec_step_push(old(self).view(), final(self).view(), k, lost, recs@),
+            rec_step_push(old(self).view(), final(self).view(), k, lost, recs@, mad),
             old(b).n() - final(b).n() <= x_rec(0),
         final(b).asked() <= old(b).asked(),
     ;
@@ -1700,7 +1703,7 @@ pub open spec fn sat_v1r() -> SpecRecovery {
 }
 
 pub open spec fn sat_batch() -> SpecRecBatch {
-    SpecRecBatch { lost: false, space: 0, gen: 0, records: seq![sat_rec()], next: 0, floor: 0, est: rec_init(0).rtt }
+    SpecRecBatch { lost: false, space: 0, gen: 0, records: seq![sat_rec()], next: 0, floor: 0, est: rec_init(0).rtt, mad: 0 }
 }
 
 pub open spec fn sat_v2() -> SpecRecovery {
@@ -1778,7 +1781,7 @@ pub proof fn lemma_sat_rec_chain()
         rec_inv(sat_v1r()),
         rec_weight(sat_v1r()) == rec_weight(sat_v1()),
         rec_step_burst_reset(sat_v1(), sat_v1r()),
-        rec_step_push(sat_v1(), sat_v2(), PacketKind::Initial, false, seq![sat_rec()]),
+        rec_step_push(sat_v1(), sat_v2(), PacketKind::Initial, false, seq![sat_rec()], 0),
         rec_inv(sat_v2()),
         seq(sat_tree()).len() == 1,
         // R6: the record's frames are its buffer's; an empty one (`sat_rec_tree` builds it) matches `sat_rec`.
@@ -2058,7 +2061,7 @@ pub proof fn sat_RecoveryApi()
         rec_step_sent(rec_init(0), sat_v1(), PacketKind::Initial, 0, 0, 0, MAX_DATAGRAM as u64, true, false),
         MAX_DATAGRAM <= send_room_spec(rec_init(0), 0),
         rec_inv(sat_v1()),
-        rec_step_push(sat_v1(), sat_v2(), PacketKind::Initial, false, seq![sat_rec()]),
+        rec_step_push(sat_v1(), sat_v2(), PacketKind::Initial, false, seq![sat_rec()], 0),
         seq(sat_tree()).len() == 1,
         // R6: the record's frames are its buffer's; an empty one (`sat_rec_tree` builds it) matches `sat_rec`.
         forall|f: byteq::capvec::CapVec<crate::sent::RecFrame>|

@@ -88,6 +88,9 @@ pub struct SpecRecBatch {
     pub floor: u64,
     /// The estimates when the batch was made: persistent congestion is judged by them (RFC 9002 B.8, `est_dur`).
     pub est: Map<PathId, SpecPathRtt>,
+    /// The peer's max_ack_delay when a lost batch was declared (RFC 9002 B.8 judges by it, `pc_apply`); 0 of an
+    /// acknowledged batch.
+    pub mad: u64,
 }
 
 /// The recovery state, field names as wt-6's spec D1 (at e725e0f) gives them, with the counters D9, D11 and D18 name

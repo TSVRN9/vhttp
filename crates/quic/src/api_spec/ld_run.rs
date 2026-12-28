@@ -55,12 +55,12 @@ pub enum LdAct {
     Sample { k: PacketKind, r: SpecRecord, ack_delay: u64, mad: u64, now: u64 },
     /// A packet newly acknowledged reset the PTO backoff.
     Newly { k: PacketKind, now: u64 },
-    /// The first `n` packets in flight declared lost, by path `q`'s time threshold.
-    Lost { k: PacketKind, now: u64, q: PathId, n: int },
+    /// The first `n` packets in flight declared lost, by path `q`'s time threshold, the peer's `max_ack_delay` being `mad`.
+    Lost { k: PacketKind, now: u64, q: PathId, n: int, mad: u64 },
     /// The loss time set, by path `q`'s time threshold.
     LossTime { k: PacketKind, q: PathId },
     /// The oldest packet in flight given up for the probe that a PTO owes.
-    Evicted { k: PacketKind },
+    Evicted { k: PacketKind, mad: u64 },
     /// A record of a detected packet processed: the congestion controller and the bytes in flight take it.
     Pump { mad: u64, now: u64 },
     /// The loss detection timer ran at `t` and no loss time was set.
@@ -140,8 +140,8 @@ pub open spec fn rfc_loss_at(s: Seq<SpecRecord>, la: Option<u64>, delay: u64) ->
 }
 
 /// `recs`, if any, join the backlog as detected acknowledged or lost.
-pub open spec fn detected(v: SpecRecovery, w: SpecRecovery, k: PacketKind, lost: bool, recs: Seq<SpecRecord>) -> bool {
-    if recs.len() > 0 { rec_step_push(v, w, k, lost, recs) } else { w == v }
+pub open spec fn detected(v: SpecRecovery, w: SpecRecovery, k: PacketKind, lost: bool, recs: Seq<SpecRecord>, mad: u64) -> bool {
+    if recs.len() > 0 { rec_step_push(v, w, k, lost, recs, mad) } else { w == v }
 }
 
 /// `r`, of space `k`, is among the packets detected acknowledged.
@@ -210,7 +210,7 @@ pub open spec fn acked_step(a: LdState, b: LdState, k: PacketKind, lo: u64, hi: 
     // Its frame's Largest Acknowledged came first, and no range is above it.
     &&& a.la[sp(k)] matches Some(l) && hi <= l < a.next[sp(k)]
     &&& in_range(s, lo, hi, i, j)
-    &&& detected(a.v, b.v, k, false, s.subrange(i, j))
+    &&& detected(a.v, b.v, k, false, s.subrange(i, j), 0)
     &&& b == (LdState {
         v: b.v,
         fl: a.fl.update(sp(k), s.subrange(0, i) + first_after_acked(s.subrange(j, s.len() as int))),
@@ -222,12 +222,12 @@ pub open spec fn acked_step(a: LdState, b: LdState, k: PacketKind, lo: u64, hi: 
 //= https://www.rfc-editor.org/rfc/rfc9002#section-6.1
 //# *  The packet is unacknowledged, in flight, and was sent prior to an
 //#    acknowledged packet.
-pub open spec fn lost_step(a: LdState, b: LdState, k: PacketKind, now: u64, q: PathId, n: int) -> bool {
+pub open spec fn lost_step(a: LdState, b: LdState, k: PacketKind, now: u64, q: PathId, n: int, mad: u64) -> bool {
     let s = a.fl[sp(k)];
     &&& a.la[sp(k)] is Some
     &&& a.v.rtt.contains_key(q)
     &&& first_lost(s, a.la[sp(k)]->0, now, loss_delay_spec(a.v.rtt[q]), n)
-    &&& detected(a.v, b.v, k, true, s.take(n))
+    &&& detected(a.v, b.v, k, true, s.take(n), mad)
     &&& b == (LdState { v: b.v, fl: a.fl.update(sp(k), s.skip(n)), ..a })
 }
 
@@ -246,13 +246,13 @@ pub open spec fn evict_n(a: LdState, k: PacketKind) -> int {
 
 /// The oldest packets given up (`evict_n` of them, one batch) while a PTO owes a probe, and only when the records are nearly all
 /// in use: a probe needs room. The controller has taken every packet detected before them.
-pub open spec fn evicted_step(a: LdState, b: LdState, k: PacketKind) -> bool {
+pub open spec fn evicted_step(a: LdState, b: LdState, k: PacketKind, mad: u64) -> bool {
     let (s, n) = (a.fl[sp(k)], evict_n(a, k));
     &&& s.len() >= n
     &&& !rec_has_backlog(a.v)
     &&& probe_owed(a.v)
     &&& a.v.records_total + 3 > MAX_RECORDS
-    &&& rec_step_push(a.v, b.v, k, true, s.take(n))
+    &&& rec_step_push(a.v, b.v, k, true, s.take(n), mad)
     &&& b == (LdState { v: b.v, fl: a.fl.update(sp(k), s.skip(n)), ..a })
 }
 
@@ -297,8 +297,8 @@ pub open spec fn ld_step(a: LdState, act: LdAct, b: LdState) -> bool {
         LdAct::Sent { k, r, probe } => sent_step(a, b, k, r, probe),
         LdAct::Named { k, largest } => named_step(a, b, k, largest),
         LdAct::Acked { k, lo, hi, i, j } => acked_step(a, b, k, lo, hi, i, j),
-        LdAct::Lost { k, now, q, n } => lost_step(a, b, k, now, q, n),
-        LdAct::Evicted { k } => evicted_step(a, b, k),
+        LdAct::Lost { k, now, q, n, mad } => lost_step(a, b, k, now, q, n, mad),
+        LdAct::Evicted { k, mad } => evicted_step(a, b, k, mad),
         LdAct::Discard { k } => {
             &&& a.v.space_gen[sp(k)] == 0
             &&& rec_step_discard(a.v, b.v, k, a.fl[sp(k)].len())
@@ -465,7 +465,7 @@ pub open spec fn caused(c: LdCause, act: LdAct) -> bool {
         //# NOT cause prior unacknowledged packets to be marked as lost.
         LdCause::Timer { e, t } => match act {
             LdAct::Burst => true,
-            LdAct::Lost { k, now, q, n } => now == t && q == e.active,
+            LdAct::Lost { k, now, q, n, mad } => now == t && q == e.active && mad == e.mad,
             LdAct::LossTime { k, q } => q == e.active,
             LdAct::Pto { e: e2, t: t2 } => e2 == e && t2 == t,
             _ => false,
@@ -474,7 +474,7 @@ pub open spec fn caused(c: LdCause, act: LdAct) -> bool {
             LdAct::Acked { k: k2, lo, hi, i, j } => k2 == k && forall|p: u64| lo <= p <= hi ==> #[trigger] crate::ack::ack_contains(a, p),
             LdAct::Sample { k: k2, r, ack_delay, mad: m2, now: t } => k2 == k && r.pn == a.largest && r.ack_eliciting && m2 == mad && t == now,
             LdAct::Newly { k: k2, now: t } => k2 == k && t == now,
-            LdAct::Lost { k: k2, now: t, q: q2, n } => k2 == k && t == now && q2 == q,
+            LdAct::Lost { k: k2, now: t, q: q2, n, mad: m2 } => k2 == k && t == now && q2 == q && m2 == mad,
             LdAct::LossTime { k: k2, q: q2 } => k2 == k && q2 == q,
             _ => false,
         },
@@ -669,7 +669,7 @@ pub broadcast proof fn lemma_grew_refl(a: LdRun)
 /// The steps of a poll for a datagram to send: numbers, packets sent, and room made for a probe
 /// (a packet given up, and the pump's step, by the peer's `mad`, that frees its record).
 pub open spec fn send_act(act: LdAct, mad: u64) -> bool {
-    act is Number || act is Sent || act is Evicted || act is LossTime || (act matches LdAct::Pump { mad: m, .. } && m == mad)
+    act is Number || act is Sent || (act matches LdAct::Evicted { mad: m, .. } && m == mad) || act is LossTime || (act matches LdAct::Pump { mad: m, .. } && m == mad)
 }
 
 /// Those of the packets themselves.
@@ -684,7 +684,7 @@ pub open spec fn mute_act(act: LdAct) -> bool {
 
 /// Those that make room for a probe, and set the loss time anew once they did.
 pub open spec fn room_act(act: LdAct, mad: u64) -> bool {
-    act is Evicted || act is LossTime || (act matches LdAct::Pump { mad: m, .. } && m == mad)
+    (act matches LdAct::Evicted { mad: m, .. } && m == mad) || act is LossTime || (act matches LdAct::Pump { mad: m, .. } && m == mad)
 }
 
 /// Every other call's: it numbers, sends and gives up no packet.

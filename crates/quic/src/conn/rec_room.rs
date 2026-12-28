@@ -155,9 +155,9 @@ pub(super) proof fn lemma_report_acked(v: SpecRecovery, p: PeerCids, l: LocalCid
 }
 
 /// An evicted batch is lost, not acknowledged.
-proof fn lemma_push_acked(v: SpecRecovery, w: SpecRecovery, k: PacketKind, recs: Seq<SpecRecord>)
+proof fn lemma_push_acked(v: SpecRecovery, w: SpecRecovery, k: PacketKind, recs: Seq<SpecRecord>, mad: u64)
     requires
-        rec_step_push(v, w, k, true, recs),
+        rec_step_push(v, w, k, true, recs, mad),
     ensures
         acked_done(Some(w)) ==> acked_done(Some(v)),
         forall|s: u64| #[trigger] acked_ret(Some(w), s) ==> acked_ret(Some(v), s),
@@ -380,7 +380,7 @@ impl Connection {
             final(bud).asked() <= old(bud).asked() + 3 * byteq::avl::node_bytes::<crate::sent::SentRecord>(),
             final(self).wf(),
             *final(self) == (Connection { rs: final(self).rs, ..*old(self) }),
-            forall|mad: u64| #[trigger] crate::api_spec::ld_run::ld_making(old(self).rs.ld(), final(self).rs.ld(), mad),
+            crate::api_spec::ld_run::ld_making(old(self).rs.ld(), final(self).rs.ld(), old(self).peer_mad_spec()),
             crate::api_spec::ld_run::gave_up(old(self).rs.ld(), final(self).rs.ld()),
             crate::api_spec::ld_run::ld_unloaded(old(self).rs.ld(), final(self).rs.ld()),
             rs_freed(old(self).rs, final(self).rs),
@@ -399,7 +399,8 @@ impl Connection {
             assert(c0.wf_pn());
             assert(c0.wf_parts());
         }
-        rs_evict(&mut self.rs, Tracked(bud));
+        let mad = self.peer_mad();
+        rs_evict(&mut self.rs, mad, Tracked(bud));
         let ghost evicted = self.rs;
         let q = slot_of(self.paths.active());
         proof {
@@ -415,10 +416,8 @@ impl Connection {
             super::sizes::lemma_rs_sub_trans(c0.rs, evicted, self.rs);
             crate::api_spec::ld_run::lemma_unloaded_chain(c0.rs.ld(), evicted.ld(), self.rs.ld());
             crate::api_spec::ld_run::lemma_gave_up(c0.rs.ld(), evicted.ld(), self.rs.ld());
-            assert forall|mad: u64| #[trigger] crate::api_spec::ld_run::ld_making(c0.rs.ld(), self.rs.ld(), mad) by {
-                assert(crate::api_spec::ld_run::ld_making(c0.rs.ld(), evicted.ld(), mad) && crate::api_spec::ld_run::ld_making(evicted.ld(), self.rs.ld(), mad));
-                crate::api_spec::ld_run::lemma_making_chain(c0.rs.ld(), evicted.ld(), self.rs.ld(), mad);
-            }
+            assert(crate::api_spec::ld_run::ld_making(evicted.ld(), self.rs.ld(), mad));
+            crate::api_spec::ld_run::lemma_making_chain(c0.rs.ld(), evicted.ld(), self.rs.ld(), mad);
             super::sizes::lemma_sizes_ok_sub(c0.out_log@, c0.rs, self.rs);
             Connection::lemma_rs_conn(c0, *self);
         }
@@ -460,7 +459,7 @@ impl Connection {
             if !backlog {
                 assert(c1.rs.ld().grew(c0.rs.ld())) by {
                     reveal(crate::api_spec::ld_run::ld_making);
-                    assert(crate::api_spec::ld_run::ld_making(c0.rs.ld(), c1.rs.ld(), 0));
+                    assert(crate::api_spec::ld_run::ld_making(c0.rs.ld(), c1.rs.ld(), c0.peer_mad_spec()));
                 }
                 lemma_crypt_ran(c0.ctx_i, c0.ctx_h, c0.rs.ld(), c1.rs.ld());
             }
@@ -901,7 +900,7 @@ fn rs_relose(rs: &mut RecSpaces, q: PathId, Tracked(bud): Tracked<&mut Budget>)
 
 /// `evict_rec_b`'s work on `rs` alone (split for the rlimit).
 #[verifier::spinoff_prover]
-fn rs_evict(rs: &mut RecSpaces, Tracked(bud): Tracked<&mut Budget>)
+fn rs_evict(rs: &mut RecSpaces, mad: u64, Tracked(bud): Tracked<&mut Budget>)
     requires
         old(rs).wf(),
         timers::lt_ok(*old(rs)),
@@ -916,7 +915,7 @@ fn rs_evict(rs: &mut RecSpaces, Tracked(bud): Tracked<&mut Budget>)
         crate::recovery::spaces::epochs_kept(old(rs).view(), final(rs).view()),
         timers::lt_ok(*final(rs)),
         rs_freed(*old(rs), *final(rs)),
-        forall|mad: u64| #[trigger] crate::api_spec::ld_run::ld_making(old(rs).ld(), final(rs).ld(), mad),
+        crate::api_spec::ld_run::ld_making(old(rs).ld(), final(rs).ld(), mad),
         final(rs).ld().steps.len() == old(rs).ld().steps.len() + 1 && final(rs).ld().steps.last().act is Evicted,
         crate::api_spec::ld_run::ld_unloaded(old(rs).ld(), final(rs).ld()),
         final(rs).view().records_total == old(rs).view().records_total,
@@ -955,19 +954,19 @@ fn rs_evict(rs: &mut RecSpaces, Tracked(bud): Tracked<&mut Budget>)
     } else {
         o
     };
-    rs.evict_b(k, Tracked(bud));
+    rs.evict_b(k, mad, Tracked(bud));
     proof {
         r0.lemma_ld_state();
         assert(crate::api_spec::ld_run::crowded(r0.ld().now_state()));
-        rs.lemma_did_facts(r0, crate::api_spec::ld_run::LdAct::Evicted { k });
-        rs.lemma_did_one(r0, crate::api_spec::ld_run::LdAct::Evicted { k });
+        rs.lemma_did_facts(r0, crate::api_spec::ld_run::LdAct::Evicted { k, mad });
+        rs.lemma_did_one(r0, crate::api_spec::ld_run::LdAct::Evicted { k, mad });
         let r1 = *rs;
         let r2 = *rs;
         assert forall|k2: PacketKind| #[trigger] r2.store(k2) == r1.store(k2) by {}
         assert forall|k2: PacketKind| sp(k2) != sp(k) implies #[trigger] r2.store(k2) == r0.store(k2) by {
             assert(r1.store(k2) == r0.store(k2));
         }
-        lemma_push_acked(r0.view(), r2.view(), k, recs_view(r0.store(k).ents().take(crate::api_spec::ld_run::evict_n(r0.ld_state(), k))));
+        lemma_push_acked(r0.view(), r2.view(), k, recs_view(r0.store(k).ents().take(crate::api_spec::ld_run::evict_n(r0.ld_state(), k))), mad);
         assert(rs_freed(r0, r2)) by {
             // At most three of the store's four or more leave it, so it still holds one.
             assert(r0.store(i).ents().len() + r0.store(h).ents().len() + r0.store(o).ents().len() == r0.view().records_total);

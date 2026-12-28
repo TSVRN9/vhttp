@@ -190,11 +190,11 @@ impl Recovery {
     }
 
     /// `pc_all`'s step from `s2` to `s3`.
-    pub open spec fn pc_slots(s2: Seq<PathSlot>, s3: Seq<PathSlot>, n: nat, bs: Seq<u64>, mad: u64) -> bool {
+    pub open spec fn pc_slots(s2: Seq<PathSlot>, s3: Seq<PathSlot>, n: nat, bs: Seq<u64>) -> bool {
         forall|m: int| 0 <= m < MAX_PATHS ==> {
             let o = s2[m];
             let x = #[trigger] s3[m];
-            let hit = m < n && o.run@.best > base_dur(bs[m], mad);
+            let hit = m < n && o.run@.best > bs[m];
             &&& x.id == o.id
             &&& x.run == o.run
             &&& x.bytes@ == o.bytes@
@@ -213,8 +213,8 @@ impl Recovery {
     }
 
     /// `bs` are the bases of the slots' paths by the estimates `est`.
-    pub open spec fn bases_by(s2: Seq<PathSlot>, n: nat, est: Map<PathId, SpecPathRtt>, bs: Seq<u64>) -> bool {
-        forall|m: int| 0 <= m < n ==> #[trigger] bs[m] == est_base(est, s2[m].id)
+    pub open spec fn bases_by(s2: Seq<PathSlot>, n: nat, est: Map<PathId, SpecPathRtt>, bs: Seq<u64>, mad: u64) -> bool {
+        forall|m: int| 0 <= m < n ==> #[trigger] bs[m] == base_dur(est_base(est, s2[m].id), mad)
     }
 
     /// Every slot's fold covers the whole batch.
@@ -239,8 +239,8 @@ impl Recovery {
             d.cc == smap(s2, n, f_cc()),
             d.rtt == smap(s2, n, f_rtt()),
             Self::pc_runs(s2, n, recs, floor),
-            Self::pc_slots(s2, s3, n, bs, mad),
-            Self::bases_by(s2, n, est, bs),
+            Self::pc_slots(s2, s3, n, bs),
+            Self::bases_by(s2, n, est, bs, mad),
         ensures
             smap(s3, n, f_cc()).contains_key(q) == pc_apply(d, recs, floor, est, mad).cc.contains_key(q),
             smap(s3, n, f_cc()).contains_key(q) ==> smap(s3, n, f_cc())[q] == pc_apply(d, recs, floor, est, mad).cc[q],
@@ -252,7 +252,7 @@ impl Recovery {
             lemma_smap_get(s3, n, f_cc(), m);
             lemma_smap_get(s2, n, f_cc(), m);
             Self::lemma_pc_hit(s2, n, d, recs, floor, est, mad, m);
-            assert(bs[m] == est_base(est, s2[m].id));
+            assert(bs[m] == base_dur(est_base(est, s2[m].id), mad));
         }
         if exists|m: int| 0 <= m < n && (#[trigger] s3[m]).id == q {
             let m = choose|m: int| 0 <= m < n && (#[trigger] s3[m]).id == q;
@@ -271,8 +271,8 @@ impl Recovery {
             d.cc == smap(s2, n, f_cc()),
             d.rtt == smap(s2, n, f_rtt()),
             Self::pc_runs(s2, n, recs, floor),
-            Self::pc_slots(s2, s3, n, bs, mad),
-            Self::bases_by(s2, n, est, bs),
+            Self::pc_slots(s2, s3, n, bs),
+            Self::bases_by(s2, n, est, bs, mad),
         ensures
             smap(s3, n, f_rtt()).contains_key(q) == pc_apply(d, recs, floor, est, mad).rtt.contains_key(q),
             smap(s3, n, f_rtt()).contains_key(q) ==> smap(s3, n, f_rtt())[q] == pc_apply(d, recs, floor, est, mad).rtt[q],
@@ -286,7 +286,7 @@ impl Recovery {
             lemma_smap_get(s2, n, f_rtt(), m);
             lemma_smap_get(s2, n, f_cc(), m);
             Self::lemma_pc_hit(s2, n, d, recs, floor, est, mad, m);
-            assert(bs[m] == est_base(est, s2[m].id));
+            assert(bs[m] == base_dur(est_base(est, s2[m].id), mad));
         }
         if exists|m: int| 0 <= m < n && (#[trigger] s3[m]).id == q {
             let m = choose|m: int| 0 <= m < n && (#[trigger] s3[m]).id == q;
@@ -304,8 +304,8 @@ impl Recovery {
             d.cc == smap(s2, n, f_cc()),
             d.rtt == smap(s2, n, f_rtt()),
             Self::pc_runs(s2, n, recs, floor),
-            Self::pc_slots(s2, s3, n, bs, mad),
-            Self::bases_by(s2, n, est, bs),
+            Self::pc_slots(s2, s3, n, bs),
+            Self::bases_by(s2, n, est, bs, mad),
         ensures
             smap(s3, n, f_cc()) == pc_apply(d, recs, floor, est, mad).cc,
             smap(s3, n, f_rtt()) == pc_apply(d, recs, floor, est, mad).rtt,
@@ -505,7 +505,7 @@ impl Recovery {
             (bv.lost && pc_due(old.v(), bv)) ==> forall|m: int| 0 <= m < MAX_PATHS ==> {
                 let o = s2[m];
                 let x = #[trigger] s3[m];
-                let hit = m < old.n && o.run@.best > base_dur(old.at(0).bases@[m], mad);
+                let hit = m < old.n && o.run@.best > old.at(0).bases@[m];
                 &&& x.id == o.id
                 &&& x.run == o.run
                 &&& x.bytes@ == o.bytes@
@@ -540,14 +540,14 @@ impl Recovery {
         if bv.lost && pc_due(o, bv) {
             assert(o.acked_sent == mid.acked_sent);
             assert(bv.records.take(bv.next + 1int) =~= bv.records);
-            assert(Self::bases_by(s2, n, bv.est, old.at(0).bases@)) by {
+            assert(Self::bases_by(s2, n, bv.est, old.at(0).bases@, bv.mad)) by {
                 reveal(est_ok);
                 assert(est_ok(old.at(0), old.slots@, n));
             }
-            Self::lemma_pc_maps(s2, s3, n, done, bv.records, bv.floor, bv.est, old.at(0).bases@, mad);
+            Self::lemma_pc_maps(s2, s3, n, done, bv.records, bv.floor, bv.est, old.at(0).bases@, bv.mad);
         }
         let v = new.v();
-        let want = if bv.lost && pc_due(o, bv) { pc_apply(done, bv.records, bv.floor, bv.est, mad) } else { done };
+        let want = if bv.lost && pc_due(o, bv) { pc_apply(done, bv.records, bv.floor, bv.est, bv.mad) } else { done };
         assert(v.space_bytes =~= want.space_bytes);
         assert(v.probes_owed =~= want.probes_owed);
         assert(v.cc == want.cc);
@@ -624,7 +624,7 @@ impl Recovery {
             Self::lemma_front_at(old(self));
         }
         let fb = self.fifo.replace(h, Self::blank());
-        let Batch { tree, space, gen, lost, floor, bases, est, recs, next } = fb;
+        let Batch { tree, space, gen, lost, floor, mad: held, bases, est, recs, next } = fb;
         let i = space as usize;
         let ghost bv = bview(fb);
         let ghost r = recs@[next@ as int];
@@ -673,7 +673,7 @@ impl Recovery {
                     lemma_lost_front(old(self).backlog_v(), bv, i as nat);
                 }
                 self.lost_n[i] = self.lost_n[i] - 1;
-                judge(&mut self.slots, self.n, &bases, mad, &self.acked_sent, i, live, floor, Ghost(o), Ghost(bv), Tracked(b));
+                judge(&mut self.slots, self.n, &bases, &self.acked_sent, i, live, floor, Ghost(o), Ghost(bv), Tracked(b));
             }
             let ghost s3 = self.slots@;
             reset_runs(&mut self.slots, self.n, Tracked(b));
@@ -682,7 +682,7 @@ impl Recovery {
                 Self::lemma_front_retired(old(self), self, mad, now, live, bv, r, s2, s3);
             }
         } else {
-            let fb2 = Batch { tree: t2, space, gen, lost, floor, bases, est, recs, next: Ghost(next@ + 1) };
+            let fb2 = Batch { tree: t2, space, gen, lost, floor, mad: held, bases, est, recs, next: Ghost(next@ + 1) };
             proof {
                 Self::lemma_fb2(fb, fb2, _key, rec);
             }
@@ -1208,6 +1208,7 @@ impl Recovery {
             fb2.recs == fb.recs,
             fb2.floor == fb.floor,
             fb2.est == fb.est,
+            fb2.mad == fb.mad,
             fb2.next@ == fb.next@ + 1,
         ensures
             bwf(fb2),
@@ -1230,7 +1231,6 @@ fn judge(
     slots: &mut [PathSlot; MAX_PATHS],
     n: usize,
     bases: &[u64; MAX_PATHS],
-    mad: u64,
     acked_sent: &[u64; 3],
     i: usize,
     live: bool,
@@ -1252,7 +1252,7 @@ fn judge(
         pc_due(v, bv) ==> forall|m: int| 0 <= m < MAX_PATHS ==> {
             let o = old(slots)@[m];
             let x = #[trigger] final(slots)@[m];
-            let hit = m < n && o.run@.best > base_dur(bases@[m], mad);
+            let hit = m < n && o.run@.best > bases@[m];
             &&& x.id == o.id
             &&& x.run == o.run
             &&& x.bytes@ == o.bytes@
@@ -1284,7 +1284,7 @@ fn judge(
         y
     };
     if live || since <= floor {
-        pc_all(slots, n, bases, mad, Tracked(b));
+        pc_all(slots, n, bases, Tracked(b));
     }
 }
 
