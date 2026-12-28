@@ -22,3 +22,9 @@ apart: a repeat that raises Retire Prior To to the highest ID leaves that one, u
 ## Numbers used up
 
 See docs/areas/cl-goneids-pn.md.
+
+## What has and has not run (told_retire step)
+
+Checked per module (seed 0): the modules changed in quic, quictls and shell and their direct users. `cargo test -p quic -p quictls -p shell` passes.
+No crate ran whole, no five seeds, no ct-check. Red and not of this branch: `carryovers` (docs/roadmap.md, the phase row cl-asleep2 names no
+ancestor commit), `doclint` (docs/crypto-binary-audit.md and old RCAs).
