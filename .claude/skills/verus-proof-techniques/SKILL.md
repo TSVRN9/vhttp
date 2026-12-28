@@ -669,6 +669,11 @@ acts' folds in one query. Now one lemma reads the timers off the view, one each 
 - **A new exec fn in a constant-time path** needs `#[ct::secret(..)]` on every parameter derived from a secret, the public-looking ones too (`table_ct`'s point): ct-check says `reject .. ArgLabel`, after twenty minutes.
 - **The object code of unrelated fns moves** when a crate gains a fn (two codegen units, other inlining): `rsasp1` took in five bignum helpers. Read for ct-binary per function against a build of the base on the same machine.
 
+## From cl-conduct
+- **A new spec under a clause that reaches TLS or HTTP/3** (`close_in_front` of `master/errors.rs`, through `tls_stop_at` and `rfc_h3_close`) made every lemma that unfolds the clause cost most of its rlimit. Make the arms that reach far `#[verifier::opaque]`; few lemmas need inside.
+- **A clause made weaker under `accounts_proved`**: keep the old, stronger form as its own spec (`theirs::frame_theirs`), prove that from the units as before, and give the weaker one by one lemma at the end. In the outer lemma a plain `if theirs_last(..) { helper(..) }` with the premise in the helper's `requires` cost 3%; `hide`s added to the outer lemma cost 150%.
+- **`dev.sh` with a Z3 profile**: add `a += os.environ.get('DEVX','').split()` before the `--expand-errors` line of `tools/dev.py`, run with `DEVX=--profile`, and undo the edit.
+
 ## From cl-recacts2
 - **A conjunct added to a spec that a proof rebuilds on another state** needs, for both states, the unfold of each field the conjunct reads: `quic::rfc_conn::lemma_rx_logged` takes `refused_new` to the connection with its log set, and failed only in the
   whole crate, with `dev.sh` green on every module that was edited. `grep -rn lemma_unfold_v_NAME` finds these users.

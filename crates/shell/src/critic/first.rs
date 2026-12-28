@@ -30,8 +30,20 @@ pub proof fn lemma_open_first(h: Seq<Ev>, cfg: SpecConfig, l: Life, n: int)
     ensures
         closes_first(h, cfg, l),
         none_piled(h, cfg, l),
+        closes_quiet(h, cfg, l),
 {
     hide(first_ended);
+    assert(closes_quiet(h, cfg, l)) by {
+        assert forall|i: int| 0 <= i < l.acts.len() implies ((#[trigger] l.acts[i]) matches Act::Sent { ps, .. } ==> !says_no_error(ps)) by {
+            if l.acts[i] is Sent && says_no_error(l.acts[i]->Sent_ps) {
+                reveal(says_no_error);
+                assert(has_close(l.acts[i]->Sent_ps));
+                assert(l.acts.take(n)[i] == l.acts[i]);
+                lemma_closed_seen(h, l.acts.take(n), i);
+            }
+        }
+        reveal(closes_quiet);
+    }
     assert(none_piled(h, cfg, l)) by {
         reveal(none_piled);
         assert forall|i: int| 0 <= i < l.acts.len() && (#[trigger] l.acts[i]) is Sent implies !has_close(l.acts[i]->Sent_ps) by {
@@ -46,6 +58,22 @@ pub proof fn lemma_open_first(h: Seq<Ev>, cfg: SpecConfig, l: Life, n: int)
         if l.acts[i] is Sent && has_close(l.acts[i]->Sent_ps) {
             assert(l.acts.take(n)[i] == l.acts[i]);
             lemma_closed_seen(h, l.acts.take(n), i);
+        }
+    }
+}
+
+/// A life that sent no close of HTTP/3's says H3_NO_ERROR nowhere.
+pub proof fn lemma_unsaid_quiet(h: Seq<Ev>, cfg: SpecConfig, l: Life)
+    requires
+        forall|i: int, m: int, x: int| 0 <= i < l.acts.len() && l.acts[i] is Sent && 0 <= m < l.acts[i]->Sent_ps.len() && 0 <= x
+            < l.acts[i]->Sent_ps[m].frames.len() ==> !(#[trigger] l.acts[i]->Sent_ps[m].frames[x] matches SpecFrame::ConnectionClose { app, .. } && app),
+    ensures
+        closes_quiet(h, cfg, l),
+{
+    reveal(closes_quiet);
+    assert forall|i: int| 0 <= i < l.acts.len() implies ((#[trigger] l.acts[i]) matches Act::Sent { ps, .. } ==> !says_no_error(ps)) by {
+        if l.acts[i] is Sent && says_no_error(l.acts[i]->Sent_ps) {
+            reveal(says_no_error);
         }
     }
 }

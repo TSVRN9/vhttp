@@ -23,4 +23,11 @@ client's too, and that one packet is lawful with any code that has a reason; `cl
 **Evidence.** `critic::theirs::lemma_reason_too_late_rejects`: the history above, four acts; it shows that P2 breaks the rule and that the old condition holds, and that
 `accounts_proved` refuses it. `lemma_error_after_theirs_rejects`: any second close, whatever came and with whatever error, when the client's packet began with its CONNECTION_CLOSE.
 
-**Left.** The clause is now narrower than the RFC for servers that work otherwise than ours: row mm-theirs-inline.
+**Left, and mended (row mm-theirs-inline).** The clause was then narrower than the RFC for a server that hands CRYPTO or STREAM bytes on as it reads each frame:
+TLS or HTTP/3 stops for bytes in front of the client's close, the server is closing, and its second close was refused. `after_theirs` now asks each close for a reason in front
+(`close_in_front`): a frame's (`broke_first`), TLS's (`tls_stopped_first`) or HTTP/3's (`h3_stopped_first`, also as a 0x1d close, and as APPLICATION_ERROR in an Initial or
+Handshake packet, RFC 9000 §10.2.3). The two new arms want: the client's first close in that packet, no byte handed on that is not in front of it, and some byte that the
+packets before had not brought. NO_ERROR and H3_NO_ERROR stay refused. Our server reads the whole packet first and keeps the stronger `theirs::frame_theirs`, which the proofs
+carry to the statement. Critics (critic/theirs.rs): `lemma_error_after_theirs_rejects` still holds for any reason when the close is the packet's first frame;
+`lemma_read_past_theirs_rejects` refuses the server that went on into the bytes behind it. An app close
+is no longer refused by its kind alone, so `lemma_answers_again_rejects` and `lemma_drains_aloud_rejects` name the codes that tell of no error.

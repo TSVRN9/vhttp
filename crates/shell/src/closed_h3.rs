@@ -193,6 +193,28 @@ pub open spec fn shut_code(q: SpecQuicServer) -> u64 {
     }
 }
 
+/// `q` closed with H3_NO_ERROR: HTTP/3 parted with the client, for nothing that it had sent.
+#[verifier::opaque]
+pub open spec fn quiet_shut(q: SpecQuicServer) -> bool {
+    app_shut(q) && shut_code(q) == H3_NO_ERROR
+}
+
+/// HTTP/3 closes with that code for nothing that it read.
+#[verifier::spinoff_prover]
+proof fn lemma_never_quiet(p: Option<SpecQuicServer>, q: SpecQuicServer)
+    ensures
+        !closed_for(p, q, H3_NO_ERROR),
+{
+    let fs = got_frames(q.log, 0);
+    assert forall|r: spec_fn(u64) -> (nat, bool)| !#[trigger] h3_ended(read_before(p), fs, r, H3_NO_ERROR) by {
+        assert forall|x: u64| !#[trigger] bytes_end(fs, r, x, H3_NO_ERROR) by {
+            let hd = read_of(fs, r);
+            h3::api_spec::h3_codes::lemma_req_loud(hd(x), h3::request::Phase::AwaitHeaders, Seq::empty(), r(x).1);
+            h3::api_spec::h3_codes::lemma_uni_loud(hd(x), r(x).1, heard_seen(hd, x));
+        }
+    }
+}
+
 /// If `q` has closed with an application error, the acts `a` give the reason.
 #[verifier::opaque]
 pub open spec fn ended_so(h: Seq<Ev>, a: Seq<Act>, q: SpecQuicServer) -> bool {
@@ -672,6 +694,7 @@ proof fn lemma_app_fresh(old: SpecServer, u: Unit, new: SpecServer, w: World, w2
         !old.slots.contains_key(c) ==> sent_log(new.slots[c].q).len() == 0,
     ensures
         app_why(new.hist, new.slots[c].q, w2.ls[w2.who[c]].acts, shut_code(new.slots[c].q)),
+        shut_code(new.slots[c].q) == H3_NO_ERROR ==> u is Part && old.slots.contains_key(c),
 {
     reveal(app_step);
     lemma_slot_before(old, u, new, w, w2, c);
@@ -695,6 +718,10 @@ proof fn lemma_app_fresh(old: SpecServer, u: Unit, new: SpecServer, w: World, w2
     let x = shut_code(q);
     lemma_own_at(old, new, c);
     lemma_unit_app(old, u, new, c, x);
+    if x == H3_NO_ERROR {
+        lemma_never_quiet(p, q);
+        assert(u is Part && p is Some);
+    }
     if old.slots.contains_key(c) {
         assert forall|y: u64| y % 2 == 0 implies #[trigger] h3_read(b, y) == h3s_read(old.slots[c].q.h3s, y) by {
             lemma_unsaid_read(acts_before(w, j), b, y);
@@ -753,6 +780,7 @@ proof fn lemma_app_stale(old: SpecServer, u: Unit, new: SpecServer, w: World, w2
         old.slots.contains_key(c) && !conn_open(old.slots[c].q),
     ensures
         ended_so(new.hist, w2.ls[w2.who[c]].acts, new.slots[c].q),
+        app_shut(new.slots[c].q) ==> app_shut(old.slots[c].q) && shut_code(new.slots[c].q) == shut_code(old.slots[c].q),
 {
     reveal(app_step);
     lemma_slot_before(old, u, new, w, w2, c);
@@ -910,6 +938,65 @@ proof fn lemma_apps_on(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units:
     lemma_apps_filled(new, w2, led_of(run, units, i + 1).0);
 }
 
+/// A unit leaves a connection closed with H3_NO_ERROR only if it was, or the unit is a stopping server's step on it, open till then.
+#[verifier::spinoff_prover]
+pub proof fn lemma_quiet_step(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, i: int, c: ConnId)
+    requires
+        server_ok_run(h, cfg, run, units),
+        0 <= i < units.len(),
+        acts_next(run[i], units[i], run[i + 1], led_of(run, units, i).0).who.contains_key(c),
+    ensures
+        quiet_shut(run[i + 1].slots[c].q) ==> run[i].slots.contains_key(c) && (quiet_shut(run[i].slots[c].q) || units[i] is Part && conn_open(run[i].slots[c].q)
+            && stop_ticked(run[i].hist, led_of(run, units, i).0.ls[acts_next(run[i], units[i], run[i + 1], led_of(run, units, i).0).who[c]].acts)),
+{
+    hide(server_ok_run);
+    hide(unit_ok);
+    hide(led_of);
+    hide(conn_open);
+    let (old, u, new, w) = (run[i], units[i], run[i + 1], led_of(run, units, i).0);
+    lemma_apps_upto(h, cfg, run, units, i);
+    lemma_app_step(h, cfg, run, units, i);
+    lemma_quiet_next(old, u, new, w, acts_next(old, u, new, w), c);
+}
+
+#[verifier::spinoff_prover]
+proof fn lemma_quiet_next(old: SpecServer, u: Unit, new: SpecServer, w: World, w2: World, c: ConnId)
+    requires
+        app_step(old, u, new, w, w2),
+        apps_told(old, w),
+        w2.who.contains_key(c),
+    ensures
+        quiet_shut(new.slots[c].q) ==> old.slots.contains_key(c) && (quiet_shut(old.slots[c].q) || u is Part && conn_open(old.slots[c].q) && stop_ticked(
+            old.hist, w.ls[w2.who[c]].acts)),
+{
+    hide(unit_ok);
+    assert(unit_ok(old, u, new) && world_ok(new, w2)) by {
+        reveal(app_step);
+        reveal(stepped);
+        reveal(worlds_on);
+    }
+    if old.slots.contains_key(c) && !conn_open(old.slots[c].q) {
+        lemma_app_stale(old, u, new, w, w2, c);
+        reveal(quiet_shut);
+    } else if quiet_shut(new.slots[c].q) {
+        reveal(quiet_shut);
+        if old.slots.contains_key(c) {
+            assert(close_told(old.slots[c].q) && why_told(old.slots[c].q)) by {
+                reveal(app_step);
+                lemma_slot_was(old, u, new, w, w2, c);
+            }
+        } else {
+            assert(new.slots.dom().contains(c));
+            lemma_new_unsent(old, u, new, c);
+        }
+        lemma_app_fresh(old, u, new, w, w2, c);
+        if u is Part {
+            lemma_part_was(old, u, new, w, w2, c);
+        }
+    }
+}
+
+#[verifier::spinoff_prover]
 proof fn lemma_apps_next(old: SpecServer, u: Unit, new: SpecServer, w: World, w2: World)
     requires
         app_step(old, u, new, w, w2),

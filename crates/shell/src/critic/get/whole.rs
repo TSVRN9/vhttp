@@ -766,6 +766,7 @@ pub proof fn lemma_accounts_each(h: Seq<Ev>, cfg: SpecConfig, l: Life, ls: Seq<L
         close_last(l),
         closes_first(h, cfg, l),
         crate::critic::first::none_piled(h, cfg, l),
+        closes_quiet(h, cfg, l),
         gone_known(h, cfg, l),
         gone_waited(h, cfg, l),
         gone_kept(h, cfg, l),
@@ -814,6 +815,7 @@ pub proof fn lemma_proved_each(h: Seq<Ev>, cfg: SpecConfig, l: Life, ls: Seq<Lif
         close_last(l),
         closes_first(h, cfg, l),
         crate::critic::first::none_piled(h, cfg, l),
+        closes_quiet(h, cfg, l),
         gone_known(h, cfg, l),
         gone_waited(h, cfg, l),
         gone_kept(h, cfg, l),
@@ -842,6 +844,7 @@ pub proof fn lemma_accounts_is(h: Seq<Ev>, cfg: SpecConfig, l: Life, ls: Seq<Lif
         close_last(l),
         closes_first(h, cfg, l),
         crate::critic::first::none_piled(h, cfg, l),
+        closes_quiet(h, cfg, l),
         gone_known(h, cfg, l),
         gone_waited(h, cfg, l),
         gone_kept(h, cfg, l),
@@ -937,6 +940,7 @@ pub proof fn lemma_life_proved(h: Seq<Ev>, cfg: SpecConfig, l: Life)
         close_last(l),
         closes_first(h, cfg, l),
         crate::critic::first::none_piled(h, cfg, l),
+        closes_quiet(h, cfg, l),
         gone_known(h, cfg, l),
     ensures
         life_proved(h, cfg, l),
@@ -976,6 +980,7 @@ pub proof fn lemma_proved_is(h: Seq<Ev>, cfg: SpecConfig, l: Life, ls: Seq<Life>
         close_last(l),
         closes_first(h, cfg, l),
         crate::critic::first::none_piled(h, cfg, l),
+        closes_quiet(h, cfg, l),
         gone_known(h, cfg, l),
         gone_waited(h, cfg, l),
         gone_kept(h, cfg, l),
@@ -1063,7 +1068,7 @@ pub proof fn lemma_good_get(r: Run)
         assert(l.acts.take(n as int) =~= upto(r, n));
         crate::critic::shut::lemma_open_last(h, l, n as int);
     }
-    assert(closes_first(h, r.cfg, l) && crate::critic::first::none_piled(h, r.cfg, l)) by {
+    assert(closes_first(h, r.cfg, l) && crate::critic::first::none_piled(h, r.cfg, l) && closes_quiet(h, r.cfg, l)) by {
         let n: nat = if lossy(r) { 19 } else { 16 };
         if lossy(r) {
             crate::critic::get::lost::lemma_tail_open(r);

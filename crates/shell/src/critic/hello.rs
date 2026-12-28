@@ -481,6 +481,7 @@ proof fn lemma_hello_accounts(h: Seq<Ev>, cfg: SpecConfig, l: Life, ls: Seq<Life
         close_last(l),
         closes_first(h, cfg, l),
         crate::critic::first::none_piled(h, cfg, l),
+        closes_quiet(h, cfg, l),
         gone_known(h, cfg, l),
         gone_waited(h, cfg, l),
         gone_kept(h, cfg, l),

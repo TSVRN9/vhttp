@@ -308,6 +308,7 @@ pub proof fn lemma_story_told(v: SpecServer, run: Seq<SpecServer>, units: Seq<Un
     lemma_accounted(v, run, units, r);
     crate::master_proof::lemma_one_clock(v, run, units);
     crate::lifted::lemma_accounts_proved(v.hist, v.cfg, run, units, r.0.ls);
+    crate::lifted::lemma_all_framed(v.hist, v.cfg, run, units, r.0.ls);
     crate::plain::lemma_whole_proved(v.hist, v.cfg, run, units, r.0.ls);
     crate::flushed::lemma_flushed_polls(run, units, run.len() - 1);
     crate::home_end::lemma_recovery_proved(v.hist, v.cfg, run, units, r.0.ls);

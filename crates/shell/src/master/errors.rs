@@ -33,6 +33,8 @@ use quic::frame::SpecFrame;
 use quic::tp::rfc_transport_params;
 #[allow(unused_imports)]
 use quic::payload::PacketKind;
+#[allow(unused_imports)]
+use tls::flight::Level;
 #[cfg(verus_keep_ghost)]
 use tls::server::spec_on_crypto;
 #[cfg(verus_keep_ghost)]
@@ -1022,9 +1024,39 @@ pub open spec fn dgram_timely(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>,
     } ==> close_timely(h, cfg, l, a, ps[j].kind, app, error_code))
 }
 
+/// Some packet of `ps` says H3_NO_ERROR.
+#[verifier::opaque]
+pub open spec fn says_no_error(ps: Seq<SpecOutPacket>) -> bool {
+    exists|m: int, x: int| 0 <= m < ps.len() && 0 <= x < ps[m].frames.len() && (#[trigger] ps[m].frames[x] matches SpecFrame::ConnectionClose {
+        app,
+        error_code,
+        ..
+    } && app && error_code == h3::codes::H3_NO_ERROR)
+}
+
+/// By the acts `a` there had been a point, after a clock read that followed the request to stop, with nothing to end the connection.
+#[verifier::opaque]
+pub open spec fn quiet_once(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>) -> bool {
+    exists|n: int, t: int| 0 <= t < n <= a.len() && (#[trigger] a[t] matches Act::Tick { at } && stopped(h, at)) && !must_close(h, cfg, l, #[trigger] a.take(n))
+}
+
+//= https://www.rfc-editor.org/rfc/rfc9114#section-5.2
+//# An endpoint that completes a
+//# graceful shutdown SHOULD use the H3_NO_ERROR error code when closing
+//# the connection.
+/// H3_NO_ERROR is not the code for an error (RFC 9000 §11): a server that says it had, since it was asked to stop, a moment with nothing to end
+/// the connection. One that found its violation before it was asked has none. A violation that arrives once the server has closed the
+/// connection, before the close goes out, is not told from one behind the close, and is accepted.
+#[verifier::opaque]
+pub open spec fn closes_quiet(h: Seq<Ev>, cfg: SpecConfig, l: Life) -> bool {
+    forall|n: int| 0 <= n < l.acts.len() ==> ((#[trigger] l.acts[n]) matches Act::Sent { ps, .. } ==> says_no_error(ps) ==> quiet_once(h, cfg, l,
+        l.acts.take(n)))
+}
+
 /// Of every datagram of the life.
 pub open spec fn closes_timely(h: Seq<Ev>, cfg: SpecConfig, l: Life) -> bool {
-    forall|n: int| 0 <= n < l.acts.len() ==> ((#[trigger] l.acts[n]) matches Act::Sent { ps, .. } ==> dgram_timely(h, cfg, l, l.acts.take(n), ps))
+    &&& forall|n: int| 0 <= n < l.acts.len() ==> ((#[trigger] l.acts[n]) matches Act::Sent { ps, .. } ==> dgram_timely(h, cfg, l, l.acts.take(n), ps))
+    &&& closes_quiet(h, cfg, l)
 }
 
 /// The bytes that HTTP/3 has read by the acts `a` of a unidirectional stream of the client's are in error: its control stream or a QPACK
@@ -1083,18 +1115,74 @@ pub open spec fn in_error(ps: Seq<SpecOutPacket>) -> bool {
 //# CONNECTION_CLOSE frame in response to any incoming packet that it
 //# attributes to the connection.
 /// What `ps` may be once the client closed: one close; and that again only for an error in the packet that brought the client's close, in front
-/// of it (`before_theirs`): the server had closed before it came to that frame, so it is closing, not draining. An error in a later packet, or
-/// behind the client's close, is no reason: the connection is draining by then.
+/// of it: the server had closed before it came to the client's, so it is closing, not draining. An error in a later packet, or behind the
+/// client's close, is no reason: the connection is draining by then.
 pub open spec fn after_theirs(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, ps: Seq<SpecOutPacket>) -> bool {
-    closed_by_us(h, a) is Some ==> in_error(ps) && ours_first(h, cfg, l, a, ps)
+    closed_by_us(h, a) is Some ==> ours_first(h, cfg, l, a, ps)
 }
 
 /// Each CONNECTION_CLOSE among `ps` has the code of an error that came before the client's close.
 pub open spec fn ours_first(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, ps: Seq<SpecOutPacket>) -> bool {
     forall|m: int, x: int| 0 <= m < ps.len() && 0 <= x < ps[m].frames.len() ==> (#[trigger] ps[m].frames[x] matches SpecFrame::ConnectionClose {
+        app,
         error_code,
         ..
-    } ==> broke_first(h, cfg, l, a, error_code))
+    } ==> close_in_front(h, cfg, l, a, ps[m].kind, app, error_code))
+}
+
+/// A close with code `c`, HTTP/3's if `app`, in a packet of kind `k`, is for an error in front of the client's close: a frame that breaks a rule,
+/// what TLS finds in CRYPTO bytes, or what HTTP/3 finds in stream bytes. A server may hand those on as it reads each frame, so TLS and HTTP/3 may
+/// stop before it comes to the client's CONNECTION_CLOSE. Never NO_ERROR nor H3_NO_ERROR.
+//= https://www.rfc-editor.org/rfc/rfc9000#section-10.2.3
+//# A CONNECTION_CLOSE of type 0x1d MUST be replaced by a CONNECTION_CLOSE
+//# of type 0x1c when sending the frame in Initial or Handshake packets.
+pub open spec fn close_in_front(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, k: PacketKind, app: bool, c: u64) -> bool {
+    if app {
+        h3_stopped_first(h, l, a, c)
+    } else {
+        ||| c != NO_ERROR && c != APPLICATION_ERROR && (broke_first(h, cfg, l, a, c) || tls_stopped_first(h, cfg, l, a, c))
+        ||| !(k is OneRtt) && c == APPLICATION_ERROR && exists|y: u64| #[trigger] h3_stopped_first(h, l, a, y)
+    }
+}
+
+/// The client's first CONNECTION_CLOSE is frame `j` of those received by the acts up to `n`, in the packet of act `n`. What is in front of it is
+/// `frames_in(h, a.take(n + 1)).take(j)`.
+pub open spec fn theirs_at(h: Seq<Ev>, a: Seq<Act>, n: int, j: int) -> bool {
+    &&& 0 <= n < a.len() && a[n] is Opened
+    &&& frames_in(h, a.take(n)).len() <= j < frames_in(h, a.take(n + 1)).len()
+    &&& frames_in(h, a.take(n + 1))[j].f is ConnectionClose
+    &&& last_close(frames_in(h, a.take(n + 1)).take(j)) is None
+}
+
+/// TLS stopped with `c` for CRYPTO bytes of the packet that brought the client's close, in front of it: it had not stopped before that packet, it
+/// was handed no byte that is not in front of the close, and some that the packets before had not brought.
+pub open spec fn tls_stop_at(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, n: int, j: int, c: u64) -> bool {
+    let (old, front) = (frames_in(h, a.take(n)), frames_in(h, a.take(n + 1)).take(j));
+    &&& theirs_at(h, a, n, j)
+    &&& tls(h, cfg, l, a.take(n)).2 is None && tls(h, cfg, l, a).2 == Some(c)
+    &&& forall|lv: Level| #[trigger] tls_fed(a, lv) <= in_order_of(crypto_chunks(front, kind_at(lv))).len()
+    &&& exists|lv: Level| #[trigger] tls_fed(a, lv) > in_order_of(crypto_chunks(old, kind_at(lv))).len()
+}
+
+#[verifier::opaque]
+pub open spec fn tls_stopped_first(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, c: u64) -> bool {
+    exists|n: int, j: int| #[trigger] tls_stop_at(h, cfg, l, a, n, j, c)
+}
+
+/// HTTP/3 stopped with `c` for bytes of stream `id` in the packet that brought the client's close, in front of it: it read no byte and no end that is
+/// not in front of the close, and of `id` something that the packets before had not brought.
+pub open spec fn h3_stop_at(h: Seq<Ev>, l: Life, a: Seq<Act>, n: int, j: int, id: u64, c: u64) -> bool {
+    let (old, front) = (frames_in(h, a.take(n)), frames_in(h, a.take(n + 1)).take(j));
+    let (m, fin) = h3_read(a, id);
+    &&& theirs_at(h, a, n, j)
+    &&& forall|i: u64| #[trigger] h3_read(a, i).0 <= bytes_in(front, i).len() && (h3_read(a, i).1 ==> ended_at(front, i, h3_read(a, i).0))
+    &&& m > bytes_in(old, id).len() || fin && !ended_at(old, id, m)
+    &&& m > 0 && rfc_h3_close(h3_seen(h, l, a), id, fin, c)
+}
+
+#[verifier::opaque]
+pub open spec fn h3_stopped_first(h: Seq<Ev>, l: Life, a: Seq<Act>, c: u64) -> bool {
+    c != h3::codes::H3_NO_ERROR && exists|n: int, j: int, id: u64| #[trigger] h3_stop_at(h, l, a, n, j, id, c)
 }
 
 pub open spec fn broke_first(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, c: u64) -> bool {

@@ -182,10 +182,70 @@ proof fn lemma_one_timely(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, at:
     }
 }
 
-/// A life that is `life_ok` closes for a violation at once, or with its code.
+/// At each moment before act `n` and after a clock read that followed the request to stop, something had to end the connection.
+#[verifier::opaque]
+pub open spec fn bound_since_asked(h: Seq<Ev>, cfg: SpecConfig, l: Life, n: int) -> bool {
+    forall|t: int, k: int| 0 <= t < k <= n && (#[trigger] l.acts[t] matches Act::Tick { at } && stopped(h, at)) ==> #[trigger] must_close(h, cfg, l,
+        l.acts.take(k))
+}
+
+/// A server that had to end a connection at each moment since it was asked to stop sends no H3_NO_ERROR: it found the violation before it was
+/// asked, and only then took its leave.
+#[verifier::spinoff_prover]
+pub proof fn lemma_quiet_after_violation_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, n: int)
+    requires
+        0 <= n < l.acts.len(),
+        l.acts[n] matches Act::Sent { ps, .. } && says_no_error(ps),
+        bound_since_asked(h, cfg, l, n),
+    ensures
+        !closes_timely(h, cfg, l),
+{
+    hide(dgram_timely);
+    if closes_timely(h, cfg, l) {
+        lemma_never_quiet_once(h, cfg, l, n);
+    }
+}
+
+#[verifier::spinoff_prover]
+proof fn lemma_never_quiet_once(h: Seq<Ev>, cfg: SpecConfig, l: Life, n: int)
+    requires
+        0 <= n < l.acts.len(),
+        l.acts[n] matches Act::Sent { ps, .. } && says_no_error(ps),
+        bound_since_asked(h, cfg, l, n),
+        closes_quiet(h, cfg, l),
+    ensures false,
+{
+    assert(quiet_once(h, cfg, l, l.acts.take(n))) by {
+        reveal(closes_quiet);
+    }
+    lemma_bound_never_once(h, cfg, l, n);
+}
+
+#[verifier::spinoff_prover]
+proof fn lemma_bound_never_once(h: Seq<Ev>, cfg: SpecConfig, l: Life, n: int)
+    requires
+        0 <= n <= l.acts.len(),
+        bound_since_asked(h, cfg, l, n),
+        quiet_once(h, cfg, l, l.acts.take(n)),
+    ensures false,
+{
+    hide(must_close);
+    reveal(quiet_once);
+    reveal(bound_since_asked);
+    let a = l.acts.take(n);
+    let (k, t) = choose|k: int, t: int| 0 <= t < k <= a.len() && (#[trigger] a[t] matches Act::Tick { at } && stopped(h, at)) && !must_close(h, cfg, l,
+        #[trigger] a.take(k));
+    assert(a[t] == l.acts[t]);
+    assert(a.take(k) =~= l.acts.take(k));
+    assert(must_close(h, cfg, l, l.acts.take(k)));
+}
+
+/// A life that is `life_ok`, and says H3_NO_ERROR only as `closes_quiet` lets it, closes for a violation at once, or with its code.
+#[verifier::spinoff_prover]
 pub proof fn lemma_life_timely(h: Seq<Ev>, cfg: SpecConfig, l: Life)
     requires
         life_ok(h, cfg, l),
+        closes_quiet(h, cfg, l),
     ensures
         closes_timely(h, cfg, l),
 {

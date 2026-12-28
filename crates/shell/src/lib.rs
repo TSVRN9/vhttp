@@ -359,6 +359,9 @@ pub mod first_read;
 pub mod timely;
 /// Proof only.
 #[cfg(verus_keep_ghost)]
+pub mod hushed;
+/// Proof only.
+#[cfg(verus_keep_ghost)]
 pub mod blind_timely;
 #[cfg(verus_keep_ghost)]
 pub mod rested;
