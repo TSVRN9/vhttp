@@ -684,6 +684,7 @@ proof fn lemma_sat_timers(z: SpecConn, zc: SpecConn, tp: TransportParams, tp_pee
         sat_base(z, zc, tp, tp_peer),
     ensures
         conn_step_on_datagram(z, z, 1, 0, Seq::empty(), None, 0, sat_rand()),
+        crate::api_spec::conn_step::conn_step_pass(z, z, 1, 0, Seq::empty(), None, 0, sat_rand(), false),
         conn_step_poll_transmit(z, z, 0, None),
         next_timeout_ok(z, z.lc.lc.deadline_spec()),
         conn_step_on_timeout(z, z, 0, sat_rand()),

@@ -176,37 +176,7 @@ pub proof fn lemma_open_findings(
         == get::http::page_bytes() && loader::load::names::covers(cert_names(r.cfg), seq![0x61u8]) && get::built::sized(r) && get::built::wired_up(r) && get::lost::waited(r) {
         get::built::lemma_good_get_page(r);
     }
-    // redteam4's findings
-    let id = w.3.0;
-    let rejected = SpecFrame::StopSending { stream_id: id, error_code: h3::codes::H3_REQUEST_REJECTED };
-    if was_replied(w.1, id) {
-        asked::lemma_rejected_after_reply_rejects(h, cfg, w.0, w.1, Seq::empty(), y.6, w.3.1, from, id, 0u64);
-    }
-    if id % 4 == 0 && !all_through(h, w.1, id) && times_in(frames_in(h, w.1), rejected) > 0 && high(Seq::empty(), id) == 0 {
-        asked::lemma_rejected_stop_cancelled(h, cfg, w.0, w.1, Seq::empty(), y.6, w.3.1, from, id, 0u64);
-    }
-    let reset = |code: u64| SpecFrame::ResetStream { stream_id: id, error_code: code, final_size: 0 };
-    if w.0.acts == seq![Act::Sent { at: 0, ps: seq![w.4], gens: seq![0nat] }, Act::Reply { id }] && w.4.frames == seq![reset(h3::codes::H3_REQUEST_REJECTED)] {
-        assert(w.0.acts[1] == (Act::Reply { id }));
-        asked::lemma_rejected_and_replied_rejects(h, cfg, seq![w.0], 0, 0, 0, 0, id, 0);
-    }
-    if w.0.acts == seq![Act::Reply { id }, Act::Sent { at: 0, ps: seq![w.4], gens: seq![0nat] }] && w.4.frames == seq![reset(h3::codes::H3_REQUEST_CANCELLED)] {
-        asked::lemma_replied_reset_kept(w.0, id, h3::codes::H3_REQUEST_CANCELLED, 0, 0, w.4, seq![0nat]);
-    }
-    if one_rtt_at(w.0.acts, 0, 0) && one_rtt_at(w.0.acts, 0, 1) && w.0.acts[0]->Sent_ps[0].dcid == w.0.acts[0]->Sent_ps[1].dcid && w.0.acts[0]->Sent_ps[0].spin
-        != w.0.acts[0]->Sent_ps[1].spin {
-        asked::lemma_reflected_spin_rejects(h, cfg, seq![w.0], 0, 0, 0, 0, 1);
-    }
-    if w.0.acts == seq![Act::Sent { at: 0, ps: seq![w.4], gens: seq![0nat] }] {
-        asked::lemma_ids_spin_apart(w.0, 0, seq![w.4], seq![0nat]);
-    }
-    if too_small(h, cfg, w.0, w.1, from) {
-        asked::lemma_small_path_ping(h, cfg, w.0, w.1, Seq::empty(), y.6, w.3.1, from);
-    }
-    asked::lemma_idle_turns(h, Res { conns: Seq::empty(), mem: 0, steps: Seq::new(clocks(h).len(), |i: int| 0nat), asked: Seq::empty(), boot: 0 });
-    debt::lemma_forgeries_finding(h, cfg, w.0, w.1, Some(now), y.6);
-    account::lemma_account_findings(h, cfg, w.0, w.1, w.2, w.3, w.4, w.5, from);
-    cut_short::lemma_lawful_ends(h, cfg, w.0, w.1, w.2.0, w.2.1, w.3.0, h.len() - 1, seq![w.4], seq![0nat]);
+    lemma_open_life_findings(h, cfg, from, now, y.6, w);
     lemma_open_slot_findings(v, t, c, d, from, now, rnd, x.1, x.2, x.3, x.4);
     lemma_conn_findings_refused(y.0, y.1, x.1, y.2, y.3, y.4, now, y.5, y.6);
     if silent::mute(h, cfg) && silent::asks_nothing(h, route_empty()) {
@@ -224,29 +194,88 @@ pub proof fn lemma_open_findings(
         0 <= i < g.len() ==> #[trigger] silent::unheard(v, g, i) {
         let _ = silent::lemma_stop_dead(v, run, units, g);
     }
+    lemma_open_run_findings(cfg, v, g, d, from, now, rnd, t, c, x.0, y.5);
+}
+
+/// `lemma_open_findings` for what a life did (redteam4's findings and the account's).
+proof fn lemma_open_life_findings(
+    h: Seq<Ev>,
+    cfg: SpecConfig,
+    from: Addr,
+    now: u64,
+    k: PacketKind,
+    w: (Life, Seq<Act>, (int, int), (u64, u64), SpecOutPacket, Life),
+) {
+    // redteam4's findings
+    let id = w.3.0;
+    let rejected = SpecFrame::StopSending { stream_id: id, error_code: h3::codes::H3_REQUEST_REJECTED };
+    if was_replied(w.1, id) {
+        asked::lemma_rejected_after_reply_rejects(h, cfg, w.0, w.1, Seq::empty(), k, w.3.1, from, id, 0u64);
+    }
+    if id % 4 == 0 && !all_through(h, w.1, id) && times_in(frames_in(h, w.1), rejected) > 0 && high(Seq::empty(), id) == 0 {
+        asked::lemma_rejected_stop_cancelled(h, cfg, w.0, w.1, Seq::empty(), k, w.3.1, from, id, 0u64);
+    }
+    let reset = |code: u64| SpecFrame::ResetStream { stream_id: id, error_code: code, final_size: 0 };
+    if w.0.acts == seq![Act::Sent { at: 0, ps: seq![w.4], gens: seq![0nat] }, Act::Reply { id }] && w.4.frames == seq![reset(h3::codes::H3_REQUEST_REJECTED)] {
+        assert(w.0.acts[1] == (Act::Reply { id }));
+        asked::lemma_rejected_and_replied_rejects(h, cfg, seq![w.0], 0, 0, 0, 0, id, 0);
+    }
+    if w.0.acts == seq![Act::Reply { id }, Act::Sent { at: 0, ps: seq![w.4], gens: seq![0nat] }] && w.4.frames == seq![reset(h3::codes::H3_REQUEST_CANCELLED)] {
+        asked::lemma_replied_reset_kept(w.0, id, h3::codes::H3_REQUEST_CANCELLED, 0, 0, w.4, seq![0nat]);
+    }
+    if one_rtt_at(w.0.acts, 0, 0) && one_rtt_at(w.0.acts, 0, 1) && w.0.acts[0]->Sent_ps[0].dcid == w.0.acts[0]->Sent_ps[1].dcid && w.0.acts[0]->Sent_ps[0].spin
+        != w.0.acts[0]->Sent_ps[1].spin {
+        asked::lemma_reflected_spin_rejects(h, cfg, seq![w.0], 0, 0, 0, 0, 1);
+    }
+    if w.0.acts == seq![Act::Sent { at: 0, ps: seq![w.4], gens: seq![0nat] }] {
+        asked::lemma_ids_spin_apart(w.0, 0, seq![w.4], seq![0nat]);
+    }
+    if too_small(h, cfg, w.0, w.1, from) {
+        asked::lemma_small_path_ping(h, cfg, w.0, w.1, Seq::empty(), k, w.3.1, from);
+    }
+    asked::lemma_idle_turns(h, Res { conns: Seq::empty(), mem: 0, steps: Seq::new(clocks(h).len(), |i: int| 0nat), asked: Seq::empty(), boot: 0 });
+    debt::lemma_forgeries_finding(h, cfg, w.0, w.1, Some(now), k);
+    account::lemma_account_findings(h, cfg, w.0, w.1, w.2, w.3, w.4, w.5, from);
+    cut_short::lemma_lawful_ends(h, cfg, w.0, w.1, w.2.0, w.2.1, w.3.0, h.len() - 1, seq![w.4], seq![0nat]);
+}
+
+/// `lemma_open_findings` for the runs of one datagram or timer (MC-22, MC-29 and the good runs).
+proof fn lemma_open_run_findings(
+    cfg: SpecConfig,
+    v: SpecServer,
+    g: Seq<Ev>,
+    d: Seq<u8>,
+    from: Addr,
+    now: u64,
+    rnd: SpecRand,
+    t: SpecServer,
+    c: ConnId,
+    x0: u64,
+    rand: Seq<u8>,
+) {
     if d.len() == crate::io::RAND_DRAW && now < u64::MAX {
         runs::lemma_good_vn(cfg, now, d, from, true);
     }
     if now < u64::MAX {
         master_runs::lemma_master_good_vn(cfg, now, d, from, true);
     }
-    if now < u64::MAX && y.5.len() == crate::io::RAND_POOL && retry_run::first_initial(d, y.5) {
-        retry_run::lemma_master_good_retry(cfg, now, y.5, from, true, d);
+    if now < u64::MAX && rand.len() == crate::io::RAND_POOL && retry_run::first_initial(d, rand) {
+        retry_run::lemma_master_good_retry(cfg, now, rand, from, true, d);
     }
     if frames::timed(v, c, now, rnd, t) {
         frames::lemma_timer_unwinds(v, c, now, rnd, t, 0, 0, 0);
     }
     if d.len() == 241 && now < u64::MAX {
         hello::lemma_good_first_packet(cfg, now, Seq::empty(), from, d);
-        if y.5.subrange(0, 8) != hello::a_dcid() {
-            retry_run::lemma_a_is_first(d, y.5);
+        if rand.subrange(0, 8) != hello::a_dcid() {
+            retry_run::lemma_a_is_first(d, rand);
         }
-        if d[0] != tls::codes::HT_CLIENT_HELLO && y.5.len() == crate::io::RAND_POOL && quic::tp::server_tp_wf(
-            alert::b_params(cfg, y.5, hello::a_dcid()),
+        if d[0] != tls::codes::HT_CLIENT_HELLO && rand.len() == crate::io::RAND_POOL && quic::tp::server_tp_wf(
+            alert::b_params(cfg, rand, hello::a_dcid()),
         ) {
-            alert::lemma_good_alert(cfg, now, y.5, from, d);
-            if goodbye::long_enough(now, x.0) {
-                goodbye::lemma_good_end(cfg, now, x.0, y.5, from, d);
+            alert::lemma_good_alert(cfg, now, rand, from, d);
+            if goodbye::long_enough(now, x0) {
+                goodbye::lemma_good_end(cfg, now, x0, rand, from, d);
             }
         }
     }
