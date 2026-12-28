@@ -110,6 +110,11 @@ pub proof fn lemma_spun_push(log: Seq<SpecOutDatagram>, bit: bool, d: SpecOutDat
     }
 }
 
+/// The spin bit drawn for a connection.
+pub open spec fn rand_spin(rand: Seq<u8>) -> bool {
+    rand[128] & 1 == 1
+}
+
 /// A step keeps the connection's drawn bit (drawn at `accept`), so every 1-RTT packet to one ID has one spin bit (`spin_for`).
 pub open spec fn conn_spin_kept(o: SpecConn, n: SpecConn) -> bool {
     n.paths.spin == o.paths.spin
@@ -592,6 +597,13 @@ pub proof fn lemma_adds_exists(l: Seq<CidUpdate>, a: int)
 /// N9 at `accept` (ConnApi::accept, apart from `conn_step_accept`, whose witness keeps no log): the one CID issued is
 /// the draw's first; none polled; the client's original DCID's `Add` waits.
 pub open spec fn conn_accept_cids(first: SpecPlain, rand: Seq<u8>, c: SpecConn) -> bool {
+    //= https://www.rfc-editor.org/rfc/rfc9000#section-17.4
+    //# Even when the spin bit is not disabled by
+    //# the administrator, endpoints MUST disable their use of the spin bit
+    //# for a random selection of at least one in every 16 network paths, or
+    //# for one in every 16 connection IDs,
+    // The connection's bit is the draw, never the client's: the steps keep it (`conn_spin_kept`).
+    &&& c.paths.spin == rand_spin(rand)
     &&& c.cids.issued_g == seq![rand.subrange(0, 8)]
     &&& c.cids.add_mark == 0
     &&& c.cids.od_add == seq![first.dcid]
