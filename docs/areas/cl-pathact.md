@@ -56,3 +56,19 @@ Ruling (integrator): the server is brought to the statement. A challenge's deadl
 **For the integrator**: `theorem_expired_rfc9000_8_2_4` now asks three PTOs as they were at the send (`AmpEv::Asked` records that PTO),
 not as at the expiry; `paths_asked` lost the PTO argument. Left: row mm-path-backoff, and `to == was` without the `given_up` exception
 (it needs the server's active path tied to `master::current_path` over a run).
+
+## Item (1) of row mm-path-act: what blocks it
+
+6. **The history per path conflicts with P14** (`dcid_unshared`, an ensures of `poll_transmit_b`): a 1-RTT packet goes under an ID that
+   another path holds only if the peer's *last* ID of ours on both is one and the same (`Connection::dcid_held`, `v_dcid_held`).
+   `master::cid_for` lets an ID go wherever the peer's reuse ever led (`same_id`). Where a holder's last ID differs, giving its ID to a
+   second path breaks P14 while the holder keeps it: run (i), a path that heard our `one` and then `two`, and a new address that comes with
+   `one`. RFC 9000 §9.5 allows that reuse (the addresses are linked already). So (i) and (ii) need either P14 restated over the history
+   (the pairs "of joined paths" that the row asks; the send-history theorem `lemma_one_chain` stays as it is) or an ID that moves from
+   the holder to the new path, which takes it from a validated path (`none_robbed`). Neither is done: the first weakens a public
+   statement and needs a ruling. Branch `wip-pathact-1-joined` holds the first as far as it goes: `SpecPath::heard`, the sharing, the
+   split's tests; it fails at `conn::tx_commit` `lemma_held`, the proof of P14.
+7. **(iii) does not arise for an ID given once** (`cid_tied`): `conn::hist::hist_open` has every such ID that a path ever held, and that
+   is not retired, still in use by a path while the connection is open.
+8. **What quic now says of a path left without an ID** (`assign_dcid`, `after_one_rtt`): no unused ID of the client's is left
+   (`p10a::all_used`), besides `conn_paths::none_to_share`. `after_one_rtt` says it of the path the packet came on, where that is not the active one, at that packet and no later.
