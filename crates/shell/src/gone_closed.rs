@@ -1,7 +1,8 @@
-//! `master::gone_ok`, the clause, of a connection to one address that a CONNECTION_CLOSE ended (RFC 9000 §10.2): it is kept for three PTOs,
-//! which is the closing period that `end_at` names (`gone_kept`, `gone_took`). The client's close (`closed_plainly`): it came as the first packet
-//! of its datagram and nothing had ended the connection before it. Ours (`closed_by_server`): a close of ours went out to a client that had
-//! proved its address, and nothing had ended the connection before the last thing it did while open.
+//! `master::gone_ok`, the clause, of a connection to one address that ended: it is kept for three PTOs (RFC 9000 §10.2), which is the closing
+//! period that `end_at` names (`gone_kept`, `gone_took`). By a packet it took (`closed_by_packet`): the client's CONNECTION_CLOSE, or a violation
+//! seen in that packet; it came first of its datagram, and nothing had ended the connection before it. By what we sent after
+//! (`closed_by_server`): a close of ours went out to a client that had proved its address, and nothing had ended the connection before our last
+//! datagram.
 #![allow(unused_imports)]
 use vstd::prelude::*;
 
@@ -20,74 +21,32 @@ use quic::api_spec::numbered::spent_count;
 
 verus! {
 
-/// Act `x` took a packet with a CONNECTION_CLOSE of the client's.
-pub open spec fn closes_there(x: Act) -> bool {
-    x matches Act::Opened { p, .. } && exists|k: int| 0 <= k < p.frames.len() && (#[trigger] p.frames[k]) is ConnectionClose
-}
-
-/// The last thing the connection did while open was to take the client's CONNECTION_CLOSE, in the first packet of its datagram (`took_last`),
+/// The last thing the connection did while open was to take a packet after which it was over, the first packet of its datagram (`took_last`),
 /// nothing having ended it before; and no other ground of a drop is there.
-pub open spec fn closed_plainly(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, at: int) -> bool {
-    exists|s: int| #[trigger] plain_close_at(h, cfg, l, a, at, s)
+pub open spec fn closed_by_packet(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, at: int) -> bool {
+    exists|s: int| #[trigger] packet_close_at(h, cfg, l, a, at, s)
 }
 
 /// ... act `s` of `a` is that packet.
-pub open spec fn plain_close_at(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, at: int, s: int) -> bool {
-    &&& took_last(a, s)
-    &&& closes_there(a[s]) && !asks_retire(a[s]) && !token_came(h, a, at) && !asked_ever(h, a)
+pub open spec fn packet_close_at(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, at: int, s: int) -> bool {
+    &&& took_last(a, s) && ending(h, cfg, l, a.take(s + 1))
+    &&& !asks_retire(a[s]) && !token_came(h, a, at) && !asked_ever(h, a)
     &&& forall|k: PacketKind| #[trigger] count_of(pkts(h, a), k) < spent_count(k)
     &&& forall|i: int| 0 <= i <= s ==> !ending(h, cfg, l, #[trigger] a.take(i + 0))
 }
 
-/// We closed: a close of ours went out, the client had proved its address, and nothing had ended the connection before the last thing it did
-/// while open (`spoke_last`, or `took_last` where that packet ended it); and no other ground of a drop is there.
+/// We closed: a close of ours went out, the client had proved its address, and nothing had ended the connection before the last datagram it sent
+/// while open (`spoke_last`); and no other ground of a drop is there.
 pub open spec fn closed_by_server(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, at: int) -> bool {
     exists|s: int| #[trigger] server_close_at(h, cfg, l, a, at, s)
 }
 
-/// ... act `s` of `a` is that last thing.
+/// ... act `s` of `a` is that datagram.
 pub open spec fn server_close_at(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, at: int, s: int) -> bool {
-    &&& spoke_last(a, s) || took_last(a, s) && !asks_retire(a[s]) && ending(h, cfg, l, a.take(s + 1))
+    &&& spoke_last(a, s)
     &&& closed_by_us(h, a) is Some && !unproved(a) && !token_came(h, a, at) && !asked_ever(h, a)
     &&& forall|k: PacketKind| #[trigger] count_of(pkts(h, a), k) < spent_count(k)
     &&& forall|i: int| 0 <= i <= s ==> !ending(h, cfg, l, #[trigger] a.take(i + 0))
-}
-
-/// A CONNECTION_CLOSE among the frames is found.
-proof fn lemma_close_found(fs: Seq<Fr>, i: int)
-    requires
-        0 <= i < fs.len(),
-        fs[i].f is ConnectionClose,
-    ensures
-        last_close(fs) is Some,
-    decreases fs.len(),
-{
-    if !(fs.last().f is ConnectionClose) {
-        assert(fs.drop_last()[i] == fs[i]);
-        lemma_close_found(fs.drop_last(), i);
-    }
-}
-
-/// So the connection is ending once that packet is taken.
-proof fn lemma_their_close(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, s: int)
-    requires
-        0 <= s < a.len(),
-        closes_there(a[s]),
-    ensures
-        ending(h, cfg, l, a.take(s + 1)),
-{
-    let b = a.take(s + 1);
-    assert(b.drop_last() =~= a.take(s));
-    assert(b.last() == a[s]);
-    let (at, p) = (a[s]->Opened_at, a[s]->Opened_p);
-    let k = choose|k: int| 0 <= k < p.frames.len() && (#[trigger] p.frames[k]) is ConnectionClose;
-    let new = frs(p.kind, p.pn, time_of(h, b), ev_peer(h[at]), p.frames);
-    assert(frames_in(h, b) == frames_in(h, a.take(s)) + new);
-    let i = frames_in(h, a.take(s)).len() + k;
-    assert(frames_in(h, b)[i] == new[k]);
-    assert(new[k].f == p.frames[k]);
-    lemma_close_found(frames_in(h, b), i);
-    assert(closed_by_them(h, b));
 }
 
 /// `end_at` tells of the first acts after which the connection was ending.
@@ -238,11 +197,11 @@ proof fn lemma_before(h: Seq<Ev>, m: Life, x: Addr)
     assert(a[0] == m.acts[0]);
 }
 
-/// What `took_last` and the close say of the acts.
+/// What `took_last` and the end say of the acts.
 proof fn lemma_last_open(h: Seq<Ev>, cfg: SpecConfig, m: Life, a: Seq<Act>, s: int)
     requires
         took_last(a, s),
-        closes_there(a[s]),
+        ending(h, cfg, m, a.take(s + 1)),
         forall|i: int| 0 <= i <= s ==> !ending(h, cfg, m, #[trigger] a.take(i + 0)),
     ensures
         forall|v: int| s + 1 <= v < a.len() ==> !live_act(#[trigger] a[v]) && !(a[v] is Tls),
@@ -263,7 +222,6 @@ proof fn lemma_last_open(h: Seq<Ev>, cfg: SpecConfig, m: Life, a: Seq<Act>, s: i
             assert(works_on(a, n));
         }
     }
-    lemma_their_close(h, cfg, m, a, s);
     assert forall|i: int| 0 <= i < s + 1 implies !ending(h, cfg, m, #[trigger] a.take(i)) by {
         assert(!ending(h, cfg, m, a.take(i + 0)));
     }
@@ -305,21 +263,21 @@ proof fn lemma_by_waited(h: Seq<Ev>, cfg: SpecConfig, m: Life, s: int, n: int, x
 
 /// Of the whole life of a connection to `x`, its clock reads in order.
 #[verifier::spinoff_prover]
-pub proof fn lemma_gone_closed(h: Seq<Ev>, cfg: SpecConfig, m: Life, x: Addr)
+pub proof fn lemma_gone_packet(h: Seq<Ev>, cfg: SpecConfig, m: Life, x: Addr)
     requires
         one_clock(h),
         clocked(h, m),
         one_address(h, m, x),
         m.acts.len() > 0 && m.acts.last() is Gone,
         gone_took(h, cfg, m),
-        closed_plainly(h, cfg, m, m.acts.drop_last(), m.acts.last()->Gone_at),
+        closed_by_packet(h, cfg, m, m.acts.drop_last(), m.acts.last()->Gone_at),
     ensures
         gone_ok(h, cfg, m, m.acts.drop_last()),
 {
     let (a, at) = (m.acts.drop_last(), m.acts.last()->Gone_at);
-    let s = choose|s: int| #[trigger] plain_close_at(h, cfg, m, a, at, s);
+    let s = choose|s: int| #[trigger] packet_close_at(h, cfg, m, a, at, s);
     lemma_took_it(h, cfg, m, s);
-    lemma_plain_cases(h, cfg, m, s, x);
+    lemma_packet_cases(h, cfg, m, s, x);
 }
 
 /// `gone_took` of that packet.
@@ -327,7 +285,7 @@ proof fn lemma_took_it(h: Seq<Ev>, cfg: SpecConfig, m: Life, s: int)
     requires
         m.acts.len() > 0 && m.acts.last() is Gone,
         gone_took(h, cfg, m),
-        plain_close_at(h, cfg, m, m.acts.drop_last(), m.acts.last()->Gone_at, s),
+        packet_close_at(h, cfg, m, m.acts.drop_last(), m.acts.last()->Gone_at, s),
     ensures
         ({
             let a = m.acts.drop_last();
@@ -340,13 +298,13 @@ proof fn lemma_took_it(h: Seq<Ev>, cfg: SpecConfig, m: Life, s: int)
 
 /// The three ways `gone_took` leaves it.
 #[verifier::spinoff_prover]
-proof fn lemma_plain_cases(h: Seq<Ev>, cfg: SpecConfig, m: Life, s: int, x: Addr)
+proof fn lemma_packet_cases(h: Seq<Ev>, cfg: SpecConfig, m: Life, s: int, x: Addr)
     requires
         one_clock(h),
         clocked(h, m),
         one_address(h, m, x),
         m.acts.len() > 0 && m.acts.last() is Gone,
-        plain_close_at(h, cfg, m, m.acts.drop_last(), m.acts.last()->Gone_at, s),
+        packet_close_at(h, cfg, m, m.acts.drop_last(), m.acts.last()->Gone_at, s),
         ({
             let a = m.acts.drop_last();
             lasted_for(h, cfg, m, a, s + 1) || (exists|n: int| #[trigger] waited_at(h, cfg, m, a, n)) || (exists|n: int| #[trigger] lasted_at(h, cfg, m, a, n))
@@ -355,7 +313,7 @@ proof fn lemma_plain_cases(h: Seq<Ev>, cfg: SpecConfig, m: Life, s: int, x: Addr
         gone_ok(h, cfg, m, m.acts.drop_last()),
 {
     let a = m.acts.drop_last();
-    assert(took_last(a, s) && closes_there(a[s]));
+    assert(took_last(a, s) && ending(h, cfg, m, a.take(s + 1)));
     assert(forall|i: int| 0 <= i <= s ==> !ending(h, cfg, m, #[trigger] a.take(i + 0)));
     lemma_before(h, m, x);
     lemma_last_open(h, cfg, m, a, s);
@@ -502,7 +460,7 @@ proof fn lemma_ours_lasted(h: Seq<Ev>, cfg: SpecConfig, m: Life, s: int, n: int,
 
 proof fn lemma_quiet_after(a: Seq<Act>, s: int)
     requires
-        spoke_last(a, s) || took_last(a, s),
+        spoke_last(a, s),
     ensures
         forall|v: int| s + 1 <= v < a.len() ==> !live_act(#[trigger] a[v]) && !(a[v] is Tls),
 {
@@ -549,37 +507,15 @@ pub proof fn lemma_gone_ours(h: Seq<Ev>, cfg: SpecConfig, m: Life, x: Addr)
         one_address(h, m, x),
         m.acts.len() > 0 && m.acts.last() is Gone,
         gone_kept(h, cfg, m),
-        gone_took(h, cfg, m),
         closed_by_server(h, cfg, m, m.acts.drop_last(), m.acts.last()->Gone_at),
     ensures
         gone_ok(h, cfg, m, m.acts.drop_last()),
 {
     let (a, at) = (m.acts.drop_last(), m.acts.last()->Gone_at);
     let s = choose|s: int| #[trigger] server_close_at(h, cfg, m, a, at, s);
-    lemma_ours_ways(h, cfg, m, s);
+    assert(spoke_last(a, s));
+    assert(exists|s: int| #[trigger] spoke_last(a, s));
     lemma_ours_cases(h, cfg, m, s, x);
-}
-
-/// `gone_kept` or `gone_took` of that act.
-proof fn lemma_ours_ways(h: Seq<Ev>, cfg: SpecConfig, m: Life, s: int)
-    requires
-        m.acts.len() > 0 && m.acts.last() is Gone,
-        gone_kept(h, cfg, m),
-        gone_took(h, cfg, m),
-        server_close_at(h, cfg, m, m.acts.drop_last(), m.acts.last()->Gone_at, s),
-    ensures
-        ({
-            let a = m.acts.drop_last();
-            took_last(a, s) && ending(h, cfg, m, a.take(s + 1)) && lasted_for(h, cfg, m, a, s + 1) || (exists|n: int| #[trigger] waited_at(h, cfg, m, a, n)) || (
-            exists|n: int| #[trigger] lasted_at(h, cfg, m, a, n))
-        }),
-{
-    let a = m.acts.drop_last();
-    if spoke_last(a, s) {
-        assert(exists|s: int| #[trigger] spoke_last(a, s));
-    } else {
-        assert(took_last(a, s));
-    }
 }
 
 #[verifier::spinoff_prover]
@@ -592,14 +528,13 @@ proof fn lemma_ours_cases(h: Seq<Ev>, cfg: SpecConfig, m: Life, s: int, x: Addr)
         server_close_at(h, cfg, m, m.acts.drop_last(), m.acts.last()->Gone_at, s),
         ({
             let a = m.acts.drop_last();
-            took_last(a, s) && ending(h, cfg, m, a.take(s + 1)) && lasted_for(h, cfg, m, a, s + 1) || (exists|n: int| #[trigger] waited_at(h, cfg, m, a, n)) || (
-            exists|n: int| #[trigger] lasted_at(h, cfg, m, a, n))
+            (exists|n: int| #[trigger] waited_at(h, cfg, m, a, n)) || (exists|n: int| #[trigger] lasted_at(h, cfg, m, a, n))
         }),
     ensures
         gone_ok(h, cfg, m, m.acts.drop_last()),
 {
     let (a, at) = (m.acts.drop_last(), m.acts.last()->Gone_at);
-    assert(spoke_last(a, s) || took_last(a, s));
+    assert(spoke_last(a, s));
     assert(0 <= s < a.len() && live_act(a[s]));
     lemma_before(h, m, x);
     lemma_quiet_after(a, s);
@@ -608,12 +543,7 @@ proof fn lemma_ours_cases(h: Seq<Ev>, cfg: SpecConfig, m: Life, s: int, x: Addr)
             assert(works_on(a, n));
         }
     }
-    if took_last(a, s) && ending(h, cfg, m, a.take(s + 1)) && lasted_for(h, cfg, m, a, s + 1) {
-        assert forall|i: int| 0 <= i < s + 1 implies !ending(h, cfg, m, #[trigger] a.take(i)) by {
-            assert(!ending(h, cfg, m, a.take(i + 0)));
-        }
-        lemma_by_lasted_for(h, cfg, m, a, s);
-    } else if exists|n: int| #[trigger] waited_at(h, cfg, m, a, n) {
+    if exists|n: int| #[trigger] waited_at(h, cfg, m, a, n) {
         let n = choose|n: int| #[trigger] waited_at(h, cfg, m, a, n);
         assert(0 <= n <= a.len() && !works_on(a, n));
         lemma_by_waited(h, cfg, m, s, n, x);
