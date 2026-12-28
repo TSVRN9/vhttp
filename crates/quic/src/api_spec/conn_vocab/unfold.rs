@@ -1072,6 +1072,7 @@ pub proof fn lemma_unfold_v_path_fits(this: SpecConn, q: PathId)
                         room >= 1200
                     } else {
                         &&& !this.paths.paths.mtu_failed_spec(q)
+                        &&& crate::amp::sent_sum(this.paths.paths.amp_trace(q)) == 0
                         &&& this.v_path_packet_len(q, 4) <= this.paths.paths.budget_spec(q)
                         &&& this.v_path_packet_len(q, 4) <= room
                     }
@@ -1524,6 +1525,15 @@ pub proof fn lemma_unfold_v_sent(this: SpecConn, k: PacketKind)
                 PacketKind::Handshake => this.spaces.sent_h,
                 PacketKind::OneRtt => this.spaces.sent_1,
             }
+        }),
+{
+}
+
+/// `v_sent_at`'s body.
+pub proof fn lemma_unfold_v_sent_at(this: SpecConn, q: PathId)
+    ensures
+        this.v_sent_at(q) == ({
+            crate::amp::sent_sum(this.paths.paths.amp_trace(q))
         }),
 {
 }

@@ -5,7 +5,7 @@
 #![allow(unused_imports)]
 use vstd::prelude::*;
 
-use crate::amps::{lemma_got_act, lemma_got_new, no_drop};
+use crate::amps::{hs_from, is_hs_from, lemma_got_act, lemma_got_new, no_drop};
 use crate::exact::*;
 use crate::heard::*;
 use crate::heard_fold::*;
@@ -17,6 +17,7 @@ use crate::recs::addrs_grew;
 use crate::theorem::*;
 use quic::api_spec::conn_fed::*;
 use quic::api_spec::conn_view::SpecConn;
+use quic::api_spec::hs_home::{hs_fed, hs_in};
 use quic::datagram::PathId;
 use quic::path::MAX_PATHS;
 use quictls::api_spec::qs_acts::{got_pkts, lemma_got_push};
@@ -39,12 +40,30 @@ pub open spec fn addr_held(m: Map<PathId, Addr>, to: Addr) -> bool {
     exists|p: PathId| #[trigger] m.contains_key(p) && m[p] == to
 }
 
+//= https://www.rfc-editor.org/rfc/rfc9000#section-8.1
+//# Once an endpoint has successfully processed a Handshake packet from
+//# the peer, it can consider the peer address to have been validated.
+/// While `c` is open, every Handshake packet opened came from the address of the handshake's path, and `c` logged one.
+#[verifier::opaque]
+pub open spec fn hs_at_home(h: Seq<Ev>, a: Seq<Act>, c: SpecConn, m: Map<PathId, Addr>) -> bool {
+    c.v_phase_spec() is Open ==> forall|to: Addr| #[trigger] hs_from(h, a, to) ==> m.contains_key(c.hs.hs_path) && m[c.hs.hs_path] == to && hs_in(c.rx_log)
+}
+
 /// An open connection `c` with the addresses `m` holds no path, but its first, that no packet opened from; and every packet opened came from
 /// an address held.
 #[verifier::opaque]
 pub open spec fn heard_from(h: Seq<Ev>, a: Seq<Act>, c: SpecConn, m: Map<PathId, Addr>) -> bool {
     &&& c.v_phase_spec() is Open ==> forall|p: PathId| #[trigger] c.paths.paths.has(p) && p != 0 ==> m.contains_key(p) && came(h, a, m[p])
     &&& forall|i: int| 0 <= i < a.len() && (#[trigger] a[i]) is Opened ==> addr_held(m, ev_peer(h[a[i]->Opened_at]))
+    &&& hs_at_home(h, a, c, m)
+}
+
+/// A step's new Handshake packets are of its datagram's `path`, the handshake's.
+#[verifier::opaque]
+pub open spec fn hs_fresh(h: Seq<Ev>, a: Seq<Act>, b: Seq<Act>, c2: SpecConn, path: Option<PathId>) -> bool {
+    c2.v_phase_spec() is Open ==> forall|i: int| a.len() <= i < b.len() && ((#[trigger] b[i]) matches Act::Opened { p, .. } && p.kind is Handshake) ==> path == Some(
+        c2.hs.hs_path,
+    ) && hs_in(c2.rx_log)
 }
 
 /// What a step's new acts `a`..`b` say of its datagram's `path`.
@@ -53,6 +72,72 @@ pub open spec fn fresh_from(h: Seq<Ev>, a: Seq<Act>, b: Seq<Act>, c: SpecConn, c
     &&& a.is_prefix_of(b)
     &&& c2.rx_log.len() > c.rx_log.len() ==> (path matches Some(p) && m2.contains_key(p) && came(h, b, m2[p]))
     &&& forall|i: int| a.len() <= i < b.len() && (#[trigger] b[i]) is Opened ==> (path matches Some(p) && m2.contains_key(p) && m2[p] == ev_peer(h[b[i]->Opened_at]))
+    &&& hs_fresh(h, a, b, c2, path)
+}
+
+/// The log goes on: what it had, it has.
+proof fn lemma_in_more(c: SpecConn, c2: SpecConn, path: Option<PathId>, len: nat)
+    requires
+        conn_fed(c, c2, path, len),
+        hs_in(c.rx_log),
+    ensures
+        hs_in(c2.rx_log),
+{
+    reveal(conn_fed);
+    let k = choose|k: int| 0 <= k < c.rx_log.len() && (#[trigger] c.rx_log[k]).p.kind is Handshake;
+    assert(c2.rx_log.take(c.rx_log.len() as int)[k] == c2.rx_log[k]);
+}
+
+/// A step that sends nothing keeps the Handshake packets where they came from.
+#[verifier::spinoff_prover]
+proof fn lemma_home_fed(h: Seq<Ev>, a: Seq<Act>, b: Seq<Act>, c: SpecConn, c2: SpecConn, path: Option<PathId>, len: nat, m: Map<PathId, Addr>, m2: Map<PathId, Addr>)
+    requires
+        hs_at_home(h, a, c, m),
+        conn_fed(c, c2, path, len),
+        fresh_from(h, a, b, c, c2, path, m2),
+        addrs_grew(m, m2),
+    ensures
+        hs_at_home(h, b, c2, m2),
+{
+    reveal(hs_at_home);
+    reveal(fresh_from);
+    reveal(hs_fresh);
+    if c2.v_phase_spec() is Open {
+        assert(c.v_phase_spec() is Open && c2.hs.hs_path == c.hs.hs_path) by {
+            reveal(conn_fed);
+            reveal(quic::api_spec::echoes::echoes_fed);
+            reveal(hs_fed);
+        }
+        assert forall|to: Addr| #[trigger] hs_from(h, b, to) implies m2.contains_key(c2.hs.hs_path) && m2[c2.hs.hs_path] == to && hs_in(c2.rx_log) by {
+            let i = choose|i: int| 0 <= i < b.len() && is_hs_from(h, #[trigger] b[i], to);
+            if i < a.len() {
+                assert(b[i] == a[i]);
+                assert(is_hs_from(h, a[i], to));
+                assert(hs_from(h, a, to));
+                lemma_in_more(c, c2, path, len);
+            } else {
+                assert(b[i] is Opened && path == Some(c2.hs.hs_path));
+            }
+        }
+    }
+}
+
+/// Nor does a datagram sent move them.
+pub proof fn lemma_home_sent(h: Seq<Ev>, a: Seq<Act>, x: Act, c: SpecConn, c2: SpecConn, m: Map<PathId, Addr>)
+    requires
+        hs_at_home(h, a, c, m),
+        x is Sent,
+        c2.v_phase_spec() is Open ==> c.v_phase_spec() is Open && c2.hs.hs_path == c.hs.hs_path,
+        c2.rx_log == c.rx_log,
+    ensures
+        hs_at_home(h, a.push(x), c2, m),
+{
+    reveal(hs_at_home);
+    let b = a.push(x);
+    assert forall|to: Addr| #[trigger] hs_from(h, b, to) implies hs_from(h, a, to) by {
+        let i = choose|i: int| 0 <= i < b.len() && is_hs_from(h, #[trigger] b[i], to);
+        assert(is_hs_from(h, a[i], to));
+    }
 }
 
 pub proof fn lemma_from_none(h: Seq<Ev>, c: SpecConn, m: Map<PathId, Addr>)
@@ -62,6 +147,7 @@ pub proof fn lemma_from_none(h: Seq<Ev>, c: SpecConn, m: Map<PathId, Addr>)
         heard_from(h, Seq::empty(), c, m),
 {
     reveal(heard_from);
+    reveal(hs_at_home);
     assert forall|p: PathId| #[trigger] c.paths.paths.has(p) implies p == 0 by {
         assert(c.paths.paths.ever(p));
     }
@@ -89,6 +175,7 @@ pub proof fn lemma_from_fed(h: Seq<Ev>, a: Seq<Act>, b: Seq<Act>, c: SpecConn, c
         heard_from(h, b, c2, m2),
 {
     reveal(heard_from);
+    lemma_home_fed(h, a, b, c, c2, path, len, m, m2);
     reveal(fresh_from);
     if c2.v_phase_spec() is Open {
         assert(c.v_phase_spec() is Open) by {
@@ -125,6 +212,7 @@ pub proof fn lemma_fresh_idle(h: Seq<Ev>, a: Seq<Act>, b: Seq<Act>, c: SpecConn,
         fresh_from(h, a, b, c, c2, path, m2),
 {
     reveal(fresh_from);
+    reveal(hs_fresh);
 }
 
 /// A datagram sent.
@@ -132,12 +220,14 @@ pub proof fn lemma_from_sent(h: Seq<Ev>, a: Seq<Act>, x: Act, c: SpecConn, c2: S
     requires
         heard_from(h, a, c, m),
         x is Sent,
-        c2.v_phase_spec() is Open ==> c.v_phase_spec() is Open,
+        c2.v_phase_spec() is Open ==> c.v_phase_spec() is Open && c2.hs.hs_path == c.hs.hs_path,
+        c2.rx_log == c.rx_log,
         forall|p: PathId| #[trigger] c2.paths.paths.has(p) == c.paths.paths.has(p),
     ensures
         heard_from(h, a.push(x), c2, m),
 {
     reveal(heard_from);
+    lemma_home_sent(h, a, x, c, c2, m);
     let b = a.push(x);
     assert(a.is_prefix_of(b)) by {
         assert(b.take(a.len() as int) =~= a);
@@ -186,13 +276,71 @@ proof fn lemma_got_len(log: Seq<TlsCall>, n: int, k: int)
     }
 }
 
-/// What a step heard, by the log.
-pub proof fn lemma_fresh_heard(h: Seq<Ev>, a: Seq<Act>, b: Seq<Act>, q: SpecQuicServer, q2: SpecQuicServer, log: Seq<TlsCall>, m2: Map<PathId, Addr>, path: Option<PathId>,
+/// A Handshake packet among the acts of the log's entries after the first `n` is one of the packets it took since.
+proof fn lemma_act_got(log: Seq<TlsCall>, n: int, k: int, at: int, r: int, m: nat, i: int) -> (x: int)
+    requires
+        0 <= n,
+        k <= log.len(),
+        0 <= i < log_acts(log, n, k, at, r, m).len(),
+        log_acts(log, n, k, at, r, m)[i] is Opened,
+    ensures
+        n <= k,
+        got_pkts(log.take(n)).len() <= x < got_pkts(log.take(k)).len(),
+        got_pkts(log.take(k))[x] == log_acts(log, n, k, at, r, m)[i]->Opened_p,
+    decreases k,
+{
+    let xs = log_acts(log, n, k - 1, at, r, m);
+    assert(log.take(k).drop_last() =~= log.take(k - 1));
+    assert(log.take(k).last() == log[k - 1]);
+    if i < xs.len() {
+        lemma_act_got(log, n, k - 1, at, r, m, i)
+    } else {
+        lemma_got_len(log, n, k - 1);
+        got_pkts(log.take(k - 1)).len() as int
+    }
+}
+
+/// So the connection logged it, on the handshake's path.
+#[verifier::spinoff_prover]
+proof fn lemma_fresh_hs(h: Seq<Ev>, a: Seq<Act>, b: Seq<Act>, q: SpecQuicServer, q2: SpecQuicServer, log: Seq<TlsCall>, path: Option<PathId>, len: nat,
     at: int, r: int, k0: nat)
     requires
         rx_pkts(q.h3s.conn) == got_pkts(log),
         rx_pkts(q2.h3s.conn) == got_pkts(q2.log),
         log.is_prefix_of(q2.log),
+        conn_fed(q.h3s.conn, q2.h3s.conn, path, len),
+        b == a + log_acts(q2.log, log.len() as int, q2.log.len() as int, at, r, k0),
+    ensures
+        hs_fresh(h, a, b, q2.h3s.conn, path),
+{
+    reveal(hs_fresh);
+    let (c, c2) = (q.h3s.conn, q2.h3s.conn);
+    let (n, k) = (log.len() as int, q2.log.len() as int);
+    let xs = log_acts(q2.log, n, k, at, r, k0);
+    assert(q2.log.take(n) =~= log && q2.log.take(k) =~= q2.log);
+    assert(c.rx_log.len() == got_pkts(log).len() && c2.rx_log.len() == got_pkts(q2.log).len());
+    if c2.v_phase_spec() is Open {
+        assert forall|i: int| a.len() <= i < b.len() && ((#[trigger] b[i]) matches Act::Opened { p, .. } && p.kind is Handshake) implies path == Some(
+            c2.hs.hs_path,
+        ) && hs_in(c2.rx_log) by {
+            assert(b[i] == xs[i - a.len()]);
+            let x = lemma_act_got(q2.log, n, k, at, r, k0, i - a.len());
+            assert(rx_pkts(c2)[x] == c2.rx_log[x].p);
+            assert(c2.rx_log[x].p.kind is Handshake);
+            reveal(conn_fed);
+            reveal(hs_fed);
+        }
+    }
+}
+
+/// What a step heard, by the log.
+pub proof fn lemma_fresh_heard(h: Seq<Ev>, a: Seq<Act>, b: Seq<Act>, q: SpecQuicServer, q2: SpecQuicServer, log: Seq<TlsCall>, m2: Map<PathId, Addr>, path: Option<PathId>,
+    len: nat, at: int, r: int, k0: nat)
+    requires
+        rx_pkts(q.h3s.conn) == got_pkts(log),
+        rx_pkts(q2.h3s.conn) == got_pkts(q2.log),
+        log.is_prefix_of(q2.log),
+        conn_fed(q.h3s.conn, q2.h3s.conn, path, len),
         b == a + log_acts(q2.log, log.len() as int, q2.log.len() as int, at, r, k0),
         ({
             ||| path matches Some(p) && m2.contains_key(p) && m2[p] == ev_peer(h[at])
@@ -218,6 +366,7 @@ pub proof fn lemma_fresh_heard(h: Seq<Ev>, a: Seq<Act>, b: Seq<Act>, q: SpecQuic
         assert(b[a.len() + i] == xs[i]);
         assert(is_from(h, b[a.len() + i], m2[path->0]));
     }
+    lemma_fresh_hs(h, a, b, q, q2, log, path, len, at, r, k0);
     reveal(fresh_from);
 }
 

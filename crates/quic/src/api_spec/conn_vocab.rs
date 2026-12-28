@@ -897,7 +897,8 @@ impl SpecConn {
 
     /// A datagram of every PATH frame owed on `q` fits: a DCID to send it under, a record slot, the 1-RTT space, and 1200
     /// bytes, or where §8.1's budget is less the packet's own (at the longest packet number), within the budget, the
-    /// congestion window and the burst limit. A path that failed its MTU check takes only the 1200 (§14.2).
+    /// congestion window and the burst limit. A path that failed its MTU check takes only the 1200 (§14.2), and so does one
+    /// something was sent on: its first datagram alone may be less (docs/rca/2026-12-28-late-path-response.md).
     pub closed spec fn v_path_fits(&self, q: PathId) -> bool {
         match self.rs {
             Some(v) => {
@@ -909,6 +910,7 @@ impl SpecConn {
                     room >= 1200
                 } else {
                     &&& !self.paths.paths.mtu_failed_spec(q)
+                    &&& crate::amp::sent_sum(self.paths.paths.amp_trace(q)) == 0
                     &&& self.v_path_packet_len(q, 4) <= self.paths.paths.budget_spec(q)
                     &&& self.v_path_packet_len(q, 4) <= room
                 }
@@ -1256,6 +1258,11 @@ impl SpecConn {
             PacketKind::Handshake => self.spaces.sent_h,
             PacketKind::OneRtt => self.spaces.sent_1,
         }
+    }
+
+    /// How many bytes were sent on path `q`.
+    pub closed spec fn v_sent_at(&self, q: PathId) -> nat {
+        crate::amp::sent_sum(self.paths.paths.amp_trace(q))
     }
 
     /// Some stream has bytes or the FIN left to deliver (D13).

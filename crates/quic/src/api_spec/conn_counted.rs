@@ -7,7 +7,7 @@ use vstd::prelude::*;
 use super::conn_step::conn_step_poll_transmit;
 use super::conn_view::SpecConn;
 use super::path_heard::{path_ev_ok, paths_heard, tr, tr_grew};
-use crate::amp::{recv_sum, AmpEv};
+use crate::amp::{recv_sum, sent_sum, AmpEv};
 #[cfg(verus_keep_ghost)]
 use crate::conn::recv_counted;
 use crate::conn::{RxCx, RxRecEv};
@@ -132,7 +132,7 @@ proof fn lemma_after(t: Seq<AmpEv>, u: Seq<AmpEv>, n: nat)
 //# unless the anti-amplification limit for the path does not permit
 //# sending a datagram of this size.
 /// A datagram with a PATH_CHALLENGE or a PATH_RESPONSE is of an open connection, on a path it holds, and has 1200 bytes, or the path's history
-/// has no room for them.
+/// has no room for them and nothing sent.
 #[verifier::spinoff_prover]
 pub proof fn lemma_path_sized(o: SpecConn, v: SpecConn, now: u64, d: SpecOutDatagram)
     requires
@@ -142,7 +142,7 @@ pub proof fn lemma_path_sized(o: SpecConn, v: SpecConn, now: u64, d: SpecOutData
     ensures
         o.v_phase_spec() is Open,
         o.paths.paths.has(d.path),
-        out_datagram_len(d) == 1200 || crate::amp::lacks_room(tr(o.paths.paths, d.path), 1200),
+        out_datagram_len(d) == 1200 || crate::amp::lacks_room(tr(o.paths.paths, d.path), 1200) && sent_sum(tr(o.paths.paths, d.path)) == 0,
 {
     super::conn_fed::lemma_fed_poll(o, v, now, Some(d));
     let (i, j) = choose|i: int, j: int|
@@ -156,6 +156,7 @@ pub proof fn lemma_path_sized(o: SpecConn, v: SpecConn, now: u64, d: SpecOutData
     super::conn_vocab::unfold::lemma_unfold_v_dcid_held(v, d.path, d.packets[i].dcid);
     assert(o.paths.paths.has(d.path));
     super::conn_vocab::unfold::lemma_unfold_v_budget_at(o, d.path);
+    super::conn_vocab::unfold::lemma_unfold_v_sent_at(o, d.path);
     if out_datagram_len(d) != 1200 {
         reveal(super::conn_fed::trs_lawful);
         o.paths.paths.lemma_lacks_room(d.path, 1200);

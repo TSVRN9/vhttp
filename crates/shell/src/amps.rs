@@ -846,7 +846,7 @@ proof fn lemma_heard_acts_fed(h: Seq<Ev>, chains: Seq<tls::config::SpecCertChain
         acts_fed(h, l.acts, l2.acts, q, q2, m2),
         crate::opened_from::fresh_from(h, l.acts, l2.acts, q.h3s.conn, q2.h3s.conn, path, m2),
 {
-    crate::opened_from::lemma_fresh_heard(h, l.acts, l2.acts, q, q2, log, m2, path, at, r, k0);
+    crate::opened_from::lemma_fresh_heard(h, l.acts, l2.acts, q, q2, log, m2, path, len, at, r, k0);
     let xs = log_acts(q2.log, log.len() as int, q2.log.len() as int, at, r, k0);
     let (a, b) = (l.acts, l2.acts);
     lemma_log_kinds(q2.log, log.len() as int, q2.log.len() as int, at, r, k0);
@@ -1027,6 +1027,7 @@ pub proof fn lemma_no_poll(q: SpecQuicServer, now: u64, q2: SpecQuicServer)
         reveal(conn_fed);
         quic::api_spec::conn_counted::lemma_counted_none(x, y, None);
         quic::api_spec::chals_by::lemma_chals_still(x, y);
+        quic::api_spec::hs_home::lemma_hs_still(x, y);
         assert(x.rx_log.take(x.rx_log.len() as int) =~= x.rx_log);
     }
     lemma_fed_trans(q.h3s.conn, x, y, None, 0, 0);

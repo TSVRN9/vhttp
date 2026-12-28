@@ -29,7 +29,7 @@ not queued whose client had not moved, every duty that `master::lifted` names, a
 
 | Premise | Conjunct of `accounts` it is for | Clauses | Rows |
 |---|---|---|---|
-| `acts_left` | `life_ok`: `act_ok` of every act, but for what is proved of it (`act_ok::lemma_lives_ok`): of each act, `act_ok` or what its arm names as open (`act_ok::act_left`) | B, C, D, E5 | mm-rec-paths, mm-path-act, mm-path-room, mm-path-window, mm-persist-all, mm-reset-through, mm-quits-settled, e5-deadlines |
+| `acts_left` | `life_ok`: `act_ok` of every act, but for what is proved of it (`act_ok::lemma_lives_ok`): of each act, `act_ok` or what its arm names as open (`act_ok::act_left`) | B, C, D, E5 | mm-rec-paths, mm-path-act, mm-path-window, mm-persist-all, mm-reset-through, mm-quits-settled, e5-deadlines |
 | `lives_asleep_rest` | `life_ok`: `asleep_ok` at every wait; and `moves` | E1, E2, E3, E6, E7 | owes-lift, moves-lift, moves-lost-queue, cl-fed-duties, mm-loss-time-kept, echo-held-records |
 | `packets_opened` | `received_ok`: `all_opened`, of the packets of `packets_left::packet_corner` alone: turned away out of its order in the datagram; and for the life that the datagram began, of `first_met::first_corner` alone: turned away out of its order | E4 | cl-recv, e4-gen-tried, gate-log-offsets |
 | `errors_answered` | `received_ok`: `errors_seen`, of the same corners, and of a packet in error in front of another | E4, D2 | cl-recv, e4-end-wide, e4-gen-tried, gate-walk-errors |

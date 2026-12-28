@@ -2436,7 +2436,7 @@ impl Connection {
         // §8.2.1: challenge data is what was drawn for the path.
         &&& r matches Some(d) ==> old.challenges_recorded(d@)
         // P13.
-        &&& r matches Some(d) ==> path_expanded(d@, old.budget_at(d@.path))
+        &&& r matches Some(d) ==> path_expanded(d@, old.budget_at(d@.path), old.sent_at(d@.path))
         // P14.
         &&& r matches Some(d) ==> new.dcid_unshared(d@)
         // MC-18: a connection with nothing to send stays open, but for want of a packet number.
