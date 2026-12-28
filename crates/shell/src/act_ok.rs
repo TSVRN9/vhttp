@@ -100,17 +100,17 @@ pub open spec fn reset_reasons(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>
 pub open spec fn frame_left(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, s: Seq<Fr>, k: PacketKind, pn: u64, to: Addr, f: SpecFrame) -> bool {
     match f {
         SpecFrame::Padding | SpecFrame::Ping | SpecFrame::Crypto { .. } | SpecFrame::Ack(_) | SpecFrame::RetireConnectionId(_) | SpecFrame::HandshakeDone => true,
-        // `hushed`, of a life whose client stays at one address (row mm-rec-paths); mm-resent-acked: quic may send the bytes of a stream again
-        // that the client has acknowledged to its end, until loss recovery took the last acknowledgment in
-        SpecFrame::Stream { stream_id, .. } => !all_through(h, a, stream_id) && (stays(h, l) || !told_first(h, a, f)),
+        // mm-resent-acked: quic may send the bytes of a stream again that the client has acknowledged to its end, until loss recovery took the
+        // last acknowledgment in
+        SpecFrame::Stream { stream_id, .. } => !all_through(h, a, stream_id),
         // `close_said`
         SpecFrame::ConnectionClose { .. } => true,
         // `sent_order`, `credit_open`
         SpecFrame::MaxData(_) | SpecFrame::MaxStreamData { .. } | SpecFrame::MaxStreams { .. } | SpecFrame::DataBlocked(_) | SpecFrame::StreamDataBlocked { .. } | SpecFrame::StreamsBlocked { .. } => true,
         SpecFrame::ResetStream { stream_id, error_code, .. } => {
-            // `cut_let`, of such a life, once each acknowledgment of the stream was taken in; `aborts_let` does not yet say that a
+            // `cut_let`, once each acknowledgment of the stream was taken in; `aborts_let` does not yet say that a
             // reason read in the request is one to give up the answer too
-            &&& stays(h, l) && crate::cut_let::counted_on(h, a, stream_id) || !all_through(h, a, stream_id)
+            &&& crate::cut_let::counted_on(h, a, stream_id) || !all_through(h, a, stream_id)
             &&& crate::aborted::read_reason(h, l, a, stream_id, error_code) ==> reset_reasons(h, cfg, l, a, s, stream_id, error_code)
         },
         // `aborts_let`
@@ -261,6 +261,7 @@ pub open spec fn life_had(h: Seq<Ev>, cfg: SpecConfig, l: Life) -> bool {
     &&& crate::gone_idle::gone_timed(h, cfg, l)
     &&& refused_live(h, cfg, l)
     &&& resets_unreplied(l)
+    &&& crate::linked_all::sent_hushed(h, l.acts)
 }
 
 // =====================================================================================================================
@@ -360,8 +361,8 @@ proof fn lemma_frame_arm(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, s: S
     requires
         frame_left(h, cfg, l, a, s, k, pn, to, f),
         frame_had(h, cfg, l, a, s, k, pn, to, f),
-        stays(h, l) && f is Stream ==> !told_first(h, a, f),
-        stays(h, l) ==> (f matches SpecFrame::ResetStream { stream_id, .. } ==> crate::cut_let::counted_on(h, a, stream_id) ==> !all_through(h, a, stream_id)),
+        f is Stream ==> !told_first(h, a, f),
+        f matches SpecFrame::ResetStream { stream_id, .. } ==> crate::cut_let::counted_on(h, a, stream_id) ==> !all_through(h, a, stream_id),
         f matches SpecFrame::ResetStream { stream_id, error_code, .. } ==> error_code == h3::codes::H3_REQUEST_REJECTED ==> !was_replied(a, stream_id),
     ensures
         frame_fine(h, cfg, l, a, s, k, pn, to, f),
@@ -615,8 +616,8 @@ proof fn lemma_frames_arm(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, now
         0 <= j < ps.len(),
         packet_had(h, cfg, l, a, now, to, ps, gens, j),
         packet_left(h, cfg, l, a, now, to, ps, gens, j),
-        stays(h, l) ==> crate::hushed::hushed(h, a, ps),
-        stays(h, l) ==> cuts_let(h, a, ps, j),
+        crate::hushed::hushed(h, a, ps),
+        cuts_let(h, a, ps, j),
         crate::master::unreplied(a, ps),
     ensures
         frames_fine(h, cfg, l, a, now, to, ps, j),
@@ -626,7 +627,7 @@ proof fn lemma_frames_arm(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, now
     reveal(frames_fine);
     assert forall|i: int| 0 <= i < ps[j].frames.len() implies frame_fine(
         h, cfg, l, a, sent_before(h, a, now, to, ps, j, i), ps[j].kind, ps[j].pn, to, #[trigger] ps[j].frames[i]) by {
-        assert(stays(h, l) && ps[j].frames[i] is Stream ==> !told_first(h, a, ps[j].frames[i])) by {
+        assert(ps[j].frames[i] is Stream ==> !told_first(h, a, ps[j].frames[i])) by {
             reveal(crate::hushed::hushed);
         }
         reveal(cuts_let);
@@ -888,17 +889,19 @@ proof fn lemma_packets_arm(h: Seq<Ev>, cfg: SpecConfig, l: Life, n: int)
     assert(windows_fit(h, cfg, l)) by {
         reveal(life_had);
     }
-    if stays(h, l) {
-        crate::stay_sent::lemma_stay_hushed(h, cfg, l, n);
+    assert(crate::hushed::hushed(h, a, ps)) by {
+        assert(crate::linked_all::sent_hushed(h, l.acts)) by {
+            reveal(life_had);
+        }
+        reveal(crate::linked_all::sent_hushed);
+        assert(l.acts[n] is Sent);
     }
     assert forall|j: int| 0 <= j < ps.len() implies packet_fine(h, cfg, l, a, ev_now(h[at]), ev_peer(h[at]), ps, #[trigger] gens_at(gens, j), j) by {
         lemma_had_frames(h, cfg, l);
         lemma_had_packets(h, cfg, l);
         lemma_packet_had(h, cfg, l, n, j);
         assert(packet_left(h, cfg, l, a, ev_now(h[at]), ev_peer(h[at]), ps, gens_at(gens, j), j));
-        if stays(h, l) {
-            lemma_cuts_arm(h, cfg, l, n, j);
-        }
+        lemma_cuts_arm(h, cfg, l, n, j);
         assert(crate::master::unreplied(a, ps)) by {
             lemma_unreplied_at(h, cfg, l, n);
         }
@@ -2003,6 +2006,10 @@ pub proof fn lemma_life_had(h: Seq<Ev>, cfg: SpecConfig, y: Story, j: int)
     lemma_ticks_shut(h, cfg, y.run, y.units, y.ls, j);
     lemma_keys_there(h, cfg, y.run, y.units, y.ls, j, m);
     crate::gone_idle::lemma_gone_timed(h, cfg, y, j);
+    assert(crate::linked_all::sent_hushed(h, m.acts)) by {
+        assert(server_ok_run(h, cfg, y.run, y.units) && crate::exact::lives_are(y.run, y.units, y.ls));
+        crate::linked_all::lemma_hushed_lives(h, cfg, y.run, y.units, y.ls, j);
+    }
     reveal(life_had);
 }
 

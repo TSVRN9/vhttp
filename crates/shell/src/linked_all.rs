@@ -321,6 +321,70 @@ proof fn lemma_low_on_unit(
     }
 }
 
+/// What a unit's steps start from: the history as far as it had gone is linked to the acts there were.
+#[verifier::spinoff_prover]
+proof fn lemma_linked_base(
+    h: Seq<Ev>,
+    cfg: SpecConfig,
+    old: SpecServer,
+    u: Unit,
+    new: SpecServer,
+    w: World,
+    w2: World,
+    fs: Seq<Seq<Act>>,
+    c: ConnId,
+    run: Seq<SpecServer>,
+    units: Seq<Unit>,
+    i: int,
+    b: Seq<Act>,
+    o: int,
+)
+    requires
+        server_ok_run(h, cfg, run, units),
+        0 <= i < units.len(),
+        old == run[i] && u == units[i] && new == run[i + 1],
+        w == led_of(run, units, i).0 && w2 == led_of(run, units, i + 1).0 && fs == whole_of(run, units, i),
+        unit_at(h, old, u, new, w, w2),
+        seen_at(h, cfg, old, w, fs),
+        linked_at(old, w, fs),
+        w2.who.contains_key(c),
+        w.who.contains_key(c) || !old.slots.contains_key(c),
+        new.slots[c].q.h3s.conn.v_phase_spec() is Open,
+        ld_ok(new.slots[c].q.h3s.conn.ld),
+        b == (if w2.who[c] < w.ls.len() { fs[w2.who[c]] } else { Seq::empty() }),
+        w.who.contains_key(c) || w2.who[c] >= w.ls.len(),
+        o == (if old.slots.contains_key(c) { old.slots[c].q.h3s.conn.ld.steps.len() as int } else { 0 }),
+    ensures
+        linked(b, new.slots[c].q.h3s.conn.ld, o),
+        b.len() == 0 ==> n_sent(new.slots[c].q.h3s.conn.ld, o) == 0,
+        all_low(new.slots[c].q.h3s.conn.ld),
+{
+    hide(server_ok_run);
+    let r = new.slots[c].q.h3s.conn.ld;
+    if w.who.contains_key(c) {
+        lemma_same_who(h, old, u, new, w, w2, c);
+        lemma_unit_before(h, old, u, new, w, w2, c);
+        let e = old.slots[c].q.h3s.conn.ld;
+        assert(linked_slot(b, e)) by {
+            reveal(linked_at);
+        }
+        reveal(linked_slot);
+        lemma_linked_on(b, e, r);
+        assert(r.steps.take(o) =~= e.steps.take(o)) by {
+            reveal(LdRun::grew);
+        }
+        lemma_low_on_unit(h, cfg, old, u, new, w, w2, fs, c, run, units, i);
+    } else {
+        let none = r.steps.take(0);
+        assert(none.len() == 0);
+        assert(sents(none).len() == 0) by {
+            reveal_with_fuel(sents, 2);
+        }
+        lemma_linked_none(r, 0);
+        lemma_low_born(h, cfg, run, units, i, c);
+    }
+}
+
 /// A datagram or a wakeup keeps it.
 #[verifier::spinoff_prover]
 proof fn lemma_linked_unit(
@@ -351,6 +415,7 @@ proof fn lemma_linked_unit(
     ensures
         linked_slot(whole_next(old, u, new, w, w2, fs)[w2.who[c]], new.slots[c].q.h3s.conn.ld),
 {
+    hide(server_ok_run);
     let (j, r, m) = (w2.who[c], new.slots[c].q.h3s.conn.ld, new.slots[c].addrs);
     let (b, n) = if j < w.ls.len() { (fs[j], w.ls[j].acts.len() as int) } else { (Seq::empty(), 0) };
     let o = if old.slots.contains_key(c) { old.slots[c].q.h3s.conn.ld.steps.len() as int } else { 0 };
@@ -383,34 +448,7 @@ proof fn lemma_linked_unit(
     assert(ld_ok(r)) by {
         reveal(starts_at);
     }
-    if w.who.contains_key(c) {
-        lemma_same_who(h, old, u, new, w, w2, c);
-        lemma_unit_before(h, old, u, new, w, w2, c);
-        let e = old.slots[c].q.h3s.conn.ld;
-        assert(linked_slot(b, e)) by {
-            reveal(linked_at);
-        }
-        reveal(linked_slot);
-        lemma_linked_on(b, e, r);
-        assert(r.steps.take(o) =~= e.steps.take(o)) by {
-            reveal(LdRun::grew);
-        }
-    } else {
-        assert(ld_ok(r));
-        let none = r.steps.take(0);
-        assert(none.len() == 0);
-        assert(sents(none).len() == 0) by {
-            reveal_with_fuel(sents, 2);
-        }
-        lemma_linked_none(r, 0);
-    }
-    assert(all_low(r)) by {
-        if w.who.contains_key(c) {
-            lemma_low_on_unit(h, cfg, old, u, new, w, w2, fs, c, run, units, i);
-        } else {
-            lemma_low_born(h, cfg, run, units, i, c);
-        }
-    }
+    lemma_linked_base(h, cfg, old, u, new, w, w2, fs, c, run, units, i, b, o);
     lemma_linked_woven(h, r, u is Transmit, o, b, xs, m);
     let a = woven(r, m, u is Transmit, o, b, xs);
     if on_road(old, new, c) {
@@ -1293,6 +1331,20 @@ pub proof fn lemma_hushed_upto(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>
             lemma_hushed_life(h, cfg, run, units, i, j);
         }
     }
+}
+
+/// ... and so of the whole lives.
+pub proof fn lemma_hushed_lives(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ls: Seq<Life>, j: int)
+    requires
+        server_ok_run(h, cfg, run, units),
+        lives_are(run, units, ls),
+        0 <= j < ls.len(),
+    ensures
+        sent_hushed(h, whole_of(run, units, units.len() as int)[j]),
+{
+    hide(server_ok_run);
+    reveal(lives_are);
+    lemma_hushed_upto(h, cfg, run, units, units.len() as int);
 }
 
 } // verus!
