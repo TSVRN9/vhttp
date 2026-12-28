@@ -11,6 +11,7 @@ use crate::home_cc::*;
 use crate::home_fired::*;
 use crate::home_judged::*;
 use crate::home_judged::{fated, judged_at, lemma_judged_step};
+use crate::home_told::{lemma_told_carried, lemma_told_none, lemma_told_upto, told_by_acks};
 use crate::home_lots::on_time;
 use crate::woven::step_acts;
 use crate::home_lasting::*;
@@ -1137,7 +1138,10 @@ pub proof fn lemma_judged_upto(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: 
         0 <= j < led_of(run, units, k).0.ls.len(),
         stayed(h, led_of(run, units, k).0, j, x),
     ensures
-        exists|r: LdRun| #[trigger] judged_by(h, cfg, ls[j], whole_of(run, units, k)[j], r, x),
+        exists|r: LdRun| #[trigger] judged_by(h, cfg, ls[j], whole_of(run, units, k)[j], r, x) && told_by_acks(whole_of(run, units, k)[j], r),
+        // ... and what its connection's history read as acknowledged, ACK frames of those acts name (`home_told.rs`).
+        forall|c: ConnId| #[trigger] led_of(run, units, k).0.who.contains_key(c) && led_of(run, units, k).0.who[c] == j && run[k].slots[c].q.h3s.conn.v_phase_spec() is Open
+            ==> told_by_acks(whole_of(run, units, k)[j], run[k].slots[c].q.h3s.conn.ld),
         forall|c: ConnId| #[trigger] led_of(run, units, k).0.who.contains_key(c) && led_of(run, units, k).0.who[c] == j && run[k].slots[c].q.h3s.conn.v_phase_spec() is Open
             ==> judged_by(h, cfg, ls[j], whole_of(run, units, k)[j], run[k].slots[c].q.h3s.conn.ld, x),
     decreases k,
@@ -1184,10 +1188,20 @@ pub proof fn lemma_judged_upto(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: 
                 lemma_born_judged(h, cfg, ls, run, units, i, c, x);
             }
         }
+        assert forall|c: ConnId| #[trigger] w2.who.contains_key(c) && w2.who[c] == j && new.slots[c].q.h3s.conn.v_phase_spec() is Open implies told_by_acks(
+            whole_of(run, units, k)[j],
+            new.slots[c].q.h3s.conn.ld,
+        ) by {
+            assert(new.slots.dom().contains(c)) by {
+                assert(w2.who.dom().contains(c));
+            }
+            lemma_told_upto(h, cfg, run, units, k, c);
+        }
         if led(w2, j) && new.slots[leader(w2, j)].q.h3s.conn.v_phase_spec() is Open {
             let c = leader(w2, j);
             assert(w2.who.contains_key(c) && w2.who[c] == j);
             assert(judged_by(h, cfg, ls[j], whole_of(run, units, k)[j], new.slots[c].q.h3s.conn.ld, x));
+            assert(told_by_acks(whole_of(run, units, k)[j], new.slots[c].q.h3s.conn.ld));
         } else {
             let (b, n) = if j < w.ls.len() { (fs[j], w.ls[j].acts.len() as int) } else { (Seq::empty(), 0) };
             let xs = w2.ls[j].acts.skip(n);
@@ -1195,7 +1209,7 @@ pub proof fn lemma_judged_upto(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: 
                 reveal(whole_next);
             }
             let r = if j < w.ls.len() {
-                choose|r: LdRun| #[trigger] judged_by(h, cfg, ls[j], b, r, x)
+                choose|r: LdRun| #[trigger] judged_by(h, cfg, ls[j], b, r, x) && told_by_acks(b, r)
             } else {
                 LdRun { first: 0, steps: Seq::empty() }
             };
@@ -1213,6 +1227,11 @@ pub proof fn lemma_judged_upto(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: 
                 lemma_judged_none(h, cfg, ls[j], r, 0, x);
             }
             assert(judged_by(h, cfg, ls[j], b, r, x));
+            if j < w.ls.len() {
+                lemma_told_carried(h, cfg, run, units, i, j, r);
+            } else {
+                lemma_told_none(whole_of(run, units, k)[j], r);
+            }
             lemma_judged_put_all(h, cfg, ls[j], b, xs, r, r.steps.len() as int, x);
             assert(judged_by(h, cfg, ls[j], whole_of(run, units, k)[j], r, x));
         }

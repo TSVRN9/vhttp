@@ -155,7 +155,7 @@ proof fn lemma_judged_facts(h: Seq<Ev>, cfg: SpecConfig, l: Life, b: Seq<Act>, t
 
 /// A pair seen is of packets sent and lost.
 #[verifier::spinoff_prover]
-proof fn lemma_seen_lost(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, to: Addr, p: int, q: int)
+pub proof fn lemma_seen_lost(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, to: Addr, p: int, q: int)
     requires
         seen_in_run(h, cfg, l, a, to, p, q),
     ensures
