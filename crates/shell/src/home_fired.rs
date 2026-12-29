@@ -373,6 +373,7 @@ pub proof fn lemma_woven_still(r: LdRun, addrs: Map<PathId, Addr>, tx: bool, o: 
 }
 
 /// Steps that mark nothing all stand before the acts.
+#[verifier::spinoff_prover]
 proof fn lemma_weave_timed(r: LdRun, addrs: Map<PathId, Addr>, tx: bool, o: int, b: Seq<Act>, xs: Seq<Act>, n: int)
     requires
         0 <= o <= r.steps.len(),
