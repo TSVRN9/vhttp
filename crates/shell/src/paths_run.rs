@@ -243,7 +243,7 @@ proof fn lemma_view_at(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<Spec
 }
 
 /// The round trips, the bytes in flight and the windows of every path of every open slot at every view (`view_told`). Premises: `paths_all`'s of the
-/// units that are not yet proved (`dg_held`, `open_carried`) and step 6's (`lasting_views`).
+/// units that are not yet proved (`dg_held`, `open_carried`). Step 6's `lasting_views` is `paths_lasts::lemma_lasting_views`.
 #[verifier::spinoff_prover]
 pub proof fn lemma_paths_views(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<SpecServer>, units: Seq<Unit>)
     requires
@@ -251,11 +251,11 @@ pub proof fn lemma_paths_views(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: 
         tps_as(led_of(run, units, units.len() as int).0, ls),
         dg_held(h, cfg, ls, run, units),
         open_carried(h, cfg, ls, run, units),
-        lasting_views(h, cfg, ls, run, units),
     ensures
         forall|k: int, c: ConnId| 0 <= k <= units.len() && #[trigger] open_led(run, units, k, c) ==> view_told(h, cfg, ls, run, units, k, c),
 {
     hide(server_ok_run);
+    crate::paths_lasts::lemma_lasting_views(h, cfg, ls, run, units);
     lemma_paths_carried(h, cfg, ls, run, units);
     assert forall|k: int, c: ConnId| 0 <= k <= units.len() && #[trigger] open_led(run, units, k, c) implies view_told(h, cfg, ls, run, units, k, c) by {
         lemma_view_at(h, cfg, ls, run, units, k, c);
@@ -270,7 +270,6 @@ pub proof fn lemma_views_told(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: S
         tps_as(led_of(run, units, units.len() as int).0, ls),
         dg_held(h, cfg, ls, run, units),
         open_carried(h, cfg, ls, run, units),
-        lasting_views(h, cfg, ls, run, units),
     ensures
         told_views(h, cfg, ls, run, units),
 {
