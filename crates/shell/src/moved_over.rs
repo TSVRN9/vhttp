@@ -162,7 +162,6 @@ pub proof fn lemma_end_moves(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, 
             end_moves(h, cfg, ls[j], whole(run, units, ls)[j], w.ls[j].acts, run[k].hist.len() as int)
         }),
 {
-    hide(server_ok_run);
     let w = led_of(run, units, k).0;
     let j = w.who[c];
     let (l, m, a) = (ls[j], whole(run, units, ls)[j], w.ls[j].acts);
