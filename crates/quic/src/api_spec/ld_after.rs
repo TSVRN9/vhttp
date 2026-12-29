@@ -534,6 +534,82 @@ pub proof fn lemma_moved_dom(a: LdState, act: LdAct, b: LdState)
     }
 }
 
+/// The estimators and controllers are of the same slots all along.
+proof fn lemma_doms(r: LdRun, i: int)
+    requires
+        ld_ok(r),
+        0 <= i <= r.steps.len(),
+    ensures
+        r.at(i).v.rtt.dom() == r.at(i).v.cc.dom(),
+        r.at(i).v.space_gen.len() == 3,
+    decreases i,
+{
+    if i == 0 {
+        assert(r.at(0).v.rtt.dom() =~= r.at(0).v.cc.dom());
+    } else {
+        lemma_doms(r, i - 1);
+        crate::api_spec::ld_thm::lemma_at(r, i - 1);
+        super::ld_fate::lemma_fit(r, i - 1);
+        lemma_moved_dom(r.at(i - 1), r.steps[i - 1].act, r.at(i));
+    }
+}
+
+/// No step takes a slot's controller away.
+proof fn lemma_slot_kept(r: LdRun, i: int, j: int, s: PathId)
+    requires
+        ld_ok(r),
+        0 <= i <= j <= r.steps.len(),
+        r.at(i).v.cc.contains_key(s),
+    ensures
+        r.at(j).v.cc.contains_key(s),
+    decreases j - i,
+{
+    if i < j {
+        lemma_slot_kept(r, i, j - 1, s);
+        lemma_doms(r, j - 1);
+        crate::api_spec::ld_thm::lemma_at(r, j - 1);
+        super::ld_fate::lemma_fit(r, j - 1);
+        lemma_moved_dom(r.at(j - 1), r.steps[j - 1].act, r.at(j));
+        assert(r.at(j - 1).v.cc.dom().contains(s));
+        assert(r.at(j).v.cc.dom().contains(s));
+    }
+}
+
+/// Steps that leave recovery with no slot's controller it had not: none of them starts a path (a start is of a slot without).
+pub proof fn lemma_no_start(o: LdRun, n: LdRun)
+    requires
+        ld_ok(n),
+        n.grew(o),
+        forall|s: PathId| #[trigger] n.now_state().v.cc.contains_key(s) ==> o.now_state().v.cc.contains_key(s),
+    ensures
+        forall|i: int| o.steps.len() <= i < n.steps.len() ==> !((#[trigger] n.steps[i]).act is Path),
+{
+    reveal(LdRun::grew);
+    let l = o.steps.len() as int;
+    assert(n.at(l) == o.now_state()) by {
+        if l > 0 {
+            assert(n.steps.take(l)[l - 1] == o.steps[l - 1]);
+        }
+    }
+    assert forall|i: int| l <= i < n.steps.len() implies !((#[trigger] n.steps[i]).act is Path) by {
+        if n.steps[i].act is Path {
+            let q = n.steps[i].act->Path_q;
+            crate::api_spec::ld_thm::lemma_at(n, i);
+            lemma_doms(n, i);
+            super::ld_fate::lemma_fit(n, i);
+            lemma_moved_dom(n.at(i), n.steps[i].act, n.at(i + 1));
+            assert(!n.at(i).v.cc.contains_key(q));
+            assert(n.at(i + 1).v.cc.dom().contains(q));
+            lemma_slot_kept(n, i + 1, n.steps.len() as int, q);
+            assert(n.at(n.steps.len() as int) == n.now_state()) by {
+                assert(n.steps.len() > 0);
+            }
+            assert(n.now_state().v.cc.contains_key(q));
+            lemma_slot_kept(n, l, i, q);
+        }
+    }
+}
+
 pub proof fn lemma_idle_grew(o: LdRun, n: LdRun)
     requires
         ld_idle(o, n),
