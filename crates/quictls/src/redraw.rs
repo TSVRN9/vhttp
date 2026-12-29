@@ -21,23 +21,6 @@ use quic::h3s_event::AppEvent;
 
 verus! {
 
-pub proof fn lemma_armed_timeout(old: SpecQuicServer, now: u64, rand: Seq<u8>, new: SpecQuicServer, ev: Seq<AppEvent>)
-    requires
-        timeout_step(old, now, rand, new, ev),
-    ensures
-        v_armed_kept(old.h3s.conn, new.h3s.conn),
-{
-    reveal(v_armed);
-    reveal(timeout_step);
-    reveal(h3s_step_on_timeout);
-    reveal(h3s_step_pump);
-    let (o, n) = (old.h3s, new.h3s);
-    let m = choose|m: SpecH3Server| #[trigger] conn_step_on_timeout(o.conn, m.conn, now, rand) && h3s_conn_only(o, m) && h3s_step_pump(m, n, Seq::empty(), ev);
-    lemma_pump_cids(m, n, Seq::empty(), ev);
-    lemma_unfold_v_phase_spec(m.conn);
-    lemma_unfold_v_phase_spec(n.conn);
-}
-
 /// The timer's step and h3's pump after it: an open connection left short of an ID after a due draw was refused a real
 /// repeat; after one not due it was short before.
 pub proof fn lemma_short_timeout(old: SpecQuicServer, now: u64, rand: Seq<u8>, new: SpecQuicServer, ev: Seq<AppEvent>)
