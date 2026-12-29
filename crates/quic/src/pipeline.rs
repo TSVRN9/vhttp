@@ -419,7 +419,9 @@ pub fn refeed_one_rtt_b(
             Connection::lemma_crypto_kept_g_refl(*c, 0);
             Connection::lemma_room_kept(*c, *c, 0, g, MAX_UDP_PAYLOAD as nat);
         }
-        c.on_datagram_b(path, 0, rx.packets, rx.error, now, rand, Tracked(bud));
+        // a path not held counted nothing yet (`again_len`)
+        let len = if c.path_state(path).is_some() { 0 } else { d.len() };
+        c.on_datagram_b(path, len, rx.packets, rx.error, now, rand, Tracked(bud));
         proof {
             Connection::lemma_crypto_kept_g_mono(*c, c0, g, d.len() as nat);
         }

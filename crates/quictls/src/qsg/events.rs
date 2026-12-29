@@ -3,6 +3,7 @@
 //! `allowed_qs_apply_err` names on `s`.
 #![allow(unused_imports)]
 use vstd::prelude::*;
+use tls::hs_exec::EV_CAP;
 #[cfg(verus_keep_ghost)]
 use crate::api_spec::qs_keyed::*;
 #[cfg(verus_keep_ghost)]
@@ -612,8 +613,18 @@ proof fn lemma_done_due(s: SpecQuicServer, dv: Seq<SpecTlsEvent>)
         s.h3s.conn.v_phase_spec() is Open,
     ensures
         v_spec_key_events(dv).1 ==> tp_known(s.h3s.conn) && dv.len() * u_ev() >= k_bytes(2) && installed(s.log, Level::OneRtt),
+        // `key_changes`' hand-over of the client's parameters, and the close after it.
+        v_spec_key_events(dv).0 ==> dv.len() * u_ev() >= 2 * k_bytes(0),
         s.tls.hs.phase is Complete ==> v_spec_key_events(dv).1 || s.h3s.conn.v_live(PacketKind::OneRtt),
 {
+    if v_spec_key_events(dv).0 {
+        let i = choose|i: int| 0 <= i < dv.len() && #[trigger] tls::server::spec_secrets_level(dv[i], Level::Handshake);
+        assert(dv.len() * u_ev() >= u_ev()) by (nonlinear_arith)
+            requires
+                dv.len() >= 1,
+        ;
+        assert(u_ev() >= 2 * k_bytes(0));
+    }
     if v_spec_key_events(dv).1 {
         let i = choose|i: int| #![trigger dv[i]] 0 <= i < dv.len() && dv[i] is Complete;
         assert(!no_done_before(dv, dv.len() as int)) by {
@@ -1073,6 +1084,11 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
                 lemma_told_next(v0, self.view(), dv, i);
                 lemma_batch_out_other(c, c0, s.h3s.conn, dv, i);
             } else {
+                // what gives the parameters does not complete the handshake: that needs them known
+                assert forall|j: int| answers(v0.log).len() - dv.len() + i <= j < answers(v0.log).len() implies !(#[trigger] answers(v0.log)[j] is Complete) by {
+                    let m = answers(v0.log).len() - dv.len();
+                    assert(answers(v0.log)[m + (j - m)] == dv[j - m]);
+                }
                 lemma_told_stop(self.view(), answers(v0.log).len() - dv.len() + i);
             }
             if !ok {
@@ -1311,6 +1327,8 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
             old(self).s.wf(),
             old(self).tls.wf(),
             ev.wf(),
+            ev@.len() <= EV_CAP,
+            old(self).tls.ready(tls_events(ev@)),
             dv == tls_events(ev@),
             qsg_batch_ok(old(self).view()),
             events_ok(old(self).view(), dv),
@@ -1347,6 +1365,14 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
         }
         if !self.key_changes(ev, now, r, Tracked(b)) {
             proof {
+                assert(self.view().h3s.conn.v_live(PacketKind::OneRtt) || forall|j: int| answers(s0.log).len() - dv.len() <= j < answers(s0.log).len()
+                    ==> !(#[trigger] answers(s0.log)[j] is Complete)) by {
+                    if !v_spec_key_events(dv).1 {
+                        assert forall|j: int| answers(s0.log).len() - dv.len() <= j < answers(s0.log).len() implies !(#[trigger] answers(s0.log)[j] is Complete) by {
+                            assert(answers(s0.log)[answers(s0.log).len() - dv.len() + (j - (answers(s0.log).len() - dv.len()))] == dv[j - (answers(s0.log).len() - dv.len())]);
+                        }
+                    }
+                }
                 lemma_told_stop(self.view(), answers(s0.log).len() - dv.len());
                 assert(allowed_qs_apply_err(s0, dv, PROTOCOL_VIOLATION));
                 lemma_only_refl(s0.log);
@@ -1377,6 +1403,7 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
             old(self).s.wf(),
             old(self).tls.wf(),
             ev.wf(),
+            ev@.len() <= EV_CAP,
             qsg_batch_ok(old(self).view()),
             events_ok(old(self).view(), tls_events(ev@)),
             told_at(old(self).view(), tls_events(ev@), 0),

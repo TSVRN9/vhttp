@@ -99,6 +99,7 @@ pub open spec fn polled_sent(s0: Streams, s1: Streams, p0: Seq<SpecFrame>, p1: S
     &&& p0.len() <= p1.len()
     &&& p1.subrange(0, p0.len() as int) == p0
     &&& hist_sent(s0, s1, ISet::empty(), None, frame_set(p1.skip(p0.len() as int)))
+    &&& s0.marks_spec().heard.subset_of(s1.marks_spec().heard)
 }
 
 /// `polled` as it was, or with the HANDSHAKE_DONE placed: nothing of the streams'.
@@ -264,6 +265,12 @@ pub open spec fn conn_stranded(c: SpecConn) -> bool {
     &&& forall|i: int| 0 <= i < e.len() ==> (#[trigger] e[i]).3
     &&& forall|q: PathId| #[trigger] ps.has(q) && q != ps.active_spec() ==> !(crate::path::usable(ps.path(q)) && (ps.path(q).dcid
         matches Some(d) && crate::cid::peer_has_cid(e, d)))
+    &&& conn_two_paths(c)
+}
+
+/// The connection has two paths at least.
+pub open spec fn conn_two_paths(c: SpecConn) -> bool {
+    exists|p: PathId, q: PathId| #[trigger] c.paths.paths.has(p) && #[trigger] c.paths.paths.has(q) && p != q
 }
 
 //= https://www.rfc-editor.org/rfc/rfc9000#section-12.3
@@ -297,6 +304,21 @@ pub open spec fn conn_ended_less(old: SpecConn, new: SpecConn) -> bool {
 /// The closing or draining period that this call began ends after the call's own time, and at least three times the PTO after it.
 pub open spec fn conn_shut_now(old: SpecConn, new: SpecConn) -> bool {
     shut_now(old.v_phase_spec(), new.v_phase_spec(), new.lc.lc.deadline_spec(), new.now, new.v_pto_spec())
+}
+
+//= https://www.rfc-editor.org/rfc/rfc9000#section-10.2.1
+//# An endpoint in the closing
+//# state sends a packet containing a CONNECTION_CLOSE frame in response
+//# to any incoming packet that it attributes to the connection.
+/// A connection that was closing comes to owe its close again by no other call than a datagram's (`conn_frames_judged`). Transitive.
+pub open spec fn conn_owed_kept(old: SpecConn, new: SpecConn) -> bool {
+    &&& crate::lifecycle::phase_le(old.v_phase_spec(), new.v_phase_spec())
+    &&& old.v_phase_spec() is Closing && new.v_phase_spec() is Closing && new.lc.lc.owed_spec() ==> old.lc.lc.owed_spec()
+}
+
+/// `conn_owed_kept` of a poll that sends nothing (`none`).
+pub open spec fn conn_owed_unsent(old: SpecConn, new: SpecConn, none: bool) -> bool {
+    none ==> conn_owed_kept(old, new)
 }
 
 /// The ground of a silent end off the timers, for every op but `poll_transmit` and `on_timeout` (`v_timed_out`): a
@@ -592,6 +614,10 @@ pub open spec fn conn_ids_sent(old: SpecConn, new: SpecConn, r: Option<SpecOutDa
         Some(d) => ids_of(sent_frames(d.packets)),
         None => Seq::empty(),
     }
+    // Each of an ID in use (`cid::lemma_stale_none`).
+    &&& crate::cid::ids_stale(new.cids.local_cids.sent_spec(), new.cids.local_cids.active_spec())
+        == crate::cid::ids_stale(old.cids.local_cids.sent_spec(), old.cids.local_cids.active_spec())
+    &&& new.cids.local_cids.active_spec() == old.cids.local_cids.active_spec()
     &&& new.cids.issued_g == old.cids.issued_g
     &&& crate::cid::ids_stay(old.cids.local_cids, new.cids.local_cids)
     &&& peer_ids_left(old.cids.peer_cids, new.cids.peer_cids)
@@ -959,6 +985,7 @@ pub open spec fn peer_ids_left(o: PeerCids, c: PeerCids) -> bool {
     &&& forall|s: u64| s >= c.largest_rpt_spec() ==> #[trigger] c.evicted(s) == o.evicted(s)
     // One sent with stays marked so (RFC 9000 §10.3.1).
     &&& forall|s: u64| crate::cid_went::went(o.entries(), s) ==> #[trigger] crate::cid_went::went(c.entries(), s)
+    &&& forall|s: u64, p: u64| #![trigger crate::cid_went::went_on(c.entries(), s, p)] crate::cid_went::went_on(o.entries(), s, p) ==> crate::cid_went::went_on(c.entries(), s, p)
 }
 
 /// The events polled: no frame is judged otherwise.
@@ -1208,6 +1235,7 @@ impl Connection {
         ensures
             Connection::rx_ended(o, c) <==> conn_rx_ended(o.view_spec(), c.view_spec()),
             Connection::tail_ended(o, c) <==> conn_tail_ended(o.view_spec(), c.view_spec()),
+            c.owed_kept(o) <==> conn_owed_kept(o.view_spec(), c.view_spec()),
     {
         super::bridge::lemma_bridge_closes();
         super::bridge::lemma_bridge_phase_spec();
@@ -1220,6 +1248,7 @@ impl Connection {
     pub(super) proof fn lemma_ended_less_view(o: Connection, c: Connection)
         ensures
             Connection::ended_less(o, c) <==> conn_ended_less(o.view_spec(), c.view_spec()),
+            c.owed_kept(o) <==> conn_owed_kept(o.view_spec(), c.view_spec()),
     {
         super::bridge::lemma_bridge_phase_spec();
         super::bridge::lemma_bridge_rx_measure();
@@ -1281,6 +1310,7 @@ impl Connection {
         ensures
             conn_tail_ended(o.view_spec(), c.view_spec()),
             (c.phase_spec() is Draining ==> o.phase_spec() is Draining || o.phase_spec() is Open) ==> conn_rx_ended(o.view_spec(), c.view_spec()),
+            c.owed_kept(o) ==> conn_owed_kept(o.view_spec(), c.view_spec()),
     {
         assert(c.phase_spec() is Closed ==> forall|q: PathId| #[trigger] c.is_home(q) == o.is_home(q));
         Connection::lemma_conn_rx_ended(o, c);

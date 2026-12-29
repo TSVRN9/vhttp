@@ -124,7 +124,7 @@ pub open spec fn booted(s: SpecServer) -> bool {
 /// What `record` takes: an `Io` observation `observe_ok` admits, a clock read with its monotone `now`.
 pub open spec fn observable(e: Ev, last_now: u64) -> bool {
     match e {
-        Ev::Clock { read, now, .. } => read < u64::MAX && now == if read > last_now {
+        Ev::Clock { read, now, .. } => read < crate::io::CLOCK_END && now == if read > last_now {
             read
         } else {
             last_now
@@ -611,6 +611,17 @@ pub trait Units<'a>: Sized + private::Sealed {
             now < u64::MAX ==> timer_ran(old(self).view(), now, r.0, final(self).view()),
             old(b).n() - final(b).n() <= x_timer(old(self).size()),
             Self::capped() ==> final(b).asked() <= old(b).asked() + m_timer(),
+    ;
+
+    /// Whether the connection's part of `rnd` holds four IDs new to the table (`part_fresh`): a look at each, no draw.
+    fn spare(&self, rnd: &Pool, Tracked(b): Tracked<&mut Budget>) -> (r: bool)
+        requires
+            self.wf(),
+            old(b).n() >= x_spare(),
+        ensures
+            r == part_fresh(rnd@, self.view().route),
+            old(b).n() - final(b).n() <= x_spare(),
+            Self::capped() ==> final(b).asked() <= old(b).asked(),
     ;
 
     /// Whether slot `c`'s timer is due: one look at the timer index.

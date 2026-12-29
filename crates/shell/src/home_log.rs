@@ -831,6 +831,15 @@ proof fn lemma_first_timely(g: Rx, e: LdRun)
             assert(s[v] == m.steps[v]);
         }
     }
+    assert forall|v: int| o <= v < j implies !((#[trigger] s[v]).act is Evicted) by {
+        if v < m.steps.len() {
+            reveal(lossless);
+            assert(s[v] == m.steps[v]);
+        } else {
+            reveal(ld_idle);
+            assert(s[v] == e.steps[v]);
+        }
+    }
     reveal(Rx::begun);
     lemma_timely(g.h, g.cfg, g.l, g.b, g.r, o, j, flights(g.h, g.b), g.addrs, t);
 }
@@ -880,25 +889,6 @@ proof fn lemma_level_first(g: Rx, e: LdRun)
         reveal(Rx::begun);
     }
     lemma_first_timely(g, e);
-    assert forall|v: int| o <= v < j && (#[trigger] g.r.steps[v]).act is Evicted implies crate::late::room(g.h, g.cfg, g.l, g.b) by {
-        reveal(Rx::rx_runs);
-        if v < g.m.steps.len() {
-            reveal(lossless);
-            assert(g.r.steps[v] == g.m.steps[v]) by {
-                reveal(LdRun::grew);
-                assert(g.r.steps.subrange(0, g.m.steps.len() as int)[v] == g.r.steps[v]);
-            }
-            assert(!(g.m.steps[v].act is Evicted));
-        } else {
-            reveal(ld_idle);
-            assert(g.r.steps[v] == e.steps[v]) by {
-                assert(g.r.steps.subrange(0, e.steps.len() as int)[v] == g.r.steps[v]);
-                reveal(LdRun::grew);
-            }
-            assert(no_frames(e.steps[v].act));
-        }
-        assert(false);
-    }
     lemma_calm_range(g.h, g.cfg, g.l, g.b, g.r, o, j, g.addrs, g.z(), g.x);
     lemma_judge_on(g, g.b, o, j);
     assert(g.plain(k, g.b)) by {

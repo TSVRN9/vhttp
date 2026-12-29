@@ -15,7 +15,7 @@ use crate::api_spec::conn_api::next_timeout_ok;
 #[cfg(verus_keep_ghost)]
 use crate::api_spec::mem_ask::*;
 use crate::api_spec::conn_step::*;
-use crate::api_spec::conn_counted::*;
+use crate::api_spec::conn_record::*;
 use crate::api_spec::conn_view::*;
 #[allow(unused_imports)]
 use crate::api_spec::conn_vocab::*;
@@ -115,6 +115,8 @@ pub open spec fn conn_inv(v: SpecConn) -> bool {
     &&& v.v_updates_spec().len() <= crate::conn::CID_UPDATES_CAP
     // N9 (SCT-R10): the log's `Add`s are the unpolled original DCID's and the issued CIDs a poll has not taken.
     &&& crate::conn::v_cids_inv(v)
+    // RFC 9000 §5.1.1: the client holds no more of our connection IDs than it allows.
+    &&& crate::api_spec::ids_held::ids_allowed(v.cids.local_cids, v.hs.peer_tp)
     // QS-G (QSG-G1): the CRYPTO and level facts the TLS glue reads (Connection's `lemma_dead_drained`,
     // `lemma_held_facts`, `lemma_complete_known`): a discarded or unopened level holds no unread byte, 1-RTT's
     // completion discarded Initial and Handshake (RFC 9001 §4.9), the held positions are bounded (absolutely, CMEM-R2b) and are the level's
@@ -175,6 +177,14 @@ pub open spec fn conn_inv(v: SpecConn) -> bool {
     &&& crate::conn::conn_ld_ok(v)
     // RFC 9001 §6.1: every number an ACK frame named is by a packet processed (api_spec/ld_told.rs).
     &&& crate::api_spec::ld_told::named_told(v)
+    // RFC 9000 §12.3: over every datagram ever sent, each space's packet numbers from 0 on, without a gap.
+    &&& crate::api_spec::numbered::numbered(v)
+    // RFC 9000 §8.1: only the Handshake packet that closed a connection may have left the handshake's path not validated.
+    &&& crate::api_spec::held::hs_logged(v)
+    &&& v.paths.paths.wf() && v.paths.paths.has(v.hs.hs_path)
+
+    // RFC 9001 §6.1: and while it is open every ACK frame of a 1-RTT packet processed is among them (api_spec/ld_acked.rs).
+    &&& crate::api_spec::ld_acked::acks_named(v)
     // RFC 9000 §13.3: a HANDSHAKE_DONE that counts as sent is in a packet in flight, or acknowledged (api_spec/conn_held.rs).
     &&& crate::api_spec::conn_held::held(v)
     // ... and so is every piece of CRYPTO or STREAM data that counts as in flight (api_spec/conn_flown.rs).
@@ -182,15 +192,8 @@ pub open spec fn conn_inv(v: SpecConn) -> bool {
     // ... and every byte of the handshake's CRYPTO data that counts as acknowledged was in a packet acknowledged (api_spec/conn_crypt.rs).
     &&& crate::api_spec::conn_crypt::conn_crypt(v)
     &&& crate::api_spec::conn_crypt::ctx_sound(v)
-    // RFC 9001 §6.1: and while it is open every ACK frame of a 1-RTT packet processed is among them (api_spec/ld_acked.rs).
-    &&& crate::api_spec::ld_acked::acks_named(v)
-    // RFC 9000 §12.3: over every datagram ever sent, each space's packet numbers from 0 on, without a gap.
-    &&& crate::api_spec::numbered::numbered(v)
-    // RFC 9000 §8.1: only the Handshake packet that closed a connection may have left the handshake's path not validated.
-    &&& crate::api_spec::held::hs_logged(v)
     // RFC 9000 §9: no other path than the handshake's until the handshake is complete.
     &&& crate::api_spec::held::one_path(v)
-    &&& v.paths.paths.wf() && v.paths.paths.has(v.hs.hs_path)
     // RFC 9002 §6.2.1: the probe timeout is at least the granularity, so a period of it from `now` ends later.
     &&& v.v_pto_spec() > 0
     // RFC 9002 §7.7: the burst limit never stops an Open connection with nothing in flight.
@@ -203,6 +206,8 @@ pub open spec fn conn_inv(v: SpecConn) -> bool {
     &&& crate::rfc_conn::conn_tied(v)
     // RFC 9000 §10.3.1: an ID of the client's counts as used only once a datagram went under it (rfc_resets.rs).
     &&& crate::rfc_resets::used_sent(v)
+    // RFC 9000 §5.1.2, §7.2: a path sends under an ID the client gave, and while the connection is open under one not retired.
+    &&& crate::rfc_dcids::dcids_theirs(v)
 }
 
 /// A connection that sent a HANDSHAKE_DONE frame is past its handshake (RFC 9001 §4.1.2).
@@ -544,15 +549,16 @@ pub trait ConnApi: Sized {
     ;
 
     /// The client's transport parameters, as TLS delivered them (RFC 9000 §7.3, §7.4).
-    fn on_peer_params(&mut self, tp: &TransportParams, now: u64, Tracked(b): Tracked<&mut Budget>)
+    fn on_peer_params(&mut self, tp: &TransportParams, first: Option<u64>, now: u64, Tracked(b): Tracked<&mut Budget>)
         requires
+            first matches Some(c) ==> c <= VARINT_MAX,
             old(self).wf(),
             peer_tp_wf(tp@),
             old(b).n() >= x_conn(0),
         ensures
             sized() && Self::capped() ==> final(b).asked() <= old(b).asked() + m_c_params(),
             final(self).wf(),
-            conn_step_on_peer_params(old(self).view(), final(self).view(), *tp, now),
+            conn_step_on_peer_params(old(self).view(), final(self).view(), *tp, first, now),
             old(b).n() - final(b).n() <= x_conn(0),
     ;
 
@@ -1032,7 +1038,7 @@ pub open spec fn conn_sat(z: SpecConn, zc: SpecConn, tp: TransportParams, tp_pee
     &&& !(z.v_phase_spec() is Open)
     &&& conn_step_crypto_drop(z, z)
     &&& peer_tp_wf(tp_peer@)
-    &&& conn_step_on_peer_params(z, z, tp_peer, 0)
+    &&& conn_step_on_peer_params(z, z, tp_peer, None, 0)
     &&& conn_step_on_handshake_complete(z, z, Seq::empty(), 0, sat_rand())
     &&& conn_step_on_tls_alert(z, z, 0, 0)
     &&& conn_step_stream_write(z, z, 0, Seq::empty(), false, Err(()))
@@ -1153,6 +1159,7 @@ pub fn sat_ConnApi() -> (r: (Ghost<SpecConn>, Ghost<SpecConn>, TransportParams, 
         tls_out: crate::api_spec::crypto_log::SpecTlsOut::none(local_cids.reset_key_spec()),
         rs: Some(rec_init(0)),
         ld: sat_ld0(),
+        redraw_at: u64::MAX,
     };
     let ghost zc = SpecConn {
         lc: SpecLifecycle { lc: lc_closed, idle },
@@ -1291,7 +1298,7 @@ pub open spec fn conn_sat_open_trace(w: SatOpen) -> bool {
     &&& plain_wf(sat_first(w.zp.v_odcid_spec()))
     &&& conn_step_accept(sat_first(w.zp.v_odcid_spec()), 1200, 0, 0, sat_rand(), w.tp, Some(w.zp))
     &&& peer_tp_wf(w.tp_peer@)
-    &&& conn_step_on_peer_params(w.zp, w.zq, w.tp_peer, 0)
+    &&& conn_step_on_peer_params(w.zp, w.zq, w.tp_peer, None, 0)
     &&& conn_step_on_handshake_complete(w.zy, w.zo, sat_h3(), 0, sat_rand())
     &&& conn_step_on_handshake_complete(w.zq, w.zx, sat_h2(), 0, sat_rand())
     &&& plain_wf(w.pkt)
@@ -1322,7 +1329,7 @@ pub open spec fn conn_sat_open_at(z: SpecConn, tp_peer: TransportParams) -> bool
     &&& 0 >= v_crypto_read_len(z, PacketKind::Initial, 0)
     &&& conn_step_crypto_read(z, z, PacketKind::Initial, 0, Seq::empty(), Seq::empty())
     &&& conn_step_crypto_write(z, z, PacketKind::Initial, Seq::empty())
-    &&& conn_step_on_peer_params(z, z, tp_peer, 0)
+    &&& conn_step_on_peer_params(z, z, tp_peer, None, 0)
     &&& conn_step_on_handshake_complete(z, z, sat_h3(), 0, sat_rand())
     &&& conn_step_poll_cid_updates(z, z, Seq::empty(), Seq::empty())
     &&& conn_step_on_reset_candidate(z, z, Seq::new(16, |_i: int| 0u8), 0)
@@ -1337,7 +1344,8 @@ pub open spec fn conn_sat_open(w: SatOpen) -> bool {
     &&& conn_sat_open_evidence(w)
     &&& conn_sat_open_inv(w)
     &&& conn_sat_open_trace(w)
-    &&& conn_sat_open_at(w.zu, w.tp_peer)
+    // `zu` with no redraw armed: the ops that leave a view as it is, `on_timeout` among them, take one with nothing due.
+    &&& conn_sat_open_at(SpecConn { redraw_at: u64::MAX, ..w.zu }, w.tp_peer)
 }
 
 /// `sat_ConnApi_open`'s stream ops (split from it for the rlimit): the streams `on_peer_params` installs from `tp` and
@@ -1594,6 +1602,7 @@ pub fn sat_ConnApi_open(Tracked(bud): Tracked<&mut byteq::budget::Budget>) -> (r
         tls_out: crate::api_spec::crypto_log::SpecTlsOut::none(local_cids.reset_key_spec()),
         rs: Some(rec_init(0)),
         ld: sat_ld0(),
+        redraw_at: u64::MAX,
     };
     let ghost zq = SpecConn {
         hs: SpecHs { peer_tp: Some(tp_peer), ..zp.hs },
@@ -1641,6 +1650,7 @@ pub fn sat_ConnApi_open(Tracked(bud): Tracked<&mut byteq::budget::Budget>) -> (r
         lc: SpecLifecycle { idle: IdleTimer { last: zo.now, eliciting_since_rx: false }, ..zo.lc },
         streams: SpecStreams { streams: Some(s1), dead: None, events: ev1 },
         rx_log: zo.rx_log.push(crate::api_spec::conn_view::RxPkt { path: 0, now: 0, sent: zo.out_log.len(), p: pkt }),
+        redraw_at: zo.now,
         ..zo
     };
     let ghost zr = SpecConn { streams: SpecStreams { streams: Some(s2), ..zs.streams }, ..zs };

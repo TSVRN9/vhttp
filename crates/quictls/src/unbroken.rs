@@ -159,7 +159,7 @@ pub proof fn lemma_unbroken(v: SpecQuicServer)
     assert(link_ok(v)) by {
         reveal(crate::api_spec::qs_kp::qs_kp_inv);
     }
-    assert(refused_said(v.h3s.conn, v.log)) by {
+    assert(refused_said(v.h3s.conn, v.log) && crate::api_spec::qs_link::initials_early(crate::api_spec::qs_acts::got_pkts(v.log))) by {
         reveal(taken_same);
     }
     if v.h3s.conn.v_phase_spec() is Open {

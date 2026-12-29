@@ -1,140 +1,179 @@
-//! `ConnApi::count_record`'s step relation. Written by hand: `conn_step.rs` is generated (tools/sc_conn_view.py).
+//! RFC 9000 §8.1: the bytes of a datagram that came on a path are counted there, all of them. `conn_fed` says that no more are, so
+//! the room a path has is what the client's bytes give it: neither more, nor less (§8.2.1: a PATH_CHALLENGE goes in 1200 bytes unless
+//! that room does not allow it).
 use vstd::prelude::*;
-use super::conn_view::*;
-use super::conn_step::*;
-#[allow(unused_imports)]
-use super::conn_vocab::*;
-#[allow(unused_imports)]
-use super::conn_paths::*;
-#[allow(unused_imports)]
-#[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
-use super::conn_vocab::{v_complete_close_ok, v_count_ch, v_crypto_drained, v_crypto_held_ok, v_crypto_read_bytes, v_crypto_read_len, v_drained_kept, v_n_path_frames, v_same_dcid, v_transmit_ok};
-#[allow(unused_imports)]
-use crate::conn::*;
-#[allow(unused_imports)]
-#[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
-use crate::conn::{ack_tells, acked_done, acked_largest, acked_ret, acks_left, acks_told, answered_in, c_dgfix, c_dgram, c_disc, c_disc_one, c_dsome, c_frame, c_frames, c_gate, c_home, c_issue_cids, c_new_cid, c_one_rtt_retire, c_owed, c_path_walk, c_pdrop, c_plain, c_plains, c_record, c_retire_cid, c_rs_ack, c_rs_fixed, c_rs_loss, c_rs_range, c_rs_ranges, c_rw_active, c_rw_path, c_rw_stale, c_unit, came, came_in, carries_also, carries_path_frame, chal_same, challenges_in, covers, crypto_chunks, crypto_frame_is, ctx_due, data_views, done_kept, done_moved, done_polled, done_rec, done_rec_to, done_report, done_sent, frame_drawn, frame_from, frame_in_datagram, frames_drawn, has_ack, has_eliciting_initial, ids_report, in_tail, initial_padded, known_path, later, mtu_failed_frames, no_close, one_if, one_rtt_last, only_acks, only_close, out_unanswered, owed_cap, packet_drawn, packet_refused, packets_pns, path_expanded, path_took, paths_took, plain_frames, pn_end, pns_built, pns_ok, polled_placed, polled_streams, pos_lt, pto_max, reason_cap, rec_ack_after, rec_ack_chain, rec_ack_step, rec_acked_batches, rec_gives, rec_left, rec_retires, recv_counted, removes_before_adds, responses_from, rets_acked, rx_burst_step, rx_ev_pos, rx_ev_recorded, rx_evs_in_order, rx_frame, rx_frame_has, rx_frames_len, rx_paths_ok, rx_rec_chain, rx_rec_complete, rx_rec_ev_ok, rx_rec_steps, spin_for, taken_crypto, taken_frames, tokens_changed, tokens_covered, took_hs, took_pn};
-#[allow(unused_imports)]
-use crate::mem::exact_copy;
-#[allow(unused_imports)]
-use crate::ack::*;
-#[allow(unused_imports)]
+
 #[cfg(verus_keep_ghost)]
-use crate::ask::{m_cid, node_bytes, slot_bytes};
-#[allow(unused_imports)]
-use crate::ack_track::*;
-#[allow(unused_imports)]
-use crate::cid::*;
-#[allow(unused_imports)]
-use crate::codes::*;
-#[allow(unused_imports)]
-use byteq::capvec::CapVec;
-#[allow(unused_imports)]
-use byteq::budget::{tick, Budget};
-#[allow(unused_imports)]
-use byteq::queue::MAX_QUEUE;
-#[allow(unused_imports)]
-use crate::crypto_stream::*;
-#[allow(unused_imports)]
-use crate::crypto_count::*;
-#[allow(unused_imports)]
-use crate::datagram::*;
-#[allow(unused_imports)]
-use crate::frame::*;
-#[allow(unused_imports)]
-use crate::handshake::*;
-#[allow(unused_imports)]
-use crate::lifecycle::*;
-#[allow(unused_imports)]
-use crate::path::*;
-#[allow(unused_imports)]
-use crate::payload::*;
-#[allow(unused_imports)]
-use crate::pn::*;
-#[allow(unused_imports)]
-use crate::recovery::*;
-#[allow(unused_imports)]
-use crate::recovery::spaces::RecSpaces;
-#[allow(unused_imports)]
-#[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
-use crate::api_spec::acks::{frames_retire, frames_timed, packet_says, retires_other, told_same};
-#[allow(unused_imports)]
-use crate::api_spec::crypto_log::*;
-#[allow(unused_imports)]
+use super::conn_step::conn_step_poll_transmit;
+use super::conn_view::SpecConn;
+use super::path_heard::{path_ev_ok, paths_heard, tr, tr_grew};
+use crate::amp::{recv_sum, sent_sum, AmpEv};
 #[cfg(verus_keep_ghost)]
-use crate::api_spec::ld_run::lemma_grew_refl;
-#[allow(unused_imports)]
+use crate::conn::recv_counted;
+use crate::conn::{RxCx, RxRecEv};
+use crate::datagram::{out_datagram_len, PathId, SpecOutDatagram};
 #[cfg(verus_keep_ghost)]
-use crate::api_spec::conn_crypt::{conn_crypt, crypt, lemma_crypt_ack, lemma_crypt_did, lemma_crypt_none, lemma_crypt_on, lemma_crypt_ran, lemma_crypt_step, lemma_crypt_took, lemma_rec_piece, lemma_report_took, piece_heard, rec_heard};
-#[allow(unused_imports)]
-use crate::api_spec::evict::*;
-#[allow(unused_imports)]
-use crate::recv_stream::*;
-#[allow(unused_imports)]
-use crate::route::*;
-#[allow(unused_imports)]
-use crate::send_stream::*;
-#[allow(unused_imports)]
-use crate::sent::*;
-#[allow(unused_imports)]
-use crate::streams::*;
-#[allow(unused_imports)]
-use crate::idq::IDQ_CAP;
-#[allow(unused_imports)]
-use crate::ring::*;
-#[allow(unused_imports)]
-use crate::tp::*;
-#[allow(unused_imports)]
-use crate::amp::*;
-#[allow(unused_imports)]
-use wire::varint::*;
-#[allow(unused_imports)]
-use crate::datagram::SpecPlain;
+use crate::datagram::out_packet_wf;
+#[cfg(verus_keep_ghost)]
+use crate::path::Paths;
 
 verus! {
 
-/// `count_record`: one record of loss recovery's queue, and nothing of what was received. `conn_step_backlog_step` less the
-/// progress of the stream delivery and the teardown, and the clock's turn; it queues no event.
-pub open spec fn conn_step_counted(old: SpecConn, new: SpecConn) -> bool {
-    &&& new.v_crypto_td_total() <= old.v_crypto_td_total()
-    &&& new.v_crypto_kept(old)
-    &&& v_drained_kept(new, old)
-    &&& new.v_out_log() == old.v_out_log()
-    &&& new.v_phase_spec() == old.v_phase_spec()
-    &&& new.v_close_spec() == old.v_close_spec() && new.v_closes() == old.v_closes()
-    &&& forall|k: PacketKind| #[trigger] new.v_crypto_end_spec(k) == old.v_crypto_end_spec(k)
-    &&& forall|k: PacketKind| #[trigger] new.v_crypto_held(k) == old.v_crypto_held(k)
-    &&& forall|k: PacketKind| #[trigger] new.v_crypto_contiguous_spec(k) == old.v_crypto_contiguous_spec(k)
-    &&& forall|k: PacketKind| #[trigger] new.v_crypto_base_spec(k) == old.v_crypto_base_spec(k)
-    &&& forall|k: PacketKind, p: nat| #[trigger] new.v_crypto_received(k, p) == old.v_crypto_received(k, p)
-    &&& forall|k: PacketKind| #[trigger] new.v_live(k) == old.v_live(k)
-    &&& new.v_peer_tp_known_spec() == old.v_peer_tp_known_spec()
-    &&& new.v_peer_ids().zero_len_spec() == old.v_peer_ids().zero_len_spec()
-    &&& new.v_rx_measure() <= old.v_rx_measure()
-    &&& new.streams.events == old.streams.events
-    &&& (new.streams.streams is Some) == (old.streams.streams is Some)
-    // RFC 9002 §6.2: a record processed arms no timer, and leaves the probe timeout.
-    &&& forall|t: u64| #[trigger] old.v_timers_later(t) ==> new.v_timers_later(t)
-    &&& new.v_pto_spec() == old.v_pto_spec()
-    // RFC 9000 §13.3: the record's report, as `conn_step_backlog_step` has it.
-    &&& done_kept(old.v_done_state(), new.v_done_state())
-    &&& old.rs matches Some(v) ==> new.v_done_state() == done_report(old.v_done_state(), crate::api::recovery::pump_report(v))
-    &&& old.rs matches Some(v) ==> ids_report(old.v_peer_ids(), old.v_local_ids(), crate::api::recovery::pump_report(v), new.v_peer_ids(), new.v_local_ids())
-    &&& frame_backlog_step(old, new)
-    &&& new.now == old.now
-    &&& conn_peer_step(old, new)
-    &&& conn_hist_step(old, new, ISet::empty(), None)
-    &&& conn_turn(old, new)
-    &&& conn_judged(old, new)
-    &&& conn_told_report(old, new)
-    // The recovery's weight never rises, and falls while its queue has work.
-    &&& v_rec_measure(new) <= v_rec_measure(old)
-    &&& v_has_records(old) ==> v_rec_measure(new) < v_rec_measure(old)
-    &&& (new.rs is Some) == (old.rs is Some)
-    &&& crate::api_spec::ld_run::ld_quiet(old.ld, new.ld)
-    &&& conn_ld_pumped(old, new)
-    &&& conn_rx_ended(old, new)
-    &&& crypto_step(old, new)
+/// From `a` to `b`, if it is still open and has the datagram's path, at least `n` bytes more are counted there. A path may be added by the
+/// second reading of a datagram, the handshake having completed in between: that reading counts it (`pipe_step::again_len`).
+#[verifier::opaque]
+pub open spec fn counted_fed(a: SpecConn, b: SpecConn, path: Option<PathId>, n: nat) -> bool {
+    path matches Some(p) ==> b.v_phase_spec() is Open && b.paths.paths.has(p) ==> recv_sum(tr(b.paths.paths, p)) >= recv_sum(
+        tr(a.paths.paths, p),
+    ) + n
+}
+
+/// A history that goes on counts no less.
+pub proof fn lemma_sum_grew(a: Seq<AmpEv>, b: Seq<AmpEv>)
+    requires
+        tr_grew(a, b),
+    ensures
+        recv_sum(b) >= recv_sum(a),
+    decreases b.len(),
+{
+    if b.len() == a.len() {
+        assert(a =~= b);
+    } else {
+        let d = b.drop_last();
+        assert forall|i: int| 0 <= i < a.len() implies #[trigger] d[i] == a[i] by {
+            assert(b[i] == a[i]);
+        }
+        lemma_sum_grew(a, d);
+    }
+}
+
+/// No bytes: nothing to count.
+pub proof fn lemma_counted_none(a: SpecConn, b: SpecConn, path: Option<PathId>)
+    requires
+        forall|i: PathId| tr_grew(tr(a.paths.paths, i), #[trigger] tr(b.paths.paths, i)),
+    ensures
+        counted_fed(a, b, path, 0),
+{
+    reveal(counted_fed);
+    if let Some(p) = path {
+        lemma_sum_grew(tr(a.paths.paths, p), tr(b.paths.paths, p));
+    }
+}
+
+pub proof fn lemma_counted_trans(a: SpecConn, b: SpecConn, c: SpecConn, path: Option<PathId>, n: nat, m: nat)
+    requires
+        counted_fed(a, b, path, n),
+        counted_fed(b, c, path, m),
+        c.v_phase_spec() is Open ==> b.v_phase_spec() is Open,
+        n == 0 || (path matches Some(p) ==> c.paths.paths.has(p) ==> b.paths.paths.has(p)),
+        forall|i: PathId| tr_grew(tr(a.paths.paths, i), #[trigger] tr(b.paths.paths, i)),
+    ensures
+        counted_fed(a, c, path, n + m),
+{
+    reveal(counted_fed);
+    if let Some(p) = path {
+        lemma_sum_grew(tr(a.paths.paths, p), tr(b.paths.paths, p));
+    }
+}
+
+/// A datagram received: the path was held, and `on_datagram` counted it, or it is new, and its history begins with the datagram.
+#[verifier::spinoff_prover]
+pub proof fn lemma_counted_heard(a: SpecConn, b: SpecConn, evs: Seq<RxRecEv>, hs: PathId, by: PathId, cx: RxCx, src: ISet<crate::datagram::SpecPlain>)
+    requires
+        paths_heard(a.paths.paths, b.paths.paths, evs, hs, cx, true),
+        super::path_by::paths_by(a.paths.paths, b.paths.paths, by, src),
+        super::conn_paths::conn_paths_fresh(a, b),
+        b.v_phase_spec() is Open ==> a.v_phase_spec() is Open,
+        a.v_has_path(cx.path) && a.v_phase_spec() is Open ==> recv_counted(a.v_amp_trace(cx.path), b.v_amp_trace(cx.path), cx.len),
+    ensures
+        counted_fed(a, b, Some(cx.path), cx.len),
+{
+    reveal(counted_fed);
+    let (p, q, x) = (a.paths.paths, b.paths.paths, cx.path);
+    super::conn_vocab::unfold::lemma_unfold_v_has_path(a, x);
+    super::conn_vocab::unfold::lemma_unfold_v_amp_trace(a, x);
+    super::conn_vocab::unfold::lemma_unfold_v_amp_trace(b, x);
+    if b.v_phase_spec() is Open && q.has(x) {
+        let (t, u) = (tr(p, x), tr(q, x));
+        if p.has(x) {
+            reveal(recv_counted);
+            lemma_after(t, u, cx.len);
+        } else {
+            reveal(paths_heard);
+            reveal(super::path_by::paths_by);
+            assert(!p.ever(x));
+            assert(q.ever(x));
+            assert(t.len() == 0);
+            assert(path_ev_ok(u[0], x, evs, hs, cx));
+            assert(u.take(1) =~= t.push(AmpEv::Recv(cx.len)));
+            lemma_after(t, u, cx.len);
+        }
+    }
+}
+
+proof fn lemma_after(t: Seq<AmpEv>, u: Seq<AmpEv>, n: nat)
+    requires
+        u.len() > t.len(),
+        u.take(t.len() as int + 1) == t.push(AmpEv::Recv(n)),
+    ensures
+        recv_sum(u) >= recv_sum(t) + n,
+{
+    let v = t.push(AmpEv::Recv(n));
+    assert(v.drop_last() =~= t);
+    assert forall|i: int| 0 <= i < v.len() implies #[trigger] u[i] == v[i] by {
+        assert(u.take(t.len() as int + 1)[i] == v[i]);
+    }
+    lemma_sum_grew(v, u);
+}
+
+//= https://www.rfc-editor.org/rfc/rfc9000#section-8.2.1
+//# An endpoint MUST expand datagrams that contain a PATH_CHALLENGE frame
+//# to at least the smallest allowed maximum datagram size of 1200 bytes,
+//# unless the anti-amplification limit for the path does not permit
+//# sending a datagram of this size.
+/// A datagram with a PATH_CHALLENGE or a PATH_RESPONSE is of an open connection, on a path it holds, and has 1200 bytes, or the path's history
+/// has no room for them and nothing sent.
+#[verifier::spinoff_prover]
+pub proof fn lemma_path_sized(o: SpecConn, v: SpecConn, now: u64, d: SpecOutDatagram)
+    requires
+        conn_step_poll_transmit(o, v, now, Some(d)),
+        super::conn_fed::trs_lawful(o),
+        crate::conn::carries_path_frame(d),
+    ensures
+        o.v_phase_spec() is Open,
+        o.paths.paths.has(d.path),
+        out_datagram_len(d) == 1200 || crate::amp::lacks_room(tr(o.paths.paths, d.path), 1200) && sent_sum(tr(o.paths.paths, d.path)) == 0,
+{
+    super::conn_fed::lemma_fed_poll(o, v, now, Some(d));
+    let (i, j) = choose|i: int, j: int|
+        0 <= i < d.packets.len() && 0 <= j < d.packets[i].frames.len() && (#[trigger] d.packets[i].frames[j] is PathChallenge
+            || d.packets[i].frames[j] is PathResponse);
+    assert(!crate::conn::only_close(d));
+    super::conn_vocab::unfold::lemma_unfold_v_phase_spec(o);
+    assert(out_packet_wf(d.packets[i], v.v_sent(d.packets[i].kind).largest_acked_spec()));
+    assert(d.packets[i].kind is OneRtt);
+    super::conn_vocab::unfold::lemma_unfold_v_dcid_unshared(v, d);
+    super::conn_vocab::unfold::lemma_unfold_v_dcid_held(v, d.path, d.packets[i].dcid);
+    assert(o.paths.paths.has(d.path));
+    super::conn_vocab::unfold::lemma_unfold_v_budget_at(o, d.path);
+    super::conn_vocab::unfold::lemma_unfold_v_sent_at(o, d.path);
+    if out_datagram_len(d) != 1200 {
+        reveal(super::conn_fed::trs_lawful);
+        o.paths.paths.lemma_lacks_room(d.path, 1200);
+    }
+}
+
+/// It refuses a datagram left uncounted on a path held.
+pub proof fn lemma_uncounted_rejects(a: SpecConn, b: SpecConn, p: PathId, n: nat)
+    requires
+        a.paths.paths.has(p) && b.paths.paths.has(p),
+        b.v_phase_spec() is Open,
+        n > 0,
+        tr(b.paths.paths, p) == tr(a.paths.paths, p),
+    ensures
+        !counted_fed(a, b, Some(p), n),
+{
+    reveal(counted_fed);
 }
 
 } // verus!

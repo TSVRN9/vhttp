@@ -1,12 +1,12 @@
-//! Whether `assembly::unproved` can hold of a run past boot, and not for want of anything to judge. Four of its five premises ask
+//! Whether `assembly::unproved` can hold of a run past boot, and not for want of anything to judge. Three of its four premises ask
 //! no more than `accounts` does, so every history that the account takes meets them: the GET of `critic::get` for one, served, with a key update, behind a Retry
-//! or with its response lost and sent again. The fifth, `lives_asleep_rest`, is about the server's own schedule: docs/carryovers.tsv, audit-schedule-met.
+//! or with its response lost and sent again. The fourth, `lives_asleep_rest`, is about the server's own schedule: docs/carryovers.tsv, audit-schedule-met.
 use vstd::prelude::*;
 
 #[cfg(verus_keep_ghost)]
-use crate::assembly::{acts_allowed, came_well, errors_answered, packets_opened, resets_answered, then, there_for};
+use crate::act_ok::{act_fine, act_left, acts_left};
 #[cfg(verus_keep_ghost)]
-use crate::critic::alert::act_fine;
+use crate::assembly::{came_well, errors_answered, resets_answered, then, there_for};
 #[cfg(verus_keep_ghost)]
 use crate::critic::get::built::{lemma_good_get_wire, sized, wired_up};
 #[cfg(verus_keep_ghost)]
@@ -34,11 +34,10 @@ use quic::datagram::SpecPlain;
 
 verus! {
 
-/// The premises of `unproved` that are said of the history and the lives alone: `ls`, and `ys`, the same without loss recovery's acts, by which three of
+/// The premises of `unproved` that are said of the history and the lives alone: `ls`, and `ys`, the same without loss recovery's acts, by which two of
 /// them name their corners.
 pub open spec fn of_history(h: Seq<Ev>, cfg: SpecConfig, ys: Seq<Life>, ls: Seq<Life>) -> bool {
-    &&& acts_allowed(h, cfg, ls)
-    &&& packets_opened(h, cfg, ys, ls)
+    &&& acts_left(h, cfg, ls)
     &&& errors_answered(h, cfg, ys, ls)
     &&& resets_answered(h, cfg, ys, ls)
 }
@@ -54,7 +53,7 @@ proof fn lemma_act_allowed(h: Seq<Ev>, cfg: SpecConfig, l: Life, i: int)
         life_fine(h, cfg, l),
         0 <= i < l.acts.len(),
     ensures
-        act_fine(h, cfg, l, l.acts.take(i), l.acts[i]),
+        act_fine(h, cfg, l, i),
 {
     reveal(life_fine);
     reveal(act_fine);
@@ -64,14 +63,12 @@ proof fn lemma_acts_allowed(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>)
     requires
         forall|j: int| 0 <= j < ls.len() ==> #[trigger] life_fine(h, cfg, ls[j]),
     ensures
-        acts_allowed(h, cfg, ls),
+        acts_left(h, cfg, ls),
 {
-    reveal(acts_allowed);
-    assert forall|j: int, i: int| #![trigger ls[j].acts[i]] 0 <= j < ls.len() && 0 <= i < ls[j].acts.len() implies act_ok(
-        h, cfg, ls[j], ls[j].acts.take(i), ls[j].acts[i]) by {
+    reveal(acts_left);
+    assert forall|j: int, n: int| 0 <= j < ls.len() && 0 <= n < ls[j].acts.len() implies act_fine(h, cfg, ls[j], n) || #[trigger] act_left(h, cfg, ls[j], n) by {
         assert(life_fine(h, cfg, ls[j]));
-        lemma_act_allowed(h, cfg, ls[j], i);
-        reveal(act_fine);
+        lemma_act_allowed(h, cfg, ls[j], n);
     }
 }
 
@@ -112,9 +109,9 @@ proof fn lemma_there_so(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, at: int, j: 
         0 <= j < ls.len(),
         there_for(h, ls[j], at),
     ensures
-        all_opened(h, cfg, ls[j], then(h, ls[j], at), in_turn(h, ls[j], at), at),
-        errors_seen(h, cfg, ls[j], then(h, ls[j], at), in_turn(h, ls[j], at), at),
-        reset_seen(h, cfg, ls[j], then(h, ls[j], at), in_turn(h, ls[j], at), at) || opened_by_one(ls, at),
+        !ends_in_ended_token(h, cfg, ls, at) ==> all_opened(h, cfg, ls[j], then(h, ls[j], at), in_turn(h, ls[j], at), at)
+            && errors_seen(h, cfg, ls[j], then(h, ls[j], at), in_turn(h, ls[j], at), at),
+        reset_seen(h, cfg, ls[j], in_turn(h, ls[j], at), at) || opened_by_one(ls, at) || given_to_another(h, ls, at, j),
 {
 }
 
@@ -156,6 +153,7 @@ proof fn lemma_corner_so(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, at: int, j:
         came_well(h, ls, at),
         0 <= j < ls.len(),
         there_for(h, ls[j], at),
+        !ends_in_ended_token(h, cfg, ls, at),
     ensures
         packet_met(h, cfg, ls[j], then(h, ls[j], at), in_turn(h, ls[j], at), at, off, g, p, bad),
 {
@@ -180,24 +178,6 @@ proof fn lemma_first_corner_so(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, j: in
 }
 
 #[verifier::spinoff_prover]
-proof fn lemma_opened_met(h: Seq<Ev>, cfg: SpecConfig, ys: Seq<Life>, ls: Seq<Life>)
-    requires
-        all_received(h, cfg, ls),
-    ensures
-        packets_opened(h, cfg, ys, ls),
-{
-    reveal(packets_opened);
-    assert forall|at: int, j: int, off: nat, g: nat, p: SpecPlain| came_well(h, ls, at) && 0 <= j < ls.len() && there_for(h, ls[j], at) && #[trigger] packet_corner(
-        h, cfg, ys[j], at, off, g, p, false) implies packet_met(h, cfg, ls[j], then(h, ls[j], at), in_turn(h, ls[j], at), at, off, g, p, false) by {
-        lemma_corner_so(h, cfg, ls, at, j, off, g, p, false);
-    }
-    assert forall|j: int, off: nat, g: nat, p: SpecPlain| 0 <= j < ls.len() && ls[j].acts.len() > 0 && came_well(h, ls, born(ls[j])) && #[trigger] first_corner(
-        h, cfg, ys[j], born(ls[j]), off, g, p, false) implies packet_met(h, cfg, ls[j], ls[j].acts.take(1), in_turn(h, ls[j], born(ls[j])), born(ls[j]), off, g, p, false) by {
-        lemma_first_corner_so(h, cfg, ls, j, off, g, p, false);
-    }
-}
-
-#[verifier::spinoff_prover]
 proof fn lemma_errors_met(h: Seq<Ev>, cfg: SpecConfig, ys: Seq<Life>, ls: Seq<Life>)
     requires
         all_received(h, cfg, ls),
@@ -205,8 +185,8 @@ proof fn lemma_errors_met(h: Seq<Ev>, cfg: SpecConfig, ys: Seq<Life>, ls: Seq<Li
         errors_answered(h, cfg, ys, ls),
 {
     reveal(errors_answered);
-    assert forall|at: int, j: int, off: nat, g: nat, p: SpecPlain| came_well(h, ls, at) && 0 <= j < ls.len() && there_for(h, ls[j], at) && #[trigger] packet_corner(
-        h, cfg, ys[j], at, off, g, p, true) implies packet_met(h, cfg, ls[j], then(h, ls[j], at), in_turn(h, ls[j], at), at, off, g, p, true) by {
+    assert forall|at: int, j: int, off: nat, g: nat, p: SpecPlain| came_well(h, ls, at) && 0 <= j < ls.len() && there_for(h, ls[j], at) && !ends_in_ended_token(h, cfg, ls, at)
+        && #[trigger] packet_corner(h, cfg, ys[j], at, off, g, p, true) implies packet_met(h, cfg, ls[j], then(h, ls[j], at), in_turn(h, ls[j], at), at, off, g, p, true) by {
         lemma_corner_so(h, cfg, ls, at, j, off, g, p, true);
     }
     assert forall|j: int, off: nat, g: nat, p: SpecPlain| 0 <= j < ls.len() && ls[j].acts.len() > 0 && came_well(h, ls, born(ls[j])) && #[trigger] first_corner(
@@ -224,7 +204,7 @@ proof fn lemma_resets_met(h: Seq<Ev>, cfg: SpecConfig, ys: Seq<Life>, ls: Seq<Li
 {
     reveal(resets_answered);
     assert forall|at: int, j: int| came_well(h, ls, at) && 0 <= j < ls.len() && #[trigger] there_for(h, ls[j], at) implies reset_seen(
-        h, cfg, ls[j], then(h, ls[j], at), in_turn(h, ls[j], at), at) || opened_by_one(ls, at) by {
+        h, cfg, ls[j], in_turn(h, ls[j], at), at) || opened_by_one(ls, at) || given_to_another(h, ls, at, j) by {
         lemma_one_received(h, cfg, ls, at);
         lemma_there_so(h, cfg, ls, at, j);
     }
@@ -235,19 +215,17 @@ proof fn lemma_received_met(h: Seq<Ev>, cfg: SpecConfig, ys: Seq<Life>, ls: Seq<
     requires
         forall|at: int| 0 <= at < h.len() && #[trigger] h[at] is Recv ==> received_ok(h, cfg, ls, at),
     ensures
-        packets_opened(h, cfg, ys, ls),
         errors_answered(h, cfg, ys, ls),
         resets_answered(h, cfg, ys, ls),
 {
     assert(all_received(h, cfg, ls)) by {
         reveal(all_received);
     }
-    lemma_opened_met(h, cfg, ys, ls);
     lemma_errors_met(h, cfg, ys, ls);
     lemma_resets_met(h, cfg, ys, ls);
 }
 
-/// The five ask no more than the statement they are premises of, whatever lives `ys` the corners are read from.
+/// The three ask no more than the statement they are premises of, whatever lives `ys` the corners are read from.
 pub proof fn lemma_no_more_than_accounts(h: Seq<Ev>, cfg: SpecConfig, ys: Seq<Life>, ls: Seq<Life>)
     requires
         accounts(h, cfg, ls),

@@ -81,6 +81,7 @@ impl Connection {
         &&& out_packet_wf(p, self.sent(k).largest_acked_spec())
         &&& out_packet_len(p) <= CLOSE_PACKET_MAX
         &&& p.frames.len() == 1
+        &&& p.padding == 0
         &&& self.close_spec() matches Some(c) && p.frames[0] == close_frame_spec(c.0, c.1, c.2, k)
     }
 
@@ -411,6 +412,10 @@ impl Connection {
                     assert(c0.close_built(s[i], spaces@[i]));
                     assert(!(spaces@[i] is OneRtt));
                 }
+                assert forall|i: int| 0 <= i < j implies (#[trigger] s.take(j as int)[i]).kind != v.kind by {
+                    assert(c0.close_built(s[i], spaces@[i]));
+                    assert(spaces@[i] != spaces@[j as int]);
+                }
                 self.lemma_built_push(c, o, s.take(j as int), v);
                 assert(s.take(j as int + 1) =~= s.take(j as int).push(v));
                 assert forall|i: int| j + 1 <= i < s.len() implies self.sent(#[trigger] spaces@[i]).next_pn_spec()
@@ -515,7 +520,7 @@ impl Connection {
             })
         &&& Connection::close_tx(a, r)
         &&& (r is None ==> m.close_out())
-        &&& (r is None ==> m.closes() == a.closes())
+        &&& (r is None ==> m.closes() == a.closes() && m.owed_kept(a))
         &&& (r is None ==> m.tx_pns_same(a))
         &&& (r is Some ==> m.lc.phase_spec() is Closing)
         &&& (m.lc.phase_spec() is Closed || (m.lc.phase_spec() is Closing
@@ -710,6 +715,9 @@ impl Connection {
                 is ConnectionClose by {
                 assert(c0.close_built(s[i], spaces@[i]));
                 assert(j == 0);
+            }
+            assert forall|i: int| 0 <= i < s.len() implies (#[trigger] s[i]).padding == 0 by {
+                assert(c0.close_built(s[i], spaces@[i]));
             }
         }
     }

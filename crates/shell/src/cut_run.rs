@@ -107,8 +107,8 @@ proof fn lemma_cut_views(run: Seq<SpecServer>, units: Seq<Unit>, n: int)
     }
     assert(requests_ok(r)) by {
         reveal(requests_ok);
-        assert forall|i: int| 0 <= i < r.len() implies #[trigger] slots_held(r[i]) by {
-            assert(slots_held(run[i]));
+        assert forall|i: int| 0 <= i < r.len() implies #[trigger] crate::theorem::slots_held(r[i]) by {
+            assert(crate::theorem::slots_held(run[i]));
         }
     }
     assert(answers_ok(r)) by {

@@ -131,7 +131,7 @@ proof fn lemma_refed(
         rfc_header(d, LOCAL_CID_LEN as nat) == Some(h),
         v0.conn.v_live(PacketKind::OneRtt) && v0.conn.v_phase_spec() is Open,
         (rx, kp1, f1) == rx_of_kp(v0.conn, seq![None, None, keys[2]], kp, f, nn, d, now),
-        all_to_spec(rx, header_dcid(h)) ==> conn_step_on_datagram(v0.conn, v1.conn, path, 0, rx.packets, rx.error, now, rand),
+        all_to_spec(rx, header_dcid(h)) ==> conn_step_on_datagram(v0.conn, v1.conn, path, crate::api_spec::pipe_step::again_len(v0.conn, path, d), rx.packets, rx.error, now, rand),
         !all_to_spec(rx, header_dcid(h)) ==> v1.conn == v0.conn,
         h3s_conn_only(v0, v1),
     ensures
@@ -269,8 +269,9 @@ impl<C: ConnKpApi, H: H3Api> H3sKpApi for H3ServerG<C, H> {
             lemma_load_le(plains_load(rx@.packets), d@.len());
             lemma_rx_fits(c0, rx@.packets, d@.len() as nat);
         }
+        let len = self.again_len_b(d, path, Tracked(b));
         let ghost rxv = rx@;
-        self.refeed_rx(rx, first.as_slice(), path, now, rand, Tracked(b));
+        self.refeed_rx(rx, first.as_slice(), len, path, now, rand, Tracked(b));
         proof {
             assert(k1.deep_view() == seq![None, None, keys.deep_view()[2]]);
             lemma_refed(v0, keys.deep_view(), kp0, f0, nn@, d@, path, now, rand@, self.view(), opt_kp_view(*kp), *f as nat, rxv, hdr@);

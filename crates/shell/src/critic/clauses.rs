@@ -18,6 +18,8 @@ use quic::api::recovery::*;
 #[cfg(verus_keep_ghost)]
 use quic::api_spec::p4d::conf_limit;
 #[cfg(verus_keep_ghost)]
+use quic::api_spec::conn_api::SpecPathRtt;
+#[cfg(verus_keep_ghost)]
 use quic::codes::*;
 #[cfg(verus_keep_ghost)]
 use quic::datagram::*;
@@ -59,6 +61,43 @@ pub proof fn lemma_unsettled_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Se
     requires
         x is Tick || x is Opened || x is Sent,
         !settled(h, cfg, l, a) && !ending(h, cfg, l, a) && !shuts(h, cfg, l, a, x),
+    ensures
+        !act_ok(h, cfg, l, a, x),
+{
+}
+
+/// A second packet of a life is refused, though the first ended the connection.
+pub proof fn lemma_second_refused_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, i: int, x: Act)
+    requires
+        0 <= i < a.len(),
+        a[i] is Refused,
+        x is Refused,
+    ensures
+        !act_ok(h, cfg, l, a, x),
+{
+}
+
+/// A packet is refused after the client's close, or after what had to end the connection, that came in a datagram before (`k` acts, then the
+/// clock was read): the connection was over.
+pub proof fn lemma_over_refused_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, k: int, x: Act)
+    requires
+        0 <= k < a.len(),
+        a[k] is Tick,
+        x is Refused,
+        forall|n: int| k < n <= a.len() ==> closed_by_them(h, #[trigger] a.take(n)) || must_close(h, cfg, l, a.take(n)),
+    ensures
+        !act_ok(h, cfg, l, a, x),
+{
+    hide(must_close);
+    let b = a.push(x);
+    assert(b[k] is Tick && takes_in(b[a.len() as int]));
+}
+
+/// A packet is refused behind one that carried the client's close, be it of the same datagram (RFC 9000 §10.2.2).
+pub proof fn lemma_refused_behind_close_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, x: Act)
+    requires
+        closed_by_them(h, a),
+        x is Refused,
     ensures
         !act_ok(h, cfg, l, a, x),
 {
@@ -156,7 +195,7 @@ pub proof fn lemma_loss_invented_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a
             loss_delay_spec(rtt(h, cfg, l, a, current_path(h, cfg, l, a))),
         ),
     ensures
-        !act_ok(h, cfg, l, a, Act::Lost { k, pn }),
+        forall|est: SpecPathRtt| !#[trigger] act_ok(h, cfg, l, a, Act::Lost { k, pn, est }),
 {
 }
 
@@ -165,7 +204,7 @@ pub proof fn lemma_loss_of_acked_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a
     requires
         is_acked(a, k, pn),
     ensures
-        !act_ok(h, cfg, l, a, Act::Lost { k, pn }),
+        forall|est: SpecPathRtt| !#[trigger] act_ok(h, cfg, l, a, Act::Lost { k, pn, est }),
 {
     lemma_find_names(pkts(h, a), k, pn);
 }
@@ -189,13 +228,28 @@ pub proof fn lemma_loss_grows_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: S
 {
 }
 
-/// The server forgets an address that is validated, or the one in use, or one it has room for: what it sent there no longer counts.
+/// The server forgets an address that is validated, or the one in use, or one it has room for and sent fewer than eight challenges: what
+/// it sent there no longer counts.
 pub proof fn lemma_forgets_address_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, to: Addr)
     requires
-        validated(h, a, to) || to == current_path(h, cfg, l, a) || addrs(h, a).len() < quic::path::MAX_PATHS,
+        validated(h, a, to) || to == current_path(h, cfg, l, a) || addrs(h, a).len() < quic::path::MAX_PATHS && challenges_to(h, a, to)
+            < quic::path::MAX_PAST,
     ensures
         !act_ok(h, cfg, l, a, Act::Dropped { to }),
 {
+}
+
+/// Once forgotten, an address is not forgotten again for the challenges it had: they count anew, and what was sent there still counts
+/// against what may be (RFC 9000 §8.1).
+pub proof fn lemma_forgets_again_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, to: Addr)
+    ensures
+        challenges_to(h, a.push(Act::Dropped { to }), to) == 0,
+        !act_ok(h, cfg, l, a.push(Act::Dropped { to }), Act::Dropped { to }),
+        bytes_to(h, a.push(Act::Dropped { to }), to) == bytes_to(h, a, to),
+{
+    let b = a.push(Act::Dropped { to });
+    assert(b.drop_last() =~= a);
+    assert(!addrs(h, b).contains(to));
 }
 
 /// MM-115 (fixed): a server that forgot a path has room for another, so it takes the client's next address, and may forget no second path
@@ -204,6 +258,7 @@ pub proof fn lemma_forgotten_makes_room(h: Seq<Ev>, cfg: SpecConfig, l: Life, a:
     requires
         addrs(h, a).len() == quic::path::MAX_PATHS && addrs(h, a).contains(to),
         at_home(h, a, x),
+        challenges_to(h, a, y) < quic::path::MAX_PAST,
     ensures
         takes_from(h, a.push(Act::Dropped { to }), x),
         !act_ok(h, cfg, l, a.push(Act::Dropped { to }), Act::Dropped { to: y }),
@@ -228,6 +283,19 @@ proof fn lemma_addrs_finite(h: Seq<Ev>, a: Seq<Act>)
 pub proof fn lemma_persist_invented_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, to: Addr)
     requires
         forall|i: int, j: int| !#[trigger] persistent_loss(h, cfg, l, a, to, i, j),
+    ensures
+        !act_ok(h, cfg, l, a, Act::Persist { to }),
+{
+    assert(!lasts_anew(h, cfg, l, a, to)) by {
+        reveal(lasts_anew);
+    }
+    lemma_persist_must(h, cfg, l, a, to);
+}
+
+#[verifier::spinoff_prover]
+pub proof fn lemma_persist_must(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, to: Addr)
+    requires
+        !lasts_anew(h, cfg, l, a, to),
     ensures
         !act_ok(h, cfg, l, a, Act::Persist { to }),
 {
@@ -401,6 +469,30 @@ pub proof fn lemma_discarded_keys_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, 
     ensures
         !packet_allowed(h, cfg, l, a, now, to, ps, gens, j),
 {
+}
+
+/// Nor with the Handshake keys once the handshake was complete, though TLS refused a message since (RFC 9001 §4.9.2). It passed
+/// while the clause read TLS's state as it is now (`discarded`), which a refusal takes back.
+pub proof fn lemma_keys_back_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, now: u64, to: Addr, ps: Seq<SpecOutPacket>, gens: Seq<nat>, j: int)
+    requires
+        tls_over(h, cfg, l, a),
+        !(ps[j].kind is OneRtt),
+    ensures
+        !packet_allowed(h, cfg, l, a, now, to, ps, gens, j),
+{
+}
+
+/// The close for that message goes in a 1-RTT packet (RFC 9000 §10.2.3), and is owed there.
+pub proof fn lemma_failed_after_silent_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, until: Option<u64>)
+    requires
+        must_close(h, cfg, l, a),
+        !closed_by_them(h, a) && !spent(h, cfg, l, a) && may_answer(h, cfg, l, a),
+        tls_over(h, cfg, l, a) && !close_in(a, PacketKind::OneRtt) && keys_of(h, cfg, l, a, PacketKind::OneRtt, 0) is Some,
+    ensures
+        !asleep_ok(h, cfg, l, a, until),
+{
+    crate::critic::debt::lemma_close_debt(h, cfg, l, a, until, PacketKind::OneRtt);
+    crate::critic::debt::lemma_debt(h, cfg, l, a, until, Duty::Close(PacketKind::OneRtt));
 }
 
 /// Our key phase runs ahead: two updates with no acknowledgement between (RFC 9001 §6.1), or one before the handshake is complete.
@@ -652,13 +744,26 @@ pub proof fn lemma_retires_unknown_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life,
 {
 }
 
-/// A challenge is sent again as it was (RFC 9000 §8.2.1).
-pub proof fn lemma_challenge_again_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, s: Seq<Fr>, k: PacketKind, pn: u64, to: Addr, x: Seq<u8>)
+/// A challenge is sent again as it was (RFC 9000 §8.2.1, §13.3): its data was drawn for that address once.
+pub proof fn lemma_challenge_again_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, at: int, ps: Seq<SpecOutPacket>, gens: Seq<nat>, j: int, i: int,
+    x: Seq<u8>, d: (int, int))
     requires
-        times_in(s, SpecFrame::PathChallenge(x)) > 0,
+        0 <= j < ps.len() && 0 <= i < ps[j].frames.len(),
+        ps[j].frames[i] == SpecFrame::PathChallenge(x),
+        times_at(sent_before(h, a, ev_now(h[at]), ev_peer(h[at]), ps, j, i), SpecFrame::PathChallenge(x), ev_peer(h[at])) > 0,
+        forall|e: (int, int)| #[trigger] l.chals.contains_pair(e, ev_peer(h[at])) && drawn_at(h, at, Use::Challenge, x, e.0, e.1) ==> e == d,
     ensures
-        !frame_ok(h, cfg, l, a, s, k, pn, to, SpecFrame::PathChallenge(x)),
+        !sent_allowed(h, cfg, l, a, at, ps, gens),
 {
+    let to = ev_peer(h[at]);
+    let n = times_at(sent_before(h, a, ev_now(h[at]), to, ps, j, i), SpecFrame::PathChallenge(x), to);
+    if sent_allowed(h, cfg, l, a, at, ps, gens) {
+        assert(asks_anew(h, l, a, at, ps));
+        assert(ps[j].frames[i] is PathChallenge);
+        assert(drawn_past(h, l, at, x, to, n));
+        let ds = choose|ds: Seq<(int, int)>| #[trigger] draws_for(h, l, at, x, to, ds) && ds.len() > n;
+        assert(ds[0] == d && ds[1] == d);
+    }
 }
 
 /// A response comes with no challenge left for it (RFC 9000 §8.2.2).
@@ -742,23 +847,26 @@ pub proof fn lemma_owned_twice_rejects(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life
 }
 
 /// The client's Stateless Reset, in a datagram no packet of which opened, is passed over (RFC 9000 §10.3.1).
-pub proof fn lemma_reset_ignored_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, b: Seq<Act>, at: int)
+pub proof fn lemma_reset_ignored_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, m: int, b: Seq<Act>, at: int)
     requires
         !over_by(h, cfg, l, b, at),
-        is_reset_to(h, a, ev_data(h[at]), ev_peer(h[at])) && !ending(h, cfg, l, b),
+        had_all_by(l, at, m),
+        is_reset_uncontradicted(h, l.acts.take(m), ev_data(h[at]), ev_peer(h[at])) && !ending(h, cfg, l, b),
         forall|i: int| 0 <= i < b.len() ==> !((#[trigger] b[i]) matches Act::Opened { at: n, .. } && n == at),
     ensures
-        !reset_seen(h, cfg, l, a, b, at),
+        !reset_seen(h, cfg, l, b, at),
 {
 }
 
 /// So the statement refuses the whole account: no connection opened a packet of that datagram.
-pub proof fn lemma_reset_ignored_by_all_rejects(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, j: int, a: Seq<Act>, at: int)
+pub proof fn lemma_reset_ignored_by_all_rejects(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, j: int, a: Seq<Act>, m: int, at: int)
     requires
         !over_by(h, cfg, ls[j], in_turn(h, ls[j], at), at),
         0 <= j < ls.len() && until_tick(ls[j], tick_of(h, at)) == Some(a),
         !gone_by(ls[j], at) && takes_from(h, a, ev_peer(h[at])),
-        is_reset_to(h, a.push(Act::Tick { at: tick_of(h, at) }), ev_data(h[at]), ev_peer(h[at])),
+        had_all_by(ls[j], at, m),
+        is_reset_uncontradicted(h, ls[j].acts.take(m), ev_data(h[at]), ev_peer(h[at])),
+        !given_to_another(h, ls, at, j),
         !ending(h, cfg, ls[j], in_turn(h, ls[j], at)),
         in_turn(h, ls[j], at).is_prefix_of(ls[j].acts),
         !opened_by_one(ls, at),
@@ -770,7 +878,144 @@ pub proof fn lemma_reset_ignored_by_all_rejects(h: Seq<Ev>, cfg: SpecConfig, ls:
     assert forall|i: int| 0 <= i < b.len() implies !((#[trigger] b[i]) matches Act::Opened { at: n, .. } && n == at) by {
         assert(b[i] == ls[j].acts[i]);
     }
-    lemma_reset_ignored_rejects(h, cfg, ls[j], a.push(Act::Tick { at: tick_of(h, at) }), b, at);
+    lemma_reset_ignored_rejects(h, cfg, ls[j], m, b, at);
+}
+
+//= https://www.rfc-editor.org/rfc/rfc9000#section-10.3
+//# However, endpoints MUST treat any packet ending in a
+//# valid stateless reset token as a Stateless Reset, as other QUIC
+//# versions might allow the use of a long header.
+/// What lets a datagram's packets be left unread is a token of the address it came from. A datagram whose tail is none such (no connection
+/// there had sent to that address with the ID of it, whatever it had sent elsewhere) is read: a server that leaves a packet of it unopened,
+/// or one in error unanswered, is refused.
+#[verifier::spinoff_prover]
+pub proof fn lemma_unknown_tail_unread_rejects(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, j: int, a: Seq<Act>, at: int)
+    requires
+        0 <= j < ls.len() && until_tick(ls[j], tick_of(h, at)) == Some(a),
+        !gone_by(ls[j], at) && takes_from(h, a, ev_peer(h[at])),
+        forall|i: int, m: int| #[trigger] had_by(ls[i], at, m) && alive(h, ls, at).contains(i) ==> !is_reset_to(
+            h,
+            ls[i].acts.take(m),
+            ev_data(h[at]),
+            ev_peer(h[at]),
+        ),
+        !all_opened(h, cfg, ls[j], a.push(Act::Tick { at: tick_of(h, at) }), in_turn(h, ls[j], at), at)
+            || !errors_seen(h, cfg, ls[j], a.push(Act::Tick { at: tick_of(h, at) }), in_turn(h, ls[j], at), at),
+        forall|r: int| tick_of(h, at) < r < at ==> !#[trigger] unlucky(h, ls, r),
+    ensures
+        !received_ok(h, cfg, ls, at),
+{
+    assert(!ends_in_ended_token(h, cfg, ls, at));
+}
+
+/// A token of the address alone lets nothing be left unread: the datagram ends in one that connection `k` was given, but it reset no
+/// connection that was given it, and none of those was over. A server that reads nothing of it for connection `j` is refused.
+#[verifier::spinoff_prover]
+pub proof fn lemma_unended_token_unread_rejects(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, j: int, a: Seq<Act>, k: int, n: int, at: int)
+    requires
+        0 <= j < ls.len() && until_tick(ls[j], tick_of(h, at)) == Some(a),
+        !gone_by(ls[j], at) && takes_from(h, a, ev_peer(h[at])),
+        had_by(ls[k], at, n) && alive(h, ls, at).contains(k),
+        is_reset_to(h, ls[k].acts.take(n), ev_data(h[at]), ev_peer(h[at])),
+        forall|i: int, m: int| #[trigger] had_by(ls[i], at, m) && alive(h, ls, at).contains(i) && is_reset_to(
+            h,
+            ls[i].acts.take(m),
+            ev_data(h[at]),
+            ev_peer(h[at]),
+        ) ==> !over_by(h, cfg, ls[i], in_turn(h, ls[i], at), at) && forall|e: int| 0 <= e < ls[i].acts.len() ==> #[trigger] ls[i].acts[e] != (
+        Act::Reset { at }),
+        !all_opened(h, cfg, ls[j], a.push(Act::Tick { at: tick_of(h, at) }), in_turn(h, ls[j], at), at)
+            || !errors_seen(h, cfg, ls[j], a.push(Act::Tick { at: tick_of(h, at) }), in_turn(h, ls[j], at), at),
+        forall|r: int| tick_of(h, at) < r < at ==> !#[trigger] unlucky(h, ls, r),
+    ensures
+        !received_ok(h, cfg, ls, at),
+{
+    assert(!ends_in_ended_token(h, cfg, ls, at));
+}
+
+//= https://www.rfc-editor.org/rfc/rfc9000#section-10.3.2
+//# The same stateless reset token MUST NOT be used for multiple
+//# connection IDs.
+/// A token that one connection alone was given, and once (no other frame of its client's has its number, ID or token, unless it says the
+/// same), is still its client's Stateless Reset: a server that passes over it is refused.
+#[verifier::spinoff_prover]
+pub proof fn lemma_token_given_once_ignored_rejects(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, j: int, a: Seq<Act>, m: int, at: int, k: int, n: int)
+    requires
+        !over_by(h, cfg, ls[j], in_turn(h, ls[j], at), at),
+        0 <= j < ls.len() && until_tick(ls[j], tick_of(h, at)) == Some(a),
+        !gone_by(ls[j], at) && takes_from(h, a, ev_peer(h[at])),
+        had_all_by(ls[j], at, m),
+        ({
+            let a1 = ls[j].acts.take(m);
+            let g = frames_in(h, a1);
+            let d = ev_data(h[at]);
+            &&& d.len() >= 21
+            &&& 0 <= k < g.len()
+            &&& g[k].f matches SpecFrame::NewConnectionId { seq, cid, reset_token, .. } && reset_token == d.skip(d.len() - 16) && !we_retired(h, a1, seq)
+                && 0 <= n < a1.len() && sent_with(h, a1[n], cid, ev_peer(h[at])) && seq != 0 && cid != first_scid(a1) && forall|i: int|
+                0 <= i < g.len() ==> ((#[trigger] g[i]).f matches SpecFrame::NewConnectionId { seq: s0, cid: c0, reset_token: t0, .. } ==> (if s0 == seq {
+                    c0 == cid && t0 == reset_token
+                } else {
+                    c0 != cid && t0 != reset_token
+                }))
+        }),
+        forall|i: int, m: int, f: int| 0 <= i < ls.len() && i != j ==> !#[trigger] token_given_at(h, ls[i], at, m, f),
+        !ending(h, cfg, ls[j], in_turn(h, ls[j], at)),
+        in_turn(h, ls[j], at).is_prefix_of(ls[j].acts),
+        !opened_by_one(ls, at),
+        forall|r: int| tick_of(h, at) < r < at ==> !#[trigger] unlucky(h, ls, r),
+    ensures
+        !received_ok(h, cfg, ls, at),
+{
+    let a1 = ls[j].acts.take(m);
+    let g = frames_in(h, a1);
+    let bare = g.map_values(|x: Fr| x.f);
+    let f = g[k].f;
+    let (s, c, t) = (f->NewConnectionId_seq, f->NewConnectionId_cid, f->reset_token);
+    assert(!quic::rfc_cids::contradicts(first_scid(a1), bare, s, c, t)) by {
+        assert forall|s0: u64, c0: Seq<u8>, t0: Option<Seq<u8>>| #[trigger] quic::rfc_cids::gave(first_scid(a1), bare, s0, c0, t0) implies if s0 == s {
+            c0 == c && t0 == Some(t)
+        } else {
+            c0 != c && t0 != Some(t)
+        } by {
+            if !(s0 == 0 && c0 == first_scid(a1) && t0 is None) {
+                let i = choose|i: int| 0 <= i < bare.len() && t0 is Some && quic::rfc_cids::gives(#[trigger] bare[i], s0, c0, t0->0);
+                assert(bare[i] == g[i].f);
+            }
+        }
+    }
+    assert(is_reset_uncontradicted(h, a1, ev_data(h[at]), ev_peer(h[at])));
+    assert(!given_to_another(h, ls, at, j));
+    lemma_reset_ignored_by_all_rejects(h, cfg, ls, j, a, m, at);
+}
+
+//= https://www.rfc-editor.org/rfc/rfc9000#section-10.3.1
+//# An endpoint MUST NOT check for any stateless reset tokens associated
+//# with connection IDs it has not used or for connection IDs that have
+//# been retired.
+/// The old clause judged the token at the turn's clock read, and asked the server to take that of an ID it retired after the read and before
+/// the datagram came. Every ID that the token was given with is retired by then: nothing is asked.
+#[verifier::spinoff_prover]
+pub proof fn lemma_reset_retired_owed_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, m: int, b: Seq<Act>, at: int)
+    requires
+        had_all_by(l, at, m),
+        forall|i: int| 0 <= i < frames_in(h, l.acts.take(m)).len() ==> ((#[trigger] frames_in(h, l.acts.take(m))[i]).f matches
+            SpecFrame::NewConnectionId { seq, reset_token, .. } ==> reset_token == ev_data(h[at]).skip(ev_data(h[at]).len() - 16) ==> we_retired(
+            h,
+            l.acts.take(m),
+            seq,
+        )),
+    ensures
+        reset_seen(h, cfg, l, b, at),
+{
+    assert forall|k: int| #[trigger] had_all_by(l, at, k) implies k == m by {
+        if k < m {
+            assert(before(l.acts[k], at) || l.acts[k] is Tls);
+        }
+        if m < k {
+            assert(before(l.acts[m], at) || l.acts[m] is Tls);
+        }
+    }
 }
 
 /// MM-112 (fixed), which was too strict: a client ends a datagram for one of its connections, `k`, which opens a packet of it, with the

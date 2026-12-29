@@ -13,7 +13,7 @@ use crate::api_spec::conn_vocab::{v_complete_close_ok, v_count_ch, v_crypto_drai
 
 
 use super::bridge::*;
-use crate::api_spec::conn_counted::*;
+use crate::api_spec::conn_record::*;
 
 verus! {
 

@@ -23,7 +23,7 @@ use vstd::prelude::*;
 
 use crate::aead::KeyPair;
 use crate::api_spec::conn_step::*;
-use crate::api_spec::conn_counted::*;
+use crate::api_spec::conn_record::*;
 use crate::api_spec::conn_view::SpecConn;
 #[allow(unused_imports)]
 use crate::api_spec::conn_vocab::*;
@@ -119,12 +119,12 @@ pub open spec fn h3s_pump_ev_cap() -> nat {
 pub const H3S_PENDING_CAP: u64 = MAX_LOCAL_STREAMS + 4;
 
 /// The most the glue's pending queue holds, in bytes (ruling CIFH-R2):
-/// the 1 MiB `h3_server_compose::lemma_h3s_mem_parts` charges to the glue's queue, whatever response size the
+/// what `h3_server_compose::lemma_h3s_mem_parts` charges to the glue's queue, whatever response size the
 /// application brings. `send_response` takes a response of at most `H3S_PIECE_CAP` and `send_body` at most
 /// `H3S_BODY_CHUNK` bytes a call; the rest of this is h3's own small answers and control-stream writes.
-pub const H3S_PENDING_BYTES: u64 = 0x10_0000;
+pub const H3S_PENDING_BYTES: u64 = 0xF_CB00;
 
-/// The most a response (its encoded head and first piece) the glue accepts at once may be: 15/16 of the queue.
+/// The most a response (its encoded head and first piece) the glue accepts at once may be; the 0xCB00 bytes above it are for our own small answers.
 pub const H3S_PIECE_CAP: u64 = 0xF_0000;
 
 /// The most body bytes one `send_body` call takes (quiche's `send_body` and quinn's `write` return how many bytes
@@ -520,8 +520,9 @@ pub closed spec fn c_h3s_level() -> nat {
 /// `conn_mem_cap` by F-QREC (ruling R5, 2026-12-03: recovery's derived `rec_mem_cap`).
 /// Raised by REQ2 (ruling REQ2-R2, C34) by the held request heads' cap (`h3s_held::held_max`, 3_904_700 bytes):
 /// 0x104_0000 + 0x60_0000. Lowered with the peer's unidirectional streams (100 to 8, `MAX_LOCAL_UNI`) and the parts' headroom.
+/// Raised by 0x700 with `conn_mem_cap` (2026-12-27).
 pub closed spec fn mem_h3s() -> nat {
-    0xce_0000
+    0xce_0700
 }
 
 /// The constants' values, for the layers that compose them (Task 23's cost and memory sums).
@@ -530,7 +531,7 @@ pub proof fn lemma_h3s_cost_values()
         c_h3s_byte() == 0x10_0000,
         c_h3s_unit() == 0x80_0000,
         c_h3s_level() == 0x1000,
-        mem_h3s() == 0xce_0000,
+        mem_h3s() == 0xce_0700,
 {
 }
 
@@ -893,15 +894,16 @@ pub trait H3ServerApi: Sized {
             old(b).n() - final(b).n() <= x_h3s_bytes(data@.len() as nat, old(self).mem_len()),
     ;
 
-    fn on_peer_params(&mut self, tp: &TransportParams, now: u64, Tracked(b): Tracked<&mut Budget>)
+    fn on_peer_params(&mut self, tp: &TransportParams, first: Option<u64>, now: u64, Tracked(b): Tracked<&mut Budget>)
         requires
+            first matches Some(c) ==> c <= VARINT_MAX,
             old(self).wf(),
             peer_tp_wf(tp@),
             old(b).n() >= x_h3s_call(old(self).mem_len()),
         ensures
             sized() && Self::capped() ==> final(b).asked() <= old(b).asked() + m_h3s_params(),
             final(self).wf(),
-            conn_step_on_peer_params(old(self).view().conn, final(self).view().conn, *tp, now),
+            conn_step_on_peer_params(old(self).view().conn, final(self).view().conn, *tp, first, now),
             h3s_conn_only(old(self).view(), final(self).view()),
             old(b).n() - final(b).n() <= x_h3s_call(old(self).mem_len()),
     ;
@@ -1429,6 +1431,7 @@ pub proof fn sat_h3s_transmit(c: SpecConn, c2: SpecConn, now: u64, d: Option<Spe
 ))
     requires
         conn_step_poll_transmit(c, c2, now, d),
+        !crate::conn::v_has_records(c) ==> !crate::conn::v_has_records(c2),
         h3s_silent(c),
         h3s_silent(c2),
     ensures
@@ -1704,6 +1707,7 @@ pub proof fn sat_H3ServerApi(
         h3s_silent(cp),
         h3s_silent(ct),
         conn_step_poll_transmit(c, cp, now, None),
+        !crate::conn::v_has_records(c) ==> !crate::conn::v_has_records(cp),
         conn_step_on_timeout(c, ct, now, rand),
         h3s_conn_refl(ct),
         !h3s_can_start(c),

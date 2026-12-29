@@ -144,7 +144,7 @@ proof fn lemma_ticks_calm(h: Seq<Ev>, ls: Seq<Life>, r: int, top: int)
 }
 
 /// The events that a work unit adds are no clock read.
-proof fn lemma_work_adds(old: SpecServer, u: Unit, new: SpecServer, r: int)
+pub(crate) proof fn lemma_work_adds(old: SpecServer, u: Unit, new: SpecServer, r: int)
     requires
         unit_ok(old, u, new),
         u is Datagram || u is Pump,

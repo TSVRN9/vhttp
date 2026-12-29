@@ -26,6 +26,7 @@ pub proof fn lemma_move_ignored_rejects(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Lif
         !gone_by(ls[j], at),
         addrs(h, a).len() < quic::path::MAX_PATHS && at_home(h, a, ev_peer(h[at])),
         !all_opened(h, cfg, ls[j], a.push(Act::Tick { at: tick_of(h, at) }), in_turn(h, ls[j], at), at),
+        !ends_in_ended_token(h, cfg, ls, at),
         forall|r: int| tick_of(h, at) < r < at ==> !#[trigger] unlucky(h, ls, r),
     ensures
         !received_ok(h, cfg, ls, at),
@@ -44,7 +45,7 @@ pub proof fn lemma_close_unreadable_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life
         must_close(h, cfg, l, b),
         !closed_by_them(h, b) && !spent(h, cfg, l, b) && may_answer(h, cfg, l, b),
         q is Initial && !close_in(b, q),
-        keys_of(h, cfg, l, b, q, 0) is Some && !discarded(h, cfg, l, b, q),
+        keys_of(h, cfg, l, b, q, 0) is Some && !space_done(h, cfg, l, b, q),
     ensures
         !asleep_ok(h, cfg, l, b, until),
 {

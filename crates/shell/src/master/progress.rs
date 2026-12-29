@@ -15,7 +15,7 @@ use h3::uni::kind_of_bytes;
 #[cfg(verus_keep_ghost)]
 use quic::ack::ack_contains;
 #[cfg(verus_keep_ghost)]
-use quic::api::recovery::{loss_delay_spec, rtt_base};
+use quic::api::recovery::{loss_delay_spec, rtt_base, rtt_init};
 #[allow(unused_imports)]
 use quic::api::recovery::{BURST, N_DATA};
 #[cfg(verus_keep_ghost)]
@@ -81,14 +81,14 @@ pub open spec fn current_path(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>)
 }
 
 /// The packet just opened would have the connection on a path that it cannot use: it stays where it was; or, if it cannot use that one
-/// either (the packet retired the ID it had there, say), it goes on at an address that was validated.
+/// either (the packet retired the ID it had there, say), it goes on at an address that was validated and that it can use.
 #[verifier::opaque]
 pub open spec fn path_ok(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, to: Addr) -> bool {
     let x = current_path(h, cfg, l, a);
     let was = current_path(h, cfg, l, a.drop_last());
     &&& a.len() > 1 && a.last() is Opened && to != x
     &&& unusable(h, cfg, l, a, x)
-    &&& to == was || validated(h, a, to) && unusable(h, cfg, l, a, was)
+    &&& to == was || validated(h, a, to) && !unusable(h, cfg, l, a, to) && unusable(h, cfg, l, a, was)
 }
 
 /// The connection can send nothing of use to `x`.
@@ -417,11 +417,11 @@ pub open spec fn owes_stop(h: Seq<Ev>, a: Seq<Act>, id: u64) -> bool {
 //# connection to avoid the risk of running out of connection IDs; see
 //# Section 10.3.2.
 /// The client holds fewer of our IDs than it allows, by the packets not lost, and than `ISSUE_CAP_ACTIVE`; and the connection has
-/// not issued `ISSUE_CAP_LIFETIME`.
+/// not issued `ISSUE_CAP_LIFETIME`, by all it sent: an ID whose only frame was lost was issued too.
 pub open spec fn owes_id(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>) -> bool {
     let n = our_seqs(kept_out(h, a), frames_in(h, a)).len();
     &&& n < their_tp(tls(h, cfg, l, a).1).active_connection_id_limit && n < quic::cid::ISSUE_CAP_ACTIVE
-    &&& seqs_issued(kept_out(h, a)).len() < quic::cid::ISSUE_CAP_LIFETIME
+    &&& seqs_issued(frames_out(h, a)).len() < quic::cid::ISSUE_CAP_LIFETIME
 }
 
 /// The datagram of the last packet opened, as an index of `h`.
@@ -441,13 +441,18 @@ pub open spec fn last_heard(a: Seq<Act>) -> Option<int>
 //= https://www.rfc-editor.org/rfc/rfc9000#section-5.1
 //# As a trivial example, this means the same connection ID
 //# MUST NOT be issued more than once on the same connection.
-/// Since the turn of the last packet opened, a turn's draw held 8 bytes for a connection ID that had been drawn for one before, or whose reset
-/// token such bytes have: a server may not issue it, and need not draw again before it hears from the client.
+//= https://www.rfc-editor.org/rfc/rfc9000#section-10.3.2
+//# The same stateless reset token MUST NOT be used for multiple
+//# connection IDs.
+/// Since the turn of the last packet opened, a turn's draw held 8 bytes for a connection ID that had been drawn for one before, in an
+/// earlier turn or at another place of the same draw, or whose reset token such bytes have: a server may not issue it, and need not draw
+/// again before it hears from the client.
 #[verifier::opaque]
 pub open spec fn id_draw_repeated(h: Seq<Ev>, cfg: SpecConfig, a: Seq<Act>) -> bool {
     last_heard(a) matches Some(at) && exists|q: int, c: int, p: Seq<u8>, y: Seq<u8>|
         tick_of(h, at) <= q < h.len() && h[q] is Rand && (p == crate::io::first_of(h[q]->Rand_bytes) || p == crate::io::second_of(h[q]->Rand_bytes))
-            && 0 <= c < n_cands() && #[trigger] was_drawn(h, tick_of(h, q), Use::Id, y) && rfc_reset_token(cfg.reset_key, y)
+            && 0 <= c < n_cands() && (#[trigger] was_drawn(h, tick_of(h, q), Use::Id, y) || exists|c2: int|
+            0 <= c2 < n_cands() && c2 != c && y == #[trigger] cand(p, c2)) && rfc_reset_token(cfg.reset_key, y)
             == rfc_reset_token(cfg.reset_key, #[trigger] cand(p, c))
 }
 
@@ -487,6 +492,13 @@ pub open spec fn came_after(h: Seq<Ev>, a: Seq<Act>, n: int, i: int, x: Addr) ->
     &&& challenged(h, a.take(i), n, x, true)
 }
 
+/// A challenge in the datagram act `n` sent to `x` has no answer by `a`, and the packet that holds it is not lost by `all`. (Another
+/// packet of the datagram may get through where that one did not.)
+pub open spec fn asked_still(h: Seq<Ev>, a: Seq<Act>, all: Seq<Act>, n: int, x: Addr) -> bool {
+    a[n] matches Act::Sent { ps, .. } && exists|i: int| 0 <= i < frames_of(0, x, ps).len() && ((#[trigger] frames_of(0, x, ps)[i]).f matches SpecFrame::PathChallenge(d)
+        && times_in(frames_in(h, a), SpecFrame::PathResponse(d)) == 0 && !missing(h, all, frames_of(0, x, ps)[i].k, frames_of(0, x, ps)[i].pn))
+}
+
 /// A challenge to `x` waits for its answer, neither `missing` nor given up.
 pub open spec fn challenge_out(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, x: Addr) -> bool {
     exists|n: int| 0 <= n < a.len() && #[trigger] challenged(h, a, n, x, false) && time_of(h, a) < waits_until(
@@ -496,17 +508,46 @@ pub open spec fn challenge_out(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>
         a.take(n),
         ev_now(h[a[n]->Sent_at]),
         x,
-    ) && exists|j: int| 0 <= j < a[n]->Sent_ps.len() && !missing(h, a, (#[trigger] a[n]->Sent_ps[j]).kind, a[n]->Sent_ps[j].pn)
+    ) && asked_still(h, a, a, n, x)
+}
+
+//= https://www.rfc-editor.org/rfc/rfc9000#section-8.2.4
+//# Path validation only fails when the endpoint attempting to validate
+//# the path abandons its attempt to validate the path.
+//
+//= https://www.rfc-editor.org/rfc/rfc9000#section-8.2.4
+//# A value of three times the larger of the current PTO or the PTO for
+//# the new path (using kInitialRtt, as defined in [QUIC-RECOVERY]) is
+//# RECOMMENDED.
+/// A validation of `x` is underway: a challenge that went there has no answer, and it went less than three PTOs ago, the longest of the
+/// paths heard from or that of a new one. `a` is the acts to the leave, `all` those to now. Not one whose packet `all` has lost, before
+/// or after the leave: it is owed again (§13.3, §9.3.3); nor one with a
+/// later challenge there answered: `x` was validated since, and nothing is out.
+pub open spec fn underway(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, all: Seq<Act>, x: Addr) -> bool {
+    exists|n: int| 0 <= n < a.len() && #[trigger] challenged(h, a, n, x, false) && (forall|k: int| n < k < a.len() ==> !#[trigger] challenged(h, a, k, x, true))
+        && asked_still(h, a, all, n, x) && {
+        let p = 3 * rtt_base(rtt_init(), their_mad(tls(h, cfg, l, a).1), PacketKind::OneRtt);
+        let q = longest_ptos(h, cfg, l, a, a.len());
+        time_of(h, a) < ev_now(h[a[n]->Sent_at]) + if p < q { q } else { p as int }
+    }
 }
 
 //= https://www.rfc-editor.org/rfc/rfc9000#section-9.3.3
 //# In response to an apparent migration, endpoints MUST validate the
 //# previously active path using a PATH_CHALLENGE frame.
-/// The client seems to have left `x`, by act `m`, and `x` was sent no challenge since, nor waits for the answer to an earlier one.
-/// (One is asked for, not a second when it is lost: §9.3.3 has the validation time out then.)
+//
+//= https://www.rfc-editor.org/rfc/rfc9000#section-9.3
+//# If the recipient permits the migration, it MUST send subsequent
+//# packets to the new peer address and MUST initiate path validation
+//# (Section 8.2) to verify the peer's ownership of the address if
+//# validation is not already underway.
+/// The client seems to have left `x`, by act `m`, when no validation of `x` was underway, and `x` was sent no challenge since, nor waits
+/// for the answer to an earlier one. (One is asked for, not a second when it is lost or its time ends after the leave: §9.3.3 has the
+/// validation time out then.)
 pub open spec fn owes_left(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, x: Addr) -> bool {
     &&& x != current_path(h, cfg, l, a) && !challenge_out(h, cfg, l, a, x)
-    &&& exists|m: int| #[trigger] left_by(h, cfg, l, a, m, x) && forall|n: int, b: bool| m < n < a.len() ==> !#[trigger] challenged(h, a, n, x, b)
+    &&& exists|m: int| #[trigger] left_by(h, cfg, l, a, m, x) && !underway(h, cfg, l, a.take(m + 1), a, x) && forall|n: int, b: bool|
+        m < n < a.len() ==> !#[trigger] challenged(h, a, n, x, b)
 }
 
 /// The packet act `m` opened came from elsewhere than `x`, the path until then, and moved the connection there; it did not stay on `x`.
@@ -851,16 +892,30 @@ pub open spec fn cid_for(h: Seq<Ev>, a: Seq<Act>, c: Seq<u8>, x: Addr) -> bool {
     &&& id_goes(h, a, c, x)
 }
 
-/// Nothing was sent with `c` yet, or something to `x` or to an address the client's own packets join to `x` (§9.5): they came from there and from `x`
-/// with one ID. An empty ID joins nothing (§5.1). Each packet is judged so, thus all addresses that `c` went to are joined, some through others.
+/// Unless it is empty (§5.1), ID `c` went to another address than `x` only if the client's own packets lead from there to `x` (`same_id`), or if
+/// the client gave the ID twice, so that one use is of the one number and one of the other (`twice_given`).
 pub open spec fn id_goes(h: Seq<Ev>, a: Seq<Act>, c: Seq<u8>, x: Addr) -> bool {
-    ||| c.len() == 0
-    ||| forall|n: int, y: Addr| 0 <= n < a.len() ==> !#[trigger] sent_with(h, a[n], c, y)
-    ||| exists|n: int, y: Addr| 0 <= n < a.len() && #[trigger] sent_with(h, a[n], c, y) && (y == x || same_id(h, a, x, y))
+    forall|n: int, y: Addr| 0 <= n < a.len() && #[trigger] sent_with(h, a[n], c, y) ==> y == x || c.len() == 0 || same_id(h, a, x, y) || twice_given(
+        h,
+        a,
+        c,
+    )
+}
+
+/// The client moved from the one address to the other, or back, under one ID of ours at each step: a server that kept its ID at the first step
+/// uses it at the second too, for that is the current one then.
+pub open spec fn same_id(h: Seq<Ev>, a: Seq<Act>, x: Addr, y: Addr) -> bool {
+    exists|s: Seq<Addr>| #[trigger] id_chain(h, a, s) && s[0] == x && s.last() == y
+}
+
+/// Each address of `s` and the next one are `one_id`.
+pub open spec fn id_chain(h: Seq<Ev>, a: Seq<Act>, s: Seq<Addr>) -> bool {
+    &&& s.len() > 0
+    &&& forall|i: int, j: int| 0 <= i && j == i + 1 && j < s.len() ==> one_id(h, a, #[trigger] s[i], #[trigger] s[j])
 }
 
 /// Packets came from `x` and from `y` with the same Destination Connection ID.
-pub open spec fn same_id(h: Seq<Ev>, a: Seq<Act>, x: Addr, y: Addr) -> bool {
+pub open spec fn one_id(h: Seq<Ev>, a: Seq<Act>, x: Addr, y: Addr) -> bool {
     exists|i: int, j: int| #![trigger a[i]->Opened_p, a[j]->Opened_p]
         0 <= i < a.len() && 0 <= j < a.len() && a[i] is Opened && a[j] is Opened && ev_peer(h[a[i]->Opened_at]) == x && ev_peer(
             h[a[j]->Opened_at],
@@ -1156,10 +1211,22 @@ pub open spec fn errors_seen(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, 
 //# However, the comparison MUST be performed
 //# when the first packet in an incoming datagram either cannot be
 //# associated with a connection or cannot be decrypted.
-/// A stateless reset ends the connection, unless a packet of its datagram opened, or it was over already (`over_by`).
-pub open spec fn reset_seen(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, b: Seq<Act>, at: int) -> bool {
-    is_reset_to(h, a, ev_data(h[at]), ev_peer(h[at])) ==> over_by(h, cfg, l, b, at) || ending(h, cfg, l, b) || exists|i: int|
-        0 <= i < b.len() && ((#[trigger] b[i]) matches Act::Opened { at: n, .. } && n == at)
+//
+//= https://www.rfc-editor.org/rfc/rfc9000#section-10.3.1
+//# An endpoint MUST NOT check for any stateless reset tokens associated
+//# with connection IDs it has not used or for connection IDs that have
+//# been retired.
+/// A stateless reset ends the connection, unless a packet of its datagram opened, or it was over already (`over_by`), or the client
+/// contradicted the frame that gave the token (`is_reset_uncontradicted`). The token is judged by what the connection had done when the datagram
+/// came (`had_all_by`): one of an ID in use then is asked, though first used within the turn; one of an ID retired by then is not.
+pub open spec fn reset_seen(h: Seq<Ev>, cfg: SpecConfig, l: Life, b: Seq<Act>, at: int) -> bool {
+    (exists|m: int| #[trigger] had_all_by(l, at, m) && is_reset_uncontradicted(h, l.acts.take(m), ev_data(h[at]), ev_peer(h[at]))) ==> over_by(
+        h,
+        cfg,
+        l,
+        b,
+        at,
+    ) || ending(h, cfg, l, b) || exists|i: int| 0 <= i < b.len() && ((#[trigger] b[i]) matches Act::Opened { at: n, .. } && n == at)
 }
 
 /// The amplification limit lets a datagram go to the client, and there is a connection ID to send it with.
@@ -1284,6 +1351,19 @@ pub open spec fn lapsed(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>) -> bo
     ||| (exists|app: bool, c: u64| #[trigger] may_close(h, cfg, l, a, app, c)) && !may_answer(h, cfg, l, a) && !works_on(l.acts, a.len() as int)
 }
 
+/// A close is due in packets of `k`, and has not gone in one: the client has the keys, or gets them from the handshake bytes sent.
+pub open spec fn close_wanted(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, k: PacketKind) -> bool {
+    &&& must_close(h, cfg, l, a) && !closed_by_them(h, a) && !spent(h, cfg, l, a) && !close_in(a, k)
+    &&& keys_of(h, cfg, l, a, k, 0) is Some && !space_done(h, cfg, l, a, k)
+    &&& k is OneRtt ==> hs_complete(h, cfg, l, a) || tls_over(h, cfg, l, a)
+}
+
+/// Request `id` has a response to come, not yet given, and nothing took the stream away.
+pub open spec fn reply_wanted(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, id: u64) -> bool {
+    &&& owed_reply(h, cfg, a, id) is Some && !stream_stopped(h, a, id) && !reset_by(frames_in(h, a), id) && !answered(h, cfg, l, a, id)
+    &&& !over_their_limit(h, cfg, l, a, id) && !turned_away(h, l, a, id) && !turns_away(h, l, a, id) && !stream_error(h, a, id)
+}
+
 /// `d` is still to be done after `a`, if the connection does nothing more until time `until` (`None`: with no limit). `h` is the
 /// history so far.
 pub open spec fn debt(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, until: Option<u64>, d: Duty) -> bool {
@@ -1303,15 +1383,9 @@ pub open spec fn debt(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, until: 
         //# A
         //# server SHOULD also send a CONNECTION_CLOSE frame in an Initial
         //# packet.
-        // in every space whose keys there are
-        Duty::Close(k) => must_close(h, cfg, l, a) && !closed_by_them(h, a) && !spent(h, cfg, l, a) && !close_in(a, k) && keys_of(
-            h,
-            cfg,
-            l,
-            a,
-            k,
-            0,
-        ) is Some && !discarded(h, cfg, l, a, k) && (k is OneRtt ==> hs_complete(h, cfg, l, a)),
+        // in every space whose keys there are: once the handshake was complete that is 1-RTT's, also where TLS refused a message since
+        // (RFC 9000 §10.2.3)
+        Duty::Close(k) => close_wanted(h, cfg, l, a, k),
         // everything received is used: by TLS, by HTTP/3, by loss detection
         Duty::Tls(lv, n) => live && tls_fed(a, lv) <= n < in_order_of(crypto_chunks(g, kind_at(lv))).len() && tls(h, cfg, l, a).2 is None,
         // (what the client reset, or we asked it to stop, may be dropped: RFC 9000 §3.2, §3.5; not so a critical stream that was whole when
@@ -1324,8 +1398,7 @@ pub open spec fn debt(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, until: 
         Duty::Settle(i) => live && 0 <= i < pkts(h, a).len() && uncounted(h, cfg, l, a, pkts(h, a)[i]),
         Duty::Persist(to, i, j) => live && persistent_seen(h, cfg, l, a, to, i, j) && !persisted(h, a, to, i, j),
         // every request that is here has its response, unless RFC 9114 has the stream aborted (`Duty::Reset`)
-        Duty::Reply(id) => live && owed_reply(h, cfg, a, id) is Some && !stream_stopped(h, a, id) && !reset_by(g, id) && !answered(h, cfg, l, a, id)
-            && !over_their_limit(h, cfg, l, a, id) && !turned_away(h, l, a, id) && !turns_away(h, l, a, id) && !stream_error(h, a, id),
+        Duty::Reply(id) => live && reply_wanted(h, cfg, l, a, id),
         //= https://www.rfc-editor.org/rfc/rfc9114#section-6.2.1
         //# Each side MUST initiate a single control stream at the beginning of
         //# the connection and send its SETTINGS frame as the first frame on this

@@ -21,7 +21,7 @@ use crate::strip::*;
 use crate::theorem::*;
 use crate::ruling::*;
 use crate::late::*;
-use crate::probes::{act_room, lemma_probing_heard, lemma_probing_new, roomed, steps_room};
+use crate::probe_owed::{made_at, made_for, spare};
 use crate::home_wait::*;
 use crate::home_near::*;
 use crate::woven::*;
@@ -160,7 +160,6 @@ pub open spec fn home_slot(h: Seq<Ev>, cfg: SpecConfig, l: Life, s: SpecSlot, a:
     &&& one_addr(s.addrs, 0, x)
     &&& unreset(c.ld)
     &&& sync(h, cfg, l, a, c.ld.now_state(), 0, x)
-    &&& probes_waited(h, cfg, l, a, c.ld.now_state())
     &&& a.len() > 0 && (a[0] is Opened || a[0] is Refused)
     &&& time_of(h, a) == t
 }
@@ -182,7 +181,6 @@ proof fn lemma_rx_slot(g: Rx, s: SpecSlot)
         g.r == s.q.h3s.conn.ld,
         g.addrs == s.addrs,
         lone(s.q, 0),
-        probes_waited(g.h, g.cfg, g.l, woven(g.r, g.addrs, false, g.o, g.b, g.all()), g.r.now_state()),
     ensures
         home_slot(g.h, g.cfg, g.l, s, woven(g.r, g.addrs, false, g.o, g.b, g.all()), g.time(), g.x),
         stop(g.r, false, g.o, g.all(), g.all().len() as int) == g.r.steps.len(),
@@ -257,7 +255,6 @@ pub proof fn lemma_heard_slot(h: Seq<Ev>, cfg: SpecConfig, l: Life, s: SpecSlot,
         homebody(h, a, x),
         homebody(h, xs, x),
         given_too(h, cfg, l, a, s.q.h3s.conn.ld.now_state()),
-        unfired(n.q.h3s.conn.ld, s.q.h3s.conn.ld.steps.len() as int),
         tls(h, cfg, l, a) == tls_fold(cfg.chains, l.tp, s.q.log),
         acts_ok(cfg.chains, l.tp, n.q.log),
         ran_ok(n.q.log, n.q.tls),
@@ -322,15 +319,6 @@ pub proof fn lemma_heard_slot(h: Seq<Ev>, cfg: SpecConfig, l: Life, s: SpecSlot,
             reveal(LdRun::grew);
         }
     }
-    assert(probes_waited(h, cfg, l, a, r.at(o))) by {
-        reveal(home_slot);
-        reveal(LdRun::grew);
-    }
-    lemma_log_unsent(q.log, p.log.len() as int, q.log.len() as int, at, rd, cnt);
-    assert(ld_ok(r)) by {
-        reveal(starts_at);
-    }
-    lemma_probing_heard(h, cfg, l, r, n.addrs, false, o, a, xs);
     lemma_rx_slot(g, n);
 }
 
@@ -384,7 +372,6 @@ pub proof fn lemma_born_slot(h: Seq<Ev>, cfg: SpecConfig, l: Life, n: SpecSlot, 
         tls_rand(h, rd) == rt,
         ev_now(h[at]) == t,
         xs == log_acts(n.q.log, 1, n.q.log.len() as int, at, rd, 0),
-        unfired(n.q.h3s.conn.ld, 0),
     ensures
         home_slot(h, cfg, l, n, woven(n.q.h3s.conn.ld, n.addrs, false, 0, Seq::empty(), xs), t, x),
         stop(n.q.h3s.conn.ld, false, 0, xs, xs.len() as int) == n.q.h3s.conn.ld.steps.len(),
@@ -453,31 +440,7 @@ pub proof fn lemma_born_slot(h: Seq<Ev>, cfg: SpecConfig, l: Life, n: SpecSlot, 
         reveal_with_fuel(tls_fold, 2);
         reveal(Rx::begun);
     }
-    assert(ld_ok(r)) by {
-        reveal(starts_at);
-    }
-    lemma_probing_new(h, cfg, l, woven(r, n.addrs, false, 0, a, xs), r);
     lemma_rx_slot(g, n);
-}
-
-/// A log's entries are no datagrams sent.
-proof fn lemma_log_unsent(log: Seq<TlsCall>, n: int, k: int, at: int, rd: int, m: nat)
-    requires
-        0 <= k <= log.len(),
-    ensures
-        unsent_in(log_acts(log, n, k, at, rd, m)),
-    decreases k,
-{
-    let ys = log_acts(log, n, k, at, rd, m);
-    if !(k <= n || k <= 0) {
-        lemma_log_unsent(log, n, k - 1, at, rd, m);
-        let xs = log_acts(log, n, k - 1, at, rd, m);
-        assert forall|v: int| 0 <= v < ys.len() implies ((#[trigger] ys[v]) matches Act::Sent { ps, .. } ==> quic::api_spec::ld_sent::flying(ps).len() == 0) by {
-            if v < xs.len() {
-                assert(ys[v] == xs[v]);
-            }
-        }
-    }
 }
 
 // ---- what HTTP/3 read and answered ----------------------------------------------------------------------------------------
@@ -582,12 +545,6 @@ pub proof fn lemma_said_slot(h: Seq<Ev>, cfg: SpecConfig, l: Life, n: SpecSlot, 
     }
     lemma_time_said(h, a, ss);
     assert((a + ss)[0] == a[0]);
-    assert(unsent_in(ss)) by {
-        assert forall|v: int| 0 <= v < ss.len() implies ((#[trigger] ss[v]) matches Act::Sent { ps, .. } ==> quic::api_spec::ld_sent::flying(ps).len() == 0) by {
-            assert(is_said(ss[v]));
-        }
-    }
-    lemma_probing_add(h, cfg, l, a, ss, r.now_state());
 }
 
 // ---- quiet ---------------------------------------------------------------------------------------------------------------
@@ -616,6 +573,49 @@ pub proof fn lemma_said_rulings(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act
     }
 }
 
+/// The `n`th of the acts `xs`, after `a`, which has those before it: all but its steps (split from `lemma_weave_quiet` for the rlimit).
+#[verifier::spinoff_prover]
+proof fn lemma_quiet_act(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, b: Seq<Act>, xs: Seq<Act>, n: int, s: LdState, s0: LdState, x: Addr)
+    requires
+        sync(h, cfg, l, a, s, 0, x),
+        given_too(h, cfg, l, a, s0),
+        a.len() > 0,
+        frames_in(h, a) == frames_in(h, b),
+        flights(h, a) == flights(h, b) + flights(h, xs.take(n - 1)),
+        risen(h, b, xs),
+        0 < n <= xs.len(),
+        sent_or_said(xs[n - 1]),
+    ensures
+        ({
+            let ay = a + seq![xs[n - 1]];
+            &&& put(a, xs[n - 1]) == ay && ay[0] == a[0]
+            &&& sync(h, cfg, l, ay, s, 0, x)
+            &&& given_too(h, cfg, l, ay, s0)
+            &&& frames_in(h, ay) == frames_in(h, a)
+            &&& time_of(h, ay) == time_of(h, a)
+            &&& flights(h, ay) == flights(h, b) + flights(h, xs.take(n))
+            &&& flights(h, ay).is_prefix_of(flights(h, b) + flights(h, xs))
+        }),
+{
+    let y = xs[n - 1];
+    let ys = seq![y];
+    assert(put(a, y) =~= a + ys);
+    assert forall|v: int| 0 <= v < ys.len() implies mute_act(#[trigger] ys[v]) by {}
+    lemma_mute_add(h, cfg, l, a, ys, x);
+    assert(sync(h, cfg, l, a + ys, s, 0, x)) by {
+        reveal(sync);
+        lemma_waits_add(h, cfg, l, a, ys, s);
+        lemma_nears_add(h, cfg, l, a, ys, s, x);
+        lemma_said_rulings(h, cfg, l, a, b, xs, n - 1, x);
+    }
+    assert((a + ys).drop_last() =~= a);
+    assert(xs.take(n).drop_last() =~= xs.take(n - 1));
+    assert(xs.take(n).last() == y);
+    assert(flights(h, a + ys) =~= flights(h, b) + flights(h, xs.take(n)));
+    lemma_flights_first(h, b, xs, n);
+    lemma_given_add(h, cfg, l, a, ys, s0);
+}
+
 /// Datagrams sent, each before its steps.
 #[verifier::spinoff_prover]
 proof fn lemma_weave_quiet(h: Seq<Ev>, cfg: SpecConfig, l: Life, r: LdRun, addrs: Map<PathId, Addr>, tx: bool, o: int, b: Seq<Act>, xs: Seq<Act>, n: int,
@@ -635,8 +635,7 @@ proof fn lemma_weave_quiet(h: Seq<Ev>, cfg: SpecConfig, l: Life, r: LdRun, addrs
         lost_by(r, o, t),
         t <= time_of(h, b),
         given_too(h, cfg, l, b, r.at(o)),
-        steps_room(h, cfg, l, r, o, stop(r, tx, o, xs, 0), b),
-        forall|m: int| 1 <= m <= n ==> #[trigger] act_room(h, cfg, l, r, addrs, tx, o, b, xs, m),
+        made_for(h, cfg, l, r, addrs, tx, o, b, xs),
     ensures
         ({
             let a = weave(r, addrs, tx, o, b, xs, n);
@@ -652,6 +651,9 @@ proof fn lemma_weave_quiet(h: Seq<Ev>, cfg: SpecConfig, l: Life, r: LdRun, addrs
 {
     let j = stop(r, tx, o, xs, n);
     let s = r.steps;
+    assert(made_at(h, cfg, l, r, addrs, tx, o, b, xs, n)) by {
+        reveal(made_for);
+    }
     if n == 0 {
         lemma_nth_mono(s, tx, o, 0, 0);
         assert(xs.take(0) =~= Seq::<Act>::empty());
@@ -663,31 +665,15 @@ proof fn lemma_weave_quiet(h: Seq<Ev>, cfg: SpecConfig, l: Life, r: LdRun, addrs
         let i = stop(r, tx, o, xs, n - 1);
         lemma_nth_mono(s, tx, o, marks_in(xs, tx, n - 1), marks_in(xs, tx, n));
         let a = weave(r, addrs, tx, o, b, xs, n - 1);
-        let y = xs[n - 1];
-        let ys = seq![y];
-        assert(sent_or_said(y));
-        assert(put(a, y) =~= a + ys);
-        assert(act_room(h, cfg, l, r, addrs, tx, o, b, xs, n));
-        assert forall|v: int| 0 <= v < ys.len() implies mute_act(#[trigger] ys[v]) by {}
-        lemma_mute_add(h, cfg, l, a, ys, x);
-        assert(sync(h, cfg, l, a + ys, r.at(i), 0, x)) by {
-            reveal(sync);
-            lemma_waits_add(h, cfg, l, a, ys, r.at(i));
-            lemma_nears_add(h, cfg, l, a, ys, r.at(i), x);
-            lemma_said_rulings(h, cfg, l, a, b, xs, n - 1, x);
-        }
-        assert((a + ys).drop_last() =~= a);
+        let ys = seq![xs[n - 1]];
+        assert(sent_or_said(xs[n - 1]));
+        lemma_quiet_act(h, cfg, l, a, b, xs, n, r.at(i), r.at(o), x);
         assert(hushed(r, i)) by {
             reveal(hushed);
         }
-        assert(xs.take(n).drop_last() =~= xs.take(n - 1));
-        assert(xs.take(n).last() == y);
-        assert(flights(h, a + ys) =~= flights(h, b) + flights(h, xs.take(n)));
-        lemma_flights_first(h, b, xs, n);
         assert(lost_by(r, i, t)) by {
             reveal(lost_by);
         }
-        lemma_given_add(h, cfg, l, a, ys, r.at(o));
         lemma_quiet_timely(h, cfg, l, r, addrs, o, i, j, a + ys, flights(h, b) + flights(h, xs), t);
         lemma_quiet_steps(h, cfg, l, r, addrs, i, j, a + ys, x);
     }
@@ -720,6 +706,7 @@ proof fn lemma_quiet_timely(h: Seq<Ev>, cfg: SpecConfig, l: Life, r: LdRun, addr
         flights(h, a).is_prefix_of(fs),
         lost_by(r, i, t),
         t <= time_of(h, a),
+        forall|v: int| i <= v < j && (#[trigger] r.steps[v]).act is Evicted ==> spare(h, cfg, l, a),
     ensures
         timely(h, cfg, l, a, r, i, j),
 {
@@ -738,7 +725,6 @@ proof fn lemma_quiet_steps(h: Seq<Ev>, cfg: SpecConfig, l: Life, r: LdRun, addrs
         sync(h, cfg, l, a, r.at(i), 0, x),
         a.len() > 0,
         timely(h, cfg, l, a, r, i, j),
-        steps_room(h, cfg, l, r, i, j, a),
     ensures
         sync(h, cfg, l, join(a, run_acts(r, addrs, i, j)), r.at(j), 0, x),
         join(a, run_acts(r, addrs, i, j)).len() > 0,
@@ -797,7 +783,7 @@ pub proof fn lemma_quiet_slot(h: Seq<Ev>, cfg: SpecConfig, l: Life, s: SpecSlot,
         lost_by(n.q.h3s.conn.ld, s.q.h3s.conn.ld.steps.len() as int, n.q.h3s.conn.now),
         n.q.h3s.conn.now <= t,
         given_too(h, cfg, l, a, s.q.h3s.conn.ld.now_state()),
-        roomed(h, cfg, l, n.q.h3s.conn.ld, n.addrs, tx, s.q.h3s.conn.ld.steps.len() as int, a, xs),
+        made_for(h, cfg, l, n.q.h3s.conn.ld, n.addrs, tx, s.q.h3s.conn.ld.steps.len() as int, a, xs),
     ensures
         home_slot(h, cfg, l, n, woven(n.q.h3s.conn.ld, n.addrs, tx, s.q.h3s.conn.ld.steps.len() as int, a, xs), t, x),
 {
@@ -821,6 +807,9 @@ pub proof fn lemma_quiet_slot(h: Seq<Ev>, cfg: SpecConfig, l: Life, s: SpecSlot,
     assert(xs.take(xs.len() as int) =~= xs);
     assert(lost_by(r, i, v)) by {
         reveal(lost_by);
+    }
+    assert(forall|v: int| i <= v < k ==> !((#[trigger] r.steps[v]).act is Evicted)) by {
+        reveal(made_for);
     }
     lemma_quiet_timely(h, cfg, l, r, n.addrs, o, i, k, weave(r, n.addrs, tx, o, a, xs, xs.len() as int), flights(h, a) + flights(h, xs), v);
     assert(hushed(r, i)) by {
@@ -869,8 +858,6 @@ pub proof fn lemma_tick_slot(h: Seq<Ev>, cfg: SpecConfig, l: Life, s: SpecSlot, 
     lemma_waits_add(h, cfg, l, a, ys, r.now_state());
     lemma_nears_add(h, cfg, l, a, ys, r.now_state(), x);
     lemma_rulings_add(h, cfg, l, x, a, ys);
-    assert(unsent_in(ys));
-    lemma_probing_add(h, cfg, l, a, ys, r.now_state());
 }
 
 } // verus!

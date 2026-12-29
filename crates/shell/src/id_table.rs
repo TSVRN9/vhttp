@@ -235,7 +235,7 @@ proof fn lemma_made(old: SpecServer, u: Unit, new: SpecServer, w: World, c: Conn
         !old.slots.contains_key(c),
     ensures
         u is Datagram,
-        route_spec(old.route, u->Datagram_d) is NewInitial,
+        shell_route(old, u->Datagram_d, u->Datagram_from) is NewInitial,
         c == new_slot(old, new),
 {
 }

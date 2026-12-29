@@ -140,6 +140,8 @@ pub fn rs_on_ack(
         res is Ok ==> crate::api_spec::ld_heard::ld_ack(old(r).ld(), final(r).ld(), k, a@, now, tp.mad),
         // And those it obliges.
         res is Ok ==> crate::api_spec::ld_heard::ld_ran(old(r).ld(), final(r).ld(), k, a@, now, tp),
+        // RFC 9002 §6.1.2: the loss pass and the loss time are by the active path's time threshold.
+        res is Ok ==> crate::api_spec::ld_heard::ld_on(old(r).ld(), final(r).ld(), active),
         old(bud).n() - final(bud).n() <= c_rs_ack(a.ranges@.len() as nat),
 {
     hide(lt_ok);
@@ -224,7 +226,7 @@ proof fn lemma_on_ack_still(o: RecSpaces, r1: RecSpaces, r: RecSpaces, k: Packet
         rs_ranged(o, r1, r, k, a, LdCause::Ack { k, a, now, q: active, mad: tp.mad }, 0),
         forall|k2: PacketKind| #[trigger] r.store(k2).ents().len() == r1.store(k2).ents().len(),
     ensures
-        rs_acked(o, r, k, a, now, tp),
+        rs_acked(o, r, k, a, now, active, tp),
 {
     let c = LdCause::Ack { k, a, now, q: active, mad: tp.mad };
     lemma_batches_rtt(r1.view(), r.view(), k, a, 0);
@@ -267,7 +269,7 @@ proof fn lemma_on_ack_moved(o: RecSpaces, r1: RecSpaces, r2: RecSpaces, r: RecSp
                 && o.store(k).ents()[i].1.path == q && o.store(k).ents()[i].1.epoch == e,
         sample is None ==> forall|i: int| 0 <= i < o.store(k).ents().len() ==> #[trigger] o.store(k).ents()[i].0 != a.largest,
     ensures
-        rs_acked(o, r, k, a, now, tp),
+        rs_acked(o, r, k, a, now, active, tp),
 {
     lemma_batches_rtt(r1.view(), r2.view(), k, a, cnt);
     lemma_after_lt(o, r1, r2, r, k);
@@ -313,7 +315,8 @@ pub open spec fn rs_ranged(o: RecSpaces, r1: RecSpaces, r: RecSpaces, k: PacketK
 }
 
 /// What `rs_on_ack` says of an ACK frame `a` of space `k` taken at `now`, beside what it keeps.
-pub open spec fn rs_acked(o: RecSpaces, r: RecSpaces, k: PacketKind, a: SpecAck, now: u64, tp: AckTp) -> bool {
+pub open spec fn rs_acked(o: RecSpaces, r: RecSpaces, k: PacketKind, a: SpecAck, now: u64, q: PathId, tp: AckTp) -> bool {
+    &&& crate::api_spec::ld_heard::ld_on(o.ld(), r.ld(), q)
     &&& forall|k2: PacketKind| k2 != k ==> #[trigger] r.store(k2).largest_acked_spec() == o.store(k2).largest_acked_spec()
     &&& lt_ok(o) ==> lt_ok(r)
     &&& rec_ack_step(o.view(), r.view(), k, a, now, tp)
@@ -466,6 +469,7 @@ proof fn lemma_ack_heard(o: RecSpaces, r1: RecSpaces, r2: RecSpaces, r: RecSpace
         ack_exact(o, r, k, a),
     ensures
         crate::api_spec::ld_heard::ld_ack(o.ld(), r.ld(), k, a, now, mad),
+        crate::api_spec::ld_heard::ld_on(o.ld(), r.ld(), q),
 {
     reveal(ack_exact);
     let c = LdCause::Ack { k, a, now, q, mad };
@@ -477,6 +481,7 @@ proof fn lemma_ack_heard(o: RecSpaces, r1: RecSpaces, r2: RecSpaces, r: RecSpace
         assert(!ack_contains(a, s[x].0));
     }
     crate::api_spec::ld_heard::lemma_ld_ack(o.ld(), r1.ld(), r.ld(), k, a, now, q, mad);
+    crate::api_spec::ld_heard::lemma_ld_on(o.ld(), r1.ld(), r.ld(), k, a, now, q, mad);
 }
 
 /// `rs_on_ack`'s `rtt_ack_framed` clause from `rs_ack_after`'s (its `old` is `m`, past the ranges, which kept the estimators and
@@ -1404,6 +1409,7 @@ proof fn lemma_range_moved(o: RecSpaces, r: RecSpaces, k: PacketKind, lo: u64, h
         records: crate::sent_store::recs_view(e.subrange(i, j)),
         next: 0,
         floor: crate::api::recovery::pc_floor(o.view(), k),
+        est: o.view().rtt,
     };
     lemma_moved(e, n, o.view().backlog, r.view().backlog, c, k, lo, hi, i, j);
 }
@@ -1433,6 +1439,7 @@ proof fn lemma_lost_moved(o: RecSpaces, r: RecSpaces, k: PacketKind, n: int)
         records: crate::sent_store::recs_view(e.subrange(0, n)),
         next: 0,
         floor: crate::api::recovery::pc_floor(o.view(), k),
+        est: o.view().rtt,
     };
     lemma_moved(e, r.store(k).ents(), o.view().backlog, r.view().backlog, c, k, 0, u64::MAX, 0, n);
 }
@@ -1561,7 +1568,7 @@ proof fn lemma_ack_conn(c0: Connection, c1: Connection)
 
 impl Connection {
     /// An ACK frame of space `k` on the budgeted chain (QC6-CUT5 O1; RFC 9002 A.7): `rs_on_ack` on `rs` with the clock
-    /// clamped to the latest send (ruling QC6A2-R4), the active path's estimator and the peer's `max_ack_delay`. The
+    /// clamped to the latest send (ruling QC6A2-R4), the estimator of the path `at` (active as the datagram arrived) and the peer's `max_ack_delay`. The
     /// acknowledged records' frames are the backlog's (`backlog_step`, ruling L-QC-1).
     #[verifier::spinoff_prover]
     pub(super) fn on_ack_frame_rs(
@@ -1569,10 +1576,12 @@ impl Connection {
         k: PacketKind,
         a: &AckFrame,
         now: u64,
+        at: PathId,
         Tracked(bud): Tracked<&mut Budget>,
     ) -> (r: Result<(), u64>)
         requires
             old(self).wf(),
+            old(self).paths.has(at),
             old(self).phase_spec() is Open,
             rfc_ack_ranges_valid(a.largest, a.first_range, a.ranges@),
             crate::frame::frame_wf(SpecFrame::Ack(a@)),
@@ -1596,6 +1605,7 @@ impl Connection {
             // else moves.
             r is Ok ==> rec_ack_step(old(self).rs_view()->0, final(self).rs_view()->0, k, a@, now, old(self).peer_ack_tp_spec()),
             r is Ok ==> crate::api_spec::ld_heard::ld_acked(old(self).ld_run(), final(self).ld_run(), k, a@, now, old(self).peer_ack_tp_spec()),
+            r is Ok ==> crate::api_spec::ld_heard::ld_on(old(self).ld_run(), final(self).ld_run(), crate::api_spec::evict::path_slot(at)),
             r is Err ==> final(self).rs == old(self).rs,
             // T4: the verdict, and what moved (frame_stop.rs).
             old(self).phase_spec() is Open ==> forall|d: Seq<u8>| #[trigger] Connection::frame_judged(*old(self), *final(self), k, d, SpecFrame::Ack(a@), r),
@@ -1611,7 +1621,8 @@ impl Connection {
             self.paths.lemma_wf();
             assert(c0.wf_pn());
         }
-        let a_path = self.paths.active();
+        // RFC 9002 §6.1.2: the path active as the datagram arrived, not one a frame before this one moved to.
+        let a_path = at;
         let tp = self.peer_ack_tp();
         proof {
             assert(self.paths.ids().contains(a_path));

@@ -315,7 +315,7 @@ pub proof fn lemma_too_small_close_kept_rejects(h: Seq<Ev>, cfg: SpecConfig, l: 
         must_close(h, cfg, l, a),
         !closed_by_them(h, a) && !spent(h, cfg, l, a),
         may_answer(h, cfg, l, a),
-        !close_in(a, k) && keys_of(h, cfg, l, a, k, 0) is Some && !discarded(h, cfg, l, a, k),
+        !close_in(a, k) && keys_of(h, cfg, l, a, k, 0) is Some && !space_done(h, cfg, l, a, k),
         k is OneRtt ==> hs_complete(h, cfg, l, a),
     ensures
         !asleep_ok(h, cfg, l, a, until),
@@ -491,13 +491,13 @@ pub proof fn lemma_spent_settles_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a
     lemma_debt(h, cfg, l, a, until, Duty::Settle(i));
 }
 
-pub proof fn lemma_settle_able(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, i: int)
+proof fn lemma_settle_able(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, i: int)
     ensures
         able(h, cfg, l, a, Duty::Settle(i)),
 {
 }
 
-pub proof fn lemma_settle_due(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, until: Option<u64>, i: int)
+proof fn lemma_settle_due(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, until: Option<u64>, i: int)
     requires
         !ending(h, cfg, l, a) && !no_path(h, cfg, l, a) && !lapsed(h, cfg, l, a),
         0 <= i < pkts(h, a).len() && uncounted(h, cfg, l, a, pkts(h, a)[i]),

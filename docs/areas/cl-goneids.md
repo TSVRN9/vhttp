@@ -1,0 +1,24 @@
+# cl-goneids: `gone_excused`, the client's IDs and the packet numbers (row e5-deadlines, premise `acts_allowed`)
+
+Branch `phase-cl-goneids`, on `phase-cl-gone`. Its note: docs/areas/cl-gone.md.
+
+## `told_retire` (proved)
+
+A connection to one address is no longer excused of `gone_ok` because a packet of the client's had us retire connection IDs.
+`gone_idle::gone_excused` asks `gone_home::gone_else_home`, which is `gone_told::gone_else_said` less `master::told_retire`
+(`gone_home::lemma_home_rejects`: a life with that ground alone is excused no more). `master.rs` and the server are unchanged.
+
+| What | Where |
+|---|---|
+| quic closes for want of an ID only when another path holds the current one (`cur_taken`), so `stranded` has two paths | `conn/cids.rs` (`two_paths`), `conn/stream_count.rs` (`conn_stranded`, `conn_two_paths`) |
+| a call that ends a connection by retirement leaves it `conn_stranded` | quictls `resets::drained_by`, `ends::call_over` |
+| the run's reason `retire_end` has the second path | shell `gone.rs` |
+| a slot of a life that stayed at one address has that address alone, so one path | `gone_home::lemma_addrs_home`, `lemma_one_path` |
+
+The ID at or past the floor that a NEW_CONNECTION_ID leaves is `PeerCids::wf`'s (one entry at least, none below the floor), and was
+proved before. What was missing is that one path never finds it taken. `stranded`'s other half, "no unused ID", does not tell the two
+apart: a repeat that raises Retire Prior To to the highest ID leaves that one, used, and the connection goes on with it.
+
+## Numbers used up
+
+See docs/areas/cl-goneids-pn.md.

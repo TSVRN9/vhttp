@@ -384,7 +384,7 @@ proof fn lemma_echo_room(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<Sp
         reveal(slot_met);
         reveal(crate::home_full::stands_met);
     }
-    crate::home_fits::lemma_tracked_any(h, cfg, ls, run, units, k, c);
+    crate::home_owed::lemma_tracked_any(h, cfg, ls, run, units, k, c);
 }
 
 /// The queue of the client's one path is empty, where a full datagram may go there.

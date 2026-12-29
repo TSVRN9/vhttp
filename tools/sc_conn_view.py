@@ -41,6 +41,7 @@ DOMAIN = {
     'local_cids': 'cids', 'peer_cids': 'cids', 'cid_updates': 'cids', 'tokens_registered': 'cids',
     'issued_g': 'cids', 'add_mark': 'cids', 'od_add': 'cids', 'routed_g': 'cids', 'dirty_g': 'cids',
     'out_log': None, 'rx_log': None, 'polled': None, 'tls_out': None,
+    'redraw_at': None,
 }
 # View fields that are no Connection field (QC-6b): each space's sent packet numbers are the recovery's store's
 # (`Connection::sent`), so the view packs them from `rs` and a body's `pns_of(<c>.rs.store(k))` reads them back.
@@ -65,11 +66,11 @@ FRAME_WRITES = {
     'crypto_write': {'ctx_h', 'ctx_i', 'lc', 'tls_left', 'tls_out'},
     'discard_closed': {'cid_updates', 'crx_h', 'crx_i', 'ctx_h', 'ctx_i', 'events', 'lc', 'live_h', 'live_i', 'local_cids', 'recv_1', 'recv_h', 'recv_i', 'sent_h', 'sent_i'},
     'free_teardown': {'crx_1', 'crx_h', 'crx_i', 'ctx_h', 'ctx_i', 'dead'},
-    'on_datagram': {'chal_used', 'cid_updates', 'crx_1', 'crx_h', 'crx_i', 'ctx_h', 'ctx_i', 'dead', 'events', 'idle', 'issued_g', 'lc', 'live_i', 'local_cids', 'now', 'paths', 'peer_cids', 'pend', 'recv_1', 'recv_h', 'recv_i', 'rx_log', 'sent_1', 'sent_h', 'sent_i', 'spin', 'streams'},  # not live_h: RFC 9001 §4.9.2, TLS ends the Handshake space, no packet does
-    'on_handshake_complete': {'chal_used', 'cid_updates', 'complete', 'crx_h', 'crx_i', 'ctx_h', 'ctx_i', 'dead', 'hs_done', 'issued_g', 'lc', 'live_h', 'live_i', 'local_cids', 'now', 'peer_tp', 'recv_h', 'recv_i', 'sent_h', 'sent_i', 'spin', 'streams'},
+    'on_datagram': {'chal_used', 'cid_updates', 'crx_1', 'crx_h', 'crx_i', 'ctx_h', 'ctx_i', 'dead', 'events', 'idle', 'issued_g', 'lc', 'live_i', 'local_cids', 'now', 'paths', 'peer_cids', 'pend', 'redraw_at', 'recv_1', 'recv_h', 'recv_i', 'rx_log', 'sent_1', 'sent_h', 'sent_i', 'spin', 'streams'},  # not live_h: RFC 9001 §4.9.2, TLS ends the Handshake space, no packet does
+    'on_handshake_complete': {'chal_used', 'cid_updates', 'complete', 'crx_h', 'crx_i', 'ctx_h', 'ctx_i', 'dead', 'hs_done', 'issued_g', 'lc', 'live_h', 'live_i', 'local_cids', 'now', 'peer_tp', 'redraw_at', 'recv_h', 'recv_i', 'sent_h', 'sent_i', 'spin', 'streams'},
     'on_peer_params': {'dead', 'lc', 'now', 'peer_tp', 'streams'},
     'on_reset_candidate': {'dead', 'lc', 'now', 'streams'},
-    'on_timeout': {'cid_updates', 'ctx_h', 'ctx_i', 'dead', 'issued_g', 'lc', 'local_cids', 'now', 'paths', 'peer_cids', 'pend', 'sent_1', 'sent_h', 'sent_i', 'streams'},
+    'on_timeout': {'cid_updates', 'ctx_h', 'ctx_i', 'dead', 'issued_g', 'lc', 'local_cids', 'now', 'paths', 'peer_cids', 'pend', 'redraw_at', 'sent_1', 'sent_h', 'sent_i', 'streams'},
     'on_tls_alert': {'dead', 'lc', 'now', 'streams'},
     'poll_cid_updates': {'add_mark', 'cid_updates', 'dirty_g', 'od_add', 'routed_g', 'tokens_registered'},
     'poll_stream_events': {'events', 'streams'},
@@ -97,7 +98,7 @@ VIEW_ARGS = {
                   ('count_ch(p.frames@)', 'count_ch(p.frames)')],
     'count_ch': [('s: Seq<Frame>', 's: Seq<SpecFrame>')],
 }
-SKIP = {'frame_refused', 'wf', 'settled', 'wf_parts', 'wf_streams', 'wf_amp', 'wf_pn', 'wf_log_paths', 'wf_dcids', 'wf_pieces',
+SKIP = {'frame_refused', 'owed_kept', 'wf', 'settled', 'wf_parts', 'wf_streams', 'wf_amp', 'wf_pn', 'wf_log_paths', 'wf_dcids', 'wf_pieces',
         'pieces_with', 'pend_empty', 'rs_view', 'ld_run', 'rec_st'}
 # QC6-CUT4 (ruling QC6CUT4-R1): `rs_view()`, `rs` by its view, is EXTRA_VIEW's `rs` itself: a body reads the budgeted
 # chain's recovery only through it (the liveness clause's timers), and the transcription reads the view's field.
@@ -248,9 +249,10 @@ TEXT = [
     (' d@', ' d'), ('c.wf() && ', ''), ('.rs_view()', '.rs'), ('.ld_run()', '.ld'), ('rand@', 'rand'),
 ]
 # Conjuncts the trait states apart: `wf`/`settled` (ConnApi::wf), an output container's own invariants, the cost
-# (x_conn_<op>, Task 20: every conjunct reading the old `Ghost<nat>` work count `r@`).
+# (x_conn_<op>, Task 20: every conjunct reading the old `Ghost<nat>` work count `r@`), and what PATHS_STEP has over the views
+# (`conn_owed_unsent`).
 DROP = [re.compile(x) for x in (r'^new\.wf\(\)$', r'^new\.settled\(\)$', r'^new_out\.wf\(\)$',
-                                r'^new_out\.cap\(\) == old_out\.cap\(\)$', r'\br@', r'^r matches Some\(c\) ==> c\.settled\(\)$')]
+                                r'^new_out\.cap\(\) == old_out\.cap\(\)$', r'\br@', r'^r matches Some\(c\) ==> c\.settled\(\)$', r'^r is None ==> new\.owed_kept\(old\)$')]
 
 
 # QS-4b (G1, conn/stream_count.rs): per op, the stream-count relations ConnApi's step adds, over the relation's
@@ -326,6 +328,10 @@ ENDED_STEP = {_op: ['conn_rx_ended(old, new)'] for _op in REC_STEP if _op != 'on
 ENDED_STEP['poll_transmit'] = ['conn_tx_ended(old, new)']
 ENDED_STEP['on_timeout'] = ['conn_ended_less(old, new)']
 ENDED_STEP['on_reset_candidate'] = ['conn_tail_ended(old, new)']
+# RFC 9000 §10.2.1: no op but a datagram makes a closing connection owe its close again (conn/stream_count.rs).
+for _op in ('close', 'crypto_read', 'crypto_write', 'discard_closed', 'on_handshake_complete', 'on_peer_params', 'on_reset_candidate',
+            'on_timeout', 'on_tls_alert'):
+    ENDED_STEP[_op] += ['conn_owed_kept(old, new)']
 # RFC 9000 §10.2: of the ops a turn starts with, the closing or draining period they begin ends after the turn.
 for _op in ('close', 'on_datagram', 'on_reset_candidate'):
     ENDED_STEP[_op] += ['conn_shut_now(old, new)']
@@ -339,7 +345,10 @@ PATHS_STEP = {
     'on_timeout': ['conn_paths_kept(old, new)', 'conn_paths_timed(old, new)', 'crate::api_spec::echoes::echoes_out(old, new, None)'],
     'on_handshake_complete': ['conn_spin_kept(old, new)'],
     'poll_transmit': ['conn_paths_kept(old, new)', 'conn_chals_sent(old, r)', 'conn_paths_sent(old, new, r)', 'crate::api_spec::echoes::echoes_out(old, new, r)', 'conn_sent_held(old, r)',
-                      'conn_limited(new, r)', 'crate::conn::sent_marked(new, r)', 'crate::api_spec::ld_sent::conn_sent_counted(old, new, r)', 'crate::conn::log_spun(new.v_out_log(), new.paths.spin)'],
+                      # RFC 9000 §19.16: no ID that the client retired is given again.
+                      'crate::api_spec::ids_held::ids_lived(new, r)', 'conn_owed_unsent(old, new, r is None)', 'conn_limited(new, r)', 'crate::conn::sent_marked(new, r)', 'crate::api_spec::ld_sent::conn_sent_counted(old, new, r)',
+                      # RFC 9000 §13.3: no STREAM frame begins with what a report said the client acknowledged (api_spec/ld_reported.rs).
+                      'crate::api_spec::ld_reported::poll_anew(new, r)', 'crate::conn::log_spun(new.v_out_log(), new.paths.spin)'],
 }
 # RFC 9001 §4.9 (api_spec/crypto_log.rs): which ops end the handshake or process a Handshake packet, so that the CRYPTO
 # bytes TLS writes find their space live. Every other op's frame keeps `live.complete` and `recv_h`.
@@ -348,7 +357,7 @@ HS_STEP = {
     'on_datagram': ['crate::api_spec::crypto_log::hs_moved_by(old, new, packets)'],
     # RFC 9000 §4: what we may send starts from the client's transport parameters, which stand once known.
     'on_peer_params': ['peer_tp_stands(old, new)'],
-    'poll_transmit': ['crate::api_spec::crypto_log::hs_same(old, new)'],
+    'poll_transmit': ['crate::api_spec::crypto_log::hs_same(old, new)', 'crate::api_spec::crypto_log::spaces_unrevived(old, new)'],
 }
 # Phase 9b P4 (rule 6): a datagram sent while Closing carries the recorded close (api_spec/p9c.rs), which the CRYPTO ops
 # keep (conn/stream_count.rs; the other ops' `conn_no_revival` or frame says so).
@@ -378,6 +387,9 @@ CLOSE_STEP['on_reset_candidate'] = ['crate::rfc_resets::reset_so(old, new, tail)
 CIDS_STEP = {_op: ['conn_issued_by(old, new, rand_cids(rand))'] for _op in ('on_datagram', 'on_timeout',
                                                                            'on_handshake_complete')}
 CIDS_STEP['discard_closed'] = ['conn_issued_by(old, new, Seq::empty())']
+# RFC 9000 §5.1.1 (api_spec/conn_paths.rs): an ID still short after a datagram (its draw refused, or never made) is drawn
+# again at once (`Connection::arm_redraw`).
+REDRAW_STEP = {'on_datagram': ['packets.len() > 0 && new.v_phase_spec() is Open && crate::api_spec::conn_paths::v_wants_id(new) ==> new.redraw_at == new.v_now_spec()']}
 # conn/crypto_out.rs: every CRYPTO frame sent stays a piece of its own level's bytes. `conn_issued_by` holds it for the ops
 # above; the rest of the ops whose frame leaves a send context or the log open state it alone.
 for _op in ('backlog_step', 'free_teardown', 'crypto_write', 'poll_transmit'):
@@ -470,6 +482,9 @@ def step_of(name, text, frames):
     if op in CIDS_STEP:
         kept.append('    // N9 (SCT-R10): the CIDs issued grow by the op\'s draws only (conn/cid_log.rs).\n' +
                     '\n'.join('    &&& ' + c for c in CIDS_STEP[op]))
+    if op in REDRAW_STEP:
+        kept.append('    // RFC 9000 §5.1.1: an ID still short is drawn again at once (conn/rx.rs).\n' +
+                    '\n'.join('    &&& ' + c for c in REDRAW_STEP[op]))
     doc = '/// `Connection::%s`\'s postcondition over the view (text unchanged but for the arguments\' views), less `wf`,\n' \
           '/// `settled` and the cost, which `ConnApi` states apart; plus the op\'s frame.' % op
     return doc + '\n' + sig.rstrip() + ' {\n' + '\n'.join(kept) + '\n}\n'
@@ -652,6 +667,19 @@ def callees(body, names, me):
     return out
 
 
+# Unfold lemmas whose empty body Z3 does not close (incomplete quantifiers): the body to write instead.
+HINTS = {
+    'crypto_held_ok': [
+        '    if v_crypto_held_ok(c) {',
+        '        assert forall|k: PacketKind| #![trigger c.v_crypto_held(k)] c.v_crypto_held(k) <= MAX_CRYPTO_BUFFER && c.v_crypto_base_spec(k) <= c.v_crypto_contiguous_spec(k)',
+        '            && c.v_crypto_load(k) <= MAX_CRYPTO_BUFFER + crate::aead::MAX_UDP_PAYLOAD by {',
+        '            assert(c.v_crypto_held(k) <= MAX_CRYPTO_BUFFER);',
+        '        }',
+        '    }',
+    ],
+}
+
+
 def unfold_file(vdefs):
     o = ['//! GENERATED by tools/sc_conn_view.py from the vocabulary above (do not edit by hand; rerun the tool): each',
          '//! closed accessor of `SpecConn` equals its body. A child of the vocabulary module, so it sees the closed bodies;',
@@ -666,7 +694,7 @@ def unfold_file(vdefs):
               '    ensures', '        %s == ({' % call] + ['            ' + l for l in b] + ['        }),', '{']
         if n in OPAQUE:
             o.append('    reveal(%sv_%s);' % ('SpecConn::' if method else '', n))
-        o += ['}', '']
+        o += HINTS.get(n, []) + ['}', '']
     o.append('} // verus!')
     return '\n'.join(o) + '\n'
 
@@ -831,7 +859,7 @@ def step_lemmas(d, step_text, frames, names):
             req.append('        frame_%s(old.view_spec(), new.view_spec()),' % op)
         sub = {vn: a for (vn, _), a in zip(vps, args)}
         for c in STREAMS_STEP.get(op, []) + REC_STEP.get(op, []) + ENDED_STEP.get(op, []) + PATHS_STEP.get(op, []) + HS_STEP.get(op, []) + \
-                CLOSE_STEP.get(op, []) + CIDS_STEP.get(op, []):
+                CLOSE_STEP.get(op, []) + CIDS_STEP.get(op, []) + REDRAW_STEP.get(op, []):
             req.append('        %s,' % re.sub(r'\b(%s)\b' % '|'.join(map(re.escape, sub)), lambda m: sub[m.group(1)], c))
         o += ['/// `%s`\'s ensures over the views is `conn_step_%s`.' % (n, op)] + spin('lemma_step_%s' % op) + [
               'pub(super) proof fn lemma_step_%s(%s)' % (op, ', '.join('%s: %s' % p for p in cps)), '    requires'] + req + \

@@ -100,8 +100,11 @@ pub proof fn lemma_fed_kept_of(c: SpecConn, o: SpecConn)
         quic::api_spec::conn_paths::conn_paths_kept(o, c),
         conn_rx_run(o, c, Seq::empty()),
         c.paths.paths == o.paths.paths,
+        c.out_log == o.out_log,
+        c.v_phase_spec() is Open ==> c.hs.hs_path == o.hs.hs_path,
         v_done_step(c, o),
         c.v_phase_spec() is Open ==> c.now == o.now,
+        quic::conn::conn_owed_kept(o, c),
         c.cids.peer_cids.zero_len_spec() == o.cids.peer_cids.zero_len_spec(),
     ensures
         v_fed_kept(c, o),
@@ -128,8 +131,11 @@ pub proof fn lemma_fed_kept_sent(c: SpecConn, o: SpecConn)
         quic::api_spec::conn_paths::conn_paths_kept(o, c),
         conn_rx_run(o, c, Seq::empty()),
         c.paths.paths == o.paths.paths,
+        c.out_log == o.out_log,
+        c.v_phase_spec() is Open ==> c.hs.hs_path == o.hs.hs_path,
         v_done_step(c, o),
         c.v_phase_spec() is Open ==> c.now == o.now,
+        quic::conn::conn_owed_kept(o, c),
         c.cids.peer_cids.zero_len_spec() == o.cids.peer_cids.zero_len_spec(),
     ensures
         v_fed_kept(c, o),
@@ -155,8 +161,11 @@ pub proof fn lemma_fed_kept_base(c: SpecConn, o: SpecConn)
         quic::api_spec::conn_paths::conn_paths_kept(o, c),
         conn_rx_run(o, c, Seq::empty()),
         c.paths.paths == o.paths.paths,
+        c.out_log == o.out_log,
+        c.v_phase_spec() is Open ==> c.hs.hs_path == o.hs.hs_path,
         v_done_step(c, o),
         c.v_phase_spec() is Open ==> c.now == o.now,
+        quic::conn::conn_owed_kept(o, c),
         c.cids.peer_cids.zero_len_spec() == o.cids.peer_cids.zero_len_spec(),
     ensures
         v_fed_kept(c, o),
@@ -539,7 +548,7 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
                 false
             },
             Some(Ok(t)) => {
-                self.s.on_peer_params(t, now, Tracked(b));
+                self.s.on_peer_params(t, None, now, Tracked(b));
                 proof {
                     self.s.lemma_wf();
                     lemma_cost_floor(self.s.mem_len(), 0, 0);

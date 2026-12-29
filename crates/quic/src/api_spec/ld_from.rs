@@ -94,7 +94,7 @@ pub proof fn lemma_from_one(o: LdRun, n: LdRun, act: LdAct, src: ISet<SpecPlain>
 
 proof fn lemma_from_ev(o: RecSt, n: RecSt, e: RxRecEv, cx: RxCx, i: int, src: ISet<SpecPlain>)
     requires
-        rx_rec_ev_ok(o, n, e, cx.path, cx.packets, cx.now, cx.tp),
+        rx_rec_ev_ok(o, n, e, cx.path, cx.packets, cx.now, cx.tp, cx.at),
         ev_of(e, i),
         e is Ack ==> src.contains(cx.packets[i]),
     ensures
@@ -125,8 +125,8 @@ proof fn lemma_from_ev(o: RecSt, n: RecSt, e: RxRecEv, cx: RxCx, i: int, src: IS
                 assert(frame_did(p, n.ld.steps[y].act));
             }
         },
-        // No recovery event: a PATH_CHALLENGE.
-        RxRecEv::Challenge(_, _) => lemma_from_refl(o.ld, src),
+        // No recovery event: a PATH_CHALLENGE, or a move of the connection.
+        RxRecEv::Challenge(_, _) | RxRecEv::Moved(_, _) => lemma_from_refl(o.ld, src),
         _ => lemma_from_one(o.ld, n.ld, n.ld.steps.last().act, src),
     }
 }
@@ -157,7 +157,7 @@ proof fn lemma_from_upto(o: RecSt, n: RecSt, evs: Seq<RxRecEv>, t: Seq<RecSt>, c
     } else {
         lemma_from_upto(o, n, evs, t, cx, i, src, x - 1);
         let e = evs[x - 1];
-        assert(rx_rec_ev_ok(t[x - 1], t[x - 1 + 1], e, cx.path, cx.packets, cx.now, cx.tp));
+        assert(rx_rec_ev_ok(t[x - 1], t[x - 1 + 1], e, cx.path, cx.packets, cx.now, cx.tp, cx.at));
         lemma_from_ev(t[x - 1], t[x], e, cx, i, src);
         lemma_from_cat(o.ld, t[x - 1].ld, t[x].ld, src, src, src);
     }

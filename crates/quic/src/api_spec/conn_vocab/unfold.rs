@@ -110,11 +110,13 @@ pub proof fn lemma_unfold_v_burst_live(this: SpecConn)
 pub proof fn lemma_unfold_v_burst_timed(this: SpecConn, o: SpecConn, now: u64)
     ensures
         this.v_burst_timed(o, now) == ({
-            let t = if now > o.v_now_spec() { now } else { o.v_now_spec() };
-            this.v_phase_spec() is Open ==> (this.rs matches Some(w) ==> w.burst_sent == if o.v_timers_later(t) {
-                o.rs->0.burst_sent
-            } else {
+            this.v_phase_spec() is Open ==> (this.rs matches Some(w) ==> w.burst_sent == if crate::api_spec::ld_out::ran_out(
+                this.ld,
+                o.ld.steps.len() as int,
+            ) {
                 0
+            } else {
+                o.rs->0.burst_sent
             })
         }),
 {
@@ -164,6 +166,7 @@ pub proof fn lemma_unfold_v_close_sent(this: SpecConn, o: SpecConn, n: nat)
         this.v_close_sent(o, n) == ({
             &&& n <= u64::MAX
             &&& o.lc.lc.may_send_spec(n as u64)
+            &&& this.lc.lc.phase_spec() == o.lc.lc.phase_spec()
             &&& this.v_closes() == o.v_closes() + 1
             &&& !this.lc.lc.owed_spec()
             &&& o.lc.lc.first_sent_spec() ==> this.lc.lc.budget_trace() == o.lc.lc.budget_trace().push(AmpEv::Sent(n))
@@ -532,9 +535,9 @@ pub proof fn lemma_unfold_v_ctx_weight(this: SpecConn)
 pub proof fn lemma_unfold_v_dcid_held(this: SpecConn, q: PathId, c: Seq<u8>)
     ensures
         this.v_dcid_held(q, c) == ({
-            &&& this.paths.paths.path(q).dcid == Some(c)
-            &&& forall|r: PathId|
-                #[trigger] this.paths.paths.has(r) && c.len() > 0 && r != q && this.paths.paths.path(r).dcid == Some(c)
+            &&& this.paths.paths.has(q) && this.paths.paths.path(q).dcid == Some(c)
+            &&& c.len() > 0 ==> forall|r: PathId|
+                #[trigger] this.paths.paths.has(r) && r != q && this.paths.paths.path(r).dcid == Some(c)
                     ==> this.paths.paths.path(r).peer_used == this.paths.paths.path(q).peer_used
         }),
 {
@@ -1007,6 +1010,7 @@ pub proof fn lemma_unfold_v_one_ld_later(this: SpecConn, now: u64)
             &&& later(this.v_ld_timer(), now)
             &&& later(this.v_idle_term(), now)
             &&& later(this.v_hs_term(), now)
+            &&& later(this.v_redraw_term(), now)
             &&& this.v_acks_later(now)
             &&& forall|q: PathId|
                 #[trigger] this.paths.paths.has(q) && timed(this.paths.paths.path(q)) ==> now < expiry(this.paths.paths.path(q), this.v_pto_spec())
@@ -1069,6 +1073,7 @@ pub proof fn lemma_unfold_v_path_fits(this: SpecConn, q: PathId)
                         room >= 1200
                     } else {
                         &&& !this.paths.paths.mtu_failed_spec(q)
+                        &&& crate::amp::sent_sum(this.paths.paths.amp_trace(q)) == 0
                         &&& this.v_path_packet_len(q, 4) <= this.paths.paths.budget_spec(q)
                         &&& this.v_path_packet_len(q, 4) <= room
                     }
@@ -1334,9 +1339,9 @@ pub proof fn lemma_unfold_v_rec_room_for(this: SpecConn, k: PacketKind, done: bo
                     &&& v.records_total < crate::api::recovery::MAX_RECORDS
                     &&& v.space_gen[crate::api::recovery::sp(k)] == 0
                     &&& if k is OneRtt && !this.live.complete {
-                        crate::api::recovery::send_room_spec(v, crate::api_spec::evict::path_slot(this.paths.paths.active_spec())) >= 2 * MAX_DATAGRAM
+                        !crate::api_spec::ld_run::probe_owed(v) && crate::api::recovery::send_room_spec(v, crate::api_spec::evict::path_slot(this.paths.paths.active_spec())) >= 2 * MAX_DATAGRAM
                     } else {
-                        v.probes_owed[crate::api::recovery::sp(k)] > 0 || (if done {
+                        v.probes_owed[crate::api::recovery::sp(k)] > 0 || !crate::api_spec::ld_run::probe_owed(v) && (if done {
                             crate::api::recovery::cc_room_spec(v, crate::api_spec::evict::path_slot(this.paths.paths.active_spec()))
                         } else {
                             crate::api::recovery::send_room_spec(v, crate::api_spec::evict::path_slot(this.paths.paths.active_spec()))
@@ -1381,6 +1386,19 @@ pub proof fn lemma_unfold_v_recv(this: SpecConn, k: PacketKind)
                 PacketKind::Initial => this.spaces.recv_i,
                 PacketKind::Handshake => this.spaces.recv_h,
                 PacketKind::OneRtt => this.spaces.recv_1,
+            }
+        }),
+{
+}
+
+/// `v_redraw_term`'s body.
+pub proof fn lemma_unfold_v_redraw_term(this: SpecConn)
+    ensures
+        this.v_redraw_term() == ({
+            if this.redraw_at < u64::MAX {
+                Some(this.redraw_at)
+            } else {
+                None
             }
         }),
 {
@@ -1525,6 +1543,15 @@ pub proof fn lemma_unfold_v_sent(this: SpecConn, k: PacketKind)
 {
 }
 
+/// `v_sent_at`'s body.
+pub proof fn lemma_unfold_v_sent_at(this: SpecConn, q: PathId)
+    ensures
+        this.v_sent_at(q) == ({
+            crate::amp::sent_sum(this.paths.paths.amp_trace(q))
+        }),
+{
+}
+
 /// `v_stream_backlog`'s body.
 pub proof fn lemma_unfold_v_stream_backlog(this: SpecConn)
     ensures
@@ -1634,6 +1661,7 @@ pub proof fn lemma_unfold_v_timers_cover(this: SpecConn, r: Option<u64>)
                 Phase::Open => {
                     &&& covers(r, this.v_idle_term())
                     &&& covers(r, this.v_hs_term())
+                    &&& covers(r, this.v_redraw_term())
                     &&& forall|k: PacketKind| covers(r, #[trigger] this.v_ack_term(k))
                     &&& forall|k: PacketKind| covers(r, #[trigger] this.v_rs_term(k))
                     &&& forall|q: PathId|
@@ -1664,6 +1692,7 @@ pub proof fn lemma_unfold_v_timers_later(this: SpecConn, now: u64)
                 Phase::Open => {
                     &&& later(this.v_idle_term(), now)
                     &&& later(this.v_hs_term(), now)
+                    &&& later(this.v_redraw_term(), now)
                     &&& forall|k: PacketKind| later(#[trigger] this.v_rs_term(k), now)
                     &&& forall|q: PathId|
                         #[trigger] this.paths.paths.has(q) && timed(this.paths.paths.path(q)) ==> now < expiry(
@@ -1850,6 +1879,12 @@ pub proof fn lemma_unfold_v_crypto_held_ok(c: SpecConn)
                     && c.v_crypto_load(k) <= MAX_CRYPTO_BUFFER + crate::aead::MAX_UDP_PAYLOAD
         }),
 {
+    if v_crypto_held_ok(c) {
+        assert forall|k: PacketKind| #![trigger c.v_crypto_held(k)] c.v_crypto_held(k) <= MAX_CRYPTO_BUFFER && c.v_crypto_base_spec(k) <= c.v_crypto_contiguous_spec(k)
+            && c.v_crypto_load(k) <= MAX_CRYPTO_BUFFER + crate::aead::MAX_UDP_PAYLOAD by {
+            assert(c.v_crypto_held(k) <= MAX_CRYPTO_BUFFER);
+        }
+    }
 }
 
 /// `v_crypto_read_bytes`'s body.
@@ -1913,6 +1948,7 @@ pub proof fn lemma_unfold_v_transmit_ok(o: SpecConn, c: SpecConn, d: SpecOutData
             &&& out_datagram_len(d) <= MAX_DATAGRAM
             &&& 1 <= d.packets.len() <= 3
             &&& one_rtt_last(d.packets)
+            &&& one_a_level(d.packets)
             &&& forall|i: int|
                 0 <= i < d.packets.len() ==> out_packet_wf(
                     #[trigger] d.packets[i],

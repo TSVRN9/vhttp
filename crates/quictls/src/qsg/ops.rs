@@ -218,6 +218,7 @@ proof fn lemma_run_composes(v0: SpecQuicServer, m0: SpecQuicServer, now: u64, ne
         quic::api_spec::p9c::closes_ok(new.v_conn_spec()),
         quic::conn::conn_ld_ok(v0.v_conn_spec()) && quic::conn::conn_ld_ok(new.v_conn_spec()),
         crate::api_spec::qs_link::rx_pkts(new.v_conn_spec()) == crate::api_spec::qs_acts::got_pkts(new.log),
+        quic::api::conn::conn_inv(new.h3s.conn),
     ensures
         transmit_step(v0, now, new, r, out),
 {
@@ -232,6 +233,9 @@ proof fn lemma_run_composes(v0: SpecQuicServer, m0: SpecQuicServer, now: u64, ne
         reveal(crate::api_spec::qs_link::taken_same);
     }
     crate::updates::lemma_tx_turned(v0, now, m0, m, new, r, out);
+    assert(crate::api_spec::qs_step::both_kept(v0.v_conn_spec(), new.v_conn_spec())) by {
+        reveal(crate::api_spec::qs_step::both_kept);
+    }
     lemma_transmit_composes(v0, now, m, new, r, out);
 }
 
@@ -319,6 +323,8 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
         ensures
             crate::api_spec::qs_credit::log_credit(self.view().tls.cfg, self.view().tls.tp, self.view().log, self.view().h3s.conn.v_out_log()),
             crate::api_spec::qs_link::rx_pkts(self.view().h3s.conn) == crate::api_spec::qs_acts::got_pkts(self.view().log),
+            // RFC 9000 §7.4: the client's parameters it goes by are those TLS has.
+            crate::api_spec::qs_view::peer_told(self.view().h3s.conn, self.view().tls),
             // RFC 9001 §4.9: which packet number spaces it gave up is told by its log.
             crate::api_spec::qs_gone::gone_told(self.view()),
             quic::conn::conn_ld_ok(self.view().h3s.conn),
@@ -677,6 +683,7 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
             final(self).wf(),
             qs_tx_kp(with_kp(m0, qs_updated(v0, now, r is Some)), now, final(self).view(), r, out),
             r is Some ==> out.len() == quic::datagram::packets_len(final(self).view().h3s.conn.v_out_log().last().packets),
+            !quic::conn::v_has_records(old(self).view().h3s.conn) ==> !quic::conn::v_has_records(final(self).view().h3s.conn),
             old(b).n() - final(b).n() <= 4 * k_h3s(),
             final(b).asked() <= old(b).asked(),
     {
@@ -739,6 +746,9 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
             }
             self.s.lemma_wf();
         }
+        assert(!quic::conn::v_has_records(m0.h3s.conn) ==> !quic::conn::v_has_records(mm.h3s.conn)) by {
+            reveal(quic::api_spec::h3s_compose::h3s_step_transmit);
+        }
         let (r, out) = match dg {
             Some(d) => {
                 let out = self.seal_one(&d, now, inputs, Ghost(v0), Ghost(m0), Tracked(b));
@@ -787,6 +797,10 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
         proof {
             self.s.lemma_wf();
             lemma_run_closed(v0, m0, now);
+        }
+        // A close takes no step of loss recovery.
+        assert(!quic::conn::v_has_records(v0.h3s.conn) ==> !quic::conn::v_has_records(m0.h3s.conn)) by {
+            reveal(quic::api_spec::conn_step::conn_step_close);
         }
         let (r, out) = self.seal(now, inputs, Ghost(v0), Tracked(b));
         proof {

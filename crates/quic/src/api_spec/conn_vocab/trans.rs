@@ -10,6 +10,16 @@ use super::*;
 
 verus! {
 
+/// `crypto_kept_base` composes, as `crypto_kept` does.
+pub proof fn lemma_crypto_kept_base_trans(c: SpecConn, b: SpecConn, a: SpecConn)
+    requires
+        c.v_crypto_kept_base(b),
+        b.v_crypto_kept_base(a),
+    ensures
+        c.v_crypto_kept_base(a),
+{
+}
+
 /// `crypto_kept` composes: two steps that each keep the CRYPTO state keep it across both.
 pub proof fn lemma_crypto_kept_trans(c: SpecConn, b: SpecConn, a: SpecConn)
     requires
@@ -69,7 +79,11 @@ pub proof fn lemma_polled_quiet(a: SpecConn, b: SpecConn, o0: Seq<CidUpdate>, o1
         b.v_crypto_out() == a.v_crypto_out(),
         b.v_paths_out() == a.v_paths_out(),
         b.v_close_out() == a.v_close_out(),
+        forall|k: PacketKind| #[trigger] b.v_live(k) == a.v_live(k),
+        forall|k: PacketKind| #[trigger] b.v_sent(k) == a.v_sent(k),
 {
+    assert forall|k: PacketKind| #[trigger] b.v_live(k) == a.v_live(k) by {}
+    assert forall|k: PacketKind| #[trigger] b.v_sent(k) == a.v_sent(k) by {}
     assert(b.v_left_for_ack() == a.v_left_for_ack());
     assert forall|k: PacketKind| #![trigger b.v_probe_fits(k)] #![trigger a.v_probe_fits(k)] b.v_probe_fits(k) == a.v_probe_fits(k) by {
         assert(b.v_live(k) == a.v_live(k));

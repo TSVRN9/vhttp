@@ -14,7 +14,7 @@ use super::conn_vocab::{v_complete_close_ok, v_count_ch, v_crypto_drained, v_cry
 use crate::conn::*;
 #[allow(unused_imports)]
 #[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
-use crate::conn::{ack_tells, acked_done, acked_largest, acked_ret, acks_left, acks_told, answered_in, c_dgfix, c_dgram, c_disc, c_disc_one, c_dsome, c_frame, c_frames, c_gate, c_home, c_issue_cids, c_new_cid, c_one_rtt_retire, c_owed, c_path_walk, c_pdrop, c_plain, c_plains, c_record, c_retire_cid, c_rs_ack, c_rs_fixed, c_rs_loss, c_rs_range, c_rs_ranges, c_rw_active, c_rw_path, c_rw_stale, c_unit, came, came_in, carries_also, carries_path_frame, chal_same, challenges_in, covers, crypto_chunks, crypto_frame_is, ctx_due, data_views, done_kept, done_moved, done_polled, done_rec, done_rec_to, done_report, done_sent, frame_drawn, frame_from, frame_in_datagram, frames_drawn, has_ack, has_eliciting_initial, ids_report, in_tail, initial_padded, known_path, later, mtu_failed_frames, no_close, one_if, one_rtt_last, only_acks, only_close, out_unanswered, owed_cap, packet_drawn, packet_refused, packets_pns, path_expanded, path_took, paths_took, plain_frames, pn_end, pns_built, pns_ok, polled_placed, polled_streams, pos_lt, pto_max, reason_cap, rec_ack_after, rec_ack_chain, rec_ack_step, rec_acked_batches, rec_gives, rec_left, rec_retires, recv_counted, removes_before_adds, responses_from, rets_acked, rx_burst_step, rx_ev_pos, rx_ev_recorded, rx_evs_in_order, rx_frame, rx_frame_has, rx_frames_len, rx_paths_ok, rx_rec_chain, rx_rec_complete, rx_rec_ev_ok, rx_rec_steps, spin_for, taken_crypto, taken_frames, tokens_changed, tokens_covered, took_hs, took_pn};
+use crate::conn::{ack_tells, acked_done, acked_largest, acked_ret, acks_left, acks_told, answered_in, c_assign, c_dgfix, c_dgram, c_disc, c_disc_one, c_dsome, c_frame, c_frames, c_gate, c_home, c_issue_cids, c_new_cid, c_one_rtt_retire, c_owed, c_path_walk, c_pdrop, c_plain, c_plains, c_record, c_retire_cid, c_rs_ack, c_rs_fixed, c_rs_loss, c_rs_range, c_rs_ranges, c_rw_active, c_rw_path, c_rw_stale, c_unit, came, came_in, carries_also, carries_path_frame, chal_same, challenges_in, covers, crypto_chunks, crypto_frame_is, ctx_due, data_views, done_kept, done_moved, done_polled, done_rec, done_rec_to, done_report, done_sent, frame_drawn, frame_from, frame_in_datagram, frames_drawn, has_ack, has_eliciting_initial, ids_report, in_tail, initial_padded, known_path, later, mtu_failed_frames, no_close, one_a_level, one_if, one_rtt_last, only_acks, only_close, out_unanswered, owed_cap, packet_drawn, packet_refused, packets_pns, path_expanded, path_took, paths_took, plain_frames, pn_end, pns_built, pns_ok, polled_placed, polled_streams, pos_lt, pto_max, reason_cap, rec_ack_after, rec_ack_chain, rec_ack_step, rec_acked_batches, rec_gives, rec_left, rec_retires, recv_counted, removes_before_adds, responses_from, rets_acked, rx_burst_step, rx_ev_pos, rx_ev_recorded, rx_evs_in_order, rx_frame, rx_frame_has, rx_frames_len, rx_moved_ok, rx_moves, rx_paths_ok, rx_rec_chain, rx_rec_complete, rx_rec_ev_ok, rx_rec_steps, spin_for, taken_crypto, taken_frames, tokens_changed, tokens_covered, took_hs, took_pn};
 #[allow(unused_imports)]
 use crate::mem::exact_copy;
 #[allow(unused_imports)]
@@ -168,6 +168,7 @@ pub open spec fn frame_backlog_step(old: SpecConn, new: SpecConn) -> bool {
     &&& new.rx_log == old.rx_log
     &&& new.polled == old.polled
     &&& new.tls_out == old.tls_out
+    &&& new.redraw_at == old.redraw_at
     &&& new.cids.local_cids.reset_key_spec() == old.cids.local_cids.reset_key_spec()
     &&& new.cids.local_cids.ever_spec() == old.cids.local_cids.ever_spec()
 }
@@ -233,6 +234,7 @@ pub open spec fn frame_close(old: SpecConn, new: SpecConn) -> bool {
     &&& new.rx_log == old.rx_log
     &&& new.polled == old.polled
     &&& new.tls_out == old.tls_out
+    &&& new.redraw_at == old.redraw_at
 }
 
 /// `Connection::close`'s postcondition over the view (text unchanged but for the arguments' views), less `wf`,
@@ -272,6 +274,7 @@ pub open spec fn conn_step_close(
     &&& conn_rec_same(old, new)
     // RFC 9000 §10: a silent end has its ground (conn/stream_count.rs).
     &&& conn_rx_ended(old, new)
+    &&& conn_owed_kept(old, new)
     &&& conn_shut_now(old, new)
 }
 
@@ -292,6 +295,7 @@ pub open spec fn frame_crypto_read(old: SpecConn, new: SpecConn) -> bool {
     &&& new.rx_log == old.rx_log
     &&& new.polled == old.polled
     &&& new.tls_out == old.tls_out
+    &&& new.redraw_at == old.redraw_at
 }
 
 /// `Connection::crypto_read`'s postcondition over the view (text unchanged but for the arguments' views), less `wf`,
@@ -338,6 +342,7 @@ pub open spec fn conn_step_crypto_read(
     &&& conn_rec_same(old, new)
     // RFC 9000 §10: a silent end has its ground (conn/stream_count.rs).
     &&& conn_rx_ended(old, new)
+    &&& conn_owed_kept(old, new)
     // 9b P4: the recorded close (api_spec/p9c.rs, conn/stream_count.rs).
     &&& conn_close_kept(old, new)
 }
@@ -358,6 +363,7 @@ pub open spec fn frame_crypto_write(old: SpecConn, new: SpecConn) -> bool {
     &&& new.out_log == old.out_log
     &&& new.rx_log == old.rx_log
     &&& new.polled == old.polled
+    &&& new.redraw_at == old.redraw_at
 }
 
 /// `Connection::crypto_write`'s postcondition over the view (text unchanged but for the arguments' views), less `wf`,
@@ -395,6 +401,7 @@ pub open spec fn conn_step_crypto_write(old: SpecConn, new: SpecConn, level: Pac
     &&& conn_rec_same(old, new)
     // RFC 9000 §10: a silent end has its ground (conn/stream_count.rs).
     &&& conn_rx_ended(old, new)
+    &&& conn_owed_kept(old, new)
     // 9b P4: the recorded close (api_spec/p9c.rs, conn/stream_count.rs).
     &&& conn_close_kept(old, new)
     // N9 (SCT-R10): the CIDs issued grow by the op's draws only (conn/cid_log.rs).
@@ -424,6 +431,7 @@ pub open spec fn frame_discard_closed(old: SpecConn, new: SpecConn) -> bool {
     &&& new.rx_log == old.rx_log
     &&& new.polled == old.polled
     &&& new.tls_out == old.tls_out
+    &&& new.redraw_at == old.redraw_at
     &&& new.cids.local_cids.reset_key_spec() == old.cids.local_cids.reset_key_spec()
     &&& new.cids.local_cids.ever_spec() == old.cids.local_cids.ever_spec()
 }
@@ -457,6 +465,7 @@ pub open spec fn conn_step_discard_closed(old: SpecConn, new: SpecConn) -> bool 
     &&& conn_ld_closed(old, new)
     // RFC 9000 §10: a silent end has its ground (conn/stream_count.rs).
     &&& conn_rx_ended(old, new)
+    &&& conn_owed_kept(old, new)
     // N9 (SCT-R10): the CIDs issued grow by the op's draws only (conn/cid_log.rs).
     &&& conn_issued_by(old, new, Seq::empty())
 }
@@ -477,6 +486,7 @@ pub open spec fn frame_free_teardown(old: SpecConn, new: SpecConn) -> bool {
     &&& new.rx_log == old.rx_log
     &&& new.polled == old.polled
     &&& new.tls_out == old.tls_out
+    &&& new.redraw_at == old.redraw_at
 }
 
 /// `Connection::free_teardown`'s postcondition over the view (text unchanged but for the arguments' views), less `wf`,
@@ -601,6 +611,8 @@ pub open spec fn conn_step_on_datagram(
     &&& new.v_phase_spec() is Open ==> new.v_close_spec() is None
     // N9 (SCT-R10): the CIDs issued grow by the op's draws only (conn/cid_log.rs).
     &&& conn_issued_by(old, new, rand_cids(rand))
+    // RFC 9000 §5.1.1: an ID still short is drawn again at once (conn/rx.rs).
+    &&& packets.len() > 0 && new.v_phase_spec() is Open && crate::api_spec::conn_paths::v_wants_id(new) ==> new.redraw_at == new.v_now_spec()
 }
 
 /// `on_handshake_complete` writes none of these (tools/sc_conn_view.py, from its body; ConnApi's fill proves it).
@@ -670,6 +682,7 @@ pub open spec fn conn_step_on_handshake_complete(
     &&& conn_ld_completed(old, new)
     // RFC 9000 §10: a silent end has its ground (conn/stream_count.rs).
     &&& conn_rx_ended(old, new)
+    &&& conn_owed_kept(old, new)
     // N7 (COORD-R3): the paths held (api_spec/conn_paths.rs).
     &&& conn_spin_kept(old, new)
     // N9 (SCT-R10): the CIDs issued grow by the op's draws only (conn/cid_log.rs).
@@ -694,11 +707,12 @@ pub open spec fn frame_on_peer_params(old: SpecConn, new: SpecConn) -> bool {
     &&& new.rx_log == old.rx_log
     &&& new.polled == old.polled
     &&& new.tls_out == old.tls_out
+    &&& new.redraw_at == old.redraw_at
 }
 
 /// `Connection::on_peer_params`'s postcondition over the view (text unchanged but for the arguments' views), less `wf`,
 /// `settled` and the cost, which `ConnApi` states apart; plus the op's frame.
-pub open spec fn conn_step_on_peer_params(old: SpecConn, new: SpecConn, tp: TransportParams, now: u64) -> bool {
+pub open spec fn conn_step_on_peer_params(old: SpecConn, new: SpecConn, tp: TransportParams, first: Option<u64>, now: u64) -> bool {
     &&& new.v_rx_measure() <= old.v_rx_measure()
     &&& new.v_out_log() == old.v_out_log()
     // The clock stays while the connection is open: only a datagram, the timer and a poll read it then.
@@ -706,12 +720,12 @@ pub open spec fn conn_step_on_peer_params(old: SpecConn, new: SpecConn, tp: Tran
     &&& old.v_now_spec() <= new.v_now_spec() <= crate::api_spec::ld_run::clamped(now, old.v_now_spec())
     &&& old.v_phase_spec() is Open && !(new.v_phase_spec() is Open) ==> {
         &&& new.v_phase_spec() is Closing
-        &&& new.v_close_spec() == Some((false, TRANSPORT_PARAMETER_ERROR, Seq::<u8>::empty()))
-        &&& tp@.initial_source_connection_id != Some(old.v_client_scid_spec())
+        &&& new.v_close_spec() == Some((false, match first { Some(c) => c, None => TRANSPORT_PARAMETER_ERROR }, Seq::<u8>::empty()))
+        &&& first is Some || tp@.initial_source_connection_id != Some(old.v_client_scid_spec())
     }
     &&& old.v_phase_spec() is Open && !old.v_peer_tp_known_spec() ==> (!(new.v_phase_spec() is Open)
-        <==> tp@.initial_source_connection_id != Some(old.v_client_scid_spec()))
-    &&& old.v_phase_spec() is Open && !old.v_peer_tp_known_spec() && tp@.initial_source_connection_id is None
+        <==> first is Some || tp@.initial_source_connection_id != Some(old.v_client_scid_spec()))
+    &&& old.v_phase_spec() is Open && !old.v_peer_tp_known_spec() && tp@.initial_source_connection_id is None && first is None
         ==> new.v_phase_spec() is Closing
         && new.v_close_spec() == Some((false, TRANSPORT_PARAMETER_ERROR, Seq::<u8>::empty()))
     // Accepted parameters are known, with the stream table they install (the glue's acceptance reads them, QT-2).
@@ -719,6 +733,9 @@ pub open spec fn conn_step_on_peer_params(old: SpecConn, new: SpecConn, tp: Tran
         && new.v_streams_known_spec()
     &&& !(old.v_phase_spec() is Open) ==> new.v_phase_spec() == old.v_phase_spec()
         && new.v_close_spec() == old.v_close_spec() && new.v_closes() == old.v_closes()
+    // The PTO is of the client's max_ack_delay, parameters refused too: the closing period is three PTOs (RFC 9000 §10.2).
+    &&& old.v_phase_spec() is Open && !old.v_peer_tp_known_spec() ==> new.v_peer_tp_known_spec()
+        && new.v_peer_mad_spec() == spec_ms_to_us(tp@.max_ack_delay)
     &&& new.v_tp_by(old, tp@)
     &&& new.v_crypto_kept_base(old)
     &&& new.v_crypto_end_spec(PacketKind::Initial) == old.v_crypto_end_spec(PacketKind::Initial)
@@ -735,6 +752,7 @@ pub open spec fn conn_step_on_peer_params(old: SpecConn, new: SpecConn, tp: Tran
     &&& conn_rec_same(old, new)
     // RFC 9000 §10: a silent end has its ground (conn/stream_count.rs).
     &&& conn_rx_ended(old, new)
+    &&& conn_owed_kept(old, new)
     // RFC 9001 §4.9: the handshake's spaces (api_spec/crypto_log.rs).
     &&& peer_tp_stands(old, new)
 }
@@ -753,6 +771,7 @@ pub open spec fn frame_on_reset_candidate(old: SpecConn, new: SpecConn) -> bool 
     &&& new.rx_log == old.rx_log
     &&& new.polled == old.polled
     &&& new.tls_out == old.tls_out
+    &&& new.redraw_at == old.redraw_at
 }
 
 /// `Connection::on_reset_candidate`'s postcondition over the view (text unchanged but for the arguments' views), less `wf`,
@@ -781,6 +800,7 @@ pub open spec fn conn_step_on_reset_candidate(old: SpecConn, new: SpecConn, tail
     &&& conn_rec_same(old, new)
     // RFC 9000 §10: a silent end has its ground (conn/stream_count.rs).
     &&& conn_tail_ended(old, new)
+    &&& conn_owed_kept(old, new)
     &&& conn_shut_now(old, new)
     // 9b P4: the recorded close (api_spec/p9c.rs, conn/stream_count.rs).
     &&& crate::rfc_resets::reset_so(old, new, tail)
@@ -835,6 +855,7 @@ pub open spec fn conn_step_on_timeout(old: SpecConn, new: SpecConn, now: u64, ra
     &&& conn_ld_timed(old, new)
     // RFC 9000 §10: a silent end has its ground (conn/stream_count.rs).
     &&& conn_ended_less(old, new)
+    &&& conn_owed_kept(old, new)
     // N7 (COORD-R3): the paths held (api_spec/conn_paths.rs).
     &&& conn_paths_kept(old, new)
     &&& conn_paths_timed(old, new)
@@ -857,6 +878,7 @@ pub open spec fn frame_on_tls_alert(old: SpecConn, new: SpecConn) -> bool {
     &&& new.rx_log == old.rx_log
     &&& new.polled == old.polled
     &&& new.tls_out == old.tls_out
+    &&& new.redraw_at == old.redraw_at
 }
 
 /// `Connection::on_tls_alert`'s postcondition over the view (text unchanged but for the arguments' views), less `wf`,
@@ -883,6 +905,7 @@ pub open spec fn conn_step_on_tls_alert(old: SpecConn, new: SpecConn, alert: u8,
     &&& conn_rec_same(old, new)
     // RFC 9000 §10: a silent end has its ground (conn/stream_count.rs).
     &&& conn_rx_ended(old, new)
+    &&& conn_owed_kept(old, new)
 }
 
 /// `poll_cid_updates` writes none of these (tools/sc_conn_view.py, from its body; ConnApi's fill proves it).
@@ -902,6 +925,7 @@ pub open spec fn frame_poll_cid_updates(old: SpecConn, new: SpecConn) -> bool {
     &&& new.rx_log == old.rx_log
     &&& new.polled == old.polled
     &&& new.tls_out == old.tls_out
+    &&& new.redraw_at == old.redraw_at
 }
 
 /// `Connection::poll_cid_updates`'s postcondition over the view (text unchanged but for the arguments' views), less `wf`,
@@ -961,6 +985,7 @@ pub open spec fn frame_poll_stream_events(old: SpecConn, new: SpecConn) -> bool 
     &&& new.rx_log == old.rx_log
     &&& new.polled == old.polled
     &&& new.tls_out == old.tls_out
+    &&& new.redraw_at == old.redraw_at
 }
 
 /// `Connection::poll_stream_events`'s postcondition over the view (text unchanged but for the arguments' views), less `wf`,
@@ -1010,6 +1035,7 @@ pub open spec fn frame_poll_transmit(old: SpecConn, new: SpecConn) -> bool {
     &&& new.cids.dirty_g == old.cids.dirty_g
     &&& new.rx_log == old.rx_log
     &&& new.tls_out == old.tls_out
+    &&& new.redraw_at == old.redraw_at
     &&& new.cids.local_cids.reset_key_spec() == old.cids.local_cids.reset_key_spec()
     &&& new.cids.local_cids.ever_spec() == old.cids.local_cids.ever_spec()
 }
@@ -1041,7 +1067,7 @@ pub open spec fn conn_step_poll_transmit(old: SpecConn, new: SpecConn, now: u64,
     // §8.2.1: challenge data is what was drawn for the path.
     &&& r matches Some(d) ==> old.v_challenges_recorded(d)
     // P13.
-    &&& r matches Some(d) ==> path_expanded(d, old.v_budget_at(d.path))
+    &&& r matches Some(d) ==> path_expanded(d, old.v_budget_at(d.path), old.v_sent_at(d.path))
     // P14.
     &&& r matches Some(d) ==> new.v_dcid_unshared(d)
     // MC-18: a connection with nothing to send stays open, but for want of a packet number.
@@ -1112,12 +1138,16 @@ pub open spec fn conn_step_poll_transmit(old: SpecConn, new: SpecConn, now: u64,
     &&& conn_paths_sent(old, new, r)
     &&& crate::api_spec::echoes::echoes_out(old, new, r)
     &&& conn_sent_held(old, r)
+    &&& crate::api_spec::ids_held::ids_lived(new, r)
+    &&& conn_owed_unsent(old, new, r is None)
     &&& conn_limited(new, r)
     &&& crate::conn::sent_marked(new, r)
     &&& crate::api_spec::ld_sent::conn_sent_counted(old, new, r)
+    &&& crate::api_spec::ld_reported::poll_anew(new, r)
     &&& crate::conn::log_spun(new.v_out_log(), new.paths.spin)
     // RFC 9001 §4.9: the handshake's spaces (api_spec/crypto_log.rs).
     &&& crate::api_spec::crypto_log::hs_same(old, new)
+    &&& crate::api_spec::crypto_log::spaces_unrevived(old, new)
     // 9b P4: the recorded close (api_spec/p9c.rs, conn/stream_count.rs).
     &&& close_tx_ok(old, r)
     &&& crate::api_spec::acks::conn_acks_told(old, new, r)
@@ -1141,6 +1171,7 @@ pub open spec fn frame_stream_release(old: SpecConn, new: SpecConn) -> bool {
     &&& new.rx_log == old.rx_log
     &&& new.polled == old.polled
     &&& new.tls_out == old.tls_out
+    &&& new.redraw_at == old.redraw_at
 }
 
 /// `Connection::stream_release`'s postcondition over the view (text unchanged but for the arguments' views), less `wf`,
@@ -1177,6 +1208,7 @@ pub open spec fn frame_stream_reset(old: SpecConn, new: SpecConn) -> bool {
     &&& new.rx_log == old.rx_log
     &&& new.polled == old.polled
     &&& new.tls_out == old.tls_out
+    &&& new.redraw_at == old.redraw_at
 }
 
 /// `Connection::stream_reset`'s postcondition over the view (text unchanged but for the arguments' views), less `wf`,
@@ -1217,6 +1249,7 @@ pub open spec fn frame_stream_stop_sending(old: SpecConn, new: SpecConn) -> bool
     &&& new.rx_log == old.rx_log
     &&& new.polled == old.polled
     &&& new.tls_out == old.tls_out
+    &&& new.redraw_at == old.redraw_at
 }
 
 /// `Connection::stream_stop_sending`'s postcondition over the view (text unchanged but for the arguments' views), less `wf`,
@@ -1258,6 +1291,7 @@ pub open spec fn frame_stream_write(old: SpecConn, new: SpecConn) -> bool {
     &&& new.rx_log == old.rx_log
     &&& new.polled == old.polled
     &&& new.tls_out == old.tls_out
+    &&& new.redraw_at == old.redraw_at
 }
 
 /// `Connection::stream_write`'s postcondition over the view (text unchanged but for the arguments' views), less `wf`,

@@ -34,8 +34,9 @@ verus! {
 // =====================================================================================================================
 
 /// The number of the packet `p` at `off` of `h[at]` was refused at its turn, `x` acts into the life, for a full record, and by the offsets in the acts it was not
-/// its turn, which the master asks for.
+/// its turn, which the master asks for. Only of a packet in error: any other is in order.
 pub open spec fn full_oddly(h: Seq<Ev>, l: Life, at: int, off: nat, p: SpecPlain, bad: bool, x: int) -> bool {
+    &&& bad
     &&& first_turn(l, ev_data(h[at]), judged_after(ev_data(h[at]), off, bad), x)
     &&& full_record(h, l.acts.take(x), PacketKind::Initial, p.pn)
     &&& !in_order_at(in_turn(h, l, at), x, at, off)
@@ -43,7 +44,7 @@ pub open spec fn full_oddly(h: Seq<Ev>, l: Life, at: int, off: nat, p: SpecPlain
 
 /// Where nothing is proved of the packet at `off` of `h[at]`, that opens as `p` or is in error (`bad`), for life `l`, which `h[at]` began and which did its first `e` acts with it:
 /// - it is in error, and a later one of the datagram is (row gate-walk-errors);
-/// - its number was refused out of order (`full_oddly`).
+/// - it is in error, and its number was refused out of order (`full_oddly`).
 pub open spec fn first_left(h: Seq<Ev>, cfg: SpecConfig, l: Life, at: int, off: nat, p: SpecPlain, bad: bool, e: int) -> bool {
     ||| bad && first_behind(ev_data(h[at]), off)
     ||| exists|x: int| 0 <= x <= e && #[trigger] full_oddly(h, l, at, off, p, bad, x)
@@ -53,6 +54,14 @@ pub open spec fn first_left(h: Seq<Ev>, cfg: SpecConfig, l: Life, at: int, off: 
 #[verifier::opaque]
 pub open spec fn first_corner(h: Seq<Ev>, cfg: SpecConfig, l: Life, at: int, off: nat, g: nat, p: SpecPlain, bad: bool) -> bool {
     exists|e: int| #[trigger] birth_acts(l, at, e) && first_left(h, cfg, l, at, off, p, bad, e)
+}
+
+/// A packet that opens is in no corner of the first datagram.
+pub proof fn lemma_no_first_corner(h: Seq<Ev>, cfg: SpecConfig, l: Life, at: int, off: nat, g: nat, p: SpecPlain)
+    ensures
+        !first_corner(h, cfg, l, at, off, g, p, false),
+{
+    reveal(first_corner);
 }
 
 // =====================================================================================================================
@@ -244,6 +253,30 @@ proof fn lemma_was_act(l: Life, c: Seq<Act>, b: Seq<Act>, at: int, e: int, p: Sp
 // One packet
 // =====================================================================================================================
 
+/// The datagram's acts are in order at a packet of it that its turn divides them by, so the turn's are: none after them opens.
+#[verifier::spinoff_prover]
+proof fn lemma_in_order(h: Seq<Ev>, l: Life, at: int, off: nat, x: int, e: int)
+    requires
+        birth_acts(l, at, e),
+        0 <= x <= e,
+        cut_places(l, x, e, off),
+        crate::later::rest_quiet(h, l, at, e),
+    ensures
+        in_order_at(in_turn(h, l, at), x, at, off),
+{
+    lemma_birth_in(h, l, at, e);
+    let b = in_turn(h, l, at);
+    assert forall|i: int| 0 <= i < x implies ((#[trigger] b[i]) matches Act::Opened { at: m, off: o, .. } ==> m < at || m == at && o < off) by {
+        assert(b[i] == l.acts[i]);
+    }
+    assert forall|i: int| x <= i < b.len() implies ((#[trigger] b[i]) matches Act::Opened { at: m, off: o, .. } ==> m > at || m == at && o >= off) by {
+        assert(b[i] == l.acts[i]);
+        if i >= e {
+            assert(!(b[i] is Opened));
+        }
+    }
+}
+
 /// Outside the corners the answer is an act, or a number refused in order.
 #[verifier::spinoff_prover]
 proof fn lemma_first_said(h: Seq<Ev>, cfg: SpecConfig, l: Life, z: Life, at: int, off: nat, g: nat, p: SpecPlain, bad: bool) -> (r: (int, int))
@@ -265,7 +298,7 @@ proof fn lemma_first_said(h: Seq<Ev>, cfg: SpecConfig, l: Life, z: Life, at: int
 {
     reveal(first_heard);
     let d = ev_data(h[at]);
-    let e = choose|e: int| #[trigger] birth_acts(l, at, e) && (was_over(h, cfg, l, e, at + 1) && had_by(l, at + 1, e) || forall|off: nat, p: SpecPlain, bad: bool| #[trigger]
+    let e = choose|e: int| #[trigger] birth_acts(l, at, e) && crate::later::rest_quiet(h, l, at, e) && (was_over(h, cfg, l, e, at + 1) && had_by(l, at + 1, e) || forall|off: nat, p: SpecPlain, bad: bool| #[trigger]
         first_shows(d, off, p, bad) ==> !bad && act_since(l, 0, e as nat, at, p) || first_reason(h, l, d, e, off, p, bad));
     if was_over(h, cfg, l, e, at + 1) && had_by(l, at + 1, e) {
         crate::packets_left::lemma_over_carried(h, cfg, l, z, at, at + 1, e);
@@ -279,8 +312,11 @@ proof fn lemma_first_said(h: Seq<Ev>, cfg: SpecConfig, l: Life, z: Life, at: int
     } else {
         let y = judged_after(d, off, bad);
         let x = choose|x: int| 0 <= x <= e && #[trigger] first_turn(l, d, y, x) && (was_opened(l.acts.take(x), PacketKind::Initial, p.pn) || full_record(
-            h, l.acts.take(x), PacketKind::Initial, p.pn));
+            h, l.acts.take(x), PacketKind::Initial, p.pn)) && cut_places(l, x, e, y);
         assert(!full_oddly(h, l, at, off, p, bad, x));
+        if !bad && full_record(h, l.acts.take(x), PacketKind::Initial, p.pn) {
+            lemma_in_order(h, l, at, off, x, e);
+        }
         (e, x)
     }
 }

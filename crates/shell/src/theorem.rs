@@ -48,6 +48,8 @@ use quic::payload::PacketKind;
 use quic::route::{CidUpdate, ConnId, SpecRoute, SpecTable, MAX_CONNS};
 #[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
 use quic::route::find_key;
+#[cfg(verus_keep_ghost)]
+use quic::route::{header_owner, opens_connection, rfc_past_token};
 #[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
 use quic::header::{rfc_long_header, LongType, SpecHeader};
 #[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
@@ -228,7 +230,7 @@ pub open spec fn all_ended(s: SpecServer) -> bool {
 /// the server waited only with nothing to do (`requests::at_rest`, clause E2), every connection's own invariants kept.
 pub open spec fn observe_ok(old: SpecServer, e: Ev, new: SpecServer) -> bool {
     &&& match e {
-        Ev::Clock { read, now, slept } => read < u64::MAX && now == (if read > old.last_now { read } else { old.last_now }) && new.last_now == now && (slept
+        Ev::Clock { read, now, slept } => read < crate::io::CLOCK_END && now == (if read > old.last_now { read } else { old.last_now }) && new.last_now == now && (slept
             is Some ==> crate::requests::at_rest(old) && crate::dropped::slots_sound(old)),
         Ev::Rand { .. } => new.last_now == old.last_now,
         Ev::DfRequested { .. } => new.last_now == old.last_now,
@@ -614,10 +616,11 @@ pub open spec fn holds_addr(s: SpecSlot, from: Addr) -> bool {
 //# associated with the remote address on which the datagram was
 //# received.
 /// Where the shell takes datagram `d` from `from`: as the table says (`route_spec`), but a reset token counts only at an address of its
-/// connection. From any other address the datagram names no connection (row reset-token-addr: finer than a connection's addresses, ID by ID, is open).
+/// connection. From any other address the datagram goes on past the token's rule: a new connection, Version Negotiation or nobody's
+/// (`rfc_past_token`; row reset-token-addr: finer than a connection's addresses, ID by ID, is open).
 pub open spec fn shell_route(old: SpecServer, d: Seq<u8>, from: Addr) -> SpecRoute {
     match route_spec(old.route, d) {
-        SpecRoute::Reset(c) if old.slots.contains_key(c) && !holds_addr(old.slots[c], from) => SpecRoute::Drop,
+        SpecRoute::Reset(c) if old.slots.contains_key(c) && !holds_addr(old.slots[c], from) => rfc_past_token(d),
         r => r,
     }
 }
@@ -685,11 +688,26 @@ proof fn lemma_refused_initial(v0: SpecServer, s1: SpecServer, d: Seq<u8>, from:
     reveal(refused_close);
 }
 
+/// The shell takes a datagram for a new connection only where its DCID is nobody's and it is an Initial that may open one.
+pub proof fn lemma_new_initial(s: SpecServer, d: Seq<u8>, from: Addr)
+    requires
+        shell_route(s, d, from) == SpecRoute::NewInitial,
+    ensures
+        fresh_initial(d, s.route),
+{
+}
+
+/// An Initial that may open a connection, whose DCID is nobody's.
+pub open spec fn fresh_initial(d: Seq<u8>, t: SpecTable) -> bool {
+    let h = quic::header::rfc_header(d, quic::cid::LOCAL_CID_LEN as nat);
+    header_owner(h, t) is None && opens_connection(d, h)
+}
+
 /// A datagram routed as a new connection is an Initial, with IDs of at most 20 bytes.
 #[verifier::spinoff_prover]
 pub proof fn lemma_initial_ids(d: Seq<u8>, t: SpecTable)
     requires
-        route_spec(t, d) == quic::route::SpecRoute::NewInitial,
+        fresh_initial(d, t),
     ensures
         initial_of(d) matches Some((dcid, scid, _)) && dcid.len() <= 20 && scid.len() <= 20,
         d.len() >= quic::codes::MIN_INITIAL_DATAGRAM,
@@ -705,13 +723,14 @@ pub proof fn lemma_initial_ids(d: Seq<u8>, t: SpecTable)
 #[verifier::spinoff_prover]
 pub proof fn lemma_retry_not_refused(old: SpecServer, d: Seq<u8>, from: Addr, now: u64, rnd: SpecRand, new: SpecServer)
     requires
-        route_spec(old.route, d) == quic::route::SpecRoute::NewInitial,
+        shell_route(old, d, from) == quic::route::SpecRoute::NewInitial,
         retry_sent(old, d, from, now, rnd, new),
     ensures
         !refused_sent(old, d, from, now, new),
 {
     hide(route_spec);
     reveal(refused_close);
+    lemma_new_initial(old, d, from);
     lemma_initial_ids(d, old.route);
     let (dcid, scid, _) = initial_of(d)->Some_0;
     let e = (retry_stamp(now) + retry_ttl_us()) as u64;
@@ -768,7 +787,7 @@ proof fn lemma_refused_admitted(v0: SpecServer, s1: SpecServer)
 #[verifier::spinoff_prover]
 proof fn lemma_new_dispatch(v0: SpecServer, s1: SpecServer, d: Seq<u8>, from: Addr, now: u64, rnd: SpecRand)
     requires
-        route_spec(v0.route, d) == quic::route::SpecRoute::NewInitial,
+        shell_route(v0, d, from) == quic::route::SpecRoute::NewInitial,
         s1.route == v0.route,
         initial_ok(v0, d, from, now, rnd, s1),
     ensures
@@ -784,7 +803,7 @@ proof fn lemma_new_dispatch(v0: SpecServer, s1: SpecServer, d: Seq<u8>, from: Ad
 #[verifier::spinoff_prover]
 pub proof fn lemma_refused_dispatch(v0: SpecServer, s1: SpecServer, d: Seq<u8>, from: Addr, now: u64, rnd: SpecRand)
     requires
-        route_spec(v0.route, d) == quic::route::SpecRoute::NewInitial,
+        shell_route(v0, d, from) == quic::route::SpecRoute::NewInitial,
         s1.route == v0.route,
         v0.slots.dom().len() <= MAX_CONNS,
         refused_sent(v0, d, from, now, s1),
@@ -993,7 +1012,7 @@ pub open spec fn unit_step(old: SpecServer, u: Unit, new: SpecServer) -> bool {
         Unit::Observe { e } => observe_ok(old, e, new) && (e matches Ev::Clock { slept, .. } ==> crate::settled::clocked_ok(old, slept)),
         Unit::Slot { c } => slot_step(old, c, new),
         Unit::Deferred { pool } => starved(pool, old.route, None) && new == old,
-        Unit::Dropped { d, from, now, pool } => d.len() <= MAX_RECV && route_spec(old.route, d)
+        Unit::Dropped { d, from, now, pool } => d.len() <= MAX_RECV && shell_route(old, d, from)
             is NewInitial && starved(pool, old.route, draw_od(old.route, d)) && new == (
         SpecServer { hist: old.hist.push(Ev::Recv { now, from, bytes: d }), ..old }),
         Unit::Part { c, end, now } => old.stop && old.slots.contains_key(c) && new.slots.contains_key(c) && part_step(
@@ -2193,16 +2212,21 @@ pub open spec fn x_clash() -> nat {
     0x10_0000
 }
 
+/// The look at whether a slot's spare part of the pool is fresh (`Units::spare`): four table lookups.
+pub open spec fn x_spare() -> nat {
+    0x200_0000
+}
+
 /// A turn's units and their transmits, summed, each transmit after a drain (`x_drain`): with a timer due, its unit, the look at its pool (`x_clash`) and its transmit
 /// first (`Units::on_timer`, `Units::transmit`), then a datagram's or a backlog's unit, that connection's timer once more if it
 /// is due again (`Units::on_timer_of`), and a transmit, each at the largest size the ones before it leave. `d_out` is what both transmits send. Below `x_turn` (`lemma_two_fit`).
 pub open spec fn x_two(due: bool, d_in: nat, d_out: nat, n: nat) -> nat {
     if due {
-        x_timer(n) + x_clash() + x_drain() + x_transmit(0, n + size_step()) + x_datagram(d_in, n + 2 * size_step()) + x_timer(
+        x_timer(n) + x_clash() + x_drain() + x_transmit(0, n + size_step()) + x_datagram(d_in, n + 2 * size_step()) + x_spare() + x_timer(
             n + 3 * size_step(),
         ) + x_drain() + x_transmit(d_out, n + 4 * size_step())
     } else {
-        x_datagram(d_in, n) + x_drain() + x_transmit(d_out, n + size_step())
+        x_datagram(d_in, n) + x_spare() + x_timer(n + size_step()) + x_drain() + x_transmit(d_out, n + 2 * size_step())
     }
 }
 
@@ -2214,7 +2238,7 @@ pub open spec fn out_max() -> nat {
 /// What a turn's second half may need: a unit on the longest datagram, a timer's, then a drain and a transmit, at any size a
 /// server reaches.
 pub open spec fn x_half_max() -> nat {
-    x_datagram(MAX_RECV as nat, n_max()) + x_timer(n_max()) + x_drain() + x_transmit(out_max(), n_max())
+    x_datagram(MAX_RECV as nat, n_max()) + x_spare() + x_timer(n_max()) + x_drain() + x_transmit(out_max(), n_max())
 }
 
 /// The bytes the `Recv` events of `h` carry (T8's `d_in` over a stretch of the history).
@@ -2400,7 +2424,7 @@ pub proof fn lemma_two_fit(due: bool, d_in: nat, d_out: nat, n: nat)
     let c = c_turn_byte();
     assert(c * (d_in + 1) + c * d_out == c * (d_in + d_out + 1)) by (nonlinear_arith);
     lemma_x_drain_bound();
-    assert(x_two(due, d_in, d_out, n) <= c * (d_in + d_out + 1) + 5 * u + 2 * p * q + x_clash() + 2 * x_drain()) by {
+    assert(x_two(due, d_in, d_out, n) <= c * (d_in + d_out + 1) + 5 * u + 2 * p * q + x_clash() + x_spare() + 2 * x_drain()) by {
         assert(x_transmit(0, m) == u + p * q) by (nonlinear_arith)
             requires
                 x_transmit(0, m) == c * 0 + (u + p * q),
@@ -2426,7 +2450,7 @@ pub proof fn lemma_two_fit(due: bool, d_in: nat, d_out: nat, n: nat)
             c_turn_level() == 4 * sl,
             y == sl * (l + 1),
     ;
-    assert(5 * u + x_clash() <= 3 * t);
+    assert(5 * u + x_clash() + x_spare() <= 3 * t);
     assert(q <= tp);
     assert(2 * p * q <= 2 * p * tp) by (nonlinear_arith)
         requires
@@ -2457,7 +2481,7 @@ pub proof fn lemma_half_left(n0: nat, n1: nat, out: nat)
     assert(x_timer(n_max()) == u);
     assert(x_transmit(out_max(), n_max()) == c * out_max() + (u + p * q));
     lemma_x_drain_bound();
-    assert(x_half_max() == c * (MAX_RECV as nat + 1) + 2 * u + x_drain() + (c * out_max() + (u + p * q)));
+    assert(x_half_max() == c * (MAX_RECV as nat + 1) + 2 * u + x_drain() + (c * out_max() + (u + p * q)) + x_spare());
     assert(x_transmit(out, n1) <= x_transmit(out, n_max()));
     assert(x_timer(n0) <= u);
     assert(u == 0x4000_0000_0000 + 0x4000 * 25);
@@ -2474,7 +2498,7 @@ pub proof fn lemma_half_left(n0: nat, n1: nat, out: nat)
             q <= tp,
     ;
     assert(2 * p * tp == p * tp + p * tp) by (nonlinear_arith);
-    assert(5 * u + x_clash() + 2 * x_drain() + 2 * (c * out_max()) <= 3 * t + c * full);
+    assert(5 * u + x_clash() + x_spare() + 2 * x_drain() + 2 * (c * out_max()) <= 3 * t + c * full);
     assert(x_transmit(out_max(), n_max()) + x_drain() + x_half_max() + u + x_clash() <= X_TURN());
 }
 
@@ -2483,13 +2507,10 @@ pub proof fn lemma_half_left(n0: nat, n1: nat, out: nat)
 pub proof fn lemma_two_sum(due: bool, d_in: nat, o1: nat, o2: nat, n0: nat, n1: nat, n2: nat, n4: nat)
     requires
         due ==> n1 <= n0 + size_step() && n2 <= n1 + size_step() && n4 <= n2 + 2 * size_step(),
-        !due ==> n2 == n0 && o1 == 0 && n4 <= n2 + size_step(),
+        !due ==> n2 == n0 && o1 == 0 && n4 <= n2 + 2 * size_step(),
     ensures
-        (if due { x_timer(n0) + x_clash() + x_drain() + x_transmit(o1, n1) } else { 0 }) + x_datagram(d_in, n2) + (if due {
-            x_timer(n2 + size_step())
-        } else {
-            0
-        }) + x_drain() + x_transmit(o2, n4) <= x_two(due, d_in, o1 + o2, n0),
+        (if due { x_timer(n0) + x_clash() + x_drain() + x_transmit(o1, n1) } else { 0 }) + x_datagram(d_in, n2) + x_spare() + x_timer(
+            n2 + size_step()) + x_drain() + x_transmit(o2, n4) <= x_two(due, d_in, o1 + o2, n0),
 {
     let c = c_turn_byte();
     assert(c * o1 + c * o2 == c * (o1 + o2)) by (nonlinear_arith);
@@ -2505,7 +2526,7 @@ pub proof fn lemma_two_sum(due: bool, d_in: nat, o1: nat, o2: nat, n0: nat, n1: 
                 x_transmit(0, n0 + s) == c * 0 + x_polls(n0 + s),
         ;
     } else {
-        lemma_x_mono(n4, n0 + s);
+        lemma_x_mono(n4, n0 + 2 * s);
     }
 }
 
@@ -2624,10 +2645,10 @@ pub open spec fn n_cands() -> int {
     N_RANGES + DRAW_K
 }
 
-/// The client's DCID a datagram's `accept` registers besides the drawn CIDs (`initial_dcid`), when the route opens a
-/// connection.
+/// The client's DCID a datagram's `accept` registers besides the drawn CIDs (`initial_dcid`), when the datagram may open a
+/// connection (`shell_route`: the table's own route, or past a token of another address).
 pub open spec fn draw_od(t: SpecTable, d: Seq<u8>) -> Option<Seq<u8>> {
-    if route_spec(t, d) is NewInitial {
+    if fresh_initial(d, t) {
         initial_od(d)
     } else {
         None
