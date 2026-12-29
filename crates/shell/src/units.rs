@@ -691,6 +691,7 @@ pub trait Units<'a>: Sized + private::Sealed {
         requires
             old(self).wf(),
             old(self).view().slots.contains_key(slot),
+            crate::theorem::none_waiting(old(self).view().slots[slot].q),
             old(b).n() >= x_transmit(out_max(), old(self).size()),
         ensures
             kept(*old(io), *final(io)),
@@ -769,6 +770,8 @@ pub open spec fn sat_hs(q: SpecQuicServer) -> SpecQuicServer {
 pub proof fn sat_Units(cfg: SpecConfig, from: Addr, q: SpecQuicServer, c: ConnId)
     requires
         quictls::api::qs_resets_with(q, cfg.reset_key),
+        // ... and no record waits in its recovery's queue, as at `accept` (`Units::transmit`'s requires).
+        crate::theorem::none_waiting(q),
     ensures
         ({
             let s0 = sat_boot_view(cfg, quic::api::route::route_empty());
@@ -934,6 +937,7 @@ pub proof fn sat_Units_transmit(s: SpecServer, c: ConnId, q1: SpecQuicServer, no
     requires
         units_inv(s),
         s.slots.contains_key(c),
+        crate::theorem::none_waiting(s.slots[c].q),
         transmit_step(s.slots[c].q, now, q1, None, Seq::empty()),
         work_due(q1) ==> s.backlog.contains(c),
     ensures
@@ -947,6 +951,9 @@ pub proof fn sat_Units_transmit(s: SpecServer, c: ConnId, q1: SpecQuicServer, no
     quictls::api::lemma_accept_kept(s.slots[c].q, q1);
     assert(s.hist.take(s.hist.len() as int) =~= s.hist);
     assert(units_frame(s, s2, Some(c)));
+    assert(crate::theorem::none_waiting(q1)) by {
+        reveal(transmit_step);
+    }
     assert(sends_chain(s, c, now, s2, seq![s.slots[c].q, q1], Seq::empty()));
     lemma_sat_moved(s, c, q1);
     assert(units_inv(s2));

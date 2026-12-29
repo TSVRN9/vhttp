@@ -23,7 +23,7 @@ use vstd::prelude::*;
 
 use crate::aead::KeyPair;
 use crate::api_spec::conn_step::*;
-use crate::api_spec::conn_record_step::*;
+use crate::api_spec::conn_record::*;
 use crate::api_spec::conn_view::SpecConn;
 #[allow(unused_imports)]
 use crate::api_spec::conn_vocab::*;
@@ -1431,6 +1431,7 @@ pub proof fn sat_h3s_transmit(c: SpecConn, c2: SpecConn, now: u64, d: Option<Spe
 ))
     requires
         conn_step_poll_transmit(c, c2, now, d),
+        !crate::conn::v_has_records(c) ==> !crate::conn::v_has_records(c2),
         h3s_silent(c),
         h3s_silent(c2),
     ensures
@@ -1706,6 +1707,7 @@ pub proof fn sat_H3ServerApi(
         h3s_silent(cp),
         h3s_silent(ct),
         conn_step_poll_transmit(c, cp, now, None),
+        !crate::conn::v_has_records(c) ==> !crate::conn::v_has_records(cp),
         conn_step_on_timeout(c, ct, now, rand),
         h3s_conn_refl(ct),
         !h3s_can_start(c),

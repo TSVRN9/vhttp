@@ -21,7 +21,7 @@ pub mod conn_counted;
 pub mod conn_fed;
 #[cfg(verus_keep_ghost)]
 pub mod echoes;
-pub mod conn_record_step;
+pub mod conn_record;
 #[cfg(verus_keep_ghost)]
 pub mod conn_on;
 /// Proof only: what `conn_step_on_datagram` owes (RFC 9000 §8.2.3, §14).
@@ -177,6 +177,8 @@ pub mod opened;
 pub mod walk_order;
 pub mod walk_gen;
 pub mod p4d_pipe;
+pub mod passes;
+pub mod passes_flat;
 pub mod p6;
 pub mod p9c;
 pub mod pipe_step;

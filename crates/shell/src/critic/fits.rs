@@ -81,21 +81,32 @@ proof fn lemma_let_peer(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, at: i
 
 /// ... and that it says no stream data again.
 #[verifier::spinoff_prover]
+proof fn lemma_let_new(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, at: int, ps: Seq<SpecOutPacket>, gens: Seq<nat>, j: int, i: int)
+    requires
+        act_ok(h, cfg, l, a, Act::Sent { at, ps, gens }),
+        0 <= j < ps.len() && 0 <= i < ps[j].frames.len(),
+    ensures
+        crate::hushed::says_new(h, a, ps[j].frames[i]),
+{
+    let (now, to) = (ev_now(h[at]), ev_peer(h[at]));
+    assert(packet_allowed(h, cfg, l, a, now, to, ps, gens_at(gens, j), j));
+    assert(frame_ok(h, cfg, l, a, sent_before(h, a, now, to, ps, j, i), ps[j].kind, ps[j].pn, to, ps[j].frames[i]));
+    if let SpecFrame::ResetStream { stream_id, final_size, .. } = ps[j].frames[i] {
+        if crate::hushed::through_told(h, a, stream_id, final_size as nat) {
+            crate::cut_let::lemma_told_through(h, a, sent_before(h, a, now, to, ps, j, i), stream_id, final_size as nat);
+        }
+    }
+}
+
+#[verifier::spinoff_prover]
 proof fn lemma_let_hushed(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, at: int, ps: Seq<SpecOutPacket>, gens: Seq<nat>)
     requires
         act_ok(h, cfg, l, a, Act::Sent { at, ps, gens }),
     ensures
         crate::hushed::hushed(h, a, ps),
 {
-    let (now, to) = (ev_now(h[at]), ev_peer(h[at]));
     assert forall|j: int, i: int| 0 <= j < ps.len() && 0 <= i < ps[j].frames.len() implies crate::hushed::says_new(h, a, #[trigger] ps[j].frames[i]) by {
-        assert(packet_allowed(h, cfg, l, a, now, to, ps, gens_at(gens, j), j));
-        assert(frame_ok(h, cfg, l, a, sent_before(h, a, now, to, ps, j, i), ps[j].kind, ps[j].pn, to, ps[j].frames[i]));
-        if let SpecFrame::ResetStream { stream_id, final_size, .. } = ps[j].frames[i] {
-            if crate::hushed::through_told(h, a, stream_id, final_size as nat) {
-                crate::cut_let::lemma_told_through(h, a, sent_before(h, a, now, to, ps, j, i), stream_id, final_size as nat);
-            }
-        }
+        lemma_let_new(h, cfg, l, a, at, ps, gens, j, i);
     }
     reveal(crate::hushed::hushed);
 }

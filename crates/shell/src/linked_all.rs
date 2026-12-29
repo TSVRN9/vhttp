@@ -1589,6 +1589,56 @@ proof fn lemma_hushed_ended(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, u
     lemma_hushed_woven(h, r, addrs, true, o, b, xs);
 }
 
+/// The packets of what is woven into `b`, the acts `a` without recovery's, are apart, as those of all the acts are.
+#[verifier::spinoff_prover]
+proof fn lemma_woven_apart(h: Seq<Ev>, r: LdRun, addrs: Map<PathId, Addr>, o: int, a: Seq<Act>, a2: Seq<Act>, b: Seq<Act>, g: Seq<Act>, m: int, n: int)
+    requires
+        apart_all(pkts(h, g)),
+        starts(a),
+        starts(b),
+        strip(g) == strip(a2),
+        strip(b) == strip(a),
+        starts(g),
+        b.len() > 0,
+        m == a.len(),
+        a.len() > 0,
+        a.is_prefix_of(a2),
+        0 <= n <= a2.len() - m,
+        forall|q: int| 0 <= q < n ==> (#[trigger] a2.skip(m).take(n)[q]) is Sent,
+    ensures
+        apart_all(pkts(h, woven(r, addrs, true, o, b, a2.skip(m).take(n)))),
+{
+    let xs = a2.skip(m);
+    let zs = xs.take(n);
+    let z = b + xs;
+    assert(a2 =~= a + xs);
+    assert(pkts(h, b) == pkts(h, a)) by {
+        lemma_blind(h, a);
+        lemma_blind(h, b);
+    }
+    lemma_pkts_tail(h, b, a, xs);
+    assert(pkts(h, z) == pkts(h, g)) by {
+        assert(starts(a2)) by {
+            assert(a =~= a2.subrange(0, a.len() as int));
+            assert(a2[0] == a[0]);
+        }
+        lemma_blind(h, a2);
+        lemma_blind(h, g);
+    }
+    let f = b + zs;
+    lemma_pkts_cat(h, f, xs.skip(n));
+    assert(f + xs.skip(n) =~= z);
+    lemma_apart_first(pkts(h, f), pkts(h, z));
+    let d = woven(r, addrs, true, o, b, zs);
+    lemma_woven_strip(r, addrs, true, o, b, zs);
+    lemma_strip_cat(b, zs);
+    assert(starts(f)) by {
+        assert(f[0] == b[0]);
+    }
+    lemma_blind(h, d);
+    lemma_blind(h, f);
+}
+
 /// A datagram before the connection ended.
 #[verifier::spinoff_prover]
 proof fn lemma_hushed_before(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, i: int, c: ConnId, y: Rec, v: int)
@@ -1694,32 +1744,7 @@ proof fn lemma_hushed_before(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, 
                 reveal(unit_at);
             }
         }
-        let z = b + xs;
-        assert(a2 =~= a + xs);
-        assert(pkts(h, b) == pkts(h, a)) by {
-            lemma_blind(h, a);
-            lemma_blind(h, b);
-        }
-        lemma_pkts_tail(h, b, a, xs);
-        assert(pkts(h, z) == pkts(h, g)) by {
-            assert(starts(a2)) by {
-                assert(a2[0] == a[0]);
-            }
-            lemma_blind(h, a2);
-            lemma_blind(h, g);
-        }
-        let f = b + zs;
-        lemma_pkts_cat(h, f, xs.skip(y.n - m));
-        assert(f + xs.skip(y.n - m) =~= z);
-        lemma_apart_first(pkts(h, f), pkts(h, z));
-        let d = woven(y.r, y.addrs, true, o, b, zs);
-        lemma_woven_strip(y.r, y.addrs, true, o, b, zs);
-        lemma_strip_cat(b, zs);
-        assert(starts(f)) by {
-            assert(f[0] == b[0]);
-        }
-        lemma_blind(h, d);
-        lemma_blind(h, f);
+        lemma_woven_apart(h, y.r, y.addrs, o, a, a2, b, g, m, y.n - m);
     }
     lemma_hushed_each(h, y.r, o, b, zs, y.addrs);
     assert(zs[v] == xs[v]);

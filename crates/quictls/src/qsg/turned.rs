@@ -26,6 +26,14 @@ use quic::h3s_event::AppEvent;
 use quic::payload::PacketKind;
 use quic::route::CidUpdate;
 use tls::flight::Level;
+#[cfg(verus_keep_ghost)]
+use quic::api_spec::passes::{lemma_passes_keep, open_next_kp, pass_at, passes, PassCx};
+#[cfg(verus_keep_ghost)]
+use quic::api_spec::pipe_step::pass_cx;
+#[cfg(verus_keep_ghost)]
+use quic::api_spec::passes::lemma_pass_moved;
+#[cfg(verus_keep_ghost)]
+use quic::api_spec::p4d::SpecKeyPhase;
 
 verus! {
 
@@ -56,6 +64,24 @@ proof fn lemma_turned_aead(o: SpecQuicServer, n: SpecQuicServer, now: u64)
     }
 }
 
+/// The passes over the packets behind the first in error turn no queue back.
+proof fn lemma_turned_passes(o: SpecConn, w: PassCx, m: SpecConn, off: nat, kp: Option<SpecKeyPhase>, f: nat, n: SpecConn, kp1: Option<SpecKeyPhase>, f1: nat)
+    requires
+        passes(w, m, off, kp, f, n, kp1, f1),
+        conn_turned(o, m),
+    ensures
+        conn_turned(o, n),
+{
+    let inv = |x: SpecConn| conn_turned(o, x);
+    assert forall|a: SpecConn, z: nat, k: Option<SpecKeyPhase>, g: nat, b: SpecConn| inv(a) && #[trigger] pass_at(w, a, z, k, g, b) implies inv(b) by {
+        let r = open_next_kp(w, z, k, g);
+        lemma_pass_moved(a, b, w.path, w.d.len() as usize, r.0, r.1, w.now, w.rand, false);
+        lemma_turned_op(a, b);
+        lemma_turned_trans(o, a, b);
+    }
+    lemma_passes_keep(w, m, off, kp, f, n, kp1, f1, inv);
+}
+
 proof fn lemma_turned_pass(old: SpecQuicServer, d: Seq<u8>, path: PathId, now: u64, rand: Seq<u8>, s1: SpecQuicServer)
     requires
         h3s_step_receive_kp(old.h3s, old.keys, old.kp, old.failed_lh, qs_nn(old), d, path, now, rand, s1.h3s, s1.kp, s1.failed_lh),
@@ -63,15 +89,18 @@ proof fn lemma_turned_pass(old: SpecQuicServer, d: Seq<u8>, path: PathId, now: u
         conn_turned(old.h3s.conn, s1.h3s.conn),
 {
     reveal(h3s_step_receive_kp);
-    let rx = rx_of_kp(old.h3s.conn, old.keys, old.kp, old.failed_lh, qs_nn(old), d, now).0;
-    let c1 = choose|c1: SpecConn| #[trigger] pipe_mid(old.h3s.conn, rx, d, path, now, rand, c1, s1.h3s.conn);
-    lemma_turned_op(old.h3s.conn, c1);
-    if rx.reset_tail is Some {
+    let c0 = old.h3s.conn;
+    let x = rx_of_kp(c0, old.keys, old.kp, old.failed_lh, qs_nn(old), d, now);
+    let w = pass_cx(c0, old.keys, qs_nn(old), d, path, now, rand);
+    let (m, c1) = choose|m: SpecConn, c1: SpecConn| #[trigger] pipe_mid(w, c0, x.0, x.1, x.2, m, c1, s1.h3s.conn, s1.kp, s1.failed_lh);
+    lemma_turned_op(c0, m);
+    lemma_turned_passes(c0, w, m, x.0.end, x.1, x.2, c1, s1.kp, s1.failed_lh);
+    if x.0.reset_tail is Some {
         lemma_turned_op(c1, s1.h3s.conn);
     } else {
         lemma_turned_refl(c1);
     }
-    lemma_turned_trans(old.h3s.conn, c1, s1.h3s.conn);
+    lemma_turned_trans(c0, c1, s1.h3s.conn);
 }
 
 proof fn lemma_turned_refeed(o: SpecQuicServer, d: Seq<u8>, path: PathId, now: u64, rand: Seq<u8>, n: SpecQuicServer)

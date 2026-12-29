@@ -232,23 +232,23 @@ fn other_dcid_behind_an_unopened_first_ignored() {
     assert_eq!(c.largest_pn(PacketKind::Initial), Some(4));
 }
 
-/// An error that the gate lets through still closes, whatever lies behind it.
+/// An error that the gate lets through closes at its turn, and the packet behind it is not processed (RFC 9000 §12.2, §10.2).
 #[test]
 fn error_in_front_closes() {
     let mut c = accepted_a2();
     receive(&mut c, &[reserved_pn(4), ini(&[], 3, vec![Frame::Ping], 1200 - 42 - 39)].concat(), 0, 5, &rnd(2), &K);
     assert_eq!(c.phase(), Phase::Closing);
     assert_eq!(c.close_info(), &Some((false, 0x0a, vec![])));
-    assert_eq!(c.largest_pn(PacketKind::Initial), Some(3));
+    assert_eq!(c.largest_pn(PacketKind::Initial), Some(2));
 }
 
-/// The datagram that begins a connection: the first packet that opens begins it. The one in error in front names no Source Connection ID, so it is not of that
-/// connection (RFC 9000 §7.2) and closes nothing.
+/// The datagram that begins a connection, its first packet in error: it authenticated, so it begins the connection and closes it (RFC 9000 §17.2), and the
+/// Initial behind it is not processed (§12.2: each packet at its turn; docs/rca/2026-12-26-walk-before-the-gate.md).
 #[test]
-fn first_packet_behind_an_error_begins() {
+fn first_packet_in_error_closes_before_the_next() {
     let c = accept_datagram(&[reserved_pn(4), ini(&C1, 2, crypto(), 1200 - 42 - 291)].concat(), 0, 0, &rnd(1), &ltp(), &K).0.expect("accepted");
-    assert_eq!(c.phase(), Phase::Open);
-    assert_eq!(c.largest_pn(PacketKind::Initial), Some(2));
+    assert_eq!(c.phase(), Phase::Closing);
+    assert_eq!(c.close_info(), &Some((false, 0x0a, vec![])));
 }
 
 #[test]

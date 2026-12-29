@@ -63,12 +63,6 @@ pub open spec fn came_to(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, b: S
     &&& off < d.len() ==> forall|i: int| x <= i < b.len() ==> ((#[trigger] b[i]) matches Act::Opened { off: o, p, .. } ==> p.kind is OneRtt || off <= o)
 }
 
-/// Behind `off` lies a packet in error too, or a 1-RTT packet, which may break the rules of key updates (RFC 9001 §6.2, §6.4): of the packets in error of
-/// one datagram the server judges the last alone (row gate-walk-errors).
-pub open spec fn before_error(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, d: Seq<u8>, off: nat) -> bool {
-    exists|x: nat, q: SpecPlain, bad: bool| off < x && #[trigger] there(h, cfg, l, a, d, x, q, bad) && (bad || q.kind is OneRtt)
-}
-
 // ---- a key of the log is the life's ---------------------------------------------------------------------------------------
 
 proof fn lemma_there_too(d: Seq<u8>, off: nat)
@@ -163,18 +157,6 @@ pub proof fn lemma_before_front(h: Seq<Ev>, cfg: SpecConfig, l: Life, q: SpecQui
 {
     let x = choose|x: nat| x < off && #[trigger] lies_at(q, d, x, p, false);
     lemma_lies_there(h, cfg, l, q, d, x, p, false);
-}
-
-pub proof fn lemma_errs_front(h: Seq<Ev>, cfg: SpecConfig, l: Life, q: SpecQuicServer, d: Seq<u8>, y: nat, off: nat)
-    requires
-        stands(h, cfg, l, q),
-        errs_at(q, d, y),
-        off < y,
-    ensures
-        before_error(h, cfg, l, l.acts, d, off),
-{
-    let (p, b) = choose|p: SpecPlain, b: bool| #[trigger] lies_at(q, d, y, p, b) && (b || p.kind is OneRtt);
-    lemma_lies_there(h, cfg, l, q, d, y, p, b);
 }
 
 // ---- what the life had opened then ----------------------------------------------------------------------------------------
@@ -313,7 +295,7 @@ proof fn lemma_came_to(h: Seq<Ev>, cfg: SpecConfig, l: Life, q: SpecQuicServer, 
         took(h, l.acts, q.h3s.conn.rx_log),
         took(h, b.take(x), rx_then(q, path, t, ps, taken, i)),
         0 <= i <= taken.len() == ps.len(),
-        forall|j: int| 0 <= j < i ==> lies_before(q, d, off, #[trigger] ps[j]),
+        forall|j: int| 0 <= j < i && #[trigger] taken[j] ==> lies_before(q, d, off, ps[j]),
     ensures
         came_to(h, cfg, l, l.acts, b, d, off, x),
 {
