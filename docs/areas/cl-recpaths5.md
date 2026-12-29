@@ -30,13 +30,14 @@ At one address all three hold. Nothing is wired into `master.rs`.
 
 - `rtts_told`, `ends_road`, `cuts_told`, `never_held` from a run; then `master.rs` takes `lemma_paths_kept` and `lemma_paths_took` for
   lives at several addresses.
-- `never_held` (a close held back at an address the server moved to and had not validated). quic's `close_out` bounds a confirmed,
-  reasonless close by `CLOSE_BARE_MAX` (64), and `gone::holds_back` now says so: no statement in `master.rs` changes for this. Still to
-  prove of the path at the clock read: (a) its recorded close has no reason: `gens::slots_led` gives it at every view
-  (`aead_worn::worn_told`, `why_so`); (b) it was sent nothing, or `asked_ever` holds; this needs, over the run, that a datagram to an
-  unvalidated path whose challenge is owed carries it (quic says so per `poll_transmit`); (c) 29 bytes at least came in on it, the
-  shortest packet that opens under an 8-byte ID: a quic fact about a path's count, not yet looked for. If (b) has a counterexample,
-  the state is to be kept as for a late close (a server change).
+- `never_held` (a close held back at an address the server moved to and had not validated). No statement in `master.rs` changes for it:
+  `gone::holds_back` takes quic's `CLOSE_BARE_MAX`. (a) is proved: `gone_paths::lemma_held_bare`.
+  (b) and (c), read on paper, no counterexample found, nothing proved. "Sent nothing on the new path" is too strong: a probed path can
+  have spent its budget on PATH_RESPONSEs. What holds it up is that the datagram that moves the server onto a path adds three times its
+  length (29 bytes at least) to that path's budget, and every send there afterwards carries the owed PATH_CHALLENGE (`asked_ever`).
+  So one quic invariant of the path set covers both: the active path, not validated and never challenged, has `CLOSE_BARE_MAX` of
+  budget. Still to check while proving it: a challenge owed again after its expiry, and a failed validation moving back (to a
+  validated path, as far as read). The shell then needs "never challenged" from `!asked_ever` over the run.
 
 ## Checked
 
@@ -49,3 +50,6 @@ At the quic half of the close bound: `quick.sh` on `quic/{conn,conn::tx_close,co
 At the `holds_back` bound: `quick.sh` on `shell/{gone,gone_tied,gone_held,gone_kept,gone_paths,gone_pn,gone_told,shut_ticks,shut_silent,over_why}`
 (seed 0); `gone_pn::lemma_dry_step` by `dev.sh` on seeds 0-2; `cargo test --workspace`. `lemma_dry_step` was at 117% before this branch's
 changes to quic and `gone.rs` (seen by `dev.sh` with them reverted to a86a06318); it is at 10% now.
+
+At `lemma_held_bare`: `quick.sh` on `shell/{gone_paths,gone_paths_took}` (seed 0); the lemma by `dev.sh` on seeds 0-4; `cargo test
+--workspace`; textgate, comment_gate.
