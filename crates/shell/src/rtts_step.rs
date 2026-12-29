@@ -6,6 +6,9 @@ use vstd::prelude::*;
 
 use crate::exact::*;
 use crate::gone_paths::{open_one, rtts_at};
+use crate::home_unit::hears;
+#[cfg(verus_keep_ghost)]
+use quictls::one_short::short_at_end;
 use crate::lives::*;
 use crate::master::*;
 use crate::paths_agree::pkt_kept;
@@ -16,10 +19,16 @@ use crate::paths_run::{open_led, rtt_told, rtt_view};
 use crate::paths_unit::{roads_kept, Dg};
 use crate::pathed::road;
 use crate::road_upto::*;
+use crate::calm_road::{calm_before, lemma_calm_road};
 use crate::slept::*;
 use crate::theorem::*;
 use crate::woven::*;
+use quic::api_spec::ld_run::LdRun;
+use quic::datagram::PathId;
+use quic::frame::SpecFrame;
 use quic::payload::PacketKind;
+use quictls::glue::TlsCall;
+use quic::codes::MIN_INITIAL_DATAGRAM;
 use quic::route::ConnId;
 #[cfg(verus_keep_ghost)]
 use quictls::api_spec::qs_ran::ack_tp_in;
@@ -30,18 +39,19 @@ use crate::paths_carry::carried;
 
 verus! {
 
-/// What `road_view` before a datagram does not say of its packets, of entry `k`: the acts before it have the connection where
-/// the acts before the datagram had it; and of a 1-RTT packet no answer is lost at any of its frames (row mm-past-full).
+/// What `road_view` before a datagram does not say of its packets, of entry `k`: where something can have moved them
+/// (`calm_before` false, `lemma_calm_road`) the acts before it have the connection where the acts before the datagram had it; and of a 1-RTT packet
+/// no answer is lost at any of its frames (row mm-past-full).
 pub open spec fn entry_left(g: Dg, k: int) -> bool {
-    &&& current_path(g.h, g.cfg, g.l, g.laid(k)) == current_path(g.h, g.cfg, g.l, g.b)
+    &&& !calm_before(g) ==> current_path(g.h, g.cfg, g.l, g.laid(k)) == current_path(g.h, g.cfg, g.l, g.b)
     &&& g.log[k]->Got_p.kind is OneRtt ==> pkt_kept(g.h, g.laid(k), moved(g.laid(k), g.all()[g.xs(k).len() as int]), g.m, g.state(k).0,
         g.state(k).1, g.hs, g.path, g.now, ack_tp_in(g.log.take(k).take(g.log[k]->Got_seen as int)))
 }
 
 /// Open (row mm-rec-paths), of each datagram heard on a path the slot had:
 /// - no answer lost (`answers_kept`, and `entry_left`'s second part);
-/// - the datagram's earlier packets leave the acts' path where it was (`entry_left`'s first part): only its last packet can be a
-///   1-RTT one, and the deadline of a path's validation may pass at the datagram's own time;
+/// - the deadline of a path's validation has passed at the datagram's own time: the path the acts are on stays theirs
+///   (`entry_left`'s first part, where `calm_before` is false);
 /// - a path the acts already hold failed before the datagram, the server's timers not having seen it (`road_view`'s second case),
 ///   is the one the acts are on.
 #[verifier::opaque]
@@ -100,8 +110,21 @@ proof fn lemma_roads_of(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<Spe
     hide(server_ok_run);
     let g = dg_of(cfg, ls, run, units, h, i, c);
     crate::paths_rtt::lemma_apart_at(h, cfg, run, units, i, c);
+    assert(units[i] is Datagram && hears(run[i], units[i], run[i + 1], c) && run[i + 1].slots[c].q.h3s.conn.v_phase_spec() is Open);
+    crate::paths_heard::lemma_dg_short(h, cfg, run, units, i, c);
+    assert(g.log == run[i + 1].slots[c].q.log && g.n0 == run[i].slots[c].q.log.len());
     reveal(dg_left);
     reveal(roads_kept);
+    assert forall|k: int| g.n0 <= k < g.log.len() && (#[trigger] g.log[k]) is Got implies current_path(g.h, g.cfg, g.l, g.laid(k))
+        == current_path(g.h, g.cfg, g.l, g.b) by {
+        assert(entry_left(g, k));
+        if calm_before(g) {
+            assert forall|j: int| g.n0 <= j < k && (#[trigger] g.log[j]) is Got implies !(g.log[j]->Got_p.kind is OneRtt) by {
+                reveal(short_at_end);
+            }
+            lemma_calm_road(g, k);
+        }
+    }
     let q = run[i].slots[c].q.h3s.conn.paths.paths.active_spec();
     assert(g.b == whole_of(run, units, i)[led_of(run, units, i).0.who[c]] && g.l == ls[led_of(run, units, i).0.who[c]] && g.h == h && g.cfg == cfg);
     assert(g.m == run[i].slots[c].addrs && run[i].slots[c].addrs.contains_key(q));

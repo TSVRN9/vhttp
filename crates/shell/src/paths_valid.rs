@@ -54,7 +54,7 @@ use crate::echoes::hits;
 verus! {
 
 /// The frames that a life received stay, as it does more.
-proof fn lemma_in_prefix(h: Seq<Ev>, a: Seq<Act>, b: Seq<Act>)
+pub proof fn lemma_in_prefix(h: Seq<Ev>, a: Seq<Act>, b: Seq<Act>)
     requires
         a.is_prefix_of(b),
     ensures
