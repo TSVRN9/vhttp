@@ -6,6 +6,8 @@
 use vstd::prelude::*;
 
 use crate::decided::*;
+#[cfg(verus_keep_ghost)]
+use crate::ending_heard::{cuts_here, lemma_cuts_shape};
 use crate::exact::*;
 use crate::home_ack::{apart_all, flew_as, lemma_flown_pkt};
 use crate::home_rtt::*;
@@ -1144,6 +1146,64 @@ proof fn lemma_life_ended(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<S
     }
 }
 
+/// Life `j` after the datagram that ended its connection: its packets in front of the ending one, woven by the history before that one.
+#[verifier::spinoff_prover]
+proof fn lemma_life_cut(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<SpecServer>, units: Seq<Unit>, i: int, j: int, b: Seq<Act>, xs: Seq<Act>, n: int)
+    requires
+        server_ok_run(h, cfg, run, units),
+        0 <= i < units.len(),
+        0 <= j < led_of(run, units, i + 1).0.ls.len(),
+        tps_as(led_of(run, units, i + 1).0, ls),
+        counted_at(h, cfg, ls, whole_of(run, units, i)),
+        cuts_here(run[i], units[i], run[i + 1], led_of(run, units, i + 1).0, j),
+        n == if j < led_of(run, units, i).0.ls.len() { led_of(run, units, i).0.ls[j].acts.len() as int } else { 0 },
+        b == if j < led_of(run, units, i).0.ls.len() { whole_of(run, units, i)[j] } else { Seq::<Act>::empty() },
+        xs == tail(led_of(run, units, i + 1).0.ls[j].acts, n),
+        new_acts(xs),
+    ensures
+        counted_held(h, cfg, ls[j], whole_of(run, units, i + 1)[j]),
+{
+    hide(server_ok_run);
+    let (old, u, new) = (run[i], units[i], run[i + 1]);
+    let (w, w2, fs) = (led_of(run, units, i).0, led_of(run, units, i + 1).0, whole_of(run, units, i));
+    lemma_unit_at(h, cfg, run, units, i);
+    lemma_cuts_shape(h, old, u, new, w, w2, fs, j);
+    let c = leader(w2, j);
+    lemma_wholes_upto(h, cfg, run, units, i, i);
+    assert(fs.len() == w.ls.len()) by {
+        reveal(wholes);
+    }
+    lemma_counted_of(h, cfg, ls, fs, j);
+    let e = old.slots[c].q.h3s.conn.ld;
+    let now = u->Datagram_now;
+    let z = cut_ld(old, now, new, c);
+    let o = e.steps.len() as int;
+    assert(old.slots[c].q.h3s.conn.v_phase_spec() is Open) by {
+        reveal(ending_unit);
+    }
+    lemma_tps_prev(h, cfg, ls, run, units, i);
+    crate::home_tally::lemma_home_tally(h, cfg, ls, run, units, i, c);
+    assert(z.at(o) == e.now_state()) by {
+        reveal(LdRun::grew);
+    }
+    assert(given_too(h, cfg, ls[j], b, z.at(o))) by {
+        reveal(given_too);
+    }
+    assert(pumps_first(z, false, o)) by {
+        assert(cut_history(old, now, new, c, z));
+        let k = choose|k: int| #[trigger] cut_before(old, now, new, c, k, z);
+        let (p, q) = (old.slots[c].q, new.slots[c].q);
+        lemma_log_untaken(e, z, q.log.take(k), p.log.len(), clamped(now, p.h3s.conn.now));
+        reveal(pumps_first);
+        reveal(LdRun::grew);
+    }
+    lemma_may(h, cfg, ls[j], z, false, o, b, xs);
+    lemma_held_woven(h, cfg, ls[j], z, new.slots[c].addrs, false, o, b, xs);
+    assert(xs == w2.ls[j].acts.skip(w.ls[j].acts.len() as int)) by {
+        reveal(tail);
+    }
+}
+
 /// Life `j` after a unit that leaves it none.
 #[verifier::spinoff_prover]
 proof fn lemma_life_shut(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, i: int, j: int, l: Life, b: Seq<Act>, xs: Seq<Act>, n: int)
@@ -1160,6 +1220,7 @@ proof fn lemma_life_shut(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, unit
         !(led(led_of(run, units, i + 1).0, j) && run[i + 1].slots[leader(led_of(run, units, i + 1).0, j)].q.h3s.conn.v_phase_spec() is Open),
         !(led(led_of(run, units, i + 1).0, j) && units[i] is Transmit && units[i]->Transmit_slot == leader(led_of(run, units, i + 1).0, j)
             && ending_unit(run[i], run[i + 1], units[i]->Transmit_slot)),
+        !cuts_here(run[i], units[i], run[i + 1], led_of(run, units, i + 1).0, j),
     ensures
         counted_held(h, cfg, l, whole_next(run[i], units[i], run[i + 1], led_of(run, units, i).0, led_of(run, units, i + 1).0, whole_of(run, units, i))[j]),
 {
@@ -1227,6 +1288,8 @@ proof fn lemma_life_counted(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq
         }
         lemma_same_who(h, old, u, new, w, w2, c);
         lemma_life_ended(h, cfg, ls, run, units, i, c);
+    } else if cuts_here(old, u, new, w2, j) {
+        lemma_life_cut(h, cfg, ls, run, units, i, j, b, xs, n);
     } else {
         lemma_life_shut(h, cfg, run, units, i, j, l, b, xs, n);
     }
