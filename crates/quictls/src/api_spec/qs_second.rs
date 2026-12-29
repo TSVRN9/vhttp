@@ -474,6 +474,11 @@ proof fn lemma_from_mid(old: SpecQuicServer, d: Seq<u8>, path: PathId, now: u64,
             reveal(opens_ready);
             reveal(rx_ready);
         }
+        // TLS completed, so the handshake's keys are gone: the second pass owes no places
+        assert(places_by(s2, s2b, d, now, took)) by {
+            reveal(super::qs_drops::places_by);
+            reveal(qs_keys_discarded);
+        }
         lemma_drops_seen(s2, s2b, new, d, path, now, took);
         lemma_drops_are(s2, new, d, path, now, took);
     }
@@ -609,6 +614,7 @@ proof fn lemma_none_brought(old: SpecQuicServer, d: Seq<u8>, path: PathId, now: 
         no_app(old.log),
         pkts_told(old),
         rx_logged(old, s1, d),
+        rx_placed(old, s1, d, path, now, rand),
         d.len() <= quic::aead::MAX_UDP_PAYLOAD,
         h3s_step_receive_kp(old.h3s, old.keys, old.kp, old.failed_lh, qs_nn(old), d, path, now, rand, s1.h3s, s1.kp, s1.failed_lh),
     ensures
@@ -701,6 +707,9 @@ proof fn lemma_had(old: SpecQuicServer, d: Seq<u8>, path: PathId, now: u64, r: S
 {
     lemma_first_pass(old, d, path, now, r, new, ev, s1, s2, s2b, s3, s3c);
     lemma_none_yet(old);
+    assert(rx_placed(old, s1, d, path, now, r.conn)) by {
+        reveal(mids);
+    }
     lemma_none_brought(old, d, path, now, r.conn, s1);
     lemma_no_app_log(s2);
     if s2.kp is Some && old.kp is None {

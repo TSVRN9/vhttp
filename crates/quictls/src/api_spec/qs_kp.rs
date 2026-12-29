@@ -532,6 +532,8 @@ pub open spec fn receive_mid_kp(
     &&& s1 == (SpecQuicServer { h3s: s1.h3s, kp: s1.kp, sec: s1.sec, failed_lh: s1.failed_lh, log: s1.log, ..old })
     // each packet it processed is entered in the log
     &&& rx_logged(old, s1, d)
+    // ... at the place in the datagram where the walk found it
+    &&& super::qs_drops::rx_placed(old, s1, d, path, now, r.conn)
     // TLS's step on the CRYPTO bytes the datagram added; it keeps the stash
     &&& qs_ensures_tls_step(s1, s2, now, r, feed_max(d))
     &&& s2.stash == s1.stash

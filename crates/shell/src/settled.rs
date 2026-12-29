@@ -87,6 +87,12 @@ pub open spec fn slot_sent(s: SpecServer, c: ConnId) -> bool {
     s.slots.contains_key(c) && owes_none(s.slots[c].q) && slot_sound(s.slots[c].q)
 }
 
+/// ... with nothing in recovery's queue, so it sent again all it had to.
+#[verifier::opaque]
+pub open spec fn slot_counted(s: SpecServer, c: ConnId) -> bool {
+    slot_sent(s, c) && !quic::api::recovery::rec_has_backlog(s.slots[c].q.h3s.conn.ld.now_state().v)
+}
+
 /// ... and its timer is armed, not due, and no earlier than `until`: for all that waits for time, a wait until then could begin.
 #[verifier::opaque]
 pub open spec fn slot_waited(s: SpecServer, c: ConnId, until: Option<u64>) -> bool {
@@ -127,6 +133,21 @@ pub proof fn lemma_sent_slot(s: SpecServer, slept: Option<Option<u64>>, c: ConnI
     reveal(slots_sound);
     reveal(slot_waited);
     reveal(slot_sent);
+}
+
+/// An open one with no work left has nothing in recovery's queue.
+pub proof fn lemma_flushed_counted(s: SpecServer, c: ConnId)
+    requires
+        slot_flushed(s, c),
+        s.slots[c].q.h3s.conn.v_phase_spec() is Open,
+    ensures
+        slot_counted(s, c),
+{
+    reveal(slot_flushed);
+    reveal(slot_sent);
+    reveal(slot_counted);
+    reveal(owes_none);
+    reveal(crate::units::work_due);
 }
 
 /// One with no work left has.
