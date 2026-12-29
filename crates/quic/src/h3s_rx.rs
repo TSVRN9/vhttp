@@ -307,6 +307,80 @@ proof fn lemma_no_phase(kp: Option<KeyPhase>)
 {
 }
 
+/// What `lemma_rx_step_of` says of the passes over a datagram, less its grounds.
+pub open spec fn walked(c0: SpecConn, c1: SpecConn) -> bool {
+    &&& crate::conn::conn_peer_inv(c1)
+    &&& h3s_rx_step(c0, c1)
+    &&& crate::h3s_live::resets_new(c0, c1, None)
+    &&& forall|p: Seq<crate::api_spec::h3s_view::SpecPending>| crate::api_spec::h3s_view::pend_live(c0, p) ==> #[trigger] crate::api_spec::h3s_view::pend_live(c1, p)
+    &&& crate::h3s_tx::conn_tx_kept(c0, c1)
+    &&& crate::h3s_resets::resets_ok(c0) ==> crate::h3s_resets::resets_ok(c1)
+    &&& forall|gs: crate::h3s_why::Grounds| crate::h3s_why::h3s_why(c0, gs) ==> #[trigger] crate::h3s_why::h3s_why(c1, gs)
+}
+
+/// `H3ServerG::rx_passes` on the connection: the first pass and those behind it, as one step (apart for the rlimit).
+#[verifier::spinoff_prover]
+fn walk_gen<C: ConnApi>(
+    conn: &mut C,
+    w: &RxArgs,
+    packets: Vec<PlainPacket>,
+    error: Option<(u64, PlainPacket)>,
+    end: usize,
+    kp: &mut Option<KeyPhase>,
+    f: &mut u64,
+    Ghost(rx): Ghost<SpecRx>,
+    Tracked(b): Tracked<&mut Budget>,
+) -> (m: Ghost<SpecConn>)
+    requires
+        old(conn).wf(),
+        forall|i: int| 0 <= i < packets.len() ==> plain_wf(#[trigger] packets@[i]@),
+        error matches Some((e, h)) ==> e <= VARINT_MAX && plain_wf(h@),
+        rx.packets == plains_view(packets@) && rx.error == error_view(error) && rx.end == end,
+        first_ok(w.d@, rx),
+        v_crypto_room(old(conn).view(), crate::aead::MAX_UDP_PAYLOAD as nat),
+        opt_kp_wf(*old(kp)),
+        end < w.d.len() ==> (opt_kp_view(*old(kp)) matches Some(k) ==> hp_same(k.next, w.nn@)),
+        old(b).n() >= x_conn(plains_load(rx.packets)) + x_passes((w.d@.len() - end) as nat),
+    ensures
+        sized() && C::capped() ==> final(b).asked() + final(conn).mem_due() <= old(b).asked() + m_c_datagram(plains_load(rx.packets)) + m_passes((w.d@.len() - end) as nat),
+        final(conn).wf(),
+        opt_kp_wf(*final(kp)),
+        conn_step_on_datagram(old(conn).view(), m@, w.path, w.d@.len() as usize, rx.packets, rx.error, w.now, w.rand@),
+        conn_inv(m@),
+        conn_inv(final(conn).view()),
+        passes(w.cx(), m@, end as nat, opt_kp_view(*old(kp)), *old(f) as nat, final(conn).view(), opt_kp_view(*final(kp)), *final(f) as nat),
+        walked(old(conn).view(), final(conn).view()),
+        old(b).n() - final(b).n() <= x_conn(plains_load(rx.packets)) + x_passes((w.d@.len() - end) as nat),
+{
+    hide(passes);
+    let ghost c0 = conn.view();
+    proof {
+        lemma_first_fits(c0, w.d@, rx);
+    }
+    conn.on_datagram(w.path, w.d.len(), packets, error, w.now, w.rand, Tracked(b));
+    let ghost m = conn.view();
+    proof {
+        conn.lemma_wf();
+        lemma_pass_room(c0, m, w.path, w.d@.len() as usize, rx.packets, rx.error, w.now, w.rand@, true, (w.d@.len() - end) as nat);
+    }
+    if end < w.d.len() {
+        run_passes(conn, w, end, kp, f, Tracked(b));
+    } else {
+        proof {
+            lemma_passes_over(w.cx(), m, end as nat, opt_kp_view(*kp), *f as nat);
+        }
+    }
+    proof {
+        conn.lemma_wf();
+        lemma_pass_moved(c0, m, w.path, w.d@.len() as usize, rx.packets, rx.error, w.now, w.rand@, true);
+        lemma_passes_moved(c0, w.cx(), m, end as nat, opt_kp_view(*old(kp)), *old(f) as nat, conn.view(), opt_kp_view(*kp), *f as nat);
+        crate::api_spec::conn_vocab::unfold::lemma_unfold_v_out_log(c0);
+        crate::api_spec::conn_vocab::unfold::lemma_unfold_v_out_log(conn.view());
+        lemma_rx_step_of(c0, conn.view());
+    }
+    Ghost(m)
+}
+
 impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
     pub(crate) proof fn lemma_conn_wf(&self)
         requires
@@ -414,33 +488,12 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
     {
         hide(passes);
         let ghost c0 = self.conn.view();
+        let m = walk_gen(&mut self.conn, w, packets, error, end, kp, f, Ghost(rx), Tracked(b));
         proof {
-            lemma_first_fits(c0, w.d@, rx);
-        }
-        self.conn.on_datagram(w.path, w.d.len(), packets, error, w.now, w.rand, Tracked(b));
-        let ghost m = self.conn.view();
-        proof {
-            self.conn.lemma_wf();
-            lemma_pass_room(c0, m, w.path, w.d@.len() as usize, rx.packets, rx.error, w.now, w.rand@, true, (w.d@.len() - end) as nat);
-        }
-        if end < w.d.len() {
-            run_passes(&mut self.conn, w, end, kp, f, Tracked(b));
-        } else {
-            proof {
-                lemma_passes_over(w.cx(), m, end as nat, opt_kp_view(*kp), *f as nat);
-            }
-        }
-        proof {
-            self.conn.lemma_wf();
-            lemma_pass_moved(c0, m, w.path, w.d@.len() as usize, rx.packets, rx.error, w.now, w.rand@, true);
-            lemma_passes_moved(c0, w.cx(), m, end as nat, opt_kp_view(*old(kp)), *old(f) as nat, self.conn.view(), opt_kp_view(*kp), *f as nat);
-            crate::api_spec::conn_vocab::unfold::lemma_unfold_v_out_log(c0);
-            crate::api_spec::conn_vocab::unfold::lemma_unfold_v_out_log(self.conn.view());
-            lemma_rx_step_of(c0, self.conn.view());
             lemma_g_step(c0, self.conn.view(), self.h3.view(), self.es@, self.pend.view());
         }
         self.es = Ghost(h3s_es_next(c0, self.conn.view(), self.es@));
-        Ghost(m)
+        m
     }
 
     /// `receive` after the opening: the opened datagram `rx` to `on_datagram`, the packets behind one in error by a pass each, its reset tail to

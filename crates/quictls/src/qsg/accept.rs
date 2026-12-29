@@ -674,6 +674,8 @@ proof fn lemma_first_step(c: SpecConn, k: Seq<Option<SpecKeyPair>>, failed: nat,
         first_step(c, k, failed, s1, s2, now, r, d),
         kp_pre(s2),
         qs_events(s2) <= d.len(),
+        s2.h3s.conn.v_phase_spec() is Open ==> v_crypto_held_ok(s2.h3s.conn),
+        v_loads_ok(s2.h3s.conn),
 {
     reveal(conn_fresh);
     reveal(first_step);
@@ -1351,6 +1353,7 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
             old(b).n() - final(b).n() <= x_fresh() + x_tls_step(d@.len() as nat),
             sized() && S::capped() ==> final(b).asked() <= old(b).asked() + MAX_SERVER_TP_LEN + m_tls_new(MAX_SERVER_TP_LEN as nat) + 2 * m_feed() + m_h3s_close(0),
     {
+        hide(qsg_core_ok);
         let ghost c = s.view().conn;
         let ghost k = keys.deep_view();
         let mut q = Self::fresh_server(cfg, s, keys, failed, Ghost(d@.len() as nat), Ghost(c), Ghost(x), Tracked(b));
