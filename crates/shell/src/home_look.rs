@@ -29,10 +29,11 @@ pub open spec fn losses_between(a: Seq<Act>, m: int, n: int) -> bool {
     forall|i: int| m <= i <= n || n <= i <= m ==> (#[trigger] a[i]) is Lost
 }
 
-/// Two packets of one space that one look lost have only losses between.
+/// Two packets sent in one space that one look lost have only losses between.
 #[verifier::opaque]
 pub open spec fn looked(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>) -> bool {
-    forall|m: int, n: int, x: Pkt, y: Pkt| #[trigger] one_look(h, cfg, l, a, m, n, x, y) && loses(a, m, x) && loses(a, n, y) && x.k == y.k
+    forall|m: int, n: int, i: int, j: int| #![trigger one_look(h, cfg, l, a, m, n, pkts(h, a)[i], pkts(h, a)[j])] 0 <= i < pkts(h, a).len() && 0 <= j < pkts(h, a).len()
+        && one_look(h, cfg, l, a, m, n, pkts(h, a)[i], pkts(h, a)[j]) && loses(a, m, pkts(h, a)[i]) && loses(a, n, pkts(h, a)[j]) && pkts(h, a)[i].k == pkts(h, a)[j].k
         ==> losses_between(a, m, n)
 }
 
@@ -66,29 +67,36 @@ pub proof fn lemma_looked_take(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>
     reveal(looked);
     let b = a.take(t);
     assert(b + a.skip(t) =~= a);
-    assert forall|m: int, n: int, x: Pkt, y: Pkt| #[trigger] one_look(h, cfg, l, b, m, n, x, y) && loses(b, m, x) && loses(b, n, y) && x.k == y.k
+    crate::judged_run::lemma_pkts_cat(h, b, a.skip(t));
+    assert forall|m: int, n: int, i: int, j: int| #![trigger one_look(h, cfg, l, b, m, n, pkts(h, b)[i], pkts(h, b)[j])] 0 <= i < pkts(h, b).len() && 0 <= j < pkts(h, b).len()
+        && one_look(h, cfg, l, b, m, n, pkts(h, b)[i], pkts(h, b)[j]) && loses(b, m, pkts(h, b)[i]) && loses(b, n, pkts(h, b)[j]) && pkts(h, b)[i].k == pkts(h, b)[j].k
         implies losses_between(b, m, n) by {
+        let (x, y) = (pkts(h, a)[i], pkts(h, a)[j]);
+        assert(pkts(h, b)[i] == x && pkts(h, b)[j] == y);
         lemma_one_look_on(h, cfg, l, b, a.skip(t), m, n, x, y);
         assert(a[m] == b[m] && a[n] == b[n]);
         assert(loses(a, m, x) && loses(a, n, y));
         assert(losses_between(a, m, n));
-        assert forall|i: int| m <= i <= n || n <= i <= m implies (#[trigger] b[i]) is Lost by {
-            assert(b[i] == a[i]);
+        assert forall|e: int| m <= e <= n || n <= e <= m implies (#[trigger] b[e]) is Lost by {
+            assert(b[e] == a[e]);
         }
     }
 }
 
 /// On such acts, two packets of one space lost together are lost with only losses between.
-pub proof fn lemma_together_run(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, x: Pkt, y: Pkt)
+pub proof fn lemma_together_run(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, i: int, j: int)
     requires
         looked(h, cfg, l, a),
-        x.k == y.k,
-        lost_together(h, cfg, l, a, x, y),
+        0 <= i < pkts(h, a).len(),
+        0 <= j < pkts(h, a).len(),
+        pkts(h, a)[i].k == pkts(h, a)[j].k,
+        lost_together(h, cfg, l, a, pkts(h, a)[i], pkts(h, a)[j]),
     ensures
-        one_run(a, x, y),
+        one_run(a, pkts(h, a)[i], pkts(h, a)[j]),
 {
     reveal(looked);
     reveal(one_run);
+    let (x, y) = (pkts(h, a)[i], pkts(h, a)[j]);
     let (m, n) = choose|m: int, n: int| 0 <= m < a.len() && 0 <= n < a.len() && (#[trigger] a[m] matches Act::Lost { k, pn, .. } && k == x.k && pn == x.pn) && (
     #[trigger] a[n] matches Act::Lost { k, pn, .. } && k == y.k && pn == y.pn) && {
         ||| forall|i: int| m <= i <= n || n <= i <= m ==> (#[trigger] a[i]) is Lost
@@ -116,7 +124,7 @@ pub proof fn lemma_judged_looked(h: Seq<Ev>, cfg: SpecConfig, l: Life, b: Seq<Ac
     ensures
         judged_in_run(h, cfg, l, b, to, i, j),
 {
-    lemma_together_run(h, cfg, l, b, pkts(h, b)[i], pkts(h, b)[j]);
+    lemma_together_run(h, cfg, l, b, i, j);
 }
 
 pub proof fn lemma_seen_looked(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, to: Addr, i: int, j: int)
