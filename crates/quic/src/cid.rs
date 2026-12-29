@@ -1675,6 +1675,51 @@ pub proof fn lemma_match_on_any(e: Seq<PeerEntry>, t: Seq<u8>, p: u64)
     assert(m & (1u16 << b) != 0 ==> m != 0) by (bit_vector);
 }
 
+/// A connection's tokens and their marks (`PeerCids::token_marks`), a slot for each entry it can hold.
+pub type TokenMarks = [Option<([u8; 16], u16)>; 8];
+
+/// Slot `j` of `token_marks` after the first `n` entries.
+pub open spec fn mark_at(e: Seq<PeerEntry>, j: int, n: int) -> Option<([u8; 16], u16)> {
+    if 0 <= j < n && e[j].2 is Some {
+        Some((e[j].2->0, e[j].4))
+    } else {
+        None
+    }
+}
+
+/// Slot `i` of `m` holds the token `t` of an ID sent with on path `p`'s slot.
+pub open spec fn marked_at(m: Seq<Option<([u8; 16], u16)>>, i: int, t: Seq<u8>, p: u64) -> bool {
+    m[i] matches Some(x) && x.0@ == t && sent_on(x.1, p)
+}
+
+/// `m` says which token counts on which path, as the entries `e` do.
+pub open spec fn marks_say(m: Seq<Option<([u8; 16], u16)>>, e: Seq<PeerEntry>) -> bool {
+    &&& m.len() == 8
+    &&& forall|t: Seq<u8>, p: u64| #[trigger] reset_match_on(e, t, p) <==> exists|i: int| 0 <= i < 8 && #[trigger] marked_at(m, i, t, p)
+}
+
+proof fn lemma_marks_say(m: Seq<Option<([u8; 16], u16)>>, e: Seq<PeerEntry>)
+    requires
+        m.len() == 8,
+        e.len() <= 8,
+        forall|j: int| 0 <= j < 8 ==> #[trigger] m[j] == mark_at(e, j, e.len() as int),
+    ensures
+        marks_say(m, e),
+{
+    assert forall|t: Seq<u8>, p: u64| #[trigger] reset_match_on(e, t, p) <==> exists|i: int| 0 <= i < 8 && #[trigger] marked_at(m, i, t, p) by {
+        if reset_match_on(e, t, p) {
+            let i = choose|i: int| 0 <= i < e.len() && sent_on((#[trigger] e[i]).4, p) && tok_is(e[i].2, t);
+            assert(m[i] == mark_at(e, i, e.len() as int));
+            assert(marked_at(m, i, t, p));
+        }
+        if exists|i: int| 0 <= i < 8 && #[trigger] marked_at(m, i, t, p) {
+            let i = choose|i: int| 0 <= i < 8 && #[trigger] marked_at(m, i, t, p);
+            assert(m[i] == mark_at(e, i, e.len() as int));
+            assert(sent_on(e[i].4, p) && tok_is(e[i].2, t));
+        }
+    }
+}
+
 /// How many entries have a sequence number below `rpt`.
 pub open spec fn count_below(e: Seq<PeerEntry>, rpt: u64) -> nat
     decreases e.len(),
@@ -3804,6 +3849,46 @@ impl PeerCids {
                 let j = choose|j: int| 0 <= j < e.len() && sent_on((#[trigger] e[j]).4, path) && tok_is(e[j].2, tail@);
                 assert(live@[j] != 0 && toks@.subrange(16 * j, 16 * j + 16) == tail@);
             }
+        }
+        r
+    }
+
+    /// Every token `matches_reset` compares, with the paths its ID was sent on (`PeerEntry`'s mark), copied: the shell
+    /// indexes them by path address (RFC 9000 §10.3.1).
+    pub fn token_marks(&self) -> (r: TokenMarks)
+        requires
+            self.wf(),
+        ensures
+            marks_say(r@, self.entries()),
+    {
+        proof { reveal(rings_of); }
+        let ghost e = self.active@;
+        let n = self.active.len();
+        assert(n <= PEER_CID_CAP);
+        let mut r: TokenMarks = [None; 8];
+        let mut i: usize = 0;
+        while i < n
+            invariant
+                self.rings_ok(),
+                e == self.active@,
+                n == e.len() <= 8,
+                i <= n,
+                r@.len() == 8,
+                forall|j: int| 0 <= j < 8 ==> #[trigger] r@[j] == mark_at(e, j, i as int),
+            decreases n - i,
+        {
+            proof { reveal(rings_of); }
+            let x = self.active.get(i);
+            match x.2 {
+                Some(t) => {
+                    r[i] = Some((t, x.4));
+                },
+                None => {},
+            }
+            i += 1;
+        }
+        proof {
+            lemma_marks_say(r@, e);
         }
         r
     }

@@ -227,6 +227,10 @@ impl<C: ConnApi, H: H3Api> H3ServerApi for H3ServerG<C, H> {
         H3ServerG::<C, H>::has_path(self, q, Tracked(b))
     }
 
+    fn token_marks(&self, Tracked(b): Tracked<&mut Budget>) -> (r: crate::cid::TokenMarks) {
+        H3ServerG::<C, H>::token_marks(self, Tracked(b))
+    }
+
     fn takes_reset(&self, tail: &[u8; 16], q: PathId, Tracked(b): Tracked<&mut Budget>) -> (r: bool) {
         H3ServerG::<C, H>::takes_reset(self, tail, q, Tracked(b))
     }
