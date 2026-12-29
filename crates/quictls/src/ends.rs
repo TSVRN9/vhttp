@@ -347,6 +347,8 @@ proof fn lemma_over_polled(b: SpecConn, c: SpecConn, now: u64, dg: Option<SpecOu
     lemma_unfold_v_out_log(b);
     lemma_unfold_v_out_log(c);
     lemma_unfold_v_send_ends(c, b, dg is Some);
+    quic::api_spec::conn_vocab::trans::lemma_pn_dry_out(b);
+    quic::api_spec::conn_vocab::trans::lemma_pn_dry_out(c);
     crate::shut::lemma_polled_close(b, c, now, dg);
     if c.v_phase_spec() is Closed && !(b.v_phase_spec() is Closed) {
         lemma_end_count(b, c);
