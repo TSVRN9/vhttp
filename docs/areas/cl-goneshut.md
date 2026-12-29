@@ -20,7 +20,7 @@ gives `lasted_at`. No statement of the master theorem changed and the server did
 ## The arm: what `gone_excused` still excuses at one address
 
 `gone_else_unasked` (a close of ours or of the client's is in the acts, or a reset token; or `unproved` or numbers used up, with `shut_said`) and none
-of `closed_by_packet`, `closed_by_server`, `closed_by_stop`, `closed_by_tls`, `closed_held`, `closed_at_birth`, `closed_after`. "Left" includes
+of `closed_by_packet`, `closed_by_server`, `closed_by_stop`, `closed_by_tls`, `closed_held`, `closed_at_birth`, `closed_after`, `closed_led`. "Left" includes
 every history not marked proved.
 
 | History | State | Where / what is needed |
@@ -31,7 +31,8 @@ every history not marked proved.
 | The same with H3_NO_ERROR, whatever the ACK did | proved | `closed_by_stop` |
 | An application's close (any code) after that packet, whatever the ACK did | proved | `closed_after`: HTTP/3 closes only once all the frames are taken (quictls `lemma_one_app`, `gone_first::took_whole`, `gone_app`) |
 | A transport close of ours after a packet that did not end the connection, with an ACK frame that raised the probe timeout | left | the close is TLS's (`closed_by_tls` covers some), the AEAD limit's or a timer's; `gone_took` keeps only the least of the cuts |
-| The closing packet (ours found, or the client's CLOSE) not first of its datagram, as an ACK packet before it in one datagram | left | `gone_took` says nothing of it (`took_last`); needs quictls `lemma_one_heard` for a call that took two packets |
+| The closing packet (ours found, or the client's CLOSE) not first of its datagram, itself and the later ones up to it without ACK frames (as an ACK packet before it in one datagram) | proved | `gone_lead::lemma_gone_led`, `closed_led`; `quictls::qsg::heard_lead` |
+| The same, the closing packet or one between carrying an ACK frame | left | the round trip after the first packet is not read off the call (`ackless_act`) |
 | Bytes for TLS before that packet with no datagram since | left | the same clause |
 | That packet asks us to retire connection IDs (`asks_retire`) | proved, no excuse at one address | retiring leaves no ID only with a second path (`ends::ended_in`, `gone_first::lemma_unstranded`); the closes above include these packets |
 | A close of ours to a client that never proved its address, gone at the packet's time (`gone_still::close_timely`), with the ACK condition or an application's close as above | proved | `closed_after`; `lasted_for` gives the period from the packet, and `close_timely` puts the first end no later |
@@ -131,3 +132,8 @@ Checked at d8df1fb66 (long `max_ack_delay` after the connection was there): whol
 
 Checked at bca8aa471 (retired connection IDs): whole `quictls`, `shell/{gone_tls,gone_idle,gone_first,gone,gone_kept,gone_closed,gone_held,
 gone_still,gone_home,born_shut,gone_stop,over}`, `cargo test --workspace`, the cheap gates. Not run: the whole `shell`, ct-check.
+
+Checked at ac40c19ff (cl-gone2 6915fb1fb merged; born closed with a `max_ack_delay` under 25 ms excused no more): whole `quictls`,
+`shell/{born_shut,born_rtt,gone_lift,gone_idle,gone_stop,gone_tls,gone_held,gone_still,gone_kept,gone,act_ok,over,gone_home,gone_first,
+gone_closed}`, `cargo test --workspace`, the cheap gates (`carryovers` red on the `cl-asleep2` roadmap row, as at the base). Not run: the
+whole `shell`, five seeds, ct-check.
