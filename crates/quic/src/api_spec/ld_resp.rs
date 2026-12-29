@@ -333,6 +333,41 @@ pub proof fn lemma_end_ld(o: LdRun, n: LdRun, a: Paths, b: Paths, hs: PathId, pa
     m
 }
 
+/// Frames taken add no path and forget none.
+proof fn lemma_moved_ids(o: LdRun, n: LdRun, a: Paths, b: Paths, hs: PathId, path: PathId, k: PacketKind, fs: Seq<SpecFrame>, now: u64, tp: AckTp)
+    requires
+        frames_moved(o, n, a, b, hs, path, k, fs, now, tp),
+    ensures
+        b.ids() == a.ids(),
+    decreases fs.len(),
+{
+    reveal_with_fuel(frames_moved, 1);
+    if fs.len() > 0 {
+        let (m, p) = choose|m: LdRun, p: Paths| frames_moved(o, m, a, p, hs, path, k, fs.drop_last(), now, tp) && #[trigger] frame_moved(m, n, p, b, hs, path, (k, fs.last()), now, tp);
+        lemma_moved_ids(o, m, a, p, hs, path, k, fs.drop_last(), now, tp);
+    }
+}
+
+/// No packet of a datagram forgets a path, processed or dropped.
+pub proof fn lemma_end_has(o: LdRun, n: LdRun, a: Paths, b: Paths, hs: PathId, path: PathId, p: SpecPlain, t: bool, now: u64, tp: AckTp, x: PathId)
+    requires
+        pkt_end(o, n, a, b, hs, path, p, t, now, tp),
+        a.has(x),
+    ensures
+        b.has(x),
+{
+    reveal(pkt_end);
+    if t {
+        let (m, q) = choose|m: LdRun, q: Paths| gap(o, m, a, q, hs, path) && #[trigger] pkt_moved(m, n, q, b, hs, path, p.kind, p.frames, now, tp) && taken_facts(b, hs, path, p)
+            && taken_left(n, b, path, p);
+        reveal(pkt_moved);
+        let (m2, q2) = choose|m2: LdRun, q2: Paths| #[trigger] frames_moved(m, m2, q, q2, hs, path, p.kind, p.frames, now, tp) && ld_idle(m2, n) && paths_took(q2, b, hs, path, Seq::empty())
+            && b.ids() == q2.ids();
+        lemma_moved_ids(m, m2, q, q2, hs, path, p.kind, p.frames, now, tp);
+        assert(q.has(x));
+    }
+}
+
 /// A datagram of one packet, processed, with nothing before it.
 pub proof fn lemma_dgram_one(o: LdRun, n: LdRun, a: Paths, b: Paths, hs: PathId, path: PathId, p: SpecPlain, now: u64, tp: AckTp)
     requires

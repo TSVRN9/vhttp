@@ -18,6 +18,35 @@ use crate::lives::*;
 use crate::master::*;
 use crate::paths_packet::{ledger, view_all};
 use crate::paths_unit::*;
+use crate::amps::{amps_told, lemma_amps_upto, no_drop, slot_amp};
+use crate::home_early::{lemma_not_failed, lemma_slot_hs};
+use crate::judged_run::unit_at;
+use crate::paths_agree::{lemma_view_agree, lemma_view_near, shook};
+use crate::paths_valid::answers_kept;
+use crate::roads::open_slot;
+use quic::route::SpecRoute;
+#[cfg(verus_keep_ghost)]
+use quic::api_spec::conn_api::route_spec;
+use quictls::api_spec::qs_view::SpecQuicServer;
+#[cfg(verus_keep_ghost)]
+use quictls::api_spec::qs_acts::{acts_ok, done_at, got_is, got_ok, may_follow, may_take, was_got};
+#[cfg(verus_keep_ghost)]
+use quictls::api_spec::qs_fed::lemma_done_got;
+use crate::master::acts::ev_peer;
+#[cfg(verus_keep_ghost)]
+use quic::api_spec::ld_frames::ld_idle;
+#[cfg(verus_keep_ghost)]
+use quic::api_spec::ld_resp::{lemma_end_has, pkt_end};
+#[cfg(verus_keep_ghost)]
+use quic::api_spec::conn_paths::lemma_conn_paths;
+use quic::h3s_event::AppEvent;
+use quic::path::Paths;
+#[cfg(verus_keep_ghost)]
+use quictls::api_spec::qs_ran::{ack_tp_in, entry_moved, entry_ran, lemma_moved_states, may_gap};
+#[cfg(verus_keep_ghost)]
+use quictls::api_spec::qs_step::receive_step;
+#[cfg(verus_keep_ghost)]
+use quictls::qsg::rans::lemma_moved_receive;
 #[cfg(verus_keep_ghost)]
 use crate::paths_walk::no_path;
 use crate::recs::{conn_rec, flights, recs_told, tied};
@@ -60,8 +89,34 @@ use quictls::glue::TlsCall;
 
 verus! {
 
-/// The history, the table and the log of a unit that slot `c` of `old` hears, its life's acts `b` before it, `n` of them written.
-pub open spec fn dg_at(h: Seq<Ev>, cfg: SpecConfig, l: Life, old: SpecServer, new: SpecServer, c: ConnId, b: Seq<Act>, n: nat) -> Dg {
+/// The path that the slot's server received the datagram `u` on (`theorem::delivered`).
+pub open spec fn dg_path(old: SpecServer, u: Unit, new: SpecServer, c: ConnId) -> PathId {
+    choose|path: PathId| #[trigger] dg_on(old, u, new, c, path)
+}
+
+pub open spec fn dg_on(old: SpecServer, u: Unit, new: SpecServer, c: ConnId, path: PathId) -> bool {
+    exists|ev: Seq<AppEvent>| path_of(old.slots[c], u->Datagram_from, path, new.slots[c]) && #[trigger] receive_step(old.slots[c].q, u->Datagram_d, path, u->Datagram_now,
+        u->Datagram_rnd, new.slots[c].q, ev)
+}
+
+/// The states that the entries passed through (`qs_ran::lemma_moved_states`).
+pub open spec fn chain_of(ts: Seq<(LdRun, Paths)>, o: LdRun, n: LdRun, a: Paths, t: Paths, b: Seq<TlsCall>, i: nat, now: u64, hs: PathId, path: PathId) -> bool {
+    &&& ts.len() == b.len() - i + 1
+    &&& ts[0] == (o, a)
+    &&& may_gap(ts.last().0, n, ts.last().1, t, hs, path)
+    &&& forall|k: int| 0 <= k < b.len() - i ==> entry_moved(ts[k].0, (#[trigger] ts[k + 1]).0, ts[k].1, ts[k + 1].1, b.take(i + k), b[i + k], now, hs, path)
+    &&& forall|k: int| 0 <= k < b.len() - i ==> entry_ran(ts[k].0, (#[trigger] ts[k + 1]).0, b.take(i + k), b[i + k], now)
+}
+
+pub open spec fn dg_states(old: SpecServer, u: Unit, new: SpecServer, c: ConnId) -> Seq<(LdRun, Paths)> {
+    let (p, q) = (old.slots[c].q.h3s.conn, new.slots[c].q.h3s.conn);
+    choose|ts: Seq<(LdRun, Paths)>| chain_of(ts, p.ld, q.ld, p.paths.paths, q.paths.paths, new.slots[c].q.log, old.slots[c].q.log.len(), old.last_now, p.hs.hs_path,
+        dg_path(old, u, new, c))
+}
+
+/// The history, the table and the log of the datagram `u` that slot `c` of `old` hears, its life's acts `b` before it, `n` of them
+/// written.
+pub open spec fn dg_at(h: Seq<Ev>, cfg: SpecConfig, l: Life, old: SpecServer, u: Unit, new: SpecServer, c: ConnId, b: Seq<Act>, n: nat) -> Dg {
     Dg {
         h,
         cfg,
@@ -78,6 +133,9 @@ pub open spec fn dg_at(h: Seq<Ev>, cfg: SpecConfig, l: Life, old: SpecServer, ne
         cnt: n,
         now: old.last_now,
         w: path_slot(old.slots[c].q.h3s.conn.paths.paths.active_spec()),
+        ts: dg_states(old, u, new, c),
+        hs: old.slots[c].q.h3s.conn.hs.hs_path,
+        path: dg_path(old, u, new, c),
     }
 }
 
@@ -85,7 +143,7 @@ pub open spec fn dg_at(h: Seq<Ev>, cfg: SpecConfig, l: Life, old: SpecServer, ne
 pub open spec fn dg_of(cfg: SpecConfig, ls: Seq<Life>, run: Seq<SpecServer>, units: Seq<Unit>, h: Seq<Ev>, i: int, c: ConnId) -> Dg {
     let w = led_of(run, units, i).0;
     let j = w.who[c];
-    dg_at(h, cfg, ls[j], run[i], run[i + 1], c, whole_of(run, units, i)[j], w.ls[j].acts.len())
+    dg_at(h, cfg, ls[j], run[i], units[i], run[i + 1], c, whole_of(run, units, i)[j], w.ls[j].acts.len())
 }
 
 /// `dg_at` has its call's facts, and begins (RFC 9002 §6).
@@ -95,6 +153,7 @@ proof fn lemma_dg_half(h: Seq<Ev>, cfg: SpecConfig, l: Life, old: SpecServer, u:
         unit_turn(old, u),
         old.hist.is_prefix_of(h),
         old.hist.len() > 0 && old.hist[0] is Start,
+        old.hist.len() < h.len() && ev_peer(h[old.hist.len() as int]) == u->Datagram_from,
         u is Datagram,
         hears(old, u, new, c),
         old.slots[c].q.v_conn_spec().v_live(PacketKind::OneRtt) || one_slot(old, new, c),
@@ -116,15 +175,16 @@ proof fn lemma_dg_half(h: Seq<Ev>, cfg: SpecConfig, l: Life, old: SpecServer, u:
         forall|i: int| 0 <= i < pkts(h, b).len() && (#[trigger] pkts(h, b)[i]).counts ==> pkts(h, b)[i].eliciting,
     ensures
         ({
-            let g = dg_at(h, cfg, l, old, new, c, b, n);
+            let g = dg_at(h, cfg, l, old, u, new, c, b, n);
             &&& g.runs()
             &&& g.begun()
-            &&& log_ran(g.c, g.r, g.log, g.n0, g.now)
+            &&& g.state(g.n0 as int).1 == old.slots[c].q.h3s.conn.paths.paths
         }),
 {
     lemma_dg_call(h, cfg, old, u, new, c);
-    let g = dg_at(h, cfg, l, old, new, c, b, n);
-    lemma_runs_make(g);
+    let g = dg_at(h, cfg, l, old, u, new, c, b, n);
+    lemma_chain_path(h, old, u, new, c, g);
+    lemma_runs_make(g, new.slots[c].q.h3s.conn.paths.paths);
     assert(g.time() == clamped(g.now, g.c.now_state().clock));
     lemma_begun_make(g);
 }
@@ -232,6 +292,20 @@ proof fn lemma_counted_elic(h: Seq<Ev>, a: Seq<Act>, r: LdRun, m: Map<PathId, Ad
     }
 }
 
+/// The path `dg_path` chooses is one the datagram was received on.
+proof fn lemma_dg_on(old: SpecServer, u: Unit, new: SpecServer, c: ConnId)
+    requires
+        u is Datagram,
+        delivered(old, c, u->Datagram_d, u->Datagram_from, u->Datagram_now, u->Datagram_rnd, new),
+    ensures
+        dg_on(old, u, new, c, dg_path(old, u, new, c)),
+{
+    let (d, from, now, rnd) = (u->Datagram_d, u->Datagram_from, u->Datagram_now, u->Datagram_rnd);
+    let (x, y) = choose|x: PathId, y: Seq<AppEvent>| path_of(old.slots[c], from, x, new.slots[c]) && #[trigger] receive_step(old.slots[c].q, d, x, now, rnd, new.slots[c].q, y);
+    assert(path_of(old.slots[c], from, x, new.slots[c]) && receive_step(old.slots[c].q, d, x, now, rnd, new.slots[c].q, y));
+    assert(dg_on(old, u, new, c, x));
+}
+
 /// What the call that took the datagram says of the connection's history and log (RFC 9002 §6.1.2).
 #[verifier::spinoff_prover]
 proof fn lemma_dg_call(h: Seq<Ev>, cfg: SpecConfig, old: SpecServer, u: Unit, new: SpecServer, c: ConnId)
@@ -258,6 +332,9 @@ proof fn lemma_dg_call(h: Seq<Ev>, cfg: SpecConfig, old: SpecServer, u: Unit, ne
             &&& quictls::api_spec::qs_acts::acts_ok(q.tls.cfg, q.tls.tp, q.log)
             &&& forall|k: int| 0 <= k <= q.log.len() ==> tls_fold(q.tls.cfg, q.tls.tp, #[trigger] q.log.take(k)).1 == answers(q.log.take(k))
             &&& forall|k: int| p.log.len() <= k < q.log.len() && (#[trigger] q.log[k]) is Fed ==> q.log[k]->Fed_rand == tls_rand(h, draw_ix(old.hist))
+            &&& path_of(old.slots[c], u->Datagram_from, dg_path(old, u, new, c), new.slots[c])
+            &&& chain_of(dg_states(old, u, new, c), e, r, p.h3s.conn.paths.paths, q.h3s.conn.paths.paths, q.log, p.log.len(), old.last_now, p.h3s.conn.hs.hs_path,
+                dg_path(old, u, new, c))
         }),
 {
     hide(tls::server::spec_on_crypto);
@@ -267,8 +344,9 @@ proof fn lemma_dg_call(h: Seq<Ev>, cfg: SpecConfig, old: SpecServer, u: Unit, ne
         reveal(hears);
     }
     let (p, q) = (old.slots[c].q, new.slots[c].q);
-    let (path, ev) = choose|path: PathId, ev: Seq<quic::h3s_event::AppEvent>|
-        path_of(old.slots[c], from, path, new.slots[c]) && #[trigger] quictls::api_spec::qs_step::receive_step(old.slots[c].q, d, path, now, rnd, new.slots[c].q, ev);
+    let path = dg_path(old, u, new, c);
+    lemma_dg_on(old, u, new, c);
+    let ev = choose|ev: Seq<AppEvent>| path_of(old.slots[c], from, path, new.slots[c]) && #[trigger] receive_step(old.slots[c].q, d, path, now, rnd, new.slots[c].q, ev);
     lemma_receive_rx(p, d, path, now, rnd, q, ev);
     lemma_ran_receive(p, d, path, now, rnd, q, ev);
     if p.v_conn_spec().v_live(PacketKind::OneRtt) {
@@ -279,6 +357,13 @@ proof fn lemma_dg_call(h: Seq<Ev>, cfg: SpecConfig, old: SpecServer, u: Unit, ne
     }
     lemma_drew_in(h, old, u, rnd);
     assert(clamped(t, p.h3s.conn.now) == t);
+    assert(q.log.take(p.log.len() as int) =~= p.log && p.log.len() <= q.log.len()) by {
+        reveal(log_ext);
+    }
+    lemma_moved_receive(p, d, path, now, rnd, q, ev);
+    let ts = lemma_moved_states(p.h3s.conn.ld, q.h3s.conn.ld, p.h3s.conn.paths.paths, q.h3s.conn.paths.paths, q.log, p.log.len(), clamped(now, p.h3s.conn.now),
+        p.h3s.conn.hs.hs_path, path);
+    assert(chain_of(ts, p.h3s.conn.ld, q.h3s.conn.ld, p.h3s.conn.paths.paths, q.h3s.conn.paths.paths, q.log, p.log.len(), t, p.h3s.conn.hs.hs_path, path));
     assert(log_ext(p.log, q.log));
     assert(q.log.take(p.log.len() as int) =~= p.log && p.log.len() <= q.log.len()) by {
         reveal(log_ext);
@@ -291,8 +376,69 @@ proof fn lemma_dg_call(h: Seq<Ev>, cfg: SpecConfig, old: SpecServer, u: Unit, ne
     }
 }
 
+/// A packet processed left the datagram's path in the table, which no later one forgets.
+#[verifier::spinoff_prover]
+proof fn lemma_chain_has(ts: Seq<(LdRun, Paths)>, t: Paths, b: Seq<TlsCall>, i: nat, now: u64, hs: PathId, path: PathId, k: int, j: int)
+    requires
+        ts.len() == b.len() - i + 1,
+        forall|x: int| 0 <= x < b.len() - i ==> entry_moved(ts[x].0, (#[trigger] ts[x + 1]).0, ts[x].1, ts[x + 1].1, b.take(i + x), b[i + x], now, hs, path),
+        0 <= k < j <= b.len() - i,
+        b[i + k] is Got,
+    ensures
+        ts[j].1.has(path),
+    decreases j - k,
+{
+    let x = j - 1;
+    assert(entry_moved(ts[x].0, ts[x + 1].0, ts[x].1, ts[x + 1].1, b.take(i + x), b[i + x], now, hs, path));
+    if x == k {
+        reveal(pkt_end);
+    } else {
+        lemma_chain_has(ts, t, b, i, now, hs, path, k, x);
+        match b[i + x] {
+            TlsCall::Got { p, seen, .. } => {
+                lemma_end_has(ts[x].0, ts[j].0, ts[x].1, ts[j].1, hs, path, p, true, now, ack_tp_in(b.take(i + x).take(seen as int)), path);
+            },
+            _ => {},
+        }
+    }
+}
+
+/// So the slot's addresses, which did not change, have the datagram's path, to the address it came from.
+#[verifier::spinoff_prover]
+proof fn lemma_chain_path(h: Seq<Ev>, old: SpecServer, u: Unit, new: SpecServer, c: ConnId, g: Dg)
+    requires
+        u is Datagram,
+        new.slots[c].addrs == old.slots[c].addrs,
+        g.m == new.slots[c].addrs,
+        g.path == dg_path(old, u, new, c),
+        g.log == new.slots[c].q.log,
+        g.n0 == old.slots[c].q.log.len(),
+        g.n0 <= g.log.len(),
+        g.ts == dg_states(old, u, new, c),
+        g.hs == old.slots[c].q.h3s.conn.hs.hs_path,
+        g.now == old.last_now,
+        path_of(old.slots[c], u->Datagram_from, g.path, new.slots[c]),
+        chain_of(g.ts, old.slots[c].q.h3s.conn.ld, new.slots[c].q.h3s.conn.ld, old.slots[c].q.h3s.conn.paths.paths, new.slots[c].q.h3s.conn.paths.paths, g.log, g.n0,
+            g.now, g.hs, g.path),
+    ensures
+        forall|k: int| g.n0 <= k < g.log.len() && (#[trigger] g.log[k]) is Got ==> g.m.contains_key(g.path) && g.m[g.path] == u->Datagram_from,
+{
+    let t = new.slots[c].q.h3s.conn.paths.paths;
+    assert forall|k: int| g.n0 <= k < g.log.len() && (#[trigger] g.log[k]) is Got implies g.m.contains_key(g.path) && g.m[g.path] == u->Datagram_from by {
+        let n = g.log.len() - g.n0;
+        lemma_chain_has(g.ts, t, g.log, g.n0, g.now, g.hs, g.path, k - g.n0, n);
+        assert(t.has(g.path)) by {
+            assert(may_gap(g.ts.last().0, new.slots[c].q.h3s.conn.ld, g.ts[n].1, t, g.hs, g.path));
+        }
+        lemma_conn_paths(new.slots[c].q.v_conn_spec());
+        assert(quic::api_spec::conn_paths::conn_paths(new.slots[c].q.v_conn_spec()).contains(g.path));
+        assert(new.slots[c].addrs == old.slots[c].addrs.insert(g.path, u->Datagram_from));
+        assert(old.slots[c].addrs.insert(g.path, u->Datagram_from).contains_key(g.path));
+    }
+}
+
 /// `Dg::runs` from its parts.
-proof fn lemma_runs_make(g: Dg)
+proof fn lemma_runs_make(g: Dg, t: Paths)
     requires
         ld_ok(g.r),
         0 <= g.o <= g.c.steps.len(),
@@ -306,9 +452,22 @@ proof fn lemma_runs_make(g: Dg)
         quictls::api_spec::qs_acts::acts_ok(g.cfg.chains, g.l.tp, g.log),
         forall|k: int| 0 <= k <= g.log.len() ==> tls_fold(g.cfg.chains, g.l.tp, #[trigger] g.log.take(k)).1 == answers(g.log.take(k)),
         forall|k: int| g.n0 <= k < g.log.len() && (#[trigger] g.log[k]) is Fed ==> g.log[k]->Fed_rand == tls_rand(g.h, g.rd),
+        chain_of(g.ts, g.c, g.r, g.ts[0].1, t, g.log, g.n0, g.now, g.hs, g.path),
+        forall|k: int| g.n0 <= k < g.log.len() && (#[trigger] g.log[k]) is Got ==> g.m.contains_key(g.path) && g.m[g.path] == ev_peer(g.h[g.at]),
     ensures
         g.runs(),
 {
+    assert forall|k: int| g.n0 <= k < g.log.len() implies entry_moved(g.state(k).0, g.state(k + 1).0, g.state(k).1, g.state(k + 1).1, g.log.take(k),
+        #[trigger] g.log[k], g.now, g.hs, g.path) && entry_ran(g.state(k).0, g.state(k + 1).0, g.log.take(k), g.log[k], g.now) by {
+        let x = k - g.n0;
+        assert(entry_moved(g.ts[x].0, g.ts[x + 1].0, g.ts[x].1, g.ts[x + 1].1, g.log.take(g.n0 + x), g.log[g.n0 + x], g.now, g.hs, g.path));
+        assert(entry_ran(g.ts[x].0, g.ts[x + 1].0, g.log.take(g.n0 + x), g.log[g.n0 + x], g.now));
+    }
+    assert(ld_idle(g.ts.last().0, g.r)) by {
+        if !(t == g.ts.last().1 && ld_idle(g.ts.last().0, g.r)) {
+            assert(quic::api_spec::ld_resp::gap(g.ts.last().0, g.r, g.ts.last().1, t, g.hs, g.path));
+        }
+    }
     reveal(Dg::runs);
 }
 
@@ -507,11 +666,11 @@ pub proof fn lemma_dg_of(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<Sp
     ensures
         dg_of(cfg, ls, run, units, h, i, c).runs(),
         dg_of(cfg, ls, run, units, h, i, c).begun(),
+        dg_of(cfg, ls, run, units, h, i, c).state(run[i].slots[c].q.log.len() as int).1 == run[i].slots[c].q.h3s.conn.paths.paths,
         ({
             let g = dg_of(cfg, ls, run, units, h, i, c);
             let (w, w2) = (led_of(run, units, i).0, led_of(run, units, i + 1).0);
             let j = w.who[c];
-            &&& log_ran(g.c, g.r, g.log, g.n0, g.now)
             &&& w2.who.contains_key(c) && w2.who[c] == j && 0 <= j < w2.ls.len()
             &&& exists|ss: Seq<Act>| (forall|v: int| 0 <= v < ss.len() ==> crate::h3_told::is_said(#[trigger] ss[v]))
                 && whole_of(run, units, i + 1)[j] == crate::fits_run::roaded(run[i], run[i + 1], c, woven(g.r, g.m, false, g.o, g.b, #[trigger] (g.all() + ss)), g.b.len() as int)
@@ -558,11 +717,245 @@ pub proof fn lemma_dg_of(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<Sp
     }
     lemma_counted_elic(h, b, r, m);
     lemma_dg_keys(h, cfg, ls, run, units, i + 1, c);
+    lemma_dg_from(h, cfg, run, units, i, c);
     lemma_dg_half(h, cfg, ls[j], old, u, new, c, b, w.ls[j].acts.len());
     let g = dg_of(cfg, ls, run, units, h, i, c);
-    assert(g == dg_at(h, cfg, ls[j], old, new, c, b, w.ls[j].acts.len()));
+    assert(g == dg_at(h, cfg, ls[j], old, u, new, c, b, w.ls[j].acts.len()));
     let ss = lemma_more_heard(old, u, new, w, w2, c);
     assert(xs == g.all() + ss);
+}
+
+/// The datagram's event is the history's at the unit, from the address it came from.
+#[verifier::spinoff_prover]
+proof fn lemma_dg_from(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, i: int, c: ConnId)
+    requires
+        server_ok_run(h, cfg, run, units),
+        0 <= i < units.len(),
+        units[i] is Datagram,
+        hears(run[i], units[i], run[i + 1], c),
+    ensures
+        run[i].hist.len() < h.len() && ev_peer(h[run[i].hist.len() as int]) == units[i]->Datagram_from,
+{
+    hide(server_ok_run);
+    hide(unit_ok);
+    hide(unit_turn);
+    hide(world_ok);
+    lemma_unit_at(h, cfg, run, units, i);
+    assert(unit_ok(run[i], units[i], run[i + 1]) && run[i + 1].hist.is_prefix_of(h)) by {
+        reveal(unit_at);
+    }
+    lemma_from_unit(h, run[i], units[i], run[i + 1], c);
+}
+
+#[verifier::spinoff_prover]
+proof fn lemma_from_unit(h: Seq<Ev>, old: SpecServer, u: Unit, new: SpecServer, c: ConnId)
+    requires
+        unit_ok(old, u, new),
+        u is Datagram,
+        hears(old, u, new, c),
+        new.hist.is_prefix_of(h),
+    ensures
+        old.hist.len() < h.len() && ev_peer(h[old.hist.len() as int]) == u->Datagram_from,
+{
+    hide(delivered);
+    hide(initial_ok);
+    let (d, from, now, rnd) = (u->Datagram_d, u->Datagram_from, u->Datagram_now, u->Datagram_rnd);
+    assert(dispatch_ok(old, d, from, now, rnd, new));
+    assert(route_spec(old.route, d) == SpecRoute::Existing(c) && delivered(old, c, d, from, now, rnd, new)) by {
+        reveal(hears);
+    }
+    assert(shell_route(old, d, from) == SpecRoute::Existing(c));
+    assert(old.slots.contains_key(c)) by {
+        reveal(delivered);
+    }
+    assert(new.hist == old.hist.push(Ev::Recv { now, from, bytes: d }));
+    assert(h.take(new.hist.len() as int) == new.hist);
+    assert(h[old.hist.len() as int] == new.hist[old.hist.len() as int]);
+}
+
+/// Where the datagram brings no 1-RTT packet before the server processed a Handshake one of it, the table agrees with the acts before
+/// it: a 1-RTT packet is taken only once the handshake is complete (RFC 9001 §5.7), which takes a Handshake packet.
+#[verifier::spinoff_prover]
+proof fn lemma_dg_shook(g: Dg, k: int, q: SpecQuicServer)
+    requires
+        g.runs(),
+        g.n0 <= k < g.log.len(),
+        g.log[k] matches TlsCall::Got { p, .. } && p.kind is OneRtt,
+        g.log.take(g.n0 as int) == q.log,
+        !quictls::api_spec::qs_gone::hs_got(q.log),
+    ensures
+        shook(g.log, g.n0 as int, k - g.n0),
+{
+    hide(tls::server::spec_on_crypto);
+    let a = g.log.take(k);
+    assert(acts_ok(g.cfg.chains, g.l.tp, g.log)) by {
+        reveal(Dg::runs);
+    }
+    assert(may_follow(g.cfg.chains, g.l.tp, a, g.log[k])) by {
+        reveal(acts_ok);
+    }
+    assert(done_at(g.cfg.chains, g.l.tp, a)) by {
+        reveal(got_ok);
+        reveal(may_take);
+    }
+    lemma_done_got(g.cfg.chains, g.l.tp, g.log, k);
+    reveal(was_got);
+    let pn = choose|pn: u64| #[trigger] was_got(a, PacketKind::Handshake, pn);
+    let v = choose|v: int| 0 <= v < a.len() && got_is(#[trigger] a[v], PacketKind::Handshake, pn);
+    assert(a[v] == g.log[v]);
+    if v < g.n0 {
+        assert(q.log[v] == g.log[v]);
+        assert(got_is(q.log[v], PacketKind::Handshake, pn));
+        assert(was_got(q.log, PacketKind::Handshake, pn));
+    }
+    assert(g.log[g.n0 + (v - g.n0)] == g.log[v]);
+}
+
+/// The packets of a delivered datagram are `all_held` of the road hypothesis and of no answer lost (`paths_unit::roads_kept`,
+/// `answers_kept`, row mm-past-full).
+#[verifier::spinoff_prover]
+pub proof fn lemma_dg_held(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<SpecServer>, units: Seq<Unit>, i: int, c: ConnId)
+    requires
+        server_ok_run(h, cfg, run, units),
+        0 <= i < units.len(),
+        tps_as(led_of(run, units, i).0, ls),
+        tps_as(led_of(run, units, i + 1).0, ls),
+        led_of(run, units, i).0.who.contains_key(c),
+        run[i].slots[c].q.h3s.conn.v_phase_spec() is Open,
+        run[i + 1].slots[c].q.h3s.conn.v_phase_spec() is Open,
+        dg_case(run, units, i, c),
+        ({
+            let j = led_of(run, units, i).0.who[c];
+            view_all(h, cfg, ls[j], whole_of(run, units, i)[j], run[i].slots[c].q.h3s.conn.ld.now_state(), run[i].slots[c].addrs)
+        }),
+        answers_kept(h, run, units, i, c),
+        roads_kept(dg_of(cfg, ls, run, units, h, i, c)),
+    ensures
+        dg_of(cfg, ls, run, units, h, i, c).all_held(),
+{
+    hide(server_ok_run);
+    lemma_dg_of(h, cfg, ls, run, units, i, c);
+    let g = dg_of(cfg, ls, run, units, h, i, c);
+    let (old, u) = (run[i], units[i]);
+    lemma_heard_slot(old, u, run[i + 1], c);
+    assert(open_slot(old, c)) by {
+        reveal(open_slot);
+    }
+    lemma_view_near(h, cfg, run, units, i, c);
+    let w = led_of(run, units, i).0;
+    let j = w.who[c];
+    let b = whole_of(run, units, i)[j];
+    assert(g.b == b && g.m == run[i + 1].slots[c].addrs && g.hs == old.slots[c].q.h3s.conn.hs.hs_path && g.n0 == old.slots[c].q.log.len());
+    assert(run[i + 1].slots[c].addrs == old.slots[c].addrs);
+    lemma_dg_no_drop(h, cfg, run, units, i, c);
+    assert(g.log.take(g.n0 as int) == old.slots[c].q.log) by {
+        lemma_dg_log(h, cfg, run, units, i, c);
+    }
+    let q = old.slots[c].q;
+    if quictls::api_spec::qs_gone::hs_got(q.log) {
+        assert(crate::dropped::slot_sound(q)) by {
+            lemma_at_unit(h, cfg, run, units, i);
+            reveal(crate::dropped::slots_sound);
+        }
+        lemma_not_failed(h, cfg, run, units, i, c);
+        lemma_slot_hs(q);
+        lemma_view_agree(h, cfg, run, units, i, c);
+    } else {
+        assert forall|k: int| g.n0 <= k < g.log.len() && ((#[trigger] g.log[k]) matches TlsCall::Got { p, .. } && p.kind is OneRtt) implies shook(g.log, g.n0 as int, k - g.n0) by {
+            lemma_dg_shook(g, k, q);
+        }
+    }
+    lemma_all_held(g);
+}
+
+/// No life's acts forget a path.
+#[verifier::spinoff_prover]
+proof fn lemma_dg_no_drop(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, i: int, c: ConnId)
+    requires
+        server_ok_run(h, cfg, run, units),
+        0 <= i < units.len(),
+        led_of(run, units, i).0.who.contains_key(c),
+    ensures
+        no_drop(whole_of(run, units, i)[led_of(run, units, i).0.who[c]]),
+{
+    hide(server_ok_run);
+    hide(led_of);
+    hide(whole_of);
+    let (w, fs) = (led_of(run, units, i).0, whole_of(run, units, i));
+    let j = w.who[c];
+    lemma_dg_lived(h, cfg, run, units, i, c);
+    assert(run_ok(h, cfg, run, units)) by {
+        reveal(server_ok_run);
+    }
+    lemma_wholes_upto(h, cfg, run, units, i, i);
+    assert(strip(fs[j]) == strip(w.ls[j].acts)) by {
+        reveal(wholes);
+    }
+    crate::paths_load::lemma_no_drop(fs[j], w.ls[j].acts);
+}
+
+#[verifier::spinoff_prover]
+proof fn lemma_dg_lived(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, i: int, c: ConnId)
+    requires
+        server_ok_run(h, cfg, run, units),
+        0 <= i < units.len(),
+        led_of(run, units, i).0.who.contains_key(c),
+    ensures
+        0 <= led_of(run, units, i).0.who[c] < led_of(run, units, i).0.ls.len(),
+        no_drop(led_of(run, units, i).0.ls[led_of(run, units, i).0.who[c]].acts),
+{
+    hide(server_ok_run);
+    let w = led_of(run, units, i).0;
+    if i == 0 {
+        assert(w.who =~= Map::<ConnId, int>::empty()) by {
+            reveal_with_fuel(led_of, 1);
+        }
+    }
+    assert(run_ok(h, cfg, run, units)) by {
+        reveal(server_ok_run);
+    }
+    lemma_amps_upto(h, cfg, run, units, i);
+    assert(slot_amp(h, run[i], w, c)) by {
+        reveal(amps_told);
+    }
+    assert(no_drop(w.ls[w.who[c]].acts)) by {
+        reveal(crate::amps::amp_told);
+    }
+    lemma_unit_at(h, cfg, run, units, i - 1);
+    assert(world_ok(run[i], w)) by {
+        reveal(unit_at);
+    }
+    assert(0 <= w.who[c] < w.ls.len()) by {
+        reveal(world_ok);
+    }
+}
+
+/// The log only went on.
+#[verifier::spinoff_prover]
+proof fn lemma_dg_log(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, i: int, c: ConnId)
+    requires
+        server_ok_run(h, cfg, run, units),
+        0 <= i < units.len(),
+        units[i] is Datagram,
+        hears(run[i], units[i], run[i + 1], c),
+        run[i + 1].slots[c].q.h3s.conn.v_phase_spec() is Open,
+    ensures
+        run[i + 1].slots[c].q.log.len() >= run[i].slots[c].q.log.len(),
+        run[i + 1].slots[c].q.log.take(run[i].slots[c].q.log.len() as int) == run[i].slots[c].q.log,
+{
+    hide(server_ok_run);
+    let (old, u, new) = (run[i], units[i], run[i + 1]);
+    let (d, from, now, rnd) = (u->Datagram_d, u->Datagram_from, u->Datagram_now, u->Datagram_rnd);
+    assert(delivered(old, c, d, from, now, rnd, new)) by {
+        reveal(hears);
+    }
+    let path = dg_path(old, u, new, c);
+    lemma_dg_on(old, u, new, c);
+    let ev = choose|ev: Seq<AppEvent>| path_of(old.slots[c], from, path, new.slots[c]) && #[trigger] receive_step(old.slots[c].q, d, path, now, rnd, new.slots[c].q, ev);
+    lemma_receive_rx(old.slots[c].q, d, path, now, rnd, new.slots[c].q, ev);
+    lemma_ran_receive(old.slots[c].q, d, path, now, rnd, new.slots[c].q, ev);
+    assert(log_ext(old.slots[c].q.log, new.slots[c].q.log));
+    reveal(log_ext);
 }
 
 /// The history at view `i` is where the history was.
@@ -703,7 +1096,6 @@ proof fn lemma_dg_said(g: Dg, ss: Seq<Act>)
         g.runs(),
         g.begun(),
         g.all_held(),
-        log_ran(g.c, g.r, g.log, g.n0, g.now),
         forall|n: int| 0 <= n < ss.len() ==> crate::h3_told::is_said(#[trigger] ss[n]),
     ensures
         ({

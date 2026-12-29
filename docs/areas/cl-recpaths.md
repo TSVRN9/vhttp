@@ -110,29 +110,17 @@ Not proved: `s.v.rtt[q] == rtt(..)` and `same_window(cc(..), s.v.cc[q])`.
   `frame_agree` before it, a Handshake packet gives it, Initial and Handshake packets need only `near_agree`) and
   `lemma_dgram_told` (every packet of the datagram). No caller yet.
 
-**What `paths_unit` is to do** (its `d` and `e` come from the chain, not from `log_ran`):
+**Wired** (`paths_unit`, `paths_heard`, `paths_all`). `Dg` carries the chain's states (`qs_ran::lemma_moved_states`, chosen by
+`paths_heard::dg_states`); `Dg::all_held` is `pkt_held` between `ts[k]` and `ts[k + 1]` only. `paths_unit::lemma_all_held` gives it
+from `paths_agree::lemma_dgram_told` (`lemma_read_make`, `dgram_read`), and a space outlives its own packet by
+`quic::api_spec::ld_resp::taken_left` (a clause of `pkt_end`, proved of `on_packet_b`; also: the datagram's path is in the table
+after a packet). That a 1-RTT packet has the full `frame_agree` before it or a Handshake packet earlier in the datagram is
+`paths_heard::lemma_dg_shook` (it is taken only once the handshake is complete, `qs_fed::lemma_done_got`).
 
-1. In the proof that builds `Dg` for a `receive`: call `lemma_moved_receive`, then
-   `quictls::api_spec::qs_ran::lemma_moved_states(c, r, pa, pb, log, n0, now, hs, path)` with `c`, `log`, `n0`, `now` as
-   `Dg` has them, `pa`/`pb` the slot's table before and after, `hs` the handshake's path before, `path` the datagram's. It
-   returns `ts`: `ts[k]` = history and table before entry `n0 + k`, `ts[0] = (c, pa)`, `ts[k].0` satisfies `log_ran(c, _,
-   log.take(n0 + k), n0, now)`, and between `ts[k]` and `ts[k + 1]` both `entry_moved` and `entry_ran` hold of that entry.
-2. `Dg` gets fields `ts`, `hs`, `path`, and `runs()` those facts. `all_held` becomes: for each `k` with `log[k] is Got`,
-   `pkt_held(.., d, e, ..)` with `d = ts[k - n0].0`, `e = ts[k - n0 + 1].0`, no longer over every `d`, `e` that `log_ran`
-   admits (of those `frames_told` is false). The lemmas that now pick `d` out of `log_ran(c, e, log.take(k + 1), ..)` take
-   `ts[k - n0].0` instead; the premise of `lemma_dg_views` stays `log_ran`.
-3. The `frames_told` of `pkt_held` is `lemma_dgram_told(h, m, ts, qs, os, log, n0, hs, path, now, len)` with
-   `qs[k] = laid(n0 + k)` and `os[k]` the act `moved(..)` of entry `n0 + k`. Its premises (`dgram_read`):
-   - `addrs_apart(m)`, `m[path]` = the datagram's address, `no_drop` of each `qs[k]`;
-   - `same_agree(qs[k + 1], qs[k].push(os[k]))` for a `Got` entry, `same_agree(qs[k + 1], qs[k])` otherwise. Where the two
-     differ only by recovery's acts this is `lemma_same_strip`; a TLS entry's act validates and asks nothing, to be shown;
-   - `near_agree(qs[0], pa)`: `lemma_view_near`, under `answers_kept`;
-   - before a 1-RTT entry, `frame_agree(qs[0], pa)` (`lemma_view_agree`, when the view's connection processed a Handshake
-     packet) or a Handshake entry earlier in the datagram (`shook`): that there is one is to be shown from the handshake
-     being complete;
-   - `pkt_kept` at each 1-RTT entry (row mm-past-full: no answer lost at any frame), over every inner `moved_chain` from
-     `ts[k]`. It stays a premise, like `answers_kept`.
-   The other two conjuncts of `pkt_held` (`m[w]`, the Initial and Handshake spaces) stay premises over `ts`.
+So `paths_all::dg_held` asks, of each `dg_case` unit, only:
+- `paths_valid::answers_kept`: no answer to a challenge was lost before the datagram (row mm-past-full);
+- `paths_unit::roads_kept`: of each packet the road hypothesis `m[w] == current_path(acts before it)` (row mm-path-act), and of a
+  1-RTT packet `paths_agree::pkt_kept`: no answer lost at any frame (row mm-past-full).
 
 ## Steps 5 and 6 (session recpaths2, branch phase-cl-recpaths2)
 
@@ -214,8 +202,8 @@ before it and by recovery after it.
 
 `paths_unit::lemma_dg_views` is the induction over a datagram's log entries (`home_log::lemma_unit_level`'s form) over the weave:
 `view_all` and `ledger` from the history's step where the entries begin to the history's end, every packet of the datagram included.
-It takes `Dg::runs` (history, table, log; no step starts a path; the 1-RTT keys are kept; every loss pass of the entries' steps is
-by the threshold of path `g.w`, `ld_on(c, r, w)`), `Dg::begun` (`view_all`, `ledger`, the time, TLS and the packets where the
+It takes `Dg::runs` (history, table, log, the chain's states; no step starts a path; the 1-RTT keys are kept; every loss pass of
+the entries' steps is by the threshold of path `g.w`, `ld_on(c, r, w)`), `Dg::begun` (`view_all`, `ledger`, the time, TLS and the packets where the
 entries begin) and `Dg::all_held`: of each packet entered `pkt_held`, at the acts before **that packet** (not before the datagram):
 `m[w]` is where the acts have the connection (the road hypothesis); `frames_told`; and an Initial or Handshake packet's space is
 still in use after it. `tp_is`, `tab_home`, `apart_all` and the time are derived inside from `runs` and `begun`.
@@ -227,10 +215,9 @@ the whole of a `receive` on a connection that has its 1-RTT keys, `w` being the 
 threshold: that covers the datagrams before the 1-RTT keys and the `receive` that completes the handshake. **Not of one without the
 1-RTT keys on a connection that has had two** (not shown impossible). Neither is of the pump of a kept datagram.
 
-`paths_heard` calls it from a run. `lemma_dg_of`: for a slot with its 1-RTT keys that hears a datagram on a path it has, no new path
+`paths_heard` calls it from a run (`all_held`: see Step 4). `lemma_dg_of`: for a slot with its 1-RTT keys that hears a datagram on a path it has, no new path
 starting (`dg_case`), `server_ok_run` and `view_all` of the view before give `Dg::runs` and `Dg::begun` (`dg_of`). `lemma_dg_next`:
-with `Dg::all_held` (a premise), the unit's acts are `fits_run::roaded` of acts `a` with `view_all` and `ledger` at the view after.
-So of this case what is open is `all_held`.
+with `Dg::all_held` (`lemma_dg_held`), the unit's acts are `fits_run::roaded` of acts `a` with `view_all` and `ledger` at the view after.
 
 ## `view_all` at every view (paths_carry, paths_quiet, paths_all)
 
@@ -248,7 +235,7 @@ For phase-cl-recpaths3 (pushed at a61859276):
 
 `paths_all::lemma_paths_carried`: `carried` at every view, under three premises, all open:
 - `quiet_windows`: a unit that hears no datagram keeps every path's window (branch phase-cl-recpaths3 proves it);
-- `dg_held`: `dg_of(..).all_held()` of each `dg_case` unit;
+- `dg_held`: of each `dg_case` unit, `answers_kept` and `roads_kept` (Step 4, Wired);
 - `open_carried`: the other units that hear one (the pump of a kept datagram, with `Persist` and `Dropped`; a datagram on a new path,
   `paths_walk::no_path`; one before the 1-RTT keys on a connection that has had two paths, not shown impossible. The `receive` that
   completes the handshake is in `dg_case` since `one_slot`).

@@ -12,6 +12,13 @@ use crate::heard::{count, kept};
 use crate::heard_step::act_of;
 use crate::home::{lemma_mute_add, lemma_mute_push};
 use crate::home_ack::{apart_all, lemma_run_idle, lemma_run_split};
+use crate::amps::no_drop;
+use crate::paths_agree::*;
+#[cfg(verus_keep_ghost)]
+use quic::api_spec::ld_resp::pkt_end;
+use crate::strip::{blank, strip};
+use crate::paths_resp::frame_agree;
+use quic::path::Paths;
 use crate::home_log::{lemma_answers_got, lemma_nth_first, lemma_nth_from, lemma_tp_same};
 use crate::judged_run::{lemma_judged_add, lemma_nth_mono};
 use crate::master::*;
@@ -82,6 +89,11 @@ pub struct Dg {
     /// The path whose time threshold the datagram's loss passes read: the one the connection was on as it arrived
     /// (`quictls::qsg::rans::lemma_read_receive`).
     pub w: PathId,
+    /// Recovery's history and the path table before each of the entries, and after the last (`qs_ran::lemma_moved_states`).
+    pub ts: Seq<(LdRun, Paths)>,
+    /// The handshake's path, and the datagram's.
+    pub hs: PathId,
+    pub path: PathId,
 }
 
 impl Dg {
@@ -97,6 +109,11 @@ impl Dg {
     /// The acts of the whole life up to them.
     pub open spec fn laid(&self, k: int) -> Seq<Act> {
         weave(self.r, self.m, false, self.o, self.b, self.all(), self.xs(k).len() as int)
+    }
+
+    /// Where entry `k` begins, and the one before it ended.
+    pub open spec fn state(&self, k: int) -> (LdRun, Paths) {
+        self.ts[k - self.n0]
     }
 
     pub open spec fn time(&self) -> u64 {
@@ -123,6 +140,14 @@ impl Dg {
         &&& acts_ok(self.cfg.chains, self.l.tp, self.log)
         &&& forall|k: int| 0 <= k <= self.log.len() ==> tls_fold(self.cfg.chains, self.l.tp, #[trigger] self.log.take(k)).1 == answers(self.log.take(k))
         &&& forall|k: int| self.n0 <= k < self.log.len() && (#[trigger] self.log[k]) is Fed ==> self.log[k]->Fed_rand == tls_rand(self.h, self.rd)
+        // the states the entries passed through
+        &&& self.ts.len() == self.log.len() - self.n0 + 1
+        &&& self.ts[0].0 == self.c
+        &&& forall|k: int| self.n0 <= k < self.log.len() ==> entry_moved(self.state(k).0, self.state(k + 1).0, self.state(k).1, self.state(k + 1).1, self.log.take(k),
+            #[trigger] self.log[k], self.now, self.hs, self.path) && entry_ran(self.state(k).0, self.state(k + 1).0, self.log.take(k), self.log[k], self.now)
+        &&& ld_idle(self.ts.last().0, self.r)
+        // a packet processed: the table has the datagram's path, to the datagram's address
+        &&& forall|k: int| self.n0 <= k < self.log.len() && (#[trigger] self.log[k]) is Got ==> self.m.contains_key(self.path) && self.m[self.path] == ev_peer(self.h[self.at])
     }
 
     /// What holds where the entries begin.
@@ -140,15 +165,275 @@ impl Dg {
         &&& forall|i: int| 0 <= i < pkts(self.h, a).len() && (#[trigger] pkts(self.h, a)[i]).counts ==> pkts(self.h, a)[i].eliciting
     }
 
-    /// What the run of the connection is to say of each packet entered: `d` and `e` are where its frames' steps begin and end.
+    /// What the run of the connection is to say of each packet entered, between the states it took the server through.
     #[verifier::opaque]
     pub open spec fn all_held(&self) -> bool {
-        forall|k: int, d: LdRun, e: LdRun|
-            #![trigger self.log.take(k), log_ran(self.c, d, self.log.take(k), self.n0, self.now), log_ran(self.c, e, self.log.take(k + 1), self.n0, self.now)]
-            self.n0 <= k < self.log.len() && self.log[k] is Got && log_ran(self.c, d, self.log.take(k), self.n0, self.now) && log_ran(self.c, e, self.log.take(k + 1), self.n0, self.now)
-                && self.r.grew(e) && entry_ran(d, e, self.log.take(k), self.log[k], self.now) ==> pkt_held(self.h, self.cfg, self.l, self.laid(k), moved(self.laid(k), self.all()[self.xs(k).len() as int]), self.m, self.w, d, e, self.now,
-                ack_tp_in(self.log.take(k).take(self.log[k]->Got_seen as int)))
+        forall|k: int| self.n0 <= k < self.log.len() && (#[trigger] self.log[k]) is Got ==> pkt_held(self.h, self.cfg, self.l, self.laid(k),
+            moved(self.laid(k), self.all()[self.xs(k).len() as int]), self.m, self.w, self.state(k).0, self.state(k + 1).0, self.now,
+            ack_tp_in(self.log.take(k).take(self.log[k]->Got_seen as int)))
     }
+}
+
+/// What is left of `all_held`, of each packet entered: the road hypothesis (`m[w]` is where the acts have the connection,
+/// RFC 9002 §6.1.2, row mm-path-act), and of a 1-RTT packet that no answer is lost at any of its frames (`paths_agree::pkt_kept`,
+/// row mm-past-full).
+#[verifier::opaque]
+pub open spec fn roads_kept(g: Dg) -> bool {
+    forall|k: int| g.n0 <= k < g.log.len() && (#[trigger] g.log[k]) is Got ==> g.m[g.w] == current_path(g.h, g.cfg, g.l, g.laid(k)) && (g.log[k]->Got_p.kind is OneRtt
+        ==> pkt_kept(g.h, g.laid(k), moved(g.laid(k), g.all()[g.xs(k).len() as int]), g.m, g.state(k).0, g.state(k).1, g.hs, g.path, g.now,
+        ack_tp_in(g.log.take(k).take(g.log[k]->Got_seen as int))))
+}
+
+/// The acts laid before entry `i`, as `dgram_read` reads them.
+spec fn qs_of(g: Dg) -> Seq<Seq<Act>> {
+    Seq::new((g.log.len() - g.n0 + 1) as nat, |k: int| g.laid(g.n0 + k))
+}
+
+spec fn os_of(g: Dg) -> Seq<Act> {
+    Seq::new((g.log.len() - g.n0) as nat, |k: int| moved(g.laid(g.n0 + k), g.all()[g.xs(g.n0 + k).len() as int]))
+}
+
+/// Recovery's acts are taken out of each part alone.
+proof fn lemma_strip_cat(a: Seq<Act>, b: Seq<Act>)
+    ensures
+        strip(a + b) == strip(a) + strip(b),
+    decreases b.len(),
+{
+    if b.len() == 0 {
+        assert(a + b =~= a);
+        assert(strip(a) + strip(b) =~= strip(a));
+    } else {
+        lemma_strip_cat(a, b.drop_last());
+        assert((a + b).drop_last() =~= a + b.drop_last());
+        assert((a + b).last() == b.last());
+        assert(strip(a + b) =~= strip(a) + strip(b));
+    }
+}
+
+/// The acts laid before entry `i` are those before the unit and the entries', but for recovery's.
+#[verifier::spinoff_prover]
+proof fn lemma_laid_strip(g: Dg, i: int)
+    requires
+        g.n0 <= i <= g.log.len(),
+        no_drop(g.b),
+    ensures
+        strip(g.laid(i)) == strip(g.b) + strip(g.xs(i)),
+        no_drop(g.laid(i)),
+{
+    lemma_xs_grow(g, i, g.log.len() as int);
+    let n = g.xs(i).len() as int;
+    assert(g.all().take(n) =~= g.xs(i));
+    lemma_weave_strip(g.r, g.m, false, g.o, g.b, g.all(), n);
+    crate::amps::lemma_log_kinds(g.log, g.n0 as int, i, g.at, g.rd, g.cnt);
+    let z = g.b + g.xs(i);
+    lemma_strip_cat(g.b, g.xs(i));
+    assert(no_drop(z)) by {
+        assert forall|v: int| 0 <= v < z.len() implies !((#[trigger] z[v]) is Dropped) by {
+            if v >= g.b.len() {
+                assert(z[v] == g.xs(i)[v - g.b.len()]);
+            }
+        }
+    }
+    crate::paths_load::lemma_no_drop(g.laid(i), z);
+}
+
+/// What `dgram_read` asks of entry `i`'s acts.
+#[verifier::spinoff_prover]
+proof fn lemma_read_entry(g: Dg, i: int)
+    requires
+        g.n0 <= i < g.log.len(),
+        no_drop(g.b),
+    ensures
+        g.log[i] is Got ==> ({
+            let o = moved(g.laid(i), g.all()[g.xs(i).len() as int]);
+            &&& o is Opened && o->Opened_p == g.log[i]->Got_p && o->Opened_at == g.at
+            &&& same_agree(g.h, g.laid(i + 1), g.laid(i).push(o))
+        }),
+        !(g.log[i] is Got) ==> same_agree(g.h, g.laid(i + 1), g.laid(i)),
+{
+    lemma_xs_at(g, i);
+    lemma_laid_strip(g, i);
+    lemma_laid_strip(g, i + 1);
+    let a = g.laid(i);
+    if kept(g.log[i]) {
+        let y = g.all()[g.xs(i).len() as int];
+        assert(g.xs(i + 1) =~= g.xs(i).push(y)) by {
+            reveal_with_fuel(log_acts, 1);
+        }
+        assert(y == act_of(g.log[i], g.at, g.rd, seen_acts(g.log, g.n0 as int, g.log[i], g.cnt)));
+        assert(y is Opened || y is Tls || y is Refused);
+        let o = moved(a, y);
+        assert(a.push(o).drop_last() =~= a);
+        assert(g.xs(i).push(y).drop_last() =~= g.xs(i));
+        assert(blank(o) == blank(y));
+        assert(strip(a.push(o)) =~= strip(g.laid(i + 1)));
+        lemma_same_strip(g.h, g.laid(i + 1), a.push(o));
+        if !(g.log[i] is Got) {
+            lemma_same_flat(g.h, a, o);
+        }
+    } else {
+        assert(g.xs(i + 1) =~= g.xs(i));
+        assert(strip(g.laid(i + 1)) =~= strip(a));
+        lemma_same_strip(g.h, g.laid(i + 1), a);
+    }
+}
+
+/// The road hypothesis and no answer lost, of entry `i`.
+proof fn lemma_roads_at(g: Dg, i: int)
+    requires
+        roads_kept(g),
+        g.n0 <= i < g.log.len(),
+        g.log[i] is Got,
+    ensures
+        g.m[g.w] == current_path(g.h, g.cfg, g.l, g.laid(i)),
+        g.log[i]->Got_p.kind is OneRtt ==> pkt_kept(g.h, g.laid(i), moved(g.laid(i), g.all()[g.xs(i).len() as int]), g.m, g.state(i).0, g.state(i).1, g.hs, g.path, g.now,
+            ack_tp_in(g.log.take(i).take(g.log[i]->Got_seen as int))),
+{
+    hide(pkt_kept);
+    hide(current_path);
+    reveal(roads_kept);
+}
+
+#[verifier::spinoff_prover]
+proof fn lemma_read_at(g: Dg, k: int)
+    requires
+        g.runs(),
+        roads_kept(g),
+        no_drop(g.b),
+        0 <= k < g.log.len() - g.n0,
+        g.log[g.n0 + k] matches TlsCall::Got { p, .. } && p.kind is OneRtt ==> frame_agree(g.h, qs_of(g)[0], g.ts[0].1, g.hs, g.m) || shook(g.log, g.n0 as int, k),
+    ensures
+        read_at(g.h, g.m, g.ts, qs_of(g), os_of(g), g.log, g.n0 as int, g.hs, g.path, g.now, k),
+{
+    hide(pkt_kept);
+    hide(frame_agree);
+    hide(same_agree);
+    hide(shook);
+    let i = g.n0 + k;
+    lemma_read_parts(g, k);
+    lemma_read_entry(g, i);
+    if g.log[i] is Got {
+        lemma_roads_at(g, i);
+    }
+}
+
+/// What `qs_of`, `os_of` and `runs` say at entry `k`.
+proof fn lemma_read_parts(g: Dg, k: int)
+    requires
+        g.runs(),
+        0 <= k < g.log.len() - g.n0,
+    ensures
+        qs_of(g)[k] == g.laid(g.n0 + k),
+        qs_of(g)[k + 1] == g.laid(g.n0 + k + 1),
+        os_of(g)[k] == moved(g.laid(g.n0 + k), g.all()[g.xs(g.n0 + k).len() as int]),
+        g.ts[k] == g.state(g.n0 + k),
+        g.log[g.n0 + k] is Got ==> g.m[g.path] == ev_peer(g.h[g.at]),
+{
+    reveal(Dg::runs);
+    let e = g.log[g.n0 + k];
+}
+
+/// `dgram_read` of the datagram's entries.
+#[verifier::spinoff_prover]
+proof fn lemma_read_make(g: Dg)
+    requires
+        g.runs(),
+        roads_kept(g),
+        no_drop(g.b),
+        g.m.contains_key(g.path),
+        frame_agree(g.h, g.b, g.state(g.n0 as int).1, g.hs, g.m) || forall|k: int| g.n0 <= k < g.log.len() && ((#[trigger] g.log[k]) matches TlsCall::Got { p, .. } && p.kind is OneRtt)
+            ==> shook(g.log, g.n0 as int, k - g.n0),
+    ensures
+        dgram_read(g.h, g.m, g.ts, qs_of(g), os_of(g), g.log, g.n0 as int, g.hs, g.path, g.now),
+        same_agree(g.h, g.b, qs_of(g)[0]),
+{
+    hide(pkt_kept);
+    hide(frame_agree);
+    hide(same_agree);
+    hide(shook);
+    let (qs, os, i0) = (qs_of(g), os_of(g), g.n0 as int);
+    let len = g.log.len() - i0;
+    assert(g.n0 <= g.log.len() && g.ts.len() == len + 1 && addrs_apart(g.m)) by {
+        reveal(Dg::runs);
+    }
+    lemma_laid_strip(g, i0);
+    assert(g.xs(i0) =~= Seq::<Act>::empty());
+    assert(strip(g.xs(i0)) =~= Seq::<Act>::empty());
+    assert(strip(g.laid(i0)) =~= strip(g.b));
+    assert(qs[0] == g.laid(i0));
+    lemma_same_strip(g.h, g.b, g.laid(i0));
+    lemma_same_agrees(g.h, g.b, qs[0], g.ts[0].1, g.hs, g.m);
+    assert(g.ts[0] == g.state(i0));
+    assert forall|k: int| 0 <= k <= len implies no_drop(#[trigger] qs[k]) by {
+        lemma_laid_strip(g, i0 + k);
+        assert(qs[k] == g.laid(i0 + k));
+    }
+    assert forall|k: int| 0 <= k < len implies entry_moved(g.ts[k].0, (#[trigger] g.ts[k + 1]).0, g.ts[k].1, g.ts[k + 1].1, g.log.take(i0 + k), g.log[i0 + k], g.now, g.hs, g.path) by {
+        lemma_moved_at_entry(g, i0 + k);
+        assert(g.state(i0 + k) == g.ts[k] && g.state(i0 + k + 1) == g.ts[k + 1]);
+    }
+    assert forall|k: int| #![trigger qs[k + 1]] 0 <= k < len implies read_at(g.h, g.m, g.ts, qs, os, g.log, i0, g.hs, g.path, g.now, k) by {
+        if g.log[i0 + k] matches TlsCall::Got { p, .. } && p.kind is OneRtt {
+            assert(frame_agree(g.h, qs[0], g.ts[0].1, g.hs, g.m) || shook(g.log, i0, k)) by {
+                assert(g.log[i0 + k] matches TlsCall::Got { p, .. } && p.kind is OneRtt);
+                assert((i0 + k) - i0 == k);
+            }
+        }
+        lemma_read_at(g, k);
+    }
+}
+
+proof fn lemma_moved_at_entry(g: Dg, i: int)
+    requires
+        g.runs(),
+        g.n0 <= i < g.log.len(),
+    ensures
+        entry_moved(g.state(i).0, g.state(i + 1).0, g.state(i).1, g.state(i + 1).1, g.log.take(i), g.log[i], g.now, g.hs, g.path),
+{
+    reveal(Dg::runs);
+    let e = g.log[i];
+}
+
+/// `all_held` from `roads_kept`: the frames' account of each packet is the chain's (`paths_agree::lemma_dgram_told`), and a space
+/// outlives its own packet (`ld_resp::taken_left`).
+#[verifier::spinoff_prover]
+pub proof fn lemma_all_held(g: Dg)
+    requires
+        g.runs(),
+        roads_kept(g),
+        no_drop(g.b),
+        near_agree(g.h, g.b, g.state(g.n0 as int).1, g.hs, g.m),
+        frame_agree(g.h, g.b, g.state(g.n0 as int).1, g.hs, g.m) || forall|k: int| g.n0 <= k < g.log.len() && ((#[trigger] g.log[k]) matches TlsCall::Got { p, .. } && p.kind is OneRtt)
+            ==> shook(g.log, g.n0 as int, k - g.n0),
+    ensures
+        g.all_held(),
+{
+    let i0 = g.n0 as int;
+    assert forall|k: int| g.n0 <= k < g.log.len() && (#[trigger] g.log[k]) is Got implies pkt_held(g.h, g.cfg, g.l, g.laid(k),
+        moved(g.laid(k), g.all()[g.xs(k).len() as int]), g.m, g.w, g.state(k).0, g.state(k + 1).0, g.now, ack_tp_in(g.log.take(k).take(g.log[k]->Got_seen as int))) by {
+        assert(g.m.contains_key(g.path)) by {
+            reveal(Dg::runs);
+        }
+        lemma_read_make(g);
+        let (qs, os) = (qs_of(g), os_of(g));
+        lemma_same_agrees(g.h, g.b, qs[0], g.ts[0].1, g.hs, g.m);
+        assert(g.ts[0] == g.state(i0));
+        let n = g.log.len() - i0;
+        lemma_dgram_told(g.h, g.m, g.ts, qs, os, g.log, i0, g.hs, g.path, g.now, n);
+        let j = k - i0;
+        assert(g.log[i0 + j] is Got);
+        assert(qs[j] == g.laid(k) && os[j] == moved(g.laid(k), g.all()[g.xs(k).len() as int]));
+        assert(g.ts[j] == g.state(k) && g.ts[j + 1] == g.state(k + 1));
+        lemma_moved_at_entry(g, k);
+        let p = g.log[k]->Got_p;
+        assert(!(p.kind is OneRtt) ==> g.state(k + 1).0.now_state().v.space_gen[sp(p.kind)] == 0) by {
+            reveal(pkt_end);
+        }
+        lemma_read_entry(g, k);
+        lemma_roads_at(g, k);
+        reveal(pkt_held);
+    }
+    reveal(Dg::all_held);
 }
 
 /// Of the packet that `o` opened after the acts `a`, whose frames took the history from `d` to `e`: the path `w` whose time threshold
@@ -208,7 +493,7 @@ proof fn lemma_run_silent(r: LdRun, m: Map<PathId, Addr>, i: int, j: int)
 #[verifier::opaque]
 spec fn cut(g: Dg, k: int, e: LdRun) -> bool {
     &&& g.n0 <= k <= g.log.len()
-    &&& log_ran(g.c, e, g.log.take(k), g.n0, g.now)
+    &&& e == g.state(k).0
     &&& g.r.grew(e)
     &&& led(g.r, e.steps.len() as int, g.r.steps.len() as int)
 }
@@ -584,21 +869,17 @@ proof fn lemma_cut_prev(g: Dg, k: int, e: LdRun) -> (d: LdRun)
         g.n0 <= k,
         cut(g, k + 1, e),
     ensures
+        d == g.state(k).0,
         cut(g, k, d),
         e.grew(d),
         entry_ran(d, e, g.log.take(k), g.log[k], g.now),
         g.n0 <= k < g.log.len(),
 {
-    let c = g.log.take(k + 1);
-    assert(g.n0 <= k < g.log.len() && log_ran(g.c, e, c, g.n0, g.now) && g.r.grew(e) && led(g.r, e.steps.len() as int, g.r.steps.len() as int)) by {
+    assert(g.n0 <= k < g.log.len() && e == g.state(k + 1).0 && g.r.grew(e) && led(g.r, e.steps.len() as int, g.r.steps.len() as int)) by {
         reveal(cut);
     }
-    assert(c.drop_last() =~= g.log.take(k));
-    assert(c.last() == g.log[k]);
-    let d = choose|d: LdRun| log_ran(g.c, d, c.drop_last(), g.n0, g.now) && #[trigger] entry_ran(d, e, c.drop_last(), c.last(), g.now);
-    assert(log_ran(g.c, d, c.drop_last(), g.n0, g.now) && entry_ran(d, e, c.drop_last(), c.last(), g.now)) by {
-        reveal_with_fuel(log_ran, 1);
-    }
+    let d = g.state(k).0;
+    lemma_entry_at(g, k);
     let (i, j) = (d.steps.len() as int, e.steps.len() as int);
     lemma_entry_steps(g, k, d, e);
     lemma_grew_trans(d, e, g.r);
@@ -609,15 +890,25 @@ proof fn lemma_cut_prev(g: Dg, k: int, e: LdRun) -> (d: LdRun)
     d
 }
 
+/// What `runs` says of one entry.
+proof fn lemma_entry_at(g: Dg, k: int)
+    requires
+        g.runs(),
+        g.n0 <= k < g.log.len(),
+    ensures
+        entry_ran(g.state(k).0, g.state(k + 1).0, g.log.take(k), g.log[k], g.now),
+{
+    reveal(Dg::runs);
+    let e = g.log[k];
+}
+
 #[verifier::spinoff_prover]
 proof fn lemma_entry_steps(g: Dg, k: int, d: LdRun, e: LdRun)
     requires
-        g.runs(),
         g.all_held(),
         g.n0 <= k < g.log.len(),
-        log_ran(g.c, d, g.log.take(k), g.n0, g.now),
-        log_ran(g.c, e, g.log.take(k + 1), g.n0, g.now),
-        g.r.grew(e),
+        d == g.state(k).0,
+        e == g.state(k + 1).0,
         entry_ran(d, e, g.log.take(k), g.log[k], g.now),
     ensures
         e.grew(d),
@@ -628,9 +919,7 @@ proof fn lemma_entry_steps(g: Dg, k: int, d: LdRun, e: LdRun)
         TlsCall::Got { p, seen, .. } => {
             let o = moved(g.laid(k), g.all()[g.xs(k).len() as int]);
             let tp = ack_tp_in(g.log.take(k).take(seen as int));
-            assert(pkt_held(g.h, g.cfg, g.l, g.laid(k), o, g.m, g.w, d, e, g.now, tp)) by {
-                reveal(Dg::all_held);
-            }
+            lemma_held_at(g, k, d, e, g.laid(k), o, tp);
             lemma_xs_at(g, k);
             assert(o is Opened && o->Opened_p == p);
             assert(frames_told(g.h, g.laid(k), o, g.m, d, e, p.frames.len() as int, g.now, tp)) by {
@@ -885,10 +1174,8 @@ proof fn lemma_held_at(g: Dg, k: int, d: LdRun, e: LdRun, a: Seq<Act>, o: Act, t
         g.all_held(),
         g.n0 <= k < g.log.len(),
         g.log[k] is Got,
-        log_ran(g.c, d, g.log.take(k), g.n0, g.now),
-        log_ran(g.c, e, g.log.take(k + 1), g.n0, g.now),
-        g.r.grew(e),
-        entry_ran(d, e, g.log.take(k), g.log[k], g.now),
+        d == g.state(k).0,
+        e == g.state(k + 1).0,
         a == g.laid(k),
         o == moved(a, g.all()[g.xs(k).len() as int]),
         tp == ack_tp_in(g.log.take(k).take(g.log[k]->Got_seen as int)),
@@ -896,7 +1183,6 @@ proof fn lemma_held_at(g: Dg, k: int, d: LdRun, e: LdRun, a: Seq<Act>, o: Act, t
         pkt_held(g.h, g.cfg, g.l, a, o, g.m, g.w, d, e, g.now, tp),
 {
     hide(pkt_held);
-    hide(entry_ran);
     reveal(Dg::all_held);
 }
 
@@ -1151,7 +1437,7 @@ proof fn lemma_level_got(g: Dg, k: int, d: LdRun, e: LdRun)
     let tp = ack_tp_in(g.log.take(k).take(g.log[k]->Got_seen as int));
     lemma_xs_at(g, k);
     assert(o is Opened && o->Opened_p == p);
-    assert(g.r.grew(e) && log_ran(g.c, d, g.log.take(k), g.n0, g.now) && log_ran(g.c, e, g.log.take(k + 1), g.n0, g.now)) by {
+    assert(g.r.grew(e) && d == g.state(k).0 && e == g.state(k + 1).0) by {
         reveal(cut);
     }
     lemma_runs_hist(g);
@@ -1225,10 +1511,14 @@ proof fn lemma_level_first(g: Dg, e: LdRun)
     hide(tls::server::spec_on_crypto);
     let (k, i, j, o) = (g.n0 as int, g.c.steps.len() as int, e.steps.len() as int, g.o);
     let s = g.r.steps;
-    assert(ld_idle(g.c, e) && g.r.grew(e)) by {
+    assert(e == g.c) by {
         reveal(cut);
-        reveal(log_ran);
+        reveal(Dg::runs);
     }
+    assert(g.r.grew(e)) by {
+        reveal(cut);
+    }
+    lemma_idle_refl(g.c);
     assert(ld_ok(g.r) && g.r.grew(g.c) && 0 <= o <= i) by {
         reveal(Dg::runs);
     }
@@ -1302,7 +1592,6 @@ pub proof fn lemma_dg_views(g: Dg)
         g.runs(),
         g.begun(),
         g.all_held(),
-        log_ran(g.c, g.r, g.log, g.n0, g.now),
     ensures
         ({
             let a = woven(g.r, g.m, false, g.o, g.b, g.all());
@@ -1317,17 +1606,29 @@ pub proof fn lemma_dg_views(g: Dg)
     hide(tls::server::spec_on_crypto);
     let (n, len) = (g.log.len() as int, g.r.steps.len() as int);
     assert(g.log.take(n) =~= g.log);
-    lemma_grew_refl(g.r);
-    assert(cut(g, n, g.r)) by {
+    let e = g.ts.last().0;
+    assert(e == g.state(n).0 && ld_idle(e, g.r) && g.n0 <= n) by {
         reveal(Dg::runs);
+    }
+    lemma_grew_refl(g.r);
+    lemma_idle_grew(e, g.r);
+    lemma_idle_led(e, g.r);
+    assert(cut(g, n, e)) by {
         reveal(cut);
     }
-    lemma_level(g, n, g.r);
+    lemma_level(g, n, e);
     let a = g.laid(n);
     let c = g.all().len() as int;
-    assert(0 <= g.o <= len) by {
+    let i = e.steps.len() as int;
+    assert(0 <= g.o <= i <= len && view_all(g.h, g.cfg, g.l, a, g.r.at(i), g.m) && ledger(g.h, a, g.r, i, g.m) && a.len() > 0) by {
         reveal(Dg::runs);
         reveal(level);
+    }
+    lemma_idle_level(g, n, e, g.r, a, a);
+    lemma_idle_count(e, g.r);
+    assert(g.r.steps.take(len) =~= g.r.steps);
+    assert(g.r.steps.take(i) =~= e.steps) by {
+        reveal(LdRun::grew);
     }
     assert(g.r.at(len) == g.r.now_state());
     assert(view_all(g.h, g.cfg, g.l, a, g.r.at(len), g.m) && ledger(g.h, a, g.r, len, g.m) && pkts(g.h, a) == pkts(g.h, g.first()) && a.len() > 0

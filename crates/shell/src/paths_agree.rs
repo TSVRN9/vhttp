@@ -421,13 +421,58 @@ pub proof fn lemma_same_strip(h: Seq<Ev>, a: Seq<Act>, b: Seq<Act>)
     }
 }
 
-proof fn lemma_same_agrees(h: Seq<Ev>, a: Seq<Act>, b: Seq<Act>, pa: Paths, hs: PathId, m: Map<PathId, Addr>)
+pub proof fn lemma_same_agrees(h: Seq<Ev>, a: Seq<Act>, b: Seq<Act>, pa: Paths, hs: PathId, m: Map<PathId, Addr>)
     requires
         same_agree(h, a, b),
     ensures
         near_agree(h, a, pa, hs, m) == near_agree(h, b, pa, hs, m),
         frame_agree(h, a, pa, hs, m) == frame_agree(h, b, pa, hs, m),
 {
+}
+
+/// An act that is no packet taken and none sent validates and asks nothing.
+pub proof fn lemma_same_flat(h: Seq<Ev>, q: Seq<Act>, y: Act)
+    requires
+        y is Tls || y is Refused,
+        no_drop(q),
+    ensures
+        same_agree(h, q.push(y), q),
+{
+    let x = q.push(y);
+    assert(x.drop_last() =~= q);
+    assert(no_drop(x)) by {
+        assert forall|i: int| 0 <= i < x.len() implies !((#[trigger] x[i]) is Dropped) by {
+            if i < q.len() {
+                assert(x[i] == q[i]);
+            }
+        }
+    }
+    assert(frames_out(h, x) =~= frames_out(h, q));
+    assert(frames_in(h, x) =~= frames_in(h, q));
+    assert forall|to: Addr| #[trigger] validated(h, x, to) == validated(h, q, to) by {
+        crate::amps::lemma_since_all(q, to);
+        crate::amps::lemma_since_all(x, to);
+        assert(answered_in(h, x, to) == answered_in(h, q, to));
+        let hsq = exists|i: int| 0 <= i < q.len() && ((#[trigger] q[i]) matches Act::Opened { at, p, .. } && p.kind is Handshake && ev_peer(h[at]) == to);
+        let hsx = exists|i: int| 0 <= i < x.len() && ((#[trigger] x[i]) matches Act::Opened { at, p, .. } && p.kind is Handshake && ev_peer(h[at]) == to);
+        assert(hsq <==> hsx) by {
+            if hsq {
+                let i = choose|i: int| 0 <= i < q.len() && ((#[trigger] q[i]) matches Act::Opened { at, p, .. } && p.kind is Handshake && ev_peer(h[at]) == to);
+                assert(x[i] == q[i]);
+            }
+            if hsx {
+                let i = choose|i: int| 0 <= i < x.len() && ((#[trigger] x[i]) matches Act::Opened { at, p, .. } && p.kind is Handshake && ev_peer(h[at]) == to);
+                assert(x[i] is Opened);
+                assert(i < q.len()) by {
+                    if i == q.len() {
+                        assert(x[i] == y);
+                    }
+                }
+                assert(x[i] == q[i]);
+            }
+        }
+    }
+    assert forall|d: Seq<u8>, to: Addr| #[trigger] asked_to(h, x, d, to) == asked_to(h, q, d, to) by {}
 }
 
 /// A table that took frames with no PATH_RESPONSE among them agrees as it did: no path but the handshake's newly validated, no
@@ -726,7 +771,12 @@ pub open spec fn dgram_read(h: Seq<Ev>, m: Map<PathId, Addr>, ts: Seq<(LdRun, Pa
     &&& addrs_apart(m) && m.contains_key(path)
     &&& forall|k: int| 0 <= k <= len ==> no_drop(#[trigger] qs[k])
     &&& forall|k: int| 0 <= k < len ==> entry_moved(ts[k].0, (#[trigger] ts[k + 1]).0, ts[k].1, ts[k + 1].1, b.take(i + k), b[i + k], now, hs, path)
-    &&& forall|k: int| #![trigger qs[k + 1]] 0 <= k < len ==> if b[i + k] is Got {
+    &&& forall|k: int| #![trigger qs[k + 1]] 0 <= k < len ==> read_at(h, m, ts, qs, os, b, i, hs, path, now, k)
+}
+
+/// What `dgram_read` asks of the acts of entry `k`.
+pub open spec fn read_at(h: Seq<Ev>, m: Map<PathId, Addr>, ts: Seq<(LdRun, Paths)>, qs: Seq<Seq<Act>>, os: Seq<Act>, b: Seq<TlsCall>, i: int, hs: PathId, path: PathId, now: u64, k: int) -> bool {
+    if b[i + k] is Got {
         &&& os[k] is Opened && os[k]->Opened_p == b[i + k]->Got_p && m[path] == ev_peer(h[os[k]->Opened_at])
         &&& same_agree(h, qs[k + 1], qs[k].push(os[k]))
         &&& os[k]->Opened_p.kind is OneRtt ==> (frame_agree(h, qs[0], ts[0].1, hs, m) || shook(b, i, k)) && pkt_kept(h, qs[k], os[k], m, ts[k].0, ts[k].1, hs, path, now,
@@ -757,6 +807,9 @@ pub proof fn lemma_dgram_told(h: Seq<Ev>, m: Map<PathId, Addr>, ts: Seq<(LdRun, 
         let (q, q2) = (qs[k], qs[k + 1]);
         assert(no_drop(q));
         assert(entry_moved(x.0, y.0, x.1, y.1, b.take(i + k), b[i + k], now, hs, path));
+        assert(read_at(h, m, ts, qs, os, b, i, hs, path, now, k)) by {
+            assert(q2 == qs[k + 1]);
+        }
         let before = frame_agree(h, qs[0], ts[0].1, hs, m);
         assert(shook(b, i, n) <==> shook(b, i, k) || (b[i + k] matches TlsCall::Got { p, .. } && p.kind is Handshake)) by {
             if shook(b, i, n) {
