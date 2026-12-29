@@ -633,7 +633,6 @@ pub(crate) proof fn lemma_late_then(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecSe
     lemma_drop_side(h, cfg, run, units, ts, m, i, c, j, ts[j].acts, z.acts);
     assert(g.len() < z.acts.len() && e.take(g.len() as int) == g && !works_on(e, g.len() as int));
     lemma_before(h, z, x);
-    let xs = led1.skip(led_of(run, units, m).0.ls[j].acts.len() as int);
     lemma_late_new(h, cfg, run, units, m, i, c, va, j);
     lemma_late_grow(h, cfg, run, units, m, j);
     assert(homebody(h, g, x)) by {
@@ -651,7 +650,7 @@ pub(crate) proof fn lemma_late_then(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecSe
     assert(kept_for(h, cfg, z, g, false) == kept_for(h, cfg, z, f, false)) by {
         reveal(said_like);
     }
-    lemma_late_tls(h, cfg, z, e, f, g, xs, v);
+    lemma_late_tls(h, cfg, z, e, f, g, v);
     lemma_ender_read(h, cfg, run, units, ls, m, c, x, j, f);
     f
 }
@@ -673,7 +672,7 @@ pub(crate) proof fn lemma_late_grow(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecSe
     }
 }
 
-/// What the unit that ended it wrote past what HTTP/3 and the log give.
+/// What the unit that ended it wrote past the whole acts of before calls TLS no more, a transmit woven with its polls or not.
 #[verifier::spinoff_prover]
 pub(crate) proof fn lemma_late_new(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, m: int, i: int, c: ConnId, v: int, j: int)
     requires
@@ -688,9 +687,9 @@ pub(crate) proof fn lemma_late_new(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecSer
         0 <= m < units.len(),
     ensures
         ({
-            let xs = led_of(run, units, m + 1).0.ls[j].acts.skip(led_of(run, units, m).0.ls[j].acts.len() as int);
-            &&& forall|t: int| 0 <= t < xs.len() ==> slight(#[trigger] xs[t])
-            &&& whole_of(run, units, m + 1)[j] == put_all(whole_of(run, units, m)[j], xs)
+            let (f, g) = (whole_of(run, units, m)[j], whole_of(run, units, m + 1)[j]);
+            &&& f.is_prefix_of(g)
+            &&& forall|t: int| f.len() <= t < g.len() ==> !((#[trigger] g[t]) is Tls)
         }),
 {
     lemma_ender(h, cfg, run, units, m, i, c, v);
@@ -700,22 +699,71 @@ pub(crate) proof fn lemma_late_new(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecSer
         reveal(idled_at);
     }
     lemma_ender_whole(h, cfg, run, units, m, c, j);
+    let (w, w1) = (led_of(run, units, m).0, led_of(run, units, m + 1).0);
+    let (old, u, new) = (run[m], units[m], run[m + 1]);
+    let f = whole_of(run, units, m)[j];
+    let xs = w1.ls[j].acts.skip(w.ls[j].acts.len() as int);
+    if crate::judged_run::ends_here(old, u, new, w1, j) {
+        lemma_late_woven(h, cfg, run, units, m, j, xs);
+    } else {
+        crate::gone_late::lemma_put_slight(f, xs);
+    }
+}
+
+/// ... woven with its polls: their acts call TLS no more either.
+#[verifier::spinoff_prover]
+proof fn lemma_late_woven(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, m: int, j: int, xs: Seq<Act>)
+    requires
+        server_ok_run(h, cfg, run, units),
+        0 <= m < units.len(),
+        0 <= j < led_of(run, units, m + 1).0.ls.len(),
+        crate::judged_run::ends_here(run[m], units[m], run[m + 1], led_of(run, units, m + 1).0, j),
+        xs == led_of(run, units, m + 1).0.ls[j].acts.skip(led_of(run, units, m).0.ls[j].acts.len() as int),
+        forall|t: int| 0 <= t < xs.len() ==> slight(#[trigger] xs[t]),
+    ensures
+        ({
+            let (f, g) = (whole_of(run, units, m)[j], whole_of(run, units, m + 1)[j]);
+            &&& f.is_prefix_of(g)
+            &&& forall|t: int| f.len() <= t < g.len() ==> !((#[trigger] g[t]) is Tls)
+        }),
+{
+    hide(server_ok_run);
+    let (w, w1) = (led_of(run, units, m).0, led_of(run, units, m + 1).0);
+    let (old, u, new) = (run[m], units[m], run[m + 1]);
+    let f = whole_of(run, units, m)[j];
+    let d = crate::wrote::leader(w1, j);
+    crate::judged_run::lemma_unit_at(h, cfg, run, units, m);
+    crate::judged_run::lemma_ends_shape(h, old, u, new, w, w1, whole_of(run, units, m), j);
+    let o = old.slots[d].q.h3s.conn.ld.steps.len() as int;
+    let r = crate::woven::end_ld(old, u->Transmit_now, new, d);
+    let q = |y: Act| !(y is Tls);
+    assert(crate::home_full::puts_all(xs, q)) by {
+        reveal(crate::home_full::puts_all);
+        assert forall|i: int, a: Seq<Act>| 0 <= i < xs.len() && !is_rec(xs[i]) implies q(#[trigger] moved(a, xs[i])) by {
+            assert(slight(xs[i]));
+        }
+    }
+    crate::judged_run::lemma_polls_woven(r, new.slots[d].addrs, o, f, xs, q);
+    let g = whole_of(run, units, m + 1)[j];
+    reveal(crate::home_full::goes_on);
+    assert forall|t: int| f.len() <= t < g.len() implies !((#[trigger] g[t]) is Tls) by {
+        assert(q(g[t]));
+    }
 }
 
 /// TLS was told nothing after act `v`.
 #[verifier::spinoff_prover]
-pub(crate) proof fn lemma_late_tls(h: Seq<Ev>, cfg: SpecConfig, z: Life, e: Seq<Act>, f: Seq<Act>, g: Seq<Act>, xs: Seq<Act>, v: int)
+pub(crate) proof fn lemma_late_tls(h: Seq<Ev>, cfg: SpecConfig, z: Life, e: Seq<Act>, f: Seq<Act>, g: Seq<Act>, v: int)
     requires
         0 <= v < g.len() <= e.len(),
         e.take(g.len() as int) == g,
-        g == put_all(f, xs),
-        forall|t: int| 0 <= t < xs.len() ==> slight(#[trigger] xs[t]),
+        f.is_prefix_of(g),
+        forall|t: int| f.len() <= t < g.len() ==> !((#[trigger] g[t]) is Tls),
         e[v] is Sent,
         forall|t: int| v < t < e.len() ==> !heard_act(#[trigger] e[t]),
     ensures
         tls(h, cfg, z, f) == tls(h, cfg, z, e.take(v)),
 {
-    lemma_put_slight(f, xs);
     assert forall|t: int| v <= t < g.len() implies !((#[trigger] g[t]) is Tls) by {
         assert(g[t] == e[t]);
         if t > v {
