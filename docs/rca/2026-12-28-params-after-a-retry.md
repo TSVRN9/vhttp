@@ -16,3 +16,5 @@ delay of at most 25 ms. Open (docs/areas/cl-persist.md): in such a life with a g
 **Catch.** `lemma_counted_upto`'s ensures names `mad_held`, so it cannot be dropped without a proof. A higher catch is that proof, which needs the server to judge by the delay held at declaration.
 
 **Evidence.** The test above passes: the server's one packet carries the HelloRetryRequest and the only keys are Initial's.
+
+**Since.** That proof is in: `2026-12-29-delay-at-the-pump.md`; `mad_held` and `params_first` are gone.
