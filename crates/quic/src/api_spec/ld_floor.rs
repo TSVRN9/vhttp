@@ -62,10 +62,30 @@ pub open spec fn floored(r: LdRun, n: int) -> bool {
     )
 }
 
+/// The space whose lost lot the step queues.
+pub open spec fn pushes(act: LdAct) -> Option<PacketKind> {
+    match act {
+        LdAct::Lost { k, .. } => Some(k),
+        LdAct::Evicted { k, .. } => Some(k),
+        _ => None,
+    }
+}
+
+/// Where step `g` queued a lost lot, no packet of another space that was acknowledged had been sent after the lot's floor.
+pub open spec fn aged_at(r: LdRun, g: int) -> bool {
+    pushes(r.steps[g].act) matches Some(k) ==> sent_floor(r.at(g).v, k) <= pc_floor(r.at(g).v, k)
+}
+
+#[verifier::opaque]
+pub open spec fn aged(r: LdRun, n: int) -> bool {
+    forall|g: int| 0 <= g < n ==> #[trigger] aged_at(r, g)
+}
+
 #[verifier::opaque]
 pub open spec fn floors(r: LdRun) -> bool {
     &&& forall|k: PacketKind| #[trigger] stamped(r, r.steps.len() as int, k)
     &&& floored(r, r.steps.len() as int)
+    &&& aged(r, r.steps.len() as int)
     &&& kept_up(r)
 }
 
@@ -157,6 +177,7 @@ pub proof fn lemma_floors_new(r: LdRun)
         reveal(newly);
     }
     reveal(floored);
+    reveal(aged);
     assert forall|k: PacketKind| #[trigger] stamped(r, 0, k) by {
         reveal(stamped);
     }
@@ -375,6 +396,118 @@ proof fn lemma_floored_range(r: LdRun, i: int, j: int, kc: Option<PacketKind>)
     }
 }
 
+/// `acked_sent` is the send time of a packet acknowledged, or nothing.
+pub proof fn lemma_sent_from(r: LdRun, n: int, k: PacketKind)
+    requires
+        ld_ok(r),
+        0 <= n <= r.steps.len(),
+    ensures
+        r.at(n).v.acked_sent.len() == 3,
+        r.at(n).v.acked_sent[sp(k)] > 0 ==> exists|w: int, x: int| 0 <= w < n && #[trigger] acks_at(r, w, k, x) && r.at(w).fl[sp(k)][x].time
+            == r.at(n).v.acked_sent[sp(k)],
+    decreases n,
+{
+    match k { PacketKind::Initial => {}, PacketKind::Handshake => {}, PacketKind::OneRtt => {} }
+    if n == 0 {
+        assert(r.at(0).v.acked_sent =~= seq![0u64, 0, 0]) by {
+            reveal(ld_ok);
+        }
+    } else {
+        let i = n - 1;
+        let (a, act, b) = (r.at(i), r.steps[i].act, r.at(n));
+        lemma_at(r, i);
+        lemma_sized(r, i);
+        lemma_sent_from(r, i, k);
+        if act is Pump {
+            super::ld_fence::lemma_pump_from(a.v, b.v, act->Pump_mad, act->Pump_now);
+        }
+        if b.v.acked_sent[sp(k)] == a.v.acked_sent[sp(k)] {
+            if a.v.acked_sent[sp(k)] > 0 {
+                let (w, x) = choose|w: int, x: int| 0 <= w < i && #[trigger] acks_at(r, w, k, x) && r.at(w).fl[sp(k)][x].time == a.v.acked_sent[sp(k)];
+                assert(acks_at(r, w, k, x));
+            }
+        } else {
+            assert(act is Acked && sp(act->Acked_k) == sp(k));
+            assert(act->Acked_k == k);
+            let (from, to) = (act->Acked_i, act->Acked_j);
+            let recs = a.fl[sp(k)].subrange(from, to);
+            assert(recs.len() > 0 && recs.last() == a.fl[sp(k)][to - 1]);
+            assert(acks_at(r, i, k, to - 1));
+        }
+    }
+}
+
+/// A state that has every ACK of the spaces but `k` stamped has none of them sent after `k`'s floor.
+proof fn lemma_aged_at(r: LdRun, g: int, k: PacketKind)
+    requires
+        ld_ok(r),
+        0 <= g < r.steps.len(),
+        pushes(r.steps[g].act) == Some(k),
+        forall|j: PacketKind| j != k ==> #[trigger] stamped(r, g, j),
+    ensures
+        aged_at(r, g),
+{
+    assert forall|j: PacketKind| j != k implies r.at(g).v.acked_sent[sp(j)] <= #[trigger] r.at(g).v.acked_at[sp(j)] by {
+        lemma_sent_from(r, g, j);
+        if r.at(g).v.acked_sent[sp(j)] > 0 {
+            let (w, x) = choose|w: int, x: int| 0 <= w < g && #[trigger] acks_at(r, w, j, x) && r.at(w).fl[sp(j)][x].time == r.at(g).v.acked_sent[sp(j)];
+            assert(stamped(r, g, j));
+            reveal(stamped);
+        }
+    }
+    let (i, h, o) = (PacketKind::Initial, PacketKind::Handshake, PacketKind::OneRtt);
+    assert(sp(i) == 0 && sp(h) == 1 && sp(o) == 2);
+    match k {
+        PacketKind::Initial => {
+            assert(r.at(g).v.acked_sent[sp(h)] <= r.at(g).v.acked_at[sp(h)]);
+            assert(r.at(g).v.acked_sent[sp(o)] <= r.at(g).v.acked_at[sp(o)]);
+        },
+        PacketKind::Handshake => {
+            assert(r.at(g).v.acked_sent[sp(i)] <= r.at(g).v.acked_at[sp(i)]);
+            assert(r.at(g).v.acked_sent[sp(o)] <= r.at(g).v.acked_at[sp(o)]);
+        },
+        PacketKind::OneRtt => {
+            assert(r.at(g).v.acked_sent[sp(i)] <= r.at(g).v.acked_at[sp(i)]);
+            assert(r.at(g).v.acked_sent[sp(h)] <= r.at(g).v.acked_at[sp(h)]);
+        },
+    }
+}
+
+/// Steps `i` to `j`, of `kc`'s frame or of none, keep every queued lot's floor.
+proof fn lemma_aged_range(r: LdRun, i: int, j: int, kc: Option<PacketKind>)
+    requires
+        ld_ok(r),
+        0 <= i <= j <= r.steps.len(),
+        aged(r, i),
+        floored(r, i),
+        forall|k: PacketKind| kc != Some(k) ==> #[trigger] stamped(r, i, k),
+        kc matches Some(k) ==> r.at(i).la[sp(k)] is Some && last_space(r.at(i), k),
+        forall|v: int| i <= v < j ==> !((#[trigger] r.steps[v]).act is Named) && (r.steps[v].act is Acked ==> kc == Some(r.steps[v].act->Acked_k)) && (
+        r.steps[v].act is Lost && kc is Some ==> kc == Some(r.steps[v].act->Lost_k)) && (r.steps[v].act is Evicted ==> kc is None),
+    ensures
+        aged(r, j),
+{
+    assert forall|g: int| 0 <= g < j implies #[trigger] aged_at(r, g) by {
+        if g < i {
+            reveal(aged);
+        } else if let Some(k) = pushes(r.steps[g].act) {
+            lemma_floored_range(r, i, g, kc);
+            assert(kc is Some ==> kc == Some(k));
+            lemma_aged_at(r, g, k);
+        }
+    }
+    reveal(aged);
+}
+
+pub proof fn lemma_aged_of(r: LdRun)
+    requires
+        floors(r),
+    ensures
+        aged(r, r.steps.len() as int),
+{
+    reveal(floors);
+}
+
 /// Steps that no packet does.
 pub proof fn lemma_floors_on(o: LdRun, n: LdRun)
     requires
@@ -393,6 +526,7 @@ pub proof fn lemma_floors_on(o: LdRun, n: LdRun)
     lemma_same_at(o, n, i);
     lemma_floored_range(n, i, n.steps.len() as int, None);
     reveal(floors);
+    lemma_aged_range(n, i, n.steps.len() as int, None);
     lemma_kept_on(o, n);
 }
 
@@ -445,6 +579,7 @@ proof fn lemma_floors_in(o: LdRun, n: LdRun)
         floors(o),
     ensures
         floored(n, o.steps.len() as int),
+        aged(n, o.steps.len() as int),
         forall|k: PacketKind| #[trigger] stamped(n, o.steps.len() as int, k),
 {
     let i = o.steps.len() as int;
@@ -456,6 +591,13 @@ proof fn lemma_floors_in(o: LdRun, n: LdRun)
     assert forall|k: PacketKind| #[trigger] stamped(n, i, k) by {
         assert(stamped(o, i, k));
         reveal(stamped);
+    }
+    assert(aged(n, i)) by {
+        reveal(aged);
+        assert forall|g: int| 0 <= g < i implies #[trigger] aged_at(n, g) by {
+            lemma_same_at(o, n, g);
+            assert(aged_at(o, g));
+        }
     }
     reveal(floored);
     assert forall|m: int| 0 <= m < n.at(i).v.backlog.len() && big(#[trigger] n.at(i).v.backlog[m]) implies floor_ok(n, i, n.at(i).v.backlog[m]) && led_by(
@@ -585,6 +727,12 @@ proof fn lemma_floors_ack(o: LdRun, n: LdRun, k: PacketKind, a: SpecAck, now: u6
         }
     }
     lemma_floored_range(n, i + 1, z, Some(k));
+    assert(aged(n, i + 1)) by {
+        reveal(aged);
+        assert(aged_at(n, i));
+        assert forall|g: int| 0 <= g < i + 1 implies #[trigger] aged_at(n, g) by {}
+    }
+    lemma_aged_range(n, i + 1, z, Some(k));
     lemma_ack_stamped(o, n, k, a, t, tp, c);
     lemma_kept_ack(o, m, n, k, a, t, tp, c);
     reveal(floors);

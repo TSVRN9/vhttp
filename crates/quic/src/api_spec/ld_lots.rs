@@ -13,6 +13,7 @@ use super::ld_late::*;
 use super::ld_path::{homed, lemma_homed, unreset};
 use super::ld_persist::*;
 use super::ld_run::*;
+use super::ld_last::lemma_sized;
 use super::ld_thm::*;
 use crate::api::recovery::*;
 use crate::api_spec::conn_api::*;
@@ -471,6 +472,88 @@ pub proof fn lemma_kept_from(r: LdRun, u: int)
 {
     reveal(timed_anew);
     reveal(paid);
+}
+
+/// `acked_sent` of `k` moves only where a packet of `k` is acknowledged.
+proof fn lemma_sent_kept(r: LdRun, i: int, j: int, k: PacketKind)
+    requires
+        ld_ok(r),
+        0 <= i <= j <= r.steps.len(),
+        forall|w: int| i <= w < j ==> !((#[trigger] r.steps[w]).act is Acked && r.steps[w].act->Acked_k == k),
+    ensures
+        r.at(j).v.acked_sent[sp(k)] == r.at(i).v.acked_sent[sp(k)],
+    decreases j - i,
+{
+    if i < j {
+        let n = j - 1;
+        lemma_sent_kept(r, i, n, k);
+        let (a, act, b) = (r.at(n), r.steps[n].act, r.at(j));
+        lemma_at(r, n);
+        lemma_sized(r, n);
+        match k { PacketKind::Initial => {}, PacketKind::Handshake => {}, PacketKind::OneRtt => {} }
+        if act is Pump {
+            super::ld_fence::lemma_pump_from(a.v, b.v, act->Pump_mad, act->Pump_now);
+        }
+        if b.v.acked_sent[sp(k)] != a.v.acked_sent[sp(k)] {
+            assert(act is Acked && sp(act->Acked_k) == sp(k));
+            assert(act->Acked_k == k);
+        }
+    }
+}
+
+/// A lost batch that waits was declared by a step `u`; if a packet of another space has been acknowledged that was sent after its floor
+/// (`pc_due` then refuses it a space given up), that ACK was read by a step after `u`.
+pub proof fn theorem_sent_since(r: LdRun, n: int, m: int) -> (z: (int, PacketKind, int))
+    requires
+        ld_ok(r),
+        0 <= n <= r.steps.len(),
+        aged(r, n),
+        0 <= m < r.at(n).v.backlog.len(),
+        r.at(n).v.backlog[m].lost,
+    ensures
+        0 <= z.0 < n,
+        whole_of(r, z.0, z.1, r.at(n).v.backlog[m]),
+        sent_floor(r.at(n).v, z.1) > r.at(n).v.backlog[m].floor ==> z.0 < z.2 < n && r.steps[z.2].act is Acked && r.steps[z.2].act->Acked_k != z.1,
+{
+    let c = r.at(n).v.backlog[m];
+    let (u, k) = lemma_batch_whole(r, n, m);
+    assert(pushed(r.at(u), r.steps[u].act, c));
+    assert(pushes(r.steps[u].act) == Some(k) && c.floor >= pc_floor(r.at(u).v, k));
+    assert(aged_at(r, u)) by {
+        reveal(aged);
+    }
+    if sent_floor(r.at(n).v, k) > c.floor {
+        let other = |w: int| u <= w < n && (#[trigger] r.steps[w]).act is Acked && r.steps[w].act->Acked_k != k;
+        if !exists|w: int| #[trigger] other(w) {
+            assert forall|j: PacketKind| j != k implies r.at(n).v.acked_sent[sp(j)] == #[trigger] r.at(u).v.acked_sent[sp(j)] by {
+                assert forall|w: int| u <= w < n implies !((#[trigger] r.steps[w]).act is Acked && r.steps[w].act->Acked_k == j) by {
+                    assert(!other(w));
+                }
+                lemma_sent_kept(r, u, n, j);
+            }
+            let (i, h, o) = (PacketKind::Initial, PacketKind::Handshake, PacketKind::OneRtt);
+            assert(sp(i) == 0 && sp(h) == 1 && sp(o) == 2);
+            match k {
+                PacketKind::Initial => {
+                    assert(r.at(n).v.acked_sent[sp(h)] == r.at(u).v.acked_sent[sp(h)]);
+                    assert(r.at(n).v.acked_sent[sp(o)] == r.at(u).v.acked_sent[sp(o)]);
+                },
+                PacketKind::Handshake => {
+                    assert(r.at(n).v.acked_sent[sp(i)] == r.at(u).v.acked_sent[sp(i)]);
+                    assert(r.at(n).v.acked_sent[sp(o)] == r.at(u).v.acked_sent[sp(o)]);
+                },
+                PacketKind::OneRtt => {
+                    assert(r.at(n).v.acked_sent[sp(i)] == r.at(u).v.acked_sent[sp(i)]);
+                    assert(r.at(n).v.acked_sent[sp(h)] == r.at(u).v.acked_sent[sp(h)]);
+                },
+            }
+            assert(false);
+        }
+        let w = choose|w: int| #[trigger] other(w);
+        (u, k, w)
+    } else {
+        (u, k, 0)
+    }
 }
 
 } // verus!
