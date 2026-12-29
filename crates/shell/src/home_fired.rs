@@ -1707,7 +1707,7 @@ pub proof fn lemma_cut_rx(h: Seq<Ev>, old: SpecServer, u: Unit, new: SpecServer,
 
 /// The datagram was the slot's own, or it reset it, and then recovery's history and the log stayed.
 #[verifier::spinoff_prover]
-proof fn lemma_cut_route(h: Seq<Ev>, old: SpecServer, u: Unit, new: SpecServer, w: World, w2: World, j: int)
+pub proof fn lemma_cut_route(h: Seq<Ev>, old: SpecServer, u: Unit, new: SpecServer, w: World, w2: World, j: int)
     requires
         unit_at(h, old, u, new, w, w2),
         0 <= j < w2.ls.len(),
