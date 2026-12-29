@@ -31,3 +31,11 @@ No moved arm can be wired yet:
   confirmed), not proved.
 
 The wiring of the step 4 lemmas into `act_ok` waits for recpaths to hand step 4 over.
+
+## The batch 10 merge
+
+- Conflicts: `gone_excused` kept this branch's text (it excuses strictly less), `over.rs` and `shut_ticks.rs` took `phase-srv-int`'s,
+  `gone_tls.rs` this branch's.
+- Two proofs failed afterwards. `amps_named` said a dropped datagram was routed as a new connection; a reset token now counts only at its
+  connection's addresses (`shell_route`), so what it says is that the table names no connection by ID, which is all it used.
+  `gone_pn::lemma_dry` went over the cap and is in four steps. No statement changed.
