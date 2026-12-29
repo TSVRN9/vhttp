@@ -1817,7 +1817,6 @@ fn two_clients_with_one_token_are_each_reset_at_their_own_address() {
 /// datagram was processed. A datagram whose first bytes name one connection, which cannot open it, and whose end is another's token at that one's address
 /// is a Stateless Reset for the other.
 #[test]
-#[ignore = "row cl-reset-corners (4): the route takes the Destination Connection ID before the reset token"]
 fn a_reset_behind_another_connections_id_is_heard() {
     let mut r = Rig::new();
     let token = [0x66; 16];
