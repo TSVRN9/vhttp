@@ -73,6 +73,27 @@ not as at the expiry; `paths_asked` lost the PTO argument. Left: row mm-path-bac
 8. **What quic now says of a path left without an ID** (`assign_dcid`, `after_one_rtt`): no unused ID of the client's is left
    (`p10a::all_used`), besides `conn_paths::none_to_share`. `after_one_rtt` says it of the path the packet came on, where that is not the active one, at that packet and no later.
 
+## Item (3): a failed MTU check (2026-12-29)
+
+**Proved (quic)**: `path_run::theorem_mtu_failed_rfc9000_14_2`. Of a path marked `mtu_failed`, over its whole history: an `Asked` with `padded` (the
+datagram reached 1200 bytes, `paths_sent`'s `frame_out`), a later `Expired` with `now >= asked + 3 * pto_us` as that `Asked` records it, nothing
+between them answering it (`asked_at`), the path still `Validated && !mtu_ok`, and no `Validated` event in all of it (so no handshake there). The one
+new rule of a history: `val_may` lets a validated path `Asked` only with `padded`; `take_challenge` and `take_path_frames` require it, and
+`send_path_datagram` meets it by `lemma_budget_valid`.
+
+**Not proved: `path_ok`'s `too_small` of the acts.** `act_left` still asks all of `path_left`. Left, in this order:
+
+1. The `Asked` is an `Act::Sent` at the path's address with that challenge, in 1200 bytes: `challenged(h, a, n, x, _)` and
+   `ev_data(h[a[n]->Sent_at]).len() >= 1200` (`amps::ev_at` has the act by `asked_to`, not its size).
+2. `waits_until <= time_of`. Needed from cl-quits, at the act `n` that sent challenge `d` to `x` on path `p`, with `pto_us` the one of the
+   `Asked` event: `waits_until(h, cfg, l, l.acts.take(n), ev_now(h[l.acts[n]->Sent_at]), x) <= ev_now(h[l.acts[n]->Sent_at]) + spec_sat3(pto_us)`.
+   Only this direction is used. The sum in `asked` saturates at `u64::MAX`; a server's clock is below it (`master_proof::lemma_clock_low`), so
+   a saturated deadline never expires.
+3. The `Expired`'s `now` is at most `time_of(h, a)`.
+4. No answer to `d` in `frames_in(h, a)`: each PATH_RESPONSE opened reaches `on_response`.
+5. `validated(h, a, x) && !carried_full(h, a, x)`: no answer to any 1200-byte challenge of `x` among those frames. A path keeps only
+   `MAX_PAST` challenges given up, so an answer to one dropped from `past` is not taken; whether a run gets that far was not looked at.
+
 ## For the integrator (2026-12-29)
 
 - **Ruling needed, item 1**: note 6 above (the history per path against P14, `dcid_unshared`).
