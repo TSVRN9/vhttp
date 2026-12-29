@@ -1856,6 +1856,15 @@ pub proof fn lemma_moved_at(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, u
     ensures
         v == moved_next(run[i], units[i], run[i + 1], led_of(run, units, i).0),
         unit_at(h, cfg, run[i], units[i], run[i + 1], led_of(run, units, i).0, v),
+        unit_ok(run[i], units[i], run[i + 1]) && unit_turn(run[i], units[i]),
+        world_ok(run[i], led_of(run, units, i).0),
+        sends_told(run[i + 1], v),
+        grows(led_of(run, units, i).0.ls, v.ls),
+        carried(led_of(run, units, i).0, v),
+        sends_new(run[i], run[i + 1], led_of(run, units, i).0, v),
+        units[i] is Transmit || logs_same(run[i], run[i + 1]),
+        units[i] matches Unit::Transmit { slot, now } ==> acts_sent(run[i], slot, now, run[i + 1], led_of(run, units, i).0, v),
+        run[i + 1].hist.is_prefix_of(h),
 {
     hide(server_ok_run);
     let r = led_of(run, units, i);

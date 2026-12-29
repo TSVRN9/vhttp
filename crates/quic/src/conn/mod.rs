@@ -2836,15 +2836,17 @@ impl Connection {
     }
 
     /// `on_reset_candidate`'s postcondition as a relation (design §8.1): its ensures, text unchanged.
-    pub open spec fn on_reset_candidate_ensures(old: Connection, new: Connection, tail: &[u8; 16], now: u64) -> bool {
+    pub open spec fn on_reset_candidate_ensures(old: Connection, new: Connection, tail: &[u8; 16], path: PathId, now: u64) -> bool {
         &&& new.wf()
         &&& new.settled()
         &&& new.out_log() == old.out_log()
         // The clock is the call's, a match or none: a close that HTTP/3 makes after it starts its period then (§10.2).
         &&& new.now_spec() == crate::api_spec::ld_run::clamped(now, old.now_spec())
-        &&& old.reset_matches(tail@) && old.phase_spec() is Open ==> new.phase_spec() is Draining
-        &&& old.reset_matches(tail@) ==> !(new.phase_spec() is Open)
+        &&& old.reset_matches_on(tail@, path) && old.phase_spec() is Open ==> new.phase_spec() is Draining
+        &&& old.reset_matches_on(tail@, path) ==> !(new.phase_spec() is Open)
+        &&& !old.reset_matches_on(tail@, path) ==> new.phase_spec() == old.phase_spec()
         &&& !old.reset_matches(tail@) ==> new.phase_spec() == old.phase_spec()
+        &&& old.phase_spec() is Open && !(new.phase_spec() is Open) ==> new.phase_spec() is Draining
         &&& new.close_spec() == old.close_spec() && new.closes() == old.closes()
         &&& new.phase_spec() is Closing ==> old.phase_spec() is Closing
         &&& forall|q: PathId| #[trigger] new.amp_trace(q) == old.amp_trace(q)

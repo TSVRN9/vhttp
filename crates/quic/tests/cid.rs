@@ -379,28 +379,47 @@ fn tokens(p: &PeerCids) -> Vec<[u8; 16]> {
 fn reset_token_used_only() {
     let mut p = peer();
     assert_eq!(N(&mut p, 1, 0, &A, T(1)), Ok(()));
-    assert!(!p.matches_reset(&T(1)));
+    assert!(!p.matches_reset(&T(1), 0));
     assert_eq!(p.used_tokens().len(), 0);
     assert!(p.has_unused());
     assert_eq!(N(&mut p, 2, 1, &B, T(2)), Ok(()));
     assert_eq!(p.current(Tracked::assume_new()), &A);
     // RFC 9000 §10.3.1: current, but no datagram went out under it yet.
-    assert!(!p.matches_reset(&T(1)));
+    assert!(!p.matches_reset(&T(1), 0));
     assert_eq!(p.used_tokens().len(), 0);
     p.mark_sent(&A, 0, Tracked::assume_new());
-    assert!(p.matches_reset(&T(1)));
-    assert!(!p.matches_reset(&T(2)));
-    assert!(!p.matches_reset(&[0; 16]));
+    assert!(p.matches_reset(&T(1), 0));
+    // ... for the address it went to, and no other path's.
+    assert!(!p.matches_reset(&T(1), 1));
+    assert!(!p.matches_reset(&T(2), 0));
+    assert!(!p.matches_reset(&[0; 16], 0));
     assert_eq!(tokens(&p), vec![T(1)]);
     assert_eq!(p.use_next(Tracked::assume_new()), Some(B.to_vec()));
-    assert!(!p.matches_reset(&T(2)));
+    assert!(!p.matches_reset(&T(2), 0));
     assert_eq!(tokens(&p), vec![T(1)]);
     p.mark_sent(&B, 0, Tracked::assume_new());
-    assert!(p.matches_reset(&T(2)));
+    assert!(p.matches_reset(&T(2), 0));
     assert!(!p.has_unused());
     let mut u = tokens(&p);
     u.sort();
     assert_eq!(u, vec![T(1), T(2)]);
+}
+
+/// RFC 9000 §10.3.1: a path's slot taken for another address looks for none of the tokens of what went to the one before it.
+#[test]
+fn unmarked_slot_forgets_its_tokens() {
+    let mut p = peer();
+    assert_eq!(N(&mut p, 1, 0, &A, T(1)), Ok(()));
+    p.mark_sent(&A, 1, Tracked::assume_new());
+    // path 17 has path 1's slot
+    assert!(p.matches_reset(&T(1), 1));
+    assert!(p.matches_reset(&T(1), 17));
+    p.mark_sent(&A, 0, Tracked::assume_new());
+    p.unmark_slot(1, Tracked::assume_new());
+    assert!(!p.matches_reset(&T(1), 1));
+    assert!(!p.matches_reset(&T(1), 17));
+    // ... and the other paths keep theirs
+    assert!(p.matches_reset(&T(1), 0));
 }
 
 /// sc-cf-path-evict: a CID retired with its path is owed a RETIRE_CONNECTION_ID and no late frame brings it back.
@@ -410,14 +429,14 @@ fn evicted_cid_stays_retired() {
     assert_eq!(p.on_new_cid(1, 0, &A, T(1), 8, Tracked::assume_new()), Ok(()));
     assert_eq!(p.use_next(Tracked::assume_new()), Some(A.to_vec()));
     p.mark_sent(&A, 0, Tracked::assume_new());
-    assert!(p.matches_reset(&T(1)));
+    assert!(p.matches_reset(&T(1), 0));
     // The latest CID stays: a late Retire Prior To must leave one to send with.
     assert!(!p.evict_cid(&A, Tracked::assume_new()));
     assert_eq!(p.on_new_cid(2, 0, &B, T(2), 8, Tracked::assume_new()), Ok(()));
     assert!(!p.evict_cid(&[9; 8], Tracked::assume_new()));
     assert!(p.evict_cid(&A, Tracked::assume_new()));
     assert!(!p.is_active(&A, Tracked::assume_new()));
-    assert!(!p.matches_reset(&T(1)));
+    assert!(!p.matches_reset(&T(1), 0));
     assert_eq!(p.pending_retire(), Some(Frame::RetireConnectionId(1)));
     p.commit_retire();
     assert_eq!(p.pending_retire(), None);

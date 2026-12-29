@@ -14,9 +14,9 @@ use crate::api_spec::conn_vocab::unfold;
 #[allow(unused_imports)]
 use crate::cid::PeerCids;
 #[cfg(verus_keep_ghost)]
-use crate::cid::{sent_on, tok_is};
+use crate::cid::{reset_match_on, sent_on, tok_is};
 #[cfg(verus_keep_ghost)]
-use crate::cid_went::{gone_on, gone_under, log_marked, went};
+use crate::cid_went::{cid_given, gone_on, gone_under, log_given, log_marked, went, went_on};
 #[cfg(verus_keep_ghost)]
 use crate::api_spec::cid_hist::cid_once;
 #[cfg(verus_keep_ghost)]
@@ -256,6 +256,131 @@ pub proof fn lemma_told_matches(v: SpecConn, t: Seq<u8>)
     assert(rc[q.entries()[k].0] == (q.entries()[k].1@, q.entries()[k].2));
     assert(tok_is(q.entries()[k].2, t));
     unfold::lemma_unfold_v_reset_matches(v, t);
+}
+
+//= https://www.rfc-editor.org/rfc/rfc9000#section-10.3.1
+//# The endpoint
+//# identifies a received datagram as a Stateless Reset by comparing the
+//# last 16 bytes of the datagram with all stateless reset tokens
+//# associated with the remote address on which the datagram was
+//# received.
+/// `reset_told` of an ID that a datagram went under on path `p`'s slot: what counts for a datagram that came by that path.
+pub open spec fn reset_told_on(v: SpecConn, t: Seq<u8>, p: u64) -> bool {
+    exists|i: int, s: u64, c: Seq<u8>| #[trigger] reset_by(frames_of(rx_of(v.rx_log)), v.out_log, i, s, c, t) && gone_on(v.out_log, c, p)
+}
+
+/// `told_alone`, of an ID that a datagram went under on path `p`'s slot.
+pub open spec fn told_alone_on(v: SpecConn, t: Seq<u8>, p: u64) -> bool {
+    exists|i: int, s: u64, c: Seq<u8>| #[trigger] reset_by(frames_of(rx_of(v.rx_log)), v.out_log, i, s, c, t) && gone_on(v.out_log, c, p)
+        && !contradicts(ends_of(v).cs, frames_of(rx_of(v.rx_log)), s, c, t)
+}
+
+/// An open connection looks on a path for no token but of an ID sent with on it.
+pub proof fn lemma_reset_told_on(v: SpecConn, t: Seq<u8>, p: u64)
+    requires
+        conn_inv(v),
+        v.v_phase_spec() is Open,
+        v.v_reset_matches_on(t, p),
+    ensures
+        reset_told_on(v, t, p),
+{
+    let (q, g, l) = (v.cids.peer_cids, frames_of(rx_of(v.rx_log)), log_frames(v.out_log));
+    let e = q.entries();
+    unfold::lemma_unfold_v_reset_matches_on(v, t, p);
+    let k = choose|k: int| 0 <= k < e.len() && sent_on((#[trigger] e[k]).4, p) && tok_is(e[k].2, t);
+    let (s, c) = (e[k].0, e[k].1@);
+    let cs = ends_of(v).cs;
+    crate::cid_went::lemma_slot_bit(e[k].4, p, p);
+    assert(rxq_of(v).peer_cids == q);
+    assert(peer_tied(cs, rxq_of(v).cid_limit, g, q) && rets_tied(l, q)) by {
+        reveal(q_tied);
+    }
+    reveal(peer_tied);
+    reveal(rets_tied);
+    reveal(used_sent);
+    q.lemma_wf();
+    assert(q.received_cids().dom().contains(e[k].0));
+    assert(gave(cs, g, s, c, crate::rfc_cids::tok_view(e[k].2)));
+    let i = choose|i: int| 0 <= i < g.len() && gives(#[trigger] g[i], s, c, t);
+    assert(reset_by(g, v.out_log, i, s, c, t) && gone_on(v.out_log, c, p));
+}
+
+//= https://www.rfc-editor.org/rfc/rfc9000#section-10.3.1
+//# However, the comparison MUST be performed
+//# when the first packet in an incoming datagram either cannot be
+//# associated with a connection or cannot be decrypted.
+/// The other way round from `lemma_reset_told_on`: a datagram that went to path `p` under an ID marked that path's slot, so an open connection
+/// looks for its token in what comes by `p` (`cid_went::log_marked`).
+pub proof fn lemma_told_matches_on(v: SpecConn, t: Seq<u8>, p: u64)
+    requires
+        conn_inv(v),
+        v.v_phase_spec() is Open,
+        told_alone_on(v, t, p),
+    ensures
+        v.v_reset_matches_on(t, p),
+{
+    let (i, s, c) = choose|i: int, s: u64, c: Seq<u8>| #[trigger] reset_by(frames_of(rx_of(v.rx_log)), v.out_log, i, s, c, t) && gone_on(v.out_log, c, p)
+        && !contradicts(ends_of(v).cs, frames_of(rx_of(v.rx_log)), s, c, t);
+    let (q, g, cs) = (v.cids.peer_cids, frames_of(rx_of(v.rx_log)), ends_of(v).cs);
+    assert(rxq_of(v).peer_cids == q);
+    assert(peer_tied(cs, rxq_of(v).cid_limit, g, q) && log_marked(v.out_log, q)) by {
+        reveal(q_tied);
+    }
+    crate::rfc_cids::lemma_given_there(cs, rxq_of(v).cid_limit, g, q, i);
+    let rc = q.received_cids();
+    assert(s >= q.largest_rpt_spec() && rc[s].0 == c && tok_view(rc[s].1) == Some(t) && cid_once(rc, c)) by {
+        reveal(peer_tied);
+        assert(gave(cs, g, s, rc[s].0, tok_view(rc[s].1)));
+        assert forall|x: u64| #[trigger] rc.dom().contains(x) && rc[x].0 == c implies x == s by {
+            assert(gave(cs, g, x, rc[x].0, tok_view(rc[x].1)));
+        }
+    }
+    assert(went_on(q.entries(), s, p)) by {
+        reveal(log_marked);
+    }
+    q.lemma_wf();
+    reveal(went_on);
+    let k = choose|k: int| 0 <= k < q.entries().len() && (#[trigger] q.entries()[k]).0 == s && sent_on(q.entries()[k].4, p);
+    assert(rc[q.entries()[k].0] == (q.entries()[k].1@, q.entries()[k].2));
+    assert(tok_is(q.entries()[k].2, t));
+    unfold::lemma_unfold_v_reset_matches_on(v, t, p);
+}
+
+/// Every datagram sent went under an ID that the client gave: its first, or one of a frame received (`log_given`).
+pub proof fn lemma_sent_given(v: SpecConn)
+    requires
+        conn_inv(v),
+        v.v_phase_spec() is Open,
+    ensures
+        forall|n: int| 0 <= n < v.out_log.len() && (#[trigger] v.out_log[n]).packets.len() > 0 ==> {
+            let c = v.out_log[n].packets[0].dcid;
+            c == ends_of(v).cs || exists|i: int| 0 <= i < frames_of(rx_of(v.rx_log)).len() && ((#[trigger] frames_of(rx_of(v.rx_log))[i]) matches
+                SpecFrame::NewConnectionId { cid, .. } && cid == c)
+        },
+{
+    let (q, g, cs) = (v.cids.peer_cids, frames_of(rx_of(v.rx_log)), ends_of(v).cs);
+    assert(rxq_of(v).peer_cids == q);
+    assert(peer_tied(cs, rxq_of(v).cid_limit, g, q) && log_given(v.out_log, q.received_cids())) by {
+        reveal(q_tied);
+    }
+    assert forall|n: int| 0 <= n < v.out_log.len() && (#[trigger] v.out_log[n]).packets.len() > 0 implies {
+        let c = v.out_log[n].packets[0].dcid;
+        c == cs || exists|i: int| 0 <= i < g.len() && ((#[trigger] g[i]) matches SpecFrame::NewConnectionId { cid, .. } && cid == c)
+    } by {
+        let c = v.out_log[n].packets[0].dcid;
+        let rc = q.received_cids();
+        assert(cid_given(rc, c)) by {
+            reveal(log_given);
+        }
+        let s = choose|s: u64| #[trigger] rc.dom().contains(s) && rc[s].0 == c;
+        let t = tok_view(rc[s].1);
+        assert(gave(cs, g, s, c, t)) by {
+            reveal(peer_tied);
+        }
+        if !(s == 0 && c == cs && t is None) {
+            let i = choose|i: int| 0 <= i < g.len() && t is Some && crate::rfc_cids::gives(#[trigger] g[i], s, c, t->0);
+        }
+    }
 }
 
 // ---- What the statement refuses.

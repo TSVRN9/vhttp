@@ -58,7 +58,7 @@ use quic::api_spec::conn_step::*;
 #[cfg(verus_keep_ghost)]
 use quic::api_spec::conn_api::next_timeout_ok;
 use quic::conn::{B_PUMP, RAND_LEN};
-use quic::datagram::{OutDatagram, MAX_DATAGRAM};
+use quic::datagram::{OutDatagram, PathId, MAX_DATAGRAM};
 #[cfg(verus_keep_ghost)]
 use quic::datagram::out_datagram_len;
 use quic::aead::KeyPair;
@@ -1101,7 +1101,7 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
     }
 
     #[verifier::spinoff_prover]
-    pub fn on_reset_candidate(&mut self, tail: &[u8; 16], now: u64, Tracked(b): Tracked<&mut Budget>) -> (ev: CapVec<
+    pub fn on_reset_candidate(&mut self, tail: &[u8; 16], path: PathId, now: u64, Tracked(b): Tracked<&mut Budget>) -> (ev: CapVec<
         AppEvent,
     >)
         requires
@@ -1112,6 +1112,7 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
             ev.wf(),
             ev.cap() <= qs_ev_cap(),
             qs_ensures_on_reset_candidate(old(self).view(), final(self).view(), tail@, now, Seq::empty(), ev@),
+            qs_reset_at(old(self).view(), tail@, path, now, final(self).view(), ev@),
             qs_reset_step(old(self).view(), tail@, now, final(self).view(), ev@),
             old(b).n() - final(b).n() <= x_qs_bytes(qs_events(old(self).view()) + B_PUMP as nat, old(self).mem_len()),
             sized() && S::capped() ==> final(b).asked() <= old(b).asked() + m_reset(),
@@ -1122,7 +1123,7 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
             self.s.lemma_wf();
             lemma_ledger_reset(qs_events(v0), self.s.mem_len(), self.mem_len());
         }
-        self.s.on_reset_candidate(tail, now, Tracked(b));
+        self.s.on_reset_candidate(tail, path, now, Tracked(b));
         let ghost m = self.view().h3s;
         proof {
             lemma_unfold_v_events_spec(m.conn);
@@ -1149,10 +1150,11 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
             crate::ended::lemma_left_pump(m, self.view().h3s, Seq::empty(), ev@);
             reveal(qs_left_kept);
             assert(qs_ensures_on_reset_candidate(v0, self.view(), tail@, now, Seq::empty(), ev@));
-            assert(conn_step_on_reset_candidate(v0.h3s.conn, m.conn, tail@, now) && h3s_conn_only(v0.h3s, m)
+            assert(conn_step_on_reset_candidate(v0.h3s.conn, m.conn, tail@, now) && conn_reset_at(v0.h3s.conn, m.conn, tail@, path) && h3s_conn_only(v0.h3s, m)
                 && h3s_step_pump(m, self.view().h3s, Seq::empty(), ev@));
             self.lemma_few();
             reveal(qs_reset_step);
+            assert(qs_reset_at(v0, tail@, path, now, self.view(), ev@));
         }
         ev
     }

@@ -80,7 +80,7 @@ pub open spec fn pipe_mid(
 ) -> bool {
     &&& conn_step_on_datagram(c0, c1, path, d.len() as usize, rx.packets, rx.error, now, rand)
     &&& match rx.reset_tail {
-        Some(t) => conn_step_on_reset_candidate(c1, c2, t, now),
+        Some(t) => conn_step_on_reset_candidate(c1, c2, t, now) && conn_reset_at(c1, c2, t, path),
         None => c2 == c1,
     }
 }

@@ -1814,11 +1814,41 @@ fn two_clients_with_one_token_are_each_reset_at_their_own_address() {
     }
 }
 
-/// RFC 9000 §10.3.1: "tokens associated with the remote address on which the datagram was received". A connection with two paths has each token at the
-/// addresses its ID was sent to: the token of the ID used at the first address is no reset from the second.
+/// RFC 9000 §10.3.1: the comparison is with "all stateless reset tokens associated with the remote address", and is skipped only where a packet of the
+/// datagram was processed. A datagram whose first bytes name one connection, which cannot open it, and whose end is another's token at that one's address
+/// is a Stateless Reset for the other.
 #[test]
-#[ignore = "row reset-token-addr: a token counts at every path of its connection"]
-fn a_reset_token_counts_only_where_its_id_was_sent() {
+#[ignore = "row cl-reset-corners (4): the route takes the Destination Connection ID before the reset token"]
+fn a_reset_behind_another_connections_id_is_heard() {
+    let mut r = Rig::new();
+    let token = [0x66; 16];
+    let new_id = Frame::NewConnectionId { seq: 1, retire_prior_to: 1, cid: vec![0xcc; 8], reset_token: token };
+    let (a, b) = (addr(50001), addr(50002));
+    let (mut c, mut got) = (Client::new(), Vec::new());
+    handshake(&mut r, &mut c, &a, &mut got);
+    let ds = c.datagrams(None);
+    step(&mut r, &mut c, a.clone(), ds, &mut got);
+    let ds = c.datagrams(Some(vec![new_id]));
+    let out = r.answers(a.clone(), ds);
+    assert!(out.iter().any(|d| d[0] & 0x80 == 0 && d[1..9] == [0xcc; 8]), "nothing went under the new ID");
+    absorb_all(&mut c, &out, &mut got);
+    let (mut other, mut got2) = (Client::with_odcid([0x31; 8]), Vec::new());
+    handshake(&mut r, &mut other, &b, &mut got2);
+    let ds = other.datagrams(None);
+    step(&mut r, &mut other, b.clone(), ds, &mut got2);
+    // the first client's reset, its unpredictable bytes hitting the other connection's ID
+    let mut reset = ends_in(token);
+    reset[1..9].copy_from_slice(&other.dcid);
+    assert!(r.answers(a.clone(), vec![reset]).is_empty(), "the reset was answered");
+    let ds = other.datagrams(Some(vec![Frame::Ping]));
+    assert!(!r.answers(b, ds).is_empty(), "the named connection did not go on");
+    let ds = c.datagrams(Some(vec![Frame::Ping]));
+    assert!(r.answers(a, ds).is_empty(), "the reset did not end its connection");
+}
+
+/// A connection with two paths: the ID given with token `first` was used at the first address alone, and another at the second. Returns the second
+/// address.
+fn two_paths_two_ids(first: [u8; 16]) -> (Rig, Client, Addr) {
     let (mut r, mut c, mut got) = (Rig::new(), Client::new(), Vec::new());
     let (a, b) = (addr(50001), addr(50002));
     handshake(&mut r, &mut c, &a, &mut got);
@@ -1833,7 +1863,6 @@ fn a_reset_token_counts_only_where_its_id_was_sent() {
             }
         }
     }
-    let first = [0x11; 16];
     let ids = vec![
         Frame::NewConnectionId { seq: 1, retire_prior_to: 1, cid: vec![0xcc; 8], reset_token: first },
         Frame::NewConnectionId { seq: 2, retire_prior_to: 1, cid: vec![0xdd; 8], reset_token: [0x22; 16] },
@@ -1862,9 +1891,27 @@ fn a_reset_token_counts_only_where_its_id_was_sent() {
         }
     }
     assert!(under_second, "nothing went to the second address under the second ID");
-    assert_eq!(r.answers(b.clone(), vec![ends_in(first)]).len(), 1, "the first address's token was taken at the second");
+    (r, c, b)
+}
+
+/// RFC 9000 §10.3.1: "tokens associated with the remote address on which the datagram was received". A connection with two paths has each token at the
+/// addresses its ID was sent to: the token of the ID used at the first address drains nothing from the second (row reset-token-addr).
+#[test]
+fn a_reset_token_counts_only_where_its_id_was_sent() {
+    let first = [0x11; 16];
+    let (mut r, mut c, b) = two_paths_two_ids(first);
+    r.answers(b.clone(), vec![ends_in(first)]);
     let ds = c.datagrams(Some(vec![Frame::Ping]));
     assert!(!r.answers(b, ds).is_empty(), "the connection was drained");
+}
+
+/// ... and from the second address it is a datagram of nobody's, answered with a Stateless Reset (RFC 9000 §10.3).
+#[test]
+#[ignore = "row reset-token-addr: the shell takes a token datagram from any path of its connection, and leaves it unanswered"]
+fn a_token_from_another_path_is_answered_as_nobodys() {
+    let first = [0x11; 16];
+    let (mut r, _, b) = two_paths_two_ids(first);
+    assert_eq!(r.answers(b, vec![ends_in(first)]).len(), 1, "the first address's token was taken at the second");
 }
 
 /// RFC 9000 §8.1: "servers MUST count all of the payload bytes received in datagrams that are uniquely attributed to a single connection." A draw with no

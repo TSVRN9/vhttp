@@ -550,12 +550,14 @@ proof fn lemma_reset_holed<'a, S: QsNeeds<'a>, R: RouteApi>(
 }
 
 /// The end of `UnitsG::reset`, as `lemma_delivered` is `deliver`'s.
-proof fn lemma_reset_end(v: SpecServer, m: SpecServer, c: ConnId, d: Seq<u8>, from: Addr, now: u64, ev: Seq<AppEvent>)
+proof fn lemma_reset_end(v: SpecServer, m: SpecServer, c: ConnId, d: Seq<u8>, from: Addr, path: PathId, now: u64, ev: Seq<AppEvent>)
     requires
         v.slots.contains_key(c),
         route_spec(v.route, d) == quic::route::SpecRoute::Reset(c),
         holds_addr(v.slots[c], from),
         quictls::api::qs_reset_step(v.slots[c].q, d.subrange(d.len() - 16, d.len() as int), now, m.slots[c].q, ev),
+        v.slots[c].addrs.contains_key(path) && v.slots[c].addrs[path] == from,
+        quictls::api::qs_reset_at(v.slots[c].q, d.subrange(d.len() - 16, d.len() as int), path, now, m.slots[c].q, ev),
         quic::h3_server_api::h3s_held_ok(m.slots[c].q.h3s),
         m.slots.dom() == v.slots.dom().insert(c),
         m.slots[c].addrs == v.slots[c].addrs,
@@ -571,6 +573,7 @@ proof fn lemma_reset_end(v: SpecServer, m: SpecServer, c: ConnId, d: Seq<u8>, fr
     quictls::api::lemma_accept_kept(v.slots[c].q, m.slots[c].q);
     quictls::api::lemma_key_step(v.slots[c].q, m.slots[c].q);
     assert(m.slots.dom() =~= v.slots.dom());
+    assert(reset_on_path(v.slots[c], from, d.subrange(d.len() - 16, d.len() as int), now, m.slots[c].q, ev));
 }
 
 /// The close sent: its history is `refused_sent`, so the step is `dispatch_ok` and `admitted_ok`. Apart from
@@ -814,20 +817,19 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
             lemma_envelope_values();
             lemma_rt_mono(0);
         }
-        if self.seen_at(c, &from, Tracked(b)) {
-            self.reset(c, d, from, now, Tracked(b))
-        } else {
-            match past_token(d, Tracked(b)) {
+        match self.seen_at(c, &from, Tracked(b)) {
+            Some(path) => self.reset(c, path, d, from, now, Tracked(b)),
+            None => match past_token(d, Tracked(b)) {
                 Route::NewInitial => self.initial(d, from, now, rnd, io, Tracked(b)),
                 Route::VersionNegotiation(v) => self.versions(v.as_slice(), Ghost(d@), from, now, Ghost(rand_of(rnd@)), io),
                 _ => self.unmatched(d, from, now, rnd, io, Tracked(b)),
-            }
+            },
         }
     }
 
-    /// Whether a path of slot `c` has the address `from`.
+    /// The path of slot `c` that has the address `from`, if one does.
     #[verifier::spinoff_prover]
-    fn seen_at(&self, c: usize, from: &Addr, Tracked(b): Tracked<&mut Budget>) -> (r: bool)
+    fn seen_at(&self, c: usize, from: &Addr, Tracked(b): Tracked<&mut Budget>) -> (r: Option<usize>)
         requires
             self.inv(),
             c < MAX_CONNS,
@@ -837,19 +839,20 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
             old(b).n() - final(b).n() <= PATH_SCAN,
             final(b).asked() <= old(b).asked(),
             self.v@.slots.contains_key(c as u64),
-            r == holds_addr(self.v@.slots[c as u64], *from),
+            r is Some == holds_addr(self.v@.slots[c as u64], *from),
+            r matches Some(p) ==> self.v@.slots[c as u64].addrs.contains_key(p as u64) && self.v@.slots[c as u64].addrs[p as u64] == *from,
     {
         proof {
             reveal(holds_addr);
         }
         match &self.slots[c] {
             Some(g) => {
-                let r = has_addr(&g.addrs, from, Tracked(b));
+                let r = addr_at(&g.addrs, from, Tracked(b));
                 proof {
                     let (a, s) = (g.addrs, self.v@.slots[c as u64]);
                     assert(addrs_ok(a, s.addrs));
-                    if r {
-                        let p = choose|p: int| 0 <= p < MAX_PATHS && #[trigger] a@[p] == Some(*from);
+                    if let Some(p) = r {
+                        assert(a@[p as int] == Some(*from));
                         assert(s.addrs.contains_key(p as u64));
                     }
                     if holds_addr(s, *from) {
@@ -859,7 +862,7 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
                 }
                 r
             },
-            None => false,
+            None => None,
         }
     }
 
@@ -1902,13 +1905,14 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
 
     /// A reset candidate for existing slot `c` (RFC 9000 §10.3.1): its last 16 bytes to the connection.
     #[verifier::spinoff_prover]
-    fn reset(&mut self, c: usize, d: &[u8], from: Addr, now: u64, Tracked(b): Tracked<&mut Budget>) -> (r: UnitOut)
+    fn reset(&mut self, c: usize, path: usize, d: &[u8], from: Addr, now: u64, Tracked(b): Tracked<&mut Budget>) -> (r: UnitOut)
         requires
             old(self).inv(),
             c < MAX_CONNS,
             old(self).slots@[c as int] is Some,
             route_spec(old(self).v@.route, d@) == quic::route::SpecRoute::Reset(c as u64),
             holds_addr(old(self).v@.slots[c as u64], from),
+            old(self).v@.slots[c as u64].addrs.contains_key(path as u64) && old(self).v@.slots[c as u64].addrs[path as u64] == from,
             d@.len() <= MAX_RECV,
             old(b).n() >= x_q(d@.len() + QS_EVENTS_CAP as nat + quic::conn::B_PUMP as nat) + quictls::api::mem_qs() + x_finish(),
         ensures
@@ -1956,12 +1960,13 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
             );
             lemma_m_accept_most(d@.len());
         }
-        let ev = QuicServerApi::on_reset_candidate(&mut g.q, &tail, now, Tracked(b));
+        let ev = QuicServerApi::on_reset_candidate(&mut g.q, &tail, path as PathId, now, Tracked(b));
         let ghost base0 = SpecServer { hist: recv, ..slot_left(v0, cc, g.q.view(), g.q.mem_len()) };
         let ghost ks = Seq::<Seq<u8>>::empty();
         proof {
             assert(quictls::api_spec::qs_ensures::qs_ensures_on_reset_candidate(q0, g.q.view(), tail@, now, Seq::empty(), ev@));
             assert(quictls::api::qs_reset_step(q0, tail@, now, g.q.view(), ev@));
+            assert(quictls::api::qs_reset_at(q0, tail@, path as PathId, now, g.q.view(), ev@));
             g.q.lemma_wf();
             assert(recv.take(v0.hist.len() as int) =~= v0.hist);
             lemma_reset_holed(a, *self, c, g0, g, base0, recv, tail@, now, ev@);
@@ -1972,7 +1977,7 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
             assert forall|p: Seq<u8>| #[trigger] dgram_end(v0, now, r, self.v@, p) by {
                 assert(cids_in(v0.route, self.v@.route, ks));
             }
-            lemma_reset_end(v0, r.2@[0], cc, d@, from, now, ev@);
+            lemma_reset_end(v0, r.2@[0], cc, d@, from, path as PathId, now, ev@);
         }
         r
     }
