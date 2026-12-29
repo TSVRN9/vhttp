@@ -590,6 +590,27 @@ proof fn lemma_paused_woven(r: LdRun, m: Map<PathId, Addr>, j: int, i: int, a: S
     lemma_run_cut(r, m, j, i, i);
 }
 
+/// The timer's steps go by the delay that TLS has.
+#[verifier::spinoff_prover]
+proof fn lemma_paused_delays(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, o: LdRun, r: LdRun, e: LdEnv, t: u64, i: int)
+    requires
+        ld_by(o, r, LdCause::Timer { e, t }),
+        r.grew(o),
+        o.steps.len() <= i <= r.steps.len(),
+        e.mad == their_mad(tls(h, cfg, l, a).1),
+    ensures
+        crate::late::delays_as(h, cfg, l, a, cut(r, i), o.steps.len() as int, cut(r, i).steps.len() as int),
+{
+    let (j, p) = (o.steps.len() as int, cut(r, i));
+    quic::api_spec::ld_late::lemma_mads_timed(o, r, e, t, e.mad);
+    crate::late::lemma_delays_by(h, cfg, l, a, r, j, r.steps.len() as int, e.mad);
+    reveal(crate::late::delays_as);
+    assert forall|w: int| j <= w < p.steps.len() && ((#[trigger] p.steps[w]).act is Lost || p.steps[w].act is Evicted) implies crate::woven::act_mad(p.steps[w].act)
+        == their_mad(tls(h, cfg, l, a).1) by {
+        assert(p.steps[w] == r.steps[w]);
+    }
+}
+
 /// The round trip and the rest that `sync` says.
 #[verifier::spinoff_prover]
 proof fn lemma_paused_slot(h: Seq<Ev>, cfg: SpecConfig, l: Life, s: SpecSlot, n: SpecSlot, a: Seq<Act>, t: u64, x: Addr, e: LdEnv, i: int)
@@ -640,6 +661,7 @@ proof fn lemma_paused_slot(h: Seq<Ev>, cfg: SpecConfig, l: Life, s: SpecSlot, n:
         assert(p.steps[w] == r.steps[w]);
     }
     crate::probe_owed::lemma_made_none(h, cfg, l, p, c.addrs, false, j, a, xs);
+    lemma_paused_delays(h, cfg, l, a, o, r, e, v, i);
     lemma_quiet_slot(h, cfg, l, s, c, a, xs, false, t, x);
     lemma_paused_woven(r, m, j, i, a);
     reveal(home_slot);

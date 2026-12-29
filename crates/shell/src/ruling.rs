@@ -448,6 +448,7 @@ pub proof fn lemma_fated_rec(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, 
 }
 
 /// ... and the round trip that a frame of it left is the same.
+#[verifier::spinoff_prover]
 proof fn lemma_rtt_rec(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, y: Act, ys: Seq<Act>, x: Pkt, to: Addr)
     requires
         y is Opened,

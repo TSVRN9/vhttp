@@ -266,7 +266,6 @@ proof fn lemma_excepted_more(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, 
     ensures
         excepted(h, cfg, l, a + ys, r, j, n, p, q),
 {
-    hide(tls);
     let x = pkts(h, a)[p];
     crate::judged_run::lemma_pkts_cat(h, a, ys);
     assert(pkts(h, a + ys)[p] == x && pkts(h, a + ys)[q] == pkts(h, a)[q]);
@@ -837,7 +836,6 @@ proof fn lemma_fated_last(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, r: 
     ensures
         fated(h, cfg, l, a + step_acts(r.at(i), r.steps[i].act, r.steps[i].to, m), r, i + 1, n, x, p, q, x),
 {
-    hide(tls);
     let ys = step_acts(r.at(i), r.steps[i].act, r.steps[i].to, m);
     let c = r.at(i).v.backlog[0];
     let (y, z) = (pkts(h, a)[p], pkts(h, a)[q]);
@@ -868,7 +866,6 @@ proof fn lemma_fated_kept(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, r: 
     ensures
         fated(h, cfg, l, a + step_acts(r.at(i), r.steps[i].act, r.steps[i].to, m), r, i + 1, n, x, p, q, x),
 {
-    hide(tls);
     let ys = step_acts(r.at(i), r.steps[i].act, r.steps[i].to, m);
     let c = r.at(i).v.backlog[0];
     let (y, z) = (pkts(h, a)[p], pkts(h, a)[q]);

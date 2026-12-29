@@ -264,6 +264,7 @@ pub open spec fn in_time(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, s: L
 }
 
 /// Each loss of steps `i` to `j` keeps the `max_ack_delay` of the client's that the acts `a` have.
+#[verifier::opaque]
 pub open spec fn delays_as(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, r: LdRun, i: int, j: int) -> bool {
     forall|v: int| i <= v < j && ((#[trigger] r.steps[v]).act is Lost || r.steps[v].act is Evicted) ==> act_mad(r.steps[v].act) == their_mad(tls(h, cfg, l, a).1)
 }
@@ -301,6 +302,20 @@ pub proof fn lemma_delays_by(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, 
         delays_as(h, cfg, l, a, r, i, j),
 {
     reveal(mads_by);
+    reveal(delays_as);
+}
+
+/// A part of such steps is so for any acts that leave TLS alike.
+pub proof fn lemma_delays_keep(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, b: Seq<Act>, r: LdRun, i: int, j: int, u: int, v: int)
+    requires
+        delays_as(h, cfg, l, a, r, i, j),
+        tls(h, cfg, l, b) == tls(h, cfg, l, a),
+        i <= u,
+        v <= j,
+    ensures
+        delays_as(h, cfg, l, b, r, u, v),
+{
+    reveal(delays_as);
 }
 
 /// So are steps `i` to `j` of `r`.
@@ -326,6 +341,7 @@ pub proof fn lemma_timely_part(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>
     ensures
         timely(h, cfg, l, a + ys, r, i2, j2),
 {
+    reveal(delays_as);
     reveal(timely);
     lemma_rec_idle(h, a, ys);
     assert forall|m: int| 0 <= m < ys.len() implies !((#[trigger] ys[m]) is Tls) by {

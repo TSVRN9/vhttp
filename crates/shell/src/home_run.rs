@@ -616,6 +616,28 @@ proof fn lemma_quiet_act(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, b: S
     lemma_given_add(h, cfg, l, a, ys, s0);
 }
 
+proof fn lemma_said_tls(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, x: Act)
+    requires
+        sent_or_said(x),
+    ensures
+        tls(h, cfg, l, a + seq![x]) == tls(h, cfg, l, a),
+{
+    crate::late::lemma_tls_idle(h, cfg, l, a, seq![x]);
+}
+
+/// Recovery's acts hand TLS nothing.
+proof fn lemma_run_tls(h: Seq<Ev>, cfg: SpecConfig, l: Life, r: LdRun, addrs: Map<PathId, Addr>, i: int, j: int, a: Seq<Act>)
+    ensures
+        tls(h, cfg, l, join(a, run_acts(r, addrs, i, j))) == tls(h, cfg, l, a),
+{
+    let ys = run_acts(r, addrs, i, j);
+    crate::woven::lemma_steps_rec(r, addrs, i, j);
+    assert forall|x: int| 0 <= x < ys.len() implies !((#[trigger] ys[x]) is Tls) by {
+        assert(crate::strip::is_rec(ys[x]));
+    }
+    crate::late::lemma_tls_idle(h, cfg, l, a, ys);
+}
+
 /// Datagrams sent, each before its steps.
 #[verifier::spinoff_prover]
 proof fn lemma_weave_quiet(h: Seq<Ev>, cfg: SpecConfig, l: Life, r: LdRun, addrs: Map<PathId, Addr>, tx: bool, o: int, b: Seq<Act>, xs: Seq<Act>, n: int,
@@ -660,8 +682,10 @@ proof fn lemma_weave_quiet(h: Seq<Ev>, cfg: SpecConfig, l: Life, r: LdRun, addrs
         lemma_nth_mono(s, tx, o, 0, 0);
         assert(xs.take(0) =~= Seq::<Act>::empty());
         assert(flights(h, b) + Seq::<Flown>::empty() =~= flights(h, b));
+        crate::late::lemma_delays_keep(h, cfg, l, b, b, r, o, r.steps.len() as int, o, j);
         lemma_quiet_timely(h, cfg, l, r, addrs, o, o, j, b, flights(h, b) + flights(h, xs), t);
         lemma_quiet_steps(h, cfg, l, r, addrs, o, j, b, x);
+        lemma_run_tls(h, cfg, l, r, addrs, o, j, b);
     } else {
         lemma_weave_quiet(h, cfg, l, r, addrs, tx, o, b, xs, n - 1, x, t);
         let i = stop(r, tx, o, xs, n - 1);
@@ -676,8 +700,11 @@ proof fn lemma_weave_quiet(h: Seq<Ev>, cfg: SpecConfig, l: Life, r: LdRun, addrs
         assert(lost_by(r, i, t)) by {
             reveal(lost_by);
         }
+        lemma_said_tls(h, cfg, l, a, xs[n - 1]);
+        crate::late::lemma_delays_keep(h, cfg, l, b, a + ys, r, o, r.steps.len() as int, i, j);
         lemma_quiet_timely(h, cfg, l, r, addrs, o, i, j, a + ys, flights(h, b) + flights(h, xs), t);
         lemma_quiet_steps(h, cfg, l, r, addrs, i, j, a + ys, x);
+        lemma_run_tls(h, cfg, l, r, addrs, i, j, a + ys);
     }
 }
 
