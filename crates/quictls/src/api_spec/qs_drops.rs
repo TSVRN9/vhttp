@@ -16,7 +16,7 @@ use super::qs_heard::*;
 #[cfg(verus_keep_ghost)]
 use super::qs_kp::*;
 #[cfg(verus_keep_ghost)]
-use super::qs_late::{lemma_app_refl, lemma_app_tls, lemma_app_trans, only_app};
+use super::qs_late::{app_only, lemma_app_refl, lemma_app_tls, lemma_app_trans, only_app};
 #[cfg(verus_keep_ghost)]
 use super::qs_link::rx_pkts;
 #[cfg(verus_keep_ghost)]
@@ -93,11 +93,45 @@ pub open spec fn drops_by(o: SpecQuicServer, n: SpecQuicServer, d: Seq<u8>, path
     let (c, ps) = (o.h3s.conn, opened_by(o, d, now));
     &&& took.len() == ps.len()
     &&& (got_pkts(o.log) + marked(ps, took)).is_prefix_of(got_pkts(n.log))
+    // what the log gained after the packets marked are 1-RTT packets
+    &&& app_after(o.log, n.log, marked(ps, took))
     // while the handshake's keys are there, each entry names the place where the walk found its packet
     &&& places_by(o, n, d, now, took)
     &&& forall|i: int| 0 <= i < ps.len() && !#[trigger] took[i] ==> dropped_for(c, n.h3s.conn, path, d.len() as usize, rx_time(c, now), ps, took, i)
     &&& error_dropped(c, n.h3s.conn, path, d.len() as usize, rx_time(c, now), ps, error_by(o, d, now), took)
     &&& whole_by(o, d, now)
+}
+
+/// The packets taken in `n` after those of `o` and `xs` are 1-RTT packets.
+pub open spec fn app_after(o: Seq<TlsCall>, n: Seq<TlsCall>, xs: Seq<SpecPlain>) -> bool {
+    forall|g: int| got_pkts(o).len() + xs.len() <= g < got_pkts(n).len() ==> (#[trigger] got_pkts(n)[g]).kind is OneRtt
+}
+
+proof fn lemma_app_after(o: Seq<TlsCall>, m: Seq<TlsCall>, n: Seq<TlsCall>, xs: Seq<SpecPlain>)
+    requires
+        got_pkts(m) == got_pkts(o) + xs,
+        log_ext(m, n),
+        only_app(m, n),
+    ensures
+        app_after(o, n, xs),
+    decreases n.len(),
+{
+    reveal(log_ext);
+    reveal(only_app);
+    if n.len() == m.len() {
+        assert(n =~= m);
+    } else {
+        let k = n.drop_last();
+        assert(log_ext(m, k) && only_app(m, k));
+        lemma_app_after(o, m, k, xs);
+        assert(app_only(n[n.len() - 1]));
+        lemma_pkts_ext(m, k);
+        assert forall|g: int| got_pkts(o).len() + xs.len() <= g < got_pkts(n).len() implies (#[trigger] got_pkts(n)[g]).kind is OneRtt by {
+            if g < got_pkts(k).len() {
+                assert(got_pkts(n)[g] == got_pkts(k)[g]);
+            }
+        }
+    }
 }
 
 /// The log `n` is `o`, the packets at `places`, which `m` has all of, and then 1-RTT packets alone.
@@ -518,6 +552,7 @@ pub proof fn lemma_drops_seen(o: SpecQuicServer, m: SpecQuicServer, n: SpecQuicS
         reveal(recs_told);
         assert(rx_pkts(m.h3s.conn) =~= rx_pkts(c) + marked(ps, took));
     }
+    lemma_app_after(o.log, m.log, n.log, marked(ps, took));
 }
 
 /// `receive`: each packet of the datagram that opens is taken, or dropped with its reason.
