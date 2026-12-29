@@ -240,6 +240,13 @@ new path) and `quic::api_spec::ld_batches::lemma_batch_sent` (every record of a 
   `own_slots`, `apart_all`, `even`, and `tabbed` (what each loss pass detects was in flight as the acts have it: `paths_fated::of_tab`,
   recpaths' walk). Left of the window at each view: that run lemma, and `queue_ok` through a datagram (recpaths' walk).
 - `quic::api_spec::ld_fits_on::lemma_cwnd_step_on`: how one step moves one path's window (for `told_view`, not yet proved).
+- `paths_q_quiet::lemma_quiet_win`: that run lemma, for a unit that hears no datagram: `paths_all::win_at(i + 1)` from `carried(i)` and
+  `queue_at(i)` (`queue_ok` of the life's acts at view i), so the premise `quiet_windows` holds once `queue_at` is carried through births and
+  datagram units (recpaths). `within` is gone (`queue_ok` says every queued record is on the table, `batches_in`), and `calm_run` excludes no
+  `Path` step. Supersedes the premises listed above for `lemma_woven_ok` on such a unit.
+- Since the merge of phase-srv-int (several passes over a datagram): `quictls::qsg::paths::lemma_begun_first` and `rans::lemma_read_first`
+  re-proved over the passes; `rx_moved_ok` says a move's datagram has a 1-RTT packet (RFC 9000 §9.3), which its producer already had.
+- Row mm-past-full (assigned to recpaths3): not started. Analysis on origin/phase-cl-recpaths-drop.
 - Not done: (a) a `takes_reserve` datagram after a poll of its transmit made room: needs the window and `queue_told` carried over `Pump`
   steps per path (`home_cc::lemma_window_weave` is path 0); (b) `told_view` at every view (`told_views`); (c) wiring `data_fits`
   and `grows_met` into `act_ok`, which waits for (b). Their lemmas have no caller until then (tools/proof-uncalled.txt).
