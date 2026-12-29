@@ -210,11 +210,18 @@ pub open spec fn taken_facts(b: Paths, hs: PathId, path: PathId, p: SpecPlain) -
     &&& p.kind is Handshake ==> b.state_spec(hs) is Validated
 }
 
+/// After a packet `p` processed, the path table has its path, and loss recovery still has its space: nothing gives up an Initial or
+/// Handshake space amid that space's own packet (RFC 9001 §4.9).
+pub open spec fn taken_left(n: LdRun, b: Paths, path: PathId, p: SpecPlain) -> bool {
+    &&& b.has(path)
+    &&& !(p.kind is OneRtt) ==> n.now_state().v.space_gen[crate::api::recovery::sp(p.kind)] == 0
+}
+
 /// One packet `p` of a datagram, processed (`t`) or dropped: a gap, then what the packet did (`pkt_moved`).
 #[verifier::opaque]
 pub open spec fn pkt_end(o: LdRun, n: LdRun, a: Paths, b: Paths, hs: PathId, path: PathId, p: SpecPlain, t: bool, now: u64, tp: AckTp) -> bool {
     if t {
-        exists|m: LdRun, q: Paths| gap(o, m, a, q, hs, path) && #[trigger] pkt_moved(m, n, q, b, hs, path, p.kind, p.frames, now, tp) && taken_facts(b, hs, path, p)
+        exists|m: LdRun, q: Paths| gap(o, m, a, q, hs, path) && #[trigger] pkt_moved(m, n, q, b, hs, path, p.kind, p.frames, now, tp) && taken_facts(b, hs, path, p) && taken_left(n, b, path, p)
     } else {
         gap(o, n, a, b, hs, path)
     }
@@ -289,7 +296,7 @@ pub proof fn lemma_end_before(o: LdRun, m: LdRun, n: LdRun, a: Paths, q: Paths, 
 {
     reveal(pkt_end);
     if t {
-        let (x, y) = choose|x: LdRun, y: Paths| gap(m, x, q, y, hs, path) && #[trigger] pkt_moved(x, n, y, b, hs, path, p.kind, p.frames, now, tp) && taken_facts(b, hs, path, p);
+        let (x, y) = choose|x: LdRun, y: Paths| gap(m, x, q, y, hs, path) && #[trigger] pkt_moved(x, n, y, b, hs, path, p.kind, p.frames, now, tp) && taken_facts(b, hs, path, p) && taken_left(n, b, path, p);
         lemma_gap_cat(o, m, x, a, q, y, hs, path);
     } else {
         lemma_gap_cat(o, m, n, a, q, b, hs, path);
@@ -300,7 +307,7 @@ pub proof fn lemma_end_before(o: LdRun, m: LdRun, n: LdRun, a: Paths, q: Paths, 
 pub proof fn lemma_end_of(o: LdRun, n: LdRun, a: Paths, b: Paths, hs: PathId, path: PathId, p: SpecPlain, t: bool, now: u64, tp: AckTp)
     requires
         bounded(a),
-        t ==> pkt_moved(o, n, a, b, hs, path, p.kind, p.frames, now, tp) && taken_facts(b, hs, path, p),
+        t ==> pkt_moved(o, n, a, b, hs, path, p.kind, p.frames, now, tp) && taken_facts(b, hs, path, p) && taken_left(n, b, path, p),
         !t ==> gap(o, n, a, b, hs, path),
     ensures
         pkt_end(o, n, a, b, hs, path, p, t, now, tp),
@@ -320,7 +327,8 @@ pub proof fn lemma_end_ld(o: LdRun, n: LdRun, a: Paths, b: Paths, hs: PathId, pa
         ld_frames(m, n, of_kind(p.kind, p.frames), now, tp),
 {
     reveal(pkt_end);
-    let (m, q) = choose|m: LdRun, q: Paths| gap(o, m, a, q, hs, path) && #[trigger] pkt_moved(m, n, q, b, hs, path, p.kind, p.frames, now, tp) && taken_facts(b, hs, path, p);
+    let (m, q) = choose|m: LdRun, q: Paths| gap(o, m, a, q, hs, path) && #[trigger] pkt_moved(m, n, q, b, hs, path, p.kind, p.frames, now, tp) && taken_facts(b, hs, path, p)
+        && taken_left(n, b, path, p);
     lemma_pkt_ld(m, n, q, b, hs, path, p.kind, p.frames, now, tp);
     m
 }

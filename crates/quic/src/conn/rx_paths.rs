@@ -693,10 +693,15 @@ impl Connection {
             !(p.kind is OneRtt) ==> path == a.hs_path,
             crate::payload::frames_received(p.frames, p.kind),
             crate::api_spec::ld_resp::pkt_moved(a.ld_run(), c.ld_run(), a.paths, c.paths, a.hs_path, path, p.kind, p.frames, c.now, c.peer_ack_tp_spec()),
+            c.paths.has(path),
+            !(p.kind is OneRtt) ==> c.live(p.kind),
         ensures
             Connection::packet_took(a, c, path, p, true),
     {
         reveal(Connection::packet_took);
+        if !(p.kind is OneRtt) {
+            c.lemma_space_kept(p.kind);
+        }
         if p.kind is Handshake {
             assert(c.recv(p.kind).received_pns().contains(p.pn));
             Connection::lemma_hs_seen_validated(c);
