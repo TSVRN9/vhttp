@@ -122,10 +122,12 @@ pub proof fn lemma_unit_as(old: SpecServer, u: Unit, new: SpecServer, c: ConnId)
         // and a timer that does so is one that would by itself
         u is Timer && old.slots[c].q.h3s.conn.v_phase_spec() is Open && new.slots[c].q.h3s.conn.v_phase_spec() is Closed ==> crate::gone::times_out(old, u, new, c),
 {
+    hide(dispatch_ok);
     let (p, q) = (old.slots[c].q, new.slots[c].q);
     lemma_still_as(p.h3s.conn);
     match u {
         Unit::Datagram { d, from, now, rnd } => {
+            reveal(dispatch_ok);
             assert(dispatch_ok(old, d, from, now, rnd, new));
             match shell_route(old, d, from) {
                 SpecRoute::Existing(e) => {

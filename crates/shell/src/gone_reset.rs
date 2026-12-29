@@ -16,6 +16,40 @@ use quic::route::ConnId;
 
 verus! {
 
+/// The unit that added the `Reset` is the one that began the draining period.
+#[verifier::spinoff_prover]
+proof fn lemma_reset_new(old: SpecServer, u: Unit, new: SpecServer, w: World, w2: World, j: int, c: ConnId, i: int)
+    requires
+        world_ok(old, w),
+        unit_ok(old, u, new),
+        world_ok(new, w2),
+        acts_next(old, u, new, w).ls.len() == w2.ls.len() && acts_next(old, u, new, w).who == w2.who,
+        acts_next(old, u, new, w).ls[j].acts == w2.ls[j].acts,
+        w2.who.contains_key(c) && w2.who[c] == j,
+        0 <= j < w2.ls.len(),
+        0 <= i < w2.ls[j].acts.len(),
+        w2.ls[j].acts[i] is Reset,
+        !(j < w.ls.len() && i < w.ls[j].acts.len()),
+    ensures
+        old.slots.contains_key(c) && old.slots[c].q.h3s.conn.v_phase_spec() is Open,
+        new.slots.contains_key(c) && new.slots[c].q.h3s.conn.v_phase_spec() is Draining,
+{
+    let d = lemma_added_reset(old, u, new, w, j, i);
+    let z = acts_next(old, u, new, w);
+    assert(z.who == moved_next(old, u, new, w).who) by {
+        reveal(acts_next);
+    }
+    assert(d == c) by {
+        assert(w2.who.contains_key(d) && w2.who[d] == j);
+    }
+    assert(old.slots.contains_key(c)) by {
+        assert(conn_in(old, c) is Some);
+    }
+    assert(new.slots.contains_key(c)) by {
+        assert(w2.who.dom().contains(c));
+    }
+}
+
 /// The life that slot `c` leads at view `n` has a reset: at some unit before, `c` was open and then drained.
 #[verifier::spinoff_prover]
 proof fn lemma_reset_at(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, n: int, c: ConnId) -> (k: int)
@@ -61,20 +95,7 @@ proof fn lemma_reset_at(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units
             lemma_who_led(old, u, new, at, r, j, c);
             lemma_reset_at(h, cfg, run, units, n - 1, c)
         } else {
-            let d = lemma_added_reset(old, u, new, w, j, i);
-            assert(z.who == moved_next(old, u, new, w).who) by {
-                reveal(acts_next);
-            }
-            assert(d == c) by {
-                assert(world_ok(new, w2));
-                assert(w2.who.contains_key(d) && w2.who[d] == j);
-            }
-            assert(old.slots.contains_key(c)) by {
-                assert(conn_in(old, c) is Some);
-            }
-            assert(new.slots.contains_key(c)) by {
-                assert(w2.who.dom().contains(c));
-            }
+            lemma_reset_new(old, u, new, w, w2, j, c, i);
             n - 1
         }
     }
