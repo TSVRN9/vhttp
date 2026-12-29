@@ -7,7 +7,7 @@
   and `cargo test` pass.
 
 - A queued open connection, its client not moved, owes no credit for data at a clock read (`rest_credit::lemma_slot_heard`,
-  `uses_rest::settled_duty`). `moves::keeps` did not have to grow: recovery has handed on all it found at every clock read
+  `uses_rest::settled_duty`). Ready: seeds 0-4 and `cargo test` pass. `moves::keeps` did not have to grow: recovery has handed on all it found at every clock read
   (`settled::clocked_ok`), output is flushed, and what the delivery queue still holds the limits leave room past
   (`streams::spent`). So no `done_soon` bound for `Data` was needed; one would have been false by pumps alone, as a pump serves one
   queue entry and an entry may hold only a FIN.
