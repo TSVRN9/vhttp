@@ -704,7 +704,7 @@ pub proof fn lemma_named_counted(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServe
 }
 
 /// A view's history is the start of the whole one.
-proof fn lemma_view_hist(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, k: int)
+pub(crate) proof fn lemma_view_hist(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, k: int)
     requires
         run_ok(h, cfg, run, units),
         0 <= k <= units.len(),
