@@ -341,7 +341,6 @@ proof fn lemma_grown_open(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<S
         slot_grown(h, cfg, ls, run, units, i + 1, c),
 {
     hide(server_ok_run);
-    hide(told_all);
     let (old, u, new) = (run[i], units[i], run[i + 1]);
     let (w, w2) = (led_of(run, units, i).0, led_of(run, units, i + 1).0);
     lemma_open_any(h, cfg, run, units, i, c);
@@ -518,7 +517,6 @@ proof fn lemma_grown_born(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<S
         slot_grown(h, cfg, ls, run, units, i + 1, c),
 {
     hide(server_ok_run);
-    hide(told_all);
     let (old, u, new) = (run[i], units[i], run[i + 1]);
     let (w, w2, fs) = (led_of(run, units, i).0, led_of(run, units, i + 1).0, whole_of(run, units, i));
     let j = w2.who[c];
@@ -618,7 +616,6 @@ proof fn lemma_grown_shut(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<S
         all_grown(h, cfg, ls[j], whole_of(run, units, i + 1)[j]),
 {
     hide(server_ok_run);
-    hide(told_all);
     let (old, u, new) = (run[i], units[i], run[i + 1]);
     let (w, w2, fs) = (led_of(run, units, i).0, led_of(run, units, i + 1).0, whole_of(run, units, i));
     let (b, n) = if j < w.ls.len() { (fs[j], w.ls[j].acts.len() as int) } else { (Seq::empty(), 0) };
@@ -668,7 +665,6 @@ proof fn lemma_grown_ended(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<
         }),
 {
     hide(server_ok_run);
-    hide(told_all);
     let (w, w2) = (led_of(run, units, i).0, led_of(run, units, i + 1).0);
     let j = w.who[c];
     let (l, b, m, s) = (ls[j], whole_of(run, units, i)[j], w.ls[j].acts.len() as int, run[i].slots[c]);
@@ -819,7 +815,6 @@ proof fn lemma_led_grown(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<Sp
         slot_grown(h, cfg, ls, run, units, i + 1, c),
 {
     hide(server_ok_run);
-    hide(told_all);
     if led_of(run, units, i).0.who.contains_key(c) {
         lemma_unit_at(h, cfg, run, units, i);
         lemma_same_who(h, run[i], units[i], run[i + 1], led_of(run, units, i).0, led_of(run, units, i + 1).0, c);
@@ -844,7 +839,6 @@ pub proof fn lemma_grown_upto(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: S
     decreases k,
 {
     hide(server_ok_run);
-    hide(told_all);
     let w2 = led_of(run, units, k).0;
     if k == 0 {
         assert(w2.ls.len() == 0);
