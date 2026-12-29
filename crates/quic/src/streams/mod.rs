@@ -101,6 +101,7 @@ mod told_use;
 mod tidy;
 #[cfg(verus_keep_ghost)]
 mod over;
+mod spent;
 #[cfg(verus_keep_ghost)]
 pub use told_use::*;
 #[cfg(verus_keep_ghost)]
@@ -1560,6 +1561,7 @@ spec fn entry_ok(e: Entry, rxb: u64, rxu: u64) -> bool {
         rxu
     })
     &&& e.send matches Some(s) ==> s.wf()
+    &&& e.recv matches Some(r) ==> spent_ok(r)
 }
 
 proof fn lemma_terms(e: Entry, rxb: u64, rxu: u64)
@@ -3511,6 +3513,8 @@ impl Streams {
         &&& wf_over(self.entries@, self.removed@, self.ends@, self.marks@)
         // §4.5, §19.9: the connection's count is the credit every stream consumed, off the frames received.
         &&& wf_credit(self.rtr@, self.conn_counted as nat)
+        // §4.2: a peer with no credit left was given more, unless something of it waits (`spent`).
+        &&& spent::wf_spent(self.entries@, self.conn_recv, self.conn_counted)
         // D13: the delivery queue.
         &&& queue_ok(self.entries@, self.q)
         &&& self.entries.wf()
@@ -3900,6 +3904,9 @@ impl Streams {
             }
             assert(wf_over(r.entries@, r.removed@, r.ends@, r.marks@)) by {
                 reveal(wf_over);
+            }
+            assert(spent::wf_spent(r.entries@, r.conn_recv, r.conn_counted)) by {
+                reveal(spent::wf_spent);
             }
             assert(r.wf());
             poll::lemma_clear_empty(r);
@@ -4313,6 +4320,7 @@ proof fn lemma_head_ok(s0: Streams, i: int, e1: Entry, ne: Entry)
             &&& e1.recv->0.window_spec() == s0.entries@[i].recv->0.window_spec()
             &&& counted(e1.recv->0.rfc()) == counted(s0.entries@[i].recv->0.rfc())
         },
+        e1.recv matches Some(r) ==> spent_ok(r),
         ne.id == e1.id,
         ne.released == s0.entries@[i].released,
         ne.recv == e1.recv,
@@ -5017,6 +5025,9 @@ fn feed_recv(rs: &mut RecvStream, f: &Frame, room: u64, ev: &mut Vec<StreamEvent
         frame_wf(f@),
         frame_recv_in(f@) is Some,
     ensures
+        final(rs).stop_code() == old(rs).stop_code(),
+        f@ is Stream && final(rs).rfc().state is Recv ==> final(rs).pending_credit_spec() == old(rs).pending_credit_spec(),
+        !(f@ is Stream) && spent_ok(*old(rs)) ==> spent_ok(*final(rs)),
         fed(*old(rs), *final(rs), f@, room, old(ev)@, final(ev)@, r.0),
         r.1@ <= c_feed(f@),
         // Rule 5: `on_data`'s errors, or `on_reset`'s, a RESET_STREAM judged as a FIN at its Final Size (RFC 9000 §4.5).
@@ -5064,6 +5075,8 @@ fn feed_stream(rs: &mut RecvStream, f: &Frame, room: u64, ev: &mut Vec<StreamEve
         frame_wf(f@),
         f@ is Stream,
     ensures
+        final(rs).stop_code() == old(rs).stop_code(),
+        f@ is Stream && final(rs).rfc().state is Recv ==> final(rs).pending_credit_spec() == old(rs).pending_credit_spec(),
         fed(*old(rs), *final(rs), f@, room, old(ev)@, final(ev)@, r.0),
         r.1@ <= c_feed(f@),
         r.0 matches Err(c) ==> match f@ {
@@ -5121,6 +5134,7 @@ proof fn lemma_feed_deliver(r0: RecvStream, r1: RecvStream, f: SpecFrame)
             let d = SpecRecvIn::Deliver { max: f->Stream_data.len() };
             &&& r0.trace() + frame_recv_ins(f) == r0.trace().push(frame_recv_in(f)->0).push(d)
             &&& counted(rfc_recv(r0.id_spec(), r0.window_spec(), r1.trace().push(d))) == counted(r1.rfc())
+            &&& rfc_recv(r0.id_spec(), r0.window_spec(), r1.trace().push(d)).state is Recv ==> r1.rfc().state is Recv
         }),
         r1.rfc().events == r1.emitted(),
 {
@@ -5150,6 +5164,8 @@ fn deliver_entry(e: &mut Entry, budget: u64, ev: &mut Vec<StreamEvent>) -> (r: (
         ({
             let r0 = old(e).recv->0;
             let r1 = final(e).recv->0;
+            &&& spent_ok(r0) ==> spent_ok(r1)
+            &&& entry_lags_of(r0) ==> entry_lags_of(r1)
             &&& r1.wf()
             &&& r1.id_spec() == r0.id_spec()
             &&& r1.window_spec() == r0.window_spec()
@@ -5196,6 +5212,7 @@ fn deliver_entry(e: &mut Entry, budget: u64, ev: &mut Vec<StreamEvent>) -> (r: (
         lemma_ins_keep(x, w, rs0.trace(), seq![d]);
         // QS-G (G9).
         lemma_deliver_load(x, w, rs0.trace(), budget as nat);
+        RecvStream::lemma_deliver_lags(rs0, rs, budget as nat);
         let ev0 = old(ev)@;
         assert(event_views(ev0).len() == ev0.len());
         assert(ev_pushed(ev0, ev@) =~= rs.rfc().events.skip(rs0.rfc().events.len() as int));
@@ -5205,6 +5222,45 @@ fn deliver_entry(e: &mut Entry, budget: u64, ev: &mut Vec<StreamEvent>) -> (r: (
     e.recv = Some(rs);
     e.queued = ready;
     (t1 - t0, c, ready)
+}
+
+/// `lagging`, of a part.
+pub(super) open spec fn entry_lags_of(r: RecvStream) -> bool {
+    lagging(r.rfc())
+}
+
+/// What `spent` needs of a frame fed to a part: `spent_ok` kept, and `lagging`'s step.
+#[verifier::spinoff_prover]
+proof fn lemma_feed_spent(r0: RecvStream, r2: RecvStream, f: SpecFrame)
+    requires
+        r0.wf(),
+        r2.wf(),
+        r2.id_spec() == r0.id_spec(),
+        r2.window_spec() == r0.window_spec(),
+        r2.stop_code() == r0.stop_code(),
+        f is Stream && r2.rfc().state is Recv ==> r2.pending_credit_spec() == r0.pending_credit_spec(),
+        frame_recv_in(f) is Some,
+        r2.trace() == if f is Stream {
+            r0.trace().push(frame_recv_in(f)->0).push(frame_recv_ins(f)[1])
+        } else {
+            r0.trace().push(frame_recv_in(f)->0)
+        },
+    ensures
+        f is Stream && spent_ok(r0) ==> spent_ok(r2),
+        lagging(r2.rfc()) || credited(r2.rfc()) > credited(r0.rfc()) || !lagging(r0.rfc()) && counted(r2.rfc()) == counted(r0.rfc()),
+{
+    match f {
+        SpecFrame::Stream { offset, data, fin, .. } => {
+            if spent_ok(r0) {
+                RecvStream::lemma_spent_fed(r0, r2, offset as nat, data, fin);
+            }
+            RecvStream::lemma_fed_lags(r0, r2, offset as nat, data, fin);
+        },
+        SpecFrame::ResetStream { error_code, final_size, .. } => {
+            RecvStream::lemma_reset_lags(r0, r2, error_code, final_size as nat);
+        },
+        _ => {},
+    }
 }
 
 /// `apply_recv`'s step on the entry it took out: the frame to its receiving part, then the queue
@@ -5232,6 +5288,9 @@ fn feed_entry(e: &mut Entry, f: &Frame, room: u64, ev: &mut Vec<StreamEvent>) ->
         fed(old(e).recv->0, final(e).recv->0, f@, room, old(ev)@, final(ev)@, r.0),
         credited(old(e).recv->0.rfc()) + r.1 == credited(final(e).recv->0.rfc()),
         r.0 matches Ok(n) ==> counted(old(e).recv->0.rfc()) + n == counted(final(e).recv->0.rfc()),
+        spent_ok(old(e).recv->0) ==> spent_ok(final(e).recv->0),
+        r.0 is Ok ==> entry_lags_of(final(e).recv->0) || r.1 > 0 || !entry_lags_of(old(e).recv->0) && counted(final(e).recv->0.rfc())
+            == counted(old(e).recv->0.rfc()),
         r.2 == (eready(*final(e)) && !old(e).queued),
         final(e).queued == (old(e).queued || r.2),
         r.0 is Err ==> *final(e) == *old(e),
@@ -5276,6 +5335,7 @@ fn feed_entry(e: &mut Entry, f: &Frame, room: u64, ev: &mut Vec<StreamEvent>) ->
             } else {
                 assert(rs.trace() =~= t2);
             }
+            lemma_feed_spent(rs0, rs, f@);
         }
     }
     let t1 = rs.credited_exec();
@@ -5298,6 +5358,7 @@ proof fn lemma_recv_ok(s0: Streams, i: int, ne: Entry, n: u64)
         ne.send == s0.entries@[i].send,
         ne.recv is Some,
         s0.entries@[i].recv is Some,
+        spent_ok(ne.recv->0),
         ne.recv->0.wf(),
         ne.recv->0.id_spec() == s0.entries@[i].recv->0.id_spec(),
         ne.recv->0.window_spec() == s0.entries@[i].recv->0.window_spec(),
@@ -5624,6 +5685,7 @@ proof fn lemma_max_data_kept(s0: Streams, s1: Streams, s2: Streams, n: int, out:
         kept(s0, s1),
         sends_same(s0, s1),
         out_tx(s1, n, out),
+        s1.conn_recv.told() <= s2.conn_recv.told(),
         s2.conn_recv.wf(),
         s1.conn_recv.limit_spec() <= s2.conn_recv.limit_spec(),
         s2.conn_recv.consumed_spec() == s1.conn_recv.consumed_spec(),
@@ -5638,6 +5700,7 @@ proof fn lemma_max_data_kept(s0: Streams, s1: Streams, s2: Streams, n: int, out:
         sends_same(s0, s2),
         out_tx(s2, n, out),
 {
+    spent::lemma_spent_told(s1.entries@, s1.conn_recv, s2.conn_recv, s1.conn_counted);
     lemma_over_up(s1.entries@, s2.entries@, s1.removed@, s1.ends@, s2.ends@, s1.marks@, s2.marks@);
     reveal(wf_limits);
     reveal(wf_flow);
@@ -6225,6 +6288,11 @@ proof fn lemma_gc(s0: Streams, s1: Streams, i: int, e: Entry)
         s1.tx_held() <= s0.tx_held(),
         hist::tops_kept(s0, s1),
 {
+    assert(entry_ok(e, s0.rx_bidi, s0.rx_uni)) by {
+        reveal(wf_entries);
+    }
+    spent::lemma_done_lags_not(e, s0.rx_bidi, s0.rx_uni);
+    spent::lemma_spent_remove(s0.entries@, i, s0.conn_recv, s0.conn_counted);
     lemma_told_conn(s0);
     reveal(wf_limits);
     reveal(wf_flow);
@@ -6282,6 +6350,7 @@ proof fn lemma_open_one(s0: Streams, s1: Streams, x: u64, r: int, e: Entry)
         e.id == x,
         e.recv matches Some(r) && r.wf() && r.id_spec() == x && r.window_spec() == s0.rx_window(x)
             && r.trace() == Seq::<SpecRecvIn>::empty(),
+        e.recv matches Some(r) ==> spent_ok(r),
         (x % 4 == 0) == (e.send is Some),
         e.send matches Some(p) ==> p.wf() && p.max_spec() == tx_init(x, s0.tx_bidi, s0.tx_uni) && p.reset_spec() is None && p.sent_end_spec() == 0
             && p.held_spec() == 0 && p.td_nodes() == 0 && p.td_window() == 0 && !p.fin_written_spec()
@@ -6317,6 +6386,7 @@ proof fn lemma_open_one(s0: Streams, s1: Streams, x: u64, r: int, e: Entry)
         s1.same_rest(s0),
         s1.tx_held() == s0.tx_held(),
 {
+    spent::lemma_spent_insert(s0.entries@, r, e, s0.conn_recv, s0.conn_counted);
     lemma_rel_insert(s0.entries@, r, e, s0.removed@, s0.released@);
     lemma_told_conn(s0);
     reveal(wf_limits);
@@ -7548,11 +7618,13 @@ proof fn lemma_ctl(r0: RecvStream, r1: RecvStream, i: SpecRecvIn)
         recv_pending(r1.rfc()) == recv_pending(r0.rfc()),
         (r1.trace() == r0.trace() || i is Credit) ==> r1.rfc().stopped == r0.rfc().stopped,
         r1.trace() == r0.trace().push(i) && i is Stop ==> r1.rfc().stopped,
+        lagging(r0.rfc()) ==> lagging(r1.rfc()),
 {
     reveal(wf_limits);
     reveal(wf_flow);
     reveal(wf_send_buf);
     reveal(wf_entries);
+    reveal(rfc_recv_step);
     r0.lemma_wf();
     lemma_recv_push(r0.id_spec(), r0.window_spec(), r0.trace(), i);
     lemma_credited_push(r0.id_spec(), r0.window_spec(), r0.trace(), i);
@@ -7606,6 +7678,7 @@ proof fn lemma_swap(s0: Streams, s1: Streams, i: int, ne: Entry)
             ||| ne.released == s0.entries@[i].released && s1.released == s0.released
             ||| ne.released && s1.released@ == s0.released@.insert(ne.id)
         }),
+        spent::entry_lags(s0.entries@[i]) ==> spent::entry_lags(ne),
         entry_ok(ne, s0.rx_bidi, s0.rx_uni),
         swap_grants(s0, s1, s0.entries@[i], ne),
         marks_by(s0.marks@, s1.marks@, Some(ne.id)),
@@ -7667,6 +7740,7 @@ proof fn lemma_swap(s0: Streams, s1: Streams, i: int, ne: Entry)
             0 <= k < s1.entries@.len() && k != i ==> #[trigger] s1.entries@[k] == s0.entries@[k],
         stop_of(ne) == stop_of(s0.entries@[i]) ==> hist::tops_kept(s0, s1),
 {
+    spent::lemma_spent_update(s0.entries@, i, ne, s0.conn_recv, s0.conn_counted);
     lemma_told_conn(s0);
     lemma_told_ent(s0, i);
     reveal(wf_limits);
@@ -7750,6 +7824,11 @@ proof fn lemma_recv_op_post(
             &&& credited(r.rfc()) == credited(r0.rfc())
             &&& recv_ready(r.rfc()) == recv_ready(r0.rfc())
             &&& ctl_only ==> r.trace() == r0.trace()
+        },
+        ne.recv matches Some(r) ==> {
+            let r0 = e0.recv->0;
+            &&& spent_ok(r0) ==> spent_ok(r)
+            &&& lagging(r0.rfc()) ==> lagging(r.rfc())
         },
         s2.entries.wf(),
         s2 == (Streams { entries: s2.entries, rtr: s2.rtr, marks: s2.marks, ..s1 }),
@@ -8313,6 +8392,7 @@ proof fn lemma_push_local(s0: Streams, s1: Streams, r: int, e: Entry)
         s1.td_weight() == s0.td_weight() + val(e, 11),
         hist::tops_kept(s0, s1),
 {
+    spent::lemma_spent_insert(s0.entries@, r, e, s0.conn_recv, s0.conn_counted);
     reveal(wf_limits);
     reveal(wf_flow);
     reveal(wf_send_buf);
@@ -8421,6 +8501,9 @@ fn feed_recv_b(rs: &mut RecvStream, f: &Frame, room: u64, ev: &mut Vec<StreamEve
         frame_recv_in(f@) is Some,
         old(bud).n() >= c_feed(f@),
     ensures
+        final(rs).stop_code() == old(rs).stop_code(),
+        f@ is Stream && final(rs).rfc().state is Recv ==> final(rs).pending_credit_spec() == old(rs).pending_credit_spec(),
+        !(f@ is Stream) && spent_ok(*old(rs)) ==> spent_ok(*final(rs)),
         final(bud).asked() <= old(bud).asked() + feed_ask(f@),
         fed(*old(rs), *final(rs), f@, room, old(ev)@, final(ev)@, r),
         old(bud).n() - final(bud).n() <= c_feed(f@),
@@ -8463,6 +8546,8 @@ fn feed_stream_b(rs: &mut RecvStream, f: &Frame, room: u64, ev: &mut Vec<StreamE
         f@ is Stream,
         old(bud).n() >= c_feed(f@),
     ensures
+        final(rs).stop_code() == old(rs).stop_code(),
+        f@ is Stream && final(rs).rfc().state is Recv ==> final(rs).pending_credit_spec() == old(rs).pending_credit_spec(),
         final(bud).asked() <= old(bud).asked() + feed_ask(f@),
         fed(*old(rs), *final(rs), f@, room, old(ev)@, final(ev)@, r),
         old(bud).n() - final(bud).n() <= c_feed(f@),
@@ -8517,6 +8602,8 @@ fn deliver_entry_b(e: &mut Entry, budget: u64, ev: &mut Vec<StreamEvent>, Tracke
         ({
             let r0 = old(e).recv->0;
             let r1 = final(e).recv->0;
+            &&& spent_ok(r0) ==> spent_ok(r1)
+            &&& entry_lags_of(r0) ==> entry_lags_of(r1)
             &&& r1.wf()
             &&& r1.id_spec() == r0.id_spec()
             &&& r1.window_spec() == r0.window_spec()
@@ -8563,6 +8650,7 @@ fn deliver_entry_b(e: &mut Entry, budget: u64, ev: &mut Vec<StreamEvent>, Tracke
         lemma_ins_keep(x, w, rs0.trace(), seq![d]);
         // QS-G (G9).
         lemma_deliver_load(x, w, rs0.trace(), budget as nat);
+        RecvStream::lemma_deliver_lags(rs0, rs, budget as nat);
         let ev0 = old(ev)@;
         assert(event_views(ev0).len() == ev0.len());
         assert(ev_pushed(ev0, ev@) =~= rs.rfc().events.skip(rs0.rfc().events.len() as int));
@@ -8596,6 +8684,9 @@ fn feed_entry_b(e: &mut Entry, f: &Frame, room: u64, ev: &mut Vec<StreamEvent>, 
         fed(old(e).recv->0, final(e).recv->0, f@, room, old(ev)@, final(ev)@, r.0),
         credited(old(e).recv->0.rfc()) + r.1 == credited(final(e).recv->0.rfc()),
         r.0 matches Ok(n) ==> counted(old(e).recv->0.rfc()) + n == counted(final(e).recv->0.rfc()),
+        spent_ok(old(e).recv->0) ==> spent_ok(final(e).recv->0),
+        r.0 is Ok ==> entry_lags_of(final(e).recv->0) || r.1 > 0 || !entry_lags_of(old(e).recv->0) && counted(final(e).recv->0.rfc())
+            == counted(old(e).recv->0.rfc()),
         r.2 == (eready(*final(e)) && !old(e).queued),
         final(e).queued == (old(e).queued || r.2),
         r.0 is Err ==> *final(e) == *old(e),
@@ -8640,6 +8731,7 @@ fn feed_entry_b(e: &mut Entry, f: &Frame, room: u64, ev: &mut Vec<StreamEvent>, 
             } else {
                 assert(rs.trace() =~= t2);
             }
+            lemma_feed_spent(rs0, rs, f@);
         }
     }
     proof {

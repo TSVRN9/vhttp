@@ -101,6 +101,14 @@ impl RecvCredit {
         }
     }
 
+    /// The largest limit the peer has been told or will be: the one pending, else the one sent.
+    pub open spec fn told(&self) -> u64 {
+        match self.pending_spec() {
+            Some(v) => v,
+            None => self.limit_spec(),
+        }
+    }
+
     pub closed spec fn cap_spec(&self) -> u64 {
         self.cap
     }
@@ -115,6 +123,24 @@ impl RecvCredit {
             self.limit_spec() <= self.consumed_spec() + self.window_spec(),
             self.pending_spec() matches Some(v) ==> self.limit_spec() <= v <= self.cap_spec() && v
                 <= self.consumed_spec() + self.window_spec(),
+    {
+    }
+
+    /// Consumption by a peer that has `counted` of the credit: none left of it, or a byte taken where none was, leaves
+    /// the peer with credit, or it has all there is (`cap`). Nothing taken lowers no limit told.
+    pub proof fn lemma_consumed_room(c0: RecvCredit, c1: RecvCredit, n: u64, counted: u64)
+        requires
+            c0.wf(),
+            c1.wf(),
+            c1.consumed_spec() == c0.consumed_spec() + n,
+            c1.limit_spec() == c0.limit_spec(),
+            c1.window_spec() == c0.window_spec(),
+            c1.cap_spec() == c0.cap_spec(),
+            c1.pending_spec() == credit_after(c0.limit_spec(), c1.consumed_spec(), c0.window_spec(), c0.cap_spec(), c0.pending_spec(), counted >= c0.limit_spec()),
+            counted <= c0.limit_spec(),
+        ensures
+            c1.told() >= c0.told(),
+            n > 0 ==> counted < c1.told() || c1.told() == c1.cap_spec(),
     {
     }
 
@@ -225,6 +251,7 @@ impl RecvCredit {
             final(self).consumed_spec() == old(self).consumed_spec(),
             final(self).window_spec() == old(self).window_spec(),
             final(self).cap_spec() == old(self).cap_spec(),
+            final(self).told() >= old(self).told(),
     {
         let cur = match self.next {
             Some(v) => v,

@@ -11,6 +11,8 @@
   stated the code's own rule (`undue`: half the window), which proves the code does what it does.
 - **Class**: a gate of the code stricter than the duty's words, never compared term by term (theorem-clauses, "Read each excuse of
   the statement against the gate it stands for").
-- **Catch**: `tests/streams_rx.rs`, `a_client_with_no_credit_left_gets_more_at_once` (turns counted; it failed before the change). Over
-  the lives, the premise's `Data` and `StreamData` duties (row `credit-queued`).
+- **Catch**: `tests/streams_rx.rs`, `a_client_with_no_credit_left_gets_more_at_once` (turns counted; it failed before the change). In
+  quic the duty's own words are now an invariant of `Streams`: where no stream has a gap or a byte delivered and not taken, the
+  client's count is below the largest limit it was told or will be (`streams::spent::wf_spent`, `recv_stream::spent_ok`). A gate
+  stricter than the words would break it. Not yet carried to the premise (row `credit-queued`).
 - **Statement**: unchanged.
