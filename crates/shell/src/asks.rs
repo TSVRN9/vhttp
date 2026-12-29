@@ -434,7 +434,7 @@ pub proof fn lemma_sent_logged(old: SpecServer, c: ConnId, now: u64, new: SpecSe
 
 /// The chain's acts, one by one.
 #[verifier::spinoff_prover]
-proof fn lemma_chain_acts(old: SpecServer, c: ConnId, now: u64, new: SpecServer, i: int)
+pub proof fn lemma_chain_acts(old: SpecServer, c: ConnId, now: u64, new: SpecServer, i: int)
     requires
         sent_ok(old, c, now, new),
         0 <= i < new.hist.len() - old.hist.len(),
