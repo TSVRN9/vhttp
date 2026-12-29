@@ -569,6 +569,18 @@ proof fn lemma_one_strip(old: SpecServer, u: Unit, new: SpecServer, c: ConnId, b
     }
 }
 
+/// A life that a connection leads is not over (split from `lemma_next_strip` for the rlimit).
+proof fn lemma_led_open(s: SpecServer, w: World, j: int)
+    requires
+        world_ok(s, w),
+        led(w, j),
+    ensures
+        !over(w.ls[j]),
+{
+    let c = choose|c: ConnId| #[trigger] w.who.contains_key(c) && w.who[c] == j;
+    assert(!over(w.ls[w.who[c]]));
+}
+
 /// Life `j` after a unit, from life `j` before it.
 #[verifier::spinoff_prover]
 proof fn lemma_next_strip(old: SpecServer, u: Unit, new: SpecServer, w: World, w2: World, fs: Seq<Seq<Act>>, j: int)
@@ -588,6 +600,7 @@ proof fn lemma_next_strip(old: SpecServer, u: Unit, new: SpecServer, w: World, w
             &&& j < w.ls.len() ==> fs[j].is_prefix_of(g)
         }),
 {
+    hide(world_ok);
     reveal(whole_next);
     let (b, n) = if j < w.ls.len() { (fs[j], w.ls[j].acts.len() as int) } else { (Seq::empty(), 0) };
     let a = if j < w.ls.len() { w.ls[j].acts } else { Seq::empty() };
@@ -601,10 +614,7 @@ proof fn lemma_next_strip(old: SpecServer, u: Unit, new: SpecServer, w: World, w
     lemma_strip_cat(a, xs);
     if led(w2, j) {
         lemma_one_strip(old, u, new, leader(w2, j), b, xs);
-        assert(!over(w2.ls[j])) by {
-            let c = choose|c: ConnId| #[trigger] w2.who.contains_key(c) && w2.who[c] == j;
-            assert(!over(w2.ls[w2.who[c]]));
-        }
+        lemma_led_open(new, w2, j);
     } else {
         lemma_put_all_strip(b, xs);
         if xs.len() == 0 {
