@@ -796,3 +796,11 @@ they needed the `reveal` or a `requires` that had not been passed down (`qs_met:
   in either branch alone changed nothing.
 - **A lemma that reads `0 <= o` from `starts_at` must `reveal` it**: without it every later precondition fails and the error search then shows as rlimit.
 
+
+## From cl-recpaths5 (2026-12-29)
+- A lemma at 150% with few quantifier instantiations (`--profile`) is usually one fact the solver cannot get, not a big proof: put
+  `assume(false)` after each statement in turn (bisect) to find the call whose precondition is missing.
+- If a trivial `assert` then fails only after a callee's ensures with a `forall`, make that `forall` an opaque spec and reveal it
+  where it is used.
+- A lemma that needs an open `run_ok` for its callees only: keep the caller on an opaque `run_told` and open it in the callees
+  (`unit_ok`'s `forall` cost 2.9M per instantiation here).

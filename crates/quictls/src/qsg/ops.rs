@@ -236,6 +236,7 @@ proof fn lemma_run_composes(v0: SpecQuicServer, m0: SpecQuicServer, now: u64, ne
     assert(crate::api_spec::qs_step::both_kept(v0.v_conn_spec(), new.v_conn_spec())) by {
         reveal(crate::api_spec::qs_step::both_kept);
     }
+    crate::api_spec::qs_nums::lemma_live_ahead(v0);
     lemma_transmit_composes(v0, now, m, new, r, out);
 }
 

@@ -1281,6 +1281,10 @@ impl Connection {
         self.phase_spec() is Closing ==> {
             &&& self.lc.may_send_spec(CLOSE_DATAGRAM_MAX) ==> self.budget_at(self.paths.active_spec()) < CLOSE_DATAGRAM_MAX
             &&& self.closes() == 0 ==> self.budget_at(self.paths.active_spec()) < CLOSE_DATAGRAM_MAX
+            &&& self.complete && (self.close_spec() matches Some(c) && c.2.len() == 0) ==> {
+                &&& self.lc.may_send_spec(CLOSE_BARE_MAX) ==> self.budget_at(self.paths.active_spec()) < CLOSE_BARE_MAX
+                &&& self.closes() == 0 ==> self.budget_at(self.paths.active_spec()) < CLOSE_BARE_MAX
+            }
         }
     }
 

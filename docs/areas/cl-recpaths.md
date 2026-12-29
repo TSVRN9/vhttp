@@ -299,3 +299,18 @@ new path) and `quic::api_spec::ld_batches::lemma_batch_sent` (every record of a 
   and `grows_met` into `act_ok`, which waits for (b). Their lemmas have no caller until then (tools/proof-uncalled.txt).
 - Found: `paths_told`'s `same_window` compares the controller's `epoch`; recovery counts it up at each validation (`rec_step_validated`)
   and `master::cc` never does, so it cannot hold of a validated path. The step 7 lemmas ask only for `cwnd`. Told recpaths.
+## `gone_ok` of a client that moved (`gone_moved`, on phase-cl-goneshut 0aa4e402a, merged here)
+
+`gone_ok` reads a path only through `three_ptos` of the current one. The timer's arm, with the premises `paths_told` and `on_the_road` at
+the view: `lemma_moved_pto_low` (the connection's PTO is at least the acts' for that path), `lemma_moved_waited` (a timer that fired had
+waited in full) and `lemma_moved_late` (the acts after it keep `gone_ok`, while they forget no current path and move it nowhere).
+`gone_closed` and `gone_stop` share the road premise `stays(a, s+1)`: from the last live act on, the current path does not change and is
+not forgotten. One address gives it (`lemma_home_stays`); of a client that moved the view must. Their case analyses take it, and the arms
+`lemma_moved_packet`, `lemma_moved_ours` and `lemma_stop_cases` hold of any client.
+
+Not done, so `gone_excused` keeps `!one_address`:
+- the run-level halves of the timer and stop arms (`lift_from`, `lemma_kept_else`), which ask `stayed` at one address;
+- `closed_held` is stated `forall x: one_address(x) ==> ..`, vacuous for a moved client, and `gone_held` counts amplification per `x`:
+  both need restating over the current path;
+- the TLS and birth arms (`gone_tls`, born connections), which read `rtt(x)`;
+- the proof at the views of `paths_told`, `on_the_road` and `stays`.
