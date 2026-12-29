@@ -18,4 +18,3 @@
   `tools/textgate-pins.txt`. This branch's own commits conflict with it only in `docs/carryovers.tsv`.
 - `rfc-quantity` asks for a new digest of `quic::recv_stream::recv_allowed_err` (no predicate changed).
 - `carryovers` fails on the base's merge of `phase-cl-asleep4-spent`, which names no roadmap phase.
-- `b6487abfd`'s commit message carries attribution lines, against the rules; not rewritten.
