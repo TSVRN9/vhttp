@@ -190,6 +190,7 @@ pub proof fn lemma_rest_told(h: Seq<Ev>, a: Seq<Act>, b: Seq<Act>, at: int)
         end_told(h, a, at),
     ensures
         end_told(h, b, at),
+        crate::gone_told::end_kept(h, a, at) ==> crate::gone_told::end_kept(h, b, at),
 {
     lemma_blind(h, a);
     lemma_blind(h, b);
