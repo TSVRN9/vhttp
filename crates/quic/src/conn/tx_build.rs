@@ -1331,6 +1331,8 @@ impl Connection {
             None => None,
             Some((_, _, None)) => {
                 assert(s0.tx_live(PacketKind::OneRtt) && s0.no_pn(PacketKind::OneRtt));
+                // an open connection has sent no close
+                proof { self.lc.lemma_close_owed(); }
                 self.lc.close_silently();
                 let ghost cs = *self;
                 self.bury_streams();
@@ -3625,6 +3627,7 @@ impl Connection {
         broadcast use crate::api_spec::ld_run::group_ld_grew;
 
         proof { reveal(parts::wf_streams); reveal(parts::wf_parts); reveal(Connection::tx_frame); }
+        proof { self.lc.lemma_close_owed(); }
         self.lc.close_silently();
         let ghost cs = *self;
         self.bury_streams();

@@ -303,8 +303,24 @@ pub(super) proof fn lemma_bridge_close_out()
     lemma_bridge_phase_spec();
     lemma_bridge_budget_at();
     lemma_bridge_closes();
+    lemma_bridge_tx_live();
+    lemma_bridge_no_pn();
     assert forall|cn: Connection| #![trigger cn.view_spec().v_close_out()] #![trigger cn.close_out()] cn.view_spec().v_close_out() == cn.close_out() by {
         lemma_unfold_v_close_out(cn.view_spec());
+        reveal(Connection::pn_out);
+        reveal(Connection::no_pn);
+        let v = cn.view_spec();
+        assert(v.v_pn_dry() == cn.pn_out()) by {
+            if v.v_pn_dry() {
+                let k = choose|k: PacketKind| #[trigger] v.v_tx_live(k) && v.v_no_pn(k);
+                assert(cn.tx_live(k) && cn.pn_spent(k));
+            }
+            if cn.pn_out() {
+                let k = choose|k: PacketKind| #[trigger] cn.tx_live(k) && cn.pn_spent(k);
+                assert(cn.no_pn(k));
+                assert(v.v_tx_live(k) && v.v_no_pn(k));
+            }
+        }
     }
 }
 

@@ -153,13 +153,14 @@ pub proof fn lemma_poll_keeps_cid_frame_rejects(old: SpecConn, new: SpecConn, no
     }
 }
 
-/// A closing connection that has told the peer nothing, polled and silent though the path has room for the close (RFC 9000 §10.3: it
-/// MUST use a CONNECTION_CLOSE if it is able to): refused.
+/// A closing connection that has told the peer nothing, polled and silent though the path has room for the close and it has numbers left
+/// (RFC 9000 §10.3: it MUST use a CONNECTION_CLOSE if it is able to; §12.3: with none left it may send nothing): refused.
 pub proof fn lemma_poll_sits_on_close_rejects(old: SpecConn, new: SpecConn, now: u64)
     requires
         new.v_phase_spec() is Closing,
         new.v_closes() == 0,
         new.v_budget_at(new.paths.paths.active_spec()) >= crate::conn::CLOSE_DATAGRAM_MAX,
+        !new.v_pn_dry(),
     ensures
         !conn_step_poll_transmit(old, new, now, None),
 {

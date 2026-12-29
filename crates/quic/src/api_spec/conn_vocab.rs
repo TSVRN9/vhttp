@@ -191,10 +191,15 @@ impl SpecConn {
         self.hs.ids@.client_scid
     }
 
+    /// Some space in use can number no packet more: nothing further may be sent (RFC 9000 §12.3).
+    pub open spec fn v_pn_dry(&self) -> bool {
+        exists|k: PacketKind| #[trigger] self.v_tx_live(k) && self.v_no_pn(k)
+    }
+
     /// A Closing connection's `poll_transmit` that sends nothing: it had no close to send, or the path's limit (§8.1) holds
-    /// it back. The first close is owed from the start, so it is not sent only for that limit.
+    /// it back, or no packet can be numbered (`v_pn_dry`). The first close is owed from the start, so it is not sent only for one of those two.
     pub closed spec fn v_close_out(&self) -> bool {
-        self.v_phase_spec() is Closing ==> {
+        self.v_phase_spec() is Closing && !self.v_pn_dry() ==> {
             &&& self.lc.lc.may_send_spec(CLOSE_DATAGRAM_MAX) ==> self.v_budget_at(self.paths.paths.active_spec()) < CLOSE_DATAGRAM_MAX
             &&& self.v_closes() == 0 ==> self.v_budget_at(self.paths.paths.active_spec()) < CLOSE_DATAGRAM_MAX
         }

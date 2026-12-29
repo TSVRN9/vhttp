@@ -1272,9 +1272,10 @@ impl Connection {
     }
 
     /// A Closing connection's `poll_transmit` that sends nothing: it had no close to send, or the path's limit (§8.1) holds
-    /// it back. The first close is owed from the start, so it is not sent only for that limit.
+    /// it back, or a space in use can number no packet more (§12.3: nothing further may be sent). The first close is owed from the start, so
+    /// it is not sent only for one of those two.
     pub closed spec fn close_out(&self) -> bool {
-        self.phase_spec() is Closing ==> {
+        self.phase_spec() is Closing && !self.pn_out() ==> {
             &&& self.lc.may_send_spec(CLOSE_DATAGRAM_MAX) ==> self.budget_at(self.paths.active_spec()) < CLOSE_DATAGRAM_MAX
             &&& self.closes() == 0 ==> self.budget_at(self.paths.active_spec()) < CLOSE_DATAGRAM_MAX
         }
