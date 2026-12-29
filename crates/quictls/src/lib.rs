@@ -44,6 +44,9 @@ pub mod ends;
 pub mod shut;
 pub mod talked;
 pub mod resets;
+/// Proof only.
+#[cfg(verus_keep_ghost)]
+pub mod resets_idle;
 pub mod told;
 /// Proof only.
 #[cfg(verus_keep_ghost)]

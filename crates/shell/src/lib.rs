@@ -400,6 +400,9 @@ pub mod rested;
 /// Proof only.
 #[cfg(verus_keep_ghost)]
 pub mod client_reset;
+/// Proof only.
+#[cfg(verus_keep_ghost)]
+pub mod reset_drain;
 pub mod goaway;
 pub mod resets;
 pub mod said;

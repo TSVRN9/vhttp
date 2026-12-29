@@ -380,9 +380,11 @@ pub open spec fn said_acts(p: Option<SpecQuicServer>, q: SpecQuicServer, a: Seq<
     }
 }
 
-/// The connection drains, and it neither closed nor was closed by the client's CONNECTION_CLOSE: a Stateless Reset ended it.
+/// The connection drains and was not closed by the client's CONNECTION_CLOSE, and it had not closed itself, or processed no packet of the datagram
+/// (then a packet in error may have closed it first, and the token at the end drained it all the same): a Stateless Reset ended it.
 pub open spec fn reset_now(p: Option<SpecQuicServer>, q: SpecQuicServer) -> bool {
-    p matches Some(o) && o.h3s.conn.v_phase_spec() is Open && quiet(q.h3s.conn) && !peer_closed(o.h3s.conn, q.h3s.conn)
+    p matches Some(o) && o.h3s.conn.v_phase_spec() is Open && q.h3s.conn.v_phase_spec() is Draining && (quiet(q.h3s.conn) || q.h3s.conn.rx_log
+        == o.h3s.conn.rx_log) && !peer_closed(o.h3s.conn, q.h3s.conn)
 }
 
 /// The datagram that the unit took up.
