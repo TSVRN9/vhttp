@@ -189,16 +189,16 @@ proof fn lemma_persist_ev(m: SpecRecovery, done: SpecRecovery, b: SpecRecBatch, 
         m.cc.contains_key(q),
         done == (SpecRecovery { backlog: done.backlog, ..m }),
     ensures
-        pc_apply(done, b.records, b.floor, b.est, b.mad).cc.dom() == m.cc.dom(),
-        window(pc_apply(done, b.records, b.floor, b.est, b.mad).cc[q]) == window_ev(window(m.cc[q]), q, RecEv::Persist { hit: persists(m, b) }),
+        pc_apply(done, pc_before(b), pc_upto(b), b.floor, b.est, b.mad).cc.dom() == m.cc.dom(),
+        window(pc_apply(done, pc_before(b), pc_upto(b), b.floor, b.est, b.mad).cc[q]) == window_ev(window(m.cc[q]), q, RecEv::Persist { hit: persists(m, b) }),
 {
     hide(pc_declared);
-    assert(pc_apply(done, b.records, b.floor, b.est, b.mad).cc.dom() =~= m.cc.dom());
+    assert(pc_apply(done, pc_before(b), pc_upto(b), b.floor, b.est, b.mad).cc.dom() =~= m.cc.dom());
 }
 
 proof fn lemma_persist_dom(done: SpecRecovery, b: SpecRecBatch)
     ensures
-        pc_apply(done, b.records, b.floor, b.est, b.mad).cc.dom() =~= done.cc.dom(),
+        pc_apply(done, pc_before(b), pc_upto(b), b.floor, b.est, b.mad).cc.dom() =~= done.cc.dom(),
 {
 }
 
@@ -219,7 +219,14 @@ proof fn lemma_pump_live(v: SpecRecovery, w: SpecRecovery, b: SpecRecBatch, r: S
     hide(persists);
     hide(pump_mid);
     let m = pump_mid(v, b, r, now);
-    let done = SpecRecovery { backlog: v.backlog.skip(1), ..m };
+    let done = SpecRecovery {
+        backlog: if b.next + 1 >= b.records.len() {
+            v.backlog.skip(1)
+        } else {
+            v.backlog.update(0, SpecRecBatch { next: b.next + 1, ..b })
+        },
+        ..m
+    };
     lemma_mid_ev(v, b, r, now, q);
     if v.cc.contains_key(q) {
         lemma_persist_ev(m, done, b, q);

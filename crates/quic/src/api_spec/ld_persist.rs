@@ -9,6 +9,7 @@ use super::ld_floor::*;
 use super::ld_due::lemma_times_rise;
 use super::ld_last::lemma_sized;
 use super::ld_gone::given_up;
+use super::ld_fate::lemma_fit;
 use super::ld_rtt::declares;
 use super::ld_run::*;
 use super::ld_thm::*;
@@ -207,9 +208,18 @@ pub proof fn theorem_persistent(r: LdRun, v: int, q: PathId, w: SpecRecovery) ->
     let mad = b.mad;
     let (rt, dur) = (pc_rtt(w.rtt[q], b.floor), est_dur(b.est, q, mad));
     let c = w.cc[q];
+    let up = pc_upto(b);
+    lemma_fit(r, v);
+    assert(b.next < b.records.len()) by {
+        reveal(rec_inv);
+    }
     let (y, z) = choose|y: int, z: int|
-        0 <= y < z < b.records.len() && pc_eligible(#[trigger] b.records[y], q, c, rt) && pc_eligible(#[trigger] b.records[z], q, c, rt)
-            && b.records[z].time - b.records[y].time > dur && forall|l: int| y < l <= z ==> !(#[trigger] b.records[l]).acked_before;
+        0 <= y < z < up.len() && pc_eligible(#[trigger] up[y], q, c, rt) && pc_eligible(#[trigger] up[z], q, c, rt)
+            && up[z].time - up[y].time > dur && forall|l: int| y < l <= z ==> !(#[trigger] up[l]).acked_before;
+    assert(up[y] == b.records[y] && up[z] == b.records[z]);
+    assert forall|l: int| y < l <= z implies !(#[trigger] b.records[l]).acked_before by {
+        assert(up[l] == b.records[l]);
+    }
     assert(big(b));
     let (u, k) = lemma_batch_lost(r, v, 0);
     lemma_batch_gen(r, v, 0);

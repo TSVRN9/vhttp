@@ -7,6 +7,7 @@ use vstd::prelude::*;
 use crate::api::recovery::pc_due;
 
 use super::ld_fence::*;
+use super::ld_fate::lemma_fit;
 use super::ld_rtt::declares;
 use super::ld_run::*;
 use super::ld_thm::*;
@@ -358,8 +359,9 @@ pub open spec fn shows(b: SpecRecBatch, q: PathId, c: SpecPathCc, first: Option<
     &&& forall|l: int| y < l <= z ==> !(#[trigger] b.records[l]).acked_before
 }
 
-/// The step that takes the last packet of a lost batch that is judged (`pc_due`: every batch of a space in use) declares the persistent congestion
-/// that two of them show.
+/// A take that judges (`pc_takes`: any of a space that can be discarded, the last of the 1-RTT space) declares the persistent congestion that
+/// two packets taken show (`pc_due`), where those taken before it showed none. So a lot declares it once on a path, at the take of the
+/// second packet of the first pair that shows it, and of the 1-RTT space at its last.
 pub proof fn theorem_judged(r: LdRun, v: int, q: PathId, w: SpecRecovery, k: PacketKind, y: int, z: int)
     requires
         ld_ok(r),
@@ -369,8 +371,9 @@ pub proof fn theorem_judged(r: LdRun, v: int, q: PathId, w: SpecRecovery, k: Pac
         r.at(v).v.backlog.len() > 0,
         ({
             let b = r.at(v).v.backlog[0];
-            &&& b.lost && b.space == sp(k) && pc_due(r.at(v).v, b) && b.next + 1 >= b.records.len()
-            &&& shows(b, q, w.cc[q], w.rtt[q].first_sample_time, est_dur(b.est, q, b.mad), y, z)
+            &&& b.lost && b.space == sp(k) && pc_due(r.at(v).v, b) && pc_takes(b)
+            &&& shows(b, q, w.cc[q], w.rtt[q].first_sample_time, est_dur(b.est, q, b.mad), y, z) && z <= b.next
+            &&& !pc_declared(pc_before(b), q, w.cc[q], pc_rtt(w.rtt[q], b.floor), est_dur(b.est, q, b.mad))
         }),
     ensures
         declares(r.at(v), r.steps[v].act, w, q),
@@ -378,7 +381,16 @@ pub proof fn theorem_judged(r: LdRun, v: int, q: PathId, w: SpecRecovery, k: Pac
     let b = r.at(v).v.backlog[0];
     let rt = pc_rtt(w.rtt[q], b.floor);
     assert(b.records[y].time > rt.first_sample_time->0 && b.records[z].time > rt.first_sample_time->0);
-    assert(pc_eligible(b.records[y], q, w.cc[q], rt) && pc_eligible(b.records[z], q, w.cc[q], rt));
+    let up = pc_upto(b);
+    lemma_fit(r, v);
+    assert(b.next < b.records.len()) by {
+        reveal(rec_inv);
+    }
+    assert(up[y] == b.records[y] && up[z] == b.records[z]);
+    assert forall|l: int| y < l <= z implies !(#[trigger] up[l]).acked_before by {
+        assert(up[l] == b.records[l]);
+    }
+    assert(pc_eligible(up[y], q, w.cc[q], rt) && pc_eligible(up[z], q, w.cc[q], rt));
 }
 
 } // verus!
