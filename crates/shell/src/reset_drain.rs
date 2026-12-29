@@ -24,7 +24,7 @@ verus! {
 pub proof fn lemma_unit_received(p: SpecQuicServer, d: Seq<u8>, path: PathId, now: u64, rnd: SpecRand, q: SpecQuicServer, ev: Seq<AppEvent>)
     requires
         receive_step(p, d, path, now, rnd, q, ev),
-        reset_now(Some(p), q),
+        reset_now(Some(p), q, d),
         quic::api::conn::conn_inv(p.h3s.conn),
     ensures
         d.len() >= 21 && reset_told(q.h3s.conn, d.subrange(d.len() - 16, d.len() as int)),
@@ -32,7 +32,7 @@ pub proof fn lemma_unit_received(p: SpecQuicServer, d: Seq<u8>, path: PathId, no
     hide(quic::api_spec::p4d_pipe::rx_of_kp);
     if quiet(q.h3s.conn) {
         lemma_receive_drained(p, d, path, now, rnd, q, ev);
-    } else {
+    } else if q.h3s.conn.rx_log == p.h3s.conn.rx_log {
         // Nothing of it was processed: the token at its end drained it, a packet in error or not.
         lemma_receive_idle(p, d, path, now, rnd, q, ev);
     }

@@ -337,7 +337,7 @@ proof fn lemma_unit_reset(old: SpecServer, u: Unit, new: SpecServer, c: ConnId)
         taken_up(old, new) is Some,
         old.slots.contains_key(c),
         new.slots.contains_key(c),
-        reset_now(Some(old.slots[c].q), new.slots[c].q),
+        reset_now(Some(old.slots[c].q), new.slots[c].q, ev_data(new.hist[old.hist.len() as int])),
         conns_fine(old, u),
     ensures
         ({
@@ -386,14 +386,14 @@ proof fn lemma_unit_reset(old: SpecServer, u: Unit, new: SpecServer, c: ConnId)
 }
 
 /// A `Reset` among what a unit's end says of a connection is all of it.
-proof fn lemma_said_reset(p: Option<SpecQuicServer>, q: SpecQuicServer, a: Seq<Act>, at: Option<int>, i: int)
+proof fn lemma_said_reset(p: Option<SpecQuicServer>, q: SpecQuicServer, a: Seq<Act>, at: Option<(int, Seq<u8>)>, i: int)
     requires
         0 <= i < said_acts(p, q, a, at).len(),
         said_acts(p, q, a, at)[i] is Reset,
     ensures
         i == 0,
-        at is Some && reset_now(p, q),
-        said_acts(p, q, a, at) == seq![Act::Reset { at: at->0 }],
+        at is Some && reset_now(p, q, at->Some_0.1),
+        said_acts(p, q, a, at) == seq![Act::Reset { at: at->Some_0.0 }],
 {
     lemma_reads_kind(read_now(q), a, all_ids());
     lemma_reads_kind(read_last(p, q), a, all_ids());
@@ -433,7 +433,7 @@ proof fn lemma_ended_reset(old: SpecServer, new: SpecServer, m: World, j: int, i
     ensures
         m.who.contains_key(c) && m.who[c] == j,
         taken_up(old, new) is Some,
-        reset_now(conn_in(old, c), new.slots[c].q),
+        reset_now(conn_in(old, c), new.slots[c].q, taken_up(old, new)->Some_0.1),
         said_next(old, new, m).ls[j].acts == said_next(old, new, m).ls[j].acts.take(i).push(Act::Reset { at: old.hist.len() as int }),
 {
     lemma_said_of(old, new, m, j);
@@ -441,7 +441,7 @@ proof fn lemma_ended_reset(old: SpecServer, new: SpecServer, m: World, j: int, i
     let (c, b, z) = (leader(m, j), m.ls[j].acts, said_next(old, new, m).ls[j].acts);
     let (p, q, at) = (conn_in(old, c), new.slots[c].q, taken_up(old, new));
     lemma_said_reset(p, q, b, at, i - b.len());
-    lemma_one_more(z, b, said_acts(p, q, b, at), Act::Reset { at: at->0 }, i);
+    lemma_one_more(z, b, said_acts(p, q, b, at), Act::Reset { at: at->Some_0.0 }, i);
     c
 }
 
@@ -474,7 +474,7 @@ pub proof fn lemma_added_reset(old: SpecServer, u: Unit, new: SpecServer, w: Wor
         !(u is Transmit || u is Observe),
         moved_next(old, u, new, w).who.contains_key(c) && moved_next(old, u, new, w).who[c] == j,
         taken_up(old, new) is Some,
-        reset_now(conn_in(old, c), new.slots[c].q),
+        reset_now(conn_in(old, c), new.slots[c].q, taken_up(old, new)->Some_0.1),
         acts_next(old, u, new, w).ls[j].acts == acts_next(old, u, new, w).ls[j].acts.take(i).push(Act::Reset { at: old.hist.len() as int }),
 {
     let m = moved_next(old, u, new, w);

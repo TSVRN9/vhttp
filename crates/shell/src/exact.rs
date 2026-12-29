@@ -45,6 +45,9 @@ use quictls::api_spec::qs_taken::got_frames;
 #[cfg(verus_keep_ghost)]
 use crate::master::http::{h3_read, was_replied};
 
+#[cfg(verus_keep_ghost)]
+use quic::rfc_resets::reset_told;
+
 verus! {
 
 // =====================================================================================================================
@@ -368,29 +371,33 @@ pub open spec fn all_ids() -> int {
 /// What the life of the connection `q`, which was `p` before the unit, read and answered since its acts `a`: all it did, while it is
 /// open, and what it read last, if the unit closed it for that. (What it then wrote went with its streams: it is never sent.)
 /// And that the client reset it with the datagram `h[at]`, if the unit took one up and that ended it.
-pub open spec fn said_acts(p: Option<SpecQuicServer>, q: SpecQuicServer, a: Seq<Act>, at: Option<int>) -> Seq<Act> {
+pub open spec fn said_acts(p: Option<SpecQuicServer>, q: SpecQuicServer, a: Seq<Act>, at: Option<(int, Seq<u8>)>) -> Seq<Act> {
     if q.h3s.conn.v_phase_spec() is Open {
         reads_to(read_now(q), a, all_ids()) + replies_to(q, a, all_ids())
     } else if exists|r: ReadTo| #[trigger] read_ended(p, q, r) {
         reads_to(read_last(p, q), a, all_ids())
-    } else if at is Some && reset_now(p, q) {
-        seq![Act::Reset { at: at->0 }]
+    } else if at is Some && reset_now(p, q, at->Some_0.1) {
+        seq![Act::Reset { at: at->Some_0.0 }]
     } else {
         Seq::empty()
     }
 }
 
-/// The connection drains and was not closed by the client's CONNECTION_CLOSE, and it had not closed itself, or processed no packet of the datagram
-/// (then a packet in error may have closed it first, and the token at the end drained it all the same): a Stateless Reset ended it.
-pub open spec fn reset_now(p: Option<SpecQuicServer>, q: SpecQuicServer) -> bool {
+/// The connection drains and was not closed by the client's CONNECTION_CLOSE, and one of: it had not closed itself; it processed no packet of the
+/// datagram `d` (then a packet in error may have closed it first, and the token at the end drained it all the same); or its logs, this datagram's
+/// packets among them, still show the token at `d`'s end as one to take (`rfc_resets::reset_told`). A Stateless Reset ended it.
+pub open spec fn reset_now(p: Option<SpecQuicServer>, q: SpecQuicServer, d: Seq<u8>) -> bool {
     p matches Some(o) && o.h3s.conn.v_phase_spec() is Open && q.h3s.conn.v_phase_spec() is Draining && (quiet(q.h3s.conn) || q.h3s.conn.rx_log
-        == o.h3s.conn.rx_log) && !peer_closed(o.h3s.conn, q.h3s.conn)
+        == o.h3s.conn.rx_log || d.len() >= 21 && reset_told(q.h3s.conn, d.subrange(d.len() - 16, d.len() as int))) && !peer_closed(
+        o.h3s.conn,
+        q.h3s.conn,
+    )
 }
 
 /// The datagram that the unit took up.
-pub open spec fn taken_up(old: SpecServer, new: SpecServer) -> Option<int> {
+pub open spec fn taken_up(old: SpecServer, new: SpecServer) -> Option<(int, Seq<u8>)> {
     let n = old.hist.len() as int;
-    if n < new.hist.len() && new.hist[n] is Recv { Some(n) } else { None }
+    if n < new.hist.len() && new.hist[n] is Recv { Some((n, ev_data(new.hist[n]))) } else { None }
 }
 
 /// The connection of slot `c` in `s`, if there is one.

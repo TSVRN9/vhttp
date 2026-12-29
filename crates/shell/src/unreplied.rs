@@ -202,7 +202,7 @@ proof fn lemma_still_apart(a: Seq<Act>, b: Seq<Act>)
 }
 
 /// A connection that the unit left ended replied nothing.
-proof fn lemma_ended_said(p: Option<SpecQuicServer>, q: SpecQuicServer, b: Seq<Act>, at: Option<int>, id: u64)
+proof fn lemma_ended_said(p: Option<SpecQuicServer>, q: SpecQuicServer, b: Seq<Act>, at: Option<(int, Seq<u8>)>, id: u64)
     requires
         !(q.h3s.conn.v_phase_spec() is Open),
         was_replied(b + said_acts(p, q, b, at), id),

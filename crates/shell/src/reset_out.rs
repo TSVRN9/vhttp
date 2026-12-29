@@ -399,7 +399,7 @@ pub(crate) proof fn lemma_reset_unit(old: SpecServer, u: Unit, new: SpecServer, 
         u->Datagram_d.len() >= 21,
     ensures
         new.slots.contains_key(c),
-        reset_now(Some(old.slots[c].q), new.slots[c].q),
+        reset_now(Some(old.slots[c].q), new.slots[c].q, ev_data(new.hist[old.hist.len() as int])),
         new.hist.len() == old.hist.len() + 1 && new.hist.last() is Recv,
 {
     let (d, from, t, rnd) = (u->Datagram_d, u->Datagram_from, u->Datagram_now, u->Datagram_rnd);
@@ -425,7 +425,7 @@ pub(crate) proof fn lemma_reset_act(old: SpecServer, u: Unit, new: SpecServer, p
         !(u is Transmit || u is Observe),
         r.0.who.contains_key(c) && r.0.who[c] == j,
         old.slots.contains_key(c) && new.slots.contains_key(c),
-        reset_now(Some(old.slots[c].q), new.slots[c].q),
+        reset_now(Some(old.slots[c].q), new.slots[c].q, ev_data(new.hist[old.hist.len() as int])),
         new.hist.len() == old.hist.len() + 1 && new.hist.last() is Recv,
     ensures
         reset_then(led_next(old, u, new, p, r).0.ls[j], r.0.ls[j].acts.len() as int, old.hist.len() as int),
@@ -445,8 +445,8 @@ pub(crate) proof fn lemma_reset_act(old: SpecServer, u: Unit, new: SpecServer, p
     assert(w2.who.contains_key(d) && w2.who[d] == j);
     assert(d == c);
     let at = old.hist.len() as int;
-    assert(taken_up(old, new) == Some(at));
-    let x = said_acts(conn_in(old, c), new.slots[c].q, m.ls[j].acts, Some(at));
+    assert(taken_up(old, new) == Some((at, ev_data(new.hist[at]))));
+    let x = said_acts(conn_in(old, c), new.slots[c].q, m.ls[j].acts, Some((at, ev_data(new.hist[at]))));
     assert(x == seq![Act::Reset { at }]);
     let (a, b) = (m.ls[j].acts, w2.ls[j].acts);
     assert(b == a + x);

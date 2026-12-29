@@ -133,7 +133,7 @@ proof fn lemma_receive_own(h: Seq<Ev>, cfg: SpecConfig, l: Life, s: SpecSlot, c:
         delivered(old, c, d, from, now, rnd, new),
     ensures
         new.slots.contains_key(c),
-        reset_now(Some(s.q), new.slots[c].q) || new.slots[c].q.h3s.conn.rx_log.len() > s.q.h3s.conn.rx_log.len(),
+        reset_now(Some(s.q), new.slots[c].q, d) || new.slots[c].q.h3s.conn.rx_log.len() > s.q.h3s.conn.rx_log.len(),
 {
     let q = s.q;
     let (path, ev) = choose|path: PathId, ev: Seq<AppEvent>| path_of(old.slots[c], from, path, new.slots[c]) && #[trigger] receive_step(
@@ -154,7 +154,7 @@ proof fn lemma_receive_takes(q: SpecQuicServer, d: Seq<u8>, path: PathId, now: u
             d.subrange(d.len() - 16, d.len() as int)),
         q.h3s.conn.v_reset_matches(d.subrange(d.len() - 16, d.len() as int)),
     ensures
-        reset_now(Some(q), n) || n.h3s.conn.rx_log.len() > q.h3s.conn.rx_log.len(),
+        reset_now(Some(q), n, d) || n.h3s.conn.rx_log.len() > q.h3s.conn.rx_log.len(),
 {
     hide(quic::api_spec::p4d_pipe::rx_of_kp);
     quictls::resets_idle::lemma_receive_idle(q, d, path, now, rnd, n, ev);
@@ -163,7 +163,7 @@ proof fn lemma_receive_takes(q: SpecQuicServer, d: Seq<u8>, path: PathId, now: u
 /// The unit took the datagram up and reset the connection of slot `c`.
 #[verifier::opaque]
 spec fn unit_reset(old: SpecServer, new: SpecServer, c: ConnId) -> bool {
-    &&& reset_now(Some(old.slots[c].q), new.slots[c].q)
+    &&& reset_now(Some(old.slots[c].q), new.slots[c].q, ev_data(new.hist[old.hist.len() as int]))
     &&& new.hist.len() == old.hist.len() + 1 && new.hist.last() is Recv
 }
 
@@ -172,6 +172,74 @@ spec fn unit_reset(old: SpecServer, new: SpecServer, c: ConnId) -> bool {
 spec fn unit_processed(old: SpecServer, u: Unit, new: SpecServer, c: ConnId) -> bool {
     &&& route_spec(old.route, u->Datagram_d) == SpecRoute::Existing(c)
     &&& new.slots[c].q.h3s.conn.rx_log.len() > old.slots[c].q.h3s.conn.rx_log.len()
+}
+
+proof fn lemma_dispatched(old: SpecServer, u: Unit, new: SpecServer, c: ConnId)
+    requires
+        u is Datagram,
+        unit_ok(old, u, new),
+        old.slots.contains_key(c),
+        route_spec(old.route, u->Datagram_d) == SpecRoute::Existing(c) || route_spec(old.route, u->Datagram_d) == SpecRoute::Reset(c),
+        holds_addr(old.slots[c], u->Datagram_from),
+        !shut_out(old.slots[c], u->Datagram_from),
+    ensures
+        route_spec(old.route, u->Datagram_d) == SpecRoute::Existing(c) ==> delivered(old, c, u->Datagram_d, u->Datagram_from, u->Datagram_now,
+            u->Datagram_rnd, new),
+        route_spec(old.route, u->Datagram_d) == SpecRoute::Existing(c) ==> new.hist == old.hist.push(
+            Ev::Recv { now: u->Datagram_now, from: u->Datagram_from, bytes: u->Datagram_d }),
+{
+    let (d, from, t, rnd) = (u->Datagram_d, u->Datagram_from, u->Datagram_now, u->Datagram_rnd);
+    assert(dispatch_ok(old, d, from, t, rnd, new));
+}
+
+/// Given by the ID it names: `receive` took it.
+#[verifier::spinoff_prover]
+proof fn lemma_own_named(h: Seq<Ev>, cfg: SpecConfig, l: Life, old: SpecServer, c: ConnId, d: Seq<u8>, from: Addr, now: u64, rnd: SpecRand,
+    new: SpecServer)
+    requires
+        view_known(h, cfg, l, old.slots[c]),
+        old.slots.contains_key(c),
+        slot_sound(old.slots[c].q),
+        old.slots[c].q.h3s.conn.v_phase_spec() is Open,
+        old.slots[c].q.v_conn_spec().v_tokens_in_sync(),
+        token_alone(h, l.acts, d, from),
+        d.len() <= quic::aead::MAX_UDP_PAYLOAD,
+        delivered(old, c, d, from, now, rnd, new),
+        new.hist == old.hist.push(Ev::Recv { now, from, bytes: d }),
+    ensures
+        new.slots.contains_key(c),
+        unit_reset(old, new, c) || new.slots[c].q.h3s.conn.rx_log.len() > old.slots[c].q.h3s.conn.rx_log.len(),
+{
+    hide(reset_now);
+    reveal(unit_reset);
+    lemma_receive_own(h, cfg, l, old.slots[c], c, old, d, from, now, rnd, new);
+    assert(ev_data(new.hist[old.hist.len() as int]) == d);
+}
+
+/// Given by the token at its end: the unit reset the connection.
+#[verifier::spinoff_prover]
+proof fn lemma_own_token(h: Seq<Ev>, cfg: SpecConfig, l: Life, old: SpecServer, u: Unit, new: SpecServer, c: ConnId)
+    requires
+        u is Datagram,
+        unit_ok(old, u, new),
+        old.slots.contains_key(c),
+        view_known(h, cfg, l, old.slots[c]),
+        slot_sound(old.slots[c].q),
+        old.slots[c].q.h3s.conn.v_phase_spec() is Open,
+        old.slots[c].q.v_conn_spec().v_tokens_in_sync(),
+        token_alone(h, l.acts, u->Datagram_d, u->Datagram_from),
+        route_spec(old.route, u->Datagram_d) == SpecRoute::Reset(c),
+        holds_addr(old.slots[c], u->Datagram_from),
+    ensures
+        new.slots.contains_key(c),
+        unit_reset(old, new, c),
+{
+    hide(reset_now);
+    reveal(unit_reset);
+    let (d, from, t) = (u->Datagram_d, u->Datagram_from, u->Datagram_now);
+    lemma_tail_held(h, cfg, l, old.slots[c], d, from, t);
+    assert(d.skip(d.len() - 16) =~= d.subrange(d.len() - 16, d.len() as int));
+    lemma_reset_unit(old, u, new, c, t);
 }
 
 /// The unit that took it up reset the connection that the ID or the token leads to, or `receive` processed a packet of it.
@@ -194,17 +262,14 @@ proof fn lemma_own_unit(h: Seq<Ev>, cfg: SpecConfig, l: Life, old: SpecServer, u
         new.slots.contains_key(c),
         unit_reset(old, new, c) || unit_processed(old, u, new, c),
 {
-    reveal(unit_reset);
+    hide(unit_ok);
     reveal(unit_processed);
     let (d, from, t, rnd) = (u->Datagram_d, u->Datagram_from, u->Datagram_now, u->Datagram_rnd);
-    assert(dispatch_ok(old, d, from, t, rnd, new));
-    lemma_tail_held(h, cfg, l, old.slots[c], d, from, t);
     if route_spec(old.route, d) == SpecRoute::Existing(c) {
-        lemma_receive_own(h, cfg, l, old.slots[c], c, old, d, from, t, rnd, new);
-
+        lemma_dispatched(old, u, new, c);
+        lemma_own_named(h, cfg, l, old, c, d, from, t, rnd, new);
     } else {
-        assert(d.skip(d.len() - 16) =~= d.subrange(d.len() - 16, d.len() as int));
-        lemma_reset_unit(old, u, new, c, t);
+        lemma_own_token(h, cfg, l, old, u, new, c);
     }
 }
 
@@ -319,7 +384,7 @@ proof fn lemma_own_led(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units:
         run[k].slots.contains_key(c),
         run[k + 1].slots.contains_key(c),
         !(units[k] is Transmit || units[k] is Observe),
-        reset_now(Some(run[k].slots[c].q), run[k + 1].slots[c].q),
+        reset_now(Some(run[k].slots[c].q), run[k + 1].slots[c].q, ev_data(run[k + 1].hist[run[k].hist.len() as int])),
         run[k + 1].hist.len() == run[k].hist.len() + 1 && run[k + 1].hist.last() is Recv,
         led_of(run, units, k).0.who.contains_key(c) && led_of(run, units, k).0.who[c] == j,
         0 <= j < led_of(run, units, k).0.ls.len(),
