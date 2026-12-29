@@ -278,6 +278,7 @@ pub proof fn lemma_mid_cids(c0: SpecConn, rx: quic::protect::SpecRx, d: Seq<u8>,
 }
 
 /// The pipeline's receive issues from its draw only.
+#[verifier::spinoff_prover]
 pub proof fn lemma_pipe_cids(
     o: SpecH3Server,
     keys: Seq<Option<SpecKeyPair>>,
@@ -298,6 +299,8 @@ pub proof fn lemma_pipe_cids(
         conn_cids_ran(o.conn, n.conn, rand_cids(rand)),
         conn_tail_ended(o.conn, n.conn),
 {
+    hide(quic::api_spec::conn_step::conn_step_on_datagram);
+    hide(quic::api_spec::conn_step::conn_step_on_reset_candidate);
     reveal(h3s_step_receive_kp);
     let rx = rx_of_kp(o.conn, keys, kp, f, nn, d, now).0;
     let c1 = choose|c1: SpecConn| #[trigger] pipe_mid(o.conn, rx, d, path, now, rand, c1, n.conn);
