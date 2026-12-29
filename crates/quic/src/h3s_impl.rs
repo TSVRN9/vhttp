@@ -227,6 +227,10 @@ impl<C: ConnApi, H: H3Api> H3ServerApi for H3ServerG<C, H> {
         H3ServerG::<C, H>::h3_started(self, Tracked(b))
     }
 
+    fn taken_mark(&self, Tracked(b): Tracked<&mut Budget>) -> (r: crate::taken_mark::TakenMark) {
+        H3ServerG::<C, H>::taken_mark(self, Tracked(b))
+    }
+
     fn phase(&self, Tracked(b): Tracked<&mut Budget>) -> (r: Phase) {
         H3ServerG::<C, H>::phase(self, Tracked(b))
     }

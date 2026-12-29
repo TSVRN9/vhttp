@@ -1137,6 +1137,16 @@ pub trait H3ServerApi: Sized {
             r == self.view().started,
     ;
 
+    fn taken_mark(&self, Tracked(b): Tracked<&mut Budget>) -> (r: crate::taken_mark::TakenMark)
+        requires
+            self.wf(),
+            old(b).n() >= x_h3s_call(self.mem_len()),
+        ensures
+            final(b).asked() <= old(b).asked(),
+            old(b).n() - final(b).n() <= x_h3s_call(self.mem_len()),
+            r == crate::taken_mark::taken_mark_of(self.view().conn),
+    ;
+
     fn phase(&self, Tracked(b): Tracked<&mut Budget>) -> (r: Phase)
         requires
             self.wf(),

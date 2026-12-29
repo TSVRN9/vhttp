@@ -567,6 +567,10 @@ impl ConnApi for Connection {
         Connection::droppable(self)
     }
 
+    fn taken_mark(&self, Tracked(b): Tracked<&mut Budget>) -> (r: crate::taken_mark::TakenMark) {
+        Connection::taken_mark(self)
+    }
+
     fn is_closed(&self, Tracked(b): Tracked<&mut Budget>) -> (r: bool) {
         proof { lemma_bridge_phase_spec(); }
         Connection::is_closed(self)

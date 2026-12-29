@@ -851,6 +851,17 @@ pub trait ConnApi: Sized {
             old(b).n() - final(b).n() <= x_conn(0),
     ;
 
+    /// What tells whether a datagram was processed (`taken_mark`), read before and after it.
+    fn taken_mark(&self, Tracked(b): Tracked<&mut Budget>) -> (r: crate::taken_mark::TakenMark)
+        requires
+            self.wf(),
+            old(b).n() >= x_conn(0),
+        ensures
+            final(b).asked() <= old(b).asked(),
+            r == crate::taken_mark::taken_mark_of(self.view()),
+            old(b).n() - final(b).n() <= x_conn(0),
+    ;
+
     fn is_closed(&self, Tracked(b): Tracked<&mut Budget>) -> (r: bool)
         requires
             self.wf(),
