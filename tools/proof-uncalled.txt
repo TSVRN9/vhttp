@@ -105,11 +105,7 @@ shell::gone_paths::lemma_held_bare	what never_held starts from: a held-back clos
 shell::gone_paths_took::lemma_paths_took	gone_took of a client at any number of addresses; its caller needs the views' round trips, the road and the cuts (row mm-rec-paths)
 shell::lemma_first_active	the first path is the active one until the handshake is confirmed; its caller is the held close of a client that moved (row e5-deadlines)
 shell::lemma_paths_calm_range	round trips over several paths, for the step 4 induction (row mm-rec-paths)
-shell::lemma_paths_flights	bytes in flight of every path at every view, for paths_told (row mm-rec-paths)
 shell::lemma_paths_move	round trips over several paths, for the step 4 induction (row mm-rec-paths)
-shell::lemma_tab_ack	an ACK frame over several paths, for the step 4 induction (row mm-rec-paths)
-shell::lemma_tab_other	a frame other than ACK over several paths, for the step 4 induction (row mm-rec-paths)
 shell::lemma_tab_pto	pto_at over several paths; waits for paths_told at the views (row mm-rec-paths)
 shell::lemma_tab_step_lasting	persistent congestion over several paths; waits for paths_told at the views (row mm-rec-paths)
 quictls::lemma_moved_ran	row mm-rec-paths (cl-recpaths-walk): the recovery history of log_moved, for the run induction
-shell::lemma_pg_of	row mm-rec-paths: open_carried of the pump of a kept datagram

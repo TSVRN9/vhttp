@@ -106,6 +106,9 @@ proof fn lemma_roads_of(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<Spe
     assert(g.b == whole_of(run, units, i)[led_of(run, units, i).0.who[c]] && g.l == ls[led_of(run, units, i).0.who[c]] && g.h == h && g.cfg == cfg);
     assert(g.m == run[i].slots[c].addrs && run[i].slots[c].addrs.contains_key(q));
     assert(g.w == q) by {
+        if units[i] is Pump {
+            assert(g == crate::paths_pumped::pg_of(cfg, ls, run, units, h, i, c));
+        }
         assert(g.w == quic::api_spec::evict::path_slot(q));
         assert(q < quic::path::MAX_PATHS);
     }

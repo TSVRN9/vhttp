@@ -657,6 +657,8 @@ pub open spec fn pg_case(run: Seq<SpecServer>, units: Seq<Unit>, i: int, c: Conn
     &&& units[i] is Pump
     &&& hears(old, units[i], new, c)
     &&& old.slots[c].q.stash is Some
+    // (row mm-rec-paths) a datagram's unit says it of every slot (`theorem::unit_turn`), a pump's does not
+    &&& crate::dropped::slot_sound(old.slots[c].q)
     &&& new.slots[c].addrs == old.slots[c].addrs
     &&& no_path(old.slots[c].q.h3s.conn.ld, new.slots[c].q.h3s.conn.ld)
     &&& new.slots[c].addrs.contains_key(path_slot(old.slots[c].q.h3s.conn.paths.paths.active_spec()))
@@ -794,6 +796,63 @@ pub proof fn lemma_pg_of(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<Sp
     lemma_pg_begun(cfg, g, e);
     let ss = lemma_more_heard(old, u, new, w, w2, c);
     assert(xs == g.all() + ss);
+}
+
+/// The queue of the view before is that of the acts where the pump's entries begin.
+#[verifier::spinoff_prover]
+pub proof fn lemma_pg_queued(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<SpecServer>, units: Seq<Unit>, i: int, c: ConnId)
+    requires
+        server_ok_run(h, cfg, run, units),
+        0 <= i < units.len(),
+        tps_as(led_of(run, units, i).0, ls),
+        tps_as(led_of(run, units, i + 1).0, ls),
+        led_of(run, units, i).0.who.contains_key(c),
+        run[i + 1].slots[c].q.h3s.conn.v_phase_spec() is Open,
+        pg_case(run, units, i, c),
+        ({
+            let j = led_of(run, units, i).0.who[c];
+            let (b, e, m) = (whole_of(run, units, i)[j], run[i].slots[c].q.h3s.conn.ld.now_state(), run[i].slots[c].addrs);
+            view_all(h, cfg, ls[j], b, e, m) && queue_ok(h, b, e, m)
+        }),
+    ensures
+        ({
+            let g = pg_of(cfg, ls, run, units, h, i, c);
+            queued(h, g.first(), g.c.now_state(), g.m)
+        }),
+{
+    hide(server_ok_run);
+    hide(queued);
+    hide(view_all);
+    hide(queue_ok);
+    lemma_pg_of(h, cfg, ls, run, units, i, c);
+}
+
+/// The log only went on.
+#[verifier::spinoff_prover]
+pub proof fn lemma_pg_prefix(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, i: int, c: ConnId)
+    requires
+        server_ok_run(h, cfg, run, units),
+        0 <= i < units.len(),
+        units[i] is Pump,
+        hears(run[i], units[i], run[i + 1], c),
+        run[i].slots[c].q.h3s.conn.v_phase_spec() is Open,
+        run[i + 1].slots[c].q.h3s.conn.v_phase_spec() is Open,
+    ensures
+        run[i + 1].slots[c].q.log.len() >= run[i].slots[c].q.log.len(),
+        run[i + 1].slots[c].q.log.take(run[i].slots[c].q.log.len() as int) == run[i].slots[c].q.log,
+{
+    hide(server_ok_run);
+    let (old, u, new) = (run[i], units[i], run[i + 1]);
+    lemma_unit_at(h, cfg, run, units, i);
+    assert(unit_ok(old, u, new)) by {
+        reveal(unit_at);
+    }
+    lemma_pumped_is(old, u, new);
+    let (e, ev, prog) = crate::exact::pumped(old, u, new);
+    assert(e == c) by {
+        reveal(hears);
+    }
+    lemma_pg_log(old.slots[c].q, u->Pump_now, u->Pump_rnd, new.slots[c].q, ev, prog);
 }
 
 } // verus!
