@@ -13,6 +13,8 @@ Takes over cl-resent3 (docs/areas/cl-resent3.md), on its branch. The premise is 
 
 Neither has a caller yet (`scripts/proof-callers.sh` names both): `woven::whole_one` is their caller to be.
 
+Checked: `scripts/quick.sh quictls/qsg::cuts shell/ending_heard` on seeds 0-4; textgate. Not run: cargo test, the other cheap gates.
+
 ## What `lemma_cut_laid` asks, and who has it
 
 - Of the slot before: what `home_slot` and the whole lives hold of an open connection.
