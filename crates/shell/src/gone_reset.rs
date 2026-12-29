@@ -16,6 +16,29 @@ use quic::route::ConnId;
 
 verus! {
 
+/// What `lemma_reset_at` reads of the step to view `n` (rlimit).
+#[verifier::spinoff_prover]
+proof fn lemma_reset_step(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, n: int)
+    requires
+        server_ok_run(h, cfg, run, units),
+        0 < n <= units.len(),
+    ensures
+        ({
+            let (r, r2) = (led_of(run, units, n - 1), led_of(run, units, n));
+            let z = acts_next(run[n - 1], units[n - 1], run[n], r.0);
+            &&& r2 == led_next(run[n - 1], units[n - 1], run[n], place_of(run, units, n - 1), r)
+            &&& grows(r.0.ls, r2.0.ls)
+            &&& unit_ok(run[n - 1], units[n - 1], run[n])
+            &&& world_ok(run[n - 1], r.0) && world_ok(run[n], r2.0)
+            &&& z.ls.len() == r2.0.ls.len() && z.who == r2.0.who
+            &&& forall|j: int| 0 <= j < r2.0.ls.len() ==> (#[trigger] z.ls[j]).acts == r2.0.ls[j].acts
+        }),
+{
+    hide(server_ok_run);
+    lemma_led_step(h, cfg, run, units, n - 1);
+    reveal(led_next);
+}
+
 /// The life that slot `c` leads at view `n` has a reset: at some unit before, `c` was open and then drained.
 #[verifier::spinoff_prover]
 proof fn lemma_reset_at(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, n: int, c: ConnId) -> (k: int)
@@ -32,19 +55,15 @@ proof fn lemma_reset_at(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units
         led_of(run, units, k + 1).0.who[c] == led_of(run, units, n).0.who[c],
     decreases n,
 {
-    hide(server_ok_run);
+    hide(unit_ok);
     if n == 0 {
         assert(false);
         0
     } else {
         let (r, r2) = (led_of(run, units, n - 1), led_of(run, units, n));
         let (old, u, new, at) = (run[n - 1], units[n - 1], run[n], place_of(run, units, n - 1));
-        lemma_led_step(h, cfg, run, units, n - 1);
-        assert(r2 == led_next(old, u, new, at, r));
+        lemma_reset_step(h, cfg, run, units, n);
         let (w, w2, z) = (r.0, r2.0, acts_next(old, u, new, r.0));
-        assert(z.ls.len() == w2.ls.len() && z.who == w2.who) by {
-            reveal(led_next);
-        }
         let j = w2.who[c];
         assert(w2.who.contains_key(c) && 0 <= j < w2.ls.len()) by {
             assert(world_ok(new, w2));

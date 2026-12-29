@@ -369,8 +369,6 @@ proof fn lemma_datagram_hist(old: SpecServer, d: Seq<u8>, from: Addr, now: u64, 
     ensures
         one_answer(old.hist.push(Ev::Recv { now, from, bytes: d }), new.hist, now),
 {
-    hide(initial_ok);
-    hide(delivered);
     if shell_route(old, d, from) is NewInitial {
         lemma_initial_hist(old, d, from, now, rnd, new);
     }
