@@ -191,6 +191,7 @@ pub mod home_timed;
 pub mod home_judged;
 #[cfg(verus_keep_ghost)]
 pub mod home_look;
+pub mod order;
 #[cfg(verus_keep_ghost)]
 pub mod home_excepted;
 #[cfg(verus_keep_ghost)]
