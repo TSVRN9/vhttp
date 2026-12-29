@@ -5,16 +5,16 @@
 use vstd::prelude::*;
 
 use crate::home_ack::{apart_all, lemma_flown_pkt};
-use crate::home_lasting::{all_lasting, all_said, even_act, known, lemma_counted_anew, lemma_known_more, lemma_lasting_more, lemma_linked_more,
+use crate::home_lasting::{all_lasting, all_said, even_act, known, placed, lemma_counted_anew, lemma_known_more, lemma_lasting_more, lemma_linked_more,
     lemma_linked_none, lemma_linked_step, lemma_rec_even, level, linked};
 use crate::judged_run::{lemma_far, lemma_flights_cat, lemma_flights_marks, lemma_flights_put, lemma_judged_weave, lemma_pkts_cat, starts_at};
 use crate::master::*;
 use crate::paths_calm::{batch_known, lemma_own_slot, lemma_paths_calm_range};
 use crate::paths_counted::lemma_apart_prefix;
-use crate::paths_lasting::{lemma_tab_step_lasting, stale};
-use crate::paths_quiet::epochs_kept;
+use crate::paths_lasting::{lemma_tab_step_lasting, tagged, vouched};
+use crate::paths_quiet::{epochs_kept, from_old, same_sent, since};
 use crate::paths_run::{lemma_rtt_cong, rtt_told};
-use crate::recs::{flights, tied, Flown};
+use crate::recs::{flights, recorded, tied, Flown};
 use crate::slot_paths::addrs_apart;
 use crate::strip::is_rec;
 use crate::theorem::*;
@@ -33,7 +33,10 @@ use quic::api_spec::ld_order::lemma_ripe;
 use quic::api_spec::ld_persist::ordered;
 #[cfg(verus_keep_ghost)]
 use quic::api_spec::ld_run::{ld_ok, sents};
-use quic::api_spec::conn_api::SpecPathRtt;
+use quic::api_spec::conn_api::{SpecPathCc, SpecPathRtt, SpecRecord};
+use quic::api::recovery::sp;
+use quic::api_spec::ld_fold::detects;
+use quic::payload::PacketKind;
 use quic::api_spec::ld_run::{LdAct, LdRun, LdState};
 use quic::datagram::PathId;
 
@@ -47,17 +50,34 @@ pub open spec fn grounds(h: Seq<Ev>, cfg: SpecConfig, l: Life, e: LdRun, r: LdRu
     let o = e.steps.len() as int;
     &&& ld_ok(r) && r.grew(e) && r.at(o) == e.now_state() && o <= p <= r.steps.len()
     &&& addrs_apart(m) && tied(sents(r.steps), flights(h, big), m) && apart_all(pkts(h, big)) && b.is_prefix_of(big)
+    &&& sents(r.steps.take(o)).len() == flights(h, b).len()
     &&& forall|q: PathId| #[trigger] m0.contains_key(q) ==> m.contains_key(q) && m[q] == m0[q]
     &&& rtt_told(h, cfg, l, b, e.now_state(), m0)
     &&& their_mad(tls(h, cfg, l, b).1) == mad
     &&& floors(e) && ordered(e.now_state())
-    &&& stale(h, b, r, e.now_state().v)
+    &&& tags_at(h, b, r, e.now_state().v.cc, e.now_state())
     &&& forall|v: int| o <= v < p ==> {
         &&& !((#[trigger] r.steps[v]).act is Named) && !(r.steps[v].act is Acked) && !(r.steps[v].act is Sample) && !(r.steps[v].act is Reset)
         &&& r.steps[v].act matches LdAct::Pump { mad: x, .. } ==> x == mad
     }
     &&& forall|v: int| o <= v < p ==> batch_known(#[trigger] r.at(v).v, m0)
-    &&& forall|v: int| o <= v <= p ==> epochs_kept(e.now_state(), #[trigger] r.at(v))
+    &&& forall|v: int| o <= v <= p ==> #[trigger] since(r, o, v)
+}
+
+/// Each record of state `s` that waits for the controller, its keys kept, is tagged right.
+pub open spec fn queued_tags(h: Seq<Ev>, b: Seq<Act>, r: LdRun, cc: Map<PathId, SpecPathCc>, s: LdState) -> bool {
+    forall|n: int| 0 <= n < s.v.backlog.len() && (#[trigger] s.v.backlog[n]).gen == s.v.space_gen[s.v.backlog[n].space as int] ==> tagged(h, b, r, cc,
+        s.v.backlog[n])
+}
+
+/// ... and each in flight.
+pub open spec fn flight_tags(h: Seq<Ev>, b: Seq<Act>, r: LdRun, cc: Map<PathId, SpecPathCc>, s: LdState) -> bool {
+    forall|k: PacketKind, y: int| 0 <= y < s.fl[sp(k)].len() ==> vouched(h, b, r, cc, k, #[trigger] s.fl[sp(k)][y])
+}
+
+/// Both.
+pub open spec fn tags_at(h: Seq<Ev>, b: Seq<Act>, r: LdRun, cc: Map<PathId, SpecPathCc>, s: LdState) -> bool {
+    flight_tags(h, b, r, cc, s) && queued_tags(h, b, r, cc, s)
 }
 
 /// No step from `p` on hands the controller a packet.
@@ -224,51 +244,237 @@ proof fn lemma_walk_ripe(h: Seq<Ev>, cfg: SpecConfig, l: Life, e: LdRun, r: LdRu
             }
         }
     }
-    assert(stale(h, a1, r, t)) by {
-        lemma_walk_stale(h, cfg, l, e, r, m, m0, b, big, p, mad, tail, i + 1);
+    assert(tagged(h, a1, r, t.cc, x)) by {
+        lemma_walk_tagged(h, cfg, l, e, r, m, m0, b, big, p, mad, tail, i);
     }
     assert forall|q: PathId| #[trigger] persists_on(t, x, mad, q) && m.contains_key(q) implies level(h, cfg, l, a1, m[q], t.rtt[q], mad) by {
         lemma_walk_level(h, cfg, l, e, r, m, m0, b, big, p, mad, a, i, c, q);
     }
 }
 
+/// Two flights of acts that begin `big` with one kind and number are one.
+#[verifier::spinoff_prover]
+proof fn lemma_one_flight(h: Seq<Ev>, r: LdRun, m: Map<PathId, Addr>, big: Seq<Act>, x: int, n: int)
+    requires
+        ld_ok(r),
+        tied(sents(r.steps), flights(h, big), m),
+        apart_all(pkts(h, big)),
+        0 <= x < sents(r.steps).len() && 0 <= n < sents(r.steps).len(),
+        sents(r.steps)[x].0 == sents(r.steps)[n].0 && sents(r.steps)[x].1.pn == sents(r.steps)[n].1.pn,
+    ensures
+        x == n,
+{
+    if x != n {
+        let (i, j) = if x < n { (x, n) } else { (n, x) };
+        assert(flights(h, big).len() == sents(r.steps).len() && recorded(sents(r.steps)[i], flights(h, big)[i], m) && recorded(sents(r.steps)[j],
+            flights(h, big)[j], m)) by {
+            reveal(tied);
+        }
+        assert(big.take(big.len() as int) =~= big);
+        lemma_elic(h, r, m, big, big);
+        let (u, w) = crate::home_lasting::lemma_flown_two(h, big, i, j);
+        crate::home_lasting::lemma_apart_at(pkts(h, big), u, w);
+    }
+}
+
+/// A record in flight after calm steps is tagged: it was in flight at the view, or left since and no packet of `b` is it.
+#[verifier::spinoff_prover]
+proof fn lemma_walk_flight(h: Seq<Ev>, cfg: SpecConfig, l: Life, e: LdRun, r: LdRun, m: Map<PathId, Addr>, m0: Map<PathId, Addr>, b: Seq<Act>,
+    big: Seq<Act>, p: int, mad: u64, j: int)
+    requires
+        grounds(h, cfg, l, e, r, m, m0, b, big, p, mad),
+        e.steps.len() <= j <= p,
+    ensures
+        flight_tags(h, b, r, e.now_state().v.cc, r.at(j)),
+{
+    let o = e.steps.len() as int;
+    let cc = e.now_state().v.cc;
+    assert(ld_ok(r) && r.at(o) == e.now_state() && r.grew(e) && j <= r.steps.len() && b.is_prefix_of(big) && tied(sents(r.steps), flights(h, big), m)
+        && apart_all(pkts(h, big)) && flight_tags(h, b, r, cc, e.now_state()) && since(r, o, j)) by {
+        reveal(grounds);
+    }
+    assert(sents(r.steps.take(o)).len() == flights(h, b).len()) by {
+        reveal(grounds);
+    }
+    assert forall|k: PacketKind, y: int| 0 <= y < r.at(j).fl[sp(k)].len() implies vouched(h, b, r, cc, k, #[trigger] r.at(j).fl[sp(k)][y]) by {
+        let z = r.at(j).fl[sp(k)][y];
+        assert(from_old(r, o, j, k, z)) by {
+            reveal(since);
+        }
+        if exists|x: int| 0 <= x < r.at(o).fl[sp(k)].len() && same_sent(#[trigger] r.at(o).fl[sp(k)][x], z) {
+            let x = choose|x: int| 0 <= x < r.at(o).fl[sp(k)].len() && same_sent(#[trigger] r.at(o).fl[sp(k)][x], z);
+            assert(vouched(h, b, r, cc, k, r.at(o).fl[sp(k)][x]));
+            lemma_vouched_same(h, b, r, cc, k, r.at(o).fl[sp(k)][x], z);
+        } else {
+            let n = choose|n: int| sents(r.steps.take(o)).len() <= n < sents(r.steps.take(j)).len() && (#[trigger] sents(r.steps.take(j))[n]).0 == k
+                && same_sent(sents(r.steps.take(j))[n].1, z) && r.at(j).v.cc.contains_key(z.path) && z.epoch == r.at(j).v.cc[z.path].epoch && z.time
+                <= r.at(j).clock;
+            lemma_sents_grow(r.steps, j, r.steps.len() as int);
+            assert(r.steps.take(r.steps.len() as int) =~= r.steps);
+            assert(sents(r.steps.take(j))[n] == sents(r.steps)[n]);
+            assert forall|x: int, i: int| #[trigger] placed(h, b, x, i) && x < sents(r.steps).len() && sents(r.steps)[x].0 == k && sents(r.steps)[x].1.pn
+                == z.pn implies false by {
+                lemma_one_flight(h, r, m, big, x, n);
+            }
+        }
+    }
+}
+
+proof fn lemma_vouched_same(h: Seq<Ev>, a: Seq<Act>, r: LdRun, cc: Map<PathId, SpecPathCc>, k: PacketKind, y: SpecRecord, z: SpecRecord)
+    requires
+        vouched(h, a, r, cc, k, y),
+        same_sent(y, z),
+    ensures
+        vouched(h, a, r, cc, k, z),
+{
+}
+
+/// A record that waits for the controller after calm steps, its keys kept, is tagged.
+#[verifier::spinoff_prover]
+proof fn lemma_walk_queued(h: Seq<Ev>, cfg: SpecConfig, l: Life, e: LdRun, r: LdRun, m: Map<PathId, Addr>, m0: Map<PathId, Addr>, b: Seq<Act>,
+    big: Seq<Act>, p: int, mad: u64, j: int)
+    requires
+        grounds(h, cfg, l, e, r, m, m0, b, big, p, mad),
+        e.steps.len() <= j <= p,
+    ensures
+        queued_tags(h, b, r, e.now_state().v.cc, r.at(j)),
+    decreases j,
+{
+    let o = e.steps.len() as int;
+    let cc = e.now_state().v.cc;
+    assert(ld_ok(r) && r.at(o) == e.now_state() && j <= r.steps.len() && queued_tags(h, b, r, cc, e.now_state())) by {
+        reveal(grounds);
+    }
+    if j > o {
+        let i = j - 1;
+        lemma_walk_queued(h, cfg, l, e, r, m, m0, b, big, p, mad, i);
+        lemma_walk_flight(h, cfg, l, e, r, m, m0, b, big, p, mad, i);
+        lemma_queued_step(h, b, r, cc, i);
+    }
+}
+
+/// A step keeps the queue tagged, its flight being so.
+#[verifier::spinoff_prover]
+proof fn lemma_queued_step(h: Seq<Ev>, b: Seq<Act>, r: LdRun, cc: Map<PathId, SpecPathCc>, i: int)
+    requires
+        ld_ok(r),
+        0 <= i < r.steps.len(),
+        flight_tags(h, b, r, cc, r.at(i)),
+        queued_tags(h, b, r, cc, r.at(i)),
+    ensures
+        queued_tags(h, b, r, cc, r.at(i + 1)),
+{
+    let (s, act, t) = (r.at(i), r.steps[i].act, r.at(i + 1));
+    quic::api_spec::ld_after::lemma_step_at(r, i);
+    assert(r.steps[i].to == t);
+    quic::api_spec::ld_anew::lemma_queue_moves(s, act, t);
+    quic::api_spec::ld_fate::lemma_fit(r, i);
+    quic::api_spec::ld_after::lemma_three(r, i);
+    let (x, y) = (s.v.backlog, t.v.backlog);
+    assert forall|n: int| 0 <= n < y.len() && (#[trigger] y[n]).gen == t.v.space_gen[y[n].space as int] implies tagged(h, b, r, cc, y[n]) by {
+        quic::api_spec::ld_fate::lemma_gens(s, act, t, n);
+        if y.len() > x.len() && n == x.len() {
+            assert forall|z: int| 0 <= z < y[n].records.len() implies vouched(h, b, r, cc, space_kind(y[n].space), #[trigger] y[n].records[z]) by {
+                assert(detects(s, act)[z].r == y[n].records[z]);
+                lemma_detected_tagged(h, b, r, cc, s, act, t, z);
+            }
+        } else {
+            let n0 = if y.len() < x.len() { n + 1 } else { n };
+            assert(0 <= n0 < x.len() && y[n].records == x[n0].records && y[n].space == x[n0].space && y[n].gen == x[n0].gen);
+            assert(tagged(h, b, r, cc, x[n0]));
+        }
+    }
+}
+
+/// What a step detects is of the flight before it.
+#[verifier::spinoff_prover]
+proof fn lemma_detected_tagged(h: Seq<Ev>, b: Seq<Act>, r: LdRun, cc: Map<PathId, SpecPathCc>, s: LdState, act: LdAct, t: LdState, z: int)
+    requires
+        flight_tags(h, b, r, cc, s),
+        quic::api_spec::ld_run::ld_step(s, act, t),
+        0 <= z < detects(s, act).len(),
+        s.fl.len() == 3,
+    ensures
+        vouched(h, b, r, cc, space_kind(detects(s, act)[z].space), detects(s, act)[z].r),
+{
+    match act {
+        LdAct::Acked { k, i, j, .. } => {
+            assert(0 <= i <= j <= s.fl[sp(k)].len() && sp(k) == detects(s, act)[z].space);
+            assert(detects(s, act)[z].r == s.fl[sp(k)][i + z]);
+            assert(space_kind(sp(k) as nat) == k);
+        },
+        LdAct::Lost { k, n, .. } => {
+            assert(0 <= n <= s.fl[sp(k)].len() && sp(k) == detects(s, act)[z].space);
+            assert(detects(s, act)[z].r == s.fl[sp(k)][z]);
+            assert(space_kind(sp(k) as nat) == k);
+        },
+        LdAct::Evicted { k } => {
+            assert(1 <= s.fl[sp(k)].len() && sp(k) == detects(s, act)[z].space);
+            assert(detects(s, act)[z].r == s.fl[sp(k)][z]);
+            assert(space_kind(sp(k) as nat) == k);
+        },
+        _ => {},
+    }
+}
+
 /// Freshness is what it was at the view: a calm unit confirms nothing and starts no path again.
-proof fn lemma_walk_stale(h: Seq<Ev>, cfg: SpecConfig, l: Life, e: LdRun, r: LdRun, m: Map<PathId, Addr>, m0: Map<PathId, Addr>, b: Seq<Act>,
-    big: Seq<Act>, p: int, mad: u64, t: Seq<Act>, j: int)
+#[verifier::spinoff_prover]
+proof fn lemma_walk_tagged(h: Seq<Ev>, cfg: SpecConfig, l: Life, e: LdRun, r: LdRun, m: Map<PathId, Addr>, m0: Map<PathId, Addr>, b: Seq<Act>,
+    big: Seq<Act>, p: int, mad: u64, t: Seq<Act>, i: int)
     requires
         grounds(h, cfg, l, e, r, m, m0, b, big, p, mad),
         all_said(t),
         (b + t).is_prefix_of(big),
-        e.steps.len() <= j <= p,
+        e.steps.len() <= i < p,
+        r.at(i).v.backlog.len() > 0,
+        r.at(i).v.backlog[0].gen == r.at(i).v.space_gen[r.at(i).v.backlog[0].space as int],
     ensures
-        stale(h, b + t, r, r.at(j).v),
+        tagged(h, b + t, r, r.at(i + 1).v.cc, r.at(i).v.backlog[0]),
 {
-    reveal(grounds);
+    let o = e.steps.len() as int;
+    let cc = e.now_state().v.cc;
+    let c = r.at(i).v.backlog[0];
+    lemma_walk_queued(h, cfg, l, e, r, m, m0, b, big, p, mad, i);
+    assert(tagged(h, b, r, cc, c));
+    assert(ld_ok(r) && r.at(o) == e.now_state() && tied(sents(r.steps), flights(h, big), m) && apart_all(pkts(h, big)) && since(r, o, i + 1)) by {
+        reveal(grounds);
+    }
     lemma_begins(h, b + t, big);
-    assert(epochs_kept(e.now_state(), r.at(j)));
-    lemma_stale_grown(h, b, t, r, m, big, e.now_state(), r.at(j));
+    assert(epochs_kept(r.at(o), r.at(i + 1))) by {
+        reveal(since);
+    }
+    let cc1 = r.at(i + 1).v.cc;
+    assert forall|n: int| 0 <= n < c.records.len() implies vouched(h, b + t, r, cc1, space_kind(c.space), #[trigger] c.records[n]) by {
+        let y = c.records[n];
+        assert(vouched(h, b, r, cc, space_kind(c.space), y));
+        lemma_vouched_grown(h, b, t, r, m, big, cc, space_kind(c.space), y);
+        assert forall|x: int, j: int| #[trigger] placed(h, b + t, x, j) && x < sents(r.steps).len() && sents(r.steps)[x].0 == space_kind(c.space)
+            && sents(r.steps)[x].1.pn == y.pn && sents(r.steps)[x].1.path == y.path && sents(r.steps)[x].1.epoch == y.epoch && too_old(h, b + t,
+            pkts(h, b + t)[j]) implies cc1.contains_key(y.path) && y.epoch < cc1[y.path].epoch by {
+            assert(cc.contains_key(y.path) && y.epoch < cc[y.path].epoch);
+        }
+    }
 }
 
-/// Acts that open and forget nothing, after `b`, keep what is stale in `b` stale.
+/// Acts that open and forget nothing, after `b`, keep what is vouched in `b` vouched.
 #[verifier::spinoff_prover]
-pub proof fn lemma_stale_grown(h: Seq<Ev>, b: Seq<Act>, t: Seq<Act>, r: LdRun, m: Map<PathId, Addr>, big: Seq<Act>, v: LdState, w: LdState)
+pub proof fn lemma_vouched_grown(h: Seq<Ev>, b: Seq<Act>, t: Seq<Act>, r: LdRun, m: Map<PathId, Addr>, big: Seq<Act>, cc: Map<PathId, SpecPathCc>,
+    k: PacketKind, y: SpecRecord)
     requires
         ld_ok(r),
         all_said(t),
         (b + t).is_prefix_of(big),
         tied(sents(r.steps), flights(h, big), m),
         apart_all(pkts(h, b + t)),
-        stale(h, b, r, v.v),
-        epochs_kept(v, w),
+        vouched(h, b, r, cc, k, y),
     ensures
-        stale(h, b + t, r, w.v),
+        vouched(h, b + t, r, cc, k, y),
 {
     let a = b + t;
-    assert forall|x: int, i: int| #[trigger] crate::home_lasting::placed(h, a, x, i) && x < sents(r.steps).len() && too_old(h, a, pkts(h, a)[i]) implies
-        w.v.cc.contains_key(sents(r.steps)[x].1.path) && sents(r.steps)[x].1.epoch < w.v.cc[sents(r.steps)[x].1.path].epoch by {
+    assert forall|x: int, i: int| #[trigger] placed(h, a, x, i) && x < sents(r.steps).len() && sents(r.steps)[x].0 == k && sents(r.steps)[x].1.pn == y.pn
+        && sents(r.steps)[x].1.path == y.path && sents(r.steps)[x].1.epoch == y.epoch && too_old(h, a, pkts(h, a)[i]) implies cc.contains_key(y.path)
+        && y.epoch < cc[y.path].epoch by {
         lemma_old_placed(h, b, t, r, m, big, x, i);
-        let q = sents(r.steps)[x].1.path;
-        assert(v.v.cc.contains_key(q) && sents(r.steps)[x].1.epoch < v.v.cc[q].epoch);
     }
 }
 
