@@ -22,8 +22,7 @@
 - **Fix, so far** (WIP, runtime only): datagram, backlog step and `Server::part` (tests `a_validation_over_is_acted_on_before_*`,
   each failing without its call). No proof of a caller: `second_half` and `part_work` do not verify. No test draws the put-off.
 - **To prove**:
-  - A part of the draw for the new unit: `drew_at` and `rank` have three (0, 1, 2); it needs a fourth, ordered between the first
-    timer and the work, since `taken_by` wants ranks in unit order. In `part`, the draw is unused, so part 0 serves.
+  - Done: the part of the draw for the new unit (`drew_at` part 3, ordered by `part_ord` between the first timer and the work).
   - The put-off widens no excuse if proved as follows: when the first half served a timer, `spare_part` (`fresh_pool` over all
     ranges, `cids_drawn(.., 4)`) gives the third part fresh, so only a turn whose first half was starved (`late`) can be put off, and
     `waits::bad_draw` already has it. `turn_tied` must then let `src is Timer` stand for `late` as well as `pools_clash`.
@@ -33,6 +32,12 @@
     allowing third-part IDs.
   - `x_half_max` needs `x_aim`, `x_spare`, `x_timer` more; `lemma_two_fit` (the bound `X_TURN`) and `lemma_turn_asked`
     (`m_vn`, `m_timer`) one more unit.
+  - `flushed`: the timer unit queues output, so its slot must be transmitted to in the same turn. The server takes it as the slot
+    to transmit when the work touched none. That the work touches no other slot needs `on_datagram` to ensure that an
+    `Existing(c)` datagram's slot is `c`, and the timer unit to leave that route (it issues IDs and retires none a client uses);
+    neither is stated today.
+  - `second_half` is best split: the unit ahead, then the present body over the view after it (`vp`). Its statements then hold from
+    `vp`, and `timer_half`, `pump_less` and `half_two` are lifted over one `units_frame` step.
   - `rtts_step::dg_left` needs, beside this, the server's deadline no later than `master::waits_until` over a run.
 - **Catch**: the tests above. `dg_left`'s third part is the obligation for the whole class, and it is open.
 - **Statement**: `master::sent_allowed`, the clause on where a datagram goes.
