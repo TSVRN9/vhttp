@@ -844,28 +844,36 @@ proof fn lemma_rest_rested(h: Seq<Ev>, cfg: SpecConfig, l: Life, m: Life)
     }
 }
 
+/// `gone_known` of each life: opaque, so that a caller's context does not hold the quantifier.
+#[verifier::opaque]
+pub open spec fn all_gone(h: Seq<Ev>, cfg: SpecConfig, ms: Seq<Life>) -> bool {
+    forall|j: int| 0 <= j < ms.len() ==> gone_known(h, cfg, #[trigger] ms[j])
+}
+
 /// All that is proved of the lives holds of them with loss recovery's acts.
 pub proof fn lemma_blind_proved(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, ms: Seq<Life>)
     requires
         same_lives(ls, ms),
         accounts_proved(h, cfg, ls),
+        // the reasons that a connection is gone read it too (`gone_told::lemma_lift_gone_whole`)
+        all_gone(h, cfg, ms),
         // RFC 9002 §2's INTERNAL_ERROR for a full table reads loss recovery's acts: it is shown of the whole lives (`tabled`)
         forall|j: int, i: int| 0 <= j < ms.len() && 0 <= i < ms[j].acts.len() ==> #[trigger] crate::tabled::internal_known(h, cfg, ms[j], ms[j].acts, i),
     ensures
         accounts_proved(h, cfg, ms),
 {
+    reveal(all_gone);
     lemma_blind_accounts(h, cfg, ls, ms);
     assert(ls.len() == ms.len() && forall|j: int| 0 <= j < ls.len() ==> same_life(#[trigger] ls[j], ms[j])) by {
         reveal(same_lives);
     }
     assert forall|j: int| 0 <= j < ms.len() implies closes_known(h, cfg, #[trigger] ms[j]) && errors_end(h, cfg, ms[j]) && dgrams_sealed(
         h, cfg, ms[j]) && tokens_ok(h, cfg, ms[j]) && ids_drawn_for(h, ms[j]) && goaways_ok(h, ms[j]) && acts_rested(
-        h, ms[j]) && crate::client_reset::acts_reset(h, ms[j]) && crate::spent::dgrams_unspent(h, cfg, ms[j]) && closes_first(h, cfg, ms[j]) && theirs_last(h, cfg, ms[j]) && resets_last(ms[j]) && gone_known(h, cfg, ms[j]) by {
+        h, ms[j]) && crate::client_reset::acts_reset(h, ms[j]) && crate::spent::dgrams_unspent(h, cfg, ms[j]) && closes_first(h, cfg, ms[j]) && theirs_last(h, cfg, ms[j]) && resets_last(ms[j]) by {
         let (l, m) = (ls[j], ms[j]);
-        assert(closes_known(h, cfg, l) && tokens_ok(h, cfg, l) && goaways_ok(h, l) && acts_rested(h, l) && theirs_last(h, cfg, l) && resets_last(l) && gone_known(h, cfg, l));
+        assert(closes_known(h, cfg, l) && tokens_ok(h, cfg, l) && goaways_ok(h, l) && acts_rested(h, l) && theirs_last(h, cfg, l) && resets_last(l));
         lemma_rest_theirs(h, cfg, l, m);
         lemma_rest_resets(l, m);
-        crate::blind_gone::lemma_rest_gone(h, cfg, l, m);
         assert(life_timed(h, l) && life_timed(h, m));
         crate::blind_early::lemma_rest_reset(h, cfg, l, m);
         crate::blind_early::lemma_rest_unspent(h, cfg, l, m);

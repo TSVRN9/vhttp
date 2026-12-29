@@ -647,7 +647,7 @@ proof fn lemma_closing_since(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, 
 
 /// The close a connection closing at view `k` had then, over what its life has done since.
 #[verifier::spinoff_prover]
-proof fn lemma_moves_from(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ls: Seq<Life>, k: int, c: ConnId, a: Seq<Act>, n: int)
+pub(crate) proof fn lemma_moves_from(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ls: Seq<Life>, k: int, c: ConnId, a: Seq<Act>, n: int)
     requires
         server_ok_run(h, cfg, run, units),
         run_ok(h, cfg, run, units),
@@ -665,7 +665,8 @@ proof fn lemma_moves_from(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, uni
     ensures
         ({
             let j = led_of(run, units, k).0.who[c];
-            over_moves(h, cfg, ls[j], whole(run, units, ls)[j], a, n)
+            &&& over_moves(h, cfg, ls[j], whole(run, units, ls)[j], a, n)
+            &&& crate::moved_over::reason_moves(h, cfg, ls[j], whole(run, units, ls)[j], a.take(n))
         }),
 {
     hide(server_ok_run);
@@ -712,7 +713,7 @@ proof fn lemma_logs_told(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, unit
 
 /// A close the plain acts know, the others know.
 #[verifier::spinoff_prover]
-proof fn lemma_known_moved(h: Seq<Ev>, cfg: SpecConfig, l: Life, m: Life, x: Seq<Act>, y: Seq<Act>, s: PacketKind, app: bool, c: u64)
+pub(crate) proof fn lemma_known_moved(h: Seq<Ev>, cfg: SpecConfig, l: Life, m: Life, x: Seq<Act>, y: Seq<Act>, s: PacketKind, app: bool, c: u64)
     requires
         same_life(l, m) && life_timed(h, l) && life_timed(h, m),
         l.acts.len() > 0,

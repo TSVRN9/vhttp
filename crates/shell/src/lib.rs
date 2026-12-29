@@ -481,6 +481,9 @@ pub mod own_reset;
 /// Proof only.
 #[cfg(verus_keep_ghost)]
 pub mod over_why;
+/// Proof only.
+#[cfg(verus_keep_ghost)]
+pub mod moved_over;
 #[cfg(verus_keep_ghost)]
 pub mod shut_ticks;
 /// Proof only.

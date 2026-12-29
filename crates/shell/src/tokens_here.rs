@@ -202,7 +202,8 @@ pub proof fn lemma_blind_given(h: Seq<Ev>, cfg: SpecConfig, l: Life, m: Life, at
         had_by(m, at, n),
         reset_ok(h, l.acts.take(e), at) ==> reset_ok(h, m.acts.take(n), at),
         held_to(h, l.acts.take(e), ev_data(h[at])) ==> held_to(h, m.acts.take(n), ev_data(h[at])),
-        life_timed(h, l) && life_timed(h, m) && was_over(h, cfg, l, e, at) ==> was_over(h, cfg, m, n, at),
+        life_timed(h, l) && life_timed(h, m) && l.acts.len() > 0 && crate::moved_over::over_moved(h, cfg, l, m, e, at) ==> was_over(
+            h, cfg, m, n, at),
 {
     let n = lemma_blind_had(l, m, at, e);
     if reset_ok(h, l.acts.take(e), at) {
@@ -213,7 +214,8 @@ pub proof fn lemma_blind_given(h: Seq<Ev>, cfg: SpecConfig, l: Life, m: Life, at
         crate::blind_early::lemma_held(h, cfg, l, m, l.acts.take(e), m.acts.take(n), ev_data(h[at]));
     }
     reveal(was_over);
-    if life_timed(h, l) && life_timed(h, m) && was_over(h, cfg, l, e, at) {
+    if life_timed(h, l) && life_timed(h, m) && l.acts.len() > 0 && crate::moved_over::over_moved(h, cfg, l, m, e, at) {
+        assert(m.acts.take(n).is_prefix_of(m.acts));
         crate::blind_gone::lemma_rest_end(h, cfg, l, m, l.acts.take(e), m.acts.take(n), at);
     }
     n

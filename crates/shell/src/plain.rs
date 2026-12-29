@@ -283,6 +283,100 @@ proof fn lemma_whole_tabled(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, u
     }
 }
 
+/// How the life ended holds of one whole life (`gone_told`).
+#[verifier::spinoff_prover]
+proof fn lemma_whole_gone_at(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ls: Seq<Life>, j: int)
+    requires
+        server_ok_run(h, cfg, run, units),
+        lives_are(run, units, ls),
+        run_ok(h, cfg, run, units),
+        lives_told(h, cfg, ls),
+        one_clock(h),
+        0 <= j < ls.len(),
+        same_life(ls[j], whole(run, units, ls)[j]),
+        accounts_proved(h, cfg, ls),
+    ensures
+        crate::master::gone_known(h, cfg, whole(run, units, ls)[j]),
+{
+    hide(server_ok_run);
+    assert(life_timed(h, ls[j]));
+    crate::blind::lemma_blind_timed(h, ls[j], whole(run, units, ls)[j]);
+    crate::gone_told::lemma_lift_gone_whole(h, cfg, run, units, ls, j);
+}
+
+/// How each life that ended went holds of the whole lives.
+#[verifier::spinoff_prover]
+proof fn lemma_whole_gone(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ls: Seq<Life>)
+    requires
+        server_ok_run(h, cfg, run, units),
+        lives_are(run, units, ls),
+        run_ok(h, cfg, run, units),
+        lives_told(h, cfg, ls),
+        one_clock(h),
+        same_lives(ls, whole(run, units, ls)),
+        accounts_proved(h, cfg, ls),
+    ensures
+        crate::blind_rest::all_gone(h, cfg, whole(run, units, ls)),
+{
+    hide(server_ok_run);
+    hide(accounts_proved);
+    reveal(crate::blind_rest::all_gone);
+    let ms = whole(run, units, ls);
+    assert(ls.len() == ms.len() && forall|j: int| 0 <= j < ls.len() ==> same_life(#[trigger] ls[j], ms[j])) by {
+        reveal(same_lives);
+    }
+    assert forall|j: int| 0 <= j < ms.len() implies crate::master::gone_known(h, cfg, #[trigger] ms[j]) by {
+        assert(same_life(ls[j], ms[j]));
+        lemma_whole_gone_at(h, cfg, run, units, ls, j);
+    }
+}
+
+/// `lemma_blind_proved`, in a context of its own.
+proof fn lemma_blind_of(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, ms: Seq<Life>)
+    requires
+        same_lives(ls, ms),
+        accounts_proved(h, cfg, ls),
+        crate::blind_rest::all_gone(h, cfg, ms),
+        forall|j: int, i: int| 0 <= j < ms.len() && 0 <= i < ms[j].acts.len() ==> #[trigger] crate::tabled::internal_known(h, cfg, ms[j], ms[j].acts, i),
+    ensures
+        accounts_proved(h, cfg, ms),
+{
+    hide(accounts_proved);
+    crate::blind_rest::lemma_blind_proved(h, cfg, ls, ms);
+}
+
+/// What the whole lives of a run have of the lives without loss recovery's acts, and beside them.
+#[verifier::spinoff_prover]
+proof fn lemma_whole_facts(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ls: Seq<Life>)
+    requires
+        server_ok_run(h, cfg, run, units),
+        lives_are(run, units, ls),
+        accounts_proved(h, cfg, ls),
+        run_ok(h, cfg, run, units),
+        lives_told(h, cfg, ls),
+        one_clock(h),
+    ensures
+        same_lives(ls, whole(run, units, ls)),
+        ({
+            let ms = whole(run, units, ls);
+            &&& crate::blind_rest::all_gone(h, cfg, ms)
+            &&& forall|j: int, i: int| 0 <= j < ms.len() && 0 <= i < ms[j].acts.len() ==> #[trigger] crate::tabled::internal_known(h, cfg, ms[j], ms[j].acts, i)
+        }),
+{
+    hide(server_ok_run);
+    hide(accounts_proved);
+    lemma_plain_upto(h, cfg, run, units, units.len() as int);
+    assert(all_plain(ls)) by {
+        reveal(lives_are);
+    }
+    assert forall|j: int| 0 <= j < ls.len() implies #[trigger] plain_acts(ls[j].acts) by {
+        reveal(all_plain);
+    }
+    lemma_whole_same(h, cfg, run, units, ls);
+    lemma_whole_tabled(h, cfg, run, units, ls);
+    lemma_whole_gone(h, cfg, run, units, ls);
+}
+
 /// The whole lives of a run keep the conjuncts of the master theorem that `accounts_proved` has.
 pub proof fn lemma_whole_proved(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ls: Seq<Life>)
     requires
@@ -298,16 +392,8 @@ pub proof fn lemma_whole_proved(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer
 {
     hide(server_ok_run);
     hide(accounts_proved);
-    lemma_plain_upto(h, cfg, run, units, units.len() as int);
-    assert(all_plain(ls)) by {
-        reveal(lives_are);
-    }
-    assert forall|j: int| 0 <= j < ls.len() implies #[trigger] plain_acts(ls[j].acts) by {
-        reveal(all_plain);
-    }
-    lemma_whole_same(h, cfg, run, units, ls);
-    lemma_whole_tabled(h, cfg, run, units, ls);
-    crate::blind_rest::lemma_blind_proved(h, cfg, ls, whole(run, units, ls));
+    lemma_whole_facts(h, cfg, run, units, ls);
+    lemma_blind_of(h, cfg, ls, whole(run, units, ls));
 }
 
 /// The whole lives of a longer run go on from those of a shorter.

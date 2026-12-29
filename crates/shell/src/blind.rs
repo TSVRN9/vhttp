@@ -104,7 +104,7 @@ pub proof fn lemma_blind_ends(h: Seq<Ev>, l: Life, m: Life)
     }
 }
 
-proof fn lemma_blind_timed(h: Seq<Ev>, l: Life, m: Life)
+pub(crate) proof fn lemma_blind_timed(h: Seq<Ev>, l: Life, m: Life)
     requires
         same_life(l, m),
         life_timed(h, l),

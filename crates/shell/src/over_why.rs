@@ -512,7 +512,8 @@ pub proof fn lemma_held_said(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, 
     ensures
         ({
             let w = led_of(run, units, k).0;
-            crate::gone_told::shut_said(h, cfg, ls[w.who[c]], w.ls[w.who[c]].acts)
+            &&& crate::gone_told::shut_said(h, cfg, ls[w.who[c]], w.ls[w.who[c]].acts)
+            &&& crate::moved_over::said_moved(h, cfg, ls[w.who[c]], whole(run, units, ls)[w.who[c]], w.ls[w.who[c]].acts)
         }),
 {
     hide(server_ok_run);
@@ -529,6 +530,12 @@ pub proof fn lemma_held_said(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, 
     }
     assert(b.take(a.len() as int) == a);
     assert(shut_from(h, cfg, ls[j], b, a.len() as int));
+    assert(lives_are(run, units, ls) && lives_told(h, cfg, ls) && run_ok(h, cfg, run, units)) by {
+        reveal(run_told);
+    }
+    crate::shut_silent::lemma_moves_from(h, cfg, run, units, ls, m, c, b, a.len() as int);
+    assert(crate::moved_over::said_from(h, cfg, ls[j], whole(run, units, ls)[j], b, a.len() as int));
+    reveal(crate::moved_over::said_moved);
 }
 
 /// One whose close was held back until its time was over.
