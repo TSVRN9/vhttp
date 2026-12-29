@@ -63,7 +63,7 @@ verus! {
 // =====================================================================================================================
 
 /// Step `j` is where the steps stand once `c` ACK frames have begun since step `i`: the next to begin is the first from there.
-proof fn lemma_nth_from(s: Seq<LdStep>, i: int, j: int, c: nat)
+pub proof fn lemma_nth_from(s: Seq<LdStep>, i: int, j: int, c: nat)
     requires
         0 <= i <= j <= s.len(),
         nameds(s.take(j)) == nameds(s.take(i)) + c,
@@ -87,7 +87,7 @@ proof fn lemma_nth_from(s: Seq<LdStep>, i: int, j: int, c: nat)
 }
 
 /// Up to the next ACK frame's beginning, none begins.
-proof fn lemma_nth_first(s: Seq<LdStep>, j: int, v: int)
+pub proof fn lemma_nth_first(s: Seq<LdStep>, j: int, v: int)
     requires
         0 <= j <= v < nth_mark(s, false, j, 0),
         j <= s.len(),

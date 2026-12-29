@@ -182,6 +182,60 @@ pub proof fn lemma_homed_datagram(a: SpecConn, b: SpecConn, path: PathId, len: u
     lemma_homed_evs(t, evs, evs.len() as int, path, packets, t0, tp, at);
 }
 
+/// Such histories, one after the other.
+pub proof fn lemma_on_cat(a: LdRun, b: LdRun, c: LdRun, q: PathId)
+    requires
+        b.grew(a),
+        c.grew(b),
+        super::ld_heard::ld_on(a, b, q),
+        super::ld_heard::ld_on(b, c, q),
+    ensures
+        c.grew(a),
+        super::ld_heard::ld_on(a, c, q),
+{
+    lemma_grew_trans(a, b, c);
+    reveal(LdRun::grew);
+    assert forall|i: int| a.steps.len() <= i < c.steps.len() implies super::ld_heard::act_on((#[trigger] c.steps[i]).act, q) by {
+        if i < b.steps.len() {
+            assert(c.steps.subrange(0, b.steps.len() as int)[i] == b.steps[i]);
+        }
+    }
+}
+
+/// Spaces given up read no path's threshold.
+pub proof fn lemma_on_shed(a: LdRun, b: LdRun, q: PathId)
+    requires
+        ld_shed(a, b),
+    ensures
+        b.grew(a),
+        super::ld_heard::ld_on(a, b, q),
+{
+    lemma_shed_idle(a, b);
+    super::ld_after::lemma_idle_grew(a, b);
+    reveal(ld_shed);
+    assert forall|i: int| a.steps.len() <= i < b.steps.len() implies super::ld_heard::act_on((#[trigger] b.steps[i]).act, q) by {
+        assert(b.steps[i].act is Discard);
+    }
+}
+
+/// A datagram's loss passes are by the threshold of the path the connection was on as it arrived.
+pub proof fn lemma_on_datagram_path(a: SpecConn, b: SpecConn, path: PathId, len: usize, packets: Seq<SpecPlain>, error: Option<(u64, SpecPlain)>,
+    now: u64, rand: Seq<u8>)
+    requires
+        a.rs is Some,
+        conn_step_on_datagram(a, b, path, len, packets, error, now, rand),
+    ensures
+        b.rs is Some,
+        b.ld.grew(a.ld),
+        super::ld_heard::ld_on(a.ld, b.ld, path_slot(a.paths.paths.active_spec())),
+{
+    super::ld_marks::lemma_rs_datagram(a, b, path, len, packets, error, now, rand);
+    let (w, req) = (b.v_rx_paths(a, len as nat, rand), b.v_rx_rec_req(a, path));
+    let (t0, tp) = (b.v_now_spec(), a.v_peer_ack_tp_spec());
+    super::conn_vocab::unfold::lemma_unfold_v_rx_paths(b, a, len as nat, rand);
+    super::ld_heard::theorem_heard_on_rfc9002_6_1_2(a.rs->0, b.rs->0, a.ld, b.ld, path, packets, t0, tp, req, w);
+}
+
 /// The history went on from `o` to `n` by steps that no frame received makes, and that give up no space.
 #[verifier::opaque]
 pub open spec fn calm(o: LdRun, n: LdRun) -> bool {

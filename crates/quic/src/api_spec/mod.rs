@@ -108,6 +108,8 @@ pub mod ld_marks;
 #[cfg(verus_keep_ghost)]
 pub mod ld_aloft;
 #[cfg(verus_keep_ghost)]
+pub mod ld_batches;
+#[cfg(verus_keep_ghost)]
 pub mod ld_cwnd;
 /// Spaces given up and the PTO backoff over many steps.
 #[cfg(verus_keep_ghost)]

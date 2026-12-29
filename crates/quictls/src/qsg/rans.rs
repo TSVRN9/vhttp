@@ -75,6 +75,8 @@ use crate::glue::TlsCall;
 #[cfg(verus_keep_ghost)]
 use quic::api_spec::ld_frames::*;
 #[cfg(verus_keep_ghost)]
+use quic::api_spec::ld_heard::ld_on;
+#[cfg(verus_keep_ghost)]
 use quic::api_spec::ld_run::{clamped, LdRun};
 #[cfg(verus_keep_ghost)]
 use quic::rfc_conn::{lemma_logged_between, rx_timed};
@@ -524,6 +526,110 @@ proof fn lemma_ran_born(s: SpecQuicServer, q: SpecQuicServer, d: Seq<u8>, now: u
     } else {
         LdRun { first: 0, steps: none }
     }
+}
+
+// ---- the path whose time threshold the loss passes read -------------------------------------------------------------------
+
+/// From `a` to `b`, still open: every loss pass and loss time is by the threshold of the path `q`.
+pub open spec fn read_on(a: SpecQuicServer, b: SpecQuicServer, q: PathId) -> bool {
+    b.h3s.conn.v_phase_spec() is Open ==> a.h3s.conn.v_phase_spec() is Open && a.h3s.conn.rs is Some && b.h3s.conn.rs is Some
+        && b.h3s.conn.ld.grew(a.h3s.conn.ld) && ld_on(a.h3s.conn.ld, b.h3s.conn.ld, q)
+}
+
+proof fn lemma_read_trans(a: SpecQuicServer, b: SpecQuicServer, c: SpecQuicServer, q: PathId)
+    requires
+        read_on(a, b, q),
+        read_on(b, c, q),
+        c.h3s.conn.v_phase_spec() is Open ==> b.h3s.conn.v_phase_spec() is Open,
+    ensures
+        read_on(a, c, q),
+{
+    if c.h3s.conn.v_phase_spec() is Open {
+        quic::api_spec::ld_path::lemma_on_cat(a.h3s.conn.ld, b.h3s.conn.ld, c.h3s.conn.ld, q);
+    }
+}
+
+/// TLS's steps and the glue's.
+proof fn lemma_read_fed(a: SpecQuicServer, b: SpecQuicServer, q: PathId)
+    requires
+        v_fed_kept(b.h3s.conn, a.h3s.conn),
+        a.h3s.conn.v_phase_spec() is Open ==> a.h3s.conn.rs is Some,
+    ensures
+        read_on(a, b, q),
+        b.h3s.conn.v_phase_spec() is Open ==> a.h3s.conn.v_phase_spec() is Open,
+{
+    if b.h3s.conn.v_phase_spec() is Open {
+        reveal(quic::api_spec::conn_on::conn_on);
+        quic::api_spec::ld_path::lemma_on_shed(a.h3s.conn.ld, b.h3s.conn.ld, q);
+    }
+}
+
+/// The datagram's first pass.
+#[verifier::spinoff_prover]
+proof fn lemma_read_first(a: SpecQuicServer, b: SpecQuicServer, d: Seq<u8>, path: PathId, now: u64, rand: Seq<u8>)
+    requires
+        h3s_step_receive_kp(a.h3s, a.keys, a.kp, a.failed_lh, qs_nn(a), d, path, now, rand, b.h3s, b.kp, b.failed_lh),
+        a.h3s.conn.rs is Some,
+    ensures
+        read_on(a, b, path_slot(a.h3s.conn.paths.paths.active_spec())),
+        b.h3s.conn.v_phase_spec() is Open ==> a.h3s.conn.v_phase_spec() is Open,
+{
+    let (c0, c2) = (a.h3s.conn, b.h3s.conn);
+    if c2.v_phase_spec() is Open {
+        reveal(h3s_step_receive_kp);
+        let rx = rx_of_kp(c0, a.keys, a.kp, a.failed_lh, qs_nn(a), d, now).0;
+        let c1 = choose|c1: SpecConn| #[trigger] quic::api_spec::pipe_step::pipe_mid(c0, rx, d, path, now, rand, c1, c2);
+        quic::api_spec::ld_path::lemma_on_datagram_path(c0, c1, path, d.len() as usize, rx.packets, rx.error, now, rand);
+    }
+}
+
+/// `settle`, after AEAD_LIMIT_REACHED's check.
+proof fn lemma_read_settle(s: SpecQuicServer, c: SpecQuicServer, m: SpecQuicServer, n: SpecQuicServer, now: u64, a0: Seq<AppEvent>, a1: Seq<AppEvent>, q: PathId)
+    requires
+        qs_aead_close(s, c, now),
+        m == (SpecQuicServer { stash: m.stash, ..c }),
+        qs_ensures_settle(m, n, a0, a1),
+        s.h3s.conn.v_phase_spec() is Open ==> s.h3s.conn.rs is Some,
+    ensures
+        read_on(s, n, q),
+        n.h3s.conn.v_phase_spec() is Open ==> s.h3s.conn.v_phase_spec() is Open,
+{
+    reveal(h3s_step_pump);
+    lemma_shed_refl(s.h3s.conn.ld);
+    quic::api_spec::conn_vocab::unfold::lemma_unfold_v_crypto_kept(n.h3s.conn, c.h3s.conn);
+    if n.h3s.conn.v_phase_spec() is Open {
+        quic::api_spec::ld_path::lemma_on_shed(s.h3s.conn.ld, n.h3s.conn.ld, q);
+    }
+}
+
+/// `receive` on a connection that has its 1-RTT keys: RFC 9002 §6.1.2's time threshold is that of the path the connection was
+/// on before the datagram, whatever its frames moved.
+#[verifier::spinoff_prover]
+pub proof fn lemma_read_receive(old: SpecQuicServer, d: Seq<u8>, path: PathId, now: u64, r: SpecRand, new: SpecQuicServer, ev: Seq<AppEvent>)
+    requires
+        receive_step(old, d, path, now, r, new, ev),
+        old.h3s.conn.rs is Some,
+        old.v_conn_spec().v_live(PacketKind::OneRtt),
+    ensures
+        read_on(old, new, path_slot(old.h3s.conn.paths.paths.active_spec())),
+{
+    let q = path_slot(old.h3s.conn.paths.paths.active_spec());
+    assert(exists|s1: SpecQuicServer, s2: SpecQuicServer, s2b: SpecQuicServer, s3: SpecQuicServer,
+        s3c: SpecQuicServer| #[trigger] receive_mid_kp(old, d, path, now, r, new, ev, s1, s2, s2b, s3, s3c)) by {
+        reveal(receive_step);
+    }
+    let (s1, s2, s2b, s3, s3c) = choose|s1: SpecQuicServer, s2: SpecQuicServer, s2b: SpecQuicServer, s3: SpecQuicServer,
+        s3c: SpecQuicServer| #[trigger] receive_mid_kp(old, d, path, now, r, new, ev, s1, s2, s2b, s3, s3c);
+    assert(s3 == s2 && h3s_step_receive_kp(old.h3s, old.keys, old.kp, old.failed_lh, qs_nn(old), d, path, now, r.conn, s1.h3s, s1.kp, s1.failed_lh)
+        && v_fed_kept(s2.h3s.conn, s1.h3s.conn) && qs_aead_close(s3, s3c, now)
+        && qs_ensures_settle(SpecQuicServer { stash: new.stash, ..s3c }, new, Seq::empty(), ev)) by {
+        reveal(receive_mid_kp);
+    }
+    lemma_read_first(old, s1, d, path, now, r.conn);
+    lemma_read_fed(s1, s2, q);
+    lemma_read_trans(old, s1, s2, q);
+    lemma_read_settle(s3, s3c, SpecQuicServer { stash: new.stash, ..s3c }, new, now, Seq::empty(), ev, q);
+    lemma_read_trans(old, s3, new, q);
 }
 
 } // verus!

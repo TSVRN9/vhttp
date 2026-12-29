@@ -7,6 +7,7 @@ use vstd::prelude::*;
 use quic::api_spec::ld_cwnd::same_window;
 #[cfg(verus_keep_ghost)]
 use quic::api::recovery::cc_init;
+use quic::api_spec::conn_api::SpecPathCc;
 use crate::home_fits::{none_kept, takes_reserve, weighs_any};
 use crate::master::*;
 use crate::theorem::*;
@@ -18,7 +19,6 @@ use quic::api_spec::ld_run::LdState;
 use quic::datagram::PathId;
 use quic::payload::PacketKind;
 
-use quic::api_spec::conn_api::SpecPathCc;
 
 verus! {
 
@@ -37,7 +37,7 @@ pub open spec fn same_cwnd(c: SpecPathCc, d: SpecPathCc) -> bool {
 pub open spec fn path_told(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, s: LdState, q: PathId, to: Addr) -> bool {
     &&& s.v.rtt.contains_key(q) && s.v.cc.contains_key(q)
     &&& s.v.rtt[q] == rtt(h, cfg, l, a, to)
-    &&& same_window(cc(h, a, to), s.v.cc[q])
+    &&& same_cwnd(cc(h, a, to), s.v.cc[q])
     &&& flight_bytes(h, cfg, l, a, to) == s.v.cc[q].bytes_in_flight
 }
 

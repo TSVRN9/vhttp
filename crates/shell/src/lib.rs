@@ -149,6 +149,8 @@ pub mod paths_fits;
 #[cfg(verus_keep_ghost)]
 pub mod paths_fits_run;
 #[cfg(verus_keep_ghost)]
+pub mod paths_run;
+#[cfg(verus_keep_ghost)]
 pub mod paths_cc;
 #[cfg(verus_keep_ghost)]
 pub mod paths_met;
@@ -161,7 +163,27 @@ pub mod paths_rtt;
 #[cfg(verus_keep_ghost)]
 pub mod paths_load;
 #[cfg(verus_keep_ghost)]
+pub mod paths_calm;
+#[cfg(verus_keep_ghost)]
+pub mod paths_fated;
+#[cfg(verus_keep_ghost)]
+pub mod paths_walk;
+#[cfg(verus_keep_ghost)]
+pub mod paths_win;
+#[cfg(verus_keep_ghost)]
+pub mod paths_view;
+#[cfg(verus_keep_ghost)]
+pub mod paths_packet;
+#[cfg(verus_keep_ghost)]
+pub mod paths_unit;
+#[cfg(verus_keep_ghost)]
+pub mod paths_pto;
+#[cfg(verus_keep_ghost)]
+pub mod paths_lasting;
+#[cfg(verus_keep_ghost)]
 pub mod paths_counted;
+#[cfg(verus_keep_ghost)]
+pub mod paths_heard;
 #[cfg(verus_keep_ghost)]
 pub mod home_end;
 #[cfg(verus_keep_ghost)]

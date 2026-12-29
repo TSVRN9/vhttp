@@ -98,7 +98,7 @@ proof fn lemma_unmet_frames(h: Seq<Ev>, cfg: SpecConfig, l: Life, q: Seq<Act>, o
     }
 }
 
-proof fn lemma_unmet_rtt(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, to: Addr)
+pub(crate) proof fn lemma_unmet_rtt(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, to: Addr)
     requires
         none_to(h, a, to),
     ensures
