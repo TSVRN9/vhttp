@@ -62,3 +62,26 @@ Not done, and next:
   and the numbers only grow (`taken_within`). The other way (the log stood ==> the counts are equal) follows from `recs_told`.
 - The query through `ConnApi`, `H3ServerApi`, `QuicServerApi`.
 - Then `Unit::Told`, `moved_next` and the dispatch, as above. No shell file is changed yet, and `reset_corner` is as it was.
+
+## Step 2, state (2026-12-29)
+
+- The query is `taken_mark` (`quic::taken_mark`, through `ConnApi`, `H3ServerApi`, `QuicServerApi`), not two counts: `mark_stood` also
+  says that `b` did not start draining, and did not leave `Open` for anything but the AEAD limit.
+- `Unit::Told { c, d, from, now }`, its `unit_step` and `unit_turn`, and `run_ok` (`told_token::all_follow`) are in. A `Told` follows its
+  datagram unit with only `Slot` units between.
+- The `Reset` act of a `Told` is not of `moved_next`: a `Reset` is what the end of a unit says of a connection (`exact::said_acts`), so
+  `exact::taken_up` gives a `Told` the datagram that the history ends in.
+
+Found in doing it, and changed from the sketch above:
+
+- **A datagram `b` kept.** `b` may take nothing of a datagram and keep it for later (handshake not complete), then open it in a `Pump`.
+  So `tell_due` asks that `b` keeps none (`stash is None`); the exec needs a query for that.
+- **`owner` stays `b`'s.** The position of the datagram stays with `b`, whose amplification count has its bytes, so
+  `client_reset::reset_held` cannot ask that `j` own it. It has to say instead that no other life takes it, and that whoever owns it keeps
+  no datagram from before it: an invariant over the run.
+- **`Told` is a call of its own.** `on_datagram` keeps its ensures (one slot). The dispatch hands the server a note, and the server calls
+  a second method for `j`.
+- **Completeness.** `reset_seen` needs the run to say too that each due datagram IS followed by its `Told`; `all_follow` says only
+  the converse.
+
+Left: `client_reset`'s ledger invariant, quictls's clause (the marks against the log), the exec and `reset_corner`.
