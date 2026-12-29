@@ -608,6 +608,8 @@ pub open spec fn qs_ensures_retire_closed(old: SpecQuicServer, new: SpecQuicServ
     // A handshake once complete stays so.
     &&& old.v_conn_spec().v_live(PacketKind::OneRtt) ==> new.v_conn_spec().v_live(PacketKind::OneRtt)
     &&& new.v_conn_spec().v_phase_spec() is Closed ==> new.v_conn_spec().v_closed_retired()
+    // No packet is taken: the client's first ID is in use as it was.
+    &&& quic::conn::first_same(old.v_conn_spec(), new.v_conn_spec())
     // N9 (SCT-R10): no CID issued, none polled.
     &&& conn_cids_by(old.v_conn_spec(), new.v_conn_spec(), Seq::empty())
     // One already retired takes no CID out of use.
