@@ -499,15 +499,6 @@ proof fn lemma_aged_range(r: LdRun, i: int, j: int, kc: Option<PacketKind>)
     reveal(aged);
 }
 
-pub proof fn lemma_aged_of(r: LdRun)
-    requires
-        floors(r),
-    ensures
-        aged(r, r.steps.len() as int),
-{
-    reveal(floors);
-}
-
 /// Steps that no packet does.
 pub proof fn lemma_floors_on(o: LdRun, n: LdRun)
     requires
