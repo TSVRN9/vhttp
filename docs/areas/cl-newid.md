@@ -114,19 +114,25 @@ a redraw that is not yet drawn. The last holds only inside a turn.
    - *due at a clock read.* It was left unserved by `serve_again` (part not fresh) since last heard: needs that fact carried in the run
      from `server.rs`. A clash with a drawn ID is excused; with a client's original DCID it is the case named above, left to the owner.
 
-### The odcid case: approved, not yet built (2026-12-29 13:41 UTC)
+### The odcid case: built (2026-12-29)
 
-Another session relayed that the owner approved: `id_draw_repeated` may also count a draw that matched an ID a client chose (the original
-DCID a live connection still answers to), over the same turns as now and no wider; a critic is to still refuse a server late after a draw
-that matched nothing; nothing else in `master*` changes; then the `NewId` arm is to close (asked for 2026-12-30 12:00 UTC).
+Relayed by another session: the owner approved that a draw matching a client-chosen ID excuses, and ruled "live connections only" (the first
+DCID of a life `alive` at that draw, this connection's included: all the server's route table refuses). No RFC sentence asks more.
 
-It cannot be written as worded inside that function. `id_draw_repeated(h, cfg, a)` sees the history and one connection's acts. Which
-connections are live is in the lives `ls` (as `id_known` reads it), which `debt`, `owes` and `asleep_ok` do not take. Two ways, for the owner:
+- `master::progress`: `client_id_drawn` (same turns as `id_draw_repeated`), `may_leave` (only `Duty::NewId`), `asleep_ok_in` (`asleep_ok`
+  among all the lives).
+- `master`: `accounts` asks `life_ok_in`, and `chances` does not count a turn that may leave the duty. `debt`, `owes`, `asleep_ok` and
+  `life_ok` read as before; what `life_ok` asks apart from waits is named `life_acted`.
+- Critic: `silences::lemma_unmatched_draw_no_id_rejects` (a server late after draws that matched nothing, a gone connection's ID included, is
+  refused); `busy::lemma_never_answered_rejects` now asks `none_left` of its stretch.
 
-- **Any client's first DCID** that the history brought before the draw (`brings(h, r, y)`, `r` before `q`). Body of the one function only.
-  Wider than approved: it also counts the ID of a connection gone, or never begun.
-- **Live connections only**: pass `ls` through `debt`, `owes`, `asleep_ok` and every caller. Exact, and it changes more of `master*` than
-  approved.
+`life_ok` implies `life_ok_in`, so the server's proof stands unchanged: the premise `lives_asleep_rest` does not yet use the new case.
 
-The proof work below (IDs by the history, fresh at the timer, the skip fact) is needed by either. With the case excused, `full_duty` goes and
-the premise excuses `NewId` as a whole.
+To close the `NewId` arm, left:
+- *IDs by the history.* Every ID of a slot not born in this turn was drawn before the turn, or is a candidate of the turn's first pool.
+- *fresh at the timer.* A timer unit's four IDs are none the slot has. To be proved in `units` from `fresh_pool`/`part_fresh` and the table.
+- *refused and unheard owes none.* `redue::lemma_due` and the two above give `id_draw_repeated`; an `Act::Opened` comes only if `rx_log`
+  grew (`rx_pkts == got_pkts(log)`).
+- *due at a clock read.* `serve_again` left it unserved since last heard: that fact is to be carried in the run from `server.rs`. A clash with
+  a drawn ID is `id_draw_repeated`; with a live client's first ID, `client_id_drawn` (check the table drops that ID with the life).
+- *the excuse.* `lives_asleep`/`moves` ask `asleep_ok_in`, `uses_rest` excuses `NewId` as a whole, and `full_duty` goes.
