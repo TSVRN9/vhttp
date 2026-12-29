@@ -52,6 +52,9 @@ pub open spec fn call_over(a: SpecConn, b: SpecConn, t: Option<Seq<u8>>, timed: 
     &&& b.v_phase_spec() is Closed && !(a.v_phase_spec() is Closed) ==> last_retires(a, b) && quic::conn::conn_stranded(b) || a.v_phase_spec() is Open
         && spent_all(b.out_log) || timed
     &&& !(a.v_phase_spec() is Open) ==> b.rx_log == a.rx_log
+    // RFC 9000 §12.3, §10.2: a closing connection that can number no packet in some space sends nothing more
+    &&& a.v_phase_spec() is Closing && a.v_pn_dry() ==> b.out_log == a.out_log && !(b.v_phase_spec() is Open) && (b.v_phase_spec() is Closing
+        ==> b.v_pn_dry())
     &&& log_grown(a.out_log, b.out_log)
     // RFC 9000 §10.2: a connection that starts to close has its close
     &&& b.v_phase_spec() is Closing && (a.v_phase_spec() is Open || a.v_phase_spec() is Closing && a.v_close_spec() is Some)
@@ -66,6 +69,19 @@ pub open spec fn timer_over(a: SpecConn, now: u64) -> bool {
     ||| expired(a.paths.paths.path(a.paths.paths.active_spec()), clamped(now, a.now), a.v_pto_spec())
 }
 
+/// What `call_over` says of a closing connection that can number nothing, of a call that sends nothing.
+proof fn lemma_over_dry(a: SpecConn, b: SpecConn)
+    requires
+        quic::api_spec::numbered::shut_kept(a, b),
+    ensures
+        a.v_phase_spec() is Closing && a.v_pn_dry() ==> !(b.v_phase_spec() is Open) && (b.v_phase_spec() is Closing ==> b.v_pn_dry()),
+{
+    reveal(quic::api_spec::numbered::shut_kept);
+    if a.v_phase_spec() is Closing && a.v_pn_dry() && b.v_phase_spec() is Closing {
+        quic::api_spec::numbered::lemma_dry_stays(a, b);
+    }
+}
+
 /// A call that sends nothing and is no timer's.
 proof fn lemma_over_drained(a: SpecConn, b: SpecConn, t: Option<Seq<u8>>)
     requires
@@ -73,6 +89,7 @@ proof fn lemma_over_drained(a: SpecConn, b: SpecConn, t: Option<Seq<u8>>)
     ensures
         call_over(a, b, t, false),
 {
+    lemma_over_dry(a, b);
     reveal(call_over);
 }
 
@@ -98,6 +115,7 @@ pub proof fn lemma_over_timeout(old: SpecQuicServer, now: u64, rand: Seq<u8>, ne
         quic::api_spec::conn_vocab::unfold::lemma_unfold_v_phase_spec(old.h3s.conn);
         quic::api_spec::conn_vocab::unfold::lemma_unfold_v_phase_spec(m.conn);
     }
+    lemma_over_dry(old.h3s.conn, new.h3s.conn);
     reveal(call_over);
 }
 
@@ -358,6 +376,8 @@ pub proof fn lemma_over_still(old: SpecQuicServer, new: SpecQuicServer, t: u64)
     } else {
         assert(old.h3s.conn.v_phase_spec() is Open && new.h3s.conn.v_phase_spec() is Closing ==> new.h3s.conn.v_close_spec() is Some);
     }
+    crate::shut::lemma_still_shut(old, new, t);
+    lemma_over_dry(old.h3s.conn, new.h3s.conn);
     reveal(call_over);
 }
 

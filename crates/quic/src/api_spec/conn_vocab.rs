@@ -1470,6 +1470,18 @@ impl SpecConn {
             ==> self.v_tx_live(k))
     }
 
+    /// The pump's step keeps every packet number space, and the ones in use.
+    pub proof fn lemma_backlog_tx(o: SpecConn, n: SpecConn)
+        requires
+            crate::api_spec::conn_step::conn_step_backlog_step(o, n),
+        ensures
+            n.v_tx_frozen(o),
+            n.v_tx_pns_same(o),
+    {
+        assert forall|k: PacketKind| (#[trigger] n.v_sent(k)).largest_acked_spec() == o.v_sent(k).largest_acked_spec() && (o.v_tx_live(k)
+            ==> n.v_tx_live(k)) by {}
+    }
+
     /// The spaces took no packet number since `o`.
     pub open spec fn v_tx_pns_same(&self, o: SpecConn) -> bool {
         forall|k: PacketKind| #[trigger] self.v_sent(k).next_pn_spec() == o.v_sent(k).next_pn_spec()

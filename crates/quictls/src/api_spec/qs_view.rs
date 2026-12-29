@@ -207,6 +207,8 @@ pub open spec fn v_fed_kept(c: SpecConn, o: SpecConn) -> bool {
     &&& c.v_frames_same(o)
     &&& c.v_pns_keyed(o)
     &&& c.rx_log == o.rx_log
+    // RFC 9000 §12.3: what keeps a closing connection that can number nothing unable to
+    &&& quic::api_spec::numbered::shut_kept(o, c)
     // Nor the client's connection IDs: whether it uses any stays (`rx_followed`).
     &&& c.cids.peer_cids.zero_len_spec() == o.cids.peer_cids.zero_len_spec()
     // No CRYPTO byte arrives in them.

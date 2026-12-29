@@ -143,16 +143,64 @@ pub proof fn lemma_no_pn_count(v: SpecConn, k: PacketKind)
     }
 }
 
-/// A closing connection that could number no packet in some space cannot after a call that sent nothing (`conn_rec_kept`).
-pub proof fn lemma_dry_stays(o: SpecConn, n: SpecConn)
+/// What a call that sends nothing keeps of a connection that is not open (`conn_rec_kept`): it does not open again, and while it closes, no
+/// space in use goes, takes a number or hears of a larger acknowledged one. Transitive.
+#[verifier::opaque]
+pub open spec fn shut_kept(o: SpecConn, n: SpecConn) -> bool {
+    !(o.v_phase_spec() is Open) ==> !(n.v_phase_spec() is Open) && (n.v_phase_spec() is Closing ==> o.v_phase_spec() is Closing
+        && n.v_tx_frozen(o) && n.v_tx_pns_same(o))
+}
+
+pub proof fn lemma_shut_kept(o: SpecConn, n: SpecConn)
     requires
         crate::conn::conn_rec_kept(o, n),
+    ensures
+        shut_kept(o, n),
+{
+    reveal(shut_kept);
+    reveal(crate::conn::conn_rec_kept);
+}
+
+/// The pump's step (`backlog_step`) moves no phase and no space.
+pub proof fn lemma_shut_backlog(o: SpecConn, n: SpecConn)
+    requires
+        crate::api_spec::conn_step::conn_step_backlog_step(o, n),
+    ensures
+        shut_kept(o, n),
+{
+    reveal(shut_kept);
+    SpecConn::lemma_backlog_tx(o, n);
+}
+
+pub proof fn lemma_shut_trans(a: SpecConn, b: SpecConn, c: SpecConn)
+    requires
+        shut_kept(a, b),
+        shut_kept(b, c),
+    ensures
+        shut_kept(a, c),
+{
+    reveal(shut_kept);
+    if !(a.v_phase_spec() is Open) && c.v_phase_spec() is Closing {
+        assert forall|k: PacketKind| (#[trigger] c.v_sent(k)).largest_acked_spec() == a.v_sent(k).largest_acked_spec() && (a.v_tx_live(k)
+            ==> c.v_tx_live(k)) by {
+            assert(b.v_sent(k).largest_acked_spec() == a.v_sent(k).largest_acked_spec());
+        }
+        assert forall|k: PacketKind| #[trigger] c.v_sent(k).next_pn_spec() == a.v_sent(k).next_pn_spec() by {
+            assert(b.v_sent(k).next_pn_spec() == a.v_sent(k).next_pn_spec());
+        }
+    }
+}
+
+/// So a closing connection that could number no packet in some space cannot after it.
+pub proof fn lemma_dry_stays(o: SpecConn, n: SpecConn)
+    requires
+        shut_kept(o, n),
         o.v_phase_spec() is Closing && n.v_phase_spec() is Closing,
         o.v_pn_dry(),
     ensures
         n.v_pn_dry(),
 {
-    reveal(crate::conn::conn_rec_kept);
+    reveal(shut_kept);
     let k = choose|k: PacketKind| #[trigger] o.v_tx_live(k) && o.v_no_pn(k);
     assert(n.v_sent(k).largest_acked_spec() == o.v_sent(k).largest_acked_spec() && n.v_tx_live(k));
     assert(n.v_sent(k).next_pn_spec() == o.v_sent(k).next_pn_spec());

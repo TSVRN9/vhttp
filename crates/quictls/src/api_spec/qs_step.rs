@@ -580,6 +580,7 @@ pub open spec fn pump_step(
     &&& qs_ensures_pump_backlog(old, new, now, r, Seq::empty(), ev, prog)
     // Nothing sent: only `transmit` adds to what the connection has sent.
     &&& new.v_conn_spec().v_out_log() == old.v_conn_spec().v_out_log()
+    &&& quic::api_spec::numbered::shut_kept(old.v_conn_spec(), new.v_conn_spec())
     &&& quic::api_spec::conn_on::conn_on(old.v_conn_spec(), new.v_conn_spec())
     // RFC 9000 §8.1: no byte is counted as received, the connection having the stash's path, and a path is validated only by a packet of
     // the stash's datagram, on its path.
