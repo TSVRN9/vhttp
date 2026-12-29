@@ -159,9 +159,18 @@ Done:
 - For them: `unit_turn` of a timer asks `routes_held` and `timer_fresh` (its four draws are new to the table; `server.rs` proves it);
   `conn_inv` and `conn_step_on_timeout` say `local_cids.issued() == issued_g`.
 
+- `shell::new_ids::lemma_unheard_repeats` (done): a slot refused a draw by a timer and not heard since is `id_draw_repeated`.
+
 Left:
 
-- *refused and unheard owes none*: `redue::lemma_due` + `lemma_refused_repeats` give `id_draw_repeated` (an `Act::Opened` only if `rx_log` grew).
-- *due at a clock read*: keeps(v, c, NewId) is false, so the case must be excused. A redraw that time made due had a refusal before (excused). One
-  a datagram armed and `serve_again` skipped needs that fact in the run (a model obligation the server proves).
-- *the excuse*.
+- *due at a clock read*: keeps(v, c, NewId) is false, so the case must be excused. `redue::lemma_due` leaves only an open slot short with its
+  redraw due and no refusal since the last packet: the datagram of this turn armed it and `serve_again` skipped it (its part of the pool is
+  not four new IDs, `!part_fresh`). Design:
+  - Run fact `marked(k, c)`: short ==> `unheard_since` or `skipped_since(j)` (`turn_draw(run[j].hist, q)`, `!part_fresh(again_of(first_of(h[q])),
+    run[j].route)`, no packet since). Asked of `run_ok` at every clock-read unit; `server.rs` keeps it at turn boundaries (`serve_again`'s
+    ensures already give the skip).
+  - Only a datagram unit may break it. For the others: short(new) ==> short(old) is needed (no lemma yet; `cids_kept` keeps `active_spec` and
+    `redraw_at`, the handshake and the peer's parameters come only by packets).
+  - Then: `!part_fresh` + `routes_held` ==> a candidate is in the table ==> a drawn ID (`id_draw_repeated`) or a live client's first ID
+    (`client_id_drawn`; check the table drops it with the life). Work-pool IDs cannot clash (`clashes`, the turn does nothing then).
+- *the excuse*: `lives_asleep`/`moves` ask `asleep_ok_in`, `uses_rest` excuses `NewId` as a whole, `full_duty` goes.
