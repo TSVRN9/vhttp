@@ -137,3 +137,7 @@ Checked at ac40c19ff (cl-gone2 6915fb1fb merged; born closed with a `max_ack_del
 `shell/{born_shut,born_rtt,gone_lift,gone_idle,gone_stop,gone_tls,gone_held,gone_still,gone_kept,gone,act_ok,over,gone_home,gone_first,
 gone_closed}`, `cargo test --workspace`, the cheap gates (`carryovers` red on the `cl-asleep2` roadmap row, as at the base). Not run: the
 whole `shell`, five seeds, ct-check.
+
+Checked at e2b65f5e7 (closing packet not first of its datagram, no ACK up to it): whole `quictls`,
+`shell/{gone_lead,gone_idle,gone_first,gone_closed,gone_took,home_run,act_ok}`, `cargo test --workspace`, the cheap gates; seeds 1-4 of
+`gone_lead`, `gone_idle` by its agent. Not run: the whole `shell`, ct-check.
