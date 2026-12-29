@@ -176,6 +176,54 @@ proof fn lemma_la_step(a: LdState, act: LdAct, b: LdState, k: PacketKind)
 {
 }
 
+/// Between two steps of a run the largest number acknowledged of a space only rises.
+proof fn lemma_la_on(r: LdRun, k: PacketKind, m: int, n: int)
+    requires
+        ld_ok(r),
+        0 <= m <= n <= r.steps.len(),
+    ensures
+        r.at(m).la.len() == 3,
+        r.at(n).la.len() == 3,
+        r.at(m).la[sp(k)] matches Some(y) ==> (r.at(n).la[sp(k)] matches Some(z) && y <= z),
+    decreases n,
+{
+    super::ld_told::lemma_shape(r, m);
+    super::ld_told::lemma_shape(r, n);
+    if m < n {
+        lemma_la_on(r, k, m, n - 1);
+        assert(ld_step(r.at(n - 1), r.steps[n - 1].act, r.at(n))) by {
+            reveal(ld_ok);
+        }
+        lemma_la_step(r.at(n - 1), r.steps[n - 1].act, r.at(n), k);
+    }
+}
+
+/// So does the connection's, of 1-RTT, as loss recovery's history goes on.
+pub proof fn lemma_la_grew(o: SpecConn, n: SpecConn)
+    requires
+        conn_ld_ok(o),
+        conn_ld_ok(n),
+        n.ld.grew(o.ld),
+    ensures
+        o.v_sent(PacketKind::OneRtt).largest_acked matches Some(y) ==> (n.v_sent(PacketKind::OneRtt).largest_acked matches Some(z) && y <= z),
+{
+    let k = PacketKind::OneRtt;
+    super::conn_vocab::unfold::lemma_unfold_v_sent(o, k);
+    super::conn_vocab::unfold::lemma_unfold_v_sent(n, k);
+    reveal(conn_ld_ok);
+    reveal(LdRun::grew);
+    let m = o.ld.steps.len() as int;
+    assert(n.ld.at(m) == o.ld.now_state()) by {
+        assert(n.ld.steps.subrange(0, m) == o.ld.steps);
+        if m > 0 {
+            assert(n.ld.steps.subrange(0, m)[m - 1] == n.ld.steps[m - 1]);
+        }
+    }
+    lemma_la_on(n.ld, k, m, n.ld.steps.len() as int);
+    assert(o.ld.now_state().la[2] == o.spaces.sent_1.largest_acked);
+    assert(n.ld.now_state().la[2] == n.spaces.sent_1.largest_acked);
+}
+
 /// The largest number acknowledged only rises, and is no less than what step `i` names.
 proof fn lemma_la_least(r: LdRun, k: PacketKind, i: int, n: int, x: u64)
     requires

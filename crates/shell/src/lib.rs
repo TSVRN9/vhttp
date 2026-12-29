@@ -70,6 +70,10 @@ pub mod ids_count;
 pub mod sent_order;
 #[cfg(verus_keep_ghost)]
 pub mod amps_low;
+#[cfg(verus_keep_ghost)]
+pub mod amps_named;
+#[cfg(verus_keep_ghost)]
+pub mod gone_held;
 pub mod attributed;
 pub mod backlog;
 pub mod blind;
@@ -145,6 +149,18 @@ pub mod paths_home;
 pub mod paths_burst;
 #[cfg(verus_keep_ghost)]
 pub mod paths_kept;
+#[cfg(verus_keep_ghost)]
+pub mod paths_rtt;
+#[cfg(verus_keep_ghost)]
+pub mod paths_load;
+#[cfg(verus_keep_ghost)]
+pub mod paths_calm;
+#[cfg(verus_keep_ghost)]
+pub mod paths_fated;
+#[cfg(verus_keep_ghost)]
+pub mod paths_pto;
+#[cfg(verus_keep_ghost)]
+pub mod paths_lasting;
 #[cfg(verus_keep_ghost)]
 pub mod paths_counted;
 #[cfg(verus_keep_ghost)]
@@ -257,7 +273,11 @@ pub mod gone;
 #[cfg(verus_keep_ghost)]
 pub mod gone_first;
 #[cfg(verus_keep_ghost)]
+pub mod gone_home;
+#[cfg(verus_keep_ghost)]
 pub mod gone_kept;
+#[cfg(verus_keep_ghost)]
+pub mod gone_reset;
 #[cfg(verus_keep_ghost)]
 pub mod gone_lift;
 #[cfg(verus_keep_ghost)]
@@ -269,15 +289,24 @@ pub mod gone_took;
 #[cfg(verus_keep_ghost)]
 pub mod born_rtt;
 #[cfg(verus_keep_ghost)]
+pub mod born_shut;
+#[cfg(verus_keep_ghost)]
 pub mod gone_closed;
 #[cfg(verus_keep_ghost)]
 pub mod gone_stop;
 #[cfg(verus_keep_ghost)]
+pub mod gone_tls;
+#[cfg(verus_keep_ghost)]
 pub mod gone_idle;
+/// "Numbers used up", of a state dropped: a connection that its numbers closed had acts that `master::spent` says so of.
+#[cfg(verus_keep_ghost)]
+pub mod gone_pn;
 #[cfg(verus_keep_ghost)]
 pub mod quits_told;
 #[cfg(verus_keep_ghost)]
 pub mod gone_waited;
+#[cfg(verus_keep_ghost)]
+pub mod gone_moved;
 #[cfg(verus_keep_ghost)]
 pub mod open_until;
 #[cfg(verus_keep_ghost)]

@@ -546,15 +546,16 @@ pub trait ConnApi: Sized {
     ;
 
     /// The client's transport parameters, as TLS delivered them (RFC 9000 §7.3, §7.4).
-    fn on_peer_params(&mut self, tp: &TransportParams, now: u64, Tracked(b): Tracked<&mut Budget>)
+    fn on_peer_params(&mut self, tp: &TransportParams, first: Option<u64>, now: u64, Tracked(b): Tracked<&mut Budget>)
         requires
+            first matches Some(c) ==> c <= VARINT_MAX,
             old(self).wf(),
             peer_tp_wf(tp@),
             old(b).n() >= x_conn(0),
         ensures
             sized() && Self::capped() ==> final(b).asked() <= old(b).asked() + m_c_params(),
             final(self).wf(),
-            conn_step_on_peer_params(old(self).view(), final(self).view(), *tp, now),
+            conn_step_on_peer_params(old(self).view(), final(self).view(), *tp, first, now),
             old(b).n() - final(b).n() <= x_conn(0),
     ;
 
@@ -1006,7 +1007,7 @@ pub open spec fn conn_sat(z: SpecConn, zc: SpecConn, tp: TransportParams, tp_pee
     &&& !(z.v_phase_spec() is Open)
     &&& conn_step_crypto_drop(z, z)
     &&& peer_tp_wf(tp_peer@)
-    &&& conn_step_on_peer_params(z, z, tp_peer, 0)
+    &&& conn_step_on_peer_params(z, z, tp_peer, None, 0)
     &&& conn_step_on_handshake_complete(z, z, Seq::empty(), 0, sat_rand())
     &&& conn_step_on_tls_alert(z, z, 0, 0)
     &&& conn_step_stream_write(z, z, 0, Seq::empty(), false, Err(()))
@@ -1264,7 +1265,7 @@ pub open spec fn conn_sat_open_trace(w: SatOpen) -> bool {
     &&& plain_wf(sat_first(w.zp.v_odcid_spec()))
     &&& conn_step_accept(sat_first(w.zp.v_odcid_spec()), 1200, 0, 0, sat_rand(), w.tp, Some(w.zp))
     &&& peer_tp_wf(w.tp_peer@)
-    &&& conn_step_on_peer_params(w.zp, w.zq, w.tp_peer, 0)
+    &&& conn_step_on_peer_params(w.zp, w.zq, w.tp_peer, None, 0)
     &&& conn_step_on_handshake_complete(w.zy, w.zo, sat_h3(), 0, sat_rand())
     &&& conn_step_on_handshake_complete(w.zq, w.zx, sat_h2(), 0, sat_rand())
     &&& plain_wf(w.pkt)
@@ -1293,7 +1294,7 @@ pub open spec fn conn_sat_open_at(z: SpecConn, tp_peer: TransportParams) -> bool
     &&& 0 >= v_crypto_read_len(z, PacketKind::Initial, 0)
     &&& conn_step_crypto_read(z, z, PacketKind::Initial, 0, Seq::empty(), Seq::empty())
     &&& conn_step_crypto_write(z, z, PacketKind::Initial, Seq::empty())
-    &&& conn_step_on_peer_params(z, z, tp_peer, 0)
+    &&& conn_step_on_peer_params(z, z, tp_peer, None, 0)
     &&& conn_step_on_handshake_complete(z, z, sat_h3(), 0, sat_rand())
     &&& conn_step_poll_cid_updates(z, z, Seq::empty(), Seq::empty())
     &&& conn_step_on_reset_candidate(z, z, Seq::new(16, |_i: int| 0u8), 0)

@@ -62,8 +62,6 @@ pub mod evict;
 #[cfg(verus_keep_ghost)]
 pub mod open_kinds;
 /// A history with nothing sent has the initial round trip.
-#[cfg(verus_keep_ghost)]
-pub mod ld_born;
 /// RFC 9002 over a connection's whole life: every step its loss recovery took.
 pub mod ld_run;
 pub mod ld_told;
@@ -120,6 +118,8 @@ pub mod ld_from;
 pub mod ld_named;
 #[cfg(verus_keep_ghost)]
 pub mod ld_path;
+#[cfg(verus_keep_ghost)]
+pub mod ld_begun;
 #[cfg(verus_keep_ghost)]
 pub mod ld_rtt;
 #[cfg(verus_keep_ghost)]

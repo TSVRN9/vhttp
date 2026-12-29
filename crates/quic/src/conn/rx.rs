@@ -1258,7 +1258,7 @@ impl Connection {
             packets@.len() == 0 && o.phase_spec() is Open ==> (!(error matches Some((_, h)) && o.gate_spec(path, len, &h)) ==> m.phase_spec() is Open),
             m.now == crate::api_spec::ld_run::clamped(now, o.now),
             Connection::dgram_out(o, m),
-            Connection::rx_steps(o, m, RxCx { path, packets: crate::protect::plains_view(packets@), now: m.now, tp: o.peer_ack_tp_spec(), len: len as nat, rand: rand@ }),
+            Connection::rx_steps(o, m, RxCx { path, packets: crate::protect::plains_view(packets@), now: m.now, tp: o.peer_ack_tp_spec(), at: o.paths.active_spec(), len: len as nat, rand: rand@ }),
             m.crypto_came(o, crate::protect::plains_view(packets@)) ==> c.crypto_came(o, crate::protect::plains_view(packets@)),
             m.crypto_came(o, crate::protect::plains_view(packets@)),
             c.rx_rec_req(o, path) == m.rx_rec_req(o, path),
@@ -1273,7 +1273,7 @@ impl Connection {
         let pv = crate::protect::plains_view(packets@);
         Connection::lemma_shut_logs_none(o, c, path, len, now, pv, crate::protect::error_view(error));
         Connection::lemma_relogged_rest(o, m, c, path, len, pv, error, rand@);
-        Connection::lemma_dgram_recs(o, c, RxCx { path, packets: pv, now: c.now, tp: o.peer_ack_tp_spec(), len: len as nat, rand: rand@ });
+        Connection::lemma_dgram_recs(o, c, RxCx { path, packets: pv, now: c.now, tp: o.peer_ack_tp_spec(), at: o.paths.active_spec(), len: len as nat, rand: rand@ });
     }
 
     /// A connection that is not open logs no packet.
@@ -1548,6 +1548,7 @@ impl Connection {
                 packets: crate::protect::plains_view(packets@),
                 now: final(self).now,
                 tp: old(self).peer_ack_tp_spec(),
+                at: old(self).paths.active_spec(),
                 len: datagram_len as nat,
                 rand: rand@,
             }),
@@ -1605,7 +1606,7 @@ impl Connection {
             Connection::ev_load(o, c) == 0,
             Connection::dgram_out(o, c),
             c.crypto_came(o, pv),
-            Connection::rx_steps(o, c, RxCx { path, packets: pv, now: c.now, tp: o.peer_ack_tp_spec(), len: len as nat, rand }),
+            Connection::rx_steps(o, c, RxCx { path, packets: pv, now: c.now, tp: o.peer_ack_tp_spec(), at: o.paths.active_spec(), len: len as nat, rand }),
             c.took_all(o, path, len, pv, e),
     {
         Connection::lemma_retired_same(o, c);
@@ -1616,7 +1617,7 @@ impl Connection {
         Connection::lemma_ended_same(o, c);
         Connection::lemma_rx_cut(o, c);
         reveal(Connection::dgram_frame);
-        let cx = RxCx { path, packets: pv, now: c.now, tp: o.peer_ack_tp_spec(), len: len as nat, rand };
+        let cx = RxCx { path, packets: pv, now: c.now, tp: o.peer_ack_tp_spec(), at: o.paths.active_spec(), len: len as nat, rand };
         Connection::lemma_still_struct(o, c, path);
         Connection::lemma_work_still(o, c, cx);
         crate::api_spec::path_heard::lemma_heard_same(o.paths, c.paths, Seq::empty(), o.hs_path, cx, true);
@@ -1666,6 +1667,7 @@ impl Connection {
             sc.paths.active_spec() == o.paths.active_spec(),
             o.wf(),
             cx.len == len,
+            cx.at == sc.paths.active_spec(),
             sc == (Connection { now: sc.now, chal_used: sc.chal_used, paths: sc.paths, ..o }),
             sc.paths.has(cx.path) == o.paths.has(cx.path),
             !o.paths.has(cx.path) ==> sc.paths == o.paths,
@@ -1788,6 +1790,7 @@ impl Connection {
                 packets: crate::protect::plains_view(packets@),
                 now: final(self).now,
                 tp: old(self).peer_ack_tp_spec(),
+                at: old(self).paths.active_spec(),
                 len: datagram_len as nat,
                 rand: rand@,
             }),
@@ -1821,7 +1824,7 @@ impl Connection {
             assert(forall|h: PlainPacket| sc.gate_spec(path, datagram_len, &h) == old(self).gate_spec(path, datagram_len, &h));
             Connection::lemma_room_kept(*old(self), sc, 0, g, g);
         }
-        let ghost cx = RxCx { path, packets: pv, now: sc.now, tp: sc.peer_ack_tp_spec(), len: datagram_len as nat, rand: rand@ };
+        let ghost cx = RxCx { path, packets: pv, now: sc.now, tp: sc.peer_ack_tp_spec(), at: sc.paths.active_spec(), len: datagram_len as nat, rand: rand@ };
         self.on_counted_all_b(path, datagram_len, known, packets, error, rand, Tracked(bud), Ghost(cx));
         proof {
             Connection::lemma_arrived_all(*old(self), sc, *self, datagram_len, crate::protect::error_view(error), cx);
@@ -1852,6 +1855,7 @@ impl Connection {
             cx.path == path,
             cx.now == old(self).now,
             cx.tp == old(self).peer_ack_tp_spec(),
+            cx.at == old(self).paths.active_spec(),
             old(self).wf(),
             old(self).crypto_room(plains_crypto(crate::protect::plains_view(packets@))),
             old(self).settled(),
@@ -1963,6 +1967,7 @@ impl Connection {
             cx.path == path,
             cx.now == old(self).now,
             cx.tp == old(self).peer_ack_tp_spec(),
+            cx.at == old(self).paths.active_spec(),
             old(self).wf(),
             old(self).crypto_room(plains_crypto(crate::protect::plains_view(packets@))),
             old(self).settled(),
@@ -2090,6 +2095,7 @@ impl Connection {
             cx.path == path,
             cx.now == old(self).now,
             cx.tp == old(self).peer_ack_tp_spec(),
+            cx.at == old(self).paths.active_spec(),
             old(self).wf(),
             old(self).crypto_room(plains_crypto(crate::protect::plains_view(packets@))),
             old(self).settled(),
@@ -2329,6 +2335,7 @@ impl Connection {
             cx.now == now,
             now == old(self).now,
             cx.tp == old(self).peer_ack_tp_spec(),
+            cx.at == old(self).paths.active_spec(),
             old(self).wf(),
             old(self).settled(),
             old(self).phase_spec() is Open,
@@ -2393,6 +2400,12 @@ impl Connection {
             assert(crate::protect::plains_view(ps).take(0) =~= Seq::<SpecPlain>::empty());
             lemma_packets_none(s1.view_spec(), path, datagram_len, first@, crate::protect::plains_view(ps));
         }
+        // RFC 9002 §6.1.2: the path whose time threshold the datagram's ACK frames use, whatever a frame before them moves the connection to.
+        proof {
+            assert(self.paths.wf()) by { reveal(parts::wf_parts); }
+            self.paths.lemma_wf();
+        }
+        let at = self.paths.active();
         for p in it: packets
             invariant
                 Connection::asks_rx(s1, old(bud).asked(), *self, bud.asked(), plains_ask(crate::protect::plains_view(ps), it.index() as int)),
@@ -2404,6 +2417,8 @@ impl Connection {
                 cx.packets == crate::protect::plains_view(ps),
                 cx.path == path,
                 cx.now == now,
+                cx.at == at,
+                self.paths.has(at),
                 cx.rand == rand@,
                 cx.len == datagram_len,
                 cx.tp == s1.peer_ack_tp_spec(),
@@ -2445,7 +2460,7 @@ impl Connection {
                 lemma_takes(crate::protect::plains_view(ps), i);
                 Connection::lemma_room_kept(s1, *self, plains_crypto(crate::protect::plains_view(ps).take(i)), frames_crypto(pv.frames), g);
             }
-            let r = self.on_counted_one_b(path, datagram_len, known, first, p, now, rand, Tracked(bud), Ghost(cx), Ghost(i));
+            let r = self.on_counted_one_b(path, datagram_len, known, first, p, now, at, rand, Tracked(bud), Ghost(cx), Ghost(i));
             proof {
                 Connection::lemma_asks_packet(s1, old(bud).asked(), b, ab, *self, bud.asked(), crate::protect::plains_view(ps), i);
                 Connection::lemma_pkts_turn(s1, b, *self, path, datagram_len, first@, crate::protect::plains_view(ps), i, r);
@@ -2491,6 +2506,7 @@ impl Connection {
         first: &[u8],
         p: PlainPacket,
         now: u64,
+        at: PathId,
         rand: &[u8; RAND_LEN],
         Tracked(bud): Tracked<&mut Budget>,
         Ghost(cx): Ghost<RxCx>,
@@ -2506,6 +2522,8 @@ impl Connection {
             cx.now == now,
             now == old(self).now,
             cx.tp == old(self).peer_ack_tp_spec(),
+            cx.at == at,
+            old(self).paths.has(at),
             old(self).wf(),
             old(self).settled(),
             old(self).phase_spec() is Open,
@@ -2568,7 +2586,7 @@ impl Connection {
                 Connection::lemma_asks_kept(*old(self), old(bud).asked(), *self, bud.asked(), 0);
             }
             let ghost a1 = bud.asked();
-            let r = self.on_gated_one_b(path, datagram_len, known, p, now, rand, Tracked(bud), Ghost(cx), Ghost(i), Ghost(first@));
+            let r = self.on_gated_one_b(path, datagram_len, known, p, now, at, rand, Tracked(bud), Ghost(cx), Ghost(i), Ghost(first@));
             proof {
                 Connection::lemma_one_stopped(*old(self), *self, path, datagram_len, first@, cx.packets[i], r);
                 Connection::lemma_asks_then(*old(self), old(bud).asked(), *old(self), a1, *self, bud.asked(), 0, crate::api_spec::mem_ask::m_c_load() * crate::crypto_count::plain_load(p@));
@@ -2991,6 +3009,7 @@ impl Connection {
         known: bool,
         p: PlainPacket,
         now: u64,
+        at: PathId,
         rand: &[u8; RAND_LEN],
         Tracked(bud): Tracked<&mut Budget>,
         Ghost(cx): Ghost<RxCx>,
@@ -3007,6 +3026,8 @@ impl Connection {
             cx.now == now,
             now == old(self).now,
             cx.tp == old(self).peer_ack_tp_spec(),
+            cx.at == at,
+            old(self).paths.has(at),
             old(self).wf(),
             old(self).settled(),
             old(self).phase_spec() is Open,
@@ -3067,7 +3088,7 @@ impl Connection {
         //# changes made during that processing.
         proof { Connection::lemma_admitted(*old(self), b2, g); }
         let hs = matches!(p.kind, PacketKind::Handshake);
-        let r = self.on_packet_b(path, p, now, rand, Tracked(bud), Ghost(cx), Ghost(i));
+        let r = self.on_packet_b(path, p, now, at, rand, Tracked(bud), Ghost(cx), Ghost(i));
         let ghost e1 = if r is Err || !(self.phase_spec() is Open) {
             choose|e: Seq<RxRecEv>| #[trigger] Connection::rx_frames_work(b2, *self, e, cx, i, false)
         } else {
@@ -3182,6 +3203,7 @@ impl Connection {
         path: PathId,
         p: PlainPacket,
         now: u64,
+        at: PathId,
         rand: &[u8; RAND_LEN],
         Tracked(bud): Tracked<&mut Budget>,
         Ghost(cx): Ghost<RxCx>,
@@ -3195,6 +3217,8 @@ impl Connection {
             cx.now == now,
             now == old(self).now,
             cx.tp == old(self).peer_ack_tp_spec(),
+            cx.at == at,
+            old(self).paths.has(at),
             cx.packets[i] == p@,
             old(self).wf(),
             old(self).settled(),
@@ -3267,7 +3291,7 @@ impl Connection {
             assert(eliciting == crate::payload::frames_elicit(p@.frames)) by { lemma_elicit_view(frames@); }
             assert(non_probing == !crate::api_spec::conn_paths::frames_probe(p@.frames)) by { lemma_probe_view(frames@); }
         }
-        let f = self.on_frames_b(k, path, dcid.as_slice(), frames, now, rand, Tracked(bud), Ghost(cx), Ghost(i));
+        let f = self.on_frames_b(k, path, dcid.as_slice(), frames, now, at, rand, Tracked(bud), Ghost(cx), Ghost(i));
         let ghost s1 = *self;
         let ghost e1 = choose|e: Seq<RxRecEv>| #[trigger] Connection::rx_frames_work(*old(self), s1, e, cx, i, f is Ok);
         proof {
@@ -3640,6 +3664,7 @@ impl Connection {
         dcid: &[u8],
         frames: Vec<Frame>,
         now: u64,
+        at: PathId,
         rand: &[u8; RAND_LEN],
         Tracked(bud): Tracked<&mut Budget>,
         Ghost(cx): Ghost<RxCx>,
@@ -3653,6 +3678,8 @@ impl Connection {
             cx.now == now,
             now == old(self).now,
             cx.tp == old(self).peer_ack_tp_spec(),
+            cx.at == at,
+            old(self).paths.has(at),
             cx.packets[i].frames == frames_view(frames@),
             cx.packets[i].kind == k,
             old(self).wf(),
@@ -3742,6 +3769,8 @@ impl Connection {
                 b0 + self.open_debt() <= bud.n() + c_frames(frames_view(fs).take(it.index() as int)) + old(self).open_debt(),
                 self.phase_spec() is Open,
                 self.paths.has(path),
+                cx.at == at,
+                self.paths.has(at),
                 it.seq() == fs,
                 frames_received(frames_view(fs), k),
                 dcid@.len() <= MAX_CID_LEN,
@@ -3765,7 +3794,7 @@ impl Connection {
             }
             proof { self.lemma_slack_kept(*old(self), path); }
             tick(Tracked(bud), 1);
-            let r = self.on_frame_b(k, path, dcid, &f, now, rand, Tracked(bud), Ghost(cx), Ghost(i), Ghost(x));
+            let r = self.on_frame_b(k, path, dcid, &f, now, at, rand, Tracked(bud), Ghost(cx), Ghost(i), Ghost(x));
             proof {
                 Connection::lemma_frames_turn(*old(self), s0, *self, k, dcid@, frames_view(fs), x, r);
                 Connection::lemma_dgram_frame_keys(s0, *self);
@@ -3834,6 +3863,7 @@ impl Connection {
         dcid: &[u8],
         f: &Frame,
         now: u64,
+        at: PathId,
         rand: &[u8; RAND_LEN],
         Tracked(bud): Tracked<&mut Budget>,
         Ghost(cx): Ghost<RxCx>,
@@ -3856,6 +3886,8 @@ impl Connection {
             cx.now == now,
             now == old(self).now,
             cx.tp == old(self).peer_ack_tp_spec(),
+            cx.at == at,
+            old(self).paths.has(at),
             frame_wf(f@),
             frame_permitted(spec_frame_type(f@), k),
             !(f@ is HandshakeDone),
@@ -3930,7 +3962,7 @@ impl Connection {
             // QC6-CUT5: the ACK runs on `rs` (RFC 9002 A.7; lazy reporting drained by `backlog_step`, ruling L-QC-1).
             // QC6CUT6-R7: a PATH_RESPONSE's §9.4 reset of the validated path's slot on `rs`.
             Frame::Ack(_) | Frame::PathResponse(_) => {
-                let r = self.on_frame_rec_b(k, path, f, now, rand, Tracked(bud), Ghost(cx), Ghost(i), Ghost(j));
+                let r = self.on_frame_rec_b(k, path, f, now, at, rand, Tracked(bud), Ghost(cx), Ghost(i), Ghost(j));
                 proof { evs = choose|e: Seq<RxRecEv>| #[trigger] Connection::rx_frame_work(*old(self), *self, e, cx, i, j, r is Ok); }
                 proof { super::rx_frames::lemma_verdict_rec(lim, dcid@, f@, r); }
                 r
@@ -4182,6 +4214,7 @@ impl Connection {
         path: PathId,
         f: &Frame,
         now: u64,
+        at: PathId,
         rand: &[u8; RAND_LEN],
         Tracked(bud): Tracked<&mut Budget>,
         Ghost(cx): Ghost<RxCx>,
@@ -4202,6 +4235,8 @@ impl Connection {
             cx.now == now,
             now == old(self).now,
             cx.tp == old(self).peer_ack_tp_spec(),
+            cx.at == at,
+            old(self).paths.has(at),
             f@ is Ack || f@ is PathResponse,
             frame_wf(f@),
             frame_permitted(spec_frame_type(f@), k),
@@ -4259,7 +4294,7 @@ impl Connection {
                 proof {
                     assert(c_frame(f@) == c_rs_ack(a.ranges@.len() as nat));
                 }
-                let r = self.on_ack_frame_rs(k, a, now, Tracked(bud));
+                let r = self.on_ack_frame_rs(k, a, now, at, Tracked(bud));
                 proof {
                     reveal(Connection::dgram_frame);
                     Connection::lemma_base_struct(*old(self), *self, path);

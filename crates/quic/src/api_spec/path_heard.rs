@@ -253,6 +253,11 @@ pub open spec fn ev_chals(evs: Seq<RxRecEv>, packets: Seq<SpecPlain>) -> Seq<Seq
     }
 }
 
+/// Packet `i` was processed: recorded (`Burst`), or it ended the connection, and the Initial space went with it (RFC 9001 §4.9.1).
+pub open spec fn handshake_done(evs: Seq<RxRecEv>, i: nat) -> bool {
+    evs.contains(RxRecEv::Burst(i)) || evs.contains(RxRecEv::DiscardInitial(i))
+}
+
 /// Event `e` of path `q` has its cause in the datagram `cx`, whose packets' work was `evs`; `hs` is the handshake's path.
 pub open spec fn path_ev_ok(e: AmpEv, q: PathId, evs: Seq<RxRecEv>, hs: PathId, cx: RxCx) -> bool {
     match e {
@@ -264,7 +269,7 @@ pub open spec fn path_ev_ok(e: AmpEv, q: PathId, evs: Seq<RxRecEv>, hs: PathId, 
         //# Once an
         //# endpoint has successfully processed a Handshake packet from the peer,
         //# it can consider the peer address to have been validated.
-        AmpEv::Validated => q == hs && exists|i: nat| #[trigger] evs.contains(RxRecEv::Burst(i)) && i < cx.packets.len()
+        AmpEv::Validated => q == hs && exists|i: nat| #[trigger] handshake_done(evs, i) && i < cx.packets.len()
             && cx.packets[i as int].kind is Handshake,
         AmpEv::Used(x) => q == cx.path && exists|i: int| 0 <= i < cx.packets.len() && (#[trigger] cx.packets[i]).dcid == x,
         AmpEv::Started { data, now } => now == cx.now && drawn(cx.rand, data),
@@ -539,16 +544,21 @@ pub proof fn lemma_heard_moved(a: Paths, b: Paths, evs: Seq<RxRecEv>, g: RxRecEv
     let e = evs.push(g);
     assert(e.drop_last() =~= evs);
     assert(ev_chals(e, cx.packets) == ev_chals(evs, cx.packets));
-    assert forall|i: nat| evs.contains(RxRecEv::Burst(i)) implies #[trigger] e.contains(RxRecEv::Burst(i)) by {
-        let y = choose|y: int| 0 <= y < evs.len() && evs[y] == RxRecEv::Burst(i);
-        assert(e[y] == evs[y]);
+    assert forall|i: nat| handshake_done(evs, i) implies #[trigger] handshake_done(e, i) by {
+        if evs.contains(RxRecEv::Burst(i)) {
+            let y = choose|y: int| 0 <= y < evs.len() && evs[y] == RxRecEv::Burst(i);
+            assert(e[y] == evs[y]);
+        } else {
+            let y = choose|y: int| 0 <= y < evs.len() && evs[y] == RxRecEv::DiscardInitial(i);
+            assert(e[y] == evs[y]);
+        }
     }
     assert forall|q: PathId, n: int| tr(a, q).len() <= n < tr(b, q).len() implies path_ev_ok(#[trigger] tr(b, q)[n], q, e, hs, cx) by {
         let v = tr(b, q)[n];
         assert(path_ev_ok(v, q, evs, hs, cx));
         if v is Validated {
-            let i = choose|i: nat| #[trigger] evs.contains(RxRecEv::Burst(i)) && i < cx.packets.len() && cx.packets[i as int].kind is Handshake;
-            assert(e.contains(RxRecEv::Burst(i)));
+            let i = choose|i: nat| #[trigger] handshake_done(evs, i) && i < cx.packets.len() && cx.packets[i as int].kind is Handshake;
+            assert(handshake_done(e, i));
         }
     }
     assert forall|y: int| 0 <= y < e.len() implies ((#[trigger] e[y]) matches RxRecEv::Validated(q, i, j)
@@ -585,14 +595,14 @@ pub proof fn lemma_heard_cat(a: Paths, b: Paths, c: Paths, e1: Seq<RxRecEv>, e2:
             assert(v == tr(b, q)[n]);
             assert(path_ev_ok(tr(b, q)[n], q, e1, hs, cx));
             if v is Validated {
-                let i = choose|i: nat| #[trigger] e1.contains(RxRecEv::Burst(i)) && i < cx.packets.len() && cx.packets[i as int].kind is Handshake;
-                assert(e.contains(RxRecEv::Burst(i)));
+                let i = choose|i: nat| #[trigger] handshake_done(e1, i) && i < cx.packets.len() && cx.packets[i as int].kind is Handshake;
+                assert(handshake_done(e, i));
             }
         } else {
             assert(path_ev_ok(v, q, e2, hs, cx));
             if v is Validated {
-                let i = choose|i: nat| #[trigger] e2.contains(RxRecEv::Burst(i)) && i < cx.packets.len() && cx.packets[i as int].kind is Handshake;
-                assert(e.contains(RxRecEv::Burst(i)));
+                let i = choose|i: nat| #[trigger] handshake_done(e2, i) && i < cx.packets.len() && cx.packets[i as int].kind is Handshake;
+                assert(handshake_done(e, i));
             }
         }
     }

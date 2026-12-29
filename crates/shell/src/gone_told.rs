@@ -1142,7 +1142,7 @@ proof fn lemma_addrs_next(old: SpecServer, u: Unit, new: SpecServer, c: ConnId)
 
 /// The datagram that slot `c` heard is its life's.
 #[verifier::spinoff_prover]
-proof fn lemma_heard_own(old: SpecServer, u: Unit, new: SpecServer, w: World, c: ConnId)
+pub proof fn lemma_heard_own(old: SpecServer, u: Unit, new: SpecServer, w: World, c: ConnId)
     requires
         world_ok(old, w),
         unit_ok(old, u, new),
@@ -1162,7 +1162,7 @@ proof fn lemma_heard_own(old: SpecServer, u: Unit, new: SpecServer, w: World, c:
 
 /// The slot a unit makes has the one address its datagram came from.
 #[verifier::spinoff_prover]
-proof fn lemma_born_own(old: SpecServer, u: Unit, new: SpecServer, w: World, c: ConnId)
+pub proof fn lemma_born_own(old: SpecServer, u: Unit, new: SpecServer, w: World, c: ConnId)
     requires
         unit_ok(old, u, new),
         !old.slots.contains_key(c) && new.slots.contains_key(c),
@@ -1232,7 +1232,7 @@ proof fn lemma_addrs_step(h: Seq<Ev>, old: SpecServer, u: Unit, new: SpecServer,
     reveal(addrs_came);
 }
 
-proof fn lemma_addrs_upto(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, k: int)
+pub(crate) proof fn lemma_addrs_upto(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, k: int)
     requires
         server_ok_run(h, cfg, run, units),
         0 <= k <= units.len(),

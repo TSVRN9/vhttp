@@ -56,3 +56,88 @@ docs/rca/2026-12-28-abandoned-challenge-answer.md. Both fixed in the server; the
   a client that stays at an address and answers no challenge. Sent back to the coordinator.
 - What the gap is: `validated` and `confirms` only turn once, so an answer ignored on a path already validated changes neither (it may
   still change `carried_full`). The gap is of paths never validated.
+
+## Step 4 (`paths_rtt`, `paths_load`): flight and the unmet addresses proved; round trip and window not
+
+Proved, at every view of an open slot, however often the client moved (`paths_rtt::lemma_paths_flights`):
+- recovery keeps a round trip and a controller for every path of the slot's table (`quic::api_spec::ld_begun`,
+  `quictls::qsg::paths::lemma_begun_receive`, `paths_load::lemma_begun_upto`);
+- each such path's bytes in flight are what the acts have to its address (`paths_load`, over `ld_aloft::lemma_load_on`);
+- an address with no path has `rtt_init()`, the initial window and nothing in flight;
+- no two paths of the table are to one address (`slot_paths::addrs_apart`).
+Premise: `home_lasting::all_lasting` of the life's acts (step 6), for the window of an address with no path.
+No premise about abandoned challenges is needed for these. The induction over views does not use the weave, so a change
+to `woven::whole_one` for units that close a connection does not touch it.
+
+Not proved: `s.v.rtt[q] == rtt(..)` and `same_window(cc(..), s.v.cc[q])`.
+- A packet with two or more ACK frames: whether a later frame gives a sample depends on what an earlier one declared lost
+  (`master::fate`), which reads the delay of `current_path(acts before the packet)`; recovery uses the path active as the
+  datagram arrived. So the round trip needs `current_path(acts before the datagram)` to be the active path then
+  (not proved for a client that moves: `roads::roads_told` says it only of units with a packet to follow; a validation
+  that fails and takes the connection back is not in it).
+- (Fixed: an ACK after a NEW_CONNECTION_ID that moved the connection took the new path's threshold; recovery now takes
+  the path active as the datagram arrived. docs/rca/2026-12-28-ack-after-a-move-took-the-new-paths-threshold.md.)
+- Both the round trip and the window reset on `master::confirms`, recovery on `LdAct::Reset`. That the two happen at
+  the same packets is proved only of a client that never moved (which has no challenge at all). Over several paths it
+  needs a history where no path's challenge list overflowed (`path::MAX_PAST`, row mm-past-full).
+
+## Steps 5 and 6 (session recpaths2, branch phase-cl-recpaths2)
+
+**`paths_told` at each view is not enough to prove them.** Inside a unit, `fate`, `lost_ok` and `settled` read the round trip as each ACK
+frame and each loss leaves it, and whether a later ACK frame samples depends on what an earlier one declared lost. `home::sync` carries the
+round trip, the largest acknowledged, `waits`, `nears` and the rulings as one invariant, entry by entry of a unit's log
+(`home_log::lemma_unit_level`). So the round trip of step 4 and step 5 are one induction. What it needs over several paths:
+
+- `sync` over the table: `s.v.rtt[q] == rtt(acts, m[q])` of every path `q`, in place of the one path `z` of the one address `x`;
+- `current_path(acts before the datagram) == m[active path]`, which `fate` and `lost_ok` read and recovery does not (row mm-path-act);
+- `stands` without `one_addr`: each record on a path of the table (`recs::tied` has it).
+
+`Pto` and `Persist` sit on the same invariant (`home_fired` reads `home_run::home_slot` at the view; `Persist` of several paths has no
+proof on phase-cl-persist either, which proves it of a client that stayed). **None of `rulings`, `pto_due` or `lasts_anew` is proved of a
+client with several addresses; `order_left` is unchanged.** Of `verdict_left`, `decided_once` (proved of every life) is taken out: a
+moved client's `Acked` asks only `acked_rest` (space in use, `fated == Some(false)`), its `Lost` only `lost_rest` (space in use, the
+estimate, the reason); no longer that the packet was sent, counts and was not decided before.
+
+**Proved** (`paths_calm`): a step of recovery that no ACK frame makes and that starts no estimator or path keeps the round trip of every
+path of the table as the acts have it, persistent congestion included (`lemma_paths_calm`, over a stretch of a run
+`lemma_paths_calm_range`). It is the multi-path form of the round-trip part of `home::lemma_calm_step`, for the units that hear no
+datagram. It has no caller yet; its premise `batch_known` is what `recs::tied` says of records, not yet carried to the lost backlog.
+
+`paths_calm::lemma_paths_move`: a `Path`, `Reset` or `Sample` step makes no act and moves only its own path's estimator, and one that joins
+or starts again has `rtt_init`. With `lemma_paths_calm` this is every step's effect on a path's round trip but a `Sample` of that path
+itself, which needs the rulings (the induction over an ACK frame's steps, not started).
+
+`paths_fated` (several paths): one ACK frame keeps `mid_tab`, i.e. every path of the table `m` has `rtt_acked` to its address, the largest
+number named, and the records in flight are the tracked packets `fate` leaves undecided. `lemma_tab_ack` (an ACK) and `lemma_tab_other`
+(another frame). Premises: `addrs_apart(m)`; the road hypothesis `m[w] == current_path(acts before the datagram)` for the path `w` of
+quic's loss pass; no address of `m` is confirmed by the frames so far (that is a `Reset`). No caller yet: the walk over a datagram's
+steps (`fated::lemma_mid_upto`), the unit and the run are not done, and neither are the rulings.
+
+`paths_pto::lemma_tab_pto` (step 6, `Pto`, several paths): at a view, `pto_at` is `probe_on`, the time recovery's state gives by the round
+trip of the path `w` the connection is on. Premises: `pto_view` (the road hypothesis, `w`'s round trip as `paths_told` has it, `waits`,
+the PTO count, the spaces given up) and, in each space in use, `flight_told` (`paths_fated::aloft_tab` with `outstanding`). The walk
+(branch phase-cl-recpaths-walk) is to give them; no caller yet.
+
+`paths_lasting::lemma_tab_shown` (step 6, `Persist`, several paths): a step that declares persistent congestion on path `q` gives
+`lasts_anew` of the address `m[q]`. Premises: `abreast` (the records in flight and the acts' packets correspond, `tied` over the table),
+`known`, `level` at `m[q]`, `counted_anew`, the run facts `floored` and `ordered`, and `fresh`: a batch packet of the path's current epoch
+left after the address was last confirmed. `ld_persist::theorem_persistent` now says the two packets are of that epoch. No caller yet.
+
+`paths_lasting::lemma_tab_step_lasting`: a pump step keeps `all_lasting` of the acts, one `Persist` per declared path, so an induction over
+the steps can call it (`ripe`: `level`, `fresh` and the paths' estimators per declared path; `counted_anew` as `home_lasting` has it).
+
+## `gone_ok` of a client that moved (`gone_moved`, on phase-cl-goneshut 0aa4e402a, merged here)
+
+`gone_ok` reads a path only through `three_ptos` of the current one. The timer's arm, with the premises `paths_told` and `on_the_road` at
+the view: `lemma_moved_pto_low` (the connection's PTO is at least the acts' for that path), `lemma_moved_waited` (a timer that fired had
+waited in full) and `lemma_moved_late` (the acts after it keep `gone_ok`, while they forget no current path and move it nowhere).
+`gone_closed` and `gone_stop` share the road premise `stays(a, s+1)`: from the last live act on, the current path does not change and is
+not forgotten. One address gives it (`lemma_home_stays`); of a client that moved the view must. Their case analyses take it, and the arms
+`lemma_moved_packet`, `lemma_moved_ours` and `lemma_stop_cases` hold of any client.
+
+Not done, so `gone_excused` keeps `!one_address`:
+- the run-level halves of the timer and stop arms (`lift_from`, `lemma_kept_else`), which ask `stayed` at one address;
+- `closed_held` is stated `forall x: one_address(x) ==> ..`, vacuous for a moved client, and `gone_held` counts amplification per `x`:
+  both need restating over the current path;
+- the TLS and birth arms (`gone_tls`, born connections), which read `rtt(x)`;
+- the proof at the views of `paths_told`, `on_the_road` and `stays`.
