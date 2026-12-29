@@ -684,8 +684,8 @@ pub open spec fn aside_ok(v0: SpecServer, an: bool, t: Turn, v1: SpecServer, zn:
     &&& ring_grew(v0.backlog, t.mid) && ring_grew(t.mid, v1.backlog)
     &&& zn == an
     &&& aside_events(v0.hist, v1.hist, v0.last_now, v1.last_now)
-    // one that reads no clock runs no connection
-    &&& !clocked(v0, v1) ==> v1.timers == v0.timers
+    // one that reads no clock runs no connection, and takes none
+    &&& !clocked(v0, v1) ==> v1.timers == v0.timers && none_new(v0, v1)
 }
 
 /// The step from `v0` to `v1` began with a clock read.
@@ -1725,7 +1725,7 @@ pub proof fn lemma_sched_aside(r: Run, v0: SpecServer, an: bool, mid: Seq<ConnId
         ring_grew(v0.backlog, mid),
         ring_grew(mid, v1.backlog),
         aside_events(v0.hist, v1.hist, v0.last_now, v1.last_now),
-        !clocked(v0, v1) ==> v1.timers == v0.timers,
+        !clocked(v0, v1) ==> v1.timers == v0.timers && none_new(v0, v1),
         ended_ok(v0, v1),
     ensures
         run_at(q, v1, an),
@@ -1777,7 +1777,7 @@ pub proof fn lemma_sched_part(
         ring_grew(v0.backlog, mid),
         ring_grew(mid, v1.backlog),
         aside_events(v0.hist, v1.hist, v0.last_now, v1.last_now),
-        !clocked(v0, v1) ==> v1.timers == v0.timers,
+        !clocked(v0, v1) ==> v1.timers == v0.timers && none_new(v0, v1),
         ended_ok(v0, v1),
     ensures
         run_at(q, v1, an),

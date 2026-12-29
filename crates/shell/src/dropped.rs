@@ -326,6 +326,9 @@ pub open spec fn ended_ok(a: SpecServer, b: SpecServer) -> bool {
         b.slots[c].q,
     ) <= left_rank(a.slots[c].q)
     &&& queued(b)
+    // Row closed-wake: a slot that stays keeps a Closed connection so, and `swept_out` one so.
+    &&& forall|c: ConnId| #[trigger] b.slots.contains_key(c) && a.slots.contains_key(c) && a.slots[c].q.v_conn_spec().v_phase_spec() is Closed
+        ==> b.slots[c].q.v_conn_spec().v_phase_spec() is Closed && (swept_out(a.slots[c].q) ==> swept_out(b.slots[c].q))
 }
 
 pub open spec fn queued(v: SpecServer) -> bool {
@@ -349,6 +352,9 @@ pub proof fn lemma_ended_ok(a: SpecServer, b: SpecServer)
         b.slots[c].q,
     ) <= left_rank(a.slots[c].q) by {
         lemma_rank_kept(a, b, c);
+    }
+    assert forall|c: ConnId| #[trigger] b.slots.contains_key(c) && a.slots.contains_key(c) && a.slots[c].q.v_conn_spec().v_phase_spec() is Closed implies b.slots[c].q.v_conn_spec().v_phase_spec() is Closed && (swept_out(a.slots[c].q) ==> swept_out(b.slots[c].q)) by {
+        lemma_closed_kept(a, b, c);
     }
 }
 
