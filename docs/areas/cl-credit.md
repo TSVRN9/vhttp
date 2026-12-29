@@ -11,8 +11,18 @@
   (`streams::spent`). So no `done_soon` bound for `Data` was needed; one would have been false by pumps alone, as a pump serves one
   queue entry and an entry may hold only a FIN.
 
-## Left
-- A drained connection's slot closed at its timer and still in place owes `Wake` at the next clock read: no test written yet.
+## Left: the wake (row `closed-wake`), waiting for a ruling
+- A Closed connection keeps its slot until it is droppable. Its timer is gone (`next_timeout()` is `None`), so at each clock read
+  `Wake` is owed and `keeps` refuses it.
+- How long: `backlog_step` reaps one stream entry a pump (`streams::DeadStreams::reap`). Measured with a throwaway probe at quic's
+  level (64 peer streams, `close`, `on_timeout` far ahead, `retire`, events and CID updates polled): 66 `backlog_step` calls until
+  `is_droppable`. A queued connection is pumped once in up to 204 turns and `moves` allows 1024 for `Wake`. The drain period is time,
+  not turns, so it can end before any of those pumps.
+- So the two ruled fixes do not work: the closing unit cannot free it (the teardown is bounded per step), and counting it in hand
+  while queued has no `done_soon` bound.
+- Proposed (not started): the server keeps a timer on such a slot, no later than the connection's end, until it drops it. Then
+  `debt` has no `Wake` and `keeps`, `moves` and the statement stand. The cost: the timer unit runs again on a slot that is queued
+  anyway, and the contracts on who has a timer (`settled::clocked_ok`'s `timers_armed`, quic's `next_timeout`) change.
 
 ## For the merge
 - `phase-srv-int` b460a5db0 is not merged here: it conflicts with `phase-cl-asleep4` (the base) in `quic/src/conn/cids.rs`,
