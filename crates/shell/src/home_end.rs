@@ -771,6 +771,12 @@ proof fn lemma_acts_front(log: Seq<TlsCall>, n: int, j: int, k: int, at: int, rd
     }
 }
 
+/// No act behind the one at `k` is a packet opened.
+#[verifier::opaque]
+pub open spec fn none_opened(xs: Seq<Act>, k: int) -> bool {
+    forall|v: int| k < v < xs.len() ==> !((#[trigger] xs[v]) is Opened)
+}
+
 /// Behind the ending packet's act none is a packet opened: the connection takes none then (RFC 9000 §10.2).
 proof fn lemma_acts_behind(log: Seq<TlsCall>, n: int, jc: int, k: int, at: int, rd: int, m: nat)
     requires
@@ -939,7 +945,7 @@ proof fn lemma_cut_split(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<Sp
             let (b, xs) = (whole_of(run, units, i)[j], w2.ls[j].acts.skip(w.ls[j].acts.len() as int));
             let a = woven(z, addrs, false, o, b, zs);
             &&& j < w.ls.len() && zs.is_prefix_of(xs)
-            &&& forall|v: int| zs.len() < v < xs.len() ==> !((#[trigger] xs[v]) is Opened)
+            &&& none_opened(xs, zs.len() as int)
             &&& 0 <= o <= z.steps.len() && stop(z, false, o, zs, zs.len() as int) == z.steps.len()
             &&& pkts(h, a) == pkts(h, b)
             &&& homebody(h, a, x)
@@ -1004,8 +1010,7 @@ proof fn lemma_cut_other(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<Sp
             let b = whole_of(run, units, i)[j];
             let zs = Seq::<Act>::empty();
             &&& j < w.ls.len()
-            &&& forall|v: int| 0 <= v < led_of(run, units, i + 1).0.ls[j].acts.skip(w.ls[j].acts.len() as int).len() ==> !((#[trigger] led_of(run,
-                units, i + 1).0.ls[j].acts.skip(w.ls[j].acts.len() as int)[v]) is Opened)
+            &&& none_opened(led_of(run, units, i + 1).0.ls[j].acts.skip(w.ls[j].acts.len() as int), 0)
             &&& 0 <= o <= z.steps.len() && stop(z, false, o, zs, 0) == z.steps.len()
             &&& woven(z, addrs, false, o, b, zs) == b
             &&& pkts(h, b) == pkts(h, b)
@@ -1055,6 +1060,9 @@ proof fn lemma_cut_other(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<Sp
         reveal(unit_at);
     }
     lemma_other_quiet(old, u, new, w, w2, c);
+    assert(none_opened(w2.ls[j].acts.skip(w.ls[j].acts.len() as int), 0)) by {
+        reveal(none_opened);
+    }
 }
 
 /// A unit in which the slot heard nothing opens no packet for it.
@@ -1225,7 +1233,7 @@ proof fn lemma_cut_own(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<Spec
             let (b, xs) = (whole_of(run, units, i)[j], w2.ls[j].acts.skip(w.ls[j].acts.len() as int));
             let a = woven(z, addrs, false, o, b, zs);
             &&& j < w.ls.len() && zs.is_prefix_of(xs)
-            &&& forall|v: int| zs.len() < v < xs.len() ==> !((#[trigger] xs[v]) is Opened)
+            &&& none_opened(xs, zs.len() as int)
             &&& 0 <= o <= z.steps.len() && stop(z, false, o, zs, zs.len() as int) == z.steps.len()
             &&& pkts(h, a) == pkts(h, b)
             &&& homebody(h, a, x)
@@ -1255,13 +1263,7 @@ proof fn lemma_cut_own(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<Spec
     let jc = lemma_cut_log(h, cfg, ls, run, units, i, j, x);
     let n0 = p.log.len();
     let zs = log_acts(q.log, n0 as int, jc, at, rd, n as nat);
-    lemma_judged_upto(h, cfg, run, units, i);
-    lemma_wholes_upto(h, cfg, run, units, i, i);
-    crate::ending_heard::lemma_cut_starts(h, old, u, new, w, w2, fs, j);
-    assert(tied(sents(z.steps), flights(h, b), addrs)) by {
-        reveal(starts_at);
-        assert(flights(h, b) + flights(h, xs) =~= flights(h, b));
-    }
+    lemma_cut_tied(h, cfg, run, units, i, j);
     let r = q.h3s.conn.ld;
     let g = Rx { h, cfg, l, r: z, addrs, p: 0, x, o, b, m: e, log: q.log.take(jc), n0, at, rd, cnt: n as nat, now: t };
     lemma_front_all(g, e, r, q.log, q.tls, jc);
@@ -1270,6 +1272,39 @@ proof fn lemma_cut_own(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<Spec
         reveal(sync);
     }
     zs
+}
+
+/// Before the datagram, the sends the history before the ending packet knows are tied to what was sent.
+#[verifier::spinoff_prover]
+proof fn lemma_cut_tied(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, i: int, j: int)
+    requires
+        server_ok_run(h, cfg, run, units),
+        0 <= i < units.len(),
+        0 <= j < led_of(run, units, i + 1).0.ls.len(),
+        crate::ending_heard::cuts_here(run[i], units[i], run[i + 1], led_of(run, units, i + 1).0, j),
+    ensures
+        ({
+            let c = leader(led_of(run, units, i + 1).0, j);
+            let z = cut_ld(run[i], units[i]->Datagram_now, run[i + 1], c);
+            tied(sents(z.steps), flights(h, whole_of(run, units, i)[j]), run[i + 1].slots[c].addrs)
+        }),
+{
+    hide(server_ok_run);
+    let (old, u, new) = (run[i], units[i], run[i + 1]);
+    let (w, w2, fs) = (led_of(run, units, i).0, led_of(run, units, i + 1).0, whole_of(run, units, i));
+    let c = leader(w2, j);
+    let z = cut_ld(old, u->Datagram_now, new, c);
+    let (b, addrs) = (fs[j], new.slots[c].addrs);
+    let xs = w2.ls[j].acts.skip(w.ls[j].acts.len() as int);
+    lemma_unit_at(h, cfg, run, units, i);
+    crate::ending_heard::lemma_cuts_shape(h, old, u, new, w, w2, fs, j);
+    lemma_judged_upto(h, cfg, run, units, i);
+    lemma_wholes_upto(h, cfg, run, units, i, i);
+    crate::ending_heard::lemma_cut_starts(h, old, u, new, w, w2, fs, j);
+    assert(tied(sents(z.steps), flights(h, b), addrs)) by {
+        reveal(starts_at);
+        assert(flights(h, b) + flights(h, xs) =~= flights(h, b));
+    }
 }
 
 /// What the datagram added to the log, up to the ending packet at entry `jc`.
@@ -1302,7 +1337,7 @@ proof fn lemma_cut_log(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<Spec
             let zs = log_acts(q.log, n0 as int, jc, at, rd, n as nat);
             &&& j < w.ls.len()
             &&& zs.is_prefix_of(w2.ls[j].acts.skip(n))
-            &&& forall|v: int| zs.len() < v < w2.ls[j].acts.skip(n).len() ==> !((#[trigger] w2.ls[j].acts.skip(n)[v]) is Opened)
+            &&& none_opened(w2.ls[j].acts.skip(n), zs.len() as int)
             &&& homebody(h, zs, x)
             &&& cut_at(e, r, q.log, n0, clamped(u->Datagram_now, p.h3s.conn.now), jc, z)
             &&& n0 <= jc <= q.log.len()
@@ -1448,7 +1483,7 @@ proof fn lemma_cut_said(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units
             let zs = log_acts(q.log, p.log.len() as int, jc, at, rd, n as nat);
             &&& j < w.ls.len()
             &&& zs.is_prefix_of(w2.ls[j].acts.skip(n))
-            &&& forall|v: int| zs.len() < v < w2.ls[j].acts.skip(n).len() ==> !((#[trigger] w2.ls[j].acts.skip(n)[v]) is Opened)
+            &&& none_opened(w2.ls[j].acts.skip(n), zs.len() as int)
             &&& homebody(h, zs, x)
             &&& forall|k: int| p.log.len() <= k < jc && (#[trigger] q.log[k]) is Got ==> no_reply(q.log[k]->Got_p.frames)
         }),
@@ -1480,12 +1515,15 @@ proof fn lemma_cut_said(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units
     let zs = log_acts(q.log, n0 as int, jc, at, rd, n as nat);
     lemma_acts_front(q.log, n0 as int, jc, q.log.len() as int, at, rd, n as nat);
     lemma_acts_behind(q.log, n0 as int, jc, q.log.len() as int, at, rd, n as nat);
-    assert forall|v: int| zs.len() < v < xs.len() implies !((#[trigger] xs[v]) is Opened) by {
-        if v < ys.len() {
-            assert(xs[v] == ys[v]);
-        } else {
-            assert(xs[v] == ss[v - ys.len()]);
-            assert(is_said(ss[v - ys.len()]));
+    assert(none_opened(xs, zs.len() as int)) by {
+        reveal(none_opened);
+        assert forall|v: int| zs.len() < v < xs.len() implies !((#[trigger] xs[v]) is Opened) by {
+            if v < ys.len() {
+                assert(xs[v] == ys[v]);
+            } else {
+                assert(xs[v] == ss[v - ys.len()]);
+                assert(is_said(ss[v - ys.len()]));
+            }
         }
     }
     assert(zs.is_prefix_of(xs)) by {
@@ -1656,6 +1694,7 @@ pub proof fn lemma_cut_done(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq
         assert(plain_acts(w2.ls[j].acts));
     }
     assert forall|v: int| 0 < v < us.len() implies !((#[trigger] us[v]) is Opened) by {
+        reveal(none_opened);
         assert(us[v] == xs[zs.len() + v]);
     }
     lemma_heard_shut(z, addrs, o, b, zs, us);
