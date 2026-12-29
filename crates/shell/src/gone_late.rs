@@ -48,7 +48,7 @@ use quic::api_spec::conn_vocab::unfold::{lemma_unfold_v_close_spec, lemma_unfold
 use quic::api_spec::numbered::spent_count;
 #[cfg(verus_keep_ghost)]
 use quic::api_spec::p9c::close_frame_spec;
-use quic::conn::{conn_ld_ok, peer_tp_stands};
+use quic::conn::conn_ld_ok;
 use quic::datagram::{PathId, SpecOutPacket};
 use quic::frame::SpecFrame;
 use quic::h3s_event::AppEvent;
@@ -61,7 +61,6 @@ use quic::route::{ConnId, SpecRoute};
 use quictls::api::qs_reset_step;
 use quictls::api_spec::qs_step::*;
 use quictls::api_spec::qs_view::{SpecQuicServer, SpecRand};
-use quictls::cids::lemma_call_tp_stands;
 use quictls::closing::lemma_close_dgram;
 use quictls::qsg::cuts::{lemma_call_unsampled, lemma_unsampled_refl, lemma_unsampled_trans, unsampled};
 use quictls::qsg::sends::{lemma_sent_accept, lemma_sent_transmit};
@@ -115,16 +114,13 @@ pub(crate) proof fn lemma_step_late(p: SpecQuicServer, now: u64, q: SpecQuicServ
 // =====================================================================================================================
 
 /// A close of ours that no RFC makes us send (`lifecycle::by_choice`), first sent by act `n` of `a` after the connection ended: the last thing it
-/// did while open was to send, at act `v`; nothing was heard after that, and nothing had ended the connection before. The client's max_ack_delay
-/// was not the default, and no other ground of a drop is there.
+/// did while open was to send, at act `v`; nothing was heard after that, and nothing had ended the connection before. No other ground of a drop is there.
 pub open spec fn late_at(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, v: int, n: int) -> bool {
     &&& 0 <= v < n < a.len() && a[v] is Sent && live_act(a[v]) && !works_on(a, v + 1)
     &&& forall|t: int| v < t < a.len() ==> !heard_act(#[trigger] a[t])
     &&& a[n] is Sent && closed_by_us(h, a.take(n)) is None
     &&& closed_by_us(h, a.take(n + 1)) matches Some(x) && by_choice(x.0, x.1)
     &&& forall|i: int| 0 <= i <= n ==> !ending(h, cfg, l, #[trigger] a.take(i + 0))
-    // not the default: then the connection went by the client's own, which a closing connection keeps
-    &&& their_mad(tls(h, cfg, l, a.take(v)).1) != 25_000
     &&& !asked_ever(h, a) && forall|k: PacketKind| #[trigger] count_of(pkts(h, a), k) < spent_count(k)
 }
 
@@ -148,7 +144,7 @@ pub(crate) proof fn lemma_call_went(p: SpecQuicServer, q: SpecQuicServer, now: u
     lemma_shut(p, q, now);
     reveal(conn_shut);
     reveal(went_on_closing);
-    lemma_call_tp_stands(p, q, now);
+    quictls::closing::lemma_close_kept(p, q);
     if p.h3s.conn.v_phase_spec() is Closing {
         lemma_call_unsampled(p, q, now);
     }
@@ -162,7 +158,7 @@ pub open spec fn went(a: SpecConn, b: SpecConn) -> bool {
 
 #[verifier::opaque]
 pub open spec fn went_on_closing(a: SpecConn, b: SpecConn) -> bool {
-    unsampled(a.ld, b.ld) && peer_tp_stands(a, b)
+    unsampled(a.ld, b.ld) && b.hs.peer_tp == a.hs.peer_tp
 }
 
 /// The steps of a `transmit` unit from the `i`th on.
@@ -883,8 +879,7 @@ pub(crate) proof fn lemma_late_pto(h: Seq<Ev>, cfg: SpecConfig, l: Life, f: Seq<
         conn_ld_ok(s.q.h3s.conn),
         conn_ld_ok(n),
         unsampled(s.q.h3s.conn.ld, n.ld),
-        their_mad(tls(h, cfg, l, f).1) != 25_000,
-        peer_tp_stands(s.q.h3s.conn, n),
+        n.hs.peer_tp == s.q.h3s.conn.hs.peer_tp,
         n.paths.paths.has(0),
     ensures
         n.v_pto_spec() == u64::MAX || 3 * n.v_pto_spec() >= kept_for(h, cfg, l, f, false),
@@ -911,7 +906,6 @@ pub(crate) proof fn lemma_late_pto(h: Seq<Ev>, cfg: SpecConfig, l: Life, f: Seq<
     assert(n.v_peer_mad_spec() == a.v_peer_mad_spec()) by {
         lemma_unfold_v_peer_mad_spec(a);
         lemma_unfold_v_peer_mad_spec(n);
-        assert(a.hs.peer_tp is Some);
     }
     let mad = n.v_peer_mad_spec();
     assert(n.v_pto_spec() >= rtt_base(w.rtt[0], mad, PacketKind::OneRtt)) by {
@@ -1166,7 +1160,6 @@ pub(crate) proof fn lemma_late_long(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecSe
         explained(h, cfg, run, units),
         late_end_unit(run, units, m, i, c),
         counts_seen(h, cfg, z, f, run[m].slots[c], run[m].last_now, x),
-        their_mad(tls(h, cfg, z, f).1) != 25_000,
         0 <= k < i && stays(run, c, k, i),
         units[k] is Transmit && units[k]->slot == c,
         run[k].slots[c].q.h3s.conn.v_out_log().len() <= d < run[k + 1].slots[c].q.h3s.conn.v_out_log().len(),
@@ -1276,7 +1269,7 @@ pub(crate) proof fn lemma_late_reach(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecS
         paths_held(run[k].slots[c].q.h3s.conn, n),
     ensures
         unsampled(run[m].slots[c].q.h3s.conn.ld, n.ld),
-        peer_tp_stands(run[m].slots[c].q.h3s.conn, n),
+        n.hs.peer_tp == run[m].slots[c].q.h3s.conn.hs.peer_tp,
         n.paths.paths.has(0),
 {
     reveal(late_end_unit);
@@ -1310,7 +1303,6 @@ pub(crate) proof fn lemma_undisturbed_unsampled(a: SpecConn, b: SpecConn)
     ensures
         unsampled(a.ld, b.ld),
         b.hs.peer_tp == a.hs.peer_tp,
-        peer_tp_stands(a, b),
 {
     reveal(undisturbed);
     reveal(unsampled);

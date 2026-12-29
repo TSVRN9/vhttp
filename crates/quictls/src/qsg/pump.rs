@@ -678,6 +678,7 @@ proof fn lemma_pump_mid(v0: SpecQuicServer, va: SpecQuicServer, v1: SpecQuicServ
         qs_ensures_settle(v3, v4, Seq::empty(), ev),
         v2.stash == v0.stash,
         v0.h3s.conn.v_phase_spec() is Open,
+        v2.h3s.conn.v_phase_spec() is Open ==> qsg_core_ok(v2),
     ensures
         pump_mid(v0, now, r, v4, ev, v1, v2, v3),
 {
@@ -688,6 +689,9 @@ proof fn lemma_pump_mid(v0: SpecQuicServer, va: SpecQuicServer, v1: SpecQuicServ
     lemma_kp_step_glue(v3, v4);
     assert(crate::api_spec::tls_broke::tls_told(v1, v2)) by {
         reveal(crate::api_spec::tls_broke::tls_told);
+    }
+    assert(v2.h3s.conn.v_phase_spec() is Open ==> crate::api_spec::qs_ensures::open_told(v1, v2)) by {
+        reveal(crate::api_spec::qs_tls::ran_ok);
     }
 }
 
@@ -752,6 +756,7 @@ pub proof fn lemma_pump_post(v0: SpecQuicServer, va: SpecQuicServer, v1: SpecQui
         v1.h3s.conn.now == quic::api_spec::ld_run::clamped(now, v0.h3s.conn.now),
         crypto_post(v1, v2),
         qsg_core_ok(v0),
+        qsg_core_ok(v2),
         tls::api_spec::tls_left_ok(v0.tls),
         refeed_post2(v2, v3, refed),
         pump_feed(v1, v2, now, r),
@@ -854,6 +859,7 @@ spec fn run_to(v0: SpecQuicServer, va: SpecQuicServer, v1: SpecQuicServer, v2: S
     &&& v1.h3s.conn.now == quic::api_spec::ld_run::clamped(now, v0.h3s.conn.now)
     &&& crypto_post(v1, v2)
     &&& qsg_core_ok(v0)
+    &&& qsg_core_ok(v2)
     &&& tls::api_spec::tls_left_ok(v0.tls)
     &&& refeed_post2(v2, v3, refed)
     &&& pump_feed(v1, v2, now, r)
