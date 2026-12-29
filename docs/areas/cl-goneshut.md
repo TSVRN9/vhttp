@@ -193,3 +193,7 @@ ct-check, seed 0-4 on the other modules.
 Checked for one non-mild packet anywhere in the failing datagram: `quick.sh` on `shell/{gone_ended,gone_lone,gone_tls,gone_tls_lone,
 gone_idle,gone_took,home_run,client_reset,born_shut,gone_first,gone_lead}` and `quictls/{qsg::cuts,qsg::heard_one,qsg::tls_rtt}`;
 `proof-callers`, textgate. `gone_tls_fed` and the quictls lemmas only it used are gone. Not run: a whole crate, ct-check.
+
+Checked at 4334a279a (TLS failure with one ACK, PATH_RESPONSE or retiring packet anywhere in the failing datagram). Its author's `quick.sh`
+runs on the changed modules and users, seeds 1-4 and `proof-callers` are of this same tree; here the cheap gates and
+`cargo test --workspace` pass (`carryovers.sh` red on the roadmap's cl-asleep2 row, as at base). Not run: whole crates, ct-check.
