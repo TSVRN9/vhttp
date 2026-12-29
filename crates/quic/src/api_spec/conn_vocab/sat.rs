@@ -733,7 +733,7 @@ proof fn lemma_sat_tls(z: SpecConn, zc: SpecConn, tp: TransportParams, tp_peer: 
         conn_step_crypto_read(z, z, PacketKind::Initial, 0, Seq::empty(), Seq::empty()),
         conn_step_crypto_write(z, z, PacketKind::Initial, Seq::empty()),
         conn_step_crypto_drop(z, z),
-        conn_step_on_peer_params(z, z, tp_peer, 0),
+        conn_step_on_peer_params(z, z, tp_peer, None, 0),
         conn_step_on_handshake_complete(z, z, Seq::empty(), 0, sat_rand()),
         conn_step_on_tls_alert(z, z, 0, 0),
 {
@@ -2805,7 +2805,7 @@ proof fn lemma_sat_open_hs(w: SatOpen, p: SatOpenParts)
     ensures
         plain_wf(sat_first(w.zp.v_odcid_spec())),
         conn_step_accept(sat_first(w.zp.v_odcid_spec()), 1200, 0, 0, sat_rand(), w.tp, Some(w.zp)),
-        conn_step_on_peer_params(w.zp, w.zq, w.tp_peer, 0),
+        conn_step_on_peer_params(w.zp, w.zq, w.tp_peer, None, 0),
 {
     lemma_sat_only_path0(w.zp);
     lemma_sat_recs(w.zp);

@@ -2700,7 +2700,7 @@ impl Connection {
     }
 
     /// `on_peer_params`'s postcondition as a relation (design §8.1): its ensures, text unchanged.
-    pub open spec fn on_peer_params_ensures(old: Connection, new: Connection, tp: &TransportParams, now: u64) -> bool {
+    pub open spec fn on_peer_params_ensures(old: Connection, new: Connection, tp: &TransportParams, first: Option<u64>, now: u64) -> bool {
         &&& new.rx_measure() <= old.rx_measure()
         &&& new.wf()
         &&& new.settled()
@@ -2710,12 +2710,12 @@ impl Connection {
         &&& old.now_spec() <= new.now_spec() <= crate::api_spec::ld_run::clamped(now, old.now_spec())
         &&& old.phase_spec() is Open && !(new.phase_spec() is Open) ==> {
             &&& new.phase_spec() is Closing
-            &&& new.close_spec() == Some((false, TRANSPORT_PARAMETER_ERROR, Seq::<u8>::empty()))
-            &&& tp@.initial_source_connection_id != Some(old.client_scid_spec())
+            &&& new.close_spec() == Some((false, match first { Some(c) => c, None => TRANSPORT_PARAMETER_ERROR }, Seq::<u8>::empty()))
+            &&& first is Some || tp@.initial_source_connection_id != Some(old.client_scid_spec())
         }
         &&& old.phase_spec() is Open && !old.peer_tp_known_spec() ==> (!(new.phase_spec() is Open)
-            <==> tp@.initial_source_connection_id != Some(old.client_scid_spec()))
-        &&& old.phase_spec() is Open && !old.peer_tp_known_spec() && tp@.initial_source_connection_id is None
+            <==> first is Some || tp@.initial_source_connection_id != Some(old.client_scid_spec()))
+        &&& old.phase_spec() is Open && !old.peer_tp_known_spec() && tp@.initial_source_connection_id is None && first is None
             ==> new.phase_spec() is Closing
             && new.close_spec() == Some((false, TRANSPORT_PARAMETER_ERROR, Seq::<u8>::empty()))
         // Accepted parameters are known, with the stream table they install (the glue's acceptance reads them, QT-2).
@@ -2723,6 +2723,9 @@ impl Connection {
             && new.streams_known_spec()
         &&& !(old.phase_spec() is Open) ==> new.phase_spec() == old.phase_spec()
             && new.close_spec() == old.close_spec() && new.closes() == old.closes()
+        // The PTO is of the client's max_ack_delay, parameters refused too: the closing period is three PTOs (RFC 9000 §10.2).
+        &&& old.phase_spec() is Open && !old.peer_tp_known_spec() ==> new.peer_tp_known_spec()
+            && new.peer_mad_spec() == spec_ms_to_us(tp@.max_ack_delay)
         &&& new.tp_by(old, tp@)
         &&& new.crypto_kept_base(old)
         &&& new.crypto_end_spec(PacketKind::Initial) == old.crypto_end_spec(PacketKind::Initial)

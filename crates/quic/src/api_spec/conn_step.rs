@@ -703,7 +703,7 @@ pub open spec fn frame_on_peer_params(old: SpecConn, new: SpecConn) -> bool {
 
 /// `Connection::on_peer_params`'s postcondition over the view (text unchanged but for the arguments' views), less `wf`,
 /// `settled` and the cost, which `ConnApi` states apart; plus the op's frame.
-pub open spec fn conn_step_on_peer_params(old: SpecConn, new: SpecConn, tp: TransportParams, now: u64) -> bool {
+pub open spec fn conn_step_on_peer_params(old: SpecConn, new: SpecConn, tp: TransportParams, first: Option<u64>, now: u64) -> bool {
     &&& new.v_rx_measure() <= old.v_rx_measure()
     &&& new.v_out_log() == old.v_out_log()
     // The clock stays while the connection is open: only a datagram, the timer and a poll read it then.
@@ -711,12 +711,12 @@ pub open spec fn conn_step_on_peer_params(old: SpecConn, new: SpecConn, tp: Tran
     &&& old.v_now_spec() <= new.v_now_spec() <= crate::api_spec::ld_run::clamped(now, old.v_now_spec())
     &&& old.v_phase_spec() is Open && !(new.v_phase_spec() is Open) ==> {
         &&& new.v_phase_spec() is Closing
-        &&& new.v_close_spec() == Some((false, TRANSPORT_PARAMETER_ERROR, Seq::<u8>::empty()))
-        &&& tp@.initial_source_connection_id != Some(old.v_client_scid_spec())
+        &&& new.v_close_spec() == Some((false, match first { Some(c) => c, None => TRANSPORT_PARAMETER_ERROR }, Seq::<u8>::empty()))
+        &&& first is Some || tp@.initial_source_connection_id != Some(old.v_client_scid_spec())
     }
     &&& old.v_phase_spec() is Open && !old.v_peer_tp_known_spec() ==> (!(new.v_phase_spec() is Open)
-        <==> tp@.initial_source_connection_id != Some(old.v_client_scid_spec()))
-    &&& old.v_phase_spec() is Open && !old.v_peer_tp_known_spec() && tp@.initial_source_connection_id is None
+        <==> first is Some || tp@.initial_source_connection_id != Some(old.v_client_scid_spec()))
+    &&& old.v_phase_spec() is Open && !old.v_peer_tp_known_spec() && tp@.initial_source_connection_id is None && first is None
         ==> new.v_phase_spec() is Closing
         && new.v_close_spec() == Some((false, TRANSPORT_PARAMETER_ERROR, Seq::<u8>::empty()))
     // Accepted parameters are known, with the stream table they install (the glue's acceptance reads them, QT-2).
@@ -724,6 +724,9 @@ pub open spec fn conn_step_on_peer_params(old: SpecConn, new: SpecConn, tp: Tran
         && new.v_streams_known_spec()
     &&& !(old.v_phase_spec() is Open) ==> new.v_phase_spec() == old.v_phase_spec()
         && new.v_close_spec() == old.v_close_spec() && new.v_closes() == old.v_closes()
+    // The PTO is of the client's max_ack_delay, parameters refused too: the closing period is three PTOs (RFC 9000 §10.2).
+    &&& old.v_phase_spec() is Open && !old.v_peer_tp_known_spec() ==> new.v_peer_tp_known_spec()
+        && new.v_peer_mad_spec() == crate::lifecycle::spec_ms_to_us(tp@.max_ack_delay)
     &&& new.v_tp_by(old, tp@)
     &&& new.v_crypto_kept_base(old)
     &&& new.v_crypto_end_spec(PacketKind::Initial) == old.v_crypto_end_spec(PacketKind::Initial)
