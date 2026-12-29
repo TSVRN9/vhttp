@@ -71,3 +71,15 @@ that branch's `cl-pathfix` rows here.
 Do not merge `phase-cl-quits` past 6be26028e: its history counts phase-cl-pathact's commits as merged while its tree leaves their changes out,
 so a later merge of that branch would drop them. This branch has the same tree as that one's merge with srv-int 5a3fa5aa2 (424421f91: `quick.sh
 shell` whole on seed 0, 548 tests) on parents without that history: c73bd925e. The `carryovers` gate passes here.
+
+2026-12-29, the merge of batch 11 with pathact a34efbb58, recpaths 99a4fc9ce, gone2 6012dd3e7 and goneshut 03f650c04, then batch 11's
+hand-over b73046202. Fixed on top: `gone_tls::lemma_unit_step` for the woven ending transmit; `note_peer_used` claims the active path stays
+only when the datagram's path is the one there is (batch 11 claimed it always, which pathact's split that moves the connection makes false;
+a long-header packet arrives only then, `lemma_one_path`); proofs over the limit split or trimmed, public statements unchanged; four quic test
+files pass `on_datagram_b` its new `first`. Checked at 4ae63ed95: `quick.sh` whole on seed 0 for quic (at 4ae63ed95), shell and quictls (at
+661bc485e, since when only `rewrite_active`'s proof changed); the fixed modules on seeds 1-4 (`conn::cids` again on 2 and 3 after its last
+hide); 587 tests of shell, quic and quictls; textgate, stub, deps and gates-wired. The `carryovers` gate fails on this branch's own
+first-parent history only, at the subject of merge 1af1bfd26 (it names phase-cl-acts2, no roadmap phase). Modules merged clean from the
+other branches were not rechecked on seeds 1-4.
+
+This merge narrows `acts_allowed` by nothing of this lane's own. road == `current_path` is recpaths5's; `mm-path-backoff` is not proved.
