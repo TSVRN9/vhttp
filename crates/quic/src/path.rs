@@ -1353,6 +1353,10 @@ impl Paths {
             b.retired == a.retired,
             b.next == a.next,
             b.nh <= MAX_PATHS,
+            // One event at most, which starts a challenge only where one may be (`lone_quiet`).
+            a.two_paths() || b.paths@[i]@.amp_trace == a.paths@[i]@.amp_trace || b.paths@[i]@.amp_trace == a.paths@[i]@.amp_trace.push(
+                b.paths@[i]@.amp_trace.last(),
+            ) && (b.paths@[i]@.amp_trace.last() is Started ==> trace_answered(a.paths@[i]@.amp_trace)),
             ({
                 let id = a.paths@[i].id;
                 ||| b.hist_spec() == a.hist_spec() && usable(a.paths@[i]@) == usable(b.paths@[i]@)
