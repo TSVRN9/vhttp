@@ -296,6 +296,16 @@ pub(super) proof fn lemma_bridge_closes()
     }
 }
 
+/// `v_close_spec` is `close_spec` on the view.
+pub(super) proof fn lemma_bridge_close_spec()
+    ensures
+        forall|cn: Connection| #![trigger cn.view_spec().v_close_spec()] #![trigger cn.close_spec()] cn.view_spec().v_close_spec() == cn.close_spec(),
+{
+    assert forall|cn: Connection| #![trigger cn.view_spec().v_close_spec()] #![trigger cn.close_spec()] cn.view_spec().v_close_spec() == cn.close_spec() by {
+        lemma_unfold_v_close_spec(cn.view_spec());
+    }
+}
+
 /// `v_close_out` is `close_out` on the view.
 pub(super) proof fn lemma_bridge_close_out()
     ensures
@@ -318,16 +328,6 @@ pub(super) proof fn lemma_bridge_close_sent()
     lemma_bridge_closes();
     assert forall|cn: Connection, o: Connection, n: nat| #![trigger cn.view_spec().v_close_sent(o.view_spec(), n)] #![trigger cn.close_sent(o, n)] cn.view_spec().v_close_sent(o.view_spec(), n) == cn.close_sent(o, n) by {
         lemma_unfold_v_close_sent(cn.view_spec(), o.view_spec(), n);
-    }
-}
-
-/// `v_close_spec` is `close_spec` on the view.
-pub(super) proof fn lemma_bridge_close_spec()
-    ensures
-        forall|cn: Connection| #![trigger cn.view_spec().v_close_spec()] #![trigger cn.close_spec()] cn.view_spec().v_close_spec() == cn.close_spec(),
-{
-    assert forall|cn: Connection| #![trigger cn.view_spec().v_close_spec()] #![trigger cn.close_spec()] cn.view_spec().v_close_spec() == cn.close_spec() by {
-        lemma_unfold_v_close_spec(cn.view_spec());
     }
 }
 

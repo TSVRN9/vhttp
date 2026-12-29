@@ -1133,6 +1133,8 @@ impl Connection {
             crate::api_spec::path_heard::paths_heard(b.paths, c.paths, Seq::empty(), a.hs_path, cx, false),
             crate::api_spec::path_by::paths_by(b.paths, c.paths, a.hs_path, iset![cx.packets[i]]),
             b.amp_grew(a),
+            // RFC 9000 §12.4: the connection moved, so the datagram has a 1-RTT packet (`stays`).
+            has_short(cx.packets),
         ensures
             Connection::rx_after_work(a, c, e.push(Connection::rx_late_move(cx, i)), cx, i),
     {

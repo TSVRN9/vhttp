@@ -1940,6 +1940,7 @@ pub proof fn lemma_unfold_v_rx_moved_ok(o: RecSt, n: RecSt, i: nat, j: nat, path
             &&& n.v == o.v
             &&& n.ld == o.ld
             &&& i < packets.len()
+            &&& has_short(packets)
             &&& (rx_frame(packets, i, j) matches Some(SpecFrame::NewConnectionId { .. }))
                 || j == rx_frames_len(packets, i) + 2
         }),
