@@ -492,6 +492,7 @@ fn tail_first<'a, S: QsNeeds<'a>, R: RouteApi>(
         qs_retire_step(old(q).view(), r@.0),
         r@.0.v_conn_spec().v_phase_spec() == final(q).view().v_conn_spec().v_phase_spec(),
         r@.0.v_conn_spec().v_closed_retired() ==> final(q).view().v_conn_spec().v_closed_retired(),
+        !r@.0.v_conn_spec().v_td_pending() ==> !final(q).view().v_conn_spec().v_td_pending(),
         final(q).view().v_conn_spec().v_updates_spec().len() == 0,
         final(q).view().v_conn_spec().v_tokens_in_sync(),
         tail_chain(names, r@.1, r@.2, c),
@@ -622,6 +623,7 @@ pub(super) proof fn lemma_poll_kept(a: SpecQuicServer, b: SpecQuicServer)
     ensures
         a.v_conn_spec().v_phase_spec() == b.v_conn_spec().v_phase_spec(),
         a.v_conn_spec().v_closed_retired() ==> b.v_conn_spec().v_closed_retired(),
+        !a.v_conn_spec().v_td_pending() ==> !b.v_conn_spec().v_td_pending(),
         b.v_conn_spec().v_updates_spec().len() == 0,
         b.v_conn_spec().v_tokens_in_sync(),
 {
@@ -631,6 +633,7 @@ pub(super) proof fn lemma_poll_kept(a: SpecQuicServer, b: SpecQuicServer)
     lemma_unfold_v_phase_spec(y);
     lemma_unfold_v_closed_retired(x);
     lemma_unfold_v_closed_retired(y);
+    quic::api_spec::conn_view::SpecConn::lemma_td_pending_frame(x, y);
     assert forall|k: PacketKind| x.v_crypto_held(k) == 0 implies #[trigger] y.v_crypto_held(k) == 0 by {
         lemma_unfold_v_crypto_held(x, k);
         lemma_unfold_v_crypto_held(y, k);
@@ -686,6 +689,7 @@ proof fn lemma_tail_done(qs: Seq<SpecQuicServer>, q0: SpecQuicServer, qa: SpecQu
         },
         qa.v_conn_spec().v_phase_spec() == q1.v_conn_spec().v_phase_spec(),
         qa.v_conn_spec().v_closed_retired() ==> q1.v_conn_spec().v_closed_retired(),
+        !qa.v_conn_spec().v_td_pending() ==> !q1.v_conn_spec().v_td_pending(),
         q1.v_conn_spec().v_updates_spec().len() == 0,
         q1.v_conn_spec().v_tokens_in_sync(),
         qs_retire_step(q0, qa),
@@ -700,6 +704,9 @@ proof fn lemma_tail_done(qs: Seq<SpecQuicServer>, q0: SpecQuicServer, qa: SpecQu
         let z0 = qs[qs.len() - 2];
         assert(met_at(qs, qs.len() - 3));
         assert(q0.v_conn_spec().v_phase_spec() is Closed ==> torn(z0));
+        assert(q0.v_conn_spec().v_phase_spec() is Closed ==> !z.v_conn_spec().v_td_pending()) by {
+            lemma_unfold_v_phase_spec(z0.v_conn_spec());
+        }
         lemma_left_swept(z0, z);
     } else {
         assert(met_at(qs, qs.len() - 1));

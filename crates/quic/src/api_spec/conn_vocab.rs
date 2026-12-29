@@ -1338,6 +1338,13 @@ impl SpecConn {
         ||| self.streams.dead is Some
     }
 
+    /// `v_td_pending` reads the CRYPTO streams, the send contexts and the dead streams only.
+    pub proof fn lemma_td_pending_frame(a: SpecConn, b: SpecConn)
+        ensures
+            a.crypto == b.crypto && a.streams == b.streams ==> a.v_td_pending() == b.v_td_pending(),
+    {
+    }
+
     /// What `on_timeout(now, ..)` guarantees of `self`, from `o`.
     pub closed spec fn v_timed_out(&self, o: SpecConn, now: u64) -> bool {
         // P15 (§9.3.2, §14.2), in every phase: the active path's challenge expired, so the active path

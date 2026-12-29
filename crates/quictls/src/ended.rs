@@ -358,8 +358,8 @@ pub proof fn lemma_pumped_out(q0: SpecQuicServer, q1: SpecQuicServer, q2: SpecQu
         conn_inv(q2.h3s.conn) && qs_inv(q2),
         q0.h3s.conn.v_phase_spec() is Closed,
         q0.h3s.conn.v_closed_retired(),
-        !quic::conn::v_has_records(q0.h3s.conn),
-        !quic::conn::v_rec_left(q0.h3s.conn),
+        // nothing of loss recovery's is left to free
+        quic::conn::v_rec_measure(q0.h3s.conn) == 0,
         !q2.h3s.conn.v_td_pending(),
     ensures
         !q2.v_has_backlog_spec(),
@@ -371,7 +371,7 @@ pub proof fn lemma_pumped_out(q0: SpecQuicServer, q1: SpecQuicServer, q2: SpecQu
     }
     reveal(qs_left_kept);
     reveal(conn_left_ok);
-    assert(quic::conn::v_rec_measure(q0.h3s.conn) == 0);
+    assert(!quic::conn::v_rec_left(q0.h3s.conn));
     assert(quic::conn::v_rec_measure(q2.h3s.conn) == 0);
     assert(q2.h3s.conn.v_phase_spec() is Closed && q2.h3s.conn.v_closed_retired());
     assert(!quic::conn::v_rec_backlog(q2.h3s.conn));
