@@ -151,7 +151,7 @@ pub proof fn lemma_shut_pipe(o: SpecH3Server, keys: Seq<Option<SpecKeyPair>>, kp
     }
 }
 
-proof fn lemma_shut_heard(a: SpecConn, b: SpecConn, path: PathId, len: usize, ps: Seq<SpecPlain>,
+pub(crate) proof fn lemma_shut_heard(a: SpecConn, b: SpecConn, path: PathId, len: usize, ps: Seq<SpecPlain>,
     e: Option<(u64, SpecPlain)>, now: u64, rand: Seq<u8>)
     requires
         conn_step_on_datagram(a, b, path, len, ps, e, now, rand),

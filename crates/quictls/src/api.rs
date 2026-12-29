@@ -1299,6 +1299,9 @@ proof fn sat_qs_receive_ends(old: SpecQuicServer, s1: SpecQuicServer, new: SpecQ
         receive_step(old, d, path, now, r, new, Seq::empty()),
 {
     hide(receive_mid_kp);
+    assert(crate::api_spec::qs_late::fed_then_app(old.log, new.log)) by {
+        reveal(crate::api_spec::qs_late::fed_then_app);
+    }
     tls::rfc8446_run::lemma_fed_none(old.tls, r.tls);
     crate::api_spec::qs_heard::lemma_by_refl(old.log, Some(d), r.tls);
     reveal(crate::api_spec::qs_link::taken_same);

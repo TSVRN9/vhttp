@@ -1463,7 +1463,8 @@ pub(crate) proof fn lemma_dry_ender(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecSe
         run[m].slots[c].q.h3s.conn.v_phase_spec() is Open,
         run[m + 1].slots[c].q.h3s.conn.v_phase_spec() is Closed,
         !times_out(run[m], units[m], run[m + 1], c),
-        !quictls::resets::last_retires(run[m].slots[c].q.h3s.conn, run[m + 1].slots[c].q.h3s.conn),
+        !(quictls::resets::last_retires(run[m].slots[c].q.h3s.conn, run[m + 1].slots[c].q.h3s.conn) && quic::conn::conn_two_paths(
+            run[m + 1].slots[c].q.h3s.conn)),
     ensures
         led_of(run, units, i).0.who.contains_key(c),
         run[i].slots[c].q.h3s.conn.v_phase_spec() is Closed,
@@ -1502,7 +1503,8 @@ proof fn lemma_dry_at(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: 
         run[m].slots[c].q.h3s.conn.v_phase_spec() is Open,
         run[m + 1].slots[c].q.h3s.conn.v_phase_spec() is Closed,
         !times_out(run[m], units[m], run[m + 1], c),
-        !quictls::resets::last_retires(run[m].slots[c].q.h3s.conn, run[m + 1].slots[c].q.h3s.conn),
+        !(quictls::resets::last_retires(run[m].slots[c].q.h3s.conn, run[m + 1].slots[c].q.h3s.conn) && quic::conn::conn_two_paths(
+            run[m + 1].slots[c].q.h3s.conn)),
     ensures
         led_of(run, units, m + 1).0.who.contains_key(c),
         numbers_out(h, led_of(run, units, m + 1).0.ls[led_of(run, units, m + 1).0.who[c]].acts),

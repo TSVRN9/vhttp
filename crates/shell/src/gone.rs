@@ -134,7 +134,7 @@ pub open spec fn timer_alone(a: SpecConn, now: u64) -> bool {
     ||| !(a.v_phase_spec() is Closed) && expired(a.paths.paths.path(a.paths.paths.active_spec()), clamped(now, a.now), a.v_pto_spec())
 }
 
-proof fn lemma_held_same(a: SpecQuicServer, b: SpecQuicServer)
+pub(crate) proof fn lemma_held_same(a: SpecQuicServer, b: SpecQuicServer)
     requires
         qs_paths_same(a, b),
     ensures

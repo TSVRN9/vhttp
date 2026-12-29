@@ -58,7 +58,7 @@ pub open spec fn silent_after(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>,
 /// (`took_last`). No datagram went since, the close none at all; nothing else had ended the connection; the client never proved its address and
 /// sent nothing more. The packet's frames give no shorter period than the whole packet (`ended_for`).
 pub open spec fn held_close_at(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, at: int, s: int) -> bool {
-    &&& took_last(a, s) && !asks_retire(a[s])
+    &&& took_last(a, s)
     &&& exists|app: bool, c: u64| #[trigger] may_close(h, cfg, l, a.take(s + 1), app, c)
     &&& forall|i: int| s < i < a.len() ==> !((#[trigger] a[i]) is Sent)
     &&& !end_told(h, a, at) && !asked_ever(h, a)
@@ -693,7 +693,7 @@ proof fn lemma_why_timed(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, unit
 proof fn lemma_held_took(h: Seq<Ev>, cfg: SpecConfig, l: Life, s: int)
     requires
         l.acts.len() > 0 && l.acts.last() is Gone,
-        gone_took(h, cfg, l),
+        crate::gone_first::took_whole(h, cfg, l),
         held_close_at(h, cfg, l, l.acts.drop_last(), l.acts.last()->Gone_at, s),
     ensures
         ({
@@ -705,6 +705,7 @@ proof fn lemma_held_took(h: Seq<Ev>, cfg: SpecConfig, l: Life, s: int)
 {
     let (a, at) = (l.acts.drop_last(), l.acts.last()->Gone_at);
     assert(took_last(a, s));
+    assert(crate::gone_first::took_far(a, s));
     reveal(end_told);
 }
 
@@ -762,7 +763,7 @@ proof fn lemma_held_ok(h: Seq<Ev>, cfg: SpecConfig, l: Life, s: int, x: Addr)
         crate::gone_idle::clocked(h, l),
         one_address(h, l, x),
         l.acts.len() > 0 && l.acts.last() is Gone,
-        gone_took(h, cfg, l),
+        crate::gone_first::took_whole(h, cfg, l),
         held_close_at(h, cfg, l, l.acts.drop_last(), l.acts.last()->Gone_at, s),
         last_tick(l.acts.drop_last()) matches Some(t) && !close_fits(h, cfg, l, l.acts.drop_last(), t as nat, x),
     ensures
@@ -786,7 +787,7 @@ proof fn lemma_held_over(h: Seq<Ev>, cfg: SpecConfig, l: Life, s: int, x: Addr)
         crate::gone_idle::clocked(h, l),
         one_address(h, l, x),
         l.acts.len() > 0 && l.acts.last() is Gone,
-        gone_took(h, cfg, l),
+        crate::gone_first::took_whole(h, cfg, l),
         held_close_at(h, cfg, l, l.acts.drop_last(), l.acts.last()->Gone_at, s),
         !exists|n: int| #[trigger] waited_at(h, cfg, l, l.acts.drop_last(), n),
     ensures
@@ -874,7 +875,7 @@ pub proof fn lemma_gone_held(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, 
         one_clock(h),
         crate::gone_idle::clocked(h, ls[j]),
         ls[j].acts.len() > 0 && ls[j].acts.last() is Gone,
-        gone_took(h, cfg, ls[j]),
+        crate::gone_first::took_whole(h, cfg, ls[j]),
         closed_held(h, cfg, ls[j], ls[j].acts.drop_last(), ls[j].acts.last()->Gone_at),
     ensures
         gone_ok(h, cfg, ls[j], ls[j].acts.drop_last()),
