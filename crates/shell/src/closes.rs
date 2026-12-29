@@ -83,7 +83,7 @@ pub open spec fn closing_sent(h: Seq<Ev>, n0: int, j: int, q: SpecQuicServer, no
 }
 
 /// The near case is refused: with its table not full, a send closes for the AEAD's limits only.
-pub proof fn lemma_closing_sent_narrow(h: Seq<Ev>, n0: int, j: int, q: SpecQuicServer, now: u64, q2: SpecQuicServer)
+pub proof fn lemma_closing_sent_narrow_rejects(h: Seq<Ev>, n0: int, j: int, q: SpecQuicServer, now: u64, q2: SpecQuicServer)
     requires
         closing_sent(h, n0, j, q, now, q2),
         !conn_table_stuck(q.h3s.conn),
