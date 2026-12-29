@@ -128,3 +128,6 @@ Checked at 16e31cae4 (late closes found by a mark): whole `quic` and `quictls` b
 
 Checked at d8df1fb66 (long `max_ack_delay` after the connection was there): whole `quictls`, `shell/{born_shut,gone_tls,gone_idle}`,
 `cargo test --workspace`, the cheap gates; seeds 0-4 by its agent. Not run: the whole `shell`, ct-check.
+
+Checked at bca8aa471 (retired connection IDs): whole `quictls`, `shell/{gone_tls,gone_idle,gone_first,gone,gone_kept,gone_closed,gone_held,
+gone_still,gone_home,born_shut,gone_stop,over}`, `cargo test --workspace`, the cheap gates. Not run: the whole `shell`, ct-check.
