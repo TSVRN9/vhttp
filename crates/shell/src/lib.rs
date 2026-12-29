@@ -164,6 +164,8 @@ pub mod home_end;
 #[cfg(verus_keep_ghost)]
 pub mod ending_home;
 #[cfg(verus_keep_ghost)]
+pub mod ending_heard;
+#[cfg(verus_keep_ghost)]
 pub mod rooms;
 #[cfg(verus_keep_ghost)]
 pub mod home_fits;
@@ -562,6 +564,9 @@ pub mod rested;
 /// Proof only.
 #[cfg(verus_keep_ghost)]
 pub mod client_reset;
+/// Proof only.
+#[cfg(verus_keep_ghost)]
+pub mod reset_drain;
 pub mod goaway;
 pub mod resets;
 pub mod said;
@@ -619,6 +624,10 @@ pub mod pathed_probe;
 #[cfg(verus_keep_ghost)]
 pub mod roads;
 /// Proof only.
+#[cfg(verus_keep_ghost)]
+pub mod redrawn;
+#[cfg(verus_keep_ghost)]
+pub mod id_quiet;
 #[cfg(verus_keep_ghost)]
 pub mod unreplied;
 pub mod woven;

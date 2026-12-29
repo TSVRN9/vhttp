@@ -292,11 +292,11 @@ pub open spec fn whole_of(r: LdRun, u: int, k: PacketKind, c: SpecRecBatch) -> b
 }
 
 pub open spec fn all_of(r: LdRun, u: int, k: PacketKind, s: Seq<SpecRecord>, lost: bool) -> bool {
-    &&& s.len() <= r.at(u).fl[sp(k)].len()
+    &&& s.len() + (if lost { lot_lo(r.steps[u].act) } else { 0 }) <= r.at(u).fl[sp(k)].len()
     &&& !lost ==> r.steps[u].act is Acked && forall|y: int| 0 <= y < s.len() ==> acks_at(r, u, k, r.steps[u].act->Acked_i + y) && (
     #[trigger] s[y]) == r.at(u).fl[sp(k)][r.steps[u].act->Acked_i + y]
-    &&& lost ==> forall|y: int| #[trigger] loses_at(r, u, k, y) == (0 <= y < s.len())
-    &&& lost ==> forall|y: int| 0 <= y < s.len() ==> (#[trigger] s[y]) == r.at(u).fl[sp(k)][y]
+    &&& lost ==> forall|y: int| #[trigger] loses_at(r, u, k, y) == (lot_lo(r.steps[u].act) <= y < lot_lo(r.steps[u].act) + s.len())
+    &&& lost ==> forall|y: int| 0 <= y < s.len() ==> (#[trigger] s[y]) == r.at(u).fl[sp(k)][lot_lo(r.steps[u].act) + y]
 }
 
 proof fn lemma_pushed_whole(r: LdRun, u: int, c: SpecRecBatch) -> (k: PacketKind)
@@ -456,7 +456,7 @@ pub proof fn lemma_late_sample(r: LdRun, i: int, z: PathId)
     let c = r.at(i).v.backlog[0];
     let (g, k) = lemma_batch_whole(r, i, 0);
     assert forall|w: int| 0 <= w < c.records.len() implies (#[trigger] c.records[w]).time <= now by {
-        assert(c.records[w] == r.at(g).fl[sp(k)][w]);
+        assert(c.records[w] == r.at(g).fl[sp(k)][lot_lo(r.steps[g].act) + w]);
         super::ld_due::lemma_aged(r, g, k);
         super::ld_rtt::lemma_clock_on(r, g, i);
     }
@@ -625,7 +625,7 @@ proof fn lemma_pushed_times(r: LdRun, u: int, k: PacketKind, c: SpecRecBatch)
 {
     let y = c.records.len() - 1;
     lemma_aged(r, u, k);
-    assert(c.records[y] == r.at(u).fl[sp(k)][y]);
+    assert(c.records[y] == r.at(u).fl[sp(k)][lot_lo(r.steps[u].act) + y]);
 }
 
 } // verus!

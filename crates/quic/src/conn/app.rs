@@ -119,7 +119,7 @@ impl Connection {
         reset_match(self.peer_cids.entries(), tail)
     }
 
-    /// ... and has sent with on path `path`'s slot.
+    /// ... and has sent with on path `path`'s slot (§10.3.1: the token counts for that path's address).
     pub open(super) spec fn reset_matches_on(&self, tail: Seq<u8>, path: PathId) -> bool {
         reset_match_on(self.peer_cids.entries(), tail, path)
     }
@@ -181,6 +181,7 @@ impl Connection {
             final(self).settled(),
             final(self).out_log() == old(self).out_log(),
             old(self).reset_matches_on(tail@, path) && old(self).phase_spec() is Open ==> final(self).phase_spec() is Draining,
+            old(self).reset_matches_on(tail@, path) && old(self).phase_spec() is Closing ==> final(self).phase_spec() is Draining,
             old(self).reset_matches_on(tail@, path) ==> !(final(self).phase_spec() is Open),
             !old(self).reset_matches_on(tail@, path) ==> final(self).phase_spec() == old(self).phase_spec(),
             final(self).phase_spec() is Closed ==> old(self).phase_spec() is Closed,
@@ -227,7 +228,7 @@ impl Connection {
             final(self).wf(),
             final(self).settled(),
             final(self).out_log() == old(self).out_log(),
-            old(self).phase_spec() is Open ==> final(self).phase_spec() is Draining,
+            old(self).phase_spec() is Open || old(self).phase_spec() is Closing ==> final(self).phase_spec() is Draining,
             !(final(self).phase_spec() is Open),
             final(self).phase_spec() is Closed ==> old(self).phase_spec() is Closed,
             final(self).close_spec() == old(self).close_spec() && final(self).closes() == old(self).closes() && final(self).owed_kept(*old(self)),

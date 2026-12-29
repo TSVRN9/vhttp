@@ -679,7 +679,6 @@ proof fn lemma_drawn_step(a: LdState, act: LdAct, b: LdState, k: PacketKind)
     let (f, g) = (b.fl[sp(k)], a.fl[sp(k)]);
     let d: int = match act {
         LdAct::Lost { k: j, n, .. } if j == k => n,
-        LdAct::Evicted { k: j, .. } if j == k => evict_n(a, k),
         _ => 0,
     };
     assert forall|y: int| 0 <= y < f.len() implies has_pn(g, (#[trigger] f[y]).pn) by {
@@ -691,6 +690,10 @@ proof fn lemma_drawn_step(a: LdState, act: LdAct, b: LdState, k: PacketKind)
                     assert(g.subrange(w, g.len() as int)[y - u] == g[y - u + w]);
                     assert(g[y - u + w].pn == f[y].pn);
                 }
+            },
+            LdAct::Evicted { k: j, .. } if j == k => {
+                lemma_evict_recs(g, evict_n(a, k));
+                assert(g[if y < 1 { y } else { y + evict_n(a, k) }].pn == f[y].pn);
             },
             _ => {
                 match k { PacketKind::Initial => {}, PacketKind::Handshake => {}, PacketKind::OneRtt => {} }

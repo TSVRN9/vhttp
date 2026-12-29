@@ -101,6 +101,11 @@ use quictls::api_spec::qs_view::SpecQuicServer;
 use quictls::glue::TlsCall;
 use quic::route::ConnId;
 
+#[cfg(verus_keep_ghost)]
+use quic::api_spec::ld_path::rx_step;
+#[cfg(verus_keep_ghost)]
+use crate::home_full::goes_on;
+
 verus! {
 
 // =====================================================================================================================
@@ -272,17 +277,20 @@ proof fn lemma_known_lost(a: Seq<Act>, r: LdRun, i: int, m: Map<PathId, Addr>)
             lemma_lost_on(a, ys, k, pn);
         } else {
             let f = s.fl[sp(k)];
-            assert(ys[y] == (Act::Lost { k, pn, est: s.v.rtt[f[y].path], mad: act_mad(act) }));
+            // an eviction takes the packets after the oldest in flight, a loss pass a prefix
+            let o: int = if act is Evicted { 1 } else { 0 };
+            let j = y - o;
+            assert(ys[j] == (Act::Lost { k, pn, est: s.v.rtt[f[y].path], mad: act_mad(act) }));
             if is_lost(a, k, pn) {
                 let (v, x) = choose|v: int, x: int| 0 <= v < i && #[trigger] loses_at(r, v, k, x) && r.at(v).fl[sp(k)][x].pn == pn;
                 theorem_detected_once(r, v, i, k, x, y);
             }
-            assert forall|e: int| 0 <= e < y implies !((#[trigger] ys[e]) matches Act::Lost { k: k2, pn: p, .. } && k2 == k && p == pn) by {
-                assert(ys[e] == (Act::Lost { k, pn: f[e].pn, est: s.v.rtt[f[e].path], mad: act_mad(act) }));
+            assert forall|e: int| 0 <= e < j implies !((#[trigger] ys[e]) matches Act::Lost { k: k2, pn: p, .. } && k2 == k && p == pn) by {
+                assert(ys[e] == (Act::Lost { k, pn: f[e + o].pn, est: s.v.rtt[f[e + o].path], mad: act_mad(act) }));
                 lemma_flight(r, i, k);
-                assert(f[e].pn < f[y].pn);
+                assert(f[e + o].pn < f[y].pn);
             }
-            lemma_lost_first(a, ys, y, k, pn);
+            lemma_lost_first(a, ys, j, k, pn);
         }
     }
     assert forall|k: PacketKind, pn: u64| #[trigger] is_lost(b, k, pn) implies exists|u: int, y: int|
@@ -297,7 +305,8 @@ proof fn lemma_known_lost(a: Seq<Act>, r: LdRun, i: int, m: Map<PathId, Addr>)
             let e = n - a.len();
             assert(b[n] == ys[e]);
             lemma_only_lost(s, act, t, m, e);
-            assert(loses_at(r, i, k, e));
+            let o: int = if act is Evicted { 1 } else { 0 };
+            assert(loses_at(r, i, k, e + o));
         }
     }
 }
@@ -1276,7 +1285,8 @@ pub proof fn lemma_shown(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, r: L
         reveal(declares);
         reveal(rec_inv);
     }
-    assert(z <= r.at(v).v.backlog[0].next) by {
+    let lo = lot_lo(r.steps[u].act);
+    assert(z - lo <= r.at(v).v.backlog[0].next) by {
         reveal(declares);
     }
     let (p, q) = (r.at(u).fl[sp(k)][y], r.at(u).fl[sp(k)][z]);
@@ -1303,7 +1313,7 @@ pub proof fn lemma_shown(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, r: L
     }
     lemma_est_told(a, r, v, u, k, z, mad);
     assert(persistent_loss(h, cfg, l, a, x, i, j));
-    lemma_new_pair(h, a, x, i, j, r.at(v).v.backlog[0], y, z);
+    lemma_new_pair(h, a, x, i, j, r.at(v).v.backlog[0], y - lo, z - lo);
     reveal(lasts_anew);
 }
 
@@ -2680,6 +2690,12 @@ proof fn lemma_lasting_closed(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: S
         let c = u->Transmit_slot;
         assert(lasting_slot(h, cfg, ls[j], fs[j], old.slots[c].q));
         crate::ending_home::lemma_ended_lasting(h, cfg, ls, run, units, i, c, x);
+    } else if crate::ending_heard::cuts_here(old, u, new, w2, j) {
+        let c = leader(w2, j);
+        crate::home_fired::lemma_cut_view(h, cfg, ls, run, units, i, j, x);
+        assert(j < w.ls.len() && w.who.contains_key(c) && w.who[c] == j && run[i].slots[c].q.h3s.conn.v_phase_spec() is Open);
+        assert(lasting_slot(h, cfg, ls[j], fs[j], run[i].slots[c].q));
+        lemma_cut_lasting(h, cfg, ls, run, units, i, j, x);
     } else {
         assert(!crate::judged_run::ends_here(old, u, new, w2, j)) by {
             if crate::judged_run::ends_here(old, u, new, w2, j) {
@@ -2694,6 +2710,159 @@ proof fn lemma_lasting_closed(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: S
             }
         }
         lemma_put_all_lasting(h, cfg, ls[j], b, xs);
+    }
+}
+
+/// ... or that a datagram ended: the controller took no packet up to the ending one.
+#[verifier::spinoff_prover]
+proof fn lemma_cut_lasting(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<SpecServer>, units: Seq<Unit>, i: int, j: int, x: Addr)
+    requires
+        server_ok_run(h, cfg, run, units),
+        0 <= i < units.len(),
+        tps_as(led_of(run, units, i + 1).0, ls),
+        0 <= j < led_of(run, units, i + 1).0.ls.len(),
+        stayed(h, led_of(run, units, i + 1).0, j, x),
+        crate::ending_heard::cuts_here(run[i], units[i], run[i + 1], led_of(run, units, i + 1).0, j),
+        ({
+            let (w, fs) = (led_of(run, units, i).0, whole_of(run, units, i));
+            j < w.ls.len() ==> {
+                &&& all_lasting(h, cfg, ls[j], fs[j])
+                &&& lasting_slot(h, cfg, ls[j], fs[j], run[i].slots[leader(led_of(run, units, i + 1).0, j)].q)
+            }
+        }),
+    ensures
+        all_lasting(h, cfg, ls[j], whole_of(run, units, i + 1)[j]),
+{
+    hide(server_ok_run);
+    let (old, u, new) = (run[i], units[i], run[i + 1]);
+    let (w, w2, fs) = (led_of(run, units, i).0, led_of(run, units, i + 1).0, whole_of(run, units, i));
+    let c = leader(w2, j);
+    crate::home_fired::lemma_cut_view(h, cfg, ls, run, units, i, j, x);
+    lemma_cut_apart(h, cfg, ls, run, units, i, j, x);
+    let (e, z) = (old.slots[c].q.h3s.conn.ld, cut_ld(old, u->Datagram_now, new, c));
+    let b = fs[j];
+    let xs = w2.ls[j].acts.skip(w.ls[j].acts.len() as int);
+    lemma_unit_at(h, cfg, run, units, i);
+    crate::ending_heard::lemma_cuts_shape(h, old, u, new, w, w2, fs, j);
+    crate::judged_run::lemma_judged_upto(h, cfg, run, units, i);
+    crate::woven::lemma_wholes_upto(h, cfg, run, units, i, i);
+    crate::ending_heard::lemma_cut_starts(h, old, u, new, w, w2, fs, j);
+    crate::home_cc::lemma_view_stayed(h, cfg, ls, run, units, i, c, x);
+    assert(homebody(h, b, x)) by {
+        reveal(crate::home_cc::stayed_by);
+    }
+    lemma_cut_homebody(h, old, u, new, w, w2, j, x);
+    lemma_cut_woven_lasting(h, cfg, ls[j], e, z, new.slots[c].addrs, b, xs, x, old.slots[c].q);
+}
+
+/// What the unit did of the life went to the client's address.
+#[verifier::spinoff_prover]
+proof fn lemma_cut_homebody(h: Seq<Ev>, old: SpecServer, u: Unit, new: SpecServer, w: World, w2: World, j: int, x: Addr)
+    requires
+        unit_at(h, old, u, new, w, w2),
+        0 <= j < w.ls.len() && j < w2.ls.len(),
+        stayed(h, w2, j, x),
+    ensures
+        homebody(h, w2.ls[j].acts.skip(w.ls[j].acts.len() as int), x),
+{
+    assert(grows(w.ls, w2.ls)) by {
+        reveal(unit_at);
+    }
+    assert(life_grows(w.ls[j], w2.ls[j]));
+    assert(homebody(h, w2.ls[j].acts, x)) by {
+        reveal(stayed);
+    }
+    crate::home_unit::lemma_home_skip(h, w2.ls[j].acts, w.ls[j].acts.len() as int, x);
+}
+
+/// The packets of the whole life are apart.
+#[verifier::spinoff_prover]
+proof fn lemma_cut_apart(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<SpecServer>, units: Seq<Unit>, i: int, j: int, x: Addr)
+    requires
+        server_ok_run(h, cfg, run, units),
+        0 <= i < units.len(),
+        0 <= j < led_of(run, units, i + 1).0.ls.len(),
+        tps_as(led_of(run, units, i + 1).0, ls),
+    ensures
+        apart_all(pkts(h, whole_of(run, units, i + 1)[j])),
+{
+    hide(server_ok_run);
+    let (new, w2) = (run[i + 1], led_of(run, units, i + 1).0);
+    crate::home_rtt::lemma_cfg_upto(h, cfg, run, units, i + 1);
+    crate::home_rtt::lemma_seen_at(h, cfg, run, units, i + 1);
+    crate::home_pto::lemma_view_in(h, cfg, run, units, i + 1);
+    crate::home_pto::lemma_view_rises(h, cfg, ls[j], new, w2, whole_of(run, units, i + 1), j);
+    crate::home_full::lemma_rise_apart(h, Life { acts: whole_of(run, units, i + 1)[j], ..ls[j] });
+}
+
+/// ... of the histories alone.
+#[verifier::spinoff_prover]
+proof fn lemma_cut_woven_lasting(h: Seq<Ev>, cfg: SpecConfig, l: Life, e: LdRun, z: LdRun, addrs: Map<PathId, Addr>, b: Seq<Act>, xs: Seq<Act>, x: Addr, q: SpecQuicServer)
+    requires
+        e == q.h3s.conn.ld,
+        lasting_slot(h, cfg, l, b, q),
+        starts_at(h, z, false, e.steps.len() as int, b, xs, addrs),
+        ld_ok(z),
+        homed(z, 0),
+        unreset(z),
+        z.grew(e),
+        0 <= e.steps.len() <= z.steps.len(),
+        forall|v: int| e.steps.len() <= v < z.steps.len() ==> rx_step((#[trigger] z.steps[v]).act),
+        one_addr(addrs, 0, x),
+        homebody(h, b, x),
+        homebody(h, xs, x),
+        apart_all(pkts(h, woven(z, addrs, false, e.steps.len() as int, b, xs))),
+    ensures
+        all_lasting(h, cfg, l, woven(z, addrs, false, e.steps.len() as int, b, xs)),
+{
+    let o = e.steps.len() as int;
+    let g = woven(z, addrs, false, o, b, xs);
+    assert(linked(b, e, o) && all_lasting(h, cfg, l, b)) by {
+        reveal(lasting_slot);
+    }
+    lemma_linked_on(b, e, z);
+    assert(unpumped_from(z, o)) by {
+        reveal(unpumped_from);
+        assert forall|v: int| o <= v < z.steps.len() implies !((#[trigger] z.steps[v]).act is Pump) by {
+            assert(rx_step(z.steps[v].act));
+        }
+    }
+    crate::judged_run::lemma_nth_mono(z.steps, false, o, 0, 0);
+    assert(o <= stop(z, false, o, xs, 0)) by {
+        assert(marks_in(xs, false, 0) == 0);
+    }
+    let rtt = e.now_state().v.rtt[0];
+    assert(lasting_from(h, cfg, l, z, false, o, b, xs, x, o, rtt, 0)) by {
+        reveal(lasting_from);
+    }
+    crate::home_rtt::lemma_woven_home(h, z, addrs, false, o, b, xs, x);
+    assert(homebody(h, g, x)) by {
+        lemma_goes_home(h, b, g, x);
+    }
+    crate::home_run::lemma_slot_zero();
+    assert(slot_addr(addrs, 0) == x) by {
+        assert(holds_slot(addrs, 0, 0));
+    }
+    assert(stayed_by(h, g, z, addrs, x)) by {
+        reveal(crate::home_cc::stayed_by);
+    }
+    lemma_lasting_woven(h, cfg, l, z, false, o, b, xs, addrs, x, o, rtt, 0);
+}
+
+/// Acts that went on from acts at home by acts at home.
+proof fn lemma_goes_home(h: Seq<Ev>, b: Seq<Act>, g: Seq<Act>, x: Addr)
+    requires
+        homebody(h, b, x),
+        goes_on(b, g, |y: Act| home_act(h, y, x)),
+    ensures
+        homebody(h, g, x),
+{
+    reveal(homebody);
+    reveal(goes_on);
+    assert forall|i: int| 0 <= i < g.len() implies home_act(h, #[trigger] g[i], x) by {
+        if i < b.len() {
+            assert(g.take(b.len() as int)[i] == b[i]);
+        }
     }
 }
 

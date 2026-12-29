@@ -616,6 +616,16 @@ pub proof fn lemma_roomy_upto(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>,
             assert(all_roomy(h, o, j, fs[j], x));
             lemma_woven_still(r, new.slots[c].addrs, true, z, fs[j], xs);
             lemma_roomy_on(h, o, j, fs[j], woven(r, new.slots[c].addrs, true, z, fs[j], xs), x);
+        } else if crate::ending_heard::cuts_here(old, u, new, w2, j) {
+            let c = leader(w2, j);
+            crate::ending_heard::lemma_cuts_shape(h, old, u, new, w, w2, fs, j);
+            let z = old.slots[c].q.h3s.conn.ld.steps.len() as int;
+            let r = cut_ld(old, u->Datagram_now, new, c);
+            let xs = w2.ls[j].acts.skip(w.ls[j].acts.len() as int);
+            assert(all_roomy(h, o, j, fs[j], x));
+            crate::home_fired::lemma_cut_rx(h, old, u, new, w, w2, j, x);
+            lemma_woven_still(r, new.slots[c].addrs, false, z, fs[j], xs);
+            lemma_roomy_on(h, o, j, fs[j], woven(r, new.slots[c].addrs, false, z, fs[j], xs), x);
         } else if led(w2, j) && new.slots[leader(w2, j)].q.h3s.conn.v_phase_spec() is Open {
             let c = leader(w2, j);
             if w.who.contains_key(c) {

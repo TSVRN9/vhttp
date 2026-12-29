@@ -131,9 +131,9 @@ pub open spec fn lifted(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, d: Du
 }
 
 /// By `t` a packet that an acknowledged one passed is lost; or an ACK of a 1-RTT packet is due (RFC 9000 §13.2.1); or `t` is when the 1-RTT
-/// probe timeout expires, by which a loss timer, had an ACK set one, would have run too: some packet in flight is older than the threshold
-/// (RFC 9002 §6.2.1 has the probe wait for that timer, and one set for a packet since given up may stand until then), not of a connection
-/// with no packet number left, which can send no probe; or the connection has been idle too long (RFC 9000 §10.1).
+/// probe timeout expires and no loss timer is owed first (RFC 9002 §6.2.1 has the probe wait for it): no packet in flight was passed by an
+/// acknowledged one (`unpassed`), or some packet in flight is older than the threshold, by which that timer would have run; not of a
+/// connection with no packet number left, which can send no probe; or the connection has been idle too long (RFC 9000 §10.1).
 #[verifier::opaque]
 pub open spec fn timer_at(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, t: int) -> bool {
     let k = PacketKind::OneRtt;
@@ -142,7 +142,7 @@ pub open spec fn timer_at(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, t: 
         ||| ack_by(h, cfg, l, a, t)
         ||| {
             &&& pto_at(h, cfg, l, a, k) == Some(t) && hs_complete(h, cfg, l, a) && !spent(h, cfg, l, a)
-            &&& top_named(frames_in(h, a), k) is None || aged_by(h, cfg, l, a, k, t)
+            &&& unpassed(h, cfg, l, a, k) || aged_by(h, cfg, l, a, k, t)
         }
         ||| hs_pto_at(h, cfg, l, a, t)
         ||| hs_ack_by(h, cfg, l, a, t)
@@ -156,7 +156,7 @@ pub open spec fn timer_at(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, t: 
 pub open spec fn hs_pto_at(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, t: int) -> bool {
     let k = PacketKind::Handshake;
     &&& pto_at(h, cfg, l, a, k) == Some(t) && under_way(h, cfg, l, a, Duty::Probe(k, 0))
-    &&& top_named(frames_in(h, a), k) is None || aged_by(h, cfg, l, a, k, t)
+    &&& unpassed(h, cfg, l, a, k) || aged_by(h, cfg, l, a, k, t)
 }
 
 /// `t` is when a Handshake packet came that elicits an ACK and that none sent has acknowledged, before the handshake is complete: "immediately"
@@ -171,7 +171,7 @@ pub open spec fn hs_ack_by(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, t:
 pub open spec fn first_pto_at(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, t: int) -> bool {
     let i = PacketKind::Initial;
     &&& exists|k: PacketKind| #[trigger] pto_at(h, cfg, l, a, k) == Some(t) && early(h, cfg, l, a, Duty::Probe(k, 0))
-    &&& top_named(frames_in(h, a), i) is None || aged_by(h, cfg, l, a, i, t)
+    &&& unpassed(h, cfg, l, a, i) || aged_by(h, cfg, l, a, i, t)
 }
 
 /// And of an Initial packet, not the first act of all (`time_of` has no time before that), as of `hs_ack_by`.
@@ -186,6 +186,13 @@ pub open spec fn ack_by(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, t: in
         h,
         a.take(i),
     ) + cfg.params@.max_ack_delay * 1000
+}
+
+/// No packet of `k` in flight was passed by one that an ACK frame named: all of them, if it named none.
+#[verifier::opaque]
+pub open spec fn unpassed(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, k: PacketKind) -> bool {
+    forall|i: int| 0 <= i < pkts(h, a).len() && (#[trigger] pkts(h, a)[i]).k == k && pkts(h, a)[i].counts && outstanding(h, cfg, l, a, pkts(h, a)[i]) ==> !(
+    top_named(frames_in(h, a), k) matches Some(v) && pkts(h, a)[i].pn < v)
 }
 
 /// At `t` some packet of `k` in flight is as old as the time threshold.

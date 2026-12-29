@@ -584,8 +584,9 @@ pub open spec fn pump_refed(v2: SpecQuicServer, s3: SpecQuicServer, now: u64, r:
     &&& s2b.sec == sec_after(v2.kp, s2b.kp, v2.sec)
     &&& s2b == (SpecQuicServer { h3s: s2b.h3s, kp: s2b.kp, sec: s2b.sec, failed_lh: s2b.failed_lh, log: s2b.log, stash: None, ..v2 })
     &&& crate::api_spec::qs_taken::rx_logged(v2, s2b, d)
-    // under the 1-RTT keys alone
+    // under the 1-RTT keys alone, and one packet at most
     &&& only_app(v2.log, s2b.log)
+    &&& crate::api_spec::qs_taken::one_got(v2.log, s2b.log)
     &&& super::tls_broke::tls_told(s2b, s3)
     // A refeed that leaves the connection alone took no packet.
     &&& s2b.h3s.conn == v2.h3s.conn ==> s2b.log == v2.log
