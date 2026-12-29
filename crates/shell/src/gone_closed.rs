@@ -395,7 +395,6 @@ pub(crate) proof fn lemma_end_time(h: Seq<Ev>, cfg: SpecConfig, m: Life, a: Seq<
     requires
         0 < n <= a.len(),
         closed_by_us(h, a) is Some,
-        !unproved(a),
         forall|i: int| n <= i < a.len() && (#[trigger] a[i]) is Sent && closed_by_us(h, a.take(i)) is None ==> time_of(h, a.take(i)) == time_of(
             h,
             a.take(n),
@@ -412,14 +411,23 @@ pub(crate) proof fn lemma_end_time(h: Seq<Ev>, cfg: SpecConfig, m: Life, a: Seq<
     assert(ending(h, cfg, m, a.take(i + 1)));
     let e = lemma_first_end(h, cfg, m, a, i + 1);
     if e > n {
-        assert(a[i] is Sent);
-        assert(time_of(h, a.take(i)) == time_of(h, a.take(n)));
-        assert(a.take(i + 1).drop_last() =~= a.take(i));
-        assert(a.take(i + 1).last() == a[i]);
-        assert(time_of(h, a.take(i + 1)) == time_of(h, a.take(i)));
+        lemma_sent_time(h, a, i, n);
         assert(time_of(h, a.take(e)) <= time_of(h, a.take(i + 1)));
     }
     e
+}
+
+/// The datagram `i`, sent after `n` acts at their time, leaves the clock there.
+proof fn lemma_sent_time(h: Seq<Ev>, a: Seq<Act>, i: int, n: int)
+    requires
+        0 <= i < a.len(),
+        a[i] is Sent,
+        time_of(h, a.take(i)) == time_of(h, a.take(n)),
+    ensures
+        time_of(h, a.take(i + 1)) == time_of(h, a.take(n)),
+{
+    assert(a.take(i + 1).drop_last() =~= a.take(i));
+    assert(a.take(i + 1).last() == a[i]);
 }
 
 /// `lasted_at` of a connection that we closed.

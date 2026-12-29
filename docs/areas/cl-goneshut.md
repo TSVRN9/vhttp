@@ -34,7 +34,8 @@ every history not marked proved.
 | The closing packet (ours found, or the client's CLOSE) not first of its datagram, as an ACK packet before it in one datagram | left | `gone_took` says nothing of it (`took_last`); needs quictls `lemma_one_heard` for a call that took two packets |
 | Bytes for TLS before that packet with no datagram since | left | the same clause |
 | That packet asks us to retire connection IDs (`asks_retire`) | left | `told_retire`, see cl-gone.md |
-| A close of ours that went to a client that never proved its address, after a packet that did not end it | left | `lasted_for` has no time of the close for an unproved client |
+| A close of ours to a client that never proved its address, gone at the packet's time (`gone_still::close_timely`), with the ACK condition or an application's close as above | proved | `closed_after`; `lasted_for` gives the period from the packet, and `close_timely` puts the first end no later |
+| The same, the close first going out later (the amplification limit held it) | left | `end_at` counts from the close for a reason that need not close (as row mm-held-close-late) |
 | A close held back, then sent when a later datagram made room, for a reason that need not close (`may_close`: a shutdown, a CRYPTO buffer) | open row mm-held-close-late: `gone_ok` is false | see below |
 | A close never sent: the packet first of its datagram and last heard, nothing sent or heard after, `ended_for >= kept_for` | proved | `closed_held` |
 | A close never sent, otherwise: a later datagram of the client's, a probe or datagram of ours after the packet, `ended_for < kept_for`, a shutdown's close (no `may_close` of a packet) | left | `gone_held`'s argument, over more datagrams; `shut_unsaid` or `lasted_at` |
@@ -106,3 +107,6 @@ Checked at ff4b8aa64: `shell/{gone_still,gone_idle,act_ok}`, `cargo test --works
 
 `closed_after` with application closes: `quick.sh` on `shell/{gone_app,gone_first,gone_still,gone_idle,gone_stop,act_ok}` and
 `quictls/{qsg::heard_one,qsg::cuts,closing_read}`. No exec code changed. Not run: a crate whole.
+
+`closed_after` with unproved clients: `quick.sh` on `shell/{gone_still,gone_closed,gone_stop,gone_idle,act_ok}`, seeds 0-4 of the first three by `dev.sh`. No exec
+code changed.
