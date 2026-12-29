@@ -1630,6 +1630,41 @@ proof fn lemma_acc_start(v: SpecQuicServer, d: Seq<u8>, kp2: Option<SpecKeyPhase
     reveal(acc);
 }
 
+proof fn lemma_seq_assoc<A>(a: Seq<A>, b: Seq<A>, c: Seq<A>)
+    ensures
+        a + (b + c) == (a + b) + c,
+{
+    assert(a + (b + c) =~= (a + b) + c);
+}
+
+/// No number is taken twice across the passes before and this one.
+proof fn lemma_pass_distinct(x: Tally, ps: Seq<SpecPlain>, took: Seq<bool>)
+    requires
+        x.took.len() == x.ps.len(),
+        took.len() == ps.len(),
+        forall|i: int, j: int| 0 <= i < j < x.took.len() && #[trigger] x.took[i] && #[trigger] x.took[j] ==> !(x.ps[i].kind == x.ps[j].kind
+            && x.ps[i].pn == x.ps[j].pn),
+        forall|i: int, j: int| 0 <= i < j < took.len() && #[trigger] took[i] && #[trigger] took[j] ==> !(ps[i].kind == ps[j].kind && ps[i].pn == ps[j].pn),
+        forall|k: PacketKind, pn: u64| #[trigger] took_pn(x.ps, x.took, k, pn) ==> was_got(x.g, k, pn),
+        forall|i: int| 0 <= i < took.len() && #[trigger] took[i] ==> !was_got(x.g, ps[i].kind, ps[i].pn),
+    ensures
+        forall|i: int, j: int| 0 <= i < j < (x.took + took).len() && #[trigger] (x.took + took)[i] && #[trigger] (x.took + took)[j] ==> !((x.ps + ps)[i].kind
+            == (x.ps + ps)[j].kind && (x.ps + ps)[i].pn == (x.ps + ps)[j].pn),
+{
+    let (yt, yp) = (x.took + took, x.ps + ps);
+    assert forall|i: int, j: int| 0 <= i < j < yt.len() && #[trigger] yt[i] && #[trigger] yt[j] implies !(yp[i].kind == yp[j].kind && yp[i].pn == yp[j].pn) by {
+        let n = x.took.len() as int;
+        if j < n {
+            assert(yt[i] == x.took[i] && yp[i] == x.ps[i] && yt[j] == x.took[j] && yp[j] == x.ps[j]);
+        } else if i >= n {
+            assert(yt[i] == took[i - n] && yp[i] == ps[i - n] && yt[j] == took[j - n] && yp[j] == ps[j - n]);
+        } else {
+            assert(yt[i] == x.took[i] && yp[i] == x.ps[i] && yt[j] == took[j - n] && yp[j] == ps[j - n]);
+            assert(took_pn(x.ps, x.took, x.ps[i].kind, x.ps[i].pn));
+        }
+    }
+}
+
 /// The packets a pass processed, entered behind those of the passes before.
 #[verifier::spinoff_prover]
 proof fn lemma_pass_run(v: SpecQuicServer, ks: Seq<Option<SpecKeyPair>>, d: Seq<u8>, kp2: Option<SpecKeyPhase>, t: u64, a: SpecConn, b: SpecConn,
@@ -1724,19 +1759,7 @@ proof fn lemma_pass_run(v: SpecQuicServer, ks: Seq<Option<SpecKeyPair>>, d: Seq<
             assert(y.took[i] == took[i - x.took.len()] && y.ps[i] == ps[i - x.took.len()] && y.offs[i] == poffs[i - x.took.len()]);
         }
     }
-    assert forall|i: int, j: int| 0 <= i < j < y.took.len() && #[trigger] y.took[i] && #[trigger] y.took[j] implies !(y.ps[i].kind == y.ps[j].kind
-        && y.ps[i].pn == y.ps[j].pn) by {
-        let n = x.took.len() as int;
-        if j < n {
-            assert(y.took[i] == x.took[i] && y.ps[i] == x.ps[i] && y.took[j] == x.took[j] && y.ps[j] == x.ps[j]);
-        } else if i >= n {
-            assert(y.took[i] == took[i - n] && y.ps[i] == ps[i - n] && y.took[j] == took[j - n] && y.ps[j] == ps[j - n]);
-        } else {
-            assert(y.took[i] == x.took[i] && y.ps[i] == x.ps[i] && y.took[j] == took[j - n] && y.ps[j] == ps[j - n]);
-            assert(took_pn(x.ps, x.took, x.ps[i].kind, x.ps[i].pn));
-            assert(was_got(x.g, x.ps[i].kind, x.ps[i].pn));
-        }
-    }
+    lemma_pass_distinct(x, ps, took);
     lemma_took_run(top, cfg, tp, v.log, d, y.offs, gn, y.ps, y.took);
     lemma_places_cat(x.offs, poffs, x.took, took);
     assert(got_places(y.g) =~= got_places(x.g) + marked_off(poffs, took));
@@ -1748,8 +1771,7 @@ proof fn lemma_pass_run(v: SpecQuicServer, ks: Seq<Option<SpecKeyPair>>, d: Seq<
     assert forall|k: PacketKind| #[trigger] got_crypto(y.g, k) == got_crypto(x.g, k) + taken_crypto(ps, took, k) by {
         assert(got_crypto(y.g, k) == got_crypto(v.log, k) + taken_crypto(y.ps, y.took, k));
         assert(got_crypto(x.g, k) == got_crypto(v.log, k) + taken_crypto(x.ps, x.took, k));
-        assert(got_crypto(v.log, k) + (taken_crypto(x.ps, x.took, k) + taken_crypto(ps, took, k)) =~= (got_crypto(v.log, k) + taken_crypto(x.ps,
-            x.took, k)) + taken_crypto(ps, took, k));
+        lemma_seq_assoc(got_crypto(v.log, k), taken_crypto(x.ps, x.took, k), taken_crypto(ps, took, k));
     }
     lemma_pass_entries(v, ks, d, kp2, x, poffs, ps, e, took);
     y
@@ -4740,6 +4762,14 @@ proof fn lemma_run_walked_log(v: SpecQuicServer, c: SpecConn, d: Seq<u8>, path: 
     b
 }
 
+/// A new connection holds its Initial keys (by itself: the key derivation is large in a caller's context).
+proof fn lemma_born_initial(d: Seq<u8>)
+    ensures
+        born_keys(d)[0] is Some,
+{
+    reveal(born_keys);
+}
+
 /// The log of `accept_run`, from the glue `v` around the connection just accepted.
 #[verifier::spinoff_prover]
 proof fn lemma_run_log(v: SpecQuicServer, c: SpecConn, d: Seq<u8>, path: PathId, now: u64, rand: Seq<u8>, tp: TransportParams,
@@ -4774,9 +4804,7 @@ proof fn lemma_run_log(v: SpecQuicServer, c: SpecConn, d: Seq<u8>, path: PathId,
         c.v_phase_spec() is Closing ==> (c.v_close_spec() matches Some((app, y, w)) && !app && w.len() == 0 && reason_in(x.c0.v_out_log(), v.log, b, y)
             && closed_told(c, v.log, b, y)),
 {
-    assert(v.keys[0] is Some) by {
-        reveal(born_keys);
-    }
+    lemma_born_initial(d);
     let (rx, w, failed) = lemma_run_opened(v.keys, c, d, path, now, rand, tp, x, p);
     lemma_run_walked_log(v, c, d, path, now, rand, tp, x, p, rx, w, failed)
 }
