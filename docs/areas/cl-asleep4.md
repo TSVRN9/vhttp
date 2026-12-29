@@ -49,17 +49,22 @@ stayed at one address until the clock read and has not proved it (`!master::vali
 sent (`amps`) and as received no less than `master::bytes_from` (`amps_named`), so `master::may_answer` is false. (The bytes side is the
 absurd case that `quic`'s saturating count leaves: it is a side condition of the exclusion, the statement is unchanged.)
 
+Proved away too (2026-12-29): a closing connection with no close, client stayed, that **took a Handshake packet before the last
+packet it took** (`uses_held::hs_early`). `quic` has that path validated (`held::lemma_held_back`: `hs_logged`, `hs_proved`,
+`road_ok`), so no such state is met at a clock read at all.
+
 Still asked of this arm:
-1. such a connection whose client's address the statement calls `validated`. For a client that stayed, that is "a Handshake packet of
-   its was opened" (`home::lemma_home_valid`), and `quic` has the fact for it: `road_ok` (in `conn_inv`, every phase) says that a space
-   `recv_h` with a number in it has `hs_path` validated and a validated path no limit, which with `gone::lemma_clock_holds` closes the case.
-   What is missing is only that the Handshake packet the life's acts opened is in `recv_h` once the connection closes: `got_tied` (`rfc_conn::conn_tied`)
-   is kept of an Open connection alone, and `hs_home::lemma_hs_valid` asks Open too. To close it, `quic` keeps of every phase that each packet
-   of `rx_log` but one the close cut short (that one is `Refused`, not `Opened`) is in its space's received set; then `quictls`' log and
-   `rx_told` carry the act to `rx_log` as in `home_road::lemma_slot_road`. No server bug is suspected: `quic` validates the path where it
-   records the packet (`rx.rs`, `validate_hs_path_b` before `record_packet`);
+1. a validated client whose only Handshake packet is the very last one taken, the one that closed the connection. No server bug:
+   `rx.rs` `shut_gated_b` validates the path for it (`validate_closed_b` while Initial was live; else it was validated before).
+   No ensures says so. What is needed: `quic` keeps, of a closing connection, that a Handshake packet in `rx_log` has
+   `hs_path` validated. It can go beside `held::hs_logged` in `conn_inv` (from an open connection it follows from `rec_tied` and
+   `hs_proved`; `lemma_hs_kept` needs that no op unvalidates `hs_path`), but the datagram step needs a new ensures of the last
+   packet carried from `shut_gated_b` through `took_one`/`dgram_in` to `on_datagram`;
 2. one whose client moved: `current_path` is the active path's address only for one that stayed, and `amps_named` ties `bytes_from` to path 0;
 3. one over some other way (Closed or Draining, no close), and the spaces a sent close left out (below).
+
+Ownership (coordinator, 2026-12-29 10:12 UTC): `Wake` of a connection that is not open, and the queued open connection's duties that
+rest on work left, are session echofull2's (`phase-cl-queued`). This area keeps every `Close` arm and `owes_wide` of a moved client.
 
 ## Open
 

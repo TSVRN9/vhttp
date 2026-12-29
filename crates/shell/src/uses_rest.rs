@@ -92,7 +92,7 @@ pub open spec fn done_for(h: Seq<Ev>, cfg: SpecConfig, l: Life, n: int) -> bool 
 /// it in hand (`keeps`: a due timer), but for `Close` (`uses_close`), `settled_duty`, `uses_hs::hs_settled` and `queued_duty` and `again_owed` of an open connection and `rested_duty`
 /// of one that is not queued either; no `Close` of a connection the client closed
 /// (`gone::peer_end`, `shut_owes`), nor in a space where it logged one (`shut_owes::closed_in`), nor one that the amplification limit holds back
-/// (`uses_held::close_held`); and a connection that is no longer open, shows none of its end (`shut_owes::end_shown`) and is over for a
+/// (`uses_held::close_held`, which also takes out a closing connection with no close that took a Handshake packet before its last); and a connection that is no longer open, shows none of its end (`shut_owes::end_shown`) and is over for a
 /// reason that its acts do not make an end of (`shut_silent::unshown`) owes nothing of what it received. Of one that is no longer open and
 /// shows its end, is ending, lapsed or without a path by its acts (`done_for`), or is not `unshown`, only `Wake` and `Close` are asked for.
 #[verifier::opaque]

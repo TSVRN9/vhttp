@@ -1,7 +1,8 @@
 //! A close that the amplification limit holds back is not owed: at a clock read, a closing connection with no close sent has less than
 //! `CLOSE_DATAGRAM_MAX` of budget on its path (`gone::holds_back`), the path counts as sent what the acts sent (`amps`) and as received no less
 //! than what the statement counts (`amps_named`), so no datagram of 1200 bytes may go there (`master::may_answer`). Of a client that stayed at
-//! one address and has not proved it: that a path the statement calls validated is validated in `quic` is not proved (row owes-pathless).
+//! one address and has not proved it; and of a client that stayed, one whose connection took a Handshake packet before its last: there
+//! `quic` has the path validated (`held::lemma_held_back`), so no such state is met. Left: a validated client whose only Handshake packet is the last one.
 #![allow(unused_imports)]
 use vstd::prelude::*;
 
@@ -35,12 +36,18 @@ use quictls::api_spec::qs_view::SpecQuicServer;
 
 verus! {
 
-/// The connection of `q` closes and has sent no close, and by the acts until the clock read `h[n]` its client stayed at one address that
-/// it has not proved. (No more than 2^64 bytes go to such an address: `quic`'s limit holds there all the same.)
+/// `q` took a Handshake packet before the last packet it took: the one that may have closed it.
+pub open spec fn hs_early(q: SpecQuicServer) -> bool {
+    exists|j: int| 0 <= j < q.h3s.conn.rx_log.len() - 1 && (#[trigger] q.h3s.conn.rx_log[j]).p.kind is Handshake
+}
+
+/// The connection of `q` closes and has sent no close, by the acts until the clock read `h[n]` its client stayed at one address, and
+/// it took a Handshake packet before its last (`hs_early`: then no such state is met at a clock read) or the client has not proved that
+/// address. (No more than 2^64 bytes go to such an address: `quic`'s limit holds there all the same.)
 pub open spec fn close_held(q: SpecQuicServer, h: Seq<Ev>, cfg: SpecConfig, l: Life, n: int) -> bool {
     &&& q.h3s.conn.v_phase_spec() is Closing && q.h3s.conn.v_closes() == 0
-    &&& until_tick(l, n) matches Some(a) && exists|x: Addr| #[trigger] stayed_till(h, l, a, n, x) && !validated(h.take(n), a, x) && bytes_to(h.take(n), a, x)
-        + CLOSE_DATAGRAM_MAX <= u64::MAX
+    &&& until_tick(l, n) matches Some(a) && exists|x: Addr| #[trigger] stayed_till(h, l, a, n, x) && (hs_early(q) || !validated(h.take(n), a, x)
+        && bytes_to(h.take(n), a, x) + CLOSE_DATAGRAM_MAX <= u64::MAX)
 }
 
 /// Every act of a life of the run is of an event of `h`.
@@ -216,6 +223,7 @@ proof fn lemma_view_short(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, uni
             &&& sent_sum(t) == bytes_to(h, led_of(run, units, i).0.ls[j].acts, x)
             &&& run[i].slots[c].addrs.contains_key(0) && run[i].slots[c].addrs[0] == x
         }),
+        !hs_early(run[i].slots[c].q),
 {
     hide(server_ok_run);
     let (s, w) = (run[i], led_of(run, units, i).0);
@@ -236,6 +244,15 @@ proof fn lemma_view_short(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, uni
     lemma_addrs_upto(h, cfg, run, units, i);
     lemma_all_at(h, s, w, c, j, x);
     lemma_only_path(v, m, x);
+    quic::api_spec::conn_paths::lemma_conn_paths(v);
+    assert forall|p: quic::datagram::PathId, q: quic::datagram::PathId| #[trigger] v.paths.paths.has(p) && #[trigger] v.paths.paths.has(q) implies p == q by {
+        assert(m.contains_key(p) && m.contains_key(q));
+    }
+    assert(!hs_early(s.slots[c].q)) by {
+        assert forall|k: int| 0 <= k < v.rx_log.len() - 1 implies !((#[trigger] v.rx_log[k]).p.kind is Handshake) by {
+            quic::api_spec::held::lemma_held_back(v, k);
+        }
+    }
 }
 
 /// The room is short by the statement's count too.
@@ -580,7 +597,13 @@ pub proof fn lemma_held_owes_none(t: Told, h: Seq<Ev>, cfg: SpecConfig, ls: Seq<
     let z = ms[j];
     let a = until_tick(z, n)->0;
     let g = h.take(n);
-    let x = choose|x: Addr| #[trigger] stayed_till(h, z, a, n, x) && !validated(g, a, x) && bytes_to(g, a, x) + CLOSE_DATAGRAM_MAX <= u64::MAX;
+    let q = v.slots[c].q;
+    let x = choose|x: Addr| #[trigger] stayed_till(h, z, a, n, x) && (hs_early(q) || !validated(g, a, x) && bytes_to(g, a, x) + CLOSE_DATAGRAM_MAX <= u64::MAX);
+    if hs_early(q) {
+        crate::uses_rest::lemma_stayed_here(h, cfg, run, units, ls, ms, i, j, x);
+        lemma_view_short(h, cfg, run, units, ls, i, c, j, x);
+        assert(false);
+    }
     lemma_held_core(h, cfg, run, units, ls, ms, i, j, c, x, a);
     lemma_unable(h, cfg, ms[j], n, timer_of(v, c), pk);
 }
