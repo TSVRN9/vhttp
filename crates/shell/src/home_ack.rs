@@ -607,6 +607,7 @@ pub proof fn lemma_packet_mid(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>,
         lately(h, cfg, l, a, y, y->Opened_p.frames.len() as int, r.at(v)),
         set_by(h, cfg, l, a, y, y->Opened_p.frames.len() as int, r.at(e0.steps.len() as int), r.at(v), path_slot(p)),
         doomed(h, cfg, l, a, y, y->Opened_p.frames.len() as int, r, e0.steps.len() as int, v),
+        parted(h, cfg, l, a, y, y->Opened_p.frames.len() as int, r, e0.steps.len() as int, v),
         unspent(r.at(v), y->Opened_p.kind),
         forall|w: int| v <= w < e1.steps.len() ==> no_frames((#[trigger] r.steps[w]).act),
 {
@@ -625,6 +626,7 @@ pub proof fn lemma_packet_mid(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>,
     lemma_steps_kept(e0, m, e1);
     let v = m.steps.len() as int;
     lemma_doomed_in(h, cfg, l, a, y, n, e0.steps.len() as int, m, r);
+    lemma_parted_in(h, cfg, l, a, y, n, e0.steps.len() as int, m, r);
     assert forall|w: int| v <= w < e1.steps.len() implies no_frames((#[trigger] r.steps[w]).act) by {
         reveal(ld_idle);
         assert(no_frames(e1.steps[w].act));
@@ -687,6 +689,59 @@ pub proof fn lemma_packet_ack(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>,
     lemma_idle_tail(h, cfg, l, c, r, v, j, addrs, z, x);
     lemma_run_split(r, addrs, i, v, j);
     assert(c + run_acts(r, addrs, v, j) =~= b + run_acts(r, addrs, i, j));
+}
+
+/// And such a packet's acts keep the list looked (`home_look`).
+#[verifier::spinoff_prover]
+pub proof fn lemma_packet_looked(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, y: Act, r: LdRun, e0: LdRun, e1: LdRun, addrs: Map<PathId, Addr>, p: PathId, x: Addr, now: u64, tp: AckTp)
+    requires
+        took(r, e0, e1, y, now, tp),
+        stands(h, a, r, e0.steps.len() as int, addrs, p, x),
+        home_act(h, y, x),
+        slot_addr(addrs, path_slot(p)) == x,
+        sync(h, cfg, l, a, r.at(e0.steps.len() as int), path_slot(p), x),
+        tp_is(h, cfg, l, a, tp),
+        clamped(now, e0.now_state().clock) == time_of(h, a.push(y)),
+        exists|i: int| 0 <= i < y->Opened_p.frames.len() && (#[trigger] y->Opened_p.frames[i]) is Ack,
+        crate::home_look::looked(h, cfg, l, a),
+    ensures
+        crate::home_look::looked(h, cfg, l, a.push(y) + run_acts(r, addrs, e0.steps.len() as int, e1.steps.len() as int)),
+{
+    let z = path_slot(p);
+    let (i, j) = (e0.steps.len() as int, e1.steps.len() as int);
+    lemma_took(r, e0, e1, y, now, tp);
+    assert(homed(r, z) && ld_ok(r) && apart_all(pkts(h, a))) by {
+        reveal(stands);
+    }
+    lemma_packet_steps(r, e0, e1, z, y, now, tp);
+    let v = lemma_packet_mid(h, cfg, l, a, y, r, e0, e1, addrs, p, x, now, tp);
+    assert forall|u: int| i <= u < v implies !((#[trigger] r.steps[u]).act is Evicted) && crate::ruling::picks_in(r.at(u), r.steps[u].act) by {
+        assert(rx_step(r.steps[u].act));
+        quic::api_spec::ld_thm::lemma_at(r, u);
+        quic::api_spec::ld_thm::lemma_shaped(r, u);
+        quic::api_spec::ld_fate::lemma_picks(r.at(u), r.steps[u].act, r.steps[u].to);
+    }
+    crate::home_look::lemma_looked_frames(h, cfg, l, a, y, r, addrs, i, v);
+    assert forall|u: int| v <= u < j implies step_acts(r.at(u), (#[trigger] r.steps[u]).act, r.steps[u].to, addrs) == Seq::<Act>::empty() by {
+        assert(no_frames(r.steps[u].act));
+    }
+    lemma_no_acts(r, addrs, v, j);
+    lemma_run_split(r, addrs, i, v, j);
+    assert(run_acts(r, addrs, i, j) =~= run_acts(r, addrs, i, v));
+}
+
+proof fn lemma_no_acts(r: LdRun, addrs: Map<PathId, Addr>, i: int, j: int)
+    requires
+        forall|u: int| i <= u < j ==> step_acts(r.at(u), (#[trigger] r.steps[u]).act, r.steps[u].to, addrs) == Seq::<Act>::empty(),
+    ensures
+        run_acts(r, addrs, i, j) == Seq::<Act>::empty(),
+    decreases j - i,
+{
+    if !(j <= i || j <= 0 || j > r.steps.len()) {
+        lemma_no_acts(r, addrs, i, j - 1);
+        assert(step_acts(r.at(j - 1), r.steps[j - 1].act, r.steps[j - 1].to, addrs) == Seq::<Act>::empty());
+        assert(run_acts(r, addrs, i, j) =~= Seq::<Act>::empty());
+    }
 }
 
 /// The steps of its ACK frames go by the delay that TLS has.

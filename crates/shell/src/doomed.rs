@@ -428,4 +428,38 @@ pub proof fn lemma_doomed_in(h: Seq<Ev>, cfg: SpecConfig, l: Life, q: Seq<Act>, 
     }
 }
 
+/// The passes stay parted in any longer history.
+pub proof fn lemma_parted_in(h: Seq<Ev>, cfg: SpecConfig, l: Life, q: Seq<Act>, o: Act, n: int, i: int, m: LdRun, r: LdRun)
+    requires
+        0 <= i <= m.steps.len(),
+        parted(h, cfg, l, q, o, n, m, i, m.steps.len() as int),
+        r.grew(m),
+    ensures
+        parted(h, cfg, l, q, o, n, r, i, m.steps.len() as int),
+{
+    reveal(parted);
+    let c = m.steps.len() as int;
+    lemma_grew_refl(m);
+    lemma_steps_kept(m, m, r);
+    assert(r.first == m.first) by {
+        reveal(LdRun::grew);
+    }
+    assert forall|w: int| 0 <= w < c implies #[trigger] r.steps[w] == m.steps[w] && r.at(w) == m.at(w) by {
+        if w > 0 {
+            assert(r.steps[w - 1] == m.steps[w - 1]);
+        }
+    }
+    assert forall|w: int| i <= w < c && (#[trigger] r.steps[w]).act is Lost implies named(h, q, o, r.at(w), r.steps[w].act)
+        && unfated(h, cfg, l, q, o, 0, r.at(w), r.steps[w].act) by {
+        assert(r.steps[w] == m.steps[w]);
+    }
+    assert forall|u: int, w: int| i <= u < w < c && (#[trigger] r.steps[u]).act is Lost && (#[trigger] r.steps[w]).act is Lost implies exists|f: int| 0 <= f <= n
+        && #[trigger] doom_at(h, cfg, l, q, o, f, r.at(u), r.steps[u].act) && unfated(h, cfg, l, q, o, f, r.at(w), r.steps[w].act) by {
+        assert(r.steps[u] == m.steps[u] && r.steps[w] == m.steps[w]);
+        assert(m.steps[u].act is Lost && m.steps[w].act is Lost);
+        let f = choose|f: int| 0 <= f <= n && #[trigger] doom_at(h, cfg, l, q, o, f, m.at(u), m.steps[u].act) && unfated(h, cfg, l, q, o, f, m.at(w), m.steps[w].act);
+        assert(doom_at(h, cfg, l, q, o, f, r.at(u), r.steps[u].act));
+    }
+}
+
 } // verus!

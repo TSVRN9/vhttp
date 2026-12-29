@@ -94,6 +94,53 @@ pub proof fn lemma_looked_take(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>
     }
 }
 
+/// A list stays looked with more acts: none of them a loss, or all of them, and then none of them of one look with a loss before.
+pub proof fn lemma_looked_block(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, b: Seq<Act>)
+    requires
+        looked(h, cfg, l, a),
+        (forall|e: int| 0 <= e < b.len() ==> (#[trigger] b[e]) is Lost) || (forall|e: int| 0 <= e < b.len() ==> !((#[trigger] b[e]) is Lost)),
+        // no loss before names a packet that `b` sends
+        forall|m: int, j: int| 0 <= j < pkts(h, a + b).len() && #[trigger] loses(a, m, pkts(h, a + b)[j]) ==> j < pkts(h, a).len(),
+        forall|m: int, n: int, i: int, j: int| #![trigger one_look(h, cfg, l, a + b, m, n, pkts(h, a + b)[i], pkts(h, a + b)[j])]
+            0 <= i < pkts(h, a + b).len() && 0 <= j < pkts(h, a + b).len() && loses(a + b, m, pkts(h, a + b)[i]) && loses(a + b, n, pkts(h, a + b)[j])
+                && pkts(h, a + b)[i].k == pkts(h, a + b)[j].k && (m < a.len()) != (n < a.len()) ==> !one_look(h, cfg, l, a + b, m, n, pkts(h, a + b)[i], pkts(h, a + b)[j]),
+    ensures
+        looked(h, cfg, l, a + b),
+{
+    reveal(looked);
+    let c = a + b;
+    crate::judged_run::lemma_pkts_cat(h, a, b);
+    assert forall|m: int, n: int, i: int, j: int| #![trigger one_look(h, cfg, l, c, m, n, pkts(h, c)[i], pkts(h, c)[j])] 0 <= i < pkts(h, c).len() && 0 <= j < pkts(h, c).len()
+        && one_look(h, cfg, l, c, m, n, pkts(h, c)[i], pkts(h, c)[j]) && loses(c, m, pkts(h, c)[i]) && loses(c, n, pkts(h, c)[j]) && pkts(h, c)[i].k == pkts(h, c)[j].k
+        implies losses_between(c, m, n) by {
+        let (x, y) = (pkts(h, c)[i], pkts(h, c)[j]);
+        if m < a.len() && n < a.len() {
+            assert(c[m] == a[m] && c[n] == a[n]);
+            assert(loses(a, m, x) && loses(a, n, y));
+            assert(i < pkts(h, a).len() && j < pkts(h, a).len());
+            assert(pkts(h, a)[i] == x && pkts(h, a)[j] == y);
+            assert(c.take(m) =~= a.take(m));
+            assert(c.take(n) =~= a.take(n));
+            assert(still_between(a, m, n)) by {
+                assert forall|e: int| m <= e <= n || n <= e <= m implies !((#[trigger] a[e]) is Tick || a[e] is Opened || a[e] is Sent) by {
+                    assert(c[e] == a[e]);
+                }
+            }
+            assert(one_look(h, cfg, l, a, m, n, pkts(h, a)[i], pkts(h, a)[j]));
+            assert(losses_between(a, m, n));
+            assert forall|e: int| m <= e <= n || n <= e <= m implies (#[trigger] c[e]) is Lost by {
+                assert(c[e] == a[e]);
+            }
+        } else {
+            assert(m >= a.len() && n >= a.len());
+            assert(c[m] == b[m - a.len()]);
+            assert forall|e: int| m <= e <= n || n <= e <= m implies (#[trigger] c[e]) is Lost by {
+                assert(c[e] == b[e - a.len()]);
+            }
+        }
+    }
+}
+
 /// On such acts, two packets of one space lost together are lost with only losses between.
 pub proof fn lemma_together_run(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, i: int, j: int)
     requires
