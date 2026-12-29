@@ -101,14 +101,14 @@ a redraw that is not yet drawn. The last holds only inside a turn.
    conjunct of `cids_kept`, `conn_cids_by` and the `on_handshake_complete` step, so every call but `on_timeout` keeps a due redraw due.
 2. quictls, done: `redraw::lemma_short_timeout`; each `lemma_armed_*` but the timer's now gives `v_due_kept` too; `lemma_armed_receive` also
    gives that a datagram with a packet (`rx_of_kp(..).0.packets.len() > 0`) leaves `v_due`. A pump takes no frame.
-3. shell, `server.rs`, not started: after its second timer unit the turn's connection is drawn, or that case; `serve_again` ensures `ready` when
-   it runs, and when it skips, the part met an entry of the table, which for an existing connection is a drawn ID (`drawn::slots_drawn`) or a
-   client's. To carry up to what `Told` keeps of a turn.
-4. shell, not started: tie `last_heard` (the last `Act::Opened`) to a receive with a packet, the induction over the units with their lives,
-   and the narrowing in `uses_rest`.
+3. shell, done: `redue::lemma_due`: at every view of a run, an open connection short of an ID has its redraw due, or a timer unit refused its
+   draw and no datagram with a packet has reached it since. No turn information is used.
+4. Left: (a) at a clock read no connection is left due, but where `serve_again` skipped it: `server.rs` already ensures that
+   (`!part_fresh(again_of(pool), route)` when it skips, `ready` when it runs); it is to be carried into what `uses_rest` reads of a turn,
+   and the part that is not fresh split into a drawn ID (a repeat, `drawn::slots_drawn`) and a client's. (b) `redue::refused` and `redue::heard`
+   said over the history and the life's acts, as `id_draw_repeated` and `last_heard` are. (c) The narrowing in `uses_rest`.
 
-State 2026-12-29 11:42 UTC: batch 12 is merged (195def8dc) and being re-checked module by module. `lives_asleep_rest` is not narrowed yet:
-steps 3 and 4 are left, and are the larger part. No Ready until then.
+State 2026-12-29 12:23 UTC: `lives_asleep_rest` is not narrowed yet. No Ready until (a) to (c) are done.
 
 So `NewId` is in the narrowed premise's excuses and not in `master::lifted`, which reads the acts alone and cannot say "no redraw armed".
 

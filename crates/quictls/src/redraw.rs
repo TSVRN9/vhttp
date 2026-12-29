@@ -45,6 +45,8 @@ pub proof fn lemma_short_timeout(old: SpecQuicServer, now: u64, rand: Seq<u8>, n
         timeout_step(old, now, rand, new, ev),
     ensures
         new.h3s.conn.v_phase_spec() is Open ==> v_short_refused(old.h3s.conn, new.h3s.conn, rand),
+        old.h3s.conn.now <= new.h3s.conn.now,
+        new.h3s.conn.v_phase_spec() is Open ==> old.h3s.conn.v_phase_spec() is Open,
 {
     reveal(timeout_step);
     reveal(h3s_step_on_timeout);
@@ -54,6 +56,10 @@ pub proof fn lemma_short_timeout(old: SpecQuicServer, now: u64, rand: Seq<u8>, n
     lemma_pump_cids(m, n, Seq::empty(), ev);
     lemma_unfold_v_phase_spec(m.conn);
     lemma_unfold_v_phase_spec(n.conn);
+    lemma_unfold_v_phase_spec(o.conn);
+    quic::api_spec::conn_vocab::unfold::lemma_unfold_v_now_spec(o.conn);
+    quic::api_spec::conn_vocab::unfold::lemma_unfold_v_now_spec(m.conn);
+    quic::api_spec::conn_vocab::unfold::lemma_unfold_v_now_spec(n.conn);
 }
 
 pub proof fn lemma_armed_receive(old: SpecQuicServer, d: Seq<u8>, path: PathId, now: u64, r: SpecRand, new: SpecQuicServer, ev: Seq<AppEvent>)
