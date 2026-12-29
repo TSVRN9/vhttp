@@ -24,9 +24,16 @@ follows before the next clock read. `critic::order::lemma_late_timer_rejects` re
 
 ## Left
 1. Two packets with no `loser`, both due: losses of the loss timer or evictions. No violation by the running server is known.
-   - After a timer unit's pass nothing is due: `quic::conn::timers::rs_loss_all` ensures every loss time left is after `t` (or
-     saturated). Not yet said of the acts (`due_lost`).
-   - An eviction at a `ready` connection gives up no packet due by time; at another, `timers_first` has no timer pass follow. Neither
-     is yet said of the acts.
+   What is left of it, by pair, at one clock read with no packet between:
+   - timer pass, then timer pass: the second declares nothing, since `rs_loss_all` leaves every loss time after `t` (or saturated).
+   - eviction, then eviction: a datagram is sent between.
+   - eviction, then timer pass: at a `ready` connection every loss time is already after `t`; at another, `timers_first` has no timer
+     unit follow.
+   - timer pass, then eviction (same unit, the drain's controller acts between): the evicted packet must not be due.
+     Same space: `ld_run::lost_step` takes exactly the due ones (`first_lost`), and no sample comes between. Another space: the
+     evicted space must have no largest acknowledged packet above what it has in flight. By the handshake that holds (1-RTT takes no
+     packet before it is complete, which discards the other two; a Handshake packet discards Initial), but no invariant of quic says
+     it in these words yet. `near` does not help: a loss time may be later than the current delay gives (the RTT fell after it was set).
+   None of the four is yet said of the acts (`master::due_lost`).
 2. `looked` as an invariant over a life's acts: every kind of unit of the home weave. Calm units and packets have their lemmas above.
    Until 1 is proved it does not hold of all units, so `persists_counted` cannot leave yet.
