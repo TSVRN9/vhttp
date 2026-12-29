@@ -1719,7 +1719,7 @@ proof fn lemma_cut_route(h: Seq<Ev>, old: SpecServer, u: Unit, new: SpecServer, 
             let (p, q) = (old.slots[c].q, new.slots[c].q);
             ||| shell_route(old, d, from) == SpecRoute::Existing(c) && route_spec(old.route, d) == SpecRoute::Existing(c)
                 && delivered(old, c, d, from, now, rnd, new)
-            ||| q.log == p.log && q.h3s.conn.ld == p.h3s.conn.ld
+            ||| q.log == p.log && q.h3s.conn.ld == p.h3s.conn.ld && new.slots[c].addrs == old.slots[c].addrs
         }),
 {
     let c = leader(w2, j);
@@ -1835,6 +1835,8 @@ pub proof fn lemma_cut_view(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq
             &&& run[i].slots[c].q.h3s.conn.v_phase_spec() is Open
             &&& tps_as(w, ls) && stayed(h, w, j, x)
             &&& ld_ok(z) && homed(z, 0) && z.grew(e) && o <= z.steps.len()
+            &&& unreset(z)
+            &&& one_addr(run[i + 1].slots[c].addrs, 0, x)
             &&& z.at(o) == e.now_state()
             &&& marks_last(z, o)
             &&& unfired(z, o)
@@ -1860,6 +1862,12 @@ pub proof fn lemma_cut_view(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq
         reveal(LdRun::grew);
         assert(o > 0 ==> z.steps.subrange(0, o)[o - 1] == z.steps[o - 1]);
     }
+    assert(unreset(z)) by {
+        assert forall|v: int| o <= v < z.steps.len() implies !((#[trigger] z.steps[v]).act is Reset) by {
+            assert(rx_step(z.steps[v].act));
+        }
+        lemma_unreset_on(e, z);
+    }
     assert(marks_last(z, o)) by {
         reveal(marks_last);
         assert forall|v: int| o <= v < z.steps.len() - 1 implies !((#[trigger] z.steps[v]).act is Limited) by {
@@ -1879,7 +1887,12 @@ proof fn lemma_cut_homed(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<Sp
         stayed(h, led_of(run, units, i + 1).0, j, x),
         cuts_here(run[i], units[i], run[i + 1], led_of(run, units, i + 1).0, j),
     ensures
-        homed(cut_ld(run[i], units[i]->Datagram_now, run[i + 1], leader(led_of(run, units, i + 1).0, j)), 0),
+        ({
+            let c = leader(led_of(run, units, i + 1).0, j);
+            &&& homed(cut_ld(run[i], units[i]->Datagram_now, run[i + 1], c), 0)
+            &&& unreset(run[i].slots[c].q.h3s.conn.ld)
+            &&& one_addr(run[i + 1].slots[c].addrs, 0, x)
+        }),
 {
     hide(server_ok_run);
     let (old, u, new) = (run[i], units[i], run[i + 1]);
@@ -1898,7 +1911,7 @@ proof fn lemma_cut_homed(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<Sp
     }
     lemma_has_rs(h, cfg, run, units, i, c);
     lemma_home_upto(h, cfg, ls, run, units, i, x);
-    assert(lone(old.slots[c].q, 0) && one_addr(old.slots[c].addrs, 0, x)) by {
+    assert(lone(old.slots[c].q, 0) && one_addr(old.slots[c].addrs, 0, x) && unreset(old.slots[c].q.h3s.conn.ld)) by {
         reveal(home_at);
         reveal(home_slot);
     }
@@ -1906,6 +1919,7 @@ proof fn lemma_cut_homed(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<Sp
     if shell_route(old, d, from) == SpecRoute::Existing(c) && delivered(old, c, d, from, now, rnd, new) {
         lemma_cut_from(h, old, u, new, w, w2, j, x);
         crate::ending_heard::lemma_cut_there(old, c, d, from, now, rnd, new);
+        crate::home_unit::lemma_dgram_heard(old, c, d, from, now, rnd, new);
     } else {
         lemma_cuts_shape(h, old, u, new, w, w2, fs, j);
         lemma_still_homed(old, now, new, c);
