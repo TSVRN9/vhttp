@@ -1,10 +1,14 @@
 //! What one PATH_RESPONSE makes of the path table and of loss recovery together (RFC 9000 §8.2.3, §9.4), and the frames of a
 //! packet one by one with the path table between each two (row mm-rec-paths).
+use super::ld_frames::ld_frame;
 use super::ld_heard::did_one;
 use super::ld_run::{LdAct, LdRun};
+use crate::api::recovery::AckTp;
+use crate::frame::SpecFrame;
+use crate::payload::PacketKind;
 use super::evict::path_slot;
 use crate::amp::{lemma_valid_grew, validated_in};
-use crate::conn::paths_idle;
+use crate::conn::{paths_idle, paths_took};
 use crate::datagram::PathId;
 use crate::path::{response_taken, PathState, Paths};
 use vstd::prelude::*;
@@ -43,8 +47,7 @@ pub proof fn lemma_stays_validated(a: Paths, b: Paths)
     requires
         a.wf(),
         b.wf(),
-        forall|q: PathId| #[trigger] b.ever(q) == a.ever(q),
-        forall|q: PathId| super::path_heard::tr_grew(super::path_heard::tr(a, q), #[trigger] super::path_heard::tr(b, q)),
+        super::path_reset::paths_grew(a, b),
         b.ids() == a.ids(),
     ensures
         forall|q: PathId| #[trigger] a.has(q) && a.state_spec(q) is Validated ==> b.state_spec(q) is Validated,
@@ -79,11 +82,57 @@ pub proof fn lemma_resp_built(o: LdRun, n: LdRun, a: Paths, b: Paths, y: Seq<u8>
         resp_step(o, n, a, b, y),
 {
     reveal(super::path_heard::paths_step);
+    assert(super::path_reset::paths_grew(a, b));
     lemma_stays_validated(a, b);
     if exists|q: PathId| #[trigger] newly(a, b, q) {
         let q = choose|q: PathId| #[trigger] newly(a, b, q);
         assert(resp_reset(o, n, a, b, q));
     }
+}
+
+/// One frame `x.1` of a packet of space `x.0`, taken: what recovery did (`ld_frames::ld_frame`) and what the path table did, the
+/// ids kept. A PATH_RESPONSE moves both as `resp_step` says; another frame moves the table as `paths_took` says.
+pub open spec fn frame_moved(o: LdRun, n: LdRun, a: Paths, b: Paths, hs: PathId, path: PathId, x: (PacketKind, SpecFrame), now: u64, tp: AckTp) -> bool {
+    &&& ld_frame(o, n, x, now, tp)
+    &&& b.ids() == a.ids()
+    &&& forall|q: PathId| #[trigger] a.has(q) && a.state_spec(q) is Validated ==> b.state_spec(q) is Validated
+    &&& match x.1 {
+        SpecFrame::PathResponse(y) => resp_step(o, n, a, b, y),
+        _ => paths_took(a, b, hs, path, seq![x.1]),
+    }
+}
+
+/// The frames `fs` of a packet of space `k`, received on `path` and taken one by one, took recovery's history from `o` to `n` and
+/// the path table from `a` to `b`, each frame as `frame_moved` says.
+#[verifier::opaque]
+pub open spec fn frames_moved(o: LdRun, n: LdRun, a: Paths, b: Paths, hs: PathId, path: PathId, k: PacketKind, fs: Seq<SpecFrame>, now: u64, tp: AckTp) -> bool
+    decreases fs.len(),
+{
+    if fs.len() == 0 {
+        n == o && b == a
+    } else {
+        exists|m: LdRun, p: Paths| frames_moved(o, m, a, p, hs, path, k, fs.drop_last(), now, tp) && #[trigger] frame_moved(m, n, p, b, hs, path, (k, fs.last()), now, tp)
+    }
+}
+
+pub proof fn lemma_moved_nil(o: LdRun, a: Paths, hs: PathId, path: PathId, k: PacketKind, fs: Seq<SpecFrame>, now: u64, tp: AckTp)
+    ensures
+        frames_moved(o, o, a, a, hs, path, k, fs.take(0), now, tp),
+{
+    reveal(frames_moved);
+}
+
+pub proof fn lemma_moved_push(o: LdRun, m: LdRun, n: LdRun, a: Paths, p: Paths, b: Paths, hs: PathId, path: PathId, k: PacketKind, fs: Seq<SpecFrame>, x: int, now: u64, tp: AckTp)
+    requires
+        0 <= x < fs.len(),
+        frames_moved(o, m, a, p, hs, path, k, fs.take(x), now, tp),
+        frame_moved(m, n, p, b, hs, path, (k, fs[x]), now, tp),
+    ensures
+        frames_moved(o, n, a, b, hs, path, k, fs.take(x + 1), now, tp),
+{
+    reveal_with_fuel(frames_moved, 1);
+    assert(fs.take(x + 1).drop_last() =~= fs.take(x));
+    assert(fs.take(x + 1).last() == fs[x]);
 }
 
 } // verus!

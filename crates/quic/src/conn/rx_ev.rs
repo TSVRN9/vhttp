@@ -769,6 +769,27 @@ impl Connection {
             && crate::api_spec::ld_frames::ld_frames(a.ld_run(), b.ld_run(), crate::api_spec::ld_frames::of_kind(cx.packets[i].kind, cx.packets[i].frames), cx.now, cx.tp)
     }
 
+    /// Frame `j` of packet `i`, taken: what recovery and the paths did (`api_spec::ld_resp::frame_moved`).
+    pub(super) proof fn lemma_frame_moved(a: Connection, b: Connection, e: Seq<RxRecEv>, cx: RxCx, i: int, j: int)
+        requires
+            Connection::rx_frame_work(a, b, e, cx, i, j, true),
+            0 <= i < cx.packets.len(),
+            0 <= j < cx.packets[i].frames.len(),
+            b.paths.ids() == a.paths.ids(),
+            a.paths.wf(),
+            b.paths.wf(),
+            paths_took(a.paths, b.paths, a.hs_path, cx.path, seq![cx.packets[i].frames[j]]),
+            cx.packets[i].frames[j] matches SpecFrame::PathResponse(y) ==> crate::api_spec::ld_resp::resp_step(a.ld_run(), b.ld_run(), a.paths, b.paths, y),
+        ensures
+            crate::api_spec::ld_resp::frame_moved(a.ld_run(), b.ld_run(), a.paths, b.paths, a.hs_path, cx.path, (cx.packets[i].kind, cx.packets[i].frames[j]), cx.now, cx.tp),
+    {
+        reveal(Connection::rx_frame_work);
+        reveal(Connection::rx_work);
+        crate::api_spec::ld_frames::lemma_frame_did(a.rec_st(), b.rec_st(), e, cx, i, j);
+        crate::api_spec::path_reset::lemma_heard_grew(a.paths, b.paths, e, a.hs_path, cx, false);
+        crate::api_spec::ld_resp::lemma_stays_validated(a.paths, b.paths);
+    }
+
     pub(super) proof fn lemma_upto_nil(a: Connection, cx: RxCx, i: int)
         ensures
             Connection::rx_frames_upto(a, a, Seq::<RxRecEv>::empty(), cx, i, 0),
