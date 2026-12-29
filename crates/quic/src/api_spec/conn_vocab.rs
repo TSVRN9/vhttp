@@ -197,6 +197,10 @@ impl SpecConn {
         self.v_phase_spec() is Closing ==> {
             &&& self.lc.lc.may_send_spec(CLOSE_DATAGRAM_MAX) ==> self.v_budget_at(self.paths.paths.active_spec()) < CLOSE_DATAGRAM_MAX
             &&& self.v_closes() == 0 ==> self.v_budget_at(self.paths.paths.active_spec()) < CLOSE_DATAGRAM_MAX
+            &&& self.live.complete && (self.v_close_spec() matches Some(c) && c.2.len() == 0) ==> {
+                &&& self.lc.lc.may_send_spec(CLOSE_BARE_MAX) ==> self.v_budget_at(self.paths.paths.active_spec()) < CLOSE_BARE_MAX
+                &&& self.v_closes() == 0 ==> self.v_budget_at(self.paths.paths.active_spec()) < CLOSE_BARE_MAX
+            }
         }
     }
 

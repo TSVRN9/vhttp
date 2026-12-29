@@ -155,6 +155,10 @@ pub proof fn lemma_unfold_v_close_out(this: SpecConn)
             this.v_phase_spec() is Closing ==> {
                 &&& this.lc.lc.may_send_spec(CLOSE_DATAGRAM_MAX) ==> this.v_budget_at(this.paths.paths.active_spec()) < CLOSE_DATAGRAM_MAX
                 &&& this.v_closes() == 0 ==> this.v_budget_at(this.paths.paths.active_spec()) < CLOSE_DATAGRAM_MAX
+                &&& this.live.complete && (this.v_close_spec() matches Some(c) && c.2.len() == 0) ==> {
+                    &&& this.lc.lc.may_send_spec(CLOSE_BARE_MAX) ==> this.v_budget_at(this.paths.paths.active_spec()) < CLOSE_BARE_MAX
+                    &&& this.v_closes() == 0 ==> this.v_budget_at(this.paths.paths.active_spec()) < CLOSE_BARE_MAX
+                }
             }
         }),
 {
