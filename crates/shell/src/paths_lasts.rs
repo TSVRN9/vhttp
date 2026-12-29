@@ -15,8 +15,8 @@ use crate::paths_calm::{batch_known, lemma_own_slot, lemma_paths_calm_range};
 use crate::paths_counted::lemma_apart_prefix;
 use crate::paths_lasting::{lemma_tab_step_lasting, tagged, vouched};
 use crate::paths_quiet::{epochs_kept, from_old, lemma_since_step, mild, same_sent, since};
-use crate::paths_run::{lemma_batch_known, lemma_rtt_cong, lemma_was_open, open_led, rtt_told};
-use crate::paths_all::lemma_apart_at_view;
+use crate::paths_run::{lasting_views, lemma_batch_known, lemma_rtt_cong, lemma_tps_upto, lemma_was_open, open_led, rtt_told};
+use crate::paths_all::{dg_held, lemma_apart_at_view, lemma_carried_upto, lemma_held_upto, open_carried};
 use crate::paths_carry::carried;
 use crate::paths_q::{of_queue, queue_ok};
 use crate::paths_q_quiet::queue_at;
@@ -29,7 +29,10 @@ use crate::fits_run::{lemma_open_any, roaded};
 use crate::judged_run::{lemma_unit_at, unit_at};
 use crate::pathed::{last_opened, lemma_last_opened, on_road, pathed};
 use crate::home_unit::{hears, lemma_pumped_is, lemma_unit_quiet};
-use crate::home_rtt::tps_as;
+use crate::home_rtt::{lemma_accept_says, lemma_next_pathed, lemma_unit_new, tps_as};
+use crate::home_lasting::{lemma_born_floors, lemma_born_len, unpumped_from};
+use crate::judged_run::{lemma_judged_upto, lemma_open_starts};
+use crate::woven::lemma_wholes_upto;
 use crate::judged_run::lemma_unit_before;
 use crate::home_lasting::{lemma_calm_floors, lemma_heard_floors, lemma_named_kept};
 use crate::lives::*;
@@ -3004,6 +3007,130 @@ proof fn lemma_pre_mad(h: Seq<Ev>, cfg: SpecConfig, l: Life, e: LdRun, r: LdRun,
         ld_ok(r),
 {
     reveal(pre_ok);
+}
+
+/// The view after a unit that made the slot: the step over no acts at all (RFC 9002 §7.6, a connection's first).
+#[verifier::spinoff_prover]
+proof fn lemma_lasting_born(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<SpecServer>, units: Seq<Unit>, i: int, c: ConnId)
+    requires
+        server_ok_run(h, cfg, run, units),
+        0 <= i < units.len(),
+        tps_as(led_of(run, units, i + 1).0, ls),
+        !led_of(run, units, i).0.who.contains_key(c) && open_led(run, units, i + 1, c),
+    ensures
+        view_lasts(h, cfg, ls, run, units, i + 1, c),
+{
+    hide(server_ok_run);
+    let (old, u, new) = (run[i], units[i], run[i + 1]);
+    let (w, w2, fs) = (led_of(run, units, i).0, led_of(run, units, i + 1).0, whole_of(run, units, i));
+    lemma_unit_at(h, cfg, run, units, i);
+    lemma_judged_upto(h, cfg, run, units, i);
+    lemma_wholes_upto(h, cfg, run, units, i, i);
+    assert(w2.who.contains_key(c) && new.slots[c].q.h3s.conn.v_phase_spec() is Open);
+    lemma_open_starts(h, old, u, new, w, w2, fs, c);
+    lemma_unit_new(h, old, u, new, w, w2, c);
+    let j = w2.who[c];
+    assert(j >= w.ls.len()) by {
+        reveal(unit_at);
+        assert(new.slots.dom().contains(c));
+    }
+    let q = new.slots[c].q;
+    let (r, m) = (q.h3s.conn.ld, new.slots[c].addrs);
+    let b = Seq::<Act>::empty();
+    let tx = u is Transmit;
+    let xs = w2.ls[j].acts.skip(0);
+    assert(starts_at(h, r, tx, 0, b, xs, m));
+    assert(ld_ok(r)) by {
+        reveal(starts_at);
+    }
+    lemma_log_good(h, cfg, ls, run, units, i + 1, c);
+    let o = lemma_accept_says(old, u, new, c);
+    lemma_born_len(q.log, u->Datagram_d, u->Datagram_rnd.tls);
+    lemma_born_floors(q, o, u->Datagram_now);
+    assert(unpumped(r, 0)) by {
+        reveal(unpumped_from);
+    }
+    lemma_next_pathed(h, old, u, new, w, w2, fs, c);
+    assert(!on_road(old, new, c)) by {
+        assert(!old.slots.dom().contains(c));
+        reveal(on_road);
+    }
+    let a = woven(r, m, tx, 0, b, xs);
+    assert(whole_of(run, units, i + 1)[j] == a) by {
+        reveal(led_next);
+    }
+    lemma_bare_woven(h, cfg, ls[j], r, m, tx, xs);
+    assert(lasting_slot(h, cfg, ls[j], a, q)) by {
+        reveal(lasting_slot);
+    }
+    assert(taken_tags(h, a, r)) by {
+        let v = r.now_state().v;
+        let k = r.steps.len() as int;
+        assert(r.at(k) == r.now_state());
+        if v.backlog.len() > 0 && v.backlog[0].gen == v.space_gen[v.backlog[0].space as int] && v.backlog[0].next > 0 {
+            lemma_head_back(r, 0, k);
+            assert(r.at(0).v.backlog.len() == 0) by {
+                reveal(ld_ok);
+            }
+        }
+        reveal(taken_tags);
+    }
+    reveal(view_lasts);
+}
+
+/// Every open slot keeps `view_lasts` at every view: `lemma_lasting_born` where a unit made it, `lemma_lasting_next` over every other.
+#[verifier::spinoff_prover]
+proof fn lemma_lasts_upto(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<SpecServer>, units: Seq<Unit>, k: int, c: ConnId)
+    requires
+        server_ok_run(h, cfg, run, units),
+        tps_as(led_of(run, units, units.len() as int).0, ls),
+        dg_held(h, cfg, ls, run, units),
+        open_carried(h, cfg, ls, run, units),
+        epochs_told(h, run, units),
+        0 <= k <= units.len(),
+        open_led(run, units, k, c),
+    ensures
+        view_lasts(h, cfg, ls, run, units, k, c),
+    decreases k,
+{
+    hide(server_ok_run);
+    if k == 0 {
+        assert(led_of(run, units, k).0.who =~= Map::<ConnId, int>::empty());
+    } else {
+        let i = k - 1;
+        lemma_tps_upto(h, cfg, ls, run, units, k);
+        if led_of(run, units, i).0.who.contains_key(c) {
+            lemma_was_open(h, cfg, run, units, i, c);
+            lemma_tps_upto(h, cfg, ls, run, units, i);
+            lemma_lasts_upto(h, cfg, ls, run, units, i, c);
+            lemma_held_upto(h, cfg, ls, run, units, i);
+            lemma_carried_upto(h, cfg, ls, run, units, i, c);
+            lemma_lasting_next(h, cfg, ls, run, units, i, c);
+        } else {
+            lemma_lasting_born(h, cfg, ls, run, units, i, c);
+        }
+    }
+}
+
+/// `lasting_views` of every run, given `epochs_told`.
+#[verifier::spinoff_prover]
+pub proof fn lemma_lasting_views(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<SpecServer>, units: Seq<Unit>)
+    requires
+        server_ok_run(h, cfg, run, units),
+        tps_as(led_of(run, units, units.len() as int).0, ls),
+        dg_held(h, cfg, ls, run, units),
+        open_carried(h, cfg, ls, run, units),
+        epochs_told(h, run, units),
+    ensures
+        lasting_views(h, cfg, ls, run, units),
+{
+    hide(server_ok_run);
+    assert forall|k: int, c: ConnId| 0 <= k <= units.len() && #[trigger] open_led(run, units, k, c) implies all_lasting(h, cfg, ls[led_of(run, units, k).0.who[c]],
+        whole_of(run, units, k)[led_of(run, units, k).0.who[c]]) by {
+        lemma_lasts_upto(h, cfg, ls, run, units, k, c);
+        reveal(view_lasts);
+        reveal(lasting_slot);
+    }
 }
 
 } // verus!
