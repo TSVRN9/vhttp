@@ -517,9 +517,6 @@ proof fn lemma_sent_new(old: SpecServer, c: ConnId, now: u64, new: SpecServer, w
         assert(xs[x] matches Act::Sent { at, .. } && at == n + x);
         assert(logged_since(old, new, c, q0.h3s.conn.v_out_log().len() + x, n + x, xs[x]->Sent_ps));
         assert(w2.who.contains_key(c) && w2.who[c] == e);
-        assert(0 <= x < xs.len());
-        assert(xs[x] is Sent && xs[x]->Sent_at == n + x);
-        assert(w2.ls[e].acts[i] == xs[x]);
     }
 }
 

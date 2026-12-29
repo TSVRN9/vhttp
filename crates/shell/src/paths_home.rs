@@ -7,6 +7,7 @@ use vstd::prelude::*;
 use quic::api_spec::ld_cwnd::same_window;
 #[cfg(verus_keep_ghost)]
 use quic::api::recovery::cc_init;
+use quic::api_spec::conn_api::SpecPathCc;
 use crate::home_fits::{none_kept, takes_reserve, weighs_any};
 use crate::master::*;
 use crate::theorem::*;
@@ -24,12 +25,18 @@ verus! {
 // One path
 // =====================================================================================================================
 
+/// The window state of `c` and `d`, their epochs aside: recovery starts an epoch at each `Reset` of a path, the acts' window stays in
+/// epoch 0 and leaves out what was sent before the reset by `too_old`.
+pub open spec fn same_cwnd(c: SpecPathCc, d: SpecPathCc) -> bool {
+    c.cwnd == d.cwnd && c.ssthresh == d.ssthresh && c.recovery_start == d.recovery_start && c.ca_acked == d.ca_acked
+}
+
 /// Recovery's state `s` has of its path `q`, to the client's address `to`, what the acts `a` say of that address: the round trip (RFC 9002
 /// §5), the window (§7), and the bytes in flight (B.2). RFC 9000 §9.4 resets both when the address is confirmed, as `rtt` and `cc` do.
 pub open spec fn path_told(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, s: LdState, q: PathId, to: Addr) -> bool {
     &&& s.v.rtt.contains_key(q) && s.v.cc.contains_key(q)
     &&& s.v.rtt[q] == rtt(h, cfg, l, a, to)
-    &&& same_window(cc(h, a, to), s.v.cc[q])
+    &&& same_cwnd(cc(h, a, to), s.v.cc[q])
     &&& flight_bytes(h, cfg, l, a, to) == s.v.cc[q].bytes_in_flight
 }
 
