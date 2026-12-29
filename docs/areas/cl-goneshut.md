@@ -20,7 +20,7 @@ gives `lasted_at`. No statement of the master theorem changed and the server did
 ## The arm: what `gone_excused` still excuses at one address
 
 `gone_else_unasked` (a close of ours or of the client's is in the acts, or a reset token; or `unproved` or numbers used up, with `shut_said`) and none
-of `closed_by_packet`, `closed_by_server`, `closed_by_stop`, `closed_by_tls`, `closed_held`, `closed_at_birth`, `closed_after`, `closed_led`. "Left" includes
+of `closed_by_packet`, `closed_by_server`, `closed_by_stop`, `closed_by_tls`, `closed_tls_born`, `closed_held`, `closed_at_birth`, `closed_after`, `closed_led`. "Left" includes
 every history not marked proved.
 
 | History | State | Where / what is needed |
@@ -45,7 +45,8 @@ every history not marked proved.
 | A close never sent, otherwise: a later datagram of the client's, a probe or datagram of ours after the packet, `ended_for < kept_for`, a shutdown's close (no `may_close` of a packet) | left | `gone_held`'s argument, over more datagrams; `shut_unsaid` or `lasted_at` |
 | Closed in the first datagram but for `closed_at_birth` | left | the born-closed work |
 | Numbers used up | left | cl-gone.md |
-| A handshake TLS failed, outside `closed_by_tls` | left | `gone_tls` (below) |
+| A handshake TLS failed in the connection's first datagram, whatever ACKs its packets (or any other) carried | proved | `gone_tls_born::lemma_gone_tls_born`, `closed_tls_born` (below) |
+| A handshake TLS failed, outside `closed_by_tls` and `closed_tls_born` | left | `gone_tls` (below) |
 | The client's reset token | left | `cl-gone2` |
 
 **A held close that goes out late** (docs/rca/2026-12-29-late-held-close-deadline.md). The first send of a close of choice (`lifecycle::by_choice`)
@@ -64,7 +65,7 @@ uses; `gone_lift::lemma_drop_side` will ask `gone_pn::few`, which `lemma_late_th
 ## Left of a failed handshake (still excused)
 
 - Two or more packets of the datagram TLS failed on each carried an ACK, a PATH_RESPONSE or a NEW_CONNECTION_ID that retires (in
-  different packet number spaces too), or the one that did was a 1-RTT packet, or the datagram was the first. Proved: one such
+  different packet number spaces too), or the one that did was a 1-RTT packet, outside the first datagram. Proved: one such
   packet, wherever it is in its datagram, not 1-RTT, retiring nothing (`gone_lone::lone_last`, `gone_tls_lone::lemma_lone_call`): the
   server's round trip after the call is that of the acts woven with recovery's (`gone_ended::lemma_ended_sync`), and after that packet
   neither says more (`gone_ended::lemma_ended_rtt`). For one such packet in each of two spaces, `lemma_ended_rtt` has to say that
@@ -73,6 +74,16 @@ uses; `gone_lift::lemma_drop_side` will ask `gone_pn::few`, which `lemma_late_th
   datagram, or a failure before the server sent anything. The server keeps the client's value once read (`peer_told`), so no change of it is
   needed; what is missing is that a first datagram's connection applied the parameters of an answer it then failed after.
 - A token came, the server was asked, or a space's packet numbers were used up.
+
+## Proved: failed in the first datagram
+
+`closed_tls_born` asks no ACK condition: the server had sent nothing, so an ACK gave no round-trip sample (RFC 9002 §5.1;
+`quic::api_spec::ld_unsent`, `quictls::qsg::born_rtt::lemma_born_rtt_unsent`) and the period kept is three initial probe timeouts.
+"First datagram" is said as: every call of TLS up to the failure read random bytes of a turn before the Recv the life was born with
+(`drawn_before`). Still asked: the client's `max_ack_delay` at most 25 ms (`tls_failed_at`), no PATH_RESPONSE or retiring
+NEW_CONNECTION_ID in any opened packet of the life (`calm_acts`; these two are still excused), no token, nobody asked, no space's
+numbers used up. An ACK there names a packet the server never sent, which it rejects (RFC 9000 §13.1), so the histories this adds may
+be few; the statement does not force such a packet to end the connection, so they were excused before.
 
 ## Checked (the one-packet case)
 
@@ -197,3 +208,8 @@ gone_idle,gone_took,home_run,client_reset,born_shut,gone_first,gone_lead}` and `
 Checked at 4334a279a (TLS failure with one ACK, PATH_RESPONSE or retiring packet anywhere in the failing datagram). Its author's `quick.sh`
 runs on the changed modules and users, seeds 1-4 and `proof-callers` are of this same tree; here the cheap gates and
 `cargo test --workspace` pass (`carryovers.sh` red on the roadmap's cl-asleep2 row, as at base). Not run: whole crates, ct-check.
+
+Checked for the first-datagram case: `quick.sh` on `quic/api_spec::ld_unsent`, `quictls/{qsg::born_rtt,qsg::tls_rtt,rest_run}`,
+`shell/{gone_tls_born,gone_idle,act_ok,gone_pn,born_shut,gone_tls}`; seeds 0-4 of `ld_unsent`, `born_rtt`, `gone_tls_born` by
+`dev.sh` (dearest: `gone_tls_born::lemma_no_turn`, 74.3% of 8M); textgate, `proof-callers`. No exec code changed. Not run: a whole
+crate, `cargo test`, the other cheap gates, ct-check.
