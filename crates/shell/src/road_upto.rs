@@ -20,11 +20,13 @@ use quic::route::ConnId;
 verus! {
 
 /// At view `k` connection `c`, open, is on the path to where the acts of its whole life have it (`master::current_path`; RFC 9000
-/// §9.3).
+/// §9.3); or the acts already hold that path to have failed validation (`master::path_failed`) and the server has not yet run the
+/// connection's timers: a clock read passes a deadline before the unit that acts on it.
 pub open spec fn road_view(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<SpecServer>, units: Seq<Unit>, k: int, c: ConnId) -> bool {
     let j = led_of(run, units, k).0.who[c];
+    let a = whole_of(run, units, k)[j];
     &&& run[k].slots[c].addrs.contains_key(run[k].slots[c].q.h3s.conn.paths.paths.active_spec())
-    &&& road(run[k], c) == current_path(h, cfg, ls[j], whole_of(run, units, k)[j])
+    &&& road(run[k], c) == current_path(h, cfg, ls[j], a) || path_failed(h, cfg, ls[j], a, road(run[k], c))
 }
 
 /// So of every connection open at a view up to `m`.

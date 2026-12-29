@@ -66,6 +66,15 @@ At one address all three hold. Nothing is wired into `master.rs`.
    names premise (2) of `shell::mtu_acts::lemma_too_small` (`waits_until(..) <= Asked_now + spec_sat3(Asked_pto_us)` for the padded
    challenge's send) as ours "per the coordinator"; no such assignment has reached this session.
 
+## The road step (`shell/road_upto.rs`: statements and the induction only)
+
+- `road_view` allows the path the acts already hold failed: `ticks_ok` puts each clock read in the acts, so after the read that passes a
+  challenge's deadline `current_path` has fallen back while the server has not yet run the connection's timers. Plain equality at every
+  open view (the first text, 7ca4e97b2) is false there. Read, not proved.
+- The step cannot be proved on this base: `path::expired` recomputes the wait when the timer runs (`quic/src/path.rs`), so the
+  server's deadline is not the acts'. It needs pathact's stored deadline (a34efbb58, phase-cl-pathact), which is neither here nor in
+  phase-srv-int.
+
 ## Checked
 
 At 610ebdc7b: `quick.sh` on `shell/{gone_paths,gone_tied,gone_lift,gone_moved,gone_waited,gone_first,gone_held,gone_stop,gone_tls,gone_closed,gone_idle,home_end,slept,home_fired,home_new,gone_home,born_shut}` (seed 0); `gone_paths` by `dev.sh` on seeds 0-4; `cargo test --workspace`; textgate, escape-gate, stub-gate, deps-gate, exec-callers, gates-wired, comment_gate. Red: proof-callers on the count over `MAX_UNCALLED` alone, carryovers on docs/roadmap.md (as before this branch). Not run: seeds of the other modules, a whole crate, ct-check.
