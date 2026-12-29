@@ -290,10 +290,10 @@ new path) and `quic::api_spec::ld_batches::lemma_batch_sent` (every record of a 
   it takes of the probe records and whether a poll made room before it, from `carried` and `queue_at` at its view. Not yet for the transmit
   that ends its connection, nor wired into `data_fits` (`data_fit` keeps its `takes_reserve` excuse until the run has both at every view).
 - `queue_at` through datagram units is not proved, so `quiet_windows` is not discharged. `paths_q::lemma_detect_queue` carries the queue
-  through a step that detects, an acknowledgement's too, given the two things it cannot give itself: (1) the step's acts leave `too_old`
-  as it was for every packet (an acknowledgement that confirms a path makes older records of it stale, and `queue_ok` then needs their
-  epoch renewed by the reset that follows), (2) the step keeps every path's epoch. Left: discharge these two from `paths_walk::frames_told`
-  and the reset facts, the other frames' steps (Reset), and carry `queue_ok` in `paths_unit::level` beside `view_all`.
+  through any one step that detects, an acknowledgement's too. Left: (1) an ACK frame's run of steps (`ld_frame`), each detected record one
+  in flight where the frame began; (2) a PATH_RESPONSE's `Reset` with the `Opened` act that confirms (`paths_walk::reset_told`), by induction
+  over the frames as `paths_win::lemma_won_upto` does windows; (3) `queue_ok` beside `view_all` in `paths_unit::level`, its idle entries too;
+  (4) the same from the other open units (`open_carried`'s conclusion) and `queue_at` in `paths_all`'s carried bundle.
 - Not done: (a) a `takes_reserve` datagram after a poll of its transmit made room: needs the window and `queue_told` carried over `Pump`
   steps per path (`home_cc::lemma_window_weave` is path 0); (b) `told_view` at every view (`told_views`); (c) wiring `data_fits`
   and `grows_met` into `act_ok`, which waits for (b). Their lemmas have no caller until then (tools/proof-uncalled.txt).
