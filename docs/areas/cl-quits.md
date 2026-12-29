@@ -110,3 +110,5 @@ unit adds to the life. The connection's `rs` and `max_ack_delay` come from the r
 hold failed. Not started: the give-up condition. It needs a run invariant tying the connection's open challenges to `master::challenged`,
 and pathact's change of which answers count.
 Checked: `chal_wait` on seeds 0-4 and `quictls/qsg::feds` on seeds 0-4; 587 tests; cheap gates. No whole crate run at this step.
+Whole crates at ebfb22f80, seed 0: quic (max 7.42M) and quictls (7.84M) pass; shell has no verification error, and rlimit-gate fails on
+`paths_pumped::lemma_pg_of` at 9.83M, a module not edited here.
