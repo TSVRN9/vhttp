@@ -12,7 +12,7 @@ use crate::decided::*;
 use crate::home_cc::*;
 use crate::home_fired::*;
 use crate::home_judged::*;
-use crate::home_judged::{excepted, fated, judged_at, judged_in_run, lemma_judged_step};
+use crate::home_judged::{excepted, fated, judged_at, judged_in_run, lemma_judged_step, told_front};
 use crate::home_told::{lemma_told_carried, lemma_told_grown, lemma_told_none, lemma_told_upto, told_by_acks};
 use crate::home_judged::{heard_to, lemma_heard_to, lemma_heard_to_on};
 use crate::home_lots::on_time;
@@ -245,6 +245,23 @@ proof fn lemma_judged_none(h: Seq<Ev>, cfg: SpecConfig, l: Life, r: LdRun, i: in
         }
         assert forall|c: int| 0 <= c < r.at(i).v.backlog.len() implies floor_shown(h, a, #[trigger] r.at(i).v.backlog[c]) by {
             assert(r.at(i).v.backlog[c].records.len() == 0);
+        }
+    }
+    assert(told_front(a, r, i, x)) by {
+        reveal(told_front);
+        if r.at(i).v.backlog.len() > 0 {
+            let c = r.at(i).v.backlog[0];
+            assert(c.records.len() == 0);
+            if i > 0 {
+                lemma_fit(r, i - 1);
+            } else {
+                lemma_blank(r, 0, 0);
+                reveal(ld_ok);
+            }
+            assert(c.next == 0) by {
+                reveal(quic::api::recovery::rec_inv);
+            }
+            assert(quic::api::recovery::pc_before(c) =~= Seq::empty());
         }
     }
     assert(judged_all(h, cfg, l, a, r, i, x)) by {
@@ -1032,6 +1049,9 @@ proof fn lemma_judged_all_on(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, 
     hide(their_mad);
     let o = e.steps.len() as int;
     reveal(judged_all);
+    assert(told_front(a, r, o, x)) by {
+        reveal(told_front);
+    }
     assert(e.steps.take(o) =~= e.steps);
     assert forall|n: int, to: Addr, p: int, q: int| 0 < n <= a.len() && #[trigger] judged_in_run(h, cfg, l, a.take(n), to, p, q) implies fated(h, cfg, l, a, r, o, n, to, p, q, x) by {
         assert(fated(h, cfg, l, a, e, o, n, to, p, q, x));

@@ -344,13 +344,13 @@ pub proof fn theorem_batch_unbroken(r: LdRun, v: int, i: int, k: PacketKind, y: 
     }
 }
 
-proof fn lemma_waiting_first(q: Seq<SpecRecBatch>)
+proof fn lemma_waiting_front(q: Seq<SpecRecBatch>, y: int)
     requires
         q.len() > 0,
-        q[0].next < q[0].records.len(),
+        q[0].next <= y < q[0].records.len(),
     ensures
-        waiting(q).len() > 0,
-        waiting(q)[0] == fate_of(q[0], q[0].next as int),
+        y - q[0].next < waiting(q).len(),
+        waiting(q)[y - q[0].next] == fate_of(q[0], y),
     decreases q.len(),
 {
     let b = q.last();
@@ -360,32 +360,33 @@ proof fn lemma_waiting_first(q: Seq<SpecRecBatch>)
         assert(waiting(q) =~= fates(b.lost, b.space, b.gen, b.records.skip(b.next as int)));
     } else {
         assert(q.drop_last()[0] == q[0]);
-        lemma_waiting_first(q.drop_last());
+        lemma_waiting_front(q.drop_last(), y);
     }
 }
 
-/// The record the controller takes next was not taken before.
+/// The records the controller has yet to take of the first batch were not taken before.
 #[verifier::spinoff_prover]
-pub proof fn theorem_next_undrawn(r: LdRun, i: int, k: PacketKind)
+pub proof fn theorem_next_undrawn(r: LdRun, i: int, k: PacketKind, y: int)
     requires
         ld_ok(r),
         0 <= i <= r.steps.len(),
         r.at(i).v.backlog.len() > 0,
         r.at(i).v.backlog[0].space == sp(k),
-        r.at(i).v.backlog[0].next < r.at(i).v.backlog[0].records.len(),
+        r.at(i).v.backlog[0].next <= y < r.at(i).v.backlog[0].records.len(),
     ensures
-        !drawn(r, i, k, r.at(i).v.backlog[0].records[r.at(i).v.backlog[0].next as int].pn),
+        !drawn(r, i, k, r.at(i).v.backlog[0].records[y].pn),
 {
     let b = r.at(i).v.backlog[0];
     let (t, d) = (taken(r, i), detected(r, i));
-    let pn = b.records[b.next as int].pn;
+    let pn = b.records[y].pn;
     theorem_declared_in_order(r, i);
-    lemma_waiting_first(r.at(i).v.backlog);
-    assert(d[t.len() as int] == fate_of(b, b.next as int));
+    lemma_waiting_front(r.at(i).v.backlog, y);
+    let z = t.len() + y - b.next;
+    assert(d[z] == fate_of(b, y));
     if drawn(r, i, k, pn) {
         let x = choose|x: int| 0 <= x < taken(r, i).len() && (#[trigger] taken(r, i)[x]).space == sp(k) && taken(r, i)[x].r.pn == pn;
         assert(d[x] == t[x]);
-        lemma_detected_apart(r, i, x, t.len() as int);
+        lemma_detected_apart(r, i, x, z);
     }
 }
 

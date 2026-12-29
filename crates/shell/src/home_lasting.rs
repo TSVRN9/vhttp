@@ -483,7 +483,7 @@ proof fn lemma_front_gen(v: SpecRecovery)
 }
 
 /// What is counted stays so, and only a `Counted` counts.
-proof fn lemma_counted_cat(a: Seq<Act>, ys: Seq<Act>)
+pub proof fn lemma_counted_cat(a: Seq<Act>, ys: Seq<Act>)
     ensures
         forall|k: PacketKind, pn: u64| #[trigger] is_counted(a, k, pn) ==> is_counted(a + ys, k, pn),
         forall|k: PacketKind, pn: u64| #[trigger] is_counted(a + ys, k, pn) ==> is_counted(a, k, pn) || is_counted(ys, k, pn),
@@ -963,7 +963,7 @@ proof fn lemma_counted_anew(a: Seq<Act>, c: Act, r: LdRun, i: int)
                 lemma_counted_cat(a.take(n), a.skip(n));
                 assert(a.take(n) + a.skip(n) =~= a);
                 assert(is_counted(a, k, q.records[y].pn));
-                theorem_next_undrawn(r, i, k);
+                theorem_next_undrawn(r, i, k, y);
             } else {
                 let v = choose|v: int| v < i && #[trigger] shown_by(a, r, n, v);
                 theorem_batch_unbroken(r, v, i, k, y);

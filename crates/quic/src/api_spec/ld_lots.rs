@@ -419,6 +419,46 @@ pub proof fn lemma_first_kept(r: LdRun, i: int, z: PathId)
     lemma_first_step(r, i, z);
 }
 
+/// The path's first sample comes after each packet of a lost lot begun: none of the lot counts for persistent congestion by it.
+#[verifier::spinoff_prover]
+pub proof fn lemma_late_sample(r: LdRun, i: int, z: PathId)
+    requires
+        ld_ok(r),
+        homed(r, z),
+        unreset(r),
+        0 <= i < r.steps.len(),
+        r.at(i).v.rtt[z].first_sample_time is None,
+        r.at(i + 1).v.rtt[z].first_sample_time is Some,
+        r.at(i).v.backlog.len() > 0,
+        r.at(i).v.backlog[0].lost,
+    ensures
+        forall|w: int| 0 <= w < r.at(i).v.backlog[0].records.len() ==> (#[trigger] r.at(i).v.backlog[0].records[w]).time
+            <= r.at(i + 1).v.rtt[z].first_sample_time->0,
+{
+    hide(cc_on_lost);
+    hide(cc_on_acked);
+    lemma_at(r, i);
+    lemma_fit(r, i);
+    lemma_homed(r, z, i);
+    assert(!(r.steps[i].act is Reset)) by {
+        reveal(unreset);
+    }
+    let now = r.at(i + 1).v.rtt[z].first_sample_time->0;
+    if let LdAct::Sample { r: q, .. } = r.steps[i].act {
+        assert(r.at(i).v.cc.dom().contains(q.path) ==> q.path == z);
+    } else {
+        super::ld_rtt::lemma_rtt_step(r.at(i), r.steps[i].act, r.at(i + 1), z);
+    }
+    assert(r.at(i).clock <= now);
+    let c = r.at(i).v.backlog[0];
+    let (g, k) = lemma_batch_whole(r, i, 0);
+    assert forall|w: int| 0 <= w < c.records.len() implies (#[trigger] c.records[w]).time <= now by {
+        assert(c.records[w] == r.at(g).fl[sp(k)][w]);
+        super::ld_due::lemma_aged(r, g, k);
+        super::ld_rtt::lemma_clock_on(r, g, i);
+    }
+}
+
 /// Lots and marks of the steps from the start are those of the steps from `u`.
 pub proof fn lemma_kept_from(r: LdRun, u: int)
     requires
