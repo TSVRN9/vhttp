@@ -590,6 +590,9 @@ pub fn first_under(t: &Trie, key: &[u64; 9], i: usize, Tracked(bud): Tracked<&mu
                 }
             }
             lemma_wf_sorted(t.kids);
+            assert((WORDS - i) * c_level() == 1300);
+            assert(c_first() == 1);
+            assert(c_first() * (ht(t.kids) + 1) <= 22);
         }
         match first_b(&t.kids, Tracked(bud)) {
             Some((w, _)) => {
