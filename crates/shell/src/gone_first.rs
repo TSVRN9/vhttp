@@ -51,6 +51,8 @@ use quictls::api_spec::qs_tls::{answers, lemma_answered_at, tls_fold};
 use quictls::api_spec::qs_view::{SpecQuicServer, SpecRand};
 use quictls::ends::*;
 use quictls::glue::TlsCall;
+#[cfg(verus_keep_ghost)]
+use quictls::api_spec::qs_late::{app_only, fed_then_app};
 use quictls::qsg::heard_one::*;
 use quictls::resets::{last_retires, tail_of};
 use quictls::shut::{call_at, lemma_shut};
@@ -67,9 +69,9 @@ proof fn lemma_took_blind(a: Seq<Act>, g: Seq<Act>, s: int) -> (v: int)
     requires
         strip(a) == strip(g),
         starts(g),
-        took_last(g, s),
+        took_far(g, s),
     ensures
-        took_last(a, v),
+        took_far(a, v),
         strip(a.take(v)) == strip(g.take(s)),
         blank(a[v]) == blank(g[s]),
 {
@@ -92,10 +94,10 @@ proof fn lemma_took_blind(a: Seq<Act>, g: Seq<Act>, s: int) -> (v: int)
         lemma_place_order(g, a, t, v, n, s);
         assert(dgram_of(g[n]) == dgram_of(a[t]));
     }
-    assert forall|t: int| 0 <= t < v && (#[trigger] a[t]) is Tls implies exists|k: int| t < k < v && (#[trigger] a[k]) is Sent by {
+    assert forall|t: int| 0 <= t < v && (#[trigger] a[t]) is Tls && a[v]->Opened_p.kind is OneRtt implies exists|k: int| t < k < v && (#[trigger] a[k]) is Sent by {
         let n = lemma_place(g, a, t);
         lemma_place_order(g, a, t, v, n, s);
-        assert(g[n] is Tls);
+        assert(g[n] is Tls && g[s]->Opened_p.kind is OneRtt);
         let k = choose|k: int| n < k < s && (#[trigger] g[k]) is Sent;
         let i = lemma_place(a, g, k);
         lemma_place_order(a, g, n, k, t, i);
@@ -103,6 +105,107 @@ proof fn lemma_took_blind(a: Seq<Act>, g: Seq<Act>, s: int) -> (v: int)
         assert(a[i] is Sent);
     }
     v
+}
+
+/// `took_last`, but that bytes for TLS which no datagram of ours followed excuse nothing before an Initial or a Handshake packet.
+pub open spec fn took_far(a: Seq<Act>, s: int) -> bool {
+    &&& 0 < s < a.len() && a[s] is Opened && !works_on(a, s + 1)
+    &&& forall|i: int| s < i < a.len() ==> !heard_act(#[trigger] a[i])
+    &&& forall|i: int| 0 <= i < s && dgram_of(#[trigger] a[i]) is Some ==> dgram_of(a[i]) != dgram_of(a[s])
+    &&& forall|i: int| 0 <= i < s && (#[trigger] a[i]) is Tls && a[s]->Opened_p.kind is OneRtt ==> exists|k: int| i < k < s && (#[trigger] a[k]) is Sent
+}
+
+/// The entry of the act `t` of a log's, if it is TLS's.
+proof fn lemma_log_fed(log: Seq<TlsCall>, n: int, k: int, at: int, r: int, m: nat, t: int) -> (e: int)
+    requires
+        0 <= n && k <= log.len(),
+        0 <= t < log_acts(log, n, k, at, r, m).len(),
+        log_acts(log, n, k, at, r, m)[t] is Tls,
+    ensures
+        n <= e < k,
+        log[e] is Fed,
+        log_acts(log, n, e, at, r, m).len() == t,
+    decreases k,
+{
+    let (xs, ys) = (log_acts(log, n, k - 1, at, r, m), log_acts(log, n, k, at, r, m));
+    if t < xs.len() {
+        assert(ys[t] == xs[t]);
+        lemma_log_fed(log, n, k - 1, at, r, m, t)
+    } else {
+        k - 1
+    }
+}
+
+/// Of the unit's acts, a packet after bytes for TLS is a 1-RTT packet: `receive` calls TLS once the datagram's packets are through, and a
+/// pump takes 1-RTT packets alone.
+pub(crate) open spec fn fed_first_app(ys: Seq<Act>) -> bool {
+    forall|i: int, j: int| 0 <= i < j < ys.len() && (#[trigger] ys[i]) is Tls && (#[trigger] ys[j]) is Opened ==> ys[j]->Opened_p.kind is OneRtt
+}
+
+#[verifier::spinoff_prover]
+proof fn lemma_log_order(a: Seq<TlsCall>, b: Seq<TlsCall>, at: int, r: int, m: nat)
+    requires
+        a.len() <= b.len(),
+        forall|i: int, k: int| a.len() <= i < k < b.len() && (#[trigger] b[i]) is Fed && (#[trigger] b[k]) is Got ==> app_only(b[k]),
+    ensures
+        fed_first_app(log_acts(b, a.len() as int, b.len() as int, at, r, m)),
+{
+    let (e, len) = (a.len() as int, b.len() as int);
+    let ys = log_acts(b, e, len, at, r, m);
+    assert forall|i: int, j: int| 0 <= i < j < ys.len() && (#[trigger] ys[i]) is Tls && (#[trigger] ys[j]) is Opened implies ys[j]->Opened_p.kind is OneRtt by {
+        let x = lemma_log_fed(b, e, len, at, r, m, i);
+        let y = crate::gone_lead::lemma_log_at(b, e, len, at, r, m, j);
+        if y <= x {
+            crate::gone_lead::lemma_log_longer(b, e, y, x, at, r, m);
+        }
+        assert(app_only(b[y]));
+    }
+}
+
+#[verifier::spinoff_prover]
+pub(crate) proof fn lemma_led_order(old: SpecServer, unit: Unit, new: SpecServer, c: ConnId, at: int, rd: int, m: nat)
+    requires
+        hears(old, unit, new, c),
+        unit_ok(old, unit, new),
+        old.slots.contains_key(c) && new.slots.contains_key(c),
+    ensures
+        fed_first_app(log_acts(new.slots[c].q.log, old.slots[c].q.log.len() as int, new.slots[c].q.log.len() as int, at, rd, m)),
+{
+    let (s, n) = (old.slots[c], new.slots[c]);
+    let (a, b) = (s.q.log, n.q.log);
+    match unit {
+        Unit::Datagram { d, from, now, rnd } => {
+            assert(delivered(old, c, d, from, now, rnd, new)) by {
+                reveal(hears);
+            }
+            assert(a.len() <= b.len()) by {
+                crate::gone_lead::lemma_led_grew(s, d, from, now, rnd, n);
+            }
+            let (path, ev) = choose|path: PathId, ev: Seq<AppEvent>| path_of(s, from, path, n) && #[trigger] receive_step(s.q, d, path, now, rnd, n.q, ev);
+            assert(fed_then_app(a, b)) by {
+                reveal(receive_step);
+            }
+            reveal(fed_then_app);
+        },
+        Unit::Pump { now, rnd } => {
+            assert(pumped(old, unit, new).0 == c) by {
+                reveal(hears);
+            }
+            lemma_pumped_is(old, unit, new);
+            let (cid, ev, prog) = pumped(old, unit, new);
+            crate::heard_step::lemma_pump_rx(s.q, now, rnd, n.q, ev, prog);
+            assert(a.len() <= b.len()) by {
+                reveal(crate::heard_step::rx_stepped);
+                reveal(quictls::api_spec::qs_heard::log_by);
+                reveal(log_ext);
+            }
+            reveal(quictls::api_spec::qs_late::late);
+        },
+        _ => {
+            reveal(hears);
+        },
+    }
+    lemma_log_order(a, b, at, rd, m);
 }
 
 /// The acts of a log are of the datagram, or TLS's.
@@ -154,11 +257,12 @@ proof fn lemma_log_only(log: Seq<TlsCall>, n: int, k: int, at: int, r: int, m: n
 /// datagram: it is the first of them all.
 proof fn lemma_first_act(b: Seq<Act>, n: int, ys: Seq<Act>, ss: Seq<Act>, at: int, v: int)
     requires
-        took_last(b, v),
+        took_far(b, v),
         0 <= n <= v,
         b.skip(n) == ys + ss,
         forall|t: int| 0 <= t < ss.len() ==> is_said(#[trigger] ss[t]),
         forall|t: int| 0 <= t < ys.len() ==> (#[trigger] ys[t]) is Tls || dgram_of(ys[t]) == Some(at),
+        fed_first_app(ys),
     ensures
         v == n,
         ys.len() > 0,
@@ -179,6 +283,7 @@ proof fn lemma_first_act(b: Seq<Act>, n: int, ys: Seq<Act>, ss: Seq<Act>, at: in
     if i > 0 {
         assert(b[n] == ys[0]);
         if ys[0] is Tls {
+            assert(b[v] == ys[i] && ys[i] is Opened);
             let k = choose|k: int| n < k < v && (#[trigger] b[k]) is Sent;
             assert(b[k] == ys[k - n]);
             assert(false);
@@ -195,9 +300,9 @@ proof fn lemma_took_first_acts(b: Seq<Act>, a: Seq<Act>, v: int)
     requires
         b.is_prefix_of(a),
         v < b.len(),
-        took_last(a, v),
+        took_far(a, v),
     ensures
-        took_last(b, v),
+        took_far(b, v),
 {
     assert forall|i: int| 0 <= i < b.len() implies #[trigger] b[i] == a[i] by {}
     assert(b[v] == a[v]);
@@ -212,8 +317,8 @@ proof fn lemma_took_first_acts(b: Seq<Act>, a: Seq<Act>, v: int)
     assert forall|i: int| 0 <= i < v && dgram_of(#[trigger] b[i]) is Some implies dgram_of(b[i]) != dgram_of(b[v]) by {
         assert(b[i] == a[i]);
     }
-    assert forall|i: int| 0 <= i < v && (#[trigger] b[i]) is Tls implies exists|k: int| i < k < v && (#[trigger] b[k]) is Sent by {
-        assert(b[i] == a[i]);
+    assert forall|i: int| 0 <= i < v && (#[trigger] b[i]) is Tls && b[v]->Opened_p.kind is OneRtt implies exists|k: int| i < k < v && (#[trigger] b[k]) is Sent by {
+        assert(b[i] == a[i] && b[v] == a[v]);
         let k = choose|k: int| i < k < v && (#[trigger] a[k]) is Sent;
         assert(b[k] == a[k]);
     }
@@ -508,7 +613,7 @@ proof fn lemma_unit_entry(h: Seq<Ev>, old: SpecServer, u: Unit, new: SpecServer,
         w2.who[c] == w.who[c] && w.who[c] == j,
         old.slots.contains_key(c) && new.slots.contains_key(c),
         !(u is Observe),
-        took_last(w2.ls[j].acts, v),
+        took_far(w2.ls[j].acts, v),
         w.ls[j].acts.len() <= v,
     ensures
         v == w.ls[j].acts.len(),
@@ -528,6 +633,11 @@ proof fn lemma_unit_entry(h: Seq<Ev>, old: SpecServer, u: Unit, new: SpecServer,
     }
     let (at, r) = (heard_at(old, u, w, c), draw_ix(old.hist));
     lemma_log_dgram(log, e, log.len() as int, at, r, n as nat);
+    assert(unit_ok(old, u, new)) by {
+        reveal(went_on);
+        reveal(crate::judged_run::unit_at);
+    }
+    lemma_led_order(old, u, new, c, at, r, n as nat);
     lemma_first_act(b, n, ys, ss, at, v);
     let k = lemma_log_only(log, e, log.len() as int, at, r, n as nat);
     assert(one_got(old.slots[c].q.log, log, k)) by {
@@ -625,7 +735,7 @@ proof fn lemma_unit_first(h: Seq<Ev>, cfg: SpecConfig, l: Life, old: SpecServer,
         counts_seen(h, cfg, l, fs[j], old.slots[c], old.last_now, x),
         homebody(h, w2.ls[j].acts, x),
         stayed(h, w2, j, x),
-        took_last(w2.ls[j].acts, v),
+        took_far(w2.ls[j].acts, v),
         w.ls[j].acts.len() <= v,
         pkts_told(new.slots[c].q),
         crate::slot_paths::slot_on_paths(new.slots[c]),
@@ -787,7 +897,7 @@ proof fn lemma_run_first(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, unit
         ends_unit(run, m, i, c),
         run[m].slots.contains_key(c),
         led_of(run, units, i).0.who[c] == j,
-        took_last(led_of(run, units, i).0.ls[j].acts, v),
+        took_far(led_of(run, units, i).0.ls[j].acts, v),
         led_of(run, units, m).0.ls[j].acts.len() <= v,
         tps_as(led_of(run, units, units.len() as int).0, ls),
         stayed(h, led_of(run, units, units.len() as int).0, j, x),
@@ -965,7 +1075,7 @@ proof fn lemma_not_born(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units
         server_ok_run(h, cfg, run, units),
         i <= units.len(),
         ends_unit(run, m, i, c),
-        took_last(led_of(run, units, i).0.ls[led_of(run, units, i).0.who[c]].acts, v),
+        took_far(led_of(run, units, i).0.ls[led_of(run, units, i).0.who[c]].acts, v),
         ({
             let a = led_of(run, units, i).0.ls[led_of(run, units, i).0.who[c]].acts;
             a[0] is Opened || a[0] is Refused
@@ -1116,7 +1226,7 @@ pub open spec fn took_or_why(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, 
 pub open spec fn took_whole(h: Seq<Ev>, cfg: SpecConfig, l: Life) -> bool {
     l.acts.len() > 0 ==> (l.acts.last() matches Act::Gone { at } ==> {
         let a = l.acts.drop_last();
-        forall|s: int| #[trigger] took_last(a, s) ==> {
+        forall|s: int| #[trigger] took_far(a, s) ==> {
             ||| lasted_for(h, cfg, l, a, s + 1) && (closed_app(h, a) ==> lasted_whole(h, cfg, l, a, s + 1))
             ||| exists|n: int| #[trigger] waited_at(h, cfg, l, a, n)
             ||| exists|n: int| #[trigger] lasted_at(h, cfg, l, a, n)
@@ -1134,8 +1244,8 @@ proof fn lemma_took_lasts(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, uni
         lift_from(h, cfg, run, units, ts, ls, j, x, i, c),
         ends_unit(run, m, i, c),
         run[m].slots.contains_key(c),
-        took_last(ts[j].acts.drop_last(), v),
-        took_last(ls[j].acts.drop_last(), s),
+        took_far(ts[j].acts.drop_last(), v),
+        took_far(ls[j].acts.drop_last(), s),
         strip(ts[j].acts.drop_last().take(v)) == strip(ls[j].acts.drop_last().take(s)),
         blank(ts[j].acts.drop_last()[v]) == blank(ls[j].acts.drop_last()[s]),
         led_of(run, units, m).0.ls[j].acts.len() <= v,
@@ -1222,8 +1332,8 @@ proof fn lemma_took_else(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, unit
         lift_from(h, cfg, run, units, ts, ls, j, x, i, c),
         ends_unit(run, m, i, c),
         run[m].slots.contains_key(c),
-        took_last(ts[j].acts.drop_last(), v),
-        took_last(ls[j].acts.drop_last(), s),
+        took_far(ts[j].acts.drop_last(), v),
+        took_far(ls[j].acts.drop_last(), s),
         strip(ts[j].acts.drop_last().take(v)) == strip(ls[j].acts.drop_last().take(s)),
         blank(ts[j].acts.drop_last()[v]) == blank(ls[j].acts.drop_last()[s]),
         led_of(run, units, m).0.ls[j].acts.len() <= v,
@@ -1272,7 +1382,7 @@ proof fn lemma_took_run(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units
         lift_from(h, cfg, run, units, ts, ls, j, x, i, c),
         ends_unit(run, m, i, c),
         run[m].slots.contains_key(c),
-        took_last(ts[j].acts.drop_last(), v),
+        took_far(ts[j].acts.drop_last(), v),
         led_of(run, units, m).0.ls[j].acts.len() <= v,
     ensures
         ended_first(h, cfg, run, units, ls[j], m, c, j, ts[j].acts.drop_last()[v]),
@@ -1304,8 +1414,9 @@ pub proof fn lemma_lift_took(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, 
 {
     if ls[j].acts.len() > 0 && ls[j].acts.last() is Gone {
         let g = ls[j].acts.drop_last();
+        assert forall|s: int| #[trigger] took_last(g, s) implies took_far(g, s) by {}
         let (i, c) = lemma_lift_from(h, cfg, run, units, ts, ls, j, x);
-        assert forall|s: int| #[trigger] took_last(g, s) implies took_or_why(h, cfg, ls[j], g, run[i].hist.len() as int, s) by {
+        assert forall|s: int| #[trigger] took_far(g, s) implies took_or_why(h, cfg, ls[j], g, run[i].hist.len() as int, s) by {
             lemma_took_one(h, cfg, run, units, ts, ls, j, x, i, c, s);
         }
         assert(ls[j].acts.last() == (Act::Gone { at: run[i].hist.len() as int })) by {
@@ -1319,7 +1430,7 @@ pub proof fn lemma_lift_took(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, 
 proof fn lemma_took_one(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ts: Seq<Life>, ls: Seq<Life>, j: int, x: Addr, i: int, c: ConnId, s: int)
     requires
         lift_from(h, cfg, run, units, ts, ls, j, x, i, c),
-        took_last(ls[j].acts.drop_last(), s),
+        took_far(ls[j].acts.drop_last(), s),
     ensures
         took_or_why(h, cfg, ls[j], ls[j].acts.drop_last(), run[i].hist.len() as int, s),
 {

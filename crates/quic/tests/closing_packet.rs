@@ -126,7 +126,7 @@ fn a_stop_with_no_budget_left_closes_in_silence() {
     c.crypto_write_b(PacketKind::Initial, &[2; 90], Tracked::assume_new());
     c.crypto_write_b(PacketKind::Handshake, &[2; 4000], Tracked::assume_new());
     assert!(!sent(&mut c, 0).is_empty());
-    c.close(0x100, true, &[], 1_000);
+    c.close(0x100, true, &[], 1_000, Tracked::assume_new());
     assert_eq!(c.phase(), Phase::Closing);
     assert_eq!(closes(&sent(&mut c, 1_000)), Vec::<PathId>::new());
     let end = c.next_timeout().unwrap();
@@ -182,14 +182,14 @@ fn late_held_close(end_it: impl FnOnce(&mut Connection)) -> (u64, u64, u64) {
 /// The server's own shutdown did not have to close: the client, told late, is given three PTOs from then (§10.2, "at least").
 #[test]
 fn a_late_held_close_of_choice_restarts_the_period() {
-    let (end, late, after) = late_held_close(|c| c.close(0x100, true, &[], 1_000));
+    let (end, late, after) = late_held_close(|c| c.close(0x100, true, &[], 1_000, Tracked::assume_new()));
     assert_eq!(after, late + (end - 1_000));
 }
 
 /// A close that the RFC requires keeps the end it was given: the period began with the error.
 #[test]
 fn a_late_held_required_close_keeps_its_end() {
-    let (end, _, after) = late_held_close(|c| c.close(0x0a, false, &[], 1_000));
+    let (end, _, after) = late_held_close(|c| c.close(0x0a, false, &[], 1_000, Tracked::assume_new()));
     assert_eq!(after, end);
 }
 
