@@ -172,7 +172,7 @@ proof fn lemma_cids_ran_rand(a: SpecConn, b: SpecConn, part: Seq<u8>, r: SpecRan
 }
 
 /// A step that keeps the CIDs' record, the datagrams sent and what each CRYPTO stream was written keeps the CIDs.
-proof fn lemma_kept_cids(a: SpecConn, b: SpecConn)
+pub(crate) proof fn lemma_kept_cids(a: SpecConn, b: SpecConn)
     requires
         b.cids == a.cids,
         b.redraw_at == a.redraw_at,
@@ -281,10 +281,12 @@ pub proof fn lemma_mid_cids(c0: SpecConn, rx: quic::protect::SpecRx, d: Seq<u8>,
         conn_cids_by(c0, c1, rand_cids(rand)),
         conn_cids_ran(c1, c2, rand_cids(rand)),
         conn_tail_ended(c1, c2),
+        quic::api_spec::conn_paths::v_armed_kept(c0, c2),
 {
     reveal(quic::api_spec::conn_paths::v_armed);
     lemma_unfold_v_phase_spec(c0);
     lemma_unfold_v_phase_spec(c1);
+    lemma_unfold_v_phase_spec(c2);
     reveal(quic::rfc_conn::conn_ends_last);
     lemma_logged_between(c0, c1, path, d.len() as usize, now, rx.packets, rx.error);
 }
@@ -309,6 +311,7 @@ pub proof fn lemma_pipe_cids(
     ensures
         conn_cids_ran(o.conn, n.conn, rand_cids(rand)),
         conn_tail_ended(o.conn, n.conn),
+        quic::api_spec::conn_paths::v_armed_kept(o.conn, n.conn),
 {
     reveal(h3s_step_receive_kp);
     let rx = rx_of_kp(o.conn, keys, kp, f, nn, d, now).0;
@@ -418,13 +421,14 @@ pub proof fn lemma_receive_own(old: SpecQuicServer, d: Seq<u8>, path: PathId, no
 }
 
 #[verifier::spinoff_prover]
-proof fn lemma_receive_ran(old: SpecQuicServer, d: Seq<u8>, path: PathId, now: u64, r: SpecRand, new: SpecQuicServer, ev: Seq<AppEvent>)
+pub(crate) proof fn lemma_receive_ran(old: SpecQuicServer, d: Seq<u8>, path: PathId, now: u64, r: SpecRand, new: SpecQuicServer, ev: Seq<AppEvent>)
     requires
         receive_step(old, d, path, now, r, new, ev),
     ensures
         conn_cids_ran(old.h3s.conn, new.h3s.conn, qs_rand_cids(r)),
         new.tls.tp == old.tls.tp,
         conn_tail_ended(old.h3s.conn, new.h3s.conn),
+        quic::api_spec::conn_paths::v_armed_kept(old.h3s.conn, new.h3s.conn),
 {
     hide(receive_mid_kp);
     let ks = qs_rand_cids(r);
@@ -486,20 +490,24 @@ pub proof fn lemma_reset_ended(c: SpecConn, m: SpecH3Server, n: SpecH3Server, ev
 
 /// `poll_transmit` issues nothing, and the datagram it sends gives each connection ID its token (`v_transmit_ok`).
 #[verifier::spinoff_prover]
-proof fn lemma_sent_cids(o: SpecH3Server, n: SpecH3Server, now: u64, dg: Option<quic::datagram::SpecOutDatagram>)
+pub(crate) proof fn lemma_sent_cids(o: SpecH3Server, n: SpecH3Server, now: u64, dg: Option<quic::datagram::SpecOutDatagram>)
     requires
         h3s_step_transmit(o, n, now, dg),
     ensures
         conn_cids_ran(o.conn, n.conn, Seq::empty()),
+        quic::api_spec::conn_paths::v_armed_kept(o.conn, n.conn),
 {
     hide(log_crypto);
     hide(dgram_crypto);
+    reveal(quic::api_spec::conn_paths::v_armed);
     reveal(quic::api_spec::conn_paths::v_armed);
     reveal(h3s_step_transmit);
     let (a, b) = (o.conn, n.conn);
     lemma_unfold_v_out_log(a);
     lemma_unfold_v_out_log(b);
     lemma_unfold_v_tls_out(b);
+    lemma_unfold_v_phase_spec(a);
+    lemma_unfold_v_phase_spec(b);
     if dg is Some && log_crypto(a.out_log, a.tls_out) {
         assert(dgram_crypto(dg->Some_0, b.tls_out));
         lemma_log_push(a.out_log, a.tls_out, dg->Some_0);
@@ -699,6 +707,7 @@ pub proof fn lemma_accept_pipe(d: Seq<u8>, path: PathId, now: u64, rand: Seq<u8>
         tp_token(c0.hs.local_tp@, rand.subrange(8, 24)),
         conn_issued_by(c0, c, rand_cids(rand)),
         quic::api_spec::conn_paths::v_armed_kept(c0, c),
+        !c0.v_peer_tp_known_spec(),
         c0.v_out_log() == Seq::<quic::datagram::SpecOutDatagram>::empty(),
         c0.out_log.len() == 0,
         quic::conn::conn_why_kept(c0, c),
