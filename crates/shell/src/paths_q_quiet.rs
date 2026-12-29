@@ -1,5 +1,5 @@
 //! A unit that hears no datagram leaves every path's window and the controller's queue what the acts say (RFC 9002 §7, B): the
-//! premise `paths_all::quiet_windows`, given that the queue was theirs before the unit (row mm-rec-paths).
+//! `paths_all::win_at` of such a unit, given that the queue was theirs before it (row mm-rec-paths).
 #![allow(unused_imports)]
 use vstd::prelude::*;
 

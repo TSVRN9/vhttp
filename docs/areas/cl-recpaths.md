@@ -289,11 +289,10 @@ new path) and `quic::api_spec::ld_batches::lemma_batch_sent` (every record of a 
 - `paths_q_quiet::lemma_quiet_fits` (item (a) below, done for a transmit that hears nothing): every datagram of it fits its path, whatever
   it takes of the probe records and whether a poll made room before it, from `carried` and `queue_at` at its view. Not yet for the transmit
   that ends its connection, nor wired into `data_fits` (`data_fit` keeps its `takes_reserve` excuse until the run has both at every view).
-- `queue_at` through datagram units is not proved, so `quiet_windows` is not discharged. Proved: the queue through a step that detects
-  (`paths_q::lemma_detect_queue`), through an ACK frame's run (`paths_q_ack::lemma_ack_queue`) and through a packet's frames with their
-  PATH_RESPONSE resets (`paths_q_ack::lemma_queue_upto`, by `frames_told`, as `paths_win::lemma_won_upto` does windows). Left: (3)
-  `queue_ok` beside `view_all` in `paths_unit::level`, its idle entries too; (4) the same from the other open units (`open_carried`'s
-  conclusion) and `queue_at` in `paths_all`'s carried bundle.
+- `quiet_windows` is gone: `paths_all::lemma_paths_carried` carries `paths_q_quiet::queue_at` beside `carried` through every unit, and
+  concludes both. A quiet unit keeps it by `lemma_quiet_win`, a birth by `lemma_born_queue`, a delivered datagram by
+  `paths_carry::lemma_dg_queue` (through `paths_unit::level`, `paths_q_ack::lemma_queue_upto` and `paths_q_ack::lemma_ack_queue`). The open
+  units' premise `open_carried` now concludes `queue_at` from `queue_at` too: it is what is left to prove there.
 - Not done: (a) a `takes_reserve` datagram after a poll of its transmit made room: needs the window and `queue_told` carried over `Pump`
   steps per path (`home_cc::lemma_window_weave` is path 0); (b) `told_view` at every view (`told_views`); (c) wiring `data_fits`
   and `grows_met` into `act_ok`, which waits for (b). Their lemmas have no caller until then (tools/proof-uncalled.txt).

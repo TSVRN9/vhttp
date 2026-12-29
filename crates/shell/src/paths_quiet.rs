@@ -1,7 +1,7 @@
 //! A unit that hears no datagram keeps every path's round trip and what each space has in flight (row mm-rec-paths,
 //! docs/areas/cl-recpaths.md): no step of its recovery reads an ACK frame or starts a path again, so a packet in flight is one that
 //! was before, or one sent in its path's current epoch; and the acts it writes open nothing and forget nothing, so they make no packet
-//! too old. The window of such a unit is `quiet_windows`, a premise.
+//! too old. The window of such a unit is `paths_q_quiet::lemma_quiet_win`.
 #![allow(unused_imports)]
 use vstd::prelude::*;
 

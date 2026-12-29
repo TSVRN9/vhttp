@@ -1,6 +1,6 @@
 //! `view_all` of every open slot at every view of every run (row mm-rec-paths, docs/areas/cl-recpaths.md), by induction over the units:
 //! the round trip of each path, and in each space in use the largest number named and in flight what no act decided. A unit that hears no
-//! datagram keeps it (`paths_quiet`), its window as `quiet_windows` says (a premise). A delivered datagram keeps it (`paths_carry`), of
+//! datagram keeps it (`paths_quiet`), its window as `paths_q_quiet::lemma_quiet_win` says. A delivered datagram keeps it (`paths_carry`), of
 //! its packets `dg_held`. A connection's first unit leaves it so (`paths_born`). The other units that hear one are a premise
 //! (`open_carried`).
 #![allow(unused_imports)]
@@ -17,6 +17,8 @@ use crate::lives::*;
 use crate::master::*;
 use crate::paths_born::lemma_born_carried_at;
 use crate::paths_carry::*;
+#[cfg(verus_keep_ghost)]
+use crate::paths_q_quiet::{lemma_born_queue, lemma_quiet_win, queue_at};
 use crate::paths_fated::*;
 use crate::paths_heard::*;
 use crate::paths_packet::*;
@@ -53,14 +55,6 @@ pub open spec fn win_at(h: Seq<Ev>, run: Seq<SpecServer>, units: Seq<Unit>, k: i
     win_all(h, whole_of(run, units, k)[j], run[k].slots[c].q.h3s.conn.ld.now_state(), run[k].slots[c].addrs)
 }
 
-/// A unit that hears no datagram leaves every window the acts' (RFC 9002 §7): the controller's steps (`paths_cc`).
-#[verifier::opaque]
-pub open spec fn quiet_windows(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<SpecServer>, units: Seq<Unit>) -> bool {
-    forall|i: int, c: ConnId|
-        0 <= i < units.len() && led_of(run, units, i).0.who.contains_key(c) && open_led(run, units, i + 1, c) && quiet_unit(run, units, i, c)
-            && carried(h, cfg, ls, run, units, i, c) ==> #[trigger] win_at(h, run, units, i + 1, c)
-}
-
 /// Of each delivered datagram: no answer to a challenge was lost before it (`paths_valid::answers_kept`), and of its packets the road
 /// hypothesis (RFC 9002 §6.1.2, row mm-path-act) and no answer lost at a frame (`paths_unit::roads_kept`, row mm-past-full).
 #[verifier::opaque]
@@ -70,12 +64,14 @@ pub open spec fn dg_held(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<Sp
             && carried(h, cfg, ls, run, units, i, c) ==> answers_kept(h, run, units, i, c) && roads_kept(#[trigger] dg_of(cfg, ls, run, units, h, i, c))
 }
 
-/// A unit that hears a datagram otherwise (a pump of the one kept, a datagram on a new path) keeps `carried`.
+/// A unit that hears a datagram otherwise (a pump of the one kept, a datagram on a new path) keeps `carried`, and the controller's
+/// queue the acts' (`paths_q_quiet::queue_at`).
 #[verifier::opaque]
 pub open spec fn open_carried(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<SpecServer>, units: Seq<Unit>) -> bool {
     forall|i: int, c: ConnId|
         0 <= i < units.len() && led_of(run, units, i).0.who.contains_key(c) && open_led(run, units, i + 1, c) && !quiet_unit(run, units, i, c)
-            && !dg_case(run, units, i, c) && carried(h, cfg, ls, run, units, i, c) ==> #[trigger] carried(h, cfg, ls, run, units, i + 1, c)
+            && !dg_case(run, units, i, c) && carried(h, cfg, ls, run, units, i, c) ==> #[trigger] carried(h, cfg, ls, run, units, i + 1, c) && (queue_at(
+            h, run, units, i, c) ==> queue_at(h, run, units, i + 1, c))
 }
 
 /// `rtt_view` is the round trips of `carried`.
@@ -285,7 +281,6 @@ proof fn lemma_quiet_spaces(h: Seq<Ev>, cfg: SpecConfig, l: Life, b: Seq<Act>, t
 proof fn lemma_carried_next(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<SpecServer>, units: Seq<Unit>, i: int, c: ConnId)
     requires
         server_ok_run(h, cfg, run, units),
-        quiet_windows(h, cfg, ls, run, units),
         dg_held(h, cfg, ls, run, units),
         open_carried(h, cfg, ls, run, units),
         0 <= i < units.len(),
@@ -294,15 +289,16 @@ proof fn lemma_carried_next(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq
         led_of(run, units, i).0.who.contains_key(c),
         open_led(run, units, i + 1, c),
         carried(h, cfg, ls, run, units, i, c),
+        queue_at(h, run, units, i, c),
     ensures
         carried(h, cfg, ls, run, units, i + 1, c),
+        queue_at(h, run, units, i + 1, c),
 {
     hide(server_ok_run);
-    reveal(quiet_windows);
     reveal(dg_held);
     reveal(open_carried);
     if quiet_unit(run, units, i, c) {
-        assert(win_at(h, run, units, i + 1, c));
+        lemma_quiet_win(h, cfg, ls, run, units, i, c);
         lemma_quiet_carried(h, cfg, ls, run, units, i, c);
     } else if dg_case(run, units, i, c) {
         let g = dg_of(cfg, ls, run, units, h, i, c);
@@ -314,6 +310,54 @@ proof fn lemma_carried_next(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq
         }
         lemma_dg_held(h, cfg, ls, run, units, i, c);
         lemma_dg_whole(h, cfg, ls, run, units, i, c);
+        lemma_dg_queue_next(h, cfg, ls, run, units, i, c);
+    }
+}
+
+/// A delivered datagram keeps the queue the acts' (`paths_carry::lemma_dg_queue`): what flies before it is of the acts too.
+#[verifier::spinoff_prover]
+proof fn lemma_dg_queue_next(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<SpecServer>, units: Seq<Unit>, i: int, c: ConnId)
+    requires
+        server_ok_run(h, cfg, run, units),
+        0 <= i < units.len(),
+        tps_as(led_of(run, units, i).0, ls),
+        tps_as(led_of(run, units, i + 1).0, ls),
+        led_of(run, units, i).0.who.contains_key(c),
+        run[i].slots[c].q.h3s.conn.v_phase_spec() is Open,
+        run[i + 1].slots[c].q.h3s.conn.v_phase_spec() is Open,
+        dg_case(run, units, i, c),
+        carried(h, cfg, ls, run, units, i, c),
+        dg_of(cfg, ls, run, units, h, i, c).all_held(),
+        queue_at(h, run, units, i, c),
+    ensures
+        queue_at(h, run, units, i + 1, c),
+{
+    hide(server_ok_run);
+    let j = led_of(run, units, i).0.who[c];
+    let (a, e, m) = (whole_of(run, units, i)[j], run[i].slots[c].q.h3s.conn.ld, run[i].slots[c].addrs);
+    assert(view_all(h, cfg, ls[j], a, e.now_state(), m)) by {
+        reveal(carried);
+    }
+    assert(0 < i) by {
+        if i == 0 {
+            assert(led_of(run, units, 0).0.who =~= Map::<ConnId, int>::empty());
+        }
+    }
+    lemma_dg_of(h, cfg, ls, run, units, i, c);
+    assert(crate::slot_paths::addrs_apart(m)) by {
+        reveal(crate::paths_unit::Dg::runs);
+    }
+    lemma_apart_at_view(h, cfg, run, units, i, c);
+    lemma_ledger_at(h, cfg, run, units, i, c);
+    lemma_flying_view(h, cfg, ls[j], a, e, m);
+    assert(queued_at(h, run, units, i, c)) by {
+        reveal(queue_at);
+        reveal(queued_at);
+    }
+    lemma_dg_queue(h, cfg, ls, run, units, i, c);
+    assert(queue_at(h, run, units, i + 1, c)) by {
+        reveal(queue_at);
+        reveal(queued_at);
     }
 }
 
@@ -321,7 +365,6 @@ proof fn lemma_carried_next(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq
 proof fn lemma_carried_upto(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<SpecServer>, units: Seq<Unit>, k: int, c: ConnId)
     requires
         server_ok_run(h, cfg, run, units),
-        quiet_windows(h, cfg, ls, run, units),
         dg_held(h, cfg, ls, run, units),
         open_carried(h, cfg, ls, run, units),
         0 <= k <= units.len(),
@@ -329,6 +372,7 @@ proof fn lemma_carried_upto(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq
         open_led(run, units, k, c),
     ensures
         carried(h, cfg, ls, run, units, k, c),
+        queue_at(h, run, units, k, c),
     decreases k,
 {
     hide(server_ok_run);
@@ -343,25 +387,27 @@ proof fn lemma_carried_upto(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq
             lemma_carried_next(h, cfg, ls, run, units, i, c);
         } else {
             lemma_born_carried_at(h, cfg, ls, run, units, i, c);
+            lemma_born_queue(h, cfg, run, units, i, c);
         }
     }
 }
 
-/// Every open slot at every view of every run has `view_all` (RFC 9002 §5, §6, B.2). Premises: `quiet_windows`, `dg_held`,
-/// `open_carried`.
+/// Every open slot at every view of every run has `view_all`, and the controller's queue is the acts' (RFC 9002 §5, §6, §7, B.2).
+/// Premises: `dg_held`, `open_carried`.
 #[verifier::spinoff_prover]
 pub proof fn lemma_paths_carried(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<SpecServer>, units: Seq<Unit>)
     requires
         server_ok_run(h, cfg, run, units),
         tps_as(led_of(run, units, units.len() as int).0, ls),
-        quiet_windows(h, cfg, ls, run, units),
         dg_held(h, cfg, ls, run, units),
         open_carried(h, cfg, ls, run, units),
     ensures
-        forall|k: int, c: ConnId| 0 <= k <= units.len() && #[trigger] open_led(run, units, k, c) ==> carried(h, cfg, ls, run, units, k, c),
+        forall|k: int, c: ConnId| 0 <= k <= units.len() && #[trigger] open_led(run, units, k, c) ==> carried(h, cfg, ls, run, units, k, c) && queue_at(h, run,
+            units, k, c),
 {
     hide(server_ok_run);
-    assert forall|k: int, c: ConnId| 0 <= k <= units.len() && #[trigger] open_led(run, units, k, c) implies carried(h, cfg, ls, run, units, k, c) by {
+    assert forall|k: int, c: ConnId| 0 <= k <= units.len() && #[trigger] open_led(run, units, k, c) implies carried(h, cfg, ls, run, units, k, c)
+        && queue_at(h, run, units, k, c) by {
         lemma_tps_upto(h, cfg, ls, run, units, k);
         lemma_carried_upto(h, cfg, ls, run, units, k, c);
     }
