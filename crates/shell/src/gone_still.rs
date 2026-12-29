@@ -16,7 +16,6 @@ use crate::master::*;
 use crate::theorem::*;
 use quic::payload::PacketKind;
 #[cfg(verus_keep_ghost)]
-use quic::api_spec::numbered::spent_count;
 
 verus! {
 
@@ -32,7 +31,6 @@ pub open spec fn after_close_at(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act
     &&& took_last(a, s)
     &&& ended_for(h, cfg, l, a.take(s + 1), false) == kept_for(h, cfg, l, a.take(s + 1), false) || closed_app(h, a)
     &&& closed_by_us(h, a) is Some && close_timely(h, a, s + 1) && !(token_came(h, a, at) && !was_reset(a)) && !asked_ever(h, a)
-    &&& forall|k: PacketKind| #[trigger] count_of(pkts(h, a), k) < spent_count(k)
     &&& forall|i: int| 0 <= i <= s ==> !ending(h, cfg, l, #[trigger] a.take(i + 0))
 }
 
@@ -56,6 +54,11 @@ pub proof fn lemma_gone_after(h: Seq<Ev>, cfg: SpecConfig, m: Life, x: Addr)
     ensures
         gone_ok(h, cfg, m, m.acts.drop_last()),
 {
+    hide(spent);
+    if spent(h, cfg, m, m.acts.drop_last()) {
+        // its numbers are used up: the clause's own ground
+        return;
+    }
     let (a, at) = (m.acts.drop_last(), m.acts.last()->Gone_at);
     let s = choose|s: int| #[trigger] after_close_at(h, cfg, m, a, at, s);
     lemma_took_it(h, cfg, m, s);
@@ -65,6 +68,7 @@ pub proof fn lemma_gone_after(h: Seq<Ev>, cfg: SpecConfig, m: Life, x: Addr)
 /// `took_whole` of that packet.
 proof fn lemma_took_it(h: Seq<Ev>, cfg: SpecConfig, m: Life, s: int)
     requires
+        !spent(h, cfg, m, m.acts.drop_last()),
         m.acts.len() > 0 && m.acts.last() is Gone,
         took_whole(h, cfg, m),
         after_close_at(h, cfg, m, m.acts.drop_last(), m.acts.last()->Gone_at, s),

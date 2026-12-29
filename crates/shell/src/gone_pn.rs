@@ -196,6 +196,7 @@ proof fn lemma_dry_on(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, b: Seq<
     ensures
         dry_told(h, cfg, l, a, at) ==> dry_told(h, cfg, l, b, at2),
         numbers_out(h, a) ==> numbers_out(h, b),
+        spent(h, cfg, l, a) ==> spent(h, cfg, l, b),
         shut_said(h, cfg, l, a) ==> shut_said(h, cfg, l, b),
 {
     hide(close_known);
@@ -1451,6 +1452,7 @@ proof fn lemma_dry_open(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units
 #[verifier::spinoff_prover]
 pub(crate) proof fn lemma_dry_ender(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ls: Seq<Life>, m: int, i: int, c: ConnId)
     requires
+        one_clock(h),
         run_told(h, cfg, run, units, ls),
         0 <= m < i <= units.len(),
         stays(run, c, m, i),
@@ -1463,6 +1465,7 @@ pub(crate) proof fn lemma_dry_ender(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecSe
         led_of(run, units, i).0.who.contains_key(c),
         run[i].slots[c].q.h3s.conn.v_phase_spec() is Closed,
         numbers_out(h, led_of(run, units, i).0.ls[led_of(run, units, i).0.who[c]].acts),
+        spent(h, cfg, ls[led_of(run, units, i).0.who[c]], led_of(run, units, i).0.ls[led_of(run, units, i).0.who[c]].acts),
     decreases i,
 {
     assert(server_ok_run(h, cfg, run, units) && run_ok(h, cfg, run, units)) by {
@@ -1491,6 +1494,7 @@ pub(crate) proof fn lemma_dry_ender(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecSe
 #[verifier::spinoff_prover]
 proof fn lemma_dry_at(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ls: Seq<Life>, m: int, c: ConnId)
     requires
+        one_clock(h),
         run_told(h, cfg, run, units, ls),
         0 <= m < units.len(),
         run[m].slots.contains_key(c) && run[m + 1].slots.contains_key(c),
@@ -1502,6 +1506,7 @@ proof fn lemma_dry_at(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: 
     ensures
         led_of(run, units, m + 1).0.who.contains_key(c),
         numbers_out(h, led_of(run, units, m + 1).0.ls[led_of(run, units, m + 1).0.who[c]].acts),
+        spent(h, cfg, ls[led_of(run, units, m + 1).0.who[c]], led_of(run, units, m + 1).0.ls[led_of(run, units, m + 1).0.who[c]].acts),
 {
     assert(server_ok_run(h, cfg, run, units) && run_ok(h, cfg, run, units) && lives_are(run, units, ls)) by {
         reveal(run_told);
@@ -1509,6 +1514,7 @@ proof fn lemma_dry_at(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: 
     lemma_views(h, cfg, run, units);
     lemma_run_at(h, cfg, run, units, m);
     let (x, k) = lemma_dried(run[m], units[m], run[m + 1], c);
+    lemma_dried_spent(h, cfg, run, units, ls, m, c, x, k);
     let q = run[m + 1].slots[c].q.h3s.conn;
     assert(spent_all(q.out_log)) by {
         reveal(dried);
