@@ -658,7 +658,7 @@ proof fn lemma_heard_slot(old: SpecServer, u: Unit, new: SpecServer, c: ConnId)
 
 /// ... and still has its life.
 #[verifier::spinoff_prover]
-proof fn lemma_dg_who(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, i: int, c: ConnId)
+pub proof fn lemma_dg_who(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, i: int, c: ConnId)
     requires
         server_ok_run(h, cfg, run, units),
         0 <= i < units.len(),

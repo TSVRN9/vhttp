@@ -380,6 +380,66 @@ proof fn lemma_fit_closes(h: Seq<Ev>, cfg: SpecConfig, l: Life, b: Seq<Act>, xs:
     assert(xs.take(xs.len() as int) =~= xs);
 }
 
+/// The datagrams of a transmit that ended its connection, from before it did, start as `paths_fits::paths_from` says.
+#[verifier::spinoff_prover]
+pub proof fn lemma_ended_from(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<SpecServer>, units: Seq<Unit>, i: int, c: ConnId, y: Rec)
+    requires
+        server_ok_run(h, cfg, run, units),
+        told_view(h, cfg, ls, run, units, i, c),
+        0 <= i < units.len(),
+        units[i] matches Unit::Transmit { slot, .. } && slot == c,
+        tps_as(led_of(run, units, i).0, ls),
+        led_of(run, units, i).0.who.contains_key(c),
+        run[i].slots[c].q.h3s.conn.v_phase_spec() is Open,
+        ({
+            let (w, w2) = (led_of(run, units, i).0, led_of(run, units, i + 1).0);
+            let (j, e) = (w.who[c], run[i].slots[c].q.h3s.conn);
+            let (m, a) = (w.ls[j].acts.len() as int, w2.ls[j].acts);
+            let chain = chain_of(run[i], c, units[i]->Transmit_now, run[i + 1]).0;
+            &&& 0 <= j < w.ls.len() && w.ls[j].acts.is_prefix_of(a)
+            &&& forall|v: int| 0 <= v < a.skip(m).len() ==> (#[trigger] a.skip(m)[v]) is Sent
+            &&& m < y.n <= a.len() && y.addrs == run[i].slots[c].addrs && ld_ok(y.r) && y.r.grew(e.ld)
+            &&& tied(sents(y.r.steps), flights(run[i + 1].hist, a.take(y.n)), y.addrs)
+            &&& polls_on(y.r, e.ld.steps.len() as int)
+            &&& y.r == chain[y.n - m].h3s.conn.ld && crate::rooms::ran(chain, y.n - m) && y.n - m <= run[i + 1].hist.len() - run[i].hist.len()
+        }),
+    ensures
+        ({
+            let (w, w2) = (led_of(run, units, i).0, led_of(run, units, i + 1).0);
+            let j = w.who[c];
+            let zs = w2.ls[j].acts.skip(w.ls[j].acts.len() as int).take(y.n - w.ls[j].acts.len());
+            paths_from(h, cfg, ls[j], y.r, run[i].slots[c].q.h3s.conn.ld.steps.len() as int, whole_of(run, units, i)[j], zs, y.addrs)
+        }),
+{
+    hide(server_ok_run);
+    let (w, w2) = (led_of(run, units, i).0, led_of(run, units, i + 1).0);
+    let j = w.who[c];
+    let (a, a2, b, l) = (w.ls[j].acts, w2.ls[j].acts, whole_of(run, units, i)[j], ls[j]);
+    let m = a.len() as int;
+    let xs = a2.skip(m);
+    let k = y.n - m;
+    let zs = xs.take(k);
+    let e = run[i].slots[c].q.h3s.conn.ld;
+    let o = e.steps.len() as int;
+    assert forall|v: int| 0 <= v < zs.len() implies (#[trigger] zs[v]) is Sent by {
+        assert(zs[v] == xs[v]);
+    }
+    lemma_ends_start(h, cfg, run, units, i, c, y);
+    lemma_owed_upto(h, cfg, run, units, i, c);
+    lemma_stands_at(h, cfg, ls, run, units, i, c);
+    crate::rooms::lemma_unit_rooms(h, cfg, run, units, i, c, y.r, k);
+    assert(y.r.at(o) == e.now_state() && y.r.steps.take(o) == e.steps) by {
+        reveal(LdRun::grew);
+        assert(y.r.steps.take(o) =~= e.steps);
+    }
+    assert(even(h, y.r, o, b)) by {
+        reveal(even);
+    }
+    assert(paths_from(h, cfg, l, y.r, o, b, zs, y.addrs)) by {
+        reveal(paths_from);
+    }
+}
+
 /// The datagrams of a transmit that ended its connection, from before it did, woven with recovery's acts.
 #[verifier::spinoff_prover]
 proof fn lemma_fit_ended(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<SpecServer>, units: Seq<Unit>, i: int, c: ConnId, y: Rec)
@@ -415,38 +475,16 @@ proof fn lemma_fit_ended(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<Sp
     hide(server_ok_run);
     let (w, w2) = (led_of(run, units, i).0, led_of(run, units, i + 1).0);
     let j = w.who[c];
-    let (a, a2, b, l) = (w.ls[j].acts, w2.ls[j].acts, whole_of(run, units, i)[j], ls[j]);
-    let m = a.len() as int;
-    let xs = a2.skip(m);
-    let k = y.n - m;
-    let zs = xs.take(k);
-    let e = run[i].slots[c].q.h3s.conn.ld;
-    let o = e.steps.len() as int;
-    assert forall|v: int| 0 <= v < zs.len() implies (#[trigger] zs[v]) is Sent by {
-        assert(zs[v] == xs[v]);
-    }
-    lemma_ends_start(h, cfg, run, units, i, c, y);
-    lemma_owed_upto(h, cfg, run, units, i, c);
-    lemma_stands_at(h, cfg, ls, run, units, i, c);
-    crate::rooms::lemma_unit_rooms(h, cfg, run, units, i, c, y.r, k);
+    let (b, l) = (whole_of(run, units, i)[j], ls[j]);
+    let zs = w2.ls[j].acts.skip(w.ls[j].acts.len() as int).take(y.n - w.ls[j].acts.len());
+    let o = run[i].slots[c].q.h3s.conn.ld.steps.len() as int;
     assert(told_view(h, cfg, ls, run, units, i, c)) by {
         reveal(told_views);
     }
-    assert(y.r.at(o) == e.now_state() && y.r.steps.take(o) == e.steps) by {
-        reveal(LdRun::grew);
-        assert(y.r.steps.take(o) =~= e.steps);
-    }
-    assert(even(h, y.r, o, b)) by {
-        reveal(even);
-    }
-    assert(paths_from(h, cfg, l, y.r, o, b, zs, y.addrs)) by {
-        reveal(paths_from);
-    }
+    lemma_ended_from(h, cfg, ls, run, units, i, c, y);
     lemma_fit_sends(h, cfg, l, y.r, o, b, zs, y.addrs, arbitrary(), arbitrary(), arbitrary());
 }
 
-/// The transmit of a connection that is not open after it.
-#[verifier::spinoff_prover]
 proof fn lemma_fit_shut(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<SpecServer>, units: Seq<Unit>, i: int, c: ConnId)
     requires
         server_ok_run(h, cfg, run, units),

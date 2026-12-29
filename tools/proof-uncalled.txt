@@ -92,4 +92,5 @@ shell::lemma_tab_step_lasting	row mm-rec-paths: the walk of recpaths, not yet jo
 shell::paths_view::lemma_view_told	row mm-rec-paths: the walk of recpaths, not yet joined
 shell::lemma_views_told	told_views at every view, waits for its caller: act_ok's window clauses, once the premises of paths_all are proved (row mm-rec-paths)
 shell::lemma_quiet_fits	row mm-rec-paths: data_fits of a transmit with no takes_reserve excuse, once carried and queue_at are at every view
+shell::lemma_ending_fits	row mm-rec-paths: lemma_quiet_fits of the transmit that closes its connection; same wiring
 quictls::lemma_moved_ran	row mm-rec-paths (cl-recpaths-walk): the recovery history of log_moved, for the run induction

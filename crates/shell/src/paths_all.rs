@@ -104,7 +104,7 @@ pub proof fn lemma_carried_rtt(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: 
 
 /// No two packets of a space that a life's acts at a view sent have one number.
 #[verifier::spinoff_prover]
-proof fn lemma_apart_at_view(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, k: int, c: ConnId)
+pub proof fn lemma_apart_at_view(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, k: int, c: ConnId)
     requires
         server_ok_run(h, cfg, run, units),
         0 < k <= units.len(),

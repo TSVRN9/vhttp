@@ -282,8 +282,8 @@ new path) and `quic::api_spec::ld_batches::lemma_batch_sent` (every record of a 
   re-proved over the passes; `rx_moved_ok` says a move's datagram has a 1-RTT packet (RFC 9000 §9.3), which its producer already had.
 - Row mm-past-full (assigned to recpaths3): not started. Analysis on origin/phase-cl-recpaths-drop.
 - `paths_q_quiet::lemma_quiet_fits` (item (a) below, done for a transmit that hears nothing): every datagram of it fits its path, whatever
-  it takes of the probe records and whether a poll made room before it, from `carried` and `queue_at` at its view. Not yet for the transmit
-  that ends its connection, nor wired into `data_fits` (`data_fit` keeps its `takes_reserve` excuse until the run has both at every view).
+  it takes of the probe records and whether a poll made room before it, from `carried` and `queue_at` at its view. `lemma_ending_fits` is the same for the transmit
+  that ends its connection (the datagrams from before it did; those after are closes, which weigh nothing). Not yet wired into `data_fits` (`data_fit` keeps its `takes_reserve` excuse until the run has both at every view).
 - `quiet_windows` is gone: `paths_all::lemma_paths_carried` carries `paths_q_quiet::queue_at` beside `carried` through every unit, and
   concludes both. A quiet unit keeps it by `lemma_quiet_win`, a birth by `lemma_born_queue`, a delivered datagram by
   `paths_carry::lemma_dg_queue` (through `paths_unit::level`, `paths_q_ack::lemma_queue_upto` and `paths_q_ack::lemma_ack_queue`). The open
