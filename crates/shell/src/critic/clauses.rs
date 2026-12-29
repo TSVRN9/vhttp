@@ -195,7 +195,7 @@ pub proof fn lemma_loss_invented_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a
             loss_delay_spec(rtt(h, cfg, l, a, current_path(h, cfg, l, a))),
         ),
     ensures
-        forall|est: SpecPathRtt| !#[trigger] act_ok(h, cfg, l, a, Act::Lost { k, pn, est }),
+        forall|est: SpecPathRtt, mad: u64| !#[trigger] act_ok(h, cfg, l, a, Act::Lost { k, pn, est, mad }),
 {
 }
 
@@ -204,7 +204,7 @@ pub proof fn lemma_loss_of_acked_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a
     requires
         is_acked(a, k, pn),
     ensures
-        forall|est: SpecPathRtt| !#[trigger] act_ok(h, cfg, l, a, Act::Lost { k, pn, est }),
+        forall|est: SpecPathRtt, mad: u64| !#[trigger] act_ok(h, cfg, l, a, Act::Lost { k, pn, est, mad }),
 {
     lemma_find_names(pkts(h, a), k, pn);
 }

@@ -319,7 +319,7 @@ proof fn lemma_held_step(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, r: L
     lemma_step_is(s, act, t, addrs);
     if d.len() > 0 {
         assert forall|m: int| 0 <= m < ys.len() implies !((#[trigger] ys[m]) is Counted) by {
-            assert(ys[m] == verdict(d[m], s.v.rtt));
+            assert(ys[m] == verdict(d[m], s.v.rtt, crate::woven::act_mad(act)));
         }
         lemma_held_add(h, cfg, l, a, ys);
     } else if p.len() > 0 && (p[0].lost || quic::api_spec::ld_fate::live(s.v, p[0])) {

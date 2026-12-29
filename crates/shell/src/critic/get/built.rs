@@ -400,6 +400,7 @@ pub proof fn lemma_good_get_page(r: Run)
         wired_up(r),
         crate::critic::get::lost::waited(r),
         lossy(r) ==> r.est == rtt(hist(r), r.cfg, life(r), upto(r, 17), r.from),
+        lossy(r) ==> r.mad == their_mad(tls(hist(r), r.cfg, life(r), upto(r, 17)).1),
     ensures
         accounts(hist(r), r.cfg, Seq::empty().push(life(r))),
 {

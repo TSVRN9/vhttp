@@ -576,7 +576,7 @@ proof fn lemma_detects_pathed(r: LdRun, i: int)
             LdAct::Lost { k, .. } => {
                 assert(d[m].r == s.fl[sp(k)][m]);
             },
-            LdAct::Evicted { k } => {
+            LdAct::Evicted { k, .. } => {
                 assert(d[m].r == s.fl[sp(k)][m]);
             },
             _ => {},

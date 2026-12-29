@@ -202,7 +202,7 @@ proof fn lemma_blank(r: LdRun, v: int, i: int)
                 match act {
                     LdAct::Acked { k, .. } => { assert(s.fl[sp(k)].len() == 0); },
                     LdAct::Lost { k, .. } => { assert(s.fl[sp(k)].len() == 0); },
-                    LdAct::Evicted { k } => { assert(s.fl[sp(k)].len() == 0); },
+                    LdAct::Evicted { k, .. } => { assert(s.fl[sp(k)].len() == 0); },
                     _ => {},
                 }
             }

@@ -167,7 +167,7 @@ pub proof fn lemma_step_is(a: LdState, act: LdAct, b: LdState, addrs: Map<PathId
             assert(space_kind(sp(k) as nat) == k);
             assert(d.len() > 0 ==> ys =~= Seq::new(d.len(), |m: int| verdict(d[m], a.v.rtt, act_mad(act))));
         },
-        LdAct::Evicted { k } => {
+        LdAct::Evicted { k, .. } => {
             assert(space_kind(sp(k) as nat) == k);
             assert(d.len() > 0 ==> ys =~= Seq::new(d.len(), |m: int| verdict(d[m], a.v.rtt, act_mad(act))));
         },
@@ -532,32 +532,32 @@ pub open spec fn among(d: Seq<Fate>, n: int, k: PacketKind, pn: u64) -> bool {
     exists|m: int| 0 <= m < n && space_kind((#[trigger] d[m]).space) == k && d[m].r.pn == pn
 }
 
-pub open spec fn verdicts(d: Seq<Fate>, est: Map<PathId, SpecPathRtt>, n: int) -> Seq<Act> {
-    Seq::new(n as nat, |m: int| verdict(d[m], est))
+pub open spec fn verdicts(d: Seq<Fate>, est: Map<PathId, SpecPathRtt>, mad: u64, n: int) -> Seq<Act> {
+    Seq::new(n as nat, |m: int| verdict(d[m], est, mad))
 }
 
 /// The verdicts on the first `n` of them.
 #[verifier::spinoff_prover]
-proof fn lemma_verdicts(h: Seq<Ev>, a: Seq<Act>, d: Seq<Fate>, est: Map<PathId, SpecPathRtt>, n: int)
+proof fn lemma_verdicts(h: Seq<Ev>, a: Seq<Act>, d: Seq<Fate>, est: Map<PathId, SpecPathRtt>, mad: u64, n: int)
     requires
         all_judged(h, a),
         news_all(h, a, d),
         0 <= n <= d.len(),
     ensures
-        all_judged(h, a + verdicts(d, est, n)),
-        forall|k: PacketKind, pn: u64| #[trigger] decided(a + verdicts(d, est, n), k, pn) == (decided(a, k, pn) || among(d, n, k, pn)),
-        forall|k: PacketKind, pn: u64| #[trigger] is_counted(a + verdicts(d, est, n), k, pn) == is_counted(a, k, pn),
-        forall|k: PacketKind, pn: u64| #[trigger] is_acked(a, k, pn) ==> is_acked(a + verdicts(d, est, n), k, pn),
-        forall|m: int| 0 <= m < n && !(#[trigger] d[m]).lost ==> is_acked(a + verdicts(d, est, n), space_kind(d[m].space), d[m].r.pn),
+        all_judged(h, a + verdicts(d, est, mad, n)),
+        forall|k: PacketKind, pn: u64| #[trigger] decided(a + verdicts(d, est, mad, n), k, pn) == (decided(a, k, pn) || among(d, n, k, pn)),
+        forall|k: PacketKind, pn: u64| #[trigger] is_counted(a + verdicts(d, est, mad, n), k, pn) == is_counted(a, k, pn),
+        forall|k: PacketKind, pn: u64| #[trigger] is_acked(a, k, pn) ==> is_acked(a + verdicts(d, est, mad, n), k, pn),
+        forall|m: int| 0 <= m < n && !(#[trigger] d[m]).lost ==> is_acked(a + verdicts(d, est, mad, n), space_kind(d[m].space), d[m].r.pn),
     decreases n,
 {
     if n == 0 {
-        assert(a + verdicts(d, est, n) =~= a);
+        assert(a + verdicts(d, est, mad, n) =~= a);
     } else {
-        lemma_verdicts(h, a, d, est, n - 1);
-        let (b, x, f) = (a + verdicts(d, est, n - 1), verdict(d[n - 1], est), d[n - 1]);
+        lemma_verdicts(h, a, d, est, mad, n - 1);
+        let (b, x, f) = (a + verdicts(d, est, mad, n - 1), verdict(d[n - 1], est, mad), d[n - 1]);
         let k0 = space_kind(f.space);
-        assert(a + verdicts(d, est, n) =~= b.push(x));
+        assert(a + verdicts(d, est, mad, n) =~= b.push(x));
         lemma_one_more(b, x);
         assert(judged(h, b, x)) by {
             assert(!among(d, n - 1, k0, f.r.pn)) by {
@@ -567,12 +567,12 @@ proof fn lemma_verdicts(h: Seq<Ev>, a: Seq<Act>, d: Seq<Fate>, est: Map<PathId, 
                 }
             }
             assert(!decided(b, k0, f.r.pn));
-            assert forall|m: int| 0 <= m < verdicts(d, est, n - 1).len() implies is_rec(#[trigger] verdicts(d, est, n - 1)[m]) by {}
-            lemma_flights_rec(h, a, verdicts(d, est, n - 1));
+            assert forall|m: int| 0 <= m < verdicts(d, est, mad, n - 1).len() implies is_rec(#[trigger] verdicts(d, est, mad, n - 1)[m]) by {}
+            lemma_flights_rec(h, a, verdicts(d, est, mad, n - 1));
             assert(flew(h, a, k0, f.r.pn));
         }
         lemma_judged_push(h, b, x);
-        assert forall|k: PacketKind, pn: u64| #[trigger] decided(a + verdicts(d, est, n), k, pn) == (decided(a, k, pn) || among(d, n, k, pn)) by {
+        assert forall|k: PacketKind, pn: u64| #[trigger] decided(a + verdicts(d, est, mad, n), k, pn) == (decided(a, k, pn) || among(d, n, k, pn)) by {
             assert(decided(b.push(x), k, pn) == (decided(b, k, pn) || decides(x, k, pn)));
             assert(among(d, n, k, pn) == (among(d, n - 1, k, pn) || (k == k0 && pn == f.r.pn))) by {
                 if among(d, n - 1, k, pn) {
@@ -584,14 +584,14 @@ proof fn lemma_verdicts(h: Seq<Ev>, a: Seq<Act>, d: Seq<Fate>, est: Map<PathId, 
                 }
             }
         }
-        assert forall|k: PacketKind, pn: u64| #[trigger] is_counted(a + verdicts(d, est, n), k, pn) == is_counted(a, k, pn) by {
+        assert forall|k: PacketKind, pn: u64| #[trigger] is_counted(a + verdicts(d, est, mad, n), k, pn) == is_counted(a, k, pn) by {
             assert(is_counted(b.push(x), k, pn) == is_counted(b, k, pn));
         }
-        assert forall|k: PacketKind, pn: u64| #[trigger] is_acked(a, k, pn) implies is_acked(a + verdicts(d, est, n), k, pn) by {
+        assert forall|k: PacketKind, pn: u64| #[trigger] is_acked(a, k, pn) implies is_acked(a + verdicts(d, est, mad, n), k, pn) by {
             assert(is_acked(b, k, pn));
             assert(is_acked(b.push(x), k, pn));
         }
-        assert forall|m: int| 0 <= m < n && !(#[trigger] d[m]).lost implies is_acked(a + verdicts(d, est, n), space_kind(d[m].space), d[m].r.pn) by {
+        assert forall|m: int| 0 <= m < n && !(#[trigger] d[m]).lost implies is_acked(a + verdicts(d, est, mad, n), space_kind(d[m].space), d[m].r.pn) by {
             assert(is_acked(b.push(x), space_kind(d[m].space), d[m].r.pn));
         }
     }
@@ -672,8 +672,8 @@ pub proof fn lemma_judged_step(h: Seq<Ev>, a: Seq<Act>, r: LdRun, i: int, fs: Se
                 reveal(agrees);
             }
         }
-        lemma_verdicts(h, a, d, s.v.rtt, d.len() as int);
-        assert(ys =~= verdicts(d, s.v.rtt, d.len() as int));
+        lemma_verdicts(h, a, d, s.v.rtt, act_mad(act), d.len() as int);
+        assert(ys =~= verdicts(d, s.v.rtt, act_mad(act), d.len() as int));
         assert(w2 =~= w + d);
         lemma_agrees_detect(a, a + ys, r, i, d);
     } else if p.len() > 0 && due(s.v, p[0]) {
