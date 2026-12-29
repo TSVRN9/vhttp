@@ -494,6 +494,33 @@ proof fn lemma_rtt_rec(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, y: Act
     }
 }
 
+/// A lost packet's estimate is the one of its path, after the acts of recovery too.
+proof fn lemma_lost_est(h: Seq<Ev>, cfg: SpecConfig, l: Life, at: Addr, a: Seq<Act>, y: Act, us: Seq<Act>, est: Map<PathId, SpecPathRtt>, f: Fate)
+    requires
+        y is Opened,
+        forall|i: int| 0 <= i < us.len() ==> is_rec(#[trigger] us[i]),
+        f.lost,
+        doom(h, cfg, l, a, y, y->Opened_p.frames.len() as int, f),
+        doom_est(h, cfg, l, a, y, y->Opened_p.frames.len() as int, est, f),
+        current_path(h, cfg, l, a) == at,
+        est.contains_key(f.r.path),
+        fresh(a.push(y) + us),
+    ensures
+        forall|j: int| #[trigger] known(h, a.push(y) + us, space_kind(f.space), f.r.pn, j) ==> est[f.r.path] == est_lost(h, cfg, l, a.push(y) + us, pkts(h, a.push(y) + us)[j], at),
+        tls(h, cfg, l, a.push(y) + us).1 == tls(h, cfg, l, a).1,
+{
+    let (c, n) = (a.push(y) + us, y->Opened_p.frames.len() as int);
+    lemma_fated_rec(h, cfg, l, a, y, us);
+    crate::late::lemma_tls_idle(h, cfg, l, a, seq![y] + us);
+    assert(a + (seq![y] + us) =~= c);
+    assert forall|j: int| #[trigger] known(h, c, space_kind(f.space), f.r.pn, j) implies est[f.r.path] == est_lost(h, cfg, l, c, pkts(h, c)[j], at) by {
+        let x = pkts(h, c)[j];
+        assert(x == pkts(h, a)[j]);
+        lemma_rtt_rec(h, cfg, l, a, y, us, x, at);
+        assert(fate(h, cfg, l, a, y, n, x) == Some(true));
+    }
+}
+
 /// The verdict on `f`, which the last packet decided, is right after acts `us` of recovery.
 #[verifier::spinoff_prover]
 proof fn lemma_verdict_right(h: Seq<Ev>, cfg: SpecConfig, l: Life, at: Addr, a: Seq<Act>, y: Act, us: Seq<Act>, est: Map<PathId, SpecPathRtt>, f: Fate, mad: u64)
@@ -513,14 +540,7 @@ proof fn lemma_verdict_right(h: Seq<Ev>, cfg: SpecConfig, l: Life, at: Addr, a: 
     lemma_fated_rec(h, cfg, l, a, y, us);
     assert(space_kind(sp(y->Opened_p.kind) as nat) == y->Opened_p.kind);
     if f.lost {
-        crate::late::lemma_tls_idle(h, cfg, l, a, seq![y] + us);
-        assert(a + (seq![y] + us) =~= c);
-        assert forall|j: int| #[trigger] known(h, c, space_kind(f.space), f.r.pn, j) implies est[f.r.path] == est_lost(h, cfg, l, c, pkts(h, c)[j], at) by {
-            let x = pkts(h, c)[j];
-            assert(x == pkts(h, a)[j]);
-            lemma_rtt_rec(h, cfg, l, a, y, us, x, at);
-            assert(fate(h, cfg, l, a, y, n, x) == Some(true));
-        }
+        lemma_lost_est(h, cfg, l, at, a, y, us, est, f);
     }
 }
 
