@@ -385,12 +385,14 @@ fn refeed_before_complete_is_noop() {
     assert_eq!(c.now(), 10);
 }
 
-/// A CID issued at completion is valid, but not the first header's (RFC 9000 §12.2).
+/// A CID issued once complete is valid, but not the first header's (RFC 9000 §12.2).
 #[test]
 fn refeed_other_dcid_ignored() {
     let d = hs_then_1rtt(&rnd(3)[0..8]);
     let mut c = gated(&d);
     c.on_handshake_complete_b(b"h3", 10, &rnd(3), Tracked::assume_new());
+    // our IDs are drawn by the timer that the handshake arms, due at once
+    c.on_timeout_b(10, &rnd(3), Tracked::assume_new());
     refeed_one_rtt(&mut c, &d, 0, 10, &rnd(4), &K2);
     assert_eq!(c.largest_pn(PacketKind::OneRtt), None);
     // The same packet alone is processed: its CID is active.

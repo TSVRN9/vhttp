@@ -7,7 +7,7 @@ use crate::cids::*;
 use crate::api::{qs_end_step, qs_poll_cids_step, qs_reset_step, qs_count_step, qs_retire_step, qs_goaway_step};
 use crate::api_spec::qs_step::{accepted_ok, pump_step, receive_step, respond_step, timeout_step, transmit_step};
 use crate::api_spec::qs_view::{SpecQuicServer, SpecRand};
-use quic::api_spec::conn_paths::{v_armed, v_armed_kept, v_wants_id};
+use quic::api_spec::conn_paths::{v_armed, v_armed_kept, v_short_refused, v_wants_id};
 use quic::api_spec::conn_step::{conn_step_on_reset_candidate, conn_step_on_timeout};
 use quic::api_spec::conn_vocab::unfold::{lemma_unfold_v_peer_tp_known_spec, lemma_unfold_v_phase_spec};
 use quic::api_spec::h3s_compose::{h3s_conn_only, h3s_step_on_timeout, h3s_step_pump, h3s_step_send_response, h3s_step_shutdown, h3s_step_transmit};
@@ -26,6 +26,24 @@ pub proof fn lemma_armed_timeout(old: SpecQuicServer, now: u64, rand: Seq<u8>, n
         v_armed_kept(old.h3s.conn, new.h3s.conn),
 {
     reveal(v_armed);
+    reveal(timeout_step);
+    reveal(h3s_step_on_timeout);
+    reveal(h3s_step_pump);
+    let (o, n) = (old.h3s, new.h3s);
+    let m = choose|m: SpecH3Server| #[trigger] conn_step_on_timeout(o.conn, m.conn, now, rand) && h3s_conn_only(o, m) && h3s_step_pump(m, n, Seq::empty(), ev);
+    lemma_pump_cids(m, n, Seq::empty(), ev);
+    lemma_unfold_v_phase_spec(m.conn);
+    lemma_unfold_v_phase_spec(n.conn);
+}
+
+/// The timer's step and h3's pump after it: an open connection left short of an ID after a due draw was refused a real
+/// repeat; after one not due it was short before.
+pub proof fn lemma_short_timeout(old: SpecQuicServer, now: u64, rand: Seq<u8>, new: SpecQuicServer, ev: Seq<AppEvent>)
+    requires
+        timeout_step(old, now, rand, new, ev),
+    ensures
+        new.h3s.conn.v_phase_spec() is Open ==> v_short_refused(old.h3s.conn, new.h3s.conn, rand),
+{
     reveal(timeout_step);
     reveal(h3s_step_on_timeout);
     reveal(h3s_step_pump);
