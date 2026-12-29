@@ -605,7 +605,7 @@ impl Connection {
             r ==> final(self).not_stale(q) && final(self).paths.path(q).dcid is Some,
             final(self).paths.path(q).state == old(self).paths.path(q).state,
             final(self).paths.path(q).mtu_failed == old(self).paths.path(q).mtu_failed,
-            final(self).paths.path(q).challenge == old(self).paths.path(q).challenge && final(self).paths.path(q).wait == old(self).paths.path(q).wait,
+            final(self).paths.path(q).challenge == old(self).paths.path(q).challenge,
             final(self).paths.path(q).owed == old(self).paths.path(q).owed,
             final(self).lc == old(self).lc,
             final(self).clocks_kept(*old(self)),

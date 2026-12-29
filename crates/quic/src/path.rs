@@ -218,8 +218,6 @@ pub struct Path {
     chals: Ghost<Seq<(int, Seq<u8>)>>,
     /// Challenges sent and no longer waited for (RFC 9000 §8.2.3: an answer to any validates).
     past: Past,
-    /// The probe timeout as the sent challenge left: its time is 3 of these at least (§8.2.4), though a later sample shrinks it.
-    wait: u64,
 }
 
 impl Path {
@@ -242,7 +240,6 @@ impl Path {
             peer_dcids: _,
             chals: _,
             past: _,
-            wait: _,
         } = *self;
         amp.drop_work()
         // `responses`: `Copy` elements.
@@ -288,8 +285,6 @@ pub struct SpecPath {
     /// The sent challenges given up or replaced that are still answered for, oldest first, each with whether its datagram
     /// reached 1200 bytes.
     pub past: Seq<([u8; 8], bool)>,
-    /// The probe timeout when the last challenge was sent.
-    pub wait: u64,
 }
 
 pub open spec fn opt_view(o: Option<Vec<u8>>) -> Option<Seq<u8>> {
@@ -328,7 +323,6 @@ impl View for Path {
             peer_dcids: self.peer_dcids@,
             chals: self.chals@,
             past: self.past.view(),
-            wait: self.wait,
         }
     }
 }
@@ -405,7 +399,6 @@ pub open spec fn fresh_path(id: PathId) -> SpecPath {
         peer_dcids: Seq::empty(),
         chals: Seq::empty(),
         past: Seq::empty(),
-        wait: 0,
     }
 }
 
@@ -426,18 +419,9 @@ pub open spec fn timed(p: SpecPath) -> bool {
     p.challenge is Some && !p.owed
 }
 
-/// The probe timeout a sent challenge is timed by: the current one, `pto_us`, or the one as it was sent if that is longer.
-pub open spec fn wait_of(p: SpecPath, pto_us: u64) -> u64 {
-    if p.wait > pto_us {
-        p.wait
-    } else {
-        pto_us
-    }
-}
-
-/// When a sent challenge is abandoned: `3·wait_of` after it started (§8.2.4), saturating.
+/// When a sent challenge is abandoned: `3·pto_us` after it started (§8.2.4), saturating.
 pub open spec fn expiry(p: SpecPath, pto_us: u64) -> u64 {
-    spec_sat_add(p.challenge.unwrap().1, spec_sat3(wait_of(p, pto_us)))
+    spec_sat_add(p.challenge.unwrap().1, spec_sat3(pto_us))
 }
 
 pub open spec fn expired(p: SpecPath, now: u64, pto_us: u64) -> bool {
@@ -676,23 +660,8 @@ pub open spec fn kept(a: Paths, b: Paths, id: PathId) -> bool {
     &&& forall|q: PathId| q != id ==> #[trigger] b.path(q) == a.path(q)
 }
 
-fn max_u64(a: u64, b: u64) -> (r: u64)
-    ensures
-        r == if a > b {
-            a
-        } else {
-            b
-        },
-{
-    if a > b {
-        a
-    } else {
-        b
-    }
-}
-
 /// T7: a `Path`'s slot in the vector (rustc checks it, at the end of this file).
-pub const PATH_BYTES: usize = 240;
+pub const PATH_BYTES: usize = 232;
 
 /// T7: a path's bytes past its slot: its PATH_RESPONSE ring (MAX_RESPONSES slots of 16 bytes, allocated at once) and its two CIDs.
 pub open spec fn path_heap(p: SpecPath) -> nat {
@@ -1290,7 +1259,6 @@ impl Paths {
             peer_dcids: Ghost(Seq::empty()),
             chals: Ghost(Seq::empty()),
             past: Past::new(),
-            wait: 0,
         };
         proof {
             let f = Seq::<int>::empty();
@@ -2110,7 +2078,7 @@ impl Paths {
     /// The owed challenge's data on path `id`, now being sent; `padded` says whether its
     /// datagram reached 1200 bytes (3d2 pads it). §8.2.4's timer starts here, at the send: one
     /// that started at `start_challenge` could expire before the peer ever saw the challenge.
-    pub fn take_challenge(&mut self, id: PathId, padded: bool, now: u64, pto_us: u64) -> (r: Option<[u8; 8]>)
+    pub fn take_challenge(&mut self, id: PathId, padded: bool, now: u64) -> (r: Option<[u8; 8]>)
         requires
             old(self).wf(),
             old(self).has(id),
@@ -2126,7 +2094,6 @@ impl Paths {
                 &&& final(self).path(id) == (SpecPath {
                     owed: false,
                     challenge: Some((d, now, padded)),
-                    wait: pto_us,
                     amp_trace: old(self).path(id).amp_trace.push(AmpEv::Asked { data: d, padded, now }),
                     ..old(self).path(id)
                 })
@@ -2145,7 +2112,6 @@ impl Paths {
             Some((d, _, _)) => {
                 self.paths.at_mut(i).challenge = Some((d, now, padded));
                 self.paths.at_mut(i).challenge_owed = false;
-                self.paths.at_mut(i).wait = pto_us;
                 self.paths.at_mut(i).amp.note(Ghost(AmpEv::Asked { data: d, padded, now }));
                 proof {
                     lemma_ran_step(a.paths@[i as int]@, self.paths@[i as int]@, AmpEv::Asked { data: d, padded, now });
@@ -2562,18 +2528,20 @@ impl Paths {
                 pto_us,
             )) && *final(self) == *old(self),
     {
+        let w = sat3(pto_us);
         let mut i: usize = 0;
         while i < self.paths.len()
             invariant
                 self.wf(),
                 *self == *old(self),
+                w == spec_sat3(pto_us),
                 i <= self.paths@.len(),
                 forall|k: int| 0 <= k < i ==> !expired(#[trigger] self.paths@[k]@, now, pto_us),
             decreases self.paths@.len() - i,
         {
             if !self.paths.index(i).challenge_owed {
                 if let Some((_, t, _)) = self.paths.index(i).challenge {
-                    if now >= sat_add(t, sat3(max_u64(self.paths.index(i).wait, pto_us))) {
+                    if now >= sat_add(t, w) {
                         return Some(self.abandon_at(i, Ghost(now), Ghost(pto_us)));
                     }
                 }
@@ -2613,11 +2581,13 @@ impl Paths {
                     )
             },
     {
+        let w = sat3(pto_us);
         let mut best: Option<u64> = None;
         let mut i: usize = 0;
         while i < self.paths.len()
             invariant
                 self.wf(),
+                w == spec_sat3(pto_us),
                 i <= self.paths@.len(),
                 best is None <==> forall|k: int| 0 <= k < i ==> !timed(#[trigger] self.paths@[k]@),
                 best matches Some(d) ==> {
@@ -2636,7 +2606,7 @@ impl Paths {
         {
             if !self.paths.index(i).challenge_owed {
                 if let Some((_, t, _)) = self.paths.index(i).challenge {
-                    let e = sat_add(t, sat3(max_u64(self.paths.index(i).wait, pto_us)));
+                    let e = sat_add(t, w);
                     best = match best {
                         Some(d) if d <= e => Some(d),
                         _ => Some(e),
@@ -2892,7 +2862,7 @@ impl Paths {
     {
         let i = self.find(id);
         match self.paths.index(i).challenge {
-            Some((_, t, _)) => self.paths.index(i).challenge_owed || now < sat_add(t, sat3(max_u64(self.paths.index(i).wait, pto_us))),
+            Some((_, t, _)) => self.paths.index(i).challenge_owed || now < sat_add(t, sat3(pto_us)),
             None => false,
         }
     }

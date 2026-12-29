@@ -65,8 +65,3 @@ overflowed (row mm-past-full).
 
 - Fixed on the way (handed over on phase-cl-recpaths): an ACK after a NEW_CONNECTION_ID that moved the connection took the new path's threshold
   (docs/rca/2026-12-28-ack-after-a-move-took-the-new-paths-threshold.md).
-
-## A sent challenge's give-up time (row mm-past-full)
-
-docs/rca/2026-12-28-challenge-given-up-early.md, handed over alone. Seeds 0 to 4 on the changed quic modules, their callers, and the users of
-`expiry`/`expired` in quictls and shell (ends, closing, settled, gone).

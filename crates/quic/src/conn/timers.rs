@@ -412,7 +412,7 @@ impl Connection {
         &&& self.rs_view() == o.rs_view()
         &&& self.peer_tp == o.peer_tp
         &&& forall|q: PathId|
-            (#[trigger] self.paths.path(q)).challenge == o.paths.path(q).challenge && self.paths.path(q).wait == o.paths.path(q).wait && self.paths.path(q).owed
+            (#[trigger] self.paths.path(q)).challenge == o.paths.path(q).challenge && self.paths.path(q).owed
                 == o.paths.path(q).owed
     }
 
@@ -487,7 +487,7 @@ impl Connection {
             &&& Connection::burst_kept(o, *self)
             &&& forall|q: PathId|
                 #[trigger] self.paths.has(q) && timed(self.paths.path(q)) ==> o.paths.has(q) && (self.paths.path(q).challenge
-                    == o.paths.path(q).challenge && self.paths.path(q).wait == o.paths.path(q).wait && timed(o.paths.path(q)) || t <= self.paths.path(q).challenge.unwrap().1)
+                    == o.paths.path(q).challenge && timed(o.paths.path(q)) || t <= self.paths.path(q).challenge.unwrap().1)
         }
     }
 
@@ -502,9 +502,9 @@ impl Connection {
         if !(self.lc.phase_spec() is Closed) {
             assert forall|q: PathId|
                 #[trigger] self.paths.has(q) && timed(self.paths.path(q)) implies o.paths.has(q) && (self.paths.path(q).challenge
-                    == o.paths.path(q).challenge && self.paths.path(q).wait == o.paths.path(q).wait && timed(o.paths.path(q)) || t <= self.paths.path(q).challenge.unwrap().1) by {
+                    == o.paths.path(q).challenge && timed(o.paths.path(q)) || t <= self.paths.path(q).challenge.unwrap().1) by {
                 assert(m.paths.has(q));
-                if self.paths.path(q).challenge == m.paths.path(q).challenge && self.paths.path(q).wait == m.paths.path(q).wait && timed(m.paths.path(q)) {
+                if self.paths.path(q).challenge == m.paths.path(q).challenge && timed(m.paths.path(q)) {
                     assert(m.paths.has(q) && timed(m.paths.path(q)));
                 }
             }
@@ -691,7 +691,7 @@ impl Connection {
             }
             assert forall|q: PathId| #[trigger] self.paths.has(q) && timed(self.paths.path(q)) implies now < expiry(self.paths.path(q), self.pto_spec()) by {
                 assert(o.paths.has(q));
-                if self.paths.path(q).challenge == o.paths.path(q).challenge && self.paths.path(q).wait == o.paths.path(q).wait && timed(o.paths.path(q)) {
+                if self.paths.path(q).challenge == o.paths.path(q).challenge && timed(o.paths.path(q)) {
                     assert(o.paths.has(q) && timed(o.paths.path(q)));
                     assert(now < expiry(o.paths.path(q), o.pto_spec()));
                 }
@@ -1569,7 +1569,7 @@ impl Connection {
             Connection::reverted(*old(self), *final(self)),
             usable(final(self).paths.path(final(self).paths.active_spec())) || final(self).lc.phase_spec() is Closed,
             final(self).clocks_kept(*old(self)),
-            forall|q: PathId| #[trigger] final(self).paths.has(q) && timed(final(self).paths.path(q)) ==> timed(old(self).paths.path(q)) && final(self).paths.path(q).challenge == old(self).paths.path(q).challenge && final(self).paths.path(q).wait == old(self).paths.path(q).wait,
+            forall|q: PathId| #[trigger] final(self).paths.has(q) && timed(final(self).paths.path(q)) ==> timed(old(self).paths.path(q)) && final(self).paths.path(q).challenge == old(self).paths.path(q).challenge,
             crate::api_spec::path_heard::tr_same(old(self).paths, final(self).paths),
             Connection::rs_kept(*old(self), *final(self)),
             chals_same(old(self).paths, final(self).paths),
@@ -1652,7 +1652,7 @@ impl Connection {
             Connection::reverted(*old(self), *final(self)),
             usable(final(self).paths.path(final(self).paths.active_spec())) || final(self).lc.phase_spec() is Closed,
             final(self).clocks_kept(*old(self)),
-            forall|q: PathId| #[trigger] final(self).paths.has(q) && timed(final(self).paths.path(q)) ==> timed(old(self).paths.path(q)) && final(self).paths.path(q).challenge == old(self).paths.path(q).challenge && final(self).paths.path(q).wait == old(self).paths.path(q).wait,
+            forall|q: PathId| #[trigger] final(self).paths.has(q) && timed(final(self).paths.path(q)) ==> timed(old(self).paths.path(q)) && final(self).paths.path(q).challenge == old(self).paths.path(q).challenge,
             crate::api_spec::path_heard::tr_same(old(self).paths, final(self).paths),
             Connection::rs_kept(*old(self), *final(self)),
             chals_same(old(self).paths, final(self).paths),
