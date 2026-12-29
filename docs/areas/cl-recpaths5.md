@@ -48,6 +48,20 @@ At one address all three hold. Nothing is wired into `master.rs`.
   integrator", item 5), so prove it of open views and the ending unit only.
 - `cuts_told`: ours; needs recpaths' per-packet round trips (`paths_packet`, `paths_unit`).
 
+## ends_road and road == current_path: what reading the code shows (nothing proved)
+
+1. `gone_paths::ends_road` is too strong for one history. quic moves to a new path only while the connection is still open after the
+   datagram (`conn/rx.rs`, "Phase::Open && active() != before"), and `woven::whole_one` writes no `Act::Path` for a unit that ended the
+   connection. So a datagram from a new address that both would move the connection and ends it leaves `current_path` of the whole
+   acts at the new address and the server's road at the old one, and the new address need not be among the slot's addresses before the
+   unit, which `road_at` asks. This is the invariant's "the last act closes" exception. The fix is in our proof, not the statement:
+   `lemma_paths_late` has to take the new path from the view after (never sampled: a fresh path's round trip on both sides).
+2. The invariant at open views is not independent of the walk. In a unit that opens no packet the server's road changes only by a
+   failed validation, and `current_path` follows by `path_failed`, whose deadline is `waits_until` over the acts' own PTOs. So
+   "fell back iff path_failed" needs the acts' round trips to be the server's (`rtts_told`), while the walk assumes the road
+   (`dg_held`): one joint induction, not two lemmas one after the other. pathact's fixed deadlines (a34efbb58) are not on this branch.
+   Units that open packets have `roads::roads_told` and `pathed::pathed`, up to the `path_failed` arm.
+
 ## Checked
 
 At 610ebdc7b: `quick.sh` on `shell/{gone_paths,gone_tied,gone_lift,gone_moved,gone_waited,gone_first,gone_held,gone_stop,gone_tls,gone_closed,gone_idle,home_end,slept,home_fired,home_new,gone_home,born_shut}` (seed 0); `gone_paths` by `dev.sh` on seeds 0-4; `cargo test --workspace`; textgate, escape-gate, stub-gate, deps-gate, exec-callers, gates-wired, comment_gate. Red: proof-callers on the count over `MAX_UNCALLED` alone, carryovers on docs/roadmap.md (as before this branch). Not run: seeds of the other modules, a whole crate, ct-check.
