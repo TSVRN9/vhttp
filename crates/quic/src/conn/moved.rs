@@ -108,6 +108,8 @@ impl Connection {
         &&& c.tokens_registered == o.tokens_registered
         // N7 (COORD-R3): a send moves no path in or out.
         &&& c.paths.ids() == o.paths.ids()
+        // Nor moves the connection to another path.
+        &&& c.paths.active_spec() == o.paths.active_spec()
         &&& c.rx_log == o.rx_log
         &&& Connection::n9_tx(o, c)
         // Nor does it retire one of the client's connection IDs or take one into use.

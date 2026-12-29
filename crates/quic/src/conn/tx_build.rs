@@ -1694,6 +1694,9 @@ impl Connection {
             // The wait of each challenge sent is by what `old(self)` had: the steps around the run leave the paths and the round trips.
             assert(match &r { Some(d) => old(self).paths.has(d@.path), None => true });
             Connection::lemma_timed_kept(*old(self), m, n, *self, match &r { Some(d) => Some(d@), None => None });
+            if r is Some {
+                Connection::lemma_wait_kept(*old(self), m, n);
+            }
         }
         if let Some(d) = &r {
             proof { crate::api::cost::lemma_rec_cost_values(); }
@@ -1736,6 +1739,68 @@ impl Connection {
         ensures
             !super::rec_view::v_has_records(o.view_spec()) ==> !super::rec_view::v_has_records(b.view_spec()),
     {
+    }
+
+    /// A datagram sent leaves what the next one's wait is read from: the room made keeps each estimate's smoothed value and
+    /// variation, and a send only numbers and sends (`ld_dry`), on the path the connection was on.
+    #[verifier::spinoff_prover]
+    proof fn lemma_wait_kept(o: Connection, m: Connection, n: Connection)
+        requires
+            o.wf(),
+            m.wf(),
+            n.wf(),
+            Connection::freed_frame(o, m),
+            super::rec_room::rs_freed(o.rs, m.rs),
+            Connection::tx_frame(Connection { now: n.now, polled: Ghost(Seq::empty()), ..m }, n),
+        ensures
+            crate::api_spec::conn_paths::conn_chal_kept(o.view_spec(), n.view_spec()),
+    {
+        super::bridge::lemma_bridge_peer_mad_spec();
+        reveal(Connection::tx_frame);
+        assert(o.paths == m.paths);
+        assert(o.wf_pn() && o.wf_parts()) by {
+            reveal(parts::wf_pn);
+            reveal(parts::wf_parts);
+        }
+        assert(o.rs.wf() && m.rs.wf() && n.rs.wf()) by {
+            reveal(parts::wf_pn);
+        }
+        assert(o.paths.wf()) by {
+            reveal(parts::wf_parts);
+        }
+        o.rs.lemma_wf();
+        m.rs.lemma_wf();
+        n.rs.lemma_wf();
+        o.paths.lemma_wf();
+        assert(n.paths.wf()) by {
+            reveal(parts::wf_parts);
+        }
+        n.paths.lemma_wf();
+        crate::api_spec::ld_run::lemma_dry_backlog(m.rs.ld(), n.rs.ld());
+        assert(n.rs.view().rtt == m.rs.view().rtt);
+        assert(o.peer_mad_spec() == n.peer_mad_spec());
+        assert forall|q: PathId| #[trigger] o.paths.has(q) implies n.paths.has(q) && n.chal_pto_spec(q) == o.chal_pto_spec(q) by {
+            assert(n.paths.ids() == o.paths.ids());
+            assert forall|p: PathId| o.paths.has(p) implies #[trigger] o.rs.view().rtt.contains_key(path_slot(p)) && m.rs.view().rtt.contains_key(path_slot(p))
+                && m.rs.view().rtt[path_slot(p)].smoothed == o.rs.view().rtt[path_slot(p)].smoothed
+                && m.rs.view().rtt[path_slot(p)].var == o.rs.view().rtt[path_slot(p)].var by {
+                let i = o.paths.ids().index_of(p);
+                assert(crate::api_spec::evict::slots(o.paths.ids())[i] == path_slot(p));
+                reveal(parts::wf_pn);
+                assert(o.wf_pn());
+                assert(o.paths.ids().contains(p));
+                assert(crate::api_spec::evict::slots(o.paths.ids()).contains(path_slot(p)));
+                assert(o.rs.view().cc.contains_key(path_slot(p)));
+            }
+            assert(o.paths.has(o.paths.active_spec()));
+            assert(n.paths.active_spec() == o.paths.active_spec());
+            assert(n.paths.has(q));
+            assert(o.rs.view().rtt.contains_key(path_slot(q)));
+            assert(o.rs.view().rtt.contains_key(path_slot(o.paths.active_spec())));
+            assert(n.rs_view()->0 == n.rs.view());
+            assert(o.rs_view()->0 == o.rs.view());
+            assert(n.chal_pto_spec(q) == o.chal_pto_spec(q));
+        }
     }
 
     /// `asks_timed` of the run is that of the poll around it.

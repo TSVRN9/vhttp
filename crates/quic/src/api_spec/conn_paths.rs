@@ -405,10 +405,17 @@ pub open spec fn conn_chal_pto(s: SpecConn, q: PathId) -> u64 {
     }
 }
 
+/// Every path keeps what the wait of a challenge on it is read from: from `old` to `new`, `conn_chal_pto` is the same.
+pub open spec fn conn_chal_kept(old: SpecConn, new: SpecConn) -> bool {
+    forall|q: PathId| #[trigger] old.paths.paths.has(q) ==> new.paths.paths.has(q) && conn_chal_pto(new, q) == conn_chal_pto(old, q)
+}
+
 /// What a poll that sent `r` did to the paths' histories (`path_heard::paths_sent`): RFC 9000 §8.1's count, §8.2.2's
 /// response to each challenge and §8.2.1's challenge, each as it went out.
 pub open spec fn conn_paths_sent(old: SpecConn, new: SpecConn, r: Option<SpecOutDatagram>) -> bool {
     &&& super::path_heard::paths_sent(old.paths.paths, new.paths.paths, r, new.now)
+    // A datagram sent moves nothing the next one's wait is read from: every datagram of a turn's sends waits by the same.
+    &&& (r is Some ==> conn_chal_kept(old, new))
     // Each challenge it sent keeps the wait that its round trips gave as it went.
     &&& (r matches Some(d) ==> super::path_heard::asked_pto(old.paths.paths, new.paths.paths, d.path, conn_chal_pto(old, d.path)))
 }

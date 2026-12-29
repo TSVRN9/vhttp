@@ -852,6 +852,7 @@ proof fn lemma_dry_step(a: LdState, act: LdAct, b: LdState)
     ensures
         b.v.backlog == a.v.backlog,
         b.v.teardown == a.v.teardown,
+        b.v.rtt == a.v.rtt,
 {
 }
 
@@ -866,6 +867,7 @@ proof fn lemma_dry_upto(o: LdRun, n: LdRun, j: int)
     ensures
         n.at(j).v.backlog == o.now_state().v.backlog,
         n.at(j).v.teardown == o.now_state().v.teardown,
+        n.at(j).v.rtt == o.now_state().v.rtt,
     decreases j - o.steps.len(),
 {
     reveal(ld_ok);
@@ -890,6 +892,7 @@ pub proof fn lemma_dry_backlog(o: LdRun, n: LdRun)
     ensures
         n.now_state().v.backlog == o.now_state().v.backlog,
         n.now_state().v.teardown == o.now_state().v.teardown,
+        n.now_state().v.rtt == o.now_state().v.rtt,
 {
     reveal(ld_dry);
     reveal(LdRun::grew);

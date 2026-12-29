@@ -291,6 +291,11 @@ impl Connection {
         Connection::lemma_unpolled_ended(o, n);
         Connection::lemma_conn_tx(o, n);
         Connection::lemma_conn_tx_ended(o, n);
+        // The mark leaves what a challenge's wait is read from.
+        assert forall|q: PathId| #[trigger] crate::api_spec::conn_paths::conn_chal_pto(n.view_spec(), q) == crate::api_spec::conn_paths::conn_chal_pto(m.view_spec(), q) by {
+            super::bridge::lemma_bridge_peer_mad_spec();
+        }
+        assert(n.view_spec().paths == m.view_spec().paths);
     }
 }
 
