@@ -16,7 +16,8 @@ use crate::paths_counted::lemma_apart_prefix;
 use crate::paths_lasting::{lemma_tab_step_lasting, tagged, vouched};
 use crate::paths_quiet::{epochs_kept, from_old, lemma_since_step, mild, same_sent, since};
 use crate::paths_run::{lasting_views, lemma_batch_known, lemma_rtt_cong, lemma_tps_upto, lemma_was_open, open_led, rtt_told};
-use crate::paths_all::{dg_held, lemma_apart_at_view, lemma_carried_upto, lemma_held_upto, open_carried};
+use crate::paths_all::{dg_held, lemma_apart_at_view, lemma_carried_upto, lemma_held_upto, news_lasting, open_carried};
+use crate::paths_heard::{dg_case, lasting_new};
 use crate::paths_carry::carried;
 use crate::paths_q::{of_queue, queue_ok, rec_fate};
 use crate::paths_q_quiet::queue_at;
@@ -2632,6 +2633,16 @@ proof fn lemma_lasts_upto(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<S
             lemma_was_open(h, cfg, run, units, i, c);
             lemma_tps_upto(h, cfg, ls, run, units, i);
             lemma_lasts_upto(h, cfg, ls, run, units, i, c);
+            assert(news_lasting(h, cfg, ls, run, units, i)) by {
+                assert forall|a: int, d: ConnId|
+                    0 <= a < i && a < units.len() && led_of(run, units, a).0.who.contains_key(d) && open_led(run, units, a + 1, d) && dg_case(run, units, a, d)
+                        && carried(h, cfg, ls, run, units, a, d) implies #[trigger] lasting_new(h, cfg, ls, run, units, a, d) by {
+                    lemma_was_open(h, cfg, run, units, a, d);
+                    lemma_lasts_upto(h, cfg, ls, run, units, a, d);
+                    reveal(view_lasts);
+                    reveal(lasting_slot);
+                }
+            }
             lemma_held_upto(h, cfg, ls, run, units, i);
             lemma_carried_upto(h, cfg, ls, run, units, i, c);
             lemma_lasting_next(h, cfg, ls, run, units, i, c);

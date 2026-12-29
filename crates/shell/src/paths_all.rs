@@ -55,15 +55,13 @@ pub open spec fn win_at(h: Seq<Ev>, run: Seq<SpecServer>, units: Seq<Unit>, k: i
     win_all(h, whole_of(run, units, k)[j], run[k].slots[c].q.h3s.conn.ld.now_state(), run[k].slots[c].addrs)
 }
 
-/// Of each delivered datagram: on a new path, its life's acts so far count no persistent congestion that did not last
-/// (`paths_heard::lasting_new`, `home_lasting::lasting_views`); no answer to a challenge was lost before it (`paths_valid::answers_kept`), and of its packets the road
+/// Of each delivered datagram: no answer to a challenge was lost before it (`paths_valid::answers_kept`), and of its packets the road
 /// hypothesis (RFC 9002 §6.1.2, row mm-path-act) and no answer lost at a frame (`paths_unit::roads_kept`, row mm-past-full).
 #[verifier::opaque]
 pub open spec fn dg_held(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<SpecServer>, units: Seq<Unit>) -> bool {
     forall|i: int, c: ConnId|
         0 <= i < units.len() && led_of(run, units, i).0.who.contains_key(c) && open_led(run, units, i + 1, c) && dg_case(run, units, i, c)
             && carried(h, cfg, ls, run, units, i, c) ==> answers_kept(h, run, units, i, c) && roads_kept(#[trigger] dg_of(cfg, ls, run, units, h, i, c))
-            && lasting_new(h, cfg, ls, run, units, i, c)
 }
 
 /// A unit that hears a datagram otherwise (a pump of the one kept, a datagram on a new path that did not move the connection) keeps `carried`, and the controller's
@@ -76,7 +74,31 @@ pub open spec fn open_carried(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: S
             h, run, units, i, c) ==> queue_at(h, run, units, i + 1, c))
 }
 
-/// `dg_held` of the units before `n` only.
+/// Of each delivered datagram before unit `n` on a new path: its life's acts so far count no persistent congestion that did not last
+/// (`paths_heard::lasting_new`). The run gives it from the view before the unit (`paths_lasts`), so it is no part of `dg_held`.
+pub open spec fn news_lasting(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<SpecServer>, units: Seq<Unit>, n: int) -> bool {
+    forall|i: int, c: ConnId|
+        0 <= i < n && i < units.len() && led_of(run, units, i).0.who.contains_key(c) && open_led(run, units, i + 1, c) && dg_case(run, units, i, c)
+            && carried(h, cfg, ls, run, units, i, c) ==> #[trigger] lasting_new(h, cfg, ls, run, units, i, c)
+}
+
+pub proof fn lemma_news(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<SpecServer>, units: Seq<Unit>, n: int)
+    requires
+        server_ok_run(h, cfg, run, units),
+        lasting_views(h, cfg, ls, run, units),
+    ensures
+        news_lasting(h, cfg, ls, run, units, n),
+{
+    hide(server_ok_run);
+    assert forall|i: int, c: ConnId|
+        0 <= i < n && i < units.len() && led_of(run, units, i).0.who.contains_key(c) && open_led(run, units, i + 1, c) && dg_case(run, units, i, c)
+            && carried(h, cfg, ls, run, units, i, c) implies #[trigger] lasting_new(h, cfg, ls, run, units, i, c) by {
+        crate::paths_run::lemma_was_open(h, cfg, run, units, i, c);
+        reveal(lasting_views);
+    }
+}
+
+/// `dg_held` of the units before `n` only, and `news_lasting`.
 #[verifier::opaque]
 pub open spec fn dg_held_upto(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<SpecServer>, units: Seq<Unit>, n: int) -> bool {
     forall|i: int, c: ConnId|
@@ -97,7 +119,7 @@ pub open spec fn open_carried_upto(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, r
 /// The premises of a whole run are those of its units before any `n`.
 pub proof fn lemma_held_upto(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<SpecServer>, units: Seq<Unit>, n: int)
     ensures
-        dg_held(h, cfg, ls, run, units) ==> dg_held_upto(h, cfg, ls, run, units, n),
+        dg_held(h, cfg, ls, run, units) && news_lasting(h, cfg, ls, run, units, n) ==> dg_held_upto(h, cfg, ls, run, units, n),
         open_carried(h, cfg, ls, run, units) ==> open_carried_upto(h, cfg, ls, run, units, n),
 {
     reveal(dg_held);
@@ -470,7 +492,7 @@ pub proof fn lemma_carried_upto(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run:
 }
 
 /// Every open slot at every view of every run has `view_all`, and the controller's queue is the acts' (RFC 9002 §5, §6, §7, B.2).
-/// Premises: `dg_held`, `open_carried`.
+/// Premises: `dg_held`, `open_carried`, `lasting_views`.
 #[verifier::spinoff_prover]
 pub proof fn lemma_paths_carried(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<SpecServer>, units: Seq<Unit>)
     requires
@@ -478,6 +500,7 @@ pub proof fn lemma_paths_carried(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run
         tps_as(led_of(run, units, units.len() as int).0, ls),
         dg_held(h, cfg, ls, run, units),
         open_carried(h, cfg, ls, run, units),
+        lasting_views(h, cfg, ls, run, units),
     ensures
         forall|k: int, c: ConnId| 0 <= k <= units.len() && #[trigger] open_led(run, units, k, c) ==> carried(h, cfg, ls, run, units, k, c) && queue_at(h, run,
             units, k, c),
@@ -486,6 +509,7 @@ pub proof fn lemma_paths_carried(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run
     assert forall|k: int, c: ConnId| 0 <= k <= units.len() && #[trigger] open_led(run, units, k, c) implies carried(h, cfg, ls, run, units, k, c)
         && queue_at(h, run, units, k, c) by {
         lemma_tps_upto(h, cfg, ls, run, units, k);
+        lemma_news(h, cfg, ls, run, units, k);
         lemma_held_upto(h, cfg, ls, run, units, k);
         lemma_carried_upto(h, cfg, ls, run, units, k, c);
     }
