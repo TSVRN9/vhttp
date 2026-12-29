@@ -334,7 +334,7 @@ proof fn lemma_unit_reset(old: SpecServer, u: Unit, new: SpecServer, c: ConnId)
     requires
         unit_ok(old, u, new),
         !(u is Transmit || u is Observe),
-        taken_up(old, new) is Some,
+        taken_up(old, u, new) is Some,
         old.slots.contains_key(c),
         new.slots.contains_key(c),
         reset_now(Some(old.slots[c].q), new.slots[c].q, ev_data(new.hist[old.hist.len() as int])),
@@ -405,14 +405,14 @@ proof fn lemma_said_reset(p: Option<SpecQuicServer>, q: SpecQuicServer, a: Seq<A
 }
 
 /// What life `j` said at the unit's end, after the acts it had.
-pub proof fn lemma_said_of(old: SpecServer, new: SpecServer, m: World, j: int)
+pub proof fn lemma_said_of(old: SpecServer, u: Unit, new: SpecServer, m: World, j: int)
     requires
         0 <= j < m.ls.len(),
     ensures
-        said_next(old, new, m).ls.len() == m.ls.len(),
-        !led(m, j) ==> said_next(old, new, m).ls[j] == m.ls[j],
-        led(m, j) ==> m.who.contains_key(leader(m, j)) && m.who[leader(m, j)] == j && said_next(old, new, m).ls[j].acts == m.ls[j].acts + said_acts(
-            conn_in(old, leader(m, j)), new.slots[leader(m, j)].q, m.ls[j].acts, taken_up(old, new)),
+        said_next(old, u, new, m).ls.len() == m.ls.len(),
+        !led(m, j) ==> said_next(old, u, new, m).ls[j] == m.ls[j],
+        led(m, j) ==> m.who.contains_key(leader(m, j)) && m.who[leader(m, j)] == j && said_next(old, u, new, m).ls[j].acts == m.ls[j].acts + said_acts(
+            conn_in(old, leader(m, j)), new.slots[leader(m, j)].q, m.ls[j].acts, taken_up(old, u, new)),
 {
 }
 
@@ -429,21 +429,21 @@ proof fn lemma_one_more(z: Seq<Act>, b: Seq<Act>, xs: Seq<Act>, x: Act, i: int)
 }
 
 /// A `Reset` that the end of a unit added.
-proof fn lemma_ended_reset(old: SpecServer, new: SpecServer, m: World, j: int, i: int) -> (c: ConnId)
+proof fn lemma_ended_reset(old: SpecServer, u: Unit, new: SpecServer, m: World, j: int, i: int) -> (c: ConnId)
     requires
         0 <= j < m.ls.len(),
-        m.ls[j].acts.len() <= i < said_next(old, new, m).ls[j].acts.len(),
-        said_next(old, new, m).ls[j].acts[i] is Reset,
+        m.ls[j].acts.len() <= i < said_next(old, u, new, m).ls[j].acts.len(),
+        said_next(old, u, new, m).ls[j].acts[i] is Reset,
     ensures
         m.who.contains_key(c) && m.who[c] == j,
-        taken_up(old, new) is Some,
-        reset_now(conn_in(old, c), new.slots[c].q, taken_up(old, new)->Some_0.1),
-        said_next(old, new, m).ls[j].acts == said_next(old, new, m).ls[j].acts.take(i).push(Act::Reset { at: old.hist.len() as int }),
+        taken_up(old, u, new) is Some,
+        reset_now(conn_in(old, c), new.slots[c].q, taken_up(old, u, new)->Some_0.1),
+        said_next(old, u, new, m).ls[j].acts == said_next(old, u, new, m).ls[j].acts.take(i).push(Act::Reset { at: old.hist.len() as int }),
 {
-    lemma_said_of(old, new, m, j);
+    lemma_said_of(old, u, new, m, j);
     assert(led(m, j));
-    let (c, b, z) = (leader(m, j), m.ls[j].acts, said_next(old, new, m).ls[j].acts);
-    let (p, q, at) = (conn_in(old, c), new.slots[c].q, taken_up(old, new));
+    let (c, b, z) = (leader(m, j), m.ls[j].acts, said_next(old, u, new, m).ls[j].acts);
+    let (p, q, at) = (conn_in(old, c), new.slots[c].q, taken_up(old, u, new));
     lemma_said_reset(p, q, b, at, i - b.len());
     lemma_one_more(z, b, said_acts(p, q, b, at), Act::Reset { at: at->Some_0.0 }, i);
     c
@@ -477,8 +477,8 @@ pub proof fn lemma_added_reset(old: SpecServer, u: Unit, new: SpecServer, w: Wor
     ensures
         !(u is Transmit || u is Observe),
         moved_next(old, u, new, w).who.contains_key(c) && moved_next(old, u, new, w).who[c] == j,
-        taken_up(old, new) is Some,
-        reset_now(conn_in(old, c), new.slots[c].q, taken_up(old, new)->Some_0.1),
+        taken_up(old, u, new) is Some,
+        reset_now(conn_in(old, c), new.slots[c].q, taken_up(old, u, new)->Some_0.1),
         acts_next(old, u, new, w).ls[j].acts == acts_next(old, u, new, w).ls[j].acts.take(i).push(Act::Reset { at: old.hist.len() as int }),
 {
     let m = moved_next(old, u, new, w);
@@ -488,10 +488,10 @@ pub proof fn lemma_added_reset(old: SpecServer, u: Unit, new: SpecServer, w: Wor
         lemma_moved_none(old, u, new, w, j, i);
     }
     assert(!(u is Transmit || u is Observe));
-    assert(acts_next(old, u, new, w) == said_next(old, new, m)) by {
+    assert(acts_next(old, u, new, w) == said_next(old, u, new, m)) by {
         reveal(acts_next);
     }
-    lemma_ended_reset(old, new, m, j, i)
+    lemma_ended_reset(old, u, new, m, j, i)
 }
 
 /// And it is by the unit's datagram, which went to that slot.

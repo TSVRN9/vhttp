@@ -282,18 +282,18 @@ proof fn lemma_reset_said(old: SpecServer, u: Unit, new: SpecServer, w: World, c
     let w2 = acts_next(old, u, new, w);
     let m = moved_next(old, u, new, w);
     crate::h3_told::lemma_moved(old, u, new, w);
-    assert(w2 == said_next(old, new, m)) by {
+    assert(w2 == said_next(old, u, new, m)) by {
         reveal(acts_next);
     }
     let j = w2.who[c];
     assert(m.who.contains_key(c) && m.who[c] == j);
     assert(0 <= j < m.ls.len());
-    lemma_said_of(old, new, m, j);
+    lemma_said_of(old, u, new, m, j);
     assert(led(m, j));
     let d = leader(m, j);
     assert(m.who.contains_key(d) && m.who[d] == j);
     assert(d == c);
-    let (p, q, at) = (conn_in(old, c), new.slots[c].q, taken_up(old, new));
+    let (p, q, at) = (conn_in(old, c), new.slots[c].q, taken_up(old, u, new));
     assert(at is Some) by {
         let (dg, from, now, rnd) = (u->Datagram_d, u->Datagram_from, u->Datagram_now, u->Datagram_rnd);
         assert(dispatch_ok(old, dg, from, now, rnd, new));

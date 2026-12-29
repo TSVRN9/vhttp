@@ -293,16 +293,6 @@ pub open spec fn sent_next(old: SpecServer, new: SpecServer, w: World, c: ConnId
     touched(old, new, w, c, sent_acts(old.hist.len() as int, old.slots[c].q, new.slots[c].q, k, crate::sealed::unit_gens(old, c, now, new)))
 }
 
-/// Slot `c` was told that the datagram just received, though it named another connection, is a Stateless Reset of its own (RFC 9000
-/// §10.3.1): where that ended it, its life has the `Reset`. A `Reset` needs no owner of its datagram (`lives::owns`).
-pub open spec fn told_next(old: SpecServer, new: SpecServer, w: World, c: ConnId, d: Seq<u8>) -> World {
-    if reset_now(conn_in(old, c), new.slots[c].q, d) {
-        World { ls: w.ls.update(w.who[c], more(w.ls[w.who[c]], seq![Act::Reset { at: old.hist.len() - 1 }])), ..w }
-    } else {
-        w
-    }
-}
-
 /// The acts of a datagram unit: of the connection it reached, or of the one it made; no other outcome is an act of any life.
 pub open spec fn dgram_next(old: SpecServer, u: Unit, new: SpecServer, w: World) -> World {
     let (d, from, now, rnd) = (u->Datagram_d, u->Datagram_from, u->Datagram_now, u->Datagram_rnd);
@@ -404,10 +394,17 @@ pub open spec fn reset_now(p: Option<SpecQuicServer>, q: SpecQuicServer, d: Seq<
     )
 }
 
-/// The datagram that the unit took up.
-pub open spec fn taken_up(old: SpecServer, new: SpecServer) -> Option<(int, Seq<u8>)> {
+/// The datagram that the unit took up: the one it received, or, for a connection that is told of another's (`Unit::Told`),
+/// the one the history ends in.
+pub open spec fn taken_up(old: SpecServer, u: Unit, new: SpecServer) -> Option<(int, Seq<u8>)> {
     let n = old.hist.len() as int;
-    if n < new.hist.len() && new.hist[n] is Recv { Some((n, ev_data(new.hist[n]))) } else { None }
+    if u is Told {
+        if n > 0 && old.hist[n - 1] is Recv { Some((n - 1, ev_data(old.hist[n - 1]))) } else { None }
+    } else if n < new.hist.len() && new.hist[n] is Recv {
+        Some((n, ev_data(new.hist[n])))
+    } else {
+        None
+    }
 }
 
 /// The connection of slot `c` in `s`, if there is one.
@@ -416,11 +413,11 @@ pub open spec fn conn_in(s: SpecServer, c: ConnId) -> Option<SpecQuicServer> {
 }
 
 /// Every life that a slot leads, with what its connection read and answered in the unit.
-pub open spec fn said_next(old: SpecServer, new: SpecServer, w: World) -> World {
+pub open spec fn said_next(old: SpecServer, u: Unit, new: SpecServer, w: World) -> World {
     World {
         ls: Seq::new(
             w.ls.len(),
-            |j: int| if led(w, j) { more(w.ls[j], said_acts(conn_in(old, leader(w, j)), new.slots[leader(w, j)].q, w.ls[j].acts, taken_up(old, new))) } else { w.ls[j] },
+            |j: int| if led(w, j) { more(w.ls[j], said_acts(conn_in(old, leader(w, j)), new.slots[leader(w, j)].q, w.ls[j].acts, taken_up(old, u, new))) } else { w.ls[j] },
         ),
         ..w
     }
@@ -433,7 +430,7 @@ pub open spec fn acts_next(old: SpecServer, u: Unit, new: SpecServer, w: World) 
     if u is Transmit || u is Observe {
         moved_next(old, u, new, w)
     } else {
-        said_next(old, new, moved_next(old, u, new, w))
+        said_next(old, u, new, moved_next(old, u, new, w))
     }
 }
 
@@ -449,7 +446,6 @@ pub open spec fn moved_next(old: SpecServer, u: Unit, new: SpecServer, w: World)
         },
         Unit::Transmit { slot, now } => sent_next(old, new, w, slot, now),
         Unit::Slot { c } if !new.slots.contains_key(c) => gone_next(old, w, c),
-        Unit::Told { c, d, .. } => told_next(old, new, w, c, d),
         _ => w,
     }
 }

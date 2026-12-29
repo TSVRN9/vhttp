@@ -888,7 +888,7 @@ pub proof fn lemma_life_said(old: SpecServer, u: Unit, new: SpecServer, w: World
             let b = moved_next(old, u, new, w).ls[j].acts;
             &&& u is Transmit || u is Observe || !led(w2, j) ==> w2.ls[j].acts == b
             &&& !(u is Transmit || u is Observe) ==> forall|c: ConnId| #[trigger] w2.who.contains_key(c) && w2.who[c] == j ==> w2.ls[j].acts == b
-                + said_acts(conn_in(old, c), new.slots[c].q, b, taken_up(old, new))
+                + said_acts(conn_in(old, c), new.slots[c].q, b, taken_up(old, u, new))
         }),
 {
     let m = moved_next(old, u, new, w);
@@ -899,7 +899,7 @@ pub proof fn lemma_life_said(old: SpecServer, u: Unit, new: SpecServer, w: World
         if led(m, j) {
             let d = leader(m, j);
             assert(m.who.contains_key(d) && m.who[d] == j);
-            assert forall|c: ConnId| #[trigger] w2.who.contains_key(c) && w2.who[c] == j implies w2.ls[j].acts == b + said_acts(conn_in(old, c), new.slots[c].q, b, taken_up(old, new)) by {
+            assert forall|c: ConnId| #[trigger] w2.who.contains_key(c) && w2.who[c] == j implies w2.ls[j].acts == b + said_acts(conn_in(old, c), new.slots[c].q, b, taken_up(old, u, new)) by {
                 assert(d == c) by { reveal(world_ok) }
             }
             assert(w2.who.contains_key(d) && w2.who[d] == j);
@@ -1073,7 +1073,7 @@ pub proof fn lemma_slot_after(old: SpecServer, u: Unit, new: SpecServer, w: Worl
         0 <= w2.who[c] < w2.ls.len(),
         b == moved_next(old, u, new, w).ls[w2.who[c]].acts,
     ensures
-        w2.ls[w2.who[c]].acts == if u is Transmit || u is Observe { b } else { b + said_acts(conn_in(old, c), new.slots[c].q, b, taken_up(old, new)) },
+        w2.ls[w2.who[c]].acts == if u is Transmit || u is Observe { b } else { b + said_acts(conn_in(old, c), new.slots[c].q, b, taken_up(old, u, new)) },
         slot_told(new.hist, new.cfg, w2.ls[w2.who[c]], new.slots[c].q),
 {
     reveal(worlds_on);
@@ -1137,7 +1137,7 @@ proof fn lemma_h3_slot(old: SpecServer, u: Unit, new: SpecServer, w: World, w2: 
         }
         lemma_read_until(conn_in(old, c), a, b);
         lemma_logged_at(new, c);
-        lemma_slot_said(new.hist, new.cfg, w2.ls[j], b, conn_in(old, c), q, taken_up(old, new));
+        lemma_slot_said(new.hist, new.cfg, w2.ls[j], b, conn_in(old, c), q, taken_up(old, u, new));
     }
 }
 

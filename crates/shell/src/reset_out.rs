@@ -500,7 +500,7 @@ pub(crate) proof fn lemma_reset_act(old: SpecServer, u: Unit, new: SpecServer, p
     assert(z.ls.len() == w2.ls.len() && z.who == w2.who && z.ls[j].acts == w2.ls[j].acts) by {
         reveal(led_next);
     }
-    assert(z == said_next(old, new, m) && z.who == m.who) by {
+    assert(z == said_next(old, u, new, m) && z.who == m.who) by {
         reveal(acts_next);
     }
     assert(w2.who.dom().contains(c));
@@ -510,7 +510,7 @@ pub(crate) proof fn lemma_reset_act(old: SpecServer, u: Unit, new: SpecServer, p
     assert(w2.who.contains_key(d) && w2.who[d] == j);
     assert(d == c);
     let at = old.hist.len() as int;
-    assert(taken_up(old, new) == Some((at, ev_data(new.hist[at]))));
+    assert(taken_up(old, u, new) == Some((at, ev_data(new.hist[at]))));
     let x = said_acts(conn_in(old, c), new.slots[c].q, m.ls[j].acts, Some((at, ev_data(new.hist[at]))));
     assert(x == seq![Act::Reset { at }]);
     let (a, b) = (m.ls[j].acts, w2.ls[j].acts);
