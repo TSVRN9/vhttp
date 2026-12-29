@@ -75,10 +75,11 @@ At one address all three hold. Nothing is wired into `master.rs`.
   server's deadline is not the acts'. It needs pathact's stored deadline (a34efbb58, phase-cl-pathact), which is neither here nor in
   phase-srv-int.
 
-Proved of the road step: `road_upto::lemma_road_clock` (a clock read: every connection open after it keeps `road_view`), with
+Proved of the road step: `road_upto::lemma_road_observe` (a clock read, random bytes, the DF result, the stop: every connection open
+after it keeps `road_view`), with
 `lemma_tick_road` under it (one tick keeps the path, failed or not). Left: the other unit kinds; births next.
 
-At `lemma_road_clock`: `dev.sh shell/road_upto` seeds 0-4; `quick.sh` on `shell/{road_upto,roads,away}` (the last two only for
+At `lemma_road_observe`: `dev.sh shell/road_upto` seeds 0-4; `quick.sh` on `shell/{road_upto,roads,away}` (the last two only for
 visibility changes); `cargo test --workspace`; textgate, comment_gate.
 
 ## Checked

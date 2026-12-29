@@ -321,10 +321,10 @@ proof fn lemma_tick_unpathed(h: Seq<Ev>, b: Seq<Act>, at: int, to: Addr)
 
 /// The acts after the unit, from what it put.
 #[verifier::spinoff_prover]
-proof fn lemma_clock_whole(h: Seq<Ev>, old: SpecServer, u: Unit, new: SpecServer, w: World, w2: World, fs: Seq<Seq<Act>>, c: ConnId)
+proof fn lemma_seen_whole(h: Seq<Ev>, old: SpecServer, u: Unit, new: SpecServer, w: World, w2: World, fs: Seq<Seq<Act>>, c: ConnId)
     requires
         crate::roads::road_facts(h, old, u, new, w, w2, fs),
-        u is Observe && u->e is Clock,
+        u is Observe,
         new.slots == old.slots,
         acts_as(w2, moved_next(old, u, new, w)),
         w.who.contains_key(c) && w2.who.contains_key(c) && w2.who[c] == w.who[c],
@@ -337,7 +337,7 @@ proof fn lemma_clock_whole(h: Seq<Ev>, old: SpecServer, u: Unit, new: SpecServer
             let j = w.who[c];
             let at = old.hist.len() as int;
             let a = whole_next(old, u, new, w, w2, fs)[j];
-            a == fs[j] || a == fs[j].push(Act::Tick { at })
+            a == fs[j] || u->e is Clock && a == fs[j].push(Act::Tick { at })
         }),
 {
     let j = w.who[c];
@@ -347,12 +347,13 @@ proof fn lemma_clock_whole(h: Seq<Ev>, old: SpecServer, u: Unit, new: SpecServer
     let tick = Act::Tick { at };
     let xs = w2.ls[j].acts.skip(n);
     let g = moved_next(old, u, new, w);
-    assert(g.ls.len() == w.ls.len() && g.ls[j] == (if over(w.ls[j]) { w.ls[j] } else { more(w.ls[j], seq![tick]) })) by {
+    let ticks = u->e is Clock && !over(w.ls[j]);
+    assert(g.ls.len() == w.ls.len() && g.ls[j] == (if ticks { more(w.ls[j], seq![tick]) } else { w.ls[j] })) by {
         reveal(moved_next);
     }
     assert(w2.ls[j].acts == g.ls[j].acts);
     let a = put_all(b, xs);
-    if over(w.ls[j]) {
+    if !ticks {
         assert(xs =~= Seq::<Act>::empty());
         assert(a == b);
     } else {
@@ -369,17 +370,17 @@ proof fn lemma_clock_whole(h: Seq<Ev>, old: SpecServer, u: Unit, new: SpecServer
     lemma_tick_unpathed(new.hist, b, at, road(old, c));
 }
 
-/// A clock read leaves the slots as they were, and its event stands next in the history.
+/// An observed event leaves the slots as they were, and its event stands next in the history.
 #[verifier::spinoff_prover]
-proof fn lemma_clock_slots(h: Seq<Ev>, old: SpecServer, u: Unit, new: SpecServer, w: World, w2: World, fs: Seq<Seq<Act>>)
+proof fn lemma_seen_slots(h: Seq<Ev>, old: SpecServer, u: Unit, new: SpecServer, w: World, w2: World, fs: Seq<Seq<Act>>)
     requires
         crate::roads::road_facts(h, old, u, new, w, w2, fs),
         unit_ok(old, u, new),
-        u is Observe && u->e is Clock,
+        u is Observe,
     ensures
         new.slots == old.slots,
         0 <= old.hist.len() < h.len(),
-        old.last_now <= ev_now(h[old.hist.len() as int]),
+        u->e is Clock ==> old.last_now <= ev_now(h[old.hist.len() as int]),
 {
     let e = u->e;
     lemma_observed(old, u, new);
@@ -403,10 +404,10 @@ proof fn lemma_observed(old: SpecServer, u: Unit, new: SpecServer)
 
 /// ... and who leads what.
 #[verifier::spinoff_prover]
-proof fn lemma_clock_who(run: Seq<SpecServer>, units: Seq<Unit>, k: int)
+proof fn lemma_seen_who(run: Seq<SpecServer>, units: Seq<Unit>, k: int)
     requires
         0 <= k < units.len(),
-        units[k] is Observe && units[k]->e is Clock,
+        units[k] is Observe,
     ensures
         led_of(run, units, k + 1).0.who == led_of(run, units, k).0.who,
         led_of(run, units, k + 1).0.ls.len() == led_of(run, units, k).0.ls.len(),
@@ -415,7 +416,7 @@ proof fn lemma_clock_who(run: Seq<SpecServer>, units: Seq<Unit>, k: int)
     let w = led_of(run, units, k).0;
     let g = moved_next(run[k], units[k], run[k + 1], w);
     crate::roads::lemma_next_of(run, units, k);
-    assert(g == tick_next(run[k], w)) by {
+    assert(g == (if units[k]->e is Clock { tick_next(run[k], w) } else { w })) by {
         reveal(moved_next);
     }
     assert(acts_next(run[k], units[k], run[k + 1], w) == g) by {
@@ -423,38 +424,38 @@ proof fn lemma_clock_who(run: Seq<SpecServer>, units: Seq<Unit>, k: int)
     }
 }
 
-/// Connection `c`, open after a clock read, was open before it, in the same slot and leading the same life.
+/// Connection `c`, open after an observed event, was open before it, in the same slot and leading the same life.
 #[verifier::spinoff_prover]
-proof fn lemma_clock_open(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, k: int, c: ConnId)
+proof fn lemma_seen_open(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, k: int, c: ConnId)
     requires
         server_ok_run(h, cfg, run, units),
         run_ok(h, cfg, run, units),
         0 <= k < units.len(),
-        units[k] is Observe && units[k]->e is Clock,
+        units[k] is Observe,
         open_one(run, units, k + 1, c),
     ensures
         open_one(run, units, k, c),
         run[k + 1].slots == run[k].slots,
         led_of(run, units, k + 1).0.who[c] == led_of(run, units, k).0.who[c],
         0 <= run[k].hist.len() < h.len(),
-        run[k].last_now <= ev_now(h[run[k].hist.len() as int]),
+        units[k]->e is Clock ==> run[k].last_now <= ev_now(h[run[k].hist.len() as int]),
 {
     let (old, u, new) = (run[k], units[k], run[k + 1]);
     let (w, w2) = (led_of(run, units, k).0, led_of(run, units, k + 1).0);
     crate::away::lemma_unit_in(h, cfg, run, units, k);
     crate::roads::lemma_road_facts(h, cfg, run, units, k);
-    lemma_clock_slots(h, old, u, new, w, w2, whole_of(run, units, k));
-    lemma_clock_who(run, units, k);
+    lemma_seen_slots(h, old, u, new, w, w2, whole_of(run, units, k));
+    lemma_seen_who(run, units, k);
 }
 
 /// ... and its acts are those it had, or those and the tick.
 #[verifier::spinoff_prover]
-proof fn lemma_clock_acts(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, k: int, c: ConnId)
+proof fn lemma_seen_acts(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, k: int, c: ConnId)
     requires
         server_ok_run(h, cfg, run, units),
         run_ok(h, cfg, run, units),
         0 <= k < units.len(),
-        units[k] is Observe && units[k]->e is Clock,
+        units[k] is Observe,
         open_one(run, units, k + 1, c),
         open_one(run, units, k, c),
         run[k + 1].slots == run[k].slots,
@@ -465,21 +466,21 @@ proof fn lemma_clock_acts(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, uni
             let j = led_of(run, units, k).0.who[c];
             let b = whole_of(run, units, k)[j];
             let a = whole_of(run, units, k + 1)[j];
-            a == b || a == b.push(Act::Tick { at: run[k].hist.len() as int })
+            a == b || units[k]->e is Clock && a == b.push(Act::Tick { at: run[k].hist.len() as int })
         }),
 {
     let (old, u, new) = (run[k], units[k], run[k + 1]);
     let (w, w2) = (led_of(run, units, k).0, led_of(run, units, k + 1).0);
     let fs = whole_of(run, units, k);
     crate::roads::lemma_road_facts(h, cfg, run, units, k);
-    lemma_clock_who(run, units, k);
-    lemma_clock_led(h, old, u, new, w, w2, fs, c);
-    lemma_clock_whole(h, old, u, new, w, w2, fs, c);
+    lemma_seen_who(run, units, k);
+    lemma_seen_led(h, old, u, new, w, w2, fs, c);
+    lemma_seen_whole(h, old, u, new, w, w2, fs, c);
 }
 
 /// A slot that has an open connection leads a life that is not over.
 #[verifier::spinoff_prover]
-proof fn lemma_clock_led(h: Seq<Ev>, old: SpecServer, u: Unit, new: SpecServer, w: World, w2: World, fs: Seq<Seq<Act>>, c: ConnId)
+proof fn lemma_seen_led(h: Seq<Ev>, old: SpecServer, u: Unit, new: SpecServer, w: World, w2: World, fs: Seq<Seq<Act>>, c: ConnId)
     requires
         crate::roads::road_facts(h, old, u, new, w, w2, fs),
         w.who.contains_key(c),
@@ -494,31 +495,31 @@ proof fn lemma_clock_led(h: Seq<Ev>, old: SpecServer, u: Unit, new: SpecServer, 
     assert(w.who.dom().contains(c));
 }
 
-/// The road step, of a clock read.
+/// The road step, of an observed event: a clock read ticks, the others (random bytes, the DF result, the stop) add no act.
 #[verifier::spinoff_prover]
-pub proof fn lemma_road_clock(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<SpecServer>, units: Seq<Unit>, k: int, c: ConnId)
+pub proof fn lemma_road_observe(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<SpecServer>, units: Seq<Unit>, k: int, c: ConnId)
     requires
         server_ok_run(h, cfg, run, units),
         run_ok(h, cfg, run, units),
         0 <= k < units.len(),
-        units[k] is Observe && units[k]->e is Clock,
+        units[k] is Observe,
         open_one(run, units, k + 1, c),
         open_one(run, units, k, c) ==> road_view(h, cfg, ls, run, units, k, c),
     ensures
         road_view(h, cfg, ls, run, units, k + 1, c),
 {
-    lemma_clock_open(h, cfg, run, units, k, c);
+    lemma_seen_open(h, cfg, run, units, k, c);
     assert(open_one(run, units, k, c));
-    lemma_clock_addr(h, cfg, ls, run, units, k, c);
-    lemma_clock_acts(h, cfg, run, units, k, c);
-    lemma_clock_time(h, cfg, run, units, k, c);
+    lemma_seen_addr(h, cfg, ls, run, units, k, c);
+    lemma_seen_acts(h, cfg, run, units, k, c);
+    lemma_seen_time(h, cfg, run, units, k, c);
     let j = led_of(run, units, k).0.who[c];
-    lemma_clock_view(h, cfg, ls, run, units, k, c, j);
+    lemma_seen_view(h, cfg, ls, run, units, k, c, j);
 }
 
 /// The acts of an open connection are no later than the server's last clock read.
 #[verifier::spinoff_prover]
-proof fn lemma_clock_time(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, k: int, c: ConnId)
+proof fn lemma_seen_time(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, k: int, c: ConnId)
     requires
         server_ok_run(h, cfg, run, units),
         0 <= k < units.len(),
@@ -578,7 +579,7 @@ proof fn lemma_time_stripped(h: Seq<Ev>, f: Seq<Act>, a: Seq<Act>)
 }
 
 /// The slot of an open connection that `road_view` holds of has its active path's address.
-proof fn lemma_clock_addr(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<SpecServer>, units: Seq<Unit>, k: int, c: ConnId)
+proof fn lemma_seen_addr(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<SpecServer>, units: Seq<Unit>, k: int, c: ConnId)
     requires
         road_view(h, cfg, ls, run, units, k, c),
     ensures
@@ -586,9 +587,9 @@ proof fn lemma_clock_addr(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<S
 {
 }
 
-/// The clock step, from what the unit did and nothing else of the run.
+/// The step, from what the unit did and nothing else of the run.
 #[verifier::spinoff_prover]
-proof fn lemma_clock_view(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<SpecServer>, units: Seq<Unit>, k: int, c: ConnId, j: int)
+proof fn lemma_seen_view(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<SpecServer>, units: Seq<Unit>, k: int, c: ConnId, j: int)
     requires
         0 <= k < units.len(),
         j == led_of(run, units, k).0.who[c],
@@ -596,10 +597,9 @@ proof fn lemma_clock_view(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<S
         run[k + 1].slots == run[k].slots,
         road_view(h, cfg, ls, run, units, k, c),
         whole_of(run, units, k)[j].len() > 0,
-        time_of(h, whole_of(run, units, k)[j]) <= ev_now(h[run[k].hist.len() as int]),
         whole_of(run, units, k + 1)[j] == whole_of(run, units, k)[j] || whole_of(run, units, k + 1)[j] == whole_of(run, units, k)[j].push(
             Act::Tick { at: run[k].hist.len() as int },
-        ),
+        ) && time_of(h, whole_of(run, units, k)[j]) <= ev_now(h[run[k].hist.len() as int]),
     ensures
         road_view(h, cfg, ls, run, units, k + 1, c),
 {
