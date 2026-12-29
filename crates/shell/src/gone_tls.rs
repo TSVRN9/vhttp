@@ -962,8 +962,40 @@ proof fn lemma_born_end(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units
 // The clause
 // =====================================================================================================================
 
-/// No timer closed a connection that unit `m`, no timer's, ended.
-proof fn lemma_not_timed(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, m: int, i: int, c: ConnId)
+/// No timer but that of unit `m` could have ended it, and unit `m` is none.
+#[verifier::spinoff_prover]
+proof fn lemma_no_timed_slot(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, m: int, i: int, k: int, c: ConnId)
+    requires
+        server_ok_run(h, cfg, run, units),
+        0 <= i < units.len(),
+        ends_unit(run, m, i, c),
+        run[i].slots.contains_key(c),
+        !(units[m] is Timer),
+    ensures
+        !timed_slot(run, units, k, i, c),
+{
+    hide(server_ok_run);
+    if timed_slot(run, units, k, i, c) {
+        if k < m {
+            assert(stays(run, c, k, i));
+            assert(run[m].slots.contains_key(c));
+            assert(stays(run, c, k + 1, m)) by {
+                assert forall|t: int| k + 1 <= t <= m implies (#[trigger] run[t]).slots.contains_key(c) by {}
+            }
+            lemma_shut_log(h, cfg, run, units, k + 1, m, c);
+            assert(false);
+        } else if k > m {
+            assert(stays(run, c, m + 1, k));
+            lemma_shut_log(h, cfg, run, units, m + 1, k, c);
+            assert(false);
+        }
+        assert(false);
+    }
+}
+
+/// Unit `m`, that ended the connection, TLS having failed by then: the period from then on is over at view `i`.
+#[verifier::spinoff_prover]
+proof fn lemma_waited_out(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ts: Seq<Life>, m: int, i: int, c: ConnId, a: Seq<Act>)
     requires
         server_ok_run(h, cfg, run, units),
         0 <= i < units.len(),
@@ -974,17 +1006,14 @@ proof fn lemma_not_timed(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, unit
         false,
 {
     hide(server_ok_run);
-    let k = choose|k: int| #[trigger] timed_slot(run, units, k, i, c);
-    if k < m {
-        assert(stays(run, c, k, i));
-        assert(run[m].slots.contains_key(c));
-        assert(stays(run, c, k + 1, m)) by {
-            assert forall|t: int| k + 1 <= t <= m implies (#[trigger] run[t]).slots.contains_key(c) by {}
-        }
-        lemma_shut_log(h, cfg, run, units, k + 1, m, c);
-    } else if k > m {
-        assert(stays(run, c, m + 1, k));
-        lemma_shut_log(h, cfg, run, units, m + 1, k, c);
+    assert(server_ok_run(h, cfg, run, units) && run_ok(h, cfg, run, units)) by {
+        reveal(run_told);
+    }
+    lemma_kept_on(h, cfg, run, units, m + 1, i, c, Some(end_of(run, m, c)), None);
+    lemma_who_back(h, cfg, run, units, i, i, c);
+    crate::gone_lift::lemma_why_of(h, cfg, run, units, ts, m, i, c, a, since_to(run, units, i, c, Some(end_of(run, m, c)), None));
+    assert forall|k: int| !#[trigger] timed_slot(run, units, k, i, c) by {
+        lemma_no_timed_slot(h, cfg, run, units, m, i, k, c);
     }
 }
 
