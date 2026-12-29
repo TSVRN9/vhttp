@@ -1623,8 +1623,6 @@ proof fn lemma_dry_logs(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units
     ensures
         dry_at(h, cfg, run, units, ls, i, c),
 {
-    hide(led_of);
-    hide(told_end);
     reveal(dry_at);
 }
 

@@ -454,10 +454,6 @@ proof fn lemma_taken_there(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, un
         reached(run[k], led_of(run, units, k).0, units[k]->Datagram_d, c, j),
         unit_ok(run[k], units[k], run[k + 1]),
 {
-    hide(unit_ok);
-    hide(server_ok_run);
-    hide(run_ok);
-    hide(took);
     lemma_took_one(h, cfg, run, units, k, at);
     lemma_run_step(h, cfg, run, units, k);
     lemma_goes_there(h, cfg, run, units, ls, k, j, at)
@@ -544,10 +540,6 @@ proof fn lemma_given_at(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units
         led_of(run, units, k + 1).0.owner.contains_key(at),
         led_of(run, units, k + 1).0.owner[at] == j,
 {
-    hide(unit_ok);
-    hide(run_ok);
-    hide(took);
-    hide(server_ok_run);
     let c = lemma_taken_there(h, cfg, run, units, ls, k, j, at);
     let (s, u, new) = (run[k], units[k], run[k + 1]);
     let (w, w2) = (led_of(run, units, k).0, led_of(run, units, k + 1).0);
