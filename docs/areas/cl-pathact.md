@@ -72,3 +72,11 @@ not as at the expiry; `paths_asked` lost the PTO argument. Left: row mm-path-bac
    is not retired, still in use by a path while the connection is open.
 8. **What quic now says of a path left without an ID** (`assign_dcid`, `after_one_rtt`): no unused ID of the client's is left
    (`p10a::all_used`), besides `conn_paths::none_to_share`. `after_one_rtt` says it of the path the packet came on, where that is not the active one, at that packet and no later.
+
+## For the integrator (2026-12-29)
+
+- **Ruling needed, item 1**: note 6 above (the history per path against P14, `dcid_unshared`).
+- **Possible run against `sent_allowed`, item 5** (read from the code, not run): the client moves from path 0 to 1; a packet from path 2 carries a
+  frame that closes, and the close goes to path 1 (`stays_to_close`); the validation of path 1 then fails and `fall_back` goes to path 0; the
+  repeated close goes to path 0. The words: `to == current_path(h, cfg, l, a) || stays_to_close(h, cfg, l, a, to, ps) || forall|i: int| 0 <= i <
+  ps.len() ==> probing((#[trigger] ps[i]).frames)`, where `current_path(a)` is path 2. A server fix comes first.
