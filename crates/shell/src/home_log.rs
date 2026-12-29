@@ -563,7 +563,7 @@ proof fn lemma_judge_on(g: Rx, a: Seq<Act>, i: int, j: int)
 }
 
 /// Where the acts stand, in `home_ack`'s words.
-proof fn lemma_stands(g: Rx, k: int, a: Seq<Act>, i: int)
+pub(crate) proof fn lemma_stands(g: Rx, k: int, a: Seq<Act>, i: int)
     requires
         g.rx_runs(),
         g.begun(),
@@ -601,7 +601,7 @@ proof fn lemma_slot_addr(g: Rx)
 }
 
 /// Nothing sent since the unit began, the clock is where it was.
-proof fn lemma_clock_same(g: Rx, i: int)
+pub(crate) proof fn lemma_clock_same(g: Rx, i: int)
     requires
         g.rx_runs(),
         g.begun(),

@@ -68,6 +68,7 @@ use crate::home_run::*;
 use crate::gone_tls::{lemma_mild_rtt, mild, mild_frames, mild_from, same_est};
 use crate::home_ack::lemma_run_idle;
 use crate::gone_lone::lemma_put_len;
+use crate::home_log::{lemma_clock_same, lemma_stands};
 #[cfg(verus_keep_ghost)]
 use quic::api_spec::ld_after::lemma_idle_grew;
 
@@ -150,6 +151,212 @@ pub proof fn lemma_ended_sync(h: Seq<Ev>, cfg: SpecConfig, l: Life, s: SpecSlot,
     assert(g.z() == 0);
     assert(sync(h, cfg, l, w, z.now_state(), 0, x));
     reveal(sync);
+}
+
+/// `lemma_ended_sync` before the entry `k` of the call's log, as far as `z`: the acts woven up to there, `w`, are where recovery is, in all
+/// that a packet's ACK frames are judged by. Their frames, datagrams and TLS bytes are those of the acts without recovery's.
+#[verifier::spinoff_prover]
+pub proof fn lemma_cut_sync(h: Seq<Ev>, cfg: SpecConfig, l: Life, s: SpecSlot, a: Seq<Act>, xs: Seq<Act>, log: Seq<TlsCall>, z: LdRun,
+    said: tls::api_spec::SpecTls, t: u64, x: Addr, at: int, rd: int, cnt: nat, k: int) -> (w: Seq<Act>)
+    requires
+        home_slot(h, cfg, l, s, a, t, x),
+        s.q.h3s.conn.now <= t && s.q.h3s.conn.ld.now_state().clock <= t,
+        s.q.log.len() <= k <= log.len(),
+        log_ran(s.q.h3s.conn.ld, z, log.take(k), s.q.log.len(), clamped(t, s.q.h3s.conn.now)),
+        ld_ok(z),
+        homed(z, 0),
+        log.take(s.q.log.len() as int) == s.q.log,
+        sents(s.q.h3s.conn.ld.steps).len() == flights(h, a).len(),
+        all_judged(h, a),
+        agrees(a, s.q.h3s.conn.ld, s.q.h3s.conn.ld.steps.len() as int),
+        tied(sents(s.q.h3s.conn.ld.steps), flights(h, a), s.addrs),
+        apart_all(pkts(h, a)),
+        homebody(h, a, x),
+        homebody(h, xs, x),
+        given_too(h, cfg, l, a, s.q.h3s.conn.ld.now_state()),
+        tls(h, cfg, l, a) == tls_fold(cfg.chains, l.tp, s.q.log),
+        acts_ok(cfg.chains, l.tp, log),
+        ran_ok(log, said),
+        said.cfg == cfg.chains && said.tp == l.tp,
+        forall|v: int| s.q.log.len() <= v < log.len() && (#[trigger] log[v]) is Fed ==> log[v]->Fed_rand == tls_rand(h, rd),
+        xs == log_acts(log, s.q.log.len() as int, log.len() as int, at, rd, cnt),
+    ensures
+        ({
+            let n = log_acts(log, s.q.log.len() as int, k, at, rd, cnt).len() as int;
+            &&& w == weave(z, s.addrs, false, s.q.h3s.conn.ld.steps.len() as int, a, xs, n)
+            &&& n <= xs.len()
+        }),
+        sync(h, cfg, l, w, z.now_state(), 0, x),
+        stands(h, w, z, z.steps.len() as int, s.addrs, 0, x),
+        all_judged(h, w),
+        pkts(h, w) == pkts(h, a),
+        homebody(h, w, x),
+        w.len() > 0 && (w[0] is Opened || w[0] is Refused),
+        tls(h, cfg, l, w) == tls_fold(cfg.chains, l.tp, log.take(k)),
+        time_of(h, w) == t,
+        z.now_state().clock == s.q.h3s.conn.ld.now_state().clock,
+        ld_ok(z) && unreset(z),
+        slot_addr(s.addrs, 0) == x,
+{
+    hide(tls::server::spec_on_crypto);
+    let (e, p) = (s.q.h3s.conn.ld, s.q);
+    let now = clamped(t, p.h3s.conn.now);
+    let o = e.steps.len() as int;
+    let n0 = p.log.len() as int;
+    let c = log.take(k);
+    let g = Rx { h, cfg, l, r: z, addrs: s.addrs, p: 0, x, o, b: a, m: e, log, n0: p.log.len(), at, rd, cnt, now };
+    assert(unreset(e) && a.len() > 0 && one_addr(s.addrs, 0, x) && sync(h, cfg, l, a, e.now_state(), 0, x) && (a[0] is Opened || a[0] is Refused)
+        && time_of(h, a) == t) by {
+        reveal(home_slot);
+    }
+    assert forall|v: int| n0 <= v < c.len() && (#[trigger] c[v]) is Got implies no_reply(c[v]->Got_p.frames) by {
+        assert(c[v] == log[v]);
+        lemma_heard_home(h, log, n0, at, rd, cnt, x, v);
+    }
+    lemma_ran_unreset(e, z, c, p.log.len(), now);
+    lemma_ran_led(e, z, c, p.log.len(), now);
+    lemma_grew_refl(z);
+    lemma_slot_zero();
+    assert(g.rx_runs()) by {
+        lemma_runs_tls(g, said);
+        assert(ld_ok(g.r));
+        assert(homed(g.r, g.z()));
+        assert(unreset(g.r));
+        assert(one_addr(g.addrs, g.p, g.x));
+        assert(g.o == g.m.steps.len() && g.m.steps.len() <= g.r.steps.len()) by {
+            reveal(LdRun::grew);
+        }
+        assert(g.r.grew(g.m));
+        quic::api_spec::ld_late::lemma_lossless_none(g.m, g.o);
+        assert(g.n0 <= g.log.len());
+        assert(g.all() == xs);
+        assert(homebody(g.h, g.all(), g.x));
+        reveal(Rx::rx_runs);
+    }
+    assert(g.begun()) by {
+        assert(z.at(o) == e.now_state() && z.steps.take(o) =~= e.steps) by {
+            reveal(LdRun::grew);
+        }
+        lemma_agrees_grew(a, e, z);
+        reveal(Rx::begun);
+    }
+    let len = z.steps.len() as int;
+    assert(g.cut(k, z)) by {
+        assert(led_from(z, len));
+        reveal(Rx::cut);
+    }
+    lemma_level(g, k, z);
+    let w = g.laid(k);
+    assert(g.plain(k, w) && g.level(k, w, len));
+    assert(g.all() == xs);
+    assert(g.xs(k).len() <= xs.len()) by {
+        crate::gone_lead::lemma_log_longer(log, n0, k, log.len() as int, at, rd, cnt);
+    }
+    assert(w.len() > 0 && (w[0] is Opened || w[0] is Refused) && time_of(h, w) == t && pkts(h, w) == pkts(h, a) && homebody(h, w, x)
+        && tls(h, cfg, l, w) == tls_fold(cfg.chains, l.tp, log.take(k))) by {
+        reveal(Rx::plain);
+        reveal(Rx::begun);
+        lemma_weave_head(z, s.addrs, o, a, xs, g.xs(k).len() as int);
+    }
+    assert(sync(h, cfg, l, w, z.at(len), 0, x) && all_judged(h, w)) by {
+        reveal(Rx::level);
+    }
+    assert(z.at(len) == z.now_state());
+    lemma_stands(g, k, w, len);
+    assert(o <= len && z.at(o) == e.now_state()) by {
+        reveal(LdRun::grew);
+    }
+    lemma_clock_same(g, len);
+    w
+}
+
+/// The acts woven begin with those before.
+pub(crate) proof fn lemma_weave_head(r: LdRun, addrs: Map<PathId, Addr>, o: int, b: Seq<Act>, xs: Seq<Act>, i: int)
+    requires
+        b.len() > 0,
+        0 <= i <= xs.len(),
+    ensures
+        weave(r, addrs, false, o, b, xs, i).len() >= b.len(),
+        weave(r, addrs, false, o, b, xs, i).take(b.len() as int) == b,
+    decreases i,
+{
+    let w = weave(r, addrs, false, o, b, xs, i);
+    if i == 0 {
+        let ys = run_acts(r, addrs, o, stop(r, false, o, xs, 0));
+        assert(w == b + ys);
+        assert(w.take(b.len() as int) =~= b);
+    } else {
+        lemma_weave_head(r, addrs, o, b, xs, i - 1);
+        let v = weave(r, addrs, false, o, b, xs, i - 1);
+        let ys = run_acts(r, addrs, stop(r, false, o, xs, i - 1), stop(r, false, o, xs, i));
+        let u = put(v, xs[i - 1]);
+        assert(u.take(b.len() as int) =~= v.take(b.len() as int));
+        assert(w == u + ys);
+        assert(w.take(b.len() as int) =~= u.take(b.len() as int));
+    }
+}
+
+/// ... and have the frames of those without recovery's, taken when they came.
+pub(crate) proof fn lemma_weave_frames(h: Seq<Ev>, r: LdRun, addrs: Map<PathId, Addr>, o: int, b: Seq<Act>, xs: Seq<Act>, i: int)
+    requires
+        b.len() > 0,
+        0 <= i <= xs.len(),
+    ensures
+        frames_in(h, weave(r, addrs, false, o, b, xs, i)) == frames_in(h, put_all(b, xs.take(i))),
+        time_of(h, weave(r, addrs, false, o, b, xs, i)) == time_of(h, put_all(b, xs.take(i))),
+        weave(r, addrs, false, o, b, xs, i).len() > 0,
+        put_all(b, xs.take(i)).len() > 0,
+    decreases i,
+{
+    let w = weave(r, addrs, false, o, b, xs, i);
+    if i == 0 {
+        let ys = run_acts(r, addrs, o, stop(r, false, o, xs, 0));
+        assert(w == b + ys);
+        lemma_steps_rec(r, addrs, o, stop(r, false, o, xs, 0));
+        lemma_recs_mute(h, b, ys);
+        assert(xs.take(0) =~= Seq::<Act>::empty());
+    } else {
+        lemma_weave_frames(h, r, addrs, o, b, xs, i - 1);
+        let v = weave(r, addrs, false, o, b, xs, i - 1);
+        let f = put_all(b, xs.take(i - 1));
+        let y = xs[i - 1];
+        let ys = run_acts(r, addrs, stop(r, false, o, xs, i - 1), stop(r, false, o, xs, i));
+        assert(xs.take(i).drop_last() =~= xs.take(i - 1));
+        assert(put_all(b, xs.take(i)) == put(f, y));
+        assert(w == put(v, y) + ys);
+        lemma_steps_rec(r, addrs, stop(r, false, o, xs, i - 1), stop(r, false, o, xs, i));
+        lemma_recs_mute(h, put(v, y), ys);
+        if !is_rec(y) {
+            let (p, q) = (v.push(moved(v, y)), f.push(moved(f, y)));
+            assert(p.drop_last() =~= v && q.drop_last() =~= f);
+        }
+    }
+}
+
+/// Recovery's acts carry no frame and read no clock.
+proof fn lemma_recs_mute(h: Seq<Ev>, a: Seq<Act>, ys: Seq<Act>)
+    requires
+        a.len() > 0,
+        forall|i: int| 0 <= i < ys.len() ==> is_rec(#[trigger] ys[i]),
+    ensures
+        frames_in(h, a + ys) == frames_in(h, a),
+        time_of(h, a + ys) == time_of(h, a),
+    decreases ys.len(),
+{
+    if ys.len() == 0 {
+        assert(a + ys =~= a);
+    } else {
+        let zs = ys.drop_last();
+        assert forall|i: int| 0 <= i < zs.len() implies is_rec(#[trigger] zs[i]) by {
+            assert(zs[i] == ys[i]);
+        }
+        lemma_recs_mute(h, a, zs);
+        assert(is_rec(ys[ys.len() - 1]));
+        let c = a + ys;
+        assert(c.drop_last() =~= a + zs);
+        assert(c.last() == ys.last());
+        assert(frames_in(h, a + zs) + Seq::<Fr>::empty() =~= frames_in(h, a + zs));
+    }
 }
 
 /// Recovery steps to the history from `o` to `n` begin with an ACK frame's.

@@ -245,6 +245,8 @@ pub mod gone;
 #[cfg(verus_keep_ghost)]
 pub mod gone_first;
 #[cfg(verus_keep_ghost)]
+pub mod gone_alike;
+#[cfg(verus_keep_ghost)]
 pub mod gone_lead;
 #[cfg(verus_keep_ghost)]
 pub mod gone_home;

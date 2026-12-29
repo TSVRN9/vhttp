@@ -1171,7 +1171,8 @@ proof fn lemma_led_ending(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, uni
 {
     lemma_led_run(h, cfg, run, units, ts, ls, j, x, i, c, m, v, u);
     lemma_unstranded(h, cfg, run, units, ts, ls, j, x, i, c, m);
-    lemma_took_why(h, cfg, run, units, ts, ls, j, x, i, c, m, v);
+    crate::gone_first::lemma_ended_by(h, cfg, run, units, ls[j], m, c, j, ts[j].acts.drop_last()[v]);
+    lemma_took_why(h, cfg, run, units, ts, ls, j, x, i, c, m);
     if end_of(run, m, c) <= run[i].last_now {
         lemma_led_took(h, cfg, run, units, ts, ls, j, x, i, c, m, v, n);
     } else if exists|k: int| #[trigger] timed_slot(run, units, k, i, c) {
