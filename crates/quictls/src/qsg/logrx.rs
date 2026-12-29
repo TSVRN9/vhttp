@@ -995,7 +995,7 @@ proof fn lemma_params_given(v: SpecQuicServer)
 
 /// What one pass, the first too, says of its packets and of the connection `b` it leaves.
 #[verifier::spinoff_prover]
-proof fn lemma_pass_facts(a: SpecConn, b: SpecConn, path: PathId, len: usize, ps: Seq<SpecPlain>, e: Option<(u64, SpecPlain)>, now: u64,
+pub(crate) proof fn lemma_pass_facts(a: SpecConn, b: SpecConn, path: PathId, len: usize, ps: Seq<SpecPlain>, e: Option<(u64, SpecPlain)>, now: u64,
     rand: Seq<u8>, first: bool) -> (took: Seq<bool>)
     requires
         conn_step_pass(a, b, path, len, ps, e, now, rand, first),
@@ -1045,6 +1045,98 @@ proof fn lemma_pass_facts(a: SpecConn, b: SpecConn, path: PathId, len: usize, ps
         ==> b.v_dgram_took(a, path, ps, took)) && quic::rfc_conn::conn_took_logged(a, b, path, len, now, ps, e, took);
     assert(marks_ok(a, b, path, len, now, ps, e, t0));
     marks_of(a, b, path, len, now, ps, e)
+}
+
+/// The passes so far took no packet: they moved recovery and the path table as a datagram of dropped packets does.
+spec fn untaken(c0: SpecConn, x: SpecConn, path: PathId, t: u64) -> bool {
+    &&& x.hs == c0.hs
+    &&& x.v_now_spec() == t
+    &&& x.v_peer_ack_tp_spec() == c0.v_peer_ack_tp_spec()
+    &&& c0.rx_log.len() <= x.rx_log.len()
+    &&& x.v_phase_spec() is Open && x.rx_log.len() == c0.rx_log.len() ==> exists|ps: Seq<SpecPlain>, took: Seq<bool>| took.len() == ps.len() && !took.contains(true)
+        && #[trigger] quic::api_spec::ld_resp::dgram_moved(c0.ld, x.ld, c0.paths.paths, x.paths.paths, c0.hs.hs_path, path, ps, took, t, c0.v_peer_ack_tp_spec())
+}
+
+/// One more pass keeps `untaken`.
+#[verifier::spinoff_prover]
+proof fn lemma_untaken_pass(c0: SpecConn, x: SpecConn, y: SpecConn, path: PathId, t: u64, len: usize, ps: Seq<SpecPlain>, e: Option<(u64, SpecPlain)>,
+    now: u64, rand: Seq<u8>)
+    requires
+        untaken(c0, x, path, t),
+        x.v_phase_spec() is Open,
+        t == quic::api_spec::ld_run::clamped(now, c0.v_now_spec()),
+        conn_step_pass(x, y, path, len, ps, e, now, rand, false),
+    ensures
+        untaken(c0, y, path, t),
+{
+    let more = lemma_pass_facts(x, y, path, len, ps, e, now, rand, false);
+    let at = quic::rfc_conn::rx_time(x, now);
+    let marked = quic::rfc_conn::marked_pkts(path, at, x.out_log.len(), ps, more);
+    assert(y.rx_log.len() == x.rx_log.len() + marked.len());
+    if y.v_phase_spec() is Open && y.rx_log.len() == c0.rx_log.len() {
+        quic::rfc_conn::lemma_marked_some(path, at, x.out_log.len(), ps, more);
+        assert(!more.contains(true));
+        lemma_unfold_v_dgram_took(y, x, path, ps, more);
+        lemma_unfold_v_now_spec(y);
+        let tp = c0.v_peer_ack_tp_spec();
+        let (qs, took) = choose|qs: Seq<SpecPlain>, took: Seq<bool>| took.len() == qs.len() && !took.contains(true)
+            && #[trigger] quic::api_spec::ld_resp::dgram_moved(c0.ld, x.ld, c0.paths.paths, x.paths.paths, c0.hs.hs_path, path, qs, took, t, tp);
+        quic::api_spec::ld_resp::lemma_dgram_cat(c0.ld, x.ld, y.ld, c0.paths.paths, x.paths.paths, y.paths.paths, c0.hs.hs_path, path, qs, took, ps, more, t, tp);
+        let both = took + more;
+        assert(!both.contains(true)) by {
+            if both.contains(true) {
+                let i = choose|i: int| 0 <= i < both.len() && both[i] == true;
+                if i < took.len() {
+                    assert(took[i] == true);
+                } else {
+                    assert(more[i - took.len()] == true);
+                }
+            }
+        }
+        assert(quic::api_spec::ld_resp::dgram_moved(c0.ld, y.ld, c0.paths.paths, y.paths.paths, c0.hs.hs_path, path, qs + ps, both, t, tp));
+    }
+}
+
+/// The pipeline took no packet of the datagram: recovery and the path table moved by no entry.
+#[verifier::spinoff_prover]
+pub proof fn lemma_moved_untaken(w: PassCx, c0: SpecConn, rx: quic::protect::SpecRx, kp: Option<SpecKeyPhase>, f: nat, m: SpecConn, c1: SpecConn,
+    c2: SpecConn, kp1: Option<SpecKeyPhase>, f1: nat, log: Seq<TlsCall>)
+    requires
+        pipe_mid(w, c0, rx, kp, f, m, c1, c2, kp1, f1),
+        c2.rx_log == c0.rx_log,
+    ensures
+        conn_moved(c0, c2, log, log, w.path),
+{
+    let (path, len) = (w.path, w.d.len() as usize);
+    let t = quic::api_spec::ld_run::clamped(w.now, c0.v_now_spec());
+    let took = lemma_rx_took(c0, m, path, len, rx.packets, rx.error, w.now, w.rand);
+    let _ = lemma_pass_facts(c0, m, path, len, rx.packets, rx.error, w.now, w.rand, true);
+    let at = quic::rfc_conn::rx_time(c0, w.now);
+    assert(untaken(c0, m, path, t)) by {
+        assert(m.rx_log.len() == c0.rx_log.len() + quic::rfc_conn::marked_pkts(path, at, c0.out_log.len(), rx.packets, took).len());
+        if m.v_phase_spec() is Open && m.rx_log.len() == c0.rx_log.len() {
+            quic::rfc_conn::lemma_marked_some(path, at, c0.out_log.len(), rx.packets, took);
+            lemma_unfold_v_dgram_took(m, c0, path, rx.packets, took);
+            lemma_unfold_v_now_spec(m);
+            assert(quic::api_spec::ld_resp::dgram_moved(c0.ld, m.ld, c0.paths.paths, m.paths.paths, c0.hs.hs_path, path, rx.packets, took, t,
+                c0.v_peer_ack_tp_spec()));
+        }
+    }
+    let inv = |x: SpecConn| untaken(c0, x, path, t);
+    assert forall|x: SpecConn, z: nat, k: Option<SpecKeyPhase>, g: nat, y: SpecConn| inv(x) && #[trigger] quic::api_spec::passes::pass_at(w, x, z, k, g, y)
+        implies inv(y) by {
+        let r = quic::api_spec::passes::open_next_kp(w, z, k, g);
+        lemma_untaken_pass(c0, x, y, path, t, len, r.0, r.1, w.now, w.rand);
+    }
+    quic::api_spec::passes::lemma_passes_keep(w, m, rx.end, kp, f, c1, kp1, f1, inv);
+    if c2.v_phase_spec() is Open {
+        assert(c1.v_phase_spec() is Open && c2.ld == c1.ld && c2.paths == c1.paths && c2.v_now_spec() == c1.v_now_spec() && c2.hs == c1.hs);
+        assert(c1.rx_log == c2.rx_log);
+        let tp = c0.v_peer_ack_tp_spec();
+        let (ps, more) = choose|ps: Seq<SpecPlain>, more: Seq<bool>| more.len() == ps.len() && !more.contains(true)
+            && #[trigger] quic::api_spec::ld_resp::dgram_moved(c0.ld, c1.ld, c0.paths.paths, c1.paths.paths, c0.hs.hs_path, path, ps, more, t, tp);
+        lemma_moved_dropped(c0.ld, c1.ld, c0.paths.paths, c1.paths.paths, log, c0.hs.hs_path, path, ps, more, t, tp);
+    }
 }
 
 /// One event of loss recovery takes its history on (quic's `lemma_ev_grew`).
@@ -1490,8 +1582,8 @@ spec fn open_acc(v: SpecQuicServer, d: Seq<u8>, kp2: Option<SpecKeyPhase>, t: u6
     &&& x.g == got_run(top, v.tls.cfg, v.tls.tp, v.log, d, x.offs, gn, x.ps, x.took)
     &&& x.ps.len() == x.took.len()
     // the path table too, one packet after another (RFC 9000 §8.2.3, §9.4)
-    &&& quic::api_spec::ld_resp::dgram_moved(c0.ld, c.ld, c0.paths.paths, c.paths.paths, c0.hs.hs_path, x.path, x.ps, x.took, t, ack_tp_in(v.log))
-    &&& c.v_now_spec() == t || x.took.len() == 0 && c.ld == c0.ld && c.paths.paths == c0.paths.paths
+    &&& c == c0 && x.ps.len() == 0 && x.took.len() == 0 || c.v_now_spec() == t && quic::api_spec::ld_resp::dgram_moved(c0.ld, c.ld, c0.paths.paths,
+        c.paths.paths, c0.hs.hs_path, x.path, x.ps, x.took, t, ack_tp_in(v.log))
     &&& forall|i: int| 0 <= i < x.took.len() && #[trigger] x.took[i] ==> takes(top, v.tls.cfg, v.tls.tp, v.log, d, x.offs[i], gn, x.ps[i]) && !was_got(v.log,
         x.ps[i].kind, x.ps[i].pn)
     &&& forall|i: int, j: int| 0 <= i < j < x.took.len() && #[trigger] x.took[i] && #[trigger] x.took[j] ==> !(x.ps[i].kind == x.ps[j].kind
@@ -1592,12 +1684,6 @@ proof fn lemma_acc_start(v: SpecQuicServer, d: Seq<u8>, kp2: Option<SpecKeyPhase
     reveal(conn_cut);
     quic::api_spec::ld_marks::lemma_unrenewed_none(c0.ld, c0.ld.steps.len() as int);
     assert(got_places(v.log) + marked_off(Seq::<nat>::empty(), Seq::<bool>::empty()) =~= got_places(v.log));
-    assert(c0.paths.paths.wf()) by {
-        reveal(rx_ready);
-    }
-    quic::api_spec::ld_resp::lemma_bounded(c0.paths.paths);
-    quic::api_spec::ld_resp::lemma_gap_refl(c0.ld, c0.paths.paths, c0.hs.hs_path, path);
-    quic::api_spec::ld_resp::lemma_dgram_quiet(c0.ld, c0.ld, c0.paths.paths, c0.paths.paths, c0.hs.hs_path, path, Seq::empty(), Seq::empty(), t, ack_tp_in(v.log));
     reveal(acc);
 }
 
@@ -2007,8 +2093,12 @@ proof fn lemma_pass_ld(v: SpecQuicServer, d: Seq<u8>, kp2: Option<SpecKeyPhase>,
     if b.v_phase_spec() is Open {
         lemma_unfold_v_dgram_took(b, a, path, ps, took);
         lemma_unfold_v_now_spec(b);
-        quic::api_spec::ld_resp::lemma_dgram_cat(c0.ld, a.ld, b.ld, c0.paths.paths, a.paths.paths, b.paths.paths, c0.hs.hs_path, path, x.ps, x.took, ps, took,
-            t, atp);
+        if a == c0 && x.ps.len() == 0 && x.took.len() == 0 {
+            assert(y.ps =~= ps && y.took =~= took);
+        } else {
+            quic::api_spec::ld_resp::lemma_dgram_cat(c0.ld, a.ld, b.ld, c0.paths.paths, a.paths.paths, b.paths.paths, c0.hs.hs_path, path, x.ps, x.took, ps, took,
+                t, atp);
+        }
         quic::api_spec::ld_frames::lemma_frames_cat(c0.ld, a.ld, b.ld, taken_kinds(x.ps, x.took), taken_kinds(ps, took), t, atp);
         lemma_marks_cat(x.ps, x.took, ps, took);
         lemma_ran_gots(top, cfg, tp, v.log, d, y.offs, gn, y.ps, y.took, c0.ld, b.ld, t);
@@ -2467,15 +2557,14 @@ proof fn lemma_acc_logs(v: SpecQuicServer, ks: Seq<Option<SpecKeyPair>>, d: Seq<
     reveal(acc);
     if c.v_phase_spec() is Open {
         let c0 = v.h3s.conn;
-        if c.v_now_spec() == t {
-            lemma_moved_gots(top_gen(kp2), v.tls.cfg, v.tls.tp, v.log, d, x.offs, dgram_gen(v, d), x.ps, x.took, c0.ld, c.ld, c0.paths.paths, c.paths.paths,
-                t, c0.hs.hs_path, x.path);
-        } else {
-            // no pass took a packet
+        if c == c0 && x.ps.len() == 0 && x.took.len() == 0 {
             assert(x.g == v.log) by {
                 reveal_with_fuel(got_run, 1);
             }
             lemma_moved_none(c0.ld, c0.paths.paths, v.log, c.v_now_spec(), c0.hs.hs_path, x.path);
+        } else {
+            lemma_moved_gots(top_gen(kp2), v.tls.cfg, v.tls.tp, v.log, d, x.offs, dgram_gen(v, d), x.ps, x.took, c0.ld, c.ld, c0.paths.paths, c.paths.paths,
+                t, c0.hs.hs_path, x.path);
         }
     }
     lemma_led(v, ks, d, kp2);
@@ -3520,6 +3609,7 @@ proof fn lemma_receive_open(v: SpecQuicServer, nn: SpecKeyPair, d: Seq<u8>, path
         tp_logged(v.h3s.conn, v.log),
     ensures
         logs(v, m.kp, c1, b, d),
+        conn_moved(v.h3s.conn, c1, v.log, b, path),
         rest_logged(v.kp, m.kp, c1, v.log, b),
         d.len() <= quic::aead::MAX_UDP_PAYLOAD ==> ({
             let o = rx_of_kp(v.h3s.conn, v.keys, v.kp, v.failed_lh, nn, d, now);
@@ -3551,6 +3641,7 @@ proof fn lemma_receive_shut(v: SpecQuicServer, nn: SpecKeyPair, d: Seq<u8>, path
         tp_logged(v.h3s.conn, v.log),
     ensures
         logs(v, m.kp, c1, b, d),
+        !(c1.v_phase_spec() is Open),
         rest_logged(v.kp, m.kp, c1, v.log, b),
 {
     hide(rx_of_kp);
@@ -3603,6 +3694,49 @@ proof fn lemma_receive_tail(v: SpecQuicServer, nn: SpecKeyPair, d: Seq<u8>, path
         lemma_passes_now(c0, w, o.0.packets, o.0.error, mid, o.0.end, o.1, o.2, c1, m.kp, m.failed_lh);
         lemma_logs_reset(v, m.kp, c1, m.h3s.conn, b, d, t, now);
         lemma_rest_reset(v.kp, m.kp, c1, m.h3s.conn, v.log, b, t, now);
+    }
+}
+
+/// `conn_moved` over the reset tail: a connection still open after it is as the passes left it.
+#[verifier::spinoff_prover]
+proof fn lemma_moved_reset(o: SpecConn, c1: SpecConn, c2: SpecConn, a: Seq<TlsCall>, b: Seq<TlsCall>, path: PathId, t: Seq<u8>, now: u64)
+    requires
+        conn_moved(o, c1, a, b, path),
+        conn_step_on_reset_candidate(c1, c2, t, now),
+        now <= c1.v_now_spec(),
+    ensures
+        conn_moved(o, c2, a, b, path),
+{
+    lemma_unfold_v_now_spec(c1);
+    lemma_unfold_v_now_spec(c2);
+    assert(c2.ld == c1.ld && c2.v_now_spec() == c1.v_now_spec() && c2.paths == c1.paths && c2.hs == c1.hs);
+}
+
+/// ... so of the whole of `receive`'s pipeline.
+#[verifier::spinoff_prover]
+proof fn lemma_receive_moved(v: SpecQuicServer, nn: SpecKeyPair, d: Seq<u8>, path: PathId, now: u64, rand: Seq<u8>, m: SpecQuicServer,
+    mid: SpecConn, c1: SpecConn, b: Seq<TlsCall>)
+    requires
+        received_by(v, nn, d, path, now, rand, m, mid, c1),
+        !(c1.v_phase_spec() is Open) || conn_moved(v.h3s.conn, c1, v.log, b, path),
+    ensures
+        conn_moved(v.h3s.conn, m.h3s.conn, v.log, b, path),
+{
+    hide(rfc_open_datagram_kp);
+    hide(pass_cx);
+    hide(conn_step_on_datagram);
+    hide(passes);
+    hide(rx_of_kp);
+    hide(conn_step_on_reset_candidate);
+    hide(conn_moved);
+    reveal(received_by);
+    let c0 = v.h3s.conn;
+    let o = rx_of_kp(c0, v.keys, v.kp, v.failed_lh, nn, d, now);
+    let w = pass_cx(c0, v.keys, nn, d, path, now, rand);
+    lemma_pass_cx_at(c0, v.keys, nn, d, path, now, rand);
+    if let Some(t) = o.0.reset_tail {
+        lemma_passes_now(c0, w, o.0.packets, o.0.error, mid, o.0.end, o.1, o.2, c1, m.kp, m.failed_lh);
+        lemma_moved_reset(c0, c1, m.h3s.conn, v.log, b, path, t, now);
     }
 }
 
@@ -3698,6 +3832,7 @@ pub proof fn lemma_receive_log(v: SpecQuicServer, nn: SpecKeyPair, d: Seq<u8>, p
     hide(qsg_core_ok);
     hide(kp_ok);
     hide(conn_inv);
+    hide(conn_moved);
     let (mid, c1) = lemma_receive_parts(v, nn, d, path, now, rand, m);
     let b = if v.h3s.conn.v_phase_spec() is Open {
         lemma_received_passes(v, nn, d, path, now, rand, m, mid, c1);
@@ -3706,6 +3841,7 @@ pub proof fn lemma_receive_log(v: SpecQuicServer, nn: SpecKeyPair, d: Seq<u8>, p
         lemma_receive_shut(v, nn, d, path, now, rand, m, mid, c1)
     };
     lemma_receive_tail(v, nn, d, path, now, rand, m, mid, c1, b);
+    lemma_receive_moved(v, nn, d, path, now, rand, m, mid, c1, b);
     lemma_receive_placed(v, nn, d, path, now, rand, m, mid, c1, b);
     b
 }

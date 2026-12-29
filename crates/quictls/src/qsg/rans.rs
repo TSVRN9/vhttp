@@ -813,6 +813,62 @@ pub proof fn lemma_read_receive(old: SpecQuicServer, d: Seq<u8>, path: PathId, n
 
 // ---- recovery and the path table together (row mm-rec-paths) ---------------------------------------------------------------
 
+/// The first pass keeps the handshake's path.
+#[verifier::spinoff_prover]
+proof fn lemma_dgram_hs(a: SpecConn, b: SpecConn, path: PathId, len: usize, ps: Seq<quic::datagram::SpecPlain>, e: Option<(u64, quic::datagram::SpecPlain)>, now: u64, rand: Seq<u8>)
+    requires
+        conn_step_on_datagram(a, b, path, len, ps, e, now, rand),
+    ensures
+        b.hs == a.hs,
+{
+    let _ = super::logrx::lemma_pass_facts(a, b, path, len, ps, e, now, rand, true);
+}
+
+/// And so each further one.
+#[verifier::spinoff_prover]
+proof fn lemma_step_keeps_hs(a: SpecConn, b: SpecConn, path: PathId, len: usize, ps: Seq<quic::datagram::SpecPlain>, e: Option<(u64, quic::datagram::SpecPlain)>, now: u64, rand: Seq<u8>)
+    requires
+        conn_step_pass(a, b, path, len, ps, e, now, rand, false),
+    ensures
+        b.hs == a.hs,
+{
+    let _ = super::logrx::lemma_pass_facts(a, b, path, len, ps, e, now, rand, false);
+}
+
+/// The pipeline keeps the handshake's path.
+#[verifier::spinoff_prover]
+proof fn lemma_mid_hs(w: PassCx, c0: SpecConn, rx: quic::protect::SpecRx, kp: Option<SpecKeyPhase>, f: nat, m: SpecConn, c1: SpecConn, c2: SpecConn,
+    kp1: Option<SpecKeyPhase>, f1: nat)
+    requires
+        quic::api_spec::pipe_step::pipe_mid(w, c0, rx, kp, f, m, c1, c2, kp1, f1),
+    ensures
+        c2.hs == c0.hs,
+{
+    hide(conn_step_on_datagram);
+    hide(conn_step_pass);
+    hide(passes);
+    hide(pass_at);
+    lemma_dgram_hs(c0, m, w.path, w.d.len() as usize, rx.packets, rx.error, w.now, w.rand);
+    let inv = |z: SpecConn| z.hs == c0.hs;
+    assert forall|y: SpecConn, z: nat, k: Option<SpecKeyPhase>, g: nat, y2: SpecConn| inv(y) && #[trigger] pass_at(w, y, z, k, g, y2) implies inv(y2) by {
+        reveal(pass_at);
+        let q = open_next_kp(w, z, k, g);
+        lemma_step_keeps_hs(y, y2, w.path, w.d.len() as usize, q.0, q.1, w.now, w.rand);
+    }
+    quic::api_spec::passes::lemma_passes_keep(w, m, rx.end, kp, f, c1, kp1, f1, inv);
+    if let Some(t) = rx.reset_tail {
+        lemma_reset_hs(c1, c2, t, w.now);
+    }
+}
+
+proof fn lemma_reset_hs(a: SpecConn, b: SpecConn, t: Seq<u8>, now: u64)
+    requires
+        conn_step_on_reset_candidate(a, b, t, now),
+    ensures
+        b.hs == a.hs,
+{
+}
+
 /// The datagram's first pass keeps the handshake's path.
 proof fn lemma_first_hs(a: SpecQuicServer, b: SpecQuicServer, d: Seq<u8>, path: PathId, now: u64, rand: Seq<u8>)
     requires
@@ -820,10 +876,15 @@ proof fn lemma_first_hs(a: SpecQuicServer, b: SpecQuicServer, d: Seq<u8>, path: 
     ensures
         b.h3s.conn.hs.hs_path == a.h3s.conn.hs.hs_path,
 {
-    reveal(h3s_step_receive_kp);
-    let (c0, c2) = (a.h3s.conn, b.h3s.conn);
-    let rx = rx_of_kp(c0, a.keys, a.kp, a.failed_lh, qs_nn(a), d, now).0;
-    let c1 = choose|c1: SpecConn| #[trigger] quic::api_spec::pipe_step::pipe_mid(c0, rx, d, path, now, rand, c1, c2);
+    hide(pass_cx);
+    hide(passes);
+    hide(conn_step_on_datagram);
+    hide(conn_step_on_reset_candidate);
+    let c0 = a.h3s.conn;
+    let x = rx_of_kp(c0, a.keys, a.kp, a.failed_lh, qs_nn(a), d, now);
+    let w = quic::api_spec::pipe_step::pass_cx(c0, a.keys, qs_nn(a), d, path, now, rand);
+    let (m, c1, kp1, f1) = crate::api_spec::qs_drops::lemma_pass_mid(a, d, path, now, rand, b);
+    lemma_mid_hs(w, c0, x.0, x.1, x.2, m, c1, b.h3s.conn, kp1, f1);
 }
 
 /// TLS's steps and the glue's after the entries so far.

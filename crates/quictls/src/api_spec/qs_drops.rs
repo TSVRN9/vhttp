@@ -507,28 +507,12 @@ pub proof fn lemma_placed_none(o: SpecQuicServer, d: Seq<u8>, path: PathId, now:
         rx_placed(o, s1, d, path, now, rand),
         super::qs_ran::conn_moved(o.h3s.conn, s1.h3s.conn, o.log, s1.log, path),
 {
-<<<<<<< HEAD
-=======
-    let (c0, c2) = (o.h3s.conn, s1.h3s.conn);
-    let rx = rx_of_kp(c0, o.keys, o.kp, o.failed_lh, qs_nn(o), d, now).0;
-    let c1 = lemma_pass_mid(o, d, path, now, rand, s1);
-    lemma_tail_quiet(c0, rx, d, path, now, rand, c1, c2);
-    let took = crate::qsg::logrx::lemma_rx_took(c0, c1, path, d.len() as usize, rx.packets, rx.error, now, rand);
-    quic::rfc_conn::lemma_marked_some(path, quic::rfc_conn::rx_time(c0, now), c0.out_log.len(), rx.packets, took);
-    assert(c1.rx_log.len() == c0.rx_log.len() + quic::rfc_conn::marked_pkts(path, quic::rfc_conn::rx_time(c0, now), c0.out_log.len(), rx.packets, took).len());
-    assert(!took.contains(true));
-    lemma_none_marked(walk_offs(o, d, now), took);
-    if c2.v_phase_spec() is Open {
-        assert(c1.v_phase_spec() is Open);
-        quic::api_spec::conn_vocab::unfold::lemma_unfold_v_dgram_took(c1, c0, path, rx.packets, took);
-        quic::api_spec::conn_vocab::unfold::lemma_unfold_v_now_spec(c1);
-        super::qs_ran::lemma_moved_dropped(c0.ld, c1.ld, c0.paths.paths, c1.paths.paths, o.log, c0.hs.hs_path, path, rx.packets, took, c1.now, c1.v_peer_ack_tp_spec());
+    {
+        let (m, c1, kp1, f1) = lemma_pass_mid(o, d, path, now, rand, s1);
+        let rx = rx_of_kp(o.h3s.conn, o.keys, o.kp, o.failed_lh, qs_nn(o), d, now);
+        let w = pass_cx(o.h3s.conn, o.keys, qs_nn(o), d, path, now, rand);
+        crate::qsg::logrx::lemma_moved_untaken(w, o.h3s.conn, rx.0, rx.1, rx.2, m, c1, s1.h3s.conn, kp1, f1, o.log);
     }
-    assert(got_places(s1.log) =~= got_places(o.log) + marked_off(walk_offs(o, d, now), took));
-    assert(placed_told(c0, c1, path, d.len() as usize, now, rx.packets, rx.error, walk_offs(o, d, now), o.log, s1.log)) by {
-        reveal(placed_told);
-    }
->>>>>>> 5f42ba0f0
     reveal(rx_placed);
     let c0 = o.h3s.conn;
     if c0.v_phase_spec() is Open && d.len() <= quic::aead::MAX_UDP_PAYLOAD {
