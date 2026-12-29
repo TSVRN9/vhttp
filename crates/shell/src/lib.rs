@@ -165,6 +165,8 @@ pub mod paths_walk;
 #[cfg(verus_keep_ghost)]
 pub mod paths_resp;
 #[cfg(verus_keep_ghost)]
+pub mod paths_agree;
+#[cfg(verus_keep_ghost)]
 pub mod paths_view;
 #[cfg(verus_keep_ghost)]
 pub mod paths_packet;

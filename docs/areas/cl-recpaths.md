@@ -91,10 +91,12 @@ Not proved: `s.v.rtt[q] == rtt(..)` and `same_window(cc(..), s.v.cc[q])`.
   each validated iff the acts validated it, no challenge held but one the acts sent there, the handshake's path validated); and
   `frame_kept` at each frame: an address that the acts first validate by it had its challenge held by its path and no other
   (row mm-past-full, or the same eight random bytes drawn twice). It has no caller.
+- Proved (`paths_agree::lemma_view_agree`): `frame_agree` at the view before a datagram, of an open slot that processed a
+  Handshake packet, under `answers_kept`; `lemma_held_asked`: every challenge a path still answers for was sent to its address;
+  `lemma_agree_opened`: the same with a 1-RTT packet of no frames opened. No caller yet.
 - Not proved: that the states are of the run. `frames_moved` stops at `on_frames_b`: the packet's, the datagram's
   (`dgram_took` has `ld_frames` alone) and quictls's log relations (`entry_ran`) do not carry it. Nor `frame_agree` where a
-  packet begins: `paths_valid::lemma_paths_same` is of views between units, and its `takes` half (a challenge held was sent to
-  that address) is not a lemma of its own.
+  datagram's later packets begin.
 
 ## Steps 5 and 6 (session recpaths2, branch phase-cl-recpaths2)
 
