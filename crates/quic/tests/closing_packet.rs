@@ -143,7 +143,7 @@ fn a_held_back_first_close_goes_later() {
         frames: vec![Frame::Crypto { offset: 0, data: vec![1; 100] }],
     };
     let mut c = Connection::accept_b(&first, 1200, 0, 0, &rnd(1), &ltp(), Tracked::assume_new()).unwrap();
-    c.close(7, true, b"", 1);
+    c.close(7, true, b"", 1, Tracked::assume_new());
     let sent_close = |c: &mut Connection, now| sent(c, now).iter().any(|(_, p)| p.frames.iter().any(|f| matches!(f, Frame::ConnectionClose { .. })));
     assert!(!sent_close(&mut c, 1), "nothing counted yet: no room for a close");
     // nothing opened in this one, and still too little
@@ -243,10 +243,10 @@ fn a_reset_drops_a_close_held_back_on_a_new_path() {
     c.on_datagram_b(1, 40, vec![p], None, 2_000, &rnd(11), true, Tracked::assume_new());
     assert_eq!(c.active_path(), 1);
     assert!(sent(&mut c, 2_000).iter().any(|(q, _)| *q == 1), "D1 is used: its reset token is one to take");
-    c.close(0x100, true, &[0; 60], 3_000);
+    c.close(0x100, true, &[0; 60], 3_000, Tracked::assume_new());
     assert_eq!(c.phase(), Phase::Closing);
     assert_eq!(closes(&sent(&mut c, 3_000)), Vec::<PathId>::new(), "no room for the close");
-    c.on_reset_candidate(&[1; 16], 4_000);
+    c.on_reset_candidate(&[1; 16], 1, 4_000);
     assert_eq!(c.phase(), Phase::Draining);
     assert_eq!(closes(&sent(&mut c, 4_000)), Vec::<PathId>::new());
 }
