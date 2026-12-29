@@ -552,7 +552,7 @@ proof fn lemma_marks_grow(xs: Seq<Act>, m: int, n: int)
     }
 }
 
-proof fn lemma_weave_first(r: LdRun, addrs: Map<PathId, Addr>, o: int, b: Seq<Act>, zs: Seq<Act>, us: Seq<Act>, n: int)
+pub proof fn lemma_weave_first(r: LdRun, addrs: Map<PathId, Addr>, o: int, b: Seq<Act>, zs: Seq<Act>, us: Seq<Act>, n: int)
     requires
         0 <= n <= zs.len(),
     ensures
