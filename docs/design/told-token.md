@@ -1,0 +1,47 @@
+# Telling connection `j` of a reset behind `b`'s connection ID (row reset-token-addr)
+
+RFC 9000 §10.3.1; docs/rca/2026-12-28-reset-token-behind-another-connections-id.md ("Without diverting"). The statement does not change.
+
+**State: specs and signatures only.** `crates/shell/src/told_token.rs` type-checks; nothing is wired in and nothing is proved of it.
+
+## Design
+
+A unit of its own, after `b`'s, in the same turn:
+
+    theorem::Unit::Told { d: Seq<u8>, from: Addr, now: u64 }
+
+- `unit_step`: `exists|j| told_of == Some(j) && #[trigger] told_step(old, j, d, from, now, new)`; history, route and every other slot stay.
+- `unit_turn`: `now == old.last_now && clock_read(old.hist)`, `old.hist.last() == Ev::Recv { now, from, bytes: d }`.
+- `run_ok`: a `Told` at `k` follows the datagram's unit: `k > 0`, `units[k - 1]` is `Datagram` of the same `d`, `from`, `now`, and
+  `told_token::tell_due(run[k - 1], d, from, run[k]) == Some(j)` for the `j` it steps. With `b`'s log as before and `b` not newly draining, no life
+  takes the datagram's position, so `owned_once` holds with `j`'s `Reset` there.
+- `exact::moved_next`: `Unit::Told` pushes `Act::Reset { at: old.hist.len() - 1 }` to the life of `j`, if `j`'s connection then drains
+  (`exact::reset_now(conn_in(old, j), new.slots[j].q, d)`), and gives it the position (`owner`). No other unit changes.
+
+Why a unit of its own, not two slots in `Datagram`: every lemma on `dispatch_ok`'s arms says the other slots stand (`units_frame(.., Some(c))`);
+`Told` is a one-slot unit with no history, the shape `Timer` and `Pump` have.
+
+## What quic must say
+
+    fn packets_taken(&self) -> (n: u64)          // QuicServerApi, through H3ServerApi and ConnApi
+        ensures n == self.view().v_conn_spec().rx_log.len() (mod 2^64, or saturating with the premise in wf)
+
+A counter beside `rx_log`, advanced where `on_datagram_b` sets it (`conn/rx.rs`, `rx_log = Ghost(l)`), and in `conn_inv`.
+
+## Shell
+
+`units_g::dgram`: after `existing(b, ..)`, `tell(j, d, from, now)` when `told_pair` gives `(b, j)` and `packets_taken` of `b` is unchanged and `b` did
+not start draining. It is `reset`'s body without the receipt. The token lookup is one fn on each side: `told_token::token_owner` (spec) and
+`CidTable::token_owner(d)` (exec), the first owner; a table keyed by (address, token, connection) replaces the two bodies.
+`UnitOut.2` then holds two views: the datagram's and the told one's.
+
+## Left out
+
+`b` only *refuses* a packet of the datagram (`Act::Refused`): `takes` counts it, so `j`'s `Reset` cannot be there. It stays in `reset_corner`, by name:
+`names_no_other(h, ls, at, j) || (b refused a packet at at)`.
+
+## Order of work
+
+1. quic `packets_taken` with its clause (quic, quictls, h3s API). 2. `Unit::Told`, `unit_step`, `unit_turn`, `run_ok`; every `match` on `Unit` in the
+shell (about 118 files name it; most arms are `Timer`'s). 3. `moved_next` and the ledger's lemmas. 4. Exec, `server_ok_run`'s proof.
+5. `resets_left::reset_corner` shrinks; the test `respond_g::a_reset_behind_another_connections_id_is_heard` loses its `#[ignore]`.

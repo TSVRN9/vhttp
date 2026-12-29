@@ -552,6 +552,9 @@ pub mod turns;
 pub mod timers;
 pub mod taken;
 pub mod theorem;
+/// Proof only.
+#[cfg(verus_keep_ghost)]
+pub mod told_token;
 pub mod issued;
 pub mod units;
 pub mod units_g;
