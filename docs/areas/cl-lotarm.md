@@ -34,8 +34,9 @@ follows before the next clock read. `critic::order::lemma_late_timer_rejects` re
   left that is not lost. So `looked` is proved over a life once `swept` is carried with it.
 
 ## Left
-1. `swept` over a life's acts, by kind of unit. Acts that are no `Lost` and change no frame, round trip or path keep it (a read, a packet or
-   a datagram sent ends the window). To show:
+1. `swept` over a life's acts, by kind of unit. Had already: a read, a packet or a datagram sent ends the window
+   (`lemma_swept_ended`), and the controller's acts and a probe timeout keep it where the current path stays (`lemma_swept_calm`; a path
+   whose check has just failed is left at the next act, so each unit has to say that of its acts). To show:
    - a timer unit: its pass leaves no due packet of its space (`theorem_one_pass`'s ground, `first_lost`), said of the acts: the packets
      outstanding are recovery's flights (`home_ack::stands`), and the delay the acts' (`home_slot`).
    - a transmit: an eviction with a due packet happens only at a connection that was not `ready`, after which `timers_first` has no timer
@@ -44,10 +45,10 @@ follows before the next clock read. `critic::order::lemma_late_timer_rejects` re
    - the other space: `theorem_one_due_space` (a space with no largest acknowledged has no due packet).
 2. None of this is yet said of `master`'s acts: `lemma_looked_look`'s premises are what each unit's proof has to give.
 
-## Checked (8b514da77)
+## Checked (8b514da77; `shell/home_look` again after `lemma_swept_ended` and `lemma_swept_calm`, seeds 0-4)
 - Seeds 0-4: `quic/api_spec::one_due`, `quic/api_spec::one_lot`, `shell/home_look`, `shell/units`, `shell/critic`.
 - `shell` whole crate once, seed 0 (the merge of cl-lotarm is over most of it): two proofs that merge broke, both mended
   (`units::sat_Units_transmit`, which now asks the connection's `conn_inv`, and `critic::lemma_open_findings`' guard, which did not ask `r.mad`).
   `quic`'s modules that the merge changed were not run again here.
 - `cargo test -p quic -p shell`, textgate and duvet pass. Red: proof-callers (`lemma_counted_upto`, until `persists_counted` leaves; the
-  list is two over `MAX_UNCALLED`, left to the merge). check-quotes and carryovers fail in files this branch does not touch.
+  list is over `MAX_UNCALLED`, left to the merge). check-quotes and carryovers fail in files this branch does not touch.

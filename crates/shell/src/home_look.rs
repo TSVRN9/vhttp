@@ -13,7 +13,7 @@ use crate::master::*;
 use crate::theorem::*;
 use quic::api::recovery::sp;
 #[cfg(verus_keep_ghost)]
-use quic::api::recovery::controller_takes;
+use quic::api::recovery::{controller_takes, loss_delay_spec};
 use quic::api_spec::conn_api::{SpecPathRtt, SpecRecBatch, SpecRecovery};
 #[cfg(verus_keep_ghost)]
 use quic::api_spec::ld_fold::detects;
@@ -156,6 +156,77 @@ pub open spec fn spent(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, k: Pac
 pub open spec fn swept(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>) -> bool {
     forall|i: int| #![trigger pkts(h, a)[i]] 0 <= i < pkts(h, a).len() && spent(h, cfg, l, a, pkts(h, a)[i].k) && due_now(h, cfg, l, a, pkts(h, a)[i])
         ==> is_lost(a, pkts(h, a)[i].k, pkts(h, a)[i].pn)
+}
+
+/// A list that ends with a clock read, a packet or a datagram sent is swept: no look before it counts.
+pub proof fn lemma_swept_ended(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>)
+    requires
+        a.len() > 0,
+        a.last() is Tick || a.last() is Opened || a.last() is Sent,
+    ensures
+        swept(h, cfg, l, a),
+{
+    assert forall|i: int| 0 <= i < pkts(h, a).len() implies !spent(h, cfg, l, a, (#[trigger] pkts(h, a)[i]).k) by {
+        if spent(h, cfg, l, a, pkts(h, a)[i].k) {
+            let (m, x) = choose|m: int, x: Pkt| #![trigger loses(a, m, x)] loses(a, m, x) && x.k == pkts(h, a)[i].k && pkts(h, a).contains(x) && still_between(a, m, a.len() - 1)
+                && loser(h, cfg, l, a, m, x) is None && due_lost(h, cfg, l, a, m, x);
+            let e = a.len() - 1;
+            assert(m <= e <= a.len() - 1);
+            assert(a[e] == a.last());
+        }
+    }
+}
+
+/// What the controller's steps and a probe timeout add keeps it, where the path stays: they lose no packet and read neither a frame nor
+/// the clock. (A path whose check has just failed is left at the next act, and the round-trip time is then another path's.)
+pub proof fn lemma_swept_calm(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, y: Act)
+    requires
+        swept(h, cfg, l, a),
+        y is Counted || y is Persist || y is Pto,
+        current_path(h, cfg, l, a.push(y)) == current_path(h, cfg, l, a),
+    ensures
+        swept(h, cfg, l, a.push(y)),
+{
+    let c = a.push(y);
+    assert(c =~= a + seq![y]);
+    assert(c.drop_last() =~= a);
+    crate::judged_run::lemma_pkts_cat(h, a, seq![y]);
+    assert(c.take(a.len() as int) =~= a);
+    assert(pkts(h, c) =~= pkts(h, a)) by {
+        reveal_with_fuel(pkts, 2);
+    }
+    assert(frames_in(h, c) == frames_in(h, a) && time_of(h, c) == time_of(h, a)) by {
+        reveal_with_fuel(frames_in, 2);
+        reveal_with_fuel(time_of, 2);
+    }
+    let to = current_path(h, cfg, l, a);
+    assert(loss_delay_spec(rtt(h, cfg, l, c, to)) == loss_delay_spec(rtt(h, cfg, l, a, to))) by {
+        reveal_with_fuel(rtt, 2);
+    }
+    assert forall|i: int| 0 <= i < pkts(h, c).len() && spent(h, cfg, l, c, (#[trigger] pkts(h, c)[i]).k) && due_now(h, cfg, l, c, pkts(h, c)[i])
+        implies is_lost(c, pkts(h, c)[i].k, pkts(h, c)[i].pn) by {
+        let z = pkts(h, a)[i];
+        let (m, x) = choose|m: int, x: Pkt| #![trigger loses(c, m, x)] loses(c, m, x) && x.k == z.k && pkts(h, c).contains(x) && still_between(c, m, c.len() - 1)
+            && loser(h, cfg, l, c, m, x) is None && due_lost(h, cfg, l, c, m, x);
+        assert(m < a.len()) by {
+            assert(c[a.len() as int] == y);
+        }
+        assert(c[m] == a[m]);
+        assert(c.take(m) =~= a.take(m));
+        assert(loses(a, m, x));
+        assert(still_between(a, m, a.len() - 1)) by {
+            assert forall|e: int| m <= e <= a.len() - 1 || a.len() - 1 <= e <= m implies !((#[trigger] a[e]) is Tick || a[e] is Opened || a[e] is Sent) by {
+                assert(c[e] == a[e]);
+            }
+        }
+        assert(spent(h, cfg, l, a, z.k));
+        assert(c.take(c.len() as int) =~= c);
+        assert(a.take(a.len() as int) =~= a);
+        assert(due_now(h, cfg, l, a, z));
+        assert(is_lost(a, z.k, z.pn));
+        let w = choose|w: int| 0 <= w < a.len() && ((#[trigger] a[w]) matches Act::Lost { k, pn, .. } && k == z.k && pn == z.pn);
+        assert(c[w] == a[w]);
+    }
 }
 
 /// A looked and swept list stays looked with the losses of another look, each of a packet that was not lost and that no frame declared so.
