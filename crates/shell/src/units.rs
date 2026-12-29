@@ -558,6 +558,8 @@ pub trait Units<'a>: Sized + private::Sealed {
             forall|c: ConnId| #[trigger] old(self).view().slots.contains_key(c) && route_spec(old(self).view().route, d@)
                 == quic::route::SpecRoute::Existing(c) ==> (r.0 matches Some(x) ==> x == c),
             route_spec(old(self).view().route, d@) is VersionNegotiation ==> r.0 is None,
+            Self::capped() && route_spec(old(self).view().route, d@) is VersionNegotiation ==> final(b).asked() <= old(b).asked()
+                + quic::api_spec::mem_ask::m_vn(),
             old(b).n() - final(b).n() <= x_datagram(d@.len() as nat, old(self).size()),
             Self::capped() ==> final(b).asked() <= old(b).asked() + m_datagram(d@.len()),
     ;
@@ -621,6 +623,9 @@ pub trait Units<'a>: Sized + private::Sealed {
             // the connection keeps its place in the table, once none of its updates waited
             old(self).view().slots[c].q.v_conn_spec().v_updates_spec().len() == 0 ==> forall|k: Seq<u8>| #[trigger]
                 find_key(old(self).view().route.cids, k) == Some(c) ==> find_key(final(self).view().route.cids, k) == Some(c),
+            // it issued from the pool's first four ranges alone, and no update of the connection's IDs or reset tokens waits
+            cids_drawn(old(self).view().route, final(self).view().route, rnd@, 4),
+            quictls::api_spec::qs_ensures::qs_swept(final(self).view().slots[c].q),
             old(b).n() - final(b).n() <= x_timer(old(self).size()),
             Self::capped() ==> final(b).asked() <= old(b).asked() + m_timer(),
     ;
@@ -647,8 +652,14 @@ pub trait Units<'a>: Sized + private::Sealed {
             d is None && self.view().backlog.len() > 0 ==> r == Some(self.view().backlog[0]),
             d matches Some(x) ==> forall|c: ConnId| quic::api_spec::conn_api::route_spec(self.view().route, x@) == quic::route::SpecRoute::Existing(c)
                 && #[trigger] self.view().slots.contains_key(c) ==> r == Some(c),
+            d matches Some(x) ==> (r matches Some(c) ==> quic::api_spec::conn_api::route_spec(self.view().route, x@)
+                == quic::route::SpecRoute::Existing(c)),
             old(b).n() - final(b).n() <= x_spare(),
-            Self::capped() ==> final(b).asked() <= old(b).asked() + quic::api_spec::mem_ask::m_vn(),
+            // only a Version Negotiation datagram's look makes anything (its packet)
+            Self::capped() ==> final(b).asked() <= old(b).asked() + match d {
+                Some(x) if quic::api_spec::conn_api::route_spec(self.view().route, x@) is VersionNegotiation => quic::api_spec::mem_ask::m_vn(),
+                _ => 0,
+            },
     ;
 
     /// Whether slot `c`'s timer is due: one look at the timer index.

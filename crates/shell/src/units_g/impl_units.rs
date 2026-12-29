@@ -954,6 +954,7 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
                 let q = final(self).v@.slots[c as u64].q;
                 tail_left(g.q.view(), q) && slot_sound(q) && (conn_ended(q) ==> q.v_conn_spec().v_closed_retired())
             },
+            r.0 is Some ==> quictls::api_spec::qs_ensures::qs_swept(final(self).v@.slots[c as u64].q),
             forall|t: u64|
                 t < u64::MAX && r.0 is Some && #[trigger] woken(g.q.view(), t)
                     ==> ready(final(self).v@.slots[c as u64].q, t),
@@ -1830,6 +1831,7 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
             unit_frame(old(self).v@, final(self).v@, r.0),
             old(self).v@.slots[c as u64].q.v_conn_spec().v_updates_spec().len() == 0 ==> forall|k: Seq<u8>| #[trigger]
                 find_key(old(self).v@.route.cids, k) == Some(c as u64) ==> find_key(final(self).v@.route.cids, k) == Some(c as u64),
+            quictls::api_spec::qs_ensures::qs_swept(final(self).v@.slots[c as u64].q),
             old(b).n() - final(b).n() <= x_q(QS_EVENTS_CAP as nat) + 2 * x_tm() + x_finish(),
             calls_capped::<S, R>() ==> final(b).asked() <= old(b).asked() + m_timer(),
     {

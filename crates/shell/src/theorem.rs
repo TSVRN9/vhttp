@@ -2249,15 +2249,16 @@ pub open spec fn x_spare() -> nat {
 }
 
 /// A turn's units and their transmits, summed, each transmit after a drain (`x_drain`): with a timer due, its unit, the look at its pool (`x_clash`) and its transmit
-/// first (`Units::on_timer`, `Units::transmit`), then a datagram's or a backlog's unit, that connection's timer once more if it
-/// is due again (`Units::on_timer_of`), and a transmit, each at the largest size the ones before it leave. `d_out` is what both transmits send. Below `x_turn` (`lemma_two_fit`).
+/// first (`Units::on_timer`, `Units::transmit`), then the look at which connection the work is for (`Units::aim`), a datagram's or a
+/// backlog's unit, one timer unit (`Units::on_timer_of`: ahead of the work, on its connection, or after it, on the one due again; each
+/// after a look at its pool), and a transmit, each at the largest size the ones before it leave. `d_out` is what both transmits send. Below `x_turn` (`lemma_two_fit`).
 pub open spec fn x_two(due: bool, d_in: nat, d_out: nat, n: nat) -> nat {
     if due {
-        x_timer(n) + x_clash() + x_drain() + x_transmit(0, n + size_step()) + x_datagram(d_in, n + 2 * size_step()) + x_spare() + x_timer(
+        x_timer(n) + x_clash() + x_drain() + x_transmit(0, n + size_step()) + x_datagram(d_in, n + 3 * size_step()) + 3 * x_spare() + x_timer(
             n + 3 * size_step(),
         ) + x_drain() + x_transmit(d_out, n + 4 * size_step())
     } else {
-        x_datagram(d_in, n) + x_spare() + x_timer(n + size_step()) + x_drain() + x_transmit(d_out, n + 2 * size_step())
+        x_datagram(d_in, n + size_step()) + 3 * x_spare() + x_timer(n + size_step()) + x_drain() + x_transmit(d_out, n + 2 * size_step())
     }
 }
 
@@ -2455,7 +2456,7 @@ pub proof fn lemma_two_fit(due: bool, d_in: nat, d_out: nat, n: nat)
     let c = c_turn_byte();
     assert(c * (d_in + 1) + c * d_out == c * (d_in + d_out + 1)) by (nonlinear_arith);
     lemma_x_drain_bound();
-    assert(x_two(due, d_in, d_out, n) <= c * (d_in + d_out + 1) + 5 * u + 2 * p * q + x_clash() + x_spare() + 2 * x_drain()) by {
+    assert(x_two(due, d_in, d_out, n) <= c * (d_in + d_out + 1) + 5 * u + 2 * p * q + x_clash() + 3 * x_spare() + 2 * x_drain()) by {
         assert(x_transmit(0, m) == u + p * q) by (nonlinear_arith)
             requires
                 x_transmit(0, m) == c * 0 + (u + p * q),
@@ -2481,7 +2482,7 @@ pub proof fn lemma_two_fit(due: bool, d_in: nat, d_out: nat, n: nat)
             c_turn_level() == 4 * sl,
             y == sl * (l + 1),
     ;
-    assert(5 * u + x_clash() + x_spare() <= 3 * t);
+    assert(5 * u + x_clash() + 3 * x_spare() <= 3 * t);
     assert(q <= tp);
     assert(2 * p * q <= 2 * p * tp) by (nonlinear_arith)
         requires
@@ -2496,7 +2497,7 @@ pub proof fn lemma_half_left(n0: nat, n1: nat, out: nat)
         n1 <= n_max(),
         out <= out_max(),
     ensures
-        x_timer(n0) + x_clash() + x_drain() + x_transmit(out, n1) + x_half_max() <= X_TURN(),
+        x_timer(n0) + x_clash() + x_drain() + x_transmit(out, n1) + x_half_max() + 2 * x_spare() <= X_TURN(),
 {
     lemma_x_mono(n0, n_max());
     lemma_x_mono(n1, n_max());
@@ -2529,8 +2530,8 @@ pub proof fn lemma_half_left(n0: nat, n1: nat, out: nat)
             q <= tp,
     ;
     assert(2 * p * tp == p * tp + p * tp) by (nonlinear_arith);
-    assert(5 * u + x_clash() + x_spare() + 2 * x_drain() + 2 * (c * out_max()) <= 3 * t + c * full);
-    assert(x_transmit(out_max(), n_max()) + x_drain() + x_half_max() + u + x_clash() <= X_TURN());
+    assert(5 * u + x_clash() + 3 * x_spare() + 2 * x_drain() + 2 * (c * out_max()) <= 3 * t + c * full);
+    assert(x_transmit(out_max(), n_max()) + x_drain() + x_half_max() + 2 * x_spare() + u + x_clash() <= X_TURN());
 }
 
 /// The halves' costs, each at the size it ran at, sum to at most `x_two`; `n2`: the size after the first half, `n4` at the
@@ -2540,15 +2541,14 @@ pub proof fn lemma_two_sum(due: bool, d_in: nat, o1: nat, o2: nat, n0: nat, n1: 
         due ==> n1 <= n0 + size_step() && n2 <= n1 + size_step() && n4 <= n2 + 2 * size_step(),
         !due ==> n2 == n0 && o1 == 0 && n4 <= n2 + 2 * size_step(),
     ensures
-        (if due { x_timer(n0) + x_clash() + x_drain() + x_transmit(o1, n1) } else { 0 }) + x_datagram(d_in, n2) + x_spare() + x_timer(
-            n2 + size_step()) + x_drain() + x_transmit(o2, n4) <= x_two(due, d_in, o1 + o2, n0),
+        (if due { x_timer(n0) + x_clash() + x_drain() + x_transmit(o1, n1) } else { 0 }) + x_datagram(d_in, n2 + size_step()) + 3 * x_spare()
+            + x_timer(n2 + size_step()) + x_drain() + x_transmit(o2, n4) <= x_two(due, d_in, o1 + o2, n0),
 {
     let c = c_turn_byte();
     assert(c * o1 + c * o2 == c * (o1 + o2)) by (nonlinear_arith);
     let s = size_step();
     if due {
         lemma_x_mono(n1, n0 + s);
-        lemma_x_mono(n2, n0 + 2 * s);
         lemma_x_mono(n2 + s, n0 + 3 * s);
         lemma_x_mono(n4, n0 + 4 * s);
         assert(x_transmit(o1, n0 + s) == c * o1 + x_polls(n0 + s));
@@ -2558,6 +2558,7 @@ pub proof fn lemma_two_sum(due: bool, d_in: nat, o1: nat, o2: nat, n0: nat, n1: 
         ;
     } else {
         lemma_x_mono(n4, n0 + 2 * s);
+        lemma_x_mono(n2 + s, n0 + s);
     }
 }
 

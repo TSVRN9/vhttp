@@ -716,6 +716,8 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
             forall|c: ConnId| #[trigger] old(self).v@.slots.contains_key(c) && route_spec(old(self).v@.route, d@)
                 == quic::route::SpecRoute::Existing(c) ==> (r.0 matches Some(x) ==> x == c),
             route_spec(old(self).v@.route, d@) is VersionNegotiation ==> r.0 is None,
+            calls_capped::<S, R>() && route_spec(old(self).v@.route, d@) is VersionNegotiation ==> final(b).asked() <= old(b).asked()
+                + quic::api_spec::mem_ask::m_vn(),
             old(b).n() - final(b).n() <= x_datagram(d@.len() as nat, old(self).v@.size),
             calls_capped::<S, R>() ==> final(b).asked() <= old(b).asked() + m_datagram(d@.len()),
     {

@@ -508,6 +508,8 @@ struct MockIo {
     draws: u64,
     /// Every byte drawn is this one, so no two connection IDs of a draw differ.
     flat: Option<u8>,
+    /// The same of the first pool's public bytes alone: no timer unit gets IDs, and the two pools still share none.
+    flat_first: Option<u8>,
     idle: u32,
     /// Every `send` fails, as a full or unreachable socket's does.
     down: bool,
@@ -523,7 +525,7 @@ struct MockIo {
 
 impl MockIo {
     fn new() -> MockIo {
-        MockIo { inq: VecDeque::new(), out: Vec::new(), now: 0, draws: 0, flat: None, idle: 0, down: false, waits: Vec::new(), polls: 0, stop: false, until: None }
+        MockIo { inq: VecDeque::new(), out: Vec::new(), now: 0, draws: 0, flat: None, flat_first: None, idle: 0, down: false, waits: Vec::new(), polls: 0, stop: false, until: None }
     }
 }
 
@@ -564,6 +566,9 @@ impl Io for MockIo {
         for (i, x) in [&mut out.open[..], &mut out.sec, &mut more.open, &mut more.sec].into_iter().flatten().enumerate() {
             *x = (self.draws.wrapping_mul(37) as u8).wrapping_add((i as u8).wrapping_mul(11)) ^ (self.draws >> 8) as u8;
             *x = self.flat.unwrap_or(*x);
+        }
+        if let Some(x) = self.flat_first {
+            out.open.fill(x);
         }
     }
     fn stopped(&mut self) -> bool {
@@ -1132,6 +1137,72 @@ fn a_validation_over_is_acted_on_before_a_part() {
         }
     }
     assert!(told, "no GOAWAY at the address the connection is on");
+}
+
+/// A draw with no IDs for the timer unit ahead of a backlog step puts the step off: nothing is taken or sent, and the next
+/// draw runs it.
+#[test]
+fn a_backlog_step_without_ids_is_put_off() {
+    let (mut r, mut c, from, mut got) = (Rig::new(), Client::new(), addr(52020), Vec::new());
+    handshake(&mut r, &mut c, &from, &mut got);
+    let frames = vec![stream(2, 0, &[0x00, 0x04, 0x00], false), stream(0, 0, &get(), true), stream(4, 0, &get(), true)];
+    let ds = c.datagrams(Some(frames));
+    // one turn takes them, sends the first response and leaves the second to a backlog step
+    r.io.inq.extend(ds.into_iter().map(|d| (d, from)));
+    r.turn();
+    assert!(r.io.inq.is_empty());
+    for (d, _) in std::mem::take(&mut r.io.out) {
+        absorb_all(&mut c, &[d], &mut got);
+    }
+    assert!(got.iter().all(|(id, _)| *id != 4), "no backlog step left to put off");
+    // its probe timeout passes with the step still waiting
+    r.io.now += 1_500_000;
+    r.io.flat_first = Some(0xaa);
+    r.turn();
+    assert!(r.io.out.is_empty(), "a step was taken on a draw with no IDs for its timer");
+    r.io.flat_first = None;
+    r.turn();
+    for (d, _) in std::mem::take(&mut r.io.out) {
+        absorb_all(&mut c, &[d], &mut got);
+    }
+    check_response(&got.iter().find(|(id, _)| *id == 4).expect("the step was not run on the next draw").1);
+}
+
+/// The work's connection has a timer due and is not the one the turn's first half served: its unit runs ahead of the work,
+/// and what it queued is sent in the same turn, though the datagram itself (junk) asks for nothing.
+#[test]
+fn a_timer_served_ahead_of_the_work_is_sent_in_its_turn() {
+    let (mut r, mut other, mut c) = (Rig::new(), Client::with_odcid([7; 8]), Client::without_cid());
+    let (o, a) = (addr(52030), addr(52031));
+    let mut got = Vec::new();
+    // two flights out and unanswered, `other`'s probe timeout the earlier one
+    for (from, ds) in [(o, other.datagrams(None)), (a, c.datagrams(None))] {
+        r.io.inq.extend(ds.into_iter().map(|d| (d, from)));
+        r.io.until = Some(0);
+        while !r.io.inq.is_empty() {
+            r.turn();
+        }
+        for _ in 0..3 {
+            r.turn();
+        }
+        r.io.until = None;
+        r.io.now += 1_000;
+    }
+    for (d, to) in std::mem::take(&mut r.io.out) {
+        if to.b == a.b {
+            absorb_all(&mut c, &[d], &mut got);
+        }
+    }
+    r.io.now += 2_000_000;
+    let mut junk = vec![0x40];
+    junk.extend_from_slice(&c.dcid);
+    junk.extend_from_slice(&[0x5a; 40]);
+    r.io.inq.push_back((junk, a));
+    r.turn();
+    assert!(r.io.inq.is_empty(), "the datagram was not this turn's work");
+    let to: Vec<_> = r.io.out.iter().map(|(_, t)| t.b).collect();
+    assert!(to.contains(&o.b), "the first half's probe was not sent");
+    assert!(to.contains(&a.b), "the probe served ahead of the work was not sent");
 }
 
 #[test]
