@@ -74,20 +74,19 @@ use quic::datagram::SpecOutDatagram;
 use quic::api_spec::conn_vocab::unfold::lemma_unfold_v_out_log;
 verus! {
 
-/// Only a `transmit` of its own slot adds to what a connection has logged.
 #[verifier::spinoff_prover]
-pub(crate) proof fn lemma_late_grows(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, k: int, c: ConnId)
+pub(crate) proof fn lemma_late_grows(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, k: int, i: int, c: ConnId, d: int)
     requires
         server_ok_run(h, cfg, run, units),
         run_ok(h, cfg, run, units),
-        0 <= k < units.len(),
-        run[k].slots.contains_key(c) && run[k + 1].slots.contains_key(c),
-        run[k].slots[c].q.h3s.conn.v_out_log().len() < run[k + 1].slots[c].q.h3s.conn.v_out_log().len(),
+        i < units.len(),
+        logged_by(run, k, i, c, d),
     ensures
         sends_in(units, k, c),
 {
     hide(server_ok_run);
     hide(run_ok);
+    reveal(logged_by);
     reveal(sends_in);
     if !(units[k] is Transmit && units[k]->slot == c) {
         lemma_quiet_sent(h, cfg, run, units, k, c);
@@ -129,8 +128,36 @@ pub(crate) proof fn lemma_log_len(p: SpecQuicServer, q: SpecQuicServer)
     assert(sent_log(q).len() == q.h3s.conn.v_out_log().len());
 }
 
-/// Unit `k` of slot `c`, before view `i`, logged datagram `d`: it is a `transmit`, and the lives of views `k` and `k + 1` are those the acts `a`
-/// of view `i` go on from.
+/// Unit `k` of slot `c`, before view `i`, logged datagram `d`. Opaque: with it open, any goal is dear.
+#[verifier::opaque]
+pub open spec fn logged_by(run: Seq<SpecServer>, k: int, i: int, c: ConnId, d: int) -> bool {
+    &&& 0 <= k < i && stays(run, c, k, i)
+    &&& run[k].slots.contains_key(c) && run[k + 1].slots.contains_key(c)
+    &&& run[k].slots[c].q.h3s.conn.v_out_log().len() <= d < run[k + 1].slots[c].q.h3s.conn.v_out_log().len()
+}
+
+#[verifier::spinoff_prover]
+pub(crate) proof fn lemma_late_logged(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, i: int, c: ConnId, j: int, d: int) -> (k: int)
+    requires
+        explained(h, cfg, run, units),
+        server_ok_run(h, cfg, run, units),
+        0 <= i < units.len(),
+        run[i].slots.contains_key(c),
+        led_of(run, units, i).0.who.contains_key(c) && led_of(run, units, i).0.who[c] == j,
+        0 <= d < sents(led_of(run, units, i).0.ls[j].acts).len(),
+    ensures
+        logged_by(run, k, i, c, d),
+{
+    hide(server_ok_run);
+    lemma_late_log(h, cfg, run, units, i, c);
+    let k = lemma_dgram_unit(h, cfg, run, units, i, c, d);
+    assert(logged_by(run, k, i, c, d)) by {
+        reveal(logged_by);
+    }
+    k
+}
+
+/// The unit that logged it is a `transmit` of the slot.
 #[verifier::spinoff_prover]
 pub(crate) proof fn lemma_late_sender(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, i: int, c: ConnId, j: int, d: int) -> (k: int)
     requires
@@ -142,16 +169,13 @@ pub(crate) proof fn lemma_late_sender(h: Seq<Ev>, cfg: SpecConfig, run: Seq<Spec
         led_of(run, units, i).0.who.contains_key(c) && led_of(run, units, i).0.who[c] == j,
         0 <= d < sents(led_of(run, units, i).0.ls[j].acts).len(),
     ensures
-        0 <= k < i && stays(run, c, k, i),
-        run[k].slots.contains_key(c) && run[k + 1].slots.contains_key(c),
+        logged_by(run, k, i, c, d),
         sends_in(units, k, c),
-        run[k].slots[c].q.h3s.conn.v_out_log().len() <= d < run[k + 1].slots[c].q.h3s.conn.v_out_log().len(),
 {
     hide(server_ok_run);
     hide(run_ok);
-    lemma_late_log(h, cfg, run, units, i, c);
-    let k = lemma_dgram_unit(h, cfg, run, units, i, c, d);
-    lemma_late_grows(h, cfg, run, units, k, c);
+    let k = lemma_late_logged(h, cfg, run, units, i, c, j, d);
+    lemma_late_grows(h, cfg, run, units, k, i, c, d);
     k
 }
 
@@ -185,6 +209,63 @@ pub(crate) proof fn lemma_late_lives(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecS
 
 /// The first close, in the run's acts `a` of the life: unit `k` of slot `c` sent it, datagram `d`.
 #[verifier::spinoff_prover]
+pub(crate) proof fn lemma_late_at_time(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ts: Seq<Life>, k: int, i: int, c: ConnId, j: int, na: int, d: int, app: bool, code: u64)
+    requires
+        run_told(h, cfg, run, units, ts),
+        explained(h, cfg, run, units),
+        server_ok_run(h, cfg, run, units),
+        run_ok(h, cfg, run, units),
+        0 <= i < units.len(),
+        run[i].slots.contains_key(c),
+        led_of(run, units, i).0.who.contains_key(c) && led_of(run, units, i).0.who[c] == j,
+        close_sent_at(h, led_of(run, units, i).0.ls[j].acts, na, d, app, code),
+        logged_by(run, k, i, c, d),
+    ensures
+        time_of(h, led_of(run, units, i).0.ls[j].acts.take(na)) == run[k].last_now,
+{
+    hide(server_ok_run);
+    hide(run_ok);
+    reveal(logged_by);
+    let a = led_of(run, units, i).0.ls[j].acts;
+    lemma_late_dgram(h, a, na, d);
+    lemma_late_lives(h, cfg, run, units, ts, k, i, c, j);
+    let (b0, b) = (led_of(run, units, k).0.ls[j].acts, led_of(run, units, k + 1).0.ls[j].acts);
+    lemma_late_index(a, b0, b, na, d);
+    lemma_turn_step(h, cfg, run, units, ts, k, c, j, na);
+    assert(a.take(na) =~= b.take(na)) by {
+        assert(a.take(b.len() as int) =~= b);
+    }
+}
+
+/// The first close, in the run's acts `a` of the life: unit `k` of slot `c` sent it, datagram `d`.
+#[verifier::spinoff_prover]
+pub(crate) proof fn lemma_late_is_first(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ts: Seq<Life>, k: int, i: int, c: ConnId, j: int, na: int, d: int, app: bool, code: u64)
+    requires
+        run_told(h, cfg, run, units, ts),
+        explained(h, cfg, run, units),
+        server_ok_run(h, cfg, run, units),
+        run_ok(h, cfg, run, units),
+        0 <= i < units.len(),
+        run[i].slots.contains_key(c),
+        led_of(run, units, i).0.who.contains_key(c) && led_of(run, units, i).0.who[c] == j,
+        close_sent_at(h, led_of(run, units, i).0.ls[j].acts, na, d, app, code),
+        logged_by(run, k, i, c, d),
+    ensures
+        first_choice(run[k + 1].slots[c].q.h3s.conn, d, app, code),
+{
+    hide(server_ok_run);
+    hide(run_ok);
+    reveal(logged_by);
+    let a = led_of(run, units, i).0.ls[j].acts;
+    lemma_late_dgram(h, a, na, d);
+    lemma_late_lives(h, cfg, run, units, ts, k, i, c, j);
+    let (b0, b) = (led_of(run, units, k).0.ls[j].acts, led_of(run, units, k + 1).0.ls[j].acts);
+    lemma_late_index(a, b0, b, na, d);
+    lemma_late_choice(h, run[k + 1].slots[c].q, a, b, na, d, app, code);
+}
+
+/// The first close, in the run's acts `a` of the life: unit `k` of slot `c` sent it, datagram `d`.
+#[verifier::spinoff_prover]
 pub(crate) proof fn lemma_late_found(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ts: Seq<Life>, i: int, c: ConnId, j: int, na: int, d: int, app: bool, code: u64) -> (k: int)
     requires
         run_told(h, cfg, run, units, ts),
@@ -196,9 +277,8 @@ pub(crate) proof fn lemma_late_found(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecS
         led_of(run, units, i).0.who.contains_key(c) && led_of(run, units, i).0.who[c] == j,
         close_sent_at(h, led_of(run, units, i).0.ls[j].acts, na, d, app, code),
     ensures
-        0 <= k < i && stays(run, c, k, i),
+        logged_by(run, k, i, c, d),
         sends_in(units, k, c),
-        run[k].slots[c].q.h3s.conn.v_out_log().len() <= d < run[k + 1].slots[c].q.h3s.conn.v_out_log().len(),
         first_choice(run[k + 1].slots[c].q.h3s.conn, d, app, code),
         time_of(h, led_of(run, units, i).0.ls[j].acts.take(na)) == run[k].last_now,
 {
@@ -207,21 +287,8 @@ pub(crate) proof fn lemma_late_found(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecS
     let a = led_of(run, units, i).0.ls[j].acts;
     lemma_late_dgram(h, a, na, d);
     let k = lemma_late_sender(h, cfg, run, units, i, c, j, d);
-    lemma_late_lives(h, cfg, run, units, ts, k, i, c, j);
-    lemma_who_back(h, cfg, run, units, k, i, c);
-    lemma_who_back(h, cfg, run, units, k + 1, i, c);
-    lemma_late_log(h, cfg, run, units, k, c);
-    lemma_late_log(h, cfg, run, units, k + 1, c);
-    let (b0, b) = (led_of(run, units, k).0.ls[j].acts, led_of(run, units, k + 1).0.ls[j].acts);
-    lemma_late_index(a, b0, b, na, d);
-    lemma_turn_step(h, cfg, run, units, ts, k, c, j, na);
-    assert(b[na] == a[na]) by {
-        assert(a.take(b.len() as int)[na] == b[na]);
-    }
-    assert(a.take(na) =~= b.take(na)) by {
-        assert(a.take(b.len() as int) =~= b);
-    }
-    lemma_late_choice(h, run[k + 1].slots[c].q, a, b, na, d, app, code);
+    lemma_late_at_time(h, cfg, run, units, ts, k, i, c, j, na, d, app, code);
+    lemma_late_is_first(h, cfg, run, units, ts, k, i, c, j, na, d, app, code);
     k
 }
 
@@ -687,9 +754,25 @@ pub(crate) proof fn lemma_late_why(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecSer
     }
 }
 
-/// Kept for less than the acts say: the connection's wait for the client had run out.
+/// What the unit that ended the connection gives of its life. Opaque: these lemmas are near their limit.
+#[verifier::opaque]
+pub open spec fn then_given(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, z: Life, f: Seq<Act>, m: int, i: int, c: ConnId, v: int, n: int, x: Addr) -> bool {
+    let e = z.acts.drop_last();
+    &&& late_end_unit(run, units, m, i, c)
+    &&& counts_seen(h, cfg, z, f, run[m].slots[c], run[m].last_now, x)
+    &&& their_mad(tls(h, cfg, z, f).1) != 25_000
+    &&& kept_for(h, cfg, z, e.take(n + 1), false) == kept_for(h, cfg, z, f, false)
+    &&& time_of(h, e) == run[i].last_now
+}
+
+/// The connection is kept, at view `i`, till a time not yet come.
+#[verifier::opaque]
+pub open spec fn long_kept(run: Seq<SpecServer>, units: Seq<Unit>, i: int, c: ConnId) -> bool {
+    exists|d: int| d > run[i].last_now && #[trigger] state_told(run[i].hist, run[i].last_now, since_to(run, units, i, c, Some(d), None), run[i].slots[c].q.h3s.conn)
+}
+
 #[verifier::spinoff_prover]
-pub(crate) proof fn lemma_late_waits(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ts: Seq<Life>, ls: Seq<Life>, j: int, x: Addr, i: int, c: ConnId, v: int, n: int)
+pub(crate) proof fn lemma_late_given(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ts: Seq<Life>, ls: Seq<Life>, j: int, x: Addr, i: int, c: ConnId, v: int, n: int) -> (r: (int, Seq<Act>))
     requires
         crate::gone_lift::lift_from(h, cfg, run, units, ts, ls, j, x, i, c),
         0 <= j < ts.len(),
@@ -701,7 +784,7 @@ pub(crate) proof fn lemma_late_waits(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecS
             time_of(h, e.take(n + 1)) + kept_for(h, cfg, ls[j], e.take(n + 1), false) > time_of(h, e)
         }),
     ensures
-        exists|w: int| #[trigger] waited_at(h, cfg, ls[j], ls[j].acts.drop_last(), w),
+        then_given(h, cfg, run, units, ls[j], r.1, r.0, i, c, v, n, x),
 {
     hide(server_ok_run);
     reveal(crate::gone_lift::lift_from);
@@ -722,13 +805,116 @@ pub(crate) proof fn lemma_late_waits(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecS
         reveal(late_end_unit);
     }
     let f = lemma_late_then(h, cfg, run, units, ts, ls, m, i, c, j, va, v, n, x);
+    assert(then_given(h, cfg, run, units, z, f, m, i, c, v, n, x)) by {
+        reveal(then_given);
+    }
+    (m, f)
+}
+
+#[verifier::spinoff_prover]
+pub(crate) proof fn lemma_late_kept_on(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ts: Seq<Life>, ls: Seq<Life>, j: int, x: Addr, i: int, c: ConnId, v: int, n: int)
+    requires
+        crate::gone_lift::lift_from(h, cfg, run, units, ts, ls, j, x, i, c),
+        0 <= j < ts.len(),
+        one_address(h, ls[j], x),
+        crate::gone_idle::clocked(h, ls[j]),
+        late_at(h, cfg, ls[j], ls[j].acts.drop_last(), v, n),
+        ({
+            let e = ls[j].acts.drop_last();
+            time_of(h, e.take(n + 1)) + kept_for(h, cfg, ls[j], e.take(n + 1), false) > time_of(h, e)
+        }),
+    ensures
+        long_kept(run, units, i, c),
+{
+    let (m, f) = lemma_late_given(h, cfg, run, units, ts, ls, j, x, i, c, v, n);
+    lemma_late_long_from(h, cfg, run, units, ts, ls, j, x, i, c, v, n, m, f);
+}
+
+#[verifier::spinoff_prover]
+pub(crate) proof fn lemma_late_long_from(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ts: Seq<Life>, ls: Seq<Life>, j: int, x: Addr, i: int, c: ConnId, v: int, n: int, m: int, f: Seq<Act>)
+    requires
+        crate::gone_lift::lift_from(h, cfg, run, units, ts, ls, j, x, i, c),
+        0 <= j < ts.len(),
+        one_address(h, ls[j], x),
+        crate::gone_idle::clocked(h, ls[j]),
+        late_at(h, cfg, ls[j], ls[j].acts.drop_last(), v, n),
+        ({
+            let e = ls[j].acts.drop_last();
+            time_of(h, e.take(n + 1)) + kept_for(h, cfg, ls[j], e.take(n + 1), false) > time_of(h, e)
+        }),
+        then_given(h, cfg, run, units, ls[j], f, m, i, c, v, n, x),
+    ensures
+        long_kept(run, units, i, c),
+{
+    hide(server_ok_run);
+    reveal(crate::gone_lift::lift_from);
+    reveal(then_given);
+    let z = ls[j];
+    let e = z.acts.drop_last();
+    let a = led_of(run, units, i).0.ls[j].acts;
+    assert(a == ts[j].acts.drop_last());
+    assert(strip(a) == strip(e) && starts(a) && starts(e));
+    assert(run_told(h, cfg, run, units, ts));
+    assert(explained(h, cfg, run, units) && server_ok_run(h, cfg, run, units) && run_ok(h, cfg, run, units)) by {
+        reveal(run_told);
+        reveal(explained);
+    }
     let (na, d, app, code) = lemma_late_in_run(h, a, e, n);
     let k = lemma_late_found(h, cfg, run, units, ts, i, c, j, na, d, app, code);
     reveal(sends_in);
+    reveal(logged_by);
     let s = lemma_late_long(h, cfg, run, units, z, f, m, i, k, c, d, app, code, x);
+    let till = late_end(run, k, s);
+    assert(till > run[i].last_now);
+    assert(long_kept(run, units, i, c)) by {
+        reveal(long_kept);
+    }
+}
+
+#[verifier::spinoff_prover]
+pub(crate) proof fn lemma_late_waits(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ts: Seq<Life>, ls: Seq<Life>, j: int, x: Addr, i: int, c: ConnId, v: int, n: int)
+    requires
+        crate::gone_lift::lift_from(h, cfg, run, units, ts, ls, j, x, i, c),
+        0 <= j < ts.len(),
+        one_address(h, ls[j], x),
+        crate::gone_idle::clocked(h, ls[j]),
+        late_at(h, cfg, ls[j], ls[j].acts.drop_last(), v, n),
+        ({
+            let e = ls[j].acts.drop_last();
+            time_of(h, e.take(n + 1)) + kept_for(h, cfg, ls[j], e.take(n + 1), false) > time_of(h, e)
+        }),
+    ensures
+        exists|w: int| #[trigger] waited_at(h, cfg, ls[j], ls[j].acts.drop_last(), w),
+{
+    lemma_late_kept_on(h, cfg, run, units, ts, ls, j, x, i, c, v, n);
+    lemma_late_timed_out(h, cfg, run, units, ts, ls, j, x, i, c, v, n);
+}
+
+#[verifier::spinoff_prover]
+pub(crate) proof fn lemma_late_timed_out(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ts: Seq<Life>, ls: Seq<Life>, j: int, x: Addr, i: int, c: ConnId, v: int, n: int)
+    requires
+        crate::gone_lift::lift_from(h, cfg, run, units, ts, ls, j, x, i, c),
+        0 <= j < ts.len(),
+        one_address(h, ls[j], x),
+        crate::gone_idle::clocked(h, ls[j]),
+        late_at(h, cfg, ls[j], ls[j].acts.drop_last(), v, n),
+        ({
+            let e = ls[j].acts.drop_last();
+            time_of(h, e.take(n + 1)) + kept_for(h, cfg, ls[j], e.take(n + 1), false) > time_of(h, e)
+        }),
+        long_kept(run, units, i, c),
+    ensures
+        exists|w: int| #[trigger] waited_at(h, cfg, ls[j], ls[j].acts.drop_last(), w),
+{
+    reveal(crate::gone_lift::lift_from);
+    reveal(long_kept);
+    let e = ls[j].acts.drop_last();
+    let a = led_of(run, units, i).0.ls[j].acts;
+    assert(a == ts[j].acts.drop_last());
+    assert(run_told(h, cfg, run, units, ts));
+    let till = choose|d: int| d > run[i].last_now && #[trigger] state_told(run[i].hist, run[i].last_now, since_to(run, units, i, c, Some(d), None), run[i].slots[c].q.h3s.conn);
     lemma_why_blind(h, a, e, 0);
-    lemma_late_why(h, cfg, run, units, ts, i, c, a, late_end(run, k, s));
-    assert(!(late_end(run, k, s) <= run[i].last_now));
+    lemma_late_why(h, cfg, run, units, ts, i, c, a, till);
     assert(!(exists|g: PacketKind| #[trigger] count_of(pkts(h, a), g) >= spent_count(g)));
     assert(!asked_ever(h, a));
     let w = choose|w: int| #[trigger] timed_slot(run, units, w, i, c);
