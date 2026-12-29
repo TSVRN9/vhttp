@@ -1500,7 +1500,7 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
                     quic::api_spec::conn_fed::lemma_fed_kept(v0.h3s.conn, self.s.view().conn, None, 0);
                 }
             }
-            // Row closed-wake: the teardown the retired connection holds, freed whole.
+            // Closed teardown: the teardown the retired connection holds, freed whole.
             let ghost h1 = self.s.view();
             let ghost d1 = h1.conn;
             proof {

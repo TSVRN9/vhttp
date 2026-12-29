@@ -298,7 +298,7 @@ pub open spec fn conn_ended_less(old: SpecConn, new: SpecConn) -> bool {
         &&& v_rec_measure(new) <= v_rec_measure(old)
         // A retired one stays retired: no stream, CRYPTO byte or undelivered event comes back.
         &&& old.v_closed_retired() ==> new.v_closed_retired()
-        // Row closed-wake: 1-RTT records moved to the teardown do not come back.
+        // Closed teardown: 1-RTT records moved to the teardown do not come back.
         &&& !crate::conn::rec_view::v_rec_left(old) ==> !crate::conn::rec_view::v_rec_left(new)
     }
 }

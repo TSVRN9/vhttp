@@ -134,7 +134,7 @@ pub proof fn lemma_left_backlog(v0: SpecQuicServer, va: SpecQuicServer, v1: Spec
     ensures
         quic::conn::conn_cids_by(v0.h3s.conn, v4.h3s.conn, qs_rand_cids(r)),
         qs_left_kept(v0, v4),
-        // Row closed-wake: `backlog_step` left no 1-RTT record of a Closed one outside its teardown, and none comes back.
+        // Closed teardown: `backlog_step` left no 1-RTT record of a Closed one outside its teardown, and none comes back.
         v0.h3s.conn.v_phase_spec() is Closed ==> !quic::conn::v_rec_left(v4.h3s.conn),
         // and h3 of a retired one tracks no stream when it ends.
         v0.h3s.conn.v_phase_spec() is Closed && v0.h3s.conn.v_closed_retired() ==> h3_droppable(v4.h3s.h3),
@@ -347,7 +347,7 @@ pub proof fn lemma_left_idle(a: SpecQuicServer, b: SpecQuicServer)
     lemma_left_none(b);
 }
 
-/// Row closed-wake: a retired connection with no record, and no 1-RTT space left to discard, has no backlog after a pump
+/// Closed teardown: a retired connection with no record, and no 1-RTT space left to discard, has no backlog after a pump
 /// and calls that leave no teardown.
 pub proof fn lemma_pumped_out(q0: SpecQuicServer, q1: SpecQuicServer, q2: SpecQuicServer, now: u64, r: SpecRand, ev: Seq<AppEvent>,
     p: (nat, nat, nat))

@@ -649,7 +649,7 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
         }
     }
 
-    /// A retired Closed connection's teardown freed whole (`ConnApi::free_closed`, row closed-wake).
+    /// A retired Closed connection's teardown freed whole (`ConnApi::free_closed`).
     pub fn free_closed(&mut self, Tracked(b): Tracked<&mut Budget>)
         requires
             old(self).wf(),

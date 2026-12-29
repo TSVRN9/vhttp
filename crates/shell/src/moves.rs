@@ -70,7 +70,7 @@ pub open spec fn shut(v: SpecServer, c: ConnId) -> bool {
 }
 
 /// The server has `d` of slot `c` in hand at view `v`: the slot is queued, or its timer is due. All else a turn does before it ends.
-/// A Closed connection's end is owed by time and queued: its second pump drops it (`lemma_shut`, row closed-wake).
+/// A Closed connection's end is owed by time and queued: its second pump drops it (`lemma_shut`).
 pub open spec fn keeps(v: SpecServer, c: ConnId, d: Duty) -> bool {
     uses(d) && v.backlog.contains(c) || by_time(d) && slot_due(v, c, v.last_now) || d is Wake && shut(v, c) && v.backlog.contains(c)
 }
@@ -663,7 +663,7 @@ proof fn lemma_queued(r: Run, h: Seq<Ev>, cfg: SpecConfig, l: Life, c: ConnId, d
 }
 
 // =====================================================================================================================
-// A Closed connection's end (row closed-wake)
+// A Closed connection's end (docs/rca/2026-12-29-closed-drained-one-entry-a-pump.md)
 // =====================================================================================================================
 
 /// The last step before `k` that read the clock: no turn after it, up to `k`.

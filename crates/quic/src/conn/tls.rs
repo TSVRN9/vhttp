@@ -1546,7 +1546,7 @@ impl Connection {
         }
     }
 
-    /// Every teardown slot freed (row closed-wake): `free_teardown_body_b` until none is pending, at most
+    /// Every teardown slot freed (docs/rca/2026-12-29-closed-drained-one-entry-a-pump.md): `free_teardown_body_b` until none is pending, at most
     /// `td_units_max` steps of `B_PUMP` each.
     #[verifier::spinoff_prover]
     pub(super) fn free_closed_b(&mut self, Tracked(bud): Tracked<&mut Budget>)

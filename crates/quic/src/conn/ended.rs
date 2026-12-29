@@ -23,7 +23,7 @@ pub open spec fn conn_left(v: SpecConn) -> nat {
 pub open spec fn conn_left_ok(v: SpecConn) -> bool {
     v.v_phase_spec() is Closed && v.v_closed_retired() ==> {
         &&& conn_left(v) == 0 <==> !v.v_td_pending() && !v_rec_backlog(v)
-        // Row closed-wake: the recovery's part alone, whatever teardown is left.
+        // Closed teardown: the recovery's part alone, whatever teardown is left.
         &&& v_rec_measure(v) == 0 <==> !v_rec_backlog(v)
     }
 }

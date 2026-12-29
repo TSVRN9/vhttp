@@ -275,7 +275,7 @@ impl H3Conn {
     }
 
     /// Closes the connection and drops every tracked stream, at most `H3_MAX_PEER_STREAMS + H3_MAX_PEER_UNI` of them
-    /// (row closed-wake): `drain_step_b` until none is left.
+    /// (docs/rca/2026-12-29-closed-drained-one-entry-a-pump.md): `drain_step_b` until none is left.
     #[verifier::spinoff_prover]
     pub(super) fn drain_all_b(&mut self, Tracked(bud): Tracked<&mut Budget>)
         requires

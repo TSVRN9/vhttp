@@ -101,7 +101,7 @@ pub open spec fn tail_left(q0: SpecQuicServer, q: SpecQuicServer) -> bool {
     &&& q0.v_conn_spec().v_phase_spec() is Closed ==> !q.v_conn_spec().v_td_pending()
 }
 
-/// Row closed-wake: a retired Closed connection of which loss recovery holds nothing: the next pump drops it.
+/// Closed teardown: a retired Closed connection of which loss recovery holds nothing: the next pump drops it.
 pub open spec fn swept_out(q: SpecQuicServer) -> bool {
     &&& q.v_conn_spec().v_phase_spec() is Closed
     &&& q.v_conn_spec().v_closed_retired()
@@ -264,7 +264,7 @@ pub proof fn lemma_left_kept_moved(a: SpecServer, b: SpecServer)
 #[verifier::opaque]
 pub open spec fn pump_less(a: SpecServer, b: SpecServer, c: ConnId) -> bool {
     &&& ends_at(a, c) && b.slots.contains_key(c) ==> conn_ended(b.slots[c].q) && left_rank(b.slots[c].q) < left_rank(a.slots[c].q)
-    // Row closed-wake: the pump's step alone; the drain after it makes `pump_quick` of it (`lemma_quick_drained`).
+    // Closed teardown: the pump's step alone; the drain after it makes `pump_quick` of it (`lemma_quick_drained`).
     &&& a.slots.contains_key(c) && a.slots[c].q.v_conn_spec().v_phase_spec() is Closed && b.slots.contains_key(c) ==> !swept_out(
         a.slots[c].q,
     ) && retired_left(b.slots[c].q)
@@ -326,7 +326,7 @@ pub open spec fn ended_ok(a: SpecServer, b: SpecServer) -> bool {
         b.slots[c].q,
     ) <= left_rank(a.slots[c].q)
     &&& queued(b)
-    // Row closed-wake: a slot that stays keeps a Closed connection so, and `swept_out` one so.
+    // Closed teardown: a slot that stays keeps a Closed connection so, and `swept_out` one so.
     &&& forall|c: ConnId| #[trigger] b.slots.contains_key(c) && a.slots.contains_key(c) && a.slots[c].q.v_conn_spec().v_phase_spec() is Closed
         ==> b.slots[c].q.v_conn_spec().v_phase_spec() is Closed && (swept_out(a.slots[c].q) ==> swept_out(b.slots[c].q))
 }

@@ -375,7 +375,7 @@ impl Connection {
             final(self).rec_w() <= old(self).rec_w(),
             old(self).rec_pump_spec() ==> final(self).rec_w() < old(self).rec_w(),
             pump_report(old(self).rs.view()) is Some ==> final(self).rec_w() + 2 <= old(self).rec_w(),
-            // Row closed-wake: the pump files no record.
+            // Closed teardown: the pump files no record.
             crate::api::recovery::files_no_one_rtt(old(self).rs.view(), final(self).rs.view()),
             match r {
                 None => final(self).pend@ == old(self).pend@,
@@ -564,7 +564,7 @@ impl Connection {
             final(self).rec_w() <= old(self).rec_w(),
             old(self).rec_pump_spec() ==> final(self).rec_w() < old(self).rec_w(),
             pump_report(old(self).rs.view()) is Some ==> final(self).rec_w() + 2 <= old(self).rec_w(),
-            // Row closed-wake: the pump files no record.
+            // Closed teardown: the pump files no record.
             crate::api::recovery::files_no_one_rtt(old(self).rs.view(), final(self).rs.view()),
             final(self).rx_measure() <= old(self).rx_measure(),
             super::rec_room::pump_round(old(self).rs, final(self).rs),

@@ -2098,7 +2098,7 @@ pub(super) fn rs_loss_pass(r: &mut RecSpaces, k: PacketKind, t: u64, delay: u64,
         final(r).view().loss_time[crate::api::recovery::sp(k)] matches Some(x) ==> t < x || x == u64::MAX,
         forall|k2: PacketKind| crate::api::recovery::sp(k2) != crate::api::recovery::sp(k) ==> #[trigger] final(r).store(k2)
             == old(r).store(k2) && final(r).view().loss_time[crate::api::recovery::sp(k2)] == old(r).view().loss_time[crate::api::recovery::sp(k2)],
-        // Row closed-wake: a timeout files no record.
+        // Closed teardown: a timeout files no record.
         crate::api::recovery::files_no_one_rtt(old(r).view(), final(r).view()),
         lt_ok(*old(r)) ==> lt_ok(*final(r)),
         super::sizes::rs_sub(*old(r), *final(r)),
@@ -2443,7 +2443,7 @@ fn rs_timeout_r(
         forall|k: PacketKind| later(#[trigger] ld_term(final(r).view(), ld_env_of(li, lh, lo, blocked, a, mad), k), t),
         // A.9: a PTO fires exactly when it expired with no loss time set in any space, one per expiry.
         pto_ran(old(r).view(), final(r).view(), ld_env_of(li, lh, lo, blocked, a, mad), t),
-        // Row closed-wake: a timeout files no record.
+        // Closed teardown: a timeout files no record.
         crate::api::recovery::files_no_one_rtt(old(r).view(), final(r).view()),
         lt_ok(*old(r)) ==> lt_ok(*final(r)),
         super::sizes::rs_sub(*old(r), *final(r)),
@@ -2513,7 +2513,7 @@ fn rs_timeout_new(
         final(r).view().cc.dom() == old(r).view().cc.dom(),
         forall|k: PacketKind| later(#[trigger] ld_term(final(r).view(), ld_env_of(li, lh, lo, blocked, a, mad), k), t),
         pto_ran(old(r).view(), final(r).view(), ld_env_of(li, lh, lo, blocked, a, mad), t),
-        // Row closed-wake: a timeout files no record.
+        // Closed teardown: a timeout files no record.
         crate::api::recovery::files_no_one_rtt(old(r).view(), final(r).view()),
         lt_ok(*old(r)) ==> lt_ok(*final(r)),
         super::sizes::rs_sub(*old(r), *final(r)),

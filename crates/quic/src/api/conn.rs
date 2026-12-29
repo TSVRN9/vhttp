@@ -807,7 +807,7 @@ pub trait ConnApi: Sized {
             old(b).n() - final(b).n() <= x_conn(0),
     ;
 
-    /// Everything a retired Closed connection still has to free, freed (row closed-wake): no teardown is left, so only
+    /// Everything a retired Closed connection still has to free, freed (docs/rca/2026-12-29-closed-drained-one-entry-a-pump.md): no teardown is left, so only
     /// its records can keep it from being droppable.
     fn free_closed(&mut self, Tracked(b): Tracked<&mut Budget>)
         requires

@@ -1041,7 +1041,7 @@ pub trait H3ServerApi: Sized {
             old(b).n() - final(b).n() <= x_h3s_bytes(B_PUMP as nat, old(self).mem_len()),
     ;
 
-    /// A retired Closed connection's teardown freed whole (`ConnApi::free_closed`, row closed-wake).
+    /// A retired Closed connection's teardown freed whole (`ConnApi::free_closed`).
     fn free_closed(&mut self, Tracked(b): Tracked<&mut Budget>)
         requires
             old(self).wf(),
@@ -1104,7 +1104,7 @@ pub trait H3ServerApi: Sized {
             r matches Some(p) ==> h3s_next_req(self.view(), p.0),
     ;
 
-    /// h3's teardown once the connection has left Open (ruling QSG-R3; row closed-wake): h3 closed and every tracked
+    /// h3's teardown once the connection has left Open (ruling QSG-R3; docs/rca/2026-12-29-closed-drained-one-entry-a-pump.md): h3 closed and every tracked
     /// stream dropped (`H3Api::drain_all`, a constant number of them), nothing else moved.
     fn drain_h3(&mut self, Tracked(b): Tracked<&mut Budget>)
         requires

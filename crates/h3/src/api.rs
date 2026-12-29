@@ -529,7 +529,8 @@ pub trait H3Api: Sized {
             crate::api_spec::h3_verb::h3_verb_ok(self.view()),
     ;
 
-    /// h3's teardown (ruling QSG-R3; row closed-wake): closes h3 and drops every tracked stream, a constant number of
+    /// h3's teardown (ruling QSG-R3; docs/rca/2026-12-29-closed-drained-one-entry-a-pump.md): closes h3 and drops
+    /// every tracked stream, a constant number of
     /// them (the stream credit), so at a constant cost.
     fn drain_all(&mut self, Tracked(b): Tracked<&mut Budget>)
         requires

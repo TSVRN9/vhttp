@@ -1298,7 +1298,7 @@ impl Connection {
             &&& c.crypto_backlog() <= o.crypto_backlog()
             &&& c.rec_w() <= o.rec_w()
             &&& o.closed_retired() ==> c.closed_retired()
-            // Row closed-wake: 1-RTT records moved to the teardown do not come back.
+            // Closed teardown: 1-RTT records moved to the teardown do not come back.
             &&& !o.rec_left_spec() ==> !c.rec_left_spec()
         }
     }

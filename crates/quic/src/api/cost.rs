@@ -56,7 +56,7 @@ pub closed spec fn x_bstep() -> nat {
     0x15_0000
 }
 
-/// `ConnApi::free_closed`'s bound (row closed-wake): a teardown step of `B_PUMP` for each of the most a Closed
+/// `ConnApi::free_closed`'s bound (docs/rca/2026-12-29-closed-drained-one-entry-a-pump.md): a teardown step of `B_PUMP` for each of the most a Closed
 /// connection can hold (`conn::mem::td_units_max` = 0x41000 of them), a constant (rule 7).
 pub open spec fn x_free_closed() -> nat {
     0x8200_0000
