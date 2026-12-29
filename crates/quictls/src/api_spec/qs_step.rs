@@ -135,6 +135,8 @@ pub open spec fn receive_step(
     ev: Seq<AppEvent>,
 ) -> bool {
     &&& qs_ensures_receive(old, new, d, path, now, r, Seq::empty(), ev)
+    // What an open connection that stays open keeps, before and after.
+    &&& old.v_conn_spec().v_phase_spec() is Open && new.v_conn_spec().v_phase_spec() is Open ==> both_kept(old.v_conn_spec(), new.v_conn_spec())
     &&& ev.len() <= qs_ev_cap()
     &&& exists|s1: SpecQuicServer, s2: SpecQuicServer, s2b: SpecQuicServer, s3: SpecQuicServer, s3c: SpecQuicServer|
         #[trigger] receive_mid_kp(old, d, path, now, r, new, ev, s1, s2, s2b, s3, s3c)
@@ -149,6 +151,8 @@ pub open spec fn receive_step(
     // The streams the client allows us are those its log says.
     &&& few_told(new)
     &&& log_by(old.log, new.log, Some(d), r.tls)
+    // ... and a packet taken after a call of TLS is a 1-RTT packet.
+    &&& super::qs_late::fed_then_app(old.log, new.log)
     // The packets the connection processed are those of its log.
     &&& crate::api_spec::qs_link::rx_pkts(new.v_conn_spec()) == got_pkts(new.log)
     // Its path table keeps its invariant, before and after, so the active path is held (`conn_fed::trs_lawful`; RFC 9000 §8.1).
@@ -489,6 +493,8 @@ pub open spec fn timeout_step(
     ev: Seq<AppEvent>,
 ) -> bool {
     &&& qs_ensures_on_timeout(old, new, now, rand, Seq::empty(), ev)
+    // Its path table keeps its invariant, so the active path is held (`conn_fed::trs_lawful`; RFC 9000 §9).
+    &&& quic::api_spec::conn_fed::trs_lawful(new.v_conn_spec())
     &&& ev.len() <= qs_ev_cap()
     &&& new == (SpecQuicServer { h3s: new.h3s, keys: new.keys, kp: new.kp, sec: new.sec, ..old })
     &&& qs_kp_timeout(old, new, now)

@@ -233,7 +233,7 @@ pub proof fn lemma_left_ack(h: Seq<Ev>, cfg: SpecConfig, l: Life, q: Seq<Act>, y
 }
 
 /// Steps that no frame decides leave the round trip.
-proof fn lemma_idle_rtt(r: LdRun, v: int, j: int)
+pub(crate) proof fn lemma_idle_rtt(r: LdRun, v: int, j: int)
     requires
         ld_ok(r),
         homed(r, 0),

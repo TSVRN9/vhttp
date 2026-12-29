@@ -55,16 +55,18 @@ pub open spec fn win_at(h: Seq<Ev>, run: Seq<SpecServer>, units: Seq<Unit>, k: i
     win_all(h, whole_of(run, units, k)[j], run[k].slots[c].q.h3s.conn.ld.now_state(), run[k].slots[c].addrs)
 }
 
-/// Of each delivered datagram: no answer to a challenge was lost before it (`paths_valid::answers_kept`), and of its packets the road
+/// Of each delivered datagram: on a new path, its life's acts so far count no persistent congestion that did not last
+/// (`paths_heard::lasting_new`, `home_lasting::lasting_views`); no answer to a challenge was lost before it (`paths_valid::answers_kept`), and of its packets the road
 /// hypothesis (RFC 9002 §6.1.2, row mm-path-act) and no answer lost at a frame (`paths_unit::roads_kept`, row mm-past-full).
 #[verifier::opaque]
 pub open spec fn dg_held(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<SpecServer>, units: Seq<Unit>) -> bool {
     forall|i: int, c: ConnId|
         0 <= i < units.len() && led_of(run, units, i).0.who.contains_key(c) && open_led(run, units, i + 1, c) && dg_case(run, units, i, c)
             && carried(h, cfg, ls, run, units, i, c) ==> answers_kept(h, run, units, i, c) && roads_kept(#[trigger] dg_of(cfg, ls, run, units, h, i, c))
+            && lasting_new(h, cfg, ls, run, units, i, c)
 }
 
-/// A unit that hears a datagram otherwise (a pump of the one kept, a datagram on a new path) keeps `carried`, and the controller's
+/// A unit that hears a datagram otherwise (a pump of the one kept, a datagram on a new path that did not move the connection) keeps `carried`, and the controller's
 /// queue the acts' (`paths_q_quiet::queue_at`).
 #[verifier::opaque]
 pub open spec fn open_carried(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<SpecServer>, units: Seq<Unit>) -> bool {
@@ -80,6 +82,7 @@ pub open spec fn dg_held_upto(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: S
     forall|i: int, c: ConnId|
         0 <= i < n && i < units.len() && led_of(run, units, i).0.who.contains_key(c) && open_led(run, units, i + 1, c) && dg_case(run, units, i, c)
             && carried(h, cfg, ls, run, units, i, c) ==> answers_kept(h, run, units, i, c) && roads_kept(#[trigger] dg_of(cfg, ls, run, units, h, i, c))
+            && lasting_new(h, cfg, ls, run, units, i, c)
 }
 
 /// `open_carried` of the units before `n` only.
@@ -327,7 +330,7 @@ proof fn lemma_carried_make(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq
 
 /// Every space in use after the unit, from those before it.
 #[verifier::spinoff_prover]
-proof fn lemma_quiet_spaces(h: Seq<Ev>, cfg: SpecConfig, l: Life, b: Seq<Act>, t: Seq<Act>, r: LdRun, o: int, m: Map<PathId, Addr>)
+pub proof fn lemma_quiet_spaces(h: Seq<Ev>, cfg: SpecConfig, l: Life, b: Seq<Act>, t: Seq<Act>, r: LdRun, o: int, m: Map<PathId, Addr>)
     requires
         quiet_from(h, b, t, r, o, m),
         view_all(h, cfg, l, b, r.at(o), m),
@@ -366,11 +369,14 @@ proof fn lemma_carried_next(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq
         lemma_quiet_carried(h, cfg, ls, run, units, i, c);
     } else if dg_case(run, units, i, c) {
         let g = dg_of(cfg, ls, run, units, h, i, c);
-        assert(answers_kept(h, run, units, i, c) && roads_kept(g));
+        assert(answers_kept(h, run, units, i, c) && roads_kept(g) && lasting_new(h, cfg, ls, run, units, i, c));
         lemma_was_open(h, cfg, run, units, i, c);
         assert(view_all(h, cfg, ls[led_of(run, units, i).0.who[c]], whole_of(run, units, i)[led_of(run, units, i).0.who[c]], run[i].slots[c].q.h3s.conn.ld.now_state(),
             run[i].slots[c].addrs)) by {
             reveal(carried);
+        }
+        assert(pg_queue(h, run, units, i, c)) by {
+            reveal(queue_at);
         }
         lemma_dg_held(h, cfg, ls, run, units, i, c);
         lemma_dg_whole(h, cfg, ls, run, units, i, c);
@@ -389,6 +395,7 @@ proof fn lemma_dg_queue_next(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Se
         led_of(run, units, i).0.who.contains_key(c),
         run[i].slots[c].q.h3s.conn.v_phase_spec() is Open,
         run[i + 1].slots[c].q.h3s.conn.v_phase_spec() is Open,
+        lasting_new(h, cfg, ls, run, units, i, c),
         dg_case(run, units, i, c),
         carried(h, cfg, ls, run, units, i, c),
         dg_of(cfg, ls, run, units, h, i, c).all_held(),
@@ -407,10 +414,15 @@ proof fn lemma_dg_queue_next(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Se
             assert(led_of(run, units, 0).0.who =~= Map::<ConnId, int>::empty());
         }
     }
-    lemma_dg_of(h, cfg, ls, run, units, i, c);
-    assert(crate::slot_paths::addrs_apart(m)) by {
-        reveal(crate::paths_unit::Dg::runs);
+    assert(pg_queue(h, run, units, i, c)) by {
+        reveal(queue_at);
     }
+    lemma_dg_of(h, cfg, ls, run, units, i, c);
+    lemma_open_any(h, cfg, run, units, i, c);
+    assert(run.len() == units.len() + 1) by {
+        reveal(server_ok_run);
+    }
+    lemma_slot_apart(h, cfg, run, units, i, c);
     lemma_apart_at_view(h, cfg, run, units, i, c);
     lemma_ledger_at(h, cfg, run, units, i, c);
     lemma_flying_view(h, cfg, ls[j], a, e, m);

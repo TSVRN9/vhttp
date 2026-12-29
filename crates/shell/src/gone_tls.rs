@@ -67,12 +67,21 @@ pub open spec fn mild_acts(a: Seq<Act>) -> bool {
     forall|v: int| 0 <= v < a.len() ==> mild(#[trigger] a[v])
 }
 
+/// We sent a datagram, `a[n - 1]`, and then opened a packet, `a[j]`, and what TLS had read of the client's max_ack_delay by `n` it kept
+/// to `e`: the parameters were there before the datagram that TLS failed on.
+#[verifier::opaque]
+pub open spec fn read_before(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, e: int) -> bool {
+    exists|n: int, j: int| #![trigger a[n - 1], a[j]]
+        0 < n <= j < e && j < a.len() && a[n - 1] is Sent && a[j] is Opened
+            && forall|k: int| n <= k <= e ==> their_mad(#[trigger] tls(h, cfg, l, a.take(k)).1) == their_mad(tls(h, cfg, l, a.take(e)).1)
+}
+
 /// TLS failed within the first `e` of the acts `a`, nothing having ended the connection before; and the client's max_ack_delay, as far as
-/// TLS had read it then, is at most the default.
+/// TLS had read it then, is at most the default, or it was read before the last datagram.
 pub open spec fn tls_failed_at(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, e: int) -> bool {
     &&& 0 < e <= a.len() && tls(h, cfg, l, a.take(e)).2 is Some
     &&& forall|i: int| 0 <= i < e ==> !ending(h, cfg, l, #[trigger] a.take(i))
-    &&& their_mad(tls(h, cfg, l, a.take(e)).1) <= 25_000
+    &&& their_mad(tls(h, cfg, l, a.take(e)).1) <= 25_000 || read_before(h, cfg, l, a, e)
 }
 
 /// The datagram `h[at]` an opened packet came in.
@@ -672,6 +681,34 @@ proof fn lemma_view_strip(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, uni
     reveal(viewed_tls);
 }
 
+/// The acts `w1` are `w0`, what TLS read in the call that the log ends with, and then `r1`. Closed where it is only handed on.
+#[verifier::opaque]
+spec fn unit_grew(w0: Seq<Act>, w1: Seq<Act>, log: Seq<TlsCall>, from: int, at: int, r: int, r1: Seq<Act>) -> bool {
+    w1 == w0 + (log_acts(log, from, log.len() as int, at, r, w0.len()) + r1)
+}
+
+/// `lemma_new_mild` of what a unit added.
+#[verifier::spinoff_prover]
+proof fn lemma_grew_mild(h: Seq<Ev>, a: Seq<Act>, f0: Seq<Act>, f1: Seq<Act>, w0: Seq<Act>, w1: Seq<Act>, ss: Seq<Act>, log: Seq<TlsCall>,
+    n: int, at: int, r: int, e: int)
+    requires
+        f0.is_prefix_of(f1),
+        strip(f0) == strip(w0),
+        strip(f1) == strip(w1),
+        0 <= n <= log.len(),
+        unit_grew(w0, w1, log, n, at, r, ss),
+        forall|v: int| 0 <= v < ss.len() ==> !((#[trigger] ss[v]) is Opened),
+        mild_acts(a) || mild_last(h, a, e),
+        agree(f1, a),
+        e <= f1.len(),
+    ensures
+        mild_from(f1, f0.len() as int),
+        forall|i: int| n <= i < log.len() ==> (#[trigger] log[i] matches TlsCall::Got { p, .. } ==> mild_frames(p.frames)),
+{
+    reveal(unit_grew);
+    lemma_new_mild(h, a, f0, f1, w0, w1, ss, log, n, at, r, w0.len(), e);
+}
+
 /// What a unit that heard added to the life and to the whole acts.
 #[verifier::spinoff_prover]
 proof fn lemma_unit_step(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, m: int, c: ConnId, j: int) -> (res: (Seq<Act>, int, int))
@@ -692,7 +729,7 @@ proof fn lemma_unit_step(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, unit
             let (r1, at, r) = res;
             let log = run[m + 1].slots[c].q.log;
             &&& f0.is_prefix_of(f1)
-            &&& w1 == w0 + (log_acts(log, run[m].slots[c].q.log.len() as int, log.len() as int, at, r, w0.len()) + r1)
+            &&& unit_grew(w0, w1, log, run[m].slots[c].q.log.len() as int, at, r, r1)
             &&& forall|v: int| 0 <= v < r1.len() ==> !((#[trigger] r1[v]) is Opened)
         }),
 {
@@ -703,6 +740,10 @@ proof fn lemma_unit_step(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, unit
     let (r0, r1) = lemma_unit_parts(h, run[m], units[m], run[m + 1], w, w1, c, j);
     lemma_has_acts(h, cfg, run, units, m, c, j);
     lemma_ender_whole(h, cfg, run, units, m, c, j);
+    // the unit heard, so it was no transmit
+    assert(!crate::judged_run::ends_here(run[m], units[m], run[m + 1], w1, j)) by {
+        reveal(hears);
+    }
     // A unit that ended the connection weaves recovery's acts in: the acts before stay in front.
     assert(f0.is_prefix_of(whole_of(run, units, m + 1)[j])) by {
         let xs = w1.ls[j].acts.skip(w.ls[j].acts.len() as int);
@@ -722,6 +763,10 @@ proof fn lemma_unit_step(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, unit
     assert(w1.ls[j].acts =~= w.ls[j].acts + (r0 + r1));
     assert forall|v: int| 0 <= v < r1.len() implies !((#[trigger] r1[v]) is Opened) by {
         assert(is_said(r1[v]));
+    }
+    assert(unit_grew(w.ls[j].acts, w1.ls[j].acts, run[m + 1].slots[c].q.log, run[m].slots[c].q.log.len() as int, heard_at(run[m], units[m], w, c),
+        draw_ix(run[m].hist), r1)) by {
+        reveal(unit_grew);
     }
     (r1, heard_at(run[m], units[m], w, c), draw_ix(run[m].hist))
 }
@@ -813,7 +858,7 @@ proof fn lemma_quiet_new(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, unit
     lemma_view_strip(h, cfg, run, units, ls, m + 1, c, j);
     let (r1, at, r) = lemma_unit_step(h, cfg, run, units, m, c, j);
     lemma_call_log(p, q, run[m].last_now);
-    lemma_new_mild(h, a, f0, f1, w0, w1, r1, q.log, p.log.len() as int, at, r, w0.len(), e);
+    lemma_grew_mild(h, a, f0, f1, w0, w1, r1, q.log, p.log.len() as int, at, r, e);
     lemma_new_retires(h, cfg, run, units, m, c);
 }
 
@@ -840,13 +885,13 @@ proof fn lemma_goes_by(q: SpecQuicServer)
     }
 }
 
-/// ... so its max_ack_delay is no less than the one read, if that is at most the default.
+/// ... so its max_ack_delay is no less than the one read, or than the default where that is more: a connection the parameters never reached
+/// counts the default.
 proof fn lemma_mad(q: SpecQuicServer, ev: Seq<SpecTlsEvent>)
     requires
         goes_by(q, ev),
-        their_mad(ev) <= 25_000,
     ensures
-        q.h3s.conn.v_peer_mad_spec() >= their_mad(ev),
+        q.h3s.conn.v_peer_mad_spec() >= floor_mad(ev),
 {
     lemma_unfold_v_peer_mad_spec(q.h3s.conn);
 }
@@ -1120,6 +1165,41 @@ proof fn lemma_pumped_call(p: SpecQuicServer, now: u64, rnd: SpecRand, q: SpecQu
 // Its probe timeout
 // =====================================================================================================================
 
+/// The client's max_ack_delay, no more than the default: the floor of what the server's timer goes by.
+pub(crate) open spec fn floor_mad(ev: Seq<SpecTlsEvent>) -> u64 {
+    if their_mad(ev) <= 25_000 {
+        their_mad(ev)
+    } else {
+        25_000
+    }
+}
+
+/// A call that ended the open connection of `p`: its max_ack_delay is no less than the one TLS read, at most the default or read before.
+proof fn lemma_mad_there(p: SpecQuicServer, q: SpecQuicServer, now: u64, was: Seq<SpecTlsEvent>, ev: Seq<SpecTlsEvent>)
+    requires
+        ended_call(p, q, now),
+        p.h3s.conn.v_phase_spec() is Open,
+        !(q.h3s.conn.v_phase_spec() is Open),
+        quictls::api_spec::qs_gone::timer_told(p),
+        was == quictls::api_spec::qs_tls::answers(p.log),
+        goes_by(q, ev),
+        their_mad(ev) <= 25_000 || their_mad(ev) == their_mad(was),
+    ensures
+        q.h3s.conn.v_peer_mad_spec() >= their_mad(ev),
+{
+    if their_mad(ev) <= 25_000 {
+        lemma_mad(q, ev);
+    } else {
+        quictls::cids::lemma_end_tp_stands(p, q, now);
+        assert(p.h3s.conn.v_peer_mad_spec() == their_mad(was)) by {
+            reveal(quictls::api_spec::qs_gone::timer_told);
+            crate::home_log::lemma_tp_same(p.log);
+        }
+        lemma_unfold_v_peer_mad_spec(p.h3s.conn);
+        lemma_unfold_v_peer_mad_spec(q.h3s.conn);
+    }
+}
+
 /// The probe timeout the connection `b` of slot `n` has is no shorter than the initial round trip gives with the max_ack_delay of `ev`.
 proof fn lemma_floor(n: SpecSlot, ev: Seq<SpecTlsEvent>, est: SpecPathRtt)
     requires
@@ -1128,12 +1208,25 @@ proof fn lemma_floor(n: SpecSlot, ev: Seq<SpecTlsEvent>, est: SpecPathRtt)
         n.addrs.contains_key(0),
         same_est(n.q.h3s.conn.ld.now_state().v.rtt[0], est),
         goes_by(n.q, ev),
-        their_mad(ev) <= 25_000,
+    ensures
+        n.q.h3s.conn.v_pto_spec() >= rtt_base(est, floor_mad(ev), PacketKind::OneRtt),
+{
+    lemma_pto_tail(n);
+    lemma_mad(n.q, ev);
+}
+
+/// The same of a connection whose max_ack_delay is no less than that.
+proof fn lemma_floor_by(n: SpecSlot, ev: Seq<SpecTlsEvent>, est: SpecPathRtt)
+    requires
+        quic::conn::conn_ld_ok(n.q.h3s.conn),
+        crate::slot_paths::slot_on_paths(n),
+        n.addrs.contains_key(0),
+        same_est(n.q.h3s.conn.ld.now_state().v.rtt[0], est),
+        n.q.h3s.conn.v_peer_mad_spec() >= their_mad(ev),
     ensures
         n.q.h3s.conn.v_pto_spec() >= rtt_base(est, their_mad(ev), PacketKind::OneRtt),
 {
     lemma_pto_tail(n);
-    lemma_mad(n.q, ev);
 }
 
 /// Before the call in which TLS failed: it had not, and the round trip was what the acts until then give.
@@ -1262,7 +1355,8 @@ proof fn lemma_after_there(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, un
         0 <= e <= whole_of(run, units, m + 1)[j].len() && whole_of(run, units, m)[j].len() <= e,
         viewed_tls(h, cfg, run, units, ls, m + 1, c, j),
         tls(h, cfg, ls[j], whole_of(run, units, m + 1)[j]).2 is Some,
-        their_mad(tls(h, cfg, ls[j], whole_of(run, units, m + 1)[j]).1) <= 25_000,
+        their_mad(tls(h, cfg, ls[j], whole_of(run, units, m + 1)[j]).1) <= 25_000 || their_mad(tls(h, cfg, ls[j], whole_of(run, units, m + 1)[j]).1)
+            == their_mad(tls(h, cfg, ls[j], whole_of(run, units, m)[j]).1),
     ensures
         run[m + 1].slots[c].q.h3s.conn.v_pto_spec() >= rtt_base(rtt(h, cfg, ls[j], whole_of(run, units, m + 1)[j].take(e), x), their_mad(tls(h, cfg, ls[j], whole_of(run, units, m + 1)[j]).1), PacketKind::OneRtt),
         state_told(run[m + 1].hist, run[m + 1].last_now, since_to(run, units, m + 1, c, Some(end_of(run, m, c)), None), run[m + 1].slots[c].q.h3s.conn),
@@ -1288,9 +1382,330 @@ proof fn lemma_after_there(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, un
         reveal(crate::slot_paths::slots_on_paths);
     }
     lemma_zero_kept(run[m], units[m], run[m + 1], c);
-    lemma_floor(s1, tls(h, cfg, l, f1).1, rtt(h, cfg, l, f1.take(e), x));
+    assert(tls(h, cfg, l, f0).1 == quictls::api_spec::qs_tls::answers(p.log)) by {
+        lemma_answers(cfg.chains, l.tp, p);
+    }
+    lemma_mad_there(p, q, run[m].last_now, tls(h, cfg, l, f0).1, tls(h, cfg, l, f1).1);
+    lemma_floor_by(s1, tls(h, cfg, l, f1).1, rtt(h, cfg, l, f1.take(e), x));
     // its period has its end
     lemma_there_told(h, cfg, run, units, m, c);
+}
+
+/// Entries of the log are packets and calls of TLS: none is a datagram sent, or a step of loss recovery.
+proof fn lemma_log_none_sent(log: Seq<TlsCall>, n: int, k: int, at: int, r: int, m: nat)
+    ensures
+        forall|v: int| 0 <= v < log_acts(log, n, k, at, r, m).len() ==> !((#[trigger] log_acts(log, n, k, at, r, m)[v]) is Sent) && !is_rec(
+            log_acts(log, n, k, at, r, m)[v]),
+    decreases k,
+{
+    if !(k <= n || k <= 0) {
+        lemma_log_none_sent(log, n, k - 1, at, r, m);
+    }
+}
+
+/// Acts whose stripped are `ys`, with no datagram sent, and then `z`, with no packet opened, open none after one sent.
+proof fn lemma_sent_last(t: Seq<Act>, ys: Seq<Act>, z: Seq<Act>, i: int, j: int)
+    requires
+        0 <= i < j < t.len(),
+        strip(t) == ys + z,
+        forall|v: int| 0 <= v < ys.len() ==> !((#[trigger] ys[v]) is Sent),
+        forall|v: int| 0 <= v < z.len() ==> !((#[trigger] z[v]) is Opened),
+        t[i] is Sent && t[j] is Opened,
+    ensures
+        false,
+{
+    let (b, c) = (t.take(i + 1), t.skip(i + 1));
+    assert(t =~= b + c);
+    lemma_strip_cat(b, c);
+    let v = strip(b).len() - 1;
+    assert(b.last() == t[i]);
+    assert(strip(b) == strip(b.drop_last()).push(blank(t[i])));
+    assert(strip(t)[v] == strip(b)[v]);
+    assert(c[j - i - 1] == t[j]);
+    let u = lemma_strip_has(c, j - i - 1);
+    assert(strip(t)[v + 1 + u] == strip(c)[u]);
+    assert(strip(t)[v] is Sent && strip(t)[v + 1 + u] is Opened);
+    assert(strip(t).len() == ys.len() + z.len());
+    if v < ys.len() {
+        assert(strip(t)[v] == ys[v]);
+    } else {
+        let w = v + 1 + u - ys.len();
+        assert(strip(t)[v + 1 + u] == z[w]);
+    }
+}
+
+/// The acts a unit added, `ys` of the log and then `r1`, open no packet after a datagram they sent.
+#[verifier::spinoff_prover]
+proof fn lemma_sent_new(f0: Seq<Act>, f1: Seq<Act>, w0: Seq<Act>, w1: Seq<Act>, ys: Seq<Act>, r1: Seq<Act>, i: int, j: int)
+    requires
+        f0.is_prefix_of(f1),
+        f0.len() <= i < j < f1.len(),
+        strip(f0) == strip(w0),
+        strip(f1) == strip(w1),
+        w1 == w0 + (ys + r1),
+        forall|v: int| 0 <= v < ys.len() ==> !((#[trigger] ys[v]) is Sent) && !is_rec(ys[v]),
+        forall|v: int| 0 <= v < r1.len() ==> !((#[trigger] r1[v]) is Opened),
+        f1[i] is Sent && f1[j] is Opened,
+    ensures
+        false,
+{
+    let k0 = f0.len() as int;
+    let t = f1.skip(k0);
+    let nw = ys + r1;
+    assert(strip(t) == strip(nw)) by {
+        assert(f1 =~= f0 + t);
+        lemma_strip_cat(f0, t);
+        lemma_strip_cat(w0, nw);
+        assert(strip(t) =~= strip(f1).skip(strip(f0).len() as int));
+        assert(strip(nw) =~= strip(w1).skip(strip(w0).len() as int));
+    }
+    lemma_strip_cat(ys, r1);
+    lemma_strip_none(ys);
+    let z = strip(r1);
+    assert forall|v: int| 0 <= v < z.len() implies !((#[trigger] z[v]) is Opened) by {
+        let u = lemma_strip_from(r1, v);
+    }
+    assert(t[i - k0] == f1[i] && t[j - k0] == f1[j]);
+    lemma_sent_last(t, strip(ys), z, i - k0, j - k0);
+}
+
+/// Parameters read before the last datagram were read before the unit that added it, whose acts are `ys` of the log and `r1`.
+proof fn lemma_read_there(h: Seq<Ev>, cfg: SpecConfig, l: Life, f0: Seq<Act>, f1: Seq<Act>, w0: Seq<Act>, w1: Seq<Act>, ys: Seq<Act>, r1: Seq<Act>, e: int)
+    requires
+        f0.is_prefix_of(f1),
+        f1.is_prefix_of(l.acts),
+        0 < e <= f1.len() && f0.len() <= e,
+        e < l.acts.len(),
+        strip(f0) == strip(w0),
+        strip(f1) == strip(w1),
+        w1 == w0 + (ys + r1),
+        forall|v: int| 0 <= v < ys.len() ==> !((#[trigger] ys[v]) is Sent) && !is_rec(ys[v]),
+        forall|v: int| 0 <= v < r1.len() ==> !((#[trigger] r1[v]) is Opened),
+        read_before(h, cfg, l, l.acts.drop_last(), e),
+    ensures
+        their_mad(tls(h, cfg, l, l.acts.drop_last().take(e)).1) == their_mad(tls(h, cfg, l, f0).1),
+{
+    hide(tls);
+    reveal(read_before);
+    let a = l.acts.drop_last();
+    let (n, j) = choose|n: int, j: int| #![trigger a[n - 1], a[j]]
+        0 < n <= j < e && j < a.len() && a[n - 1] is Sent && a[j] is Opened
+            && forall|k: int| n <= k <= e ==> their_mad(#[trigger] tls(h, cfg, l, a.take(k)).1) == their_mad(tls(h, cfg, l, a.take(e)).1);
+    let k0 = f0.len() as int;
+    assert(n <= k0) by {
+        if n > k0 {
+            assert(a[n - 1] == f1[n - 1] && a[j] == f1[j]) by {
+                assert(f1[n - 1] == l.acts[n - 1] && f1[j] == l.acts[j]);
+            }
+            lemma_sent_new(f0, f1, w0, w1, ys, r1, n - 1, j);
+        }
+    }
+    assert(a.take(k0) =~= f0) by {
+        assert forall|v: int| 0 <= v < k0 implies a[v] == f0[v] by {
+            assert(f1[v] == f0[v] && f1[v] == l.acts[v]);
+        }
+    }
+    assert(their_mad(tls(h, cfg, l, a.take(k0)).1) == their_mad(tls(h, cfg, l, a.take(e)).1));
+}
+
+/// Acts with no step of loss recovery are their own stripped, but for where each stands.
+proof fn lemma_strip_none(a: Seq<Act>)
+    requires
+        forall|v: int| 0 <= v < a.len() ==> !((#[trigger] a[v]) is Sent) && !is_rec(a[v]),
+    ensures
+        forall|v: int| 0 <= v < strip(a).len() ==> !((#[trigger] strip(a)[v]) is Sent),
+{
+    assert forall|v: int| 0 <= v < strip(a).len() implies !((#[trigger] strip(a)[v]) is Sent) by {
+        let i = lemma_strip_from(a, v);
+    }
+}
+
+/// `lemma_read_there`, said of the acts up to the unit's end.
+#[verifier::spinoff_prover]
+proof fn lemma_there_same(h: Seq<Ev>, cfg: SpecConfig, l: Life, f0: Seq<Act>, f1: Seq<Act>, w0: Seq<Act>, w1: Seq<Act>, ys: Seq<Act>, r1: Seq<Act>, e: int)
+    requires
+        tls_failed_at(h, cfg, l, l.acts.drop_last(), e),
+        l.acts.len() > 0,
+        f0.is_prefix_of(f1),
+        f1.is_prefix_of(l.acts),
+        e <= f1.len() && f0.len() <= e,
+        strip(f0) == strip(w0),
+        strip(f1) == strip(w1),
+        w1 == w0 + (ys + r1),
+        forall|v: int| 0 <= v < ys.len() ==> !((#[trigger] ys[v]) is Sent) && !is_rec(ys[v]),
+        forall|v: int| 0 <= v < r1.len() ==> !((#[trigger] r1[v]) is Opened),
+        !(their_mad(tls(h, cfg, l, f1).1) <= 25_000),
+    ensures
+        their_mad(tls(h, cfg, l, f1).1) == their_mad(tls(h, cfg, l, f0).1),
+{
+    hide(tls);
+    lemma_failed_same(h, cfg, l, f1, e);
+    lemma_read_there(h, cfg, l, f0, f1, w0, w1, ys, r1, e);
+}
+
+/// ... where it reads more than the default.
+#[verifier::spinoff_prover]
+proof fn lemma_there_over(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ls: Seq<Life>, m: int, c: ConnId, j: int, e: int,
+    r1: Seq<Act>, at: int, r: int)
+    requires
+        server_ok_run(h, cfg, run, units),
+        run_ok(h, cfg, run, units),
+        0 <= m < units.len(),
+        run[m].slots.contains_key(c) && run[m + 1].slots.contains_key(c),
+        led_of(run, units, m).0.who.contains_key(c) && led_of(run, units, m).0.who[c] == j,
+        led_of(run, units, m + 1).0.who.contains_key(c) && led_of(run, units, m + 1).0.who[c] == j,
+        0 <= j < led_of(run, units, m).0.ls.len(),
+        0 <= j < led_of(run, units, m + 1).0.ls.len(),
+        viewed_tls(h, cfg, run, units, ls, m, c, j),
+        viewed_tls(h, cfg, run, units, ls, m + 1, c, j),
+        tls_failed_at(h, cfg, ls[j], ls[j].acts.drop_last(), e),
+        ls[j].acts.len() > 0,
+        whole_of(run, units, m)[j].is_prefix_of(whole_of(run, units, m + 1)[j]),
+        whole_of(run, units, m + 1)[j].is_prefix_of(ls[j].acts),
+        whole_of(run, units, m)[j].len() <= e <= whole_of(run, units, m + 1)[j].len(),
+        tls(h, cfg, ls[j], whole_of(run, units, m + 1)[j]).2 is Some,
+        unit_grew(led_of(run, units, m).0.ls[j].acts, led_of(run, units, m + 1).0.ls[j].acts, run[m + 1].slots[c].q.log, run[m].slots[c].q.log.len() as int, at, r,
+            r1),
+        forall|v: int| 0 <= v < r1.len() ==> !((#[trigger] r1[v]) is Opened),
+        !(their_mad(tls(h, cfg, ls[j], whole_of(run, units, m + 1)[j]).1) <= 25_000),
+    ensures
+        their_mad(tls(h, cfg, ls[j], whole_of(run, units, m + 1)[j]).1) == their_mad(tls(h, cfg, ls[j], whole_of(run, units, m)[j]).1),
+{
+    hide(tls_failed_at);
+    let l = ls[j];
+    let (f0, f1) = (whole_of(run, units, m)[j], whole_of(run, units, m + 1)[j]);
+    let (p, q) = (run[m].slots[c].q, run[m + 1].slots[c].q);
+    let (w0, w1) = (led_of(run, units, m).0.ls[j].acts, led_of(run, units, m + 1).0.ls[j].acts);
+    let ys = log_acts(q.log, p.log.len() as int, q.log.len() as int, at, r, w0.len());
+    lemma_view_strip(h, cfg, run, units, ls, m, c, j);
+    lemma_view_strip(h, cfg, run, units, ls, m + 1, c, j);
+    lemma_log_none_sent(q.log, p.log.len() as int, q.log.len() as int, at, r, w0.len());
+    assert(w1 == w0 + (ys + r1)) by {
+        reveal(unit_grew);
+    }
+    lemma_there_same(h, cfg, l, f0, f1, w0, w1, ys, r1, e);
+}
+
+/// A connection that was there reads by the end a max_ack_delay at most the default, or the one it had before the unit.
+#[verifier::spinoff_prover]
+proof fn lemma_there_mad(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ls: Seq<Life>, m: int, c: ConnId, j: int, e: int,
+    r1: Seq<Act>, at: int, r: int)
+    requires
+        server_ok_run(h, cfg, run, units),
+        run_ok(h, cfg, run, units),
+        0 <= m < units.len(),
+        run[m].slots.contains_key(c) && run[m + 1].slots.contains_key(c),
+        led_of(run, units, m).0.who.contains_key(c) && led_of(run, units, m).0.who[c] == j,
+        led_of(run, units, m + 1).0.who.contains_key(c) && led_of(run, units, m + 1).0.who[c] == j,
+        0 <= j < led_of(run, units, m).0.ls.len(),
+        0 <= j < led_of(run, units, m + 1).0.ls.len(),
+        viewed_tls(h, cfg, run, units, ls, m, c, j),
+        viewed_tls(h, cfg, run, units, ls, m + 1, c, j),
+        tls_failed_at(h, cfg, ls[j], ls[j].acts.drop_last(), e),
+        ls[j].acts.len() > 0,
+        whole_of(run, units, m)[j].is_prefix_of(whole_of(run, units, m + 1)[j]),
+        whole_of(run, units, m + 1)[j].is_prefix_of(ls[j].acts),
+        whole_of(run, units, m)[j].len() <= e <= whole_of(run, units, m + 1)[j].len(),
+        tls(h, cfg, ls[j], whole_of(run, units, m + 1)[j]).2 is Some,
+        unit_grew(led_of(run, units, m).0.ls[j].acts, led_of(run, units, m + 1).0.ls[j].acts, run[m + 1].slots[c].q.log, run[m].slots[c].q.log.len() as int, at, r,
+            r1),
+        forall|v: int| 0 <= v < r1.len() ==> !((#[trigger] r1[v]) is Opened),
+    ensures
+        ({
+            let l = ls[j];
+            let (f0, f1) = (whole_of(run, units, m)[j], whole_of(run, units, m + 1)[j]);
+            their_mad(tls(h, cfg, l, f1).1) <= 25_000 || their_mad(tls(h, cfg, l, f1).1) == their_mad(tls(h, cfg, l, f0).1)
+        }),
+{
+    hide(server_ok_run);
+    if !(their_mad(tls(h, cfg, ls[j], whole_of(run, units, m + 1)[j]).1) <= 25_000) {
+        lemma_there_over(h, cfg, run, units, ls, m, c, j, e, r1, at, r);
+    }
+}
+
+/// What TLS read by the failure it keeps.
+proof fn lemma_failed_same(h: Seq<Ev>, cfg: SpecConfig, l: Life, f: Seq<Act>, e: int)
+    requires
+        tls_failed_at(h, cfg, l, l.acts.drop_last(), e),
+        l.acts.len() > 0,
+        f.is_prefix_of(l.acts),
+        e <= f.len(),
+    ensures
+        tls(h, cfg, l, f) == tls(h, cfg, l, l.acts.drop_last().take(e)),
+{
+    let a = l.acts.drop_last();
+    assert(a.take(e) =~= f.take(e)) by {
+        assert forall|v: int| 0 <= v < e implies a[v] == f[v] by {
+            assert(f[v] == l.acts[v]);
+        }
+    }
+    lemma_stopped(h, cfg, l, f, e);
+}
+
+/// A first datagram's connection did what its log says, and then what HTTP/3 said.
+#[verifier::spinoff_prover]
+proof fn lemma_born_log(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, m: int, c: ConnId, j: int) -> (res: (Seq<Act>, Seq<Act>))
+    requires
+        server_ok_run(h, cfg, run, units),
+        run_ok(h, cfg, run, units),
+        0 <= m < units.len(),
+        !run[m].slots.contains_key(c) && run[m + 1].slots.contains_key(c),
+        led_of(run, units, m + 1).0.who.contains_key(c) && led_of(run, units, m + 1).0.who[c] == j,
+    ensures
+        ({
+            let (ys, ss) = res;
+            &&& led_of(run, units, m + 1).0.ls[j].acts == ys + ss
+            &&& forall|v: int| 0 <= v < ys.len() ==> !((#[trigger] ys[v]) is Sent) && !is_rec(ys[v])
+            &&& forall|v: int| 0 <= v < ss.len() ==> !((#[trigger] ss[v]) is Opened)
+        }),
+{
+    hide(server_ok_run);
+    let (old, new) = (run[m], run[m + 1]);
+    let q = new.slots[c].q;
+    lemma_unit_of(h, cfg, run, units, m);
+    lemma_born_is(old, units[m], new, led_of(run, units, m).0, c);
+    let (d, now, r, tp, ev) = crate::compose::lemma_new_slot_accepted(old, units[m], new, c);
+    let (ss, at, rd) = lemma_born_step(h, cfg, run, units, m, c, j, d, now, r, tp, ev);
+    let ys = log_acts(q.log, 1, q.log.len() as int, at, rd, 0);
+    lemma_log_none_sent(q.log, 1, q.log.len() as int, at, rd, 0);
+    assert(led_of(run, units, m + 1).0.ls[j].acts =~= ys + ss);
+    (ys, ss)
+}
+
+/// A first datagram's connection reads no max_ack_delay over the default: we sent nothing before its packets.
+#[verifier::spinoff_prover]
+proof fn lemma_born_mad(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ls: Seq<Life>, m: int, c: ConnId, j: int, e: int)
+    requires
+        server_ok_run(h, cfg, run, units),
+        run_ok(h, cfg, run, units),
+        0 <= m < units.len(),
+        !run[m].slots.contains_key(c) && run[m + 1].slots.contains_key(c),
+        led_of(run, units, m + 1).0.who.contains_key(c) && led_of(run, units, m + 1).0.who[c] == j,
+        0 <= j < led_of(run, units, m + 1).0.ls.len(),
+        viewed_tls(h, cfg, run, units, ls, m + 1, c, j),
+        tls_failed_at(h, cfg, ls[j], ls[j].acts.drop_last(), e),
+        ls[j].acts.len() > 0,
+        whole_of(run, units, m + 1)[j].is_prefix_of(ls[j].acts),
+        e <= whole_of(run, units, m + 1)[j].len(),
+        tls(h, cfg, ls[j], whole_of(run, units, m + 1)[j]).2 is Some,
+    ensures
+        their_mad(tls(h, cfg, ls[j], whole_of(run, units, m + 1)[j]).1) <= 25_000,
+{
+    hide(server_ok_run);
+    let l = ls[j];
+    let f1 = whole_of(run, units, m + 1)[j];
+    lemma_failed_same(h, cfg, l, f1, e);
+    if !(their_mad(tls(h, cfg, l, f1).1) <= 25_000) {
+        let (ys, ss) = lemma_born_log(h, cfg, run, units, m, c, j);
+        let w1 = led_of(run, units, m + 1).0.ls[j].acts;
+        let none = Seq::<Act>::empty();
+        lemma_view_strip(h, cfg, run, units, ls, m + 1, c, j);
+        assert(w1 =~= none + (ys + ss));
+        lemma_read_there(h, cfg, l, none, f1, none, w1, ys, ss, e);
+        assert(their_mad(tls(h, cfg, l, none).1) == 25_000) by {
+            reveal_with_fuel(crate::master::handshake::peer_params, 1);
+        }
+    }
 }
 
 /// A connection that was there, at view `m`, when TLS failed in unit `m`.
@@ -1316,7 +1731,6 @@ proof fn lemma_there(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: S
         one_address(h, ls[j], x),
         viewed_tls(h, cfg, run, units, ls, m + 1, c, j),
         tls(h, cfg, ls[j], whole_of(run, units, m + 1)[j]).2 is Some,
-        their_mad(tls(h, cfg, ls[j], whole_of(run, units, m + 1)[j]).1) <= 25_000,
     ensures
         run[m + 1].slots[c].q.h3s.conn.v_pto_spec() >= rtt_base(rtt(h, cfg, ls[j], whole_of(run, units, m + 1)[j].take(e), x), their_mad(tls(h, cfg, ls[j], whole_of(run, units, m + 1)[j]).1), PacketKind::OneRtt),
         state_told(run[m + 1].hist, run[m + 1].last_now, since_to(run, units, m + 1, c, Some(end_of(run, m, c)), None), run[m + 1].slots[c].q.h3s.conn),
@@ -1342,6 +1756,7 @@ proof fn lemma_there(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: S
     lemma_failed_there(h, cfg, l, f1, e);
     let _step = lemma_unit_step(h, cfg, run, units, m, c, j);
     lemma_failed_past(h, cfg, l, f1, whole_of(run, units, m)[j], e);
+    lemma_there_mad(h, cfg, run, units, ls, m, c, j, e, _step.0, _step.1, _step.2);
     lemma_after_there(h, cfg, run, units, ls, m, c, j, x, e, a);
 }
 
@@ -1420,7 +1835,7 @@ proof fn lemma_answers(cs: Seq<SpecCertChain>, tp: Seq<u8>, q: SpecQuicServer)
 
 /// The connection at view `k`, by the acts until then: no packet its log says was taken had such a frame.
 #[verifier::spinoff_prover]
-proof fn lemma_after_call(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ls: Seq<Life>, k: int, c: ConnId, j: int)
+pub(crate) proof fn lemma_after_call(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ls: Seq<Life>, k: int, c: ConnId, j: int)
     requires
         server_ok_run(h, cfg, run, units),
         run_ok(h, cfg, run, units),
@@ -1611,19 +2026,24 @@ pub(crate) proof fn lemma_newborn(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServ
         led_of(run, units, m + 1).0.who.contains_key(c) && led_of(run, units, m + 1).0.who[c] == j,
         mild_acts(ls[j].acts),
         viewed_tls(h, cfg, run, units, ls, m + 1, c, j),
-        their_mad(tls(h, cfg, ls[j], whole_of(run, units, m + 1)[j]).1) <= 25_000,
     ensures
-        run[m + 1].slots[c].q.h3s.conn.v_pto_spec() >= rtt_base(rtt_init(), their_mad(tls(h, cfg, ls[j], whole_of(run, units, m + 1)[j]).1), PacketKind::OneRtt),
+        run[m + 1].slots[c].q.h3s.conn.v_pto_spec() >= rtt_base(rtt_init(), floor_mad(tls(h, cfg, ls[j], whole_of(run, units, m + 1)[j]).1), PacketKind::OneRtt),
         state_told(run[m + 1].hist, run[m + 1].last_now, since_to(run, units, m + 1, c, Some(end_of(run, m, c)), None), run[m + 1].slots[c].q.h3s.conn),
         run[m + 1].last_now == run[m].last_now,
         !(units[m] is Timer),
 {
     hide(server_ok_run);
-    reveal(viewed_tls);
     let (old, new) = (run[m], run[m + 1]);
     let q = new.slots[c].q;
     let l = ls[j];
     let f1 = whole_of(run, units, m + 1)[j];
+    assert(f1.is_prefix_of(l.acts) && tls(h, cfg, l, f1) == tls_fold(cfg.chains, l.tp, q.log) && q.tls.cfg == cfg.chains && q.tls.tp == l.tp && ran_ok(q.log, q.tls)
+        && time_of(h, f1) == new.last_now) by {
+        reveal(viewed_tls);
+    }
+    assert(mild_acts(f1)) by {
+        reveal(viewed_tls);
+    }
     lemma_unit_of(h, cfg, run, units, m);
     lemma_born_is(old, units[m], new, led_of(run, units, m).0, c);
     let (d, now, r, tp, ev) = crate::compose::lemma_new_slot_accepted(old, units[m], new, c);
@@ -1677,11 +2097,14 @@ proof fn lemma_newborn_tls(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, un
         !(units[m] is Timer),
 {
     hide(server_ok_run);
-    reveal(viewed_tls);
     let (old, new) = (run[m], run[m + 1]);
     let q = new.slots[c].q;
     let l = ls[j];
     let f1 = whole_of(run, units, m + 1)[j];
+    assert(f1.is_prefix_of(l.acts) && tls(h, cfg, l, f1) == tls_fold(cfg.chains, l.tp, q.log) && q.tls.cfg == cfg.chains && q.tls.tp == l.tp && ran_ok(q.log, q.tls)
+        && time_of(h, f1) == new.last_now) by {
+        reveal(viewed_tls);
+    }
     lemma_unit_of(h, cfg, run, units, m);
     lemma_born_is(old, units[m], new, led_of(run, units, m).0, c);
     let (d, now, r, tp, ev) = crate::compose::lemma_new_slot_accepted(old, units[m], new, c);
@@ -1709,6 +2132,9 @@ proof fn lemma_newborn_tls(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, un
     let b = l.acts.drop_last().take(e);
     lemma_mild_init(h, cfg, l, b, f1, x);
     lemma_floor(s1, tls(h, cfg, l, f1).1, rtt(h, cfg, l, b, x));
+    assert(f1.take(e) =~= b);
+    assert(floor_mad(tls(h, cfg, l, f1).1) == their_mad(tls(h, cfg, l, f1).1));
+    assert(s1.q.h3s.conn.v_pto_spec() >= rtt_base(rtt(h, cfg, l, f1.take(e), x), their_mad(tls(h, cfg, l, f1).1), PacketKind::OneRtt));
     lemma_born_end(h, cfg, run, units, m, c, d, now, r, tp, ev);
 }
 
@@ -1741,7 +2167,7 @@ proof fn lemma_born_end(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units
 
 /// No timer but that of unit `m` could have ended it, and unit `m` is none.
 #[verifier::spinoff_prover]
-proof fn lemma_no_timed_slot(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, m: int, i: int, k: int, c: ConnId)
+pub(crate) proof fn lemma_no_timed_slot(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, m: int, i: int, k: int, c: ConnId)
     requires
         server_ok_run(h, cfg, run, units),
         0 <= i < units.len(),
@@ -1869,6 +2295,52 @@ proof fn lemma_take_prefix(f: Seq<Act>, a: Seq<Act>, e: int)
     }
 }
 
+/// A connection that its first datagram, unit `m`, opened and in which TLS failed: the same.
+#[verifier::spinoff_prover]
+proof fn lemma_ended_born(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ls: Seq<Life>, m: int, c: ConnId, j: int, x: Addr, e: int)
+    requires
+        server_ok_run(h, cfg, run, units),
+        run_ok(h, cfg, run, units),
+        0 <= m < units.len(),
+        !run[m].slots.contains_key(c) && run[m + 1].slots.contains_key(c),
+        !(run[m + 1].slots[c].q.h3s.conn.v_phase_spec() is Open),
+        led_of(run, units, m + 1).0.who.contains_key(c) && led_of(run, units, m + 1).0.who[c] == j,
+        0 <= j < led_of(run, units, m + 1).0.ls.len(),
+        ls[j].acts == whole_of(run, units, units.len() as int)[j],
+        ls[j].acts.len() > 0 && ls[j].acts.last() is Gone,
+        tls_failed_at(h, cfg, ls[j], ls[j].acts.drop_last(), e),
+        mild_acts(ls[j].acts.drop_last()) || mild_last(h, ls[j].acts.drop_last(), e),
+        one_address(h, ls[j], x),
+        viewed_tls(h, cfg, run, units, ls, m + 1, c, j),
+        tls(h, cfg, ls[j], whole_of(run, units, m + 1)[j]).2 is Some,
+    ensures
+        ({
+            let q = run[m + 1].slots[c].q.h3s.conn;
+            &&& q.v_pto_spec() >= rtt_base(rtt(h, cfg, ls[j], ls[j].acts.drop_last().take(e), x), their_mad(tls(h, cfg, ls[j], whole_of(run, units, m + 1)[j]).1), PacketKind::OneRtt)
+            &&& state_told(run[m + 1].hist, run[m + 1].last_now, since_to(run, units, m + 1, c, Some(end_of(run, m, c)), None), q)
+        }),
+        !(units[m] is Timer),
+        run[m + 1].last_now == run[m].last_now,
+{
+    hide(server_ok_run);
+    lemma_there_prefix(h, cfg, run, units, ls, m, c, j, e);
+    assert(whole_of(run, units, m + 1)[j].is_prefix_of(ls[j].acts)) by {
+        lemma_viewed_prefix(h, cfg, run, units, ls, m + 1, c, j);
+    }
+    lemma_born_mad(h, cfg, run, units, ls, m, c, j, e);
+    lemma_newborn_tls(h, cfg, run, units, ls, m, c, j, x, e);
+}
+
+/// The view's acts are the first of the life's.
+proof fn lemma_viewed_prefix(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ls: Seq<Life>, k: int, c: ConnId, j: int)
+    requires
+        viewed_tls(h, cfg, run, units, ls, k, c, j),
+    ensures
+        whole_of(run, units, k)[j].is_prefix_of(ls[j].acts),
+{
+    reveal(viewed_tls);
+}
+
 /// The server's side of that end: its probe timeout, and its period.
 #[verifier::spinoff_prover]
 proof fn lemma_ended_server(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ls: Seq<Life>, m: int, i: int, c: ConnId, j: int, x: Addr, e: int)
@@ -1891,7 +2363,6 @@ proof fn lemma_ended_server(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, u
         one_address(h, ls[j], x),
         viewed_tls(h, cfg, run, units, ls, m + 1, c, j),
         tls(h, cfg, ls[j], whole_of(run, units, m + 1)[j]).2 is Some,
-        their_mad(tls(h, cfg, ls[j], whole_of(run, units, m + 1)[j]).1) <= 25_000,
     ensures
         ({
             let q = run[m + 1].slots[c].q.h3s.conn;
@@ -1911,10 +2382,7 @@ proof fn lemma_ended_server(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, u
             lemma_there_prefix(h, cfg, run, units, ls, m, c, j, e);
         }
     } else {
-        lemma_newborn_tls(h, cfg, run, units, ls, m, c, j, x, e);
-        assert(ls[j].acts.drop_last().take(e) =~= whole_of(run, units, m + 1)[j].take(e)) by {
-            lemma_there_prefix(h, cfg, run, units, ls, m, c, j, e);
-        }
+        lemma_ended_born(h, cfg, run, units, ls, m, c, j, x, e);
     }
 }
 
@@ -2056,7 +2524,7 @@ proof fn lemma_tls_there(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, unit
     ensures
         viewed_tls(h, cfg, run, units, ls, m + 1, c, j),
         tls(h, cfg, ls[j], whole_of(run, units, m + 1)[j]).2 is Some,
-        their_mad(tls(h, cfg, ls[j], whole_of(run, units, m + 1)[j]).1) <= 25_000,
+        their_mad(tls(h, cfg, ls[j], whole_of(run, units, m + 1)[j]).1) == their_mad(tls(h, cfg, ls[j], a.take(e)).1),
 {
     hide(server_ok_run);
     reveal(viewed_tls);

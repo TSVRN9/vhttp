@@ -20,6 +20,28 @@ use crate::lives::*;
 use crate::master::*;
 use crate::paths_packet::{ledger, view_all};
 use crate::paths_unit::*;
+use crate::paths_pumped::{lemma_pg_of, lemma_pg_queued, pg_case, pg_of};
+use crate::paths_q::queue_ok;
+use crate::paths_fresh::new_of;
+#[cfg(verus_keep_ghost)]
+use crate::paths_fresh::lemma_known_no_start;
+#[cfg(verus_keep_ghost)]
+use crate::paths_fresh::{lemma_new_agree, lemma_split_tables, split_facts};
+#[cfg(verus_keep_ghost)]
+use crate::paths_valid::lemma_paths_same;
+#[cfg(verus_keep_ghost)]
+use crate::paths_agree::near_agree;
+#[cfg(verus_keep_ghost)]
+use crate::paths_resp::frame_agree;
+#[cfg(verus_keep_ghost)]
+use crate::paths_fresh::lemma_new_half;
+#[cfg(verus_keep_ghost)]
+use crate::paths_rtt::lemma_paths_flights;
+#[cfg(verus_keep_ghost)]
+use crate::home_lasting::all_lasting;
+#[cfg(verus_keep_ghost)]
+use crate::paths_home::path_unmet;
+use crate::home_unit::lemma_pumped_is;
 use crate::amps::{amps_told, lemma_amps_upto, no_drop, slot_amp};
 use crate::home_early::{lemma_not_failed, lemma_slot_hs};
 use crate::judged_run::{lemma_unit_at, unit_at};
@@ -150,7 +172,21 @@ pub open spec fn dg_at(h: Seq<Ev>, cfg: SpecConfig, l: Life, old: SpecServer, u:
 pub open spec fn dg_of(cfg: SpecConfig, ls: Seq<Life>, run: Seq<SpecServer>, units: Seq<Unit>, h: Seq<Ev>, i: int, c: ConnId) -> Dg {
     let w = led_of(run, units, i).0;
     let j = w.who[c];
-    dg_at(h, cfg, ls[j], run[i], units[i], run[i + 1], c, whole_of(run, units, i)[j], w.ls[j].acts.len())
+    if units[i] is Pump {
+        pg_of(cfg, ls, run, units, h, i, c)
+    } else {
+        let g = dg_at(h, cfg, ls[j], run[i], units[i], run[i + 1], c, whole_of(run, units, i)[j], w.ls[j].acts.len());
+        if new_case(run, units, i, c) {
+            new_of(g, run[i].slots[c].q.h3s.conn.paths.paths, run[i + 1].slots[c].q.h3s.conn.paths.paths)
+        } else {
+            g
+        }
+    }
+}
+
+/// What the pump of a kept datagram needs of the view before, too: the controller's queue is the acts' there.
+pub open spec fn pg_queue(h: Seq<Ev>, run: Seq<SpecServer>, units: Seq<Unit>, i: int, c: ConnId) -> bool {
+    units[i] is Pump ==> queue_ok(h, whole_of(run, units, i)[led_of(run, units, i).0.who[c]], run[i].slots[c].q.h3s.conn.ld.now_state(), run[i].slots[c].addrs)
 }
 
 /// `dg_at` has its call's facts, and begins (RFC 9002 §6).
@@ -163,7 +199,7 @@ proof fn lemma_dg_half(h: Seq<Ev>, cfg: SpecConfig, l: Life, old: SpecServer, u:
         old.hist.len() < h.len() && ev_peer(h[old.hist.len() as int]) == u->Datagram_from,
         u is Datagram,
         hears(old, u, new, c),
-        old.slots[c].q.v_conn_spec().v_live(PacketKind::OneRtt) || young_dg(old, new, c),
+        slot_table_ok(old.slots[c].q),
         new.slots[c].q.h3s.conn.v_phase_spec() is Open,
         new.slots[c].addrs == old.slots[c].addrs,
         no_path(old.slots[c].q.h3s.conn.ld, new.slots[c].q.h3s.conn.ld),
@@ -196,45 +232,39 @@ proof fn lemma_dg_half(h: Seq<Ev>, cfg: SpecConfig, l: Life, old: SpecServer, u:
     lemma_begun_make(g);
 }
 
-/// Before the handshake is complete the connection's one path is the handshake's, after the datagram too (RFC 9000 §9); and the
-/// key phase the connection holds is of installed keys.
-pub open spec fn young_dg(old: SpecServer, new: SpecServer, c: ConnId) -> bool {
-    &&& old.slots[c].q.h3s.conn.paths.paths.wf()
-    &&& kept_of(old.slots[c].q)
-    &&& forall|x: PathId| #[trigger] new.slots[c].q.h3s.conn.paths.paths.has(x) ==> x == old.slots[c].q.h3s.conn.hs.hs_path
+/// The slot's path table is well formed, and its 1-RTT keys, if it has none, were never given up.
+pub open spec fn slot_table_ok(s: SpecQuicServer) -> bool {
+    s.h3s.conn.paths.paths.wf() && kept_of(s)
 }
 
-/// A connection still without its 1-RTT keys is so: the slot's addresses did not change, and they are of the table's paths.
+/// ... of every slot heard of a run at a delivery.
 #[verifier::spinoff_prover]
-proof fn lemma_dg_young(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, i: int, c: ConnId)
+proof fn lemma_dg_table(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, i: int, c: ConnId)
     requires
         server_ok_run(h, cfg, run, units),
         0 <= i < units.len(),
         led_of(run, units, i).0.who.contains_key(c),
-        run[i].slots.contains_key(c) && run[i + 1].slots.contains_key(c),
+        run[i].slots.contains_key(c),
         units[i] is Datagram,
-        !run[i].slots[c].q.v_conn_spec().v_live(PacketKind::OneRtt),
-        run[i + 1].slots[c].addrs == run[i].slots[c].addrs,
     ensures
-        young_dg(run[i], run[i + 1], c),
+        slot_table_ok(run[i].slots[c].q),
 {
     hide(server_ok_run);
-    let (a, b) = (run[i].slots[c], run[i + 1].slots[c]);
+    let a = run[i].slots[c];
     assert(run_ok(h, cfg, run, units)) by {
         reveal(server_ok_run);
     }
-    lemma_slots_on_paths(h, cfg, run, units, i);
-    lemma_slots_on_paths(h, cfg, run, units, i + 1);
-    assert(slot_on_paths(a) && slot_on_paths(b)) by {
-        reveal(slots_on_paths);
-        assert(run[i].slots.dom().contains(c));
-        assert(run[i + 1].slots.dom().contains(c));
-    }
     lemma_at_unit(h, cfg, run, units, i);
+    assert(run[i].slots.dom().contains(c));
     assert(crate::dropped::slot_sound(a.q)) by {
         reveal(crate::dropped::slots_sound);
     }
-    lemma_young_table(a.q);
+    assert(a.q.h3s.conn.paths.paths.wf()) by {
+        assert(quic::api::conn::conn_inv(a.q.h3s.conn)) by {
+            reveal(crate::dropped::slot_sound);
+        }
+        reveal(quic::api::conn::conn_inv);
+    }
     lemma_worn_upto(h, cfg, run, units, i);
     let w = led_of(run, units, i).0;
     assert(kept_of(a.q)) by {
@@ -242,47 +272,38 @@ proof fn lemma_dg_young(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units
         assert(spared(w.ls[w.who[c]].acts, a.q));
         reveal(spared);
     }
-    let (p, q) = (a.q.h3s.conn, b.q.h3s.conn);
-    lemma_conn_paths(p);
-    lemma_conn_paths(q);
-    assert forall|x: PathId| #[trigger] q.paths.paths.has(x) implies x == p.hs.hs_path by {
-        assert(conn_paths(b.q.v_conn_spec()).contains(x));
-        assert(b.addrs.dom().contains(x));
-        assert(conn_paths(a.q.v_conn_spec()).contains(x));
-        assert(p.paths.paths.has(x));
-    }
 }
 
-/// RFC 9000 §9: what `conn_inv` says of the table then.
-#[verifier::spinoff_prover]
-proof fn lemma_young_table(s: SpecQuicServer)
-    requires
-        crate::dropped::slot_sound(s),
-        !s.v_conn_spec().v_live(PacketKind::OneRtt),
-    ensures
-        s.h3s.conn.paths.paths.wf(),
-        forall|x: PathId| #[trigger] s.h3s.conn.paths.paths.has(x) ==> x == s.h3s.conn.hs.hs_path,
-{
-    let c = s.h3s.conn;
-    assert(quic::api::conn::conn_inv(c)) by {
-        reveal(crate::dropped::slot_sound);
-    }
-    assert(!c.live.complete) by {
-        quic::api_spec::conn_vocab::unfold::lemma_unfold_v_live(c, PacketKind::OneRtt);
-    }
-    assert(quic::api_spec::held::one_path(c) && c.paths.paths.wf()) by {
-        reveal(quic::api::conn::conn_inv);
-    }
-    reveal(quic::api_spec::held::one_path);
-}
-
-/// Unit `i` delivers a datagram to the slot `c` on a path it has: none starts, and the table stays.
+/// Unit `i` delivers a datagram to the slot `c` on a path it has, or pumps one it keeps (`paths_pumped::pg_case`): none starts, and the
+/// table stays.
 pub open spec fn dg_case(run: Seq<SpecServer>, units: Seq<Unit>, i: int, c: ConnId) -> bool {
+    pg_case(run, units, i, c) || heard_case(run, units, i, c) || new_case(run, units, i, c)
+}
+
+/// ... a delivered one on a path that the slot did not have, which its table has now (RFC 9000 §9.3).
+pub open spec fn new_case(run: Seq<SpecServer>, units: Seq<Unit>, i: int, c: ConnId) -> bool {
+    let (old, new) = (run[i], run[i + 1]);
+    let path = dg_path(old, units[i], new, c);
+    &&& units[i] is Datagram
+    &&& hears(old, units[i], new, c)
+    &&& !old.slots[c].addrs.contains_key(path)
+    &&& new.slots[c].addrs.contains_key(path)
+    &&& new.slots[c].addrs.contains_key(path_slot(old.slots[c].q.h3s.conn.paths.paths.active_spec()))
+}
+
+/// What the view before must say besides of a datagram on a new path: that the acts of the life count no persistent congestion that
+/// did not last (`home_lasting::all_lasting`), for the new path to be unmet (`paths_rtt::lemma_paths_flights`).
+pub open spec fn lasting_new(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<SpecServer>, units: Seq<Unit>, i: int, c: ConnId) -> bool {
+    let j = led_of(run, units, i).0.who[c];
+    new_case(run, units, i, c) ==> all_lasting(h, cfg, ls[j], whole_of(run, units, i)[j])
+}
+
+/// ... a delivered one.
+pub open spec fn heard_case(run: Seq<SpecServer>, units: Seq<Unit>, i: int, c: ConnId) -> bool {
     let (old, new) = (run[i], run[i + 1]);
     &&& units[i] is Datagram
     &&& hears(old, units[i], new, c)
     &&& new.slots[c].addrs == old.slots[c].addrs
-    &&& no_path(old.slots[c].q.h3s.conn.ld, new.slots[c].q.h3s.conn.ld)
     &&& new.slots[c].addrs.contains_key(path_slot(old.slots[c].q.h3s.conn.paths.paths.active_spec()))
 }
 
@@ -329,7 +350,7 @@ pub proof fn lemma_acts_say(h: Seq<Ev>, cfg: SpecConfig, l: Life, s: SpecServer,
 }
 
 /// Every packet of the acts that counts was sent in flight, and asks for an ACK.
-proof fn lemma_counted_elic(h: Seq<Ev>, a: Seq<Act>, r: LdRun, m: Map<PathId, Addr>)
+pub proof fn lemma_counted_elic(h: Seq<Ev>, a: Seq<Act>, r: LdRun, m: Map<PathId, Addr>)
     requires
         ld_ok(r),
         tied(sents(r.steps), flights(h, a), m),
@@ -363,14 +384,14 @@ proof fn lemma_dg_on(old: SpecServer, u: Unit, new: SpecServer, c: ConnId)
 
 /// What the call that took the datagram says of the connection's history and log (RFC 9002 §6.1.2).
 #[verifier::spinoff_prover]
-proof fn lemma_dg_call(h: Seq<Ev>, cfg: SpecConfig, old: SpecServer, u: Unit, new: SpecServer, c: ConnId)
+pub proof fn lemma_dg_call(h: Seq<Ev>, cfg: SpecConfig, old: SpecServer, u: Unit, new: SpecServer, c: ConnId)
     requires
         unit_turn(old, u),
         old.hist.is_prefix_of(h),
         old.hist.len() > 0 && old.hist[0] is Start,
         u is Datagram,
         hears(old, u, new, c),
-        old.slots[c].q.v_conn_spec().v_live(PacketKind::OneRtt) || young_dg(old, new, c),
+        slot_table_ok(old.slots[c].q),
         new.slots[c].q.h3s.conn.v_phase_spec() is Open,
         ld_ok(new.slots[c].q.h3s.conn.ld),
         quic::api_spec::rec_at::rec_at(old.slots[c].q.h3s.conn, old.last_now),
@@ -407,7 +428,7 @@ proof fn lemma_dg_call(h: Seq<Ev>, cfg: SpecConfig, old: SpecServer, u: Unit, ne
     if p.v_conn_spec().v_live(PacketKind::OneRtt) {
         lemma_read_receive(p, d, path, now, rnd, q, ev);
     } else {
-        lemma_read_young(p, d, path, now, rnd, q, ev, p.h3s.conn.hs.hs_path);
+        lemma_read_young(p, d, path, now, rnd, q, ev);
     }
     lemma_drew_in(h, old, u, rnd);
     assert(clamped(t, p.h3s.conn.now) == t);
@@ -432,7 +453,7 @@ proof fn lemma_dg_call(h: Seq<Ev>, cfg: SpecConfig, old: SpecServer, u: Unit, ne
 
 /// A packet processed left the datagram's path in the table, which no later one forgets.
 #[verifier::spinoff_prover]
-proof fn lemma_chain_has(ts: Seq<(LdRun, Paths)>, t: Paths, b: Seq<TlsCall>, i: nat, now: u64, hs: PathId, path: PathId, k: int, j: int)
+pub proof fn lemma_chain_has(ts: Seq<(LdRun, Paths)>, t: Paths, b: Seq<TlsCall>, i: nat, now: u64, hs: PathId, path: PathId, k: int, j: int)
     requires
         ts.len() == b.len() - i + 1,
         forall|x: int| 0 <= x < b.len() - i ==> entry_moved(ts[x].0, (#[trigger] ts[x + 1]).0, ts[x].1, ts[x + 1].1, b.take(i + x), b[i + x], now, hs, path),
@@ -492,7 +513,7 @@ proof fn lemma_chain_path(h: Seq<Ev>, old: SpecServer, u: Unit, new: SpecServer,
 }
 
 /// `Dg::runs` from its parts.
-proof fn lemma_runs_make(g: Dg, t: Paths)
+pub proof fn lemma_runs_make(g: Dg, t: Paths)
     requires
         ld_ok(g.r),
         0 <= g.o <= g.c.steps.len(),
@@ -546,7 +567,7 @@ proof fn lemma_begun_make(g: Dg)
 
 /// The time of the life's acts is the server's.
 #[verifier::spinoff_prover]
-proof fn lemma_time_view(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, i: int, c: ConnId)
+pub proof fn lemma_time_view(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, i: int, c: ConnId)
     requires
         server_ok_run(h, cfg, run, units),
         0 <= i < units.len(),
@@ -565,7 +586,7 @@ proof fn lemma_time_view(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, unit
 
 /// What the view before the unit says of the life's acts, and of TLS.
 #[verifier::spinoff_prover]
-proof fn lemma_say_view(h: Seq<Ev>, cfg: SpecConfig, l: Life, run: Seq<SpecServer>, units: Seq<Unit>, i: int, c: ConnId)
+pub proof fn lemma_say_view(h: Seq<Ev>, cfg: SpecConfig, l: Life, run: Seq<SpecServer>, units: Seq<Unit>, i: int, c: ConnId)
     requires
         server_ok_run(h, cfg, run, units),
         0 <= i < units.len(),
@@ -594,7 +615,7 @@ proof fn lemma_say_view(h: Seq<Ev>, cfg: SpecConfig, l: Life, run: Seq<SpecServe
 }
 
 /// What the lives' histories say of an open connection's clock.
-proof fn lemma_rec_clock(s: SpecServer, w: World, c: ConnId)
+pub proof fn lemma_rec_clock(s: SpecServer, w: World, c: ConnId)
     requires
         recs_told(s, w),
         w.who.contains_key(c),
@@ -608,7 +629,7 @@ proof fn lemma_rec_clock(s: SpecServer, w: World, c: ConnId)
 
 /// ... and of what was sent.
 #[verifier::spinoff_prover]
-proof fn lemma_sent_view(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, i: int, c: ConnId)
+pub proof fn lemma_sent_view(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, i: int, c: ConnId)
     requires
         server_ok_run(h, cfg, run, units),
         0 <= i < units.len(),
@@ -631,7 +652,7 @@ proof fn lemma_sent_view(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, unit
 
 /// ... and of the table's addresses.
 #[verifier::spinoff_prover]
-proof fn lemma_apart_view(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, i: int, c: ConnId)
+pub proof fn lemma_apart_view(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, i: int, c: ConnId)
     requires
         server_ok_run(h, cfg, run, units),
         0 <= i < units.len(),
@@ -685,7 +706,7 @@ pub proof fn lemma_dg_who(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, uni
 
 /// 1-RTT keys are never given up (RFC 9001 §4.9).
 #[verifier::spinoff_prover]
-proof fn lemma_dg_keys(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<SpecServer>, units: Seq<Unit>, k: int, c: ConnId)
+pub proof fn lemma_dg_keys(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<SpecServer>, units: Seq<Unit>, k: int, c: ConnId)
     requires
         server_ok_run(h, cfg, run, units),
         0 <= k <= units.len(),
@@ -717,11 +738,292 @@ pub proof fn lemma_dg_of(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<Sp
             let j = led_of(run, units, i).0.who[c];
             view_all(h, cfg, ls[j], whole_of(run, units, i)[j], run[i].slots[c].q.h3s.conn.ld.now_state(), run[i].slots[c].addrs)
         }),
+        pg_queue(h, run, units, i, c),
+        lasting_new(h, cfg, ls, run, units, i, c),
     ensures
-        run[i + 1].slots[c].addrs == run[i].slots[c].addrs,
+        !new_case(run, units, i, c) ==> run[i + 1].slots[c].addrs == run[i].slots[c].addrs,
         dg_of(cfg, ls, run, units, h, i, c).runs(),
+        new_case(run, units, i, c) ==> split_facts(h, cfg, ls[led_of(run, units, i).0.who[c]], run[i], units[i], run[i + 1], c, dg_of(cfg, ls, run, units, h, i, c).b,
+            dg_of(cfg, ls, run, units, h, i, c)),
+        units[i] is Datagram ==> dg_of(cfg, ls, run, units, h, i, c).b == whole_of(run, units, i)[led_of(run, units, i).0.who[c]],
         dg_of(cfg, ls, run, units, h, i, c).begun(),
-        dg_of(cfg, ls, run, units, h, i, c).state(run[i].slots[c].q.log.len() as int).1 == run[i].slots[c].q.h3s.conn.paths.paths,
+        !new_case(run, units, i, c) ==> dg_of(cfg, ls, run, units, h, i, c).state(run[i].slots[c].q.log.len() as int).1 == run[i].slots[c].q.h3s.conn.paths.paths,
+        units[i] is Datagram ==> dg_of(cfg, ls, run, units, h, i, c).first() == dg_of(cfg, ls, run, units, h, i, c).b,
+        ({
+            let g = dg_of(cfg, ls, run, units, h, i, c);
+            let (e, m0) = (run[i].slots[c].q.h3s.conn.ld, run[i].slots[c].addrs);
+            new_case(run, units, i, c) ==> (queued(h, g.b, e.now_state(), m0) ==> queued(h, g.b, g.r.at(g.c.steps.len() as int), g.m))
+        }),
+        ({
+            let g = dg_of(cfg, ls, run, units, h, i, c);
+            let (w, w2) = (led_of(run, units, i).0, led_of(run, units, i + 1).0);
+            let j = w.who[c];
+            &&& w2.who.contains_key(c) && w2.who[c] == j && 0 <= j < w2.ls.len()
+            &&& exists|ss: Seq<Act>| (forall|v: int| 0 <= v < ss.len() ==> crate::h3_told::is_said(#[trigger] ss[v]))
+                && whole_of(run, units, i + 1)[j] == crate::fits_run::roaded(run[i], run[i + 1], c, woven(g.r, g.m, false, g.o, g.b, #[trigger] (g.all() + ss)), g.b.len() as int)
+        }),
+{
+    hide(server_ok_run);
+    if units[i] is Pump {
+        assert(pg_case(run, units, i, c));
+        lemma_pg_of(h, cfg, ls, run, units, i, c);
+        return;
+    }
+    if new_case(run, units, i, c) {
+        lemma_dg_new(h, cfg, ls, run, units, i, c);
+        return;
+    }
+    assert(heard_case(run, units, i, c));
+    let (old, u, new) = (run[i], units[i], run[i + 1]);
+    let (w, w2, fs) = (led_of(run, units, i).0, led_of(run, units, i + 1).0, whole_of(run, units, i));
+    lemma_at_hist(h, cfg, run, units, i);
+    lemma_at_unit(h, cfg, run, units, i);
+    lemma_at_acts(h, cfg, run, units, i);
+    assert(old.hist.len() > 0 && old.hist[0] is Start) by {
+        lemma_cfg_upto(h, cfg, run, units, i);
+        lemma_seen_at(h, cfg, run, units, i);
+    }
+    lemma_heard_slot(old, u, new, c);
+    lemma_dg_who(h, cfg, run, units, i, c);
+    lemma_open_any(h, cfg, run, units, i, c);
+    let j = w.who[c];
+    let (p, q) = (old.slots[c].q, new.slots[c].q);
+    let (e, r, m) = (p.h3s.conn.ld, q.h3s.conn.ld, new.slots[c].addrs);
+    let o = e.steps.len() as int;
+    let t = old.last_now;
+    let b = fs[j];
+    assert(0 <= j < w.ls.len() && ls[j].tp == w.ls[j].tp) by {
+        assert(w.ls.len() <= ls.len()) by {
+            reveal(tps_as);
+        }
+    }
+    lemma_say_view(h, cfg, ls[j], run, units, i, c);
+    lemma_time_view(h, cfg, run, units, i, c);
+    lemma_rec_clock(old, w, c);
+    assert(wholes(w.ls, fs)) by {
+        lemma_cfg_upto(h, cfg, run, units, i);
+        lemma_seen_at(h, cfg, run, units, i);
+        reveal(seen_at);
+    }
+    lemma_sent_view(h, cfg, run, units, i, c);
+    lemma_apart_view(h, cfg, run, units, i, c);
+    let xs = w2.ls[j].acts.skip(w.ls[j].acts.len() as int);
+    assert(starts_at(h, r, false, o, b, xs, m));
+    assert(ledger(h, b, r, o, m) && ld_ok(r)) by {
+        lemma_begun_ledger(h, e, r, b, xs, m);
+    }
+    lemma_dg_no_path(h, cfg, run, units, i, c);
+    lemma_counted_elic(h, b, r, m);
+    lemma_dg_keys(h, cfg, ls, run, units, i + 1, c);
+    lemma_dg_from(h, cfg, run, units, i, c);
+    lemma_dg_table(h, cfg, run, units, i, c);
+    lemma_dg_half(h, cfg, ls[j], old, u, new, c, b, w.ls[j].acts.len());
+    let g = dg_of(cfg, ls, run, units, h, i, c);
+    assert(g == dg_at(h, cfg, ls[j], old, u, new, c, b, w.ls[j].acts.len()));
+    let ss = lemma_more_heard(old, u, new, w, w2, c);
+    assert(xs == g.all() + ss);
+    lemma_dg_heard_first(g);
+}
+
+/// The address that a datagram on a new path came from is unmet by the life's acts (`paths_rtt::lemma_paths_flights`).
+#[verifier::spinoff_prover]
+proof fn lemma_dg_unmet(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<SpecServer>, units: Seq<Unit>, i: int, c: ConnId)
+    requires
+        server_ok_run(h, cfg, run, units),
+        0 <= i < units.len(),
+        tps_as(led_of(run, units, i).0, ls),
+        led_of(run, units, i).0.who.contains_key(c),
+        run[i].slots.contains_key(c),
+        run[i].slots[c].q.h3s.conn.v_phase_spec() is Open,
+        new_case(run, units, i, c),
+        ({
+            let j = led_of(run, units, i).0.who[c];
+            view_all(h, cfg, ls[j], whole_of(run, units, i)[j], run[i].slots[c].q.h3s.conn.ld.now_state(), run[i].slots[c].addrs)
+        }),
+        lasting_new(h, cfg, ls, run, units, i, c),
+    ensures
+        ({
+            let j = led_of(run, units, i).0.who[c];
+            path_unmet(h, cfg, ls[j], whole_of(run, units, i)[j], units[i]->Datagram_from)
+        }),
+{
+    hide(server_ok_run);
+    let (old, u, new) = (run[i], units[i], run[i + 1]);
+    assert(!old.slots[c].addrs.contains_value(u->Datagram_from)) by {
+        let path = dg_path(old, u, new, c);
+        assert(delivered(old, c, u->Datagram_d, u->Datagram_from, u->Datagram_now, u->Datagram_rnd, new)) by {
+            reveal(hears);
+        }
+        lemma_dg_on(old, u, new, c);
+    }
+    lemma_paths_flights(h, cfg, ls, run, units, i, c);
+}
+
+/// What `paths_fresh::lemma_new_half` asks of the life's acts and of recovery at a datagram (`lemma_dg_of` of a known path asks
+/// the same).
+#[verifier::spinoff_prover]
+proof fn lemma_dg_new_heard(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<SpecServer>, units: Seq<Unit>, i: int, c: ConnId)
+    requires
+        server_ok_run(h, cfg, run, units),
+        0 <= i < units.len(),
+        tps_as(led_of(run, units, i).0, ls),
+        tps_as(led_of(run, units, i + 1).0, ls),
+        led_of(run, units, i).0.who.contains_key(c),
+        run[i + 1].slots[c].q.h3s.conn.v_phase_spec() is Open,
+        new_case(run, units, i, c),
+        ({
+            let j = led_of(run, units, i).0.who[c];
+            view_all(h, cfg, ls[j], whole_of(run, units, i)[j], run[i].slots[c].q.h3s.conn.ld.now_state(), run[i].slots[c].addrs)
+        }),
+    ensures
+        ({
+            let j = led_of(run, units, i).0.who[c];
+            let (old, new) = (run[i], run[i + 1]);
+            let b = whole_of(run, units, i)[j];
+            let (e, r, m) = (old.slots[c].q.h3s.conn.ld, new.slots[c].q.h3s.conn.ld, new.slots[c].addrs);
+            &&& quic::api_spec::rec_at::rec_at(old.slots[c].q.h3s.conn, old.last_now)
+            &&& r.now_state().v.space_gen[sp(PacketKind::OneRtt)] == 0
+            &&& ld_ok(r)
+            &&& ledger(h, b, r, e.steps.len() as int, m)
+            &&& time_of(h, b) == old.last_now
+            &&& tls(h, cfg, ls[j], b) == tls_fold(cfg.chains, ls[j].tp, old.slots[c].q.log)
+            &&& old.slots[c].q.tls.cfg == cfg.chains && old.slots[c].q.tls.tp == ls[j].tp
+            &&& apart_all(pkts(h, b))
+            &&& forall|k: int| 0 <= k < pkts(h, b).len() && (#[trigger] pkts(h, b)[k]).counts ==> pkts(h, b)[k].eliciting
+        }),
+{
+    hide(server_ok_run);
+    let (old, new) = (run[i], run[i + 1]);
+    let (w, w2, fs) = (led_of(run, units, i).0, led_of(run, units, i + 1).0, whole_of(run, units, i));
+    lemma_at_hist(h, cfg, run, units, i);
+    lemma_at_unit(h, cfg, run, units, i);
+    lemma_at_acts(h, cfg, run, units, i);
+    assert(old.hist.len() > 0 && old.hist[0] is Start) by {
+        lemma_cfg_upto(h, cfg, run, units, i);
+        lemma_seen_at(h, cfg, run, units, i);
+    }
+    lemma_heard_slot(old, units[i], new, c);
+    lemma_dg_who(h, cfg, run, units, i, c);
+    lemma_open_any(h, cfg, run, units, i, c);
+    let j = w.who[c];
+    let (p, q) = (old.slots[c].q, new.slots[c].q);
+    let (e, r, m) = (p.h3s.conn.ld, q.h3s.conn.ld, new.slots[c].addrs);
+    let o = e.steps.len() as int;
+    let b = fs[j];
+    assert(0 <= j < w.ls.len() && ls[j].tp == w.ls[j].tp) by {
+        assert(w.ls.len() <= ls.len()) by {
+            reveal(tps_as);
+        }
+    }
+    lemma_say_view(h, cfg, ls[j], run, units, i, c);
+    lemma_time_view(h, cfg, run, units, i, c);
+    lemma_rec_clock(old, w, c);
+    assert(wholes(w.ls, fs)) by {
+        lemma_cfg_upto(h, cfg, run, units, i);
+        lemma_seen_at(h, cfg, run, units, i);
+        reveal(seen_at);
+    }
+    lemma_sent_view(h, cfg, run, units, i, c);
+    let xs = w2.ls[j].acts.skip(w.ls[j].acts.len() as int);
+    assert(starts_at(h, r, false, o, b, xs, m));
+    assert(ledger(h, b, r, o, m) && ld_ok(r)) by {
+        lemma_begun_ledger(h, e, r, b, xs, m);
+    }
+    lemma_counted_elic(h, b, r, m);
+    lemma_dg_keys(h, cfg, ls, run, units, i + 1, c);
+    lemma_dg_from(h, cfg, run, units, i, c);
+}
+
+/// ... and of the slot and its table, before the datagram and after it.
+#[verifier::spinoff_prover]
+proof fn lemma_dg_new_slot(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, i: int, c: ConnId)
+    requires
+        server_ok_run(h, cfg, run, units),
+        0 <= i < units.len(),
+        led_of(run, units, i).0.who.contains_key(c),
+        run[i].slots.contains_key(c),
+        run[i + 1].slots.contains_key(c),
+        run[i].slots[c].q.h3s.conn.v_phase_spec() is Open,
+        run[i + 1].slots[c].q.h3s.conn.v_phase_spec() is Open,
+        new_case(run, units, i, c),
+    ensures
+        slot_table_ok(run[i].slots[c].q),
+        slot_on_paths(run[i].slots[c]),
+        slot_on_paths(run[i + 1].slots[c]),
+        addrs_apart(run[i + 1].slots[c].addrs),
+        quic::api::conn::conn_inv(run[i].slots[c].q.h3s.conn),
+        quic::api::conn::conn_inv(run[i + 1].slots[c].q.h3s.conn),
+{
+    hide(server_ok_run);
+    lemma_dg_table(h, cfg, run, units, i, c);
+    assert(run.len() == units.len() + 1) by {
+        reveal(server_ok_run);
+    }
+    lemma_slot_apart(h, cfg, run, units, i, c);
+    lemma_slot_apart(h, cfg, run, units, i + 1, c);
+    lemma_slot_inv(h, cfg, run, units, i, c);
+}
+
+/// A delivery that leaves the slot's addresses starts no path in recovery (`paths_fresh::lemma_known_no_start`).
+#[verifier::spinoff_prover]
+proof fn lemma_dg_no_path(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, i: int, c: ConnId)
+    requires
+        server_ok_run(h, cfg, run, units),
+        0 <= i < units.len(),
+        heard_case(run, units, i, c),
+        run[i].slots.contains_key(c),
+        run[i + 1].slots.contains_key(c),
+        run[i].slots[c].q.h3s.conn.v_phase_spec() is Open,
+        run[i + 1].slots[c].q.h3s.conn.v_phase_spec() is Open,
+        ld_ok(run[i + 1].slots[c].q.h3s.conn.ld),
+        run[i + 1].slots[c].q.h3s.conn.ld.grew(run[i].slots[c].q.h3s.conn.ld),
+    ensures
+        no_path(run[i].slots[c].q.h3s.conn.ld, run[i + 1].slots[c].q.h3s.conn.ld),
+{
+    hide(server_ok_run);
+    assert(run.len() == units.len() + 1) by {
+        reveal(server_ok_run);
+    }
+    lemma_slot_apart(h, cfg, run, units, i, c);
+    lemma_slot_apart(h, cfg, run, units, i + 1, c);
+    lemma_slot_inv(h, cfg, run, units, i, c);
+    let (old, new) = (run[i].slots[c], run[i + 1].slots[c]);
+    lemma_conn_paths(old.q.v_conn_spec());
+    lemma_conn_paths(new.q.v_conn_spec());
+    assert forall|x: PathId| #[trigger] new.q.h3s.conn.paths.paths.has(x) implies old.q.h3s.conn.paths.paths.has(x) by {
+        assert(new.addrs.contains_key(x));
+        assert(old.addrs.contains_key(x));
+    }
+    lemma_known_no_start(old.q.h3s.conn, new.q.h3s.conn);
+}
+
+/// `lemma_dg_of` of a datagram on a path that the slot did not have (`paths_fresh::lemma_new_half`).
+#[verifier::spinoff_prover]
+proof fn lemma_dg_new(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<SpecServer>, units: Seq<Unit>, i: int, c: ConnId)
+    requires
+        server_ok_run(h, cfg, run, units),
+        0 <= i < units.len(),
+        tps_as(led_of(run, units, i).0, ls),
+        tps_as(led_of(run, units, i + 1).0, ls),
+        led_of(run, units, i).0.who.contains_key(c),
+        run[i + 1].slots[c].q.h3s.conn.v_phase_spec() is Open,
+        new_case(run, units, i, c),
+        ({
+            let j = led_of(run, units, i).0.who[c];
+            view_all(h, cfg, ls[j], whole_of(run, units, i)[j], run[i].slots[c].q.h3s.conn.ld.now_state(), run[i].slots[c].addrs)
+        }),
+        lasting_new(h, cfg, ls, run, units, i, c),
+    ensures
+        dg_of(cfg, ls, run, units, h, i, c).runs(),
+        split_facts(h, cfg, ls[led_of(run, units, i).0.who[c]], run[i], units[i], run[i + 1], c, dg_of(cfg, ls, run, units, h, i, c).b, dg_of(cfg, ls, run, units, h, i, c)),
+        dg_of(cfg, ls, run, units, h, i, c).b == whole_of(run, units, i)[led_of(run, units, i).0.who[c]],
+        dg_of(cfg, ls, run, units, h, i, c).begun(),
+        dg_of(cfg, ls, run, units, h, i, c).first() == dg_of(cfg, ls, run, units, h, i, c).b,
+        ({
+            let g = dg_of(cfg, ls, run, units, h, i, c);
+            let (e, m0) = (run[i].slots[c].q.h3s.conn.ld, run[i].slots[c].addrs);
+            queued(h, g.b, e.now_state(), m0) ==> queued(h, g.b, g.r.at(g.c.steps.len() as int), g.m)
+        }),
         ({
             let g = dg_of(cfg, ls, run, units, h, i, c);
             let (w, w2) = (led_of(run, units, i).0, led_of(run, units, i + 1).0);
@@ -748,39 +1050,72 @@ pub proof fn lemma_dg_of(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<Sp
     let (p, q) = (old.slots[c].q, new.slots[c].q);
     let (e, r, m) = (p.h3s.conn.ld, q.h3s.conn.ld, new.slots[c].addrs);
     let o = e.steps.len() as int;
-    let t = old.last_now;
     let b = fs[j];
-    if !old.slots[c].q.v_conn_spec().v_live(PacketKind::OneRtt) {
-        lemma_dg_young(h, cfg, run, units, i, c);
-    }
     assert(0 <= j < w.ls.len() && ls[j].tp == w.ls[j].tp) by {
         assert(w.ls.len() <= ls.len()) by {
             reveal(tps_as);
         }
     }
-    lemma_say_view(h, cfg, ls[j], run, units, i, c);
-    lemma_time_view(h, cfg, run, units, i, c);
-    lemma_rec_clock(old, w, c);
-    assert(wholes(w.ls, fs)) by {
-        lemma_cfg_upto(h, cfg, run, units, i);
-        lemma_seen_at(h, cfg, run, units, i);
-        reveal(seen_at);
-    }
-    lemma_sent_view(h, cfg, run, units, i, c);
-    lemma_apart_view(h, cfg, run, units, i, c);
+    lemma_dg_new_heard(h, cfg, ls, run, units, i, c);
     let xs = w2.ls[j].acts.skip(w.ls[j].acts.len() as int);
-    assert(starts_at(h, r, false, o, b, xs, m));
-    assert(ledger(h, b, r, o, m) && ld_ok(r)) by {
-        lemma_begun_ledger(h, e, r, b, xs, m);
-    }
-    lemma_counted_elic(h, b, r, m);
-    lemma_dg_keys(h, cfg, ls, run, units, i + 1, c);
     lemma_dg_from(h, cfg, run, units, i, c);
-    lemma_dg_half(h, cfg, ls[j], old, u, new, c, b, w.ls[j].acts.len());
-    let g = dg_of(cfg, ls, run, units, h, i, c);
-    assert(g == dg_at(h, cfg, ls[j], old, u, new, c, b, w.ls[j].acts.len()));
+    lemma_dg_new_slot(h, cfg, run, units, i, c);
+    lemma_dg_unmet(h, cfg, ls, run, units, i, c);
+    let g = lemma_new_half(h, cfg, ls[j], old, u, new, c, b, w.ls[j].acts.len());
+    assert(g == dg_of(cfg, ls, run, units, h, i, c));
     let ss = lemma_more_heard(old, u, new, w, w2, c);
     assert(xs == g.all() + ss);
+}
+
+/// A slot's addresses are those of its paths, no two the same, at every view.
+#[verifier::spinoff_prover]
+pub proof fn lemma_slot_apart(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, k: int, c: ConnId)
+    requires
+        server_ok_run(h, cfg, run, units),
+        0 <= k < run.len(),
+        run[k].slots.contains_key(c),
+    ensures
+        slot_on_paths(run[k].slots[c]),
+        addrs_apart(run[k].slots[c].addrs),
+{
+    hide(server_ok_run);
+    assert(run_ok(h, cfg, run, units)) by {
+        reveal(server_ok_run);
+    }
+    lemma_slots_on_paths(h, cfg, run, units, k);
+    assert(run[k].slots.dom().contains(c));
+    reveal(slots_on_paths);
+}
+
+/// The connection's invariant holds of the slot before a delivery, and after it too if it is open before and after
+/// (`qs_step::receive_step`).
+#[verifier::spinoff_prover]
+proof fn lemma_slot_inv(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, i: int, c: ConnId)
+    requires
+        server_ok_run(h, cfg, run, units),
+        0 <= i < units.len(),
+        units[i] is Datagram,
+        hears(run[i], units[i], run[i + 1], c),
+        run[i].slots.contains_key(c),
+        run[i + 1].slots.contains_key(c),
+        run[i].slots[c].q.h3s.conn.v_phase_spec() is Open,
+        run[i + 1].slots[c].q.h3s.conn.v_phase_spec() is Open,
+    ensures
+        quic::api::conn::conn_inv(run[i].slots[c].q.h3s.conn),
+        quic::api::conn::conn_inv(run[i + 1].slots[c].q.h3s.conn),
+{
+    hide(server_ok_run);
+    let (old, u, new) = (run[i], units[i], run[i + 1]);
+    assert(delivered(old, c, u->Datagram_d, u->Datagram_from, u->Datagram_now, u->Datagram_rnd, new)) by {
+        reveal(hears);
+    }
+    let (path, ev) = choose|path: PathId, ev: Seq<AppEvent>|
+        path_of(old.slots[c], u->Datagram_from, path, new.slots[c]) && #[trigger] receive_step(
+            old.slots[c].q, u->Datagram_d, path, u->Datagram_now, u->Datagram_rnd, new.slots[c].q, ev);
+    assert(quictls::api_spec::qs_step::both_kept(old.slots[c].q.v_conn_spec(), new.slots[c].q.v_conn_spec())) by {
+        reveal(receive_step);
+    }
+    reveal(quictls::api_spec::qs_step::both_kept);
 }
 
 /// The datagram's event is the history's at the unit, from the address it came from.
@@ -888,6 +1223,8 @@ pub proof fn lemma_dg_held(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<
         }),
         answers_kept(h, run, units, i, c),
         roads_kept(dg_of(cfg, ls, run, units, h, i, c)),
+        lasting_new(h, cfg, ls, run, units, i, c),
+        pg_queue(h, run, units, i, c),
     ensures
         dg_of(cfg, ls, run, units, h, i, c).all_held(),
 {
@@ -895,7 +1232,18 @@ pub proof fn lemma_dg_held(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<
     lemma_dg_of(h, cfg, ls, run, units, i, c);
     let g = dg_of(cfg, ls, run, units, h, i, c);
     let (old, u) = (run[i], units[i]);
-    lemma_heard_slot(old, u, run[i + 1], c);
+    if u is Pump {
+        lemma_unit_at(h, cfg, run, units, i);
+        assert(unit_ok(old, u, run[i + 1])) by {
+            reveal(unit_at);
+        }
+        lemma_pumped_is(old, u, run[i + 1]);
+        assert(crate::exact::pumped(old, u, run[i + 1]).0 == c) by {
+            reveal(hears);
+        }
+    } else {
+        lemma_heard_slot(old, u, run[i + 1], c);
+    }
     assert(open_slot(old, c)) by {
         reveal(open_slot);
     }
@@ -903,17 +1251,26 @@ pub proof fn lemma_dg_held(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<
     let w = led_of(run, units, i).0;
     let j = w.who[c];
     let b = whole_of(run, units, i)[j];
-    assert(g.b == b && g.m == run[i + 1].slots[c].addrs && g.hs == old.slots[c].q.h3s.conn.hs.hs_path && g.n0 == old.slots[c].q.log.len());
-    assert(run[i + 1].slots[c].addrs == old.slots[c].addrs);
+    if new_case(run, units, i, c) {
+        lemma_split_tables(h, cfg, ls[j], old, u, run[i + 1], c, b, g);
+    }
+    assert(g.b == b && g.hs == old.slots[c].q.h3s.conn.hs.hs_path && g.n0 == old.slots[c].q.log.len());
+    assert(!new_case(run, units, i, c) ==> g.m == old.slots[c].addrs);
     lemma_dg_no_drop(h, cfg, run, units, i, c);
     assert(g.log.take(g.n0 as int) == old.slots[c].q.log) by {
-        lemma_dg_log(h, cfg, run, units, i, c);
+        if u is Pump {
+            crate::paths_pumped::lemma_pg_prefix(h, cfg, run, units, i, c);
+        } else {
+            lemma_dg_log(h, cfg, run, units, i, c);
+        }
     }
     let q = old.slots[c].q;
     if quictls::api_spec::qs_gone::hs_got(q.log) {
         assert(crate::dropped::slot_sound(q)) by {
-            lemma_at_unit(h, cfg, run, units, i);
-            reveal(crate::dropped::slots_sound);
+            if u is Datagram {
+                lemma_at_unit(h, cfg, run, units, i);
+                reveal(crate::dropped::slots_sound);
+            }
         }
         lemma_not_failed(h, cfg, run, units, i, c);
         lemma_slot_hs(q);
@@ -923,7 +1280,67 @@ pub proof fn lemma_dg_held(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<
             lemma_dg_shook(g, k, q);
         }
     }
+    if new_case(run, units, i, c) {
+        lemma_dg_new_agree(h, cfg, ls, run, units, i, c);
+    }
     lemma_all_held(g);
+}
+
+/// The table at the split of a datagram on a new path agrees with the acts before it as the old one did: nobody had validated the
+/// address it came from (`paths_valid::lemma_paths_same`).
+#[verifier::spinoff_prover]
+proof fn lemma_dg_new_agree(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<SpecServer>, units: Seq<Unit>, i: int, c: ConnId)
+    requires
+        server_ok_run(h, cfg, run, units),
+        0 <= i < units.len(),
+        led_of(run, units, i).0.who.contains_key(c),
+        led_of(run, units, i + 1).0.who.contains_key(c),
+        run[i + 1].slots[c].q.h3s.conn.v_phase_spec() is Open,
+        new_case(run, units, i, c),
+        open_slot(run[i], c),
+        answers_kept(h, run, units, i, c),
+        split_facts(h, cfg, ls[led_of(run, units, i).0.who[c]], run[i], units[i], run[i + 1], c, whole_of(run, units, i)[led_of(run, units, i).0.who[c]],
+            dg_of(cfg, ls, run, units, h, i, c)),
+    ensures
+        ({
+            let g = dg_of(cfg, ls, run, units, h, i, c);
+            let (s, b) = (run[i].slots[c], whole_of(run, units, i)[led_of(run, units, i).0.who[c]]);
+            let (p, hs) = (s.q.h3s.conn.paths.paths, s.q.h3s.conn.hs.hs_path);
+            &&& near_agree(h, b, p, hs, s.addrs) ==> near_agree(g.h, g.b, g.state(g.n0 as int).1, g.hs, g.m)
+            &&& frame_agree(h, b, p, hs, s.addrs) ==> frame_agree(g.h, g.b, g.state(g.n0 as int).1, g.hs, g.m)
+        }),
+{
+    hide(server_ok_run);
+    let g = dg_of(cfg, ls, run, units, h, i, c);
+    let (old, u, new) = (run[i], units[i], run[i + 1]);
+    let j = led_of(run, units, i).0.who[c];
+    let b = whole_of(run, units, i)[j];
+    lemma_split_tables(h, cfg, ls[j], old, u, new, c, b, g);
+    let (p, hs) = (old.slots[c].q.h3s.conn.paths.paths, old.slots[c].q.h3s.conn.hs.hs_path);
+    let q = g.state(g.n0 as int).1;
+    let path = dg_path(old, u, new, c);
+    let from = u->Datagram_from;
+    lemma_open_any(h, cfg, run, units, i, c);
+    lemma_heard_slot(old, u, new, c);
+    assert(run.len() == units.len() + 1) by {
+        reveal(server_ok_run);
+    }
+    lemma_slot_apart(h, cfg, run, units, i, c);
+    lemma_slot_inv(h, cfg, run, units, i, c);
+    assert(p.has(hs)) by {
+        reveal(quic::api::conn::conn_inv);
+    }
+    assert(path_of(old.slots[c], from, path, new.slots[c])) by {
+        assert(delivered(old, c, u->Datagram_d, from, u->Datagram_now, u->Datagram_rnd, new)) by {
+            reveal(hears);
+        }
+        lemma_dg_on(old, u, new, c);
+    }
+    assert(!validated(h, b, from)) by {
+        assert(!old.slots[c].addrs.contains_value(from));
+        lemma_paths_same(h, cfg, run, units, i, c);
+    }
+    lemma_new_agree(h, b, old.slots[c].q.h3s.conn.ld, g.c, p, q, hs, path, old.slots[c].addrs, from);
 }
 
 /// No life's acts forget a path.
@@ -1071,7 +1488,7 @@ pub proof fn lemma_dg_short(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, u
 
 /// The history at view `i` is where the history was.
 #[verifier::spinoff_prover]
-proof fn lemma_at_hist(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, i: int)
+pub proof fn lemma_at_hist(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, i: int)
     requires
         server_ok_run(h, cfg, run, units),
         0 <= i < units.len(),
@@ -1175,6 +1592,8 @@ pub proof fn lemma_dg_next(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<
             view_all(h, cfg, ls[j], whole_of(run, units, i)[j], run[i].slots[c].q.h3s.conn.ld.now_state(), run[i].slots[c].addrs)
         }),
         dg_of(cfg, ls, run, units, h, i, c).all_held(),
+        lasting_new(h, cfg, ls, run, units, i, c),
+        pg_queue(h, run, units, i, c),
     ensures
         ({
             let (w, w2) = (led_of(run, units, i).0, led_of(run, units, i + 1).0);
@@ -1196,19 +1615,38 @@ pub proof fn lemma_dg_next(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<
     let ss = choose|ss: Seq<Act>| (forall|v: int| 0 <= v < ss.len() ==> crate::h3_told::is_said(#[trigger] ss[v]))
         && whole_of(run, units, i + 1)[j] == crate::fits_run::roaded(run[i], run[i + 1], c, woven(g.r, g.m, false, g.o, g.b, #[trigger] (g.all() + ss)), g.b.len() as int);
     lemma_dg_said(g, ss);
-    assert(g.first() =~= g.b) by {
-        assert(run_acts(g.r, g.m, g.o, g.o) =~= Seq::<Act>::empty());
-    }
-    assert(g.r.at(g.c.steps.len() as int) == g.c.now_state()) by {
-        assert(g.r.grew(g.c) && ld_ok(g.r)) by {
-            reveal(Dg::runs);
-        }
-        quic::api_spec::ld_run::lemma_grew_refl(g.c);
-        quic::api_spec::ld_after::lemma_before(g.c, g.c, g.r);
+    lemma_dg_at_c(g);
+    if units[i] is Pump {
+        lemma_pg_queued(h, cfg, ls, run, units, i, c);
+        assert(g == pg_of(cfg, ls, run, units, h, i, c));
     }
     let a = woven(g.r, g.m, false, g.o, g.b, g.all() + ss);
     assert(whole_of(run, units, i + 1)[j] == crate::fits_run::roaded(run[i], run[i + 1], c, a, g.b.len() as int));
     a
+}
+
+proof fn lemma_dg_at_c(g: Dg)
+    requires
+        g.runs(),
+    ensures
+        g.r.at(g.c.steps.len() as int) == g.c.now_state(),
+{
+    assert(g.r.grew(g.c) && ld_ok(g.r)) by {
+        reveal(Dg::runs);
+    }
+    quic::api_spec::ld_run::lemma_grew_refl(g.c);
+    quic::api_spec::ld_after::lemma_before(g.c, g.c, g.r);
+}
+
+/// A delivered datagram's entries begin with the life's acts.
+proof fn lemma_dg_heard_first(g: Dg)
+    requires
+        g.c.steps.len() == g.o,
+    ensures
+        g.first() == g.b,
+{
+    assert(run_acts(g.r, g.m, g.o, g.o) =~= Seq::<Act>::empty());
+    assert(g.first() =~= g.b);
 }
 
 /// `lemma_dg_views`, with the said acts after the entries'.
@@ -1260,7 +1698,7 @@ pub proof fn lemma_at_unit(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, un
 
 /// The lives after unit `i` are those that it leads to.
 #[verifier::spinoff_prover]
-proof fn lemma_at_acts(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, i: int)
+pub proof fn lemma_at_acts(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, i: int)
     requires
         server_ok_run(h, cfg, run, units),
         0 <= i < units.len(),
@@ -1274,7 +1712,7 @@ proof fn lemma_at_acts(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units:
 }
 
 /// Nothing that the unit sent is missing before it: it sent nothing.
-proof fn lemma_begun_ledger(h: Seq<Ev>, e: LdRun, r: LdRun, b: Seq<Act>, xs: Seq<Act>, m: Map<PathId, Addr>)
+pub proof fn lemma_begun_ledger(h: Seq<Ev>, e: LdRun, r: LdRun, b: Seq<Act>, xs: Seq<Act>, m: Map<PathId, Addr>)
     requires
         starts_at(h, r, false, e.steps.len() as int, b, xs, m),
         r.grew(e),

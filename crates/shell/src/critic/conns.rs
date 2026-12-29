@@ -113,7 +113,9 @@ pub proof fn lemma_reset_swaps_keys(
     let (q, r) = (s.slots[c].q, t.slots[c].q);
     let r2 = rekeyed(r, q, keys);
     let tail = d.subrange(d.len() - 16, d.len() as int);
-    let ev = choose|ev: Seq<AppEvent>| #[trigger] qs_reset_step(q, tail, now, r, ev);
+    let ev = choose|ev: Seq<AppEvent>| #[trigger] qs_reset_step(q, tail, now, r, ev) && reset_on_path(s.slots[c], from, tail, now, r, ev);
+    let path = choose|path: PathId| #[trigger] s.slots[c].addrs.contains_key(path) && s.slots[c].addrs[path] == from
+        && quictls::api::qs_reset_at(q, tail, path, now, r, ev);
     assert(quictls::api_spec::qs_ensures::qs_ensures_on_reset_candidate(q, r2, tail, now, Seq::empty(), ev)) by {
         reveal(qs_reset_step);
         reveal(quictls::api_spec::qs_ensures::qs_left_kept);
@@ -133,6 +135,10 @@ pub proof fn lemma_reset_swaps_keys(
             assert(k.rx.is_prefix_of(k.rx) && k.tx.is_prefix_of(k.tx));
         }
     }
+    assert(quictls::api::qs_reset_at(q, tail, path, now, r2, ev)) by {
+        assert(r2.h3s == r.h3s);
+    }
+    assert(reset_on_path(s.slots[c], from, tail, now, r2, ev));
     assert(units_frame(s, swapped(t, c, r2), Some(c)));
 }
 

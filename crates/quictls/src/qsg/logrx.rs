@@ -4469,8 +4469,6 @@ proof fn lemma_run_opened(k: Seq<Option<SpecKeyPair>>, c: SpecConn, d: Seq<u8>, 
         r.0.packets.len() > 0 && p == r.0.packets[0] || r.0.packets.len() == 0 && (r.0.error matches Some((_, h)) && p == h),
 {
     hide(accept_by);
-    hide(accept_rx);
-    hide(accept_cx);
     hide(conn_step_on_datagram);
     hide(conn_step_accept);
     hide(passes);

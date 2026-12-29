@@ -190,7 +190,7 @@ proof fn lemma_ticked_step(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, un
     lemma_ticked_on(run[i], units[i], run[i + 1], w, g, c);
 }
 
-proof fn lemma_unit_in(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, i: int)
+pub(crate) proof fn lemma_unit_in(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, i: int)
     requires
         server_ok_run(h, cfg, run, units),
         0 <= i < units.len(),

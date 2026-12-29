@@ -306,7 +306,7 @@ proof fn lemma_kept_live(old: SpecQuicServer, s2: SpecQuicServer, s3: SpecQuicSe
 }
 
 #[verifier::spinoff_prover]
-proof fn lemma_kept_receive(old: SpecQuicServer, d: Seq<u8>, path: PathId, now: u64, r: SpecRand, new: SpecQuicServer, ev: Seq<AppEvent>)
+pub(super) proof fn lemma_kept_receive(old: SpecQuicServer, d: Seq<u8>, path: PathId, now: u64, r: SpecRand, new: SpecQuicServer, ev: Seq<AppEvent>)
     requires
         receive_step(old, d, path, now, r, new, ev),
     ensures
@@ -543,7 +543,8 @@ pub proof fn lemma_pump_fed(old: SpecQuicServer, now: u64, r: SpecRand, new: Spe
     requires
         pump_step(old, now, r, new, ev, p),
         new.tls.cfg == old.tls.cfg && new.tls.tp == old.tls.tp,
-        one_got(old.log, new.log, k),
+        unfed(old.log, new.log),
+        old.log.len() <= k < new.log.len() && new.log[k] is Got,
     ensures
         false,
 {

@@ -197,6 +197,8 @@ pub open spec fn conn_inv(v: SpecConn) -> bool {
     &&& crate::api_spec::conn_crypt::ctx_sound(v)
     // RFC 9000 §9: no other path than the handshake's until the handshake is complete.
     &&& crate::api_spec::held::one_path(v)
+    // RFC 9002 A.1: an estimator and a controller only for the slot of a path held.
+    &&& crate::api_spec::held::rec_paths(v)
     // RFC 9002 §6.2.1: the probe timeout is at least the granularity, so a period of it from `now` ends later.
     &&& v.v_pto_spec() > 0
     // RFC 9002 §7.7: the burst limit never stops an Open connection with nothing in flight.
@@ -719,7 +721,7 @@ pub trait ConnApi: Sized {
 
     /// A datagram that matched no connection ended in `tail`, which may be this connection's peer's stateless reset
     /// token (RFC 9000 §10.3.1).
-    fn on_reset_candidate(&mut self, tail: &[u8; 16], now: u64, Tracked(b): Tracked<&mut Budget>)
+    fn on_reset_candidate(&mut self, tail: &[u8; 16], path: PathId, now: u64, Tracked(b): Tracked<&mut Budget>)
         requires
             old(self).wf(),
             old(b).n() >= x_conn(0),
@@ -727,6 +729,7 @@ pub trait ConnApi: Sized {
             sized() && Self::capped() ==> final(b).asked() <= old(b).asked() + m_c_small(),
             final(self).wf(),
             conn_step_on_reset_candidate(old(self).view(), final(self).view(), tail@, now),
+            conn_reset_at(old(self).view(), final(self).view(), tail@, path),
             old(b).n() - final(b).n() <= x_conn(0),
     ;
 

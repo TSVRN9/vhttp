@@ -229,6 +229,9 @@ pub proof fn lemma_left(old: SpecQuicServer, new: SpecQuicServer)
     if qs_retire_step(old, new) {
         crate::cids::lemma_issues_retire(old, new);
     }
+    if crate::api::qs_count_step(old, new) {
+        crate::cids::lemma_issues_count(old, new);
+    }
     assert forall|id: u64, resp: SpecResponse, fin: bool, e: Seq<AppEvent>, x: Result<(), SendError>| #[trigger]
         respond_step(old, id, resp, fin, new, e, x) implies qs_left_kept(old, new) by {
         crate::cids::lemma_issues_respond(old, id, resp, fin, new, e, x);

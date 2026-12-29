@@ -283,9 +283,6 @@ proof fn lemma_few_known(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, unit
     ensures
         few_fresh(h, ls, r, units[k]->Dropped_pool),
 {
-    hide(server_ok_run);
-    hide(run_ok);
-    hide(ticks_ok);
     let (s, p) = (run[k], units[k]->Dropped_pool);
     assert forall|a: int| 0 <= a < n_cands() && find_key(s.route.cids, cand(p, a)) is Some implies id_known(h, ls, r, #[trigger] cand(p, a)) by {
         lemma_held_known(h, cfg, run, units, ls, k, r, a);
