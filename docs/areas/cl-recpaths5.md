@@ -86,6 +86,16 @@ visibility changes); `cargo test --workspace`; textgate, comment_gate.
 `road_view`, with no induction. Its premise `paths.has(active)` is not yet proved at a view. A connection just born is such a one;
 that `stayed` holds of it is not yet proved either. So the road step proper is left for connections whose client has moved.
 
+## Taking the fixed challenge deadlines: tried 2026-12-29, both aborted
+
+- Merge of `origin/claude/http3-master-theorem-hg99jh` (e01bdc3bb, batch 11 and pathact): 7 files conflict, resolvable, but then
+  `quictls` does not compile: recpaths' additions that this branch carries (`quictls/src/qsg/paths.rs`, the `choose` over `pipe_mid`)
+  are on the passes before batch 11. recpaths' port branches do not contain batch 11 (b73046202) either.
+- Merge of pathact's a34efbb58 alone: the change is not one commit; its branch conflicts in quic (conn_paths, cids, rx_ev, timers),
+  shell (gone, gone_first, gone_lift, master/gone, outs, rest_credit, shut_ticks), mutants and docs.
+- So item (4) of the road step (a path that fails validation) waits for a head that has both the walk and the deadlines. Births and
+  the datagram, pump, transmit and slot units do not use them.
+
 ## Checked
 
 At 610ebdc7b: `quick.sh` on `shell/{gone_paths,gone_tied,gone_lift,gone_moved,gone_waited,gone_first,gone_held,gone_stop,gone_tls,gone_closed,gone_idle,home_end,slept,home_fired,home_new,gone_home,born_shut}` (seed 0); `gone_paths` by `dev.sh` on seeds 0-4; `cargo test --workspace`; textgate, escape-gate, stub-gate, deps-gate, exec-callers, gates-wired, comment_gate. Red: proof-callers on the count over `MAX_UNCALLED` alone, carryovers on docs/roadmap.md (as before this branch). Not run: seeds of the other modules, a whole crate, ct-check.
