@@ -771,6 +771,28 @@ spec fn act_from(old: SpecServer, u: Unit, w: World, w2: World, j: int, i: int) 
     }
 }
 
+/// ... that was there before the unit.
+#[verifier::spinoff_prover]
+proof fn lemma_held_old(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, k: int, j: int, i: int)
+    requires
+        server_ok_run(h, cfg, run, units),
+        run_ok(h, cfg, run, units),
+        0 <= k < units.len(),
+        all_held(h, run[k].hist.len() as int, led_of(run, units, k).0),
+        0 <= j < led_of(run, units, k).0.ls.len(),
+        0 <= i < led_of(run, units, k).0.ls[j].acts.len(),
+    ensures
+        reset_held(h, run[k + 1].hist.len() as int, led_of(run, units, k + 1).0, j, i),
+        act_from(run[k], units[k], led_of(run, units, k).0, led_of(run, units, k + 1).0, j, i),
+{
+    hide(server_ok_run);
+    lemma_led_step(h, cfg, run, units, k);
+    assert(reset_held(h, run[k].hist.len() as int, led_of(run, units, k).0, j, i)) by {
+        reveal(all_held);
+    }
+    lemma_held_on(h, run, units, k, j, i);
+}
+
 #[verifier::spinoff_prover]
 proof fn lemma_held_act(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, k: int, j: int, i: int)
     requires
@@ -787,11 +809,7 @@ proof fn lemma_held_act(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units
     hide(server_ok_run);
     let (w, w2) = (led_of(run, units, k).0, led_of(run, units, k + 1).0);
     if j < w.ls.len() && i < w.ls[j].acts.len() {
-        lemma_led_step(h, cfg, run, units, k);
-        assert(reset_held(h, run[k].hist.len() as int, w, j, i)) by {
-            reveal(all_held);
-        }
-        lemma_held_on(h, run, units, k, j, i);
+        lemma_held_old(h, cfg, run, units, k, j, i);
     } else if w2.ls[j].acts[i] is Reset {
         lemma_reset_told(h, cfg, run, units, k, j, i);
     }
