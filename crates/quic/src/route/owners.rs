@@ -6,6 +6,9 @@
 use vstd::prelude::*;
 
 use byteq::budget::{tick, Budget};
+#[cfg(verus_keep_ghost)]
+use byteq::capvec::slot_bytes;
+use byteq::capvec::{CapVec, Plain};
 
 verus! {
 
@@ -1517,7 +1520,7 @@ proof fn lemma_successor(a: Seq<int>, i: int, b: Seq<int>, c: Seq<int>, m: int)
     lemma_nd_remove(a + seq![i] + b, a.len() as int);
 }
 
-proof fn lemma_replaced(l: Sh, i: int, r: Sh, x: Sh, m: int, t: Sh, a: Seq<u32>, b: Seq<u32>, c: Seq<u32>)
+proof fn lemma_root_replaced(l: Sh, i: int, r: Sh, x: Sh, m: int, t: Sh, a: Seq<u32>, b: Seq<u32>, c: Seq<u32>)
     requires
         balanced(Sh::Node(Box::new(l), i, Box::new(r))),
         nd(ino(l) + seq![i] + ino(r)),
@@ -1767,7 +1770,7 @@ fn unlink(lk: &mut Vec<u32>, keys: &Vec<[u64; 9]>, cur: usize, k: &[u64; 9], Gho
             let ghost lk1 = lk@;
             let (t, Ghost(ts)) = join(lk, li, m, b, Ghost(l), Ghost(r2), Tracked(bud));
             proof {
-                lemma_replaced(l, i, r, r2, m as int, ts, lk0, lk1, lk@);
+                lemma_root_replaced(l, i, r, r2, m as int, ts, lk0, lk1, lk@);
             }
             (cur, t, Ghost(ts))
         }
@@ -1883,9 +1886,48 @@ pub open spec fn c_level() -> nat {
     1300
 }
 
-/// The arrays' slot writes, one tick a slot.
+/// The two buffers, their slots zeroed and filled: a tick a slot each.
 pub open spec fn c_new() -> nat {
-    (2 * CAP + 2) as nat
+    (4 * CAP + 4) as nat
+}
+
+/// Each slot is at most the size `mem_len` charges, as rustc checks at the end of this file.
+pub open spec fn sized() -> bool {
+    &&& slot_bytes::<[u64; 9]>() <= KEY_BYTES
+    &&& slot_bytes::<u32>() <= LINK_BYTES
+}
+
+/// An exact buffer of `n` blank slots, its bytes counted.
+fn filled<T: Plain>(n: usize, blank: T, Tracked(bud): Tracked<&mut Budget>) -> (r: Vec<T>)
+    where
+        T: Copy + Clone,
+    requires
+        n <= CAP,
+        old(bud).n() >= 2 * n + 2,
+    ensures
+        r@.len() == n,
+        final(bud).asked() == old(bud).asked() + n * slot_bytes::<T>(),
+        old(bud).n() - (2 * n + 2) <= final(bud).n() <= old(bud).n(),
+{
+    let mut v: CapVec<T> = CapVec::with_slots_b(n, Tracked(bud));
+    let ghost b1 = *bud;
+    let mut j: usize = 0;
+    while j < n
+        invariant
+            j <= n <= CAP,
+            v.wf(),
+            v.cap() == n,
+            v@.len() == j,
+            bud.asked() == b1.asked(),
+            bud.n() == b1.n() - j,
+            b1.n() >= n,
+        decreases n - j,
+    {
+        tick(Tracked(bud), 1);
+        v.push(blank);
+        j = j + 1;
+    }
+    v.into_vec()
 }
 
 /// The empty set, all its room reserved: nothing is asked of the allocator after this.
@@ -1893,7 +1935,9 @@ pub fn new(Tracked(bud): Tracked<&mut Budget>) -> (r: Trie)
     requires
         old(bud).n() >= c_new(),
     ensures
-        final(bud).asked() <= old(bud).asked() + (KEY_BYTES + LINK_BYTES) * CAP,
+        final(bud).asked() == old(bud).asked() + CAP * slot_bytes::<[u64; 9]>() + CAP * slot_bytes::<u32>(),
+        sized() ==> final(bud).asked() <= old(bud).asked() + (KEY_BYTES + LINK_BYTES) * CAP,
+        r.mem_len() == mem_owners(),
         old(bud).n() - final(bud).n() <= c_new(),
         forall|d: nat| 1 <= d <= 9 ==> #[trigger] ok(r, d),
         forall|d: nat| #[trigger] cnt(r, d) == 0,
@@ -1901,19 +1945,22 @@ pub fn new(Tracked(bud): Tracked<&mut Budget>) -> (r: Trie)
 {
     reveal(nd);
     reveal(rising);
-    tick(Tracked(bud), CAP as u64);
-    let keys = vec![[0u64; 9]; CAP];
+    let keys = filled(CAP, [0u64; 9], Tracked(bud));
+    let links = filled(CAP, 0u32, Tracked(bud));
     proof {
-        Budget::ask(bud, (KEY_BYTES * CAP) as nat);
-    }
-    tick(Tracked(bud), CAP as u64);
-    let links = vec![0u32; CAP];
-    proof {
-        Budget::ask(bud, (LINK_BYTES * CAP) as nat);
+        if sized() {
+            assert(CAP * slot_bytes::<[u64; 9]>() + CAP * slot_bytes::<u32>() <= (KEY_BYTES + LINK_BYTES) * CAP) by (nonlinear_arith)
+                requires
+                    slot_bytes::<[u64; 9]>() <= KEY_BYTES,
+                    slot_bytes::<u32>() <= LINK_BYTES,
+            ;
+        }
     }
     let r = Trie { keys, links, root: CAP, free: CAP, top: 0, len: 0, sh: Ghost(Sh::Nil), fl: Ghost(Seq::empty()) };
     proof {
         assert(r.items() =~= Seq::<Seq<u64>>::empty());
+        assert(ok(r, 9));
+        lemma_mem(r, 9);
     }
     r
 }
