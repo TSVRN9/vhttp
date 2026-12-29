@@ -211,6 +211,14 @@ proof fn lemma_moved_spoke(names: Seq<Seq<u8>>, a: SpecQuicServer, b: SpecQuicSe
     hide(spoke_on);
     if a == b {
         lemma_spoke_same(a);
+    } else if quictls::api::qs_count_step(a, b) {
+        // A counted record moves the connection alone: what h3 wrote and heard stays.
+        lemma_spoke_same(a);
+        reveal(spoke_on);
+        assert(b.h3s.emitted == a.h3s.emitted && b.h3s.heard == a.h3s.heard && b.h3s.h3 == a.h3s.h3);
+        assert forall|x: u64| x % 4 == 0 implies #[trigger] quictls::talked::began_one(a.h3s, b.h3s, x) by {
+            assert(quictls::talked::began_one(a.h3s, a.h3s, x));
+        }
     } else {
         reveal(quictls::api::qs_reset_step);
         lemma_spoke_step(a, b);
