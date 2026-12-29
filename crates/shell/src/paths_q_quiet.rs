@@ -20,6 +20,12 @@ use crate::paths_win::win_all;
 use crate::recs::{flights, recorded, tied, Flown};
 use crate::slot_paths::addrs_apart;
 use crate::theorem::*;
+use crate::home_rtt::tps_as;
+#[cfg(verus_keep_ghost)]
+use crate::paths_home::same_cwnd;
+use crate::paths_fits::{lemma_path_fits, path_fits, paths_from};
+use crate::home_fits::weighs_any;
+use crate::paths_fits_run::{lemma_fit_from, told_view};
 use crate::woven::*;
 use quic::api_spec::ld_run::{ld_ok, sents, LdRun, LdState};
 #[cfg(verus_keep_ghost)]
@@ -203,6 +209,73 @@ pub proof fn lemma_born_queue(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>,
         reveal_with_fuel(waiting, 1);
     }
     reveal(queue_at);
+}
+
+/// Every datagram of a transmit that hears nothing fits the path it goes on, whatever it takes of the records kept for probes: the
+/// windows at each of its datagrams are the acts' (`paths_q_weave`), and so is what is in flight.
+#[verifier::spinoff_prover]
+pub proof fn lemma_quiet_fits(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<SpecServer>, units: Seq<Unit>, i: int, c: ConnId, n: int)
+    requires
+        server_ok_run(h, cfg, run, units),
+        0 <= i < units.len(),
+        units[i] matches Unit::Transmit { slot, .. } && slot == c,
+        tps_as(led_of(run, units, i).0, ls),
+        led_of(run, units, i).0.who.contains_key(c),
+        open_led(run, units, i + 1, c),
+        quiet_unit(run, units, i, c),
+        carried(h, cfg, ls, run, units, i, c),
+        queue_at(h, run, units, i, c),
+        0 <= n < led_of(run, units, i + 1).0.ls[led_of(run, units, i).0.who[c]].acts.len() - led_of(run, units, i).0.ls[led_of(run, units, i).0.who[c]].acts.len(),
+    ensures
+        ({
+            let j = led_of(run, units, i).0.who[c];
+            let xs = led_of(run, units, i + 1).0.ls[j].acts.skip(led_of(run, units, i).0.ls[j].acts.len() as int);
+            let (r, o) = (run[i + 1].slots[c].q.h3s.conn.ld, run[i].slots[c].q.h3s.conn.ld.steps.len() as int);
+            let y = xs[n];
+            y is Sent && (weighs_any(h, y->Sent_at as int, y->Sent_ps) ==> path_fits(h, cfg, ls[j],
+                weave(r, run[i + 1].slots[c].addrs, true, o, whole_of(run, units, i)[j], xs, n), y->Sent_at as int, y->Sent_ps))
+        }),
+{
+    hide(server_ok_run);
+    let t = lemma_quiet_start(h, cfg, run, units, i, c);
+    let xs = lemma_quiet_facts(h, cfg, run, units, i, c);
+    let j = led_of(run, units, i).0.who[c];
+    let (e, r, m) = (run[i].slots[c].q.h3s.conn.ld, run[i + 1].slots[c].q.h3s.conn.ld, run[i + 1].slots[c].addrs);
+    let (b, o) = (whole_of(run, units, i)[j], e.steps.len() as int);
+    lemma_ledger_at(h, cfg, run, units, i, c);
+    assert(view_all(h, cfg, ls[j], b, e.now_state(), m)) by {
+        reveal(carried);
+    }
+    assert(queue_ok(h, b, e.now_state(), m)) by {
+        reveal(queue_at);
+    }
+    assert(addrs_apart(m) && b.len() > 0) by {
+        reveal(quiet_at);
+    }
+    assert(told_view(h, cfg, ls, run, units, i, c)) by {
+        assert forall|q: PathId| #[trigger] m.contains_key(q) implies e.now_state().v.cc.contains_key(q) && e.now_state().v.cc[q].cwnd == cc(h, b, m[q]).cwnd by {
+            assert(win_all(h, b, e.now_state(), m));
+            assert(same_cwnd(cc(h, b, m[q]), e.now_state().v.cc[q]));
+        }
+    }
+    lemma_fit_from(h, cfg, ls, run, units, i, c);
+    lemma_wholes_upto(h, cfg, run, units, i, i);
+    let (lw, fw) = (led_of(run, units, i).0.ls, whole_of(run, units, i));
+    assert(crate::strip::starts(fw[j])) by {
+        reveal(wholes);
+        assert(crate::strip::strip(fw[j]) == crate::strip::strip(lw[j].acts));
+    }
+    lemma_at_o(h, cfg, ls[j], e, r, m, true, b, t, xs);
+    lemma_weave_ok(h, r, m, true, o, b, xs, n);
+    assert(win_all(h, weave(r, m, true, o, b, xs, n), r.at(stop(r, true, o, xs, n)), m)) by {
+        reveal(ok_at);
+    }
+    assert(xs[n] is Sent) by {
+        reveal(paths_from);
+    }
+    if weighs_any(h, xs[n]->Sent_at as int, xs[n]->Sent_ps) {
+        lemma_path_fits(h, cfg, ls[j], r, o, b, xs, m, n);
+    }
 }
 
 } // verus!

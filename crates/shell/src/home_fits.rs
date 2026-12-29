@@ -754,7 +754,7 @@ proof fn lemma_poll_keys(a: LdState, act: LdAct, b: LdState, k: PacketKind)
 }
 
 /// Recovery's acts carry no packet.
-proof fn lemma_woven_flights(h: Seq<Ev>, r: LdRun, m: Map<PathId, Addr>, o: int, b: Seq<Act>, xs: Seq<Act>, n: int)
+pub proof fn lemma_woven_flights(h: Seq<Ev>, r: LdRun, m: Map<PathId, Addr>, o: int, b: Seq<Act>, xs: Seq<Act>, n: int)
     requires
         0 <= n <= xs.len(),
     ensures
@@ -771,10 +771,10 @@ proof fn lemma_woven_flights(h: Seq<Ev>, r: LdRun, m: Map<PathId, Addr>, o: int,
 
 /// ... and discard no keys.
 #[verifier::spinoff_prover]
-proof fn lemma_keys_woven(h: Seq<Ev>, cfg: SpecConfig, l: Life, r: LdRun, m: Map<PathId, Addr>, o: int, b: Seq<Act>, xs: Seq<Act>, n: int, k: PacketKind)
+pub proof fn lemma_keys_woven(h: Seq<Ev>, cfg: SpecConfig, l: Life, r: LdRun, m: Map<PathId, Addr>, o: int, b: Seq<Act>, xs: Seq<Act>, n: int, k: PacketKind)
     requires
         0 <= n <= xs.len(),
-        b.len() > 0 && (b[0] is Opened || b[0] is Refused),
+        b.len() > 0 && crate::strip::starts(b),
     ensures
         discarded(h, cfg, l, weave(r, m, true, o, b, xs, n), k) == discarded(h, cfg, l, b + xs.take(n), k),
 {

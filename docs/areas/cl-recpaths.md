@@ -247,6 +247,9 @@ new path) and `quic::api_spec::ld_batches::lemma_batch_sent` (every record of a 
 - Since the merge of phase-srv-int (several passes over a datagram): `quictls::qsg::paths::lemma_begun_first` and `rans::lemma_read_first`
   re-proved over the passes; `rx_moved_ok` says a move's datagram has a 1-RTT packet (RFC 9000 §9.3), which its producer already had.
 - Row mm-past-full (assigned to recpaths3): not started. Analysis on origin/phase-cl-recpaths-drop.
+- `paths_q_quiet::lemma_quiet_fits` (item (a) below, done for a transmit that hears nothing): every datagram of it fits its path, whatever
+  it takes of the probe records and whether a poll made room before it, from `carried` and `queue_at` at its view. Not yet for the transmit
+  that ends its connection, nor wired into `data_fits` (`data_fit` keeps its `takes_reserve` excuse until the run has both at every view).
 - Not done: (a) a `takes_reserve` datagram after a poll of its transmit made room: needs the window and `queue_told` carried over `Pump`
   steps per path (`home_cc::lemma_window_weave` is path 0); (b) `told_view` at every view (`told_views`); (c) wiring `data_fits`
   and `grows_met` into `act_ok`, which waits for (b). Their lemmas have no caller until then (tools/proof-uncalled.txt).

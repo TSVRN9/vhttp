@@ -287,10 +287,10 @@ proof fn lemma_stands_at(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<Sp
 
 /// What the transmit of an open connection goes from.
 #[verifier::spinoff_prover]
-proof fn lemma_fit_from(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<SpecServer>, units: Seq<Unit>, i: int, c: ConnId)
+pub proof fn lemma_fit_from(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<SpecServer>, units: Seq<Unit>, i: int, c: ConnId)
     requires
         server_ok_run(h, cfg, run, units),
-        told_views(h, cfg, ls, run, units),
+        told_view(h, cfg, ls, run, units, i, c),
         0 <= i < units.len(),
         units[i] matches Unit::Transmit { slot, .. } && slot == c,
         tps_as(led_of(run, units, i).0, ls),
@@ -318,9 +318,6 @@ proof fn lemma_fit_from(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<Spe
     lemma_owed_upto(h, cfg, run, units, i, c);
     lemma_stands_at(h, cfg, ls, run, units, i, c);
     crate::rooms::lemma_open_rooms(h, cfg, run, units, i, c);
-    assert(told_view(h, cfg, ls, run, units, i, c)) by {
-        reveal(told_views);
-    }
     let (r, m) = (new.slots[c].q.h3s.conn.ld, new.slots[c].addrs);
     let o = old.slots[c].q.h3s.conn.ld.steps.len() as int;
     let (b, xs) = (fs[j], w2.ls[j].acts.skip(w.ls[j].acts.len() as int));
@@ -352,6 +349,10 @@ proof fn lemma_fit_open(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<Spe
     hide(server_ok_run);
     let (old, u, new) = (run[i], units[i], run[i + 1]);
     let (w, w2) = (led_of(run, units, i).0, led_of(run, units, i + 1).0);
+    lemma_open_any(h, cfg, run, units, i, c);
+    assert(told_view(h, cfg, ls, run, units, i, c)) by {
+        reveal(told_views);
+    }
     lemma_fit_from(h, cfg, ls, run, units, i, c);
     lemma_unit_at(h, cfg, run, units, i);
     lemma_whole_step(run, units, i);

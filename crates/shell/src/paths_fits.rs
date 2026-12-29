@@ -45,6 +45,8 @@ use quic::api_spec::ld_run::{LdAct, LdRun, LdState};
 use quic::datagram::{PathId, SpecOutPacket};
 use quic::payload::PacketKind;
 
+use crate::paths_win::win_all;
+
 verus! {
 
 /// Recovery's window on each path `m` names is the one the acts `a` have for its address. Only `cwnd`: the rest of `same_window` compares
@@ -107,7 +109,7 @@ proof fn lemma_cut_stands(h: Seq<Ev>, r: LdRun, m: Map<PathId, Addr>, b: Seq<Act
         0 <= n <= xs.len(),
         0 <= p <= r.steps.len(),
         n_sent(r, p) == flights(h, b).len() + flights(h, xs.take(n)).len(),
-        f == b + xs.take(n),
+        flights(h, f) == flights(h, b) + flights(h, xs.take(n)),
         agrees(f, r, p),
     ensures
         ld_ok(cut(r, p)),
@@ -237,6 +239,73 @@ pub proof fn lemma_sents_prefix(s: Seq<quic::api_spec::ld_run::LdStep>, p: int)
     }
 }
 
+/// The same where records made room on the way: the windows at the datagram's first step are then given (`paths_q_weave`).
+#[verifier::spinoff_prover]
+proof fn lemma_path_load_by(h: Seq<Ev>, cfg: SpecConfig, l: Life, r: LdRun, o: int, b: Seq<Act>, xs: Seq<Act>, m: Map<PathId, Addr>, n: int, q: PathId)
+    requires
+        paths_from(h, cfg, l, r, o, b, xs, m),
+        0 <= n < xs.len(),
+        m.contains_key(q),
+        b.len() > 0 && crate::strip::starts(b),
+        o <= stop(r, true, o, xs, n) <= r.steps.len(),
+        n_sent(r, stop(r, true, o, xs, n)) == flights(h, b).len() + flights(h, xs.take(n)).len(),
+        win_all(h, weave(r, m, true, o, b, xs, n), r.at(stop(r, true, o, xs, n)), m),
+    ensures
+        ({
+            let (p, f) = (stop(r, true, o, xs, n), weave(r, m, true, o, b, xs, n));
+            &&& r.at(p).v.cc.contains_key(q)
+            &&& r.at(p).v.cc[q].cwnd == cc(h, f, m[q]).cwnd
+            &&& r.at(p).v.cc[q].bytes_in_flight == flight_bytes(h, cfg, l, f, m[q])
+            &&& agrees(f, r, p) && all_judged(h, f)
+            &&& forall|k: PacketKind| #[trigger] discarded(h, cfg, l, f, k) == given_up(r.at(p), k)
+        }),
+{
+    hide(discarded);
+    let p = stop(r, true, o, xs, n);
+    let f = weave(r, m, true, o, b, xs, n);
+    let zs = xs.take(n);
+    assert(starts_at(h, r, true, o, b, xs, m) && polls_on(r, o) && crate::amps::no_drop(b) && crate::slot_paths::addrs_apart(m)) by {
+        reveal(paths_from);
+    }
+    assert forall|i: int| 0 <= i < zs.len() implies (#[trigger] zs[i]) is Sent by {
+        assert(zs[i] == xs[i]);
+        reveal(paths_from);
+    }
+    assert(r.at(p).v.cc.contains_key(q) && r.at(p).v.cc[q].cwnd == cc(h, f, m[q]).cwnd) by {
+        assert(crate::paths_home::same_cwnd(cc(h, f, m[q]), r.at(p).v.cc[q]));
+    }
+    lemma_judged_weave(h, r, m, true, o, b, xs, m, n);
+    assert(ld_ok(r) && 0 <= o && tied(sents(r.steps), flights(h, b) + flights(h, xs), m)) by {
+        reveal(starts_at);
+    }
+    assert forall|k: PacketKind| #[trigger] discarded(h, cfg, l, f, k) == given_up(r.at(p), k) by {
+        lemma_sent_keys(h, cfg, l, b, zs, k);
+        crate::home_fits::lemma_keys_woven(h, cfg, l, r, m, o, b, xs, n, k);
+        lemma_polls_keys(r, o, p, k);
+        assert(discarded(h, cfg, l, b, k) == given_up(r.at(o), k)) by {
+            reveal(paths_from);
+        }
+    }
+    assert(crate::amps::no_drop(b + zs)) by {
+        assert forall|i: int| 0 <= i < (b + zs).len() implies !((#[trigger] (b + zs)[i]) is Dropped) by {
+            if i < b.len() {
+                assert((b + zs)[i] == b[i]);
+            } else {
+                assert((b + zs)[i] == zs[i - b.len()]);
+            }
+        }
+    }
+    crate::home_fits::lemma_woven_flights(h, r, m, o, b, xs, n);
+    lemma_weave_strip(r, m, true, o, b, xs, n);
+    lemma_put_all_sent(b, zs);
+    lemma_strip_cat(b, zs);
+    crate::paths_load::lemma_no_drop(f, b + zs);
+    lemma_cut_stands(h, r, m, b, xs, n, f, p);
+    let c = cut(r, p);
+    assert(c.at(c.steps.len() as int) == r.at(p));
+    lemma_load_to(h, cfg, l, f, c, m, q);
+}
+
 //= https://www.rfc-editor.org/rfc/rfc9002#section-7
 //# An endpoint MUST NOT send a packet if it would cause bytes_in_flight
 //# (see Appendix B.2) to be larger than the congestion window, unless
@@ -249,7 +318,8 @@ pub proof fn lemma_path_fits(h: Seq<Ev>, cfg: SpecConfig, l: Life, r: LdRun, o: 
         paths_from(h, cfg, l, r, o, b, xs, m),
         0 <= n < xs.len(),
         weighs_any(h, xs[n]->Sent_at as int, xs[n]->Sent_ps),
-        !takes_reserve(xs[n]->Sent_ps) || forall|v: int| o <= v < stop(r, true, o, xs, n) ==> !makes_room((#[trigger] r.steps[v]).act),
+        !takes_reserve(xs[n]->Sent_ps) || (forall|v: int| o <= v < stop(r, true, o, xs, n) ==> !makes_room((#[trigger] r.steps[v]).act)) || (b.len() > 0
+            && crate::strip::starts(b) && win_all(h, weave(r, m, true, o, b, xs, n), r.at(stop(r, true, o, xs, n)), m)),
     ensures
         path_fits(h, cfg, l, weave(r, m, true, o, b, xs, n), xs[n]->Sent_at as int, xs[n]->Sent_ps),
 {
@@ -283,9 +353,13 @@ pub proof fn lemma_path_fits(h: Seq<Ev>, cfg: SpecConfig, l: Life, r: LdRun, o: 
             }
             lemma_no_room_on(r, o, u);
         }
-        assert forall|v: int| o <= v < p implies !makes_room((#[trigger] r.steps[v]).act) by {}
         let q = lemma_datagram_path(h, r, o, b, xs, m, n, u);
-        lemma_path_load(h, cfg, l, r, o, b, xs, m, n, q);
+        if forall|v: int| o <= v < p ==> !makes_room((#[trigger] r.steps[v]).act) {
+            lemma_path_load(h, cfg, l, r, o, b, xs, m, n, q);
+        } else {
+            assert forall|v: int| o <= v < p && takes_reserve(ps) == false implies !makes_room((#[trigger] r.steps[v]).act) by {}
+            lemma_path_load_by(h, cfg, l, r, o, b, xs, m, n, q);
+        }
         lemma_fits_on(r, o, p, u, q);
         lemma_none_kept(h, cfg, l, f, r, p);
     }

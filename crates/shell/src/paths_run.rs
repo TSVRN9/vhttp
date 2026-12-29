@@ -856,6 +856,7 @@ pub proof fn lemma_quiet_facts(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>
             let b = whole_of(run, units, i)[j];
             &&& quiet_at(h, e, r, m, units[i] is Transmit, b, xs)
             &&& whole_of(run, units, i + 1)[j] == woven(r, m, units[i] is Transmit, e.steps.len() as int, b, xs)
+            &&& xs == led_of(run, units, i + 1).0.ls[j].acts.skip(led_of(run, units, i).0.ls[j].acts.len() as int)
         }),
 {
     hide(server_ok_run);

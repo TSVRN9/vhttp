@@ -386,7 +386,7 @@ pub open spec fn unit_at_o(h: Seq<Ev>, r: LdRun, m: Map<PathId, Addr>, tx: bool,
 
 /// The first `n` acts of the unit, each with recovery's steps.
 #[verifier::spinoff_prover]
-proof fn lemma_weave_ok(h: Seq<Ev>, r: LdRun, m: Map<PathId, Addr>, tx: bool, o: int, b: Seq<Act>, xs: Seq<Act>, n: int)
+pub proof fn lemma_weave_ok(h: Seq<Ev>, r: LdRun, m: Map<PathId, Addr>, tx: bool, o: int, b: Seq<Act>, xs: Seq<Act>, n: int)
     requires
         unit_at_o(h, r, m, tx, o, b, xs),
         0 <= n <= xs.len(),
