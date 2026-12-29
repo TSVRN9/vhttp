@@ -69,28 +69,25 @@ Left, all in shell:
 - At a clock read, as `home_retires` does for RETIRE_CONNECTION_ID: `set_held` puts each active ID with no frame waiting in a packet not
   lost. Then `NewId` goes into `master::lifted`, with the critic for the near case.
 
-## The lift from here (2026-12-28, 22:30)
+## The lift from here (2026-12-29, 01:00)
 
-Done in `quic`: `LocalCids::lemma_all_sent` and `rfc_conn::lemma_ids_said` (with no frame waiting, every number issued was sent and none
-retired is in use), beside the refusal facts above.
+Done, and on the branch:
 
-With the two rulings above nothing stands in the way of lifting `NewId` whole:
+- `quic`: `LocalCids::lemma_all_sent`, `rfc_conn::lemma_ids_said`; a call that issues nothing keeps the IDs in use and the redraw
+  (`cids_same`, `pump_kept`); the completing call arms the redraw while short, so only `on_timeout` leaves a short connection with
+  none armed.
+- `quictls/redraw.rs`: `asked(v, rand)` (open, none armed, clock not at its end: short only if `rand`'s draw was refused) holds after
+  `on_timeout` of its own `rand`, and is kept by the connection's datagram step and h3's pump.
 
-- **Where it can be lifted:** a connection not in the backlog with `redraw_at == u64::MAX` (an armed redraw at a clock read means the turn's
-  spare pool part was not fresh), and every wait.
-- **The invariant still missing:** of each open slot, `v_wants_id` implies the redraw is armed, or `draw_refused` of the rand of the last
-  issuing call, a pool part drawn at or after the turn of `last_heard`. Only `on_datagram`, `on_timeout` and `on_handshake_complete` change
-  `redraw_at`; `quic`'s step relations frame it elsewhere. A ghost in `Connection` for that rand keeps the induction to a frame fact.
-- Then: the clock-read lemma on the pattern of `home_retires`, `NewId` in `lives_asleep_rest` under those guards, and a critic.
+Left, in order:
 
-### Looked at, 22:35
+1. `quictls`: a relation from `pass`, the TLS run and `refeed` that keeps "short of an ID only with the redraw armed". The completing
+   call is inside the TLS run, whose relations say `conn_cids_by` and nothing of `redraw_at`. A conjunct there
+   (`armed(o) ==> armed(n)`, false of `on_timeout` alone) is one candidate.
+2. `shell`: over the units, each open slot: `asked(q, r)` for an `r` drawn at or after the turn of `last_heard`.
+3. `shell`: the clock-read lemma (pattern of `home_retires`), with `lemma_ids_said`.
+4. `NewId` in `master::lifted` and in `lives_asleep_rest` for connections not in the backlog with no redraw armed, and a critic.
 
-No ghost is needed: the invariant can name a draw of the history. What has to travel is a relation per call, of `quic` and up:
+`api_spec::conn_vocab::unfold` fails on `lemma_unfold_v_crypto_held_ok` since the merge of `phase-cl-rulings2`, with and without this
+branch's changes (a generated lemma whose text did not change).
 
-    ask_kept(o, n): v_wants_id(n) && n.redraw_at == MAX ==> v_wants_id(o) && o.redraw_at == MAX
-                    && the same ever_spec and active_spec
-
-It holds of every call that frames `redraw_at` and of `on_datagram`; `on_timeout` and `on_handshake_complete` instead give
-`v_short_refused(n, rand)`. `conn_why_kept` travels far but covers those two calls, so it cannot take the conjunct as it is, and
-`cid_log::cids_same` says nothing of `active_spec`. So the thread is: `quic` step relations, the `quictls` calls on the datagram and timer
-paths (which must hand `rand` on), the `shell` units, then the run induction. None of it is written.
