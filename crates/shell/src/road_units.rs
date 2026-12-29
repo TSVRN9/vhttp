@@ -21,6 +21,16 @@ use crate::pathed::*;
 use crate::road_upto::road_view;
 use quictls::api_spec::qs_view::SpecQuicServer;
 use quic::route::ConnId;
+#[cfg(verus_keep_ghost)]
+use quictls::api_spec::qs_step::transmit_step;
+#[cfg(verus_keep_ghost)]
+use quictls::api_spec::qs_kp::{qs_aead_close, qs_tx_kp, qs_updated};
+#[cfg(verus_keep_ghost)]
+use quic::api_spec::h3s_compose::h3s_step_transmit;
+use quic::datagram::SpecOutDatagram;
+#[cfg(verus_keep_ghost)]
+use quic::api_spec::path_heard::paths_sent;
+use quic::api_spec::h3s_view::SpecH3Server;
 use crate::lives::*;
 use crate::master::*;
 use crate::road_upto::{failed_by, lemma_failed_is, lemma_failed_to};
@@ -953,6 +963,176 @@ pub proof fn lemma_road_shell(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: S
         reveal(said_only);
     }
     lemma_road_said(h, cfg, ls, run, units, k, c);
+}
+
+// =====================================================================================================================
+// A transmit
+// =====================================================================================================================
+
+/// The connection's poll leaves the active path where it was (`path_heard::paths_sent`).
+#[verifier::spinoff_prover]
+proof fn lemma_poll_active(a: SpecH3Server, b: SpecH3Server, now: u64, dg: Option<SpecOutDatagram>)
+    requires
+        h3s_step_transmit(a, b, now, dg),
+    ensures
+        b.conn.paths.paths.active_spec() == a.conn.paths.paths.active_spec(),
+{
+    reveal(h3s_step_transmit);
+    reveal(paths_sent);
+}
+
+/// Nor does the key update, or the close at the AEAD's limit.
+#[verifier::spinoff_prover]
+proof fn lemma_closed_active(a: SpecQuicServer, m: SpecQuicServer, now: u64, sends: bool)
+    requires
+        qs_aead_close(qs_updated(a, now, sends), m, now),
+    ensures
+        m.h3s.conn.paths.paths == a.h3s.conn.paths.paths,
+{
+    let v = qs_updated(a, now, sends);
+    assert(v.h3s == a.h3s);
+    if m != v {
+        quic::api_spec::conn_vocab::unfold::lemma_unfold_v_paths_kept(m.h3s.conn, v.h3s.conn);
+    }
+}
+
+/// The two halves of a send.
+#[verifier::spinoff_prover]
+proof fn lemma_send_mid(a: SpecQuicServer, now: u64, b: SpecQuicServer, p: Option<PathId>, out: Seq<u8>) -> (m: SpecQuicServer)
+    requires
+        transmit_step(a, now, b, p, out),
+    ensures
+        qs_aead_close(qs_updated(a, now, p is Some), m, now),
+        qs_tx_kp(m, now, b, p, out),
+{
+    reveal(transmit_step);
+    choose|m: SpecQuicServer| #[trigger] qs_aead_close(qs_updated(a, now, p is Some), m, now) && qs_tx_kp(m, now, b, p, out)
+}
+
+#[verifier::spinoff_prover]
+proof fn lemma_kp_active(m: SpecQuicServer, now: u64, b: SpecQuicServer, p: Option<PathId>, out: Seq<u8>)
+    requires
+        qs_tx_kp(m, now, b, p, out),
+    ensures
+        b.h3s.conn.paths.paths.active_spec() == m.h3s.conn.paths.paths.active_spec(),
+{
+    reveal(qs_tx_kp);
+    let dg = choose|dg: Option<SpecOutDatagram>| #[trigger] h3s_step_transmit(m.h3s, b.h3s, now, dg) && (p is Some <==> dg is Some) && (dg matches Some(x)
+        ==> p == Some(x.path));
+    lemma_poll_active(m.h3s, b.h3s, now, dg);
+}
+
+/// A send leaves the active path where it was.
+proof fn lemma_send_active(a: SpecQuicServer, now: u64, b: SpecQuicServer, p: Option<PathId>, out: Seq<u8>)
+    requires
+        transmit_step(a, now, b, p, out),
+    ensures
+        b.h3s.conn.paths.paths.active_spec() == a.h3s.conn.paths.paths.active_spec(),
+{
+    let m = lemma_send_mid(a, now, b, p, out);
+    lemma_closed_active(a, m, now, p is Some);
+    lemma_kp_active(m, now, b, p, out);
+}
+
+/// ... and so do those of a chain.
+proof fn lemma_chain_active(h: Seq<Ev>, n0: int, s0: SpecSlot, now: u64, paths: Seq<PathId>, chain: Seq<SpecQuicServer>, k: int, i: int)
+    requires
+        0 <= i <= k < chain.len(),
+        forall|j: int| 0 <= j < k ==> #[trigger] sent_at(h, n0, s0, now, paths, chain, j),
+    ensures
+        chain[i].h3s.conn.paths.paths.active_spec() == chain[0].h3s.conn.paths.paths.active_spec(),
+    decreases i,
+{
+    if i > 0 {
+        lemma_chain_active(h, n0, s0, now, paths, chain, k, i - 1);
+        assert(sent_at(h, n0, s0, now, paths, chain, i - 1));
+        lemma_send_active(chain[i - 1], now, chain[i - 1 + 1], Some(paths[i - 1]), ev_data(h[n0 + i - 1]));
+    }
+}
+
+/// A transmit leaves the slot's path, and the address of it.
+#[verifier::spinoff_prover]
+proof fn lemma_transmit_path(old: SpecServer, slot: ConnId, now: u64, new: SpecServer)
+    requires
+        sent_ok(old, slot, now, new),
+    ensures
+        new.slots[slot].addrs == old.slots[slot].addrs,
+        new.slots[slot].q.h3s.conn.paths.paths.active_spec() == old.slots[slot].q.h3s.conn.paths.paths.active_spec(),
+{
+    let (chain, paths) = choose|chain: Seq<SpecQuicServer>, paths: Seq<PathId>| #[trigger] sends_chain(old, slot, now, new, chain, paths);
+    let k = new.hist.len() - old.hist.len();
+    lemma_chain_active(new.hist, old.hist.len() as int, old.slots[slot], now, paths, chain, k, k);
+    if !(k > 0 && chain[k + 1] == chain[k]) {
+        lemma_send_active(chain[k], now, chain[k + 1], None, Seq::empty());
+    }
+}
+
+/// Open (row in docs/areas/cl-recpaths5.md): what the unit `k` put after the acts of `c`'s life is calm for the path `c` is on, that
+/// is, no PATH_CHALLENGE it sent there has a response among the frames the life had got.
+pub open spec fn sends_calm(h: Seq<Ev>, run: Seq<SpecServer>, units: Seq<Unit>, k: int, c: ConnId) -> bool {
+    let (w, w2) = (led_of(run, units, k).0, led_of(run, units, k + 1).0);
+    let j = w.who[c];
+    let xs = w2.ls[j].acts.skip(w.ls[j].acts.len() as int);
+    forall|i: int| 0 <= i < xs.len() ==> calm(h, frames_in(h, whole_of(run, units, k)[j]), #[trigger] xs[i], road(run[k], c))
+}
+
+/// The road step, of a transmit.
+#[verifier::spinoff_prover]
+pub proof fn lemma_road_transmit(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<SpecServer>, units: Seq<Unit>, k: int, c: ConnId)
+    requires
+        server_ok_run(h, cfg, run, units),
+        run_ok(h, cfg, run, units),
+        0 <= k < units.len(),
+        units[k] is Transmit,
+        sent_ok(run[k], units[k]->Transmit_slot, units[k]->Transmit_now, run[k + 1]),
+        open_one(run, units, k + 1, c),
+        run[k].slots.contains_key(c),
+        run[k].slots[c].q.h3s.conn.paths.paths.has(run[k].slots[c].q.h3s.conn.paths.paths.active_spec()),
+        open_one(run, units, k, c) ==> road_view(h, cfg, ls, run, units, k, c),
+        sends_calm(h, run, units, k, c),
+    ensures
+        road_view(h, cfg, ls, run, units, k + 1, c),
+{
+    let (old, u, new) = (run[k], units[k], run[k + 1]);
+    lemma_active_address(h, cfg, run, units, k, c);
+    let slot = u->Transmit_slot;
+    if slot == c {
+        lemma_transmit_path(old, slot, u->Transmit_now, new);
+    } else {
+        assert(new.slots[c] == old.slots[c]);
+    }
+    lemma_sent_step(h, cfg, run, units, k, c);
+    lemma_view_calm(h, cfg, ls, run, units, k, c, led_of(run, units, k).0.who[c]);
+}
+
+/// ... whose whole acts grew by calm ones.
+#[verifier::spinoff_prover]
+proof fn lemma_sent_step(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, k: int, c: ConnId)
+    requires
+        server_ok_run(h, cfg, run, units),
+        run_ok(h, cfg, run, units),
+        0 <= k < units.len(),
+        open_one(run, units, k + 1, c),
+        run[k].slots.contains_key(c),
+        sends_calm(h, run, units, k, c),
+    ensures
+        open_one(run, units, k, c),
+        led_of(run, units, k + 1).0.who[c] == led_of(run, units, k).0.who[c],
+        ({
+            let j = led_of(run, units, k).0.who[c];
+            let b = whole_of(run, units, k)[j];
+            &&& b.len() > 0
+            &&& calms(h, frames_in(h, b), b, whole_of(run, units, k + 1)[j], road(run[k], c))
+        }),
+{
+    let (old, u, new) = (run[k], units[k], run[k + 1]);
+    let (w, w2) = (led_of(run, units, k).0, led_of(run, units, k + 1).0);
+    lemma_said_lives(h, cfg, run, units, k, c);
+    lemma_seen_time(h, cfg, run, units, k, c);
+    let j = w.who[c];
+    let b = whole_of(run, units, k)[j];
+    let xs = w2.ls[j].acts.skip(w.ls[j].acts.len() as int);
+    lemma_whole_calm(h, old, u, new, c, b, xs, road(old, c));
 }
 
 } // verus!

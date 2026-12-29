@@ -729,7 +729,8 @@ pub open spec fn frame_out(e: AmpEv, f: SpecFrame, now: u64, n: nat) -> bool {
 /// else in the datagram. A poll that sent nothing did nothing to any path.
 #[verifier::opaque]
 pub open spec fn paths_sent(a: Paths, b: Paths, r: Option<SpecOutDatagram>, now: u64) -> bool {
-    match r {
+    &&& b.active_spec() == a.active_spec()
+    &&& match r {
         None => tr_same(a, b),
         Some(d) => {
             let (t, u, fs) = (tr(a, d.path), tr(b, d.path), path_frames(d));
