@@ -69,9 +69,27 @@ pub open spec fn rs_freed(a: RecSpaces, b: RecSpaces) -> bool {
     &&& forall|s: u64| #[trigger] acked_ret(Some(b.view()), s) ==> acked_ret(Some(a.view()), s)
 }
 
-/// One record waits, no more: what an eviction leaves of an empty queue, and a pump step takes.
-pub open spec fn one_waiting(v: SpecRecovery) -> bool {
-    v.teardown == 0 && v.backlog.len() == 1 && v.backlog[0].records.len() == 1 && v.backlog[0].next == 0
+/// A space that had an ACK frame holds four records or more: the next eviction is of such a space, and gives up three packets.
+pub open spec fn acked_full(rs: RecSpaces) -> bool {
+    exists|k: PacketKind| (#[trigger] rs.store(k)).largest_acked_spec() is Some && rs.store(k).ents().len() >= 4
+}
+
+/// How many records wait of the oldest batch.
+pub open spec fn lot(v: SpecRecovery) -> int {
+    if v.backlog.len() == 0 {
+        0
+    } else {
+        v.backlog[0].records.len() - v.backlog[0].next
+    }
+}
+
+/// Nothing waits but at most `m` records of one lot given up, and the table is still so full that taking them is taking from a scarce
+/// one (`ld_run::scarce`): what an eviction leaves of an empty queue, and the pump steps after it take.
+pub open spec fn drains(v: SpecRecovery, m: int) -> bool {
+    &&& v.teardown == 0
+    &&& v.backlog.len() <= 1
+    &&& lot(v) <= m
+    &&& v.backlog.len() == 1 ==> lot(v) >= 1 && v.records_total + 5 >= MAX_RECORDS + lot(v)
 }
 
 /// One pump step on `rs`: a free round with its stores as they were, one record freed when the pump had work.
@@ -83,16 +101,62 @@ pub open spec fn pump_round(a: RecSpaces, b: RecSpaces) -> bool {
     &&& !rec_has_backlog(a.view()) ==> b.view() == a.view()
 }
 
-/// A pump step takes the one record waiting, and leaves nothing.
+/// One free round on the recovery: what an eviction did when nothing waited (`a` to `b`), and the pump step after it (`b` to `c`).
 #[verifier::spinoff_prover]
-proof fn lemma_pump_empties(a: RecSpaces, b: RecSpaces, mad: u64)
+proof fn lemma_round_rs(a: RecSpaces, b: RecSpaces, c: RecSpaces, mad: u64, backlog: bool)
+    requires
+        b.wf(),
+        c.wf(),
+        crate::api_spec::ld_heard::did_one(b.ld(), c.ld(), crate::api_spec::ld_run::LdAct::Pump { mad, now: b.ld().now_state().clock }),
+        pump_round(b, c),
+        b.view().records_total + 5 > MAX_RECORDS,
+        backlog == rec_has_backlog(a.view()),
+        rec_has_backlog(b.view()),
+        backlog ==> a == b,
+        b.view().records_total == a.view().records_total,
+        !backlog ==> rs_freed(a, b) && crate::api_spec::ld_run::ld_making(a.ld(), b.ld(), mad) && crate::api_spec::ld_run::gave_up(a.ld(), b.ld())
+            && drains(b.view(), 3),
+    ensures
+        rs_freed(a, c),
+        crate::api_spec::ld_run::ld_room(a.ld(), c.ld(), mad),
+        c.view().records_total + 1 == a.view().records_total,
+        drains(a.view(), 3) ==> drains(c.view(), 3) && lot(c.view()) == lot(b.view()) - 1,
+        forall|k: PacketKind| #[trigger] c.store(k) == b.store(k),
+{
+    if backlog {
+        lemma_freed_refl(a);
+    }
+    lemma_freed_trans(a, b, c);
+    let act = crate::api_spec::ld_run::LdAct::Pump { mad, now: b.ld().now_state().clock };
+    crate::api_spec::ld_run::lemma_kind_then(b.ld(), act, c.ld().steps.last().to);
+    assert(crate::api_spec::ld_run::scarce(act, b.ld().now_state())) by {
+        b.lemma_wf();
+        b.lemma_ld_state();
+    }
+    assert(crate::api_spec::ld_run::ld_making(b.ld(), c.ld(), mad));
+    if backlog {
+        assert(crate::api_spec::ld_run::ld_room(b.ld(), c.ld(), mad));
+    } else {
+        crate::api_spec::ld_run::lemma_paid(a.ld(), b.ld(), c.ld(), act, mad);
+    }
+    if drains(a.view(), 3) {
+        lemma_pump_drains(b, c, mad, 3);
+    }
+}
+
+/// A pump step takes one of the records waiting.
+#[verifier::spinoff_prover]
+proof fn lemma_pump_drains(a: RecSpaces, b: RecSpaces, mad: u64, m: int)
     requires
         a.wf(),
         b.wf(),
-        one_waiting(a.view()),
+        drains(a.view(), m),
+        rec_has_backlog(a.view()),
+        b.view().records_total + 1 == a.view().records_total,
         crate::api_spec::ld_heard::did_one(a.ld(), b.ld(), crate::api_spec::ld_run::LdAct::Pump { mad, now: a.ld().now_state().clock }),
     ensures
-        !rec_has_backlog(b.view()),
+        drains(b.view(), m - 1),
+        lot(b.view()) == lot(a.view()) - 1,
 {
     a.lemma_wf();
     b.lemma_wf();
@@ -409,7 +473,9 @@ impl Connection {
             rs_freed(old(self).rs, final(self).rs),
             final(self).rs.view().records_total == old(self).rs.view().records_total,
             rec_has_backlog(final(self).rs.view()),
-            one_waiting(final(self).rs.view()),
+            drains(final(self).rs.view(), 3),
+            lot(final(self).rs.view()) == if acked_full(old(self).rs) { 3int } else { 1int },
+            !acked_full(old(self).rs) ==> !acked_full(final(self).rs),
             forall|k: PacketKind| #[trigger] final(self).rs.pieces(k) == old(self).rs.pieces(k),
             Connection::pns_kept(*final(self), *old(self)),
             old(bud).n() - final(bud).n() <= c_evict(),
@@ -454,8 +520,8 @@ impl Connection {
         requires
             old(self).wf(),
             old(self).settled(),
-            old(self).room_short(),
-            old(self).rs.view().records_total > 3,
+            old(self).room_short() ==> old(self).rs.view().records_total > 3,
+            !old(self).room_short() ==> drains(old(self).rs.view(), 3) && rec_has_backlog(old(self).rs.view()),
             old(bud).n() >= c_free_one(),
         ensures
             final(bud).asked() <= old(bud).asked() + free_ask(),
@@ -466,7 +532,11 @@ impl Connection {
             final(self).rx_measure() <= old(self).rx_measure(),
             rs_freed(old(self).rs, final(self).rs),
             final(self).rs.view().records_total + 1 == old(self).rs.view().records_total,
-            !rec_has_backlog(old(self).rs.view()) ==> !rec_has_backlog(final(self).rs.view()),
+            // A lot given up is taken one record a round.
+            drains(old(self).rs.view(), 3) ==> drains(final(self).rs.view(), 3),
+            rec_has_backlog(old(self).rs.view()) && drains(old(self).rs.view(), 3) ==> lot(final(self).rs.view()) == lot(old(self).rs.view()) - 1,
+            !rec_has_backlog(old(self).rs.view()) ==> lot(final(self).rs.view()) == if acked_full(old(self).rs) { 2int } else { 0 },
+            !acked_full(old(self).rs) ==> !acked_full(final(self).rs),
             old(bud).n() - final(bud).n() <= c_free_one(),
     {
         proof {
@@ -491,27 +561,25 @@ impl Connection {
         }
         self.pump_rec_b(Tracked(bud));
         proof {
-            lemma_freed_trans(c0.rs, c1.rs, self.rs);
             let act = crate::api_spec::ld_run::LdAct::Pump { mad: c1.peer_mad_spec(), now: c1.rs.ld().now_state().clock };
-            crate::api_spec::ld_run::lemma_kind_then(c1.rs.ld(), act, self.rs.ld().steps.last().to);
-            assert(crate::api_spec::ld_run::crowded(c1.rs.ld().now_state())) by {
-                reveal(parts::wf_parts);
-                assert(c1.wf_parts());
-                c1.rs.lemma_wf();
-                c1.rs.lemma_ld_state();
-            }
-            assert(crate::api_spec::ld_run::ld_making(c1.rs.ld(), self.rs.ld(), c1.peer_mad_spec()));
-            if backlog {
-                crate::api_spec::ld_run::lemma_room_refl(c0.rs.ld(), c1.peer_mad_spec());
-                assert(crate::api_spec::ld_run::ld_room(c1.rs.ld(), self.rs.ld(), c1.peer_mad_spec()));
-                crate::api_spec::ld_run::lemma_room_chain(c0.rs.ld(), c1.rs.ld(), self.rs.ld(), c0.peer_mad_spec());
-            } else {
-                assert(crate::api_spec::ld_run::ld_making(c0.rs.ld(), c1.rs.ld(), c1.peer_mad_spec()));
-                crate::api_spec::ld_run::lemma_paid(c0.rs.ld(), c1.rs.ld(), self.rs.ld(), act, c0.peer_mad_spec());
-            }
             assert(c1.rs.wf()) by { reveal(parts::wf_pn); }
-            if !backlog {
-                lemma_pump_empties(c1.rs, self.rs, c1.peer_mad_spec());
+            assert(c1.rs.view().records_total + 5 > MAX_RECORDS && self.rs.wf()) by {
+                reveal(parts::wf_parts);
+                reveal(parts::wf_pn);
+                assert(c1.wf_parts());
+                assert(self.wf_pn());
+                c1.rs.lemma_wf();
+            }
+            lemma_round_rs(c0.rs, c1.rs, self.rs, c1.peer_mad_spec(), backlog);
+            if backlog {
+                assert(drains(c1.rs.view(), 3) ==> lot(self.rs.view()) == lot(c0.rs.view()) - 1);
+            }
+            if !acked_full(c0.rs) {
+                assert(!acked_full(c1.rs));
+                if acked_full(self.rs) {
+                    let k = choose|k: PacketKind| (#[trigger] self.rs.store(k)).largest_acked_spec() is Some && self.rs.store(k).ents().len() >= 4;
+                    assert(self.rs.store(k) == c1.rs.store(k));
+                }
             }
             assert(c0.peer_cids.wf()) by { reveal(parts::wf_parts); reveal(parts::wf_cidq); }
             lemma_free_held(c0, c1, *self, act);
@@ -521,11 +589,12 @@ impl Connection {
         }
     }
 
-    /// A free round if `room_short`, else nothing.
-    pub(super) fn free_step_b(&mut self, Tracked(bud): Tracked<&mut Budget>)
+    /// A free round if `room_short`, or (`clean`: nothing waited before the rounds) while a lot given up still waits, else nothing.
+    pub(super) fn free_step_b(&mut self, clean: bool, Tracked(bud): Tracked<&mut Budget>)
         requires
             old(self).wf(),
             old(self).settled(),
+            clean ==> drains(old(self).rs.view(), 3),
             old(bud).n() >= c_free_one(),
         ensures
             final(bud).asked() <= old(bud).asked() + free_ask(),
@@ -536,17 +605,25 @@ impl Connection {
             final(self).rx_measure() <= old(self).rx_measure(),
             rs_freed(old(self).rs, final(self).rs),
             old(self).room_short() ==> final(self).rs.view().records_total + 1 == old(self).rs.view().records_total,
-            !old(self).room_short() ==> *final(self) == *old(self),
-            !rec_has_backlog(old(self).rs.view()) ==> !rec_has_backlog(final(self).rs.view()),
+            !old(self).room_short() && !(clean && rec_has_backlog(old(self).rs.view())) ==> *final(self) == *old(self),
+            !(old(self).phase_spec() is Open) ==> *final(self) == *old(self),
+            clean && old(self).phase_spec() is Open && rec_has_backlog(old(self).rs.view()) ==> drains(final(self).rs.view(), 3)
+                && lot(final(self).rs.view()) == lot(old(self).rs.view()) - 1,
+            clean && old(self).phase_spec() is Open && !rec_has_backlog(old(self).rs.view()) && old(self).room_short() ==> drains(final(self).rs.view(), 3)
+                && lot(final(self).rs.view()) == if acked_full(old(self).rs) { 2int } else { 0 },
+            !rec_has_backlog(old(self).rs.view()) && !acked_full(old(self).rs) ==> !acked_full(final(self).rs),
+            clean && *final(self) == *old(self) ==> drains(final(self).rs.view(), 3),
+            final(self).rs.view().records_total <= old(self).rs.view().records_total,
             old(bud).n() - final(bud).n() <= c_free_one(),
     {
         proof {
             reveal(parts::wf_pn);
         }
+        let waiting = self.rs.has_backlog_core();
         let short = match self.lc.phase() {
             Phase::Open => {
                 let (owed, few) = self.rs.room_state_core();
-                owed && few
+                clean && waiting || owed && few
             },
             _ => false,
         };
@@ -584,11 +661,18 @@ impl Connection {
             reveal(parts::wf_pn);
         }
         let ghost c0 = *self;
-        self.free_step_b(Tracked(bud));
+        let clean = !self.rs.has_backlog_core();
+        proof {
+            self.rs.lemma_wf();
+            if clean {
+                lemma_no_backlog(self.rs.view());
+            }
+        }
+        self.free_step_b(clean, Tracked(bud));
         let ghost c1 = *self;
-        self.free_step_b(Tracked(bud));
+        self.free_step_b(clean, Tracked(bud));
         let ghost c2 = *self;
-        self.free_step_b(Tracked(bud));
+        self.free_step_b(clean, Tracked(bud));
         proof {
             lemma_freed_trans(c0.rs, c1.rs, c2.rs);
             lemma_freed_trans(c0.rs, c2.rs, self.rs);
@@ -952,7 +1036,9 @@ fn rs_evict(rs: &mut RecSpaces, mad: u64, Tracked(bud): Tracked<&mut Budget>)
         crate::api_spec::ld_run::ld_unloaded(old(rs).ld(), final(rs).ld()),
         final(rs).view().records_total == old(rs).view().records_total,
         rec_has_backlog(final(rs).view()),
-        one_waiting(final(rs).view()),
+        drains(final(rs).view(), 3),
+        lot(final(rs).view()) == if acked_full(*old(rs)) { 3int } else { 1int },
+        !acked_full(*old(rs)) ==> !acked_full(*final(rs)),
         forall|k: PacketKind| #[trigger] final(rs).pieces(k) == old(rs).pieces(k),
         forall|k: PacketKind| #[trigger] final(rs).store(k).next_pn_spec() == old(rs).store(k).next_pn_spec(),
         super::sizes::rs_sub(*old(rs), *final(rs)),
@@ -980,13 +1066,34 @@ fn rs_evict(rs: &mut RecSpaces, mad: u64, Tracked(bud): Tracked<&mut Budget>)
         assert(r0.view().space_count[1] == r0.store(h).ents().len());
         assert(r0.view().space_count[2] == r0.store(o).ents().len());
     }
-    let k = if rs.has_four_core(i) {
+    // A space that had an ACK frame first: its eviction makes all the room a poll needs.
+    let ai = rs.has_four_core(i) && rs.largest_acked_core(i).is_some();
+    let ah = rs.has_four_core(h) && rs.largest_acked_core(h).is_some();
+    let ao = rs.has_four_core(o) && rs.largest_acked_core(o).is_some();
+    let k = if ai {
+        i
+    } else if ah {
+        h
+    } else if ao {
+        o
+    } else if rs.has_four_core(i) {
         i
     } else if rs.has_four_core(h) {
         h
     } else {
         o
     };
+    proof {
+        assert(acked_full(r0) <==> ai || ah || ao) by {
+            if acked_full(r0) {
+                let k2 = choose|k2: PacketKind| (#[trigger] r0.store(k2)).largest_acked_spec() is Some && r0.store(k2).ents().len() >= 4;
+                assert(k2 == i || k2 == h || k2 == o);
+            }
+        }
+        assert(acked_full(r0) <==> r0.store(k).largest_acked_spec() is Some);
+        r0.lemma_ld_state();
+        assert(r0.ld_state().la[sp(k)] == r0.store(k).largest_acked_spec());
+    }
     rs.evict_b(k, mad, Tracked(bud));
     proof {
         r0.lemma_ld_state();

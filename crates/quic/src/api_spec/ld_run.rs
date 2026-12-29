@@ -844,9 +844,16 @@ pub open spec fn crowded(s: LdState) -> bool {
     s.v.records_total + 3 > MAX_RECORDS
 }
 
+/// A packet is given up only where recovery is `crowded`. The pump takes a lot of three given up one record a step, so at most two
+/// records below that.
+pub open spec fn scarce(act: LdAct, s: LdState) -> bool {
+    &&& act is Evicted ==> crowded(s)
+    &&& act is Pump ==> s.v.records_total + 5 > MAX_RECORDS
+}
+
 /// From step `i` of `n` on, room is made only where it is scarce, so past what data may take (`N_DATA`).
 pub open spec fn room_scarce(n: LdRun, i: int) -> bool {
-    forall|v: int| i <= v < n.steps.len() && makes_room((#[trigger] n.steps[v]).act) ==> crowded(n.at(v))
+    forall|v: int| i <= v < n.steps.len() && makes_room((#[trigger] n.steps[v]).act) ==> scarce(n.steps[v].act, n.at(v))
 }
 
 /// From step `i` of `n` on, no packet is given up, and no record freed, once a packet was sent.
@@ -940,7 +947,7 @@ proof fn lemma_room_dry(o: LdRun, m: LdRun, n: LdRun, mad: u64)
     assert forall|i: int| o.steps.len() <= i < m.steps.len() implies (#[trigger] n.steps[i]) == m.steps[i] by {
         assert(n.steps.subrange(0, m.steps.len() as int)[i] == m.steps[i]);
     }
-    assert forall|v: int| o.steps.len() <= v < n.steps.len() && makes_room((#[trigger] n.steps[v]).act) implies crowded(n.at(v)) by {
+    assert forall|v: int| o.steps.len() <= v < n.steps.len() && makes_room((#[trigger] n.steps[v]).act) implies scarce(n.steps[v].act, n.at(v)) by {
         assert(v < m.steps.len());
         assert(n.steps[v] == m.steps[v] && n.at(v) == m.at(v));
     }
@@ -986,7 +993,7 @@ pub proof fn lemma_polled_none(o: LdRun, b: LdRun, m: LdRun, n: LdRun, mad: u64)
     assert forall|i: int| 0 <= i < m.steps.len() implies (#[trigger] n.steps[i]) == m.steps[i] by {
         assert(n.steps.subrange(0, m.steps.len() as int)[i] == m.steps[i]);
     }
-    assert forall|v: int| o.steps.len() <= v < n.steps.len() && makes_room((#[trigger] n.steps[v]).act) implies crowded(n.at(v)) by {
+    assert forall|v: int| o.steps.len() <= v < n.steps.len() && makes_room((#[trigger] n.steps[v]).act) implies scarce(n.steps[v].act, n.at(v)) by {
         assert(v < m.steps.len());
         assert(n.at(v) == m.at(v));
     }
@@ -1028,8 +1035,8 @@ pub proof fn lemma_kind_then(o: LdRun, act: LdAct, to: LdState)
         ok_kept(o, o.then(act, to)),
     ensures
         forall|mad: u64| send_act(act, mad) ==> #[trigger] ld_sent(o, o.then(act, to), mad),
-        forall|mad: u64| room_act(act, mad) && (makes_room(act) ==> crowded(o.now_state())) ==> #[trigger] ld_making(o, o.then(act, to), mad),
-        forall|mad: u64| room_act(act, mad) && !(act is Evicted) && (makes_room(act) ==> crowded(o.now_state())) ==> #[trigger] ld_room(o, o.then(act, to), mad),
+        forall|mad: u64| room_act(act, mad) && (makes_room(act) ==> scarce(act, o.now_state())) ==> #[trigger] ld_making(o, o.then(act, to), mad),
+        forall|mad: u64| room_act(act, mad) && !(act is Evicted) && (makes_room(act) ==> scarce(act, o.now_state())) ==> #[trigger] ld_room(o, o.then(act, to), mad),
         dry_act(act) ==> ld_dry(o, o.then(act, to)),
         mute_act(act) ==> ld_unloaded(o, o.then(act, to)),
         quiet_act(act) ==> ld_quiet(o, o.then(act, to)),
@@ -1130,7 +1137,7 @@ pub proof fn lemma_making_chain(o: LdRun, m: LdRun, n: LdRun, mad: u64)
             assert(n.steps.subrange(0, m.steps.len() as int)[i] == m.steps[i]);
         }
     }
-    assert forall|v: int| o.steps.len() <= v < n.steps.len() && makes_room((#[trigger] n.steps[v]).act) implies crowded(n.at(v)) by {
+    assert forall|v: int| o.steps.len() <= v < n.steps.len() && makes_room((#[trigger] n.steps[v]).act) implies scarce(n.steps[v].act, n.at(v)) by {
         if v < m.steps.len() {
             assert(n.steps.subrange(0, m.steps.len() as int)[v] == m.steps[v]);
             assert(v > 0 ==> n.steps.subrange(0, m.steps.len() as int)[v - 1] == m.steps[v - 1]);
