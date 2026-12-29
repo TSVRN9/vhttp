@@ -592,6 +592,12 @@ impl Connection {
             local_adds(old(self).local_cids, final(self).local_cids),
     {
         proof { reveal(parts::wf_parts); reveal(Connection::moved_cids); crate::cid::lemma_stay_same(self.local_cids, self.local_cids); }
+        // Only a draw that is due is made (or one with none armed, where nothing is short): every other call arms the redraw,
+        // so that all of a turn's draws for a connection are of one pool.
+        if self.redraw_at > self.now && self.redraw_at < u64::MAX {
+            proof { reveal(crate::api_spec::conn_paths::v_armed); }
+            return;
+        }
         // This is the draw an armed redraw waited for.
         self.redraw_at = u64::MAX;
         if !self.complete {
