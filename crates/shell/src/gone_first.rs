@@ -749,7 +749,7 @@ proof fn lemma_first_goes_on(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, 
 }
 
 #[verifier::spinoff_prover]
-proof fn lemma_run_first(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ls: Seq<Life>, m: int, i: int, c: ConnId, j: int, x: Addr, v: int)
+proof fn lemma_run_unit(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ls: Seq<Life>, m: int, i: int, c: ConnId, j: int, x: Addr, v: int)
     requires
         server_ok_run(h, cfg, run, units),
         run_ok(h, cfg, run, units),
@@ -762,10 +762,18 @@ proof fn lemma_run_first(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, unit
         tps_as(led_of(run, units, units.len() as int).0, ls),
         stayed(h, led_of(run, units, units.len() as int).0, j, x),
     ensures
-        ended_first(h, cfg, run, units, ls[j], m, c, j, led_of(run, units, i).0.ls[j].acts[v]),
-        led_of(run, units, m).0.ls[j].acts.len() == v,
-        run[m + 1].slots.contains_key(c),
-        led_of(run, units, m + 1).0.ls[j].acts.is_prefix_of(led_of(run, units, i).0.ls[j].acts),
+        ({
+            let (w, w1) = (led_of(run, units, m).0, led_of(run, units, m + 1).0);
+            let (a, fs) = (led_of(run, units, i).0.ls[j].acts, whole_of(run, units, m));
+            &&& 0 <= m && w1.who.contains_key(c) && w1.who[c] == j && 0 <= j < w1.ls.len()
+            &&& v == w.ls[j].acts.len() && 0 < v < w1.ls[j].acts.len() && w1.ls[j].acts.is_prefix_of(a)
+            &&& run[m + 1].slots.contains_key(c)
+            &&& m < units.len() && j < w.ls.len() && !(run[m + 1].slots[c].q.h3s.conn.v_phase_spec() is Open)
+            &&& !(units[m] is Observe)
+            &&& forall|t: int| v <= t < w1.ls[j].acts.len() ==> !((#[trigger] w1.ls[j].acts[t]) is Sent)
+            &&& first_ended(h, cfg, ls[j], fs[j], moved(fs[j], w1.ls[j].acts[v]), run[m].slots[c], run[m + 1].slots[c], run[m].last_now)
+            &&& time_of(h, fs[j]) == run[m].last_now
+        }),
 {
     hide(server_ok_run);
     let (w, w1, a) = (led_of(run, units, m).0, led_of(run, units, m + 1).0, led_of(run, units, i).0.ls[j].acts);
@@ -787,6 +795,30 @@ proof fn lemma_run_first(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, unit
     assert(ls[j].tp == w.ls[j].tp);
     lemma_unit_first(h, cfg, ls[j], run[m], units[m], run[m + 1], w, w1, fs, c, j, x, v);
     assert(w.ls[j].acts.len() > 0);
+}
+
+#[verifier::spinoff_prover]
+proof fn lemma_run_first(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ls: Seq<Life>, m: int, i: int, c: ConnId, j: int, x: Addr, v: int)
+    requires
+        server_ok_run(h, cfg, run, units),
+        run_ok(h, cfg, run, units),
+        i < units.len(),
+        ends_unit(run, m, i, c),
+        run[m].slots.contains_key(c),
+        led_of(run, units, i).0.who[c] == j,
+        took_last(led_of(run, units, i).0.ls[j].acts, v),
+        led_of(run, units, m).0.ls[j].acts.len() <= v,
+        tps_as(led_of(run, units, units.len() as int).0, ls),
+        stayed(h, led_of(run, units, units.len() as int).0, j, x),
+    ensures
+        ended_first(h, cfg, run, units, ls[j], m, c, j, led_of(run, units, i).0.ls[j].acts[v]),
+        led_of(run, units, m).0.ls[j].acts.len() == v,
+        run[m + 1].slots.contains_key(c),
+        led_of(run, units, m + 1).0.ls[j].acts.is_prefix_of(led_of(run, units, i).0.ls[j].acts),
+{
+    hide(server_ok_run);
+    let a = led_of(run, units, i).0.ls[j].acts;
+    lemma_run_unit(h, cfg, run, units, ls, m, i, c, j, x, v);
     lemma_first_goes_on(h, cfg, run, units, m, j, v);
     lemma_ender_whole(h, cfg, run, units, m, c, j);
     lemma_unit_of(h, cfg, run, units, m);

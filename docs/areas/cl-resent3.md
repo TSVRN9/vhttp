@@ -20,3 +20,8 @@ A way to it, not yet proved:
 - Then every clause of the whole lives has to be proved of the acts it adds, as `ending_home.rs` does for the transmit that ends its
   connection (`lemma_ending_split` and its users).
 - The ending packet's own ACK frames stay undone in such a life; an `Opened` behind it stays in `order_left`.
+
+## Merge repairs
+
+- `act_ok::sent_left` is `window_left` alone: the merge of cl-resent2 had kept a call of `packet_left`, which that branch removed.
+- `gone_first::lemma_run_first` was at 8.84M of the 8M cap on the merged tree; split (`lemma_run_unit`).
