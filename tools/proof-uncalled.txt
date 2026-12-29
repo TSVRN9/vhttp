@@ -95,9 +95,9 @@ shell::lemma_tab_pto	row mm-rec-paths: the walk of recpaths, not yet joined
 shell::lemma_tab_step_lasting	row mm-rec-paths: the walk of recpaths, not yet joined
 shell::paths_view::lemma_view_told	row mm-rec-paths: the walk of recpaths, not yet joined
 shell::lemma_views_told	told_views at every view, waits for its caller: act_ok's window clauses, once the premises of paths_all are proved (row mm-rec-paths)
-shell::gone_held::lemma_moved_held	gone_ok of a held close of a client that moved; its caller needs gone_took over several paths (row e5-deadlines)
+shell::gone_held::lemma_moved_held	gone_ok of a held close of a client that moved; its caller needs took_whole over several paths (row e5-deadlines)
 shell::lemma_moved_ours	gone_ok after our close, of a client that moved; its caller needs gone_kept over several paths (row e5-deadlines)
-shell::lemma_moved_packet	gone_ok after a closing packet, of a client that moved; its caller needs gone_took over several paths (row e5-deadlines)
+shell::lemma_moved_packet	gone_ok after a closing packet, of a client that moved; its caller needs took_whole over several paths (row e5-deadlines)
 shell::lemma_moved_waited	the timer arm of gone_ok of a client that moved; its caller needs paths_told at the views (row mm-rec-paths)
 shell::gone_paths::lemma_paths_kept	gone_kept of a client at any number of addresses; its caller needs the views' round trips and road (row mm-rec-paths)
 shell::lemma_road_rtts	the induction over the road step and the round-trip step, both still to prove (rows mm-path-act, mm-rec-paths)

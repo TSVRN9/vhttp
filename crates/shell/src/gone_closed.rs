@@ -354,7 +354,6 @@ pub proof fn lemma_gone_packet(h: Seq<Ev>, cfg: SpecConfig, m: Life, x: Addr)
     let s = choose|s: int| #[trigger] packet_close_at(h, cfg, m, a, at, s);
     lemma_took_it(h, cfg, m, s);
     lemma_before(h, m, x);
-    assert(took_last(a, s));
     lemma_home_stays(h, cfg, m, a, s + 1, x);
     lemma_packet_cases(h, cfg, m, s);
 }
@@ -645,7 +644,7 @@ pub proof fn lemma_moved_packet(h: Seq<Ev>, cfg: SpecConfig, m: Life)
         one_clock(h),
         clocked(h, m),
         m.acts.len() > 0 && m.acts.last() is Gone,
-        gone_took(h, cfg, m),
+        crate::gone_first::took_whole(h, cfg, m),
         closed_by_packet(h, cfg, m, m.acts.drop_last(), m.acts.last()->Gone_at),
         forall|s: int| #[trigger] packet_close_at(h, cfg, m, m.acts.drop_last(), m.acts.last()->Gone_at, s) ==> stays(h, cfg, m, m.acts.drop_last(), s + 1),
     ensures
