@@ -401,6 +401,39 @@ proof fn lemma_moved_ids(o: LdRun, n: LdRun, a: Paths, b: Paths, hs: PathId, pat
     }
 }
 
+/// The state at which a packet processed begins: its gap ends there, and its frames' steps go on from it.
+pub proof fn lemma_end_split(o: LdRun, n: LdRun, a: Paths, b: Paths, hs: PathId, path: PathId, p: SpecPlain, now: u64, tp: AckTp) -> (r: (LdRun, Paths))
+    requires
+        pkt_end(o, n, a, b, hs, path, p, true, now, tp),
+    ensures
+        gap(o, r.0, a, r.1, hs, path),
+        pkt_end(r.0, n, r.1, b, hs, path, p, true, now, tp),
+        ld_frames(r.0, n, of_kind(p.kind, p.frames), now, tp),
+        r.1.ids() == b.ids(),
+{
+    reveal(pkt_end);
+    let (m, q) = choose|m: LdRun, q: Paths| gap(o, m, a, q, hs, path) && #[trigger] pkt_moved(m, n, q, b, hs, path, p.kind, p.frames, now, tp) && taken_facts(b, hs, path, p)
+        && taken_left(n, b, path, p);
+    lemma_pkt_ld(m, n, q, b, hs, path, p.kind, p.frames, now, tp);
+    assert(bounded(q)) by {
+        reveal(crate::conn::paths_took);
+        assert forall|x: PathId| #[trigger] q.has(x) implies q.path(x).responses.len() <= crate::path::MAX_RESPONSES by {
+            assert(crate::conn::path_took(crate::conn::known_path(a, x), q.path(x), Seq::empty(), Seq::empty(), x == hs)) by {
+                assert(crate::conn::challenges_in(Seq::<SpecFrame>::empty()) =~= Seq::<Seq<u8>>::empty());
+            }
+            assert(crate::conn::data_views(q.path(x).responses).len() == q.path(x).responses.len());
+        }
+    }
+    assert(b.ids() == q.ids()) by {
+        reveal(pkt_moved);
+        let (y, z) = choose|y: LdRun, z: Paths| #[trigger] frames_moved(m, y, q, z, hs, path, p.kind, p.frames, now, tp) && ld_idle(y, n) && paths_took(z, b, hs, path, Seq::empty())
+            && b.ids() == z.ids();
+        lemma_moved_ids(m, y, q, z, hs, path, p.kind, p.frames, now, tp);
+    }
+    lemma_end_of(m, n, q, b, hs, path, p, true, now, tp);
+    (m, q)
+}
+
 /// No packet of a datagram forgets a path, processed or dropped.
 pub proof fn lemma_end_has(o: LdRun, n: LdRun, a: Paths, b: Paths, hs: PathId, path: PathId, p: SpecPlain, t: bool, now: u64, tp: AckTp, x: PathId)
     requires
