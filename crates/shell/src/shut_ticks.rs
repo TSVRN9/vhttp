@@ -359,6 +359,18 @@ proof fn lemma_idle_unit(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, unit
     }
 }
 
+/// Acts past `a` with none received among them.
+proof fn lemma_quiet_tail(a: Seq<Act>, b: Seq<Act>)
+    requires
+        forall|v: int| 0 <= v < b.skip(a.len() as int).len() ==> !is_rx(#[trigger] b.skip(a.len() as int)[v]),
+    ensures
+        forall|v: int| a.len() <= v < b.len() ==> !is_rx(#[trigger] b[v]),
+{
+    assert forall|v: int| a.len() <= v < b.len() implies !is_rx(#[trigger] b[v]) by {
+        assert(b.skip(a.len() as int)[v - a.len()] == b[v]);
+    }
+}
+
 /// The timer's unit.
 #[verifier::spinoff_prover]
 proof fn lemma_timer_idle(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, i: int, c: ConnId, j: int)
@@ -386,9 +398,9 @@ proof fn lemma_timer_idle(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, uni
     }
     crate::home_unit::lemma_more_quiet(old, u, new, w, w2, c);
     let (a, b) = (w.ls[j].acts, w2.ls[j].acts);
-    assert forall|v: int| a.len() <= v < b.len() implies !is_rx(#[trigger] b[v]) by {
-        assert(b.skip(a.len() as int)[v - a.len()] == b[v]);
-    }
+    let xs = b.skip(a.len() as int);
+    assert forall|v: int| 0 <= v < xs.len() implies !is_rx(#[trigger] xs[v]) by {}
+    lemma_quiet_tail(a, b);
 }
 
 /// A unit after its end.
