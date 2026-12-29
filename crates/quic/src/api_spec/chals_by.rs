@@ -14,7 +14,7 @@ use super::path_run::{run_may, started_n, val_run, PathVal};
 #[cfg(verus_keep_ghost)]
 use crate::amp::validated_in;
 #[cfg(verus_keep_ghost)]
-use crate::path::{past_has, past_push, MAX_PAST};
+use crate::path::{past_has, past_push, SpecPath, MAX_PAST};
 #[cfg(verus_keep_ghost)]
 use crate::amp::AmpEv;
 #[cfg(verus_keep_ghost)]
@@ -927,6 +927,33 @@ pub proof fn lemma_first_answer(t: Seq<AmpEv>, i: int) -> (k: int)
     let d = t.take(i);
     lemma_past_tail(d);
     let (v, s, x) = (val_run(d), asked_data(d), t[i]->Answered_0);
+    if !v.owed && (v.challenge matches Some(c) && c.0 == x) {
+        s.len() - 1
+    } else {
+        assert(past_has(v.past, x));
+        let e = if v.past.contains((x, true)) { (x, true) } else { (x, false) };
+        let j = choose|j: int| 0 <= j < v.past.len() && v.past[j] == e;
+        let r = s.len() - if !v.owed && v.challenge is Some { 1int } else { 0int };
+        assert(v.past[j].0@ == s[r - v.past.len() + j]);
+        r - v.past.len() + j
+    }
+}
+
+/// A path that was never validated takes only the data of the newest challenge sent on it, or of one of the `MAX_PAST` before it
+/// (RFC 9000 §8.2.4).
+pub proof fn lemma_taken_newest(p: SpecPath, x: [u8; 8]) -> (k: int)
+    requires
+        super::path_run::val_of(p) == val_run(p.amp_trace),
+        run_may(p.amp_trace),
+        !validated_in(p.amp_trace),
+        crate::path::takes(p, x),
+    ensures
+        0 <= k < asked_data(p.amp_trace).len(),
+        asked_data(p.amp_trace).len() - 1 - MAX_PAST <= k,
+        asked_data(p.amp_trace)[k] == x@,
+{
+    lemma_past_tail(p.amp_trace);
+    let (v, s) = (val_run(p.amp_trace), asked_data(p.amp_trace));
     if !v.owed && (v.challenge matches Some(c) && c.0 == x) {
         s.len() - 1
     } else {

@@ -34,6 +34,7 @@ pub open spec fn frame_agree(h: Seq<Ev>, a: Seq<Act>, pa: Paths, hs: PathId, m: 
     &&& forall|p: PathId| #[trigger] pa.has(p) <==> m.contains_key(p)
     &&& forall|p: PathId| #[trigger] m.contains_key(p) ==> (pa.state_spec(p) is Validated <==> validated(h, a, m[p]))
     &&& forall|p: PathId, d: [u8; 8]| m.contains_key(p) && #[trigger] quic::path::takes(pa.path(p), d) ==> asked_to(h, a, d@, m[p])
+    &&& crate::counted::takes_counted(h, a, pa, m)
     &&& pa.has(hs) ==> pa.state_spec(hs) is Validated
 }
 

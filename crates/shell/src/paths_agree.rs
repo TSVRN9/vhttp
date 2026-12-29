@@ -258,6 +258,62 @@ proof fn lemma_view_asked(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, uni
     }
 }
 
+/// What its paths take, unvalidated yet, counts.
+#[verifier::spinoff_prover]
+proof fn lemma_view_counts(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, k: int, c: ConnId)
+    requires
+        server_ok_run(h, cfg, run, units),
+        0 <= k <= units.len(),
+        run[k].slots.contains_key(c),
+        led_of(run, units, k).0.who.contains_key(c),
+        run[k].slots[c].q.h3s.conn.paths.paths.wf(),
+        forall|p: PathId| #[trigger] run[k].slots[c].q.h3s.conn.paths.paths.has(p) <==> run[k].slots[c].addrs.contains_key(p),
+    ensures
+        ({
+            let (s, a) = (run[k].slots[c], whole_of(run, units, k)[led_of(run, units, k).0.who[c]]);
+            crate::counted::takes_counted(h, a, s.q.h3s.conn.paths.paths, s.addrs)
+        }),
+{
+    hide(server_ok_run);
+    let w = led_of(run, units, k).0;
+    let j = w.who[c];
+    let s = run[k].slots[c];
+    let (q, m) = (s.q, s.addrs);
+    let ps = q.h3s.conn.paths.paths;
+    assert(run_ok(h, cfg, run, units)) by {
+        reveal(server_ok_run);
+    }
+    lemma_amps_upto(h, cfg, run, units, k);
+    assert(slot_amp(h, run[k], w, c)) by {
+        reveal(amps_told);
+    }
+    lemma_wholes_upto(h, cfg, run, units, k, k);
+    if k == 0 {
+        assert(w.who =~= Map::<ConnId, int>::empty());
+    }
+    lemma_unit_at(h, cfg, run, units, k - 1);
+    assert(world_ok(run[k], w)) by {
+        reveal(unit_at);
+    }
+    let a = whole_of(run, units, k)[j];
+    assert(0 <= j < w.ls.len() && strip(a) == strip(w.ls[j].acts)) by {
+        reveal(wholes);
+    }
+    assert forall|p: PathId, d: [u8; 8]| m.contains_key(p) && !validated(h, a, m[p]) && #[trigger] quic::path::takes(ps.path(p), d) implies answer_counts(h, a, m[p], d@,
+        false) by {
+        assert(ps.has(p));
+        assert(!validated(h, w.ls[j].acts, m[p])) by {
+            if validated(h, w.ls[j].acts, m[p]) {
+                crate::blind::lemma_blind_valid(h, w.ls[j].acts, a, m[p]);
+            }
+        }
+        crate::counted::lemma_held_counts(h, w.owner, j, run[k].hist.len() as int, w.ls[j].acts, q, m, p, d);
+        crate::blind::lemma_blind_asks(h, w.ls[j].acts, m[p]);
+        crate::blind::lemma_blind_asks(h, a, m[p]);
+    }
+    reveal(crate::counted::takes_counted);
+}
+
 /// The table agrees with the acts at the view before a datagram.
 #[verifier::spinoff_prover]
 pub proof fn lemma_view_agree(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, k: int, c: ConnId)
@@ -286,6 +342,7 @@ pub proof fn lemma_view_agree(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>,
     lemma_view_keys(h, cfg, run, units, k, c);
     lemma_view_valid(h, cfg, run, units, k, c);
     lemma_view_asked(h, cfg, run, units, k, c);
+    lemma_view_counts(h, cfg, run, units, k, c);
 }
 
 /// The table is well formed where a datagram begins, whatever the connection processed.

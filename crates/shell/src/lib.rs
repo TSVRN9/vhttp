@@ -199,6 +199,8 @@ pub mod paths_walk;
 #[cfg(verus_keep_ghost)]
 pub mod paths_win;
 #[cfg(verus_keep_ghost)]
+pub mod counted;
+#[cfg(verus_keep_ghost)]
 pub mod paths_resp;
 #[cfg(verus_keep_ghost)]
 pub mod paths_agree;
