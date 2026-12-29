@@ -91,8 +91,8 @@ pub open spec fn done_for(h: Seq<Ev>, cfg: SpecConfig, l: Life, n: int) -> bool 
 /// What is left of `lives_asleep`: at every clock read, what is sent, `Control`, and what waits for time is owed only where the server has
 /// it in hand (`keeps`: a due timer), but for `Close` (`uses_close`), `settled_duty`, `uses_hs::hs_settled` and `queued_duty` and `again_owed` of an open connection and `rested_duty`
 /// of one that is not queued either; no `Close` of a connection the client closed
-/// (`gone::peer_end`, `shut_owes`), nor in a space where it logged one (`shut_owes::closed_in`), nor one that the amplification limit holds back
-/// (`uses_held::close_held`, which also takes out a closing connection with no close that took a Handshake packet); and a connection that is no longer open, shows none of its end (`shut_owes::end_shown`) and is over for a
+/// (`gone::peer_end`, `shut_owes`), nor in a space where it logged one (`shut_owes::closed_in`), nor of a closing connection with no close whose client
+/// stayed at one address (`uses_held::close_held`: the amplification limit holds it back, or the state is not met); and a connection that is no longer open, shows none of its end (`shut_owes::end_shown`) and is over for a
 /// reason that its acts do not make an end of (`shut_silent::unshown`) owes nothing of what it received. Of one that is no longer open and
 /// shows its end, is ending, lapsed or without a path by its acts (`done_for`), or is not `unshown`, only `Wake` and `Close` are asked for.
 #[verifier::opaque]
@@ -768,7 +768,7 @@ proof fn lemma_sent_here(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, unit
 }
 
 /// Opened packets with no PATH_RESPONSE in them answer no challenge.
-proof fn lemma_no_response(g: Seq<Ev>, h: Seq<Ev>, l: Life, a: Seq<Act>, b: Seq<Act>, n: int, x: Addr, data: Seq<u8>)
+pub(crate) proof fn lemma_no_response(g: Seq<Ev>, h: Seq<Ev>, l: Life, a: Seq<Act>, b: Seq<Act>, n: int, x: Addr, data: Seq<u8>)
     requires
         stayed_till(h, l, a, n, x),
         b.is_prefix_of(a),

@@ -56,11 +56,14 @@ connection, `hs_path` is validated (`took_one`, `dgram_in`), kept by every opera
 (`rx_gone::shut_gated_b` validates for it, and where the Initial space was gone an earlier packet had, `timers::lemma_hs_before`).
 No server bug.
 
+Proved away too (2026-12-29, `uses_held::lemma_unproved`): a closing connection with no close whose client stayed, `validated` by the
+statement or not. It took no Handshake packet (above), so no act opened one (`lemma_hs_told`, `pkts_told`), and a client that stayed
+sends no PATH_RESPONSE: the statement does not call it validated either. So the whole case "closing, no close sent, client stayed" is out
+of the premise (the bytes side condition above still stands).
+
 Still asked of this arm:
 1. one whose client moved: `current_path` is the active path's address only for one that stayed, and `amps_named` ties `bytes_from` to path 0;
-2. a client `master::validated` (by the statement's acts) that stayed, with no Handshake packet in `quic`'s log (an answered
-   challenge, if a stayed client can have one): not looked at;
-3. one over some other way (Closed or Draining, no close), and the spaces a sent close left out (below).
+2. one over some other way (Closed or Draining, no close), and the spaces a sent close left out (below).
 
 Ownership (coordinator, 2026-12-29 10:12 UTC): `Wake` of a connection that is not open, and the queued open connection's duties that
 rest on work left, are session echofull2's (`phase-cl-queued`). This area keeps every `Close` arm and `owes_wide` of a moved client.

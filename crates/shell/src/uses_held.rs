@@ -1,8 +1,8 @@
 //! A close that the amplification limit holds back is not owed: at a clock read, a closing connection with no close sent has less than
 //! `CLOSE_DATAGRAM_MAX` of budget on its path (`gone::holds_back`), the path counts as sent what the acts sent (`amps`) and as received no less
 //! than what the statement counts (`amps_named`), so no datagram of 1200 bytes may go there (`master::may_answer`). Of a client that stayed at
-//! one address and has not proved it; and of a client that stayed, one whose connection took a Handshake packet, be it the one that
-//! closed it: there `quic` has the path validated (`held::lemma_held_back`), so no such state is met.
+//! one address. A closing connection with no close sent took no Handshake packet, be it the one that closed it (`quic` would have the path
+//! validated, `held::lemma_held_back`), and a client that stayed answers no challenge: so it has not proved its address.
 #![allow(unused_imports)]
 use vstd::prelude::*;
 
@@ -23,6 +23,8 @@ use crate::soon::{lemma_clock_unit, lemma_view_at};
 use crate::still::{all_within, lemma_folds_then, within};
 use crate::strip::*;
 use crate::theorem::*;
+use crate::client_reset::{lemma_view_told, life_like};
+use crate::heard::told_by;
 use crate::wake::timer_of;
 use crate::woven::*;
 use crate::wrote::*;
@@ -30,9 +32,14 @@ use quic::amp::{lacks_room, recv_sum, sent_sum};
 use quic::api_spec::path_heard::tr;
 use quic::codes::MIN_INITIAL_DATAGRAM;
 use quic::conn::CLOSE_DATAGRAM_MAX;
+use quic::frame::SpecFrame;
 use quic::payload::PacketKind;
 use quic::route::ConnId;
+use quictls::api_spec::qs_acts::{got_is, got_pkts, was_got};
+use quictls::api_spec::qs_gone::hs_got;
+use quictls::api_spec::qs_link::{pkts_told, rx_pkts};
 use quictls::api_spec::qs_view::SpecQuicServer;
+use quictls::glue::TlsCall;
 
 verus! {
 
@@ -41,13 +48,157 @@ pub open spec fn hs_taken(q: SpecQuicServer) -> bool {
     exists|j: int| 0 <= j < q.h3s.conn.rx_log.len() && (#[trigger] q.h3s.conn.rx_log[j]).p.kind is Handshake
 }
 
-/// The connection of `q` closes and has sent no close, by the acts until the clock read `h[n]` its client stayed at one address, and
-/// it took a Handshake packet (`hs_taken`: then no such state is met at a clock read) or the client has not proved that
-/// address. (No more than 2^64 bytes go to such an address: `quic`'s limit holds there all the same.)
+/// The connection of `q` closes and has sent no close, and by the acts until the clock read `h[n]` its client stayed at one address. (The
+/// bytes condition is of a connection with no Handshake packet, where the client has not proved its address: no more than 2^64 bytes go to
+/// such an address, and `quic`'s limit holds there all the same. One that took a Handshake packet is not met at a clock read at all.)
 pub open spec fn close_held(q: SpecQuicServer, h: Seq<Ev>, cfg: SpecConfig, l: Life, n: int) -> bool {
     &&& q.h3s.conn.v_phase_spec() is Closing && q.h3s.conn.v_closes() == 0
-    &&& until_tick(l, n) matches Some(a) && exists|x: Addr| #[trigger] stayed_till(h, l, a, n, x) && (hs_taken(q) || !validated(h.take(n), a, x)
-        && bytes_to(h.take(n), a, x) + CLOSE_DATAGRAM_MAX <= u64::MAX)
+    &&& until_tick(l, n) matches Some(a) && exists|x: Addr| #[trigger] stayed_till(h, l, a, n, x) && (hs_taken(q) || bytes_to(h.take(n), a, x)
+        + CLOSE_DATAGRAM_MAX <= u64::MAX)
+}
+
+/// What is among the frames was counted.
+proof fn lemma_counted(fs: Seq<Fr>, i: int)
+    requires
+        0 <= i < fs.len(),
+    ensures
+        times_in(fs, fs[i].f) > 0,
+    decreases fs.len(),
+{
+    if i < fs.len() - 1 {
+        assert(fs.drop_last()[i] == fs[i]);
+        lemma_counted(fs.drop_last(), i);
+    }
+}
+
+/// Nothing forgot the path: the acts since it was last forgotten are all of them.
+proof fn lemma_not_dropped(a: Seq<Act>, to: Addr)
+    requires
+        forall|i: int| 0 <= i < a.len() ==> !(#[trigger] a[i] is Dropped),
+    ensures
+        since_drop(a, to) == a,
+    decreases a.len(),
+{
+    if a.len() > 0 {
+        assert(a[a.len() - 1] == a.last());
+        assert forall|i: int| 0 <= i < a.drop_last().len() implies !(#[trigger] a.drop_last()[i] is Dropped) by {
+            assert(a.drop_last()[i] == a[i]);
+        }
+        lemma_not_dropped(a.drop_last(), to);
+        assert(a.drop_last().push(a.last()) =~= a);
+    }
+}
+
+/// A packet that the log has as taken is among those taken.
+proof fn lemma_got_among(log: Seq<TlsCall>, i: int)
+    requires
+        0 <= i < log.len(),
+        log[i] is Got,
+    ensures
+        exists|m: int| 0 <= m < got_pkts(log).len() && #[trigger] got_pkts(log)[m] == log[i]->Got_p,
+    decreases log.len(),
+{
+    let t = got_pkts(log);
+    if i == log.len() - 1 {
+        assert(t[t.len() - 1] == log[i]->Got_p);
+    } else {
+        assert(log.drop_last()[i] == log[i]);
+        lemma_got_among(log.drop_last(), i);
+        let m = choose|m: int| 0 <= m < got_pkts(log.drop_last()).len() && #[trigger] got_pkts(log.drop_last())[m] == log[i]->Got_p;
+        assert(t[m] == log[i]->Got_p);
+    }
+}
+
+/// The client that stayed has proved no address, where its connection took no Handshake packet: no act opened one, and it answered no
+/// challenge.
+#[verifier::spinoff_prover]
+proof fn lemma_unproved(h: Seq<Ev>, chains: Seq<tls::config::SpecCertChain>, l: Life, q: SpecQuicServer, z: Life, a: Seq<Act>, n: int, x: Addr)
+    requires
+        told_by(h, chains, l, q.log),
+        pkts_told(q),
+        strip(a) == strip(l.acts),
+        stayed_till(h, z, a, n, x),
+        !hs_taken(q),
+    ensures
+        !validated(h.take(n), a, x),
+{
+    assert forall|e: int| 0 <= e < a.len() implies !((#[trigger] a[e]) matches Act::Opened { p, .. } && p.kind is Handshake) by {
+        if a[e] matches Act::Opened { p, .. } && p.kind is Handshake {
+            lemma_hs_in(h, chains, l, q, a);
+        }
+    }
+    lemma_unanswered(h.take(n), h, z, a, n, x);
+}
+
+/// An act that opened a Handshake packet is of one the connection took.
+#[verifier::spinoff_prover]
+proof fn lemma_hs_in(h: Seq<Ev>, chains: Seq<tls::config::SpecCertChain>, l: Life, q: SpecQuicServer, a: Seq<Act>)
+    requires
+        told_by(h, chains, l, q.log),
+        pkts_told(q),
+        strip(a) == strip(l.acts),
+        exists|i: int| 0 <= i < a.len() && ((#[trigger] a[i]) matches Act::Opened { p, .. } && p.kind is Handshake),
+    ensures
+        hs_taken(q),
+{
+    crate::home_tally::lemma_hs_told(h, chains, l, q.log, a);
+    let pn = choose|pn: u64| #[trigger] was_got(q.log, PacketKind::Handshake, pn);
+    assert(exists|m: int| 0 <= m < q.log.len() && got_is(#[trigger] q.log[m], PacketKind::Handshake, pn)) by {
+        reveal(was_got);
+    }
+    let m = choose|m: int| 0 <= m < q.log.len() && got_is(#[trigger] q.log[m], PacketKind::Handshake, pn);
+    lemma_got_among(q.log, m);
+    let t = choose|t: int| 0 <= t < got_pkts(q.log).len() && #[trigger] got_pkts(q.log)[t] == q.log[m]->Got_p;
+    assert(rx_pkts(q.h3s.conn) == got_pkts(q.log)) by {
+        reveal(pkts_told);
+    }
+    assert(rx_pkts(q.h3s.conn)[t] == q.h3s.conn.rx_log[t].p);
+    assert(q.h3s.conn.rx_log[t].p.kind is Handshake);
+}
+
+/// A client that stayed answered no challenge.
+#[verifier::spinoff_prover]
+proof fn lemma_unanswered(g: Seq<Ev>, h: Seq<Ev>, z: Life, a: Seq<Act>, n: int, x: Addr)
+    requires
+        stayed_till(h, z, a, n, x),
+    ensures
+        !answered_in(g, since_drop(a, x), x),
+{
+    assert forall|e: int| 0 <= e < a.len() implies !(#[trigger] a[e] is Dropped) by {}
+    lemma_not_dropped(a, x);
+    if answered_in(g, a, x) {
+        let (o, f) = choose|o: int, f: int| #![trigger frames_out(g, a)[o], frames_in(g, a)[f]] 0 <= o < frames_out(g, a).len() && 0 <= f
+            < frames_in(g, a).len() && frames_out(g, a)[o].peer == x && (frames_out(g, a)[o].f matches SpecFrame::PathChallenge(d)
+            && frames_in(g, a)[f].f == SpecFrame::PathResponse(d));
+        assert(a.is_prefix_of(a));
+        crate::uses_rest::lemma_no_response(g, h, z, a, a, n, x, frames_out(g, a)[o].f->PathChallenge_0);
+        lemma_counted(frames_in(g, a), f);
+    }
+}
+
+/// The run's side of it, at view `i`.
+#[verifier::spinoff_prover]
+proof fn lemma_view_unproved(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, i: int, c: ConnId, z: Life, a: Seq<Act>, n: int, x: Addr)
+    requires
+        server_ok_run(h, cfg, run, units),
+        run_ok(h, cfg, run, units),
+        0 <= i <= units.len(),
+        led_of(run, units, i).0.who.contains_key(c),
+        strip(a) == strip(led_of(run, units, i).0.ls[led_of(run, units, i).0.who[c]].acts),
+        stayed_till(h, z, a, n, x),
+        !hs_taken(run[i].slots[c].q),
+    ensures
+        !validated(h.take(n), a, x),
+{
+    hide(server_ok_run);
+    hide(run_ok);
+    let (s, w) = (run[i], led_of(run, units, i).0);
+    let (l, q) = (w.ls[w.who[c]], s.slots[c].q);
+    lemma_view_told(h, cfg, run, units, i, c);
+    assert(told_by(h, s.cfg.chains, l, q.log) && pkts_told(q)) by {
+        reveal(life_like);
+    }
+    lemma_unproved(h, s.cfg.chains, l, q, z, a, n, x);
 }
 
 /// Every act of a life of the run is of an event of `h`.
@@ -598,12 +749,10 @@ pub proof fn lemma_held_owes_none(t: Told, h: Seq<Ev>, cfg: SpecConfig, ls: Seq<
     let a = until_tick(z, n)->0;
     let g = h.take(n);
     let q = v.slots[c].q;
-    let x = choose|x: Addr| #[trigger] stayed_till(h, z, a, n, x) && (hs_taken(q) || !validated(g, a, x) && bytes_to(g, a, x) + CLOSE_DATAGRAM_MAX <= u64::MAX);
-    if hs_taken(q) {
-        crate::uses_rest::lemma_stayed_here(h, cfg, run, units, ls, ms, i, j, x);
-        lemma_view_short(h, cfg, run, units, ls, i, c, j, x);
-        assert(false);
-    }
+    let x = choose|x: Addr| #[trigger] stayed_till(h, z, a, n, x) && (hs_taken(q) || bytes_to(g, a, x) + CLOSE_DATAGRAM_MAX <= u64::MAX);
+    crate::uses_rest::lemma_stayed_here(h, cfg, run, units, ls, ms, i, j, x);
+    lemma_view_short(h, cfg, run, units, ls, i, c, j, x);
+    lemma_view_unproved(h, cfg, run, units, i, c, z, a, n, x);
     lemma_held_core(h, cfg, run, units, ls, ms, i, j, c, x, a);
     lemma_unable(h, cfg, ms[j], n, timer_of(v, c), pk);
 }
