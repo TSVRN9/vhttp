@@ -35,7 +35,7 @@ every history not marked proved.
 | Bytes for TLS before that packet with no datagram since | left | the same clause |
 | That packet asks us to retire connection IDs (`asks_retire`) | left | `told_retire`, see cl-gone.md |
 | A close of ours to a client that never proved its address, gone at the packet's time (`gone_still::close_timely`), with the ACK condition or an application's close as above | proved | `closed_after`; `lasted_for` gives the period from the packet, and `close_timely` puts the first end no later |
-| The same, the close first going out later (the amplification limit held it) | left, now true of the server but for the codes of row mm-held-close-late | the close of choice restarts the period (`lifecycle::restart_at`); needs the shell to follow the new deadline from the send's unit |
+| The same, the close first going out later (the amplification limit held it) | left, now true of the server but for row mm-held-close-late's one case | the close of choice restarts the period (`lifecycle::restart_at`); needs the shell to follow the new deadline from the send's unit |
 | A close never sent: the packet first of its datagram and last heard, nothing sent or heard after, `ended_for >= kept_for` | proved | `closed_held` |
 | A close never sent, otherwise: a later datagram of the client's, a probe or datagram of ours after the packet, `ended_for < kept_for`, a shutdown's close (no `may_close` of a packet) | left | `gone_held`'s argument, over more datagrams; `shut_unsaid` or `lasted_at` |
 | Closed in the first datagram but for `closed_at_birth` | left | the born-closed work |
@@ -44,8 +44,8 @@ every history not marked proved.
 | The client's reset token | left | `cl-gone2` |
 
 **A held close that goes out late** (docs/rca/2026-12-29-late-held-close-deadline.md). The first send of a close of choice (`lifecycle::by_choice`)
-restarts the closing period, so the server keeps the state three PTOs from when it was said, as `end_at` counts. Left: the codes that a required
-close also carries (row mm-held-close-late), and the proof of the drop after such a late close (the arm still excuses it).
+restarts the closing period, so the server keeps the state three PTOs from when it was said, as `end_at` counts. Where a required close carries the
+same code, `Lifecycle::mark_may` tells the two apart. Left: one case (row mm-held-close-late), and the proof of the drop after such a late close (the arm still excuses it).
 
 ## Left of a failed handshake (still excused)
 

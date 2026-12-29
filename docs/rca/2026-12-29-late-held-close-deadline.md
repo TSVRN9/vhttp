@@ -13,7 +13,9 @@
   (`due_at` asks to wake by it).
 - **Catch**: `quic/tests/closing_packet.rs` `a_late_held_close_of_choice_restarts_the_period` (before the fix it got 3073000 for 6045000), and
   `a_late_held_required_close_keeps_its_end`.
-- **Sweep**: "of choice" is told by the code: H3_NO_ERROR, H3_GENERAL_PROTOCOL_ERROR, FINAL_SIZE_ERROR, INVALID_TOKEN, KEY_UPDATE_ERROR,
-  AEAD_LIMIT_REACHED. Left (row mm-held-close-late): codes that are both (PROTOCOL_VIOLATION for an ACK of a number never sent, STREAM_STATE_ERROR
-  and FLOW_CONTROL_ERROR as `master::may_pass` has them, H3_CLOSED_CRITICAL_STREAM for our control stream stopped before it was sent); those need
-  a mark from the place that finds the error. Of these only the ACK can come from a client still unproved, whom the limit holds.
+- **Sweep**: "of choice" is told by the code (H3_NO_ERROR, H3_GENERAL_PROTOCOL_ERROR, FINAL_SIZE_ERROR, INVALID_TOKEN, KEY_UPDATE_ERROR,
+  AEAD_LIMIT_REACHED) or, where a required close carries the same code, by a mark set where the reason is found (`Lifecycle::mark_may`): an ACK
+  of a number never sent and a RETIRE_CONNECTION_ID of the ID its packet went to (`on_frames_b`), a STOP_SENDING or MAX_STREAM_DATA for one of
+  the streams we open (`on_stream_frame_b`), our control stream stopped before any 1-RTT packet went (`Connection::close`,
+  H3_CLOSED_CRITICAL_STREAM). Left (row mm-held-close-late): the control stream stopped when 1-RTT packets went and none carried it, which a
+  client's stream window of 0 on unidirectional streams allows.
