@@ -212,7 +212,12 @@ still in use after it. `tp_is`, `tab_home`, `apart_all` and the time are derived
 a datagram's loss passes are all by the path the connection was on as it arrived. `quictls::qsg::rans::lemma_read_receive`: so of
 the whole of a `receive` on a connection that has its 1-RTT keys, `w` being the slot of its active path before the call. Without the
 keys `rans::lemma_read_young` has it, the refeed of the completing call included: the connection's one path is the handshake's
-(RFC 9000 §9, `held::one_path`; `paths_heard::young_dg`), so there is no second case. Not said of the pump of a kept datagram.
+(RFC 9000 §9, `held::one_path`; `paths_heard::young_dg`), so there is no second case.
+
+The pump of a kept datagram, in quictls (`qsg::rans::lemma_moved_pump`, `pump_refed` now carrying `conn_moved`): from the state `v1`
+after recovery's own step, `log_moved` over the entries of the refeed (or of none) and `ld_on` by `v1`'s active path. No caller yet:
+in the shell the unit is still in `open_carried`, and it needs `Dg` to begin at `v1` (the acts of the `Pump` step) and, in the run of
+acts, `Persist` over several paths (step 6, not proved of a run) and `Dropped`.
 
 `paths_heard` calls it from a run (`all_held`: see Step 4). `lemma_dg_of`: for a slot that hears a datagram on a path it has, no new path
 starting (`dg_case`), `server_ok_run` and `view_all` of the view before give `Dg::runs` and `Dg::begun` (`dg_of`). `lemma_dg_next`:
