@@ -76,9 +76,63 @@ Not proved: `s.v.rtt[q] == rtt(..)` and `same_window(cc(..), s.v.cc[q])`.
   that fails and takes the connection back is not in it).
 - (Fixed: an ACK after a NEW_CONNECTION_ID that moved the connection took the new path's threshold; recovery now takes
   the path active as the datagram arrived. docs/rca/2026-12-28-ack-after-a-move-took-the-new-paths-threshold.md.)
-- Both the round trip and the window reset on `master::confirms`, recovery on `LdAct::Reset`. That the two happen at
-  the same packets is proved only of a client that never moved (which has no challenge at all). Over several paths it
-  needs a history where no path's challenge list overflowed (`path::MAX_PAST`, row mm-past-full).
+- Both the round trip and the window reset on `master::confirms`, recovery on `LdAct::Reset`. Which addresses are
+  validated is proved equal at every view of an open slot, however often the client moved
+  (`paths_valid::lemma_paths_same`: `master::validated` by the slot's acts iff its path table has a validated path with
+  that address). The one case left out is `paths_valid::answers_kept`: a unit that the acts have first validate an
+  address by a PATH_RESPONSE, whose challenge the server's path for it no longer holds (`path::MAX_PAST`, row
+  mm-past-full; also a second path with the same eight random bytes).
+- Frame by frame (branch phase-cl-recpaths-frames). Proved of the server: a PATH_RESPONSE received moves the paths and recovery
+  as `quic::api_spec::ld_resp::resp_step` says (no path validated and recovery left, or `Reset` for the one it validated, its
+  epoch below `u32::MAX`), and `Connection::on_frames_b` gives `ld_resp::frames_moved` of the frames of a packet taken, with the
+  path table between each two (`lemma_moved_chain` makes the states explicit).
+- Proved of the shell, from such states: `paths_resp::lemma_chain_told` gives `paths_walk::frames_told` of a 1-RTT packet. Its
+  premises: the states are a `moved_chain`; where the packet begins `frame_agree` (the table's paths are the slot's addresses,
+  each validated iff the acts validated it, no challenge held but one the acts sent there, the handshake's path validated); and
+  `frame_kept` at each frame: an address that the acts first validate by it had its challenge held by its path and no other
+  (row mm-past-full, or the same eight random bytes drawn twice).
+- Proved (`paths_agree::lemma_view_agree`): `frame_agree` at the view before a datagram, of an open slot that processed a
+  Handshake packet, under `answers_kept`; `lemma_held_asked`: every challenge a path still answers for was sent to its address;
+  `lemma_agree_opened`: the same with a 1-RTT packet of no frames opened.
+- Proved (`on_packet_b`): `quic::api_spec::ld_resp::pkt_moved` of a packet processed: `frames_moved` of its frames, then steps
+  of no frame and `paths_took` of no frame.
+- The chain (row mm-rec-paths; `entry_ran` has no path table, so an ensures on it cannot give `frames_told`):
+  `quic::api_spec::ld_resp::pkt_end` / `dgram_moved` carry `pkt_moved` through `on_gated_one_b`, `on_datagram` and
+  `dgram_took`; `quictls::api_spec::qs_ran::log_moved` chains them over the log from the view's history and table, a gap
+  between packets being `ld_resp::gap` (no frame decides a step, no PATH_RESPONSE moves the table) or nothing.
+  `receive`'s ensures carry it for its first pass and its refeed (`conn_moved`), and `qsg::rans::lemma_moved_receive`
+  states it of the whole call, additions only: a connection open after `receive` has `log_moved(old.ld, new.ld,
+  old.paths.paths, new.paths.paths, new.log, old.log.len(), clamped(now, old.now), old.hs.hs_path, path)`.
+  `lemma_moved_ran` gives `log_ran` from it. Not stated of `accept` or of the stash's refeed in a pump.
+- Proved of the shell from the chain (`paths_agree`): `lemma_view_near` (the table and the acts agree at the view before a
+  datagram, but perhaps on the handshake's path: `near_agree`), `lemma_view_agree` (the full `frame_agree`, once a
+  Handshake packet was processed), `lemma_pkt_told` (one packet: `frames_told`, and the agreement after it; 1-RTT needs
+  `frame_agree` before it, a Handshake packet gives it, Initial and Handshake packets need only `near_agree`) and
+  `lemma_dgram_told` (every packet of the datagram). No caller yet.
+
+**What `paths_unit` is to do** (its `d` and `e` come from the chain, not from `log_ran`):
+
+1. In the proof that builds `Dg` for a `receive`: call `lemma_moved_receive`, then
+   `quictls::api_spec::qs_ran::lemma_moved_states(c, r, pa, pb, log, n0, now, hs, path)` with `c`, `log`, `n0`, `now` as
+   `Dg` has them, `pa`/`pb` the slot's table before and after, `hs` the handshake's path before, `path` the datagram's. It
+   returns `ts`: `ts[k]` = history and table before entry `n0 + k`, `ts[0] = (c, pa)`, `ts[k].0` satisfies `log_ran(c, _,
+   log.take(n0 + k), n0, now)`, and between `ts[k]` and `ts[k + 1]` both `entry_moved` and `entry_ran` hold of that entry.
+2. `Dg` gets fields `ts`, `hs`, `path`, and `runs()` those facts. `all_held` becomes: for each `k` with `log[k] is Got`,
+   `pkt_held(.., d, e, ..)` with `d = ts[k - n0].0`, `e = ts[k - n0 + 1].0`, no longer over every `d`, `e` that `log_ran`
+   admits (of those `frames_told` is false). The lemmas that now pick `d` out of `log_ran(c, e, log.take(k + 1), ..)` take
+   `ts[k - n0].0` instead; the premise of `lemma_dg_views` stays `log_ran`.
+3. The `frames_told` of `pkt_held` is `lemma_dgram_told(h, m, ts, qs, os, log, n0, hs, path, now, len)` with
+   `qs[k] = laid(n0 + k)` and `os[k]` the act `moved(..)` of entry `n0 + k`. Its premises (`dgram_read`):
+   - `addrs_apart(m)`, `m[path]` = the datagram's address, `no_drop` of each `qs[k]`;
+   - `same_agree(qs[k + 1], qs[k].push(os[k]))` for a `Got` entry, `same_agree(qs[k + 1], qs[k])` otherwise. Where the two
+     differ only by recovery's acts this is `lemma_same_strip`; a TLS entry's act validates and asks nothing, to be shown;
+   - `near_agree(qs[0], pa)`: `lemma_view_near`, under `answers_kept`;
+   - before a 1-RTT entry, `frame_agree(qs[0], pa)` (`lemma_view_agree`, when the view's connection processed a Handshake
+     packet) or a Handshake entry earlier in the datagram (`shook`): that there is one is to be shown from the handshake
+     being complete;
+   - `pkt_kept` at each 1-RTT entry (row mm-past-full: no answer lost at any frame), over every inner `moved_chain` from
+     `ts[k]`. It stays a premise, like `answers_kept`.
+   The other two conjuncts of `pkt_held` (`m[w]`, the Initial and Handshake spaces) stay premises over `ts`.
 
 ## Steps 5 and 6 (session recpaths2, branch phase-cl-recpaths2)
 
@@ -135,7 +189,7 @@ of the frames is by path `w`'s threshold (`ld_heard::ld_on`, which quic proves o
 
 The other hypothesis is `paths_walk::frames_told`: `ld_frames::ld_frames`, and of each PATH_RESPONSE (`reset_told`) either recovery
 did nothing and the frame confirms no address of the table, or it did `Reset { q: p }`, `m[p]` alone is confirmed by this frame and `p`'s
-epoch is below `u32::MAX`. The session of branch phase-cl-recpaths-reset is to prove it of a run; not proved.
+epoch is below `u32::MAX`. Not proved of a run: see Step 4's frame-by-frame bullets (`paths_resp`).
 
 `paths_walk::lemma_tab_packet`: the same to the end of the packet's steps, with those after its last frame that decide nothing.
 

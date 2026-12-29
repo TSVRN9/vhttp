@@ -1053,6 +1053,7 @@ proof fn lemma_dgram_ran(top: nat, v: SpecQuicServer, c1: SpecConn, d: Seq<u8>, 
     ensures
         conn_ran(v.h3s.conn.ld, c1, v.log, got_run(top, v.tls.cfg, v.tls.tp, v.log, d, offs, dgram_gen(v, d), ps, took)),
         conn_cut(v.h3s.conn, c1, v.log, got_run(top, v.tls.cfg, v.tls.tp, v.log, d, offs, dgram_gen(v, d), ps, took)),
+        conn_moved(v.h3s.conn, c1, v.log, got_run(top, v.tls.cfg, v.tls.tp, v.log, d, offs, dgram_gen(v, d), ps, took), path),
 {
     lemma_dgram_cut(top, v, c1, d, offs, path, len, ps, took, e, now, rand);
     let c0 = v.h3s.conn;
@@ -1066,6 +1067,7 @@ proof fn lemma_dgram_ran(top: nat, v: SpecQuicServer, c1: SpecConn, d: Seq<u8>, 
         lemma_unfold_v_dgram_took(c1, c0, path, ps, took);
         lemma_unfold_v_now_spec(c1);
         lemma_ran_gots(top, v.tls.cfg, v.tls.tp, v.log, d, offs, dgram_gen(v, d), ps, took, c0.ld, c1.ld, c1.v_now_spec());
+        lemma_moved_gots(top, v.tls.cfg, v.tls.tp, v.log, d, offs, dgram_gen(v, d), ps, took, c0.ld, c1.ld, c0.paths.paths, c1.paths.paths, c1.v_now_spec(), c0.hs.hs_path, path);
         let b = got_run(top, v.tls.cfg, v.tls.tp, v.log, d, offs, dgram_gen(v, d), ps, took);
         if c1.rs is Some && got_new(v.log, b) {
             quic::api_spec::ld_marks::lemma_rs_datagram(c0, c1, path, len, ps, e, now, rand);
@@ -1561,6 +1563,7 @@ pub proof fn lemma_rx_log(v: SpecQuicServer, ks: Seq<Option<SpecKeyPair>>, d: Se
     ensures
         placed_told(v.h3s.conn, c1, path, len, now, ps, e, offs, v.log, b),
         conn_ran(v.h3s.conn.ld, c1, v.log, b),
+        conn_moved(v.h3s.conn, c1, v.log, b, path),
         conn_cut(v.h3s.conn, c1, v.log, b),
         acts_ok(v.tls.cfg, v.tls.tp, b),
         odcid_of(b) == odcid_of(v.log),
@@ -1716,6 +1719,7 @@ proof fn lemma_dgram_log(v: SpecQuicServer, ks: Seq<Option<SpecKeyPair>>, d: Seq
         opens_each(d, ks, v.kp, largest3(v.h3s.conn), ps, offs),
     ensures
         logs(v, kp2, c1, b, d),
+        conn_moved(v.h3s.conn, c1, v.log, b, path),
         app_alone(ks) ==> only_app(v.log, b),
         len == d.len() || len == 0 ==> enters(c1, d, dgram_gen(v, d), ps, e, v.log, b),
         v.h3s.conn.v_phase_spec() is Open ==> placed_told(v.h3s.conn, c1, path, len, now, ps, e, offs, v.log, b),
@@ -1732,6 +1736,7 @@ proof fn lemma_dgram_log(v: SpecQuicServer, ks: Seq<Option<SpecKeyPair>>, d: Seq
         b
     } else {
         lemma_dgram_shut(v, ks, d, ps, e, c1, path, len, now, rand, kp2);
+        reveal(logs);
         v.log
     }
 }
@@ -1960,6 +1965,7 @@ pub proof fn lemma_receive_log(v: SpecQuicServer, nn: SpecKeyPair, d: Seq<u8>, p
         tp_logged(v.h3s.conn, v.log),
         nn == qs_nn(v),
     ensures
+        conn_moved(v.h3s.conn, m.h3s.conn, v.log, b, path),
         logs(v, m.kp, m.h3s.conn, b, d),
         rest_logged(v.kp, m.kp, m.h3s.conn, v.log, b),
         rx_placed(v, SpecQuicServer { log: b, ..m }, d, path, now, rand),
@@ -2126,6 +2132,7 @@ pub proof fn lemma_refeed_log(v: SpecQuicServer, nn: SpecKeyPair, d: Seq<u8>, pa
         h3s_step_refeed_kp(v.h3s, v.keys, v.kp, v.failed_lh, nn, d, path, now, rand, m.h3s, m.kp, m.failed_lh),
         tp_logged(v.h3s.conn, v.log),
     ensures
+        conn_moved(v.h3s.conn, m.h3s.conn, v.log, b, path),
         logs(v, m.kp, m.h3s.conn, b, d),
         only_app(v.log, b),
         rest_logged(v.kp, m.kp, m.h3s.conn, v.log, b),
@@ -2143,6 +2150,7 @@ pub proof fn lemma_refeed_log(v: SpecQuicServer, nn: SpecKeyPair, d: Seq<u8>, pa
     lemma_refeed_keys(v);
     if n == c0 {
         lemma_refeed_still(v, nn, d, path, now, rand, m);
+        lemma_moved_none(c0.ld, c0.paths.paths, v.log, c0.v_now_spec(), c0.hs.hs_path, path);
         v.log
     } else {
         let (ps, e) = lemma_refeed_walk(v, nn, d, path, now, rand, m);

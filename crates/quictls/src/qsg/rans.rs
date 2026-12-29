@@ -69,6 +69,8 @@ use quic::api_spec::ld_marks::{lemma_renewed_on, renewed};
 #[cfg(verus_keep_ghost)]
 use crate::api_spec::qs_ran::*;
 #[cfg(verus_keep_ghost)]
+use quic::path::Paths;
+#[cfg(verus_keep_ghost)]
 use crate::api_spec::qs_taken::{born_logged, rx_logged};
 #[allow(unused_imports)]
 use crate::glue::TlsCall;
@@ -630,6 +632,190 @@ pub proof fn lemma_read_receive(old: SpecQuicServer, d: Seq<u8>, path: PathId, n
     lemma_read_trans(old, s1, s2, q);
     lemma_read_settle(s3, s3c, SpecQuicServer { stash: new.stash, ..s3c }, new, now, Seq::empty(), ev, q);
     lemma_read_trans(old, s3, new, q);
+}
+
+// ---- recovery and the path table together (row mm-rec-paths) ---------------------------------------------------------------
+
+/// The datagram's first pass keeps the handshake's path.
+proof fn lemma_first_hs(a: SpecQuicServer, b: SpecQuicServer, d: Seq<u8>, path: PathId, now: u64, rand: Seq<u8>)
+    requires
+        h3s_step_receive_kp(a.h3s, a.keys, a.kp, a.failed_lh, qs_nn(a), d, path, now, rand, b.h3s, b.kp, b.failed_lh),
+    ensures
+        b.h3s.conn.hs.hs_path == a.h3s.conn.hs.hs_path,
+{
+    reveal(h3s_step_receive_kp);
+    let (c0, c2) = (a.h3s.conn, b.h3s.conn);
+    let rx = rx_of_kp(c0, a.keys, a.kp, a.failed_lh, qs_nn(a), d, now).0;
+    let c1 = choose|c1: SpecConn| #[trigger] quic::api_spec::pipe_step::pipe_mid(c0, rx, d, path, now, rand, c1, c2);
+}
+
+/// TLS's steps and the glue's after the entries so far.
+proof fn lemma_moved_fed(o: LdRun, p0: Paths, a: SpecQuicServer, b: SpecQuicServer, i: nat, now: u64, hs: PathId, path: PathId)
+    requires
+        no_rx(a.log, b.log),
+        v_fed_kept(b.h3s.conn, a.h3s.conn),
+        b.h3s.conn.v_phase_spec() is Open,
+        i <= a.log.len(),
+        log_moved(o, a.h3s.conn.ld, p0, a.h3s.conn.paths.paths, a.log, i, now, hs, path),
+    ensures
+        log_moved(o, b.h3s.conn.ld, p0, b.h3s.conn.paths.paths, b.log, i, now, hs, path),
+        i <= b.log.len(),
+{
+    assert(a.log.len() <= b.log.len() && b.log.take(a.log.len() as int) =~= a.log) by {
+        reveal(no_rx);
+        reveal(log_ext);
+    }
+    assert forall|j: int| a.log.len() <= j < b.log.len() implies !((#[trigger] b.log[j]) is Got) by {
+        reveal(no_rx);
+        assert(is_tls(b.log[j]));
+    }
+    assert(ld_idle(a.h3s.conn.ld, b.h3s.conn.ld)) by {
+        lemma_shed_idle(a.h3s.conn.ld, b.h3s.conn.ld);
+    }
+    assert(b.h3s.conn.paths.paths == a.h3s.conn.paths.paths);
+    lemma_moved_tls(o, a.h3s.conn.ld, b.h3s.conn.ld, p0, a.h3s.conn.paths.paths, a.log, b.log, i, now, hs, path);
+}
+
+/// The datagram's first pass, then TLS's step.
+#[verifier::spinoff_prover]
+proof fn lemma_moved_half(old: SpecQuicServer, s1: SpecQuicServer, s2: SpecQuicServer, d: Seq<u8>, path: PathId, now: u64, rand: Seq<u8>)
+    requires
+        h3s_step_receive_kp(old.h3s, old.keys, old.kp, old.failed_lh, qs_nn(old), d, path, now, rand, s1.h3s, s1.kp, s1.failed_lh),
+        conn_moved(old.h3s.conn, s1.h3s.conn, old.log, s1.log, path),
+        rx_logged(old, s1, d),
+        no_rx(s1.log, s2.log),
+        v_fed_kept(s2.h3s.conn, s1.h3s.conn),
+        old.h3s.conn.v_phase_spec() is Open,
+        s1.h3s.conn.v_phase_spec() is Open,
+        s2.h3s.conn.v_phase_spec() is Open,
+        s1.h3s.conn.now == clamped(now, old.h3s.conn.now),
+    ensures
+        log_moved(old.h3s.conn.ld, s2.h3s.conn.ld, old.h3s.conn.paths.paths, s2.h3s.conn.paths.paths, s2.log, old.log.len(),
+            clamped(now, old.h3s.conn.now), old.h3s.conn.hs.hs_path, path),
+        old.log.len() <= s2.log.len(),
+        s2.h3s.conn.hs.hs_path == old.h3s.conn.hs.hs_path,
+{
+    let (c0, t) = (old.h3s.conn, clamped(now, old.h3s.conn.now));
+    lemma_first_hs(old, s1, d, path, now, rand);
+    assert(s2.h3s.conn.hs.hs_path == s1.h3s.conn.hs.hs_path) by {
+        reveal(quic::api_spec::conn_fed::conn_fed);
+        reveal(quic::api_spec::conn_fed::takes_fed);
+    }
+    lemma_unfold_v_now_spec(s1.h3s.conn);
+    assert(old.log.len() <= s1.log.len()) by {
+        super::logrx::lemma_rx_ext(old, s1, d);
+        reveal(log_ext);
+    }
+    lemma_moved_fed(c0.ld, c0.paths.paths, s1, s2, old.log.len(), t, c0.hs.hs_path, path);
+}
+
+/// The refeed, then the feed after it.
+#[verifier::spinoff_prover]
+proof fn lemma_moved_again(o: LdRun, p0: Paths, s2: SpecQuicServer, s2b: SpecQuicServer, s3: SpecQuicServer, d: Seq<u8>, i: nat, t: u64, hs: PathId, path: PathId)
+    requires
+        conn_moved(s2.h3s.conn, s2b.h3s.conn, s2.log, s2b.log, path),
+        rx_logged(s2, s2b, d),
+        no_rx(s2b.log, s3.log),
+        v_fed_kept(s3.h3s.conn, s2b.h3s.conn),
+        s2b.h3s.conn.v_phase_spec() is Open,
+        s3.h3s.conn.v_phase_spec() is Open,
+        s2b.h3s.conn.now == t,
+        s2.h3s.conn.hs.hs_path == hs,
+        i <= s2.log.len(),
+        log_moved(o, s2.h3s.conn.ld, p0, s2.h3s.conn.paths.paths, s2.log, i, t, hs, path),
+    ensures
+        log_moved(o, s3.h3s.conn.ld, p0, s3.h3s.conn.paths.paths, s3.log, i, t, hs, path),
+{
+    let (x, y) = (s2.h3s.conn, s2b.h3s.conn);
+    lemma_unfold_v_now_spec(y);
+    assert(s2.log.len() <= s2b.log.len() && s2b.log.take(s2.log.len() as int) =~= s2.log) by {
+        super::logrx::lemma_rx_ext(s2, s2b, d);
+        reveal(log_ext);
+    }
+    lemma_moved_cat(o, x.ld, y.ld, p0, x.paths.paths, y.paths.paths, s2.log, s2b.log, i, t, hs, path);
+    lemma_moved_fed(o, p0, s2b, s3, i, t, hs, path);
+}
+
+/// `settle`, after AEAD_LIMIT_REACHED's check: no step on a connection still open.
+#[verifier::spinoff_prover]
+proof fn lemma_moved_settled(o: LdRun, p0: Paths, s: SpecQuicServer, c: SpecQuicServer, m: SpecQuicServer, n: SpecQuicServer, now: u64, i: nat, t: u64,
+    hs: PathId, path: PathId, a0: Seq<AppEvent>, a1: Seq<AppEvent>)
+    requires
+        qs_aead_close(s, c, now),
+        m == (SpecQuicServer { stash: m.stash, ..c }),
+        qs_ensures_settle(m, n, a0, a1),
+        n.h3s.conn.v_phase_spec() is Open,
+        log_moved(o, s.h3s.conn.ld, p0, s.h3s.conn.paths.paths, s.log, i, t, hs, path),
+    ensures
+        log_moved(o, n.h3s.conn.ld, p0, n.h3s.conn.paths.paths, n.log, i, t, hs, path),
+        s.h3s.conn.v_phase_spec() is Open,
+{
+    reveal(h3s_step_pump);
+    lemma_shed_refl(s.h3s.conn.ld);
+    quic::api_spec::conn_vocab::unfold::lemma_unfold_v_crypto_kept(n.h3s.conn, c.h3s.conn);
+    assert(c == s);
+    assert(n.log == s.log && n.h3s.conn.paths.paths == s.h3s.conn.paths.paths);
+    assert(ld_idle(s.h3s.conn.ld, n.h3s.conn.ld)) by {
+        lemma_shed_idle(s.h3s.conn.ld, n.h3s.conn.ld);
+    }
+    lemma_moved_gap(o, s.h3s.conn.ld, n.h3s.conn.ld, p0, s.h3s.conn.paths.paths, n.h3s.conn.paths.paths, n.log, i, t, hs, path);
+}
+
+/// `receive` on a connection still open after it: recovery and the path table went from the view's before it to the view's
+/// after it by the entries it added, one packet at a time (`log_moved`), `hs` the handshake's path before it.
+#[verifier::spinoff_prover]
+pub proof fn lemma_moved_receive(old: SpecQuicServer, d: Seq<u8>, path: PathId, now: u64, r: SpecRand, new: SpecQuicServer, ev: Seq<AppEvent>)
+    requires
+        receive_step(old, d, path, now, r, new, ev),
+        new.h3s.conn.v_phase_spec() is Open,
+    ensures
+        old.h3s.conn.v_phase_spec() is Open,
+        log_moved(old.h3s.conn.ld, new.h3s.conn.ld, old.h3s.conn.paths.paths, new.h3s.conn.paths.paths, new.log, old.log.len(),
+            clamped(now, old.h3s.conn.now), old.h3s.conn.hs.hs_path, path),
+{
+    assert(exists|s1: SpecQuicServer, s2: SpecQuicServer, s2b: SpecQuicServer, s3: SpecQuicServer,
+        s3c: SpecQuicServer| #[trigger] receive_mid_kp(old, d, path, now, r, new, ev, s1, s2, s2b, s3, s3c)) by {
+        reveal(receive_step);
+    }
+    let (s1, s2, s2b, s3, s3c) = choose|s1: SpecQuicServer, s2: SpecQuicServer, s2b: SpecQuicServer, s3: SpecQuicServer,
+        s3c: SpecQuicServer| #[trigger] receive_mid_kp(old, d, path, now, r, new, ev, s1, s2, s2b, s3, s3c);
+    lemma_moved_mid(old, d, path, now, r, new, ev, s1, s2, s2b, s3, s3c);
+}
+
+#[verifier::spinoff_prover]
+proof fn lemma_moved_mid(old: SpecQuicServer, d: Seq<u8>, path: PathId, now: u64, r: SpecRand, new: SpecQuicServer, ev: Seq<AppEvent>,
+    s1: SpecQuicServer, s2: SpecQuicServer, s2b: SpecQuicServer, s3: SpecQuicServer, s3c: SpecQuicServer)
+    requires
+        receive_mid_kp(old, d, path, now, r, new, ev, s1, s2, s2b, s3, s3c),
+        new.h3s.conn.v_phase_spec() is Open,
+    ensures
+        old.h3s.conn.v_phase_spec() is Open,
+        log_moved(old.h3s.conn.ld, new.h3s.conn.ld, old.h3s.conn.paths.paths, new.h3s.conn.paths.paths, new.log, old.log.len(),
+            clamped(now, old.h3s.conn.now), old.h3s.conn.hs.hs_path, path),
+{
+    let (c0, t) = (old.h3s.conn, clamped(now, old.h3s.conn.now));
+    let (hs, p0, i) = (c0.hs.hs_path, c0.paths.paths, old.log.len());
+    lemma_ran_settle(s3, s3c, SpecQuicServer { stash: new.stash, ..s3c }, new, now, now, Seq::empty(), ev);
+    lemma_ran_first(old, s1, d, path, now, r.conn);
+    lemma_ran_fed(s1, s2, now);
+    let refeeds = !old.v_conn_spec().v_live(PacketKind::OneRtt) && s2.v_conn_spec().v_live(PacketKind::OneRtt);
+    if refeeds {
+        if s2.h3s.conn.v_phase_spec() is Open {
+            lemma_ran_refeed(s2, s2b, d, path, now, r.refeed);
+            lemma_ran_fed(s2b, s3, now);
+        } else {
+            lemma_ran_ended(s2, s2b, s3, d, path, now, r, feed_max(d));
+        }
+    }
+    assert(s3.h3s.conn.v_phase_spec() is Open);
+    assert(s2.h3s.conn.v_phase_spec() is Open && s1.h3s.conn.v_phase_spec() is Open && c0.v_phase_spec() is Open);
+    assert(s1.h3s.conn.now == t && s2.h3s.conn.now == t);
+    lemma_moved_half(old, s1, s2, d, path, now, r.conn);
+    if refeeds {
+        assert(s2b.h3s.conn.v_phase_spec() is Open && s2b.h3s.conn.now == t);
+        lemma_moved_again(c0.ld, p0, s2, s2b, s3, d, i, t, hs, path);
+    }
+    lemma_moved_settled(c0.ld, p0, s3, s3c, SpecQuicServer { stash: new.stash, ..s3c }, new, now, i, t, hs, path, Seq::empty(), ev);
 }
 
 } // verus!
