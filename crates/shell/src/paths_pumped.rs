@@ -710,9 +710,9 @@ proof fn lemma_pg_kept(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units:
     crate::amps::lemma_stash_from(h, cfg, old, u, new, w, v, c);
 }
 
-/// `lemma_dg_of` of the pump of a kept datagram (RFC 9002 §6): from the run, and from the view before.
+/// What `lemma_pg_runs` and `lemma_pg_begun` ask of the life's acts and of recovery at the pump.
 #[verifier::spinoff_prover]
-pub proof fn lemma_pg_of(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<SpecServer>, units: Seq<Unit>, i: int, c: ConnId)
+proof fn lemma_pg_heard(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<SpecServer>, units: Seq<Unit>, i: int, c: ConnId)
     requires
         server_ok_run(h, cfg, run, units),
         0 <= i < units.len(),
@@ -723,22 +723,28 @@ pub proof fn lemma_pg_of(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<Sp
         pg_case(run, units, i, c),
         ({
             let j = led_of(run, units, i).0.who[c];
-            let (b, e, m) = (whole_of(run, units, i)[j], run[i].slots[c].q.h3s.conn.ld.now_state(), run[i].slots[c].addrs);
-            view_all(h, cfg, ls[j], b, e, m) && queue_ok(h, b, e, m)
+            view_all(h, cfg, ls[j], whole_of(run, units, i)[j], run[i].slots[c].q.h3s.conn.ld.now_state(), run[i].slots[c].addrs)
         }),
     ensures
-        run[i + 1].slots[c].addrs == run[i].slots[c].addrs,
-        pg_of(cfg, ls, run, units, h, i, c).runs(),
-        pg_of(cfg, ls, run, units, h, i, c).begun(),
-        pg_of(cfg, ls, run, units, h, i, c).state(run[i].slots[c].q.log.len() as int).1 == run[i].slots[c].q.h3s.conn.paths.paths,
         ({
-            let g = pg_of(cfg, ls, run, units, h, i, c);
-            let (w, w2) = (led_of(run, units, i).0, led_of(run, units, i + 1).0);
-            let j = w.who[c];
-            &&& w2.who.contains_key(c) && w2.who[c] == j && 0 <= j < w2.ls.len()
-            &&& exists|ss: Seq<Act>| (forall|v: int| 0 <= v < ss.len() ==> crate::h3_told::is_said(#[trigger] ss[v]))
-                && whole_of(run, units, i + 1)[j] == crate::fits_run::roaded(run[i], run[i + 1], c, woven(g.r, g.m, false, g.o, g.b, #[trigger] (g.all() + ss)), g.b.len() as int)
-            &&& queued(h, g.first(), g.c.now_state(), g.m)
+            let j = led_of(run, units, i).0.who[c];
+            let (old, new) = (run[i], run[i + 1]);
+            let b = whole_of(run, units, i)[j];
+            let (e, r, m) = (old.slots[c].q.h3s.conn.ld, new.slots[c].q.h3s.conn.ld, new.slots[c].addrs);
+            &&& quic::api_spec::rec_at::rec_at(old.slots[c].q.h3s.conn, old.last_now)
+            &&& e.now_state().clock <= old.last_now
+            &&& r.now_state().v.space_gen[sp(PacketKind::OneRtt)] == 0
+            &&& ld_ok(r)
+            &&& r.grew(e)
+            &&& b.len() > 0
+            &&& ledger(h, b, r, e.steps.len() as int, m)
+            &&& ledger(h, b, e, e.steps.len() as int, old.slots[c].addrs)
+            &&& crate::slot_paths::addrs_apart(old.slots[c].addrs)
+            &&& time_of(h, b) == old.last_now
+            &&& tls(h, cfg, ls[j], b) == tls_fold(cfg.chains, ls[j].tp, old.slots[c].q.log)
+            &&& old.slots[c].q.tls.cfg == cfg.chains && old.slots[c].q.tls.tp == ls[j].tp
+            &&& apart_all(pkts(h, b))
+            &&& forall|k: int| 0 <= k < pkts(h, b).len() && (#[trigger] pkts(h, b)[k]).counts ==> pkts(h, b)[k].eliciting
         }),
 {
     hide(server_ok_run);
@@ -778,7 +784,6 @@ pub proof fn lemma_pg_of(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<Sp
     }
     lemma_sent_view(h, cfg, run, units, i, c);
     lemma_apart_view(h, cfg, run, units, i, c);
-    lemma_pg_call(h, cfg, old, u, new, c);
     let xs = w2.ls[j].acts.skip(w.ls[j].acts.len() as int);
     assert(starts_at(h, r, false, o, b, xs, m));
     assert(ledger(h, b, r, o, m) && ld_ok(r)) by {
@@ -787,14 +792,150 @@ pub proof fn lemma_pg_of(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<Sp
     lemma_counted_elic(h, b, r, m);
     lemma_dg_keys(h, cfg, ls, run, units, i + 1, c);
     lemma_ledger_at(h, cfg, run, units, i, c);
+}
+
+/// The entries of a pump have `Dg::runs` and `Dg::begun`, from what held of the slot and the life before it.
+#[verifier::spinoff_prover]
+proof fn lemma_pg_made(h: Seq<Ev>, cfg: SpecConfig, l: Life, old: SpecServer, u: Unit, new: SpecServer, c: ConnId, b: Seq<Act>, n: nat, at: int)
+    requires
+        unit_turn(old, u),
+        unit_ok(old, u, new),
+        old.hist.is_prefix_of(h),
+        old.hist.len() > 0 && old.hist[0] is Start,
+        u is Pump,
+        hears(old, u, new, c),
+        old.slots[c].q.stash is Some,
+        crate::dropped::slot_sound(old.slots[c].q),
+        old.slots[c].q.h3s.conn.v_phase_spec() is Open,
+        new.slots[c].q.h3s.conn.v_phase_spec() is Open,
+        new.slots[c].addrs == old.slots[c].addrs,
+        no_path(old.slots[c].q.h3s.conn.ld, new.slots[c].q.h3s.conn.ld),
+        new.slots[c].addrs.contains_key(path_slot(old.slots[c].q.h3s.conn.paths.paths.active_spec())),
+        old.slots[c].addrs.contains_key(kept_path(old, c)),
+        old.slots[c].addrs[kept_path(old, c)] == ev_peer(h[at]),
+        quic::api_spec::rec_at::rec_at(old.slots[c].q.h3s.conn, old.last_now),
+        old.slots[c].q.h3s.conn.ld.now_state().clock <= old.last_now,
+        new.slots[c].q.h3s.conn.ld.now_state().v.space_gen[sp(PacketKind::OneRtt)] == 0,
+        ld_ok(new.slots[c].q.h3s.conn.ld),
+        new.slots[c].q.h3s.conn.ld.grew(old.slots[c].q.h3s.conn.ld),
+        b.len() > 0,
+        view_all(h, cfg, l, b, old.slots[c].q.h3s.conn.ld.now_state(), old.slots[c].addrs),
+        queue_ok(h, b, old.slots[c].q.h3s.conn.ld.now_state(), old.slots[c].addrs),
+        ledger(h, b, new.slots[c].q.h3s.conn.ld, old.slots[c].q.h3s.conn.ld.steps.len() as int, new.slots[c].addrs),
+        ledger(h, b, old.slots[c].q.h3s.conn.ld, old.slots[c].q.h3s.conn.ld.steps.len() as int, old.slots[c].addrs),
+        crate::slot_paths::addrs_apart(old.slots[c].addrs),
+        time_of(h, b) == old.last_now,
+        tls(h, cfg, l, b) == tls_fold(cfg.chains, l.tp, old.slots[c].q.log),
+        old.slots[c].q.tls.cfg == cfg.chains && old.slots[c].q.tls.tp == l.tp,
+        apart_all(pkts(h, b)),
+        forall|i: int| 0 <= i < pkts(h, b).len() && (#[trigger] pkts(h, b)[i]).counts ==> pkts(h, b)[i].eliciting,
+    ensures
+        ({
+            let g = pg_at(h, cfg, l, old, new, c, b, n, at);
+            &&& g.runs()
+            &&& g.begun()
+            &&& g.state(old.slots[c].q.log.len() as int).1 == old.slots[c].q.h3s.conn.paths.paths
+            &&& queued(h, g.first(), g.c.now_state(), g.m)
+        }),
+{
+    let e = old.slots[c].q.h3s.conn.ld;
+    let g = pg_at(h, cfg, l, old, new, c, b, n, at);
+    lemma_pg_call(h, cfg, old, u, new, c);
+    lemma_pg_step(old, new, c);
+    lemma_pg_runs(h, cfg, l, old, new, c, b, n, at);
+    lemma_pg_begun(cfg, g, e);
+}
+
+/// `home_unit::lemma_more_heard` of the pump.
+#[verifier::spinoff_prover]
+proof fn lemma_pg_more(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, i: int, c: ConnId) -> (ss: Seq<Act>)
+    requires
+        server_ok_run(h, cfg, run, units),
+        0 <= i < units.len(),
+        led_of(run, units, i).0.who.contains_key(c) && led_of(run, units, i + 1).0.who.contains_key(c),
+        led_of(run, units, i + 1).0.who[c] == led_of(run, units, i).0.who[c],
+        run[i].slots.contains_key(c) && run[i + 1].slots.contains_key(c),
+        units[i] is Pump,
+        hears(run[i], units[i], run[i + 1], c),
+    ensures
+        ({
+            let (old, new, w, w2) = (run[i], run[i + 1], led_of(run, units, i).0, led_of(run, units, i + 1).0);
+            let j = w.who[c];
+            let at = stash_ix(old.hist, w.owner, j, old.slots[c]);
+            w2.ls[j].acts.skip(w.ls[j].acts.len() as int) == heard_more(w.ls[j], old.slots[c].q.log, new.slots[c].q.log, at, draw_ix(old.hist)) + ss
+        }),
+        forall|v: int| 0 <= v < ss.len() ==> crate::h3_told::is_said(#[trigger] ss[v]),
+{
+    hide(server_ok_run);
+    lemma_at_unit(h, cfg, run, units, i);
+    lemma_at_acts(h, cfg, run, units, i);
+    lemma_more_heard(run[i], units[i], run[i + 1], led_of(run, units, i).0, led_of(run, units, i + 1).0, c)
+}
+
+/// `lemma_dg_of` of the pump of a kept datagram (RFC 9002 §6): from the run, and from the view before.
+#[verifier::spinoff_prover]
+pub proof fn lemma_pg_of(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<SpecServer>, units: Seq<Unit>, i: int, c: ConnId)
+    requires
+        server_ok_run(h, cfg, run, units),
+        0 <= i < units.len(),
+        tps_as(led_of(run, units, i).0, ls),
+        tps_as(led_of(run, units, i + 1).0, ls),
+        led_of(run, units, i).0.who.contains_key(c),
+        run[i + 1].slots[c].q.h3s.conn.v_phase_spec() is Open,
+        pg_case(run, units, i, c),
+        ({
+            let j = led_of(run, units, i).0.who[c];
+            let (b, e, m) = (whole_of(run, units, i)[j], run[i].slots[c].q.h3s.conn.ld.now_state(), run[i].slots[c].addrs);
+            view_all(h, cfg, ls[j], b, e, m) && queue_ok(h, b, e, m)
+        }),
+    ensures
+        run[i + 1].slots[c].addrs == run[i].slots[c].addrs,
+        pg_of(cfg, ls, run, units, h, i, c).runs(),
+        pg_of(cfg, ls, run, units, h, i, c).begun(),
+        pg_of(cfg, ls, run, units, h, i, c).state(run[i].slots[c].q.log.len() as int).1 == run[i].slots[c].q.h3s.conn.paths.paths,
+        ({
+            let g = pg_of(cfg, ls, run, units, h, i, c);
+            let (w, w2) = (led_of(run, units, i).0, led_of(run, units, i + 1).0);
+            let j = w.who[c];
+            &&& w2.who.contains_key(c) && w2.who[c] == j && 0 <= j < w2.ls.len()
+            &&& exists|ss: Seq<Act>| (forall|v: int| 0 <= v < ss.len() ==> crate::h3_told::is_said(#[trigger] ss[v]))
+                && whole_of(run, units, i + 1)[j] == crate::fits_run::roaded(run[i], run[i + 1], c, woven(g.r, g.m, false, g.o, g.b, #[trigger] (g.all() + ss)), g.b.len() as int)
+            &&& queued(h, g.first(), g.c.now_state(), g.m)
+        }),
+{
+    hide(server_ok_run);
+    let (old, u, new) = (run[i], units[i], run[i + 1]);
+    let (w, w2, fs) = (led_of(run, units, i).0, led_of(run, units, i + 1).0, whole_of(run, units, i));
+    lemma_at_hist(h, cfg, run, units, i);
+    assert(old.hist.len() > 0 && old.hist[0] is Start) by {
+        lemma_cfg_upto(h, cfg, run, units, i);
+        lemma_seen_at(h, cfg, run, units, i);
+    }
+    lemma_pg_kept(h, cfg, run, units, i, c);
+    lemma_pumped_is(old, u, new);
+    assert(crate::exact::pumped(old, u, new).0 == c) by {
+        reveal(hears);
+    }
+    lemma_dg_who(h, cfg, run, units, i, c);
+    lemma_open_any(h, cfg, run, units, i, c);
+    let j = w.who[c];
+    let (p, q) = (old.slots[c].q, new.slots[c].q);
+    let (e, r, m) = (p.h3s.conn.ld, q.h3s.conn.ld, new.slots[c].addrs);
+    let o = e.steps.len() as int;
+    let b = fs[j];
+    assert(0 <= j < w.ls.len() && ls[j].tp == w.ls[j].tp) by {
+        assert(w.ls.len() <= ls.len()) by {
+            reveal(tps_as);
+        }
+    }
+    lemma_pg_heard(h, cfg, ls, run, units, i, c);
+    let xs = w2.ls[j].acts.skip(w.ls[j].acts.len() as int);
     let at = stash_ix(old.hist, w.owner, j, old.slots[c]);
     let n = w.ls[j].acts.len();
     let g = pg_of(cfg, ls, run, units, h, i, c);
     assert(g == pg_at(h, cfg, ls[j], old, new, c, b, n, at));
-    lemma_pg_step(old, new, c);
-    lemma_pg_runs(h, cfg, ls[j], old, new, c, b, n, at);
-    lemma_pg_begun(cfg, g, e);
-    let ss = lemma_more_heard(old, u, new, w, w2, c);
+    lemma_pg_made(h, cfg, ls[j], old, u, new, c, b, n, at);
+    let ss = lemma_pg_more(h, cfg, run, units, i, c);
     assert(xs == g.all() + ss);
 }
 
