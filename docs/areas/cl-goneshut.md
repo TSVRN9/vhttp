@@ -34,7 +34,7 @@ every history not marked proved.
 | Bytes for TLS before that packet with no datagram since | left | the same clause |
 | That packet asks us to retire connection IDs (`asks_retire`) | left | `told_retire`, see cl-gone.md |
 | A close of ours that went to a client that never proved its address, after a packet that did not end it | left | `lasted_for` has no time of the close for an unproved client |
-| A close held back, then sent when a later datagram made room, for a reason that need not close (`may_close`: a shutdown, a CRYPTO buffer) | left: `gone_ok` looks false, see below | a change of the server |
+| A close held back, then sent when a later datagram made room, for a reason that need not close (`may_close`: a shutdown, a CRYPTO buffer) | open row mm-held-close-late: `gone_ok` is false | see below |
 | A close never sent: the packet first of its datagram and last heard, nothing sent or heard after, `ended_for >= kept_for` | proved | `closed_held` |
 | A close never sent, otherwise: a later datagram of the client's, a probe or datagram of ours after the packet, `ended_for < kept_for`, a shutdown's close (no `may_close` of a packet) | left | `gone_held`'s argument, over more datagrams; `shut_unsaid` or `lasted_at` |
 | Closed in the first datagram but for `closed_at_birth` | left | the born-closed work |
@@ -48,10 +48,11 @@ close goes, and the state still goes at the old deadline (measured: stop at 1 ms
 `end_at` counts from the first act after which the connection is `ending`, and for a reason that need not close that is the datagram with the
 close, so `gone_ok` is false; `shut_unsaid` asks that nothing was sent. Keeping the state longer is lawful (RFC 9000 §10.2 "at least"), but:
 
-- quic ensures the closing period's end fixed once it begins (`lifecycle::shut_went`: same phase, same deadline; used by `conn_shut`,
-  `quictls::shut`). Restarting it at the first close weakens that to "not earlier, and only with the first close".
-- it may not restart for a reason that must close: `end_at` counts from the packet then, and `due_at` asks to wake by it, so a later deadline breaks
-  `asleep_ok`. The server needs to know whether the reason it closes for is one it need not close for (stop, a `may_close` rule).
+No fix keeps every ensures (row mm-held-close-late). Restarting the deadline breaks `lifecycle::shut_went` (same phase, same deadline). A field of its
+own that only delays the drop is no way round: a connection is `Closed` once its closing deadline passed (`on_timeout`, conn/timers.rs), a `Closed` one
+has no timer (`v_timers_cover`), and a `Closed` slot is gone when its backlog step ends unless it has a backlog (`units::tail_served`); holding the slot
+weakens one of the three. Going to draining after the late close is ruled out too (`transmit_close` ensures `Closing` with its deadline), and a
+reason that must close may not be kept longer anyway: `due_at` asks to wake by `end_at`.
 
 ## Left of a failed handshake (still excused)
 

@@ -156,3 +156,26 @@ fn a_close_for_a_handshake_packet_goes_whatever_was_sent() {
     assert_eq!(c.phase(), Phase::Closing);
     assert_eq!(closes(&sent(&mut c, 1_000)), vec![0]);
 }
+
+/// Open row mm-held-close-late: the close that a stop held back goes once a datagram of the client's makes room, and the state still goes at
+/// the deadline of the stop, less than three PTOs after it.
+#[test]
+fn a_late_held_close_keeps_the_stops_deadline() {
+    let first = || PlainPacket {
+        kind: PacketKind::Initial, dcid: S1.to_vec(), scid: C1.to_vec(), token: vec![], pn: 0,
+        frames: vec![Frame::Crypto { offset: 0, data: vec![1; 100] }],
+    };
+    let mut c = Connection::accept_b(&first(), 1200, 0, 0, &rnd(1), &ltp(), Tracked::assume_new()).unwrap();
+    c.on_datagram_b(0, 1200, vec![first()], None, 0, &rnd(1), Tracked::assume_new());
+    c.crypto_write_b(PacketKind::Initial, &[2; 90], Tracked::assume_new());
+    c.crypto_write_b(PacketKind::Handshake, &[2; 4000], Tracked::assume_new());
+    assert!(!sent(&mut c, 0).is_empty());
+    c.close(0x100, true, &[], 1_000);
+    assert_eq!(closes(&sent(&mut c, 1_000)), Vec::<PathId>::new());
+    let end = c.next_timeout().unwrap();
+    let late = end - 100_000;
+    let ping = PlainPacket { kind: PacketKind::Initial, dcid: S1.to_vec(), scid: C1.to_vec(), token: vec![], pn: 1, frames: vec![Frame::Ping] };
+    c.on_datagram_b(0, 1200, vec![ping], None, late, &rnd(2), Tracked::assume_new());
+    assert!(!closes(&sent(&mut c, late)).is_empty());
+    assert_eq!(c.next_timeout(), Some(end));
+}
