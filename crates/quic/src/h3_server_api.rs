@@ -24,6 +24,8 @@ use vstd::prelude::*;
 use crate::aead::KeyPair;
 use crate::api_spec::conn_step::*;
 use crate::api_spec::conn_record::*;
+#[cfg(verus_keep_ghost)]
+use crate::api::cost::x_free_closed;
 use crate::api_spec::conn_view::SpecConn;
 #[allow(unused_imports)]
 use crate::api_spec::conn_vocab::*;
@@ -1037,6 +1039,25 @@ pub trait H3ServerApi: Sized {
             conn_step_discard_closed(old(self).view().conn, final(self).view().conn),
             h3s_conn_only(old(self).view(), final(self).view()),
             old(b).n() - final(b).n() <= x_h3s_bytes(B_PUMP as nat, old(self).mem_len()),
+    ;
+
+    /// A retired Closed connection's teardown freed whole (`ConnApi::free_closed`, row closed-wake).
+    fn free_closed(&mut self, Tracked(b): Tracked<&mut Budget>)
+        requires
+            old(self).wf(),
+            old(self).view().conn.v_phase_spec() is Closed,
+            old(self).view().conn.v_closed_retired(),
+            old(b).n() >= x_free_closed(),
+        ensures
+            final(b).asked() <= old(b).asked(),
+            final(self).wf(),
+            conn_step_free_teardown(old(self).view().conn, final(self).view().conn),
+            !final(self).view().conn.v_td_pending(),
+            final(self).view().conn.v_closed_retired(),
+            crate::conn::conn_cids_by(old(self).view().conn, final(self).view().conn, Seq::empty()),
+            crate::conn::conn_owed_kept(old(self).view().conn, final(self).view().conn),
+            h3s_conn_only(old(self).view(), final(self).view()),
+            old(b).n() - final(b).n() <= x_free_closed(),
     ;
 
     /// A closed connection's CRYPTO bytes dropped (`Connection::crypto_drop`).

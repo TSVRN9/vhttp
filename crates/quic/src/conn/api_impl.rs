@@ -58,6 +58,62 @@ proof fn lemma_step_echoes(old: Connection, new: Connection, r: Option<SpecOutDa
     }
 }
 
+/// The teardown's charge fits `x_free_closed`.
+proof fn lemma_free_fits()
+    ensures
+        super::tls::c_free_closed() <= x_free_closed(),
+{
+    assert(super::tls::c_free_closed() <= x_free_closed()) by (compute_only);
+}
+
+/// Freeing a retired Closed connection's teardown is a `free_teardown` step over the views, retiring stays, and
+/// nothing is issued or owed.
+proof fn lemma_free_step(o: Connection, n: Connection)
+    requires
+        o.wf(),
+        o.phase_spec() is Closed,
+        n == (Connection {
+            crx_i: n.crx_i,
+            crx_h: n.crx_h,
+            crx_1: n.crx_1,
+            ctx_i: n.ctx_i,
+            ctx_h: n.ctx_h,
+            dead: n.dead,
+            ..o
+        }),
+        n.wf(),
+        Connection::free_teardown_ensures_b(o, n),
+        Connection::rs_kept(o, n),
+        n.settled(),
+        o.closed_retired() && n.closed_retired(),
+        crate::conn::rec_view::conn_rec_kept(o.view_spec(), n.view_spec()),
+    ensures
+        conn_step_free_teardown(o.view_spec(), n.view_spec()),
+        crate::conn::conn_cids_by(o.view_spec(), n.view_spec(), Seq::empty()),
+        crate::conn::conn_owed_kept(o.view_spec(), n.view_spec()),
+{
+    lemma_bridge_phase_spec();
+    lemma_bridge_out_log();
+    lemma_backlog3(o.crx_i, o.crx_h, o.crx_1);
+    lemma_backlog3(n.crx_i, n.crx_h, n.crx_1);
+    assert(n.crypto_backlog() <= o.crypto_backlog()) by {
+        assert(forall|k: PacketKind| #[trigger] n.crypto_held(k) == o.crypto_held(k));
+        assert(n.crypto_held(PacketKind::Initial) == o.crypto_held(PacketKind::Initial));
+        assert(n.crypto_held(PacketKind::Handshake) == o.crypto_held(PacketKind::Handshake));
+        assert(n.crypto_held(PacketKind::OneRtt) == o.crypto_held(PacketKind::OneRtt));
+    }
+    Connection::lemma_ended_same(o, n);
+    assert(Connection::ended_less(o, n));
+    assert(n.owed_kept(o));
+    Connection::lemma_rx_ended_kept(o, n);
+    Connection::lemma_crypto_step(o, n);
+    o.lemma_cids_inv();
+    n.lemma_cids_inv();
+    Connection::lemma_ids_fields(o, n, Seq::empty());
+    crate::cid::lemma_stay_same(o.local_cids, n.local_cids);
+    lemma_step_free_teardown(o, n, Ghost(0));
+}
+
 impl Connection {
     /// `mid` is `mid_dgram` of the view.
     proof fn lemma_mid_view(&self, path: PathId, now: u64)
@@ -523,6 +579,30 @@ impl ConnApi for Connection {
         proof { if sized() { lemma_conn_asks(); } }
         self.discard_closed_b(Tracked(b));
         proof { lemma_step_discard_closed(o, *self, Ghost(0)); lemma_bridge_phase_spec(); self.lemma_rx_ok(); crate::api_spec::acks::lemma_kept_pns(o.view_spec(), self.view_spec()); crate::api_spec::owed::lemma_debts_kept(o.view_spec(), self.view_spec()); lemma_still_tied(o.view_spec(), self.view_spec()); lemma_told_kept(o.view_spec(), self.view_spec()); lemma_numbered_kept(o.view_spec(), self.view_spec()); lemma_hs_kept(o.view_spec(), self.view_spec()); super::api_lemmas::lemma_held_op(o, *self); }
+    }
+
+    fn free_closed(&mut self, Tracked(b): Tracked<&mut Budget>) {
+        proof {
+            lemma_bridge_closed_retired();
+            lemma_bridge_phase_spec();
+            lemma_free_fits();
+        }
+        let ghost o = *self;
+        self.free_closed_b(Tracked(b));
+        proof {
+            lemma_bridge_closed_retired();
+            lemma_free_step(o, *self);
+            lemma_bridge_td_pending();
+            lemma_bridge_closed_retired();
+            self.lemma_rx_ok();
+            crate::api_spec::acks::lemma_kept_pns(o.view_spec(), self.view_spec());
+            crate::api_spec::owed::lemma_debts_kept(o.view_spec(), self.view_spec());
+            lemma_still_tied(o.view_spec(), self.view_spec());
+            lemma_told_kept(o.view_spec(), self.view_spec());
+            lemma_numbered_kept(o.view_spec(), self.view_spec());
+            lemma_hs_kept(o.view_spec(), self.view_spec());
+            super::api_lemmas::lemma_held_op(o, *self);
+        }
     }
 
     /// The drop at this fn's end is charged here: `drop_work`, at most the constant `CONN_DROP`.

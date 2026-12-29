@@ -807,6 +807,26 @@ pub trait ConnApi: Sized {
             old(b).n() - final(b).n() <= x_conn(0),
     ;
 
+    /// Everything a retired Closed connection still has to free, freed (row closed-wake): no teardown is left, so only
+    /// its records can keep it from being droppable.
+    fn free_closed(&mut self, Tracked(b): Tracked<&mut Budget>)
+        requires
+            old(self).wf(),
+            old(self).view().v_phase_spec() is Closed,
+            old(self).view().v_closed_retired(),
+            old(b).n() >= x_free_closed(),
+        ensures
+            final(b).asked() <= old(b).asked(),
+            final(self).wf(),
+            conn_step_free_teardown(old(self).view(), final(self).view()),
+            !final(self).view().v_td_pending(),
+            final(self).view().v_closed_retired(),
+            // Nothing sent or received, no CID issued or owed (`Connection::free_closed_b`).
+            crate::conn::conn_cids_by(old(self).view(), final(self).view(), Seq::empty()),
+            crate::conn::conn_owed_kept(old(self).view(), final(self).view()),
+            old(b).n() - final(b).n() <= x_free_closed(),
+    ;
+
     /// Drops a connection that holds nothing to free beyond its fixed buffers, in constant time.
     fn drop_empty(self, Tracked(b): Tracked<&mut Budget>)
         requires

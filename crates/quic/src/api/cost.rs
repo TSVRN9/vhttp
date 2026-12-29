@@ -56,6 +56,12 @@ pub closed spec fn x_bstep() -> nat {
     0x15_0000
 }
 
+/// `ConnApi::free_closed`'s bound (row closed-wake): a teardown step of `B_PUMP` for each of the most a Closed
+/// connection can hold (`conn::mem::td_units_max` = 0x41000 of them), a constant (rule 7).
+pub open spec fn x_free_closed() -> nat {
+    0x8200_0000
+}
+
 /// The memory a connection holds at most: its fixed buffers, created at full size at `accept`, and its trees' nodes
 /// under their caps (§6.6, T7). A share of the shell's per-slot reservation (`shell::theorem::mem_conn`), which also
 /// holds the slot's TLS and h3 state (`quictls::compose::lemma_qs_mem_parts` proves the sum). Raised by Task 23 under the coordinator's rulings (b)/(c) of 2026-12-03 (RCA C23): the

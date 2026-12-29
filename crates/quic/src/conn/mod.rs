@@ -737,6 +737,14 @@ impl Connection {
         self.crx_i.td_nodes() + self.crx_h.td_nodes() + self.crx_1.td_nodes()
     }
 
+    /// The teardown steps left at most, unweighted: each `free_teardown_body_b` with any pending takes one or more.
+    pub closed spec fn td_units(&self) -> nat {
+        self.crypto_td_total() + self.ctx_i.td_nodes() + self.ctx_h.td_nodes() + match self.dead {
+            Some(d) => d.units(),
+            None => 0,
+        }
+    }
+
     /// The end of level `k`'s in-order CRYPTO data (`crypto_contiguous`).
     pub closed spec fn crypto_contiguous_spec(&self, k: PacketKind) -> nat {
         match k {

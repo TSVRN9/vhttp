@@ -1278,6 +1278,12 @@ spec fn val(e: Entry, q: int) -> int {
             },
             None => 0,
         }
+    } else if q == 20 {
+        // A sending part's nodes, unweighted: what `DeadStreams::units` sums.
+        match e.send {
+            Some(p) => (2 * p.ranges_held() + p.td_nodes()) as int,
+            None => 0,
+        }
     } else {
         val_rx(e, q)
     }
@@ -1467,6 +1473,25 @@ proof fn lemma_sum_w_nonneg(s: Seq<Entry>)
         if let Some(q) = s.last().send {
             lemma_wt(q.ranges_held(), q.td_nodes(), 0, 0);
         }
+    }
+}
+
+/// Dead entries' nodes, summed: none negative, and at most 2058 each.
+proof fn lemma_sum_units(s: Seq<Entry>)
+    requires
+        forall|k: int| 0 <= k < s.len() ==> dead_ok(#[trigger] s[k]),
+    ensures
+        0 <= sum(s, 20) <= s.len() * 2058,
+    decreases s.len(),
+{
+    if s.len() > 0 {
+        let p = s.drop_last();
+        assert forall|k: int| 0 <= k < p.len() implies dead_ok(#[trigger] p[k]) by {
+            assert(p[k] == s[k]);
+        }
+        lemma_sum_units(p);
+        assert(dead_ok(s[s.len() - 1]));
+        assert(s.len() * 2058 == p.len() * 2058 + 2058);
     }
 }
 
@@ -2164,6 +2189,11 @@ pub proof fn lemma_srx_stream(f: SpecFrame)
 /// The most entries: our peer streams of both directions and our own unidirectional ones.
 pub open spec fn max_entries() -> nat {
     (MAX_LOCAL_STREAMS + MAX_LOCAL_UNI + MAX_OWN_UNI) as nat
+}
+
+/// The most `DeadStreams::units` can be: `max_entries()` entries of 2058 nodes each.
+pub open spec fn dead_units_max() -> nat {
+    max_entries() * 2059 + 1
 }
 
 /// `Streams::wf`'s scalar limits: the id allocator, both credits and the pinned receive windows.
