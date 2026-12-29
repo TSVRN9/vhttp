@@ -54,7 +54,7 @@ pub open spec fn burst_fits(h: Seq<Ev>, cfg: SpecConfig, l: Life) -> bool {
 }
 
 /// Before every datagram with a packet in flight the controller has taken every loss (RFC 9002 B.8), unless the datagram is the probe of
-/// a PTO, or may take of the records kept for probes (row mm-path-window).
+/// a PTO, or may take of the records kept for probes.
 pub open spec fn lost_counted(h: Seq<Ev>, cfg: SpecConfig, l: Life) -> bool {
     forall|i: int| 0 <= i < l.acts.len() ==> ((#[trigger] l.acts[i]) matches Act::Sent { at, ps, .. } ==> weighs_any(h, at as int, ps)
         ==> none_kept(h, cfg, l, l.acts.take(i)) || takes_reserve(ps) || probes(h, l.acts.take(i)) > 0 && can_probe(ps))
