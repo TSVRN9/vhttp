@@ -334,6 +334,13 @@ Not done, so `gone_excused` keeps `!one_address`:
 - the TLS and birth arms (`gone_tls`, born connections), which read `rtt(x)`;
 - the proof at the views of `paths_told`, `on_the_road` and `stays`.
 
+## `road_step` of a datagram that moves the connection (recpaths6; not started)
+
+`roads::lemma_roads_told` gives, of each packet of the unit that moves a connection (`follows`), that the server is on its address
+(`led_there`), or shut it out and a `Path` act says where it is. Split the unit's acts after the last such packet: `current_path` there is the
+server's road, and the rest is what `road_units` keeps the road over. Waits for `road_units` to type-check over `exact::said_acts` as it now is
+(recpaths5 f4b1aba5b on top of 46820bb35).
+
 ## Open: a close held back after a packet that has us retire IDs, several addresses (row mm-rec-paths)
 
 `closed_held` no longer says `!asks_retire` of the packet (phase-srv-int), so such a close needs `gone_ok`. One address: proved
@@ -350,5 +357,5 @@ phase-cl-recpaths3: phase-cl-recpaths-joint bf38ed259 and phase-cl-recpaths5 cc5
 | `road_step` of moving datagrams, timers that fail a validation, pump, transmit and slot units (`road_upto`, `road_held`) | `lemma_road_rtts` | recpaths5 |
 | `open_carried`: a pump of a slot not known sound (above); a datagram outside `heard_case` and `new_case` | `rtts_step`, `paths_all` | recpaths6 |
 | `dg_left`: no answer lost, the earlier packets keep `current_path`, `road_view`'s failed arm | `rtts_step` | recpaths3 |
-| `lasting_views` (step 6's `all_lasting` at each view) | `paths_run`, `told_views` | nobody |
+| `lasting_views` (step 6's `all_lasting` at each view) | `paths_run`, `told_views`, `lemma_rtts_step` (of the new-path datagram) | lastviews (proved there, not merged here) |
 | `cut_seen`'s `app_closing` conjunct | `gone_paths_took` | recpaths5 |

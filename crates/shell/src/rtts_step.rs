@@ -13,9 +13,9 @@ use crate::lives::*;
 use crate::master::*;
 use crate::paths_agree::pkt_kept;
 use crate::paths_all::*;
-use crate::paths_heard::{dg_case, dg_of};
+use crate::paths_heard::{dg_case, dg_of, lasting_new, new_case};
 use crate::paths_valid::answers_kept;
-use crate::paths_run::{open_led, rtt_told, rtt_view};
+use crate::paths_run::{lasting_views, open_led, rtt_told, rtt_view};
 use crate::paths_unit::{roads_kept, Dg};
 use crate::pathed::road;
 use crate::road_upto::*;
@@ -73,6 +73,7 @@ proof fn lemma_dg_road(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<Spec
         server_ok_run(h, cfg, run, units),
         0 <= m <= units.len(),
         dg_left(h, cfg, ls, run, units),
+        lasting_views(h, cfg, ls, run, units),
         road_upto(h, cfg, ls, run, units, m),
     ensures
         dg_held_upto(h, cfg, ls, run, units, m),
@@ -81,9 +82,14 @@ proof fn lemma_dg_road(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<Spec
     reveal(dg_held_upto);
     assert forall|i: int, c: ConnId|
         0 <= i < m && i < units.len() && led_of(run, units, i).0.who.contains_key(c) && open_led(run, units, i + 1, c) && dg_case(run, units, i, c)
-            && carried(h, cfg, ls, run, units, i, c) implies answers_kept(h, run, units, i, c) && roads_kept(#[trigger] dg_of(cfg, ls, run, units, h, i, c)) by {
+            && carried(h, cfg, ls, run, units, i, c) implies answers_kept(h, run, units, i, c) && roads_kept(#[trigger] dg_of(cfg, ls, run, units, h, i, c))
+        && lasting_new(h, cfg, ls, run, units, i, c) by {
         crate::paths_run::lemma_was_open(h, cfg, run, units, i, c);
         assert(open_one(run, units, i, c));
+        assert(lasting_new(h, cfg, ls, run, units, i, c)) by {
+            assert(open_led(run, units, i, c));
+            reveal(lasting_views);
+        }
         assert(road_view(h, cfg, ls, run, units, i, c)) by {
             reveal(road_upto);
         }
@@ -127,7 +133,13 @@ proof fn lemma_roads_of(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<Spe
     }
     let q = run[i].slots[c].q.h3s.conn.paths.paths.active_spec();
     assert(g.b == whole_of(run, units, i)[led_of(run, units, i).0.who[c]] && g.l == ls[led_of(run, units, i).0.who[c]] && g.h == h && g.cfg == cfg);
-    assert(g.m == run[i].slots[c].addrs && run[i].slots[c].addrs.contains_key(q));
+    assert(run[i].slots[c].addrs.contains_key(q));
+    // on a path that the slot did not have, the others keep their addresses
+    assert(g.m.contains_key(q) && g.m[q] == run[i].slots[c].addrs[q]) by {
+        if new_case(run, units, i, c) {
+            reveal(crate::home_unit::hears);
+        }
+    }
     assert(g.w == q) by {
         if units[i] is Pump {
             assert(g == crate::paths_pumped::pg_of(cfg, ls, run, units, h, i, c));
@@ -146,6 +158,7 @@ pub proof fn lemma_rtts_step(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Se
         tps_as(led_of(run, units, units.len() as int).0, ls),
         open_carried_upto(h, cfg, ls, run, units, units.len() as int),
         dg_left(h, cfg, ls, run, units),
+        lasting_views(h, cfg, ls, run, units),
     ensures
         rtts_step(h, cfg, ls, run, units),
 {
