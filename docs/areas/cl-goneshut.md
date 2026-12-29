@@ -154,3 +154,9 @@ gone_stop,gone_idle,gone_took,home_run,gone_tls,compose,roads,second_out,heard_s
 Checked at 3913addc9 (`mm-held-close-late`'s last case): `quic/{conn::close,conn::api_impl,streams::send,lifecycle}`, whole `quictls`,
 `shell/{heard_again,idled,critic::settled,settled,sent_shut,slept,home_log,gone,gone_tied,gone_pn,born_shut}`, `cargo test --workspace`, the
 cheap gates. Not run: whole `quic` here (killed for memory; its agent ran it at 53a9cd5f4), the whole `shell`, ct-check.
+
+Checked at 567237ea4 (the late-close drop). `gone_excused` no longer excuses a drop after a close of our choice that the amplification
+limit held until after the connection ended, to a client whose max_ack_delay is not 25 ms, when nobody asked and no number space is used
+up. `gone_late` and `gone_latest` pass on seeds 0-4 at rlimit 4; their direct users pass on seed 0; the cheap gates and
+`cargo test --workspace` pass (`carryovers.sh` is red on the roadmap's cl-asleep2 row, as at base). Not run: whole crates, seeds of the
+other changed modules, ct-check. Still left in that case: a max_ack_delay of 25 ms or none told.
