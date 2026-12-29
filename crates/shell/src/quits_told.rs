@@ -2,11 +2,12 @@
 //! last packet decided (`settled`), or goes with a CONNECTION_CLOSE and nothing of an open connection comes after it, so that `shuts` holds with the
 //! reason that `closes_known` has of that close. A connection that no packet ended had its recovery done, for the unit that ended it took nothing in.
 //! By induction over the run, of the whole lives. The clock reads are in shut_ticks.rs; what is left is a packet opened behind one more in the
-//! datagram that ended the connection.
+//! datagram that ended the connection, the last of them before it with an ACK frame.
 #![allow(unused_imports)]
 use vstd::prelude::*;
 
 use crate::exact::*;
+use crate::decided::decided;
 use crate::heard::is_rx;
 use crate::home::*;
 use crate::home_end::*;
@@ -50,6 +51,70 @@ verus! {
 /// Before act `n` of `a` the connection took something in, a packet or what one brought, and from there on it only closed: that ended it.
 pub open spec fn shut_in(a: Seq<Act>, n: int) -> bool {
     exists|m: int| 0 <= m < n && is_rx(#[trigger] a[m]) && quits(a, m)
+}
+
+/// The last packet opened in `a` brought an ACK frame. Without one it decides nothing, and all is done (`lemma_unacked_settled`).
+pub open spec fn acked_last(a: Seq<Act>) -> bool {
+    exists|m: int| 0 <= m < a.len() && acks(#[trigger] a[m]) && none_from(a, m + 1)
+}
+
+pub open spec fn acks(x: Act) -> bool {
+    x matches Act::Opened { p, .. } && exists|f: int| 0 <= f < p.frames.len() && (#[trigger] p.frames[f]) is Ack
+}
+
+proof fn lemma_unfated(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, x: Pkt)
+    requires
+        !decided(a, x.k, x.pn),
+        !acked_last(a),
+    ensures
+        fated(h, cfg, l, a, x) is None,
+    decreases a.len(),
+{
+    if a.len() > 0 {
+        let (b, y, n) = (a.drop_last(), a.last(), a.len() - 1);
+        assert(!decided(b, x.k, x.pn)) by {
+            assert(forall|i: int| 0 <= i < b.len() ==> b[i] == a[i]);
+        }
+        if y is Opened {
+            assert(!acks(y)) by {
+                assert(a[n] == y && none_from(a, n + 1));
+            }
+            lemma_fate_none(h, cfg, l, b, y, y->Opened_p.frames.len() as int, x);
+        } else {
+            assert(!acked_last(b)) by {
+                if acked_last(b) {
+                    let m = choose|m: int| 0 <= m < b.len() && acks(#[trigger] b[m]) && none_from(b, m + 1);
+                    assert(none_from(a, m + 1)) by {
+                        assert forall|v: int| m + 1 <= v < a.len() implies !((#[trigger] a[v]) is Opened) by {
+                            if v < n {
+                                assert(b[v] == a[v]);
+                            }
+                        }
+                    }
+                    assert(acks(a[m]));
+                }
+            }
+            lemma_unfated(h, cfg, l, b, x);
+        }
+    }
+}
+
+/// Nothing is left of a packet that brought no ACK frame.
+proof fn lemma_unacked_settled(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>)
+    requires
+        !acked_last(a),
+    ensures
+        settled(h, cfg, l, a),
+{
+    assert forall|i: int| 0 <= i < pkts(h, a).len() && #[trigger] pkts(h, a)[i].counts && outstanding(h, cfg, l, a, pkts(h, a)[i]) implies fated(
+        h,
+        cfg,
+        l,
+        a,
+        pkts(h, a)[i],
+    ) is None by {
+        lemma_unfated(h, cfg, l, a, pkts(h, a)[i]);
+    }
 }
 
 /// The acts `a` have an error that a connection may be closed for, and that need not end it (`must_close` has those that must): in a frame
@@ -1127,7 +1192,7 @@ pub proof fn lemma_quits_told(h: Seq<Ev>, cfg: SpecConfig, y: Story, j: int)
     reveal(quits_told);
 }
 
-/// So a datagram, and a packet opened but for one more of the datagram that ended the connection.
+/// So a datagram, and a packet opened but for one more of the datagram that ended the connection, behind an ACK frame.
 #[verifier::spinoff_prover]
 pub proof fn lemma_quits_at(h: Seq<Ev>, cfg: SpecConfig, l: Life, n: int)
     requires
@@ -1138,9 +1203,13 @@ pub proof fn lemma_quits_at(h: Seq<Ev>, cfg: SpecConfig, l: Life, n: int)
         l.acts[n] is Sent || l.acts[n] is Opened,
         quits(l.acts, n),
     ensures
-        settled(h, cfg, l, l.acts.take(n)) || shuts(h, cfg, l, l.acts.take(n), l.acts[n]) || l.acts[n] is Opened && shut_in(l.acts, n),
+        settled(h, cfg, l, l.acts.take(n)) || shuts(h, cfg, l, l.acts.take(n), l.acts[n]) || l.acts[n] is Opened && shut_in(l.acts, n)
+            && acked_last(l.acts.take(n)),
 {
     lemma_told_of(h, cfg, l, n);
+    if !acked_last(l.acts.take(n)) {
+        lemma_unacked_settled(h, cfg, l, l.acts.take(n));
+    }
     if !settled(h, cfg, l, l.acts.take(n)) && l.acts[n] is Sent {
         assert(dgram_closes(h, cfg, l, l.acts.take(n), l.acts[n]->Sent_ps)) by {
             assert(l.acts[n] is Sent);

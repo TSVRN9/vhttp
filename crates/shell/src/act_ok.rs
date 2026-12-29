@@ -122,8 +122,7 @@ pub open spec fn window_left(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, 
 }
 
 pub open spec fn sent_left(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, at: int, ps: Seq<SpecOutPacket>, gens: Seq<nat>) -> bool {
-    &&& window_left(h, cfg, l, a, at, ps)
-    &&& forall|j: int| 0 <= j < ps.len() ==> packet_left(h, cfg, l, a, ev_now(h[at]), ev_peer(h[at]), ps, #[trigger] gens_at(gens, j), j)
+    window_left(h, cfg, l, a, at, ps)
 }
 
 /// `act_ok` of act `n` of life `l`.
@@ -136,10 +135,10 @@ pub open spec fn act_fine(h: Seq<Ev>, cfg: SpecConfig, l: Life, n: int) -> bool 
 #[verifier::opaque]
 pub open spec fn order_left(h: Seq<Ev>, cfg: SpecConfig, l: Life, n: int) -> bool {
     // mm-rec-paths; mm-quits-settled: a connection that does nothing more but close: a clock read where its end is not told, and one more packet of the
-    // datagram that ended it
+    // datagram that ended it, after a packet that brought an ACK frame
     is_turning(l.acts[n]) && (!stays(h, l) || quits(l.acts, n) && match l.acts[n] {
         Act::Tick { at } => went_silent(h, l.acts.take(n), at),
-        Act::Opened { .. } => crate::quits_told::shut_in(l.acts, n),
+        Act::Opened { .. } => crate::quits_told::shut_in(l.acts, n) && crate::quits_told::acked_last(l.acts.take(n)),
         _ => false,
     }) ==> may_go_on(h, cfg, l, l.acts.take(n)) || shuts(h, cfg, l, l.acts.take(n), l.acts[n])
 }
