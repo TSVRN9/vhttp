@@ -731,12 +731,16 @@ proof fn lemma_spent_first(a: SpecQuicServer, b: SpecQuicServer, d: Seq<u8>, pat
         reveal(rx_logged);
     }
     lemma_ext_refl(a.log);
-    let rx = rx_of_kp(c0, a.keys, a.kp, a.failed_lh, qs_nn(a), d, now).0;
-    let m = choose|m: SpecConn| #[trigger] pipe_mid(c0, rx, d, path, now, rand, m, c2);
-    assert(pipe_mid(c0, rx, d, path, now, rand, m, c2)) by {
-        reveal(h3s_step_receive_kp);
+    let w = quic::api_spec::pipe_step::pass_cx(c0, a.keys, qs_nn(a), d, path, now, rand);
+    let x = rx_of_kp(c0, a.keys, a.kp, a.failed_lh, qs_nn(a), d, now);
+    reveal(h3s_step_receive_kp);
+    let (m, c1) = choose|m: SpecConn, c1: SpecConn| #[trigger] pipe_mid(w, c0, x.0, x.1, x.2, m, c1, c2, b.kp, b.failed_lh);
+    lemma_heard_spent(c0, m, path, d.len() as usize, x.0.packets, x.0.error, now, rand);
+    assert(!(m.v_phase_spec() is Open)) by {
+        crate::shut::lemma_shut_heard(c0, m, path, d.len() as usize, x.0.packets, x.0.error, now, rand);
     }
-    lemma_heard_spent(c0, m, path, d.len() as usize, rx.packets, rx.error, now, rand);
+    quic::api_spec::passes::lemma_passes_ended(w, m, x.0.end, x.1, x.2, c1, b.kp, b.failed_lh);
+    assert(c2.ld == m.ld);
     assert(ld_idle(m.ld, c2.ld)) by {
         lemma_idle_refl(m.ld);
     }
@@ -947,6 +951,18 @@ proof fn lemma_unsampled_app(old: SpecQuicServer, new: SpecQuicServer, t: u64)
     } else if qs_retire_step(old, new) {
         reveal(qs_retire_step);
         assert(new == old);
+    } else if crate::api::qs_count_step(old, new) {
+        // A record processed: the pump's step of loss recovery, which hears no ACK frame.
+        let (o, m) = (old.h3s.conn, new.h3s.conn);
+        assert(calm(o.ld, m.ld)) by {
+            reveal(quic::conn::conn_ld_pumped);
+            lemma_calm_refl(o.ld);
+            if m.ld != o.ld {
+                lemma_calm_pumped(o.ld, m.ld, o.v_peer_mad_spec());
+            }
+        }
+        lemma_unsampled_calm(o.ld, m.ld);
+        return;
     } else if exists|ev: Seq<AppEvent>| #[trigger] qs_goaway_step(old, new, ev) {
         reveal(qs_goaway_step);
         reveal(h3s_step_shutdown);
