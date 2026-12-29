@@ -705,6 +705,7 @@ proof fn lemma_held_took(h: Seq<Ev>, cfg: SpecConfig, l: Life, s: int)
 {
     let (a, at) = (l.acts.drop_last(), l.acts.last()->Gone_at);
     assert(took_last(a, s));
+    assert(crate::gone_first::took_far(a, s));
     reveal(end_told);
 }
 

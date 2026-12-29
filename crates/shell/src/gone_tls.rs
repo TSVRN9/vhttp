@@ -98,7 +98,7 @@ pub open spec fn mild_last(h: Seq<Ev>, a: Seq<Act>, e: int) -> bool {
 /// A handshake that failed ended the connection, and no other ground of a drop is there.
 pub open spec fn closed_by_tls(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, at: int) -> bool {
     &&& exists|e: int| #[trigger] tls_failed_at(h, cfg, l, a, e) && (mild_acts(a) || mild_last(h, a, e))
-    &&& !token_came(h, a, at) && !was_reset(a) && !asked_ever(h, a)
+    &&& !was_reset(a) && !asked_ever(h, a)
     &&& forall|k: PacketKind| #[trigger] count_of(pkts(h, a), k) < spent_count(k)
 }
 
@@ -833,13 +833,13 @@ proof fn lemma_goes_by(q: SpecQuicServer)
     }
 }
 
-/// ... so its max_ack_delay is no less than the one read, if that is at most the default.
+/// ... so its max_ack_delay is no less than the one read, or than the default where that is more: a connection the parameters never reached
+/// counts the default.
 proof fn lemma_mad(q: SpecQuicServer, ev: Seq<SpecTlsEvent>)
     requires
         goes_by(q, ev),
-        their_mad(ev) <= 25_000,
     ensures
-        q.h3s.conn.v_peer_mad_spec() >= their_mad(ev),
+        q.h3s.conn.v_peer_mad_spec() >= floor_mad(ev),
 {
     lemma_unfold_v_peer_mad_spec(q.h3s.conn);
 }
@@ -1113,6 +1113,15 @@ proof fn lemma_pumped_call(p: SpecQuicServer, now: u64, rnd: SpecRand, q: SpecQu
 // Its probe timeout
 // =====================================================================================================================
 
+/// The client's max_ack_delay, no more than the default: the floor of what the server's timer goes by.
+pub(crate) open spec fn floor_mad(ev: Seq<SpecTlsEvent>) -> u64 {
+    if their_mad(ev) <= 25_000 {
+        their_mad(ev)
+    } else {
+        25_000
+    }
+}
+
 /// A call that ended the open connection of `p`: its max_ack_delay is no less than the one TLS read, at most the default or read before.
 proof fn lemma_mad_there(p: SpecQuicServer, q: SpecQuicServer, now: u64, was: Seq<SpecTlsEvent>, ev: Seq<SpecTlsEvent>)
     requires
@@ -1147,12 +1156,11 @@ proof fn lemma_floor(n: SpecSlot, ev: Seq<SpecTlsEvent>, est: SpecPathRtt)
         n.addrs.contains_key(0),
         same_est(n.q.h3s.conn.ld.now_state().v.rtt[0], est),
         goes_by(n.q, ev),
-        their_mad(ev) <= 25_000,
     ensures
-        n.q.h3s.conn.v_pto_spec() >= rtt_base(est, their_mad(ev), PacketKind::OneRtt),
+        n.q.h3s.conn.v_pto_spec() >= rtt_base(est, floor_mad(ev), PacketKind::OneRtt),
 {
+    lemma_pto_tail(n);
     lemma_mad(n.q, ev);
-    lemma_floor_by(n, ev, est);
 }
 
 /// The same of a connection whose max_ack_delay is no less than that.
@@ -1718,7 +1726,7 @@ proof fn lemma_answers(cs: Seq<SpecCertChain>, tp: Seq<u8>, q: SpecQuicServer)
 
 /// The connection at view `k`, by the acts until then: no packet its log says was taken had such a frame.
 #[verifier::spinoff_prover]
-proof fn lemma_after_call(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ls: Seq<Life>, k: int, c: ConnId, j: int)
+pub(crate) proof fn lemma_after_call(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ls: Seq<Life>, k: int, c: ConnId, j: int)
     requires
         server_ok_run(h, cfg, run, units),
         run_ok(h, cfg, run, units),
@@ -1909,9 +1917,8 @@ pub(crate) proof fn lemma_newborn(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServ
         led_of(run, units, m + 1).0.who.contains_key(c) && led_of(run, units, m + 1).0.who[c] == j,
         mild_acts(ls[j].acts),
         viewed_tls(h, cfg, run, units, ls, m + 1, c, j),
-        their_mad(tls(h, cfg, ls[j], whole_of(run, units, m + 1)[j]).1) <= 25_000,
     ensures
-        run[m + 1].slots[c].q.h3s.conn.v_pto_spec() >= rtt_base(rtt_init(), their_mad(tls(h, cfg, ls[j], whole_of(run, units, m + 1)[j]).1), PacketKind::OneRtt),
+        run[m + 1].slots[c].q.h3s.conn.v_pto_spec() >= rtt_base(rtt_init(), floor_mad(tls(h, cfg, ls[j], whole_of(run, units, m + 1)[j]).1), PacketKind::OneRtt),
         state_told(run[m + 1].hist, run[m + 1].last_now, since_to(run, units, m + 1, c, Some(end_of(run, m, c)), None), run[m + 1].slots[c].q.h3s.conn),
         run[m + 1].last_now == run[m].last_now,
         !(units[m] is Timer),
@@ -2038,7 +2045,7 @@ proof fn lemma_born_end(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units
 // =====================================================================================================================
 
 /// No timer closed a connection that unit `m`, no timer's, ended.
-proof fn lemma_not_timed(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, m: int, i: int, c: ConnId)
+pub(crate) proof fn lemma_not_timed(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, m: int, i: int, c: ConnId)
     requires
         server_ok_run(h, cfg, run, units),
         0 <= i < units.len(),
@@ -2253,7 +2260,6 @@ proof fn lemma_ended_acts(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, uni
         crate::gone_idle::clocked(h, ls[j]),
         one_address(h, ls[j], x),
         tls_failed_at(h, cfg, ls[j], ls[j].acts.drop_last(), e),
-        !token_came(h, ls[j].acts.drop_last(), ls[j].acts.last()->Gone_at),
         !was_reset(ls[j].acts.drop_last()),
         !asked_ever(h, ls[j].acts.drop_last()),
         forall|k: PacketKind| #[trigger] count_of(pkts(h, ls[j].acts.drop_last()), k) < spent_count(k),
@@ -2289,7 +2295,6 @@ pub(crate) proof fn lemma_ended_time(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecS
         ends_unit(run, m, i, c),
         led_of(run, units, m + 1).0.who.contains_key(c) && led_of(run, units, m + 1).0.who[c] == j,
         one_clock(h),
-        !token_came(h, ls[j].acts.drop_last(), ls[j].acts.last()->Gone_at),
         !was_reset(ls[j].acts.drop_last()),
         !asked_ever(h, ls[j].acts.drop_last()),
         forall|k: PacketKind| #[trigger] count_of(pkts(h, ls[j].acts.drop_last()), k) < spent_count(k),

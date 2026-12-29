@@ -726,7 +726,7 @@ pub open spec fn conn_step_on_peer_params(old: SpecConn, new: SpecConn, tp: Tran
         && new.v_close_spec() == old.v_close_spec() && new.v_closes() == old.v_closes()
     // The PTO is of the client's max_ack_delay, parameters refused too: the closing period is three PTOs (RFC 9000 §10.2).
     &&& old.v_phase_spec() is Open && !old.v_peer_tp_known_spec() ==> new.v_peer_tp_known_spec()
-        && new.v_peer_mad_spec() == crate::lifecycle::spec_ms_to_us(tp@.max_ack_delay)
+        && new.v_peer_mad_spec() == spec_ms_to_us(tp@.max_ack_delay)
     &&& new.v_tp_by(old, tp@)
     &&& new.v_crypto_kept_base(old)
     &&& new.v_crypto_end_spec(PacketKind::Initial) == old.v_crypto_end_spec(PacketKind::Initial)
