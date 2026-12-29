@@ -2269,21 +2269,51 @@ proof fn lemma_sat_zd_trace(w: SatOpen, p: SatOpenParts)
 }
 
 #[verifier::spinoff_prover]
-proof fn lemma_sat_open_inv_zd(w: SatOpen, p: SatOpenParts)
+proof fn lemma_sat_zd_a(w: SatOpen, p: SatOpenParts)
     requires
         sat_open_base(w, p),
     ensures
-        conn_inv(w.zd),
+        sat_half_a(w.zd, w.tp),
 {
     hide(sat_trace);
-    hide(conn_inv);
     lemma_sat_zd_trace(w, p);
     lemma_sat_open_ld(w, p);
     crate::api_spec::ld_run::lemma_sat_ld();
     lemma_sat_open_limits(w, p);
     lemma_sat_ev_data(w.tp, p);
     lemma_sat_open_tied(w, p);
-    lemma_sat_open_inv1(w.zd, w.tp);
+    reveal(sat_half_a);
+}
+
+#[verifier::spinoff_prover]
+proof fn lemma_sat_zd_b(w: SatOpen, p: SatOpenParts)
+    requires
+        sat_open_base(w, p),
+    ensures
+        sat_half_b(w.zd),
+{
+    hide(sat_trace);
+    lemma_sat_zd_trace(w, p);
+    lemma_sat_open_ld(w, p);
+    crate::api_spec::ld_run::lemma_sat_ld();
+    lemma_sat_open_limits(w, p);
+    lemma_sat_ev_data(w.tp, p);
+    lemma_sat_open_tied(w, p);
+    reveal(sat_half_b);
+}
+
+/// Its two halves are a lemma each (10.8M as one query).
+#[verifier::spinoff_prover]
+proof fn lemma_sat_open_inv_zd(w: SatOpen, p: SatOpenParts)
+    requires
+        sat_open_base(w, p),
+    ensures
+        conn_inv(w.zd),
+{
+    hide(sat_open_base);
+    lemma_sat_zd_a(w, p);
+    lemma_sat_zd_b(w, p);
+    lemma_sat_halves(w.zd, w.tp);
 }
 
 #[verifier::spinoff_prover]
