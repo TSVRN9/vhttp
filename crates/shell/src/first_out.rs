@@ -514,6 +514,30 @@ proof fn lemma_one_quiet(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, unit
     crate::later::lemma_rest_quiet(h, ls[j], at, e);
 }
 
+/// What a connection begun and still open was told of its first datagram.
+#[verifier::spinoff_prover]
+proof fn lemma_one_open(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, k: int, c: ConnId, m: Life, z: Life, d: Seq<u8>, at: int, r: int, ss: Seq<Act>)
+    requires
+        server_ok_run(h, cfg, run, units),
+        run_ok(h, cfg, run, units),
+        0 <= k < units.len(),
+        run[k + 1].slots.contains_key(c),
+        ({
+            let w = led_of(run, units, k + 1).0;
+            w.ls[w.who[c]] == m
+        }),
+        begun_here(h, run[k + 1].slots[c].q, m, z, d, at, r, ss),
+        run[k + 1].slots[c].q.h3s.conn.v_phase_spec() is Open,
+    ensures
+        forall|off: nat, p: SpecPlain, bad: bool| #[trigger] first_shows(d, off, p, bad) ==> !bad && act_since(z, 0, m.acts.len(), at, p) || first_reason(h, z, d, m.acts.len() as int, off, p, bad),
+{
+    hide(server_ok_run);
+    crate::compose::lemma_run_cfg(h, cfg, run, units, k + 1);
+    crate::amps_named::lemma_view_hist(h, cfg, run, units, k + 1);
+    lemma_view_known(h, cfg, run, units, k + 1, c);
+    lemma_first_packets(h, cfg, run[k + 1].slots[c], m, z, d, at, r, ss);
+}
+
 /// Of one connection.
 #[verifier::spinoff_prover]
 proof fn lemma_one_first(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ls: Seq<Life>, at: int, j: int)
@@ -573,9 +597,7 @@ proof fn lemma_one_first(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, unit
         }
         return;
     }
-    crate::compose::lemma_run_cfg(h, cfg, run, units, k + 1);
-    lemma_view_known(h, cfg, run, units, k + 1, c);
-    lemma_first_packets(h, cfg, new.slots[c], m, z, u->Datagram_d, at, draw_ix(old.hist), ss);
+    lemma_one_open(h, cfg, run, units, k, c, m, z, u->Datagram_d, at, draw_ix(old.hist), ss);
 }
 
 /// Every one.

@@ -1207,6 +1207,90 @@ proof fn lemma_cut_told(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<Spe
     }
 }
 
+/// What the view before the datagram and the log say of the cut.
+#[verifier::spinoff_prover]
+proof fn lemma_cut_facts(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<SpecServer>, units: Seq<Unit>, i: int, j: int, x: Addr) -> (r: (Rx, int))
+    requires
+        server_ok_run(h, cfg, run, units),
+        0 <= i < units.len(),
+        tps_as(led_of(run, units, i + 1).0, ls),
+        0 <= j < led_of(run, units, i + 1).0.ls.len(),
+        stayed(h, led_of(run, units, i + 1).0, j, x),
+        crate::ending_heard::cuts_here(run[i], units[i], run[i + 1], led_of(run, units, i + 1).0, j),
+        ({
+            let (old, u, new) = (run[i], units[i], run[i + 1]);
+            let c = leader(led_of(run, units, i + 1).0, j);
+            let (d, from, now, rnd) = (u->Datagram_d, u->Datagram_from, u->Datagram_now, u->Datagram_rnd);
+            shell_route(old, d, from) == SpecRoute::Existing(c) && delivered(old, c, d, from, now, rnd, new)
+        }),
+    ensures
+        ({
+            let (g, jc) = r;
+            let (old, u, new) = (run[i], units[i], run[i + 1]);
+            let (w, w2) = (led_of(run, units, i).0, led_of(run, units, i + 1).0);
+            let c = leader(w2, j);
+            let z = cut_ld(old, u->Datagram_now, new, c);
+            let (p, q) = (old.slots[c].q, new.slots[c].q);
+            let (e, r) = (p.h3s.conn.ld, q.h3s.conn.ld);
+            let addrs = new.slots[c].addrs;
+            let o = e.steps.len() as int;
+            let zs = log_acts(q.log, g.n0 as int, jc, g.at, g.rd, g.cnt);
+            let xs = w2.ls[j].acts.skip(w.ls[j].acts.len() as int);
+            &&& g.h == h && g.cfg == cfg && g.l == ls[j] && g.r == z && g.addrs == addrs && g.x == x && g.b == whole_of(run, units, i)[j]
+            &&& j < w.ls.len() && zs.is_prefix_of(xs)
+            &&& none_opened(xs, zs.len() as int)
+            &&& cut_at(e, r, q.log, g.n0, g.now, jc, g.r)
+            &&& ld_ok(r) && homed(r, 0) && unreset(e)
+            &&& g.m == e && g.o == o && g.log == q.log.take(jc) && g.p == 0 && g.n0 <= jc <= q.log.len()
+            &&& one_addr(g.addrs, 0, g.x)
+            &&& forall|k: int| g.n0 <= k < jc && (#[trigger] q.log[k]) is Got ==> no_reply(q.log[k]->Got_p.frames)
+            &&& forall|k: int| g.n0 <= k < jc && (#[trigger] q.log[k]) is Fed ==> q.log[k]->Fed_rand == tls_rand(g.h, g.rd)
+            &&& homebody(g.h, zs, g.x)
+            &&& acts_ok(g.cfg.chains, g.l.tp, q.log)
+            &&& ran_ok(q.log, q.tls)
+            &&& q.tls.cfg == g.cfg.chains && q.tls.tp == g.l.tp
+            &&& sync(g.h, g.cfg, g.l, g.b, e.now_state(), 0, g.x)
+            &&& g.b.len() > 0 && (g.b[0] is Opened || g.b[0] is Refused)
+            &&& time_of(g.h, g.b) == g.now
+            &&& e.now_state().clock <= g.now
+            &&& given_too(g.h, g.cfg, g.l, g.b, e.now_state())
+            &&& all_judged(g.h, g.b)
+            &&& agrees(g.b, e, e.steps.len() as int)
+            &&& tied(sents(g.r.steps), flights(g.h, g.b), g.addrs)
+            &&& apart_all(pkts(g.h, g.b))
+            &&& homebody(g.h, g.b, g.x)
+            &&& tls(g.h, g.cfg, g.l, g.b) == tls_fold(g.cfg.chains, g.l.tp, q.log.take(g.n0 as int))
+            &&& sents(g.r.steps) == sents(e.steps)
+            &&& sents(g.r.steps.take(e.steps.len() as int)) == sents(g.r.steps)
+        }),
+{
+    hide(server_ok_run);
+    let (old, u, new) = (run[i], units[i], run[i + 1]);
+    let (w, w2, fs) = (led_of(run, units, i).0, led_of(run, units, i + 1).0, whole_of(run, units, i));
+    let c = leader(w2, j);
+    let now = u->Datagram_now;
+    lemma_cut_view(h, cfg, ls, run, units, i, j, x);
+    lemma_unit_at(h, cfg, run, units, i);
+    crate::ending_heard::lemma_cuts_shape(h, old, u, new, w, w2, fs, j);
+    let (e, z) = (old.slots[c].q.h3s.conn.ld, cut_ld(old, now, new, c));
+    let (o, addrs) = (e.steps.len() as int, new.slots[c].addrs);
+    let (b, l, n) = (fs[j], ls[j], w.ls[j].acts.len() as int);
+    let (p, q) = (old.slots[c].q, new.slots[c].q);
+    let xs = w2.ls[j].acts.skip(n);
+    lemma_cut_before(h, cfg, ls, run, units, i, j, x);
+    lemma_cut_told(h, cfg, ls, run, units, i, j, x);
+    let t = clamped(now, p.h3s.conn.now);
+    assert(t == old.last_now && e.now_state().clock <= t);
+    let (at, rd) = (old.hist.len() as int, draw_ix(old.hist));
+    let jc = lemma_cut_log(h, cfg, ls, run, units, i, j, x);
+    let n0 = p.log.len();
+    let zs = log_acts(q.log, n0 as int, jc, at, rd, n as nat);
+    lemma_cut_tied(h, cfg, run, units, i, j);
+    let r = q.h3s.conn.ld;
+    let g = Rx { h, cfg, l, r: z, addrs, p: 0, x, o, b, m: e, log: q.log.take(jc), n0, at, rd, cnt: n as nat, now: t };
+    (g, jc)
+}
+
 /// ... of the slot's own datagram.
 #[verifier::spinoff_prover]
 proof fn lemma_cut_own(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<SpecServer>, units: Seq<Unit>, i: int, j: int, x: Addr) -> (zs: Seq<Act>)
@@ -1243,32 +1327,13 @@ proof fn lemma_cut_own(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<Spec
         }),
 {
     hide(server_ok_run);
-    let (old, u, new) = (run[i], units[i], run[i + 1]);
-    let (w, w2, fs) = (led_of(run, units, i).0, led_of(run, units, i + 1).0, whole_of(run, units, i));
-    let c = leader(w2, j);
-    let now = u->Datagram_now;
-    lemma_cut_view(h, cfg, ls, run, units, i, j, x);
-    lemma_unit_at(h, cfg, run, units, i);
-    crate::ending_heard::lemma_cuts_shape(h, old, u, new, w, w2, fs, j);
-    let (e, z) = (old.slots[c].q.h3s.conn.ld, cut_ld(old, now, new, c));
-    let (o, addrs) = (e.steps.len() as int, new.slots[c].addrs);
-    let (b, l, n) = (fs[j], ls[j], w.ls[j].acts.len() as int);
-    let (p, q) = (old.slots[c].q, new.slots[c].q);
-    let xs = w2.ls[j].acts.skip(n);
-    lemma_cut_before(h, cfg, ls, run, units, i, j, x);
-    lemma_cut_told(h, cfg, ls, run, units, i, j, x);
-    let t = clamped(now, p.h3s.conn.now);
-    assert(t == old.last_now && e.now_state().clock <= t);
-    let (at, rd) = (old.hist.len() as int, draw_ix(old.hist));
-    let jc = lemma_cut_log(h, cfg, ls, run, units, i, j, x);
-    let n0 = p.log.len();
-    let zs = log_acts(q.log, n0 as int, jc, at, rd, n as nat);
-    lemma_cut_tied(h, cfg, run, units, i, j);
-    let r = q.h3s.conn.ld;
-    let g = Rx { h, cfg, l, r: z, addrs, p: 0, x, o, b, m: e, log: q.log.take(jc), n0, at, rd, cnt: n as nat, now: t };
-    lemma_front_all(g, e, r, q.log, q.tls, jc);
+    let (g, jc) = lemma_cut_facts(h, cfg, ls, run, units, i, j, x);
+    let c = leader(led_of(run, units, i + 1).0, j);
+    let (p, q) = (run[i].slots[c].q, run[i + 1].slots[c].q);
+    let zs = log_acts(q.log, g.n0 as int, jc, g.at, g.rd, g.cnt);
+    lemma_front_all(g, p.h3s.conn.ld, q.h3s.conn.ld, q.log, q.tls, jc);
     lemma_slot_zero();
-    assert(rulings(h, cfg, l, x, woven(z, addrs, false, o, b, zs))) by {
+    assert(rulings(h, cfg, ls[j], x, woven(g.r, g.addrs, false, g.o, g.b, zs))) by {
         reveal(sync);
     }
     zs
