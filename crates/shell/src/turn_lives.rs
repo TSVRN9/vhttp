@@ -299,7 +299,7 @@ proof fn lemma_table_known(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, un
 }
 
 /// A connection ID that a connection drew by view `k` was drawn before the event after it.
-proof fn lemma_drawn_known(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, k: int, c: ConnId, x: Seq<u8>)
+pub(crate) proof fn lemma_drawn_known(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, k: int, c: ConnId, x: Seq<u8>)
     requires
         server_ok_run(h, cfg, run, units),
         0 <= k <= units.len(),

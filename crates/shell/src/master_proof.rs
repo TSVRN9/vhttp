@@ -363,7 +363,7 @@ pub proof fn lemma_initial_hist(old: SpecServer, d: Seq<u8>, from: Addr, now: u6
     reveal(refused_close);
 }
 
-proof fn lemma_datagram_hist(old: SpecServer, d: Seq<u8>, from: Addr, now: u64, rnd: quictls::api_spec::qs_view::SpecRand, new: SpecServer)
+pub(crate) proof fn lemma_datagram_hist(old: SpecServer, d: Seq<u8>, from: Addr, now: u64, rnd: quictls::api_spec::qs_view::SpecRand, new: SpecServer)
     requires
         dispatch_ok(old, d, from, now, rnd, new),
     ensures

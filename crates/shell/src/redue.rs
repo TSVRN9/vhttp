@@ -186,6 +186,52 @@ proof fn lemma_unit_due(old: SpecServer, u: Unit, new: SpecServer, c: ConnId)
     }
 }
 
+/// RFC 9000 §5.1.1: only a timer's unit issues a connection ID, and each it issues is one its random input drew.
+#[verifier::spinoff_prover]
+pub proof fn lemma_unit_issued(old: SpecServer, u: Unit, new: SpecServer, c: ConnId)
+    requires
+        unit_ok(old, u, new),
+        old.slots.contains_key(c) && new.slots.contains_key(c),
+    ensures
+        match u {
+            Unit::Timer { rnd, .. } => quic::conn::issued_from(old.slots[c].q.h3s.conn.cids.issued_g, new.slots[c].q.h3s.conn.cids.issued_g,
+                quic::conn::rand_cids(rnd.conn)),
+            _ => new.slots[c].q.h3s.conn.cids.issued_g == old.slots[c].q.h3s.conn.cids.issued_g,
+        },
+{
+    let (a, b) = (old.slots[c].q, new.slots[c].q);
+    match u {
+        Unit::Datagram { d, from, now, rnd } => lemma_dgram_due(old, d, from, now, rnd, new, c),
+        Unit::Timer { now, rnd } => {
+            let (e, ev) = choose|e: ConnId, ev: Seq<AppEvent>|
+                old.timers.contains_key(e) && old.slots.contains_key(e) && new.slots.contains_key(e) && #[trigger] timeout_step(
+                    old.slots[e].q, now, rnd.conn, new.slots[e].q, ev) && units_frame(old, new, Some(e));
+            if e == c {
+                quictls::drawn::lemma_drew(a, b, Seq::empty(), 0, now, rnd, rnd.conn, ev, (0, 0, 0));
+            }
+        },
+        Unit::Pump { now, rnd } => {
+            let (e, ev, prog) = choose|e: ConnId, ev: Seq<AppEvent>, prog: (nat, nat, nat)|
+                old.backlog.contains(e) && old.slots.contains_key(e) && new.slots.contains_key(e) && #[trigger] pump_step(
+                    old.slots[e].q, now, rnd, new.slots[e].q, ev, prog) && units_frame(old, new, Some(e));
+            if e == c {
+                lemma_armed_pump(a, now, rnd, b, ev, prog);
+            }
+        },
+        Unit::Transmit { slot, now } => if slot == c {
+            let (chain, paths) = choose|chain: Seq<SpecQuicServer>, paths: Seq<PathId>| #[trigger] sends_chain(old, slot, now, new, chain, paths);
+            lemma_chain_due(old, c, now, new, chain, paths, chain.len() - 1);
+        },
+        Unit::Slot { c: e } => if e == c {
+            lemma_call_due(a, b);
+        },
+        Unit::Part { c: e, end, now } => if e == c {
+            lemma_part_due(a, end, now, b);
+        },
+        _ => {},
+    }
+}
+
 /// One step of the induction (split from `lemma_due` for the rlimit): a slot not due after unit `k - 1`.
 proof fn lemma_due_step(run: Seq<SpecServer>, units: Seq<Unit>, k: int, c: ConnId)
     requires

@@ -607,6 +607,9 @@ pub mod roads;
 /// Proof only.
 #[cfg(verus_keep_ghost)]
 pub mod redue;
+/// Proof only.
+#[cfg(verus_keep_ghost)]
+pub mod new_ids;
 #[cfg(verus_keep_ghost)]
 pub mod id_quiet;
 #[cfg(verus_keep_ghost)]
