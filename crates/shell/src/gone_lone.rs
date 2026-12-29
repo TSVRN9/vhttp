@@ -41,22 +41,21 @@ use quictls::glue::TlsCall;
 
 verus! {
 
-/// The last packet opened, `a[j]`, was before TLS failed at `e`: no 1-RTT packet, the only one opened of its datagram, and not the first
-/// datagram's. It may acknowledge and answer a challenge, but has us retire nothing.
-#[verifier::opaque]
+/// The packet TLS failed on or before, `a[j]`, is the first opened of its datagram, after an earlier datagram, and nothing opened after it
+/// had a frame that the round trip or our connection IDs could be read off (`gone_tls::mild`).
 pub open spec fn lone_last(h: Seq<Ev>, a: Seq<Act>, e: int) -> bool {
-    exists|j: int| #![trigger a[j]] 0 <= j < e && j < a.len() && a[j] is Opened && (forall|i: int| j < i < a.len() ==> !((#[trigger] a[i]) is Opened))
-        && (forall|i: int| 0 <= i < a.len() && (#[trigger] a[i]) is Opened && crate::gone_tls::dgram(h, a[i]) == crate::gone_tls::dgram(h, a[j])
-            ==> i == j)
+    exists|j: int| #![trigger a[j]] 0 <= j < e && j < a.len() && a[j] is Opened && (forall|i: int| j < i < a.len() ==> crate::gone_tls::mild(#[trigger] a[i]))
+        && (forall|i: int| 0 <= i < j && (#[trigger] a[i]) is Opened ==> a[i]->Opened_at != a[j]->Opened_at)
         && (exists|i: int| 0 <= i < j && (#[trigger] a[i]) is Opened) && !(a[j]->Opened_p.kind is OneRtt)
         && (forall|f: int| 0 <= f < a[j]->Opened_p.frames.len() ==> !quic::conn::retires(#[trigger] a[j]->Opened_p.frames[f]))
 }
 
-/// Entry `k` is the one packet the log took from `n` on.
+/// Entry `k` is the first packet the log took from `n` on, and those after it have mild frames.
 #[verifier::opaque]
 pub open spec fn only_got(log: Seq<TlsCall>, n: int, k: int) -> bool {
     &&& n <= k < log.len() && log[k] is Got
-    &&& forall|i: int| n <= i < log.len() && i != k ==> !((#[trigger] log[i]) is Got)
+    &&& forall|i: int| n <= i < k ==> !((#[trigger] log[i]) is Got)
+    &&& forall|i: int| k < i < log.len() && (#[trigger] log[i]) is Got ==> crate::gone_tls::mild_frames(log[i]->Got_p.frames)
 }
 
 /// TLS and loss recovery of the slot `s`, open, as the acts `f` of its life give them.
@@ -70,7 +69,7 @@ pub open spec fn lone_before(h: Seq<Ev>, cfg: SpecConfig, l: Life, f: Seq<Act>, 
     &&& s.q.h3s.conn.rs is Some && s.q.h3s.conn.now <= now && s.q.h3s.conn.ld.now_state().clock <= now
 }
 
-/// The call of a datagram in which TLS failed, and which entered the one packet of entry `k`: loss recovery ran its frames.
+/// The call of a datagram in which TLS failed, and whose first packet is entry `k`: loss recovery ran its frames.
 proof fn lemma_lone_ran(cs: Seq<tls::config::SpecCertChain>, tp: Seq<u8>, o: SpecQuicServer, d: Seq<u8>, path: PathId, now: u64, rnd: SpecRand,
     n: SpecQuicServer, ev: Seq<AppEvent>, k: int)
     requires
@@ -78,14 +77,20 @@ proof fn lemma_lone_ran(cs: Seq<tls::config::SpecCertChain>, tp: Seq<u8>, o: Spe
         o.h3s.conn.v_phase_spec() is Open,
         quictls::qsg::cuts::failed_in(cs, tp, o, n),
         o.log.len() <= k < n.log.len() && n.log[k] is Got,
-        forall|i: int| o.log.len() <= i < n.log.len() && i != k ==> !((#[trigger] n.log[i]) is Got),
+        only_got(n.log, o.log.len() as int, k),
         n.log[k]->Got_seen <= k,
     ensures
         ld_frames(o.h3s.conn.ld, n.h3s.conn.ld, of_kind(n.log[k]->Got_p.kind, n.log[k]->Got_p.frames), clamped(now, o.h3s.conn.now),
             ack_tp_in(n.log.take(n.log[k]->Got_seen as int))),
 {
     quictls::qsg::cuts::lemma_full_receive(o, d, path, now, rnd, n, ev, cs, tp);
-    quictls::qsg::heard_one::lemma_ran_one(o.h3s.conn.ld, n.h3s.conn.ld, n.log, o.log.len(), k, clamped(now, o.h3s.conn.now));
+    reveal(only_got);
+    assert forall|v: int| k < v < n.log.len() && (#[trigger] n.log[v]) is Got implies quictls::qsg::born_rtt::rtt_quiet(n.log[v]->Got_p.frames) by {
+        let fs = n.log[v]->Got_p.frames;
+        assert(crate::gone_tls::mild_frames(fs));
+        assert forall|f: int| 0 <= f < fs.len() implies !((#[trigger] fs[f]) is Ack) && !(fs[f] is PathResponse) by {}
+    }
+    quictls::qsg::heard_one::lemma_ran_first(o.h3s.conn.ld, n.h3s.conn.ld, n.log, o.log.len(), k, clamped(now, o.h3s.conn.now));
 }
 
 /// What such a packet left of the round trip: all of its frames' samples.
@@ -200,7 +205,7 @@ proof fn lemma_lone_taken(h: Seq<Ev>, cfg: SpecConfig, l: Life, q: Seq<Act>, y: 
         s.q.tls.cfg == cfg.chains && s.q.tls.tp == l.tp,
         tls(h, cfg, l, q) == tls_fold(cfg.chains, l.tp, s.q.log),
         s.q.log.len() <= k < n.q.log.len() && n.q.log[k] is Got,
-        forall|i: int| s.q.log.len() <= i < n.q.log.len() && i != k ==> !((#[trigger] n.q.log[i]) is Got),
+        only_got(n.q.log, s.q.log.len() as int, k),
         !(n.q.log[k]->Got_p.kind is OneRtt),
         y is Opened && y->Opened_p == n.q.log[k]->Got_p,
         home_act(h, y, x),
@@ -228,7 +233,7 @@ proof fn lemma_lone_read(h: Seq<Ev>, cfg: SpecConfig, l: Life, q: Seq<Act>, o: S
         o.tls.cfg == cfg.chains && o.tls.tp == l.tp,
         tls(h, cfg, l, q) == tls_fold(cfg.chains, l.tp, o.log),
         o.log.len() <= k < n.log.len() && n.log[k] is Got,
-        forall|i: int| o.log.len() <= i < n.log.len() && i != k ==> !((#[trigger] n.log[i]) is Got),
+        only_got(n.log, o.log.len() as int, k),
         !(n.log[k]->Got_p.kind is OneRtt),
     ensures
         tp_is(h, cfg, l, q, tp),

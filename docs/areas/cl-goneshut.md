@@ -62,10 +62,13 @@ uses; `gone_lift::lemma_drop_side` will ask `gone_pn::few`, which `lemma_late_th
 
 ## Left of a failed handshake (still excused)
 
-- A packet of the datagram TLS failed on carried an ACK, a PATH_RESPONSE or a NEW_CONNECTION_ID that retires, and that
-  datagram had more than one packet, or the packet was 1-RTT or of the first datagram: the round trip has to be read off a call
-  that ran TLS (`tls_rtt` reads only a call whose packets have none). The one packet of its datagram, not 1-RTT and not of
-  the first, is proved (`gone_lone::lone_last`, `gone_tls_lone::lemma_lone_call`).
+- A packet of the datagram TLS failed on carried an ACK, a PATH_RESPONSE or a NEW_CONNECTION_ID that retires, and it was not
+  the datagram's first opened packet with all after it free of such frames, or it was a 1-RTT packet, or of the first datagram:
+  the round trip has to be read off a call that ran TLS (`tls_rtt` reads only a call whose packets have none). Proved: the first
+  opened packet of its datagram (not 1-RTT, not of the first datagram, retiring nothing), whatever packets follow it
+  without such frames (`gone_lone::lone_last`, `gone_tls_lone::lemma_lone_call`, `quictls::qsg::heard_one::lemma_ran_first`).
+  Two packets with ACKs in one datagram are not provable as the statement stands: an ACK of the first may declare
+  persistent congestion, which sets `min_rtt`, and the acts of an ended connection have no `Persist` (RFC 9002 §5.2).
 - The client's `max_ack_delay` is over 25 ms and no packet followed a datagram of the server's after it was read: the connection's first
   datagram, or a failure before the server sent anything. The server keeps the client's value once read (`peer_told`), so no change of it is
   needed; what is missing is that a first datagram's connection applied the parameters of an answer it then failed after.

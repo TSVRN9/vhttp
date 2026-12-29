@@ -634,8 +634,8 @@ pub(crate) proof fn lemma_born_not_lone(h: Seq<Ev>, a: Seq<Act>, f1: Seq<Act>, w
     assert(f1.skip(0) =~= f1);
     assert(w1 =~= nw);
     lemma_log_opened(log, 1, log.len() as int, at, r, 0);
-    let j = choose|j: int| #![trigger a[j]] 0 <= j < e && j < a.len() && a[j] is Opened && (forall|i: int| j < i < a.len() ==> !((#[trigger] a[i]) is Opened))
-        && (forall|i: int| 0 <= i < a.len() && (#[trigger] a[i]) is Opened && dgram(h, a[i]) == dgram(h, a[j]) ==> i == j)
+    let j = choose|j: int| #![trigger a[j]] 0 <= j < e && j < a.len() && a[j] is Opened && (forall|i: int| j < i < a.len() ==> mild(#[trigger] a[i]))
+        && (forall|i: int| 0 <= i < j && (#[trigger] a[i]) is Opened ==> a[i]->Opened_at != a[j]->Opened_at)
         && (exists|i: int| 0 <= i < j && (#[trigger] a[i]) is Opened) && !(a[j]->Opened_p.kind is OneRtt)
         && (forall|f: int| 0 <= f < a[j]->Opened_p.frames.len() ==> !quic::conn::retires(#[trigger] a[j]->Opened_p.frames[f]));
     let i = choose|i: int| 0 <= i < j && (#[trigger] a[i]) is Opened;
@@ -734,12 +734,6 @@ pub(crate) open spec fn est_before(h: Seq<Ev>, cfg: SpecConfig, l: Life, f: Seq<
     &&& v.cc.contains_key(0)
     &&& v.rtt.contains_key(0)
     &&& same_est(v.rtt[0], rtt(h, cfg, l, f, x))
-}
-
-/// The log took no packet from `n` on.
-#[verifier::opaque]
-pub(crate) open spec fn no_got(log: Seq<TlsCall>, n: int) -> bool {
-    forall|k: int| n <= k < log.len() ==> !((#[trigger] log[k]) is Got)
 }
 
 /// Acts a call put after its packets': none opens a packet, none is loss recovery's.
@@ -1386,41 +1380,6 @@ pub(crate) proof fn lemma_quiet_rtt(h: Seq<Ev>, cfg: SpecConfig, l: Life, p: Spe
     }
     lemma_mild_rtt(h, cfg, l, b, f0.len() as int, x);
     assert(b.take(f0.len() as int) =~= f0);
-}
-
-/// A call that entered no packet opened none.
-pub(crate) proof fn lemma_no_new(f0: Seq<Act>, f1: Seq<Act>, ss: Seq<Act>, log: Seq<TlsCall>, n: int, at: int, r: int, m: nat)
-    requires
-        f1 == put_all(f0, log_acts(log, n, log.len() as int, at, r, m) + ss),
-        0 <= n <= log.len(),
-        said_only(ss),
-        no_got(log, n),
-    ensures
-        mild_from(f1, f0.len() as int),
-        quictls::qsg::tls_rtt::quiet_from(log, n),
-{
-    reveal(said_only);
-    reveal(no_got);
-    let ys = log_acts(log, n, log.len() as int, at, r, m);
-    let nw = ys + ss;
-    lemma_log_plain(log, n, log.len() as int, at, r, m);
-    assert forall|t: int| 0 <= t < nw.len() implies !is_rec(#[trigger] nw[t]) by {
-        if t >= ys.len() {
-            assert(nw[t] == ss[t - ys.len()]);
-        }
-    }
-    crate::gone_lone::lemma_put_len(f0, nw);
-    assert forall|v: int| f0.len() <= v < f1.len() implies mild(#[trigger] f1[v]) by {
-        let t = v - f0.len();
-        let q = crate::gone_lone::lemma_put_at(f0, nw, t);
-        if nw[t] is Opened {
-            if t >= ys.len() {
-                assert(nw[t] == ss[t - ys.len()]);
-            }
-            assert(nw[t] == ys[t]);
-            let i = crate::gone_lone::lemma_log_got(log, n, log.len() as int, at, r, m, t);
-        }
-    }
 }
 
 /// The one packet a log took since `a` is the last it has.
@@ -2479,6 +2438,7 @@ pub proof fn lemma_gone_tls(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, u
 }
 
 /// The acts until the unit hold the first `e` of the life's.
+#[verifier::spinoff_prover]
 pub(crate) proof fn lemma_there_prefix(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ls: Seq<Life>, m: int, c: ConnId, j: int, e: int)
     requires
         server_ok_run(h, cfg, run, units),

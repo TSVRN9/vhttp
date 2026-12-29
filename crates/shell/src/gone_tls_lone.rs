@@ -77,147 +77,198 @@ pub(crate) proof fn lemma_lone_unit(old: SpecServer, u: Unit, new: SpecServer, c
     }
 }
 
-/// The one new packet of the call: `lone_last` holds of it. Where it stands in the log and among the acts.
+/// Every packet the log took from `n` on has mild frames.
+#[verifier::opaque]
+pub(crate) open spec fn mild_gots(log: Seq<TlsCall>, n: int) -> bool {
+    forall|i: int| n <= i < log.len() && (#[trigger] log[i]) is Got ==> mild_frames(log[i]->Got_p.frames)
+}
+
+/// The call's opened acts but the one at `v` are mild.
+#[verifier::opaque]
+pub(crate) open spec fn mild_but(f0: Seq<Act>, f1: Seq<Act>, v: int) -> bool {
+    forall|w: int| f0.len() <= w < f1.len() && w != v ==> mild(#[trigger] f1[w])
+}
+
+/// The call's first packet, at `k`, where `lone_last` holds: it is the packet that speaks of, or all the call's packets are mild.
 #[verifier::spinoff_prover]
-pub(crate) proof fn lemma_lone_one(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, e: int, f0: Seq<Act>, f1: Seq<Act>, ss: Seq<Act>, log: Seq<TlsCall>,
+pub(crate) proof fn lemma_lone_one(h: Seq<Ev>, a: Seq<Act>, e: int, f0: Seq<Act>, f1: Seq<Act>, ss: Seq<Act>, log: Seq<TlsCall>,
     n: int, at: int, r: int, m: nat, k: int) -> (j: int)
     requires
         f1 == put_all(f0, log_acts(log, n, log.len() as int, at, r, m) + ss),
-        0 <= n,
-        n <= k,
-        k < log.len(),
+        0 <= n <= k < log.len(),
         log[k] is Got,
+        forall|i: int| n <= i < k ==> !((#[trigger] log[i]) is Got),
         said_only(ss),
         crate::gone_lone::lone_last(h, a, e),
         agree(f1, a),
-        f0.len() <= e,
-        e <= f1.len(),
+        f0.len() <= e <= f1.len(),
     ensures
-        f0.len() <= j < e && j < a.len(),
-        j == f0.len() + log_acts(log, n, k, at, r, m).len(),
-        f1[j] is Opened && f1[j]->Opened_p == log[k]->Got_p,
-        !(log[k]->Got_p.kind is OneRtt),
-        forall|v: int| f0.len() <= v < f1.len() && (#[trigger] f1[v]) is Opened ==> v == j,
-        only_got(log, n, k),
-        forall|f: int| 0 <= f < log[k]->Got_p.frames.len() ==> !quic::conn::retires(#[trigger] log[k]->Got_p.frames[f]),
+        ({
+            let v = f0.len() + log_acts(log, n, k, at, r, m).len();
+            &&& f0.len() <= v < f1.len() && v < a.len()
+            &&& f1[v as int] is Opened && f1[v as int]->Opened_p == log[k]->Got_p
+            &&& mild_but(f0, f1, v as int)
+            &&& v == j || mild(f1[v as int])
+            &&& v == j ==> v < e && !(log[k]->Got_p.kind is OneRtt) && forall|f: int|
+                0 <= f < log[k]->Got_p.frames.len() ==> !quic::conn::retires(#[trigger] log[k]->Got_p.frames[f])
+        }),
 {
     reveal(said_only);
-    reveal(agree);
     reveal(crate::gone_lone::lone_last);
-    let ys = log_acts(log, n, log.len() as int, at, r, m);
-    let nw = ys + ss;
-    let k0 = f0.len() as int;
-    let j = choose|j: int| #![trigger a[j]] 0 <= j < e && j < a.len() && a[j] is Opened && (forall|i: int| j < i < a.len() ==> !((#[trigger] a[i]) is Opened))
-        && (forall|i: int| 0 <= i < a.len() && (#[trigger] a[i]) is Opened && dgram(h, a[i]) == dgram(h, a[j]) ==> i == j)
+    let j = choose|j: int| #![trigger a[j]] 0 <= j < e && j < a.len() && a[j] is Opened && (forall|i: int| j < i < a.len() ==> mild(#[trigger] a[i]))
+        && (forall|i: int| 0 <= i < j && (#[trigger] a[i]) is Opened ==> a[i]->Opened_at != a[j]->Opened_at)
         && (exists|i: int| 0 <= i < j && (#[trigger] a[i]) is Opened) && !(a[j]->Opened_p.kind is OneRtt)
         && (forall|f: int| 0 <= f < a[j]->Opened_p.frames.len() ==> !quic::conn::retires(#[trigger] a[j]->Opened_p.frames[f]));
+    let v = f0.len() + log_acts(log, n, k, at, r, m).len();
+    lemma_call_act(f0, f1, ss, log, n, at, r, m, k);
+    lemma_first_at(a, f0, f1, ss, log, n, at, r, m, k, j);
+    lemma_rest_mild(a, f0, f1, ss, log, n, at, r, m, k, j);
+    reveal(agree);
+    j
+}
+
+/// The act of the packet at `i`.
+#[verifier::spinoff_prover]
+pub(crate) proof fn lemma_call_act(f0: Seq<Act>, f1: Seq<Act>, ss: Seq<Act>, log: Seq<TlsCall>, n: int, at: int, r: int, m: nat, i: int)
+    requires
+        f1 == put_all(f0, log_acts(log, n, log.len() as int, at, r, m) + ss),
+        0 <= n <= i < log.len(),
+        log[i] is Got,
+        forall|v: int| 0 <= v < ss.len() ==> !((#[trigger] ss[v]) is Opened) && !is_rec(ss[v]),
+    ensures
+        ({
+            let v = f0.len() + log_acts(log, n, i, at, r, m).len();
+            &&& v < f1.len()
+            &&& f1[v as int] is Opened && f1[v as int]->Opened_at == at && f1[v as int]->Opened_p == log[i]->Got_p
+        }),
+{
+    let ys = log_acts(log, n, log.len() as int, at, r, m);
+    let nw = ys + ss;
     lemma_log_plain(log, n, log.len() as int, at, r, m);
     assert forall|t: int| 0 <= t < nw.len() implies !is_rec(#[trigger] nw[t]) by {
         if t >= ys.len() {
             assert(nw[t] == ss[t - ys.len()]);
         }
     }
-    // each packet of the call stands at `j`
-    assert forall|i: int| n <= i < log.len() && (#[trigger] log[i]) is Got implies k0 + log_acts(log, n, i, at, r, m).len() == j && f1[j] is Opened
-        && f1[j]->Opened_p == log[i]->Got_p && !(a[j]->Opened_p.kind is OneRtt) && a[j] == f1[j] by {
-        lemma_lone_at(h, a, e, f0, f1, ss, log, n, at, r, m, j, i);
-    }
-    assert(log[k] is Got);
-    assert forall|i: int| n <= i < log.len() && i != k implies !((#[trigger] log[i]) is Got) by {
-        if log[i] is Got {
-            if i < k {
-                crate::gone_lone::lemma_log_pos(log, n, k, at, r, m, i);
-            } else {
-                crate::gone_lone::lemma_log_pos(log, n, i, at, r, m, k);
-            }
-        }
-    }
-    lemma_lone_others(f0, f1, ss, log, n, at, r, m, k, j);
-    reveal(only_got);
-    j
-}
-
-/// No other act of the call opened a packet.
-pub(crate) proof fn lemma_lone_others(f0: Seq<Act>, f1: Seq<Act>, ss: Seq<Act>, log: Seq<TlsCall>, n: int, at: int, r: int, m: nat, k: int, j: int)
-    requires
-        f1 == put_all(f0, log_acts(log, n, log.len() as int, at, r, m) + ss),
-        0 <= n <= log.len(),
-        forall|v: int| 0 <= v < ss.len() ==> !((#[trigger] ss[v]) is Opened),
-        forall|t: int| 0 <= t < (log_acts(log, n, log.len() as int, at, r, m) + ss).len() ==> !is_rec(#[trigger] (log_acts(log, n, log.len() as int, at, r, m) + ss)[t]),
-        forall|i: int| n <= i < log.len() && i != k ==> !((#[trigger] log[i]) is Got),
-        j == f0.len() + log_acts(log, n, k, at, r, m).len(),
-    ensures
-        forall|v: int| f0.len() <= v < f1.len() && (#[trigger] f1[v]) is Opened ==> v == j,
-{
-    let ys = log_acts(log, n, log.len() as int, at, r, m);
-    let nw = ys + ss;
     crate::gone_lone::lemma_put_len(f0, nw);
-    assert forall|v: int| f0.len() <= v < f1.len() && (#[trigger] f1[v]) is Opened implies v == j by {
-        let t = v - f0.len();
-        let q = crate::gone_lone::lemma_put_at(f0, nw, t);
-        assert(nw[t] is Opened);
-        assert(t < ys.len()) by {
-            if t >= ys.len() {
-                assert(nw[t] == ss[t - ys.len()]);
-            }
-        }
-        assert(nw[t] == ys[t]);
-        let i = crate::gone_lone::lemma_log_got(log, n, log.len() as int, at, r, m, t);
-    }
-}
-
-/// A packet of the call is the one `lone_last` speaks of.
-#[verifier::spinoff_prover]
-pub(crate) proof fn lemma_lone_at(h: Seq<Ev>, a: Seq<Act>, e: int, f0: Seq<Act>, f1: Seq<Act>, ss: Seq<Act>, log: Seq<TlsCall>, n: int, at: int, r: int, m: nat,
-    j: int, i: int)
-    requires
-        f1 == put_all(f0, log_acts(log, n, log.len() as int, at, r, m) + ss),
-        0 <= n <= i < log.len() && log[i] is Got,
-        forall|v: int| 0 <= v < ss.len() ==> !((#[trigger] ss[v]) is Opened),
-        forall|t: int| 0 <= t < (log_acts(log, n, log.len() as int, at, r, m) + ss).len() ==> !is_rec(#[trigger] (log_acts(log, n, log.len() as int, at, r, m) + ss)[t]),
-        agree(f1, a),
-        f0.len() <= e <= f1.len(),
-        0 <= j < e && j < a.len() && a[j] is Opened,
-        forall|t: int| j < t < a.len() ==> !((#[trigger] a[t]) is Opened),
-        forall|t: int| 0 <= t < a.len() && (#[trigger] a[t]) is Opened && dgram(h, a[t]) == dgram(h, a[j]) ==> t == j,
-    ensures
-        f0.len() + log_acts(log, n, i, at, r, m).len() == j,
-        f1[j] is Opened && f1[j]->Opened_p == log[i]->Got_p,
-        a[j] == f1[j],
-{
-    reveal(agree);
-    let ys = log_acts(log, n, log.len() as int, at, r, m);
-    let nw = ys + ss;
-    let k0 = f0.len() as int;
     let t = log_acts(log, n, i, at, r, m).len() as int;
     assert(kept(log[i]));
     crate::gone_lone::lemma_log_pos(log, n, log.len() as int, at, r, m, i);
     assert(nw[t] == ys[t]);
-    let q1 = crate::gone_lone::lemma_put_at(f0, nw, t);
-    let v = k0 + t;
-    assert(f1[v] == moved(q1, act_of(log[i], at, r, seen_acts(log, n, log[i], m))));
-    assert(f1[v] is Opened && f1[v]->Opened_at == at && f1[v]->Opened_p == log[i]->Got_p);
-    assert(a[v] == f1[v]);
-    assert(v <= j) by {
-        if v > j {
-            assert(a[v] is Opened);
+    let q = crate::gone_lone::lemma_put_at(f0, nw, t);
+}
+
+/// Every opened act of the call is of one of its packets.
+#[verifier::spinoff_prover]
+pub(crate) proof fn lemma_act_got(f0: Seq<Act>, f1: Seq<Act>, ss: Seq<Act>, log: Seq<TlsCall>, n: int, at: int, r: int, m: nat, w: int) -> (i: int)
+    requires
+        f1 == put_all(f0, log_acts(log, n, log.len() as int, at, r, m) + ss),
+        0 <= n <= log.len(),
+        forall|v: int| 0 <= v < ss.len() ==> !((#[trigger] ss[v]) is Opened) && !is_rec(ss[v]),
+        f0.len() <= w < f1.len(),
+        f1[w] is Opened,
+    ensures
+        n <= i < log.len() && log[i] is Got,
+        w == f0.len() + log_acts(log, n, i, at, r, m).len(),
+        f1[w]->Opened_at == at && f1[w]->Opened_p == log[i]->Got_p,
+{
+    let ys = log_acts(log, n, log.len() as int, at, r, m);
+    let nw = ys + ss;
+    lemma_log_plain(log, n, log.len() as int, at, r, m);
+    assert forall|t: int| 0 <= t < nw.len() implies !is_rec(#[trigger] nw[t]) by {
+        if t >= ys.len() {
+            assert(nw[t] == ss[t - ys.len()]);
         }
     }
-    assert(a[j] == f1[j]);
-    let u = j - k0;
-    let q2 = crate::gone_lone::lemma_put_at(f0, nw, u);
-    assert(f1[j] == moved(q2, nw[u]));
-    assert(nw[u] is Opened);
-    assert(u < ys.len()) by {
-        if u >= ys.len() {
-            assert(nw[u] == ss[u - ys.len()]);
+    crate::gone_lone::lemma_put_len(f0, nw);
+    let t = w - f0.len();
+    let q = crate::gone_lone::lemma_put_at(f0, nw, t);
+    assert(nw[t] is Opened);
+    assert(t < ys.len()) by {
+        if t >= ys.len() {
+            assert(nw[t] == ss[t - ys.len()]);
         }
     }
-    assert(nw[u] == ys[u]);
-    lemma_log_opened(log, n, log.len() as int, at, r, m);
-    assert(ys[u]->Opened_at == at);
-    assert(f1[j]->Opened_at == at);
-    assert(dgram(h, a[v]) == dgram(h, a[j]));
+    assert(nw[t] == ys[t]);
+    let i = crate::gone_lone::lemma_log_got(log, n, log.len() as int, at, r, m, t);
+    lemma_call_act(f0, f1, ss, log, n, at, r, m, i);
+    i
+}
+
+/// The call's first packet does not come before the one `lone_last` speaks of.
+#[verifier::spinoff_prover]
+pub(crate) proof fn lemma_first_at(a: Seq<Act>, f0: Seq<Act>, f1: Seq<Act>, ss: Seq<Act>, log: Seq<TlsCall>, n: int, at: int, r: int, m: nat, k: int, j: int)
+    requires
+        f1 == put_all(f0, log_acts(log, n, log.len() as int, at, r, m) + ss),
+        0 <= n <= k < log.len(),
+        log[k] is Got,
+        forall|v: int| 0 <= v < ss.len() ==> !((#[trigger] ss[v]) is Opened) && !is_rec(ss[v]),
+        agree(f1, a),
+        0 <= j < f1.len() && j < a.len() && a[j] is Opened,
+        forall|i: int| 0 <= i < j && (#[trigger] a[i]) is Opened ==> a[i]->Opened_at != a[j]->Opened_at,
+    ensures
+        ({
+            let v = f0.len() + log_acts(log, n, k, at, r, m).len();
+            &&& v < a.len() && a[v as int] == f1[v as int]
+            &&& f1[v as int] is Opened
+            &&& j <= v || f0.len() > j
+        }),
+{
+    lemma_call_act(f0, f1, ss, log, n, at, r, m, k);
+    reveal(agree);
+    let v = f0.len() + log_acts(log, n, k, at, r, m).len();
+    assert(a[v as int] == f1[v as int]);
+    if v < j && f0.len() <= j {
+        assert(a[j] == f1[j]) by {
+            assert(j < a.len());
+        }
+        let i = lemma_act_got(f0, f1, ss, log, n, at, r, m, j);
+        assert(a[v as int]->Opened_at == a[j]->Opened_at);
+        assert(false);
+    }
+}
+
+/// ... and every other packet of the call comes after that one.
+#[verifier::spinoff_prover]
+pub(crate) proof fn lemma_rest_mild(a: Seq<Act>, f0: Seq<Act>, f1: Seq<Act>, ss: Seq<Act>, log: Seq<TlsCall>, n: int, at: int, r: int, m: nat, k: int, j: int)
+    requires
+        f1 == put_all(f0, log_acts(log, n, log.len() as int, at, r, m) + ss),
+        0 <= n <= k < log.len(),
+        log[k] is Got,
+        forall|i: int| n <= i < k ==> !((#[trigger] log[i]) is Got),
+        forall|v: int| 0 <= v < ss.len() ==> !((#[trigger] ss[v]) is Opened) && !is_rec(ss[v]),
+        agree(f1, a),
+        0 <= j < f1.len() && j < a.len() && a[j] is Opened,
+        forall|i: int| j < i < a.len() ==> mild(#[trigger] a[i]),
+        ({
+            let v = f0.len() + log_acts(log, n, k, at, r, m).len();
+            j <= v || f0.len() > j
+        }),
+    ensures
+        ({
+            let v = f0.len() + log_acts(log, n, k, at, r, m).len();
+            &&& mild_but(f0, f1, v as int)
+            &&& v != j ==> mild(f1[v as int])
+        }),
+{
+    reveal(mild_but);
+    lemma_call_act(f0, f1, ss, log, n, at, r, m, k);
+    let v = f0.len() + log_acts(log, n, k, at, r, m).len();
+    assert forall|w: int| f0.len() <= w < f1.len() && (w != v || v != j) implies mild(#[trigger] f1[w]) by {
+        if f1[w] is Opened {
+            let i = lemma_act_got(f0, f1, ss, log, n, at, r, m, w);
+            if i < k {
+                assert(false);
+            }
+            if k < i {
+                crate::gone_lone::lemma_log_pos(log, n, i, at, r, m, k);
+            }
+            assert(v <= w);
+            reveal(agree);
+            assert(a[w] == f1[w]);
+            assert(j < w);
+        }
+    }
 }
 
 /// No act of a log is loss recovery's.
@@ -307,14 +358,14 @@ proof fn lemma_not_app(log: Seq<TlsCall>, n: int, k: int)
     reveal(quictls::qsg::cuts::app_from);
 }
 
-/// What `lemma_lone_one` says of the one packet, its act at `v`.
+/// What `lemma_lone_one` says of the first packet where it is the one `lone_last` speaks of, its act at `v`.
 #[verifier::opaque]
 pub(crate) open spec fn one_pkt(f0: Seq<Act>, f1: Seq<Act>, log: Seq<TlsCall>, n: int, at: int, r: int, m: nat, k: int, v: int, e: int, al: int) -> bool {
     &&& f0.len() <= v < e && v < al
     &&& v == f0.len() + log_acts(log, n, k, at, r, m).len()
     &&& f1[v] is Opened && f1[v]->Opened_p == log[k]->Got_p
     &&& !(log[k]->Got_p.kind is OneRtt)
-    &&& forall|w: int| f0.len() <= w < f1.len() && (#[trigger] f1[w]) is Opened ==> w == v
+    &&& mild_but(f0, f1, v)
     &&& only_got(log, n, k)
     &&& forall|f: int| 0 <= f < log[k]->Got_p.frames.len() ==> !quic::conn::retires(#[trigger] log[k]->Got_p.frames[f])
 }
@@ -325,28 +376,81 @@ pub(crate) open spec fn unfed_till(log: Seq<TlsCall>, n: int, k: int) -> bool {
     forall|i: int| n <= i < k ==> !((#[trigger] log[i]) is Fed)
 }
 
+/// The log's packets are mild where each of the call's opened acts is.
 #[verifier::spinoff_prover]
-pub(crate) proof fn lemma_one_mid(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, e: int, f0: Seq<Act>, f1: Seq<Act>, ss: Seq<Act>, log: Seq<TlsCall>,
+pub(crate) proof fn lemma_gots_mild(f0: Seq<Act>, f1: Seq<Act>, ss: Seq<Act>, log: Seq<TlsCall>, n: int, at: int, r: int, m: nat, v: int)
+    requires
+        f1 == put_all(f0, log_acts(log, n, log.len() as int, at, r, m) + ss),
+        0 <= n <= log.len(),
+        said_only(ss),
+        mild_but(f0, f1, v),
+        0 <= v < f1.len(),
+        mild(f1[v]),
+    ensures
+        mild_gots(log, n),
+{
+    reveal(said_only);
+    reveal(mild_but);
+    reveal(mild_gots);
+    assert forall|i: int| n <= i < log.len() && (#[trigger] log[i]) is Got implies mild_frames(log[i]->Got_p.frames) by {
+        lemma_call_act(f0, f1, ss, log, n, at, r, m, i);
+        let w = f0.len() + log_acts(log, n, i, at, r, m).len();
+        assert(mild(f1[w as int]));
+    }
+}
+
+/// ... and after the first where each but the first act is.
+#[verifier::spinoff_prover]
+pub(crate) proof fn lemma_got_first(f0: Seq<Act>, f1: Seq<Act>, ss: Seq<Act>, log: Seq<TlsCall>, n: int, at: int, r: int, m: nat, k: int)
+    requires
+        f1 == put_all(f0, log_acts(log, n, log.len() as int, at, r, m) + ss),
+        0 <= n <= k < log.len(),
+        log[k] is Got,
+        forall|i: int| n <= i < k ==> !((#[trigger] log[i]) is Got),
+        said_only(ss),
+        mild_but(f0, f1, (f0.len() + log_acts(log, n, k, at, r, m).len()) as int),
+    ensures
+        only_got(log, n, k),
+{
+    reveal(said_only);
+    reveal(mild_but);
+    reveal(only_got);
+    assert forall|i: int| k < i < log.len() && (#[trigger] log[i]) is Got implies mild_frames(log[i]->Got_p.frames) by {
+        lemma_call_act(f0, f1, ss, log, n, at, r, m, i);
+        assert(kept(log[k]));
+        crate::gone_lone::lemma_log_pos(log, n, i, at, r, m, k);
+        let w = f0.len() + log_acts(log, n, i, at, r, m).len();
+        assert(mild(f1[w as int]));
+    }
+}
+
+#[verifier::spinoff_prover]
+pub(crate) proof fn lemma_one_mid(h: Seq<Ev>, a: Seq<Act>, e: int, f0: Seq<Act>, f1: Seq<Act>, ss: Seq<Act>, log: Seq<TlsCall>,
     n: int, at: int, r: int, m: nat, k: int) -> (v: int)
     requires
         f1 == put_all(f0, log_acts(log, n, log.len() as int, at, r, m) + ss),
-        0 <= n,
-        n <= k,
-        k < log.len(),
+        0 <= n <= k < log.len(),
         log[k] is Got,
+        forall|i: int| n <= i < k ==> !((#[trigger] log[i]) is Got),
         said_only(ss),
         crate::gone_lone::lone_last(h, a, e),
         agree(f1, a),
-        f0.len() <= e,
-        e <= f1.len(),
+        f0.len() <= e <= f1.len(),
     ensures
-        one_pkt(f0, f1, log, n, at, r, m, k, v, e, a.len() as int),
-        !quictls::qsg::cuts::app_from(log, n),
-        !(log[k]->Got_p.kind is OneRtt),
+        mild_gots(log, n) || (one_pkt(f0, f1, log, n, at, r, m, k, v, e, a.len() as int) && !quictls::qsg::cuts::app_from(log, n)
+            && !(log[k]->Got_p.kind is OneRtt)),
 {
-    let v = lemma_lone_one(h, cfg, l, a, e, f0, f1, ss, log, n, at, r, m, k);
-    lemma_not_app(log, n, k);
-    reveal(one_pkt);
+    let j = lemma_lone_one(h, a, e, f0, f1, ss, log, n, at, r, m, k);
+    let v = (f0.len() + log_acts(log, n, k, at, r, m).len()) as int;
+    if v == j && !mild(f1[v]) {
+        lemma_got_first(f0, f1, ss, log, n, at, r, m, k);
+        lemma_not_app(log, n, k);
+        reveal(one_pkt);
+    } else if mild(f1[v]) {
+        lemma_gots_mild(f0, f1, ss, log, n, at, r, m, v);
+    } else {
+        assert(false);
+    }
     v
 }
 
@@ -373,7 +477,7 @@ pub(crate) proof fn lemma_one_of(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Ac
         f0.is_prefix_of(f1),
         only_got(log, n, k),
         forall|f: int| 0 <= f < log[k]->Got_p.frames.len() ==> !quic::conn::retires(#[trigger] log[k]->Got_p.frames[f]),
-        forall|w: int| f0.len() <= w < f1.len() && (#[trigger] f1[w]) is Opened ==> w == v,
+        mild_but(f0, f1, v),
         f0.len() < e,
 {
     reveal(one_pkt);
@@ -408,6 +512,7 @@ pub(crate) proof fn lemma_one_packet(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecS
         n <= k,
         k < log.len(),
         log[k] is Got,
+        forall|i: int| n <= i < k ==> !((#[trigger] log[i]) is Got),
         said_only(ss),
         crate::gone_lone::lone_last(h, a, e),
         tls_failed_at(h, cfg, l, a, e),
@@ -416,7 +521,7 @@ pub(crate) proof fn lemma_one_packet(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecS
         f0.len() <= e,
         e <= f1.len(),
     ensures
-        ({
+        mild_gots(log, n) || ({
             let v = f0.len() as int;
             &&& only_got(log, n, k)
             &&& !(log[k]->Got_p.kind is OneRtt)
@@ -428,12 +533,14 @@ pub(crate) proof fn lemma_one_packet(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecS
             &&& same_est(rtt(h, cfg, l, f1.take(e), x), rtt_acked(h, cfg, l, f0, f1[v], f1[v]->Opened_p.frames.len() as int, x))
         }),
 {
-    let v = lemma_one_mid(h, cfg, l, a, e, f0, f1, ss, log, n, at, r, cnt, k);
-    lemma_no_fed(run, units, m, c, n, k);
-    lemma_one_of(h, cfg, l, a, e, f0, f1, ss, log, n, at, r, cnt, k, v);
-    lemma_lone_acts(h, cfg, l, f0, f1, e, x);
-    lemma_one_kept(run[m].slots[c].q.log, log, n, k);
-    lemma_lone_kept(h, cfg, run, units, m, c, k);
+    let v = lemma_one_mid(h, a, e, f0, f1, ss, log, n, at, r, cnt, k);
+    if !mild_gots(log, n) {
+        lemma_no_fed(run, units, m, c, n, k);
+        lemma_one_of(h, cfg, l, a, e, f0, f1, ss, log, n, at, r, cnt, k, v);
+        lemma_lone_acts(h, cfg, l, f0, f1, e, x);
+        lemma_one_kept(run[m].slots[c].q.log, log, n, k);
+        lemma_lone_kept(h, cfg, run, units, m, c, k);
+    }
 }
 
 /// The one packet of that datagram: it is the call's first act, and what it does.
@@ -462,8 +569,9 @@ pub(crate) proof fn lemma_got_packet(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecS
         run[m].slots[c].q.log.len() <= k,
         k < run[m + 1].slots[c].q.log.len(),
         run[m + 1].slots[c].q.log[k] is Got,
+        forall|i: int| run[m].slots[c].q.log.len() <= i < k ==> !((#[trigger] run[m + 1].slots[c].q.log[i]) is Got),
     ensures
-        ({
+        mild_gots(run[m + 1].slots[c].q.log, run[m].slots[c].q.log.len() as int) || ({
             let (p, q) = (run[m].slots[c].q, run[m + 1].slots[c].q);
             let (f0, f1) = (whole_of(run, units, m)[j], whole_of(run, units, m + 1)[j]);
             let v = f0.len() as int;
@@ -546,21 +654,25 @@ pub(crate) proof fn lemma_lone_call_got(h: Seq<Ev>, cfg: SpecConfig, run: Seq<Sp
         run[m].slots[c].q.log.len() <= k,
         k < run[m + 1].slots[c].q.log.len(),
         run[m + 1].slots[c].q.log[k] is Got,
+        forall|i: int| run[m].slots[c].q.log.len() <= i < k ==> !((#[trigger] run[m + 1].slots[c].q.log[i]) is Got),
     ensures
-        !quictls::resets::last_retires(run[m].slots[c].q.h3s.conn, run[m + 1].slots[c].q.h3s.conn),
-        same_est(run[m + 1].slots[c].q.h3s.conn.ld.now_state().v.rtt[0], rtt(h, cfg, ls[j], whole_of(run, units, m + 1)[j].take(e), x)),
+        mild_gots(run[m + 1].slots[c].q.log, run[m].slots[c].q.log.len() as int) || !quictls::resets::last_retires(run[m].slots[c].q.h3s.conn, run[m + 1].slots[c].q.h3s.conn),
+        mild_gots(run[m + 1].slots[c].q.log, run[m].slots[c].q.log.len() as int)
+            || same_est(run[m + 1].slots[c].q.h3s.conn.ld.now_state().v.rtt[0], rtt(h, cfg, ls[j], whole_of(run, units, m + 1)[j].take(e), x)),
 {
     let (p, q) = (run[m].slots[c].q, run[m + 1].slots[c].q);
     let l = ls[j];
     let (f0, f1) = (whole_of(run, units, m)[j], whole_of(run, units, m + 1)[j]);
     lemma_got_packet(h, cfg, run, units, ls, m, c, j, x, e, a, k);
     let v = f0.len() as int;
-    lemma_lone_unit(run[m], units[m], run[m + 1], c);
-    lemma_lone_heard(h, cfg, run, units, ls, m, c, j, x, k, v);
-    lemma_lone_close(h, cfg, l, f0, f1, run[m + 1].slots[c], e, x);
+    if !mild_gots(q.log, p.log.len() as int) {
+        lemma_lone_unit(run[m], units[m], run[m + 1], c);
+        lemma_lone_heard(h, cfg, run, units, ls, m, c, j, x, k, v);
+        lemma_lone_close(h, cfg, l, f0, f1, run[m + 1].slots[c], e, x);
+    }
 }
 
-/// With no packet taken the call's acts are mild, and its log quiet.
+/// With every packet taken mild the call's acts are mild, and its log quiet.
 #[verifier::spinoff_prover]
 pub(crate) proof fn lemma_lone_none_mild(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, m: int, c: ConnId, j: int)
     requires
@@ -574,7 +686,7 @@ pub(crate) proof fn lemma_lone_none_mild(h: Seq<Ev>, cfg: SpecConfig, run: Seq<S
         hears(run[m], units[m], run[m + 1], c),
         !(units[m] is Observe),
         run[m].slots[c].q.log.len() <= run[m + 1].slots[c].q.log.len(),
-        no_got(run[m + 1].slots[c].q.log, run[m].slots[c].q.log.len() as int),
+        mild_gots(run[m + 1].slots[c].q.log, run[m].slots[c].q.log.len() as int),
     ensures
         ({
             let (f0, f1) = (whole_of(run, units, m)[j], whole_of(run, units, m + 1)[j]);
@@ -588,10 +700,42 @@ pub(crate) proof fn lemma_lone_none_mild(h: Seq<Ev>, cfg: SpecConfig, run: Seq<S
     let n = run[m].slots[c].q.log.len() as int;
     let (r1, at, r) = lemma_unit_step(h, cfg, run, units, m, c, j);
     let cnt = led_of(run, units, m).0.ls[j].acts.len();
-    lemma_no_new(whole_of(run, units, m)[j], whole_of(run, units, m + 1)[j], r1, run[m + 1].slots[c].q.log, n, at, r, cnt);
+    let (f0, f1) = (whole_of(run, units, m)[j], whole_of(run, units, m + 1)[j]);
+    let log = run[m + 1].slots[c].q.log;
+    lemma_mild_call(f0, f1, r1, log, n, at, r, cnt);
 }
 
-/// ... where the log took no packet.
+/// ... from the log.
+#[verifier::spinoff_prover]
+pub(crate) proof fn lemma_mild_call(f0: Seq<Act>, f1: Seq<Act>, ss: Seq<Act>, log: Seq<TlsCall>, n: int, at: int, r: int, m: nat)
+    requires
+        f1 == put_all(f0, log_acts(log, n, log.len() as int, at, r, m) + ss),
+        0 <= n <= log.len(),
+        said_only(ss),
+        mild_gots(log, n),
+    ensures
+        f0.is_prefix_of(f1) && mild_from(f1, f0.len() as int),
+        quictls::qsg::tls_rtt::quiet_from(log, n),
+{
+    reveal(said_only);
+    reveal(mild_gots);
+    lemma_put_prefix(f0, log_acts(log, n, log.len() as int, at, r, m) + ss);
+    assert forall|w: int| f0.len() <= w < f1.len() implies mild(#[trigger] f1[w]) by {
+        if f1[w] is Opened {
+            let i = lemma_act_got(f0, f1, ss, log, n, at, r, m, w);
+            assert(mild_frames(log[i]->Got_p.frames));
+        }
+    }
+    assert forall|i: int| n <= i < log.len() implies (#[trigger] log[i] matches TlsCall::Got { p, .. } ==> quictls::qsg::born_rtt::rtt_quiet(p.frames)) by {
+        if log[i] is Got {
+            let fs = log[i]->Got_p.frames;
+            assert(mild_frames(fs));
+            assert forall|v: int| 0 <= v < fs.len() implies !((#[trigger] fs[v]) is Ack) && !(fs[v] is PathResponse) by {}
+        }
+    }
+}
+
+/// ... where every packet the log took is mild.
 #[verifier::spinoff_prover]
 pub(crate) proof fn lemma_lone_call_none(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ls: Seq<Life>, m: int, c: ConnId, j: int, x: Addr, e: int, a: Seq<Act>)
     requires
@@ -610,7 +754,7 @@ pub(crate) proof fn lemma_lone_call_none(h: Seq<Ev>, cfg: SpecConfig, run: Seq<S
         hears(run[m], units[m], run[m + 1], c),
         homebody(h, whole_of(run, units, m + 1)[j], x),
         0 <= e <= whole_of(run, units, m + 1)[j].len() && whole_of(run, units, m)[j].len() <= e,
-        no_got(run[m + 1].slots[c].q.log, run[m].slots[c].q.log.len() as int),
+        mild_gots(run[m + 1].slots[c].q.log, run[m].slots[c].q.log.len() as int),
     ensures
         !quictls::resets::last_retires(run[m].slots[c].q.h3s.conn, run[m + 1].slots[c].q.h3s.conn),
         same_est(run[m + 1].slots[c].q.h3s.conn.ld.now_state().v.rtt[0], rtt(h, cfg, ls[j], whole_of(run, units, m + 1)[j].take(e), x)),
@@ -623,7 +767,7 @@ pub(crate) proof fn lemma_lone_call_none(h: Seq<Ev>, cfg: SpecConfig, run: Seq<S
     lemma_call_log(p, q, run[m].last_now);
     lemma_lone_none_mild(h, cfg, run, units, m, c, j);
     assert forall|i: int| p.log.len() <= i < q.log.len() implies (#[trigger] q.log[i] matches TlsCall::Got { p, .. } ==> mild_frames(p.frames)) by {
-        reveal(no_got);
+        reveal(mild_gots);
     }
     lemma_new_retires(h, cfg, run, units, m, c);
     reveal(est_before);
@@ -673,12 +817,34 @@ pub(crate) proof fn lemma_lone_call(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecSe
     let log = run[m + 1].slots[c].q.log;
     if exists|k: int| n <= k < log.len() && (#[trigger] log[k]) is Got {
         let k = choose|k: int| n <= k < log.len() && (#[trigger] log[k]) is Got;
-        lemma_lone_call_got(h, cfg, run, units, ls, m, c, j, x, e, a, k);
+        let first = lemma_first_got(log, n, k);
+        lemma_lone_call_got(h, cfg, run, units, ls, m, c, j, x, e, a, first);
+        if mild_gots(log, n) {
+            lemma_lone_call_none(h, cfg, run, units, ls, m, c, j, x, e, a);
+        }
     } else {
-        assert(no_got(log, n)) by {
-            reveal(no_got);
+        assert(mild_gots(log, n)) by {
+            reveal(mild_gots);
         }
         lemma_lone_call_none(h, cfg, run, units, ls, m, c, j, x, e, a);
+    }
+}
+
+/// The first packet from `n`, there being one at `k`.
+pub(crate) proof fn lemma_first_got(log: Seq<TlsCall>, n: int, k: int) -> (i: int)
+    requires
+        0 <= n <= k < log.len(),
+        log[k] is Got,
+    ensures
+        n <= i <= k && log[i] is Got,
+        forall|v: int| n <= v < i ==> !((#[trigger] log[v]) is Got),
+    decreases k - n,
+{
+    if exists|v: int| n <= v < k && (#[trigger] log[v]) is Got {
+        let v = choose|v: int| n <= v < k && (#[trigger] log[v]) is Got;
+        lemma_first_got(log, n, v)
+    } else {
+        k
     }
 }
 
@@ -690,7 +856,7 @@ pub(crate) proof fn lemma_lone_acts(h: Seq<Ev>, cfg: SpecConfig, l: Life, f0: Se
         homebody(h, f1, x),
         f0.len() < e <= f1.len(),
         f1[f0.len() as int] is Opened,
-        forall|v: int| f0.len() <= v < f1.len() && (#[trigger] f1[v]) is Opened ==> v == f0.len(),
+        mild_but(f0, f1, f0.len() as int),
     ensures
         same_est(rtt(h, cfg, l, f1.take(e), x), rtt_acked(h, cfg, l, f0, f1[f0.len() as int], f1[f0.len() as int]->Opened_p.frames.len() as int, x)),
 {
@@ -698,8 +864,9 @@ pub(crate) proof fn lemma_lone_acts(h: Seq<Ev>, cfg: SpecConfig, l: Life, f0: Se
     let k0 = f0.len() as int;
     lemma_home_take(h, b, f1, x);
     assert(mild_from(b, k0 + 1)) by {
+        reveal(mild_but);
         assert forall|v: int| k0 + 1 <= v < b.len() implies mild(#[trigger] b[v]) by {
-            assert(b[v] == f1[v]);
+            assert(b[v] == f1[v] && mild(f1[v]));
         }
     }
     lemma_mild_rtt(h, cfg, l, b, k0 + 1, x);
@@ -935,13 +1102,13 @@ pub(crate) proof fn lemma_lone_heard(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecS
     }
 }
 
-/// Of the entries the call put in the log, the packet at `k` alone, and it has us retire nothing.
+/// The call put packets in the log, the one at `k` among them, and none has us retire anything.
 #[verifier::opaque]
 pub(crate) open spec fn one_kept(o: Seq<TlsCall>, log: Seq<TlsCall>, k: int) -> bool {
     &&& o.len() <= k < log.len() && log[k] is Got
-    &&& forall|i: int| o.len() <= i < log.len() && i != k ==> !((#[trigger] log[i]) is Got)
     &&& log.take(o.len() as int) == o
-    &&& forall|f: int| 0 <= f < log[k]->Got_p.frames.len() ==> !quic::conn::retires(#[trigger] log[k]->Got_p.frames[f])
+    &&& forall|i: int, f: int| o.len() <= i < log.len() && log[i] is Got && 0 <= f < log[i]->Got_p.frames.len() ==> !quic::conn::retires(
+        #[trigger] log[i]->Got_p.frames[f])
 }
 
 proof fn lemma_one_kept(o: Seq<TlsCall>, log: Seq<TlsCall>, n: int, k: int)
@@ -957,9 +1124,15 @@ proof fn lemma_one_kept(o: Seq<TlsCall>, log: Seq<TlsCall>, n: int, k: int)
 {
     reveal(crate::gone_lone::only_got);
     reveal(one_kept);
+    assert forall|i: int, f: int| n <= i < log.len() && log[i] is Got && 0 <= f < log[i]->Got_p.frames.len() implies !quic::conn::retires(
+        #[trigger] log[i]->Got_p.frames[f]) by {
+        if i != k {
+            assert(mild_frames(log[i]->Got_p.frames));
+        }
+    }
 }
 
-/// The last packet processed is that one, which retires nothing.
+/// The last packet processed retires nothing.
 #[verifier::spinoff_prover]
 pub(crate) proof fn lemma_lone_kept(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, m: int, c: ConnId, k: int)
     requires
@@ -981,14 +1154,34 @@ pub(crate) proof fn lemma_lone_kept(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecSe
     assert(quictls::api_spec::qs_link::pkts_told(p) && quictls::api_spec::qs_link::pkts_told(q)) by {
         reveal(crate::client_reset::life_like);
     }
-    lemma_last_got(p.log, q.log, k);
+    let last = lemma_last_from(q.log, k);
+    assert(q.log.take(p.log.len() as int) == p.log);
+    lemma_last_got(p.log, q.log, last);
     assert(quictls::api_spec::qs_link::rx_pkts(p.h3s.conn) == got_pkts(p.log) && quictls::api_spec::qs_link::rx_pkts(q.h3s.conn) == got_pkts(q.log)) by {
         reveal(quictls::api_spec::qs_link::pkts_told);
     }
     let i = q.h3s.conn.rx_log.len() - 1;
     if q.h3s.conn.rx_log.len() > p.h3s.conn.rx_log.len() {
         assert(got_pkts(q.log)[i] == q.h3s.conn.rx_log.last().p);
-        assert(q.h3s.conn.rx_log.last().p == q.log[k]->Got_p);
+        assert(q.h3s.conn.rx_log.last().p == q.log[last]->Got_p);
+    }
+}
+
+/// The last packet, there being one at `k`.
+pub(crate) proof fn lemma_last_from(log: Seq<TlsCall>, k: int) -> (i: int)
+    requires
+        0 <= k < log.len(),
+        log[k] is Got,
+    ensures
+        k <= i < log.len() && log[i] is Got,
+        forall|v: int| i < v < log.len() ==> !((#[trigger] log[v]) is Got),
+    decreases log.len() - k,
+{
+    if exists|v: int| k < v < log.len() && (#[trigger] log[v]) is Got {
+        let v = choose|v: int| k < v < log.len() && (#[trigger] log[v]) is Got;
+        lemma_last_from(log, v)
+    } else {
+        k
     }
 }
 
