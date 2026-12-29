@@ -250,10 +250,11 @@ proof fn lemma_ack_queue_step(h: Seq<Ev>, a: Seq<Act>, r: LdRun, i: int, m: Map<
         }
         lemma_told_on(a, r, i, ys);
         lemma_batches_still(r, i, m);
-        let w = waiting(t.v.backlog);
-        assert forall|n: int| 0 <= n < w.len() && live(t.v, w[n]) implies of_queue(h, b, t, m, #[trigger] w[n]) by {
-            assert(waiting(s.v.backlog)[n] == w[n]);
-            assert(of_queue(h, a, s, m, w[n]));
+        assert forall|bi: int, z: int|
+            0 <= bi < t.v.backlog.len() && 0 <= z < t.v.backlog[bi].records.len() && live(t.v, rec_fate(t.v.backlog, bi, z)) implies of_queue(h, b, t, m,
+                #[trigger] rec_fate(t.v.backlog, bi, z)) by {
+            lemma_queue_from(s, act, t, bi, z);
+            assert(of_queue(h, a, s, m, rec_fate(t.v.backlog, bi, z)));
         }
     }
     lemma_ack_flying(h, a, r, i, m);
@@ -393,8 +394,10 @@ pub proof fn lemma_queue_as(h: Seq<Ev>, a: Seq<Act>, b: Seq<Act>, s: LdState, t:
         assert(age_ok(h, a, s, r.path, r.epoch, xs[x]));
     }
     assert(queue_told(b, t));
-    assert forall|n: int| 0 <= n < waiting(t.v.backlog).len() && live(t.v, waiting(t.v.backlog)[n]) implies of_queue(h, b, t, m, #[trigger] waiting(t.v.backlog)[n]) by {
-        assert(of_queue(h, a, s, m, waiting(s.v.backlog)[n]));
+    assert forall|bi: int, z: int|
+        0 <= bi < t.v.backlog.len() && 0 <= z < t.v.backlog[bi].records.len() && live(t.v, rec_fate(t.v.backlog, bi, z)) implies of_queue(h, b, t, m,
+            #[trigger] rec_fate(t.v.backlog, bi, z)) by {
+        assert(of_queue(h, a, s, m, rec_fate(s.v.backlog, bi, z)));
     }
     assert forall|k: PacketKind, y: int| 0 <= y < t.fl[sp(k)].len() implies of_queue(h, b, t, m, as_fate(k, #[trigger] t.fl[sp(k)][y])) by {
         assert(of_queue(h, a, s, m, as_fate(k, s.fl[sp(k)][y])));

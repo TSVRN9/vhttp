@@ -32,7 +32,7 @@ use quic::api_spec::ld_persist::{loses_at, ordered, theorem_persistent};
 use quic::api_spec::ld_rtt::{declares, lemma_sents_eliciting};
 #[cfg(verus_keep_ghost)]
 use quic::api_spec::ld_run::{ld_ok, sents};
-use quic::api_spec::conn_api::{SpecPathRtt, SpecRecBatch, SpecRecovery, SpecRecord};
+use quic::api_spec::conn_api::{SpecPathCc, SpecPathRtt, SpecRecBatch, SpecRecovery, SpecRecord};
 use quic::api_spec::ld_run::LdRun;
 #[cfg(verus_keep_ghost)]
 use quic::api_spec::ld_sent::elic;
@@ -108,6 +108,8 @@ proof fn lemma_tab_found(h: Seq<Ev>, a: Seq<Act>, r: LdRun, fs: Seq<Flown>, m: M
         m.contains_key(r.at(u).fl[sp(k)][y].path),
         found_at(h, a, r, m[r.at(u).fl[sp(k)][y].path], k, r.at(u).fl[sp(k)][y], o),
         o.0 < n_sent(r, v),
+        sents(r.steps)[o.0].1.path == r.at(u).fl[sp(k)][y].path && sents(r.steps)[o.0].1.epoch == r.at(u).fl[sp(k)][y].epoch,
+        sents(r.steps)[o.0].0 == k && sents(r.steps)[o.0].1.pn == r.at(u).fl[sp(k)][y].pn,
 {
     lemma_abreast_elic(h, a, r, fs, m);
     assert(ld_ok(r) && flights(h, a).is_prefix_of(fs) && fs.len() == sents(r.steps).len()) by {
@@ -126,6 +128,7 @@ proof fn lemma_tab_found(h: Seq<Ev>, a: Seq<Act>, r: LdRun, fs: Seq<Flown>, m: M
     assert(s.1.time == quic::api_spec::ld_run::after_acked(s.1).time && q.time == quic::api_spec::ld_run::after_acked(q).time);
     assert(s.1.path_datagram == quic::api_spec::ld_run::after_acked(s.1).path_datagram && q.path_datagram == quic::api_spec::ld_run::after_acked(q).path_datagram);
     assert(s.1.path == quic::api_spec::ld_run::after_acked(s.1).path && q.path == quic::api_spec::ld_run::after_acked(q).path);
+    assert(s.1.epoch == quic::api_spec::ld_run::after_acked(s.1).epoch && q.epoch == quic::api_spec::ld_run::after_acked(q).epoch);
     (n, i)
 }
 
@@ -172,10 +175,82 @@ pub open spec fn counted_at(b: Seq<Act>, c: SpecRecBatch, x: Addr) -> bool {
     &&& forall|y: int, n: int| 0 <= y < c.records.len() - 1 && 0 <= n < b.len() && (#[trigger] b[n]) == (Act::Persist { to: x }) ==> !is_counted(b.take(n), k, (#[trigger] c.records[y]).pn)
 }
 
-/// A packet of the batch's path `q`, of the path's current epoch `e`, left after its address was last confirmed (RFC 9000 §9.4).
-pub open spec fn fresh(h: Seq<Ev>, a: Seq<Act>, b: SpecRecBatch, e: u32, q: PathId, x: Addr) -> bool {
-    forall|i: int| 0 <= i < pkts(h, a).len() && (#[trigger] pkts(h, a)[i]).to == x && (exists|y: int| 0 <= y < b.records.len() && (#[trigger] b.records[y]).pn == pkts(h, a)[i].pn
-        && b.records[y].epoch == e && b.records[y].path == q) ==> !too_old(h, a, pkts(h, a)[i])
+/// Of the record `y` of space `k`: no packet sent as it says left before its address was confirmed, or its path forgotten, unless its
+/// path is past `y`'s epoch in `cc` (RFC 9000 §9.4).
+pub open spec fn vouched(h: Seq<Ev>, a: Seq<Act>, r: LdRun, cc: Map<PathId, SpecPathCc>, k: PacketKind, y: SpecRecord) -> bool {
+    &&& cc.contains_key(y.path) && y.epoch <= cc[y.path].epoch
+    &&& forall|x: int, i: int| #[trigger] placed(h, a, x, i) && x < sents(r.steps).len() && sents(r.steps)[x].0 == k && sents(r.steps)[x].1.pn == y.pn
+        && sents(r.steps)[x].1.path == y.path && sents(r.steps)[x].1.epoch == y.epoch && too_old(h, a, pkts(h, a)[i]) ==> cc.contains_key(y.path) && y.epoch
+        < cc[y.path].epoch
+}
+
+/// ... of each record of the batch `b`.
+pub open spec fn tagged(h: Seq<Ev>, a: Seq<Act>, r: LdRun, cc: Map<PathId, SpecPathCc>, b: SpecRecBatch) -> bool {
+    forall|n: int| 0 <= n < b.records.len() ==> vouched(h, a, r, cc, space_kind(b.space), #[trigger] b.records[n])
+}
+
+/// A `Persist` leaves it.
+pub proof fn lemma_tagged_persist(h: Seq<Ev>, a: Seq<Act>, to: Addr, r: LdRun, cc: Map<PathId, SpecPathCc>, b: SpecRecBatch)
+    requires
+        tagged(h, a, r, cc, b),
+    ensures
+        tagged(h, a.push(Act::Persist { to }), r, cc, b),
+{
+    let g = a.push(Act::Persist { to });
+    let k = space_kind(b.space);
+    assert(g.drop_last() =~= a);
+    assert(pkts(h, g) == pkts(h, a) && flights(h, g) == flights(h, a));
+    assert forall|n: int| 0 <= n < b.records.len() implies vouched(h, g, r, cc, k, #[trigger] b.records[n]) by {
+        let y = b.records[n];
+        assert(vouched(h, a, r, cc, k, y));
+        assert forall|x: int, i: int| #[trigger] placed(h, g, x, i) && x < sents(r.steps).len() && sents(r.steps)[x].0 == k && sents(r.steps)[x].1.pn
+            == y.pn && sents(r.steps)[x].1.path == y.path && sents(r.steps)[x].1.epoch == y.epoch && too_old(h, g, pkts(h, g)[i]) implies cc.contains_key(
+            y.path) && y.epoch < cc[y.path].epoch by {
+            assert(placed(h, a, x, i));
+            if !too_old(h, a, pkts(h, a)[i]) {
+                lemma_young_persist(h, a, to, pkts(h, a)[i]);
+            }
+        }
+    }
+}
+
+/// What fits recovery's state after `u` steps.
+#[verifier::spinoff_prover]
+proof fn lemma_fit_state(r: LdRun, u: int)
+    requires
+        ld_ok(r),
+        0 <= u < r.steps.len(),
+    ensures
+        quic::api_spec::ld_run::ld_fit(r.at(u)),
+{
+    reveal(ld_ok);
+    if u == 0 {
+        quic::api_spec::ld_run::lemma_ld_init_fit(r.first);
+    } else {
+        assert(quic::api_spec::ld_run::ld_fit(r.steps[u - 1].to));
+    }
+}
+
+/// A record in flight is on a path that recovery keeps.
+#[verifier::spinoff_prover]
+pub proof fn lemma_flight_path(r: LdRun, u: int, k: PacketKind, y: int)
+    requires
+        ld_ok(r),
+        0 <= u < r.steps.len(),
+        0 <= y < r.at(u).fl[sp(k)].len(),
+    ensures
+        r.at(u).v.rtt.contains_key(r.at(u).fl[sp(k)][y].path),
+{
+    lemma_fit_state(r, u);
+    quic::api_spec::ld_fate::lemma_fit(r, u);
+    assert(r.at(u).v.cc.contains_key(r.at(u).fl[sp(k)][y].path)) by {
+        reveal(quic::api_spec::ld_run::ld_fit);
+        assert(quic::rec_link::store_link(r.at(u).v, k, r.at(u).fl[sp(k)]));
+        assert(quic::rec_link::recs_fit(r.at(u).v, r.at(u).fl[sp(k)]));
+    }
+    assert(r.at(u).v.cc.dom() == r.at(u).v.rtt.dom()) by {
+        reveal(quic::api::recovery::rec_inv);
+    }
 }
 
 /// Step `v` declares persistent congestion on path `q`: the acts `a`, which stand where that step does, show it of the address `m[q]`.
@@ -190,10 +265,9 @@ pub proof fn lemma_tab_shown(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, 
         declares(r.at(v), r.steps[v].act, r.at(v + 1).v, q),
         floored(r, v),
         ordered(r.at(v)),
-        forall|u: int| 0 <= u < v ==> (#[trigger] r.at(u)).v.rtt.contains_key(q),
         level(h, cfg, l, a, m[q], r.at(v + 1).v.rtt[q], r.steps[v].act->Pump_mad),
         counted_at(a, r.at(v).v.backlog[0], m[q]),
-        fresh(h, a, r.at(v).v.backlog[0], r.at(v + 1).v.cc[q].epoch, q, m[q]),
+        tagged(h, a, r, r.at(v + 1).v.cc, r.at(v).v.backlog[0]),
     ensures
         lasts_anew(h, cfg, l, a, m[q]),
 {
@@ -227,10 +301,14 @@ pub proof fn lemma_tab_shown(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, 
         reveal(known);
         assert(loses_at(r, u, k, y) && loses_at(r, u, k, z));
     }
-    assert(!too_old(h, a, xs[i]));
+    assert(!too_old(h, a, xs[i])) by {
+        assert(placed(h, a, o.0, i));
+        assert(vouched(h, a, r, t.cc, space_kind(c.space), c.records[y]));
+        assert(space_kind(c.space) == k);
+    }
     reveal(level);
     assert(pc_duration(est_of(a, k, p2.pn), mad) == est_dur(r.at(u).v.rtt, q, mad)) by {
-        assert(r.at(u).v.rtt.contains_key(q));
+        lemma_flight_path(r, u, k, z);
         lemma_est_dur(r.at(u).v.rtt, q, mad);
     }
     assert(persistent_loss(h, cfg, l, a, x, i, j));
@@ -273,11 +351,8 @@ proof fn lemma_young_persist(h: Seq<Ev>, a: Seq<Act>, to: Addr, x: Pkt)
 pub open spec fn ripe(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, r: LdRun, v: int, m: Map<PathId, Addr>) -> bool {
     let (s, t) = (r.at(v), r.at(v + 1).v);
     let (b, mad) = (s.v.backlog[0], r.steps[v].act->Pump_mad);
-    forall|q: PathId| #[trigger] persists_on(t, b, mad, q) && m.contains_key(q) ==> {
-        &&& level(h, cfg, l, a, m[q], t.rtt[q], mad)
-        &&& forall|u: int| 0 <= u < v ==> (#[trigger] r.at(u)).v.rtt.contains_key(q)
-        &&& fresh(h, a, b, t.cc[q].epoch, q, m[q])
-    }
+    &&& tagged(h, a, r, t.cc, b)
+    &&& forall|q: PathId| #[trigger] persists_on(t, b, mad, q) && m.contains_key(q) ==> level(h, cfg, l, a, m[q], t.rtt[q], mad)
 }
 
 /// The acts after the first `n` records of the batch: each `Persist` shown, and the run facts that they leave alone.
@@ -290,12 +365,12 @@ pub open spec fn shown_upto(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, r
     &&& abreast(h, g, r, fs, m)
     &&& pkts(h, g) == pkts(h, a) && flights(h, g) == flights(h, a) && tls(h, cfg, l, g) == tls(h, cfg, l, a)
     &&& known(g, r, v)
+    &&& tagged(h, g, r, t.cc, b)
     &&& forall|y: int| 0 <= y < b.records.len() ==> is_counted(g, space_kind(b.space), (#[trigger] b.records[y]).pn)
     // no `Persist` since the step's own acts but to the paths of the first `n` records
     &&& forall|q: PathId| #[trigger] persists_on(t, b, mad, q) && m.contains_key(q) && (forall|i: int| 0 <= i < n ==> (#[trigger] b.records[i]).path != q) ==> {
         &&& level(h, cfg, l, g, m[q], t.rtt[q], mad)
         &&& counted_at(g, b, m[q])
-        &&& fresh(h, g, b, t.cc[q].epoch, q, m[q])
     }
 }
 
@@ -339,19 +414,17 @@ proof fn lemma_shown_next(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, r: 
         assert forall|p: PathId| #[trigger] persists_on(t, b, mad, p) && m.contains_key(p) && (forall|i: int| 0 <= i < n + 1 ==> (#[trigger] b.records[i]).path != p) implies {
             &&& level(h, cfg, l, g2, m[p], t.rtt[p], mad)
             &&& counted_at(g2, b, m[p])
-            &&& fresh(h, g2, b, t.cc[p].epoch, p, m[p])
         } by {
             assert(b.records[n].path != p);
             assert(m[p] != m[q]);
             assert forall|i: int| 0 <= i < n implies (#[trigger] b.records[i]).path != p by {}
-            lemma_other_after(h, cfg, l, g, m[q], b, t.cc[p].epoch, p, m[p], t.rtt[p], mad);
+            lemma_other_after(h, cfg, l, g, m[q], b, m[p], t.rtt[p], mad);
         }
     } else {
         assert(persist_acts(t, b, mad, m, n + 1) == persist_acts(t, b, mad, m, n));
         assert forall|p: PathId| #[trigger] persists_on(t, b, mad, p) && m.contains_key(p) && (forall|i: int| 0 <= i < n + 1 ==> (#[trigger] b.records[i]).path != p) implies {
             &&& level(h, cfg, l, g, m[p], t.rtt[p], mad)
             &&& counted_at(g, b, m[p])
-            &&& fresh(h, g, b, t.cc[p].epoch, p, m[p])
         } by {
             assert forall|i: int| 0 <= i < n implies (#[trigger] b.records[i]).path != p by {}
         }
@@ -360,27 +433,18 @@ proof fn lemma_shown_next(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, r: 
 
 /// A `Persist` to one address leaves what another path's `Persist` needs.
 #[verifier::spinoff_prover]
-proof fn lemma_other_after(h: Seq<Ev>, cfg: SpecConfig, l: Life, g: Seq<Act>, to: Addr, b: SpecRecBatch, ep: u32, p: PathId, x: Addr, e: SpecPathRtt, mad: u64)
+proof fn lemma_other_after(h: Seq<Ev>, cfg: SpecConfig, l: Life, g: Seq<Act>, to: Addr, b: SpecRecBatch, x: Addr, e: SpecPathRtt, mad: u64)
     requires
         to != x,
         level(h, cfg, l, g, x, e, mad),
         counted_at(g, b, x),
-        fresh(h, g, b, ep, p, x),
     ensures
         level(h, cfg, l, g.push(Act::Persist { to }), x, e, mad),
         counted_at(g.push(Act::Persist { to }), b, x),
-        fresh(h, g.push(Act::Persist { to }), b, ep, p, x),
 {
     let g2 = g.push(Act::Persist { to });
     lemma_level_other(h, cfg, l, g, to, x, e, mad);
     lemma_counted_other(g, to, b, x);
-    assert(g2.drop_last() =~= g);
-    assert(pkts(h, g2) == pkts(h, g));
-    assert forall|i: int| 0 <= i < pkts(h, g2).len() && (#[trigger] pkts(h, g2)[i]).to == x && (exists|j: int| 0 <= j < b.records.len() && (#[trigger] b.records[j]).pn == pkts(h, g2)[i].pn
-        && b.records[j].epoch == ep && b.records[j].path == p) implies !too_old(h, g2, pkts(h, g2)[i]) by {
-        assert(pkts(h, g2)[i] == pkts(h, g)[i]);
-        lemma_young_persist(h, g, to, pkts(h, g)[i]);
-    }
 }
 
 /// The `Persist` of a declared path `q`, after acts that are ripe for it: shown, and the run facts stay.
@@ -405,8 +469,7 @@ proof fn lemma_shown_one(h: Seq<Ev>, cfg: SpecConfig, l: Life, g: Seq<Act>, r: L
         forall|y: int| 0 <= y < r.at(v).v.backlog[0].records.len() ==> is_counted(g, space_kind(r.at(v).v.backlog[0].space), (#[trigger] r.at(v).v.backlog[0].records[y]).pn),
         level(h, cfg, l, g, m[q], r.at(v + 1).v.rtt[q], r.steps[v].act->Pump_mad),
         counted_at(g, r.at(v).v.backlog[0], m[q]),
-        fresh(h, g, r.at(v).v.backlog[0], r.at(v + 1).v.cc[q].epoch, q, m[q]),
-        forall|u: int| 0 <= u < v ==> (#[trigger] r.at(u)).v.rtt.contains_key(q),
+        tagged(h, g, r, r.at(v + 1).v.cc, r.at(v).v.backlog[0]),
     ensures
         ({
             let g2 = g.push(Act::Persist { to: m[q] });
@@ -415,6 +478,7 @@ proof fn lemma_shown_one(h: Seq<Ev>, cfg: SpecConfig, l: Life, g: Seq<Act>, r: L
             &&& abreast(h, g2, r, fs, m)
             &&& pkts(h, g2) == pkts(h, g) && flights(h, g2) == flights(h, g) && tls(h, cfg, l, g2) == tls(h, cfg, l, g)
             &&& known(g2, r, v)
+            &&& tagged(h, g2, r, r.at(v + 1).v.cc, b)
             &&& forall|y: int| 0 <= y < b.records.len() ==> is_counted(g2, space_kind(b.space), (#[trigger] b.records[y]).pn)
         }),
 {
@@ -425,6 +489,7 @@ proof fn lemma_shown_one(h: Seq<Ev>, cfg: SpecConfig, l: Life, g: Seq<Act>, r: L
     assert(declares(s, r.steps[v].act, t, q));
     lemma_tab_shown(h, cfg, l, g, r, v, fs, m, q);
     lemma_lasting_push_one(h, cfg, l, g, m[q]);
+    lemma_tagged_persist(h, g, m[q], r, t.cc, b);
     assert(g2.drop_last() =~= g);
     assert(pkts(h, g2) == pkts(h, g) && flights(h, g2) == flights(h, g) && tls(h, cfg, l, g2) == tls(h, cfg, l, g));
     assert(abreast(h, g2, r, fs, m)) by {
@@ -550,8 +615,7 @@ pub proof fn lemma_tab_step_lasting(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq
                 &&& ordered(s)
                 &&& batch_known(s.v, m)
                 &&& known(a1, r, v)
-                &&& counted_anew(a1, s.v.backlog[0])
-                &&& ripe(h, cfg, l, a1, r, v, m)
+                &&& s.v.backlog[0].lost && s.v.backlog[0].next + 1 >= s.v.backlog[0].records.len() ==> counted_anew(a1, s.v.backlog[0]) && ripe(h, cfg, l, a1, r, v, m)
             }
         }),
     ensures
