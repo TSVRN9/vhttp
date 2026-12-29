@@ -76,6 +76,7 @@ proof fn lemma_took_it(h: Seq<Ev>, cfg: SpecConfig, m: Life, s: int)
 {
     let a = m.acts.drop_last();
     assert(took_last(a, s));
+    assert(crate::gone_first::took_far(a, s));
 }
 
 /// It was kept from the packet on: for the whole packet's period, if it is an application's close.

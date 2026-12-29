@@ -54,6 +54,8 @@ use quictls::api_spec::qs_step::*;
 use quictls::api_spec::qs_tls::tls_fold;
 use quictls::api_spec::qs_view::{SpecQuicServer, SpecRand};
 use quictls::api_spec::tls_broke::unfed;
+#[cfg(verus_keep_ghost)]
+use crate::gone_first::{fed_first_app, lemma_led_order};
 use quictls::ends::*;
 use quictls::glue::TlsCall;
 use quictls::qsg::heard_lead::{deaf_after, deaf_frames, lemma_lead_heard};
@@ -70,8 +72,9 @@ pub open spec fn ackless_act(x: Act) -> bool {
     x matches Act::Opened { p, .. } && forall|i: int| 0 <= i < p.frames.len() ==> !((#[trigger] p.frames[i]) is Ack)
 }
 
-/// Act `s` of `a` is the last packet taken, and act `n` before it the first of its datagram; all between are that datagram's packets, those
-/// after the first with no ACK frame; and a datagram of ours went out after any bytes for TLS before.
+/// Act `s` of `a` is the last packet taken, and act `n` before it the first of its datagram; all between are that datagram's
+/// packets, those after the first with no ACK frame; and, if the first is a 1-RTT packet, a datagram of ours went out after any bytes for TLS
+/// before. Bytes for TLS that no datagram followed excuse nothing before an Initial or a Handshake packet.
 #[verifier::opaque]
 pub open spec fn led_last(a: Seq<Act>, n: int, s: int) -> bool {
     &&& 0 < n < s < a.len() && !works_on(a, s + 1)
@@ -79,7 +82,7 @@ pub open spec fn led_last(a: Seq<Act>, n: int, s: int) -> bool {
     &&& forall|i: int| 0 <= i < n && dgram_of(#[trigger] a[i]) is Some ==> dgram_of(a[i]) != dgram_of(a[n])
     &&& forall|i: int| n <= i <= s ==> (#[trigger] a[i]) is Opened && dgram_of(a[i]) == dgram_of(a[n])
     &&& forall|i: int| n < i <= s ==> ackless_act(#[trigger] a[i])
-    &&& forall|i: int| 0 <= i < n && (#[trigger] a[i]) is Tls ==> exists|k: int| i < k < n && (#[trigger] a[k]) is Sent
+    &&& forall|i: int| 0 <= i < n && (#[trigger] a[i]) is Tls && a[n]->Opened_p.kind is OneRtt ==> exists|k: int| i < k < n && (#[trigger] a[k]) is Sent
 }
 
 /// The connection was ended by such a packet (`closed_by_packet` of one that is not its datagram's first).
@@ -105,7 +108,7 @@ pub open spec fn led_blind(h: Seq<Ev>, a: Seq<Act>, v: int, u: int, x: Addr) -> 
     &&& 0 < v < u < a.len() && a[v] is Opened && a[u] is Opened && !works_on(a, u + 1)
     &&& forall|t: int| u < t < a.len() ==> !heard_act(#[trigger] a[t])
     &&& forall|t: int| 0 <= t < v && dgram_of(#[trigger] a[t]) is Some ==> dgram_of(a[t]) != dgram_of(a[v])
-    &&& forall|t: int| 0 <= t < v && (#[trigger] a[t]) is Tls ==> exists|k: int| t < k < v && (#[trigger] a[k]) is Sent
+    &&& forall|t: int| 0 <= t < v && (#[trigger] a[t]) is Tls && a[v]->Opened_p.kind is OneRtt ==> exists|k: int| t < k < v && (#[trigger] a[k]) is Sent
     &&& forall|t: int| v <= t <= u && !is_rec(#[trigger] a[t]) ==> a[t] is Opened && dgram_of(a[t]) == dgram_of(a[v])
     &&& forall|t: int| v < t <= u && !is_rec(#[trigger] a[t]) ==> ackless_act(a[t])
 }
@@ -178,9 +181,10 @@ proof fn lemma_led_blind(h: Seq<Ev>, a: Seq<Act>, g: Seq<Act>, n: int, s: int, x
         let k = lemma_back(a, g, v, n, t);
         assert(dgram_of(g[k]) is Some);
     }
-    assert forall|t: int| 0 <= t < v && (#[trigger] a[t]) is Tls implies exists|k: int| t < k < v && (#[trigger] a[k]) is Sent by {
+    assert forall|t: int| 0 <= t < v && (#[trigger] a[t]) is Tls && a[v]->Opened_p.kind is OneRtt implies exists|k: int| t < k < v && (#[trigger] a[k]) is Sent by {
         let i = lemma_back(a, g, v, n, t);
-        assert(g[i] is Tls);
+        assert(blank(a[v]) == blank(g[n]));
+        assert(g[i] is Tls && g[n]->Opened_p.kind is OneRtt);
         let k = choose|k: int| i < k < n && (#[trigger] g[k]) is Sent;
         let w = lemma_place(a, g, k);
         lemma_place_order(a, g, i, k, t, w);
@@ -237,7 +241,7 @@ proof fn lemma_back_same(g: Seq<Act>, k: int, n: int, a: Seq<Act>, t: int)
 // =====================================================================================================================
 
 /// The entry of the act `t` of a log's.
-proof fn lemma_log_at(log: Seq<TlsCall>, n: int, k: int, at: int, r: int, m: nat, t: int) -> (e: int)
+pub(crate) proof fn lemma_log_at(log: Seq<TlsCall>, n: int, k: int, at: int, r: int, m: nat, t: int) -> (e: int)
     requires
         0 <= n && k <= log.len(),
         0 <= t < log_acts(log, n, k, at, r, m).len(),
@@ -259,7 +263,7 @@ proof fn lemma_log_at(log: Seq<TlsCall>, n: int, k: int, at: int, r: int, m: nat
 }
 
 /// The acts grow with the entries.
-proof fn lemma_log_longer(log: Seq<TlsCall>, n: int, i: int, j: int, at: int, r: int, m: nat)
+pub(crate) proof fn lemma_log_longer(log: Seq<TlsCall>, n: int, i: int, j: int, at: int, r: int, m: nat)
     requires
         0 <= n <= i <= j <= log.len(),
     ensures
@@ -582,6 +586,7 @@ proof fn lemma_led_shape(h: Seq<Ev>, old: SpecServer, unit: Unit, new: SpecServe
         }
         lemma_in_before(old.hist, w.ls[j].acts, v);
     }
+    lemma_led_order(old, unit, new, c, at, rd, len as nat);
     lemma_led_acts(h, a, b, ys, ss, len, v, u, at, x);
     if unit is Datagram {
         assert(b.skip(len).len() == b.len() - len && (ys + ss).len() == ys.len() + ss.len());
@@ -601,6 +606,7 @@ proof fn lemma_led_acts(h: Seq<Ev>, a: Seq<Act>, b: Seq<Act>, ys: Seq<Act>, ss: 
         forall|t: int| 0 <= t < ss.len() ==> is_said(#[trigger] ss[t]),
         forall|t: int| 0 <= t < ys.len() ==> (#[trigger] ys[t]) is Tls || dgram_of(ys[t]) == Some(at),
         homebody(h, b, x),
+        fed_first_app(ys),
     ensures
         0 <= u - len < ys.len(),
         dgram_of(a[v]) == Some(at),
@@ -781,7 +787,7 @@ proof fn lemma_led_dgram(h: Seq<Ev>, cfg: SpecConfig, l: Life, q: Seq<Act>, y: A
 }
 
 /// A call's log goes on.
-proof fn lemma_led_grew(s: SpecSlot, d: Seq<u8>, from: Addr, now: u64, rnd: SpecRand, n: SpecSlot)
+pub(crate) proof fn lemma_led_grew(s: SpecSlot, d: Seq<u8>, from: Addr, now: u64, rnd: SpecRand, n: SpecSlot)
     requires
         exists|path: PathId, ev: Seq<AppEvent>| path_of(s, from, path, n) && #[trigger] receive_step(s.q, d, path, now, rnd, n.q, ev),
     ensures
@@ -839,6 +845,7 @@ proof fn lemma_led_places(h: Seq<Ev>, a: Seq<Act>, b: Seq<Act>, ys: Seq<Act>, ss
         b.skip(len) == ys + ss,
         forall|t: int| 0 <= t < ss.len() ==> is_said(#[trigger] ss[t]),
         forall|t: int| 0 <= t < ys.len() ==> (#[trigger] ys[t]) is Tls || dgram_of(ys[t]) == Some(at),
+        fed_first_app(ys),
     ensures
         u - len < ys.len(),
         dgram_of(a[v]) == Some(at),
@@ -864,6 +871,8 @@ proof fn lemma_led_places(h: Seq<Ev>, a: Seq<Act>, b: Seq<Act>, ys: Seq<Act>, ss
         if v > len {
             assert(b[len] == a[len] && b[len] == ys[0]);
             if a[len] is Tls {
+                assert(a[v] == b[v] && b[v] == ys[v - len]);
+                assert(a[v] is Opened && ys[0] is Tls);
                 let k = choose|k: int| len < k < v && (#[trigger] a[k]) is Sent;
                 assert(a[k] == b[k]);
                 assert(b[k] == ys[k - len]);
