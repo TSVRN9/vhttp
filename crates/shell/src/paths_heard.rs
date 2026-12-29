@@ -340,7 +340,7 @@ proof fn lemma_dg_on(old: SpecServer, u: Unit, new: SpecServer, c: ConnId)
 
 /// What the call that took the datagram says of the connection's history and log (RFC 9002 §6.1.2).
 #[verifier::spinoff_prover]
-proof fn lemma_dg_call(h: Seq<Ev>, cfg: SpecConfig, old: SpecServer, u: Unit, new: SpecServer, c: ConnId)
+pub proof fn lemma_dg_call(h: Seq<Ev>, cfg: SpecConfig, old: SpecServer, u: Unit, new: SpecServer, c: ConnId)
     requires
         unit_turn(old, u),
         old.hist.is_prefix_of(h),

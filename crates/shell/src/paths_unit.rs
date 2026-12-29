@@ -478,7 +478,7 @@ proof fn lemma_led_cat(r: LdRun, i: int, j: int, k: int)
 }
 
 /// Steps that are not loud say nothing.
-proof fn lemma_run_silent(r: LdRun, m: Map<PathId, Addr>, i: int, j: int)
+pub proof fn lemma_run_silent(r: LdRun, m: Map<PathId, Addr>, i: int, j: int)
     requires
         0 <= i <= j <= r.steps.len(),
         forall|v: int| i <= v < j ==> !loud((#[trigger] r.steps[v]).act),
@@ -1059,7 +1059,7 @@ proof fn lemma_idle_level(g: Dg, k: int, d: LdRun, e: LdRun, a: Seq<Act>, z: Seq
 
 /// Steps that say nothing keep the ledger.
 #[verifier::spinoff_prover]
-proof fn lemma_judge_idle(h: Seq<Ev>, a: Seq<Act>, r: LdRun, i: int, j: int, m: Map<PathId, Addr>)
+pub proof fn lemma_judge_idle(h: Seq<Ev>, a: Seq<Act>, r: LdRun, i: int, j: int, m: Map<PathId, Addr>)
     requires
         ledger(h, a, r, i, m),
         i <= j <= r.steps.len(),

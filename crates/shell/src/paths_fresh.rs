@@ -42,6 +42,44 @@ use crate::paths_resp::frame_agree;
 #[cfg(verus_keep_ghost)]
 use crate::amps::asked_to;
 use quic::frame::SpecFrame;
+#[cfg(verus_keep_ghost)]
+use quic::api_spec::ld_after::{lemma_frames_grew, lemma_idle_grew};
+#[cfg(verus_keep_ghost)]
+use quic::api_spec::ld_run::{lemma_grew_refl, lemma_grew_trans};
+#[cfg(verus_keep_ghost)]
+use quic::api_spec::ld_frames::of_kind;
+#[cfg(verus_keep_ghost)]
+use crate::home_fired::lemma_prefix_ok;
+use crate::paths_unit::{Dg, lemma_judge_idle, lemma_run_silent, loud};
+#[cfg(verus_keep_ghost)]
+use crate::paths_heard::{dg_at, dg_path, lemma_dg_call, lemma_runs_make, slot_table_ok};
+#[cfg(verus_keep_ghost)]
+use crate::slot_paths::{addrs_apart, slot_on_paths};
+#[cfg(verus_keep_ghost)]
+use crate::paths_walk::no_path;
+#[cfg(verus_keep_ghost)]
+use crate::paths_packet::ledger;
+#[cfg(verus_keep_ghost)]
+use crate::home_unit::hears;
+#[cfg(verus_keep_ghost)]
+use crate::home_ack::apart_all;
+#[cfg(verus_keep_ghost)]
+use quic::api_spec::conn_paths::{conn_paths, lemma_conn_paths};
+#[cfg(verus_keep_ghost)]
+use quic::api_spec::evict::slots;
+#[cfg(verus_keep_ghost)]
+use quic::api_spec::ld_after::lemma_no_start;
+#[cfg(verus_keep_ghost)]
+use quic::api_spec::ld_heard::ld_on;
+#[cfg(verus_keep_ghost)]
+use quic::api_spec::ld_resp::lemma_end_has;
+#[cfg(verus_keep_ghost)]
+use quic::api_spec::ld_rtt::lemma_idle_count;
+#[cfg(verus_keep_ghost)]
+use quictls::api_spec::qs_tls::tls_fold;
+#[cfg(verus_keep_ghost)]
+use crate::master::acts::ev_peer;
+use quic::route::ConnId;
 use quictls::glue::TlsCall;
 use quic::api_spec::ld_run::{LdAct, LdRun, LdState};
 use quic::datagram::PathId;
@@ -379,6 +417,7 @@ pub proof fn lemma_split_view(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>,
         path_unmet(h, cfg, l, a, from),
     ensures
         ld_idle(e, c),
+        c.now_state().clock == e.now_state().clock,
         view_all(h, cfg, l, a, c.now_state(), m0.insert(path, from)),
 {
     assert(gap(e, c, p, q, hs, path));
@@ -473,6 +512,255 @@ pub proof fn lemma_new_agree(h: Seq<Ev>, a: Seq<Act>, e: LdRun, c: LdRun, p: Pat
             assert(q.has(hs) ==> p.has(hs));
         }
     }
+}
+
+/// The state and table a chain that gains `path` splits at (`lemma_chain_split`).
+pub open spec fn splits(s: (LdRun, Paths, int), ts: Seq<(LdRun, Paths)>, e: LdRun, r: LdRun, p: Paths, t: Paths, b: Seq<TlsCall>, i: nat, now: u64, hs: PathId, path: PathId) -> bool {
+    &&& may_gap(e, s.0, p, s.1, hs, path)
+    &&& s.1.has(path)
+    &&& 0 < s.2 <= ts.len()
+    &&& chain_of(cut_to(ts, s.0, s.1, s.2), s.0, r, s.1, t, b, i, now, hs, path)
+    &&& cut_to(ts, s.0, s.1, s.2)[0] == (s.0, s.1)
+}
+
+/// `g`, of a datagram whose path it did not have, begun at the split: its entries from there have the path.
+pub open spec fn new_of(g: Dg, p: Paths, t: Paths) -> Dg {
+    let s = choose|s: (LdRun, Paths, int)| splits(s, g.ts, g.c, g.r, p, t, g.log, g.n0, g.now, g.hs, g.path);
+    Dg { c: s.0, ts: cut_to(g.ts, s.0, s.1, s.2), ..g }
+}
+
+/// Every entry of a chain takes recovery's history on.
+#[verifier::spinoff_prover]
+proof fn lemma_chain_grew(ts: Seq<(LdRun, Paths)>, b: Seq<TlsCall>, i: nat, now: u64, j: int)
+    requires
+        i <= b.len(),
+        ts.len() == b.len() - i + 1,
+        forall|x: int| 0 <= x < b.len() - i ==> entry_ran(ts[x].0, (#[trigger] ts[x + 1]).0, b.take(i + x), b[i + x], now),
+        0 <= j <= b.len() - i,
+    ensures
+        ts.last().0.grew(ts[j].0),
+    decreases b.len() - i - j,
+{
+    if j == b.len() - i {
+        lemma_grew_refl(ts[j].0);
+    } else {
+        lemma_chain_grew(ts, b, i, now, j + 1);
+        assert(entry_ran(ts[j].0, ts[j + 1].0, b.take(i + j), b[i + j], now));
+        match b[i + j] {
+            TlsCall::Got { p, seen, .. } => {
+                lemma_frames_grew(ts[j].0, ts[j + 1].0, of_kind(p.kind, p.frames), now, ack_tp_in(b.take(i + j).take(seen as int)));
+            },
+            _ => {
+                lemma_idle_grew(ts[j].0, ts[j + 1].0);
+            },
+        }
+        lemma_grew_trans(ts[j].0, ts[j + 1].0, ts.last().0);
+    }
+}
+
+/// What a chain's table has at its `j`th state it has at the end.
+#[verifier::spinoff_prover]
+proof fn lemma_chain_keeps(ts: Seq<(LdRun, Paths)>, b: Seq<TlsCall>, i: nat, now: u64, hs: PathId, path: PathId, j: int, x: PathId)
+    requires
+        i <= b.len(),
+        ts.len() == b.len() - i + 1,
+        forall|y: int| 0 <= y < b.len() - i ==> entry_moved(ts[y].0, (#[trigger] ts[y + 1]).0, ts[y].1, ts[y + 1].1, b.take(i + y), b[i + y], now, hs, path),
+        0 <= j <= b.len() - i,
+        ts[j].1.has(x),
+    ensures
+        ts.last().1.has(x),
+    decreases b.len() - i - j,
+{
+    if j < b.len() - i {
+        assert(entry_moved(ts[j].0, ts[j + 1].0, ts[j].1, ts[j + 1].1, b.take(i + j), b[i + j], now, hs, path));
+        match b[i + j] {
+            TlsCall::Got { p, seen, .. } => {
+                lemma_end_has(ts[j].0, ts[j + 1].0, ts[j].1, ts[j + 1].1, hs, path, p, true, now, ack_tp_in(b.take(i + j).take(seen as int)), x);
+            },
+            _ => {},
+        }
+        lemma_chain_keeps(ts, b, i, now, hs, path, j + 1, x);
+    }
+}
+
+/// A number that is some path's slot is its own slot.
+proof fn lemma_below(ids: Seq<PathId>, x: PathId, path: PathId)
+    requires
+        path < MAX_PATHS,
+        x != path ==> slots(ids).contains(x),
+    ensures
+        path_slot(x) == x,
+{
+    assert(MAX_PATHS == 16);
+    if x == path {
+        vstd::arithmetic::div_mod::lemma_small_mod(x as nat, 16);
+    } else {
+        let k = choose|k: int| 0 <= k < slots(ids).len() && slots(ids)[k] == x;
+        let y = ids[k];
+        assert(x == path_slot(y));
+        assert(x < 16) by {
+            assert(path_slot(y) < 16);
+        }
+        vstd::arithmetic::div_mod::lemma_small_mod(x as nat, 16);
+    }
+}
+
+/// `lemma_dg_half` of a datagram on a path that the slot did not have (RFC 9000 §9): the entries are those from the split, and what
+/// holds where they begin is what held before the unit, with the new path unmet.
+#[verifier::spinoff_prover]
+pub proof fn lemma_new_half(h: Seq<Ev>, cfg: SpecConfig, l: Life, old: SpecServer, u: Unit, new: SpecServer, c: ConnId, b: Seq<Act>, n: nat) -> (g: Dg)
+    requires
+        unit_turn(old, u),
+        old.hist.is_prefix_of(h),
+        old.hist.len() > 0 && old.hist[0] is Start,
+        old.hist.len() < h.len() && ev_peer(h[old.hist.len() as int]) == u->Datagram_from,
+        u is Datagram,
+        hears(old, u, new, c),
+        slot_table_ok(old.slots[c].q),
+        new.slots[c].q.h3s.conn.v_phase_spec() is Open,
+        !old.slots[c].addrs.contains_key(dg_path(old, u, new, c)),
+        new.slots[c].addrs.contains_key(dg_path(old, u, new, c)),
+        new.slots[c].addrs.contains_key(path_slot(old.slots[c].q.h3s.conn.paths.paths.active_spec())),
+        slot_on_paths(old.slots[c]),
+        slot_on_paths(new.slots[c]),
+        addrs_apart(new.slots[c].addrs),
+        quic::api::conn::conn_inv(old.slots[c].q.h3s.conn),
+        quic::api::conn::conn_inv(new.slots[c].q.h3s.conn),
+        quic::api_spec::rec_at::rec_at(old.slots[c].q.h3s.conn, old.last_now),
+        new.slots[c].q.h3s.conn.ld.now_state().v.space_gen[sp(PacketKind::OneRtt)] == 0,
+        ld_ok(new.slots[c].q.h3s.conn.ld),
+        b.len() > 0,
+        view_all(h, cfg, l, b, old.slots[c].q.h3s.conn.ld.now_state(), old.slots[c].addrs),
+        ledger(h, b, new.slots[c].q.h3s.conn.ld, old.slots[c].q.h3s.conn.ld.steps.len() as int, new.slots[c].addrs),
+        time_of(h, b) == old.last_now,
+        tls(h, cfg, l, b) == tls_fold(cfg.chains, l.tp, old.slots[c].q.log),
+        old.slots[c].q.tls.cfg == cfg.chains && old.slots[c].q.tls.tp == l.tp,
+        apart_all(pkts(h, b)),
+        forall|i: int| 0 <= i < pkts(h, b).len() && (#[trigger] pkts(h, b)[i]).counts ==> pkts(h, b)[i].eliciting,
+        path_unmet(h, cfg, l, b, u->Datagram_from),
+    ensures
+        g == new_of(dg_at(h, cfg, l, old, u, new, c, b, n), old.slots[c].q.h3s.conn.paths.paths, new.slots[c].q.h3s.conn.paths.paths),
+        g.runs(),
+        g.begun(),
+        ({
+            let (e, p) = (old.slots[c].q.h3s.conn.ld, old.slots[c].q.h3s.conn.paths.paths);
+            let q = g.state(g.n0 as int).1;
+            let path = dg_path(old, u, new, c);
+            &&& may_gap(e, g.c, p, q, g.hs, path)
+            &&& !p.has(path)
+            &&& q.has(path)
+            &&& forall|x: PathId| #[trigger] q.has(x) <==> p.has(x) || x == path
+            &&& g.path == path
+            &&& g.hs == old.slots[c].q.h3s.conn.hs.hs_path
+            &&& g.m == old.slots[c].addrs.insert(path, u->Datagram_from)
+            &&& g.n0 == old.slots[c].q.log.len()
+        }),
+{
+    lemma_dg_call(h, cfg, old, u, new, c);
+    let g0 = dg_at(h, cfg, l, old, u, new, c, b, n);
+    let (e, r) = (old.slots[c].q.h3s.conn.ld, new.slots[c].q.h3s.conn.ld);
+    let (p, t) = (old.slots[c].q.h3s.conn.paths.paths, new.slots[c].q.h3s.conn.paths.paths);
+    let path = dg_path(old, u, new, c);
+    let from = u->Datagram_from;
+    let (m0, m) = (old.slots[c].addrs, new.slots[c].addrs);
+    let (i, now, hs) = (g0.n0, g0.now, g0.hs);
+    assert(m == m0.insert(path, from) && path < MAX_PATHS);
+    lemma_conn_paths(old.slots[c].q.v_conn_spec());
+    lemma_conn_paths(new.slots[c].q.v_conn_spec());
+    assert forall|x: PathId| #[trigger] p.has(x) <==> m0.contains_key(x) by {
+        assert(m0.dom().contains(x) == conn_paths(old.slots[c].q.v_conn_spec()).contains(x));
+    }
+    assert forall|x: PathId| #[trigger] t.has(x) <==> m.contains_key(x) by {
+        assert(m.dom().contains(x) == conn_paths(new.slots[c].q.v_conn_spec()).contains(x));
+    }
+    assert(t.has(path) && !p.has(path));
+    let s0 = lemma_chain_split(g0.ts, e, r, p, t, g0.log, i, now, hs, path);
+    assert(splits(s0, g0.ts, e, r, p, t, g0.log, i, now, hs, path));
+    let g = new_of(g0, p, t);
+    let s = choose|s: (LdRun, Paths, int)| splits(s, g0.ts, g0.c, g0.r, p, t, g0.log, g0.n0, g0.now, g0.hs, g0.path);
+    assert(splits(s, g0.ts, e, r, p, t, g0.log, i, now, hs, path));
+    let (at, q, ts) = (s.0, s.1, g.ts);
+    assert(g.c == at && ts == cut_to(g0.ts, at, q, s.2) && g.state(i as int) == (at, q));
+    assert(forall|x: PathId| #[trigger] p.has(x) ==> q.has(x)) by {
+        assert(gap(e, at, p, q, hs, path));
+    }
+    assert forall|y: int| 0 <= y < g0.log.len() - i implies entry_moved(ts[y].0, (#[trigger] ts[y + 1]).0, ts[y].1, ts[y + 1].1, g0.log.take(i + y), g0.log[i + y], now, hs, path)
+        && entry_ran(ts[y].0, ts[y + 1].0, g0.log.take(i + y), g0.log[i + y], now) by {}
+    assert forall|x: PathId| #[trigger] q.has(x) implies p.has(x) || x == path by {
+        lemma_chain_keeps(ts, g0.log, i, now, hs, path, 0, x);
+        assert(may_gap(ts.last().0, r, ts.last().1, t, hs, path));
+        assert(t.has(x));
+        assert(m.contains_key(x));
+    }
+    // recovery started no other path after the split
+    lemma_chain_grew(ts, g0.log, i, now, 0);
+    assert(r.grew(at)) by {
+        assert(ld_idle(ts.last().0, r)) by {
+            assert(may_gap(ts.last().0, r, ts.last().1, t, hs, path));
+        }
+        lemma_idle_grew(ts.last().0, r);
+        lemma_grew_trans(at, ts.last().0, r);
+    }
+    lemma_prefix_ok(at, r);
+    lemma_split_view(h, cfg, l, b, e, at, p, q, hs, path, m0, from);
+    assert forall|z: PathId| #[trigger] r.now_state().v.cc.contains_key(z) implies at.now_state().v.cc.contains_key(z) by {
+        let ids = t.ids();
+        assert(slots(ids).contains(z)) by {
+            reveal(quic::api::conn::conn_inv);
+            reveal(quic::api_spec::held::rec_paths);
+        }
+        let k = choose|k: int| 0 <= k < slots(ids).len() && slots(ids)[k] == z;
+        let x = ids[k];
+        assert(z == path_slot(x));
+        assert(t.has(x));
+        assert(m.contains_key(x));
+        assert(at.now_state().v.cc.contains_key(x)) by {
+            assert(rtt_all(h, cfg, l, b, at.now_state(), m));
+        }
+        if x != path {
+            assert(m0.contains_key(x));
+            assert(e.now_state().v.cc.contains_key(x)) by {
+                assert(rtt_all(h, cfg, l, b, e.now_state(), m0));
+            }
+            assert(slots(p.ids()).contains(x)) by {
+                reveal(quic::api::conn::conn_inv);
+                reveal(quic::api_spec::held::rec_paths);
+            }
+        }
+        lemma_below(p.ids(), x, path);
+    }
+    lemma_no_start(at, r);
+    assert(no_path(at, r));
+    // the steps up to the split say nothing
+    let (o, k) = (e.steps.len() as int, at.steps.len() as int);
+    lemma_idle_grew(e, at);
+    assert(o <= k <= r.steps.len()) by {
+        reveal(LdRun::grew);
+        reveal(ld_idle);
+    }
+    assert(r.steps.take(k) =~= at.steps && r.steps.take(o) =~= e.steps) by {
+        lemma_grew_trans(e, at, r);
+        reveal(LdRun::grew);
+        assert(r.steps.subrange(0, k) =~= r.steps.take(k));
+        assert(r.steps.subrange(0, o) =~= r.steps.take(o));
+    }
+    assert forall|v: int| o <= v < k implies !loud((#[trigger] r.steps[v]).act) by {
+        reveal(ld_idle);
+        assert(r.steps.take(k)[v] == at.steps[v]);
+        assert(no_frames(at.steps[v].act));
+    }
+    lemma_run_silent(r, m, o, k);
+    lemma_judge_idle(h, b, r, o, k, m);
+    lemma_idle_count(e, at);
+    assert(g.r == r && g.m == m && g.o == o && g.b == b && g.log == g0.log && g.hs == hs && g.path == path && g.now == now);
+    assert(ld_on(at, r, g.w)) by {
+        assert(ld_on(e, r, g.w));
+    }
+    lemma_runs_make(g, t);
+    assert(g.first() =~= b);
+    assert(g.time() == old.last_now);
+    reveal(Dg::begun);
+    g
 }
 
 }
