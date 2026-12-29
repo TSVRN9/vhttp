@@ -1589,7 +1589,7 @@ pub fn sat_ConnApi_open(Tracked(bud): Tracked<&mut byteq::budget::Budget>) -> (r
         streams: SpecStreams { streams: Some(s0), ..zp.streams },
         ..zp
     };
-    let ghost zx = SpecConn { lc: SpecLifecycle { lc: lx, ..zq.lc }, ..zq };
+    let ghost zx = SpecConn { lc: SpecLifecycle { lc: lx, ..zq.lc }, redraw_at: zq.now, ..zq };
     let ghost zd = SpecConn { paths: SpecPaths { paths: pd, ..zq.paths }, ..zq };
     let ghost zy = SpecConn {
         paths: SpecPaths { paths: py, ..zq.paths },
@@ -1605,6 +1605,7 @@ pub fn sat_ConnApi_open(Tracked(bud): Tracked<&mut byteq::budget::Budget>) -> (r
         hs: SpecHs { hs_done: HsDone::Pending, ..zy.hs },
         rs: Some(sat_d2()),
         ld: sat_ld2(),
+        redraw_at: zy.now,
         ..zy
     };
     let ghost pkt = SpecPlain {

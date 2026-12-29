@@ -50,6 +50,8 @@ pub proof fn lemma_datagram_asked(
 )
     requires
         h3s_step_on_datagram(o, n, path, datagram_len, packets, error, now, rand, Seq::empty(), ev),
+        // one with no packet may leave all as it was
+        asked(o.conn, rand),
     ensures
         // a clock at its last value arms none (`Duty::Wake` asks no time that late either)
         n.conn.now < u64::MAX ==> asked(n.conn, rand),
@@ -61,11 +63,11 @@ pub proof fn lemma_datagram_asked(
     lemma_pump_cids(m, n, Seq::empty(), ev);
     lemma_unfold_v_phase_spec(m.conn);
     lemma_unfold_v_phase_spec(n.conn);
-    assert(m.conn.v_phase_spec() is Open && v_wants_id(m.conn) ==> m.conn.redraw_at == m.conn.now);
-    assert(n.conn.v_phase_spec() is Open ==> m.conn.v_phase_spec() is Open);
-    assert(n.conn.redraw_at == m.conn.redraw_at);
-    assert(v_wants_id(n.conn) ==> v_wants_id(m.conn));
-    assert(n.conn.now < u64::MAX ==> m.conn.now < u64::MAX);
+    assert(n.conn.redraw_at == m.conn.redraw_at && (v_wants_id(n.conn) ==> v_wants_id(m.conn)) && n.conn.now >= m.conn.now);
+    if n.conn.v_phase_spec() is Open && n.conn.redraw_at == u64::MAX && n.conn.now < u64::MAX && v_wants_id(n.conn) {
+        assert(packets.len() == 0 && m.conn.cids == o.conn.cids && v_wants_id(o.conn));
+        lemma_unfold_v_phase_spec(o.conn);
+    }
 }
 
 } // verus!

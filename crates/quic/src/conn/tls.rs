@@ -820,6 +820,8 @@ impl Connection {
             frame_on_handshake_complete(old(self).view_spec(), final(self).view_spec()),
             Self::on_handshake_complete_ensures_b(*old(self), *final(self), alpn, now, rand),
             !old(self).view_spec().live.complete && final(self).phase_spec() is Open ==> crate::api_spec::conn_paths::v_short_refused(final(self).view_spec(), rand@),
+            !old(self).view_spec().live.complete && final(self).phase_spec() is Open && crate::api_spec::conn_paths::v_wants_id(final(self).view_spec())
+                ==> final(self).view_spec().redraw_at == final(self).view_spec().now,
             old(bud).n() - final(bud).n() <= (if !old(self).live(PacketKind::OneRtt) && final(self).live(PacketKind::OneRtt) {
                 c_complete()
             } else {
@@ -1790,6 +1792,8 @@ impl Connection {
             Connection::rs_kept(*old(self), *final(self)),
             if final(self).complete && !old(self).complete { ld_emptied(old(self).rs.ld(), final(self).rs.ld(), old(self).live_i, old(self).live_h) } else { final(self).rs == old(self).rs },
             !old(self).complete && final(self).phase_spec() is Open ==> crate::api_spec::conn_paths::v_short_refused(final(self).view_spec(), rand@),
+            !old(self).complete && final(self).phase_spec() is Open && crate::api_spec::conn_paths::v_wants_id(final(self).view_spec())
+                ==> final(self).view_spec().redraw_at == final(self).view_spec().now,
             // N9: the CIDs issued are `rand`'s.
             Connection::n9_op(*old(self), *final(self), rand@),
             crate::cid::ids_stay(old(self).local_cids, final(self).local_cids),
@@ -1808,7 +1812,12 @@ impl Connection {
         }
         let ghost m = *self;
         self.complete_checked_b(alpn, now, rand, Ghost(*old(self)), Tracked(bud));
-        proof { Connection::lemma_pns_trans(*old(self), m, *self); }
+        let ghost k = *self;
+        // an ID still short is drawn again at once, as after a datagram
+        self.arm_redraw();
+        proof {
+            Connection::lemma_pns_trans(*old(self), m, k);
+        }
     }
 
     //= https://www.rfc-editor.org/rfc/rfc9001#section-8.1

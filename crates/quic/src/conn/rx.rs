@@ -1747,7 +1747,7 @@ impl Connection {
     }
 
     /// An ID still short is drawn again at once (`next_timeout`): a draw of this datagram's was refused, or it made none.
-    fn arm_redraw(&mut self)
+    pub(super) fn arm_redraw(&mut self)
         requires
             old(self).wf(),
         ensures
