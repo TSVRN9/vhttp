@@ -138,3 +138,6 @@ hold the path to `x` failed, the server has not yet run its timers, and it sends
 `path_failed(.., x)` then turns false and `road_view` does not hold. The quiet units (`shell/road_units.rs`, `quiet`) ask that a sent
 challenge has no response among the frames got: that condition is open. How an answer counts for a challenge is pathact's definition
 (being changed with the owner's approval).
+pathact (2026-12-29, their change not landed yet): `answered_in` and `carried_full` will count a response only after its challenge's Sent
+act; `challenged(.., true)`, which `path_failed` uses, stays unordered. Ordering it would be a further change of the statement, for the
+coordinator or owner to rule on.
