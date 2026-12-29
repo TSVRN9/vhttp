@@ -21,7 +21,7 @@ pub open spec fn names_at(r: LdRun, v: int, k: PacketKind, p: u64) -> bool {
 }
 
 /// The numbers of `k` that the ACK frames of the first `n` steps named.
-pub open spec fn told(r: LdRun, n: int, k: PacketKind) -> ISet<u64> {
+pub open spec fn told_nums(r: LdRun, n: int, k: PacketKind) -> ISet<u64> {
     ISet::new(|p: u64| exists|v: int| 0 <= v < n && #[trigger] names_at(r, v, k, p))
 }
 
@@ -46,7 +46,7 @@ pub open spec fn next_num(r: LdRun, n: int, k: PacketKind) -> int {
 }
 
 pub open spec fn all_flagged(r: LdRun, n: int, k: PacketKind) -> bool {
-    let (s, nm) = (r.at(n), told(r, n, k));
+    let (s, nm) = (r.at(n), told_nums(r, n, k));
     &&& flagged(s.fl[sp(k)], nm)
     &&& marked(s.fl[sp(k)], nm, s.mark[sp(k)], next_num(r, n, k))
     &&& forall|i: int| 0 <= i < s.v.backlog.len() && s.v.backlog[i].lost && s.v.backlog[i].space == sp(k) ==> flagged((#[trigger] s.v.backlog[i]).records, nm)
@@ -56,10 +56,10 @@ pub proof fn lemma_told_more(r: LdRun, n: int, k: PacketKind)
     requires
         0 <= n < r.steps.len(),
     ensures
-        forall|p: u64| #[trigger] told(r, n, k).contains(p) ==> told(r, n + 1, k).contains(p),
-        forall|p: u64| #[trigger] names_at(r, n, k, p) ==> told(r, n + 1, k).contains(p),
+        forall|p: u64| #[trigger] told_nums(r, n, k).contains(p) ==> told_nums(r, n + 1, k).contains(p),
+        forall|p: u64| #[trigger] names_at(r, n, k, p) ==> told_nums(r, n + 1, k).contains(p),
 {
-    assert forall|p: u64| #[trigger] told(r, n, k).contains(p) implies told(r, n + 1, k).contains(p) by {
+    assert forall|p: u64| #[trigger] told_nums(r, n, k).contains(p) implies told_nums(r, n + 1, k).contains(p) by {
         let v = choose|v: int| 0 <= v < n && #[trigger] names_at(r, v, k, p);
         assert(names_at(r, v, k, p));
     }
@@ -198,8 +198,8 @@ proof fn lemma_flag_step(r: LdRun, i: int, k: PacketKind)
         !(r.steps[i].act matches LdAct::Acked { k: j, .. } && j == k),
         !(r.steps[i].act is Sent && r.steps[i].act->Sent_k == k),
     ensures
-        flagged(r.at(i + 1).fl[sp(k)], told(r, i + 1, k)),
-        marked(r.at(i + 1).fl[sp(k)], told(r, i + 1, k), r.at(i + 1).mark[sp(k)], next_num(r, i + 1, k)),
+        flagged(r.at(i + 1).fl[sp(k)], told_nums(r, i + 1, k)),
+        marked(r.at(i + 1).fl[sp(k)], told_nums(r, i + 1, k), r.at(i + 1).mark[sp(k)], next_num(r, i + 1, k)),
 {
     hide(rec_step_sent);
     hide(rec_step_push);
@@ -220,10 +220,10 @@ proof fn lemma_flag_step(r: LdRun, i: int, k: PacketKind)
     };
     assert(f =~= g.subrange(d, g.len() as int));
     assert(b.mark[sp(k)] == a.mark[sp(k)]);
-    lemma_flagged_more(g, told(r, i, k), told(r, i + 1, k), d, g.len() as int);
+    lemma_flagged_more(g, told_nums(r, i, k), told_nums(r, i + 1, k), d, g.len() as int);
     if b.mark[sp(k)] && f.len() > 0 {
         assert(f.last() == g.last());
-        lemma_between_more(told(r, i, k), told(r, i + 1, k), g.last().pn, next_num(r, i, k), f.last().pn, next_num(r, i + 1, k));
+        lemma_between_more(told_nums(r, i, k), told_nums(r, i + 1, k), g.last().pn, next_num(r, i, k), f.last().pn, next_num(r, i + 1, k));
     }
 }
 
@@ -235,8 +235,8 @@ proof fn lemma_flag_sent(r: LdRun, i: int, k: PacketKind)
         all_flagged(r, i, k),
         r.steps[i].act is Sent && r.steps[i].act->Sent_k == k,
     ensures
-        flagged(r.at(i + 1).fl[sp(k)], told(r, i + 1, k)),
-        marked(r.at(i + 1).fl[sp(k)], told(r, i + 1, k), r.at(i + 1).mark[sp(k)], next_num(r, i + 1, k)),
+        flagged(r.at(i + 1).fl[sp(k)], told_nums(r, i + 1, k)),
+        marked(r.at(i + 1).fl[sp(k)], told_nums(r, i + 1, k), r.at(i + 1).mark[sp(k)], next_num(r, i + 1, k)),
 {
     hide(rec_step_sent);
     hide(may_send);
@@ -245,7 +245,7 @@ proof fn lemma_flag_sent(r: LdRun, i: int, k: PacketKind)
     lemma_num_step(r, i, k);
     lemma_told_more(r, i, k);
     let (g, f, p) = (r.at(i).fl[sp(k)], r.at(i + 1).fl[sp(k)], r.steps[i].act->Sent_r);
-    let (nm, nn) = (told(r, i, k), told(r, i + 1, k));
+    let (nm, nn) = (told_nums(r, i, k), told_nums(r, i + 1, k));
     assert(f == g.push(p));
     assert(p.acked_before == r.at(i).mark[sp(k)]);
     lemma_flagged_more(g, nm, nn, 0, g.len() as int);
@@ -270,8 +270,8 @@ proof fn lemma_flag_acked(r: LdRun, i: int, k: PacketKind)
         in_order(r.at(i).fl[sp(k)]),
         r.steps[i].act matches LdAct::Acked { k: j, .. } && j == k,
     ensures
-        flagged(r.at(i + 1).fl[sp(k)], told(r, i + 1, k)),
-        marked(r.at(i + 1).fl[sp(k)], told(r, i + 1, k), r.at(i + 1).mark[sp(k)], next_num(r, i + 1, k)),
+        flagged(r.at(i + 1).fl[sp(k)], told_nums(r, i + 1, k)),
+        marked(r.at(i + 1).fl[sp(k)], told_nums(r, i + 1, k), r.at(i + 1).mark[sp(k)], next_num(r, i + 1, k)),
 {
     hide(rec_step_push);
     lemma_shaped(r, i);
@@ -282,14 +282,14 @@ proof fn lemma_flag_acked(r: LdRun, i: int, k: PacketKind)
     let act = r.steps[i].act;
     if let LdAct::Acked { lo, hi, i: u, j: v, .. } = act {
         let g = r.at(i).fl[sp(k)];
-        assert forall|p: u64| lo <= p <= hi implies #[trigger] told(r, i + 1, k).contains(p) by {
+        assert forall|p: u64| lo <= p <= hi implies #[trigger] told_nums(r, i + 1, k).contains(p) by {
             assert(names_at(r, i, k, p));
         }
         let next = next_num(r, i, k);
-        lemma_flag_hole(g, told(r, i, k), told(r, i + 1, k), r.at(i).mark[sp(k)], lo, hi, u, v, next);
+        lemma_flag_hole(g, told_nums(r, i, k), told_nums(r, i + 1, k), r.at(i).mark[sp(k)], lo, hi, u, v, next);
         let f = r.at(i + 1).fl[sp(k)];
         if r.at(i + 1).mark[sp(k)] && f.len() > 0 {
-            lemma_between_more(told(r, i + 1, k), told(r, i + 1, k), f.last().pn, next, f.last().pn, next_num(r, i + 1, k));
+            lemma_between_more(told_nums(r, i + 1, k), told_nums(r, i + 1, k), f.last().pn, next, f.last().pn, next_num(r, i + 1, k));
         }
     }
 }
@@ -321,7 +321,7 @@ pub proof fn theorem_flagged(r: LdRun, n: int, k: PacketKind)
         }
         lemma_told_more(r, i, k);
         lemma_queue_from(a, act, b);
-        let (nm, nn) = (told(r, i, k), told(r, n, k));
+        let (nm, nn) = (told_nums(r, i, k), told_nums(r, n, k));
         assert forall|m: int| 0 <= m < b.v.backlog.len() && b.v.backlog[m].lost && b.v.backlog[m].space == sp(k) implies flagged(
             (#[trigger] b.v.backlog[m]).records,
             nn,

@@ -1,5 +1,5 @@
 //! What `home_judged::judged_all` leaves open where a datagram is sent (row mm-persist-all, docs/areas/cl-persist.md): a packet that is no
-//! probe goes only with no lost batch waiting (`lemma_sent_open`, `lemma_no_wait`), and a number that the judging prefix's ACK frames named
+//! probe goes only with no lost batch waiting (`lemma_no_wait`), and a number that the judging prefix's ACK frames named
 //! stands between no pair it judged. What stays is the space given up, and a `max_ack_delay` raised after the judgment (`mad_held`),
 //! which `params_first` rules out (`lemma_params_held`), as does a client's `max_ack_delay` of at most 25 ms (`lemma_small_held`).
 #![allow(unused_imports)]
@@ -36,20 +36,6 @@ use tls::flight::SpecTlsEvent;
 use tls::server::{spec_on_crypto, spec_rank, theorem_event_discipline};
 
 verus! {
-
-/// A packet that is no probe is sent only with no lost record waiting: the gate is shut while one does (`quic::api::recovery::cwnd_gate`,
-/// RFC 9002 §7.6.2). A probe may go, which `act_ok::window_left` allows.
-#[verifier::spinoff_prover]
-pub proof fn lemma_sent_open(r: LdRun, i: int)
-    requires
-        ld_ok(r),
-        0 <= i < r.steps.len(),
-        r.steps[i].act matches LdAct::Sent { r, probe, .. } && !probe && r.size > 0,
-    ensures
-        !lost_pending(r.at(i).v),
-{
-    lemma_at(r, i);
-}
 
 /// With no lost record waiting, a pair waits in a batch only if its space was given up: the batch is stale then.
 #[verifier::spinoff_prover]
@@ -362,6 +348,32 @@ pub proof fn lemma_counted_upto(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer
     }
     if their_mad(tls(h, cfg, l, a).1) <= 25000 {
         lemma_small_held(h, cfg, l, a);
+    }
+}
+
+/// The run refuses a history that leaves a pair seen uncounted: at the open slot of a life whose client stayed, no lost record waiting and
+/// no `max_ack_delay` raised since, no such run has a pair neither persisted nor of a space given up (row mm-persist-all, over a run).
+#[verifier::spinoff_prover]
+pub proof fn lemma_uncounted_pair_rejects(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, k: int, c: ConnId, x: Addr, to: Addr,
+    p: int, q: int)
+    requires
+        0 <= k <= units.len(),
+        led_of(run, units, k).0.who.contains_key(c),
+        0 <= led_of(run, units, k).0.who[c] < led_of(run, units, k).0.ls.len(),
+        stayed(h, led_of(run, units, k).0, led_of(run, units, k).0.who[c], x),
+        run[k].slots[c].q.h3s.conn.v_phase_spec() is Open,
+        ({
+            let (l, a) = (led_of(run, units, k).0.ls[led_of(run, units, k).0.who[c]], whole_of(run, units, k)[led_of(run, units, k).0.who[c]]);
+            let v = run[k].slots[c].q.h3s.conn.ld.now_state();
+            &&& mad_held(h, cfg, l, a) && !lost_pending(v.v)
+            &&& seen_in_run(h, cfg, l, a, to, p, q)
+            &&& !persisted(h, a, to, p, q) && !given_up(v, pkts(h, a)[p].k)
+        }),
+    ensures
+        !server_ok_run(h, cfg, run, units),
+{
+    if server_ok_run(h, cfg, run, units) {
+        lemma_counted_upto(h, cfg, run, units, k, c, x);
     }
 }
 
