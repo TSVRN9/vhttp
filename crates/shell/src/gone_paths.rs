@@ -801,7 +801,7 @@ proof fn lemma_paths_due(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, s: S
 
 /// The timer unit `m` found the deadline of the life's acts passed.
 #[verifier::spinoff_prover]
-proof fn lemma_timer_due(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ts: Seq<Life>, ls: Seq<Life>, m: int, i: int, c: ConnId, j: int)
+pub(crate) proof fn lemma_timer_due(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ts: Seq<Life>, ls: Seq<Life>, m: int, i: int, c: ConnId, j: int)
     requires
         run_told(h, cfg, run, units, ts),
         0 <= m < units.len(),

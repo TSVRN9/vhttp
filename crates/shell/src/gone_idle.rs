@@ -343,7 +343,7 @@ pub proof fn lemma_unit_mute(old: SpecServer, u: Unit, new: SpecServer, at: (int
 
 /// After the timer of unit `k` closed slot `c`, its life hears no packet and calls no TLS.
 #[verifier::spinoff_prover]
-proof fn lemma_mute_after(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ts: Seq<Life>, k: int, i: int, c: ConnId)
+pub(crate) proof fn lemma_mute_after(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ts: Seq<Life>, k: int, i: int, c: ConnId)
     requires
         server_ok_run(h, cfg, run, units),
         lives_are(run, units, ts),
@@ -390,7 +390,7 @@ proof fn lemma_mute_glue(l: Life, n: int, a1: Seq<Act>)
 
 /// The acts of life `j` at the timer's unit `k`, whole and not: the first of those at the end.
 #[verifier::spinoff_prover]
-proof fn lemma_timer_acts(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, k: int, i: int, c: ConnId)
+pub(crate) proof fn lemma_timer_acts(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, k: int, i: int, c: ConnId)
     requires
         server_ok_run(h, cfg, run, units),
         i <= units.len(),
@@ -520,7 +520,7 @@ proof fn lemma_time_after(h: Seq<Ev>, l: Life, a0: Seq<Act>, f: Seq<Act>, g: Seq
 
 /// The whole acts have no TLS call after the timer's, `f`: the lives without recovery's acts have no packet after the first `a0`.
 #[verifier::spinoff_prover]
-proof fn lemma_mute_past(l: Life, a0: Seq<Act>, f: Seq<Act>, g: Seq<Act>)
+pub(crate) proof fn lemma_mute_past(l: Life, a0: Seq<Act>, f: Seq<Act>, g: Seq<Act>)
     requires
         l.acts.len() > 0,
         a0.is_prefix_of(l.acts.drop_last()),

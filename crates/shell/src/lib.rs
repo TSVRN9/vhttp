@@ -385,6 +385,9 @@ pub mod quits_told;
 pub mod gone_waited;
 #[cfg(verus_keep_ghost)]
 pub mod gone_moved;
+// `Gone` of a client that moved: the timer's, the stop's and our close's arms
+#[cfg(verus_keep_ghost)]
+pub mod gone_road;
 #[cfg(verus_keep_ghost)]
 pub mod open_until;
 #[cfg(verus_keep_ghost)]
