@@ -1146,6 +1146,7 @@ pub proof fn lemma_ender_whole(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>
             f.len() > 0 && (f[0] is Opened || f[0] is Refused)
         }),
         led_of(run, units, m).0.ls[j].acts.is_prefix_of(led_of(run, units, m + 1).0.ls[j].acts),
+        j < led_of(run, units, m + 1).0.ls.len(),
 {
     hide(server_ok_run);
     let (w, w1) = (led_of(run, units, m).0, led_of(run, units, m + 1).0);
