@@ -31,7 +31,8 @@ follows before the next clock read. `critic::order::lemma_late_timer_rejects` re
   same time and delay declares nothing (`theorem_one_pass_rfc9002_6_1`).
 - **The reduction for every unit** (`home_look::lemma_looked_look`): a list that is `looked` and `swept` stays looked with the losses of
   another look. `swept`: a space where a look declared a due packet lost, since the last clock read, packet or datagram, has no due packet
-  left that is not lost. So `looked` is proved over a life once `swept` is carried with it.
+  left that is neither acknowledged nor lost. (The first form did not leave the acknowledged out, so no list with an old acknowledged
+  packet met it.) The unit has to say that what its look declares was neither. So `looked` is proved over a life once `swept` is carried with it.
 
 ## Left
 1. `swept` over a life's acts, by kind of unit. Had already: a read, a packet or a datagram sent ends the window

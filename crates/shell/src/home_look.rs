@@ -152,10 +152,11 @@ pub open spec fn spent(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, k: Pac
         && loser(h, cfg, l, a, m, x) is None && due_lost(h, cfg, l, a, m, x)
 }
 
-/// A space that was looked at in this way has no packet left that is due: what a loss pass leaves (RFC 9002 §6.1, A.10).
+/// A space that was looked at in this way has no packet left that is due and not acknowledged: what a loss pass leaves (RFC 9002 §6.1,
+/// A.10).
 pub open spec fn swept(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>) -> bool {
     forall|i: int| #![trigger pkts(h, a)[i]] 0 <= i < pkts(h, a).len() && spent(h, cfg, l, a, pkts(h, a)[i].k) && due_now(h, cfg, l, a, pkts(h, a)[i])
-        ==> is_lost(a, pkts(h, a)[i].k, pkts(h, a)[i].pn)
+        && !is_acked(a, pkts(h, a)[i].k, pkts(h, a)[i].pn) ==> is_lost(a, pkts(h, a)[i].k, pkts(h, a)[i].pn)
 }
 
 /// A list that ends with a clock read, a packet or a datagram sent is swept: no look before it counts.
@@ -204,7 +205,7 @@ pub proof fn lemma_swept_calm(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>,
         reveal_with_fuel(rtt, 2);
     }
     assert forall|i: int| 0 <= i < pkts(h, c).len() && spent(h, cfg, l, c, (#[trigger] pkts(h, c)[i]).k) && due_now(h, cfg, l, c, pkts(h, c)[i])
-        implies is_lost(c, pkts(h, c)[i].k, pkts(h, c)[i].pn) by {
+        && !is_acked(c, pkts(h, c)[i].k, pkts(h, c)[i].pn) implies is_lost(c, pkts(h, c)[i].k, pkts(h, c)[i].pn) by {
         let z = pkts(h, a)[i];
         let (m, x) = choose|m: int, x: Pkt| #![trigger loses(c, m, x)] loses(c, m, x) && x.k == z.k && pkts(h, c).contains(x) && still_between(c, m, c.len() - 1)
             && loser(h, cfg, l, c, m, x) is None && due_lost(h, cfg, l, c, m, x);
@@ -223,6 +224,10 @@ pub proof fn lemma_swept_calm(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>,
         assert(c.take(c.len() as int) =~= c);
         assert(a.take(a.len() as int) =~= a);
         assert(due_now(h, cfg, l, a, z));
+        if is_acked(a, z.k, z.pn) {
+            let v = choose|v: int| 0 <= v < a.len() && ((#[trigger] a[v]) matches Act::Acked { k: k2, pn: n2, .. } && k2 == z.k && n2 == z.pn);
+            assert(c[v] == a[v]);
+        }
         assert(is_lost(a, z.k, z.pn));
         let w = choose|w: int| 0 <= w < a.len() && ((#[trigger] a[w]) matches Act::Lost { k, pn, .. } && k == z.k && pn == z.pn);
         assert(c[w] == a[w]);
@@ -242,6 +247,7 @@ pub proof fn lemma_looked_look(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>
             let y = pkts(h, a + b)[j];
             &&& loser(h, cfg, l, a + b, n, y) is None
             &&& !is_lost(a, y.k, y.pn)
+            &&& !is_acked(a, y.k, y.pn)
             &&& due_lost(h, cfg, l, a + b, n, y) ==> due_now(h, cfg, l, a, y)
             &&& pkts(h, a).contains(y)
         },
