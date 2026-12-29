@@ -856,8 +856,10 @@ impl Connection {
             n.local_cids.ever_spec() == o.local_cids.ever_spec(),
         ensures
             crate::api_spec::conn_paths::v_armed_kept(o.view_spec(), n.view_spec()),
+            crate::api_spec::conn_paths::v_due_kept(o.view_spec(), n.view_spec()),
     {
         reveal(crate::api_spec::conn_paths::v_armed);
+        reveal(crate::api_spec::conn_paths::v_due);
         super::bridge::lemma_bridge_phase_spec();
     }
 
@@ -1014,6 +1016,7 @@ impl Connection {
             !old(self).view_spec().live.complete && final(self).phase_spec() is Open && crate::api_spec::conn_paths::v_wants_id(final(self).view_spec())
                 ==> final(self).view_spec().redraw_at == final(self).view_spec().now,
             crate::api_spec::conn_paths::v_armed_kept(old(self).view_spec(), final(self).view_spec()),
+            crate::api_spec::conn_paths::v_due_kept(old(self).view_spec(), final(self).view_spec()),
             old(bud).n() - final(bud).n() <= (if !old(self).live(PacketKind::OneRtt) && final(self).live(PacketKind::OneRtt) {
                 c_complete()
             } else {
@@ -1989,6 +1992,7 @@ impl Connection {
             !old(self).complete && final(self).phase_spec() is Open && crate::api_spec::conn_paths::v_wants_id(final(self).view_spec())
                 ==> final(self).view_spec().redraw_at == final(self).view_spec().now,
             crate::api_spec::conn_paths::v_armed_kept(old(self).view_spec(), final(self).view_spec()),
+            crate::api_spec::conn_paths::v_due_kept(old(self).view_spec(), final(self).view_spec()),
             // N9: the CIDs issued are `rand`'s.
             Connection::n9_op(*old(self), *final(self), rand@),
             crate::cid::ids_stay(old(self).local_cids, final(self).local_cids),
@@ -2005,6 +2009,7 @@ impl Connection {
             }
             proof {
                 reveal(crate::api_spec::conn_paths::v_armed);
+                reveal(crate::api_spec::conn_paths::v_due);
                 let (a, b) = (old(self).view_spec(), self.view_spec());
                 assert(b.redraw_at == a.redraw_at && b.now == a.now && b.lc == a.lc && b.live.complete == a.live.complete);
                 assert(b.hs.peer_tp == a.hs.peer_tp && b.cids.local_cids == a.cids.local_cids);
@@ -2021,6 +2026,7 @@ impl Connection {
         self.arm_redraw(now);
         proof {
             reveal(crate::api_spec::conn_paths::v_armed);
+            reveal(crate::api_spec::conn_paths::v_due);
             crate::api_spec::conn_vocab::unfold::lemma_unfold_v_phase_spec(self.view_spec());
             assert(self.view_spec().now == self.now && self.view_spec().redraw_at == self.redraw_at);
             Connection::lemma_pns_trans(*old(self), m, k);
