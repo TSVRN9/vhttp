@@ -519,54 +519,6 @@ proof fn lemma_strip_reset(a: Seq<Act>)
     }
 }
 
-/// Nor does dropping them move an open connection's acts.
-proof fn lemma_strip_after(a: Seq<Act>, n: int)
-    ensures
-        none_after(strip(a), n) == none_after(a, n),
-    decreases a.len(),
-{
-    if a.len() > 0 {
-        let p = a.drop_last();
-        lemma_strip_after(p, n);
-        assert(none_after(a, n) == (none_after(p, n) && (live_act(a.last()) ==> live_at(a.last()) <= n))) by {
-            if none_after(a, n) {
-                assert forall|i: int| 0 <= i < p.len() && #[trigger] live_act(p[i]) implies live_at(p[i]) <= n by {
-                    assert(p[i] == a[i]);
-                }
-            }
-            if none_after(p, n) && (live_act(a.last()) ==> live_at(a.last()) <= n) {
-                assert forall|i: int| 0 <= i < a.len() && #[trigger] live_act(a[i]) implies live_at(a[i]) <= n by {
-                    if i < p.len() {
-                        assert(p[i] == a[i]);
-                    }
-                }
-            }
-        }
-        if is_rec(a.last()) {
-            assert(strip(a) =~= strip(p));
-        } else {
-            let (t, y) = (strip(a), blank(a.last()));
-            assert(t =~= strip(p).push(y));
-            assert(live_act(y) == live_act(a.last()) && live_at(y) == live_at(a.last()));
-            assert(none_after(t, n) == (none_after(strip(p), n) && (live_act(y) ==> live_at(y) <= n))) by {
-                if none_after(t, n) {
-                    assert forall|i: int| 0 <= i < strip(p).len() && #[trigger] live_act(strip(p)[i]) implies live_at(strip(p)[i]) <= n by {
-                        assert(t[i] == strip(p)[i]);
-                    }
-                    assert(t[t.len() - 1] == y);
-                }
-                if none_after(strip(p), n) && (live_act(y) ==> live_at(y) <= n) {
-                    assert forall|i: int| 0 <= i < t.len() && #[trigger] live_act(t[i]) implies live_at(t[i]) <= n by {
-                        if i < strip(p).len() {
-                            assert(t[i] == strip(p)[i]);
-                        }
-                    }
-                }
-            }
-        }
-    }
-}
-
 /// A life and one that differs by records only were reset alike.
 #[verifier::spinoff_prover]
 proof fn lemma_both_reset(l: Life, m: Life, a: Seq<Act>, b: Seq<Act>)

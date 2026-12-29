@@ -66,3 +66,13 @@ before the datagram's bytes were counted on its path, which `pipeline::receive`'
 
 `shut_why::gone_for` names a retirement by the last packet alone (`retired_last`), which a later view keeps; `gone::retire_end`'s second path
 is carried over a send of a closed connection (`drain_told::lemma_retired_send`).
+
+### What the merges needed, and what is red
+
+`drained::mute` is a draining or closed connection, which may keep a close (as `ebb36a32c`), and `refused_when` shows by the order of the acts
+that no packet is refused behind a reset (as `16ffc1251`). `gone_home`, `home_reset` take `5a3fa5aa2`. `gone_pn::lemma_dry` and
+`own_reset::lemma_own_unit` were over the rlimit on the merged tree and are in lemmas of their own, their statements unchanged.
+
+Red, from `phase-cl-gone`: `proof-callers` finds `quictls::lemma_born_rtt`, `shell::lemma_born_kept_view` and `shell::lemma_born_pto`
+uncalled (the born-closed half of `cl-gone.md`); listing them would raise `MAX_UNCALLED`, which is the merge's. `check-quotes` reports 19
+quotes that leave out their scope. Changed modules and their users were checked on seed 0 only.
