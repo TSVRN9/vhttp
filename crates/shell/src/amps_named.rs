@@ -32,7 +32,7 @@ use quic::path::MAX_PATHS;
 
 verus! {
 
-proof fn lemma_tick_le(h: Seq<Ev>, at: int)
+pub(crate) proof fn lemma_tick_le(h: Seq<Ev>, at: int)
     requires
         0 <= at,
     ensures

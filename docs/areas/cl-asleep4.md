@@ -32,27 +32,28 @@ A duty owed at a clock read must be `keeps` (queued, for what a clock read uses;
 | `owes_wide` of a client that moved | `Challenge` | here |
 | `Echo`, `Done` with all records in use | | echofull |
 | `NewId` | | newid |
-| no longer open: `Close` in a space it logged none in, and with no close sent | `Close` | here |
+| no longer open: `Close` in a space it logged none in, and with no close sent, but for `uses_held::close_held` | `Close` | here |
 | no longer open: `Wake` | `Wake` | here |
 | no longer open, shows no end and is `unshown` (`told_retire`, `token_came`, packet counts, `asked_path`, `went_still`) | all, and what a clock read uses | goneids (`told_retire`, for `gone_ok`); rest here |
 
 Proved away here (2026-12-28): of a connection that is no longer open and shows its end, is ending, lapsed or without a path by its acts, or is not `unshown`, only `Wake` and `Close` are asked.
 
-## `Close` with none logged (looked at, not narrowed)
+## `Close` with none logged (narrowed, `uses_held`)
 
 No server bug: a first close held back by the anti-amplification limit stays owed and goes on the first poll after datagrams,
-undecryptable ones too, raise the limit (`closing_packet::a_held_back_first_close_goes_later`). The first two steps of the narrowing are there already: `v_close_out` says of a poll that returns nothing that a Closing
-connection with no close sent has less than `CLOSE_DATAGRAM_MAX` (292) of budget on its active path, `owes_none` keeps it
-at every clock read, and `gone::lemma_clock_holds` gives it. What is left is that the statement's `may_answer` is false
-there, and the run has none of these (all of them inequalities the other way from what `amps.rs` proves):
-1. `master::bytes_from` is at most what the active path counts as received. `bytes_from` counts by the names of the life;
-   `amps_low` bounds the path from below by `World::owner`, at open slots only, and its header says the statement's count
-   is not tied to it (row owes-pathless). Needed: every datagram that names a life was attributed to it (`heard_out`
-   reaches this only per datagram, but for unlucky turns), and the bound kept while Closing.
-2. A path the statement calls `validated` is validated in `quic` (`amps.rs` has the converse).
-3. `current_path` is the active path's address (proved for a client that stayed, not for one that moved).
-So the premise is not narrowed. A connection that is over some other way (Closed or Draining without a close) is not
-covered by this.
+undecryptable ones too, raise the limit (`closing_packet::a_held_back_first_close_goes_later`).
+
+Proved away (2026-12-29, `uses_held::close_held`, out of `lives_asleep_rest`): of a connection that closes with no close sent, whose client
+stayed at one address until the clock read and has not proved it (`!master::validated`), and to which no more than 2^64 - 292 bytes went, no
+`Close` is owed: `quic` found the path short of 292 bytes of budget (`gone::lemma_clock_holds`), and the path counted as sent what the acts
+sent (`amps`) and as received no less than `master::bytes_from` (`amps_named`), so `master::may_answer` is false. (The bytes side is the
+absurd case that `quic`'s saturating count leaves: it is a side condition of the exclusion, the statement is unchanged.)
+
+Still asked of this arm:
+1. such a connection whose client's address the statement calls `validated`: that `quic` then has the path validated is not proved (`amps` has
+   the converse);
+2. one whose client moved: `current_path` is the active path's address only for one that stayed, and `amps_named` ties `bytes_from` to path 0;
+3. one over some other way (Closed or Draining, no close), and the spaces a sent close left out (below).
 
 ## Open
 

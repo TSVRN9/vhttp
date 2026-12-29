@@ -436,7 +436,7 @@ proof fn lemma_time_up(h: Seq<Ev>, a: Seq<Act>, n: int)
 
 /// What a view has of the acts of slot `c`'s life.
 #[verifier::spinoff_prover]
-proof fn lemma_acts_in(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, k: int, c: ConnId)
+pub(crate) proof fn lemma_acts_in(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, k: int, c: ConnId)
     requires
         server_ok_run(h, cfg, run, units),
         run_ok(h, cfg, run, units),
@@ -684,7 +684,7 @@ proof fn lemma_still_alike(h: Seq<Ev>, cfg: SpecConfig, l: Life, m: Life, a: Seq
     k
 }
 
-proof fn lemma_within_alike(a: Seq<Act>, b: Seq<Act>, n: int)
+pub(crate) proof fn lemma_within_alike(a: Seq<Act>, b: Seq<Act>, n: int)
     requires
         strip(a) == strip(b),
         all_within(a, n),

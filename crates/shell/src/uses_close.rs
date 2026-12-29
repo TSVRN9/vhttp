@@ -164,7 +164,7 @@ proof fn lemma_first_named(h: Seq<Ev>, g: Seq<Ev>, cfg: SpecConfig, m: Life, l: 
 }
 
 /// Every life came as `act_ok` has it.
-proof fn lemma_all_came(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, j: int)
+pub(crate) proof fn lemma_all_came(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, j: int)
     requires
         lives_told(h, cfg, ls),
         0 <= j < ls.len(),
