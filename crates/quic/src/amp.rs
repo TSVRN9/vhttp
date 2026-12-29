@@ -22,8 +22,8 @@ pub enum AmpEv {
     Echoed([u8; 8]),
     /// A validation of the path started with this data, drawn at `now`.
     Started { data: [u8; 8], now: u64 },
-    /// Its PATH_CHALLENGE went out at `now`, `padded` in a datagram of at least 1200 bytes, to be waited for three times `pto_us` (§8.2.4).
-    Asked { data: [u8; 8], padded: bool, now: u64, pto_us: u64 },
+    /// Its PATH_CHALLENGE went out at `now`, `padded` in a datagram of at least 1200 bytes.
+    Asked { data: [u8; 8], padded: bool, now: u64 },
     /// It was given up at `now`, `pto_us` being the PTO then (§8.2.4).
     Expired { now: u64, pto_us: u64 },
     /// A packet processed came on the path under this connection ID of ours (§9.5).

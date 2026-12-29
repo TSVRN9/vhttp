@@ -295,10 +295,9 @@ pub open spec fn conn_ended_less(old: SpecConn, new: SpecConn) -> bool {
     }
 }
 
-/// The closing or draining period that this call began ends after the call's own time, and at least three times the PTO after it. A closing
-/// connection that it drained ends when it would have.
+/// The closing or draining period that this call began ends after the call's own time, and at least three times the PTO after it.
 pub open spec fn conn_shut_now(old: SpecConn, new: SpecConn) -> bool {
-    shut_now(old.v_phase_spec(), old.lc.lc.deadline_spec(), new.v_phase_spec(), new.lc.lc.deadline_spec(), new.now, new.v_pto_spec())
+    shut_now(old.v_phase_spec(), new.v_phase_spec(), new.lc.lc.deadline_spec(), new.now, new.v_pto_spec())
 }
 
 //= https://www.rfc-editor.org/rfc/rfc9000#section-10.2.1

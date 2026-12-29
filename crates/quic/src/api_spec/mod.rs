@@ -5,8 +5,6 @@
 //! (tools/sc_rel/h3s.json); `--check` tells whether they still match their sources.
 /// RFC 9000 §9.5 over the history of sends.
 pub mod cid_hist;
-// RFC 9000 §9.3.2, §9.5: the IDs of the handshake's path stay with proven paths.
-pub mod home_ids;
 pub mod conn_api;
 /// RFC 9001 §4, §4.9: TLS's bytes over the history of sends.
 pub mod crypto_log;
@@ -63,6 +61,9 @@ pub mod evict;
 /// Proof only: a packet opens only under its own level's keys (RFC 9001 §4.9.1).
 #[cfg(verus_keep_ghost)]
 pub mod open_kinds;
+/// A history with nothing sent has the initial round trip.
+#[cfg(verus_keep_ghost)]
+pub mod ld_born;
 /// RFC 9002 over a connection's whole life: every step its loss recovery took.
 pub mod ld_run;
 pub mod ld_told;

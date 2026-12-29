@@ -420,22 +420,17 @@ pub open spec fn timed(p: SpecPath) -> bool {
 }
 
 /// When a sent challenge is abandoned: `3·pto_us` after it started (§8.2.4), saturating.
-pub open spec fn expiry(p: SpecPath) -> u64 {
-    p.challenge.unwrap().1
+pub open spec fn expiry(p: SpecPath, pto_us: u64) -> u64 {
+    spec_sat_add(p.challenge.unwrap().1, spec_sat3(pto_us))
 }
 
-pub open spec fn expired(p: SpecPath, now: u64) -> bool {
-    timed(p) && now >= expiry(p)
+pub open spec fn expired(p: SpecPath, now: u64, pto_us: u64) -> bool {
+    timed(p) && now >= expiry(p, pto_us)
 }
 
 /// A path we may send ordinary data on: validated, and no MTU probe failed.
 pub open spec fn usable(p: SpecPath) -> bool {
     p.state is Validated && !p.mtu_failed
-}
-
-/// A path that has proved all a validation asks (RFC 9000 §8.2, §8.2.1): its address, and that it carries 1200 bytes. It stays so.
-pub open spec fn proven(p: SpecPath) -> bool {
-    p.state is Validated && p.mtu_ok
 }
 
 /// An expiring challenge on this path was an MTU probe.
@@ -471,10 +466,10 @@ pub open spec fn answered_path(p: SpecPath, data: [u8; 8]) -> SpecPath {
     }
 }
 
-/// The history once `id`, failed after or not, had an answer: each validation makes it the last validated, a first one or
-/// once more (§8.2.3; `master::last_valid`, docs/rca/2026-12-28-reverts-to-the-path-left.md). A failed one stays out.
+/// The history once `id`, `valid` before or not and failed after or not, had an answer: only a path newly usable is noted as the
+/// last validated (§9.3.2: a second validation of one already validated does not make it the address to go back to).
 pub open spec fn hist_after(h: Seq<PathId>, id: PathId, failed: bool) -> Seq<PathId> {
-    if failed {
+    if h.contains(id) || failed {
         h
     } else {
         hist_note(h, id)
@@ -815,7 +810,7 @@ impl Paths {
         self.active
     }
 
-    /// The validation history: every validated usable path, last the one validated, or that the peer was heard on (`follow`), most recently (RFC 9000 §9.3.2).
+    /// The validation history: every validated usable path, the most recently validated last (RFC 9000 §9.3.2).
     pub closed spec fn hist_spec(&self) -> Seq<PathId> {
         if self.nh <= MAX_PATHS {
             self.hist@.take(self.nh as int)
@@ -951,74 +946,6 @@ impl Paths {
         assert forall|q: PathId| self.last_validated_spec() is None && #[trigger] self.has(q) implies !usable(self.path(q)) by {
             assert(!self.hist_spec().contains(q));
         }
-    }
-
-    /// `last_homed`'s loop: the entries from `n` on have no connection ID.
-    proof fn lemma_homed(&self, n: int)
-        requires
-            self.wf(),
-            0 <= n <= self.hist_spec().len(),
-            forall|k: int| n <= k < self.hist_spec().len() ==> (#[trigger] self.path(self.hist_spec()[k]).dcid) is None,
-        ensures
-            crate::api_spec::p10a::homed_target(self.hist_spec(), *self, *self) == crate::api_spec::p10a::homed_target(self.hist_spec().take(n), *self, *self),
-        decreases self.hist_spec().len() - n,
-    {
-        let h = self.hist_spec();
-        if n < h.len() {
-            self.lemma_homed(n + 1);
-            let t = h.take(n + 1);
-            assert(t.drop_last() =~= h.take(n));
-            assert(t.last() == h[n]);
-            assert(self.path(h[n]).dcid is None);
-        } else {
-            assert(h.take(n) =~= h);
-        }
-    }
-
-    /// The most recent usable path that has a connection ID to send under.
-    pub fn last_homed(&self) -> (r: Option<PathId>)
-        requires
-            self.wf(),
-        ensures
-            r == crate::api_spec::p10a::homed_target(self.hist_spec(), *self, *self),
-            r matches Some(q) ==> self.has(q) && usable(self.path(q)) && self.path(q).dcid is Some,
-            r is None ==> forall|q: PathId| #[trigger] self.has(q) && usable(self.path(q)) ==> self.path(q).dcid is None,
-    {
-        proof { self.lemma_wf(); }
-        let mut n = self.nh;
-        while n > 0
-            invariant
-                self.wf(),
-                n <= self.nh,
-                self.nh <= MAX_PATHS,
-                forall|k: int| n <= k < self.hist_spec().len() ==> (#[trigger] self.path(self.hist_spec()[k]).dcid) is None,
-            decreases n,
-        {
-            let q = self.hist[n - 1];
-            proof {
-                self.lemma_wf();
-                assert(self.hist_spec()[n - 1] == q);
-                assert(self.hist_spec().contains(q));
-            }
-            if self.dcid(q).is_some() {
-                proof {
-                    self.lemma_homed(n as int);
-                    let t = self.hist_spec().take(n as int);
-                    assert(t.last() == q);
-                }
-                return Some(q);
-            }
-            n -= 1;
-        }
-        proof {
-            self.lemma_homed(0);
-            assert forall|q: PathId| #[trigger] self.has(q) && usable(self.path(q)) implies self.path(q).dcid is None by {
-                assert(self.hist_spec().contains(q));
-                let k = choose|k: int| 0 <= k < self.hist_spec().len() && self.hist_spec()[k] == q;
-                assert(self.path(self.hist_spec()[k]).dcid is None);
-            }
-        }
-        None
     }
 
     /// The invariant, as the rest of the crate sees it.
@@ -2165,9 +2092,8 @@ impl Paths {
     //# sending a datagram of this size.
     /// The owed challenge's data on path `id`, now being sent; `padded` says whether its
     /// datagram reached 1200 bytes (3d2 pads it). §8.2.4's timer starts here, at the send: one
-    /// that started at `start_challenge` could expire before the peer ever saw the challenge. The deadline, three of `pto_us` after `now`, is
-    /// kept from here on: round trips that change while the answer is on its way move no end (docs/rca/2026-12-28-a-deadline-that-moved.md).
-    pub fn take_challenge(&mut self, id: PathId, padded: bool, now: u64, pto_us: u64) -> (r: Option<[u8; 8]>)
+    /// that started at `start_challenge` could expire before the peer ever saw the challenge.
+    pub fn take_challenge(&mut self, id: PathId, padded: bool, now: u64) -> (r: Option<[u8; 8]>)
         requires
             old(self).wf(),
             old(self).has(id),
@@ -2182,8 +2108,8 @@ impl Paths {
                 &&& final(self).hist_spec() == old(self).hist_spec()
                 &&& final(self).path(id) == (SpecPath {
                     owed: false,
-                    challenge: Some((d, spec_sat_add(now, spec_sat3(pto_us)), padded)),
-                    amp_trace: old(self).path(id).amp_trace.push(AmpEv::Asked { data: d, padded, now, pto_us }),
+                    challenge: Some((d, now, padded)),
+                    amp_trace: old(self).path(id).amp_trace.push(AmpEv::Asked { data: d, padded, now }),
                     ..old(self).path(id)
                 })
             },
@@ -2199,11 +2125,11 @@ impl Paths {
         }
         match self.paths.index(i).challenge {
             Some((d, _, _)) => {
-                self.paths.at_mut(i).challenge = Some((d, sat_add(now, sat3(pto_us)), padded));
+                self.paths.at_mut(i).challenge = Some((d, now, padded));
                 self.paths.at_mut(i).challenge_owed = false;
-                self.paths.at_mut(i).amp.note(Ghost(AmpEv::Asked { data: d, padded, now, pto_us }));
+                self.paths.at_mut(i).amp.note(Ghost(AmpEv::Asked { data: d, padded, now }));
                 proof {
-                    lemma_ran_step(a.paths@[i as int]@, self.paths@[i as int]@, AmpEv::Asked { data: d, padded, now, pto_us });
+                    lemma_ran_step(a.paths@[i as int]@, self.paths@[i as int]@, AmpEv::Asked { data: d, padded, now });
                     Paths::lemma_set(a, *self, i as int);
                 }
                 Some(d)
@@ -2345,8 +2271,9 @@ impl Paths {
             wide
         };
         let failed = !cur && self.paths.index(i).mtu_failed && !wide;
-        // A failed one is not in the history.
-        if !failed {
+        // In the history already: it is where it was. A failed one is not in it.
+        let was = matches!(self.paths.index(i).state, PathState::Validated) && !self.paths.index(i).mtu_failed;
+        if !was && !failed {
             self.note_validated(id);
         }
         if cur {
@@ -2469,17 +2396,19 @@ impl Paths {
         requires
             old(self).wf(),
             i < old(self).paths@.len(),
-            expired(old(self).paths@[i as int]@, now),
-            forall|k: int| 0 <= k < i ==> !expired(#[trigger] old(self).paths@[k]@, now),
+            expired(old(self).paths@[i as int]@, now, pto_us),
+            forall|k: int| 0 <= k < i ==> !expired(#[trigger] old(self).paths@[k]@, now, pto_us),
         ensures
             final(self).wf(),
             old(self).has(q),
-            expired(old(self).path(q), now),
+            expired(old(self).path(q), now, pto_us),
             forall|q2: PathId|
                 #[trigger] old(self).has(q2) && old(self).index_spec(q2).unwrap()
                     < old(self).index_spec(q).unwrap() ==> !expired(
                     old(self).path(q2),
-                    now),
+                    now,
+                    pto_us,
+                ),
             kept(*old(self), *final(self), q),
             final(self).last_validated_spec() == if mtu_fail(old(self).path(q))
                 && old(self).last_validated_spec() == Some(q) {
@@ -2540,25 +2469,25 @@ impl Paths {
         requires
             a.wf(),
             0 <= i < a.paths@.len(),
-            expired(a.paths@[i]@, now),
-            forall|k: int| 0 <= k < i ==> !expired(#[trigger] a.paths@[k]@, now),
+            expired(a.paths@[i]@, now, pto_us),
+            forall|k: int| 0 <= k < i ==> !expired(#[trigger] a.paths@[k]@, now, pto_us),
         ensures
             a.has(a.paths@[i].id),
             a.index_spec(a.paths@[i].id) == Some(i as usize),
             a.path(a.paths@[i].id) == a.paths@[i]@,
-            expired(a.path(a.paths@[i].id), now),
+            expired(a.path(a.paths@[i].id), now, pto_us),
             forall|q2: PathId|
                 #[trigger] a.has(q2) && a.index_spec(q2).unwrap() < a.index_spec(
                     a.paths@[i].id,
-                ).unwrap() ==> !expired(a.path(q2), now),
+                ).unwrap() ==> !expired(a.path(q2), now, pto_us),
     {
         a.lemma_index(i);
         assert forall|q2: PathId|
             #[trigger] a.has(q2) && a.index_spec(q2).unwrap() < a.index_spec(
                 a.paths@[i].id,
-            ).unwrap() implies !expired(a.path(q2), now) by {
+            ).unwrap() implies !expired(a.path(q2), now, pto_us) by {
             let j = a.lemma_has(q2);
-            assert(!expired(a.paths@[j]@, now));
+            assert(!expired(a.paths@[j]@, now, pto_us));
         }
     }
 
@@ -2574,12 +2503,14 @@ impl Paths {
             final(self).wf(),
             failed matches Some(q) ==> {
                 &&& old(self).has(q)
-                &&& expired(old(self).path(q), now)
+                &&& expired(old(self).path(q), now, pto_us)
                 &&& forall|q2: PathId|
                     #[trigger] old(self).has(q2) && old(self).index_spec(q2).unwrap()
                         < old(self).index_spec(q).unwrap() ==> !expired(
                         old(self).path(q2),
-                        now)
+                        now,
+                        pto_us,
+                    )
                 &&& kept(*old(self), *final(self), q)
                 &&& final(self).last_validated_spec() == if mtu_fail(old(self).path(q))
                     && old(self).last_validated_spec() == Some(q) {
@@ -2608,20 +2539,24 @@ impl Paths {
             },
             failed is None ==> (forall|q: PathId| #[trigger] old(self).has(q) ==> !expired(
                 old(self).path(q),
-                now)) && *final(self) == *old(self),
+                now,
+                pto_us,
+            )) && *final(self) == *old(self),
     {
+        let w = sat3(pto_us);
         let mut i: usize = 0;
         while i < self.paths.len()
             invariant
                 self.wf(),
                 *self == *old(self),
+                w == spec_sat3(pto_us),
                 i <= self.paths@.len(),
-                forall|k: int| 0 <= k < i ==> !expired(#[trigger] self.paths@[k]@, now),
+                forall|k: int| 0 <= k < i ==> !expired(#[trigger] self.paths@[k]@, now, pto_us),
             decreases self.paths@.len() - i,
         {
             if !self.paths.index(i).challenge_owed {
-                if let Some((_, end, _)) = self.paths.index(i).challenge {
-                    if now >= end {
+                if let Some((_, t, _)) = self.paths.index(i).challenge {
+                    if now >= sat_add(t, w) {
                         return Some(self.abandon_at(i, Ghost(now), Ghost(pto_us)));
                     }
                 }
@@ -2631,9 +2566,11 @@ impl Paths {
         proof {
             assert forall|q: PathId| #[trigger] self.has(q) implies !expired(
                 self.path(q),
-                now) by {
+                now,
+                pto_us,
+            ) by {
                 let j = self.lemma_has(q);
-                assert(!expired(self.paths@[j]@, now));
+                assert(!expired(self.paths@[j]@, now, pto_us));
             }
         }
         None
@@ -2641,7 +2578,7 @@ impl Paths {
 
     /// The earliest time `on_timeout` abandons a validation; None when no sent challenge is
     /// waiting.
-    pub fn deadline(&self) -> (r: Option<u64>)
+    pub fn deadline(&self, pto_us: u64) -> (r: Option<u64>)
         requires
             self.wf(),
         ensures
@@ -2649,31 +2586,42 @@ impl Paths {
             r matches Some(d) ==> {
                 &&& exists|q: PathId|
                     #[trigger] self.has(q) && timed(self.path(q)) && d == expiry(
-                        self.path(q))
+                        self.path(q),
+                        pto_us,
+                    )
                 &&& forall|q: PathId|
                     #[trigger] self.has(q) && timed(self.path(q)) ==> d <= expiry(
-                        self.path(q))
+                        self.path(q),
+                        pto_us,
+                    )
             },
     {
+        let w = sat3(pto_us);
         let mut best: Option<u64> = None;
         let mut i: usize = 0;
         while i < self.paths.len()
             invariant
                 self.wf(),
+                w == spec_sat3(pto_us),
                 i <= self.paths@.len(),
                 best is None <==> forall|k: int| 0 <= k < i ==> !timed(#[trigger] self.paths@[k]@),
                 best matches Some(d) ==> {
                     &&& exists|k: int|
                         0 <= k < i && timed(#[trigger] self.paths@[k]@) && d == expiry(
-                            self.paths@[k]@)
+                            self.paths@[k]@,
+                            pto_us,
+                        )
                     &&& forall|k: int|
                         0 <= k < i && timed(#[trigger] self.paths@[k]@) ==> d <= expiry(
-                            self.paths@[k]@)
+                            self.paths@[k]@,
+                            pto_us,
+                        )
                 },
             decreases self.paths@.len() - i,
         {
             if !self.paths.index(i).challenge_owed {
-                if let Some((_, e, _)) = self.paths.index(i).challenge {
+                if let Some((_, t, _)) = self.paths.index(i).challenge {
+                    let e = sat_add(t, w);
                     best = match best {
                         Some(d) if d <= e => Some(d),
                         _ => Some(e),
@@ -2684,14 +2632,16 @@ impl Paths {
         }
         proof {
             assert forall|q: PathId| #[trigger] self.has(q) && timed(self.path(q)) implies best is Some
-                && best.unwrap() <= expiry(self.path(q)) by {
+                && best.unwrap() <= expiry(self.path(q), pto_us) by {
                 let j = self.lemma_has(q);
                 assert(timed(self.paths@[j]@));
             }
             if let Some(d) = best {
                 let k = choose|k: int|
                     0 <= k < self.paths@.len() && timed(#[trigger] self.paths@[k]@) && d == expiry(
-                        self.paths@[k]@);
+                        self.paths@[k]@,
+                        pto_us,
+                    );
                 self.lemma_index(k);
                 assert(self.has(self.paths@[k].id));
             } else {
@@ -2729,42 +2679,6 @@ impl Paths {
         proof {
             Paths::lemma_retired_same(*old(self), *self);
         }
-    }
-
-    //= https://www.rfc-editor.org/rfc/rfc9000#section-9.3.2
-    //# To protect the connection from failing due to such a spurious
-    //# migration, an endpoint MUST revert to using the last validated peer
-    //# address when validation of a new peer address fails.
-    /// The peer's newest packet came from path `id`: send there from now on, and, if it is usable, revert to it, not to one that was validated
-    /// since and that the peer has left.
-    pub fn follow(&mut self, id: PathId)
-        requires
-            old(self).wf(),
-            old(self).has(id),
-        ensures
-            final(self).wf(),
-            final(self).active_spec() == id,
-            final(self).ids() == old(self).ids(),
-            final(self).timed_count() == old(self).timed_count(),
-            final(self).retired_spec() == old(self).retired_spec(),
-            final(self).hist_spec() == if usable(old(self).path(id)) {
-                hist_note(old(self).hist_spec(), id)
-            } else {
-                old(self).hist_spec()
-            },
-            usable(old(self).path(id)) ==> final(self).last_validated_spec() == Some(id),
-            forall|q: PathId| #[trigger] final(self).path(q) == old(self).path(q),
-    {
-        let i = self.find(id);
-        let ghost a = *self;
-        if matches!(self.paths.index(i).state, PathState::Validated) && !self.paths.index(i).mtu_failed {
-            self.note_validated(id);
-            proof {
-                assert(path_wf(a.paths@[i as int]));
-                Paths::lemma_set(a, *self, i as int);
-            }
-        }
-        self.set_active(id);
     }
 
     pub fn last_validated(&self) -> (r: Option<PathId>)
@@ -2954,16 +2868,16 @@ impl Paths {
 
     /// Path `id` has a challenge that is owed, or one sent whose time is not over (§8.2.4: `3·pto_us`): no new one goes
     /// there (§9.3).
-    pub fn challenge_waits(&self, id: PathId, now: u64) -> (r: bool)
+    pub fn challenge_waits(&self, id: PathId, now: u64, pto_us: u64) -> (r: bool)
         requires
             self.wf(),
             self.has(id),
         ensures
-            r == (self.path(id).challenge is Some && !expired(self.path(id), now)),
+            r == (self.path(id).challenge is Some && !expired(self.path(id), now, pto_us)),
     {
         let i = self.find(id);
         match self.paths.index(i).challenge {
-            Some((_, end, _)) => self.paths.index(i).challenge_owed || now < end,
+            Some((_, t, _)) => self.paths.index(i).challenge_owed || now < sat_add(t, sat3(pto_us)),
             None => false,
         }
     }

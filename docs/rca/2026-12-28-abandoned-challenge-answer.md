@@ -8,9 +8,6 @@
 - **M3, defect**: in the server. `Paths::on_response` noted every accepted answer as the last validated. The answer of the path left (§9.3.3 challenges it) that came after the new path's made the old one the fallback; `master::last_valid` takes newly validated addresses only, and its `current_path` then differs once a third path fails.
   A validation succeeding again on a validated path tells nothing new about which address the client last moved to and proved.
   **Fix**: only a path not usable before enters the history (`hist_after`).
-- **M3 undone** (merge of cl-pathfix, 2026-12-28, cl-pathact): `master::last_valid` now counts each answer, a first validation of an address or once more
-  (docs/rca/2026-12-28-reverts-to-the-path-left.md), so every accepted answer notes its path again (`hist_after`); only a failed one stays out. The test is
-  `a_second_validation_takes_the_last_validated_place`. The reading that decided it: §8.2.3 has validation succeed with each answer, and §9.3.2 has the server revert to the last validated.
 - **Memory**: 80 bytes a path, 1280 a connection: `conn_mem_cap` 0x43_AB00. The glue's queue gave them up (`H3S_PENDING_BYTES` 0xF_CB00), so `mem_h3s`, `mem_qs` and what `Server::boot` promises stay.
 - **Escape**: the contract of `on_response` said "the path whose sent challenge" has the data, and `theorem_validated_rfc9000_8_2_3` "last sent on it, neither answered nor given up before": narrower than the sentence quoted above them, and nothing compares a quote with its contract. 2026-12-26-earlier-challenge-forgotten fixed the case of a replaced challenge still running and listed this one as "Still passed over".
 - **Class**: C6 (a state that keeps the newest of several things of which the RFC takes any) and C9 (two layers with two notions of one fact: validated, last validated). The class is closed for PATH_CHALLENGE data up to `MAX_PAST`, and for the two writers of the history (`set_validated` runs only during the handshake, before any second path).
@@ -18,4 +15,4 @@
 - **What is left** (row mm-past-full): only 8 are kept. An answer to a challenge after which 8 more on that path ended is ignored, though `master::validated` takes it. The bound can be reached: each challenge lives 3 PTOs and nothing limits how many a connection sends. No rule may stop the ninth: `master::owes_challenge` owes one while the current path is unvalidated and none is out, and `owes_left` one to a path left; neither has an excuse for it.
   quiche keeps those in flight and forgets them all when the validation fails.
 - **Also left** (rows mm-past-full, mm-path-room): a path that failed its MTU probe and recovered enters the history anew, at the top, while `last_valid` keeps its first place; a Handshake packet validates only the handshake's path.
-- **Catch**: tests/path_given_up.rs `an_answer_after_the_time_is_over_validates`, `a_second_validation_does_not_take_the_last_validated_place` (turned round since, below); both fail without the fix.
+- **Catch**: tests/path_given_up.rs `an_answer_after_the_time_is_over_validates`, `a_second_validation_does_not_take_the_last_validated_place`; both fail without the fix.

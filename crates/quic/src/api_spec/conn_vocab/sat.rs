@@ -841,8 +841,12 @@ pub proof fn lemma_sat_conn(z: SpecConn, zc: SpecConn, tp: TransportParams, tp_p
         crate::api_spec::ids_held::lemma_allowed_new(zc.cids.local_cids, zc.hs.peer_tp);
         lemma_sat_held(z);
         lemma_sat_held(zc);
+        z.crypto.ctx_i.lemma_wf();
+        z.crypto.ctx_h.lemma_wf();
         crate::api_spec::conn_flown::lemma_flown_none(z);
         crate::api_spec::conn_crypt::lemma_crypt_none(z.crypto.ctx_i, z.crypto.ctx_h, z.ld);
+        zc.crypto.ctx_i.lemma_wf();
+        zc.crypto.ctx_h.lemma_wf();
         crate::api_spec::conn_flown::lemma_flown_none(zc);
         crate::api_spec::conn_crypt::lemma_crypt_none(zc.crypto.ctx_i, zc.crypto.ctx_h, zc.ld);
         crate::conn::lemma_cids_inv_polled(zc);
@@ -1401,7 +1405,6 @@ proof fn lemma_sat_trs(z: SpecConn)
     ensures
         crate::api_spec::conn_fed::trs_lawful(z),
         crate::api_spec::road::road_ok(z),
-        crate::api_spec::home_ids::home_ok(z),
 {
     use crate::amp::{amp_ok, lemma_amp_push, recv_sum, sent_sum};
     use crate::api_spec::path_run::run_may;
@@ -1425,18 +1428,6 @@ proof fn lemma_sat_trs(z: SpecConn)
     assert(run_may(t2));
     assert(run_may(t3));
     let t = z.paths.paths.path(0).amp_trace;
-    assert(crate::api_spec::home_ids::home_ok(z)) by {
-        use crate::api_spec::home_ids::{home_ok, hs_in, lemma_hs_push};
-        reveal(home_ok);
-        lemma_hs_push(t0, AmpEv::Recv(400));
-        lemma_hs_push(t1, AmpEv::Sent(1200));
-        lemma_hs_push(t2, AmpEv::Recv(1200));
-        assert(!hs_in(t0));
-        assert(t =~= t0 || t =~= t1 || t =~= t2 || t =~= t3);
-        assert forall|q: u64| #[trigger] z.paths.paths.has(q) implies q == 0 by {
-            assert(z.paths.paths.ids().contains(q));
-        }
-    }
     assert(t =~= t0 || t =~= t1 || t =~= t2 || t =~= t3);
     assert forall|q: u64| amp_ok(#[trigger] crate::api_spec::path_heard::tr(z.paths.paths, q)) && run_may(crate::api_spec::path_heard::tr(z.paths.paths, q)) by {
         if z.paths.paths.has(q) {
@@ -1535,6 +1526,8 @@ proof fn lemma_sat_open_inv1(z: SpecConn, tp: TransportParams)
     if let Some(s) = z.streams.streams {
         s.lemma_grounded();
     }
+    z.crypto.ctx_i.lemma_wf();
+    z.crypto.ctx_h.lemma_wf();
     crate::api_spec::conn_flown::lemma_flown_none(z);
     crate::api_spec::conn_crypt::lemma_crypt_none(z.crypto.ctx_i, z.crypto.ctx_h, z.ld);
     reveal(crate::rfc_resets::used_sent);

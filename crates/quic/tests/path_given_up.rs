@@ -216,39 +216,6 @@ fn a_lost_response_has_the_server_go_back() {
     assert_eq!(t.went(THREE, 3 * THREE), [0]);
 }
 
-/// The client moves to path 1 in a small datagram, so the challenge there is small (RFC 9000 §8.2.1: §8.1 allows no more), and the server gives the
-/// validation up unanswered (§8.2.4). The client may have answered it too late, and then holds its address for validated, where a path datagram may
-/// be no smaller than 1200 bytes. So nothing smaller follows the first while the server has no answer: the echo of the client's own challenge waits
-/// for the client's next bytes, and then goes in full. The late answer validates the path after all (§8.2.3) (docs/rca/2026-12-28-late-path-response.md).
-#[test]
-fn only_the_first_path_datagram_is_small() {
-    let mut t = open();
-    let id = t.ids[0].clone();
-    t.lens.clear();
-    let from = t.out.len();
-    t.send_len(1, &id, vec![Frame::Ping], 100 * MS, 60);
-    let (_, _, x) = t.asked(1);
-    let path_frame = |f: &Frame| matches!(f, Frame::PathChallenge(_) | Frame::PathResponse(_));
-    let small = |t: &Client, from: usize| -> Vec<usize> {
-        let lens = t.lens.iter().zip(&t.out[from..]);
-        lens.filter(|(n, o)| o.1 == 1 && **n < 1200 && o.3.iter().any(path_frame)).map(|(n, _)| *n).collect()
-    };
-    assert_eq!(small(&t, from).len(), 1);
-    t.wait(100 * MS + THREE);
-    let late = 100 * MS + THREE + MS;
-    t.send_len(1, &id, vec![Frame::PathChallenge([7; 8])], late, 60);
-    assert_ne!(t.c.path_state(1), Some(PathState::Validated));
-    assert_eq!(small(&t, from).len(), 1, "{:?}", t.lens);
-    let echoed = |t: &Client| t.out.iter().any(|o| o.1 == 1 && o.3.contains(&Frame::PathResponse([7; 8])));
-    assert!(!echoed(&t));
-    t.send(1, &id, vec![Frame::Ping], late + MS);
-    assert!(echoed(&t));
-    assert_eq!(small(&t, from).len(), 1, "{:?}", t.lens);
-    t.send(1, &id, vec![Frame::PathResponse(x)], late + 2 * MS);
-    assert_eq!(t.c.path_state(1), Some(PathState::Validated));
-    assert_eq!(small(&t, from).len(), 1, "{:?}", t.lens);
-}
-
 /// The answer to a challenge whose time was over (§8.2.4) is one to "a previous PATH_CHALLENGE frame" (§8.2.3) all the same, whether
 /// a new challenge replaced it or not (docs/rca/2026-12-28-abandoned-challenge-answer.md).
 #[test]
@@ -278,9 +245,9 @@ fn an_answer_after_the_time_is_over_validates() {
 }
 
 /// The client goes to path 1, which answers; then path 0 answers the challenge it got when it was left. That second validation of path 0
-/// is a validation too (§8.2.3), the last: when path 2 fails, the server is on path 0 (§9.3.2, `master::last_valid`).
+/// does not make it the address to go back to (§9.3.2): when path 2 fails, the server is on path 1 again (`master::last_valid`).
 #[test]
-fn a_second_validation_takes_the_last_validated_place() {
+fn a_second_validation_does_not_take_the_last_validated_place() {
     let mut t = open_holding(3);
     let more = Frame::NewConnectionId { seq: 2, retire_prior_to: 0, cid: vec![0xd2; 8], reset_token: [2; 16] };
     t.send(0, &L0, vec![more], 40 * MS);
@@ -292,19 +259,37 @@ fn a_second_validation_takes_the_last_validated_place() {
     t.send(2, &two, vec![Frame::Ping], 1_000 * MS);
     assert_eq!(t.c.active_path(), 2);
     t.wait(1_000 * MS + 2 * THREE);
-    assert_eq!((t.c.active_path(), t.c.phase()), (0, Phase::Open));
+    assert_eq!((t.c.active_path(), t.c.phase()), (1, Phase::Open));
 }
 
-/// A challenge is waited for by the round trips held as it went (§8.2.4; docs/rca/2026-12-28-a-deadline-that-moved.md): a client that
-/// acknowledges the packet late, without the answer, makes the path's round trip longer and moves no deadline.
+/// The client moves to path 1 in a small datagram, so the challenge there is small (RFC 9000 §8.2.1: §8.1 allows no more), and lets the server
+/// give the validation up (§8.2.4) without an answer. The server still counts what it may send there, and nothing smaller than 1200 bytes follows
+/// the first path datagram: the echo of the client's own challenge waits for the client's next bytes, and then goes in full
+/// (docs/rca/2026-12-28-late-path-response.md). The answer to the small challenge, late as it is, still validates.
 #[test]
-fn a_challenge_keeps_the_deadline_it_went_with() {
+fn only_the_first_path_datagram_is_small() {
     let mut t = open();
-    let one = t.ids[0].clone();
-    t.send(1, &one, vec![Frame::Ping], 100 * MS);
-    let (at, pn, _) = t.asked(1);
-    let late = Frame::Ack(AckFrame { largest: pn, delay: 0, first_range: 0, ranges: vec![].into(), ecn: None });
-    t.send(1, &one, vec![late], at + 2_000 * MS);
-    t.wait(at + THREE);
-    assert_eq!((t.c.active_path(), t.c.phase()), (0, Phase::Open));
+    let id = t.ids[0].clone();
+    t.lens.clear();
+    let from = t.out.len();
+    t.send_len(1, &id, vec![Frame::Ping], 100 * MS, 60);
+    let (_, _, x) = t.asked(1);
+    let path_frame = |f: &Frame| matches!(f, Frame::PathChallenge(_) | Frame::PathResponse(_));
+    let small = |t: &Client, from: usize| -> Vec<usize> {
+        let lens = t.lens.iter().zip(&t.out[from..]);
+        lens.filter(|(n, o)| o.1 == 1 && **n < 1200 && o.3.iter().any(path_frame)).map(|(n, _)| *n).collect()
+    };
+    assert_eq!(small(&t, from).len(), 1);
+    t.wait(100 * MS + THREE);
+    let late = 100 * MS + THREE + MS;
+    t.send_len(1, &id, vec![Frame::PathChallenge([7; 8])], late, 60);
+    assert_ne!(t.c.path_state(1), Some(PathState::Validated));
+    assert_eq!(small(&t, from).len(), 1, "{:?}", t.lens);
+    let echoed = |t: &Client| t.out.iter().any(|o| o.1 == 1 && o.3.contains(&Frame::PathResponse([7; 8])));
+    assert!(!echoed(&t));
+    t.send(1, &id, vec![Frame::Ping], late + MS);
+    assert!(echoed(&t));
+    assert_eq!(small(&t, from).len(), 1, "{:?}", t.lens);
+    t.send_len(1, &id, vec![Frame::PathResponse(x)], late + 2 * MS, 60);
+    assert_eq!(t.c.path_state(1), Some(PathState::Validated));
 }

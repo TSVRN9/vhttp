@@ -216,6 +216,22 @@ pub proof fn lemma_refused_over(h: Seq<Ev>, cfg: SpecConfig, l: Life, q: SpecQui
     lemma_over(h, cfg, l, q, id);
 }
 
+/// A limit that not even an answer without fields fits allows no response that is owed.
+#[verifier::spinoff_prover]
+pub proof fn lemma_tight_over(h: Seq<Ev>, cfg: SpecConfig, l: Life, q: SpecQuicServer, id: u64)
+    requires
+        known(h, cfg, l, q),
+        q.h3s.conn.v_phase_spec() is Open,
+        tight(q.h3s.h3.v_peer_max_field_section()),
+        owed_reply(h, cfg, l.acts, id) is Some,
+    ensures
+        over_their_limit(h, cfg, l, l.acts, id),
+{
+    lemma_reply_plain(cfg, read_bytes(h, l.acts, id));
+    lemma_tight_all(q.h3s.h3.v_peer_max_field_section(), owed_reply(h, cfg, l.acts, id)->0);
+    lemma_over(h, cfg, l, q, id);
+}
+
 /// Why a response that is owed cannot go out on a stream that was cut off.
 pub open spec fn excused(h: Seq<Ev>, cfg: SpecConfig, l: Life, q: SpecQuicServer, id: u64) -> bool {
     ||| stopped_by(frames_in(h, l.acts), id)
