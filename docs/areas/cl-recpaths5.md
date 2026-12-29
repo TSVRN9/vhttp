@@ -30,14 +30,17 @@ At one address all three hold. Nothing is wired into `master.rs`.
 
 - `rtts_told`, `ends_road`, `cuts_told`, `never_held` from a run; then `master.rs` takes `lemma_paths_kept` and `lemma_paths_took` for
   lives at several addresses.
-- A close held back after the handshake is confirmed: the server moved to an address not validated and closed in the same unit, so no
-  PATH_CHALLENGE went (`asked_ever` false), `unproved` false, and `gone_kept` asks a first close at the time of the unit. The budget
-  there is three times one datagram; a CONNECTION_CLOSE fits in that for any packet seen in practice, but `holds_back` knows only
-  `CLOSE_DATAGRAM_MAX` (292). Either a sharper bound in quic on what a close takes, or the history is a finding on the statement
-  (docs/areas/cl-goneshut.md has the one-address form of a late close).
+- A close held back after the handshake is confirmed, at an address the server moved to and had not validated (`never_held`). quic's
+  half is proved: `close_out` also says that a confirmed connection with a reasonless close that sent nothing had under
+  `CLOSE_BARE_MAX` (64) of budget. An address that sent one packet that opens under an 8-byte ID (29 bytes at least) and was sent
+  nothing has 87. Left in the shell: (a) every server slot's recorded close has no reason, over the run (quictls and h3s pass none,
+  and quic's own errors record none); (b) `close_fits` takes `CLOSE_BARE_MAX` once the handshake is complete, which narrows the
+  excuse; (c) if bytes sent there before the close leave less, the state is to be kept as for a late close (a server change).
 
 ## Checked
 
 At 610ebdc7b: `quick.sh` on `shell/{gone_paths,gone_tied,gone_lift,gone_moved,gone_waited,gone_first,gone_held,gone_stop,gone_tls,gone_closed,gone_idle,home_end,slept,home_fired,home_new,gone_home,born_shut}` (seed 0); `gone_paths` by `dev.sh` on seeds 0-4; `cargo test --workspace`; textgate, escape-gate, stub-gate, deps-gate, exec-callers, gates-wired, comment_gate. Red: proof-callers on the count over `MAX_UNCALLED` alone, carryovers on docs/roadmap.md (as before this branch). Not run: seeds of the other modules, a whole crate, ct-check.
 
 At the `gone_took` handover: `quick.sh` on `shell/{gone_paths_took,gone_paths,gone_first,home_end}` (seed 0); `gone_paths_took` by `dev.sh` on seeds 0-4; `cargo test --workspace`; textgate, escape-gate, comment_gate.
+
+At the quic half of the close bound: `quick.sh` on `quic/{conn,conn::tx_close,conn::tx_build,conn::bridge,api_spec::conn_vocab,api_spec::conn_vocab::unfold,api_spec::conn_vocab::trans}`, `quictls/qsg::went`, `shell/gone_held` (seed 0); `cargo test --workspace`; textgate, comment_gate. Not run: further seeds.

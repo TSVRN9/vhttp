@@ -304,6 +304,7 @@ pub(super) proof fn lemma_bridge_close_out()
     lemma_bridge_phase_spec();
     lemma_bridge_budget_at();
     lemma_bridge_closes();
+    lemma_bridge_close_spec();
     assert forall|cn: Connection| #![trigger cn.view_spec().v_close_out()] #![trigger cn.close_out()] cn.view_spec().v_close_out() == cn.close_out() by {
         lemma_unfold_v_close_out(cn.view_spec());
     }
