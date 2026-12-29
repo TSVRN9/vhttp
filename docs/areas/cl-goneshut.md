@@ -213,3 +213,13 @@ Checked for the first-datagram case: `quick.sh` on `quic/api_spec::ld_unsent`, `
 `shell/{gone_tls_born,gone_idle,act_ok,gone_pn,born_shut,gone_tls}`; seeds 0-4 of `ld_unsent`, `born_rtt`, `gone_tls_born` by
 `dev.sh` (dearest: `gone_tls_born::lemma_no_turn`, 74.3% of 8M); textgate, `proof-callers`. No exec code changed. Not run: a whole
 crate, `cargo test`, the other cheap gates, ct-check.
+
+## Open: the closing packet carrying an ACK (not proved)
+
+Branch `cl-goneshut-led2-wip` (aef88d1cf) has step (a), `quictls::qsg::heard_lead::lemma_lead_last`: verified by `dev.sh` on seeds 0-4,
+not called, so not merged. Still to do: `gone_ended::lemma_ended_sync` on the log before that packet, handing out `sync` and `stands` at
+its history; `gone_took::lemma_left` split so that it can take those facts instead of `seen_all`; then `gone_lead`'s chain measuring the
+closing packet. There `lasted_for` is enough (`gone_closed::lemma_by_lasted_for`), so an application's close needs no fact about the
+cut. `gone_first::lemma_took_why` asks `ended_first` of the first packet's bound, which an ACK in a later packet can break, though its
+proof reads only `ended_in` and `!(units[m] is Observe)` of it (by reading, not tried).
+
