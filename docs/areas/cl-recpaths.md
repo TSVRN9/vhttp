@@ -350,8 +350,12 @@ Not done, so `gone_excused` keeps `!one_address`:
 
 `roads::lemma_roads_told` gives, of each packet of the unit that moves a connection (`follows`), that the server is on its address
 (`led_there`), or shut it out and a `Path` act says where it is. Split the unit's acts after the last such packet: `current_path` there is the
-server's road, and the rest is what `road_units` keeps the road over. Waits for `road_units` to type-check over `exact::said_acts` as it now is
-(recpaths5 f4b1aba5b on top of 46820bb35).
+server's road, and the rest is what `road_units` keeps the road over (it type-checks and is merged).
+
+Missing, of every datagram: the converse. Nothing proves that receiving a datagram changes the active path only for a 1-RTT packet that is the
+newest and does more than probe (RFC 9000 §9.3, "only changes"). The code does so (`conn/cids.rs` `after_one_rtt` migrates on `non_probing`
+and `recv_1.largest() == pn` only), so it is an `ensures` to carry: `after_one_rtt`, its caller in `conn/rx.rs`, the datagram loop, beside
+`followed::rx_followed`, then `quictls` and the shell. `road_step` of a datagram that moves nothing needs it too.
 
 ## Open: a close held back after a packet that has us retire IDs, several addresses (row mm-rec-paths)
 
