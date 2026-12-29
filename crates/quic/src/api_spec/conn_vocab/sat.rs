@@ -2256,6 +2256,14 @@ proof fn lemma_sat_open_inv_a1(w: SatOpen, p: SatOpenParts)
     lemma_sat_open_inv1(w.zq, w.tp);
 }
 
+proof fn lemma_sat_zd_trace(w: SatOpen, p: SatOpenParts)
+    requires
+        sat_open_base(w, p),
+    ensures
+        sat_trace(w.zd.paths.paths.path(0).amp_trace),
+{
+}
+
 #[verifier::spinoff_prover]
 proof fn lemma_sat_open_inv_zd(w: SatOpen, p: SatOpenParts)
     requires
@@ -2263,7 +2271,9 @@ proof fn lemma_sat_open_inv_zd(w: SatOpen, p: SatOpenParts)
     ensures
         conn_inv(w.zd),
 {
+    hide(sat_trace);
     hide(conn_inv);
+    lemma_sat_zd_trace(w, p);
     lemma_sat_open_ld(w, p);
     crate::api_spec::ld_run::lemma_sat_ld();
     lemma_sat_open_limits(w, p);
