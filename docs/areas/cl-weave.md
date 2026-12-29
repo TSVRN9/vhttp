@@ -42,4 +42,6 @@ Batches 11 (b73046202) and 12 (b460a5db0) are merged into this branch. crates/qu
 
 ## Checked
 
-See the commit that says `Ready:`.
+On the tree with batch 12: `scripts/quick.sh shell` whole on seed 0; the changed `quictls` modules and their users (29) on
+seeds 0 to 4; thirteen `shell` modules (the changed ones and their users) on seeds 1 to 4; the cheap gates and
+`cargo test -p shell -p quic -p quictls -p h3`.
