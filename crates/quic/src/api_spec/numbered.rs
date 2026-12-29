@@ -127,7 +127,7 @@ proof fn lemma_pns_grown(a: Seq<SpecOutDatagram>, b: Seq<SpecOutDatagram>, k: Pa
 }
 
 /// Of a view `v` whose space `k` can number no packet more.
-proof fn lemma_no_pn_count(v: SpecConn, k: PacketKind)
+pub proof fn lemma_no_pn_count(v: SpecConn, k: PacketKind)
     requires
         numbered(v),
         !(v.v_phase_spec() is Closed),

@@ -118,6 +118,54 @@ pub proof fn lemma_why_state(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, 
     }
 }
 
+/// One its numbers closed at once: its acts, and any that differ from them only by loss recovery's, have that many packets.
+#[verifier::spinoff_prover]
+pub proof fn lemma_dry_why(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ls: Seq<Life>, m: int, i: int, c: ConnId, a: Seq<Act>)
+    requires
+        run_told(h, cfg, run, units, ls),
+        i < units.len(),
+        ends_unit(run, m, i, c),
+        run[m].slots.contains_key(c),
+        run[m + 1].slots[c].q.h3s.conn.v_phase_spec() is Closed,
+        !times_out(run[m], units[m], run[m + 1], c),
+        !quictls::resets::last_retires(run[m].slots[c].q.h3s.conn, run[m + 1].slots[c].q.h3s.conn),
+        a == led_of(run, units, i).0.ls[led_of(run, units, i).0.who[c]].acts,
+    ensures
+        exists|k: PacketKind| #[trigger] count_of(pkts(h, a), k) >= spent_count(k),
+{
+    assert(stays(run, c, m, i));
+    crate::gone_pn::lemma_dry_ender(h, cfg, run, units, ls, m, i, c);
+}
+
+/// ... where its numbers did not close it at once.
+#[verifier::spinoff_prover]
+proof fn lemma_kept_why_told(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ls: Seq<Life>, m: int, i: int, c: ConnId, v: int, a: Seq<Act>)
+    requires
+        run_told(h, cfg, run, units, ls),
+        i < units.len(),
+        ends_unit(run, m, i, c),
+        run[m].slots.contains_key(c),
+        run[i].slots[c].q.h3s.conn.v_phase_spec() is Closed,
+        a == led_of(run, units, i).0.ls[led_of(run, units, i).0.who[c]].acts,
+        last_word(a, v, led_of(run, units, m).0.ls[led_of(run, units, i).0.who[c]].acts.len()),
+        run[m + 1].slots[c].q.h3s.conn.v_phase_spec() is Closed ==> times_out(run[m], units[m], run[m + 1], c),
+    ensures
+        ({
+            ||| end_of(run, m, c) <= run[i].last_now
+            ||| exists|k: PacketKind| #[trigger] count_of(pkts(h, a), k) >= spent_count(k)
+            ||| asked_ever(h, a)
+            ||| exists|k: int| #[trigger] timed_slot(run, units, k, i, c)
+        }),
+{
+    assert(server_ok_run(h, cfg, run, units) && run_ok(h, cfg, run, units)) by {
+        reveal(run_told);
+    }
+    lemma_kept_view(h, cfg, run, units, m, i, c, v);
+    lemma_who_back(h, cfg, run, units, i, i, c);
+    lemma_why_state(h, cfg, run, units, m, i, c, a);
+    lemma_why_told(h, cfg, run, units, ls, m, i, c, a);
+}
+
 /// ... that ended for nothing it heard.
 #[verifier::spinoff_prover]
 proof fn lemma_kept_why(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ls: Seq<Life>, m: int, i: int, c: ConnId, v: int, a: Seq<Act>)
@@ -137,13 +185,15 @@ proof fn lemma_kept_why(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units
             ||| exists|k: int| #[trigger] timed_slot(run, units, k, i, c)
         }),
 {
-    assert(server_ok_run(h, cfg, run, units) && run_ok(h, cfg, run, units)) by {
-        reveal(run_told);
+    if run[m + 1].slots[c].q.h3s.conn.v_phase_spec() is Closed && !times_out(run[m], units[m], run[m + 1], c) {
+        assert(server_ok_run(h, cfg, run, units) && run_ok(h, cfg, run, units)) by {
+            reveal(run_told);
+        }
+        crate::gone_kept::lemma_ender_unretired(h, cfg, run, units, m, i, c, v);
+        lemma_dry_why(h, cfg, run, units, ls, m, i, c, a);
+    } else {
+        lemma_kept_why_told(h, cfg, run, units, ls, m, i, c, v, a);
     }
-    lemma_kept_view(h, cfg, run, units, m, i, c, v);
-    lemma_who_back(h, cfg, run, units, i, i, c);
-    lemma_why_state(h, cfg, run, units, m, i, c, a);
-    lemma_why_told(h, cfg, run, units, ls, m, i, c, a);
 }
 
 /// Those of them that are of the acts are of the whole acts too.

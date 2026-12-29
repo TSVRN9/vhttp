@@ -1005,6 +1005,7 @@ proof fn lemma_first_kept(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, uni
         run[m].slots.contains_key(c) && run[m + 1].slots.contains_key(c),
         ended_first(h, cfg, run, units, l, m, c, j, y),
         !last_retires(run[m].slots[c].q.h3s.conn, run[m + 1].slots[c].q.h3s.conn),
+        run[m + 1].slots[c].q.h3s.conn.v_phase_spec() is Closed ==> times_out(run[m], units[m], run[m + 1], c),
     ensures
         state_told(run[i].hist, run[i].last_now, since_to(run, units, i, c, Some(end_of(run, m, c)), None), run[i].slots[c].q.h3s.conn),
         run[m + 1].slots[c].q.h3s.conn.v_phase_spec() is Draining ==> state_told(run[i].hist, run[i].last_now,
@@ -1202,15 +1203,30 @@ proof fn lemma_took_timed(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, uni
     crate::gone_waited::lemma_timed_waited(h, cfg, run, units, ts, ls, k, i, c, x, ts[j].acts, ls[j].acts);
 }
 
-/// Why its state went, if the packet had us retire none.
+/// What `lift_from` says of the two sides of the life's acts.
+proof fn lemma_lift_sides(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ts: Seq<Life>, ls: Seq<Life>, j: int, x: Addr, i: int, c: ConnId)
+    requires
+        lift_from(h, cfg, run, units, ts, ls, j, x, i, c),
+    ensures
+        run_told(h, cfg, run, units, ts),
+        i < units.len(),
+        ts[j].acts.drop_last() == led_of(run, units, i).0.ls[led_of(run, units, i).0.who[c]].acts,
+        strip(ts[j].acts.drop_last()) == strip(ls[j].acts.drop_last()),
+        starts(ts[j].acts.drop_last()) && starts(ls[j].acts.drop_last()),
+{
+    reveal(lift_from);
+}
+
+/// ... where its numbers did not close it at once.
 #[verifier::spinoff_prover]
-proof fn lemma_took_why(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ts: Seq<Life>, ls: Seq<Life>, j: int, x: Addr, i: int, c: ConnId, m: int, v: int)
+proof fn lemma_took_why_told(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ts: Seq<Life>, ls: Seq<Life>, j: int, x: Addr, i: int, c: ConnId, m: int, v: int)
     requires
         lift_from(h, cfg, run, units, ts, ls, j, x, i, c),
         ends_unit(run, m, i, c),
         run[m].slots.contains_key(c) && run[m + 1].slots.contains_key(c),
         ended_first(h, cfg, run, units, ls[j], m, c, j, ts[j].acts.drop_last()[v]),
         !last_retires(run[m].slots[c].q.h3s.conn, run[m + 1].slots[c].q.h3s.conn),
+        run[m + 1].slots[c].q.h3s.conn.v_phase_spec() is Closed ==> times_out(run[m], units[m], run[m + 1], c),
     ensures
         ({
             let g = ls[j].acts.drop_last();
@@ -1231,6 +1247,34 @@ proof fn lemma_took_why(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units
     crate::gone_lift::lemma_why_state(h, cfg, run, units, m, i, c, a);
     lemma_why_told(h, cfg, run, units, ts, m, i, c, a);
     lemma_why_blind(h, a, g, run[i].hist.len() as int);
+}
+
+/// Why its state went, if the packet had us retire none.
+#[verifier::spinoff_prover]
+proof fn lemma_took_why(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ts: Seq<Life>, ls: Seq<Life>, j: int, x: Addr, i: int, c: ConnId, m: int, v: int)
+    requires
+        lift_from(h, cfg, run, units, ts, ls, j, x, i, c),
+        ends_unit(run, m, i, c),
+        run[m].slots.contains_key(c) && run[m + 1].slots.contains_key(c),
+        ended_first(h, cfg, run, units, ls[j], m, c, j, ts[j].acts.drop_last()[v]),
+        !last_retires(run[m].slots[c].q.h3s.conn, run[m + 1].slots[c].q.h3s.conn),
+    ensures
+        ({
+            let g = ls[j].acts.drop_last();
+            ||| end_of(run, m, c) <= run[i].last_now
+            ||| exists|k: PacketKind| #[trigger] count_of(pkts(h, g), k) >= spent_count(k)
+            ||| asked_ever(h, g)
+            ||| exists|k: int| #[trigger] timed_slot(run, units, k, i, c)
+        }),
+{
+    if run[m + 1].slots[c].q.h3s.conn.v_phase_spec() is Closed && !times_out(run[m], units[m], run[m + 1], c) {
+        lemma_lift_sides(h, cfg, run, units, ts, ls, j, x, i, c);
+        let (a, g) = (ts[j].acts.drop_last(), ls[j].acts.drop_last());
+        crate::gone_lift::lemma_dry_why(h, cfg, run, units, ts, m, i, c, a);
+        lemma_why_blind(h, a, g, run[i].hist.len() as int);
+    } else {
+        lemma_took_why_told(h, cfg, run, units, ts, ls, j, x, i, c, m, v);
+    }
 }
 
 /// A life whose connection unit `m` ended for the packet.

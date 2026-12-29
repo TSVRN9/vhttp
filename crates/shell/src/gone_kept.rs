@@ -904,7 +904,7 @@ proof fn lemma_rx_told(h: Seq<Ev>, s: SpecServer, l: Life, q: SpecQuicServer)
 }
 
 /// The packets that a slot's connection took are those its log says.
-proof fn lemma_rx_view(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, k: int, c: ConnId)
+pub proof fn lemma_rx_view(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, k: int, c: ConnId)
     requires
         server_ok_run(h, cfg, run, units),
         run_ok(h, cfg, run, units),
@@ -936,6 +936,8 @@ pub proof fn lemma_kept_first(run: Seq<SpecServer>, units: Seq<Unit>, m: int, c:
         over_ok(run, units, m + 1, c),
         ended_in(run[m].slots[c].q.h3s.conn, run[m + 1].slots[c].q.h3s.conn, run[m].last_now, times_out(run[m], units[m], run[m + 1], c)),
         !quictls::resets::last_retires(run[m].slots[c].q.h3s.conn, run[m + 1].slots[c].q.h3s.conn),
+        // not one its numbers closed at once (`gone_pn::lemma_dry_ender`): that one is kept for nothing
+        run[m + 1].slots[c].q.h3s.conn.v_phase_spec() is Closed ==> times_out(run[m], units[m], run[m + 1], c),
     ensures
         state_told(run[m + 1].hist, run[m + 1].last_now, since_to(run, units, m + 1, c, Some(end_of(run, m, c)), None), run[m + 1].slots[c].q.h3s.conn),
         run[m + 1].slots[c].q.h3s.conn.v_phase_spec() is Draining ==> state_told(run[m + 1].hist, run[m + 1].last_now,
@@ -1132,6 +1134,29 @@ proof fn lemma_slight_mild(h: Seq<Ev>, xs: Seq<Act>, x: Addr)
     }
 }
 
+/// The unit that ended it heard nothing, so no packet of it retired the last ID.
+#[verifier::spinoff_prover]
+pub proof fn lemma_ender_unretired(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, m: int, i: int, c: ConnId, v: int)
+    requires
+        server_ok_run(h, cfg, run, units),
+        run_ok(h, cfg, run, units),
+        i <= units.len(),
+        ends_unit(run, m, i, c),
+        run[m].slots.contains_key(c),
+        last_word(led_of(run, units, i).0.ls[led_of(run, units, i).0.who[c]].acts, v, led_of(run, units, m).0.ls[led_of(run, units, i).0.who[c]].acts.len()),
+    ensures
+        !quictls::resets::last_retires(run[m].slots[c].q.h3s.conn, run[m + 1].slots[c].q.h3s.conn),
+{
+    lemma_ender(h, cfg, run, units, m, i, c, v);
+    lemma_rx_view(h, cfg, run, units, m, c);
+    lemma_rx_view(h, cfg, run, units, m + 1, c);
+    assert(run[m + 1].slots.contains_key(c));
+    assert(run[m + 1].slots[c].q.h3s.conn.rx_log.len() == run[m].slots[c].q.h3s.conn.rx_log.len()) by {
+        reveal(unit_ended);
+        lemma_deaf_pkts(run[m].slots[c].q.log, run[m + 1].slots[c].q.log);
+    }
+}
+
 /// The connection that unit `m` ended is kept as `kept_till` says, at view `i`.
 #[verifier::spinoff_prover]
 pub proof fn lemma_kept_view(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, m: int, i: int, c: ConnId, v: int)
@@ -1142,6 +1167,7 @@ pub proof fn lemma_kept_view(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, 
         ends_unit(run, m, i, c),
         run[m].slots.contains_key(c),
         last_word(led_of(run, units, i).0.ls[led_of(run, units, i).0.who[c]].acts, v, led_of(run, units, m).0.ls[led_of(run, units, i).0.who[c]].acts.len()),
+        run[m + 1].slots[c].q.h3s.conn.v_phase_spec() is Closed ==> times_out(run[m], units[m], run[m + 1], c),
     ensures
         state_told(run[i].hist, run[i].last_now, since_to(run, units, i, c, Some(end_of(run, m, c)), None), run[i].slots[c].q.h3s.conn),
         run[m + 1].slots[c].q.h3s.conn.v_phase_spec() is Draining ==> state_told(run[i].hist, run[i].last_now,
