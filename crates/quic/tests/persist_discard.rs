@@ -25,7 +25,7 @@ fn ack(pn: u64) -> Frame {
 fn accepted() -> Connection {
     let first = || ini(0, vec![Frame::Crypto { offset: 0, data: vec![1; 100] }]);
     let mut c = Connection::accept_b(&first(), 1200, 0, 0, &rnd(1), &ltp(), Tracked::assume_new()).unwrap();
-    c.on_datagram_b(0, 1200, vec![first()], None, 0, &rnd(1), Tracked::assume_new());
+    c.on_datagram_b(0, 1200, vec![first()], None, 0, &rnd(1), true, Tracked::assume_new());
     c
 }
 
@@ -71,7 +71,7 @@ fn run(k: usize, acks: bool) -> (usize, usize) {
         write(&mut c, PacketKind::Handshake, 50);
     }
     let first = drain(&mut c, 0);
-    c.on_datagram_b(0, 12000, vec![ini(1, vec![ack(0)])], None, 100 * MS, &rnd(2), Tracked::assume_new());
+    c.on_datagram_b(0, 12000, vec![ini(1, vec![ack(0)])], None, 100 * MS, &rnd(2), true, Tracked::assume_new());
     pump(&mut c);
     let mut last = 0;
     for at in [110, 1150, 1155, 1300] {
@@ -81,7 +81,7 @@ fn run(k: usize, acks: bool) -> (usize, usize) {
             last = p.1;
         }
     }
-    c.on_datagram_b(0, 1200, vec![ini(2, vec![ack(last)])], None, 1410 * MS, &rnd(2), Tracked::assume_new());
+    c.on_datagram_b(0, 1200, vec![ini(2, vec![ack(last)])], None, 1410 * MS, &rnd(2), true, Tracked::assume_new());
     for _ in 0..k {
         c.backlog_step_b(0, Tracked::assume_new());
     }
@@ -91,7 +91,7 @@ fn run(k: usize, acks: bool) -> (usize, usize) {
         frames.push(ack(p.1));
     }
     let hs = PlainPacket { kind: PacketKind::Handshake, dcid: L0.to_vec(), ..ini(0, frames) };
-    c.on_datagram_b(0, 1200, vec![hs], None, 1410 * MS, &rnd(2), Tracked::assume_new());
+    c.on_datagram_b(0, 1200, vec![hs], None, 1410 * MS, &rnd(2), true, Tracked::assume_new());
     assert_eq!(c.phase(), Phase::Open);
     write(&mut c, PacketKind::Handshake, 9000);
     let before = flush(&mut c, 1600 * MS);
@@ -132,7 +132,7 @@ fn parameters_after_a_loss_do_not_change_its_persistent_congestion() {
         let mut c = accepted();
         write(&mut c, PacketKind::Initial, 50);
         drain(&mut c, 0);
-        c.on_datagram_b(0, 12000, vec![ini(1, vec![ack(0)])], None, 100 * MS, &rnd(2), Tracked::assume_new());
+        c.on_datagram_b(0, 12000, vec![ini(1, vec![ack(0)])], None, 100 * MS, &rnd(2), true, Tracked::assume_new());
         pump(&mut c);
         let mut last = 0;
         for at in [110, 1150, 1155, 1300] {
@@ -142,7 +142,7 @@ fn parameters_after_a_loss_do_not_change_its_persistent_congestion() {
                 last = p.1;
             }
         }
-        c.on_datagram_b(0, 1200, vec![ini(2, vec![ack(last)])], None, 1410 * MS, &rnd(2), Tracked::assume_new());
+        c.on_datagram_b(0, 1200, vec![ini(2, vec![ack(last)])], None, 1410 * MS, &rnd(2), true, Tracked::assume_new());
         for _ in 0..k {
             c.backlog_step_b(0, Tracked::assume_new());
         }
