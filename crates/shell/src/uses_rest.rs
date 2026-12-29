@@ -74,9 +74,8 @@ pub open spec fn queued_duty(h: Seq<Ev>, cfg: SpecConfig, l: Life, n: int, d: Du
 }
 
 /// ... and the part that rests on recovery's queue being empty too (`resting::again_duty`): what was sent once, and that every packet decided
-/// is counted. While that queue holds a record, row moves-lost-queue.
+/// is counted. It is empty at every clock read (`settled::clocked_ok`).
 pub open spec fn again_owed(v: SpecServer, c: ConnId, h: Seq<Ev>, cfg: SpecConfig, l: Life, n: int, d: Duty) -> bool {
-    &&& !quic::api::recovery::rec_has_backlog(v.slots[c].q.h3s.conn.ld.now_state().v)
     &&& until_tick(l, n) matches Some(a) && crate::resting::again_duty(h.take(n), cfg, l, a, d) && exists|x: Addr| #[trigger] stayed_till(h, l, a, n, x)
 }
 
@@ -719,6 +718,7 @@ proof fn lemma_sent_read(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, unit
         0 <= i < units.len() && units[i] is Observe,
         led_of(run, units, i).0.who.contains_key(c) && led_of(run, units, i).0.who[c] == j,
         crate::settled::slot_sent(run[i], c),
+        crate::settled::slot_counted(run[i], c),
         !slot_due(run[i], c, run[i].last_now) ==> crate::settled::slot_waited(run[i], c, timer_of(run[i], c)),
 {
     lemma_clocked_unit(h, cfg, run, units, i);
@@ -807,8 +807,7 @@ proof fn lemma_again_here(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, uni
         lives_told(h, cfg, ls),
         0 <= i < units.len(),
         led_of(run, units, i).0.who.contains_key(c) && led_of(run, units, i).0.who[c] == j,
-        crate::settled::slot_sent(run[i], c),
-        !quic::api::recovery::rec_has_backlog(run[i].slots[c].q.h3s.conn.ld.now_state().v),
+        crate::settled::slot_counted(run[i], c),
         crate::flushed::polls_end(run, units, 0, units.len() as int),
         units[i] is Observe,
         run[i].slots[c].q.h3s.conn.v_phase_spec() is Open,
@@ -821,9 +820,6 @@ proof fn lemma_again_here(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, uni
     hide(lives_told);
     reveal(owed_again);
     lemma_view_lives(h, cfg, run, units, ls, ms, i);
-    assert(crate::settled::slot_counted(run[i], c)) by {
-        reveal(crate::settled::slot_counted);
-    }
     crate::resting::lemma_again_told(h, cfg, run, units, ls, ms, i, c, x, timer_of(run[i], c), d);
 }
 

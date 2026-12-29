@@ -437,4 +437,78 @@ pub proof fn theorem_heard_rfc9002_2(
     assert(t[evs.len() as int] == b);
 }
 
+/// Every loss pass and loss time of one event is by path `at`'s threshold.
+proof fn lemma_on_ev(o: RecSt, n: RecSt, e: RxRecEv, path: PathId, packets: Seq<SpecPlain>, now: u64, tp: AckTp, at: PathId)
+    requires
+        rx_rec_ev_ok(o, n, e, path, packets, now, tp, at),
+    ensures
+        ld_on(o.ld, n.ld, super::evict::path_slot(at)),
+{
+    let q = super::evict::path_slot(at);
+    if !(e is Ack) && !(e is Challenge) && !(e is Moved) {
+        let act = n.ld.steps.last().act;
+        assert(did_one(o.ld, n.ld, act) && !(act is Lost) && !(act is LossTime));
+        assert forall|x: int| o.ld.steps.len() <= x < n.ld.steps.len() implies act_on((#[trigger] n.ld.steps[x]).act, q) by {
+            assert(n.ld.steps.len() == o.ld.steps.len() + 1);
+        }
+    }
+}
+
+proof fn lemma_on_chain(o: RecSt, n: RecSt, evs: Seq<RxRecEv>, t: Seq<RecSt>, path: PathId, packets: Seq<SpecPlain>, now: u64, tp: AckTp, at: PathId, req: RxRecReq, x: int)
+    requires
+        rx_rec_chain(o, n, evs, t, path, packets, now, tp, at, req),
+        0 <= x <= evs.len(),
+    ensures
+        t[x].ld.grew(o.ld),
+        ld_on(o.ld, t[x].ld, super::evict::path_slot(at)),
+    decreases x,
+{
+    if x > 0 {
+        let q = super::evict::path_slot(at);
+        lemma_on_chain(o, n, evs, t, path, packets, now, tp, at, req, x - 1);
+        lemma_on_ev(t[x - 1], t[x], evs[x - 1], path, packets, now, tp, at);
+        lemma_heard_ev(t[x - 1], t[x], evs[x - 1], path, packets, now, tp, at);
+        let (a, b, c) = (o.ld, t[x - 1].ld, t[x].ld);
+        lemma_grew_trans(a, b, c);
+        reveal(LdRun::grew);
+        assert forall|i: int| a.steps.len() <= i < c.steps.len() implies act_on((#[trigger] c.steps[i]).act, q) by {
+            if i < b.steps.len() {
+                assert(c.steps.subrange(0, b.steps.len() as int)[i] == b.steps[i]);
+            }
+        }
+    } else {
+        lemma_grew_refl(o.ld);
+    }
+}
+
+//= https://www.rfc-editor.org/rfc/rfc9002#section-6.1.2
+//# loss_delay = kTimeThreshold * max(latest_rtt, smoothed_rtt)
+/// A received datagram's loss passes and loss times are all by the time threshold of one path: the one the connection was on
+/// as the datagram arrived.
+pub proof fn theorem_heard_on_rfc9002_6_1_2(
+    o: SpecRecovery,
+    n: SpecRecovery,
+    ol: LdRun,
+    nl: LdRun,
+    path: PathId,
+    packets: Seq<SpecPlain>,
+    now: u64,
+    tp: AckTp,
+    req: RxRecReq,
+    w: RxPaths,
+)
+    requires
+        rx_rec_steps(Some(o), Some(n), ol, nl, path, packets, now, tp, req, w),
+    ensures
+        nl.grew(ol),
+        ld_on(ol, nl, super::evict::path_slot(w.a.active_spec())),
+{
+    lemma_rx_rec_steps_unfold(Some(o), Some(n), ol, nl, path, packets, now, tp, req, w);
+    let (a, b) = (RecSt { v: o, ld: ol, active: w.a.active_spec() }, RecSt { v: n, ld: nl, active: w.b.active_spec() });
+    let (evs, t) = choose|evs: Seq<RxRecEv>, t: Seq<RecSt>| #[trigger] rx_rec_chain(a, b, evs, t, path, packets, now, tp, w.a.active_spec(), req)
+        && rx_paths_ok(w, evs, path, packets, now, tp);
+    lemma_on_chain(a, b, evs, t, path, packets, now, tp, w.a.active_spec(), req, evs.len() as int);
+    assert(t[evs.len() as int] == b);
+}
+
 } // verus!

@@ -108,3 +108,6 @@ Before you write "no exec fn gained a requires", compare the signatures of the e
 - Two whole-crate Verus runs fill 15 GB (shell's Verus 6.6 GB, quic's 5 to 7): a `cargo test --workspace` beside them and the kernel kills one, which reads as "Verus failed" with an empty `seed-0.json` and no `error:` in `seed-0.err`. `dmesg | grep -i killed`
   says so. Once a run's `seed-0.json` is there, only small replays are left: start the next crate then.
 - A lemma that costs 14% in `dev.sh` and 101% (quic `streams::lemma_gc`), or 3% and fails (quictls `lemma_fed_next`), in the merged crate has nothing to split: it pays for its module's shared process. `spinoff_prover` on it.
+- Both sides may split the same long fn, each under its own name (`restale_cids` and `settle_new_cid`, `walk_stale` and `rewrite_first`): keep one, with the ensures of both, and the wider ask bound if one side's code asks more.
+- A lemma in a file that no side touched, and that calls nothing changed, can go red by the new order of the crate alone (shell's `outs::lemma_sent_new`: green on phase-srv-int, red merged, green under `spinoff_prover`).
+  Write out the step it left to the solver (the case that the range is empty, the witness of the `exists`) rather than pin it; and as no list of users finds such a one, only the whole crate does.

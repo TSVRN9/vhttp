@@ -5,6 +5,8 @@
 //! (tools/sc_rel/h3s.json); `--check` tells whether they still match their sources.
 /// RFC 9000 §9.5 over the history of sends.
 pub mod cid_hist;
+// RFC 9000 §9.3.2, §9.5: the IDs of the handshake's path stay with proven paths.
+pub mod home_ids;
 pub mod conn_api;
 /// RFC 9001 §4, §4.9: TLS's bytes over the history of sends.
 pub mod crypto_log;
@@ -19,6 +21,7 @@ pub mod conn_counted;
 pub mod conn_fed;
 #[cfg(verus_keep_ghost)]
 pub mod echoes;
+pub mod conn_record;
 #[cfg(verus_keep_ghost)]
 pub mod conn_on;
 /// Proof only: what `conn_step_on_datagram` owes (RFC 9000 §8.2.3, §14).
@@ -94,6 +97,8 @@ pub mod ld_due;
 #[cfg(verus_keep_ghost)]
 pub mod ld_fits;
 #[cfg(verus_keep_ghost)]
+pub mod ld_fits_on;
+#[cfg(verus_keep_ghost)]
 pub mod ld_out;
 #[cfg(verus_keep_ghost)]
 pub mod ld_owed;
@@ -107,6 +112,8 @@ pub mod ld_late;
 pub mod ld_marks;
 #[cfg(verus_keep_ghost)]
 pub mod ld_aloft;
+#[cfg(verus_keep_ghost)]
+pub mod ld_batches;
 #[cfg(verus_keep_ghost)]
 pub mod ld_cwnd;
 /// Spaces given up and the PTO backoff over many steps.
@@ -142,6 +149,8 @@ pub mod ld_acked;
 #[cfg(verus_keep_ghost)]
 pub mod ld_frames;
 #[cfg(verus_keep_ghost)]
+pub mod ld_resp;
+#[cfg(verus_keep_ghost)]
 pub mod rec_at;
 #[cfg(verus_keep_ghost)]
 pub mod stamp;
@@ -176,6 +185,8 @@ pub mod opened;
 pub mod walk_order;
 pub mod walk_gen;
 pub mod p4d_pipe;
+pub mod passes;
+pub mod passes_flat;
 pub mod p6;
 pub mod p9c;
 pub mod pipe_step;

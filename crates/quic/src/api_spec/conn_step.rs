@@ -9,12 +9,12 @@ use super::conn_vocab::*;
 use super::conn_paths::*;
 #[allow(unused_imports)]
 #[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
-use super::conn_vocab::{v_complete_close_ok, v_count_ch, v_crypto_drained, v_crypto_held_ok, v_crypto_read_bytes, v_crypto_read_len, v_drained_kept, v_n_path_frames, v_same_dcid, v_transmit_ok};
+use super::conn_vocab::{v_complete_close_ok, v_count_ch, v_crypto_drained, v_crypto_held_ok, v_crypto_read_bytes, v_crypto_read_len, v_drained_kept, v_n_path_frames, v_rx_moved_ok, v_same_dcid, v_transmit_ok};
 #[allow(unused_imports)]
 use crate::conn::*;
 #[allow(unused_imports)]
 #[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
-use crate::conn::{ack_tells, acked_done, acked_largest, acked_ret, acks_left, acks_told, answered_in, c_assign, c_dgfix, c_dgram, c_disc, c_disc_one, c_dsome, c_frame, c_frames, c_gate, c_home, c_issue_cids, c_new_cid, c_one_rtt_retire, c_owed, c_path_walk, c_pdrop, c_plain, c_plains, c_record, c_retire_cid, c_rs_ack, c_rs_fixed, c_rs_loss, c_rs_range, c_rs_ranges, c_rw_active, c_rw_path, c_rw_stale, c_unit, came, came_in, carries_also, carries_path_frame, chal_same, challenges_in, covers, crypto_chunks, crypto_frame_is, ctx_due, data_views, done_kept, done_moved, done_polled, done_rec, done_rec_to, done_report, done_sent, frame_drawn, frame_from, frame_in_datagram, frames_drawn, has_ack, has_eliciting_initial, ids_report, in_tail, initial_padded, known_path, later, mtu_failed_frames, no_close, one_a_level, one_if, one_rtt_last, only_acks, only_close, out_unanswered, owed_cap, packet_drawn, packet_refused, packets_pns, path_expanded, path_took, paths_took, plain_frames, pn_end, pns_built, pns_ok, polled_placed, polled_streams, pos_lt, pto_max, reason_cap, rec_ack_after, rec_ack_chain, rec_ack_step, rec_acked_batches, rec_gives, rec_left, rec_retires, recv_counted, removes_before_adds, responses_from, rets_acked, rx_burst_step, rx_ev_pos, rx_ev_recorded, rx_evs_in_order, rx_frame, rx_frame_has, rx_frames_len, rx_moved_ok, rx_moves, rx_paths_ok, rx_rec_chain, rx_rec_complete, rx_rec_ev_ok, rx_rec_steps, spin_for, taken_crypto, taken_frames, tokens_changed, tokens_covered, took_hs, took_pn};
+use crate::conn::{ack_tells, acked_done, acked_largest, acked_ret, acks_left, acks_told, answered_in, c_assign, c_assign_bare, c_dgfix, c_dgram, c_disc, c_disc_one, c_dsome, c_frame, c_frames, c_gate, c_home, c_home_first, c_issue_cids, c_new_cid, c_one_rtt_retire, c_owed, c_part, c_path_walk, c_pdrop, c_plain, c_plains, c_record, c_retire_cid, c_rs_ack, c_rs_fixed, c_rs_loss, c_rs_range, c_rs_ranges, c_rw_active, c_rw_path, c_rw_stale, c_unit, came, came_in, carries_also, carries_path_frame, chal_same, challenges_in, covers, crypto_chunks, crypto_frame_is, ctx_due, data_views, done_kept, done_moved, done_polled, done_rec, done_rec_to, done_report, done_sent, frame_drawn, frame_from, frame_in_datagram, frames_drawn, has_ack, has_eliciting_initial, ids_report, in_tail, initial_padded, known_path, later, mtu_failed_frames, no_close, one_a_level, one_if, one_rtt_last, only_acks, only_close, out_unanswered, owed_cap, packet_drawn, packet_refused, packets_pns, path_expanded, path_took, paths_took, plain_frames, pn_end, pns_built, pns_ok, polled_placed, polled_streams, pos_lt, pto_max, reason_cap, rec_ack_after, rec_ack_chain, rec_ack_step, rec_acked_batches, rec_gives, rec_left, rec_retires, recv_counted, removes_before_adds, responses_from, rets_acked, rx_burst_step, rx_ev_pos, rx_ev_recorded, rx_evs_in_order, rx_frame, rx_frame_has, rx_frames_len, rx_paths_ok, rx_rec_chain, rx_rec_complete, rx_rec_ev_ok, rx_rec_steps, spin_for, taken_crypto, taken_frames, tokens_changed, tokens_covered, took_hs, took_pn};
 #[allow(unused_imports)]
 use crate::mem::exact_copy;
 #[allow(unused_imports)]
@@ -191,7 +191,8 @@ pub open spec fn conn_step_backlog_step(old: SpecConn, new: SpecConn) -> bool {
     &&& forall|k: PacketKind, p: nat| #[trigger] new.v_crypto_received(k, p) == old.v_crypto_received(k, p)
     &&& forall|k: PacketKind| #[trigger] new.v_live(k) == old.v_live(k)
     &&& new.v_peer_tp_known_spec() == old.v_peer_tp_known_spec()
-    &&& new.v_peer_ids().zero_len_spec() == old.v_peer_ids().zero_len_spec()
+    // The client's IDs are the same (`rx_followed`).
+    &&& crate::api_spec::conn_paths::ids_stand(new.v_peer_ids(), old.v_peer_ids())
     &&& new.v_rx_measure() <= old.v_rx_measure()
     &&& old.v_stream_backlog() ==> new.v_rx_measure() < old.v_rx_measure()
     // The send side's teardown (D10 (e)): a CRYPTO send context's slot or a closed connection's streams.
@@ -537,8 +538,10 @@ pub open spec fn frame_on_datagram(old: SpecConn, new: SpecConn) -> bool {
 }
 
 /// `Connection::on_datagram`'s postcondition over the view (text unchanged but for the arguments' views), less `wf`,
-/// `settled` and the cost, which `ConnApi` states apart; plus the op's frame.
-pub open spec fn conn_step_on_datagram(
+/// `settled` and the cost, which `ConnApi` states apart; plus the op's frame. One pass over a datagram (`api_spec::passes`): its packets up
+/// to the first in error, and that error. The `first` counts the datagram and starts the draws of `rand`; a further one, of the same
+/// datagram, goes on from there.
+pub open spec fn conn_step_pass(
     old: SpecConn,
     new: SpecConn,
     path: PathId,
@@ -547,13 +550,14 @@ pub open spec fn conn_step_on_datagram(
     error: Option<(u64, SpecPlain)>,
     now: u64,
     rand: Seq<u8>,
+    first: bool,
 ) -> bool {
     &&& new.v_out_log() == old.v_out_log()
     // The positions held grow by at most the CRYPTO bytes of the packets, and not at all unless open.
     &&& new.v_crypto_kept_g(old, plains_crypto(packets))
     &&& !(old.v_phase_spec() is Open) ==> new.v_crypto_kept(old)
-    // §8.1: a datagram on a known path is counted, and nothing after undoes the count.
-    &&& old.v_has_path(path) && !(old.v_phase_spec() is Draining) && !(old.v_phase_spec() is Closed) ==> recv_counted(
+    // §8.1: a datagram on a known path is counted by its first pass, and nothing after undoes the count.
+    &&& first && old.v_has_path(path) && !(old.v_phase_spec() is Draining) && !(old.v_phase_spec() is Closed) ==> recv_counted(
         old.v_amp_trace(path),
         new.v_amp_trace(path),
         datagram_len as nat,
@@ -565,7 +569,7 @@ pub open spec fn conn_step_on_datagram(
     &&& new.v_now_spec() == crate::api_spec::ld_run::clamped(now, old.v_now_spec())
     // QC6-LIFT (CIMPL-R1, CONN-ACK): the recovery's events, sound, in datagram order and complete (conn/rx_rec.rs).
     &&& rx_rec_steps(old.rs, new.rs, old.ld, new.ld, path, packets, new.v_now_spec(),
-        old.v_peer_ack_tp_spec(), new.v_rx_rec_req(old, path), new.v_rx_paths(old, datagram_len as nat, rand))
+        old.v_peer_ack_tp_spec(), new.v_rx_rec_req(old, path), crate::conn::paths_in(new.v_rx_paths(old, datagram_len as nat, rand), first))
     // RFC 9000 §19.6: the CRYPTO frames that arrived are the packets' (conn/came.rs).
     &&& new.v_crypto_came(old, packets)
     // RFC 9002 §7.7: a new burst allowance iff a packet that authenticated was processed (conn/rx_rec.rs).
@@ -585,6 +589,8 @@ pub open spec fn conn_step_on_datagram(
     &&& conn_hist_step(old, new, packets_frames(packets), None)
     &&& conn_turn(old, new)
     &&& conn_limits_kept(old, new)
+    // A received packet makes no streams: the client's transport parameters do.
+    &&& old.streams.streams is None ==> new.streams.streams is None
     &&& h3s_events_load(ev_pushed(old.streams.events, new.streams.events)) <= plains_load(packets)
     // CONN-IF (QC6A2-R10): the recovery pump's progress (conn/rec_view.rs).
     &&& conn_rec_kept(old, new)
@@ -594,7 +600,7 @@ pub open spec fn conn_step_on_datagram(
     // N7 (COORD-R3): the paths held (api_spec/conn_paths.rs).
     &&& conn_paths_within(old, new, path)
     &&& conn_paths_fresh(old, new)
-    &&& conn_chals_drawn(old, new, rand)
+    &&& super::conn_paths::conn_chals_in(old, new, rand, first)
     &&& conn_spin_kept(old, new)
     &&& conn_moved_asked(old, new)
     &&& conn_probes_kept(old, new)
@@ -613,6 +619,29 @@ pub open spec fn conn_step_on_datagram(
     &&& conn_issued_by(old, new, rand_cids(rand))
     // RFC 9000 §5.1.1: an ID still short is drawn again at once (conn/rx.rs).
     &&& packets.len() > 0 && new.v_phase_spec() is Open && crate::api_spec::conn_paths::v_wants_id(new) ==> new.redraw_at == new.v_now_spec()
+}
+
+/// What `on_datagram` does: the first pass over its datagram, all of it unless a packet was in error (`conn_step_pass`).
+pub open spec fn conn_step_on_datagram(
+    old: SpecConn,
+    new: SpecConn,
+    path: PathId,
+    datagram_len: usize,
+    packets: Seq<SpecPlain>,
+    error: Option<(u64, SpecPlain)>,
+    now: u64,
+    rand: Seq<u8>,
+) -> bool {
+    conn_step_pass(old, new, path, datagram_len, packets, error, now, rand, true)
+}
+
+/// The connection is between two passes over a datagram that came on `path` at `now` (`api_spec::passes`): open, the datagram counted if it
+/// has the path, two of its four challenge draws left for a move to another path (RFC 9000 §9.3), its clock at the datagram's.
+pub open spec fn mid_dgram(v: SpecConn, path: PathId, now: u64) -> bool {
+    &&& v.v_phase_spec() is Open
+    &&& v.paths.chal_used <= 2
+    &&& now <= v.now
+    &&& v.paths.paths.has(path) ==> super::p6::resp_slack(v.out_log, v.paths.paths.path(path), path)
 }
 
 /// `on_handshake_complete` writes none of these (tools/sc_conn_view.py, from its body; ConnApi's fill proves it).

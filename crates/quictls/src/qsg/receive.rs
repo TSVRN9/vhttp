@@ -11,6 +11,8 @@ use crate::api_spec::qs_second::{mid_sound, sound_here};
 #[cfg(verus_keep_ghost)]
 use crate::api_spec::qs_late::only_app;
 #[cfg(verus_keep_ghost)]
+use crate::api_spec::qs_ran::conn_moved;
+#[cfg(verus_keep_ghost)]
 use super::logrx::*;
 #[allow(unused_imports)]
 use quic::api::p4d::H3sKpApi;
@@ -121,6 +123,7 @@ pub open spec fn refeed_post(
     &&& s2b.sec == sec_after(v0.kp, s2b.kp, v0.sec)
     &&& s2b == (SpecQuicServer { h3s: s2b.h3s, kp: s2b.kp, sec: s2b.sec, failed_lh: s2b.failed_lh, log: s2b.log, ..v0 })
     &&& rx_logged(v0, s2b, d)
+    &&& conn_moved(v0.h3s.conn, s2b.h3s.conn, v0.log, s2b.log, path)
     &&& only_app(v0.log, s2b.log)
     &&& s2b.h3s.conn == v0.h3s.conn ==> s2b.log == v0.log
     &&& kp_ok(v)
@@ -155,6 +158,7 @@ pub open spec fn rx_half(v0: SpecQuicServer, s1: SpecQuicServer, s2: SpecQuicSer
     &&& s1.sec == sec_after(v0.kp, s1.kp, v0.sec)
     &&& s1 == (SpecQuicServer { h3s: s1.h3s, kp: s1.kp, sec: s1.sec, failed_lh: s1.failed_lh, log: s1.log, ..v0 })
     &&& rx_logged(v0, s1, d)
+    &&& conn_moved(v0.h3s.conn, s1.h3s.conn, v0.log, s1.log, path)
     &&& crate::api_spec::qs_drops::rx_placed(v0, s1, d, path, now, r.conn)
     &&& qs_ensures_tls_step(s1, s2, now, r, feed_max(d))
     &&& s2.stash == s1.stash
@@ -170,6 +174,7 @@ pub open spec fn refed_half(s2: SpecQuicServer, s2b: SpecQuicServer, v: SpecQuic
     &&& s2b.sec == sec_after(s2.kp, s2b.kp, s2.sec)
     &&& s2b == (SpecQuicServer { h3s: s2b.h3s, kp: s2b.kp, sec: s2b.sec, failed_lh: s2b.failed_lh, log: s2b.log, ..s2 })
     &&& rx_logged(s2, s2b, d)
+    &&& conn_moved(s2.h3s.conn, s2b.h3s.conn, s2.log, s2b.log, path)
     &&& only_app(s2.log, s2b.log)
     &&& qs_kp_glue(s2b, v)
     &&& crate::api_spec::tls_broke::tls_told(s2b, v)
@@ -246,6 +251,7 @@ proof fn lemma_rx_unopened(v0: SpecQuicServer, v3: SpecQuicServer, v3c: SpecQuic
     s1: SpecQuicServer, s2: SpecQuicServer, s2b: SpecQuicServer)
     requires
         rx_post(v0, v3, d, path, now, r, s1, s2, s2b),
+        v0.keys.len() == 3,
         v_fed_kept(v3c.h3s.conn, v3.h3s.conn),
         quic::api::conn::conn_inv(v0.h3s.conn),
         quic::api::conn::conn_inv(v3c.h3s.conn),
@@ -266,6 +272,7 @@ proof fn lemma_kept_end(v0: SpecQuicServer, v3: SpecQuicServer, v3c: SpecQuicSer
     now: u64, r: SpecRand, s1: SpecQuicServer, s2: SpecQuicServer, s2b: SpecQuicServer)
     requires
         rx_post(v0, v3, d, path, now, r, s1, s2, s2b),
+        v0.keys.len() == 3,
         quic::api::conn::conn_inv(v0.h3s.conn),
         quic::api::conn::conn_inv(v3c.h3s.conn),
         v3c == (SpecQuicServer { h3s: v3c.h3s, ..v3 }),
@@ -349,6 +356,7 @@ proof fn lemma_received(v0: SpecQuicServer, d: Seq<u8>, path: PathId, now: u64, 
         v.h3s.conn.v_phase_spec() is Open && v.tls.hs.phase is Complete ==> v.h3s.conn.v_live(PacketKind::OneRtt),
         quic::api_spec::conn_fed::trs_lawful(v0.v_conn_spec()),
         quic::api_spec::conn_fed::trs_lawful(v.v_conn_spec()),
+        v.v_conn_spec().v_phase_spec() is Open ==> quic::api_spec::conn_fed::hs_validated(v.v_conn_spec()),
     ensures
         receive_step(v0, d, path, now, r, v, ev),
 {
@@ -399,25 +407,41 @@ pub proof fn lemma_dgram_phase(c0: SpecConn, c1: SpecConn, path: PathId, len: us
     lemma_g_phase(c1, c0, quic::crypto_count::plains_crypto(ps));
 }
 
-/// Nor does the pipeline's step.
-pub proof fn lemma_pipe_phase(c0: SpecConn, keys: Seq<Option<SpecKeyPair>>, d: Seq<u8>, path: PathId, now: u64, rand: Seq<u8>, c1: SpecConn)
+/// Nor do the pipeline's passes over an opened datagram.
+#[verifier::spinoff_prover]
+proof fn lemma_pipe_rx_phase(w: quic::api_spec::passes::PassCx, c0: SpecConn, c1: SpecConn, kp1: Option<quic::api_spec::p4d::SpecKeyPhase>, f1: nat)
     requires
-        quic::api_spec::pipe_step::pipe_receive_step(c0, keys, d, path, now, rand, c1),
+        quic::api_spec::p4d_pipe::pipe_receive_rx(w, c0, quic::protect::rfc_open_datagram(w.d, w.keys, w.largest), None, 0, c1, kp1, f1),
+        w.keys.len() == 3,
+        w.largest.len() == 3,
     ensures
         !(c0.v_phase_spec() is Open) ==> !(c1.v_phase_spec() is Open),
         c1.v_client_scid_spec() == c0.v_client_scid_spec(),
 {
     hide(quic::protect::rfc_open_datagram);
+    hide(quic::api_spec::p4d_pipe::pipe_receive_rx);
+    quic::api_spec::passes::lemma_first_none(w.d, w.keys, w.largest);
+    quic::api_spec::open_kinds::lemma_open_datagram_kinds(w.d, w.keys, w.largest);
+    crate::qsg::pipe::lemma_pipe_grown(w, c0, quic::protect::rfc_open_datagram(w.d, w.keys, w.largest), None, 0, c1, kp1, f1);
+}
+
+/// Nor does the pipeline's step.
+#[verifier::spinoff_prover]
+pub proof fn lemma_pipe_phase(c0: SpecConn, keys: Seq<Option<SpecKeyPair>>, d: Seq<u8>, path: PathId, now: u64, rand: Seq<u8>, c1: SpecConn)
+    requires
+        quic::api_spec::pipe_step::pipe_receive_step(c0, keys, d, path, now, rand, c1),
+        keys.len() == 3,
+    ensures
+        !(c0.v_phase_spec() is Open) ==> !(c1.v_phase_spec() is Open),
+        c1.v_client_scid_spec() == c0.v_client_scid_spec(),
+{
+    hide(quic::protect::rfc_open_datagram);
+    hide(quic::api_spec::p4d_pipe::pipe_receive_rx);
     reveal(quic::api_spec::pipe_step::pipe_receive_step);
-    let rx = quic::api_spec::pipe_step::rx_of(c0, keys, d);
-    let c = choose|c: SpecConn| #[trigger] quic::api_spec::pipe_step::pipe_mid(c0, rx, d, path, now, rand, c, c1);
-    lemma_dgram_phase(c0, c, path, d.len() as usize, rx.packets, rx.error, now, rand);
-    let took = super::logrx::lemma_rx_took(c0, c, path, d.len() as usize, rx.packets, rx.error, now, rand);
-    quic::api_spec::conn_vocab::unfold::lemma_unfold_v_dgram_in(c, c0, rx.packets, took, rx.error);
-    if rx.reset_tail is Some {
-        lemma_kept_elim(c1, c);
-        crate::api_spec::tls_broke::lemma_scid_same(c1, c);
-    }
+    let (nn, kp1, f1) = choose|nn: SpecKeyPair, kp1: Option<quic::api_spec::p4d::SpecKeyPhase>, f1: nat| #[trigger] quic::api_spec::p4d_pipe::pipe_receive_rx(
+        quic::api_spec::pipe_step::pass_cx(c0, keys, nn, d, path, now, rand), c0, quic::api_spec::pipe_step::rx_of(c0, keys, d), None, 0, c1, kp1, f1);
+    let w = quic::api_spec::pipe_step::pass_cx(c0, keys, nn, d, path, now, rand);
+    lemma_pipe_rx_phase(w, c0, c1, kp1, f1);
 }
 
 /// The pipeline's step keeps the glue's parts and bounds TLS's input (D6): every level within `max` more than it may
@@ -443,7 +467,7 @@ pub proof fn lemma_rx_pipe(v0: SpecQuicServer, s1: SpecQuicServer, d: Seq<u8>, p
     reveal(h3s_step_receive_kp);
     let c0 = v0.h3s.conn;
     let c1 = s1.h3s.conn;
-    lemma_pipe_step(c0, v0.keys, v0.kp, v0.failed_lh, qs_nn(v0), d, path, now, rand, c1);
+    lemma_pipe_step(c0, v0.keys, v0.kp, v0.failed_lh, qs_nn(v0), d, path, now, rand, c1, s1.kp, s1.failed_lh);
     if tls::server::spec_rank(v0.tls.hs.phase) > 1 && c0.v_phase_spec() is Open {
         // TLS gave no handshake secrets yet, so there are no Handshake keys.
         reveal(qsg_known_ok);
@@ -831,6 +855,7 @@ proof fn lemma_refeed_end(v0: SpecQuicServer, s2b: SpecQuicServer, v: SpecQuicSe
         rx_logged(v0, s2b, d),
         only_app(v0.log, s2b.log),
         s2b.h3s.conn == v0.h3s.conn ==> s2b.log == v0.log,
+        conn_moved(v0.h3s.conn, s2b.h3s.conn, v0.log, s2b.log, path),
         kp_ok(s2b),
         kp_step(s2b, v),
         crate::api_spec::tls_broke::tls_told(s2b, v),
@@ -870,6 +895,7 @@ pub open spec fn refed(v0: SpecQuicServer, s: SpecQuicServer, d: Seq<u8>, path: 
     &&& qsg_core_ok(s)
     &&& kp_ok(s)
     &&& rx_logged(v0, s, d)
+    &&& conn_moved(v0.h3s.conn, s.h3s.conn, v0.log, s.log, path)
     &&& only_app(v0.log, s.log)
     &&& s.h3s.conn == v0.h3s.conn ==> s.log == v0.log
 }
@@ -898,6 +924,7 @@ proof fn lemma_refeed_logged(v0: SpecQuicServer, m: SpecQuicServer, nv: quic::ae
             let s = SpecQuicServer { log: l, ..m };
             qsg_core_ok(s) && kp_ok(s) && rx_logged(v0, s, d)
         }),
+        conn_moved(v0.h3s.conn, m.h3s.conn, v0.log, l, path),
         only_app(v0.log, l),
         m.h3s.conn == v0.h3s.conn ==> l == v0.log,
 {
@@ -1004,6 +1031,7 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
             }),
             rx_logged(old(self).view(), final(self).view(), d@),
             only_app(old(self).view().log, final(self).view().log),
+            conn_moved(old(self).view().h3s.conn, final(self).view().h3s.conn, old(self).view().log, final(self).view().log, path),
             final(self).view().h3s.conn == old(self).view().h3s.conn ==> final(self).view().log == old(self).view().log,
             h3s_step_refeed_kp(old(self).view().h3s, old(self).view().keys, old(self).view().kp, old(self).view().failed_lh,
                 qs_nn(old(self).view()), d@, path, now, r.refeed@, final(self).view().h3s, final(self).view().kp,
@@ -1098,6 +1126,7 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
                 ..old(self).view()
             }),
             rx_logged(old(self).view(), final(self).view(), d@),
+            crate::api_spec::qs_ran::conn_moved(old(self).view().h3s.conn, final(self).view().h3s.conn, old(self).view().log, final(self).view().log, path),
             crate::api_spec::qs_drops::rx_placed(old(self).view(), final(self).view(), d@, path, now, r.conn@),
             h3s_step_receive_kp(old(self).view().h3s, old(self).view().keys, old(self).view().kp, old(self).view().failed_lh,
                 qs_nn(old(self).view()), d@, path, now, r.conn@, final(self).view().h3s, final(self).view().kp,

@@ -333,7 +333,7 @@ pub open spec fn slot_met(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<S
 
 /// How the burst count goes from `a` to `b`, by any unit.
 #[verifier::spinoff_prover]
-proof fn lemma_burst_of(h: Seq<Ev>, old: SpecServer, u: Unit, new: SpecServer, w: World, w2: World, c: ConnId, b: Seq<Act>)
+pub proof fn lemma_burst_of(h: Seq<Ev>, old: SpecServer, u: Unit, new: SpecServer, w: World, w2: World, c: ConnId, b: Seq<Act>)
     requires
         unit_ok(old, u, new),
         unit_turn(old, u),
@@ -484,7 +484,7 @@ proof fn lemma_spent_right(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, un
 }
 
 /// What the unit's acts sent, whole or not.
-proof fn lemma_unit_flights(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, i: int, j: int)
+pub proof fn lemma_unit_flights(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, i: int, j: int)
     requires
         server_ok_run(h, cfg, run, units),
         0 <= i < units.len(),
@@ -629,7 +629,7 @@ proof fn lemma_unit_burst_of(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, 
     lemma_burst_of(h, old, u, new, w, w2, c, b);
 }
 
-proof fn lemma_hushed_deaf(r: LdRun, z: int)
+pub proof fn lemma_hushed_deaf(r: LdRun, z: int)
     requires
         hushed(r, z),
     ensures
@@ -881,31 +881,137 @@ proof fn lemma_born_unsent(h: Seq<Ev>, old: SpecServer, u: Unit, new: SpecServer
 // The run
 // =====================================================================================================================
 
-/// A life that no open connection leads: nothing of recovery's more.
-proof fn lemma_shut_met(h: Seq<Ev>, cfg: SpecConfig, l: Life, run: Seq<SpecServer>, units: Seq<Unit>, i: int, j: int, x: Addr)
+/// A life that no open connection leads: nothing of recovery's more, but for the transmit that ended it.
+#[verifier::spinoff_prover]
+proof fn lemma_shut_met(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<SpecServer>, units: Seq<Unit>, i: int, j: int, x: Addr)
     requires
+        server_ok_run(h, cfg, run, units),
         0 <= i < units.len(),
         0 <= j < led_of(run, units, i + 1).0.ls.len(),
-        j < led_of(run, units, i).0.ls.len() ==> all_met(h, cfg, l, whole_of(run, units, i)[j], x),
+        tps_as(led_of(run, units, i + 1).0, ls),
+        stayed(h, led_of(run, units, i + 1).0, j, x),
+        j < led_of(run, units, i).0.ls.len() ==> view_met(h, cfg, ls, run, units, i, j, x),
         ({
             let w2 = led_of(run, units, i + 1).0;
             !(led(w2, j) && run[i + 1].slots[leader(w2, j)].q.h3s.conn.v_phase_spec() is Open)
         }),
     ensures
-        all_met(h, cfg, l, whole_of(run, units, i + 1)[j], x),
+        all_met(h, cfg, ls[j], whole_of(run, units, i + 1)[j], x),
 {
+    hide(server_ok_run);
+    let (old, u, new) = (run[i], units[i], run[i + 1]);
     let (w, w2, fs) = (led_of(run, units, i).0, led_of(run, units, i + 1).0, whole_of(run, units, i));
     let (b, n) = if j < w.ls.len() { (fs[j], w.ls[j].acts.len() as int) } else { (Seq::empty(), 0) };
     let xs = w2.ls[j].acts.skip(n);
-    assert(whole_of(run, units, i + 1)[j] == put_all(b, xs)) by {
-        reveal(whole_next);
-    }
-    assert(all_met(h, cfg, l, b, x)) by {
+    crate::judged_run::lemma_unit_at(h, cfg, run, units, i);
+    assert(all_met(h, cfg, ls[j], b, x)) by {
         if j >= w.ls.len() {
             reveal(all_met);
+        } else {
+            reveal(view_met);
         }
     }
-    lemma_put_met(h, cfg, l, b, xs, x);
+    if crate::judged_run::ends_here(old, u, new, w2, j) {
+        let c = leader(w2, j);
+        crate::judged_run::lemma_ends_shape(h, old, u, new, w, w2, fs, j);
+        lemma_life_back(h, cfg, ls, run, units, i, j, x);
+        assert(slot_met(h, cfg, ls, run, units, i, c, x)) by {
+            reveal(view_met);
+        }
+        lemma_ended_met(h, cfg, ls, run, units, i, c, x);
+    } else {
+        crate::judged_run::lemma_put_shape(old, u, new, w, w2, fs, j);
+        lemma_put_met(h, cfg, ls[j], b, xs, x);
+    }
+}
+
+/// ... which polled while the connection was open.
+#[verifier::spinoff_prover]
+proof fn lemma_ended_met(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<SpecServer>, units: Seq<Unit>, i: int, c: ConnId, x: Addr)
+    requires
+        server_ok_run(h, cfg, run, units),
+        0 <= i < units.len(),
+        units[i] matches Unit::Transmit { slot, .. } && slot == c,
+        tps_as(led_of(run, units, i).0, ls),
+        tps_as(led_of(run, units, i + 1).0, ls),
+        led_of(run, units, i).0.who.contains_key(c),
+        run[i].slots[c].q.h3s.conn.v_phase_spec() is Open,
+        !(run[i + 1].slots[c].q.h3s.conn.v_phase_spec() is Open),
+        stayed(h, led_of(run, units, i).0, led_of(run, units, i).0.who[c], x),
+        stayed(h, led_of(run, units, i + 1).0, led_of(run, units, i).0.who[c], x),
+        slot_met(h, cfg, ls, run, units, i, c, x),
+        ({
+            let j = led_of(run, units, i).0.who[c];
+            all_met(h, cfg, ls[j], whole_of(run, units, i)[j], x)
+        }),
+    ensures
+        ({
+            let j = led_of(run, units, i).0.who[c];
+            all_met(h, cfg, ls[j], whole_of(run, units, i + 1)[j], x)
+        }),
+{
+    hide(server_ok_run);
+    let (w, w2) = (led_of(run, units, i).0, led_of(run, units, i + 1).0);
+    let j = w.who[c];
+    let (l, b, m, s) = (ls[j], whole_of(run, units, i)[j], w.ls[j].acts.len() as int, run[i].slots[c]);
+    let xs = w2.ls[j].acts.skip(m);
+    let y = crate::ending_home::lemma_ending_split(h, cfg, run, units, i, c);
+    if y.n <= m {
+        lemma_put_met(h, cfg, l, b, xs, x);
+    } else {
+        let k = y.n - m;
+        let (zs, us) = (xs.take(k), xs.skip(k));
+        let (e, r) = (s.q.h3s.conn.ld, y.r);
+        let o = e.steps.len() as int;
+        let g = woven(r, y.addrs, true, o, b, zs);
+        crate::ending_home::lemma_ending_stays(h, cfg, ls, run, units, i, c, x, y);
+        crate::home_lasting::lemma_lasting_upto(h, cfg, ls, run, units, i, j, x);
+        crate::home_end::lemma_ends_start(h, cfg, run, units, i, c, y);
+        lemma_ended_to(h, b, zs, r, y.addrs, o, x);
+        crate::ending_home::lemma_ending_quiet(h, cfg, ls, run, units, i, c, x, y);
+        let down = lets(e.now_state());
+        assert(r.at(o) == e.now_state() && o <= r.steps.len()) by {
+            reveal(LdRun::grew);
+        }
+        assert forall|v: int| o <= v < r.steps.len() implies !((#[trigger] r.steps[v]).act is Acked) by {
+            reveal(quic::api_spec::ld_fits::polls_on);
+        }
+        lemma_steps_may(r, y.addrs, o, down, down);
+        lemma_puts_may(zs, down, down);
+        lemma_on_woven(r, y.addrs, true, o, b, zs, |a: Act| may_be(down, down, a));
+        assert(down ==> met(h, cfg, l, b, x)) by {
+            reveal(slot_met);
+            reveal(stands_met);
+        }
+        lemma_all_on(h, cfg, l, b, g, x, down, true);
+        lemma_put_met(h, cfg, l, g, us, x);
+    }
+}
+
+/// ... and every packet it sent went to the one address.
+proof fn lemma_ended_to(h: Seq<Ev>, b: Seq<Act>, zs: Seq<Act>, r: LdRun, m: Map<PathId, Addr>, o: int, x: Addr)
+    requires
+        starts_at(h, r, true, o, b, zs, m),
+        crate::home_cc::stayed_by(h, woven(r, m, true, o, b, zs), r, m, x),
+    ensures
+        all_to(h, woven(r, m, true, o, b, zs), x),
+{
+    let g = woven(r, m, true, o, b, zs);
+    lemma_woven_strip(r, m, true, o, b, zs);
+    lemma_strip_cat(b, zs);
+    lemma_flights_strip(h, g);
+    lemma_flights_strip(h, b + zs);
+    lemma_flights_cat(h, b, zs);
+    assert(flights(h, g) == flights(h, b) + flights(h, zs));
+    reveal(starts_at);
+    reveal(crate::home_cc::stayed_by);
+    reveal(all_to);
+    reveal(tied);
+    lemma_homed(r, 0, r.steps.len() as int);
+    let ss = sents(r.steps);
+    assert forall|v: int| 0 <= v < flights(h, g).len() implies (#[trigger] flights(h, g)[v]).to == x by {
+        assert(recorded(ss[v], flights(h, g)[v], m));
+    }
 }
 
 /// The life was there and its client had stayed.
@@ -1033,10 +1139,7 @@ pub proof fn lemma_met_upto(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq
             lemma_leader_who(w2, j);
             lemma_led_met(h, cfg, ls, run, units, i, j, leader(w2, j), x);
         } else {
-            assert(j < led_of(run, units, i).0.ls.len() ==> all_met(h, cfg, ls[j], whole_of(run, units, i)[j], x)) by {
-                reveal(view_met);
-            }
-            lemma_shut_met(h, cfg, ls[j], run, units, i, j, x);
+            lemma_shut_met(h, cfg, ls, run, units, i, j, x);
         }
         reveal(view_met);
     }

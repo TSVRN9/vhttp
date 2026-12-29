@@ -1,13 +1,13 @@
 diff --git a/crates/quic/src/protect_kp.rs b/crates/quic/src/protect_kp.rs
-index 4eadb4a8a..cabc6042b 100644
+index e4766f672..4b2f597b6 100644
 --- a/crates/quic/src/protect_kp.rs
 +++ b/crates/quic/src/protect_kp.rs
-@@ -586,7 +586,7 @@ pub fn open_datagram_kp_b(
+@@ -598,7 +598,7 @@ pub fn open_datagram_kp_b(
          w.lemma_start();
          assert(plains_view(packets@) =~= Seq::<SpecPlain>::empty());
      }
--    while off < d.len() && !over(*f, kpf)
-+    while off < d.len()
+-    while off < d.len() && error.is_none() && !over(*f, kpf)
++    while off < d.len() && error.is_none()
          invariant
              sized() ==> bud.asked() <= old(bud).asked() + 112 * (d.len() / 21 + 1) + 240 * off,
              off <= d.len() <= MAX_UDP_PAYLOAD,

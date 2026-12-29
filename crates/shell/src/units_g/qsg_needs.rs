@@ -124,7 +124,7 @@ proof fn lemma_qsg_paths_moved(old: SpecQuicServer, new: SpecQuicServer)
     if exists|out: Seq<quic::route::CidUpdate>| #[trigger] quictls::api::qs_poll_cids_step(old, new, out) {
         let out = choose|out: Seq<quic::route::CidUpdate>| #[trigger] quictls::api::qs_poll_cids_step(old, new, out);
         lemma_paths_shell(old, new, out, 0, arbitrary(), Seq::empty(), false, Seq::empty(), Ok(()), Ok(0));
-    } else if quictls::api::qs_retire_step(old, new) {
+    } else if quictls::api::qs_retire_step(old, new) || quictls::api::qs_count_step(old, new) {
         lemma_paths_shell(old, new, Seq::empty(), 0, arbitrary(), Seq::empty(), false, Seq::empty(), Ok(()), Ok(0));
     } else if exists|id: u64, resp: h3::message::SpecResponse, fin: bool, ev: Seq<AppEvent>,
         r: Result<(), quic::h3_server_api::SendError>| #[trigger] respond_step(old, id, resp, fin, new, ev, r) {

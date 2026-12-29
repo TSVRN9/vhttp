@@ -6,7 +6,6 @@
 use crate::api_spec::mem_ask::*;
 use vstd::prelude::*;
 
-#[cfg(verus_keep_ghost)]
 use crate::aead::SpecKeyPair;
 use crate::aead::{KeyPair, PacketKeys};
 use crate::api::conn::ConnApi;
@@ -42,7 +41,13 @@ use crate::pipeline::{gate_keys, one_rtt_only};
 #[cfg(verus_keep_ghost)]
 use crate::pipeline::rx_keys;
 use crate::protect::*;
-use crate::protect_kp::{open_datagram_kp_b, protect_datagram_kp_b};
+use crate::protect_kp::{open_datagram_kp_b, protect_datagram_kp_b, RxArgs};
+#[cfg(verus_keep_ghost)]
+use crate::api_spec::passes::*;
+#[cfg(verus_keep_ghost)]
+use crate::api_spec::conn_vocab::trans::v_crypto_room;
+#[cfg(verus_keep_ghost)]
+use crate::passes::*;
 use crate::tp::TransportParams;
 use byteq::budget::{tick, Budget};
 use byteq::capvec::CapVec;
@@ -52,16 +57,18 @@ use wire::varint::VARINT_MAX;
 verus! {
 
 /// `h3s_rx::open_gen` with the key phase: the datagram opened for the connection (`rx_of_kp`).
-fn open_gen_kp<C: ConnKpApi>(
+fn open_gen_kp<'a, C: ConnKpApi>(
     conn: &C,
-    d: &[u8],
-    keys: &[Option<&KeyPair>; 3],
+    d: &'a [u8],
+    keys: &[Option<&'a KeyPair>; 3],
     kp: &mut Option<KeyPhase>,
     f: &mut u64,
-    nn: &KeyPair,
+    nn: &'a KeyPair,
+    path: PathId,
     now: u64,
+    rand: &'a [u8; RAND_LEN],
     Tracked(b): Tracked<&mut Budget>,
-) -> (rx: Rx)
+) -> (r: (Rx, RxArgs<'a>))
     requires
         conn.wf(),
         opt_kp_wf(*old(kp)),
@@ -69,9 +76,10 @@ fn open_gen_kp<C: ConnKpApi>(
         // six conn reads, and the datagram's opening (AEAD-COST)
         old(b).n() >= 6 * x_conn(0) + x_open_datagram(d@.len()),
     ensures
-        sized() ==> final(b).asked() <= old(b).asked() + m_open(d@.len()),
+        // What is left is for the further passes over the datagram.
+        sized() ==> final(b).asked() + 250 * (d@.len() - r.0.end) <= old(b).asked() + m_open(d@.len()),
         opt_kp_wf(*final(kp)),
-        (rx@, opt_kp_view(*final(kp)), *final(f) as nat) == rx_of_kp(
+        (r.0@, opt_kp_view(*final(kp)), *final(f) as nat) == rx_of_kp(
             conn.view(),
             keys.deep_view(),
             opt_kp_view(*old(kp)),
@@ -80,11 +88,12 @@ fn open_gen_kp<C: ConnKpApi>(
             d@,
             now,
         ),
-        plains_load(rx@.packets) <= d@.len(),
-        plains_crypto(rx@.packets) <= d@.len(),
-        d@.len() > crate::aead::MAX_UDP_PAYLOAD ==> plains_crypto(rx@.packets) == 0,
-        forall|i: int| 0 <= i < rx.packets.len() ==> plain_wf(#[trigger] rx.packets@[i]@),
-        rx.error matches Some((e, h)) ==> e <= VARINT_MAX && plain_wf(h@),
+        r.1.cx() == pass_cx(conn.view(), keys.deep_view(), nn@, d@, path, now, rand@),
+        r.1.d == d && r.1.nn == nn && r.1.now == now && r.1.rand == rand && r.1.path == path,
+        first_ok(d@, r.0@),
+        r.0.end < d@.len() ==> *final(kp) == *old(kp),
+        forall|i: int| 0 <= i < r.0.packets.len() ==> plain_wf(#[trigger] r.0.packets@[i]@),
+        r.0.error matches Some((e, h)) ==> e <= VARINT_MAX && plain_wf(h@),
         old(b).n() - final(b).n() <= 6 * x_conn(0) + x_open_datagram(d@.len()),
 {
     hide(rfc_open_datagram_kp);
@@ -101,12 +110,12 @@ fn open_gen_kp<C: ConnKpApi>(
     let pto = conn.pto(Tracked(b));
     let gk = gate_keys(keys, complete && open);
     let rx = open_datagram_kp_b(d, &gk, kp, f, &largest, nn, now, pto, Tracked(b));
+    let w = RxArgs { d, path, keys: gk, largest, nn, now, pto, rand };
     proof {
         assert(largest@ =~= largest3(conn.view()));
-        lemma_open_datagram_kp_load(d@, gk.deep_view(), kp0, f0, largest@, nn@, now, pto);
-        lemma_open_datagram_kp_crypto(d@, gk.deep_view(), kp0, f0, largest@, nn@, now, pto);
+        lemma_first_pass(w.cx(), kp0, f0);
     }
-    rx
+    (rx, w)
 }
 
 /// `refeed_kp`'s step, from the gate, the opening and `refeed_rx`.
@@ -149,7 +158,10 @@ pub(crate) fn open_accept(d: &[u8], keys: &[Option<KeyPair>; 3], Tracked(b): Tra
         d@.len() <= crate::aead::MAX_UDP_PAYLOAD,
         old(b).n() >= x_open_work(d@.len()),
     ensures
-        sized() ==> final(b).asked() <= old(b).asked() + m_open(d@.len()),
+        // What is left is for the further passes over the datagram.
+        sized() ==> final(b).asked() + 250 * (d@.len() - r.0.end) <= old(b).asked() + m_open(d@.len()),
+        first_ok(d@, r.0@),
+        old(b).n() - final(b).n() <= c_open_byte() * r.0.end + 1,
         r.0@ == rfc_open_datagram(d@, rx_keys(keys.deep_view(), false), seq![None, None, None]),
         r.1 as nat == accept_failed(d@, keys.deep_view()),
         forall|i: int| 0 <= i < r.0.packets.len() ==> plain_wf(#[trigger] r.0.packets@[i]@),
@@ -169,10 +181,105 @@ pub(crate) fn open_accept(d: &[u8], keys: &[Option<KeyPair>; 3], Tracked(b): Tra
     proof {
         reveal(accept_failed);
         assert(largest@ =~= seq![None, None, None]);
+        lemma_first_none(d@, gk.deep_view(), largest@);
         lemma_open_datagram_kp_none(d@, gk.deep_view(), 0, largest@, nn@, 0, 0);
         lemma_open_datagram_kp_none_eq(d@, gk.deep_view(), 0, largest@, nn@, 0, 0, keys.deep_view()[0]->Some_0, 0, 0);
     }
     (rx, f)
+}
+
+impl<C: ConnKpApi, H: H3Api> H3ServerG<C, H> {
+    /// `receive_kp` with a budget of its two steps (apart for the rlimit).
+    #[verifier::spinoff_prover]
+    fn receive_opened_kp(
+        &mut self,
+        d: &[u8],
+        path: PathId,
+        now: u64,
+        rand: &[u8; RAND_LEN],
+        keys: &[Option<KeyPair>; 3],
+        kp: &mut Option<KeyPhase>,
+        f: &mut u64,
+        nn: &KeyPair,
+        Tracked(b): Tracked<&mut Budget>,
+    )
+        requires
+            old(self).wf(),
+            v_crypto_room(old(self).view().conn, crate::aead::MAX_UDP_PAYLOAD as nat),
+            opt_kp_wf(*old(kp)),
+            opt_kp_view(*old(kp)) matches Some(k) ==> hp_same(k.next, nn@),
+            old(b).n() >= x_opened_received(d@.len()),
+        ensures
+            sized() && C::capped() ==> final(b).asked() <= old(b).asked() + m_open(d@.len()) + m_c_datagram(d@.len()) + m_c_small(),
+            final(self).wf(),
+            old(self).live() ==> final(self).live(),
+            opt_kp_wf(*final(kp)),
+            h3s_step_receive_kp(
+                old(self).view(),
+                keys.deep_view(),
+                opt_kp_view(*old(kp)),
+                *old(f) as nat,
+                nn@,
+                d@,
+                path,
+                now,
+                rand@,
+                final(self).view(),
+                opt_kp_view(*final(kp)),
+                *final(f) as nat,
+            ),
+            old(b).n() - final(b).n() <= x_opened_received(d@.len()),
+    {
+        hide(rfc_open_datagram_kp);
+        hide(first_ok);
+        hide(H3ServerG::wf);
+        hide(rx_of_kp);
+        proof {
+            self.lemma_conn_wf();
+        }
+        let ghost v0 = self.view();
+        let ghost (kp0, f0) = (opt_kp_view(*kp), *f as nat);
+        let (rx, w) = open_gen_kp(&self.conn, d, &lend_keys(keys), kp, f, nn, path, now, rand, Tracked(b));
+        self.receive_walked_kp(&w, rx, kp, f, Ghost(keys.deep_view()), Ghost(kp0), Ghost(f0), Tracked(b));
+    }
+
+    /// `receive_rx` of what the walk opened, as `receive_kp`'s step (apart for the rlimit).
+    #[verifier::spinoff_prover]
+    fn receive_walked_kp(
+        &mut self,
+        w: &RxArgs,
+        rx: Rx,
+        kp: &mut Option<KeyPhase>,
+        f: &mut u64,
+        Ghost(keys): Ghost<Seq<Option<SpecKeyPair>>>,
+        Ghost(kp0): Ghost<Option<SpecKeyPhase>>,
+        Ghost(f0): Ghost<nat>,
+        Tracked(b): Tracked<&mut Budget>,
+    )
+        requires
+            old(self).wf(),
+            forall|i: int| 0 <= i < rx.packets.len() ==> plain_wf(#[trigger] rx.packets@[i]@),
+            rx.error matches Some((e, h)) ==> e <= VARINT_MAX && plain_wf(h@),
+            first_ok(w.d@, rx@),
+            v_crypto_room(old(self).view().conn, crate::aead::MAX_UDP_PAYLOAD as nat),
+            opt_kp_wf(*old(kp)),
+            rx.end < w.d.len() ==> (opt_kp_view(*old(kp)) matches Some(k) ==> hp_same(k.next, w.nn@)),
+            old(b).n() >= x_received(w.d@.len()),
+            (rx@, opt_kp_view(*old(kp)), *old(f) as nat) == rx_of_kp(old(self).view().conn, keys, kp0, f0, w.nn@, w.d@, w.now),
+            w.cx() == pass_cx(old(self).view().conn, keys, w.nn@, w.d@, w.path, w.now, w.rand@),
+        ensures
+            sized() && C::capped() ==> final(b).asked() <= old(b).asked() + m_c_datagram(w.d@.len()) + 250 * (w.d@.len() - rx.end) + m_c_small(),
+            final(self).wf(),
+            old(self).live() ==> final(self).live(),
+            opt_kp_wf(*final(kp)),
+            h3s_step_receive_kp(old(self).view(), keys, kp0, f0, w.nn@, w.d@, w.path, w.now, w.rand@, final(self).view(), opt_kp_view(*final(kp)), *final(f) as nat),
+            old(b).n() - final(b).n() <= x_received(w.d@.len()),
+    {
+        self.receive_rx(w, rx, kp, f, Tracked(b));
+        proof {
+            reveal(h3s_step_receive_kp);
+        }
+    }
 }
 
 impl<C: ConnKpApi, H: H3Api> H3sKpApi for H3ServerG<C, H> {
@@ -203,17 +310,9 @@ impl<C: ConnKpApi, H: H3Api> H3sKpApi for H3ServerG<C, H> {
         proof {
             lemma_conn_cost_values();
             lemma_h3s_cost_values();
+            lemma_received_cost(d@.len(), d@.len(), 0);
         }
-        let ghost c0 = self.conn.view();
-        let rx = open_gen_kp(&self.conn, d, &lend_keys(keys), kp, f, nn, now, Tracked(b));
-        proof {
-            lemma_load_le(plains_load(rx@.packets), d@.len());
-            lemma_rx_fits(c0, rx@.packets, d@.len() as nat);
-        }
-        self.receive_rx(rx, d, path, now, rand, Tracked(b));
-        proof {
-            reveal(h3s_step_receive_kp);
-        }
+        self.receive_opened_kp(d, path, now, rand, keys, kp, f, nn, Tracked(b));
     }
 
     fn refeed_kp(
@@ -264,7 +363,7 @@ impl<C: ConnKpApi, H: H3Api> H3sKpApi for H3ServerG<C, H> {
             assert(first@ == header_dcid(hdr@));
         }
         let k1 = one_rtt_only(keys);
-        let rx = open_gen_kp(&self.conn, d, &k1, kp, f, nn, now, Tracked(b));
+        let (rx, _) = open_gen_kp(&self.conn, d, &k1, kp, f, nn, path, now, rand, Tracked(b));
         proof {
             lemma_load_le(plains_load(rx@.packets), d@.len());
             lemma_rx_fits(c0, rx@.packets, d@.len() as nat);

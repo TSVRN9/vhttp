@@ -217,7 +217,8 @@ proof fn lemma_turn_routes(s: SpecServer, u: Unit)
     hide(crate::theorem::drew_at);
 }
 
-/// A dropped datagram was routed to no connection of the table's: a new connection, past a reset token too (`shell_route`).
+/// The table leads a dropped datagram to no connection: it was routed as a new one, maybe past a reset token from an
+/// address its connection does not hold (`shell_route`).
 proof fn lemma_dropped_route(s: SpecServer, u: Unit, t: SpecServer)
     requires
         unit_ok(s, u, t),
@@ -453,10 +454,6 @@ proof fn lemma_taken_there(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, un
         reached(run[k], led_of(run, units, k).0, units[k]->Datagram_d, c, j),
         unit_ok(run[k], units[k], run[k + 1]),
 {
-    hide(unit_ok);
-    hide(server_ok_run);
-    hide(run_ok);
-    hide(took);
     lemma_took_one(h, cfg, run, units, k, at);
     lemma_run_step(h, cfg, run, units, k);
     lemma_goes_there(h, cfg, run, units, ls, k, j, at)
@@ -543,10 +540,6 @@ proof fn lemma_given_at(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units
         led_of(run, units, k + 1).0.owner.contains_key(at),
         led_of(run, units, k + 1).0.owner[at] == j,
 {
-    hide(unit_ok);
-    hide(run_ok);
-    hide(took);
-    hide(server_ok_run);
     let c = lemma_taken_there(h, cfg, run, units, ls, k, j, at);
     let (s, u, new) = (run[k], units[k], run[k + 1]);
     let (w, w2) = (led_of(run, units, k).0, led_of(run, units, k + 1).0);

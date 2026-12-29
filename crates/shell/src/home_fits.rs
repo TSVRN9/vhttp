@@ -80,29 +80,10 @@ pub open spec fn takes_reserve(ps: Seq<SpecOutPacket>) -> bool {
     asks_path(ps) || exists|i: int| 0 <= i < ps.len() && (#[trigger] ps[i]).frames.contains(quic::frame::SpecFrame::HandshakeDone)
 }
 
-/// The life sends nothing but CONNECTION_CLOSE at a later time than the event `h[at]`'s.
-pub open spec fn no_later_send(h: Seq<Ev>, l: Life, at: int) -> bool {
-    forall|i: int| 0 <= i < l.acts.len() ==> ((#[trigger] l.acts[i]) matches Act::Sent { at: b, ps, .. } ==> (at < b && ev_now(h[b as int]) != ev_now(h[at])
-        ==> only_closes(ps)))
-}
-
-//= https://www.rfc-editor.org/rfc/rfc9001#section-6.6
-//# Endpoints MUST initiate a key update
-//# before sending more protected packets than the confidentiality limit
-//# for the selected AEAD permits.
-/// The life `l` came near a limit that ends a connection while it sends: some space has sent as many packets as a key update is begun at, or more
-/// packets came for it than may fail to open.
-pub open spec fn ran_out(h: Seq<Ev>, l: Life) -> bool {
-    ||| exists|k: PacketKind| #[trigger] count_of(pkts(h, l.acts), k) >= ku_close_at()
-    ||| packets_for(h, l, h.len()) > integ_limit()
-}
-
 /// The packets `ps` of the datagram `h[at]`, sent after the acts `a`, fit in the window to `x` and in the burst limit (RFC 9002 §7.7), or are
-/// the probe of a PTO. Not said of the window: a datagram that `takes_reserve` at the last time its life sends,
-/// if that life `ran_out` (carryover mm-path-window).
+/// the probe of a PTO.
 pub open spec fn fits_in(h: Seq<Ev>, cfg: SpecConfig, l: Life, x: Addr, a: Seq<Act>, at: int, ps: Seq<SpecOutPacket>) -> bool {
-    ||| (none_kept(h, cfg, l, a) && flight_bytes(h, cfg, l, a, x) + ps_flight(ps) <= cc(h, a, x).cwnd || takes_reserve(ps) && no_later_send(h, l, at) && ran_out(h, l))
-        && burst(h, cfg, l, a, false) + ps_flight(ps) <= BURST
+    ||| none_kept(h, cfg, l, a) && flight_bytes(h, cfg, l, a, x) + ps_flight(ps) <= cc(h, a, x).cwnd && burst(h, cfg, l, a, false) + ps_flight(ps) <= BURST
     ||| probes(h, a) > 0 && can_probe(ps)
 }
 
@@ -555,7 +536,7 @@ pub proof fn lemma_none_kept(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, 
 }
 
 /// What the history was at step `i` it is in the run cut there.
-proof fn lemma_agrees_cut(a: Seq<Act>, r: LdRun, i: int)
+pub proof fn lemma_agrees_cut(a: Seq<Act>, r: LdRun, i: int)
     requires
         ld_ok(r),
         agrees(a, r, i),
@@ -571,7 +552,7 @@ proof fn lemma_agrees_cut(a: Seq<Act>, r: LdRun, i: int)
     reveal(agrees);
 }
 
-proof fn lemma_tied_take(xs: Seq<(PacketKind, quic::api_spec::conn_api::SpecRecord)>, fs: Seq<Flown>, m: Map<PathId, Addr>, q: int)
+pub proof fn lemma_tied_take(xs: Seq<(PacketKind, quic::api_spec::conn_api::SpecRecord)>, fs: Seq<Flown>, m: Map<PathId, Addr>, q: int)
     requires
         tied(xs, fs, m),
         0 <= q <= xs.len(),
@@ -585,7 +566,7 @@ proof fn lemma_tied_take(xs: Seq<(PacketKind, quic::api_spec::conn_api::SpecReco
 }
 
 /// The flights of one datagram.
-proof fn lemma_one_flown(h: Seq<Ev>, y: Act)
+pub proof fn lemma_one_flown(h: Seq<Ev>, y: Act)
     requires
         y is Sent,
     ensures
@@ -773,7 +754,7 @@ proof fn lemma_poll_keys(a: LdState, act: LdAct, b: LdState, k: PacketKind)
 }
 
 /// Recovery's acts carry no packet.
-proof fn lemma_woven_flights(h: Seq<Ev>, r: LdRun, m: Map<PathId, Addr>, o: int, b: Seq<Act>, xs: Seq<Act>, n: int)
+pub proof fn lemma_woven_flights(h: Seq<Ev>, r: LdRun, m: Map<PathId, Addr>, o: int, b: Seq<Act>, xs: Seq<Act>, n: int)
     requires
         0 <= n <= xs.len(),
     ensures
@@ -790,10 +771,10 @@ proof fn lemma_woven_flights(h: Seq<Ev>, r: LdRun, m: Map<PathId, Addr>, o: int,
 
 /// ... and discard no keys.
 #[verifier::spinoff_prover]
-proof fn lemma_keys_woven(h: Seq<Ev>, cfg: SpecConfig, l: Life, r: LdRun, m: Map<PathId, Addr>, o: int, b: Seq<Act>, xs: Seq<Act>, n: int, k: PacketKind)
+pub proof fn lemma_keys_woven(h: Seq<Ev>, cfg: SpecConfig, l: Life, r: LdRun, m: Map<PathId, Addr>, o: int, b: Seq<Act>, xs: Seq<Act>, n: int, k: PacketKind)
     requires
         0 <= n <= xs.len(),
-        b.len() > 0 && (b[0] is Opened || b[0] is Refused),
+        b.len() > 0 && crate::strip::starts(b),
     ensures
         discarded(h, cfg, l, weave(r, m, true, o, b, xs, n), k) == discarded(h, cfg, l, b + xs.take(n), k),
 {
@@ -814,7 +795,7 @@ proof fn lemma_keys_woven(h: Seq<Ev>, cfg: SpecConfig, l: Life, r: LdRun, m: Map
 
 /// No record made room between a datagram's first packet and its last: a poll makes room before it sends (`rooms::rooms_between`).
 #[verifier::spinoff_prover]
-proof fn lemma_no_room(h: Seq<Ev>, r: LdRun, o: int, b: Seq<Act>, xs: Seq<Act>, p: int, u: int, n: int)
+pub proof fn lemma_no_room(h: Seq<Ev>, r: LdRun, o: int, b: Seq<Act>, xs: Seq<Act>, p: int, u: int, n: int)
     requires
         crate::rooms::rooms_between(h, r, o, b, xs),
         0 <= o <= p <= u < r.steps.len(),
@@ -959,7 +940,7 @@ pub proof fn lemma_fits_act(h: Seq<Ev>, cfg: SpecConfig, l: Life, r: LdRun, o: i
     requires
         sends_from(h, cfg, l, r, o, b, xs, m, x),
         0 <= n < xs.len(),
-        f == weave(r, m, true, o, b, xs, n) || f == b + xs.take(n) && (takes_reserve(xs[n]->Sent_ps) ==> no_later_send(h, l, xs[n]->Sent_at as int) && ran_out(h, l)),
+        f == weave(r, m, true, o, b, xs, n),
         homely_acts(h, f, x),
     ensures
         act_fits(h, cfg, l, x, f, xs[n]),

@@ -171,8 +171,10 @@ proof fn lemma_home_last_valid(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>
     decreases n,
 {
     if 0 < n <= a.len() {
+        reveal(heard_at);
+        reveal(validated_by);
         lemma_home_last_valid(h, cfg, l, a, (n - 1) as nat, x);
-        assert forall|y: Addr| #[trigger] newly_valid(h, a, n, y) implies y == x by {
+        assert forall|y: Addr| #![trigger validated_by(h, a, n, y)] #![trigger heard_at(h, a, n, y)] validated_by(h, a, n, y) || heard_at(h, a, n, y) implies y == x by {
             assert(a.take(n as int).is_prefix_of(a)) by {
                 assert(a.take(a.take(n as int).len() as int) =~= a.take(n as int));
             }
@@ -413,7 +415,7 @@ proof fn lemma_counted_live(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, r
     }
 }
 
-proof fn lemma_persists_only(v: SpecRecovery, b: SpecRecBatch, mad: u64, addrs: Map<PathId, Addr>, n: int)
+pub proof fn lemma_persists_only(v: SpecRecovery, b: SpecRecBatch, mad: u64, addrs: Map<PathId, Addr>, n: int)
     ensures
         forall|j: int| 0 <= j < persist_acts(v, b, mad, addrs, n).len() ==> (#[trigger] persist_acts(v, b, mad, addrs, n)[j]) is Persist,
     decreases n,

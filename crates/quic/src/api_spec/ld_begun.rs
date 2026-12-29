@@ -7,7 +7,7 @@ use super::evict::path_slot;
 use super::ld_heard::did_one;
 use super::ld_run::*;
 use super::ld_thm::lemma_at;
-use crate::conn::{lemma_rx_rec_steps_unfold, rx_rec_chain, rx_rec_ev_ok, RecSt, RxRecEv};
+use crate::conn::{lemma_rx_rec_steps_unfold, paths_in, rx_rec_chain, rx_rec_ev_ok, RecSt, RxRecEv};
 use crate::datagram::{PathId, SpecPlain};
 use vstd::prelude::*;
 
@@ -110,17 +110,17 @@ proof fn lemma_chain_grew(t: Seq<RecSt>, evs: Seq<RxRecEv>, x: int, y: int, path
 }
 
 /// A datagram that added its path to the connection began that path's slot.
-pub proof fn lemma_begun_datagram(a: SpecConn, b: SpecConn, path: PathId, len: usize, packets: Seq<SpecPlain>, error: Option<(u64, SpecPlain)>,
-    now: u64, rand: Seq<u8>)
+pub proof fn lemma_begun_pass(a: SpecConn, b: SpecConn, path: PathId, len: usize, packets: Seq<SpecPlain>, error: Option<(u64, SpecPlain)>,
+    now: u64, rand: Seq<u8>, first: bool)
     requires
         a.rs is Some,
-        conn_step_on_datagram(a, b, path, len, packets, error, now, rand),
+        conn_step_pass(a, b, path, len, packets, error, now, rand, first),
         !a.v_has_path(path),
         b.v_has_path(path),
     ensures
         slot_begun(b.ld, path_slot(path)),
 {
-    let (w, req) = (b.v_rx_paths(a, len as nat, rand), b.v_rx_rec_req(a, path));
+    let (w, req) = (paths_in(b.v_rx_paths(a, len as nat, rand), first), b.v_rx_rec_req(a, path));
     let at = w.a.active_spec();
     let (t0, tp) = (b.v_now_spec(), a.v_peer_ack_tp_spec());
     lemma_rx_rec_steps_unfold(a.rs, b.rs, a.ld, b.ld, path, packets, t0, tp, req, w);
@@ -138,6 +138,20 @@ pub proof fn lemma_begun_datagram(a: SpecConn, b: SpecConn, path: PathId, len: u
     }
     lemma_chain_grew(t, evs, x + 1, evs.len() as int, path, packets, t0, tp, at);
     lemma_begun_grew(n, b.ld, z);
+}
+
+/// A datagram that added its path to the connection began that path's slot.
+pub proof fn lemma_begun_datagram(a: SpecConn, b: SpecConn, path: PathId, len: usize, packets: Seq<SpecPlain>, error: Option<(u64, SpecPlain)>,
+    now: u64, rand: Seq<u8>)
+    requires
+        a.rs is Some,
+        conn_step_on_datagram(a, b, path, len, packets, error, now, rand),
+        !a.v_has_path(path),
+        b.v_has_path(path),
+    ensures
+        slot_begun(b.ld, path_slot(path)),
+{
+    lemma_begun_pass(a, b, path, len, packets, error, now, rand, true);
 }
 
 } // verus!

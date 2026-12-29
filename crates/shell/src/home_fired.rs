@@ -25,6 +25,10 @@ use crate::judged_run::*;
 use crate::master::*;
 use crate::recs::*;
 use crate::strip::*;
+#[cfg(verus_keep_ghost)]
+use crate::judged_run::{ends_here, lemma_ends_shape, lemma_put_shape};
+#[cfg(verus_keep_ghost)]
+use crate::woven::end_ld;
 use crate::theorem::*;
 use crate::woven::*;
 use quic::api::recovery::AckTp;
@@ -1479,12 +1483,20 @@ pub proof fn lemma_due_upto(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq
                 lemma_born_due(h, cfg, ls, run, units, i, c, x);
             }
         }
-        if !(led(w2, j) && new.slots[leader(w2, j)].q.h3s.conn.v_phase_spec() is Open) {
+        if ends_here(old, u, new, w2, j) {
+            let c = leader(w2, j);
+            lemma_ends_shape(h, old, u, new, w, w2, fs, j);
+            let o = old.slots[c].q.h3s.conn.ld.steps.len() as int;
+            let r = end_ld(old, u->Transmit_now, new, c);
+            let xs = w2.ls[j].acts.skip(w.ls[j].acts.len() as int);
+            assert(all_due(h, cfg, ls[j], fs[j]));
+            lemma_woven_still(r, new.slots[c].addrs, true, o, fs[j], xs);
+            lemma_due_on(h, cfg, ls[j], fs[j], woven(r, new.slots[c].addrs, true, o, fs[j], xs));
+        } else if !(led(w2, j) && new.slots[leader(w2, j)].q.h3s.conn.v_phase_spec() is Open) {
             let (b, n) = if j < w.ls.len() { (fs[j], w.ls[j].acts.len() as int) } else { (Seq::empty(), 0) };
             let xs = w2.ls[j].acts.skip(n);
-            assert(whole_of(run, units, k)[j] == put_all(b, xs)) by {
-                reveal(whole_next);
-            }
+            lemma_put_shape(old, u, new, w, w2, fs, j);
+            assert(whole_of(run, units, k)[j] == put_all(b, xs));
             assert(all_due(h, cfg, ls[j], b)) by {
                 if j >= w.ls.len() {
                     reveal(all_due);

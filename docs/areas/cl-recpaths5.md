@@ -110,3 +110,15 @@ changes to quic and `gone.rs` (seen by `dev.sh` with them reverted to a86a06318)
 
 At `lemma_held_bare`: `quick.sh` on `shell/{gone_paths,gone_paths_took}` (seed 0); the lemma by `dev.sh` on seeds 0-4; `cargo test
 --workspace`; textgate, comment_gate.
+
+## The round-trip step (`shell/rtts_step.rs`)
+
+`rtts_step::lemma_rtts_step` gives `rtts_step` from `server_ok_run`, `tps_as` of the last view, `quiet_windows_upto` and
+`open_carried_upto` of the whole run, and `dg_left`. The road of a delivered datagram's packets (`roads_kept`) is read off
+`road_view` at the view before it. Open in `dg_left`, per datagram:
+- no answer is lost (`answers_kept`; `pkt_kept` of the 1-RTT packet);
+- the acts before each of its packets have the connection where the acts before the datagram had it (not shown: that the packets before
+  the last are not 1-RTT, and that no path's validation deadline passes at the datagram's own time);
+- `road_view`'s second case: a path the acts hold failed, whose timers the server has not run. `receive` is not shown to run them
+  first, so this is assumed to be the path the acts are on.
+`quiet_windows_upto`, `open_carried_upto` (new paths, pumps of a kept datagram) stay as in `cl-recpaths.md`.

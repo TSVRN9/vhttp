@@ -374,6 +374,7 @@ impl Connection {
             *final(self) == (Connection { rs: final(self).rs, pend: final(self).pend, ..*old(self) }),
             final(self).rec_w() <= old(self).rec_w(),
             old(self).rec_pump_spec() ==> final(self).rec_w() < old(self).rec_w(),
+            pump_report(old(self).rs.view()) is Some ==> final(self).rec_w() + 2 <= old(self).rec_w(),
             match r {
                 None => final(self).pend@ == old(self).pend@,
                 Some((l, k, p)) => p.rec_ok() && final(self).pend@ == pend_with(pend_empty(), k, desc_pieces(p.frames@)),
@@ -400,6 +401,9 @@ impl Connection {
             self.rs.lemma_did_facts(o.rs, crate::api_spec::ld_run::LdAct::Pump { mad, now });
             self.rs.lemma_did_one(o.rs, crate::api_spec::ld_run::LdAct::Pump { mad, now });
             o.rs.lemma_wf();
+            if pump_report(o.rs.view()) is Some {
+                crate::api::recovery_inv::lemma_weight_report(o.rs.view(), self.rs.view(), mad, now);
+            }
             o.rs.lemma_ld_state();
             lemma_report_took(o.rs.ld(), self.rs.ld(), crate::api_spec::ld_run::LdAct::Pump { mad, now });
             o.rs.lemma_fl(PacketKind::OneRtt);
@@ -523,6 +527,8 @@ impl Connection {
             old(bud).n() >= c_pump_rec(),
         ensures
             final(bud).asked() <= old(bud).asked() + rec_ask(),
+            // A step that reports no record asks for nothing.
+            pump_report(old(self).rs.view()) is None ==> final(bud).asked() <= old(bud).asked(),
             final(self).written_same(*old(self)),
             final(self).wf(),
             final(self).settled(),
@@ -550,6 +556,7 @@ impl Connection {
             super::told_report(old(self).streams, pump_report(old(self).rs.view()), final(self).streams),
             final(self).rec_w() <= old(self).rec_w(),
             old(self).rec_pump_spec() ==> final(self).rec_w() < old(self).rec_w(),
+            pump_report(old(self).rs.view()) is Some ==> final(self).rec_w() + 2 <= old(self).rec_w(),
             final(self).rx_measure() <= old(self).rx_measure(),
             super::rec_room::pump_round(old(self).rs, final(self).rs),
             crate::api_spec::ld_heard::did_one(old(self).rs.ld(), final(self).rs.ld(), crate::api_spec::ld_run::LdAct::Pump { mad: old(self).peer_mad_spec(), now: old(self).rs.ld().now_state().clock }),

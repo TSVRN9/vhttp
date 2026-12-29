@@ -285,7 +285,16 @@ proof fn lemma_fits_one(old: SpecServer, u: Unit, new: SpecServer, c: ConnId, a:
 {
     let q = new.slots[c].q.h3s.conn;
     if !(q.v_phase_spec() is Open) {
-        lemma_fits_all(a, b, xs);
+        if u matches Unit::Transmit { slot, now } && slot == c && crate::woven::ending_unit(old, new, c) {
+            let o = if old.slots.contains_key(c) { old.slots[c].q.h3s.conn.ld.steps.len() as int } else { 0 };
+            let (r, addrs, n) = (crate::woven::end_ld(old, u->Transmit_now, new, c), new.slots[c].addrs, xs.len() as int);
+            lemma_fits_weave(r, addrs, true, o, a, b, xs, n);
+            assert(xs.take(n) =~= xs);
+            lemma_steps_rec(r, addrs, stop(r, true, o, xs, n), r.steps.len() as int);
+            lemma_fits_join(a + xs, weave(r, addrs, true, o, b, xs, n), run_acts(r, addrs, stop(r, true, o, xs, n), r.steps.len() as int));
+        } else {
+            lemma_fits_all(a, b, xs);
+        }
     } else {
         let o = if old.slots.contains_key(c) { old.slots[c].q.h3s.conn.ld.steps.len() as int } else { 0 };
         let (r, addrs, tx, n) = (q.ld, new.slots[c].addrs, u is Transmit, xs.len() as int);

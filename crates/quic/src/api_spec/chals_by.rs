@@ -456,9 +456,9 @@ proof fn lemma_marked_on(path: PathId, now: u64, sent: nat, ps: Seq<SpecPlain>, 
 }
 
 /// A datagram received.
-pub proof fn lemma_chals_heard(a: SpecConn, b: SpecConn, evs: Seq<RxRecEv>, hs: PathId, cx: RxCx, now: u64, sent: nat, took: Seq<bool>)
+pub proof fn lemma_chals_heard(a: SpecConn, b: SpecConn, evs: Seq<RxRecEv>, hs: PathId, cx: RxCx, now: u64, sent: nat, took: Seq<bool>, first: bool)
     requires
-        paths_heard(a.paths.paths, b.paths.paths, evs, hs, cx, true),
+        paths_heard(a.paths.paths, b.paths.paths, evs, hs, cx, first),
         chals_by(a.paths.paths, b.paths.paths, cx.path, cx.packets, took),
         b.rx_log == a.rx_log + crate::rfc_conn::marked_pkts(cx.path, now, sent, cx.packets, took),
     ensures

@@ -469,6 +469,8 @@ impl Connection {
                 super::hist::lemma_dgram_kept(o.paths, self.paths, q, self.out_log@[i]);
             }
         }
+        assert(o.paths.wf() && o.paths.has(o.hs_path)) by { reveal(parts::wf_parts); }
+        super::hist::lemma_proof_event(o.paths, self.paths, q, AmpEv::Sent(out_datagram_len(d)), o.hs_path);
         self.lemma_dcids_same(o, q);
     }
 
@@ -1106,6 +1108,19 @@ impl Connection {
     /// Path `q` may come to owe a PATH_RESPONSE datagram (`resp_slack`).
     pub(super) open(super) spec fn slack(&self, q: PathId) -> bool {
         crate::api_spec::p6::resp_slack(self.out_log@, self.paths.path(q), q)
+    }
+
+    /// While the connection is open, a path it has is in slack: its bytes were counted by this datagram, and nothing sent since.
+    pub(super) open(super) spec fn fit(&self, q: PathId) -> bool {
+        self.phase_spec() is Open && self.paths.has(q) ==> self.slack(q)
+    }
+
+    /// Between two passes over a datagram that came on `q` at `now` (`conn_step::mid_dgram`).
+    pub open(super) spec fn mid(&self, q: PathId, now: u64) -> bool {
+        &&& self.phase_spec() is Open
+        &&& self.chal_used <= 2
+        &&& now <= self.now
+        &&& self.paths.has(q) ==> self.slack(q)
     }
 
     /// The slack stays while nothing is sent.

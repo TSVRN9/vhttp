@@ -636,6 +636,7 @@ pub proof fn lemma_unfold_v_dgram_took(this: SpecConn, o: SpecConn, path: PathId
                 && ps[i].pn == ps[j].pn)
             &&& crate::api_spec::ld_frames::ld_frames(o.ld, this.ld, crate::api_spec::ld_frames::taken_kinds(ps, took), this.now, this.v_peer_ack_tp_spec())
             &&& this.lc.idle == idle_after(o.lc.idle, took.contains(true), this.now)
+            &&& crate::api_spec::ld_resp::dgram_moved(o.ld, this.ld, o.paths.paths, this.paths.paths, o.hs.hs_path, path, ps, took, this.now, this.v_peer_ack_tp_spec())
         }),
 {
     reveal(SpecConn::v_dgram_took);
@@ -1017,7 +1018,7 @@ pub proof fn lemma_unfold_v_one_ld_later(this: SpecConn, now: u64)
             &&& later(this.v_redraw_term(), now)
             &&& this.v_acks_later(now)
             &&& forall|q: PathId|
-                #[trigger] this.paths.paths.has(q) && timed(this.paths.paths.path(q)) ==> now < expiry(this.paths.paths.path(q), this.v_pto_spec())
+                #[trigger] this.paths.paths.has(q) && timed(this.paths.paths.path(q)) ==> now < expiry(this.paths.paths.path(q))
         }),
 {
 }
@@ -1487,7 +1488,7 @@ pub proof fn lemma_unfold_v_rx_measure(this: SpecConn)
 pub proof fn lemma_unfold_v_rx_paths(this: SpecConn, old: SpecConn, len: nat, rand: Seq<u8>)
     ensures
         this.v_rx_paths(old, len, rand) == ({
-            RxPaths { a: old.paths.paths, b: this.paths.paths, hs: old.hs.hs_path, len, rand }
+            RxPaths { a: old.paths.paths, b: this.paths.paths, hs: old.hs.hs_path, len, rand, first: true }
         }),
 {
 }
@@ -1637,7 +1638,7 @@ pub proof fn lemma_unfold_v_td_pending(this: SpecConn)
 pub proof fn lemma_unfold_v_timed_out(this: SpecConn, o: SpecConn, now: u64)
     ensures
         this.v_timed_out(o, now) == ({
-            &&& expired(o.paths.paths.path(o.paths.paths.active_spec()), now, o.v_pto_spec()) ==> usable(
+            &&& expired(o.paths.paths.path(o.paths.paths.active_spec()), now) ==> usable(
                 this.paths.paths.path(this.paths.paths.active_spec()),
             ) || this.lc.lc.phase_spec() is Closed
             &&& o.lc.lc.phase_spec() is Open && o.v_idle_term() is Some && now >= o.v_idle_term()->0 ==> !(
@@ -1645,14 +1646,15 @@ pub proof fn lemma_unfold_v_timed_out(this: SpecConn, o: SpecConn, now: u64)
             &&& o.lc.lc.phase_spec() is Open && !o.live.complete && now >= o.hs.hs_dl ==> this.lc.lc.phase_spec() is Closed
             &&& (o.lc.lc.phase_spec() is Closing || o.lc.lc.phase_spec() is Draining) && o.lc.lc.deadline_spec() is Some
                 && now >= o.lc.lc.deadline_spec()->0 ==> this.lc.lc.phase_spec() is Closed
-            &&& this.paths.paths.active_spec() != o.paths.paths.active_spec() ==> expired(o.paths.paths.path(o.paths.paths.active_spec()), this.now, o.v_pto_spec())
-                && crate::api_spec::p10a::fallback_target(this.paths.paths.hist_spec(), this.paths.paths) == Some(this.paths.paths.active_spec())
+            &&& this.paths.paths.active_spec() != o.paths.paths.active_spec() ==> expired(o.paths.paths.path(o.paths.paths.active_spec()), this.now)
+                && crate::api_spec::p10a::fallback_home(this.paths.paths, o.paths.paths, o.cids.peer_cids.entries()) == Some(this.paths.paths.active_spec())
             &&& this.lc.lc.phase_spec() is Closing ==> o.lc.lc.phase_spec() is Closing && this.v_closes() == o.v_closes()
             &&& this.lc.lc.phase_spec() is Draining ==> o.lc.lc.phase_spec() is Draining
             &&& this.lc.lc.phase_spec() is Open ==> this.v_closes() == o.v_closes()
             &&& this.lc.lc.phase_spec() is Closed && !(o.lc.lc.phase_spec() is Closed) ==> o.v_deadline_passed(this.now) || (
-                expired(o.paths.paths.path(o.paths.paths.active_spec()), this.now, o.v_pto_spec())
-                && crate::api_spec::p10a::no_fallback(this.paths.paths, this.cids.peer_cids.entries()))
+                expired(o.paths.paths.path(o.paths.paths.active_spec()), this.now)
+                && crate::api_spec::p10a::no_fallback(this.paths.paths, this.cids.peer_cids, this.hs.hs_path)
+                && crate::api_spec::p10a::none_before(this.paths.paths, o.paths.paths, o.cids.peer_cids.entries()))
         }),
 {
 }
@@ -1671,7 +1673,7 @@ pub proof fn lemma_unfold_v_timers_cover(this: SpecConn, r: Option<u64>)
                     &&& forall|q: PathId|
                         #[trigger] this.paths.paths.has(q) && timed(this.paths.paths.path(q)) ==> covers(
                             r,
-                            Some(expiry(this.paths.paths.path(q), this.v_pto_spec())),
+                            Some(expiry(this.paths.paths.path(q))),
                         )
                 },
                 Phase::Closing | Phase::Draining => {
@@ -1679,7 +1681,7 @@ pub proof fn lemma_unfold_v_timers_cover(this: SpecConn, r: Option<u64>)
                     &&& forall|q: PathId|
                         #[trigger] this.paths.paths.has(q) && timed(this.paths.paths.path(q)) ==> covers(
                             r,
-                            Some(expiry(this.paths.paths.path(q), this.v_pto_spec())),
+                            Some(expiry(this.paths.paths.path(q))),
                         )
                 },
                 Phase::Closed => r is None,
@@ -1700,17 +1702,13 @@ pub proof fn lemma_unfold_v_timers_later(this: SpecConn, now: u64)
                     &&& forall|k: PacketKind| later(#[trigger] this.v_rs_term(k), now)
                     &&& forall|q: PathId|
                         #[trigger] this.paths.paths.has(q) && timed(this.paths.paths.path(q)) ==> now < expiry(
-                            this.paths.paths.path(q),
-                            this.v_pto_spec(),
-                        )
+                            this.paths.paths.path(q))
                 },
                 Phase::Closing | Phase::Draining => {
                     &&& later(this.lc.lc.deadline_spec(), now)
                     &&& forall|q: PathId|
                         #[trigger] this.paths.paths.has(q) && timed(this.paths.paths.path(q)) ==> now < expiry(
-                            this.paths.paths.path(q),
-                            this.v_pto_spec(),
-                        )
+                            this.paths.paths.path(q))
                 },
                 Phase::Closed => true,
             }
@@ -1875,6 +1873,7 @@ pub proof fn lemma_unfold_v_crypto_drained(c: SpecConn, k: PacketKind)
 }
 
 /// `v_crypto_held_ok`'s body.
+#[verifier::spinoff_prover]
 pub proof fn lemma_unfold_v_crypto_held_ok(c: SpecConn)
     ensures
         v_crypto_held_ok(c) == ({
@@ -1930,6 +1929,19 @@ pub proof fn lemma_unfold_v_n_path_frames(a: SpecPath)
     ensures
         v_n_path_frames(a) == ({
             a.responses.len() + if a.owed { 1nat } else { 0 }
+        }),
+{
+}
+
+/// `v_rx_moved_ok`'s body.
+pub proof fn lemma_unfold_v_rx_moved_ok(o: RecSt, n: RecSt, i: nat, j: nat, path: PathId, packets: Seq<SpecPlain>)
+    ensures
+        v_rx_moved_ok(o, n, i, j, path, packets) == ({
+            &&& n.v == o.v
+            &&& n.ld == o.ld
+            &&& i < packets.len()
+            &&& (rx_frame(packets, i, j) matches Some(SpecFrame::NewConnectionId { .. }))
+                || j == rx_frames_len(packets, i) + 2
         }),
 {
 }

@@ -23,7 +23,9 @@ use quic::api_spec::h3s_view::SpecH3Server;
 use quic::api_spec::ld_run::clamped;
 use quic::api_spec::p4d::SpecKeyPhase;
 use quic::api_spec::p4d_pipe::*;
-use quic::api_spec::pipe_step::pipe_mid;
+use quic::api_spec::pipe_step::pass_cx;
+#[cfg(verus_keep_ghost)]  // spec and proof fns: erased in a plain build
+use quic::api_spec::passes::{lemma_passes_keep, open_next_kp, pass_at, passes, PassCx};
 use quic::conn::{conn_cids_by, conn_tail_ended, conn_shut_now, lemma_cids_by_trans, log_grown};
 use quic::datagram::{PathId, SpecOutDatagram, SpecPlain};
 use quic::frame::SpecFrame;
@@ -54,8 +56,9 @@ pub open spec fn close_logged(c: SpecConn) -> bool {
 /// that began here ends later than `now` (an end past the clock's range stands at `u64::MAX`), and a close counted as sent is in the log.
 #[verifier::opaque]
 pub open spec fn conn_shut(a: SpecConn, b: SpecConn, now: u64) -> bool {
-    &&& shut_went(a.v_phase_spec(), a.lc.lc.deadline_spec(), a.now, a.v_pto_spec(), b.v_phase_spec(), b.lc.lc.deadline_spec(), b.now, b.v_pto_spec())
-    &&& a.v_phase_spec() is Open ==> shut_now(a.v_phase_spec(), b.v_phase_spec(), b.lc.lc.deadline_spec(), clamped(now, a.now), b.v_pto_spec())
+    &&& shut_went(a.v_phase_spec(), a.lc.lc.deadline_spec(), a.now, a.v_pto_spec(), a.v_closes(), a.lc.lc.choice_spec(), b.v_phase_spec(),
+        b.lc.lc.deadline_spec(), b.now, b.v_pto_spec(), b.v_closes(), b.lc.lc.choice_spec())
+    &&& a.v_phase_spec() is Open ==> shut_now(a.v_phase_spec(), a.lc.lc.deadline_spec(), b.v_phase_spec(), b.lc.lc.deadline_spec(), clamped(now, a.now), b.v_pto_spec())
     // The clock is never ahead of the calls' times.
     &&& !(b.v_phase_spec() is Closed) ==> b.now <= clamped(now, a.now)
     &&& close_logged(a) ==> close_logged(b)
@@ -141,13 +144,41 @@ pub proof fn lemma_shut_pipe(o: SpecH3Server, keys: Seq<Option<SpecKeyPair>>, kp
         log_grown(o.conn.v_out_log(), n.conn.v_out_log()),
 {
     lemma_pipe_cids(o, keys, kp, f, nn, d, path, now, rand, n, kp1, f1);
-    reveal(h3s_step_receive_kp);
-    let rx = rx_of_kp(o.conn, keys, kp, f, nn, d, now).0;
-    let m = choose|m: SpecConn| #[trigger] pipe_mid(o.conn, rx, d, path, now, rand, m, n.conn);
+    let x = rx_of_kp(o.conn, keys, kp, f, nn, d, now);
+    let rx = x.0;
+    let w = pass_cx(o.conn, keys, nn, d, path, now, rand);
+    let (m, c1) = crate::closing::lemma_pipe_states(o, keys, kp, f, nn, d, path, now, rand, n, kp1, f1);
     lemma_shut_heard(o.conn, m, path, d.len() as usize, rx.packets, rx.error, now, rand);
+    lemma_shut_passes(o.conn, w, m, rx.end, x.1, x.2, c1, kp1, f1);
     if let Some(t) = rx.reset_tail {
-        lemma_shut_tail(m, n.conn, t, now);
+        lemma_shut_tail(c1, n.conn, t, now);
     }
+}
+
+/// The passes behind the first (RFC 9000 §12.2) keep what it left of the clock, of a period that began and of the datagrams sent.
+pub proof fn lemma_shut_passes(o: SpecConn, w: PassCx, m: SpecConn, off: nat, kp: Option<SpecKeyPhase>, f: nat, n: SpecConn,
+    kp1: Option<SpecKeyPhase>, f1: nat)
+    requires
+        passes(w, m, off, kp, f, n, kp1, f1),
+        conn_shut_now(o, m),
+        m.now == clamped(w.now, o.now),
+        m.v_phase_spec() is Open ==> o.v_phase_spec() is Open,
+        m.v_out_log() == o.v_out_log(),
+    ensures
+        conn_shut_now(o, n),
+        n.now == clamped(w.now, o.now),
+        n.v_phase_spec() is Open ==> o.v_phase_spec() is Open,
+        n.v_out_log() == o.v_out_log(),
+{
+    let inv = |x: SpecConn| conn_shut_now(o, x) && x.now == clamped(w.now, o.now) && (x.v_phase_spec() is Open ==> o.v_phase_spec() is Open)
+        && x.v_out_log() == o.v_out_log();
+    assert forall|a: SpecConn, z: nat, k: Option<SpecKeyPhase>, g: nat, b: SpecConn| inv(a) && #[trigger] pass_at(w, a, z, k, g, b) implies inv(b) by {
+        lemma_unfold_v_now_spec(a);
+        lemma_unfold_v_now_spec(b);
+        assert(a.v_phase_spec() is Open);
+        assert(conn_shut_now(a, b));
+    }
+    lemma_passes_keep(w, m, off, kp, f, n, kp1, f1, inv);
 }
 
 proof fn lemma_shut_heard(a: SpecConn, b: SpecConn, path: PathId, len: usize, ps: Seq<SpecPlain>,
@@ -160,6 +191,20 @@ proof fn lemma_shut_heard(a: SpecConn, b: SpecConn, path: PathId, len: usize, ps
 {
     lemma_unfold_v_now_spec(a);
     lemma_unfold_v_now_spec(b);
+}
+
+/// The first pass over a datagram that came at the connection's clock.
+pub proof fn lemma_shut_first(a: SpecConn, b: SpecConn, path: PathId, len: usize, ps: Seq<SpecPlain>, e: Option<(u64, SpecPlain)>, now: u64,
+    rand: Seq<u8>)
+    requires
+        conn_step_on_datagram(a, b, path, len, ps, e, now, rand),
+    ensures
+        conn_shut_now(a, b),
+        b.now == clamped(now, a.now),
+        b.v_phase_spec() is Open ==> a.v_phase_spec() is Open,
+        b.v_out_log() == a.v_out_log(),
+{
+    lemma_shut_heard(a, b, path, len, ps, e, now, rand);
 }
 
 proof fn lemma_shut_tail(a: SpecConn, b: SpecConn, t: Seq<u8>, now: u64)
@@ -230,10 +275,11 @@ proof fn lemma_shut_receive(old: SpecQuicServer, d: Seq<u8>, path: PathId, now: 
 }
 
 /// `accept`: the first datagram's step, then TLS and h3.
-pub proof fn lemma_shut_born(c0: SpecConn, c: SpecConn, s1: SpecQuicServer, s2: SpecQuicServer, new: SpecQuicServer, path: PathId, len: usize,
-    rx: quic::protect::SpecRx, now: u64, r: SpecRand, max: nat, ev: Seq<AppEvent>)
+pub proof fn lemma_shut_born(c0: SpecConn, c: SpecConn, s1: SpecQuicServer, s2: SpecQuicServer, new: SpecQuicServer, now: u64, r: SpecRand,
+    max: nat, ev: Seq<AppEvent>)
     requires
-        conn_step_on_datagram(c0, c, path, len, rx.packets, rx.error, now, r.conn),
+        conn_shut_now(c0, c),
+        c.now == now,
         quic::conn::conn_rx_ended(c0, c),
         c0.now == now,
         s1.h3s.conn == c,
@@ -244,7 +290,6 @@ pub proof fn lemma_shut_born(c0: SpecConn, c: SpecConn, s1: SpecQuicServer, s2: 
         conn_shut(c0, new.h3s.conn, now),
 {
     hide(qs_ensures_settle);
-    lemma_shut_heard(c0, c, path, len, rx.packets, rx.error, now, r.conn);
     lemma_settle_cids(s2, new, Seq::empty(), ev);
     lemma_settle_clock(s2, new, ev);
     lemma_cids_by_trans(c, s2.h3s.conn, new.h3s.conn, qs_rand_cids(r));
@@ -546,6 +591,9 @@ proof fn lemma_shut_app(old: SpecQuicServer, new: SpecQuicServer, t: u64)
         lemma_unfold_v_out_log(a);
         lemma_unfold_v_out_log(b);
         lemma_shut_same(a, b, t);
+    } else if crate::api::qs_count_step(old, new) {
+        crate::cids::lemma_issues_count(old, new);
+        lemma_shut_same(a, b, t);
     } else if qs_retire_step(old, new) {
         lemma_issues_retire(old, new);
         reveal(conn_shut);
@@ -593,6 +641,8 @@ pub proof fn lemma_still_ends(old: SpecQuicServer, new: SpecQuicServer, t: u64)
     crate::closing::lemma_close_kept(old, new);
     if qs_end_step(old, new, t) {
     } else if exists|out: Seq<CidUpdate>| #[trigger] qs_poll_cids_step(old, new, out) {
+    } else if crate::api::qs_count_step(old, new) {
+        crate::cids::lemma_issues_count(old, new);
     } else if qs_retire_step(old, new) {
         lemma_issues_retire(old, new);
     } else if exists|ev: Seq<AppEvent>| #[trigger] qs_goaway_step(old, new, ev) {
@@ -626,6 +676,8 @@ pub proof fn lemma_still_open(old: SpecQuicServer, new: SpecQuicServer)
     lemma_unfold_v_phase_spec(a);
     lemma_unfold_v_phase_spec(b);
     if exists|out: Seq<CidUpdate>| #[trigger] qs_poll_cids_step(old, new, out) {
+    } else if crate::api::qs_count_step(old, new) {
+        crate::cids::lemma_issues_count(old, new);
     } else if qs_retire_step(old, new) {
         lemma_issues_retire(old, new);
     } else if exists|ev: Seq<AppEvent>| #[trigger] qs_goaway_step(old, new, ev) {
@@ -655,6 +707,7 @@ pub open spec fn call_at(old: SpecQuicServer, new: SpecQuicServer, t: u64) -> bo
 pub open spec fn still_call(old: SpecQuicServer, new: SpecQuicServer) -> bool {
     ||| exists|out: Seq<CidUpdate>| #[trigger] qs_poll_cids_step(old, new, out)
     ||| qs_retire_step(old, new)
+    ||| crate::api::qs_count_step(old, new)
     ||| exists|ev: Seq<AppEvent>| #[trigger] qs_goaway_step(old, new, ev)
     ||| exists|id: u64, resp: SpecResponse, fin: bool, e: Seq<AppEvent>, x: Result<(), SendError>| #[trigger]
         respond_step(old, id, resp, fin, new, e, x)

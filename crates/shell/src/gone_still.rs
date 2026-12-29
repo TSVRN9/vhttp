@@ -1,11 +1,13 @@
 //! `master::gone_ok`, the clause, of a connection to one address that we closed after a packet that did not end it (RFC 9000 §10.2): HTTP/3 or
-//! a rule that we need not close for found the reason in what that packet brought, or a timer did. No cut of the packet's frames gave a shorter
-//! period than the whole packet (`ended_for` is `kept_for`: a packet with no ACK, or whose ACK did not raise the probe timeout), so the period
-//! that `gone_took` names is `lasted_at`'s, and it runs from a time no later than the close.
+//! a rule that we need not close for found the reason in what that packet brought, or a timer did. Either no cut of the packet's frames gave a
+//! shorter period than the whole packet (`ended_for` is `kept_for`: a packet with no ACK, or whose ACK did not raise the probe timeout), so the
+//! period that `gone_took` names is `lasted_at`'s; or the close is an application's, which HTTP/3 makes only once all the frames are taken
+//! (`gone_first::took_whole`), so it is `lasted_at`'s however the probe timeout moved. Either runs from a time no later than the close.
 #![allow(unused_imports)]
 use vstd::prelude::*;
 
 use crate::gone::*;
+use crate::gone_first::{closed_app, lasted_whole, took_whole};
 use crate::gone_closed::{lemma_before, lemma_by_waited, lemma_end_time, lemma_ended_by, lemma_same_kept};
 use crate::gone_idle::{clocked, lemma_time_on};
 use crate::home::*;
@@ -19,8 +21,8 @@ use quic::api_spec::numbered::spent_count;
 verus! {
 
 /// We closed after a packet: the last thing the connection did while open was to take it (`took_last`), nothing had ended the connection before,
-/// a close of ours is in the acts, the client had proved its address, that packet's frames gave no shorter period than the whole of it, and no
-/// other ground of a drop is there.
+/// a close of ours is in the acts, the client had proved its address or the first close went at the packet's time (`close_timely`), the close is an application's or that packet's frames gave no shorter
+/// period than the whole of it, and no other ground of a drop is there.
 pub open spec fn closed_after(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, at: int) -> bool {
     exists|s: int| #[trigger] after_close_at(h, cfg, l, a, at, s)
 }
@@ -28,10 +30,17 @@ pub open spec fn closed_after(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>,
 /// ... act `s` of `a` is that packet.
 pub open spec fn after_close_at(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, at: int, s: int) -> bool {
     &&& took_last(a, s) && !asks_retire(a[s])
-    &&& ended_for(h, cfg, l, a.take(s + 1), false) == kept_for(h, cfg, l, a.take(s + 1), false)
-    &&& closed_by_us(h, a) is Some && !unproved(a) && !(token_came(h, a, at) && !was_reset(a)) && !asked_ever(h, a)
+    &&& ended_for(h, cfg, l, a.take(s + 1), false) == kept_for(h, cfg, l, a.take(s + 1), false) || closed_app(h, a)
+    &&& closed_by_us(h, a) is Some && close_timely(h, a, s + 1) && !(token_came(h, a, at) && !was_reset(a)) && !asked_ever(h, a)
     &&& forall|k: PacketKind| #[trigger] count_of(pkts(h, a), k) < spent_count(k)
     &&& forall|i: int| 0 <= i <= s ==> !ending(h, cfg, l, #[trigger] a.take(i + 0))
+}
+
+/// Nothing held the first close back, or could not have: the client had proved its address, or every datagram we sent after the first `n` acts and
+/// before a close had gone went at their time.
+pub open spec fn close_timely(h: Seq<Ev>, a: Seq<Act>, n: int) -> bool {
+    !unproved(a) || forall|i: int| n <= i < a.len() && (#[trigger] a[i]) is Sent && closed_by_us(h, a.take(i)) is None ==> time_of(h, a.take(i))
+        == time_of(h, a.take(n))
 }
 
 /// `gone_ok` of such a life, whole.
@@ -43,6 +52,7 @@ pub proof fn lemma_gone_after(h: Seq<Ev>, cfg: SpecConfig, m: Life, x: Addr)
         one_address(h, m, x),
         m.acts.len() > 0 && m.acts.last() is Gone,
         gone_took(h, cfg, m),
+        took_whole(h, cfg, m),
         closed_after(h, cfg, m, m.acts.drop_last(), m.acts.last()->Gone_at),
     ensures
         gone_ok(h, cfg, m, m.acts.drop_last()),
@@ -53,20 +63,26 @@ pub proof fn lemma_gone_after(h: Seq<Ev>, cfg: SpecConfig, m: Life, x: Addr)
     lemma_after_cases(h, cfg, m, s, x);
 }
 
-/// `gone_took` of that packet.
+/// `gone_took` of that packet, or `took_whole` of it.
 proof fn lemma_took_it(h: Seq<Ev>, cfg: SpecConfig, m: Life, s: int)
     requires
         m.acts.len() > 0 && m.acts.last() is Gone,
         gone_took(h, cfg, m),
+        took_whole(h, cfg, m),
         after_close_at(h, cfg, m, m.acts.drop_last(), m.acts.last()->Gone_at, s),
     ensures
         ({
             let a = m.acts.drop_last();
-            lasted_for(h, cfg, m, a, s + 1) || (exists|n: int| #[trigger] waited_at(h, cfg, m, a, n)) || (exists|n: int| #[trigger] lasted_at(h, cfg, m, a, n))
+            took_so(h, cfg, m, a, s) || (exists|n: int| #[trigger] waited_at(h, cfg, m, a, n)) || (exists|n: int| #[trigger] lasted_at(h, cfg, m, a, n))
         }),
 {
     let a = m.acts.drop_last();
     assert(took_last(a, s));
+}
+
+/// It was kept from the packet on: for the whole packet's period, if it is an application's close.
+pub open spec fn took_so(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, s: int) -> bool {
+    lasted_for(h, cfg, l, a, s + 1) && (closed_app(h, a) ==> lasted_whole(h, cfg, l, a, s + 1))
 }
 
 /// The wait had run out, or the three PTOs: from the packet on, or from a later end.
@@ -80,7 +96,7 @@ proof fn lemma_after_cases(h: Seq<Ev>, cfg: SpecConfig, m: Life, s: int, x: Addr
         after_close_at(h, cfg, m, m.acts.drop_last(), m.acts.last()->Gone_at, s),
         ({
             let a = m.acts.drop_last();
-            lasted_for(h, cfg, m, a, s + 1) || (exists|n: int| #[trigger] waited_at(h, cfg, m, a, n)) || (exists|n: int| #[trigger] lasted_at(h, cfg, m, a, n))
+            took_so(h, cfg, m, a, s) || (exists|n: int| #[trigger] waited_at(h, cfg, m, a, n)) || (exists|n: int| #[trigger] lasted_at(h, cfg, m, a, n))
         }),
     ensures
         gone_ok(h, cfg, m, m.acts.drop_last()),
@@ -104,7 +120,7 @@ proof fn lemma_after_cases(h: Seq<Ev>, cfg: SpecConfig, m: Life, s: int, x: Addr
         let n = choose|n: int| #[trigger] waited_at(h, cfg, m, a, n);
         assert(0 <= n <= a.len() && !works_on(a, n));
         lemma_by_waited(h, cfg, m, s, n, x);
-    } else if lasted_for(h, cfg, m, a, s + 1) {
+    } else if took_so(h, cfg, m, a, s) {
         assert(!works_on(a, s + 1));
         assert(lasted_at(h, cfg, m, a, s + 1));
         lemma_after_lasted(h, cfg, m, s, s + 1, x);
@@ -126,7 +142,7 @@ proof fn lemma_after_lasted(h: Seq<Ev>, cfg: SpecConfig, m: Life, s: int, n: int
         ({
             let a = m.acts.drop_last();
             &&& 0 <= s < n <= a.len()
-            &&& closed_by_us(h, a) is Some && !unproved(a)
+            &&& closed_by_us(h, a) is Some && close_timely(h, a, s + 1)
             &&& forall|i: int| 0 <= i <= s ==> !ending(h, cfg, m, #[trigger] a.take(i + 0))
             &&& lasted_at(h, cfg, m, a, n)
             &&& forall|v: int| s + 1 <= v < a.len() ==> !live_act(#[trigger] a[v]) && !(a[v] is Tls)
@@ -144,7 +160,10 @@ proof fn lemma_after_lasted(h: Seq<Ev>, cfg: SpecConfig, m: Life, s: int, n: int
         let z: int = 0;
         assert(!ending(h, cfg, m, a.take(z + 0)));
     }
-    let e = lemma_end_time(h, cfg, m, a, n);
+    // for a client that never proved its address the close went at the packet's time, which is no later than `n`'s
+    let k = if unproved(a) { s + 1 } else { n };
+    let e = lemma_end_time(h, cfg, m, a, k);
+    assert(time_of(h, a.take(k)) <= time_of(h, a.take(n)));
     assert(e > s) by {
         if e <= s {
             assert(!ending(h, cfg, m, a.take(e + 0)));

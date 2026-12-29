@@ -94,6 +94,7 @@ pub mod cost;
 pub mod critic;
 pub mod crowd;
 pub mod dropped;
+#[cfg(verus_keep_ghost)]
 pub mod ended;
 pub mod fair;
 /// Proof only.
@@ -148,6 +149,32 @@ pub mod paths_home;
 #[cfg(verus_keep_ghost)]
 pub mod paths_burst;
 #[cfg(verus_keep_ghost)]
+pub mod paths_fits;
+#[cfg(verus_keep_ghost)]
+pub mod paths_fits_run;
+#[cfg(verus_keep_ghost)]
+pub mod paths_run;
+#[cfg(verus_keep_ghost)]
+pub mod paths_carry;
+#[cfg(verus_keep_ghost)]
+pub mod paths_quiet;
+#[cfg(verus_keep_ghost)]
+pub mod paths_all;
+#[cfg(verus_keep_ghost)]
+pub mod paths_born;
+#[cfg(verus_keep_ghost)]
+pub mod paths_cc;
+#[cfg(verus_keep_ghost)]
+pub mod paths_q;
+#[cfg(verus_keep_ghost)]
+pub mod paths_q_weave;
+#[cfg(verus_keep_ghost)]
+pub mod paths_q_quiet;
+#[cfg(verus_keep_ghost)]
+pub mod paths_met;
+#[cfg(verus_keep_ghost)]
+pub mod paths_met_run;
+#[cfg(verus_keep_ghost)]
 pub mod paths_kept;
 #[cfg(verus_keep_ghost)]
 pub mod paths_rtt;
@@ -158,17 +185,35 @@ pub mod paths_calm;
 #[cfg(verus_keep_ghost)]
 pub mod paths_fated;
 #[cfg(verus_keep_ghost)]
+pub mod paths_walk;
+#[cfg(verus_keep_ghost)]
+pub mod paths_win;
+#[cfg(verus_keep_ghost)]
+pub mod paths_resp;
+#[cfg(verus_keep_ghost)]
+pub mod paths_agree;
+#[cfg(verus_keep_ghost)]
+pub mod paths_view;
+#[cfg(verus_keep_ghost)]
+pub mod paths_packet;
+#[cfg(verus_keep_ghost)]
+pub mod paths_unit;
+#[cfg(verus_keep_ghost)]
 pub mod paths_pto;
 #[cfg(verus_keep_ghost)]
 pub mod paths_lasting;
 #[cfg(verus_keep_ghost)]
+pub mod paths_valid;
+#[cfg(verus_keep_ghost)]
 pub mod paths_counted;
+#[cfg(verus_keep_ghost)]
+pub mod paths_heard;
 #[cfg(verus_keep_ghost)]
 pub mod home_end;
 #[cfg(verus_keep_ghost)]
-pub mod rooms;
+pub mod ending_home;
 #[cfg(verus_keep_ghost)]
-pub mod ran_out;
+pub mod rooms;
 #[cfg(verus_keep_ghost)]
 pub mod home_fits;
 #[cfg(verus_keep_ghost)]
@@ -279,6 +324,8 @@ pub mod gone_paths;
 #[cfg(verus_keep_ghost)]
 pub mod road_upto;
 #[cfg(verus_keep_ghost)]
+pub mod rtts_step;
+#[cfg(verus_keep_ghost)]
 pub mod gone_paths_took;
 #[cfg(verus_keep_ghost)]
 pub mod gone_kept;
@@ -300,6 +347,8 @@ pub mod born_shut;
 pub mod gone_closed;
 #[cfg(verus_keep_ghost)]
 pub mod gone_stop;
+#[cfg(verus_keep_ghost)]
+pub mod gone_app;
 #[cfg(verus_keep_ghost)]
 pub mod gone_still;
 #[cfg(verus_keep_ghost)]

@@ -59,6 +59,16 @@ use quic::route::CidUpdate;
 use quic::tp::TransportParams;
 #[allow(unused_imports)]
 use tls::flight::Level;
+#[cfg(verus_keep_ghost)]
+use crate::cids::{accept_rx, lemma_accept_by};
+#[cfg(verus_keep_ghost)]
+use quic::api_spec::pipe_step::accept_cx;
+#[cfg(verus_keep_ghost)]
+use quic::api_spec::p4d_pipe::accept_failed;
+#[cfg(verus_keep_ghost)]
+use quic::api_spec::pipe_step::pass_cx;
+#[cfg(verus_keep_ghost)]
+use quic::api_spec::p4d::SpecKeyPhase;
 
 verus! {
 
@@ -157,9 +167,10 @@ pub(super) proof fn lemma_recs_piped(old: SpecQuicServer, d: Seq<u8>, path: Path
     let (c0, c1) = (old.h3s.conn, s1.h3s.conn);
     assert(conn_on(c0, c1) && timed_to(c0, c1, now)) by {
         reveal(h3s_step_receive_kp);
-        let rx = rx_of_kp(c0, old.keys, old.kp, old.failed_lh, qs_nn(old), d, now).0;
-        lemma_on_pipe(c0, rx, d, path, now, r.conn, c1);
-        lemma_timed_pipe(c0, rx, d, path, now, r.conn, c1);
+        let x = rx_of_kp(c0, old.keys, old.kp, old.failed_lh, qs_nn(old), d, now);
+        let w = pass_cx(c0, old.keys, qs_nn(old), d, path, now, r.conn);
+        lemma_on_pipe(w, c0, x.0, x.1, x.2, c1, s1.kp, s1.failed_lh);
+        lemma_timed_pipe(w, c0, x.0, x.1, x.2, c1, s1.kp, s1.failed_lh);
     }
     lemma_recs_then(old, s1, s2, now, 0);
 }
@@ -353,6 +364,7 @@ pub proof fn lemma_recs_shell(old: SpecQuicServer, new: SpecQuicServer, out: Seq
     ensures
         qs_poll_cids_step(old, new, out) ==> recs_on(old, new),
         qs_retire_step(old, new) ==> recs_on(old, new),
+        crate::api::qs_count_step(old, new) ==> recs_on(old, new) && timed_to(old.h3s.conn, new.h3s.conn, 0),
         respond_step(old, id, resp, fin, new, ev, rr) ==> recs_on(old, new),
         send_body_step(old, id, data, fin, new, ev, rb) ==> recs_on(old, new),
         qs_goaway_step(old, new, ev) ==> recs_on(old, new),
@@ -374,6 +386,12 @@ pub proof fn lemma_recs_shell(old: SpecQuicServer, new: SpecQuicServer, out: Seq
     reveal(h3s_step_shutdown);
     if qs_poll_cids_step(old, new, out) || qs_end_step(old, new, now) {
         lemma_on_kept(old.h3s.conn, new.h3s.conn);
+    }
+    if crate::api::qs_count_step(old, new) {
+        quic::api_spec::conn_on::lemma_on_counted(old.h3s.conn, new.h3s.conn);
+        lemma_unfold_v_phase_spec(old.h3s.conn);
+        lemma_unfold_v_phase_spec(new.h3s.conn);
+        assert(timed_to(old.h3s.conn, new.h3s.conn, 0));
     }
     if qs_retire_step(old, new) {
         assert(timed_to(old.h3s.conn, new.h3s.conn, 0));
@@ -428,11 +446,15 @@ proof fn lemma_recs_first(d: Seq<u8>, path: PathId, now: u64, rand: Seq<u8>, tp:
         conn_on(c0, c),
         timed_to(c0, c, now),
 {
+    let x = lemma_accept_by(d, path, now, rand, tp, k, c);
     reveal(accept_datagram_step);
-    let c0 = choose|c0: SpecConn| #[trigger] quic::api_spec::pipe_step::accept_mid(d, path, now, rand, tp, k, c0, c);
-    let rx = quic::protect::rfc_open_datagram(d, quic::pipeline::rx_keys(k, false), seq![None, None, None]);
-    lemma_on_datagram(c0, c, path, d.len() as usize, rx.packets, rx.error, now, rand);
-    lemma_timed_datagram(c0, c, path, d.len() as usize, rx.packets, rx.error, now, rand);
+    let c0 = x.c0;
+    let rx = accept_rx(d, k);
+    let w = accept_cx(d, path, now, rand, k, x.nn);
+    lemma_on_datagram(c0, x.m, path, d.len() as usize, rx.packets, rx.error, now, rand);
+    lemma_timed_datagram(c0, x.m, path, d.len() as usize, rx.packets, rx.error, now, rand);
+    lemma_on_passes(c0, w, x.m, rx.end, None, accept_failed(d, k), c, x.kp, x.f);
+    lemma_timed_passes(c0, w, x.m, rx.end, None, accept_failed(d, k), c, x.kp, x.f);
     c0
 }
 

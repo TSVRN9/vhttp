@@ -131,6 +131,7 @@ mod tx_close;
 mod getters;
 mod helpers;
 pub(crate) use helpers::copy_tp;
+mod behind;
 mod rx;
 mod rx_frames;
 mod cids;
@@ -155,6 +156,8 @@ mod accept;
 mod mem;
 // CONN-IF (QC6A2-R10): the budgeted chain's recovery over the view (`conn_has_backlog`, `backlog_step`).
 mod rec_view;
+// `count_record`'s bridge, by hand.
+mod counted;
 mod rec_pump;
 mod rec_room;
 mod tx_probe;
@@ -2239,6 +2242,17 @@ impl Connection {
     // reveals it or calls one of these.
     // -------------------------------------------------------------------------
 
+    /// RFC 9000 §8.1, for row mm-rec-paths: a Handshake packet recorded, the handshake's path is validated.
+    proof fn lemma_hs_seen_validated(c: Connection)
+        requires
+            c.wf(),
+            c.recv(PacketKind::Handshake).received_pns() != Set::<u64>::empty(),
+        ensures
+            c.paths.state_spec(c.hs_path) is Validated,
+    {
+        reveal(parts::wf_epoch);
+    }
+
     /// `wf_parts`'s body, for the fns that read several of its conjuncts.
     proof fn lemma_parts_facts(c: Connection)
         requires
@@ -2374,6 +2388,7 @@ impl Connection {
         now: u64,
         rand: &[u8; RAND_LEN],
         r: Ghost<nat>,
+        first: bool,
     ) -> bool {
         &&& new.wf()
         &&& new.settled()
@@ -2392,8 +2407,8 @@ impl Connection {
         // The positions held grow by at most the CRYPTO bytes of the packets, and not at all unless open.
         &&& new.crypto_kept_g(old, plains_crypto(crate::protect::plains_view(packets@)))
         &&& !(old.phase_spec() is Open) ==> new.crypto_kept(old)
-        // §8.1: a datagram on a known path is counted, and nothing after undoes the count.
-        &&& old.has_path(path) && !(old.phase_spec() is Draining) && !(old.phase_spec() is Closed) ==> recv_counted(
+        // §8.1: a datagram on a known path is counted by its first pass, and nothing after undoes the count.
+        &&& first && old.has_path(path) && !(old.phase_spec() is Draining) && !(old.phase_spec() is Closed) ==> recv_counted(
             old.amp_trace(path),
             new.amp_trace(path),
             datagram_len as nat,
@@ -2405,7 +2420,7 @@ impl Connection {
         &&& new.now_spec() == crate::api_spec::ld_run::clamped(now, old.now_spec())
         // QC6-LIFT (CIMPL-R1, CONN-ACK): the recovery's events, sound, in datagram order and complete (conn/rx_rec.rs).
         &&& rx_rec_steps(old.rs_view(), new.rs_view(), old.ld_run(), new.ld_run(), path, crate::protect::plains_view(packets@), new.now_spec(),
-            old.peer_ack_tp_spec(), new.rx_rec_req(old, path), new.rx_paths(old, datagram_len as nat, rand@))
+            old.peer_ack_tp_spec(), new.rx_rec_req(old, path), paths_in(new.rx_paths(old, datagram_len as nat, rand@), first))
         // RFC 9000 §19.6: the CRYPTO frames that arrived are the packets' (conn/came.rs).
         &&& new.crypto_came(old, crate::protect::plains_view(packets@))
         // RFC 9002 §7.7: a new burst allowance iff a packet that authenticated was processed (conn/rx_rec.rs).
@@ -2592,7 +2607,8 @@ impl Connection {
         &&& forall|k: PacketKind, p: nat| #[trigger] new.crypto_received(k, p) == old.crypto_received(k, p)
         &&& forall|k: PacketKind| #[trigger] new.live(k) == old.live(k)
         &&& new.peer_tp_known_spec() == old.peer_tp_known_spec()
-        &&& new.peer_ids().zero_len_spec() == old.peer_ids().zero_len_spec()
+        // The client's IDs are the same (`rx_followed`).
+        &&& crate::api_spec::conn_paths::ids_stand(new.peer_ids(), old.peer_ids())
         &&& new.rx_measure() <= old.rx_measure()
         &&& old.stream_backlog() ==> new.rx_measure() < old.rx_measure()
         // The send side's teardown (D10 (e)): a CRYPTO send context's slot or a closed connection's streams.
@@ -3099,6 +3115,7 @@ impl Connection {
         error: Option<(u64, PlainPacket)>,
         now: u64,
         rand: &[u8; RAND_LEN],
+        first: bool,
     ) -> bool {
         &&& new.wf()
         &&& new.settled()
@@ -3114,8 +3131,8 @@ impl Connection {
         // The positions held grow by at most the CRYPTO bytes of the packets, and not at all unless open.
         &&& new.crypto_kept_g(old, plains_crypto(crate::protect::plains_view(packets@)))
         &&& !(old.phase_spec() is Open) ==> new.crypto_kept(old)
-        // §8.1: a datagram on a known path is counted, and nothing after undoes the count.
-        &&& old.has_path(path) && !(old.phase_spec() is Draining) && !(old.phase_spec() is Closed) ==> recv_counted(
+        // §8.1: a datagram on a known path is counted by its first pass, and nothing after undoes the count.
+        &&& first && old.has_path(path) && !(old.phase_spec() is Draining) && !(old.phase_spec() is Closed) ==> recv_counted(
             old.amp_trace(path),
             new.amp_trace(path),
             datagram_len as nat,
@@ -3127,7 +3144,7 @@ impl Connection {
         &&& new.now_spec() == crate::api_spec::ld_run::clamped(now, old.now_spec())
         // QC6-LIFT (CIMPL-R1, CONN-ACK): the recovery's events, sound, in datagram order and complete (conn/rx_rec.rs).
         &&& rx_rec_steps(old.rs_view(), new.rs_view(), old.ld_run(), new.ld_run(), path, crate::protect::plains_view(packets@), new.now_spec(),
-            old.peer_ack_tp_spec(), new.rx_rec_req(old, path), new.rx_paths(old, datagram_len as nat, rand@))
+            old.peer_ack_tp_spec(), new.rx_rec_req(old, path), paths_in(new.rx_paths(old, datagram_len as nat, rand@), first))
         // RFC 9000 §19.6: the CRYPTO frames that arrived are the packets' (conn/came.rs).
         &&& new.crypto_came(old, crate::protect::plains_view(packets@))
         // RFC 9002 §7.7: a new burst allowance iff a packet that authenticated was processed (conn/rx_rec.rs).

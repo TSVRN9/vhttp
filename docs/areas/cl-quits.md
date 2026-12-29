@@ -37,6 +37,37 @@ Narrower; no premise or excuse added.
 Left: the transmit that ends its connection that way. `woven::whole_one` adds its acts without recovery's steps, so a packet given up
 in it still counts in the acts' flight. The same gap as the second `Opened` case above: weaving the ending unit would take both.
 
-Checked on the tree with phase-cl-acts2 a52547ee7: the changed modules and their users verify on seeds 0-4. Highest:
-`recovered::lemma_recs_life` 90.2% of the rlimit (seed 4).
+Checked on the tree with phase-cl-acts2 a52547ee7: the changed modules and their users verify on seeds 0-4 (`home_fits` alone after
+`lemma_sent_flight` got its own solver). Highest: `ran_out::lemma_lift_keys` 91.6% of the rlimit on each seed. Whole crates not run.
 
+Step 3: closed. `woven::whole_one` weaves recovery's steps into the transmit that ends its connection, up to the last datagram the
+connection was open after (`woven::end_ld`, `ending_home::lemma_ending_split`); what it sent after that only closes. The window is then
+proved of those datagrams as of any other, and the statement says it of every datagram: `takes_reserve`, `no_later_send` and `ran_out`
+are gone from `home_fits::fits_in`, `stay_sent::window_had`, `act_ok::window_left` and the critic. `ran_out.rs` had no other use and is
+gone. The acts the weave adds (`Lost`, `Counted`, `Persist`) keep every other clause of the whole lives: rulings and verdicts
+(`ending_home::lemma_ended_right`), persistent congestion (`lemma_ended_lasting`), the window's use (`home_used::lemma_ended_met`),
+names (`acked_run::lemma_end_begins`). No premise or excuse added; no server fault found.
+
+The second `Opened` case above is not taken by this: it is the unit of a datagram, which `whole_one` still adds by `put_all`.
+
+Checked at b53cf7e7e (with `origin/phase-srv-int` 355da8165 merged in): the shell modules this branch changes and their direct users verify
+on seed 0 (1108 obligations), and `shut_ticks`, `gone_first`, `act_ok` were run again on the other seeds after their last edits;
+`cargo test -p shell -p quic -p quictls` and the cheap gates pass.
+`mm-quits-settled` stays open in part.
+
+b53cf7e7e is withdrawn (docs/rca/2026-12-28-ready-without-the-users-of-whole-one.md). Checked at 72762ab81: `scripts/quick.sh shell` whole on seed
+0 (largest 7.89M), `cargo test -p shell -p quic -p quictls` (541 passed) and the cheap gates. The branch head also has `origin/phase-cl-pathact`
+at a0c3ac1a5 (WIP), which that check does not cover.
+
+72762ab81 is withdrawn: `paths_kept::lemma_kept_shut` was 104% of the limit on seed 1 among the changed modules. Split at 22ac46df9, checked: the
+changed modules on seeds 0 and 1 together (984 verified), seeds 2-4 of the split module and its user, `quick.sh shell` whole on seed 0; the other
+modules' seeds 2-4 at 72762ab81.
+
+On `origin/phase-srv-int` cb67daabd (6be26028e): `linked_all` and `paths_counted` adapted to the woven ending transmit
+(`lemma_hushed_ended`, `lemma_life_ended`). Checked: `quick.sh shell` whole on seed 0, the changed modules together on seeds 1-4 (994 verified),
+544 tests of shell, quic and quictls, the cheap gates but `carryovers`, whose ratchet walks this branch's merge of phase-cl-pathact and misses
+that branch's `cl-pathfix` rows here.
+
+Do not merge `phase-cl-quits` past 6be26028e: its history counts phase-cl-pathact's commits as merged while its tree leaves their changes out,
+so a later merge of that branch would drop them. This branch has the same tree as that one's merge with srv-int 5a3fa5aa2 (424421f91: `quick.sh
+shell` whole on seed 0, 548 tests) on parents without that history: c73bd925e. The `carryovers` gate passes here.

@@ -1,4 +1,4 @@
-//! Every path's round trip over a step of loss recovery that no ACK frame makes and that starts no estimator (row mm-rec-paths,
+//! Every path's round trip over a step of loss recovery that no ACK frame makes and that starts no estimator again (row mm-rec-paths,
 //! docs/areas/cl-recpaths.md): what `home::lemma_calm_step` has of the one path of a client that stays. Such a step moves a round trip
 //! only when persistent congestion puts the least one to the latest, and the acts then have a `Persist` to that path's address.
 #![allow(unused_imports)]
@@ -102,7 +102,7 @@ pub proof fn lemma_paths_calm(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>,
     requires
         ld_step(s, act, t),
         rec_inv(s.v),
-        !(act is Sample) && !(act is Reset) && !(act is Path),
+        !(act is Sample) && !(act is Reset),
         addrs_apart(m),
         m.contains_key(z),
         s.v.cc.contains_key(z),
@@ -131,7 +131,7 @@ pub proof fn lemma_paths_calm_range(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq
     requires
         ld_ok(r),
         0 <= i <= j <= r.steps.len(),
-        forall|v: int| i <= v < j ==> !((#[trigger] r.steps[v]).act is Sample) && !(r.steps[v].act is Reset) && !(r.steps[v].act is Path),
+        forall|v: int| i <= v < j ==> !((#[trigger] r.steps[v]).act is Sample) && !(r.steps[v].act is Reset),
         forall|v: int| i <= v < j ==> batch_known(#[trigger] r.at(v).v, m),
         addrs_apart(m),
         m.contains_key(z),
@@ -162,7 +162,7 @@ proof fn lemma_still(s: LdState, act: LdAct, t: LdState, z: PathId)
         ld_step(s, act, t),
         rec_inv(s.v),
         s.v.cc.contains_key(z) && s.v.rtt.contains_key(z),
-        !(act is Sample) && !(act is Reset) && !(act is Path) && !(act is Pump),
+        !(act is Sample) && !(act is Reset) && !(act is Pump),
     ensures
         t.v.cc.contains_key(z),
         t.v.rtt[z] == s.v.rtt[z],

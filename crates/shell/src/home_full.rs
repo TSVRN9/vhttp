@@ -1015,7 +1015,7 @@ proof fn lemma_left_pkt(h: Seq<Ev>, b: Seq<Act>, k: PacketKind, pn: u64, x: Addr
     lemma_flown_pkt(h, b, m)
 }
 
-proof fn lemma_left_found(h: Seq<Ev>, a: Seq<Act>, n: int, i: int, k: PacketKind, pn: u64, x: Addr)
+pub proof fn lemma_left_found(h: Seq<Ev>, a: Seq<Act>, n: int, i: int, k: PacketKind, pn: u64, x: Addr)
     requires
         0 <= n <= i <= a.len(),
         left(h, a.take(n), k, pn, x),
