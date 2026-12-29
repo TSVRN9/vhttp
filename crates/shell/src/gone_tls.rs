@@ -1726,7 +1726,7 @@ proof fn lemma_answers(cs: Seq<SpecCertChain>, tp: Seq<u8>, q: SpecQuicServer)
 
 /// The connection at view `k`, by the acts until then: no packet its log says was taken had such a frame.
 #[verifier::spinoff_prover]
-proof fn lemma_after_call(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ls: Seq<Life>, k: int, c: ConnId, j: int)
+pub(crate) proof fn lemma_after_call(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ls: Seq<Life>, k: int, c: ConnId, j: int)
     requires
         server_ok_run(h, cfg, run, units),
         run_ok(h, cfg, run, units),
@@ -2045,7 +2045,7 @@ proof fn lemma_born_end(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units
 // =====================================================================================================================
 
 /// No timer closed a connection that unit `m`, no timer's, ended.
-proof fn lemma_not_timed(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, m: int, i: int, c: ConnId)
+pub(crate) proof fn lemma_not_timed(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, m: int, i: int, c: ConnId)
     requires
         server_ok_run(h, cfg, run, units),
         0 <= i < units.len(),

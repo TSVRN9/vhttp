@@ -60,12 +60,35 @@ pub proof fn lemma_why_told(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, u
             ||| exists|k: int| #[trigger] timed_slot(run, units, k, i, c)
         }),
 {
+    let x = why_state(run, units, i, c, m, a);
+    lemma_why_till(h, cfg, run, units, ls, i, c, a, x, end_of(run, m, c));
+}
+
+/// ... for any time `d` it was kept until.
+#[verifier::spinoff_prover]
+pub(crate) proof fn lemma_why_till(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ls: Seq<Life>, i: int, c: ConnId, a: Seq<Act>, x: Else, d: int)
+    requires
+        run_told(h, cfg, run, units, ls),
+        0 <= i < units.len(),
+        run[i].slots.contains_key(c),
+        run[i].slots[c].q.h3s.conn.v_phase_spec() is Closed,
+        a == led_of(run, units, i).0.ls[led_of(run, units, i).0.who[c]].acts,
+        state_told(run[i].hist, run[i].last_now, x, run[i].slots[c].q.h3s.conn),
+        x.till == Some(d),
+        x.timed ==> exists|k: int| 0 <= k < i && stays(run, c, k, i) && #[trigger] times_out(run[k], units[k], run[k + 1], c),
+    ensures
+        ({
+            ||| d <= run[i].last_now
+            ||| exists|k: PacketKind| #[trigger] count_of(pkts(h, a), k) >= spent_count(k)
+            ||| asked_ever(h, a)
+            ||| exists|k: int| #[trigger] timed_slot(run, units, k, i, c)
+        }),
+{
     assert(server_ok_run(h, cfg, run, units) && run_ok(h, cfg, run, units)) by {
         reveal(run_told);
     }
     let q = run[i].slots[c].q.h3s.conn;
-    let x = why_state(run, units, i, c, m, a);
-    assert(kept_till(run[i].hist, run[i].last_now, x, q, end_of(run, m, c))) by {
+    assert(kept_till(run[i].hist, run[i].last_now, x, q, d)) by {
         reveal(state_told);
     }
     crate::taken::lemma_prefix(h, cfg, run, units, i);
