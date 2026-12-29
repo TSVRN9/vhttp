@@ -5,9 +5,9 @@
 use vstd::prelude::*;
 
 use crate::home_ack::{apart_all, lemma_flown_pkt};
-use crate::home_lasting::{all_lasting, all_said, even_act, known, lemma_counted_anew, lemma_known_more, lemma_lasting_more,
+use crate::home_lasting::{all_lasting, all_said, even_act, known, lemma_counted_anew, lemma_known_more, lemma_lasting_more, lemma_linked_more,
     lemma_linked_none, lemma_linked_step, lemma_rec_even, level, linked};
-use crate::judged_run::{lemma_flights_cat, lemma_pkts_cat};
+use crate::judged_run::{lemma_far, lemma_flights_cat, lemma_flights_marks, lemma_flights_put, lemma_judged_weave, lemma_pkts_cat, starts_at};
 use crate::master::*;
 use crate::paths_calm::{batch_known, lemma_own_slot, lemma_paths_calm_range};
 use crate::paths_counted::lemma_apart_prefix;
@@ -670,6 +670,220 @@ proof fn lemma_walk_range(h: Seq<Ev>, cfg: SpecConfig, l: Life, e: LdRun, r: LdR
         lemma_flights_cat(h, a, zs);
         lemma_walk_step(h, cfg, l, e, r, m, m0, b, big, p, mad, c, n);
     }
+}
+
+// =====================================================================================================================
+// The weave
+// =====================================================================================================================
+
+/// The steps from `i` to `j` join the acts `a`. A life begins with a packet, and its first unit's pumps find nothing.
+#[verifier::spinoff_prover]
+proof fn lemma_walk_join(h: Seq<Ev>, cfg: SpecConfig, l: Life, e: LdRun, r: LdRun, m: Map<PathId, Addr>, m0: Map<PathId, Addr>, b: Seq<Act>,
+    big: Seq<Act>, p: int, mad: u64, a: Seq<Act>, i: int, j: int)
+    requires
+        grounds(h, cfg, l, e, r, m, m0, b, big, p, mad),
+        unpumped(r, p),
+        e.steps.len() <= i <= j <= r.steps.len(),
+        linked(a, r, i),
+        all_lasting(h, cfg, l, a),
+        a.len() == 0 ==> p <= e.steps.len(),
+        i < p ==> calm_from(h, cfg, l, b, a, r, m, e.steps.len() as int, i),
+        join(a, run_acts(r, m, i, j)).is_prefix_of(big),
+        n_sent(r, j) <= flights(h, a).len(),
+    ensures
+        linked(join(a, run_acts(r, m, i, j)), r, j),
+        all_lasting(h, cfg, l, join(a, run_acts(r, m, i, j))),
+        j < p ==> calm_from(h, cfg, l, b, join(a, run_acts(r, m, i, j)), r, m, e.steps.len() as int, j),
+{
+    if a.len() == 0 {
+        assert(a =~= Seq::<Act>::empty());
+        assert(ld_ok(r)) by {
+            reveal(grounds);
+        }
+        assert(flights(h, a).len() == 0);
+        lemma_linked_none(r, j);
+    } else {
+        lemma_walk_range(h, cfg, l, e, r, m, m0, b, big, p, mad, a, i, j);
+    }
+}
+
+/// An act that is not recovery's joins.
+#[verifier::spinoff_prover]
+proof fn lemma_walk_put(h: Seq<Ev>, cfg: SpecConfig, l: Life, b: Seq<Act>, a: Seq<Act>, y: Act, r: LdRun, m: Map<PathId, Addr>, o: int, i: int)
+    requires
+        linked(a, r, i),
+        all_lasting(h, cfg, l, a),
+    ensures
+        linked(put(a, y), r, i),
+        all_lasting(h, cfg, l, put(a, y)),
+        even_act(y) && calm_from(h, cfg, l, b, a, r, m, o, i) ==> calm_from(h, cfg, l, b, put(a, y), r, m, o, i),
+        a.is_prefix_of(put(a, y)),
+{
+    hide(rtt);
+    hide(run_acts);
+    let d = put(a, y);
+    if !is_rec(y) {
+        let z = moved(a, y);
+        let ys = seq![z];
+        assert(d =~= a + ys);
+        lemma_linked_more(a, ys, r, i);
+        lemma_lasting_more(h, cfg, l, a, ys);
+        assert(d.take(a.len() as int) =~= a);
+        if even_act(y) && calm_from(h, cfg, l, b, a, r, m, o, i) {
+            assert(even_act(z));
+            reveal(calm_from);
+            assert(d.take(b.len() as int) =~= b);
+            let tail = d.skip(b.len() as int);
+            assert forall|v: int| 0 <= v < tail.len() implies even_act(#[trigger] tail[v]) by {
+                if v < a.len() - b.len() {
+                    assert(tail[v] == a.skip(b.len() as int)[v]);
+                }
+            }
+            assert forall|to: Addr| #[trigger] rtt(h, cfg, l, d, to) == rtt(h, cfg, l, b + run_acts(r, m, o, i), to) by {
+                crate::home::lemma_mute_push(h, cfg, l, a, z, to);
+                assert(a.push(z) =~= d);
+                assert(rtt(h, cfg, l, a, to) == rtt(h, cfg, l, b + run_acts(r, m, o, i), to));
+            }
+        }
+    } else {
+        assert(a.take(a.len() as int) =~= a);
+    }
+}
+
+#[verifier::spinoff_prover]
+proof fn lemma_walk_weave(h: Seq<Ev>, cfg: SpecConfig, l: Life, e: LdRun, r: LdRun, m: Map<PathId, Addr>, m0: Map<PathId, Addr>, b: Seq<Act>,
+    big: Seq<Act>, p: int, mad: u64, tx: bool, xs: Seq<Act>, n: int)
+    requires
+        grounds(h, cfg, l, e, r, m, m0, b, big, p, mad),
+        starts_at(h, r, tx, e.steps.len() as int, b, xs, m),
+        unpumped(r, p),
+        linked(b, r, e.steps.len() as int),
+        all_lasting(h, cfg, l, b),
+        b.len() == 0 ==> p <= e.steps.len(),
+        all_said(xs) || p <= stop(r, tx, e.steps.len() as int, xs, 0),
+        0 <= n <= xs.len(),
+        weave(r, m, tx, e.steps.len() as int, b, xs, n).is_prefix_of(big),
+    ensures
+        linked(weave(r, m, tx, e.steps.len() as int, b, xs, n), r, stop(r, tx, e.steps.len() as int, xs, n)),
+        all_lasting(h, cfg, l, weave(r, m, tx, e.steps.len() as int, b, xs, n)),
+        stop(r, tx, e.steps.len() as int, xs, n) < p ==> calm_from(h, cfg, l, b, weave(r, m, tx, e.steps.len() as int, b, xs, n), r, m,
+            e.steps.len() as int, stop(r, tx, e.steps.len() as int, xs, n)),
+        weave(r, m, tx, e.steps.len() as int, b, xs, n).len() == 0 ==> p <= e.steps.len(),
+    decreases n,
+{
+    hide(run_acts);
+    hide(nth_mark);
+    let o = e.steps.len() as int;
+    let j = stop(r, tx, o, xs, n);
+    lemma_far(h, r, tx, o, b, xs, m, n);
+    lemma_judged_weave(h, r, m, tx, o, b, xs, m, n);
+    if n == 0 {
+        assert(xs.take(0) =~= Seq::<Act>::empty());
+        assert(flights(h, b) + flights(h, xs.take(0)) =~= flights(h, b));
+        if o < p {
+            assert(b.len() > 0);
+            lemma_calm_start(h, cfg, l, b, r, m, o);
+        }
+        lemma_walk_join(h, cfg, l, e, r, m, m0, b, big, p, mad, b, o, j);
+    } else {
+        let (a, y) = (weave(r, m, tx, o, b, xs, n - 1), xs[n - 1]);
+        let i = stop(r, tx, o, xs, n - 1);
+        let d = put(a, y);
+        let c = join(d, run_acts(r, m, i, j));
+        assert(c == weave(r, m, tx, o, b, xs, n));
+        assert(d.is_prefix_of(c)) by {
+            assert(c.take(d.len() as int) =~= d);
+        }
+        assert(a.is_prefix_of(d)) by {
+            if d != a {
+                assert(d.take(a.len() as int) =~= a);
+            } else {
+                assert(d.take(a.len() as int) =~= a);
+            }
+        }
+        assert(a.is_prefix_of(big)) by {
+            assert(big.take(a.len() as int) =~= big.take(c.len() as int).take(d.len() as int).take(a.len() as int));
+        }
+        lemma_far(h, r, tx, o, b, xs, m, n - 1);
+        lemma_judged_weave(h, r, m, tx, o, b, xs, m, n - 1);
+        lemma_flights_marks(h, xs, n - 1);
+        lemma_flights_put(h, a, y);
+        assert(flights(h, d) =~= flights(h, b) + flights(h, xs.take(n)));
+        lemma_walk_weave(h, cfg, l, e, r, m, m0, b, big, p, mad, tx, xs, n - 1);
+        lemma_walk_put(h, cfg, l, b, a, y, r, m, o, i);
+        if i < p {
+            assert(stop(r, tx, o, xs, 0) <= i) by {
+                lemma_stop_from(h, r, tx, o, b, xs, m, n - 1);
+            }
+            assert(even_act(y));
+        }
+        assert(d.len() == 0 ==> a.len() == 0);
+        lemma_walk_join(h, cfg, l, e, r, m, m0, b, big, p, mad, d, i, j);
+    }
+}
+
+/// The steps before the first act are before every later one.
+proof fn lemma_stop_from(h: Seq<Ev>, r: LdRun, tx: bool, o: int, b: Seq<Act>, xs: Seq<Act>, m: Map<PathId, Addr>, n: int)
+    requires
+        starts_at(h, r, tx, o, b, xs, m),
+        0 <= n <= xs.len(),
+    ensures
+        stop(r, tx, o, xs, 0) <= stop(r, tx, o, xs, n),
+    decreases n,
+{
+    hide(nth_mark);
+    if n > 0 {
+        lemma_stop_from(h, r, tx, o, b, xs, m, n - 1);
+        lemma_far(h, r, tx, o, b, xs, m, n);
+    }
+}
+
+/// At the view itself the acts are calm.
+proof fn lemma_calm_start(h: Seq<Ev>, cfg: SpecConfig, l: Life, b: Seq<Act>, r: LdRun, m: Map<PathId, Addr>, o: int)
+    ensures
+        calm_from(h, cfg, l, b, b, r, m, o, o),
+{
+    reveal(calm_from);
+    assert(b.take(b.len() as int) =~= b);
+    assert(b.skip(b.len() as int) =~= Seq::<Act>::empty());
+    assert(run_acts(r, m, o, o) =~= Seq::<Act>::empty());
+    assert(b + run_acts(r, m, o, o) =~= b);
+}
+
+/// Every persistent congestion of the acts after a unit was shown, and they and its steps decided alike.
+#[verifier::spinoff_prover]
+pub proof fn lemma_walk_woven(h: Seq<Ev>, cfg: SpecConfig, l: Life, e: LdRun, r: LdRun, m: Map<PathId, Addr>, m0: Map<PathId, Addr>, b: Seq<Act>,
+    p: int, mad: u64, tx: bool, xs: Seq<Act>)
+    requires
+        grounds(h, cfg, l, e, r, m, m0, b, woven(r, m, tx, e.steps.len() as int, b, xs), p, mad),
+        starts_at(h, r, tx, e.steps.len() as int, b, xs, m),
+        unpumped(r, p),
+        linked(b, r, e.steps.len() as int),
+        all_lasting(h, cfg, l, b),
+        b.len() == 0 ==> p <= e.steps.len(),
+        all_said(xs) || p <= stop(r, tx, e.steps.len() as int, xs, 0),
+    ensures
+        linked(woven(r, m, tx, e.steps.len() as int, b, xs), r, r.steps.len() as int),
+        all_lasting(h, cfg, l, woven(r, m, tx, e.steps.len() as int, b, xs)),
+{
+    hide(run_acts);
+    hide(nth_mark);
+    hide(weave);
+    let o = e.steps.len() as int;
+    let n = xs.len() as int;
+    let k = r.steps.len() as int;
+    let i = stop(r, tx, o, xs, n);
+    let a = weave(r, m, tx, o, b, xs, n);
+    let big = woven(r, m, tx, o, b, xs);
+    assert(big == join(a, run_acts(r, m, i, k)));
+    assert(a.is_prefix_of(big)) by {
+        assert(big.take(a.len() as int) =~= a);
+    }
+    lemma_far(h, r, tx, o, b, xs, m, n);
+    lemma_judged_weave(h, r, m, tx, o, b, xs, m, n);
+    assert(xs.take(n) =~= xs);
+    lemma_walk_weave(h, cfg, l, e, r, m, m0, b, big, p, mad, tx, xs, n);
+    lemma_walk_join(h, cfg, l, e, r, m, m0, b, big, p, mad, a, i, k);
 }
 
 } // verus!
