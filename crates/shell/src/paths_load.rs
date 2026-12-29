@@ -371,6 +371,8 @@ pub proof fn lemma_paths_load(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: S
             forall|q: PathId| #[trigger] m.contains_key(q) ==> v.rtt.contains_key(path_slot(q)) && v.cc.contains_key(path_slot(q))
                 && flight_bytes(h, cfg, ls[j], a, m[q]) == v.cc[path_slot(q)].bytes_in_flight
         }),
+        forall|q: PathId| #[trigger] run[k].slots[c].addrs.contains_key(q) ==> run[k].slots[c].q.h3s.conn.ld.now_state().v.rtt.contains_key(path_slot(q))
+            && run[k].slots[c].q.h3s.conn.ld.now_state().v.cc.contains_key(path_slot(q)),
 {
     hide(server_ok_run);
     let (w, fs) = (led_of(run, units, k).0, whole_of(run, units, k));

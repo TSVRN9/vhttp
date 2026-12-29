@@ -8,7 +8,7 @@ use vstd::prelude::*;
 use crate::exact::*;
 use crate::fits_run::{lemma_open_any, lemma_tps_back};
 use crate::home::{lemma_mute_add, lemma_mute_push};
-use crate::home_ack::lemma_run_split;
+use crate::home_ack::{lemma_pkt_flown, lemma_run_split};
 #[cfg(verus_keep_ghost)]
 use crate::home_lasting::all_lasting;
 use crate::home_rtt::tps_as;
@@ -19,17 +19,18 @@ use crate::master::*;
 use crate::paths_calm::*;
 use crate::paths_fits_run::{told_view, told_views};
 use crate::paths_home::path_unmet;
-use crate::paths_rtt::lemma_paths_flights;
+use crate::paths_load::lemma_paths_load;
+use crate::paths_rtt::{lemma_paths_flights, lemma_unmet_rtt, none_to};
 #[cfg(verus_keep_ghost)]
 use crate::pathed::{lemma_pathed_still, on_road, road};
-use crate::recs::{flights, recorded, tied};
+use crate::recs::{flights, recorded, recs_told, tied};
 use crate::slot_paths::{addrs_apart, lemma_slots_on_paths, slots_on_paths};
 use crate::theorem::*;
 use crate::woven::*;
 #[cfg(verus_keep_ghost)]
 use quic::api_spec::evict::path_slot;
 #[cfg(verus_keep_ghost)]
-use quic::api_spec::ld_batches::lemma_batch_sent;
+use quic::api_spec::ld_batches::{lemma_batch_sent, lemma_unsent_rtt};
 #[cfg(verus_keep_ghost)]
 use quic::api_spec::ld_run::{ld_ok, sents};
 use quic::api_spec::ld_run::{LdAct, LdRun, LdState};
@@ -77,10 +78,11 @@ pub open spec fn rtt_kept_at(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Se
         h, cfg, ls, run, units, i + 1, c)
 }
 
-/// ... where unit `i` is one that the slot `c` hears, or the first of its connection. Of every other it is proved (`lemma_kept_quiet`).
+/// ... where unit `i` is one that the slot `c`, there before it, hears. Of every other it is proved (`lemma_kept_quiet`, and of a
+/// connection's first `lemma_kept_born`).
 pub open spec fn heard_kept(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<SpecServer>, units: Seq<Unit>) -> bool {
     forall|i: int, c: ConnId|
-        0 <= i < units.len() && (!led_of(run, units, i).0.who.contains_key(c) || hears(run[i], units[i], run[i + 1], c)) ==> #[trigger] rtt_kept_at(
+        0 <= i < units.len() && led_of(run, units, i).0.who.contains_key(c) && hears(run[i], units[i], run[i + 1], c) ==> #[trigger] rtt_kept_at(
             h, cfg, ls, run, units, i, c)
 }
 
@@ -133,7 +135,9 @@ proof fn lemma_rtt_upto(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<Spe
             lemma_tps_back(h, cfg, ls, run, units, i);
             lemma_rtt_upto(h, cfg, ls, run, units, i, c);
         }
-        if led_of(run, units, i).0.who.contains_key(c) && !hears(run[i], units[i], run[k], c) {
+        if !led_of(run, units, i).0.who.contains_key(c) {
+            lemma_kept_born(h, cfg, ls, run, units, i, c);
+        } else if !hears(run[i], units[i], run[k], c) {
             lemma_kept_quiet(h, cfg, ls, run, units, i, c);
         }
         assert(rtt_kept_at(h, cfg, ls, run, units, i, c));
@@ -183,8 +187,8 @@ proof fn lemma_window_at(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<Sp
     reveal(told_views);
 }
 
-/// The round trips, the bytes in flight and the windows of every path of every open slot at every view. Premises: the units that hear,
-/// and a connection's first, keep the round trips (`heard_kept`); step 6's (`lasting_views`); and the windows (`told_views`).
+/// The round trips, the bytes in flight and the windows of every path of every open slot at every view. Premises: the units that hear
+/// keep the round trips (`heard_kept`); step 6's (`lasting_views`); and the windows (`told_views`).
 #[verifier::spinoff_prover]
 pub proof fn lemma_paths_views(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<SpecServer>, units: Seq<Unit>)
     requires
@@ -207,6 +211,87 @@ pub proof fn lemma_paths_views(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: 
         lemma_rtt_upto(h, cfg, ls, run, units, k, c);
         lemma_flight_at(h, cfg, ls, run, units, k, c);
         lemma_window_at(h, cfg, ls, run, units, k, c);
+    }
+}
+
+// =====================================================================================================================
+// A life that has sent nothing in flight: a connection's first unit
+// =====================================================================================================================
+
+/// At a view where the life has sent nothing in flight, recovery has taken no sample and the acts have none: every path's round trip is
+/// the initial one (RFC 9002 §5.2).
+#[verifier::spinoff_prover]
+proof fn lemma_unsent_view(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<SpecServer>, units: Seq<Unit>, k: int, c: ConnId)
+    requires
+        server_ok_run(h, cfg, run, units),
+        0 < k <= units.len(),
+        tps_as(led_of(run, units, k).0, ls),
+        open_led(run, units, k, c),
+        flights(h, led_of(run, units, k).0.ls[led_of(run, units, k).0.who[c]].acts).len() == 0,
+    ensures
+        rtt_view(h, cfg, ls, run, units, k, c),
+{
+    hide(server_ok_run);
+    let (w, fs) = (led_of(run, units, k).0, whole_of(run, units, k));
+    let j = w.who[c];
+    lemma_unit_at(h, cfg, run, units, k - 1);
+    lemma_wholes_upto(h, cfg, run, units, k, k);
+    let s = run[k];
+    assert(world_ok(s, w) && recs_told(s, w) && s.hist.is_prefix_of(h)) by {
+        reveal(unit_at);
+    }
+    lemma_told_last(h, s, w, c);
+    assert(0 <= j < w.ls.len() && fs.len() == w.ls.len()) by {
+        reveal(wholes);
+    }
+    let (a, m, r) = (fs[j], s.slots[c].addrs, s.slots[c].q.h3s.conn.ld);
+    lemma_whole_flights(h, w.ls, fs, j);
+    assert(ld_ok(r) && sents(r.steps).len() == 0) by {
+        reveal(tied);
+    }
+    lemma_unsent_rtt(r, r.steps.len() as int);
+    lemma_paths_load(h, cfg, ls, run, units, k, c);
+    assert(rtt_told(h, cfg, ls[j], a, r.now_state(), m)) by {
+        reveal(rtt_told);
+        assert forall|q: PathId| #[trigger] m.contains_key(q) implies r.now_state().v.rtt.contains_key(path_slot(q))
+            && r.now_state().v.cc.contains_key(path_slot(q)) && r.now_state().v.rtt[path_slot(q)] == rtt(h, cfg, ls[j], a, m[q]) by {
+            assert(none_to(h, a, m[q])) by {
+                assert forall|i: int| 0 <= i < pkts(h, a).len() && (#[trigger] pkts(h, a)[i]).counts implies pkts(h, a)[i].to != m[q] by {
+                    let f = lemma_pkt_flown(h, a, i);
+                }
+            }
+            lemma_unmet_rtt(h, cfg, ls[j], a, m[q]);
+        }
+    }
+    reveal(rtt_view);
+}
+
+/// A connection's first unit leaves its round trips told: it sends nothing.
+#[verifier::spinoff_prover]
+pub proof fn lemma_kept_born(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<SpecServer>, units: Seq<Unit>, i: int, c: ConnId)
+    requires
+        server_ok_run(h, cfg, run, units),
+        0 <= i < units.len(),
+        tps_as(led_of(run, units, i + 1).0, ls),
+        !led_of(run, units, i).0.who.contains_key(c),
+    ensures
+        rtt_kept_at(h, cfg, ls, run, units, i, c),
+{
+    hide(server_ok_run);
+    if open_led(run, units, i + 1, c) {
+        let (old, u, new) = (run[i], units[i], run[i + 1]);
+        let (w, w2) = (led_of(run, units, i).0, led_of(run, units, i + 1).0);
+        let j = w2.who[c];
+        lemma_unit_at(h, cfg, run, units, i);
+        assert(!old.slots.contains_key(c) && new.slots.contains_key(c) && j >= w.ls.len() && 0 <= j < w2.ls.len() && unit_ok(old, u, new)) by {
+            reveal(unit_at);
+            assert(new.slots.dom().contains(c));
+            assert(!old.slots.dom().contains(c));
+        }
+        assert(!(u is Transmit));
+        lemma_unit_acts(h, old, u, new, w, w2, j);
+        assert(w2.ls[j].acts.skip(0) =~= w2.ls[j].acts);
+        lemma_unsent_view(h, cfg, ls, run, units, i + 1, c);
     }
 }
 

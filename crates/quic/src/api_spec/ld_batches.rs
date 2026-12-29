@@ -10,6 +10,7 @@ use super::ld_fold::detects;
 use super::ld_run::*;
 use super::ld_thm::*;
 use crate::api::recovery::*;
+use crate::datagram::PathId;
 use crate::payload::PacketKind;
 
 verus! {
@@ -90,6 +91,29 @@ pub proof fn lemma_batch_sent(r: LdRun, i: int, n: int, j: int) -> (x: int)
         let (q, f) = (sents(r.steps)[z].1, a.fl[sp(k)][x + j]);
         assert(after_acked(q).path == after_acked(f).path);
         z
+    }
+}
+
+/// A run that sent nothing in flight detects nothing and takes no sample: every estimator is at its initial value (RFC 9002 §5.2).
+#[verifier::spinoff_prover]
+pub proof fn lemma_unsent_rtt(r: LdRun, i: int)
+    requires
+        ld_ok(r),
+        sents(r.steps).len() == 0,
+        0 <= i <= r.steps.len(),
+    ensures
+        r.at(i).v.backlog.len() == 0,
+        forall|p: PathId| #[trigger] r.at(i).v.rtt.contains_key(p) ==> r.at(i).v.rtt[p] == rtt_init(),
+    decreases i,
+{
+    if i > 0 {
+        lemma_unsent_rtt(r, i - 1);
+        lemma_at(r, i - 1);
+        lemma_fit(r, i - 1);
+        if r.at(i).v.backlog.len() > 0 {
+            assert(0 < r.at(i).v.backlog[0].records.len());
+            let x = lemma_batch_sent(r, i, 0, 0);
+        }
     }
 }
 
