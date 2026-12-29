@@ -4447,8 +4447,12 @@ proof fn lemma_run_opened(k: Seq<Option<SpecKeyPair>>, c: SpecConn, d: Seq<u8>, 
         reveal(accept_cx);
     }
     lemma_passes_none(wx, w, x.m, rx.end, failed, c, x.kp, x.f);
-    reveal(run_walked);
-    reveal(run_inputs);
+    assert(run_walked(x.c0, k, d, path, now, rand, rx, w, x.m, c, failed, x.f)) by {
+        reveal(run_walked);
+    }
+    assert(run_inputs(k, d, path, now, rand, rx, w, x.m, failed)) by {
+        reveal(run_inputs);
+    }
     (rx, w, failed)
 }
 
