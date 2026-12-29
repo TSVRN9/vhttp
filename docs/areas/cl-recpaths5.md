@@ -61,6 +61,10 @@ At one address all three hold. Nothing is wired into `master.rs`.
    "fell back iff path_failed" needs the acts' round trips to be the server's (`rtts_told`), while the walk assumes the road
    (`dg_held`): one joint induction, not two lemmas one after the other. pathact's fixed deadlines (a34efbb58) are not on this branch.
    Units that open packets have `roads::roads_told` and `pathed::pathed`, up to the `path_failed` arm.
+3. pathact (not checked here): a34efbb58 stores each challenge's deadline at send (in the Asked event), in the same form as
+   `waits_until`, so (2) needs the two estimates to agree at the send view only; the induction with the walk is still needed. It also
+   names premise (2) of `shell::mtu_acts::lemma_too_small` (`waits_until(..) <= Asked_now + spec_sat3(Asked_pto_us)` for the padded
+   challenge's send) as ours "per the coordinator"; no such assignment has reached this session.
 
 ## Checked
 
