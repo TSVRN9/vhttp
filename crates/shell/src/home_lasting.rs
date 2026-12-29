@@ -72,7 +72,7 @@ use quic::api_spec::ld_frames::*;
 #[cfg(verus_keep_ghost)]
 use quic::api_spec::ld_late::*;
 #[cfg(verus_keep_ghost)]
-use quic::api_spec::ld_path::{calm, lemma_calm_refl, no_answer};
+use quic::api_spec::ld_path::{calm, lemma_calm_refl};
 #[cfg(verus_keep_ghost)]
 use quic::api_spec::ld_run::{clamped, lemma_grew_refl, lemma_grew_trans};
 #[cfg(verus_keep_ghost)]
@@ -628,7 +628,7 @@ proof fn lemma_untaken_acts(s: LdState, act: LdAct, t: LdState, m: Map<PathId, A
 {
 }
 
-proof fn lemma_linked_step(a: Seq<Act>, r: LdRun, i: int, m: Map<PathId, Addr>)
+pub proof fn lemma_linked_step(a: Seq<Act>, r: LdRun, i: int, m: Map<PathId, Addr>)
     requires
         ld_ok(r),
         0 <= i < r.steps.len(),
@@ -873,7 +873,7 @@ pub open spec fn counted_anew(b: Seq<Act>, c: SpecRecBatch) -> bool {
 
 /// So it is once the last packet of the batch is taken.
 #[verifier::spinoff_prover]
-proof fn lemma_counted_anew(a: Seq<Act>, c: Act, r: LdRun, i: int)
+pub proof fn lemma_counted_anew(a: Seq<Act>, c: Act, r: LdRun, i: int)
     requires
         ld_ok(r),
         0 <= i < r.steps.len(),
@@ -1261,7 +1261,7 @@ pub open spec fn even_act(y: Act) -> bool {
     !(y is Opened) && !(y is Dropped) && !(y is Tls)
 }
 
-proof fn lemma_level_add(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, ys: Seq<Act>, x: Addr, e: SpecPathRtt, mad: u64)
+pub proof fn lemma_level_add(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, ys: Seq<Act>, x: Addr, e: SpecPathRtt, mad: u64)
     requires
         level(h, cfg, l, a, x, e, mad),
         forall|n: int| 0 <= n < ys.len() ==> even_act(#[trigger] ys[n]),
@@ -1447,7 +1447,7 @@ proof fn lemma_lasting_step(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, r
     }
 }
 
-proof fn lemma_rec_even(ys: Seq<Act>)
+pub proof fn lemma_rec_even(ys: Seq<Act>)
     requires
         forall|n: int| 0 <= n < ys.len() ==> is_rec(#[trigger] ys[n]),
     ensures
@@ -1815,7 +1815,7 @@ pub proof fn lemma_quiet_went(s: SpecSlot, n: SpecSlot)
     lemma_named_kept(e, r, s.q.log);
 }
 
-proof fn lemma_named_kept(e: LdRun, r: LdRun, log: Seq<TlsCall>)
+pub proof fn lemma_named_kept(e: LdRun, r: LdRun, log: Seq<TlsCall>)
     requires
         named_got(e.now_state(), log),
         forall|k: PacketKind| (#[trigger] r.now_state().la[sp(k)]) == e.now_state().la[sp(k)],
@@ -1883,13 +1883,12 @@ proof fn lemma_calm_ripe(e: LdRun, m: LdRun, r: LdRun, mad: u64)
 }
 
 /// The packets that the call heard.
-proof fn lemma_heard_floors(q: SpecQuicServer, m: LdRun, i: nat, now: u64)
+pub proof fn lemma_heard_floors(q: SpecQuicServer, m: LdRun, i: nat, now: u64)
     requires
         log_good(q),
         ld_ok(q.h3s.conn.ld),
         log_ran(m, q.h3s.conn.ld, q.log, i, now),
         i <= q.log.len(),
-        forall|k: int| i <= k < q.log.len() && (#[trigger] q.log[k]) is Got ==> no_reply(q.log[k]->Got_p.frames),
         floors(m),
         named_got(m.now_state(), q.log.take(i as int)),
     ensures
@@ -1899,13 +1898,6 @@ proof fn lemma_heard_floors(q: SpecQuicServer, m: LdRun, i: nat, now: u64)
         named_got(q.h3s.conn.ld.now_state(), q.log),
 {
     let b = q.log;
-    assert forall|k: int| i <= k < b.len() && (#[trigger] b[k]) is Got implies no_answer(of_kind(b[k]->Got_p.kind, b[k]->Got_p.frames)) by {
-        let fs = b[k]->Got_p.frames;
-        assert(no_reply(fs));
-        assert forall|j: int| 0 <= j < fs.len() implies !((#[trigger] of_kind(b[k]->Got_p.kind, fs)[j]).1 is PathResponse) by {
-            assert(!(fs[j] is PathResponse));
-        }
-    }
     assert(b.take(b.len() as int) =~= b);
     reveal(log_good);
     lemma_ran_floors(q.tls.cfg, q.tls.tp, b, m, q.h3s.conn.ld, b, i, now);
@@ -1939,14 +1931,13 @@ proof fn lemma_heard_went(s: SpecSlot, n: SpecSlot, t: u64) -> (p: int)
 }
 
 /// The floors where the packets begin.
-proof fn lemma_calm_floors(e: LdRun, m: LdRun, r: LdRun, b: Seq<TlsCall>, i: nat, now: u64, log: Seq<TlsCall>)
+pub proof fn lemma_calm_floors(e: LdRun, m: LdRun, r: LdRun, b: Seq<TlsCall>, i: nat, now: u64, log: Seq<TlsCall>)
     requires
         ld_ok(r),
         calm(e, m),
         log_ran(m, r, b, i, now),
         log_ext(log, b),
         i == log.len(),
-        forall|k: int| i <= k < b.len() && (#[trigger] b[k]) is Got ==> no_reply(b[k]->Got_p.frames),
         floors(e),
         named_got(e.now_state(), log),
     ensures
@@ -1958,7 +1949,7 @@ proof fn lemma_calm_floors(e: LdRun, m: LdRun, r: LdRun, b: Seq<TlsCall>, i: nat
     assert(m.grew(e) && forall|v: int| e.steps.len() <= v < m.steps.len() ==> !((#[trigger] m.steps[v]).act is Named) && !(m.steps[v].act is Acked)) by {
         reveal(calm);
     }
-    crate::home_run::lemma_ran_unreset(m, r, b, i, now);
+    lemma_ran_grew(m, r, b, i, now);
     lemma_before(e, m, r);
     assert(b.take(i as int) =~= log && i <= b.len()) by {
         reveal(log_ext);
@@ -2464,7 +2455,6 @@ proof fn lemma_born_floors(q: SpecQuicServer, o: LdRun, now: u64)
         1 <= q.log.len(),
         log_good(q),
         ld_ok(q.h3s.conn.ld),
-        forall|k: int| 1 <= k < q.log.len() && (#[trigger] q.log[k]) is Got ==> no_reply(q.log[k]->Got_p.frames),
     ensures
         floors(q.h3s.conn.ld),
         named_got(q.h3s.conn.ld.now_state(), q.log),
