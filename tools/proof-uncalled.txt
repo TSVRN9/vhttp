@@ -89,3 +89,8 @@ shell::lemma_paths_flights	recpaths' lemma of phase-cl-recpaths-rtt, waits for i
 shell::lemma_woven_ok	waits for its caller: the run's views (row mm-rec-paths)
 shell::lemma_born_pto	a step of row e5-deadlines (docs/areas/cl-gone.md, the first datagram, 2): a connection born over has the initial PTO; the born form of lemma_end_late, not yet written, calls it (batch 10; delete the line then)
 shell::lemma_born_kept_view	the same row, step 3: a slot born closing or draining is kept until three PTO from its first datagram; the same form calls it (batch 10)
+shell::lemma_paths_carried	view_all of every open slot at every view, waits for its caller: the clauses that read it, once its premises are proved (row mm-rec-paths)
+shell::lemma_pump_step	waits for its caller: the walk that keeps each path's window at each view (row mm-rec-paths)
+shell::lemma_still_step	waits for its caller: the walk that keeps each path's window at each view (row mm-rec-paths)
+shell::lemma_loss_step	waits for its caller: the walk that keeps each path's window at each view (row mm-rec-paths)
+shell::lemma_quiet_tabbed	waits for its caller: paths_q_weave::tabbed of a unit that hears no datagram (row mm-rec-paths)
