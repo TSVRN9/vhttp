@@ -1073,19 +1073,30 @@ proof fn lemma_first_hs(a: SpecQuicServer, b: SpecQuicServer, d: Seq<u8>, path: 
     ensures
         b.h3s.conn.hs.hs_path == a.h3s.conn.hs.hs_path,
 {
-    hide(rx_of_kp);
     hide(quic::api_spec::pipe_step::pass_cx);
+    hide(quic::api_spec::pipe_step::pipe_mid);
+    let (c0, c2) = (a.h3s.conn, b.h3s.conn);
+    let w = quic::api_spec::pipe_step::pass_cx(c0, a.keys, qs_nn(a), d, path, now, rand);
+    let (rx, kp0, f0, m, c1) = crate::closing::lemma_pipe_walk(a.h3s, a.keys, a.kp, a.failed_lh, qs_nn(a), d, path, now, rand, b.h3s, b.kp,
+        b.failed_lh);
+    super::logrx::lemma_pass_cx_at(c0, a.keys, qs_nn(a), d, path, now, rand);
+    lemma_mid_hs(w, c0, rx, kp0, f0, m, c1, c2, b.kp, b.failed_lh);
+}
+
+/// The passes and a reset tail keep the handshake's path.
+#[verifier::spinoff_prover]
+proof fn lemma_mid_hs(w: PassCx, c0: SpecConn, rx: quic::protect::SpecRx, kp: Option<quic::api_spec::p4d::SpecKeyPhase>, f: nat,
+    m: SpecConn, c1: SpecConn, c2: SpecConn, kp1: Option<quic::api_spec::p4d::SpecKeyPhase>, f1: nat)
+    requires
+        quic::api_spec::pipe_step::pipe_mid(w, c0, rx, kp, f, m, c1, c2, kp1, f1),
+    ensures
+        c2.hs.hs_path == c0.hs.hs_path,
+{
     hide(conn_step_on_datagram);
     hide(passes);
     hide(conn_step_on_reset_candidate);
-    reveal(h3s_step_receive_kp);
-    let (c0, c2) = (a.h3s.conn, b.h3s.conn);
-    let x = rx_of_kp(c0, a.keys, a.kp, a.failed_lh, qs_nn(a), d, now);
-    let w = quic::api_spec::pipe_step::pass_cx(c0, a.keys, qs_nn(a), d, path, now, rand);
-    let (m, c1) = choose|m: SpecConn, c1: SpecConn| #[trigger] quic::api_spec::pipe_step::pipe_mid(w, c0, x.0, x.1, x.2, m, c1, c2, b.kp, b.failed_lh);
-    super::logrx::lemma_pass_cx_at(c0, a.keys, qs_nn(a), d, path, now, rand);
-    lemma_passes_hs(c0, w, x.0.packets, x.0.error, m, x.0.end, x.1, x.2, c1, b.kp, b.failed_lh);
-    if x.0.reset_tail is Some {
+    lemma_passes_hs(c0, w, rx.packets, rx.error, m, rx.end, kp, f, c1, kp1, f1);
+    if rx.reset_tail is Some {
         reveal(conn_step_on_reset_candidate);
     }
 }
