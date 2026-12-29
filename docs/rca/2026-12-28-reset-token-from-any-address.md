@@ -41,3 +41,20 @@ Found by two audits reading the code; reproduced by a test.
 - **For the fix**, left: the table keeping every owner (or re-adding the token when one goes); then `reset_ok` and `held_to` at `ev_peer` (from a drain:
   `quictls::resets::lemma_reset_heard_on` gives `rfc_resets::reset_told_on` of the path, so a logged datagram on it under the ID; `path_link::paths_told` gives its address).
   The receive path's drain (`lemma_receive_drained`) still says `v_reset_matches` of some path, and would need saying of its own.
+
+## The second owner's scan is rejected (2026-12-29, not fixed)
+
+- **Defect**: `UnitsG::taker_slot` (abc21d8aa) asks every one of `MAX_CONNS` slots, for a datagram a client sends at will (a token of the table's, from an address its owner does not take it from).
+  Rule 7 allows O(d + log n) per call, and a capacity is not log n. `units_g::costs::TAKER_SCAN` proves the bound of the scan, so no gate refuses it.
+- **Class**: a scan of all connections per datagram (rows bind-siphash, sc-cf-server-scan).
+- **Fix asked**: an index keyed by (remote address, token) with the connection last, so every owner stays and the first one at the address is one O(log n) lookup. `taker_of`/`first_taker` stay the spec.
+- **What it takes** (read of the code, no code changed):
+  - `takes_token` of a slot changes only with its peer IDs' tokens and path marks (`v_reset_matches_on` reads `peer_cids.entries()` alone) and its path addresses. A mark is gained in
+    `Connection::mark_went` (a transmit, followed by `poll_slot`); an ID goes in a receive (followed by the tail's `tail_poll`); an address is set in `dgram.rs` (two places); the slot goes in
+    `remove_conn`. A sync of the slot's entries at those points (at most `PEER_CID_CAP * MAX_PATHS` = 128 pairs, a constant number of O(log n) operations) needs no new `CidUpdate`.
+  - `CidUpdate::AddToken` carries no path, and a later send on a second path registers nothing: the existing updates cannot feed the index.
+  - Missing: a quic query for the tokens with their path marks (through h3s and quictls); a proved ordered set of (address, token, connection) with "first under (address, token)"
+    (`byteq::avl` tries as in `quic::route::trie`, the address being 39 bytes, so its words need a keyed hash plus the stored key for exactness, or more levels); and the invariant
+    "index == what the slots take" in `UnitsG::inv`, re-established by every unit that changes a slot.
+  - The token-only table stays for `route_spec`'s `Reset`. Its entry still goes with its first owner: closing that needs `shell_route` to ask `taker_of` for every datagram past the ID rule
+    whose tail the index holds, not only where `route_spec` says `Reset`.
