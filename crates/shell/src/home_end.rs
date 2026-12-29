@@ -770,7 +770,6 @@ proof fn lemma_acts_front(log: Seq<TlsCall>, n: int, j: int, k: int, at: int, rd
 }
 
 /// The log of the call that ended it, up to the ending packet, over the history before that packet: what `home_log` asks of the two
-/// (`ending_heard`'s `lemma_cut_laid` says less than `lemma_unit_level` then gives).
 #[verifier::spinoff_prover]
 proof fn lemma_front_runs(g: Rx, e: LdRun, r: LdRun, log: Seq<TlsCall>, srv: tls::api_spec::SpecTls, j: int)
     requires
