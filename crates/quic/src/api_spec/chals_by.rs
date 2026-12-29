@@ -834,7 +834,7 @@ spec fn past_tail(v: PathVal, s: Seq<Seq<u8>>) -> bool {
     let cur = !v.owed && v.challenge is Some;
     let r = s.len() - if cur { 1int } else { 0int };
     &&& v.owed ==> v.challenge is Some
-    &&& cur ==> s.len() > 0 && v.challenge->0.0@ == s.last()
+    &&& cur ==> s.len() > 0 && (v.challenge->0).0@ == s.last()
     &&& v.past.len() == if r < MAX_PAST { r } else { MAX_PAST as int }
     &&& forall|k: int| 0 <= k < v.past.len() ==> (#[trigger] v.past[k]).0@ == s[r - v.past.len() + k]
 }

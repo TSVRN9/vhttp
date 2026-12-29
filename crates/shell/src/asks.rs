@@ -26,6 +26,8 @@ use crate::wrote::*;
 use quic::api_spec::chals_by::*;
 #[cfg(verus_keep_ghost)]
 use quic::api_spec::conn_fed::*;
+#[cfg(verus_keep_ghost)]
+use quic::api_spec::conn_on::of_send;
 use quic::api_spec::conn_view::SpecConn;
 #[cfg(verus_keep_ghost)]
 use quic::api_spec::path_heard::{path_frame, path_frames, paths_sent, tr, tr_grew};
@@ -55,6 +57,7 @@ pub open spec fn asks_told(h: Seq<Ev>, a: Seq<Act>, c: SpecConn, m: Map<PathId, 
         frames_out(h, a), SpecFrame::PathChallenge(y), x) == 0
     // and the data it sent there are the history's, in order
     &&& forall|p: PathId| m.contains_key(p) ==> asks_data(h, a, m[p]) == #[trigger] asked_data(tr(c.paths.paths, p))
+    &&& forall|p: PathId| !m.contains_key(p) ==> (#[trigger] asked_data(tr(c.paths.paths, p))).len() == 0
 }
 
 /// The data of the challenges `a` sent `to`, oldest first.
@@ -183,10 +186,18 @@ pub proof fn lemma_asks_idle(h: Seq<Ev>, a: Seq<Act>, b: Seq<Act>, to: Addr)
 }
 
 pub proof fn lemma_asks_none(h: Seq<Ev>, c: SpecConn, m: Map<PathId, Addr>)
+    requires
+        forall|p: PathId| (#[trigger] tr(c.paths.paths, p)).len() == 0,
     ensures
         asks_told(h, Seq::empty(), c, m),
 {
     reveal(asks_told);
+    assert forall|p: PathId| (#[trigger] asked_data(tr(c.paths.paths, p))).len() == 0 by {
+        assert(tr(c.paths.paths, p).len() == 0);
+    }
+    assert forall|p: PathId| m.contains_key(p) implies asks_data(h, Seq::empty(), m[p]) == #[trigger] asked_data(tr(c.paths.paths, p)) by {
+        assert(asks_data(h, Seq::empty(), m[p]) =~= asked_data(tr(c.paths.paths, p)));
+    }
 }
 
 /// A step that sends nothing.
@@ -230,10 +241,17 @@ pub proof fn lemma_asks_fed(h: Seq<Ev>, a: Seq<Act>, a2: Seq<Act>, c: SpecConn, 
             }
             assert forall|y: Seq<u8>| #[trigger] hits(frames_out(h, a), SpecFrame::PathChallenge(y), m2[p]) == 0 by {}
             lemma_asks_nowhere(h, a, m2[p]);
-            assert(!c.paths.paths.ever(p));
-            assert(tr(x, p).len() == 0);
+            assert(asked_data(tr(x, p)).len() == 0);
             assert(asks_data(h, a2, m2[p]) =~= asked_data(tr(x, p)));
         }
+    }
+    assert forall|p: PathId| !m2.contains_key(p) implies (#[trigger] asked_data(tr(z, p))).len() == 0 by {
+        assert(!m.contains_key(p));
+        assert(tr_grew(tr(x, p), tr(z, p)));
+        assert forall|i: int| tr(x, p).len() <= i < tr(z, p).len() implies !(#[trigger] tr(z, p)[i] is Asked) by {
+            assert(!of_send(tr(z, p)[i]));
+        }
+        lemma_asked_same(tr(x, p), tr(z, p));
     }
     assert forall|p: PathId, y: Seq<u8>| m2.contains_key(p) implies hits(frames_out(h, a2), SpecFrame::PathChallenge(y), m2[p]) <= #[trigger] asked_n(
         tr(z, p), y) by {
@@ -339,6 +357,9 @@ pub proof fn lemma_asks_sent(h: Seq<Ev>, a: Seq<Act>, c: SpecConn, c2: SpecConn,
             assert(m[p] != m[p0]);
             assert(asks_data(h, b, m[p]) =~= asks_data(h, a, m[p]));
         }
+    }
+    assert forall|p: PathId| !m.contains_key(p) implies (#[trigger] asked_data(tr(z, p))).len() == 0 by {
+        assert(p != p0);
     }
     assert(asks_let(h, a, x, z.chals(p0))) by {
         reveal(asks_let);

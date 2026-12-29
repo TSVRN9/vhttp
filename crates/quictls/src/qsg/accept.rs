@@ -616,6 +616,7 @@ pub proof fn lemma_accepted_ok(
         crate::api_spec::qs_view::peer_told(q.h3s.conn, q.tls),
         quic::conn::conn_ld_ok(q.h3s.conn),
         crate::api_spec::qs_gone::gone_told(q),
+        quic::api_spec::conn_fed::trs_lawful(q.v_conn_spec()),
     ensures
         accepted_ok(d, path, now, r, tp, Some(q), ev),
 {
@@ -968,6 +969,7 @@ proof fn lemma_started(d: Seq<u8>, path: PathId, now: u64, r: SpecRand, tp: Tran
         crate::api_spec::qs_view::peer_told(q.h3s.conn, q.tls),
         quic::conn::conn_ld_ok(q.h3s.conn),
         crate::api_spec::qs_gone::gone_told(q),
+        quic::api_spec::conn_fed::trs_lawful(q.v_conn_spec()),
     ensures
         accepted_ok(d, path, now, r, tp, Some(q), ev),
 {
@@ -1313,6 +1315,8 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
             q.s.lemma_wf();
             q.lemma_unbroken();
             q.lemma_credit();
+            q.lemma_wf();
+            super::ops::lemma_inv_pn(q.view().v_conn_spec());
             lemma_started(d@, path, now, qs_rand(*r), tp, q.view(), ev@, k, c, failed as nat, s1@, s2);
         }
         (q, ev)

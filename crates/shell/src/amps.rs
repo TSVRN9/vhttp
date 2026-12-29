@@ -306,6 +306,20 @@ proof fn lemma_expired_sent(c: SpecConn, c2: SpecConn, dg: SpecOutDatagram)
     }
 }
 
+/// Each event of each path's history was allowed when it happened (`trs_lawful`).
+pub open spec fn runs_may(c: SpecConn) -> bool {
+    forall|p: PathId| quic::api_spec::path_run::run_may(#[trigger] tr(c.paths.paths, p))
+}
+
+pub proof fn lemma_runs_lawful(c: SpecConn)
+    requires
+        trs_lawful(c),
+    ensures
+        runs_may(c),
+{
+    reveal(trs_lawful);
+}
+
 /// No path has the address `to`.
 pub open spec fn addr_free(m: Map<PathId, Addr>, to: Addr) -> bool {
     forall|p: PathId| #[trigger] m.contains_key(p) ==> m[p] != to
@@ -427,6 +441,7 @@ proof fn lemma_fed_on(h: Seq<Ev>, o: Map<int, int>, o2: Map<int, int>, j: int, n
         o.submap_of(o2),
         0 <= n <= n2 <= h.len(),
         conn_fed(q.h3s.conn, q2.h3s.conn, path, len),
+        q2.h3s.conn.rx_log.len() > q.h3s.conn.rx_log.len() ==> runs_may(q2.h3s.conn),
         acts_fed(h, a, a2, q, q2, m2),
         crate::opened_from::fresh_from(h, a, a2, q.h3s.conn, q2.h3s.conn, path, m2),
         addrs_grew(m, m2),
@@ -468,9 +483,6 @@ proof fn lemma_fed_on(h: Seq<Ev>, o: Map<int, int>, o2: Map<int, int>, j: int, n
             assert(validated(h, a, m[p]));
             lemma_valid_more(h, a, a2, m[p]);
         } else {
-            assert(quic::api_spec::path_run::run_may(tr(y, p))) by {
-                reveal(trs_lawful);
-            }
             assert(asks_data(h, a2, m2[p]) == asked_data(tr(y, p))) by {
                 reveal(crate::asks::asks_told);
             }
@@ -738,7 +750,7 @@ proof fn lemma_fed_valid(h: Seq<Ev>, a: Seq<Act>, a2: Seq<Act>, c: SpecConn, c2:
         bare(frames_in(h, a)) == plain_frames(rx_pkts(c)),
         bare(frames_in(h, a2)) == plain_frames(rx_pkts(c2)),
         forall|k: int| c.rx_log.len() <= k < c2.rx_log.len() ==> rx_at(h, a2, #[trigger] c2.rx_log[k], m2),
-        quic::api_spec::path_run::run_may(tr(c2.paths.paths, p)),
+        c2.rx_log.len() > c.rx_log.len() ==> runs_may(c2),
         validated_in(tr(c2.paths.paths, p)),
         !validated_in(tr(c.paths.paths, p)),
         m2.contains_key(p),
@@ -753,6 +765,14 @@ proof fn lemma_fed_valid(h: Seq<Ev>, a: Seq<Act>, a2: Seq<Act>, c: SpecConn, c2:
     let i = lemma_first_valid(u, t.len() as int);
     let l = c2.rx_log.skip(c.rx_log.len() as int);
     assert(backed(l, p, u[i]));
+    assert(l.len() > 0) by {
+        if u[i] is Validated {
+            let k = choose|k: int| 0 <= k < l.len() && #[trigger] hs_on(l[k], p);
+        } else {
+            let k = choose|k: int| 0 <= k < l.len() && #[trigger] answers(l[k], u[i]->Answered_0@);
+        }
+    }
+    assert(quic::api_spec::path_run::run_may(u));
     lemma_since_all(a2, m2[p]);
     if u[i] is Validated {
         let k = choose|k: int| 0 <= k < l.len() && #[trigger] hs_on(l[k], p);
@@ -1522,6 +1542,7 @@ proof fn lemma_heard_amp(h: Seq<Ev>, cfg: SpecConfig, old: SpecServer, u: Unit, 
         old.hist.len() <= new.hist.len(),
         acts_as(w2, heard_next(old, new, w, c, at, r)),
         conn_fed(old.slots[c].q.h3s.conn, new.slots[c].q.h3s.conn, path, len),
+        new.slots[c].q.h3s.conn.rx_log.len() > old.slots[c].q.h3s.conn.rx_log.len() ==> runs_may(new.slots[c].q.h3s.conn),
         rx_told(new.slots[c].q),
         old.slots[c].q.log.is_prefix_of(new.slots[c].q.log),
         addrs_grew(old.slots[c].addrs, new.slots[c].addrs),
@@ -1599,6 +1620,10 @@ proof fn lemma_delivered_amp(h: Seq<Ev>, cfg: SpecConfig, old: SpecServer, u: Un
     }
     assert(q.h3s.conn.rs is Some && addrs_apart(old.slots[c].addrs)) by {
         reveal(amp_told);
+    }
+    assert(runs_may(q2.h3s.conn)) by {
+        reveal(quictls::api_spec::qs_step::receive_step);
+        lemma_runs_lawful(q2.h3s.conn);
     }
     lemma_feds_receive(q, d, path, now, rnd, q2, ev);
     lemma_stash_path(q, d, path, now, rnd, q2, ev);
@@ -1700,6 +1725,10 @@ proof fn lemma_pump_amp(h: Seq<Ev>, cfg: SpecConfig, old: SpecServer, u: Unit, n
     if q.stash is None {
         lemma_fed_silent(q.h3s.conn, q2.h3s.conn, 0);
     }
+    assert(runs_may(q2.h3s.conn)) by {
+        reveal(quictls::api_spec::qs_step::pump_step);
+        lemma_runs_lawful(q2.h3s.conn);
+    }
     lemma_heard_amp(h, cfg, old, u, new, w, w2, c, at, draw_ix(old.hist), stash_path(q), 0);
 }
 
@@ -1796,6 +1825,10 @@ proof fn lemma_born_slot(h: Seq<Ev>, cfg: SpecConfig, o: Map<int, int>, j: int, 
     let l0 = Life { acts: e, ..l };
     assert(l.acts =~= e + l.acts);
     lemma_heard_acts_fed(h, cfg.chains, l0, l, q0, q, born, m, Some(0), d.len(), n, rx, 0);
+    assert(runs_may(q.h3s.conn)) by {
+        reveal(quictls::api_spec::qs_step::accepted_ok);
+        lemma_runs_lawful(q.h3s.conn);
+    }
     lemma_fed_on(h, o, o, j, n, n + 1, e, l.acts, q0, q, m, m, Some(0), d.len());
 }
 
