@@ -1642,6 +1642,103 @@ proof fn lemma_pass_distinct(x: Tally, ps: Seq<SpecPlain>, took: Seq<bool>)
     }
 }
 
+/// What a pass processed is taken for the first time, by the accepting walk's test.
+#[verifier::spinoff_prover]
+proof fn lemma_pass_takes(v: SpecQuicServer, ks: Seq<Option<SpecKeyPair>>, d: Seq<u8>, kp2: Option<SpecKeyPhase>, a: SpecConn, b: SpecConn, x: Tally,
+    poffs: Seq<nat>, ps: Seq<SpecPlain>, e: Option<(u64, SpecPlain)>, took: Seq<bool>)
+    requires
+        rx_ready(v),
+        link_ok(v),
+        v.h3s.conn.v_phase_spec() is Open,
+        v.log.len() > 0,
+        keys_from(v, ks),
+        walk_ok(d, ks, v.kp, largest3(v.h3s.conn), ps, e),
+        opened_by(d, ks, v.kp, largest3(v.h3s.conn), kp2, ps),
+        opens_each(d, ks, v.kp, largest3(v.h3s.conn), ps, poffs),
+        a.v_phase_spec() is Open,
+        taken_same(a, x.g),
+        a.v_live(PacketKind::Initial) ==> v.h3s.conn.v_live(PacketKind::Initial),
+        a.v_live(PacketKind::Handshake) ==> v.h3s.conn.v_live(PacketKind::Handshake),
+        a.live.complete == v.h3s.conn.live.complete,
+        log_ext(v.log, x.g),
+        took.len() == ps.len(),
+        poffs.len() == ps.len(),
+        b.v_dgram_in(a, ps, took, e),
+    ensures
+        forall|i: int| 0 <= i < took.len() && #[trigger] took[i] ==> takes(top_gen(kp2), v.tls.cfg, v.tls.tp, v.log, d, poffs[i], dgram_gen(v, d), ps[i])
+            && !was_got(v.log, ps[i].kind, ps[i].pn) && !was_got(x.g, ps[i].kind, ps[i].pn),
+{
+    lemma_unfold_v_dgram_in(b, a, ps, took, e);
+    assert forall|i: int| 0 <= i < took.len() && #[trigger] took[i] implies takes(top_gen(kp2), v.tls.cfg, v.tls.tp, v.log, d, poffs[i], dgram_gen(v, d), ps[i])
+        && !was_got(v.log, ps[i].kind, ps[i].pn) && !was_got(x.g, ps[i].kind, ps[i].pn) by {
+        assert(opened_to(d, ks, v.kp, largest3(v.h3s.conn), kp2, ps[i])) by {
+            reveal(opened_by);
+        }
+        assert(opened_at(d, poffs[i], ks, v.kp, largest3(v.h3s.conn), ps[i])) by {
+            reveal(opens_each);
+        }
+        lemma_pass_take(v, ks, d, kp2, a, x.g, poffs[i], ps[i]);
+    }
+}
+
+/// An open connection's log has no packet its records have not.
+proof fn lemma_log_without(c: SpecConn, log: Seq<TlsCall>, k: PacketKind, pn: u64)
+    requires
+        taken_same(c, log),
+        c.v_phase_spec() is Open,
+        !c.v_recv(k).received_pns().contains(pn),
+    ensures
+        !was_got(log, k, pn),
+{
+    reveal(taken_same);
+}
+
+/// And its records have none its log has not.
+proof fn lemma_recv_without(c: SpecConn, log: Seq<TlsCall>, k: PacketKind, pn: u64)
+    requires
+        taken_same(c, log),
+        !was_got(log, k, pn),
+    ensures
+        !c.v_recv(k).received_pns().contains(pn),
+{
+    reveal(taken_same);
+}
+
+/// `lemma_pass_takes` for one packet (by itself: the walk's quantifiers are out of scope).
+#[verifier::spinoff_prover]
+proof fn lemma_pass_take(v: SpecQuicServer, ks: Seq<Option<SpecKeyPair>>, d: Seq<u8>, kp2: Option<SpecKeyPhase>, a: SpecConn, g: Seq<TlsCall>, off: nat,
+    p: SpecPlain)
+    requires
+        rx_ready(v),
+        link_ok(v),
+        v.h3s.conn.v_phase_spec() is Open,
+        keys_from(v, ks),
+        opened_to(d, ks, v.kp, largest3(v.h3s.conn), kp2, p),
+        opened_at(d, off, ks, v.kp, largest3(v.h3s.conn), p),
+        a.v_phase_spec() is Open,
+        taken_same(a, g),
+        a.v_live(p.kind),
+        !a.v_recv(p.kind).received_pns().contains(p.pn),
+        a.v_live(PacketKind::Initial) ==> v.h3s.conn.v_live(PacketKind::Initial),
+        a.v_live(PacketKind::Handshake) ==> v.h3s.conn.v_live(PacketKind::Handshake),
+        a.live.complete == v.h3s.conn.live.complete,
+        log_ext(v.log, g),
+    ensures
+        takes(top_gen(kp2), v.tls.cfg, v.tls.tp, v.log, d, off, dgram_gen(v, d), p),
+        !was_got(v.log, p.kind, p.pn),
+        !was_got(g, p.kind, p.pn),
+{
+    let c0 = v.h3s.conn;
+    lemma_log_without(a, g, p.kind, p.pn);
+    if was_got(v.log, p.kind, p.pn) {
+        lemma_got_ext(v.log, g, p.kind, p.pn);
+    }
+    assert(taken_same(c0, v.log));
+    lemma_recv_without(c0, v.log, p.kind, p.pn);
+    lemma_live_kept(c0, a, p.kind);
+    lemma_takes(v, ks, d, off, p, kp2);
+}
+
 /// The packets a pass processed, entered behind those of the passes before.
 #[verifier::spinoff_prover]
 proof fn lemma_pass_run(v: SpecQuicServer, ks: Seq<Option<SpecKeyPair>>, d: Seq<u8>, kp2: Option<SpecKeyPhase>, t: u64, a: SpecConn, b: SpecConn,
@@ -1702,30 +1799,7 @@ proof fn lemma_pass_run(v: SpecQuicServer, ks: Seq<Option<SpecKeyPair>>, d: Seq<
     assert(log_ext(v.log, x.g)) by {
         reveal(gots_of);
     }
-    assert forall|i: int| 0 <= i < took.len() && #[trigger] took[i] implies takes(top, cfg, tp, v.log, d, poffs[i], gn, ps[i]) && !was_got(v.log, ps[i].kind,
-        ps[i].pn) && !was_got(x.g, ps[i].kind, ps[i].pn) by {
-        assert(!was_got(x.g, ps[i].kind, ps[i].pn)) by {
-            reveal(taken_same);
-        }
-        assert(!was_got(v.log, ps[i].kind, ps[i].pn)) by {
-            if was_got(v.log, ps[i].kind, ps[i].pn) {
-                lemma_got_ext(v.log, x.g, ps[i].kind, ps[i].pn);
-            }
-        }
-        assert(!c0.v_recv(ps[i].kind).received_pns().contains(ps[i].pn)) by {
-            reveal(taken_same);
-        }
-        assert(c0.v_live(ps[i].kind)) by {
-            lemma_live_kept(c0, a, ps[i].kind);
-        }
-        assert(opened_to(d, ks, v.kp, largest3(c0), kp2, ps[i])) by {
-            reveal(opened_by);
-        }
-        assert(opened_at(d, poffs[i], ks, v.kp, largest3(c0), ps[i])) by {
-            reveal(opens_each);
-        }
-        lemma_takes(v, ks, d, poffs[i], ps[i], kp2);
-    }
+    lemma_pass_takes(v, ks, d, kp2, a, b, x, poffs, ps, e, took);
     let y = Tally { g: got_run(top, cfg, tp, v.log, d, x.offs + poffs, gn, x.ps + ps, x.took + took), offs: x.offs + poffs, ps: x.ps + ps,
         took: x.took + took };
     assert forall|i: int| 0 <= i < y.took.len() && #[trigger] y.took[i] implies takes(top, cfg, tp, v.log, d, y.offs[i], gn, y.ps[i]) && !was_got(v.log,
