@@ -2,7 +2,7 @@
 //! `CLOSE_DATAGRAM_MAX` of budget on its path (`gone::holds_back`), the path counts as sent what the acts sent (`amps`) and as received no less
 //! than what the statement counts (`amps_named`), so no datagram of 1200 bytes may go there (`master::may_answer`). Of a client that stayed at
 //! one address. A closing connection with no close sent took no Handshake packet, be it the one that closed it (`quic` would have the path
-//! validated, `held::lemma_held_back`), and a client that stayed answers no challenge: so it has not proved its address.
+//! validated, `held::lemma_held_back`), and a client that stayed answers no challenge: so its address is unvalidated.
 #![allow(unused_imports)]
 use vstd::prelude::*;
 
@@ -51,7 +51,7 @@ pub open spec fn hs_taken(q: SpecQuicServer) -> bool {
 }
 
 /// The connection of `q` closes and has sent no close, and by the acts until the clock read `h[n]` its client stayed at one address. (The
-/// bytes condition is of a connection with no Handshake packet, where the client has not proved its address: no more than 2^64 bytes go to
+/// bytes condition is of a connection with no Handshake packet, where the client's address is unvalidated: no more than 2^64 bytes go to
 /// such an address, and `quic`'s limit holds there all the same. One that took a Handshake packet is not met at a clock read at all.)
 pub open spec fn close_held(q: SpecQuicServer, h: Seq<Ev>, cfg: SpecConfig, l: Life, n: int) -> bool {
     &&& q.h3s.conn.v_phase_spec() is Closing && q.h3s.conn.v_closes() == 0
