@@ -58,3 +58,16 @@ Found by two audits reading the code; reproduced by a test.
     "index == what the slots take" in `UnitsG::inv`, re-established by every unit that changes a slot.
   - The token-only table stays for `route_spec`'s `Reset`. Its entry still goes with its first owner: closing that needs `shell_route` to ask `taker_of` for every datagram past the ID rule
     whose tail the index holds, not only where `route_spec` says `Reset`.
+
+## The index does not fit the memory clause (2026-12-29, needs a ruling)
+
+- **Built** (branch `wip-reset-index`, verified on seeds 0-4, not merged: nothing ships calls it, so `proof-callers`, `exec-callers` and the textgate pins refuse it):
+  `token_marks` (quic, h3s, quictls: a connection's tokens with their path marks) and `quic::route::owners` (an exact set of nine-word keys on `byteq::avl`, capped, put, delete and the
+  least last word under the other eight).
+- **Obstacle**: the index holds up to `MAX_CONNS * MAX_PATHS * PEER_CID_CAP` = 13,056 entries of (address, token, connection): a mark is one path of one ID, and nothing proves fewer per
+  connection. `cost::lemma_mem_sum` puts the tables under `mem_tables()` = 0xab0000, and `mem_shipped` says the whole server is at most 1,416,241,152 bytes. About 1,070,000 bytes of `mem_tables()`
+  are spare (the 1 MiB for the timer index and the two rings holds under 3,000), which is 82 bytes an entry. The set on `owners` takes up to nine 64-byte nodes an entry (7.5 MB) and the record of
+  what each slot put there 1.0 MB.
+- **Ways out**: (a) raise the memory clause by about 7.5 MB (to about 1,423,800,000 bytes, 0.5%), a weaker `mem_shipped`, so it is the coordinator's to say; the rest then is shell only:
+  the record and one set per path, a sync of the slot after each unit (`UnitOut`'s slot id made exec), the lookup in `by_token`, and `taker_slot` gone. (b) A new verified balanced tree in
+  preallocated arrays, its nodes at the fixed places (connection, path, ID), about 64 bytes each (0.84 MB): within the clause as it stands.
