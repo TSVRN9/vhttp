@@ -23,3 +23,6 @@
 ## How others do it
 quiche (`recovery`, `on_ack_received` and `detect_and_remove_lost_packets`) processes every acknowledged and lost packet in one call, with
 no count cap; lost frames are queued for the next send. quinn was only read in part (file truncated): not confirmed.
+
+## Handed over
+`scripts/ready.sh origin/phase-srv-int` passed at 3bb34eea2 (all three crates on five seeds, gates and tests).
