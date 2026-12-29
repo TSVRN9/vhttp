@@ -170,7 +170,7 @@ proof fn lemma_tick_silent(h: Seq<Ev>, b: Seq<Act>, a: Seq<Act>, at: int, x: Add
 
 /// The challenge of act `n` to `x` is one `path_failed` goes by.
 #[verifier::opaque]
-spec fn failed_by(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, n: int, x: Addr) -> bool {
+pub(crate) open spec fn failed_by(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, n: int, x: Addr) -> bool {
     &&& 0 <= n < a.len()
     &&& challenged(h, a, n, x, false)
     &&& waits_until(h, cfg, l, a.take(n), ev_now(h[a[n]->Sent_at]), x) <= time_of(h, a)
@@ -184,7 +184,7 @@ spec fn failed_by(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, n: int, x: 
     &&& !validated(h, a, x) || !carried_full(h, a, x) && ev_data(h[a[n]->Sent_at]).len() >= MIN_INITIAL_DATAGRAM
 }
 
-proof fn lemma_failed_is(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, n: int, x: Addr)
+pub(crate) proof fn lemma_failed_is(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, n: int, x: Addr)
     requires
         0 <= n < a.len(),
         challenged(h, a, n, x, false),
@@ -200,7 +200,7 @@ proof fn lemma_failed_is(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, n: i
     reveal(failed_by);
 }
 
-proof fn lemma_failed_to(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, n: int, x: Addr)
+pub(crate) proof fn lemma_failed_to(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, n: int, x: Addr)
     requires
         failed_by(h, cfg, l, a, n, x),
     ensures
@@ -236,6 +236,7 @@ proof fn lemma_failed_tick(h: Seq<Ev>, cfg: SpecConfig, l: Life, b: Seq<Act>, at
 }
 
 /// A path that had failed validation has failed it a tick later.
+#[verifier::spinoff_prover]
 proof fn lemma_tick_failed(h: Seq<Ev>, cfg: SpecConfig, l: Life, b: Seq<Act>, at: int, x: Addr)
     requires
         path_failed(h, cfg, l, b, x),
@@ -522,7 +523,7 @@ pub proof fn lemma_road_observe(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run:
 
 /// The acts of an open connection are no later than the server's last clock read.
 #[verifier::spinoff_prover]
-proof fn lemma_seen_time(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, k: int, c: ConnId)
+pub(crate) proof fn lemma_seen_time(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, k: int, c: ConnId)
     requires
         server_ok_run(h, cfg, run, units),
         0 <= k <= units.len(),

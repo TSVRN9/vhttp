@@ -130,12 +130,13 @@ proof fn lemma_kept_active(a: SpecQuicServer, b: SpecQuicServer)
 
 /// The shell's own calls on a connection keep its paths.
 #[verifier::spinoff_prover]
-proof fn lemma_moved_active(a: SpecQuicServer, b: SpecQuicServer)
+pub(crate) proof fn lemma_moved_active(a: SpecQuicServer, b: SpecQuicServer)
     requires
         holds_active(a),
         shell_moved(a, b),
     ensures
         holds_active(b),
+        b.h3s.conn.paths.paths == a.h3s.conn.paths.paths,
 {
     let resp = arbitrary::<h3::message::SpecResponse>();
     let (ok, okb) = (Ok::<(), quic::h3_server_api::SendError>(()), Ok::<usize, quic::h3_server_api::SendError>(0));
@@ -154,12 +155,13 @@ proof fn lemma_moved_active(a: SpecQuicServer, b: SpecQuicServer)
 }
 
 #[verifier::spinoff_prover]
-proof fn lemma_part_active(a: SpecQuicServer, end: bool, now: u64, b: SpecQuicServer)
+pub(crate) proof fn lemma_part_active(a: SpecQuicServer, end: bool, now: u64, b: SpecQuicServer)
     requires
         holds_active(a),
         part_step(a, end, now, b),
     ensures
         holds_active(b),
+        b.h3s.conn.paths.paths == a.h3s.conn.paths.paths,
 {
     let ev = if exists|ev: Seq<AppEvent>| #[trigger] quictls::api::qs_goaway_step(a, b, ev) {
         choose|ev: Seq<AppEvent>| #[trigger] quictls::api::qs_goaway_step(a, b, ev)
