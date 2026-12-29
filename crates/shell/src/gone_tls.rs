@@ -1189,8 +1189,8 @@ pub(crate) proof fn lemma_ended_time(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecS
     // The period that unit set is over at view `i`: its closed connection has no other reason.
     lemma_kept_till(h, cfg, run, units, m, i, c);
     crate::gone_lift::lemma_why_told(h, cfg, run, units, ts, m, i, c, a0);
-    if exists|k: int| #[trigger] timed_slot(run, units, k, i, c) {
-        lemma_not_timed(h, cfg, run, units, m, i, c);
+    assert forall|k: int| !#[trigger] timed_slot(run, units, k, i, c) by {
+        lemma_no_timed_slot(h, cfg, run, units, m, i, k, c);
     }
     assert(end_of(run, m, c) <= run[i].last_now);
 }
