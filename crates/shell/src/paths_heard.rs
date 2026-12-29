@@ -543,6 +543,147 @@ proof fn lemma_at_hist(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units:
     assert(h.take(e.len() as int) =~= f.take(e.len() as int));
 }
 
+/// Acts with no mark after those that took every step stand as they are.
+proof fn lemma_weave_said(r: LdRun, m: Map<PathId, Addr>, o: int, b: Seq<Act>, xs: Seq<Act>, ss: Seq<Act>, n: int)
+    requires
+        0 <= n <= xs.len(),
+    ensures
+        marks_in(xs + ss, false, n) == marks_in(xs, false, n),
+        weave(r, m, false, o, b, xs + ss, n) == weave(r, m, false, o, b, xs, n),
+    decreases n,
+{
+    if n > 0 {
+        lemma_weave_said(r, m, o, b, xs, ss, n - 1);
+        assert((xs + ss)[n - 1] == xs[n - 1]);
+    }
+}
+
+/// ... each in its turn.
+#[verifier::spinoff_prover]
+proof fn lemma_weave_tail(r: LdRun, m: Map<PathId, Addr>, o: int, b: Seq<Act>, xs: Seq<Act>, ss: Seq<Act>, v: int)
+    requires
+        forall|n: int| 0 <= n < ss.len() ==> crate::h3_told::is_said(#[trigger] ss[n]),
+        0 <= v <= ss.len(),
+        stop(r, false, o, xs, xs.len() as int) == r.steps.len(),
+        weave(r, m, false, o, b, xs, xs.len() as int).len() > 0,
+    ensures
+        marks_in(xs + ss, false, xs.len() + v) == marks_in(xs, false, xs.len() as int),
+        weave(r, m, false, o, b, xs + ss, xs.len() + v) == weave(r, m, false, o, b, xs, xs.len() as int) + ss.take(v),
+    decreases v,
+{
+    let (n, len) = (xs.len() as int, r.steps.len() as int);
+    let w = weave(r, m, false, o, b, xs, n);
+    if v == 0 {
+        lemma_weave_said(r, m, o, b, xs, ss, n);
+        assert(w + ss.take(0) =~= w);
+    } else {
+        lemma_weave_tail(r, m, o, b, xs, ss, v - 1);
+        let x = ss[v - 1];
+        assert((xs + ss)[n + v - 1] == x);
+        assert(crate::h3_told::is_said(x));
+        assert(marks_of(x, false) == 0);
+        assert(marks_in(xs + ss, false, n + v) == marks_in(xs, false, n));
+        assert(stop(r, false, o, xs + ss, n + v - 1) == len);
+        assert(stop(r, false, o, xs + ss, n + v) == len);
+        assert(run_acts(r, m, len, len) =~= Seq::<Act>::empty());
+        let p = w + ss.take(v - 1);
+        assert(put(p, x) == p.push(x));
+        assert(p.push(x) =~= w + ss.take(v));
+        assert(p.push(x) + Seq::<Act>::empty() =~= p.push(x));
+    }
+}
+
+/// So the whole of them is what was woven, and they.
+proof fn lemma_woven_said(r: LdRun, m: Map<PathId, Addr>, o: int, b: Seq<Act>, xs: Seq<Act>, ss: Seq<Act>)
+    requires
+        forall|n: int| 0 <= n < ss.len() ==> crate::h3_told::is_said(#[trigger] ss[n]),
+        stop(r, false, o, xs, xs.len() as int) == r.steps.len(),
+        woven(r, m, false, o, b, xs).len() > 0,
+    ensures
+        woven(r, m, false, o, b, xs + ss) == woven(r, m, false, o, b, xs) + ss,
+{
+    let (n, len, v) = (xs.len() as int, r.steps.len() as int, ss.len() as int);
+    let w = weave(r, m, false, o, b, xs, n);
+    assert(run_acts(r, m, len, len) =~= Seq::<Act>::empty());
+    assert(w + Seq::<Act>::empty() =~= w);
+    assert(woven(r, m, false, o, b, xs) == w);
+    lemma_weave_tail(r, m, o, b, xs, ss, v);
+    assert(ss.take(v) =~= ss);
+    assert((xs + ss).len() == n + v);
+    let y = w + ss;
+    assert(y + Seq::<Act>::empty() =~= y);
+}
+
+/// The datagram's unit keeps what the views say (RFC 9002 §5, §6, A.7): from `view_all` of the view before and `all_held`, `view_all` of the acts
+/// that it wove. The unit's acts are those, with the path act where the connection is not where they say (`fits_run::roaded`).
+#[verifier::spinoff_prover]
+pub proof fn lemma_dg_next(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<SpecServer>, units: Seq<Unit>, i: int, c: ConnId)
+    requires
+        server_ok_run(h, cfg, run, units),
+        0 <= i < units.len(),
+        tps_as(led_of(run, units, i).0, ls),
+        tps_as(led_of(run, units, i + 1).0, ls),
+        led_of(run, units, i).0.who.contains_key(c),
+        run[i + 1].slots[c].q.h3s.conn.v_phase_spec() is Open,
+        dg_case(run, units, i, c),
+        ({
+            let j = led_of(run, units, i).0.who[c];
+            view_all(h, cfg, ls[j], whole_of(run, units, i)[j], run[i].slots[c].q.h3s.conn.ld.now_state(), run[i].slots[c].addrs)
+        }),
+        dg_of(cfg, ls, run, units, h, i, c).all_held(),
+    ensures
+        ({
+            let (w, w2) = (led_of(run, units, i).0, led_of(run, units, i + 1).0);
+            let j = w.who[c];
+            let (r, m) = (run[i + 1].slots[c].q.h3s.conn.ld, run[i + 1].slots[c].addrs);
+            let n = whole_of(run, units, i)[j].len() as int;
+            &&& w2.who.contains_key(c) && w2.who[c] == j
+            &&& exists|a: Seq<Act>|
+                {
+                    &&& whole_of(run, units, i + 1)[j] == #[trigger] crate::fits_run::roaded(run[i], run[i + 1], c, a, n)
+                    &&& view_all(h, cfg, ls[j], a, r.now_state(), m)
+                    &&& ledger(h, a, r, r.steps.len() as int, m)
+                }
+        }),
+{
+    hide(server_ok_run);
+    lemma_dg_of(h, cfg, ls, run, units, i, c);
+    let g = dg_of(cfg, ls, run, units, h, i, c);
+    let (w, w2) = (led_of(run, units, i).0, led_of(run, units, i + 1).0);
+    let j = w.who[c];
+    let ss = choose|ss: Seq<Act>| (forall|v: int| 0 <= v < ss.len() ==> crate::h3_told::is_said(#[trigger] ss[v]))
+        && whole_of(run, units, i + 1)[j] == crate::fits_run::roaded(run[i], run[i + 1], c, woven(g.r, g.m, false, g.o, g.b, #[trigger] (g.all() + ss)), g.b.len() as int);
+    lemma_dg_said(g, ss);
+    let a = woven(g.r, g.m, false, g.o, g.b, g.all() + ss);
+    assert(whole_of(run, units, i + 1)[j] == crate::fits_run::roaded(run[i], run[i + 1], c, a, g.b.len() as int));
+}
+
+/// `lemma_dg_views`, with the said acts after the entries'.
+#[verifier::spinoff_prover]
+proof fn lemma_dg_said(g: Dg, ss: Seq<Act>)
+    requires
+        g.runs(),
+        g.begun(),
+        g.all_held(),
+        log_ran(g.c, g.r, g.log, g.n0, g.now),
+        forall|n: int| 0 <= n < ss.len() ==> crate::h3_told::is_said(#[trigger] ss[n]),
+    ensures
+        ({
+            let a = woven(g.r, g.m, false, g.o, g.b, g.all() + ss);
+            &&& view_all(g.h, g.cfg, g.l, a, g.r.now_state(), g.m)
+            &&& ledger(g.h, a, g.r, g.r.steps.len() as int, g.m)
+        }),
+{
+    hide(tls::server::spec_on_crypto);
+    lemma_dg_views(g);
+    let a = woven(g.r, g.m, false, g.o, g.b, g.all());
+    lemma_woven_said(g.r, g.m, g.o, g.b, g.all(), ss);
+    assert forall|n: int| 0 <= n < ss.len() implies flat_act(#[trigger] ss[n]) by {
+        assert(crate::h3_told::is_said(ss[n]));
+    }
+    lemma_push_flats(g.h, g.cfg, g.l, a, ss, g.r.now_state(), g.r, g.r.steps.len() as int, g.m);
+}
+
 /// What the run says of view `i` and unit `i`.
 #[verifier::spinoff_prover]
 proof fn lemma_at_unit(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, i: int)

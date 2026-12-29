@@ -365,7 +365,7 @@ proof fn lemma_frame_steps(a: LdRun, b: LdRun, x: (PacketKind, SpecFrame), at: u
 
 /// An act that is no packet's, sends nothing and forgets no path.
 pub open spec fn flat_act(y: Act) -> bool {
-    y is Tls || y is Refused
+    y is Tls || y is Refused || crate::h3_told::is_said(y)
 }
 
 /// It keeps what the views say, the ledger and what else the entries carry.
@@ -398,6 +398,32 @@ proof fn lemma_push_flat(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, y: A
     lemma_mute_push(h, cfg, l, a, y, arbitrary());
     assert forall|k: PacketKind| s.v.space_gen[#[trigger] sp(k)] == 0 implies space_tab(h, c, k, s, m) by {
         lemma_flat_space(h, a, y, k, s, m);
+    }
+}
+
+/// ... and so do any number of them.
+pub proof fn lemma_push_flats(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, ys: Seq<Act>, s: LdState, r: LdRun, i: int, m: Map<PathId, Addr>)
+    requires
+        forall|n: int| 0 <= n < ys.len() ==> flat_act(#[trigger] ys[n]),
+        a.len() > 0,
+        view_all(h, cfg, l, a, s, m),
+        ledger(h, a, r, i, m),
+    ensures
+        view_all(h, cfg, l, a + ys, s, m),
+        ledger(h, a + ys, r, i, m),
+    decreases ys.len(),
+{
+    if ys.len() == 0 {
+        assert(a + ys =~= a);
+    } else {
+        let zs = ys.drop_last();
+        assert forall|n: int| 0 <= n < zs.len() implies flat_act(#[trigger] zs[n]) by {
+            assert(zs[n] == ys[n]);
+        }
+        lemma_push_flats(h, cfg, l, a, zs, s, r, i, m);
+        assert(flat_act(ys[ys.len() - 1]));
+        lemma_push_flat(h, cfg, l, a + zs, ys.last(), s, r, i, m);
+        assert(a + ys =~= (a + zs).push(ys.last()));
     }
 }
 

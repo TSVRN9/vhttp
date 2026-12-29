@@ -171,14 +171,17 @@ the `receive` that completes the handshake**: its refeed reads the path active a
 is not proved (a `Moved` event needs a 1-RTT packet or a NEW_CONNECTION_ID frame, and `rx_rec_ev_ok` alone excludes neither of an
 Initial or Handshake packet). Neither is of the pump of a kept datagram.
 
-Not done: `lemma_dg_views` has no caller, so `heard_kept` is still a premise. Next:
-- `runs` and `begun` of a server run's `receive`. `receive` takes no step of recovery before its entries (`rans::ran` is
-  `log_ran(a.ld, b.ld)`), so `c` is the history before the unit and `first()` the life's acts: `begun` is `view_all` and `ledger`
-  **at the view before**. Nothing proves `view_all` of a view: the run's induction (`paths_run`) carries the round trips only. It
-  has to carry `view_all` (the largest acknowledged and the undecided records of each space too) over every unit, the quiet ones
-  included, whose timer's loss passes decide packets (`lemma_all_idle` is for steps of no frame only; `paths_calm` keeps the round
-  trips alone).
-- the said acts and `Act::Path` after the entries, and `paths_run` calling it.
+`paths_heard` calls it from a run. `lemma_dg_of`: for a slot with its 1-RTT keys that hears a datagram on a path it has, no new path
+starting (`dg_case`), `server_ok_run` and `view_all` of the view before give `Dg::runs` and `Dg::begun` (`dg_of`). `lemma_dg_next`:
+with `Dg::all_held` (a premise), the unit's acts are `fits_run::roaded` of acts `a` with `view_all` and `ledger` at the view after.
+So of this case what is open is the path act (`a` has `view_all`; the life's acts are `a` with `Act::Path` where the connection did not
+follow) and `all_held`.
+
+Not done: `lemma_dg_next` has no caller, so `heard_kept` is still a premise. Next:
+- `view_all` at every view. Its premise is at the view before the unit, and `paths_run`'s induction carries the round trips only. It has
+  to carry `view_all` over every unit, the quiet ones included, whose timer's loss passes decide packets (`lemma_all_idle` is for steps
+  of no frame only; `paths_calm` keeps the round trips alone).
+- `view_all` over `Act::Path`, and `paths_run` calling it.
 - `Pump`'s `Persist` and `Dropped` (the pump of a kept datagram); a datagram that brings a new path (`paths_walk::no_path`);
   `settled`, `all_verdicts`, `waits` and `nears` over several paths.
 
@@ -191,7 +194,7 @@ acts' (`rtt_view`), each path's bytes in flight are theirs and an address with n
   the round trips (`rtt_kept_at`: of a slot open after unit `i`, told before it). **This is what is open of the round trip.** The walk
   (`paths_walk`, `paths_view`) is the middle of the datagram's case, and takes the road hypothesis
   (`m[w] == current_path(acts before the datagram)`, row mm-path-act) and `paths_walk::frames_told`; neither is a premise of the run lemma
-  yet, because `paths_unit::lemma_dg_views`, which calls the walk, has no caller.
+  yet, because `paths_heard::lemma_dg_next`, which calls the walk from a run, has no caller: it wants `view_all` of the view before.
 - `lasting_views`: step 6's `all_lasting` at each view (not discharged: `paths_lasting::lemma_tab_step_lasting` has no induction over it).
 - `paths_fits_run::told_views`: the windows, which branch phase-cl-recpaths3 proves (since f2f3a7c1e it is `windows_told`: `cwnd` only,
   not `paths_home::same_cwnd`, so `paths_told` itself is not concluded).
