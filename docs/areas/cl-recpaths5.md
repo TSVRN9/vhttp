@@ -111,6 +111,11 @@ changes to quic and `gone.rs` (seen by `dev.sh` with them reverted to a86a06318)
 At `lemma_held_bare`: `quick.sh` on `shell/{gone_paths,gone_paths_took}` (seed 0); the lemma by `dev.sh` on seeds 0-4; `cargo test
 --workspace`; textgate, comment_gate.
 
+At 96e60ba76 (road_held, births, road_upto's split): `quick.sh` on the modules changed and their direct users (the quictls modules,
+`quic/{h3s_send,h3s_own,h3_server_api,conn::cids}`, `shell/{road_upto,road_held,amps,compose,heard_step,replies,wake,gone_paths,
+gone_paths_took,roads,away,amps_named,paths_born}`) on seeds 0-4; `cargo test --workspace`; textgate, comment_gate (both at cc55bfe45,
+which differs by one verifier attribute). Later commits add docs and `road_units.rs`, not yet in lib.rs.
+
 ## The round-trip step (`shell/rtts_step.rs`)
 
 `rtts_step::lemma_rtts_step` gives `rtts_step` from `server_ok_run`, `tps_as` of the last view, `quiet_windows_upto` and
