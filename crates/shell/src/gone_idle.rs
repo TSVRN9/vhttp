@@ -17,6 +17,7 @@ use crate::gone_closed::{closed_by_server, closed_by_packet};
 use crate::gone_still::closed_after;
 use crate::gone_stop::closed_by_stop;
 use crate::gone_held::closed_held;
+use crate::gone_lead::closed_led;
 use crate::gone_tls::closed_by_tls;
 use crate::gone::*;
 use crate::gone_lift::{lemma_lift_from, lift_from};
@@ -51,7 +52,8 @@ pub open spec fn gone_else_unasked(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<
 /// packet it took (`closed_by_packet`) nor by a close of ours (`closed_by_server`, and `closed_by_stop` after a packet that did not end it),
 /// nor by a handshake TLS failed (`closed_by_tls`) or the first packet of its first datagram (`closed_at_birth`), and it was no close the
 /// amplification limit held back (`closed_held`), nor one of ours after a packet that was an
-/// application's close or left the probe timeout no shorter, to a proved client or gone at the packet's time (`closed_after`)
+/// application's close or left the probe timeout no shorter, to a proved client or gone at the packet's time (`closed_after`), nor one
+/// after a packet that was not the first of its datagram, the later ones up to it without ACK frames (`closed_led`)
 /// (carryover e5-deadlines). The reasons are
 /// `gone_pn`'s: numbers used up are `master::spent`, and the client's asking us to retire connection IDs is none. A path that failed is
 /// none either: a connection to one address never asks it (`gone_unasked`).
@@ -59,7 +61,7 @@ pub open spec fn gone_excused(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>,
     ||| !(exists|x: Addr| #[trigger] one_address(h, l, x))
     ||| gone_else_unasked(h, cfg, l, a, at) && !closed_by_packet(h, cfg, l, a, at) && !closed_by_server(h, cfg, l, a, at)
         && !closed_by_stop(h, cfg, l, a, at) && !closed_by_tls(h, cfg, l, a, at) && !closed_held(h, cfg, l, a, at)
-        && !closed_at_birth(h, cfg, l, a, at) && !closed_after(h, cfg, l, a, at)
+        && !closed_at_birth(h, cfg, l, a, at) && !closed_after(h, cfg, l, a, at) && !closed_led(h, cfg, l, a, at)
 }
 
 /// What the clock facts of a life need: it began with a packet, and its clock reads are reads, after that datagram and in order.
@@ -736,6 +738,12 @@ pub proof fn lemma_gone_timed(h: Seq<Ev>, cfg: SpecConfig, y: Story, j: int)
                 lemma_whole_clocked(h, ts[j], m);
             }
             crate::gone_still::lemma_gone_after(h, cfg, m, x);
+        } else if closed_led(h, cfg, m, m.acts.drop_last(), m.acts.last()->Gone_at) {
+            assert(clocked(h, m)) by {
+                reveal(same_life);
+                lemma_whole_clocked(h, ts[j], m);
+            }
+            crate::gone_lead::lemma_gone_led(h, cfg, run, units, ts, ls, j, x);
         } else if closed_at_birth(h, cfg, m, m.acts.drop_last(), m.acts.last()->Gone_at) {
             assert(clocked(h, m)) by {
                 reveal(same_life);

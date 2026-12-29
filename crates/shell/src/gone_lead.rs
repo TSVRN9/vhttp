@@ -483,7 +483,6 @@ proof fn lemma_led_call(h: Seq<Ev>, cfg: SpecConfig, l: Life, q: Seq<Act>, y: Ac
         first_ended(h, cfg, l, q, y, s, n, now),
         led_pto(h, cfg, l, q, y, n),
 {
-    hide(tp_is);
     crate::heard_step::lemma_receive_rx(s.q, d, 0, now, rnd, n.q, ev);
     assert(log_ext(s.q.log, n.q.log)) by {
         reveal(crate::heard_step::rx_stepped);
@@ -583,6 +582,38 @@ proof fn lemma_led_shape(h: Seq<Ev>, old: SpecServer, unit: Unit, new: SpecServe
         }
         lemma_in_before(old.hist, w.ls[j].acts, v);
     }
+    lemma_led_acts(h, a, b, ys, ss, len, v, u, at, x);
+    if unit is Datagram {
+        assert(b.skip(len).len() == b.len() - len && (ys + ss).len() == ys.len() + ss.len());
+        assert(b.skip(len)[0] == b[len] && (ys + ss)[0] == ys[0]);
+    }
+    ys
+}
+
+/// ... of the unit's acts `ys` and what HTTP/3 did, `ss`: the places of the packets, no datagram sent, all at the client's address.
+#[verifier::spinoff_prover]
+proof fn lemma_led_acts(h: Seq<Ev>, a: Seq<Act>, b: Seq<Act>, ys: Seq<Act>, ss: Seq<Act>, len: int, v: int, u: int, at: int, x: Addr)
+    requires
+        led_blind(h, a, v, u, x),
+        b.is_prefix_of(a),
+        0 <= len <= u < b.len(),
+        b.skip(len) == ys + ss,
+        forall|t: int| 0 <= t < ss.len() ==> is_said(#[trigger] ss[t]),
+        forall|t: int| 0 <= t < ys.len() ==> (#[trigger] ys[t]) is Tls || dgram_of(ys[t]) == Some(at),
+        homebody(h, b, x),
+    ensures
+        0 <= u - len < ys.len(),
+        dgram_of(a[v]) == Some(at),
+        v <= len && v < u,
+        forall|t: int| len <= t < b.len() ==> !((#[trigger] b[t]) is Sent),
+        forall|t: int| 0 <= t <= u - len ==> (#[trigger] ys[t]) is Opened,
+        v == len ==> forall|t: int| 0 < t <= u - len ==> ackless_act(#[trigger] ys[t]),
+        forall|t: int| u - len < t < ys.len() ==> !heard_act(#[trigger] ys[t]),
+        forall|t: int| 0 <= t < ys.len() ==> home_act(h, #[trigger] ys[t], x),
+{
+    assert(0 < v < u) by {
+        reveal(led_blind);
+    }
     lemma_led_places(h, a, b, ys, ss, len, v, u, at, x);
     assert(b.skip(len).len() == b.len() - len && (ys + ss).len() == ys.len() + ss.len());
     assert forall|t: int| len <= t < b.len() implies !((#[trigger] b[t]) is Sent) by {
@@ -593,10 +624,6 @@ proof fn lemma_led_shape(h: Seq<Ev>, old: SpecServer, unit: Unit, new: SpecServe
         reveal(homebody);
         assert(home_act(h, b[len + t], x));
     }
-    if unit is Datagram {
-        assert(b.skip(len)[0] == b[len] && (ys + ss)[0] == ys[0]);
-    }
-    ys
 }
 
 /// The unit that ended the connection of slot `c`, of life `j`, by the life's last datagram, which it took: acts `v` to `u`.
@@ -629,12 +656,6 @@ proof fn lemma_led_unit(h: Seq<Ev>, cfg: SpecConfig, l: Life, old: SpecServer, u
         first_ended(h, cfg, l, fs[j], moved(fs[j], w2.ls[j].acts[v]), old.slots[c], new.slots[c], old.last_now),
         led_pto(h, cfg, l, fs[j], moved(fs[j], w2.ls[j].acts[v]), new.slots[c]),
 {
-    hide(counts_seen);
-    hide(first_ended);
-    hide(led_pto);
-    hide(stayed);
-    hide(tls);
-    hide(home_act);
     let ys = lemma_led_shape(h, old, unit, new, w, w2, c, j, x, a, v, u);
     let (len, at, rd) = (w.ls[j].acts.len() as int, heard_at(old, unit, w, c), draw_ix(old.hist));
     match unit {
@@ -687,8 +708,6 @@ proof fn lemma_led_unit_dgram(h: Seq<Ev>, cfg: SpecConfig, l: Life, old: SpecSer
         first_ended(h, cfg, l, fs[j], moved(fs[j], w2.ls[j].acts[w.ls[j].acts.len() as int]), old.slots[c], new.slots[c], old.last_now),
         led_pto(h, cfg, l, fs[j], moved(fs[j], w2.ls[j].acts[w.ls[j].acts.len() as int]), new.slots[c]),
 {
-    hide(first_ended);
-    hide(led_pto);
     let (s, n) = (old.slots[c], new.slots[c]);
     let (len, b) = (w.ls[j].acts.len() as int, w2.ls[j].acts);
     lemma_unit_rec(h, old, unit, new, w, w2, c);
@@ -948,7 +967,6 @@ proof fn lemma_led_run(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units:
         led_of(run, units, m + 1).0.ls[j].acts.is_prefix_of(ts[j].acts.drop_last()),
         led_pto(h, cfg, ls[j], whole_of(run, units, m)[j], moved(whole_of(run, units, m)[j], ts[j].acts.drop_last()[v]), run[m + 1].slots[c]),
 {
-    hide(server_ok_run);
     reveal(lift_from);
     lemma_told_run(h, cfg, run, units, ts);
     let a = ts[j].acts.drop_last();
@@ -998,13 +1016,12 @@ proof fn lemma_led_say(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units:
         0 <= m < units.len(),
         run[m].slots.contains_key(c) && run[m + 1].slots.contains_key(c),
         !(run[m + 1].slots[c].q.h3s.conn.v_phase_spec() is Open),
-        whole_of(run, units, m)[j].len() > 0 && time_of(h, whole_of(run, units, m)[j]) == run[m].last_now,
+        time_of(h, whole_of(run, units, m)[j]) == run[m].last_now,
         !(units[m] is Observe),
     ensures
         ended_first(h, cfg, run, units, l, m, c, j, a[v]),
 {
     hide(server_ok_run);
-    hide(first_ended);
     lemma_ender_whole(h, cfg, run, units, m, c, j);
     lemma_unit_of(h, cfg, run, units, m);
     lemma_quiet_now(run[m], units[m], run[m + 1]);
@@ -1069,7 +1086,6 @@ proof fn lemma_led_why(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units:
     ensures
         lasted_whole(h, cfg, ls[j], ls[j].acts.drop_last(), n + 1) || kept_or_why(h, cfg, ls[j], ls[j].acts.drop_last(), run[i].hist.len() as int),
 {
-    hide(server_ok_run);
     let (a, g) = (ts[j].acts.drop_last(), ls[j].acts.drop_last());
     assert(server_ok_run(h, cfg, run, units) && strip(a) == strip(g) && starts(g) && a == led_of(run, units, i).0.ls[j].acts && 0 <= i < units.len()
         && run[i].slots.contains_key(c) && run[i].slots[c].q.h3s.conn.v_phase_spec() is Closed && led_of(run, units, i).0.who.contains_key(c)
@@ -1122,7 +1138,6 @@ proof fn lemma_led_took(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units
     ensures
         lasted_whole(h, cfg, ls[j], ls[j].acts.drop_last(), n + 1),
 {
-    hide(server_ok_run);
     reveal(lift_from);
     lemma_told_run(h, cfg, run, units, ts);
     lemma_first_before(h, cfg, run, units, m, i, c, j, v);
@@ -1145,7 +1160,6 @@ proof fn lemma_led_ending(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, uni
     ensures
         lasted_whole(h, cfg, ls[j], ls[j].acts.drop_last(), n + 1) || kept_or_why(h, cfg, ls[j], ls[j].acts.drop_last(), run[i].hist.len() as int),
 {
-    hide(server_ok_run);
     lemma_led_run(h, cfg, run, units, ts, ls, j, x, i, c, m, v, u);
     lemma_unstranded(h, cfg, run, units, ts, ls, j, x, i, c, m);
     lemma_took_why(h, cfg, run, units, ts, ls, j, x, i, c, m, v);
@@ -1201,7 +1215,6 @@ proof fn lemma_led_cases(h: Seq<Ev>, cfg: SpecConfig, m: Life, n: int, s: int, x
     ensures
         gone_ok(h, cfg, m, m.acts.drop_last()),
 {
-    hide(ending);
     reveal(led_last);
     let (a, at) = (m.acts.drop_last(), m.acts.last()->Gone_at);
     assert(ending(h, cfg, m, a.take(s + 1)));
@@ -1247,6 +1260,7 @@ pub open spec fn led_last_to(a: Seq<Act>, n: int, s: int) -> bool {
     &&& forall|i: int| n < i <= s ==> (#[trigger] a[i]) is Opened && ackless_act(a[i])
 }
 
+#[verifier::spinoff_prover]
 proof fn lemma_led_same(h: Seq<Ev>, cfg: SpecConfig, m: Life, a: Seq<Act>, n: int, s: int, x: Addr)
     requires
         homebody(h, a, x),
@@ -1257,6 +1271,7 @@ proof fn lemma_led_same(h: Seq<Ev>, cfg: SpecConfig, m: Life, a: Seq<Act>, n: in
         time_of(h, a.take(s + 1)) == time_of(h, a.take(n + 1)),
     decreases s - n,
 {
+    hide(kept_for);
     // the later packets leave the round trip and the clock as the first left them (RFC 9002 §5)
     if s > n {
         let b = a.take(s);
