@@ -108,3 +108,7 @@ code changed.
 
 Checked at 070c9e067 (timely close to an unproved client): `shell/{gone_still,gone_closed,gone_stop,gone_idle,act_ok}`,
 `cargo test --workspace`, the cheap gates. Not run: a crate whole, ct-check.
+
+Checked at 6a236a556 (late held close of choice): whole `quic` and `quictls` by `quick.sh` (seed 0, its agent), the shell users of the
+restated contracts, `cargo test --workspace`, the cheap gates (`carryovers` red on the `cl-asleep2` roadmap row, as at the base). Not run:
+the whole `shell`, five seeds, ct-check.
