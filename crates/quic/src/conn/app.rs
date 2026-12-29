@@ -247,7 +247,7 @@ impl Connection {
                     assert forall|k: PacketKind| later(#[trigger] self.rs_term(k), now) by {
                         assert(later(o.rs_term(k), now));
                     }
-                    assert forall|q: PathId| #[trigger] self.paths.has(q) && timed(self.paths.path(q)) implies now < expiry(self.paths.path(q), self.pto_spec()) by {
+                    assert forall|q: PathId| #[trigger] self.paths.has(q) && timed(self.paths.path(q)) implies now < expiry(self.paths.path(q)) by {
                         assert(o.paths.has(q) && timed(o.paths.path(q)));
                     }
                     assert(self.timers_later(now));
