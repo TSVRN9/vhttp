@@ -63,6 +63,18 @@ pub open spec fn reset_so(old: SpecConn, new: SpecConn, t: Seq<u8>) -> bool {
     &&& new.v_phase_spec() is Draining && !(old.v_phase_spec() is Draining) ==> crate::rfc_tokens::token_told(old.rx_log, t)
 }
 
+/// A reset that moves the end of a closing connection is refused, whichever way and whenever it comes (RFC 9000 §10.2.2, quoted at
+/// `lifecycle::shut_went`; docs/rca/2026-12-28-reset-moved-the-end.md).
+pub proof fn lemma_reset_moves_end_rejects(old: SpecConn, new: SpecConn, t: Seq<u8>, now: u64)
+    requires
+        old.v_phase_spec() is Closing,
+        new.v_phase_spec() is Draining,
+        new.lc.lc.deadline_spec() != old.lc.lc.deadline_spec(),
+    ensures
+        !crate::api_spec::conn_step::conn_step_on_reset_candidate(old, new, t, now),
+{
+}
+
 /// An open connection looks for no other token.
 pub proof fn lemma_reset_told(v: SpecConn, t: Seq<u8>)
     requires

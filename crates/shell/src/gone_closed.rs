@@ -30,7 +30,7 @@ pub open spec fn closed_by_packet(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<A
 /// ... act `s` of `a` is that packet.
 pub open spec fn packet_close_at(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, at: int, s: int) -> bool {
     &&& took_last(a, s) && ending(h, cfg, l, a.take(s + 1))
-    &&& !(token_came(h, a, at) && !was_reset(a)) && !asked_ever(h, a)
+    &&& !asked_ever(h, a)
     &&& forall|k: PacketKind| #[trigger] count_of(pkts(h, a), k) < spent_count(k)
     &&& forall|i: int| 0 <= i <= s ==> !ending(h, cfg, l, #[trigger] a.take(i + 0))
 }
@@ -44,13 +44,13 @@ pub open spec fn closed_by_server(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<A
 /// ... act `s` of `a` is that datagram.
 pub open spec fn server_close_at(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, at: int, s: int) -> bool {
     &&& spoke_last(a, s)
-    &&& closed_by_us(h, a) is Some && !unproved(a) && !(token_came(h, a, at) && !was_reset(a)) && !asked_ever(h, a)
+    &&& closed_by_us(h, a) is Some && !unproved(a) && !asked_ever(h, a)
     &&& forall|k: PacketKind| #[trigger] count_of(pkts(h, a), k) < spent_count(k)
     &&& forall|i: int| 0 <= i <= s ==> !ending(h, cfg, l, #[trigger] a.take(i + 0))
 }
 
 /// `end_at` tells of the first acts after which the connection was ending.
-proof fn lemma_end_first(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, m: int)
+pub(crate) proof fn lemma_end_first(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, m: int)
     requires
         0 < m <= a.len(),
         ending(h, cfg, l, a.take(m)),
@@ -121,7 +121,7 @@ proof fn lemma_by_lasted_for(h: Seq<Ev>, cfg: SpecConfig, m: Life, a: Seq<Act>, 
 
 /// The end is over: the clause's first ground.
 #[verifier::spinoff_prover]
-proof fn lemma_over(h: Seq<Ev>, cfg: SpecConfig, m: Life, a: Seq<Act>, t: int)
+pub(crate) proof fn lemma_over(h: Seq<Ev>, cfg: SpecConfig, m: Life, a: Seq<Act>, t: int)
     requires
         end_at(h, cfg, m, a, false) == Some(t),
         t <= time_of(h, a),
@@ -160,7 +160,7 @@ pub(crate) proof fn lemma_same_kept(h: Seq<Ev>, cfg: SpecConfig, m: Life, a: Seq
 
 /// ... or by the round trip as it was after that packet's datagram, which is no shorter (`lasted_at`).
 #[verifier::spinoff_prover]
-proof fn lemma_by_lasted_at(h: Seq<Ev>, cfg: SpecConfig, m: Life, a: Seq<Act>, s: int, n: int)
+pub(crate) proof fn lemma_by_lasted_at(h: Seq<Ev>, cfg: SpecConfig, m: Life, a: Seq<Act>, s: int, n: int)
     requires
         0 < s < n <= a.len(),
         a[s] is Opened,
@@ -237,7 +237,7 @@ proof fn lemma_last_open(h: Seq<Ev>, cfg: SpecConfig, m: Life, a: Seq<Act>, s: i
 }
 
 /// The first acts of those before `Gone` are no later than all of them.
-proof fn lemma_no_later(h: Seq<Ev>, m: Life, n: int, k: int)
+pub(crate) proof fn lemma_no_later(h: Seq<Ev>, m: Life, n: int, k: int)
     requires
         one_clock(h),
         clocked(h, m),

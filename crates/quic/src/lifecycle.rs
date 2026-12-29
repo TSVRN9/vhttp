@@ -175,29 +175,49 @@ pub open spec fn restarted(d: Option<u64>, d2: Option<u64>, t: u64, t2: u64, q: 
     exists|s: u64, r: u64| t <= s <= t2 && q2 <= r <= q && d2 == Some(#[trigger] restart_at(d, s, r))
 }
 
+//= https://www.rfc-editor.org/rfc/rfc9000#section-10.2.2
+//# In this case, the draining state
+//# ends when the closing state would have ended.
 /// The connection's clock and phase never go back, and the closing or draining period has its end fixed when it begins, after that moment
 /// (an end past the clock's range stands at `u64::MAX`) and at least three times the PTO (`q`, then `q2`) later, which does not grow once the
 /// connection is not open. One thing moves a fixed end: the first send (`n`, the closes sent, goes from 0) of a close that the server need not
 /// make (`ch`, `by_choice`), which restarts the period from that send (`restarted`; RFC 9000 §10.2, "at least"). Transitive.
+/// A closing connection that drains keeps the end it has (§10.2.2): the end moves on the way only by that restart, which a later drain keeps.
 pub open spec fn shut_went(p: Phase, d: Option<u64>, t: u64, q: u64, n: nat, ch: bool, p2: Phase, d2: Option<u64>, t2: u64, q2: u64, n2: nat,
     ch2: bool) -> bool {
     &&& t <= t2
     &&& phase_le(p, p2)
-    &&& p2 is Closing || p2 is Draining ==> if p2 == p {
-        d2 == d || p2 is Closing && ch2 && n == 0 && n2 > 0 && restarted(d, d2, t, t2, q, q2)
-    } else {
+    &&& p2 is Closing || p2 is Draining ==> if p is Open {
         d2 matches Some(x) && (t < x || x == u64::MAX) && x >= spec_sat_add(t, spec_sat3(q2))
+    } else {
+        (p2 != p ==> d2 is Some) && (d2 == d || p is Closing && ch2 && n == 0 && n2 > 0 && restarted(d, d2, t, t2, q, q2))
     }
     &&& (p2 is Closing || p2 is Draining) && !(p is Open) ==> q2 <= q
-    &&& p is Closing && p2 is Closing ==> n <= n2 && ch == ch2
+    &&& (p is Closing || p is Draining) && (p2 is Closing || p2 is Draining) ==> n <= n2 && ch == ch2
 }
 
 //= https://www.rfc-editor.org/rfc/rfc9000#section-10.2
 //# These states SHOULD persist for at least three times the current PTO
 //# interval as defined in [QUIC-RECOVERY].
-/// The closing or draining period that began in a call at `t2`, with the PTO `q2`, ends later than that, by three times the PTO at least.
-pub open spec fn shut_now(p: Phase, p2: Phase, d2: Option<u64>, t2: u64, q2: u64) -> bool {
-    (p2 is Closing || p2 is Draining) && p2 != p ==> (d2 matches Some(x) && (t2 < x || x == u64::MAX) && x >= spec_sat_add(t2, spec_sat3(q2)))
+/// The closing or draining period that began in a call at `t2`, with the PTO `q2`, ends later than that, by three times the PTO at least; one that
+/// had begun before, with its end at `d`, ends then still (§10.2.2, quoted at `shut_went`).
+pub open spec fn shut_now(p: Phase, d: Option<u64>, p2: Phase, d2: Option<u64>, t2: u64, q2: u64) -> bool {
+    (p2 is Closing || p2 is Draining) && p2 != p ==> if p is Open {
+        d2 matches Some(x) && (t2 < x || x == u64::MAX) && x >= spec_sat_add(t2, spec_sat3(q2))
+    } else {
+        d2 == d && d2 is Some
+    }
+}
+
+/// What both refuse: a closing connection that a call which sends no close drains to another end, later or sooner
+/// (docs/rca/2026-12-28-reset-moved-the-end.md).
+pub proof fn lemma_moved_end_rejects(d: Option<u64>, t: u64, q: u64, n: nat, ch: bool, d2: Option<u64>, t2: u64, q2: u64, ch2: bool)
+    requires
+        d2 != d,
+    ensures
+        !shut_went(Phase::Closing, d, t, q, n, ch, Phase::Draining, d2, t2, q2, n, ch2),
+        !shut_now(Phase::Closing, d, Phase::Draining, d2, t2, q2),
+{
 }
 
 /// The idle timer `i` after a datagram at `now`: it restarts if a packet of it was `processed` (RFC 9000 §10.1).
@@ -640,7 +660,11 @@ impl Lifecycle {
         }
     }
 
-    /// Enter the draining state (a CONNECTION_CLOSE was received); from Open or Closing.
+    //= https://www.rfc-editor.org/rfc/rfc9000#section-10.2.2
+    //# In this case, the draining state
+    //# ends when the closing state would have ended.
+    /// Enter the draining state (a CONNECTION_CLOSE or a stateless reset was received): from Open for three times the PTO, from Closing until the
+    /// end that the closing state had.
     pub fn enter_draining(&mut self, now: u64, pto_us: u64)
         requires
             old(self).wf(),
@@ -648,9 +672,14 @@ impl Lifecycle {
             final(self).wf(),
             final(self).may_spec() == old(self).may_spec(),
             phase_le(old(self).phase_spec(), final(self).phase_spec()),
-            (old(self).phase_spec() is Open || old(self).phase_spec() is Closing) ==> {
+            old(self).phase_spec() is Open ==> {
                 &&& final(self).phase_spec() == Phase::Draining
                 &&& final(self).deadline_spec() == Some(spec_sat_add(now, spec_sat3(pto_us)))
+            },
+            old(self).phase_spec() is Closing ==> {
+                &&& final(self).phase_spec() == Phase::Draining
+                &&& final(self).deadline_spec() == old(self).deadline_spec()
+                &&& final(self).deadline_spec() is Some
             },
             !(old(self).phase_spec() is Open || old(self).phase_spec() is Closing) ==> {
                 &&& final(self).phase_spec() == old(self).phase_spec()
@@ -661,9 +690,12 @@ impl Lifecycle {
             amp_ok(final(self).budget_trace()),
     {
         match self.phase {
-            Phase::Open | Phase::Closing => {
+            Phase::Open => {
                 self.phase = Phase::Draining;
                 self.deadline = Some(sat_add(now, sat3(pto_us)));
+            },
+            Phase::Closing => {
+                self.phase = Phase::Draining;
             },
             _ => {},
         }
