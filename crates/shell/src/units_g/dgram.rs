@@ -39,12 +39,13 @@ use super::tail_view::{lemma_slot_at, lemma_slots_at};
 use byteq::budget::{tick, Budget};
 use byteq::capvec::CapVec;
 use quic::admission::{initial_parts, retry_params, InitialParts};
-#[cfg(verus_keep_ghost)]
 use quic::admission::RetryKey;
 use quic::api::p10a::AdmissionApi;
 use quic::api_spec::p10a::{Admission, Token};
 #[cfg(verus_keep_ghost)]
 use quic::api_spec::p10a::{initial_of, token_check, token_view, tp_for};
+#[cfg(verus_keep_ghost)]
+use quic::api_spec::p10a::{retry_stamp, retry_token, retry_ttl_us, rfc_retry_packet};
 use quic::h3s_event::AppEvent;
 use quic::api::route::RouteApi;
 use quic::route::table::past_token;
@@ -54,6 +55,8 @@ use quic::conn::RAND_LEN;
 use quic::path::MAX_PATHS;
 #[cfg(verus_keep_ghost)]
 use quic::route::SpecTable;
+#[cfg(verus_keep_ghost)]
+use quic::route::find_key;
 use quic::route::{ConnId, Route, MAX_CONNS};
 use quic::tp::TransportParams;
 use quictls::api::QuicServerApi;
@@ -656,6 +659,79 @@ proof fn lemma_refused_hist(h: Seq<Ev>, recv: Ev, now: u64, to: Addr, bytes: Seq
     r
 }
 
+/// The Retry key's cap, out of the calls'.
+proof fn lemma_retry_capped<'a, S: QsNeeds<'a>, R: RouteApi>()
+    ensures
+        calls_capped::<S, R>() ==> RetryKey::capped(),
+{
+}
+
+/// What the draw in `pool` gives the Retry for `d`: the DCID and the drawn SCID are no connection's. Opaque: beside
+/// `retry_go`'s `requires`, its parts run the solver out.
+#[verifier::opaque]
+pub open spec fn retry_drawn(v: SpecServer, d: Seq<u8>, pool: Seq<u8>) -> bool {
+    &&& d.len() >= quic::codes::MIN_INITIAL_DATAGRAM
+    &&& v.slots.dom().len() <= MAX_CONNS
+    &&& unissued(v, initial_of(d)->Some_0.0)
+    &&& retry_scid(rand_of(pool)) != initial_of(d)->Some_0.0
+    &&& find_key(v.route.cids, retry_scid(rand_of(pool))) is None
+    &&& unissued(v, retry_scid(rand_of(pool)))
+}
+
+/// A pool's length and the Retry's SCID in it, apart from the body that asks them: proved beside `retry_go`'s
+/// `requires`, they run the solver out.
+proof fn lemma_pool_len(p: Pool)
+    ensures
+        p@.len() == RAND_POOL,
+        p.open@.len() >= 8,
+        p.open@.subrange(0, 8) == retry_scid(rand_of(p@)),
+{
+    assert(p.open@.subrange(0, 8) =~= retry_scid(rand_of(p@)));
+}
+
+/// The Retry sent: its history is `retry_sent`, so the step is `dispatch_ok` and `admitted_ok`. Apart from `retry_go`, whose
+/// body these facts do not fit beside.
+#[verifier::spinoff_prover]
+proof fn lemma_retry_done(v0: SpecServer, s1: SpecServer, d: Seq<u8>, from: Addr, now: u64, pool: Seq<u8>, pkt: Seq<u8>, ok: bool)
+    requires
+        shell_route(v0, d, from) == quic::route::SpecRoute::NewInitial,
+        initial_of(d) matches Some(ids) && ids.0.len() <= 20 && ids.1.len() <= 20,
+        !v0.stop,
+        initial_adm(v0, d, from, now) is Retry,
+        retry_drawn(v0, d, pool),
+        pkt.len() <= 132,
+        pkt == rfc_retry_packet(
+            initial_of(d)->Some_0.1,
+            retry_scid(rand_of(pool)),
+            retry_token(v0.cfg.retry_key, (retry_stamp(now) + retry_ttl_us()) as u64, from.b@, initial_of(d)->Some_0.0),
+            initial_of(d)->Some_0.0,
+        ),
+        s1 == (SpecServer {
+            hist: v0.hist.push(Ev::Recv { now, from, bytes: d }).push(Ev::Sent { now, to: from, bytes: pkt, ok }),
+            ..v0
+        }),
+    ensures
+        dispatch_ok(v0, d, from, now, rand_of(pool), s1),
+        admitted_ok(v0, s1),
+{
+    hide(token_check);
+    hide(initial_adm);
+    hide(shell_route);
+    hide(accepted);
+    hide(refused_sent);
+    hide(accept_refused);
+    hide(holds_id);
+    hide(rfc_retry_packet);
+    hide(retry_token);
+    reveal(retry_drawn);
+    let recv = v0.hist.push(Ev::Recv { now, from, bytes: d });
+    assert(s1.hist.take(recv.len() as int) =~= recv);
+    assert(s1.hist.len() == recv.len() + 1);
+    assert(units_frame(v0, s1, None) && s1.slots == v0.slots);
+    assert(retry_sent(v0, d, from, now, rand_of(pool), s1));
+    reveal(shell_route);
+}
+
 /// The close built and sent: what `refuse_initial` sends, apart from the table's state.
 fn send_refusal<I: Io>(
     dcid: Vec<u8>,
@@ -678,6 +754,60 @@ fn send_refusal<I: Io>(
         final(b).asked() <= old(b).asked() + 0x8000,
 {
     let out = refusal(dcid, scid, stale, Tracked(b));
+    let pkt = out.as_slice();
+    let ok = io.send(pkt, from);
+    (Ghost(pkt@), ok)
+}
+
+/// The Retry built and sent: what `retry_go` sends, apart from the table's state (RFC 9000 §17.2.5).
+fn send_retry<I: Io>(
+    adm: &RetryKey,
+    p: &InitialParts,
+    rnd: &Pool,
+    from: Addr,
+    now: u64,
+    io: &mut I,
+    Tracked(b): Tracked<&mut Budget>,
+) -> (r: (Ghost<Seq<u8>>, bool))
+    requires
+        adm.wf(),
+        p.dcid@.len() <= 20 && p.scid@.len() <= 20,
+        old(b).n() >= quic::api::cost::x_conn(256) + 0x100,
+    ensures
+        kept(*old(io), *final(io)),
+        final(io).seen().only_sent(old(io).seen()),
+        final(io).seen().sent == old(io).seen().sent.push(went(from, r.0@, r.1)),
+        r.0@ == rfc_retry_packet(
+            p.scid@,
+            retry_scid(rand_of(rnd@)),
+            retry_token(adm.key(), (retry_stamp(now) + retry_ttl_us()) as u64, from.b@, p.dcid@),
+            p.dcid@,
+        ),
+        r.0@.len() <= 132,
+        old(b).n() - final(b).n() <= quic::api::cost::x_conn(256) + 0x100,
+        RetryKey::capped() ==> final(b).asked() <= old(b).asked() + m_retry() + 0x84,
+{
+    proof {
+        lemma_pool_len(*rnd);
+    }
+    let scid = slice_subrange(array_as_slice(&rnd.open), 0, 8);
+    let n = 65 + p.scid.len() + 8 + p.dcid.len() + 19;
+    tick(Tracked(b), (n + 1) as u64);
+    proof {
+        b.ask(n as nat);
+    }
+    let mut out: CapVec<u8> = CapVec::new(n);
+    // the last time whose expiry a u64 holds (`retry_stamp`)
+    let at = if now <= u64::MAX - 10_000_000 {
+        now
+    } else {
+        u64::MAX - 10_000_000
+    };
+    adm.retry(p.scid.as_slice(), scid, p.dcid.as_slice(), from.b.as_slice(), at, &mut out, Tracked(b));
+    proof {
+        out.lemma_wf();
+        assert(Seq::<u8>::empty() + out@ =~= out@);
+    }
     let pkt = out.as_slice();
     let ok = io.send(pkt, from);
     (Ghost(pkt@), ok)
@@ -1381,7 +1511,7 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
         r
     }
 
-    /// The close's receive and send in the history, the table as it was.
+    /// The receive and the send of an answer to an Initial (a close or a Retry) in the history, the table as it was.
     #[verifier::spinoff_prover]
     fn record_refusal(&mut self, Ghost(d): Ghost<Seq<u8>>, from: Addr, now: u64, Ghost(pkt): Ghost<Seq<u8>>, ok: bool)
         -> (r: UnitOut)
@@ -1483,10 +1613,43 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
             }
             return r;
         }
+        proof {
+            lemma_pool_len(*rnd);
+            self.lemma_retry_pre(d, from, rnd@);
+        }
         self.retry_go(p, Ghost(d), from, now, rnd, io, Tracked(b))
     }
 
+    /// `retry_drawn`, from a good draw.
+    proof fn lemma_retry_pre(&self, d: Seq<u8>, from: Addr, pool: Seq<u8>)
+        requires
+            self.inv(),
+            shell_route(self.v@, d, from) == quic::route::SpecRoute::NewInitial,
+            initial_of(d) is Some,
+            pool.len() == RAND_POOL,
+            fresh_pool(pool, self.v@.route, draw_od(self.v@.route, d)),
+        ensures
+            retry_drawn(self.v@, d, pool),
+            self.adm.wf(),
+            self.adm.key() == self.v@.cfg.retry_key,
+            !self.v@.stop == !self.stop,
+    {
+        reveal(retry_drawn);
+        let v0 = self.v@;
+        self.adm.lemma_wf();
+        self.route.lemma_wf();
+        lemma_slots_at(v0);
+        self.lemma_slots_inv();
+        crate::theorem::lemma_new_initial(v0, d, from);
+        lemma_unissued::<S>(v0, d);
+        lemma_od_fresh(d, v0.route);
+        let rs = rand_of(pool);
+        assert(retry_scid(rs) =~= cand(pool, 0));
+        lemma_unrouted::<S>(v0, retry_scid(rs));
+    }
+
     /// `retry` once the draw is good: the Retry built and sent.
+    #[verifier::spinoff_prover]
     fn retry_go<I: Io>(
         &mut self,
         p: &InitialParts,
@@ -1505,7 +1668,10 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
             p.dcid@.len() <= 20 && p.scid@.len() <= 20,
             !old(self).stop,
             initial_adm(old(self).v@, d, from, now) is Retry,
-            fresh_pool(rnd@, old(self).v@.route, draw_od(old(self).v@.route, d)),
+            retry_drawn(old(self).v@, d, rnd@),
+            !old(self).v@.stop,
+            old(self).adm.wf(),
+            old(self).adm.key() == old(self).v@.cfg.retry_key,
             old(b).n() >= quic::api::cost::x_conn(256) + 0x100,
         ensures
             kept(*old(io), *final(io)),
@@ -1522,52 +1688,28 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
             old(b).n() - final(b).n() <= quic::api::cost::x_conn(256) + 0x100,
             calls_capped::<S, R>() ==> final(b).asked() <= old(b).asked() + m_retry() + 0x84,
     {
+        hide(calls_capped);
+        hide(token_check);
+        hide(initial_adm);
+        hide(shell_route);
+        hide(dispatch_ok);
+        hide(admitted_ok);
+        proof {
+            lemma_retry_capped::<S, R>();
+        }
         let ghost v0 = self.v@;
-        let ghost recv = v0.hist.push(Ev::Recv { now, from, bytes: d });
+        let (Ghost(pkt), ok) = send_retry(&self.adm, p, rnd, from, now, io, Tracked(b));
+        let r = self.record_refusal(Ghost(d), from, now, Ghost(pkt), ok);
         proof {
-            assert(recv.take(v0.hist.len() as int) =~= v0.hist);
-            lemma_sent_push(v0.hist, Ev::Recv { now, from, bytes: d });
-            self.route.lemma_wf();
-            lemma_slots_at(v0);
-            self.lemma_slots_inv();
-            crate::theorem::lemma_new_initial(v0, d, from);
-            lemma_unissued::<S>(v0, d);
-        }
-        let scid = slice_subrange(array_as_slice(&rnd.open), 0, 8);
-        let ghost rs = rand_of(rnd@);
-        proof {
-            assert(scid@ =~= retry_scid(rs));
-            assert(scid@ =~= cand(rnd@, 0));
-            lemma_unrouted::<S>(v0, retry_scid(rs));
-        }
-        let n = 65 + p.scid.len() + 8 + p.dcid.len() + 19;
-        tick(Tracked(b), (n + 1) as u64);
-        proof {
-            b.ask(n as nat);
-        }
-        let mut out: CapVec<u8> = CapVec::new(n);
-        // the last time whose expiry a u64 holds (`retry_stamp`)
-        let at = if now <= u64::MAX - 10_000_000 {
-            now
-        } else {
-            u64::MAX - 10_000_000
-        };
-        self.adm.retry(p.scid.as_slice(), scid, p.dcid.as_slice(), from.b.as_slice(), at, &mut out, Tracked(b));
-        proof {
-            out.lemma_wf();
-            assert(Seq::<u8>::empty() + out@ =~= out@);
-        }
-        let pkt = out.as_slice();
-        let ok = io.send(pkt, from);
-        let ghost h = recv.push(Ev::Sent { now, to: from, bytes: pkt@, ok });
-        proof {
-            lemma_sent_push(recv, Ev::Sent { now, to: from, bytes: pkt@, ok });
-            assert(h.take(v0.hist.len() as int) =~= v0.hist);
-            assert(h.take(recv.len() as int) =~= recv);
-        }
-        let r = self.no_slot(Ghost(h));
-        proof {
-            assert(retry_sent(v0, d, from, now, rs, r.2@[0]));
+            assert(shell_route(v0, d, from) == quic::route::SpecRoute::NewInitial);
+            assert(initial_of(d) matches Some(ids) && ids.0.len() <= 20 && ids.1.len() <= 20);
+            assert(!v0.stop);
+            assert(initial_adm(v0, d, from, now) is Retry);
+            assert(retry_drawn(v0, d, rnd@));
+            assert(pkt.len() <= 132);
+            assert(pkt == rfc_retry_packet(initial_of(d)->Some_0.1, retry_scid(rand_of(rnd@)), retry_token(v0.cfg.retry_key, (retry_stamp(now) + retry_ttl_us()) as u64, from.b@, initial_of(d)->Some_0.0), initial_of(d)->Some_0.0));
+            assert(r.2@[0] == (SpecServer { hist: v0.hist.push(Ev::Recv { now, from, bytes: d }).push(Ev::Sent { now, to: from, bytes: pkt, ok }), ..v0 }));
+            lemma_retry_done(v0, r.2@[0], d, from, now, rnd@, pkt, ok);
         }
         r
     }
