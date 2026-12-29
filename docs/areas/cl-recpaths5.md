@@ -75,6 +75,12 @@ At one address all three hold. Nothing is wired into `master.rs`.
   server's deadline is not the acts'. It needs pathact's stored deadline (a34efbb58, phase-cl-pathact), which is neither here nor in
   phase-srv-int.
 
+Proved of the road step: `road_upto::lemma_road_clock` (a clock read: every connection open after it keeps `road_view`), with
+`lemma_tick_road` under it (one tick keeps the path, failed or not). Left: the other unit kinds; births next.
+
+At `lemma_road_clock`: `dev.sh shell/road_upto` seeds 0-4; `quick.sh` on `shell/{road_upto,roads,away}` (the last two only for
+visibility changes); `cargo test --workspace`; textgate, comment_gate.
+
 ## Checked
 
 At 610ebdc7b: `quick.sh` on `shell/{gone_paths,gone_tied,gone_lift,gone_moved,gone_waited,gone_first,gone_held,gone_stop,gone_tls,gone_closed,gone_idle,home_end,slept,home_fired,home_new,gone_home,born_shut}` (seed 0); `gone_paths` by `dev.sh` on seeds 0-4; `cargo test --workspace`; textgate, escape-gate, stub-gate, deps-gate, exec-callers, gates-wired, comment_gate. Red: proof-callers on the count over `MAX_UNCALLED` alone, carryovers on docs/roadmap.md (as before this branch). Not run: seeds of the other modules, a whole crate, ct-check.

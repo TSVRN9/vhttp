@@ -8,7 +8,15 @@
 use vstd::prelude::*;
 
 use crate::exact::*;
+use crate::gone_idle::lemma_strip_head;
 use crate::gone_paths::{open_one, rtts_at};
+use crate::home_unit::acts_as;
+use crate::idled::{idled_at, lemma_idled};
+use crate::judged_run::*;
+use crate::pathed::*;
+use crate::strip::*;
+use quic::api_spec::ld_run::LdRun;
+use quic::datagram::PathId;
 use crate::lives::*;
 use crate::master::*;
 use crate::pathed::road;
@@ -139,21 +147,76 @@ proof fn lemma_tick_valid(h: Seq<Ev>, b: Seq<Act>, at: int, x: Addr)
     }
 }
 
-/// A path that had failed validation has failed it a tick later.
-proof fn lemma_tick_failed(h: Seq<Ev>, cfg: SpecConfig, l: Life, b: Seq<Act>, at: int, x: Addr)
+/// No act after the challenge that act `n` sent says more of it for the tick.
+proof fn lemma_tick_silent(h: Seq<Ev>, b: Seq<Act>, a: Seq<Act>, at: int, x: Addr, i: int, t: int)
     requires
-        path_failed(h, cfg, l, b, x),
+        a == b.push(Act::Tick { at }),
+        0 <= i < a.len(),
+        i < b.len() ==> !challenged(h, b, i, x, true) && !came_from(h, b, i, x, t),
+    ensures
+        !challenged(h, a, i, x, true),
+        !came_from(h, a, i, x, t),
+{
+    lemma_tick_frames(h, b, at, x);
+    if i < b.len() {
+        assert(a[i] == b[i] && a.take(i + 1) =~= b.take(i + 1));
+    } else {
+        assert(a[i] == (Act::Tick { at }));
+    }
+}
+
+/// The challenge of act `n` to `x` is one `path_failed` goes by.
+#[verifier::opaque]
+spec fn failed_by(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, n: int, x: Addr) -> bool {
+    &&& 0 <= n < a.len()
+    &&& challenged(h, a, n, x, false)
+    &&& waits_until(h, cfg, l, a.take(n), ev_now(h[a[n]->Sent_at]), x) <= time_of(h, a)
+    &&& forall|i: int| n < i < a.len() ==> !#[trigger] challenged(h, a, i, x, true) && !came_from(
+        h,
+        a,
+        i,
+        x,
+        waits_until(h, cfg, l, a.take(n), ev_now(h[a[n]->Sent_at]), x),
+    )
+    &&& !validated(h, a, x) || !carried_full(h, a, x) && ev_data(h[a[n]->Sent_at]).len() >= MIN_INITIAL_DATAGRAM
+}
+
+proof fn lemma_failed_is(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, n: int, x: Addr)
+    requires
+        0 <= n < a.len(),
+        challenged(h, a, n, x, false),
+        ({
+            let t = waits_until(h, cfg, l, a.take(n), ev_now(h[a[n]->Sent_at]), x);
+            &&& t <= time_of(h, a)
+            &&& forall|i: int| n < i < a.len() ==> !#[trigger] challenged(h, a, i, x, true) && !came_from(h, a, i, x, t)
+            &&& !validated(h, a, x) || !carried_full(h, a, x) && ev_data(h[a[n]->Sent_at]).len() >= MIN_INITIAL_DATAGRAM
+        }),
+    ensures
+        failed_by(h, cfg, l, a, n, x),
+{
+    reveal(failed_by);
+}
+
+proof fn lemma_failed_to(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, n: int, x: Addr)
+    requires
+        failed_by(h, cfg, l, a, n, x),
+    ensures
+        path_failed(h, cfg, l, a, x),
+{
+    reveal(failed_by);
+    assert(challenged(h, a, n, x, false));
+}
+
+/// ... and goes by it a tick later.
+proof fn lemma_failed_tick(h: Seq<Ev>, cfg: SpecConfig, l: Life, b: Seq<Act>, at: int, x: Addr, n: int)
+    requires
+        failed_by(h, cfg, l, b, n, x),
         time_of(h, b) <= ev_now(h[at]),
     ensures
-        path_failed(h, cfg, l, b.push(Act::Tick { at }), x),
+        failed_by(h, cfg, l, b.push(Act::Tick { at }), n, x),
 {
+    reveal(failed_by);
     let a = b.push(Act::Tick { at });
-    let n = choose|n: int| 0 <= n < b.len() && #[trigger] challenged(h, b, n, x, false) && {
-        let t = waits_until(h, cfg, l, b.take(n), ev_now(h[b[n]->Sent_at]), x);
-        &&& t <= time_of(h, b)
-        &&& forall|i: int| n < i < b.len() ==> !#[trigger] challenged(h, b, i, x, true) && !came_from(h, b, i, x, t)
-        &&& !validated(h, b, x) || !carried_full(h, b, x) && ev_data(h[b[n]->Sent_at]).len() >= MIN_INITIAL_DATAGRAM
-    };
     let t = waits_until(h, cfg, l, b.take(n), ev_now(h[b[n]->Sent_at]), x);
     assert(a.drop_last() =~= b);
     assert(a[n] == b[n] && a.take(n) =~= b.take(n));
@@ -163,10 +226,30 @@ proof fn lemma_tick_failed(h: Seq<Ev>, cfg: SpecConfig, l: Life, b: Seq<Act>, at
     assert(challenged(h, a, n, x, false));
     assert forall|i: int| n < i < a.len() implies !#[trigger] challenged(h, a, i, x, true) && !came_from(h, a, i, x, t) by {
         if i < b.len() {
-            assert(a[i] == b[i] && a.take(i + 1) =~= b.take(i + 1));
             assert(!challenged(h, b, i, x, true));
-        } else {
-            assert(a[i] == (Act::Tick { at }));
+        }
+        lemma_tick_silent(h, b, a, at, x, i, t);
+    }
+}
+
+/// A path that had failed validation has failed it a tick later.
+proof fn lemma_tick_failed(h: Seq<Ev>, cfg: SpecConfig, l: Life, b: Seq<Act>, at: int, x: Addr)
+    requires
+        path_failed(h, cfg, l, b, x),
+        time_of(h, b) <= ev_now(h[at]),
+    ensures
+        path_failed(h, cfg, l, b.push(Act::Tick { at }), x),
+{
+    if !path_failed(h, cfg, l, b.push(Act::Tick { at }), x) {
+        assert forall|n: int| 0 <= n < b.len() && #[trigger] challenged(h, b, n, x, false) && {
+            let t = waits_until(h, cfg, l, b.take(n), ev_now(h[b[n]->Sent_at]), x);
+            &&& t <= time_of(h, b)
+            &&& forall|i: int| n < i < b.len() ==> !#[trigger] challenged(h, b, i, x, true) && !came_from(h, b, i, x, t)
+            &&& !validated(h, b, x) || !carried_full(h, b, x) && ev_data(h[b[n]->Sent_at]).len() >= MIN_INITIAL_DATAGRAM
+        } implies false by {
+            lemma_failed_is(h, cfg, l, b, n, x);
+            lemma_failed_tick(h, cfg, l, b, at, x, n);
+            lemma_failed_to(h, cfg, l, b.push(Act::Tick { at }), n, x);
         }
     }
 }
@@ -185,6 +268,348 @@ pub proof fn lemma_tick_road(h: Seq<Ev>, cfg: SpecConfig, l: Life, b: Seq<Act>, 
     assert(a.last() == (Act::Tick { at }));
     if path_failed(h, cfg, l, b, x) {
         lemma_tick_failed(h, cfg, l, b, at, x);
+    }
+}
+
+/// No step ran, so the acts are put as they came.
+proof fn lemma_woven_stepless(r: LdRun, addrs: Map<PathId, Addr>, tx: bool, b: Seq<Act>, xs: Seq<Act>)
+    ensures
+        woven(r, addrs, tx, r.steps.len() as int, b, xs) == put_all(b, xs),
+{
+    let o = r.steps.len() as int;
+    assert forall|n: int| #[trigger] stop(r, tx, o, xs, n) == o by {}
+    lemma_weave_stepless(r, addrs, tx, b, xs, xs.len() as int);
+    assert(xs.take(xs.len() as int) =~= xs);
+    assert(run_acts(r, addrs, o, o) =~= Seq::<Act>::empty());
+    assert(put_all(b, xs) + Seq::<Act>::empty() =~= put_all(b, xs));
+}
+
+proof fn lemma_weave_stepless(r: LdRun, addrs: Map<PathId, Addr>, tx: bool, b: Seq<Act>, xs: Seq<Act>, n: int)
+    requires
+        0 <= n <= xs.len(),
+    ensures
+        weave(r, addrs, tx, r.steps.len() as int, b, xs, n) == put_all(b, xs.take(n)),
+    decreases n,
+{
+    let o = r.steps.len() as int;
+    assert forall|m: int| #[trigger] stop(r, tx, o, xs, m) == o by {}
+    assert(run_acts(r, addrs, o, o) =~= Seq::<Act>::empty());
+    assert forall|c: Seq<Act>| #[trigger] join(c, Seq::<Act>::empty()) == c by {
+        assert(c + Seq::<Act>::empty() =~= c);
+    }
+    if n > 0 {
+        lemma_weave_stepless(r, addrs, tx, b, xs, n - 1);
+        assert(xs.take(n).drop_last() =~= xs.take(n - 1));
+        assert(xs.take(n).last() == xs[n - 1]);
+    } else {
+        assert(xs.take(0) =~= Seq::<Act>::empty());
+    }
+}
+
+/// A tick at the end of the acts opens nothing, so the connection's path says nothing new.
+proof fn lemma_tick_unpathed(h: Seq<Ev>, b: Seq<Act>, at: int, to: Addr)
+    ensures
+        pathed(h, b.push(Act::Tick { at }), b.len() as int, to, to) == b.push(Act::Tick { at }),
+        pathed(h, b, b.len() as int, to, to) == b,
+{
+    let a = b.push(Act::Tick { at });
+    assert(a[a.len() - 1] == (Act::Tick { at }));
+    lemma_last_opened(a, b.len() as int);
+    lemma_last_opened(b, b.len() as int);
+    reveal(pathed);
+}
+
+/// The acts after the unit, from what it put.
+#[verifier::spinoff_prover]
+proof fn lemma_clock_whole(h: Seq<Ev>, old: SpecServer, u: Unit, new: SpecServer, w: World, w2: World, fs: Seq<Seq<Act>>, c: ConnId)
+    requires
+        crate::roads::road_facts(h, old, u, new, w, w2, fs),
+        u is Observe && u->e is Clock,
+        new.slots == old.slots,
+        acts_as(w2, moved_next(old, u, new, w)),
+        w.who.contains_key(c) && w2.who.contains_key(c) && w2.who[c] == w.who[c],
+        0 <= w.who[c] < w.ls.len(),
+        old.slots.contains_key(c),
+        new.slots[c].q.h3s.conn.v_phase_spec() is Open,
+        old.slots[c].addrs.contains_key(old.slots[c].q.h3s.conn.paths.paths.active_spec()),
+    ensures
+        ({
+            let j = w.who[c];
+            let at = old.hist.len() as int;
+            let a = whole_next(old, u, new, w, w2, fs)[j];
+            a == fs[j] || a == fs[j].push(Act::Tick { at })
+        }),
+{
+    let j = w.who[c];
+    let at = old.hist.len() as int;
+    let b = fs[j];
+    let n = w.ls[j].acts.len() as int;
+    let tick = Act::Tick { at };
+    let xs = w2.ls[j].acts.skip(n);
+    let g = moved_next(old, u, new, w);
+    assert(g.ls.len() == w.ls.len() && g.ls[j] == (if over(w.ls[j]) { w.ls[j] } else { more(w.ls[j], seq![tick]) })) by {
+        reveal(moved_next);
+    }
+    assert(w2.ls[j].acts == g.ls[j].acts);
+    let a = put_all(b, xs);
+    if over(w.ls[j]) {
+        assert(xs =~= Seq::<Act>::empty());
+        assert(a == b);
+    } else {
+        assert(xs =~= seq![tick]);
+        assert(xs.drop_last() =~= Seq::<Act>::empty());
+        assert(put_all(b, xs.drop_last()) == b);
+        assert(a == b.push(tick));
+    }
+    assert(unit_at(h, old, u, new, w, w2)) by {
+        reveal(crate::roads::road_facts);
+    }
+    crate::home_rtt::lemma_next_pathed(h, old, u, new, w, w2, fs, c);
+    lemma_woven_stepless(new.slots[c].q.h3s.conn.ld, new.slots[c].addrs, false, b, xs);
+    lemma_tick_unpathed(new.hist, b, at, road(old, c));
+}
+
+/// A clock read leaves the slots as they were, and its event stands next in the history.
+#[verifier::spinoff_prover]
+proof fn lemma_clock_slots(h: Seq<Ev>, old: SpecServer, u: Unit, new: SpecServer, w: World, w2: World, fs: Seq<Seq<Act>>)
+    requires
+        crate::roads::road_facts(h, old, u, new, w, w2, fs),
+        unit_ok(old, u, new),
+        u is Observe && u->e is Clock,
+    ensures
+        new.slots == old.slots,
+        0 <= old.hist.len() < h.len(),
+        old.last_now <= ev_now(h[old.hist.len() as int]),
+{
+    let e = u->e;
+    lemma_observed(old, u, new);
+    assert(new.hist.is_prefix_of(h)) by {
+        reveal(crate::roads::road_facts);
+        reveal(unit_at);
+    }
+    let at = old.hist.len() as int;
+    assert(new.hist == old.hist.push(e));
+    assert(h.take(new.hist.len() as int)[at] == h[at]);
+}
+
+proof fn lemma_observed(old: SpecServer, u: Unit, new: SpecServer)
+    requires
+        unit_ok(old, u, new),
+        u is Observe,
+    ensures
+        observe_ok(old, u->e, new),
+{
+}
+
+/// ... and who leads what.
+#[verifier::spinoff_prover]
+proof fn lemma_clock_who(run: Seq<SpecServer>, units: Seq<Unit>, k: int)
+    requires
+        0 <= k < units.len(),
+        units[k] is Observe && units[k]->e is Clock,
+    ensures
+        led_of(run, units, k + 1).0.who == led_of(run, units, k).0.who,
+        led_of(run, units, k + 1).0.ls.len() == led_of(run, units, k).0.ls.len(),
+        acts_as(led_of(run, units, k + 1).0, moved_next(run[k], units[k], run[k + 1], led_of(run, units, k).0)),
+{
+    let w = led_of(run, units, k).0;
+    let g = moved_next(run[k], units[k], run[k + 1], w);
+    crate::roads::lemma_next_of(run, units, k);
+    assert(g == tick_next(run[k], w)) by {
+        reveal(moved_next);
+    }
+    assert(acts_next(run[k], units[k], run[k + 1], w) == g) by {
+        reveal(acts_next);
+    }
+}
+
+/// Connection `c`, open after a clock read, was open before it, in the same slot and leading the same life.
+#[verifier::spinoff_prover]
+proof fn lemma_clock_open(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, k: int, c: ConnId)
+    requires
+        server_ok_run(h, cfg, run, units),
+        run_ok(h, cfg, run, units),
+        0 <= k < units.len(),
+        units[k] is Observe && units[k]->e is Clock,
+        open_one(run, units, k + 1, c),
+    ensures
+        open_one(run, units, k, c),
+        run[k + 1].slots == run[k].slots,
+        led_of(run, units, k + 1).0.who[c] == led_of(run, units, k).0.who[c],
+        0 <= run[k].hist.len() < h.len(),
+        run[k].last_now <= ev_now(h[run[k].hist.len() as int]),
+{
+    let (old, u, new) = (run[k], units[k], run[k + 1]);
+    let (w, w2) = (led_of(run, units, k).0, led_of(run, units, k + 1).0);
+    crate::away::lemma_unit_in(h, cfg, run, units, k);
+    crate::roads::lemma_road_facts(h, cfg, run, units, k);
+    lemma_clock_slots(h, old, u, new, w, w2, whole_of(run, units, k));
+    lemma_clock_who(run, units, k);
+}
+
+/// ... and its acts are those it had, or those and the tick.
+#[verifier::spinoff_prover]
+proof fn lemma_clock_acts(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, k: int, c: ConnId)
+    requires
+        server_ok_run(h, cfg, run, units),
+        run_ok(h, cfg, run, units),
+        0 <= k < units.len(),
+        units[k] is Observe && units[k]->e is Clock,
+        open_one(run, units, k + 1, c),
+        open_one(run, units, k, c),
+        run[k + 1].slots == run[k].slots,
+        led_of(run, units, k + 1).0.who[c] == led_of(run, units, k).0.who[c],
+        run[k].slots[c].addrs.contains_key(run[k].slots[c].q.h3s.conn.paths.paths.active_spec()),
+    ensures
+        ({
+            let j = led_of(run, units, k).0.who[c];
+            let b = whole_of(run, units, k)[j];
+            let a = whole_of(run, units, k + 1)[j];
+            a == b || a == b.push(Act::Tick { at: run[k].hist.len() as int })
+        }),
+{
+    let (old, u, new) = (run[k], units[k], run[k + 1]);
+    let (w, w2) = (led_of(run, units, k).0, led_of(run, units, k + 1).0);
+    let fs = whole_of(run, units, k);
+    crate::roads::lemma_road_facts(h, cfg, run, units, k);
+    lemma_clock_who(run, units, k);
+    lemma_clock_led(h, old, u, new, w, w2, fs, c);
+    lemma_clock_whole(h, old, u, new, w, w2, fs, c);
+}
+
+/// A slot that has an open connection leads a life that is not over.
+#[verifier::spinoff_prover]
+proof fn lemma_clock_led(h: Seq<Ev>, old: SpecServer, u: Unit, new: SpecServer, w: World, w2: World, fs: Seq<Seq<Act>>, c: ConnId)
+    requires
+        crate::roads::road_facts(h, old, u, new, w, w2, fs),
+        w.who.contains_key(c),
+    ensures
+        old.slots.contains_key(c),
+        0 <= w.who[c] < w.ls.len(),
+{
+    assert(world_ok(old, w)) by {
+        reveal(crate::roads::road_facts);
+        reveal(unit_at);
+    }
+    assert(w.who.dom().contains(c));
+}
+
+/// The road step, of a clock read.
+#[verifier::spinoff_prover]
+pub proof fn lemma_road_clock(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<SpecServer>, units: Seq<Unit>, k: int, c: ConnId)
+    requires
+        server_ok_run(h, cfg, run, units),
+        run_ok(h, cfg, run, units),
+        0 <= k < units.len(),
+        units[k] is Observe && units[k]->e is Clock,
+        open_one(run, units, k + 1, c),
+        open_one(run, units, k, c) ==> road_view(h, cfg, ls, run, units, k, c),
+    ensures
+        road_view(h, cfg, ls, run, units, k + 1, c),
+{
+    lemma_clock_open(h, cfg, run, units, k, c);
+    assert(open_one(run, units, k, c));
+    lemma_clock_addr(h, cfg, ls, run, units, k, c);
+    lemma_clock_acts(h, cfg, run, units, k, c);
+    lemma_clock_time(h, cfg, run, units, k, c);
+    let j = led_of(run, units, k).0.who[c];
+    lemma_clock_view(h, cfg, ls, run, units, k, c, j);
+}
+
+/// The acts of an open connection are no later than the server's last clock read.
+#[verifier::spinoff_prover]
+proof fn lemma_clock_time(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, k: int, c: ConnId)
+    requires
+        server_ok_run(h, cfg, run, units),
+        0 <= k < units.len(),
+        open_one(run, units, k, c),
+    ensures
+        ({
+            let (w, fs) = (led_of(run, units, k).0, whole_of(run, units, k));
+            let j = w.who[c];
+            &&& 0 <= j < w.ls.len()
+            &&& fs[j].len() > 0
+            &&& time_of(h, fs[j]) == run[k].last_now
+        }),
+{
+    let w = led_of(run, units, k).0;
+    let fs = whole_of(run, units, k);
+    let j = w.who[c];
+    crate::wrote::lemma_led_heard(h, cfg, run, units, k);
+    lemma_wholes_upto(h, cfg, run, units, k, k);
+    lemma_idled(h, cfg, run, units, k);
+    assert(0 <= j < w.ls.len()) by {
+        assert(world_ok(run[k], w));
+    }
+    assert(w.ls[j].acts.len() > 0) by {
+        assert(world_ok(run[k], w));
+        assert(ticks_ok(run[k].hist, w.ls[j]));
+    }
+    assert(wholes(w.ls, fs));
+    assert(strip(fs[j]) == strip(w.ls[j].acts) && starts(fs[j])) by {
+        reveal(wholes);
+    }
+    assert(time_of(h, w.ls[j].acts) == run[k].last_now && starts(w.ls[j].acts)) by {
+        reveal(idled_at);
+        assert(w.who.contains_key(c));
+        assert(ticks_ok(run[k].hist, w.ls[j])) by {
+            reveal(world_ok);
+        }
+    }
+    lemma_time_stripped(h, fs[j], w.ls[j].acts);
+}
+
+/// The acts without recovery's say the same time, and are no fewer.
+#[verifier::spinoff_prover]
+proof fn lemma_time_stripped(h: Seq<Ev>, f: Seq<Act>, a: Seq<Act>)
+    requires
+        strip(f) == strip(a),
+        starts(f),
+        starts(a),
+        a.len() > 0,
+    ensures
+        f.len() > 0,
+        time_of(h, f) == time_of(h, a),
+{
+    lemma_strip_head(a);
+    lemma_strip_head(f);
+    lemma_blind(h, f);
+    lemma_blind(h, a);
+}
+
+/// The slot of an open connection that `road_view` holds of has its active path's address.
+proof fn lemma_clock_addr(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<SpecServer>, units: Seq<Unit>, k: int, c: ConnId)
+    requires
+        road_view(h, cfg, ls, run, units, k, c),
+    ensures
+        run[k].slots[c].addrs.contains_key(run[k].slots[c].q.h3s.conn.paths.paths.active_spec()),
+{
+}
+
+/// The clock step, from what the unit did and nothing else of the run.
+#[verifier::spinoff_prover]
+proof fn lemma_clock_view(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<SpecServer>, units: Seq<Unit>, k: int, c: ConnId, j: int)
+    requires
+        0 <= k < units.len(),
+        j == led_of(run, units, k).0.who[c],
+        led_of(run, units, k + 1).0.who[c] == j,
+        run[k + 1].slots == run[k].slots,
+        road_view(h, cfg, ls, run, units, k, c),
+        whole_of(run, units, k)[j].len() > 0,
+        time_of(h, whole_of(run, units, k)[j]) <= ev_now(h[run[k].hist.len() as int]),
+        whole_of(run, units, k + 1)[j] == whole_of(run, units, k)[j] || whole_of(run, units, k + 1)[j] == whole_of(run, units, k)[j].push(
+            Act::Tick { at: run[k].hist.len() as int },
+        ),
+    ensures
+        road_view(h, cfg, ls, run, units, k + 1, c),
+{
+    let at = run[k].hist.len() as int;
+    let b = whole_of(run, units, k)[j];
+    let a = whole_of(run, units, k + 1)[j];
+    let x = road(run[k], c);
+    assert(road(run[k + 1], c) == x);
+    if a != b {
+        lemma_tick_road(h, cfg, ls[j], b, at, x);
     }
 }
 

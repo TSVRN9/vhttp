@@ -642,7 +642,7 @@ proof fn lemma_road_unit(h: Seq<Ev>, cfg: SpecConfig, old: SpecServer, u: Unit, 
 
 /// What it goes by.
 #[verifier::opaque]
-spec fn road_facts(h: Seq<Ev>, old: SpecServer, u: Unit, new: SpecServer, w: World, w2: World, fs: Seq<Seq<Act>>) -> bool {
+pub(crate) open spec fn road_facts(h: Seq<Ev>, old: SpecServer, u: Unit, new: SpecServer, w: World, w2: World, fs: Seq<Seq<Act>>) -> bool {
     &&& unit_at(h, old, u, new, w, w2)
     &&& acts_as(w2, acts_next(old, u, new, w))
     &&& amps_told(h, old, w) && amps_told(h, new, w2)
@@ -679,7 +679,7 @@ proof fn lemma_road_all(h: Seq<Ev>, cfg: SpecConfig, old: SpecServer, u: Unit, n
 // =====================================================================================================================
 
 /// What unit `k` goes by: the lives and their connections at both of its views.
-proof fn lemma_road_facts(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, k: int)
+pub(crate) proof fn lemma_road_facts(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, k: int)
     requires
         server_ok_run(h, cfg, run, units),
         run_ok(h, cfg, run, units),
@@ -718,7 +718,7 @@ proof fn lemma_paths_at(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units
 }
 
 /// One more unit, of the lives and of the whole ones.
-proof fn lemma_next_of(run: Seq<SpecServer>, units: Seq<Unit>, k: int)
+pub(crate) proof fn lemma_next_of(run: Seq<SpecServer>, units: Seq<Unit>, k: int)
     requires
         0 <= k < units.len(),
     ensures
