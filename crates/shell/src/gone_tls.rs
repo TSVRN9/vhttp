@@ -993,30 +993,6 @@ proof fn lemma_no_timed_slot(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, 
     }
 }
 
-/// Unit `m`, that ended the connection, TLS having failed by then: the period from then on is over at view `i`.
-#[verifier::spinoff_prover]
-proof fn lemma_waited_out(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ts: Seq<Life>, m: int, i: int, c: ConnId, a: Seq<Act>)
-    requires
-        server_ok_run(h, cfg, run, units),
-        0 <= i < units.len(),
-        ends_unit(run, m, i, c),
-        !(units[m] is Timer),
-        exists|k: int| #[trigger] timed_slot(run, units, k, i, c),
-    ensures
-        false,
-{
-    hide(server_ok_run);
-    assert(server_ok_run(h, cfg, run, units) && run_ok(h, cfg, run, units)) by {
-        reveal(run_told);
-    }
-    lemma_kept_on(h, cfg, run, units, m + 1, i, c, Some(end_of(run, m, c)), None);
-    lemma_who_back(h, cfg, run, units, i, i, c);
-    crate::gone_lift::lemma_why_of(h, cfg, run, units, ts, m, i, c, a, since_to(run, units, i, c, Some(end_of(run, m, c)), None));
-    assert forall|k: int| !#[trigger] timed_slot(run, units, k, i, c) by {
-        lemma_no_timed_slot(h, cfg, run, units, m, i, k, c);
-    }
-}
-
 /// The period that unit `m` set, as view `i` has it.
 #[verifier::spinoff_prover]
 proof fn lemma_kept_till(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, m: int, i: int, c: ConnId)
