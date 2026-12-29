@@ -733,7 +733,7 @@ pub(crate) proof fn lemma_slot_after(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecS
 
 /// The unit that took the first packet past the view did not end the life with a transmit: all that a transmit adds is a datagram sent.
 #[verifier::spinoff_prover]
-proof fn lemma_first_goes_on(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, m: int, j: int, v: int)
+pub(crate) proof fn lemma_first_goes_on(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, m: int, j: int, v: int)
     requires
         server_ok_run(h, cfg, run, units),
         0 <= m < units.len(),

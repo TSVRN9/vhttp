@@ -17,6 +17,8 @@ use crate::gone_told::*;
 use crate::gone_waited::*;
 use crate::heard::*;
 use crate::home_fired::lemma_viewed_count;
+use crate::home_full::{goes_on, puts_all};
+use crate::judged_run::{ends_here, lemma_ends_shape, lemma_polls_woven, lemma_unit_at, poll_added};
 use crate::home_tally::spaces_told;
 use crate::heard_step::{heard_ok, lemma_told_idle, slot_told};
 use crate::home::*;
@@ -396,45 +398,136 @@ pub(crate) proof fn lemma_pto_has(n: SpecSlot, p: PathId)
     quic::conn::lemma_pto_max_ge(w, ids, mad, i);
 }
 
-/// What the slight acts after `f` leave: TLS, the time, and each round trip.
+/// An act that is no packet taken, no TLS call, no forgetting and no clock read: what a datagram sent, HTTP/3's reads and answers, a
+/// packet refused and a transmit's polls leave.
+pub open spec fn quiet_act(y: Act) -> bool {
+    !(y is Opened) && !(y is Tls) && !(y is Dropped) && !(y is Tick)
+}
+
+pub open spec fn quiet() -> spec_fn(Act) -> bool {
+    |y: Act| quiet_act(y)
+}
+
+/// What such acts after `f` leave: TLS, the time, and each round trip.
 #[verifier::spinoff_prover]
-proof fn lemma_slight_leaves(h: Seq<Ev>, cfg: SpecConfig, l: Life, f: Seq<Act>, xs: Seq<Act>, x: Addr)
+proof fn lemma_quiet_leaves(h: Seq<Ev>, cfg: SpecConfig, l: Life, f: Seq<Act>, g: Seq<Act>, x: Addr)
     requires
         f.len() > 0,
+        goes_on(f, g, quiet()),
+    ensures
+        tls(h, cfg, l, g) == tls(h, cfg, l, f),
+        time_of(h, g) == time_of(h, f),
+        rtt(h, cfg, l, g, x).smoothed == rtt(h, cfg, l, f, x).smoothed,
+        rtt(h, cfg, l, g, x).var == rtt(h, cfg, l, f, x).var,
+    decreases g.len(),
+{
+    reveal(goes_on);
+    if g.len() == f.len() {
+        assert(g =~= f);
+    } else {
+        let e = g.drop_last();
+        assert(goes_on(f, e, quiet())) by {
+            assert(e.take(f.len() as int) =~= g.take(f.len() as int));
+            assert forall|i: int| f.len() <= i < e.len() implies (quiet())(#[trigger] e[i]) by {
+                assert(e[i] == g[i]);
+            }
+        }
+        lemma_quiet_leaves(h, cfg, l, f, e, x);
+        let y = g[g.len() - 1];
+        assert((quiet())(g[g.len() - 1]));
+        assert(e.push(y) =~= g);
+        assert(e.push(y).drop_last() =~= e);
+        assert(e.push(y).last() == y);
+        lemma_still_tls(h, cfg, l, e, y);
+        lemma_still_rtt(h, cfg, l, e, y, x);
+    }
+}
+
+/// The acts put after `f` go on from it by quiet ones.
+proof fn lemma_put_quiet(f: Seq<Act>, xs: Seq<Act>)
+    requires
         forall|v: int| 0 <= v < xs.len() ==> slight(#[trigger] xs[v]),
     ensures
-        put_all(f, xs).len() == f.len() + xs.len(),
-        tls(h, cfg, l, put_all(f, xs)) == tls(h, cfg, l, f),
-        time_of(h, put_all(f, xs)) == time_of(h, f),
-        rtt(h, cfg, l, put_all(f, xs), x).smoothed == rtt(h, cfg, l, f, x).smoothed,
-        rtt(h, cfg, l, put_all(f, xs), x).var == rtt(h, cfg, l, f, x).var,
+        goes_on(f, put_all(f, xs), quiet()),
     decreases xs.len(),
 {
-    if xs.len() > 0 {
+    reveal(goes_on);
+    if xs.len() == 0 {
+        assert(put_all(f, xs) =~= f);
+        assert(f.take(f.len() as int) =~= f);
+    } else {
         let ys = xs.drop_last();
         assert forall|v: int| 0 <= v < ys.len() implies slight(#[trigger] ys[v]) by {
             assert(ys[v] == xs[v]);
         }
-        lemma_slight_leaves(h, cfg, l, f, ys, x);
+        lemma_put_quiet(f, ys);
         let y = xs[xs.len() - 1];
         assert(slight(y) && !is_rec(y));
         let g = put_all(f, ys);
         let z = moved(g, y);
-        assert(slight(z));
-        assert(g.push(z).drop_last() =~= g);
-        assert(g.push(z).last() == z);
-        lemma_still_tls(h, cfg, l, g, z);
-        lemma_still_rtt(h, cfg, l, g, z, x);
+        assert(quiet_act(z));
+        assert(put_all(f, xs) == g.push(z));
+        assert(g.push(z).take(f.len() as int) =~= g.take(f.len() as int));
+        assert forall|i: int| f.len() <= i < g.push(z).len() implies (quiet())(#[trigger] g.push(z)[i]) by {
+            if i < g.len() {
+                assert(g.push(z)[i] == g[i]);
+            }
+        }
+    }
+}
+
+/// The ending unit's acts, a transmit's polls woven among them or not, go on by quiet ones.
+#[verifier::spinoff_prover]
+proof fn lemma_ender_goes(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, m: int, c: ConnId, j: int)
+    requires
+        server_ok_run(h, cfg, run, units),
+        0 <= m < units.len(),
+        run[m + 1].slots.contains_key(c),
+        !(run[m + 1].slots[c].q.h3s.conn.v_phase_spec() is Open),
+        led_of(run, units, m + 1).0.who.contains_key(c) && led_of(run, units, m + 1).0.who[c] == j,
+        0 <= j < led_of(run, units, m).0.ls.len(),
+        led_of(run, units, m).0.ls[j].acts.len() > 0,
+        ({
+            let xs = led_of(run, units, m + 1).0.ls[j].acts.skip(led_of(run, units, m).0.ls[j].acts.len() as int);
+            forall|t: int| 0 <= t < xs.len() ==> slight(#[trigger] xs[t])
+        }),
+    ensures
+        goes_on(whole_of(run, units, m)[j], whole_of(run, units, m + 1)[j], quiet()),
+{
+    hide(server_ok_run);
+    let (w, w1) = (led_of(run, units, m).0, led_of(run, units, m + 1).0);
+    let xs = w1.ls[j].acts.skip(w.ls[j].acts.len() as int);
+    lemma_ender_whole(h, cfg, run, units, m, c, j);
+    let (old, u, new) = (run[m], units[m], run[m + 1]);
+    let f = whole_of(run, units, m)[j];
+    if ends_here(old, u, new, w1, j) {
+        let d = leader(w1, j);
+        lemma_unit_at(h, cfg, run, units, m);
+        assert(j < w1.ls.len()) by {
+            reveal(crate::judged_run::unit_at);
+        }
+        lemma_ends_shape(h, old, u, new, w, w1, whole_of(run, units, m), j);
+        let o = old.slots[d].q.h3s.conn.ld.steps.len() as int;
+        assert(puts_all(xs, quiet())) by {
+            reveal(puts_all);
+            assert forall|i: int, a: Seq<Act>| 0 <= i < xs.len() && !is_rec(xs[i]) implies (quiet())(#[trigger] moved(a, xs[i])) by {
+                assert(slight(xs[i]));
+            }
+        }
+        assert forall|y: Act| #[trigger] poll_added(y) implies (quiet())(y) by {}
+        lemma_polls_woven(end_ld(old, u->Transmit_now, new, d), new.slots[d].addrs, o, f, xs, quiet());
+    } else {
+        lemma_put_quiet(f, xs);
     }
 }
 
 /// Three times the probe timeout that slot `n` has, after a quiet end from `o`, is what the acts `f` and the slight ones `xs` after them
 /// say a connection is kept: they are on a path of `o`'s.
 #[verifier::spinoff_prover]
-proof fn lemma_deaf_pto(h: Seq<Ev>, cfg: SpecConfig, l: Life, f: Seq<Act>, xs: Seq<Act>, o: SpecSlot, n: SpecSlot, p: PathId)
+proof fn lemma_deaf_pto(h: Seq<Ev>, cfg: SpecConfig, l: Life, f: Seq<Act>, g: Seq<Act>, o: SpecSlot, n: SpecSlot, p: PathId)
     requires
         f.len() > 0,
-        forall|v: int| 0 <= v < xs.len() ==> slight(#[trigger] xs[v]),
+        goes_on(f, g, quiet()),
         quic::conn::conn_ld_ok(o.q.h3s.conn) && quic::conn::conn_ld_ok(n.q.h3s.conn),
         undisturbed(o.q.h3s.conn, n.q.h3s.conn),
         o.q.h3s.conn.ld.now_state().v.pto_count <= quic::api::recovery::MAX_PTO_SHIFT,
@@ -442,18 +535,18 @@ proof fn lemma_deaf_pto(h: Seq<Ev>, cfg: SpecConfig, l: Life, f: Seq<Act>, xs: S
         n.addrs.contains_key(p),
         o.q.h3s.conn.ld.now_state().v.rtt.contains_key(path_slot(p)),
         o.q.h3s.conn.ld.now_state().v.cc.contains_key(path_slot(p)),
-        o.q.h3s.conn.ld.now_state().v.rtt[path_slot(p)] == rtt(h, cfg, l, f, current_path(h, cfg, l, put_all(f, xs))),
+        o.q.h3s.conn.ld.now_state().v.rtt[path_slot(p)] == rtt(h, cfg, l, f, current_path(h, cfg, l, g)),
         o.q.h3s.conn.v_peer_mad_spec() == their_mad(tls(h, cfg, l, f).1),
     ensures
-        n.q.h3s.conn.v_pto_spec() == u64::MAX || 3 * n.q.h3s.conn.v_pto_spec() >= kept_for(h, cfg, l, put_all(f, xs), false),
-        time_of(h, put_all(f, xs)) == time_of(h, f),
+        n.q.h3s.conn.v_pto_spec() == u64::MAX || 3 * n.q.h3s.conn.v_pto_spec() >= kept_for(h, cfg, l, g, false),
+        time_of(h, g) == time_of(h, f),
 {
     let (a, b) = (o.q.h3s.conn, n.q.h3s.conn);
-    let f1 = put_all(f, xs);
+    let f1 = g;
     let cur = current_path(h, cfg, l, f1);
     let z = path_slot(p);
     let (va, vb) = (a.ld.now_state().v, b.ld.now_state().v);
-    lemma_slight_leaves(h, cfg, l, f, xs, cur);
+    lemma_quiet_leaves(h, cfg, l, f, f1, cur);
     lemma_undisturbed_count(a, b);
     assert(quic::api_spec::ld_rtt::rtt_like(va, vb, z)) by {
         reveal(quic::conn::conn_ld_ok);
@@ -597,7 +690,8 @@ proof fn lemma_paths_late(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, uni
         lemma_addr_kept(run[m], units[m], run[m + 1], c, p);
     }
     lemma_slot_backoff(h, cfg, run, units, ls, m, c);
-    lemma_deaf_pto(h, cfg, ls[j], f, xs, o, n, p);
+    lemma_ender_goes(h, cfg, run, units, m, c, j);
+    lemma_deaf_pto(h, cfg, ls[j], f, whole_of(run, units, m + 1)[j], o, n, p);
 }
 
 /// No clock read from view `m` to view `i` found the close of the life's slot held back.

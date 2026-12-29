@@ -402,6 +402,30 @@ proof fn lemma_run_ends(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units
     lemma_took_first_acts(w1.ls[j].acts, a, v);
 }
 
+/// The unit that took the packet did not end the life with a transmit.
+#[verifier::spinoff_prover]
+proof fn lemma_run_goes(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ts: Seq<Life>, m: int, c: ConnId, j: int, v: int)
+    requires
+        run_told(h, cfg, run, units, ts),
+        0 <= m < units.len(),
+        0 <= j < led_of(run, units, m).0.ls.len(),
+        led_of(run, units, m + 1).0.who.contains_key(c) && led_of(run, units, m + 1).0.who[c] == j,
+        led_of(run, units, m).0.ls[j].acts.len() <= v < led_of(run, units, m + 1).0.ls[j].acts.len(),
+        took_last(led_of(run, units, m + 1).0.ls[j].acts, v),
+    ensures
+        !crate::judged_run::ends_here(run[m], units[m], run[m + 1], led_of(run, units, m + 1).0, j),
+{
+    assert(server_ok_run(h, cfg, run, units)) by {
+        lemma_told_run(h, cfg, run, units, ts);
+    }
+    assert(!(led_of(run, units, m + 1).0.ls[j].acts[v] is Sent));
+    crate::judged_run::lemma_unit_at(h, cfg, run, units, m);
+    assert(j < led_of(run, units, m + 1).0.ls.len()) by {
+        reveal(crate::judged_run::unit_at);
+    }
+    crate::gone_first::lemma_first_goes_on(h, cfg, run, units, m, j, v);
+}
+
 /// What `lemma_run_unit` asks.
 #[verifier::spinoff_prover]
 proof fn lemma_run_set(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ts: Seq<Life>, ls: Seq<Life>, m: int, c: ConnId, j: int)
@@ -417,6 +441,7 @@ proof fn lemma_run_set(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units:
         tps_as(led_of(run, units, m).0, ts),
         tps_as(led_of(run, units, m).0, ls),
         0 <= j < ls.len(),
+        !crate::judged_run::ends_here(run[m], units[m], run[m + 1], led_of(run, units, m + 1).0, j),
     ensures
         seen_at(h, cfg, run[m], led_of(run, units, m).0, whole_of(run, units, m)),
         ls[j].tp == led_of(run, units, m).0.ls[j].tp,
@@ -434,6 +459,20 @@ proof fn lemma_run_set(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units:
     lemma_slot_ready(h, cfg, run, units, ts, ls, m, c, j);
     lemma_view_time(h, cfg, run, units, m, c, j);
     lemma_ender_whole(h, cfg, run, units, m, c, j);
+    lemma_run_now(h, cfg, run, units, m);
+}
+
+/// Only a clock's reading moves the time.
+#[verifier::spinoff_prover]
+proof fn lemma_run_now(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, m: int)
+    requires
+        run_ok(h, cfg, run, units),
+        0 <= m < units.len(),
+    ensures
+        run[m + 1].last_now == run[m].last_now || units[m] is Observe,
+{
+    hide(unit_ok);
+    hide(unit_turn);
     lemma_unit_of(h, cfg, run, units, m);
     if !(units[m] is Observe) {
         lemma_quiet_now(run[m], units[m], run[m + 1]);
@@ -486,6 +525,7 @@ proof fn lemma_run_any(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units:
 {
     let a = led_of(run, units, i).0.ls[j].acts;
     lemma_run_ends(h, cfg, run, units, ts, m, i, c, j, v);
+    lemma_run_goes(h, cfg, run, units, ts, m, c, j, v);
     lemma_run_set(h, cfg, run, units, ts, ls, m, c, j);
     lemma_run_unit(h, cfg, run, units, ls, m, c, j, v, a[v]);
     lemma_run_say(h, cfg, run, units, ls[j], m, c, j, a, v);
