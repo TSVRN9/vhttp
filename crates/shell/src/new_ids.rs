@@ -6,6 +6,13 @@ use vstd::prelude::*;
 use crate::draws::draws_once;
 use crate::master::{was_drawn, Use};
 use crate::theorem::*;
+use crate::exact::led_of;
+use crate::heard::{norm, raw, told_by};
+use crate::heard_step::slot_told;
+use crate::lives::owns;
+use crate::master::{id_draw_repeated, last_heard, life_grows, packets_opened, takes, tick_of, Act};
+use quictls::api_spec::qs_acts::got_pkts;
+use quictls::glue::TlsCall;
 
 use quic::conn::{rand_cids, RAND_LEN};
 use quic::h3s_event::AppEvent;
@@ -427,15 +434,19 @@ proof fn lemma_repeats(h: Seq<Ev>, cfg: SpecConfig, q: int, a: int, y: Seq<u8>)
     ensures
         repeats(h, cfg, q, a),
 {
-    let p = crate::io::first_of(h[q]->Rand_bytes);
-    assert(was_drawn(h, q - 1, Use::Id, y) || exists|b: int| 0 <= b < n_cands() && b != a && y == #[trigger] cand(p, b));
+    assert(repeat_by(h, cfg, q, a, y));
 }
 
-/// Candidate `a` of the first pool of `h[q]` has the reset token of an ID drawn before the turn, or of another of its candidates.
-pub open spec fn repeats(h: Seq<Ev>, cfg: SpecConfig, q: int, a: int) -> bool {
+/// `y`, drawn before the turn or another candidate of its first pool, has the reset token that candidate `a` of that pool has.
+pub open spec fn repeat_by(h: Seq<Ev>, cfg: SpecConfig, q: int, a: int, y: Seq<u8>) -> bool {
     let p = crate::io::first_of(h[q]->Rand_bytes);
-    exists|y: Seq<u8>| (#[trigger] was_drawn(h, q - 1, Use::Id, y) || exists|b: int| 0 <= b < n_cands() && b != a && y == #[trigger] cand(p, b))
-        && rfc_reset_token(cfg.reset_key, y) == rfc_reset_token(cfg.reset_key, cand(p, a))
+    &&& was_drawn(h, q - 1, Use::Id, y) || exists|b: int| 0 <= b < n_cands() && b != a && y == #[trigger] cand(p, b)
+    &&& rfc_reset_token(cfg.reset_key, y) == rfc_reset_token(cfg.reset_key, cand(p, a))
+}
+
+/// Candidate `a` of the first pool of `h[q]` repeats an ID, or the token of one.
+pub open spec fn repeats(h: Seq<Ev>, cfg: SpecConfig, q: int, a: int) -> bool {
+    exists|y: Seq<u8>| #[trigger] repeat_by(h, cfg, q, a, y)
 }
 
 /// RFC 9000 §5.1.1, §10.3.2: a timer's unit that leaves a connection short of an ID was refused a draw that repeats: an ID, or the
@@ -577,6 +588,7 @@ proof fn lemma_timer_keeps(old: SpecServer, u: Unit, new: SpecServer, c: ConnId)
             &&& a.v_phase_spec() is Open
             &&& a.live.complete
             &&& b.cids.local_cids.issued() == b.cids.issued_g
+            &&& b.rx_log == a.rx_log
         }),
 {
     let (now, rnd) = (u->Timer_now, u->Timer_rnd);
@@ -630,6 +642,394 @@ proof fn lemma_token_of(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units
     let q = run[k].slots[c].q;
     assert(slot_from(run[k].cfg.reset_key, run[k].slots[c]));
     quictls::cids::lemma_issued_token(q, cfg.reset_key, e);
+}
+
+/// A slot that stays keeps its life, which only grows.
+proof fn lemma_life_along(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, j: int, k: int, c: ConnId)
+    requires
+        server_ok_run(h, cfg, run, units),
+        0 <= j <= k <= units.len(),
+        forall|i: int| j <= i <= k ==> (#[trigger] run[i]).slots.contains_key(c),
+    ensures
+        ({
+            let (a, b) = (led_of(run, units, j).0, led_of(run, units, k).0);
+            &&& a.who.contains_key(c) && b.who.contains_key(c) && b.who[c] == a.who[c]
+            &&& 0 <= a.who[c] < a.ls.len() && a.ls.len() <= b.ls.len()
+            &&& a.ls[a.who[c]].acts.is_prefix_of(b.ls[a.who[c]].acts)
+        }),
+    decreases k - j,
+{
+    hide(server_ok_run);
+    let a = led_of(run, units, j).0;
+    crate::wrote::lemma_led_heard(h, cfg, run, units, j);
+    assert(run[j].slots.contains_key(c));
+    assert(a.who.dom() == run[j].slots.dom());
+    assert(a.who.dom().contains(c));
+    if j < k {
+        lemma_life_along(h, cfg, run, units, j, k - 1, c);
+        assert(run[k - 1].slots.contains_key(c) && run[k].slots.contains_key(c));
+        let (m, b) = (led_of(run, units, k - 1).0, led_of(run, units, k).0);
+        crate::wrote::lemma_led_grown(h, cfg, run, units, k - 1);
+        crate::wrote::lemma_led_recs(h, cfg, run, units, k - 1);
+        crate::wrote::lemma_led_heard(h, cfg, run, units, k);
+        assert(b.who.dom() == run[k].slots.dom());
+        assert(b.who.dom().contains(c));
+        assert(b.who[c] == m.who[c]);
+        let n = a.who[c];
+        assert(life_grows(m.ls[n], b.ls[n]));
+        assert(a.ls[n].acts =~= b.ls[n].acts.take(a.ls[n].acts.len() as int));
+    }
+}
+
+/// No packet of the connection's was taken between these views.
+proof fn lemma_no_rx(run: Seq<SpecServer>, units: Seq<Unit>, j: int, k: int, c: ConnId)
+    requires
+        0 <= j < k < run.len(),
+        forall|i: int| j < i < k ==> !#[trigger] crate::redue::heard(run[i], run[i + 1], c),
+    ensures
+        run[k].slots[c].q.h3s.conn.rx_log.len() <= run[j + 1].slots[c].q.h3s.conn.rx_log.len(),
+    decreases k - j,
+{
+    if j + 1 < k {
+        lemma_no_rx(run, units, j, k - 1, c);
+        assert(!crate::redue::heard(run[k - 1], run[(k - 1) + 1], c));
+        reveal(crate::redue::heard);
+    }
+}
+
+/// The packets a life took are those its connection's log has.
+proof fn lemma_opened_rx(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, k: int, c: ConnId)
+    requires
+        server_ok_run(h, cfg, run, units),
+        run_ok(h, cfg, run, units),
+        0 <= k <= units.len(),
+        led_of(run, units, k).0.who.contains_key(c),
+    ensures
+        ({
+            let w = led_of(run, units, k).0;
+            packets_opened(w.ls[w.who[c]].acts) == run[k].slots[c].q.h3s.conn.rx_log.len()
+        }),
+{
+    hide(server_ok_run);
+    let w = led_of(run, units, k).0;
+    let (l, q) = (w.ls[w.who[c]], run[k].slots[c].q);
+    crate::client_reset::lemma_view_told(h, cfg, run, units, k, c);
+    assert(told_by(h, run[k].cfg.chains, l, q.log) && quictls::api_spec::qs_link::pkts_told(q)) by {
+        reveal(crate::client_reset::life_like);
+    }
+    assert(norm(raw(h, l.acts)) == norm(q.log)) by {
+        reveal(told_by);
+    }
+    crate::credit::lemma_pkts_norm(raw(h, l.acts));
+    crate::credit::lemma_pkts_norm(q.log);
+    crate::why_run::lemma_opened_count(h, l.acts);
+    assert(quictls::api_spec::qs_link::rx_pkts(q.h3s.conn) == got_pkts(q.log)) by {
+        reveal(quictls::api_spec::qs_link::pkts_told);
+    }
+    assert(quictls::api_spec::qs_link::rx_pkts(q.h3s.conn).len() == q.h3s.conn.rx_log.len());
+}
+
+/// A list of acts that took no more packets than a prefix of it has the same last one.
+proof fn lemma_same_heard(a: Seq<Act>, b: Seq<Act>)
+    requires
+        a.is_prefix_of(b),
+        packets_opened(b) <= packets_opened(a),
+    ensures
+        packets_opened(b) == packets_opened(a),
+        last_heard(b) == last_heard(a),
+    decreases b.len(),
+{
+    if b.len() == a.len() {
+        assert(a =~= b);
+    } else {
+        let d = b.drop_last();
+        assert(a =~= d.take(a.len() as int));
+        lemma_opened_grows(a, d);
+        lemma_same_heard(a, d);
+    }
+}
+
+proof fn lemma_opened_grows(a: Seq<Act>, b: Seq<Act>)
+    requires
+        a.is_prefix_of(b),
+    ensures
+        packets_opened(a) <= packets_opened(b),
+    decreases b.len(),
+{
+    if b.len() == a.len() {
+        assert(a =~= b);
+    } else {
+        assert(a =~= b.drop_last().take(a.len() as int));
+        lemma_opened_grows(a, b.drop_last());
+    }
+}
+
+/// A life that took a packet has a last one, an act of its.
+proof fn lemma_heard_act(a: Seq<Act>) -> (i: int)
+    requires
+        packets_opened(a) > 0,
+    ensures
+        0 <= i < a.len(),
+        a[i] is Opened,
+        last_heard(a) == Some(a[i]->Opened_at),
+    decreases a.len(),
+{
+    if a.last() is Opened {
+        a.len() - 1
+    } else {
+        lemma_heard_act(a.drop_last())
+    }
+}
+
+proof fn lemma_tick_low(h: Seq<Ev>, at: int)
+    requires
+        0 <= at,
+    ensures
+        tick_of(h, at) <= at,
+    decreases at,
+{
+    if at > 0 {
+        lemma_tick_low(h, at - 1);
+    }
+}
+
+/// From the clock read `h[p]` on, the latest is that one.
+proof fn lemma_tick_from(h: Seq<Ev>, p: int, at: int)
+    requires
+        0 <= p <= at < h.len(),
+        h[p] is Clock,
+        forall|i: int| p < i <= at ==> !(#[trigger] h[i] is Clock),
+    ensures
+        tick_of(h, at) == p,
+    decreases at - p,
+{
+    if at > p {
+        lemma_tick_from(h, p, at - 1);
+    } else if p == 0 {
+        assert(tick_of(h, 0) == 0);
+    }
+}
+
+/// RFC 9000 §5.1.1: a connection that a timer's unit refused a draw, and that has taken no packet since, is one a draw of which was
+/// repeated since it was last heard from.
+#[verifier::spinoff_prover]
+pub proof fn lemma_unheard_repeats(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, j: int, k: int, c: ConnId)
+    requires
+        server_ok_run(h, cfg, run, units),
+        run_ok(h, cfg, run, units),
+        k <= units.len(),
+        crate::redue::unheard_since(run, units, j, k, c),
+        run[k].slots.contains_key(c),
+    ensures
+        ({
+            let w = led_of(run, units, k).0;
+            w.who.contains_key(c) && id_draw_repeated(run[k].hist, cfg, w.ls[w.who[c]].acts)
+        }),
+{
+    hide(server_ok_run);
+    reveal(crate::redue::unheard_since);
+    reveal(crate::redue::refused);
+    let (u, old, new) = (units[j], run[j], run[j + 1]);
+    assert(u is Timer);
+    assert(unit_ok(old, u, new) && unit_turn(old, u));
+    let (now, rnd) = (u->Timer_now, u->Timer_rnd);
+    assert(old.slots.contains_key(c) && new.slots.contains_key(c)) by {
+        lemma_refused_slot(old, u, new, c);
+    }
+    let (q, ai) = lemma_refused_repeats(h, cfg, run, units, j, c);
+    assert(crate::dropped::slot_sound(old.slots[c].q)) by {
+        reveal(crate::dropped::slots_sound);
+    }
+    assert(old.slots[c].q.h3s.conn.cids.local_cids.issued() == old.slots[c].q.h3s.conn.cids.issued_g) by {
+        reveal(crate::dropped::slot_sound);
+    }
+    lemma_timer_keeps(old, u, new, c);
+    assert forall|i: int| j <= i <= k implies (#[trigger] run[i]).slots.contains_key(c) by {
+        if i > j {
+            assert(run[i].slots.contains_key(c));
+        }
+    }
+    lemma_life_along(h, cfg, run, units, j, k, c);
+    let (w0, w) = (led_of(run, units, j).0, led_of(run, units, k).0);
+    let n = w0.who[c];
+    let (a0, a) = (w0.ls[n].acts, w.ls[n].acts);
+    // no packet was taken since: the last one is the one there was
+    lemma_opened_rx(h, cfg, run, units, j, c);
+    lemma_opened_rx(h, cfg, run, units, k, c);
+    lemma_no_rx(run, units, j, k, c);
+    lemma_same_heard(a0, a);
+    // and there was one: the handshake is past
+    lemma_past_opened(h, cfg, run, units, j, c);
+    let i = lemma_heard_act(a0);
+    let at = a0[i]->Opened_at;
+    crate::wrote::lemma_led_heard(h, cfg, run, units, j);
+    assert(0 <= at < old.hist.len()) by {
+        assert(w0.who.contains_key(c));
+        assert(owns(old.hist, w0.owner, w0.ls[n], n));
+        assert(takes(a0[i], at));
+    }
+    // the same history up to the draw
+    let g = run[k].hist;
+    crate::taken::lemma_prefix(h, cfg, run, units, j);
+    crate::taken::lemma_prefix(h, cfg, run, units, k);
+    lemma_views_grow(h, cfg, run, units, j, k);
+    assert(old.hist =~= g.take(old.hist.len() as int));
+    lemma_draw_told(h, g, old.hist, cfg, a, at, q, ai);
+}
+
+/// The turn's draw `h[q]` of a history, seen from a longer one, after the last packet of `a`.
+proof fn lemma_draw_told(h: Seq<Ev>, g: Seq<Ev>, o: Seq<Ev>, cfg: SpecConfig, a: Seq<Act>, at: int, q: int, ai: int)
+    requires
+        g.len() <= h.len(),
+        g == h.take(g.len() as int),
+        o.len() <= g.len(),
+        o == g.take(o.len() as int),
+        turn_draw(o, q),
+        0 <= at < o.len(),
+        last_heard(a) == Some(at),
+        0 <= ai < n_cands(),
+        repeats(h, cfg, q, ai),
+    ensures
+        id_draw_repeated(g, cfg, a),
+{
+    assert(g[q] == h[q] && g[q] == o[q] && g[q - 1] == o[q - 1]);
+    lemma_repeats_on(h, g, cfg, q, ai);
+    assert forall|x: int| q < x < o.len() implies !(#[trigger] g[x] is Clock) by {
+        assert(g[x] == o[x]);
+    }
+    if q > 1 {
+        lemma_tick_from(g, q - 1, q);
+    } else {
+        reveal_with_fuel(tick_of, 3);
+    }
+    if at < q {
+        lemma_tick_low(g, at);
+    } else if q > 1 {
+        lemma_tick_from(g, q - 1, at);
+    } else {
+        lemma_tick_from(g, 0, at);
+    }
+    lemma_drawn_repeat(g, cfg, a, at, q, ai);
+}
+
+/// A slot a unit refused a draw was there before it.
+proof fn lemma_refused_slot(old: SpecServer, u: Unit, new: SpecServer, c: ConnId)
+    requires
+        unit_ok(old, u, new),
+        u is Timer,
+        crate::redue::refused(old, u, new, c),
+        new.slots.contains_key(c),
+    ensures
+        old.slots.contains_key(c),
+{
+}
+
+/// `repeats` reads the history up to the turn's draw only.
+proof fn lemma_repeats_on(h: Seq<Ev>, g: Seq<Ev>, cfg: SpecConfig, q: int, ai: int)
+    requires
+        0 < q < g.len() <= h.len(),
+        g == h.take(g.len() as int),
+        repeats(h, cfg, q, ai),
+    ensures
+        repeats(g, cfg, q, ai),
+{
+    assert(g[q] == h[q]);
+    let y = choose|y: Seq<u8>| #[trigger] repeat_by(h, cfg, q, ai, y);
+    if was_drawn(h, q - 1, Use::Id, y) {
+        let (i, o) = choose|i: int, o: int| #[trigger] crate::master::drawn_at(h, q - 1, Use::Id, y, i, o);
+        crate::master_proof::lemma_tick_prefix(g, h, i);
+        assert(g[i] == h[i]);
+        assert(crate::master::drawn_at(g, q - 1, Use::Id, y, i, o));
+    }
+    lemma_repeats(g, cfg, q, ai, y);
+}
+
+/// `repeats` at a turn since the last packet is `id_draw_repeated`.
+proof fn lemma_drawn_repeat(g: Seq<Ev>, cfg: SpecConfig, a: Seq<Act>, at: int, q: int, ai: int)
+    requires
+        last_heard(a) == Some(at),
+        0 <= q < g.len(),
+        g[q] is Rand,
+        tick_of(g, at) <= q,
+        tick_of(g, q) == q - 1,
+        0 <= ai < n_cands(),
+        repeats(g, cfg, q, ai),
+    ensures
+        id_draw_repeated(g, cfg, a),
+{
+    let p = crate::io::first_of(g[q]->Rand_bytes);
+    let y = choose|y: Seq<u8>| #[trigger] repeat_by(g, cfg, q, ai, y);
+    reveal(id_draw_repeated);
+    assert((was_drawn(g, tick_of(g, q), Use::Id, y) || exists|c2: int| 0 <= c2 < n_cands() && c2 != ai && y == #[trigger] cand(p, c2))
+        && rfc_reset_token(cfg.reset_key, y) == rfc_reset_token(cfg.reset_key, cand(p, ai)));
+}
+
+/// A connection past its handshake has taken a packet.
+proof fn lemma_past_opened(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, k: int, c: ConnId)
+    requires
+        server_ok_run(h, cfg, run, units),
+        run_ok(h, cfg, run, units),
+        0 <= k < units.len(),
+        run[k].slots.contains_key(c),
+        run[k].slots[c].q.h3s.conn.v_phase_spec() is Open,
+        run[k].slots[c].q.h3s.conn.live.complete,
+        crate::dropped::slot_sound(run[k].slots[c].q),
+    ensures
+        ({
+            let w = led_of(run, units, k).0;
+            w.who.contains_key(c) && packets_opened(w.ls[w.who[c]].acts) > 0
+        }),
+{
+    hide(server_ok_run);
+    let w = led_of(run, units, k).0;
+    let q = run[k].slots[c].q;
+    crate::wrote::lemma_led_heard(h, cfg, run, units, k);
+    assert(w.who.dom() == run[k].slots.dom());
+    assert(w.who.dom().contains(c));
+    let l = w.ls[w.who[c]];
+    assert(slot_told(run[k].hist, run[k].cfg, l, q)) by {
+        reveal(crate::heard_step::heard_ok);
+    }
+    lemma_opened_rx(h, cfg, run, units, k, c);
+    assert(q.tls.hs.phase is Complete) by {
+        reveal(crate::dropped::slot_sound);
+        quic::api_spec::conn_vocab::unfold::lemma_unfold_v_live(q.h3s.conn, PacketKind::OneRtt);
+        assert(q.h3s.conn.v_live(PacketKind::OneRtt));
+        assert(quictls::api_spec::qs_view::qs_complete_ok(q));
+    }
+    let (ch, t, b) = (q.tls.cfg, q.tls.tp, q.log);
+    assert(quictls::api_spec::qs_acts::acts_ok(ch, t, b) && quictls::api_spec::qs_tls::fold_ok(b, q.tls)) by {
+        reveal(told_by);
+        reveal(quictls::api_spec::qs_tls::ran_ok);
+    }
+    assert(q.tls.cfg == run[k].cfg.chains && l.tp == q.tls.tp);
+    quictls::qsg::born_unkeyed::lemma_complete_got(ch, t, b, q.tls);
+    let pn = choose|pn: u64| #[trigger] quictls::api_spec::qs_acts::was_got(b, PacketKind::Handshake, pn);
+    lemma_got_some(b, pn);
+    assert(quictls::api_spec::qs_link::pkts_told(q)) by {
+        crate::client_reset::lemma_view_told(h, cfg, run, units, k, c);
+        reveal(crate::client_reset::life_like);
+    }
+    assert(quictls::api_spec::qs_link::rx_pkts(q.h3s.conn) == got_pkts(b)) by {
+        reveal(quictls::api_spec::qs_link::pkts_told);
+    }
+}
+
+proof fn lemma_got_some(b: Seq<TlsCall>, pn: u64)
+    requires
+        quictls::api_spec::qs_acts::was_got(b, PacketKind::Handshake, pn),
+    ensures
+        got_pkts(b).len() > 0,
+    decreases b.len(),
+{
+    reveal(quictls::api_spec::qs_acts::was_got);
+    let i = choose|i: int| 0 <= i < b.len() && quictls::api_spec::qs_acts::got_is(#[trigger] b[i], PacketKind::Handshake, pn);
+    if !(b.last() is Got) {
+        assert(i < b.len() - 1);
+        assert(b.drop_last()[i] == b[i]);
+        assert(quictls::api_spec::qs_acts::was_got(b.drop_last(), PacketKind::Handshake, pn));
+        lemma_got_some(b.drop_last(), pn);
+    }
 }
 
 } // verus!

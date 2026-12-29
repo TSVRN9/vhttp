@@ -113,6 +113,23 @@ proof fn lemma_born_shape(d: Seq<u8>, path: PathId, now: u64, r: SpecRand, tp: T
     s1.log
 }
 
+/// A connection whose handshake is complete took a Handshake packet (RFC 9001 §4.1.3).
+#[verifier::spinoff_prover]
+pub proof fn lemma_complete_got(cfg: Seq<tls::config::SpecCertChain>, t: Seq<u8>, b: Seq<TlsCall>, tls: tls::api_spec::SpecTls)
+    requires
+        acts_ok(cfg, t, b),
+        fold_ok(b, tls),
+        tls.cfg == cfg,
+        tls.tp == t,
+        tls.hs.phase is Complete,
+    ensures
+        exists|pn: u64| #[trigger] was_got(b, PacketKind::Handshake, pn),
+{
+    assert(b.take(b.len() as int) =~= b);
+    assert(done_at(cfg, t, b));
+    lemma_done_got(cfg, t, b, b.len() as int);
+}
+
 /// The connection `accept` returns has not completed its handshake.
 #[verifier::spinoff_prover]
 pub proof fn lemma_born_incomplete(d: Seq<u8>, path: PathId, now: u64, r: SpecRand, tp: TransportParams, q: SpecQuicServer, ev: Seq<AppEvent>)
