@@ -1454,6 +1454,54 @@ proof fn lemma_got_close(g: Dg, k: int, d: LdRun, e: LdRun, a: Seq<Act>, o: Act)
     lemma_level_make(g, k + 1, b, j);
 }
 
+/// What the packet of one entry leaves: its frames told, and everything `level` says but the marks and the queue (split from
+/// `lemma_level_got` for the rlimit).
+#[verifier::spinoff_prover]
+proof fn lemma_got_step(g: Dg, d: LdRun, e: LdRun, a: Seq<Act>, o: Act, tp: AckTp)
+    requires
+        g.runs(),
+        g.begun(),
+        pkt_held(g.h, g.cfg, g.l, a, o, g.m, g.w, d, e, g.now, tp),
+        tp_is(g.h, g.cfg, g.l, a, tp),
+        g.r.grew(e),
+        e.grew(d),
+        g.c.steps.len() <= d.steps.len(),
+        o is Opened,
+        a.len() > 0,
+        time_of(g.h, a) == g.time(),
+        pkts(g.h, a) == pkts(g.h, g.first()),
+        view_all(g.h, g.cfg, g.l, a, g.r.at(d.steps.len() as int), g.m),
+        ledger(g.h, a, g.r, d.steps.len() as int, g.m),
+    ensures
+        e.steps.len() <= g.r.steps.len(),
+        frames_told(g.h, a, o, g.m, d, e, o->Opened_p.frames.len() as int, g.now, tp),
+        ({
+            let b = a.push(o) + run_acts(g.r, g.m, d.steps.len() as int, e.steps.len() as int);
+            &&& b.len() > 0
+            &&& view_all(g.h, g.cfg, g.l, b, g.r.at(e.steps.len() as int), g.m)
+            &&& ledger(g.h, b, g.r, e.steps.len() as int, g.m)
+            &&& pkts(g.h, b) == pkts(g.h, a)
+            &&& time_of(g.h, b) == time_of(g.h, a)
+            &&& tls(g.h, g.cfg, g.l, b) == tls(g.h, g.cfg, g.l, a)
+        }),
+{
+    hide(tls::server::spec_on_crypto);
+    hide(tls);
+    hide(view_all);
+    hide(ledger);
+    hide(run_acts);
+    lemma_runs_hist(g);
+    lemma_begun_facts(g);
+    lemma_packet_ready(g.h, g.cfg, g.l, a, o, g.r, g.c, d, e, g.m, g.w, g.now, tp);
+    lemma_packet_step(g.h, g.cfg, g.l, a, o, g.r, d, e, g.m, g.w, g.now, tp);
+    assert(frames_told(g.h, a, o, g.m, d, e, o->Opened_p.frames.len() as int, g.now, tp)) by {
+        reveal(pkt_held);
+    }
+    assert(e.steps.len() <= g.r.steps.len()) by {
+        reveal(LdRun::grew);
+    }
+}
+
 /// Entry `k` is a packet.
 #[verifier::spinoff_prover]
 proof fn lemma_level_got(g: Dg, k: int, d: LdRun, e: LdRun)
@@ -1491,18 +1539,10 @@ proof fn lemma_level_got(g: Dg, k: int, d: LdRun, e: LdRun)
         reveal(cut);
     }
     lemma_runs_hist(g);
-    lemma_begun_facts(g);
     lemma_level_parts(g, k, a, i);
     lemma_held_at(g, k, d, e, a, o, tp);
     lemma_got_tp(g, k, a);
-    lemma_packet_ready(g.h, g.cfg, g.l, a, o, g.r, g.c, d, e, g.m, g.w, g.now, tp);
-    lemma_packet_step(g.h, g.cfg, g.l, a, o, g.r, d, e, g.m, g.w, g.now, tp);
-    assert(frames_told(g.h, a, o, g.m, d, e, p.frames.len() as int, g.now, tp)) by {
-        reveal(pkt_held);
-    }
-    assert(j <= g.r.steps.len()) by {
-        reveal(LdRun::grew);
-    }
+    lemma_got_step(g, d, e, a, o, tp);
     lemma_got_queued(g, d, e, a, o, tp);
     lemma_got_close(g, k, d, e, a, o);
 }
