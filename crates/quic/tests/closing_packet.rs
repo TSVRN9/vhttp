@@ -211,3 +211,15 @@ fn a_late_close_for_an_unsent_ack_restarts_the_period() {
     assert!(!closes(&sent(&mut c, 101_000)).is_empty());
     assert_eq!(c.next_timeout(), Some(end + 100_000));
 }
+
+/// H3_CLOSED_CRITICAL_STREAM may be for a request to stop a control stream none of which was carried, which the server need not close for
+/// (RFC 9114 §6.2.1), though 1-RTT packets went: the close that the caller polls 100 ms later is heard for the whole period from then.
+#[test]
+fn a_late_close_for_a_critical_stream_restarts_the_period() {
+    // `open` has sent 1-RTT packets
+    let (mut c, _) = open();
+    c.close(0x104, true, &[], 1_000);
+    let end = c.next_timeout().unwrap();
+    assert!(!closes(&sent(&mut c, 101_000)).is_empty());
+    assert_eq!(c.next_timeout(), Some(end + 100_000));
+}

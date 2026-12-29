@@ -17,7 +17,10 @@
   AEAD_LIMIT_REACHED) or, where a required close carries the same code, by a mark set where the reason is found (`Lifecycle::mark_may`): an ACK
   of a number never sent and a RETIRE_CONNECTION_ID of the ID its packet went to (`on_frames_b`), a STOP_SENDING or MAX_STREAM_DATA for one of
   the streams we open (`on_stream_frame_b`), our control stream stopped before any 1-RTT packet went (`Connection::close`,
-  H3_CLOSED_CRITICAL_STREAM). Left (row mm-held-close-late): the control stream stopped when 1-RTT packets went and none carried it, which a
-  client's stream window of 0 on unidirectional streams allows.
+  H3_CLOSED_CRITICAL_STREAM). The last of these was first told by "no 1-RTT packet went", which missed the control stream stopped when
+  1-RTT packets went and none carried it (a client's stream window of 0 on unidirectional streams; `quic/tests/closing_packet.rs`
+  `a_late_close_for_a_critical_stream_restarts_the_period`, before the fix it got 3073000 for 3173000). What was carried is a stream's to tell
+  and the close has no budget to look, so every H3_CLOSED_CRITICAL_STREAM is marked: one that must close has a period no shorter, which
+  §10.2 allows.
   FLOW_CONTROL_ERROR, which `master::may_pass` also lets wait on a stream past or against its final size, is not marked: a part judges the
   final size first (`streams::rx_outcome`), so the server says FINAL_SIZE_ERROR there, which is of choice by its code.
