@@ -7,7 +7,7 @@ use crate::credit::bare;
 use crate::exact::*;
 use crate::woven::*;
 use crate::home_retires::lemma_out_kept;
-use crate::home_streams::{lemma_clear_sent, sent_all};
+use crate::home_streams::{lemma_clear_sent, sent_done};
 use crate::master::*;
 use crate::theorem::*;
 use quic::api_spec::conn_marks::*;
@@ -76,7 +76,7 @@ proof fn lemma_all_issued(g: Seq<Fr>)
 #[verifier::spinoff_prover]
 proof fn lemma_one_ours(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<SpecServer>, units: Seq<Unit>, k: int, c: ConnId, x: Addr, s: u64)
     requires
-        sent_all(h, cfg, ls, run, units, k, c, x),
+        sent_done(h, cfg, ls, run, units, k, c, x),
         quic::cid::local_has_seq(run[k].slots[c].q.h3s.conn.cids.local_cids.active_spec(), s),
         run[k].slots[c].q.h3s.conn.cids.local_cids.pending_spec().len() == 0,
         !frames_of(rx_of(run[k].slots[c].q.h3s.conn.rx_log)).contains(SpecFrame::RetireConnectionId(s)),
@@ -123,7 +123,7 @@ proof fn lemma_one_ours(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<Spe
 #[verifier::spinoff_prover]
 pub proof fn lemma_unwanted(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<SpecServer>, units: Seq<Unit>, k: int, c: ConnId, x: Addr)
     requires
-        sent_all(h, cfg, ls, run, units, k, c, x),
+        sent_done(h, cfg, ls, run, units, k, c, x),
         !v_wants_id(run[k].slots[c].q.h3s.conn),
     ensures
         !owes_id(h, cfg, ls[led_of(run, units, k).0.who[c]], whole_of(run, units, k)[led_of(run, units, k).0.who[c]]),
@@ -188,7 +188,7 @@ pub proof fn lemma_unwanted(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq
 /// With no redraw armed a connection owes no ID, by the history.
 pub proof fn lemma_id_quiet(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<SpecServer>, units: Seq<Unit>, k: int, c: ConnId, x: Addr)
     requires
-        sent_all(h, cfg, ls, run, units, k, c, x),
+        sent_done(h, cfg, ls, run, units, k, c, x),
         run[k].slots.contains_key(c),
         run[k].slots[c].q.h3s.conn.redraw_at == u64::MAX,
         run[k].slots[c].q.h3s.conn.now < u64::MAX - quic::cid::REDRAW_WAIT,
