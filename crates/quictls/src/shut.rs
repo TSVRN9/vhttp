@@ -56,8 +56,9 @@ pub open spec fn close_logged(c: SpecConn) -> bool {
 /// that began here ends later than `now` (an end past the clock's range stands at `u64::MAX`), and a close counted as sent is in the log.
 #[verifier::opaque]
 pub open spec fn conn_shut(a: SpecConn, b: SpecConn, now: u64) -> bool {
-    &&& shut_went(a.v_phase_spec(), a.lc.lc.deadline_spec(), a.now, a.v_pto_spec(), b.v_phase_spec(), b.lc.lc.deadline_spec(), b.now, b.v_pto_spec())
-    &&& a.v_phase_spec() is Open ==> shut_now(a.v_phase_spec(), b.v_phase_spec(), b.lc.lc.deadline_spec(), clamped(now, a.now), b.v_pto_spec())
+    &&& shut_went(a.v_phase_spec(), a.lc.lc.deadline_spec(), a.now, a.v_pto_spec(), a.v_closes(), a.lc.lc.choice_spec(), b.v_phase_spec(),
+        b.lc.lc.deadline_spec(), b.now, b.v_pto_spec(), b.v_closes(), b.lc.lc.choice_spec())
+    &&& a.v_phase_spec() is Open ==> shut_now(a.v_phase_spec(), a.lc.lc.deadline_spec(), b.v_phase_spec(), b.lc.lc.deadline_spec(), clamped(now, a.now), b.v_pto_spec())
     // The clock is never ahead of the calls' times.
     &&& !(b.v_phase_spec() is Closed) ==> b.now <= clamped(now, a.now)
     &&& close_logged(a) ==> close_logged(b)

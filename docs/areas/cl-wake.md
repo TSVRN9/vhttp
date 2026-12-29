@@ -19,7 +19,7 @@ Rows mm-wake-backoff and e5-deadlines. Follows [cl-r7](cl-r7.md).
 
 `gone_kept`: the last thing an open connection did was to send, it heard nothing after, and its state is gone. Then there is a point after which it did nothing an open connection does, and from the time of that point to the
 drop there are three PTOs (RFC 9000 §10.2), without the backoff of the probes; the first CONNECTION_CLOSE, if it is later among the acts, went out at that same time, unless §8.1 held it back. Without the last part a server could call the
-last word before a long silence the end, close after the silence, and forget the connection at once. The other ways out are the time that was up (`waited_at`), the client's reset token, no packet number left, and a path that was asked for.
+last word before a long silence the end, close after the silence, and forget the connection at once. The other ways out are the time that was up (`waited_at`), no packet number left, and a path that was asked for.
 
 The proof, from below:
 
