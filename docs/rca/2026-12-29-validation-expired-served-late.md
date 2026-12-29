@@ -16,16 +16,23 @@
   a connection whose own timer is due and not served: the datagram, the backlog step, the transmit, and `Server::part`.
 - **Design**: the server serves the connection's due timer before it acts for it, as an ordinary `Unit::Timer` (no new behaviour in
   quic, no statement changed). `Units::aim` names the slot the work is for (the datagram's route, else the backlog's head), and
-  `server::serve_first` serves it from the first pool's second part, the one `serve_again` uses; only one of the two can be needed.
-- **Fix, so far** (WIP, runtime only): datagram and backlog step. Not done:
-  - `second_half` does not verify with the call: `work_tied`, `unit_tied`, `timer_kept` and `half_two` are stated from the view after
-    the first half, and must admit one timer unit on the aimed slot before the unit; `x_half_max` and `X_TURN` need `x_aim`, `x_spare`
-    and `x_timer` more.
-  - A part that is not fresh (the draw's bytes collide with the table's IDs) has `serve_first` skip the timer and the work go on. The
-    work must be put off then, as for a starved draw, or the statement is false of that draw.
-  - `Server::part` (a stopping server) transmits without serving the timer. By reading, not run: its CONNECTION_CLOSE can go to the
-    failed path. `part_seen` draws a pool and drops it; it is the one to use.
-  - `rtts_step::dg_left` is not discharged. Beside the above it needs the server's deadline to be no later than
-    `master::waits_until` over a run.
-- **Catch**: the test above, for the datagram. `dg_left`'s third part is the obligation for the whole class, and it is open.
+  `server::serve_first` serves it. In a turn it runs on the first pool's third part (`ahead_of`), which the two other timer units
+  leave alone; in `Server::part`, on the pool that call draws and used to drop. A part without four new IDs puts the work off: a turn
+  takes nothing (the datagram stays held, the backlog as it is), `part` sends nothing (what it queued goes out later).
+- **Fix, so far** (WIP, runtime only): datagram, backlog step and `Server::part` (tests `a_validation_over_is_acted_on_before_*`,
+  each failing without its call). No proof of a caller: `second_half` and `part_work` do not verify. No test draws the put-off.
+- **To prove**:
+  - A part of the draw for the new unit: `drew_at` and `rank` have three (0, 1, 2); it needs a fourth, ordered between the first
+    timer and the work, since `taken_by` wants ranks in unit order. In `part`, the draw is unused, so part 0 serves.
+  - The put-off widens no excuse if proved as follows: when the first half served a timer, `spare_part` (`fresh_pool` over all
+    ranges, `cids_drawn(.., 4)`) gives the third part fresh, so only a turn whose first half was starved (`late`) can be put off, and
+    `waits::bad_draw` already has it. `turn_tied` must then let `src is Timer` stand for `late` as well as `pools_clash`.
+  - `work_tied`, `unit_tied`, `timer_kept`, `half_two` are stated from the view after the first half and must admit the one unit
+    before the work's; `cids_after(.., first pool)` already covers the IDs it issues. `serve_again`'s "known fresh if it is the
+    slot served first" shortcut is over `vt.route`, so `work_rest` must be given the view after the new unit, with `spare_part`
+    allowing third-part IDs.
+  - `x_half_max` needs `x_aim`, `x_spare`, `x_timer` more; `lemma_two_fit` (the bound `X_TURN`) and `lemma_turn_asked`
+    (`m_vn`, `m_timer`) one more unit.
+  - `rtts_step::dg_left` needs, beside this, the server's deadline no later than `master::waits_until` over a run.
+- **Catch**: the tests above. `dg_left`'s third part is the obligation for the whole class, and it is open.
 - **Statement**: `master::sent_allowed`, the clause on where a datagram goes.

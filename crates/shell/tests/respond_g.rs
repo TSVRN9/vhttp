@@ -1032,8 +1032,9 @@ fn moved_client_without_a_cid() {
 /// RFC 9000 §9.3.2, §8.2.4 (docs/rca/2026-12-29-validation-expired-served-late.md): two connections' timers are due at once and the
 /// turn's timer goes to the other one. The datagram's connection, whose validation of its new path is over, is back at the address it
 /// had validated before it takes the datagram or sends for it.
-#[test]
-fn a_validation_over_is_acted_on_before_the_datagram() {
+/// A server whose client `c` (at `a`) moved to `b` and is challenged there, unanswered, with another connection (`o`) whose
+/// probe timeout is due earlier than that validation. `.4`: the challenge's data.
+fn challenged_elsewhere() -> (Rig, Client, [Addr; 3], u64, [u8; 8]) {
     // The other connection: a flight out and unanswered, so its probe timeout (999 ms, no round trip known) is armed.
     let (mut r, mut other, mut c) = (Rig::new(), Client::with_odcid([7; 8]), Client::without_cid());
     let mut got = Vec::new();
@@ -1087,10 +1088,16 @@ fn a_validation_over_is_acted_on_before_the_datagram() {
             }
         }
     }
+    (r, c, [a, b, o], its_probe, challenge.expect("a challenge at the new address"))
+}
+
+#[test]
+fn a_validation_over_is_acted_on_before_the_datagram() {
+    let (mut r, mut c, [a, b, o], its_probe, challenge) = challenged_elsewhere();
     // Both are due: the other's probe timeout, the earlier one, and the validation of `b`. The answer to the challenge there comes
     // now, too late (§8.2.4): the connection is back on `a`, and an answer is a probing frame that does not move it (§9.3).
     r.io.now = its_probe + 5_000_000;
-    let ds = c.datagrams(Some(vec![Frame::PathResponse(challenge.expect("a challenge at the new address"))]));
+    let ds = c.datagrams(Some(vec![Frame::PathResponse(challenge)]));
     r.io.inq.extend(ds.into_iter().map(|d| (d, b)));
     r.turn();
     assert!(r.io.inq.is_empty(), "the datagram was not this turn's work");
@@ -1106,6 +1113,25 @@ fn a_validation_over_is_acted_on_before_the_datagram() {
         }
     }
     assert!(acked, "the answer was not acknowledged at the address the connection is on");
+}
+
+/// The same for `Server::part`: what it sends a connection whose validation is over goes where the connection is.
+#[test]
+fn a_validation_over_is_acted_on_before_a_part() {
+    let (mut r, mut c, [a, b, _], its_probe, _) = challenged_elsewhere();
+    r.io.now = its_probe + 5_000_000;
+    r.io.stop = true;
+    let s = shell::server::Server::stop(r.s.take().unwrap());
+    r.io.out.clear();
+    let _s = shell::server::Server::part(s, 0, false, &mut r.io);
+    let mut told = false;
+    for (d, to) in std::mem::take(&mut r.io.out) {
+        for (_, fs) in c.absorb(&d) {
+            assert!(to.b != b.b, "sent on the failed path: {fs:?}");
+            told |= to.b == a.b && fs.iter().any(|f| matches!(f, Frame::Stream { .. }));
+        }
+    }
+    assert!(told, "no GOAWAY at the address the connection is on");
 }
 
 #[test]

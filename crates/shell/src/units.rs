@@ -274,6 +274,11 @@ pub open spec fn again_of(p: Seq<u8>) -> Seq<u8> {
     Seq::new(RAND_POOL as nat, |i: int| if i < RAND_LEN { p[RAND_LEN + i] } else { 0u8 })
 }
 
+/// The pool of the timer unit served ahead of a turn's work: `p`'s third part, which the timer's two units leave alone.
+pub open spec fn ahead_of(p: Seq<u8>) -> Seq<u8> {
+    Seq::new(RAND_POOL as nat, |i: int| if i < RAND_LEN { p[2 * RAND_LEN + i] } else { 0u8 })
+}
+
 /// Slot `c`'s timer is due.
 pub open spec fn slot_due(s: SpecServer, c: ConnId, now: u64) -> bool {
     s.timers.contains_key(c) && s.timers[c] <= now

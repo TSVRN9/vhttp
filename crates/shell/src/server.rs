@@ -48,7 +48,7 @@ use crate::draws::*;
 #[cfg(verus_keep_ghost)]  // a ghost type: erased in a plain build
 use quictls::api_spec::qs_view::SpecRand;
 use crate::units::*;
-use crate::units_g::draw::{again, clash};
+use crate::units_g::draw::{again, ahead, clash};
 #[cfg(verus_keep_ghost)]
 use crate::units_g::costs::x_drain;
 #[cfg(verus_keep_ghost)]
@@ -989,7 +989,7 @@ proof fn lemma_key_kept(h: Seq<Ev>, h2: Seq<Ev>, cfg: SpecConfig)
 
 /// `part_work`'s clock and draw (split off for the rlimit). No unit of this step draws, so both pools are wiped here.
 fn part_seen<'a, U: Units<'a>, I: Io>(u: &mut U, last_now: u64, io: &mut I, run: Ghost<Seq<SpecServer>>, units: Ghost<Seq<Unit>>)
-    -> (r: (u64, Ghost<Seq<SpecServer>>, Ghost<Seq<Unit>>, Ghost<Ev>, Ghost<Ev>))
+    -> (r: (u64, Ghost<Seq<SpecServer>>, Ghost<Seq<Unit>>, Ghost<Ev>, Ghost<Ev>, Pool))
     requires
         old(u).wf(),
         last_now == old(u).view().last_now,
@@ -1031,10 +1031,9 @@ fn part_seen<'a, U: Units<'a>, I: Io>(u: &mut U, last_now: u64, io: &mut I, run:
         crate::compose::lemma_stop_asked(v0, run@, units@);
         lemma_stop_first(v0.hist, e1, e2);
     }
-    pool.wipe();
     more.wipe();
-    assert(pool@ == zeroed(RAND_POOL as nat) && more@ == zeroed(RAND_POOL as nat));
-    (now, Ghost(run2), Ghost(units2), Ghost(e1), Ghost(e2))
+    assert(more@ == zeroed(RAND_POOL as nat));
+    (now, Ghost(run2), Ghost(units2), Ghost(e1), Ghost(e2), pool)
 }
 
 /// `Server::part` on a slot that holds a connection: the clock and the draw recorded, its unit, and the slot's transmit. `r.0`:
@@ -1105,9 +1104,14 @@ fn part_work<'a, U: Units<'a>, I: Io>(
         u.lemma_wf();
     }
     let Tracked(mut b) = mint(Ghost(X_TURN()));
-    let (now, Ghost(run2), Ghost(units2), Ghost(e1), Ghost(e2)) = part_seen(u, last_now, io, run, units);
+    let (now, Ghost(run2), Ghost(units2), Ghost(e1), Ghost(e2), mut pool) = part_seen(u, last_now, io, run, units);
     let ghost v2 = u.view();
+    // a validation that is over is acted on before anything is sent for this slot
+    let off = serve_first(u, c, now, &pool, Tracked(&mut b));
+    pool.wipe();
     let (t, Ghost(r3), Ghost(u3)) = part_unit(u, c, end, now, Ghost(run2), Ghost(units2), Tracked(&mut b));
+    // if it could not be, what is queued waits for the turn that serves it
+    let t = if off { None } else { t };
     let ghost v3 = u.view();
     let ghost b3 = b.n();
     let (Ghost(run4), Ghost(units4), Ghost(tout), Ghost(vd)) = transmit_touched(u, t, now, io, Ghost(r3), Ghost(u3), Tracked(&mut b));
@@ -4416,32 +4420,28 @@ proof fn lemma_half_runs(
     }
 }
 
-/// The connection the work acts for has its due timer served first, on the first pool's part for slot `at`'s second turn:
-/// nothing of a connection is read or sent with a validation's time over and not acted on (RFC 9000 §8.2.4, §9.3.2;
-/// docs/rca/2026-12-29-validation-expired-served-late.md). `r`: it ran.
-fn serve_first<'a, U: Units<'a>>(u: &mut U, c: ConnId, now: u64, pool: &Pool, Tracked(b): Tracked<&mut Budget>) -> (r: bool)
+/// Slot `c`'s timer served ahead of work on it, when it is due: a path validation that is over is acted on before anything is
+/// taken from, or sent on, that path (RFC 9000 §9.3.2). On `part`, which no unit of the turn has used. `r`: it is due and
+/// `part` does not hold four new IDs (two draws of the operating system's bytes met): the work is to be put off.
+fn serve_first<'a, U: Units<'a>>(u: &mut U, c: ConnId, now: u64, part: &Pool, Tracked(b): Tracked<&mut Budget>) -> (r: bool)
     requires
         old(u).wf(),
         old(b).n() >= x_spare() + x_timer(old(u).view().size),
     ensures
         final(u).wf(),
-        r ==> slot_due(old(u).view(), c, now) && units_frame(old(u).view(), final(u).view(), Some(c)),
-        !r ==> final(u).view() == old(u).view(),
+        r ==> slot_due(old(u).view(), c, now) && final(u).view() == old(u).view(),
 {
     proof {
         u.lemma_wf();
     }
-    let mut r = false;
-    if u.due(c, now) {
-        let mut part = again(pool);
-        if u.spare(&part, Tracked(b)) {
-            let _ = u.on_timer_of(c, now, &part, Tracked(b));
-            r = true;
-        }
-        // its randomness is done with (tr-43)
-        part.wipe();
+    if !u.due(c, now) {
+        return false;
     }
-    r
+    if !u.spare(part, Tracked(b)) {
+        return true;
+    }
+    let _ = u.on_timer_of(c, now, part, Tracked(b));
+    false
 }
 
 /// The turn's work, on the draw's second pool (`more`): one unit (`one_unit`), its connection's timer once more if the first
@@ -4527,7 +4527,14 @@ fn second_half<'a, U: Units<'a>, I: Io>(
         None
     };
     if let Some(c) = aimed {
-        serve_first(u, c, now, pool, Tracked(b));
+        let mut part = ahead(pool);
+        let off = serve_first(u, c, now, &part, Tracked(b));
+        part.wipe();
+        if off {
+            // nothing is taken: the datagram stays held, the backlog as it is, and the next turn draws again
+            let ghost tn = Turn { src: Src::Timer, pumped: None, fore: vt.backlog, mid: vt.backlog, ask, starved: false, late: false };
+            return (held, run, units, Ghost(0), Ghost(0), dgrams_next, Ghost(tn), Ghost(0));
+        }
     }
     let (touched, held, Ghost(run3), Ghost(units3), Ghost(din), next2, Ghost(tn)) = one_unit(
         u,
