@@ -15,6 +15,7 @@ use crate::gone_first::first_ended;
 use crate::gone_first::*;
 use crate::gone_idle::{clocked, lemma_still};
 use crate::gone_kept::*;
+use crate::gone_kept::heard_at;
 use crate::gone_lift::*;
 use crate::gone_told::*;
 use crate::gone_tls::lemma_upto_low;
@@ -1108,7 +1109,7 @@ proof fn lemma_led_why(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units:
         lift_from(h, cfg, run, units, ts, ls, j, x, i, c),
         led_last(ls[j].acts.drop_last(), n, s),
     ensures
-        lasted_whole(h, cfg, ls[j], ls[j].acts.drop_last(), n + 1) || kept_or_why(h, cfg, ls[j], ls[j].acts.drop_last(), run[i].hist.len() as int),
+        lasted_whole(h, cfg, ls[j], ls[j].acts.drop_last(), n + 1) || kept_or_why(h, cfg, ls[j], ls[j].acts.drop_last()),
 {
     let (a, g) = (ts[j].acts.drop_last(), ls[j].acts.drop_last());
     assert(server_ok_run(h, cfg, run, units) && strip(a) == strip(g) && starts(g) && a == led_of(run, units, i).0.ls[j].acts && 0 <= i < units.len()
@@ -1182,7 +1183,7 @@ proof fn lemma_led_ending(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, uni
         0 < n < ls[j].acts.drop_last().len() && ls[j].acts.drop_last()[n] is Opened,
         strip(ts[j].acts.drop_last().take(v)) == strip(ls[j].acts.drop_last().take(n)),
     ensures
-        lasted_whole(h, cfg, ls[j], ls[j].acts.drop_last(), n + 1) || kept_or_why(h, cfg, ls[j], ls[j].acts.drop_last(), run[i].hist.len() as int),
+        lasted_whole(h, cfg, ls[j], ls[j].acts.drop_last(), n + 1) || kept_or_why(h, cfg, ls[j], ls[j].acts.drop_last()),
 {
     lemma_led_run(h, cfg, run, units, ts, ls, j, x, i, c, m, v, u);
     lemma_unstranded(h, cfg, run, units, ts, ls, j, x, i, c, m);
@@ -1235,7 +1236,7 @@ proof fn lemma_led_cases(h: Seq<Ev>, cfg: SpecConfig, m: Life, n: int, s: int, x
         one_address(h, m, x),
         m.acts.len() > 0 && m.acts.last() is Gone,
         led_close_at(h, cfg, m, m.acts.drop_last(), m.acts.last()->Gone_at, n, s),
-        lasted_whole(h, cfg, m, m.acts.drop_last(), n + 1) || kept_or_why(h, cfg, m, m.acts.drop_last(), m.acts.last()->Gone_at),
+        lasted_whole(h, cfg, m, m.acts.drop_last(), n + 1) || kept_or_why(h, cfg, m, m.acts.drop_last()),
     ensures
         gone_ok(h, cfg, m, m.acts.drop_last()),
 {

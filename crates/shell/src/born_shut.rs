@@ -1086,7 +1086,8 @@ proof fn lemma_born_time(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, unit
     let y = since_to(run, units, i, c, Some(born_till(run, m)), None);
     crate::gone_lift::lemma_why_till(h, cfg, run, units, ts, i, c, a0, y, born_till(run, m));
     if exists|k: int| #[trigger] timed_slot(run, units, k, i, c) {
-        lemma_not_timed(h, cfg, run, units, m, i, c);
+        let k = choose|k: int| #[trigger] timed_slot(run, units, k, i, c);
+        crate::gone_tls::lemma_no_timed_slot(h, cfg, run, units, m, i, k, c);
     }
     assert(born_till(run, m) <= run[i].last_now);
 }

@@ -2113,7 +2113,7 @@ proof fn lemma_born_end(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units
 
 /// No timer but that of unit `m` could have ended it, and unit `m` is none.
 #[verifier::spinoff_prover]
-proof fn lemma_no_timed_slot(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, m: int, i: int, k: int, c: ConnId)
+pub(crate) proof fn lemma_no_timed_slot(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, m: int, i: int, k: int, c: ConnId)
     requires
         server_ok_run(h, cfg, run, units),
         0 <= i < units.len(),
