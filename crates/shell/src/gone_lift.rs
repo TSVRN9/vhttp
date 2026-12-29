@@ -55,7 +55,30 @@ pub proof fn lemma_why_told(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, u
     ensures
         ({
             ||| end_of(run, m, c) <= run[i].last_now
-            ||| token_came(h, a, run[i].hist.len() as int) && !was_reset(a)
+            ||| exists|k: PacketKind| #[trigger] count_of(pkts(h, a), k) >= spent_count(k)
+            ||| asked_ever(h, a)
+            ||| exists|k: int| #[trigger] timed_slot(run, units, k, i, c)
+        }),
+{
+    let x = why_state(run, units, i, c, m, a);
+    lemma_why_till(h, cfg, run, units, ls, i, c, a, x, end_of(run, m, c));
+}
+
+/// ... for any time `d` it was kept until.
+#[verifier::spinoff_prover]
+pub(crate) proof fn lemma_why_till(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ls: Seq<Life>, i: int, c: ConnId, a: Seq<Act>, x: Else, d: int)
+    requires
+        run_told(h, cfg, run, units, ls),
+        0 <= i < units.len(),
+        run[i].slots.contains_key(c),
+        run[i].slots[c].q.h3s.conn.v_phase_spec() is Closed,
+        a == led_of(run, units, i).0.ls[led_of(run, units, i).0.who[c]].acts,
+        state_told(run[i].hist, run[i].last_now, x, run[i].slots[c].q.h3s.conn),
+        x.till == Some(d),
+        x.timed ==> exists|k: int| 0 <= k < i && stays(run, c, k, i) && #[trigger] times_out(run[k], units[k], run[k + 1], c),
+    ensures
+        ({
+            ||| d <= run[i].last_now
             ||| exists|k: PacketKind| #[trigger] count_of(pkts(h, a), k) >= spent_count(k)
             ||| asked_ever(h, a)
             ||| exists|k: int| #[trigger] timed_slot(run, units, k, i, c)
@@ -65,8 +88,7 @@ pub proof fn lemma_why_told(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, u
         reveal(run_told);
     }
     let q = run[i].slots[c].q.h3s.conn;
-    let x = why_state(run, units, i, c, m, a);
-    assert(kept_till(run[i].hist, run[i].last_now, x, q, end_of(run, m, c))) by {
+    assert(kept_till(run[i].hist, run[i].last_now, x, q, d)) by {
         reveal(state_told);
     }
     crate::taken::lemma_prefix(h, cfg, run, units, i);
@@ -74,9 +96,7 @@ pub proof fn lemma_why_told(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, u
     lemma_who_back(h, cfg, run, units, i, i, c);
     lemma_view_told(h, cfg, run, units, i, c);
     lemma_logs_as(h, run[i], led_of(run, units, i).0.ls[led_of(run, units, i).0.who[c]], run[i].slots[c].q);
-    if token_end(run[i].hist, q) && !x.drains {
-        lemma_token_told(h, a, run[i].hist.len() as int, q);
-    } else if spent_all(q.out_log) {
+    if spent_all(q.out_log) {
         assert(sents(a) == q.out_log.map_values(|l: SpecOutDatagram| l.packets)) by {
             reveal(logs_as);
             lemma_unfold_v_out_log(q);
@@ -135,7 +155,6 @@ proof fn lemma_kept_why(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units
     ensures
         ({
             ||| end_of(run, m, c) <= run[i].last_now
-            ||| token_came(h, a, run[i].hist.len() as int) && !was_reset(a)
             ||| exists|k: PacketKind| #[trigger] count_of(pkts(h, a), k) >= spent_count(k)
             ||| asked_ever(h, a)
             ||| exists|k: int| #[trigger] timed_slot(run, units, k, i, c)
@@ -425,7 +444,6 @@ proof fn lemma_ender_now(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, unit
 pub open spec fn kept_or_why(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, at: int) -> bool {
     ||| exists|n: int| #[trigger] waited_at(h, cfg, l, a, n)
     ||| exists|n: int| #[trigger] lasted_at(h, cfg, l, a, n)
-    ||| token_came(h, a, at) && !was_reset(a)
     ||| exists|k: PacketKind| #[trigger] count_of(pkts(h, a), k) >= spent_count(k)
     ||| asked_ever(h, a)
 }

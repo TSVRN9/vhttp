@@ -98,6 +98,8 @@ pub mod tls_tp;
 #[cfg(verus_keep_ghost)]
 pub mod born_rtt;
 #[cfg(verus_keep_ghost)]
+mod born_side;
+#[cfg(verus_keep_ghost)]
 pub mod tls_rtt;
 
 use inv::*;

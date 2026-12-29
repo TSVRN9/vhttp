@@ -92,6 +92,14 @@ pub open spec fn clean(v: SpecQuicServer) -> bool {
     &&& quic::rfc_conn::all_judged(quic::rfc_conn::ends_of(c), c.rx_log, c.out_log)
 }
 
+/// The connection as the client's first datagram left it, before TLS's first step: its recovery is where its history led, and while it is open
+/// no packet was refused and no frame taken must have ended it.
+pub open spec fn born_clean(v: SpecQuicServer) -> bool {
+    let c = v.h3s.conn;
+    &&& quic::conn::conn_ld_ok(c)
+    &&& c.v_phase_spec() is Open ==> none_refused(v.log) && quic::rfc_conn::all_judged(quic::rfc_conn::ends_of(c), c.rx_log, c.out_log)
+}
+
 /// While the connection is open its record is `clean`, and HTTP/3 was told all the streams had for it (`h3_on`); and always, no frame it
 /// processed broke a MUST but the last, for which it closed (`conn_lawful`), and every packet refused has the code it closed with.
 pub open spec fn unbroken(v: SpecQuicServer) -> bool {

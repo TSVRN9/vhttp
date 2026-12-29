@@ -132,3 +132,8 @@ Checked at d8df1fb66 (long `max_ack_delay` after the connection was there): whol
 
 Checked at bca8aa471 (retired connection IDs): whole `quictls`, `shell/{gone_tls,gone_idle,gone_first,gone,gone_kept,gone_closed,gone_held,
 gone_still,gone_home,born_shut,gone_stop,over}`, `cargo test --workspace`, the cheap gates. Not run: the whole `shell`, ct-check.
+
+Checked at ac40c19ff (cl-gone2 6915fb1fb merged; born closed with a `max_ack_delay` under 25 ms excused no more): whole `quictls`,
+`shell/{born_shut,born_rtt,gone_lift,gone_idle,gone_stop,gone_tls,gone_held,gone_still,gone_kept,gone,act_ok,over,gone_home,gone_first,
+gone_closed}`, `cargo test --workspace`, the cheap gates (`carryovers` red on the `cl-asleep2` roadmap row, as at the base). Not run: the
+whole `shell`, five seeds, ct-check.

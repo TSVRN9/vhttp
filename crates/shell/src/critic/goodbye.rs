@@ -823,6 +823,9 @@ proof fn lemma_parted_facts(h: Seq<Ev>, cfg: SpecConfig, l: Life, ls: Seq<Life>,
         dgrams_spun(l),
         resets_unreplied(l),
 {
+    // as `lemma_parted_over` leaves them
+    hide(gone_kept);
+    hide(gone_took);
     lemma_parted_acts(h, cfg, l, p, ch, read, later, pool, from, d, w, n);
     lemma_parted_tokens(h, cfg, l, p, ch, read, later, pool, from, d, w);
     lemma_parted_clocks(h, cfg, l, p, ch, read, later, pool, from, d, w);

@@ -56,10 +56,10 @@ pub open spec fn gone_else_unasked(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<
 /// after a packet that was not the first of its datagram, the later ones up to it without ACK frames (`closed_led`)
 /// (carryover e5-deadlines). The reasons are
 /// `gone_pn`'s: numbers used up are `master::spent`, and the client's asking us to retire connection IDs is none. A path that failed is
-/// none either: a connection to one address never asks it (`gone_unasked`).
+/// none either: a connection to one address never asks it (`gone_unasked`), and nor is the server's having asked, which such a one never does.
 pub open spec fn gone_excused(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, at: int) -> bool {
     ||| !(exists|x: Addr| #[trigger] one_address(h, l, x))
-    ||| gone_else_unasked(h, cfg, l, a, at) && !closed_by_packet(h, cfg, l, a, at) && !closed_by_server(h, cfg, l, a, at)
+    ||| gone_else_unasked(h, cfg, l, a, at) && !asked_ever(h, a) && !closed_by_packet(h, cfg, l, a, at) && !closed_by_server(h, cfg, l, a, at)
         && !closed_by_stop(h, cfg, l, a, at) && !closed_by_tls(h, cfg, l, a, at) && !closed_held(h, cfg, l, a, at)
         && !closed_at_birth(h, cfg, l, a, at) && !closed_after(h, cfg, l, a, at) && !closed_led(h, cfg, l, a, at)
 }
@@ -750,6 +750,13 @@ pub proof fn lemma_gone_timed(h: Seq<Ev>, cfg: SpecConfig, y: Story, j: int)
                 lemma_whole_clocked(h, ts[j], m);
             }
             crate::born_shut::lemma_gone_born(h, cfg, run, units, ts, ls, j, x);
+        } else if asked_ever(h, m.acts.drop_last()) {
+            // a connection to one address never asks
+            crate::gone_unasked::lemma_unfailed(h, cfg, run, units, ts, j, x);
+            lemma_rest_last(ts[j], m);
+            crate::blind::lemma_blind_out(h, m.acts.drop_last());
+            crate::blind::lemma_blind_out(h, ts[j].acts.drop_last());
+            assert(false);
         } else {
             lemma_lift_timed(h, cfg, run, units, ts, ls, j, x);
         }
