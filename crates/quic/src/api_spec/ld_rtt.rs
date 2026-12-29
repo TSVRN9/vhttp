@@ -18,8 +18,8 @@ verus! {
 pub open spec fn declares(a: LdState, act: LdAct, v: SpecRecovery, z: PathId) -> bool {
     act is Pump && a.v.teardown == 0 && a.v.backlog.len() > 0 && {
         let b = a.v.backlog[0];
-        &&& b.lost && pc_due(a.v, b) && b.next + 1 >= b.records.len()
-        &&& pc_declared(b.records, z, v.cc[z], pc_rtt(v.rtt[z], b.floor), est_dur(b.est, z, b.mad))
+        &&& b.lost && pc_due(a.v, b) && pc_takes(b)
+        &&& pc_hit(pc_before(b), pc_upto(b), z, v.cc[z], pc_rtt(v.rtt[z], b.floor), est_dur(b.est, z, b.mad))
     }
 }
 
@@ -77,11 +77,12 @@ proof fn lemma_rtt_pump(a: LdState, mad: u64, now: u64, b: LdState, z: PathId)
         let r = x.records[x.next as int];
         assert(v.cc.contains_key(r.path));
         assert(v.cc.dom().contains(r.path));
-        if x.lost && pc_due(v, x) && x.next + 1 >= x.records.len() {
-            let done = SpecRecovery { backlog: v.backlog.skip(1), ..pump_mid(v, x, r, now) };
-            assert(b.v == pc_apply(done, x.records, x.floor, x.est, x.mad));
+        if x.lost && pc_takes(x) && pc_due(v, x) {
+            let done = SpecRecovery { backlog: b.v.backlog, ..pump_mid(v, x, r, now) };
+            assert(b.v == pc_apply(done, pc_before(x), pc_upto(x), x.floor, x.est, x.mad));
             assert(done.cc.contains_key(z) && done.rtt == v.rtt);
-            lemma_declared_same(x.records, z, done.cc[z], b.v.cc[z], pc_rtt(done.rtt[z], x.floor), pc_rtt(b.v.rtt[z], x.floor), est_dur(x.est, z, x.mad));
+            lemma_declared_same(pc_upto(x), z, done.cc[z], b.v.cc[z], pc_rtt(done.rtt[z], x.floor), pc_rtt(b.v.rtt[z], x.floor), est_dur(x.est, z, x.mad));
+            lemma_declared_same(pc_before(x), z, done.cc[z], b.v.cc[z], pc_rtt(done.rtt[z], x.floor), pc_rtt(b.v.rtt[z], x.floor), est_dur(x.est, z, x.mad));
         }
     }
 }

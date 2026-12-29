@@ -77,9 +77,9 @@ pub open spec fn rtt_run(es: Seq<RecEv>, q: PathId) -> SpecPathRtt
     if es.len() == 0 { rtt_init() } else { rtt_ev(rtt_run(es.drop_last(), q), q, es.last()) }
 }
 
-/// The paths on which the batch `b`, its last packet declared in `v`, shows persistent congestion (§7.6.2).
+/// The paths on which the take of the next record of the lost batch `b`, in `v`, shows persistent congestion (§7.6.2).
 pub open spec fn persists(v: SpecRecovery, b: SpecRecBatch) -> Set<PathId> {
-    v.cc.dom().filter(|q: PathId| pc_declared(b.records, q, v.cc[q], pc_rtt(v.rtt[q], b.floor), est_dur(b.est, q, b.mad)))
+    v.cc.dom().filter(|q: PathId| pc_hit(pc_before(b), pc_upto(b), q, v.cc[q], pc_rtt(v.rtt[q], b.floor), est_dur(b.est, q, b.mad)))
 }
 
 /// The events of step `act` from `v`.
@@ -95,7 +95,7 @@ pub open spec fn act_evs(v: SpecRecovery, act: LdAct) -> Seq<RecEv> {
             Some((lost, r)) => {
                 let b = v.backlog[0];
                 let e = if lost { RecEv::Lost { r, now } } else { RecEv::Acked { r } };
-                if lost && b.next + 1 >= b.records.len() {
+                if lost && pc_takes(b) {
                     seq![e, RecEv::Persist { hit: if pc_due(v, b) { persists(pump_mid(v, b, r, now), b) } else { Set::empty() } }]
                 } else {
                     seq![e]

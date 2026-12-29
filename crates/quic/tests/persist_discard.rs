@@ -64,7 +64,7 @@ fn flush(c: &mut Connection, now: u64) -> usize {
 /// more than the persistent congestion duration apart. The controller takes `k` records, then a Handshake packet of the
 /// client's discards the Initial space, acknowledging with `acks` the server's Handshake packet of 0 ms. What goes before the
 /// controller has the rest, and after.
-fn run(k: usize, acks: bool) -> (usize, usize) {
+fn run(k: usize, acks: bool, between: bool) -> (usize, usize) {
     let mut c = accepted();
     write(&mut c, PacketKind::Initial, 50);
     if acks {
@@ -74,7 +74,13 @@ fn run(k: usize, acks: bool) -> (usize, usize) {
     c.on_datagram_b(0, 12000, vec![ini(1, vec![ack(0)])], None, 100 * MS, &rnd(2), true, Tracked::assume_new());
     pump(&mut c);
     let mut last = 0;
+    let mut mid = None;
     for at in [110, 1150, 1155, 1300] {
+        if between && at == 1150 {
+            write(&mut c, PacketKind::Handshake, 50);
+            let v = drain(&mut c, 500 * MS);
+            mid = v.iter().find(|p| p.0 == PacketKind::Handshake && p.2).map(|p| p.1);
+        }
         write(&mut c, PacketKind::Initial, 50);
         let v = drain(&mut c, at * MS);
         if let Some(p) = v.iter().filter(|p| p.0 == PacketKind::Initial && p.2).last() {
@@ -90,6 +96,9 @@ fn run(k: usize, acks: bool) -> (usize, usize) {
         let p = first.iter().find(|p| p.0 == PacketKind::Handshake && p.2).expect("a Handshake packet of 0 ms");
         frames.push(ack(p.1));
     }
+    if between {
+        frames.push(ack(mid.expect("a Handshake packet of 500 ms")));
+    }
     let hs = PlainPacket { kind: PacketKind::Handshake, dcid: L0.to_vec(), ..ini(0, frames) };
     c.on_datagram_b(0, 1200, vec![hs], None, 1410 * MS, &rnd(2), true, Tracked::assume_new());
     assert_eq!(c.phase(), Phase::Open);
@@ -102,7 +111,7 @@ fn run(k: usize, acks: bool) -> (usize, usize) {
 #[test]
 fn a_discard_between_two_takes_keeps_the_persistent_congestion() {
     for k in 0..8 {
-        let (before, after) = run(k, false);
+        let (before, after) = run(k, false, false);
         // while a lost record waits, an ACK alone; after, kMinimumWindow (2 * 1200)
         assert!(k >= 4 || before < 100, "k={k}: {before} bytes went with losses waiting");
         assert!(before + after <= 2400 + 100, "k={k}: {before} + {after} bytes");
@@ -116,10 +125,21 @@ fn a_discard_between_two_takes_keeps_the_persistent_congestion() {
 #[test]
 fn a_discard_with_an_ack_of_an_earlier_handshake_packet_keeps_the_persistent_congestion() {
     for k in 0..8 {
-        let (before, after) = run(k, true);
+        let (before, after) = run(k, true, false);
         assert!(k >= 4 || before < 100, "k={k}: {before} bytes went with losses waiting");
         assert!(before + after <= 2400 + 100, "k={k}: {before} + {after} bytes");
         assert!(before + after >= 1200, "k={k}: {before} + {after} bytes");
+    }
+}
+
+/// The packet that discards acknowledges a Handshake packet sent between the first two lost, once the controller has taken both:
+/// the two were declared lost and counted before the ACK was read, so persistent congestion is theirs (RFC 9002 B.8).
+#[test]
+fn an_ack_read_after_the_two_were_counted_keeps_the_persistent_congestion() {
+    // the first take is of the acknowledged packet, so the second lost one is counted at the third
+    for k in 3..8 {
+        let (before, after) = run(k, false, true);
+        assert!(before + after <= 2400 + 100, "k={k}: {before} + {after} bytes");
     }
 }
 

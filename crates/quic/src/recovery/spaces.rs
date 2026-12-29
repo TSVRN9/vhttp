@@ -205,12 +205,10 @@ pub proof fn lemma_pump_epochs(v: SpecRecovery, w: SpecRecovery, mad: u64, now: 
             assert(v.cc.dom().contains(r.path));
         }
         assert(epochs_kept(v, mid));
-        if b.next + 1 >= b.records.len() {
-            let done = SpecRecovery { backlog: v.backlog.skip(1), ..mid };
+        if b.lost && pc_takes(b) && pc_due(v, b) {
+            let done = SpecRecovery { backlog: w.backlog, ..mid };
             assert(epochs_kept(v, done));
-            if b.lost && pc_due(v, b) {
-                assert(epochs_kept(done, pc_apply(done, b.records, b.floor, b.est, b.mad)));
-            }
+            assert(epochs_kept(done, pc_apply(done, pc_before(b), pc_upto(b), b.floor, b.est, b.mad)));
         }
     }
 }

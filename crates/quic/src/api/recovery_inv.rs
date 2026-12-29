@@ -920,15 +920,15 @@ pub proof fn lemma_pres_push(old: SpecRecovery, new: SpecRecovery, k: PacketKind
 }
 
 /// §7.6's response keeps both: it lowers windows and changes no count.
-pub proof fn lemma_pres_pc(v: SpecRecovery, recs: Seq<SpecRecord>, floor: u64, est: Map<PathId, SpecPathRtt>, mad: u64)
+pub proof fn lemma_pres_pc(v: SpecRecovery, before: Seq<SpecRecord>, recs: Seq<SpecRecord>, floor: u64, est: Map<PathId, SpecPathRtt>, mad: u64)
     requires
         rec_inv(v),
         rec_acct(v),
     ensures
-        rec_inv(pc_apply(v, recs, floor, est, mad)),
-        rec_acct(pc_apply(v, recs, floor, est, mad)),
+        rec_inv(pc_apply(v, before, recs, floor, est, mad)),
+        rec_acct(pc_apply(v, before, recs, floor, est, mad)),
 {
-    let w = pc_apply(v, recs, floor, est, mad);
+    let w = pc_apply(v, before, recs, floor, est, mad);
     assert(w.cc.dom() =~= v.cc.dom());
     assert(w.rtt.dom() =~= v.rtt.dom());
     assert forall|i: int, j: int|
@@ -992,8 +992,8 @@ pub proof fn lemma_pres_pump(old: SpecRecovery, new: SpecRecovery, mad: u64, now
     let mid = pump_mid(old, b, b.records[b.next as int], now);
     let done = SpecRecovery { backlog: nb, ..mid };
     lemma_pump_done(old, b2, nb, mid, done, now);
-    if b.next + 1 >= b.records.len() && b.lost && pc_due(old, b) {
-        lemma_pres_pc(done, b.records, b.floor, b.est, b.mad);
+    if b.lost && pc_takes(b) && pc_due(old, b) {
+        lemma_pres_pc(done, pc_before(b), pc_upto(b), b.floor, b.est, b.mad);
     }
 }
 
