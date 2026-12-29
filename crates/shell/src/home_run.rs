@@ -842,6 +842,7 @@ pub proof fn lemma_quiet_slot(h: Seq<Ev>, cfg: SpecConfig, l: Life, s: SpecSlot,
     assert(forall|v: int| i <= v < k ==> !((#[trigger] r.steps[v]).act is Evicted)) by {
         reveal(made_for);
     }
+    crate::late::lemma_delays_keep(h, cfg, l, a, weave(r, n.addrs, tx, o, a, xs, xs.len() as int), r, o, k, i, k);
     lemma_quiet_timely(h, cfg, l, r, n.addrs, o, i, k, weave(r, n.addrs, tx, o, a, xs, xs.len() as int), flights(h, a) + flights(h, xs), v);
     assert(hushed(r, i)) by {
         reveal(hushed);
