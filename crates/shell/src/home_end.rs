@@ -1527,9 +1527,10 @@ proof fn lemma_cut_from_here(h: Seq<Ev>, old: SpecServer, u: Unit, new: SpecServ
     assert(w2.owner.contains_key(n) && w2.owner[n] == j);
 }
 
-/// The clause of the life that a datagram ended.
+/// The front of the life that a datagram ended, ruled and settled, and the rest of what the datagram did after it as it is: acts that
+/// only quit.
 #[verifier::spinoff_prover]
-proof fn lemma_cut_right(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<SpecServer>, units: Seq<Unit>, i: int, j: int, x: Addr)
+pub proof fn lemma_cut_done(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<SpecServer>, units: Seq<Unit>, i: int, j: int, x: Addr) -> (r: (Seq<Act>, Seq<Act>))
     requires
         server_ok_run(h, cfg, run, units),
         0 <= i < units.len(),
@@ -1538,7 +1539,22 @@ proof fn lemma_cut_right(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<Sp
         stayed(h, led_of(run, units, i + 1).0, j, x),
         crate::ending_heard::cuts_here(run[i], units[i], run[i + 1], led_of(run, units, i + 1).0, j),
     ensures
-        all_right(h, cfg, ls[j], whole_of(run, units, i + 1)[j]),
+        ({
+            let (w, w2) = (led_of(run, units, i).0, led_of(run, units, i + 1).0);
+            let c = leader(w2, j);
+            let z = cut_ld(run[i], units[i]->Datagram_now, run[i + 1], c);
+            let (o, addrs) = (run[i].slots[c].q.h3s.conn.ld.steps.len() as int, run[i + 1].slots[c].addrs);
+            let (b, xs) = (whole_of(run, units, i)[j], w2.ls[j].acts.skip(w.ls[j].acts.len() as int));
+            let (zs, us) = r;
+            let a = woven(z, addrs, false, o, b, zs);
+            &&& j < w.ls.len() && xs == zs + us
+            &&& woven(z, addrs, false, o, b, xs) == put_all(a, us)
+            &&& whole_of(run, units, i + 1)[j] == put_all(a, us)
+            &&& all_right(h, cfg, ls[j], a)
+            &&& all_settled(h, cfg, ls[j], a)
+            &&& settled(h, cfg, ls[j], a)
+            &&& forall|v: int| 0 <= v < us.len() ==> quit_act(#[trigger] us[v]) && !is_rec(us[v])
+        }),
 {
     hide(server_ok_run);
     let k = i + 1;
@@ -1573,7 +1589,28 @@ proof fn lemma_cut_right(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<Sp
     assert(full == put_all(a, us));
     lemma_put_all_at(a, us);
     lemma_cut_front(h, cfg, ls, run, units, i, j, x, a);
-    lemma_right_quits(h, cfg, l, a, us);
+    (zs, us)
+}
+
+/// The clause of the life that a datagram ended.
+#[verifier::spinoff_prover]
+proof fn lemma_cut_right(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<SpecServer>, units: Seq<Unit>, i: int, j: int, x: Addr)
+    requires
+        server_ok_run(h, cfg, run, units),
+        0 <= i < units.len(),
+        tps_as(led_of(run, units, i + 1).0, ls),
+        0 <= j < led_of(run, units, i + 1).0.ls.len(),
+        stayed(h, led_of(run, units, i + 1).0, j, x),
+        crate::ending_heard::cuts_here(run[i], units[i], run[i + 1], led_of(run, units, i + 1).0, j),
+    ensures
+        all_right(h, cfg, ls[j], whole_of(run, units, i + 1)[j]),
+{
+    hide(server_ok_run);
+    let (zs, us) = lemma_cut_done(h, cfg, ls, run, units, i, j, x);
+    let c = leader(led_of(run, units, i + 1).0, j);
+    let z = cut_ld(run[i], units[i]->Datagram_now, run[i + 1], c);
+    let (o, addrs) = (run[i].slots[c].q.h3s.conn.ld.steps.len() as int, run[i + 1].slots[c].addrs);
+    lemma_right_quits(h, cfg, ls[j], woven(z, addrs, false, o, whole_of(run, units, i)[j], zs), us);
 }
 
 /// The front, `a`, of the life that a datagram ended, ruled: the clause of it.
@@ -1596,6 +1633,8 @@ proof fn lemma_cut_front(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<Sp
         all_judged(h, a),
     ensures
         all_right(h, cfg, ls[j], a),
+        all_settled(h, cfg, ls[j], a),
+        settled(h, cfg, ls[j], a),
 {
     hide(server_ok_run);
     let k = i + 1;

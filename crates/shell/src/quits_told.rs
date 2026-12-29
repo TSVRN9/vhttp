@@ -1214,7 +1214,14 @@ proof fn lemma_ended_now(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, unit
             lemma_unit_at(h, cfg, run, units, i);
             lemma_cuts_shape(h, old, u, new, w, w2, whole_of(run, units, i), j);
             let (z, o) = (cut_ld(old, u->Datagram_now, new, d), old.slots[d].q.h3s.conn.ld.steps.len() as int);
-            assert(front_done(h, cfg, l, z, new.slots[d].addrs, o, b, xs));
+            assert(front_done(h, cfg, l, z, new.slots[d].addrs, o, b, xs)) by {
+                let (zs, us) = lemma_cut_done(h, cfg, ls, run, units, i, j, x);
+                let n = zs.len() as int;
+                assert(xs == zs + us) by {
+                    reveal(gained);
+                }
+                assert(xs.take(n) =~= zs && xs.skip(n) =~= us);
+            }
             lemma_cut_pure(h, cfg, l, z, new.slots[d].addrs, o, b, xs);
             lemma_whole_next_of(run, units, i);
             assert(whole_of(run, units, i + 1)[j] == woven(z, new.slots[d].addrs, false, o, b, xs)) by {
