@@ -309,13 +309,8 @@ fn a_challenge_keeps_the_deadline_it_went_with() {
     assert_eq!((t.c.active_path(), t.c.phase()), (0, Phase::Open));
 }
 
-//= https://www.rfc-editor.org/rfc/rfc9000#section-9.3.2
-//= type=test
-//# To protect the connection from failing due to such a spurious
-//# migration, an endpoint MUST revert to using the last validated peer
-//# address when validation of a new peer address fails.
 /// A connection closed by a packet from a third address says so on the path it was on, and after that path's validation fails, on the last
-/// validated one (docs/areas/cl-pathact.md, the run against `sent_allowed`).
+/// validated one, as RFC 9000 §9.3.2 asks (docs/areas/cl-pathact.md, the run against `sent_allowed`).
 #[test]
 fn a_closing_connection_reverts_when_the_validation_fails() {
     let mut t = open_holding(4);
