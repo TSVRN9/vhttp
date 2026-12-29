@@ -88,8 +88,13 @@ Not proved: `s.v.rtt[q] == rtt(..)` and `same_window(cc(..), s.v.cc[q])`.
   `path_fits`: `none_kept` and `flight + ps_flight <= cwnd` on its own address, or it is the probe of a PTO.
 - `paths_fits_run::lemma_data_fits_end`: of every whole life of a run, `data_fits` (every datagram of data with a packet in flight has
   `path_fits` after the acts before it), given `told_views`: `paths_fits::windows_told` (each path's `cwnd` is the acts'; `addrs_apart`) of each open slot at each view. `lemma_path_fits` is called there.
+- `paths_met_run::lemma_paths_grows_met`: `grows_met` of every whole life of a run, however many paths its client has used, given `told_all`
+  (`told_view` of each open slot at every view, the last too) and `apart_all` of each life's packets. The unit is `paths_met::lemma_unit_grows`:
+  a path's mark is down only if the window to its address was full after every packet to it that is acknowledged. A poll that sends nothing
+  marks every other path (`LdAct::Lapse`, docs/rca/2026-12-29-a-left-path-grew.md).
+- `quic::api_spec::ld_fits_on::lemma_cwnd_step_on`: how one step moves one path's window (for `told_view`, not yet proved).
 - Not done: (a) a `takes_reserve` datagram after a poll of its transmit made room: needs the window and `queue_told` carried over `Pump`
-  steps per path (`home_cc::lemma_window_weave` is path 0); (b) wiring `data_fits` into `act_ok` (`paths_here`), which waits for what proves
-  `told_views` (step 4); (c) `grows_met`. `lemma_data_fits_end` has no caller until (b): `proof-callers` names it.
+  steps per path (`home_cc::lemma_window_weave` is path 0); (b) `told_view` at every view (`told_views`, `told_all`); (c) wiring `data_fits`
+  and `grows_met` into `act_ok`, which waits for (b). Their lemmas have no caller until then (tools/proof-uncalled.txt).
 - Found: `paths_told`'s `same_window` compares the controller's `epoch`; recovery counts it up at each validation (`rec_step_validated`)
   and `master::cc` never does, so it cannot hold of a validated path. The step 7 lemmas ask only for `cwnd`. Told recpaths.
