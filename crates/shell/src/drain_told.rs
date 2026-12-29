@@ -100,7 +100,7 @@ proof fn lemma_datagram_as(old: SpecServer, d: Seq<u8>, from: Addr, now: u64, rn
         old.slots.contains_key(c),
         new.slots.contains_key(c),
     ensures
-        moved_as(old.slots[c].q.h3s.conn, new.slots[c].q.h3s.conn, true),
+        moved_as(old.slots[c].q.h3s.conn, new.slots[c].q.h3s.conn, true, false),
 {
     let (p, q) = (old.slots[c].q, new.slots[c].q);
     lemma_still_as(p.h3s.conn);
