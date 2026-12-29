@@ -11,6 +11,7 @@ use crate::api_spec::qs_acts::{is_tls, no_rx};
 use crate::api_spec::qs_ensures::*;
 use crate::api_spec::qs_held::{lemma_ext_refl, lemma_ext_trans, log_ext};
 use crate::api_spec::qs_kp::*;
+use crate::api_spec::qs_late::{app_only, late};
 use crate::api_spec::qs_ran::*;
 use crate::api_spec::qs_step::*;
 use crate::api_spec::qs_taken::{born_logged, one_got, rx_logged};
@@ -582,8 +583,14 @@ pub proof fn lemma_pump_one_got(old: SpecQuicServer, now: u64, r: SpecRand, new:
         old.h3s.conn.v_phase_spec() is Open,
     ensures
         one_got(old.log, new.log),
+        log_ext(old.log, new.log),
+        forall|i: int| old.log.len() <= i < new.log.len() && (#[trigger] new.log[i]) is Got ==> app_only(new.log[i]),
 {
     reveal(pump_step);
+    reveal(late);
+    assert(log_ext(old.log, new.log)) by {
+        reveal(crate::api_spec::qs_heard::log_by);
+    }
     crate::api_spec::qs_acts::lemma_no_rx_refl(old.log);
     let (v1, v2, v3) = choose|v1: SpecQuicServer, v2: SpecQuicServer, v3: SpecQuicServer| #[trigger]
         pump_mid(old, now, r, new, ev, v1, v2, v3);
