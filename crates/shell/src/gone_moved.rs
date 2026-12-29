@@ -91,7 +91,7 @@ pub proof fn lemma_moved_waited(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act
 
 /// An act that is no packet taken and no TLS call leaves TLS where it was ...
 #[verifier::spinoff_prover]
-proof fn lemma_still_tls(h: Seq<Ev>, cfg: SpecConfig, l: Life, b: Seq<Act>, y: Act)
+pub(crate) proof fn lemma_still_tls(h: Seq<Ev>, cfg: SpecConfig, l: Life, b: Seq<Act>, y: Act)
     requires
         !(y is Opened) && !(y is Tls),
     ensures
@@ -125,7 +125,7 @@ proof fn lemma_still_active(h: Seq<Ev>, b: Seq<Act>, y: Act)
 
 /// ... and one that neither takes a packet nor forgets `x`, the period of the path to `x`.
 #[verifier::spinoff_prover]
-proof fn lemma_still_rtt(h: Seq<Ev>, cfg: SpecConfig, l: Life, b: Seq<Act>, y: Act, x: Addr)
+pub(crate) proof fn lemma_still_rtt(h: Seq<Ev>, cfg: SpecConfig, l: Life, b: Seq<Act>, y: Act, x: Addr)
     requires
         !(y is Opened) && y != (Act::Dropped { to: x }),
     ensures

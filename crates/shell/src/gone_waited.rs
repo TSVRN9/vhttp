@@ -317,7 +317,7 @@ pub proof fn lemma_before_gone(a0: Seq<Act>, b: Seq<Act>, f: Seq<Act>, g: Seq<Ac
 
 /// The time of the timer unit `m` is the last clock read's.
 #[verifier::spinoff_prover]
-proof fn lemma_timer_now(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ts: Seq<Life>, m: int, i: int, c: ConnId)
+pub(crate) proof fn lemma_timer_now(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ts: Seq<Life>, m: int, i: int, c: ConnId)
     requires
         run_told(h, cfg, run, units, ts),
         i <= units.len(),
@@ -336,7 +336,7 @@ proof fn lemma_timer_now(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, unit
 }
 
 /// The acts of the life at the timer unit `m`, whole: the first of `g`'s before the last, and no later one is an open connection's.
-proof fn lemma_timer_acts(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, m: int, i: int, c: ConnId, b: Seq<Act>, g: Seq<Act>)
+pub(crate) proof fn lemma_timer_acts(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, m: int, i: int, c: ConnId, b: Seq<Act>, g: Seq<Act>)
     requires
         server_ok_run(h, cfg, run, units),
         i <= units.len(),
@@ -420,7 +420,7 @@ pub proof fn lemma_timed_waited(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer
     lemma_waited_on(h, cfg, ls[j], f, g.drop_last());
 }
 
-proof fn lemma_waited_on(h: Seq<Ev>, cfg: SpecConfig, l: Life, f: Seq<Act>, g: Seq<Act>)
+pub(crate) proof fn lemma_waited_on(h: Seq<Ev>, cfg: SpecConfig, l: Life, f: Seq<Act>, g: Seq<Act>)
     requires
         waited_at(h, cfg, l, f, f.len() as int),
         f.len() <= g.len(),
