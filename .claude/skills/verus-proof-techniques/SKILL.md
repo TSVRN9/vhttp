@@ -800,3 +800,6 @@ they needed the `reveal` or a `requires` that had not been passed down (`qs_met:
 - `hide(X)` in a fn whose context never names `X` crashes Verus ("undeclared variable fuel%X"). `dev.sh` then drops every `hide(X)` of the
   target set and remembers it, so other fns of the set "fail" at 150%. Check the changed fn alone (`dev.sh crate/mod/fn`), remove its `hide`.
 - A precondition that does not hold shows as an rlimit blow-up (one call, 484%): read the errors above the profile first.
+- A lemma over budget that splitting by cases does not save: give each fact that a heavy lemma gets from a call its own small caller, and state
+  take/skip/concat equalities in generic lemmas over plain `Seq<T>` arguments. `assert(false);` moved down a body and `scripts/dev.sh` finds the
+  line where the cost jumps (`assume(false);` before a line costs what stands above it); remove it before committing.

@@ -2,7 +2,7 @@
 
 | Step | What | State |
 |---|---|---|
-| 1 | The close for a PATH_RESPONSE; `Duty::Echo` without `tracked < MAX_RECORDS` | built |
+| 1 | The close for a PATH_RESPONSE; `Duty::Echo` without `tracked < MAX_RECORDS` | done |
 | 2 | The same for HANDSHAKE_DONE and `Duty::Done` | open |
 
 ## Rulings
@@ -37,4 +37,13 @@ packet sent as outstanding, so its table may read as full where the whole life's
   the token's end read by the whole lives (`answers::lemma_answered_moved`, `begun::lemma_begun_moved`); `answered_ok` and `begun_ok` of the
   whole lives come from it.
 - **A transmit cut by the table close** left out its recovery steps: `woven::whole_one` records them since phase-cl-quits (merged at 22ac46df9;
-  that branch's tip after it does not build under Verus: quic `path::expired` took a second argument and `quictls/ends.rs` passes three).
+  that branch's tip after it does not build under Verus: quic `path::expired` took a second argument and `quictls/ends.rs` passes three). The
+  merge was not enough by itself: `tabled` read an ending transmit's whole life as `put_all`. `tabled_end::lemma_ending_shape` now gives it as
+  a list `g`, recovery's acts woven for the datagrams sent while open, then the unit's last `xs.subrange(lo, ..)` as they are;
+  `tabled_chain::based` is what the chain of states asks of such a `(g, lo)`.
+
+## The close's code in `closes_ok`
+
+`closes::closing_sent` let a send close the connection for the AEAD's limits only, so `lemma_sends_close` failed once the glue closed for a
+full table. It now also takes INTERNAL_ERROR, only from a state with `conn_table_stuck` (RFC 9000 §20.1;
+`closes::lemma_closing_sent_narrow_rejects`).
