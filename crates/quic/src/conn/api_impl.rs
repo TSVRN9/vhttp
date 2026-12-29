@@ -161,6 +161,8 @@ impl ConnApi for Connection {
                 lemma_bridge_phase_spec();
                 lemma_bridge_close_spec();
             }
+            crate::api_spec::conn_vocab::unfold::lemma_unfold_v_now_spec(self.view_spec());
+            crate::api_spec::conn_vocab::unfold::lemma_unfold_v_phase_spec(self.view_spec());
             lemma_step_on_datagram(o, *self, path, datagram_len, pk, er, now, rand, Ghost(0));
             let (ps, e) = (plains_view(pk@), crate::protect::error_view(er));
             let took = choose|took: Seq<bool>| took.len() == ps.len() && #[trigger] self.view_spec().v_dgram_in(o.view_spec(), ps, took, e) && (
@@ -278,14 +280,14 @@ impl ConnApi for Connection {
         }
     }
 
-    fn on_peer_params(&mut self, tp: &TransportParams, now: u64, Tracked(b): Tracked<&mut Budget>) {
+    fn on_peer_params(&mut self, tp: &TransportParams, first: Option<u64>, now: u64, Tracked(b): Tracked<&mut Budget>) {
         let ghost o = *self;
         proof {
             // the client's connection ID in the copy kept (`copy_tp`; `peer_tp_wf`: no other)
             Budget::ask(b, crate::ask::m_cid());
         }
-        Connection::on_peer_params(self, tp, now);
-        proof { lemma_step_on_peer_params(o, *self, tp, now); self.lemma_conn_peer_inv(); self.lemma_rx_ok(); crate::api_spec::acks::lemma_kept_pns(o.view_spec(), self.view_spec()); crate::api_spec::owed::lemma_debts_kept(o.view_spec(), self.view_spec()); lemma_op_tied(o.view_spec(), self.view_spec()); lemma_told_kept(o.view_spec(), self.view_spec()); lemma_numbered_kept(o.view_spec(), self.view_spec()); lemma_hs_kept(o.view_spec(), self.view_spec()); super::api_lemmas::lemma_held_op(o, *self); }
+        Connection::on_peer_params_first(self, tp, first, now);
+        proof { lemma_step_on_peer_params(o, *self, tp, first, now); self.lemma_conn_peer_inv(); self.lemma_rx_ok(); crate::api_spec::acks::lemma_kept_pns(o.view_spec(), self.view_spec()); crate::api_spec::owed::lemma_debts_kept(o.view_spec(), self.view_spec()); lemma_op_tied(o.view_spec(), self.view_spec()); lemma_told_kept(o.view_spec(), self.view_spec()); lemma_numbered_kept(o.view_spec(), self.view_spec()); lemma_hs_kept(o.view_spec(), self.view_spec()); super::api_lemmas::lemma_held_op(o, *self); }
     }
 
     fn on_handshake_complete(

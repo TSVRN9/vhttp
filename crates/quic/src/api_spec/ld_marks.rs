@@ -244,9 +244,9 @@ pub proof fn lemma_renewed_sent(n: LdRun, i: int)
 }
 
 /// One event takes the history on.
-proof fn lemma_ev_grew(o: RecSt, n: RecSt, e: RxRecEv, path: PathId, packets: Seq<SpecPlain>, now: u64, tp: AckTp)
+proof fn lemma_ev_grew(o: RecSt, n: RecSt, e: RxRecEv, path: PathId, packets: Seq<SpecPlain>, now: u64, tp: AckTp, at: PathId)
     requires
-        rx_rec_ev_ok(o, n, e, path, packets, now, tp),
+        rx_rec_ev_ok(o, n, e, path, packets, now, tp, at),
     ensures
         n.ld.grew(o.ld),
         e is Burst ==> renewed(n.ld, o.ld.steps.len() as int),
@@ -276,11 +276,11 @@ proof fn lemma_ev_grew(o: RecSt, n: RecSt, e: RxRecEv, path: PathId, packets: Se
     }
 }
 
-proof fn lemma_evs_renewed(t: Seq<RecSt>, evs: Seq<RxRecEv>, x: int, path: PathId, packets: Seq<SpecPlain>, now: u64, tp: AckTp, y: int)
+proof fn lemma_evs_renewed(t: Seq<RecSt>, evs: Seq<RxRecEv>, x: int, path: PathId, packets: Seq<SpecPlain>, now: u64, tp: AckTp, at: PathId, y: int)
     requires
         t.len() == evs.len() + 1,
         0 <= x <= evs.len(),
-        forall|x: int| 0 <= x < evs.len() ==> rx_rec_ev_ok(t[x], t[x + 1], #[trigger] evs[x], path, packets, now, tp),
+        forall|x: int| 0 <= x < evs.len() ==> rx_rec_ev_ok(t[x], t[x + 1], #[trigger] evs[x], path, packets, now, tp, at),
         0 <= y < evs.len() && evs[y] is Burst,
     ensures
         t[x].ld.grew(t[0].ld),
@@ -288,9 +288,9 @@ proof fn lemma_evs_renewed(t: Seq<RecSt>, evs: Seq<RxRecEv>, x: int, path: PathI
     decreases x,
 {
     if x > 0 {
-        lemma_evs_renewed(t, evs, x - 1, path, packets, now, tp, y);
-        assert(rx_rec_ev_ok(t[x - 1], t[x - 1 + 1], evs[x - 1], path, packets, now, tp));
-        lemma_ev_grew(t[x - 1], t[x], evs[x - 1], path, packets, now, tp);
+        lemma_evs_renewed(t, evs, x - 1, path, packets, now, tp, at, y);
+        assert(rx_rec_ev_ok(t[x - 1], t[x - 1 + 1], evs[x - 1], path, packets, now, tp, at));
+        lemma_ev_grew(t[x - 1], t[x], evs[x - 1], path, packets, now, tp, at);
         lemma_grew_trans(t[0].ld, t[x - 1].ld, t[x].ld);
         let l = t[0].ld.steps.len() as int;
         assert(l <= t[x - 1].ld.steps.len()) by {
@@ -332,10 +332,11 @@ pub proof fn lemma_renewed_datagram(a: SpecConn, b: SpecConn, path: PathId, len:
         renewed(b.ld, a.ld.steps.len() as int),
 {
     let (w, req) = (b.v_rx_paths(a, len as nat, rand), b.v_rx_rec_req(a, path));
+    let at = w.a.active_spec();
     let (t0, tp) = (b.v_now_spec(), a.v_peer_ack_tp_spec());
     lemma_rx_rec_steps_unfold(a.rs, b.rs, a.ld, b.ld, path, packets, t0, tp, req, w);
     let (evs, t) = choose|evs: Seq<RxRecEv>, t: Seq<RecSt>| #[trigger] rx_rec_chain(RecSt { v: a.rs->0, ld: a.ld, active: w.a.active_spec() }, RecSt { v: b.rs->0, ld: b.ld, active: w.b.active_spec() },
-        evs, t, path, packets, t0, tp, req) && rx_paths_ok(w, evs, path, packets, t0, tp);
+        evs, t, path, packets, t0, tp, at, req) && rx_paths_ok(w, evs, path, packets, t0, tp);
     let (k, pn) = (packets[z].kind, packets[z].pn);
     assert((req.recorded)((k, pn))) by {
         lemma_unfold_v_rx_rec_req(b, a, path);
@@ -344,7 +345,7 @@ pub proof fn lemma_renewed_datagram(a: SpecConn, b: SpecConn, path: PathId, len:
     }
     let i = choose|i: int| 0 <= i < packets.len() && (#[trigger] packets[i]).kind == k && packets[i].pn == pn && evs.contains(RxRecEv::Burst(i as nat));
     let y = choose|y: int| 0 <= y < evs.len() && evs[y] == RxRecEv::Burst(i as nat);
-    lemma_evs_renewed(t, evs, evs.len() as int, path, packets, t0, tp, y);
+    lemma_evs_renewed(t, evs, evs.len() as int, path, packets, t0, tp, at, y);
 }
 
 // =====================================================================================================================
@@ -413,9 +414,9 @@ pub proof fn lemma_unrenewed_polled(o: LdRun, n: LdRun, mad: u64, none: bool)
 
 /// Of a datagram's events only a packet recorded opens one.
 #[verifier::spinoff_prover]
-proof fn lemma_ev_unrenewed(o: RecSt, n: RecSt, e: RxRecEv, path: PathId, packets: Seq<SpecPlain>, now: u64, tp: AckTp)
+proof fn lemma_ev_unrenewed(o: RecSt, n: RecSt, e: RxRecEv, path: PathId, packets: Seq<SpecPlain>, now: u64, tp: AckTp, at: PathId)
     requires
-        rx_rec_ev_ok(o, n, e, path, packets, now, tp),
+        rx_rec_ev_ok(o, n, e, path, packets, now, tp, at),
         !(e is Burst),
     ensures
         !renewed(n.ld, o.ld.steps.len() as int),
@@ -433,21 +434,21 @@ proof fn lemma_ev_unrenewed(o: RecSt, n: RecSt, e: RxRecEv, path: PathId, packet
     }
 }
 
-proof fn lemma_evs_unrenewed(t: Seq<RecSt>, evs: Seq<RxRecEv>, x: int, path: PathId, packets: Seq<SpecPlain>, now: u64, tp: AckTp)
+proof fn lemma_evs_unrenewed(t: Seq<RecSt>, evs: Seq<RxRecEv>, x: int, path: PathId, packets: Seq<SpecPlain>, now: u64, tp: AckTp, at: PathId)
     requires
         t.len() == evs.len() + 1,
         0 <= x <= evs.len(),
-        forall|x: int| 0 <= x < evs.len() ==> rx_rec_ev_ok(t[x], t[x + 1], #[trigger] evs[x], path, packets, now, tp),
+        forall|x: int| 0 <= x < evs.len() ==> rx_rec_ev_ok(t[x], t[x + 1], #[trigger] evs[x], path, packets, now, tp, at),
         forall|x: int| 0 <= x < evs.len() ==> !((#[trigger] evs[x]) is Burst),
     ensures
         !renewed(t[x].ld, t[0].ld.steps.len() as int),
     decreases x,
 {
     if x > 0 {
-        lemma_evs_unrenewed(t, evs, x - 1, path, packets, now, tp);
-        assert(rx_rec_ev_ok(t[x - 1], t[x - 1 + 1], evs[x - 1], path, packets, now, tp));
-        lemma_ev_grew(t[x - 1], t[x], evs[x - 1], path, packets, now, tp);
-        lemma_ev_unrenewed(t[x - 1], t[x], evs[x - 1], path, packets, now, tp);
+        lemma_evs_unrenewed(t, evs, x - 1, path, packets, now, tp, at);
+        assert(rx_rec_ev_ok(t[x - 1], t[x - 1 + 1], evs[x - 1], path, packets, now, tp, at));
+        lemma_ev_grew(t[x - 1], t[x], evs[x - 1], path, packets, now, tp, at);
+        lemma_ev_unrenewed(t[x - 1], t[x], evs[x - 1], path, packets, now, tp, at);
         lemma_unrenewed_cat(t[x - 1].ld, t[x].ld, t[0].ld.steps.len() as int);
     } else {
         lemma_unrenewed_none(t[0].ld, t[0].ld.steps.len() as int);
@@ -468,10 +469,11 @@ pub proof fn lemma_unrenewed_datagram(a: SpecConn, b: SpecConn, path: PathId, le
         !renewed(b.ld, a.ld.steps.len() as int),
 {
     let (w, req) = (b.v_rx_paths(a, len as nat, rand), b.v_rx_rec_req(a, path));
+    let at = w.a.active_spec();
     let (t0, tp) = (b.v_now_spec(), a.v_peer_ack_tp_spec());
     lemma_rx_rec_steps_unfold(a.rs, b.rs, a.ld, b.ld, path, packets, t0, tp, req, w);
     let (evs, t) = choose|evs: Seq<RxRecEv>, t: Seq<RecSt>| #[trigger] rx_rec_chain(RecSt { v: a.rs->0, ld: a.ld, active: w.a.active_spec() }, RecSt { v: b.rs->0, ld: b.ld, active: w.b.active_spec() },
-        evs, t, path, packets, t0, tp, req) && rx_paths_ok(w, evs, path, packets, t0, tp);
+        evs, t, path, packets, t0, tp, at, req) && rx_paths_ok(w, evs, path, packets, t0, tp);
     assert forall|x: int| 0 <= x < evs.len() implies !((#[trigger] evs[x]) is Burst) by {
         if let RxRecEv::Burst(i) = evs[x] {
             lemma_unfold_v_rx_rec_req(b, a, path);
@@ -483,7 +485,7 @@ pub proof fn lemma_unrenewed_datagram(a: SpecConn, b: SpecConn, path: PathId, le
             assert(took_pn(packets, took, k, pn));
         }
     }
-    lemma_evs_unrenewed(t, evs, evs.len() as int, path, packets, t0, tp);
+    lemma_evs_unrenewed(t, evs, evs.len() as int, path, packets, t0, tp, at);
 }
 
 } // verus!

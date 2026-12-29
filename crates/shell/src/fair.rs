@@ -266,12 +266,12 @@ pub open spec fn timer_half(v2: SpecServer, vt: SpecServer) -> bool {
     &&& vt.hist.len() >= n && vt.hist.take(n) == v2.hist && all_sent(vt.hist, n, vt.hist.len() as int)
 }
 
-/// The end of a turn after its work's unit on slot `c`: `c`'s timer once more if it is due again (`due`: only in a turn that
-/// had one due), then its transmit.
-pub open spec fn work_end(v3: SpecServer, v4: SpecServer, c: ConnId, now: u64, due: bool) -> bool {
+/// The end of a turn after its work's unit on slot `c`: `c`'s timer if it is due (again, or armed by the unit: a redraw of
+/// connection IDs), then its transmit.
+pub open spec fn work_end(v3: SpecServer, v4: SpecServer, c: ConnId, now: u64) -> bool {
     ||| v4 == v3
     ||| sent_polled(v3, c, now, v4)
-    ||| due && exists|vm: SpecServer| #[trigger] units_frame(v3, vm, Some(c)) && vm.hist == v3.hist && sent_polled(vm, c, now, v4)
+    ||| exists|vm: SpecServer| #[trigger] units_frame(v3, vm, Some(c)) && vm.hist == v3.hist && sent_polled(vm, c, now, v4)
 }
 
 /// The work from `vt` to `v4`: the ring's head `c` pumped, then the shell's own calls on it (`vs`, its removal once droppable
@@ -279,7 +279,7 @@ pub open spec fn work_end(v3: SpecServer, v4: SpecServer, c: ConnId, now: u64, d
 pub open spec fn pump_half(vt: SpecServer, v4: SpecServer, now: u64, c: ConnId, rnd: SpecRand, vs: Seq<SpecServer>, due: bool) -> bool {
     &&& slot_tail(c, vs)
     &&& head_pumped(vt, now, rnd, c, vs[0])
-    &&& work_end(vs.last(), v4, c, now, due)
+    &&& work_end(vs.last(), v4, c, now)
 }
 
 /// A whole turn after its two observations (`v2`), to `v4`: its first half (`vt`), then `c` pumped.
@@ -409,7 +409,7 @@ pub proof fn lemma_work_tied(
     requires
         unit_tied(vt, now, pool, t, touched, v3),
         if again {
-            due && touched is Some && units_frame(v3, vm, touched) && vm.hist == v3.hist
+            touched is Some && units_frame(v3, vm, touched) && vm.hist == v3.hist
         } else {
             vm == v3
         },
@@ -435,7 +435,7 @@ pub proof fn lemma_work_tied(
         if again {
             assert(units_frame(v3, vm, Some(c)));
         }
-        assert(work_end(v3, v4, c, now, due));
+        assert(work_end(v3, v4, c, now));
         assert(pump_half(vt, v4, now, c, rnd, vs, due));
         crate::dropped::lemma_pump_less_then(vt, v3, v4, c);
     }
@@ -1124,6 +1124,8 @@ pub open spec fn woven(r: Run, run: Seq<SpecServer>, units: Seq<Unit>) -> bool {
 }
 
 pub open spec fn woven_at(r: Run, run: Seq<SpecServer>, units: Seq<Unit>, at: Seq<int>) -> bool {
+    // the boot opened no packet
+    &&& forall|i: int| 0 <= i < at[0] && i < units.len() ==> !opens_acts(#[trigger] units[i])
     &&& at.len() == r.views.len() && at.len() == r.ts.len() + 1
     &&& at.last() == run.len() - 1
     &&& forall|k: int| 0 <= k < at.len() ==> 0 <= #[trigger] at[k] < run.len() && run[at[k]] == r.views[k]
@@ -1135,7 +1137,74 @@ pub open spec fn woven_at(r: Run, run: Seq<SpecServer>, units: Seq<Unit>, at: Se
 
 /// A step of the units `m` to `n` begins with its clock read, but for an aside that records the operator's stop, or does nothing.
 pub open spec fn clock_first(t: Turn, units: Seq<Unit>, m: int, n: int) -> bool {
-    t.src is Aside && m == n || 0 <= m < n && m < units.len() && (units[m] matches Unit::Observe { e } && (e is Clock || t.src is Aside && e is Stop))
+    &&& t.src is Aside ==> t.pumped is None
+    &&& t.src is Aside && m == n || 0 <= m < n && m < units.len() && (units[m] matches Unit::Observe { e } && (e is Clock || t.src is Aside && e is Stop))
+}
+
+/// A unit that may open packets.
+pub open spec fn opens_acts(u: Unit) -> bool {
+    u is Datagram || u is Pump
+}
+
+/// Between two units that may open packets the clock was read: a turn has at most one of them (`Server::turn`).
+#[verifier::opaque]
+pub open spec fn one_opener_a_turn(units: Seq<Unit>) -> bool {
+    forall|i: int, j: int| 0 <= i < j < units.len() && opens_acts(#[trigger] units[i]) && opens_acts(#[trigger] units[j]) ==> exists|k: int|
+        i < k < j && (#[trigger] units[k] matches Unit::Observe { e } && e is Clock)
+}
+
+/// The turn that step `j` of the run is of.
+proof fn lemma_turn_of(at: Seq<int>, j: int, n: int) -> (b: int)
+    requires
+        0 < n < at.len(),
+        at[0] <= j < at[n],
+    ensures
+        0 <= b < n,
+        at[b] <= j < at[b + 1],
+    decreases n,
+{
+    if j >= at[n - 1] {
+        n - 1
+    } else {
+        lemma_turn_of(at, j, n - 1)
+    }
+}
+
+/// The schedule's turns say `one_opener_a_turn` of the run.
+pub proof fn lemma_one_opener(r: Run, v: SpecServer, run: Seq<SpecServer>, units: Seq<Unit>)
+    requires
+        woven(r, run, units),
+        explained(v, run, units),
+    ensures
+        one_opener_a_turn(units),
+{
+    assert(run.len() == units.len() + 1) by {
+        reveal(explained);
+    }
+    reveal(one_opener_a_turn);
+    reveal(woven);
+    let at = choose|at: Seq<int>| #[trigger] woven_at(r, run, units, at);
+    assert forall|i: int, j: int| 0 <= i < j < units.len() && opens_acts(#[trigger] units[i]) && opens_acts(#[trigger] units[j]) implies exists|k: int|
+        i < k < j && (#[trigger] units[k] matches Unit::Observe { e } && e is Clock) by {
+        assert(at[0] <= j);
+        assert(at.last() == at[at.len() - 1]);
+        let n = at.len() - 1;
+        if n == 0 {
+            assert(at[0] == units.len());
+        }
+        let b = lemma_turn_of(at, j, n);
+        let t = r.ts[b];
+        assert(stretch(run, units, at[b], at[b + 1], Some(t)));
+        assert(clock_first(t, units, at[b], at[b + 1]));
+        assert(is_work(units[j]) && works_as(run[j], units[j], run[j + 1], t));
+        assert(!(t.src is Aside));
+        let k = at[b];
+        assert(units[k] matches Unit::Observe { e } && e is Clock);
+        if i >= k {
+            assert(is_work(units[i]) && is_work(units[j]));
+        }
+        assert(i < k < j);
+    }
 }
 
 /// The schedule `r` is that of a run the server theorem holds of (`server_ok`'s), ending at `v`.
@@ -1149,6 +1218,7 @@ pub proof fn lemma_woven_new(v: SpecServer, next: bool, run: Seq<SpecServer>, un
         explained(v, run, units),
         view_sound(v),
         flushed(run, units, run.len() - 1),
+        forall|i: int| 0 <= i < units.len() ==> !opens_acts(#[trigger] units[i]),
     ensures
         woven(run_new(v, next), run, units),
         sched_real(run_new(v, next), v),
@@ -1317,6 +1387,10 @@ proof fn lemma_woven_longer(r: Run, q: Run, run0: Seq<SpecServer>, units0: Seq<U
     assert forall|j: int, k: int| 0 <= j <= k < at.len() implies #[trigger] at[j] <= #[trigger] at[k] by {
         assert(j < at0.len() ==> at[j] == at0[j]);
         assert(k < at0.len() ==> at[k] == at0[k]);
+    }
+    assert forall|i: int| 0 <= i < at[0] && i < units.len() implies !opens_acts(#[trigger] units[i]) by {
+        assert(at[0] == at0[0] && at0[0] < run0.len());
+        assert(units.take(units0.len() as int)[i] == units[i]);
     }
     lemma_woven_stretch(r, q, run0, units0, run, units, t, at0);
     lemma_woven_flushed(r, run0, units0, run, units, at0);
@@ -1608,6 +1682,14 @@ pub proof fn lemma_sched_turn(
         reveal(ran);
         reveal(crate::compose::ran_part);
         assert(units4.take(units2.len() as int)[units0.len() as int] == units4[units0.len() as int]);
+    }
+    assert(clock_first(t, units4, units0.len() as int, units4.len() as int)) by {
+        assert(!(t.src is Aside)) by {
+            reveal(turn_fair);
+        }
+        assert(run4.len() == units4.len() + 1 && units0.len() < units4.len()) by {
+            reveal(explained);
+        }
     }
     lemma_woven_push(r, q, run0, units0, run4, units4, v4, t);
     if placed(r) && (t.ask matches Some(a) ==> a.after == reads_of(v0.hist).len()) {

@@ -441,12 +441,65 @@ pub open spec fn ends_in_token(h: Seq<Ev>, ls: Seq<Life>, at: int) -> bool {
     exists|j: int, m: int| #[trigger] had_by(ls[j], at, m) && alive(h, ls, at).contains(j) && reset_ok(h, ls[j].acts.take(m), at)
 }
 
+//= https://www.rfc-editor.org/rfc/rfc9000#section-10.3.1
+//# The endpoint
+//# identifies a received datagram as a Stateless Reset by comparing the
+//# last 16 bytes of the datagram with all stateless reset tokens
+//# associated with the remote address on which the datagram was
+//# received.
+/// The datagram `h[at]` ends in a token of the address it came from (`ends_in_token`, the ID sent to there), and a connection that was given
+/// it has ended by that datagram: the datagram reset it, or it was over already (`over_by`). The datagram is then a Stateless Reset that was
+/// acted on (§10.3), and its packets need not be read: `received_ok` and `born_turn_heard` ask neither that they are opened nor that one in
+/// error ends a connection. A token that ends no connection excuses nothing here.
+pub open spec fn ends_in_ended_token(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, at: int) -> bool {
+    exists|j: int, m: int| #[trigger] had_by(ls[j], at, m) && alive(h, ls, at).contains(j) && is_reset_to(
+        h,
+        ls[j].acts.take(m),
+        ev_data(h[at]),
+        ev_peer(h[at]),
+    ) && (over_by(h, cfg, ls[j], in_turn(h, ls[j], at), at) || exists|i: int| 0 <= i < ls[j].acts.len() && #[trigger] ls[j].acts[i] == (
+    Act::Reset { at }))
+}
+
+//= https://www.rfc-editor.org/rfc/rfc9000#section-10.3.1
+//# The endpoint
+//# identifies a received datagram as a Stateless Reset by comparing the
+//# last 16 bytes of the datagram with all stateless reset tokens
+//# associated with the remote address on which the datagram was
+//# received.
+/// Frame `f` of act `n` of `l`: before `h[at]` came its client gave the token that ends that datagram, with an ID that the server had by then
+/// sent to at the address `h[at]` came from.
+pub open spec fn token_given_at(h: Seq<Ev>, l: Life, at: int, n: int, f: int) -> bool {
+    let d = ev_data(h[at]);
+    0 <= n < l.acts.len() && (l.acts[n] matches Act::Opened { at: b, p, .. } && b < at && 0 <= f < p.frames.len() && (p.frames[f] matches
+        SpecFrame::NewConnectionId { cid, reset_token, .. } && reset_token == d.skip(d.len() - 16) && exists|m: int| 0 <= m < l.acts.len()
+        && before(l.acts[m], at) && #[trigger] sent_with(h, l.acts[m], cid, ev_peer(h[at]))))
+}
+
+//= https://www.rfc-editor.org/rfc/rfc9000#section-10.3.2
+//# The same stateless reset token MUST NOT be used for multiple
+//# connection IDs.
+/// Another life than `j`, there or gone, was given the token that ends `h[at]` for an ID of that address: the client broke that rule, and
+/// which of the two the datagram is for cannot be told.
+pub open spec fn given_to_another(h: Seq<Ev>, ls: Seq<Life>, at: int, j: int) -> bool {
+    exists|i: int, n: int, f: int| 0 <= i < ls.len() && i != j && #[trigger] token_given_at(h, ls[i], at, n, f)
+}
+
 /// The first `m` acts of life `l` are those it had when `h[at]` came: each is of an event before it, and no clock read of before it, nor datagram
 /// sent before it, comes later. (A packet that was kept for its keys may be processed later, though its datagram came before.)
 pub open spec fn had_by(l: Life, at: int, m: int) -> bool {
     &&& 0 <= m <= l.acts.len()
     &&& forall|i: int| 0 <= i < m ==> before(#[trigger] l.acts[i], at) || l.acts[i] is Tls
     &&& forall|i: int| m <= i < l.acts.len() ==> ((#[trigger] l.acts[i]) is Tick || l.acts[i] is Sent ==> !before(l.acts[i], at))
+}
+
+/// The first `m` acts of `l` are all that it had done when `h[at]` came: each is of an event before it (or says of none), and the next one
+/// is not. There is one such `m` (the longest of `had_by`), so what it had is neither what it had at its turn's clock read nor any choice of the
+/// statement's.
+pub open spec fn had_all_by(l: Life, at: int, m: int) -> bool {
+    &&& 0 <= m <= l.acts.len()
+    &&& forall|i: int| 0 <= i < m ==> before(#[trigger] l.acts[i], at) || l.acts[i] is Tls
+    &&& m < l.acts.len() ==> !(before(l.acts[m], at) || l.acts[m] is Tls)
 }
 
 /// The datagram `h[at]` ends in a reset token that a connection there takes for one of its client's (`ends_in_token`); or in one that a
@@ -715,12 +768,21 @@ pub open spec fn received_ok(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, at: int
             from,
         ) || {
             let a1 = a.push(Act::Tick { at: tick_of(h, at) });
-            &&& all_opened(h, cfg, ls[j], a1, in_turn(h, ls[j], at), at)
-            &&& errors_seen(h, cfg, ls[j], a1, in_turn(h, ls[j], at), at)
+            //= https://www.rfc-editor.org/rfc/rfc9000#section-10.3
+            //# However, endpoints MUST treat any packet ending in a
+            //# valid stateless reset token as a Stateless Reset, as other QUIC
+            //# versions might allow the use of a long header.
+            &&& ends_in_ended_token(h, cfg, ls, at) || {
+                &&& all_opened(h, cfg, ls[j], a1, in_turn(h, ls[j], at), at)
+                &&& errors_seen(h, cfg, ls[j], a1, in_turn(h, ls[j], at), at)
+            }
             //= https://www.rfc-editor.org/rfc/rfc9000#section-10.3.1
             //# Endpoints MAY skip this check if any packet from a datagram is
             //# successfully processed.
-            &&& reset_seen(h, cfg, ls[j], a1, in_turn(h, ls[j], at), at) || opened_by_one(ls, at)
+            //= https://www.rfc-editor.org/rfc/rfc9000#section-10.3.2
+            //# The same stateless reset token MUST NOT be used for multiple
+            //# connection IDs.
+            &&& reset_seen(h, cfg, ls[j], in_turn(h, ls[j], at), at) || opened_by_one(ls, at) || given_to_another(h, ls, at, j)
         })
         //= https://www.rfc-editor.org/rfc/rfc9000#section-12.2
         //# The receiver of coalesced QUIC packets MUST
@@ -1336,7 +1398,7 @@ pub open spec fn born_turn_heard(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, at:
         h,
         ls[j].acts.take(1),
         ev_peer(h[at]),
-    ) ==> {
+    ) ==> ends_in_ended_token(h, cfg, ls, at) || {
         &&& all_opened(h, cfg, ls[j], ls[j].acts.take(1), in_turn(h, ls[j], at), at)
         &&& errors_seen(h, cfg, ls[j], ls[j].acts.take(1), in_turn(h, ls[j], at), at)
     }

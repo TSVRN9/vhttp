@@ -317,28 +317,6 @@ proof fn lemma_byte_through(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq
 }
 
 /// And the stream's end.
-/// `lemma_end_through`'s last part: an acknowledged frame that told of a record with the end ends the stream.
-#[verifier::spinoff_prover]
-proof fn lemma_end_of_frame(h: Seq<Ev>, a: Seq<Act>, v: SpecConn, i: int, g: RecFrame, id: u64) -> (n: nat)
-    requires
-        0 <= i < frames_out(h, a).len(),
-        desc_spec(frames_out(h, a)[i].f) == Some(g),
-        is_acked(a, frames_out(h, a)[i].k, frames_out(h, a)[i].pn),
-        whole_got(v, id),
-        got_once(v, g),
-        has_end(g, id),
-        i < logs(v).2.len() && logs(v).2[i] == frames_out(h, a)[i].f,
-    ensures
-        ended_at(frames_out(h, a), id, n),
-        byte_reached(h, a, id, n),
-        forall|o: nat| o < n ==> #[trigger] byte_got(v, id, o),
-{
-    let s = frames_out(h, a);
-    let n = end_on(s[i].f, id);
-    lemma_covers_reached(h, a, i, id, n);
-    n
-}
-
 #[verifier::spinoff_prover]
 proof fn lemma_end_through(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<SpecServer>, units: Seq<Unit>, k: int, c: ConnId, x: Addr, id: u64) -> (n: nat)
     requires
@@ -349,15 +327,62 @@ proof fn lemma_end_through(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<
         byte_reached(h, whole_of(run, units, k)[led_of(run, units, k).0.who[c]], id, n),
         forall|o: nat| o < n ==> #[trigger] byte_got(run[k].slots[c].q.h3s.conn, id, o),
 {
-    hide(server_ok_run);
+    hide(sent_done);
+    hide(led_of);
+    hide(whole_of);
+    hide(whole_got);
+    hide(byte_got);
     let (a, v) = (whole_of(run, units, k)[led_of(run, units, k).0.who[c]], run[k].slots[c].q.h3s.conn);
-    let s = frames_out(h, a);
-    lemma_view_frames(h, cfg, run, units, k, c);
-    lemma_view_phase(h, cfg, ls, run, units, k, c, x);
-    let g = choose|g: RecFrame| #[trigger] got_once(v, g) && has_end(g, id);
+    lemma_sent_frames(h, cfg, ls, run, units, k, c, x);
+    let g = lemma_whole_end(v, id);
     let i = lemma_acked_told(h, cfg, ls, run, units, k, c, x, g);
-    assert(bare(s)[i] == s[i].f);
-    lemma_end_of_frame(h, a, v, i, g, id)
+    lemma_end_of(h, a, v, i, g, id)
+}
+
+#[verifier::spinoff_prover]
+proof fn lemma_sent_frames(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<SpecServer>, units: Seq<Unit>, k: int, c: ConnId, x: Addr)
+    requires
+        sent_done(h, cfg, ls, run, units, k, c, x),
+    ensures
+        crate::credit::bare(frames_out(h, whole_of(run, units, k)[led_of(run, units, k).0.who[c]])) == quic::rfc_conn::log_frames(
+            run[k].slots[c].q.h3s.conn.out_log,
+        ),
+{
+    lemma_view_frames(h, cfg, run, units, k, c);
+}
+
+proof fn lemma_whole_end(v: SpecConn, id: u64) -> (g: RecFrame)
+    requires
+        whole_got(v, id),
+    ensures
+        got_once(v, g),
+        has_end(g, id),
+{
+    choose|g: RecFrame| #[trigger] got_once(v, g) && has_end(g, id)
+}
+
+/// The end is where the acknowledged frame that has it ends.
+#[verifier::spinoff_prover]
+proof fn lemma_end_of(h: Seq<Ev>, a: Seq<Act>, v: SpecConn, i: int, g: RecFrame, id: u64) -> (n: nat)
+    requires
+        crate::credit::bare(frames_out(h, a)) == quic::rfc_conn::log_frames(v.out_log),
+        whole_got(v, id),
+        has_end(g, id),
+        0 <= i < frames_out(h, a).len(),
+        desc_spec(frames_out(h, a)[i].f) == Some(g),
+        is_acked(a, frames_out(h, a)[i].k, frames_out(h, a)[i].pn),
+    ensures
+        ended_at(frames_out(h, a), id, n),
+        byte_reached(h, a, id, n),
+        forall|o: nat| o < n ==> #[trigger] byte_got(v, id, o),
+{
+    hide(frames_out);
+    hide(byte_got);
+    let s = frames_out(h, a);
+    assert(crate::credit::bare(s)[i] == s[i].f);
+    let n = end_on(s[i].f, id);
+    lemma_covers_reached(h, a, i, id, n);
+    n
 }
 
 /// The client acknowledged the end of a stream and each byte sent before it: it is through.
