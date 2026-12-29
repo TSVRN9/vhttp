@@ -18,6 +18,7 @@ use quic::api_spec::conn_vocab::unfold::{
     lemma_unfold_v_closes, lemma_unfold_v_now_spec, lemma_unfold_v_out_log, lemma_unfold_v_phase_spec, lemma_unfold_v_timed_out,
 };
 use quic::api_spec::conn_view::SpecConn;
+use quic::api_spec::conn_vocab::v_transmit_ok;
 use quic::api_spec::h3s_compose::*;
 use quic::api_spec::h3s_view::SpecH3Server;
 use quic::api_spec::ld_run::clamped;
@@ -478,6 +479,34 @@ proof fn lemma_shut_transmit(old: SpecQuicServer, now: u64, new: SpecQuicServer,
     lemma_unfold_v_now_spec(m.h3s.conn);
     lemma_unfold_v_now_spec(new.h3s.conn);
     lemma_shut_polled(old.h3s.conn, m.h3s.conn, new.h3s.conn, now, dg);
+}
+
+/// A `transmit` that leaves the connection open sends no CONNECTION_CLOSE (RFC 9000 §10.2.1).
+#[verifier::spinoff_prover]
+pub proof fn lemma_open_sends_no_close(old: SpecQuicServer, now: u64, new: SpecQuicServer, p: Option<PathId>, o: Seq<u8>)
+    requires
+        transmit_step(old, now, new, p, o),
+        new.h3s.conn.v_phase_spec() is Open,
+    ensures
+        new.h3s.conn.v_out_log() == old.h3s.conn.v_out_log() || new.h3s.conn.v_out_log() == old.h3s.conn.v_out_log().push(
+            new.h3s.conn.v_out_log().last()) && !closes_it(new.h3s.conn.v_out_log().last()),
+{
+    reveal(transmit_step);
+    let i = qs_updated(old, now, p is Some);
+    let m = choose|m: SpecQuicServer| #[trigger] qs_aead_close(i, m, now) && qs_tx_kp(m, now, new, p, o);
+    reveal(qs_tx_kp);
+    let dg = choose|dg: Option<SpecOutDatagram>| #[trigger] h3s_step_transmit(m.h3s, new.h3s, now, dg)
+        && (p is Some <==> dg is Some) && (dg matches Some(x) ==> p == Some(x.path));
+    reveal(h3s_step_transmit);
+    let (a, b, c) = (old.h3s.conn, m.h3s.conn, new.h3s.conn);
+    assert(i.h3s.conn == a);
+    assert(b == a || conn_tail_ended(a, b) && conn_shut_now(a, b) && b.now == clamped(now, a.now) && b.v_out_log() == a.v_out_log());
+    lemma_polled_close(b, c, now, dg);
+    if let Some(d) = dg {
+        assert(v_transmit_ok(b, c, d));
+        quic::api_spec::conn_vocab::unfold::lemma_unfold_v_transmit_ok(b, c, d);
+        assert(c.v_out_log().last() == d);
+    }
 }
 
 /// The `transmit` that sends the first close of a closing period, one the server need not make, leaves the period's end three PTOs after
