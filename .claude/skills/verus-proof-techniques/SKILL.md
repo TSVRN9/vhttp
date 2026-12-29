@@ -791,3 +791,8 @@ they needed the `reveal` or a `requires` that had not been passed down (`qs_met:
   cheap instantiations). Bisect with `assume(false)`, then with `assert(x); assume(false)`. In `shell::paths_counted` the ones found were a `reveal(accounts_woven)`
   inside a gathering fn, an open `forall` spec in a callee's `ensures` (`all_taken`: `hide` it) and an `ensures` over `whole(..)[j]` with a prefix of `whole_of(..)[j]`.
   What got through: each in a lemma of its own over abstract `Life`/`Seq<Act>`, and the end stated at the last view, where no prefix or transfer is needed.
+- **An open spec over a run's view in an `ensures` can cost the whole rlimit, with `server_ok_run` hidden and nothing wrong** (`shell::paths_run`): a five-line
+  induction stood at 150% until the view (`rtt_view`) was `#[verifier::opaque]`, revealed where its body is used. It showed as rlimit only, and `assume(false)`
+  in either branch alone changed nothing.
+- **A lemma that reads `0 <= o` from `starts_at` must `reveal` it**: without it every later precondition fails and the error search then shows as rlimit.
+

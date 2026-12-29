@@ -147,9 +147,26 @@ is to come of `decided::agrees` and `recs::tied` for the records `mid_tab` leave
 rulings need, and nothing here says. No caller yet.
 
 Not done: the packet's steps before its frames (the other spaces' flight, `flights` and the rulings are not carried); `Pump`'s
-`Persist` and `Dropped`; the unit and the run; `settled`, `all_verdicts`, `waits` and `nears` over several paths. So `paths_told` at
-every view is not proved. The run lemma is to conclude `paths_fits_run::told_views` (branch phase-cl-recpaths3), which step 7 takes. `paths_told` compares a path's window without its epoch (`paths_home::same_cwnd`: recovery starts an
-epoch at each `Reset`, the acts' window does not); the walk says nothing of the window yet, so that wording is not proved.
+`Persist` and `Dropped`; `settled`, `all_verdicts`, `waits` and `nears` over several paths. The walk is not yet called by the run.
+
+## The run (paths_run)
+
+`paths_run::lemma_paths_views`: at every view of every run, of every open slot with a life, the round trip of each path of the table is the
+acts' (`rtt_view`), each path's bytes in flight are theirs and an address with no path is unmet (`flight_view`), and each window is theirs
+(`paths_fits_run::told_view`). Premises:
+- `heard_kept`: a unit that the slot hears (a datagram delivered to it, or its own pump), and a connection's first unit, keep the round
+  trips (`rtt_kept_at`: of a slot open after unit `i`, told before it if it was there). **This is what is open of the round trip.** The
+  walk (`paths_walk`, `paths_view`) is the middle of the datagram's case, and takes the road hypothesis
+  (`m[w] == current_path(acts before the datagram)`, row mm-path-act) and `paths_walk::frames_told`; neither is a premise of the run lemma
+  yet, because the walk has no caller.
+- `lasting_views`: step 6's `all_lasting` at each view (not discharged: `paths_lasting::lemma_tab_step_lasting` has no induction over it).
+- `paths_fits_run::told_views`: the windows, which branch phase-cl-recpaths3 proves (since f2f3a7c1e it is `windows_told`: `cwnd` only,
+  not `paths_home::same_cwnd`, so `paths_told` itself is not concluded).
+
+Proved inside it: every unit that hears nothing (another slot's, a transmit, a timer, an observation) keeps the round trips
+(`lemma_kept_quiet`), over `paths_calm` (now also over a step that starts a new path) and `quic::api_spec::ld_batches::lemma_batch_sent`
+(every record of a waiting batch is on a path it was sent on, so `batch_known` holds). The bytes in flight and the unmet addresses are
+`paths_rtt::lemma_paths_flights`.
 
 ## Step 7 (branch phase-cl-recpaths3): the datagram, where no record made room
 
