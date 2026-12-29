@@ -156,6 +156,8 @@ pub mod home_end;
 #[cfg(verus_keep_ghost)]
 pub mod ending_home;
 #[cfg(verus_keep_ghost)]
+pub mod ending_heard;
+#[cfg(verus_keep_ghost)]
 pub mod rooms;
 #[cfg(verus_keep_ghost)]
 pub mod home_fits;
