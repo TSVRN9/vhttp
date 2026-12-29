@@ -694,11 +694,17 @@ proof fn lemma_why_timed(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, unit
 // The clause
 // =====================================================================================================================
 
+/// What the walk back from a held close asks of the life, as to its packet `s`: the clause with no excuse for IDs retired, or `gone_took`
+/// where the packet had us retire none.
+pub open spec fn held_from(h: Seq<Ev>, cfg: SpecConfig, l: Life, s: int) -> bool {
+    crate::gone_first::took_whole(h, cfg, l) || gone_took(h, cfg, l) && !asks_retire(l.acts.drop_last()[s])
+}
+
 /// What `gone_took` leaves of such a packet: the wait for the client ran out, or a closing period, from no later than the packet.
 proof fn lemma_held_took(h: Seq<Ev>, cfg: SpecConfig, l: Life, s: int)
     requires
         l.acts.len() > 0 && l.acts.last() is Gone,
-        crate::gone_first::took_whole(h, cfg, l),
+        held_from(h, cfg, l, s),
         held_close_at(h, cfg, l, l.acts.drop_last(), l.acts.last()->Gone_at, s),
     ensures
         ({
@@ -768,7 +774,7 @@ proof fn lemma_held_ok(h: Seq<Ev>, cfg: SpecConfig, l: Life, s: int)
         crate::gone_idle::clocked(h, l),
         crate::gone_closed::stays(h, cfg, l, l.acts.drop_last(), s + 1),
         l.acts.len() > 0 && l.acts.last() is Gone,
-        crate::gone_first::took_whole(h, cfg, l),
+        held_from(h, cfg, l, s),
         held_close_at(h, cfg, l, l.acts.drop_last(), l.acts.last()->Gone_at, s),
         last_tick(l.acts.drop_last()) matches Some(t) && !close_fits(h, cfg, l, l.acts.drop_last(), t as nat, current_path(h, cfg, l, l.acts.drop_last())),
     ensures
@@ -792,7 +798,7 @@ proof fn lemma_held_over(h: Seq<Ev>, cfg: SpecConfig, l: Life, s: int)
         crate::gone_idle::clocked(h, l),
         crate::gone_closed::stays(h, cfg, l, l.acts.drop_last(), s + 1),
         l.acts.len() > 0 && l.acts.last() is Gone,
-        crate::gone_first::took_whole(h, cfg, l),
+        held_from(h, cfg, l, s),
         held_close_at(h, cfg, l, l.acts.drop_last(), l.acts.last()->Gone_at, s),
         !exists|n: int| #[trigger] waited_at(h, cfg, l, l.acts.drop_last(), n),
     ensures
@@ -863,6 +869,8 @@ pub proof fn lemma_moved_held(h: Seq<Ev>, cfg: SpecConfig, l: Life)
         crate::gone_idle::clocked(h, l),
         l.acts.len() > 0 && l.acts.last() is Gone,
         gone_took(h, cfg, l),
+        // a packet that had us retire IDs is excused by `gone_took` over several paths
+        forall|s: int| #[trigger] held_close_at(h, cfg, l, l.acts.drop_last(), l.acts.last()->Gone_at, s) ==> !asks_retire(l.acts.drop_last()[s]),
         closed_held(h, cfg, l, l.acts.drop_last(), l.acts.last()->Gone_at),
         forall|s: int| #[trigger] held_close_at(h, cfg, l, l.acts.drop_last(), l.acts.last()->Gone_at, s) ==> crate::gone_closed::stays(h, cfg, l, l.acts.drop_last(), s + 1),
         last_tick(l.acts.drop_last()) matches Some(t) && !close_fits(h, cfg, l, l.acts.drop_last(), t as nat, current_path(h, cfg, l, l.acts.drop_last())),
@@ -895,7 +903,7 @@ proof fn lemma_held_back(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, unit
         one_clock(h),
         crate::gone_idle::clocked(h, ls[j]),
         ls[j].acts.len() > 0 && ls[j].acts.last() is Gone,
-        gone_took(h, cfg, ls[j]),
+        crate::gone_first::took_whole(h, cfg, ls[j]),
         held_close_at(h, cfg, ls[j], ls[j].acts.drop_last(), ls[j].acts.last()->Gone_at, s),
         0 <= i < units.len(),
         led_of(run, units, i).0.who.contains_key(c) && led_of(run, units, i).0.who[c] == j,
