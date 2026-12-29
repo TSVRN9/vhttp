@@ -3918,6 +3918,8 @@ impl Connection {
                 && kept(old(self).paths, final(self).paths, path),
             // §8.2.2, §8.2.3: a PATH_RESPONSE validates the path whose challenge it answers, whatever path it came on.
             f@ matches SpecFrame::PathResponse(y) ==> response_taken(old(self).paths, final(self).paths, y),
+            // Row mm-rec-paths: ... and what it did to the paths and recovery together (api_spec/ld_resp.rs).
+            f@ matches SpecFrame::PathResponse(y) ==> crate::api_spec::ld_resp::resp_step(old(self).ld_run(), final(self).ld_run(), old(self).paths, final(self).paths, y),
             // G2: the datagram's frame, and the clock.
             Connection::dgram_frame(*old(self), *final(self)),
             final(self).now == old(self).now,
@@ -4069,6 +4071,8 @@ impl Connection {
                 && kept(old(self).paths, final(self).paths, path),
             // §8.2.2, §8.2.3: a PATH_RESPONSE validates the path whose challenge it answers, whatever path it came on.
             f@ matches SpecFrame::PathResponse(y) ==> response_taken(old(self).paths, final(self).paths, y),
+            // Row mm-rec-paths: ... and what it did to the paths and recovery together (api_spec/ld_resp.rs).
+            f@ matches SpecFrame::PathResponse(y) ==> crate::api_spec::ld_resp::resp_step(old(self).ld_run(), final(self).ld_run(), old(self).paths, final(self).paths, y),
             // G2: the datagram's frame, and the clock.
             Connection::dgram_frame(*old(self), *final(self)),
             final(self).now == old(self).now,
@@ -4263,6 +4267,8 @@ impl Connection {
                     && crate::api_spec::ld_heard::did_one(old(self).ld_run(), final(self).ld_run(), crate::api_spec::ld_run::LdAct::Reset { q: path_slot(q) }),
             // §8.2.2, §8.2.3: a PATH_RESPONSE validates the path whose challenge it answers, whatever path it came on.
             f@ matches SpecFrame::PathResponse(y) ==> response_taken(old(self).paths, final(self).paths, y),
+            // Row mm-rec-paths: ... and what it did to the paths and recovery together (api_spec/ld_resp.rs).
+            f@ matches SpecFrame::PathResponse(y) ==> crate::api_spec::ld_resp::resp_step(old(self).ld_run(), final(self).ld_run(), old(self).paths, final(self).paths, y),
             // G2: the datagram's frame, and the clock.
             Connection::dgram_frame(*old(self), *final(self)),
             final(self).now == old(self).now,

@@ -2249,6 +2249,8 @@ impl Connection {
             Connection::rx_fixed(*old(self), *final(self)),
             crate::api_spec::path_heard::paths_step(old(self).paths, final(self).paths, crate::api_spec::path_heard::PathWhy::Response(data), now, rand@),
             Connection::crx_kept(*old(self), *final(self)),
+            // Row mm-rec-paths: the frame's step of the paths and of recovery together (api_spec/ld_resp.rs).
+            crate::api_spec::ld_resp::resp_step(old(self).ld_run(), final(self).ld_run(), old(self).paths, final(self).paths, data@),
     {
         let ghost s0 = *self;
         let v = self.on_path_response(data, now, rand);
@@ -2297,6 +2299,49 @@ impl Connection {
                 }
             }
         }
+        proof {
+            assert(s0.paths.wf() && self.paths.wf()) by {
+                reveal(parts::wf_parts);
+            }
+            assert forall|q: PathId| #[trigger] crate::api_spec::ld_resp::newly(s0.paths, self.paths, q) implies
+                s0.ld_run().now_state().v.cc.contains_key(path_slot(q)) && s0.ld_run().now_state().v.cc[path_slot(q)].epoch < u32::MAX by {
+                Connection::lemma_slot_epoch(s0, q);
+            }
+            assert forall|q: PathId| #[trigger] crate::api_spec::ld_resp::newly(s0.paths, self.paths, q) == Connection::newly_validated(s0, *self, q) by {}
+            assert(response_taken(s0.paths, self.paths, data@));
+            assert((forall|q: PathId| !#[trigger] crate::api_spec::ld_resp::newly(s0.paths, self.paths, q)) ==> self.ld_run() == s0.ld_run()) by {
+                if forall|q: PathId| !#[trigger] crate::api_spec::ld_resp::newly(s0.paths, self.paths, q) {
+                    assert forall|q: PathId| !#[trigger] Connection::newly_validated(s0, *self, q) by {
+                        assert(!crate::api_spec::ld_resp::newly(s0.paths, self.paths, q));
+                    }
+                    assert(self.rs == s0.rs);
+                }
+            }
+            crate::api_spec::ld_resp::lemma_resp_built(s0.ld_run(), self.ld_run(), s0.paths, self.paths, data@, now, rand@);
+        }
+    }
+
+    /// A path not yet validated has a recovery slot whose epoch can still grow (`wf_epoch`), and the history's state is the
+    /// recovery's.
+    #[verifier::spinoff_prover]
+    proof fn lemma_slot_epoch(o: Connection, q: PathId)
+        requires
+            o.wf(),
+            o.paths.has(q),
+            !(o.paths.state_spec(q) is Validated),
+        ensures
+            o.ld_run().now_state().v.cc.contains_key(path_slot(q)),
+            o.ld_run().now_state().v.cc[path_slot(q)].epoch < u32::MAX,
+    {
+        reveal(parts::wf_pn);
+        reveal(parts::wf_epoch);
+        assert(o.wf_pn() && o.wf_epoch());
+        assert(o.paths.ids().contains(q));
+        crate::api_spec::evict::lemma_slots(o.paths.ids());
+        assert(o.rs.view().cc.contains_key(path_slot(q)));
+        assert(o.rs.view().cc[path_slot(q)].epoch <= epoch_cap(q, false));
+        o.rs.lemma_wf();
+        o.rs.lemma_ld_state();
     }
 
     /// Which paths are Validated, by entry (at most `MAX_PATHS`).
