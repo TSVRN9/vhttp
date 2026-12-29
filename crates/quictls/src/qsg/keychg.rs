@@ -518,6 +518,11 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
                     crate::api_spec::tls_broke::lemma_scid_same(c, c0);
                     lemma_unfold_v_peer_tp_known_spec(c0);
                     super::out::lemma_tp_taken(c, c0, v0.tls, tp, t@);
+                    // TLS still waits for the Finished, so no ID is owed yet (`v_armed`).
+                    reveal(quic::api_spec::conn_paths::v_armed);
+                    assert(dv[i] is PeerParams);
+                    quic::api_spec::conn_vocab::unfold::lemma_unfold_v_live(c0, quic::payload::PacketKind::OneRtt);
+                    quic::api_spec::conn_vocab::unfold::lemma_unfold_v_live(c, quic::payload::PacketKind::OneRtt);
                     lemma_batch_kept_base(v0, self.view());
                     if !(c.v_phase_spec() is Open) {
                         lemma_closed_known(c, c0, v0.tls);
