@@ -697,3 +697,10 @@ it passed with one lemma for each source and the premises handed between them un
 - **A packed-flags word that decodes to a struct** (`flags_sum(class, flags) == *s`): the struct equality, not the per-bit facts, is what costs, and it grows fast
   with the fields. `h3::qpack::section_dec::pack` stood at 27% with 14 flags; a 15th bit in the same word timed out, also split into helper lemmas with every
   field asserted. A new flag as a field of the record beside the word cost nothing.
+
+## A tree in arrays (quic `route::owners`, 2026-12-29)
+- **The ghost shape of an arena tree: keep the in-order slot list as what rotations preserve.** The links hold the shape (`rep`), keys never move during a relink, so order and membership are facts about `ino(shape)` alone and balance about
+  heights alone; a write outside `ino(shape)` leaves `rep` (one lemma). Each arm's facts before and after the recursive call go to lemmas, and the relation the relinking ensures (`joined`, `removed`) is opaque: `ins`/`unlink` swung 71% to
+  150% over five seeds with the lemmas' `forall`s in the exec body, at most 77% after. A rotation that regroups four sequences: the `=~=` in a lemma of its own (`lemma_regroup`; `rot_r` over 150% to under 35%).
+- **textgate counts a ghost `Box::new` as an allocation site** (`MAX_ASKS` is full): a recursive ghost datatype holds its children in a `Seq` (`enum Sh { Nil, Node(Seq<Sh>, int) }`), not in `Box`es. It costs seed stability; see above.
+- **Disk full:** `DEVFAST_HOME=/dev/shm/x` moves dev.sh's copy to RAM, `CARGO_TARGET_DIR` does it for quick.sh (about 1 GB each for quic).
