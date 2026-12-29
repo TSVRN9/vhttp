@@ -2927,7 +2927,165 @@ proof fn lemma_drain_quiet(v3: SpecServer, c: ConnId, vd: SpecServer, v4: SpecSe
     reveal(crate::units_g::transmit::ready_kept);
 }
 
+/// The transmit of `transmit_touched`, after its drain.
+#[verifier::spinoff_prover]
+fn transmit_polled<'a, U: Units<'a>, I: Io>(
+    u: &mut U,
+    touched: Option<ConnId>,
+    now: u64,
+    io: &mut I,
+    run: Ghost<Seq<SpecServer>>,
+    units: Ghost<Seq<Unit>>,
+    Tracked(b): Tracked<&mut Budget>,
+) -> (r: (Ghost<Seq<SpecServer>>, Ghost<Seq<Unit>>, Ghost<nat>))
+    requires
+        old(u).wf(),
+        explained(old(u).view(), run@, units@),
+        old(u).view().last_now == now,
+        clock_read(old(u).view().hist),
+        touched matches Some(c) ==> old(u).view().slots.contains_key(c),
+        old(b).n() >= x_transmit(out_max(), old(u).view().size),
+    ensures
+        kept(*old(io), *final(io)),
+        final(io).seen().asks == old(io).seen().asks,
+        forall|w: Seq<Came>| #[trigger]
+            tallies(old(io).seen(), old(u).view().hist, w) ==> tallies(
+                final(io).seen(),
+                final(u).view().hist,
+                w,
+            ),
+        final(u).wf(),
+        none_drew(run@, units@, r.0@, r.1@),
+        quiet_on(old(u).view().hist, final(u).view().hist),
+        explained(final(u).view(), r.0@, r.1@),
+        ran(run@, units@, r.0@, r.1@, None),
+        draw_kept(old(u).view().hist, run@, units@, final(u).view().hist, r.0@, r.1@),
+        final(u).view().cfg == old(u).view().cfg,
+        final(u).view().last_now == old(u).view().last_now,
+        final(u).view().hist.len() >= old(u).view().hist.len(),
+        final(u).view().hist.take(old(u).view().hist.len() as int) == old(u).view().hist,
+        all_sent(final(u).view().hist, old(u).view().hist.len() as int, final(u).view().hist.len() as int),
+        r.2@ == sent_bytes(
+            final(u).view().hist.subrange(old(u).view().hist.len() as int, final(u).view().hist.len() as int),
+        ),
+        touched matches Some(c) ==> sent_later(old(u).view(), c, now, final(u).view()),
+        touched matches Some(c) ==> r.1@.len() > 1 && swept_at(r.0@, r.1@, r.1@.len() - 2, c),
+        sent_quiet(old(u).view(), touched, now, final(u).view()),
+        none_new(old(u).view(), final(u).view()),
+        told_kept(old(u).view(), final(u).view()),
+        ring_grew(old(u).view().backlog, final(u).view().backlog),
+        final(u).view().backlog == old(u).view().backlog || backlog_kept(old(u).view().backlog, final(u).view().backlog, touched),
+        match touched {
+            Some(c) => sent_polled(old(u).view(), c, now, final(u).view()),
+            None => final(u).view() == old(u).view(),
+        },
+        old(b).n() - final(b).n() <= x_transmit(r.2@, old(u).view().size),
+        U::capped() ==> final(b).asked() <= old(b).asked() + m_unit_transmit(grown(old(u).view().hist, final(u).view().hist)),
+{
+    let ghost v3 = u.view();
+    proof {
+        u.lemma_wf();
+        lemma_transmit_rises(0, 0);
+        reveal(sent_quiet);
+    }
+    match touched {
+        Some(slot) => {
+            let Ghost(m) = u.transmit(slot, now, io, Tracked(b));
+            let ghost v4 = u.view();
+            let ghost mut r4 = Seq::<SpecServer>::empty();
+            let ghost mut u4 = Seq::<Unit>::empty();
+            proof {
+                assert(run@.len() > 0) by {
+                    reveal(explained);
+                }
+                let (a, c) = lemma_unit_preserves_transmit(v3, run@, units@, slot, now, m, v4);
+                reveal(sent_polled);
+                assert(sent_polled(v3, slot, now, v4));
+                lemma_tally_sent(old(io).seen(), io.seen(), v3.hist, v4.hist);
+                r4 = a;
+                u4 = c;
+                lemma_quiet_sent(v3.hist, v4.hist);
+                lemma_kept_draw(v3.hist, run@, units@, v4.hist, r4, u4);
+                u.lemma_wf();
+                lemma_sent_polled(v3, slot, now, v4);
+            }
+            (Ghost(r4), Ghost(u4), Ghost(sent_since(v3, v4)))
+        },
+        None => {
+            proof {
+                lemma_told_refl(v3);
+                lemma_ran_refl(v3, run@, units@);
+                lemma_grew_same(v3.backlog);
+                lemma_quiet_same(v3.hist);
+                lemma_none_drew_refl(run@, units@);
+                lemma_kept_draw(v3.hist, run@, units@, v3.hist, run@, units@);
+                assert(v3.hist.take(v3.hist.len() as int) =~= v3.hist);
+                assert(v3.hist.subrange(v3.hist.len() as int, v3.hist.len() as int) =~= Seq::<Ev>::empty());
+            }
+            (run, units, Ghost(0))
+        },
+    }
+}
+
+/// `transmit_touched`'s drain: `slot`'s queue taken in, with the run that explains it.
+fn drain_before<'a, U: Units<'a>>(
+    u: &mut U,
+    slot: ConnId,
+    run: Ghost<Seq<SpecServer>>,
+    units: Ghost<Seq<Unit>>,
+    Tracked(b): Tracked<&mut Budget>,
+) -> (r: (Ghost<Seq<SpecServer>>, Ghost<Seq<Unit>>, Ghost<SpecServer>))
+    requires
+        old(u).wf(),
+        explained(old(u).view(), run@, units@),
+        old(u).view().slots.contains_key(slot),
+        old(b).n() >= x_drain(),
+    ensures
+        final(u).wf(),
+        final(u).view() == r.2@,
+        none_drew(run@, units@, r.0@, r.1@),
+        r.2@.backlog == old(u).view().backlog || backlog_kept(old(u).view().backlog, r.2@.backlog, Some(slot)),
+        ring_grew(old(u).view().backlog, r.2@.backlog),
+        final(u).view().slots.contains_key(slot),
+        explained(r.2@, r.0@, r.1@),
+        r.0@.len() > 0,
+        ran(run@, units@, r.0@, r.1@, None),
+        draw_kept(old(u).view().hist, run@, units@, r.2@.hist, r.0@, r.1@),
+        drain_ok(old(u).view(), slot, r.2@),
+        told_kept(old(u).view(), r.2@),
+        none_new(old(u).view(), r.2@),
+        r.2@.hist == old(u).view().hist,
+        r.2@.cfg == old(u).view().cfg,
+        r.2@.last_now == old(u).view().last_now,
+        r.2@.size == old(u).view().size,
+        !quic::conn::v_has_records(r.2@.slots[slot].q.v_conn_spec()),
+        old(b).n() - final(b).n() <= x_drain(),
+        U::capped() ==> final(b).asked() <= old(b).asked() + m_drain(),
+{
+    proof {
+        u.lemma_wf();
+    }
+    let Ghost(vs) = u.drain(slot, Tracked(b));
+    let ghost vd = u.view();
+    let ghost mut rd = Seq::<SpecServer>::empty();
+    let ghost mut ud = Seq::<Unit>::empty();
+    proof {
+        reveal(drain_ok);
+        u.lemma_wf();
+        assert(slot_tail(slot, vs));
+        reveal(explained);
+        let (a, c) = lemma_unit_preserves_tail(run@, units@, slot, vs);
+        rd = a;
+        ud = c;
+        assert(vd.hist.take(vd.hist.len() as int) =~= vd.hist);
+        lemma_quiet_sent(old(u).view().hist, vd.hist);
+        lemma_kept_draw(old(u).view().hist, run@, units@, vd.hist, rd, ud);
+    }
+    (Ghost(rd), Ghost(ud), Ghost(vd))
+}
+
 /// `transmit` on the slot the unit touched, if any.
+#[verifier::spinoff_prover]
 fn transmit_touched<'a, U: Units<'a>, I: Io>(
     u: &mut U,
     touched: Option<ConnId>,
@@ -2991,66 +3149,30 @@ fn transmit_touched<'a, U: Units<'a>, I: Io>(
     let ghost v3 = u.view();
     proof {
         u.lemma_wf();
-        lemma_transmit_rises(0, 0);
         reveal(sent_quiet);
     }
     match touched {
         Some(slot) => {
-            let Ghost(vs) = u.drain(slot, Tracked(b));
-            let ghost vd = u.view();
-            let ghost mut rd = Seq::<SpecServer>::empty();
-            let ghost mut ud = Seq::<Unit>::empty();
+            let (Ghost(rd), Ghost(ud), Ghost(vd)) = drain_before(u, slot, run, units, Tracked(b));
             proof {
-                reveal(drain_ok);
                 u.lemma_wf();
-                assert(slot_tail(slot, vs));
-                reveal(explained);
-                let (a, c) = lemma_unit_preserves_tail(run@, units@, slot, vs);
-                rd = a;
-                ud = c;
             }
-            let Ghost(m) = u.transmit(slot, now, io, Tracked(b));
+            let (Ghost(r4), Ghost(u4), Ghost(out)) = transmit_polled(u, touched, now, io, Ghost(rd), Ghost(ud), Tracked(b));
             let ghost v4 = u.view();
-            let ghost mut r4 = Seq::<SpecServer>::empty();
-            let ghost mut u4 = Seq::<Unit>::empty();
             proof {
-                assert(rd.len() > 0) by {
-                    reveal(explained);
-                }
-                let (a, c) = lemma_unit_preserves_transmit(vd, rd, ud, slot, now, m, v4);
-                reveal(sent_polled);
-                assert(sent_polled(vd, slot, now, v4));
-                lemma_tally_sent(old(io).seen(), io.seen(), v3.hist, v4.hist);
-                r4 = a;
-                u4 = c;
-                lemma_quiet_sent(v3.hist, v4.hist);
+                u.lemma_wf();
                 lemma_ran_trans(run@, units@, rd, ud, r4, u4, None, None);
                 lemma_none_drew_trans(run@, units@, rd, ud, r4, u4);
                 lemma_kept_draw(v3.hist, run@, units@, v4.hist, r4, u4);
                 lemma_told_trans(v3, vd, v4);
-                u.lemma_wf();
-                lemma_sent_polled(vd, slot, now, v4);
                 lemma_ring_once(v3.backlog, vd.backlog, v4.backlog, slot);
-                reveal(sent_quiet);
                 lemma_drain_quiet(v3, slot, vd, v4, now);
             }
-            (Ghost(r4), Ghost(u4), Ghost(sent_since(v3, v4)), Ghost(vd))
+            (Ghost(r4), Ghost(u4), Ghost(out), Ghost(vd))
         },
         None => {
-            proof {
-                lemma_told_refl(v3);
-                lemma_ran_refl(v3, run@, units@);
-                lemma_grew_same(v3.backlog);
-                lemma_quiet_same(v3.hist);
-                lemma_none_drew_refl(run@, units@);
-                lemma_kept_draw(v3.hist, run@, units@, v3.hist, run@, units@);
-                assert(v3.hist.take(v3.hist.len() as int) =~= v3.hist);
-                assert(v3.hist.subrange(v3.hist.len() as int, v3.hist.len() as int) =~= Seq::<Ev>::empty());
-            }
-            proof {
-                assert(none_new(v3, v3));
-            }
-            (run, units, Ghost(0), Ghost(v3))
+            let (Ghost(r4), Ghost(u4), Ghost(out)) = transmit_polled(u, touched, now, io, run, units, Tracked(b));
+            (Ghost(r4), Ghost(u4), Ghost(out), Ghost(v3))
         },
     }
 }
@@ -3200,6 +3322,39 @@ fn timer_step<'a, U: Units<'a>>(
     (t, clash, Ghost(tc), Ghost(vs), Ghost(rt), Ghost(ut))
 }
 
+/// `first_sent` past its drain: from the unit's view `v3` to the view `vd` its transmit starts from.
+#[verifier::spinoff_prover]
+proof fn lemma_first_drained(v2: SpecServer, now: u64, c: ConnId, v3: SpecServer, vd: SpecServer, v4: SpecServer)
+    requires
+        units_frame(v2, v3, Some(c)),
+        drain_ok(v3, c, vd),
+        told_kept(v2, v3),
+        told_kept(v3, vd),
+        ring_kept(v2.backlog, v3.backlog),
+        sent_polled(vd, c, now, v4),
+    ensures
+        units_frame(v2, vd, Some(c)),
+        told_kept(v2, vd),
+        ring_kept(v2.backlog, vd.backlog),
+        vd.slots.contains_key(c),
+        v4.slots.contains_key(c),
+        vd.hist == v3.hist,
+        vd.last_now == v3.last_now,
+        vd.size == v3.size,
+        vd.route == v3.route,
+        now < u64::MAX && timer_ran(v2, now, Some(c), v3) ==> timer_ran(v2, now, Some(c), vd),
+{
+    reveal(crate::units_g::transmit::drain_ok);
+    lemma_sent_polled(vd, c, now, v4);
+    lemma_told_trans(v2, v3, vd);
+    lemma_kept_grew(v3.backlog, vd.backlog);
+    lemma_kept_trans(v2.backlog, v3.backlog, vd.backlog);
+    lemma_frame_drained(v2, v2, v3, vd, c);
+    if now < u64::MAX && timer_ran(v2, now, Some(c), v3) {
+        lemma_drain_timer_ran(v2, now, c, v3, vd);
+    }
+}
+
 /// The first half after its timer's unit (`v2` to `u`'s view, with result `r0`): the transmit on the slot served, if any, and what
 /// both make of the half.
 #[verifier::spinoff_prover]
@@ -3273,15 +3428,7 @@ fn first_sent<'a, U: Units<'a>, I: Io>(
     let ghost v4 = u.view();
     proof {
         if let Some(c) = t {
-            reveal(crate::units_g::transmit::drain_ok);
-            lemma_sent_polled(vd, c, now, v4);
-            lemma_told_trans(v2, v3, vd);
-            lemma_kept_grew(v3.backlog, vd.backlog);
-            lemma_kept_trans(v2.backlog, v3.backlog, vd.backlog);
-            lemma_frame_drained(v2, v2, v3, vd, c);
-            if now < u64::MAX && timer_ran(v2, now, t, v3) {
-                lemma_drain_timer_ran(v2, now, c, v3, vd);
-            }
+            lemma_first_drained(v2, now, c, v3, vd, v4);
         }
         assert(grown(v3.hist, v4.hist) <= MAX_POLL_DGRAMS) by {
             reveal(sent_quiet);
@@ -3819,6 +3966,7 @@ proof fn lemma_work_quiet(
 }
 
 /// What `work_rest`'s transmit leaves of every slot and timer, and how many datagrams it sent (split off for the rlimit).
+#[verifier::spinoff_prover]
 proof fn lemma_rest_quiet(
     vt: SpecServer,
     v3: SpecServer,
@@ -3977,6 +4125,76 @@ proof fn lemma_rest_end(
     lemma_sends_among(vt.hist, v3.hist, v4.hist);
 }
 
+/// `work_rest` past its transmit: what was served again, drained and sent.
+#[verifier::spinoff_prover]
+proof fn lemma_work_end(
+    vt: SpecServer,
+    v3: SpecServer,
+    vm: SpecServer,
+    vd: SpecServer,
+    v4: SpecServer,
+    now: u64,
+    q0: Seq<u8>,
+    tn: Turn,
+    touched: Option<ConnId>,
+    served: Option<ConnId>,
+    due: bool,
+    again: bool,
+    din: nat,
+    run: Seq<SpecServer>,
+    units: Seq<Unit>,
+    runm: Seq<SpecServer>,
+    unitsm: Seq<Unit>,
+    run4: Seq<SpecServer>,
+    units4: Seq<Unit>,
+)
+    requires
+        touched matches Some(c) ==> v3.slots.contains_key(c),
+        unit_tied(vt, now, q0, tn, touched, v3),
+        unit_hist(vt.hist, v3.hist, din),
+        timer_kept(vt, now, touched, v3),
+        told_kept(v3, vm),
+        ran(run, units, runm, unitsm, None) && ran(runm, unitsm, run4, units4, None),
+        ring_kept(v3.backlog, vm.backlog),
+        none_new(v3, vm),
+        vm.hist == v3.hist,
+        again ==> due && served is Some && touched == served && units_frame(v3, vm, touched),
+        !again ==> vm == v3 && (served is Some && touched == served ==> !slot_due(v3, served->Some_0, now)),
+        again && now < u64::MAX ==> ready(vm.slots[touched->Some_0].q, now),
+        touched matches Some(c) ==> drain_ok(vm, c, vd) && told_kept(vm, vd),
+        none_new(vm, vd),
+        touched is None ==> vd == vm,
+        told_kept(vd, v4),
+        ring_grew(vd.backlog, v4.backlog),
+        v4.hist.len() >= vd.hist.len(),
+        v4.hist.take(vd.hist.len() as int) == vd.hist,
+        all_sent(v4.hist, vd.hist.len() as int, v4.hist.len() as int),
+        match touched {
+            Some(c) => sent_polled(vd, c, now, v4) && sent_later(vd, c, now, v4),
+            None => v4 == vd,
+        },
+        sent_quiet(vd, touched, now, v4),
+        slots_sound(v4),
+    ensures
+        told_kept(v3, v4),
+        ran(run, units, run4, units4, None),
+        ring_kept(v3.backlog, v4.backlog),
+        none_new(v3, v4),
+        work_tied(vt, v4, now, q0, tn, due),
+        half_hist(vt.hist, v4.hist, din),
+        v3.hist.len() >= vt.hist.len(),
+        sent_bytes(v4.hist.subrange(vt.hist.len() as int, v4.hist.len() as int)) >= sent_bytes(
+            v4.hist.subrange(v3.hist.len() as int, v4.hist.len() as int),
+        ),
+        now < u64::MAX ==> (served matches Some(c) ==> (timer_quiet(vt, c, now) ==> !slot_due(v4, c, now))),
+        others_kept(vt, touched, v4),
+        grown(v3.hist, v4.hist) <= MAX_POLL_DGRAMS,
+        grown(v3.hist, v4.hist) <= turn_sends(vt.hist, v4.hist),
+{
+    lemma_drained_rest(v3, vm, vd, now, touched, again);
+    lemma_rest_end(vt, v3, vd, v4, now, q0, tn, touched, served, due, again, din, run, units, runm, unitsm, run4, units4);
+}
+
 /// The work after its unit (from `vt`, with labels `tn`): its connection's timer once more if the first half served it and it is
 /// due again, then the transmit.
 #[verifier::spinoff_prover]
@@ -4054,8 +4272,7 @@ fn work_rest<'a, U: Units<'a>, I: Io>(
     let ghost v4 = u.view();
     proof {
         u.lemma_wf();
-        lemma_drained_rest(v3, vm, vd, now, touched, again);
-        lemma_rest_end(vt, v3, vd, v4, now, q0, tn, touched, served, timer_due(v2, now), again, din, run@, units@, runm, unitsm, run4, units4);
+        lemma_work_end(vt, v3, vm, vd, v4, now, q0, tn, touched, served, timer_due(v2, now), again, din, run@, units@, runm, unitsm, run4, units4);
         lemma_rest_two(vt, v4, now, served, timer_due(v2, now), again, (v3.size, vm.size), (din, out, grown(v3.hist, v4.hist)), (b3, b.n()), (a3, b.asked()), U::capped());
     }
     (Ghost(run4), Ghost(units4), Ghost(grown(v3.hist, v4.hist)))

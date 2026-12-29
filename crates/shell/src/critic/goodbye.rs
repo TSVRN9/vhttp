@@ -765,6 +765,7 @@ proof fn lemma_parted_run(h: Seq<Ev>, cfg: SpecConfig, l: Life, ls: Seq<Life>, p
     ensures
         accounts(h, cfg, ls),
 {
+    hide(crate::master::accounts);
     lemma_parted_acts(h, cfg, l, p, ch, read, later, pool, from, d, w, n);
     lemma_parted_tokens(h, cfg, l, p, ch, read, later, pool, from, d, w);
     lemma_parted_clocks(h, cfg, l, p, ch, read, later, pool, from, d, w);
