@@ -806,7 +806,6 @@ proof fn lemma_parted_lived(h: Seq<Ev>, cfg: SpecConfig, l: Life, p: SpecPlain, 
         one_clock(h) && clocks(h).len() == 2 && tick_of(h, 3) == 1,
         until_tick(l, 1) is None,
 {
-    hide(crate::master::accounts);
     lemma_parted_acts(h, cfg, l, p, ch, read, later, pool, from, d, w, n);
     lemma_parted_tokens(h, cfg, l, p, ch, read, later, pool, from, d, w);
     lemma_parted_clocks(h, cfg, l, p, ch, read, later, pool, from, d, w);
