@@ -37,7 +37,7 @@ every history not marked proved.
 | The same, the packet a 1-RTT one; and bytes for TLS before the packet of `closed_by_stop`, `closed_after`, `closed_held` | left | a pump calls TLS and then takes the 1-RTT packet kept; the three still ask `took_last` |
 | That packet asks us to retire connection IDs (`asks_retire`) | proved, no excuse at one address | retiring leaves no ID only with a second path (`ends::ended_in`, `gone_first::lemma_unstranded`); the closes above include these packets |
 | A close of ours to a client that never proved its address, gone at the packet's time (`gone_still::close_timely`), with the ACK condition or an application's close as above | proved | `closed_after`; `lasted_for` gives the period from the packet, and `close_timely` puts the first end no later |
-| The same, the close first going out later (the amplification limit held it), a close of choice: the client's `max_ack_delay` not 25 ms, nobody asked, no space's numbers used up | proved; five fns over 8M | `gone_latest::lemma_gone_late`, `gone_late::closed_late` |
+| The same, the close first going out later (the amplification limit held it), a close of choice: the client's `max_ack_delay` not 25 ms, nobody asked, no space's numbers used up | proved | `gone_latest::lemma_gone_late`, `gone_late::closed_late` |
 | The same, the client's `max_ack_delay` 25 ms or none told | left | needs: a call on a connection that has ended keeps the client's transport parameters when none were known before (`peer_tp_stands` says so of known ones only) |
 | A close never sent: the packet first of its datagram and last heard, nothing sent or heard after, `ended_for >= kept_for` | proved | `closed_held` |
 | A close never sent, otherwise: a later datagram of the client's, a probe or datagram of ours after the packet, `ended_for < kept_for`, a shutdown's close (no `may_close` of a packet) | left | `gone_held`'s argument, over more datagrams; `shut_unsaid` or `lasted_at` |
@@ -52,10 +52,8 @@ same code, `Lifecycle::mark_may` tells the two apart. The drop after it is prove
 
 **The late close** (`closed_late`). `gone_late` has the run's facts: the `transmit` that first logs a close of choice, the closing period that
 begins there, no round-trip sample and the client's parameters kept since the connection ended. `gone_latest` lifts them to the life that was
-dropped, in a module of its own so that each proof has less in its context. Every fn verifies at `--rlimit 40`; at the gate's 4 these are
-over 8,000,000: `gone_latest::{lemma_late_then (20.8M), lemma_late_given (9.7M), lemma_late_is_first (9.5M), lemma_late_found (8.9M)}`,
-`gone_late::lemma_late_first (17.4M)`. What brought the others down: opaque bundles for the facts between two steps (`logged_by`,
-`lives_at`, `sends_in`, `then_given`, `long_kept`, `first_given`).
+dropped, in a module of its own so that each proof has less in its context. Five fns were over 8,000,000 with `hide`s in them; with the hides
+taken out (`lemma_late_given` keeps one, `hide(run_ok)`) the dearest of the two modules is 5.9M on seeds 0 to 4.
 
 **Meets `cl-gone2`** (228529b44) at its merge: it replaces `gone_lift::lemma_why_till`, which `gone_latest::lemma_late_why` no longer
 uses; `gone_lift::lemma_drop_side` will ask `gone_pn::few`, which `lemma_late_then` has as `!numbers_out` just before the call.
