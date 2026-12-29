@@ -328,6 +328,8 @@ pub open spec fn h3s_ensures_pump(old: SpecH3Server, new: SpecH3Server, a0: Seq<
     &&& new.v_conn_spec().v_crypto_kept(old.v_conn_spec())
     &&& v_drained_kept(new.v_conn_spec(), old.v_conn_spec())
     &&& new.v_conn_spec().v_phase_spec() is Open ==> old.v_conn_spec().v_phase_spec() is Open
+    // A draining connection is left draining: h3 closes none but an open one (RFC 9000 §10.2.2).
+    &&& old.v_conn_spec().v_phase_spec() is Draining ==> new.v_conn_spec().v_phase_spec() is Draining
     &&& new.v_conn_spec().v_live(PacketKind::OneRtt) == old.v_conn_spec().v_live(PacketKind::OneRtt)
     // The recovery's weight does not rise (every connection call `pump` makes keeps it).
     &&& conn_rec_kept(old.v_conn_spec(), new.v_conn_spec())

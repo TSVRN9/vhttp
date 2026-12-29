@@ -2247,7 +2247,11 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> Units<'a> for UnitsG<'a, S, R> {
             lemma_unit_covers(d@.len() as nat, self.v@.size);
             self.route.lemma_wf();
         }
-        self.told(c, path, d, from, now, Tracked(b))
+        let r = self.told(c, path, d, from, now, Tracked(b));
+        proof {
+            crate::told_token::lemma_tail_keeps_silent(c as u64, r.2@);
+        }
+        r
     }
 
     fn on_timer(&mut self, at: ConnId, now: u64, rnd: &mut Pool, Tracked(b): Tracked<&mut Budget>) -> (r: UnitOut) {

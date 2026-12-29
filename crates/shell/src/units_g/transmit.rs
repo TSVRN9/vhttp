@@ -88,6 +88,8 @@ pub open spec fn count_kept<'a, S: QsNeeds<'a>>(a: SpecQuicServer, b: SpecQuicSe
     &&& rested::<S>(a) ==> rested::<S>(b)
     &&& tokens_held(a.v_conn_spec()) ==> tokens_held(b.v_conn_spec())
     &&& qs_paths_same(a, b)
+    // a connection that sends nothing more stays so
+    &&& crate::told_token::silent(a) ==> crate::told_token::silent(b)
 }
 
 /// `v0` with slot `c`'s connection at `q`.
@@ -102,6 +104,7 @@ pub open spec fn drain_ok(old: SpecServer, slot: ConnId, new: SpecServer) -> boo
     &&& new.hist == old.hist && new.cfg == old.cfg && new.last_now == old.last_now && new.stop == old.stop && new.size == old.size
     &&& new.route == old.route
     &&& ready_kept(old.slots[slot].q, new.slots[slot].q)
+    &&& crate::told_token::silent(old.slots[slot].q) ==> crate::told_token::silent(new.slots[slot].q)
     &&& new.slots[slot].addrs == old.slots[slot].addrs && new.slots[slot].started == old.slots[slot].started
     &&& units_frame(old, new, Some(slot))
     &&& crate::fair::ring_grew(old.backlog, new.backlog)
@@ -184,6 +187,9 @@ proof fn lemma_count_kept<'a, S: QsNeeds<'a>>(q0: SpecQuicServer, q: SpecQuicSer
     assert(shell_sent(q, q2));
     assert(shell_moved(q, q2));
     assert(authority_judged(names, q, q2));
+    if crate::told_token::silent(q) {
+        crate::told_token::lemma_shell_keeps_silent(q, q2);
+    }
     quictls::api::lemma_accept_kept(q, q2);
     S::lemma_routed(q, q2, arbitrary(), arbitrary(), arbitrary(), 0, arbitrary(), arbitrary(), arbitrary(), arbitrary(),
         arbitrary(), arbitrary(), arbitrary());

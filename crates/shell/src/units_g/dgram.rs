@@ -617,7 +617,10 @@ pub open spec fn passed_by(v: SpecServer, c: ConnId, m: SpecServer) -> bool {
 pub open spec fn told_note(v: SpecServer, d: Seq<u8>, from: Addr, m: SpecServer, note: Option<(usize, usize)>, end: SpecServer) -> bool {
     match note {
         Some((j, path)) => crate::told_token::tell_due(v, d, from, m) == Some(j as u64) && j < MAX_CONNS && d.len() >= 21
-            && end.slots.contains_key(j as u64) && end.slots[j as u64].addrs.contains_key(path as u64) && end.slots[j as u64].addrs[path as u64] == from,
+            && end.slots.contains_key(j as u64) && end.slots[j as u64].addrs.contains_key(path as u64) && end.slots[j as u64].addrs[path as u64] == from
+            // `j` will drain: it is open and takes the token on that path (what `on_told` asks)
+            && crate::theorem::conn_open(end.slots[j as u64].q)
+            && end.slots[j as u64].q.v_conn_spec().v_reset_matches_on(d.subrange(d.len() - 16, d.len() as int), path as u64),
         None => crate::told_token::tell_due(v, d, from, m) is None,
     }
 }
@@ -1243,7 +1246,9 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
             calls_capped::<S, R>() ==> final(b).asked() <= old(b).asked(),
             match r {
                 Some((j, path)) => crate::told_token::told_pair(self.v@, d@, *from) == Some((c as u64, j as u64)) && j < MAX_CONNS && d@.len() >= 21
-                    && self.v@.slots[j as u64].addrs.contains_key(path as u64) && self.v@.slots[j as u64].addrs[path as u64] == *from,
+                    && self.v@.slots[j as u64].addrs.contains_key(path as u64) && self.v@.slots[j as u64].addrs[path as u64] == *from
+                    && crate::theorem::conn_open(self.v@.slots[j as u64].q)
+                    && self.v@.slots[j as u64].q.v_conn_spec().v_reset_matches_on(d@.subrange(d@.len() - 16, d@.len() as int), path as u64),
                 None => crate::told_token::told_pair(self.v@, d@, *from) is None,
             },
     {
@@ -2268,11 +2273,15 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
             old(self).slots@[c as int] is Some,
             old(self).v@.slots[c as u64].addrs.contains_key(path as u64) && old(self).v@.slots[c as u64].addrs[path as u64] == from,
             21 <= d@.len() <= MAX_RECV,
+            crate::theorem::conn_open(old(self).v@.slots[c as u64].q),
+            old(self).v@.slots[c as u64].q.v_conn_spec().v_reset_matches_on(d@.subrange(d@.len() - 16, d@.len() as int), path as u64),
             old(b).n() >= x_q(d@.len() + QS_EVENTS_CAP as nat + quic::conn::B_PUMP as nat) + quictls::api::mem_qs() + x_finish(),
         ensures
             final(self).v@.hist == old(self).v@.hist,
             final(self).inv(),
             crate::told_token::told_step(old(self).v@, c as u64, d@, from, now, r.2@[0]),
+            crate::told_token::silent(r.2@[0].slots[c as u64].q),
+            final(self).v@.slots.contains_key(c as u64),
             admitted_ok(old(self).v@, r.2@[0]),
             unit_end(old(self).v@, r, final(self).v@),
             r.1@ == c as u64,
@@ -2311,6 +2320,15 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
             lemma_m_accept_most(d@.len());
         }
         let ev = QuicServerApi::on_reset_candidate(&mut g.q, &tail, path as PathId, now, Tracked(b));
+        proof {
+            assert(quictls::api::qs_reset_at(q0, tail@, path as PathId, now, g.q.view(), ev@));
+            let m = choose|m: quic::api_spec::h3s_view::SpecH3Server| #[trigger] quic::api_spec::conn_step::conn_step_on_reset_candidate(q0.h3s.conn, m.conn, tail@, now)
+                && quic::api_spec::conn_step::conn_reset_at(q0.h3s.conn, m.conn, tail@, path as PathId) && quic::api_spec::h3s_compose::h3s_conn_only(q0.h3s, m)
+                && quic::api_spec::h3s_compose::h3s_step_pump(m, g.q.view().h3s, Seq::empty(), ev@);
+            assert(m.conn.v_phase_spec() is Draining);
+            reveal(quic::api_spec::h3s_compose::h3s_step_pump);
+            assert(crate::told_token::silent(g.q.view()));
+        }
         let ghost base0 = SpecServer { hist: v0.hist, ..slot_left(v0, cc, g.q.view(), g.q.mem_len()) };
         let ghost ks = Seq::<Seq<u8>>::empty();
         proof {

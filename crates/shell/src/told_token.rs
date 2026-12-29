@@ -14,7 +14,7 @@ use quictls::api::{accept_kept, key_carried, qs_inv, qs_reset_step};
 use quic::api::conn::conn_inv;
 use quictls::api_spec::qs_view::SpecQuicServer;
 
-use crate::theorem::{conn_open, holds_addr, reset_on_path, units_frame, Addr, SpecServer, SpecSlot, Unit};
+use crate::theorem::{conn_open, holds_addr, reset_on_path, sent_at, sent_ok, sends_chain, slot_step, unit_ok, unit_step, units_frame, Addr, SpecServer, SpecSlot, Unit};
 
 verus! {
 
@@ -66,6 +66,87 @@ pub open spec fn told_step(old: SpecServer, j: ConnId, d: Seq<u8>, from: Addr, n
     &&& exists|ev: Seq<AppEvent>| #[trigger] qs_reset_step(old.slots[j].q, tail, now, new.slots[j].q, ev)
         && h3s_held_ok(new.slots[j].q.h3s) && accept_kept(old.slots[j].q, new.slots[j].q) && key_carried(old.slots[j].q, new.slots[j].q)
         && reset_on_path(old.slots[j], from, tail, now, new.slots[j].q, ev)
+}
+
+/// A connection that sends nothing more: draining, or closed (RFC 9000 §10.2.2).
+pub open spec fn silent(q: SpecQuicServer) -> bool {
+    q.v_conn_spec().v_phase_spec() is Draining || q.v_conn_spec().v_phase_spec() is Closed
+}
+
+/// No call of the shell's own takes such a connection out of it.
+pub proof fn lemma_shell_keeps_silent(a: SpecQuicServer, b: SpecQuicServer)
+    requires
+        crate::theorem::shell_moved(a, b),
+        silent(a),
+    ensures
+        silent(b),
+{
+    if exists|out: Seq<quic::route::CidUpdate>| #[trigger] quictls::api::qs_poll_cids_step(a, b, out) {
+        assert(silent(b));
+    } else if quictls::api::qs_retire_step(a, b) {
+        assert(silent(b));
+    } else if quictls::api::qs_count_step(a, b) {
+        assert(silent(b));
+    } else {
+        assert(silent(b));
+    }
+}
+
+/// So it stays over the shell's own calls on it (a unit's tail).
+pub proof fn lemma_tail_keeps_silent(c: ConnId, vs: Seq<SpecServer>)
+    requires
+        crate::compose::slot_tail(c, vs),
+        vs[0].slots.contains_key(c) && silent(vs[0].slots[c].q),
+        vs.last().slots.contains_key(c),
+    ensures
+        silent(vs.last().slots[c].q),
+    decreases vs.len(),
+{
+    if vs.len() > 1 {
+        let ws = vs.drop_last();
+        let n = vs.len() - 1;
+        assert(unit_ok(vs[n - 1], Unit::Slot { c }, vs[n - 1 + 1]));
+        assert(unit_step(vs[n - 1], Unit::Slot { c }, vs[n]));
+        assert(slot_step(vs[n - 1], c, vs[n]));
+        assert forall|i: int| 0 <= i < ws.len() - 1 implies #[trigger] unit_ok(ws[i], Unit::Slot { c }, ws[i + 1]) by {
+            assert(unit_ok(vs[i], Unit::Slot { c }, vs[i + 1]));
+        }
+        // a slot is not made again by the shell's calls
+        lemma_tail_had(c, vs, n - 1);
+        lemma_tail_keeps_silent(c, ws);
+        lemma_shell_keeps_silent(vs[n - 1].slots[c].q, vs[n].slots[c].q);
+    }
+}
+
+proof fn lemma_tail_had(c: ConnId, vs: Seq<SpecServer>, k: int)
+    requires
+        crate::compose::slot_tail(c, vs),
+        0 <= k < vs.len(),
+    ensures
+        vs[k].slots.contains_key(c) || k == vs.len() - 1,
+{
+    if k < vs.len() - 1 {
+        assert(unit_ok(vs[k], Unit::Slot { c }, vs[k + 1]));
+        assert(unit_step(vs[k], Unit::Slot { c }, vs[k + 1]));
+    }
+}
+
+/// A transmit of such a connection sends nothing.
+pub proof fn lemma_silent_sends_none(old: SpecServer, c: ConnId, now: u64, new: SpecServer)
+    requires
+        sent_ok(old, c, now, new),
+        silent(old.slots[c].q),
+    ensures
+        new.hist == old.hist,
+{
+    let (chain, paths) = choose|chain: Seq<SpecQuicServer>, paths: Seq<PathId>| #[trigger] sends_chain(old, c, now, new, chain, paths);
+    if new.hist.len() > old.hist.len() {
+        assert(sent_at(new.hist, old.hist.len() as int, old.slots[c], now, paths, chain, 0));
+        let e = new.hist[old.hist.len() as int];
+        quictls::closing::lemma_close_dgram(chain[0], now, chain[1], Some(paths[0]), e->Sent_bytes);
+        assert(false);
+    }
+    assert(new.hist =~= new.hist.take(old.hist.len() as int));
 }
 
 /// Unit `i` is the datagram unit that the `Told` at `k` follows.
