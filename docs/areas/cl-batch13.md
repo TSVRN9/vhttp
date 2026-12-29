@@ -36,3 +36,22 @@ were not reviewed apart from it. One mend of ours: the datagram arm of shell `le
 
 Checked: the four crates whole on seed 0 (quic on the quits tree, which weave does not touch), `cargo test --workspace` (1169), ct-check, the cheap gates.
 Not run: seeds 1-4, mutants, acceptance.
+
+## Fifth handover: goneline's batch (phase-srv-int ef1c0c685)
+
+Merged `phase-srv-int` dfd4f159a (goneline) and then ef1c0c685 (two proof splits). weave stays at 9402426cd: the newer head
+b9a34144e conflicts with goneline in `shut_ticks.rs`, `shut_why.rs` and `carryovers.tsv`, so it goes in the next batch.
+
+Where the two sides differed:
+- quic contracts, `h3s_rx`, `reset_now`, `client_reset`, `own_reset`, `drain_told`, `exact`: errors5's side.
+- `shut_ticks`/`shut_why`: goneline's, which drops the `token_ended` excuse from `went_silent`.
+- `gone_reset`, `tools/sc_conn_view.py`: goneline's, with newid's `KEPT_CIDS` and `REDRAW_STEP` entries put back.
+- `gone_first`/`gone_lead`: goneline's `took_far` with weave's woven-acts lemmas; `lemma_led_say` now calls `lemma_run_said`.
+
+Proofs the merge took over the cap, split with their statements unchanged: `lemma_cut_own` (facts in `lemma_cut_facts`),
+`lemma_there_over` (`lemma_there_facts`), `lemma_one_first` (`lemma_one_open`). `lemma_receive_parts` now hides nothing.
+
+Mutants: patches re-aimed at the merged lines; `EVCAP3-M2` by hand (its line moved within the fn); `PTOL-M4`'s digest
+re-recorded, since losstime changed the line it replaces and the mutant makes the same change.
+
+Still over 7.5M: `quic::conn::Connection::rewrite_active`, 7.52M on seed 0, in a file identical to `phase-srv-int`'s.
