@@ -237,8 +237,7 @@ For phase-cl-recpaths3 (pushed at a61859276):
   does not give them: it has to take them. Of `calm_run`, the unit has no `Reset` (`paths_run::quiet_at`) and no `Acked`
   (`home_run::hushed`, from `home_unit::quiet_on`). No lemma gives that it takes no `LdAct::Path`, nor `within`.
 
-`paths_all::lemma_paths_carried`: `carried` at every view, under three premises, all open:
-- `quiet_windows`: a unit that hears no datagram keeps every path's window (branch phase-cl-recpaths3 proves it);
+`paths_all::lemma_paths_carried`: `carried` and `paths_q_quiet::queue_at` at every view, under two premises, both open:
 - `dg_held`: of each `dg_case` unit, `answers_kept` and `roads_kept` (Step 4, Wired);
 - `open_carried`: the other units that hear one (the pump of a kept datagram, with `Persist` and `Dropped`; a datagram on a new path,
   `paths_walk::no_path`). Every other delivered datagram is in `dg_case`, with or without the 1-RTT keys.
@@ -246,17 +245,14 @@ For phase-cl-recpaths3 (pushed at a61859276):
 A connection's first unit is proved (`paths_born::lemma_born_carried_at`): it numbers no packet, so recovery takes no ACK frame
 (`largest < next`), has nothing in flight and every window initial; its acts send nothing and name nothing.
 
-Not done: the three premises;
-`paths_q::queue_ok` (phase-cl-recpaths3) in the datagram invariant: `paths_q::of_queue` wants a waiting record's `size` and
-`path_datagram` to be its packet's (`recs::recorded` gives both: `carries` has `size == size_of(t)` and `path_datagram == probe`); `settled`, `all_verdicts`, `waits` and
-`nears` over several paths.
+Not done: the two premises; `settled`, `all_verdicts`, `waits` and `nears` over several paths.
 
 ## The run (paths_run)
 
 `paths_run::lemma_paths_views`: at every view of every run (the one after the last unit too), of every open slot with a life
 (`view_told`), the round trip of each path of the table is the acts' (`rtt_view`), each path's bytes in flight are theirs and an address
 with no path is unmet (`flight_view`), and each window's `cwnd` is theirs (`paths_fits_run::told_view`). The round trips and the windows
-are of `paths_all::lemma_paths_carried`; so its premises are those (`quiet_windows`, `dg_held`, `open_carried`) and `lasting_views`:
+are of `paths_all::lemma_paths_carried`; so its premises are those (`dg_held`, `open_carried`) and `lasting_views`:
 step 6's `all_lasting` at each view (not discharged: `paths_lasting::lemma_tab_step_lasting` has no induction over it).
 `lemma_views_told`: `told_views` of the same premises; no caller yet.
 
@@ -285,8 +281,7 @@ new path) and `quic::api_spec::ld_batches::lemma_batch_sent` (every record of a 
   recpaths' walk). Left of the window at each view: that run lemma, and `queue_ok` through a datagram (recpaths' walk).
 - `quic::api_spec::ld_fits_on::lemma_cwnd_step_on`: how one step moves one path's window (for `told_view`, not yet proved).
 - `paths_q_quiet::lemma_quiet_win`: that run lemma, for a unit that hears no datagram: `paths_all::win_at(i + 1)` from `carried(i)` and
-  `queue_at(i)` (`queue_ok` of the life's acts at view i), so the premise `quiet_windows` holds once `queue_at` is carried through births and
-  datagram units (recpaths). `within` is gone (`queue_ok` says every queued record is on the table, `batches_in`), and `calm_run` excludes no
+  `queue_at(i)` (`queue_ok` of the life's acts at view i). `within` is gone (`queue_ok` says every queued record is on the table, `batches_in`), and `calm_run` excludes no
   `Path` step. Supersedes the premises listed above for `lemma_woven_ok` on such a unit.
 - Since the merge of phase-srv-int (several passes over a datagram): `quictls::qsg::paths::lemma_begun_first` and `rans::lemma_read_first`
   re-proved over the passes; `rx_moved_ok` says a move's datagram has a 1-RTT packet (RFC 9000 §9.3), which its producer already had.
@@ -294,6 +289,10 @@ new path) and `quic::api_spec::ld_batches::lemma_batch_sent` (every record of a 
 - `paths_q_quiet::lemma_quiet_fits` (item (a) below, done for a transmit that hears nothing): every datagram of it fits its path, whatever
   it takes of the probe records and whether a poll made room before it, from `carried` and `queue_at` at its view. Not yet for the transmit
   that ends its connection, nor wired into `data_fits` (`data_fit` keeps its `takes_reserve` excuse until the run has both at every view).
+- `quiet_windows` is gone: `paths_all::lemma_paths_carried` carries `paths_q_quiet::queue_at` beside `carried` through every unit, and
+  concludes both. A quiet unit keeps it by `lemma_quiet_win`, a birth by `lemma_born_queue`, a delivered datagram by
+  `paths_carry::lemma_dg_queue` (through `paths_unit::level`, `paths_q_ack::lemma_queue_upto` and `paths_q_ack::lemma_ack_queue`). The open
+  units' premise `open_carried` now concludes `queue_at` from `queue_at` too: it is what is left to prove there.
 - Not done: (a) a `takes_reserve` datagram after a poll of its transmit made room: needs the window and `queue_told` carried over `Pump`
   steps per path (`home_cc::lemma_window_weave` is path 0); (b) `told_view` at every view (`told_views`); (c) wiring `data_fits`
   and `grows_met` into `act_ok`, which waits for (b). Their lemmas have no caller until then (tools/proof-uncalled.txt).

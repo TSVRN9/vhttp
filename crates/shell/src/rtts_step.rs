@@ -118,7 +118,6 @@ pub proof fn lemma_rtts_step(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Se
     requires
         server_ok_run(h, cfg, run, units),
         tps_as(led_of(run, units, units.len() as int).0, ls),
-        quiet_windows_upto(h, cfg, ls, run, units, units.len() as int),
         open_carried_upto(h, cfg, ls, run, units, units.len() as int),
         dg_left(h, cfg, ls, run, units),
     ensures

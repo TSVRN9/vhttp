@@ -21,7 +21,7 @@ use crate::home_unit::{acts_as, hears, lemma_calm_hushed, lemma_more_heard, lemm
 use crate::judged_run::*;
 use crate::lives::*;
 use crate::master::*;
-use crate::paths_all::{dg_held, lemma_carried_rtt, lemma_paths_carried, open_carried, quiet_windows};
+use crate::paths_all::{dg_held, lemma_carried_rtt, lemma_paths_carried, open_carried};
 use crate::paths_calm::*;
 use crate::paths_carry::carried;
 use crate::paths_fits::windows_told;
@@ -243,13 +243,12 @@ proof fn lemma_view_at(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<Spec
 }
 
 /// The round trips, the bytes in flight and the windows of every path of every open slot at every view (`view_told`). Premises: `paths_all`'s of the
-/// units that are not yet proved (`quiet_windows`, `dg_held`, `open_carried`) and step 6's (`lasting_views`).
+/// units that are not yet proved (`dg_held`, `open_carried`) and step 6's (`lasting_views`).
 #[verifier::spinoff_prover]
 pub proof fn lemma_paths_views(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<SpecServer>, units: Seq<Unit>)
     requires
         server_ok_run(h, cfg, run, units),
         tps_as(led_of(run, units, units.len() as int).0, ls),
-        quiet_windows(h, cfg, ls, run, units),
         dg_held(h, cfg, ls, run, units),
         open_carried(h, cfg, ls, run, units),
         lasting_views(h, cfg, ls, run, units),
@@ -269,7 +268,6 @@ pub proof fn lemma_views_told(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: S
     requires
         server_ok_run(h, cfg, run, units),
         tps_as(led_of(run, units, units.len() as int).0, ls),
-        quiet_windows(h, cfg, ls, run, units),
         dg_held(h, cfg, ls, run, units),
         open_carried(h, cfg, ls, run, units),
         lasting_views(h, cfg, ls, run, units),
