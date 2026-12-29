@@ -497,30 +497,6 @@ proof fn lemma_both_start(l: Life, m: Life, a: Seq<Act>, b: Seq<Act>)
     assert(b.len() > 0 ==> m.acts.take(b.len() as int)[0] == m.acts[0]);
 }
 
-/// The place that `a0`, first acts of `a`, has in `b`.
-#[verifier::spinoff_prover]
-proof fn lemma_place_in(l: Life, m: Life, a0: Seq<Act>, a: Seq<Act>, b: Seq<Act>) -> (n: int)
-    requires
-        both_at(l, m, a, b),
-        a0.is_prefix_of(a),
-        !works_on(a, a0.len() as int),
-    ensures
-        0 <= n <= b.len(),
-        alike(l, m, a0, b.take(n)),
-        !works_on(b, n),
-{
-    lemma_both_start(l, m, a, b);
-    let n = lemma_cut(a, b, a0.len() as int);
-    assert(a.take(a0.len() as int) == a0);
-    assert(starts(a0) && starts(b.take(n))) by {
-        assert(a0.len() > 0 ==> a.take(a0.len() as int)[0] == a[0]);
-    }
-    if works_on(b, n) {
-        lemma_blind_works(a, b, a0.len() as int, n);
-    }
-    n
-}
-
 /// Nor does an open connection's act follow `b`, if none follows `a`.
 #[verifier::spinoff_prover]
 proof fn lemma_quiet_both(l: Life, m: Life, a: Seq<Act>, b: Seq<Act>)
