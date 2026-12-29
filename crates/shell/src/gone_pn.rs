@@ -1157,9 +1157,21 @@ proof fn lemma_shut_on(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units:
     crate::received::lemma_lives_then(h, cfg, run, units, ls, i + 1, j);
     let z = ls[j].acts;
     assert(life_grows(led_of(run, units, i + 1).0.ls[j], ls[j]));
+    lemma_quiet_slice(ls[j], a, b);
+}
+
+/// Of a life over since `a` ended, what a later prefix of its acts added takes nothing in and works on nothing.
+proof fn lemma_quiet_slice(l: Life, a: Seq<Act>, b: Seq<Act>)
+    requires
+        crate::over::over_since(l, a.len() as int),
+        b.is_prefix_of(l.acts),
+    ensures
+        forall|n: int| a.len() <= n < b.len() ==> !is_rx(#[trigger] b[n]),
+        !works_on(b, a.len() as int),
+{
     assert forall|n: int| a.len() <= n < b.len() implies !is_rx(#[trigger] b[n]) && !live_act(b[n]) by {
-        assert(b[n] == z[n]);
-        assert(!is_rx(z[n]));
+        assert(b[n] == l.acts[n]);
+        assert(!is_rx(l.acts[n]));
     }
     assert(!works_on(b, a.len() as int)) by {
         if works_on(b, a.len() as int) {
