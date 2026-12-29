@@ -1533,13 +1533,6 @@ proof fn lemma_dry_earlier(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, un
         dry_concl(h, cfg, run, units, ls, i, c),
     decreases i, 1nat,
 {
-    hide(dry_told);
-    hide(held_since);
-    hide(timed_since);
-    hide(numbers_out);
-    hide(closed_sent);
-    hide(peer_end);
-    hide(token_end);
     assert(server_ok_run(h, cfg, run, units) && run_ok(h, cfg, run, units)) by {
         reveal(run_told);
     }
@@ -1574,7 +1567,6 @@ proof fn lemma_dry_ending(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, uni
     ensures
         dry_concl(h, cfg, run, units, ls, i, c),
 {
-    hide(dry_told);
     let m = i - 1;
     assert(!retire_end(run[m].slots[c].q.h3s.conn)) by {
         assert(stays(run, c, m, i));
@@ -1614,7 +1606,6 @@ proof fn lemma_dry_carried(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, un
         dry_concl(h, cfg, run, units, ls, i, c),
     decreases i, 0nat,
 {
-    hide(dry_told);
     let m = i - 1;
     assert(stays(run, c, m, i));
     assert(unretired(run, c, m)) by {
