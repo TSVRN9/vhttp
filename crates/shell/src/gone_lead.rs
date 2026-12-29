@@ -1008,19 +1008,6 @@ proof fn lemma_led_run(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units:
     lemma_led_say(h, cfg, run, units, ls[j], m, c, j, a, v);
 }
 
-/// A unit that observes nothing leaves the time.
-proof fn lemma_clock_stays(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, m: int)
-    requires
-        run_ok(h, cfg, run, units),
-        0 <= m < units.len(),
-        !(units[m] is Observe),
-    ensures
-        run[m + 1].last_now == run[m].last_now,
-{
-    lemma_unit_of(h, cfg, run, units, m);
-    lemma_quiet_now(run[m], units[m], run[m + 1]);
-}
-
 /// What `ended_first` says of the unit, given its connection's side.
 #[verifier::spinoff_prover]
 proof fn lemma_led_say(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, l: Life, m: int, c: ConnId, j: int, a: Seq<Act>, v: int)
