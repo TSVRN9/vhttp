@@ -22,7 +22,13 @@ Read, not started. What `path_ok` asks of the act that a run writes, and what st
   `phase-cl-pathfix` changes `assign_dcid` and the path table and is not in `phase-cl-acts2`; do the server change on a tree that has both.
 - `to == was` (item 4) is `road == current_path` at every view. Row mm-path-backoff has a run in which the two differ (the challenge's wait by
   a round trip that grew), so item 4 waits for that row.
-- Cheapest step: `to != x` and "right after a packet", for a unit whose last opened packet moves a connection (`pathed::follows`).
+- Done: `to != x` and "right after a packet", for a unit whose last opened packet moves a connection (`pathed::follows`):
+  `roads::off_road` of every whole life, and `act_ok::path_left` is what such an act has left. `off_road` is opaque, and `lemma_off_lives` reads
+  it off `accounted_by` in a lemma of its own (a `reveal(accounted_by)` in `lemma_lives_ok`'s loop ran out of the limit).
+- Item 5, by reading alone, not run: the client moves 0 to 1, a packet from 2 has a frame that closes, the close goes to 1 (`stays_to_close`),
+  1's validation then fails and `fall_back` (in every phase but Closed, `conn/timers.rs`) goes back to 0, where the close is repeated.
+  `sent_allowed`: `to == current_path(h, cfg, l, a) || stays_to_close(h, cfg, l, a, to, ps) || ` all probing. 0 is neither (`current_path(a)`
+  is 2). RFC 9000 §9.3.2 asks for the revert, and quic's `on_timeout` ensures say it of a Closing connection too: needs a ruling.
 
 ## The merge of cl-recpaths (bf845598b) and cl-pathfix (04c587117) into this branch
 
@@ -38,7 +44,7 @@ For the integrator: these two and cl-acts2 meet in places that none of them saw 
 3. **`home_ids` of the zero-length ID**: cl-acts2 had made `hist_open` speak of tied IDs alone; it says again that any ID given once
    stays with a path that sends with it (`conn/hist.rs`), which `lemma_home_paths` needs. `home_ids` itself is not narrowed.
 4. Test `only_the_first_path_datagram_is_small`: the late answer validates the path now (cl-recpaths M1), so it asks the wait of the
-   time before the answer. Whether the wait itself can go is open (row late-answer-waits, with mm-past-full).
+   time before the answer. Since the ruling of 2026-12-29 no answer the server passes over counts, so taking the wait out is what is left (row late-answer-waits).
 5. Checked at c181ef7e9: `quic`, `quictls` and `shell` ran whole on seed 0; the modules that failed there or changed after were fixed
    and pass on seeds 0-4. `cargo test` (quic, quictls, shell), ct-check and the gates pass, but `carryovers` (a `docs/roadmap.md` row)
    and `ratchet-walk` (shallow clone). Five `shell` proofs ran out of the limit after the merge; no statement changed. A `hide` cost
@@ -50,3 +56,91 @@ Ruling (integrator): the server is brought to the statement. A challenge's deadl
 **For the integrator**: `theorem_expired_rfc9000_8_2_4` now asks three PTOs as they were at the send (`AmpEv::Asked` records that PTO),
 not as at the expiry; `paths_asked` lost the PTO argument. Left: row mm-path-backoff, and `to == was` without the `given_up` exception
 (it needs the server's active path tied to `master::current_path` over a run).
+
+## Item (1) of row mm-path-act: what blocks it
+
+6. **The history per path conflicts with P14** (`dcid_unshared`, an ensures of `poll_transmit_b`): a 1-RTT packet goes under an ID that
+   another path holds only if the peer's *last* ID of ours on both is one and the same (`Connection::dcid_held`, `v_dcid_held`).
+   `master::cid_for` lets an ID go wherever the peer's reuse ever led (`same_id`). Where a holder's last ID differs, giving its ID to a
+   second path breaks P14 while the holder keeps it: run (i), a path that heard our `one` and then `two`, and a new address that comes with
+   `one`. RFC 9000 §9.5 allows that reuse (the addresses are linked already). So (i) and (ii) need either P14 restated over the history
+   (the pairs "of joined paths" that the row asks; the send-history theorem `lemma_one_chain` stays as it is) or an ID that moves from
+   the holder to the new path, which takes it from a validated path (`none_robbed`). Neither is done: the first weakens a public
+   statement and needs a ruling. Branch `wip-pathact-1-joined` holds the first as far as it goes: `SpecPath::heard`, the sharing, the
+   split's tests; it fails at `conn::tx_commit` `lemma_held`, the proof of P14.
+7. **(iii) does not arise for an ID given once** (`cid_tied`): `conn::hist::hist_open` has every such ID that a path ever held, and that
+   is not retired, still in use by a path while the connection is open.
+8. **What quic now says of a path left without an ID** (`assign_dcid`, `after_one_rtt`): no unused ID of the client's is left
+   (`p10a::all_used`), besides `conn_paths::none_to_share`. `after_one_rtt` says it of the path the packet came on, where that is not the active one, at that packet and no later.
+
+## Item (3): a failed MTU check (2026-12-29)
+
+**Proved (quic)**: `path_run::theorem_mtu_failed_rfc9000_14_2`. Of a path marked `mtu_failed`, over its whole history: an `Asked` with `padded` (the
+datagram reached 1200 bytes, `paths_sent`'s `frame_out`), a later `Expired` with `now >= asked + 3 * pto_us` as that `Asked` records it, nothing
+between them answering it (`asked_at`), the path still `Validated && !mtu_ok`, and no `Validated` event in all of it (so no handshake there). The one
+new rule of a history: `val_may` lets a validated path `Asked` only with `padded`; `take_challenge` and `take_path_frames` require it, and
+`send_path_datagram` meets it by `lemma_budget_valid`.
+
+**Not proved: `path_ok`'s `too_small` of the acts.** `act_left` still asks all of `path_left`. Left, in this order:
+
+1. The `Asked` is an `Act::Sent` at the path's address with that challenge, in 1200 bytes: `challenged(h, a, n, x, _)` and
+   `ev_data(h[a[n]->Sent_at]).len() >= 1200` (`amps::ev_at` has the act by `asked_to`, not its size).
+2. `waits_until <= time_of`. Needed from cl-quits, at the act `n` that sent challenge `d` to `x` on path `p`, with `pto_us` the one of the
+   `Asked` event: `waits_until(h, cfg, l, l.acts.take(n), ev_now(h[l.acts[n]->Sent_at]), x) <= ev_now(h[l.acts[n]->Sent_at]) + spec_sat3(pto_us)`.
+   Only this direction is used. The sum in `asked` saturates at `u64::MAX`; a server's clock is below it (`master_proof::lemma_clock_low`), so
+   a saturated deadline never expires.
+3. The `Expired`'s `now` is at most `time_of(h, a)`.
+4. No answer to `d` in `frames_in(h, a)`: each PATH_RESPONSE opened reaches `on_response`.
+5. `validated(h, a, x) && !carried_full(h, a, x)`: no answer to any 1200-byte challenge of `x` among those frames. A path keeps only
+   `MAX_PAST` challenges given up, so an answer to one dropped from `past` is not taken; whether a run gets that far was not looked at.
+
+**The shell's side, first steps** (`shell::mtu_acts`): item 1 is `lemma_full_sent` (`amps::ev_at` now says of a challenge asked in 1200 bytes
+that such a datagram is an act, `full_to`), `validated` of item 5 is `lemma_failed_valid`, and `lemma_too_small` gives `too_small` from the rest
+taken as its `requires`. It has no caller.
+
+**`path_ok`'s `too_small` does not hold of every run.** Item 5 fails (run on quic: tests/path_given_up.rs
+`an_answer_to_a_challenge_no_longer_kept_is_not_taken`): path 1 is validated by the answer to a small challenge, then the client goes on using it
+and nine challenges of 1200 bytes there are given up in turn (`needs_mtu_probe` asks a new one at its next packet). `past` keeps eight, so the
+answer to the first is not taken and the path stays `mtu_failed`; the server will not move to it. `carried_full` counts that answer:
+`challenged(h, a, i, x, true) && ev_data(h[a[i]->Sent_at]).len() >= 1200`, so `too_small(h, cfg, l, a, x)`, which begins
+`validated(h, a, x) && !carried_full(h, a, x)`, is false, and `path_ok`'s `unusable` is left with `no_id_for`. With eight given up the answer is
+taken. RFC 9000 §8.2.4 lets an endpoint abandon a validation, §8.2.3 takes the data of "a previous PATH_CHALLENGE frame": a ruling is needed,
+either the server keeps what it takes to honour such an answer (that the path carried 1200 bytes needs one challenge in that size kept, not
+all), or `carried_full` counts only an answer the server still waits for. The same shape is in item 4 by reading (not run): an answer opened
+before its challenge went (a client that guesses the data) is counted by `challenged` and not taken by quic.
+
+**Left of item 3**: (2) cl-quits. (3): `time_of < u64::MAX` follows from `one_clock`, `h[0] is Start` and `ticks_ok`
+(`mtu_acts::lemma_time_low`), and no expiry is asked about any more: `conn_fed` says that the connection's clock does not go back and that a
+validation abandoned is so by it, `amps::expired_by` keeps that in `amp_told`. What `lemma_too_small` asks in its place is
+`conn.now <= time_of(h, a)`; of an open connection a run has it (`recs::conn_rec`'s `rec_at`, and `idled::idled_at`). (4): quic says of a challenge that waits that no logged answer is for it (`asks_fed`), and nothing of one given up
+(`past`): a converse of `on_response` over the log is needed.
+
+## Item 1, P14 over the history: where it stands (2026-12-29 13:45 UTC)
+
+Ruled (note 6): `dcid_unshared` over the history of the client's reuse. Not on this branch yet; `cl-pathact-wip/p14.patch` is the change on
+a28808498 (`git apply`). On that tree: `quic` (7896), `quictls` (2045) and `shell` (7947) passed whole on seed 0 but for one test, which the
+patch updates; gates passed. Then batch 12 (b460a5db0) was merged (local branch `wip-pathact-1-ruled`; conflicts: `Paths::new`'s two proof
+blocks, both kept, and rows of carryovers.tsv): `cargo test` and the gates pass; whole `quic` failed at `Paths::lemma_set`, which needs
+`lemma_set_wf`'s clause on `amp_trace` (added, not verified), with `Paths::answer_at` at 9.8M and `conn_counted::lemma_path_sized` at 8.1M,
+over the cap. Left: those two, the whole runs again, seeds 0-4. Paused for the lock on the coordinator's word.
+
+## For the integrator (2026-12-29)
+
+- **Ruled (the owner, 2026-12-29)**, row mm-past-full: an answer counts only of the newest challenge sent to the address since it was forgotten, or one
+  of the 8 before it (`master::answer_counts`, used by `answered_in` and `carried_full`); `drop_ok` is back to its text. The server is as it was.
+- **Ruled (the owner, 2026-12-29)**, row mm-close-revert: the run below that `sent_allowed` refused is allowed by `master::reverts_to_close` (a closing
+  connection says its CONNECTION_CLOSE again to the last validated address once the one it went to has failed). The server is as it was. The path
+  clause of a client with several addresses is still a left premise (`act_ok::window_left`). Both questions for a ruling on item 5 are answered.
+- `proof-callers` is one over `MAX_UNCALLED` (the line of `lemma_too_small`, which waits on the open premise); left to the merge.
+
+- **Item 3's open premise**: `waits_until(..) <= send time + spec_sat3(pto_us)` of the challenge's `Asked` event. cl-quits owns it and cannot
+  promise it yet: it needs `master::rtt` and the recovery's estimates by slot to agree for a client with several addresses.
+
+- **Ruling needed, item 1**: note 6 above (the history per path against P14, `dcid_unshared`).
+- **A run that `sent_allowed` refuses, item 5** (run on quic: tests/path_given_up.rs `a_closing_connection_reverts_when_the_validation_fails`):
+  the client moves from path 0 to 1; a packet from path 2 acknowledges a packet never sent, and the close goes to path 1 (`stays_to_close`); the
+  validation of path 1 then fails while the connection is still closing, and the close is repeated to path 0. The words:
+  `to == current_path(h, cfg, l, a) || stays_to_close(h, cfg, l, a, to, ps) || forall|i: int| 0 <= i < ps.len() ==> probing((#[trigger]
+  ps[i]).frames)`, where `current_path(a)` is path 2 (not failed: no challenge went to it). The server is as RFC 9000 9.3.2 asks ("an endpoint
+  MUST revert to using the last validated peer address when validation of a new peer address fails"), so it is unchanged. The statement
+  needs the revert: a close repeated on the last validated address once the one it closed on has failed. `master.rs` is as it was.

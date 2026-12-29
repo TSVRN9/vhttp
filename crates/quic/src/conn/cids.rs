@@ -695,8 +695,9 @@ impl Connection {
             peer_ids_held(old(self).peer_cids, final(self).peer_cids),
             // RFC 9000 §9: a client with a zero-length CID can be answered at any address.
             old(self).peer_cids.zero_len_spec() ==> final(self).paths.path(q).dcid is Some,
-            // RFC 9000 §9.5: `q` stays without only if no path has a DCID that the peer's reuse lets `q` share.
-            final(self).paths.path(q).dcid is None ==> none_to_share(final(self).paths, q),
+            // RFC 9000 §9.5: `q` stays without only if no path has a DCID that the peer's reuse lets `q` share, and no ID is unused.
+            final(self).paths.path(q).dcid is None ==> none_to_share(final(self).paths, q)
+                && crate::api_spec::p10a::all_used(final(self).peer_cids.entries()),
     {
         let ghost s0 = *self;
         self.feed_home(Tracked(bud));
@@ -789,8 +790,9 @@ impl Connection {
             peer_ids_held(old(self).peer_cids, final(self).peer_cids),
             // RFC 9000 §9: a client with a zero-length CID can be answered at any address.
             old(self).peer_cids.zero_len_spec() ==> final(self).paths.path(q).dcid is Some,
-            // RFC 9000 §9.5: `q` stays without only if no path has a DCID that the peer's reuse lets `q` share.
-            final(self).paths.path(q).dcid is None ==> none_to_share(final(self).paths, q),
+            // RFC 9000 §9.5: `q` stays without only if no path has a DCID that the peer's reuse lets `q` share, and no ID is unused.
+            final(self).paths.path(q).dcid is None ==> none_to_share(final(self).paths, q)
+                && crate::api_spec::p10a::all_used(final(self).peer_cids.entries()),
     {
         proof { reveal(parts::wf_parts); }
         if self.paths.dcid(q).is_some() {
@@ -3455,7 +3457,7 @@ impl Connection {
             path != old(self).paths.active_spec() && final(self).paths.path(path).dcid is None ==> none_to_share(
                 final(self).paths,
                 path,
-            ),
+            ) && crate::api_spec::p10a::all_used(final(self).peer_cids.entries()),
     {
         if path == self.paths.active() {
             // `on_path_response` starts the second validation unless this datagram's draws for it were spent
@@ -3523,6 +3525,7 @@ impl Connection {
             final(self).peer_used_kept(*old(self)),
             // What a path could not share before, it cannot after (no DCID and no `peer_used` changes).
             forall|q: PathId| #[trigger] none_to_share(old(self).paths, q) ==> none_to_share(final(self).paths, q),
+            final(self).peer_cids == old(self).peer_cids,
             final(self).paths.active_spec() == old(self).paths.active_spec(),
             final(self).paths.path(path).mtu_failed == old(self).paths.path(path).mtu_failed,
             Connection::rs_kept(*old(self), *final(self)),
@@ -3618,6 +3621,7 @@ impl Connection {
             final(self).peer_used_kept(*old(self)),
             // What a path could not share before, it cannot after (no DCID and no `peer_used` changes).
             forall|q: PathId| #[trigger] none_to_share(old(self).paths, q) ==> none_to_share(final(self).paths, q),
+            final(self).peer_cids == old(self).peer_cids,
             final(self).paths.active_spec() == if old(self).paths.path(path).dcid is Some && !old(
                 self,
             ).paths.path(path).mtu_failed {

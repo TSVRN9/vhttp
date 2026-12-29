@@ -949,4 +949,386 @@ pub proof fn lemma_roads_told(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>,
     }
 }
 
+// =====================================================================================================================
+// The act, where it stands
+// =====================================================================================================================
+
+/// Each `Act::Path` of `a` stands right after a packet opened; and after one that moves a connection (`follows`) it says
+/// another address than the packet's, which is where the packets alone would have the connection.
+#[verifier::opaque]
+pub open spec fn off_road(h: Seq<Ev>, a: Seq<Act>) -> bool {
+    forall|i: int| 0 <= i < a.len() && (#[trigger] a[i]) is Path ==> 0 < i && a[i - 1] is Opened && (follows(a.take(i))
+        ==> a[i]->Path_to != ev_peer(h[a[i - 1]->Opened_at]))
+}
+
+/// Acts that add no `Act::Path`.
+proof fn lemma_off_goes_on(h: Seq<Ev>, b: Seq<Act>, a: Seq<Act>)
+    requires
+        off_road(h, b),
+        goes_on(b, a, |y: Act| !(y is Path)),
+    ensures
+        off_road(h, a),
+{
+    hide(follows);
+    reveal(off_road);
+    reveal(goes_on);
+    assert forall|i: int| 0 <= i < a.len() && (#[trigger] a[i]) is Path implies 0 < i && a[i - 1] is Opened && (follows(a.take(i))
+        ==> a[i]->Path_to != ev_peer(h[a[i - 1]->Opened_at])) by {
+        if i >= b.len() {
+            assert(!(a[i] is Path));
+        }
+        assert(a[i] == a.take(b.len() as int)[i]);
+        assert(a[i - 1] == a.take(b.len() as int)[i - 1]);
+        assert(a.take(i) =~= b.take(i));
+    }
+}
+
+/// The act that `turned` puts after the `p`th, the last packet that was opened.
+proof fn lemma_off_turned(h: Seq<Ev>, a: Seq<Act>, p: int, to: Addr)
+    requires
+        off_road(h, a),
+        0 < p <= a.len(),
+        a[p - 1] is Opened,
+        forall|i: int| p <= i < a.len() ==> !((#[trigger] a[i]) is Path),
+        follows(a.take(p)) ==> to != ev_peer(h[a[p - 1]->Opened_at]),
+    ensures
+        off_road(h, turned(a, p, to)),
+{
+    hide(follows);
+    reveal(off_road);
+    let out = turned(a, p, to);
+    assert forall|i: int| 0 <= i < out.len() && (#[trigger] out[i]) is Path implies 0 < i && out[i - 1] is Opened && (follows(out.take(i))
+        ==> out[i]->Path_to != ev_peer(h[out[i - 1]->Opened_at])) by {
+        if i < p {
+            assert(out[i] == a[i] && out[i - 1] == a[i - 1]);
+            assert(out.take(i) =~= a.take(i));
+        } else if i == p {
+            assert(out[i] == (Act::Path { to }) && out[i - 1] == a[p - 1]);
+            assert(out.take(i) =~= a.take(p));
+        } else {
+            assert(out[i] == a[i - 1]);
+            assert(!(a[i - 1] is Path));
+        }
+    }
+}
+
+/// Loss recovery's acts and the unit's own say no path.
+proof fn lemma_woven_no_path(r: LdRun, m: Map<PathId, Addr>, tx: bool, o: int, b: Seq<Act>, xs: Seq<Act>)
+    requires
+        0 <= o <= r.steps.len(),
+    ensures
+        goes_on(b, woven(r, m, tx, o, b, xs), |y: Act| !(y is Path)),
+{
+    let q = |y: Act| !(y is Path);
+    assert(puts_all(xs, q)) by {
+        reveal(puts_all);
+    }
+    assert(steps_all(r, m, o, q)) by {
+        reveal(steps_all);
+        assert forall|v: int, y: Act| o <= v < r.steps.len() && #[trigger] step_acts(r.at(v), r.steps[v].act, r.steps[v].to, m).contains(y) implies q(y) by {
+            let ys = step_acts(r.at(v), r.steps[v].act, r.steps[v].to, m);
+            let i = choose|i: int| 0 <= i < ys.len() && ys[i] == y;
+            lemma_step_rec(r.at(v), r.steps[v].act, r.steps[v].to, m);
+        }
+    }
+    crate::home_full::lemma_on_woven(r, m, tx, o, b, xs, q);
+}
+
+/// Where the unit's packet is in the history.
+proof fn lemma_unit_within(h: Seq<Ev>, old: SpecServer, u: Unit, new: SpecServer, w: World, w2: World, c: ConnId)
+    requires
+        unit_at(h, old, u, new, w, w2),
+        heard_ok(old, w),
+        w.who.contains_key(c),
+        old.slots.contains_key(c),
+    ensures
+        0 <= unit_ix(old, u, w, c) < new.hist.len(),
+        h[unit_ix(old, u, w, c)] == new.hist[unit_ix(old, u, w, c)],
+{
+    assert(unit_ok(old, u, new) && old.hist.len() > 0 && new.hist.is_prefix_of(h) && old.hist.is_prefix_of(new.hist)) by {
+        reveal(unit_at);
+    }
+    if !(u is Datagram) {
+        assert(stash_told(old.hist, w.owner, w.who[c], old.slots[c])) by {
+            reveal(heard_ok);
+        }
+        crate::exact::lemma_stash_ix(old.hist, w.owner, w.who[c], old.slots[c]);
+    }
+    let at = unit_ix(old, u, w, c);
+    assert(h.take(new.hist.len() as int)[at] == h[at]);
+}
+
+/// The acts of the unit, woven, of a slot that is open after it: they add no `Act::Path`.
+#[verifier::spinoff_prover]
+proof fn lemma_off_woven(h: Seq<Ev>, old: SpecServer, u: Unit, new: SpecServer, w: World, w2: World, c: ConnId, b: Seq<Act>, xs: Seq<Act>)
+    requires
+        unit_at(h, old, u, new, w, w2),
+        w2.who.contains_key(c),
+        new.slots[c].q.h3s.conn.v_phase_spec() is Open,
+        off_road(h, b),
+    ensures
+        off_road(h, woven(new.slots[c].q.h3s.conn.ld, new.slots[c].addrs, u is Transmit, if old.slots.contains_key(c) {
+            old.slots[c].q.h3s.conn.ld.steps.len() as int
+        } else {
+            0
+        }, b, xs)),
+{
+    let (r, m) = (new.slots[c].q.h3s.conn.ld, new.slots[c].addrs);
+    let o = if old.slots.contains_key(c) { old.slots[c].q.h3s.conn.ld.steps.len() as int } else { 0 };
+    assert(0 <= o <= r.steps.len()) by {
+        if old.slots.contains_key(c) {
+            assert(w.who.contains_key(c)) by {
+                reveal(unit_at);
+                assert(old.slots.dom().contains(c));
+            }
+            lemma_unit_before(h, old, u, new, w, w2, c);
+            reveal(LdRun::grew);
+        }
+    }
+    lemma_woven_no_path(r, m, u is Transmit, o, b, xs);
+    lemma_off_goes_on(h, b, woven(r, m, u is Transmit, o, b, xs));
+}
+
+/// The life of an open slot that has an address before the unit and after it, with the act that the unit's end may add.
+#[verifier::spinoff_prover]
+proof fn lemma_off_open(h: Seq<Ev>, old: SpecServer, u: Unit, new: SpecServer, w: World, w2: World, fs: Seq<Seq<Act>>, c: ConnId)
+    requires
+        road_facts(h, old, u, new, w, w2, fs),
+        old.slots.contains_key(c) && new.slots.contains_key(c),
+        new.slots[c].q.h3s.conn.v_phase_spec() is Open,
+        on_road(old, new, c),
+        off_road(h, fs[w.who[c]]),
+    ensures
+        off_road(h, whole_next(old, u, new, w, w2, fs)[w.who[c]]),
+{
+    hide(follows);
+    reveal(road_facts);
+    lemma_both_lead(h, old, u, new, w, w2, c);
+    crate::home_rtt::lemma_same_who(h, old, u, new, w, w2, c);
+    crate::home_rtt::lemma_next_pathed(h, old, u, new, w, w2, fs, c);
+    lemma_new_opened(old, u, new, w, w2, fs, h, c);
+    let j = w.who[c];
+    let (b, r, m) = (fs[j], new.slots[c].q.h3s.conn.ld, new.slots[c].addrs);
+    let o = old.slots[c].q.h3s.conn.ld.steps.len() as int;
+    let xs = w2.ls[j].acts.skip(w.ls[j].acts.len() as int);
+    let a = woven(r, m, u is Transmit, o, b, xs);
+    lemma_off_woven(h, old, u, new, w, w2, c, b, xs);
+    let out = whole_next(old, u, new, w, w2, fs)[j];
+    if out != a {
+        let n = b.len() as int;
+        let (from, to) = (road(old, c), road(new, c));
+        assert(out == pathed(new.hist, a, n, from, to));
+        reveal(pathed);
+        lemma_last_opened(a, n);
+        let p = last_opened(a, n);
+        assert(p > 0 && went(new.hist, a, n, from) != to);
+        assert(out == turned(a, p, to));
+        assert(out[p - 1] == a[p - 1]);
+        assert(a[p - 1]->Opened_at == unit_ix(old, u, w, c));
+        lemma_unit_within(h, old, u, new, w, w2, c);
+        if follows(a.take(p)) {
+            lemma_went_last(new.hist, a, n, from, p);
+        }
+        assert(goes_on(b, a, |y: Act| !(y is Path))) by {
+            assert(0 <= o <= r.steps.len()) by {
+                lemma_unit_before(h, old, u, new, w, w2, c);
+                reveal(LdRun::grew);
+            }
+            lemma_woven_no_path(r, m, u is Transmit, o, b, xs);
+        }
+        assert forall|i: int| p <= i < a.len() implies !((#[trigger] a[i]) is Path) by {
+            reveal(goes_on);
+        }
+        lemma_off_turned(h, a, p, to);
+    }
+}
+
+/// One unit keeps it, of every life.
+#[verifier::spinoff_prover]
+proof fn lemma_off_unit(h: Seq<Ev>, old: SpecServer, u: Unit, new: SpecServer, w: World, w2: World, fs: Seq<Seq<Act>>, j: int)
+    requires
+        road_facts(h, old, u, new, w, w2, fs),
+        world_ok(new, w2),
+        fs.len() == w.ls.len(),
+        forall|i: int| 0 <= i < fs.len() ==> off_road(h, #[trigger] fs[i]),
+        0 <= j < w2.ls.len(),
+    ensures
+        off_road(h, whole_next(old, u, new, w, w2, fs)[j]),
+{
+    let (b, n) = if j < w.ls.len() {
+        (fs[j], w.ls[j].acts.len() as int)
+    } else {
+        (Seq::empty(), 0)
+    };
+    assert(off_road(h, b)) by {
+        reveal(off_road);
+    }
+    let xs = w2.ls[j].acts.skip(n);
+    let c = crate::wrote::leader(w2, j);
+    if led(w2, j) && new.slots[c].q.h3s.conn.v_phase_spec() is Open {
+        assert(w2.who.contains_key(c) && w2.who[c] == j);
+        assert(new.slots.contains_key(c)) by {
+            reveal(world_ok);
+        }
+        assert(unit_at(h, old, u, new, w, w2)) by {
+            reveal(road_facts);
+        }
+        if on_road(old, new, c) {
+            assert(w.who.contains_key(c)) by {
+                reveal(unit_at);
+                assert(old.slots.dom().contains(c));
+            }
+            crate::home_rtt::lemma_same_who(h, old, u, new, w, w2, c);
+            lemma_off_open(h, old, u, new, w, w2, fs, c);
+        } else {
+            lemma_off_led(h, old, u, new, w, w2, fs, j);
+        }
+    } else {
+        assert(unit_at(h, old, u, new, w, w2)) by {
+            reveal(road_facts);
+        }
+        lemma_off_said(h, old, u, new, w, w2, fs, j);
+    }
+}
+
+/// ... of an open slot with no address at one of the unit's ends.
+#[verifier::spinoff_prover]
+proof fn lemma_off_led(h: Seq<Ev>, old: SpecServer, u: Unit, new: SpecServer, w: World, w2: World, fs: Seq<Seq<Act>>, j: int)
+    requires
+        road_facts(h, old, u, new, w, w2, fs),
+        0 <= j < w2.ls.len(),
+        led(w2, j),
+        w2.who.contains_key(crate::wrote::leader(w2, j)) && w2.who[crate::wrote::leader(w2, j)] == j,
+        new.slots[crate::wrote::leader(w2, j)].q.h3s.conn.v_phase_spec() is Open,
+        !on_road(old, new, crate::wrote::leader(w2, j)),
+        off_road(h, if j < w.ls.len() { fs[j] } else { Seq::empty() }),
+    ensures
+        off_road(h, whole_next(old, u, new, w, w2, fs)[j]),
+{
+    let (b, n) = if j < w.ls.len() {
+        (fs[j], w.ls[j].acts.len() as int)
+    } else {
+        (Seq::empty(), 0)
+    };
+    let c = crate::wrote::leader(w2, j);
+    let xs = w2.ls[j].acts.skip(n);
+    assert(unit_at(h, old, u, new, w, w2)) by {
+        reveal(road_facts);
+    }
+    let o = if old.slots.contains_key(c) { old.slots[c].q.h3s.conn.ld.steps.len() as int } else { 0 };
+    let r = new.slots[c].q.h3s.conn.ld;
+    assert(whole_next(old, u, new, w, w2, fs)[j] == woven(r, new.slots[c].addrs, u is Transmit, o, b, xs)) by {
+        reveal(whole_next);
+    }
+    lemma_off_woven(h, old, u, new, w, w2, c, b, xs);
+}
+
+/// ... of a life whose slot is not open: only the unit's own acts are put on.
+#[verifier::spinoff_prover]
+proof fn lemma_off_said(h: Seq<Ev>, old: SpecServer, u: Unit, new: SpecServer, w: World, w2: World, fs: Seq<Seq<Act>>, j: int)
+    requires
+        0 <= j < w2.ls.len(),
+        !(led(w2, j) && new.slots[crate::wrote::leader(w2, j)].q.h3s.conn.v_phase_spec() is Open),
+        off_road(h, if j < w.ls.len() { fs[j] } else { Seq::empty() }),
+        unit_at(h, old, u, new, w, w2),
+    ensures
+        off_road(h, whole_next(old, u, new, w, w2, fs)[j]),
+{
+    let (b, n) = if j < w.ls.len() {
+        (fs[j], w.ls[j].acts.len() as int)
+    } else {
+        (Seq::empty(), 0)
+    };
+    let xs = w2.ls[j].acts.skip(n);
+    let c = crate::wrote::leader(w2, j);
+    if led(w2, j) && u is Transmit && u->Transmit_slot == c && ending_unit(old, new, c) {
+        // The transmit that ended it: recovery's steps are woven in as far as it was open (`woven::whole_one`).
+        assert(ends_here(old, u, new, w2, j));
+        lemma_ends_shape(h, old, u, new, w, w2, fs, j);
+        let r = end_ld(old, u->Transmit_now, new, c);
+        let o = old.slots[c].q.h3s.conn.ld.steps.len() as int;
+        lemma_woven_no_path(r, new.slots[c].addrs, true, o, b, xs);
+        lemma_off_goes_on(h, b, woven(r, new.slots[c].addrs, true, o, b, xs));
+    } else {
+        let q = |y: Act| !(y is Path);
+        assert(whole_next(old, u, new, w, w2, fs)[j] == put_all(b, xs)) by {
+            reveal(whole_next);
+        }
+        assert(puts_all(xs, q)) by {
+            reveal(puts_all);
+        }
+        crate::home_full::lemma_on_put_all(b, xs, q);
+        lemma_off_goes_on(h, b, put_all(b, xs));
+    }
+}
+
+/// Every whole life of a run.
+pub proof fn lemma_off_upto(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, k: int)
+    requires
+        server_ok_run(h, cfg, run, units),
+        0 <= k <= units.len(),
+    ensures
+        forall|j: int| 0 <= j < whole_of(run, units, k).len() ==> off_road(h, #[trigger] whole_of(run, units, k)[j]),
+    decreases k,
+{
+    hide(server_ok_run);
+    if k > 0 {
+        let i = k - 1;
+        lemma_off_upto(h, cfg, run, units, i);
+        lemma_off_step(h, cfg, run, units, i);
+        assert(i + 1 == k);
+    } else {
+        assert(whole_of(run, units, k) =~= Seq::<Seq<Act>>::empty());
+    }
+}
+
+/// One unit keeps it, of all the lives.
+#[verifier::spinoff_prover]
+proof fn lemma_off_all(h: Seq<Ev>, old: SpecServer, u: Unit, new: SpecServer, w: World, w2: World, fs: Seq<Seq<Act>>)
+    requires
+        road_facts(h, old, u, new, w, w2, fs),
+        fs.len() == w.ls.len(),
+        forall|j: int| 0 <= j < fs.len() ==> off_road(h, #[trigger] fs[j]),
+    ensures
+        forall|j: int| 0 <= j < whole_next(old, u, new, w, w2, fs).len() ==> off_road(h, #[trigger] whole_next(old, u, new, w, w2, fs)[j]),
+{
+    assert(world_ok(new, w2)) by {
+        reveal(road_facts);
+        reveal(unit_at);
+    }
+    assert(whole_next(old, u, new, w, w2, fs).len() == w2.ls.len()) by {
+        reveal(whole_next);
+    }
+    assert forall|j: int| 0 <= j < whole_next(old, u, new, w, w2, fs).len() implies off_road(h, #[trigger] whole_next(old, u, new, w, w2, fs)[j]) by {
+        lemma_off_unit(h, old, u, new, w, w2, fs, j);
+    }
+}
+
+#[verifier::spinoff_prover]
+proof fn lemma_off_step(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, i: int)
+    requires
+        server_ok_run(h, cfg, run, units),
+        0 <= i < units.len(),
+        forall|j: int| 0 <= j < whole_of(run, units, i).len() ==> off_road(h, #[trigger] whole_of(run, units, i)[j]),
+    ensures
+        forall|j: int| 0 <= j < whole_of(run, units, i + 1).len() ==> off_road(h, #[trigger] whole_of(run, units, i + 1)[j]),
+{
+    hide(server_ok_run);
+    hide(run_ok);
+    hide(led_of);
+    hide(whole_of);
+    let k = i + 1;
+    assert(run_ok(h, cfg, run, units)) by {
+        reveal(server_ok_run);
+    }
+    lemma_road_facts(h, cfg, run, units, i);
+    let (w, w2) = (led_of(run, units, i).0, led_of(run, units, k).0);
+    let fs = whole_of(run, units, i);
+    assert(fs.len() == w.ls.len()) by {
+        reveal(road_facts);
+        reveal(wholes);
+    }
+    lemma_off_all(h, run[i], units[i], run[k], w, w2, fs);
+}
+
 } // verus!

@@ -168,6 +168,7 @@ proof fn lemma_keys_hs(r: Run, n: nat)
     reveal(events_good);
 }
 
+#[verifier::spinoff_prover]
 proof fn lemma_keys_early(r: Run, n: nat)
     requires
         within(r, n),
@@ -250,6 +251,7 @@ pub proof fn lemma_validated(r: Run, n: nat)
     lemma_sent(r, n);
     lemma_got(r, n);
     lemma_since(upto(r, n), r.from);
+    reveal(answered_in);
     if n >= 5 {
         assert(upto(r, n)[4] == act(r, 4));
         assert(hist(r)[7 + z(r)] == event(r, 7 + z(r)));

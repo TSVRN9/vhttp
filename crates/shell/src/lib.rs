@@ -37,6 +37,9 @@ pub mod sent_shut;
 pub mod sent_from;
 /// Proof only.
 #[cfg(verus_keep_ghost)]
+pub mod mtu_acts;
+/// Proof only.
+#[cfg(verus_keep_ghost)]
 pub mod news;
 /// Proof only.
 #[cfg(verus_keep_ghost)]

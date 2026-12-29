@@ -118,7 +118,7 @@ pub proof fn lemma_asks_frame(h: Seq<Ev>, a: Seq<Act>, i: int, d: Seq<u8>, x: Ad
     }
 }
 
-proof fn lemma_frame_there(now: u64, to: Addr, ps: Seq<quic::datagram::SpecOutPacket>, j: int, f: SpecFrame) -> (k: int)
+pub proof fn lemma_frame_there(now: u64, to: Addr, ps: Seq<quic::datagram::SpecOutPacket>, j: int, f: SpecFrame) -> (k: int)
     requires
         0 <= j < ps.len(),
         ps[j].frames.contains(f),

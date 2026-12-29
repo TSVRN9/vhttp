@@ -1318,6 +1318,8 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
             assert(quic::api_spec::conn_fed::trs_lawful(q.view().h3s.conn));
             q.lemma_unbroken();
             q.lemma_credit();
+            q.lemma_wf();
+            super::ops::lemma_inv_pn(q.view().v_conn_spec());
             lemma_started(d@, path, now, qs_rand(*r), tp, q.view(), ev@, k, c, failed as nat, s1@, s2);
         }
         (q, ev)
