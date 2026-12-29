@@ -3,7 +3,7 @@
 | Step | What | State |
 |---|---|---|
 | 1 | The close for a PATH_RESPONSE; `Duty::Echo` without `tracked < MAX_RECORDS` | done |
-| 2 | The same for HANDSHAKE_DONE and `Duty::Done` | open |
+| 2 | The same for HANDSHAKE_DONE and `Duty::Done` | open: see below |
 
 ## Rulings
 
@@ -17,6 +17,21 @@
   Witness `critic::table_close::lemma_brim_close_witness`; rejects `lemma_room_close_rejects`.
 - **quictls's reason for a close** takes a witness pair (`why_known`: the AEAD limit, the table), so that a close of INTERNAL_ERROR with
   no reason in the connection's record stands over a full table (`shell::tabled`, `tabled_chain`).
+
+## HANDSHAKE_DONE: ruled, not built (cl-goneshut-done, 2026-12-29)
+
+Ruling, relayed by the reviewing session as approved by the owner: a HANDSHAKE_DONE owed (as a PATH_RESPONSE) with all `MAX_RECORDS`
+(1,024) records in use closes with INTERNAL_ERROR; allow that ground and no wider. No code or statement was changed for it.
+
+- **What stops it.** The ground would read `owes_done` at the act with the full table. `owes_done` is loss-aware: a packet with
+  HANDSHAKE_DONE that was declared lost still counts if an ACK frame names it later (`master::missing`). Our quic drops the record when it
+  takes the loss report (`done_report`), so it cannot tell that case from one where the frame is owed: `hs_done` is `Pending` in both.
+  `echoes_due`, the PATH_RESPONSE half's notion, counts what was sent and has no such case.
+- **What is free.** The other direction needs nothing new: at a rest, `!Pending` gives `!owes_done` (`home_held::lemma_done_kept`), so
+  `Duty::Done` at any `tracked` would follow from the close by `Pending`.
+- **Not added to the statement alone**: with no server that uses it, the ground would only let a worse server pass, and `lifted`
+  could not move.
+- The ways on are in row echo-held-records.
 
 ## Where it is proved
 
