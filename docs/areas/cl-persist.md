@@ -66,3 +66,14 @@ data gate, `N_DATA`, not three under `MAX_RECORDS`. No test drives a poll over a
 - **The number told between is one a frame names** (`shell/home_told.rs`): every number `ld_judged::told_nums` holds is named by an ACK frame of
   a packet the life opened (`lemma_told_upto`), and no life skips a number (`lemma_gapless_upto`), so a number heard between two packets
   sent is one `named_between` has (`lemma_heard_named`).
+
+## Review of a567040ac
+Done: the critic for a wrong `max_ack_delay` (`critic::rtt::lemma_loss_by_another_delay_rejects`); `lemma_uncounted_pair_rejects` removed, so
+`proof-callers` is red on `lemma_counted_upto` until `persists_counted` leaves `window_left`; rows corrected and added.
+`ending_home` was red at a567040ac (a caller of `lemma_quiet_slot` without its `delays_as`): mended.
+
+Open, row mm-persist-late-ack: `named_between` is to count only ACK frames read before the later of the pair's two `Lost` acts, strictly
+between the pair. The server already flags records that way (`acked_before` is set before the batch is declared). The proof does not know it:
+`heard_to` says the acts name what the steps read, not where among the acts. Needed: an ACK frame's `Opened` act stands before the `Lost`
+acts of the passes that follow it, kept as a fact of the batches' flags (`home_lots::stamps`).
+
