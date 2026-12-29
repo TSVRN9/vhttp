@@ -33,3 +33,19 @@ turns and a queued slot is pumped within 204: about four pumps.
 Cost: at most `td_units_max()` steps of `B_PUMP` each, within `c_qs_unit`. No bound of the shell's changes.
 
 Row `closed-wake`: the `Wake` half is closed. What is left of `lives_asleep_rest` is in its other rows.
+
+## Checks at the handover
+
+- `scripts/quick.sh` on the changed modules and their users in h3, quic, quictls and shell: all pass. `quic::api_spec::conn_step` and
+  `conn_record` have nothing to verify. Seeds 0-4 (`scripts/dev.sh`, same modules): no failure.
+- Margin: `shell::server::first_sent` reaches 98.4% of the rlimit on seed 1 and `shell::server::work_rest` 98.1% on seed 2 (82-90% on
+  the base); 86.8% and 68.7% on seed 0.
+- `cargo test`, `sc_conn_view.py --check` and the cheap gates pass, except `rfc-quantity`: the digest of
+  `quic::recv_stream::recv_allowed_err`, red on the base `phase-cl-credit` too.
+- No crate was run whole, and `verify.sh` was not run.
+
+## New `requires`
+
+`ConnApi::free_closed` and `H3ServerApi::free_closed` (Closed and retired; `ConnApi` also not Open), `H3Api::drain_all` (budget),
+`rx_gone::end_gated_b` and `shut_gated_b` (the state they start from is Open), `quictls::api::sat_qs_retire` (a Closed connection
+has no teardown pending). `Connection::lemma_rec_step_w` (no 1-RTT record left outside the teardown). The rest are on new fns.
