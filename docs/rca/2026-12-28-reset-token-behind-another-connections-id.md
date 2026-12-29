@@ -16,3 +16,10 @@ Known from reading `rfc_route` (docs/areas/cl-recv.md); now reproduced by a test
   2. `shell_route`: `Existing(b)` with `reset_of` another j that is open and `takes_token` becomes `Reset(j)`; a datagram with no such token goes as before;
   3. the proofs that get `Existing(b)` from the Destination Connection ID (some 40 modules of the shell match it), and the statements over lives that say b opened the datagram
      (`heard_out`, `taken`), take `ends_in_ended_token` as the way out.
+- **Blocks step 2** (read of `master`, 2026-12-29; no code changed): `master::limits::bytes_from` counts every datagram from an address that *names* the connection, read or not, and it is what
+  says the amplification limit leaves room. If the route gives b's datagram to j, the server does not count it for b, so these ask for what the server may not send: `sent_allowed`
+  (`d.len() >= MIN_INITIAL_DATAGRAM || !roomy(..)` of a PATH_CHALLENGE or PATH_RESPONSE), `due_at` (`ack_room`, `may_answer`) and `able` (`may_go`, `may_fly`, `may_reach`, `may_answer`) for `asleep_ok` and
+  `moves`, and `close_fits` in `shut_unsaid` (`gone_ok`). It needs b not validated at that address: two connections of one address and port, or b migrating there later.
+  R2c excuses only the opening and the errors of the packets. Ways out: the server counts the datagram's bytes for b without reading it (RFC 9000 §8.1; a unit that changes two slots,
+  and an address b has no path at yet has nowhere to count them), or a ruling on `bytes_from`. No proved conjunct was seen to rest on it (the duties before validation that
+  `rests` asks are bounded by `heard_room`, of bytes taken); that is from reading the definitions, not from a proof.
