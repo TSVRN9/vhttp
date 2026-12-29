@@ -1851,8 +1851,21 @@ proof fn lemma_there_prefix(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, u
     let l = ls[j];
     let f1 = whole_of(run, units, m + 1)[j];
     lemma_failed_there(h, cfg, l, f1, e);
-    assert forall|v: int| 0 <= v < e implies l.acts.drop_last()[v] == f1[v] by {
-        assert(f1[v] == l.acts[v]);
+    lemma_take_prefix(f1, l.acts, e);
+}
+
+/// A prefix of the acts before the last holds their first `e`.
+proof fn lemma_take_prefix(f: Seq<Act>, a: Seq<Act>, e: int)
+    requires
+        f.is_prefix_of(a),
+        0 <= e <= f.len(),
+        a.len() > 0 && a.last() is Gone,
+        e < a.len(),
+    ensures
+        a.drop_last().take(e) =~= f.take(e),
+{
+    assert forall|v: int| 0 <= v < e implies a.drop_last()[v] == f[v] by {
+        assert(f[v] == a[v]);
     }
 }
 

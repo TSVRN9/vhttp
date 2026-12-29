@@ -3789,6 +3789,13 @@ impl Connection {
             Connection::lemma_crypto_kept_g_trans(*old(self), s1, s2, 0, 0);
             Connection::lemma_fixed_frame(s1, s2);
             Connection::lemma_dgram_frame_trans(*old(self), s1, s2);
+            assert(Connection::stays(s1, s2, cx)) by {
+                if k is OneRtt {
+                    assert(cx.packets[i].kind is OneRtt);
+                } else {
+                    s1.lemma_one_path(path);
+                }
+            }
             Connection::lemma_after_used(*old(self), s1, s2, ev, cx, i);
             assert(paths_took(old(self).paths, s1.paths, old(self).hs_path, path, Seq::empty()));
             Connection::lemma_quiet_took(s1, s2, path, SpecFrame::Ping);

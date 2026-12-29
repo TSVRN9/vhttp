@@ -4,6 +4,8 @@
 #![allow(unused_imports)]
 use vstd::prelude::*;
 
+#[cfg(verus_keep_ghost)]
+use crate::paths_q_ack::queued;
 use crate::decided::{agrees, all_judged};
 use crate::exact::*;
 use crate::fits_run::lemma_open_any;
@@ -656,7 +658,7 @@ proof fn lemma_heard_slot(old: SpecServer, u: Unit, new: SpecServer, c: ConnId)
 
 /// ... and still has its life.
 #[verifier::spinoff_prover]
-proof fn lemma_dg_who(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, i: int, c: ConnId)
+pub proof fn lemma_dg_who(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, i: int, c: ConnId)
     requires
         server_ok_run(h, cfg, run, units),
         0 <= i < units.len(),
@@ -713,6 +715,7 @@ pub proof fn lemma_dg_of(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<Sp
             view_all(h, cfg, ls[j], whole_of(run, units, i)[j], run[i].slots[c].q.h3s.conn.ld.now_state(), run[i].slots[c].addrs)
         }),
     ensures
+        run[i + 1].slots[c].addrs == run[i].slots[c].addrs,
         dg_of(cfg, ls, run, units, h, i, c).runs(),
         dg_of(cfg, ls, run, units, h, i, c).begun(),
         dg_of(cfg, ls, run, units, h, i, c).state(run[i].slots[c].q.log.len() as int).1 == run[i].slots[c].q.h3s.conn.paths.paths,
@@ -1126,6 +1129,7 @@ pub proof fn lemma_dg_next(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<
             &&& whole_of(run, units, i + 1)[j] == crate::fits_run::roaded(run[i], run[i + 1], c, a, n)
             &&& view_all(h, cfg, ls[j], a, r.now_state(), m)
             &&& ledger(h, a, r, r.steps.len() as int, m)
+            &&& queued(h, whole_of(run, units, i)[j], run[i].slots[c].q.h3s.conn.ld.now_state(), run[i].slots[c].addrs) ==> queued(h, a, r.now_state(), m)
         }),
 {
     hide(server_ok_run);
@@ -1136,6 +1140,16 @@ pub proof fn lemma_dg_next(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<
     let ss = choose|ss: Seq<Act>| (forall|v: int| 0 <= v < ss.len() ==> crate::h3_told::is_said(#[trigger] ss[v]))
         && whole_of(run, units, i + 1)[j] == crate::fits_run::roaded(run[i], run[i + 1], c, woven(g.r, g.m, false, g.o, g.b, #[trigger] (g.all() + ss)), g.b.len() as int);
     lemma_dg_said(g, ss);
+    assert(g.first() =~= g.b) by {
+        assert(run_acts(g.r, g.m, g.o, g.o) =~= Seq::<Act>::empty());
+    }
+    assert(g.r.at(g.c.steps.len() as int) == g.c.now_state()) by {
+        assert(g.r.grew(g.c) && ld_ok(g.r)) by {
+            reveal(Dg::runs);
+        }
+        quic::api_spec::ld_run::lemma_grew_refl(g.c);
+        quic::api_spec::ld_after::lemma_before(g.c, g.c, g.r);
+    }
     let a = woven(g.r, g.m, false, g.o, g.b, g.all() + ss);
     assert(whole_of(run, units, i + 1)[j] == crate::fits_run::roaded(run[i], run[i + 1], c, a, g.b.len() as int));
     a
@@ -1154,6 +1168,7 @@ proof fn lemma_dg_said(g: Dg, ss: Seq<Act>)
             let a = woven(g.r, g.m, false, g.o, g.b, g.all() + ss);
             &&& view_all(g.h, g.cfg, g.l, a, g.r.now_state(), g.m)
             &&& ledger(g.h, a, g.r, g.r.steps.len() as int, g.m)
+            &&& queued(g.h, g.first(), g.r.at(g.c.steps.len() as int), g.m) ==> queued(g.h, a, g.r.now_state(), g.m)
         }),
 {
     hide(tls::server::spec_on_crypto);

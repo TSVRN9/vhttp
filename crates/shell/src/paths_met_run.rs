@@ -465,7 +465,7 @@ proof fn lemma_grown_open(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<S
 }
 
 /// What recovery's history, woven in, sends.
-proof fn lemma_woven_flights(h: Seq<Ev>, r: LdRun, m: Map<PathId, Addr>, tx: bool, o: int, b: Seq<Act>, xs: Seq<Act>)
+pub proof fn lemma_woven_flights(h: Seq<Ev>, r: LdRun, m: Map<PathId, Addr>, tx: bool, o: int, b: Seq<Act>, xs: Seq<Act>)
     ensures
         flights(h, woven(r, m, tx, o, b, xs)) == flights(h, b) + flights(h, xs),
 {

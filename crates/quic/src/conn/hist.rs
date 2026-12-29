@@ -708,6 +708,23 @@ impl Connection {
         reveal(parts::wf_parts);
     }
 
+    /// ... so before then the path of a datagram is the only one.
+    pub(super) proof fn lemma_one_path(&self, path: PathId)
+        requires
+            self.wf(),
+            !self.complete,
+            self.paths.has(path),
+        ensures
+            forall|q: PathId| #[trigger] self.paths.has(q) ==> q == path,
+    {
+        reveal(parts::wf_parts);
+        reveal(parts::wf_solo);
+        self.paths.lemma_wf();
+        assert forall|q: PathId| #[trigger] self.paths.has(q) implies q == path by {
+            assert(self.paths.ids().contains(q) && self.paths.ids().contains(path));
+        }
+    }
+
     /// `pn_inv` of the view, from `wf_pn`.
     pub(super) proof fn lemma_pn_inv(&self)
         requires

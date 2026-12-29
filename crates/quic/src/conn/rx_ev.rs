@@ -1125,6 +1125,7 @@ impl Connection {
     proof fn lemma_after_late(a: Connection, b: Connection, c: Connection, e: Seq<RxRecEv>, cx: RxCx, i: int)
         requires
             0 <= i < cx.packets.len(),
+            Connection::stays(b, c, cx),
             Connection::rx_after_work(a, b, e, cx, i),
             Connection::rx_unmoved(e),
             c.rs == b.rs,
@@ -1133,6 +1134,8 @@ impl Connection {
             crate::api_spec::path_heard::paths_heard(b.paths, c.paths, Seq::empty(), a.hs_path, cx, false),
             crate::api_spec::path_by::paths_by(b.paths, c.paths, a.hs_path, iset![cx.packets[i]]),
             b.amp_grew(a),
+            // RFC 9000 §12.4: the connection moved, so the datagram has a 1-RTT packet (`stays`).
+            has_short(cx.packets),
         ensures
             Connection::rx_after_work(a, c, e.push(Connection::rx_late_move(cx, i)), cx, i),
     {
@@ -1182,6 +1185,7 @@ impl Connection {
     proof fn lemma_after_late_again(a: Connection, b: Connection, c: Connection, e: Seq<RxRecEv>, cx: RxCx, i: int)
         requires
             0 <= i < cx.packets.len(),
+            Connection::stays(b, c, cx),
             Connection::rx_after_work(a, b, e, cx, i),
             e.len() > 0,
             e.last() == Connection::rx_late_move(cx, i),

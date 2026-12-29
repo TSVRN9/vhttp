@@ -11,7 +11,7 @@ use crate::fated::tp_is;
 use crate::gone::*;
 use crate::gone_first::{ended_first, first_ended, lemma_first_before, lemma_first_ends, lemma_first_kept, lemma_first_lasts, lemma_first_retires, lemma_first_say, lemma_first_tp,
     lemma_not_born, lemma_put_first, lemma_slot_after, lemma_told_run, lemma_took_blind, lemma_took_first_acts, lemma_took_retires, lemma_unit_entry, lemma_unit_rec,
-    took_or_why};
+    took_or_why, closed_app, lasted_whole, app_closing};
 use crate::gone_kept::*;
 use crate::gone_lift::*;
 use crate::gone_paths::*;
@@ -57,12 +57,14 @@ verus! {
 // =====================================================================================================================
 
 /// Slot `n` has a path whose round trip is the acts' for an address the connection was on, once the first `f` frames of the packet `y`
-/// were taken after the acts `q`.
+/// were taken after the acts `q`. A connection that HTTP/3 or the application closed for the packet took all of its frames, and the path
+/// is the one after it.
 pub open spec fn cut_seen(h: Seq<Ev>, cfg: SpecConfig, l: Life, q: Seq<Act>, y: Act, n: SpecSlot, f: int, p: PathId, z: Addr) -> bool {
     &&& 0 <= f <= y->Opened_p.frames.len()
     &&& n.addrs.contains_key(p)
     &&& n.q.h3s.conn.ld.now_state().v.rtt[path_slot(p)] == rtt(h, cfg, l, q.push(cut_to(y, f)), z)
     &&& z == current_path(h, cfg, l, q.push(y)) || q.len() > 0 && z == current_path(h, cfg, l, q)
+    &&& app_closing(n.q.h3s.conn) ==> f == y->Opened_p.frames.len() && z == current_path(h, cfg, l, q.push(y))
 }
 
 /// So it is after unit `m`, of the first packet that unit gave the life of slot `c`.
@@ -96,6 +98,8 @@ proof fn lemma_cut_pto(h: Seq<Ev>, cfg: SpecConfig, l: Life, q: Seq<Act>, y: Act
         n.q.h3s.conn.v_peer_mad_spec() == their_mad(tls(h, cfg, l, q).1),
     ensures
         n.q.h3s.conn.v_pto_spec() == u64::MAX || 3 * n.q.h3s.conn.v_pto_spec() >= ended_for(h, cfg, l, q.push(y), false),
+        app_closing(n.q.h3s.conn) ==> n.q.h3s.conn.v_pto_spec() == u64::MAX || 3 * n.q.h3s.conn.v_pto_spec() >= kept_for(h, cfg, l,
+            q.push(y), false),
 {
     let a = q.push(y);
     let b = q.push(cut_to(y, f));
@@ -111,6 +115,10 @@ proof fn lemma_cut_pto(h: Seq<Ev>, cfg: SpecConfig, l: Life, q: Seq<Act>, y: Act
         reveal(kept_cut);
     }
     lemma_upto_bounds(h, cfg, l, a, f, y->Opened_p.frames.len());
+    if app_closing(n.q.h3s.conn) {
+        assert(y->Opened_p.frames.take(f) =~= y->Opened_p.frames);
+        assert(cut_to(y, f) == y);
+    }
 }
 
 /// What the call logged, and the client's transport parameters by then.
@@ -555,7 +563,6 @@ proof fn lemma_any_why(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units:
     ensures
         ({
             ||| end_of(run, m, c) <= run[i].last_now
-            ||| token_came(h, g, run[i].hist.len() as int) && !was_reset(g)
             ||| exists|k: PacketKind| #[trigger] count_of(pkts(h, g), k) >= quic::api_spec::numbered::spent_count(k)
             ||| asked_ever(h, g)
             ||| exists|k: int| #[trigger] timed_slot(run, units, k, i, c)
@@ -595,6 +602,7 @@ proof fn lemma_any_lasts(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, unit
         g.len() > 0,
     ensures
         lasted_for(h, cfg, l, g.drop_last(), s + 1),
+        closed_app(h, g.drop_last()) ==> lasted_whole(h, cfg, l, g.drop_last(), s + 1),
 {
     lemma_told_run(h, cfg, run, units, ts);
     lemma_first_before(h, cfg, run, units, m, i, c, j, v);
@@ -605,6 +613,13 @@ proof fn lemma_any_lasts(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, unit
     lemma_before_last(g, s);
     assert(moved_about(h, ts[j]) ==> !held_in(run, units, m + 1, i, c));
     lemma_first_lasts(h, cfg, run, units, ts, l, m, i, c, j, b, g, v, s);
+    let (a, e) = (b.drop_last(), g.drop_last());
+    if closed_app(h, e) {
+        lemma_blind_closed(h, a);
+        lemma_blind_closed(h, e);
+        assert(strip(a) == strip(e));
+        crate::gone_app::lemma_app_ended(h, cfg, run, units, m, i, c, j, a[v], l, closed_by_us(h, e)->Some_0.1);
+    }
 }
 
 /// A life whose connection unit `m` ended for the packet.
@@ -638,7 +653,7 @@ proof fn lemma_any_else(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units
         g.len() > 0,
         j < ts.len(),
     ensures
-        took_or_why(h, cfg, ls[j], g.drop_last(), run[i].hist.len() as int, s),
+        took_or_why(h, cfg, ls[j], g.drop_last(), s),
 {
     hide(server_ok_run);
     lemma_told_run(h, cfg, run, units, ts);
@@ -688,7 +703,7 @@ proof fn lemma_any_one(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units:
         g.len() > 0,
         j < ts.len(),
     ensures
-        took_or_why(h, cfg, ls[j], g.drop_last(), run[i].hist.len() as int, s),
+        took_or_why(h, cfg, ls[j], g.drop_last(), s),
 {
     hide(server_ok_run);
     lemma_told_run(h, cfg, run, units, ts);
@@ -739,7 +754,7 @@ pub proof fn lemma_paths_took(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>,
         assert(strip(z.acts) == strip(l.acts)) by {
             reveal(same_life);
         }
-        assert forall|s: int| #[trigger] took_last(g, s) implies took_or_why(h, cfg, ls[j], g, run[i].hist.len() as int, s) by {
+        assert forall|s: int| #[trigger] took_last(g, s) implies took_or_why(h, cfg, ls[j], g, s) by {
             lemma_any_one(h, cfg, run, units, ts, ls, i, c, j, l.acts, z.acts, s);
         }
     }

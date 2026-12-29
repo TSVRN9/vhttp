@@ -4415,6 +4415,45 @@ spec fn run_inputs(ks: Seq<Option<SpecKeyPair>>, d: Seq<u8>, path: PathId, now: 
     &&& failed == accept_failed(d, ks)
 }
 
+/// ... its walk and what it was given (split from `lemma_run_opened` for the rlimit).
+#[verifier::spinoff_prover]
+proof fn lemma_run_told(k: Seq<Option<SpecKeyPair>>, c: SpecConn, d: Seq<u8>, path: PathId, now: u64, rand: Seq<u8>, tp: TransportParams,
+    x: AcceptPath)
+    requires
+        accept_by(d, path, now, rand, tp, k, c, x),
+        accept_said(k, d),
+        k.len() == 3 && k[2] is None,
+        k[0] is Some,
+    ensures
+        run_walked(x.c0, k, d, path, now, rand, accept_rx(d, k), accept_cx(d, path, now, rand, k, k[0]->Some_0), x.m, c, accept_failed(d, k),
+            x.f),
+        run_inputs(k, d, path, now, rand, accept_rx(d, k), accept_cx(d, path, now, rand, k, k[0]->Some_0), x.m, accept_failed(d, k)),
+        conn_step_on_datagram(x.c0, x.m, path, d.len() as usize, accept_rx(d, k).packets, accept_rx(d, k).error, now, rand),
+{
+    hide(accept_by);
+    hide(accept_rx);
+    hide(accept_cx);
+    hide(conn_step_on_datagram);
+    hide(passes);
+    hide(rfc_open_datagram);
+    let rx = accept_rx(d, k);
+    let wx = accept_cx(d, path, now, rand, k, x.nn);
+    let w = accept_cx(d, path, now, rand, k, k[0]->Some_0);
+    let failed = accept_failed(d, k);
+    lemma_accept_took(d, path, now, rand, tp, k, c, x);
+    lemma_accept_gated(k, d, path, now, rand, k[0]->Some_0);
+    assert(w == (PassCx { nn: w.nn, pto: w.pto, ..wx })) by {
+        reveal(accept_cx);
+    }
+    lemma_passes_none(wx, w, x.m, rx.end, failed, c, x.kp, x.f);
+    assert(run_walked(x.c0, k, d, path, now, rand, rx, w, x.m, c, failed, x.f)) by {
+        reveal(run_walked);
+    }
+    assert(run_inputs(k, d, path, now, rand, rx, w, x.m, failed)) by {
+        reveal(run_inputs);
+    }
+}
+
 /// `accept_run`, over the keys as they are.
 #[verifier::spinoff_prover]
 proof fn lemma_run_opened(k: Seq<Option<SpecKeyPair>>, c: SpecConn, d: Seq<u8>, path: PathId, now: u64, rand: Seq<u8>, tp: TransportParams,
@@ -4438,17 +4477,9 @@ proof fn lemma_run_opened(k: Seq<Option<SpecKeyPair>>, c: SpecConn, d: Seq<u8>, 
     hide(rfc_open_datagram);
     reveal(accept_run);
     let rx = accept_rx(d, k);
-    let wx = accept_cx(d, path, now, rand, k, x.nn);
     let w = accept_cx(d, path, now, rand, k, k[0]->Some_0);
     let failed = accept_failed(d, k);
-    lemma_accept_took(d, path, now, rand, tp, k, c, x);
-    lemma_accept_gated(k, d, path, now, rand, k[0]->Some_0);
-    assert(w == (PassCx { nn: w.nn, pto: w.pto, ..wx })) by {
-        reveal(accept_cx);
-    }
-    lemma_passes_none(wx, w, x.m, rx.end, failed, c, x.kp, x.f);
-    reveal(run_walked);
-    reveal(run_inputs);
+    lemma_run_told(k, c, d, path, now, rand, tp, x);
     (rx, w, failed)
 }
 

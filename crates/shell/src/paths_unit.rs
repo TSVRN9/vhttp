@@ -13,6 +13,10 @@ use crate::heard_step::act_of;
 use crate::home::{lemma_mute_add, lemma_mute_push};
 use crate::home_ack::{apart_all, lemma_run_idle, lemma_run_split};
 use crate::amps::no_drop;
+#[cfg(verus_keep_ghost)]
+use crate::paths_q_ack::{lemma_ack_queue, lemma_idle_steps, lemma_queue_upto, lemma_queued_push, queued};
+#[cfg(verus_keep_ghost)]
+use quic::api_spec::ld_fold::detects;
 use crate::paths_agree::*;
 #[cfg(verus_keep_ghost)]
 use quic::api_spec::ld_resp::pkt_end;
@@ -668,6 +672,7 @@ proof fn lemma_push_flat(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, y: A
         pkts(h, a.push(y)) == pkts(h, a),
         flights(h, a.push(y)) == flights(h, a),
         time_of(h, a.push(y)) == time_of(h, a),
+        queued(h, a, s, m) ==> queued(h, a.push(y), s, m),
 {
     let c = a.push(y);
     assert(c.drop_last() =~= a);
@@ -675,6 +680,7 @@ proof fn lemma_push_flat(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, y: A
     lemma_idle_acts(h, a, seq![y]);
     assert(pkts(h, c) =~= pkts(h, a));
     assert(flights(h, c) =~= flights(h, a));
+    lemma_queued_push(h, a, y, s, m);
     lemma_agrees_as(a, c, r, i);
     assert(rtt_all(h, cfg, l, c, s, m)) by {
         assert forall|p: PathId| #[trigger] m.contains_key(p) implies s.v.rtt.contains_key(p) && s.v.cc.contains_key(p) && s.v.rtt[p] == rtt(h, cfg, l, c, m[p]) by {
@@ -698,6 +704,7 @@ pub proof fn lemma_push_flats(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>,
     ensures
         view_all(h, cfg, l, a + ys, s, m),
         ledger(h, a + ys, r, i, m),
+        queued(h, a, s, m) ==> queued(h, a + ys, s, m),
     decreases ys.len(),
 {
     if ys.len() == 0 {
@@ -758,6 +765,7 @@ spec fn level(g: Dg, k: int, a: Seq<Act>, i: int) -> bool {
     &&& pkts(g.h, a) == pkts(g.h, g.first())
     &&& time_of(g.h, a) == g.time()
     &&& tls(g.h, g.cfg, g.l, a) == tls_fold(g.cfg.chains, g.l.tp, g.log.take(k))
+    &&& queued(g.h, g.first(), g.r.at(g.c.steps.len() as int), g.m) ==> queued(g.h, a, g.r.at(i), g.m)
 }
 
 /// `level` from its parts.
@@ -771,6 +779,7 @@ proof fn lemma_level_make(g: Dg, k: int, a: Seq<Act>, i: int)
         pkts(g.h, a) == pkts(g.h, g.first()),
         time_of(g.h, a) == g.time(),
         tls(g.h, g.cfg, g.l, a) == tls_fold(g.cfg.chains, g.l.tp, g.log.take(k)),
+        queued(g.h, g.first(), g.r.at(g.c.steps.len() as int), g.m) ==> queued(g.h, a, g.r.at(i), g.m),
     ensures
         level(g, k, a, i),
 {
@@ -790,6 +799,7 @@ proof fn lemma_level_parts(g: Dg, k: int, a: Seq<Act>, i: int)
         pkts(g.h, a) == pkts(g.h, g.first()),
         time_of(g.h, a) == g.time(),
         tls(g.h, g.cfg, g.l, a) == tls_fold(g.cfg.chains, g.l.tp, g.log.take(k)),
+        queued(g.h, g.first(), g.r.at(g.c.steps.len() as int), g.m) ==> queued(g.h, a, g.r.at(i), g.m),
 {
     reveal(level);
 }
@@ -1077,6 +1087,42 @@ proof fn lemma_judge_idle(h: Seq<Ev>, a: Seq<Act>, r: LdRun, i: int, j: int, m: 
     }
 }
 
+/// Steps of no frame keep the queue.
+proof fn lemma_idle_queued(g: Dg, d: LdRun, e: LdRun, z: Seq<Act>)
+    requires
+        g.runs(),
+        g.r.grew(e),
+        ld_idle(d, e),
+        g.c.steps.len() <= d.steps.len(),
+    ensures
+        queued(g.h, z, g.r.at(d.steps.len() as int), g.m) ==> queued(g.h, z, g.r.at(e.steps.len() as int), g.m),
+{
+    let (i, j) = (d.steps.len() as int, e.steps.len() as int);
+    lemma_idle_grew(d, e);
+    assert(ld_ok(g.r) && g.r.grew(g.c) && no_path(g.c, g.r)) by {
+        reveal(Dg::runs);
+    }
+    lemma_grew_trans(d, e, g.r);
+    lemma_before(d, e, g.r);
+    assert(no_path(d, g.r));
+    lemma_idle_steps(d, e, g.r);
+    lemma_steps_kept(d, e, g.r);
+    assert forall|v: int| i <= v < j implies no_frames((#[trigger] g.r.steps[v]).act) by {
+        reveal(ld_idle);
+        reveal(LdRun::grew);
+        assert(g.r.steps.subrange(0, j)[v] == e.steps[v]);
+        assert(no_frames(e.steps[v].act));
+    }
+    lemma_run_idle(g.r, g.m, i, j);
+    assert forall|v: int| i <= v < j implies detects(g.r.at(v), (#[trigger] g.r.steps[v]).act).len() == 0 by {
+        assert(no_frames(g.r.steps[v].act));
+    }
+    if queued(g.h, z, g.r.at(i), g.m) {
+        lemma_ack_queue(g.h, z, g.r, g.m, i, j);
+        assert(z + run_acts(g.r, g.m, i, j) =~= z);
+    }
+}
+
 /// Entry `k` is no packet.
 #[verifier::spinoff_prover]
 proof fn lemma_level_idle(g: Dg, k: int, d: LdRun, e: LdRun)
@@ -1110,6 +1156,7 @@ proof fn lemma_level_idle(g: Dg, k: int, d: LdRun, e: LdRun)
     lemma_entry_count(g, k, d, e);
     lemma_idle_grew(d, e);
     lemma_steps_kept(d, e, g.r);
+    lemma_idle_queued(g, d, e, if kept(g.log[k]) { a.push(moved(a, g.all()[g.xs(k).len() as int])) } else { a });
     if kept(g.log[k]) {
         let x = g.all()[g.xs(k).len() as int];
         let y = moved(a, x);
@@ -1385,6 +1432,8 @@ proof fn lemma_got_close(g: Dg, k: int, d: LdRun, e: LdRun, a: Seq<Act>, o: Act)
             &&& time_of(g.h, b) == time_of(g.h, a)
             &&& tls(g.h, g.cfg, g.l, b) == tls(g.h, g.cfg, g.l, a)
         }),
+        queued(g.h, g.first(), g.r.at(g.c.steps.len() as int), g.m) ==> queued(g.h, a.push(o) + run_acts(g.r, g.m, d.steps.len() as int, e.steps.len() as int),
+            g.r.at(e.steps.len() as int), g.m),
     ensures
         level(g, k + 1, g.laid(k + 1), e.steps.len() as int),
 {
@@ -1403,6 +1452,54 @@ proof fn lemma_got_close(g: Dg, k: int, d: LdRun, e: LdRun, a: Seq<Act>, o: Act)
     lemma_got_laid(g, k, d, e, a, o);
     lemma_log_next(g, k);
     lemma_level_make(g, k + 1, b, j);
+}
+
+/// What the packet of one entry leaves: its frames told, and everything `level` says but the marks and the queue (split from
+/// `lemma_level_got` for the rlimit).
+#[verifier::spinoff_prover]
+proof fn lemma_got_step(g: Dg, d: LdRun, e: LdRun, a: Seq<Act>, o: Act, tp: AckTp)
+    requires
+        g.runs(),
+        g.begun(),
+        pkt_held(g.h, g.cfg, g.l, a, o, g.m, g.w, d, e, g.now, tp),
+        tp_is(g.h, g.cfg, g.l, a, tp),
+        g.r.grew(e),
+        e.grew(d),
+        g.c.steps.len() <= d.steps.len(),
+        o is Opened,
+        a.len() > 0,
+        time_of(g.h, a) == g.time(),
+        pkts(g.h, a) == pkts(g.h, g.first()),
+        view_all(g.h, g.cfg, g.l, a, g.r.at(d.steps.len() as int), g.m),
+        ledger(g.h, a, g.r, d.steps.len() as int, g.m),
+    ensures
+        e.steps.len() <= g.r.steps.len(),
+        frames_told(g.h, a, o, g.m, d, e, o->Opened_p.frames.len() as int, g.now, tp),
+        ({
+            let b = a.push(o) + run_acts(g.r, g.m, d.steps.len() as int, e.steps.len() as int);
+            &&& b.len() > 0
+            &&& view_all(g.h, g.cfg, g.l, b, g.r.at(e.steps.len() as int), g.m)
+            &&& ledger(g.h, b, g.r, e.steps.len() as int, g.m)
+            &&& pkts(g.h, b) == pkts(g.h, a)
+            &&& time_of(g.h, b) == time_of(g.h, a)
+            &&& tls(g.h, g.cfg, g.l, b) == tls(g.h, g.cfg, g.l, a)
+        }),
+{
+    hide(tls::server::spec_on_crypto);
+    hide(tls);
+    hide(view_all);
+    hide(ledger);
+    hide(run_acts);
+    lemma_runs_hist(g);
+    lemma_begun_facts(g);
+    lemma_packet_ready(g.h, g.cfg, g.l, a, o, g.r, g.c, d, e, g.m, g.w, g.now, tp);
+    lemma_packet_step(g.h, g.cfg, g.l, a, o, g.r, d, e, g.m, g.w, g.now, tp);
+    assert(frames_told(g.h, a, o, g.m, d, e, o->Opened_p.frames.len() as int, g.now, tp)) by {
+        reveal(pkt_held);
+    }
+    assert(e.steps.len() <= g.r.steps.len()) by {
+        reveal(LdRun::grew);
+    }
 }
 
 /// Entry `k` is a packet.
@@ -1426,6 +1523,7 @@ proof fn lemma_level_got(g: Dg, k: int, d: LdRun, e: LdRun)
     hide(tls::server::spec_on_crypto);
     hide(tls_fold);
     hide(tls);
+    hide(queued);
     hide(entry_ran);
     hide(view_all);
     hide(ledger);
@@ -1441,19 +1539,78 @@ proof fn lemma_level_got(g: Dg, k: int, d: LdRun, e: LdRun)
         reveal(cut);
     }
     lemma_runs_hist(g);
-    lemma_begun_facts(g);
     lemma_level_parts(g, k, a, i);
     lemma_held_at(g, k, d, e, a, o, tp);
     lemma_got_tp(g, k, a);
-    lemma_packet_ready(g.h, g.cfg, g.l, a, o, g.r, g.c, d, e, g.m, g.w, g.now, tp);
-    lemma_packet_step(g.h, g.cfg, g.l, a, o, g.r, d, e, g.m, g.w, g.now, tp);
-    assert(frames_told(g.h, a, o, g.m, d, e, p.frames.len() as int, g.now, tp)) by {
-        reveal(pkt_held);
-    }
-    assert(j <= g.r.steps.len()) by {
-        reveal(LdRun::grew);
-    }
+    lemma_got_step(g, d, e, a, o, tp);
+    lemma_got_queued(g, d, e, a, o, tp);
     lemma_got_close(g, k, d, e, a, o);
+}
+
+/// A packet's steps keep the queue.
+#[verifier::spinoff_prover]
+proof fn lemma_got_queued(g: Dg, d: LdRun, e: LdRun, a: Seq<Act>, o: Act, tp: AckTp)
+    requires
+        g.runs(),
+        g.r.grew(e),
+        e.grew(d),
+        g.c.steps.len() <= d.steps.len(),
+        o is Opened,
+        frames_told(g.h, a, o, g.m, d, e, o->Opened_p.frames.len() as int, g.now, tp),
+        ledger(g.h, a, g.r, d.steps.len() as int, g.m),
+        a.len() > 0,
+    ensures
+        queued(g.h, a, g.r.at(d.steps.len() as int), g.m) ==> queued(g.h, a.push(o) + run_acts(g.r, g.m, d.steps.len() as int, e.steps.len() as int),
+            g.r.at(e.steps.len() as int), g.m),
+{
+    let (i, j, n) = (d.steps.len() as int, e.steps.len() as int, o->Opened_p.frames.len() as int);
+    assert(ld_ok(g.r) && g.r.grew(g.c) && no_path(g.c, g.r) && addrs_apart(g.m)) by {
+        reveal(Dg::runs);
+    }
+    lemma_grew_trans(d, e, g.r);
+    lemma_before(d, e, g.r);
+    lemma_grew_refl(d);
+    lemma_before(d, d, g.r);
+    lemma_grew_refl(e);
+    lemma_before(e, e, g.r);
+    assert(no_path(d, g.r));
+    assert forall|v: int| i <= v < j && detects(g.r.at(v), (#[trigger] g.r.steps[v]).act).len() > 0 implies agrees(a + run_acts(g.r, g.m, i, v), g.r, v) by {
+        lemma_ledger_agrees(g.h, a, g.r, i, v, g.m);
+    }
+    if queued(g.h, a, g.r.at(i), g.m) {
+        assert(d.now_state() == g.r.at(i));
+        lemma_queue_upto(g.h, a, o, n, d, e, g.r, g.m, g.now, tp);
+        assert(cut_to(o, n) == o) by {
+            assert(o->Opened_p.frames.take(n) =~= o->Opened_p.frames);
+        }
+    }
+}
+
+/// Where the ledger holds, the acts agree with recovery at every later step, the verdicts since among them.
+proof fn lemma_ledger_agrees(h: Seq<Ev>, a: Seq<Act>, r: LdRun, i: int, v: int, m: Map<PathId, Addr>)
+    requires
+        ledger(h, a, r, i, m),
+        a.len() > 0,
+        i <= v <= r.steps.len(),
+    ensures
+        agrees(a + run_acts(r, m, i, v), r, v),
+{
+    let fs = flights(h, a);
+    let n = r.steps.len() as int;
+    lemma_sents_grow(r.steps, i, v);
+    lemma_sents_grow(r.steps, v, n);
+    assert(r.steps.take(n) =~= r.steps);
+    assert(sents(r.steps.take(v)) =~= sents(r.steps)) by {
+        let c = sents(r.steps.take(v));
+        assert(c.take(c.len() as int) =~= c);
+        assert(sents(r.steps).take(c.len() as int) =~= sents(r.steps));
+    }
+    assert(sent_by(h, a, r, v, fs, m)) by {
+        reveal(tied);
+        assert(fs.take(fs.len() as int) =~= fs);
+    }
+    lemma_judged_add(h, a, r, m, i, v, fs, m);
+    assert(join(a, run_acts(r, m, i, v)) =~= a + run_acts(r, m, i, v));
 }
 
 /// The acts of a packet's steps acknowledge and lose.
@@ -1600,6 +1757,7 @@ pub proof fn lemma_dg_views(g: Dg)
             &&& pkts(g.h, a) == pkts(g.h, g.first())
             &&& a.len() > 0 && time_of(g.h, a) == g.time()
             &&& tls(g.h, g.cfg, g.l, a) == tls_fold(g.cfg.chains, g.l.tp, g.log)
+            &&& queued(g.h, g.first(), g.r.at(g.c.steps.len() as int), g.m) ==> queued(g.h, a, g.r.now_state(), g.m)
         }),
         stop(g.r, false, g.o, g.all(), g.all().len() as int) == g.r.steps.len(),
 {
@@ -1625,6 +1783,11 @@ pub proof fn lemma_dg_views(g: Dg)
         reveal(level);
     }
     lemma_idle_level(g, n, e, g.r, a, a);
+    assert(g.c.steps.len() <= e.steps.len());
+    lemma_idle_queued(g, e, g.r, a);
+    assert(queued(g.h, g.first(), g.r.at(g.c.steps.len() as int), g.m) ==> queued(g.h, a, g.r.at(len), g.m)) by {
+        reveal(level);
+    }
     lemma_idle_count(e, g.r);
     assert(g.r.steps.take(len) =~= g.r.steps);
     assert(g.r.steps.take(i) =~= e.steps) by {

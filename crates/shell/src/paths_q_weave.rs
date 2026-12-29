@@ -72,7 +72,7 @@ pub open spec fn frame(h: Seq<Ev>, r: LdRun, m: Map<PathId, Addr>, o: int, e: Se
     &&& apart_all(pkts(h, f))
 }
 
-proof fn lemma_apart_prefix(h: Seq<Ev>, c: Seq<Act>, f: Seq<Act>)
+pub proof fn lemma_apart_prefix(h: Seq<Ev>, c: Seq<Act>, f: Seq<Act>)
     requires
         c.is_prefix_of(f),
         apart_all(pkts(h, f)),
