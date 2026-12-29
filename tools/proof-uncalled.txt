@@ -86,3 +86,4 @@ shell::lemma_paths_grows_met	waits for its caller: act_ok::window_left's and ver
 shell::lemma_paths_flights	recpaths' lemma of phase-cl-recpaths-rtt, waits for its caller (row mm-rec-paths)
 shell::lemma_pump_step	waits for its caller: the walk that keeps each path's window at each view (row mm-rec-paths)
 shell::lemma_still_step	waits for its caller: the walk that keeps each path's window at each view (row mm-rec-paths)
+shell::lemma_loss_step	waits for its caller: the walk that keeps each path's window at each view (row mm-rec-paths)

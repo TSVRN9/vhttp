@@ -7,9 +7,11 @@ use vstd::prelude::*;
 use crate::amps::addrs_apart;
 use crate::decided::agrees;
 #[cfg(verus_keep_ghost)]
+use crate::decided::verdict;
+#[cfg(verus_keep_ghost)]
 use crate::home_ack::apart_all;
 #[cfg(verus_keep_ghost)]
-use crate::home_cc::{lemma_told_on, on_time, queue_told, told_as};
+use crate::home_cc::{lemma_told_detect, lemma_told_on, on_time, queue_told, told_as};
 use crate::master::*;
 use crate::paths_cc::*;
 #[cfg(verus_keep_ghost)]
@@ -57,7 +59,7 @@ pub open spec fn queue_ok(h: Seq<Ev>, a: Seq<Act>, s: LdState, m: Map<PathId, Ad
 
 /// Acts that open nothing, forget nothing and send nothing leave `too_old`.
 pub open spec fn quiet_act(y: Act) -> bool {
-    y is Counted || y is Persist || y is Pto
+    y is Counted || y is Persist || y is Pto || y is Lost
 }
 
 proof fn lemma_quiet_push(h: Seq<Ev>, a: Seq<Act>, y: Act, x: Pkt)
@@ -273,10 +275,10 @@ pub proof fn lemma_pump_step(h: Seq<Ev>, a: Seq<Act>, r: LdRun, i: int, m: Map<P
     }
 }
 
-/// A `Pto` act moves no window.
+/// `Pto` and `Lost` acts move no window: a loss moves one when the controller takes it.
 proof fn lemma_pto_win(h: Seq<Ev>, a: Seq<Act>, ys: Seq<Act>, to: Addr)
     requires
-        forall|j: int| 0 <= j < ys.len() ==> (#[trigger] ys[j]) is Pto,
+        forall|j: int| 0 <= j < ys.len() ==> (#[trigger] ys[j]) is Pto || ys[j] is Lost,
     ensures
         cc(h, a + ys, to) == cc(h, a, to),
     decreases ys.len(),
@@ -285,11 +287,11 @@ proof fn lemma_pto_win(h: Seq<Ev>, a: Seq<Act>, ys: Seq<Act>, to: Addr)
         assert(a + ys =~= a);
     } else {
         let zs = ys.drop_last();
-        assert forall|j: int| 0 <= j < zs.len() implies (#[trigger] zs[j]) is Pto by {
+        assert forall|j: int| 0 <= j < zs.len() implies (#[trigger] zs[j]) is Pto || zs[j] is Lost by {
             assert(zs[j] == ys[j]);
         }
         lemma_pto_win(h, a, zs, to);
-        assert(ys[ys.len() - 1] is Pto);
+        assert(ys[ys.len() - 1] is Pto || ys[ys.len() - 1] is Lost);
         assert((a + ys).drop_last() =~= a + zs);
         assert((a + ys).last() == ys.last());
     }
@@ -367,6 +369,75 @@ proof fn lemma_still_acts(r: LdRun, i: int, m: Map<PathId, Addr>)
     lemma_fit(r, i);
     quic::api_spec::ld_after::lemma_step_at(r, i);
     let (s, act) = (r.at(i), r.steps[i].act);
+}
+
+/// A loss pass: what it detects waits for the controller as the acts, `Lost`, say; no window moves until the controller takes it. Each
+/// detected record was in flight, so `of_queue` holds of it (`paths_fated::of_tab`).
+#[verifier::spinoff_prover]
+pub proof fn lemma_loss_step(h: Seq<Ev>, a: Seq<Act>, r: LdRun, i: int, m: Map<PathId, Addr>)
+    requires
+        ld_ok(r),
+        0 <= i < r.steps.len(),
+        r.steps[i].act is Lost || r.steps[i].act is Evicted,
+        detects(r.at(i), r.steps[i].act).len() > 0,
+        agrees(a, r, i),
+        win_all(h, a, r.at(i), m),
+        queue_ok(h, a, r.at(i), m),
+        forall|n: int| 0 <= n < detects(r.at(i), r.steps[i].act).len() ==> of_queue(h, a, r.at(i), m, #[trigger] detects(r.at(i), r.steps[i].act)[n]),
+    ensures
+        ({
+            let b = a + step_acts(r.at(i), r.steps[i].act, r.steps[i].to, m);
+            win_all(h, b, r.at(i + 1), m) && queue_ok(h, b, r.at(i + 1), m) && pkts(h, b) == pkts(h, a)
+        }),
+{
+    hide(cc);
+    hide(too_old);
+    hide(pkts);
+    hide(is_acked);
+    let (s, act, t) = (r.at(i), r.steps[i].act, r.at(i + 1));
+    let ys = step_acts(s, act, r.steps[i].to, m);
+    let w = waiting(s.v.backlog);
+    let w2 = waiting(t.v.backlog);
+    let d = detects(s, act);
+    lemma_fate_step(r, i);
+    lemma_fit(r, i);
+    quic::api_spec::ld_after::lemma_step_at(r, i);
+    assert(takes(s, act).len() == 0);
+    assert(w2 =~= w + d) by {
+        assert(takes(s, act) + w2 =~= w2);
+    }
+    assert(ys =~= Seq::new(d.len(), |n: int| verdict(d[n], s.v.rtt)));
+    assert(forall|n: int| 0 <= n < d.len() ==> (#[trigger] d[n]).lost);
+    assert forall|j: int| 0 <= j < ys.len() implies (#[trigger] ys[j]) is Lost by {
+        assert(ys[j] == verdict(d[j], s.v.rtt));
+        assert(d[j].lost);
+    }
+    assert forall|j: int| 0 <= j < ys.len() implies quiet_act(#[trigger] ys[j]) by {
+        assert(ys[j] is Lost);
+    }
+    assert forall|j: int| 0 <= j < ys.len() implies (#[trigger] ys[j]) is Pto || ys[j] is Lost by {
+        assert(ys[j] is Lost);
+    }
+    lemma_quiet_add(h, a, ys);
+    assert forall|q: PathId| #[trigger] m.contains_key(q) implies t.v.cc.contains_key(q) && same_cwnd(cc(h, a + ys, m[q]), t.v.cc[q]) by {
+        assert(s.v.cc.contains_key(q));
+        lemma_cwnd_step_on(r, i, q);
+        lemma_pto_win(h, a, ys, m[q]);
+    }
+    lemma_told_detect(a, r, i, ys);
+    assert forall|n: int| 0 <= n < w2.len() && live(t.v, w2[n]) implies of_queue(h, a + ys, t, m, #[trigger] w2[n]) by {
+        let g = w2[n];
+        if n < w.len() {
+            assert(w[n] == g);
+            assert(of_queue(h, a, s, m, w[n]));
+        } else {
+            assert(d[n - w.len()] == g);
+            assert(of_queue(h, a, s, m, d[n - w.len()]));
+        }
+        lemma_cwnd_step_on(r, i, g.r.path);
+        let j = choose|j: int| 0 <= j < pkts(h, a).len() && (#[trigger] pkts(h, a)[j]).k == space_kind(g.space) && pkts(h, a)[j].counts && rec_at(g.r, pkts(h, a)[j], m) && pkts(h, a)[j].size as u64 == g.r.size && pkts(h, a)[j].probe == g.r.path_datagram && (g.r.epoch == s.v.cc[g.r.path].epoch) == !too_old(h, a, pkts(h, a)[j]);
+        assert(too_old(h, a + ys, pkts(h, a)[j]) == too_old(h, a, pkts(h, a)[j]));
+    }
 }
 
 } // verus!
