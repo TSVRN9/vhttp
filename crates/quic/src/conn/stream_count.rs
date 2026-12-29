@@ -345,6 +345,8 @@ pub open spec fn conn_tail_ended(old: SpecConn, new: SpecConn) -> bool {
 pub open spec fn conn_tx_ended(old: SpecConn, new: SpecConn) -> bool {
     &&& conn_ended_less(old, new)
     &&& new.v_phase_spec() is Closed && !(old.v_phase_spec() is Closed) ==> exists|k: PacketKind| #[trigger] conn_pn_spent(new, k)
+    // a closing one is never closed for its numbers: it keeps its closing period (RFC 9000 §10.2)
+    &&& new.v_phase_spec() is Closed && !(old.v_phase_spec() is Closed) ==> old.v_phase_spec() is Open
 }
 
 /// H34F-R7 (no revival, RFC 9000 §10: a closed connection's streams end with it): the phase never returns to Open,

@@ -430,42 +430,6 @@ impl Connection {
         }
     }
 
-    /// A space in use is out of packet numbers (§12.3), or its next one can't be encoded against `largest_acked`: nothing more may go,
-    /// in another space either. The connection ends without a close (`build_close`, split for the rlimit).
-    fn close_unnumbered(&mut self)
-        requires
-            old(self).wf(),
-            old(self).settled(),
-            old(self).phase_spec() is Closing,
-            exists|k: PacketKind| #[trigger] old(self).tx_live(k) && old(self).pn_spent(k),
-        ensures
-            final(self).idle == old(self).idle,
-            final(self).peer_cids == old(self).peer_cids,
-            crate::api_spec::ld_run::sents(final(self).rs.ld().steps) == crate::api_spec::ld_run::sents(old(self).rs.ld().steps),
-            Connection::tx_frame(*old(self), *final(self)),
-            final(self).wf(),
-            final(self).settled(),
-            final(self).polled == old(self).polled,
-            final(self).out_log() == old(self).out_log(),
-            final(self).lc.phase_spec() is Closed,
-            final(self).closes() == old(self).closes(),
-            final(self).tx_pns_same(*old(self)),
-            final(self).expiries_kept(*old(self)),
-            Connection::streams_cut(*old(self), *final(self)),
-            final(self).paths == old(self).paths,
-            Connection::tx_ended(*old(self), *final(self)),
-    {
-        proof { reveal(Connection::tx_frame); }
-        proof { reveal(parts::wf_streams); reveal(parts::wf_parts); }
-        let ghost s0 = *self;
-        self.lc.close_silently();
-        proof {
-            let k = choose|k: PacketKind| #[trigger] s0.tx_live(k) && s0.pn_spent(k);
-            assert(self.tx_live(k) == s0.tx_live(k) && self.sent(k) == s0.sent(k));
-            self.lemma_spent_ground(k);
-        }
-    }
-
     /// `close_packets`' datagram is under the cap, packet by packet and whole.
     proof fn lemma_close_sized(&self, d: OutDatagram, spaces: Seq<PacketKind>)
         requires
@@ -577,8 +541,14 @@ impl Connection {
         };
         // Checked for every space in use, not only those the close would go in: the 1-RTT one may be open before the handshake is
         // complete (conn/half_rtt.rs).
+        //= https://www.rfc-editor.org/rfc/rfc9000#section-12.3
+        //# If the packet number for sending reaches 2^62-1, the sender MUST
+        //# close the connection without sending a CONNECTION_CLOSE frame or any
+        //# further packets;
+        // Closing already, it sends nothing more and keeps the period the client was told of (§10.2;
+        // docs/rca/2026-12-29-closing-forgotten-for-numbers.md).
         if !self.pns_left() {
-            self.close_unnumbered();
+            proof { reveal(Connection::pn_out); }
             return None;
         }
         proof { Budget::ask(bud, spaces_list()); }
@@ -595,8 +565,8 @@ impl Connection {
                 proof {
                     let i = choose|i: int| 0 <= i < spaces@.len() && self.pn_spent(#[trigger] spaces@[i]);
                     assert(self.live(spaces@[i]) && self.tx_live(spaces@[i]));
+                    reveal(Connection::pn_out);
                 }
-                self.close_unnumbered();
                 return None;
             },
         };

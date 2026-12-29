@@ -101,6 +101,15 @@ pub proof fn lemma_polled_quiet(a: SpecConn, b: SpecConn, o0: Seq<CidUpdate>, o1
     assert forall|q: PathId| #![trigger b.v_path_fits(q)] #![trigger a.v_path_fits(q)] b.v_path_fits(q) == a.v_path_fits(q) by {}
     assert(b.v_stream_fits() == a.v_stream_fits());
     assert(b.v_owed_clear() == a.v_owed_clear());
+    assert(b.v_pn_dry() == a.v_pn_dry()) by {
+        assert forall|k: PacketKind| #![trigger b.v_tx_live(k)] #![trigger a.v_tx_live(k)] b.v_tx_live(k) == a.v_tx_live(k) && b.v_no_pn(k) == a.v_no_pn(k) by {
+            super::unfold::lemma_unfold_v_tx_live(a, k);
+            super::unfold::lemma_unfold_v_tx_live(b, k);
+            super::unfold::lemma_unfold_v_no_pn(a, k);
+            super::unfold::lemma_unfold_v_no_pn(b, k);
+            assert(b.v_sent(k) == a.v_sent(k));
+        }
+    }
 }
 
 /// `keeps_later` composes: the clock, the timers `o` had later, the CRYPTO state, the phase and the backlog measure carry

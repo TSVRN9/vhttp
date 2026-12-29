@@ -2049,9 +2049,11 @@ impl Connection {
         &&& o.phase_spec() is Closing && self.phase_spec() is Closing && self.owes_close() ==> o.owes_close()
     }
 
-    /// A connection Closed by a poll for a datagram is out of packet numbers (`pn_out`). It composes within the poll.
+    /// A connection Closed by a poll for a datagram is out of packet numbers (`pn_out`), and was open: a closing one keeps its period. It
+    /// composes within the poll.
     pub(super) open(super) spec fn tx_ground(o: Connection, c: Connection) -> bool {
-        c.phase_spec() is Closed && (o.phase_spec() is Closed ==> o.pn_out()) ==> c.pn_out()
+        &&& c.phase_spec() is Closed && (o.phase_spec() is Closed ==> o.pn_out()) ==> c.pn_out()
+        &&& c.phase_spec() is Closed && !(o.phase_spec() is Closed) ==> o.phase_spec() is Open
     }
 
     /// `tx_ground`, and a connection Closed before the poll has no more left to free after it.

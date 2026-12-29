@@ -152,7 +152,7 @@ pub proof fn lemma_unfold_v_client_scid_spec(this: SpecConn)
 pub proof fn lemma_unfold_v_close_out(this: SpecConn)
     ensures
         this.v_close_out() == ({
-            this.v_phase_spec() is Closing ==> {
+            this.v_phase_spec() is Closing && !this.v_pn_dry() ==> {
                 &&& this.lc.lc.may_send_spec(CLOSE_DATAGRAM_MAX) ==> this.v_budget_at(this.paths.paths.active_spec()) < CLOSE_DATAGRAM_MAX
                 &&& this.v_closes() == 0 ==> this.v_budget_at(this.paths.paths.active_spec()) < CLOSE_DATAGRAM_MAX
             }
