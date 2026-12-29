@@ -101,7 +101,7 @@ spec fn paths_here(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, at: int, p
     }
 }
 
-/// Of where the datagram `h[at]` goes and of its window, what is not proved (carryover mm-persist-all, mm-rec-paths).
+/// Of where the datagram `h[at]` goes, and of its window and the burst limit, what is not proved (carryover mm-persist-all, mm-rec-paths).
 #[verifier::opaque]
 pub open spec fn window_left(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, at: int, ps: Seq<SpecOutPacket>) -> bool {
     let to = ev_peer(h[at]);
@@ -122,7 +122,7 @@ pub open spec fn window_left(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, 
 }
 
 pub open spec fn sent_left(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, at: int, ps: Seq<SpecOutPacket>, gens: Seq<nat>) -> bool {
-    &&& window_left(h, cfg, l, a, at, ps)
+    window_left(h, cfg, l, a, at, ps)
 }
 
 /// `act_ok` of act `n` of life `l`.
@@ -134,11 +134,9 @@ pub open spec fn act_fine(h: Seq<Ev>, cfg: SpecConfig, l: Life, n: int) -> bool 
 /// Of the order of the acts: what is not proved (carryover mm-rec-paths, mm-quits-settled).
 #[verifier::opaque]
 pub open spec fn order_left(h: Seq<Ev>, cfg: SpecConfig, l: Life, n: int) -> bool {
-    // mm-rec-paths; mm-quits-settled: a connection that does nothing more but close: a clock read where its end is not told, and one more packet of the
-    // datagram that ended it
+    // mm-rec-paths; mm-quits-settled: a connection that does nothing more but close: a clock read where its end is not told
     is_turning(l.acts[n]) && (!stays(h, l) || quits(l.acts, n) && match l.acts[n] {
         Act::Tick { at } => went_silent(h, l.acts.take(n), at),
-        Act::Opened { .. } => crate::quits_told::shut_in(l.acts, n),
         _ => false,
     }) ==> may_go_on(h, cfg, l, l.acts.take(n)) || shuts(h, cfg, l, l.acts.take(n), l.acts[n])
 }
@@ -1338,6 +1336,8 @@ proof fn lemma_order_arm(h: Seq<Ev>, cfg: SpecConfig, l: Life, n: int)
         crate::quits_told::quits_told(h, cfg, l) && closes_known(h, cfg, l),
         order_left(h, cfg, l, n),
         0 < n < l.acts.len(),
+        // a 1-RTT packet is opened only once the handshake is complete (`opened_ok`)
+        l.acts[n] matches Act::Opened { p, .. } && p.kind is OneRtt ==> hs_complete(h, cfg, l, l.acts.take(n)),
     ensures
         is_turning(l.acts[n]) ==> may_go_on(h, cfg, l, l.acts.take(n)) || shuts(h, cfg, l, l.acts.take(n), l.acts[n]),
 {
@@ -1682,16 +1682,19 @@ proof fn lemma_later_taken(h: Seq<Ev>, cfg: SpecConfig, l: Life, n: int)
     assert(crate::quits_told::quits_told(h, cfg, l)) by {
         reveal(life_had);
     }
+    assert(taken_fine(h, cfg, l, l.acts.take(n), l.acts[n])) by {
+        reveal(life_had);
+        lemma_taken_arm(h, cfg, l, n);
+    }
+    assert(l.acts[n] matches Act::Opened { p, .. } && p.kind is OneRtt ==> hs_complete(h, cfg, l, l.acts.take(n))) by {
+        reveal(taken_fine);
+    }
     lemma_order_arm(h, cfg, l, n);
     // a server that only closes opens nothing
     assert(!shuts(h, cfg, l, l.acts.take(n), l.acts[n])) by { reveal(shuts) }
     assert(!(l.acts[n - 1] is Gone)) by {
         reveal(life_had);
         reveal(ends_there);
-    }
-    assert(taken_fine(h, cfg, l, l.acts.take(n), l.acts[n])) by {
-        reveal(life_had);
-        lemma_taken_arm(h, cfg, l, n);
     }
     assert(l.acts[n] is Refused ==> still_up(h, cfg, l, l.acts.take(n), l.acts[n]) && !keys_gone(h, cfg, l, l.acts.take(n), l.acts[n]->Refused_p.kind)) by {
         reveal(life_had);
@@ -1758,7 +1761,10 @@ proof fn lemma_later_ok(h: Seq<Ev>, cfg: SpecConfig, l: Life, n: int)
     assert(crate::quits_told::quits_told(h, cfg, l)) by {
         reveal(life_had);
     }
-    lemma_order_arm(h, cfg, l, n);
+    // a packet taken gets its order in `lemma_later_taken`, which first says what it needs of TLS
+    if !(l.acts[n] is Opened) {
+        lemma_order_arm(h, cfg, l, n);
+    }
     assert(!(l.acts[n - 1] is Gone) && (l.acts[n] matches Act::Gone { at } ==> gone_in(h, l.acts.take(n), at))) by {
         reveal(life_had);
         reveal(ends_there);

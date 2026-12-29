@@ -34,6 +34,9 @@ pub mod sent_known;
 pub mod sent_shut;
 /// Proof only.
 #[cfg(verus_keep_ghost)]
+pub mod shut_why;
+/// Proof only.
+#[cfg(verus_keep_ghost)]
 pub mod sent_from;
 /// Proof only.
 #[cfg(verus_keep_ghost)]
@@ -158,6 +161,8 @@ pub mod paths_counted;
 pub mod home_end;
 #[cfg(verus_keep_ghost)]
 pub mod ending_home;
+#[cfg(verus_keep_ghost)]
+pub mod ending_heard;
 #[cfg(verus_keep_ghost)]
 pub mod rooms;
 #[cfg(verus_keep_ghost)]

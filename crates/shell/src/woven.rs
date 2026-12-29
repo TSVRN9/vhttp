@@ -32,6 +32,10 @@ use quic::api_spec::evict::path_slot;
 #[cfg(verus_keep_ghost)]
 use quic::api_spec::ld_sent::flying;
 use quic::api_spec::ld_run::{LdAct, LdRun, LdState, LdStep};
+#[cfg(verus_keep_ghost)]
+use quic::api_spec::ld_run::clamped;
+#[cfg(verus_keep_ghost)]
+use quictls::api_spec::qs_ran::cut_at;
 use quic::datagram::{PathId, SpecOutPacket};
 use quic::frame::SpecFrame;
 use quic::payload::PacketKind;
@@ -290,8 +294,31 @@ pub open spec fn end_ld(old: SpecServer, now: u64, new: SpecServer, c: ConnId) -
     chain_rec(chain_of(old, c, now, new).0, old.slots[c].addrs, 0, x, new.hist.len() - old.hist.len()).r
 }
 
+/// `z` is the history of slot `c` before the packet that ended its connection in a call of this unit's datagram (`qs_ran::cut_at`).
+pub open spec fn cut_before(old: SpecServer, now: u64, new: SpecServer, c: ConnId, j: int, z: LdRun) -> bool {
+    let (p, q) = (old.slots[c].q, new.slots[c].q);
+    cut_at(p.h3s.conn.ld, q.h3s.conn.ld, q.log, p.log.len(), clamped(now, p.h3s.conn.now), j, z)
+}
+
+/// `z` is such a history, the last packet at whichever entry.
+pub open spec fn cut_history(old: SpecServer, now: u64, new: SpecServer, c: ConnId, z: LdRun) -> bool {
+    exists|j: int| #[trigger] cut_before(old, now, new, c, j, z)
+}
+
+/// There is one.
+pub open spec fn cut_there(old: SpecServer, now: u64, new: SpecServer, c: ConnId) -> bool {
+    exists|z: LdRun| #[trigger] cut_history(old, now, new, c, z)
+}
+
+/// A datagram of slot `c` ended its connection: recovery's history up to the packet that did. What that packet and those behind it
+/// brought recovers nothing (RFC 9000 §10.2).
+pub open spec fn cut_ld(old: SpecServer, now: u64, new: SpecServer, c: ConnId) -> LdRun {
+    choose|z: LdRun| #[trigger] cut_history(old, now, new, c, z)
+}
+
 /// The acts of the life that slot `c` leads, `b` before the unit, `xs` what it did in it but for recovery's. Of a transmit that ended the
-/// connection, recovery's steps are acts as far as the connection was open (`end_ld`). A connection that ended otherwise, or before the unit,
+/// connection, recovery's steps are acts as far as the connection was open (`end_ld`), and of a datagram that did, as far as the packets
+/// in front of the one that did (`cut_ld`). A connection that ended otherwise, or before the unit,
 /// recovers nothing more (RFC 9000 §10.2). Where one that goes on did not follow the packets of its client, the act that says where it is
 /// stands after them (`pathed`).
 pub open spec fn whole_one(old: SpecServer, u: Unit, new: SpecServer, c: ConnId, b: Seq<Act>, xs: Seq<Act>) -> Seq<Act> {
@@ -300,6 +327,8 @@ pub open spec fn whole_one(old: SpecServer, u: Unit, new: SpecServer, c: ConnId,
     if !(q.v_phase_spec() is Open) {
         if u matches Unit::Transmit { slot, now } && slot == c && ending_unit(old, new, c) {
             woven(end_ld(old, u->Transmit_now, new, c), new.slots[c].addrs, true, o, b, xs)
+        } else if u is Datagram && ending_unit(old, new, c) && cut_there(old, u->Datagram_now, new, c) {
+            woven(cut_ld(old, u->Datagram_now, new, c), new.slots[c].addrs, false, o, b, xs)
         } else {
             put_all(b, xs)
         }
@@ -548,6 +577,9 @@ pub proof fn lemma_one_strip(old: SpecServer, u: Unit, new: SpecServer, c: ConnI
     let o = if old.slots.contains_key(c) { old.slots[c].q.h3s.conn.ld.steps.len() as int } else { 0 };
     if u matches Unit::Transmit { slot, now } && slot == c && ending_unit(old, new, c) {
         lemma_woven_strip(end_ld(old, u->Transmit_now, new, c), new.slots[c].addrs, true, o, b, xs);
+    }
+    if u is Datagram && ending_unit(old, new, c) {
+        lemma_woven_strip(cut_ld(old, u->Datagram_now, new, c), new.slots[c].addrs, false, o, b, xs);
     }
     let a = woven(new.slots[c].q.h3s.conn.ld, new.slots[c].addrs, u is Transmit, o, b, xs);
     lemma_woven_strip(new.slots[c].q.h3s.conn.ld, new.slots[c].addrs, u is Transmit, o, b, xs);
