@@ -2275,6 +2275,131 @@ pub fn put(t: Trie, key: &[u64; 9], i: usize, Tracked(bud): Tracked<&mut Budget>
     r
 }
 
+/// Chains the slot `m`, which no node is, before the free ones.
+fn release(lk: &mut Vec<u32>, m: usize, free: usize, Ghost(sh): Ghost<Sh>, Ghost(f): Ghost<Seq<int>>)
+    requires
+        rep(sh, old(lk)@),
+        chain(f, free as int, old(lk)@),
+        old(lk)@.len() == CAP,
+        m < CAP,
+        free <= CAP,
+        !ino(sh).contains(m as int),
+        !f.contains(m as int),
+    ensures
+        final(lk)@.len() == CAP,
+        rep(sh, final(lk)@),
+        chain(seq![m as int] + f, m as int, final(lk)@),
+{
+    proof {
+        lemma_pack(0, free as int, CAP as int);
+        assert(RADIX * RADIX == 170485249) by (compute_only);
+    }
+    let w = (free as u32) * RADIX + (CAP as u32);
+    let ghost lk0 = lk@;
+    lk.set(m, w);
+    proof {
+        let one = seq![m as int];
+        assert(framed(lk0, lk@, one)) by {
+            assert(one[0] == m);
+        }
+        lemma_other(sh, lk0, lk@, m as int);
+        assert forall|x: int| #[trigger] f.contains(x) implies !one.contains(x) by {
+            if one.contains(x) {
+                assert(x == m);
+            }
+        }
+        lemma_chain_framed(f, free as int, lk0, lk@, one);
+        assert((seq![m as int] + f).skip(1) =~= f);
+    }
+}
+
+/// The slots after one has moved from the tree to the free ones.
+proof fn lemma_freed(s: Seq<int>, at: int, f: Seq<int>, top: int)
+    requires
+        nd(s),
+        nd(f),
+        0 <= at < s.len(),
+        forall|x: int| 0 <= x < s.len() ==> 0 <= #[trigger] s[x] < top,
+        forall|x: int| 0 <= x < f.len() ==> 0 <= #[trigger] f[x] < top,
+        forall|x: int| #[trigger] f.contains(x) ==> !s.contains(x),
+    ensures
+        nd(s.remove(at)),
+        !s.remove(at).contains(s[at]),
+        !f.contains(s[at]),
+        nd(seq![s[at]] + f),
+        forall|x: int| 0 <= x < s.remove(at).len() ==> 0 <= #[trigger] s.remove(at)[x] < top,
+        forall|x: int| 0 <= x < (seq![s[at]] + f).len() ==> 0 <= #[trigger] (seq![s[at]] + f)[x] < top,
+        forall|x: int| #[trigger] (seq![s[at]] + f).contains(x) ==> !s.remove(at).contains(x),
+{
+    reveal(nd);
+    lemma_nd_remove(s, at);
+    let m = s[at];
+    let g = seq![m] + f;
+    let u = s.remove(at);
+    assert(s.contains(m));
+    assert(!f.contains(m));
+    assert forall|x: int| 0 <= x < u.len() implies 0 <= #[trigger] u[x] < top by {
+        let q = if x < at { x } else { x + 1 };
+        assert(u[x] == s[q]);
+    }
+    assert forall|x: int| 0 <= x < g.len() implies 0 <= #[trigger] g[x] < top by {
+        if x > 0 {
+            assert(g[x] == f[x - 1]);
+        }
+    }
+    assert forall|x: int, y: int| 0 <= x < y < g.len() implies #[trigger] g[x] != #[trigger] g[y] by {
+        assert(g[y] == f[y - 1]);
+        if x == 0 {
+            assert(f.contains(f[y - 1]));
+        } else {
+            assert(g[x] == f[x - 1]);
+        }
+    }
+    assert forall|x: int| #[trigger] g.contains(x) implies !u.contains(x) by {
+        let q = choose|q: int| 0 <= q < g.len() && g[q] == x;
+        if q > 0 {
+            assert(g[q] == f[q - 1]);
+            assert(f.contains(x));
+            if u.contains(x) {
+                lemma_remove_has(s, at, x);
+            }
+        }
+    }
+}
+
+/// The keys after the one at `at` has left.
+proof fn lemma_key_gone(s: Seq<int>, ks: Seq<[u64; 9]>, at: int, k: Seq<u64>)
+    requires
+        rising(s, ks),
+        0 <= at < s.len(),
+        ks[s[at]]@ == k,
+    ensures
+        rising(s.remove(at), ks),
+        s.remove(at).map_values(|m: int| ks[m]@) == s.map_values(|m: int| ks[m]@).remove(at),
+        !s.remove(at).map_values(|m: int| ks[m]@).contains(k),
+{
+    reveal(rising);
+    let u = s.remove(at);
+    assert forall|x: int, y: int| 0 <= x < y < u.len() implies lex(ks[#[trigger] u[x]]@, ks[#[trigger] u[y]]@) < 0 by {
+        let x0 = if x < at { x } else { x + 1 };
+        let y0 = if y < at { y } else { y + 1 };
+        assert(u[x] == s[x0] && u[y] == s[y0]);
+    }
+    let v = u.map_values(|m: int| ks[m]@);
+    assert(v =~= s.map_values(|m: int| ks[m]@).remove(at));
+    if v.contains(k) {
+        let x = choose|x: int| 0 <= x < v.len() && v[x] == k;
+        let x0 = if x < at { x } else { x + 1 };
+        assert(u[x] == s[x0]);
+        if x0 < at {
+            assert(lex(ks[s[x0]]@, ks[s[at]]@) < 0);
+        } else {
+            assert(lex(ks[s[at]]@, ks[s[x0]]@) < 0);
+        }
+        lemma_lex_eq(k, k);
+    }
+}
+
 /// Takes out the nine words `k`, held at place `at`.
 #[verifier::spinoff_prover]
 fn remove(t: Trie, k: &[u64; 9], Ghost(at): Ghost<int>, Tracked(bud): Tracked<&mut Budget>) -> (r: Trie)
@@ -2295,10 +2420,7 @@ fn remove(t: Trie, k: &[u64; 9], Ghost(at): Ghost<int>, Tracked(bud): Tracked<&m
         final(bud).asked() == old(bud).asked(),
         old(bud).n() - 342 <= final(bud).n() <= old(bud).n(),
 {
-    reveal(nd);
-    reveal(rising);
     let mut t = t;
-    let ghost t0 = t;
     let ghost s = ino(t.sh@);
     let ghost sh0 = t.sh@;
     let ghost f = t.fl@;
@@ -2306,92 +2428,25 @@ fn remove(t: Trie, k: &[u64; 9], Ghost(at): Ghost<int>, Tracked(bud): Tracked<&m
     proof {
         lemma_low(sh0);
         lemma_rising_nd(s, t.keys@);
-        lemma_nd_remove(s, at);
+        lemma_freed(s, at, f, t.top as int);
+        lemma_key_gone(s, t.keys@, at, k@);
+        assert(t.items()[at] == k@);
+        if f.len() > 0 {
+            assert(f.contains(f[0]));
+        }
     }
     let (m, root, Ghost(sh)) = unlink(&mut t.links, &t.keys, t.root, k, Ghost(sh0), Ghost(at), Tracked(bud));
-    let ghost lk1 = t.links@;
     proof {
         assert(s.contains(m as int));
         assert forall|x: int| #[trigger] f.contains(x) implies !s.contains(x) by {}
-        lemma_chain_framed(f, t.free as int, lk0, lk1, s);
-        lemma_pack(0, t.free as int, CAP as int);
-        assert(RADIX * RADIX == 170485249) by (compute_only);
-        assert(t.free <= CAP);
+        lemma_chain_framed(f, t.free as int, lk0, t.links@, s);
     }
-    // the freed slot chains to the free ones
-    let w = (t.free as u32) * RADIX + (CAP as u32);
-    t.links.set(m, w);
-    let ghost f2 = seq![m as int] + f;
-    proof {
-        let one = seq![m as int];
-        assert(framed(lk1, t.links@, one)) by {
-            assert(one[0] == m);
-        }
-        assert forall|x: int| #[trigger] ino(sh).contains(x) implies !one.contains(x) by {}
-        lemma_rep_framed(sh, lk1, t.links@, one);
-        assert(!f.contains(m as int));
-        assert forall|x: int| #[trigger] f.contains(x) implies !one.contains(x) by {}
-        lemma_chain_framed(f, t.free as int, lk1, t.links@, one);
-        assert(f2.skip(1) =~= f);
-    }
+    release(&mut t.links, m, t.free, Ghost(sh), Ghost(f));
     t.free = m;
-    t.fl = Ghost(f2);
+    t.fl = Ghost(seq![m as int] + f);
     t.root = root;
     t.sh = Ghost(sh);
     t.len = t.len - 1;
-    proof {
-        assert(chain(f2, t.free as int, t.links@));
-        assert forall|x: int| 0 <= x < ino(sh).len() implies 0 <= #[trigger] ino(sh)[x] < t.top by {
-            let q = if x < at { x } else { x + 1 };
-            assert(ino(sh)[x] == s[q]);
-        }
-        assert forall|x: int| 0 <= x < f2.len() implies 0 <= #[trigger] f2[x] < t.top by {
-            if x > 0 {
-                assert(f2[x] == f[x - 1]);
-            } else {
-                assert(s[at] == m);
-            }
-        }
-        assert forall|x: int, y: int| 0 <= x < y < f2.len() implies #[trigger] f2[x] != #[trigger] f2[y] by {
-            assert(f2[y] == f[y - 1]);
-            if x == 0 {
-                assert(f.contains(f[y - 1]));
-            } else {
-                assert(f2[x] == f[x - 1]);
-            }
-        }
-        assert forall|x: int| #[trigger] f2.contains(x) implies !ino(sh).contains(x) by {
-            let q = choose|q: int| 0 <= q < f2.len() && f2[q] == x;
-            if q > 0 {
-                assert(f2[q] == f[q - 1]);
-                assert(f.contains(x));
-                if ino(sh).contains(x) {
-                    lemma_remove_has(s, at, x);
-                }
-            }
-        }
-        assert(rising(ino(sh), t.keys@)) by {
-            assert forall|x: int, y: int| 0 <= x < y < ino(sh).len() implies lex(t.keys@[#[trigger] ino(sh)[x]]@, t.keys@[#[trigger] ino(sh)[y]]@) < 0 by {
-                let x0 = if x < at { x } else { x + 1 };
-                let y0 = if y < at { y } else { y + 1 };
-                assert(ino(sh)[x] == s[x0] && ino(sh)[y] == s[y0]);
-            }
-        }
-        assert(t.items() =~= t0.items().remove(at));
-        assert(t0.items()[at] == k@);
-        if t.items().contains(k@) {
-            let x = choose|x: int| 0 <= x < t.items().len() && t.items()[x] == k@;
-            let x0 = if x < at { x } else { x + 1 };
-            assert(t.items()[x] == t0.items()[x0]);
-            assert(t.keys@[s[x0]]@ == k@);
-            if x0 < at {
-                assert(lex(t.keys@[s[x0]]@, t.keys@[s[at]]@) < 0);
-            } else {
-                assert(lex(t.keys@[s[at]]@, t.keys@[s[x0]]@) < 0);
-            }
-            lemma_lex_eq(k@, k@);
-        }
-    }
     t
 }
 
