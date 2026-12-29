@@ -33,6 +33,7 @@ every history not marked proved.
 | A transport close of ours after a packet that did not end the connection, with an ACK frame that raised the probe timeout | left | the close is TLS's (`closed_by_tls` covers some), the AEAD limit's or a timer's; `gone_took` keeps only the least of the cuts |
 | The closing packet (ours found, or the client's CLOSE) not first of its datagram, itself and the later ones up to it without ACK frames (as an ACK packet before it in one datagram) | proved | `gone_lead::lemma_gone_led`, `closed_led`; `quictls::qsg::heard_lead` |
 | The same, the closing packet or one between carrying an ACK frame | left | the round trip after the first packet is not read off the call (`ackless_act`) |
+| Two packets of the closing (or failing) datagram each with an ACK frame: the first may declare persistent congestion, and the acts of an ended connection have no `Persist` | left (carryover `goneshut-persist`) | the server is right (RFC 9002 §5.2); `woven.rs` has to give ended units their recovery acts |
 | Bytes for TLS before that packet with no datagram since, the packet an Initial or a Handshake one (rows of `closed_by_packet` and `closed_led`) | proved | `gone_first::took_far`; `quictls::api_spec::qs_late::fed_then_app` (a packet taken after a call of TLS is a 1-RTT one) |
 | The same, the packet a 1-RTT one; and bytes for TLS before the packet of `closed_by_stop`, `closed_after`, `closed_held` | left | a pump calls TLS and then takes the 1-RTT packet kept; the three still ask `took_last` |
 | That packet asks us to retire connection IDs (`asks_retire`) | proved, no excuse at one address | retiring leaves no ID only with a second path (`ends::ended_in`, `gone_first::lemma_unstranded`); the closes above include these packets |
@@ -67,8 +68,7 @@ uses; `gone_lift::lemma_drop_side` will ask `gone_pn::few`, which `lemma_late_th
   the round trip has to be read off a call that ran TLS (`tls_rtt` reads only a call whose packets have none). Proved: the first
   opened packet of its datagram (not 1-RTT, not of the first datagram, retiring nothing), whatever packets follow it
   without such frames (`gone_lone::lone_last`, `gone_tls_lone::lemma_lone_call`, `quictls::qsg::heard_one::lemma_ran_first`).
-  Two packets with ACKs in one datagram are not provable as the statement stands: an ACK of the first may declare
-  persistent congestion, which sets `min_rtt`, and the acts of an ended connection have no `Persist` (RFC 9002 §5.2).
+  Two packets with ACKs in one datagram: carryover `goneshut-persist` (the table above).
 - The client's `max_ack_delay` is over 25 ms and no packet followed a datagram of the server's after it was read: the connection's first
   datagram, or a failure before the server sent anything. The server keeps the client's value once read (`peer_told`), so no change of it is
   needed; what is missing is that a first datagram's connection applied the parameters of an answer it then failed after.
