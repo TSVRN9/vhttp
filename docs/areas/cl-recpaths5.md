@@ -92,12 +92,17 @@ At `lemma_held_bare`: `quick.sh` on `shell/{gone_paths,gone_paths_took}` (seed 0
 
 ## The round-trip step (`shell/rtts_step.rs`)
 
-`rtts_step::lemma_rtts_step` gives `rtts_step` from `server_ok_run`, `tps_as` of the last view, `quiet_windows_upto` and
-`open_carried_upto` of the whole run, and `dg_left`. The road of a delivered datagram's packets (`roads_kept`) is read off
-`road_view` at the view before it. Open in `dg_left`, per datagram:
+`rtts_step::lemma_rtts_step` gives `rtts_step` from `server_ok_run`, `tps_as` of the last view, `open_carried_upto` of the whole run, and
+`dg_left`. The road of a delivered datagram's packets (`roads_kept`) is read off `road_view` at the view before it.
+
+That the acts before each of the datagram's packets have the connection where the acts before the datagram had it is proved
+(`calm_road::lemma_calm_road`) wherever the path they were on as it arrived had not failed validation already. Of the entries one
+`receive` adds only the last can be a 1-RTT packet (`quictls::pkts_run::lemma_receive_short`, all passes and the refeed; RFC 9000
+§12.2, RFC 9001 §5.7), and what the others and loss recovery do sends nothing, forgets no path and reads no clock.
+
+Open in `dg_left`, per datagram:
 - no answer is lost (`answers_kept`; `pkt_kept` of the 1-RTT packet);
-- the acts before each of its packets have the connection where the acts before the datagram had it (not shown: that the packets before
-  the last are not 1-RTT, and that no path's validation deadline passes at the datagram's own time);
-- `road_view`'s second case: a path the acts hold failed, whose timers the server has not run. `receive` is not shown to run them
-  first, so this is assumed to be the path the acts are on.
-`quiet_windows_upto`, `open_carried_upto` (new paths, pumps of a kept datagram) stay as in `cl-recpaths.md`.
+- the two cases of a validation whose deadline has passed by the datagram's time with the server's timer not yet served (row
+  `mm-path-late-expiry`): the acts before each packet keep the connection (`entry_left`'s first part), and a failed path that the
+  slot still sends on is the one the acts are on (`road_view`'s second case). The second is false of the server as it is.
+`open_carried_upto` (new paths, pumps of a kept datagram) stays as in `cl-recpaths.md`.
