@@ -475,4 +475,60 @@ pub proof fn lemma_loss_step(h: Seq<Ev>, a: Seq<Act>, r: LdRun, i: int, m: Map<P
     }
 }
 
+/// ... and through any step that detects, an acknowledgement's too, whose acts move no packet between the epochs: what it
+/// detects waits as the acts' record of it. Whether an acknowledgement confirms a path, and the step that renews its epoch with
+/// it, are what the caller says by `too_old` (row mm-rec-paths).
+pub proof fn lemma_detect_queue(h: Seq<Ev>, a: Seq<Act>, ys: Seq<Act>, r: LdRun, i: int, m: Map<PathId, Addr>)
+    requires
+        ld_ok(r),
+        0 <= i < r.steps.len(),
+        !(r.steps[i].act is Reset),
+        detects(r.at(i), r.steps[i].act).len() > 0,
+        takes(r.at(i), r.steps[i].act).len() == 0,
+        agrees(a, r, i),
+        queue_ok(h, a, r.at(i), m),
+        ys == step_acts(r.at(i), r.steps[i].act, r.steps[i].to, m),
+        forall|n: int| 0 <= n < detects(r.at(i), r.steps[i].act).len() ==> of_queue(h, a, r.at(i), m, #[trigger] detects(r.at(i), r.steps[i].act)[n]),
+        pkts(h, a + ys) == pkts(h, a),
+        forall|x: Pkt| #[trigger] too_old(h, a + ys, x) == too_old(h, a, x),
+        forall|q: PathId| #[trigger] r.at(i).v.cc.contains_key(q) ==> r.at(i + 1).v.cc.contains_key(q) && r.at(i + 1).v.cc[q].epoch == r.at(i).v.cc[q].epoch,
+    ensures
+        queue_ok(h, a + ys, r.at(i + 1), m),
+{
+    hide(too_old);
+    hide(pkts);
+    hide(is_acked);
+    let (s, act, t) = (r.at(i), r.steps[i].act, r.at(i + 1));
+    let w = waiting(s.v.backlog);
+    let w2 = waiting(t.v.backlog);
+    let d = detects(s, act);
+    lemma_fate_step(r, i);
+    lemma_fit(r, i);
+    quic::api_spec::ld_after::lemma_step_at(r, i);
+    assert forall|n: int| 0 <= n < d.len() implies m.contains_key(#[trigger] d[n].r.path) by {
+        assert(of_queue(h, a, s, m, d[n]));
+    }
+    lemma_step_batches(r, i, m);
+    assert(w2 =~= w + d) by {
+        assert(takes(s, act) + w2 =~= w2);
+    }
+    assert(ys =~= Seq::new(d.len(), |n: int| verdict(d[n], s.v.rtt))) by {
+        assert forall|k: quic::payload::PacketKind| #[trigger] space_kind(sp(k) as nat) == k by {}
+    }
+    lemma_told_detect(a, r, i, ys);
+    assert forall|n: int| 0 <= n < w2.len() && live(t.v, w2[n]) implies of_queue(h, a + ys, t, m, #[trigger] w2[n]) by {
+        let g = w2[n];
+        if n < w.len() {
+            assert(w[n] == g);
+            assert(of_queue(h, a, s, m, w[n]));
+        } else {
+            assert(d[n - w.len()] == g);
+            assert(of_queue(h, a, s, m, d[n - w.len()]));
+        }
+        assert(s.v.cc.contains_key(g.r.path));
+        let j = choose|j: int| 0 <= j < pkts(h, a).len() && (#[trigger] pkts(h, a)[j]).k == space_kind(g.space) && pkts(h, a)[j].counts && rec_at(g.r, pkts(h, a)[j], m) && pkts(h, a)[j].size as u64 == g.r.size && pkts(h, a)[j].probe == g.r.path_datagram && (g.r.epoch == s.v.cc[g.r.path].epoch) == !too_old(h, a, pkts(h, a)[j]);
+        assert(too_old(h, a + ys, pkts(h, a)[j]) == too_old(h, a, pkts(h, a)[j]));
+    }
+}
+
 } // verus!
