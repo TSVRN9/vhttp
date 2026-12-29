@@ -1491,6 +1491,7 @@ mod crates/shell/src/lib.rs pub flushed ;
 mod crates/shell/src/lib.rs pub handler ;
 mod crates/shell/src/lib.rs pub fed ;
 mod crates/shell/src/lib.rs pub fed_once ;
+mod crates/shell/src/lib.rs pub flags ;
 mod crates/shell/src/lib.rs pub tp_ids ;
 mod crates/shell/src/lib.rs pub story ;
 mod crates/shell/src/lib.rs pub strip ;
