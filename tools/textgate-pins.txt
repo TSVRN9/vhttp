@@ -1759,7 +1759,6 @@ mod crates/shell/src/master.rs pub recovery ;
 mod crates/shell/src/master.rs pub rests ;
 mod crates/shell/src/master.rs pub sent ;
 mod crates/shell/src/master.rs pub slept ;
-attr crates/shell/src/paths_cc.rs # ! [ cfg ( verus_keep_ghost ) ]
 ask crates/shell/src/refusal.rs CapVec
 ask crates/shell/src/server.rs Box
 mod crates/shell/src/units.rs pub(..) private {

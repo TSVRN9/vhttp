@@ -87,4 +87,4 @@ shell::lemma_paths_carried	view_all of every open slot at every view, waits for 
 shell::lemma_pump_step	waits for its caller: the walk that keeps each path's window at each view (row mm-rec-paths)
 shell::lemma_still_step	waits for its caller: the walk that keeps each path's window at each view (row mm-rec-paths)
 shell::lemma_loss_step	waits for its caller: the walk that keeps each path's window at each view (row mm-rec-paths)
-shell::lemma_quiet_loss_queue	waits for its caller: paths_q::lemma_loss_step at each loss pass of a unit that hears no datagram (row mm-rec-paths)
+shell::lemma_quiet_tabbed	waits for its caller: paths_q_weave::tabbed of a unit that hears no datagram (row mm-rec-paths)

@@ -22,7 +22,7 @@ use quic::api_spec::ld_fate::lemma_sents_grow;
 use quic::api_spec::ld_fold::{detects, Fate};
 use quic::api_spec::ld_run::after_acked;
 use crate::paths_win::win_all;
-use crate::recs::{flights, recorded, tied};
+use crate::recs::{flights, recorded, tied, Flown};
 use crate::slot_paths::addrs_apart;
 use crate::theorem::*;
 use crate::woven::*;
@@ -970,6 +970,90 @@ pub proof fn lemma_quiet_loss_queue(h: Seq<Ev>, b: Seq<Act>, t: Seq<Act>, r: LdR
         lemma_quiet_tab_at(h, b, t, r, o, j, m, k);
         assert(of_tab(h, b + t, k, s, m, n));
         lemma_queue_of_tab(h, b + t, r, j, m, k, n, d[n]);
+    }
+}
+
+/// `paths_q_weave::tabbed` of a unit that hears no datagram, at the beginnings `c` of its acts `f` that hold `b` and every packet sent by
+/// the step: the two conditions its `agrees(c, r, k)` does not give, without which `c` need not hold the packet of a record in flight.
+pub proof fn lemma_quiet_tabbed(h: Seq<Ev>, b: Seq<Act>, r: LdRun, o: int, m: Map<PathId, Addr>, f: Seq<Act>, fs: Seq<Flown>)
+    requires
+        ld_ok(r),
+        0 <= o <= r.steps.len(),
+        forall|v: int| o <= v < r.steps.len() ==> mild((#[trigger] r.steps[v]).act),
+        forall|v: int| o <= v < r.steps.len() ==> !((#[trigger] r.steps[v]).act is Acked),
+        addrs_apart(m),
+        tied(sents(r.steps), fs, m),
+        tied(sents(r.steps.take(o)), flights(h, b), m),
+        tail_of(f, b),
+        flights(h, f).is_prefix_of(fs),
+        apart_all(pkts(h, f)),
+        forall|k: PacketKind, x: int| 0 <= x < r.at(o).fl[sp(k)].len() ==> #[trigger] of_tab(h, b, k, r.at(o), m, x),
+    ensures
+        forall|k: int, c: Seq<Act>, n: int|
+            o <= k < r.steps.len() && b.is_prefix_of(c) && c.is_prefix_of(f) && sents(r.steps.take(k)).len() <= flights(h, c).len() && 0 <= n
+                < detects(r.at(k), r.steps[k].act).len() ==> #[trigger] of_queue(h, c, r.at(k), m, detects(r.at(k), r.steps[k].act)[n]),
+{
+    assert forall|k: int, c: Seq<Act>, n: int|
+        o <= k < r.steps.len() && b.is_prefix_of(c) && c.is_prefix_of(f) && sents(r.steps.take(k)).len() <= flights(h, c).len() && 0 <= n
+            < detects(r.at(k), r.steps[k].act).len() implies #[trigger] of_queue(h, c, r.at(k), m, detects(r.at(k), r.steps[k].act)[n]) by {
+        lemma_quiet_tabbed_at(h, b, r, o, m, f, fs, k, c);
+    }
+}
+
+#[verifier::spinoff_prover]
+proof fn lemma_quiet_tabbed_at(h: Seq<Ev>, b: Seq<Act>, r: LdRun, o: int, m: Map<PathId, Addr>, f: Seq<Act>, fs: Seq<Flown>, k: int, c: Seq<Act>)
+    requires
+        ld_ok(r),
+        0 <= o <= k < r.steps.len(),
+        forall|v: int| o <= v < r.steps.len() ==> mild((#[trigger] r.steps[v]).act),
+        !(r.steps[k].act is Acked),
+        addrs_apart(m),
+        tied(sents(r.steps), fs, m),
+        tied(sents(r.steps.take(o)), flights(h, b), m),
+        tail_of(f, b),
+        flights(h, f).is_prefix_of(fs),
+        apart_all(pkts(h, f)),
+        forall|q: PacketKind, x: int| 0 <= x < r.at(o).fl[sp(q)].len() ==> #[trigger] of_tab(h, b, q, r.at(o), m, x),
+        b.is_prefix_of(c),
+        c.is_prefix_of(f),
+        sents(r.steps.take(k)).len() <= flights(h, c).len(),
+    ensures
+        forall|n: int| 0 <= n < detects(r.at(k), r.steps[k].act).len() ==> of_queue(h, c, r.at(k), m, #[trigger] detects(r.at(k), r.steps[k].act)[n]),
+{
+    let act = r.steps[k].act;
+    if act is Lost || act is Evicted {
+        let u = c.skip(b.len() as int);
+        assert(b + u =~= c);
+        let t = choose|t: Seq<Act>| #[trigger] still_shut(t) && f == b + t;
+        assert(still_shut(u)) by {
+            assert forall|i: int| 0 <= i < u.len() implies !((#[trigger] u[i]) is Opened || u[i] is Dropped) by {
+                assert(u[i] == f.take(c.len() as int)[b.len() + i]);
+                assert(u[i] == t[i]);
+            }
+        }
+        let d = f.skip(c.len() as int);
+        assert(c + d =~= f);
+        lemma_cat_flights(h, c, d);
+        lemma_cat_pkts(h, c, d);
+        assert(apart_all(pkts(h, c))) by {
+            let (xs, ys) = (pkts(h, c), pkts(h, f));
+            assert forall|i: int, j: int| 0 <= i < j < xs.len() implies !((#[trigger] xs[i]).k == (#[trigger] xs[j]).k && xs[i].pn == xs[j].pn) by {
+                assert(xs[i] == ys[i] && xs[j] == ys[j]);
+            }
+        }
+        assert(sent_by(h, b, c, r, k, m)) by {
+            assert forall|n: int| flights(h, b).len() <= n < sents(r.steps.take(k)).len() implies recorded(#[trigger] sents(r.steps.take(k))[n], flights(h, c)[n], m) by {
+                lemma_sents_grow(r.steps, k, r.steps.len() as int);
+                assert(r.steps.take(r.steps.len() as int) =~= r.steps);
+                assert(sents(r.steps).take(sents(r.steps.take(k)).len() as int)[n] == sents(r.steps)[n]);
+                assert(flights(h, c)[n] == flights(h, f)[n]);
+                assert(flights(h, f)[n] == fs.take(flights(h, f).len() as int)[n]);
+                reveal(tied);
+            }
+        }
+        lemma_quiet_loss_queue(h, b, u, r, o, k, m);
+    } else {
+        assert(detects(r.at(k), act) =~= Seq::<Fate>::empty());
     }
 }
 
