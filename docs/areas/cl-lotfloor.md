@@ -14,3 +14,9 @@ space alone: what a discardable lot showed is told at once (`told_front`).
    the step that pushes, so `ld_floor::floors` must say it of every step.
 2. `judged_at` at each `Sent` act within a unit's woven acts, not only at views.
 3. With cl-lotarm's second arm of `lost_together`: take `persists_counted` out of `act_ok::window_left`.
+
+## Checked at this head
+Modules changed and their direct users on seeds 0-4 (dev) and seed 0 (quick.sh); cargo test of quic, quictls and shell and ct-check
+before three proofs were split, then `persist_discard` and ct-check again. `scripts/rfc-quantity.sh` is red on the digest of
+`quictls::api_spec::qs_ensures::allowed_qs_tp_err` (quictls changed on phase-cl-persist: `qs_step`, `qsg::went`, a `lost_right`
+ensures): the merge re-reviews its vouches. No crate was run whole. rlimit-seeds, mutants and acceptance have not run.
