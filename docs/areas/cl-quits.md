@@ -95,3 +95,8 @@ of a path is waited three times `conn_chal_pto` of the connection before the uni
 (only two visibilities changed there) on seeds 0-4; `quick.sh` whole on seed 0, quic and quictls pass, shell has no verification error
 but `paths_pumped::lemma_pg_of`, a module not edited here, is at 9.71M of 8M (whether quic's new postcondition adds to it was not
 measured); 587 tests; textgate, stub, deps, gates-wired, escape and carryovers.
+
+2026-12-29, third step: a datagram sent leaves `conn_chal_pto` of every path as it was. A send keeps the active path (`tx_frame`), only
+numbers and sends, so no estimator takes a sample (`lemma_dry_backlog`), and the room made before it keeps each smoothed value and
+variation. quic's poll step says it (`conn_chal_kept`), and `chal_wait::lemma_wait_sends` gives it for every send of a turn while the
+connection is open.

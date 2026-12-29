@@ -351,6 +351,36 @@ pub proof fn lemma_feds_transmit(old: SpecQuicServer, now: u64, new: SpecQuicSer
     (m.h3s.conn, dg)
 }
 
+/// A datagram sent on a connection still open leaves what the next one's challenge is waited by (RFC 9000 §8.2.4).
+#[verifier::spinoff_prover]
+pub proof fn lemma_transmit_wait(old: SpecQuicServer, now: u64, new: SpecQuicServer, p: PathId, out: Seq<u8>)
+    requires
+        transmit_step(old, now, new, Some(p), out),
+        new.h3s.conn.v_phase_spec() is Open,
+    ensures
+        quic::api_spec::conn_paths::conn_chal_kept(old.h3s.conn, new.h3s.conn),
+        old.h3s.conn.v_phase_spec() is Open,
+{
+    reveal(transmit_step);
+    let i = qs_updated(old, now, true);
+    let m = choose|m: SpecQuicServer| #[trigger] qs_aead_close(i, m, now) && qs_tx_kp(m, now, new, Some(p), out);
+    reveal(qs_tx_kp);
+    let dg = choose|dg: Option<SpecOutDatagram>| #[trigger] h3s_step_transmit(m.h3s, new.h3s, now, dg) && dg is Some && (dg matches Some(x) ==> p == x.path);
+    reveal(h3s_step_transmit);
+    lemma_fed_poll(m.h3s.conn, new.h3s.conn, now, dg);
+    assert(m.h3s.conn.v_phase_spec() is Open);
+    // No close was due: it would have left the connection closing.
+    assert(m == i) by {
+        if qs_close_due(i, now) && i.h3s.conn.v_phase_spec() is Open {
+            assert(quic::api_spec::p9c::closed_with(i.h3s.conn, m.h3s.conn, false, quic::codes::AEAD_LIMIT_REACHED));
+        }
+    }
+    assert(i.h3s == old.h3s);
+    assert(quic::api_spec::conn_paths::conn_paths_sent(m.h3s.conn, new.h3s.conn, dg)) by {
+        reveal(conn_step_poll_transmit);
+    }
+}
+
 pub proof fn lemma_feds_timeout(old: SpecQuicServer, now: u64, rand: Seq<u8>, new: SpecQuicServer, ev: Seq<AppEvent>)
     requires
         timeout_step(old, now, rand, new, ev),

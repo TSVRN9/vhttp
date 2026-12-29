@@ -11,6 +11,8 @@ use crate::woven::{marks_in, whole_of};
 use crate::woven::{join, moved, put, run_acts, stop, weave, woven};
 use quic::api_spec::ld_run::LdRun;
 use quic::route::ConnId;
+#[cfg(verus_keep_ghost)]
+use quictls::api_spec::qs_view::SpecQuicServer;
 use crate::home::lemma_mute_push;
 use crate::lives::*;
 use crate::master::*;
@@ -275,6 +277,28 @@ pub proof fn lemma_wait_unit(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Se
     lemma_unit_flat(h, cfg, ls, run, units, i, c);
     let j = led_of(run, units, i).0.who[c];
     lemma_wait_flat(h, cfg, ls[j], whole_of(run, units, i)[j], whole_of(run, units, i + 1)[j], run[i].slots[c].q.h3s.conn, run[i].slots[c].addrs, n, p, now);
+}
+
+/// Every datagram of a turn's sends waits by the same (RFC 9000 §8.2.4): before send `m` of a transmit unit, the connection's
+/// `conn_chal_pto` of a path it held is that of the slot before the unit.
+pub proof fn lemma_wait_sends(old: SpecServer, c: ConnId, now: u64, new: SpecServer, chain: Seq<SpecQuicServer>, paths: Seq<PathId>, m: int, q: PathId)
+    requires
+        sends_chain(old, c, now, new, chain, paths),
+        0 <= m <= new.hist.len() - old.hist.len(),
+        chain[m].h3s.conn.v_phase_spec() is Open,
+        old.slots[c].q.h3s.conn.paths.paths.has(q),
+    ensures
+        chain[m].h3s.conn.paths.paths.has(q),
+        conn_chal_pto(chain[m].h3s.conn, q) == conn_chal_pto(old.slots[c].q.h3s.conn, q),
+    decreases m,
+{
+    assert(chain[0] == old.slots[c].q);
+    if m > 0 {
+        let p = m - 1;
+        assert(sent_at(new.hist, old.hist.len() as int, old.slots[c], now, paths, chain, p));
+        quictls::qsg::feds::lemma_transmit_wait(chain[p], now, chain[p + 1], paths[p], ev_data(new.hist[old.hist.len() as int + p]));
+        lemma_wait_sends(old, c, now, new, chain, paths, p, q);
+    }
 }
 
 } // verus!
