@@ -135,6 +135,14 @@ which differs by one verifier attribute). Later commits add docs and `road_units
   reset candidate ensure the paths unchanged.
 - `road_held::lemma_born_road`: a connection's first unit gives `road_view` at the view after it.
 
+## Road step, units that change no path (`shell/road_units.rs`)
+
+`quiet` / `calm` acts keep `road_view`; recovery's (`lemma_run_calm`) and HTTP/3's (`lemma_said_calm`) are calm. Proved of a Slot,
+Part, Deferred or Dropped unit (`lemma_road_shell`), and of a Timer that leaves the path (`lemma_road_said`, which asks that the road be
+unchanged). Left of road_step here: Transmit (its sent challenges, the open row below) and a Timer that fails the path.
+Checked at f4b1aba5b: `quick.sh shell/{road_units,road_held,road_upto}` seeds 0-4, `rtts_step` seed 0, `cargo test --workspace`, textgate,
+comment_gate. proof-callers is red on `lemma_held_bare`, `lemma_paths_took`, `lemma_rtts_step`, four stale lines and MAX_UNCALLED.
+
 ## Open row: an answer got before its challenge was sent
 
 `master::challenged(.., answered = true)` asks only that a PATH_RESPONSE with the challenge's bytes is among `frames_in(a)`, earlier
