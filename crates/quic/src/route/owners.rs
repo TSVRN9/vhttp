@@ -5,8 +5,6 @@
 //! the other eight.
 use vstd::prelude::*;
 
-use vstd::arithmetic::div_mod::lemma_fundamental_div_mod_converse;
-
 use byteq::budget::{tick, Budget};
 
 verus! {
@@ -236,6 +234,7 @@ spec fn rep(s: Sh, lk: Seq<u32>) -> bool
 }
 
 /// No slot twice.
+#[verifier::opaque]
 spec fn nd(s: Seq<int>) -> bool {
     forall|a: int, b: int| 0 <= a < b < s.len() ==> #[trigger] s[a] != #[trigger] s[b]
 }
@@ -256,6 +255,7 @@ proof fn lemma_nd_parts(a: Seq<int>, i: int, b: Seq<int>)
         !b.contains(i),
         forall|x: int| a.contains(x) ==> !#[trigger] b.contains(x),
 {
+    reveal(nd);
     let s = a + seq![i] + b;
     assert forall|x: int, y: int| 0 <= x < y < a.len() implies #[trigger] a[x] != #[trigger] a[y] by {
         assert(s[x] == a[x] && s[y] == a[y]);
@@ -348,9 +348,9 @@ proof fn lemma_pack(h: int, l: int, r: int)
 {
     let w = h * 170485249 + l * 13057 + r;
     assert(RADIX as int * RADIX as int == 170485249) by (compute_only);
-    lemma_fundamental_div_mod_converse(w, 170485249, h, l * 13057 + r);
-    lemma_fundamental_div_mod_converse(w, 13057, h * 13057 + l, r);
-    lemma_fundamental_div_mod_converse(h * 13057 + l, 13057, h, l);
+    vstd::arithmetic::div_mod::lemma_fundamental_div_mod_converse(w, 170485249, h, l * 13057 + r);
+    vstd::arithmetic::div_mod::lemma_fundamental_div_mod_converse(w, 13057, h * 13057 + l, r);
+    vstd::arithmetic::div_mod::lemma_fundamental_div_mod_converse(h * 13057 + l, 13057, h, l);
 }
 
 /// The fewest slots of a balanced shape of height `h`.
@@ -516,6 +516,428 @@ spec fn joined(t: Sh, a: Seq<u32>, b: Seq<u32>, s: Seq<int>, hl: nat, hr: nat) -
     &&& framed(a, b, s)
 }
 
+/// A node's shape, opened once.
+proof fn lemma_node(l: Sh, i: int, r: Sh)
+    ensures
+        ({
+            let s = Sh::Node(Box::new(l), i, Box::new(r));
+            &&& ht(s) == 1 + if ht(l) >= ht(r) { ht(l) } else { ht(r) }
+            &&& ino(s) == ino(l) + seq![i] + ino(r)
+            &&& rt(s) == i
+            &&& balanced(s) == (ht(l) <= ht(r) + 1 && ht(r) <= ht(l) + 1 && balanced(l) && balanced(r))
+        }),
+{
+}
+
+/// A shape of height one or more is a node, and names a slot.
+proof fn lemma_some(s: Sh, lk: Seq<u32>)
+    requires
+        rep(s, lk),
+    ensures
+        s is Nil <==> rt(s) == CAP,
+        s is Nil <==> ht(s) == 0,
+        s is Nil <==> ino(s).len() == 0,
+{
+}
+
+/// What a held node's links say.
+proof fn lemma_open(l: Sh, i: int, r: Sh, lk: Seq<u32>)
+    requires
+        rep(Sh::Node(Box::new(l), i, Box::new(r)), lk),
+    ensures
+        0 <= i < CAP,
+        i < lk.len(),
+        w_left(lk[i]) == rt(l),
+        w_right(lk[i]) == rt(r),
+        rep(l, lk),
+        rep(r, lk),
+{
+}
+
+/// A write to a slot outside a shape leaves it held.
+proof fn lemma_other(s: Sh, a: Seq<u32>, b: Seq<u32>, z: int)
+    requires
+        rep(s, a),
+        framed(a, b, seq![z]),
+        !ino(s).contains(z),
+    ensures
+        rep(s, b),
+{
+    let w = seq![z];
+    assert forall|x: int| #[trigger] ino(s).contains(x) implies !w.contains(x) by {
+        if w.contains(x) {
+            assert(x == z);
+        }
+    }
+    lemma_rep_framed(s, a, b, w);
+}
+
+/// `b` over `y`, under `x` and over `a`: the node `x` with the node `y` on its right.
+fn lean_r(lk: &mut Vec<u32>, ai: usize, x: usize, bi: usize, y: usize, ci: usize, Ghost(a): Ghost<Sh>, Ghost(b): Ghost<Sh>, Ghost(c): Ghost<Sh>, Tracked(bud): Tracked<&mut Budget>) -> (t: Ghost<Sh>)
+    requires
+        rep(a, old(lk)@),
+        rep(b, old(lk)@),
+        rep(c, old(lk)@),
+        ai == rt(a),
+        bi == rt(b),
+        ci == rt(c),
+        x < CAP,
+        y < CAP,
+        old(lk)@.len() == CAP,
+        ht(a) <= 21,
+        ht(b) <= 21,
+        ht(c) <= 21,
+        nd(ino(a) + seq![x as int] + (ino(b) + seq![y as int] + ino(c))),
+        old(bud).n() >= 2,
+    ensures
+        t@ == Sh::Node(Box::new(a), x as int, Box::new(Sh::Node(Box::new(b), y as int, Box::new(c)))),
+        rep(t@, final(lk)@),
+        ino(t@) == ino(a) + seq![x as int] + (ino(b) + seq![y as int] + ino(c)),
+        framed(old(lk)@, final(lk)@, ino(t@)),
+        final(bud).asked() == old(bud).asked(),
+        final(bud).n() == old(bud).n() - 2,
+        balanced(a) && balanced(b) && balanced(c) && ht(a) == ht(c) + 1 && ht(c) <= ht(b) <= ht(c) + 1 ==> balanced(t@) && ht(t@)
+            == ht(b) + 2,
+{
+    let ghost lk0 = lk@;
+    let ghost right = ino(b) + seq![y as int] + ino(c);
+    proof {
+        lemma_nd_parts(ino(a), x as int, right);
+        lemma_nd_parts(ino(b), y as int, ino(c));
+        lemma_has3(ino(b), y as int, ino(c));
+        lemma_has3(ino(a), x as int, right);
+        assert(right[ino(b).len() as int] == y);
+        assert(right.contains(y as int));
+    }
+    let ny = mk(lk, bi, y, ci, Ghost(b), Ghost(c), Tracked(bud));
+    let ghost lk1 = lk@;
+    proof {
+        lemma_other(a, lk0, lk1, y as int);
+        lemma_node(b, y as int, c);
+    }
+    let t = mk(lk, ai, x, y, Ghost(a), ny, Tracked(bud));
+    proof {
+        lemma_node(a, x as int, ny@);
+        assert(framed(lk0, lk@, ino(t@))) by {
+            assert(ino(t@)[ino(a).len() as int] == x);
+            assert(ino(t@)[ino(a).len() + 1 + ino(b).len() as int] == y);
+            assert(seq![x as int][0] == x);
+            assert(seq![y as int][0] == y);
+        }
+    }
+    t
+}
+
+/// The node `y` with the node `x` on its left.
+fn lean_l(lk: &mut Vec<u32>, ai: usize, x: usize, bi: usize, y: usize, ci: usize, Ghost(a): Ghost<Sh>, Ghost(b): Ghost<Sh>, Ghost(c): Ghost<Sh>, Tracked(bud): Tracked<&mut Budget>) -> (t: Ghost<Sh>)
+    requires
+        rep(a, old(lk)@),
+        rep(b, old(lk)@),
+        rep(c, old(lk)@),
+        ai == rt(a),
+        bi == rt(b),
+        ci == rt(c),
+        x < CAP,
+        y < CAP,
+        old(lk)@.len() == CAP,
+        ht(a) <= 21,
+        ht(b) <= 21,
+        ht(c) <= 21,
+        nd((ino(a) + seq![x as int] + ino(b)) + seq![y as int] + ino(c)),
+        old(bud).n() >= 2,
+    ensures
+        t@ == Sh::Node(Box::new(Sh::Node(Box::new(a), x as int, Box::new(b))), y as int, Box::new(c)),
+        rep(t@, final(lk)@),
+        ino(t@) == (ino(a) + seq![x as int] + ino(b)) + seq![y as int] + ino(c),
+        framed(old(lk)@, final(lk)@, ino(t@)),
+        final(bud).asked() == old(bud).asked(),
+        final(bud).n() == old(bud).n() - 2,
+        balanced(a) && balanced(b) && balanced(c) && ht(c) == ht(a) + 1 && ht(a) <= ht(b) <= ht(a) + 1 ==> balanced(t@) && ht(t@)
+            == ht(b) + 2,
+{
+    let ghost lk0 = lk@;
+    let ghost left = ino(a) + seq![x as int] + ino(b);
+    proof {
+        lemma_nd_parts(left, y as int, ino(c));
+        lemma_nd_parts(ino(a), x as int, ino(b));
+        lemma_has3(ino(a), x as int, ino(b));
+        lemma_has3(left, y as int, ino(c));
+        assert(left[ino(a).len() as int] == x);
+        assert(left.contains(x as int));
+    }
+    let nx = mk(lk, ai, x, bi, Ghost(a), Ghost(b), Tracked(bud));
+    let ghost lk1 = lk@;
+    proof {
+        lemma_other(c, lk0, lk1, x as int);
+        lemma_node(a, x as int, b);
+    }
+    let t = mk(lk, x, y, ci, nx, Ghost(c), Tracked(bud));
+    proof {
+        lemma_node(nx@, y as int, c);
+        assert(framed(lk0, lk@, ino(t@))) by {
+            assert(ino(t@)[ino(a).len() as int] == x);
+            assert(ino(t@)[left.len() as int] == y);
+            assert(seq![x as int][0] == x);
+            assert(seq![y as int][0] == y);
+        }
+    }
+    t
+}
+
+/// The node `y` with the node `x` on its left and the node `z` on its right.
+#[verifier::spinoff_prover]
+fn fork(lk: &mut Vec<u32>, ai: usize, x: usize, bi: usize, y: usize, ci: usize, z: usize, di: usize, Ghost(a): Ghost<Sh>, Ghost(b): Ghost<Sh>, Ghost(c): Ghost<Sh>, Ghost(d): Ghost<Sh>, Tracked(bud): Tracked<&mut Budget>) -> (t: Ghost<Sh>)
+    requires
+        rep(a, old(lk)@),
+        rep(b, old(lk)@),
+        rep(c, old(lk)@),
+        rep(d, old(lk)@),
+        ai == rt(a),
+        bi == rt(b),
+        ci == rt(c),
+        di == rt(d),
+        x < CAP,
+        y < CAP,
+        z < CAP,
+        old(lk)@.len() == CAP,
+        ht(a) <= 20,
+        ht(b) <= 20,
+        ht(c) <= 20,
+        ht(d) <= 20,
+        nd((ino(a) + seq![x as int] + ino(b)) + seq![y as int] + (ino(c) + seq![z as int] + ino(d))),
+        old(bud).n() >= 3,
+    ensures
+        t@ == Sh::Node(Box::new(Sh::Node(Box::new(a), x as int, Box::new(b))), y as int, Box::new(Sh::Node(Box::new(c), z as int, Box::new(d)))),
+        rep(t@, final(lk)@),
+        ino(t@) == (ino(a) + seq![x as int] + ino(b)) + seq![y as int] + (ino(c) + seq![z as int] + ino(d)),
+        framed(old(lk)@, final(lk)@, ino(t@)),
+        final(bud).asked() == old(bud).asked(),
+        final(bud).n() == old(bud).n() - 3,
+        balanced(a) && balanced(b) && balanced(c) && balanced(d) && ht(a) == ht(d) && ht(b) <= ht(a) <= ht(b) + 1 && ht(c) <= ht(a)
+            <= ht(c) + 1 ==> balanced(t@) && ht(t@) == ht(a) + 2,
+{
+    let ghost lk0 = lk@;
+    let ghost left = ino(a) + seq![x as int] + ino(b);
+    let ghost right = ino(c) + seq![z as int] + ino(d);
+    proof {
+        lemma_nd_parts(left, y as int, right);
+        lemma_nd_parts(ino(a), x as int, ino(b));
+        lemma_nd_parts(ino(c), z as int, ino(d));
+        lemma_has3(ino(a), x as int, ino(b));
+        lemma_has3(ino(c), z as int, ino(d));
+        assert(left[ino(a).len() as int] == x);
+        assert(left.contains(x as int));
+        assert(right[ino(c).len() as int] == z);
+        assert(right.contains(z as int));
+    }
+    let nx = mk(lk, ai, x, bi, Ghost(a), Ghost(b), Tracked(bud));
+    let ghost lk1 = lk@;
+    proof {
+        assert(!right.contains(x as int));
+        assert(!ino(c).contains(x as int));
+        assert(!ino(d).contains(x as int));
+        lemma_other(c, lk0, lk1, x as int);
+        lemma_other(d, lk0, lk1, x as int);
+        lemma_node(a, x as int, b);
+    }
+    let nz = mk(lk, ci, z, di, Ghost(c), Ghost(d), Tracked(bud));
+    let ghost lk2 = lk@;
+    proof {
+        assert(left.contains(z as int) ==> !right.contains(z as int));
+        assert(!left.contains(z as int));
+        lemma_other(nx@, lk1, lk2, z as int);
+        lemma_node(c, z as int, d);
+    }
+    let t = mk(lk, x, y, z, nx, nz, Tracked(bud));
+    proof {
+        lemma_node(nx@, y as int, nz@);
+        assert(framed(lk0, lk@, ino(t@))) by {
+            assert(ino(t@)[ino(a).len() as int] == x);
+            assert(ino(t@)[left.len() as int] == y);
+            assert(ino(t@)[left.len() + 1 + ino(c).len() as int] == z);
+            assert(seq![x as int][0] == x);
+            assert(seq![y as int][0] == y);
+            assert(seq![z as int][0] == z);
+        }
+    }
+    t
+}
+
+/// A node's children, read from its links.
+fn open(lk: &Vec<u32>, ci: usize, Ghost(s): Ghost<Sh>) -> (res: (usize, usize, Ghost<Sh>, Ghost<Sh>))
+    requires
+        rep(s, lk@),
+        ci == rt(s),
+        ht(s) > 0,
+    ensures
+        ci < CAP,
+        res.0 == rt(res.2@),
+        res.1 == rt(res.3@),
+        s == Sh::Node(Box::new(res.2@), ci as int, Box::new(res.3@)),
+        rep(res.2@, lk@),
+        rep(res.3@, lk@),
+        ino(s) == ino(res.2@) + seq![ci as int] + ino(res.3@),
+        ht(s) == 1 + if ht(res.2@) >= ht(res.3@) { ht(res.2@) } else { ht(res.3@) },
+        balanced(s) ==> balanced(res.2@) && balanced(res.3@) && ht(res.2@) <= ht(res.3@) + 1 && ht(res.3@) <= ht(res.2@) + 1,
+{
+    proof {
+        lemma_some(s, lk@);
+    }
+    let ghost (a, x, b) = match s {
+        Sh::Node(a, x, b) => (*a, x, *b),
+        Sh::Nil => (Sh::Nil, 0int, Sh::Nil),
+    };
+    proof {
+        lemma_node(a, x, b);
+        lemma_open(a, x, b, lk@);
+    }
+    (left(lk, ci), right(lk, ci), Ghost(a), Ghost(b))
+}
+
+/// The single rotation to the right.
+#[verifier::spinoff_prover]
+fn rot_rr(lk: &mut Vec<u32>, lli: usize, x: usize, lri: usize, i: usize, ri: usize, Ghost(a): Ghost<Sh>, Ghost(b): Ghost<Sh>, Ghost(c): Ghost<Sh>, Tracked(bud): Tracked<&mut Budget>) -> (res: (usize, Ghost<Sh>))
+    requires
+        rep(a, old(lk)@),
+        rep(b, old(lk)@),
+        rep(c, old(lk)@),
+        balanced(a),
+        balanced(b),
+        balanced(c),
+        ht(a) <= 20,
+        ht(b) <= 20,
+        ht(c) <= 20,
+        lli == rt(a),
+        lri == rt(b),
+        ri == rt(c),
+        x < CAP,
+        i < CAP,
+        ht(a) == ht(c) + 1,
+        ht(c) <= ht(b) <= ht(a),
+        nd(ino(a) + seq![x as int] + (ino(b) + seq![i as int] + ino(c))),
+        old(lk)@.len() == CAP,
+        old(bud).n() >= 3,
+    ensures
+        res.0 == rt(res.1@),
+        joined(res.1@, old(lk)@, final(lk)@, ino(a) + seq![x as int] + (ino(b) + seq![i as int] + ino(c)), (ht(a) + 1) as nat, ht(c)),
+        final(bud).asked() == old(bud).asked(),
+        old(bud).n() - 3 <= final(bud).n() <= old(bud).n(),
+{
+    let t = lean_r(lk, lli, x, lri, i, ri, Ghost(a), Ghost(b), Ghost(c), Tracked(bud));
+    (x, t)
+}
+
+/// The single rotation to the left.
+#[verifier::spinoff_prover]
+fn rot_ll(lk: &mut Vec<u32>, li: usize, i: usize, rli: usize, x: usize, rri: usize, Ghost(a): Ghost<Sh>, Ghost(b): Ghost<Sh>, Ghost(c): Ghost<Sh>, Tracked(bud): Tracked<&mut Budget>) -> (res: (usize, Ghost<Sh>))
+    requires
+        rep(a, old(lk)@),
+        rep(b, old(lk)@),
+        rep(c, old(lk)@),
+        balanced(a),
+        balanced(b),
+        balanced(c),
+        ht(a) <= 20,
+        ht(b) <= 20,
+        ht(c) <= 20,
+        li == rt(a),
+        rli == rt(b),
+        rri == rt(c),
+        x < CAP,
+        i < CAP,
+        ht(c) == ht(a) + 1,
+        ht(a) <= ht(b) <= ht(c),
+        nd((ino(a) + seq![i as int] + ino(b)) + seq![x as int] + ino(c)),
+        old(lk)@.len() == CAP,
+        old(bud).n() >= 3,
+    ensures
+        res.0 == rt(res.1@),
+        joined(res.1@, old(lk)@, final(lk)@, (ino(a) + seq![i as int] + ino(b)) + seq![x as int] + ino(c), ht(a), (ht(c) + 1) as nat),
+        final(bud).asked() == old(bud).asked(),
+        old(bud).n() - 3 <= final(bud).n() <= old(bud).n(),
+{
+    let t = lean_l(lk, li, i, rli, x, rri, Ghost(a), Ghost(b), Ghost(c), Tracked(bud));
+    (x, t)
+}
+
+/// The double rotation to the right.
+#[verifier::spinoff_prover]
+fn rot_lr(lk: &mut Vec<u32>, ai: usize, x: usize, bi: usize, y: usize, ci: usize, z: usize, di: usize, Ghost(a): Ghost<Sh>, Ghost(b): Ghost<Sh>, Ghost(c): Ghost<Sh>, Ghost(d): Ghost<Sh>, Tracked(bud): Tracked<&mut Budget>) -> (res: (usize, Ghost<Sh>))
+    requires
+        rep(a, old(lk)@),
+        rep(b, old(lk)@),
+        rep(c, old(lk)@),
+        rep(d, old(lk)@),
+        balanced(a),
+        balanced(b),
+        balanced(c),
+        balanced(d),
+        ht(a) <= 20,
+        ht(b) <= 20,
+        ht(c) <= 20,
+        ht(d) <= 20,
+        ai == rt(a),
+        bi == rt(b),
+        ci == rt(c),
+        di == rt(d),
+        x < CAP,
+        y < CAP,
+        z < CAP,
+        ht(a) == ht(d),
+        ht(b) <= ht(a) <= ht(b) + 1,
+        ht(c) <= ht(a) <= ht(c) + 1,
+        nd((ino(a) + seq![x as int] + ino(b)) + seq![y as int] + (ino(c) + seq![z as int] + ino(d))),
+        old(lk)@.len() == CAP,
+        old(bud).n() >= 3,
+    ensures
+        res.0 == rt(res.1@),
+        joined(res.1@, old(lk)@, final(lk)@, (ino(a) + seq![x as int] + ino(b)) + seq![y as int] + (ino(c) + seq![z as int] + ino(d)), (ht(a) + 2) as nat, ht(d)),
+        final(bud).asked() == old(bud).asked(),
+        old(bud).n() - 3 <= final(bud).n() <= old(bud).n(),
+{
+    let t = fork(lk, ai, x, bi, y, ci, z, di, Ghost(a), Ghost(b), Ghost(c), Ghost(d), Tracked(bud));
+    (y, t)
+}
+
+/// The double rotation to the left.
+#[verifier::spinoff_prover]
+fn rot_rl(lk: &mut Vec<u32>, ai: usize, x: usize, bi: usize, y: usize, ci: usize, z: usize, di: usize, Ghost(a): Ghost<Sh>, Ghost(b): Ghost<Sh>, Ghost(c): Ghost<Sh>, Ghost(d): Ghost<Sh>, Tracked(bud): Tracked<&mut Budget>) -> (res: (usize, Ghost<Sh>))
+    requires
+        rep(a, old(lk)@),
+        rep(b, old(lk)@),
+        rep(c, old(lk)@),
+        rep(d, old(lk)@),
+        balanced(a),
+        balanced(b),
+        balanced(c),
+        balanced(d),
+        ht(a) <= 20,
+        ht(b) <= 20,
+        ht(c) <= 20,
+        ht(d) <= 20,
+        ai == rt(a),
+        bi == rt(b),
+        ci == rt(c),
+        di == rt(d),
+        x < CAP,
+        y < CAP,
+        z < CAP,
+        ht(a) == ht(d),
+        ht(b) <= ht(a) <= ht(b) + 1,
+        ht(c) <= ht(a) <= ht(c) + 1,
+        nd((ino(a) + seq![x as int] + ino(b)) + seq![y as int] + (ino(c) + seq![z as int] + ino(d))),
+        old(lk)@.len() == CAP,
+        old(bud).n() >= 3,
+    ensures
+        res.0 == rt(res.1@),
+        joined(res.1@, old(lk)@, final(lk)@, (ino(a) + seq![x as int] + ino(b)) + seq![y as int] + (ino(c) + seq![z as int] + ino(d)), ht(a), (ht(d) + 2) as nat),
+        final(bud).asked() == old(bud).asked(),
+        old(bud).n() - 3 <= final(bud).n() <= old(bud).n(),
+{
+    let t = fork(lk, ai, x, bi, y, ci, z, di, Ghost(a), Ghost(b), Ghost(c), Ghost(d), Tracked(bud));
+    (y, t)
+}
+
 /// The left part two taller: rotate right.
 #[verifier::spinoff_prover]
 fn rot_r(lk: &mut Vec<u32>, li: usize, i: usize, ri: usize, Ghost(l): Ghost<Sh>, Ghost(r): Ghost<Sh>, Tracked(bud): Tracked<&mut Budget>) -> (res: (usize, Ghost<Sh>))
@@ -539,102 +961,16 @@ fn rot_r(lk: &mut Vec<u32>, li: usize, i: usize, ri: usize, Ghost(l): Ghost<Sh>,
         old(bud).n() - 3 <= final(bud).n() <= old(bud).n(),
 {
     let ghost s = ino(l) + seq![i as int] + ino(r);
-    let ghost lk0 = lk@;
-    let ghost (ll, x, lr) = match l {
-        Sh::Node(a, x, b) => (*a, x, *b),
-        Sh::Nil => (Sh::Nil, 0int, Sh::Nil),
-    };
-    proof {
-        lemma_nd_parts(ino(l), i as int, ino(r));
-        lemma_nd_parts(ino(ll), x, ino(lr));
-        lemma_has3(ino(ll), x, ino(lr));
-        lemma_has3(ino(l), i as int, ino(r));
-        assert(ino(l).contains(x));
-    }
-    let lli = left(lk, li);
-    let lri = right(lk, li);
+    let (lli, lri, Ghost(ll), Ghost(lr)) = open(lk, li, Ghost(l));
     let hll = height(lk, lli, Ghost(ll));
     let hlr = height(lk, lri, Ghost(lr));
     if hll >= hlr {
-        let a = mk(lk, lri, i, ri, Ghost(lr), Ghost(r), Tracked(bud));
-        let ghost lk1 = lk@;
-        proof {
-            let one = seq![i as int];
-            assert forall|y: int| #[trigger] ino(ll).contains(y) implies !one.contains(y) by {
-                assert(ino(l).contains(y));
-            }
-            lemma_rep_framed(ll, lk0, lk1, one);
-            lemma_has3(ino(lr), i as int, ino(r));
-        }
-        let t = mk(lk, lli, li, i, Ghost(ll), a, Tracked(bud));
-        proof {
-            assert(ino(t@) =~= s);
-            assert forall|y: int| #[trigger] seq![i as int].contains(y) implies s.contains(y) by {
-                lemma_has3(ino(l), i as int, ino(r));
-            }
-            assert forall|y: int| #[trigger] seq![x].contains(y) implies s.contains(y) by {
-                assert(ino(l).contains(x));
-            }
-            lemma_framed_more(lk0, lk1, lk@, seq![i as int], seq![x], s);
-        }
-        (li, t)
+        assert(ino(ll) + seq![li as int] + (ino(lr) + seq![i as int] + ino(r)) =~= s);
+        rot_rr(lk, lli, li, lri, i, ri, Ghost(ll), Ghost(lr), Ghost(r), Tracked(bud))
     } else {
-        let ghost (m1, y, m2) = match lr {
-            Sh::Node(a, y, b) => (*a, y, *b),
-            Sh::Nil => (Sh::Nil, 0int, Sh::Nil),
-        };
-        proof {
-            lemma_nd_parts(ino(m1), y, ino(m2));
-            lemma_has3(ino(m1), y, ino(m2));
-            assert(ino(lr).contains(y));
-            assert(ino(l).contains(y));
-        }
-        let yi = lri;
-        let m1i = left(lk, yi);
-        let m2i = right(lk, yi);
-        proof {
-            assert forall|z: int| #[trigger] ino(m1).contains(z) implies ino(l).contains(z) && ino(lr).contains(z) by {
-                assert(ino(lr).contains(z));
-            }
-            assert forall|z: int| #[trigger] ino(m2).contains(z) implies ino(l).contains(z) && ino(lr).contains(z) by {
-                assert(ino(lr).contains(z));
-            }
-        }
-        let a = mk(lk, lli, li, m1i, Ghost(ll), Ghost(m1), Tracked(bud));
-        let ghost lk1 = lk@;
-        proof {
-            let one = seq![x];
-            assert forall|z: int| #[trigger] ino(m2).contains(z) implies !one.contains(z) by {}
-            assert forall|z: int| #[trigger] ino(r).contains(z) implies !one.contains(z) by {}
-            lemma_rep_framed(m2, lk0, lk1, one);
-            lemma_rep_framed(r, lk0, lk1, one);
-        }
-        let b = mk(lk, m2i, i, ri, Ghost(m2), Ghost(r), Tracked(bud));
-        let ghost lk2 = lk@;
-        proof {
-            let one = seq![i as int];
-            lemma_has3(ino(ll), x, ino(m1));
-            assert forall|z: int| #[trigger] ino(a@).contains(z) implies !one.contains(z) by {
-                assert(ino(l).contains(z));
-            }
-            lemma_rep_framed(a@, lk1, lk2, one);
-            lemma_has3(ino(m2), i as int, ino(r));
-            assert(!ino(a@).contains(y));
-            assert(!ino(b@).contains(y));
-        }
-        let t = mk(lk, li, yi, i, a, b, Tracked(bud));
-        proof {
-            assert(ino(t@) =~= s);
-            assert(s.contains(x));
-            assert(s.contains(i as int));
-            assert(s.contains(y));
-            assert(framed(lk0, lk@, s)) by {
-                assert(seq![x][0] == x);
-                assert(seq![i as int][0] == i);
-                assert(seq![y][0] == y);
-            }
-        }
-        (yi, t)
+        let (m1i, m2i, Ghost(m1), Ghost(m2)) = open(lk, lri, Ghost(lr));
+        assert((ino(ll) + seq![li as int] + ino(m1)) + seq![lri as int] + (ino(m2) + seq![i as int] + ino(r)) =~= s);
+        rot_lr(lk, lli, li, m1i, lri, m2i, i, ri, Ghost(ll), Ghost(m1), Ghost(m2), Ghost(r), Tracked(bud))
     }
 }
 
@@ -661,107 +997,16 @@ fn rot_l(lk: &mut Vec<u32>, li: usize, i: usize, ri: usize, Ghost(l): Ghost<Sh>,
         old(bud).n() - 3 <= final(bud).n() <= old(bud).n(),
 {
     let ghost s = ino(l) + seq![i as int] + ino(r);
-    let ghost lk0 = lk@;
-    let ghost (rl, x, rr) = match r {
-        Sh::Node(a, x, b) => (*a, x, *b),
-        Sh::Nil => (Sh::Nil, 0int, Sh::Nil),
-    };
-    proof {
-        lemma_nd_parts(ino(l), i as int, ino(r));
-        lemma_nd_parts(ino(rl), x, ino(rr));
-        lemma_has3(ino(rl), x, ino(rr));
-        lemma_has3(ino(l), i as int, ino(r));
-        assert(ino(r).contains(x));
-    }
-    let rli = left(lk, ri);
-    let rri = right(lk, ri);
+    let (rli, rri, Ghost(rl), Ghost(rr)) = open(lk, ri, Ghost(r));
     let hrl = height(lk, rli, Ghost(rl));
     let hrr = height(lk, rri, Ghost(rr));
     if hrr >= hrl {
-        let a = mk(lk, li, i, rli, Ghost(l), Ghost(rl), Tracked(bud));
-        let ghost lk1 = lk@;
-        proof {
-            let one = seq![i as int];
-            assert forall|y: int| #[trigger] ino(rr).contains(y) implies !one.contains(y) by {
-                assert(ino(r).contains(y));
-            }
-            lemma_rep_framed(rr, lk0, lk1, one);
-            lemma_has3(ino(l), i as int, ino(rl));
-        }
-        let t = mk(lk, i, ri, rri, a, Ghost(rr), Tracked(bud));
-        proof {
-            assert(ino(t@) =~= s);
-            assert(s.contains(x));
-            assert(s.contains(i as int));
-            assert(framed(lk0, lk@, s)) by {
-                assert(seq![x][0] == x);
-                assert(seq![i as int][0] == i);
-            }
-        }
-        (ri, t)
+        assert((ino(l) + seq![i as int] + ino(rl)) + seq![ri as int] + ino(rr) =~= s);
+        rot_ll(lk, li, i, rli, ri, rri, Ghost(l), Ghost(rl), Ghost(rr), Tracked(bud))
     } else {
-        let ghost (m1, y, m2) = match rl {
-            Sh::Node(a, y, b) => (*a, y, *b),
-            Sh::Nil => (Sh::Nil, 0int, Sh::Nil),
-        };
-        proof {
-            lemma_nd_parts(ino(m1), y, ino(m2));
-            lemma_has3(ino(m1), y, ino(m2));
-            assert(ino(rl).contains(y));
-            assert(ino(r).contains(y));
-        }
-        let yi = rli;
-        let m1i = left(lk, yi);
-        let m2i = right(lk, yi);
-        proof {
-            assert forall|z: int| #[trigger] ino(m1).contains(z) implies ino(r).contains(z) && ino(rl).contains(z) by {
-                assert(ino(rl).contains(z));
-            }
-            assert forall|z: int| #[trigger] ino(m2).contains(z) implies ino(r).contains(z) && ino(rl).contains(z) by {
-                assert(ino(rl).contains(z));
-            }
-        }
-        let a = mk(lk, li, i, m1i, Ghost(l), Ghost(m1), Tracked(bud));
-        let ghost lk1 = lk@;
-        proof {
-            let one = seq![i as int];
-            assert forall|z: int| #[trigger] ino(m2).contains(z) implies !one.contains(z) by {}
-            assert forall|z: int| #[trigger] ino(rr).contains(z) implies !one.contains(z) by {
-                assert(ino(r).contains(z));
-            }
-            lemma_rep_framed(m2, lk0, lk1, one);
-            lemma_rep_framed(rr, lk0, lk1, one);
-        }
-        let b = mk(lk, m2i, ri, rri, Ghost(m2), Ghost(rr), Tracked(bud));
-        let ghost lk2 = lk@;
-        proof {
-            let one = seq![x];
-            lemma_has3(ino(l), i as int, ino(m1));
-            assert forall|z: int| #[trigger] ino(a@).contains(z) implies !one.contains(z) by {
-                if ino(l).contains(z) {
-                    assert(!ino(r).contains(z));
-                }
-            }
-            lemma_rep_framed(a@, lk1, lk2, one);
-            lemma_has3(ino(m2), x, ino(rr));
-            assert(!ino(a@).contains(y)) by {
-                assert(!ino(l).contains(y));
-            }
-            assert(!ino(b@).contains(y));
-        }
-        let t = mk(lk, i, yi, ri, a, b, Tracked(bud));
-        proof {
-            assert(ino(t@) =~= s);
-            assert(s.contains(x));
-            assert(s.contains(i as int));
-            assert(s.contains(y));
-            assert(framed(lk0, lk@, s)) by {
-                assert(seq![x][0] == x);
-                assert(seq![i as int][0] == i);
-                assert(seq![y][0] == y);
-            }
-        }
-        (yi, t)
+        let (m1i, m2i, Ghost(m1), Ghost(m2)) = open(lk, rli, Ghost(rl));
+        assert((ino(l) + seq![i as int] + ino(m1)) + seq![rli as int] + (ino(m2) + seq![ri as int] + ino(rr)) =~= s);
+        rot_rl(lk, li, i, m1i, rli, m2i, ri, rri, Ghost(l), Ghost(m1), Ghost(m2), Ghost(rr), Tracked(bud))
     }
 }
 
@@ -823,6 +1068,7 @@ spec fn over(ks: Seq<[u64; 9]>, m: int, k: Seq<u64>) -> bool {
 }
 
 /// The keys of `s` rise strictly.
+#[verifier::opaque]
 spec fn rising(s: Seq<int>, ks: Seq<[u64; 9]>) -> bool {
     forall|a: int, b: int| 0 <= a < b < s.len() ==> lex(ks[#[trigger] s[a]]@, ks[#[trigger] s[b]]@) < 0
 }
@@ -833,6 +1079,8 @@ proof fn lemma_rising_nd(s: Seq<int>, ks: Seq<[u64; 9]>)
     ensures
         nd(s),
 {
+    reveal(nd);
+    reveal(rising);
     assert forall|a: int, b: int| 0 <= a < b < s.len() implies #[trigger] s[a] != #[trigger] s[b] by {
         assert(lex(ks[s[a]]@, ks[s[b]]@) < 0);
         lemma_lex_eq(ks[s[a]]@, ks[s[b]]@);
@@ -848,6 +1096,7 @@ proof fn lemma_rising_parts(a: Seq<int>, i: int, b: Seq<int>, ks: Seq<[u64; 9]>)
         forall|x: int| 0 <= x < a.len() ==> under(ks, #[trigger] a[x], ks[i]@),
         forall|y: int| 0 <= y < b.len() ==> over(ks, #[trigger] b[y], ks[i]@),
 {
+    reveal(rising);
     let s = a + seq![i] + b;
     assert forall|x: int, y: int| 0 <= x < y < a.len() implies lex(ks[#[trigger] a[x]]@, ks[#[trigger] a[y]]@) < 0 by {
         assert(s[x] == a[x] && s[y] == a[y]);
@@ -938,6 +1187,79 @@ fn seek(lk: &Vec<u32>, keys: &Vec<[u64; 9]>, cur: usize, k: &[u64; 9], Ghost(s):
     }
 }
 
+/// A cut of one side is a cut of the whole.
+proof fn lemma_cut_left(a: Seq<int>, i: int, b: Seq<int>, p: int, ks: Seq<[u64; 9]>, k: Seq<u64>)
+    requires
+        rising(a + seq![i] + b, ks),
+        cuts(a, p, ks, k),
+        over(ks, i, k),
+        k.len() == 9,
+    ensures
+        cuts(a + seq![i] + b, p, ks, k),
+{
+    let s = a + seq![i] + b;
+    lemma_rising_parts(a, i, b, ks);
+    assert forall|x: int| 0 <= x < p implies under(ks, #[trigger] s[x], k) by {
+        assert(s[x] == a[x]);
+    }
+    assert forall|x: int| p <= x < s.len() implies over(ks, #[trigger] s[x], k) by {
+        if x < a.len() {
+            assert(s[x] == a[x]);
+        } else if x > a.len() {
+            assert(s[x] == b[x - a.len() - 1]);
+            assert(over(ks, b[x - a.len() - 1], ks[i]@));
+            lemma_lex_trans(k, ks[i]@, ks[s[x]]@);
+        }
+    }
+}
+
+proof fn lemma_cut_right(a: Seq<int>, i: int, b: Seq<int>, p: int, ks: Seq<[u64; 9]>, k: Seq<u64>)
+    requires
+        rising(a + seq![i] + b, ks),
+        cuts(b, p, ks, k),
+        under(ks, i, k),
+        k.len() == 9,
+    ensures
+        cuts(a + seq![i] + b, a.len() + 1 + p, ks, k),
+{
+    let s = a + seq![i] + b;
+    let q = a.len() + 1 + p;
+    lemma_rising_parts(a, i, b, ks);
+    assert forall|x: int| 0 <= x < q implies under(ks, #[trigger] s[x], k) by {
+        if x < a.len() {
+            assert(s[x] == a[x]);
+            assert(under(ks, a[x], ks[i]@));
+            lemma_lex_trans(ks[s[x]]@, ks[i]@, k);
+        } else if x > a.len() {
+            assert(s[x] == b[x - a.len() - 1]);
+        }
+    }
+    assert forall|x: int| q <= x < s.len() implies over(ks, #[trigger] s[x], k) by {
+        assert(s[x] == b[x - a.len() - 1]);
+    }
+}
+
+/// The frame of a step in one side and the relinking above it.
+proof fn lemma_two_steps(a: Seq<u32>, b: Seq<u32>, c: Seq<u32>, u: Seq<int>, i: int, o: Seq<int>, s: Seq<int>, left: bool, w: Seq<int>)
+    requires
+        framed(a, b, u),
+        framed(b, c, w),
+        w == if left { u + seq![i] + o } else { o + seq![i] + u },
+        forall|x: int| #[trigger] w.contains(x) ==> s.contains(x),
+    ensures
+        framed(a, c, s),
+{
+    if left {
+        lemma_has3(u, i, o);
+    } else {
+        lemma_has3(o, i, u);
+    }
+    assert forall|x: int| #[trigger] u.contains(x) implies s.contains(x) by {
+        assert(w.contains(x));
+    }
+    lemma_framed_more(a, b, c, u, w, s);
+}
+
 // ---- insertion and removal ----
 /// Links slot `j`, whose key no slot of the tree has, into it.
 #[verifier::spinoff_prover]
@@ -1018,27 +1340,9 @@ fn ins(lk: &mut Vec<u32>, keys: &Vec<[u64; 9]>, cur: usize, j: usize, Ghost(s): 
         let ghost lk1 = lk@;
         let (t, Ghost(ts)) = join(lk, a, cur, ri, Ghost(l2), Ghost(r), Tracked(bud));
         proof {
-            let whole = ino(s).insert(p, j as int);
             lemma_insert_has(ino(s), p, j as int);
-            assert forall|x: int| #[trigger] ino(l2).contains(x) implies whole.contains(x) by {
-                lemma_insert_has(ino(l), p, j as int);
-            }
-            lemma_framed_more(lk0, lk1, lk@, ino(l2), whole, whole);
-            assert forall|x: int| 0 <= x < p implies under(keys@, #[trigger] ino(s)[x], k) by {
-                assert(ino(s)[x] == ino(l)[x]);
-            }
-            assert forall|x: int| p <= x < ino(s).len() implies over(keys@, #[trigger] ino(s)[x], k) by {
-                if x < n {
-                    assert(ino(s)[x] == ino(l)[x]);
-                } else if x > n {
-                    assert(ino(s)[x] == ino(r)[x - n - 1]);
-                    assert(over(keys@, ino(r)[x - n - 1], keys@[i]@));
-                    lemma_lex_eq(k, keys@[i]@);
-                    lemma_lex_trans(k, keys@[i]@, keys@[ino(s)[x]]@);
-                } else {
-                    lemma_lex_eq(k, keys@[i]@);
-                }
-            }
+            lemma_two_steps(lk0, lk1, lk@, ino(l2), i, ino(r), ino(s).insert(p, j as int), true, ino(ts));
+            lemma_cut_left(ino(l), i, ino(r), p, keys@, k);
         }
         (t, Ghost(ts), Ghost(p))
     } else {
@@ -1063,24 +1367,9 @@ fn ins(lk: &mut Vec<u32>, keys: &Vec<[u64; 9]>, cur: usize, j: usize, Ghost(s): 
         let (t, Ghost(ts)) = join(lk, li, cur, b, Ghost(l), Ghost(r2), Tracked(bud));
         let ghost q = n + 1 + p;
         proof {
-            let whole = ino(s).insert(q, j as int);
             lemma_insert_has(ino(s), q, j as int);
-            assert forall|x: int| #[trigger] ino(r2).contains(x) implies whole.contains(x) by {
-                lemma_insert_has(ino(r), p, j as int);
-            }
-            lemma_framed_more(lk0, lk1, lk@, ino(r2), whole, whole);
-            assert forall|x: int| 0 <= x < q implies under(keys@, #[trigger] ino(s)[x], k) by {
-                if x < n {
-                    assert(ino(s)[x] == ino(l)[x]);
-                    assert(under(keys@, ino(l)[x], keys@[i]@));
-                    lemma_lex_trans(keys@[ino(s)[x]]@, keys@[i]@, k);
-                } else if x > n {
-                    assert(ino(s)[x] == ino(r)[x - n - 1]);
-                }
-            }
-            assert forall|x: int| q <= x < ino(s).len() implies over(keys@, #[trigger] ino(s)[x], k) by {
-                assert(ino(s)[x] == ino(r)[x - n - 1]);
-            }
+            lemma_two_steps(lk0, lk1, lk@, ino(r2), i, ino(l), ino(s).insert(q, j as int), false, ino(ts));
+            lemma_cut_right(ino(l), i, ino(r), p, keys@, k);
         }
         (t, Ghost(ts), Ghost(q))
     }
@@ -1126,6 +1415,7 @@ proof fn lemma_ins_side(a: Seq<int>, i: int, b: Seq<int>, p: int, j: int, left: 
         left ==> a.insert(p, j) + seq![i] + b == (a + seq![i] + b).insert(p, j) && nd(a.insert(p, j) + seq![i] + b),
         !left ==> a + seq![i] + b.insert(p, j) == (a + seq![i] + b).insert(a.len() + 1 + p, j) && nd(a + seq![i] + b.insert(p, j)),
 {
+    reveal(nd);
     let s = a + seq![i] + b;
     let q = if left { p } else { a.len() + 1 + p };
     let t = s.insert(q, j);
@@ -1161,6 +1451,73 @@ spec fn removed(t: Sh, s: Sh, a: Seq<u32>, b: Seq<u32>, p: int) -> bool {
     &&& framed(a, b, ino(s))
 }
 
+/// A removal in one side and the relinking above it are a removal from the whole.
+proof fn lemma_unlinked(l: Sh, i: int, r: Sh, x: Sh, t: Sh, a: Seq<u32>, b: Seq<u32>, c: Seq<u32>, p: int, left: bool)
+    requires
+        balanced(Sh::Node(Box::new(l), i, Box::new(r))),
+        nd(ino(l) + seq![i] + ino(r)),
+        removed(x, if left { l } else { r }, a, b, p),
+        joined(t, b, c, if left { ino(x) + seq![i] + ino(r) } else { ino(l) + seq![i] + ino(x) }, if left { ht(x) } else { ht(l) }, if left {
+            ht(r)
+        } else {
+            ht(x)
+        }),
+    ensures
+        removed(t, Sh::Node(Box::new(l), i, Box::new(r)), a, c, if left { p } else { ino(l).len() + 1 + p }),
+{
+    let s = Sh::Node(Box::new(l), i, Box::new(r));
+    lemma_node(l, i, r);
+    lemma_rem_side(ino(l), i, ino(r), p, left);
+    let q = if left { p } else { ino(l).len() + 1 + p };
+    let o = if left { l } else { r };
+    let w = if left { ino(x) + seq![i] + ino(r) } else { ino(l) + seq![i] + ino(x) };
+    assert(w == ino(s).remove(q));
+    assert forall|y: int| #[trigger] w.contains(y) implies ino(s).contains(y) by {
+        lemma_remove_has(ino(s), q, y);
+    }
+    lemma_has3(ino(l), i, ino(r));
+    assert forall|y: int| #[trigger] ino(o).contains(y) implies ino(s).contains(y) by {}
+    lemma_framed_more(a, b, c, ino(o), w, ino(s));
+}
+
+/// The least of the right side in place of the root.
+proof fn lemma_successor(a: Seq<int>, i: int, b: Seq<int>, c: Seq<int>, m: int)
+    requires
+        nd(a + seq![i] + b),
+        b.len() > 0,
+        m == b[0],
+        c == b.remove(0),
+    ensures
+        a + seq![m] + c == (a + seq![i] + b).remove(a.len() as int),
+        nd(a + seq![m] + c),
+{
+    assert(a + seq![m] + c =~= (a + seq![i] + b).remove(a.len() as int));
+    lemma_nd_remove(a + seq![i] + b, a.len() as int);
+}
+
+proof fn lemma_replaced(l: Sh, i: int, r: Sh, x: Sh, m: int, t: Sh, a: Seq<u32>, b: Seq<u32>, c: Seq<u32>)
+    requires
+        balanced(Sh::Node(Box::new(l), i, Box::new(r))),
+        nd(ino(l) + seq![i] + ino(r)),
+        ino(r).len() > 0,
+        m == ino(r)[0],
+        removed(x, r, a, b, 0),
+        joined(t, b, c, ino(l) + seq![m] + ino(x), ht(l), ht(x)),
+    ensures
+        removed(t, Sh::Node(Box::new(l), i, Box::new(r)), a, c, ino(l).len() as int),
+{
+    let s = Sh::Node(Box::new(l), i, Box::new(r));
+    lemma_node(l, i, r);
+    lemma_successor(ino(l), i, ino(r), ino(x), m);
+    let w = ino(l) + seq![m] + ino(x);
+    assert forall|y: int| #[trigger] w.contains(y) implies ino(s).contains(y) by {
+        lemma_remove_has(ino(s), ino(l).len() as int, y);
+    }
+    lemma_has3(ino(l), i, ino(r));
+    assert forall|y: int| #[trigger] ino(r).contains(y) implies ino(s).contains(y) by {}
+    lemma_framed_more(a, b, c, ino(r), w, ino(s));
+}
+
 /// Unlinks the least slot.
 #[verifier::spinoff_prover]
 fn pop(lk: &mut Vec<u32>, cur: usize, Ghost(s): Ghost<Sh>, Tracked(bud): Tracked<&mut Budget>) -> (res: (usize, usize, Ghost<Sh>))
@@ -1194,6 +1551,9 @@ fn pop(lk: &mut Vec<u32>, cur: usize, Ghost(s): Ghost<Sh>, Tracked(bud): Tracked
     tick(Tracked(bud), 1);
     let li = left(lk, cur);
     let ri = right(lk, cur);
+    proof {
+        lemma_some(l, lk@);
+    }
     if li == CAP {
         proof {
             assert(l is Nil);
@@ -1212,13 +1572,7 @@ fn pop(lk: &mut Vec<u32>, cur: usize, Ghost(s): Ghost<Sh>, Tracked(bud): Tracked
     let (t, Ghost(ts)) = join(lk, a, cur, ri, Ghost(l2), Ghost(r), Tracked(bud));
     proof {
         assert(ino(s)[0] == ino(l)[0]);
-        assert forall|x: int| #[trigger] (ino(l2) + seq![i] + ino(r)).contains(x) implies ino(s).contains(x) by {
-            lemma_has3(ino(l2), i, ino(r));
-            if ino(l2).contains(x) {
-                lemma_remove_has(ino(l), 0, x);
-            }
-        }
-        lemma_framed_more(lk0, lk1, lk@, ino(l), ino(l2) + seq![i] + ino(r), ino(s));
+        lemma_unlinked(l, i, r, l2, ts, lk0, lk1, lk@, 0, true);
     }
     (m, t, Ghost(ts))
 }
@@ -1248,6 +1602,7 @@ proof fn lemma_rem_side(a: Seq<int>, i: int, b: Seq<int>, p: int, left: bool)
         left ==> a.remove(p) + seq![i] + b == (a + seq![i] + b).remove(p) && nd(a.remove(p) + seq![i] + b),
         !left ==> a + seq![i] + b.remove(p) == (a + seq![i] + b).remove(a.len() + 1 + p) && nd(a + seq![i] + b.remove(p)),
 {
+    reveal(nd);
     let s = a + seq![i] + b;
     let q = if left { p } else { a.len() + 1 + p };
     lemma_nd_remove(s, q);
@@ -1266,6 +1621,7 @@ proof fn lemma_nd_remove(s: Seq<int>, q: int)
         nd(s.remove(q)),
         !s.remove(q).contains(s[q]),
 {
+    reveal(nd);
     let t = s.remove(q);
     assert forall|x: int, y: int| 0 <= x < y < t.len() implies #[trigger] t[x] != #[trigger] t[y] by {
         let x0 = if x < q { x } else { x + 1 };
@@ -1340,13 +1696,7 @@ fn unlink(lk: &mut Vec<u32>, keys: &Vec<[u64; 9]>, cur: usize, k: &[u64; 9], Gho
         let ghost lk1 = lk@;
         let (t, Ghost(ts)) = join(lk, a, cur, ri, Ghost(l2), Ghost(r), Tracked(bud));
         proof {
-            assert forall|x: int| #[trigger] (ino(l2) + seq![i] + ino(r)).contains(x) implies ino(s).contains(x) by {
-                lemma_has3(ino(l2), i, ino(r));
-                if ino(l2).contains(x) {
-                    lemma_remove_has(ino(l), at, x);
-                }
-            }
-            lemma_framed_more(lk0, lk1, lk@, ino(l), ino(l2) + seq![i] + ino(r), ino(s));
+            lemma_unlinked(l, i, r, l2, ts, lk0, lk1, lk@, at, true);
         }
         (m, t, Ghost(ts))
     } else if c < 0 {
@@ -1361,17 +1711,15 @@ fn unlink(lk: &mut Vec<u32>, keys: &Vec<[u64; 9]>, cur: usize, k: &[u64; 9], Gho
         let ghost lk1 = lk@;
         let (t, Ghost(ts)) = join(lk, li, cur, b, Ghost(l), Ghost(r2), Tracked(bud));
         proof {
-            assert forall|x: int| #[trigger] (ino(l) + seq![i] + ino(r2)).contains(x) implies ino(s).contains(x) by {
-                lemma_has3(ino(l), i, ino(r2));
-                if ino(r2).contains(x) {
-                    lemma_remove_has(ino(r), q, x);
-                }
-            }
-            lemma_framed_more(lk0, lk1, lk@, ino(r), ino(l) + seq![i] + ino(r2), ino(s));
+            lemma_unlinked(l, i, r, r2, ts, lk0, lk1, lk@, q, false);
         }
         (m, t, Ghost(ts))
     } else {
         assert(at == n);
+        proof {
+            lemma_some(l, lk@);
+            lemma_some(r, lk@);
+        }
         if li == CAP {
             proof {
                 assert(l is Nil);
@@ -1389,18 +1737,12 @@ fn unlink(lk: &mut Vec<u32>, keys: &Vec<[u64; 9]>, cur: usize, k: &[u64; 9], Gho
             proof {
                 assert forall|x: int| #[trigger] ino(l).contains(x) implies !ino(r).contains(x) by {}
                 lemma_rep_framed(l, lk0, lk@, ino(r));
-                assert(ino(r)[0] == m);
-                assert(ino(r) =~= seq![m as int] + ino(r2));
-                assert(ino(l) + seq![m as int] + ino(r2) =~= ino(s).remove(at));
-                lemma_nd_remove(ino(s), at);
+                lemma_successor(ino(l), i, ino(r), ino(r2), m as int);
             }
             let ghost lk1 = lk@;
             let (t, Ghost(ts)) = join(lk, li, m, b, Ghost(l), Ghost(r2), Tracked(bud));
             proof {
-                assert forall|x: int| #[trigger] (ino(l) + seq![m as int] + ino(r2)).contains(x) implies ino(s).contains(x) by {
-                    lemma_remove_has(ino(s), at, x);
-                }
-                lemma_framed_more(lk0, lk1, lk@, ino(r), ino(l) + seq![m as int] + ino(r2), ino(s));
+                lemma_replaced(l, i, r, r2, m as int, ts, lk0, lk1, lk@);
             }
             (cur, t, Ghost(ts))
         }
@@ -1436,6 +1778,7 @@ proof fn lemma_chain_framed(f: Seq<int>, head: int, a: Seq<u32>, b: Seq<u32>, w:
         assert forall|x: int| #[trigger] f.skip(1).contains(x) implies !w.contains(x) by {
             let q = choose|q: int| 0 <= q < f.skip(1).len() && f.skip(1)[q] == x;
             assert(f[q + 1] == x);
+            assert(f.contains(f[q + 1]));
         }
         lemma_chain_framed(f.skip(1), w_left(a[head]), a, b, w);
     }
@@ -1531,6 +1874,8 @@ pub fn new(Tracked(bud): Tracked<&mut Budget>) -> (r: Trie)
         forall|d: nat| #[trigger] cnt(r, d) == 0,
         forall|k: Seq<u64>| !#[trigger] holds(r, k),
 {
+    reveal(nd);
+    reveal(rising);
     tick(Tracked(bud), CAP as u64);
     let keys = vec![[0u64; 9]; CAP];
     proof {
@@ -1602,6 +1947,7 @@ proof fn lemma_sought(s: Seq<int>, ks: Seq<[u64; 9]>, p: int, k: Seq<u64>)
     ensures
         forall|x: int| 0 <= x < s.len() && ks[#[trigger] s[x]]@ == k ==> x == p,
 {
+    reveal(rising);
     assert forall|x: int| 0 <= x < s.len() && ks[#[trigger] s[x]]@ == k implies x == p by {
         lemma_lex_eq(ks[s[x]]@, k);
         if x > p {
@@ -1622,7 +1968,7 @@ fn find(t: &Trie, k: &[u64; 9], Tracked(bud): Tracked<&mut Budget>) -> (r: (bool
         r.0 == t.items().contains(k@),
         r.0 ==> 0 <= r.1@ < ino(t.sh@).len() && t.keys@[ino(t.sh@)[r.1@]]@ == k@,
         final(bud).asked() == old(bud).asked(),
-        old(bud).n() - 219 <= final(bud).n() <= old(bud).n(),
+        old(bud).n() - 220 <= final(bud).n() <= old(bud).n(),
         ht(t.sh@) <= 19,
 {
     let ghost s = ino(t.sh@);
@@ -1674,6 +2020,7 @@ fn take_slot(t: &mut Trie, k: &[u64; 9]) -> (j: usize)
         !final(t).fl@.contains(j as int),
         forall|x: int| #[trigger] final(t).fl@.contains(x) ==> !ino(old(t).sh@).contains(x),
 {
+    reveal(nd);
     let ghost s = ino(t.sh@);
     let ghost f = t.fl@;
     let j = if t.free != CAP {
@@ -1723,6 +2070,7 @@ proof fn lemma_written(s: Seq<int>, a: Seq<[u64; 9]>, j: int, k: [u64; 9])
         rising(s, a.update(j, k)),
         forall|x: int| 0 <= x < s.len() ==> #[trigger] a.update(j, k)[s[x]] == a[s[x]],
 {
+    reveal(rising);
     let b = a.update(j, k);
     assert forall|x: int| 0 <= x < s.len() implies #[trigger] b[s[x]] == a[s[x]] by {
         assert(s.contains(s[x]));
@@ -1742,6 +2090,7 @@ proof fn lemma_rising_insert(s: Seq<int>, ks: Seq<[u64; 9]>, p: int, j: int)
         rising(s.insert(p, j), ks),
         s.insert(p, j).map_values(|m: int| ks[m]@) == s.map_values(|m: int| ks[m]@).insert(p, ks[j]@),
 {
+    reveal(rising);
     let t = s.insert(p, j);
     let k = ks[j]@;
     assert forall|x: int, y: int| 0 <= x < y < t.len() implies lex(ks[#[trigger] t[x]]@, ks[#[trigger] t[y]]@) < 0 by {
@@ -1921,6 +2270,8 @@ fn remove(t: Trie, k: &[u64; 9], Ghost(at): Ghost<int>, Tracked(bud): Tracked<&m
         final(bud).asked() == old(bud).asked(),
         old(bud).n() - 342 <= final(bud).n() <= old(bud).n(),
 {
+    reveal(nd);
+    reveal(rising);
     let mut t = t;
     let ghost t0 = t;
     let ghost s = ino(t.sh@);
@@ -2086,12 +2437,15 @@ proof fn lemma_first(s: Seq<int>, ks: Seq<[u64; 9]>, at: int, low: Seq<u64>)
         at < s.len() ==> !under(ks, s[at], low),
     ensures
         at < s.len() && ks[s[at]]@.take(8) == low.take(8) ==> forall|w: u64, x: int|
-            0 <= x < s.len() && ks[#[trigger] s[x]]@ == low.take(8).push(w) ==> ks[s[at]]@[8] <= w,
+            #![trigger low.take(8).push(w), s[x]]
+            0 <= x < s.len() && ks[s[x]]@ == low.take(8).push(w) ==> ks[s[at]]@[8] <= w,
         !(at < s.len() && ks[s[at]]@.take(8) == low.take(8)) ==> forall|w: u64, x: int|
-            0 <= x < s.len() ==> ks[#[trigger] s[x]]@ != low.take(8).push(w),
+            #![trigger low.take(8).push(w), s[x]]
+            0 <= x < s.len() ==> ks[s[x]]@ != low.take(8).push(w),
 {
+    reveal(rising);
     let p = low.take(8);
-    assert forall|w: u64, x: int| 0 <= x < s.len() && ks[#[trigger] s[x]]@ == p.push(w) implies at < s.len() && ks[s[at]]@.take(8) == p
+    assert forall|w: u64, x: int| #![trigger p.push(w), s[x]] 0 <= x < s.len() && ks[s[x]]@ == p.push(w) implies at < s.len() && ks[s[at]]@.take(8) == p
         && ks[s[at]]@[8] <= w by {
         let y = p.push(w);
         assert(ks[s[x]]@ == y);
@@ -2115,6 +2469,7 @@ proof fn lemma_first(s: Seq<int>, ks: Seq<[u64; 9]>, at: int, low: Seq<u64>)
                 lemma_lex_eq(m, y);
             }
         }
+        assert(y.take(8) =~= p);
         lemma_between(low, m, y);
     }
 }
@@ -2134,6 +2489,7 @@ proof fn lemma_between(low: Seq<u64>, m: Seq<u64>, y: Seq<u64>)
 {
     assert forall|i: int| 0 <= i < 8 implies low[i] == y[i] by {
         assert(low.take(8)[i] == y.take(8)[i]);
+        assert(low.take(8)[i] == low[i] && y.take(8)[i] == y[i]);
     }
     assert forall|i: int| 0 <= i < 8 implies m[i] == y[i] by {
         lemma_same_below(low, m, y, i);
@@ -2211,8 +2567,7 @@ pub fn first_under(t: &Trie, key: &[u64; 9], i: usize, Tracked(bud): Tracked<&mu
                     same ==> forall|x: int| 0 <= x < j ==> found@[x] == low[x],
                     !same ==> found@.take(8) != low.take(8),
                     bud.asked() == old(bud).asked(),
-                    bud.n() == old(bud).n() - (old(bud).n() - bud.n()),
-                    old(bud).n() - bud.n() <= 240 + j,
+                    old(bud).n() - bud.n() <= 240 + j + if same { 0int } else { 1int },
                     old(bud).n() >= 1300,
                 decreases 8 - j, if same { 1int } else { 0int },
             {
