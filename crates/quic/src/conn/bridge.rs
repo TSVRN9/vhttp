@@ -2142,7 +2142,6 @@ pub(super) proof fn lemma_step_on_handshake_complete(old: Connection, new: Conne
         !old.view_spec().live.complete && new.view_spec().v_phase_spec() is Open && crate::api_spec::conn_paths::v_wants_id(new.view_spec()) ==> new.view_spec().redraw_at == new.view_spec().now,
         crate::api_spec::conn_paths::v_armed_kept(old.view_spec(), new.view_spec()),
         crate::api_spec::conn_paths::v_due_kept(old.view_spec(), new.view_spec()),
-        new.view_spec().cids.issued_g == old.view_spec().cids.issued_g,
     ensures
         conn_step_on_handshake_complete(old.view_spec(), new.view_spec(), alpn@, now, rand@),
 {

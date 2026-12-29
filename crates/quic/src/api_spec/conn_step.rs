@@ -723,7 +723,6 @@ pub open spec fn conn_step_on_handshake_complete(
     &&& !old.live.complete && new.v_phase_spec() is Open && crate::api_spec::conn_paths::v_wants_id(new) ==> new.redraw_at == new.now
     &&& crate::api_spec::conn_paths::v_armed_kept(old, new)
     &&& crate::api_spec::conn_paths::v_due_kept(old, new)
-    &&& new.cids.issued_g == old.cids.issued_g
 }
 
 /// `on_peer_params` writes none of these (tools/sc_conn_view.py, from its body; ConnApi's fill proves it).

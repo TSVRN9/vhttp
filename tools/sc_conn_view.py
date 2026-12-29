@@ -399,8 +399,7 @@ REDRAW_STEP['on_timeout'] = ['crate::api_spec::conn_paths::v_armed_kept(old, new
 # Only the completing call draws; an ID it leaves short is drawn again at once (`arm_redraw`).
 REDRAW_STEP['on_handshake_complete'] = ['!old.live.complete && new.v_phase_spec() is Open && crate::api_spec::conn_paths::v_wants_id(new) ==> new.redraw_at == new.now',
                                         'crate::api_spec::conn_paths::v_armed_kept(old, new)',
-                                        'crate::api_spec::conn_paths::v_due_kept(old, new)',
-                                        'new.cids.issued_g == old.cids.issued_g']
+                                        'crate::api_spec::conn_paths::v_due_kept(old, new)']
 # conn/crypto_out.rs: every CRYPTO frame sent stays a piece of its own level's bytes. `conn_issued_by` holds it for the ops
 # above; the rest of the ops whose frame leaves a send context or the log open state it alone.
 for _op in ('backlog_step', 'free_teardown', 'crypto_write', 'poll_transmit'):

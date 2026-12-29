@@ -854,6 +854,7 @@ impl Connection {
             n.view_spec().hs.peer_tp == o.view_spec().hs.peer_tp,
             n.local_cids.active_spec() == o.local_cids.active_spec(),
             n.local_cids.ever_spec() == o.local_cids.ever_spec(),
+            n.view_spec().cids.issued_g == o.view_spec().cids.issued_g,
         ensures
             crate::api_spec::conn_paths::v_armed_kept(o.view_spec(), n.view_spec()),
             crate::api_spec::conn_paths::v_due_kept(o.view_spec(), n.view_spec()),
@@ -1034,7 +1035,6 @@ impl Connection {
             conn_judges_kept(old(self).view_spec(), final(self).view_spec()),
             // N9: the CIDs issued are `rand`'s.
             conn_issued_by(old(self).view_spec(), final(self).view_spec(), rand_cids(rand@)),
-            final(self).view_spec().cids.issued_g == old(self).view_spec().cids.issued_g,
             // §17.4: the spin bit is kept.
             conn_spin_kept(old(self).view_spec(), final(self).view_spec()),
             conn_ids_kept(old(self).view_spec(), final(self).view_spec()),

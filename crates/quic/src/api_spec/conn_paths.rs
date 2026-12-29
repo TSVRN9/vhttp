@@ -193,9 +193,11 @@ pub open spec fn v_due(v: SpecConn) -> bool {
     v.v_phase_spec() is Open && v_wants_id(v) ==> v.redraw_at <= v.now
 }
 
-/// A call that leaves every connection due that was so before it. `on_timeout` claims no such thing: a refused draw waits.
+/// What every call but `on_timeout` keeps: it issues no connection ID, and leaves a connection due that was so before it.
+/// `on_timeout` claims neither: it draws, and a refused draw waits.
 pub open spec fn v_due_kept(o: SpecConn, n: SpecConn) -> bool {
-    v_due(o) ==> v_due(n)
+    &&& v_due(o) ==> v_due(n)
+    &&& n.cids.issued_g == o.cids.issued_g
 }
 
 /// An ID still short after `on_timeout`: where the redraw was due, one of `rand`'s draws was a real repeat
