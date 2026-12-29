@@ -17,6 +17,8 @@ use crate::home_pto::lemma_view_in;
 use crate::home_rtt::*;
 use crate::home_tally::lemma_home_tally;
 use crate::judged_run::*;
+#[cfg(verus_keep_ghost)]
+use crate::ending_heard::{cuts_here, lemma_cuts_shape};
 use crate::lives::*;
 use crate::master::*;
 use crate::outs::lives_told;
@@ -541,6 +543,11 @@ proof fn lemma_next_quiet(
         let o = if old.slots.contains_key(c) { old.slots[c].q.h3s.conn.ld.steps.len() as int } else { 0 };
         lemma_next_pathed(h, old, u, new, w, w2, fs, c);
         lemma_kept_quiet(h, cfg, l, new.slots[c].q.h3s.conn.ld, new.slots[c].addrs, u is Transmit, o, b, xs, new.hist, road(old, c), road(new, c));
+    } else if cuts_here(old, u, new, w2, j) {
+        let c = leader(w2, j);
+        lemma_cuts_shape(h, old, u, new, w, w2, fs, j);
+        lemma_kept_quiet(h, cfg, l, cut_ld(old, u->Datagram_now, new, c), new.slots[c].addrs, false, old.slots[c].q.h3s.conn.ld.steps.len() as int, b, xs,
+            arbitrary(), arbitrary(), arbitrary());
     } else {
         assert(whole_next(old, u, new, w, w2, fs)[j] == put_all(b, xs)) by {
             reveal(whole_next);
