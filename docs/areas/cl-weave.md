@@ -59,3 +59,5 @@ On the tree with batch 12: `scripts/quick.sh shell` whole on seed 0; the changed
 seeds 0 to 4; thirteen `shell` modules (the changed ones and their users) on seeds 1 to 4; the cheap gates and
 `cargo test -p shell -p quic -p quictls -p h3`.
 For `went_silent` after that: `shell/shut_ticks`, `shut_why` and `act_ok` on seeds 0 to 4, and the cheap gates.
+After the numbers ground too: `shell/gone_pn`, `shut_why`, `shut_ticks`, `act_ok`, `gone_home` and `gone_idle` on seeds 0 to 4, and the
+cheap gates.
