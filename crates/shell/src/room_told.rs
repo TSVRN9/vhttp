@@ -3,6 +3,10 @@
 //! less than the bytes of the datagrams from the path's address of which the life opened a packet: a path's history begins with the
 //! datagram whose packet added it, and counts every datagram the connection is given there since, opened or not (`path_room`). By induction
 //! over the run (docs/areas/cl-actok.md).
+//!
+//! Nor is the address `validated` where one is smaller. quic sends it only as the first datagram of a path it did not validate: so no
+//! PATH_CHALLENGE went there that could have been answered, in time or late (docs/rca/2026-12-28-late-path-response.md), and no Handshake
+//! packet came from there, for one validates the path (`hs_at_home`).
 #![allow(unused_imports)]
 use vstd::prelude::*;
 
@@ -52,12 +56,18 @@ verus! {
 // The clause
 // =====================================================================================================================
 
-/// Of the packets `ps` of the datagram `h[at]`, sent after the acts `a`: with a path frame it is of full size, or has no room to be.
+/// Of the packets `ps` of the datagram `h[at]`, sent after the acts `a`: with a path frame it is of full size, or goes to an address not validated
+/// with no room for it to be.
 #[verifier::opaque]
 pub open spec fn sized(h: Seq<Ev>, a: Seq<Act>, at: int, ps: Seq<SpecOutPacket>) -> bool {
     (exists|i: int, j: int| #![trigger ps[i].frames[j]]
         0 <= i < ps.len() && 0 <= j < ps[i].frames.len() && (ps[i].frames[j] is PathChallenge || ps[i].frames[j] is PathResponse))
-        ==> ev_data(h[at]).len() >= quic::codes::MIN_INITIAL_DATAGRAM || !full_fits(h, a, at as nat, ev_peer(h[at]))
+        ==> ev_data(h[at]).len() >= quic::codes::MIN_INITIAL_DATAGRAM || !(validated(h, a, ev_peer(h[at])) || full_fits(
+            h,
+            a,
+            at as nat,
+            ev_peer(h[at]),
+        ))
 }
 
 pub open spec fn act_sized(h: Seq<Ev>, a: Seq<Act>, x: Act) -> bool {
@@ -87,14 +97,94 @@ pub open spec fn sum_from(h: Seq<Ev>, o: Map<int, int>, j: int, f: int, n: int, 
     }
 }
 
-/// The history `t` of a path to `from` counts all that life `j` received from there since `h[f]`, of the `n` events so far, and all it sent
+/// The history `t` of a path to `from` counts all that life `j` received from there since `h[f]`, of the `n` events so far, and is all it sent
 /// there; every packet from there that opened came since, and so did the datagram `d`, if it is kept.
 pub open spec fn path_room(h: Seq<Ev>, o: Map<int, int>, j: int, n: int, a: Seq<Act>, t: Seq<AmpEv>, from: Addr, d: Option<Seq<u8>>, f: int) -> bool {
     &&& 0 <= f <= n
     &&& sum_from(h, o, j, f, n, from) <= recv_sum(t)
-    &&& sent_sum(t) <= bytes_to(h, a, from)
+    &&& sent_sum(t) == bytes_to(h, a, from)
     &&& forall|i: int| 0 <= i < a.len() ==> ((#[trigger] a[i]) matches Act::Opened { at, .. } ==> ev_peer(h[at]) == from ==> f <= at)
     &&& d matches Some(x) ==> exists|y: int| f <= y < n && #[trigger] held_at(h, o, j, x, y) && ev_peer(h[y]) == from
+}
+
+/// No datagram sent is empty.
+#[verifier::opaque]
+pub open spec fn sends_some(h: Seq<Ev>, a: Seq<Act>) -> bool {
+    forall|i: int| 0 <= i < a.len() ==> ((#[trigger] a[i]) matches Act::Sent { at, .. } ==> ev_data(h[at]).len() > 0)
+}
+
+proof fn lemma_some_on(h: Seq<Ev>, a: Seq<Act>, b: Seq<Act>)
+    requires
+        sends_some(h, a),
+        a.is_prefix_of(b),
+        forall|i: int| a.len() <= i < b.len() ==> ((#[trigger] b[i]) matches Act::Sent { at, .. } ==> ev_data(h[at]).len() > 0),
+    ensures
+        sends_some(h, b),
+{
+    reveal(sends_some);
+    assert forall|i: int| 0 <= i < b.len() implies ((#[trigger] b[i]) matches Act::Sent { at, .. } ==> ev_data(h[at]).len() > 0) by {
+        if i < a.len() {
+            assert(b[i] == a[i]);
+        }
+    }
+}
+
+proof fn lemma_frames_to(now: u64, to: Addr, ps: Seq<SpecOutPacket>)
+    ensures
+        forall|z: int| 0 <= z < frames_of(now, to, ps).len() ==> (#[trigger] frames_of(now, to, ps)[z]).peer == to,
+    decreases ps.len(),
+{
+    if ps.len() > 0 {
+        lemma_frames_to(now, to, ps.drop_last());
+    }
+}
+
+/// Where no byte went, no frame did.
+#[verifier::spinoff_prover]
+proof fn lemma_none_out(h: Seq<Ev>, a: Seq<Act>, to: Addr)
+    requires
+        sends_some(h, a),
+        bytes_to(h, a, to) == 0,
+    ensures
+        forall|i: int| 0 <= i < frames_out(h, since_drop(a, to)).len() ==> (#[trigger] frames_out(h, since_drop(a, to))[i]).peer != to,
+    decreases a.len(),
+{
+    if a.len() > 0 {
+        let b = a.drop_last();
+        assert(sends_some(h, b)) by {
+            reveal(sends_some);
+            assert forall|i: int| 0 <= i < b.len() implies ((#[trigger] b[i]) matches Act::Sent { at, .. } ==> ev_data(h[at]).len() > 0) by {
+                assert(a[i] == b[i]);
+            }
+        }
+        lemma_none_out(h, b, to);
+        if a.last() != (Act::Dropped { to }) {
+            let s = since_drop(b, to);
+            assert(s.push(a.last()).drop_last() =~= s);
+            if let Act::Sent { at, ps, .. } = a.last() {
+                assert(ev_data(h[at]).len() > 0) by {
+                    reveal(sends_some);
+                    assert(a[a.len() - 1] is Sent);
+                }
+                lemma_frames_to(ev_now(h[at]), ev_peer(h[at]), ps);
+            }
+        }
+    }
+}
+
+/// So nothing sent there was answered; and with no Handshake packet from there either, the address is not validated.
+proof fn lemma_not_valid(h: Seq<Ev>, a: Seq<Act>, to: Addr)
+    requires
+        sends_some(h, a),
+        bytes_to(h, a, to) == 0,
+        !hs_from(h, a, to),
+    ensures
+        !validated(h, a, to),
+{
+    lemma_none_out(h, a, to);
+    assert forall|i: int| 0 <= i < a.len() implies !((#[trigger] a[i]) matches Act::Opened { at, p, .. } && p.kind is Handshake && ev_peer(h[at]) == to) by {
+        assert(!is_hs_from(h, a[i], to));
+    }
 }
 
 /// Every packet opened is of a datagram that life `j` received.
@@ -118,6 +208,7 @@ pub open spec fn has_room_at(h: Seq<Ev>, o: Map<int, int>, j: int, n: int, a: Se
 #[verifier::opaque]
 pub open spec fn room_told(h: Seq<Ev>, o: Map<int, int>, j: int, n: int, a: Seq<Act>, q: SpecQuicServer, m: Map<PathId, Addr>) -> bool {
     &&& acts_owned(h, o, j, n, a)
+    &&& sends_some(h, a)
     &&& q.h3s.conn.v_phase_spec() is Open ==> forall|p: PathId| #[trigger] q.h3s.conn.paths.paths.has(p) ==> has_room_at(h, o, j, n, a, q, m, p)
 }
 
@@ -289,6 +380,7 @@ proof fn lemma_room_quiet(h: Seq<Ev>, h0: Seq<Ev>, h1: Seq<Ev>, o: Map<int, int>
         assert(h1[y] == h[y]);
     }
     lemma_owned_on(h, o, o2, j, n, n2, a, b, 0);
+    lemma_some_on(h, a, b);
     if c2.v_phase_spec() is Open {
         lemma_open_was(c, c2, None, 0);
         assert forall|p: PathId| #[trigger] c2.paths.paths.has(p) implies has_room_at(h, o2, j, n2, b, q2, m, p) by {
@@ -376,6 +468,7 @@ proof fn lemma_room_read(h: Seq<Ev>, o: Map<int, int>, o2: Map<int, int>, j: int
     requires
         room_told(h, o, j, n, a, q, m),
         heard_from(h, a, q.h3s.conn, m),
+        forall|to: Addr| addr_free(m, to) ==> #[trigger] bytes_to(h, a, to) == 0,
         conn_fed(q.h3s.conn, q2.h3s.conn, Some(path), len),
         given(h, o, o2, j, n, n2, at, len),
         read_at(h, o, j, n, n2, a, b, q, q2, m, m2, path, at),
@@ -385,6 +478,7 @@ proof fn lemma_room_read(h: Seq<Ev>, o: Map<int, int>, o2: Map<int, int>, j: int
     let (c, c2) = (q.h3s.conn, q2.h3s.conn);
     reveal(room_told);
     lemma_owned_on(h, o, o2, j, n, n2, a, b, at);
+    lemma_some_on(h, a, b);
     if c2.v_phase_spec() is Open {
         lemma_open_was(c, c2, Some(path), len);
         assert forall|p: PathId| #[trigger] c2.paths.paths.has(p) implies has_room_at(h, o2, j, n2, b, q2, m2, p) by {
@@ -447,6 +541,7 @@ proof fn lemma_room_new(h: Seq<Ev>, o: Map<int, int>, o2: Map<int, int>, j: int,
     q2: SpecQuicServer, m: Map<PathId, Addr>, m2: Map<PathId, Addr>, path: PathId, len: nat, at: int, p: PathId)
     requires
         heard_from(h, a, q.h3s.conn, m),
+        forall|to: Addr| addr_free(m, to) ==> #[trigger] bytes_to(h, a, to) == 0,
         q2.h3s.conn.v_phase_spec() is Open,
         !q.h3s.conn.paths.paths.has(p),
         q2.h3s.conn.paths.paths.has(p),
@@ -466,6 +561,14 @@ proof fn lemma_room_new(h: Seq<Ev>, o: Map<int, int>, o2: Map<int, int>, j: int,
     assert(recv_sum(u) >= len) by {
         reveal(conn_fed);
         reveal(counted_fed);
+    }
+    assert(bytes_to(h, b, m2[p]) == 0) by {
+        assert forall|r: PathId| #[trigger] m.contains_key(r) implies m[r] != m2[p] by {
+            assert(m2.contains_key(r) && m2[r] == m[r]);
+            assert(c.paths.paths.has(r));
+        }
+        assert(addr_free(m, m2[p]));
+        lemma_to_idle(h, a, b, m2[p]);
     }
     assert(n2 == n + 1);
     assert(sum_from(h, o2, j, n, n2, m2[p]) == len) by {
@@ -493,6 +596,35 @@ proof fn lemma_room_new(h: Seq<Ev>, o: Map<int, int>, o2: Map<int, int>, j: int,
     assert(path_room(h, o2, j, n2, b, u, m2[p], kept_on(q2, p), n));
 }
 
+/// Where the Handshake packets came from, after a datagram sent.
+#[verifier::spinoff_prover]
+proof fn lemma_home_step(h: Seq<Ev>, a: Seq<Act>, x: Act, q: SpecQuicServer, q2: SpecQuicServer, m: Map<PathId, Addr>, now: u64, p: PathId, out: Seq<u8>)
+    requires
+        hs_at_home(h, a, q.h3s.conn, m),
+        transmit_step(q, now, q2, Some(p), out),
+        x is Sent,
+    ensures
+        hs_at_home(h, a.push(x), q2.h3s.conn, m),
+{
+    let (z, r) = lemma_feds_transmit(q, now, q2, Some(p), out);
+    let (c, c2) = (q.h3s.conn, q2.h3s.conn);
+    assert(z.rx_log == c.rx_log) by {
+        reveal(conn_fed);
+        if z.rx_log.len() > c.rx_log.len() {
+            assert(None == Some(z.rx_log[c.rx_log.len() as int].path));
+        }
+        assert(z.rx_log.take(c.rx_log.len() as int) =~= z.rx_log);
+    }
+    if c2.v_phase_spec() is Open {
+        lemma_open_was(c, z, None, 0);
+        assert(z.hs.hs_path == c.hs.hs_path) by {
+            reveal(conn_fed);
+            reveal(quic::api_spec::hs_home::hs_fed);
+        }
+    }
+    lemma_home_sent(h, a, x, c, c2, m);
+}
+
 /// One datagram sent: it has its size, and is counted.
 #[verifier::spinoff_prover]
 proof fn lemma_room_sent(h: Seq<Ev>, o: Map<int, int>, j: int, n: int, a: Seq<Act>, q: SpecQuicServer, q2: SpecQuicServer, m: Map<PathId, Addr>, now: u64,
@@ -504,11 +636,12 @@ proof fn lemma_room_sent(h: Seq<Ev>, o: Map<int, int>, j: int, n: int, a: Seq<Ac
         m.contains_key(p),
         ev_peer(h[at]) == m[p],
         addrs_apart(m),
+        hs_at_home(h, a, q.h3s.conn, m),
         q.h3s.conn.rs is Some,
     ensures
         ({
             let x = Act::Sent { at, ps: last_dgram(q2).packets, gens };
-            room_told(h, o, j, n, a.push(x), q2, m) && act_sized(h, a, x)
+            room_told(h, o, j, n, a.push(x), q2, m) && act_sized(h, a, x) && hs_at_home(h, a.push(x), q2.h3s.conn, m)
         }),
 {
     let dg = last_dgram(q2);
@@ -519,12 +652,15 @@ proof fn lemma_room_sent(h: Seq<Ev>, o: Map<int, int>, j: int, n: int, a: Seq<Ac
     let (z, r) = lemma_feds_transmit(q, now, q2, Some(p), ev_data(h[at]));
     lemma_transmit_rx(q, now, q2, Some(p), ev_data(h[at]));
     lemma_poll_counts(z, c2, dg, c2.now);
+    lemma_home_step(h, a, x, q, q2, m, now, p, ev_data(h[at]));
+    quictls::polled::lemma_step_some(q, now, q2, p, ev_data(h[at]));
     assert(b.drop_last() =~= a);
     reveal(room_told);
     assert(a.is_prefix_of(b)) by {
         assert(b.take(a.len() as int) =~= a);
     }
     lemma_owned_on(h, o, o, j, n, n, a, b, 0);
+    lemma_some_on(h, a, b);
     if c2.v_phase_spec() is Open {
         lemma_open_was(c, z, None, 0);
         assert forall|e: PathId| #[trigger] c2.paths.paths.has(e) implies has_room_at(h, o, j, n, b, q2, m, e) by {
@@ -557,7 +693,10 @@ proof fn lemma_room_sized(h: Seq<Ev>, o: Map<int, int>, j: int, n: int, a: Seq<A
         room_told(h, o, j, n, a, q, m),
         transmit_step(q, now, q2, Some(p), ev_data(h[at])),
         0 <= n <= at < h.len(),
+        m.contains_key(p),
         ev_peer(h[at]) == m[p],
+        addrs_apart(m),
+        hs_at_home(h, a, q.h3s.conn, m),
     ensures
         sized(h, a, at, last_dgram(q2).packets),
 {
@@ -572,6 +711,10 @@ proof fn lemma_room_sized(h: Seq<Ev>, o: Map<int, int>, j: int, n: int, a: Seq<A
         let f = choose|f: int| #[trigger] path_room(h, o, j, n, a, t, m[p], kept_on(q, p), f);
         lemma_opened_least(h, o, j, n, a, m[p], f, at);
         assert(!full_fits(h, a, at as nat, m[p]));
+        assert(!hs_from(h, a, m[p])) by {
+            reveal(hs_at_home);
+        }
+        lemma_not_valid(h, a, m[p]);
     } else {
         assert forall|i: int, k: int| #![trigger dg.packets[i].frames[k]]
             0 <= i < dg.packets.len() && 0 <= k < dg.packets[i].frames.len() && (dg.packets[i].frames[k] is PathChallenge || dg.packets[i].frames[k]
@@ -591,11 +734,13 @@ proof fn lemma_room_chain(h: Seq<Ev>, o: Map<int, int>, j: int, n: int, h1: Seq<
         room_told(h, o, j, n, a, s0.q, s0.addrs),
         s0.q.h3s.conn.rs is Some,
         addrs_apart(s0.addrs),
+        hs_at_home(h, a, s0.q.h3s.conn, s0.addrs),
         h1.is_prefix_of(h),
         0 <= n && h1.len() == n + k,
     ensures
         room_told(h, o, j, n, a + sent_acts(n, s0.q, chain[i], i, gs), chain[i], s0.addrs),
         chain[i].h3s.conn.rs is Some,
+        hs_at_home(h, a + sent_acts(n, s0.q, chain[i], i, gs), chain[i].h3s.conn, s0.addrs),
         forall|x: int| 0 <= x < i ==> act_sized(h, a + sent_acts(n, s0.q, chain[i], i, gs).take(x), #[trigger] sent_acts(n, s0.q, chain[i], i, gs)[x]),
     decreases i,
 {
@@ -678,6 +823,8 @@ proof fn lemma_room_at(h: Seq<Ev>, cfg: SpecConfig, old: SpecServer, u: Unit, ne
         rx_told(old.slots[c].q),
         crate::amps::addrs_apart(old.slots[c].addrs),
         heard_from(h, w.ls[w.who[c]].acts, old.slots[c].q.h3s.conn, old.slots[c].addrs),
+        hs_at_home(h, w.ls[w.who[c]].acts, old.slots[c].q.h3s.conn, old.slots[c].addrs),
+        forall|to: Addr| addr_free(old.slots[c].addrs, to) ==> #[trigger] bytes_to(h, w.ls[w.who[c]].acts, to) == 0,
         stash_on_path(old.slots[c].q),
         forall|p: PathId| #[trigger] old.slots[c].q.h3s.conn.paths.paths.has(p) == old.slots[c].addrs.contains_key(p),
         stash_told(old.hist, w.owner, w.who[c], old.slots[c]),
@@ -692,6 +839,7 @@ proof fn lemma_room_at(h: Seq<Ev>, cfg: SpecConfig, old: SpecServer, u: Unit, ne
     reveal(rooms_told);
     lemma_held_addr(old, c);
     reveal(heard_ok);
+    reveal(heard_from);
 }
 
 /// The paths a connection holds are those its slot has an address for.
@@ -970,7 +1118,7 @@ proof fn lemma_pump_plain(h: Seq<Ev>, l: Life, l2: Life, q: SpecQuicServer, q2: 
             assert(None == Some(q2.h3s.conn.rx_log[q.h3s.conn.rx_log.len() as int].path));
         }
     }
-    lemma_fresh_heard(h, l.acts, l2.acts, q, q2, q.log, m, None, at, r, l.acts.len());
+    lemma_fresh_heard(h, l.acts, l2.acts, q, q2, q.log, m, None, 0, at, r, l.acts.len());
     reveal(fresh_from);
 }
 
@@ -991,7 +1139,15 @@ proof fn lemma_born_here(h: Seq<Ev>, o: Map<int, int>, j: int, n: int, d: Seq<u8
     let c0 = lemma_feds_accept(d, 0, now, r, tp, q, ev);
     lemma_accept_rx(d, 0, now, r, tp, q, ev);
     lemma_log_at(q.log, 1, q.log.len() as int, n, rx, 0);
+    lemma_log_kinds(q.log, 1, q.log.len() as int, n, rx, 0);
     reveal(room_told);
+    let e = Seq::<Act>::empty();
+    assert(e.is_prefix_of(a));
+    lemma_to_idle(h, e, a, from);
+    assert(sends_some(h, e)) by {
+        reveal(sends_some);
+    }
+    lemma_some_on(h, e, a);
     let c2 = q.h3s.conn;
     if c2.v_phase_spec() is Open {
         assert forall|p: PathId| #[trigger] c2.paths.paths.has(p) implies has_room_at(h, o, j, n + 1, a, q, m, p) by {
@@ -1451,6 +1607,9 @@ pub proof fn lemma_sized_blind(h: Seq<Ev>, cfg: SpecConfig, l: Life, m: Life, a:
     lemma_opened_same(h, cfg, l, m, a, b, at as nat, to);
     crate::blind::lemma_blind_to(h, a, to);
     crate::blind::lemma_blind_to(h, b, to);
+    if validated(h, b, to) {
+        crate::blind::lemma_blind_valid(h, b, a, to);
+    }
 }
 
 } // verus!

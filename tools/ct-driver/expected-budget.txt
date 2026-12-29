@@ -389,11 +389,17 @@ none quic::conn::app::<impl quic::conn::Connection>::write_in_room_b Unsupported
 none quic::conn::cids::<impl quic::conn::Connection>::acked_crypto_rec_b Unsupported
 none quic::conn::cids::<impl quic::conn::Connection>::acked_retire_rec_b Unsupported
 none quic::conn::cids::<impl quic::conn::Connection>::after_one_rtt Unsupported
+none quic::conn::cids::<impl quic::conn::Connection>::assign_bare Unsupported
 none quic::conn::cids::<impl quic::conn::Connection>::assign_dcid Unsupported
 none quic::conn::cids::<impl quic::conn::Connection>::assign_owed Unsupported
+none quic::conn::cids::<impl quic::conn::Connection>::best_rival Unsupported
 none quic::conn::cids::<impl quic::conn::Connection>::cur_taken Unsupported
+none quic::conn::cids::<impl quic::conn::Connection>::feed_home Unsupported
 none quic::conn::cids::<impl quic::conn::Connection>::fresh_dcid Unsupported
+none quic::conn::cids::<impl quic::conn::Connection>::home_first Unsupported
 none quic::conn::cids::<impl quic::conn::Connection>::is_stale Unsupported
+none quic::conn::cids::<impl quic::conn::Connection>::keep_id Unsupported
+none quic::conn::cids::<impl quic::conn::Connection>::leave_to Unsupported
 none quic::conn::cids::<impl quic::conn::Connection>::lost_crypto_rec_b Unsupported
 none quic::conn::cids::<impl quic::conn::Connection>::lost_other_rec_b Unsupported
 none quic::conn::cids::<impl quic::conn::Connection>::lost_stream_rec_b Unsupported
@@ -404,14 +410,18 @@ none quic::conn::cids::<impl quic::conn::Connection>::on_acked_stream_rec_b Unsu
 none quic::conn::cids::<impl quic::conn::Connection>::on_lost_frame_rec_b Unsupported
 none quic::conn::cids::<impl quic::conn::Connection>::on_path_response_rec_b Unsupported
 none quic::conn::cids::<impl quic::conn::Connection>::other_home Unsupported
+none quic::conn::cids::<impl quic::conn::Connection>::part_from Unsupported
+none quic::conn::cids::<impl quic::conn::Connection>::part_paths Unsupported
 none quic::conn::cids::<impl quic::conn::Connection>::rebound_holder Unsupported
 none quic::conn::cids::<impl quic::conn::Connection>::repair_pairs Unsupported
 none quic::conn::cids::<impl quic::conn::Connection>::rewrite_active Unsupported
+none quic::conn::cids::<impl quic::conn::Connection>::rewrite_first Unsupported
 none quic::conn::cids::<impl quic::conn::Connection>::rewrite_ids Unsupported
 none quic::conn::cids::<impl quic::conn::Connection>::rewrite_path Unsupported
 none quic::conn::cids::<impl quic::conn::Connection>::rewrite_stale Unsupported
 none quic::conn::cids::<impl quic::conn::Connection>::rewrite_walk Unsupported
 none quic::conn::cids::<impl quic::conn::Connection>::strand_active Unsupported
+none quic::conn::cids::<impl quic::conn::Connection>::take_back Unsupported
 none quic::conn::cids::part_acked_b Unsupported
 none quic::conn::cids::part_lost_b Unsupported
 none quic::conn::close::<impl quic::conn::Connection>::discard_b Unsupported
@@ -477,6 +487,7 @@ none quic::conn::rx_rec::sat_cack_r1 Unresolved
 none quic::conn::timers::<impl quic::conn::Connection>::fail_paths Unsupported
 none quic::conn::timers::<impl quic::conn::Connection>::fall_back Unsupported
 none quic::conn::timers::<impl quic::conn::Connection>::fall_back_to Unsupported
+none quic::conn::timers::<impl quic::conn::Connection>::home_of Unsupported
 none quic::conn::timers::<impl quic::conn::Connection>::on_timeout_b Unsupported
 none quic::conn::timers::<impl quic::conn::Connection>::on_timeout_body_b Unsupported
 none quic::conn::timers::<impl quic::conn::Connection>::ptos_rs_b Unsupported

@@ -688,7 +688,7 @@ pub open spec fn path_frames(d: SpecOutDatagram) -> Seq<SpecFrame> {
 pub open spec fn frame_out(e: AmpEv, f: SpecFrame, now: u64, n: nat) -> bool {
     match f {
         SpecFrame::PathResponse(x) => e matches AmpEv::Echoed(y) && y@ == x,
-        SpecFrame::PathChallenge(x) => e matches AmpEv::Asked { data, padded, now: t } && data@ == x && t == now && padded == (n == 1200),
+        SpecFrame::PathChallenge(x) => e matches AmpEv::Asked { data, padded, now: t, pto_us: _ } && data@ == x && t == now && padded == (n == 1200),
         _ => false,
     }
 }
@@ -725,11 +725,11 @@ pub proof fn lemma_sent_none(a: Paths, now: u64)
 }
 
 /// The frames owed on a path are no datagram: §8.1's count waits for the send.
-pub proof fn lemma_owed_unsent(t: Seq<AmpEv>, p: SpecPath, padded: bool, now: u64)
+pub proof fn lemma_owed_unsent(t: Seq<AmpEv>, p: SpecPath, padded: bool, now: u64, pto_us: u64)
     ensures
-        sent_entries(t + owed_evs(p, padded, now)) == sent_entries(t),
+        sent_entries(t + owed_evs(p, padded, now, pto_us)) == sent_entries(t),
 {
-    let es = owed_evs(p, padded, now);
+    let es = owed_evs(p, padded, now, pto_us);
     assert forall|i: int| 0 <= i < es.len() implies !(#[trigger] es[i] is Sent) by {
         if i < p.responses.len() {
             assert(es[i] == AmpEv::Echoed(p.responses[i]));
@@ -772,21 +772,21 @@ pub proof fn lemma_sent_plain(a: Paths, b: Paths, d: SpecOutDatagram, now: u64)
 }
 
 /// The events of taking the frames owed on a path (`take_path_frames`): its responses, then its owed challenge.
-pub open spec fn owed_evs(p: SpecPath, padded: bool, now: u64) -> Seq<AmpEv> {
+pub open spec fn owed_evs(p: SpecPath, padded: bool, now: u64, pto_us: u64) -> Seq<AmpEv> {
     p.responses.map_values(|x: [u8; 8]| AmpEv::Echoed(x)) + if p.owed {
-        seq![AmpEv::Asked { data: (p.challenge->0).0, padded, now }]
+        seq![AmpEv::Asked { data: (p.challenge->0).0, padded, now, pto_us }]
     } else {
         Seq::empty()
     }
 }
 
 /// The datagram of the frames owed on its path (`fs`, taken from `a` to `m`), then charged (`b`).
-pub proof fn lemma_sent_owed(a: Paths, m: Paths, b: Paths, d: SpecOutDatagram, padded: bool, now: u64)
+pub proof fn lemma_sent_owed(a: Paths, m: Paths, b: Paths, d: SpecOutDatagram, padded: bool, now: u64, pto_us: u64)
     requires
         a.has(d.path),
         kept(a, m, d.path),
         kept(m, b, d.path),
-        m.amp_trace(d.path) == a.amp_trace(d.path) + owed_evs(a.path(d.path), padded, now),
+        m.amp_trace(d.path) == a.amp_trace(d.path) + owed_evs(a.path(d.path), padded, now, pto_us),
         b.amp_trace(d.path) == m.amp_trace(d.path).push(AmpEv::Sent(out_datagram_len(d))),
         a.path(d.path).owed ==> padded == (out_datagram_len(d) == 1200),
         d.packets.len() == 1,
@@ -798,7 +798,7 @@ pub proof fn lemma_sent_owed(a: Paths, m: Paths, b: Paths, d: SpecOutDatagram, p
     reveal(paths_sent);
     let p = a.path(d.path);
     let fs = path_frames_of(p);
-    let es = owed_evs(p, padded, now);
+    let es = owed_evs(p, padded, now, pto_us);
     let (t, u) = (tr(a, d.path), tr(b, d.path));
     assert(b.ids() == a.ids());
     assert forall|q: PathId| q != d.path implies #[trigger] tr(b, q) == tr(a, q) by {

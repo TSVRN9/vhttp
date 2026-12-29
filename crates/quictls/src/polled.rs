@@ -77,7 +77,8 @@ proof fn lemma_kp_poll(m: SpecQuicServer, now: u64, new: SpecQuicServer, path: P
 }
 
 /// A datagram sent with a PATH_CHALLENGE or a PATH_RESPONSE (RFC 9000 §8.2.1, §8.2.2): the connection was open and held its path, and the
-/// datagram has 1200 bytes, or the path's history no room for them.
+/// datagram has 1200 bytes, or the path's history no room for them and nothing sent, and it is not the handshake's
+/// path with a Handshake packet processed.
 #[verifier::spinoff_prover]
 pub proof fn lemma_step_sized(old: SpecQuicServer, now: u64, new: SpecQuicServer, path: PathId, out: Seq<u8>)
     requires
@@ -86,7 +87,11 @@ pub proof fn lemma_step_sized(old: SpecQuicServer, now: u64, new: SpecQuicServer
     ensures
         old.h3s.conn.v_phase_spec() is Open,
         old.h3s.conn.paths.paths.has(path),
-        out_datagram_len(last_dgram(new)) == 1200 || quic::amp::lacks_room(quic::api_spec::path_heard::tr(old.h3s.conn.paths.paths, path), 1200),
+        out_datagram_len(last_dgram(new)) == 1200 || {
+            let t = quic::api_spec::path_heard::tr(old.h3s.conn.paths.paths, path);
+            &&& quic::amp::lacks_room(t, 1200) && quic::amp::sent_sum(t) == 0
+            &&& !(path == old.h3s.conn.hs.hs_path && quic::api_spec::hs_home::hs_in(old.h3s.conn.rx_log))
+        },
 {
     let o = lemma_step_poll(old, now, new, path, out);
     reveal(poll_gave);
@@ -100,6 +105,27 @@ pub proof fn lemma_step_sized(old: SpecQuicServer, now: u64, new: SpecQuicServer
         assert(false);
     }
     quic::api_spec::conn_counted::lemma_path_sized(o, new.h3s.conn, now, last_dgram(new));
+    if quic::api_spec::hs_home::hs_in(o.rx_log) {
+        assert(quic::api::conn::conn_inv(o)) by {
+            reveal(transmit_step);
+            reveal(both_kept);
+        }
+        quic::api_spec::hs_home::lemma_hs_valid(o);
+    }
+}
+
+/// No datagram is empty.
+pub proof fn lemma_step_some(old: SpecQuicServer, now: u64, new: SpecQuicServer, path: PathId, out: Seq<u8>)
+    requires
+        transmit_step(old, now, new, Some(path), out),
+    ensures
+        out_datagram_len(last_dgram(new)) > 0,
+{
+    let o = lemma_step_poll(old, now, new, path, out);
+    reveal(poll_gave);
+    let d = last_dgram(new);
+    quic::api_spec::conn_vocab::unfold::lemma_unfold_v_transmit_ok(o, new.h3s.conn, d);
+    assert(d.packets.len() > 0);
 }
 
 /// A connection just closed sends nothing but its close.
