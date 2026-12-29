@@ -85,6 +85,21 @@ use quictls::api_spec::mem_ask::*;
 
 verus! {
 
+/// Step `i` of a loop of `n`, each of `k` ticks, stays within its total.
+proof fn lemma_step_within(i: nat, n: nat, k: nat)
+    requires
+        i < n,
+    ensures
+        i * k + k == (i + 1) * k,
+        (i + 1) * k <= n * k,
+{
+    assert(i * k + k == (i + 1) * k) by (nonlinear_arith);
+    assert((i + 1) * k <= n * k) by (nonlinear_arith)
+        requires
+            i < n,
+    ;
+}
+
 /// The table's `Reset` is for a datagram long enough to end in a token.
 proof fn lemma_route_reset(t: SpecTable, d: Seq<u8>, c: ConnId)
     requires
@@ -969,7 +984,6 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
             old(b).n() - final(b).n() <= TAKE_SCAN + TAKER_SCAN + PAST_TOKEN + x_adm(d@.len() as nat) + x_open(d@.len() as nat),
             calls_capped::<S, R>() ==> final(b).asked() <= old(b).asked() + m_datagram(d@.len()),
     {
-        hide(takes_token);
         hide(route_spec);
         let ghost v0 = self.v@;
         proof {
@@ -990,7 +1004,7 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
             None => match self.taker_slot(&tail, &from, Ghost(d@), Tracked(b)) {
                 Some((j, path)) => {
                     proof {
-                        reveal(token_elsewhere);
+                        reveal(taker_of);
                         lemma_first_taker(v0, d@, from, j as u64);
                         assert(shell_route(v0, d@, from) == quic::route::SpecRoute::Reset(j as u64));
                     }
@@ -998,7 +1012,7 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
                 },
                 None => {
                     proof {
-                        reveal(token_elsewhere);
+                        reveal(taker_of);
                         assert(shell_route(v0, d@, from) == rfc_past_token(d@));
                     }
                     match past_token(d, Tracked(b)) {
@@ -1043,15 +1057,21 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
                     invariant
                         g.q.wf(),
                         g.q.view() == s.q,
+                        self.v@.slots.contains_key(c as u64),
+                        s == self.v@.slots[c as u64],
                         addrs_ok(g.addrs, s.addrs),
                         tail@ == d.subrange(d.len() - 16, d.len() as int),
                         p <= MAX_PATHS,
                         b.asked() <= old(b).asked(),
                         old(b).n() >= TAKE_SCAN,
+                        TAKE_SCAN == MAX_PATHS * (ADDR_CMP + quic::api::conn::X_TAKES),
                         old(b).n() - b.n() <= p * (ADDR_CMP + quic::api::conn::X_TAKES),
                         forall|q: PathId| q < p && #[trigger] s.addrs.contains_key(q) && s.addrs[q] == *from ==> !s.q.h3s.conn.v_reset_matches_on(tail@, q),
                     decreases MAX_PATHS - p,
                 {
+                    proof {
+                        lemma_step_within(p as nat, MAX_PATHS as nat, (ADDR_CMP + quic::api::conn::X_TAKES) as nat);
+                    }
                     tick(Tracked(b), ADDR_CMP);
                     let here = match &g.addrs[p] {
                         Some(x) => addr_eq(x, from),
@@ -1061,6 +1081,10 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
                         assert(s.addrs.contains_key(p as u64) <==> g.addrs@[p as int] is Some);
                     }
                     if here && g.q.takes_reset(tail, p as PathId, Tracked(b)) {
+                        proof {
+                            reveal(takes_token);
+                            assert(s.addrs.contains_key(p as u64) && s.addrs[p as u64] == *from);
+                        }
                         return Some(p);
                     }
                     p += 1;
@@ -1086,6 +1110,9 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
             r matches Some((j, p)) ==> j < MAX_CONNS && self.slots@[j as int] is Some && first_taker(self.v@, d, *from, j as u64)
                 && self.v@.slots[j as u64].addrs.contains_key(p as u64) && self.v@.slots[j as u64].addrs[p as u64] == *from,
     {
+        proof {
+            assert(TAKER_SCAN == MAX_CONNS * (TAKE_SCAN + 1)) by (compute);
+        }
         let mut c: usize = 0;
         while c < MAX_CONNS
             invariant
@@ -1095,10 +1122,14 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
                 c <= MAX_CONNS,
                 b.asked() <= old(b).asked(),
                 old(b).n() >= TAKER_SCAN,
+                TAKER_SCAN == MAX_CONNS * (TAKE_SCAN + 1),
                 old(b).n() - b.n() <= c * (TAKE_SCAN + 1),
                 forall|j: ConnId| j < c ==> !#[trigger] taker(self.v@, d, *from, j),
             decreases MAX_CONNS - c,
         {
+            proof {
+                lemma_step_within(c as nat, MAX_CONNS as nat, (TAKE_SCAN + 1) as nat);
+            }
             tick(Tracked(b), 1);
             proof {
                 assert(self.slots@.len() == MAX_CONNS);
