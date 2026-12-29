@@ -81,10 +81,12 @@ Proved for an end TLS made (`gone_tls::lemma_newborn`) and for a connection clos
 connection, or the client's CONNECTION_CLOSE. No open connection has such a first act (`timely::opens_fine`), so the unit that ended it made its
 slot, and `lemma_newborn` gives the period there.
 
+The excuse asks nothing of the client's max_ack_delay. The acts up to the first packet have no `Tls` act, so `end_at` counts the default 25 ms, and
+the server keeps the state for no less, although it reads a shorter value later in the same datagram: the period is set at the first packet, with the
+default (`quictls::qsg::born_rtt::lemma_born_first`: a connection that the datagram closed holds until three PTOs of the initial round trip with
+25 ms; one it left open refused nothing and judged all it took, so no first act of those above was in it).
+
 Still excused:
-- a client whose max_ack_delay is under the default 25 ms (`closed_at_birth` asks 25 ms or more). The acts up to the first packet have no `Tls` act,
-  so `end_at` counts the default; the server keeps three of its own PTO, with the client's value, which is then shorter. Before the handshake is
-  confirmed the PTO has no max_ack_delay at all (RFC 9002 §6.2.1), so that is a question for the statement, not a server bug.
 - an end by a later packet of the first datagram, or by what HTTP/3 or a frame after TLS read made of it;
 - an ACK, a PATH_RESPONSE or a retiring NEW_CONNECTION_ID in the life (`mild_acts`), and the grounds `closed_by_packet` sets aside too.
 
