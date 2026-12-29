@@ -524,7 +524,11 @@ impl Connection {
         &&& (r is None ==> m.tx_pns_same(a))
         &&& (r is Some ==> m.lc.phase_spec() is Closing)
         &&& (m.lc.phase_spec() is Closed || (m.lc.phase_spec() is Closing
-                && m.lc.deadline_spec() == a.lc.deadline_spec()))
+                && m.lc.deadline_spec() == if r is Some && a.lc.choice_spec() && !a.lc.first_sent_spec() {
+                    Some(crate::lifecycle::restart_at(a.lc.deadline_spec(), a.now, m.pto_spec()))
+                } else {
+                    a.lc.deadline_spec()
+                }))
         &&& m.expiries_kept(a)
         &&& crate::api_spec::path_heard::paths_sent(a.paths, m.paths, match r { Some(d) => Some(d@), None => None }, a.now)
         &&& Connection::streams_cut(a, m)
@@ -680,7 +684,13 @@ impl Connection {
             final(self).close_sent(o, out_datagram_len(d@)),
             final(self).path_rules(o, d@),
             final(self).poll_left() < old(self).poll_left(),
-            final(self).lc.phase_spec() is Closing && final(self).lc.deadline_spec() == old(self).lc.deadline_spec(),
+            final(self).lc.phase_spec() is Closing,
+            final(self).now == old(self).now,
+            final(self).lc.deadline_spec() == if old(self).lc.choice_spec() && !old(self).lc.first_sent_spec() {
+                Some(crate::lifecycle::restart_at(old(self).lc.deadline_spec(), old(self).now, final(self).pto_spec()))
+            } else {
+                old(self).lc.deadline_spec()
+            },
             final(self).expiries_kept(*old(self)),
             crate::api_spec::path_heard::paths_sent(old(self).paths, final(self).paths, Some(d@), old(self).now),
             Connection::streams_cut(*old(self), *final(self)),
@@ -705,7 +715,9 @@ impl Connection {
         }
         let ghost c = *self;
         self.commit_datagram(q, d, Tracked(bud));
-        self.lc.on_close_sent(n);
+        let pto = self.pto();
+        let ghost cl = *self;
+        self.lc.on_close_sent(n, self.now, pto);
         proof {
             self.lemma_only_logged(c);
             self.lemma_built_sent(c, o, d@);

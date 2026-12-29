@@ -62,7 +62,7 @@ pub open spec fn path_life(p: SpecPath, n: int) -> bool {
             && forall|u: int| s < u < n ==> !(#[trigger] t[u] is Asked)
         // §8.2.4: given up no sooner than three PTOs after it went.
         &&& t[n] is Expired ==> exists|s: int, c: ([u8; 8], u64, bool)| #[trigger] asked_at(t.take(n), s, c)
-            && t[n]->Expired_now >= spec_sat_add(c.1, spec_sat3(t[n]->pto_us))
+            && t[n]->Expired_now >= spec_sat_add(t[s]->Asked_now, spec_sat3(t[s]->Asked_pto_us))
         // §8.1: until the address is validated, at most three times the bytes received.
         &&& t[n] is Sent && !validated_in(t.take(n)) ==> sent_sum(t.take(n)) + t[n]->Sent_0 <= 3 * recv_sum(t.take(n))
     }
@@ -122,7 +122,7 @@ proof fn lemma_path_life(p: SpecPath, n: int)
         if t[n] is Expired {
             let s = theorem_expired_rfc9000_8_2_4(t, n);
             let c = choose|c: ([u8; 8], u64, bool)| #[trigger] asked_at(t.take(n), s, c)
-                && t[n]->Expired_now >= spec_sat_add(c.1, spec_sat3(t[n]->pto_us));
+                && t[n]->Expired_now >= spec_sat_add(t[s]->Asked_now, spec_sat3(t[s]->Asked_pto_us));
             assert(asked_at(t.take(n), s, c));
         }
         if t[n] is Sent && !validated_in(t.take(n)) {
