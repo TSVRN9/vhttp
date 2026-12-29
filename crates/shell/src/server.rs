@@ -1107,7 +1107,7 @@ fn part_work<'a, U: Units<'a>, I: Io>(
     let (now, Ghost(run2), Ghost(units2), Ghost(e1), Ghost(e2), mut pool) = part_seen(u, last_now, io, run, units);
     let ghost v2 = u.view();
     // a validation that is over is acted on before anything is sent for this slot
-    let off = serve_first(u, c, now, &pool, Tracked(&mut b));
+    let (off, _) = serve_first(u, c, now, &pool, Tracked(&mut b));
     pool.wipe();
     let (t, Ghost(r3), Ghost(u3)) = part_unit(u, c, end, now, Ghost(run2), Ghost(units2), Tracked(&mut b));
     // if it could not be, what is queued waits for the turn that serves it
@@ -2178,8 +2178,8 @@ proof fn lemma_transmit_budget(v0: SpecServer, v3: SpecServer, din: nat, b3: nat
     lemma_bytes_mono(out_max(), out, v3.size);
 }
 
-/// A timer unit's run and history, its slot tail included: on the draw's first pool `p0`, as redrawn (`p`), or for a timer served
-/// a second time (`again`) on what the first left of it.
+/// A timer unit's run and history, its slot tail included, by the part of the draw it takes (`drew_at`): 0, on the draw's first
+/// pool `p0`, as redrawn (`p`); 3, ahead of the work, and 2, served again after it, on a later part of what the first left.
 #[verifier::spinoff_prover]
 proof fn lemma_timer_run(
     v: SpecServer,
@@ -2189,7 +2189,7 @@ proof fn lemma_timer_run(
     p0: Seq<u8>,
     p: Seq<u8>,
     m: Seq<u8>,
-    again: bool,
+    part: int,
     c: ConnId,
     vs: Seq<SpecServer>,
 ) -> (r: (Seq<SpecServer>, Seq<Unit>))
@@ -2197,9 +2197,10 @@ proof fn lemma_timer_run(
         now == v.last_now,
         explained(v, run, units),
         slots_sound(v),
-        at_draw(v.hist, run, units, if again { 2int } else { 0 }, p0, m),
-        if again {
-            p == p0 && unit_ok(v, Unit::Timer { now, rnd: rand_of(again_of(p)) }, vs[0])
+        part == 0 || part == 2 || part == 3,
+        at_draw(v.hist, run, units, if part == 0 { 0int } else if part == 3 { 1int } else { 3 }, p0, m),
+        if part != 0 {
+            p == p0 && unit_ok(v, Unit::Timer { now, rnd: rand_of(if part == 2 { again_of(p) } else { ahead_of(p) }) }, vs[0])
         } else {
             drawn_pool(p, p0) && (unit_ok(v, Unit::Timer { now, rnd: rand_of(p) }, vs[0]) || unit_ok(v, Unit::Deferred { pool: p0 }, vs[0]))
         },
@@ -2208,13 +2209,13 @@ proof fn lemma_timer_run(
     ensures
         explained(vs.last(), r.0, r.1),
         ran(run, units, r.0, r.1, None),
-        at_draw(vs.last().hist, r.0, r.1, if again { 3int } else { 1 }, p, m),
+        at_draw(vs.last().hist, r.0, r.1, part_ord(part) + 1, p, m),
         told_kept(v, vs.last()),
         vs.last().hist == v.hist,
 {
-    let z = if again { 2int } else { 0 };
-    let y = if again { 3int } else { 1 };
-    let rnd = if again { rand_of(again_of(p)) } else { rand_of(p) };
+    let z = if part == 0 { 0int } else if part == 3 { 1int } else { 3 };
+    let y = part_ord(part) + 1;
+    let rnd = if part == 0 { rand_of(p) } else { rand_of(if part == 2 { again_of(p) } else { ahead_of(p) }) };
     let timer = unit_ok(v, Unit::Timer { now, rnd }, vs[0]);
     let u = if timer { Unit::Timer { now, rnd } } else { Unit::Deferred { pool: p0 } };
     let (run1, units1) = (run.push(vs[0]), units.push(u));
@@ -2223,10 +2224,10 @@ proof fn lemma_timer_run(
     lemma_quiet_same(v.hist);
     lemma_explained_len(v, run, units);
     if timer {
-        if again {
-            assert(rnd.conn =~= p.subrange(RAND_LEN as int, 2 * RAND_LEN as int));
+        if part != 0 {
+            assert(rnd.conn =~= p.subrange(timer_off(part), timer_off(part) + RAND_LEN));
         }
-        lemma_draw_unit(v.hist, run, units, z, p0, m, u, z, p, m, vs[0]);
+        lemma_draw_unit(v.hist, run, units, z, p0, m, u, part, p, m, vs[0]);
         lemma_unit_preserves_timer(v, run, units, now, rnd, vs[0]);
     } else {
         lemma_unit_preserves_deferred(v, run, units, p0, vs[0]);
@@ -2274,7 +2275,7 @@ proof fn lemma_work_drew(
 )
     requires
         run.len() == units.len() + 1 && run.last() == v,
-        at_draw(v.hist, run, units, 1, p, m),
+        at_draw(v.hist, run, units, 2, p, m),
         turn_on(v.hist, vs[0].hist),
         vs.last().hist == vs[0].hist,
         match u {
@@ -2285,18 +2286,18 @@ proof fn lemma_work_drew(
         },
         none_drew(run.push(vs[0]), units.push(u), r.0, r.1),
     ensures
-        at_draw(vs.last().hist, r.0, r.1, 2, p, m),
+        at_draw(vs.last().hist, r.0, r.1, 3, p, m),
 {
     let (run1, units1, h1) = (run.push(vs[0]), units.push(u), vs[0].hist);
     if draws(u) {
-        lemma_draw_unit(v.hist, run, units, 1, p, m, u, 1, p, m2, vs[0]);
+        lemma_draw_unit(v.hist, run, units, 2, p, m, u, 1, p, m2, vs[0]);
     } else {
         lemma_taken_rest(run, units, u, vs[0]);
         lemma_draw_drop(v.hist, run, units, h1, run1, units1, p, m);
     }
     lemma_quiet_same(h1);
     lemma_kept_draw(h1, run1, units1, h1, r.0, r.1);
-    lemma_draw_on(h1, run1, units1, h1, r.0, r.1, 2, 2, p, p, m);
+    lemma_draw_on(h1, run1, units1, h1, r.0, r.1, 3, 3, p, p, m);
 }
 
 /// The same for a stopping server's step on `c`.
@@ -2338,23 +2339,23 @@ proof fn lemma_pump_run(v: SpecServer, run: Seq<SpecServer>, units: Seq<Unit>, n
         },
         unit_served(v, c, vs),
         slot_tail(c, vs),
-        at_draw(v.hist, run, units, 1, p, p0),
+        at_draw(v.hist, run, units, 2, p, p0),
         drawn_pool(m2, p0),
     ensures
         explained(vs.last(), r.0, r.1),
         ran(run, units, r.0, r.1, Some(t)),
-        at_draw(vs.last().hist, r.0, r.1, 2, p, p0),
+        at_draw(vs.last().hist, r.0, r.1, 3, p, p0),
         told_kept(v, vs.last()),
         vs.last().hist == v.hist,
 {
     let rnd = rand_of(m2);
     let u = if t.pumped is Some { Unit::Pump { now, rnd } } else { Unit::Deferred { pool: p0 } };
-    lemma_draw_seen(v.hist, run, units, 1, p, p0);
+    lemma_draw_seen(v.hist, run, units, 2, p, p0);
     lemma_explained_len(v, run, units);
     assert(vs[0].hist == v.hist);
     lemma_quiet_same(v.hist);
     if t.pumped is Some {
-        lemma_draw_unit(v.hist, run, units, 1, p, p0, u, 1, p, m2, vs[0]);
+        lemma_draw_unit(v.hist, run, units, 2, p, p0, u, 1, p, m2, vs[0]);
     }
     let r = if t.pumped is Some {
         lemma_unit_preserves_pump(v, run, units, now, rnd, vs[0]);
@@ -2383,7 +2384,7 @@ proof fn lemma_dgram_run(v: SpecServer, run: Seq<SpecServer>, units: Seq<Unit>, 
         dispatch_ok(v, d, from, now, rand_of(m2), vs[0]) || unit_ok(v, Unit::Dropped { d, from, now, pool: p0 }, vs[0]),
         unit_served(v, c, vs),
         slot_tail(c, vs),
-        at_draw(v.hist, run, units, 1, p, p0),
+        at_draw(v.hist, run, units, 2, p, p0),
         drawn_pool(m2, p0) || lent_to(v, d, p0, m2),
         t.src is Datagram && t.pumped is None,
         d.len() <= MAX_RECV,
@@ -2394,7 +2395,7 @@ proof fn lemma_dgram_run(v: SpecServer, run: Seq<SpecServer>, units: Seq<Unit>, 
     ensures
         explained(vs.last(), r.0, r.1),
         ran(run, units, r.0, r.1, Some(t)),
-        at_draw(vs.last().hist, r.0, r.1, 2, p, p0),
+        at_draw(vs.last().hist, r.0, r.1, 3, p, p0),
         told_kept(v, vs.last()),
         unit_hist(v.hist, vs.last().hist, d.len()),
         dispatch_hist(v.hist, Ev::Recv { now, from, bytes: d }, vs.last().hist),
@@ -2405,10 +2406,10 @@ proof fn lemma_dgram_run(v: SpecServer, run: Seq<SpecServer>, units: Seq<Unit>, 
     } else {
         Unit::Dropped { d, from, now, pool: p0 }
     };
-    lemma_draw_seen(v.hist, run, units, 1, p, p0);
+    lemma_draw_seen(v.hist, run, units, 2, p, p0);
     lemma_explained_len(v, run, units);
     lemma_dgram_quiet(v, d, from, now, rnd, p0, vs[0]);
-    lemma_draw_unit(v.hist, run, units, 1, p, p0, u, 1, p, m2, vs[0]);
+    lemma_draw_unit(v.hist, run, units, 2, p, p0, u, 1, p, m2, vs[0]);
     let r = if dispatch_ok(v, d, from, now, rnd, vs[0]) {
         lemma_dgram_taken(v, d, p0, m2);
         lemma_unit_preserves_datagram(v, run, units, d, from, now, rnd, vs[0]);
@@ -2499,7 +2500,7 @@ fn backlog_step<'a, U: Units<'a>>(
         old(u).wf(),
         old(u).view().last_now == now,
         explained(old(u).view(), run@, units@),
-        at_draw(old(u).view().hist, run@, units@, 1, p, old(pool)@),
+        at_draw(old(u).view().hist, run@, units@, 2, p, old(pool)@),
         old(b).n() >= x_half_max(),
         old(u).view().backlog.len() > 0,
         !(dgrams_next@ && held),
@@ -2508,7 +2509,7 @@ fn backlog_step<'a, U: Units<'a>>(
         final(u).wf(),
         explained(final(u).view(), r.1@, r.2@),
         ran(run@, units@, r.1@, r.2@, Some(r.3@)),
-        at_draw(final(u).view().hist, r.1@, r.2@, 2, p, old(pool)@),
+        at_draw(final(u).view().hist, r.1@, r.2@, 3, p, old(pool)@),
         told_kept(old(u).view(), final(u).view()),
         final(u).view().hist == old(u).view().hist,
         final(u).view().cfg == old(u).view().cfg,
@@ -2574,7 +2575,7 @@ fn datagram_step<'a, U: Units<'a>, I: Io>(
         old(u).wf(),
         old(u).view().last_now == now,
         explained(old(u).view(), run@, units@),
-        at_draw(old(u).view().hist, run@, units@, 1, p, old(pool)@),
+        at_draw(old(u).view().hist, run@, units@, 2, p, old(pool)@),
         tokens_synced(old(u).view()),
         old(b).n() >= x_half_max(),
         len <= MAX_RECV,
@@ -2583,7 +2584,7 @@ fn datagram_step<'a, U: Units<'a>, I: Io>(
         final(u).wf(),
         explained(final(u).view(), r.1@, r.2@),
         ran(run@, units@, r.1@, r.2@, Some(r.3@)),
-        at_draw(final(u).view().hist, r.1@, r.2@, 2, p, old(pool)@),
+        at_draw(final(u).view().hist, r.1@, r.2@, 3, p, old(pool)@),
         told_kept(old(u).view(), final(u).view()),
         kept(*old(io), *final(io)),
         final(io).seen().asks == old(io).seen().asks,
@@ -2658,7 +2659,7 @@ proof fn lemma_idle_unit(
 )
     requires
         explained(v2, run, units),
-        at_draw(v2.hist, run, units, 1, p, m),
+        at_draw(v2.hist, run, units, 2, p, m),
         v2.backlog.len() == 0,
         nothing_came(ask),
         v2.last_now == now,
@@ -2666,7 +2667,7 @@ proof fn lemma_idle_unit(
         ({
             let tn = turn_of_unit(Src::Nothing, true, 0, v2.backlog, v2.backlog, ask);
             &&& ran(run, units, run, units, Some(tn))
-            &&& at_draw(v2.hist, run, units, 2, p, m)
+            &&& at_draw(v2.hist, run, units, 3, p, m)
             &&& timer_kept(v2, now, None, v2)
             &&& work_fair(dgrams_next, tn, dgrams_next)
             &&& unit_tied(v2, now, m, tn, None, v2)
@@ -2679,7 +2680,7 @@ proof fn lemma_idle_unit(
     lemma_quiet_same(v2.hist);
     lemma_none_drew_refl(run, units);
     lemma_kept_draw(v2.hist, run, units, v2.hist, run, units);
-    lemma_draw_on(v2.hist, run, units, v2.hist, run, units, 1, 2, p, p, m);
+    lemma_draw_on(v2.hist, run, units, v2.hist, run, units, 2, 3, p, p, m);
     lemma_ran_refl(v2, run, units);
     lemma_ran_idle(run, units, run, units, tn);
     lemma_grew_same(v2.backlog);
@@ -2719,7 +2720,7 @@ fn one_unit<'a, U: Units<'a>, I: Io>(
         old(u).view().last_now == now,
         held matches Some((len, _)) ==> len <= MAX_RECV,
         explained(old(u).view(), run@, units@),
-        at_draw(old(u).view().hist, run@, units@, 1, p, old(pool)@),
+        at_draw(old(u).view().hist, run@, units@, 2, p, old(pool)@),
         tokens_synced(old(u).view()),
         old(b).n() >= x_half_max(),
         dgrams_next || old(u).view().backlog.len() == 0 ==> held is Some || nothing_came(ask),
@@ -2734,7 +2735,7 @@ fn one_unit<'a, U: Units<'a>, I: Io>(
         final(u).wf(),
         explained(final(u).view(), r.2@, r.3@),
         ran(run@, units@, r.2@, r.3@, Some(r.6@)),
-        at_draw(final(u).view().hist, r.2@, r.3@, 2, p, old(pool)@),
+        at_draw(final(u).view().hist, r.2@, r.3@, 3, p, old(pool)@),
         final(u).view().cfg == old(u).view().cfg,
         final(u).view().last_now == old(u).view().last_now,
         final(u).view().size <= old(u).view().size + size_step(),
@@ -3330,7 +3331,7 @@ fn timer_step<'a, U: Units<'a>>(
     let ghost mut rt = Seq::<SpecServer>::empty();
     let ghost mut ut = Seq::<Unit>::empty();
     proof {
-        let (a, z) = lemma_timer_run(v2, run, units, now, p0, pool@, more@, false, tc, vs);
+        let (a, z) = lemma_timer_run(v2, run, units, now, p0, pool@, more@, 0, tc, vs);
         rt = a;
         ut = z;
         lemma_kept_grew(v2.backlog, v3.backlog);
@@ -3732,7 +3733,7 @@ fn serve_again<'a, U: Units<'a>>(
         old(u).wf(),
         old(u).view().last_now == now,
         explained(old(u).view(), run@, units@),
-        at_draw(old(u).view().hist, run@, units@, 2, pool@, q0),
+        at_draw(old(u).view().hist, run@, units@, 3, pool@, q0),
         old(b).n() >= x_spare() + x_timer(old(u).view().size),
         touched matches Some(c) ==> old(u).view().slots.contains_key(c),
         served is Some ==> spare_part(v2, vt, pool@, q0),
@@ -3786,7 +3787,7 @@ fn serve_again<'a, U: Units<'a>>(
                 let ghost mut rt = Seq::<SpecServer>::empty();
                 let ghost mut ut = Seq::<Unit>::empty();
                 proof {
-                    let (a, z) = lemma_timer_run(v3, run@, units@, now, pool@, pool@, q0, true, tc, vs);
+                    let (a, z) = lemma_timer_run(v3, run@, units@, now, pool@, pool@, q0, 2, tc, vs);
                     rt = a;
                     ut = z;
                     lemma_kept_grew(v3.backlog, v4.backlog);
@@ -4276,7 +4277,7 @@ fn work_rest<'a, U: Units<'a>, I: Io>(
     requires
         old(u).wf(),
         explained(old(u).view(), run@, units@),
-        at_draw(old(u).view().hist, run@, units@, 2, pool@, q0),
+        at_draw(old(u).view().hist, run@, units@, 3, pool@, q0),
         old(u).view().last_now == now,
         old(b).n() >= x_spare() + x_timer(old(u).view().size) + x_drain() + x_transmit(out_max(), n_max()),
         touched matches Some(c) ==> old(u).view().slots.contains_key(c),
@@ -4308,7 +4309,7 @@ fn work_rest<'a, U: Units<'a>, I: Io>(
     let ghost v3 = u.view();
     let ghost (b3, a3) = (b.n(), b.asked());
     proof {
-        lemma_draw_seen(v3.hist, run@, units@, 2, pool@, q0);
+        lemma_draw_seen(v3.hist, run@, units@, 3, pool@, q0);
     }
     let (again, Ghost(runm), Ghost(unitsm)) = serve_again(
         u,
@@ -4422,26 +4423,28 @@ proof fn lemma_half_runs(
 
 /// Slot `c`'s timer served ahead of work on it, when it is due: a path validation that is over is acted on before anything is
 /// taken from, or sent on, that path (RFC 9000 §9.3.2). On `part`, which no unit of the turn has used. `r`: it is due and
-/// `part` does not hold four new IDs (two draws of the operating system's bytes met): the work is to be put off.
-fn serve_first<'a, U: Units<'a>>(u: &mut U, c: ConnId, now: u64, part: &Pool, Tracked(b): Tracked<&mut Budget>) -> (r: bool)
+/// `part` does not hold four new IDs (two draws of the operating system's bytes met): the work is to be put off. `r.1`: the
+/// slot, if its timer ran and it is still there, to be transmitted to.
+fn serve_first<'a, U: Units<'a>>(u: &mut U, c: ConnId, now: u64, part: &Pool, Tracked(b): Tracked<&mut Budget>) -> (r: (bool, Option<ConnId>))
     requires
         old(u).wf(),
         old(b).n() >= x_spare() + x_timer(old(u).view().size),
     ensures
         final(u).wf(),
-        r ==> slot_due(old(u).view(), c, now) && final(u).view() == old(u).view(),
+        r.0 ==> slot_due(old(u).view(), c, now) && final(u).view() == old(u).view(),
+        r.1 matches Some(d) ==> d == c,
 {
     proof {
         u.lemma_wf();
     }
     if !u.due(c, now) {
-        return false;
+        return (false, None);
     }
     if !u.spare(part, Tracked(b)) {
-        return true;
+        return (true, None);
     }
-    let _ = u.on_timer_of(c, now, part, Tracked(b));
-    false
+    let (t, _, _) = u.on_timer_of(c, now, part, Tracked(b));
+    (false, t)
 }
 
 /// The turn's work, on the draw's second pool (`more`): one unit (`one_unit`), its connection's timer once more if the first
@@ -4526,15 +4529,26 @@ fn second_half<'a, U: Units<'a>, I: Io>(
     } else {
         None
     };
+    // a slot whose timer the unit ahead of the work ran: it is transmitted to whether or not the work then touches it
+    let mut ran_ahead = None;
     if let Some(c) = aimed {
         let mut part = ahead(pool);
-        let off = serve_first(u, c, now, &part, Tracked(b));
+        let (off, t) = serve_first(u, c, now, &part, Tracked(b));
+        ran_ahead = t;
         part.wipe();
         if off {
             // nothing is taken: the datagram stays held, the backlog as it is, and the next turn draws again
             let ghost tn = Turn { src: Src::Timer, pumped: None, fore: vt.backlog, mid: vt.backlog, ask, starved: false, late: false };
             return (held, run, units, Ghost(0), Ghost(0), dgrams_next, Ghost(tn), Ghost(0));
         }
+    }
+    proof {
+        lemma_draw_seen(vt.hist, run@, units@, 1, pool@, more@);
+        lemma_drawn_refl(pool@);
+        lemma_quiet_same(vt.hist);
+        lemma_none_drew_refl(run@, units@);
+        lemma_kept_draw(vt.hist, run@, units@, vt.hist, run@, units@);
+        lemma_draw_on(vt.hist, run@, units@, vt.hist, run@, units@, 1, 2, pool@, pool@, more@);
     }
     let (touched, held, Ghost(run3), Ghost(units3), Ghost(din), next2, Ghost(tn)) = one_unit(
         u,
@@ -4558,6 +4572,11 @@ fn second_half<'a, U: Units<'a>, I: Io>(
         lemma_work_src(dgrams_next, tn, next2);
         lemma_on_time(vt, now, q0, tn, touched, v3);
     }
+    // nothing else touched: the slot served ahead still has what its timer queued
+    let touched = match touched {
+        None => ran_ahead,
+        x => x,
+    };
     let (Ghost(run4), Ghost(units4), Ghost(k)) = work_rest(
         u,
         now,

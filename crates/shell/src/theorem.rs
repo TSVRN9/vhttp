@@ -1281,35 +1281,54 @@ pub open spec fn rnd_taken(old: SpecServer, d: Seq<u8>, rnd: SpecRand) -> bool {
     (exists|q: int| #[trigger] work_drew(old.hist, q, rnd)) || (exists|q: int| #[trigger] rnd_lent(old, d, q, rnd))
 }
 
-/// The random input `conn` of a timer's step is of the first pool of `h[q]`: its first `RAND_LEN` bytes, or, for a timer served
-/// a second time in the turn (`again`), the next.
-pub open spec fn timer_drew(h: Seq<Ev>, q: int, again: bool, conn: Seq<u8>) -> bool {
-    let o = if again {
+/// Where the connection's part of a timer's random input begins in the first pool, by the part of the draw (`drew_at`).
+pub open spec fn timer_off(j: int) -> int {
+    if j == 2 {
         quic::conn::RAND_LEN as int
+    } else if j == 3 {
+        2 * quic::conn::RAND_LEN as int
     } else {
         0
-    };
+    }
+}
+
+/// The random input `conn` of a timer's step is of the first pool of `h[q]`: its first `RAND_LEN` bytes, for a timer served a
+/// second time in the turn (`j == 2`) the next, and for one served ahead of the turn's work (`j == 3`) the ones after those.
+pub open spec fn timer_drew(h: Seq<Ev>, q: int, j: int, conn: Seq<u8>) -> bool {
+    let o = timer_off(j);
     exists|p: Seq<u8>, p2: Seq<u8>| half_at(h, q, true, p) && #[trigger] drawn_pool(p2, p) && conn == p2.subrange(
         o,
         o + quic::conn::RAND_LEN,
     )
 }
 
-/// Unit `u` took part `at.1` of the draw `h[at.0]`: 0, a due timer's; 1, the work's; 2, the same timer's served again. A datagram dropped
+/// Unit `u` took part `at.1` of the draw `h[at.0]`: 0, a due timer's; 1, the work's; 2, the same timer's served again; 3, the timer
+/// of the work's connection served ahead of it (`rank` puts it before the work). A datagram dropped
 /// for its part of the draw (`starved`) took it too: no other unit had it, so what was found known there was known before.
 pub open spec fn drew_at(h: Seq<Ev>, u: Unit, at: (int, int)) -> bool {
     match u {
         Unit::Datagram { rnd, .. } => at.1 == 1 && work_took(h, at.0, rnd),
         Unit::Pump { rnd, .. } => at.1 == 1 && work_drew(h, at.0, rnd),
-        Unit::Timer { rnd, .. } => (at.1 == 0 || at.1 == 2) && timer_drew(h, at.0, at.1 == 2, rnd.conn),
+        Unit::Timer { rnd, .. } => (at.1 == 0 || at.1 == 2 || at.1 == 3) && timer_drew(h, at.0, at.1, rnd.conn),
         Unit::Dropped { pool, .. } => at.1 == 1 && half_at(h, at.0, false, pool),
         _ => false,
     }
 }
 
+/// Where part `j` comes among the parts of one draw: a turn takes them in the order 0, 3, 1, 2.
+pub open spec fn part_ord(j: int) -> int {
+    if j == 0 {
+        0
+    } else if j == 3 {
+        1
+    } else {
+        j + 1
+    }
+}
+
 /// The order in which the parts of the draws are taken.
 pub open spec fn rank(at: (int, int)) -> int {
-    3 * at.0 + at.1
+    4 * at.0 + part_ord(at.1)
 }
 
 /// `run` (the server's views, `run.len() == units.len() + 1`) explains `h`: it starts booted with `cfg` (history

@@ -72,6 +72,8 @@ pub open spec fn sent_to(ch: Chals, j: int, addrs: Map<PathId, Addr>) -> IMap<(i
 pub open spec fn rank_of(x: (int, int)) -> int {
     rank((x.0, if x.1 >= RAND_POOL {
         1
+    } else if x.1 >= 2 * RAND_LEN {
+        3
     } else if x.1 >= RAND_LEN {
         2
     } else {
@@ -101,7 +103,7 @@ pub open spec fn from_places(ch: Chals, j: int, l: Life) -> bool {
 }
 
 pub open spec fn chals_told(s: SpecServer, w: World, ch: Chals, bound: int) -> bool {
-    &&& 0 <= bound <= 3 * s.hist.len()
+    &&& 0 <= bound <= 4 * s.hist.len()
     &&& places_apart(ch, w.ls.len() as int, bound)
     &&& forall|c: ConnId| #[trigger] w.who.contains_key(c) ==> conn_placed(s.hist, ch, w.who[c], paths_of(s.slots[c].q)) && w.ls[w.who[c]].chals
         == sent_to(ch, w.who[c], s.slots[c].addrs)
@@ -808,7 +810,7 @@ pub proof fn lemma_challenged_step(old: SpecServer, new: SpecServer, w: World, w
     -> (ch2: Chals)
     requires
         step_on(old, new, w, w2, ch, b, c, mid),
-        b <= b2 <= 3 * new.hist.len(),
+        b <= b2 <= 4 * new.hist.len(),
         c is Some ==> rank((mid.1, 1)) < b2,
     ensures
         chals_told(new, filled(new, w2, ch2, tk), ch2, b2),
@@ -910,7 +912,7 @@ proof fn lemma_transmit_challenged(old: SpecServer, u: Unit, new: SpecServer, f:
         world_ok(new, f),
         f.who.contains_key(c),
         chals_told(new, f, ch, b),
-        b <= 3 * old.hist.len(),
+        b <= 4 * old.hist.len(),
     ensures
         chals_fresh(new.hist, f.ls[f.who[c]], at, sent_log(new.slots[c].q)[m][k]),
 {
@@ -984,7 +986,7 @@ proof fn lemma_act_challenged(old: SpecServer, u: Unit, new: SpecServer, w: Worl
         sends_new(old, new, w, w2),
         u is Transmit || logs_same(old, new),
         chals_told(new, f, ch, b),
-        u is Transmit ==> b <= 3 * old.hist.len(),
+        u is Transmit ==> b <= 4 * old.hist.len(),
         0 <= j < f.ls.len(),
         0 <= i < f.ls[j].acts.len(),
         f.ls[j].acts[i] is Sent,
@@ -1022,7 +1024,7 @@ pub proof fn lemma_unit_challenged(old: SpecServer, u: Unit, new: SpecServer, w:
         sends_new(old, new, w, w2),
         u is Transmit || logs_same(old, new),
         chals_told(new, f, ch, b),
-        u is Transmit ==> b <= 3 * old.hist.len(),
+        u is Transmit ==> b <= 4 * old.hist.len(),
     ensures
         all_challenged(new.hist, f.ls),
 {

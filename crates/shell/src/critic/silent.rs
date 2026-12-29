@@ -119,7 +119,7 @@ pub proof fn lemma_as_drawn(h: Seq<Ev>, run: Seq<SpecServer>, units: Seq<Unit>, 
         drew(h, h.len() - 1),
         turn_drew(h),
         run.len() == units.len() + 1 && run.last().hist == h,
-        taken(run, units, 3 * (h.len() - 1)),
+        taken(run, units, 4 * (h.len() - 1)),
         turn_on(h, new.hist),
     ensures
         clock_read(h),
@@ -147,8 +147,8 @@ pub proof fn lemma_as_drawn(h: Seq<Ev>, run: Seq<SpecServer>, units: Seq<Unit>, 
     }
     lemma_none_drew_refl(run, units);
     lemma_kept_draw(h, run, units, h, run, units);
-    lemma_draw_on(h, run, units, h, run, units, 0, 1, p, p, m);
-    lemma_draw_unit(h, run, units, 1, p, m, Unit::Datagram { d, from, now, rnd: work_rand(h) }, 1, p, m, new);
+    lemma_draw_on(h, run, units, h, run, units, 0, 2, p, p, m);
+    lemma_draw_unit(h, run, units, 2, p, m, Unit::Datagram { d, from, now, rnd: work_rand(h) }, 1, p, m, new);
 }
 
 /// A datagram heard extends an idle server's run.
@@ -158,7 +158,7 @@ proof fn lemma_idle_datagram(h: Seq<Ev>, cfg: SpecConfig, t: SpecTable, run: Seq
         t == route_empty(),
         h.len() > 0,
         explained(idle(h, cfg, t), run, units),
-        taken(run, units, 3 * (h.len() - 1)),
+        taken(run, units, 4 * (h.len() - 1)),
         heard(h.push(Ev::Recv { now, from, bytes }), h.len() as int),
         tokenless(cfg, Ev::Recv { now, from, bytes }),
         !(route_spec(t, bytes) is VersionNegotiation) && rfc_reset_dcid(bytes) is None,
@@ -209,10 +209,10 @@ proof fn lemma_idle_step(h: Seq<Ev>, cfg: SpecConfig, t: SpecTable, run: Seq<Spe
         explained(idle(h, cfg, t), run, units),
         heard(h.push(e), h.len() as int),
         tokenless(cfg, e),
-        e matches Ev::Recv { bytes, .. } ==> !(route_spec(t, bytes) is VersionNegotiation) && rfc_reset_dcid(bytes) is None && taken(run, units, 3 * (h.len() - 1)),
+        e matches Ev::Recv { bytes, .. } ==> !(route_spec(t, bytes) is VersionNegotiation) && rfc_reset_dcid(bytes) is None && taken(run, units, 4 * (h.len() - 1)),
     ensures
         explained(idle(h.push(e), cfg, t), r.0, r.1),
-        !(e is Recv) ==> taken(r.0, r.1, 3 * h.len() as int),
+        !(e is Recv) ==> taken(r.0, r.1, 4 * h.len() as int),
 {
     match e {
         Ev::Recv { now, from, bytes } => lemma_idle_datagram(h, cfg, t, run, units, now, from, bytes),
@@ -241,7 +241,7 @@ pub proof fn lemma_mute_run(h: Seq<Ev>, cfg: SpecConfig, t: SpecTable) -> (r: (S
         t == route_empty(),
     ensures
         explained(idle(h, cfg, t), r.0, r.1),
-        !(h.last() is Recv) ==> taken(r.0, r.1, 3 * (h.len() - 1)),
+        !(h.last() is Recv) ==> taken(r.0, r.1, 4 * (h.len() - 1)),
     decreases h.len(),
 {
     if h.len() == 1 {
@@ -417,7 +417,7 @@ proof fn lemma_dead_hears(v: SpecServer, run: Seq<SpecServer>, units: Seq<Unit>,
         routes_held(v),
         tokens_synced(v),
         unheard(v, g, g.len() - 1),
-        g.len() > 1 && !(g[g.len() - 2] is Recv) ==> taken(run, units, 3 * (v.hist.len() + g.len() - 2)),
+        g.len() > 1 && !(g[g.len() - 2] is Recv) ==> taken(run, units, 4 * (v.hist.len() + g.len() - 2)),
     ensures
         explained(deaf(v, g), run.push(deaf(v, g)), units.push(u)),
 {
@@ -458,7 +458,7 @@ proof fn lemma_dead_reads(v: SpecServer, run: Seq<SpecServer>, units: Seq<Unit>,
         unheard(v, g, g.len() - 1),
     ensures
         explained(deaf(v, g), run.push(deaf(v, g)), units.push(u)),
-        taken(run.push(deaf(v, g)), units.push(u), 3 * (v.hist.len() + g.len() - 1)),
+        taken(run.push(deaf(v, g)), units.push(u), 4 * (v.hist.len() + g.len() - 1)),
 {
     let (a, b) = (deaf(v, g.drop_last()), deaf(v, g));
     let e = g.last();
@@ -492,7 +492,7 @@ pub proof fn lemma_stop_dead(v: SpecServer, run: Seq<SpecServer>, units: Seq<Uni
         server_ok(v.hist + g, v.cfg),
         deaf(v, g).slots == v.slots,
         deaf(v, g).timers == v.timers,
-        g.len() > 0 && !(g.last() is Recv) ==> taken(r.0, r.1, 3 * (v.hist.len() + g.len() - 1)),
+        g.len() > 0 && !(g.last() is Recv) ==> taken(r.0, r.1, 4 * (v.hist.len() + g.len() - 1)),
     decreases g.len(),
 {
     if g.len() == 0 {

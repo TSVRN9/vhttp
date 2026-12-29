@@ -79,7 +79,7 @@ pub open spec fn ids_differ(q: SpecQuicServer) -> bool {
 }
 
 pub open spec fn id_places_told(s: SpecServer, w: World, tk: IdPlaces, bound: int) -> bool {
-    &&& 0 <= bound <= 3 * s.hist.len()
+    &&& 0 <= bound <= 4 * s.hist.len()
     &&& id_places_apart(tk, w.ls.len() as int, bound)
     &&& forall|c: ConnId| #[trigger] w.who.contains_key(c) ==> conn_ids(s.hist, tk, w.who[c], draws_of(s.slots[c].q)) && ids_differ(
         s.slots[c].q,
@@ -159,23 +159,23 @@ proof fn lemma_work_keys(h: Seq<Ev>, rnd: SpecRand, at: (int, int))
 proof fn lemma_timer_keys(h: Seq<Ev>, conn: Seq<u8>, at: (int, int))
     requires
         h.len() > 0 && h[0] is Start,
-        at.1 == 0 || at.1 == 2,
-        timer_drew(h, at.0, at.1 == 2, conn),
+        at.1 == 0 || at.1 == 2 || at.1 == 3,
+        timer_drew(h, at.0, at.1, conn),
     ensures
-        keys_at(h, rand_cids(conn), if at.1 == 2 { RAND_LEN as int } else { 0 }, at),
+        keys_at(h, rand_cids(conn), timer_off(at.1), at),
 {
-    let again = at.1 == 2;
-    let o = if again { RAND_LEN as int } else { 0 };
+    let n: int = if at.1 == 2 { 1 } else if at.1 == 3 { 2 } else { 0 };
+    let o = timer_off(at.1);
     let (p, p2) = choose|p: Seq<u8>, p2: Seq<u8>| half_at(h, at.0, true, p) && #[trigger] drawn_pool(p2, p) && conn == p2.subrange(o, o + RAND_LEN);
     let ks = rand_cids(conn);
-    lemma_timer_cid(p2, again, 0);
+    lemma_timer_cid(p2, n, 0);
     assert(RAND_LEN == 129 && RAND_POOL == 579);
     assert forall|j: int| 0 <= j < ks.len() implies id_made_at(h, #[trigger] ks[j], (at.0, o + range_off(j))) && rank_of(
         (at.0, o + range_off(j)),
     ) == rank(at) by {
-        let r = if again { j + 4 } else { j };
+        let r = j + 4 * n;
         lemma_range_drawn(h, at.0, true, p, p2, r);
-        lemma_timer_cid(p2, again, j);
+        lemma_timer_cid(p2, n, j);
         assert(range_off(r) == o + range_off(j));
     }
 }
@@ -382,7 +382,7 @@ pub proof fn lemma_unit_issued(old: SpecServer, u: Unit, new: SpecServer, at: (i
                     old.slots[c].q, now, rnd.conn, new.slots[c].q, ev) && units_frame(old, new, Some(c));
             lemma_drew(old.slots[c].q, new.slots[c].q, Seq::empty(), 0, now, rnd, rnd.conn, ev, (0, 0, 0));
             lemma_timer_keys(old.hist, rnd.conn, at);
-            (Some(c), lemma_slot_issued(old, new, c, rand_cids(rnd.conn), if at.1 == 2 { RAND_LEN as int } else { 0 }, at))
+            (Some(c), lemma_slot_issued(old, new, c, rand_cids(rnd.conn), timer_off(at.1), at))
         },
         Unit::Pump { now, rnd } => {
             let (c, ev, prog) = choose|c: ConnId, ev: Seq<AppEvent>, prog: (nat, nat, nat)|
@@ -570,7 +570,7 @@ pub proof fn lemma_id_places_step(old: SpecServer, new: SpecServer, w: World, w2
     -> (tk2: IdPlaces)
     requires
         id_places_on(old, new, w, w2, tk, b, c, off),
-        b <= b2 <= 3 * new.hist.len(),
+        b <= b2 <= 4 * new.hist.len(),
         c is Some ==> rank(off.1) < b2,
     ensures
         id_places_apart(tk2, w2.ls.len() as int, b2),
