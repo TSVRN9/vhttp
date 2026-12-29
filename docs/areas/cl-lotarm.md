@@ -22,18 +22,24 @@ follows before the next clock read. `critic::order::lemma_late_timer_rejects` re
   `wake::lemma_transmit_later`), so it holds before every datagram, not only the first.
 - `cut_run::lemma_cut` and the run's builders carry it. No premise of the master theorem and no `requires` of an entry point changed.
 
+## Since (branch phase-cl-lotarm2)
+- **One space only** (the approved invariant): `quic::api_spec::one_due::theorem_one_due_space_rfc9001_4_9`: of an open connection at most
+  one space has a largest acknowledged number and a packet in flight. It follows from `conn_inv` as it stands (`named_told`, `got_tied`,
+  `initial_ended`, `rtt_heard`), so no operation had to be changed and no server bug came of it. Seeds 0-4.
+- **Eviction and loss pass, on recovery's history** (`quic::api_spec::one_lot`, seeds 0-4): after an eviction of a lot no other comes before
+  a `Sent` step (`theorem_one_lot_a_send_rfc9002_6_2`, by `records_total` less the queue, which only a send raises); a second pass at the
+  same time and delay declares nothing (`theorem_one_pass_rfc9002_6_1`).
+- **The reduction for every unit** (`home_look::lemma_looked_look`): a list that is `looked` and `swept` stays looked with the losses of
+  another look. `swept`: a space where a look declared a due packet lost, since the last clock read, packet or datagram, has no due packet
+  left that is not lost. So `looked` is proved over a life once `swept` is carried with it.
+
 ## Left
-1. Two packets with no `loser`, both due: losses of the loss timer or evictions. No violation by the running server is known.
-   What is left of it, by pair, at one clock read with no packet between:
-   - timer pass, then timer pass: the second declares nothing, since `rs_loss_all` leaves every loss time after `t` (or saturated).
-   - eviction, then eviction: a datagram is sent between.
-   - eviction, then timer pass: at a `ready` connection every loss time is already after `t`; at another, `timers_first` has no timer
-     unit follow.
-   - timer pass, then eviction (same unit, the drain's controller acts between): the evicted packet must not be due.
-     Same space: `ld_run::lost_step` takes exactly the due ones (`first_lost`), and no sample comes between. Another space: the
-     evicted space must have no largest acknowledged packet above what it has in flight. By the handshake that holds (1-RTT takes no
-     packet before it is complete, which discards the other two; a Handshake packet discards Initial), but no invariant of quic says
-     it in these words yet. `near` does not help: a loss time may be later than the current delay gives (the RTT fell after it was set).
-   None of the four is yet said of the acts (`master::due_lost`).
-2. `looked` as an invariant over a life's acts: every kind of unit of the home weave. Calm units and packets have their lemmas above.
-   Until 1 is proved it does not hold of all units, so `persists_counted` cannot leave yet.
+1. `swept` over a life's acts, by kind of unit. Acts that are no `Lost` and change no frame, round trip or path keep it (a read, a packet or
+   a datagram sent ends the window). To show:
+   - a timer unit: its pass leaves no due packet of its space (`theorem_one_pass`'s ground, `first_lost`), said of the acts: the packets
+     outstanding are recovery's flights (`home_ack::stands`), and the delay the acts' (`home_slot`).
+   - a transmit: an eviction with a due packet happens only at a connection that was not `ready`, after which `timers_first` has no timer
+     unit follow and `theorem_one_lot` no second eviction before a send; `swept` there may need the form "no due packet, or neither can
+     come". Evicted packets that are not due are no `one_look` partner at all.
+   - the other space: `theorem_one_due_space` (a space with no largest acknowledged has no due packet).
+2. None of this is yet said of `master`'s acts: `lemma_looked_look`'s premises are what each unit's proof has to give.
