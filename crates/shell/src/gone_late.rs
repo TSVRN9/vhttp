@@ -5,7 +5,8 @@
 use vstd::prelude::*;
 
 use crate::gone::*;
-use crate::gone_kept::{lemma_kept_on, lemma_more_else, since_to};
+use crate::gone_kept::{ends_unit, lemma_ends_unit, lemma_kept_on, lemma_more_else, since_to};
+use crate::gone_stop::lemma_still_shut;
 use crate::outs::{lemma_told_moved, logs_same, sent_log};
 use crate::exact::led_of;
 use crate::lives::World;
@@ -25,7 +26,7 @@ use quic::api_spec::p9c::close_frame_spec;
 use quic::route::ConnId;
 use quictls::api_spec::qs_step::*;
 use quictls::api_spec::qs_view::SpecQuicServer;
-use quictls::qsg::sends::lemma_sent_transmit;
+use quictls::qsg::sends::{lemma_sent_accept, lemma_sent_transmit};
 use quictls::closing::lemma_close_dgram;
 use quictls::shut::{lemma_sent_close_framed, call_at, close_logged, closes_it, conn_shut, lemma_open_sends_no_close, lemma_sent_restarts, lemma_shut};
 
@@ -404,6 +405,215 @@ pub proof fn lemma_send_unit(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, 
     } else {
         assert(stays(run, c, m + 1, i));
         lemma_send_unit(h, cfg, run, units, m + 1, i, c)
+    }
+}
+
+// =====================================================================================================================
+// While it is open it has sent no close
+// =====================================================================================================================
+
+/// A `transmit` unit that leaves the connection open sent no close.
+proof fn lemma_chain_open(chain: Seq<SpecQuicServer>, now: u64, i: int)
+    requires
+        0 <= i < chain.len(),
+        !closed_sent(chain[0].h3s.conn),
+        chain.last().h3s.conn.v_phase_spec() is Open,
+        forall|t: int| 0 <= t < chain.len() - 1 ==> #[trigger] chain[t + 1] == chain[t] || exists|to: Option<PathId>, b: Seq<u8>| #[trigger]
+            transmit_step(chain[t], now, chain[t + 1], to, b),
+    ensures
+        !closed_sent(chain[i].h3s.conn),
+    decreases i,
+{
+    if i > 0 {
+        lemma_chain_open(chain, now, i - 1);
+        lemma_chain_phases(chain, now, i);
+        let (p, q) = (chain[i - 1], chain[i]);
+        assert(chain[i - 1 + 1] == q);
+        if q != p {
+            let (to, b) = choose|to: Option<PathId>, b: Seq<u8>| #[trigger] transmit_step(p, now, q, to, b);
+            assert(q.h3s.conn.v_phase_spec() is Open);
+            lemma_open_sends_no_close(p, now, q, to, b);
+            if closed_sent(q.h3s.conn) {
+                let n = choose|n: int| 0 <= n < q.h3s.conn.v_out_log().len() && closes_it(#[trigger] q.h3s.conn.v_out_log()[n]);
+                if q.h3s.conn.v_out_log() != p.h3s.conn.v_out_log() {
+                    assert(n != q.h3s.conn.v_out_log().len() - 1);
+                    assert(p.h3s.conn.v_out_log()[n] == q.h3s.conn.v_out_log()[n]);
+                }
+            }
+        }
+    }
+}
+
+/// No phase of a `transmit` unit's chain is past the last one's.
+proof fn lemma_chain_phases(chain: Seq<SpecQuicServer>, now: u64, i: int)
+    requires
+        0 <= i < chain.len(),
+        forall|t: int| 0 <= t < chain.len() - 1 ==> #[trigger] chain[t + 1] == chain[t] || exists|to: Option<PathId>, b: Seq<u8>| #[trigger]
+            transmit_step(chain[t], now, chain[t + 1], to, b),
+    ensures
+        quic::lifecycle::phase_le(chain[i].h3s.conn.v_phase_spec(), chain.last().h3s.conn.v_phase_spec()),
+    decreases chain.len() - i,
+{
+    if i < chain.len() - 1 {
+        lemma_chain_phases(chain, now, i + 1);
+        let (p, q) = (chain[i], chain[i + 1]);
+        if q != p {
+            let (to, b) = choose|to: Option<PathId>, b: Seq<u8>| #[trigger] transmit_step(p, now, q, to, b);
+            assert(call_at(p, q, now));
+            lemma_shut(p, q, now);
+            reveal(conn_shut);
+        }
+    }
+}
+
+/// The `transmit` unit of an open connection that is open after it.
+#[verifier::spinoff_prover]
+proof fn lemma_unit_open(old: SpecServer, u: Unit, new: SpecServer, c: ConnId)
+    requires
+        unit_ok(old, u, new),
+        unit_turn(old, u),
+        u is Transmit && u->slot == c,
+        old.slots.contains_key(c) && new.slots.contains_key(c),
+        !closed_sent(old.slots[c].q.h3s.conn),
+        new.slots[c].q.h3s.conn.v_phase_spec() is Open,
+    ensures
+        !closed_sent(new.slots[c].q.h3s.conn),
+{
+    let now = u->Transmit_now;
+    assert(sent_ok(old, c, now, new));
+    let (chain, paths) = choose|chain: Seq<SpecQuicServer>, paths: Seq<PathId>| #[trigger] sends_chain(old, c, now, new, chain, paths);
+    assert forall|t: int| 0 <= t < chain.len() - 1 implies #[trigger] chain[t + 1] == chain[t] || exists|to: Option<PathId>, b: Seq<u8>| #[trigger]
+        transmit_step(chain[t], now, chain[t + 1], to, b) by {
+        let n = new.hist.len() - old.hist.len();
+        if t < n {
+            assert(sent_at(new.hist, old.hist.len() as int, old.slots[c], now, paths, chain, t));
+            let e = new.hist[old.hist.len() + t];
+            assert(transmit_step(chain[t], now, chain[t + 1], Some(paths[t]), e->Sent_bytes));
+        }
+    }
+    assert(chain[0].h3s.conn == old.slots[c].q.h3s.conn && chain.last().h3s.conn == new.slots[c].q.h3s.conn);
+    lemma_chain_open(chain, now, chain.len() - 1);
+}
+
+/// A slot that the unit made has sent nothing.
+proof fn lemma_born_unsent(old: SpecServer, u: Unit, new: SpecServer, c: ConnId)
+    requires
+        unit_ok(old, u, new),
+        unit_turn(old, u),
+        !old.slots.contains_key(c),
+        new.slots.contains_key(c),
+    ensures
+        !closed_sent(new.slots[c].q.h3s.conn),
+{
+    let (d, now, r, tp, ev) = crate::compose::lemma_new_slot_accepted(old, u, new, c);
+    lemma_sent_accept(d, 0, now, r, tp, new.slots[c].q, ev);
+}
+
+/// One unit into an open connection.
+#[verifier::spinoff_prover]
+proof fn lemma_open_step(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, i: int, c: ConnId)
+    requires
+        server_ok_run(h, cfg, run, units),
+        run_ok(h, cfg, run, units),
+        0 <= i < units.len(),
+        run[i + 1].slots.contains_key(c),
+        run[i].slots.contains_key(c) ==> !closed_sent(run[i].slots[c].q.h3s.conn),
+        run[i + 1].slots[c].q.h3s.conn.v_phase_spec() is Open,
+    ensures
+        !closed_sent(run[i + 1].slots[c].q.h3s.conn),
+{
+    hide(server_ok_run);
+    hide(run_ok);
+    hide(unit_ok);
+    hide(unit_turn);
+    lemma_unit_of(h, cfg, run, units, i);
+    if !run[i].slots.contains_key(c) {
+        lemma_born_unsent(run[i], units[i], run[i + 1], c);
+    } else if units[i] is Transmit && units[i]->slot == c {
+        lemma_unit_open(run[i], units[i], run[i + 1], c);
+    } else {
+        lemma_quiet_sent(h, cfg, run, units, i, c);
+        lemma_same_sent(run[i + 1].slots[c].q, run[i].slots[c].q);
+    }
+}
+
+/// No slot is there before the first unit.
+proof fn lemma_none_at_first(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, c: ConnId)
+    requires
+        server_ok_run(h, cfg, run, units),
+    ensures
+        !run[0].slots.contains_key(c),
+{
+    reveal(server_ok_run);
+    assert(run[0].slots =~= Map::empty());
+}
+
+/// A slot open after a unit was open before it.
+#[verifier::spinoff_prover]
+proof fn lemma_was_open(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, i: int, c: ConnId)
+    requires
+        server_ok_run(h, cfg, run, units),
+        0 <= i < units.len(),
+        run[i].slots.contains_key(c) && run[i + 1].slots.contains_key(c),
+        run[i + 1].slots[c].q.h3s.conn.v_phase_spec() is Open,
+    ensures
+        run[i].slots[c].q.h3s.conn.v_phase_spec() is Open,
+{
+    hide(server_ok_run);
+    if !(run[i].slots[c].q.h3s.conn.v_phase_spec() is Open) {
+        let m = lemma_ends_unit(h, cfg, run, units, i, c);
+        assert(ends_unit(run, m, i + 1, c)) by {
+            assert(stays(run, c, m + 1, i + 1));
+        }
+        lemma_still_shut(h, cfg, run, units, m, i + 1, i + 1, c);
+    }
+}
+
+/// At view `k`, slot `c`'s connection has sent no close while it is open.
+#[verifier::opaque]
+pub open spec fn open_unsent(run: Seq<SpecServer>, k: int, c: ConnId) -> bool {
+    run[k].slots.contains_key(c) && run[k].slots[c].q.h3s.conn.v_phase_spec() is Open ==> !closed_sent(run[k].slots[c].q.h3s.conn)
+}
+
+#[verifier::spinoff_prover]
+proof fn lemma_open_next(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, i: int, c: ConnId)
+    requires
+        server_ok_run(h, cfg, run, units),
+        run_ok(h, cfg, run, units),
+        0 <= i < units.len(),
+        open_unsent(run, i, c),
+    ensures
+        open_unsent(run, i + 1, c),
+{
+    hide(run_ok);
+    hide(server_ok_run);
+    reveal(open_unsent);
+    if run[i + 1].slots.contains_key(c) && run[i + 1].slots[c].q.h3s.conn.v_phase_spec() is Open {
+        if run[i].slots.contains_key(c) {
+            lemma_was_open(h, cfg, run, units, i, c);
+        }
+        lemma_open_step(h, cfg, run, units, i, c);
+    }
+}
+
+/// A connection that is open has sent no close.
+pub proof fn lemma_open_unsent(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, k: int, c: ConnId)
+    requires
+        server_ok_run(h, cfg, run, units),
+        run_ok(h, cfg, run, units),
+        0 <= k <= units.len(),
+    ensures
+        open_unsent(run, k, c),
+    decreases k,
+{
+    hide(run_ok);
+    hide(server_ok_run);
+    if k == 0 {
+        lemma_none_at_first(h, cfg, run, units, c);
+        reveal(open_unsent);
+    } else {
+        lemma_open_unsent(h, cfg, run, units, k - 1, c);
+        lemma_open_next(h, cfg, run, units, k - 1, c);
     }
 }
 
