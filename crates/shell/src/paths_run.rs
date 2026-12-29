@@ -909,7 +909,7 @@ proof fn lemma_quiet_whole(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, un
 }
 
 #[verifier::spinoff_prover]
-proof fn lemma_quiet_rtt_told(h: Seq<Ev>, cfg: SpecConfig, l: Life, e: LdRun, r: LdRun, m: Map<PathId, Addr>, tx: bool, b: Seq<Act>, xs: Seq<Act>)
+pub proof fn lemma_quiet_rtt_told(h: Seq<Ev>, cfg: SpecConfig, l: Life, e: LdRun, r: LdRun, m: Map<PathId, Addr>, tx: bool, b: Seq<Act>, xs: Seq<Act>)
     requires
         quiet_at(h, e, r, m, tx, b, xs),
         rtt_told(h, cfg, l, b, e.now_state(), m),
