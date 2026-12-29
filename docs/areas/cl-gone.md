@@ -18,12 +18,10 @@ Branch `phase-cl-gone`, on `phase-cl-acts2`.
 
 A datagram that ends in a reset token and ended nothing as a reset is no excuse any more: `closed_by_packet`, `closed_by_server`, `closed_by_stop`
 and `closed_by_tls` lost that condition, and `master::gone_kept` and `gone_took` that disjunct. The one way it could cut a period was a closing
-connection that came to drain (docs/rca/2026-12-28-closing-period-moved-by-a-reset-token.md). `born_shut::closed_at_birth` no longer asks `!token_came` either. `end_told` keeps `token_came` as a ground of `gone_known`.
+connection that came to drain (docs/rca/2026-12-28-reset-moved-the-end.md). `born_shut::closed_at_birth` no longer asks `!token_came` either. `end_told` keeps `token_came` as a ground of `gone_known`.
 
-**At the merge, keep `cl-pathact`'s drain (a34efbb58, docs/rca/2026-12-28-reset-moved-the-end.md), not this branch's.** Theirs leaves a closing
-connection's end as it was (RFC 9000 §10.2.2: "the endpoint uses the same end time"). This branch keeps the later of that end and three PTOs from the
-reset, which still moves the end later and is wrong by the same sentence. Their `shut_went`/`shut_now` (the end unchanged from Closing, and
-`lifecycle::lemma_moved_end_rejects`) imply this branch's clause (no earlier end), so nothing of ours is added to theirs.
+The drain's end is `cl-pathact`'s (its 272b6a1ea and ca74cf52e picked here): a closing connection that drains keeps its end (RFC 9000 §10.2.2),
+docs/rca/2026-12-28-reset-moved-the-end.md. It replaced this branch's "later of the two ends", which still moved the end.
 
 ## Left
 
