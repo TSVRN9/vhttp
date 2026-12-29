@@ -99,3 +99,5 @@ Checked: `quic/{path,conn::cids,api_spec::conn_paths}`, `shell/{gone_unasked,gon
 
 `quick.sh shell/{gone_still,gone_idle,act_ok}`, seeds 0-4 of `gone_still` and `gone_idle` by `dev.sh`, textgate, proof-callers. No exec code
 changed. Not run: a crate whole.
+
+Checked at ff4b8aa64: `shell/{gone_still,gone_idle,act_ok}`, `cargo test --workspace`, every cheap gate. Not run: a crate whole, ct-check.
