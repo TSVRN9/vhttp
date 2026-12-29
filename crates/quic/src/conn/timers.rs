@@ -2971,6 +2971,7 @@ impl Connection {
                 && (crate::path::timed(c.paths.path(q)) ==> c.paths.path(q) == m.paths.path(q)),
             crate::api_spec::path_heard::paths_step(m.paths, c.paths, crate::api_spec::path_heard::PathWhy::Packet, m.now, rand@),
             crate::conn::chals_from(m.paths, c.paths, rand@, 0, 1),
+            crate::api_spec::path_heard::chals_held(m.paths, c.paths),
             forall|q: PathId| #[trigger] c.paths.chals(q) != m.paths.chals(q) ==> q == c.paths.active_spec() && q != o.paths.active_spec(),
         ensures
             Connection::on_timeout_ensures(o, c, now, rand),
@@ -3131,6 +3132,7 @@ impl Connection {
                 == old(self).paths.path(q)),
             crate::api_spec::path_heard::paths_step(old(self).paths, final(self).paths, crate::api_spec::path_heard::PathWhy::Packet, old(self).now, rand@),
             crate::conn::chals_from(old(self).paths, final(self).paths, rand@, 0, 1),
+            crate::api_spec::path_heard::chals_held(old(self).paths, final(self).paths),
             forall|q: PathId| #[trigger] final(self).paths.chals(q) != old(self).paths.chals(q) ==> q == final(self).paths.active_spec() && q != before,
     {
         proof {
@@ -3174,12 +3176,19 @@ impl Connection {
                         assert(self.paths.path(q).owed);
                     }
                 }
+                // the challenge it starts is owed, so it answers nothing yet
+                assert(crate::api_spec::path_heard::chals_held(o.paths, self.paths)) by {
+                    assert forall|p: PathId| crate::conn::chal_same(#[trigger] crate::conn::known_path(o.paths, p), crate::conn::known_path(self.paths, p)) by {
+                        assert(self.paths.has(p) == o.paths.has(p));
+                    }
+                }
                 assert(self.settled() && self.frames_kept(o) && self.amp_grew(o) && Connection::rx_calm(o, *self) && Connection::crx_kept(o, *self));
             }
         } else {
             proof {
                 crate::conn::lemma_chals_kept(o.paths, self.paths, rand@, 0);
                 crate::conn::lemma_chals_ext(o.paths, self.paths, o.paths, self.paths, rand@, 0, 1);
+                assert(crate::api_spec::path_heard::chals_held(o.paths, self.paths));
                 crate::api_spec::path_heard::lemma_step_same(o.paths, self.paths, crate::api_spec::path_heard::PathWhy::Packet, self.now, rand@);
                 self.lemma_calm_same(self.now, rand@);
             }
