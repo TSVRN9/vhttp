@@ -6,6 +6,8 @@ use crate::blind_rest::{lemma_broken, lemma_discarded, lemma_folds, lemma_may, a
 use crate::closing_frame::acts_so;
 #[cfg(verus_keep_ghost)]
 use crate::decided::agrees;
+#[cfg(verus_keep_ghost)]
+use quic::api_spec::conn_view::SpecConn;
 use crate::echo_from::echoes_by;
 use crate::exact::*;
 use crate::gens::{chain_acts, lemma_chain_is};
@@ -291,6 +293,73 @@ pub proof fn lemma_one_step(h: Seq<Ev>, n0: int, s0: SpecSlot, now: u64, paths: 
 {
 }
 
+/// The view has the connection, and its lives' transport parameters.
+#[verifier::spinoff_prover]
+pub proof fn lemma_who_tps(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ls: Seq<Life>, n: int, c: ConnId, now: u64)
+    requires
+        server_ok_run(h, cfg, run, units),
+        one_clock(h),
+        run_ok(h, cfg, run, units),
+        lives_are(run, units, ls),
+        lives_told(h, cfg, ls),
+        0 <= n < units.len(),
+        units[n] == (Unit::Transmit { slot: c, now }),
+    ensures
+        led_of(run, units, n).0.who.contains_key(c),
+        crate::home_rtt::tps_as(led_of(run, units, n).0, ls),
+{
+    hide(server_ok_run);
+    let (old, w) = (run[n], led_of(run, units, n).0);
+    crate::wrote::lemma_led_step(h, cfg, run, units, n);
+    assert(w.who.contains_key(c)) by {
+        assert(old.slots.dom().contains(c));
+        assert(w.who.dom().contains(c));
+    }
+    assert(crate::home_rtt::tps_as(led_of(run, units, units.len() as int).0, ls)) by {
+        reveal(lives_are);
+    }
+    crate::resting::lemma_tps_back(h, cfg, run, units, ls, n, units.len() as int);
+}
+
+/// The acts of the datagrams before the `m`-th, from the `lo`-th on.
+#[verifier::spinoff_prover]
+pub proof fn lemma_ys_taken(old: SpecServer, c: ConnId, now: u64, new: SpecServer, chain: Seq<SpecQuicServer>, paths: Seq<PathId>, lo: int, m: int)
+    requires
+        sends_chain(old, c, now, new, chain, paths),
+        0 <= lo <= m <= new.hist.len() - old.hist.len(),
+    ensures
+        sent_acts(old.hist.len() as int, old.slots[c].q, chain[m], m, unit_gens(old, c, now, new)).subrange(lo, m) == chain_acts(old, c, now,
+            new).subrange(lo, m),
+        sent_acts(old.hist.len() as int, old.slots[c].q, chain[m], m, unit_gens(old, c, now, new)).take(lo) == chain_acts(old, c, now,
+            new).take(lo),
+{
+    let gs = unit_gens(old, c, now, new);
+    let xs = chain_acts(old, c, now, new);
+    let ys = sent_acts(old.hist.len() as int, old.slots[c].q, chain[m], m, gs);
+    lemma_sent_so_far(old, c, now, new, chain, paths, m);
+    assert(ys == xs.take(m));
+    lemma_of_take(xs, lo, m);
+    assert(ys.take(lo) =~= xs.take(lo));
+}
+
+/// A stuck table holds the most records there are, and they are its spaces'.
+pub proof fn lemma_stuck_count(v: SpecConn)
+    requires
+        conn_table_stuck(v),
+    ensures
+        ({
+            let r = v.ld.now_state().v;
+            r.space_count[0] + r.space_count[1] + r.space_count[2] >= MAX_RECORDS && !rec_has_backlog(r)
+        }),
+{
+    let r = v.ld.now_state().v;
+    assert(r.records_total >= MAX_RECORDS && !rec_has_backlog(r)) by {
+    }
+    assert(r.records_total == r.space_count[0] + r.space_count[1] + r.space_count[2]) by {
+        reveal_with_fuel(quic::api::recovery::stale_left_s, 1);
+    }
+}
+
 /// Where the glue finds the table stuck, the list `g` with the datagrams since has as many packets outstanding as the table holds.
 #[verifier::spinoff_prover]
 pub proof fn lemma_stuck_records(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ls: Seq<Life>, n: int, c: ConnId, now: u64,
@@ -314,32 +383,14 @@ pub proof fn lemma_stuck_records(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServe
         tracked(h, cfg, ls[led_of(run, units, n).0.who[c]], g + chain_acts(run[n], c, now, run[n + 1]).subrange(lo, m)) >= MAX_RECORDS,
 {
     hide(server_ok_run);
-    let (old, new, w) = (run[n], run[n + 1], led_of(run, units, n).0);
+    let old = run[n];
     let v = chain[m].h3s.conn;
-    crate::wrote::lemma_led_step(h, cfg, run, units, n);
-    assert(w.who.contains_key(c)) by {
-        assert(old.slots.dom().contains(c));
-        assert(w.who.dom().contains(c));
-    }
-    let j = w.who[c];
-    assert(crate::home_rtt::tps_as(led_of(run, units, units.len() as int).0, ls)) by {
-        reveal(lives_are);
-    }
-    crate::resting::lemma_tps_back(h, cfg, run, units, ls, n, units.len() as int);
-    let gs = unit_gens(old, c, now, new);
-    let xs = chain_acts(old, c, now, new);
-    let ys = sent_acts(old.hist.len() as int, old.slots[c].q, chain[m], m, gs);
-    lemma_sent_so_far(old, c, now, new, chain, paths, m);
-    assert(ys == xs.take(m));
-    lemma_of_take(xs, lo, m);
-    let r = v.ld.now_state().v;
-    assert(r.records_total >= MAX_RECORDS && !rec_has_backlog(r)) by {
-    }
+    lemma_who_tps(h, cfg, run, units, ls, n, c, now);
+    let gs = unit_gens(old, c, now, run[n + 1]);
+    lemma_ys_taken(old, c, now, run[n + 1], chain, paths, lo, m);
+    lemma_stuck_count(v);
     reveal(based_at);
     crate::table_at::lemma_tracked_chain(h, cfg, ls, run, units, n, c, now, chain, paths, gs, g, lo, m);
-    assert(r.records_total == r.space_count[0] + r.space_count[1] + r.space_count[2]) by {
-        reveal_with_fuel(quic::api::recovery::stale_left_s, 1);
-    }
 }
 
 /// Where the glue finds the table stuck, the plain acts so far owe an echo.

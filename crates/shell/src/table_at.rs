@@ -111,6 +111,44 @@ pub proof fn lemma_grew_between(old: SpecServer, c: ConnId, now: u64, new: SpecS
     }
 }
 
+/// A list one but for recovery's with `b` and the first `lo` of `xs`, then the rest of them, sent what `b` and `xs` did.
+proof fn lemma_flights_tail(h: Seq<Ev>, g: Seq<Act>, b: Seq<Act>, xs: Seq<Act>, lo: int)
+    requires
+        0 <= lo <= xs.len(),
+        strip(g) == strip(b + xs.take(lo)),
+    ensures
+        flights(h, g + xs.subrange(lo, xs.len() as int)) == flights(h, b + xs),
+{
+    let zs = xs.subrange(lo, xs.len() as int);
+    crate::woven::lemma_strip_cat(g, zs);
+    crate::woven::lemma_strip_cat(b + xs.take(lo), zs);
+    assert(b + xs.take(lo) + zs =~= b + xs);
+    crate::judged_run::lemma_flights_strip(h, g + zs);
+    crate::judged_run::lemma_flights_strip(h, b + xs);
+}
+
+/// What stands in `g` and the datagrams after it, past `a`, discards nothing.
+proof fn lemma_tail_tame(a: Seq<Act>, g: Seq<Act>, zs: Seq<Act>)
+    requires
+        a.is_prefix_of(g),
+        forall|i: int| a.len() <= i < g.len() ==> crate::settling::tame(#[trigger] g[i]),
+        forall|i: int| 0 <= i < zs.len() ==> (#[trigger] zs[i]) is Sent,
+    ensures
+        a + (g + zs).skip(a.len() as int) == g + zs,
+        forall|i: int| 0 <= i < (g + zs).skip(a.len() as int).len() ==> crate::settling::tame(#[trigger] (g + zs).skip(a.len() as int)[i]),
+{
+    let t = (g + zs).skip(a.len() as int);
+    assert(a + t =~= g + zs);
+    assert forall|i: int| 0 <= i < t.len() implies crate::settling::tame(#[trigger] t[i]) by {
+        if a.len() + i < g.len() {
+            assert(t[i] == g[a.len() + i]);
+        } else {
+            assert(t[i] == zs[a.len() + i - g.len()]);
+            assert(zs[a.len() + i - g.len()] is Sent);
+        }
+    }
+}
+
 /// At any point of a transmit at which the connection is open with its queue of losses and acknowledgements empty, it holds no more
 /// records than its acts have outstanding: the list `g` of them after `lo` datagrams, and the datagrams sent since.
 #[verifier::spinoff_prover]
@@ -191,12 +229,7 @@ pub proof fn lemma_tracked_chain(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run
     lemma_flights_cat(h, a, xs);
     lemma_flights_cat(h, b, xs);
     assert(flights(h, a + xs) == flights(h, bb));
-    crate::woven::lemma_strip_cat(g, zs);
-    crate::woven::lemma_strip_cat(b + xs.take(lo), zs);
-    assert(b + xs.take(lo) + zs =~= bb);
-    crate::judged_run::lemma_flights_strip(h, aa);
-    crate::judged_run::lemma_flights_strip(h, bb);
-    assert(flights(h, aa) == flights(h, bb));
+    lemma_flights_tail(h, g, b, xs, lo);
     let (i0, i1) = (p.h3s.conn.ld.steps.len() as int, r.steps.len() as int);
     assert(r.at(i0) == p.h3s.conn.ld.now_state() && i0 <= i1) by {
         reveal(LdRun::grew);
@@ -207,14 +240,7 @@ pub proof fn lemma_tracked_chain(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run
     assert(r.at(i1) == r.now_state());
     assert forall|i: int| 0 <= i < xs.len() implies (#[trigger] xs[i]) is Sent && crate::settling::tame(xs[i]) by {}
     let t = aa.skip(a.len() as int);
-    assert(a + t =~= aa);
-    assert forall|i: int| 0 <= i < t.len() implies crate::settling::tame(#[trigger] t[i]) by {
-        if a.len() + i < g.len() {
-            assert(t[i] == g[a.len() + i]);
-        } else {
-            assert(t[i] == zs[a.len() + i - g.len()]);
-        }
-    }
+    lemma_tail_tame(a, g, zs);
     assert(given_too(h, cfg, ls[j], aa, r.at(i0))) by {
         lemma_given_add(h, cfg, ls[j], a, t, r.at(i0));
     }
