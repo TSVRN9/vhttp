@@ -423,6 +423,27 @@ pub(crate) proof fn lemma_token_addr(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecS
         token_alone(h, led_of(run, units, k).0.ls[j].acts, d, to),
     ensures
         holds_addr(run[k].slots[c], to),
+        k < units.len() && units[k] is Datagram && run[k].slots[c].q.h3s.conn.v_phase_spec() is Open && d.len() >= 16 ==> takes_token(run[k].slots[c], d, to),
+{
+    hide(server_ok_run);
+    hide(run_ok);
+    lemma_token_went_to(h, cfg, run, units, k, c, j, d, to);
+    if k < units.len() && units[k] is Datagram && run[k].slots[c].q.h3s.conn.v_phase_spec() is Open && d.len() >= 16 {
+        lemma_token_takes(h, cfg, run, units, k, c, j, d, to);
+    }
+}
+
+#[verifier::spinoff_prover]
+proof fn lemma_token_went_to(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, k: int, c: ConnId, j: int, d: Seq<u8>, to: Addr)
+    requires
+        server_ok_run(h, cfg, run, units),
+        run_ok(h, cfg, run, units),
+        0 <= k <= units.len(),
+        run[k].slots.contains_key(c),
+        led_of(run, units, k).0.who.contains_key(c) && led_of(run, units, k).0.who[c] == j,
+        token_alone(h, led_of(run, units, k).0.ls[j].acts, d, to),
+    ensures
+        holds_addr(run[k].slots[c], to),
 {
     hide(server_ok_run);
     hide(run_ok);
@@ -433,6 +454,76 @@ pub(crate) proof fn lemma_token_addr(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecS
     reveal(holds_addr);
 }
 
+
+/// What `lemma_token_held` asks of an open connection, at a view.
+#[verifier::spinoff_prover]
+proof fn lemma_known_and_placed(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, k: int, c: ConnId)
+    requires
+        server_ok_run(h, cfg, run, units),
+        run_ok(h, cfg, run, units),
+        0 <= k < units.len(),
+        units[k] is Datagram,
+        run[k].slots.contains_key(c),
+    ensures
+        ({
+            let l = led_of(run, units, k).0.ls[led_of(run, units, k).0.who[c]];
+            &&& view_known(h, cfg, l, run[k].slots[c])
+            &&& slot_path(h, l.acts, run[k].slots[c])
+            &&& addrs_apart(run[k].slots[c].addrs)
+            &&& slot_sound(run[k].slots[c].q)
+            &&& run[k].slots[c].q.v_conn_spec().v_tokens_in_sync()
+        }),
+{
+    hide(server_ok_run);
+    let s = run[k];
+    assert(unit_ok(s, units[k], run[k + 1]) && unit_turn(s, units[k]));
+    assert(slot_sound(s.slots[c].q) && s.slots[c].q.v_conn_spec().v_tokens_in_sync()) by {
+        reveal(slots_sound);
+        reveal(tokens_synced);
+    }
+    crate::taken::lemma_prefix(h, cfg, run, units, k);
+    crate::compose::lemma_run_cfg(h, cfg, run, units, k);
+    lemma_view_known(h, cfg, run, units, k, c);
+    crate::path_link::lemma_slot_paths(h, cfg, run, units, k, c);
+}
+
+/// ... and, open, its connection takes the token from there, so the table's `Reset` for it is the shell's (`shell_route`).
+#[verifier::spinoff_prover]
+proof fn lemma_token_takes(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, k: int, c: ConnId, j: int, d: Seq<u8>, to: Addr)
+    requires
+        server_ok_run(h, cfg, run, units),
+        run_ok(h, cfg, run, units),
+        0 <= k < units.len(),
+        units[k] is Datagram,
+        run[k].slots.contains_key(c),
+        led_of(run, units, k).0.who.contains_key(c) && led_of(run, units, k).0.who[c] == j,
+        token_alone(h, led_of(run, units, k).0.ls[j].acts, d, to),
+        run[k].slots[c].q.h3s.conn.v_phase_spec() is Open,
+        d.len() >= 16,
+    ensures
+        takes_token(run[k].slots[c], d, to),
+{
+    hide(server_ok_run);
+    hide(run_ok);
+    lemma_known_and_placed(h, cfg, run, units, k, c);
+    lemma_token_held(h, cfg, led_of(run, units, k).0.ls[j], run[k].slots[c], d, to);
+    lemma_held_takes(run[k].slots[c], d, to);
+}
+
+/// What `held_at` looks for, the slot takes.
+pub(crate) proof fn lemma_held_takes(s: SpecSlot, d: Seq<u8>, from: Addr)
+    requires
+        d.len() >= 16,
+        held_at(s, d.skip(d.len() - 16), from),
+    ensures
+        takes_token(s, d, from),
+{
+    reveal(takes_token);
+    reveal(holds_addr);
+    let p = choose|p: PathId| #[trigger] s.addrs.contains_key(p) && s.addrs[p] == from;
+    assert(d.skip(d.len() - 16) =~= d.subrange(d.len() - 16, d.len() as int));
+    assert(s.q.h3s.conn.v_reset_matches_on(d.skip(d.len() - 16), p));
+}
 
 /// The datagram goes to the connection whose token it ends in.
 #[verifier::spinoff_prover]
@@ -467,13 +558,7 @@ pub(crate) proof fn lemma_reset_unit(old: SpecServer, u: Unit, new: SpecServer, 
 {
     let (d, from, t, rnd) = (u->Datagram_d, u->Datagram_from, u->Datagram_now, u->Datagram_rnd);
     assert(dispatch_ok(old, d, from, t, rnd, new));
-    assert(takes_token(old.slots[c], d, from)) by {
-        reveal(takes_token);
-        reveal(holds_addr);
-        let p = choose|p: PathId| #[trigger] old.slots[c].addrs.contains_key(p) && old.slots[c].addrs[p] == from;
-        assert(d.skip(d.len() - 16) =~= d.subrange(d.len() - 16, d.len() as int));
-        assert(old.slots[c].q.h3s.conn.v_reset_matches_on(d.skip(d.len() - 16), p));
-    }
+    lemma_held_takes(old.slots[c], d, from);
     assert(shell_route(old, d, from) == SpecRoute::Reset(c));
     let (p, q) = (old.slots[c].q, new.slots[c].q);
     let tail = d.subrange(d.len() - 16, d.len() as int);
