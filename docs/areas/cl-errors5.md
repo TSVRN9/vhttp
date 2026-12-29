@@ -21,7 +21,10 @@
 
 ## Handed over with
 
-- The merge of phase-cl-errors3 (b540a933e) and phase-cl-opened2 (d0e43ab6b). `quictls` whole, seed 0: every fn under 8,000,000, the nearest
-  `qs_met::lemma_listed_at` (7.92M) and `qsg::limit::lemma_received_past` (7.82M). Five seeds not run.
-- For the merge: `scripts/rfc-quantity.sh` fails, the vouches of `quic::allowed_accept_err` want a new review since cl-errors2 made the walk stop at a
-  packet in error (`tools/rfc-quantity-allow.txt` is the merge's).
+- phase-srv-int 5a3fa5aa2 (batches 9 and 10) and phase-cl-errors3 3cef1cfad merged. The passes and batch 10 meet in `quictls::qsg::logrx`: each pass keeps
+  what `on_datagram`'s one walk was proved to keep (no allowance without a packet taken, a close with no reason octets, none refused before the last).
+- `quic`, `quictls` and `shell` whole, seed 0: every fn under 8,000,000. `cargo test` of the three, `ct-check.sh`, `mutants.sh check` and the cheap gates
+  pass, but the one below. Five seeds of the merged tree not run.
+- For the merge: `scripts/proof-callers.sh` fails on the count alone, `tools/proof-uncalled.txt` has 84 lines and `MAX_UNCALLED` is 83. Both sides'
+  lines are wanted: `quic::lemma_pass_error` and `quic::lemma_passes_cover` (the passes) beside batch 10's three of cl-gone.
+- The vouches of `quic::allowed_accept_err` are renewed (`tools/rfc-quantity-allow.txt`, `tools/rfc_quantity.py`).
