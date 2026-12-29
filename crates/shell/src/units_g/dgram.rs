@@ -630,6 +630,77 @@ fn stood(a: quic::taken_mark::TakenMark, b: quic::taken_mark::TakenMark) -> (r: 
     a.initial == b.initial && a.handshake == b.handshake && a.one_rtt == b.one_rtt && (!b.draining || a.draining) && (!a.open || b.open || b.aead)
 }
 
+/// What the scan for a path that takes the token costs at most (`taking_path`).
+pub open spec fn x_take_scan() -> nat {
+    (MAX_PATHS as nat) * (ADDR_CMP as nat + x_q(0))
+}
+
+/// The first path of slot `g` that has the address `from` and on which `tail` is a token it takes (RFC 9000 §10.3.1): `counts_token` in exec.
+#[verifier::spinoff_prover]
+fn taking_path<'a, S: QsNeeds<'a>>(g: &SlotG<S>, from: &Addr, tail: &[u8; 16], Ghost(sl): Ghost<SpecSlot>, Tracked(b): Tracked<&mut Budget>) -> (r: Option<usize>)
+    requires
+        slot_base(*g, sl),
+        old(b).n() >= x_take_scan(),
+    ensures
+        old(b).n() - final(b).n() <= x_take_scan(),
+        S::capped() ==> final(b).asked() <= old(b).asked(),
+        match r {
+            Some(p) => p < MAX_PATHS && sl.addrs.contains_key(p as u64) && sl.addrs[p as u64] == *from && sl.q.v_conn_spec().v_reset_matches_on(tail@, p as u64),
+            None => forall|p: PathId| #[trigger] sl.addrs.contains_key(p) && sl.addrs[p] == *from ==> !sl.q.v_conn_spec().v_reset_matches_on(tail@, p),
+        },
+{
+    proof {
+        g.q.lemma_wf();
+        assert(addrs_ok(g.addrs, sl.addrs));
+        lemma_q_le(0, 0, g.q.mem_len());
+    }
+    let ghost each = ADDR_CMP as nat + x_q(0);
+    let mut i: usize = 0;
+    while i < MAX_PATHS
+        invariant
+            slot_base(*g, sl),
+            addrs_ok(g.addrs, sl.addrs),
+            g.q.wf(),
+            quictls::api::x_qs_call(g.q.mem_len()) <= x_q(0),
+            each == ADDR_CMP as nat + x_q(0),
+            S::capped() ==> b.asked() <= old(b).asked(),
+            i <= MAX_PATHS,
+            old(b).n() >= x_take_scan(),
+            old(b).n() - b.n() <= i * each,
+            forall|p: PathId| p < i && #[trigger] sl.addrs.contains_key(p) && sl.addrs[p] == *from ==> !sl.q.v_conn_spec().v_reset_matches_on(tail@, p),
+        decreases MAX_PATHS - i,
+    {
+        proof {
+            assert(i * each + each <= (MAX_PATHS as nat) * each) by (nonlinear_arith)
+                requires
+                    i < MAX_PATHS,
+                    each >= 0,
+            ;
+            assert((i + 1) * each == i * each + each) by (nonlinear_arith);
+        }
+        tick(Tracked(b), ADDR_CMP);
+        let here = match &g.addrs[i] {
+            Some(x) => addr_eq(x, from),
+            None => false,
+        };
+        if here && g.q.reset_matches_on(tail, i as PathId, Tracked(b)) {
+            proof {
+                assert(sl.addrs.contains_key(i as u64));
+            }
+            return Some(i);
+        }
+        proof {
+            assert forall|p: PathId| p < i + 1 && #[trigger] sl.addrs.contains_key(p) && sl.addrs[p] == *from implies !sl.q.v_conn_spec().v_reset_matches_on(tail@, p) by {
+                if p == i as u64 {
+                    assert(g.addrs@[i as int] == Some(*from));
+                }
+            }
+        }
+        i += 1;
+    }
+    None
+}
+
 /// The close sent: its history is `refused_sent`, so the step is `dispatch_ok` and `admitted_ok`. Apart from
 /// `refuse_initial`, whose body these facts do not fit beside.
 #[verifier::spinoff_prover]
@@ -1166,9 +1237,9 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
             c < MAX_CONNS,
             self.slots@[c as int] is Some,
             route_spec(self.v@.route, d@) == quic::route::SpecRoute::Existing(c as u64),
-            old(b).n() >= x_rt() + PATH_SCAN + x_q(0),
+            old(b).n() >= x_rt() + x_take_scan() + x_q(0),
         ensures
-            old(b).n() - final(b).n() <= x_rt() + PATH_SCAN + x_q(0),
+            old(b).n() - final(b).n() <= x_rt() + x_take_scan() + x_q(0),
             calls_capped::<S, R>() ==> final(b).asked() <= old(b).asked(),
             match r {
                 Some((j, path)) => crate::told_token::told_pair(self.v@, d@, *from) == Some((c as u64, j as u64)) && j < MAX_CONNS && d@.len() >= 21
@@ -1199,33 +1270,38 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
             return None;
         }
         let j = j as usize;
-        let path = match &self.slots[j] {
+        let g = match &self.slots[j] {
             None => {
                 proof {
                     assert(!v0.slots.contains_key(j as u64));
                 }
                 return None;
             },
-            Some(_) => match self.seen_at(j, from, Tracked(b)) {
-                Some(p) => p,
-                None => return None,
-            },
+            Some(g) => g,
         };
-        let open = match &self.slots[j] {
-            Some(g) => {
+        let ghost sl = v0.slots[j as u64];
+        proof {
+            g.q.lemma_wf();
+            assert(slot_ok(self.slots@[j as int]->Some_0, sl));
+            lemma_q_le(0, 0, g.q.mem_len());
+        }
+        if !g.q.is_open(Tracked(b)) {
+            return None;
+        }
+        let r = taking_path(g, from, &tail, Ghost(sl), Tracked(b));
+        proof {
+            let t = d@.subrange(d@.len() - 16, d@.len() as int);
+            assert(tail@ == t);
+            reveal(holds_addr);
+        }
+        match r {
+            Some(path) => {
                 proof {
-                    g.q.lemma_wf();
-                    assert(slot_ok(self.slots@[j as int]->Some_0, v0.slots[j as u64]));
-                    lemma_q_le(0, 0, g.q.mem_len());
+                    assert(sl.addrs.contains_key(path as u64) && sl.addrs[path as u64] == *from);
                 }
-                g.q.is_open(Tracked(b))
+                Some((j, path))
             },
-            None => false,
-        };
-        if open {
-            Some((j, path))
-        } else {
-            None
+            None => None,
         }
     }
 
@@ -1241,7 +1317,7 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
             old(self).slots@[c as int] is Some,
             route_spec(old(self).v@.route, d@) == quic::route::SpecRoute::Existing(c as u64),
             d@.len() <= MAX_RECV,
-            old(b).n() >= x_q(d@.len() + QS_EVENTS_CAP as nat + quic::conn::B_PUMP as nat) + quictls::api::mem_qs() + x_rt() + PATH_SCAN + 6 * x_q(0)
+            old(b).n() >= x_q(d@.len() + QS_EVENTS_CAP as nat + quic::conn::B_PUMP as nat) + quictls::api::mem_qs() + x_rt() + x_take_scan() + 6 * x_q(0)
                 + x_draw() + x_finish(),
         ensures
             final(self).v@.hist == old(self).v@.hist.push(Ev::Recv { now, from, bytes: d@ }),
@@ -1253,7 +1329,7 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
             unit_end(old(self).v@, r.0, final(self).v@),
             timer_left(old(self).v@, now, r.0, final(self).v@),
             ring_grew(old(self).v@.backlog, final(self).v@.backlog),
-            old(b).n() - final(b).n() <= x_q(d@.len() + QS_EVENTS_CAP as nat + quic::conn::B_PUMP as nat) + x_rt() + PATH_SCAN + 6 * x_q(0)
+            old(b).n() - final(b).n() <= x_q(d@.len() + QS_EVENTS_CAP as nat + quic::conn::B_PUMP as nat) + x_rt() + x_take_scan() + 6 * x_q(0)
                 + x_draw() + x_finish(),
             calls_capped::<S, R>() ==> final(b).asked() <= old(b).asked() + m_receive(d@.len()) + m_tail(),
     {

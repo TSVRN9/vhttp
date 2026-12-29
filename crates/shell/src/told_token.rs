@@ -14,7 +14,7 @@ use quictls::api::{accept_kept, key_carried, qs_inv, qs_reset_step};
 use quic::api::conn::conn_inv;
 use quictls::api_spec::qs_view::SpecQuicServer;
 
-use crate::theorem::{conn_open, holds_addr, reset_on_path, units_frame, Addr, SpecServer, Unit};
+use crate::theorem::{conn_open, holds_addr, reset_on_path, units_frame, Addr, SpecServer, SpecSlot, Unit};
 
 verus! {
 
@@ -23,11 +23,18 @@ pub open spec fn token_owner(s: SpecServer, d: Seq<u8>, from: Addr) -> Option<Co
     quic::route::reset_of(d, s.route)
 }
 
-/// Who a datagram from `from` is to tell, and behind whom: its first bytes name `b`, and it ends in the token of an open `j` that knows `from`.
+/// The token that `d` ends in counts for slot `s` on the path that has `from` (RFC 9000 §10.3.1: the tokens of the IDs sent with on it).
+pub open spec fn counts_token(s: SpecSlot, d: Seq<u8>, from: Addr) -> bool {
+    exists|p: PathId| #[trigger] s.addrs.contains_key(p) && s.addrs[p] == from
+        && s.q.v_conn_spec().v_reset_matches_on(d.subrange(d.len() - 16, d.len() as int), p)
+}
+
+/// Who a datagram from `from` is to tell, and behind whom: its first bytes name `b`, and it ends in the token of an open `j` that knows `from`
+/// and takes it there.
 pub open spec fn told_pair(s: SpecServer, d: Seq<u8>, from: Addr) -> Option<(ConnId, ConnId)> {
     match (route_spec(s.route, d), token_owner(s, d, from)) {
         (SpecRoute::Existing(b), Some(j)) if b != j && s.slots.contains_key(b) && s.slots.contains_key(j) && holds_addr(s.slots[j], from)
-            && conn_open(s.slots[j].q) => Some((b, j)),
+            && conn_open(s.slots[j].q) && counts_token(s.slots[j], d, from) => Some((b, j)),
         _ => None,
     }
 }

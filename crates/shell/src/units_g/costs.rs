@@ -106,7 +106,7 @@ pub proof fn lemma_x_drain_bound()
 /// connection's (`has_path`), its first connection ID (`first_cid`), `finish`.
 pub open spec fn x_dgram_fixed() -> nat {
     // with the reset token's owner looked up, its path, and the two readings of the datagram's connection (`Unit::Told`)
-    3 * x_rt() + super::draw::x_draw() + 7 * x_q(0) + x_finish()
+    3 * x_rt() + super::draw::x_draw() + 28 * x_q(0) + x_finish()
 }
 
 /// A client Initial's admission, for `d` datagram bytes and the 19 of its address: its token checked, at `now` and, when
