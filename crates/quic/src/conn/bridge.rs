@@ -2342,6 +2342,7 @@ pub(super) proof fn lemma_step_poll_transmit(old: Connection, new: Connection, n
     lemma_bridge_peer_ids();
     lemma_bridge_poll_left();
     lemma_bridge_burst_live();
+    lemma_bridge_pto_spec();
     lemma_bridge_crypto_kept();
     lemma_bridge_drained_kept();
     lemma_bridge_streams_view();

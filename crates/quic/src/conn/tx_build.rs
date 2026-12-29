@@ -3791,6 +3791,7 @@ impl Connection {
             // RFC 9000 §10.2: an owed CONNECTION_CLOSE that fits went out.
             r is None ==> final(self).close_out(),
             r is None && old(self).phase_spec() is Closing ==> final(self).closes() == old(self).closes(),
+            final(self).close_restarted(*old(self)),
             r is None ==> final(self).owed_kept(*old(self)),
             r is None && !(old(self).phase_spec() is Open) ==> final(self).tx_pns_same(*old(self)),
             r is Some ==> !(final(self).phase_spec() is Closed),

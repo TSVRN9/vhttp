@@ -29,7 +29,7 @@ use quic::datagram::{PathId, SpecOutDatagram, SpecPlain};
 use quic::frame::SpecFrame;
 use quic::h3_server_api::SendError;
 use quic::h3s_event::AppEvent;
-use quic::lifecycle::{shut_now, shut_went, Phase};
+use quic::lifecycle::{sent_restarted, shut_now, shut_went, Phase};
 use quic::payload::PacketKind;
 use quic::route::CidUpdate;
 
@@ -478,6 +478,84 @@ proof fn lemma_shut_transmit(old: SpecQuicServer, now: u64, new: SpecQuicServer,
     lemma_unfold_v_now_spec(m.h3s.conn);
     lemma_unfold_v_now_spec(new.h3s.conn);
     lemma_shut_polled(old.h3s.conn, m.h3s.conn, new.h3s.conn, now, dg);
+}
+
+/// The `transmit` that sends the first close of a closing period, one the server need not make, leaves the period's end three PTOs after
+/// the call at least, and the close counted as sent (`lifecycle::sent_restarted`; RFC 9000 §10.2, "at least").
+#[verifier::spinoff_prover]
+pub proof fn lemma_sent_restarts(old: SpecQuicServer, now: u64, new: SpecQuicServer, p: Option<PathId>, o: Seq<u8>)
+    requires
+        transmit_step(old, now, new, p, o),
+        close_logged(old.h3s.conn),
+        forall|n: int| 0 <= n < old.h3s.conn.v_out_log().len() ==> !closes_it(#[trigger] old.h3s.conn.v_out_log()[n]),
+        new.h3s.conn.v_phase_spec() is Closing,
+        exists|n: int| 0 <= n < new.h3s.conn.v_out_log().len() && closes_it(#[trigger] new.h3s.conn.v_out_log()[n]),
+    ensures
+        new.h3s.conn.v_closes() > 0,
+        sent_restarted(0, new.h3s.conn.v_closes(), new.h3s.conn.lc.lc.choice_spec(), new.h3s.conn.v_phase_spec(), new.h3s.conn.lc.lc.deadline_spec(),
+            clamped(now, old.h3s.conn.now), new.h3s.conn.v_pto_spec()),
+{
+    reveal(transmit_step);
+    let i = qs_updated(old, now, p is Some);
+    let m = choose|m: SpecQuicServer| #[trigger] qs_aead_close(i, m, now) && qs_tx_kp(m, now, new, p, o);
+    reveal(qs_tx_kp);
+    let dg = choose|dg: Option<SpecOutDatagram>| #[trigger] h3s_step_transmit(m.h3s, new.h3s, now, dg)
+        && (p is Some <==> dg is Some) && (dg matches Some(x) ==> p == Some(x.path));
+    reveal(h3s_step_transmit);
+    let (a, b, c) = (old.h3s.conn, m.h3s.conn, new.h3s.conn);
+    assert(i.h3s.conn == a);
+    lemma_unfold_v_now_spec(a);
+    lemma_unfold_v_now_spec(b);
+    lemma_unfold_v_now_spec(c);
+    assert(b == a || conn_tail_ended(a, b) && conn_shut_now(a, b) && b.now == clamped(now, a.now) && b.v_out_log() == a.v_out_log());
+    lemma_first_sent(a, b, c, now, dg);
+}
+
+/// `lemma_sent_restarts`'s two steps (split from it for the rlimit).
+#[verifier::spinoff_prover]
+proof fn lemma_first_sent(a: SpecConn, b: SpecConn, c: SpecConn, now: u64, dg: Option<SpecOutDatagram>)
+    requires
+        b == a || conn_tail_ended(a, b) && conn_shut_now(a, b) && b.now == clamped(now, a.now) && b.v_out_log() == a.v_out_log(),
+        conn_step_poll_transmit(b, c, now, dg),
+        close_logged(a),
+        forall|n: int| 0 <= n < a.v_out_log().len() ==> !closes_it(#[trigger] a.v_out_log()[n]),
+        c.v_phase_spec() is Closing,
+        exists|n: int| 0 <= n < c.v_out_log().len() && closes_it(#[trigger] c.v_out_log()[n]),
+    ensures
+        c.v_closes() > 0,
+        sent_restarted(0, c.v_closes(), c.lc.lc.choice_spec(), c.v_phase_spec(), c.lc.lc.deadline_spec(), clamped(now, a.now), c.v_pto_spec()),
+{
+    hide(conn_step_poll_transmit);
+    if b != a {
+        lemma_shut_then(a, b, b, now);
+    }
+    assert(close_logged(b)) by {
+        reveal(conn_shut);
+    }
+    assert(b.v_out_log() == a.v_out_log());
+    lemma_polled_close(b, c, now, dg);
+    lemma_unfold_v_now_spec(a);
+    lemma_unfold_v_now_spec(b);
+    assert(c.now == clamped(now, a.now));
+    assert(b.v_closes() == 0);
+    assert(dg is Some) by {
+        if dg is None {
+            assert(c.v_out_log() == a.v_out_log());
+        }
+    }
+    lemma_polled_restarts(b, c, now, dg->0);
+}
+
+proof fn lemma_polled_restarts(b: SpecConn, c: SpecConn, now: u64, d: SpecOutDatagram)
+    requires
+        conn_step_poll_transmit(b, c, now, Some(d)),
+        b.v_phase_spec() is Closing,
+    ensures
+        c.v_closes() == b.v_closes() + 1,
+        sent_restarted(b.v_closes(), c.v_closes(), c.lc.lc.choice_spec(), c.v_phase_spec(), c.lc.lc.deadline_spec(), c.now, c.v_pto_spec()),
+{
+    lemma_unfold_v_now_spec(c);
+    quic::api_spec::conn_vocab::unfold::lemma_unfold_v_close_sent(c, b, quic::datagram::out_datagram_len(d));
 }
 
 /// What a poll says of a closing connection.

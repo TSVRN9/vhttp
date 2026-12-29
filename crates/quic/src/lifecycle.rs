@@ -164,6 +164,12 @@ pub open spec fn restart_at(d: Option<u64>, s: u64, r: u64) -> u64 {
     spec_max(match d { Some(x) => x, None => 0u64 }, spec_sat_add(s, spec_sat3(r)))
 }
 
+/// A call at `now` that sent the first close of a closing period (`n0` closes sent before it, `n1` after), one the server need not make
+/// (`ch`), left the period's end three PTOs (`q`) after `now` at least.
+pub open spec fn sent_restarted(n0: nat, n1: nat, ch: bool, p: Phase, d: Option<u64>, now: u64, q: u64) -> bool {
+    n0 == 0 && n1 > 0 && ch && p is Closing ==> (d matches Some(x) && x >= spec_sat_add(now, spec_sat3(q)))
+}
+
 /// `d2` is `d` so restarted, by a send between `t` and `t2` with a PTO between `q2` and `q`.
 pub open spec fn restarted(d: Option<u64>, d2: Option<u64>, t: u64, t2: u64, q: u64, q2: u64) -> bool {
     exists|s: u64, r: u64| t <= s <= t2 && q2 <= r <= q && d2 == Some(#[trigger] restart_at(d, s, r))
