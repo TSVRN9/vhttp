@@ -107,6 +107,8 @@ pub proof fn lemma_close_astray_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a:
         0 <= k < ps.len() && !probing(ps[k].frames),
         0 <= n < a.len() && a[n] is Opened && forall|m: int| n < m < a.len() ==> !((#[trigger] a[m]) is Opened),
         !only_closes(ps) || (forall|i: int, c: u64| !#[trigger] frame_closed(h, cfg, l, a, n, i, c)) || ev_peer(h[at]) != current_path(h, cfg, l, a.take(n)),
+        // nor is it the revert of a close (`reverts_to_close`)
+        !only_closes(ps) || Some(ev_peer(h[at])) != last_valid(h, cfg, l, a, a.len()),
     ensures
         !act_ok(h, cfg, l, a, Act::Sent { at, ps, gens }),
 {
@@ -121,6 +123,9 @@ pub proof fn lemma_close_astray_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a:
             }
             assert(m == n);
         }
+    }
+    assert(!reverts_to_close(h, cfg, l, a, to, ps)) by {
+        reveal(reverts_to_close);
     }
     crate::critic::clauses::lemma_off_path_rejects(h, cfg, l, a, at, ps, gens, k);
 }
@@ -372,6 +377,7 @@ proof fn lemma_elsewhere_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Ac
         !act_ok(h, cfg, l, a, Act::Sent { at, ps, gens }),
 {
     reveal(stays_to_close);
+    reveal(reverts_to_close);
     crate::critic::clauses::lemma_off_path_rejects(h, cfg, l, a, at, ps, gens, k);
 }
 
@@ -464,6 +470,7 @@ proof fn lemma_valid_since(h: Seq<Ev>, a: Seq<Act>, n: nat, x: Addr) -> (i: nat)
         newly_valid(h, a, i, x),
     decreases n,
 {
+    reveal(answered_in);
     if n == 0 {
         assert(a.take(0) =~= Seq::empty());
         0
@@ -597,6 +604,7 @@ proof fn lemma_never_valid(h: Seq<Ev>, a: Seq<Act>, x: Addr)
     ensures
         !newly_valid(h, a, 0, x),
 {
+    reveal(answered_in);
     assert(a.take(0) =~= Seq::empty());
 }
 

@@ -138,6 +138,7 @@ pub proof fn lemma_home_valid(h: Seq<Ev>, a: Seq<Act>, x: Addr, y: Addr)
         validated(h, a, y) ==> y == x && exists|i: int| 0 <= i < a.len() && ((#[trigger] a[i]) matches Act::Opened { p, .. } && p.kind is Handshake),
         validated(h, a, x) == exists|i: int| 0 <= i < a.len() && ((#[trigger] a[i]) matches Act::Opened { p, .. } && p.kind is Handshake),
 {
+    reveal(answered_in);
     lemma_home_since(h, a, x, y);
     lemma_home_since(h, a, x, x);
     reveal(homebody);

@@ -10,7 +10,11 @@ use super::path_by::{ev_by, paths_by};
 #[cfg(verus_keep_ghost)]
 use super::path_heard::{chals, ev_chals, frame_out, path_ev_ok, path_frames, paths_heard, paths_sent, tr, tr_grew};
 #[cfg(verus_keep_ghost)]
-use super::path_run::{run_may, started_n, val_run};
+use super::path_run::{run_may, started_n, val_run, PathVal};
+#[cfg(verus_keep_ghost)]
+use crate::amp::validated_in;
+#[cfg(verus_keep_ghost)]
+use crate::path::{past_has, past_push, MAX_PAST};
 #[cfg(verus_keep_ghost)]
 use crate::amp::AmpEv;
 #[cfg(verus_keep_ghost)]
@@ -728,6 +732,211 @@ pub proof fn lemma_chals_by_rejects(a: Paths, b: Paths, path: PathId, ps: Seq<Sp
         !chals_by(a, b, path, ps, took),
 {
     reveal(chals_by);
+}
+
+// ---- The answers that count (RFC 9000 §8.2.3, §8.2.4).
+
+/// The data of the challenges sent, by the history `t`, oldest first.
+pub open spec fn asked_data(t: Seq<AmpEv>) -> Seq<Seq<u8>>
+    decreases t.len(),
+{
+    if t.len() == 0 {
+        Seq::empty()
+    } else {
+        asked_data(t.drop_last()) + match t.last() {
+            AmpEv::Asked { data, .. } => seq![data@],
+            _ => Seq::empty(),
+        }
+    }
+}
+
+/// The data of the PATH_CHALLENGEs of `fs`, in order.
+pub open spec fn chal_datas(fs: Seq<SpecFrame>) -> Seq<Seq<u8>>
+    decreases fs.len(),
+{
+    if fs.len() == 0 {
+        Seq::empty()
+    } else {
+        chal_datas(fs.drop_last()) + match fs.last() {
+            SpecFrame::PathChallenge(d) => seq![d],
+            _ => Seq::empty(),
+        }
+    }
+}
+
+/// What sends no challenge adds none to the data sent.
+pub proof fn lemma_asked_same(t: Seq<AmpEv>, u: Seq<AmpEv>)
+    requires
+        tr_grew(t, u),
+        forall|i: int| t.len() <= i < u.len() ==> !(#[trigger] u[i] is Asked),
+    ensures
+        asked_data(u) == asked_data(t),
+    decreases u.len(),
+{
+    if t.len() == u.len() {
+        assert(t =~= u);
+    } else {
+        assert(!(u[u.len() - 1] is Asked));
+        lemma_asked_same(t, u.drop_last());
+        assert(asked_data(u) =~= asked_data(u.drop_last()));
+    }
+}
+
+proof fn lemma_asked_frames(t: Seq<AmpEv>, u: Seq<AmpEv>, fs: Seq<SpecFrame>, now: u64, n: nat, i: int)
+    requires
+        tr_grew(t, u),
+        0 <= i <= fs.len(),
+        t.len() + fs.len() <= u.len(),
+        forall|i: int| 0 <= i < fs.len() ==> frame_out(#[trigger] u[t.len() + i], fs[i], now, n),
+    ensures
+        asked_data(u.take((t.len() + i) as int)) == asked_data(t) + chal_datas(fs.take(i)),
+    decreases i,
+{
+    let v = u.take((t.len() + i) as int);
+    if i == 0 {
+        assert(v =~= t);
+        assert(fs.take(0) =~= Seq::<SpecFrame>::empty());
+        assert(asked_data(t) + chal_datas(fs.take(0)) =~= asked_data(t));
+    } else {
+        lemma_asked_frames(t, u, fs, now, n, i - 1);
+        assert(v.drop_last() =~= u.take((t.len() + i - 1) as int));
+        assert(v.last() == u[t.len() + (i - 1)]);
+        assert(frame_out(u[t.len() + (i - 1)], fs[i - 1], now, n));
+        assert(fs.take(i).drop_last() =~= fs.take(i - 1));
+        assert(asked_data(v) =~= asked_data(t) + chal_datas(fs.take(i)));
+    }
+}
+
+/// A datagram sent: its path's history has the data of the challenges in its frames, in order, and no other path's has more.
+#[verifier::spinoff_prover]
+pub proof fn lemma_poll_asked_data(a: SpecConn, b: SpecConn, d: SpecOutDatagram, now: u64)
+    requires
+        super::conn_fed::conn_polled(a, b, Some(d), now),
+    ensures
+        asked_data(tr(b.paths.paths, d.path)) == asked_data(tr(a.paths.paths, d.path)) + chal_datas(path_frames(d)),
+        forall|q: PathId| q != d.path ==> asked_data(#[trigger] tr(b.paths.paths, q)) == asked_data(tr(a.paths.paths, q)),
+{
+    reveal(paths_sent);
+    let (t, u, fs) = (tr(a.paths.paths, d.path), tr(b.paths.paths, d.path), path_frames(d));
+    let n = out_datagram_len(d);
+    lemma_asked_frames(t, u, fs, now, n, fs.len() as int);
+    assert(fs.take(fs.len() as int) =~= fs);
+    assert(u.take((t.len() + fs.len()) as int) =~= u.drop_last());
+    assert(u.last() is Sent);
+    assert(asked_data(u) =~= asked_data(u.drop_last()));
+    assert forall|q: PathId| q != d.path implies asked_data(#[trigger] tr(b.paths.paths, q)) == asked_data(tr(a.paths.paths, q)) by {
+        assert(tr(b.paths.paths, q) == tr(a.paths.paths, q));
+    }
+}
+
+/// A path's state before any answer: the data it keeps are those of the last challenges sent that it waits no longer for.
+spec fn past_tail(v: PathVal, s: Seq<Seq<u8>>) -> bool {
+    let cur = !v.owed && v.challenge is Some;
+    let r = s.len() - if cur { 1int } else { 0int };
+    &&& v.owed ==> v.challenge is Some
+    &&& cur ==> s.len() > 0 && (v.challenge->0).0@ == s.last()
+    &&& v.past.len() == if r < MAX_PAST { r } else { MAX_PAST as int }
+    &&& forall|k: int| 0 <= k < v.past.len() ==> (#[trigger] v.past[k]).0@ == s[r - v.past.len() + k]
+}
+
+proof fn lemma_push_tail(p: Seq<([u8; 8], bool)>, s: Seq<Seq<u8>>, r: int, e: ([u8; 8], bool))
+    requires
+        0 <= r < s.len(),
+        p.len() == if r < MAX_PAST { r } else { MAX_PAST as int },
+        forall|k: int| 0 <= k < p.len() ==> (#[trigger] p[k]).0@ == s[r - p.len() + k],
+        e.0@ == s[r],
+    ensures
+        past_push(p, e).len() == if r + 1 < MAX_PAST { r + 1 } else { MAX_PAST as int },
+        forall|k: int| 0 <= k < past_push(p, e).len() ==> (#[trigger] past_push(p, e)[k]).0@ == s[r + 1 - past_push(p, e).len() + k],
+{
+    let q = past_push(p, e);
+    assert forall|k: int| 0 <= k < q.len() implies (#[trigger] q[k]).0@ == s[r + 1 - q.len() + k] by {
+        if k < q.len() - 1 {
+            if p.len() < MAX_PAST {
+                assert(q[k] == p[k]);
+            } else {
+                assert(q[k] == p[k + 1]);
+            }
+        } else {
+            assert(q[k] == e);
+        }
+    }
+}
+
+proof fn lemma_past_tail(t: Seq<AmpEv>)
+    requires
+        run_may(t),
+        !validated_in(t),
+    ensures
+        past_tail(val_run(t), asked_data(t)),
+    decreases t.len(),
+{
+    if t.len() > 0 {
+        let d = t.drop_last();
+        assert(!validated_in(d));
+        lemma_past_tail(d);
+        let (v, s) = (val_run(d), asked_data(d));
+        let cur = !v.owed && v.challenge is Some;
+        let r = s.len() - if cur { 1int } else { 0int };
+        match t.last() {
+            AmpEv::Asked { data, padded, now, pto_us } => {
+                assert(asked_data(t) =~= s.push(data@));
+                let w = val_run(t);
+                assert forall|k: int| 0 <= k < w.past.len() implies (#[trigger] w.past[k]).0@ == asked_data(t)[r - w.past.len() + k] by {
+                    assert(w.past[k] == v.past[k]);
+                }
+            },
+            AmpEv::Started { data, now } => {
+                assert(asked_data(t) =~= s);
+                if cur {
+                    let c = v.challenge->0;
+                    lemma_push_tail(v.past, s, r, (c.0, c.2));
+                }
+            },
+            AmpEv::Expired { .. } => {
+                assert(asked_data(t) =~= s);
+                let c = v.challenge->0;
+                lemma_push_tail(v.past, s, r, (c.0, c.2));
+            },
+            _ => {
+                assert(!(t.last() is Validated) && !(t.last() is Answered));
+                assert(asked_data(t) =~= s);
+            },
+        }
+    }
+}
+
+//= https://www.rfc-editor.org/rfc/rfc9000#section-8.2.4
+//# Endpoints SHOULD abandon path validation based on a timer.
+/// The answer that first validates a path has the data of the newest challenge sent on it, or of one of the `MAX_PAST` before it.
+pub proof fn lemma_first_answer(t: Seq<AmpEv>, i: int) -> (k: int)
+    requires
+        run_may(t),
+        0 <= i < t.len(),
+        t[i] is Answered,
+        !validated_in(t.take(i)),
+    ensures
+        0 <= k < asked_data(t.take(i)).len(),
+        asked_data(t.take(i)).len() - 1 - MAX_PAST <= k,
+        asked_data(t.take(i))[k] == t[i]->Answered_0@,
+{
+    let u = t.take(i + 1);
+    super::path_run::lemma_run_prefix(t, i + 1);
+    assert(u.drop_last() =~= t.take(i));
+    assert(u.last() == t[i]);
+    let d = t.take(i);
+    lemma_past_tail(d);
+    let (v, s, x) = (val_run(d), asked_data(d), t[i]->Answered_0);
+    if !v.owed && (v.challenge matches Some(c) && c.0 == x) {
+        s.len() - 1
+    } else {
+        assert(past_has(v.past, x));
+        let e = if v.past.contains((x, true)) { (x, true) } else { (x, false) };
+        let j = choose|j: int| 0 <= j < v.past.len() && v.past[j] == e;
+        let r = s.len() - if !v.owed && v.challenge is Some { 1int } else { 0int };
+        assert(v.past[j].0@ == s[r - v.past.len() + j]);
+        r - v.past.len() + j
+    }
 }
 
 } // verus!

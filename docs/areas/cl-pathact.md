@@ -44,7 +44,7 @@ For the integrator: these two and cl-acts2 meet in places that none of them saw 
 3. **`home_ids` of the zero-length ID**: cl-acts2 had made `hist_open` speak of tied IDs alone; it says again that any ID given once
    stays with a path that sends with it (`conn/hist.rs`), which `lemma_home_paths` needs. `home_ids` itself is not narrowed.
 4. Test `only_the_first_path_datagram_is_small`: the late answer validates the path now (cl-recpaths M1), so it asks the wait of the
-   time before the answer. The wait itself stays while a challenge can fall out of the store of 8 (row late-answer-waits, with mm-past-full).
+   time before the answer. Since the ruling of 2026-12-29 no answer the server passes over counts, so taking the wait out is what is left (row late-answer-waits).
 5. Checked at c181ef7e9: `quic`, `quictls` and `shell` ran whole on seed 0; the modules that failed there or changed after were fixed
    and pass on seeds 0-4. `cargo test` (quic, quictls, shell), ct-check and the gates pass, but `carryovers` (a `docs/roadmap.md` row)
    and `ratchet-walk` (shallow clone). Five `shell` proofs ran out of the limit after the merge; no statement changed. A `hide` cost
@@ -108,24 +108,20 @@ either the server keeps what it takes to honour such an answer (that the path ca
 all), or `carried_full` counts only an answer the server still waits for. The same shape is in item 4 by reading (not run): an answer opened
 before its challenge went (a client that guesses the data) is counted by `challenged` and not taken by quic.
 
-**Left of item 3**: (2) cl-quits. (3): `time_of < u64::MAX` is no longer asked: it follows from `one_clock`, `h[0] is Start` and `ticks_ok`
-(`mtu_acts::lemma_time_low`). The other half, `Expired_now <= time_of`, is open. quic already says it of each call: `paths_step(.., Timer(pto),
-now)` for the timer (`path_heard::why_ok`), and no `Expired` in a datagram (`path_ev_ok`); `conn_fed`, which is all the shell sees of a unit,
-does not carry it. The way: (a) a clause of `conn_fed`: none when `path` is `Some`, else a new `Expired` is at the after-state's `now`, with
-`lemma_fed_trans` asking that the second step leaves `now` or the first added none; (b) `amps::ev_at` says of an `Expired` that its time is a
-clock read of the history after the life's birth; (c) for the timer unit, that its `now` is the last clock read; then `ticks_ok` and
-`one_clock` give `time_of`. (4): quic says of a challenge that waits that no logged answer is for it (`asks_fed`), and nothing of one given up
+**Left of item 3**: (2) cl-quits. (3): `time_of < u64::MAX` follows from `one_clock`, `h[0] is Start` and `ticks_ok`
+(`mtu_acts::lemma_time_low`), and no expiry is asked about any more: `conn_fed` says that the connection's clock does not go back and that a
+validation abandoned is so by it, `amps::expired_by` keeps that in `amp_told`. What `lemma_too_small` asks in its place is
+`conn.now <= time_of(h, a)`; of an open connection a run has it (`recs::conn_rec`'s `rec_at`, and `idled::idled_at`). (4): quic says of a challenge that waits that no logged answer is for it (`asks_fed`), and nothing of one given up
 (`past`): a converse of `on_response` over the log is needed.
 
 ## For the integrator (2026-12-29)
 
-- **Open questions on the statement, before the owner** (coordinator, 2026-12-29; not to be built around): item 5 (the close repeated on the
-  last validated address after the path it went to failed), and an answer older than the 8 challenges kept (the server validates by it or not;
-  `master::carried_full` counts it).
 - **road == current_path** (item 4, and (2) of item 3) is cl-recpaths5's now.
-
-- **Open with the owner, with row mm-past-full** (run on quic: tests/path_given_up.rs `an_answer_to_a_challenge_no_longer_kept_is_not_taken`): an answer
-  to a 1200-byte challenge older than the 8 kept is ignored by the server and counted by `master::carried_full`, so `too_small` is false there.
+- **Ruled (the owner, 2026-12-29)**, row mm-past-full: an answer counts only of the newest challenge sent to the address since it was forgotten, or one
+  of the 8 before it (`master::answer_counts`, used by `answered_in` and `carried_full`); `drop_ok` is back to its text. The server is as it was.
+- **Ruled (the owner, 2026-12-29)**, row mm-close-revert: the run below that `sent_allowed` refused is allowed by `master::reverts_to_close` (a closing
+  connection says its CONNECTION_CLOSE again to the last validated address once the one it went to has failed). The server is as it was. The path
+  clause of a client with several addresses is still a left premise (`act_ok::window_left`). Both questions for a ruling on item 5 are answered.
 - `proof-callers` is one over `MAX_UNCALLED` (the line of `lemma_too_small`, which waits on the open premise); left to the merge.
 
 - **Item 3's open premise**: `waits_until(..) <= send time + spec_sat3(pto_us)` of the challenge's `Asked` event. cl-quits owns it and cannot
@@ -139,3 +135,8 @@ clock read of the history after the life's birth; (c) for the timer unit, that i
   ps[i]).frames)`, where `current_path(a)` is path 2 (not failed: no challenge went to it). The server is as RFC 9000 9.3.2 asks ("an endpoint
   MUST revert to using the last validated peer address when validation of a new peer address fails"), so it is unchanged. The statement
   needs the revert: a close repeated on the last validated address once the one it closed on has failed. `master.rs` is as it was.
+
+## The two statement changes, handed over
+
+Verified at fdde1e7e9: quic, quictls and shell whole on seed 0 (shell before the split of `critic::get::state::lemma_tls`, that module alone after it); the changed modules and their users on seeds 1-4; every function under 8,000,000; cargo test.
+Gates that fail: proof-callers (85 lines in tools/proof-uncalled.txt, MAX_UNCALLED 84: the two new witnesses, the number is the merge's), carryovers (roadmap.md, phase 0-1) and the requirements history walk (shallow clone).

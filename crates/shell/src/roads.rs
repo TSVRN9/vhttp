@@ -1031,6 +1031,9 @@ proof fn lemma_off_unit(h: Seq<Ev>, old: SpecServer, u: Unit, new: SpecServer, w
             lemma_off_led(h, old, u, new, w, w2, fs, j);
         }
     } else {
+        assert(unit_at(h, old, u, new, w, w2)) by {
+            reveal(road_facts);
+        }
         lemma_off_said(h, old, u, new, w, w2, fs, j);
     }
 }
@@ -1074,6 +1077,7 @@ proof fn lemma_off_said(h: Seq<Ev>, old: SpecServer, u: Unit, new: SpecServer, w
         0 <= j < w2.ls.len(),
         !(led(w2, j) && new.slots[crate::wrote::leader(w2, j)].q.h3s.conn.v_phase_spec() is Open),
         off_road(h, if j < w.ls.len() { fs[j] } else { Seq::empty() }),
+        unit_at(h, old, u, new, w, w2),
     ensures
         off_road(h, whole_next(old, u, new, w, w2, fs)[j]),
 {
@@ -1083,15 +1087,26 @@ proof fn lemma_off_said(h: Seq<Ev>, old: SpecServer, u: Unit, new: SpecServer, w
         (Seq::empty(), 0)
     };
     let xs = w2.ls[j].acts.skip(n);
-    let q = |y: Act| !(y is Path);
-    assert(whole_next(old, u, new, w, w2, fs)[j] == put_all(b, xs)) by {
-        reveal(whole_next);
+    let c = crate::wrote::leader(w2, j);
+    if led(w2, j) && u is Transmit && u->Transmit_slot == c && ending_unit(old, new, c) {
+        // The transmit that ended it: recovery's steps are woven in as far as it was open (`woven::whole_one`).
+        assert(ends_here(old, u, new, w2, j));
+        lemma_ends_shape(h, old, u, new, w, w2, fs, j);
+        let r = end_ld(old, u->Transmit_now, new, c);
+        let o = old.slots[c].q.h3s.conn.ld.steps.len() as int;
+        lemma_woven_no_path(r, new.slots[c].addrs, true, o, b, xs);
+        lemma_off_goes_on(h, b, woven(r, new.slots[c].addrs, true, o, b, xs));
+    } else {
+        let q = |y: Act| !(y is Path);
+        assert(whole_next(old, u, new, w, w2, fs)[j] == put_all(b, xs)) by {
+            reveal(whole_next);
+        }
+        assert(puts_all(xs, q)) by {
+            reveal(puts_all);
+        }
+        crate::home_full::lemma_on_put_all(b, xs, q);
+        lemma_off_goes_on(h, b, put_all(b, xs));
     }
-    assert(puts_all(xs, q)) by {
-        reveal(puts_all);
-    }
-    crate::home_full::lemma_on_put_all(b, xs, q);
-    lemma_off_goes_on(h, b, put_all(b, xs));
 }
 
 /// Every whole life of a run.
