@@ -245,17 +245,30 @@ proof fn lemma_tail_refeed(kp: Option<SpecKeyPhase>, l: Seq<TlsCall>, refed: boo
 }
 
 /// The open's and TLS's halves of `receive_mid_kp`.
+#[verifier::spinoff_prover]
 pub proof fn lemma_receive_front(old: SpecQuicServer, d: Seq<u8>, path: PathId, now: u64, r: SpecRand, new: SpecQuicServer,
     ev: Seq<AppEvent>, s1: SpecQuicServer, s2: SpecQuicServer, s2b: SpecQuicServer, s3: SpecQuicServer, s3c: SpecQuicServer)
     requires
         receive_mid_kp(old, d, path, now, r, new, ev, s1, s2, s2b, s3, s3c),
     ensures
-        s1.kp == rx_of_kp(old.h3s.conn, old.keys, old.kp, old.failed_lh, qs_nn(old), d, now).1,
+        kp_later(old.kp, old.log, s1.kp, old.log),
         log_ext(old.log, s1.log),
         qs_kp_glue(s1, s2),
 {
     crate::qsg::logrx::lemma_rx_ext(old, s1, d);
-    reveal(h3s_step_receive_kp);
+    assert(h3s_step_receive_kp(old.h3s, old.keys, old.kp, old.failed_lh, qs_nn(old), d, path, now, r.conn, s1.h3s, s1.kp, s1.failed_lh));
+    crate::qsg::kp::lemma_received_kp(old.h3s, old.keys, old.kp, old.failed_lh, qs_nn(old), d, path, now, r.conn, s1.h3s, s1.kp, s1.failed_lh);
+    lemma_moved_later(old.kp, s1.kp, qs_nn(old), old.log);
+}
+
+/// A key phase that moved at most one phase has grown.
+proof fn lemma_moved_later(a: Option<SpecKeyPhase>, b: Option<SpecKeyPhase>, nn: SpecKeyPair, l: Seq<TlsCall>)
+    requires
+        crate::qsg::kp::kp_moved(a, b, nn),
+    ensures
+        kp_later(a, l, b, l),
+{
+    lemma_ext_refl(l);
 }
 
 /// The refeed's and `settle`'s.
@@ -279,7 +292,7 @@ proof fn lemma_receive_mid(old: SpecQuicServer, d: Seq<u8>, path: PathId, now: u
     requires
         receive_step(old, d, path, now, r, new, ev),
     ensures
-        s.0.kp == rx_of_kp(old.h3s.conn, old.keys, old.kp, old.failed_lh, qs_nn(old), d, now).1,
+        kp_later(old.kp, old.log, s.0.kp, old.log),
         log_ext(old.log, s.0.log),
         qs_kp_glue(s.0, s.1),
         tail_mid(s.2, d, path, now, r.refeed, s.1, s.3, s.4, s.5, new),
@@ -337,7 +350,6 @@ proof fn lemma_receive_carried(old: SpecQuicServer, d: Seq<u8>, path: PathId, no
     if kp_installed(old) {
         crate::cids::lemma_issues_receive(old, d, path, now, r, new, ev);
         let (s1, s2, refed, s2b, s3, s3c) = lemma_receive_mid(old, d, path, now, r, new, ev);
-        lemma_open_later(old.h3s.conn, old.keys, old.kp, old.failed_lh, qs_nn(old), d, now, old.log);
         lemma_later_ext(old.kp, old.log, s1.kp, old.log, s1.log);
         lemma_glue_next(old.kp, old.log, s1, s2);
         lemma_tail_later(old.kp, old.log, refed, d, path, now, r.refeed, s2, s2b, s3, s3c, new);

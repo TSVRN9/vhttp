@@ -47,7 +47,7 @@ impl Client {
     fn send(&mut self, path: PathId, dcid: Vec<u8>, frames: Vec<Frame>, now: u64) {
         let p = PlainPacket { kind: PacketKind::OneRtt, dcid, scid: vec![], token: vec![], pn: self.pn, frames };
         self.pn += 1;
-        self.c.on_datagram_b(path, 1200, vec![p], None, now, &rnd(10 + self.pn as u8), Tracked::assume_new());
+        self.c.on_datagram_b(path, 1200, vec![p], None, now, &rnd(10 + self.pn as u8), true, Tracked::assume_new());
         self.drain(now);
     }
 }
@@ -58,9 +58,9 @@ fn open() -> Client {
         frames: vec![Frame::Crypto { offset: 0, data: vec![1; 100] }],
     };
     let mut c = Connection::accept_b(&first(), 1200, 0, 0, &rnd(1), &ltp(), Tracked::assume_new()).unwrap();
-    c.on_datagram_b(0, 1200, vec![first()], None, 0, &rnd(1), Tracked::assume_new());
+    c.on_datagram_b(0, 1200, vec![first()], None, 0, &rnd(1), true, Tracked::assume_new());
     let hs = PlainPacket { kind: PacketKind::Handshake, dcid: L0.to_vec(), scid: C1.to_vec(), token: vec![], pn: 0, frames: vec![Frame::Ping] };
-    c.on_datagram_b(0, 1200, vec![hs], None, 10, &rnd(9), Tracked::assume_new());
+    c.on_datagram_b(0, 1200, vec![hs], None, 10, &rnd(9), true, Tracked::assume_new());
     c.on_peer_params(&ptp(), 10);
     c.on_handshake_complete_b(b"h3", 10, &rnd(2), Tracked::assume_new());
     let mut t = Client { c, pn: 0, ids: vec![], challenge: [None; 2] };
@@ -146,7 +146,7 @@ fn an_ack_after_the_move_keeps_the_threshold_of_the_path_it_arrived_under() {
     let ack = Frame::Ack(AckFrame { largest: second[0].0, delay: 0, first_range: 0, ranges: vec![].into(), ecn: None });
     let p = PlainPacket { kind: PacketKind::OneRtt, dcid: L0.to_vec(), scid: vec![], token: vec![], pn: t.pn, frames: vec![new_cid(2, 2, D2), ack] };
     let now = 1_011_000;
-    t.c.on_datagram_b(0, 1200, vec![p], None, now, &rnd(99), Tracked::assume_new());
+    t.c.on_datagram_b(0, 1200, vec![p], None, now, &rnd(99), true, Tracked::assume_new());
     assert_eq!(t.c.phase(), Phase::Open);
     assert_eq!(t.c.active_path(), 1, "the NEW_CONNECTION_ID moved the connection");
     assert!(sends(&mut t, now).iter().all(|&(_, again)| !again), "the first packet was declared lost by the other path's threshold");

@@ -22,7 +22,7 @@ use quic::api_spec::h3s_view::SpecH3Server;
 #[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
 use quic::api_spec::p4d_pipe::*;
 #[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
-use quic::api_spec::pipe_step::pipe_mid;
+use quic::api_spec::pipe_step::pass_cx;
 use quic::datagram::PathId;
 #[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
 use quic::h3_server_api::h3s_start_ok;
@@ -129,8 +129,11 @@ proof fn lemma_told_pipe(o: SpecH3Server, keys: Seq<Option<quic::aead::SpecKeyPa
         lemma_once_same(o, n);
     }
     if h3s_step_receive_kp(o, keys, kp, f, nn, d, path, now, rand, n, kp1, f1) {
-        let c1 = choose|c1: SpecConn| #[trigger] pipe_mid(o.conn, rx_of_kp(o.conn, keys, kp, f, nn, d, now).0, d, path,
-            now, rand, c1, n.conn);
+        let x = rx_of_kp(o.conn, keys, kp, f, nn, d, now);
+        let w = pass_cx(o.conn, keys, nn, d, path, now, rand);
+        let (m, c1) = crate::closing::lemma_pipe_states(o, keys, kp, f, nn, d, path, now, rand, n, kp1, f1);
+        assert(m.v_phase_spec() is Open ==> o.conn.v_phase_spec() is Open);
+        crate::closing::lemma_passes_close_kept(w, m, x.0.end, x.1, x.2, c1, kp1, f1);
         assert(c1.v_phase_spec() is Open ==> o.conn.v_phase_spec() is Open);
         assert(n.conn.v_phase_spec() is Open ==> c1.v_phase_spec() is Open);
     }

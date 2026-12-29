@@ -28,9 +28,9 @@ use crate::blind::lemma_blind_until;
 #[cfg(verus_keep_ghost)]
 use crate::lives::ticks_ok;
 #[cfg(verus_keep_ghost)]
-use crate::first_met::{first_corner, lemma_first_met};
+use crate::first_met::lemma_first_met;
 #[cfg(verus_keep_ghost)]
-use crate::packets_left::{lemma_all_opened, lemma_errors_seen, lemma_packet_heard, packet_corner, packet_met};
+use crate::packets_left::{lemma_all_opened, lemma_errors_seen, lemma_packet_heard, packet_met};
 #[cfg(verus_keep_ghost)]
 use crate::resets_left::{lemma_clock_before, lemma_reset_heard, reset_corner};
 #[cfg(verus_keep_ghost)]
@@ -69,8 +69,7 @@ pub open spec fn unproved(r: Run, h: Seq<Ev>, cfg: SpecConfig, y: Story) -> bool
     // E1, E3 and E7: `life_ok`, each wait (`asleep_ok`); and E6, `moves`. What an open connection does with what it received is proved
     // (`uses_rest::lemma_lives_asleep`)
     &&& lives_asleep_rest(t, h, cfg, ls)
-    // E4: `received_ok`; of packets in error and of the client's reset
-    &&& errors_answered(h, cfg, y.ls, ls)
+    // E4: `received_ok`; of the client's reset
     &&& resets_answered(h, cfg, y.ls, ls)
 }
 
@@ -87,16 +86,6 @@ pub open spec fn there_for(h: Seq<Ev>, l: Life, at: int) -> bool {
 /// The acts of life `l` when `h[at]` is taken up.
 pub open spec fn then(h: Seq<Ev>, l: Life, at: int) -> Seq<Act> {
     until_tick(l, tick_of(h, at))->0.push(Act::Tick { at: tick_of(h, at) })
-}
-
-/// A packet in error ends the connection (`errors_seen`), of the lives that were there and of the one the datagram began, in the corners (`packet_corner`, `first_corner`, by the lives
-/// `ys` without loss recovery's acts): of every other packet it is proved. Of a packet that opens nothing is asked: it is opened (`lemma_packets_all`).
-#[verifier::opaque]
-pub open spec fn errors_answered(h: Seq<Ev>, cfg: SpecConfig, ys: Seq<Life>, ls: Seq<Life>) -> bool {
-    &&& forall|at: int, j: int, off: nat, g: nat, p: SpecPlain| came_well(h, ls, at) && 0 <= j < ls.len() && there_for(h, ls[j], at) && !ends_in_ended_token(h, cfg, ls, at)
-        && #[trigger] packet_corner(h, cfg, ys[j], at, off, g, p, true) ==> packet_met(h, cfg, ls[j], then(h, ls[j], at), in_turn(h, ls[j], at), at, off, g, p, true)
-    &&& forall|j: int, off: nat, g: nat, p: SpecPlain| 0 <= j < ls.len() && ls[j].acts.len() > 0 && came_well(h, ls, born(ls[j])) && #[trigger] first_corner(
-        h, cfg, ys[j], born(ls[j]), off, g, p, true) ==> packet_met(h, cfg, ls[j], ls[j].acts.take(1), in_turn(h, ls[j], born(ls[j])), born(ls[j]), off, g, p, true)
 }
 
 /// The client's stateless reset ends the connection (`reset_seen`), unless some connection opened a packet of the datagram: in the corners alone
@@ -241,65 +230,45 @@ proof fn lemma_resets_all(h: Seq<Ev>, cfg: SpecConfig, ys: Seq<Life>, ms: Seq<Li
     }
 }
 
-/// One packet for one life that was there: in a corner by the premise, else proved.
+/// One packet for one life that was there.
 #[verifier::spinoff_prover]
 proof fn lemma_met_there(h: Seq<Ev>, cfg: SpecConfig, ys: Seq<Life>, ms: Seq<Life>, at: int, j: int, bad: bool)
     requires
         both_lives(h, ys, ms),
         crate::heard_out::all_heard_out(h, cfg, ys) && crate::early_home::all_early(h, cfg, ys, ms),
-        bad ==> errors_answered(h, cfg, ys, ms),
         came_well(h, ms, at) && 0 <= j < ms.len() && there_for(h, ms[j], at) && !ends_in_ended_token(h, cfg, ms, at),
     ensures
         forall|off: nat, g: nat, p: SpecPlain| #[trigger] packet_met(h, cfg, ms[j], then(h, ms[j], at), in_turn(h, ms[j], at), at, off, g, p, bad),
 {
     lemma_not_first(h, ys, ms, at, j);
     assert forall|off: nat, g: nat, p: SpecPlain| #[trigger] packet_met(h, cfg, ms[j], then(h, ms[j], at), in_turn(h, ms[j], at), at, off, g, p, bad) by {
-        if bad && packet_corner(h, cfg, ys[j], at, off, g, p, bad) {
-            reveal(errors_answered);
-        } else {
-            assert(!packet_corner(h, cfg, ys[j], at, off, g, p, bad)) by {
-                if !bad {
-                    crate::packets_left::lemma_no_packet_corner(h, cfg, ys[j], at, off, g, p);
-                }
-            }
-            assert(ys.len() == ms.len() && ticks_ok(h, ys[j])) by {
-                reveal(both_lives);
-                reveal(same_lives);
-                reveal(ticks_all);
-            }
+        assert(ys.len() == ms.len() && ticks_ok(h, ys[j])) by {
             reveal(both_lives);
-            lemma_packet_heard(h, cfg, ys, ms, at, j, off, g, p, bad);
+            reveal(same_lives);
+            reveal(ticks_all);
         }
+        reveal(both_lives);
+        lemma_packet_heard(h, cfg, ys, ms, at, j, off, g, p, bad);
     }
 }
 
-/// One packet for the life that its datagram began: in a corner by the premise, else proved.
+/// One packet for the life that its datagram began.
 #[verifier::spinoff_prover]
 proof fn lemma_met_first(h: Seq<Ev>, cfg: SpecConfig, ys: Seq<Life>, ms: Seq<Life>, j: int, bad: bool)
     requires
         both_lives(h, ys, ms),
         crate::first_out::all_first_heard(h, cfg, ys),
-        bad ==> errors_answered(h, cfg, ys, ms),
         0 <= j < ms.len() && ms[j].acts.len() > 0 && came_well(h, ms, born(ms[j])),
     ensures
         forall|off: nat, g: nat, p: SpecPlain| #[trigger] packet_met(h, cfg, ms[j], ms[j].acts.take(1), in_turn(h, ms[j], born(ms[j])), born(ms[j]), off, g, p, bad),
 {
     let at = born(ms[j]);
     assert forall|off: nat, g: nat, p: SpecPlain| #[trigger] packet_met(h, cfg, ms[j], ms[j].acts.take(1), in_turn(h, ms[j], at), at, off, g, p, bad) by {
-        if bad && first_corner(h, cfg, ys[j], at, off, g, p, bad) {
-            reveal(errors_answered);
-        } else {
-            assert(!first_corner(h, cfg, ys[j], at, off, g, p, bad)) by {
-                if !bad {
-                    crate::first_met::lemma_no_first_corner(h, cfg, ys[j], at, off, g, p);
-                }
-            }
-            reveal(both_lives);
-            assert(ys.len() == ms.len() && same_life(ys[j], ms[j])) by {
-                reveal(same_lives);
-            }
-            lemma_first_met(h, cfg, ys, j, ms[j], at, off, g, p, bad);
+        reveal(both_lives);
+        assert(ys.len() == ms.len() && same_life(ys[j], ms[j])) by {
+            reveal(same_lives);
         }
+        lemma_first_met(h, cfg, ys, j, ms[j], at, off, g, p, bad);
     }
 }
 
@@ -332,7 +301,6 @@ proof fn lemma_errors_all(h: Seq<Ev>, cfg: SpecConfig, ys: Seq<Life>, ms: Seq<Li
         both_lives(h, ys, ms),
         crate::heard_out::all_heard_out(h, cfg, ys) && crate::early_home::all_early(h, cfg, ys, ms),
         crate::first_out::all_first_heard(h, cfg, ys),
-        errors_answered(h, cfg, ys, ms),
     ensures
         errors_all(h, cfg, ms),
 {
@@ -793,7 +761,6 @@ pub proof fn lemma_unproved_boot(r: Run, v: SpecServer, y: Story, led: Led)
     assert(ls.len() == 0);
     reveal(acts_left);
     reveal(lives_asleep_rest);
-    reveal(errors_answered);
     reveal(resets_answered);
 }
 

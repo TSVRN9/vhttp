@@ -22,9 +22,13 @@ use quic::api_spec::refusals::{rec_tied, recs_plain};
 #[cfg(verus_keep_ghost)]
 use quic::api_spec::conn_step::{conn_step_accept, conn_step_on_datagram};
 #[cfg(verus_keep_ghost)]
-use quic::api_spec::p4d_pipe::{lemma_open_datagram_kp_none, rx_over};
+use quic::api_spec::p4d_pipe::accept_failed;
 #[cfg(verus_keep_ghost)]
-use quic::api_spec::walk_order::{lemma_walk_placed, walk_placed};
+use quic::api_spec::passes::PassCx;
+#[cfg(verus_keep_ghost)]
+use quic::api_spec::passes_flat::{in_turns, listed_offs, pipe_told};
+#[cfg(verus_keep_ghost)]
+use quic::api_spec::pipe_step::accept_cx;
 #[cfg(verus_keep_ghost)]
 use quic::protect::{rfc_open_datagram, SpecRx};
 #[cfg(verus_keep_ghost)]
@@ -618,55 +622,29 @@ pub open spec fn born_rx(d: Seq<u8>) -> SpecRx {
     rfc_open_datagram(d, born_keys(d), born_largest())
 }
 
-/// `offs` are where the walk over `d` takes the packets of `born_rx`.
-pub open spec fn born_places(d: Seq<u8>, offs: Seq<nat>) -> bool {
-    exists|stop: nat| #[trigger] walk_placed(d, born_keys(d), None, born_largest(), born_rx(d).packets, born_rx(d).error, false, offs, stop)
+/// What the passes over `d` are given: `born_keys`, and the call's path, time and random bytes.
+pub open spec fn born_cx(d: Seq<u8>, path: PathId, now: u64, rand: Seq<u8>) -> PassCx {
+    accept_cx(d, path, now, rand, born_keys(d), born_keys(d)[0]->Some_0)
 }
 
-/// The places that the log's entries for those packets name.
-#[verifier::opaque]
-pub open spec fn born_offs(d: Seq<u8>) -> Seq<nat> {
-    choose|offs: Seq<nat>| #[trigger] born_places(d, offs)
+/// All that `d` lists for the connection it starts.
+pub open spec fn born_all(d: Seq<u8>, path: PathId, now: u64, rand: Seq<u8>) -> Seq<(SpecPlain, bool)> {
+    in_turns(born_cx(d, path, now, rand), born_rx(d), None, accept_failed(d, born_keys(d)))
 }
 
-/// There are such places.
-#[verifier::spinoff_prover]
-pub proof fn lemma_born_walk(d: Seq<u8>)
-    requires
-        d.len() <= quic::aead::MAX_UDP_PAYLOAD,
-    ensures
-        walk_ok(d, born_keys(d), None, born_largest(), born_rx(d).packets, born_rx(d).error),
-        born_places(d, born_offs(d)),
-{
-    hide(crate::keys::rfc_initial_keys);
-    hide(rfc_open_datagram);
-    reveal(born_keys);
-    reveal(born_rx);
-    let ks = born_keys(d);
-    let none3 = born_largest();
-    let nn = ks[0]->Some_0;
-    let w = quic::api_spec::p4d_pipe::rfc_open_datagram_kp(d, ks, None, 0, none3, nn, 0, 0);
-    lemma_open_datagram_kp_none(d, ks, 0, none3, nn, 0, 0);
-    lemma_walk_opened(d, ks, None, 0, none3, nn, 0, 0);
-    let (offs, stop) = lemma_walk_placed(d, ks, None, 0, none3, nn, 0, 0);
-    quic::api_spec::p4d_pipe::lemma_open_datagram_kp_none(d, ks, 0, none3, nn, 0, 0);
-    crate::qsg::kp::lemma_rx_moved(d, ks, None, 0, none3, nn, 0, 0);
-    assert(!rx_over(w.1, w.2));
-    assert(born_places(d, offs));
-    reveal(born_offs);
-}
-
-/// The connection `c0` was accepted and took `d` to `c`, the packets that `took` marks logged at the walk's places in `log`.
+/// The connection `c0` was accepted and took `d` to `c`, the listed packets that `took` marks logged at their places in `log`.
 #[verifier::opaque]
 pub open spec fn born_took(c0: SpecConn, c: SpecConn, log: Seq<TlsCall>, d: Seq<u8>, f: SpecPlain, path: PathId, now: u64, rand: Seq<u8>, tp: TransportParams,
     took: Seq<bool>) -> bool {
-    let (ps, e) = (born_rx(d).packets, born_rx(d).error);
+    let (rx, all) = (born_rx(d), born_all(d, path, now, rand));
     &&& conn_step_accept(f, d.len() as usize, path, now, rand, tp, Some(c0))
-    &&& conn_step_on_datagram(c0, c, path, d.len() as usize, ps, e, now, rand)
-    &&& ps.len() > 0 && f == ps[0] || ps.len() == 0 && (e matches Some((_, h)) && f == h)
+    &&& rx.packets.len() > 0 || rx.error is Some
+    &&& all.len() > 0 && f == all[0].0
     &&& crate::cids::initial_od(d) == Some(f.dcid)
-    &&& quic::rfc_conn::conn_took_logged(c0, c, path, d.len() as usize, now, ps, e, took)
-    &&& got_places(log) == marked_off(born_offs(d), took)
+    &&& c.v_client_scid_spec() == c0.v_client_scid_spec()
+    &&& pipe_told(c0, c, path, d.len() as usize, quic::rfc_conn::rx_time(c0, now), all, took)
+    &&& c.v_phase_spec() is Open ==> took.len() == all.len()
+    &&& got_places(log) == marked_off(listed_offs(born_cx(d, path, now, rand), None, 0), took)
 }
 
 #[verifier::opaque]
