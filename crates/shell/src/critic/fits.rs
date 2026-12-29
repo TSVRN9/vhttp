@@ -90,10 +90,24 @@ proof fn lemma_let_new(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, at: in
 {
     let (now, to) = (ev_now(h[at]), ev_peer(h[at]));
     assert(packet_allowed(h, cfg, l, a, now, to, ps, gens_at(gens, j), j));
-    assert(frame_ok(h, cfg, l, a, sent_before(h, a, now, to, ps, j, i), ps[j].kind, ps[j].pn, to, ps[j].frames[i]));
-    if let SpecFrame::ResetStream { stream_id, final_size, .. } = ps[j].frames[i] {
+    let s = sent_before(h, a, now, to, ps, j, i);
+    assert(frame_ok(h, cfg, l, a, s, ps[j].kind, ps[j].pn, to, ps[j].frames[i]));
+    assert(crate::master::frames_out(h, a).is_prefix_of(s));
+    lemma_frame_new(h, cfg, l, a, s, ps[j].kind, ps[j].pn, to, ps[j].frames[i]);
+}
+
+/// A frame allowed after the frames `s` says no stream data again.
+#[verifier::spinoff_prover]
+proof fn lemma_frame_new(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, s: Seq<crate::master::Fr>, k: quic::payload::PacketKind, pn: u64, to: Addr, f: SpecFrame)
+    requires
+        frame_ok(h, cfg, l, a, s, k, pn, to, f),
+        crate::master::frames_out(h, a).is_prefix_of(s),
+    ensures
+        crate::hushed::says_new(h, a, f),
+{
+    if let SpecFrame::ResetStream { stream_id, final_size, .. } = f {
         if crate::hushed::through_told(h, a, stream_id, final_size as nat) {
-            crate::cut_let::lemma_told_through(h, a, sent_before(h, a, now, to, ps, j, i), stream_id, final_size as nat);
+            crate::cut_let::lemma_told_through(h, a, s, stream_id, final_size as nat);
         }
     }
 }
@@ -181,16 +195,14 @@ pub proof fn lemma_life_fits(h: Seq<Ev>, cfg: SpecConfig, l: Life)
 //# (see Appendix B.2) to be larger than the congestion window, unless
 //# the packet is sent on a PTO timer expiration (see Section 6.2) or
 //# when entering recovery (see Section 7.3.2).
-/// A datagram that goes past the window while no probe may go is refused, of a client that stayed at one address; but for one that validates a
-/// path or brings HANDSHAKE_DONE at the last time its life sends, which the statement alone refuses (`critic::clauses`; carryover
-/// mm-path-window).
+/// A datagram that goes past the window while no probe may go is refused, of a client that stayed at one address.
 pub proof fn lemma_past_window_rejects(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, j: int, m: int, x: Addr)
     requires
         0 <= j < ls.len(),
         0 <= m < ls[j].acts.len(),
         one_address(h, ls[j], x),
         ls[j].acts[m] matches Act::Sent { at, ps, .. } && weighs_any(h, at as int, ps) && flight_bytes(h, cfg, ls[j], ls[j].acts.take(m), x) + ps_flight(ps)
-            > cc(h, ls[j].acts.take(m), x).cwnd && !(takes_reserve(ps) && no_later_send(h, ls[j], at as int)),
+            > cc(h, ls[j].acts.take(m), x).cwnd,
         probes(h, ls[j].acts.take(m)) == 0,
     ensures
         !recovery_proved(h, cfg, ls),

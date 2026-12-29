@@ -204,8 +204,12 @@ pub proof fn lemma_left(old: SpecQuicServer, new: SpecQuicServer)
             send_body_step(old, id, data, fin, new, e, x) ==> qs_left_kept(old, new),
         forall|e: Seq<AppEvent>| #[trigger] qs_goaway_step(old, new, e) ==> qs_left_kept(old, new),
         forall|t: u64| #[trigger] qs_end_step(old, new, t) ==> qs_left_kept(old, new),
+        crate::api::qs_count_step(old, new) ==> qs_left_kept(old, new),
 {
     reveal(qs_left_kept);
+    if crate::api::qs_count_step(old, new) {
+        crate::cids::lemma_issues_count(old, new);
+    }
     assert forall|d: Seq<u8>, path: PathId, now: u64, r: SpecRand, ev: Seq<AppEvent>| #[trigger]
         receive_step(old, d, path, now, r, new, ev) implies qs_left_kept(old, new) by {
         lemma_left_receive(old, d, path, now, r, new, ev);
@@ -224,6 +228,9 @@ pub proof fn lemma_left(old: SpecQuicServer, new: SpecQuicServer)
     }
     if qs_retire_step(old, new) {
         crate::cids::lemma_issues_retire(old, new);
+    }
+    if crate::api::qs_count_step(old, new) {
+        crate::cids::lemma_issues_count(old, new);
     }
     assert forall|id: u64, resp: SpecResponse, fin: bool, e: Seq<AppEvent>, x: Result<(), SendError>| #[trigger]
         respond_step(old, id, resp, fin, new, e, x) implies qs_left_kept(old, new) by {

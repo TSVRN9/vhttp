@@ -46,7 +46,7 @@ pub open spec fn closed_by_stop(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act
 pub open spec fn stop_close_at(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, at: int, s: int) -> bool {
     &&& took_last(a, s)
     &&& closed_by_us(h, a) == Some((true, H3_NO_ERROR))
-    &&& !unproved(a) && !token_came(h, a, at) && !asked_ever(h, a)
+    &&& !unproved(a) && !asked_ever(h, a)
     &&& forall|k: PacketKind| #[trigger] count_of(pkts(h, a), k) < spent_count(k)
     &&& forall|i: int| 0 <= i <= s ==> !ending(h, cfg, l, #[trigger] a.take(i + 0))
 }
@@ -73,14 +73,14 @@ proof fn lemma_took_blind(a: Seq<Act>, g: Seq<Act>, s: int) -> (v: int)
     v
 }
 
-/// Act `z` of `a` sends an application close with H3_NO_ERROR: the connection recorded that close.
-proof fn lemma_recorded(h: Seq<Ev>, a: Seq<Act>, v: quic::api_spec::conn_view::SpecConn)
+/// Act `z` of `a` sends an application close with `code`: the connection recorded that close.
+pub(crate) proof fn lemma_recorded(h: Seq<Ev>, a: Seq<Act>, v: quic::api_spec::conn_view::SpecConn, code: u64)
     requires
         shut_by(sents(a), v),
-        closed_by_us(h, a) == Some((true, H3_NO_ERROR)),
+        closed_by_us(h, a) == Some((true, code)),
     ensures
         !(v.v_phase_spec() is Open),
-        v.v_close_spec() matches Some((app, c, _)) && app && c == H3_NO_ERROR,
+        v.v_close_spec() matches Some((app, c, _)) && app && c == code,
         exists|i: int| 0 <= i < sents(a).len() && has_close(#[trigger] sents(a)[i]),
 {
     let (n, j, i) = crate::close_said::lemma_first_shut(h, a);
@@ -122,7 +122,7 @@ proof fn lemma_part_after(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, uni
     assert(shut_by(sents(a), q.v_conn_spec()) && sents(a) == sent_log(q)) by {
         reveal(lives_shut);
     }
-    lemma_recorded(h, a, q.v_conn_spec());
+    lemma_recorded(h, a, q.v_conn_spec(), H3_NO_ERROR);
     assert(shows_app(run, c, i, H3_NO_ERROR)) by {
         let z = choose|z: int| 0 <= z < sents(a).len() && has_close(#[trigger] sents(a)[z]);
         assert(has_close(sent_log(q)[z]));
@@ -140,7 +140,7 @@ proof fn lemma_part_after(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, uni
 }
 
 /// A connection that is not open stays so.
-proof fn lemma_still_shut(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, m: int, i: int, k: int, c: ConnId)
+pub(crate) proof fn lemma_still_shut(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, m: int, i: int, k: int, c: ConnId)
     requires
         server_ok_run(h, cfg, run, units),
         ends_unit(run, m, i, c),
@@ -242,7 +242,6 @@ proof fn lemma_part_hears_nothing(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServ
         v < led_of(run, units, m).0.ls[led_of(run, units, i).0.who[c]].acts.len(),
 {
     hide(server_ok_run);
-    hide(led_of);
     let j = led_of(run, units, i).0.who[c];
     let a = led_of(run, units, i).0.ls[j].acts;
     assert(live_act(a[v]));
@@ -321,7 +320,7 @@ proof fn lemma_stop_cases(h: Seq<Ev>, cfg: SpecConfig, m: Life, s: int, x: Addr)
         one_address(h, m, x),
         m.acts.len() > 0 && m.acts.last() is Gone,
         stop_close_at(h, cfg, m, m.acts.drop_last(), m.acts.last()->Gone_at, s),
-        kept_or_why(h, cfg, m, m.acts.drop_last(), m.acts.last()->Gone_at),
+        kept_or_why(h, cfg, m, m.acts.drop_last()),
     ensures
         gone_ok(h, cfg, m, m.acts.drop_last()),
 {

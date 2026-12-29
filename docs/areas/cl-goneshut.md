@@ -7,7 +7,7 @@ Branch `phase-cl-goneshut`, on `phase-cl-gone`.
 | Item | What | Where |
 |---|---|---|
 | 1 | of a connection to one address that a server asked to stop closed (`CONNECTION_CLOSE`, application, `H3_NO_ERROR`) after a packet that did not end it, its client having proved its address: it is kept three PTOs from a time no later than the close (RFC 9000 §10.2, RFC 9114 §5.2) | `gone_stop::lemma_gone_stop`, from `closed_h3::lemma_shut_part` |
-| 2 | of a connection to one address whose handshake TLS failed, also in its first datagram, with no ACK, PATH_RESPONSE or retiring NEW_CONNECTION_ID before it, the client's `max_ack_delay` (as TLS had read it) at most 25 ms, no token, nobody asked and no packet number space used up: it is kept three PTOs (RFC 9000 §10.2) | `gone_tls::lemma_gone_tls`; `quictls::qsg::born_rtt::lemma_born_rtt`, `lemma_end_rtt` |
+| 2 | of a connection to one address whose handshake TLS failed, also in its first datagram, no packet of the last opened datagram having an ACK, PATH_RESPONSE or retiring NEW_CONNECTION_ID, the client's `max_ack_delay` (as TLS had read it) at most 25 ms or read before a datagram of the server's that a later packet followed (`read_before`), no token, nobody asked and no packet number space used up: it is kept three PTOs (RFC 9000 §10.2) | `gone_tls::lemma_gone_tls`; `quictls::qsg::born_rtt::lemma_born_rtt`, `lemma_end_rtt` |
 | 3 | of a connection to one address whose close for a `may_close` packet the amplification limit held back (first packet of its datagram, the last an open connection did, nothing sent and nothing heard after, the address never proved, `ended_for >= kept_for`): it is kept three PTOs (RFC 9000 §10.2, §8.1) | `gone_held::lemma_gone_held`, `amps`, `amps_named` |
 
 The server changed for item 3: it validates the path on a Handshake packet it opens also when that packet closes the connection (RFC 9000 §8.1;
@@ -17,30 +17,52 @@ No datagram closes with `H3_NO_ERROR`: HTTP/3's bytes never ask for it (`h3::api
 that ended the connection was the stopping server's `Part`, which takes no packet. So the packet was there before that unit, and `lemma_kept_else`
 gives `lasted_at`. No statement of the master theorem changed and the server did not change.
 
-## Left of the shutdown case
+## The arm: what `gone_excused` still excuses at one address
 
-- A shutdown before the handshake is complete sends `APPLICATION_ERROR` in place of the code (RFC 9000 §10.2.3): the acts then do not say which
-  unit closed. Still excused.
-- A close with any other code after a packet that did not end the connection (HTTP/3 or TLS found the error in what that packet brought, in the same
-  unit): `lasted_at` needs the probe timeout the unit left after it heard the packet. Still excused.
+`gone_else_unasked` (a close of ours or of the client's is in the acts, or a reset token; or `unproved` or numbers used up, with `shut_said`) and none
+of `closed_by_packet`, `closed_by_server`, `closed_by_stop`, `closed_by_tls`, `closed_held`, `closed_at_birth`, `closed_after`, `closed_led`. "Left" includes
+every history not marked proved.
+
+| History | State | Where / what is needed |
+|---|---|---|
+| The client's CONNECTION_CLOSE, or a violation, in the first packet of its datagram, nothing having ended the connection | proved | `closed_by_packet` |
+| Our close went out to a proved client after a datagram we sent, nothing having ended the connection before it | proved | `closed_by_server` |
+| Our close (any code) to a proved client after a packet that did not end the connection, whose frames gave no shorter probe timeout than the whole packet (no ACK, or one that did not raise it) | proved | `gone_still::lemma_gone_after`, `closed_after` |
+| The same with H3_NO_ERROR, whatever the ACK did | proved | `closed_by_stop` |
+| An application's close (any code) after that packet, whatever the ACK did | proved | `closed_after`: HTTP/3 closes only once all the frames are taken (quictls `lemma_one_app`, `gone_first::took_whole`, `gone_app`) |
+| A transport close of ours after a packet that did not end the connection, with an ACK frame that raised the probe timeout | left | the close is TLS's (`closed_by_tls` covers some), the AEAD limit's or a timer's; `gone_took` keeps only the least of the cuts |
+| The closing packet (ours found, or the client's CLOSE) not first of its datagram, itself and the later ones up to it without ACK frames (as an ACK packet before it in one datagram) | proved | `gone_lead::lemma_gone_led`, `closed_led`; `quictls::qsg::heard_lead` |
+| The same, the closing packet or one between carrying an ACK frame | left | the round trip after the first packet is not read off the call (`ackless_act`) |
+| Bytes for TLS before that packet with no datagram since, the packet an Initial or a Handshake one (rows of `closed_by_packet` and `closed_led`) | proved | `gone_first::took_far`; `quictls::api_spec::qs_late::fed_then_app` (a packet taken after a call of TLS is a 1-RTT one) |
+| The same, the packet a 1-RTT one; and bytes for TLS before the packet of `closed_by_stop`, `closed_after`, `closed_held` | left | a pump calls TLS and then takes the 1-RTT packet kept; the three still ask `took_last` |
+| That packet asks us to retire connection IDs (`asks_retire`) | proved, no excuse at one address | retiring leaves no ID only with a second path (`ends::ended_in`, `gone_first::lemma_unstranded`); the closes above include these packets |
+| A close of ours to a client that never proved its address, gone at the packet's time (`gone_still::close_timely`), with the ACK condition or an application's close as above | proved | `closed_after`; `lasted_for` gives the period from the packet, and `close_timely` puts the first end no later |
+| The same, the close first going out later (the amplification limit held it) | left, now true of the server | the close of choice restarts the period (`lifecycle::restart_at`); needs the shell to follow the new deadline from the send's unit, and that the PTO of a connection that is not open does not fall (below) |
+| A close never sent: the packet first of its datagram and last heard, nothing sent or heard after, `ended_for >= kept_for` | proved | `closed_held` |
+| A close never sent, otherwise: a later datagram of the client's, a probe or datagram of ours after the packet, `ended_for < kept_for`, a shutdown's close (no `may_close` of a packet) | left | `gone_held`'s argument, over more datagrams; `shut_unsaid` or `lasted_at` |
+| Closed in the first datagram but for `closed_at_birth` | left | the born-closed work |
+| Numbers used up | left | cl-gone.md |
+| A handshake TLS failed, outside `closed_by_tls` | left | `gone_tls` (below) |
+| The client's reset token | left | `cl-gone2` |
+
+**A held close that goes out late** (docs/rca/2026-12-29-late-held-close-deadline.md). The first send of a close of choice (`lifecycle::by_choice`)
+restarts the closing period, so the server keeps the state three PTOs from when it was said, as `end_at` counts. Where a required close carries the
+same code, `Lifecycle::mark_may` tells the two apart. Left: the proof of the drop after such a late close (the arm still excuses it).
+
+The drop after a late close needs, in order: (1) the `transmit` that first sends a close of choice leaves three PTOs after that call
+(branch `wip-late-close`: `quic` passes, `quictls::cids::lemma_pipe_cids` was over the rlimit on it, no caller yet); (2) loss recovery's RTT of a
+connection that is not open stays as it was over `receive`, `on_timeout`, `pump_backlog` and a reset (`transmit` has it,
+`qsg::unheard::lemma_undisturbed_transmit`), or `shut_went`'s PTO only "does not grow" and `3·pto` at the send need not cover `kept_for`;
+(3) `kept_till` with that later end from the send's unit to the drop.
 
 ## Left of a failed handshake (still excused)
 
-- A packet of the connection carried an ACK, a PATH_RESPONSE or a NEW_CONNECTION_ID that retires (mostly failures in the client's second flight):
-  the server's sampled round trip has to be read off the acts for a call that ran TLS; `lemma_end_rtt` covers only a call with none of them.
-- The client's `max_ack_delay` is over 25 ms: the server's probe timeout in the Initial and Handshake spaces leaves it out (RFC 9002 §6.2.1), the
-  statement's `kept_for` has it. Keeping such a connection longer is lawful (RFC 9000 §10.2 says "at least"), so a change of the server can close this.
+- A packet of the datagram TLS failed on carried an ACK, a PATH_RESPONSE or a NEW_CONNECTION_ID that retires: what those
+  left of the round trip has to be read off a call that ran TLS (`tls_rtt` reads only a call whose packets have none).
+- The client's `max_ack_delay` is over 25 ms and no packet followed a datagram of the server's after it was read: the connection's first
+  datagram, or a failure before the server sent anything. The server keeps the client's value once read (`peer_told`), so no change of it is
+  needed; what is missing is that a first datagram's connection applied the parameters of an answer it then failed after.
 - A token came, the server was asked, or a space's packet numbers were used up.
-
-## Left of a close to an unproved client (still excused)
-
-- The client sent another datagram after that one, or the held close went out later.
-- A probe or any datagram was sent after the packet.
-- A close that did go out to an unproved client (`closed_by_server` asks `!unproved`).
-- A held close for a shutdown, not for a `may_close` reason.
-- `ended_for` shorter than `kept_for`.
-
-Seen, not looked into: a Handshake CRYPTO frame at offset 2^40 left the connection open; RFC 9000 §7.5 may ask for `CRYPTO_BUFFER_EXCEEDED`.
 
 ## Checked (item 1)
 
@@ -58,3 +80,70 @@ At 95777747e: `quick.sh` on `shell/{gone_stop,gone_idle,gone_held,act_ok,blind,g
 and `quic/conn::{rx_gone,rx_ev}`, `cargo test --workspace`, the cheap gates but `proof-callers`. It is red on `lemma_born_rtt`,
 `lemma_born_kept_view` and `lemma_born_pto`, as at `phase-cl-gone` 23396c974 (`cl-gone2`'s; its 9cf267474 reports them removed or used).
 Not run: seeds of the whole crates (`gone_stop`: seeds 0-4 by dev.sh before its last split, 0, 1, 3 after), ct-check.
+
+## Merged with `cl-gone2` (9cf267474) and `cl-goneids` (892233f45)
+
+At 0aa4e402a `gone_excused` is `!one_address`, or (`gone_else_dry` or `failed_shut`) and none of `closed_by_packet`, `closed_by_server`,
+`closed_by_stop`, `closed_by_tls`, `closed_held`, `closed_at_birth`. Checked there: 19 shell modules of the merge by `quick.sh`,
+`cargo test --workspace`, every cheap gate (`proof-callers` green again). Not run: a crate whole, seeds, ct-check.
+
+## A failed path is no excuse at one address
+
+`gone_excused` lost `failed_shut` and the unanswered PATH_CHALLENGE of its reasons: quic sends none to a client on one path until something on it
+was answered (`Paths::may_ask`, kept by `Paths::wf`), so a connection to one address never asks (`gone_unasked`). No exec code changed.
+
+Left of `gone_excused` for one address: a close by either side that no proved case covers, the client's reset token (`cl-gone2`'s), and a close of
+ours that never went (a client that never proved its address, or packet numbers used up).
+
+Checked: `quic/{path,conn::cids,api_spec::conn_paths}`, `shell/{gone_unasked,gone_idle,act_ok,gone_pn}`, seeds 0-4 of `gone_unasked` and
+`gone_idle` by `dev.sh`, `cargo test --workspace`, every cheap gate. Not run: a crate whole, ct-check.
+
+## Checked (`closed_after`)
+
+`quick.sh shell/{gone_still,gone_idle,act_ok}`, seeds 0-4 of `gone_still` and `gone_idle` by `dev.sh`, textgate, proof-callers. No exec code
+changed. Not run: a crate whole.
+
+Checked at ff4b8aa64: `shell/{gone_still,gone_idle,act_ok}`, `cargo test --workspace`, every cheap gate. Not run: a crate whole, ct-check.
+
+`closed_after` with application closes: `quick.sh` on `shell/{gone_app,gone_first,gone_still,gone_idle,gone_stop,act_ok}` and
+`quictls/{qsg::heard_one,qsg::cuts,closing_read}`. No exec code changed. Not run: a crate whole.
+
+Checked at 64a1de8d5 (application closes): `shell/{gone_app,gone_first,gone_still,gone_idle,gone_stop,act_ok}`,
+`quictls/{qsg::heard_one,qsg::cuts,closing_read}`, `cargo test --workspace`, the cheap gates (`carryovers` red on the `cl-asleep2` roadmap
+row, as at the base). Not run: a crate whole, ct-check.
+
+`closed_after` with unproved clients: `quick.sh` on `shell/{gone_still,gone_closed,gone_stop,gone_idle,act_ok}`, seeds 0-4 of the first three by `dev.sh`. No exec
+code changed.
+
+Checked at 070c9e067 (timely close to an unproved client): `shell/{gone_still,gone_closed,gone_stop,gone_idle,act_ok}`,
+`cargo test --workspace`, the cheap gates. Not run: a crate whole, ct-check.
+
+Checked at 6a236a556 (late held close of choice): whole `quic` and `quictls` by `quick.sh` (seed 0, its agent), the shell users of the
+restated contracts, `cargo test --workspace`, the cheap gates (`carryovers` red on the `cl-asleep2` roadmap row, as at the base). Not run:
+the whole `shell`, five seeds, ct-check.
+
+Checked at 03f650c04 (TLS end, mild last datagram only): whole `quictls`, `shell/{born_shut,born_rtt,gone_tls,gone_idle}`, seeds 1-4 of
+`gone_tls` by `dev.sh`, `cargo test --workspace`, the cheap gates. Not run: the whole `shell`, ct-check.
+
+Checked at 16e31cae4 (late closes found by a mark): whole `quic` and `quictls` by `quick.sh` (seed 0, its agent), the shell users,
+`cargo test --workspace`, the cheap gates. Not run: the whole `shell`, ct-check. `mm-held-close-late` was open for one case then, closed since (`Streams::part_reset_unsent_b`; whole `quic` by `quick.sh`,
+`cargo test --workspace`, seeds 1-4 of the three changed modules).
+
+Checked at d8df1fb66 (long `max_ack_delay` after the connection was there): whole `quictls`, `shell/{born_shut,gone_tls,gone_idle}`,
+`cargo test --workspace`, the cheap gates; seeds 0-4 by its agent. Not run: the whole `shell`, ct-check.
+
+Checked at bca8aa471 (retired connection IDs): whole `quictls`, `shell/{gone_tls,gone_idle,gone_first,gone,gone_kept,gone_closed,gone_held,
+gone_still,gone_home,born_shut,gone_stop,over}`, `cargo test --workspace`, the cheap gates. Not run: the whole `shell`, ct-check.
+
+Checked at ac40c19ff (cl-gone2 6915fb1fb merged; born closed with a `max_ack_delay` under 25 ms excused no more): whole `quictls`,
+`shell/{born_shut,born_rtt,gone_lift,gone_idle,gone_stop,gone_tls,gone_held,gone_still,gone_kept,gone,act_ok,over,gone_home,gone_first,
+gone_closed}`, `cargo test --workspace`, the cheap gates (`carryovers` red on the `cl-asleep2` roadmap row, as at the base). Not run: the
+whole `shell`, five seeds, ct-check.
+
+Checked at e2b65f5e7 (closing packet not first of its datagram, no ACK up to it): whole `quictls`,
+`shell/{gone_lead,gone_idle,gone_first,gone_closed,gone_took,home_run,act_ok}`, `cargo test --workspace`, the cheap gates; seeds 1-4 of
+`gone_lead`, `gone_idle` by its agent. Not run: the whole `shell`, ct-check.
+
+Checked at 8efc511af (TLS bytes before the closing packet): whole `quictls`, `shell/{gone_lead,gone_first,gone_closed,gone_still,gone_held,
+gone_stop,gone_idle,gone_took,home_run,gone_tls,compose,roads,second_out,heard_step,critic::keys,born_shut,act_ok}`, `cargo test
+--workspace`, the cheap gates; seeds 1-4 of the changed modules by its agent. Not run: the whole `shell`, ct-check.

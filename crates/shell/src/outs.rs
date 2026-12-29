@@ -149,9 +149,10 @@ pub open spec fn logged_since(old: SpecServer, new: SpecServer, c: ConnId, m: in
     &&& ps == sent_log(new.slots[c].q)[m]
 }
 
-/// No connection's log moved.
+/// No connection's log moved: not its packets, nor the paths its datagrams went by.
 pub open spec fn logs_same(old: SpecServer, new: SpecServer) -> bool {
-    forall|c: ConnId| #[trigger] old.slots.contains_key(c) && new.slots.contains_key(c) ==> sent_log(new.slots[c].q) == sent_log(old.slots[c].q)
+    forall|c: ConnId| #[trigger] old.slots.contains_key(c) && new.slots.contains_key(c) ==> new.slots[c].q.h3s.conn.v_out_log()
+        == old.slots[c].q.h3s.conn.v_out_log()
 }
 
 pub proof fn lemma_sents_more(a: Seq<Act>, xs: Seq<Act>)
@@ -238,7 +239,7 @@ proof fn lemma_told_quiet(old: SpecServer, new: SpecServer, w: World) -> (w2: Wo
         forall|at: int| old.hist.len() <= at < new.hist.len() && #[trigger] new.hist[at] is Sent ==> stateless_at(new.hist, new.cfg, at),
         new.cfg == old.cfg,
         new.slots.dom() == old.slots.dom(),
-        forall|c: ConnId| #[trigger] old.slots.contains_key(c) ==> sent_log(new.slots[c].q) == sent_log(old.slots[c].q) && slot_same(
+        forall|c: ConnId| #[trigger] old.slots.contains_key(c) ==> new.slots[c].q.h3s.conn.v_out_log() == old.slots[c].q.h3s.conn.v_out_log() && slot_same(
             old.slots[c],
             new.slots[c],
         ),
@@ -507,14 +508,16 @@ proof fn lemma_sent_new(old: SpecServer, c: ConnId, now: u64, new: SpecServer, w
     assert forall|e: int, i: int| #![trigger w2.ls[e].acts[i]] 0 <= e < w2.ls.len() && (if e < w.ls.len() { w.ls[e].acts.len() } else { 0 })
         <= i < w2.ls[e].acts.len() implies (w2.ls[e].acts[i] matches Act::Sent { at, ps, .. } ==> n <= at && exists|c: ConnId, m: int|
         #[trigger] logged_since(old, new, c, m, at, ps) && w2.who.contains_key(c) && w2.who[c] == e) by {
-        assert(e == j);
+        assert(e == j) by {
+            if e != j {
+                assert(w2.ls[e] == w.ls[e]);
+            }
+        }
         let x = i - l.acts.len();
         assert(w2.ls[j].acts[i] == xs[x]);
+        assert(xs[x] matches Act::Sent { at, .. } && at == n + x);
         assert(logged_since(old, new, c, q0.h3s.conn.v_out_log().len() + x, n + x, xs[x]->Sent_ps));
         assert(w2.who.contains_key(c) && w2.who[c] == e);
-        assert(0 <= x < xs.len());
-        assert(xs[x] is Sent && xs[x]->Sent_at == n + x);
-        assert(w2.ls[e].acts[i] == xs[x]);
     }
 }
 

@@ -14,7 +14,6 @@ use crate::home_ack::*;
 use crate::home_cc::*;
 use crate::home_end::*;
 use crate::home_fits::*;
-use crate::ran_out::{cut_at, data_cut, sent_data};
 use crate::gens::chain_acts;
 use crate::strip::same_life;
 use crate::gone_told::run_told;
@@ -647,7 +646,7 @@ pub proof fn lemma_close_weightless(h: Seq<Ev>, at: int, ps: Seq<SpecOutPacket>)
 // =====================================================================================================================
 
 /// Polls reset no path and validate none.
-proof fn lemma_polls_home(e: LdRun, r: LdRun)
+pub proof fn lemma_polls_home(e: LdRun, r: LdRun)
     requires
         homed(e, 0) && unreset(e),
         r.grew(e),
@@ -926,32 +925,6 @@ proof fn lemma_sends_from(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<S
     lemma_sends_is(h, cfg, ls[j], b, e, r, xs, m, x);
 }
 
-/// Datagrams keep a life at its address, its packets apart.
-proof fn lemma_homely_first(h: Seq<Ev>, b: Seq<Act>, xs: Seq<Act>, n: int, x: Addr)
-    requires
-        homebody(h, b, x),
-        apart_all(pkts(h, b + xs)),
-        forall|v: int| 0 <= v < xs.len() ==> (#[trigger] xs[v]) is Sent,
-        0 <= n <= xs.len(),
-    ensures
-        homely_acts(h, b + xs.take(n), x),
-{
-    let f = b + xs.take(n);
-    assert(homebody(h, f, x)) by {
-        reveal(homebody);
-        assert forall|v: int| 0 <= v < f.len() implies home_act(h, #[trigger] f[v], x) by {
-            if v >= b.len() {
-                assert(f[v] == xs[v - b.len()]);
-            } else {
-                assert(f[v] == b[v]);
-            }
-        }
-    }
-    lemma_pkts_cat(h, f, xs.skip(n));
-    assert(f + xs.skip(n) =~= b + xs);
-    lemma_apart_first(pkts(h, f), pkts(h, b + xs));
-}
-
 /// The acts woven up to one of them are the first of them all.
 proof fn lemma_weave_upto(r: LdRun, m: Map<PathId, Addr>, tx: bool, o: int, b: Seq<Act>, xs: Seq<Act>, n: int, k: int)
     requires
@@ -1038,279 +1011,6 @@ proof fn lemma_fits_open(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<Sp
     lemma_fits_woven(h, cfg, ls[j], x, r, m, true, o, b, xs);
 }
 
-/// ... and of one that is not.
-#[verifier::spinoff_prover]
-proof fn lemma_fits_last(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<SpecServer>, units: Seq<Unit>, i: int, c: ConnId, x: Addr)
-    requires
-        server_ok_run(h, cfg, run, units),
-        0 <= i < units.len(),
-        units[i] matches Unit::Transmit { slot, .. } && slot == c,
-        tps_as(led_of(run, units, i).0, ls),
-        led_of(run, units, i).0.who.contains_key(c),
-        !(run[i + 1].slots[c].q.h3s.conn.v_phase_spec() is Open),
-        stayed(h, led_of(run, units, i).0, led_of(run, units, i).0.who[c], x),
-        all_fits(h, cfg, ls[led_of(run, units, i).0.who[c]], x, whole_of(run, units, i)[led_of(run, units, i).0.who[c]]),
-        ({
-            let (w, w2) = (led_of(run, units, i).0, led_of(run, units, i + 1).0);
-            let j = w.who[c];
-            apart_all(pkts(h, put_all(whole_of(run, units, i)[j], w2.ls[j].acts.skip(w.ls[j].acts.len() as int))))
-        }),
-        0 <= led_of(run, units, i).0.who[c] < ls.len(),
-        ls[led_of(run, units, i).0.who[c]].acts == whole_of(run, units, units.len() as int)[led_of(run, units, i).0.who[c]],
-        data_cut(h, run, units, ls[led_of(run, units, i).0.who[c]], led_of(run, units, i).0.who[c]),
-    ensures
-        ({
-            let (w, w2) = (led_of(run, units, i).0, led_of(run, units, i + 1).0);
-            let j = w.who[c];
-            all_fits(h, cfg, ls[j], x, put_all(whole_of(run, units, i)[j], w2.ls[j].acts.skip(w.ls[j].acts.len() as int)))
-        }),
-{
-    hide(server_ok_run);
-    let (w, w2) = (led_of(run, units, i).0, led_of(run, units, i + 1).0);
-    let j = w.who[c];
-    let (a, a2, b, l) = (w.ls[j].acts, w2.ls[j].acts, whole_of(run, units, i)[j], ls[j]);
-    let m = a.len() as int;
-    let xs = a2.skip(m);
-    let y = lemma_transmit_ends(h, cfg, run, units, i, c);
-    lemma_transmit_acts(h, cfg, run, units, i, j);
-    assert forall|v: int| 0 <= v < xs.len() implies (#[trigger] xs[v]) is Sent by {
-        assert(xs[v] == a2[m + v]);
-    }
-    lemma_put_all_sent(b, xs);
-    assert forall|v: int| 0 <= v < xs.len() implies act_fits(h, cfg, l, x, put_all(b, xs.take(v)), #[trigger] xs[v]) by {
-        let f = put_all(b, xs.take(v));
-        if m + v < y.n {
-            lemma_fits_before(h, cfg, ls, run, units, i, c, x, y, v);
-        } else {
-            assert(xs[v]->Sent_ps == a2[m + v]->Sent_ps && all_close(xs[v]->Sent_ps)) by {
-                reveal(closes_from);
-                assert(a2[m + v] == xs[v]);
-            }
-            lemma_fits_light(h, cfg, l, x, f, xs[v]);
-        }
-    }
-    lemma_fits_puts(h, cfg, l, x, b, xs, xs.len() as int);
-    assert(xs.take(xs.len() as int) =~= xs);
-}
-
-/// A datagram before the connection ended.
-#[verifier::spinoff_prover]
-proof fn lemma_fits_before(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<SpecServer>, units: Seq<Unit>, i: int, c: ConnId, x: Addr, y: Rec, v: int)
-    requires
-        server_ok_run(h, cfg, run, units),
-        0 <= i < units.len(),
-        units[i] is Transmit,
-        tps_as(led_of(run, units, i).0, ls),
-        led_of(run, units, i).0.who.contains_key(c),
-        run[i].slots[c].q.h3s.conn.v_phase_spec() is Open,
-        stayed(h, led_of(run, units, i).0, led_of(run, units, i).0.who[c], x),
-        ({
-            let (w, w2) = (led_of(run, units, i).0, led_of(run, units, i + 1).0);
-            let (j, e) = (w.who[c], run[i].slots[c].q.h3s.conn);
-            let (m, a) = (w.ls[j].acts.len() as int, w2.ls[j].acts);
-            &&& 0 <= j < w.ls.len() && w.ls[j].acts.is_prefix_of(a)
-            &&& 0 <= v && m + v < y.n <= a.len() && ld_ok(y.r) && y.r.grew(e.ld) && tied(sents(y.r.steps), flights(run[i + 1].hist, a.take(y.n)), y.addrs)
-            &&& y.addrs == run[i].slots[c].addrs && polls_on(y.r, e.ld.steps.len() as int)
-            &&& apart_all(pkts(h, put_all(whole_of(run, units, i)[j], a.skip(m))))
-            &&& !(run[i + 1].slots[c].q.h3s.conn.v_phase_spec() is Open)
-            &&& ({
-                let chain = chain_of(run[i], c, units[i]->Transmit_now, run[i + 1]).0;
-                y.r == chain[y.n - m].h3s.conn.ld && crate::rooms::ran(chain, y.n - m) && y.n - m <= run[i + 1].hist.len() - run[i].hist.len()
-            })
-        }),
-        0 <= led_of(run, units, i).0.who[c] < ls.len(),
-        ls[led_of(run, units, i).0.who[c]].acts == whole_of(run, units, units.len() as int)[led_of(run, units, i).0.who[c]],
-        units[i] matches Unit::Transmit { slot, .. } && slot == c,
-        data_cut(h, run, units, ls[led_of(run, units, i).0.who[c]], led_of(run, units, i).0.who[c]),
-    ensures
-        ({
-            let (w, w2) = (led_of(run, units, i).0, led_of(run, units, i + 1).0);
-            let j = w.who[c];
-            let xs = w2.ls[j].acts.skip(w.ls[j].acts.len() as int);
-            act_fits(h, cfg, ls[j], x, put_all(whole_of(run, units, i)[j], xs.take(v)), xs[v])
-        }),
-{
-    hide(server_ok_run);
-    let (w, w2) = (led_of(run, units, i).0, led_of(run, units, i + 1).0);
-    let j = w.who[c];
-    let (a, a2, b, l) = (w.ls[j].acts, w2.ls[j].acts, whole_of(run, units, i)[j], ls[j]);
-    let m = a.len() as int;
-    let xs = a2.skip(m);
-    let zs = xs.take(y.n - m);
-    let o = run[i].slots[c].q.h3s.conn.ld.steps.len() as int;
-    lemma_transmit_acts(h, cfg, run, units, i, j);
-    assert forall|v: int| 0 <= v < xs.len() implies (#[trigger] xs[v]) is Sent by {
-        assert(xs[v] == a2[m + v]);
-    }
-    assert forall|v: int| 0 <= v < zs.len() implies (#[trigger] zs[v]) is Sent by {
-        assert(zs[v] == xs[v]);
-    }
-    lemma_ends_start(h, cfg, run, units, i, c, y);
-    lemma_put_all_sent(b, xs);
-    let k = y.n - m;
-    crate::rooms::lemma_unit_rooms(h, cfg, run, units, i, c, y.r, k);
-    assert(rooms_between(h, y.r, o, b, zs));
-    lemma_sends_from(h, cfg, ls, run, units, i, c, x, y.r, zs);
-    lemma_homely_first(h, b, xs, v, x);
-    assert(zs.take(v) =~= xs.take(v));
-    assert forall|q: int| 0 <= q < xs.take(v).len() implies (#[trigger] xs.take(v)[q]) is Sent by {
-        assert(xs.take(v)[q] == xs[q]);
-    }
-    lemma_put_all_sent(b, xs.take(v));
-    lemma_last_send(h, cfg, run, units, l, i, c, v);
-    if takes_reserve(xs[v]->Sent_ps) {
-        assert(cut_at(run, units, i, c)) by {
-            reveal(sent_data);
-            let ys = chain_acts(run[i], c, units[i]->Transmit_now, run[i + 1]);
-            assert(takes_reserve(ys[v]->Sent_ps));
-        }
-        assert(ran_out(h, l)) by {
-            reveal(data_cut);
-        }
-    }
-    lemma_fits_act(h, cfg, l, y.r, o, b, zs, y.addrs, x, v, b + xs.take(v));
-}
-
-/// A datagram of a transmit that ends its connection is at the last time the life sends anything but CONNECTION_CLOSE.
-#[verifier::spinoff_prover]
-proof fn lemma_last_send(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, l: Life, i: int, c: ConnId, v: int)
-    requires
-        server_ok_run(h, cfg, run, units),
-        0 <= i < units.len(),
-        units[i] matches Unit::Transmit { slot, .. } && slot == c,
-        led_of(run, units, i).0.who.contains_key(c),
-        0 <= led_of(run, units, i).0.who[c] < led_of(run, units, i).0.ls.len(),
-        l.acts == whole_of(run, units, units.len() as int)[led_of(run, units, i).0.who[c]],
-        !(run[i + 1].slots[c].q.h3s.conn.v_phase_spec() is Open),
-        0 <= v < run[i + 1].hist.len() - run[i].hist.len(),
-    ensures
-        ({
-            let (w, w2) = (led_of(run, units, i).0, led_of(run, units, i + 1).0);
-            let j = w.who[c];
-            let xs = w2.ls[j].acts.skip(w.ls[j].acts.len() as int);
-            &&& xs[v] is Sent && no_later_send(h, l, xs[v]->Sent_at as int)
-            &&& xs == chain_acts(run[i], c, units[i]->Transmit_now, run[i + 1])
-        }),
-{
-    hide(server_ok_run);
-    let (old, u, new) = (run[i], units[i], run[i + 1]);
-    let (w, w2, n) = (led_of(run, units, i).0, led_of(run, units, i + 1).0, units.len() as int);
-    let j = w.who[c];
-    let (a, a2) = (w.ls[j].acts, w2.ls[j].acts);
-    let now = u->Transmit_now;
-    let n0 = old.hist.len() as int;
-    lemma_unit_at(h, cfg, run, units, i);
-    assert(world_ok(old, w) && unit_ok(old, u, new) && unit_turn(old, u) && old.hist.is_prefix_of(new.hist)) by {
-        reveal(unit_at);
-    }
-    lemma_transmit_acts(h, cfg, run, units, i, j);
-    crate::rooms::lemma_unit_sent_acts(h, cfg, run, units, i, c);
-    let xs = a2.skip(a.len() as int);
-    let k = new.hist.len() - n0;
-    assert(xs =~= sent_acts(n0, old.slots[c].q, new.slots[c].q, k, crate::sealed::unit_gens(old, c, now, new)));
-    let at = n0 + v;
-    assert(xs[v] is Sent && xs[v]->Sent_at == at);
-    lemma_view_in(h, cfg, run, units, i + 1);
-    lemma_unit_times(h, cfg, run, units, i, c);
-    assert forall|q: int| 0 <= q < a2.len() - a.len() implies (#[trigger] a2[a.len() + q] matches Act::Sent { at, .. } && at == n0 + q) && ev_now(h[n0 + q]) == now by {
-        assert(a2[a.len() + q] == xs[q]);
-    }
-    let w3 = led_of(run, units, n).0;
-    let ls0 = w3.ls;
-    assert(lives_are(run, units, ls0)) by {
-        reveal(lives_are);
-    }
-    lemma_same_who(h, old, u, new, w, w2, c);
-    crate::over::lemma_over(h, cfg, run, units, ls0, i + 1, c, j);
-    lemma_wholes_upto(h, cfg, run, units, n, n);
-    assert(strip(l.acts) == strip(ls0[j].acts)) by {
-        reveal(wholes);
-    }
-    crate::received::lemma_lives_then(h, cfg, run, units, ls0, i + 1, j);
-    lemma_owned_in(old, w, j);
-    assert(a2.take(a.len() as int) =~= a);
-    assert(h.take(n0) =~= old.hist) by {
-        lemma_view_in(h, cfg, run, units, i);
-    }
-    lemma_later_sends(h, l, ls0[j], a, a2, n0, now, v);
-}
-
-/// The sends of a transmit unit are at its one time.
-#[verifier::spinoff_prover]
-proof fn lemma_unit_times(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, i: int, c: ConnId)
-    requires
-        server_ok_run(h, cfg, run, units),
-        0 <= i < units.len(),
-        units[i] matches Unit::Transmit { slot, .. } && slot == c,
-    ensures
-        forall|q: int| 0 <= q < run[i + 1].hist.len() - run[i].hist.len() ==> #[trigger] ev_now(h[run[i].hist.len() + q]) == units[i]->Transmit_now,
-{
-    hide(server_ok_run);
-    let (old, u, new) = (run[i], units[i], run[i + 1]);
-    let now = u->Transmit_now;
-    let n0 = old.hist.len() as int;
-    lemma_unit_at(h, cfg, run, units, i);
-    assert(unit_ok(old, u, new) && unit_turn(old, u)) by {
-        reveal(unit_at);
-    }
-    lemma_view_in(h, cfg, run, units, i + 1);
-    assert(sent_ok(old, c, now, new));
-    let (chain0, paths0) = choose|chain: Seq<SpecQuicServer>, paths: Seq<PathId>| #[trigger] sends_chain(old, c, now, new, chain, paths);
-    let x0 = (chain0, paths0);
-    assert(sends_chain(old, c, now, new, x0.0, x0.1));
-    let (chain, paths) = chain_of(old, c, now, new);
-    assert forall|q: int| 0 <= q < new.hist.len() - n0 implies #[trigger] ev_now(h[n0 + q]) == now by {
-        assert(sent_at(new.hist, n0, old.slots[c], now, paths, chain, q));
-        assert(h[n0 + q] == new.hist[n0 + q]);
-    }
-}
-
-/// `v` is a datagram of the unit that sent from event `n0` on at `now`, after the acts `a`; `a2` has it, and `full`, the life at the end,
-/// sends only closes after `a2`.
-#[verifier::spinoff_prover]
-proof fn lemma_later_sends(h: Seq<Ev>, l: Life, full: Life, a: Seq<Act>, a2: Seq<Act>, n0: int, now: u64, v: int)
-    requires
-        strip(l.acts) == strip(full.acts),
-        a.len() <= a2.len() <= full.acts.len(),
-        a2.take(a.len() as int) == a,
-        full.acts.take(a2.len() as int) == a2,
-        acts_in(h.take(n0), a),
-        0 <= n0 <= h.len(),
-        0 <= v,
-        forall|q: int| 0 <= q < a2.len() - a.len() ==> (#[trigger] a2[a.len() + q] matches Act::Sent { at, .. } && at == n0 + q) && ev_now(h[n0 + q]) == now,
-        v < a2.len() - a.len(),
-        over_since(full, a2.len() as int),
-    ensures
-        no_later_send(h, l, n0 + v),
-{
-    let at = n0 + v;
-    assert(ev_now(h[n0 + v]) == now) by {
-        let _ = a2[a.len() + v];
-    }
-    assert forall|q: int| 0 <= q < l.acts.len() implies ((#[trigger] l.acts[q]) matches Act::Sent { at: b, ps, .. } ==> (at < b && ev_now(h[b as int])
-        != ev_now(h[at]) ==> only_closes(ps))) by {
-        if let Act::Sent { at: b, ps, .. } = l.acts[q] {
-            if at < b && ev_now(h[b as int]) != ev_now(h[at]) {
-                let t = crate::blind_rest::lemma_act_in(l.acts, full.acts, q);
-                assert(full.acts[t] == l.acts[q]);
-                if t < a.len() {
-                    assert(full.acts.take(a2.len() as int)[t] == a2[t]);
-                    assert(a2.take(a.len() as int)[t] == a2[t]);
-                    assert(takes(a[t], b as int));
-                    assert(false);
-                } else if t < a2.len() {
-                    let z = t - a.len();
-                    assert(full.acts.take(a2.len() as int)[t] == a2[t]);
-                    assert(a2[a.len() + z] == full.acts[t]);
-                    assert(false);
-                } else {
-                    reveal(over_since);
-                }
-            }
-        }
-    }
-}
-
 // =====================================================================================================================
 // The run
 // =====================================================================================================================
@@ -1345,9 +1045,14 @@ proof fn lemma_fits_other(h: Seq<Ev>, cfg: SpecConfig, l: Life, run: Seq<SpecSer
         let o = if old.slots.contains_key(c) { old.slots[c].q.h3s.conn.ld.steps.len() as int } else { 0 };
         lemma_fits_woven(h, cfg, l, x, new.slots[c].q.h3s.conn.ld, new.slots[c].addrs, u is Transmit, o, b, xs);
     } else {
-        assert(whole_of(run, units, i + 1)[j] == put_all(b, xs)) by {
-            reveal(whole_next);
+        assert(!crate::judged_run::ends_here(old, u, new, w2, j)) by {
+            if crate::judged_run::ends_here(old, u, new, w2, j) {
+                lemma_transmit_acts(h, cfg, run, units, i, j);
+                assert(w2.who[leader(w2, j)] == j);
+            }
         }
+        lemma_unit_at(h, cfg, run, units, i);
+        crate::judged_run::lemma_put_shape(old, u, new, w, w2, whole_of(run, units, i), j);
         lemma_fits_puts(h, cfg, l, x, b, xs, xs.len() as int);
         assert(xs.take(xs.len() as int) =~= xs);
     }
@@ -1361,14 +1066,13 @@ proof fn lemma_fits_shut(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<Sp
         0 <= i < units.len(),
         units[i] matches Unit::Transmit { slot, .. } && slot == c,
         tps_as(led_of(run, units, i).0, ls),
+        tps_as(led_of(run, units, i + 1).0, ls),
         led_of(run, units, i).0.who.contains_key(c),
         0 <= led_of(run, units, i).0.who[c] < led_of(run, units, i).0.ls.len() == led_of(run, units, i + 1).0.ls.len(),
         !(run[i + 1].slots[c].q.h3s.conn.v_phase_spec() is Open),
         stayed(h, led_of(run, units, i).0, led_of(run, units, i).0.who[c], x),
+        stayed(h, led_of(run, units, i + 1).0, led_of(run, units, i).0.who[c], x),
         all_fits(h, cfg, ls[led_of(run, units, i).0.who[c]], x, whole_of(run, units, i)[led_of(run, units, i).0.who[c]]),
-        0 <= led_of(run, units, i).0.who[c] < ls.len(),
-        ls[led_of(run, units, i).0.who[c]].acts == whole_of(run, units, units.len() as int)[led_of(run, units, i).0.who[c]],
-        data_cut(h, run, units, ls[led_of(run, units, i).0.who[c]], led_of(run, units, i).0.who[c]),
     ensures
         all_fits(h, cfg, ls[led_of(run, units, i).0.who[c]], x, whole_of(run, units, i + 1)[led_of(run, units, i).0.who[c]]),
 {
@@ -1376,19 +1080,121 @@ proof fn lemma_fits_shut(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<Sp
     let (old, u, new) = (run[i], units[i], run[i + 1]);
     let (w, w2) = (led_of(run, units, i).0, led_of(run, units, i + 1).0);
     let j = w.who[c];
-    let g = whole_of(run, units, i + 1)[j];
-    lemma_unit_at(h, cfg, run, units, i);
-    lemma_transmit_acts(h, cfg, run, units, i, j);
-    lemma_leads(old, u, new, w, w2, h, c);
-    assert(g == put_all(whole_of(run, units, i)[j], w2.ls[j].acts.skip(w.ls[j].acts.len() as int))) by {
-        reveal(whole_next);
+    let (b, l, m) = (whole_of(run, units, i)[j], ls[j], w.ls[j].acts.len() as int);
+    let xs = w2.ls[j].acts.skip(m);
+    if old.slots[c].q.h3s.conn.v_phase_spec() is Open {
+        let y = crate::ending_home::lemma_ending_split(h, cfg, run, units, i, c);
+        if y.n <= m {
+            assert forall|v: int| 0 <= v < xs.len() implies act_fits(h, cfg, l, x, put_all(b, xs.take(v)), #[trigger] xs[v]) by {
+                assert(crate::home_end::quit_act(xs[v]));
+                lemma_fits_light(h, cfg, l, x, put_all(b, xs.take(v)), xs[v]);
+            }
+            lemma_fits_puts(h, cfg, l, x, b, xs, xs.len() as int);
+            assert(xs.take(xs.len() as int) =~= xs);
+        } else {
+            let k = y.n - m;
+            let (zs, us) = (xs.take(k), xs.skip(k));
+            let g = woven(y.r, y.addrs, true, old.slots[c].q.h3s.conn.ld.steps.len() as int, b, zs);
+            lemma_fits_ended(h, cfg, ls, run, units, i, c, x, y);
+            assert forall|v: int| 0 <= v < us.len() implies act_fits(h, cfg, l, x, put_all(g, us.take(v)), #[trigger] us[v]) by {
+                assert(us[v] == xs[k + v]);
+                assert(crate::home_end::quit_act(xs[k + v]));
+                lemma_fits_light(h, cfg, l, x, put_all(g, us.take(v)), us[v]);
+            }
+            lemma_fits_puts(h, cfg, l, x, g, us, us.len() as int);
+            assert(us.take(us.len() as int) =~= us);
+        }
+    } else {
+        let y = lemma_transmit_ends(h, cfg, run, units, i, c);
+        assert(y.n <= m);
+        lemma_transmit_acts(h, cfg, run, units, i, j);
+        assert(!crate::judged_run::ends_here(old, u, new, w2, j)) by {
+            if crate::judged_run::ends_here(old, u, new, w2, j) {
+                lemma_leads(old, u, new, w, w2, h, c);
+                reveal(crate::woven::ending_unit);
+            }
+        }
+        lemma_unit_at(h, cfg, run, units, i);
+        lemma_leads(old, u, new, w, w2, h, c);
+        crate::judged_run::lemma_put_shape(old, u, new, w, w2, whole_of(run, units, i), j);
+        assert forall|v: int| 0 <= v < xs.len() implies act_fits(h, cfg, l, x, put_all(b, xs.take(v)), #[trigger] xs[v]) by {
+            assert(xs[v] == w2.ls[j].acts[m + v]);
+            assert(xs[v] is Sent && all_close(xs[v]->Sent_ps)) by {
+                reveal(closes_from);
+            }
+            lemma_fits_light(h, cfg, l, x, put_all(b, xs.take(v)), xs[v]);
+        }
+        lemma_fits_puts(h, cfg, l, x, b, xs, xs.len() as int);
+        assert(xs.take(xs.len() as int) =~= xs);
     }
-    lemma_cfg_upto(h, cfg, run, units, i + 1);
-    lemma_seen_at(h, cfg, run, units, i + 1);
-    lemma_view_in(h, cfg, run, units, i + 1);
-    lemma_view_rises(h, cfg, ls[j], new, w2, whole_of(run, units, i + 1), j);
-    lemma_rise_apart(h, Life { acts: g, ..ls[j] });
-    lemma_fits_last(h, cfg, ls, run, units, i, c, x);
+}
+
+/// ... up to its last open datagram: each was let out by the history it wrote.
+#[verifier::spinoff_prover]
+proof fn lemma_fits_ended(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<SpecServer>, units: Seq<Unit>, i: int, c: ConnId, x: Addr, y: Rec)
+    requires
+        server_ok_run(h, cfg, run, units),
+        0 <= i < units.len(),
+        units[i] matches Unit::Transmit { slot, .. } && slot == c,
+        tps_as(led_of(run, units, i).0, ls),
+        tps_as(led_of(run, units, i + 1).0, ls),
+        led_of(run, units, i).0.who.contains_key(c),
+        run[i].slots[c].q.h3s.conn.v_phase_spec() is Open,
+        stayed(h, led_of(run, units, i).0, led_of(run, units, i).0.who[c], x),
+        stayed(h, led_of(run, units, i + 1).0, led_of(run, units, i).0.who[c], x),
+        all_fits(h, cfg, ls[led_of(run, units, i).0.who[c]], x, whole_of(run, units, i)[led_of(run, units, i).0.who[c]]),
+        ({
+            let (w, w2) = (led_of(run, units, i).0, led_of(run, units, i + 1).0);
+            let (j, e) = (w.who[c], run[i].slots[c].q.h3s.conn);
+            let (m, a, b) = (w.ls[j].acts.len() as int, w2.ls[j].acts, whole_of(run, units, i)[j]);
+            let chain = chain_of(run[i], c, units[i]->Transmit_now, run[i + 1]).0;
+            &&& 0 <= j < w.ls.len() && w.ls[j].acts.is_prefix_of(a)
+            &&& forall|v: int| 0 <= v < a.skip(m).len() ==> (#[trigger] a.skip(m)[v]) is Sent
+            &&& m < y.n <= a.len() && y.addrs == run[i].slots[c].addrs && ld_ok(y.r) && y.r.grew(e.ld) && tied(sents(y.r.steps), flights(run[i + 1].hist, a.take(y.n)), y.addrs)
+            &&& polls_on(y.r, e.ld.steps.len() as int)
+            &&& y.r == chain[y.n - m].h3s.conn.ld && crate::rooms::ran(chain, y.n - m) && y.n - m <= run[i + 1].hist.len() - run[i].hist.len()
+            &&& whole_of(run, units, i + 1)[j] == put_all(woven(y.r, y.addrs, true, e.ld.steps.len() as int, b, a.skip(m).take(y.n - m)), a.skip(m).skip(y.n - m))
+        }),
+    ensures
+        ({
+            let (w, w2) = (led_of(run, units, i).0, led_of(run, units, i + 1).0);
+            let j = w.who[c];
+            let (m, b) = (w.ls[j].acts.len() as int, whole_of(run, units, i)[j]);
+            let zs = w2.ls[j].acts.skip(m).take(y.n - m);
+            all_fits(h, cfg, ls[j], x, woven(y.r, y.addrs, true, run[i].slots[c].q.h3s.conn.ld.steps.len() as int, b, zs))
+        }),
+{
+    hide(server_ok_run);
+    let (w, w2) = (led_of(run, units, i).0, led_of(run, units, i + 1).0);
+    let j = w.who[c];
+    let (l, b, m) = (ls[j], whole_of(run, units, i)[j], w.ls[j].acts.len() as int);
+    let (r, addrs) = (y.r, y.addrs);
+    let o = run[i].slots[c].q.h3s.conn.ld.steps.len() as int;
+    let xs = w2.ls[j].acts.skip(m);
+    let k = y.n - m;
+    let zs = xs.take(k);
+    let g = woven(r, addrs, true, o, b, zs);
+    assert forall|v: int| 0 <= v < zs.len() implies (#[trigger] zs[v]) is Sent by {
+        assert(zs[v] == xs[v]);
+    }
+    crate::ending_home::lemma_ending_stays(h, cfg, ls, run, units, i, c, x, y);
+    lemma_ends_start(h, cfg, run, units, i, c, y);
+    crate::rooms::lemma_unit_rooms(h, cfg, run, units, i, c, r, k);
+    assert(rooms_between(h, r, o, b, zs));
+    lemma_sends_from(h, cfg, ls, run, units, i, c, x, r, zs);
+    assert forall|v: int| 0 <= v < zs.len() implies act_fits(h, cfg, l, x, weave(r, addrs, true, o, b, zs, v), #[trigger] zs[v]) by {
+        let f = weave(r, addrs, true, o, b, zs, v);
+        lemma_weave_first(r, addrs, true, o, b, zs, v);
+        assert(f + g.skip(f.len() as int) =~= g) by {
+            assert(g.take(f.len() as int) == f);
+        }
+        lemma_stayed_first(h, f, g.skip(f.len() as int), g, r, addrs, x);
+        assert(homely_acts(h, f, x)) by {
+            reveal(stayed_by);
+        }
+        lemma_fits_act(h, cfg, l, r, o, b, zs, addrs, x, v, f);
+    }
+    lemma_fits_woven(h, cfg, l, x, r, addrs, true, o, b, zs);
 }
 
 /// The clause at every view, of the lives as they came to be.
@@ -1401,8 +1207,6 @@ proof fn lemma_fits_upto(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<Sp
         0 <= j < led_of(run, units, k).0.ls.len(),
         stayed(h, led_of(run, units, k).0, j, x),
         0 <= j < ls.len(),
-        ls[j].acts == whole_of(run, units, units.len() as int)[j],
-        data_cut(h, run, units, ls[j], j),
     ensures
         all_fits(h, cfg, ls[j], x, whole_of(run, units, k)[j]),
     decreases k,
@@ -1515,7 +1319,6 @@ pub proof fn lemma_fits_end(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, u
     assert(life_timed(h, ls[j]) && life_timed(h, ms[j])) by {
         reveal(accounts_woven);
     }
-    crate::ran_out::lemma_data_cut(h, cfg, run, units, ls, ms[j], j);
     lemma_fits_upto(h, cfg, ms, run, units, n, j, x);
 }
 

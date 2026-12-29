@@ -16,7 +16,7 @@ use quic::api::conn::conn_droppable;
 #[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
 use quic::api_spec::conn_api::route_spec;
 #[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
-use quictls::api::{qs_count_step, qs_end_step, qs_goaway_step, qs_poll_cids_step, qs_reset_step, qs_retire_step, qs_told};
+use quictls::api::{qs_count_step, qs_end_step, qs_goaway_step, qs_poll_cids_step, qs_reset_at, qs_reset_step, qs_retire_step, qs_told};
 #[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
 use crate::closes::{closes_ok, lemma_closes};
 #[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
@@ -625,6 +625,18 @@ pub open spec fn shell_route(old: SpecServer, d: Seq<u8>, from: Addr) -> SpecRou
     }
 }
 
+//= https://www.rfc-editor.org/rfc/rfc9000#section-10.3.1
+//# The endpoint
+//# identifies a received datagram as a Stateless Reset by comparing the
+//# last 16 bytes of the datagram with all stateless reset tokens
+//# associated with the remote address on which the datagram was
+//# received.
+/// The candidate's step was taken on the path of slot `s` that has the address it came from, so it was compared with the tokens of
+/// that path's IDs alone (`qs_reset_at`).
+pub open spec fn reset_on_path(s: SpecSlot, from: Addr, tail: Seq<u8>, now: u64, q: SpecQuicServer, ev: Seq<AppEvent>) -> bool {
+    exists|path: PathId| #[trigger] s.addrs.contains_key(path) && s.addrs[path] == from && qs_reset_at(s.q, tail, path, now, q, ev)
+}
+
 /// T1's per-datagram clause (`dispatch_ok`): the route spec over the table as it was decides the branch (`shell_route`).
 /// - Existing(c): delivered to `c` (a CID that names no slot is dropped: the table and slots move together).
 /// - NewInitial: by its admission (`initial_ok`): a new slot, a Retry, a close, or nothing.
@@ -661,7 +673,14 @@ pub open spec fn dispatch_ok(old: SpecServer, d: Seq<u8>, from: Addr, now: u64, 
                 ev,
             ) && h3s_held_ok(
                 new.slots[c].q.h3s,
-            ) && accept_kept(old.slots[c].q, new.slots[c].q) && key_carried(old.slots[c].q, new.slots[c].q)
+            ) && accept_kept(old.slots[c].q, new.slots[c].q) && key_carried(old.slots[c].q, new.slots[c].q) && reset_on_path(
+                old.slots[c],
+                from,
+                d.subrange(d.len() - 16, d.len() as int),
+                now,
+                new.slots[c].q,
+                ev,
+            )
         } else {
             units_frame(old, new, None) && new.slots == old.slots
         },
@@ -1171,11 +1190,13 @@ pub open spec fn first_view(s: SpecServer) -> bool {
     &&& !s.stop
 }
 
-/// Unit `u` runs at the turn's clock (the last one read), on a part of the random pool the turn drew after it: its
-/// connection IDs redrawn where they collide (`drawn_pool`), or found of no use (`Deferred`, `Dropped`). A datagram of a connection there is
-/// never dropped for them: it is received with that connection's own IDs in their place, so it is given none (`rnd_taken`). A datagram finds every
-/// connection with its own invariants kept, and the table leads to each by all its IDs (`routes_held`): what the table and the keys say of one is then
-/// true of the packets its log took, and a client's Stateless Reset finds its token there (`tokens_synced`). A timer finds the invariants too, and its deadlines are then those of the handshake's transport parameters.
+/// Loss recovery's history is one, and no acknowledged packet waits in its queue: all that wait were given up as lost.
+pub open spec fn queue_counted(q: SpecQuicServer) -> bool {
+    let w = quic::api_spec::ld_fold::waiting(q.h3s.conn.ld.now_state().v.backlog);
+    &&& quic::api_spec::ld_run::ld_ok(q.h3s.conn.ld)
+    &&& forall|x: int| 0 <= x < w.len() ==> (#[trigger] w[x]).lost
+}
+
 pub open spec fn unit_turn(old: SpecServer, u: Unit) -> bool {
     match u {
         Unit::Datagram { now, .. } | Unit::Timer { now, .. } => now == old.last_now && clock_read(old.hist) && crate::dropped::slots_sound(old)
@@ -1183,7 +1204,9 @@ pub open spec fn unit_turn(old: SpecServer, u: Unit) -> bool {
             && exists|at: (int, int)| #[trigger] drew_at(old.hist, u, at),
         Unit::Pump { now, .. } => now == old.last_now && clock_read(old.hist)
             && exists|at: (int, int)| #[trigger] drew_at(old.hist, u, at),
-        Unit::Transmit { now, .. } => now == old.last_now && clock_read(old.hist),
+        // RFC 9000 §3.3: nothing waits in loss recovery's queue, so every acknowledgment taken in is counted before a frame is written
+        Unit::Transmit { slot, now } => now == old.last_now && clock_read(old.hist) && (old.slots.contains_key(slot) && old.slots[slot].q.h3s.conn.v_phase_spec() is Open ==> queue_counted(
+            old.slots[slot].q)),
         // a client is told of the stop, or its connection ended, only in a turn that began after the stop was asked for
         Unit::Part { now, .. } => now == old.last_now && clock_read(old.hist) && stop_read(old.hist),
         Unit::Dropped { now, pool, .. } => now == old.last_now && clock_read(old.hist) && work_pool(old.hist, pool)

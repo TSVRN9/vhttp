@@ -45,6 +45,9 @@ use quictls::api_spec::qs_taken::got_frames;
 #[cfg(verus_keep_ghost)]
 use crate::master::http::{h3_read, was_replied};
 
+#[cfg(verus_keep_ghost)]
+use quic::rfc_resets::reset_told;
+
 verus! {
 
 // =====================================================================================================================
@@ -368,27 +371,29 @@ pub open spec fn all_ids() -> int {
 /// What the life of the connection `q`, which was `p` before the unit, read and answered since its acts `a`: all it did, while it is
 /// open, and what it read last, if the unit closed it for that. (What it then wrote went with its streams: it is never sent.)
 /// And that the client reset it with the datagram `h[at]`, if the unit took one up and that ended it.
-pub open spec fn said_acts(p: Option<SpecQuicServer>, q: SpecQuicServer, a: Seq<Act>, at: Option<int>) -> Seq<Act> {
+pub open spec fn said_acts(p: Option<SpecQuicServer>, q: SpecQuicServer, a: Seq<Act>, at: Option<(int, Seq<u8>)>) -> Seq<Act> {
     if q.h3s.conn.v_phase_spec() is Open {
         reads_to(read_now(q), a, all_ids()) + replies_to(q, a, all_ids())
     } else if exists|r: ReadTo| #[trigger] read_ended(p, q, r) {
         reads_to(read_last(p, q), a, all_ids())
-    } else if at is Some && reset_now(p, q) {
-        seq![Act::Reset { at: at->0 }]
+    } else if at is Some && reset_now(p, q, at->Some_0.1) {
+        seq![Act::Reset { at: at->Some_0.0 }]
     } else {
         Seq::empty()
     }
 }
 
-/// The connection drains, and it neither closed nor was closed by the client's CONNECTION_CLOSE: a Stateless Reset ended it.
-pub open spec fn reset_now(p: Option<SpecQuicServer>, q: SpecQuicServer) -> bool {
-    p matches Some(o) && o.h3s.conn.v_phase_spec() is Open && quiet(q.h3s.conn) && !peer_closed(o.h3s.conn, q.h3s.conn)
+/// The connection was not closed by the client's CONNECTION_CLOSE, and either it drains and never closed itself, or it drains and its logs, the
+/// packets of the datagram `d` among them, still show the token at `d`'s end as one to take (`rfc_resets::reset_told`): a Stateless Reset ended it.
+pub open spec fn reset_now(p: Option<SpecQuicServer>, q: SpecQuicServer, d: Seq<u8>) -> bool {
+    p matches Some(o) && o.h3s.conn.v_phase_spec() is Open && (quiet(q.h3s.conn) || q.h3s.conn.v_phase_spec() is Draining && d.len() >= 21
+        && reset_told(q.h3s.conn, d.subrange(d.len() - 16, d.len() as int))) && !peer_closed(o.h3s.conn, q.h3s.conn)
 }
 
 /// The datagram that the unit took up.
-pub open spec fn taken_up(old: SpecServer, new: SpecServer) -> Option<int> {
+pub open spec fn taken_up(old: SpecServer, new: SpecServer) -> Option<(int, Seq<u8>)> {
     let n = old.hist.len() as int;
-    if n < new.hist.len() && new.hist[n] is Recv { Some(n) } else { None }
+    if n < new.hist.len() && new.hist[n] is Recv { Some((n, ev_data(new.hist[n]))) } else { None }
 }
 
 /// The connection of slot `c` in `s`, if there is one.
@@ -435,12 +440,12 @@ pub open spec fn moved_next(old: SpecServer, u: Unit, new: SpecServer, w: World)
 }
 
 /// The slot that started path challenges in the unit, and how many of each path's came of the first of the draw's two slices.
-pub open spec fn mid_ok(old: SpecServer, u: Unit, new: SpecServer, at: (int, int), x: (Option<ConnId>, spec_fn(PathId) -> int)) -> bool {
-    unit_started(old, new, x.0, x.1, at) && (x.0 is Some ==> u is Datagram || u is Pump || u is Timer)
+pub open spec fn mid_ok(old: SpecServer, u: Unit, new: SpecServer, q: int, x: (Option<ConnId>, spec_fn(PathId) -> int)) -> bool {
+    unit_started(old, new, x.0, x.1, q) && (x.0 is Some ==> u is Datagram || u is Pump)
 }
 
-pub open spec fn chal_mid(old: SpecServer, u: Unit, new: SpecServer, at: (int, int)) -> (Option<ConnId>, spec_fn(PathId) -> int) {
-    choose|x: (Option<ConnId>, spec_fn(PathId) -> int)| #[trigger] mid_ok(old, u, new, at, x)
+pub open spec fn chal_mid(old: SpecServer, u: Unit, new: SpecServer, q: int) -> (Option<ConnId>, spec_fn(PathId) -> int) {
+    choose|x: (Option<ConnId>, spec_fn(PathId) -> int)| #[trigger] mid_ok(old, u, new, q, x)
 }
 
 /// The slot that issued connection IDs in the unit, and where in part `at` of the draw each was made.
@@ -457,7 +462,7 @@ pub open spec fn id_offs(old: SpecServer, u: Unit, new: SpecServer, at: (int, in
 #[verifier::opaque]
 pub open spec fn led_next(old: SpecServer, u: Unit, new: SpecServer, at: (int, int), r: Led) -> Led {
     let w2 = acts_next(old, u, new, r.0);
-    let ch2 = placed_on(old, new, r.0, w2, r.1, (chal_mid(old, u, new, at).1, at));
+    let ch2 = placed_on(old, new, r.0, w2, r.1, (chal_mid(old, u, new, at.0).1, at.0));
     let tk2 = issued_on(old, new, r.0, w2, r.2, id_offs(old, u, new, at).1);
     (filled(new, w2, ch2, tk2), ch2, tk2)
 }

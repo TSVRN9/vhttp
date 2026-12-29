@@ -623,6 +623,13 @@ impl LocalCids {
         self.max_sent
     }
 
+    pub fn max_sent(&self) -> (r: u64)
+        ensures
+            r == self.max_sent_spec(),
+    {
+        self.max_sent
+    }
+
     pub closed spec fn pending_spec(&self) -> Seq<u64> {
         self.pending@
     }
@@ -1641,6 +1648,12 @@ pub open spec fn slot_bit(p: u64) -> u16 {
     1u16 << ((p % 16) as u16)
 }
 
+/// `n` is `o` with no entry marked as sent with on path `p`'s slot, and nothing else.
+pub open spec fn slot_unmarked(o: Seq<PeerEntry>, n: Seq<PeerEntry>, p: u64) -> bool {
+    &&& n.len() == o.len()
+    &&& forall|i: int| 0 <= i < o.len() ==> #[trigger] n[i] == (o[i].0, o[i].1, o[i].2, o[i].3, o[i].4 & !slot_bit(p))
+}
+
 /// The mark `m` has it that a datagram went on path `p`'s slot.
 pub open spec fn sent_on(m: u16, p: u64) -> bool {
     m & slot_bit(p) != 0
@@ -1694,6 +1707,29 @@ pub open spec fn peer_used(e: Seq<PeerEntry>, s: u64) -> bool {
 /// Some active CID we have sent a packet with carries reset token `t` (§10.3.1).
 pub open spec fn reset_match(e: Seq<PeerEntry>, t: Seq<u8>) -> bool {
     exists|i: int| 0 <= i < e.len() && (#[trigger] e[i]).4 != 0 && tok_is(e[i].2, t)
+}
+
+//= https://www.rfc-editor.org/rfc/rfc9000#section-10.3.1
+//# The endpoint
+//# identifies a received datagram as a Stateless Reset by comparing the
+//# last 16 bytes of the datagram with all stateless reset tokens
+//# associated with the remote address on which the datagram was
+//# received.
+/// `t` is the token of an ID that a datagram went under on path `p`'s slot: the token counts for that path's address.
+pub open spec fn reset_match_on(e: Seq<PeerEntry>, t: Seq<u8>, p: u64) -> bool {
+    exists|i: int| 0 <= i < e.len() && sent_on((#[trigger] e[i]).4, p) && tok_is(e[i].2, t)
+}
+
+/// Such a token is one of an ID in use.
+pub proof fn lemma_match_on_any(e: Seq<PeerEntry>, t: Seq<u8>, p: u64)
+    requires
+        reset_match_on(e, t, p),
+    ensures
+        reset_match(e, t),
+{
+    let i = choose|i: int| 0 <= i < e.len() && sent_on((#[trigger] e[i]).4, p) && tok_is(e[i].2, t);
+    let (m, b) = (e[i].4, (p % 16) as u16);
+    assert(m & (1u16 << b) != 0 ==> m != 0) by (bit_vector);
 }
 
 /// How many entries have a sequence number below `rpt`.
@@ -3717,13 +3753,13 @@ impl PeerCids {
     //# MUST perform the comparison without leaking information about the
     //# value of the token.
     /// Whether `tail` (a datagram's last 16 bytes) is the reset token of an active CID we
-    /// have sent with. The tokens are gathered into one flat buffer (copies, branching only on whether
+    /// have sent with on path `path`, which the datagram came by. The tokens are gathered into one flat buffer (copies, branching only on whether
     /// an entry has a token), and the comparison is `reset_scan`, a CT root.
-    pub fn matches_reset(&self, tail: &[u8; 16]) -> (r: bool)
+    pub fn matches_reset(&self, tail: &[u8; 16], path: u64) -> (r: bool)
         requires
             self.wf(),
         ensures
-            r == reset_match(self.entries(), tail@),
+            r == reset_match_on(self.entries(), tail@, path),
     {
         proof { reveal(rings_of); }
         let ghost e = self.active@;
@@ -3732,6 +3768,7 @@ impl PeerCids {
         let mut toks: Vec<u8> = Vec::with_capacity(16 * n);
         let mut live: Vec<u8> = Vec::with_capacity(n);
         let z = [0u8; 16];
+        let bit = 1u16 << ((path % 16) as u16);
         let mut i: usize = 0;
         while i < n
             invariant
@@ -3743,7 +3780,8 @@ impl PeerCids {
                 toks@.len() == 16 * i,
                 live@.len() == i,
                 forall|j: int|
-                    0 <= j < i ==> #[trigger] live@[j] == (if e[j].4 != 0 && e[j].2 is Some { 1u8 } else { 0u8 }),
+                    0 <= j < i ==> #[trigger] live@[j] == (if sent_on(e[j].4, path) && e[j].2 is Some { 1u8 } else { 0u8 }),
+                bit == slot_bit(path),
                 forall|j: int|
                     0 <= j < i && (#[trigger] e[j]).2 is Some ==> toks@.subrange(16 * j, 16 * j + 16)
                         == e[j].2->0@,
@@ -3754,7 +3792,7 @@ impl PeerCids {
             match &self.active.get(i).2 {
                 Some(t) => {
                     toks.extend_from_slice(t.as_slice());
-                    live.push(if self.active.get(i).4 != 0 { 1u8 } else { 0u8 });
+                    live.push(if self.active.get(i).4 & bit != 0 { 1u8 } else { 0u8 });
                 },
                 None => {
                     toks.extend_from_slice(z.as_slice());
@@ -3781,10 +3819,10 @@ impl PeerCids {
                 let j = choose|j: int|
                     0 <= j < live@.len() && live@[j] != 0 && #[trigger] toks@.subrange(16 * j, 16 * j + 16)
                         == tail@;
-                assert(e[j].4 != 0 && tok_is(e[j].2, tail@));
+                assert(sent_on(e[j].4, path) && tok_is(e[j].2, tail@));
             }
-            if reset_match(e, tail@) {
-                let j = choose|j: int| 0 <= j < e.len() && (#[trigger] e[j]).4 != 0 && tok_is(e[j].2, tail@);
+            if reset_match_on(e, tail@, path) {
+                let j = choose|j: int| 0 <= j < e.len() && sent_on((#[trigger] e[j]).4, path) && tok_is(e[j].2, tail@);
                 assert(live@[j] != 0 && toks@.subrange(16 * j, 16 * j + 16) == tail@);
             }
         }
@@ -4006,6 +4044,58 @@ impl PeerCids {
                     assert(self.rings_ok());
                     lemma_sent_wf(s0, *self, i as int, e.4 | bit);
                 }
+            }
+            i = i + 1;
+        }
+    }
+
+    //= https://www.rfc-editor.org/rfc/rfc9000#section-10.3.1
+    //# The endpoint
+    //# identifies a received datagram as a Stateless Reset by comparing the
+    //# last 16 bytes of the datagram with all stateless reset tokens
+    //# associated with the remote address on which the datagram was
+    //# received.
+    /// Path `path`'s slot is given to another address: no ID counts as sent with on it any more (else the new address would take the old one's tokens).
+    pub fn unmark_slot(&mut self, path: u64, Tracked(bud): Tracked<&mut Budget>)
+        requires
+            old(self).wf(),
+            old(bud).n() >= c_pc_walk(),
+        ensures
+            final(bud).asked() <= old(bud).asked(),
+            old(bud).n() - final(bud).n() <= c_pc_walk(),
+            final(self).wf(),
+            slot_unmarked(old(self).entries(), final(self).entries(), path),
+            Self::but_marks(*old(self), *final(self)),
+    {
+        proof { reveal(rings_of); }
+        let ghost e0 = self.active@;
+        let keep = !(1u16 << ((path % 16) as u16));
+        let mut i: usize = 0;
+        while i < self.active.len()
+            invariant
+                bud.asked() <= old(bud).asked(),
+                self.wf(),
+                old(self).wf(),
+                e0 == old(self).active@,
+                self.active@.len() == e0.len() <= PEER_CID_CAP,
+                i <= e0.len(),
+                *self == (PeerCids { active: self.active, ..*old(self) }),
+                keep == !slot_bit(path),
+                forall|j: int| 0 <= j < e0.len() ==> #[trigger] self.active@[j] == (
+                    e0[j].0, e0[j].1, e0[j].2, e0[j].3, if j < i { e0[j].4 & !slot_bit(path) } else { e0[j].4 }),
+                old(bud).n() >= c_pc_walk(),
+                old(bud).n() - bud.n() == i,
+            decreases e0.len() - i,
+        {
+            tick(Tracked(bud), 1);
+            proof { reveal(rings_of); }
+            let ghost s0 = *self;
+            let e = self.active.replace(i, (0u64, Vec::new(), None, false, 0));
+            self.active.set(i, (e.0, e.1, e.2, e.3, e.4 & keep));
+            proof {
+                assert(self.active@ =~= s0.active@.update(i as int, (e.0, e.1, e.2, e.3, e.4 & keep)));
+                assert(self.rings_ok());
+                lemma_sent_wf(s0, *self, i as int, e.4 & keep);
             }
             i = i + 1;
         }

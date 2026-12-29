@@ -579,7 +579,7 @@ proof fn lemma_pumped_step(old: SpecServer, u: Unit, new: SpecServer)
 }
 
 /// HTTP/3 of a connection that had ended reads and answers nothing.
-proof fn lemma_said_none(p: SpecQuicServer, q: SpecQuicServer, m: Seq<Act>, at: Option<int>)
+proof fn lemma_said_none(p: SpecQuicServer, q: SpecQuicServer, m: Seq<Act>, at: Option<(int, Seq<u8>)>)
     requires
         !(p.h3s.conn.v_phase_spec() is Open),
         !(q.h3s.conn.v_phase_spec() is Open),

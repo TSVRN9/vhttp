@@ -618,16 +618,40 @@ proof fn lemma_gained(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: 
     reveal(gained);
 }
 
-proof fn lemma_whole_put(run: Seq<SpecServer>, units: Seq<Unit>, i: int, j: int)
+/// Unit `i` sent on the slot that leads life `j`, which was open before it and is not after.
+spec fn ended(run: Seq<SpecServer>, units: Seq<Unit>, i: int, j: int) -> bool {
+    let w = led_of(run, units, i).0;
+    &&& units[i] is Transmit
+    &&& w.who.contains_key(units[i]->Transmit_slot) && w.who[units[i]->Transmit_slot] == j
+    &&& run[i].slots[units[i]->Transmit_slot].q.h3s.conn.v_phase_spec() is Open
+    &&& !(run[i + 1].slots[units[i]->Transmit_slot].q.h3s.conn.v_phase_spec() is Open)
+}
+
+#[verifier::spinoff_prover]
+proof fn lemma_whole_put(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, i: int, j: int)
     requires
+        server_ok_run(h, cfg, run, units),
         0 <= i < units.len(),
         0 <= j < led_of(run, units, i + 1).0.ls.len(),
         !up(run, units, i + 1, j),
+        !ended(run, units, i, j),
     ensures
         whole_of(run, units, i + 1)[j] == put_all(had(run, units, i, j), gained(run, units, i, j)),
 {
-    reveal(whole_next);
-    reveal(up);
+    hide(server_ok_run);
+    let (old, u, new) = (run[i], units[i], run[i + 1]);
+    let (w, w2) = (led_of(run, units, i).0, led_of(run, units, i + 1).0);
+    lemma_unit_at(h, cfg, run, units, i);
+    assert(!crate::judged_run::ends_here(old, u, new, w2, j)) by {
+        if crate::judged_run::ends_here(old, u, new, w2, j) {
+            lemma_transmit_acts(h, cfg, run, units, i, j);
+            assert(w2.who[leader(w2, j)] == j);
+        }
+    }
+    assert(!(led(w2, j) && new.slots[leader(w2, j)].q.h3s.conn.v_phase_spec() is Open)) by {
+        reveal(up);
+    }
+    crate::judged_run::lemma_put_shape(old, u, new, w, w2, whole_of(run, units, i), j);
     reveal(gained);
 }
 
@@ -652,7 +676,8 @@ proof fn lemma_unit_shape(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, uni
         0 <= j < led_of(run, units, i + 1).0.ls.len(),
         !up(run, units, i + 1, j),
     ensures
-        whole_of(run, units, i + 1)[j] == put_all(had(run, units, i, j), gained(run, units, i, j)),
+        !ended(run, units, i, j) ==> whole_of(run, units, i + 1)[j] == put_all(had(run, units, i, j), gained(run, units, i, j)),
+        !up(run, units, i, j) ==> !ended(run, units, i, j),
         !(units[i] is Transmit) ==> quitting(gained(run, units, i, j)) && unsaid(gained(run, units, i, j)),
         units[i] is Transmit ==> j < led_of(run, units, i).0.ls.len(),
         units[i] is Transmit && led_of(run, units, i).0.who[units[i]->Transmit_slot] != j ==> gained(run, units, i, j).len() == 0,
@@ -665,7 +690,15 @@ proof fn lemma_unit_shape(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, uni
     lemma_gained(h, cfg, run, units, i, j);
     lemma_unit_at(h, cfg, run, units, i);
     lemma_unit_grew(h, old, u, new, w, w2, j);
-    lemma_whole_put(run, units, i, j);
+    if !ended(run, units, i, j) {
+        lemma_whole_put(h, cfg, run, units, i, j);
+    } else {
+        let d = u->Transmit_slot;
+        lemma_view_leads(h, cfg, run, units, i, d);
+        assert(up(run, units, i, j)) by {
+            reveal(up);
+        }
+    }
     lemma_plain_upto(h, cfg, run, units, i + 1);
     if u is Transmit {
         lemma_transmit_acts(h, cfg, run, units, i, j);
@@ -872,6 +905,8 @@ proof fn lemma_transmit_pure(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Se
         0 <= i < units.len(),
         units[i] matches Unit::Transmit { slot, .. } && slot == c,
         tps_as(led_of(run, units, i).0, ls),
+        tps_as(led_of(run, units, i + 1).0, ls),
+        stayed(h, led_of(run, units, i + 1).0, led_of(run, units, i).0.who[c], x),
         led_of(run, units, i).0.who.contains_key(c),
         run[i].slots[c].q.h3s.conn.v_phase_spec() is Open,
         !(run[i + 1].slots[c].q.h3s.conn.v_phase_spec() is Open),
@@ -880,7 +915,7 @@ proof fn lemma_transmit_pure(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Se
         ({
             let (w, w2) = (led_of(run, units, i).0, led_of(run, units, i + 1).0);
             let j = w.who[c];
-            let g = put_all(whole_of(run, units, i)[j], w2.ls[j].acts.skip(w.ls[j].acts.len() as int));
+            let g = whole_of(run, units, i + 1)[j];
             pure_ok(h, cfg, ls[j], g) && done(h, cfg, ls[j], g)
         }),
 {
@@ -890,15 +925,7 @@ proof fn lemma_transmit_pure(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Se
     let (a, a2, b, l) = (w.ls[j].acts, w2.ls[j].acts, whole_of(run, units, i)[j], ls[j]);
     let m = a.len() as int;
     let xs = a2.skip(m);
-    let y = lemma_transmit_ends(h, cfg, run, units, i, c);
-    lemma_transmit_acts(h, cfg, run, units, i, j);
-    assert forall|v: int| 0 <= v < xs.len() implies (#[trigger] xs[v]) is Sent by {
-        assert(xs[v] == a2[m + v]);
-    }
-    assert forall|v: int| 0 <= v < xs.len() && y.n <= m + v implies quit_act(#[trigger] xs[v]) by {
-        reveal(closes_from);
-        assert(xs[v] == a2[m + v]);
-    }
+    let y = crate::ending_home::lemma_ending_split(h, cfg, run, units, i, c);
     lemma_home_settled(h, cfg, ls, run, units, i, c, x);
     if y.n <= m {
         reveal(done);
@@ -906,42 +933,17 @@ proof fn lemma_transmit_pure(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Se
         lemma_sents_pure(h, cfg, l, b, xs);
     } else {
         let n = y.n - m;
-        lemma_ends_risen(h, cfg, ls, run, units, i, c, x, y);
-        lemma_mixed_pure(h, cfg, l, x, b, xs, n);
+        let (zs, us) = (xs.take(n), xs.skip(n));
+        let f = woven(y.r, y.addrs, true, run[i].slots[c].q.h3s.conn.ld.steps.len() as int, b, zs);
+        crate::ending_home::lemma_ending_stays(h, cfg, ls, run, units, i, c, x, y);
+        crate::ending_home::lemma_ended_ruled(h, cfg, ls, run, units, i, c, x, y);
+        assert forall|v: int| 0 <= v < us.len() implies quit_act(#[trigger] us[v]) && us[v] is Sent by {
+            assert(us[v] == xs[n + v]);
+        }
+        reveal(done);
+        lemma_all_held(h, cfg, l, f);
+        lemma_sents_pure(h, cfg, l, f, us);
     }
-}
-
-#[verifier::spinoff_prover]
-proof fn lemma_mixed_pure(h: Seq<Ev>, cfg: SpecConfig, l: Life, x: Addr, b: Seq<Act>, xs: Seq<Act>, n: int)
-    requires
-        all_settled(h, cfg, l, b),
-        all_verdicts(h, cfg, l, b),
-        rulings(h, cfg, l, x, b),
-        0 <= n <= xs.len(),
-        risen(h, b, xs.take(n)),
-        forall|i: int| 0 <= i < xs.len() ==> (#[trigger] xs[i]) is Sent,
-        forall|i: int| n <= i < xs.len() ==> quit_act(#[trigger] xs[i]),
-    ensures
-        pure_ok(h, cfg, l, put_all(b, xs)),
-        done(h, cfg, l, put_all(b, xs)),
-{
-    let (zs, us) = (xs.take(n), xs.skip(n));
-    assert(zs.take(n) =~= zs);
-    assert forall|v: int| 0 <= v < zs.len() implies (#[trigger] zs[v]) is Sent by {
-        assert(zs[v] == xs[v]);
-    }
-    lemma_settled_sent(h, cfg, l, x, b, zs, n);
-    let g = b + zs;
-    lemma_over_settled(h, cfg, l, g);
-    reveal(done);
-    lemma_all_held(h, cfg, l, g);
-    assert forall|v: int| 0 <= v < us.len() implies quit_act(#[trigger] us[v]) && us[v] is Sent by {
-        assert(us[v] == xs[n + v]);
-    }
-    lemma_sents_pure(h, cfg, l, g, us);
-    lemma_put_all_sent(g, us);
-    lemma_put_all_sent(b, xs);
-    assert(g + us =~= b + xs);
 }
 
 /// `ts` are the lives of the run in the end.
@@ -1012,7 +1014,9 @@ proof fn lemma_ended_now(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, unit
         0 <= j < led_of(run, units, i).0.ls.len(),
         j < led_of(run, units, i + 1).0.ls.len(),
         tps_as(led_of(run, units, i).0, ls),
+        tps_as(led_of(run, units, i + 1).0, ls),
         stayed(h, led_of(run, units, i).0, j, x),
+        stayed(h, led_of(run, units, i + 1).0, j, x),
         up(run, units, i, j),
         !up(run, units, i + 1, j),
     ensures
@@ -1033,11 +1037,10 @@ proof fn lemma_ended_now(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, unit
         assert(run[i].slots[d].q.h3s.conn.v_phase_spec() is Open && !(run[i + 1].slots[d].q.h3s.conn.v_phase_spec() is Open)) by {
             reveal(up);
         }
-        assert(xs == led_of(run, units, i + 1).0.ls[j].acts.skip(w.ls[j].acts.len() as int)) by {
-            reveal(gained);
-        }
+        assert(ended(run, units, i, j));
         lemma_transmit_pure(h, cfg, ls, run, units, i, d, x);
         reveal(rest);
+        lemma_pure_held(h, cfg, l, whole_of(run, units, i + 1)[j]);
     } else {
         assert(led(w, j) && run[i].slots[c].q.h3s.conn.v_phase_spec() is Open) by {
             reveal(up);
@@ -1046,9 +1049,10 @@ proof fn lemma_ended_now(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, unit
         if units[i] is Transmit {
             lemma_nothing(xs);
         }
+        assert(!ended(run, units, i, j));
         lemma_unit_pure(h, cfg, l, b, xs);
+        lemma_pure_held(h, cfg, l, put_all(b, xs));
     }
-    lemma_pure_held(h, cfg, l, put_all(b, xs));
 }
 
 /// A unit after that.
