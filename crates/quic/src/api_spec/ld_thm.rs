@@ -338,15 +338,14 @@ proof fn lemma_absent(r: LdRun, i: int, m: int, k: PacketKind, pn: u64)
     }
 }
 
-/// A packet's fate is decided once over the whole connection: never acknowledged and lost, never twice either.
-pub proof fn theorem_detected_once(r: LdRun, i: int, j: int, k: PacketKind, x: int, y: int)
+/// The step that detected a packet took it out of flight.
+proof fn lemma_gone(r: LdRun, i: int, k: PacketKind, x: int)
     requires
         ld_ok(r),
         detected_at(r, i, k, x),
-        detected_at(r, j, k, y),
-        i < j,
     ensures
-        r.at(i).fl[sp(k)][x].pn != r.at(j).fl[sp(k)][y].pn,
+        absent(r, i + 1, k, r.at(i).fl[sp(k)][x].pn),
+        i + 1 <= r.steps.len(),
 {
     let (s, t) = (r.at(i).fl[sp(k)], r.at(i + 1).fl[sp(k)]);
     let pn = s[x].pn;
@@ -368,6 +367,20 @@ pub proof fn theorem_detected_once(r: LdRun, i: int, j: int, k: PacketKind, x: i
             assert(s[x].pn < s[w].pn);
         }
     }
+}
+
+/// A packet's fate is decided once over the whole connection: never acknowledged and lost, never twice either.
+pub proof fn theorem_detected_once(r: LdRun, i: int, j: int, k: PacketKind, x: int, y: int)
+    requires
+        ld_ok(r),
+        detected_at(r, i, k, x),
+        detected_at(r, j, k, y),
+        i < j,
+    ensures
+        r.at(i).fl[sp(k)][x].pn != r.at(j).fl[sp(k)][y].pn,
+{
+    let pn = r.at(i).fl[sp(k)][x].pn;
+    lemma_gone(r, i, k, x);
     lemma_absent(r, i + 1, j, k, pn);
 }
 
@@ -557,12 +570,7 @@ proof fn lemma_owed_len(r: LdRun, i: int)
     ensures
         r.at(i).v.probes_owed.len() == 3,
 {
-    hide(ld_step);
-    reveal(ld_ok);
-    reveal(ld_fit);
-    if i > 0 {
-        assert(ld_fit(r.steps[i - 1].to));
-    }
+    crate::api_spec::ld_fate::lemma_fit(r, i);
 }
 
 /// Only a PTO raises what a space owes, to one probe, and a probe sent lowers it.
