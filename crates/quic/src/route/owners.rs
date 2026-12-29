@@ -1,290 +1,1856 @@
-//! An exact ordered set of nine-word keys, for the shell's index of reset tokens by (address, token, connection): a trie of
-//! `byteq::avl` trees, one level a word, holding at most `cap()` keys, so every tree is of height at most 21 and each
-//! operation of constant cost. A key is put once however often it is put, and `first` gives the least last word under the
-//! other eight.
+//! An exact ordered set of nine-word keys, for the shell's index of reset tokens by (address, token, connection): one
+//! balanced search tree (AVL) over arrays reserved whole in `new`, a key of 72 bytes and a link word of 4 a slot, at most
+//! `cap()` keys, so of height at most 19. Links are slot numbers, freed slots are chained through their links, and nothing
+//! is allocated after `new`. A key is put once however often it is put, and `first_under` gives the least last word under
+//! the other eight.
 use vstd::prelude::*;
 
-use byteq::avl::*;
-use byteq::budget::{tick, Budget};
+use vstd::arithmetic::div_mod::lemma_fundamental_div_mod_converse;
 
-use super::map::*;
+use byteq::budget::{tick, Budget};
 
 verus! {
 
 /// Words in a key.
 pub const WORDS: usize = 9;
 
-/// A node: a tree of the next word's nodes. A key's last node has none.
+/// Slots; also the link that names none.
+pub const CAP: usize = 13056;
+
+/// The radix of a link word: the slots and "none".
+pub const RADIX: u32 = 13057;
+
+/// The bytes of a slot's key and of its link, at most (rustc checks both below).
+pub const KEY_BYTES: usize = 72;
+
+pub const LINK_BYTES: usize = 4;
+
+/// The bytes of the struct itself, at most.
+pub const HEAD_BYTES: usize = 128;
+
+/// The most keys the set holds.
+pub open spec fn cap() -> nat {
+    CAP as nat
+}
+
+/// The shape of the tree: a node holds its slot.
+pub enum Sh {
+    Nil,
+    Node(Box<Sh>, int, Box<Sh>),
+}
+
+/// The set: `keys[i]` and `links[i]` are slot `i`'s; a link word packs the subtree's height and its two children.
 pub struct Trie {
-    pub kids: Tree<Trie>,
+    keys: Vec<[u64; 9]>,
+    links: Vec<u32>,
+    root: usize,
+    free: usize,
+    top: usize,
+    len: usize,
+    sh: Ghost<Sh>,
+    fl: Ghost<Seq<int>>,
 }
 
-/// The empty set.
-pub open spec fn empty() -> Trie {
-    Trie { kids: None }
-}
-
-/// `k` is a key under `t`.
-pub open spec fn holds(t: Trie, k: Seq<u64>) -> bool
-    decreases k.len(),
+// ---- order ----
+/// Words compared from the first: negative, zero, positive.
+pub closed spec fn lex(a: Seq<u64>, b: Seq<u64>) -> int
+    decreases a.len(),
 {
-    if k.len() == 0 {
-        true
-    } else {
-        match mget(t.kids, k[0]) {
-            Some(s) => holds(s, k.skip(1)),
-            None => false,
-        }
-    }
-}
-
-/// The keys of `d` words under `t`, counted.
-pub open spec fn cnt(t: Trie, d: nat) -> nat
-    decreases d, 0nat,
-{
-    if d == 0 {
+    if a.len() == 0 || b.len() == 0 {
+        0
+    } else if a[0] < b[0] {
+        -1
+    } else if a[0] > b[0] {
         1
     } else {
-        tot(seq(t.kids), (d - 1) as nat)
+        lex(a.skip(1), b.skip(1))
     }
 }
 
-pub open spec fn tot(s: Seq<(u64, Trie)>, d: nat) -> nat
-    decreases d, s.len() + 1,
-{
-    if s.len() == 0 {
-        0
-    } else {
-        tot(s.drop_last(), d) + cnt(s.last().1, d)
-    }
-}
-
-/// A trie of keys of `d` words: every tree well formed, none below the root empty, and no more keys than `cap()`.
-pub open spec fn ok(t: Trie, d: nat) -> bool
-    decreases d,
-{
-    if d == 0 {
-        t.kids is None
-    } else {
-        &&& wf(t.kids)
-        &&& cnt(t, d) <= cap()
-        &&& forall|i: int|
-            0 <= i < seq(t.kids).len() ==> ok((#[trigger] seq(t.kids)[i]).1, (d - 1) as nat) && (d > 1 ==> seq(seq(t.kids)[i].1.kids).len() > 0)
-    }
-}
-
-/// What each node of a level holds.
-spec fn kid_ok(x: Trie, d: nat) -> bool {
-    ok(x, d) && (d > 0 ==> seq(x.kids).len() > 0)
-}
-
-spec fn level_ok(s: Seq<(u64, Trie)>, d: nat) -> bool {
-    forall|i: int| 0 <= i < s.len() ==> kid_ok((#[trigger] s[i]).1, d)
-}
-
-proof fn lemma_level(t: Trie, d: nat)
+proof fn lemma_lex_eq(a: Seq<u64>, b: Seq<u64>)
     requires
-        d > 0,
-        ok(t, d),
+        a.len() == b.len(),
     ensures
-        level_ok(seq(t.kids), (d - 1) as nat),
+        lex(a, b) == 0 <==> a == b,
+        lex(a, b) == -lex(b, a),
+    decreases a.len(),
 {
-    let s = seq(t.kids);
-    assert forall|i: int| 0 <= i < s.len() implies kid_ok((#[trigger] s[i]).1, (d - 1) as nat) by {
-        assert(ok(s[i].1, (d - 1) as nat));
-    }
-}
-
-proof fn lemma_of_level(t: Trie, d: nat)
-    requires
-        d > 0,
-        wf(t.kids),
-        cnt(t, d) <= cap(),
-        level_ok(seq(t.kids), (d - 1) as nat),
-    ensures
-        ok(t, d),
-{
-    let s = seq(t.kids);
-    assert forall|i: int| 0 <= i < s.len() implies ok((#[trigger] s[i]).1, (d - 1) as nat) && (d > 1 ==> seq(s[i].1.kids).len() > 0) by {
-        assert(kid_ok(s[i].1, (d - 1) as nat));
-    }
-}
-
-proof fn lemma_tot_app(x: Seq<(u64, Trie)>, y: Seq<(u64, Trie)>, d: nat)
-    ensures
-        tot(x + y, d) == tot(x, d) + tot(y, d),
-    decreases y.len(),
-{
-    if y.len() == 0 {
-        assert(x + y =~= x);
+    if a.len() == 0 {
+        assert(a =~= b);
     } else {
-        assert((x + y).drop_last() =~= x + y.drop_last());
-        assert((x + y).last() == y.last());
-        lemma_tot_app(x, y.drop_last(), d);
-    }
-}
-
-proof fn lemma_tot_one(k: u64, v: Trie, d: nat)
-    ensures
-        tot(seq![(k, v)], d) == cnt(v, d),
-{
-    let s = seq![(k, v)];
-    assert(s.drop_last() =~= Seq::<(u64, Trie)>::empty());
-    assert(tot(s.drop_last(), d) == 0);
-    assert(s.last() == (k, v));
-}
-
-/// Nodes that each hold a key: no more of them than keys.
-proof fn lemma_level_len(s: Seq<(u64, Trie)>, d: nat)
-    requires
-        level_ok(s, d),
-    ensures
-        s.len() <= tot(s, d),
-    decreases d, s.len() + 1,
-{
-    if s.len() > 0 {
-        let p = s.drop_last();
-        assert(level_ok(p, d)) by {
-            assert forall|i: int| 0 <= i < p.len() implies kid_ok((#[trigger] p[i]).1, d) by {
-                assert(p[i] == s[i]);
+        lemma_lex_eq(a.skip(1), b.skip(1));
+        if a[0] == b[0] {
+            if a.skip(1) == b.skip(1) {
+                assert(a =~= b) by {
+                    assert forall|i: int| 0 < i < a.len() implies a[i] == b[i] by {
+                        assert(a[i] == a.skip(1)[i - 1]);
+                        assert(b[i] == b.skip(1)[i - 1]);
+                    }
+                }
             }
         }
-        lemma_level_len(p, d);
-        let x = s.last().1;
-        assert(kid_ok(s[s.len() - 1].1, d));
-        if d > 0 {
-            lemma_level(x, d);
-            lemma_level_len(seq(x.kids), (d - 1) as nat);
-            assert(cnt(x, d) == tot(seq(x.kids), (d - 1) as nat));
-        } else {
-            assert(cnt(x, d) == 1);
-        }
-        assert(tot(s, d) == tot(p, d) + cnt(x, d));
     }
 }
 
-/// `t`'s level is `lo`, the entry `io` under `k`, and `hi`: its count, and what each part holds.
-proof fn lemma_parts(t: Trie, d: nat, lo: Tree<Trie>, io: Option<Trie>, hi: Tree<Trie>, k: u64)
+proof fn lemma_lex_trans(a: Seq<u64>, b: Seq<u64>, c: Seq<u64>)
     requires
-        d > 0,
-        ok(t, d),
-        seq(t.kids) == seq(lo) + opt(k, io) + seq(hi),
+        a.len() == b.len(),
+        b.len() == c.len(),
+        lex(a, b) <= 0,
+        lex(b, c) <= 0,
     ensures
-        cnt(t, d) == tot(seq(lo), (d - 1) as nat) + tot(seq(hi), (d - 1) as nat) + (match io {
-            Some(x) => cnt(x, (d - 1) as nat),
-            None => 0,
+        lex(a, c) <= 0,
+        lex(a, b) < 0 || lex(b, c) < 0 ==> lex(a, c) < 0,
+    decreases a.len(),
+{
+    if a.len() > 0 && a[0] == b[0] && b[0] == c[0] {
+        lemma_lex_trans(a.skip(1), b.skip(1), c.skip(1));
+    }
+}
+
+/// The first place where two differ decides.
+proof fn lemma_lex_at(a: Seq<u64>, b: Seq<u64>, j: int)
+    requires
+        a.len() == b.len(),
+        0 <= j < a.len(),
+        forall|i: int| 0 <= i < j ==> a[i] == b[i],
+    ensures
+        a[j] < b[j] ==> lex(a, b) < 0,
+        a[j] > b[j] ==> lex(a, b) > 0,
+    decreases j,
+{
+    if j > 0 {
+        assert(a[0] == b[0]);
+        assert forall|i: int| 0 <= i < j - 1 implies a.skip(1)[i] == b.skip(1)[i] by {
+            assert(a[i + 1] == b[i + 1]);
+        }
+        lemma_lex_at(a.skip(1), b.skip(1), j - 1);
+    }
+}
+
+fn cmp(a: &[u64; 9], b: &[u64; 9], Tracked(bud): Tracked<&mut Budget>) -> (r: i8)
+    requires
+        old(bud).n() >= 10,
+    ensures
+        r < 0 <==> lex(a@, b@) < 0,
+        r == 0 <==> lex(a@, b@) == 0,
+        r == 0 <==> a@ == b@,
+        final(bud).asked() == old(bud).asked(),
+        old(bud).n() - 10 <= final(bud).n() <= old(bud).n(),
+{
+    proof {
+        lemma_lex_eq(a@, b@);
+    }
+    tick(Tracked(bud), 1);
+    let mut j: usize = 0;
+    while j < 9
+        invariant
+            j <= 9,
+            a@.len() == 9,
+            b@.len() == 9,
+            forall|i: int| 0 <= i < j ==> a@[i] == b@[i],
+            lex(a@, b@) == 0 <==> a@ == b@,
+            bud.asked() == old(bud).asked(),
+            bud.n() == old(bud).n() - 1 - j,
+            old(bud).n() >= 10,
+        decreases 9 - j,
+    {
+        tick(Tracked(bud), 1);
+        if a[j] != b[j] {
+            proof {
+                lemma_lex_at(a@, b@, j as int);
+            }
+            return if a[j] < b[j] { -1 } else { 1 };
+        }
+        j = j + 1;
+    }
+    assert(a@ =~= b@);
+    0
+}
+
+// ---- shapes ----
+pub closed spec fn ht(s: Sh) -> nat
+    decreases s,
+{
+    match s {
+        Sh::Nil => 0,
+        Sh::Node(l, _, r) => 1 + if ht(*l) >= ht(*r) { ht(*l) } else { ht(*r) },
+    }
+}
+
+/// The slots in key order.
+pub closed spec fn ino(s: Sh) -> Seq<int>
+    decreases s,
+{
+    match s {
+        Sh::Nil => Seq::empty(),
+        Sh::Node(l, i, r) => ino(*l) + seq![i] + ino(*r),
+    }
+}
+
+pub closed spec fn balanced(s: Sh) -> bool
+    decreases s,
+{
+    match s {
+        Sh::Nil => true,
+        Sh::Node(l, _, r) => ht(*l) <= ht(*r) + 1 && ht(*r) <= ht(*l) + 1 && balanced(*l) && balanced(*r),
+    }
+}
+
+/// The link that names a shape's root.
+pub closed spec fn rt(s: Sh) -> int {
+    match s {
+        Sh::Nil => CAP as int,
+        Sh::Node(_, i, _) => i,
+    }
+}
+
+spec fn w_ht(w: u32) -> int {
+    w as int / (RADIX as int * RADIX as int)
+}
+
+spec fn w_left(w: u32) -> int {
+    (w as int / RADIX as int) % RADIX as int
+}
+
+spec fn w_right(w: u32) -> int {
+    w as int % RADIX as int
+}
+
+/// The links hold the shape.
+spec fn rep(s: Sh, lk: Seq<u32>) -> bool
+    decreases s,
+{
+    match s {
+        Sh::Nil => true,
+        Sh::Node(l, i, r) => {
+            &&& 0 <= i < CAP
+            &&& i < lk.len()
+            &&& w_ht(lk[i]) == ht(s)
+            &&& w_left(lk[i]) == rt(*l)
+            &&& w_right(lk[i]) == rt(*r)
+            &&& rep(*l, lk)
+            &&& rep(*r, lk)
+        },
+    }
+}
+
+/// No slot twice.
+spec fn nd(s: Seq<int>) -> bool {
+    forall|a: int, b: int| 0 <= a < b < s.len() ==> #[trigger] s[a] != #[trigger] s[b]
+}
+
+/// Nothing outside `s` was written.
+spec fn framed(a: Seq<u32>, b: Seq<u32>, s: Seq<int>) -> bool {
+    &&& a.len() == b.len()
+    &&& forall|m: int| 0 <= m < a.len() && !s.contains(m) ==> #[trigger] b[m] == a[m]
+}
+
+proof fn lemma_nd_parts(a: Seq<int>, i: int, b: Seq<int>)
+    requires
+        nd(a + seq![i] + b),
+    ensures
+        nd(a),
+        nd(b),
+        !a.contains(i),
+        !b.contains(i),
+        forall|x: int| a.contains(x) ==> !#[trigger] b.contains(x),
+{
+    let s = a + seq![i] + b;
+    assert forall|x: int, y: int| 0 <= x < y < a.len() implies #[trigger] a[x] != #[trigger] a[y] by {
+        assert(s[x] == a[x] && s[y] == a[y]);
+    }
+    assert forall|x: int, y: int| 0 <= x < y < b.len() implies #[trigger] b[x] != #[trigger] b[y] by {
+        assert(s[a.len() + 1 + x] == b[x] && s[a.len() + 1 + y] == b[y]);
+    }
+    if a.contains(i) {
+        let x = choose|x: int| 0 <= x < a.len() && a[x] == i;
+        assert(s[x] == i && s[a.len() as int] == i);
+    }
+    if b.contains(i) {
+        let y = choose|y: int| 0 <= y < b.len() && b[y] == i;
+        assert(s[a.len() + 1 + y] == i && s[a.len() as int] == i);
+    }
+    assert forall|x: int| a.contains(x) implies !#[trigger] b.contains(x) by {
+        if b.contains(x) {
+            let p = choose|p: int| 0 <= p < a.len() && a[p] == x;
+            let q = choose|q: int| 0 <= q < b.len() && b[q] == x;
+            assert(s[p] == x && s[a.len() + 1 + q] == x);
+        }
+    }
+}
+
+proof fn lemma_has3(a: Seq<int>, i: int, b: Seq<int>)
+    ensures
+        forall|x: int| #[trigger] (a + seq![i] + b).contains(x) <==> a.contains(x) || x == i || b.contains(x),
+{
+    let s = a + seq![i] + b;
+    assert forall|x: int| #[trigger] s.contains(x) <==> a.contains(x) || x == i || b.contains(x) by {
+        if s.contains(x) {
+            let p = choose|p: int| 0 <= p < s.len() && s[p] == x;
+            if p < a.len() {
+                assert(a[p] == x);
+            } else if p > a.len() {
+                assert(b[p - a.len() - 1] == x);
+            }
+        }
+        if a.contains(x) {
+            let p = choose|p: int| 0 <= p < a.len() && a[p] == x;
+            assert(s[p] == x);
+        }
+        if x == i {
+            assert(s[a.len() as int] == x);
+        }
+        if b.contains(x) {
+            let p = choose|p: int| 0 <= p < b.len() && b[p] == x;
+            assert(s[a.len() + 1 + p] == x);
+        }
+    }
+}
+
+/// A write outside a shape leaves it held.
+proof fn lemma_rep_framed(s: Sh, a: Seq<u32>, b: Seq<u32>, w: Seq<int>)
+    requires
+        rep(s, a),
+        framed(a, b, w),
+        forall|x: int| #[trigger] ino(s).contains(x) ==> !w.contains(x),
+    ensures
+        rep(s, b),
+    decreases s,
+{
+    if let Sh::Node(l, i, r) = s {
+        lemma_has3(ino(*l), i, ino(*r));
+        assert(ino(s).contains(i));
+        assert forall|x: int| #[trigger] ino(*l).contains(x) implies !w.contains(x) by {
+            assert(ino(s).contains(x));
+        }
+        assert forall|x: int| #[trigger] ino(*r).contains(x) implies !w.contains(x) by {
+            assert(ino(s).contains(x));
+        }
+        lemma_rep_framed(*l, a, b, w);
+        lemma_rep_framed(*r, a, b, w);
+    }
+}
+
+proof fn lemma_pack(h: int, l: int, r: int)
+    requires
+        0 <= h <= 24,
+        0 <= l <= CAP,
+        0 <= r <= CAP,
+    ensures
+        ({
+            let w = h * 170485249 + l * 13057 + r;
+            &&& 0 <= w <= u32::MAX
+            &&& w_ht(w as u32) == h
+            &&& w_left(w as u32) == l
+            &&& w_right(w as u32) == r
         }),
-        level_ok(seq(lo), (d - 1) as nat),
-        level_ok(seq(hi), (d - 1) as nat),
-        io matches Some(x) ==> kid_ok(x, (d - 1) as nat),
-        seq(lo).len() <= tot(seq(lo), (d - 1) as nat),
-        seq(hi).len() <= tot(seq(hi), (d - 1) as nat),
 {
-    let e = (d - 1) as nat;
-    let (sl, sm, sh) = (seq(lo), opt(k, io), seq(hi));
-    let s = seq(t.kids);
-    lemma_level(t, d);
-    lemma_tot_app(sl + sm, sh, e);
-    lemma_tot_app(sl, sm, e);
-    match io {
-        Some(x) => {
-            lemma_tot_one(k, x, e);
-            assert(s[sl.len() as int] == (k, x));
-            assert(kid_ok(s[sl.len() as int].1, e));
-        },
-        None => {
-            assert(sm =~= Seq::<(u64, Trie)>::empty());
-        },
-    }
-    assert forall|i: int| 0 <= i < sl.len() implies kid_ok((#[trigger] sl[i]).1, e) by {
-        assert(sl[i] == s[i]);
-    }
-    assert forall|i: int| 0 <= i < sh.len() implies kid_ok((#[trigger] sh[i]).1, e) by {
-        assert(sh[i] == s[sl.len() + sm.len() + i]);
-    }
-    lemma_level_len(sl, e);
-    lemma_level_len(sh, e);
+    let w = h * 170485249 + l * 13057 + r;
+    assert(RADIX as int * RADIX as int == 170485249) by (compute_only);
+    lemma_fundamental_div_mod_converse(w, 170485249, h, l * 13057 + r);
+    lemma_fundamental_div_mod_converse(w, 13057, h * 13057 + l, r);
+    lemma_fundamental_div_mod_converse(h * 13057 + l, 13057, h, l);
 }
 
-/// The level with `v` put between `lo` and `hi`.
-proof fn lemma_put_level(r: Trie, d: nat, lo: Tree<Trie>, v: Trie, hi: Tree<Trie>, k: u64)
-    requires
-        d > 0,
-        wf(r.kids),
-        seq(r.kids) == seq(lo) + seq![(k, v)] + seq(hi),
-        level_ok(seq(lo), (d - 1) as nat),
-        level_ok(seq(hi), (d - 1) as nat),
-        kid_ok(v, (d - 1) as nat),
-        tot(seq(lo), (d - 1) as nat) + tot(seq(hi), (d - 1) as nat) + cnt(v, (d - 1) as nat) <= cap(),
-    ensures
-        ok(r, d),
-        cnt(r, d) == tot(seq(lo), (d - 1) as nat) + tot(seq(hi), (d - 1) as nat) + cnt(v, (d - 1) as nat),
+/// The fewest slots of a balanced shape of height `h`.
+spec fn fewest(h: nat) -> nat
+    decreases h,
 {
-    let e = (d - 1) as nat;
-    let (sl, sh, s) = (seq(lo), seq(hi), seq(r.kids));
-    lemma_tot_app(sl + seq![(k, v)], sh, e);
-    lemma_tot_app(sl, seq![(k, v)], e);
-    lemma_tot_one(k, v, e);
-    assert forall|i: int| 0 <= i < s.len() implies kid_ok((#[trigger] s[i]).1, e) by {
-        if i < sl.len() {
-            assert(s[i] == sl[i]);
-        } else if i > sl.len() {
-            assert(s[i] == sh[i - sl.len() - 1]);
-        } else {
-            assert(s[i] == (k, v));
+    if h == 0 {
+        0
+    } else if h == 1 {
+        1
+    } else {
+        fewest((h - 1) as nat) + fewest((h - 2) as nat) + 1
+    }
+}
+
+proof fn lemma_fewest_mono(a: nat, b: nat)
+    requires
+        a <= b,
+    ensures
+        fewest(a) <= fewest(b),
+    decreases b,
+{
+    if a < b {
+        lemma_fewest_mono(a, (b - 1) as nat);
+        assert(fewest((b - 1) as nat) <= fewest(b));
+    }
+}
+
+proof fn lemma_fewest(s: Sh)
+    requires
+        balanced(s),
+    ensures
+        fewest(ht(s)) <= ino(s).len(),
+    decreases s,
+{
+    if let Sh::Node(l, _, r) = s {
+        lemma_fewest(*l);
+        lemma_fewest(*r);
+        let h = ht(s);
+        if h >= 2 {
+            let lo = (h - 2) as nat;
+            lemma_fewest_mono(lo, ht(*l));
+            lemma_fewest_mono(lo, ht(*r));
         }
     }
-    lemma_of_level(r, d);
 }
 
-/// The level with `lo` and `hi` joined.
-proof fn lemma_join_level(r: Trie, d: nat, lo: Tree<Trie>, hi: Tree<Trie>)
+proof fn lemma_low(s: Sh)
     requires
-        d > 0,
-        wf(r.kids),
-        seq(r.kids) == seq(lo) + seq(hi),
-        level_ok(seq(lo), (d - 1) as nat),
-        level_ok(seq(hi), (d - 1) as nat),
-        tot(seq(lo), (d - 1) as nat) + tot(seq(hi), (d - 1) as nat) <= cap(),
+        balanced(s),
+        ino(s).len() <= CAP,
     ensures
-        ok(r, d),
-        cnt(r, d) == tot(seq(lo), (d - 1) as nat) + tot(seq(hi), (d - 1) as nat),
+        ht(s) <= 19,
 {
-    let e = (d - 1) as nat;
-    let (sl, sh, s) = (seq(lo), seq(hi), seq(r.kids));
-    lemma_tot_app(sl, sh, e);
-    assert forall|i: int| 0 <= i < s.len() implies kid_ok((#[trigger] s[i]).1, e) by {
-        if i < sl.len() {
-            assert(s[i] == sl[i]);
-        } else {
-            assert(s[i] == sh[i - sl.len()]);
+    lemma_fewest(s);
+    if ht(s) >= 20 {
+        lemma_fewest_mono(20, ht(s));
+        assert(fewest(20) == 17710) by (compute_only);
+    }
+}
+
+// ---- relinking ----
+fn height(lk: &Vec<u32>, i: usize, Ghost(s): Ghost<Sh>) -> (r: u32)
+    requires
+        rep(s, lk@),
+        i == rt(s),
+    ensures
+        r == ht(s),
+{
+    if i == CAP {
+        0
+    } else {
+        assert(RADIX * RADIX == 170485249) by (compute_only);
+        lk[i] / (RADIX * RADIX)
+    }
+}
+
+fn left(lk: &Vec<u32>, i: usize) -> (r: usize)
+    requires
+        i < lk@.len(),
+    ensures
+        r == w_left(lk@[i as int]),
+{
+    ((lk[i] / RADIX) % RADIX) as usize
+}
+
+fn right(lk: &Vec<u32>, i: usize) -> (r: usize)
+    requires
+        i < lk@.len(),
+    ensures
+        r == w_right(lk@[i as int]),
+{
+    (lk[i] % RADIX) as usize
+}
+
+/// Writes slot `i` as the node over `l` and `r`.
+fn mk(lk: &mut Vec<u32>, li: usize, i: usize, ri: usize, Ghost(l): Ghost<Sh>, Ghost(r): Ghost<Sh>, Tracked(bud): Tracked<&mut Budget>) -> (t: Ghost<Sh>)
+    requires
+        rep(l, old(lk)@),
+        rep(r, old(lk)@),
+        li == rt(l),
+        ri == rt(r),
+        i < CAP,
+        old(lk)@.len() == CAP,
+        !ino(l).contains(i as int),
+        !ino(r).contains(i as int),
+        ht(l) <= 22,
+        ht(r) <= 22,
+        old(bud).n() >= 1,
+    ensures
+        t@ == Sh::Node(Box::new(l), i as int, Box::new(r)),
+        rep(t@, final(lk)@),
+        rt(t@) == i,
+        ino(t@) == ino(l) + seq![i as int] + ino(r),
+        ht(t@) == 1 + if ht(l) >= ht(r) { ht(l) } else { ht(r) },
+        framed(old(lk)@, final(lk)@, seq![i as int]),
+        final(bud).asked() == old(bud).asked(),
+        final(bud).n() == old(bud).n() - 1,
+{
+    tick(Tracked(bud), 1);
+    let hl = height(lk, li, Ghost(l));
+    let hr = height(lk, ri, Ghost(r));
+    let h = 1 + if hl >= hr { hl } else { hr };
+    proof {
+        lemma_pack(h as int, li as int, ri as int);
+        assert(RADIX * RADIX == 170485249) by (compute_only);
+    }
+    let w = h * (RADIX * RADIX) + (li as u32) * RADIX + (ri as u32);
+    let ghost lk0 = lk@;
+    lk.set(i, w);
+    proof {
+        let one = seq![i as int];
+        assert(framed(lk0, lk@, one)) by {
+            assert(one[0] == i);
+        }
+        assert forall|x: int| #[trigger] ino(l).contains(x) implies !one.contains(x) by {}
+        assert forall|x: int| #[trigger] ino(r).contains(x) implies !one.contains(x) by {}
+        lemma_rep_framed(l, lk0, lk@, one);
+        lemma_rep_framed(r, lk0, lk@, one);
+    }
+    Ghost(Sh::Node(Box::new(l), i as int, Box::new(r)))
+}
+
+proof fn lemma_framed_more(a: Seq<u32>, b: Seq<u32>, c: Seq<u32>, u: Seq<int>, v: Seq<int>, s: Seq<int>)
+    requires
+        framed(a, b, u),
+        framed(b, c, v),
+        forall|x: int| #[trigger] u.contains(x) ==> s.contains(x),
+        forall|x: int| #[trigger] v.contains(x) ==> s.contains(x),
+    ensures
+        framed(a, c, s),
+{
+}
+
+/// What a relinking gives: `t` held, balanced, over the slots `s`, its height one of two.
+spec fn joined(t: Sh, a: Seq<u32>, b: Seq<u32>, s: Seq<int>, hl: nat, hr: nat) -> bool {
+    let m = if hl >= hr { hl } else { hr };
+    &&& rep(t, b)
+    &&& balanced(t)
+    &&& ino(t) == s
+    &&& m <= ht(t) <= m + 1
+    &&& hl <= hr + 1 && hr <= hl + 1 ==> ht(t) == m + 1
+    &&& framed(a, b, s)
+}
+
+/// The left part two taller: rotate right.
+#[verifier::spinoff_prover]
+fn rot_r(lk: &mut Vec<u32>, li: usize, i: usize, ri: usize, Ghost(l): Ghost<Sh>, Ghost(r): Ghost<Sh>, Tracked(bud): Tracked<&mut Budget>) -> (res: (usize, Ghost<Sh>))
+    requires
+        rep(l, old(lk)@),
+        rep(r, old(lk)@),
+        balanced(l),
+        balanced(r),
+        li == rt(l),
+        ri == rt(r),
+        i < CAP,
+        old(lk)@.len() == CAP,
+        nd(ino(l) + seq![i as int] + ino(r)),
+        ht(l) == ht(r) + 2,
+        ht(l) <= 21,
+        old(bud).n() >= 3,
+    ensures
+        res.0 == rt(res.1@),
+        joined(res.1@, old(lk)@, final(lk)@, ino(l) + seq![i as int] + ino(r), ht(l), ht(r)),
+        final(bud).asked() == old(bud).asked(),
+        old(bud).n() - 3 <= final(bud).n() <= old(bud).n(),
+{
+    let ghost s = ino(l) + seq![i as int] + ino(r);
+    let ghost lk0 = lk@;
+    let ghost (ll, x, lr) = match l {
+        Sh::Node(a, x, b) => (*a, x, *b),
+        Sh::Nil => (Sh::Nil, 0int, Sh::Nil),
+    };
+    proof {
+        lemma_nd_parts(ino(l), i as int, ino(r));
+        lemma_nd_parts(ino(ll), x, ino(lr));
+        lemma_has3(ino(ll), x, ino(lr));
+        lemma_has3(ino(l), i as int, ino(r));
+        assert(ino(l).contains(x));
+    }
+    let lli = left(lk, li);
+    let lri = right(lk, li);
+    let hll = height(lk, lli, Ghost(ll));
+    let hlr = height(lk, lri, Ghost(lr));
+    if hll >= hlr {
+        let a = mk(lk, lri, i, ri, Ghost(lr), Ghost(r), Tracked(bud));
+        let ghost lk1 = lk@;
+        proof {
+            let one = seq![i as int];
+            assert forall|y: int| #[trigger] ino(ll).contains(y) implies !one.contains(y) by {
+                assert(ino(l).contains(y));
+            }
+            lemma_rep_framed(ll, lk0, lk1, one);
+            lemma_has3(ino(lr), i as int, ino(r));
+        }
+        let t = mk(lk, lli, li, i, Ghost(ll), a, Tracked(bud));
+        proof {
+            assert(ino(t@) =~= s);
+            assert forall|y: int| #[trigger] seq![i as int].contains(y) implies s.contains(y) by {
+                lemma_has3(ino(l), i as int, ino(r));
+            }
+            assert forall|y: int| #[trigger] seq![x].contains(y) implies s.contains(y) by {
+                assert(ino(l).contains(x));
+            }
+            lemma_framed_more(lk0, lk1, lk@, seq![i as int], seq![x], s);
+        }
+        (li, t)
+    } else {
+        let ghost (m1, y, m2) = match lr {
+            Sh::Node(a, y, b) => (*a, y, *b),
+            Sh::Nil => (Sh::Nil, 0int, Sh::Nil),
+        };
+        proof {
+            lemma_nd_parts(ino(m1), y, ino(m2));
+            lemma_has3(ino(m1), y, ino(m2));
+            assert(ino(lr).contains(y));
+            assert(ino(l).contains(y));
+        }
+        let yi = lri;
+        let m1i = left(lk, yi);
+        let m2i = right(lk, yi);
+        proof {
+            assert forall|z: int| #[trigger] ino(m1).contains(z) implies ino(l).contains(z) && ino(lr).contains(z) by {
+                assert(ino(lr).contains(z));
+            }
+            assert forall|z: int| #[trigger] ino(m2).contains(z) implies ino(l).contains(z) && ino(lr).contains(z) by {
+                assert(ino(lr).contains(z));
+            }
+        }
+        let a = mk(lk, lli, li, m1i, Ghost(ll), Ghost(m1), Tracked(bud));
+        let ghost lk1 = lk@;
+        proof {
+            let one = seq![x];
+            assert forall|z: int| #[trigger] ino(m2).contains(z) implies !one.contains(z) by {}
+            assert forall|z: int| #[trigger] ino(r).contains(z) implies !one.contains(z) by {}
+            lemma_rep_framed(m2, lk0, lk1, one);
+            lemma_rep_framed(r, lk0, lk1, one);
+        }
+        let b = mk(lk, m2i, i, ri, Ghost(m2), Ghost(r), Tracked(bud));
+        let ghost lk2 = lk@;
+        proof {
+            let one = seq![i as int];
+            lemma_has3(ino(ll), x, ino(m1));
+            assert forall|z: int| #[trigger] ino(a@).contains(z) implies !one.contains(z) by {
+                assert(ino(l).contains(z));
+            }
+            lemma_rep_framed(a@, lk1, lk2, one);
+            lemma_has3(ino(m2), i as int, ino(r));
+            assert(!ino(a@).contains(y));
+            assert(!ino(b@).contains(y));
+        }
+        let t = mk(lk, li, yi, i, a, b, Tracked(bud));
+        proof {
+            assert(ino(t@) =~= s);
+            assert(s.contains(x));
+            assert(s.contains(i as int));
+            assert(s.contains(y));
+            assert(framed(lk0, lk@, s)) by {
+                assert(seq![x][0] == x);
+                assert(seq![i as int][0] == i);
+                assert(seq![y][0] == y);
+            }
+        }
+        (yi, t)
+    }
+}
+
+/// The right part two taller: rotate left.
+#[verifier::spinoff_prover]
+fn rot_l(lk: &mut Vec<u32>, li: usize, i: usize, ri: usize, Ghost(l): Ghost<Sh>, Ghost(r): Ghost<Sh>, Tracked(bud): Tracked<&mut Budget>) -> (res: (usize, Ghost<Sh>))
+    requires
+        rep(l, old(lk)@),
+        rep(r, old(lk)@),
+        balanced(l),
+        balanced(r),
+        li == rt(l),
+        ri == rt(r),
+        i < CAP,
+        old(lk)@.len() == CAP,
+        nd(ino(l) + seq![i as int] + ino(r)),
+        ht(r) == ht(l) + 2,
+        ht(r) <= 21,
+        old(bud).n() >= 3,
+    ensures
+        res.0 == rt(res.1@),
+        joined(res.1@, old(lk)@, final(lk)@, ino(l) + seq![i as int] + ino(r), ht(l), ht(r)),
+        final(bud).asked() == old(bud).asked(),
+        old(bud).n() - 3 <= final(bud).n() <= old(bud).n(),
+{
+    let ghost s = ino(l) + seq![i as int] + ino(r);
+    let ghost lk0 = lk@;
+    let ghost (rl, x, rr) = match r {
+        Sh::Node(a, x, b) => (*a, x, *b),
+        Sh::Nil => (Sh::Nil, 0int, Sh::Nil),
+    };
+    proof {
+        lemma_nd_parts(ino(l), i as int, ino(r));
+        lemma_nd_parts(ino(rl), x, ino(rr));
+        lemma_has3(ino(rl), x, ino(rr));
+        lemma_has3(ino(l), i as int, ino(r));
+        assert(ino(r).contains(x));
+    }
+    let rli = left(lk, ri);
+    let rri = right(lk, ri);
+    let hrl = height(lk, rli, Ghost(rl));
+    let hrr = height(lk, rri, Ghost(rr));
+    if hrr >= hrl {
+        let a = mk(lk, li, i, rli, Ghost(l), Ghost(rl), Tracked(bud));
+        let ghost lk1 = lk@;
+        proof {
+            let one = seq![i as int];
+            assert forall|y: int| #[trigger] ino(rr).contains(y) implies !one.contains(y) by {
+                assert(ino(r).contains(y));
+            }
+            lemma_rep_framed(rr, lk0, lk1, one);
+            lemma_has3(ino(l), i as int, ino(rl));
+        }
+        let t = mk(lk, i, ri, rri, a, Ghost(rr), Tracked(bud));
+        proof {
+            assert(ino(t@) =~= s);
+            assert(s.contains(x));
+            assert(s.contains(i as int));
+            assert(framed(lk0, lk@, s)) by {
+                assert(seq![x][0] == x);
+                assert(seq![i as int][0] == i);
+            }
+        }
+        (ri, t)
+    } else {
+        let ghost (m1, y, m2) = match rl {
+            Sh::Node(a, y, b) => (*a, y, *b),
+            Sh::Nil => (Sh::Nil, 0int, Sh::Nil),
+        };
+        proof {
+            lemma_nd_parts(ino(m1), y, ino(m2));
+            lemma_has3(ino(m1), y, ino(m2));
+            assert(ino(rl).contains(y));
+            assert(ino(r).contains(y));
+        }
+        let yi = rli;
+        let m1i = left(lk, yi);
+        let m2i = right(lk, yi);
+        proof {
+            assert forall|z: int| #[trigger] ino(m1).contains(z) implies ino(r).contains(z) && ino(rl).contains(z) by {
+                assert(ino(rl).contains(z));
+            }
+            assert forall|z: int| #[trigger] ino(m2).contains(z) implies ino(r).contains(z) && ino(rl).contains(z) by {
+                assert(ino(rl).contains(z));
+            }
+        }
+        let a = mk(lk, li, i, m1i, Ghost(l), Ghost(m1), Tracked(bud));
+        let ghost lk1 = lk@;
+        proof {
+            let one = seq![i as int];
+            assert forall|z: int| #[trigger] ino(m2).contains(z) implies !one.contains(z) by {}
+            assert forall|z: int| #[trigger] ino(rr).contains(z) implies !one.contains(z) by {
+                assert(ino(r).contains(z));
+            }
+            lemma_rep_framed(m2, lk0, lk1, one);
+            lemma_rep_framed(rr, lk0, lk1, one);
+        }
+        let b = mk(lk, m2i, ri, rri, Ghost(m2), Ghost(rr), Tracked(bud));
+        let ghost lk2 = lk@;
+        proof {
+            let one = seq![x];
+            lemma_has3(ino(l), i as int, ino(m1));
+            assert forall|z: int| #[trigger] ino(a@).contains(z) implies !one.contains(z) by {
+                if ino(l).contains(z) {
+                    assert(!ino(r).contains(z));
+                }
+            }
+            lemma_rep_framed(a@, lk1, lk2, one);
+            lemma_has3(ino(m2), x, ino(rr));
+            assert(!ino(a@).contains(y)) by {
+                assert(!ino(l).contains(y));
+            }
+            assert(!ino(b@).contains(y));
+        }
+        let t = mk(lk, i, yi, ri, a, b, Tracked(bud));
+        proof {
+            assert(ino(t@) =~= s);
+            assert(s.contains(x));
+            assert(s.contains(i as int));
+            assert(s.contains(y));
+            assert(framed(lk0, lk@, s)) by {
+                assert(seq![x][0] == x);
+                assert(seq![i as int][0] == i);
+                assert(seq![y][0] == y);
+            }
+        }
+        (yi, t)
+    }
+}
+
+/// Slot `i` over `l` and `r`, at most two apart in height.
+fn join(lk: &mut Vec<u32>, li: usize, i: usize, ri: usize, Ghost(l): Ghost<Sh>, Ghost(r): Ghost<Sh>, Tracked(bud): Tracked<&mut Budget>) -> (res: (usize, Ghost<Sh>))
+    requires
+        rep(l, old(lk)@),
+        rep(r, old(lk)@),
+        balanced(l),
+        balanced(r),
+        li == rt(l),
+        ri == rt(r),
+        i < CAP,
+        old(lk)@.len() == CAP,
+        nd(ino(l) + seq![i as int] + ino(r)),
+        ht(l) <= ht(r) + 2,
+        ht(r) <= ht(l) + 2,
+        ht(l) <= 21,
+        ht(r) <= 21,
+        old(bud).n() >= 3,
+    ensures
+        res.0 == rt(res.1@),
+        joined(res.1@, old(lk)@, final(lk)@, ino(l) + seq![i as int] + ino(r), ht(l), ht(r)),
+        final(bud).asked() == old(bud).asked(),
+        old(bud).n() - 3 <= final(bud).n() <= old(bud).n(),
+{
+    let hl = height(lk, li, Ghost(l));
+    let hr = height(lk, ri, Ghost(r));
+    if hl > hr + 1 {
+        rot_r(lk, li, i, ri, Ghost(l), Ghost(r), Tracked(bud))
+    } else if hr > hl + 1 {
+        rot_l(lk, li, i, ri, Ghost(l), Ghost(r), Tracked(bud))
+    } else {
+        proof {
+            lemma_nd_parts(ino(l), i as int, ino(r));
+        }
+        let ghost lk0 = lk@;
+        let t = mk(lk, li, i, ri, Ghost(l), Ghost(r), Tracked(bud));
+        proof {
+            let s = ino(l) + seq![i as int] + ino(r);
+            lemma_has3(ino(l), i as int, ino(r));
+            assert(s.contains(i as int));
+            assert(framed(lk0, lk@, s)) by {
+                assert(seq![i as int][0] == i);
+            }
+        }
+        (i, t)
+    }
+}
+
+// ---- search ----
+/// The key of slot `m` is below `k`.
+spec fn under(ks: Seq<[u64; 9]>, m: int, k: Seq<u64>) -> bool {
+    lex(ks[m]@, k) < 0
+}
+
+spec fn over(ks: Seq<[u64; 9]>, m: int, k: Seq<u64>) -> bool {
+    lex(k, ks[m]@) < 0
+}
+
+/// The keys of `s` rise strictly.
+spec fn rising(s: Seq<int>, ks: Seq<[u64; 9]>) -> bool {
+    forall|a: int, b: int| 0 <= a < b < s.len() ==> lex(ks[#[trigger] s[a]]@, ks[#[trigger] s[b]]@) < 0
+}
+
+proof fn lemma_rising_nd(s: Seq<int>, ks: Seq<[u64; 9]>)
+    requires
+        rising(s, ks),
+    ensures
+        nd(s),
+{
+    assert forall|a: int, b: int| 0 <= a < b < s.len() implies #[trigger] s[a] != #[trigger] s[b] by {
+        assert(lex(ks[s[a]]@, ks[s[b]]@) < 0);
+        lemma_lex_eq(ks[s[a]]@, ks[s[b]]@);
+    }
+}
+
+proof fn lemma_rising_parts(a: Seq<int>, i: int, b: Seq<int>, ks: Seq<[u64; 9]>)
+    requires
+        rising(a + seq![i] + b, ks),
+    ensures
+        rising(a, ks),
+        rising(b, ks),
+        forall|x: int| 0 <= x < a.len() ==> under(ks, #[trigger] a[x], ks[i]@),
+        forall|y: int| 0 <= y < b.len() ==> over(ks, #[trigger] b[y], ks[i]@),
+{
+    let s = a + seq![i] + b;
+    assert forall|x: int, y: int| 0 <= x < y < a.len() implies lex(ks[#[trigger] a[x]]@, ks[#[trigger] a[y]]@) < 0 by {
+        assert(s[x] == a[x] && s[y] == a[y]);
+    }
+    assert forall|x: int, y: int| 0 <= x < y < b.len() implies lex(ks[#[trigger] b[x]]@, ks[#[trigger] b[y]]@) < 0 by {
+        assert(s[a.len() + 1 + x] == b[x] && s[a.len() + 1 + y] == b[y]);
+    }
+    assert forall|x: int| 0 <= x < a.len() implies under(ks, #[trigger] a[x], ks[i]@) by {
+        assert(s[x] == a[x] && s[a.len() as int] == i);
+    }
+    assert forall|y: int| 0 <= y < b.len() implies over(ks, #[trigger] b[y], ks[i]@) by {
+        assert(s[a.len() + 1 + y] == b[y] && s[a.len() as int] == i);
+    }
+}
+
+/// `p` cuts `s` at `k`: below it before, above it from there on.
+spec fn cuts(s: Seq<int>, p: int, ks: Seq<[u64; 9]>, k: Seq<u64>) -> bool {
+    &&& 0 <= p <= s.len()
+    &&& forall|x: int| 0 <= x < p ==> under(ks, #[trigger] s[x], k)
+    &&& forall|x: int| p <= x < s.len() ==> over(ks, #[trigger] s[x], k)
+}
+
+/// The place of the least key not below `k`.
+#[verifier::spinoff_prover]
+fn seek(lk: &Vec<u32>, keys: &Vec<[u64; 9]>, cur: usize, k: &[u64; 9], Ghost(s): Ghost<Sh>, Tracked(bud): Tracked<&mut Budget>) -> (res: (Option<usize>, Ghost<int>))
+    requires
+        rep(s, lk@),
+        cur == rt(s),
+        keys@.len() == CAP,
+        rising(ino(s), keys@),
+        old(bud).n() >= 11 * ht(s),
+    ensures
+        0 <= res.1@ <= ino(s).len(),
+        forall|x: int| 0 <= x < res.1@ ==> under(keys@, #[trigger] ino(s)[x], k@),
+        res.0 is None ==> res.1@ == ino(s).len(),
+        res.0 matches Some(m) ==> res.1@ < ino(s).len() && ino(s)[res.1@] == m && m < CAP && !under(keys@, m as int, k@),
+        final(bud).asked() == old(bud).asked(),
+        old(bud).n() - 11 * ht(s) <= final(bud).n() <= old(bud).n(),
+    decreases s,
+{
+    if cur == CAP {
+        return (None, Ghost(0int));
+    }
+    let ghost (l, i, r) = match s {
+        Sh::Node(a, i, b) => (*a, i, *b),
+        Sh::Nil => (Sh::Nil, 0int, Sh::Nil),
+    };
+    proof {
+        lemma_rising_parts(ino(l), i, ino(r), keys@);
+    }
+    tick(Tracked(bud), 1);
+    let c = cmp(&keys[cur], k, Tracked(bud));
+    let ghost n = ino(l).len() as int;
+    if c < 0 {
+        let (m, Ghost(p)) = seek(lk, keys, right(lk, cur), k, Ghost(r), Tracked(bud));
+        proof {
+            assert forall|x: int| 0 <= x < n + 1 + p implies under(keys@, #[trigger] ino(s)[x], k@) by {
+                if x < n {
+                    assert(ino(s)[x] == ino(l)[x]);
+                    assert(under(keys@, ino(l)[x], keys@[i]@));
+                    lemma_lex_trans(keys@[ino(l)[x]]@, keys@[i]@, k@);
+                } else if x > n {
+                    assert(ino(s)[x] == ino(r)[x - n - 1]);
+                } else {
+                    assert(ino(s)[x] == i);
+                }
+            }
+            if m is Some {
+                assert(ino(s)[n + 1 + p] == ino(r)[p]);
+            }
+        }
+        (m, Ghost(n + 1 + p))
+    } else {
+        let (m, Ghost(p)) = seek(lk, keys, left(lk, cur), k, Ghost(l), Tracked(bud));
+        proof {
+            assert forall|x: int| 0 <= x < p implies under(keys@, #[trigger] ino(s)[x], k@) by {
+                assert(ino(s)[x] == ino(l)[x]);
+            }
+            assert(ino(s)[n] == i);
+            if m is Some {
+                assert(ino(s)[p] == ino(l)[p]);
+            }
+        }
+        match m {
+            Some(m) => (Some(m), Ghost(p)),
+            None => (Some(cur), Ghost(n)),
         }
     }
-    lemma_of_level(r, d);
 }
 
-/// The empty set of keys of `d` words.
-pub proof fn lemma_empty(d: nat)
+// ---- insertion and removal ----
+/// Links slot `j`, whose key no slot of the tree has, into it.
+#[verifier::spinoff_prover]
+fn ins(lk: &mut Vec<u32>, keys: &Vec<[u64; 9]>, cur: usize, j: usize, Ghost(s): Ghost<Sh>, Tracked(bud): Tracked<&mut Budget>) -> (res: (usize, Ghost<Sh>, Ghost<int>))
     requires
-        d > 0,
+        rep(s, old(lk)@),
+        cur == rt(s),
+        balanced(s),
+        ht(s) <= 19,
+        keys@.len() == CAP,
+        old(lk)@.len() == CAP,
+        rising(ino(s), keys@),
+        j < CAP,
+        !ino(s).contains(j as int),
+        forall|x: int| 0 <= x < ino(s).len() ==> keys@[#[trigger] ino(s)[x]]@ != keys@[j as int]@,
+        old(bud).n() >= 16 * ht(s) + 4,
     ensures
-        ok(empty(), d),
-        cnt(empty(), d) == 0,
-        forall|k: Seq<u64>| k.len() == d ==> !#[trigger] holds(empty(), k),
+        res.0 == rt(res.1@),
+        rep(res.1@, final(lk)@),
+        balanced(res.1@),
+        ht(s) <= ht(res.1@) <= ht(s) + 1,
+        cuts(ino(s), res.2@, keys@, keys@[j as int]@),
+        ino(res.1@) == ino(s).insert(res.2@, j as int),
+        framed(old(lk)@, final(lk)@, ino(res.1@)),
+        final(bud).asked() == old(bud).asked(),
+        old(bud).n() - (16 * ht(s) + 4) <= final(bud).n() <= old(bud).n(),
+    decreases s,
 {
-    assert(seq(empty().kids) =~= Seq::<(u64, Trie)>::empty());
-    assert forall|k: Seq<u64>| k.len() == d implies !#[trigger] holds(empty(), k) by {
-        lemma_mget_none::<Trie>(k[0]);
+    let ghost lk0 = lk@;
+    let ghost k = keys@[j as int]@;
+    if cur == CAP {
+        let t = mk(lk, CAP, j, CAP, Ghost(Sh::Nil), Ghost(Sh::Nil), Tracked(bud));
+        proof {
+            assert(ino(t@) =~= ino(s).insert(0, j as int));
+            assert(framed(lk0, lk@, ino(t@))) by {
+                assert(ino(t@)[0] == j);
+                assert(seq![j as int][0] == j);
+            }
+        }
+        return (j, t, Ghost(0int));
+    }
+    let ghost (l, i, r) = match s {
+        Sh::Node(a, i, b) => (*a, i, *b),
+        Sh::Nil => (Sh::Nil, 0int, Sh::Nil),
+    };
+    let ghost n = ino(l).len() as int;
+    proof {
+        lemma_rising_parts(ino(l), i, ino(r), keys@);
+        lemma_rising_nd(ino(s), keys@);
+        lemma_nd_parts(ino(l), i, ino(r));
+        lemma_has3(ino(l), i, ino(r));
+        assert(ino(s)[n] == i);
+        lemma_lex_eq(keys@[i]@, k);
+    }
+    tick(Tracked(bud), 1);
+    let c = cmp(&keys[cur], &keys[j], Tracked(bud));
+    let li = left(lk, cur);
+    let ri = right(lk, cur);
+    assert(c != 0);
+    if c > 0 {
+        proof {
+            assert forall|x: int| 0 <= x < ino(l).len() implies keys@[#[trigger] ino(l)[x]]@ != k by {
+                assert(ino(s)[x] == ino(l)[x]);
+            }
+            assert(!ino(l).contains(j as int));
+        }
+        let (a, Ghost(l2), Ghost(p)) = ins(lk, keys, li, j, Ghost(l), Tracked(bud));
+        proof {
+            lemma_ins_side(ino(l), i, ino(r), p, j as int, true);
+            assert forall|x: int| #[trigger] ino(r).contains(x) implies !ino(l2).contains(x) by {
+                lemma_insert_has(ino(l), p, j as int);
+            }
+            assert(!ino(l2).contains(i)) by {
+                lemma_insert_has(ino(l), p, j as int);
+            }
+            lemma_rep_framed(r, lk0, lk@, ino(l2));
+        }
+        let ghost lk1 = lk@;
+        let (t, Ghost(ts)) = join(lk, a, cur, ri, Ghost(l2), Ghost(r), Tracked(bud));
+        proof {
+            let whole = ino(s).insert(p, j as int);
+            lemma_insert_has(ino(s), p, j as int);
+            assert forall|x: int| #[trigger] ino(l2).contains(x) implies whole.contains(x) by {
+                lemma_insert_has(ino(l), p, j as int);
+            }
+            lemma_framed_more(lk0, lk1, lk@, ino(l2), whole, whole);
+            assert forall|x: int| 0 <= x < p implies under(keys@, #[trigger] ino(s)[x], k) by {
+                assert(ino(s)[x] == ino(l)[x]);
+            }
+            assert forall|x: int| p <= x < ino(s).len() implies over(keys@, #[trigger] ino(s)[x], k) by {
+                if x < n {
+                    assert(ino(s)[x] == ino(l)[x]);
+                } else if x > n {
+                    assert(ino(s)[x] == ino(r)[x - n - 1]);
+                    assert(over(keys@, ino(r)[x - n - 1], keys@[i]@));
+                    lemma_lex_eq(k, keys@[i]@);
+                    lemma_lex_trans(k, keys@[i]@, keys@[ino(s)[x]]@);
+                } else {
+                    lemma_lex_eq(k, keys@[i]@);
+                }
+            }
+        }
+        (t, Ghost(ts), Ghost(p))
+    } else {
+        proof {
+            assert forall|x: int| 0 <= x < ino(r).len() implies keys@[#[trigger] ino(r)[x]]@ != k by {
+                assert(ino(s)[n + 1 + x] == ino(r)[x]);
+            }
+            assert(!ino(r).contains(j as int));
+        }
+        let (b, Ghost(r2), Ghost(p)) = ins(lk, keys, ri, j, Ghost(r), Tracked(bud));
+        proof {
+            lemma_ins_side(ino(l), i, ino(r), p, j as int, false);
+            assert forall|x: int| #[trigger] ino(l).contains(x) implies !ino(r2).contains(x) by {
+                lemma_insert_has(ino(r), p, j as int);
+            }
+            assert(!ino(r2).contains(i)) by {
+                lemma_insert_has(ino(r), p, j as int);
+            }
+            lemma_rep_framed(l, lk0, lk@, ino(r2));
+        }
+        let ghost lk1 = lk@;
+        let (t, Ghost(ts)) = join(lk, li, cur, b, Ghost(l), Ghost(r2), Tracked(bud));
+        let ghost q = n + 1 + p;
+        proof {
+            let whole = ino(s).insert(q, j as int);
+            lemma_insert_has(ino(s), q, j as int);
+            assert forall|x: int| #[trigger] ino(r2).contains(x) implies whole.contains(x) by {
+                lemma_insert_has(ino(r), p, j as int);
+            }
+            lemma_framed_more(lk0, lk1, lk@, ino(r2), whole, whole);
+            assert forall|x: int| 0 <= x < q implies under(keys@, #[trigger] ino(s)[x], k) by {
+                if x < n {
+                    assert(ino(s)[x] == ino(l)[x]);
+                    assert(under(keys@, ino(l)[x], keys@[i]@));
+                    lemma_lex_trans(keys@[ino(s)[x]]@, keys@[i]@, k);
+                } else if x > n {
+                    assert(ino(s)[x] == ino(r)[x - n - 1]);
+                }
+            }
+            assert forall|x: int| q <= x < ino(s).len() implies over(keys@, #[trigger] ino(s)[x], k) by {
+                assert(ino(s)[x] == ino(r)[x - n - 1]);
+            }
+        }
+        (t, Ghost(ts), Ghost(q))
     }
 }
 
-/// What a `put` takes, a level.
+proof fn lemma_insert_has(s: Seq<int>, p: int, j: int)
+    requires
+        0 <= p <= s.len(),
+    ensures
+        forall|x: int| #[trigger] s.insert(p, j).contains(x) <==> x == j || s.contains(x),
+{
+    let t = s.insert(p, j);
+    assert forall|x: int| #[trigger] t.contains(x) <==> x == j || s.contains(x) by {
+        if t.contains(x) {
+            let q = choose|q: int| 0 <= q < t.len() && t[q] == x;
+            if q < p {
+                assert(s[q] == x);
+            } else if q > p {
+                assert(s[q - 1] == x);
+            }
+        }
+        if x == j {
+            assert(t[p] == x);
+        }
+        if s.contains(x) {
+            let q = choose|q: int| 0 <= q < s.len() && s[q] == x;
+            if q < p {
+                assert(t[q] == x);
+            } else {
+                assert(t[q + 1] == x);
+            }
+        }
+    }
+}
+
+/// An insertion in one side is one in the whole, and keeps the slots distinct.
+proof fn lemma_ins_side(a: Seq<int>, i: int, b: Seq<int>, p: int, j: int, left: bool)
+    requires
+        nd(a + seq![i] + b),
+        !(a + seq![i] + b).contains(j),
+        0 <= p <= (if left { a.len() } else { b.len() }),
+    ensures
+        left ==> a.insert(p, j) + seq![i] + b == (a + seq![i] + b).insert(p, j) && nd(a.insert(p, j) + seq![i] + b),
+        !left ==> a + seq![i] + b.insert(p, j) == (a + seq![i] + b).insert(a.len() + 1 + p, j) && nd(a + seq![i] + b.insert(p, j)),
+{
+    let s = a + seq![i] + b;
+    let q = if left { p } else { a.len() + 1 + p };
+    let t = s.insert(q, j);
+    assert(nd(t)) by {
+        assert forall|x: int, y: int| 0 <= x < y < t.len() implies #[trigger] t[x] != #[trigger] t[y] by {
+            let x0 = if x < q { x } else { x - 1 };
+            let y0 = if y < q { y } else { y - 1 };
+            if x == q {
+                assert(t[y] == s[y0]);
+                assert(s.contains(s[y0]));
+            } else if y == q {
+                assert(t[x] == s[x0]);
+                assert(s.contains(s[x0]));
+            } else {
+                assert(t[x] == s[x0] && t[y] == s[y0]);
+            }
+        }
+    }
+    if left {
+        assert(a.insert(p, j) + seq![i] + b =~= t);
+    } else {
+        assert(a + seq![i] + b.insert(p, j) =~= t);
+    }
+}
+
+/// What a removal of the key at `p` gives.
+spec fn removed(t: Sh, s: Sh, a: Seq<u32>, b: Seq<u32>, p: int) -> bool {
+    &&& 0 <= p < ino(s).len()
+    &&& rep(t, b)
+    &&& balanced(t)
+    &&& ht(t) <= ht(s) <= ht(t) + 1
+    &&& ino(t) == ino(s).remove(p)
+    &&& framed(a, b, ino(s))
+}
+
+/// Unlinks the least slot.
+#[verifier::spinoff_prover]
+fn pop(lk: &mut Vec<u32>, cur: usize, Ghost(s): Ghost<Sh>, Tracked(bud): Tracked<&mut Budget>) -> (res: (usize, usize, Ghost<Sh>))
+    requires
+        rep(s, old(lk)@),
+        cur == rt(s),
+        s is Node,
+        balanced(s),
+        ht(s) <= 19,
+        nd(ino(s)),
+        old(lk)@.len() == CAP,
+        old(bud).n() >= 4 * ht(s),
+    ensures
+        res.1 == rt(res.2@),
+        res.0 == ino(s)[0],
+        res.0 < CAP,
+        removed(res.2@, s, old(lk)@, final(lk)@, 0),
+        final(bud).asked() == old(bud).asked(),
+        old(bud).n() - 4 * ht(s) <= final(bud).n() <= old(bud).n(),
+    decreases s,
+{
+    let ghost lk0 = lk@;
+    let ghost (l, i, r) = match s {
+        Sh::Node(a, i, b) => (*a, i, *b),
+        Sh::Nil => (Sh::Nil, 0int, Sh::Nil),
+    };
+    proof {
+        lemma_nd_parts(ino(l), i, ino(r));
+        lemma_has3(ino(l), i, ino(r));
+    }
+    tick(Tracked(bud), 1);
+    let li = left(lk, cur);
+    let ri = right(lk, cur);
+    if li == CAP {
+        proof {
+            assert(l is Nil);
+            assert(ino(s)[0] == i);
+            assert(ino(r) =~= ino(s).remove(0));
+        }
+        return (cur, ri, Ghost(r));
+    }
+    let (m, a, Ghost(l2)) = pop(lk, li, Ghost(l), Tracked(bud));
+    proof {
+        assert forall|x: int| #[trigger] ino(r).contains(x) implies !ino(l).contains(x) by {}
+        lemma_rep_framed(r, lk0, lk@, ino(l));
+        lemma_rem_side(ino(l), i, ino(r), 0, true);
+    }
+    let ghost lk1 = lk@;
+    let (t, Ghost(ts)) = join(lk, a, cur, ri, Ghost(l2), Ghost(r), Tracked(bud));
+    proof {
+        assert(ino(s)[0] == ino(l)[0]);
+        assert forall|x: int| #[trigger] (ino(l2) + seq![i] + ino(r)).contains(x) implies ino(s).contains(x) by {
+            lemma_has3(ino(l2), i, ino(r));
+            if ino(l2).contains(x) {
+                lemma_remove_has(ino(l), 0, x);
+            }
+        }
+        lemma_framed_more(lk0, lk1, lk@, ino(l), ino(l2) + seq![i] + ino(r), ino(s));
+    }
+    (m, t, Ghost(ts))
+}
+
+proof fn lemma_remove_has(s: Seq<int>, p: int, x: int)
+    requires
+        0 <= p < s.len(),
+        s.remove(p).contains(x),
+    ensures
+        s.contains(x),
+{
+    let t = s.remove(p);
+    let q = choose|q: int| 0 <= q < t.len() && t[q] == x;
+    if q < p {
+        assert(s[q] == x);
+    } else {
+        assert(s[q + 1] == x);
+    }
+}
+
+/// A removal from one side is one from the whole, and keeps the slots distinct.
+proof fn lemma_rem_side(a: Seq<int>, i: int, b: Seq<int>, p: int, left: bool)
+    requires
+        nd(a + seq![i] + b),
+        0 <= p < (if left { a.len() } else { b.len() }),
+    ensures
+        left ==> a.remove(p) + seq![i] + b == (a + seq![i] + b).remove(p) && nd(a.remove(p) + seq![i] + b),
+        !left ==> a + seq![i] + b.remove(p) == (a + seq![i] + b).remove(a.len() + 1 + p) && nd(a + seq![i] + b.remove(p)),
+{
+    let s = a + seq![i] + b;
+    let q = if left { p } else { a.len() + 1 + p };
+    lemma_nd_remove(s, q);
+    if left {
+        assert(a.remove(p) + seq![i] + b =~= s.remove(q));
+    } else {
+        assert(a + seq![i] + b.remove(p) =~= s.remove(q));
+    }
+}
+
+proof fn lemma_nd_remove(s: Seq<int>, q: int)
+    requires
+        nd(s),
+        0 <= q < s.len(),
+    ensures
+        nd(s.remove(q)),
+        !s.remove(q).contains(s[q]),
+{
+    let t = s.remove(q);
+    assert forall|x: int, y: int| 0 <= x < y < t.len() implies #[trigger] t[x] != #[trigger] t[y] by {
+        let x0 = if x < q { x } else { x + 1 };
+        let y0 = if y < q { y } else { y + 1 };
+        assert(t[x] == s[x0] && t[y] == s[y0]);
+    }
+    if t.contains(s[q]) {
+        let x = choose|x: int| 0 <= x < t.len() && t[x] == s[q];
+        let x0 = if x < q { x } else { x + 1 };
+        assert(t[x] == s[x0]);
+    }
+}
+
+/// Unlinks the slot whose key is `k`, which the tree has.
+#[verifier::spinoff_prover]
+fn unlink(lk: &mut Vec<u32>, keys: &Vec<[u64; 9]>, cur: usize, k: &[u64; 9], Ghost(s): Ghost<Sh>, Ghost(at): Ghost<int>, Tracked(bud): Tracked<&mut Budget>) -> (res: (usize, usize, Ghost<Sh>))
+    requires
+        rep(s, old(lk)@),
+        cur == rt(s),
+        balanced(s),
+        ht(s) <= 19,
+        keys@.len() == CAP,
+        old(lk)@.len() == CAP,
+        rising(ino(s), keys@),
+        0 <= at < ino(s).len(),
+        keys@[ino(s)[at]]@ == k@,
+        old(bud).n() >= 18 * ht(s),
+    ensures
+        res.1 == rt(res.2@),
+        res.0 == ino(s)[at],
+        res.0 < CAP,
+        removed(res.2@, s, old(lk)@, final(lk)@, at),
+        final(bud).asked() == old(bud).asked(),
+        old(bud).n() - 18 * ht(s) <= final(bud).n() <= old(bud).n(),
+    decreases s,
+{
+    let ghost lk0 = lk@;
+    let ghost (l, i, r) = match s {
+        Sh::Node(a, i, b) => (*a, i, *b),
+        Sh::Nil => (Sh::Nil, 0int, Sh::Nil),
+    };
+    let ghost n = ino(l).len() as int;
+    proof {
+        lemma_rising_parts(ino(l), i, ino(r), keys@);
+        lemma_rising_nd(ino(s), keys@);
+        lemma_nd_parts(ino(l), i, ino(r));
+        lemma_has3(ino(l), i, ino(r));
+        assert(ino(s)[n] == i);
+        lemma_lex_eq(keys@[i]@, k@);
+        if at < n {
+            assert(ino(s)[at] == ino(l)[at]);
+            assert(under(keys@, ino(l)[at], keys@[i]@));
+            lemma_lex_eq(keys@[ino(l)[at]]@, keys@[i]@);
+        } else if at > n {
+            assert(ino(s)[at] == ino(r)[at - n - 1]);
+            assert(over(keys@, ino(r)[at - n - 1], keys@[i]@));
+            lemma_lex_eq(keys@[ino(r)[at - n - 1]]@, keys@[i]@);
+        }
+    }
+    tick(Tracked(bud), 1);
+    let c = cmp(&keys[cur], k, Tracked(bud));
+    let li = left(lk, cur);
+    let ri = right(lk, cur);
+    if c > 0 {
+        assert(at < n);
+        let (m, a, Ghost(l2)) = unlink(lk, keys, li, k, Ghost(l), Ghost(at), Tracked(bud));
+        proof {
+            assert forall|x: int| #[trigger] ino(r).contains(x) implies !ino(l).contains(x) by {}
+            lemma_rep_framed(r, lk0, lk@, ino(l));
+            lemma_rem_side(ino(l), i, ino(r), at, true);
+        }
+        let ghost lk1 = lk@;
+        let (t, Ghost(ts)) = join(lk, a, cur, ri, Ghost(l2), Ghost(r), Tracked(bud));
+        proof {
+            assert forall|x: int| #[trigger] (ino(l2) + seq![i] + ino(r)).contains(x) implies ino(s).contains(x) by {
+                lemma_has3(ino(l2), i, ino(r));
+                if ino(l2).contains(x) {
+                    lemma_remove_has(ino(l), at, x);
+                }
+            }
+            lemma_framed_more(lk0, lk1, lk@, ino(l), ino(l2) + seq![i] + ino(r), ino(s));
+        }
+        (m, t, Ghost(ts))
+    } else if c < 0 {
+        assert(at > n);
+        let ghost q = at - n - 1;
+        let (m, b, Ghost(r2)) = unlink(lk, keys, ri, k, Ghost(r), Ghost(q), Tracked(bud));
+        proof {
+            assert forall|x: int| #[trigger] ino(l).contains(x) implies !ino(r).contains(x) by {}
+            lemma_rep_framed(l, lk0, lk@, ino(r));
+            lemma_rem_side(ino(l), i, ino(r), q, false);
+        }
+        let ghost lk1 = lk@;
+        let (t, Ghost(ts)) = join(lk, li, cur, b, Ghost(l), Ghost(r2), Tracked(bud));
+        proof {
+            assert forall|x: int| #[trigger] (ino(l) + seq![i] + ino(r2)).contains(x) implies ino(s).contains(x) by {
+                lemma_has3(ino(l), i, ino(r2));
+                if ino(r2).contains(x) {
+                    lemma_remove_has(ino(r), q, x);
+                }
+            }
+            lemma_framed_more(lk0, lk1, lk@, ino(r), ino(l) + seq![i] + ino(r2), ino(s));
+        }
+        (m, t, Ghost(ts))
+    } else {
+        assert(at == n);
+        if li == CAP {
+            proof {
+                assert(l is Nil);
+                assert(ino(r) =~= ino(s).remove(at));
+            }
+            (cur, ri, Ghost(r))
+        } else if ri == CAP {
+            proof {
+                assert(r is Nil);
+                assert(ino(l) =~= ino(s).remove(at));
+            }
+            (cur, li, Ghost(l))
+        } else {
+            let (m, b, Ghost(r2)) = pop(lk, ri, Ghost(r), Tracked(bud));
+            proof {
+                assert forall|x: int| #[trigger] ino(l).contains(x) implies !ino(r).contains(x) by {}
+                lemma_rep_framed(l, lk0, lk@, ino(r));
+                assert(ino(r)[0] == m);
+                assert(ino(r) =~= seq![m as int] + ino(r2));
+                assert(ino(l) + seq![m as int] + ino(r2) =~= ino(s).remove(at));
+                lemma_nd_remove(ino(s), at);
+            }
+            let ghost lk1 = lk@;
+            let (t, Ghost(ts)) = join(lk, li, m, b, Ghost(l), Ghost(r2), Tracked(bud));
+            proof {
+                assert forall|x: int| #[trigger] (ino(l) + seq![m as int] + ino(r2)).contains(x) implies ino(s).contains(x) by {
+                    lemma_remove_has(ino(s), at, x);
+                }
+                lemma_framed_more(lk0, lk1, lk@, ino(r), ino(l) + seq![m as int] + ino(r2), ino(s));
+            }
+            (cur, t, Ghost(ts))
+        }
+    }
+}
+
+// ---- the set ----
+/// The free slots, chained through their left links.
+spec fn chain(f: Seq<int>, head: int, lk: Seq<u32>) -> bool
+    decreases f.len(),
+{
+    if f.len() == 0 {
+        head == CAP
+    } else {
+        &&& head == f[0]
+        &&& 0 <= head < CAP
+        &&& chain(f.skip(1), w_left(lk[head]), lk)
+    }
+}
+
+proof fn lemma_chain_framed(f: Seq<int>, head: int, a: Seq<u32>, b: Seq<u32>, w: Seq<int>)
+    requires
+        chain(f, head, a),
+        a.len() == CAP,
+        framed(a, b, w),
+        forall|x: int| #[trigger] f.contains(x) ==> !w.contains(x),
+    ensures
+        chain(f, head, b),
+    decreases f.len(),
+{
+    if f.len() > 0 {
+        assert(f.contains(f[0]));
+        assert forall|x: int| #[trigger] f.skip(1).contains(x) implies !w.contains(x) by {
+            let q = choose|q: int| 0 <= q < f.skip(1).len() && f.skip(1)[q] == x;
+            assert(f[q + 1] == x);
+        }
+        lemma_chain_framed(f.skip(1), w_left(a[head]), a, b, w);
+    }
+}
+
+/// `k`'s words from `i` on behind `i` words of zero: how a key of `9 - i` words is held.
+pub closed spec fn pad(k: Seq<u64>) -> Seq<u64> {
+    Seq::new((9 - k.len()) as nat, |j: int| 0u64) + k
+}
+
+impl Trie {
+    pub closed spec fn wf(&self) -> bool {
+        let s = ino(self.sh@);
+        &&& self.keys@.len() == CAP
+        &&& self.links@.len() == CAP
+        &&& rep(self.sh@, self.links@)
+        &&& self.root == rt(self.sh@)
+        &&& balanced(self.sh@)
+        &&& rising(s, self.keys@)
+        &&& self.len == s.len()
+        &&& self.top <= CAP
+        &&& self.len + self.fl@.len() == self.top
+        &&& forall|x: int| 0 <= x < s.len() ==> 0 <= #[trigger] s[x] < self.top
+        &&& forall|x: int| 0 <= x < self.fl@.len() ==> 0 <= #[trigger] self.fl@[x] < self.top
+        &&& chain(self.fl@, self.free as int, self.links@)
+        &&& nd(self.fl@)
+        &&& forall|x: int| #[trigger] self.fl@.contains(x) ==> !s.contains(x)
+    }
+
+    /// The keys held, as nine words each, in order.
+    closed spec fn items(&self) -> Seq<Seq<u64>> {
+        ino(self.sh@).map_values(|m: int| self.keys@[m]@)
+    }
+
+    /// The bytes held, a term per array and the struct itself; rustc checks the sizes below.
+    pub closed spec fn mem_len(&self) -> nat {
+        (KEY_BYTES * self.keys@.len() + LINK_BYTES * self.links@.len() + HEAD_BYTES) as nat
+    }
+}
+
+/// The bytes a set holds, whatever it holds.
+pub open spec fn mem_owners() -> nat {
+    (KEY_BYTES * CAP + LINK_BYTES * CAP + HEAD_BYTES) as nat
+}
+
+/// The set holds at most `mem_owners()` bytes, under a million.
+pub proof fn lemma_mem(t: Trie, d: nat)
+    requires
+        ok(t, d),
+    ensures
+        t.mem_len() == mem_owners(),
+        mem_owners() == 992_384,
+        mem_owners() <= 1_000_000,
+{
+}
+
+/// `k` is a key of the set.
+pub closed spec fn holds(t: Trie, k: Seq<u64>) -> bool {
+    k.len() <= 9 && t.items().contains(pad(k))
+}
+
+/// How many keys it holds.
+pub closed spec fn cnt(t: Trie, d: nat) -> nat {
+    t.len as nat
+}
+
+/// A well-formed set of keys of `d` words, within `cap()`.
+pub closed spec fn ok(t: Trie, d: nat) -> bool {
+    &&& t.wf()
+    &&& 1 <= d <= 9
+    &&& t.len <= CAP
+    &&& forall|x: int, j: int| 0 <= x < t.items().len() && 0 <= j < 9 - d ==> #[trigger] t.items()[x][j] == 0
+}
+
+/// What an operation takes, a word of the key.
 pub open spec fn c_level() -> nat {
     1300
 }
 
-/// Puts the key `key[i..]` under `t`.
+/// The arrays' slot writes, one tick a slot.
+pub open spec fn c_new() -> nat {
+    (2 * CAP + 2) as nat
+}
+
+/// The empty set, all its room reserved: nothing is asked of the allocator after this.
+pub fn new(Tracked(bud): Tracked<&mut Budget>) -> (r: Trie)
+    requires
+        old(bud).n() >= c_new(),
+    ensures
+        final(bud).asked() <= old(bud).asked() + (KEY_BYTES + LINK_BYTES) * CAP,
+        old(bud).n() - final(bud).n() <= c_new(),
+        forall|d: nat| 1 <= d <= 9 ==> #[trigger] ok(r, d),
+        forall|d: nat| #[trigger] cnt(r, d) == 0,
+        forall|k: Seq<u64>| !#[trigger] holds(r, k),
+{
+    tick(Tracked(bud), CAP as u64);
+    let keys = vec![[0u64; 9]; CAP];
+    proof {
+        Budget::ask(bud, (KEY_BYTES * CAP) as nat);
+    }
+    tick(Tracked(bud), CAP as u64);
+    let links = vec![0u32; CAP];
+    proof {
+        Budget::ask(bud, (LINK_BYTES * CAP) as nat);
+    }
+    let r = Trie { keys, links, root: CAP, free: CAP, top: 0, len: 0, sh: Ghost(Sh::Nil), fl: Ghost(Seq::empty()) };
+    proof {
+        assert(r.items() =~= Seq::<Seq<u64>>::empty());
+    }
+    r
+}
+
+/// `key` with its first `i` words cleared: the nine words that hold `key[i..]`.
+fn padded(key: &[u64; 9], i: usize, Tracked(bud): Tracked<&mut Budget>) -> (r: [u64; 9])
+    requires
+        i < WORDS,
+        old(bud).n() >= 9,
+    ensures
+        r@ == pad(key@.skip(i as int)),
+        final(bud).asked() == old(bud).asked(),
+        old(bud).n() - 9 <= final(bud).n() <= old(bud).n(),
+{
+    let mut r = *key;
+    let mut j: usize = 0;
+    while j < i
+        invariant
+            j <= i < 9,
+            r@.len() == 9,
+            forall|x: int| 0 <= x < j ==> r@[x] == 0,
+            forall|x: int| j <= x < 9 ==> r@[x] == key@[x],
+            bud.asked() == old(bud).asked(),
+            bud.n() == old(bud).n() - j,
+            old(bud).n() >= 9,
+        decreases i - j,
+    {
+        tick(Tracked(bud), 1);
+        r[j] = 0;
+        j = j + 1;
+    }
+    assert(r@ =~= pad(key@.skip(i as int)));
+    r
+}
+
+/// The words of the zeros of a pad and the key's own.
+proof fn lemma_pad(a: Seq<u64>, b: Seq<u64>)
+    requires
+        a.len() == b.len() <= 9,
+        pad(a) == pad(b),
+    ensures
+        a == b,
+{
+    assert(a =~= pad(a).skip(9 - a.len()));
+    assert(b =~= pad(b).skip(9 - b.len()));
+}
+
+/// Where the search for `k` stops says whether `k` is held.
+proof fn lemma_sought(s: Seq<int>, ks: Seq<[u64; 9]>, p: int, k: Seq<u64>)
+    requires
+        rising(s, ks),
+        0 <= p <= s.len(),
+        k.len() == 9,
+        forall|x: int| 0 <= x < p ==> under(ks, #[trigger] s[x], k),
+        p < s.len() ==> !under(ks, s[p], k),
+    ensures
+        forall|x: int| 0 <= x < s.len() && ks[#[trigger] s[x]]@ == k ==> x == p,
+{
+    assert forall|x: int| 0 <= x < s.len() && ks[#[trigger] s[x]]@ == k implies x == p by {
+        lemma_lex_eq(ks[s[x]]@, k);
+        if x > p {
+            assert(lex(ks[s[p]]@, ks[s[x]]@) < 0);
+        }
+        if x < p {
+            assert(under(ks, s[x], k));
+        }
+    }
+}
+
+/// Is `k` held, and where.
+fn find(t: &Trie, k: &[u64; 9], Tracked(bud): Tracked<&mut Budget>) -> (r: (bool, Ghost<int>))
+    requires
+        t.wf(),
+        old(bud).n() >= 220,
+    ensures
+        r.0 == t.items().contains(k@),
+        r.0 ==> 0 <= r.1@ < ino(t.sh@).len() && t.keys@[ino(t.sh@)[r.1@]]@ == k@,
+        final(bud).asked() == old(bud).asked(),
+        old(bud).n() - 219 <= final(bud).n() <= old(bud).n(),
+        ht(t.sh@) <= 19,
+{
+    let ghost s = ino(t.sh@);
+    proof {
+        lemma_low(t.sh@);
+    }
+    let (m, Ghost(p)) = seek(&t.links, &t.keys, t.root, k, Ghost(t.sh@), Tracked(bud));
+    proof {
+        lemma_sought(s, t.keys@, p, k@);
+        if t.items().contains(k@) {
+            let x = choose|x: int| 0 <= x < t.items().len() && t.items()[x] == k@;
+            assert(t.keys@[s[x]]@ == k@);
+        }
+    }
+    let found = match m {
+        Some(m) => {
+            tick(Tracked(bud), 1);
+            cmp(&t.keys[m], k, Tracked(bud)) == 0
+        },
+        None => false,
+    };
+    proof {
+        if found {
+            assert(t.items()[p] == k@);
+        }
+    }
+    (found, Ghost(p))
+}
+
+/// Takes a slot no key is in, and gives it the key.
+fn take_slot(t: &mut Trie, k: &[u64; 9]) -> (j: usize)
+    requires
+        old(t).wf(),
+        old(t).len < CAP,
+    ensures
+        j < CAP,
+        !ino(old(t).sh@).contains(j as int),
+        final(t).keys@ == old(t).keys@.update(j as int, *k),
+        final(t).links@ == old(t).links@,
+        final(t).root == old(t).root,
+        final(t).len == old(t).len,
+        final(t).sh == old(t).sh,
+        j < final(t).top <= CAP,
+        old(t).top <= final(t).top,
+        final(t).len + final(t).fl@.len() + 1 == final(t).top,
+        forall|x: int| 0 <= x < final(t).fl@.len() ==> 0 <= #[trigger] final(t).fl@[x] < final(t).top,
+        chain(final(t).fl@, final(t).free as int, final(t).links@),
+        nd(final(t).fl@),
+        !final(t).fl@.contains(j as int),
+        forall|x: int| #[trigger] final(t).fl@.contains(x) ==> !ino(old(t).sh@).contains(x),
+{
+    let ghost s = ino(t.sh@);
+    let ghost f = t.fl@;
+    let j = if t.free != CAP {
+        let j = t.free;
+        proof {
+            assert(f.len() > 0);
+            assert(f[0] == j);
+            assert(f.contains(j as int));
+            assert forall|x: int| #[trigger] f.skip(1).contains(x) implies f.contains(x) && x != j by {
+                let q = choose|q: int| 0 <= q < f.skip(1).len() && f.skip(1)[q] == x;
+                assert(f[q + 1] == x);
+            }
+            assert forall|x: int, y: int| 0 <= x < y < f.skip(1).len() implies #[trigger] f.skip(1)[x] != #[trigger] f.skip(1)[y] by {
+                assert(f.skip(1)[x] == f[x + 1] && f.skip(1)[y] == f[y + 1]);
+            }
+            assert forall|x: int| 0 <= x < f.skip(1).len() implies 0 <= #[trigger] f.skip(1)[x] < t.top by {
+                assert(f.skip(1)[x] == f[x + 1]);
+            }
+        }
+        t.free = left(&t.links, j);
+        t.fl = Ghost(f.skip(1));
+        j
+    } else {
+        proof {
+            assert(f.len() == 0);
+            if s.contains(t.top as int) {
+                let q = choose|q: int| 0 <= q < s.len() && s[q] == t.top;
+                assert(s[q] < t.top);
+            }
+        }
+        let j = t.top;
+        t.top = t.top + 1;
+        j
+    };
+    t.keys.set(j, *k);
+    j
+}
+
+/// A key that no slot of `s` has, written to a slot outside it, leaves `s` as it was.
+proof fn lemma_written(s: Seq<int>, a: Seq<[u64; 9]>, j: int, k: [u64; 9])
+    requires
+        rising(s, a),
+        0 <= j < a.len(),
+        !s.contains(j),
+        forall|x: int| 0 <= x < s.len() ==> 0 <= #[trigger] s[x] < a.len(),
+    ensures
+        rising(s, a.update(j, k)),
+        forall|x: int| 0 <= x < s.len() ==> #[trigger] a.update(j, k)[s[x]] == a[s[x]],
+{
+    let b = a.update(j, k);
+    assert forall|x: int| 0 <= x < s.len() implies #[trigger] b[s[x]] == a[s[x]] by {
+        assert(s.contains(s[x]));
+    }
+    assert forall|x: int, y: int| 0 <= x < y < s.len() implies lex(b[#[trigger] s[x]]@, b[#[trigger] s[y]]@) < 0 by {
+        assert(b[s[x]] == a[s[x]]);
+        assert(b[s[y]] == a[s[y]]);
+    }
+}
+
+/// An insertion at the cut keeps the keys rising, and adds one key.
+proof fn lemma_rising_insert(s: Seq<int>, ks: Seq<[u64; 9]>, p: int, j: int)
+    requires
+        rising(s, ks),
+        cuts(s, p, ks, ks[j]@),
+    ensures
+        rising(s.insert(p, j), ks),
+        s.insert(p, j).map_values(|m: int| ks[m]@) == s.map_values(|m: int| ks[m]@).insert(p, ks[j]@),
+{
+    let t = s.insert(p, j);
+    let k = ks[j]@;
+    assert forall|x: int, y: int| 0 <= x < y < t.len() implies lex(ks[#[trigger] t[x]]@, ks[#[trigger] t[y]]@) < 0 by {
+        let x0 = if x < p { x } else { x - 1 };
+        let y0 = if y < p { y } else { y - 1 };
+        if x == p {
+            assert(t[y] == s[y0]);
+            assert(over(ks, s[y0], k));
+        } else if y == p {
+            assert(t[x] == s[x0]);
+            assert(under(ks, s[x0], k));
+        } else {
+            assert(t[x] == s[x0] && t[y] == s[y0]);
+        }
+    }
+    assert(t.map_values(|m: int| ks[m]@) =~= s.map_values(|m: int| ks[m]@).insert(p, ks[j]@));
+}
+
+/// The items with one more, or one less.
+proof fn lemma_items_insert(a: Seq<Seq<u64>>, p: int, k: Seq<u64>)
+    requires
+        0 <= p <= a.len(),
+    ensures
+        forall|x: Seq<u64>| #[trigger] a.insert(p, k).contains(x) <==> x == k || a.contains(x),
+{
+    let t = a.insert(p, k);
+    assert forall|x: Seq<u64>| #[trigger] t.contains(x) <==> x == k || a.contains(x) by {
+        if t.contains(x) {
+            let q = choose|q: int| 0 <= q < t.len() && t[q] == x;
+            if q < p {
+                assert(a[q] == x);
+            } else if q > p {
+                assert(a[q - 1] == x);
+            }
+        }
+        if x == k {
+            assert(t[p] == x);
+        }
+        if a.contains(x) {
+            let q = choose|q: int| 0 <= q < a.len() && a[q] == x;
+            if q < p {
+                assert(t[q] == x);
+            } else {
+                assert(t[q + 1] == x);
+            }
+        }
+    }
+}
+
+/// Adds the nine words `k`, which are not held.
 #[verifier::spinoff_prover]
+fn add(t: Trie, k: &[u64; 9], Tracked(bud): Tracked<&mut Budget>) -> (r: Trie)
+    requires
+        t.wf(),
+        t.len < CAP,
+        !t.items().contains(k@),
+        old(bud).n() >= 308,
+    ensures
+        r.wf(),
+        r.len == t.len + 1,
+        exists|p: int| 0 <= p <= t.items().len() && r.items() == #[trigger] t.items().insert(p, k@),
+        final(bud).asked() == old(bud).asked(),
+        old(bud).n() - 308 <= final(bud).n() <= old(bud).n(),
+{
+    let mut t = t;
+    let ghost t0 = t;
+    let ghost s = ino(t.sh@);
+    let ghost sh0 = t.sh@;
+    proof {
+        lemma_low(sh0);
+    }
+    let j = take_slot(&mut t, k);
+    let ghost f = t.fl@;
+    let ghost lk0 = t.links@;
+    proof {
+        lemma_written(s, t0.keys@, j as int, *k);
+        assert forall|x: int| 0 <= x < s.len() implies t.keys@[#[trigger] s[x]]@ != t.keys@[j as int]@ by {
+            assert(t.keys@[s[x]] == t0.keys@[s[x]]);
+            assert(t0.items()[x] == t0.keys@[s[x]]@);
+        }
+    }
+    let (root, Ghost(sh), Ghost(p)) = ins(&mut t.links, &t.keys, t.root, j, Ghost(sh0), Tracked(bud));
+    t.root = root;
+    t.sh = Ghost(sh);
+    t.len = t.len + 1;
+    proof {
+        lemma_rising_insert(s, t.keys@, p, j as int);
+        lemma_insert_has(s, p, j as int);
+        assert(t.items() =~= t0.items().insert(p, k@)) by {
+            assert(s.map_values(|m: int| t.keys@[m]@) =~= t0.items()) by {
+                assert forall|x: int| 0 <= x < s.len() implies t.keys@[#[trigger] s[x]]@ == t0.keys@[s[x]]@ by {
+                    assert(t.keys@[s[x]] == t0.keys@[s[x]]);
+                }
+            }
+        }
+        assert forall|x: int| #[trigger] f.contains(x) implies !ino(sh).contains(x) by {}
+        lemma_chain_framed(f, t.free as int, lk0, t.links@, ino(sh));
+        assert forall|x: int| 0 <= x < ino(sh).len() implies 0 <= #[trigger] ino(sh)[x] < t.top by {
+            assert(ino(sh).contains(ino(sh)[x]));
+            if ino(sh)[x] != j {
+                let q = choose|q: int| 0 <= q < s.len() && s[q] == ino(sh)[x];
+                assert(s[q] < t0.top);
+            }
+        }
+    }
+    t
+}
+
+/// Puts the key `key[i..]` in.
 pub fn put(t: Trie, key: &[u64; 9], i: usize, Tracked(bud): Tracked<&mut Budget>) -> (r: Trie)
     requires
         i < WORDS,
@@ -292,261 +1858,308 @@ pub fn put(t: Trie, key: &[u64; 9], i: usize, Tracked(bud): Tracked<&mut Budget>
         cnt(t, (WORDS - i) as nat) < cap(),
         old(bud).n() >= (WORDS - i) * c_level(),
     ensures
-        final(bud).asked() <= old(bud).asked() + (WORDS - i) * node_bytes::<Trie>(),
+        final(bud).asked() == old(bud).asked(),
         ok(r, (WORDS - i) as nat),
-        seq(r.kids).len() > 0,
+        cnt(r, (WORDS - i) as nat) > 0,
         cnt(r, (WORDS - i) as nat) == cnt(t, (WORDS - i) as nat) + if holds(t, key@.skip(i as int)) { 0nat } else { 1 },
         forall|x: Seq<u64>| x.len() == WORDS - i ==> #[trigger] holds(r, x) == (x == key@.skip(i as int) || holds(t, x)),
+        r.mem_len() == t.mem_len(),
         old(bud).n() - final(bud).n() <= (WORDS - i) * c_level(),
-    decreases WORDS - i,
 {
     let ghost d = (WORDS - i) as nat;
-    let ghost key_i = key@.skip(i as int);
     let ghost t0 = t;
-    let k = key[i];
-    let ghost rest = key@.skip(i + 1);
-    proof {
-        assert(key_i.len() == d && key_i[0] == k);
-        assert(key_i.skip(1) =~= rest);
-        lemma_level(t0, d);
-        lemma_level_len(seq(t0.kids), (d - 1) as nat);
-        assert((d - 1) * c_level() + c_level() == d * c_level()) by (nonlinear_arith)
-            requires
-                d >= 1,
-        ;
-        assert((d - 1) * node_bytes::<Trie>() + node_bytes::<Trie>() == d * node_bytes::<Trie>()) by (nonlinear_arith)
-            requires
-                d >= 1,
-        ;
-        assert(c_level() <= d * c_level()) by (nonlinear_arith)
-            requires
-                d >= 1,
-        ;
-    }
-    tick(Tracked(bud), 1);
-    let (lo, io, hi) = m_take_b(t.kids, k, Tracked(bud));
-    proof {
-        lemma_parts(t0, d, lo, io, hi, k);
-    }
-    let ghost io0 = io;
-    let sub = match io {
-        Some(s) => s,
-        None => Trie { kids: None },
-    };
-    let ghost sub0 = sub;
-    let v = if i + 1 < WORDS {
+    let ghost own = key@.skip(i as int);
+    let k = padded(key, i, Tracked(bud));
+    let (found, Ghost(at)) = find(&t, &k, Tracked(bud));
+    if found {
         proof {
-            if io0 is None {
-                lemma_empty((d - 1) as nat);
-                assert(sub0 == empty());
+            assert forall|x: Seq<u64>| x.len() == d implies #[trigger] holds(t0, x) == (x == own || holds(t0, x)) by {}
+            assert(t0.items().len() > 0);
+        }
+        return t;
+    }
+    let r = add(t, &k, Tracked(bud));
+    proof {
+        let p = choose|p: int| 0 <= p <= t0.items().len() && r.items() == #[trigger] t0.items().insert(p, k@);
+        lemma_items_insert(t0.items(), p, k@);
+        assert forall|x: int, j: int| 0 <= x < r.items().len() && 0 <= j < 9 - d implies #[trigger] r.items()[x][j] == 0 by {
+            if x < p {
+                assert(r.items()[x] == t0.items()[x]);
+            } else if x > p {
+                assert(r.items()[x] == t0.items()[x - 1]);
+            } else {
+                assert(r.items()[x] == k@);
+                assert(k@[j] == 0);
             }
         }
-        put(sub, key, i + 1, Tracked(bud))
-    } else {
-        Trie { kids: None }
-    };
-    proof {
-        assert(kid_ok(v, (d - 1) as nat));
-        if io0 is None && d > 1 {
-            assert(!holds(sub0, rest));
-        }
-        assert(holds(t0, key_i) == (io0 is Some && holds(sub0, rest)));
-        if d == 1 {
-            assert(rest.len() == 0);
-        }
-    }
-    let kids = m_put_b(lo, k, v, hi, Tracked(bud));
-    let r = Trie { kids };
-    proof {
-        lemma_put_level(r, d, lo, v, hi, k);
-        lemma_put_view(t0.kids, lo, io0, hi, k, r.kids, Some(v));
-        assert(seq(r.kids)[seq(lo).len() as int] == (k, v));
-        assert forall|x: Seq<u64>| x.len() == d implies #[trigger] holds(r, x) == (x == key_i || holds(t0, x)) by {
-            if x[0] == k {
-                assert(x == key_i <==> x.skip(1) =~= rest) by {
-                    if x.skip(1) =~= rest {
-                        assert(x =~= key_i) by {
-                            assert forall|j: int| 0 <= j < d implies x[j] == key_i[j] by {
-                                if j > 0 {
-                                    assert(x[j] == x.skip(1)[j - 1]);
-                                    assert(key_i[j] == rest[j - 1]);
-                                }
-                            }
-                        }
-                    }
-                }
-                if d > 1 {
-                    assert(holds(v, x.skip(1)) == (x.skip(1) == rest || holds(sub0, x.skip(1))));
-                    if io0 is None {
-                        assert(!holds(sub0, x.skip(1)));
-                    }
-                } else {
-                    assert(x.skip(1) =~= rest);
-                }
+        assert forall|x: Seq<u64>| x.len() == d implies #[trigger] holds(r, x) == (x == own || holds(t0, x)) by {
+            if pad(x) == k@ {
+                lemma_pad(x, own);
             }
         }
     }
     r
 }
 
-/// Takes the key `key[i..]` from under `t`, if it is there.
+/// Takes out the nine words `k`, held at place `at`.
 #[verifier::spinoff_prover]
+fn remove(t: Trie, k: &[u64; 9], Ghost(at): Ghost<int>, Tracked(bud): Tracked<&mut Budget>) -> (r: Trie)
+    requires
+        t.wf(),
+        t.len <= CAP,
+        0 <= at < ino(t.sh@).len(),
+        t.keys@[ino(t.sh@)[at]]@ == k@,
+        old(bud).n() >= 342,
+    ensures
+        r.wf(),
+        r.len + 1 == t.len,
+        r.keys@ == t.keys@,
+        0 <= at < t.items().len(),
+        t.items()[at] == k@,
+        r.items() == t.items().remove(at),
+        !r.items().contains(k@),
+        final(bud).asked() == old(bud).asked(),
+        old(bud).n() - 342 <= final(bud).n() <= old(bud).n(),
+{
+    let mut t = t;
+    let ghost t0 = t;
+    let ghost s = ino(t.sh@);
+    let ghost sh0 = t.sh@;
+    let ghost f = t.fl@;
+    let ghost lk0 = t.links@;
+    proof {
+        lemma_low(sh0);
+        lemma_rising_nd(s, t.keys@);
+        lemma_nd_remove(s, at);
+    }
+    let (m, root, Ghost(sh)) = unlink(&mut t.links, &t.keys, t.root, k, Ghost(sh0), Ghost(at), Tracked(bud));
+    let ghost lk1 = t.links@;
+    proof {
+        assert(s.contains(m as int));
+        assert forall|x: int| #[trigger] f.contains(x) implies !s.contains(x) by {}
+        lemma_chain_framed(f, t.free as int, lk0, lk1, s);
+        lemma_pack(0, t.free as int, CAP as int);
+        assert(RADIX * RADIX == 170485249) by (compute_only);
+        assert(t.free <= CAP);
+    }
+    // the freed slot chains to the free ones
+    let w = (t.free as u32) * RADIX + (CAP as u32);
+    t.links.set(m, w);
+    let ghost f2 = seq![m as int] + f;
+    proof {
+        let one = seq![m as int];
+        assert(framed(lk1, t.links@, one)) by {
+            assert(one[0] == m);
+        }
+        assert forall|x: int| #[trigger] ino(sh).contains(x) implies !one.contains(x) by {}
+        lemma_rep_framed(sh, lk1, t.links@, one);
+        assert(!f.contains(m as int));
+        assert forall|x: int| #[trigger] f.contains(x) implies !one.contains(x) by {}
+        lemma_chain_framed(f, t.free as int, lk1, t.links@, one);
+        assert(f2.skip(1) =~= f);
+    }
+    t.free = m;
+    t.fl = Ghost(f2);
+    t.root = root;
+    t.sh = Ghost(sh);
+    t.len = t.len - 1;
+    proof {
+        assert(chain(f2, t.free as int, t.links@));
+        assert forall|x: int| 0 <= x < ino(sh).len() implies 0 <= #[trigger] ino(sh)[x] < t.top by {
+            let q = if x < at { x } else { x + 1 };
+            assert(ino(sh)[x] == s[q]);
+        }
+        assert forall|x: int| 0 <= x < f2.len() implies 0 <= #[trigger] f2[x] < t.top by {
+            if x > 0 {
+                assert(f2[x] == f[x - 1]);
+            } else {
+                assert(s[at] == m);
+            }
+        }
+        assert forall|x: int, y: int| 0 <= x < y < f2.len() implies #[trigger] f2[x] != #[trigger] f2[y] by {
+            assert(f2[y] == f[y - 1]);
+            if x == 0 {
+                assert(f.contains(f[y - 1]));
+            } else {
+                assert(f2[x] == f[x - 1]);
+            }
+        }
+        assert forall|x: int| #[trigger] f2.contains(x) implies !ino(sh).contains(x) by {
+            let q = choose|q: int| 0 <= q < f2.len() && f2[q] == x;
+            if q > 0 {
+                assert(f2[q] == f[q - 1]);
+                assert(f.contains(x));
+                if ino(sh).contains(x) {
+                    lemma_remove_has(s, at, x);
+                }
+            }
+        }
+        assert(rising(ino(sh), t.keys@)) by {
+            assert forall|x: int, y: int| 0 <= x < y < ino(sh).len() implies lex(t.keys@[#[trigger] ino(sh)[x]]@, t.keys@[#[trigger] ino(sh)[y]]@) < 0 by {
+                let x0 = if x < at { x } else { x + 1 };
+                let y0 = if y < at { y } else { y + 1 };
+                assert(ino(sh)[x] == s[x0] && ino(sh)[y] == s[y0]);
+            }
+        }
+        assert(t.items() =~= t0.items().remove(at));
+        assert(t0.items()[at] == k@);
+        if t.items().contains(k@) {
+            let x = choose|x: int| 0 <= x < t.items().len() && t.items()[x] == k@;
+            let x0 = if x < at { x } else { x + 1 };
+            assert(t.items()[x] == t0.items()[x0]);
+            assert(t.keys@[s[x0]]@ == k@);
+            if x0 < at {
+                assert(lex(t.keys@[s[x0]]@, t.keys@[s[at]]@) < 0);
+            } else {
+                assert(lex(t.keys@[s[at]]@, t.keys@[s[x0]]@) < 0);
+            }
+            lemma_lex_eq(k@, k@);
+        }
+    }
+    t
+}
+
+/// Takes the key `key[i..]` out, if it is there.
 pub fn del(t: Trie, key: &[u64; 9], i: usize, Tracked(bud): Tracked<&mut Budget>) -> (r: Trie)
     requires
         i < WORDS,
         ok(t, (WORDS - i) as nat),
         old(bud).n() >= (WORDS - i) * c_level(),
     ensures
-        final(bud).asked() <= old(bud).asked() + (WORDS - i) * node_bytes::<Trie>(),
+        final(bud).asked() == old(bud).asked(),
         ok(r, (WORDS - i) as nat),
         cnt(r, (WORDS - i) as nat) + (if holds(t, key@.skip(i as int)) { 1nat } else { 0 }) == cnt(t, (WORDS - i) as nat),
         forall|x: Seq<u64>| x.len() == WORDS - i ==> #[trigger] holds(r, x) == (x != key@.skip(i as int) && holds(t, x)),
+        r.mem_len() == t.mem_len(),
         old(bud).n() - final(bud).n() <= (WORDS - i) * c_level(),
-    decreases WORDS - i,
 {
     let ghost d = (WORDS - i) as nat;
-    let ghost key_i = key@.skip(i as int);
     let ghost t0 = t;
-    let k = key[i];
-    let ghost rest = key@.skip(i + 1);
-    proof {
-        assert(key_i.len() == d && key_i[0] == k);
-        assert(key_i.skip(1) =~= rest);
-        lemma_level(t0, d);
-        lemma_level_len(seq(t0.kids), (d - 1) as nat);
-        assert((d - 1) * c_level() + c_level() == d * c_level()) by (nonlinear_arith)
-            requires
-                d >= 1,
-        ;
-        assert((d - 1) * node_bytes::<Trie>() + node_bytes::<Trie>() == d * node_bytes::<Trie>()) by (nonlinear_arith)
-            requires
-                d >= 1,
-        ;
-        assert(c_level() <= d * c_level()) by (nonlinear_arith)
-            requires
-                d >= 1,
-        ;
+    let ghost own = key@.skip(i as int);
+    let k = padded(key, i, Tracked(bud));
+    let (found, Ghost(at)) = find(&t, &k, Tracked(bud));
+    if !found {
+        proof {
+            assert forall|x: Seq<u64>| x.len() == d implies #[trigger] holds(t0, x) == (x != own && holds(t0, x)) by {}
+        }
+        return t;
     }
-    tick(Tracked(bud), 1);
-    let (lo, io, hi) = m_take_b(t.kids, k, Tracked(bud));
+    let r = remove(t, &k, Ghost(at), Tracked(bud));
     proof {
-        lemma_parts(t0, d, lo, io, hi, k);
-    }
-    let ghost io0 = io;
-    let left: Option<Trie> = match io {
-        Some(sub) => {
-            let ghost sub0 = sub;
-            if i + 1 < WORDS {
-                let v = del(sub, key, i + 1, Tracked(bud));
-                if v.kids.is_some() {
-                    proof {
-                        lemma_seq_node(v.kids);
-                        assert forall|y: Seq<u64>| y.len() == d - 1 implies #[trigger] holds(v, y) == (y != rest && holds(sub0, y)) by {}
-                    }
-                    Some(v)
+        let a = t0.items();
+        let b = r.items();
+        assert forall|x: int, j: int| 0 <= x < b.len() && 0 <= j < 9 - d implies #[trigger] b[x][j] == 0 by {
+            let x0 = if x < at { x } else { x + 1 };
+            assert(b[x] == a[x0]);
+        }
+        assert forall|x: Seq<u64>| x.len() == d implies #[trigger] holds(r, x) == (x != own && holds(t0, x)) by {
+            let y = pad(x);
+            if b.contains(y) {
+                let q = choose|q: int| 0 <= q < b.len() && b[q] == y;
+                let q0 = if q < at { q } else { q + 1 };
+                assert(a[q0] == y);
+            }
+            if a.contains(y) && y != k@ {
+                let q = choose|q: int| 0 <= q < a.len() && a[q] == y;
+                if q < at {
+                    assert(b[q] == y);
                 } else {
-                    proof {
-                        assert(seq(v.kids) =~= Seq::<(u64, Trie)>::empty());
-                        assert(v == empty());
-                        lemma_empty((d - 1) as nat);
-                        assert forall|y: Seq<u64>| y.len() == d - 1 && y != rest implies !#[trigger] holds(sub0, y) by {
-                            assert(!holds(empty(), y));
-                            assert(holds(v, y) == (y != rest && holds(sub0, y)));
-                        }
-                    }
-                    None
+                    assert(b[q - 1] == y);
                 }
-            } else {
-                None
             }
-        },
-        None => None,
-    };
-    let ghost left0 = left;
-    proof {
-        assert(holds(t0, key_i) == (io0 is Some && holds(io0->0, rest)));
-        if d > 1 {
-            assert forall|y: Seq<u64>| y.len() == d - 1 && io0 is Some implies (left0 is Some && holds(left0->0, y)) == (y != rest
-                && #[trigger] holds(io0->0, y)) by {}
-        }
-        if d == 1 {
-            assert(rest.len() == 0);
-        }
-        // what is left under `k`, key by key
-        if io0 is Some && d > 1 && left0 is None {
-            lemma_empty((d - 1) as nat);
-        }
-    }
-    let ghost lost: nat = if holds(t0, key_i) { 1 } else { 0 };
-    proof {
-        match left0 {
-            Some(v) => {
-                assert(cnt(v, (d - 1) as nat) + lost == cnt(io0->0, (d - 1) as nat));
-            },
-            None => {
-                if let Some(s) = io0 {
-                    assert(cnt(s, (d - 1) as nat) == lost);
-                }
-            },
-        }
-    }
-    let r = match left {
-        Some(v) => {
-            let kids = m_put_b(lo, k, v, hi, Tracked(bud));
-            let r = Trie { kids };
-            proof {
-                lemma_put_level(r, d, lo, v, hi, k);
-                lemma_put_view(t0.kids, lo, io0, hi, k, r.kids, Some(v));
-            }
-            r
-        },
-        None => {
-            let kids = m_join_b(lo, hi, Ghost(k), Tracked(bud));
-            let r = Trie { kids };
-            proof {
-                lemma_join_level(r, d, lo, hi);
-                assert(seq(r.kids) =~= seq(lo) + opt(k, None::<Trie>) + seq(hi));
-                lemma_put_view(t0.kids, lo, io0, hi, k, r.kids, None);
-            }
-            r
-        },
-    };
-    proof {
-        assert forall|x: Seq<u64>| x.len() == d implies #[trigger] holds(r, x) == (x != key_i && holds(t0, x)) by {
-            assert(holds(t0, x) == (mget(t0.kids, x[0]) matches Some(s) && holds(s, x.skip(1))));
-            assert(holds(r, x) == (mget(r.kids, x[0]) matches Some(s) && holds(s, x.skip(1))));
-            if x[0] == k {
-                assert(x == key_i <==> x.skip(1) =~= rest) by {
-                    if x.skip(1) =~= rest {
-                        assert(x =~= key_i) by {
-                            assert forall|j: int| 0 <= j < d implies x[j] == key_i[j] by {
-                                if j > 0 {
-                                    assert(x[j] == x.skip(1)[j - 1]);
-                                    assert(key_i[j] == rest[j - 1]);
-                                }
-                            }
-                        }
-                    }
-                }
-                assert(mget(r.kids, k) == left0);
-                assert(mget(t0.kids, k) == io0);
-                if d == 1 {
-                    assert(x.skip(1) =~= rest);
-                    assert(left0 is None);
-                } else if io0 is Some {
-                    let y = x.skip(1);
-                    assert(y.len() == d - 1);
-                    assert((left0 is Some && holds(left0->0, y)) == (y != rest && holds(io0->0, y)));
-                } else {
-                    assert(left0 is None);
-                }
-            } else {
-                assert(mget(r.kids, x[0]) == mget(t0.kids, x[0]));
-                assert(x != key_i);
+            if x != own && y == k@ {
+                lemma_pad(x, own);
             }
         }
     }
     r
+}
+
+/// The least key not below (`p`, 0) has the least last word under `p`, or there is none under `p`.
+proof fn lemma_first(s: Seq<int>, ks: Seq<[u64; 9]>, at: int, low: Seq<u64>)
+    requires
+        rising(s, ks),
+        0 <= at <= s.len(),
+        low.len() == 9,
+        low[8] == 0,
+        forall|x: int| 0 <= x < at ==> under(ks, #[trigger] s[x], low),
+        at < s.len() ==> !under(ks, s[at], low),
+    ensures
+        at < s.len() && ks[s[at]]@.take(8) == low.take(8) ==> forall|w: u64, x: int|
+            0 <= x < s.len() && ks[#[trigger] s[x]]@ == low.take(8).push(w) ==> ks[s[at]]@[8] <= w,
+        !(at < s.len() && ks[s[at]]@.take(8) == low.take(8)) ==> forall|w: u64, x: int|
+            0 <= x < s.len() ==> ks[#[trigger] s[x]]@ != low.take(8).push(w),
+{
+    let p = low.take(8);
+    assert forall|w: u64, x: int| 0 <= x < s.len() && ks[#[trigger] s[x]]@ == p.push(w) implies at < s.len() && ks[s[at]]@.take(8) == p
+        && ks[s[at]]@[8] <= w by {
+        let y = p.push(w);
+        assert(ks[s[x]]@ == y);
+        // `y` is not below `low`
+        assert(lex(y, low) >= 0) by {
+            assert forall|i: int| 0 <= i < 8 implies y[i] == low[i] by {}
+            lemma_lex_at(y, low, 8);
+            lemma_lex_eq(y, low);
+            if y[8] == 0 {
+                assert(y =~= low);
+            }
+        }
+        if x < at {
+            assert(under(ks, s[x], low));
+        }
+        let m = ks[s[at]]@;
+        assert(lex(m, y) <= 0) by {
+            if x > at {
+                assert(lex(ks[s[at]]@, ks[s[x]]@) < 0);
+            } else {
+                lemma_lex_eq(m, y);
+            }
+        }
+        lemma_between(low, m, y);
+    }
+}
+
+/// A key between (`p`, 0) and (`p`, `w`) starts with `p` and ends at most in `w`.
+proof fn lemma_between(low: Seq<u64>, m: Seq<u64>, y: Seq<u64>)
+    requires
+        low.len() == 9,
+        m.len() == 9,
+        y.len() == 9,
+        low.take(8) == y.take(8),
+        lex(m, low) >= 0,
+        lex(m, y) <= 0,
+    ensures
+        m.take(8) == y.take(8),
+        m[8] <= y[8],
+{
+    assert forall|i: int| 0 <= i < 8 implies low[i] == y[i] by {
+        assert(low.take(8)[i] == y.take(8)[i]);
+    }
+    assert forall|i: int| 0 <= i < 8 implies m[i] == y[i] by {
+        lemma_same_below(low, m, y, i);
+    }
+    assert(m.take(8) =~= y.take(8));
+    lemma_lex_at(m, y, 8);
+}
+
+proof fn lemma_same_below(low: Seq<u64>, m: Seq<u64>, y: Seq<u64>, n: int)
+    requires
+        low.len() == 9,
+        m.len() == 9,
+        y.len() == 9,
+        0 <= n < 8,
+        forall|i: int| 0 <= i < 8 ==> low[i] == y[i],
+        lex(m, low) >= 0,
+        lex(m, y) <= 0,
+    ensures
+        m[n] == y[n],
+    decreases n,
+{
+    assert forall|i: int| 0 <= i < n implies m[i] == y[i] by {
+        lemma_same_below(low, m, y, i);
+    }
+    lemma_lex_at(m, low, n);
+    lemma_lex_at(m, y, n);
 }
 
 /// The least last word under `key[i..8]`.
@@ -557,88 +2170,84 @@ pub fn first_under(t: &Trie, key: &[u64; 9], i: usize, Tracked(bud): Tracked<&mu
         ok(*t, (WORDS - i) as nat),
         old(bud).n() >= (WORDS - i) * c_level(),
     ensures
-        final(bud).asked() <= old(bud).asked(),
+        final(bud).asked() == old(bud).asked(),
         r is None ==> forall|w: u64| !#[trigger] holds(*t, key@.subrange(i as int, 8).push(w)),
         r matches Some(c) ==> holds(*t, key@.subrange(i as int, 8).push(c)) && forall|w: u64|
             #[trigger] holds(*t, key@.subrange(i as int, 8).push(w)) ==> c <= w,
         old(bud).n() - final(bud).n() <= (WORDS - i) * c_level(),
-    decreases WORDS - i,
 {
-    let ghost d = (WORDS - i) as nat;
-    let ghost p = key@.subrange(i as int, 8);
+    let ghost own = key@.subrange(i as int, 8);
+    let ghost s = ino(t.sh@);
+    let mut k = padded(key, i, Tracked(bud));
+    k[8] = 0;
+    let ghost low = k@;
+    let ghost p = low.take(8);
     proof {
-        lemma_level(*t, d);
-        lemma_level_len(seq(t.kids), (d - 1) as nat);
-        assert((d - 1) * c_level() + c_level() == d * c_level()) by (nonlinear_arith)
-            requires
-                d >= 1,
-        ;
-        assert(c_level() <= d * c_level()) by (nonlinear_arith)
-            requires
-                d >= 1,
-        ;
+        lemma_low(t.sh@);
+        assert forall|w: u64| #[trigger] pad(own.push(w)) == p.push(w) by {
+            assert(pad(own.push(w)) =~= p.push(w));
+        }
     }
-    if i == 8 {
-        proof {
-            lemma_small_ht(t.kids);
-            assert(p.len() == 0);
-            assert forall|w: u64| #[trigger] holds(*t, p.push(w)) == (mget(t.kids, w) is Some) by {
-                assert(p.push(w).len() == 1 && p.push(w)[0] == w);
-                assert(p.push(w).skip(1).len() == 0);
-                if let Some(s) = mget(t.kids, w) {
-                    assert(holds(s, p.push(w).skip(1)));
+    let (m, Ghost(at)) = seek(&t.links, &t.keys, t.root, &k, Ghost(t.sh@), Tracked(bud));
+    proof {
+        lemma_first(s, t.keys@, at, low);
+        assert forall|w: u64| #[trigger] holds(*t, own.push(w)) implies exists|x: int|
+            0 <= x < s.len() && t.keys@[#[trigger] s[x]]@ == p.push(w) by {
+            let x = choose|x: int| 0 <= x < t.items().len() && t.items()[x] == pad(own.push(w));
+            assert(t.keys@[s[x]]@ == p.push(w));
+        }
+    }
+    let r = match m {
+        Some(m) => {
+            let found = &t.keys[m];
+            let mut j: usize = 0;
+            let mut same = true;
+            while j < 8 && same
+                invariant
+                    j <= 8,
+                    found@.len() == 9,
+                    k@ == low,
+                    low.len() == 9,
+                    same ==> forall|x: int| 0 <= x < j ==> found@[x] == low[x],
+                    !same ==> found@.take(8) != low.take(8),
+                    bud.asked() == old(bud).asked(),
+                    bud.n() == old(bud).n() - (old(bud).n() - bud.n()),
+                    old(bud).n() - bud.n() <= 240 + j,
+                    old(bud).n() >= 1300,
+                decreases 8 - j, if same { 1int } else { 0int },
+            {
+                tick(Tracked(bud), 1);
+                if found[j] != k[j] {
+                    assert(found@.take(8)[j as int] != low.take(8)[j as int]);
+                    same = false;
+                } else {
+                    j = j + 1;
                 }
             }
-            lemma_wf_sorted(t.kids);
-            assert((WORDS - i) * c_level() == 1300);
-            assert(c_first() == 1);
-            assert(c_first() * (ht(t.kids) + 1) <= 22);
-        }
-        match first_b(&t.kids, Tracked(bud)) {
-            Some((w, _)) => {
-                proof {
-                    lemma_mget_at(t.kids, 0);
-                    assert forall|x: u64| #[trigger] holds(*t, p.push(x)) implies w <= x by {
-                        lemma_mget_some(t.kids, x);
-                        let j = choose|j: int| 0 <= j < seq(t.kids).len() && #[trigger] seq(t.kids)[j] == (x, mget(t.kids, x)->0);
-                        if j > 0 {
-                            assert(seq(t.kids)[0].0 < seq(t.kids)[j].0);
-                        }
-                    }
-                }
-                Some(w)
-            },
-            None => {
-                proof {
-                    assert forall|x: u64| !#[trigger] holds(*t, p.push(x)) by {
-                        if mget(t.kids, x) is Some {
-                            lemma_mget_some(t.kids, x);
-                        }
-                    }
-                }
+            if same {
+                assert(found@.take(8) =~= p);
+                Some(found[8])
+            } else {
                 None
-            },
-        }
-    } else {
-        let k = key[i];
-        let ghost q = key@.subrange(i + 1, 8);
-        proof {
-            assert forall|w: u64| #[trigger] holds(*t, p.push(w)) == (mget(t.kids, k) matches Some(s) && holds(s, q.push(w))) by {
-                assert(p.push(w)[0] == k);
-                assert(p.push(w).skip(1) =~= q.push(w));
             }
-        }
-        tick(Tracked(bud), 1);
-        match m_get_b(&t.kids, k, Tracked(bud)) {
-            Some(s) => {
-                proof {
-                    lemma_mget_some(t.kids, k);
-                }
-                first_under(s, key, i + 1, Tracked(bud))
-            },
-            None => None,
+        },
+        None => None,
+    };
+    proof {
+        if let Some(c) = r {
+            let m = s[at];
+            assert(t.keys@[m]@ =~= p.push(c));
+            assert(t.items()[at] == pad(own.push(c)));
+            assert forall|w: u64| #[trigger] holds(*t, own.push(w)) implies c <= w by {}
+        } else {
+            assert forall|w: u64| !#[trigger] holds(*t, own.push(w)) by {}
         }
     }
+    r
 }
 
 } // verus!
+
+const _: () = assert!(core::mem::size_of::<[u64; 9]>() <= KEY_BYTES);
+const _: () = assert!(core::mem::size_of::<u32>() <= LINK_BYTES);
+const _: () = assert!(core::mem::size_of::<Trie>() <= HEAD_BYTES);
