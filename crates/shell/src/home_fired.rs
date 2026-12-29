@@ -810,6 +810,51 @@ proof fn lemma_paused_seen(h: Seq<Ev>, cfg: SpecConfig, l: Life, s: SpecSlot, n:
     reveal(seen_all);
 }
 
+/// A loss pass of the timer's step `i`, at the unit's time, leaves no due packet of its space in the acts until then (for
+/// `home_look::swept`).
+#[verifier::spinoff_prover]
+pub proof fn lemma_paused_swept(h: Seq<Ev>, cfg: SpecConfig, l: Life, s: SpecSlot, n: SpecSlot, a: Seq<Act>, t: u64, x: Addr, e: LdEnv, i: int,
+    k: PacketKind, count: int, mad: u64)
+    requires
+        timer_unit(h, cfg, l, s, n, a, t, x, e),
+        all_judged(h, a),
+        s.q.h3s.conn.ld.steps.len() <= i < n.q.h3s.conn.ld.steps.len(),
+        n.q.h3s.conn.ld.steps[i].act == (LdAct::Lost { k, now: t, q: 0, n: count, mad }),
+        n.q.h3s.conn.ld.at(i + 1).v.space_gen[sp(k)] == 0,
+    ensures
+        ({
+            let b = a + run_acts(n.q.h3s.conn.ld, n.addrs, s.q.h3s.conn.ld.steps.len() as int, i + 1);
+            forall|j: int| 0 <= j < pkts(h, b).len() && (#[trigger] pkts(h, b)[j]).k == k && pkts(h, b)[j].counts && crate::home_look::due_now(
+                h, cfg, l, b, pkts(h, b)[j]) ==> crate::decided::decided(b, k, pkts(h, b)[j].pn)
+        }),
+{
+    hide(tls::server::spec_on_crypto);
+    let (o, r) = (s.q.h3s.conn.ld, n.q.h3s.conn.ld);
+    let (j, m, v) = (o.steps.len() as int, n.addrs, n.q.h3s.conn.now);
+    let ys = run_acts(r, m, j, i + 1);
+    let b = a + ys;
+    let p = cut(r, i + 1);
+    reveal(timer_unit);
+    lemma_timer_acts(o, r, e, v);
+    lemma_cut(o, r, i + 1);
+    lemma_slot_zero();
+    assert(stands(h, a, o, j, m, 0, x)) by {
+        reveal(seen_all);
+    }
+    assert(a.len() > 0 && tied(sents(o.steps), flights(h, a), m) && one_addr(m, 0, x)) by {
+        reveal(stands);
+    }
+    lemma_paused_stands(h, a, o, r, m, x, i + 1);
+    lemma_paused_slot(h, cfg, l, s, n, a, t, x, e, i + 1);
+    lemma_paused_seen(h, cfg, l, s, n, a, t, x, e, i + 1);
+    assert(homebody(h, b, x) && b.len() > 0 && (b[0] is Opened || b[0] is Refused)) by {
+        reveal(stands);
+    }
+    lemma_home_path(h, cfg, l, b, x);
+    assert(p.steps[i] == r.steps[i] && p.at(i + 1) == r.at(i + 1));
+    crate::home_look::lemma_lost_step_sweeps(h, cfg, l, b, p, i, m, x, k, t, count, mad);
+}
+
 /// A probe timeout of the timer's step `i` was due by the acts before it.
 #[verifier::spinoff_prover]
 proof fn lemma_step_due(h: Seq<Ev>, cfg: SpecConfig, l: Life, s: SpecSlot, n: SpecSlot, a: Seq<Act>, t: u64, x: Addr, e: LdEnv, i: int) -> (k: PacketKind)

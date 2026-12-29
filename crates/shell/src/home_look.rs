@@ -24,6 +24,9 @@ use quic::api_spec::conn_api::{SpecPathRtt, SpecRecBatch, SpecRecovery};
 use quic::api_spec::ld_fold::detects;
 use quic::api_spec::ld_run::{ld_ok, rfc_lost, sents, LdAct, LdRun, LdState};
 #[cfg(verus_keep_ghost)]
+use quic::api_spec::ld_run::{lost_step, ready};
+use crate::home::sync;
+#[cfg(verus_keep_ghost)]
 use quic::api_spec::ld_thm::same_packet;
 #[cfg(verus_keep_ghost)]
 use quic::api_spec::ld_fate::{holds, lemma_flying_sent, sent_in};
@@ -300,6 +303,49 @@ pub proof fn lemma_pass_sweeps(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>
             assert(fl[y].time == z.time);
         }
     }
+}
+
+/// The same of the step of a loss pass in recovery's history: where the acts say what recovery has after it (`stands`, `sync`), at the
+/// time and on the path of the pass, what it left of its space is not due.
+pub proof fn lemma_lost_step_sweeps(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, r: LdRun, i: int, m: Map<PathId, Addr>, x: Addr, k: PacketKind,
+    now: u64, n: int, mad: u64)
+    requires
+        0 <= i < r.steps.len(),
+        r.steps[i].act == (LdAct::Lost { k, now, q: 0, n, mad }),
+        stands(h, a, r, i + 1, m, 0, x),
+        sync(h, cfg, l, a, r.at(i + 1), 0, x),
+        current_path(h, cfg, l, a) == x,
+        time_of(h, a) == now,
+        r.at(i + 1).v.space_gen[sp(k)] == 0,
+    ensures
+        forall|j: int| 0 <= j < pkts(h, a).len() && (#[trigger] pkts(h, a)[j]).k == k && pkts(h, a)[j].counts && due_now(h, cfg, l, a, pkts(h, a)[j])
+            ==> decided(a, k, pkts(h, a)[j].pn),
+{
+    hide(ready);
+    let (s, t) = (r.at(i), r.at(i + 1));
+    assert(ld_ok(r)) by {
+        reveal(stands);
+    }
+    assert(t == r.steps[i].to);
+    assert(lost_step(s, t, k, now, 0, n, mad)) by {
+        reveal(ld_ok);
+        assert(r.steps[i].act == r.steps[i].act);
+    }
+    let delay = loss_delay_spec(s.v.rtt[0]);
+    assert(t.v.rtt == s.v.rtt) by {
+        reveal(quic::api_spec::ld_run::detected);
+    }
+    assert(t.la[sp(k)] == top_named(frames_in(h, a), k)) by {
+        reveal(sync);
+    }
+    quic::api_spec::ld_after::lemma_three(r, i);
+    assert forall|y: int| 0 <= y < t.fl[sp(k)].len() && t.la[sp(k)] is Some implies !rfc_lost(#[trigger] t.fl[sp(k)][y], t.la[sp(k)]->0, time_of(h, a),
+        loss_delay_spec(rtt(h, cfg, l, a, current_path(h, cfg, l, a)))) by {
+        reveal(sync);
+        assert(t.fl[sp(k)] =~= s.fl[sp(k)].skip(n));
+        assert(t.fl[sp(k)][y] == s.fl[sp(k)][y + n]);
+    }
+    lemma_pass_sweeps(h, cfg, l, a, r, i + 1, m, 0, x, k);
 }
 
 /// A looked and swept list stays looked with the losses of another look, each of a packet that was not lost and that no frame declared so.

@@ -42,16 +42,17 @@ follows before the next clock read. `critic::order::lemma_late_timer_rejects` re
 1. `swept` over a life's acts, by kind of unit. Had already: a read, a packet or a datagram sent ends the window
    (`lemma_swept_ended`), and the controller's acts and a probe timeout keep it where the current path stays (`lemma_swept_calm`; a path
    whose check has just failed is left at the next act, so each unit has to say that of its acts). To show:
-   - a timer unit: `lemma_pass_sweeps` at the loss step's end. Still to give it: `stands` there (`home_fired::lemma_paused_stands`), the
-     largest acknowledged of the pass's space (`lemma_paused_slot` says 1-RTT's) and the delay (`sync`), and that the pass left no packet
-     past a threshold (`first_lost` with what it took).
+   - a timer unit: had at each loss step of the unit's time (`home_fired::lemma_paused_swept`, by `home_look::lemma_lost_step_sweeps`:
+     no packet of the pass's space is left due and undecided in the acts until then). Still to do: that the timer's loss steps are at the
+     unit's time and on path 0 (`ld_by`; `timer_unit` says only that the connection's clock is not past `t`), the pass's steps to the whole
+     unit's acts (`woven`, with the controller's between: `lemma_swept_calm`), and `looked` of those acts by `lemma_looked_look`.
    - a transmit: an eviction with a due packet happens only at a connection that was not `ready`, after which `timers_first` has no timer
      unit follow and `theorem_one_lot` no second eviction before a send; `swept` there may need the form "no due packet, or neither can
      come". Evicted packets that are not due are no `one_look` partner at all.
    - the other space: `theorem_one_due_space` (a space with no largest acknowledged has no due packet).
 2. None of this is yet said of `master`'s acts: `lemma_looked_look`'s premises are what each unit's proof has to give.
 
-## Checked (8b514da77; `shell/home_look` again after `lemma_swept_ended` and `lemma_swept_calm`, seeds 0-4)
+## Checked (8b514da77; `shell/home_fired` seeds 0-4 after `lemma_paused_swept`; `shell/home_look` again after `lemma_swept_ended` and `lemma_swept_calm`, seeds 0-4)
 - Seeds 0-4: `quic/api_spec::one_due`, `quic/api_spec::one_lot`, `shell/home_look`, `shell/units`, `shell/critic`.
 - `shell` whole crate once, seed 0 (the merge of cl-lotarm is over most of it): two proofs that merge broke, both mended
   (`units::sat_Units_transmit`, which now asks the connection's `conn_inv`, and `critic::lemma_open_findings`' guard, which did not ask `r.mad`).
