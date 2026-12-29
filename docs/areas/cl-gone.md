@@ -6,13 +6,22 @@ Branch `phase-cl-gone`, on `phase-cl-acts2`.
 
 | Step | What | Where |
 |---|---|---|
-| 1 | of a connection to one address that was over once it took a packet (the client's CONNECTION_CLOSE, or a violation seen in that packet): the packet came first of its datagram, nothing had ended the connection before it, it asked for no retirement, and there is no other ground (the reset token of a connection that no reset ended, numbers used up, path asked). It is kept three PTOs from that packet on (RFC 9000 §10.2), the period `end_at` names | `gone_closed::lemma_gone_packet`, from `gone_took` |
+| 1 | of a connection to one address that was over once it took a packet (the client's CONNECTION_CLOSE, or a violation seen in that packet): the packet came first of its datagram, nothing had ended the connection before it, it asked for no retirement, and there is no other ground (numbers used up, path asked). It is kept three PTOs from that packet on (RFC 9000 §10.2), the period `end_at` names | `gone_closed::lemma_gone_packet`, from `gone_took` |
 | 2 | of a connection to one address that we closed: a close of ours went out, the client had proved its address, and nothing had ended the connection before the last datagram it sent while open | `gone_closed::lemma_gone_ours`, from `gone_kept` and `gone_took` |
 | 3 | a client that never proved its address is excused only if the acts show a reason a close of ours would carry and nothing live after it (`shut_said`); an abandoned handshake is proved through the timer | `over_why::lemma_held_said`, `gone_told::lemma_gone_how_said`, `gone_idle` |
 | 4 | a connection that a reset ended (`Act::Reset`, RFC 9000 §10.3.1) is excused no longer: `gone_kept`, `gone_took` and `closed_by_packet`/`closed_by_server` set `token_came` aside only `!was_reset`. The unit that added the reset took it from open to draining, and it is kept three PTOs from there, which no datagram moves | `gone_reset::lemma_reset_drains`, `gone::Else::drains` |
 
 `gone_idle::gone_excused` is what `act_ok::gone_left` still assumes: several addresses, or a ground of `gone_else_said` (`end_told`, or `unproved` and `shut_said`) or `failed_shut`, and not
 `gone_closed::closed_by_packet` or `closed_by_server`. No statement changed and the server did not change.
+
+## The reset token
+
+A datagram that ends in a reset token and ended nothing as a reset is no excuse any more: `closed_by_packet`, `closed_by_server`, `closed_by_stop`
+and `closed_by_tls` lost that condition, and `master::gone_kept` and `gone_took` that disjunct. The one way it could cut a period was a closing
+connection that came to drain (docs/rca/2026-12-28-reset-moved-the-end.md). `born_shut::closed_at_birth` no longer asks `!token_came` either. `end_told` keeps `token_came` as a ground of `gone_known`.
+
+The drain's end is `cl-pathact`'s (its 272b6a1ea and ca74cf52e picked here): a closing connection that drains keeps its end (RFC 9000 §10.2.2),
+docs/rca/2026-12-28-reset-moved-the-end.md. It replaced this branch's "later of the two ends", which still moved the end.
 
 ## Left
 
@@ -23,7 +32,7 @@ Branch `phase-cl-gone`, on `phase-cl-acts2`.
     ran TLS (`born_rtt::lemma_end_rtt` asks `calm`).
   - the client's max_ack_delay, as TLS had read it, is over 25 ms (`tls_failed_at`). The server's probe timeout in the Initial and Handshake
     spaces has no max_ack_delay, `kept_for` of the statement does.
-  - a token came, the server was asked, or a space's numbers were used up (the excuses `closed_by_packet` sets aside too).
+  - the server was asked, or a space's numbers were used up (the excuses `closed_by_packet` sets aside too).
 - **A close of ours after a packet that did not end it** (a shutdown): `took_last`, `closed_by_us`, not `ending(take s + 1)`. `lasted_at` proves it;
   `gone_took`'s other disjunct, `lasted_for`, bounds only the shortest period the packet's frames gave. `gone_lift` has to give `lasted_at` when the
   unit that ended the connection began after the packet (`last_word` with `v < n`, gone_kept.rs).
@@ -42,8 +51,7 @@ Branch `phase-cl-gone`, on `phase-cl-acts2`.
   - a close held back for a shutdown (`stop_told`) rather than a `may_close` reason;
   - `ended_for` shorter than `kept_for` (a packet whose frames give a shorter period).
 - An end by a packet that came behind another of its datagram (needs `woven::whole_one` of cl-quits), or in the first datagram of all, or for what TLS made of it.
-- `told_retire`, a reset token, numbers used up, a path that failed. Read off the code, none of these proved:
-  - a token datagram that ended nothing as a reset (`token_came` and `!was_reset`): the connection was not open, and §10.3.1 counts its draining period anew.
+- `told_retire`, numbers used up, a path that failed. Read off the code, none of these proved:
   - a failed path at one address: the server still sends PATH_CHALLENGE on the handshake's path to probe the MTU (`conn/cids.rs`,
     `needs_mtu_probe`), so "one address, never asked" is not free.
 - **Several addresses** (row mm-rec-paths). Needed of `cl-recpaths`: its `paths_rtt::lemma_paths_told` (step 4 of docs/areas/cl-recpaths.md), that is
@@ -52,7 +60,7 @@ Branch `phase-cl-gone`, on `phase-cl-acts2`.
   gives the probe timeout that `gone_idle`, `gone_waited` and `gone_closed` read through `three_ptos`.
 - **Closed in the first datagram of all** (the slot is born already ending): see the section below.
 
-## What `told_retire`, the reset token and the numbers would take (read off the code, nothing proved)
+## What `told_retire` and the numbers would take (read off the code, nothing proved)
 
 - **Numbers used up.** The excuse is `count_of(pkts, k) >= spent_count(k)` (2^31 for 1-RTT), which does not give `spent` (2^31 sent *since the
   largest acknowledged*, or `PN_MAX`). The proof that makes the excuse (quic `numbered::lemma_end_count`) knows more, `v_no_pn(k)`: it would have to
@@ -74,10 +82,11 @@ connection, or the client's CONNECTION_CLOSE. No open connection has such a firs
 slot, and `lemma_newborn` gives the period there.
 
 Still excused:
-- a client whose max_ack_delay is not the default 25 ms (`closed_at_birth` asks it). The acts up to the first packet have no `Tls` act, so
-  `end_at` counts the default; the server keeps three of its own PTO, with the client's value. A client that names more is one the server waits
-  longer for: it needs `their_mad(tls(..)) >= 25_000` to carry over (`lemma_floor` bounds the PTO from the other side). A client that names less
-  is one whose period the server makes shorter than `end_at` says; before the handshake is confirmed the PTO has no max_ack_delay at all
-  (RFC 9002 §6.2.1), so that is a question for the statement, not a server bug.
+- a client whose max_ack_delay is under the default 25 ms (`closed_at_birth` asks 25 ms or more). The acts up to the first packet have no `Tls` act,
+  so `end_at` counts the default; the server keeps three of its own PTO, with the client's value, which is then shorter. Before the handshake is
+  confirmed the PTO has no max_ack_delay at all (RFC 9002 §6.2.1), so that is a question for the statement, not a server bug.
 - an end by a later packet of the first datagram, or by what HTTP/3 or a frame after TLS read made of it;
 - an ACK, a PATH_RESPONSE or a retiring NEW_CONNECTION_ID in the life (`mild_acts`), and the grounds `closed_by_packet` sets aside too.
+
+Checked for the born-closed and reset-token steps (branch `phase-cl-gone2`): the changed modules on seeds 0-4 under the cap (worst 8.0M or less), `cargo test`,
+the cheap gates but `carryovers` (a docs/roadmap.md cell) and `proof-callers` (`amps_named::lemma_named_counted`, `lemma_from_counted`, the step above).
