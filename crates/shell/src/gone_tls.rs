@@ -680,6 +680,34 @@ proof fn lemma_view_strip(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, uni
     reveal(viewed_tls);
 }
 
+/// The acts `w1` are `w0`, what TLS read in the call that the log ends with, and then `r1`. Closed where it is only handed on.
+#[verifier::opaque]
+spec fn unit_grew(w0: Seq<Act>, w1: Seq<Act>, log: Seq<TlsCall>, from: int, at: int, r: int, r1: Seq<Act>) -> bool {
+    w1 == w0 + (log_acts(log, from, log.len() as int, at, r, w0.len()) + r1)
+}
+
+/// `lemma_new_mild` of what a unit added.
+#[verifier::spinoff_prover]
+proof fn lemma_grew_mild(h: Seq<Ev>, a: Seq<Act>, f0: Seq<Act>, f1: Seq<Act>, w0: Seq<Act>, w1: Seq<Act>, ss: Seq<Act>, log: Seq<TlsCall>,
+    n: int, at: int, r: int, e: int)
+    requires
+        f0.is_prefix_of(f1),
+        strip(f0) == strip(w0),
+        strip(f1) == strip(w1),
+        0 <= n <= log.len(),
+        unit_grew(w0, w1, log, n, at, r, ss),
+        forall|v: int| 0 <= v < ss.len() ==> !((#[trigger] ss[v]) is Opened),
+        mild_acts(a) || mild_last(h, a, e),
+        agree(f1, a),
+        e <= f1.len(),
+    ensures
+        mild_from(f1, f0.len() as int),
+        forall|i: int| n <= i < log.len() ==> (#[trigger] log[i] matches TlsCall::Got { p, .. } ==> mild_frames(p.frames)),
+{
+    reveal(unit_grew);
+    lemma_new_mild(h, a, f0, f1, w0, w1, ss, log, n, at, r, w0.len(), e);
+}
+
 /// What a unit that heard added to the life and to the whole acts.
 #[verifier::spinoff_prover]
 proof fn lemma_unit_step(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, m: int, c: ConnId, j: int) -> (res: (Seq<Act>, int, int))
@@ -700,7 +728,7 @@ proof fn lemma_unit_step(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, unit
             let (r1, at, r) = res;
             let log = run[m + 1].slots[c].q.log;
             &&& f0.is_prefix_of(f1)
-            &&& w1 == w0 + (log_acts(log, run[m].slots[c].q.log.len() as int, log.len() as int, at, r, w0.len()) + r1)
+            &&& unit_grew(w0, w1, log, run[m].slots[c].q.log.len() as int, at, r, r1)
             &&& forall|v: int| 0 <= v < r1.len() ==> !((#[trigger] r1[v]) is Opened)
         }),
 {
@@ -711,10 +739,18 @@ proof fn lemma_unit_step(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, unit
     let (r0, r1) = lemma_unit_parts(h, run[m], units[m], run[m + 1], w, w1, c, j);
     lemma_has_acts(h, cfg, run, units, m, c, j);
     lemma_ender_whole(h, cfg, run, units, m, c, j);
+    // the unit heard, so it was no transmit
+    assert(!crate::judged_run::ends_here(run[m], units[m], run[m + 1], w1, j)) by {
+        reveal(hears);
+    }
     lemma_put_prefix(f0, w1.ls[j].acts.skip(w.ls[j].acts.len() as int));
     assert(w1.ls[j].acts =~= w.ls[j].acts + (r0 + r1));
     assert forall|v: int| 0 <= v < r1.len() implies !((#[trigger] r1[v]) is Opened) by {
         assert(is_said(r1[v]));
+    }
+    assert(unit_grew(w.ls[j].acts, w1.ls[j].acts, run[m + 1].slots[c].q.log, run[m].slots[c].q.log.len() as int, heard_at(run[m], units[m], w, c),
+        draw_ix(run[m].hist), r1)) by {
+        reveal(unit_grew);
     }
     (r1, heard_at(run[m], units[m], w, c), draw_ix(run[m].hist))
 }
@@ -806,7 +842,7 @@ proof fn lemma_quiet_new(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, unit
     lemma_view_strip(h, cfg, run, units, ls, m + 1, c, j);
     let (r1, at, r) = lemma_unit_step(h, cfg, run, units, m, c, j);
     lemma_call_log(p, q, run[m].last_now);
-    lemma_new_mild(h, a, f0, f1, w0, w1, r1, q.log, p.log.len() as int, at, r, w0.len(), e);
+    lemma_grew_mild(h, a, f0, f1, w0, w1, r1, q.log, p.log.len() as int, at, r, e);
     lemma_new_retires(h, cfg, run, units, m, c);
 }
 
@@ -1489,8 +1525,8 @@ proof fn lemma_there_mad(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, unit
         whole_of(run, units, m + 1)[j].is_prefix_of(ls[j].acts),
         whole_of(run, units, m)[j].len() <= e <= whole_of(run, units, m + 1)[j].len(),
         tls(h, cfg, ls[j], whole_of(run, units, m + 1)[j]).2 is Some,
-        led_of(run, units, m + 1).0.ls[j].acts == led_of(run, units, m).0.ls[j].acts + (log_acts(run[m + 1].slots[c].q.log, run[m].slots[c].q.log.len() as int,
-            run[m + 1].slots[c].q.log.len() as int, at, r, led_of(run, units, m).0.ls[j].acts.len()) + r1),
+        unit_grew(led_of(run, units, m).0.ls[j].acts, led_of(run, units, m + 1).0.ls[j].acts, run[m + 1].slots[c].q.log, run[m].slots[c].q.log.len() as int, at, r,
+            r1),
         forall|v: int| 0 <= v < r1.len() ==> !((#[trigger] r1[v]) is Opened),
     ensures
         ({
@@ -1510,6 +1546,9 @@ proof fn lemma_there_mad(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, unit
         lemma_view_strip(h, cfg, run, units, ls, m, c, j);
         lemma_view_strip(h, cfg, run, units, ls, m + 1, c, j);
         lemma_log_none_sent(q.log, p.log.len() as int, q.log.len() as int, at, r, w0.len());
+        assert(w1 == w0 + (ys + r1)) by {
+            reveal(unit_grew);
+        }
         lemma_read_there(h, cfg, l, f0, f1, w0, w1, ys, r1, e);
     }
 }
@@ -1924,11 +1963,17 @@ pub(crate) proof fn lemma_newborn(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServ
         !(units[m] is Timer),
 {
     hide(server_ok_run);
-    reveal(viewed_tls);
     let (old, new) = (run[m], run[m + 1]);
     let q = new.slots[c].q;
     let l = ls[j];
     let f1 = whole_of(run, units, m + 1)[j];
+    assert(f1.is_prefix_of(l.acts) && tls(h, cfg, l, f1) == tls_fold(cfg.chains, l.tp, q.log) && q.tls.cfg == cfg.chains && q.tls.tp == l.tp && ran_ok(q.log, q.tls)
+        && time_of(h, f1) == new.last_now) by {
+        reveal(viewed_tls);
+    }
+    assert(mild_acts(f1)) by {
+        reveal(viewed_tls);
+    }
     lemma_unit_of(h, cfg, run, units, m);
     lemma_born_is(old, units[m], new, led_of(run, units, m).0, c);
     let (d, now, r, tp, ev) = crate::compose::lemma_new_slot_accepted(old, units[m], new, c);
@@ -1982,11 +2027,14 @@ proof fn lemma_newborn_tls(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, un
         !(units[m] is Timer),
 {
     hide(server_ok_run);
-    reveal(viewed_tls);
     let (old, new) = (run[m], run[m + 1]);
     let q = new.slots[c].q;
     let l = ls[j];
     let f1 = whole_of(run, units, m + 1)[j];
+    assert(f1.is_prefix_of(l.acts) && tls(h, cfg, l, f1) == tls_fold(cfg.chains, l.tp, q.log) && q.tls.cfg == cfg.chains && q.tls.tp == l.tp && ran_ok(q.log, q.tls)
+        && time_of(h, f1) == new.last_now) by {
+        reveal(viewed_tls);
+    }
     lemma_unit_of(h, cfg, run, units, m);
     lemma_born_is(old, units[m], new, led_of(run, units, m).0, c);
     let (d, now, r, tp, ev) = crate::compose::lemma_new_slot_accepted(old, units[m], new, c);
@@ -2014,6 +2062,9 @@ proof fn lemma_newborn_tls(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, un
     let b = l.acts.drop_last().take(e);
     lemma_mild_init(h, cfg, l, b, f1, x);
     lemma_floor(s1, tls(h, cfg, l, f1).1, rtt(h, cfg, l, b, x));
+    assert(f1.take(e) =~= b);
+    assert(floor_mad(tls(h, cfg, l, f1).1) == their_mad(tls(h, cfg, l, f1).1));
+    assert(s1.q.h3s.conn.v_pto_spec() >= rtt_base(rtt(h, cfg, l, f1.take(e), x), their_mad(tls(h, cfg, l, f1).1), PacketKind::OneRtt));
     lemma_born_end(h, cfg, run, units, m, c, d, now, r, tp, ev);
 }
 
