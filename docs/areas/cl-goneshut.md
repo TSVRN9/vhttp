@@ -7,7 +7,7 @@ Branch `phase-cl-goneshut`, on `phase-cl-gone`.
 | Item | What | Where |
 |---|---|---|
 | 1 | of a connection to one address that a server asked to stop closed (`CONNECTION_CLOSE`, application, `H3_NO_ERROR`) after a packet that did not end it, its client having proved its address: it is kept three PTOs from a time no later than the close (RFC 9000 §10.2, RFC 9114 §5.2) | `gone_stop::lemma_gone_stop`, from `closed_h3::lemma_shut_part` |
-| 2 | of a connection to one address whose handshake TLS failed, also in its first datagram, no packet of the last opened datagram having an ACK, PATH_RESPONSE or retiring NEW_CONNECTION_ID, the client's `max_ack_delay` (as TLS had read it) at most 25 ms, no token, nobody asked and no packet number space used up: it is kept three PTOs (RFC 9000 §10.2) | `gone_tls::lemma_gone_tls`; `quictls::qsg::born_rtt::lemma_born_rtt`, `lemma_end_rtt` |
+| 2 | of a connection to one address whose handshake TLS failed, also in its first datagram, no packet of the last opened datagram having an ACK, PATH_RESPONSE or retiring NEW_CONNECTION_ID, the client's `max_ack_delay` (as TLS had read it) at most 25 ms or read before a datagram of the server's that a later packet followed (`read_before`), no token, nobody asked and no packet number space used up: it is kept three PTOs (RFC 9000 §10.2) | `gone_tls::lemma_gone_tls`; `quictls::qsg::born_rtt::lemma_born_rtt`, `lemma_end_rtt` |
 | 3 | of a connection to one address whose close for a `may_close` packet the amplification limit held back (first packet of its datagram, the last an open connection did, nothing sent and nothing heard after, the address never proved, `ended_for >= kept_for`): it is kept three PTOs (RFC 9000 §10.2, §8.1) | `gone_held::lemma_gone_held`, `amps`, `amps_named` |
 
 The server changed for item 3: it validates the path on a Handshake packet it opens also when that packet closes the connection (RFC 9000 §8.1;
@@ -57,8 +57,9 @@ connection that is not open stays as it was over `receive`, `on_timeout`, `pump_
 
 - A packet of the datagram TLS failed on carried an ACK, a PATH_RESPONSE or a NEW_CONNECTION_ID that retires: what those
   left of the round trip has to be read off a call that ran TLS (`tls_rtt` reads only a call whose packets have none).
-- The client's `max_ack_delay` is over 25 ms: the server's probe timeout in the Initial and Handshake spaces leaves it out (RFC 9002 §6.2.1), the
-  statement's `kept_for` has it. Keeping such a connection longer is lawful (RFC 9000 §10.2 says "at least"), so a change of the server can close this.
+- The client's `max_ack_delay` is over 25 ms and no packet followed a datagram of the server's after it was read: the connection's first
+  datagram, or a failure before the server sent anything. The server keeps the client's value once read (`peer_told`), so no change of it is
+  needed; what is missing is that a first datagram's connection applied the parameters of an answer it then failed after.
 - A token came, the server was asked, or a space's packet numbers were used up.
 
 ## Checked (item 1)
@@ -124,3 +125,6 @@ Checked at 03f650c04 (TLS end, mild last datagram only): whole `quictls`, `shell
 
 Checked at 16e31cae4 (late closes found by a mark): whole `quic` and `quictls` by `quick.sh` (seed 0, its agent), the shell users,
 `cargo test --workspace`, the cheap gates. Not run: the whole `shell`, ct-check. `mm-held-close-late` stays open for one case (its row).
+
+Checked at d8df1fb66 (long `max_ack_delay` after the connection was there): whole `quictls`, `shell/{born_shut,gone_tls,gone_idle}`,
+`cargo test --workspace`, the cheap gates; seeds 0-4 by its agent. Not run: the whole `shell`, ct-check.
