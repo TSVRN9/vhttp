@@ -4047,6 +4047,7 @@ fn work_rest<'a, U: Units<'a>, I: Io>(
         none_new(old(u).view(), final(u).view()),
         touched matches Some(c) ==> r.1@.len() > 1 && swept_at(r.0@, r.1@, r.1@.len() - 2, c),
 {
+    hide(unit_hist);
     let ghost v3 = u.view();
     let ghost (b3, a3) = (b.n(), b.asked());
     proof {
