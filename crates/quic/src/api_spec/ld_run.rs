@@ -1210,6 +1210,7 @@ pub proof fn lemma_sat_ld()
         sat_d3().probes_owed == rec_init(0).probes_owed,
         sat_d3().loss_time == rec_init(0).loss_time,
         rec_limited(sat_d3(), 0),
+        crate::api_spec::conn_paths::others_limited(sat_d3(), 0),
         sat_d2().rtt.contains_key(0) && sat_d3().rtt.contains_key(0),
 {
     reveal(sat_d1);
@@ -1217,6 +1218,7 @@ pub proof fn lemma_sat_ld()
     reveal(sat_d3);
     assert(sat_d3().probes_owed =~= rec_init(0).probes_owed);
     assert(sat_d3().loss_time =~= rec_init(0).loss_time);
+    assert(sat_d3().cc.dom() =~= set![0u64]);
     let k = PacketKind::Initial;
     let e = Seq::<SpecRecord>::empty();
     lemma_sat_rec_chain();

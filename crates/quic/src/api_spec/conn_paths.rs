@@ -9,6 +9,7 @@ use super::conn_view::SpecConn;
 use super::evict::path_slot;
 #[cfg(verus_keep_ghost)]
 use crate::api::recovery::rec_limited;
+use crate::api_spec::conn_api::SpecRecovery;
 #[cfg(verus_keep_ghost)]
 use crate::conn::{chals_from, chals_same};
 use crate::datagram::{PathId, SpecOutDatagram};

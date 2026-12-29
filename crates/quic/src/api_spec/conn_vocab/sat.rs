@@ -2442,7 +2442,7 @@ pub open spec fn sat_open_ready(z: SpecConn, tp_peer: TransportParams) -> bool {
     &&& z.rs is Some
     &&& z.rs matches Some(v) ==> v.space_count[1] == 0 && v.space_count[2] == 0 && v.probes_owed == rec_init(0).probes_owed
         && v.loss_time == rec_init(0).loss_time && !crate::api::recovery::burst_spent(v)
-        && crate::api::recovery::rec_limited(v, 0)
+        && crate::api::recovery::rec_limited(v, 0) && crate::api_spec::conn_paths::others_limited(v, 0)
     &&& z.ld.now_state().v.rtt.contains_key(0)
     &&& z.rs == Some(z.ld.now_state().v)
     &&& z.spaces.recv_i.eliciting_since_ack() == 0
