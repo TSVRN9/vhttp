@@ -11,7 +11,7 @@ use crate::fated::tp_is;
 use crate::gone::*;
 use crate::gone_first::{ended_first, first_ended, lemma_first_before, lemma_first_ends, lemma_first_kept, lemma_first_lasts, lemma_first_retires, lemma_first_say, lemma_first_tp,
     lemma_not_born, lemma_put_first, lemma_slot_after, lemma_told_run, lemma_took_blind, lemma_took_first_acts, lemma_took_retires, lemma_unit_entry, lemma_unit_rec,
-    took_or_why, closed_app, lasted_whole};
+    took_or_why, closed_app, lasted_whole, app_closing};
 use crate::gone_kept::*;
 use crate::gone_lift::*;
 use crate::gone_paths::*;
@@ -57,12 +57,14 @@ verus! {
 // =====================================================================================================================
 
 /// Slot `n` has a path whose round trip is the acts' for an address the connection was on, once the first `f` frames of the packet `y`
-/// were taken after the acts `q`.
+/// were taken after the acts `q`. A connection that HTTP/3 or the application closed for the packet took all of its frames, and the path
+/// is the one after it.
 pub open spec fn cut_seen(h: Seq<Ev>, cfg: SpecConfig, l: Life, q: Seq<Act>, y: Act, n: SpecSlot, f: int, p: PathId, z: Addr) -> bool {
     &&& 0 <= f <= y->Opened_p.frames.len()
     &&& n.addrs.contains_key(p)
     &&& n.q.h3s.conn.ld.now_state().v.rtt[path_slot(p)] == rtt(h, cfg, l, q.push(cut_to(y, f)), z)
     &&& z == current_path(h, cfg, l, q.push(y)) || q.len() > 0 && z == current_path(h, cfg, l, q)
+    &&& app_closing(n.q.h3s.conn) ==> f == y->Opened_p.frames.len() && z == current_path(h, cfg, l, q.push(y))
 }
 
 /// So it is after unit `m`, of the first packet that unit gave the life of slot `c`.
@@ -96,6 +98,8 @@ proof fn lemma_cut_pto(h: Seq<Ev>, cfg: SpecConfig, l: Life, q: Seq<Act>, y: Act
         n.q.h3s.conn.v_peer_mad_spec() == their_mad(tls(h, cfg, l, q).1),
     ensures
         n.q.h3s.conn.v_pto_spec() == u64::MAX || 3 * n.q.h3s.conn.v_pto_spec() >= ended_for(h, cfg, l, q.push(y), false),
+        app_closing(n.q.h3s.conn) ==> n.q.h3s.conn.v_pto_spec() == u64::MAX || 3 * n.q.h3s.conn.v_pto_spec() >= kept_for(h, cfg, l,
+            q.push(y), false),
 {
     let a = q.push(y);
     let b = q.push(cut_to(y, f));
@@ -111,6 +115,10 @@ proof fn lemma_cut_pto(h: Seq<Ev>, cfg: SpecConfig, l: Life, q: Seq<Act>, y: Act
         reveal(kept_cut);
     }
     lemma_upto_bounds(h, cfg, l, a, f, y->Opened_p.frames.len());
+    if app_closing(n.q.h3s.conn) {
+        assert(y->Opened_p.frames.take(f) =~= y->Opened_p.frames);
+        assert(cut_to(y, f) == y);
+    }
 }
 
 /// What the call logged, and the client's transport parameters by then.

@@ -1661,38 +1661,6 @@ proof fn lemma_dry_carried(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, un
     lemma_dry_kept_on(h, cfg, run, units, ls, m, c);
 }
 
-/// ... of a connection that was over the view before too.
-#[verifier::spinoff_prover]
-proof fn lemma_dry_was(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ls: Seq<Life>, m: int, c: ConnId)
-    requires
-        run_told(h, cfg, run, units, ls),
-        one_clock(h),
-        0 <= m < units.len(),
-        run[m].slots.contains_key(c),
-        run[m + 1].slots.contains_key(c),
-        run[m].slots[c].q.h3s.conn.v_phase_spec() is Closed,
-        unretired(run, c, m + 1),
-        !held_since(run, units, m + 1, c),
-        !timed_since(run, units, m + 1, c),
-    ensures
-        led_of(run, units, m + 1).0.who.contains_key(c),
-        ({
-            let j = led_of(run, units, m + 1).0.who[c];
-            dry_told(h, cfg, ls[j], led_of(run, units, m + 1).0.ls[j].acts, run[m + 1].hist.len() as int)
-        }),
-    decreases m, 3int,
-{
-    assert(stays(run, c, m, m + 1));
-    assert(unretired(run, c, m)) by {
-        lemma_unretired_before(run, c, m, m + 1);
-    }
-    assert(!held_since(run, units, m, c) && !timed_since(run, units, m, c)) by {
-        lemma_since_next(run, units, m, c);
-    }
-    lemma_dry(h, cfg, run, units, ls, m, c);
-    lemma_dry_kept_on(h, cfg, run, units, ls, m, c);
-}
-
 /// ... of a connection that was not over the view before.
 #[verifier::spinoff_prover]
 proof fn lemma_dry_last(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ls: Seq<Life>, m: int, c: ConnId)
