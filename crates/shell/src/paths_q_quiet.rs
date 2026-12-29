@@ -23,6 +23,8 @@ use crate::theorem::*;
 use crate::woven::*;
 use quic::api_spec::ld_run::{ld_ok, sents, LdRun, LdState};
 #[cfg(verus_keep_ghost)]
+use quic::api_spec::ld_fold::{waiting, Fate};
+#[cfg(verus_keep_ghost)]
 use quic::api::recovery::sp;
 use quic::datagram::PathId;
 use quic::path::MAX_PATHS;
@@ -181,6 +183,26 @@ pub proof fn lemma_quiet_win(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Se
     assert(queue_at(h, run, units, i + 1, c)) by {
         reveal(queue_at);
     }
+}
+
+/// A connection's first unit leaves the queue the acts': no record waits yet.
+#[verifier::spinoff_prover]
+pub proof fn lemma_born_queue(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, i: int, c: ConnId)
+    requires
+        server_ok_run(h, cfg, run, units),
+        0 <= i < units.len(),
+        !led_of(run, units, i).0.who.contains_key(c),
+        open_led(run, units, i + 1, c),
+    ensures
+        queue_at(h, run, units, i + 1, c),
+{
+    hide(server_ok_run);
+    crate::paths_born::lemma_born_idle(h, cfg, run, units, i, c);
+    let s = run[i + 1].slots[c].q.h3s.conn.ld.now_state();
+    assert(waiting(s.v.backlog) =~= Seq::<Fate>::empty()) by {
+        reveal_with_fuel(waiting, 1);
+    }
+    reveal(queue_at);
 }
 
 } // verus!

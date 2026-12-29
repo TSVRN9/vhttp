@@ -67,6 +67,7 @@ pub open spec fn fresh(s: LdState) -> bool {
     &&& s.la =~= seq![None::<u64>, None, None]
     &&& s.next =~= seq![0u64, 0, 0]
     &&& forall|q: PathId| #[trigger] s.v.cc.contains_key(q) ==> same_cwnd(cc_init(0), s.v.cc[q])
+    &&& s.v.backlog.len() == 0
 }
 
 #[verifier::spinoff_prover]
@@ -679,6 +680,22 @@ proof fn lemma_born_make(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<Sp
     }
     lemma_bare_view(h, cfg, ls[j], a, s, m);
     reveal(carried);
+}
+
+/// A connection's first unit leaves no record waiting for the controller.
+#[verifier::spinoff_prover]
+pub proof fn lemma_born_idle(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, i: int, c: ConnId)
+    requires
+        server_ok_run(h, cfg, run, units),
+        0 <= i < units.len(),
+        !led_of(run, units, i).0.who.contains_key(c),
+        open_led(run, units, i + 1, c),
+    ensures
+        run[i + 1].slots[c].q.h3s.conn.ld.now_state().v.backlog.len() == 0,
+{
+    hide(server_ok_run);
+    lemma_first_unit(h, cfg, run, units, i, c);
+    reveal(born_view);
 }
 
 /// A connection's first unit leaves it `carried`.
