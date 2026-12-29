@@ -2655,3 +2655,93 @@ pub proof fn lemma_sent_tied(old: SpecConn, new: SpecConn, d: SpecOutDatagram)
 }
 
 } // verus!
+
+verus! {
+
+/// The gate passes no number its space already processed.
+pub open spec fn gate_fresh(v: SpecConn, path: PathId, len: usize) -> bool {
+    forall|p: SpecPlain| #[trigger] v.v_gate_spec(path, len, p) ==> !v.v_recv(p.kind).received_pns().contains(p.pn)
+}
+
+/// The packet numbers of `v` are all among those of `v2`.
+pub open spec fn taken_within(v: SpecConn, v2: SpecConn) -> bool {
+    forall|k: PacketKind| (#[trigger] v.v_recv(k)).received_pns().subset_of(v2.v_recv(k).received_pns())
+}
+
+/// Some space of `v2` has a number that `v` had not.
+pub open spec fn taken_new(v: SpecConn, v2: SpecConn) -> bool {
+    exists|k: PacketKind, q: u64| (#[trigger] v2.v_recv(k).received_pns().contains(q)) && !v.v_recv(k).received_pns().contains(q)
+}
+
+/// The packets processed: none, and the connection is as it was; or one of them brought a number not held before.
+proof fn lemma_runs_new(v: SpecConn, path: PathId, len: usize, now: u64, sent: nat, first: Seq<u8>, ps: Seq<SpecPlain>, v2: SpecConn, add: Seq<RxPkt>)
+    requires
+        packets_got(v, path, len, now, sent, first, ps, v2, add),
+        gate_fresh(v, path, len),
+    ensures
+        add.len() == 0 ==> v2 == v,
+        add.len() > 0 ==> taken_new(v, v2),
+        taken_within(v, v2),
+    decreases ps.len(),
+{
+    reveal(packets_got);
+    if ps.len() > 0 {
+        let (m, a) = choose|m: SpecConn, a: Seq<RxPkt>| packets_got(v, path, len, now, sent, first, ps.drop_last(), m, a)
+            && #[trigger] packet_got(m, path, len, now, sent, first, ps.last(), v2, a, add);
+        lemma_runs_new(v, path, len, now, sent, first, ps.drop_last(), m, a);
+        let p = ps.last();
+        reveal(crate::conn::packet_runs);
+        if packet_taken(m, path, len, first, p) {
+            reveal(crate::conn::gate_moves);
+            reveal(crate::conn::gate_follows);
+            assert forall|k: PacketKind| (#[trigger] v.v_recv(k)).received_pns().subset_of(v2.v_recv(k).received_pns()) by {
+                assert(v.v_recv(k).received_pns().subset_of(m.v_recv(k).received_pns()));
+                if k != p.kind {
+                    assert(v2.v_recv(k).received_pns() == m.v_recv(k).received_pns());
+                }
+            }
+            if a.len() == 0 {
+                assert(m == v);
+                assert(v2.v_recv(p.kind).received_pns().contains(p.pn));
+                assert(!v.v_recv(p.kind).received_pns().contains(p.pn));
+            } else {
+                let (k, q) = choose|k: PacketKind, q: u64| (#[trigger] m.v_recv(k).received_pns().contains(q)) && !v.v_recv(k).received_pns().contains(q);
+                assert(v2.v_recv(k).received_pns().contains(q));
+            }
+        }
+    }
+}
+
+/// `conn_rx_logged` of a connection open before and after: its log stands, or it holds a new number.
+pub proof fn lemma_logged_new(old: SpecConn, new: SpecConn, path: PathId, len: usize, now: u64, ps: Seq<SpecPlain>, err: Option<(u64, SpecPlain)>)
+    requires
+        conn_rx_logged(old, new, path, len, now, ps, err),
+        old.v_phase_spec() is Open,
+        new.v_phase_spec() is Open,
+        gate_fresh(old, path, len),
+    ensures
+        new.rx_log != old.rx_log ==> taken_new(old, new),
+{
+    reveal(conn_rx_logged);
+    if new.rx_log != old.rx_log {
+        let (v0, n, v, a) = choose|v0: SpecConn, n: int, v: SpecConn, a: Seq<RxPkt>| #[trigger] rx_logged_by(old, new, path, len, now, ps, err, v0, n, v, a);
+        assert(new.rx_log =~= old.rx_log + a);
+        assert(a.len() > 0);
+        unfold::lemma_unfold_v_pns_keyed(v0, old);
+        unfold::lemma_unfold_v_pns_same(v0, old);
+        assert(gate_fresh(v0, path, len));
+        lemma_runs_new(v0, path, len, rx_time(old, now), old.out_log.len(), ps[0].dcid, ps.take(n), v, a);
+        if n < ps.len() {
+            reveal(crate::conn::packet_stops);
+            assert(forall|k: PacketKind| #[trigger] new.v_recv(k) == v.v_recv(k));
+        } else {
+            unfold::lemma_unfold_v_pns_keyed(new, v);
+            unfold::lemma_unfold_v_pns_same(new, v);
+        }
+        let (k, q) = choose|k: PacketKind, q: u64| (#[trigger] v.v_recv(k).received_pns().contains(q)) && !v0.v_recv(k).received_pns().contains(q);
+        assert(new.v_recv(k).received_pns().contains(q));
+        assert(!old.v_recv(k).received_pns().contains(q));
+    }
+}
+
+}

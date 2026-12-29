@@ -1193,3 +1193,33 @@ proof fn lemma_issued_has(a: Seq<Seq<u8>>, b: Seq<Seq<u8>>, ks: Seq<Seq<u8>>)
 }
 
 } // verus!
+
+verus! {
+
+impl Connection {
+    /// RFC 9000 §12.3, for the server's test of a stateless reset (§10.3.1): a datagram given to an open connection that
+    /// stays open either logs no packet, or leaves it a packet number it had not (`packets_taken` then moves).
+    pub proof fn lemma_logged_takes(o: Connection, c: Connection, path: PathId, len: usize, now: u64, ps: Seq<SpecPlain>, err: Option<(u64, SpecPlain)>)
+        requires
+            o.wf(),
+            o.phase_spec() is Open,
+            c.phase_spec() is Open,
+            crate::rfc_conn::conn_rx_logged(o.view_spec(), c.view_spec(), path, len, now, ps, err),
+        ensures
+            c.view_spec().rx_log != o.view_spec().rx_log ==> crate::rfc_conn::taken_new(o.view_spec(), c.view_spec()),
+    {
+        let v = o.view_spec();
+        assert forall|p: SpecPlain| #[trigger] v.v_gate_spec(path, len, p) implies !v.v_recv(p.kind).received_pns().contains(p.pn) by {
+            crate::api_spec::conn_vocab::unfold::lemma_unfold_v_gate_spec(v, path, len, p);
+            crate::api_spec::conn_vocab::unfold::lemma_unfold_v_recv(v, p.kind);
+            reveal(parts::wf_parts);
+            o.recv(p.kind).lemma_wf();
+            assert(o.recv(p.kind).whole());
+        }
+        crate::api_spec::conn_vocab::unfold::lemma_unfold_v_phase_spec(o.view_spec());
+        crate::api_spec::conn_vocab::unfold::lemma_unfold_v_phase_spec(c.view_spec());
+        crate::rfc_conn::lemma_logged_new(o.view_spec(), c.view_spec(), path, len, now, ps, err);
+    }
+}
+
+}
