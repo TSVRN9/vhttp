@@ -180,13 +180,13 @@ proof fn lemma_still_trans(a: Seq<Act>, b: Seq<Act>, c: Seq<Act>)
 // Steps
 // =====================================================================================================================
 
-proof fn lemma_persist_none(v: quic::api_spec::conn_api::SpecRecovery, b: quic::api_spec::conn_api::SpecRecBatch, mad: u64, addrs: Map<PathId, Addr>, n: int)
+proof fn lemma_persist_none(v: quic::api_spec::conn_api::SpecRecovery, b: quic::api_spec::conn_api::SpecRecBatch, addrs: Map<PathId, Addr>, n: int)
     ensures
-        forall|i: int| 0 <= i < persist_acts(v, b, mad, addrs, n).len() ==> !((#[trigger] persist_acts(v, b, mad, addrs, n)[i]) is Pto),
+        forall|i: int| 0 <= i < persist_acts(v, b, addrs, n).len() ==> !((#[trigger] persist_acts(v, b, addrs, n)[i]) is Pto),
     decreases n,
 {
     if n > 0 {
-        lemma_persist_none(v, b, mad, addrs, n - 1);
+        lemma_persist_none(v, b, addrs, n - 1);
     }
 }
 
@@ -201,7 +201,7 @@ proof fn lemma_step_pto(a: LdState, act: LdAct, b: LdState, addrs: Map<PathId, A
         step_acts(a, act, b, addrs).len() == 1,
 {
     if act is Pump {
-        lemma_persist_none(b.v, a.v.backlog[0], act->Pump_mad, addrs, a.v.backlog[0].records.len() as int);
+        lemma_persist_none(b.v, a.v.backlog[0], addrs, a.v.backlog[0].records.len() as int);
     }
 }
 
@@ -594,6 +594,27 @@ proof fn lemma_paused_woven(r: LdRun, m: Map<PathId, Addr>, j: int, i: int, a: S
     lemma_run_cut(r, m, j, i, i);
 }
 
+/// The timer's steps go by the delay that TLS has.
+#[verifier::spinoff_prover]
+proof fn lemma_paused_delays(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, o: LdRun, r: LdRun, e: LdEnv, t: u64, i: int)
+    requires
+        ld_by(o, r, LdCause::Timer { e, t }),
+        r.grew(o),
+        o.steps.len() <= i <= r.steps.len(),
+        e.mad == their_mad(tls(h, cfg, l, a).1),
+    ensures
+        crate::late::delays_as(h, cfg, l, a, cut(r, i), o.steps.len() as int, cut(r, i).steps.len() as int),
+{
+    let (j, p) = (o.steps.len() as int, cut(r, i));
+    quic::api_spec::ld_late::lemma_mads_timed(o, r, e, t, e.mad);
+    crate::late::lemma_delays_by(h, cfg, l, a, r, j, r.steps.len() as int, e.mad);
+    reveal(crate::late::delays_as);
+    assert forall|w: int| j <= w < p.steps.len() && ((#[trigger] p.steps[w]).act is Lost || p.steps[w].act is Evicted) implies crate::woven::act_mad(p.steps[w].act)
+        == their_mad(tls(h, cfg, l, a).1) by {
+        assert(p.steps[w] == r.steps[w]);
+    }
+}
+
 /// The round trip and the rest that `sync` says.
 #[verifier::spinoff_prover]
 proof fn lemma_paused_slot(h: Seq<Ev>, cfg: SpecConfig, l: Life, s: SpecSlot, n: SpecSlot, a: Seq<Act>, t: u64, x: Addr, e: LdEnv, i: int)
@@ -644,6 +665,7 @@ proof fn lemma_paused_slot(h: Seq<Ev>, cfg: SpecConfig, l: Life, s: SpecSlot, n:
         assert(p.steps[w] == r.steps[w]);
     }
     crate::probe_owed::lemma_made_none(h, cfg, l, p, c.addrs, false, j, a, xs);
+    lemma_paused_delays(h, cfg, l, a, o, r, e, v, i);
     lemma_quiet_slot(h, cfg, l, s, c, a, xs, false, t, x);
     lemma_paused_woven(r, m, j, i, a);
     reveal(home_slot);
@@ -931,7 +953,7 @@ proof fn lemma_ran_sampled(o: LdRun, n: LdRun, b: Seq<TlsCall>, i: nat, now: u64
 }
 
 /// The history that one went on from is allowed too, and its clock is no later.
-proof fn lemma_prefix_ok(m: LdRun, n: LdRun)
+pub proof fn lemma_prefix_ok(m: LdRun, n: LdRun)
     requires
         ld_ok(n),
         n.grew(m),
@@ -1143,7 +1165,7 @@ proof fn lemma_clock_later(old: SpecServer, u: Unit, new: SpecServer)
 {
 }
 
-proof fn lemma_view_clock(h: Seq<Ev>, old: SpecServer, u: Unit, new: SpecServer, w: World, w2: World, c: ConnId)
+pub proof fn lemma_view_clock(h: Seq<Ev>, old: SpecServer, u: Unit, new: SpecServer, w: World, w2: World, c: ConnId)
     requires
         unit_at(h, old, u, new, w, w2),
         w.who.contains_key(c) && w2.who.contains_key(c),
@@ -1162,7 +1184,7 @@ proof fn lemma_view_clock(h: Seq<Ev>, old: SpecServer, u: Unit, new: SpecServer,
 }
 
 /// What the acts say of TLS is what the slot has.
-proof fn lemma_view_tls(h: Seq<Ev>, cfg: SpecConfig, l: Life, s: SpecServer, w: World, fs: Seq<Seq<Act>>, c: ConnId, x: Addr)
+pub proof fn lemma_view_tls(h: Seq<Ev>, cfg: SpecConfig, l: Life, s: SpecServer, w: World, fs: Seq<Seq<Act>>, c: ConnId, x: Addr)
     requires
         seen_at(h, cfg, s, w, fs),
         world_ok(s, w),

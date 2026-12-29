@@ -400,6 +400,7 @@ pub proof fn lemma_good_get_page(r: Run)
         wired_up(r),
         crate::critic::get::lost::waited(r),
         lossy(r) ==> r.est == rtt(hist(r), r.cfg, life(r), upto(r, 17), r.from),
+        lossy(r) ==> r.mad == their_mad(tls(hist(r), r.cfg, life(r), upto(r, 17)).1),
     ensures
         accounts(hist(r), r.cfg, Seq::empty().push(life(r))),
 {
@@ -483,6 +484,7 @@ proof fn lemma_again_shape(r: Run)
 
 /// W3: a loss and a retransmission (RFC 9002 §6.2.4, RFC 9000 §13.3). The response is lost, its probe timeout expires, the server declares
 /// the packet lost in place of a probe, and sends the response again under a new number: the account takes that history too.
+#[verifier::spinoff_prover]
 pub proof fn lemma_good_get_resent(r: Run)
     requires
         good_run(r),
@@ -498,6 +500,18 @@ pub proof fn lemma_good_get_resent(r: Run)
 {
     lemma_again_shape(r);
     lemma_good_get_wire(r);
+    lemma_resent_picks(r);
+}
+
+/// What W3's history says of the lost response and of its second sending, read off its acts alone.
+#[verifier::spinoff_prover]
+proof fn lemma_resent_picks(r: Run)
+    requires
+        lossy(r),
+    ensures
+        is_lost(life(r).acts, PacketKind::OneRtt, 1) && is_counted(life(r).acts, PacketKind::OneRtt, 1),
+        life(r).acts[13]->Sent_ps[0].frames[1] == life(r).acts[19]->Sent_ps[0].frames[0],
+{
     let a = life(r).acts;
     assert(a[13] == act(r, 13) && a[17] == act(r, 17) && a[18] == act(r, 18) && a[19] == act(r, 19));
 }

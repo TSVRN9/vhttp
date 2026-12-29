@@ -1,6 +1,8 @@
 //! What a datagram's processed packets make loss recovery do, frame by frame (RFC 9002 A.7): the recovery's history takes the
 //! ACK frames of exactly those packets, each once and in order; between two frames it takes only what no frame decides.
 use super::ld_heard::{did_one, ld_ack, ld_acked, space_kept};
+#[allow(unused_imports)]
+use super::ld_run::lemma_grew_trans;
 use super::ld_run::*;
 use crate::ack::SpecAck;
 use crate::api::recovery::AckTp;
@@ -66,6 +68,80 @@ pub open spec fn ld_frames(o: LdRun, n: LdRun, xs: Seq<(PacketKind, SpecFrame)>,
         ld_idle(o, n)
     } else {
         exists|a: LdRun, b: LdRun| ld_frames(o, a, xs.drop_last(), now, tp) && #[trigger] ld_frame(a, b, xs.last(), now, tp) && ld_idle(b, n)
+    }
+}
+
+/// Processing frames, each loss by an ACK among them keeps the peer's `max_ack_delay` that the frames were processed by.
+pub proof fn lemma_frames_mads(o: LdRun, n: LdRun, xs: Seq<(PacketKind, SpecFrame)>, now: u64, tp: AckTp)
+    requires
+        ld_frames(o, n, xs, now, tp),
+    ensures
+        n.grew(o),
+        super::ld_late::mads_by(n, o.steps.len() as int, tp.mad),
+    decreases xs.len(),
+{
+    reveal(ld_frames);
+    if xs.len() == 0 {
+        lemma_idle_mads(o, n, tp.mad);
+    } else {
+        let (a, b) = choose|a: LdRun, b: LdRun| ld_frames(o, a, xs.drop_last(), now, tp) && #[trigger] ld_frame(a, b, xs.last(), now, tp) && ld_idle(b, n);
+        lemma_frames_mads(o, a, xs.drop_last(), now, tp);
+        lemma_frame_mads(a, b, xs.last(), now, tp);
+        lemma_idle_mads(b, n, tp.mad);
+        lemma_grew_trans(o, a, b);
+        lemma_grew_trans(o, b, n);
+        super::ld_late::lemma_mads_trans(o, a, b, tp.mad);
+        super::ld_late::lemma_mads_trans(o, b, n, tp.mad);
+    }
+}
+
+proof fn lemma_idle_mads(o: LdRun, n: LdRun, mad: u64)
+    requires
+        ld_idle(o, n),
+    ensures
+        n.grew(o),
+        super::ld_late::mads_by(n, o.steps.len() as int, mad),
+{
+    reveal(ld_idle);
+    reveal(LdRun::grew);
+    reveal(super::ld_late::mads_by);
+    assert forall|v: int| o.steps.len() <= v < n.steps.len() implies !((#[trigger] n.steps[v]).act is Pump) && !(n.steps[v].act is Lost) && !(n.steps[v].act is Evicted) by {
+        assert(no_frames(n.steps[v].act));
+    }
+}
+
+proof fn lemma_frame_mads(o: LdRun, n: LdRun, x: (PacketKind, SpecFrame), now: u64, tp: AckTp)
+    requires
+        ld_frame(o, n, x, now, tp),
+    ensures
+        n.grew(o),
+        super::ld_late::mads_by(n, o.steps.len() as int, tp.mad),
+{
+    reveal(super::ld_late::mads_by);
+    reveal(LdRun::grew);
+    match x.1 {
+        SpecFrame::Ack(a) => {
+            reveal(super::ld_heard::ld_ack);
+            let t = clamped(now, o.now_state().clock);
+            let (m, q) = choose|m: LdRun, q: u64| #[trigger] ld_by(m, n, LdCause::Ack { k: x.0, a, now: t, q, mad: tp.mad }) && did_one(o, m, LdAct::Named { k: x.0, largest: a.largest });
+            reveal(ld_by);
+            assert(m.steps == o.steps.push(m.steps.last()));
+            assert forall|v: int| o.steps.len() <= v < n.steps.len() implies ((#[trigger] n.steps[v]).act matches LdAct::Pump { mad: g, .. } ==> g == tp.mad) && (n.steps[v].act matches LdAct::Lost { mad: g, .. } ==> g == tp.mad)
+                && (n.steps[v].act matches LdAct::Evicted { mad: g, .. } ==> g == tp.mad) by {
+                if v < m.steps.len() {
+                    assert(n.steps[v] == m.steps[v]);
+                } else {
+                    assert(caused(LdCause::Ack { k: x.0, a, now: t, q, mad: tp.mad }, n.steps[v].act));
+                }
+            }
+        },
+        SpecFrame::PathResponse(_) => {
+            if n != o {
+                let q = choose|q: u64| #[trigger] did_one(o, n, LdAct::Reset { q });
+                assert(n.steps == o.steps.push(n.steps.last()));
+            }
+        },
+        _ => {},
     }
 }
 

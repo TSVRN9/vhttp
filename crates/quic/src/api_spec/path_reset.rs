@@ -232,7 +232,7 @@ proof fn lemma_batches_cc(o: SpecRecovery, m: SpecRecovery, k: PacketKind, a: cr
                 &&& crate::conn::rec_acked_batches(o, mid, k, a, (cnt - 1) as nat)
                 &&& recs.len() > 0
                 &&& forall|x: int| 0 <= x < recs.len() ==> crate::ack::ack_contains(a, #[trigger] recs[x].pn)
-                &&& #[trigger] crate::api::recovery::rec_step_push(mid, m, k, false, recs)
+                &&& #[trigger] crate::api::recovery::rec_step_push(mid, m, k, false, recs, 0)
             };
         lemma_batches_cc(o, mid, k, a, (cnt - 1) as nat);
     }

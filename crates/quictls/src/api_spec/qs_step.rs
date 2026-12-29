@@ -223,6 +223,62 @@ pub open spec fn transmit_step(
     &&& quic::conn::conn_ld_ok(old.v_conn_spec()) && quic::conn::conn_ld_ok(new.v_conn_spec())
 }
 
+/// What a transmit says of what each connection keeps (likewise).
+pub proof fn lemma_step_kept(old: SpecQuicServer, now: u64, new: SpecQuicServer, r: Option<PathId>, out: Seq<u8>)
+    requires
+        transmit_step(old, now, new, r, out),
+    ensures
+        both_kept(old.v_conn_spec(), new.v_conn_spec()),
+{
+    reveal(transmit_step);
+}
+
+/// ... and a connection that sent is not Closed.
+pub proof fn lemma_step_open(old: SpecQuicServer, now: u64, new: SpecQuicServer, path: PathId, out: Seq<u8>)
+    requires
+        transmit_step(old, now, new, Some(path), out),
+    ensures
+        !(new.v_conn_spec().v_phase_spec() is Closed),
+{
+    let m = lemma_step_polled(old, now, new, path, out);
+    reveal(super::qs_kp::qs_tx_kp);
+    let dg = choose|dg: Option<quic::datagram::SpecOutDatagram>| #[trigger] quic::api_spec::h3s_compose::h3s_step_transmit(m.h3s, new.h3s, now, dg)
+        && (Some(path) is Some <==> dg is Some) && (dg matches Some(x) ==> Some(path) == Some(x.path));
+    lemma_h3_open(m.h3s, new.h3s, now, dg->Some_0);
+}
+
+proof fn lemma_h3_open(a: quic::api_spec::h3s_view::SpecH3Server, b: quic::api_spec::h3s_view::SpecH3Server, now: u64, d: quic::datagram::SpecOutDatagram)
+    requires
+        quic::api_spec::h3s_compose::h3s_step_transmit(a, b, now, Some(d)),
+    ensures
+        !(b.conn.v_phase_spec() is Closed),
+{
+    hide(quic::api_spec::conn_step::conn_step_poll_transmit);
+    reveal(quic::api_spec::h3s_compose::h3s_step_transmit);
+    lemma_poll_open(a.conn, b.conn, now, d);
+}
+
+/// A poll that gave a datagram left the connection not Closed.
+proof fn lemma_poll_open(a: quic::api_spec::conn_view::SpecConn, b: quic::api_spec::conn_view::SpecConn, now: u64, d: quic::datagram::SpecOutDatagram)
+    requires
+        quic::api_spec::conn_step::conn_step_poll_transmit(a, b, now, Some(d)),
+    ensures
+        !(b.v_phase_spec() is Closed),
+{
+}
+
+/// The state a transmit polled from.
+proof fn lemma_step_polled(old: SpecQuicServer, now: u64, new: SpecQuicServer, path: PathId, out: Seq<u8>) -> (m: SpecQuicServer)
+    requires
+        transmit_step(old, now, new, Some(path), out),
+    ensures
+        super::qs_kp::qs_tx_kp(m, now, new, Some(path), out),
+{
+    reveal(transmit_step);
+    let i = super::qs_kp::qs_updated(old, now, true);
+    choose|m: SpecQuicServer| #[trigger] super::qs_kp::qs_aead_close(i, m, now) && super::qs_kp::qs_tx_kp(m, now, new, Some(path), out)
+}
+
 /// What a transmit says of its seal (stated here for the rlimit of those who need only this).
 pub proof fn lemma_step_sealed(old: SpecQuicServer, now: u64, new: SpecQuicServer, path: PathId, out: Seq<u8>)
     requires

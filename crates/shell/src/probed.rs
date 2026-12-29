@@ -78,12 +78,12 @@ proof fn lemma_owed_cat(a: Seq<Act>, ys: Seq<Act>)
 
 proof fn lemma_persist_kinds(v: SpecRecovery, b: SpecRecBatch, mad: u64, addrs: Map<PathId, Addr>, n: int)
     ensures
-        forall|x: int| 0 <= x < persist_acts(v, b, mad, addrs, n).len() ==> #[trigger] persist_acts(v, b, mad, addrs, n)[x] is Persist,
+        forall|x: int| 0 <= x < persist_acts(v, b, addrs, n).len() ==> #[trigger] persist_acts(v, b, addrs, n)[x] is Persist,
     decreases n,
 {
     if n > 0 {
         lemma_persist_kinds(v, b, mad, addrs, n - 1);
-        let (xs, ys) = (persist_acts(v, b, mad, addrs, n - 1), persist_acts(v, b, mad, addrs, n));
+        let (xs, ys) = (persist_acts(v, b, addrs, n - 1), persist_acts(v, b, addrs, n));
         assert forall|x: int| 0 <= x < ys.len() implies #[trigger] ys[x] is Persist by {
             if x < xs.len() {
                 assert(ys[x] == xs[x]);

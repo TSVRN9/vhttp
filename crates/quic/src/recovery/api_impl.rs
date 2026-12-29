@@ -124,10 +124,11 @@ impl RecoveryApi for Recovery {
         k: PacketKind,
         lost: bool,
         tree: Tree<SentRecord>,
+        mad: u64,
         recs: Ghost<Seq<SpecRecord>>,
         Tracked(b): Tracked<&mut Budget>,
     ) {
-        Recovery::push_batch(self, k, lost, tree, recs, Tracked(b))
+        Recovery::push_batch(self, k, lost, tree, mad, recs, Tracked(b))
     }
 
     fn on_discard(&mut self, k: PacketKind, store: Tree<SentRecord>, Tracked(b): Tracked<&mut Budget>) {

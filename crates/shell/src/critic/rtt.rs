@@ -5,6 +5,7 @@ use vstd::prelude::*;
 #[cfg(verus_keep_ghost)]
 use crate::master::*;
 #[cfg(verus_keep_ghost)]
+use crate::home_lasting::lemma_lost_on;
 use crate::theorem::*;
 #[cfg(verus_keep_ghost)]
 use quic::ack::SpecAck;
@@ -39,15 +40,103 @@ proof fn lemma_opened_judges_none(h: Seq<Ev>, cfg: SpecConfig, l: Life, b: Seq<A
 
 //= https://www.rfc-editor.org/rfc/rfc9002#appendix-B.8
 //# This is invoked when DetectAndRemoveLostPackets deems packets lost.
+/// Two packets that one ACK frame declared lost, the controller counting a packet between the two acts, and no `Persist` for them.
+pub proof fn lemma_one_frame_counted_between_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, to: Addr, i: int, j: int, m: int, c: int, n: int)
+    requires
+        persistent_loss(h, cfg, l, a, to, i, j),
+        pkts(h, a)[i].k == pkts(h, a)[j].k,
+        0 <= m < c < n < a.len(),
+        a[m] matches Act::Lost { k, pn, .. } && k == pkts(h, a)[i].k && pn == pkts(h, a)[i].pn,
+        a[c] is Counted,
+        a[n] matches Act::Lost { k, pn, .. } && k == pkts(h, a)[j].k && pn == pkts(h, a)[j].pn,
+        still_between(a, m, n),
+        loser(h, cfg, l, a, m, pkts(h, a)[i]) is Some,
+        loser(h, cfg, l, a, m, pkts(h, a)[i]) == loser(h, cfg, l, a, n, pkts(h, a)[j]),
+        a.last() matches Act::Counted { k, pn, .. } && k == pkts(h, a)[i].k && pn == pkts(h, a)[j].pn,
+        is_counted(a, pkts(h, a)[i].k, pkts(h, a)[i].pn),
+        is_counted(a, pkts(h, a)[j].k, pkts(h, a)[j].pn),
+        forall|v: int| 0 <= v < a.len() && ((#[trigger] a[v]) matches Act::Acked { k, .. } && k != pkts(h, a)[i].k) ==> time_of(h, a.take(v))
+            < pkts(h, a)[i].time,
+        !persisted(h, a, to, i, j),
+        !named_between(h, a, i, j),
+    ensures
+        !crate::act_ok::persists_counted(h, cfg, l, a),
+{
+    let xs = pkts(h, a);
+    assert(lost_together(h, cfg, l, a, xs[i], xs[j]));
+    assert(persistent_judged(h, cfg, l, a, to, i, j));
+    assert(a.take(a.len() as int) =~= a);
+    assert(persistent_seen(h, cfg, l, a, to, i, j));
+}
+
+//= https://www.rfc-editor.org/rfc/rfc9002#appendix-B.8
+//# This is invoked when DetectAndRemoveLostPackets deems packets lost.
 /// MM-201 (fixed): a loss is judged by another round trip than the one held when it was declared.
-pub proof fn lemma_loss_by_another_estimate_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, k: PacketKind, pn: u64, est: SpecPathRtt)
+pub proof fn lemma_loss_by_another_estimate_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, k: PacketKind, pn: u64, est: SpecPathRtt, mad: u64)
     requires
         find_pkt(pkts(h, a), k, pn) matches Some(x) && est != est_lost(h, cfg, l, a, x, x.to),
     ensures
-        !act_ok(h, cfg, l, a, Act::Lost { k, pn, est }),
+        !act_ok(h, cfg, l, a, Act::Lost { k, pn, est, mad }),
 {
 }
 
+//= https://www.rfc-editor.org/rfc/rfc9002#section-7.6.2
+//# *  across all packet number spaces, none of the packets sent between
+//#    the send times of these two packets are acknowledged;
+/// An ACK frame read only after both packets were declared lost excuses nothing, whatever it names: with no frame naming one between
+/// by the act `t`, at which both were lost, the pair is not `named_between`.
+pub proof fn lemma_late_ack_excuses_rejects(h: Seq<Ev>, a: Seq<Act>, i: int, j: int, t: int)
+    requires
+        0 <= t <= a.len(),
+        0 <= i < j < pkts(h, a).len(),
+        is_lost(a.take(t), pkts(h, a)[i].k, pkts(h, a)[i].pn),
+        is_lost(a.take(t), pkts(h, a)[j].k, pkts(h, a)[j].pn),
+        forall|m: int, n: int| i < m < j && 0 <= n < frames_in(h, a.take(t)).len() ==> !names_pkt((#[trigger] frames_in(h, a.take(t))[n]).f,
+            frames_in(h, a.take(t))[n].k, #[trigger] pkts(h, a)[m]),
+    ensures
+        !named_between(h, a, i, j),
+{
+    let xs = pkts(h, a);
+    if named_between(h, a, i, j) {
+        let (m, u, n) = choose|m: int, u: int, n: int| i < m < j && 0 <= u <= a.len() && !(is_lost(a.take(u), xs[i].k, xs[i].pn) && is_lost(a.take(u),
+            xs[j].k, xs[j].pn)) && 0 <= n < frames_in(h, a.take(u)).len() && names_pkt((#[trigger] frames_in(h, a.take(u))[n]).f,
+            frames_in(h, a.take(u))[n].k, #[trigger] xs[m]);
+        if t <= u {
+            assert(a.take(u) =~= a.take(t) + a.subrange(t, u));
+            lemma_lost_on(a.take(t), a.subrange(t, u), xs[i].k, xs[i].pn);
+            lemma_lost_on(a.take(t), a.subrange(t, u), xs[j].k, xs[j].pn);
+        } else {
+            assert(a.take(t) =~= a.take(u) + a.subrange(u, t));
+            lemma_frames_first(h, a.take(u), a.subrange(u, t));
+            assert(frames_in(h, a.take(t))[n] == frames_in(h, a.take(u))[n]);
+        }
+    }
+}
+
+proof fn lemma_frames_first(h: Seq<Ev>, a: Seq<Act>, ys: Seq<Act>)
+    ensures
+        frames_in(h, a).is_prefix_of(frames_in(h, a + ys)),
+    decreases ys.len(),
+{
+    if ys.len() == 0 {
+        assert(a + ys =~= a);
+    } else {
+        lemma_frames_first(h, a, ys.drop_last());
+        assert((a + ys).drop_last() =~= a + ys.drop_last());
+    }
+}
+
+/// A loss that carries another `max_ack_delay` than the client's: persistent congestion would be judged by it.
+pub proof fn lemma_loss_by_another_delay_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, k: PacketKind, pn: u64, est: SpecPathRtt, mad: u64)
+    requires
+        mad != their_mad(tls(h, cfg, l, a).1),
+    ensures
+        !act_ok(h, cfg, l, a, Act::Lost { k, pn, est, mad }),
+{
+}
+
+//= https://www.rfc-editor.org/rfc/rfc9002#appendix-B.8
+//# This is invoked when DetectAndRemoveLostPackets deems packets lost.
 /// MM-201 (fixed): a sample that comes after the loss judges it.
 pub proof fn lemma_later_sample_judges_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, x: Act, k: PacketKind, pn: u64)
     requires
