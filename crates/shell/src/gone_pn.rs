@@ -1141,6 +1141,37 @@ proof fn lemma_shut_on(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units:
             &&& !works_on(b, a.len() as int)
         }),
 {
+    lemma_shut_who(h, cfg, run, units, ls, i, c);
+    let j = led_of(run, units, i).0.who[c];
+    let (a, b) = (led_of(run, units, i).0.ls[j].acts, led_of(run, units, i + 1).0.ls[j].acts);
+    lemma_shut_deaf(h, cfg, run, units, ls, i, c, j);
+    assert(!works_on(b, a.len() as int)) by {
+        if works_on(b, a.len() as int) {
+            let n = choose|n: int| a.len() <= n < b.len() && #[trigger] live_act(b[n]);
+            assert(!live_act(b[n]));
+        }
+    }
+}
+
+/// Its life is the same, and only grows.
+#[verifier::spinoff_prover]
+proof fn lemma_shut_who(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ls: Seq<Life>, i: int, c: ConnId)
+    requires
+        run_told(h, cfg, run, units, ls),
+        0 <= i < units.len(),
+        run[i].slots.contains_key(c),
+        run[i + 1].slots.contains_key(c),
+    ensures
+        led_of(run, units, i).0.who.contains_key(c),
+        led_of(run, units, i + 1).0.who.contains_key(c),
+        led_of(run, units, i + 1).0.who[c] == led_of(run, units, i).0.who[c],
+        ({
+            let j = led_of(run, units, i).0.who[c];
+            &&& 0 <= j < led_of(run, units, i).0.ls.len()
+            &&& j < led_of(run, units, i + 1).0.ls.len()
+            &&& led_of(run, units, i).0.ls[j].acts.is_prefix_of(led_of(run, units, i + 1).0.ls[j].acts)
+        }),
+{
     assert(server_ok_run(h, cfg, run, units) && run_ok(h, cfg, run, units) && lives_are(run, units, ls)) by {
         reveal(run_told);
     }
@@ -1148,21 +1179,79 @@ proof fn lemma_shut_on(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units:
     lemma_who_back(h, cfg, run, units, i, i + 1, c);
     let j = led_of(run, units, i).0.who[c];
     lemma_lives_grow(h, cfg, run, units, i);
-    let (a, b) = (led_of(run, units, i).0.ls[j].acts, led_of(run, units, i + 1).0.ls[j].acts);
     assert(life_grows(led_of(run, units, i).0.ls[j], led_of(run, units, i + 1).0.ls[j]));
+}
+
+/// Its whole life takes nothing in past that view (`over::lemma_over`).
+#[verifier::spinoff_prover]
+proof fn lemma_over_dead(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ls: Seq<Life>, i: int, c: ConnId, j: int)
+    requires
+        run_told(h, cfg, run, units, ls),
+        0 <= i <= units.len(),
+        !(run[i].slots[c].q.h3s.conn.v_phase_spec() is Open),
+        led_of(run, units, i).0.who.contains_key(c),
+        led_of(run, units, i).0.who[c] == j,
+    ensures
+        forall|n: int| led_of(run, units, i).0.ls[j].acts.len() <= n < ls[j].acts.len() ==> !is_rx(#[trigger] ls[j].acts[n]) && !live_act(ls[j].acts[n]),
+{
+    assert(server_ok_run(h, cfg, run, units) && lives_are(run, units, ls)) by {
+        reveal(run_told);
+    }
     crate::over::lemma_over(h, cfg, run, units, ls, i, c, j);
-    crate::received::lemma_lives_then(h, cfg, run, units, ls, i + 1, j);
     let z = ls[j].acts;
-    assert(life_grows(led_of(run, units, i + 1).0.ls[j], ls[j]));
+    let m = led_of(run, units, i).0.ls[j].acts.len() as int;
+    assert(crate::over::over_since(ls[j], m));
+    assert forall|n: int| m <= n < z.len() implies !is_rx(#[trigger] z[n]) && !live_act(z[n]) by {
+        assert(!is_rx(ls[j].acts[n]));
+    }
+}
+
+/// A view's acts are the first of the whole life's.
+#[verifier::spinoff_prover]
+proof fn lemma_acts_within(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ls: Seq<Life>, i: int, j: int)
+    requires
+        run_told(h, cfg, run, units, ls),
+        0 <= i <= units.len(),
+        0 <= j < led_of(run, units, i).0.ls.len(),
+    ensures
+        0 <= j < ls.len(),
+        led_of(run, units, i).0.ls[j].acts.len() <= ls[j].acts.len(),
+        forall|n: int| 0 <= n < led_of(run, units, i).0.ls[j].acts.len() ==> #[trigger] led_of(run, units, i).0.ls[j].acts[n] == ls[j].acts[n],
+{
+    hide(server_ok_run);
+    assert(server_ok_run(h, cfg, run, units) && run_ok(h, cfg, run, units) && lives_are(run, units, ls)) by {
+        reveal(run_told);
+    }
+    crate::received::lemma_lives_then(h, cfg, run, units, ls, i, j);
+    assert(life_grows(led_of(run, units, i).0.ls[j], ls[j]));
+}
+
+/// And what it adds takes nothing in.
+#[verifier::spinoff_prover]
+proof fn lemma_shut_deaf(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ls: Seq<Life>, i: int, c: ConnId, j: int)
+    requires
+        run_told(h, cfg, run, units, ls),
+        0 <= i < units.len(),
+        run[i].slots.contains_key(c),
+        run[i + 1].slots.contains_key(c),
+        !(run[i].slots[c].q.h3s.conn.v_phase_spec() is Open),
+        led_of(run, units, i).0.who.contains_key(c),
+        led_of(run, units, i).0.who[c] == j,
+        led_of(run, units, i + 1).0.who.contains_key(c),
+        led_of(run, units, i + 1).0.who[c] == j,
+        0 <= j < led_of(run, units, i + 1).0.ls.len(),
+        led_of(run, units, i).0.ls[j].acts.is_prefix_of(led_of(run, units, i + 1).0.ls[j].acts),
+    ensures
+        forall|n: int| led_of(run, units, i).0.ls[j].acts.len() <= n < led_of(run, units, i + 1).0.ls[j].acts.len() ==> !is_rx(
+            #[trigger] led_of(run, units, i + 1).0.ls[j].acts[n]) && !live_act(led_of(run, units, i + 1).0.ls[j].acts[n]),
+{
+    lemma_over_dead(h, cfg, run, units, ls, i, c, j);
+    lemma_acts_within(h, cfg, run, units, ls, i + 1, j);
+    let (a, b) = (led_of(run, units, i).0.ls[j].acts, led_of(run, units, i + 1).0.ls[j].acts);
+    let z = ls[j].acts;
     assert forall|n: int| a.len() <= n < b.len() implies !is_rx(#[trigger] b[n]) && !live_act(b[n]) by {
         assert(b[n] == z[n]);
-        assert(!is_rx(z[n]));
-    }
-    assert(!works_on(b, a.len() as int)) by {
-        if works_on(b, a.len() as int) {
-            let n = choose|n: int| a.len() <= n < b.len() && #[trigger] live_act(b[n]);
-            assert(!live_act(b[n]));
-        }
+        assert(!is_rx(z[n]) && !live_act(z[n]));
     }
 }
 
