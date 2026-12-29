@@ -139,6 +139,36 @@ pub open spec fn all_verdicts(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>)
     }
 }
 
+/// What `lemma_taken_ok` reads of a verdict.
+proof fn lemma_verdict_pkt(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, k: PacketKind, pn: u64, lost: Option<(SpecPathRtt, u64)>)
+    requires
+        verdict_ok(h, cfg, l, a, k, pn, lost),
+    ensures
+        find_pkt(pkts(h, a), k, pn) matches Some(x) && x.counts,
+{
+}
+
+/// A packet found after the first `i` acts is the one found after the first `m` (split from `lemma_taken_ok` for the rlimit).
+proof fn lemma_same_pkt(h: Seq<Ev>, a: Seq<Act>, i: int, m: int, k: PacketKind, pn: u64)
+    requires
+        0 <= i < m <= a.len(),
+        apart_all(pkts(h, a)),
+        find_pkt(pkts(h, a.take(i)), k, pn) is Some,
+    ensures
+        find_pkt(pkts(h, a.take(m)), k, pn) == find_pkt(pkts(h, a.take(i)), k, pn),
+        find_pkt(pkts(h, a.take(m)), k, pn) matches Some(y) && y.k == k && y.pn == pn,
+{
+    let (b, c) = (a.take(m), a.take(i));
+    let x = find_pkt(pkts(h, c), k, pn)->0;
+    crate::fated::lemma_find(pkts(h, c), k, pn);
+    let j = choose|j: int| 0 <= j < pkts(h, c).len() && #[trigger] pkts(h, c)[j] == x;
+    assert(c + b.skip(i) =~= b);
+    crate::judged_run::lemma_pkts_cat(h, c, b.skip(i));
+    assert(pkts(h, b)[j] == x);
+    lemma_apart_take(h, a, m);
+    lemma_found(pkts(h, b), j);
+}
+
 /// The controller takes a packet that left, counts, was decided, and waits; the window grows for none of a space discarded.
 #[verifier::spinoff_prover]
 proof fn lemma_taken_ok(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, m: int, k: PacketKind, pn: u64, grow: bool)
@@ -156,7 +186,7 @@ proof fn lemma_taken_ok(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, m: in
         to_count(h, cfg, l, a.take(m), k, pn, grow),
 {
     hide(discarded);
-    hide(tls);
+    hide(verdict_ok);
     reveal(to_count);
     reveal(crate::ruling::held);
     let b = a.take(m);
@@ -166,15 +196,9 @@ proof fn lemma_taken_ok(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, m: in
         choose|i: int| 0 <= i < b.len() && (#[trigger] b[i] matches Act::Lost { k: k2, pn: n, .. } && k2 == k && n == pn)
     };
     assert(a[i] == b[i]);
-    let c = a.take(i);
-    let x = find_pkt(pkts(h, c), k, pn)->0;
-    crate::fated::lemma_find(pkts(h, c), k, pn);
-    let j = choose|j: int| 0 <= j < pkts(h, c).len() && #[trigger] pkts(h, c)[j] == x;
-    assert(c + b.skip(i) =~= b);
-    crate::judged_run::lemma_pkts_cat(h, c, b.skip(i));
-    assert(pkts(h, b)[j] == x);
-    lemma_apart_take(h, a, m);
-    lemma_found(pkts(h, b), j);
+    assert(a[i] is Acked || a[i] is Lost);
+    lemma_verdict_pkt(h, cfg, l, a.take(i), k, pn, if a[i] is Acked { None } else { Some((a[i]->Lost_est, a[i]->Lost_mad)) });
+    lemma_same_pkt(h, a, i, m, k, pn);
 }
 
 pub proof fn lemma_over_settled(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>)
