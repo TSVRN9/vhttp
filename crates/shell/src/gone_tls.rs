@@ -9,6 +9,7 @@ use vstd::prelude::*;
 use crate::exact::*;
 use crate::gone::*;
 use crate::gone_kept::*;
+use crate::gone_kept::heard_at;
 use crate::gone_told::*;
 #[cfg(verus_keep_ghost)]
 use crate::gone_lift::lift_from;
@@ -702,7 +703,22 @@ proof fn lemma_unit_step(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, unit
     let (r0, r1) = lemma_unit_parts(h, run[m], units[m], run[m + 1], w, w1, c, j);
     lemma_has_acts(h, cfg, run, units, m, c, j);
     lemma_ender_whole(h, cfg, run, units, m, c, j);
-    lemma_put_prefix(f0, w1.ls[j].acts.skip(w.ls[j].acts.len() as int));
+    // A unit that ended the connection weaves recovery's acts in: the acts before stay in front.
+    assert(f0.is_prefix_of(whole_of(run, units, m + 1)[j])) by {
+        let xs = w1.ls[j].acts.skip(w.ls[j].acts.len() as int);
+        lemma_went_on(h, cfg, run, units, m);
+        crate::slept::lemma_went_grows(h, run[m], units[m], run[m + 1], w, w1);
+        assert(w.ls.len() <= w1.ls.len()) by {
+            reveal(grows);
+        }
+        reveal(whole_next);
+        assert(whole_of(run, units, m + 1) == whole_next(run[m], units[m], run[m + 1], w, w1, whole_of(run, units, m)));
+        if crate::lives::led(w1, j) {
+            crate::woven::lemma_one_strip(run[m], units[m], run[m + 1], crate::wrote::leader(w1, j), f0, xs);
+        } else {
+            lemma_put_prefix(f0, xs);
+        }
+    }
     assert(w1.ls[j].acts =~= w.ls[j].acts + (r0 + r1));
     assert forall|v: int| 0 <= v < r1.len() implies !((#[trigger] r1[v]) is Opened) by {
         assert(is_said(r1[v]));

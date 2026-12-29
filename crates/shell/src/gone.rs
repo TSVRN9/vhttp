@@ -112,7 +112,7 @@ pub open spec fn state_told(h: Seq<Ev>, now: u64, x: Else, c: SpecConn) -> bool 
     &&& ph is Closing && !closed_sent(c) ==> x.held || (c.lc.lc.deadline_spec() matches Some(t) && (now < t || t == u64::MAX))
     &&& ph is Draining ==> peer_end(c) || token_end(h, c)
     &&& ph is Closed ==> over_told(h, now, x, c)
-    &&& x.till matches Some(d) ==> kept_till(now, x, c, d)
+    &&& x.till matches Some(d) ==> kept_till(h, now, x, c, d)
     &&& x.mute matches Some(n) ==> !(ph is Open) && !(ph is Closing) && c.out_log.len() == n
 }
 

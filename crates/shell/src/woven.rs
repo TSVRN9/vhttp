@@ -538,7 +538,7 @@ pub proof fn lemma_woven_strip(r: LdRun, addrs: Map<PathId, Addr>, tx: bool, o: 
     assert(join(a, run_acts(r, addrs, i, j)).take(b.len() as int) =~= a.take(b.len() as int));
 }
 
-proof fn lemma_one_strip(old: SpecServer, u: Unit, new: SpecServer, c: ConnId, b: Seq<Act>, xs: Seq<Act>)
+pub proof fn lemma_one_strip(old: SpecServer, u: Unit, new: SpecServer, c: ConnId, b: Seq<Act>, xs: Seq<Act>)
     ensures
         strip(whole_one(old, u, new, c, b, xs)) == strip(b) + strip(xs),
         starts(b) ==> starts(whole_one(old, u, new, c, b, xs)),

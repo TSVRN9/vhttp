@@ -65,7 +65,7 @@ pub proof fn lemma_why_told(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, u
     }
     let q = run[i].slots[c].q.h3s.conn;
     let x = since_to(run, units, i, c, Some(end_of(run, m, c)), None);
-    assert(kept_till(run[i].last_now, x, q, end_of(run, m, c))) by {
+    assert(kept_till(run[i].hist, run[i].last_now, x, q, end_of(run, m, c))) by {
         reveal(state_told);
     }
     crate::taken::lemma_prefix(h, cfg, run, units, i);
