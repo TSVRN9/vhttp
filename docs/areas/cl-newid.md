@@ -103,12 +103,21 @@ a redraw that is not yet drawn. The last holds only inside a turn.
    gives that a datagram with a packet (`rx_of_kp(..).0.packets.len() > 0`) leaves `v_due`. A pump takes no frame.
 3. shell, done: `redue::lemma_due`: at every view of a run, an open connection short of an ID has its redraw due, or a timer unit refused its
    draw and no datagram with a packet has reached it since. No turn information is used.
-4. Left: (a) at a clock read no connection is left due, but where `serve_again` skipped it: `server.rs` already ensures that
-   (`!part_fresh(again_of(pool), route)` when it skips, `ready` when it runs); it is to be carried into what `uses_rest` reads of a turn,
-   and the part that is not fresh split into a drawn ID (a repeat, `drawn::slots_drawn`) and a client's. (b) `redue::refused` and `redue::heard`
-   said over the history and the life's acts, as `id_draw_repeated` and `last_heard` are. (c) The narrowing in `uses_rest`.
+4. Left, and what the reading of it showed (2026-12-29 12:35 UTC). The narrowing to make first: with a refused and unheard connection shown to
+   owe nothing, `uses_rest` asks `NewId` only of one whose redraw is due at the clock read (the skip case, the client's ID in it). No turn fact
+   is needed for that. It needs two things that are not there:
+   - *heard by the acts.* An `Act::Opened` comes from the connection's log (`exact::heard_next`), in a datagram's unit or a pump that refeeds
+     the stash; `redue::heard` reads the datagram's packets. So quic/quictls are to say "a longer `rx_log` leaves a short connection due", and
+     `heard` is to be said over the log.
+   - *the draw by the history.* `id_draw_repeated` wants the clashing ID drawn in an earlier turn or elsewhere in the same pool. An ID issued
+     earlier in the same turn from the work's pool is neither: at unit level nothing says a datagram's unit issued none (the step relation lets
+     it). Either `conn_step_on_datagram` says `local_cids` issues none (true of the code now, one more chain through quictls), or the excuse is
+     taken only for a clash with an ID issued before the turn or in the timer's own input.
+   Then, apart: the case that stays (due at a clock read) split into a drawn ID and a client's, with `serve_again`'s ensures.
 
-State 2026-12-29 12:23 UTC: `lives_asleep_rest` is not narrowed yet. No Ready until (a) to (c) are done.
+State: `lives_asleep_rest` is not narrowed, so no Ready. All pushed work: seed 0 of the changed modules and their users; `cargo test` 164 ok;
+seeds 1-4, `proof_callers` (`redue::lemma_due` has no caller yet) and the other gates not run. Stopped here for the coordinator: carry on with
+the two items above (several hours), or hand over the server change as it stands.
 
 So `NewId` is in the narrowed premise's excuses and not in `master::lifted`, which reads the acts alone and cannot say "no redraw armed".
 
