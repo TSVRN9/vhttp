@@ -1597,8 +1597,8 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
             ..v0
         };
         let ghost g1 = g;
-        self.set_slot(c, Some(g), Tracked(b));
         self.v = Ghost(z);
+        self.set_slot(c, Some(g), Tracked(b));
         proof {
             assert(self.slots@ =~= a.slots@.update(c as int, Some(g1)));
             self.lemma_drain_finish(a, slot, g0, g1, vs);
