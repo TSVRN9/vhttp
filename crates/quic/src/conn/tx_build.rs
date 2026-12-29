@@ -582,7 +582,7 @@ impl Connection {
                 &&& b.peer_used == a.peer_used
                 &&& b.dcids == a.dcids
                 &&& b.budget == a.budget
-                &&& b.amp_trace == a.amp_trace + crate::api_spec::path_heard::owed_evs(a, padded, now)
+                &&& b.amp_trace == a.amp_trace + crate::api_spec::path_heard::owed_evs(a, padded, now, old(self).chal_pto_spec(q))
                 &&& b.responses.len() == 0
                 &&& b.responses_taken == a.responses_taken + a.responses
                 &&& a.owed ==> b.challenge is Some && b.challenge.unwrap().2 == padded
@@ -599,6 +599,8 @@ impl Connection {
         proof {
             Connection::lemma_parts_facts(s0);
         }
+        // §8.2.4: by the round trips held as the challenge goes out.
+        let pto = self.chal_pto(q);
         let mut fs = Connection::take_responses(&mut self.paths, q, Tracked(bud));
         let ghost v1 = frames_view(fs@);
         let ghost p1 = self.paths;
@@ -607,7 +609,7 @@ impl Connection {
                 reveal(kept);
             }
         }
-        if let Some(y) = self.paths.take_challenge(q, padded, now) {
+        if let Some(y) = self.paths.take_challenge(q, padded, now, pto) {
             let f = Frame::PathChallenge(y);
             let ghost g = f@;
             fs.push(f);
@@ -619,32 +621,37 @@ impl Connection {
         proof {
             assert(frames_view(fs@) =~= path_frames_of(s0.paths.path(q)));
             let a0 = s0.paths.path(q);
-            assert(self.paths.path(q).amp_trace =~= a0.amp_trace + crate::api_spec::path_heard::owed_evs(a0, padded, now));
+            assert(self.paths.path(q).amp_trace =~= a0.amp_trace + crate::api_spec::path_heard::owed_evs(a0, padded, now, pto));
             lemma_kept_steps(s0.paths, p1, self.paths, q);
             lemma_kept_chals(s0.paths, self.paths, q);
             assert(self.paths.ids() == s0.paths.ids() && self.paths.retired_spec() == s0.paths.retired_spec()) by {
                 reveal(kept);
             }
-            crate::api_spec::path_heard::lemma_owed_unsent(a0.amp_trace, a0, padded, now);
+            crate::api_spec::path_heard::lemma_owed_unsent(a0.amp_trace, a0, padded, now, pto);
             self.lemma_path_edit(s0, q);
             assert(self.paths.has(self.hs_path)) by {
                 reveal(kept);
             }
             Connection::paths_edit_preserves_wf_parts(s0, *self);
+            super::hist::lemma_proof_on(s0.paths, self.paths, q, crate::api_spec::path_heard::owed_evs(a0, padded, now, pto), s0.hs_path);
             self.lemma_dcids_same(s0, q);
-            self.lemma_path_timers(s0, q, now);
+            self.lemma_path_timers(s0, q, now, pto);
         }
         fs
     }
 
     /// `take_path_frames`'s timers: only path `q`'s challenge moved, to `now` (split from
     /// `take_path_frames` for the rlimit).
-    pub(super) proof fn lemma_path_timers(&self, s0: Connection, q: PathId, now: u64)
+    pub(super) proof fn lemma_path_timers(&self, s0: Connection, q: PathId, now: u64, pto: u64)
         requires
             *self == (Connection { paths: self.paths, ..s0 }),
             kept(s0.paths, self.paths, q),
             s0.paths.has(q),
-            s0.paths.path(q).owed ==> self.paths.path(q).challenge is Some && self.paths.path(q).challenge.unwrap().1 == now,
+            pto > 0,
+            s0.paths.path(q).owed ==> self.paths.path(q).challenge is Some && self.paths.path(q).challenge.unwrap().1 == crate::lifecycle::spec_sat_add(
+                now,
+                crate::lifecycle::spec_sat3(pto),
+            ),
             !s0.paths.path(q).owed ==> self.paths.path(q).challenge == s0.paths.path(q).challenge && self.paths.path(q).owed == s0.paths.path(q).owed,
             self.paths.path(q).state == s0.paths.path(q).state,
             self.paths.path(q).budget == s0.paths.path(q).budget,
@@ -660,7 +667,7 @@ impl Connection {
         self.lemma_blocked_less(s0);
         assert forall|r: PathId|
             #[trigger] self.paths.has(r) && timed(self.paths.path(r)) implies s0.paths.has(r) && (self.paths.path(r).challenge
-                == s0.paths.path(r).challenge && timed(s0.paths.path(r)) || now <= self.paths.path(r).challenge.unwrap().1) by {
+                == s0.paths.path(r).challenge && timed(s0.paths.path(r)) || now < self.paths.path(r).challenge.unwrap().1 || self.paths.path(r).challenge.unwrap().1 == u64::MAX) by {
             if r != q {
                 assert(self.paths.path(r) == s0.paths.path(r));
             }
@@ -965,7 +972,7 @@ impl Connection {
             s0.paths.has(q),
             s0.paths.path(q).responses.len() > 0,
             *self == (Connection { paths: self.paths, ..s0 }),
-            self.paths.path(q).amp_trace == s0.paths.path(q).amp_trace + crate::api_spec::path_heard::owed_evs(s0.paths.path(q), padded, now),
+            self.paths.path(q).amp_trace == s0.paths.path(q).amp_trace + crate::api_spec::path_heard::owed_evs(s0.paths.path(q), padded, now, s0.chal_pto_spec(q)),
         ensures
             self.slack(q),
     {
@@ -980,7 +987,7 @@ impl Connection {
             s0.wf(),
             s0.paths.has(q),
             *self == (Connection { paths: self.paths, ..s0 }),
-            self.paths.path(q).amp_trace == s0.paths.path(q).amp_trace + crate::api_spec::path_heard::owed_evs(s0.paths.path(q), padded, now),
+            self.paths.path(q).amp_trace == s0.paths.path(q).amp_trace + crate::api_spec::path_heard::owed_evs(s0.paths.path(q), padded, now, s0.chal_pto_spec(q)),
             d.packets == seq![w],
             w.frames == path_frames_of(s0.paths.path(q)),
         ensures
@@ -1002,7 +1009,7 @@ impl Connection {
         requires
             s0.paths.has(d.path),
             kept(s0.paths, s1.paths, d.path),
-            s1.paths.path(d.path).amp_trace == s0.paths.path(d.path).amp_trace + crate::api_spec::path_heard::owed_evs(s0.paths.path(d.path), padded, now),
+            s1.paths.path(d.path).amp_trace == s0.paths.path(d.path).amp_trace + crate::api_spec::path_heard::owed_evs(s0.paths.path(d.path), padded, now, s0.chal_pto_spec(d.path)),
             self.paths_charged(s1, d.path, out_datagram_len(d)),
             s0.paths.path(d.path).responses.len() > 0 || s0.paths.path(d.path).owed,
             padded == (out_datagram_len(d) == 1200),
@@ -1011,7 +1018,7 @@ impl Connection {
         ensures
             crate::api_spec::path_heard::paths_sent(s0.paths, self.paths, Some(d), now),
     {
-        crate::api_spec::path_heard::lemma_sent_owed(s0.paths, s1.paths, self.paths, d, padded, now);
+        crate::api_spec::path_heard::lemma_sent_owed(s0.paths, s1.paths, self.paths, d, padded, now, s0.chal_pto_spec(d.path));
     }
 
     /// The path datagram `d`, one final 1-RTT packet of PATH frames, sent: its number taken, its record made (RFC 9002
@@ -3500,7 +3507,7 @@ impl Connection {
         reveal(Connection::tx_frame);
         if !(c.lc.phase_spec() is Closed) {
             assert(c.pto_spec() == o.pto_spec());
-            assert forall|q: PathId| #[trigger] c.paths.has(q) && timed(c.paths.path(q)) implies n < expiry(c.paths.path(q), c.pto_spec()) by {
+            assert forall|q: PathId| #[trigger] c.paths.has(q) && timed(c.paths.path(q)) implies n < expiry(c.paths.path(q)) by {
                 assert(c.paths.path(q).challenge == o.paths.path(q).challenge);
                 assert(o.paths.has(q) && timed(o.paths.path(q)));
             }

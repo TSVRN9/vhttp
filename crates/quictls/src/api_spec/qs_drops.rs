@@ -519,6 +519,7 @@ pub proof fn lemma_whole_by(o: SpecQuicServer, d: Seq<u8>, now: u64)
 }
 
 /// The pass from `o` to `m`, seen from `n`, later: the log only grew, and nothing reopened.
+#[verifier::spinoff_prover]
 pub proof fn lemma_drops_seen(o: SpecQuicServer, m: SpecQuicServer, n: SpecQuicServer, d: Seq<u8>, path: PathId, now: u64, took: Seq<bool>)
     requires
         rx_logged(o, m, d),

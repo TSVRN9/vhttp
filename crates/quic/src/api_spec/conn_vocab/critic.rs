@@ -25,6 +25,36 @@ pub proof fn lemma_poll_closes_silently_rejects(old: SpecConn, new: SpecConn, no
 {
 }
 
+/// A timer spends the last unused ID on some other path, or takes the ID from the last validated path `b`, and then reverts to the older
+/// `a`, none being unused now (RFC 9000 §9.3.2: "an endpoint MUST revert to using the last validated peer address").
+pub proof fn lemma_reverts_past_the_last_rejects(old: SpecConn, new: SpecConn, now: u64, rand: Seq<u8>, a: PathId, b: PathId)
+    requires
+        old.paths.paths.active_spec() != a,
+        new.paths.paths.active_spec() == a && a != b,
+        new.paths.paths.hist_spec() == seq![a, b],
+        crate::api_spec::p10a::usable(new.paths.paths, b),
+        old.paths.paths.path(b).dcid is Some || !crate::api_spec::p10a::all_used(old.cids.peer_cids.entries()),
+    ensures
+        !conn_step_on_timeout(old, new, now, rand),
+{
+    super::unfold::lemma_unfold_v_timed_out(new, old, now);
+    crate::api_spec::p10a::lemma_fallback_home_rejects(new.paths.paths, old.paths.paths, old.cids.peer_cids.entries(), a, b);
+}
+
+/// The same server closes instead, before any deadline.
+pub proof fn lemma_spends_the_last_id_and_closes_rejects(old: SpecConn, new: SpecConn, now: u64, rand: Seq<u8>, b: PathId)
+    requires
+        !(old.v_phase_spec() is Closed),
+        new.v_phase_spec() is Closed,
+        !old.v_deadline_passed(new.v_now_spec()),
+        new.paths.paths.has(b) && crate::path::usable(new.paths.paths.path(b)),
+        old.paths.paths.path(b).dcid is Some || !crate::api_spec::p10a::all_used(old.cids.peer_cids.entries()),
+    ensures
+        !conn_step_on_timeout(old, new, now, rand),
+{
+    super::unfold::lemma_unfold_v_timed_out(new, old, now);
+}
+
 /// A poll that returns a datagram of no packets: nothing on the wire, and nothing the log could say of it (docs/rca/2026-12-24-logged-not-sent.md).
 pub proof fn lemma_poll_empty_dgram_rejects(old: SpecConn, new: SpecConn, now: u64, d: SpecOutDatagram)
     requires

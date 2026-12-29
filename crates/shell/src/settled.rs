@@ -245,7 +245,7 @@ pub open spec fn wakes(q: SpecQuicServer, a: Ask) -> bool {
     &&& !(ph is Closed) ==> {
         &&& in_time(a, qs_kp_deadline(q))
         &&& forall|p: PathId| #[trigger]
-            c.paths.paths.has(p) && timed(c.paths.paths.path(p)) ==> in_time(a, Some(expiry(c.paths.paths.path(p), c.v_pto_spec())))
+            c.paths.paths.has(p) && timed(c.paths.paths.path(p)) ==> in_time(a, Some(expiry(c.paths.paths.path(p))))
     }
 }
 

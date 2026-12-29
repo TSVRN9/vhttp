@@ -55,7 +55,7 @@ pub open spec fn close_logged(c: SpecConn) -> bool {
 #[verifier::opaque]
 pub open spec fn conn_shut(a: SpecConn, b: SpecConn, now: u64) -> bool {
     &&& shut_went(a.v_phase_spec(), a.lc.lc.deadline_spec(), a.now, a.v_pto_spec(), b.v_phase_spec(), b.lc.lc.deadline_spec(), b.now, b.v_pto_spec())
-    &&& a.v_phase_spec() is Open ==> shut_now(a.v_phase_spec(), b.v_phase_spec(), b.lc.lc.deadline_spec(), clamped(now, a.now), b.v_pto_spec())
+    &&& a.v_phase_spec() is Open ==> shut_now(a.v_phase_spec(), a.lc.lc.deadline_spec(), b.v_phase_spec(), b.lc.lc.deadline_spec(), clamped(now, a.now), b.v_pto_spec())
     // The clock is never ahead of the calls' times.
     &&& !(b.v_phase_spec() is Closed) ==> b.now <= clamped(now, a.now)
     &&& close_logged(a) ==> close_logged(b)
