@@ -241,7 +241,7 @@ proof fn lemma_valid_lawful(h: Seq<Ev>, s: SpecServer, w: World, c: ConnId)
         let t = tr(q.h3s.conn.paths.paths, p);
         reveal(trs_lawful);
         assert(amp_ok(tr(q.h3s.conn.paths.paths, p)) && run_may(tr(q.h3s.conn.paths.paths, p)));
-        lemma_path_valid(h, w.owner, j, s.hist.len() as int, w.ls[j].acts, q, m, p, t);
+        lemma_path_valid(h, w.owner, j, s.hist.len() as int, w.ls[j].acts, q, m, p);
     }
 }
 

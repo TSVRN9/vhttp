@@ -359,3 +359,17 @@ phase-cl-recpaths3: phase-cl-recpaths-joint bf38ed259 and phase-cl-recpaths5 cc5
 | `dg_left`: no answer lost, the earlier packets keep `current_path`, `road_view`'s failed arm | `rtts_step` | recpaths3 |
 | `lasting_views` (step 6's `all_lasting` at each view) | `paths_run`, `told_views`, `lemma_rtts_step` (of the new-path datagram) | lastviews (proved there, not merged here) |
 | `cut_seen`'s `app_closing` conjunct | `gone_paths_took` | recpaths5 |
+
+## Merge of cl-pathact (adce03942) into cl-recpaths-dgleft: WIP, not Ready
+
+Exec code and specs of both merge. `shell/paths_agree`, `paths_fated`, `paths_resp` do not verify: `master::answered_in` is now opaque and counts
+an answer only of the newest challenge or the `MAX_PAST` before it. The way, not yet written:
+
+- A lemma `answered_in(a.push(x)) <==> answered_in(a) || (some d: answered_by(x, d) && answer_counts(h, a, to, d))` (reveal, `take`). It closes the
+  sites of `paths_agree` (x is a cut of no frames), `paths_fated` (frame n is no PATH_RESPONSE) and `paths_resp::lemma_cut_grew`.
+- `paths_resp::lemma_cut_valid` then says `answer_counts(h, q, to, y)` where it said `asked_to(h, q, y, to)`.
+- So `frame_agree` needs one more conjunct: of a path not validated, what it `takes` counts
+  (`takes(pa.path(p), d) ==> answer_counts(h, a, m[p], d@, false)`). Established in `paths_agree::lemma_view_agree` from `asks::asks_told`
+  (the sends are `asked_data` of the trace, in order) and a new pub lemma of `quic::api_spec::chals_by` beside `lemma_first_answer`: a path not
+  validated takes only the last `MAX_PAST + 1` of `asked_data` (`past_tail` there says it of `val_run`). Kept by frames (`chal_same`), and
+  trivial for a new path (`paths_fresh`), which has no challenge.
