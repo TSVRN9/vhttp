@@ -199,7 +199,7 @@ pub open spec fn is_turning(x: Act) -> bool {
     x is Tick || x is Opened || x is Sent
 }
 
-/// Of an `Acked` of a client that does not stay, what is not proved: its space is in use, and the last packet opened acknowledged it.
+/// Of an `Acked` of a client that does not stay, what is not proved (carryover mm-rec-paths): its space is in use, and the last packet opened acknowledged it.
 /// That it left, counts and was not decided before is `decided_once`'s.
 pub open spec fn acked_rest(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, k: PacketKind, pn: u64) -> bool {
     find_pkt(pkts(h, a), k, pn) matches Some(y) ==> !discarded(h, cfg, l, a, k) && fated(h, cfg, l, a, y) == Some(false)

@@ -2157,9 +2157,9 @@ pub(super) proof fn lemma_step_on_peer_params(old: Connection, new: Connection, 
     lemma_bridge_close_spec();
     lemma_bridge_client_scid_spec();
     lemma_bridge_peer_tp_known_spec();
-    lemma_bridge_peer_mad_spec();
     lemma_bridge_streams_known_spec();
     lemma_bridge_closes();
+    lemma_bridge_peer_mad_spec();
     lemma_bridge_tp_by();
     lemma_bridge_crypto_kept_base();
     lemma_bridge_crypto_end_spec();
