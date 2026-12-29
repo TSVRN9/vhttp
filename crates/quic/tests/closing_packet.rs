@@ -165,7 +165,7 @@ fn late_held_close(app: bool, code: u64) -> (u64, u64, u64) {
         frames: vec![Frame::Crypto { offset: 0, data: vec![1; 100] }],
     };
     let mut c = Connection::accept_b(&first(), 1200, 0, 0, &rnd(1), &ltp(), Tracked::assume_new()).unwrap();
-    c.on_datagram_b(0, 1200, vec![first()], None, 0, &rnd(1), Tracked::assume_new());
+    c.on_datagram_b(0, 1200, vec![first()], None, 0, &rnd(1), true, Tracked::assume_new());
     c.crypto_write_b(PacketKind::Initial, &[2; 90], Tracked::assume_new());
     c.crypto_write_b(PacketKind::Handshake, &[2; 4000], Tracked::assume_new());
     assert!(!sent(&mut c, 0).is_empty());
@@ -174,7 +174,7 @@ fn late_held_close(app: bool, code: u64) -> (u64, u64, u64) {
     let end = c.next_timeout().unwrap();
     let late = end - 100_000;
     let ping = PlainPacket { kind: PacketKind::Initial, dcid: S1.to_vec(), scid: C1.to_vec(), token: vec![], pn: 1, frames: vec![Frame::Ping] };
-    c.on_datagram_b(0, 1200, vec![ping], None, late, &rnd(2), Tracked::assume_new());
+    c.on_datagram_b(0, 1200, vec![ping], None, late, &rnd(2), true, Tracked::assume_new());
     assert!(!closes(&sent(&mut c, late)).is_empty());
     (end, late, c.next_timeout().unwrap())
 }
