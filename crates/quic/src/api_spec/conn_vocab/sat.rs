@@ -277,6 +277,8 @@ proof fn lemma_sat_held(z: SpecConn)
         z.rx_log.len() > 0 ==> !(z.rx_log[0].p.kind is Handshake),
         z.paths.paths.ids() == seq![0u64],
         z.hs.hs_path == 0,
+        z.out_log.len() == 0 || z.out_log == seq![sat_ping()],
+        z.v_phase_spec() is Closing ==> z.live.live_i || z.live.complete,
     ensures
         crate::api_spec::held::hs_logged(z),
         crate::api_spec::held::one_path(z),
@@ -285,6 +287,11 @@ proof fn lemma_sat_held(z: SpecConn)
     reveal(crate::api_spec::held::hs_logged);
     reveal(crate::api_spec::held::one_path);
     assert(z.paths.paths.ids()[0] == 0u64);
+    assert(!crate::api_spec::held::has_close(z.out_log)) by {
+        if z.out_log == seq![sat_ping()] {
+            assert(sat_ping().packets.len() == 1);
+        }
+    }
 }
 
 /// Nor is a number passed over.
