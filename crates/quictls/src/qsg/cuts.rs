@@ -623,6 +623,19 @@ pub proof fn lemma_receive_cut(old: SpecQuicServer, d: Seq<u8>, path: PathId, no
     super::unheard::lemma_call_led(old, new, now);
 }
 
+/// A call that ends a connection leaves it a history of loss recovery that RFC 9002 allows.
+pub proof fn lemma_call_ld_ok(old: SpecQuicServer, new: SpecQuicServer, t: u64)
+    requires
+        crate::shut::call_at(old, new, t),
+        old.h3s.conn.v_phase_spec() is Open,
+        !(new.h3s.conn.v_phase_spec() is Open),
+    ensures
+        quic::conn::conn_ld_ok(old.h3s.conn),
+        quic::conn::conn_ld_ok(new.h3s.conn),
+{
+    super::unheard::lemma_call_led(old, new, t);
+}
+
 /// Every call that ends a connection.
 pub proof fn lemma_ended_by(old: SpecQuicServer, new: SpecQuicServer, t: u64)
     requires

@@ -8,6 +8,10 @@ use vstd::prelude::*;
 use crate::decided::{agrees, all_judged};
 use crate::exact::*;
 #[cfg(verus_keep_ghost)]
+use crate::lives::{led, world_ok, World};
+#[cfg(verus_keep_ghost)]
+use crate::wrote::leader;
+#[cfg(verus_keep_ghost)]
 use crate::theorem::delivered;
 use crate::heard::*;
 use crate::home::*;
@@ -40,15 +44,20 @@ use quic::api_spec::ld_run::LdRun;
 use quic::datagram::PathId;
 use quic::route::ConnId;
 #[cfg(verus_keep_ghost)]
-use quictls::qsg::cuts::lemma_receive_cut;
+use quictls::qsg::cuts::{lemma_call_ld_ok, lemma_receive_cut};
 #[cfg(verus_keep_ghost)]
-use quictls::qsg::recs::{lemma_on_grew, lemma_recs_receive};
+use quictls::qsg::recs::{lemma_on_grew, lemma_recs_receive, lemma_recs_reset};
 #[cfg(verus_keep_ghost)]
 use quictls::qsg::went::{lemma_went_receive, lone};
 #[cfg(verus_keep_ghost)]
 use quictls::api_spec::qs_held::log_ext;
 #[cfg(verus_keep_ghost)]
 use quictls::api_spec::qs_view::*;
+#[cfg(verus_keep_ghost)]
+use quictls::api::qs_reset_step;
+#[cfg(verus_keep_ghost)]
+use quictls::shut::call_at;
+use quic::route::SpecRoute;
 #[cfg(verus_keep_ghost)]
 use quictls::api_spec::qs_step::receive_step;
 use quic::h3s_event::AppEvent;
@@ -80,19 +89,7 @@ pub proof fn lemma_before_kept(n: LdRun, o: LdRun, z: PathId)
     assert forall|i: int| 0 <= i < k implies #[trigger] o.steps[i] == n.steps[i] by {
         assert(n.steps.subrange(0, k)[i] == n.steps[i]);
     }
-    assert(ld_ok(o)) by {
-        reveal(ld_ok);
-        assert forall|i: int| 0 <= i < k implies quic::api_spec::ld_run::ready(o.steps.take(i), (#[trigger] o.steps[i]).act)
-            && quic::api_spec::ld_run::ld_step(o.at(i), o.steps[i].act, o.steps[i].to) && quic::api_spec::ld_run::ld_fit(o.steps[i].to) by {
-            assert(o.steps.take(i) =~= n.steps.take(i));
-            assert(o.steps[i] == n.steps[i]);
-            assert(o.at(i) == n.at(i)) by {
-                if i > 0 {
-                    assert(o.steps[i - 1] == n.steps[i - 1]);
-                }
-            }
-        }
-    }
+    lemma_before_ok(n, o);
     assert(homed(o, z)) by {
         reveal(homed);
         assert forall|i: int| 0 <= i < k implies homely((#[trigger] o.steps[i]).act, z) by {
@@ -282,6 +279,182 @@ pub proof fn lemma_cut_there(old: SpecServer, c: ConnId, d: Seq<u8>, from: Addr,
     let s0 = sents(e.steps);
     assert(s0.take(s0.len() as int) =~= s0);
     assert(sents(z.steps).take(s0.len() as int) =~= sents(z.steps));
+}
+
+/// The unit is the datagram that ended the connection of life `j`, and there is a history before the packet that did: the life is woven
+/// by it (`woven::whole_one`).
+pub open spec fn cuts_here(old: SpecServer, u: Unit, new: SpecServer, w2: World, j: int) -> bool {
+    &&& led(w2, j)
+    &&& u is Datagram && ending_unit(old, new, leader(w2, j))
+    &&& cut_there(old, u->Datagram_now, new, leader(w2, j))
+}
+
+/// A datagram that ends a connection sends nothing on it: recovery's history goes on from the one before, and its paths stay.
+proof fn lemma_dgram_ended(old: SpecServer, u: Unit, new: SpecServer, c: ConnId)
+    requires
+        unit_ok(old, u, new),
+        u is Datagram,
+        ending_unit(old, new, c),
+    ensures
+        new.slots.contains_key(c),
+        ld_ok(new.slots[c].q.h3s.conn.ld),
+        new.slots[c].q.h3s.conn.ld.grew(old.slots[c].q.h3s.conn.ld),
+        sents(new.slots[c].q.h3s.conn.ld.steps) == sents(old.slots[c].q.h3s.conn.ld.steps),
+        addrs_grew(old.slots[c].addrs, new.slots[c].addrs),
+{
+    let (d, from, now, rnd) = (u->Datagram_d, u->Datagram_from, u->Datagram_now, u->Datagram_rnd);
+    let p = old.slots[c].q;
+    assert(dispatch_ok(old, d, from, now, rnd, new));
+    assert(new.slots.contains_key(c) && new.slots[c] != old.slots[c] ==> {
+        ||| delivered(old, c, d, from, now, rnd, new)
+        ||| exists|ev: Seq<AppEvent>| #[trigger] qs_reset_step(p, d.subrange(d.len() - 16, d.len() as int), now, new.slots[c].q, ev)
+            && new.slots[c].addrs == old.slots[c].addrs
+    }) by {
+        match shell_route(old, d, from) {
+            SpecRoute::NewInitial => {
+                assert(initial_ok(old, d, from, now, rnd, new));
+            },
+            _ => {},
+        }
+    }
+    assert(new.slots.contains_key(c) && new.slots[c] != old.slots[c]);
+    let q = new.slots[c].q;
+    if delivered(old, c, d, from, now, rnd, new) {
+        let (path, ev) = choose|path: PathId, ev: Seq<AppEvent>|
+            path_of(old.slots[c], from, path, new.slots[c]) && #[trigger] receive_step(p, d, path, now, rnd, q, ev);
+        assert(call_at(p, q, now));
+        lemma_call_ld_ok(p, q, now);
+        assert(p.h3s.conn.rs is Some && ld_ok(q.h3s.conn.ld)) by {
+            reveal(quic::conn::conn_ld_ok);
+        }
+        lemma_recs_receive(p, d, path, now, rnd, q, ev);
+    } else {
+        let tail = d.subrange(d.len() - 16, d.len() as int);
+        let ev = choose|ev: Seq<AppEvent>| #[trigger] qs_reset_step(p, tail, now, q, ev) && new.slots[c].addrs == old.slots[c].addrs;
+        assert(call_at(p, q, now));
+        lemma_call_ld_ok(p, q, now);
+        assert(ld_ok(q.h3s.conn.ld)) by {
+            reveal(quic::conn::conn_ld_ok);
+        }
+        lemma_recs_reset(p, tail, now, q, ev);
+    }
+    lemma_on_grew(p.h3s.conn, q.h3s.conn);
+}
+
+/// Of such a life: it was there, and it is woven by a history that goes on from the connection's and sends nothing.
+pub proof fn lemma_cuts_shape(h: Seq<Ev>, old: SpecServer, u: Unit, new: SpecServer, w: World, w2: World, fs: Seq<Seq<Act>>, j: int)
+    requires
+        unit_at(h, old, u, new, w, w2),
+        0 <= j < w2.ls.len(),
+        cuts_here(old, u, new, w2, j),
+    ensures
+        ({
+            let c = leader(w2, j);
+            let e = old.slots[c].q.h3s.conn.ld;
+            let z = cut_ld(old, u->Datagram_now, new, c);
+            &&& j < w.ls.len() && w.who.contains_key(c) && w.who[c] == j
+            &&& old.slots.contains_key(c) && new.slots.contains_key(c)
+            &&& ld_ok(z) && z.grew(e) && e.steps.len() <= z.steps.len()
+            &&& sents(z.steps) == sents(e.steps)
+            &&& sents(z.steps.take(e.steps.len() as int)) == sents(z.steps)
+            &&& addrs_grew(old.slots[c].addrs, new.slots[c].addrs)
+            &&& whole_next(old, u, new, w, w2, fs)[j] == woven(z, new.slots[c].addrs, false, e.steps.len() as int, fs[j],
+                w2.ls[j].acts.skip(w.ls[j].acts.len() as int))
+        }),
+{
+    let c = leader(w2, j);
+    let now = u->Datagram_now;
+    assert(w2.who.contains_key(c) && w2.who[c] == j);
+    reveal(unit_at);
+    assert(old.slots.dom().contains(c));
+    assert(w.who.contains_key(c) && w.who[c] == j) by {
+        if !w.who.contains_key(c) {
+            assert(!old.slots.dom().contains(c));
+        }
+    }
+    lemma_dgram_ended(old, u, new, c);
+    let (e, r) = (old.slots[c].q.h3s.conn.ld, new.slots[c].q.h3s.conn.ld);
+    let z = cut_ld(old, now, new, c);
+    assert(cut_history(old, now, new, c, z));
+    let k = choose|k: int| #[trigger] cut_before(old, now, new, c, k, z);
+    lemma_cut_grew(e, r, new.slots[c].q.log, old.slots[c].q.log.len(), clamped(now, old.slots[c].q.h3s.conn.now), k, z);
+    lemma_before_ok(r, z);
+    lemma_sents_between(e, z, r);
+    lemma_steps_kept(e, z, r);
+    reveal(whole_next);
+}
+
+/// ... and where the unit's weave begins (`judged_run::starts_at`).
+pub proof fn lemma_cut_starts(h: Seq<Ev>, old: SpecServer, u: Unit, new: SpecServer, w: World, w2: World, fs: Seq<Seq<Act>>, j: int)
+    requires
+        unit_at(h, old, u, new, w, w2),
+        judged_at(h, old, w, fs),
+        wholes(w.ls, fs),
+        0 <= j < w2.ls.len(),
+        cuts_here(old, u, new, w2, j),
+    ensures
+        ({
+            let c = leader(w2, j);
+            let o = old.slots[c].q.h3s.conn.ld.steps.len() as int;
+            &&& j < w.ls.len()
+            &&& starts_at(h, cut_ld(old, u->Datagram_now, new, c), false, o, fs[j], w2.ls[j].acts.skip(w.ls[j].acts.len() as int),
+                new.slots[c].addrs)
+        }),
+{
+    let c = leader(w2, j);
+    lemma_cuts_shape(h, old, u, new, w, w2, fs, j);
+    let e = old.slots[c].q.h3s.conn.ld;
+    let z = cut_ld(old, u->Datagram_now, new, c);
+    let a = w.ls[j].acts;
+    lemma_unit_acts(h, old, u, new, w, w2, j);
+    assert(old.slots[c].q.h3s.conn.v_phase_spec() is Open);
+    assert(world_ok(old, w) && recs_told(old, w) && old.hist.is_prefix_of(h)) by {
+        reveal(unit_at);
+        assert(old.hist.is_prefix_of(h)) by {
+            assert(new.hist.take(old.hist.len() as int) == old.hist);
+            assert(h.take(new.hist.len() as int) == new.hist);
+            assert(h.take(old.hist.len() as int) =~= old.hist);
+        }
+    }
+    lemma_told_last(h, old, w, c);
+    lemma_tied_addrs(sents(e.steps), flights(h, a), old.slots[c].addrs, new.slots[c].addrs);
+    assert(all_judged(h, fs[j]) && agrees(fs[j], e, e.steps.len() as int)) by {
+        assert(fs.len() == w.ls.len()) by {
+            reveal(wholes);
+        }
+        reveal(judged_at);
+    }
+    lemma_agrees_grew(fs[j], e, z);
+    lemma_whole_flights(h, w.ls, fs, j);
+    assert(flights(h, fs[j]) + flights(h, w2.ls[j].acts.skip(a.len() as int)) =~= flights(h, a));
+    reveal(starts_at);
+}
+
+/// A history that another went on from is as good as that one: each step allowed.
+proof fn lemma_before_ok(n: LdRun, o: LdRun)
+    requires
+        n.grew(o),
+        ld_ok(n),
+    ensures
+        ld_ok(o),
+{
+    reveal(LdRun::grew);
+    let k = o.steps.len() as int;
+    assert(k <= n.steps.len());
+    assert forall|i: int| 0 <= i < k implies #[trigger] o.steps[i] == n.steps[i] by {
+        assert(n.steps.subrange(0, k)[i] == n.steps[i]);
+    }
+    reveal(ld_ok);
+    assert forall|i: int| 0 <= i < k implies quic::api_spec::ld_run::ready(o.steps.take(i), (#[trigger] o.steps[i]).act)
+        && quic::api_spec::ld_run::ld_step(o.at(i), o.steps[i].act, o.steps[i].to) && quic::api_spec::ld_run::ld_fit(o.steps[i].to) by {
+        assert(o.steps.take(i) =~= n.steps.take(i));
+        assert(o.steps[i] == n.steps[i]);
+        assert(o.at(i) == n.at(i)) by {
+            if i > 0 {
+                assert(o.steps[i - 1] == n.steps[i - 1]);
+            }
+        }
+    }
 }
 
 /// A history between two that sent the same sent that too.

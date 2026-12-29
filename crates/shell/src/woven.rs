@@ -305,6 +305,11 @@ pub open spec fn cut_history(old: SpecServer, now: u64, new: SpecServer, c: Conn
     exists|j: int| #[trigger] cut_before(old, now, new, c, j, z)
 }
 
+/// There is one.
+pub open spec fn cut_there(old: SpecServer, now: u64, new: SpecServer, c: ConnId) -> bool {
+    exists|z: LdRun| #[trigger] cut_history(old, now, new, c, z)
+}
+
 /// A datagram of slot `c` ended its connection: recovery's history up to the packet that did. What that packet and those behind it
 /// brought recovers nothing (RFC 9000 §10.2).
 pub open spec fn cut_ld(old: SpecServer, now: u64, new: SpecServer, c: ConnId) -> LdRun {
@@ -322,7 +327,7 @@ pub open spec fn whole_one(old: SpecServer, u: Unit, new: SpecServer, c: ConnId,
     if !(q.v_phase_spec() is Open) {
         if u matches Unit::Transmit { slot, now } && slot == c && ending_unit(old, new, c) {
             woven(end_ld(old, u->Transmit_now, new, c), new.slots[c].addrs, true, o, b, xs)
-        } else if u is Datagram && ending_unit(old, new, c) {
+        } else if u is Datagram && ending_unit(old, new, c) && cut_there(old, u->Datagram_now, new, c) {
             woven(cut_ld(old, u->Datagram_now, new, c), new.slots[c].addrs, false, o, b, xs)
         } else {
             put_all(b, xs)
