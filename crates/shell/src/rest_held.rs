@@ -123,7 +123,6 @@ pub proof fn lemma_held_at(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, un
         crate::never_out::never_excluded(run[k].slots[c].q, ls[led_of(run, units, k).0.who[c]]),
     ensures
         none_owed(run[k].hist, cfg, ls[led_of(run, units, k).0.who[c]], whole_of(run, units, k)[led_of(run, units, k).0.who[c]]),
-        crate::id_quiet::id_still(run[k].slots[c].q, run[k].hist, cfg, ls[led_of(run, units, k).0.who[c]], whole_of(run, units, k)[led_of(run, units, k).0.who[c]]),
 {
     hide(server_ok_run);
     let (g, j) = (run[k].hist, led_of(run, units, k).0.who[c]);
@@ -148,7 +147,6 @@ pub proof fn lemma_held_at(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, un
     }
     lemma_begun(g, cfg, ls, r2, u2, k, c, x);
     reveal(none_owed);
-    reveal(crate::id_quiet::id_still);
     if may_go(g, cfg, l, a) {
         crate::home_crypto::lemma_empty_free(q.h3s.conn.ld.now_state().v);
         crate::home_crypto::lemma_hs_quiet(g, cfg, ls, r2, u2, k, c, x);
@@ -167,9 +165,6 @@ pub proof fn lemma_held_at(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, un
         lemma_home_owed(g, cfg, ls, r2, u2, k, c, x);
         assert forall|seq: u64| !#[trigger] owes_retire(g, cfg, a, seq) by {
             crate::home_retires::lemma_retires_kept(g, cfg, ls, r2, u2, k, c, x, seq);
-        }
-        if crate::id_quiet::unarmed(q.h3s.conn) {
-            crate::id_quiet::lemma_id_quiet(g, cfg, ls, r2, u2, k, c, x);
         }
         lemma_streams_quiet(g, cfg, ls, r2, u2, k, c, x);
         lemma_bytes_quiet(g, cfg, ls, r2, u2, k, c, x);
@@ -212,6 +207,7 @@ pub proof fn lemma_again_at(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, u
         stayed(h, led_of(run, units, k).0, led_of(run, units, k).0.who[c], x),
     ensures
         none_again(run[k].hist, cfg, ls[led_of(run, units, k).0.who[c]], whole_of(run, units, k)[led_of(run, units, k).0.who[c]]),
+        crate::id_quiet::id_still(run[k].slots[c].q, run[k].hist, cfg, ls[led_of(run, units, k).0.who[c]], whole_of(run, units, k)[led_of(run, units, k).0.who[c]]),
 {
     hide(server_ok_run);
     let (g, j) = (run[k].hist, led_of(run, units, k).0.who[c]);
@@ -227,6 +223,7 @@ pub proof fn lemma_again_at(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, u
     lemma_done_at(q, run[k], c);
     crate::slept::lemma_view_slot(h, cfg, run, units, k, c);
     reveal(none_again);
+    reveal(crate::id_quiet::id_still);
     if may_go(g, cfg, l, a) {
         crate::home_crypto::lemma_empty_free(q.h3s.conn.ld.now_state().v);
         crate::home_crypto::lemma_hs_quiet(g, cfg, ls, r2, u2, k, c, x);
@@ -248,6 +245,9 @@ pub proof fn lemma_again_at(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, u
         }
         lemma_bytes_quiet(g, cfg, ls, r2, u2, k, c, x);
         crate::home_reset::lemma_cuts_quiet(g, cfg, ls, r2, u2, k, c, x);
+        if crate::id_quiet::unarmed(q.h3s.conn) {
+            crate::id_quiet::lemma_id_quiet(g, cfg, ls, r2, u2, k, c, x);
+        }
     }
 }
 

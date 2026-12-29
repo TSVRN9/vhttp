@@ -74,3 +74,6 @@ So `NewId` is in the narrowed premise's excuses and not in `master::lifted`, whi
 
 `api_spec::conn_vocab::unfold` fails on `lemma_unfold_v_crypto_held_ok` since the merge of `phase-cl-rulings2`, with and without this
 branch's changes (a generated lemma whose text did not change).
+
+Checked at b406c485f: quick.sh (seed 0) on the changed modules and their direct users, cargo test, textgate, deps-gate, escape-gate, stub-gate,
+proof_callers, sc_conn_view --check. Not run: seeds, whole crates, ct-check, prepush, mutants.

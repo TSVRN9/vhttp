@@ -260,7 +260,7 @@ proof fn lemma_slot_theirs(h: Seq<Ev>, cfg: SpecConfig, s: SpecServer, w: World,
 #[verifier::spinoff_prover]
 pub(crate) proof fn lemma_view_theirs(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<SpecServer>, units: Seq<Unit>, k: int, c: ConnId, x: Addr)
     requires
-        sent_all(h, cfg, ls, run, units, k, c, x),
+        sent_done(h, cfg, ls, run, units, k, c, x),
     ensures
         theirs(run[k].slots[c].q.h3s.conn, tls(h, cfg, ls[led_of(run, units, k).0.who[c]], whole_of(run, units, k)[led_of(run, units, k).0.who[c]]).1),
 {
