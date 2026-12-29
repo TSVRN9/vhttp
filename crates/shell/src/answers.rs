@@ -552,6 +552,7 @@ proof fn lemma_answered_else(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, 
         answered_ok(h, cfg, ls, at),
 {
     hide(route_spec);
+    hide(run_ok);
     hide(server_ok_run);
     lemma_version(h, cfg, run, units, k, at);
     lemma_reset(h, cfg, run, units, ls, k, at);
