@@ -89,8 +89,20 @@ No order within the turn closes it: drawing that pool whether or not a timer is 
 none. Either the statement excuses it (a turn since the client was last heard from was `unlucky`, as `moves` does; then the server draws the
 pool in every turn), or the premise keeps it.
 
-Not done: the run invariant for the rest of the armed state (every other short connection was refused a repeat since it was last heard
-from). It needs a turn-level fact of `server.rs` and an induction over the units with the lives.
+### The run invariant for the rest (in work, ordered by the coordinator 2026-12-29)
+
+Aim: `lives_asleep_rest` asks `NewId` of an armed connection only in the case above, named alone (a draw of the timer's pool since the client
+was last heard from held an ID a client chose). The owner is asked about that case; nothing of `master` changes.
+
+For an open connection short of an ID: a draw since last heard was refused a real repeat, or that case, or its datagram of this turn has armed
+a redraw that is not yet drawn. The last holds only inside a turn.
+
+1. quic, done: `v_short_refused` on `on_timeout`; `on_datagram` arms at `now`.
+2. quictls: the same of each unit (`redraw::lemma_short_timeout` done; the receive passes to do). A pump takes no frame.
+3. shell, `server.rs`: after its second timer unit the turn's connection is drawn, or that case; `serve_again` ensures `ready` when it runs, and
+   when it skips, the part met an entry of the table, which for an existing connection is a drawn ID (`drawn::slots_drawn`) or a client's.
+   To carry up to what `Told` keeps of a turn.
+4. shell: the induction over the units with their lives, and the narrowing in `uses_rest`.
 
 So `NewId` is in the narrowed premise's excuses and not in `master::lifted`, which reads the acts alone and cannot say "no redraw armed".
 
