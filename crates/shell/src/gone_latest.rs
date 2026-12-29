@@ -48,7 +48,7 @@ use quic::api_spec::conn_vocab::unfold::{lemma_unfold_v_close_spec, lemma_unfold
 use quic::api_spec::numbered::spent_count;
 #[cfg(verus_keep_ghost)]
 use quic::api_spec::p9c::close_frame_spec;
-use quic::conn::{conn_ld_ok, peer_tp_stands};
+use quic::conn::conn_ld_ok;
 use quic::datagram::{PathId, SpecOutPacket};
 use quic::frame::SpecFrame;
 use quic::h3s_event::AppEvent;
@@ -61,7 +61,6 @@ use quic::route::{ConnId, SpecRoute};
 use quictls::api::qs_reset_step;
 use quictls::api_spec::qs_step::*;
 use quictls::api_spec::qs_view::{SpecQuicServer, SpecRand};
-use quictls::cids::lemma_call_tp_stands;
 use quictls::closing::lemma_close_dgram;
 use quictls::qsg::cuts::{lemma_call_unsampled, lemma_unsampled_refl, lemma_unsampled_trans, unsampled};
 use quictls::qsg::sends::{lemma_sent_accept, lemma_sent_transmit};
@@ -780,7 +779,6 @@ pub open spec fn then_given(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, u
     let e = z.acts.drop_last();
     &&& late_end_unit(run, units, m, i, c)
     &&& counts_seen(h, cfg, z, f, run[m].slots[c], run[m].last_now, x)
-    &&& their_mad(tls(h, cfg, z, f).1) != 25_000
     &&& kept_for(h, cfg, z, e.take(n + 1), false) == kept_for(h, cfg, z, f, false)
     &&& time_of(h, e) == run[i].last_now
 }

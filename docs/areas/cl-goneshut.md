@@ -37,8 +37,7 @@ every history not marked proved.
 | The same, the packet a 1-RTT one; and bytes for TLS before the packet of `closed_by_stop`, `closed_after`, `closed_held` | left | a pump calls TLS and then takes the 1-RTT packet kept; the three still ask `took_last` |
 | That packet asks us to retire connection IDs (`asks_retire`) | proved, no excuse at one address | retiring leaves no ID only with a second path (`ends::ended_in`, `gone_first::lemma_unstranded`); the closes above include these packets |
 | A close of ours to a client that never proved its address, gone at the packet's time (`gone_still::close_timely`), with the ACK condition or an application's close as above | proved | `closed_after`; `lasted_for` gives the period from the packet, and `close_timely` puts the first end no later |
-| The same, the close first going out later (the amplification limit held it), a close of choice: the client's `max_ack_delay` not 25 ms, nobody asked, no space's numbers used up | proved | `gone_latest::lemma_gone_late`, `gone_late::closed_late` |
-| The same, the client's `max_ack_delay` 25 ms or none told | left | needs: a call on a connection that has ended keeps the client's transport parameters when none were known before (`peer_tp_stands` says so of known ones only) |
+| The same, the close first going out later (the amplification limit held it), a close of choice: nobody asked, no space's numbers used up (any `max_ack_delay` of the client's, or none told) | proved | `gone_latest::lemma_gone_late`, `gone_late::closed_late` |
 | A close never sent: the packet first of its datagram and last heard, nothing sent or heard after, `ended_for >= kept_for` | proved | `closed_held` |
 | A close never sent, otherwise: a later datagram of the client's, a probe or datagram of ours after the packet, `ended_for < kept_for`, a shutdown's close (no `may_close` of a packet) | left | `gone_held`'s argument, over more datagrams; `shut_unsaid` or `lasted_at` |
 | Closed in the first datagram but for `closed_at_birth` | left | the born-closed work |
@@ -51,7 +50,8 @@ restarts the closing period, so the server keeps the state three PTOs from when 
 same code, `Lifecycle::mark_may` tells the two apart. The drop after it is proved in the row above.
 
 **The late close** (`closed_late`). `gone_late` has the run's facts: the `transmit` that first logs a close of choice, the closing period that
-begins there, no round-trip sample and the client's parameters kept since the connection ended. `gone_latest` lifts them to the life that was
+begins there, no round-trip sample and the client's parameters kept exactly since the connection ended
+(`quic::conn::conn_why_kept`: a connection that is not open takes none, RFC 9000 §7.4, so no server change was needed). `gone_latest` lifts them to the life that was
 dropped, in a module of its own so that each proof has less in its context. Five fns were over 8,000,000 with `hide`s in them; with the hides
 taken out (`lemma_late_given` keeps one, `hide(run_ok)`) the dearest of the two modules is 5.9M on seeds 0 to 4.
 
@@ -160,3 +160,6 @@ limit held until after the connection ended, to a client whose max_ack_delay is 
 up. `gone_late` and `gone_latest` pass on seeds 0-4 at rlimit 4; their direct users pass on seed 0; the cheap gates and
 `cargo test --workspace` pass (`carryovers.sh` is red on the roadmap's cl-asleep2 row, as at base). Not run: whole crates, seeds of the
 other changed modules, ct-check. Still left in that case: a max_ack_delay of 25 ms or none told.
+
+Checked for the late close at any `max_ack_delay`: whole `quic` and whole `quictls` by `quick.sh`, `shell/{gone_late,gone_latest,gone_idle}`,
+seeds 0-4 on `gone_late` and `gone_latest`, `proof-callers`, `textgate`.
