@@ -176,8 +176,6 @@ pub open spec fn frame_backlog_step(old: SpecConn, new: SpecConn) -> bool {
 /// `Connection::backlog_step`'s postcondition over the view (text unchanged but for the arguments' views), less `wf`,
 /// `settled` and the cost, which `ConnApi` states apart; plus the op's frame.
 pub open spec fn conn_step_backlog_step(old: SpecConn, new: SpecConn) -> bool {
-    // Closed teardown: a pump leaves a Closed connection no 1-RTT records outside its teardown.
-    &&& new.v_phase_spec() is Closed ==> !crate::conn::v_rec_left(new)
     &&& old.v_crypto_td_total() > 0 ==> new.v_crypto_backlog() < old.v_crypto_backlog()
     &&& old.v_crypto_td_total() > 0 ==> new.v_crypto_td_total() < old.v_crypto_td_total()
     &&& new.v_crypto_td_total() <= old.v_crypto_td_total()

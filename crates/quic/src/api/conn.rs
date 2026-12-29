@@ -812,6 +812,7 @@ pub trait ConnApi: Sized {
     fn free_closed(&mut self, Tracked(b): Tracked<&mut Budget>)
         requires
             old(self).wf(),
+            !(old(self).view().v_phase_spec() is Open),
             old(self).view().v_phase_spec() is Closed,
             old(self).view().v_closed_retired(),
             old(b).n() >= x_free_closed(),
@@ -1098,6 +1099,7 @@ pub open spec fn conn_sat(z: SpecConn, zc: SpecConn, tp: TransportParams, tp_pee
     &&& conn_step_crypto_write(z, z, PacketKind::Initial, Seq::empty())
     &&& !(z.v_phase_spec() is Open)
     &&& conn_step_crypto_drop(z, z)
+    &&& conn_step_free_teardown(z, z)
     &&& peer_tp_wf(tp_peer@)
     &&& conn_step_on_peer_params(z, z, tp_peer, None, 0)
     &&& conn_step_on_handshake_complete(z, z, Seq::empty(), 0, sat_rand())

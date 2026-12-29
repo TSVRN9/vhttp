@@ -1618,7 +1618,7 @@ pub proof fn sat_qs_retire(c: SpecConn, t: SpecTls) -> (r: SpecQuicServer)
         v_crypto_held_ok(c),
         sat_tls_ok(c, t),
         h3s_silent(c),
-        c.v_phase_spec() is Closed ==> c.v_closed_retired(),
+        c.v_phase_spec() is Closed ==> c.v_closed_retired() && !c.v_td_pending(),
     ensures
         r == qs_around(h3s_around(c), t),
         qs_inv(r),

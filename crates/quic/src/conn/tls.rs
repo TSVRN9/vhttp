@@ -1416,6 +1416,8 @@ impl Connection {
             old(self).rec_backlog_spec() ==> final(self).rec_w() < old(self).rec_w(),
             Connection::pns_kept(*final(self), *old(self)),
             Connection::ids_left(*old(self), *final(self)),
+            // Closed teardown: a Closed connection's 1-RTT records are all moved.
+            !final(self).rec_left_spec(),
     {
         let ghost c0 = *self;
         self.deliver_streams_b(Tracked(bud));

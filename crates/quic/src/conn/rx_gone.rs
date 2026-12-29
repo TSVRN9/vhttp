@@ -257,6 +257,7 @@ impl Connection {
         Ghost(p): Ghost<PlainPacket>, Ghost(path): Ghost<PathId>, Ghost(len): Ghost<usize>, Ghost(first): Ghost<Seq<u8>>, Ghost(e0): Ghost<Seq<RxRecEv>>, Ghost(e1): Ghost<Seq<RxRecEv>>,
         Ghost(cx): Ghost<RxCx>, Ghost(i): Ghost<int>)
         requires
+            o.phase_spec() is Open,
             old(self).wf(),
             old(self).settled(),
             r is Err || !(old(self).phase_spec() is Open),
@@ -369,6 +370,7 @@ impl Connection {
         Ghost(r): Ghost<Result<(), u64>>, Ghost(p): Ghost<PlainPacket>, Ghost(path): Ghost<PathId>, Ghost(len): Ghost<usize>, Ghost(first): Ghost<Seq<u8>>, Ghost(e0): Ghost<Seq<RxRecEv>>, Ghost(e1): Ghost<Seq<RxRecEv>>,
         Ghost(cx): Ghost<RxCx>, Ghost(i): Ghost<int>)
         requires
+            o.phase_spec() is Open,
             Connection::shut_rx(m, *old(self)),
             old(self).wf(),
             old(self).settled(),

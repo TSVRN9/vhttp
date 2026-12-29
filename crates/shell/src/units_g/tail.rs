@@ -75,6 +75,7 @@ use quictls::api::{qs_poll_cids_step, qs_retire_step};
 use quic::api_spec::conn_vocab::unfold::{
     lemma_unfold_v_hs_dl_spec, lemma_unfold_v_hs_term, lemma_unfold_v_live, lemma_unfold_v_phase_spec,
     lemma_unfold_v_closed_retired, lemma_unfold_v_crx_spec, lemma_unfold_v_crypto_held, lemma_unfold_v_timers_cover, lemma_unfold_v_timers_later,
+    lemma_unfold_v_td_pending, lemma_unfold_v_crypto_td_total,
 };
 #[cfg(verus_keep_ghost)]
 use crate::mem_ask::*;
@@ -633,7 +634,10 @@ pub(super) proof fn lemma_poll_kept(a: SpecQuicServer, b: SpecQuicServer)
     lemma_unfold_v_phase_spec(y);
     lemma_unfold_v_closed_retired(x);
     lemma_unfold_v_closed_retired(y);
-    quic::api_spec::conn_view::SpecConn::lemma_td_pending_frame(x, y);
+    lemma_unfold_v_td_pending(x);
+    lemma_unfold_v_td_pending(y);
+    lemma_unfold_v_crypto_td_total(x);
+    lemma_unfold_v_crypto_td_total(y);
     assert forall|k: PacketKind| x.v_crypto_held(k) == 0 implies #[trigger] y.v_crypto_held(k) == 0 by {
         lemma_unfold_v_crypto_held(x, k);
         lemma_unfold_v_crypto_held(y, k);

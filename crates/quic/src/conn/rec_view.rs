@@ -63,6 +63,8 @@ pub open spec fn conn_rec_step(old: SpecConn, new: SpecConn) -> bool {
     &&& v_rec_backlog(old) ==> v_rec_measure(new) < v_rec_measure(old)
     &&& (new.rs is Some) == (old.rs is Some)
     &&& crate::api_spec::ld_run::ld_quiet(old.ld, new.ld)
+    // Closed teardown: a pump leaves a Closed connection no 1-RTT records outside its teardown.
+    &&& new.v_phase_spec() is Closed ==> !v_rec_left(new)
 }
 
 /// An op that does not send leaves the recovery's weight no higher (QC6CUT2-R3): batching, a pump step, a discard
@@ -331,7 +333,9 @@ impl Connection {
     /// weight no higher, and the burst gate live. `conn_rec_kept` over the views.
     pub open(super) spec fn rs_left(o: Connection, c: Connection) -> bool {
         &&& c.rec_w() <= o.rec_w()
-        &&& !crate::conn::rec_view::rec_one_rtt_left(true, o.rs.view()) ==> !crate::conn::rec_view::rec_one_rtt_left(true, c.rs.view())
+        // Closed teardown: of an ended connection with no 1-RTT record outside its teardown, none comes back.
+        &&& !(o.phase_spec() is Open) && !crate::conn::rec_view::rec_one_rtt_left(true, o.rs.view())
+            ==> !crate::conn::rec_view::rec_one_rtt_left(true, c.rs.view()) && !(c.phase_spec() is Open)
         &&& Connection::burst_kept(o, c)
         // RFC 9002: loss recovery's history goes on, and no packet is sent.
         &&& crate::api_spec::ld_run::ld_quiet(o.rs.ld(), c.rs.ld())
@@ -441,6 +445,7 @@ impl Connection {
             crate::api_spec::ld_run::ld_quiet(o.rs.ld(), c.rs.ld()),
             c.rec_w() <= o.rec_w(),
             o.rec_backlog_spec() ==> c.rec_w() < o.rec_w(),
+            !c.rec_left_spec(),
         ensures
             conn_rec_step(o.view_spec(), c.view_spec()),
             c.rec_measure_spec() <= o.rec_measure_spec(),
@@ -448,6 +453,8 @@ impl Connection {
     {
         o.lemma_rec_view();
         c.lemma_rec_view();
+        c.lemma_rec_parts();
+        super::bridge::lemma_bridge_phase_spec();
     }
 
     /// `rs_kept` composes.
