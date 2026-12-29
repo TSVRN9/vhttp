@@ -486,6 +486,7 @@ none quic::conn::timers::<impl quic::conn::Connection>::timeout_fired_b Unsuppor
 none quic::conn::timers::<impl quic::conn::Connection>::timeout_open_b Unsupported
 none quic::conn::timers::<impl quic::conn::Connection>::timeout_quiet Unsupported
 none quic::conn::timers::rs_loss_all Unsupported
+none quic::conn::timers::rs_loss_due Unsupported
 none quic::conn::timers::rs_loss_pass Unsupported
 none quic::conn::timers::rs_lost_step Unsupported
 none quic::conn::timers::rs_pto_pass Unsupported
