@@ -16,7 +16,7 @@ use crate::cid::PeerCids;
 #[cfg(verus_keep_ghost)]
 use crate::cid::{sent_on, tok_is};
 #[cfg(verus_keep_ghost)]
-use crate::cid_went::{gone_on, gone_under, log_marked, went};
+use crate::cid_went::{cid_given, gone_on, gone_under, log_given, log_marked, went};
 #[cfg(verus_keep_ghost)]
 use crate::api_spec::cid_hist::cid_once;
 #[cfg(verus_keep_ghost)]
@@ -234,6 +234,43 @@ pub proof fn lemma_told_matches(v: SpecConn, t: Seq<u8>)
     assert(rc[q.entries()[k].0] == (q.entries()[k].1@, q.entries()[k].2));
     assert(tok_is(q.entries()[k].2, t));
     unfold::lemma_unfold_v_reset_matches(v, t);
+}
+
+/// Every datagram sent went under an ID that the client gave: its first, or one of a frame received (`log_given`).
+pub proof fn lemma_sent_given(v: SpecConn)
+    requires
+        conn_inv(v),
+        v.v_phase_spec() is Open,
+    ensures
+        forall|n: int| 0 <= n < v.out_log.len() && (#[trigger] v.out_log[n]).packets.len() > 0 ==> {
+            let c = v.out_log[n].packets[0].dcid;
+            c == ends_of(v).cs || exists|i: int| 0 <= i < frames_of(rx_of(v.rx_log)).len() && ((#[trigger] frames_of(rx_of(v.rx_log))[i]) matches
+                SpecFrame::NewConnectionId { cid, .. } && cid == c)
+        },
+{
+    let (q, g, cs) = (v.cids.peer_cids, frames_of(rx_of(v.rx_log)), ends_of(v).cs);
+    assert(rxq_of(v).peer_cids == q);
+    assert(peer_tied(cs, rxq_of(v).cid_limit, g, q) && log_given(v.out_log, q.received_cids())) by {
+        reveal(q_tied);
+    }
+    assert forall|n: int| 0 <= n < v.out_log.len() && (#[trigger] v.out_log[n]).packets.len() > 0 implies {
+        let c = v.out_log[n].packets[0].dcid;
+        c == cs || exists|i: int| 0 <= i < g.len() && ((#[trigger] g[i]) matches SpecFrame::NewConnectionId { cid, .. } && cid == c)
+    } by {
+        let c = v.out_log[n].packets[0].dcid;
+        let rc = q.received_cids();
+        assert(cid_given(rc, c)) by {
+            reveal(log_given);
+        }
+        let s = choose|s: u64| #[trigger] rc.dom().contains(s) && rc[s].0 == c;
+        let t = tok_view(rc[s].1);
+        assert(gave(cs, g, s, c, t)) by {
+            reveal(peer_tied);
+        }
+        if !(s == 0 && c == cs && t is None) {
+            let i = choose|i: int| 0 <= i < g.len() && t is Some && crate::rfc_cids::gives(#[trigger] g[i], s, c, t->0);
+        }
+    }
 }
 
 // ---- What the statement refuses.

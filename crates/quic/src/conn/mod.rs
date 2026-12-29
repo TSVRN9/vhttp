@@ -2848,6 +2848,7 @@ impl Connection {
         // The clock is the call's, a match or none: a close that HTTP/3 makes after it starts its period then (§10.2).
         &&& new.now_spec() == crate::api_spec::ld_run::clamped(now, old.now_spec())
         &&& old.reset_matches(tail@) && old.phase_spec() is Open ==> new.phase_spec() is Draining
+        &&& old.reset_matches(tail@) && old.phase_spec() is Closing ==> new.phase_spec() is Draining
         &&& old.reset_matches(tail@) ==> !(new.phase_spec() is Open)
         &&& !old.reset_matches(tail@) ==> new.phase_spec() == old.phase_spec()
         &&& new.close_spec() == old.close_spec() && new.closes() == old.closes()

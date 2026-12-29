@@ -194,7 +194,7 @@ proof fn lemma_drained_packets(o: SpecConn, n: SpecConn, path: PathId, len: usiz
 }
 
 /// The token at the end: only one to take.
-proof fn lemma_drained_tail(o: SpecConn, n: SpecConn, t: Seq<u8>, now: u64)
+pub(crate) proof fn lemma_drained_tail(o: SpecConn, n: SpecConn, t: Seq<u8>, now: u64)
     requires
         conn_step_on_reset_candidate(o, n, t, now),
     ensures
@@ -338,7 +338,7 @@ pub proof fn lemma_drained_pass(old: SpecQuicServer, d: Seq<u8>, path: PathId, n
 
 /// Packets of which none is marked leave the state as it was.
 #[verifier::spinoff_prover]
-proof fn lemma_marks_none(v: SpecConn, path: PathId, len: usize, first: Seq<u8>, ps: Seq<SpecPlain>, took: Seq<bool>, v2: SpecConn)
+pub(crate) proof fn lemma_marks_none(v: SpecConn, path: PathId, len: usize, first: Seq<u8>, ps: Seq<SpecPlain>, took: Seq<bool>, v2: SpecConn)
     requires
         marks_run(v, path, len, first, ps, took, v2),
         forall|i: int| 0 <= i < took.len() ==> !#[trigger] took[i],
@@ -418,6 +418,33 @@ proof fn lemma_untaken_kept(a: SpecConn, c: SpecConn, path: PathId, len: usize, 
     quic::api_spec::conn_vocab::unfold::lemma_unfold_v_reset_matches(c, t);
 }
 
+/// The first pass of such a datagram: an open connection stays open, has taken no token and looks for the ones it did, or has logged a packet.
+#[verifier::spinoff_prover]
+proof fn lemma_untaken_mid(a: SpecConn, m: SpecConn, path: PathId, len: usize, rx: quic::protect::SpecRx, now: u64, rand: Seq<u8>)
+    requires
+        conn_step_on_datagram(a, m, path, len, rx.packets, rx.error, now, rand),
+        rx.error is None,
+        rx.reset_tail is Some,
+        a.v_phase_spec() is Open,
+    ensures
+        drained_by(a, m, None),
+        rx.packets.len() == 0 || m.rx_log.len() == a.rx_log.len() ==> {
+            &&& m.v_phase_spec() is Open
+            &&& m.v_reset_matches(rx.reset_tail->Some_0) == a.v_reset_matches(rx.reset_tail->Some_0)
+            &&& m.rx_log == a.rx_log
+            &&& m.v_close_spec() is None
+        },
+{
+    lemma_pass_why(a, m, path, len, rx.packets, rx.error, now, rand, true);
+    lemma_drained_packets(a, m, path, len, rx, now, rand, true);
+    if rx.packets.len() == 0 {
+        assert(rx.packets =~= Seq::empty());
+    }
+    if rx.packets.len() == 0 || m.rx_log.len() == a.rx_log.len() {
+        lemma_untaken_kept(a, m, path, len, rx.packets, now, rand, rx.reset_tail->Some_0);
+    }
+}
+
 //= https://www.rfc-editor.org/rfc/rfc9000#section-10.3.1
 //# However, the comparison MUST be performed
 //# when the first packet in an incoming datagram either cannot be
@@ -454,22 +481,15 @@ pub proof fn lemma_untaken_resets(old: SpecQuicServer, d: Seq<u8>, path: PathId,
     lemma_no_error_ends(d, 0, w.keys, old.kp, old.failed_lh, w.largest, w.nn, w.now, w.pto);
     assert(rx.end == d.len());
     lemma_passes_ended(w, m, rx.end, x.1, x.2, c1, s1.kp, s1.failed_lh);
-    let t = rx.reset_tail->Some_0;
     crate::cids::lemma_mid_cids(w, a, rx, x.1, x.2, m, c1, b, s1.kp, s1.failed_lh);
-    lemma_drained_packets(a, c1, path, d.len() as usize, rx, now, rand, true);
-    lemma_drained_tail(c1, b, t, now);
-    if rx.packets.len() == 0 {
-        assert(rx.packets =~= Seq::empty());
-    }
-    if rx.packets.len() == 0 || c1.rx_log.len() == a.rx_log.len() {
-        lemma_untaken_kept(a, c1, path, d.len() as usize, rx.packets, now, rand, t);
-    }
+    lemma_untaken_mid(a, m, path, d.len() as usize, rx, now, rand);
+    lemma_drained_tail(c1, b, rx.reset_tail->Some_0, now);
 }
 
 /// The rest of `receive`, behind the pipeline's pass (`s1`): TLS, the refeed, AEAD_LIMIT_REACHED and `settle` take no token and end nothing for
 /// the peer but by a CONNECTION_CLOSE, which none of them reads again.
 #[verifier::spinoff_prover]
-proof fn lemma_receive_rest(old: SpecQuicServer, d: Seq<u8>, path: PathId, now: u64, r: SpecRand, new: SpecQuicServer, ev: Seq<AppEvent>,
+pub(crate) proof fn lemma_receive_rest(old: SpecQuicServer, d: Seq<u8>, path: PathId, now: u64, r: SpecRand, new: SpecQuicServer, ev: Seq<AppEvent>,
     s1: SpecQuicServer, s2: SpecQuicServer, s2b: SpecQuicServer, s3: SpecQuicServer, s3c: SpecQuicServer)
     requires
         receive_mid_kp(old, d, path, now, r, new, ev, s1, s2, s2b, s3, s3c),
@@ -572,6 +592,7 @@ pub proof fn lemma_reset_drained(old: SpecQuicServer, tail: Seq<u8>, now: u64, n
     ensures
         drained_by(old.h3s.conn, new.h3s.conn, Some(tail)),
         old.h3s.conn.v_phase_spec() is Open && old.h3s.conn.v_reset_matches(tail) ==> !(new.h3s.conn.v_phase_spec() is Open),
+        old.h3s.conn.v_phase_spec() is Open && !old.h3s.conn.v_reset_matches(tail) ==> !(new.h3s.conn.v_phase_spec() is Draining),
         // Said of the logs: no token of an ID in use is passed over.
         conn_inv(old.h3s.conn) && old.h3s.conn.v_phase_spec() is Open && told_alone(old.h3s.conn, tail) ==> !(new.h3s.conn.v_phase_spec() is Open),
 {

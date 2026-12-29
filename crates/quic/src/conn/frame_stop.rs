@@ -1217,6 +1217,8 @@ pub open spec fn packets_from(v0: SpecConn, path: PathId, len: usize, ps: Seq<Sp
             &&& ended_by(new, error_code_v(err)) && err_taken(v, path, len, ps[0].dcid, err)
             &&& new.cids.peer_cids.received_cids() == v.cids.peer_cids.received_cids()
             &&& new.cids.peer_cids.largest_rpt_spec() == v.cids.peer_cids.largest_rpt_spec()
+            // Nor is a token or a mark touched: the reset token at the datagram's end is still looked for (§10.3.1).
+            &&& new.cids.peer_cids == v.cids.peer_cids
         }
     }
 }
@@ -1237,7 +1239,8 @@ pub open spec fn conn_frames_judged(old: SpecConn, new: SpecConn, path: PathId, 
     &&& new.v_phase_spec() is Open && ps.len() == 0 ==> rxq_of(new) == rxq_of(old) && gate_kept(old, new, path, len)
         && (old.v_phase_spec() is Open ==> new.v_pns_keyed(old))
     &&& old.v_phase_spec() is Open && !(new.v_phase_spec() is Open) && ps.len() == 0 ==> ended_by(new, error_code_v(err)) && err_taken(
-        old, path, len, (err->0).1.dcid, err) && new.cids.peer_cids.received_cids() == old.cids.peer_cids.received_cids()
+        old, path, len, (err->0).1.dcid, err) && new.cids.peer_cids == old.cids.peer_cids
+        && new.cids.peer_cids.received_cids() == old.cids.peer_cids.received_cids()
         && new.cids.peer_cids.largest_rpt_spec() == old.cids.peer_cids.largest_rpt_spec()
     &&& !(old.v_phase_spec() is Open) ==> new.cids.peer_cids.received_cids() == old.cids.peer_cids.received_cids()
         && new.cids.peer_cids.largest_rpt_spec() == old.cids.peer_cids.largest_rpt_spec()
@@ -1292,6 +1295,7 @@ pub proof fn lemma_judged_empty(old: SpecConn, new: SpecConn, path: PathId, len:
             rxq_of(new) == rxq_of(old) && gate_kept(old, new, path, len) && (old.v_phase_spec() is Open ==> new.v_pns_keyed(old))
         } else {
             old.v_phase_spec() is Open ==> ended_by(new, error_code_v(err)) && err_taken(old, path, len, (err->0).1.dcid, err)
+                && new.cids.peer_cids == old.cids.peer_cids
                 && new.cids.peer_cids.received_cids() == old.cids.peer_cids.received_cids()
                 && new.cids.peer_cids.largest_rpt_spec() == old.cids.peer_cids.largest_rpt_spec()
         },
@@ -1814,7 +1818,7 @@ impl Connection {
 
     /// `ended_by` and `err_taken` on the connection, `m` before the close.
     pub(super) open(super) spec fn err_ended(m: Connection, c: Connection, path: PathId, len: usize, first: Seq<u8>, err: Option<(u64, SpecPlain)>) -> bool {
-        c.phase_spec() is Closing && c.peer_cids.received_cids() == m.peer_cids.received_cids() && c.peer_cids.largest_rpt_spec() == m.peer_cids.largest_rpt_spec() && err_taken(m.view_spec(), path, len, first, err) && (err matches Some((e, _)) && c.close_spec() == Some((false, e, Seq::<u8>::empty())))
+        c.phase_spec() is Closing && c.peer_cids == m.peer_cids && c.peer_cids.received_cids() == m.peer_cids.received_cids() && c.peer_cids.largest_rpt_spec() == m.peer_cids.largest_rpt_spec() && err_taken(m.view_spec(), path, len, first, err) && (err matches Some((e, _)) && c.close_spec() == Some((false, e, Seq::<u8>::empty())))
     }
 
     /// The datagram, from its count on: `m` after the packets, `c` after the pipeline's error.

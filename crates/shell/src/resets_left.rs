@@ -7,6 +7,8 @@ use vstd::prelude::*;
 use crate::blind::*;
 use crate::blind_recv::*;
 use crate::blind_rest::*;
+use crate::credit::bare;
+use crate::tokens_here::lemma_blind_had;
 use crate::client_reset::acts_reset;
 use crate::master::*;
 use crate::own_reset::*;
@@ -16,18 +18,207 @@ use crate::lives::ticks_ok;
 use crate::reset_out::*;
 use crate::strip::*;
 use crate::theorem::*;
+use quic::frame::SpecFrame;
+use quic::rfc_cids::contradicts;
 
 verus! {
 
-/// Where nothing is proved of a Stateless Reset for life `j` in `h[at]`: the datagram's first bytes name a connection there, but not life `j` alone, or a key
-/// of the life makes an error of one of its packets, or opens one as a 1-RTT packet of a number not opened under those keys before (`own_errless`),
-/// or another life was given
-/// the token too (the client's fault, §10.3.1), or by the time the datagram came (`had_by`) the token was of no ID in use that its client gave
-/// without contradiction (§19.15): retired since the turn's clock read, or contradicted. A connection that was over is no corner: `reset_seen`
-/// lets it off (`over_by`).
+/// Where nothing is proved of a Stateless Reset for life `j` in `h[at]`: the datagram's first bytes name a connection there, but not life `j` alone, or
+/// it is longer than a UDP payload (`own_named`), or another life was given the token too (the client's fault, §10.3.1). A connection that was
+/// over is no corner (`over_by`), and neither is a token that was retired or contradicted: then `reset_seen` asks nothing (`lemma_token_then`).
 pub open spec fn reset_corner(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, at: int, j: int) -> bool {
-    !(names_nobody(h, ls, at) || own_errless(h, cfg, ls, at, j)) || given_elsewhere(h, ls, at, j) || exists|m: int| #[trigger] there_by(h, ls[j], at, m)
-        && had_by(ls[j], at, m) && !token_alone(h, ls[j].acts.take(m), ev_data(h[at]), ev_peer(h[at]))
+    !(names_nobody(h, ls, at) || own_named(h, ls, at, j)) || given_elsewhere(h, ls, at, j)
+}
+
+/// `reset_seen` asks something of the datagram: by all that the connection had done when it came, it ends in a token it must take.
+pub open spec fn reset_asked(h: Seq<Ev>, l: Life, at: int) -> bool {
+    exists|m: int| #[trigger] had_all_by(l, at, m) && is_reset_uncontradicted(h, l.acts.take(m), ev_data(h[at]), ev_peer(h[at]))
+}
+
+/// The frames sent by a start of the acts are a start of theirs.
+proof fn lemma_outs_start(h: Seq<Ev>, a: Seq<Act>, i: int)
+    requires
+        0 <= i <= a.len(),
+    ensures
+        frames_out(h, a.take(i)).is_prefix_of(frames_out(h, a)),
+    decreases a.len(),
+{
+    if i < a.len() {
+        let b = a.drop_last();
+        assert(b.take(i) =~= a.take(i));
+        lemma_outs_start(h, b, i);
+        assert(frames_out(h, b).is_prefix_of(frames_out(h, a)));
+    } else {
+        assert(a.take(i) =~= a);
+    }
+}
+
+proof fn lemma_ins_start(h: Seq<Ev>, a: Seq<Act>, i: int)
+    requires
+        0 <= i <= a.len(),
+    ensures
+        frames_in(h, a.take(i)).is_prefix_of(frames_in(h, a)),
+    decreases a.len(),
+{
+    if i < a.len() {
+        let b = a.drop_last();
+        assert(b.take(i) =~= a.take(i));
+        lemma_ins_start(h, b, i);
+        assert(frames_in(h, b).is_prefix_of(frames_in(h, a)));
+    } else {
+        assert(a.take(i) =~= a);
+    }
+}
+
+proof fn lemma_times_start(fs: Seq<Fr>, gs: Seq<Fr>, f: SpecFrame)
+    requires
+        fs.is_prefix_of(gs),
+    ensures
+        times_in(fs, f) <= times_in(gs, f),
+    decreases gs.len(),
+{
+    if fs.len() < gs.len() {
+        assert(fs.is_prefix_of(gs.drop_last()));
+        lemma_times_start(fs, gs.drop_last(), f);
+    } else {
+        assert(fs =~= gs);
+    }
+}
+
+/// A token that the acts `a` take, a start `b` of them takes too that sent to every ID they sent to: what `b` lacks is the frame of no ID it sent to,
+/// and what retires or contradicts an ID stays.
+#[verifier::spinoff_prover]
+proof fn lemma_token_start(h: Seq<Ev>, a: Seq<Act>, e: int, d: Seq<u8>, to: Addr)
+    requires
+        0 <= e <= a.len(),
+        is_reset_uncontradicted(h, a, d, to),
+        sent_known(h, a.take(e)),
+        forall|n: int, c: Seq<u8>| 0 <= n < a.len() && #[trigger] sent_with(h, a[n], c, to) ==> n < e,
+    ensures
+        token_alone(h, a.take(e), d, to),
+{
+    let (b, g) = (a.take(e), frames_in(h, a));
+    let gb = frames_in(h, b);
+    let i = choose|i: int| 0 <= i < g.len() && ((#[trigger] g[i]).f matches SpecFrame::NewConnectionId { seq, cid, reset_token, .. } && reset_token
+        == d.skip(d.len() - 16) && !we_retired(h, a, seq) && (exists|n: int| 0 <= n < a.len() && #[trigger] sent_with(h, a[n], cid, to))
+        && !contradicts(first_scid(a), g.map_values(|x: Fr| x.f), seq, cid, reset_token));
+    let (seq, cid, t) = (g[i].f->NewConnectionId_seq, g[i].f->NewConnectionId_cid, g[i].f->reset_token);
+    let n = choose|n: int| 0 <= n < a.len() && #[trigger] sent_with(h, a[n], cid, to);
+    assert(b[n] == a[n]);
+    assert(first_scid(b) == first_scid(a));
+    lemma_ins_start(h, a, e);
+    lemma_outs_start(h, a, e);
+    let all = bare(g);
+    assert(all =~= g.map_values(|x: Fr| x.f));
+    // an ID sent to is the client's by then, and not its first, which every frame contradicts
+    assert(theirs(gb, b, cid)) by {
+        reveal(sent_known);
+        assert(sent_with(h, b[n], cid, to));
+    }
+    assert(cid != first_scid(a)) by {
+        assert(quic::rfc_cids::gave(first_scid(a), all, 0, first_scid(a), None));
+    }
+    let k = choose|k: int| 0 <= k < gb.len() && ((#[trigger] gb[k]).f matches SpecFrame::NewConnectionId { cid: c, .. } && c == cid);
+    assert(gb[k] == g[k] && all[k] == g[k].f);
+    let (s0, t0) = (gb[k].f->NewConnectionId_seq, gb[k].f->reset_token);
+    assert(quic::rfc_cids::gives(all[k], s0, cid, t0));
+    assert(quic::rfc_cids::gave(first_scid(a), all, s0, cid, Some(t0)));
+    assert(s0 == seq && t0 == t);
+    assert(!we_retired(h, b, seq)) by {
+        lemma_times_start(frames_out(h, b), frames_out(h, a), SpecFrame::RetireConnectionId(seq));
+        if exists|x: int| 0 <= x < gb.len() && ((#[trigger] gb[x]).f matches SpecFrame::NewConnectionId { retire_prior_to, .. } && seq
+            < retire_prior_to) {
+            let x = choose|x: int| 0 <= x < gb.len() && ((#[trigger] gb[x]).f matches SpecFrame::NewConnectionId { retire_prior_to, .. } && seq
+                < retire_prior_to);
+            assert(gb[x] == g[x]);
+        }
+    }
+    assert(!contradicts(first_scid(b), bare(gb), seq, cid, t)) by {
+        assert forall|s1: u64, c1: Seq<u8>, t1: Option<Seq<u8>>| #[trigger] quic::rfc_cids::gave(first_scid(b), bare(gb), s1, c1, t1) implies
+            quic::rfc_cids::gave(first_scid(a), all, s1, c1, t1) by {
+            if !(s1 == 0 && c1 == first_scid(b) && t1 is None) {
+                let x = choose|x: int| 0 <= x < bare(gb).len() && t1 is Some && quic::rfc_cids::gives(#[trigger] bare(gb)[x], s1, c1, t1->0);
+                assert(bare(gb)[x] == all[x]);
+            }
+        }
+    }
+    assert(token_at(h, b, d, to, k)) by {
+        assert(sent_with(h, b[n], cid, to));
+    }
+    reveal(token_alone);
+}
+
+/// What `reset_seen` asks by, the connection had when the server took the datagram up: of any view `e` that it had by then.
+#[verifier::spinoff_prover]
+proof fn lemma_token_then(h: Seq<Ev>, l: Life, at: int, e: int)
+    requires
+        had_by(l, at, e),
+        reset_asked(h, l, at),
+        sent_known(h, l.acts.take(e)),
+    ensures
+        token_alone(h, l.acts.take(e), ev_data(h[at]), ev_peer(h[at])),
+{
+    let (d, to) = (ev_data(h[at]), ev_peer(h[at]));
+    let m = choose|m: int| #[trigger] had_all_by(l, at, m) && is_reset_uncontradicted(h, l.acts.take(m), d, to);
+    let a = l.acts.take(m);
+    assert(e <= m) by {
+        if m < e {
+            assert(before(l.acts[m], at) || l.acts[m] is Tls);
+        }
+    }
+    assert(a.take(e) =~= l.acts.take(e));
+    assert forall|n: int, c: Seq<u8>| 0 <= n < a.len() && #[trigger] sent_with(h, a[n], c, to) implies n < e by {
+        assert(a[n] == l.acts[n]);
+        assert(before(l.acts[n], at) || l.acts[n] is Tls);
+    }
+    lemma_token_start(h, a, e, d, to);
+}
+
+/// Loss recovery's acts are none of those that `token_not` reads.
+#[verifier::spinoff_prover]
+proof fn lemma_token_alike(h: Seq<Ev>, cfg: SpecConfig, l: Life, m: Life, a: Seq<Act>, b: Seq<Act>, d: Seq<u8>, to: Addr)
+    requires
+        alike(l, m, a, b),
+    ensures
+        sent_known(h, a) ==> sent_known(h, b),
+        token_alone(h, b, d, to) ==> token_alone(h, a, d, to),
+{
+    lemma_folds(h, cfg, l, m, a, b);
+    if sent_known(h, a) {
+        assert forall|n: int, c: Seq<u8>, x: Addr| 0 <= n < b.len() && #[trigger] sent_with(h, b[n], c, x) implies theirs(frames_in(h, b), b, c) by {
+            let k = lemma_act_in(b, a, n);
+            assert(sent_with(h, a[k], c, x));
+            reveal(sent_known);
+        }
+        reveal(sent_known);
+    }
+    if token_alone(h, b, d, to) {
+        reveal(token_alone);
+        let i = choose|i: int| #[trigger] token_at(h, b, d, to, i);
+        let cid = frames_in(h, b)[i].f->NewConnectionId_cid;
+        let n = choose|n: int| 0 <= n < b.len() && #[trigger] sent_with(h, b[n], cid, to);
+        let k = lemma_act_in(b, a, n);
+        assert(sent_with(h, a[k], cid, to));
+        assert(token_at(h, a, d, to, i));
+    }
+}
+
+/// So a view that has no token to take, of the lives without loss recovery's acts, is of a datagram that asks nothing of the life with them.
+#[verifier::spinoff_prover]
+proof fn lemma_not_asked(h: Seq<Ev>, cfg: SpecConfig, l: Life, m: Life, at: int, n: int)
+    requires
+        same_life(l, m),
+        had_by(l, at, n),
+        token_not(h, l.acts.take(n), ev_data(h[at]), ev_peer(h[at])),
+    ensures
+        !reset_asked(h, m, at),
+{
+    let (d, to) = (ev_data(h[at]), ev_peer(h[at]));
+    let e = lemma_blind_had(l, m, at, n);
+    lemma_token_alike(h, cfg, l, m, l.acts.take(n), m.acts.take(e), d, to);
+    if reset_asked(h, m, at) {
+        lemma_token_then(h, m, at, e);
+    }
 }
 
 pub proof fn lemma_clock_next(h: Seq<Ev>, at: int)
@@ -139,21 +330,21 @@ proof fn lemma_one_heard(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, m: Life, at
         0 <= at,
         reset_heard(h, cfg, ls[j], at),
         until_tick(m, tick_of(h, at)) is Some && !gone_by(m, at),
-        !reset_corner(h, cfg, ls, at, j),
     ensures
-        over_by(h, cfg, m, in_turn(h, m, at), at) || ending(h, cfg, m, in_turn(h, m, at)),
+        over_by(h, cfg, m, in_turn(h, m, at), at) || ending(h, cfg, m, in_turn(h, m, at)) || !reset_asked(h, m, at),
 {
     let l = ls[j];
     lemma_blind_until(l, m, tick_of(h, at));
     lemma_blind_ends(h, l, m);
     reveal(reset_heard);
     let n = choose|n: int| #[trigger]
-        there_by(h, l, at, n) && had_by(l, at, n) && (was_over(h, cfg, l, n, at) || !token_alone(h, l.acts.take(n), ev_data(h[at]), ev_peer(h[at]))
+        there_by(h, l, at, n) && had_by(l, at, n) && (was_over(h, cfg, l, n, at) || token_not(h, l.acts.take(n), ev_data(h[at]), ev_peer(h[at]))
             || reset_then(l, n, at));
     if was_over(h, cfg, l, n, at) {
         lemma_was_over_by(h, cfg, l, m, at, n);
+    } else if token_not(h, l.acts.take(n), ev_data(h[at]), ev_peer(h[at])) {
+        lemma_not_asked(h, cfg, l, m, at, n);
     } else {
-        assert(crate::reset_out::reset_then(l, n, at));
         assert(0 <= n) by {
             assert(there_by(h, l, at, n));
         }
@@ -174,9 +365,8 @@ proof fn lemma_own_met(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, m: Life, at: 
         own_heard(h, cfg, ls[j], at),
         until_tick(m, tick_of(h, at)) is Some && !gone_by(m, at),
         takes_from(h, until_tick(m, tick_of(h, at))->0, ev_peer(h[at])),
-        !reset_corner(h, cfg, ls, at, j),
     ensures
-        over_by(h, cfg, m, in_turn(h, m, at), at) || ending(h, cfg, m, in_turn(h, m, at)),
+        over_by(h, cfg, m, in_turn(h, m, at), at) || ending(h, cfg, m, in_turn(h, m, at)) || !reset_asked(h, m, at),
 {
     let l = ls[j];
     lemma_blind_until(l, m, tick_of(h, at));
@@ -184,7 +374,7 @@ proof fn lemma_own_met(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, m: Life, at: 
     reveal(own_heard);
     let n = choose|n: int| #[trigger]
         there_by(h, l, at, n) && had_by(l, at, n) && (was_over(h, cfg, l, n, at) || (!takes_from(h, l.acts.take(n), ev_peer(h[at])) && exists|e: int| #[trigger]
-        brought(h, l, at, n, e)) || !token_alone(h, l.acts.take(n), ev_data(h[at]), ev_peer(h[at])) || reset_then(l, n, at));
+        brought(h, l, at, n, e)) || token_not(h, l.acts.take(n), ev_data(h[at]), ev_peer(h[at])) || reset_then(l, n, at));
     if !takes_from(h, l.acts.take(n), ev_peer(h[at])) && exists|e: int| #[trigger] brought(h, l, at, n, e) {
         let e = choose|e: int| #[trigger] brought(h, l, at, n, e);
         lemma_room(h, l, m, at, n, e);
@@ -192,6 +382,8 @@ proof fn lemma_own_met(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, m: Life, at: 
     }
     if was_over(h, cfg, l, n, at) {
         lemma_was_over_by(h, cfg, l, m, at, n);
+    } else if token_not(h, l.acts.take(n), ev_data(h[at]), ev_peer(h[at])) {
+        lemma_not_asked(h, cfg, l, m, at, n);
     } else {
         lemma_reset_in(h, cfg, l, m, at, n);
     }
