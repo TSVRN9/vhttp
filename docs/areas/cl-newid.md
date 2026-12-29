@@ -62,13 +62,28 @@ Done:
 - A connection that holds the IDs it wants owes none by the history (`shell::id_quiet`).
 - `lives_asleep_rest` asks no `NewId` of a connection not queued, open, with room to send and no redraw armed (`uses_rest::unarmed_duty`).
 
-Left in the premise, of `NewId`:
+`lives_asleep_rest` asks no `NewId` of a connection queued or not (`uses_rest::unarmed_duty`, `lemma_unarmed`). No room and spent packet
+numbers need no excuse: a duty that is owed can go (`able`).
 
-- **While a redraw is armed** (a draw was refused; a repeat of 8 random bytes). `debt` excuses these by `id_draw_repeated`, but proving that
-  needs the history form of the refusal, which fails in a corner: the draw that clashes and the ID it clashes with come from the two pools of
-  one turn's `Rand`, which the excuse does not cover (neither "drawn before this turn" nor "another place of the same pool"). No server reaches
-  it but by an 8-byte collision. To close: the excuse widened to the whole `Rand` event (needs a ruling), or the premise kept as it is.
-- **A queued connection**, and one without room to send (`may_go`) or spent.
+Left in the premise: `NewId` **while a redraw is armed**, that is, between a refused draw and the retry that succeeds.
+
+### The corner, and the run that keeps it (2026-12-29, read off the code)
+
+Excusing that needs: a refused draw is `id_draw_repeated`. Equal bytes across a turn's two pools are kept apart already (an earlier note here
+said otherwise): a datagram's pool is redrawn where it meets the route table, which holds what the timer's unit issued, and the part the timer's
+second run draws from is checked against the second pool (`units::clashes`). Left: two different IDs whose reset tokens are equal. The excuse
+takes equal tokens only against an ID drawn in an earlier turn or at another place of the same pool.
+
+Arming a redraw later where a call drew (instead of at once) does not keep a connection from both pools of one turn:
+
+1. Turn T, connection c open, handshake complete, short of an ID, a timer of it due.
+2. The timer's unit: `on_timeout` issues x, drawn from the first pool; the poll puts x in the table.
+3. The same turn's datagram, for c, holds RETIRE_CONNECTION_ID. `issue_cids` draws y from the second pool (rx_frames): y != x, token(y) == token(x).
+4. y is refused. x was not drawn before T and is no candidate of y's pool, so `id_draw_repeated` is false, and `NewId` is owed at the wait.
+
+For the owner, either: a RETIRE only arms the redraw and `on_timeout` draws only where it is due (then a connection's draws of one turn come from
+one pool), a server change not made; or "another place of the same draw" in the excuse means the whole `Rand` event of the turn. The run needs a
+collision of 16-byte HMAC outputs.
 
 So `NewId` is in the narrowed premise's excuses and not in `master::lifted`, which reads the acts alone and cannot say "no redraw armed".
 
@@ -77,3 +92,7 @@ branch's changes (a generated lemma whose text did not change).
 
 Checked at b406c485f: quick.sh (seed 0) on the changed modules and their direct users, cargo test, textgate, deps-gate, escape-gate, stub-gate,
 proof_callers, sc_conn_view --check. Not run: seeds, whole crates, ct-check, prepush, mutants.
+
+Checked at 8920aca8d: scripts/dev.sh on every changed module on Z3 seeds 0 to 4 (145 runs, all ok, none at 90% of the cap), quick.sh on the modules of
+this step and their direct users. Not run: whole crates, so no seed gate of a crate; ct-check, prepush, mutants; cargo test since 6b9f7e436
+(proof-only changes).
