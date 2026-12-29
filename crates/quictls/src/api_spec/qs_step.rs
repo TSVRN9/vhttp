@@ -186,6 +186,8 @@ pub open spec fn transmit_step(
 ) -> bool {
     &&& exists|m: SpecQuicServer| #[trigger] qs_aead_close(qs_updated(old, now, r is Some), m, now) && qs_tx_kp(m, now, new, r, out)
     // C34 (ruling COORD-R6): every request h3 lets the application answer is held, every byte h3 emitted sent or queued.
+    // A send leaves recovery's queue empty, if it was: it gives up a packet only then, and takes it in at once.
+    &&& !quic::conn::v_has_records(old.h3s.conn) ==> !quic::conn::v_has_records(new.h3s.conn)
     &&& h3s_held_ok(new.h3s)
     // HTTP/3 of an open connection has started and been told all that the streams had for it.
     &&& h3_on(new)
@@ -210,6 +212,8 @@ pub open spec fn transmit_step(
     // The packets the connection processed are those of its log.
     &&& crate::api_spec::qs_link::rx_pkts(new.v_conn_spec()) == got_pkts(new.log)
     // RFC 9002 §7.6.1: the max_ack_delay by which persistent congestion is judged is the one that its log tells.
+    // RFC 9001 §4.9: no space in use of an open connection had its keys discarded.
+    &&& super::qs_nums::live_ahead(old)
     &&& timer_told(old)
     // What each connection keeps, `new`'s `out_log` with the datagram in it among it.
     &&& both_kept(old.v_conn_spec(), new.v_conn_spec())

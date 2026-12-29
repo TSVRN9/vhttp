@@ -99,6 +99,7 @@ pub proof fn lemma_h3s_composes_transmit(old: SpecH3Server, new: SpecH3Server, n
         conn_step_poll_transmit(old.conn, new.conn, now, r),
         h3s_conn_only(old, new),
         crate::h3s_rejects::rejects_held(old.conn, old.emitted),
+        !crate::conn::v_has_records(old.conn) ==> !crate::conn::v_has_records(new.conn),
     ensures
         h3s_step_transmit(old, new, now, r),
 {

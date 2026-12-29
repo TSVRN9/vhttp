@@ -627,14 +627,20 @@ pub proof fn lemma_key_step(old: SpecQuicServer, new: SpecQuicServer)
             transmit_step(old, now, new, p, o) ==> key_carried(old, new),
         forall|out: Seq<CidUpdate>| #[trigger] qs_poll_cids_step(old, new, out) ==> key_carried(old, new),
         qs_retire_step(old, new) ==> key_carried(old, new),
+        crate::api::qs_count_step(old, new) ==> key_carried(old, new),
         forall|ev: Seq<AppEvent>| #[trigger] qs_goaway_step(old, new, ev) ==> key_carried(old, new),
         forall|now: u64| #[trigger] qs_end_step(old, new, now) ==> key_carried(old, new),
+        crate::api::qs_count_step(old, new) ==> key_carried(old, new),
         forall|id: u64, resp: SpecResponse, fin: bool, e: Seq<AppEvent>, x: Result<(), SendError>| #[trigger]
             respond_step(old, id, resp, fin, new, e, x) ==> key_carried(old, new),
         forall|id: u64, data: Seq<u8>, fin: bool, e: Seq<AppEvent>, x: Result<usize, SendError>| #[trigger]
             send_body_step(old, id, data, fin, new, e, x) ==> key_carried(old, new),
 {
     hide(key_carried);
+    if crate::api::qs_count_step(old, new) {
+        crate::cids::lemma_issues_count(old, new);
+        lemma_kept_carried(old, new);
+    }
     assert forall|d: Seq<u8>, path: PathId, now: u64, r: SpecRand, ev: Seq<AppEvent>| #[trigger]
         receive_step(old, d, path, now, r, new, ev) implies key_carried(old, new) by {
         lemma_receive_carried(old, d, path, now, r, new, ev);
@@ -675,6 +681,9 @@ pub proof fn lemma_key_step(old: SpecQuicServer, new: SpecQuicServer)
     assert forall|id: u64, data: Seq<u8>, fin: bool, e: Seq<AppEvent>, x: Result<usize, SendError>| #[trigger]
         send_body_step(old, id, data, fin, new, e, x) implies key_carried(old, new) by {
         lemma_body_carried(old, id, data, fin, new, e, x);
+    }
+    if crate::api::qs_count_step(old, new) {
+        lemma_kept_carried(old, new);
     }
 }
 

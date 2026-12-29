@@ -2047,6 +2047,7 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> Units<'a> for UnitsG<'a, S, R> {
     }
 
     proof fn lemma_wf(&self) {
+        self.backlog.lemma_unique();
         self.route.lemma_wf();
         self.tp.lemma_mem();
         crate::cost::lemma_mem_sum(self.v@, 0);
@@ -2316,6 +2317,10 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> Units<'a> for UnitsG<'a, S, R> {
             return (r, false);
         }
         (self.pump_unit(now, rnd, Tracked(b)), true)
+    }
+
+    fn drain(&mut self, slot: ConnId, Tracked(b): Tracked<&mut Budget>) -> (r: Ghost<Seq<SpecServer>>) {
+        self.drain_unit(slot, Tracked(b))
     }
 
     fn transmit<I: Io>(&mut self, slot: ConnId, now: u64, io: &mut I, Tracked(b): Tracked<&mut Budget>) -> (r: Ghost<SpecServer>) {
