@@ -86,3 +86,6 @@ Still excused:
   (RFC 9002 §6.2.1), so that is a question for the statement, not a server bug.
 - an end by a later packet of the first datagram, or by what HTTP/3 or a frame after TLS read made of it;
 - an ACK, a PATH_RESPONSE or a retiring NEW_CONNECTION_ID in the life (`mild_acts`), and the grounds `closed_by_packet` sets aside too.
+
+Checked for the born-closed and reset-token steps (branch `phase-cl-gone2`): the changed modules on seeds 0-4 under the cap (worst 8.0M or less), `cargo test`,
+the cheap gates but `carryovers` (a docs/roadmap.md cell) and `proof-callers` (`amps_named::lemma_named_counted`, `lemma_from_counted`, the step above).
