@@ -24,33 +24,17 @@
   `tabled_chain` is one transmit's chain of states). A closing connection with no close sent: `over_why::lemma_table_why`.
 - No full table with an echo owed at a wait: `settled::owes_none`, `rest_echo::lemma_echo_records`.
 
-## Open (2026-12-29): not proved, do not merge
+## The two gaps, closed (cl-echofull2, 2026-12-29)
 
-The table-full ground is the only ground of `close_known` that loss recovery's acts change. The proof says why a connection is over of the
-plain lives (no `Acked`, `Lost`) and carries it to the whole ones (`blind_rest::lemma_known`). For this ground that is false: a plain life counts
-every packet sent as outstanding, so its table may be "full" where the whole life's is not, and an existential (`end_known`, `shut_from`,
-`end_shown`) may pick just that reason.
+The table-full ground is the only ground of `close_known` that loss recovery's acts change: a plain life (no `Acked`, `Lost`) counts every
+packet sent as outstanding, so its table may read as full where the whole life's is not.
 
-Failing on the merged tree (changed modules and users, rlimit 4): `blind_gone` (`lemma_rest_shown` precondition, `lemma_rest_said` rlimit),
-`shut_ticks::lemma_reason_fine` (precondition), `ran_out::lemma_cut_call` and `sent_ids::lemma_step_logs` (name `qs_aead_close` where the glue's
-poll is now `qs_poll_close`; `lemma_cut_call` also needs a fourth way to be cut). `blind_gone`'s failure is not the merge's: 6fc92cb45 was
-checked without it. Behind these, `master::was_over` of plain lives is carried over in many more modules (`tokens_here::lemma_blind_given` and its
-callers), which no run has reported because they pass the premise on.
-
-Ways out, none built:
-1. Carry the whole life's full table with every such reason, as `shut_silent::over_moves` does for one chain. Many modules, two lives in each spec.
-2. An act the account writes into both kinds of life where the glue closed for a full table: the ground reads the act, so it carries over as the
-   others do, and a proved clause (not `acts_allowed`, which is a premise) says the table was full there. Changes the statement's `Act`: needs a ruling.
-
-### Second gap (2026-12-29): a transmit cut by the table close has no window bound
-
-The integrator ruled the first gap: read the full table off the run, as a disjunct beside `close_known`. Not built. Reading the proofs for it showed
-a second one that the ruling does not reach.
-
-`qs_poll_close` can close at a later poll of the same transmit that sent a datagram which `takes_reserve` (that datagram took the last record, a
-PATH_RESPONSE still queued). `woven::whole_one` records no act of loss recovery for a unit that ends not open, so for such a datagram
-`fits_run` asks `ran_out::data_cut`, and `home_fits::fits_in` excuses it only if the life `ran_out` (packet numbers, AEAD). A full table is neither.
-`ran_out::lemma_cut_call` therefore does not prove; widening the excuse is not open. Ways, none tried:
-- `whole_one` records the recovery acts of the polls before a table close (proof only; `rooms`, `fits_run` and the weave lemmas assume the unit's
-  last state is open);
-- the glue does not close for the table in the call that sent such a datagram, and something else makes sure it still closes before the server sleeps.
+- **The reason does not carry from a plain life to the whole one** (ruled: read it off the run). `moved_over`: `over_moved(h, cfg, l, z, e, t)`
+  is `was_over` of the plain life `l` with a reason that holds of the whole one `z` too (`end_moves`); `reason_moves` is the same for one close.
+  The predicates the story proof keeps of plain lives (`excused_run`, `heard_out`, `second_out`, ...) ask it in place of `was_over` and take the
+  whole life beside the plain one.
+- **What a token ends** (`ends_in_given`) does not carry either. `blind_recv::recv_moved` is what the run says of each datagram received, with
+  the token's end read by the whole lives (`answers::lemma_answered_moved`, `begun::lemma_begun_moved`); `answered_ok` and `begun_ok` of the
+  whole lives come from it.
+- **A transmit cut by the table close** left out its recovery steps: `woven::whole_one` records them since phase-cl-quits (merged at 22ac46df9;
+  that branch's tip after it does not build under Verus: quic `path::expired` took a second argument and `quictls/ends.rs` passes three).

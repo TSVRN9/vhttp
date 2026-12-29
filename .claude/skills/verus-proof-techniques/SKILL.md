@@ -791,3 +791,12 @@ they needed the `reveal` or a `requires` that had not been passed down (`qs_met:
   cheap instantiations). Bisect with `assume(false)`, then with `assert(x); assume(false)`. In `shell::paths_counted` the ones found were a `reveal(accounts_woven)`
   inside a gathering fn, an open `forall` spec in a callee's `ensures` (`all_taken`: `hide` it) and an `ensures` over `whole(..)[j]` with a prefix of `whole_of(..)[j]`.
   What got through: each in a lemma of its own over abstract `Life`/`Seq<Act>`, and the end stated at the last view, where no prefix or transfer is needed.
+
+## Context that a new premise brings (cl-echofull2)
+
+- A quantified premise (`forall|j| .. known(ms[j])`) in a heavy context (a run's requires) can make the check of one call loop although each
+  `assert` alone passes. Wrap it in an `#[verifier::opaque]` spec and `reveal` it in the one lemma that instantiates it (`blind_rest::all_gone`,
+  `blind_recv::both_timed`).
+- `hide(X)` in a fn whose context never names `X` crashes Verus ("undeclared variable fuel%X"). `dev.sh` then drops every `hide(X)` of the
+  target set and remembers it, so other fns of the set "fail" at 150%. Check the changed fn alone (`dev.sh crate/mod/fn`), remove its `hide`.
+- A precondition that does not hold shows as an rlimit blow-up (one call, 484%): read the errors above the profile first.
