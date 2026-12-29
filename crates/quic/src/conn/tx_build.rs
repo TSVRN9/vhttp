@@ -1690,8 +1690,8 @@ impl Connection {
             Connection::lemma_poll_done(*old(self), m, n, *self, now, r);
             Connection::lemma_poll_counted(*old(self), m, n, *self);
             // The wait of each challenge sent is by what `old(self)` had: the steps around the run leave the paths and the round trips.
-            assert(match r { Some(d) => old(self).paths.has(d@.path), None => true });
-            Connection::lemma_timed_kept(*old(self), m, n, *self, match r { Some(d) => Some(d@), None => None });
+            assert(match &r { Some(d) => old(self).paths.has(d@.path), None => true });
+            Connection::lemma_timed_kept(*old(self), m, n, *self, match &r { Some(d) => Some(d@), None => None });
         }
         if let Some(d) = &r {
             proof { crate::api::cost::lemma_rec_cost_values(); }
