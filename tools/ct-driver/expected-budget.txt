@@ -336,6 +336,7 @@ none quic::conn::api_impl::<impl quic::api::conn::ConnApi for quic::conn::Connec
 none quic::conn::api_impl::<impl quic::api::conn::ConnApi for quic::conn::Connection>::backlog_step Unsupported
 none quic::conn::api_impl::<impl quic::api::conn::ConnApi for quic::conn::Connection>::client_scid_len Unsupported
 none quic::conn::api_impl::<impl quic::api::conn::ConnApi for quic::conn::Connection>::close Unsupported
+none quic::conn::api_impl::<impl quic::api::conn::ConnApi for quic::conn::Connection>::count_record Unsupported
 none quic::conn::api_impl::<impl quic::api::conn::ConnApi for quic::conn::Connection>::crypto_base Unsupported
 none quic::conn::api_impl::<impl quic::api::conn::ConnApi for quic::conn::Connection>::crypto_drop Unsupported
 none quic::conn::api_impl::<impl quic::api::conn::ConnApi for quic::conn::Connection>::crypto_end Unsupported
@@ -346,6 +347,7 @@ none quic::conn::api_impl::<impl quic::api::conn::ConnApi for quic::conn::Connec
 none quic::conn::api_impl::<impl quic::api::conn::ConnApi for quic::conn::Connection>::first_cid Unsupported
 none quic::conn::api_impl::<impl quic::api::conn::ConnApi for quic::conn::Connection>::handshake_complete Unsupported
 none quic::conn::api_impl::<impl quic::api::conn::ConnApi for quic::conn::Connection>::has_backlog Unsupported
+none quic::conn::api_impl::<impl quic::api::conn::ConnApi for quic::conn::Connection>::has_records Unsupported
 none quic::conn::api_impl::<impl quic::api::conn::ConnApi for quic::conn::Connection>::has_stream_backlog Unsupported
 none quic::conn::api_impl::<impl quic::api::conn::ConnApi for quic::conn::Connection>::is_closed Unsupported
 none quic::conn::api_impl::<impl quic::api::conn::ConnApi for quic::conn::Connection>::is_droppable Unsupported
@@ -500,6 +502,7 @@ none quic::conn::tls::<impl quic::conn::Connection>::backlog_step_b Unsupported
 none quic::conn::tls::<impl quic::conn::Connection>::backlog_step_body_b Unsupported
 none quic::conn::tls::<impl quic::conn::Connection>::complete_checked_b Unsupported
 none quic::conn::tls::<impl quic::conn::Connection>::complete_open_b Unsupported
+none quic::conn::tls::<impl quic::conn::Connection>::count_record_b Unsupported
 none quic::conn::tls::<impl quic::conn::Connection>::crypto_drop_b Unsupported
 none quic::conn::tls::<impl quic::conn::Connection>::crypto_read_b Unsupported
 none quic::conn::tls::<impl quic::conn::Connection>::crypto_read_body_b Unsupported
