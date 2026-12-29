@@ -95,29 +95,29 @@ pub(crate) proof fn lemma_cut_valid(h: Seq<Ev>, q: Seq<Act>, o: Act, n: int, to:
         }
     }
     let new = f matches SpecFrame::PathResponse(y) && asked_to(h, q, y, to);
-    if answered_in(h, x, to) {
+    if answered_in(h, x, to, false) {
         let (i, j) = choose|i: int, j: int| #![trigger frames_out(h, x)[i], fx[j]]
             0 <= i < frames_out(h, x).len() && 0 <= j < fx.len() && frames_out(h, x)[i].peer == to && (frames_out(h, x)[i].f matches SpecFrame::PathChallenge(d)
                 && fx[j].f == SpecFrame::PathResponse(d));
         assert(fz[j] == fx[j]);
         assert(frames_out(h, z)[i] == frames_out(h, x)[i]);
-        assert(answered_in(h, z, to));
+        assert(answered_in(h, z, to, false));
     }
     if new {
         let y = f->PathResponse_0;
         let i = choose|i: int| 0 <= i < frames_out(h, q).len() && (#[trigger] frames_out(h, q)[i]).peer == to && frames_out(h, q)[i].f == SpecFrame::PathChallenge(y);
         assert(fz[fx.len() as int] == e);
         assert(frames_out(h, z)[i] == frames_out(h, q)[i]);
-        assert(answered_in(h, z, to));
+        assert(answered_in(h, z, to, false));
     }
-    if answered_in(h, z, to) {
+    if answered_in(h, z, to, false) {
         let (i, j) = choose|i: int, j: int| #![trigger frames_out(h, z)[i], fz[j]]
             0 <= i < frames_out(h, z).len() && 0 <= j < fz.len() && frames_out(h, z)[i].peer == to && (frames_out(h, z)[i].f matches SpecFrame::PathChallenge(d)
                 && fz[j].f == SpecFrame::PathResponse(d));
         assert(frames_out(h, z)[i] == frames_out(h, x)[i] && frames_out(h, x)[i] == frames_out(h, q)[i]);
         if j < fx.len() {
             assert(fz[j] == fx[j]);
-            assert(answered_in(h, x, to));
+            assert(answered_in(h, x, to, false));
         } else {
             assert(fz[j] == e);
             assert(asked_to(h, q, f->PathResponse_0, to));
@@ -287,13 +287,13 @@ proof fn lemma_cut_grew(h: Seq<Ev>, q: Seq<Act>, o: Act, n: int, to: Addr)
     crate::amps::lemma_since_all(q, to);
     crate::amps::lemma_since_all(x, to);
     assert(frames_out(h, x) =~= frames_out(h, q));
-    if answered_in(h, q, to) {
+    if answered_in(h, q, to, false) {
         let (i, j) = choose|i: int, j: int| #![trigger frames_out(h, q)[i], frames_in(h, q)[j]]
             0 <= i < frames_out(h, q).len() && 0 <= j < frames_in(h, q).len() && frames_out(h, q)[i].peer == to && (frames_out(h, q)[i].f matches SpecFrame::PathChallenge(d)
                 && frames_in(h, q)[j].f == SpecFrame::PathResponse(d));
         assert(frames_in(h, x)[j] == frames_in(h, q)[j]);
         assert(frames_out(h, x)[i] == frames_out(h, q)[i]);
-        assert(answered_in(h, x, to));
+        assert(answered_in(h, x, to, false));
     } else {
         let i = choose|i: int| 0 <= i < q.len() && ((#[trigger] q[i]) matches Act::Opened { at, p, .. } && p.kind is Handshake && ev_peer(h[at]) == to);
         assert(x[i] == q[i]);

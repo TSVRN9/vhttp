@@ -62,7 +62,7 @@ proof fn lemma_calm_grows(h: Seq<Ev>, b: Seq<Act>, a: Seq<Act>, x: Addr)
     lemma_calm_frames(h, b, a);
     lemma_since_more(b, a, x);
     let (sb, sa) = (since_drop(b, x), since_drop(a, x));
-    if answered_in(h, sb, x) {
+    if answered_in(h, sb, x, false) {
         let (i, j) = choose|i: int, j: int| #![trigger frames_out(h, sb)[i], frames_in(h, sb)[j]]
             0 <= i < frames_out(h, sb).len() && 0 <= j < frames_in(h, sb).len() && frames_out(h, sb)[i].peer == x && (frames_out(h, sb)[i].f matches SpecFrame::PathChallenge(d)
                 && frames_in(h, sb)[j].f == SpecFrame::PathResponse(d));
@@ -73,7 +73,7 @@ proof fn lemma_calm_grows(h: Seq<Ev>, b: Seq<Act>, a: Seq<Act>, x: Addr)
             == SpecFrame::PathChallenge(d);
         crate::paths_valid::lemma_in_prefix(h, sb, sa);
         assert(frames_in(h, sa)[j] == frames_in(h, sb)[j]);
-        assert(answered_in(h, sa, x));
+        assert(answered_in(h, sa, x, false));
     }
     if exists|i: int| 0 <= i < b.len() && ((#[trigger] b[i]) matches Act::Opened { at, p, .. } && p.kind is Handshake && ev_peer(h[at]) == x) {
         let i = choose|i: int| 0 <= i < b.len() && ((#[trigger] b[i]) matches Act::Opened { at, p, .. } && p.kind is Handshake && ev_peer(h[at]) == x);

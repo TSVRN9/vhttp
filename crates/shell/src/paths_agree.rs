@@ -358,7 +358,7 @@ pub proof fn lemma_agree_opened(h: Seq<Ev>, q: Seq<Act>, o: Act, pa: Paths, hs: 
     assert forall|to: Addr| #[trigger] validated(h, x, to) <==> validated(h, q, to) by {
         crate::amps::lemma_since_all(q, to);
         crate::amps::lemma_since_all(x, to);
-        assert(answered_in(h, x, to) == answered_in(h, q, to));
+        assert(answered_in(h, x, to, false) == answered_in(h, q, to, false));
         let hsq = exists|i: int| 0 <= i < q.len() && ((#[trigger] q[i]) matches Act::Opened { at, p, .. } && p.kind is Handshake && ev_peer(h[at]) == to);
         let hsx = exists|i: int| 0 <= i < x.len() && ((#[trigger] x[i]) matches Act::Opened { at, p, .. } && p.kind is Handshake && ev_peer(h[at]) == to);
         assert(hsq <==> hsx) by {
@@ -454,7 +454,7 @@ pub proof fn lemma_same_flat(h: Seq<Ev>, q: Seq<Act>, y: Act)
     assert forall|to: Addr| #[trigger] validated(h, x, to) == validated(h, q, to) by {
         crate::amps::lemma_since_all(q, to);
         crate::amps::lemma_since_all(x, to);
-        assert(answered_in(h, x, to) == answered_in(h, q, to));
+        assert(answered_in(h, x, to, false) == answered_in(h, q, to, false));
         let hsq = exists|i: int| 0 <= i < q.len() && ((#[trigger] q[i]) matches Act::Opened { at, p, .. } && p.kind is Handshake && ev_peer(h[at]) == to);
         let hsx = exists|i: int| 0 <= i < x.len() && ((#[trigger] x[i]) matches Act::Opened { at, p, .. } && p.kind is Handshake && ev_peer(h[at]) == to);
         assert(hsq <==> hsx) by {
@@ -588,7 +588,7 @@ proof fn lemma_begun(h: Seq<Ev>, q: Seq<Act>, o: Act)
     assert forall|to: Addr| #[trigger] validated(h, x, to) <==> validated(h, q, to) || (o->Opened_p.kind is Handshake && ev_peer(h[o->Opened_at]) == to) by {
         crate::amps::lemma_since_all(q, to);
         crate::amps::lemma_since_all(x, to);
-        assert(answered_in(h, x, to) == answered_in(h, q, to));
+        assert(answered_in(h, x, to, false) == answered_in(h, q, to, false));
         let hsq = exists|i: int| 0 <= i < q.len() && ((#[trigger] q[i]) matches Act::Opened { at, p, .. } && p.kind is Handshake && ev_peer(h[at]) == to);
         let hsx = exists|i: int| 0 <= i < x.len() && ((#[trigger] x[i]) matches Act::Opened { at, p, .. } && p.kind is Handshake && ev_peer(h[at]) == to);
         if hsq {

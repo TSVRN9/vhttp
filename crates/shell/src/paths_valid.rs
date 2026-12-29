@@ -87,7 +87,7 @@ proof fn lemma_validated_more(h: Seq<Ev>, a: Seq<Act>, b: Seq<Act>, to: Addr)
     }
     lemma_since_all(a, to);
     lemma_since_all(b, to);
-    if answered_in(h, a, to) {
+    if answered_in(h, a, to, false) {
         let (i, j) = choose|i: int, j: int| #![trigger frames_out(h, a)[i], frames_in(h, a)[j]]
             0 <= i < frames_out(h, a).len() && 0 <= j < frames_in(h, a).len() && frames_out(h, a)[i].peer == to && (frames_out(h, a)[i].f matches SpecFrame::PathChallenge(x)
                 && frames_in(h, a)[j].f == SpecFrame::PathResponse(x));
@@ -98,7 +98,7 @@ proof fn lemma_validated_more(h: Seq<Ev>, a: Seq<Act>, b: Seq<Act>, to: Addr)
             == SpecFrame::PathChallenge(x);
         lemma_in_prefix(h, a, b);
         assert(frames_in(h, b)[j] == frames_in(h, a)[j]);
-        assert(answered_in(h, b, to));
+        assert(answered_in(h, b, to, false));
     } else {
         let i = choose|i: int| 0 <= i < a.len() && ((#[trigger] a[i]) matches Act::Opened { at, p, .. } && p.kind is Handshake
             && ev_peer(h[at]) == to);
@@ -752,7 +752,7 @@ proof fn lemma_born_at(h: Seq<Ev>, cfg: SpecConfig, old: SpecServer, u: Unit, ne
         }
         assert(m.contains_key(p) && validated_in(tr(b.paths.paths, p)));
     } else {
-        assert(answered_in(h, la, to));
+        assert(answered_in(h, la, to, false));
         let (x, y) = choose|x: int, y: int| #![trigger frames_out(h, la)[x], frames_in(h, la)[y]]
             0 <= x < frames_out(h, la).len() && 0 <= y < frames_in(h, la).len() && frames_out(h, la)[x].peer == to && (frames_out(h, la)[x].f matches SpecFrame::PathChallenge(d)
                 && frames_in(h, la)[y].f == SpecFrame::PathResponse(d));
