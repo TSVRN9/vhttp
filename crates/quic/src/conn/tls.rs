@@ -360,6 +360,20 @@ impl Connection {
             old(self).settled(),
             peer_tp_wf(tp@),
         ensures
+            Connection::on_peer_params_ensures(*old(self), *final(self), tp, None, now),
+    {
+        self.on_peer_params_first(tp, None, now);
+    }
+
+    /// ... and `first` is an error the caller found earlier in the same flight (RFC 9001 §4.1.3's unread bytes): it is the one sent, and the
+    /// parameters are kept all the same, for the closing period's PTO.
+    pub fn on_peer_params_first(&mut self, tp: &TransportParams, first: Option<u64>, now: u64)
+        requires
+            first matches Some(c) ==> c <= VARINT_MAX,
+            old(self).wf(),
+            old(self).settled(),
+            peer_tp_wf(tp@),
+        ensures
             Connection::rs_kept(*old(self), *final(self)),
             conn_rec_kept(old(self).view_spec(), final(self).view_spec()),
             conn_rec_same(old(self).view_spec(), final(self).view_spec()),
@@ -367,7 +381,7 @@ impl Connection {
             conn_owed_kept(old(self).view_spec(), final(self).view_spec()),
             // The frame (G2): every field ConnApi's frame names is unchanged.
             frame_on_peer_params(old(self).view_spec(), final(self).view_spec()),
-            Self::on_peer_params_ensures(*old(self), *final(self), tp, now),
+            Self::on_peer_params_ensures(*old(self), *final(self), tp, first, now),
             // QS-4b (G1): the streams start fresh, close, or stay (`conn_peer_step`), with no event.
             conn_peer_step(old(self).view_spec(), final(self).view_spec()),
             conn_hist_step(old(self).view_spec(), final(self).view_spec(), ISet::empty(), None),
@@ -378,7 +392,7 @@ impl Connection {
         let ghost o_rk = *self;
         let r_rk = {
             let ghost o = *self;
-            self.on_peer_params_body(tp, now);
+            self.on_peer_params_body(tp, first, now);
             proof {
                 Connection::lemma_conn_opened(o, *self);
             }
@@ -403,12 +417,16 @@ impl Connection {
     //# parameter from the server as a connection error of type
     //# TRANSPORT_PARAMETER_ERROR.
     #[verifier::spinoff_prover]
-    pub(super) fn on_peer_params_body(&mut self, tp: &TransportParams, now: u64)
+    pub(super) fn on_peer_params_body(&mut self, tp: &TransportParams, first: Option<u64>, now: u64)
         requires
+            first matches Some(c) ==> c <= VARINT_MAX,
             old(self).wf(),
             old(self).settled(),
             peer_tp_wf(tp@),
         ensures
+            // The PTO is of the client's max_ack_delay, parameters refused too: the closing period is three PTOs (RFC 9000 §10.2).
+            old(self).phase_spec() is Open && !old(self).peer_tp_known_spec() ==> final(self).peer_tp_known_spec()
+                && final(self).peer_mad_spec() == spec_ms_to_us(tp@.max_ack_delay),
             final(self).phase_spec() is Open ==> final(self).now == old(self).now,
             old(self).now <= final(self).now <= crate::api_spec::ld_run::clamped(now, old(self).now),
             Connection::rs_kept(*old(self), *final(self)),
@@ -423,12 +441,12 @@ impl Connection {
             final(self).out_log() == old(self).out_log(),
             old(self).phase_spec() is Open && !(final(self).phase_spec() is Open) ==> {
                 &&& final(self).phase_spec() is Closing
-                &&& final(self).close_spec() == Some((false, TRANSPORT_PARAMETER_ERROR, Seq::<u8>::empty()))
-                &&& tp@.initial_source_connection_id != Some(old(self).client_scid_spec())
+                &&& final(self).close_spec() == Some((false, match first { Some(c) => c, None => TRANSPORT_PARAMETER_ERROR }, Seq::<u8>::empty()))
+                &&& first is Some || tp@.initial_source_connection_id != Some(old(self).client_scid_spec())
             },
             old(self).phase_spec() is Open && !old(self).peer_tp_known_spec() ==> (!(final(self).phase_spec() is Open)
-                <==> tp@.initial_source_connection_id != Some(old(self).client_scid_spec())),
-            old(self).phase_spec() is Open && !old(self).peer_tp_known_spec() && tp@.initial_source_connection_id is None
+                <==> first is Some || tp@.initial_source_connection_id != Some(old(self).client_scid_spec())),
+            old(self).phase_spec() is Open && !old(self).peer_tp_known_spec() && tp@.initial_source_connection_id is None && first is None
                 ==> final(self).phase_spec() is Closing
                 && final(self).close_spec() == Some((false, TRANSPORT_PARAMETER_ERROR, Seq::<u8>::empty())),
             old(self).phase_spec() is Open && !old(self).peer_tp_known_spec() && final(self).phase_spec() is Open
@@ -446,10 +464,7 @@ impl Connection {
         if !matches!(self.lc.phase(), Phase::Open) || self.peer_tp.is_some() {
             return;
         }
-        if let Err(c) = self.ids.check_peer_tp(tp) {
-            self.close_at(c, now);
-            return;
-        }
+        let checked = self.ids.check_peer_tp(tp);
         proof {
             // only the install path needs the parts unfolded (rlimit: 7.76M with them at the top)
             reveal(parts::wf_streams);
@@ -468,6 +483,11 @@ impl Connection {
             Connection::lemma_ev_fresh(c0, *self);
             crate::rfc_close::lemma_tied_new(self.local_tp@, self.streams->0);
             crate::api_spec::ids_held::lemma_allowed_tp(self.local_cids, self.peer_tp);
+        }
+        // Refused parameters are kept too: the closing period is three PTOs (RFC 9000 §10.2), of the client's max_ack_delay.
+        match (first, checked) {
+            (Some(c), _) | (None, Err(c)) => self.close_at(c, now),
+            (None, Ok(())) => {},
         }
     }
 
@@ -544,6 +564,7 @@ impl Connection {
             old(bud).n() - final(bud).n() <= c_issue_cids(),
             // The frame (G2).
             Connection::moved_cids(*old(self), *final(self)),
+            final(self).redraw_at == u64::MAX,
             // CONN-IF (G1): no stream state moves.
             final(self).streams == old(self).streams,
             final(self).events == old(self).events,
@@ -569,6 +590,8 @@ impl Connection {
             local_adds(old(self).local_cids, final(self).local_cids),
     {
         proof { reveal(parts::wf_parts); reveal(Connection::moved_cids); crate::cid::lemma_stay_same(self.local_cids, self.local_cids); }
+        // This is the draw an armed redraw waited for.
+        self.redraw_at = u64::MAX;
         if !self.complete {
             return;
         }
@@ -582,7 +605,7 @@ impl Connection {
         while i < 4
             invariant
                 bud.asked() <= old(bud).asked() + 8 * i,
-                *self == (Connection { local_cids: self.local_cids, cid_updates: self.cid_updates, issued_g: self.issued_g, ..*old(self) }),
+                *self == (Connection { local_cids: self.local_cids, cid_updates: self.cid_updates, issued_g: self.issued_g, redraw_at: u64::MAX, ..*old(self) }),
                 i <= 4,
                 old(self).peer_tp matches Some(p) && limit == p@.active_connection_id_limit,
                 issued_from(old(self).issued_g@, self.issued_g@, rand_cids(rand@)),
@@ -756,6 +779,111 @@ impl Connection {
         r_rk
     }
 
+    /// One record of loss recovery's queue (`pump_rec_b`), for a caller that empties the queue before it sends.
+    pub(super) fn count_record_b(&mut self, Tracked(bud): Tracked<&mut Budget>)
+        requires
+            old(self).wf(),
+            old(self).settled(),
+            old(bud).n() >= crate::conn::c_pump_rec(),
+        ensures
+            crate::api_spec::mem_ask::sized() ==> final(bud).asked() + crate::api_spec::mem_ask::m_c_weight() * final(self).rec_measure_spec()
+                <= old(bud).asked() + crate::api_spec::mem_ask::m_c_weight() * old(self).rec_measure_spec(),
+            final(self).wf(),
+            final(self).settled(),
+            old(self).rec_measure_spec() <= 2 * crate::api::recovery::MAX_RECORDS,
+            final(self).rec_measure_spec() <= old(self).rec_measure_spec(),
+            old(self).rec_pump_spec() ==> final(self).rec_measure_spec() < old(self).rec_measure_spec(),
+            (final(self).view_spec().streams.streams is Some) == (old(self).view_spec().streams.streams is Some),
+            // RFC 9002 §6.2: a record processed arms no timer
+            forall|t: u64| #[trigger] old(self).view_spec().v_timers_later(t) ==> final(self).view_spec().v_timers_later(t),
+            final(self).view_spec().v_pto_spec() == old(self).view_spec().v_pto_spec(),
+            frame_backlog_step(old(self).view_spec(), final(self).view_spec()),
+            final(self).view_spec().now == old(self).view_spec().now,
+            conn_peer_step(old(self).view_spec(), final(self).view_spec()),
+            conn_hist_step(old(self).view_spec(), final(self).view_spec(), ISet::empty(), None),
+            conn_turn(old(self).view_spec(), final(self).view_spec()),
+            conn_judged(old(self).view_spec(), final(self).view_spec()),
+            super::conn_told_report(old(self).view_spec(), final(self).view_spec()),
+            Connection::rs_kept(*old(self), *final(self)),
+            conn_ld_pumped(old(self).view_spec(), final(self).view_spec()),
+            conn_ids_left(old(self).view_spec(), final(self).view_spec()),
+            conn_rx_ended(old(self).view_spec(), final(self).view_spec()),
+            *final(self) == (Connection {
+                streams: final(self).streams,
+                ctx_i: final(self).ctx_i,
+                ctx_h: final(self).ctx_h,
+                hs_done: final(self).hs_done,
+                peer_cids: final(self).peer_cids,
+                local_cids: final(self).local_cids,
+                rs: final(self).rs,
+                ..*old(self)
+            }),
+            final(self).crypto_kept(*old(self)),
+            drained_kept(*final(self), *old(self)),
+            final(self).crypto_backlog() == old(self).crypto_backlog(),
+            final(self).crypto_td_total() == old(self).crypto_td_total(),
+            final(self).out_log() == old(self).out_log(),
+            final(self).phase_spec() == old(self).phase_spec(),
+            final(self).close_spec() == old(self).close_spec() && final(self).closes() == old(self).closes(),
+            forall|k: PacketKind| #[trigger] final(self).crypto_end_spec(k) == old(self).crypto_end_spec(k),
+            forall|k: PacketKind| #[trigger] final(self).crypto_held(k) == old(self).crypto_held(k),
+            forall|k: PacketKind| #[trigger] final(self).crypto_contiguous_spec(k) == old(self).crypto_contiguous_spec(k),
+            forall|k: PacketKind| #[trigger] final(self).crypto_base_spec(k) == old(self).crypto_base_spec(k),
+            forall|k: PacketKind, p: nat| #[trigger] final(self).crypto_received(k, p) == old(self).crypto_received(k, p),
+            forall|k: PacketKind| #[trigger] final(self).live(k) == old(self).live(k),
+            final(self).peer_tp_known_spec() == old(self).peer_tp_known_spec(),
+            final(self).rx_measure() <= old(self).rx_measure(),
+            final(self).local_cids.reset_key_spec() == old(self).local_cids.reset_key_spec(),
+            final(self).local_cids.ever_spec() == old(self).local_cids.ever_spec(),
+            done_kept(old(self).hs_done, final(self).hs_done),
+            final(self).peer_cids.entries() == old(self).peer_cids.entries(),
+            final(self).hs_done == done_report(old(self).hs_done, crate::api::recovery::pump_report(old(self).rs.view())),
+            ids_report(old(self).peer_cids, old(self).local_cids, crate::api::recovery::pump_report(old(self).rs.view()), final(self).peer_cids, final(self).local_cids),
+            final(self).events == old(self).events,
+            old(bud).n() - final(bud).n() <= crate::conn::c_pump_rec(),
+    {
+        let ghost o = *self;
+        proof {
+            assert(o.rs.wf()) by { reveal(parts::wf_pn); }
+            o.rs.lemma_wf();
+            crate::api::recovery_inv::lemma_weight_cap(o.rs.view());
+            o.lemma_rec_view();
+        }
+        self.pump_rec_b(Tracked(bud));
+        proof {
+            self.lemma_rec_view();
+            assert(crate::api_spec::ld_heard::pumped(o.rs.ld(), self.rs.ld(), o.peer_mad_spec(), o.phase_spec() is Closed));
+            super::rec_view::lemma_ld_pumped(o, *self);
+            self.lemma_pumped_pto_spec(o);
+            lemma_rs_kept_view(o, *self);
+            Connection::lemma_rec_pump_frame(o, *self);
+            Connection::lemma_freed_timers(o, *self);
+            super::bridge::lemma_bridge_pto_spec();
+            super::bridge::lemma_bridge_timers_later();
+            Connection::lemma_crypto_step(o, *self);
+            Connection::lemma_conn_quiet(o, *self);
+            Connection::lemma_retired_same(o, *self);
+            Connection::lemma_rx_ended_kept(o, *self);
+            self.lemma_rx_ok();
+            o.lemma_rx_ok();
+            crate::cid::lemma_stay_same(o.local_cids, self.local_cids);
+            if crate::api_spec::mem_ask::sized() {
+                crate::api_spec::mem_ask::lemma_weight_ask();
+                if crate::api::recovery::pump_report(o.rs.view()) is Some {
+                    assert(crate::api_spec::mem_ask::m_c_weight() * (self.rec_w() + 2) <= crate::api_spec::mem_ask::m_c_weight() * o.rec_w()) by (nonlinear_arith)
+                        requires
+                            self.rec_w() + 2 <= o.rec_w(),
+                    ;
+                } else {
+                    assert(crate::api_spec::mem_ask::m_c_weight() * self.rec_w() <= crate::api_spec::mem_ask::m_c_weight() * o.rec_w()) by (nonlinear_arith)
+                        requires
+                            self.rec_w() <= o.rec_w(),
+                    ;
+                }
+            }
+        }
+    }
+
     pub fn free_teardown_b(&mut self, Tracked(bud): Tracked<&mut Budget>)
         requires
             old(self).wf(),
@@ -827,7 +955,7 @@ impl Connection {
                 Connection::lemma_conn_opened(o, *self);
             }
         };
-        proof { lemma_rs_kept_view(o_rk, *self); Connection::lemma_retired_same(o_rk, *self); Connection::lemma_rx_ended_kept(o_rk, *self); Connection::lemma_op_fields(o_rk, *self, rand@); Connection::lemma_ids_fields(o_rk, *self, rand_cids(rand@)); }
+        proof { lemma_rs_kept_view(o_rk, *self); Connection::lemma_retired_same(o_rk, *self); Connection::lemma_rx_ended_kept(o_rk, *self); Connection::lemma_op_fields(o_rk, *self, rand@, true); Connection::lemma_ids_fields(o_rk, *self, rand_cids(rand@)); }
         r_rk
     }
 
@@ -1729,6 +1857,7 @@ impl Connection {
                 hs_done: final(self).hs_done,
                 spin: final(self).spin,
                 local_cids: final(self).local_cids,
+                redraw_at: final(self).redraw_at,
                 ..*old(self)
             }),
             !old(self).live(PacketKind::OneRtt) && final(self).live(PacketKind::OneRtt) ==> crate::api::recovery::rec_completed(
@@ -1833,6 +1962,7 @@ impl Connection {
                 hs_done: final(self).hs_done,
                 spin: final(self).spin,
                 local_cids: final(self).local_cids,
+                redraw_at: final(self).redraw_at,
                 ..o
             }),
             !o.live(PacketKind::OneRtt) && final(self).live(PacketKind::OneRtt) ==> crate::api::recovery::rec_completed(
@@ -1927,6 +2057,7 @@ impl Connection {
                 hs_done: final(self).hs_done,
                 spin: final(self).spin,
                 local_cids: final(self).local_cids,
+                redraw_at: final(self).redraw_at,
                 ..*old(self)
             }),
             // CONN-IF (G1): no stream state moves.

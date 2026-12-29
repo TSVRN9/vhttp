@@ -148,21 +148,44 @@ pub struct IdleTimer {
 //# The closing and draining connection states exist to ensure that
 //# connections close cleanly and that delayed or reordered packets are
 //# properly discarded.
-//= https://www.rfc-editor.org/rfc/rfc9000#section-10.2.2
-//# In this case, the draining state
-//# ends when the closing state would have ended.
-/// The connection's clock and phase never go back, and the closing or draining period has its end fixed when the connection stops being open, after
-/// that moment (an end past the clock's range stands at `u64::MAX`) and at least three times the PTO (`q`, then `q2`) later, which does not grow
-/// from there on. A closing connection that drains keeps the end it has. Transitive.
-pub open spec fn shut_went(p: Phase, d: Option<u64>, t: u64, q: u64, p2: Phase, d2: Option<u64>, t2: u64, q2: u64) -> bool {
+/// A close that the server need not make: its own shutdown (RFC 9114 §5.2), or an error an RFC only lets it end the connection for, told by
+/// the code alone.
+pub open spec fn by_choice(app: bool, c: u64) -> bool {
+    if app {
+        c == h3::codes::H3_NO_ERROR || c == h3::codes::H3_GENERAL_PROTOCOL_ERROR
+    } else {
+        c == FINAL_SIZE_ERROR || c == INVALID_TOKEN || c == KEY_UPDATE_ERROR || c == AEAD_LIMIT_REACHED
+    }
+}
+
+/// The end of a closing period that was `d`, when the close is first sent at `s` with the PTO `r`: three PTOs after the send, and no earlier
+/// than it was.
+pub open spec fn restart_at(d: Option<u64>, s: u64, r: u64) -> u64 {
+    spec_max(match d { Some(x) => x, None => 0u64 }, spec_sat_add(s, spec_sat3(r)))
+}
+
+/// `d2` is `d` so restarted, by a send between `t` and `t2` with a PTO between `q2` and `q`.
+pub open spec fn restarted(d: Option<u64>, d2: Option<u64>, t: u64, t2: u64, q: u64, q2: u64) -> bool {
+    exists|s: u64, r: u64| t <= s <= t2 && q2 <= r <= q && d2 == Some(#[trigger] restart_at(d, s, r))
+}
+
+/// The connection's clock and phase never go back, and the closing or draining period has its end fixed when it begins, after that moment
+/// (an end past the clock's range stands at `u64::MAX`) and at least three times the PTO (`q`, then `q2`) later, which does not grow once the
+/// connection is not open. One thing moves a fixed end: the first send (`n`, the closes sent, goes from 0) of a close that the server need not
+/// make (`ch`, `by_choice`), which restarts the period from that send (`restarted`; RFC 9000 §10.2, "at least"). A closing connection that drains
+/// keeps the end it has (§10.2.2). Transitive.
+pub open spec fn shut_went(p: Phase, d: Option<u64>, t: u64, q: u64, n: nat, ch: bool, p2: Phase, d2: Option<u64>, t2: u64, q2: u64, n2: nat,
+    ch2: bool) -> bool {
     &&& t <= t2
     &&& phase_le(p, p2)
     &&& p2 is Closing || p2 is Draining ==> if p is Open {
         d2 matches Some(x) && (t < x || x == u64::MAX) && x >= spec_sat_add(t, spec_sat3(q2))
     } else {
-        d2 == d && (p2 != p ==> d2 is Some)
+        (p2 != p ==> d2 is Some) && (d2 == d || p is Closing && ch2 && n == 0 && n2 > 0 && restarted(d, d2, t, t2, q, q2))
     }
     &&& (p2 is Closing || p2 is Draining) && !(p is Open) ==> q2 <= q
+    // Closing and draining keep their count of closes and their kind.
+    &&& (p is Closing || p is Draining) && (p2 is Closing || p2 is Draining) ==> n <= n2 && ch == ch2
 }
 
 //= https://www.rfc-editor.org/rfc/rfc9000#section-10.2
@@ -178,12 +201,13 @@ pub open spec fn shut_now(p: Phase, d: Option<u64>, p2: Phase, d2: Option<u64>, 
     }
 }
 
-/// What both refuse: a closing connection that drains to another end, later or sooner (docs/rca/2026-12-28-reset-moved-the-end.md).
-pub proof fn lemma_moved_end_rejects(d: Option<u64>, t: u64, q: u64, d2: Option<u64>, t2: u64, q2: u64)
+/// What both refuse: a closing connection that drains to another end, later or sooner, with no close sent meanwhile: a reset sends none
+/// (docs/rca/2026-12-28-reset-moved-the-end.md). The first send of a close by choice moves the end (`shut_went`).
+pub proof fn lemma_moved_end_rejects(d: Option<u64>, t: u64, q: u64, n: nat, ch: bool, d2: Option<u64>, t2: u64, q2: u64, ch2: bool)
     requires
         d2 != d,
     ensures
-        !shut_went(Phase::Closing, d, t, q, Phase::Draining, d2, t2, q2),
+        !shut_went(Phase::Closing, d, t, q, n, ch, Phase::Draining, d2, t2, q2, n, ch2),
         !shut_now(Phase::Closing, d, Phase::Draining, d2, t2, q2),
 {
 }
@@ -423,10 +447,16 @@ impl Lifecycle {
             self.wf(),
         ensures
             self.phase_spec() is Closing ==> self.close_spec() is Some,
+            self.phase_spec() is Closing ==> self.deadline_spec() is Some,
             self.phase_spec() is Closing && !self.first_sent_spec() ==> self.owed_spec(),
             self.phase_spec() is Open ==> self.closes_spec() == 0,
             self.closes_spec() <= CLOSES_MAX,
     {
+    }
+
+    /// The recorded close is one that the server need not make.
+    pub open spec fn choice_spec(&self) -> bool {
+        self.close_spec() matches Some((a, c, _)) && by_choice(a, c)
     }
 
     pub closed spec fn owed_spec(&self) -> bool {
@@ -704,7 +734,9 @@ impl Lifecycle {
         }
     }
 
-    pub fn on_close_sent(&mut self, n: u64)
+    /// A close of `n` bytes went at `now`, with the PTO `pto_us`. The first of a close that did not have to be made restarts the period
+    /// (RFC 9000 §10.2: "at least three times the current PTO"), so that it is not over sooner than that after the client was told.
+    pub fn on_close_sent(&mut self, n: u64, now: u64, pto_us: u64)
         requires
             old(self).wf(),
             old(self).may_send_spec(n),
@@ -716,13 +748,30 @@ impl Lifecycle {
             !final(self).owed_spec(),
             final(self).closes_spec() == old(self).closes_spec() + 1,
             final(self).close_spec() == old(self).close_spec(),
-            final(self).deadline_spec() == old(self).deadline_spec(),
+            final(self).deadline_spec() == if old(self).choice_spec() && !old(self).first_sent_spec() {
+                Some(restart_at(old(self).deadline_spec(), now, pto_us))
+            } else {
+                old(self).deadline_spec()
+            },
             amp_ok(final(self).budget_trace()),
             old(self).first_sent_spec() ==> final(self).budget_trace()
                 == old(self).budget_trace().push(AmpEv::Sent(n as nat)),
     {
         if self.closes > 0 {
             self.budget.on_sent(n);
+        } else if let Some((app, code, _)) = &self.close {
+            let choice = if *app {
+                *code == h3::codes::H3_NO_ERROR || *code == h3::codes::H3_GENERAL_PROTOCOL_ERROR
+            } else {
+                *code == FINAL_SIZE_ERROR || *code == INVALID_TOKEN || *code == KEY_UPDATE_ERROR || *code == AEAD_LIMIT_REACHED
+            };
+            if choice {
+                let x = sat_add(now, sat3(pto_us));
+                self.deadline = match self.deadline {
+                    Some(d) if d > x => Some(d),
+                    _ => Some(x),
+                };
+            }
         }
         self.closes = self.closes + 1;
         self.owed = false;

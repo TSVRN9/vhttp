@@ -1,8 +1,8 @@
 diff --git a/crates/quic/src/conn/tls.rs b/crates/quic/src/conn/tls.rs
-index 68086ca30..bce01a77c 100644
+index 28858302f..19ba9640d 100644
 --- a/crates/quic/src/conn/tls.rs
 +++ b/crates/quic/src/conn/tls.rs
-@@ -527,7 +527,6 @@ impl Connection {
+@@ -550,7 +550,6 @@ impl Connection {
              final(self).crypto_kept(*old(self)),
              final(self).streams is None,
      {

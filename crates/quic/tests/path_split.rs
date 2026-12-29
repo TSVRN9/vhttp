@@ -43,7 +43,7 @@ impl Client {
     /// The packet `pn` arrives on `path`.
     fn arrive(&mut self, path: PathId, pn: u64, dcid: &[u8], frames: Vec<Frame>, now: u64) {
         let p = PlainPacket { kind: PacketKind::OneRtt, dcid: dcid.to_vec(), scid: vec![], token: vec![], pn, frames };
-        self.c.on_datagram_b(path, 1200, vec![p], None, now, &rnd(10 + 8 * pn as u8), Tracked::assume_new());
+        self.c.on_datagram_b(path, 1200, vec![p], None, now, &rnd(10 + 8 * pn as u8), true, Tracked::assume_new());
         assert_eq!(self.c.phase(), Phase::Open);
         self.drain(now);
     }
@@ -98,9 +98,9 @@ fn open(scid: &[u8]) -> Client {
         frames: vec![Frame::Crypto { offset: 0, data: vec![1; 100] }],
     };
     let mut c = Connection::accept_b(&first(), 1200, 0, 0, &rnd(1), &ltp(), Tracked::assume_new()).unwrap();
-    c.on_datagram_b(0, 1200, vec![first()], None, 0, &rnd(1), Tracked::assume_new());
+    c.on_datagram_b(0, 1200, vec![first()], None, 0, &rnd(1), true, Tracked::assume_new());
     let hs = PlainPacket { kind: PacketKind::Handshake, dcid: L0.to_vec(), scid: scid.to_vec(), token: vec![], pn: 0, frames: vec![Frame::Ping] };
-    c.on_datagram_b(0, 1200, vec![hs], None, 10, &rnd(9), Tracked::assume_new());
+    c.on_datagram_b(0, 1200, vec![hs], None, 10, &rnd(9), true, Tracked::assume_new());
     let mut tp = ptp();
     tp.initial_source_connection_id = Some(scid.to_vec());
     c.on_peer_params(&tp, 10);

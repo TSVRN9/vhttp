@@ -195,6 +195,17 @@ pub proof fn lemma_path_followed_rejects(c: crate::path::Paths, path: PathId, fs
 {
 }
 
+//= https://www.rfc-editor.org/rfc/rfc9000#section-5.1.1
+//# An endpoint SHOULD ensure that its peer has a sufficient number of
+//# available and unused connection IDs.
+/// We may issue a connection ID more: the peer's limit and ours leave room for one.
+pub open spec fn v_wants_id(v: SpecConn) -> bool {
+    &&& v.live.complete
+    &&& v.hs.peer_tp matches Some(t) && v.cids.local_cids.active_spec().len() < t.active_connection_id_limit
+    &&& v.cids.local_cids.active_spec().len() < crate::cid::ISSUE_CAP_ACTIVE
+    &&& v.cids.local_cids.ever_spec().len() < crate::cid::ISSUE_CAP_LIFETIME
+}
+
 /// And of any client: to stay on `b`, which has proved nothing, for want of the ID that `b` was given in place of the handshake's
 /// path `h`, where the packet came from.
 pub proof fn lemma_path_followed_robbed_rejects(c: crate::path::Paths, h: PathId, fs: Seq<SpecFrame>, ids: crate::cid::PeerCids, b: PathId, i: int)
@@ -383,6 +394,17 @@ pub open spec fn conn_chals_drawn(old: SpecConn, new: SpecConn, rand: Seq<u8>) -
     &&& crate::conn::chals_all(old.paths.paths, new.paths.paths, 0, new.paths.chal_used as int)
 }
 
+/// So in one pass over a datagram: the first takes the slices from the start, a further one those behind the last pass's
+/// (`api_spec::passes`; one `rand` for the whole datagram).
+pub open spec fn conn_chals_in(old: SpecConn, new: SpecConn, rand: Seq<u8>, first: bool) -> bool {
+    if first {
+        conn_chals_drawn(old, new, rand)
+    } else {
+        &&& new.paths.chal_used <= 4
+        &&& chals_from(old.paths.paths, new.paths.paths, rand, old.paths.chal_used as int, new.paths.chal_used as int)
+    }
+}
+
 /// A step starts no challenge.
 pub open spec fn conn_chals_kept(old: SpecConn, new: SpecConn) -> bool {
     chals_same(old.paths.paths, new.paths.paths)
@@ -498,8 +520,24 @@ pub fn sat_paths_asked() -> (r: (Ghost<crate::path::Paths>, Ghost<crate::path::P
         r.3@.path(0).owed && paths_asked(r.3@, 0, 3000),
 {
     let mut paths = crate::path::Paths::new(0);
+    // a second path: quic asks a lone one nothing before its handshake validated it (`Paths::may_ask`)
     proof {
-        assert(paths.ids()[0] == 0u64);
+        assert(paths.ids() =~= seq![0u64]);
+        assert(crate::api_spec::evict::path_slot(0) == 0 && crate::api_spec::evict::path_slot(1) == 1);
+        assert(paths.fresh_id(1)) by {
+            assert forall|q: u64| #[trigger] paths.has(q) implies crate::api_spec::evict::path_slot(q) != 1 by {
+                let i = choose|i: int| 0 <= i < paths.ids().len() && paths.ids()[i] == q;
+                assert(q == 0u64);
+            }
+        }
+    }
+    let added = paths.insert(1);
+    proof {
+        assert(added && paths.has(0) && paths.has(1)) by {
+            paths.lemma_wf();
+            assert(paths.ids()[0] == 0u64 && paths.ids()[1] == 1u64);
+        }
+        paths.lemma_two_paths(0, 1);
     }
     paths.start_challenge(0, [1u8; 8], 0, Ghost(0int));
     let owed = Ghost(paths);
@@ -518,6 +556,12 @@ pub fn sat_paths_asked() -> (r: (Ghost<crate::path::Paths>, Ghost<crate::path::P
         assert(failed is Some);
         assert(failed->0 == 0u64);
         assert(paths.ids()[0] == 0u64);
+    }
+    proof {
+        paths.lemma_wf();
+        assert(paths.ids()[1] == 1u64);
+        assert(paths.has(1));
+        paths.lemma_two_paths(0, 1);
     }
     paths.start_challenge(0, [2u8; 8], 3000, Ghost(1int));
     (owed, out, over, Ghost(paths))

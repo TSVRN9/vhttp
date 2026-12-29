@@ -551,7 +551,7 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
                 false
             },
             Some(Ok(t)) => {
-                self.s.on_peer_params(t, now, Tracked(b));
+                self.s.on_peer_params(t, None, now, Tracked(b));
                 proof {
                     self.s.lemma_wf();
                     lemma_cost_floor(self.s.mem_len(), 0, 0);

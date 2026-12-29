@@ -839,7 +839,7 @@ proof fn lemma_new_slot_at(old: SpecServer, u: Unit, new: SpecServer, c: ConnId)
     quictls::api::lemma_accept_kept(new.slots[c].q, new.slots[c].q);
     match u {
         Unit::Datagram { d, from, now, rnd } => {
-            if route_spec(old.route, d) is NewInitial && old.cfg.reset_key.len() == 16 {
+            if shell_route(old, d, from) is NewInitial && old.cfg.reset_key.len() == 16 {
                 lemma_rand_keyed(rnd, old.cfg.reset_key);
             }
             assert(dispatch_ok(old, d, from, now, rnd, new));
@@ -1143,6 +1143,7 @@ pub proof fn lemma_unit_preserves_dropped(
         explained(v, run, units),
         unit_ok(v, Unit::Dropped { d, from, now, pool }, new),
         clock_read(v.hist),
+        routes_held(v),
         work_pool(v.hist, pool),
         draws_once(run.push(new), units.push(Unit::Dropped { d, from, now, pool })),
     ensures
@@ -1475,6 +1476,60 @@ pub open spec fn send_view(old: SpecServer, slot: ConnId, new: SpecServer, chain
     }
 }
 
+/// The polls before a send gave nothing up but as lost: an open connection's queue still holds no acknowledged packet.
+proof fn lemma_chain_counted(
+    old: SpecServer,
+    slot: ConnId,
+    now: u64,
+    new: SpecServer,
+    chain: Seq<SpecQuicServer>,
+    paths: Seq<PathId>,
+    i: int,
+)
+    requires
+        sent_ok(old, slot, now, new),
+        sends_chain(old, slot, now, new, chain, paths),
+        old.slots[slot].q.h3s.conn.v_phase_spec() is Open ==> queue_counted(old.slots[slot].q),
+        0 <= i <= new.hist.len() - old.hist.len(),
+    ensures
+        chain[i].h3s.conn.v_phase_spec() is Open ==> queue_counted(chain[i]),
+    decreases i,
+{
+    if i > 0 {
+        lemma_chain_counted(old, slot, now, new, chain, paths, i - 1);
+        assert(sent_at(new.hist, old.hist.len() as int, old.slots[slot], now, paths, chain, i - 1));
+        let (p, q) = (chain[i - 1], chain[i]);
+        let e = new.hist[old.hist.len() + i - 1];
+        if q.h3s.conn.v_phase_spec() is Open {
+            assert(p.h3s.conn.v_phase_spec() is Open) by {
+                if !(p.h3s.conn.v_phase_spec() is Open) {
+                    quictls::qsg::recs::lemma_rec_transmit(p, now, q, Some(paths[i - 1]), e->Sent_bytes);
+                }
+            }
+            quictls::qsg::polls::lemma_polls_transmit(p, now, q, Some(paths[i - 1]), e->Sent_bytes);
+            crate::home_lasting::lemma_polls_counted(p.h3s.conn.ld, q.h3s.conn.ld, p.h3s.conn.v_peer_mad_spec(), false);
+        }
+    }
+}
+
+/// Nothing waits in any state a transmit passes through (`quictls::api_spec::qs_step::transmit_step`), if nothing did at the first.
+#[verifier::spinoff_prover]
+proof fn lemma_chain_waiting(old: SpecServer, slot: ConnId, now: u64, new: SpecServer, chain: Seq<SpecQuicServer>, paths: Seq<PathId>, i: int)
+    requires
+        none_waiting(old.slots[slot].q),
+        sends_chain(old, slot, now, new, chain, paths),
+        0 <= i <= new.hist.len() - old.hist.len(),
+    ensures
+        none_waiting(chain[i]),
+    decreases i,
+{
+    if i > 0 {
+        lemma_chain_waiting(old, slot, now, new, chain, paths, i - 1);
+        assert(sent_at(new.hist, old.hist.len() as int, old.slots[slot], now, paths, chain, i - 1));
+        reveal(transmit_step);
+    }
+}
+
 /// One send, as a run step of its own.
 proof fn lemma_send_step(
     old: SpecServer,
@@ -1494,6 +1549,8 @@ proof fn lemma_send_step(
         clock_read(old.hist),
         0 <= i,
         i < new.hist.len() - old.hist.len(),
+        old.slots.contains_key(slot),
+        chain[i].h3s.conn.v_phase_spec() is Open ==> queue_counted(chain[i]),
     ensures
         step_ok(
             send_view(old, slot, new, chain, i),
@@ -1519,6 +1576,8 @@ proof fn lemma_send_step(
     assert(sent_at(new.hist, old.hist.len() as int, old.slots[slot], now, paths, chain, i));
     assert(a.slots[slot].addrs == old.slots[slot].addrs);
     assert(sent_at(b.hist, a.hist.len() as int, a.slots[slot], now, p2, c2, 0));
+    lemma_chain_waiting(old, slot, now, new, chain, paths, i);
+    lemma_chain_waiting(old, slot, now, new, chain, paths, i + 1);
     assert(sends_chain(a, slot, now, b, c2, p2));
     assert(sent_ok(a, slot, now, b));
     assert(admitted_ok(a, b));
@@ -1562,6 +1621,8 @@ proof fn lemma_send_last(
         admitted_ok(old, new),
         now == old.last_now,
         clock_read(old.hist),
+        old.slots.contains_key(slot),
+        chain[new.hist.len() - old.hist.len()].h3s.conn.v_phase_spec() is Open ==> queue_counted(chain[new.hist.len() - old.hist.len()]),
     ensures
         step_ok(
             send_view(old, slot, new, chain, new.hist.len() - old.hist.len()),
@@ -1578,6 +1639,7 @@ proof fn lemma_send_last(
     assert(units_frame(a, new, Some(slot)));
     let c2 = seq![chain[k], chain[k + 1]];
     let p2 = Seq::<PathId>::empty();
+    lemma_chain_waiting(old, slot, now, new, chain, paths, k);
     assert(sends_chain(a, slot, now, new, c2, p2));
     assert(sent_ok(a, slot, now, new));
     assert(admitted_ok(a, new));
@@ -1614,6 +1676,7 @@ proof fn lemma_sends_prefix(
         v.slots.dom().len() <= MAX_CONNS,
         clock_read(v.hist),
         0 <= i <= new.hist.len() - v.hist.len(),
+        v.slots.contains_key(slot) && v.slots[slot].q.h3s.conn.v_phase_spec() is Open ==> queue_counted(v.slots[slot].q),
     ensures
         explained(send_view(v, slot, new, chain, i), r.0, r.1),
         ran_part(run, units, r.0, r.1, None),
@@ -1634,6 +1697,8 @@ proof fn lemma_sends_prefix(
         (run, units)
     } else {
         let (r0, u0) = lemma_sends_prefix(v, run, units, slot, now, new, chain, paths, i - 1);
+        assert(v.slots.contains_key(slot));
+        lemma_chain_counted(v, slot, now, new, chain, paths, i - 1);
         lemma_send_step(v, slot, now, new, chain, paths, i - 1);
         let s = send_view(v, slot, new, chain, i);
         lemma_explained_push(send_view(v, slot, new, chain, i - 1), r0, u0, Unit::Transmit { slot, now }, s);
@@ -1665,6 +1730,7 @@ pub proof fn lemma_unit_preserves_transmit(
         run.len() > 0,
         v.slots.dom().len() <= MAX_CONNS,
         clock_read(v.hist),
+        v.slots.contains_key(slot) && v.slots[slot].q.h3s.conn.v_phase_spec() is Open ==> queue_counted(v.slots[slot].q),
     ensures
         explained(new, r.0, r.1),
         ran(run, units, r.0, r.1, None),
@@ -1704,6 +1770,7 @@ proof fn lemma_sends_run(
         admitted_ok(v, new),
         v.slots.dom().len() <= MAX_CONNS,
         clock_read(v.hist),
+        v.slots.contains_key(slot) && v.slots[slot].q.h3s.conn.v_phase_spec() is Open ==> queue_counted(v.slots[slot].q),
     ensures
         explained(new, r.0, r.1),
         ran(run, units, r.0, r.1, None),
@@ -1717,6 +1784,8 @@ proof fn lemma_sends_run(
         sends_chain(v, slot, now, new, chain, paths) && transmit_step(chain[chain.len() - 2], now, chain.last(), None, Seq::empty());
     lemma_sent_ok_all_sent(v, slot, now, new);
     let (r0, u0) = lemma_sends_prefix(v, run, units, slot, now, new, chain, paths, k);
+    assert(v.slots.contains_key(slot));
+    lemma_chain_counted(v, slot, now, new, chain, paths, k);
     lemma_send_last(v, slot, now, new, chain, paths);
     lemma_explained_push(send_view(v, slot, new, chain, k), r0, u0, Unit::Transmit { slot, now }, new);
     lemma_told_trans(v, send_view(v, slot, new, chain, k), new);

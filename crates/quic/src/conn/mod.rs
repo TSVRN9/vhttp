@@ -131,6 +131,7 @@ mod tx_close;
 mod getters;
 mod helpers;
 pub(crate) use helpers::copy_tp;
+mod behind;
 mod rx;
 mod rx_frames;
 mod cids;
@@ -155,6 +156,8 @@ mod accept;
 mod mem;
 // CONN-IF (QC6A2-R10): the budgeted chain's recovery over the view (`conn_has_backlog`, `backlog_step`).
 mod rec_view;
+// `count_record`'s bridge, by hand.
+mod counted;
 mod rec_pump;
 mod rec_room;
 mod tx_probe;
@@ -393,6 +396,9 @@ pub struct Connection {
     /// N9 (cid_log.rs): the CIDs issued (`local_cids.issued()`), written by `issue_cids` only; how many of them a
     /// poll has taken; the original DCID while its `Add` is unpolled.
     issued_g: Ghost<Seq<Seq<u8>>>,
+    /// The timer that redraws a connection ID still owed (cids.rs): the clock at the last datagram that left the connection
+    /// short of one; `u64::MAX`: none. `issue_cids` clears it, so each datagram arms it at most once.
+    redraw_at: u64,
     add_mark: Ghost<nat>,
     od_add: Ghost<Seq<Seq<u8>>>,
     /// N11 (cid_route.rs): the CIDs the last poll left routed, written by `poll_cid_updates` only; how many polls
@@ -1606,6 +1612,8 @@ impl Connection {
     {
         broadcast use vstd::multiset::group_multiset_axioms;
         reveal(crate::api_spec::conn_flown::flown);
+        reveal(parts::wf_streams);
+        reveal(parts::wf_parts);
         reveal(parts::wf_pn);
         reveal(parts::wf_pieces);
         reveal(pieces_ok);
@@ -1626,10 +1634,12 @@ impl Connection {
         if let Some(s) = self.streams {
             assert forall|id: u64, p: (u64, u64)| !s.send_reset(id) && #[trigger] s.tx_flight(id).contains(p) && p.0 < p.1 implies rides(
                 v.ld.now_state(), 2, (Some(id), p)) by {
-                assert(s.tx_view()(id) == (s.send_reset(id), s.tx_flight(id)));
+                assert(s.wf());
+                s.lemma_let_go(id);
+                assert(s.tx_view()(id) == s.tx_out(id));
                 assert(rec_pieces(Seq::<SentPacket>::empty()).add(x.o).count((Some(id), p)) == 1);
-            assert(rec_pieces(Seq::<SentPacket>::empty()).count((Some(id), p)) == 0);
-            assert(self.rs.pieces(o).count((Some(id), p)) == 1);
+                assert(rec_pieces(Seq::<SentPacket>::empty()).count((Some(id), p)) == 0);
+                assert(self.rs.pieces(o).count((Some(id), p)) == 1);
                 self.rs.lemma_rides(o, (Some(id), p));
             }
         }
@@ -1936,6 +1946,7 @@ impl Connection {
         );
         if !(k is OneRtt) && crypto_piece_of(f) is Some {
             let x = if k is Initial { c0.ctx_i } else { c0.ctx_h };
+            lemma_ctx_both(c0);
             x.lemma_wf();
             x.lemma_flight_idle();
             x.lemma_in_flight(f->Crypto_offset, f->Crypto_data.len() as u64);
@@ -2150,7 +2161,7 @@ impl Connection {
             c0.wf_pieces(),
             c0.peer_tp is None,
             c1.peer_tp is Some,
-            c1.streams matches Some(s) && (forall|id: u64| !#[trigger] s.send_reset(id)) && (forall|id: u64|
+            c1.streams matches Some(s) && (forall|id: u64| !#[trigger] s.let_go(id)) && (forall|id: u64|
                 #[trigger] s.tx_flight(id) == Set::<(u64, u64)>::empty()),
             c1.ctx_i.flight_spec() == c0.ctx_i.flight_spec(),
             c1.ctx_h.flight_spec() == c0.ctx_h.flight_spec(),
@@ -2362,6 +2373,7 @@ impl Connection {
         now: u64,
         rand: &[u8; RAND_LEN],
         r: Ghost<nat>,
+        first: bool,
     ) -> bool {
         &&& new.wf()
         &&& new.settled()
@@ -2380,8 +2392,8 @@ impl Connection {
         // The positions held grow by at most the CRYPTO bytes of the packets, and not at all unless open.
         &&& new.crypto_kept_g(old, plains_crypto(crate::protect::plains_view(packets@)))
         &&& !(old.phase_spec() is Open) ==> new.crypto_kept(old)
-        // §8.1: a datagram on a known path is counted, and nothing after undoes the count.
-        &&& old.has_path(path) && !(old.phase_spec() is Draining) && !(old.phase_spec() is Closed) ==> recv_counted(
+        // §8.1: a datagram on a known path is counted by its first pass, and nothing after undoes the count.
+        &&& first && old.has_path(path) && !(old.phase_spec() is Draining) && !(old.phase_spec() is Closed) ==> recv_counted(
             old.amp_trace(path),
             new.amp_trace(path),
             datagram_len as nat,
@@ -2393,7 +2405,7 @@ impl Connection {
         &&& new.now_spec() == crate::api_spec::ld_run::clamped(now, old.now_spec())
         // QC6-LIFT (CIMPL-R1, CONN-ACK): the recovery's events, sound, in datagram order and complete (conn/rx_rec.rs).
         &&& rx_rec_steps(old.rs_view(), new.rs_view(), old.ld_run(), new.ld_run(), path, crate::protect::plains_view(packets@), new.now_spec(),
-            old.peer_ack_tp_spec(), new.rx_rec_req(old, path), new.rx_paths(old, datagram_len as nat, rand@))
+            old.peer_ack_tp_spec(), new.rx_rec_req(old, path), paths_in(new.rx_paths(old, datagram_len as nat, rand@), first))
         // RFC 9000 §19.6: the CRYPTO frames that arrived are the packets' (conn/came.rs).
         &&& new.crypto_came(old, crate::protect::plains_view(packets@))
         // RFC 9002 §7.7: a new burst allowance iff a packet that authenticated was processed (conn/rx_rec.rs).
@@ -2696,7 +2708,7 @@ impl Connection {
     }
 
     /// `on_peer_params`'s postcondition as a relation (design §8.1): its ensures, text unchanged.
-    pub open spec fn on_peer_params_ensures(old: Connection, new: Connection, tp: &TransportParams, now: u64) -> bool {
+    pub open spec fn on_peer_params_ensures(old: Connection, new: Connection, tp: &TransportParams, first: Option<u64>, now: u64) -> bool {
         &&& new.rx_measure() <= old.rx_measure()
         &&& new.wf()
         &&& new.settled()
@@ -2706,12 +2718,12 @@ impl Connection {
         &&& old.now_spec() <= new.now_spec() <= crate::api_spec::ld_run::clamped(now, old.now_spec())
         &&& old.phase_spec() is Open && !(new.phase_spec() is Open) ==> {
             &&& new.phase_spec() is Closing
-            &&& new.close_spec() == Some((false, TRANSPORT_PARAMETER_ERROR, Seq::<u8>::empty()))
-            &&& tp@.initial_source_connection_id != Some(old.client_scid_spec())
+            &&& new.close_spec() == Some((false, match first { Some(c) => c, None => TRANSPORT_PARAMETER_ERROR }, Seq::<u8>::empty()))
+            &&& first is Some || tp@.initial_source_connection_id != Some(old.client_scid_spec())
         }
         &&& old.phase_spec() is Open && !old.peer_tp_known_spec() ==> (!(new.phase_spec() is Open)
-            <==> tp@.initial_source_connection_id != Some(old.client_scid_spec()))
-        &&& old.phase_spec() is Open && !old.peer_tp_known_spec() && tp@.initial_source_connection_id is None
+            <==> first is Some || tp@.initial_source_connection_id != Some(old.client_scid_spec()))
+        &&& old.phase_spec() is Open && !old.peer_tp_known_spec() && tp@.initial_source_connection_id is None && first is None
             ==> new.phase_spec() is Closing
             && new.close_spec() == Some((false, TRANSPORT_PARAMETER_ERROR, Seq::<u8>::empty()))
         // Accepted parameters are known, with the stream table they install (the glue's acceptance reads them, QT-2).
@@ -2719,6 +2731,9 @@ impl Connection {
             && new.streams_known_spec()
         &&& !(old.phase_spec() is Open) ==> new.phase_spec() == old.phase_spec()
             && new.close_spec() == old.close_spec() && new.closes() == old.closes()
+        // The PTO is of the client's max_ack_delay, parameters refused too: the closing period is three PTOs (RFC 9000 §10.2).
+        &&& old.phase_spec() is Open && !old.peer_tp_known_spec() ==> new.peer_tp_known_spec()
+            && new.peer_mad_spec() == spec_ms_to_us(tp@.max_ack_delay)
         &&& new.tp_by(old, tp@)
         &&& new.crypto_kept_base(old)
         &&& new.crypto_end_spec(PacketKind::Initial) == old.crypto_end_spec(PacketKind::Initial)
@@ -3085,6 +3100,7 @@ impl Connection {
         error: Option<(u64, PlainPacket)>,
         now: u64,
         rand: &[u8; RAND_LEN],
+        first: bool,
     ) -> bool {
         &&& new.wf()
         &&& new.settled()
@@ -3100,8 +3116,8 @@ impl Connection {
         // The positions held grow by at most the CRYPTO bytes of the packets, and not at all unless open.
         &&& new.crypto_kept_g(old, plains_crypto(crate::protect::plains_view(packets@)))
         &&& !(old.phase_spec() is Open) ==> new.crypto_kept(old)
-        // §8.1: a datagram on a known path is counted, and nothing after undoes the count.
-        &&& old.has_path(path) && !(old.phase_spec() is Draining) && !(old.phase_spec() is Closed) ==> recv_counted(
+        // §8.1: a datagram on a known path is counted by its first pass, and nothing after undoes the count.
+        &&& first && old.has_path(path) && !(old.phase_spec() is Draining) && !(old.phase_spec() is Closed) ==> recv_counted(
             old.amp_trace(path),
             new.amp_trace(path),
             datagram_len as nat,
@@ -3113,7 +3129,7 @@ impl Connection {
         &&& new.now_spec() == crate::api_spec::ld_run::clamped(now, old.now_spec())
         // QC6-LIFT (CIMPL-R1, CONN-ACK): the recovery's events, sound, in datagram order and complete (conn/rx_rec.rs).
         &&& rx_rec_steps(old.rs_view(), new.rs_view(), old.ld_run(), new.ld_run(), path, crate::protect::plains_view(packets@), new.now_spec(),
-            old.peer_ack_tp_spec(), new.rx_rec_req(old, path), new.rx_paths(old, datagram_len as nat, rand@))
+            old.peer_ack_tp_spec(), new.rx_rec_req(old, path), paths_in(new.rx_paths(old, datagram_len as nat, rand@), first))
         // RFC 9000 §19.6: the CRYPTO frames that arrived are the packets' (conn/came.rs).
         &&& new.crypto_came(old, crate::protect::plains_view(packets@))
         // RFC 9002 §7.7: a new burst allowance iff a packet that authenticated was processed (conn/rx_rec.rs).

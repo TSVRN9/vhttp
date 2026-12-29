@@ -358,3 +358,15 @@ fn unpadded_response_keeps_mtu_ok() {
     assert!(p.mtu_ok(1));
     assert!(!p.needs_mtu_probe(1));
 }
+
+/// RFC 9000 §8.2.4: the time of a challenge is fixed as it is sent; a shorter probe timeout later does not cut it.
+#[test]
+fn a_later_shorter_pto_does_not_cut_a_challenge_short() {
+    let mut p = Paths::new(0);
+    assert!(p.insert(1));
+    p.start_challenge(1, D(9), 0, vstd::prelude::Ghost::assume_new());
+    assert_eq!(p.take_challenge(1, true, 0, 1_000), Some(D(9)));
+    assert_eq!(p.on_timeout(300, 100), None);
+    assert_eq!(p.deadline(), Some(3_000));
+    assert_eq!(p.on_timeout(3_000, 100), Some(1));
+}

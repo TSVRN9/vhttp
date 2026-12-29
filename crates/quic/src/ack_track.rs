@@ -2149,6 +2149,7 @@ proof fn lemma_walk(r: Seq<(u64, u64)>, k: nat)
 /// Range `i` of `build_ack`'s frame is range `i + 1` of `r`. Its own Z3 process: in the module's shared one it was
 /// seed-fragile (0.36M to over 12M across seeds once an unrelated module joined the crate; RCA
 /// 2026-11-16-smt-order-fragility's class).
+#[verifier::spinoff_prover]
 proof fn lemma_ack_range_is(r: Seq<(u64, u64)>, k: nat, delay: u64, i: int)
     requires
         ranges_ok(r),

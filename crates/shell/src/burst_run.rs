@@ -517,6 +517,27 @@ pub proof fn lemma_burst_room(r: LdRun, o: int, p: int, u: int)
 // The act that says where the connection is
 // =====================================================================================================================
 
+/// Turning an act's path leaves whether the last act completes the handshake (split from `lemma_turned_counts` for the rlimit).
+#[verifier::spinoff_prover]
+proof fn lemma_turned_completes(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, i: int, to: Addr)
+    requires
+        0 <= i < a.len(),
+    ensures
+        completes(h, cfg, l, turned(a, i, to)) == completes(h, cfg, l, a),
+{
+    let t = turned(a, i, to);
+    let (d, c) = (a.drop_last(), turned(a.drop_last(), i, to));
+    lemma_turned_last(a, i, to);
+    assert(t.drop_last() =~= c);
+    lemma_turned_strip(a, i, to);
+    lemma_turned_strip(d, i, to);
+    lemma_blind_tls(h, cfg, l, l, t);
+    lemma_blind_tls(h, cfg, l, l, a);
+    lemma_blind_tls(h, cfg, l, l, c);
+    lemma_blind_tls(h, cfg, l, l, d);
+    reveal(completes);
+}
+
 /// `pathed` puts in an act that counts nothing and lets no probe go.
 proof fn lemma_turned_counts(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, i: int, to: Addr)
     requires
@@ -534,15 +555,7 @@ proof fn lemma_turned_counts(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, 
         let (d, c) = (a.drop_last(), turned(a.drop_last(), i, to));
         lemma_turned_counts(h, cfg, l, d, i, to);
         assert(t.drop_last() =~= c);
-        lemma_turned_strip(a, i, to);
-        lemma_turned_strip(d, i, to);
-        lemma_blind_tls(h, cfg, l, l, t);
-        lemma_blind_tls(h, cfg, l, l, a);
-        lemma_blind_tls(h, cfg, l, l, c);
-        lemma_blind_tls(h, cfg, l, l, d);
-        assert(completes(h, cfg, l, t) == completes(h, cfg, l, a)) by {
-            reveal(completes);
-        }
+        lemma_turned_completes(h, cfg, l, a, i, to);
     }
 }
 

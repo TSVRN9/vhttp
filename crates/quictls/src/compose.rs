@@ -107,11 +107,19 @@ pub proof fn lemma_transmit_composes(
         crate::api_spec::qs_gone::timer_told(old),
         both_kept(old.v_conn_spec(), new.v_conn_spec()),
         quic::conn::conn_ld_ok(old.v_conn_spec()) && quic::conn::conn_ld_ok(new.v_conn_spec()),
+        crate::api_spec::qs_nums::live_ahead(old),
     ensures
         transmit_step(old, now, new, r, out),
 {
     reveal(tx_pre);
     reveal(transmit_step);
+    reveal(quic::api_spec::h3s_compose::h3s_step_transmit);
+    assert(!quic::conn::v_has_records(old.h3s.conn) ==> !quic::conn::v_has_records(m.h3s.conn)) by {
+        reveal(quic::api_spec::conn_step::conn_step_close);
+    }
+    assert(!quic::conn::v_has_records(old.h3s.conn) ==> !quic::conn::v_has_records(new.h3s.conn)) by {
+        reveal(crate::api_spec::qs_kp::qs_tx_kp);
+    }
 }
 
 /// `on_timeout`: `H3ServerApi::on_timeout` (the connection's timers, then h3's pump), then the key sync; only the glue

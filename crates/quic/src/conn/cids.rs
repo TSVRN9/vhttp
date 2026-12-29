@@ -565,6 +565,7 @@ impl Connection {
             self.wf_hist(),
             self.wf_went(),
             forall|s: u64| crate::cid_went::went(o.peer_cids.entries(), s) ==> #[trigger] crate::cid_went::went(self.peer_cids.entries(), s),
+            forall|s: u64, p: u64| #![trigger crate::cid_went::went_on(self.peer_cids.entries(), s, p)] crate::cid_went::went_on(o.peer_cids.entries(), s, p) ==> crate::cid_went::went_on(self.peer_cids.entries(), s, p),
     {
         let e0 = o.peer_cids.entries();
         let e1 = self.peer_cids.entries();
@@ -576,8 +577,11 @@ impl Connection {
         let rc = o.peer_cids.received_cids();
         assert(self.wf_went()) by {
             reveal(parts::wf_went);
-            assert forall|i: int| 0 <= i < e1.len() && (#[trigger] e1[i]).4 implies crate::cid_went::gone_under(o.out_log@, e1[i].1@) by {
-                assert(e0[i].4);
+            assert forall|i: int| 0 <= i < e1.len() && (#[trigger] e1[i]).4 != 0 implies crate::cid_went::gone_under(o.out_log@, e1[i].1@) by {
+                assert(e0[i].4 != 0);
+            }
+            assert forall|i: int, p: u64| 0 <= i < e1.len() && #[trigger] crate::cid::sent_on(e1[i].4, p) implies crate::cid_went::gone_on(o.out_log@, e1[i].1@, p) by {
+                assert(crate::cid::sent_on(e0[i].4, p));
             }
         }
         self.peer_cids.lemma_wf();
@@ -1341,6 +1345,7 @@ impl Connection {
             final(self).events == old(self).events,
             Connection::rx_quiet_any(*old(self), *final(self)),
             Connection::crx_kept(*old(self), *final(self)),
+            (forall|q: PathId| #[trigger] old(self).paths.has(q) ==> q == path) ==> final(self).paths.active_spec() == old(self).paths.active_spec(),
     {
         proof {
             assert(self.paths.wf() && self.peer_cids.wf()) by { reveal(parts::wf_parts); }
@@ -1821,6 +1826,8 @@ impl Connection {
             final(self).amp_grew(*old(self)),
             final(self).wf(),
             final(self).frames_kept(*old(self)),
+            // With no other path the connection does not move.
+            (forall|q: PathId| #[trigger] old(self).paths.has(q) ==> q == path) ==> final(self).paths.active_spec() == old(self).paths.active_spec(),
             final(self).paths.path(path).peer_used == Some(dcid@),
             Connection::none_robbed(*old(self), *final(self)),
             final(self).chal_used == old(self).chal_used,
@@ -1872,15 +1879,26 @@ impl Connection {
             crate::api_spec::path_heard::lemma_unanswered_lacks(s0.paths, self.paths);
             self.lemma_grew_trans(s1, s0);
             self.lemma_wf_of_weak();
-            assert(Connection::none_robbed(s0, *self)) by {
-                assert forall|q: PathId| #[trigger] s0.paths.has(q) implies s1.paths.has(q) && Connection::same_proof(s0.paths.path(q), s1.paths.path(q))
-                    && s1.paths.path(q).dcid == s0.paths.path(q).dcid by {
-                    if q != path {
-                        assert(s1.paths.path(q) == s0.paths.path(q));
-                    }
+            assert forall|q: PathId| #[trigger] s0.paths.has(q) implies s1.paths.has(q) && Connection::same_proof(s0.paths.path(q), s1.paths.path(q))
+                && s1.paths.path(q).dcid == s0.paths.path(q).dcid by {
+                if q != path {
+                    assert(s1.paths.path(q) == s0.paths.path(q));
                 }
             }
+            Connection::lemma_robbed_past(s0, s1, *self);
         }
+    }
+
+    /// `none_robbed` past a step that kept every path's proof and ID (split from `note_peer_used` for the rlimit).
+    proof fn lemma_robbed_past(a: Connection, b: Connection, c: Connection)
+        requires
+            forall|q: PathId| #[trigger] a.paths.has(q) ==> b.paths.has(q) && Connection::same_proof(a.paths.path(q), b.paths.path(q))
+                && b.paths.path(q).dcid == a.paths.path(q).dcid,
+            b.paths.active_spec() == a.paths.active_spec(),
+            Connection::none_robbed(b, c),
+        ensures
+            Connection::none_robbed(a, c),
+    {
     }
 
     /// Some path other than `a` holds `cur` under another peer CID than `a` does.
@@ -1895,6 +1913,7 @@ impl Connection {
             !r ==> forall|q: PathId|
                 #[trigger] self.paths.has(q) && q != a && self.paths.path(q).dcid == Some(cur@)
                     ==> self.paths.path(q).peer_used is Some && self.paths.path(q).peer_used == self.paths.path(a).peer_used,
+            r ==> self.two_paths(),
     {
         proof { self.paths.lemma_wf(); }
         let n = self.paths.len();
@@ -1922,6 +1941,7 @@ impl Connection {
                 self.paths.peer_used(q),
                 self.paths.peer_used(a),
             )) {
+                assert(self.paths.has(q) && self.paths.has(a) && q != a);
                 return true;
             }
             i += 1;
@@ -1945,6 +1965,13 @@ impl Connection {
     pub(super) open(super) spec fn stranded(&self) -> bool {
         &&& forall|i: int| 0 <= i < self.peer_cids.entries().len() ==> (#[trigger] self.peer_cids.entries()[i]).3
         &&& forall|q: PathId| #[trigger] self.paths.has(q) && q != self.paths.active_spec() ==> !self.is_home(q)
+        &&& self.two_paths()
+    }
+
+    /// The connection has two paths at least. Only then is its ID taken by another (`cur_taken`), so only then is it stranded: with one
+    /// path the ID that a NEW_CONNECTION_ID leaves it, one at or past the floor, is its own to send with.
+    pub(super) open(super) spec fn two_paths(&self) -> bool {
+        exists|p: PathId, q: PathId| #[trigger] self.paths.has(p) && #[trigger] self.paths.has(q) && p != q
     }
 
     /// No path but the active one came to be a path that may be sent on.
@@ -2147,9 +2174,14 @@ impl Connection {
             m.paths.active_spec() == o.paths.active_spec(),
             crate::path::kept(o.paths, m.paths, o.paths.active_spec()),
             Connection::no_new_home(m, c),
+            forall|q: PathId| #[trigger] o.paths.has(q) ==> c.paths.has(q),
         ensures
             c.stranded(),
     {
+        assert(c.two_paths()) by {
+            let (p, q) = choose|p: PathId, q: PathId| #[trigger] o.paths.has(p) && #[trigger] o.paths.has(q) && p != q;
+            assert(c.paths.has(p) && c.paths.has(q));
+        }
         assert forall|r: PathId| #[trigger] c.paths.has(r) && r != c.paths.active_spec() implies !c.is_home(r) by {
             assert(m.paths.has(r));
             assert(o.paths.has(r));
@@ -2333,6 +2365,7 @@ impl Connection {
             Connection::rx_quiet_any(*old(self), *final(self)),
             Connection::crx_kept(*old(self), *final(self)),
     {
+        hide(kept);
         proof { reveal(parts::wf_streams); reveal(parts::wf_parts); }
         proof {
             self.paths.lemma_wf();
@@ -3187,6 +3220,7 @@ impl Connection {
         requires
             old(self).wf(),
             old(self).paths.has(q),
+            old(self).paths.may_ask(q),
         ensures
             Connection::n9_from(*old(self), *final(self), rand@),
             final(self).amp_grew(*old(self)),
@@ -3599,6 +3633,7 @@ impl Connection {
         let path = self.paths.active();
         // §9, §9.3: not if validation is already underway (preflight M9).
         let fresh = matches!(self.paths.state(path), PathState::Unvalidated);
+        proof { self.paths.lemma_two_paths(path, before); }
         self.ask_if(fresh, path, now, rand);
         let ghost s1 = *self;
         proof {
@@ -3610,6 +3645,10 @@ impl Connection {
             assert(s1.paths.path(before) == s0.paths.path(before));
         }
         let waits = self.paths.challenge_waits(before, self.now);
+        proof {
+            assert(s1.paths.has(path));
+            self.paths.lemma_two_paths(path, before);
+        }
         self.ask_if(!waits, before, now, rand);
         proof {
             assert(self.paths.wf()) by { reveal(parts::wf_parts); }
@@ -3695,6 +3734,7 @@ impl Connection {
             old(self).wf(),
             old(self).paths.has(q),
             old(self).chal_used <= 3,
+            go ==> old(self).paths.may_ask(q),
         ensures
             Connection::asks(*old(self), *final(self), now, rand@),
             final(self).wf(),
@@ -3939,6 +3979,8 @@ proof fn lemma_part_op_le(p: SendStream)
 fn part_acked_b(p: &mut SendStream, off: u64, len: u64, fin: bool, Tracked(bud): Tracked<&mut Budget>)
     requires
         old(p).wf(),
+        // A live space's CRYPTO data is never reset.
+        !(old(p).state() is ResetSent),
         !is_reset(old(p).state()) && len > 0 ==> old(p).in_flight(off, len),
         old(bud).n() >= c_ack_part(),
     ensures
@@ -3985,6 +4027,8 @@ fn part_acked_b(p: &mut SendStream, off: u64, len: u64, fin: bool, Tracked(bud):
 fn part_lost_b(p: &mut SendStream, off: u64, len: u64, fin: bool, Tracked(bud): Tracked<&mut Budget>)
     requires
         old(p).wf(),
+        // A live space's CRYPTO data is never reset.
+        !(old(p).state() is ResetSent),
         !is_reset(old(p).state()) && len > 0 ==> old(p).in_flight(off, len),
         old(bud).n() >= c_ack_part(),
     ensures
@@ -4433,6 +4477,7 @@ impl Connection {
                     proof {
                         lemma_ctx_both(*old(self));
                         lemma_ctx_done(c, self.live_i);
+                        c.lemma_wf();
                     }
                     part_acked_b(&mut self.ctx_i, *offset, *len as u64, false, Tracked(bud));
                     proof {
@@ -4449,6 +4494,7 @@ impl Connection {
                     proof {
                         lemma_ctx_both(*old(self));
                         lemma_ctx_done(c, self.live_h);
+                        c.lemma_wf();
                     }
                     part_acked_b(&mut self.ctx_h, *offset, *len as u64, false, Tracked(bud));
                     proof {
@@ -4788,6 +4834,7 @@ impl Connection {
                     proof {
                         lemma_ctx_both(*old(self));
                         lemma_ctx_done(c, self.live_i);
+                        c.lemma_wf();
                     }
                     part_lost_b(&mut self.ctx_i, *offset, *len as u64, false, Tracked(bud));
                     proof {
@@ -4804,6 +4851,7 @@ impl Connection {
                     proof {
                         lemma_ctx_both(*old(self));
                         lemma_ctx_done(c, self.live_h);
+                        c.lemma_wf();
                     }
                     part_lost_b(&mut self.ctx_h, *offset, *len as u64, false, Tracked(bud));
                     proof {

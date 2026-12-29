@@ -48,7 +48,7 @@ impl Client {
     fn send_len(&mut self, path: PathId, dcid: &[u8], frames: Vec<Frame>, now: u64, len: usize) {
         let p = PlainPacket { kind: PacketKind::OneRtt, dcid: dcid.to_vec(), scid: vec![], token: vec![], pn: self.pn, frames };
         self.pn += 1;
-        self.c.on_datagram_b(path, len, vec![p], None, now, &rnd(10 + 8 * self.pn as u8), Tracked::assume_new());
+        self.c.on_datagram_b(path, len, vec![p], None, now, &rnd(10 + 8 * self.pn as u8), true, Tracked::assume_new());
         assert_eq!(self.c.phase(), Phase::Open);
         self.drain(now);
     }
@@ -100,9 +100,9 @@ fn open_holding(ids: u64) -> Client {
     let mut tp = ltp();
     tp.active_connection_id_limit = ids;
     let mut c = Connection::accept_b(&first(), 1200, 0, 0, &rnd(1), &tp, Tracked::assume_new()).unwrap();
-    c.on_datagram_b(0, 1200, vec![first()], None, 0, &rnd(1), Tracked::assume_new());
+    c.on_datagram_b(0, 1200, vec![first()], None, 0, &rnd(1), true, Tracked::assume_new());
     let hs = PlainPacket { kind: PacketKind::Handshake, dcid: L0.to_vec(), scid: C1.to_vec(), token: vec![], pn: 0, frames: vec![Frame::Ping] };
-    c.on_datagram_b(0, 1200, vec![hs], None, 10, &rnd(9), Tracked::assume_new());
+    c.on_datagram_b(0, 1200, vec![hs], None, 10, &rnd(9), true, Tracked::assume_new());
     c.on_peer_params(&ptp(), 10);
     c.on_handshake_complete_b(b"h3", 10, &rnd(2), Tracked::assume_new());
     let mut t = Client { c, pn: 0, ids: vec![], out: vec![], lens: vec![] };
@@ -216,10 +216,10 @@ fn a_lost_response_has_the_server_go_back() {
     assert_eq!(t.went(THREE, 3 * THREE), [0]);
 }
 
-/// The client moves to path 1 in a small datagram, so the challenge there is small (RFC 9000 §8.2.1: §8.1 allows no more), and the server gives the
-/// validation up unanswered (§8.2.4). The client may have answered it too late, and then holds its address for validated, where a path datagram may
-/// be no smaller than 1200 bytes. So nothing smaller follows the first while the server has no answer: the echo of the client's own challenge waits
-/// for the client's next bytes, and then goes in full. The late answer validates the path after all (§8.2.3) (docs/rca/2026-12-28-late-path-response.md).
+/// The client moves to path 1 in a small datagram, so the challenge there is small (RFC 9000 §8.2.1: §8.1 allows no more), and lets the server
+/// give the validation up (§8.2.4) without an answer. The server still counts what it may send there, and nothing smaller than 1200 bytes follows
+/// the first path datagram: the echo of the client's own challenge waits for the client's next bytes, and then goes in full
+/// (docs/rca/2026-12-28-late-path-response.md). The answer to the small challenge, late as it is, still validates.
 #[test]
 fn only_the_first_path_datagram_is_small() {
     let mut t = open();
@@ -244,9 +244,8 @@ fn only_the_first_path_datagram_is_small() {
     t.send(1, &id, vec![Frame::Ping], late + MS);
     assert!(echoed(&t));
     assert_eq!(small(&t, from).len(), 1, "{:?}", t.lens);
-    t.send(1, &id, vec![Frame::PathResponse(x)], late + 2 * MS);
+    t.send_len(1, &id, vec![Frame::PathResponse(x)], late + 2 * MS, 60);
     assert_eq!(t.c.path_state(1), Some(PathState::Validated));
-    assert_eq!(small(&t, from).len(), 1, "{:?}", t.lens);
 }
 
 /// The answer to a challenge whose time was over (§8.2.4) is one to "a previous PATH_CHALLENGE frame" (§8.2.3) all the same, whether

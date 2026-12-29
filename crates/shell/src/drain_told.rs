@@ -83,7 +83,7 @@ proof fn lemma_chain_as(old: SpecServer, c: ConnId, now: u64, new: SpecServer, c
 
 /// Any unit, of a slot there before and after.
 #[verifier::spinoff_prover]
-proof fn lemma_unit_as(old: SpecServer, u: Unit, new: SpecServer, c: ConnId)
+pub proof fn lemma_unit_as(old: SpecServer, u: Unit, new: SpecServer, c: ConnId)
     requires
         unit_ok(old, u, new),
         old.hist.is_prefix_of(new.hist),
@@ -192,7 +192,7 @@ proof fn lemma_keeps_life(old: SpecServer, u: Unit, new: SpecServer, w: World, c
     assert(w.who.dom().contains(c));
     reveal(moved_next);
     if let Unit::Datagram { d, from, now, rnd } = u {
-        if route_spec(old.route, d) is NewInitial && new.slots != old.slots {
+        if shell_route(old, d, from) is NewInitial && new.slots != old.slots {
             assert(dispatch_ok(old, d, from, now, rnd, new));
             assert(exists|n: ConnId| #[trigger] new.slots.contains_key(n) && !old.slots.contains_key(n));
         }
