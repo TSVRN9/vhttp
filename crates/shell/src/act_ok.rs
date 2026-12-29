@@ -101,7 +101,7 @@ spec fn paths_here(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, at: int, p
     }
 }
 
-/// Of where the datagram `h[at]` goes and of its window, what is not proved (carryover mm-persist-all, mm-rec-paths).
+/// Of where the datagram `h[at]` goes, and of its window and the burst limit, what is not proved (carryover mm-persist-all, mm-rec-paths).
 #[verifier::opaque]
 pub open spec fn window_left(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, at: int, ps: Seq<SpecOutPacket>) -> bool {
     let to = ev_peer(h[at]);

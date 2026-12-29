@@ -57,7 +57,7 @@ fn over(c: &mut Connection) -> u64 {
 
 fn closing() -> Connection {
     let mut c = open();
-    c.close(0x100, true, &[], 100 * MS);
+    c.close(0x100, true, &[], 100 * MS, Tracked::assume_new());
     assert_eq!(drain(&mut c, 100 * MS), 1);
     assert_eq!(c.phase(), Phase::Closing);
     c
@@ -70,8 +70,8 @@ fn a_reset_does_not_move_the_end_of_a_closing_connection() {
     assert!(end > 100 * MS);
     for at in [100 * MS, 150 * MS, end - 1] {
         let mut c = closing();
-        c.on_reset_candidate(&TOKEN, at);
-        c.on_reset_candidate(&TOKEN, at);
+        c.on_reset_candidate(&TOKEN, 0, at);
+        c.on_reset_candidate(&TOKEN, 0, at);
         assert_eq!((c.phase(), c.next_timeout()), (Phase::Draining, Some(end)), "reset at {at}");
         assert_eq!(drain(&mut c, at), 0);
         assert_eq!(over(&mut c), end, "reset at {at}");
@@ -83,7 +83,7 @@ fn a_reset_does_not_move_the_end_of_a_closing_connection() {
 fn a_reset_of_an_open_connection_begins_the_period() {
     let period = over(&mut closing()) - 100 * MS;
     let mut c = open();
-    c.on_reset_candidate(&TOKEN, 200 * MS);
+    c.on_reset_candidate(&TOKEN, 0, 200 * MS);
     assert_eq!((c.phase(), c.next_timeout()), (Phase::Draining, Some(200 * MS + period)));
     assert_eq!(over(&mut c), 200 * MS + period);
 }

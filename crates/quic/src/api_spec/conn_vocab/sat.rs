@@ -1655,6 +1655,10 @@ spec fn sat_half_b(z: SpecConn) -> bool {
     &&& z.rx_log.len() <= 1
     &&& z.cids.peer_cids.entries().len() == 1 && z.cids.peer_cids.entries()[0].4 == 0
     &&& sat_unsent(z.lc.lc) && z.cids.local_cids.active_spec().len() == 1
+    &&& !(z.hs.hs_done is Sent) && !(z.hs.hs_done is Acked) && (z.live.complete ==> z.hs.hs_done is Pending)
+    &&& z.lc.lc.phase_spec() is Open ==> crate::api_spec::conn_held::none_marked(z)
+    &&& z.hs.peer_tp matches Some(q) ==> q@.initial_max_data == 0
+    &&& z.paths.paths.active_spec() == 0
 }
 
 /// `lemma_sat_open_inv1` from the two halves (split: 12M on seed 3 with all of it in one query).

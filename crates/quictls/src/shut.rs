@@ -181,7 +181,7 @@ pub proof fn lemma_shut_passes(o: SpecConn, w: PassCx, m: SpecConn, off: nat, kp
     lemma_passes_keep(w, m, off, kp, f, n, kp1, f1, inv);
 }
 
-proof fn lemma_shut_heard(a: SpecConn, b: SpecConn, path: PathId, len: usize, ps: Seq<SpecPlain>,
+pub(crate) proof fn lemma_shut_heard(a: SpecConn, b: SpecConn, path: PathId, len: usize, ps: Seq<SpecPlain>,
     e: Option<(u64, SpecPlain)>, now: u64, rand: Seq<u8>)
     requires
         conn_step_on_datagram(a, b, path, len, ps, e, now, rand),

@@ -100,7 +100,7 @@ pub open spec fn pipe_mid(
     &&& passes(w, m, rx.end, kp, f, c1, kp1, f1)
     &&& conn_inv(c1)
     &&& match rx.reset_tail {
-        Some(t) => conn_step_on_reset_candidate(c1, c2, t, w.now),
+        Some(t) => conn_step_on_reset_candidate(c1, c2, t, w.now) && conn_reset_at(c1, c2, t, w.path),
         None => c2 == c1,
     }
 }

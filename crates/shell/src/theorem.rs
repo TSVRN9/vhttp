@@ -16,7 +16,7 @@ use quic::api::conn::conn_droppable;
 #[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
 use quic::api_spec::conn_api::route_spec;
 #[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
-use quictls::api::{qs_count_step, qs_end_step, qs_goaway_step, qs_poll_cids_step, qs_reset_step, qs_retire_step, qs_told};
+use quictls::api::{qs_count_step, qs_end_step, qs_goaway_step, qs_poll_cids_step, qs_reset_at, qs_reset_step, qs_retire_step, qs_told};
 #[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
 use crate::closes::{closes_ok, lemma_closes};
 #[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
@@ -625,6 +625,18 @@ pub open spec fn shell_route(old: SpecServer, d: Seq<u8>, from: Addr) -> SpecRou
     }
 }
 
+//= https://www.rfc-editor.org/rfc/rfc9000#section-10.3.1
+//# The endpoint
+//# identifies a received datagram as a Stateless Reset by comparing the
+//# last 16 bytes of the datagram with all stateless reset tokens
+//# associated with the remote address on which the datagram was
+//# received.
+/// The candidate's step was taken on the path of slot `s` that has the address it came from, so it was compared with the tokens of
+/// that path's IDs alone (`qs_reset_at`).
+pub open spec fn reset_on_path(s: SpecSlot, from: Addr, tail: Seq<u8>, now: u64, q: SpecQuicServer, ev: Seq<AppEvent>) -> bool {
+    exists|path: PathId| #[trigger] s.addrs.contains_key(path) && s.addrs[path] == from && qs_reset_at(s.q, tail, path, now, q, ev)
+}
+
 /// T1's per-datagram clause (`dispatch_ok`): the route spec over the table as it was decides the branch (`shell_route`).
 /// - Existing(c): delivered to `c` (a CID that names no slot is dropped: the table and slots move together).
 /// - NewInitial: by its admission (`initial_ok`): a new slot, a Retry, a close, or nothing.
@@ -661,7 +673,14 @@ pub open spec fn dispatch_ok(old: SpecServer, d: Seq<u8>, from: Addr, now: u64, 
                 ev,
             ) && h3s_held_ok(
                 new.slots[c].q.h3s,
-            ) && accept_kept(old.slots[c].q, new.slots[c].q) && key_carried(old.slots[c].q, new.slots[c].q)
+            ) && accept_kept(old.slots[c].q, new.slots[c].q) && key_carried(old.slots[c].q, new.slots[c].q) && reset_on_path(
+                old.slots[c],
+                from,
+                d.subrange(d.len() - 16, d.len() as int),
+                now,
+                new.slots[c].q,
+                ev,
+            )
         } else {
             units_frame(old, new, None) && new.slots == old.slots
         },

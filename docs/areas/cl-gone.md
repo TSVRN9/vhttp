@@ -18,7 +18,10 @@ Branch `phase-cl-gone`, on `phase-cl-acts2`.
 
 A datagram that ends in a reset token and ended nothing as a reset is no excuse any more: `closed_by_packet`, `closed_by_server`, `closed_by_stop`
 and `closed_by_tls` lost that condition, and `master::gone_kept` and `gone_took` that disjunct. The one way it could cut a period was a closing
-connection that came to drain (docs/rca/2026-12-28-closing-period-moved-by-a-reset-token.md). `born_shut::closed_at_birth` no longer asks `!token_came` either. `end_told` keeps `token_came` as a ground of `gone_known`.
+connection that came to drain (docs/rca/2026-12-28-reset-moved-the-end.md). `born_shut::closed_at_birth` no longer asks `!token_came` either. `end_told` keeps `token_came` as a ground of `gone_known`.
+
+The drain's end is `cl-pathact`'s (its 272b6a1ea and ca74cf52e picked here): a closing connection that drains keeps its end (RFC 9000 §10.2.2),
+docs/rca/2026-12-28-reset-moved-the-end.md. It replaced this branch's "later of the two ends", which still moved the end.
 
 ## Left
 
@@ -78,11 +81,33 @@ Proved for an end TLS made (`gone_tls::lemma_newborn`) and for a connection clos
 connection, or the client's CONNECTION_CLOSE. No open connection has such a first act (`timely::opens_fine`), so the unit that ended it made its
 slot, and `lemma_newborn` gives the period there.
 
+The excuse asks nothing of the client's max_ack_delay. The acts up to the first packet have no `Tls` act, so `end_at` counts the default 25 ms, and
+the server keeps the state for no less, although it reads a shorter value later in the same datagram: the period is set at the first packet, with the
+default (`quictls::qsg::born_rtt::lemma_born_first`: a connection that the datagram closed holds until three PTOs of the initial round trip with
+25 ms; one it left open refused nothing and judged all it took, so no first act of those above was in it).
+
 Still excused:
-- a client whose max_ack_delay is not the default 25 ms (`closed_at_birth` asks it). The acts up to the first packet have no `Tls` act, so
-  `end_at` counts the default; the server keeps three of its own PTO, with the client's value. A client that names more is one the server waits
-  longer for: it needs `their_mad(tls(..)) >= 25_000` to carry over (`lemma_floor` bounds the PTO from the other side). A client that names less
-  is one whose period the server makes shorter than `end_at` says; before the handshake is confirmed the PTO has no max_ack_delay at all
-  (RFC 9002 §6.2.1), so that is a question for the statement, not a server bug.
 - an end by a later packet of the first datagram, or by what HTTP/3 or a frame after TLS read made of it;
 - an ACK, a PATH_RESPONSE or a retiring NEW_CONNECTION_ID in the life (`mild_acts`), and the grounds `closed_by_packet` sets aside too.
+
+Checked for the born-closed and reset-token steps (branch `phase-cl-gone2`): the changed modules on seeds 0-4 under the cap (worst 8.0M or less), `cargo test`,
+the cheap gates but `carryovers` (a docs/roadmap.md cell) and `proof-callers` (`amps_named::lemma_named_counted`, `lemma_from_counted`, the step above).
+
+## Numbers used up (open: cl-gone2-dry-count)
+
+"The server was asked" is no longer excused (`gone_excused` asks `!asked_ever`; `gone_unasked::lemma_unfailed`), and no path fails there.
+Nothing is excused of a connection `master::spent` speaks of (`gone_excused` asks `!spent`; `gone_ok` takes it itself).
+
+Still excused: a life with `spent_count` packets sent in a space and not `spent`, because `closed_by_packet`, `closed_by_server`,
+`closed_by_stop`, `closed_by_tls`, `closed_after` and `closed_at_birth` ask the count below it. Deleting the conjunct fails: the time facts
+come from `gone::kept_till`, which lets a Closed connection off its deadline on `spent_all(c.out_log)` (many packets sent, however it
+ended), and so do `master::gone_kept` and `gone_took`.
+
+What closing it takes, as far as read (none of it built):
+- an open connection that runs dry is closed by `transmit`, and `gone_pn::lemma_dried_sent` with `lemma_dry_spent` give `spent` there; no
+  other call closes for good but by retiring the last ID (`quictls::ends::lemma_over_still`, `_receive`, `_reset`, `_pump`, `_accept`).
+  So `kept_till` could ask a "a transmit dried it" flag of `gone::Else` in place of `spent_all`, with no change below the shell;
+- a closing connection can run dry too (`tx_close::close_unnumbered`): a later close finds no number and the state goes before the period
+  ends. There `spent` need not follow: `lemma_top_acked` asks an open connection, and an ACK behind the frame that closed it is in the acts
+  but was never read. The server can keep the closing period and send nothing instead. That is not a local change: `close_out` promises that
+  a closing poll sends unless §8.1 holds it, and `gone.rs` reads an unsent close as held back (`holds_back`).

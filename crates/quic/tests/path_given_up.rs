@@ -213,7 +213,7 @@ fn a_lost_response_has_the_server_go_back() {
     t.send(1, &id, vec![t.all_acked()], 150 * MS);
     t.wait(2 * THREE);
     assert_eq!((t.c.active_path(), t.c.path_state(0), t.c.phase()), (0, Some(PathState::Validated), Phase::Open));
-    t.c.close(0x100, true, &[], 2 * THREE);
+    t.c.close(0x100, true, &[], 2 * THREE, Tracked::assume_new());
     t.drain(2 * THREE);
     assert_eq!(t.went(THREE, 3 * THREE), [0]);
 }

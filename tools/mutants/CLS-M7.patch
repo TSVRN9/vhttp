@@ -1,11 +1,11 @@
 diff --git a/crates/quic/src/conn/rx_frames.rs b/crates/quic/src/conn/rx_frames.rs
-index 1f31f34cf..83ddc06f4 100644
+index 6f72a1000..61d44b163 100644
 --- a/crates/quic/src/conn/rx_frames.rs
 +++ b/crates/quic/src/conn/rx_frames.rs
-@@ -834,7 +834,7 @@ impl Connection {
-                 assert(none@.take(0) =~= Seq::<u8>::empty());
+@@ -839,7 +839,7 @@ impl Connection {
+             } {
+                 self.lc.mark_may(false, c);
              }
-             proof { bud.ask(0); }  // no reason phrase, so no byte
 -            self.lc.enter_closing(now, pto, false, c, none.as_slice());
 +            self.lc.enter_closing(now, pto, false, 0x1, none.as_slice());
              self.bury_streams();

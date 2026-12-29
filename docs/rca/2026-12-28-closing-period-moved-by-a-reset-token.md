@@ -12,3 +12,4 @@
   asks it of every Closing or Draining view.
 - **Statement**: `master::gone_kept` and `gone_took` no longer have the reset-token disjunct.
 - **Evidence**: with `enter_draining` as before, `shut_went` is not provable for `drain_on_reset` (no fact bounds the old deadline by the new one).
+- **Superseded**: the fix above still moved the end later. docs/rca/2026-12-28-reset-moved-the-end.md (the end is unchanged) replaced it.

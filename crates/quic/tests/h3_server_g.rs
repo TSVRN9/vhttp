@@ -1195,3 +1195,33 @@ fn a_reset_after_an_early_answer_keeps_it() {
     assert!(!polled_frames(&v).iter().any(|f| matches!(f, Frame::ResetStream { stream_id: 0, .. })));
     assert!(collect(&v, 0, &mut Vec::new()), "the 501 and its FIN");
 }
+
+/// The client asks the server to stop its control stream (`window` its limit on the streams we open), and the close is polled 100 ms late:
+/// whether any of the stream was carried, the period's end at the close, and after the send.
+fn late_close_of_a_stopped_control_stream(window: u64) -> (bool, u64, u64) {
+    let mut p = ptp();
+    p.initial_max_stream_data_uni = window;
+    let mut s = est_with(p);
+    let carried = stream3(&poll_all(&mut s, 20));
+    let mut app = Vec::new();
+    dgram(&mut s, 0, vec![Frame::StopSending { stream_id: 3, error_code: 0 }], 40, &mut app);
+    let end = s.0.next_timeout(Tracked::assume_new()).unwrap();
+    assert!(any_frame(&poll_all(&mut s, 100_040), &CC(true, 0x104, &[])));
+    (carried, end, s.0.next_timeout(Tracked::assume_new()).unwrap())
+}
+
+/// Once some of the stream went the request breaks RFC 9114 §6.2.1 and the server must close: the period began with it and keeps its end.
+#[test]
+fn a_late_required_close_of_a_critical_stream_keeps_its_end() {
+    let (carried, end, after) = late_close_of_a_stopped_control_stream(100);
+    assert!(carried);
+    assert_eq!(after, end);
+}
+
+/// With none of it carried the server need not close, though 1-RTT packets went: the client, told late, is given the whole period from then.
+#[test]
+fn a_late_close_for_a_stop_of_an_unsent_control_stream_restarts_the_period() {
+    let (carried, end, after) = late_close_of_a_stopped_control_stream(0);
+    assert!(!carried);
+    assert_eq!(after, end + 100_000);
+}
