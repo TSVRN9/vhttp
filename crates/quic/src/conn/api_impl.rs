@@ -398,6 +398,20 @@ impl ConnApi for Connection {
             }
             if o.reset_matches(tail@) {
                 crate::rfc_tokens::lemma_matched_told(o.view_spec(), tail@);
+                let v = o.view_spec();
+                if o.phase_spec() is Open {
+                    crate::rfc_resets::lemma_reset_told(v, tail@);
+                } else {
+                    let (i, j, s, c) = crate::rfc_tokens::lemma_held_given(v, tail@);
+                    assert forall|k: int, l: int| 0 <= k < v.rx_log.len() - 1 && 0 <= l < v.rx_log[k].p.frames.len() implies crate::conn::frame_retires_below(
+                        #[trigger] v.rx_log[k].p.frames[l], s) by {
+                        assert(crate::rfc_tokens::whole_log(v)[k] == v.rx_log[k]);
+                    }
+                    assert(crate::rfc_resets::held_at(v, tail@, i, j, s, c));
+                }
+                lemma_bridge_out_log();
+                lemma_bridge_crypto_kept();
+                crate::rfc_resets::lemma_token_held_logs(v, self.view_spec(), tail@);
             }
         }
         proof { lemma_step_on_reset_candidate(o, *self, tail, path, now); self.lemma_conn_peer_inv(); self.lemma_rx_ok(); crate::api_spec::acks::lemma_kept_pns(o.view_spec(), self.view_spec()); crate::api_spec::owed::lemma_debts_kept(o.view_spec(), self.view_spec()); lemma_op_tied(o.view_spec(), self.view_spec()); lemma_told_kept(o.view_spec(), self.view_spec()); lemma_numbered_kept(o.view_spec(), self.view_spec()); lemma_hs_kept(o.view_spec(), self.view_spec()); super::api_lemmas::lemma_held_op(o, *self); }

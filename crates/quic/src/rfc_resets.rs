@@ -58,10 +58,45 @@ pub open spec fn reset_told(v: SpecConn, t: Seq<u8>) -> bool {
     exists|i: int, s: u64, c: Seq<u8>| #[trigger] reset_by(frames_of(rx_of(v.rx_log)), v.out_log, i, s, c, t)
 }
 
+/// Frame `j` of packet `i` received gave `t` with the ID `c` numbered `s`, which a datagram went under; we sent no RETIRE_CONNECTION_ID for
+/// it, and no packet but the last, whose frames may not all have been acted on, told us to.
+pub open spec fn held_at(v: SpecConn, t: Seq<u8>, i: int, j: int, s: u64, c: Seq<u8>) -> bool {
+    &&& 0 <= i < v.rx_log.len() && 0 <= j < v.rx_log[i].p.frames.len()
+    &&& v.rx_log[i].p.frames[j] matches SpecFrame::NewConnectionId { seq, cid, reset_token, .. } && seq == s && cid == c && reset_token == t
+    &&& gone_under(v.out_log, c)
+    &&& !log_frames(v.out_log).contains(SpecFrame::RetireConnectionId(s))
+    &&& forall|k: int, l: int| 0 <= k < v.rx_log.len() - 1 && 0 <= l < v.rx_log[k].p.frames.len()
+        ==> crate::conn::frame_retires_below(#[trigger] v.rx_log[k].p.frames[l], s)
+}
+
+/// What the logs say of the token `t` a connection drained for: one to take (`reset_told`, an open connection's), or one that was.
+pub open spec fn token_held(v: SpecConn, t: Seq<u8>) -> bool {
+    reset_told(v, t) || exists|i: int, j: int, s: u64, c: Seq<u8>| #[trigger] held_at(v, t, i, j, s, c)
+}
+
+/// The logs are all it reads.
+pub proof fn lemma_token_held_logs(a: SpecConn, b: SpecConn, t: Seq<u8>)
+    requires
+        token_held(a, t),
+        b.rx_log == a.rx_log,
+        b.out_log == a.out_log,
+    ensures
+        token_held(b, t),
+{
+    if reset_told(a, t) {
+        let (i, s, c) = choose|i: int, s: u64, c: Seq<u8>| #[trigger] reset_by(frames_of(rx_of(a.rx_log)), a.out_log, i, s, c, t);
+        assert(reset_by(frames_of(rx_of(b.rx_log)), b.out_log, i, s, c, t));
+    } else {
+        let (i, j, s, c) = choose|i: int, j: int, s: u64, c: Seq<u8>| #[trigger] held_at(a, t, i, j, s, c);
+        assert(held_at(b, t, i, j, s, c));
+    }
+}
+
 /// `on_reset_candidate`'s clause: only such a token ends an open connection, and one that was closing drains only for a token the client gave.
 pub open spec fn reset_so(old: SpecConn, new: SpecConn, t: Seq<u8>) -> bool {
     &&& old.v_phase_spec() is Open && !(new.v_phase_spec() is Open) ==> reset_told(old, t)
     &&& new.v_phase_spec() is Draining && !(old.v_phase_spec() is Draining) ==> crate::rfc_tokens::token_told(old.rx_log, t)
+        && token_held(new, t)
 }
 
 /// An open connection looks for no other token.
