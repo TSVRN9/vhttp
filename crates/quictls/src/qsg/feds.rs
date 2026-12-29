@@ -486,8 +486,10 @@ pub proof fn lemma_feds_reset(old: SpecQuicServer, tail: Seq<u8>, now: u64, new:
         qs_reset_step(old, tail, now, new, ev),
     ensures
         feds_on(old, new, None, 0),
+        new.h3s.conn.paths.paths == old.h3s.conn.paths.paths,
 {
     reveal(qs_reset_step);
+    reveal(h3s_step_pump);
     let m = choose|m: SpecH3Server| #[trigger] conn_step_on_reset_candidate(old.h3s.conn, m.conn, tail, now)
         && h3s_conn_only(old.h3s, m) && h3s_step_pump(m, new.h3s, Seq::empty(), ev);
     assert(conn_fed(old.h3s.conn, m.conn, None, 0)) by {
@@ -513,6 +515,7 @@ pub proof fn lemma_feds_shell(old: SpecQuicServer, new: SpecQuicServer, out: Seq
         ) || qs_goaway_step(old, new, ev) || qs_end_step(old, new, now) || crate::api::qs_count_step(old, new),
     ensures
         feds_on(old, new, None, 0),
+        new.h3s.conn.paths.paths == old.h3s.conn.paths.paths,
 {
     reveal(respond_step);
     reveal(send_body_step);

@@ -247,6 +247,15 @@ A connection's first unit is proved (`paths_born::lemma_born_carried_at`): it nu
 
 Not done: the two premises; `settled`, `all_verdicts`, `waits` and `nears` over several paths.
 
+Open (who discharges it: session recpaths5, as part of `gone_paths_took::cuts_told`). `gone_paths_took::cut_seen` has one
+conjunct more, for the clause `gone_first::first_ended` got from main (64a1de8d5); nothing proves it of a run yet. Of the packet `y`
+that ended the connection, after the acts `q`, with the slot `n` after the unit, and `f`, `p`, `z` those of `cut_seen`:
+
+    app_closing(n.q.h3s.conn) ==> f == y->Opened_p.frames.len() && z == current_path(h, cfg, l, q.push(y))
+
+That is: a connection HTTP/3 or the application closed for the packet took all of its frames, and the round trip of its path `p` is
+the acts' for the address the acts are on after the packet.
+
 ## The run (paths_run)
 
 `paths_run::lemma_paths_views`: at every view of every run (the one after the last unit too), of every open slot with a life

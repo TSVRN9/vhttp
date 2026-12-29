@@ -487,6 +487,8 @@ pub open spec fn timeout_step(
     ev: Seq<AppEvent>,
 ) -> bool {
     &&& qs_ensures_on_timeout(old, new, now, rand, Seq::empty(), ev)
+    // Its path table keeps its invariant, so the active path is held (`conn_fed::trs_lawful`; RFC 9000 §9).
+    &&& quic::api_spec::conn_fed::trs_lawful(new.v_conn_spec())
     &&& ev.len() <= qs_ev_cap()
     &&& new == (SpecQuicServer { h3s: new.h3s, keys: new.keys, kp: new.kp, sec: new.sec, ..old })
     &&& qs_kp_timeout(old, new, now)

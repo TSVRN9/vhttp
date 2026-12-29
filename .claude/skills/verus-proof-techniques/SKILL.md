@@ -815,3 +815,13 @@ they needed the `reveal` or a `requires` that had not been passed down (`qs_met:
   where it is used.
 - A lemma that needs an open `run_ok` for its callees only: keep the caller on an opaque `run_told` and open it in the callees
   (`unit_ok`'s `forall` cost 2.9M per instantiation here).
+- `hide` is not free: on `road_upto`'s thin callers, hiding `current_path`, `path_failed`, `led_of`, `whole_of` took a lemma with no
+  work to 70-150% of the limit, and with every `hide` gone the module verified at 26% at most. Try without first.
+- A `choose` or `exists` over a long body with a nested `forall` (here `path_failed`'s) is order-sensitive: fine in `dev.sh` seed 0,
+  over in `quick.sh` or seed 1. Name the body as an opaque predicate, and get the witness by contradiction
+  (`if !goal { assert forall|n| <body of the premise's exists> implies false }`).
+- A recursive spec fn in a hypothesis or in a callee's requires (`current_path(..) == x`) can cost the whole rlimit in a lemma that only
+  passes it along: name it as an opaque predicate and reveal it where it is proved and used.
+- An `ensures` under a `let` block cost three times the same clauses written out (102% against 47%). When asserts of each clause pass and the
+  postcondition does not, write the clauses out.
+- Items added to a module can push an unrelated, stable lemma of it over on two seeds. Put the new family in a module of its own.
