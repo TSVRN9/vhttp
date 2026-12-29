@@ -2555,6 +2555,10 @@ proof fn lemma_lasting_closed(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: S
         assert(lasting_slot(h, cfg, ls[j], fs[j], old.slots[c].q));
         crate::ending_home::lemma_ended_lasting(h, cfg, ls, run, units, i, c, x);
     } else if crate::ending_heard::cuts_here(old, u, new, w2, j) {
+        let c = leader(w2, j);
+        crate::home_fired::lemma_cut_view(h, cfg, ls, run, units, i, j, x);
+        assert(j < w.ls.len() && w.who.contains_key(c) && w.who[c] == j && run[i].slots[c].q.h3s.conn.v_phase_spec() is Open);
+        assert(lasting_slot(h, cfg, ls[j], fs[j], run[i].slots[c].q));
         lemma_cut_lasting(h, cfg, ls, run, units, i, j, x);
     } else {
         assert(!crate::judged_run::ends_here(old, u, new, w2, j)) by {
@@ -2587,8 +2591,7 @@ proof fn lemma_cut_lasting(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<
             let (w, fs) = (led_of(run, units, i).0, whole_of(run, units, i));
             j < w.ls.len() ==> {
                 &&& all_lasting(h, cfg, ls[j], fs[j])
-                &&& forall|c: ConnId| #[trigger] w.who.contains_key(c) && w.who[c] == j && run[i].slots[c].q.h3s.conn.v_phase_spec() is Open
-                    ==> lasting_slot(h, cfg, ls[j], fs[j], run[i].slots[c].q)
+                &&& lasting_slot(h, cfg, ls[j], fs[j], run[i].slots[leader(led_of(run, units, i + 1).0, j)].q)
             }
         }),
     ensures
@@ -2613,13 +2616,6 @@ proof fn lemma_cut_lasting(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<
         reveal(crate::home_cc::stayed_by);
     }
     lemma_cut_homebody(h, old, u, new, w, w2, j, x);
-    assert(lasting_slot(h, cfg, ls[j], b, old.slots[c].q)) by {
-        assert(j < w.ls.len());
-        assert(w.who.contains_key(c));
-        assert(w.who[c] == j);
-        assert(run[i].slots[c].q.h3s.conn.v_phase_spec() is Open);
-        assert(old.slots[c] == run[i].slots[c]);
-    }
     lemma_cut_woven_lasting(h, cfg, ls[j], e, z, new.slots[c].addrs, b, xs, x, old.slots[c].q);
 }
 
