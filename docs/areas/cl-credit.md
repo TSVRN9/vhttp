@@ -5,11 +5,13 @@
   `docs/rca/2026-12-29-credit-kept-from-a-blocked-client.md`.
 - `40757a125`: the same as an invariant of `Streams` (`streams::spent::wf_spent`, `recv_stream::spent_ok`).
 
-## Left (row `credit-queued`, and the wake)
-- An update of a queued connection can be pending and not yet sent, or in a record loss recovery has not handed on. So flushed
-  output does not settle it: `moves::keeps` has to count `Data` and `StreamData` in hand while the slot is in the backlog, with the
-  `done_soon` bound (the ruling). The invariant gives "sent or pending" for that proof. A queued connection with no gap and nothing
-  delivered untaken owes nothing more than that.
+- A queued open connection, its client not moved, owes no credit for data at a clock read (`rest_credit::lemma_slot_heard`,
+  `uses_rest::settled_duty`). `moves::keeps` did not have to grow: recovery has handed on all it found at every clock read
+  (`settled::clocked_ok`), output is flushed, and what the delivery queue still holds the limits leave room past
+  (`streams::spent`). So no `done_soon` bound for `Data` was needed; one would have been false by pumps alone, as a pump serves one
+  queue entry and an entry may hold only a FIN.
+
+## Left
 - A drained connection's slot closed at its timer and still in place owes `Wake` at the next clock read: no test written yet.
 
 ## For the merge

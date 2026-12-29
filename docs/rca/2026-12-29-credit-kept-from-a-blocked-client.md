@@ -14,5 +14,7 @@
 - **Catch**: `tests/streams_rx.rs`, `a_client_with_no_credit_left_gets_more_at_once` (turns counted; it failed before the change). In
   quic the duty's own words are now an invariant of `Streams`: where no stream has a gap or a byte delivered and not taken, the
   client's count is below the largest limit it was told or will be (`streams::spent::wf_spent`, `recv_stream::spent_ok`). A gate
-  stricter than the words would break it. Not yet carried to the premise (row `credit-queued`).
+  stricter than the words would break it. It carries to the premise: `lives_asleep_rest` no longer asks for `Data` or
+  `StreamData` of an open connection whose client has not moved, queued or not (`rest_credit::lemma_slot_heard`, row
+  `credit-queued`).
 - **Statement**: unchanged.

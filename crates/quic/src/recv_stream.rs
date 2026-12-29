@@ -2072,6 +2072,22 @@ impl RecvStream {
         }
     }
 
+    /// `spent_ok` with no update pending, of a stream in Recv that sent something: the limit is past it.
+    pub proof fn lemma_spent_room(&self)
+        requires
+            self.wf(),
+            spent_ok(*self),
+            self.rfc().state is Recv,
+            self.rfc().stop is None,
+            self.pending_credit_spec() is None,
+            self.rfc().high > 0,
+            !lagging(self.rfc()),
+        ensures
+            self.rfc().high < self.rfc().limit || self.rfc().limit >= VARINT_MAX,
+    {
+        reveal(spent_ok);
+    }
+
     /// In Recv, not stopped and with no update pending: half the window or more is left to the client, or there is no larger limit.
     pub proof fn lemma_part_undue(&self)
         requires
