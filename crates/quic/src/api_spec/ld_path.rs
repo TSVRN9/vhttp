@@ -182,6 +182,42 @@ pub proof fn lemma_homed_datagram(a: SpecConn, b: SpecConn, path: PathId, len: u
     lemma_homed_evs(t, evs, evs.len() as int, path, packets, t0, tp, at);
 }
 
+/// Such histories, one after the other.
+pub proof fn lemma_on_cat(a: LdRun, b: LdRun, c: LdRun, q: PathId)
+    requires
+        b.grew(a),
+        c.grew(b),
+        super::ld_heard::ld_on(a, b, q),
+        super::ld_heard::ld_on(b, c, q),
+    ensures
+        c.grew(a),
+        super::ld_heard::ld_on(a, c, q),
+{
+    lemma_grew_trans(a, b, c);
+    reveal(LdRun::grew);
+    assert forall|i: int| a.steps.len() <= i < c.steps.len() implies super::ld_heard::act_on((#[trigger] c.steps[i]).act, q) by {
+        if i < b.steps.len() {
+            assert(c.steps.subrange(0, b.steps.len() as int)[i] == b.steps[i]);
+        }
+    }
+}
+
+/// Spaces given up read no path's threshold.
+pub proof fn lemma_on_shed(a: LdRun, b: LdRun, q: PathId)
+    requires
+        ld_shed(a, b),
+    ensures
+        b.grew(a),
+        super::ld_heard::ld_on(a, b, q),
+{
+    lemma_shed_idle(a, b);
+    super::ld_after::lemma_idle_grew(a, b);
+    reveal(ld_shed);
+    assert forall|i: int| a.steps.len() <= i < b.steps.len() implies super::ld_heard::act_on((#[trigger] b.steps[i]).act, q) by {
+        assert(b.steps[i].act is Discard);
+    }
+}
+
 /// A datagram's loss passes are by the threshold of the path the connection was on as it arrived.
 pub proof fn lemma_on_datagram_path(a: SpecConn, b: SpecConn, path: PathId, len: usize, packets: Seq<SpecPlain>, error: Option<(u64, SpecPlain)>,
     now: u64, rand: Seq<u8>)
