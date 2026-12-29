@@ -1645,6 +1645,7 @@ pub proof fn lemma_woven_silent(r: LdRun, addrs: Map<PathId, Addr>, o: int, b: S
 }
 
 /// `g` is `q`, then `y`, and sends no datagram after it.
+#[verifier::opaque]
 pub open spec fn after_first(g: Seq<Act>, q: Seq<Act>, y: Act) -> bool {
     &&& q.len() < g.len()
     &&& g.take(q.len() as int + 1) == q.push(y)
@@ -1674,6 +1675,7 @@ pub proof fn lemma_woven_first(e: LdRun, z: LdRun, addrs: Map<PathId, Addr>, b: 
     }
     lemma_silent_steps(z, addrs, o, first);
     assert(weave(z, addrs, false, o, b, xs, 0) =~= b);
+    reveal(after_first);
     let y = moved(b, xs[0]);
     assert(put(b, xs[0]) == b.push(y));
     let one = weave(z, addrs, false, o, b, xs, 1);
