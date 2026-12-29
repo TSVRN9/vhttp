@@ -27,6 +27,10 @@ use crate::strip::{lemma_blind, lemma_blind_tls, starts, strip};
 use quictls::api_spec::qs_ran::log_ran;
 #[cfg(verus_keep_ghost)]
 use quic::api_spec::ld_heard::ld_on;
+#[cfg(verus_keep_ghost)]
+use quic::api_spec::ld_after::lemma_step_at;
+#[cfg(verus_keep_ghost)]
+use quic::api_spec::ld_path::{homed, lemma_homed};
 use crate::theorem::*;
 use crate::when_came::{all_timed, lemma_come_upto, lemma_hist_at};
 use crate::woven::*;
@@ -93,7 +97,7 @@ proof fn lemma_dg_half(h: Seq<Ev>, cfg: SpecConfig, l: Life, old: SpecServer, u:
         old.hist.len() > 0 && old.hist[0] is Start,
         u is Datagram,
         hears(old, u, new, c),
-        old.slots[c].q.v_conn_spec().v_live(PacketKind::OneRtt),
+        old.slots[c].q.v_conn_spec().v_live(PacketKind::OneRtt) || one_slot(old, new, c),
         new.slots[c].q.h3s.conn.v_phase_spec() is Open,
         new.slots[c].addrs == old.slots[c].addrs,
         no_path(old.slots[c].q.h3s.conn.ld, new.slots[c].q.h3s.conn.ld),
@@ -125,13 +129,43 @@ proof fn lemma_dg_half(h: Seq<Ev>, cfg: SpecConfig, l: Life, old: SpecServer, u:
     lemma_begun_make(g);
 }
 
-/// Unit `i` delivers a datagram to the slot `c`, whose connection has its 1-RTT keys (RFC 9001 §4.1.4), on a path it has: none starts,
-/// and the table stays.
+/// The connection's loss recovery has, after the unit, only the estimator of the path it was on before it: it never had another.
+pub open spec fn one_slot(old: SpecServer, new: SpecServer, c: ConnId) -> bool {
+    homed(new.slots[c].q.h3s.conn.ld, path_slot(old.slots[c].q.h3s.conn.paths.paths.active_spec()))
+}
+
+/// Every loss pass of such a history is by its one path's time threshold (RFC 9002 §6.1.2): there is no other.
+#[verifier::spinoff_prover]
+proof fn lemma_homed_on(e: LdRun, r: LdRun, w: PathId)
+    requires
+        homed(r, w),
+        ld_ok(r),
+    ensures
+        ld_on(e, r, w),
+{
+    assert forall|x: int| e.steps.len() <= x < r.steps.len() implies quic::api_spec::ld_heard::act_on((#[trigger] r.steps[x]).act, w) by {
+        lemma_homed(r, w, x);
+        lemma_step_at(r, x);
+        assert(r.at(x).v.rtt.dom() == set![w]);
+        match r.steps[x].act {
+            quic::api_spec::ld_run::LdAct::Lost { q, .. } => {
+                assert(r.at(x).v.rtt.dom().contains(q));
+            },
+            quic::api_spec::ld_run::LdAct::LossTime { q, .. } => {
+                assert(r.at(x).v.rtt.dom().contains(q));
+            },
+            _ => {},
+        }
+    }
+}
+
+/// Unit `i` delivers a datagram to the slot `c`, whose connection has its 1-RTT keys (RFC 9001 §4.1.4) or has had one path only, on a path
+/// it has: none starts, and the table stays.
 pub open spec fn dg_case(run: Seq<SpecServer>, units: Seq<Unit>, i: int, c: ConnId) -> bool {
     let (old, new) = (run[i], run[i + 1]);
     &&& units[i] is Datagram
     &&& hears(old, units[i], new, c)
-    &&& old.slots[c].q.v_conn_spec().v_live(PacketKind::OneRtt)
+    &&& old.slots[c].q.v_conn_spec().v_live(PacketKind::OneRtt) || one_slot(old, new, c)
     &&& new.slots[c].addrs == old.slots[c].addrs
     &&& no_path(old.slots[c].q.h3s.conn.ld, new.slots[c].q.h3s.conn.ld)
     &&& new.slots[c].addrs.contains_key(path_slot(old.slots[c].q.h3s.conn.paths.paths.active_spec()))
@@ -207,8 +241,9 @@ proof fn lemma_dg_call(h: Seq<Ev>, cfg: SpecConfig, old: SpecServer, u: Unit, ne
         old.hist.len() > 0 && old.hist[0] is Start,
         u is Datagram,
         hears(old, u, new, c),
-        old.slots[c].q.v_conn_spec().v_live(PacketKind::OneRtt),
+        old.slots[c].q.v_conn_spec().v_live(PacketKind::OneRtt) || one_slot(old, new, c),
         new.slots[c].q.h3s.conn.v_phase_spec() is Open,
+        ld_ok(new.slots[c].q.h3s.conn.ld),
         quic::api_spec::rec_at::rec_at(old.slots[c].q.h3s.conn, old.last_now),
     ensures
         ({
@@ -236,7 +271,12 @@ proof fn lemma_dg_call(h: Seq<Ev>, cfg: SpecConfig, old: SpecServer, u: Unit, ne
         path_of(old.slots[c], from, path, new.slots[c]) && #[trigger] quictls::api_spec::qs_step::receive_step(old.slots[c].q, d, path, now, rnd, new.slots[c].q, ev);
     lemma_receive_rx(p, d, path, now, rnd, q, ev);
     lemma_ran_receive(p, d, path, now, rnd, q, ev);
-    lemma_read_receive(p, d, path, now, rnd, q, ev);
+    if p.v_conn_spec().v_live(PacketKind::OneRtt) {
+        lemma_read_receive(p, d, path, now, rnd, q, ev);
+    } else {
+        quictls::api_spec::qs_ran::lemma_ran_grew(p.h3s.conn.ld, q.h3s.conn.ld, q.log, p.log.len(), clamped(now, p.h3s.conn.now));
+        lemma_homed_on(p.h3s.conn.ld, q.h3s.conn.ld, path_slot(p.h3s.conn.paths.paths.active_spec()));
+    }
     lemma_drew_in(h, old, u, rnd);
     assert(clamped(t, p.h3s.conn.now) == t);
     assert(log_ext(p.log, q.log));

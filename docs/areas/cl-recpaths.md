@@ -168,10 +168,10 @@ still in use after it. `tp_is`, `tab_home`, `apart_all` and the time are derived
 
 `ld_on` is no longer assumed. `quic::api_spec::ld_heard::theorem_heard_on_rfc9002_6_1_2` (and `ld_path::lemma_on_datagram_path`):
 a datagram's loss passes are all by the path the connection was on as it arrived. `quictls::qsg::rans::lemma_read_receive`: so of
-the whole of a `receive` on a connection that has its 1-RTT keys, `w` being the slot of its active path before the call. **Not of
-the `receive` that completes the handshake**: its refeed reads the path active after the first pass, and that this is the same one
-is not proved (a `Moved` event needs a 1-RTT packet or a NEW_CONNECTION_ID frame, and `rx_rec_ev_ok` alone excludes neither of an
-Initial or Handshake packet). Neither is of the pump of a kept datagram.
+the whole of a `receive` on a connection that has its 1-RTT keys, `w` being the slot of its active path before the call. Of the
+`receive` of a connection that has had one path only (`paths_heard::one_slot`, `ld_path::homed`) it holds since there is no other path's
+threshold: that covers the datagrams before the 1-RTT keys and the `receive` that completes the handshake. **Not of one without the
+1-RTT keys on a connection that has had two** (not shown impossible). Neither is of the pump of a kept datagram.
 
 `paths_heard` calls it from a run. `lemma_dg_of`: for a slot with its 1-RTT keys that hears a datagram on a path it has, no new path
 starting (`dg_case`), `server_ok_run` and `view_all` of the view before give `Dg::runs` and `Dg::begun` (`dg_of`). `lemma_dg_next`:
@@ -196,7 +196,8 @@ For phase-cl-recpaths3 (pushed at a61859276):
 - `quiet_windows`: a unit that hears no datagram keeps every path's window (branch phase-cl-recpaths3 proves it);
 - `dg_held`: `dg_of(..).all_held()` of each `dg_case` unit;
 - `open_carried`: the other units that hear one (the pump of a kept datagram, with `Persist` and `Dropped`; a datagram on a new path,
-  `paths_walk::no_path`; one that completes the handshake).
+  `paths_walk::no_path`; one before the 1-RTT keys on a connection that has had two paths, not shown impossible. The `receive` that
+  completes the handshake is in `dg_case` since `one_slot`).
 
 A connection's first unit is proved (`paths_born::lemma_born_carried_at`): it numbers no packet, so recovery takes no ACK frame
 (`largest < next`), has nothing in flight and every window initial; its acts send nothing and name nothing.
