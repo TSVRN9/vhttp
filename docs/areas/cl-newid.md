@@ -53,40 +53,24 @@ The owner ruled both on 2026-12-28 (relayed by the reviewing session; `cb67daabd
 1. **The lifetime cap** counts every ID sent (`seqs_issued(frames_out) < ISSUE_CAP_LIFETIME`), not those kept.
 2. **A repeat within one draw** excuses, as one of an earlier draw does (`id_draw_repeated`).
 
-## Where the lift stands
+## Where the lift stands (2026-12-29)
 
-Done in quic:
+Done:
 
-- A connection left short was refused a repeated draw (`conn_paths::v_short_refused`, on `on_timeout` and the completing
-  `on_handshake_complete`; `on_datagram` arms the redraw instead).
-- A number the client retired is not in use (`rfc_conn::ids_gone`, both ways; `cid::ids_stay` says no ID went out of use or came back).
-- Each number below `ever.len()` that waits for no frame was sent: already in `LocalCids::wf` (`local_steps_ok`).
+- A short open connection always has a redraw armed, at every view of every run (`shell::redrawn::lemma_armed`). A draw that leaves an ID
+  short arms it `REDRAW_WAIT` later (RFC 9000 §5.1.1; no busy loop).
+- A connection that holds the IDs it wants owes none by the history (`shell::id_quiet`).
+- `lives_asleep_rest` asks no `NewId` of a connection not queued, open, with room to send and no redraw armed (`uses_rest::unarmed_duty`).
 
-Left, all in shell:
+Left in the premise, of `NewId`:
 
-- Every ID in a slot's `LocalCids::ever` was drawn, so a refusal is `id_draw_repeated`.
-- Over the run: a slot open and short has its redraw armed, or a draw was refused since the client was last heard from.
-- At a clock read, as `home_retires` does for RETIRE_CONNECTION_ID: `set_held` puts each active ID with no frame waiting in a packet not
-  lost. Then `NewId` goes into `master::lifted`, with the critic for the near case.
+- **While a redraw is armed** (a draw was refused; a repeat of 8 random bytes). `debt` excuses these by `id_draw_repeated`, but proving that
+  needs the history form of the refusal, which fails in a corner: the draw that clashes and the ID it clashes with come from the two pools of
+  one turn's `Rand`, which the excuse does not cover (neither "drawn before this turn" nor "another place of the same pool"). No server reaches
+  it but by an 8-byte collision. To close: the excuse widened to the whole `Rand` event (needs a ruling), or the premise kept as it is.
+- **A queued connection**, and one without room to send (`may_go`) or spent.
 
-## The lift from here (2026-12-29, 01:00)
-
-Done, and on the branch:
-
-- `quic`: `LocalCids::lemma_all_sent`, `rfc_conn::lemma_ids_said`; a call that issues nothing keeps the IDs in use and the redraw
-  (`cids_same`, `pump_kept`); the completing call arms the redraw while short, so only `on_timeout` leaves a short connection with
-  none armed.
-- `quictls/redraw.rs`: `asked(v, rand)` (open, none armed, clock not at its end: short only if `rand`'s draw was refused) holds after
-  `on_timeout` of its own `rand`, and is kept by the connection's datagram step and h3's pump.
-- `v_armed_kept` (open and short only with the redraw armed stays so) is a conjunct of `cids_kept` and of `conn_cids_by`, so
-  every relation from `pass`, the TLS run and `refeed` carries it, `on_timeout` excluded (`conn_cids_ran`).
-
-Left, in order:
-
-1. `shell`: over the units, each open slot: `asked(q, r)` for an `r` drawn at or after the turn of `last_heard`.
-2. `shell`: the clock-read lemma (pattern of `home_retires`), with `lemma_ids_said`.
-3. `NewId` in `master::lifted` and in `lives_asleep_rest` for connections not in the backlog with no redraw armed, and a critic.
+So `NewId` is in the narrowed premise's excuses and not in `master::lifted`, which reads the acts alone and cannot say "no redraw armed".
 
 `api_spec::conn_vocab::unfold` fails on `lemma_unfold_v_crypto_held_ok` since the merge of `phase-cl-rulings2`, with and without this
 branch's changes (a generated lemma whose text did not change).
-
