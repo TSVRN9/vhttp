@@ -1342,6 +1342,85 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
         lemma_chain_end(slot, vs, self.v@);
     }
 
+    /// The server's state after `drain_unit` (`lemma_drain_end`): the units' invariant, and every other slot as it was.
+    #[verifier::spinoff_prover]
+    proof fn lemma_drain_world(&self, a: Self, slot: ConnId, g0: SlotG<S>, g1: SlotG<S>)
+        requires
+            a.inv(),
+            a.v@.slots.contains_key(slot),
+            slot_base(a.slots@[slot as int]->Some_0, a.v@.slots[slot]),
+            g0.q.wf(),
+            g0.hshake == a.slots@[slot as int]->Some_0.hshake,
+            g0.addrs == a.slots@[slot as int]->Some_0.addrs,
+            count_kept::<S>(a.v@.slots[slot].q, g0.q.view()),
+            !quic::conn::v_has_records(g0.q.view().v_conn_spec()),
+            g1.q == g0.q,
+            g1.addrs == g0.addrs,
+            g1.hshake == !g1.q.view().v_conn_spec().v_live(PacketKind::OneRtt),
+            self.hs as int == a.hs as int - (if g0.hshake { 1int } else { 0int }) + (if g1.hshake { 1int } else { 0int }),
+            self.timers.wf() && self.timers.cap() == a.timers.cap(),
+            forall|s: u32|
+                s != slot as u32 ==> (#[trigger] self.timers.view().contains_key(s) <==> a.timers.view().contains_key(s)),
+            forall|s: u32|
+                s != slot as u32 && #[trigger] a.timers.view().contains_key(s) ==> self.timers.view()[s]
+                    == a.timers.view()[s],
+            qs_next_timeout_kp(g1.q.view(), idx_of(self.timers.view(), slot as u32)),
+            self.backlog.wf() && self.backlog.cap() == a.backlog.cap(),
+            self.backlog.items() == a.backlog.items() || self.backlog.items() == a.backlog.items().push(slot as u32),
+            work_due(g1.q.view()) ==> self.backlog.items().contains(slot as u32),
+            quictls::api::hs_open(g1.q.view()) ==> self.timers.view().contains_key(slot as u32)
+                && self.timers.view()[slot as u32] <= g1.q.view().v_conn_spec().v_hs_dl_spec(),
+            self.slots@ == a.slots@.update(slot as int, Some(g1)),
+            self.cfg == a.cfg && self.names == a.names && self.stop == a.stop && self.rst == a.rst && self.tp == a.tp && self.adm == a.adm,
+            self.route == a.route,
+            self.free == a.free,
+            self.v@ == (SpecServer {
+                slots: a.v@.slots.insert(slot, SpecSlot { q: g1.q.view(), mem: g1.q.mem_len(), ..a.v@.slots[slot] }),
+                timers: timers_at(a.v@.timers, self.timers.view(), slot),
+                backlog: ring_view(self.backlog.items()),
+                ..a.v@
+            }),
+        ensures
+            units_inv(self.v@),
+            self.v@.slots.dom().finite(),
+            self.v@.size == self.v@.slots.dom().len(),
+            self.v@.slots.contains_key(slot),
+            units_frame(a.v@, self.v@, Some(slot)),
+            handshakes(self.v@) == if !g1.q.view().v_conn_spec().v_live(PacketKind::OneRtt) {
+                handshakes(a.v@).insert(slot)
+            } else {
+                handshakes(a.v@).remove(slot)
+            },
+            armed(self.v@, slot),
+            slot_base(g1, self.v@.slots[slot]),
+            a.v@.slots.dom().len() <= MAX_CONNS,
+            crate::fair::ring_grew(a.v@.backlog, self.v@.backlog),
+    {
+        let v0 = a.v@;
+        let w = self.v@;
+        a.lemma_back_facts(slot, g1.q.view());
+        g1.q.lemma_wf();
+        a.backlog.lemma_unique();
+        self.backlog.lemma_unique();
+        lemma_timers_at(a.timers.view(), v0.timers, self.timers.view(), slot);
+        lemma_ring(v0.backlog, a.backlog.items(), self.backlog.items(), slot as u32, false, w.slots);
+        lemma_ring_popped(a.backlog.items(), self.backlog.items(), slot as u32, false);
+        lemma_theorem_mem_values();
+        assert(w.slots.dom() =~= v0.slots.dom());
+        assert(w.slots.dom() =~= v0.slots.dom().insert(slot));
+        assert(base_ok(v0, w, slot));
+        assert(self.slots@ =~= a.slots@.update(slot as int, Some(g1)));
+        assert(slot_base(g1, w.slots[slot]));
+        assert(slot_inv(w.cfg.reset_key, w.slots[slot], slot, w.timers));
+        let qs = seq![g1.q.view()];
+        let ts = seq![w.route];
+        assert(tail_views(w, slot, qs, ts, false, w.route).last() =~= w) by {
+            assert(w.slots.insert(slot, SpecSlot { q: g1.q.view(), ..w.slots[slot] }) =~= w.slots);
+        }
+        lemma_tail_end(v0, w, slot, qs, ts, false, w.route);
+        assert(armed(w, slot));
+    }
+
     /// `drain_unit`'s end, from what `settle` and `set_slot` ensure.
     #[verifier::spinoff_prover]
     proof fn lemma_drain_end(&self, a: Self, slot: ConnId, g0: SlotG<S>, g1: SlotG<S>)
@@ -1393,26 +1472,11 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
     {
         let v0 = a.v@;
         let w = self.v@;
+        self.lemma_drain_world(a, slot, g0, g1);
         a.lemma_back_facts(slot, g1.q.view());
         g1.q.lemma_wf();
-        a.backlog.lemma_unique();
-        self.backlog.lemma_unique();
         lemma_timers_at(a.timers.view(), v0.timers, self.timers.view(), slot);
-        lemma_ring(v0.backlog, a.backlog.items(), self.backlog.items(), slot as u32, false, w.slots);
-        lemma_ring_popped(a.backlog.items(), self.backlog.items(), slot as u32, false);
         lemma_theorem_mem_values();
-        assert(w.slots.dom() =~= v0.slots.dom());
-        assert(w.slots.dom() =~= v0.slots.dom().insert(slot));
-        assert(base_ok(v0, w, slot));
-        assert(self.slots@ =~= a.slots@.update(slot as int, Some(g1)));
-        assert(slot_base(g1, w.slots[slot]));
-        assert(slot_inv(w.cfg.reset_key, w.slots[slot], slot, w.timers));
-        let qs = seq![g1.q.view()];
-        let ts = seq![w.route];
-        assert(tail_views(w, slot, qs, ts, false, w.route).last() =~= w) by {
-            assert(w.slots.insert(slot, SpecSlot { q: g1.q.view(), ..w.slots[slot] }) =~= w.slots);
-        }
-        lemma_tail_end(v0, w, slot, qs, ts, false, w.route);
         let h0 = handshakes(v0);
         assert(h0.finite()) by {
             vstd::set_lib::lemma_len_subset(h0, v0.slots.dom());
