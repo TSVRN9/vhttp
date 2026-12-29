@@ -1737,6 +1737,8 @@ mod crates/shell/src/lib.rs pub recs ;
 mod crates/shell/src/lib.rs pub pathed ;
 mod crates/shell/src/lib.rs pub pathed_probe ;
 mod crates/shell/src/lib.rs pub roads ;
+mod crates/shell/src/lib.rs pub redrawn ;
+mod crates/shell/src/lib.rs pub id_quiet ;
 mod crates/shell/src/lib.rs pub unreplied ;
 mod crates/shell/src/lib.rs pub woven ;
 mod crates/shell/src/lib.rs pub worn ;

@@ -5,12 +5,12 @@ use vstd::prelude::*;
 
 use crate::cids::*;
 use crate::api::{qs_end_step, qs_poll_cids_step, qs_reset_step, qs_retire_step, qs_goaway_step};
-use crate::api_spec::qs_step::{accepted_ok, pump_step, receive_step, respond_step, send_body_step, timeout_step, transmit_step};
+use crate::api_spec::qs_step::{accepted_ok, pump_step, receive_step, respond_step, timeout_step, transmit_step};
 use crate::api_spec::qs_view::{SpecQuicServer, SpecRand};
 use quic::api_spec::conn_paths::{v_armed, v_armed_kept, v_wants_id};
 use quic::api_spec::conn_step::{conn_step_on_reset_candidate, conn_step_on_timeout};
 use quic::api_spec::conn_vocab::unfold::{lemma_unfold_v_peer_tp_known_spec, lemma_unfold_v_phase_spec};
-use quic::api_spec::h3s_compose::{h3s_conn_only, h3s_step_on_timeout, h3s_step_pump, h3s_step_send_body, h3s_step_send_response, h3s_step_shutdown, h3s_step_transmit};
+use quic::api_spec::h3s_compose::{h3s_conn_only, h3s_step_on_timeout, h3s_step_pump, h3s_step_send_response, h3s_step_shutdown, h3s_step_transmit};
 use quic::api_spec::h3s_view::SpecH3Server;
 use quic::tp::TransportParams;
 use quic::datagram::PathId;
@@ -114,17 +114,6 @@ pub proof fn lemma_armed_respond(old: SpecQuicServer, id: u64, resp: h3::message
 {
     reveal(respond_step);
     reveal(h3s_step_send_response);
-    lemma_kept_cids(old.h3s.conn, new.h3s.conn);
-}
-
-pub proof fn lemma_armed_body(old: SpecQuicServer, id: u64, data: Seq<u8>, fin: bool, new: SpecQuicServer, ev: Seq<AppEvent>, r: Result<usize, SendError>)
-    requires
-        send_body_step(old, id, data, fin, new, ev, r),
-    ensures
-        v_armed_kept(old.h3s.conn, new.h3s.conn),
-{
-    reveal(send_body_step);
-    reveal(h3s_step_send_body);
     lemma_kept_cids(old.h3s.conn, new.h3s.conn);
 }
 
