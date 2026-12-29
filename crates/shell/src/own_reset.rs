@@ -481,6 +481,37 @@ spec fn unit_processed(old: SpecServer, u: Unit, new: SpecServer, c: ConnId) -> 
     &&& new.slots[c].q.h3s.conn.rx_log.len() > old.slots[c].q.h3s.conn.rx_log.len()
 }
 
+/// ... by the ID it names.
+#[verifier::spinoff_prover]
+proof fn lemma_own_named(h: Seq<Ev>, cfg: SpecConfig, l: Life, old: SpecServer, u: Unit, new: SpecServer, c: ConnId)
+    requires
+        slot_path(h, l.acts, old.slots[c]),
+        addrs_apart(old.slots[c].addrs),
+        u is Datagram,
+        unit_ok(old, u, new),
+        old.slots.contains_key(c),
+        view_known(h, cfg, l, old.slots[c]),
+        slot_sound(old.slots[c].q),
+        all_in(old.slots[c].q.kp, old.slots[c].q.log),
+        old.slots[c].q.h3s.conn.v_phase_spec() is Open,
+        old.slots[c].q.v_conn_spec().v_tokens_in_sync(),
+        token_alone(h, l.acts, u->Datagram_d, u->Datagram_from),
+        errless(h, cfg, l, l.acts, u->Datagram_d),
+        route_spec(old.route, u->Datagram_d) == SpecRoute::Existing(c),
+        holds_addr(old.slots[c], u->Datagram_from),
+        !shut_out(old.slots[c], u->Datagram_from),
+    ensures
+        new.slots.contains_key(c),
+        unit_reset(old, new, c) || !unread(h, cfg, l, l.acts, u->Datagram_d) && unit_processed(old, u, new, c),
+{
+    hide(reset_now);
+    reveal(unit_reset);
+    reveal(unit_processed);
+    let (d, from, t, rnd) = (u->Datagram_d, u->Datagram_from, u->Datagram_now, u->Datagram_rnd);
+    assert(dispatch_ok(old, d, from, t, rnd, new));
+    lemma_receive_own(h, cfg, l, old.slots[c], c, old, d, from, t, rnd, new);
+}
+
 /// The unit that took it up reset the connection that the ID or the token leads to, or `receive` processed a packet of it.
 #[verifier::spinoff_prover]
 proof fn lemma_own_unit(h: Seq<Ev>, cfg: SpecConfig, l: Life, old: SpecServer, u: Unit, new: SpecServer, c: ConnId)
@@ -510,8 +541,7 @@ proof fn lemma_own_unit(h: Seq<Ev>, cfg: SpecConfig, l: Life, old: SpecServer, u
     assert(dispatch_ok(old, d, from, t, rnd, new));
     lemma_shut_to(h, cfg, l, old.slots[c], d, from, t);
     if route_spec(old.route, d) == SpecRoute::Existing(c) {
-        lemma_receive_own(h, cfg, l, old.slots[c], c, old, d, from, t, rnd, new);
-
+        lemma_own_named(h, cfg, l, old, u, new, c);
     } else {
         assert(d.skip(d.len() - 16) =~= d.subrange(d.len() - 16, d.len() as int));
         lemma_reset_unit(old, u, new, c, t);
