@@ -102,7 +102,7 @@ impl RecvCredit {
     }
 
     /// The largest limit the peer has been told or will be: the one pending, else the one sent.
-    pub open spec fn told(&self) -> u64 {
+    pub open spec fn advertised(&self) -> u64 {
         match self.pending_spec() {
             Some(v) => v,
             None => self.limit_spec(),
@@ -139,8 +139,8 @@ impl RecvCredit {
             c1.pending_spec() == credit_after(c0.limit_spec(), c1.consumed_spec(), c0.window_spec(), c0.cap_spec(), c0.pending_spec(), counted >= c0.limit_spec()),
             counted <= c0.limit_spec(),
         ensures
-            c1.told() >= c0.told(),
-            n > 0 ==> counted < c1.told() || c1.told() == c1.cap_spec(),
+            c1.advertised() >= c0.advertised(),
+            n > 0 ==> counted < c1.advertised() || c1.advertised() == c1.cap_spec(),
     {
     }
 
@@ -251,7 +251,7 @@ impl RecvCredit {
             final(self).consumed_spec() == old(self).consumed_spec(),
             final(self).window_spec() == old(self).window_spec(),
             final(self).cap_spec() == old(self).cap_spec(),
-            final(self).told() >= old(self).told(),
+            final(self).advertised() >= old(self).advertised(),
     {
         let cur = match self.next {
             Some(v) => v,

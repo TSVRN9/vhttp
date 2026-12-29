@@ -21,7 +21,7 @@ pub(super) open spec fn none_lags(entries: Seq<Entry>) -> bool {
 /// `Streams::wf`'s credit of the peer: `counted` of it used.
 #[verifier::opaque]
 pub(super) open spec fn wf_spent(entries: Seq<Entry>, cr: RecvCredit, counted: u64) -> bool {
-    none_lags(entries) && counted > 0 ==> counted < cr.told() || cr.told() == cr.cap_spec()
+    none_lags(entries) && counted > 0 ==> counted < cr.advertised() || cr.advertised() == cr.cap_spec()
 }
 
 /// One entry replaced by one that lags if it did, the credit and its use as they were.
@@ -47,9 +47,9 @@ pub(super) proof fn lemma_spent_fed(a: Seq<Entry>, i: int, ne: Entry, cr0: RecvC
     requires
         wf_spent(a, cr0, c0),
         cr1.wf(),
-        cr1.told() >= cr0.told(),
+        cr1.advertised() >= cr0.advertised(),
         cr1.cap_spec() == cr0.cap_spec(),
-        dt > 0 ==> c1 < cr1.told() || cr1.told() == cr1.cap_spec(),
+        dt > 0 ==> c1 < cr1.advertised() || cr1.advertised() == cr1.cap_spec(),
         0 <= i < a.len(),
         entry_lags(ne) || dt > 0 || !entry_lags(a[i]) && c1 == c0,
     ensures
@@ -112,7 +112,7 @@ pub(super) proof fn lemma_spent_told(a: Seq<Entry>, cr0: RecvCredit, cr1: RecvCr
     requires
         wf_spent(a, cr0, counted),
         cr1.wf(),
-        cr1.told() >= cr0.told(),
+        cr1.advertised() >= cr0.advertised(),
         cr1.cap_spec() == cr0.cap_spec(),
     ensures
         wf_spent(a, cr1, counted),

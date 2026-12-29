@@ -276,8 +276,8 @@ proof fn lemma_take_step(s0: Streams, s1: Streams, i: int, ne: Entry, k: u64, en
         s1.conn_recv.limit_spec() == s0.conn_recv.limit_spec(),
         s1.conn_recv.window_spec() == s0.conn_recv.window_spec(),
         s1.conn_recv.cap_spec() == s0.conn_recv.cap_spec(),
-        s1.conn_recv.told() >= s0.conn_recv.told(),
-        k > 0 ==> s0.conn_counted < s1.conn_recv.told() || s1.conn_recv.told() == s1.conn_recv.cap_spec(),
+        s1.conn_recv.advertised() >= s0.conn_recv.advertised(),
+        k > 0 ==> s0.conn_counted < s1.conn_recv.advertised() || s1.conn_recv.advertised() == s1.conn_recv.cap_spec(),
         s1.q.wf(),
         s1.q@ == (if enq {
             s0.q@.push(ne.id)

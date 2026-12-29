@@ -1151,6 +1151,7 @@ mod crates/quic/src/streams/mod.rs told ;
 mod crates/quic/src/streams/mod.rs told_use ;
 mod crates/quic/src/streams/mod.rs tidy ;
 mod crates/quic/src/streams/mod.rs over ;
+mod crates/quic/src/streams/mod.rs spent ;
 mod crates/quic/src/streams/mod.rs took ;
 mod crates/quic/src/streams/mod.rs map ;
 mod crates/quic/src/streams/mod.rs mem ;

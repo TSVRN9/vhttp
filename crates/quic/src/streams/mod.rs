@@ -5685,7 +5685,7 @@ proof fn lemma_max_data_kept(s0: Streams, s1: Streams, s2: Streams, n: int, out:
         kept(s0, s1),
         sends_same(s0, s1),
         out_tx(s1, n, out),
-        s1.conn_recv.told() <= s2.conn_recv.told(),
+        s1.conn_recv.advertised() <= s2.conn_recv.advertised(),
         s2.conn_recv.wf(),
         s1.conn_recv.limit_spec() <= s2.conn_recv.limit_spec(),
         s2.conn_recv.consumed_spec() == s1.conn_recv.consumed_spec(),
