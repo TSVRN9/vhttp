@@ -92,3 +92,16 @@ Still excused:
 
 Checked for the born-closed and reset-token steps (branch `phase-cl-gone2`): the changed modules on seeds 0-4 under the cap (worst 8.0M or less), `cargo test`,
 the cheap gates but `carryovers` (a docs/roadmap.md cell) and `proof-callers` (`amps_named::lemma_named_counted`, `lemma_from_counted`, the step above).
+
+## Numbers used up, one address (open: cl-gone2-dry-count)
+
+"The server was asked" is no longer excused (`gone_excused` asks `!asked_ever`; `gone_unasked::lemma_unfailed`), and no path fails there.
+
+`closed_by_packet`, `closed_by_server`, `closed_by_stop`, `closed_by_tls`, `closed_after` and `closed_at_birth` still ask that no space has sent
+`spent_count` packets, so such a life stays excused. Deleting the conjunct fails in the proofs: the time facts come from `gone::kept_till`, which
+lets a Closed connection off its deadline on `spent_all(c.out_log)` (many packets sent, however it ended), and so do `master::gone_kept` and
+`gone_took`. A closing period that ran out and a space that could number no more look the same there. quic knows the difference:
+`numbered::lemma_end_count` gives `dry_space(o, n, k)`, which `quictls::ends::call_over` and `ended_in` drop for `spent_all(b.out_log)`.
+To close it: keep "a space of `b` can number no more" in `call_over` and `ended_in` (its `v_sent` must not change once Closed), give it to
+`kept_till`, turn it into `master::spent` by the acts as `gone_pn::lemma_dry_spent` does, and put `spent` in place of the count in
+`gone_kept` and `gone_took` (stronger). `gone_lift`, `gone_first` and the five predicates follow.
