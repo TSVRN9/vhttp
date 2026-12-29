@@ -336,7 +336,7 @@ pub open spec fn on_time(fs: Seq<Flown>, t: u64) -> bool {
 
 /// What is detected waits as its verdict says, and what waited does as before.
 #[verifier::spinoff_prover]
-proof fn lemma_told_detect(a: Seq<Act>, r: LdRun, i: int, ys: Seq<Act>)
+pub proof fn lemma_told_detect(a: Seq<Act>, r: LdRun, i: int, ys: Seq<Act>)
     requires
         ld_ok(r),
         0 <= i < r.steps.len(),
@@ -385,7 +385,7 @@ proof fn lemma_told_detect(a: Seq<Act>, r: LdRun, i: int, ys: Seq<Act>)
 }
 
 /// Where nothing is detected.
-proof fn lemma_told_on(a: Seq<Act>, r: LdRun, i: int, ys: Seq<Act>)
+pub proof fn lemma_told_on(a: Seq<Act>, r: LdRun, i: int, ys: Seq<Act>)
     requires
         ld_ok(r),
         0 <= i < r.steps.len(),
