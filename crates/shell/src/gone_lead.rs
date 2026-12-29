@@ -1008,6 +1008,7 @@ proof fn lemma_led_run(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units:
 }
 
 /// A unit that observes nothing leaves the time.
+#[verifier::spinoff_prover]
 proof fn lemma_clock_stays(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, m: int)
     requires
         run_ok(h, cfg, run, units),
@@ -1106,6 +1107,7 @@ proof fn lemma_led_lasts(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, unit
 proof fn lemma_led_numbers(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, g: Seq<Act>) -> (out: bool)
     requires
         strip(a) == strip(g),
+        starts(a) && starts(g),
     ensures
         out ==> kept_or_why(h, cfg, l, g),
         !out ==> crate::gone_pn::few(h, a),
@@ -1127,7 +1129,7 @@ proof fn lemma_led_why(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units:
 {
     hide(server_ok_run);
     let (a, g) = (ts[j].acts.drop_last(), ls[j].acts.drop_last());
-    assert(server_ok_run(h, cfg, run, units) && strip(a) == strip(g) && starts(g) && a == led_of(run, units, i).0.ls[j].acts && 0 <= i < units.len()
+    assert(server_ok_run(h, cfg, run, units) && strip(a) == strip(g) && starts(a) && starts(g) && a == led_of(run, units, i).0.ls[j].acts && 0 <= i < units.len()
         && run[i].slots.contains_key(c) && run[i].slots[c].q.h3s.conn.v_phase_spec() is Closed && led_of(run, units, i).0.who.contains_key(c)
         && led_of(run, units, i).0.who[c] == j) by {
         reveal(lift_from);
