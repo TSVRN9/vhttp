@@ -1472,6 +1472,12 @@ proof fn lemma_dry_kept_on(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, un
     lemma_dry_on(h, cfg, ls[j], a0, a, run[m].hist.len() as int, run[m + 1].hist.len() as int);
 }
 
+/// The acts of slot `c` at view `i` say which numbers it has used up, or why they were found so.
+pub open spec fn dry_at(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ls: Seq<Life>, i: int, c: ConnId) -> bool {
+    &&& led_of(run, units, i).0.who.contains_key(c)
+    &&& dry_told(h, cfg, ls[led_of(run, units, i).0.who[c]], led_of(run, units, i).0.ls[led_of(run, units, i).0.who[c]].acts, run[i].hist.len() as int)
+}
+
 /// Why slot `c` is closed for good at view `i`, its close not held back and its timer not fired: what its logs say, or numbers that
 /// `master::spent` says are used up, or numbers that a close found used up which the acts show the reason of.
 #[verifier::spinoff_prover]
@@ -1486,13 +1492,67 @@ proof fn lemma_dry(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq
         !timed_since(run, units, i, c),
         unretired(run, c, i),
     ensures
-        led_of(run, units, i).0.who.contains_key(c),
-        ({
-            let j = led_of(run, units, i).0.who[c];
-            dry_told(h, cfg, ls[j], led_of(run, units, i).0.ls[j].acts, run[i].hist.len() as int)
-        }),
+        dry_at(h, cfg, run, units, ls, i, c),
     decreases i,
 {
+    let q = run[i].slots[c].q.h3s.conn;
+    if i > 0 && run[i - 1].slots.contains_key(c) && run[i - 1].slots[c].q.h3s.conn.v_phase_spec() is Closed && !closed_sent(q) && !peer_end(q)
+        && !token_end(run[i].hist, q) {
+        lemma_dry_before(run, units, c, i);
+        lemma_dry(h, cfg, run, units, ls, i - 1, c);
+    }
+    lemma_dry_step(h, cfg, run, units, ls, i, c);
+}
+
+/// A connection over at the view before had its close neither held nor timed there either.
+proof fn lemma_dry_before(run: Seq<SpecServer>, units: Seq<Unit>, c: ConnId, i: int)
+    requires
+        0 < i <= units.len(),
+        run[i].slots.contains_key(c),
+        run[i - 1].slots.contains_key(c),
+        !held_since(run, units, i, c),
+        !timed_since(run, units, i, c),
+        unretired(run, c, i),
+        stays(run, c, i - 1, i),
+    ensures
+        unretired(run, c, i - 1),
+        !held_since(run, units, i - 1, c),
+        !timed_since(run, units, i - 1, c),
+{
+    lemma_unretired_before(run, c, i - 1, i);
+    lemma_since_next(run, units, i - 1, c);
+}
+
+/// One view of `lemma_dry`, the view before it told.
+#[verifier::spinoff_prover]
+proof fn lemma_dry_step(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ls: Seq<Life>, i: int, c: ConnId)
+    requires
+        run_told(h, cfg, run, units, ls),
+        one_clock(h),
+        0 <= i <= units.len(),
+        run[i].slots.contains_key(c),
+        run[i].slots[c].q.h3s.conn.v_phase_spec() is Closed,
+        !held_since(run, units, i, c),
+        !timed_since(run, units, i, c),
+        unretired(run, c, i),
+        i > 0 && run[i - 1].slots.contains_key(c) && run[i - 1].slots[c].q.h3s.conn.v_phase_spec() is Closed && !closed_sent(
+            run[i].slots[c].q.h3s.conn,
+        ) && !peer_end(run[i].slots[c].q.h3s.conn) && !token_end(run[i].hist, run[i].slots[c].q.h3s.conn) ==> dry_at(
+            h,
+            cfg,
+            run,
+            units,
+            ls,
+            i - 1,
+            c,
+        ),
+    ensures
+        dry_at(h, cfg, run, units, ls, i, c),
+{
+    hide(server_ok_run);
+    hide(run_ok);
+    hide(spent);
+    hide(shut_said);
     assert(server_ok_run(h, cfg, run, units) && run_ok(h, cfg, run, units)) by {
         reveal(run_told);
     }
@@ -1504,6 +1564,49 @@ proof fn lemma_dry(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq
     if closed_sent(q) || peer_end(q) || token_end(run[i].hist, q) {
         return;
     }
+    lemma_dry_late(h, cfg, run, units, ls, i, c);
+}
+
+/// ... its logs giving no reason.
+#[verifier::spinoff_prover]
+proof fn lemma_dry_late(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ls: Seq<Life>, i: int, c: ConnId)
+    requires
+        run_told(h, cfg, run, units, ls),
+        one_clock(h),
+        0 <= i <= units.len(),
+        run[i].slots.contains_key(c),
+        run[i].slots[c].q.h3s.conn.v_phase_spec() is Closed,
+        !held_since(run, units, i, c),
+        !timed_since(run, units, i, c),
+        unretired(run, c, i),
+        i > 0 && run[i - 1].slots.contains_key(c) && run[i - 1].slots[c].q.h3s.conn.v_phase_spec() is Closed && !closed_sent(
+            run[i].slots[c].q.h3s.conn,
+        ) && !peer_end(run[i].slots[c].q.h3s.conn) && !token_end(run[i].hist, run[i].slots[c].q.h3s.conn) ==> dry_at(
+            h,
+            cfg,
+            run,
+            units,
+            ls,
+            i - 1,
+            c,
+        ),
+        !closed_sent(run[i].slots[c].q.h3s.conn),
+        !peer_end(run[i].slots[c].q.h3s.conn),
+        !token_end(run[i].hist, run[i].slots[c].q.h3s.conn),
+        led_of(run, units, i).0.who.contains_key(c),
+    ensures
+        dry_at(h, cfg, run, units, ls, i, c),
+{
+    hide(server_ok_run);
+    hide(run_ok);
+    hide(spent);
+    hide(shut_said);
+    hide(told_end);
+    assert(server_ok_run(h, cfg, run, units) && run_ok(h, cfg, run, units)) by {
+        reveal(run_told);
+    }
+    assert(stays(run, c, i, i));
+    lemma_unretired_at(run, c, i, i);
     lemma_dry_out(h, cfg, run, units, ls, i, c);
     assert(i > 0) by {
         if i == 0 {
@@ -1515,13 +1618,6 @@ proof fn lemma_dry(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq
     lemma_dry_there(h, cfg, run, units, m, c);
     let p = run[m].slots[c].q.h3s.conn;
     if p.v_phase_spec() is Closed {
-        assert(unretired(run, c, m)) by {
-            lemma_unretired_before(run, c, m, i);
-        }
-        assert(!held_since(run, units, m, c) && !timed_since(run, units, m, c)) by {
-            lemma_since_next(run, units, m, c);
-        }
-        lemma_dry(h, cfg, run, units, ls, m, c);
         lemma_dry_kept_on(h, cfg, run, units, ls, m, c);
     } else {
         assert(stays(run, c, m, i));
