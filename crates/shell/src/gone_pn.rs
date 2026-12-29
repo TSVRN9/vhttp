@@ -1595,7 +1595,13 @@ proof fn lemma_dry_step(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units
     if p.v_phase_spec() is Closed {
         lemma_dry_was(h, cfg, run, units, ls, m, c);
     } else {
-        assert(stays(run, c, m, i));
+        assert(stays(run, c, m, i)) by {
+            assert forall|t: int| m <= t <= i implies (#[trigger] run[t]).slots.contains_key(c) by {
+                if t != m {
+                    assert(t == i);
+                }
+            }
+        }
         lemma_unretired_at(run, c, m, i);
         lemma_dry_last(h, cfg, run, units, ls, m, c);
     }

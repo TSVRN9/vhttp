@@ -30,12 +30,13 @@ At one address all three hold. Nothing is wired into `master.rs`.
 
 - `rtts_told`, `ends_road`, `cuts_told`, `never_held` from a run; then `master.rs` takes `lemma_paths_kept` and `lemma_paths_took` for
   lives at several addresses.
-- A close held back after the handshake is confirmed, at an address the server moved to and had not validated (`never_held`). quic's
-  half is proved: `close_out` also says that a confirmed connection with a reasonless close that sent nothing had under
-  `CLOSE_BARE_MAX` (64) of budget. An address that sent one packet that opens under an 8-byte ID (29 bytes at least) and was sent
-  nothing has 87. Left in the shell: (a) every server slot's recorded close has no reason, over the run (quictls and h3s pass none,
-  and quic's own errors record none); (b) `close_fits` takes `CLOSE_BARE_MAX` once the handshake is complete, which narrows the
-  excuse; (c) if bytes sent there before the close leave less, the state is to be kept as for a late close (a server change).
+- `never_held` (a close held back at an address the server moved to and had not validated). quic's `close_out` bounds a confirmed,
+  reasonless close by `CLOSE_BARE_MAX` (64), and `gone::holds_back` now says so: no statement in `master.rs` changes for this. Still to
+  prove of the path at the clock read: (a) its recorded close has no reason: `gens::slots_led` gives it at every view
+  (`aead_worn::worn_told`, `why_so`); (b) it was sent nothing, or `asked_ever` holds; this needs, over the run, that a datagram to an
+  unvalidated path whose challenge is owed carries it (quic says so per `poll_transmit`); (c) 29 bytes at least came in on it, the
+  shortest packet that opens under an 8-byte ID: a quic fact about a path's count, not yet looked for. If (b) has a counterexample,
+  the state is to be kept as for a late close (a server change).
 
 ## Checked
 
@@ -44,3 +45,7 @@ At 610ebdc7b: `quick.sh` on `shell/{gone_paths,gone_tied,gone_lift,gone_moved,go
 At the `gone_took` handover: `quick.sh` on `shell/{gone_paths_took,gone_paths,gone_first,home_end}` (seed 0); `gone_paths_took` by `dev.sh` on seeds 0-4; `cargo test --workspace`; textgate, escape-gate, comment_gate.
 
 At the quic half of the close bound: `quick.sh` on `quic/{conn,conn::tx_close,conn::tx_build,conn::bridge,api_spec::conn_vocab,api_spec::conn_vocab::unfold,api_spec::conn_vocab::trans}`, `quictls/qsg::went`, `shell/gone_held` (seed 0); `cargo test --workspace`; textgate, comment_gate. Not run: further seeds.
+
+At the `holds_back` bound: `quick.sh` on `shell/{gone,gone_tied,gone_held,gone_kept,gone_paths,gone_pn,gone_told,shut_ticks,shut_silent,over_why}`
+(seed 0); `gone_pn::lemma_dry_step` by `dev.sh` on seeds 0-2; `cargo test --workspace`. `lemma_dry_step` was at 117% before this branch's
+changes to quic and `gone.rs` (seen by `dev.sh` with them reverted to a86a06318); it is at 10% now.
