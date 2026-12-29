@@ -225,6 +225,7 @@ proof fn lemma_not_valid(h: Seq<Ev>, a: Seq<Act>, to: Addr)
     ensures
         !validated(h, a, to),
 {
+    reveal(answered_in);
     lemma_none_out(h, a, to);
     let t = since_drop(a, to);
     lemma_no_asks(h, t, to);

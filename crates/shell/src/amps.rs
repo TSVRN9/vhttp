@@ -432,6 +432,39 @@ pub open spec fn acts_fed(h: Seq<Ev>, a: Seq<Act>, a2: Seq<Act>, q: SpecQuicServ
     &&& forall|k: int| q.h3s.conn.rx_log.len() <= k < q2.h3s.conn.rx_log.len() ==> rx_at(h, a2, #[trigger] q2.h3s.conn.rx_log[k], m2)
 }
 
+/// `amp_told`'s clause of the validated paths, across a step that sends nothing.
+#[verifier::spinoff_prover]
+proof fn lemma_valid_fed(h: Seq<Ev>, o: Map<int, int>, j: int, n: int, a: Seq<Act>, a2: Seq<Act>, q: SpecQuicServer, q2: SpecQuicServer,
+    m: Map<PathId, Addr>, m2: Map<PathId, Addr>, path: Option<PathId>, len: nat)
+    requires
+        amp_told(h, o, j, n, a, q, m),
+        conn_fed(q.h3s.conn, q2.h3s.conn, path, len),
+        q2.h3s.conn.rx_log.len() > q.h3s.conn.rx_log.len() ==> runs_may(q2.h3s.conn),
+        acts_fed(h, a, a2, q, q2, m2),
+        addrs_grew(m, m2),
+        asks_told(h, a2, q2.h3s.conn, m2),
+    ensures
+        forall|p: PathId| #[trigger] m2.contains_key(p) && validated_in(tr(q2.h3s.conn.paths.paths, p)) ==> validated(h, a2, m2[p]),
+{
+    reveal(amp_told);
+    let (c, c2) = (q.h3s.conn, q2.h3s.conn);
+    let (x, y) = (c.paths.paths, c2.paths.paths);
+    assert forall|p: PathId| #[trigger] m2.contains_key(p) && validated_in(tr(y, p)) implies validated(h, a2, m2[p]) by {
+        if validated_in(tr(x, p)) {
+            assert(x.ever(p));
+            assert(m.contains_key(p));
+            assert(m[p] == m2[p]);
+            assert(validated(h, a, m[p]));
+            lemma_valid_more(h, a, a2, m[p]);
+        } else {
+            assert(asks_data(h, a2, m2[p]) == asked_data(tr(y, p))) by {
+                reveal(crate::asks::asks_told);
+            }
+            lemma_fed_valid(h, a, a2, c, c2, p, len, path, m2);
+        }
+    }
+}
+
 /// A step that sends nothing: `path`, if any, received `len` bytes, which came from its address.
 #[verifier::spinoff_prover]
 proof fn lemma_fed_on(h: Seq<Ev>, o: Map<int, int>, o2: Map<int, int>, j: int, n: int, n2: int, a: Seq<Act>, a2: Seq<Act>, q: SpecQuicServer,
@@ -476,19 +509,7 @@ proof fn lemma_fed_on(h: Seq<Ev>, o: Map<int, int>, o2: Map<int, int>, j: int, n
     crate::opened_from::lemma_from_fed(h, a, a2, c, c2, path, len, m, m2);
     crate::went::lemma_went_fed(h, a, a2, c, c2, m, m2);
     assert forall|p: PathId| m.contains_key(p) implies m2.contains_key(p) && #[trigger] m[p] == m2[p] by {}
-    assert forall|p: PathId| #[trigger] m2.contains_key(p) && validated_in(tr(y, p)) implies validated(h, a2, m2[p]) by {
-        if validated_in(tr(x, p)) {
-            assert(x.ever(p));
-            assert(m.contains_key(p));
-            assert(validated(h, a, m[p]));
-            lemma_valid_more(h, a, a2, m[p]);
-        } else {
-            assert(asks_data(h, a2, m2[p]) == asked_data(tr(y, p))) by {
-                reveal(crate::asks::asks_told);
-            }
-            lemma_fed_valid(h, a, a2, c, c2, p, len, path, m2);
-        }
-    }
+    lemma_valid_fed(h, o, j, n, a, a2, q, q2, m, m2, path, len);
     assert forall|to: Addr| #[trigger] bytes_to(h, a2, to) == bytes_to(h, a, to) by {
         lemma_to_idle(h, a, a2, to);
     }
@@ -611,6 +632,7 @@ proof fn lemma_valid_more(h: Seq<Ev>, a: Seq<Act>, b: Seq<Act>, to: Addr)
     ensures
         validated(h, b, to),
 {
+    reveal(answered_in);
     lemma_since_all(a, to);
     lemma_since_all(b, to);
     if answered_in(h, a, to, false) {
@@ -821,6 +843,7 @@ proof fn lemma_fed_valid(h: Seq<Ev>, a: Seq<Act>, a2: Seq<Act>, c: SpecConn, c2:
         assert(asks_data(h, b, m2[p])[g] == d@);
         assert(s[g].0 == d@);
         assert(answer_counts(h, b, m2[p], d@, false));
+        reveal(answered_in);
         assert(answered_in(h, a2, m2[p], false));
     }
 }

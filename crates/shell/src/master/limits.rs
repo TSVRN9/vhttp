@@ -224,6 +224,7 @@ pub open spec fn answer_counts(h: Seq<Ev>, a: Seq<Act>, to: Addr, d: Seq<u8>, fu
 }
 
 /// A packet `a` opened answered a challenge that still counted then (`answer_counts`, of the acts before it).
+#[verifier::opaque]
 pub open spec fn answered_in(h: Seq<Ev>, a: Seq<Act>, to: Addr, full: bool) -> bool {
     exists|i: int, d: Seq<u8>| #![trigger answered_by(a[i], d)] 0 <= i < a.len() && answered_by(a[i], d) && answer_counts(h, a.take(i), to, d, full)
 }

@@ -247,6 +247,7 @@ pub proof fn lemma_forgotten_makes_room(h: Seq<Ev>, cfg: SpecConfig, l: Life, a:
         takes_from(h, a.push(Act::Dropped { to }), x),
         !act_ok(h, cfg, l, a.push(Act::Dropped { to }), Act::Dropped { to: y }),
 {
+    reveal(answered_in);
     let b = a.push(Act::Dropped { to });
     assert(b.drop_last() =~= a);
     lemma_addrs_finite(h, a);
@@ -1063,6 +1064,7 @@ pub proof fn lemma_forgotten_answer_rejects(h: Seq<Ev>, a: Seq<Act>, x: Act, to:
     ensures
         !answered_in(h, a.push(x), to, full),
 {
+    reveal(answered_in);
     let b = a.push(x);
     assert forall|i: int, e: Seq<u8>| 0 <= i < b.len() && #[trigger] answered_by(b[i], e) implies !answer_counts(h, b.take(i), to, e, full) by {
         if i < a.len() {
@@ -1084,6 +1086,7 @@ pub proof fn lemma_kept_answer_counts(h: Seq<Ev>, a: Seq<Act>, x: Act, to: Addr,
     ensures
         answered_in(h, a.push(x), to, full),
 {
+    reveal(answered_in);
     let b = a.push(x);
     assert(b.take(a.len() as int) =~= a);
     assert(answered_by(b[a.len() as int], d));

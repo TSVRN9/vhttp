@@ -944,6 +944,7 @@ pub proof fn lemma_blind_answered(h: Seq<Ev>, a: Seq<Act>, b: Seq<Act>, to: Addr
     ensures
         answered_in(h, b, to, full),
 {
+    reveal(answered_in);
     let (i, d) = choose|i: int, d: Seq<u8>| #![trigger answered_by(a[i], d)] 0 <= i < a.len() && answered_by(a[i], d) && answer_counts(
         h, a.take(i), to, d, full);
     let n = lemma_place(b, a, i);
