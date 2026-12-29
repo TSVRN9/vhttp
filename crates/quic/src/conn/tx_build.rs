@@ -1697,6 +1697,9 @@ impl Connection {
             Connection::lemma_poll_ld(*old(self), m, n, *self, r);
             Connection::lemma_poll_done(*old(self), m, n, *self, now, r);
             Connection::lemma_poll_counted(*old(self), m, n, *self);
+            // The wait of each challenge sent is by what `old(self)` had: the steps around the run leave the paths and the round trips.
+            assert(match r { Some(d) => old(self).paths.has(d@.path), None => true });
+            Connection::lemma_timed_kept(*old(self), m, n, *self, match r { Some(d) => Some(d@), None => None });
         }
         if let Some(d) = &r {
             proof { crate::api::cost::lemma_rec_cost_values(); }
@@ -1739,6 +1742,56 @@ impl Connection {
         ensures
             !super::rec_view::v_has_records(o.view_spec()) ==> !super::rec_view::v_has_records(b.view_spec()),
     {
+    }
+
+    /// `asks_timed` of the run is that of the poll around it.
+    #[verifier::spinoff_prover]
+    proof fn lemma_timed_kept(o: Connection, m: Connection, n: Connection, c: Connection, r: Option<SpecOutDatagram>)
+        requires
+            Connection::freed_frame(o, m),
+            super::rec_room::rs_freed(o.rs, m.rs),
+            r is Some ==> c == n,
+            Connection::asks_timed(m, n, r),
+            o.wf(),
+            r matches Some(d) ==> o.paths.has(d.path),
+        ensures
+            Connection::asks_timed(o, c, r),
+            r matches Some(d) ==> crate::api_spec::path_heard::asked_pto(o.paths, c.paths, d.path, crate::api_spec::conn_paths::conn_chal_pto(o.view_spec(), d.path)),
+    {
+        if let Some(d) = r {
+            super::bridge::lemma_bridge_peer_mad_spec();
+            assert(o.paths == m.paths);
+            assert(o.wf_pn() && o.wf_parts()) by {
+                reveal(parts::wf_pn);
+                reveal(parts::wf_parts);
+            }
+            assert(o.rs.wf()) by {
+                reveal(parts::wf_pn);
+            }
+            assert(o.paths.wf()) by {
+                reveal(parts::wf_parts);
+            }
+            o.rs.lemma_wf();
+            o.paths.lemma_wf();
+            // The round trips of the current path's slot and `d.path`'s are kept.
+            assert forall|q: PathId| o.paths.has(q) implies #[trigger] o.rs.view().rtt.contains_key(path_slot(q)) && m.rs.view().rtt.contains_key(path_slot(q))
+                && m.rs.view().rtt[path_slot(q)].smoothed == o.rs.view().rtt[path_slot(q)].smoothed
+                && m.rs.view().rtt[path_slot(q)].var == o.rs.view().rtt[path_slot(q)].var by {
+                let i = o.paths.ids().index_of(q);
+                assert(crate::api_spec::evict::slots(o.paths.ids())[i] == path_slot(q));
+                reveal(parts::wf_pn);
+                assert(o.wf_pn());
+                assert(o.paths.ids().contains(q));
+                assert(crate::api_spec::evict::slots(o.paths.ids()).contains(path_slot(q)));
+                assert(o.rs.view().cc.contains_key(path_slot(q)));
+            }
+            assert(o.peer_mad_spec() == m.peer_mad_spec());
+            assert(o.paths.has(o.paths.active_spec()));
+            assert(o.rs.view().rtt.contains_key(path_slot(d.path)));
+            assert(o.rs.view().rtt.contains_key(path_slot(o.paths.active_spec())));
+            assert(o.chal_pto_spec(d.path) == m.chal_pto_spec(d.path));
+            assert(o.chal_pto_spec(d.path) == crate::api_spec::conn_paths::conn_chal_pto(o.view_spec(), d.path));
+        }
     }
 
     /// `poll_transmit_b` up to its datagram: the send-only level opened once our flight is out, and record slots freed.
