@@ -142,3 +142,7 @@ whole `shell`, five seeds, ct-check.
 Checked at e2b65f5e7 (closing packet not first of its datagram, no ACK up to it): whole `quictls`,
 `shell/{gone_lead,gone_idle,gone_first,gone_closed,gone_took,home_run,act_ok}`, `cargo test --workspace`, the cheap gates; seeds 1-4 of
 `gone_lead`, `gone_idle` by its agent. Not run: the whole `shell`, ct-check.
+
+Checked at 8efc511af (TLS bytes before the closing packet): whole `quictls`, `shell/{gone_lead,gone_first,gone_closed,gone_still,gone_held,
+gone_stop,gone_idle,gone_took,home_run,gone_tls,compose,roads,second_out,heard_step,critic::keys,born_shut,act_ok}`, `cargo test
+--workspace`, the cheap gates; seeds 1-4 of the changed modules by its agent. Not run: the whole `shell`, ct-check.
