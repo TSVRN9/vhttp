@@ -156,9 +156,19 @@ Premises (`packet_at`): the road hypothesis, `frames_told`, the steps start no p
 new path is not covered), `ld_on`, the parameters and time of the packet (`tp_is`, `tab_home`); the packet's space in use by the acts
 before it and by recovery after it.
 
-Not done: the induction over a datagram's log entries (`home_log::lemma_unit_level`'s form, with `view_all` and `ledger` in place of
-`sync`, over the weave), so `heard_kept` is still a premise and nothing calls `paths_packet`; `Pump`'s `Persist` and `Dropped` (the
-pump of a kept datagram); a datagram that brings a new path; `settled`, `all_verdicts`, `waits` and `nears` over several paths.
+`paths_unit::lemma_dg_views` is the induction over a datagram's log entries (`home_log::lemma_unit_level`'s form) over the weave:
+`view_all` and `ledger` from the history's step where the entries begin to the history's end, every packet of the datagram included.
+It takes `Dg::runs` (history, table, log; no step starts a path; the 1-RTT keys are kept), `Dg::begun` (`view_all`, `ledger`, the time,
+TLS and the packets where the entries begin) and `Dg::all_held`: of each packet entered `pkt_held`, at the acts before **that packet**
+(not before the datagram): a path `w` of the table is where the acts have the connection and `ld_on(d, e, w)`; `frames_told`; and an
+Initial or Handshake packet's space is still in use after it. **`ld_on` is assumed, not discharged**: quic proves it in `conn`
+(`rx_rec`, `rec_ack`) and `ld_frames` / quictls `log_ran` drop it, so no fact about `shell` can yet give it. `tp_is`, `tab_home`,
+`apart_all` and the time are derived inside from `runs` and `begun`.
+
+Not done: `lemma_dg_views` has no caller, so `heard_kept` is still a premise. Missing: `begun` and `runs` of a server run (the steps a
+unit takes before its log entries, which `view_all` is not yet carried over; `lemma_all_idle` is the piece), the said acts and
+`Act::Path` after the entries, and `paths_run` calling it; `Pump`'s `Persist` and `Dropped` (the pump of a kept datagram); a datagram
+that brings a new path (`paths_walk::no_path`); `settled`, `all_verdicts`, `waits` and `nears` over several paths.
 
 ## The run (paths_run)
 
@@ -169,7 +179,7 @@ acts' (`rtt_view`), each path's bytes in flight are theirs and an address with n
   the round trips (`rtt_kept_at`: of a slot open after unit `i`, told before it). **This is what is open of the round trip.** The walk
   (`paths_walk`, `paths_view`) is the middle of the datagram's case, and takes the road hypothesis
   (`m[w] == current_path(acts before the datagram)`, row mm-path-act) and `paths_walk::frames_told`; neither is a premise of the run lemma
-  yet, because the walk has no caller.
+  yet, because `paths_unit::lemma_dg_views`, which calls the walk, has no caller.
 - `lasting_views`: step 6's `all_lasting` at each view (not discharged: `paths_lasting::lemma_tab_step_lasting` has no induction over it).
 - `paths_fits_run::told_views`: the windows, which branch phase-cl-recpaths3 proves (since f2f3a7c1e it is `windows_told`: `cwnd` only,
   not `paths_home::same_cwnd`, so `paths_told` itself is not concluded).

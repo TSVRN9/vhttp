@@ -155,9 +155,9 @@ pub proof fn lemma_old_after(h: Seq<Ev>, a: Seq<Act>, ys: Seq<Act>)
     }
 }
 
-proof fn lemma_old_push(h: Seq<Ev>, a: Seq<Act>, y: Act, x: Pkt)
+pub proof fn lemma_old_push(h: Seq<Ev>, a: Seq<Act>, y: Act, x: Pkt)
     requires
-        decides(y),
+        !(y is Opened || y is Sent || y is Dropped),
     ensures
         too_old(h, a.push(y), x) == too_old(h, a, x),
 {

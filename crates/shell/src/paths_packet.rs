@@ -437,7 +437,7 @@ proof fn lemma_plain_ack(a: LdRun, b: LdRun, x: (PacketKind, SpecFrame), at: u64
 
 /// The frames of a packet take plain steps.
 #[verifier::spinoff_prover]
-proof fn lemma_told_plain(h: Seq<Ev>, q: Seq<Act>, o: Act, m: Map<PathId, Addr>, r: LdRun, e: LdRun, n: int, at: u64, tp: AckTp)
+pub proof fn lemma_told_plain(h: Seq<Ev>, q: Seq<Act>, o: Act, m: Map<PathId, Addr>, r: LdRun, e: LdRun, n: int, at: u64, tp: AckTp)
     requires
         frames_told(h, q, o, m, r, e, n, at, tp),
     ensures
@@ -482,7 +482,7 @@ proof fn lemma_told_plain(h: Seq<Ev>, q: Seq<Act>, o: Act, m: Map<PathId, Addr>,
 }
 
 /// Plain steps' acts only acknowledge and lose.
-proof fn lemma_plain_acts(r: LdRun, m: Map<PathId, Addr>, i: int, j: int)
+pub proof fn lemma_plain_acts(r: LdRun, m: Map<PathId, Addr>, i: int, j: int)
     requires
         0 <= i <= j <= r.steps.len(),
         forall|v: int| i <= v < j ==> plain_step((#[trigger] r.steps[v]).act),
@@ -709,7 +709,7 @@ proof fn lemma_packet_spot(r: LdRun, e0: LdRun, e1: LdRun)
     lemma_before(e0, e0, r);
 }
 
-proof fn lemma_plain_run(r: LdRun, e1: LdRun, i: int)
+pub proof fn lemma_plain_run(r: LdRun, e1: LdRun, i: int)
     requires
         r.grew(e1),
         0 <= i,
