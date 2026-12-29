@@ -3227,6 +3227,8 @@ impl Connection {
             old(self).slack(path),
             plain_wf(p@),
             !old(self).recv(p.kind).is_duplicate_spec(p.pn),
+            // Row mm-rec-paths: the gate lets an Initial or Handshake packet by on the handshake's path alone.
+            !(p.kind is OneRtt) ==> path == old(self).hs_path,
             p.kind is OneRtt ==> old(self).complete,
             old(self).live(p.kind),
             old(self).crypto_room(frames_crypto(p@.frames)),
@@ -3337,8 +3339,10 @@ impl Connection {
             Connection::lemma_n9_trans(*old(self), s1, *self, rand@);
             assert(self.peer_tp == old(self).peer_tp) by { reveal(Connection::dgram_frame); }
             Connection::lemma_idle_one(*old(self), *self, k, pn);
-            Connection::lemma_packet_took(*old(self), s1, *self, path, cx.packets[i]);
             Connection::lemma_after_pkt(*old(self), s1, *self, path, e2, cx, i, p@.frames, now);
+            assert(old(self).paths.wf()) by { reveal(parts::wf_parts); }
+            assert(self.hs_path == old(self).hs_path) by { reveal(Connection::dgram_frame); }
+            Connection::lemma_packet_took(*old(self), s1, *self, path, cx.packets[i]);
             assert(self.records_only(*old(self), true, k, pn)) by { reveal(Connection::records_only); }
         }
         Ok(())

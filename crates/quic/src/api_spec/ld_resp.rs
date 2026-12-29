@@ -1,6 +1,6 @@
 //! What one PATH_RESPONSE makes of the path table and of loss recovery together (RFC 9000 §8.2.3, §9.4), and the frames of a
 //! packet one by one with the path table between each two (row mm-rec-paths).
-use super::ld_frames::{ld_frame, ld_idle};
+use super::ld_frames::{ld_frame, ld_frames, ld_idle, of_kind};
 use super::ld_heard::did_one;
 use super::ld_run::{LdAct, LdRun};
 use crate::api::recovery::AckTp;
@@ -9,7 +9,8 @@ use crate::payload::PacketKind;
 use super::evict::path_slot;
 use crate::amp::{lemma_valid_grew, validated_in};
 use crate::conn::{paths_idle, paths_took};
-use crate::datagram::PathId;
+use crate::datagram::{PathId, SpecPlain};
+use crate::payload::frames_received;
 use crate::path::{response_taken, PathState, Paths};
 use vstd::prelude::*;
 
@@ -187,6 +188,301 @@ pub proof fn lemma_pkt_moved(o: LdRun, m: LdRun, n: LdRun, a: Paths, p: Paths, b
         pkt_moved(o, n, a, b, hs, path, k, fs, now, tp),
 {
     reveal(pkt_moved);
+}
+
+// ---- A datagram, packet by packet ----------------------------------------------------------------------------------------
+
+/// What a datagram does between the packets it processes (its path counted or added, a packet dropped, the validations started
+/// after them): recovery takes only steps of no frame, the table what a packet of no frames may (`paths_took`), no path goes, and
+/// a datagram on a path the table has adds none.
+pub open spec fn gap(o: LdRun, n: LdRun, a: Paths, b: Paths, hs: PathId, path: PathId) -> bool {
+    &&& ld_idle(o, n)
+    &&& paths_took(a, b, hs, path, Seq::empty())
+    &&& forall|q: PathId| #[trigger] a.has(q) ==> b.has(q)
+    &&& a.has(path) ==> b.ids() == a.ids()
+}
+
+/// What the gate and the record say of a packet processed: an Initial or Handshake packet came on the handshake's path, its
+/// frames are those its space permits (RFC 9000 §12.4), and after a Handshake packet that path is validated (§8.1).
+pub open spec fn taken_facts(b: Paths, hs: PathId, path: PathId, p: SpecPlain) -> bool {
+    &&& !(p.kind is OneRtt) ==> path == hs
+    &&& frames_received(p.frames, p.kind)
+    &&& p.kind is Handshake ==> b.state_spec(hs) is Validated
+}
+
+/// One packet `p` of a datagram, processed (`t`) or dropped: a gap, then what the packet did (`pkt_moved`).
+#[verifier::opaque]
+pub open spec fn pkt_end(o: LdRun, n: LdRun, a: Paths, b: Paths, hs: PathId, path: PathId, p: SpecPlain, t: bool, now: u64, tp: AckTp) -> bool {
+    if t {
+        exists|m: LdRun, q: Paths| gap(o, m, a, q, hs, path) && #[trigger] pkt_moved(m, n, q, b, hs, path, p.kind, p.frames, now, tp) && taken_facts(b, hs, path, p)
+    } else {
+        gap(o, n, a, b, hs, path)
+    }
+}
+
+/// The packets `ps` that `took` marks, one after another.
+#[verifier::opaque]
+pub open spec fn dgram_chain(o: LdRun, n: LdRun, a: Paths, b: Paths, hs: PathId, path: PathId, ps: Seq<SpecPlain>, took: Seq<bool>, now: u64, tp: AckTp) -> bool
+    decreases took.len(),
+{
+    if took.len() == 0 {
+        n == o && b == a
+    } else {
+        exists|m: LdRun, q: Paths| dgram_chain(o, m, a, q, hs, path, ps, took.drop_last(), now, tp) && #[trigger] pkt_end(m, n, q, b, hs, path, ps[took.len() - 1], took.last(), now, tp)
+    }
+}
+
+/// A datagram `ps` received on `path`, of whose packets `took` marks those processed: they moved recovery and the path table
+/// one after another (`dgram_chain`), and a gap ends it.
+#[verifier::opaque]
+pub open spec fn dgram_moved(o: LdRun, n: LdRun, a: Paths, b: Paths, hs: PathId, path: PathId, ps: Seq<SpecPlain>, took: Seq<bool>, now: u64, tp: AckTp) -> bool {
+    exists|m: LdRun, q: Paths| #[trigger] dgram_chain(o, m, a, q, hs, path, ps, took, now, tp) && gap(m, n, q, b, hs, path)
+}
+
+/// No path owes more responses than are kept: so of a well-formed table.
+pub open spec fn bounded(a: Paths) -> bool {
+    forall|q: PathId| #[trigger] a.has(q) ==> a.path(q).responses.len() <= crate::path::MAX_RESPONSES
+}
+
+pub proof fn lemma_bounded(a: Paths)
+    requires
+        a.wf(),
+    ensures
+        bounded(a),
+{
+    a.lemma_wf();
+    assert forall|q: PathId| #[trigger] a.has(q) implies a.path(q).responses.len() <= crate::path::MAX_RESPONSES by {
+        assert(crate::path::path_ok(a.path(q)));
+    }
+}
+
+pub proof fn lemma_gap_refl(o: LdRun, a: Paths, hs: PathId, path: PathId)
+    requires
+        bounded(a),
+    ensures
+        gap(o, o, a, a, hs, path),
+{
+    super::ld_frames::lemma_idle_refl(o);
+    crate::conn::lemma_took_idle_at(a, a, hs, path);
+}
+
+pub proof fn lemma_gap_cat(o: LdRun, m: LdRun, n: LdRun, a: Paths, p: Paths, b: Paths, hs: PathId, path: PathId)
+    requires
+        gap(o, m, a, p, hs, path),
+        gap(m, n, p, b, hs, path),
+    ensures
+        gap(o, n, a, b, hs, path),
+{
+    super::ld_frames::lemma_idle_cat(o, m, n);
+    let e = Seq::<SpecFrame>::empty();
+    crate::conn::lemma_took_cat(a, p, b, hs, path, e, e);
+    assert(e + e =~= e);
+}
+
+/// A gap before a packet is one with the packet's own.
+pub proof fn lemma_end_before(o: LdRun, m: LdRun, n: LdRun, a: Paths, q: Paths, b: Paths, hs: PathId, path: PathId, p: SpecPlain, t: bool, now: u64, tp: AckTp)
+    requires
+        gap(o, m, a, q, hs, path),
+        pkt_end(m, n, q, b, hs, path, p, t, now, tp),
+    ensures
+        pkt_end(o, n, a, b, hs, path, p, t, now, tp),
+{
+    reveal(pkt_end);
+    if t {
+        let (x, y) = choose|x: LdRun, y: Paths| gap(m, x, q, y, hs, path) && #[trigger] pkt_moved(x, n, y, b, hs, path, p.kind, p.frames, now, tp) && taken_facts(b, hs, path, p);
+        lemma_gap_cat(o, m, x, a, q, y, hs, path);
+    } else {
+        lemma_gap_cat(o, m, n, a, q, b, hs, path);
+    }
+}
+
+/// A packet processed with no gap before it, or one dropped that is a gap.
+pub proof fn lemma_end_of(o: LdRun, n: LdRun, a: Paths, b: Paths, hs: PathId, path: PathId, p: SpecPlain, t: bool, now: u64, tp: AckTp)
+    requires
+        bounded(a),
+        t ==> pkt_moved(o, n, a, b, hs, path, p.kind, p.frames, now, tp) && taken_facts(b, hs, path, p),
+        !t ==> gap(o, n, a, b, hs, path),
+    ensures
+        pkt_end(o, n, a, b, hs, path, p, t, now, tp),
+{
+    reveal(pkt_end);
+    if t {
+        lemma_gap_refl(o, a, hs, path);
+    }
+}
+
+/// A packet processed took steps of no frame, then those of its frames.
+pub proof fn lemma_end_ld(o: LdRun, n: LdRun, a: Paths, b: Paths, hs: PathId, path: PathId, p: SpecPlain, now: u64, tp: AckTp) -> (m: LdRun)
+    requires
+        pkt_end(o, n, a, b, hs, path, p, true, now, tp),
+    ensures
+        ld_idle(o, m),
+        ld_frames(m, n, of_kind(p.kind, p.frames), now, tp),
+{
+    reveal(pkt_end);
+    let (m, q) = choose|m: LdRun, q: Paths| gap(o, m, a, q, hs, path) && #[trigger] pkt_moved(m, n, q, b, hs, path, p.kind, p.frames, now, tp) && taken_facts(b, hs, path, p);
+    lemma_pkt_ld(m, n, q, b, hs, path, p.kind, p.frames, now, tp);
+    m
+}
+
+/// A datagram of one packet, processed, with nothing before it.
+pub proof fn lemma_dgram_one(o: LdRun, n: LdRun, a: Paths, b: Paths, hs: PathId, path: PathId, p: SpecPlain, now: u64, tp: AckTp)
+    requires
+        bounded(a),
+        bounded(b),
+        pkt_end(o, n, a, b, hs, path, p, true, now, tp),
+    ensures
+        dgram_moved(o, n, a, b, hs, path, seq![p], seq![true], now, tp),
+{
+    let e = Seq::<bool>::empty();
+    lemma_gap_refl(o, a, hs, path);
+    lemma_dgram_quiet(o, o, a, a, hs, path, seq![p], e, now, tp);
+    lemma_dgram_step(o, o, n, a, a, b, hs, path, seq![p], e, true, now, tp);
+    assert(e.push(true) =~= seq![true]);
+}
+
+/// A datagram of which nothing is processed: a gap.
+pub proof fn lemma_dgram_quiet(o: LdRun, n: LdRun, a: Paths, b: Paths, hs: PathId, path: PathId, ps: Seq<SpecPlain>, took: Seq<bool>, now: u64, tp: AckTp)
+    requires
+        took.len() == 0,
+        gap(o, n, a, b, hs, path),
+    ensures
+        dgram_moved(o, n, a, b, hs, path, ps, took, now, tp),
+{
+    reveal(dgram_moved);
+    reveal(dgram_chain);
+    assert(dgram_chain(o, o, a, a, hs, path, ps, took, now, tp));
+}
+
+/// The next packet.
+pub proof fn lemma_dgram_step(o: LdRun, m: LdRun, n: LdRun, a: Paths, p: Paths, b: Paths, hs: PathId, path: PathId, ps: Seq<SpecPlain>, took: Seq<bool>, t: bool, now: u64, tp: AckTp)
+    requires
+        bounded(b),
+        took.len() < ps.len(),
+        dgram_moved(o, m, a, p, hs, path, ps, took, now, tp),
+        pkt_end(m, n, p, b, hs, path, ps[took.len() as int], t, now, tp),
+    ensures
+        dgram_moved(o, n, a, b, hs, path, ps, took.push(t), now, tp),
+{
+    reveal(dgram_moved);
+    let (x, q) = choose|x: LdRun, q: Paths| #[trigger] dgram_chain(o, x, a, q, hs, path, ps, took, now, tp) && gap(x, m, q, p, hs, path);
+    lemma_end_before(x, m, n, q, p, b, hs, path, ps[took.len() as int], t, now, tp);
+    let w = took.push(t);
+    assert(w.drop_last() =~= took);
+    assert(dgram_chain(o, n, a, b, hs, path, ps, w, now, tp)) by {
+        reveal_with_fuel(dgram_chain, 1);
+        assert(pkt_end(x, n, q, b, hs, path, ps[w.len() - 1], w.last(), now, tp));
+    }
+    lemma_gap_refl(n, b, hs, path);
+}
+
+/// A gap after them.
+pub proof fn lemma_dgram_after(o: LdRun, m: LdRun, n: LdRun, a: Paths, p: Paths, b: Paths, hs: PathId, path: PathId, ps: Seq<SpecPlain>, took: Seq<bool>, now: u64, tp: AckTp)
+    requires
+        dgram_moved(o, m, a, p, hs, path, ps, took, now, tp),
+        gap(m, n, p, b, hs, path),
+    ensures
+        dgram_moved(o, n, a, b, hs, path, ps, took, now, tp),
+{
+    reveal(dgram_moved);
+    let (x, q) = choose|x: LdRun, q: Paths| #[trigger] dgram_chain(o, x, a, q, hs, path, ps, took, now, tp) && gap(x, m, q, p, hs, path);
+    lemma_gap_cat(x, m, n, q, p, b, hs, path);
+}
+
+/// A gap before them.
+pub proof fn lemma_dgram_before(o: LdRun, m: LdRun, n: LdRun, a: Paths, p: Paths, b: Paths, hs: PathId, path: PathId, ps: Seq<SpecPlain>, took: Seq<bool>, now: u64, tp: AckTp)
+    requires
+        gap(o, m, a, p, hs, path),
+        dgram_moved(m, n, p, b, hs, path, ps, took, now, tp),
+    ensures
+        dgram_moved(o, n, a, b, hs, path, ps, took, now, tp),
+{
+    reveal(dgram_moved);
+    let (x, q) = choose|x: LdRun, q: Paths| #[trigger] dgram_chain(m, x, p, q, hs, path, ps, took, now, tp) && gap(x, n, q, b, hs, path);
+    if took.len() == 0 {
+        reveal(dgram_chain);
+        assert(x == m && q == p);
+        lemma_gap_cat(o, m, n, a, p, b, hs, path);
+        lemma_dgram_quiet(o, n, a, b, hs, path, ps, took, now, tp);
+    } else {
+        lemma_chain_before(o, m, x, a, p, q, hs, path, ps, took, now, tp);
+    }
+}
+
+proof fn lemma_chain_before(o: LdRun, m: LdRun, n: LdRun, a: Paths, p: Paths, b: Paths, hs: PathId, path: PathId, ps: Seq<SpecPlain>, took: Seq<bool>, now: u64, tp: AckTp)
+    requires
+        took.len() > 0,
+        gap(o, m, a, p, hs, path),
+        dgram_chain(m, n, p, b, hs, path, ps, took, now, tp),
+    ensures
+        dgram_chain(o, n, a, b, hs, path, ps, took, now, tp),
+    decreases took.len(),
+{
+    reveal_with_fuel(dgram_chain, 2);
+    let (x, q) = choose|x: LdRun, q: Paths| dgram_chain(m, x, p, q, hs, path, ps, took.drop_last(), now, tp) && #[trigger] pkt_end(x, n, q, b, hs, path, ps[took.len() - 1], took.last(), now, tp);
+    if took.len() == 1 {
+        assert(x == m && q == p);
+        lemma_end_before(o, m, n, a, p, b, hs, path, ps[0], took.last(), now, tp);
+        assert(dgram_chain(o, o, a, a, hs, path, ps, took.drop_last(), now, tp));
+        assert(pkt_end(o, n, a, b, hs, path, ps[took.len() - 1], took.last(), now, tp));
+    } else {
+        lemma_chain_before(o, m, x, a, p, q, hs, path, ps, took.drop_last(), now, tp);
+        assert(pkt_end(x, n, q, b, hs, path, ps[took.len() - 1], took.last(), now, tp));
+    }
+}
+
+/// A frame that is no PATH_RESPONSE and that both leave alone.
+pub proof fn lemma_moved_still(o: LdRun, a: Paths, hs: PathId, path: PathId, k: PacketKind, f: SpecFrame, now: u64, tp: AckTp)
+    requires
+        !(f is PathResponse),
+        ld_frame(o, o, (k, f), now, tp),
+        paths_took(a, a, hs, path, seq![f]),
+    ensures
+        frames_moved(o, o, a, a, hs, path, k, seq![f], now, tp),
+{
+    let fs = seq![f];
+    lemma_moved_nil(o, a, hs, path, k, fs, now, tp);
+    assert(frame_moved(o, o, a, a, hs, path, (k, fs[0]), now, tp));
+    lemma_moved_push(o, o, o, a, a, a, hs, path, k, fs, 0, now, tp);
+    assert(fs.take(1) =~= fs);
+}
+
+/// `frames_moved` is `ld_frames` of its frames.
+pub proof fn lemma_moved_ld(o: LdRun, n: LdRun, a: Paths, b: Paths, hs: PathId, path: PathId, k: PacketKind, fs: Seq<SpecFrame>, now: u64, tp: AckTp)
+    requires
+        frames_moved(o, n, a, b, hs, path, k, fs, now, tp),
+    ensures
+        ld_frames(o, n, of_kind(k, fs), now, tp),
+    decreases fs.len(),
+{
+    reveal_with_fuel(frames_moved, 1);
+    if fs.len() == 0 {
+        super::ld_frames::lemma_idle_refl(o);
+        assert(of_kind(k, fs) =~= Seq::<(PacketKind, SpecFrame)>::empty());
+        super::ld_frames::lemma_frames_nil(o, n, of_kind(k, fs), now, tp);
+    } else {
+        let (m, p) = choose|m: LdRun, p: Paths| frames_moved(o, m, a, p, hs, path, k, fs.drop_last(), now, tp) && #[trigger] frame_moved(m, n, p, b, hs, path, (k, fs.last()), now, tp);
+        lemma_moved_ld(o, m, a, p, hs, path, k, fs.drop_last(), now, tp);
+        super::ld_frames::lemma_frames_one(m, n, (k, fs.last()), now, tp);
+        super::ld_frames::lemma_frames_cat(o, m, n, of_kind(k, fs.drop_last()), seq![(k, fs.last())], now, tp);
+        assert(of_kind(k, fs.drop_last()) + seq![(k, fs.last())] =~= of_kind(k, fs));
+    }
+}
+
+/// ... and so of a whole packet.
+pub proof fn lemma_pkt_ld(o: LdRun, n: LdRun, a: Paths, b: Paths, hs: PathId, path: PathId, k: PacketKind, fs: Seq<SpecFrame>, now: u64, tp: AckTp)
+    requires
+        pkt_moved(o, n, a, b, hs, path, k, fs, now, tp),
+    ensures
+        ld_frames(o, n, of_kind(k, fs), now, tp),
+{
+    reveal(pkt_moved);
+    let (m, p) = choose|m: LdRun, p: Paths| #[trigger] frames_moved(o, m, a, p, hs, path, k, fs, now, tp) && ld_idle(m, n) && paths_took(p, b, hs, path, Seq::empty()) && b.ids() == p.ids();
+    lemma_moved_ld(o, m, a, p, hs, path, k, fs, now, tp);
+    let e = Seq::<(PacketKind, SpecFrame)>::empty();
+    super::ld_frames::lemma_frames_nil(m, n, e, now, tp);
+    super::ld_frames::lemma_frames_cat(o, m, n, of_kind(k, fs), e, now, tp);
+    assert(of_kind(k, fs) + e =~= of_kind(k, fs));
 }
 
 } // verus!
