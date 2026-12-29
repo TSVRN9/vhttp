@@ -42,3 +42,15 @@ Left for the merge:
 - Over 8,000,000 in the merged tree (all verify; rlimit 4): `gone_first::lemma_run_first` 8.84M, `answers::lemma_answered_unit` 8.60M,
   `ending_home::lemma_ending_split` 8.50M, `answers::lemma_lift_answered` 8.21M, `UnitsG::drain_unit` 8.10M,
   `replies::lemma_work_nearer` 8.10M.
+
+## After the handover: close-resets merged, the two cases read again
+
+`origin/phase-cl-close-resets` ab8041aeb is merged (92f6a9626); `quic/rfc_resets`, `shell/own_reset`, `reset_out` and `resets_left`
+verify on seed 0 (module runs; not a `Ready`). Not merged: newer `phase-cl-quits` (8cefd19d8, with `phase-srv-int` 877ec2d17).
+
+- Case 1 needs a `Reset` act for a connection that drains with its close kept (`exact::reset_now` asks `quiet`), or the reason of that
+  close said outside `Closing` (row e5-deadlines (3)). The first asks `master::reset_ok` of the acts, whose ID must be sent to and not
+  retired; `quic::rfc_resets::lemma_reset_told` gives it of an open connection (`q_tied`), and the server looks at the token after the
+  datagram's packets, when the connection closes already. Both ways are quic and quictls work; neither is started.
+- Case 2 is `woven::whole_one`'s datagram unit (cl-quits' step 3 wove the transmit only). Excusing only an `Opened` of the ending
+  datagram would not do: as read, a later datagram to the closing connection gives an `Opened` that finds the same gap.
