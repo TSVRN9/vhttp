@@ -6,6 +6,9 @@ use vstd::prelude::*;
 
 use crate::gone::*;
 use crate::gone_kept::{end_of, lemma_kept_on, since_to};
+use crate::outs::{lemma_told_moved, logs_same, sent_log};
+use crate::exact::led_of;
+use crate::lives::World;
 use crate::lives::*;
 use crate::theorem::*;
 use quic::api_spec::conn_view::SpecConn;
@@ -177,6 +180,122 @@ proof fn lemma_late_unit(run: Seq<SpecServer>, units: Seq<Unit>, k: int, c: Conn
     reveal(state_told);
     assert(q.v_closes() > 0);
     assert(kept_till(new.hist, new.last_now, since_to(run, units, k + 1, c, Some(end_of(run, k, c)), None), q, end_of(run, k, c)));
+}
+
+/// Only a `transmit` of its own slot adds to what a connection has sent.
+#[verifier::spinoff_prover]
+proof fn lemma_quiet_sent(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, k: int, c: ConnId)
+    requires
+        server_ok_run(h, cfg, run, units),
+        run_ok(h, cfg, run, units),
+        0 <= k < units.len(),
+        run[k].slots.contains_key(c) && run[k + 1].slots.contains_key(c),
+        !(units[k] is Transmit && units[k]->slot == c),
+    ensures
+        sent_log(run[k + 1].slots[c].q) == sent_log(run[k].slots[c].q),
+{
+    hide(server_ok_run);
+    hide(unit_ok);
+    hide(unit_turn);
+    lemma_unit_of(h, cfg, run, units, k);
+    lemma_told_at(h, cfg, run, units, k, c);
+    lemma_unit_sent(run[k], units[k], run[k + 1], led_of(run, units, k).0, c);
+}
+
+/// What the lives say was sent, at view `k`.
+#[verifier::spinoff_prover]
+proof fn lemma_told_at(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, k: int, c: ConnId)
+    requires
+        server_ok_run(h, cfg, run, units),
+        0 <= k < units.len(),
+        run[k].slots.contains_key(c),
+    ensures
+        run[k].hist.len() > 0 && run[k].hist[0] is Start && crate::outs::sends_told(run[k], led_of(run, units, k).0),
+{
+    hide(server_ok_run);
+    assert(k > 0 && run[0].slots =~= Map::empty()) by {
+        reveal(server_ok_run);
+    }
+    crate::wrote::lemma_led_grown(h, cfg, run, units, k - 1);
+    crate::wrote::lemma_led_heard(h, cfg, run, units, k);
+}
+
+/// ... of one unit.
+#[verifier::spinoff_prover]
+proof fn lemma_unit_sent(old: SpecServer, u: Unit, new: SpecServer, w: World, c: ConnId)
+    requires
+        unit_ok(old, u, new),
+        unit_turn(old, u),
+        old.hist.len() > 0 && old.hist[0] is Start,
+        crate::outs::sends_told(old, w),
+        old.slots.contains_key(c) && new.slots.contains_key(c),
+        !(u is Transmit && u->slot == c),
+    ensures
+        sent_log(new.slots[c].q) == sent_log(old.slots[c].q),
+{
+    if u is Transmit {
+        lemma_other_sent(old, u, new, c);
+    } else {
+        let w2 = lemma_told_moved(old, u, new, w);
+        assert(logs_same(old, new));
+    }
+}
+
+/// Another slot's `transmit`.
+proof fn lemma_other_sent(old: SpecServer, u: Unit, new: SpecServer, c: ConnId)
+    requires
+        unit_ok(old, u, new),
+        u is Transmit && u->slot != c,
+        old.slots.contains_key(c) && new.slots.contains_key(c),
+    ensures
+        new.slots[c] == old.slots[c],
+{
+    assert(sent_ok(old, u->slot, u->Transmit_now, new));
+}
+
+/// The same datagrams, the same closes.
+proof fn lemma_same_sent(a: SpecQuicServer, b: SpecQuicServer)
+    requires
+        sent_log(a) == sent_log(b),
+    ensures
+        closed_sent(a.h3s.conn) ==> closed_sent(b.h3s.conn),
+{
+    if closed_sent(a.h3s.conn) {
+        let n = choose|n: int| 0 <= n < a.h3s.conn.v_out_log().len() && closes_it(#[trigger] a.h3s.conn.v_out_log()[n]);
+        assert(sent_log(a).len() == a.h3s.conn.v_out_log().len() && sent_log(b).len() == b.h3s.conn.v_out_log().len());
+        assert(sent_log(a)[n] == a.h3s.conn.v_out_log()[n].packets);
+        assert(sent_log(b)[n] == b.h3s.conn.v_out_log()[n].packets);
+        assert(closes_it(b.h3s.conn.v_out_log()[n]));
+    }
+}
+
+/// The unit that first sent a close of the connection that slot `c` holds from view `m` to view `i`: a `transmit` of the slot.
+pub proof fn lemma_send_unit(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, m: int, i: int, c: ConnId) -> (k: int)
+    requires
+        server_ok_run(h, cfg, run, units),
+        run_ok(h, cfg, run, units),
+        0 <= m <= i <= units.len(),
+        stays(run, c, m, i),
+        !closed_sent(run[m].slots[c].q.h3s.conn),
+        closed_sent(run[i].slots[c].q.h3s.conn),
+    ensures
+        m <= k < i,
+        units[k] is Transmit && units[k]->slot == c,
+        !closed_sent(run[k].slots[c].q.h3s.conn),
+        closed_sent(run[k + 1].slots[c].q.h3s.conn),
+    decreases i - m,
+{
+    assert(run[m].slots.contains_key(c) && run[m + 1].slots.contains_key(c));
+    if closed_sent(run[m + 1].slots[c].q.h3s.conn) {
+        if !(units[m] is Transmit && units[m]->slot == c) {
+            lemma_quiet_sent(h, cfg, run, units, m, c);
+            lemma_same_sent(run[m + 1].slots[c].q, run[m].slots[c].q);
+        }
+        m
+    } else {
+        assert(stays(run, c, m + 1, i));
+        lemma_send_unit(h, cfg, run, units, m + 1, i, c)
+    }
 }
 
 } // verus!
