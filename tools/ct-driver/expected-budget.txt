@@ -83,7 +83,7 @@ cost-rel quictls::keys::packet_keys_b
 cost-rel quictls::qsg::kp::derive_next
 cost-rel shell::units_g::draw::among
 cost-rel shell::units_g::draw::clash
-cost-rel shell::units_g::impl_units::has_addr
+cost-rel shell::units_g::impl_units::addr_at
 cost-rel tls::flight_s::c_vec_b
 cost-rel tls::flight_s::concat4_b
 cost-rel tls::flight_s::ser_36_b
@@ -305,6 +305,7 @@ none quic::cid::PeerCids::repeat_raise Unsupported
 none quic::cid::PeerCids::retire_acked Unresolved
 none quic::cid::PeerCids::retire_lost Unresolved
 none quic::cid::PeerCids::retire_prefix Unsupported
+none quic::cid::PeerCids::unmark_slot Unsupported
 none quic::cid::PeerCids::use_next Unsupported
 none quic::cid::contains_q Unresolved
 none quic::cid::contains_u64 Unresolved
