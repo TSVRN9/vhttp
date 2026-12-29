@@ -859,6 +859,7 @@ pub proof fn lemma_blind_proved(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, ms: 
         all_gone(h, cfg, ms),
         // RFC 9002 §2's INTERNAL_ERROR for a full table reads loss recovery's acts: it is shown of the whole lives (`tabled`)
         forall|j: int, i: int| 0 <= j < ms.len() && 0 <= i < ms[j].acts.len() ==> #[trigger] crate::tabled::internal_known(h, cfg, ms[j], ms[j].acts, i),
+        crate::blind_recv::all_recv_moved(h, cfg, ls, ms),
     ensures
         accounts_proved(h, cfg, ms),
 {

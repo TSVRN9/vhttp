@@ -331,12 +331,51 @@ proof fn lemma_whole_gone(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, uni
     }
 }
 
+/// What the run says of each datagram received, a token's end of it read by the whole lives.
+#[verifier::spinoff_prover]
+proof fn lemma_whole_recv(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ls: Seq<Life>)
+    requires
+        server_ok_run(h, cfg, run, units),
+        lives_are(run, units, ls),
+        run_ok(h, cfg, run, units),
+        lives_told(h, cfg, ls),
+        one_clock(h),
+        same_lives(ls, whole(run, units, ls)),
+        accounts_proved(h, cfg, ls),
+    ensures
+        crate::blind_recv::all_recv_moved(h, cfg, ls, whole(run, units, ls)),
+{
+    hide(server_ok_run);
+    let ms = whole(run, units, ls);
+    assert forall|j: int| 0 <= j < ls.len() implies life_timed(h, #[trigger] ls[j]) by {}
+    assert(ls.len() == ms.len() && forall|j: int| 0 <= j < ls.len() ==> same_life(#[trigger] ls[j], ms[j])) by {
+        reveal(same_lives);
+    }
+    assert forall|j: int| 0 <= j < ms.len() implies life_timed(h, #[trigger] ms[j]) by {
+        assert(same_life(ls[j], ms[j]));
+        crate::blind::lemma_blind_timed(h, ls[j], ms[j]);
+    }
+    assert(crate::gone_told::run_told(h, cfg, run, units, ls)) by {
+        reveal(crate::gone_told::run_told);
+    }
+    reveal(crate::blind_recv::all_recv_moved);
+    assert(crate::blind_recv::both_timed(h, ls, ms)) by {
+        reveal(crate::blind_recv::both_timed);
+    }
+    assert forall|at: int| 0 <= at < h.len() && (#[trigger] h[at]) is Recv implies crate::blind_recv::recv_moved(h, cfg, ls, ms, at) by {
+        crate::lifted::lemma_started(h, cfg, run, units);
+        crate::answers::lemma_answered_moved(h, cfg, run, units, ls, ms, at);
+        crate::begun::lemma_begun_moved(h, cfg, run, units, ls, ms, at);
+    }
+}
+
 /// `lemma_blind_proved`, in a context of its own.
 proof fn lemma_blind_of(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, ms: Seq<Life>)
     requires
         same_lives(ls, ms),
         accounts_proved(h, cfg, ls),
         crate::blind_rest::all_gone(h, cfg, ms),
+        crate::blind_recv::all_recv_moved(h, cfg, ls, ms),
         forall|j: int, i: int| 0 <= j < ms.len() && 0 <= i < ms[j].acts.len() ==> #[trigger] crate::tabled::internal_known(h, cfg, ms[j], ms[j].acts, i),
     ensures
         accounts_proved(h, cfg, ms),
@@ -360,6 +399,7 @@ proof fn lemma_whole_facts(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, un
         ({
             let ms = whole(run, units, ls);
             &&& crate::blind_rest::all_gone(h, cfg, ms)
+            &&& crate::blind_recv::all_recv_moved(h, cfg, ls, ms)
             &&& forall|j: int, i: int| 0 <= j < ms.len() && 0 <= i < ms[j].acts.len() ==> #[trigger] crate::tabled::internal_known(h, cfg, ms[j], ms[j].acts, i)
         }),
 {
@@ -375,6 +415,7 @@ proof fn lemma_whole_facts(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, un
     lemma_whole_same(h, cfg, run, units, ls);
     lemma_whole_tabled(h, cfg, run, units, ls);
     lemma_whole_gone(h, cfg, run, units, ls);
+    lemma_whole_recv(h, cfg, run, units, ls);
 }
 
 /// The whole lives of a run keep the conjuncts of the master theorem that `accounts_proved` has.

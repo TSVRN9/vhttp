@@ -456,12 +456,82 @@ proof fn lemma_begun_at(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units
             let r = crate::unlucky::lemma_dropped_unlucky(h, cfg, run, units, ls, k, at);
             lemma_begun_is(h, cfg, ls, at);
         } else {
+            if let SpecRoute::Reset(c) = route_spec(run[k].route, ev_data(h[at])) {
+                lemma_sound_at(h, cfg, run, units, k);
+                lemma_begun_reset(h, cfg, run, units, ls, k, at, c);
+            }
             lemma_begun_taken(h, cfg, run, units, ls, k, at);
             lemma_begun_is(h, cfg, ls, at);
         }
     } else {
         lemma_begun_is(h, cfg, ls, at);
     }
+}
+
+/// The same of each datagram that opens a connection and that no token ends by the whole lives `ms` (`blind_recv::recv_moved`).
+#[verifier::spinoff_prover]
+pub proof fn lemma_begun_moved(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ls: Seq<Life>, ms: Seq<Life>, at: int)
+    requires
+        run_told(h, cfg, run, units, ls),
+        one_clock(h),
+        server_ok_run(h, cfg, run, units),
+        run_ok(h, cfg, run, units),
+        lives_are(run, units, ls),
+        forall|j: int| 0 <= j < ls.len() ==> ticks_ok(h, #[trigger] ls[j]),
+        ms == crate::woven::whole(run, units, ls),
+        crate::blind_recv::both_timed(h, ls, ms),
+        1 <= at < h.len(),
+        h[at] is Recv,
+    ensures
+        opens_conn(h, cfg, ls, at) && !ends_in_given(h, cfg, ms, at) && !unlucky_turn(h, ls, at) ==> client_met(h, cfg, ls, at),
+{
+    hide(server_ok_run);
+    let k = lemma_added(h, cfg, run, units, at);
+    lemma_prefix(h, cfg, run, units, k + 1);
+    assert(run[k].hist.is_prefix_of(h));
+    if opens_conn(h, cfg, ls, at) && !ends_in_given(h, cfg, ms, at) && !unlucky_turn(h, ls, at) {
+        if units[k] is Dropped {
+            let r = crate::unlucky::lemma_dropped_unlucky(h, cfg, run, units, ls, k, at);
+        } else {
+            if let SpecRoute::Reset(c) = route_spec(run[k].route, ev_data(h[at])) {
+                lemma_sound_at(h, cfg, run, units, k);
+                lemma_begun_moved_reset(h, cfg, run, units, ls, ms, k, at, c);
+                assert(false);
+            }
+            lemma_begun_taken(h, cfg, run, units, ls, k, at);
+        }
+    }
+}
+
+#[verifier::spinoff_prover]
+proof fn lemma_begun_moved_reset(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ls: Seq<Life>, ms: Seq<Life>, k: int, at: int, c: ConnId)
+    requires
+        run_told(h, cfg, run, units, ls),
+        one_clock(h),
+        server_ok_run(h, cfg, run, units),
+        run_ok(h, cfg, run, units),
+        lives_are(run, units, ls),
+        0 <= k < units.len(),
+        units[k] is Datagram,
+        slots_sound(run[k]),
+        at == run[k].hist.len(),
+        run[k].hist.is_prefix_of(h),
+        at < h.len(),
+        h[at] is Recv,
+        forall|j: int| 0 <= j < ls.len() ==> ticks_ok(h, #[trigger] ls[j]),
+        route_spec(run[k].route, ev_data(h[at])) == SpecRoute::Reset(c),
+        ms == crate::woven::whole(run, units, ls),
+        crate::blind_recv::both_timed(h, ls, ms),
+    ensures
+        ends_in_given(h, cfg, ms, at),
+{
+    hide(server_ok_run);
+    let d = ev_data(h[at]);
+    lemma_tokens_tied(h, cfg, run, units, k);
+    lemma_reset_held(run[k], d, c);
+    assert(d.subrange(d.len() - 16, d.len() as int) =~= d.skip(d.len() - 16));
+    let (j, e) = lemma_given(h, cfg, run, units, ls, k, c, d.skip(d.len() - 16));
+    crate::blind_recv::lemma_moved_token(h, cfg, ls, ms, at, j, e);
 }
 
 proof fn lemma_begun_is(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, at: int)
@@ -493,7 +563,7 @@ proof fn lemma_begun_taken(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, un
         took(run[k], units[k], run[k + 1], ev_data(h[at]), ev_peer(h[at]), ev_now(h[at])),
         units[k] is Datagram,
         opens_conn(h, cfg, ls, at),
-        !ends_in_given(h, cfg, ls, at),
+        !(route_spec(run[k].route, ev_data(h[at])) is Reset),
     ensures
         client_met(h, cfg, ls, at),
 {
@@ -508,8 +578,6 @@ proof fn lemma_begun_taken(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, un
         let j = led_of(run, units, k).0.who[c];
         assert(alive(h, ls, at).contains(j));
         assert(remembered(h, ls, at));
-    } else if let SpecRoute::Reset(c) = route_spec(old.route, d) {
-        lemma_begun_reset(h, cfg, run, units, ls, k, at, c);
     } else {
         crate::compose::lemma_run_cfg(h, cfg, run, units, k);
         assert(token_in(h, cfg, at) == token_of(old, d, from, now));
@@ -559,7 +627,7 @@ proof fn lemma_begun_reset(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, un
     lemma_tokens_tied(h, cfg, run, units, k);
     lemma_reset_held(run[k], d, c);
     assert(d.subrange(d.len() - 16, d.len() as int) =~= d.skip(d.len() - 16));
-    lemma_given(h, cfg, run, units, ls, k, c, d.skip(d.len() - 16));
+    let _ = lemma_given(h, cfg, run, units, ls, k, c, d.skip(d.len() - 16));
 }
 
 /// The server has no room, or was asked to stop, and the history shows it.

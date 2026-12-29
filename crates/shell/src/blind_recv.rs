@@ -10,7 +10,7 @@ use crate::theorem::*;
 use quic::api_spec::p10a::initial_of;
 use quic::frame::SpecFrame;
 #[cfg(verus_keep_ghost)]
-use quic::stateless::rfc_reset_dcid;
+use quic::stateless::{rfc_reset_dcid, rfc_version_negotiation};
 
 verus! {
 
@@ -80,23 +80,54 @@ proof fn lemma_twin_alive(h: Seq<Ev>, ls: Seq<Life>, ms: Seq<Life>, at: int)
     assert(alive(h, ls, at) =~= alive(h, ms, at));
 }
 
-/// A token that excuses a datagram by the one list of lives does by the other.
-proof fn lemma_twin_token(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, ms: Seq<Life>, at: int)
+/// What `answered_ok` asks of a datagram, whether or not a token ends it.
+pub open spec fn answered_body(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, at: int) -> bool {
+    &&& rfc_version_negotiation(ev_data(h[at])) matches Some(v) ==> at + 1 < h.len() && (h[at + 1] matches Ev::Sent { to, bytes, .. } && to
+        == ev_peer(h[at]) && bytes == v)
+    &&& rfc_reset_dcid(ev_data(h[at])) matches Some(c) ==> ((forall|j: int| #![trigger ls[j]]
+        alive(h, ls, at).contains(j) ==> !ours(h, ls[j], acts_before(ls[j], at), c) && !issued_id(h, ls[j], c)) ==> at + 1 < h.len()
+        && h[at + 1] is Sent && stateless_reset(h, cfg, ls, at + 1))
+}
+
+/// What the run says of each datagram received, by the lives without loss recovery's acts, `ls`; where a token ends one, by the whole
+/// lives, `ms`: a life without those acts may read as over where the whole one does not (`moved_over`), so its tokens do not carry.
+pub open spec fn recv_moved(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, ms: Seq<Life>, at: int) -> bool {
+    &&& ends_in_given(h, cfg, ms, at) || answered_body(h, cfg, ls, at)
+    &&& opens_conn(h, cfg, ls, at) && !ends_in_given(h, cfg, ms, at) && !unlucky_turn(h, ls, at) ==> client_met(h, cfg, ls, at)
+}
+
+/// The two lists of lives are one but for loss recovery's acts, and their clock reads rise.
+#[verifier::opaque]
+pub open spec fn both_timed(h: Seq<Ev>, ls: Seq<Life>, ms: Seq<Life>) -> bool {
+    &&& same_lives(ls, ms)
+    &&& forall|j: int| 0 <= j < ls.len() ==> life_timed(h, #[trigger] ls[j])
+    &&& forall|j: int| 0 <= j < ms.len() ==> life_timed(h, #[trigger] ms[j])
+}
+
+#[verifier::opaque]
+pub open spec fn all_recv_moved(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, ms: Seq<Life>) -> bool {
+    forall|at: int| 0 <= at < h.len() && (#[trigger] h[at]) is Recv ==> recv_moved(h, cfg, ls, ms, at)
+}
+
+/// A token that a life was given, or one of a life that was over, ends the datagram by the whole lives.
+pub(crate) proof fn lemma_moved_token(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, ms: Seq<Life>, at: int, j: int, e: int)
     requires
-        twins(h, ls, ms),
-        ends_in_given(h, cfg, ls, at),
+        both_timed(h, ls, ms),
+        0 <= j < ls.len(),
+        had_by(ls[j], at, e),
+        alive(h, ls, at).contains(j),
+        reset_ok(h, ls[j].acts.take(e), at) || held_to(h, ls[j].acts.take(e), ev_data(h[at])) && crate::moved_over::over_moved(h, cfg, ls[j], ms[j], e, at),
     ensures
         ends_in_given(h, cfg, ms, at),
 {
+    reveal(both_timed);
+    lemma_twins(h, ls, ms);
     lemma_twin_alive(h, ls, ms, at);
-    let token = ends_in_token(h, ls, at);
-    let (j, e) = if token {
-        choose|j: int, m: int| #[trigger] had_by(ls[j], at, m) && alive(h, ls, at).contains(j) && reset_ok(h, ls[j].acts.take(m), at)
-    } else {
-        choose|j: int, m: int| #[trigger] had_by(ls[j], at, m) && alive(h, ls, at).contains(j) && held_to(h, ls[j].acts.take(m), ev_data(h[at]))
-            && was_over(h, cfg, ls[j], m, at)
-    };
     lemma_twin(h, ls, ms, j);
+    assert(life_timed(h, ls[j]));
+    assert(life_timed(h, ms[j])) by {
+        reveal(twins);
+    }
     let n = crate::tokens_here::lemma_blind_given(h, cfg, ls[j], ms[j], at, e);
     assert(had_by(ms[j], at, n));
 }
@@ -107,16 +138,13 @@ pub proof fn lemma_blind_answered(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, ms
         same_lives(ls, ms),
         forall|j: int| 0 <= j < ls.len() ==> life_timed(h, #[trigger] ls[j]),
         forall|j: int| 0 <= j < ms.len() ==> life_timed(h, #[trigger] ms[j]),
-        answered_ok(h, cfg, ls, at),
+        recv_moved(h, cfg, ls, ms, at),
     ensures
         answered_ok(h, cfg, ms, at),
 {
     lemma_twins(h, ls, ms);
     reveal(answered_ok);
     if !ends_in_given(h, cfg, ms, at) {
-        if ends_in_given(h, cfg, ls, at) {
-            lemma_twin_token(h, cfg, ls, ms, at);
-        }
         if let Some(c) = rfc_reset_dcid(ev_data(h[at])) {
             if forall|j: int| #![trigger ms[j]] alive(h, ms, at).contains(j) ==> !ours(h, ms[j], acts_before(ms[j], at), c) && !issued_id(h, ms[j], c) {
                 assert forall|j: int| #![trigger ls[j]] alive(h, ls, at).contains(j) implies !ours(h, ls[j], acts_before(ls[j], at), c) && !issued_id(
@@ -380,7 +408,7 @@ pub proof fn lemma_blind_begun(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, ms: S
         same_lives(ls, ms),
         forall|j: int| 0 <= j < ls.len() ==> life_timed(h, #[trigger] ls[j]),
         forall|j: int| 0 <= j < ms.len() ==> life_timed(h, #[trigger] ms[j]),
-        begun_ok(h, cfg, ls, at),
+        recv_moved(h, cfg, ls, ms, at),
     ensures
         begun_ok(h, cfg, ms, at),
 {
@@ -391,9 +419,6 @@ pub proof fn lemma_blind_begun(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, ms: S
     reveal(begun_ok);
     if opens_conn(h, cfg, ms, at) && !ends_in_given(h, cfg, ms, at) && !unlucky_turn(h, ms, at) {
         lemma_twin_opens(h, cfg, ls, ms, at);
-        if ends_in_given(h, cfg, ls, at) {
-            lemma_twin_token(h, cfg, ls, ms, at);
-        }
         if unlucky_turn(h, ls, at) {
             let r = choose|r: int| tick_of(h, at) < r < at && #[trigger] unlucky(h, ls, r);
             lemma_twin_unlucky(h, ls, ms, r);
