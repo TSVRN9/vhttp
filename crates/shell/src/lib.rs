@@ -86,6 +86,8 @@ pub mod blind_recv;
 pub mod blind_early;
 pub mod blind_rest;
 pub mod came;
+#[cfg(verus_keep_ghost)]
+pub mod chal_wait;
 pub mod challenged;
 pub mod closed_why;
 pub mod closes;

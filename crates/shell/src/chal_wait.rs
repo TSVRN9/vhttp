@@ -1,0 +1,280 @@
+//! How long a challenge is waited for, as the server has it and as the statement does (row mm-path-backoff, RFC 9000 §8.2.4): three
+//! times `conn_paths::conn_chal_pto` of the connection, and `master::waits_until` of the acts up to the send.
+#![allow(unused_imports)]
+use vstd::prelude::*;
+
+use crate::exact::*;
+use crate::gone_paths::{rtt_as, rtts_at};
+use crate::paths_run::{flat, lemma_quiet_facts, lemma_run_flat, lemma_weave_told, open_led, quiet_at};
+use crate::judged_run::{lemma_nth_mono, starts_at};
+use crate::woven::{marks_in, whole_of};
+use crate::woven::{join, moved, put, run_acts, stop, weave, woven};
+use quic::api_spec::ld_run::LdRun;
+use quic::route::ConnId;
+use crate::home::lemma_mute_push;
+use crate::lives::*;
+use crate::master::*;
+use crate::slept::*;
+use crate::theorem::*;
+use crate::home_unit::hears;
+use quic::api::recovery::rtt_base;
+use quic::api_spec::conn_paths::conn_chal_pto;
+use quic::api_spec::conn_view::SpecConn;
+use quic::api_spec::evict::path_slot;
+use quic::datagram::PathId;
+use quic::payload::PacketKind;
+
+verus! {
+
+/// Acts that open no packet and forget none leave each address's smoothed round trip and its variation (RFC 9002 §5.3: only a
+/// sample, from an ACK, moves them).
+#[verifier::spinoff_prover]
+pub proof fn lemma_base_held(h: Seq<Ev>, cfg: SpecConfig, l: Life, b: Seq<Act>, t: Seq<Act>, x: Addr)
+    requires
+        forall|i: int| 0 <= i < t.len() ==> !(#[trigger] t[i] is Opened) && !(t[i] is Dropped),
+    ensures
+        rtt(h, cfg, l, b + t, x).smoothed == rtt(h, cfg, l, b, x).smoothed,
+        rtt(h, cfg, l, b + t, x).var == rtt(h, cfg, l, b, x).var,
+    decreases t.len(),
+{
+    if t.len() == 0 {
+        assert(b + t =~= b);
+    } else {
+        let z = t.drop_last();
+        assert forall|i: int| 0 <= i < z.len() implies !(#[trigger] z[i] is Opened) && !(z[i] is Dropped) by {
+            assert(z[i] == t[i]);
+        }
+        lemma_base_held(h, cfg, l, b, z, x);
+        assert(!(t[t.len() - 1] is Opened) && !(t[t.len() - 1] is Dropped));
+        assert(b + t =~= (b + z).push(t.last()));
+        lemma_mute_push(h, cfg, l, b + z, t.last(), x);
+    }
+}
+
+/// `c` has the round trips of the acts `b`, its active path is where the acts `b + t` have the connection, and `t` has no sample: then a
+/// challenge sent on path `p` at `now` is waited for by `c` as long as the statement says.
+#[verifier::spinoff_prover]
+pub proof fn lemma_wait_is(h: Seq<Ev>, cfg: SpecConfig, l: Life, b: Seq<Act>, t: Seq<Act>, c: SpecConn, m: Map<PathId, Addr>, p: PathId, now: u64)
+    requires
+        rtt_as(h, cfg, l, b, c.ld.now_state(), m),
+        c.rs == Some(c.ld.now_state().v),
+        forall|i: int| 0 <= i < t.len() ==> !(#[trigger] t[i] is Opened) && !(t[i] is Dropped),
+        c.v_peer_mad_spec() == their_mad(tls(h, cfg, l, b + t).1),
+        m.contains_key(p),
+        m.contains_key(c.paths.paths.active_spec()),
+        m[c.paths.paths.active_spec()] == current_path(h, cfg, l, b + t),
+    ensures
+        waits_until(h, cfg, l, b + t, now, m[p]) == now + 3 * conn_chal_pto(c, p),
+{
+    let w = c.paths.paths.active_spec();
+    let (v, mad) = (c.ld.now_state().v, c.v_peer_mad_spec());
+    lemma_base_held(h, cfg, l, b, t, m[p]);
+    lemma_base_held(h, cfg, l, b, t, m[w]);
+    assert(v.rtt[path_slot(p)] == rtt(h, cfg, l, b, m[p]));
+    assert(v.rtt[path_slot(w)] == rtt(h, cfg, l, b, m[w]));
+    let (x, y) = (rtt_base(v.rtt[path_slot(p)], mad, PacketKind::OneRtt), rtt_base(v.rtt[path_slot(w)], mad, PacketKind::OneRtt));
+    assert(rtt_base(rtt(h, cfg, l, b + t, m[p]), mad, PacketKind::OneRtt) == x);
+    assert(rtt_base(rtt(h, cfg, l, b + t, m[w]), mad, PacketKind::OneRtt) == y);
+    assert(three_ptos(h, cfg, l, b + t) == 3 * y);
+    assert(conn_chal_pto(c, p) == if y < x { x } else { y });
+}
+
+/// `b` with flat acts after it: what a weave of flat acts with recovery's steps is (`paths_run::flat`: no packet opened, no space
+/// given up).
+spec fn flat_on(b: Seq<Act>, p: Seq<Act>) -> bool {
+    &&& b.len() <= p.len()
+    &&& p.take(b.len() as int) == b
+    &&& forall|i: int| b.len() <= i < p.len() ==> flat(#[trigger] p[i])
+}
+
+proof fn lemma_flat_join(r: LdRun, m: Map<PathId, Addr>, b: Seq<Act>, p: Seq<Act>, i: int, j: int)
+    requires
+        flat_on(b, p),
+        0 <= i <= j <= r.steps.len(),
+    ensures
+        flat_on(b, join(p, run_acts(r, m, i, j))),
+{
+    let ys = run_acts(r, m, i, j);
+    lemma_run_flat(r, m, i, j);
+    reveal(crate::paths_run::all_flat);
+    if p.len() > 0 {
+        let q = p + ys;
+        assert(q.take(b.len() as int) =~= b);
+        assert forall|k: int| b.len() <= k < q.len() implies flat(#[trigger] q[k]) by {
+            if k < p.len() {
+                assert(q[k] == p[k]);
+            } else {
+                assert(q[k] == ys[k - p.len()]);
+            }
+        }
+    }
+}
+
+proof fn lemma_flat_put(b: Seq<Act>, p: Seq<Act>, x: Act)
+    requires
+        flat_on(b, p),
+        flat(x),
+    ensures
+        flat_on(b, put(p, x)),
+{
+    let q = put(p, x);
+    if q != p {
+        assert(q == p.push(moved(p, x)));
+        assert(flat(moved(p, x)));
+        assert(q.take(b.len() as int) =~= b);
+        assert forall|k: int| b.len() <= k < q.len() implies flat(#[trigger] q[k]) by {
+            if k < p.len() {
+                assert(q[k] == p[k]);
+            }
+        }
+    }
+}
+
+proof fn lemma_stops(r: LdRun, tx: bool, o: int, xs: Seq<Act>, n: int)
+    requires
+        0 <= o <= r.steps.len(),
+        0 < n,
+    ensures
+        stop(r, tx, o, xs, n - 1) <= stop(r, tx, o, xs, n),
+{
+    lemma_nth_mono(r.steps, tx, o, marks_in(xs, tx, n - 1), marks_in(xs, tx, n));
+}
+
+/// The weave of flat acts with recovery's steps is `b` with flat acts after it.
+#[verifier::spinoff_prover]
+proof fn lemma_flat_weave(h: Seq<Ev>, cfg: SpecConfig, l: Life, r: LdRun, m: Map<PathId, Addr>, tx: bool, o: int, b: Seq<Act>, xs: Seq<Act>, n: int)
+    requires
+        starts_at(h, r, tx, o, b, xs, m),
+        b.len() > 0,
+        0 <= n <= xs.len(),
+        forall|v: int| 0 <= v < xs.len() ==> flat(#[trigger] xs[v]),
+    ensures
+        flat_on(b, weave(r, m, tx, o, b, xs, n)),
+    decreases n,
+{
+    hide(weave);
+    assert(flat_on(b, b)) by {
+        assert(b.take(b.len() as int) =~= b);
+    }
+    // For the bounds of the steps.
+    lemma_weave_told(h, cfg, l, r, m, tx, o, b, xs, n, arbitrary());
+    reveal_with_fuel(weave, 1);
+    if n <= 0 {
+        lemma_flat_join(r, m, b, b, o, stop(r, tx, o, xs, 0));
+    } else {
+        lemma_weave_told(h, cfg, l, r, m, tx, o, b, xs, n - 1, arbitrary());
+        lemma_flat_weave(h, cfg, l, r, m, tx, o, b, xs, n - 1);
+        let p = weave(r, m, tx, o, b, xs, n - 1);
+        assert(flat(xs[n - 1]));
+        lemma_flat_put(b, p, xs[n - 1]);
+        assert(marks_in(xs, tx, n - 1) <= marks_in(xs, tx, n));
+        lemma_stops(r, tx, o, xs, n);
+        lemma_flat_join(r, m, b, put(p, xs[n - 1]), stop(r, tx, o, xs, n - 1), stop(r, tx, o, xs, n));
+    }
+}
+
+proof fn lemma_flat_woven(h: Seq<Ev>, cfg: SpecConfig, l: Life, e: LdRun, r: LdRun, m: Map<PathId, Addr>, tx: bool, b: Seq<Act>, xs: Seq<Act>)
+    requires
+        quiet_at(h, e, r, m, tx, b, xs),
+    ensures
+        flat_on(b, woven(r, m, tx, e.steps.len() as int, b, xs)),
+{
+    reveal(quiet_at);
+    let (o, n) = (e.steps.len() as int, xs.len() as int);
+    lemma_flat_weave(h, cfg, l, r, m, tx, o, b, xs, n);
+    lemma_weave_told(h, cfg, l, r, m, tx, o, b, xs, n, arbitrary());
+    lemma_flat_join(r, m, b, weave(r, m, tx, o, b, xs, n), stop(r, tx, o, xs, n), r.steps.len() as int);
+}
+
+/// `lemma_wait_is` of the first `n` of the acts `w` after a unit, whose acts before it were `b` (split for the rlimit).
+#[verifier::spinoff_prover]
+proof fn lemma_wait_flat(h: Seq<Ev>, cfg: SpecConfig, l: Life, b: Seq<Act>, w: Seq<Act>, q: SpecConn, m: Map<PathId, Addr>, n: int, p: PathId, now: u64)
+    requires
+        flat_on(b, w),
+        rtt_as(h, cfg, l, b, q.ld.now_state(), m),
+        b.len() <= n <= w.len(),
+        q.rs == Some(q.ld.now_state().v),
+        q.v_peer_mad_spec() == their_mad(tls(h, cfg, l, w.take(n)).1),
+        m.contains_key(p),
+        m.contains_key(q.paths.paths.active_spec()),
+        m[q.paths.paths.active_spec()] == current_path(h, cfg, l, w.take(n)),
+    ensures
+        waits_until(h, cfg, l, w.take(n), now, m[p]) == now + 3 * conn_chal_pto(q, p),
+{
+    hide(current_path);
+    hide(waits_until);
+    hide(tls);
+    let a = w.take(n);
+    let t = a.skip(b.len() as int);
+    assert(a =~= b + t) by {
+        assert(a.take(b.len() as int) =~= w.take(b.len() as int));
+    }
+    assert forall|k: int| 0 <= k < t.len() implies !(#[trigger] t[k] is Opened) && !(t[k] is Dropped) by {
+        assert(t[k] == w[b.len() + k]);
+        assert(flat(w[b.len() + k]));
+    }
+    lemma_wait_is(h, cfg, l, b, t, q, m, p, now);
+}
+
+/// The walk's facts of such a unit: its acts are flat, and the view before it has the acts' round trips.
+#[verifier::spinoff_prover]
+proof fn lemma_unit_flat(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<SpecServer>, units: Seq<Unit>, i: int, c: ConnId)
+    requires
+        server_ok_run(h, cfg, run, units),
+        0 <= i < units.len(),
+        led_of(run, units, i).0.who.contains_key(c),
+        open_led(run, units, i + 1, c),
+        !hears(run[i], units[i], run[i + 1], c),
+        rtts_at(h, cfg, ls, run, units, i, c),
+    ensures
+        ({
+            let j = led_of(run, units, i).0.who[c];
+            &&& flat_on(whole_of(run, units, i)[j], whole_of(run, units, i + 1)[j])
+            &&& rtt_as(h, cfg, ls[j], whole_of(run, units, i)[j], run[i].slots[c].q.h3s.conn.ld.now_state(), run[i].slots[c].addrs)
+        }),
+{
+    hide(server_ok_run);
+    hide(woven);
+    let xs = lemma_quiet_facts(h, cfg, run, units, i, c);
+    let j = led_of(run, units, i).0.who[c];
+    let (e, r, m) = (run[i].slots[c].q.h3s.conn.ld, run[i + 1].slots[c].q.h3s.conn.ld, run[i + 1].slots[c].addrs);
+    let b = whole_of(run, units, i)[j];
+    lemma_flat_woven(h, cfg, ls[j], e, r, m, units[i] is Transmit, b, xs);
+    reveal(rtts_at);
+}
+
+/// After a unit that hears no datagram (a send, a timer), at each place among the acts it appended: a challenge on path `p` is waited
+/// for, by the statement, as long as the connection of the view before would wait for it, if it is on the path where the acts have it.
+#[verifier::spinoff_prover]
+pub proof fn lemma_wait_unit(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<SpecServer>, units: Seq<Unit>, i: int, c: ConnId, n: int, p: PathId, now: u64)
+    requires
+        server_ok_run(h, cfg, run, units),
+        0 <= i < units.len(),
+        led_of(run, units, i).0.who.contains_key(c),
+        open_led(run, units, i + 1, c),
+        !hears(run[i], units[i], run[i + 1], c),
+        rtts_at(h, cfg, ls, run, units, i, c),
+        ({
+            let j = led_of(run, units, i).0.who[c];
+            let (a, q, m) = (whole_of(run, units, i + 1)[j].take(n), run[i].slots[c].q.h3s.conn, run[i].slots[c].addrs);
+            &&& whole_of(run, units, i)[j].len() <= n <= whole_of(run, units, i + 1)[j].len()
+            &&& q.rs == Some(q.ld.now_state().v)
+            &&& q.v_peer_mad_spec() == their_mad(tls(h, cfg, ls[j], a).1)
+            &&& m.contains_key(p)
+            &&& m.contains_key(q.paths.paths.active_spec())
+            &&& m[q.paths.paths.active_spec()] == current_path(h, cfg, ls[j], a)
+        }),
+    ensures
+        ({
+            let j = led_of(run, units, i).0.who[c];
+            let (a, q, m) = (whole_of(run, units, i + 1)[j].take(n), run[i].slots[c].q.h3s.conn, run[i].slots[c].addrs);
+            waits_until(h, cfg, ls[j], a, now, m[p]) == now + 3 * conn_chal_pto(q, p)
+        }),
+{
+    hide(server_ok_run);
+    lemma_unit_flat(h, cfg, ls, run, units, i, c);
+    let j = led_of(run, units, i).0.who[c];
+    lemma_wait_flat(h, cfg, ls[j], whole_of(run, units, i)[j], whole_of(run, units, i + 1)[j], run[i].slots[c].q.h3s.conn, run[i].slots[c].addrs, n, p, now);
+}
+
+} // verus!

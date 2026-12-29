@@ -461,7 +461,7 @@ proof fn lemma_step_flat(a: LdState, act: LdAct, b: LdState, m: Map<PathId, Addr
 }
 
 /// `p` is `b` with acts that leave the round trip as `q` does after `b`.
-spec fn told_of(h: Seq<Ev>, cfg: SpecConfig, l: Life, p: Seq<Act>, b: Seq<Act>, q: Seq<Act>, to: Addr) -> bool {
+pub closed spec fn told_of(h: Seq<Ev>, cfg: SpecConfig, l: Life, p: Seq<Act>, b: Seq<Act>, q: Seq<Act>, to: Addr) -> bool {
     &&& p.len() >= b.len()
     &&& rtt(h, cfg, l, p, to) == rtt(h, cfg, l, b + q, to)
     &&& unopened(p, b.len() as int)
@@ -525,7 +525,7 @@ proof fn lemma_told_add(h: Seq<Ev>, cfg: SpecConfig, l: Life, p: Seq<Act>, b: Se
 
 /// The weave of a quiet unit's acts, all of them flat: the round trips are those of the steps' acts alone.
 #[verifier::spinoff_prover]
-proof fn lemma_weave_told(h: Seq<Ev>, cfg: SpecConfig, l: Life, r: LdRun, m: Map<PathId, Addr>, tx: bool, o: int, b: Seq<Act>, xs: Seq<Act>, n: int, to: Addr)
+pub proof fn lemma_weave_told(h: Seq<Ev>, cfg: SpecConfig, l: Life, r: LdRun, m: Map<PathId, Addr>, tx: bool, o: int, b: Seq<Act>, xs: Seq<Act>, n: int, to: Addr)
     requires
         starts_at(h, r, tx, o, b, xs, m),
         b.len() > 0,
