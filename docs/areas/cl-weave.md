@@ -31,9 +31,17 @@ the connection gives one packet opened at most behind the woven front (`lemma_ac
 
 ## Left
 
-- `order_left`'s `Tick` arm (`went_silent`).
+- `order_left`'s `Tick` arm (`went_silent`), two grounds now: the datagram that closed and also reset (docs/areas/cl-resent2.md), and
+  packet numbers used up.
 - Copies to merge: `home_end::lemma_heard_shut` is `ending_home::lemma_woven_shut` with `tx` false; `home_end`'s front lemmas are
   `ending_heard`'s private ones with more in their ensures.
+
+## Retiring IDs is no excuse of a silent end
+
+`went_silent` lost `told_retire`: of the `Tick` arm it excused every clock read after a packet that retires IDs, whether or not the
+connection ended. Such a packet ends a connection only when it has a second path (`conn_stranded`), and a client that stays gives it one
+(`gone_home::lemma_one_path`). So `shut_why::gone_for` says at which view the retiring ended it (`went_at`), and `shut_ticks::lemma_view_gone`
+refutes that view. No statement got weaker: an excuse narrowed. The ruling asked for in docs/areas/cl-quits.md is not needed.
 
 ## phase-srv-int
 

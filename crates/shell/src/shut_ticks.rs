@@ -4,7 +4,7 @@
 #![allow(unused_imports)]
 use vstd::prelude::*;
 
-use crate::blind_gone::{lemma_blind_closed, lemma_blind_works, lemma_retire_blind};
+use crate::blind_gone::{lemma_blind_closed, lemma_blind_works};
 use crate::blind_rest::{alike, lemma_cut, lemma_known};
 use crate::exact::*;
 use crate::gone::*;
@@ -76,11 +76,11 @@ pub open spec fn token_ended(h: Seq<Ev>, a: Seq<Act>, at: int) -> bool {
         } && ev_data(h[n]).len() >= 16 && ev_data(h[n]).subrange(ev_data(h[n]).len() - 16, ev_data(h[n]).len() as int) == reset_token)
 }
 
-/// The connection may have ended with nothing said of it: the last packet told us to retire the client's connection IDs, a datagram that closed
-/// it also reset it (`token_ended`), or a space has no number left.
+/// The connection may have ended with nothing said of it: a datagram that closed it also reset it (`token_ended`), or a space has no number left.
+/// Retiring IDs is not one of these: it ends only a connection with a second path, which a client that stays does not give it
+/// (`gone_home::lemma_one_path`).
 #[verifier::opaque]
 pub open spec fn went_silent(h: Seq<Ev>, a: Seq<Act>, at: int) -> bool {
-    ||| told_retire(a)
     ||| token_ended(h, a, at)
     ||| exists|k: PacketKind| #[trigger] count_of(pkts(h, a), k) >= spent_count(k)
 }
@@ -761,9 +761,6 @@ proof fn lemma_silent_fine(h: Seq<Ev>, cfg: SpecConfig, l: Life, m: Life, a: Seq
     lemma_blind(h, a);
     lemma_blind(h, b);
     reveal(went_silent);
-    if told_retire(a) {
-        lemma_retire_blind(a, b);
-    }
     if token_ended(h, a, at) {
         assert(token_ended(h, b, at)) by {
             let (n, i) = choose|n: int, i: int| #![trigger h[n], frames_in(h, a)[i]]
@@ -788,24 +785,14 @@ proof fn lemma_logs_silent(h: Seq<Ev>, a: Seq<Act>, at: int, c: quic::api_spec::
     requires
         logs_as(h, a, c),
         0 <= at <= h.len(),
-        crate::shut_why::retired_last(c) || quic::api_spec::numbered::spent_all(c.out_log),
+        quic::api_spec::numbered::spent_all(c.out_log),
     ensures
         went_silent(h, a, at),
 {
     reveal(went_silent);
-    if crate::shut_why::retired_last(c) {
-        reveal(logs_as);
-        let rx = c.rx_log;
-        let n = lemma_last_took(h, a, rx);
-        let i = choose|i: int| 0 <= i < rx.last().p.frames.len() && quic::conn::retires(#[trigger] rx.last().p.frames[i]);
-        assert(a[n]->Opened_p.frames[i] is NewConnectionId);
-        assert(retires_at(a, n));
-        assert(told_retire(a));
-    } else {
-        reveal(logs_as);
-        quic::api_spec::conn_vocab::unfold::lemma_unfold_v_out_log(c);
-        lemma_spent_acts(h, a, c.out_log);
-    }
+    reveal(logs_as);
+    quic::api_spec::conn_vocab::unfold::lemma_unfold_v_out_log(c);
+    lemma_spent_acts(h, a, c.out_log);
 }
 
 // =====================================================================================================================
@@ -904,7 +891,7 @@ proof fn lemma_view_logs(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, unit
         !(run[m].slots[c].q.h3s.conn.v_phase_spec() is Open),
         ({
             let v = run[m].slots[c].q.h3s.conn;
-            ||| m == k && (closed_sent(v) || crate::shut_why::retired_last(v) || quic::api_spec::numbered::spent_all(v.out_log)
+            ||| m == k && (closed_sent(v) || quic::api_spec::numbered::spent_all(v.out_log)
                 || was_reset(led_of(run, units, m).0.ls[j].acts))
             ||| peer_end(v)
         }),
@@ -1152,7 +1139,7 @@ proof fn lemma_view_gone(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, unit
         led_of(run, units, k).0.who[c] == j,
         run[k].slots.contains_key(c),
         no_more(run[k].slots[c].q),
-        !closed_sent(run[k].slots[c].q.h3s.conn) && !peer_end(run[k].slots[c].q.h3s.conn) && !crate::shut_why::retired_last(run[k].slots[c].q.h3s.conn),
+        !closed_sent(run[k].slots[c].q.h3s.conn) && !peer_end(run[k].slots[c].q.h3s.conn),
         !quic::api_spec::numbered::spent_all(run[k].slots[c].q.h3s.conn.out_log),
     ensures
         tick_fine(h, cfg, ms[j], whole_of(run, units, k)[j], run[k].hist.len() as int),
@@ -1171,6 +1158,11 @@ proof fn lemma_view_gone(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, unit
     }
     let m = choose|m: int| 0 <= m <= k && #[trigger] went_at(run, units, m, k, c);
     reveal(went_at);
+    // a client that stays gave the connection one path, so retiring IDs did not end it (RFC 9000 §5.1.2)
+    lemma_who_back(h, cfg, run, units, m, k, c);
+    lemma_stayed_there(h, cfg, run, units, ls, ms, m, j, x);
+    crate::gone_home::lemma_one_path(h, cfg, run, units, m, c, x);
+    assert(!crate::gone::retire_end(run[m].slots[c].q.h3s.conn));
     let p = run[m].slots[c].q.h3s.conn.v_phase_spec();
     if m < k && p is Closing {
         lemma_went_closing(h, cfg, run, units, ls, ms, m, k, c, j, x);
@@ -1212,7 +1204,7 @@ proof fn lemma_view_fine(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, unit
     lemma_state(h, cfg, run, units, ls, k, c);
     if v.v_phase_spec() is Closing {
         lemma_view_reason(h, cfg, run, units, ls, ms, k, k, c, j, x);
-    } else if closed_sent(v) || peer_end(v) || crate::shut_why::retired_last(v) || quic::api_spec::numbered::spent_all(v.out_log) {
+    } else if closed_sent(v) || peer_end(v) || quic::api_spec::numbered::spent_all(v.out_log) {
         lemma_view_logs(h, cfg, run, units, ls, ms, k, k, c, j, x);
     } else {
         lemma_view_gone(h, cfg, run, units, ls, ms, k, c, j, x);
