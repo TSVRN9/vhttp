@@ -350,3 +350,8 @@ phase-cl-recpaths3: phase-cl-recpaths-joint bf38ed259 and phase-cl-recpaths5 cc5
 | `open_carried`: a datagram on a new path (the walk has `no_path`); a pump of a slot not known sound (above) | `rtts_step`, `paths_all` | recpaths3 |
 | `dg_left`: no answer lost, the earlier packets keep `current_path`, `road_view`'s failed arm | `rtts_step` | recpaths3 |
 | `cut_seen`'s `app_closing` conjunct | `gone_paths_took` | recpaths5 |
+
+Checked at 9be4cc40b (session cl-lastviews): the changed modules and their direct users at seed 0, the changed ones at seeds 1-4 (rlimit 4), `cargo test`,
+textgate. Failing gates, the same on 17124acb7: check-quotes (`ld_heard.rs:484`), rfc-quantity (`paths_unit::Dg::first`), proof-callers (over MAX_UNCALLED,
+same uncalled names), carryovers (roadmap cell). Not run: phase-srv-int is not merged (115 commits ahead, conflicts in cids.rs and gone_*.rs), no crate whole,
+no ct-check (no exec code changed), no requirements ratchet (shallow clone).
