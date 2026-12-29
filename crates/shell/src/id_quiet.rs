@@ -172,4 +172,20 @@ pub proof fn lemma_unwanted(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq
     }
 }
 
+/// With no redraw armed a connection owes no ID, by the history.
+pub proof fn lemma_id_quiet(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<SpecServer>, units: Seq<Unit>, k: int, c: ConnId, x: Addr)
+    requires
+        sent_all(h, cfg, ls, run, units, k, c, x),
+        run[k].slots.contains_key(c),
+        run[k].slots[c].q.h3s.conn.redraw_at == u64::MAX,
+        run[k].slots[c].q.h3s.conn.now < u64::MAX - quic::cid::REDRAW_WAIT,
+    ensures
+        !owes_id(h, cfg, ls[led_of(run, units, k).0.who[c]], whole_of(run, units, k)[led_of(run, units, k).0.who[c]]),
+{
+    assert(run_ok(h, cfg, run, units) && run.len() == units.len() + 1);
+    crate::redrawn::lemma_armed(h, cfg, run, units, k, c);
+    reveal(quic::api_spec::conn_paths::v_armed);
+    lemma_unwanted(h, cfg, ls, run, units, k, c, x);
+}
+
 } // verus!

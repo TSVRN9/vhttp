@@ -1691,7 +1691,8 @@ impl Connection {
         let ghost e0 = error;
         self.on_arrived_b(path, datagram_len, packets, error, now, rand, Tracked(bud));
         let ghost m = *self;
-        self.arm_redraw();
+        let now = self.now;
+        self.arm_redraw(now);
         proof {
             let cx = RxCx { path, packets: pv, now: self.now, tp: old(self).peer_ack_tp_spec(), len: datagram_len as nat, rand: rand@ };
             Connection::lemma_armed(*old(self), m, *self, cx, crate::protect::error_view(e0), packets_frames(pv));
@@ -1746,14 +1747,15 @@ impl Connection {
         }
     }
 
-    /// An ID still short is drawn again at once (`next_timeout`): a draw of this datagram's was refused, or it made none.
-    pub(super) fn arm_redraw(&mut self)
+    /// An ID still short is drawn again at `at` (`next_timeout`): a draw was refused, or the call made none.
+    pub(super) fn arm_redraw(&mut self, at: u64)
         requires
             old(self).wf(),
         ensures
             *final(self) == (Connection { redraw_at: final(self).redraw_at, ..*old(self) }),
             final(self).phase_spec() is Open && crate::api_spec::conn_paths::v_wants_id(final(self).view_spec())
-                ==> final(self).redraw_at == final(self).now,
+                ==> final(self).redraw_at == at,
+            final(self).redraw_at == at || final(self).redraw_at == old(self).redraw_at,
     {
         if !matches!(self.lc.phase(), Phase::Open) || !self.complete {
             return;
@@ -1764,7 +1766,7 @@ impl Connection {
         };
         let n = self.local_cids.active_len() as u64;
         if n < limit && n < crate::cid::ISSUE_CAP_ACTIVE && self.local_cids.ever_len() < crate::cid::ISSUE_CAP_LIFETIME {
-            self.redraw_at = self.now;
+            self.redraw_at = at;
         }
     }
 

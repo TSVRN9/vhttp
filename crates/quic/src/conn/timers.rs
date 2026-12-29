@@ -973,7 +973,7 @@ impl Connection {
             s5.lc == s2.lc || s5.lc.phase_spec() is Closed,
             pto0 == s2.pto_spec(),
             forall|q: PathId| #[trigger] s5.paths.has(q) && timed(s5.paths.path(q)) ==> t < expiry(s5.paths.path(q), pto0),
-            self.redraw_at == u64::MAX,
+            self.redraw_at == u64::MAX || self.redraw_at > t,
         ensures
             self.timers_later(t),
     {
@@ -2674,7 +2674,7 @@ impl Connection {
         ensures
             final(bud).asked() <= old(bud).asked() + 6 * crate::avl::node_bytes::<crate::sent::SentRecord>() + 32 + 2 * crate::ask::m_cid(),
             Self::on_timeout_ensures(*old(self), *final(self), now, rand),
-            final(self).phase_spec() is Open ==> crate::api_spec::conn_paths::v_short_refused(old(self).view_spec(), final(self).view_spec(), rand@),
+            crate::api_spec::conn_paths::v_armed(final(self).view_spec()),
             old(bud).n() - final(bud).n() <= c_timeout(),
             Connection::rs_kept(*old(self), *final(self)),
             conn_rec_kept(old(self).view_spec(), final(self).view_spec()),
@@ -2745,6 +2745,7 @@ impl Connection {
         requires
             old(self).wf(),
             old(self).lc.phase_spec() is Open,
+            old(self).now == t,
             old(bud).n() >= c_timeout_rs() + c_issue_cids(),
             Connection::moved_paths(s2, *old(self)) || *old(self) == s2,
             old(self).frames_kept(s2),
@@ -2770,7 +2771,7 @@ impl Connection {
             final(self).rs.view().burst_sent == if crate::api_spec::ld_out::ran_out(final(self).rs.ld(), old(self).rs.ld().steps.len() as int) { 0 } else { old(self).rs.view().burst_sent },
             pto_ran(old(self).rs.view(), final(self).rs.view(), final(self).ld_env(), t),
             // N9: the CIDs issued are `rand`'s.
-            crate::api_spec::conn_paths::v_short_refused(old(self).view_spec(), final(self).view_spec(), rand@),
+            crate::api_spec::conn_paths::v_armed(final(self).view_spec()),
             Connection::n9_from(*old(self), *final(self), rand@),
             crate::cid::ids_stay(old(self).local_cids, final(self).local_cids),
             crate::api_spec::conn_marks::local_marks(old(self).local_cids, final(self).local_cids),
@@ -2782,6 +2783,8 @@ impl Connection {
         let ghost s3 = *self;
         self.issue_cids(rand, Tracked(bud));
         proof {
+            reveal(crate::api_spec::conn_paths::v_armed);
+            assert(self.now == t);
             reveal(Connection::moved_cids);
             reveal(Connection::moved_open);
             Connection::lemma_rs_kept_trans(s5, s3, *self);
@@ -2978,7 +2981,7 @@ impl Connection {
             crate::api_spec::path_heard::paths_step(old(self).paths, final(self).paths, crate::api_spec::path_heard::PathWhy::Timer(old(self).pto_spec()), final(self).now, Seq::empty()),
             final(self).paths.ids() == old(self).paths.ids(),
             // N9: the CIDs issued are `rand`'s.
-            final(self).phase_spec() is Open ==> crate::api_spec::conn_paths::v_short_refused(old(self).view_spec(), final(self).view_spec(), rand@),
+            crate::api_spec::conn_paths::v_armed(final(self).view_spec()),
             Connection::n9_from(*old(self), *final(self), rand@),
             crate::cid::ids_stay(old(self).local_cids, final(self).local_cids),
             crate::api_spec::conn_marks::local_marks(old(self).local_cids, final(self).local_cids),
@@ -3002,6 +3005,8 @@ impl Connection {
             }
         }
         proof {
+            reveal(crate::api_spec::conn_paths::v_armed);
+            crate::api_spec::conn_vocab::unfold::lemma_unfold_v_phase_spec(self.view_spec());
             Connection::lemma_timeout_pns(o, *self, now);
             if !(s5.phase_spec() is Open) {
                 crate::cid::lemma_stay_same(o.local_cids, s5.local_cids);
@@ -3049,7 +3054,7 @@ impl Connection {
             crate::api_spec::path_heard::paths_step(old(self).paths, final(self).paths, crate::api_spec::path_heard::PathWhy::Timer(old(self).pto_spec()), final(self).now, Seq::empty()),
             final(self).paths.ids() == old(self).paths.ids(),
             // N9: the CIDs issued are `rand`'s.
-            crate::api_spec::conn_paths::v_short_refused(old(self).view_spec(), final(self).view_spec(), rand@),
+            crate::api_spec::conn_paths::v_armed(final(self).view_spec()),
             Connection::n9_from(*old(self), *final(self), rand@),
             crate::cid::ids_stay(old(self).local_cids, final(self).local_cids),
             crate::api_spec::conn_marks::local_marks(old(self).local_cids, final(self).local_cids),
@@ -3062,6 +3067,9 @@ impl Connection {
         let ghost s1 = *self;
         self.issue_cids(rand, Tracked(bud));
         proof {
+            reveal(crate::api_spec::conn_paths::v_armed);
+            crate::api_spec::conn_vocab::unfold::lemma_unfold_v_phase_spec(s1.view_spec());
+            crate::api_spec::conn_vocab::unfold::lemma_unfold_v_phase_spec(self.view_spec());
             reveal(Connection::moved_cids);
             reveal(Connection::moved_timeout);
             Connection::lemma_rs_kept_trans(o, s1, *self);
@@ -3118,7 +3126,7 @@ impl Connection {
             crate::api_spec::path_heard::paths_step(old(self).paths, final(self).paths, crate::api_spec::path_heard::PathWhy::Timer(old(self).pto_spec()), final(self).now, Seq::empty()),
             final(self).paths.ids() == old(self).paths.ids(),
             // N9: the CIDs issued are `rand`'s.
-            final(self).phase_spec() is Open ==> crate::api_spec::conn_paths::v_short_refused(old(self).view_spec(), final(self).view_spec(), rand@),
+            crate::api_spec::conn_paths::v_armed(final(self).view_spec()),
             Connection::n9_from(*old(self), *final(self), rand@),
             crate::cid::ids_stay(old(self).local_cids, final(self).local_cids),
             crate::api_spec::conn_marks::local_marks(old(self).local_cids, final(self).local_cids),

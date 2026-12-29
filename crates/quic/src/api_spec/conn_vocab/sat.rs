@@ -2707,7 +2707,6 @@ proof fn lemma_sat_open_at(z: SpecConn, tp_peer: TransportParams)
     ensures
         conn_sat_open_at(z, tp_peer),
 {
-    crate::cid::lemma_refused_repeated(z.cids.local_cids, sat_rand());
     crate::conn::lemma_judged_empty(z, z, 1, 0, None);
     crate::rfc_conn::lemma_lawful_none(z, z);
     crate::api_spec::path_by::lemma_by_self(z.paths.paths, 1, ISet::empty());
@@ -2876,7 +2875,6 @@ proof fn lemma_sat_open_done_h3(w: SatOpen, p: SatOpenParts)
         conn_step_on_handshake_complete(w.zy, w.zo, sat_h3(), 0, sat_rand()),
 {
     hide(crate::conn::conn_ld_completed);
-    crate::cid::lemma_refused_repeated(w.zo.cids.local_cids, sat_rand());
     reveal(crate::api_spec::conn_paths::v_armed);
     lemma_sat_unheard(w.zo);
     lemma_sat_only_path0(w.zp);
@@ -2915,7 +2913,6 @@ proof fn lemma_sat_open_done_h2(w: SatOpen, p: SatOpenParts)
     ensures
         conn_step_on_handshake_complete(w.zq, w.zx, sat_h2(), 0, sat_rand()),
 {
-    crate::cid::lemma_refused_repeated(w.zx.cids.local_cids, sat_rand());
     reveal(crate::api_spec::conn_paths::v_armed);
     lemma_sat_only_path0(w.zp);
     lemma_sat_open_h2_rec(w, p);

@@ -45,6 +45,9 @@ pub const LOCAL_CID_LEN: usize = 8;
 pub const ISSUE_CAP_ACTIVE: u64 = 4;
 
 // Lifetime cap on CIDs issued (§5.1.1 MAY).
+/// How long after a draw that repeated an ID before the next (µs): the timer's own granularity (RFC 9002 §6.1.2).
+pub const REDRAW_WAIT: u64 = 1_000;
+
 pub const ISSUE_CAP_LIFETIME: usize = 16;
 
 /// The highest local `active_connection_id_limit` that `local_tp_ok` allows.
@@ -211,54 +214,6 @@ pub open spec fn room_for_id(l: LocalCids, limit: u64) -> bool {
 pub open spec fn draw_refused(l: LocalCids, rand: Seq<u8>, n: int) -> bool {
     exists|j: int| 0 <= j < n && (ever_has_cid(l.ever_spec(), #[trigger] rand.subrange(24 * j, 24 * j + 8))
         || ever_has_token(l.ever_spec(), rfc_reset_token(l.reset_key_spec(), rand.subrange(24 * j, 24 * j + 8))))
-}
-
-/// Draw `j` of `rand` holds the ID numbered `e`, or one with its reset token.
-pub open spec fn draw_clashes(l: LocalCids, rand: Seq<u8>, j: int, e: int) -> bool {
-    l.ever_spec()[e].0@ == rand.subrange(24 * j, 24 * j + 8)
-        || l.ever_spec()[e].1@ == rfc_reset_token(l.reset_key_spec(), rand.subrange(24 * j, 24 * j + 8))
-}
-
-/// One of `rand`'s four draws clashed with an ID issued before the first `m`, or with another draw of `rand`: a real repeat,
-/// not the ID that a draw itself became.
-pub open spec fn draw_repeated(l: LocalCids, m: int, rand: Seq<u8>) -> bool {
-    exists|j: int, e: int| 0 <= j < 4 && 0 <= e < l.ever_spec().len() && #[trigger] draw_clashes(l, rand, j, e) && (e < m
-        || exists|c: int| 0 <= c < 4 && c != j && l.ever_spec()[e].0@ == #[trigger] rand.subrange(24 * c, 24 * c + 8))
-}
-
-/// A draw refused before any was issued is a repeat.
-pub proof fn lemma_refused_repeated(l: LocalCids, rand: Seq<u8>)
-    requires
-        draw_refused(l, rand, 4),
-    ensures
-        draw_repeated(l, l.ever_spec().len() as int, rand),
-{
-    let j = choose|j: int| 0 <= j < 4 && (ever_has_cid(l.ever_spec(), #[trigger] rand.subrange(24 * j, 24 * j + 8))
-        || ever_has_token(l.ever_spec(), rfc_reset_token(l.reset_key_spec(), rand.subrange(24 * j, 24 * j + 8))));
-    let c = rand.subrange(24 * j, 24 * j + 8);
-    let v = l.ever_spec();
-    let e = if ever_has_cid(v, c) {
-        choose|e: int| 0 <= e < v.len() && (#[trigger] v[e]).0@ == c
-    } else {
-        choose|e: int| 0 <= e < v.len() && (#[trigger] v[e]).1@ == rfc_reset_token(l.reset_key_spec(), c)
-    };
-    assert(draw_clashes(l, rand, j, e));
-}
-
-/// A repeat stands once one more ID is issued.
-pub proof fn lemma_repeated_on(l: LocalCids, l2: LocalCids, m: int, rand: Seq<u8>)
-    requires
-        draw_repeated(l, m, rand),
-        l2.reset_key_spec() == l.reset_key_spec(),
-        l2.ever_spec().len() == l.ever_spec().len() + 1,
-        l2.ever_spec().drop_last() == l.ever_spec(),
-    ensures
-        draw_repeated(l2, m, rand),
-{
-    let (j, e) = choose|j: int, e: int| 0 <= j < 4 && 0 <= e < l.ever_spec().len() && #[trigger] draw_clashes(l, rand, j, e) && (e < m
-        || exists|c: int| 0 <= c < 4 && c != j && l.ever_spec()[e].0@ == #[trigger] rand.subrange(24 * c, 24 * c + 8));
-    assert(l2.ever_spec()[e] == l2.ever_spec().drop_last()[e]);
-    assert(draw_clashes(l2, rand, j, e));
 }
 
 /// Every reset token of `v` is the one its CID has under the static key `key`. Opaque (rlimit): the

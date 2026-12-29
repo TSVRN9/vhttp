@@ -614,7 +614,7 @@ pub open spec fn conn_step_on_datagram(
     // N9 (SCT-R10): the CIDs issued grow by the op's draws only (conn/cid_log.rs).
     &&& conn_issued_by(old, new, rand_cids(rand))
     // RFC 9000 §5.1.1: an ID still short is drawn again at once, or a draw for it was a repeat.
-    &&& new.v_phase_spec() is Open && crate::api_spec::conn_paths::v_wants_id(new) ==> new.redraw_at == new.now || packets.len() == 0 && new.redraw_at == old.redraw_at && new.cids == old.cids && new.rx_log == old.rx_log && crate::api_spec::conn_paths::v_wants_id(old)
+    &&& new.v_phase_spec() is Open && crate::api_spec::conn_paths::v_wants_id(new) ==> new.redraw_at == new.now || packets.len() == 0 && new.redraw_at == old.redraw_at && new.cids == old.cids && crate::api_spec::conn_paths::v_wants_id(old)
 }
 
 /// `on_handshake_complete` writes none of these (tools/sc_conn_view.py, from its body; ConnApi's fill proves it).
@@ -690,7 +690,6 @@ pub open spec fn conn_step_on_handshake_complete(
     // N9 (SCT-R10): the CIDs issued grow by the op's draws only (conn/cid_log.rs).
     &&& conn_issued_by(old, new, rand_cids(rand))
     // RFC 9000 §5.1.1: an ID still short is drawn again at once, or a draw for it was a repeat.
-    &&& !old.live.complete && new.v_phase_spec() is Open ==> crate::api_spec::conn_paths::v_short_refused(old, new, rand)
     &&& !old.live.complete && new.v_phase_spec() is Open && crate::api_spec::conn_paths::v_wants_id(new) ==> new.redraw_at == new.now
     &&& crate::api_spec::conn_paths::v_armed_kept(old, new)
 }
@@ -866,7 +865,7 @@ pub open spec fn conn_step_on_timeout(old: SpecConn, new: SpecConn, now: u64, ra
     // N9 (SCT-R10): the CIDs issued grow by the op's draws only (conn/cid_log.rs).
     &&& conn_issued_by(old, new, rand_cids(rand))
     // RFC 9000 §5.1.1: an ID still short is drawn again at once, or a draw for it was a repeat.
-    &&& new.v_phase_spec() is Open ==> crate::api_spec::conn_paths::v_short_refused(old, new, rand)
+    &&& crate::api_spec::conn_paths::v_armed_kept(old, new)
 }
 
 /// `on_tls_alert` writes none of these (tools/sc_conn_view.py, from its body; ConnApi's fill proves it).

@@ -544,9 +544,9 @@ impl Connection {
             old(bud).n() - final(bud).n() <= c_issue_cids(),
             // The frame (G2).
             Connection::moved_cids(*old(self), *final(self)),
-            final(self).redraw_at == u64::MAX,
-            // RFC 9000 §5.1.1: an ID still short was refused as a repeat.
-            crate::api_spec::conn_paths::v_short_refused(old(self).view_spec(), final(self).view_spec(), rand@),
+            // RFC 9000 §5.1.1: an ID still short is drawn again after a wait, so draws that keep repeating cost one call a wait.
+            crate::api_spec::conn_paths::v_armed(final(self).view_spec()),
+            final(self).redraw_at == u64::MAX || final(self).redraw_at > final(self).now,
             // CONN-IF (G1): no stream state moves.
             final(self).streams == old(self).streams,
             final(self).events == old(self).events,
@@ -575,11 +575,15 @@ impl Connection {
         // This is the draw an armed redraw waited for.
         self.redraw_at = u64::MAX;
         if !self.complete {
+            proof { reveal(crate::api_spec::conn_paths::v_armed); }
             return;
         }
         let limit = match &self.peer_tp {
             Some(t) => t.active_connection_id_limit,
-            None => return,
+            None => {
+                proof { reveal(crate::api_spec::conn_paths::v_armed); }
+                return;
+            },
         };
         // The shell draws these CID ranges fresh against the route table before the call (SCT-R10, shell's
         // units_g::draw), so the table never refuses one (shell's theorem::route_chain).
@@ -607,9 +611,6 @@ impl Connection {
                 old(bud).n() - bud.n() <= i * (1 + crate::cid::c_lc_issue()),
                 self.complete,
                 self.peer_tp matches Some(t) && t.active_connection_id_limit == limit,
-                // Each draw so far was issued, or was a repeat, or there was no room.
-                !crate::cid::room_for_id(self.local_cids, limit) || self.local_cids.active_spec().len() >= old(self).local_cids.active_spec().len() + i
-                    || crate::cid::draw_repeated(self.local_cids, old(self).local_cids.ever_spec().len() as int, rand@),
             decreases 4 - i,
         {
             proof { lemma_walk_step(i as nat, 4, 1 + crate::cid::c_lc_issue()); }
@@ -624,9 +625,6 @@ impl Connection {
             if self.local_cids.issue(s, limit, Tracked(bud)) {
                 proof {
                     let m0 = old(self).local_cids.ever_spec().len() as int;
-                    if crate::cid::draw_repeated(lc0, m0, rand@) {
-                        crate::cid::lemma_repeated_on(lc0, self.local_cids, m0, rand@);
-                    }
                     assert forall|k: int| m0 <= k < self.local_cids.ever_spec().len() implies exists|c: int|
                         0 <= c < i + 1 && (#[trigger] self.local_cids.ever_spec()[k]).0@ == #[trigger] rand@.subrange(24 * c, 24 * c + 8) by {
                         if k < lc0.ever_spec().len() {
@@ -659,25 +657,19 @@ impl Connection {
                         self.ids@.odcid, g0, self.issued_g@, self.cid_updates@.last());
                 }
             }
-            proof {
-                // nothing issued, though there is room: the draw held an ID issued before, or its token
-                let m0 = old(self).local_cids.ever_spec().len() as int;
-                if self.local_cids == lc0 && crate::cid::room_for_id(self.local_cids, limit) {
-                    let ev = self.local_cids.ever_spec();
-                    let cd = rand@.subrange(24 * i as int, 24 * i as int + 8);
-                    assert(s@.subrange(0, 8) =~= cd);
-                    let e = if crate::cid::ever_has_cid(ev, cd) {
-                        choose|e: int| 0 <= e < ev.len() && (#[trigger] ev[e]).0@ == cd
-                    } else {
-                        choose|e: int| 0 <= e < ev.len() && (#[trigger] ev[e]).1@ == crate::stateless::rfc_reset_token(self.local_cids.reset_key_spec(), cd)
-                    };
-                    assert(crate::cid::draw_clashes(self.local_cids, rand@, i as int, e));
-                    assert(crate::cid::draw_repeated(self.local_cids, m0, rand@));
-                }
-            }
             i += 1;
         }
         proof { lemma_walk_end(i as nat, 4, 1 + crate::cid::c_lc_issue()); }
+        let at = if self.now < u64::MAX - crate::cid::REDRAW_WAIT {
+            self.now + crate::cid::REDRAW_WAIT
+        } else {
+            u64::MAX
+        };
+        self.arm_redraw(at);
+        proof {
+            reveal(crate::api_spec::conn_paths::v_armed);
+            crate::api_spec::conn_vocab::unfold::lemma_unfold_v_phase_spec(self.view_spec());
+        }
     }
 }
 
@@ -843,7 +835,7 @@ impl Connection {
             // The frame (G2): every field ConnApi's frame names is unchanged.
             frame_on_handshake_complete(old(self).view_spec(), final(self).view_spec()),
             Self::on_handshake_complete_ensures_b(*old(self), *final(self), alpn, now, rand),
-            !old(self).view_spec().live.complete && final(self).phase_spec() is Open ==> crate::api_spec::conn_paths::v_short_refused(old(self).view_spec(), final(self).view_spec(), rand@),
+            !old(self).view_spec().live.complete ==> crate::api_spec::conn_paths::v_armed(final(self).view_spec()),
             !old(self).view_spec().live.complete && final(self).phase_spec() is Open && crate::api_spec::conn_paths::v_wants_id(final(self).view_spec())
                 ==> final(self).view_spec().redraw_at == final(self).view_spec().now,
             crate::api_spec::conn_paths::v_armed_kept(old(self).view_spec(), final(self).view_spec()),
@@ -1818,7 +1810,7 @@ impl Connection {
             }),
             Connection::rs_kept(*old(self), *final(self)),
             if final(self).complete && !old(self).complete { ld_emptied(old(self).rs.ld(), final(self).rs.ld(), old(self).live_i, old(self).live_h) } else { final(self).rs == old(self).rs },
-            !old(self).complete && final(self).phase_spec() is Open ==> crate::api_spec::conn_paths::v_short_refused(old(self).view_spec(), final(self).view_spec(), rand@),
+            !old(self).complete ==> crate::api_spec::conn_paths::v_armed(final(self).view_spec()),
             !old(self).complete && final(self).phase_spec() is Open && crate::api_spec::conn_paths::v_wants_id(final(self).view_spec())
                 ==> final(self).view_spec().redraw_at == final(self).view_spec().now,
             crate::api_spec::conn_paths::v_armed_kept(old(self).view_spec(), final(self).view_spec()),
@@ -1850,7 +1842,8 @@ impl Connection {
         self.complete_checked_b(alpn, now, rand, Ghost(*old(self)), Tracked(bud));
         let ghost k = *self;
         // an ID still short is drawn again at once, as after a datagram
-        self.arm_redraw();
+        let now = self.now;
+        self.arm_redraw(now);
         proof {
             reveal(crate::api_spec::conn_paths::v_armed);
             crate::api_spec::conn_vocab::unfold::lemma_unfold_v_phase_spec(self.view_spec());
@@ -1943,13 +1936,13 @@ impl Connection {
             if final(self).complete && !o.complete { ld_emptied(o.rs.ld(), final(self).rs.ld(), o.live_i, o.live_h) } else { final(self).rs == o.rs },
             Connection::pns_kept(*final(self), *old(self)),
             // N9: the CIDs issued are `rand`'s.
-            final(self).phase_spec() is Open ==> crate::api_spec::conn_paths::v_short_refused(old(self).view_spec(), final(self).view_spec(), rand@),
+            crate::api_spec::conn_paths::v_armed(final(self).view_spec()),
             Connection::n9_from(*old(self), *final(self), rand@),
             crate::cid::ids_stay(old(self).local_cids, final(self).local_cids),
             crate::api_spec::conn_marks::local_marks(old(self).local_cids, final(self).local_cids),
             peer_ids_held(old(self).peer_cids, final(self).peer_cids),
     {
-        proof { reveal(parts::wf_parts); crate::cid::lemma_stay_same(self.local_cids, self.local_cids); }
+        proof { reveal(parts::wf_parts); crate::cid::lemma_stay_same(self.local_cids, self.local_cids); reveal(crate::api_spec::conn_paths::v_armed); }
         // ALPN first: §8.1's close is owed whatever else is wrong.
         if let Err(c) = check_alpn(alpn) {
             proof { Budget::ask(bud, 0); }
@@ -2025,7 +2018,7 @@ impl Connection {
             Connection::rs_kept(*old(self), *final(self)),
             ld_emptied(old(self).rs.ld(), final(self).rs.ld(), old(self).live_i, old(self).live_h),
             // N9: the CIDs issued are `rand`'s.
-            final(self).phase_spec() is Open ==> crate::api_spec::conn_paths::v_short_refused(old(self).view_spec(), final(self).view_spec(), rand@),
+            crate::api_spec::conn_paths::v_armed(final(self).view_spec()),
             Connection::n9_from(*old(self), *final(self), rand@),
             crate::cid::ids_stay(old(self).local_cids, final(self).local_cids),
             crate::api_spec::conn_marks::local_marks(old(self).local_cids, final(self).local_cids),
@@ -2048,6 +2041,7 @@ impl Connection {
         self.hs_done = HsDone::Pending;
         self.issue_cids(rand, Tracked(bud));
         proof {
+            reveal(crate::api_spec::conn_paths::v_armed);
             reveal(Connection::moved_discard);
             reveal(Connection::moved_cids);
             reveal(crate::crx::crx_ok);
