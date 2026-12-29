@@ -3316,11 +3316,6 @@ proof fn lemma_receive_parts(v: SpecQuicServer, nn: SpecKeyPair, d: Seq<u8>, pat
     ensures
         received_by(v, nn, d, path, now, rand, m, r.0, r.1),
 {
-    hide(rx_of_kp);
-    hide(conn_step_on_datagram);
-    hide(passes);
-    hide(conn_inv);
-    hide(conn_step_on_reset_candidate);
     reveal(h3s_step_receive_kp);
     reveal(received_by);
     let c0 = v.h3s.conn;
