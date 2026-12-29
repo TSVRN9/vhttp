@@ -144,3 +144,8 @@ over the cap. Left: those two, the whole runs again, seeds 0-4. Paused for the l
   ps[i]).frames)`, where `current_path(a)` is path 2 (not failed: no challenge went to it). The server is as RFC 9000 9.3.2 asks ("an endpoint
   MUST revert to using the last validated peer address when validation of a new peer address fails"), so it is unchanged. The statement
   needs the revert: a close repeated on the last validated address once the one it closed on has failed. `master.rs` is as it was.
+
+## The two statement changes, handed over
+
+Verified at fdde1e7e9: quic, quictls and shell whole on seed 0 (shell before the split of `critic::get::state::lemma_tls`, that module alone after it); the changed modules and their users on seeds 1-4; every function under 8,000,000; cargo test.
+Gates that fail: proof-callers (85 lines in tools/proof-uncalled.txt, MAX_UNCALLED 84: the two new witnesses, the number is the merge's), carryovers (roadmap.md, phase 0-1) and the requirements history walk (shallow clone).
