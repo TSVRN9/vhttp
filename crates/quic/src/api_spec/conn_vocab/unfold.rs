@@ -1435,6 +1435,15 @@ pub proof fn lemma_unfold_v_reset_matches(this: SpecConn, tail: Seq<u8>)
 {
 }
 
+/// `v_reset_matches_on`'s body.
+pub proof fn lemma_unfold_v_reset_matches_on(this: SpecConn, tail: Seq<u8>, path: PathId)
+    ensures
+        this.v_reset_matches_on(tail, path) == ({
+            reset_match_on(this.cids.peer_cids.entries(), tail, path)
+        }),
+{
+}
+
 /// `v_responses_echoed`'s body.
 pub proof fn lemma_unfold_v_responses_echoed(this: SpecConn, o: SpecConn, d: SpecOutDatagram)
     ensures
@@ -1987,13 +1996,6 @@ pub proof fn lemma_unfold_v_transmit_ok(o: SpecConn, c: SpecConn, d: SpecOutData
             &&& forall|k: PacketKind| #[trigger] acks_told(o.v_recv(k), c.v_recv(k), k, d.packets)
             &&& o.v_phase_spec() is Open ==> no_close(d)
         }),
-{
-}
-
-/// `v_reset_matches_on`'s body.
-pub proof fn lemma_unfold_v_reset_matches_on(this: SpecConn, tail: Seq<u8>, path: PathId)
-    ensures
-        this.v_reset_matches_on(tail, path) == reset_match_on(this.cids.peer_cids.entries(), tail, path),
 {
 }
 

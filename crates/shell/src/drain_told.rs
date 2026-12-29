@@ -81,6 +81,42 @@ proof fn lemma_chain_as(old: SpecServer, c: ConnId, now: u64, new: SpecServer, c
     }
 }
 
+/// ... a datagram.
+#[verifier::spinoff_prover]
+proof fn lemma_datagram_as(old: SpecServer, d: Seq<u8>, from: Addr, now: u64, rnd: SpecRand, new: SpecServer, c: ConnId)
+    requires
+        dispatch_ok(old, d, from, now, rnd, new),
+        old.slots.contains_key(c),
+        new.slots.contains_key(c),
+    ensures
+        moved_as(old.slots[c].q.h3s.conn, new.slots[c].q.h3s.conn, true),
+{
+    let (p, q) = (old.slots[c].q, new.slots[c].q);
+    lemma_still_as(p.h3s.conn);
+    match shell_route(old, d, from) {
+        SpecRoute::Existing(e) => {
+            if e == c && delivered(old, c, d, from, now, rnd, new) {
+                let (path, ev) = choose|path: PathId, ev: Seq<AppEvent>|
+                    path_of(old.slots[c], from, path, new.slots[c]) && #[trigger] receive_step(p, d, path, now, rnd, q, ev);
+                lemma_over_receive(p, d, path, now, rnd, q, ev);
+                lemma_as_over(p.h3s.conn, q.h3s.conn, tail_of(d), false, true);
+            }
+        },
+        SpecRoute::Reset(e) => {
+            if e == c {
+                let t = d.subrange(d.len() - 16, d.len() as int);
+                let ev = choose|ev: Seq<AppEvent>| #[trigger] qs_reset_step(p, t, now, q, ev);
+                lemma_over_reset(p, t, now, q, ev);
+                lemma_as_over(p.h3s.conn, q.h3s.conn, Some(t), false, true);
+            }
+        },
+        SpecRoute::NewInitial => {
+            assert(new.slots.contains_key(c) && new.slots[c] == old.slots[c]);
+        },
+        _ => {},
+    }
+}
+
 /// Any unit, of a slot there before and after.
 #[verifier::spinoff_prover]
 pub proof fn lemma_unit_as(old: SpecServer, u: Unit, new: SpecServer, c: ConnId)
@@ -97,28 +133,7 @@ pub proof fn lemma_unit_as(old: SpecServer, u: Unit, new: SpecServer, c: ConnId)
     match u {
         Unit::Datagram { d, from, now, rnd } => {
             assert(dispatch_ok(old, d, from, now, rnd, new));
-            match shell_route(old, d, from) {
-                SpecRoute::Existing(e) => {
-                    if e == c && delivered(old, c, d, from, now, rnd, new) {
-                        let (path, ev) = choose|path: PathId, ev: Seq<AppEvent>|
-                            path_of(old.slots[c], from, path, new.slots[c]) && #[trigger] receive_step(p, d, path, now, rnd, q, ev);
-                        lemma_over_receive(p, d, path, now, rnd, q, ev);
-                        lemma_as_over(p.h3s.conn, q.h3s.conn, tail_of(d), false, true);
-                    }
-                },
-                SpecRoute::Reset(e) => {
-                    if e == c {
-                        let t = d.subrange(d.len() - 16, d.len() as int);
-                        let ev = choose|ev: Seq<AppEvent>| #[trigger] qs_reset_step(p, t, now, q, ev);
-                        lemma_over_reset(p, t, now, q, ev);
-                        lemma_as_over(p.h3s.conn, q.h3s.conn, Some(t), false, true);
-                    }
-                },
-                SpecRoute::NewInitial => {
-                    assert(new.slots.contains_key(c) && new.slots[c] == old.slots[c]);
-                },
-                _ => {},
-            }
+            lemma_datagram_as(old, d, from, now, rnd, new, c);
         },
         Unit::Timer { now, rnd } => {
             let (e, ev) = choose|e: ConnId, ev: Seq<AppEvent>|

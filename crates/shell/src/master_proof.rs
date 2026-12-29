@@ -358,8 +358,6 @@ pub proof fn lemma_initial_hist(old: SpecServer, d: Seq<u8>, from: Addr, now: u6
     ensures
         one_answer(old.hist.push(Ev::Recv { now, from, bytes: d }), new.hist, now),
 {
-    hide(admitted_ok);
-    hide(drew_at);
     reveal(refused_close);
 }
 

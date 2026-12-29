@@ -417,6 +417,14 @@ CIDS_STEP['poll_cid_updates'] = [
 # Option R (api_spec/passes.rs): `on_datagram_ensures` takes `first`, so its relation is one pass over a datagram. The relation and its
 # bridge are `conn_step_pass` / `lemma_step_pass`; `conn_step_on_datagram`, what `ConnApi::on_datagram` names, is the pass with `first`.
 STEP_NAME = {'on_datagram': 'pass'}
+# Per op, a relation of its own beside `conn_step_<op>`: the conjuncts that name `key` go there (with the op's `path`,
+# which the step relation then does not take), so a caller that knows no path states the step alone. name, key, doc.
+SPLIT = {'on_reset_candidate': ('conn_reset_at', 'reset_matches_on', """//= https://www.rfc-editor.org/rfc/rfc9000#section-10.3.1
+//# If the last 16 bytes of the datagram are identical in value to a
+//# stateless reset token, the endpoint MUST enter the draining period
+//# and not send any further packets on this connection.
+/// `on_reset_candidate` of a datagram that came by `path`: a token of an ID sent with on that path ends the connection, and no
+/// other does (§10.3.1 compares with the tokens of the datagram's remote address).""")}
 # More of a relation's doc comment, and what follows the relation.
 DOC_MORE = {'on_datagram': ' One pass over a datagram (`api_spec::passes`): its packets up\n'
                            '/// to the first in error, and that error. The `first` counts the datagram and starts the draws of `rand`; a further one, of the same\n'
@@ -495,6 +503,16 @@ def step_of(name, text, frames):
     sig = '\n'.join(code_sub(l, r'\bConnection\b', 'SpecConn') for l in sig.split('\n') if not l.strip().startswith('///'))
     sig = '\n'.join(l[4:] if l.startswith('    ') else l for l in sig.split('\n'))
     cs, tail = conjuncts([l for l in body.split('\n') if l.strip()])
+    split, apart = SPLIT.get(op), []
+    if split is not None:
+        sig = sig.replace(' path: PathId,', '')
+        mine = [c for c in cs if split[1] in '\n'.join(c[1])]
+        cs = [c for c in cs if c not in mine]
+        for com, lines in mine:
+            j = '\n'.join(lines)
+            for a, b in TEXT:
+                j = j.replace(a, b)
+            apart.append('\n'.join(l[4:] if l.startswith('    ') else l for l in com + j.split('\n')))
     kept = []
     for com, lines in cs:
         j = '\n'.join(lines)
@@ -539,7 +557,11 @@ def step_of(name, text, frames):
                     '\n'.join('    &&& ' + c for c in REDRAW_STEP[op]))
     doc = '/// `Connection::%s`\'s postcondition over the view (text unchanged but for the arguments\' views), less `wf`,\n' \
           '/// `settled` and the cost, which `ConnApi` states apart; plus the op\'s frame.' % op
-    return doc + DOC_MORE.get(op, '') + '\n' + sig.rstrip() + ' {\n' + '\n'.join(kept) + '\n}\n' + STEP_AFTER.get(op, '')
+    after = STEP_AFTER.get(op, '')
+    if split is not None:
+        after += '\n%s\npub open spec fn %s(old: SpecConn, new: SpecConn, tail: Seq<u8>, path: PathId) -> bool {\n%s\n}\n' % (
+            split[2], split[0], '\n'.join(apart))
+    return doc + DOC_MORE.get(op, '') + '\n' + sig.rstrip() + ' {\n' + '\n'.join(kept) + '\n}\n' + after
 
 
 # ---------------------------------------------------------------------------------------------------------------------
@@ -894,7 +916,7 @@ def step_lemmas(d, step_text, frames, names):
         _, _, cps, _, _ = sig_parts(d[n][1])
         step = STEP_NAME.get(op, op)
         _, _, vps, _, sbody = sig_parts(sdefs['conn_step_' + step][1])
-        cps_kept = [p for p in cps if p[1] != 'Ghost<nat>']
+        cps_kept = [p for p in cps if p[1] != 'Ghost<nat>' and not (op in SPLIT and p[0] == 'path')]
         if len(cps_kept) != len(vps):
             sys.exit('sc_conn_view: %s and conn_step_%s differ in arity' % (n, op))
         args = []
@@ -915,10 +937,15 @@ def step_lemmas(d, step_text, frames, names):
                 CLOSE_STEP.get(op, []) + CIDS_STEP.get(op, []) + REDRAW_STEP.get(op, []):
             req.append('        %s,' % re.sub(r'\b(%s)\b' % '|'.join(map(re.escape, sub)), lambda m: sub[m.group(1)], c))
         # the lemma's parameters: the ghost cost last
-        lps = cps_kept + [p for p in cps if p[1] == 'Ghost<nat>']
+        lps = [p for p in cps if p[1] != 'Ghost<nat>'] + [p for p in cps if p[1] == 'Ghost<nat>']
+        ens = ['        conn_step_%s(%s),' % (step, ', '.join(args))]
+        if op in SPLIT:
+            _, _, _, _, abody = sig_parts(sdefs[SPLIT[op][0]][1])
+            sbody = sbody + abody
+            ens.append('        %s(old.view_spec(), new.view_spec(), tail@, path),' % SPLIT[op][0])
         o += ['/// `%s`\'s ensures over the views is `conn_step_%s`.' % (n, step)] + spin('lemma_step_%s' % step) + [
               'pub(super) proof fn lemma_step_%s(%s)' % (step, ', '.join('%s: %s' % p for p in lps)), '    requires'] + req + \
-             ['    ensures', '        conn_step_%s(%s),' % (step, ', '.join(args)), '{']
+             ['    ensures'] + ens + ['{']
         o += ['    lemma_bridge_%s();' % c for c in callees(sbody, names, None)]
         o += ['}', '']
     return o

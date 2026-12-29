@@ -487,6 +487,33 @@ proof fn lemma_came_in(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units:
     }
 }
 
+/// ... and after it nothing opens it again.
+#[verifier::spinoff_prover]
+proof fn lemma_one_quiet(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ls: Seq<Life>, k: int, j: int, at: int, e: int)
+    requires
+        run_told(h, cfg, run, units, ls),
+        server_ok_run(h, cfg, run, units),
+        lives_are(run, units, ls),
+        crate::fair::one_opener_a_turn(units),
+        0 <= k < units.len(),
+        units[k] is Datagram,
+        0 <= at == run[k].hist.len(),
+        at < run[k + 1].hist.len(),
+        0 <= j < led_of(run, units, k + 1).0.ls.len(),
+        j < ls.len(),
+        e == led_of(run, units, k + 1).0.ls[j].acts.len(),
+        born(ls[j]) == at,
+        crate::lives::ticks_ok(h, ls[j]),
+    ensures
+        crate::later::rest_quiet(h, ls[j], at, e),
+{
+    assert(forall|i: int| 0 <= i < ls.len() ==> crate::heard::acts_heard(h, cfg, #[trigger] ls[i])) by {
+        reveal(run_told);
+    }
+    crate::later::lemma_opens_later(h, cfg, run, units, ls, k, j, at);
+    crate::later::lemma_rest_quiet(h, ls[j], at, e);
+}
+
 /// Of one connection.
 #[verifier::spinoff_prover]
 proof fn lemma_one_first(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ls: Seq<Life>, at: int, j: int)
@@ -528,16 +555,10 @@ proof fn lemma_one_first(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, unit
     assert(initial_od(u->Datagram_d) == Some(z.odcid)) by {
         reveal(begun_here);
     }
-    assert(crate::later::rest_quiet(h, z, at, e)) by {
-        assert(forall|i: int| 0 <= i < ls.len() ==> crate::heard::acts_heard(h, cfg, #[trigger] ls[i])) by {
-            reveal(run_told);
-        }
-        assert(at < run[k + 1].hist.len()) by {
-            lemma_born_is(old, u, new, r.0, c);
-        }
-        crate::later::lemma_opens_later(h, cfg, run, units, ls, k, j, at);
-        crate::later::lemma_rest_quiet(h, z, at, e);
+    assert(at < run[k + 1].hist.len()) by {
+        lemma_born_is(old, u, new, r.0, c);
     }
+    lemma_one_quiet(h, cfg, run, units, ls, k, j, at, e);
     reveal(first_heard);
     if !(new.slots[c].q.h3s.conn.v_phase_spec() is Open) {
         crate::over_why::lemma_was_over(h, cfg, run, units, ls, k + 1, c, j);
