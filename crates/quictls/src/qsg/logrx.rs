@@ -583,33 +583,6 @@ proof fn lemma_run_has(top: nat, cfg: Seq<tls::config::SpecCertChain>, tp: Seq<u
     }
 }
 
-/// ... and with none entered none was.
-proof fn lemma_run_none(top: nat, cfg: Seq<tls::config::SpecCertChain>, tp: Seq<u8>, a: Seq<TlsCall>, d: Seq<u8>, offs: Seq<nat>, gn: nat, ps: Seq<SpecPlain>, took: Seq<bool>)
-    requires
-        !got_new(a, got_run(top, cfg, tp, a, d, offs, gn, ps, took)),
-    ensures
-        forall|z: int| 0 <= z < took.len() ==> !#[trigger] took[z],
-    decreases took.len(),
-{
-    if took.len() > 0 {
-        let t = took.drop_last();
-        let (b, c) = (got_run(top, cfg, tp, a, d, offs, gn, ps, t), got_run(top, cfg, tp, a, d, offs, gn, ps, took));
-        lemma_run_len(top, cfg, tp, a, d, offs, gn, ps, t);
-        assert(!took.last() && !got_new(a, b)) by {
-            reveal(got_new);
-            if took.last() {
-                assert(c[b.len() as int] is Got);
-            }
-        }
-        lemma_run_none(top, cfg, tp, a, d, offs, gn, ps, t);
-        assert forall|z: int| 0 <= z < took.len() implies !#[trigger] took[z] by {
-            if z < t.len() {
-                assert(t[z] == took[z]);
-            }
-        }
-    }
-}
-
 proof fn lemma_run_len(top: nat, cfg: Seq<tls::config::SpecCertChain>, tp: Seq<u8>, a: Seq<TlsCall>, d: Seq<u8>, offs: Seq<nat>, gn: nat, ps: Seq<SpecPlain>, took: Seq<bool>)
     ensures
         got_run(top, cfg, tp, a, d, offs, gn, ps, took).len() >= a.len(),
@@ -1016,19 +989,6 @@ proof fn lemma_params_given(v: SpecQuicServer)
         reveal(super::out::qsg_out_open);
         lemma_unfold_v_peer_tp_known_spec(v.h3s.conn);
     }
-}
-
-/// A datagram closes the connection without a reason phrase.
-#[verifier::spinoff_prover]
-proof fn lemma_dgram_wordless(c0: SpecConn, c1: SpecConn, path: PathId, len: usize, ps: Seq<SpecPlain>, e: Option<(u64, SpecPlain)>, now: u64, rand: Seq<u8>)
-    requires
-        conn_step_on_datagram(c0, c1, path, len, ps, e, now, rand),
-        c0.v_phase_spec() is Open,
-        c1.v_phase_spec() is Closing,
-    ensures
-        c1.v_close_spec() matches Some((_, _, w)) && w.len() == 0,
-{
-    reveal(conn_step_on_datagram);
 }
 
 // ---- One pass over the datagram, the first or a further one (`api_spec::passes`).
