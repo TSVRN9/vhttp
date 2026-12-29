@@ -84,8 +84,6 @@ pub(crate) proof fn lemma_late_grows(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecS
     ensures
         sends_in(units, k, c),
 {
-    hide(server_ok_run);
-    hide(run_ok);
     reveal(logged_by);
     reveal(sends_in);
     if !(units[k] is Transmit && units[k]->slot == c) {
@@ -112,7 +110,6 @@ pub(crate) proof fn lemma_late_log(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecSer
         sent_log(run[k].slots[c].q) == sents(led_of(run, units, k).0.ls[led_of(run, units, k).0.who[c]].acts),
         sent_log(run[k].slots[c].q).len() == run[k].slots[c].q.h3s.conn.v_out_log().len(),
 {
-    hide(server_ok_run);
     lemma_told_at(h, cfg, run, units, k, c);
     assert(logs_ok(run[k], led_of(run, units, k).0));
     reveal(logs_ok);
@@ -148,7 +145,6 @@ pub(crate) proof fn lemma_late_logged(h: Seq<Ev>, cfg: SpecConfig, run: Seq<Spec
     ensures
         logged_by(run, k, i, c, d),
 {
-    hide(server_ok_run);
     lemma_late_log(h, cfg, run, units, i, c);
     let k = lemma_dgram_unit(h, cfg, run, units, i, c, d);
     assert(logged_by(run, k, i, c, d)) by {
@@ -172,8 +168,6 @@ pub(crate) proof fn lemma_late_sender(h: Seq<Ev>, cfg: SpecConfig, run: Seq<Spec
         logged_by(run, k, i, c, d),
         sends_in(units, k, c),
 {
-    hide(server_ok_run);
-    hide(run_ok);
     let k = lemma_late_logged(h, cfg, run, units, i, c, j, d);
     lemma_late_grows(h, cfg, run, units, k, i, c, d);
     k
@@ -203,7 +197,6 @@ pub(crate) proof fn lemma_late_lives(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecS
     ensures
         lives_at(run, units, k, i, c, j),
 {
-    hide(server_ok_run);
     reveal(logged_by);
     assert(run[k].slots.contains_key(c));
     assert(stays(run, c, k + 1, i));
@@ -269,8 +262,6 @@ pub(crate) proof fn lemma_late_at_time(h: Seq<Ev>, cfg: SpecConfig, run: Seq<Spe
     ensures
         time_of(h, led_of(run, units, i).0.ls[j].acts.take(na)) == run[k].last_now,
 {
-    hide(server_ok_run);
-    hide(run_ok);
     let a = led_of(run, units, i).0.ls[j].acts;
     lemma_late_dgram(h, a, na, d);
     lemma_late_lives(h, cfg, run, units, ts, k, i, c, j, d);
@@ -295,8 +286,6 @@ pub(crate) proof fn lemma_late_is_first(h: Seq<Ev>, cfg: SpecConfig, run: Seq<Sp
     ensures
         first_choice(run[k + 1].slots[c].q.h3s.conn, d, app, code),
 {
-    hide(server_ok_run);
-    hide(run_ok);
     let a = led_of(run, units, i).0.ls[j].acts;
     lemma_late_dgram(h, a, na, d);
     lemma_late_lives(h, cfg, run, units, ts, k, i, c, j, d);
@@ -323,8 +312,6 @@ pub(crate) proof fn lemma_late_found(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecS
         first_choice(run[k + 1].slots[c].q.h3s.conn, d, app, code),
         time_of(h, led_of(run, units, i).0.ls[j].acts.take(na)) == run[k].last_now,
 {
-    hide(server_ok_run);
-    hide(run_ok);
     let a = led_of(run, units, i).0.ls[j].acts;
     lemma_late_dgram(h, a, na, d);
     let k = lemma_late_sender(h, cfg, run, units, i, c, j, d);
@@ -474,7 +461,6 @@ pub(crate) proof fn lemma_late_ends(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecSe
         run[m].slots.contains_key(c),
         last_word(led_of(run, units, i).0.ls[j].acts, va, led_of(run, units, m).0.ls[j].acts.len()),
 {
-    hide(server_ok_run);
     let m = lemma_ends_unit(h, cfg, run, units, i, c);
     if !run[m].slots.contains_key(c) {
         lemma_late_born(h, cfg, run, units, m, i, c, va);
@@ -502,7 +488,6 @@ pub(crate) proof fn lemma_late_ended(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecS
         0 <= j < led_of(run, units, m).0.ls.len(),
         0 <= j < led_of(run, units, m + 1).0.ls.len(),
 {
-    hide(server_ok_run);
     lemma_ender_who(h, cfg, run, units, m, i, c, va, j);
     lemma_late_world(h, cfg, run, units, m, c, j);
     lemma_late_world(h, cfg, run, units, m + 1, c, j);
@@ -563,7 +548,6 @@ pub(crate) proof fn lemma_late_world(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecS
     ensures
         0 <= j < led_of(run, units, k).0.ls.len(),
 {
-    hide(server_ok_run);
     lemma_led_heard(h, cfg, run, units, k);
     reveal(world_ok);
 }
@@ -583,7 +567,6 @@ pub(crate) proof fn lemma_late_born(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecSe
     ensures
         false,
 {
-    hide(server_ok_run);
     let a = led_of(run, units, i).0.ls[led_of(run, units, i).0.who[c]].acts;
     let ss = lemma_born_shut(h, cfg, run, units, m, i, c, v);
     let log = run[m + 1].slots[c].q.log;
@@ -631,8 +614,6 @@ pub(crate) proof fn lemma_late_then(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecSe
         kept_for(h, cfg, ls[j], ls[j].acts.drop_last().take(n + 1), false) == kept_for(h, cfg, ls[j], f, false),
         time_of(h, ls[j].acts.drop_last()) == run[i].last_now,
 {
-    hide(server_ok_run);
-    hide(run_ok);
     let z = ls[j];
     let e = z.acts.drop_last();
     let a = led_of(run, units, i).0.ls[j].acts;
@@ -685,7 +666,6 @@ pub(crate) proof fn lemma_late_grow(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecSe
     ensures
         whole_of(run, units, m)[j].is_prefix_of(whole_of(run, units, m + 1)[j]),
 {
-    hide(server_ok_run);
     lemma_wholes_upto(h, cfg, run, units, m, m);
     lemma_wholes_upto(h, cfg, run, units, m, m + 1);
     assert(j < whole_of(run, units, m).len()) by {
@@ -713,7 +693,6 @@ pub(crate) proof fn lemma_late_new(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecSer
             &&& whole_of(run, units, m + 1)[j] == put_all(whole_of(run, units, m)[j], xs)
         }),
 {
-    hide(server_ok_run);
     lemma_ender(h, cfg, run, units, m, i, c, v);
     assert(run[m + 1].slots.contains_key(c));
     assert(led_of(run, units, m).0.ls[j].acts.len() > 0) by {
@@ -827,7 +806,7 @@ pub(crate) proof fn lemma_late_given(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecS
     ensures
         then_given(h, cfg, run, units, ls[j], r.1, r.0, i, c, v, n, x),
 {
-    hide(server_ok_run);
+    hide(run_ok);
     reveal(crate::gone_lift::lift_from);
     let z = ls[j];
     let e = z.acts.drop_last();
@@ -887,7 +866,6 @@ pub(crate) proof fn lemma_late_long_from(h: Seq<Ev>, cfg: SpecConfig, run: Seq<S
     ensures
         long_kept(run, units, i, c),
 {
-    hide(server_ok_run);
     reveal(crate::gone_lift::lift_from);
     reveal(then_given);
     let z = ls[j];
@@ -1007,7 +985,6 @@ pub proof fn lemma_gone_late(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, 
     ensures
         gone_ok(h, cfg, ls[j], ls[j].acts.drop_last()),
 {
-    hide(server_ok_run);
     assert(server_ok_run(h, cfg, run, units)) by {
         reveal(run_told);
     }

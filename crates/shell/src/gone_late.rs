@@ -1250,9 +1250,6 @@ pub(crate) proof fn lemma_late_first(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecS
         first_given(run, units, k, c, s),
         state_told(run[i].hist, run[i].last_now, since_to(run, units, i, c, Some(late_end(run, k, s)), None), run[i].slots[c].q.h3s.conn),
 {
-    hide(unit_ok);
-    hide(unit_turn);
-    hide(server_ok_run);
     reveal(explained);
     assert(run[k].slots.contains_key(c) && run[k + 1].slots.contains_key(c));
     let s = lemma_late_at(h, cfg, run, units, k, c, d, app, code);
