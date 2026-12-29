@@ -15,25 +15,30 @@ Handshake CONNECTION_CLOSE, the ACK's `Acked` and `Lost` acts stand between the 
 - Every clause family of the whole lives is proved over it (`home_end::lemma_cut_done` is the front, ruled and settled, and the rest of the
   unit after it).
 
-No statement of the theorem and no excuse changed, and the text of `act_ok::order_left` is as it was.
+## `order_left`'s `Opened` arm is gone
+
+Of a connection that only quits, `act_ok::order_left` now excuses nothing of an `Opened`; the one arm left is the clock read of a connection
+that went silent. So every packet a quitting life takes finds all that the last ACK frames decided done. No statement got weaker: an excuse
+narrowed.
+
+The last revision of this file said a `Pump` could take a packet with an ACK and then one that ends the connection. **That was wrong.** A
+refeed opens the stashed datagram under 1-RTT keys alone, and a short header takes the rest of the datagram: one packet at most
+(`qs_taken::one_got`, ensured by `pump_refed`; `qsg::cuts::lemma_pump_one_got`). So no history had to be woven for it.
+
+What `quits_told` now says of an `Opened` behind the packet that shut: it is a 1-RTT packet taken after TLS failed (`late_open`), which
+`opened_ok` refutes (a 1-RTT packet is taken only when the handshake is complete, `act_ok::lemma_order_arm`'s premise). The unit that ended
+the connection gives one packet opened at most behind the woven front (`lemma_acts_behind`, `lemma_unit_lone`).
 
 ## Left
 
-- `order_left`'s `Opened` arm. For a datagram unit nothing should be left of it: the server takes no packet behind the one that ended the
-  connection (`Connection::on_counted_b` returns on a closing connection, `on_gated_one_b` stops the loop), and `qs_ran::cut_at` has `none_got`
-  behind the cut; no server change is needed. A `Pump` unit is not covered: it feeds stashed packets (`qsg::cuts::lemma_cut_stash`), so it can
-  take a packet with an ACK frame and then one that ends the connection, and `whole_one` weaves no history for it (read from the code, no
-  test). So the arm stays. To remove it: the same arm of `whole_one` for a `Pump` that ends its connection, then `quits_told::turn_told` can be
-  false of an `Opened` (`pure_ok`, with "no `Opened` of the unit but its first act behind the front" out of `home_end::lemma_cut_done`).
+- `order_left`'s `Tick` arm (`went_silent`).
 - Copies to merge: `home_end::lemma_heard_shut` is `ending_home::lemma_woven_shut` with `tx` false; `home_end`'s front lemmas are
   `ending_heard`'s private ones with more in their ensures.
 
-## Before merging phase-srv-int
+## phase-srv-int
 
-This branch holds the old cl-pathact history (a0c3ac1a5 and its revert 85c42c492). A merge with a side that has phase-cl-pathact's content can
-drop pathact's deadline fix without a conflict: compare crates/quic/src/path.rs (`challenge_waits`, `deadline`, `pto_us`) after it.
+Batch 11 (b73046202) is merged into this branch; crates/quic/src/path is as there.
 
-## Checked (at d112c1af3)
+## Checked
 
-`scripts/quick.sh` of the changed modules and the users of what changed in them (24 targets), seeds 0-4; `cargo test -p shell -p quic -p quictls
--p h3`; textgate, proof-callers, exec-callers, check-quotes, stub-gate and duvet. Not merged with phase-srv-int: see above.
+See the commit that says `Ready:`.
