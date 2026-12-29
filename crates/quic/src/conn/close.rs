@@ -382,9 +382,10 @@ impl Connection {
             conn_judges_kept(old(self).view_spec(), final(self).view_spec()),
     {
         let ghost o_rk = *self;
-        // RFC 9114 §6.2.1: the client asked ours to stop, the control stream of which no 1-RTT packet can have carried anything yet. The
-        // request may be taken so, and need not be (`master::app_may`).
-        if app && code == h3::codes::H3_CLOSED_CRITICAL_STREAM && self.sent_next_pn(PacketKind::OneRtt) == 0 {
+        // RFC 9114 §6.2.1: the client's request that we stop our control stream need not end the connection while nothing of the stream was
+        // carried (`master::app_may`), which the close cannot look up, and the code does not tell it from the closing of a stream of the
+        // client's. Each close with it has its period restart at the send, which RFC 9000 §10.2 allows ("at least").
+        if app && code == h3::codes::H3_CLOSED_CRITICAL_STREAM {
             self.mark_may_conn(app, code);
         }
         let r_rk = {
