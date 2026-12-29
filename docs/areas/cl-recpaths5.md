@@ -39,3 +39,5 @@ At one address all three hold. Nothing is wired into `master.rs`.
 ## Checked
 
 At 610ebdc7b: `quick.sh` on `shell/{gone_paths,gone_tied,gone_lift,gone_moved,gone_waited,gone_first,gone_held,gone_stop,gone_tls,gone_closed,gone_idle,home_end,slept,home_fired,home_new,gone_home,born_shut}` (seed 0); `gone_paths` by `dev.sh` on seeds 0-4; `cargo test --workspace`; textgate, escape-gate, stub-gate, deps-gate, exec-callers, gates-wired, comment_gate. Red: proof-callers on the count over `MAX_UNCALLED` alone, carryovers on docs/roadmap.md (as before this branch). Not run: seeds of the other modules, a whole crate, ct-check.
+
+At the `gone_took` handover: `quick.sh` on `shell/{gone_paths_took,gone_paths,gone_first,home_end}` (seed 0); `gone_paths_took` by `dev.sh` on seeds 0-4; `cargo test --workspace`; textgate, escape-gate, comment_gate.
