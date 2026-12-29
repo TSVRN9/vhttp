@@ -691,6 +691,7 @@ pub trait Units<'a>: Sized + private::Sealed {
         requires
             old(self).wf(),
             old(self).view().slots.contains_key(slot),
+            crate::theorem::none_waiting(old(self).view().slots[slot].q),
             old(b).n() >= x_transmit(out_max(), old(self).size()),
         ensures
             kept(*old(io), *final(io)),

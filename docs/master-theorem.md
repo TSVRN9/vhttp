@@ -30,7 +30,7 @@ not queued whose client had not moved, every duty that `master::lifted` names, a
 | Premise | Conjunct of `accounts` it is for | Clauses | Rows |
 |---|---|---|---|
 | `acts_left` | `life_ok`: `act_ok` of every act, but for what is proved of it (`act_ok::lemma_lives_ok`): of each act, `act_ok` or what its arm names as open (`act_ok::act_left`) | B, C, D, E5 | mm-rec-paths, mm-path-act, mm-path-window, mm-persist-all, mm-reset-through, mm-quits-settled, e5-deadlines |
-| `lives_asleep_rest` | `life_ok`: `asleep_ok` at every wait; and `moves` | E1, E2, E3, E6, E7 | owes-lift, moves-lift, moves-lost-queue, cl-fed-duties, mm-loss-time-kept, echo-held-records |
+| `lives_asleep_rest` | `life_ok`: `asleep_ok` at every wait; and `moves` | E1, E2, E3, E6, E7 | owes-lift, moves-lift, cl-fed-duties, mm-loss-time-kept, echo-held-records |
 | `errors_answered` | `received_ok`: `errors_seen`, of the packets of `packets_left::packet_corner` and `first_met::first_corner` alone: in error and turned away out of its order, or in front of another in error | E4, D2 | cl-recv, e4-end-wide, e4-gen-tried, gate-walk-errors |
 | `resets_answered` | `received_ok`: `reset_seen` of the datagrams of `resets_left::reset_corner` alone: the first bytes name a connection there (other than the token's connection alone, no packet of the datagram opened by a key it may use: `own_reset`), another life was given the token too, or the token's ID was contradicted, or retired between the turn's clock read and the datagram (`had_by`; a life that was over is no corner) | E4 | cl-recv, cl-reset-corners |
 
@@ -38,9 +38,7 @@ What is no premise, because it follows: `lives_asleep`, from `lives_asleep_rest`
 and the wait ended no later than the connection's own timer); `born_turns`, for the server takes one datagram a turn (`once::lemma_born_apart`); `moves`, from `lives_asleep` (`moves::theorem_moves`; that an owed response goes out is proved, docs/areas/cl-replies.md); the rest of `received_ok`, from `answered_ok` and `begun_ok`; `all_opened`, every packet of a datagram that opens (`assembly::lemma_packets_all`).
 
 **Known to be false of some runs of our server**, so that `unproved` does not hold there: `lives_asleep_rest`. It refuses the wait
-of a connection that keeps a PATH_RESPONSE or a lost HANDSHAKE_DONE back while all 1024 places of its table of packets sent are in use (echo-held-records: that is a fault of the server). It refuses too a clock read, no wait, at which loss
-recovery's queue still holds a packet found lost, whose bytes go again only after it (moves-lost-queue; read off the code): the turn takes the queue in before
-every transmit (docs/areas/cl-lostq.md), so what is left is the one record a transmit itself evicts from a full table of packets sent. Read off the code and not shown by a run: the wait after a loss time outlived its packet, in the two cases that are left (mm-loss-time-kept).
+of a connection that keeps a PATH_RESPONSE or a lost HANDSHAKE_DONE back while all 1024 places of its table of packets sent are in use (echo-held-records: that is a fault of the server). Read off the code and not shown by a run: the wait after a loss time outlived its packet, in the two cases that are left (mm-loss-time-kept).
 A wait with four short pieces unacknowledged, with a full table of packets sent (`N_DATA`, 992, for what is no probe), it allows since MM-101 and
 MM-102. One past three PTOs without their backoff it refused rightly: there the server was at fault, and is mended (row mm-idle-endless).
 The lawful waits of a full send queue or ten busy streams, of a stream error found after the response was written and after a draw that repeated an ID, and the silence of a

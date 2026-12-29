@@ -2948,6 +2948,7 @@ fn transmit_polled<'a, U: Units<'a>, I: Io>(
 ) -> (r: (Ghost<Seq<SpecServer>>, Ghost<Seq<Unit>>, Ghost<nat>))
     requires
         old(u).wf(),
+        touched matches Some(c) ==> old(u).view().slots.contains_key(c) && crate::theorem::none_waiting(old(u).view().slots[c].q),
         explained(old(u).view(), run@, units@),
         old(u).view().last_now == now,
         clock_read(old(u).view().hist),

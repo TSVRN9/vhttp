@@ -705,6 +705,7 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
         requires
             old(self).inv(),
             old(self).v@.slots.contains_key(slot),
+            crate::theorem::none_waiting(old(self).v@.slots[slot].q),
             old(b).n() >= x_transmit(out_max(), old(self).v@.size),
         ensures
             kept(*old(io), *final(io)),
@@ -747,6 +748,7 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
         requires
             old(self).inv(),
             old(self).v@.slots.contains_key(slot),
+            crate::theorem::none_waiting(old(self).v@.slots[slot].q),
             old(b).n() >= x_transmit(out_max(), old(self).v@.size),
         ensures
             kept(*old(io), *final(io)),
@@ -816,6 +818,7 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
         h: Seq<Ev>,
     ) -> bool {
         let s0 = a.v@.slots[slot];
+        &&& crate::theorem::none_waiting(s0.q) && crate::theorem::none_waiting(chain.last())
         &&& a.inv()
         &&& a.v@.slots.contains_key(slot)
         &&& a.slots@[slot as int] matches Some(g0) && g.addrs == g0.addrs && g.hshake == g0.hshake
@@ -1032,6 +1035,7 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
             slot_on_paths(s0),
             rested::<S>(s0.q),
             tokens_held(s0.q.v_conn_spec()),
+            crate::theorem::none_waiting(s0.q),
             old(b).n() >= x_polls(n),
         ensures
             kept(*old(io), *final(io)),
@@ -1048,6 +1052,7 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
             rested::<S>(final(g).q.view()),
             accept_kept(s0.q, final(g).q.view()),
             tokens_held(final(g).q.view().v_conn_spec()),
+            crate::theorem::none_waiting(final(g).q.view()),
             r.0 <= MAX_POLL_DGRAMS,
             r.0 < MAX_POLLS,
             // the timers later than `now` stay so, and the last call leaves the ACK timers later too.
@@ -1091,6 +1096,9 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
                 done ==> g.q.view().v_conn_spec().v_acks_later(now),
                 accept_kept(s0.q, g.q.view()),
                 tokens_held(g.q.view().v_conn_spec()),
+                crate::theorem::none_waiting(g.q.view()),
+                done ==> crate::theorem::none_waiting(chain.last()),
+                !done ==> crate::theorem::none_waiting(chain.last()),
                 k + polls_left(g.q.view()) <= MAX_POLL_DGRAMS || done && k <= MAX_POLL_DGRAMS,
                 chain.len() == k + 1,
                 paths.len() == k,
@@ -1203,6 +1211,7 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
         gh0: bool,
     )
         requires
+            crate::theorem::none_waiting(a.v@.slots[slot].q) && crate::theorem::none_waiting(chain.last()),
             a.inv(),
             a.v@.slots.contains_key(slot),
             self.slots@ == a.slots@.update(slot as int, x),
