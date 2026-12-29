@@ -815,3 +815,9 @@ they needed the `reveal` or a `requires` that had not been passed down (`qs_met:
   where it is used.
 - A lemma that needs an open `run_ok` for its callees only: keep the caller on an opaque `run_told` and open it in the callees
   (`unit_ok`'s `forall` cost 2.9M per instantiation here).
+
+## From cl-recpaths-dgleft (2026-12-29)
+- A hypothesis that loops by itself (`receive_mid_kp` outside its own modules: 150% in a lemma whose whole body is its `requires` and one conjunct of it): have
+  a lemma that already unfolds it return the states and the conjuncts wanted, and `hide` it at the caller.
+- `choose` over a copy of `path_failed`'s body with its inner `forall` inline ran out; with the inner `forall` named (`unanswered`) it took 6%.
+- Recursive-fn lemmas that pass alone and run out in their module: move them to a module of their own (`shell/calm_road.rs`).
