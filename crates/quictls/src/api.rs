@@ -1294,6 +1294,7 @@ proof fn sat_qs_receive_mid(old: SpecQuicServer, s1: SpecQuicServer, new: SpecQu
         c0.v_live(PacketKind::OneRtt) || !s1.h3s.conn.v_live(PacketKind::OneRtt),
         !(c0.v_phase_spec() is Open && s1.h3s.conn.v_phase_spec() is Closing),
         s1.h3s.conn.v_phase_spec() is Open ==> c0.v_phase_spec() is Open,
+        !(c0.v_phase_spec() is Open),
         s1.h3s.conn.v_client_scid_spec() == c0.v_client_scid_spec(),
         s1.h3s.conn.rx_log == c0.rx_log,
         quic::api_spec::conn_rx::conn_rx_run(c0, s1.h3s.conn, Seq::empty()),
@@ -1330,6 +1331,7 @@ proof fn sat_qs_receive_ends(old: SpecQuicServer, s1: SpecQuicServer, new: SpecQ
     r: SpecRand)
     requires
         receive_mid_kp(old, d, path, now, r, new, Seq::empty(), s1, s1, s1, s1, s1),
+        !(old.v_conn_spec().v_phase_spec() is Open),
         qs_inv(old),
         qs_inv(new),
         new.tls == old.tls,

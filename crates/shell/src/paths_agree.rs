@@ -158,14 +158,16 @@ proof fn lemma_view_sound(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, uni
     requires
         server_ok_run(h, cfg, run, units),
         0 <= k < units.len(),
-        units[k] is Datagram,
+        units[k] is Datagram || crate::dropped::slot_sound(run[k].slots[c].q),
         run[k].slots.contains_key(c),
     ensures
         crate::dropped::slot_sound(run[k].slots[c].q),
 {
-    assert(unit_ok(run[k], units[k], run[k + 1]));
-    assert(crate::dropped::slots_sound(run[k]));
-    reveal(crate::dropped::slots_sound);
+    if units[k] is Datagram {
+        assert(unit_ok(run[k], units[k], run[k + 1]));
+        assert(crate::dropped::slots_sound(run[k]));
+        reveal(crate::dropped::slots_sound);
+    }
 }
 
 /// A validated path's address, the acts validated; and no other (`paths_valid::lemma_paths_same`).
@@ -262,7 +264,7 @@ pub proof fn lemma_view_agree(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>,
     requires
         server_ok_run(h, cfg, run, units),
         0 <= k < units.len(),
-        units[k] is Datagram,
+        units[k] is Datagram || crate::dropped::slot_sound(run[k].slots[c].q),
         run[k].slots.contains_key(c),
         open_slot(run[k], c),
         led_of(run, units, k).0.who.contains_key(c),
@@ -309,7 +311,7 @@ pub proof fn lemma_view_near(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, 
     requires
         server_ok_run(h, cfg, run, units),
         0 <= k < units.len(),
-        units[k] is Datagram,
+        units[k] is Datagram || crate::dropped::slot_sound(run[k].slots[c].q),
         run[k].slots.contains_key(c),
         open_slot(run[k], c),
         led_of(run, units, k).0.who.contains_key(c),

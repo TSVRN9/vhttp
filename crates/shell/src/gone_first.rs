@@ -390,7 +390,6 @@ pub open spec fn first_ended(h: Seq<Ev>, cfg: SpecConfig, l: Life, q: Seq<Act>, 
     // HTTP/3 closed for what the packet brought: all its frames had been taken
     &&& app_closing(n.q.h3s.conn) ==> p == u64::MAX || 3 * p >= kept_for(h, cfg, l, q.push(y), false)
     &&& ended_in(s.q.h3s.conn, n.q.h3s.conn, now, false)
-    &&& last_retires(s.q.h3s.conn, n.q.h3s.conn) ==> asks_retire(y)
 }
 
 /// Three times the PTO after the packet's first `f` frames.
@@ -619,9 +618,6 @@ proof fn lemma_slot_first(h: Seq<Ev>, cfg: SpecConfig, l: Life, q: Seq<Act>, y: 
     lemma_slot_log(h, cfg, l, q, s.q, n.q, d, rnd, ev, now, k);
     lemma_slot_pto(h, cfg, l, q, y, s, n, d, rnd, ev, now, x, k);
     lemma_first_ends(s.q, n.q, d, 0, rnd, ev, now);
-    if last_retires(s.q.h3s.conn, n.q.h3s.conn) {
-        lemma_first_retires(s.q, n.q, k, y);
-    }
     reveal(first_ended);
 }
 
@@ -1137,7 +1133,7 @@ pub(crate) proof fn lemma_first_kept(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecS
         ends_unit(run, m, i, c),
         run[m].slots.contains_key(c) && run[m + 1].slots.contains_key(c),
         ended_first(h, cfg, run, units, l, m, c, j, y),
-        !quic::conn::conn_two_paths(run[m + 1].slots[c].q.h3s.conn),
+        !(quictls::resets::last_retires(run[m].slots[c].q.h3s.conn, run[m + 1].slots[c].q.h3s.conn) && quic::conn::conn_two_paths(run[m + 1].slots[c].q.h3s.conn)),
     ensures
         state_told(run[i].hist, run[i].last_now, since_to(run, units, i, c, Some(end_of(run, m, c)), None), run[i].slots[c].q.h3s.conn),
         run[m + 1].slots[c].q.h3s.conn.v_phase_spec() is Draining ==> state_told(run[i].hist, run[i].last_now,
@@ -1259,22 +1255,6 @@ pub open spec fn took_whole(h: Seq<Ev>, cfg: SpecConfig, l: Life) -> bool {
             ||| asked_ever(h, a)
         }
     })
-}
-
-/// The packet had us retire a connection ID.
-pub(crate) proof fn lemma_took_retires(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, l: Life, m: int, c: ConnId, j: int, y: Act, z: Act)
-    requires
-        ended_first(h, cfg, run, units, l, m, c, j, y),
-        last_retires(run[m].slots[c].q.h3s.conn, run[m + 1].slots[c].q.h3s.conn),
-        y is Opened && blank(y) == blank(z),
-    ensures
-        asks_retire(z),
-{
-    assert(asks_retire(moved(whole_of(run, units, m)[j], y))) by {
-        reveal(ended_first);
-        reveal(first_ended);
-    }
-    assert(y->Opened_p == z->Opened_p);
 }
 
 /// It was kept as long as it had to be.

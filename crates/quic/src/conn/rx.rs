@@ -501,6 +501,8 @@ impl Connection {
             // QC6-LIFT (CONN-ACK): the path's slot on `rs`.
             ok ==> Connection::rx_add_work(*old(self), *final(self), seq![RxRecEv::AddPath(path)], cx),
             ok ==> crate::api_spec::ld_frames::ld_idle(old(self).ld_run(), final(self).ld_run()),
+            // RFC 9002 A.1: the path's estimator is started, and no other.
+            ok ==> crate::api_spec::ld_resp::gap_path(old(self).ld_run(), final(self).ld_run(), old(self).paths, final(self).paths, path),
             final(self).peer_tp == old(self).peer_tp,
             // N9: no CID issued.
             Connection::n9_kept(*old(self), *final(self)),
@@ -514,6 +516,7 @@ impl Connection {
         self.count_recv(path, n);
         proof {
             crate::api_spec::ld_frames::lemma_idle_one(b0.ld_run(), b1.ld_run(), crate::api_spec::ld_run::LdAct::Path { q: path_slot(path) });
+            assert(b1.ld_run().steps[b0.ld_run().steps.len() as int].act == crate::api_spec::ld_run::LdAct::Path { q: path_slot(path) });
             assert(self.peer_tp == b0.peer_tp) by { reveal(Connection::dgram_frame); }
             Connection::lemma_dgram_frame_trans(b0, b1, *self);
             self.lemma_grew_trans(b1, b0);

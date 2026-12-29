@@ -1394,7 +1394,7 @@ proof fn lemma_pump_amp(h: Seq<Ev>, cfg: SpecConfig, old: SpecServer, u: Unit, n
 }
 
 /// The datagram kept came from the address of its path.
-proof fn lemma_stash_from(h: Seq<Ev>, cfg: SpecConfig, old: SpecServer, u: Unit, new: SpecServer, w: World, w2: World, c: ConnId)
+pub proof fn lemma_stash_from(h: Seq<Ev>, cfg: SpecConfig, old: SpecServer, u: Unit, new: SpecServer, w: World, w2: World, c: ConnId)
     requires
         unit_at(h, cfg, old, u, new, w, w2),
         old.hist == new.hist,

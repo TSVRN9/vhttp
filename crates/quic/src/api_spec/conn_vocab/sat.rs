@@ -270,6 +270,18 @@ proof fn lemma_sat_pns(z: SpecConn)
     }
 }
 
+/// The witnesses' histories have the one controller, of slot 0.
+proof fn lemma_sat_one_slot(r: crate::api_spec::ld_run::LdRun)
+    requires
+        crate::api_spec::ld_told::sat_run(r),
+    ensures
+        forall|x: PathId| #[trigger] r.now_state().v.cc.contains_key(x) <==> x == 0,
+{
+    reveal(crate::api_spec::ld_run::sat_d1);
+    reveal(crate::api_spec::ld_run::sat_d2);
+    reveal(crate::api_spec::ld_run::sat_d3);
+}
+
 /// Of one packet received none is before the last, and the handshake's path is held.
 proof fn lemma_sat_held(z: SpecConn)
     requires
@@ -279,11 +291,24 @@ proof fn lemma_sat_held(z: SpecConn)
         z.hs.hs_path == 0,
         z.out_log.len() == 0 || z.out_log == seq![sat_ping()],
         z.v_phase_spec() is Closing ==> z.live.live_i || z.live.complete,
+        crate::api_spec::ld_told::sat_run(z.ld),
     ensures
         crate::api_spec::held::hs_logged(z),
         crate::api_spec::held::one_path(z),
         z.paths.paths.has(z.hs.hs_path),
+        crate::api_spec::held::rec_paths(z),
 {
+    assert(crate::api_spec::held::rec_paths(z)) by {
+        reveal(crate::api_spec::held::rec_paths);
+        crate::api_spec::evict::lemma_slots(z.paths.paths.ids());
+        let ids = z.paths.paths.ids();
+        lemma_sat_one_slot(z.ld);
+        assert(ids =~= seq![0u64]);
+        assert(crate::api_spec::evict::slots(ids) =~= seq![0u64]);
+        assert forall|s: PathId| #[trigger] crate::api_spec::evict::slots(ids).contains(s) <==> z.ld.now_state().v.cc.contains_key(s) by {
+            assert(seq![0u64][0] == 0u64);
+        }
+    }
     reveal(crate::api_spec::held::hs_logged);
     reveal(crate::api_spec::held::one_path);
     assert(z.paths.paths.ids()[0] == 0u64);
@@ -2246,7 +2271,48 @@ proof fn lemma_sat_open_inv_a1(w: SatOpen, p: SatOpenParts)
     lemma_sat_open_inv1(w.zq, w.tp);
 }
 
+proof fn lemma_sat_zd_trace(w: SatOpen, p: SatOpenParts)
+    requires
+        sat_open_base(w, p),
+    ensures
+        sat_trace(w.zd.paths.paths.path(0).amp_trace),
+{
+}
+
 #[verifier::spinoff_prover]
+proof fn lemma_sat_open_inv_zd(w: SatOpen, p: SatOpenParts)
+    requires
+        sat_open_base(w, p),
+    ensures
+        conn_inv(w.zd),
+{
+    hide(sat_trace);
+    hide(conn_inv);
+    lemma_sat_zd_trace(w, p);
+    lemma_sat_open_ld(w, p);
+    crate::api_spec::ld_run::lemma_sat_ld();
+    lemma_sat_open_limits(w, p);
+    lemma_sat_ev_data(w.tp, p);
+    lemma_sat_open_tied(w, p);
+    lemma_sat_open_inv1(w.zd, w.tp);
+}
+
+#[verifier::spinoff_prover]
+proof fn lemma_sat_open_inv_zx(w: SatOpen, p: SatOpenParts)
+    requires
+        sat_open_base(w, p),
+    ensures
+        conn_inv(w.zx),
+{
+    hide(conn_inv);
+    lemma_sat_open_ld(w, p);
+    crate::api_spec::ld_run::lemma_sat_ld();
+    lemma_sat_open_limits(w, p);
+    lemma_sat_ev_data(w.tp, p);
+    lemma_sat_open_tied(w, p);
+    lemma_sat_open_inv1(w.zx, w.tp);
+}
+
 proof fn lemma_sat_open_inv_a2(w: SatOpen, p: SatOpenParts)
     requires
         sat_open_base(w, p),
@@ -2254,13 +2320,9 @@ proof fn lemma_sat_open_inv_a2(w: SatOpen, p: SatOpenParts)
         conn_inv(w.zd),
         conn_inv(w.zx),
 {
-    lemma_sat_open_ld(w, p);
-    crate::api_spec::ld_run::lemma_sat_ld();
-    lemma_sat_open_limits(w, p);
-    lemma_sat_ev_data(w.tp, p);
-    lemma_sat_open_tied(w, p);
-    lemma_sat_open_inv1(w.zd, w.tp);
-    lemma_sat_open_inv1(w.zx, w.tp);
+    hide(sat_open_base);
+    lemma_sat_open_inv_zd(w, p);
+    lemma_sat_open_inv_zx(w, p);
 }
 
 /// From the send to the release.

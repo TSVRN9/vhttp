@@ -21,7 +21,7 @@ use quic::api_spec::ld_run::LdRun;
 #[cfg(verus_keep_ghost)]
 use quic::api_spec::ld_marks::renewed;
 #[cfg(verus_keep_ghost)]
-use quic::api_spec::ld_resp::{dgram_chain, dgram_moved, gap, lemma_end_before, lemma_end_ld, lemma_gap_cat, pkt_end, pkt_moved, taken_facts};
+use quic::api_spec::ld_resp::{dgram_chain, dgram_moved, gap, lemma_end_before, lemma_end_ld, lemma_gap_cat, lemma_gap_path_cat, gap_path, pkt_end, pkt_moved, taken_facts};
 use quic::datagram::PathId;
 use quic::path::Paths;
 use quic::datagram::SpecPlain;
@@ -431,9 +431,9 @@ pub proof fn lemma_ran_paired(o: LdRun, n: LdRun, b: Seq<TlsCall>, i: nat, now: 
 
 // ---- recovery and the path table together (row mm-rec-paths) ---------------------------------------------------------------
 
-/// Nothing but steps no frame decides, the table kept; or a gap.
+/// Nothing but steps no frame decides, none of them starting a path, the table kept; or a gap.
 pub open spec fn may_gap(o: LdRun, n: LdRun, a: Paths, t: Paths, hs: PathId, path: PathId) -> bool {
-    (t == a && ld_idle(o, n)) || gap(o, n, a, t, hs, path)
+    (t == a && ld_idle(o, n) && gap_path(o, n, a, a, path)) || gap(o, n, a, t, hs, path)
 }
 
 /// Entry `e`, after the log `b`, took loss recovery's history from `o` to `n` and the path table from `a` to `t`, one packet at a
@@ -482,7 +482,7 @@ pub proof fn lemma_moved_none(o: LdRun, a: Paths, b: Seq<TlsCall>, now: u64, hs:
 }
 
 /// Two gaps are one.
-proof fn lemma_may_cat(o: LdRun, m: LdRun, n: LdRun, a: Paths, q: Paths, t: Paths, hs: PathId, path: PathId)
+pub proof fn lemma_may_cat(o: LdRun, m: LdRun, n: LdRun, a: Paths, q: Paths, t: Paths, hs: PathId, path: PathId)
     requires
         may_gap(o, m, a, q, hs, path),
         may_gap(m, n, q, t, hs, path),
@@ -492,6 +492,8 @@ proof fn lemma_may_cat(o: LdRun, m: LdRun, n: LdRun, a: Paths, q: Paths, t: Path
     lemma_idle_cat(o, m, n);
     if gap(o, m, a, q, hs, path) && gap(m, n, q, t, hs, path) {
         lemma_gap_cat(o, m, n, a, q, t, hs, path);
+    } else {
+        lemma_gap_path_cat(o, m, n, a, q, t, path);
     }
 }
 
@@ -525,6 +527,7 @@ proof fn lemma_entry_before(o: LdRun, m: LdRun, n: LdRun, a: Paths, q: Paths, t:
                 reveal(pkt_end);
                 let (x, y) = choose|x: LdRun, y: Paths| gap(m, x, q, y, hs, path) && #[trigger] pkt_moved(x, n, y, t, hs, path, p.kind, p.frames, now, tp) && taken_facts(t, hs, path, p);
                 lemma_idle_cat(o, m, x);
+                lemma_gap_path_cat(o, m, x, a, a, y, path);
                 assert(gap(o, x, a, y, hs, path));
             }
         },
@@ -562,6 +565,7 @@ pub proof fn lemma_moved_tls(o: LdRun, m: LdRun, n: LdRun, a: Paths, t: Paths, b
         forall|j: int| b.len() <= j < c.len() ==> !((#[trigger] c[j]) is Got),
         log_moved(o, m, a, t, b, i, now, hs, path),
         ld_idle(m, n),
+        gap_path(m, n, t, t, path),
     ensures
         log_moved(o, n, a, t, c, i, now, hs, path),
     decreases c.len(),

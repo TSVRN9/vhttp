@@ -735,6 +735,7 @@ impl Connection {
             // Row mm-rec-paths: no path goes, and one the table has gets no other beside it.
             forall|q: PathId| #[trigger] a.paths.has(q) ==> b.paths.has(q),
             a.paths.has(path) ==> b.paths.ids() == a.paths.ids(),
+            crate::api_spec::ld_resp::gap_path(a.ld_run(), b.ld_run(), a.paths, b.paths, path),
         ensures
             Connection::packet_took(a, b, path, p, false),
     {
