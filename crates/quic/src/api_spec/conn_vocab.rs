@@ -1575,6 +1575,14 @@ pub open spec fn v_drained_kept(c: SpecConn, o: SpecConn) -> bool {
     forall|k: PacketKind| #[trigger] v_crypto_drained(o, k) ==> v_crypto_drained(c, k)
 }
 
+/// A connection has kept what it has: the two relations are reflexive.
+pub proof fn lemma_conn_later_refl(c: SpecConn)
+    ensures
+        c.v_keeps_later(c),
+        c.v_crypto_kept(c),
+{
+}
+
 /// How many frames a path is owed.
 pub open spec fn v_n_path_frames(a: SpecPath) -> nat {
     a.responses.len() + if a.owed { 1nat } else { 0 }

@@ -1137,6 +1137,16 @@ pub trait H3ServerApi: Sized {
             r == self.view().started,
     ;
 
+    fn events_waiting(&self, Tracked(b): Tracked<&mut Budget>) -> (r: bool)
+        requires
+            self.wf(),
+            old(b).n() >= x_h3s_call(self.mem_len()),
+        ensures
+            final(b).asked() <= old(b).asked(),
+            old(b).n() - final(b).n() <= x_h3s_call(self.mem_len()),
+            r == (self.view().conn.v_events_spec().len() > 0),
+    ;
+
     fn reset_matches_on(&self, tail: &[u8; 16], path: PathId, Tracked(b): Tracked<&mut Budget>) -> (r: bool)
         requires
             self.wf(),
@@ -1539,6 +1549,40 @@ pub proof fn sat_h3s_pump(c: SpecConn) -> (r: SpecH3Server)
     sat_h3s_fresh(c);
     crate::h3s_once::lemma_once_same(h3s_around(c), h3s_around(c));
     h3s_around(c)
+}
+
+/// `pump` of a draining connection with no event waiting: nothing moves (RFC 9000 §10.2.2).
+pub proof fn lemma_pump_idle(m: SpecH3Server)
+    requires
+        m.conn.v_phase_spec() is Draining,
+        m.conn.v_events_spec().len() == 0,
+    ensures
+        h3s_step_pump(m, m, Seq::empty(), Seq::empty()),
+{
+    crate::api_spec::conn_vocab::lemma_conn_later_refl(m.conn);
+    broadcast use crate::api_spec::ld_run::group_ld_grew;
+
+    crate::api_spec::conn_rx::lemma_rx_run_refl(m.conn);
+    crate::api_spec::conn_rx::lemma_turned_refl(m.conn);
+    reveal(h3s_step_pump);
+    reveal(crate::api_spec::h3s_ensures::h3s_talked);
+    reveal(h3s_pump_emits);
+    reveal(conn_rec_kept);
+    reveal(crate::api_spec::h3s_closes::h3s_pump_closes);
+    crate::h3s_once::lemma_once_same(m, m);
+    let evs = event_views(m.conn.v_events_spec());
+    assert(evs =~= Seq::<SpecStreamEvent>::empty());
+    reveal(crate::api_spec::h3s_closes::h3s_run);
+    reveal(crate::api_spec::h3s_ensures::h3s_fed_em);
+    reveal(crate::api_spec::h3s_closes::h3s_pump_closes);
+    reveal(crate::api_spec::h3s_closes::h3s_held_on);
+    reveal(crate::api_spec::h3s_closes::h3s_cut);
+    assert(crate::api_spec::h3s_ensures::h3s_fed_em(m.h3, m.emitted, evs, m.h3, m.emitted));
+    if m.started {
+        assert(crate::api_spec::h3s_closes::h3s_run_by(m.h3, evs, m.h3, m.conn, m.conn, seq![m.h3], Seq::empty()));
+        assert(crate::api_spec::h3s_closes::h3s_run(m.h3, evs, m.h3, m.conn, m.conn));
+        assert(crate::api_spec::h3s_closes::h3s_pump_from(m, m.h3));
+    }
 }
 
 /// `on_datagram`, wherever `Connection::on_datagram` is met and its result cannot carry h3 yet.

@@ -582,6 +582,25 @@ pub trait QuicServerApi<'a>: Sized {
             Self::capped() ==> final(b).asked() <= old(b).asked() + m_cids(),
     ;
 
+    /// `on_reset_candidate` of a token the connection takes, with no stream event waiting: it drains, and HTTP/3 is not
+    /// pumped, for it has nothing to hear (RFC 9000 §10.2.2). What the call asks for is small (`m_reset_quiet`).
+    fn on_reset_quiet(&mut self, tail: &[u8; 16], path: PathId, now: u64, Tracked(b): Tracked<&mut Budget>)
+        requires
+            old(self).wf(),
+            old(self).view().h3s.conn.v_events_spec().len() == 0,
+            old(self).view().v_conn_spec().v_phase_spec() is Open,
+            old(self).view().v_conn_spec().v_reset_matches_on(tail@, path),
+            old(b).n() >= x_qs_bytes(qs_events(old(self).view()) + B_PUMP as nat, old(self).mem_len()),
+        ensures
+            final(self).wf(),
+            final(self).view().v_conn_spec().v_phase_spec() is Draining,
+            qs_ensures_on_reset_candidate(old(self).view(), final(self).view(), tail@, now, Seq::empty(), Seq::empty()),
+            qs_reset_at(old(self).view(), tail@, path, now, final(self).view(), Seq::empty()),
+            qs_reset_step(old(self).view(), tail@, now, final(self).view(), Seq::empty()),
+            old(b).n() - final(b).n() <= x_qs_bytes(qs_events(old(self).view()) + B_PUMP as nat, old(self).mem_len()),
+            Self::capped() ==> final(b).asked() <= old(b).asked() + m_reset_quiet(),
+    ;
+
     /// A stateless reset candidate's last 16 bytes (RFC 9000 §10.3.1).
     fn on_reset_candidate(&mut self, tail: &[u8; 16], path: PathId, now: u64, Tracked(b): Tracked<&mut Budget>) -> (ev: CapVec<
         AppEvent,
@@ -703,6 +722,17 @@ pub trait QuicServerApi<'a>: Sized {
             old(b).n() >= x_qs_call(self.mem_len()),
         ensures
             r == self.view().v_conn_spec().v_reset_matches_on(tail@, path),
+            old(b).n() - final(b).n() <= x_qs_call(self.mem_len()),
+            Self::capped() ==> final(b).asked() <= old(b).asked(),
+    ;
+
+    /// Whether stream events wait for HTTP/3.
+    fn events_waiting(&self, Tracked(b): Tracked<&mut Budget>) -> (r: bool)
+        requires
+            self.wf(),
+            old(b).n() >= x_qs_call(self.mem_len()),
+        ensures
+            r == (self.view().h3s.conn.v_events_spec().len() > 0),
             old(b).n() - final(b).n() <= x_qs_call(self.mem_len()),
             Self::capped() ==> final(b).asked() <= old(b).asked(),
     ;

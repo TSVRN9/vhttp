@@ -44,6 +44,19 @@ impl Connection {
         self.peer_cids.matches_reset(tail, path)
     }
 
+    /// Whether stream events wait for HTTP/3.
+    pub fn events_wait(&self) -> (r: bool)
+        requires
+            self.wf(),
+        ensures
+            r == (self.view_spec().v_events_spec().len() > 0),
+    {
+        proof {
+            crate::api_spec::conn_vocab::unfold::lemma_unfold_v_events_spec(self.view_spec());
+        }
+        !self.events.is_empty()
+    }
+
     /// The counts and the phase that the server compares before and after a datagram (`taken_mark`).
     pub fn taken_mark(&self) -> (r: TakenMark)
         ensures

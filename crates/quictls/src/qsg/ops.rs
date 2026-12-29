@@ -1114,6 +1114,68 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
     }
 
     #[verifier::spinoff_prover]
+    /// `on_reset_candidate` on a connection with no stream event waiting: it drains, and HTTP/3 is not pumped, for it has
+    /// nothing to hear (RFC 9000 §10.2.2).
+    #[verifier::spinoff_prover]
+    pub fn on_reset_quiet(&mut self, tail: &[u8; 16], path: PathId, now: u64, Tracked(b): Tracked<&mut Budget>)
+        requires
+            old(self).wf(),
+            old(self).view().h3s.conn.v_events_spec().len() == 0,
+            old(self).view().v_conn_spec().v_phase_spec() is Open,
+            old(self).view().v_conn_spec().v_reset_matches_on(tail@, path),
+            old(b).n() >= x_qs_bytes(qs_events(old(self).view()) + B_PUMP as nat, old(self).mem_len()),
+        ensures
+            final(self).wf(),
+            final(self).view().v_conn_spec().v_phase_spec() is Draining,
+            qs_ensures_on_reset_candidate(old(self).view(), final(self).view(), tail@, now, Seq::empty(), Seq::empty()),
+            qs_reset_at(old(self).view(), tail@, path, now, final(self).view(), Seq::empty()),
+            qs_reset_step(old(self).view(), tail@, now, final(self).view(), Seq::empty()),
+            old(b).n() - final(b).n() <= x_qs_bytes(qs_events(old(self).view()) + B_PUMP as nat, old(self).mem_len()),
+            sized() && S::capped() ==> final(b).asked() <= old(b).asked() + m_reset_quiet(),
+    {
+        let ghost v0 = self.view();
+        proof {
+            self.lemma_timer();
+            self.s.lemma_wf();
+            lemma_ledger_reset(qs_events(v0), self.s.mem_len(), self.mem_len());
+        }
+        self.s.on_reset_candidate(tail, path, now, Tracked(b));
+        let ghost m = self.view().h3s;
+        proof {
+            lemma_unfold_v_events_spec(m.conn);
+            lemma_unfold_v_events_spec(v0.h3s.conn);
+            self.s.lemma_wf();
+            lemma_pump_le(qs_events(v0), self.s.mem_len());
+            assert(m.conn.v_phase_spec() is Draining);
+            assert(m.conn.v_events_spec().len() == 0);
+            quic::h3_server_api::lemma_pump_idle(m);
+        }
+        let ghost ev = Seq::<AppEvent>::empty();
+        proof {
+            crate::told::lemma_told_conn(v0.h3s, m);
+            crate::told::lemma_told_pump(m, m, Seq::empty(), ev);
+            crate::told::lemma_told_trans(v0.h3s, m, m);
+            lemma_pump_kept(m, m, Seq::empty(), ev);
+            lemma_tp_kept_of(m.conn, v0.h3s.conn);
+            lemma_crypto_kept_trans(m.conn, m.conn, v0.h3s.conn);
+            assert(v_drained_kept(m.conn, v0.h3s.conn));
+        }
+        self.settle_keys(Ghost(v0), Tracked(b));
+        proof {
+            crate::told::lemma_told_of(v0, self.view());
+            crate::talked::lemma_quiet_pump(v0.h3s, m, m, ev);
+            crate::cids::lemma_reset_ended(v0.h3s.conn, m, m, ev);
+            crate::ended::lemma_left_pump(m, m, Seq::empty(), ev);
+            reveal(qs_left_kept);
+            assert(qs_ensures_on_reset_candidate(v0, self.view(), tail@, now, Seq::empty(), ev));
+            assert(conn_step_on_reset_candidate(v0.h3s.conn, m.conn, tail@, now) && conn_reset_at(v0.h3s.conn, m.conn, tail@, path) && h3s_conn_only(v0.h3s, m)
+                && h3s_step_pump(m, self.view().h3s, Seq::empty(), ev));
+            self.lemma_few();
+            reveal(qs_reset_step);
+            assert(qs_reset_at(v0, tail@, path, now, self.view(), ev));
+        }
+    }
+
     pub fn on_reset_candidate(&mut self, tail: &[u8; 16], path: PathId, now: u64, Tracked(b): Tracked<&mut Budget>) -> (ev: CapVec<
         AppEvent,
     >)
@@ -1278,6 +1340,22 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
     }
 
     /// N1: the connection's phase is Closed.
+    pub fn events_waiting(&self, Tracked(b): Tracked<&mut Budget>) -> (r: bool)
+        requires
+            self.wf(),
+            old(b).n() >= x_qs_call(self.mem_len()),
+        ensures
+            r == (self.view().h3s.conn.v_events_spec().len() > 0),
+            old(b).n() - final(b).n() <= x_qs_call(self.mem_len()),
+            final(b).asked() <= old(b).asked(),
+    {
+        proof {
+            self.s.lemma_wf();
+            lemma_ledger_getters(self.s.mem_len(), self.mem_len());
+        }
+        self.s.events_waiting(Tracked(b))
+    }
+
     pub fn reset_matches_on(&self, tail: &[u8; 16], path: PathId, Tracked(b): Tracked<&mut Budget>) -> (r: bool)
         requires
             self.wf(),

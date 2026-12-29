@@ -227,6 +227,10 @@ impl<C: ConnApi, H: H3Api> H3ServerApi for H3ServerG<C, H> {
         H3ServerG::<C, H>::h3_started(self, Tracked(b))
     }
 
+    fn events_waiting(&self, Tracked(b): Tracked<&mut Budget>) -> (r: bool) {
+        H3ServerG::<C, H>::events_waiting(self, Tracked(b))
+    }
+
     fn reset_matches_on(&self, tail: &[u8; 16], path: PathId, Tracked(b): Tracked<&mut Budget>) -> (r: bool) {
         H3ServerG::<C, H>::reset_matches_on(self, tail, path, Tracked(b))
     }

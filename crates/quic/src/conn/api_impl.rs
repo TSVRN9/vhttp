@@ -567,6 +567,10 @@ impl ConnApi for Connection {
         Connection::droppable(self)
     }
 
+    fn events_waiting(&self, Tracked(b): Tracked<&mut Budget>) -> (r: bool) {
+        Connection::events_wait(self)
+    }
+
     fn reset_matches_on(&self, tail: &[u8; 16], path: PathId, Tracked(b): Tracked<&mut Budget>) -> (r: bool) {
         Connection::reset_matches_on_path(self, tail, path)
     }
