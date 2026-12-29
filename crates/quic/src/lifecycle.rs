@@ -201,12 +201,13 @@ pub open spec fn shut_now(p: Phase, d: Option<u64>, p2: Phase, d2: Option<u64>, 
     }
 }
 
-/// What both refuse: a closing connection that drains to another end, later or sooner (docs/rca/2026-12-28-reset-moved-the-end.md).
-pub proof fn lemma_moved_end_rejects(d: Option<u64>, t: u64, q: u64, d2: Option<u64>, t2: u64, q2: u64)
+/// What both refuse: a closing connection that drains to another end, later or sooner, with no close sent meanwhile: a reset sends none
+/// (docs/rca/2026-12-28-reset-moved-the-end.md). The first send of a close by choice moves the end (`shut_went`).
+pub proof fn lemma_moved_end_rejects(d: Option<u64>, t: u64, q: u64, n: nat, ch: bool, d2: Option<u64>, t2: u64, q2: u64, ch2: bool)
     requires
         d2 != d,
     ensures
-        !shut_went(Phase::Closing, d, t, q, Phase::Draining, d2, t2, q2),
+        !shut_went(Phase::Closing, d, t, q, n, ch, Phase::Draining, d2, t2, q2, n, ch2),
         !shut_now(Phase::Closing, d, Phase::Draining, d2, t2, q2),
 {
 }
