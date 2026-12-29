@@ -65,6 +65,7 @@ pub proof fn lemma_own_kept(old: SpecQuicServer, new: SpecQuicServer, x: Seq<u8>
         own_id(old, x),
         ({
             ||| qs_retire_step(old, new)
+            ||| crate::api::qs_count_step(old, new)
             ||| exists|now: u64, p: Option<PathId>, o: Seq<u8>| #[trigger] transmit_step(old, now, new, p, o)
             ||| exists|id: u64, resp: SpecResponse, fin: bool, e: Seq<AppEvent>, r: Result<(), SendError>| #[trigger]
                 respond_step(old, id, resp, fin, new, e, r)
@@ -255,6 +256,7 @@ pub proof fn lemma_drew_none(old: SpecQuicServer, new: SpecQuicServer)
         forall|now: u64, p: Option<PathId>, o: Seq<u8>| #[trigger] transmit_step(old, now, new, p, o) ==> draws_of(new) == draws_of(old),
         forall|out: Seq<CidUpdate>| #[trigger] qs_poll_cids_step(old, new, out) ==> draws_of(new) == draws_of(old),
         qs_retire_step(old, new) ==> draws_of(new) == draws_of(old),
+        crate::api::qs_count_step(old, new) ==> draws_of(new) == draws_of(old),
         forall|id: u64, resp: SpecResponse, fin: bool, e: Seq<AppEvent>, x: Result<(), SendError>| #[trigger]
             respond_step(old, id, resp, fin, new, e, x) ==> draws_of(new) == draws_of(old),
         forall|e: Seq<AppEvent>| #[trigger] qs_goaway_step(old, new, e) ==> draws_of(new) == draws_of(old),
@@ -267,6 +269,10 @@ pub proof fn lemma_drew_none(old: SpecQuicServer, new: SpecQuicServer)
     }
     if qs_retire_step(old, new) {
         lemma_issues_retire(old, new);
+        lemma_drew_empty(old, new);
+    }
+    if crate::api::qs_count_step(old, new) {
+        crate::cids::lemma_issues_count(old, new);
         lemma_drew_empty(old, new);
     }
     assert forall|id: u64, resp: SpecResponse, fin: bool, e: Seq<AppEvent>, x: Result<(), SendError>| #[trigger]

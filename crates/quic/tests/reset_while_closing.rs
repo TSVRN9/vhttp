@@ -28,15 +28,15 @@ fn open() -> Connection {
         frames: vec![Frame::Crypto { offset: 0, data: vec![1; 100] }],
     };
     let mut c = Connection::accept_b(&first(), 1200, 0, 0, &rnd(1), &ltp(), Tracked::assume_new()).unwrap();
-    c.on_datagram_b(0, 1200, vec![first()], None, 0, &rnd(1), Tracked::assume_new());
+    c.on_datagram_b(0, 1200, vec![first()], None, 0, &rnd(1), true, Tracked::assume_new());
     let hs = PlainPacket { kind: PacketKind::Handshake, dcid: L0.to_vec(), scid: C1.to_vec(), token: vec![], pn: 0, frames: vec![Frame::Ping] };
-    c.on_datagram_b(0, 1200, vec![hs], None, 10, &rnd(9), Tracked::assume_new());
+    c.on_datagram_b(0, 1200, vec![hs], None, 10, &rnd(9), true, Tracked::assume_new());
     c.on_peer_params(&ptp(), 10);
     c.on_handshake_complete_b(b"h3", 10, &rnd(2), Tracked::assume_new());
     drain(&mut c, 20);
     let id = Frame::NewConnectionId { seq: 1, retire_prior_to: 1, cid: vec![0xd1; 8], reset_token: TOKEN };
     let p = PlainPacket { kind: PacketKind::OneRtt, dcid: L0.to_vec(), scid: vec![], token: vec![], pn: 0, frames: vec![id] };
-    c.on_datagram_b(0, 1200, vec![p], None, 30, &rnd(10), Tracked::assume_new());
+    c.on_datagram_b(0, 1200, vec![p], None, 30, &rnd(10), true, Tracked::assume_new());
     assert!(drain(&mut c, 30) > 0);
     assert_eq!(c.phase(), Phase::Open);
     c

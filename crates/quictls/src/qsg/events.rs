@@ -3,6 +3,7 @@
 //! `allowed_qs_apply_err` names on `s`.
 #![allow(unused_imports)]
 use vstd::prelude::*;
+use tls::hs_exec::EV_CAP;
 #[cfg(verus_keep_ghost)]
 use crate::api_spec::qs_keyed::*;
 #[cfg(verus_keep_ghost)]
@@ -612,8 +613,18 @@ proof fn lemma_done_due(s: SpecQuicServer, dv: Seq<SpecTlsEvent>)
         s.h3s.conn.v_phase_spec() is Open,
     ensures
         v_spec_key_events(dv).1 ==> tp_known(s.h3s.conn) && dv.len() * u_ev() >= k_bytes(2) && installed(s.log, Level::OneRtt),
+        // `key_changes`' hand-over of the client's parameters, and the close after it.
+        v_spec_key_events(dv).0 ==> dv.len() * u_ev() >= 2 * k_bytes(0),
         s.tls.hs.phase is Complete ==> v_spec_key_events(dv).1 || s.h3s.conn.v_live(PacketKind::OneRtt),
 {
+    if v_spec_key_events(dv).0 {
+        let i = choose|i: int| 0 <= i < dv.len() && #[trigger] tls::server::spec_secrets_level(dv[i], Level::Handshake);
+        assert(dv.len() * u_ev() >= u_ev()) by (nonlinear_arith)
+            requires
+                dv.len() >= 1,
+        ;
+        assert(u_ev() >= 2 * k_bytes(0));
+    }
     if v_spec_key_events(dv).1 {
         let i = choose|i: int| #![trigger dv[i]] 0 <= i < dv.len() && dv[i] is Complete;
         assert(!no_done_before(dv, dv.len() as int)) by {
@@ -1316,6 +1327,8 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
             old(self).s.wf(),
             old(self).tls.wf(),
             ev.wf(),
+            ev@.len() <= EV_CAP,
+            old(self).tls.ready(tls_events(ev@)),
             dv == tls_events(ev@),
             qsg_batch_ok(old(self).view()),
             events_ok(old(self).view(), dv),
@@ -1390,6 +1403,7 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
             old(self).s.wf(),
             old(self).tls.wf(),
             ev.wf(),
+            ev@.len() <= EV_CAP,
             qsg_batch_ok(old(self).view()),
             events_ok(old(self).view(), tls_events(ev@)),
             told_at(old(self).view(), tls_events(ev@), 0),

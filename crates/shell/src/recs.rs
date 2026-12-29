@@ -223,7 +223,7 @@ proof fn lemma_told_all(h: Seq<Ev>, h2: Seq<Ev>, a: Seq<Act>, b: Seq<Act>, r: Ld
     reveal(closes_from);
 }
 
-proof fn lemma_acts_on(h: Seq<Ev>, h2: Seq<Ev>, a: Seq<Act>, b: Seq<Act>)
+pub proof fn lemma_acts_on(h: Seq<Ev>, h2: Seq<Ev>, a: Seq<Act>, b: Seq<Act>)
     requires
         acts_rec(h, a),
         h.is_prefix_of(h2),
@@ -238,7 +238,7 @@ proof fn lemma_acts_on(h: Seq<Ev>, h2: Seq<Ev>, a: Seq<Act>, b: Seq<Act>)
 }
 
 /// The same tie, of the same packets, with more paths known.
-proof fn lemma_tied_addrs(xs: Seq<(PacketKind, SpecRecord)>, fs: Seq<Flown>, a: Map<PathId, Addr>, b: Map<PathId, Addr>)
+pub proof fn lemma_tied_addrs(xs: Seq<(PacketKind, SpecRecord)>, fs: Seq<Flown>, a: Map<PathId, Addr>, b: Map<PathId, Addr>)
     requires
         tied(xs, fs, a),
         addrs_grew(a, b),
@@ -462,7 +462,7 @@ pub proof fn lemma_call_rec(a: SpecQuicServer, b: SpecQuicServer, t: u64)
     if exists|out: Seq<CidUpdate>| #[trigger] qs_poll_cids_step(a, b, out) {
         let out = choose|out: Seq<CidUpdate>| #[trigger] qs_poll_cids_step(a, b, out);
         lemma_recs_shell(a, b, out, 0, resp, e, true, Seq::empty(), ok, okb, 0);
-    } else if qs_retire_step(a, b) {
+    } else if qs_retire_step(a, b) || quictls::api::qs_count_step(a, b) {
         lemma_recs_shell(a, b, Seq::empty(), 0, resp, e, true, Seq::empty(), ok, okb, 0);
     } else {
         let (id, resp, fin, ev, r) = choose|id: u64, resp: SpecResponse, fin: bool, ev: Seq<AppEvent>, r: Result<(), SendError>|

@@ -953,7 +953,7 @@ proof fn lemma_told_initial(old: SpecServer, d: Seq<u8>, from: Addr, now: u64, r
     requires
         sends_told(old, w),
         initial_ok(old, d, from, now, rnd, new),
-        route_spec(old.route, d) is NewInitial,
+        shell_route(old, d, from) is NewInitial,
         drew_tls(old.hist, r, rnd.tls),
         turn_at(old.hist, r),
     ensures
@@ -1008,7 +1008,7 @@ proof fn lemma_told_unanswered(old: SpecServer, d: Seq<u8>, from: Addr, now: u64
 proof fn lemma_told_answered(old: SpecServer, d: Seq<u8>, from: Addr, now: u64, rnd: SpecRand, new: SpecServer, w: World) -> (w2: World)
     requires
         sends_told(old, w),
-        route_spec(old.route, d) is NewInitial,
+        shell_route(old, d, from) is NewInitial,
         refused_sent(old, d, from, now, new) || retry_sent(old, d, from, now, rnd, new),
     ensures
         sends_told(new, w2),
@@ -1033,7 +1033,7 @@ proof fn lemma_told_answered(old: SpecServer, d: Seq<u8>, from: Addr, now: u64, 
 proof fn lemma_told_refused(old: SpecServer, d: Seq<u8>, from: Addr, now: u64, new: SpecServer, w: World) -> (w2: World)
     requires
         sends_told(old, w),
-        route_spec(old.route, d) is NewInitial,
+        shell_route(old, d, from) is NewInitial,
         refused_sent(old, d, from, now, new),
     ensures
         sends_told(new, w2),
@@ -1052,7 +1052,7 @@ proof fn lemma_told_refused(old: SpecServer, d: Seq<u8>, from: Addr, now: u64, n
 #[verifier::spinoff_prover]
 proof fn lemma_refused_answers(old: SpecServer, d: Seq<u8>, from: Addr, now: u64, new: SpecServer)
     requires
-        route_spec(old.route, d) is NewInitial,
+        shell_route(old, d, from) is NewInitial,
         refused_sent(old, d, from, now, new),
     ensures
         old.hist.is_prefix_of(new.hist),
@@ -1065,6 +1065,7 @@ proof fn lemma_refused_answers(old: SpecServer, d: Seq<u8>, from: Addr, now: u64
     hide(route_spec);
     reveal(refused_close);
     reveal(close_bytes);
+    crate::theorem::lemma_new_initial(old, d, from);
     crate::theorem::lemma_initial_ids(d, old.route);
     let recv = old.hist.push(Ev::Recv { now, from, bytes: d });
     let n = old.hist.len() as int;

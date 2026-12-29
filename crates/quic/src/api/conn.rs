@@ -15,6 +15,7 @@ use crate::api_spec::conn_api::next_timeout_ok;
 #[cfg(verus_keep_ghost)]
 use crate::api_spec::mem_ask::*;
 use crate::api_spec::conn_step::*;
+use crate::api_spec::conn_record::*;
 use crate::api_spec::conn_view::*;
 #[allow(unused_imports)]
 use crate::api_spec::conn_vocab::*;
@@ -29,7 +30,7 @@ use crate::datagram::{OutDatagram, PathId, PlainPacket, SpecOutDatagram, SpecPla
 #[cfg(verus_keep_ghost)]
 use crate::datagram::plain_wf;
 #[cfg(verus_keep_ghost)]
-use crate::conn::{conn_peer_inv, conn_rec_kept, v_rec_backlog};
+use crate::conn::{conn_peer_inv, conn_rec_kept, has_short, v_has_records, v_rec_backlog, v_rec_measure};
 use crate::lifecycle::Phase;
 use crate::path::PathState;
 use crate::payload::PacketKind;
@@ -355,6 +356,9 @@ pub trait ConnApi: Sized {
 
     spec fn mem_len(&self) -> nat;
 
+    /// The bytes the streams that a datagram may still open can ask for: once for all its passes.
+    spec fn mem_due(&self) -> nat;
+
     /// Whether the implementation has proved the caps `m_c_*` of the bytes its calls ask for. The clauses
     /// below hold under it, so they say nothing of an implementation where it is false.
     spec fn capped() -> bool;
@@ -440,7 +444,7 @@ pub trait ConnApi: Sized {
             // FLOOR-R3: room for the packets' CRYPTO bytes, so a refusal is past RFC 9000 §7.5's floor.
             v_crypto_room(old(self).view(), crate::crypto_count::plains_crypto(plains_view(packets@))),
         ensures
-            sized() && Self::capped() ==> final(b).asked() <= old(b).asked() + m_c_datagram(plains_load(plains_view(packets@))),
+            sized() && Self::capped() ==> final(b).asked() + final(self).mem_due() <= old(b).asked() + m_c_datagram(plains_load(plains_view(packets@))),
             final(self).wf(),
             conn_step_on_datagram(
                 old(self).view(),
@@ -454,6 +458,42 @@ pub trait ConnApi: Sized {
             ),
             // C8 (docs/design/rfcq-verus.md): a close has an RFC reason.
             crate::conn::conn_close_refused(old(self).view(), final(self).view(), plains_view(packets@), crate::conn::error_code(error)),
+            // What a further pass over this datagram starts from; behind a 1-RTT packet, its last, there is none.
+            has_short(plains_view(packets@)) || !(final(self).view().v_phase_spec() is Open) || mid_dgram(final(self).view(), path, now),
+            old(b).n() - final(b).n() <= x_conn(plains_load(plains_view(packets@))),
+    ;
+
+    //= https://www.rfc-editor.org/rfc/rfc9000#section-12.2
+    //# The receiver of coalesced QUIC packets MUST
+    //# individually process each QUIC packet and separately acknowledge
+    //# them, as if they were received as the payload of different UDP
+    //# datagrams.
+    /// `on_datagram` for packets of the same datagram behind one in error that did not end the connection (`api_spec::passes`): the
+    /// datagram is not counted again, its time and random input are those of its first pass.
+    fn on_more(
+        &mut self,
+        path: PathId,
+        datagram_len: usize,
+        packets: Vec<PlainPacket>,
+        error: Option<(u64, PlainPacket)>,
+        now: u64,
+        rand: &[u8; RAND_LEN],
+        Tracked(b): Tracked<&mut Budget>,
+    )
+        requires
+            old(self).wf(),
+            mid_dgram(old(self).view(), path, now),
+            forall|i: int| 0 <= i < packets@.len() ==> plain_wf(#[trigger] packets@[i]@),
+            error matches Some((c, h)) ==> c <= VARINT_MAX && plain_wf(h@),
+            old(b).n() >= x_conn(plains_load(plains_view(packets@))),
+            v_crypto_room(old(self).view(), crate::crypto_count::plains_crypto(plains_view(packets@))),
+        ensures
+            sized() && Self::capped() ==> final(b).asked() + final(self).mem_due() <= old(b).asked() + old(self).mem_due() + m_c_load() * plains_load(plains_view(packets@))
+                + crate::ask::m_cid() + crate::ask::m_new_path(),
+            final(self).wf(),
+            conn_step_pass(old(self).view(), final(self).view(), path, datagram_len, plains_view(packets@), error_view(error), now, rand@, false),
+            // What a further pass over this datagram starts from; behind a 1-RTT packet, its last, there is none.
+            has_short(plains_view(packets@)) || !(final(self).view().v_phase_spec() is Open) || mid_dgram(final(self).view(), path, now),
             old(b).n() - final(b).n() <= x_conn(plains_load(plains_view(packets@))),
     ;
 
@@ -475,6 +515,8 @@ pub trait ConnApi: Sized {
                 },
             ),
             old(b).n() - final(b).n() <= x_conn(crate::datagram::MAX_DATAGRAM as nat),
+            // A send leaves recovery's queue empty, if it was.
+            !v_has_records(old(self).view()) ==> !v_has_records(final(self).view()),
             r matches Some(d) ==> d@.packets.len() <= 3,
     ;
 
@@ -548,15 +590,16 @@ pub trait ConnApi: Sized {
     ;
 
     /// The client's transport parameters, as TLS delivered them (RFC 9000 §7.3, §7.4).
-    fn on_peer_params(&mut self, tp: &TransportParams, now: u64, Tracked(b): Tracked<&mut Budget>)
+    fn on_peer_params(&mut self, tp: &TransportParams, first: Option<u64>, now: u64, Tracked(b): Tracked<&mut Budget>)
         requires
+            first matches Some(c) ==> c <= VARINT_MAX,
             old(self).wf(),
             peer_tp_wf(tp@),
             old(b).n() >= x_conn(0),
         ensures
             sized() && Self::capped() ==> final(b).asked() <= old(b).asked() + m_c_params(),
             final(self).wf(),
-            conn_step_on_peer_params(old(self).view(), final(self).view(), *tp, now),
+            conn_step_on_peer_params(old(self).view(), final(self).view(), *tp, first, now),
             old(b).n() - final(b).n() <= x_conn(0),
     ;
 
@@ -708,6 +751,34 @@ pub trait ConnApi: Sized {
             final(b).asked() <= old(b).asked(),
             r == conn_has_backlog(self.view()),
             old(b).n() - final(b).n() <= x_conn(0),
+    ;
+
+    /// Whether loss recovery has a record, or a discarded space's node, still to process.
+    fn has_records(&self, Tracked(b): Tracked<&mut Budget>) -> (r: bool)
+        requires
+            self.wf(),
+            old(b).n() >= x_conn(0),
+        ensures
+            final(b).asked() <= old(b).asked(),
+            r == v_has_records(self.view()),
+            old(b).n() - final(b).n() <= x_conn(0),
+    ;
+
+    /// One record of loss recovery's queue processed: what `backlog_step` does of it, and nothing else. The weight never
+    /// exceeds `2 * MAX_RECORDS`, and what a step asks for is paid by what the weight falls (`m_c_weight`).
+    fn count_record(&mut self, Tracked(b): Tracked<&mut Budget>)
+        requires
+            old(self).wf(),
+            old(b).n() >= x_bstep(),
+        ensures
+            sized() && Self::capped() ==> final(b).asked() + m_c_weight() * v_rec_measure(final(self).view()) <= old(b).asked()
+                + m_c_weight() * v_rec_measure(old(self).view()),
+            final(self).wf(),
+            conn_step_counted(old(self).view(), final(self).view()),
+            v_rec_measure(old(self).view()) <= 2 * crate::api::recovery::MAX_RECORDS,
+            // each call with a record to process is one step nearer the queue's end
+            v_has_records(old(self).view()) ==> v_rec_measure(final(self).view()) < v_rec_measure(old(self).view()),
+            old(b).n() - final(b).n() <= x_bstep(),
     ;
 
     /// D13: one bounded step of the stream backlog and the teardown slots (`B_PUMP` units of each share).
@@ -999,6 +1070,8 @@ pub open spec fn conn_sat(z: SpecConn, zc: SpecConn, tp: TransportParams, tp_pee
     &&& conn_step_accept(sat_first(z.v_odcid_spec()), 0, 0, 0, sat_rand(), tp, None)
     // on_datagram: no packet on a path the connection does not have.
     &&& conn_step_on_datagram(z, z, 1, 0, Seq::empty(), None, 0, sat_rand())
+    // on_more: a further pass with nothing in it.
+    &&& conn_step_pass(z, z, 1, 0, Seq::empty(), None, 0, sat_rand(), false)
     &&& conn_step_poll_transmit(z, z, 0, None)
     &&& next_timeout_ok(z, z.lc.lc.deadline_spec())
     &&& conn_step_on_timeout(z, z, 0, sat_rand())
@@ -1008,7 +1081,7 @@ pub open spec fn conn_sat(z: SpecConn, zc: SpecConn, tp: TransportParams, tp_pee
     &&& !(z.v_phase_spec() is Open)
     &&& conn_step_crypto_drop(z, z)
     &&& peer_tp_wf(tp_peer@)
-    &&& conn_step_on_peer_params(z, z, tp_peer, 0)
+    &&& conn_step_on_peer_params(z, z, tp_peer, None, 0)
     &&& conn_step_on_handshake_complete(z, z, Seq::empty(), 0, sat_rand())
     &&& conn_step_on_tls_alert(z, z, 0, 0)
     &&& conn_step_stream_write(z, z, 0, Seq::empty(), false, Err(()))
@@ -1021,6 +1094,7 @@ pub open spec fn conn_sat(z: SpecConn, zc: SpecConn, tp: TransportParams, tp_pee
     &&& conn_step_on_reset_candidate(z, z, Seq::new(16, |_i: int| 0u8), 0)
     &&& conn_step_close(z, z, 0, false, Seq::empty(), 0)
     &&& conn_step_backlog_step(z, z)
+    &&& conn_step_counted(z, z)
     &&& conn_step_discard_closed(z, z)
     &&& conn_droppable(zc)
 }
@@ -1128,6 +1202,7 @@ pub fn sat_ConnApi() -> (r: (Ghost<SpecConn>, Ghost<SpecConn>, TransportParams, 
         tls_out: crate::api_spec::crypto_log::SpecTlsOut::none(local_cids.reset_key_spec()),
         rs: Some(rec_init(0)),
         ld: sat_ld0(),
+        redraw_at: u64::MAX,
     };
     let ghost zc = SpecConn {
         lc: SpecLifecycle { lc: lc_closed, idle },
@@ -1266,7 +1341,7 @@ pub open spec fn conn_sat_open_trace(w: SatOpen) -> bool {
     &&& plain_wf(sat_first(w.zp.v_odcid_spec()))
     &&& conn_step_accept(sat_first(w.zp.v_odcid_spec()), 1200, 0, 0, sat_rand(), w.tp, Some(w.zp))
     &&& peer_tp_wf(w.tp_peer@)
-    &&& conn_step_on_peer_params(w.zp, w.zq, w.tp_peer, 0)
+    &&& conn_step_on_peer_params(w.zp, w.zq, w.tp_peer, None, 0)
     &&& conn_step_on_handshake_complete(w.zy, w.zo, sat_h3(), 0, sat_rand())
     &&& conn_step_on_handshake_complete(w.zq, w.zx, sat_h2(), 0, sat_rand())
     &&& plain_wf(w.pkt)
@@ -1278,6 +1353,8 @@ pub open spec fn conn_sat_open_trace(w: SatOpen) -> bool {
     &&& conn_step_stream_release(w.zs, w.zr, 0)
     &&& conn_step_poll_stream_events(w.zr, w.ze, Seq::empty(), w.zr.v_events_spec())
     &&& conn_step_backlog_step(w.ze, w.zb)
+    // no record left: the step changes nothing
+    &&& conn_step_counted(SpecConn { rs: None, ..w.zu }, SpecConn { rs: None, ..w.zu })
     &&& conn_step_stream_write(w.zb, w.zw, 0, Seq::empty(), false, Ok(0))
     &&& conn_step_stream_reset(w.zw, w.zt, 0, 0)
     &&& conn_step_stream_stop_sending(w.zt, w.zu, 0, 0)
@@ -1289,13 +1366,14 @@ pub open spec fn conn_sat_open_trace(w: SatOpen) -> bool {
 #[verifier::opaque]
 pub open spec fn conn_sat_open_at(z: SpecConn, tp_peer: TransportParams) -> bool {
     &&& conn_step_on_datagram(z, z, 1, 0, Seq::empty(), None, 0, sat_rand())
+    &&& conn_step_pass(z, z, 1, 0, Seq::empty(), None, 0, sat_rand(), false)
     // The ACK owed for the datagram's packet, if one fits (`sat_ConnApi_open`).
     &&& next_timeout_ok(z, z.v_ack_term(PacketKind::OneRtt))
     &&& conn_step_on_timeout(z, z, 0, sat_rand())
     &&& 0 >= v_crypto_read_len(z, PacketKind::Initial, 0)
     &&& conn_step_crypto_read(z, z, PacketKind::Initial, 0, Seq::empty(), Seq::empty())
     &&& conn_step_crypto_write(z, z, PacketKind::Initial, Seq::empty())
-    &&& conn_step_on_peer_params(z, z, tp_peer, 0)
+    &&& conn_step_on_peer_params(z, z, tp_peer, None, 0)
     &&& conn_step_on_handshake_complete(z, z, sat_h3(), 0, sat_rand())
     &&& conn_step_poll_cid_updates(z, z, Seq::empty(), Seq::empty())
     &&& conn_step_on_reset_candidate(z, z, Seq::new(16, |_i: int| 0u8), 0)
@@ -1310,7 +1388,8 @@ pub open spec fn conn_sat_open(w: SatOpen) -> bool {
     &&& conn_sat_open_evidence(w)
     &&& conn_sat_open_inv(w)
     &&& conn_sat_open_trace(w)
-    &&& conn_sat_open_at(w.zu, w.tp_peer)
+    // `zu` with no redraw armed: the ops that leave a view as it is, `on_timeout` among them, take one with nothing due.
+    &&& conn_sat_open_at(SpecConn { redraw_at: u64::MAX, ..w.zu }, w.tp_peer)
 }
 
 /// `sat_ConnApi_open`'s stream ops (split from it for the rlimit): the streams `on_peer_params` installs from `tp` and
@@ -1567,6 +1646,7 @@ pub fn sat_ConnApi_open(Tracked(bud): Tracked<&mut byteq::budget::Budget>) -> (r
         tls_out: crate::api_spec::crypto_log::SpecTlsOut::none(local_cids.reset_key_spec()),
         rs: Some(rec_init(0)),
         ld: sat_ld0(),
+        redraw_at: u64::MAX,
     };
     let ghost zq = SpecConn {
         hs: SpecHs { peer_tp: Some(tp_peer), ..zp.hs },
@@ -1614,6 +1694,7 @@ pub fn sat_ConnApi_open(Tracked(bud): Tracked<&mut byteq::budget::Budget>) -> (r
         lc: SpecLifecycle { idle: IdleTimer { last: zo.now, eliciting_since_rx: false }, ..zo.lc },
         streams: SpecStreams { streams: Some(s1), dead: None, events: ev1 },
         rx_log: zo.rx_log.push(crate::api_spec::conn_view::RxPkt { path: 0, now: 0, sent: zo.out_log.len(), p: pkt }),
+        redraw_at: zo.now,
         ..zo
     };
     let ghost zr = SpecConn { streams: SpecStreams { streams: Some(s2), ..zs.streams }, ..zs };

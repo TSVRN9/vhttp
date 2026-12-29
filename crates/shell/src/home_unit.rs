@@ -118,7 +118,7 @@ proof fn lemma_quiet_refl(a: SpecSlot)
     reveal(fired_right);
 }
 
-proof fn lemma_calm_hushed(e: LdRun, r: LdRun)
+pub proof fn lemma_calm_hushed(e: LdRun, r: LdRun)
     requires
         calm(e, r),
     ensures
@@ -145,6 +145,8 @@ proof fn lemma_call_quiet(a: SpecSlot, b: SpecSlot)
         lemma_went_cids(p, q, out, 0);
     } else if qs_retire_step(p, q) {
         lemma_went_retire(p, q, 0);
+    } else if quictls::api::qs_count_step(p, q) {
+        quictls::qsg::went::lemma_went_count(p, q, 0);
     } else {
         let (id, resp, fin, ev, r) = choose|id: u64, resp: h3::message::SpecResponse, fin: bool, ev: Seq<AppEvent>, r: Result<(), SendError>|
             #[trigger] respond_step(p, id, resp, fin, q, ev, r);
@@ -175,7 +177,7 @@ proof fn lemma_part_quiet(a: SpecSlot, b: SpecSlot, end: bool, now: u64)
 
 /// A transmit's datagrams.
 #[verifier::spinoff_prover]
-proof fn lemma_chain_quiet(old: SpecServer, c: ConnId, now: u64, new: SpecServer, chain: Seq<SpecQuicServer>, paths: Seq<PathId>, i: int, t: u64)
+pub proof fn lemma_chain_quiet(old: SpecServer, c: ConnId, now: u64, new: SpecServer, chain: Seq<SpecQuicServer>, paths: Seq<PathId>, i: int, t: u64)
     requires
         sends_chain(old, c, now, new, chain, paths),
         0 <= i <= new.hist.len() - old.hist.len(),

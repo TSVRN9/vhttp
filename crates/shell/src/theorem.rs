@@ -7,6 +7,8 @@
 //! sound. `server_ok(h, cfg)` therefore asks for a *run* explaining `h`: the server's views before and after each unit
 //! of work, related by the units' relations, ending in a view whose history is `h`. T1-T6 are stated over that run
 //! (S19 ruling); each conjunct is opened only by its own reveal lemma (S8 finding 4, S7's question per conjunct).
+#[cfg(verus_keep_ghost)]
+use crate::units_g::costs::{lemma_x_drain_bound, x_drain};
 use vstd::prelude::*;
 
 #[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
@@ -14,7 +16,7 @@ use quic::api::conn::conn_droppable;
 #[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
 use quic::api_spec::conn_api::route_spec;
 #[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
-use quictls::api::{qs_end_step, qs_goaway_step, qs_poll_cids_step, qs_reset_step, qs_retire_step, qs_told};
+use quictls::api::{qs_count_step, qs_end_step, qs_goaway_step, qs_poll_cids_step, qs_reset_step, qs_retire_step, qs_told};
 #[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
 use crate::closes::{closes_ok, lemma_closes};
 #[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
@@ -46,6 +48,8 @@ use quic::payload::PacketKind;
 use quic::route::{CidUpdate, ConnId, SpecRoute, SpecTable, MAX_CONNS};
 #[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
 use quic::route::find_key;
+#[cfg(verus_keep_ghost)]
+use quic::route::{header_owner, opens_connection, rfc_past_token};
 #[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
 use quic::header::{rfc_long_header, LongType, SpecHeader};
 #[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
@@ -612,10 +616,11 @@ pub open spec fn holds_addr(s: SpecSlot, from: Addr) -> bool {
 //# associated with the remote address on which the datagram was
 //# received.
 /// Where the shell takes datagram `d` from `from`: as the table says (`route_spec`), but a reset token counts only at an address of its
-/// connection. From any other address the datagram names no connection (row reset-token-addr: finer than a connection's addresses, ID by ID, is open).
+/// connection. From any other address the datagram goes on past the token's rule: a new connection, Version Negotiation or nobody's
+/// (`rfc_past_token`; row reset-token-addr: finer than a connection's addresses, ID by ID, is open).
 pub open spec fn shell_route(old: SpecServer, d: Seq<u8>, from: Addr) -> SpecRoute {
     match route_spec(old.route, d) {
-        SpecRoute::Reset(c) if old.slots.contains_key(c) && !holds_addr(old.slots[c], from) => SpecRoute::Drop,
+        SpecRoute::Reset(c) if old.slots.contains_key(c) && !holds_addr(old.slots[c], from) => rfc_past_token(d),
         r => r,
     }
 }
@@ -683,11 +688,26 @@ proof fn lemma_refused_initial(v0: SpecServer, s1: SpecServer, d: Seq<u8>, from:
     reveal(refused_close);
 }
 
+/// The shell takes a datagram for a new connection only where its DCID is nobody's and it is an Initial that may open one.
+pub proof fn lemma_new_initial(s: SpecServer, d: Seq<u8>, from: Addr)
+    requires
+        shell_route(s, d, from) == SpecRoute::NewInitial,
+    ensures
+        fresh_initial(d, s.route),
+{
+}
+
+/// An Initial that may open a connection, whose DCID is nobody's.
+pub open spec fn fresh_initial(d: Seq<u8>, t: SpecTable) -> bool {
+    let h = quic::header::rfc_header(d, quic::cid::LOCAL_CID_LEN as nat);
+    header_owner(h, t) is None && opens_connection(d, h)
+}
+
 /// A datagram routed as a new connection is an Initial, with IDs of at most 20 bytes.
 #[verifier::spinoff_prover]
 pub proof fn lemma_initial_ids(d: Seq<u8>, t: SpecTable)
     requires
-        route_spec(t, d) == quic::route::SpecRoute::NewInitial,
+        fresh_initial(d, t),
     ensures
         initial_of(d) matches Some((dcid, scid, _)) && dcid.len() <= 20 && scid.len() <= 20,
         d.len() >= quic::codes::MIN_INITIAL_DATAGRAM,
@@ -703,13 +723,14 @@ pub proof fn lemma_initial_ids(d: Seq<u8>, t: SpecTable)
 #[verifier::spinoff_prover]
 pub proof fn lemma_retry_not_refused(old: SpecServer, d: Seq<u8>, from: Addr, now: u64, rnd: SpecRand, new: SpecServer)
     requires
-        route_spec(old.route, d) == quic::route::SpecRoute::NewInitial,
+        shell_route(old, d, from) == quic::route::SpecRoute::NewInitial,
         retry_sent(old, d, from, now, rnd, new),
     ensures
         !refused_sent(old, d, from, now, new),
 {
     hide(route_spec);
     reveal(refused_close);
+    lemma_new_initial(old, d, from);
     lemma_initial_ids(d, old.route);
     let (dcid, scid, _) = initial_of(d)->Some_0;
     let e = (retry_stamp(now) + retry_ttl_us()) as u64;
@@ -766,7 +787,7 @@ proof fn lemma_refused_admitted(v0: SpecServer, s1: SpecServer)
 #[verifier::spinoff_prover]
 proof fn lemma_new_dispatch(v0: SpecServer, s1: SpecServer, d: Seq<u8>, from: Addr, now: u64, rnd: SpecRand)
     requires
-        route_spec(v0.route, d) == quic::route::SpecRoute::NewInitial,
+        shell_route(v0, d, from) == quic::route::SpecRoute::NewInitial,
         s1.route == v0.route,
         initial_ok(v0, d, from, now, rnd, s1),
     ensures
@@ -782,7 +803,7 @@ proof fn lemma_new_dispatch(v0: SpecServer, s1: SpecServer, d: Seq<u8>, from: Ad
 #[verifier::spinoff_prover]
 pub proof fn lemma_refused_dispatch(v0: SpecServer, s1: SpecServer, d: Seq<u8>, from: Addr, now: u64, rnd: SpecRand)
     requires
-        route_spec(v0.route, d) == quic::route::SpecRoute::NewInitial,
+        shell_route(v0, d, from) == quic::route::SpecRoute::NewInitial,
         s1.route == v0.route,
         v0.slots.dom().len() <= MAX_CONNS,
         refused_sent(v0, d, from, now, s1),
@@ -838,10 +859,17 @@ pub open spec fn admitted_ok(old: SpecServer, new: SpecServer) -> bool {
         < RETRY_THRESHOLD && !old.stop
 }
 
+/// No record waits in the connection's recovery queue (`quic::conn::v_has_records`).
+pub open spec fn none_waiting(q: SpecQuicServer) -> bool {
+    !quic::conn::v_has_records(q.v_conn_spec())
+}
+
 /// `transmit` on `slot`: at most `MAX_POLLS` datagrams, each `transmit_step`'s bytes sent to its
 /// path's address and recorded with the result `send` gave; nothing else moves.
 pub open spec fn sent_ok(old: SpecServer, slot: ConnId, now: u64, new: SpecServer) -> bool {
     &&& old.slots.contains_key(slot) && new.slots.contains_key(slot)
+    // RFC 9002 §6, §7: what was found acknowledged or lost is all taken in before the sends, and the sends leave it so.
+    &&& none_waiting(old.slots[slot].q) && none_waiting(new.slots[slot].q)
     &&& units_frame(old, new, Some(slot))
     &&& new.route == old.route
     &&& new.hist.len() >= old.hist.len()
@@ -991,7 +1019,7 @@ pub open spec fn unit_step(old: SpecServer, u: Unit, new: SpecServer) -> bool {
         Unit::Observe { e } => observe_ok(old, e, new) && (e matches Ev::Clock { slept, .. } ==> crate::settled::clocked_ok(old, slept)),
         Unit::Slot { c } => slot_step(old, c, new),
         Unit::Deferred { pool } => starved(pool, old.route, None) && new == old,
-        Unit::Dropped { d, from, now, pool } => d.len() <= MAX_RECV && route_spec(old.route, d)
+        Unit::Dropped { d, from, now, pool } => d.len() <= MAX_RECV && shell_route(old, d, from)
             is NewInitial && starved(pool, old.route, draw_od(old.route, d)) && new == (
         SpecServer { hist: old.hist.push(Ev::Recv { now, from, bytes: d }), ..old }),
         Unit::Part { c, end, now } => old.stop && old.slots.contains_key(c) && new.slots.contains_key(c) && part_step(
@@ -1010,6 +1038,7 @@ pub open spec fn unit_step(old: SpecServer, u: Unit, new: SpecServer) -> bool {
 pub open spec fn shell_moved(a: SpecQuicServer, b: SpecQuicServer) -> bool {
     ||| exists|out: Seq<CidUpdate>| #[trigger] qs_poll_cids_step(a, b, out)
     ||| qs_retire_step(a, b)
+    ||| qs_count_step(a, b)
     ||| shell_answered(a, b)
 }
 
@@ -1059,15 +1088,16 @@ pub open spec fn route_chain(
 }
 
 /// T1's table clause (a): in a `Unit::Slot` step on `c` the table moves only by a CID poll, whose updates are applied
-/// in order as `c`'s (`route_applied`); the shell's other calls (a retire, a response) leave it.
+/// in order as `c`'s (`route_applied`); the shell's other calls (a retire, a record counted, a response) leave it.
 pub open spec fn route_by_poll(a: SpecQuicServer, b: SpecQuicServer, c: ConnId, t0: SpecTable, t1: SpecTable) -> bool {
     ||| exists|out: Seq<CidUpdate>| #[trigger] qs_poll_cids_step(a, b, out) && route_applied(t0, c, out, t1)
     ||| t1 == t0 && shell_sent(a, b)
 }
 
-/// The shell's calls on a connection other than the CID poll: a retire, a response.
+/// The shell's calls on a connection other than the CID poll: a retire, a record of loss recovery counted, a response.
 pub open spec fn shell_sent(a: SpecQuicServer, b: SpecQuicServer) -> bool {
     ||| qs_retire_step(a, b)
+    ||| qs_count_step(a, b)
     ||| shell_answered(a, b)
 }
 
@@ -1089,6 +1119,7 @@ pub open spec fn request_answered(names: Seq<Seq<u8>>, a: SpecQuicServer, b: Spe
 pub open spec fn authority_judged(names: Seq<Seq<u8>>, a: SpecQuicServer, b: SpecQuicServer) -> bool {
     ||| exists|out: Seq<CidUpdate>| #[trigger] qs_poll_cids_step(a, b, out)
     ||| qs_retire_step(a, b)
+    ||| qs_count_step(a, b)
     ||| request_answered(names, a, b)
 }
 
@@ -1140,11 +1171,13 @@ pub open spec fn first_view(s: SpecServer) -> bool {
     &&& !s.stop
 }
 
-/// Unit `u` runs at the turn's clock (the last one read), on a part of the random pool the turn drew after it: its
-/// connection IDs redrawn where they collide (`drawn_pool`), or found of no use (`Deferred`, `Dropped`). A datagram of a connection there is
-/// never dropped for them: it is received with that connection's own IDs in their place, so it is given none (`rnd_taken`). A datagram finds every
-/// connection with its own invariants kept, and the table leads to each by all its IDs (`routes_held`): what the table and the keys say of one is then
-/// true of the packets its log took, and a client's Stateless Reset finds its token there (`tokens_synced`). A timer finds the invariants too, and its deadlines are then those of the handshake's transport parameters.
+/// Loss recovery's history is one, and no acknowledged packet waits in its queue: all that wait were given up as lost.
+pub open spec fn queue_counted(q: SpecQuicServer) -> bool {
+    let w = quic::api_spec::ld_fold::waiting(q.h3s.conn.ld.now_state().v.backlog);
+    &&& quic::api_spec::ld_run::ld_ok(q.h3s.conn.ld)
+    &&& forall|x: int| 0 <= x < w.len() ==> (#[trigger] w[x]).lost
+}
+
 pub open spec fn unit_turn(old: SpecServer, u: Unit) -> bool {
     match u {
         Unit::Datagram { now, .. } | Unit::Timer { now, .. } => now == old.last_now && clock_read(old.hist) && crate::dropped::slots_sound(old)
@@ -1152,10 +1185,13 @@ pub open spec fn unit_turn(old: SpecServer, u: Unit) -> bool {
             && exists|at: (int, int)| #[trigger] drew_at(old.hist, u, at),
         Unit::Pump { now, .. } => now == old.last_now && clock_read(old.hist)
             && exists|at: (int, int)| #[trigger] drew_at(old.hist, u, at),
-        Unit::Transmit { now, .. } => now == old.last_now && clock_read(old.hist),
+        // RFC 9000 §3.3: nothing waits in loss recovery's queue, so every acknowledgment taken in is counted before a frame is written
+        Unit::Transmit { slot, now } => now == old.last_now && clock_read(old.hist) && (old.slots.contains_key(slot) && old.slots[slot].q.h3s.conn.v_phase_spec() is Open ==> queue_counted(
+            old.slots[slot].q)),
         // a client is told of the stop, or its connection ended, only in a turn that began after the stop was asked for
         Unit::Part { now, .. } => now == old.last_now && clock_read(old.hist) && stop_read(old.hist),
-        Unit::Dropped { now, pool, .. } => now == old.last_now && clock_read(old.hist) && work_pool(old.hist, pool),
+        Unit::Dropped { now, pool, .. } => now == old.last_now && clock_read(old.hist) && work_pool(old.hist, pool)
+            && routes_held(old),
         Unit::Deferred { pool } => pool_drawn(old.hist, pool),
         Unit::Observe { .. } => true,
         Unit::Slot { .. } => true,
@@ -1332,6 +1368,7 @@ pub open spec fn conn_moved(names: Seq<Seq<u8>>, a: SpecQuicServer, b: SpecQuicS
         && h3s_held_ok(b.h3s) && accept_kept(a, b) && key_carried(a, b)
     ||| exists|out: Seq<CidUpdate>| #[trigger] qs_poll_cids_step(a, b, out)
     ||| qs_retire_step(a, b)
+    ||| qs_count_step(a, b)
     ||| exists|ev: Seq<AppEvent>| #[trigger] qs_goaway_step(a, b, ev)
     ||| exists|now: u64| #[trigger] qs_end_step(a, b, now)
 }
@@ -2187,16 +2224,21 @@ pub open spec fn x_clash() -> nat {
     0x10_0000
 }
 
-/// A turn's units and their transmits, summed: with a timer due, its unit, the look at its pool (`x_clash`) and its transmit
+/// The look at whether a slot's spare part of the pool is fresh (`Units::spare`): four table lookups.
+pub open spec fn x_spare() -> nat {
+    0x200_0000
+}
+
+/// A turn's units and their transmits, summed, each transmit after a drain (`x_drain`): with a timer due, its unit, the look at its pool (`x_clash`) and its transmit
 /// first (`Units::on_timer`, `Units::transmit`), then a datagram's or a backlog's unit, that connection's timer once more if it
 /// is due again (`Units::on_timer_of`), and a transmit, each at the largest size the ones before it leave. `d_out` is what both transmits send. Below `x_turn` (`lemma_two_fit`).
 pub open spec fn x_two(due: bool, d_in: nat, d_out: nat, n: nat) -> nat {
     if due {
-        x_timer(n) + x_clash() + x_transmit(0, n + size_step()) + x_datagram(d_in, n + 2 * size_step()) + x_timer(
+        x_timer(n) + x_clash() + x_drain() + x_transmit(0, n + size_step()) + x_datagram(d_in, n + 2 * size_step()) + x_spare() + x_timer(
             n + 3 * size_step(),
-        ) + x_transmit(d_out, n + 4 * size_step())
+        ) + x_drain() + x_transmit(d_out, n + 4 * size_step())
     } else {
-        x_datagram(d_in, n) + x_transmit(d_out, n + size_step())
+        x_datagram(d_in, n) + x_spare() + x_timer(n + size_step()) + x_drain() + x_transmit(d_out, n + 2 * size_step())
     }
 }
 
@@ -2205,9 +2247,10 @@ pub open spec fn out_max() -> nat {
     MAX_POLL_DGRAMS as nat * MAX_DATAGRAM as nat
 }
 
-/// What a turn's second half may need: a unit on the longest datagram, a timer's, then a transmit, at any size a server reaches.
+/// What a turn's second half may need: a unit on the longest datagram, a timer's, then a drain and a transmit, at any size a
+/// server reaches.
 pub open spec fn x_half_max() -> nat {
-    x_datagram(MAX_RECV as nat, n_max()) + x_timer(n_max()) + x_transmit(out_max(), n_max())
+    x_datagram(MAX_RECV as nat, n_max()) + x_spare() + x_timer(n_max()) + x_drain() + x_transmit(out_max(), n_max())
 }
 
 /// The bytes the `Recv` events of `h` carry (T8's `d_in` over a stretch of the history).
@@ -2392,7 +2435,8 @@ pub proof fn lemma_two_fit(due: bool, d_in: nat, d_out: nat, n: nat)
     let p = MAX_POLLS as nat;
     let c = c_turn_byte();
     assert(c * (d_in + 1) + c * d_out == c * (d_in + d_out + 1)) by (nonlinear_arith);
-    assert(x_two(due, d_in, d_out, n) <= c * (d_in + d_out + 1) + 5 * u + 2 * p * q + x_clash()) by {
+    lemma_x_drain_bound();
+    assert(x_two(due, d_in, d_out, n) <= c * (d_in + d_out + 1) + 5 * u + 2 * p * q + x_clash() + x_spare() + 2 * x_drain()) by {
         assert(x_transmit(0, m) == u + p * q) by (nonlinear_arith)
             requires
                 x_transmit(0, m) == c * 0 + (u + p * q),
@@ -2418,7 +2462,7 @@ pub proof fn lemma_two_fit(due: bool, d_in: nat, d_out: nat, n: nat)
             c_turn_level() == 4 * sl,
             y == sl * (l + 1),
     ;
-    assert(5 * u + x_clash() <= 3 * t);
+    assert(5 * u + x_clash() + x_spare() <= 3 * t);
     assert(q <= tp);
     assert(2 * p * q <= 2 * p * tp) by (nonlinear_arith)
         requires
@@ -2433,7 +2477,7 @@ pub proof fn lemma_half_left(n0: nat, n1: nat, out: nat)
         n1 <= n_max(),
         out <= out_max(),
     ensures
-        x_timer(n0) + x_clash() + x_transmit(out, n1) + x_half_max() <= X_TURN(),
+        x_timer(n0) + x_clash() + x_drain() + x_transmit(out, n1) + x_half_max() <= X_TURN(),
 {
     lemma_x_mono(n0, n_max());
     lemma_x_mono(n1, n_max());
@@ -2448,7 +2492,8 @@ pub proof fn lemma_half_left(n0: nat, n1: nat, out: nat)
     assert(u == c_unit_share() + c_level_share() * 25);
     assert(x_timer(n_max()) == u);
     assert(x_transmit(out_max(), n_max()) == c * out_max() + (u + p * q));
-    assert(x_half_max() == c * (MAX_RECV as nat + 1) + 2 * u + (c * out_max() + (u + p * q)));
+    lemma_x_drain_bound();
+    assert(x_half_max() == c * (MAX_RECV as nat + 1) + 2 * u + x_drain() + (c * out_max() + (u + p * q)) + x_spare());
     assert(x_transmit(out, n1) <= x_transmit(out, n_max()));
     assert(x_timer(n0) <= u);
     assert(u == 0x4000_0000_0000 + 0x4000 * 25);
@@ -2465,8 +2510,8 @@ pub proof fn lemma_half_left(n0: nat, n1: nat, out: nat)
             q <= tp,
     ;
     assert(2 * p * tp == p * tp + p * tp) by (nonlinear_arith);
-    assert(5 * u + x_clash() + 2 * (c * out_max()) <= 3 * t + c * full);
-    assert(x_transmit(out_max(), n_max()) + x_half_max() + u + x_clash() <= X_TURN());
+    assert(5 * u + x_clash() + x_spare() + 2 * x_drain() + 2 * (c * out_max()) <= 3 * t + c * full);
+    assert(x_transmit(out_max(), n_max()) + x_drain() + x_half_max() + u + x_clash() <= X_TURN());
 }
 
 /// The halves' costs, each at the size it ran at, sum to at most `x_two`; `n2`: the size after the first half, `n4` at the
@@ -2474,13 +2519,10 @@ pub proof fn lemma_half_left(n0: nat, n1: nat, out: nat)
 pub proof fn lemma_two_sum(due: bool, d_in: nat, o1: nat, o2: nat, n0: nat, n1: nat, n2: nat, n4: nat)
     requires
         due ==> n1 <= n0 + size_step() && n2 <= n1 + size_step() && n4 <= n2 + 2 * size_step(),
-        !due ==> n2 == n0 && o1 == 0 && n4 <= n2 + size_step(),
+        !due ==> n2 == n0 && o1 == 0 && n4 <= n2 + 2 * size_step(),
     ensures
-        (if due { x_timer(n0) + x_clash() + x_transmit(o1, n1) } else { 0 }) + x_datagram(d_in, n2) + (if due {
-            x_timer(n2 + size_step())
-        } else {
-            0
-        }) + x_transmit(o2, n4) <= x_two(due, d_in, o1 + o2, n0),
+        (if due { x_timer(n0) + x_clash() + x_drain() + x_transmit(o1, n1) } else { 0 }) + x_datagram(d_in, n2) + x_spare() + x_timer(
+            n2 + size_step()) + x_drain() + x_transmit(o2, n4) <= x_two(due, d_in, o1 + o2, n0),
 {
     let c = c_turn_byte();
     assert(c * o1 + c * o2 == c * (o1 + o2)) by (nonlinear_arith);
@@ -2496,7 +2538,7 @@ pub proof fn lemma_two_sum(due: bool, d_in: nat, o1: nat, o2: nat, n0: nat, n1: 
                 x_transmit(0, n0 + s) == c * 0 + x_polls(n0 + s),
         ;
     } else {
-        lemma_x_mono(n4, n0 + s);
+        lemma_x_mono(n4, n0 + 2 * s);
     }
 }
 
@@ -2615,10 +2657,10 @@ pub open spec fn n_cands() -> int {
     N_RANGES + DRAW_K
 }
 
-/// The client's DCID a datagram's `accept` registers besides the drawn CIDs (`initial_dcid`), when the route opens a
-/// connection.
+/// The client's DCID a datagram's `accept` registers besides the drawn CIDs (`initial_dcid`), when the datagram may open a
+/// connection (`shell_route`: the table's own route, or past a token of another address).
 pub open spec fn draw_od(t: SpecTable, d: Seq<u8>) -> Option<Seq<u8>> {
-    if route_spec(t, d) is NewInitial {
+    if fresh_initial(d, t) {
         initial_od(d)
     } else {
         None

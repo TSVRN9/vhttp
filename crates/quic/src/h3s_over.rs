@@ -168,13 +168,15 @@ proof fn lemma_sent_over(c: SpecConn, t: Streams, id: u64)
             assert(bears(fs, e));
         }
         lemma_caught_all(r, Some(t), e);
-        lemma_part_says(t, id);
-        lemma_ends_logged(c, t, id);
-        assert forall|o: nat| o < t.ends_spec()[id] implies t.marks_spec().heard.contains(#[trigger] byte(id, o)) by {
-            assert(byte_heard(c, id, o));
-            lemma_caught_all(r, Some(t), byte(id, o));
+        if !t.send_reset(id) {
+            lemma_part_says(t, id);
+            lemma_ends_logged(c, t, id);
+            assert forall|o: nat| o < t.ends_spec()[id] implies t.marks_spec().heard.contains(#[trigger] byte(id, o)) by {
+                assert(byte_heard(c, id, o));
+                lemma_caught_all(r, Some(t), byte(id, o));
+            }
+            lemma_heard_over(t, id);
         }
-        lemma_heard_over(t, id);
     }
 }
 
@@ -199,6 +201,7 @@ proof fn lemma_said_logged(c: SpecConn, t: Streams, id: u64)
     assert(s[i] matches SpecFrame::ResetStream { stream_id, .. } && stream_id == id);
 }
 
+/// A part that no RESET_STREAM was sent of is not reset, or all of its stream had come through when it was (RFC 9000 §3.3).
 proof fn lemma_not_cut(c: SpecConn, t: Streams, id: u64)
     requires
         clear(c),
@@ -208,7 +211,7 @@ proof fn lemma_not_cut(c: SpecConn, t: Streams, id: u64)
         t.tx_part(id) is Some,
         !rst_in(logs(c).2, id),
     ensures
-        !t.send_reset(id),
+        t.send_reset(id) ==> t.tx_part(id)->0.state() is ResetRecvd && t.fin_sent(id),
 {
     lemma_tied(c);
     if t.send_reset(id) {
@@ -272,6 +275,7 @@ proof fn lemma_unqueued(v: SpecH3Server, t: Streams, x: u64)
         lemma_ends_wrote(t, x);
         reveal(h3s_bytes_ok);
         assert(h3s_bytes_on(v, x));
+        assert(!t.send_reset(x));
         let m = v.v_emitted(x);
         assert(tx_match(t, v.pending, m, x));
         let k = choose|k: int| 0 <= k < v.pending.len() && (#[trigger] v.pending[k]).id == x;

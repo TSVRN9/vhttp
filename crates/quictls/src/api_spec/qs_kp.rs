@@ -9,6 +9,8 @@
 #[allow(unused_imports)]
 use crate::glue::TlsCall;
 use vstd::prelude::*;
+#[cfg(verus_keep_ghost)]
+use quic::api_spec::pipe_step::accept_counted;
 
 use super::qs_ensures::*;
 use super::qs_acts::*;
@@ -488,7 +490,9 @@ pub open spec fn qs_tx_kp(m: SpecQuicServer, now: u64, new: SpecQuicServer, r: O
 
 /// No packet of the datagram `d` opened under the keys `o` holds.
 pub open spec fn opened_none(o: SpecQuicServer, d: Seq<u8>, now: u64) -> bool {
-    rx_of_kp(o.h3s.conn, o.keys, o.kp, o.failed_lh, qs_nn(o), d, now).0.packets.len() == 0
+    let r = rx_of_kp(o.h3s.conn, o.keys, o.kp, o.failed_lh, qs_nn(o), d, now);
+    let w = quic::api_spec::pipe_step::pass_cx(o.h3s.conn, o.keys, qs_nn(o), d, 0, now, Seq::empty());
+    r.0.packets.len() == 0 && quic::api_spec::passes_flat::all_bad(quic::api_spec::passes_flat::all_from(w, r.0.end, r.1, r.2))
 }
 
 /// Such a datagram brings the handshake no byte, so the datagram kept stays (`stash_after`, `qsg/stash.rs`).
@@ -561,6 +565,7 @@ pub open spec fn receive_mid_kp(
         &&& s2b.sec == sec_after(s2.kp, s2b.kp, s2.sec)
         &&& s2b == (SpecQuicServer { h3s: s2b.h3s, kp: s2b.kp, sec: s2b.sec, failed_lh: s2b.failed_lh, log: s2b.log, ..s2 })
         &&& rx_logged(s2, s2b, d)
+        &&& super::qs_late::only_app(s2.log, s2b.log)
         &&& exists|ok: bool, w: SpecQuicServer, wb: Seq<u8>| #[trigger] qs_ensures_feed(
             s2b,
             s3,
@@ -672,7 +677,7 @@ pub open spec fn pump_mid_kp(
     &&& new.stash == s3c.stash
 }
 
-/// `accept_mid` with the key phase: the accepting datagram's failures counted (`accept_failed`), no key phase until
+/// `accept_mid` with the key phase: the accepting datagram's failures counted, in all its passes (`accept_counted`), no key phase until
 /// TLS installs the 1-RTT keys.
 #[verifier::opaque]
 pub open spec fn accept_mid_kp(
@@ -689,7 +694,7 @@ pub open spec fn accept_mid_kp(
     s2: SpecQuicServer,
 ) -> bool {
     &&& super::qs_step::accept_mid(d, path, now, r, tp, q, ev, k, c, s1, s2)
-    &&& s1.kp is None && s1.sec is None && s1.failed_lh == accept_failed(d, k)
+    &&& s1.kp is None && s1.sec is None && accept_counted(d, path, now, r.conn, tp, k, c, s1.failed_lh)
     // the datagram's packets are entered in the log
     &&& born_logged(s1, d)
     &&& qs_kp_glue(s1, s2)

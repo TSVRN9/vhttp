@@ -1667,6 +1667,8 @@ impl Connection {
             conn_limited(final(self).view_spec(), match r { Some(d) => Some(d@), None => None }),
             // RFC 9000 §10.3.1: the reset token of the ID it went under counts from now on.
             sent_marked(final(self).view_spec(), match r { Some(d) => Some(d@), None => None }),
+            // A send gives up a packet only when nothing waits, and takes it in at once: it leaves recovery's queue empty.
+            !super::rec_view::v_has_records(old(self).view_spec()) ==> !super::rec_view::v_has_records(final(self).view_spec()),
     {
         broadcast use {crate::api_spec::ld_run::group_ld_grew, crate::recovery::spaces::RecSpaces::lemma_did_grew, crate::api_spec::path_heard::lemma_tr_refl};
 
@@ -1682,6 +1684,7 @@ impl Connection {
             Connection::lemma_streams_first(m, n, r);
             Connection::lemma_poll_ld(*old(self), m, n, *self, r);
             Connection::lemma_poll_done(*old(self), m, n, *self, now, r);
+            Connection::lemma_poll_counted(*old(self), m, n, *self);
         }
         if let Some(d) = &r {
             proof { crate::api::cost::lemma_rec_cost_values(); }
@@ -1689,10 +1692,41 @@ impl Connection {
             self.mark_went(d, Tracked(bud));
             proof {
                 Connection::lemma_went_done(*old(self), c, *self, now, *d);
-                Connection::lemma_went_held(c, *self, d@.packets[0].dcid);
+                Connection::lemma_went_held(c, *self, d@.packets[0].dcid, d@.path);
+                Connection::lemma_went_counted(*old(self), c, *self);
             }
         }
         r
+    }
+
+    /// Nothing waits in recovery's queue after a send, if nothing did before it: the rounds give up a packet only then and
+    /// take it in at once, and the datagram's packets touch no queue.
+    #[verifier::spinoff_prover]
+    proof fn lemma_poll_counted(o: Connection, m: Connection, n: Connection, f: Connection)
+        requires
+            o.rs.wf(),
+            m.rs.wf(),
+            n.rs.wf(),
+            !crate::api::recovery::rec_has_backlog(o.rs.view()) ==> !crate::api::recovery::rec_has_backlog(m.rs.view()),
+            Connection::tx_frame(Connection { now: n.now, polled: Ghost(Seq::empty()), ..m }, n),
+            f.rs.view().backlog == n.rs.view().backlog,
+            f.rs.view().teardown == n.rs.view().teardown,
+        ensures
+            !super::rec_view::v_has_records(o.view_spec()) ==> !super::rec_view::v_has_records(f.view_spec()),
+    {
+        reveal(Connection::tx_frame);
+        m.rs.lemma_wf();
+        n.rs.lemma_wf();
+        crate::api_spec::ld_run::lemma_dry_backlog(m.rs.ld(), n.rs.ld());
+    }
+
+    proof fn lemma_went_counted(o: Connection, a: Connection, b: Connection)
+        requires
+            a.rs == b.rs,
+            !super::rec_view::v_has_records(o.view_spec()) ==> !super::rec_view::v_has_records(a.view_spec()),
+        ensures
+            !super::rec_view::v_has_records(o.view_spec()) ==> !super::rec_view::v_has_records(b.view_spec()),
+    {
     }
 
     /// `poll_transmit_b` up to its datagram: the send-only level opened once our flight is out, and record slots freed.
@@ -1712,6 +1746,7 @@ impl Connection {
             !final(self).room_short(),
             final(self).phase_spec() is Open && final(self).flight_sent() ==> final(self).tx_open(),
             final(self).half_opened(*old(self)),
+            !crate::api::recovery::rec_has_backlog(old(self).rs.view()) ==> !crate::api::recovery::rec_has_backlog(final(self).rs.view()),
             old(bud).n() - final(bud).n() <= c_free(),
     {
         proof {
@@ -3446,6 +3481,10 @@ impl Connection {
             lemma_transmit_pn_max(o, m, r->0@);
         }
         if now < u64::MAX && o.timers_later(now) {
+            assert(o.lc.wf()) by {
+                reveal(parts::wf_parts);
+            }
+            o.lc.lemma_close_owed();
             Connection::lemma_closing_later(o, m, now);
         }
     }
@@ -3504,7 +3543,8 @@ impl Connection {
         requires
             o.phase_spec() is Closing,
             o.timers_later(n),
-            c.lc.phase_spec() is Closed || (c.lc.phase_spec() is Closing && c.lc.deadline_spec() == o.lc.deadline_spec()),
+            c.lc.phase_spec() is Closed || (c.lc.phase_spec() is Closing && (c.lc.deadline_spec() == o.lc.deadline_spec()
+                || (o.lc.deadline_spec() matches Some(d) && c.lc.deadline_spec() matches Some(x) && d <= x))),
             c.expiries_kept(o),
             Connection::tx_frame(Connection { now: c.now, polled: Ghost(Seq::empty()), ..o }, c),
         ensures

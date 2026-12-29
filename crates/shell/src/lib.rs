@@ -73,6 +73,10 @@ pub mod ids_count;
 pub mod sent_order;
 #[cfg(verus_keep_ghost)]
 pub mod amps_low;
+#[cfg(verus_keep_ghost)]
+pub mod amps_named;
+#[cfg(verus_keep_ghost)]
+pub mod gone_held;
 pub mod attributed;
 pub mod backlog;
 pub mod blind;
@@ -93,6 +97,7 @@ pub mod cost;
 pub mod critic;
 pub mod crowd;
 pub mod dropped;
+#[cfg(verus_keep_ghost)]
 pub mod ended;
 pub mod fair;
 /// Proof only.
@@ -149,13 +154,21 @@ pub mod paths_burst;
 #[cfg(verus_keep_ghost)]
 pub mod paths_kept;
 #[cfg(verus_keep_ghost)]
+pub mod paths_counted;
+#[cfg(verus_keep_ghost)]
 pub mod home_end;
+#[cfg(verus_keep_ghost)]
+pub mod ending_home;
+#[cfg(verus_keep_ghost)]
+pub mod rooms;
 #[cfg(verus_keep_ghost)]
 pub mod home_fits;
 #[cfg(verus_keep_ghost)]
 pub mod fits_run;
 #[cfg(verus_keep_ghost)]
 pub mod hushed;
+#[cfg(verus_keep_ghost)]
+pub mod cut_let;
 #[cfg(verus_keep_ghost)]
 pub mod stay_sent;
 #[cfg(verus_keep_ghost)]
@@ -166,6 +179,8 @@ pub mod probe_owed;
 pub mod probe_at;
 #[cfg(verus_keep_ghost)]
 pub mod home_lasting;
+#[cfg(verus_keep_ghost)]
+pub mod linked_all;
 #[cfg(verus_keep_ghost)]
 pub mod home_room;
 #[cfg(verus_keep_ghost)]
@@ -250,7 +265,11 @@ pub mod gone;
 #[cfg(verus_keep_ghost)]
 pub mod gone_first;
 #[cfg(verus_keep_ghost)]
+pub mod gone_home;
+#[cfg(verus_keep_ghost)]
 pub mod gone_kept;
+#[cfg(verus_keep_ghost)]
+pub mod gone_reset;
 #[cfg(verus_keep_ghost)]
 pub mod gone_lift;
 #[cfg(verus_keep_ghost)]
@@ -260,7 +279,28 @@ pub mod gone_told;
 #[cfg(verus_keep_ghost)]
 pub mod gone_took;
 #[cfg(verus_keep_ghost)]
+pub mod born_rtt;
+#[cfg(verus_keep_ghost)]
+pub mod born_shut;
+#[cfg(verus_keep_ghost)]
+pub mod gone_closed;
+#[cfg(verus_keep_ghost)]
+pub mod gone_stop;
+#[cfg(verus_keep_ghost)]
+pub mod gone_app;
+#[cfg(verus_keep_ghost)]
+pub mod gone_still;
+#[cfg(verus_keep_ghost)]
+pub mod gone_tls;
+#[cfg(verus_keep_ghost)]
 pub mod gone_idle;
+#[cfg(verus_keep_ghost)]
+pub mod gone_unasked;
+/// "Numbers used up", of a state dropped: a connection that its numbers closed had acts that `master::spent` says so of.
+#[cfg(verus_keep_ghost)]
+pub mod gone_pn;
+#[cfg(verus_keep_ghost)]
+pub mod quits_told;
 #[cfg(verus_keep_ghost)]
 pub mod gone_waited;
 #[cfg(verus_keep_ghost)]
@@ -356,6 +396,8 @@ pub mod drained;
 pub mod key_early;
 /// Proof only.
 #[cfg(verus_keep_ghost)]
+pub mod gen_held;
+#[cfg(verus_keep_ghost)]
 pub mod gens;
 /// Proof only.
 #[cfg(verus_keep_ghost)]
@@ -423,6 +465,9 @@ pub mod birthplace;
 /// Proof only.
 #[cfg(verus_keep_ghost)]
 pub mod heard_out;
+/// Proof only.
+#[cfg(verus_keep_ghost)]
+pub mod later;
 /// Proof only.
 #[cfg(verus_keep_ghost)]
 pub mod early_home;

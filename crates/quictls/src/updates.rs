@@ -758,6 +758,24 @@ pub proof fn lemma_transmit_early(old: SpecQuicServer, now: u64, new: SpecQuicSe
         }
         lemma_sealed_early(ps, m.keys, m.kp->Some_0);
     }
+    if kp_low(old.kp) {
+        lemma_transmit_went(old, now, new, p, out);
+        lemma_low_sent(old.kp, i.kp, new.kp, match p {
+            Some(_) => Some(new.h3s.conn.v_out_log().last().packets),
+            None => None,
+        });
+    }
+}
+
+/// An update that is not acknowledged keeps `kp_low` over a transmit: the record stays, and the generation does not fall.
+proof fn lemma_low_sent(a: Option<SpecKeyPhase>, v: Option<SpecKeyPhase>, b: Option<SpecKeyPhase>, ps: Option<Seq<SpecOutPacket>>)
+    requires
+        kp_low(a),
+        tx_early(a, b, ps),
+        tx_went(a, v, b, ps),
+    ensures
+        kp_low(b),
+{
 }
 
 /// `transmit`.

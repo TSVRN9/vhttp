@@ -59,7 +59,7 @@ impl Streams {
                 final(self).ids.peer_credit_spec(b) == old(self).ids.peer_credit_spec(b),
             final(self).ids.local_uni_spec() == old(self).ids.local_uni_spec(),
             parts_kept(*old(self), *final(self)),
-            forall|j: u64| #[trigger] final(self).tx_flight(j) == old(self).tx_flight(j),
+            forall|j: u64| #[trigger] final(self).tx_out(j) == old(self).tx_out(j),
             // §3.1: a stream the peer opens can be sent on.
             x % 4 == 0 ==> (final(self).tx_part(x) matches Some(p) && p.state() is Ready),
             final(self).n_entries() == old(self).n_entries() + 1,
@@ -125,7 +125,7 @@ impl Streams {
                 final(self).ids.peer_credit_spec(b) == old(self).ids.peer_credit_spec(b),
             final(self).ids.local_uni_spec() == old(self).ids.local_uni_spec(),
             parts_kept(*old(self), *final(self)),
-            forall|j: u64| #[trigger] final(self).tx_flight(j) == old(self).tx_flight(j),
+            forall|j: u64| #[trigger] final(self).tx_out(j) == old(self).tx_out(j),
             id % 4 == 0 && !old(self).ids.peer_created_spec(id) ==> (final(self).tx_part(id) matches Some(p) && p.state() is Ready),
             old(self).n_entries() <= final(self).n_entries(),
             r@ <= (final(self).n_entries() - old(self).n_entries()) * c_open1(),
@@ -156,7 +156,7 @@ impl Streams {
                 self.ids.local_uni_spec() == s0.ids.local_uni_spec(),
                 peer_id_allowed(id, s0.ids.peer_limit_spec(bidi)),
                 parts_kept(s0, *self),
-                forall|j: u64| #[trigger] self.tx_flight(j) == s0.tx_flight(j),
+                forall|j: u64| #[trigger] self.tx_out(j) == s0.tx_out(j),
                 bidi && !s0.ids.peer_created_spec(id) ==> x <= id + 4,
                 x == id + 4 && bidi && !s0.ids.peer_created_spec(id) ==> (self.tx_part(id) matches Some(p) && p.state() is Ready),
                 s0.n_entries() <= self.n_entries(),
@@ -172,7 +172,11 @@ impl Streams {
             let Ghost(c) = self.open_one(x);
             proof {
                 work = work + c;
-                lemma_ins_step(work, c, s0.n_entries(), s1.n_entries(), self.n_entries());
+                // one more insert added to the charge so far
+                assert((s1.n_entries() - s0.n_entries()) * c_open1() + c_open1() == (self.n_entries() - s0.n_entries()) * c_open1()) by (nonlinear_arith)
+                    requires
+                        self.n_entries() == s1.n_entries() + 1,
+                ;
                 self.ids.lemma_wf();
                 assert(MAX_STREAMS_LIMIT == 0x1000_0000_0000_0000) by (compute_only);
                 lemma_tidy_trans(s0, s1, *self);
@@ -183,8 +187,8 @@ impl Streams {
                     == s0.tx_part(j) by {
                     assert(s1.tx_part(j) == s0.tx_part(j));
                 }
-                assert forall|j: u64| #[trigger] self.tx_flight(j) == s0.tx_flight(j) by {
-                    assert(s1.tx_flight(j) == s0.tx_flight(j));
+                assert forall|j: u64| #[trigger] self.tx_out(j) == s0.tx_out(j) by {
+                    assert(s1.tx_out(j) == s0.tx_out(j));
                 }
             }
             x = x + 4;
@@ -255,6 +259,7 @@ impl Streams {
             forall|j: u64| #[trigger] final(self).reset_pending(j) == old(self).reset_pending(j),
             forall|j: u64| #[trigger] final(self).stop_pending(j) == old(self).stop_pending(j),
     {
+        hide(Streams::let_go);
         proof { reveal(wf_limits); reveal(wf_flow); reveal(wf_send_buf); reveal(wf_entries); }
         let ghost s0 = *self;
         let ghost a = self.entries@;
@@ -487,7 +492,7 @@ impl Streams {
                 final(self).ids.peer_credit_spec(b) == old(self).ids.peer_credit_spec(b),
             final(self).ids.local_uni_spec() == old(self).ids.local_uni_spec(),
             parts_kept(*old(self), *final(self)),
-            forall|j: u64| #[trigger] final(self).tx_flight(j) == old(self).tx_flight(j),
+            forall|j: u64| #[trigger] final(self).tx_out(j) == old(self).tx_out(j),
             // §3.1: a stream the peer opens can be sent on.
             x % 4 == 0 ==> (final(self).tx_part(x) matches Some(p) && p.state() is Ready),
             final(self).n_entries() == old(self).n_entries() + 1,
@@ -552,7 +557,7 @@ impl Streams {
                 final(self).ids.peer_credit_spec(b) == old(self).ids.peer_credit_spec(b),
             final(self).ids.local_uni_spec() == old(self).ids.local_uni_spec(),
             parts_kept(*old(self), *final(self)),
-            forall|j: u64| #[trigger] final(self).tx_flight(j) == old(self).tx_flight(j),
+            forall|j: u64| #[trigger] final(self).tx_out(j) == old(self).tx_out(j),
             id % 4 == 0 && !old(self).ids.peer_created_spec(id) ==> (final(self).tx_part(id) matches Some(p) && p.state() is Ready),
             old(self).n_entries() <= final(self).n_entries(),
             old(bud).n() - final(bud).n() <= (final(self).n_entries() - old(self).n_entries()) * c_open1(),
@@ -585,7 +590,7 @@ impl Streams {
                 self.ids.local_uni_spec() == s0.ids.local_uni_spec(),
                 peer_id_allowed(id, s0.ids.peer_limit_spec(bidi)),
                 parts_kept(s0, *self),
-                forall|j: u64| #[trigger] self.tx_flight(j) == s0.tx_flight(j),
+                forall|j: u64| #[trigger] self.tx_out(j) == s0.tx_out(j),
                 bidi && !s0.ids.peer_created_spec(id) ==> x <= id + 4,
                 x == id + 4 && bidi && !s0.ids.peer_created_spec(id) ==> (self.tx_part(id) matches Some(p) && p.state() is Ready),
                 s0.n_entries() <= self.n_entries(),
@@ -619,8 +624,8 @@ impl Streams {
                     == s0.tx_part(j) by {
                     assert(s1.tx_part(j) == s0.tx_part(j));
                 }
-                assert forall|j: u64| #[trigger] self.tx_flight(j) == s0.tx_flight(j) by {
-                    assert(s1.tx_flight(j) == s0.tx_flight(j));
+                assert forall|j: u64| #[trigger] self.tx_out(j) == s0.tx_out(j) by {
+                    assert(s1.tx_out(j) == s0.tx_out(j));
                 }
             }
             x = x + 4;

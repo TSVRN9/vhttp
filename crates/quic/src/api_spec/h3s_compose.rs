@@ -140,6 +140,8 @@ pub open spec fn h3s_step_on_timeout(
 pub open spec fn h3s_step_transmit(old: SpecH3Server, new: SpecH3Server, now: u64, r: Option<SpecOutDatagram>) -> bool {
     &&& conn_step_poll_transmit(old.conn, new.conn, now, r)
     &&& h3s_conn_only(old, new)
+    // A send leaves recovery's queue empty, if it was.
+    &&& !crate::conn::v_has_records(old.conn) ==> !crate::conn::v_has_records(new.conn)
     // RFC 9114 §4.1.1: a request rejected was answered nothing.
     &&& r matches Some(d) ==> crate::h3s_rejects::packets_unsaid(new.emitted, d.packets)
 }

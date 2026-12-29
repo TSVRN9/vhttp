@@ -23,6 +23,16 @@ use crate::master::*;
 use crate::outs::*;
 use crate::slept::*;
 use crate::strip::*;
+#[cfg(verus_keep_ghost)]
+use crate::home_full::{goes_on, puts_all};
+#[cfg(verus_keep_ghost)]
+use crate::judged_run::{ends_here, lemma_ends_shape, lemma_polls_woven, lemma_put_shape, lemma_unit_at, poll_added};
+#[cfg(verus_keep_ghost)]
+use crate::woven::end_ld;
+#[cfg(verus_keep_ghost)]
+use quic::api_spec::ld_run::LdRun;
+#[cfg(verus_keep_ghost)]
+use quic::api_spec::ld_fits::polls_on;
 use crate::theorem::*;
 use crate::woven::*;
 use crate::wrote::*;
@@ -228,7 +238,7 @@ proof fn lemma_pump_ended(old: SpecServer, u: Unit, new: SpecServer, c: ConnId)
 
 /// Any unit that heard nothing for the connection it ended.
 #[verifier::spinoff_prover]
-proof fn lemma_unit_ended(old: SpecServer, u: Unit, new: SpecServer, c: ConnId)
+pub(crate) proof fn lemma_unit_ended(old: SpecServer, u: Unit, new: SpecServer, c: ConnId)
     requires
         unit_ok(old, u, new),
         unit_turn(old, u),
@@ -421,13 +431,78 @@ proof fn lemma_like_next(h: Seq<Ev>, cfg: SpecConfig, l: Life, f: Seq<Act>, g: S
     lemma_said_one(h, cfg, l, g, y, x);
 }
 
+/// What recovery's polls add leaves them too: persistent congestion moves the smallest round trip alone (RFC 9002 §5.2).
+#[verifier::spinoff_prover]
+proof fn lemma_said_rec(h: Seq<Ev>, cfg: SpecConfig, l: Life, f: Seq<Act>, a: Seq<Act>, y: Act, x: Addr)
+    requires
+        said_like(h, cfg, l, f, a, x),
+        a.len() > 0,
+        a[0] is Opened || a[0] is Refused,
+        poll_added(y),
+    ensures
+        said_like(h, cfg, l, f, a.push(y), x),
+{
+    reveal(said_like);
+    let b = a.push(y);
+    assert(b.drop_last() =~= a && b.last() == y);
+    assert(home_act(h, y, x));
+    lemma_home_push(h, a, y, x);
+    lemma_home_path(h, cfg, l, a, x);
+    lemma_home_path(h, cfg, l, b, x);
+    assert(tls(h, cfg, l, b) == tls(h, cfg, l, a));
+    let (r, s) = (rtt(h, cfg, l, b, x), rtt(h, cfg, l, a, x));
+    assert(r.smoothed == s.smoothed && r.var == s.var);
+    let mad = their_mad(tls(h, cfg, l, a).1);
+    assert(rtt_base(r, mad, PacketKind::OneRtt) == rtt_base(s, mad, PacketKind::OneRtt));
+    assert(three_ptos(h, cfg, l, b) == three_ptos(h, cfg, l, a));
+    assert(time_of(h, b) == time_of(h, a));
+}
+
+/// ... and so do recovery's acts among them.
+proof fn lemma_said_on(h: Seq<Ev>, cfg: SpecConfig, l: Life, f: Seq<Act>, g: Seq<Act>, x: Addr)
+    requires
+        homebody(h, f, x),
+        f.len() > 0,
+        f[0] is Opened || f[0] is Refused,
+        goes_on(f, g, |y: Act| mild(h, y, x) || poll_added(y)),
+    ensures
+        said_like(h, cfg, l, f, g, x),
+    decreases g.len(),
+{
+    let q = |y: Act| mild(h, y, x) || poll_added(y);
+    reveal(goes_on);
+    if g.len() == f.len() {
+        assert(g =~= f);
+        reveal(said_like);
+    } else {
+        let z = g.drop_last();
+        assert(goes_on(f, z, q)) by {
+            assert(z.take(f.len() as int) =~= g.take(f.len() as int));
+            assert forall|i: int| f.len() <= i < z.len() implies q(#[trigger] z[i]) by {
+                assert(z[i] == g[i]);
+            }
+        }
+        lemma_said_on(h, cfg, l, f, z, x);
+        assert(q(g[g.len() - 1]));
+        assert(z[0] == f[0]) by {
+            assert(g.take(f.len() as int)[0] == g[0]);
+        }
+        if mild(h, g.last(), x) {
+            lemma_like_next(h, cfg, l, f, z, g.last(), x);
+        } else {
+            lemma_said_rec(h, cfg, l, f, z, g.last(), x);
+        }
+        assert(z.push(g.last()) =~= g);
+    }
+}
+
 /// Such acts after `f`.
 proof fn lemma_said_all(h: Seq<Ev>, cfg: SpecConfig, l: Life, f: Seq<Act>, xs: Seq<Act>, x: Addr)
     requires
         homebody(h, f, x),
         f.len() > 0,
         f[0] is Opened || f[0] is Refused,
-        forall|v: int| 0 <= v < xs.len() ==> mild(h, #[trigger] xs[v], x),
+        forall|v: int| 0 <= v < xs.len() ==> mild(h, #[trigger] xs[v], x) && !is_rec(xs[v]),
     ensures
         put_all(f, xs).len() == f.len() + xs.len(),
         put_all(f, xs)[0] == f[0],
@@ -438,7 +513,7 @@ proof fn lemma_said_all(h: Seq<Ev>, cfg: SpecConfig, l: Life, f: Seq<Act>, xs: S
         reveal(said_like);
     } else {
         let ys = xs.drop_last();
-        assert forall|v: int| 0 <= v < ys.len() implies mild(h, #[trigger] ys[v], x) by {
+        assert forall|v: int| 0 <= v < ys.len() implies mild(h, #[trigger] ys[v], x) && !is_rec(ys[v]) by {
             assert(ys[v] == xs[v]);
         }
         lemma_said_all(h, cfg, l, f, ys, x);
@@ -904,7 +979,7 @@ proof fn lemma_rx_told(h: Seq<Ev>, s: SpecServer, l: Life, q: SpecQuicServer)
 }
 
 /// The packets that a slot's connection took are those its log says.
-proof fn lemma_rx_view(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, k: int, c: ConnId)
+pub(crate) proof fn lemma_rx_view(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, k: int, c: ConnId)
     requires
         server_ok_run(h, cfg, run, units),
         run_ok(h, cfg, run, units),
@@ -915,6 +990,11 @@ proof fn lemma_rx_view(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units:
 {
     crate::client_reset::lemma_view_told(h, cfg, run, units, k, c);
     lemma_rx_told(h, run[k], led_of(run, units, k).0.ls[led_of(run, units, k).0.who[c]], run[k].slots[c].q);
+}
+
+/// `x`, for a connection that drains since it was open.
+pub open spec fn drained(x: Else) -> Else {
+    Else { drains: true, ..x }
 }
 
 /// At the view after that unit.
@@ -933,6 +1013,8 @@ pub proof fn lemma_kept_first(run: Seq<SpecServer>, units: Seq<Unit>, m: int, c:
         !quictls::resets::last_retires(run[m].slots[c].q.h3s.conn, run[m + 1].slots[c].q.h3s.conn),
     ensures
         state_told(run[m + 1].hist, run[m + 1].last_now, since_to(run, units, m + 1, c, Some(end_of(run, m, c)), None), run[m + 1].slots[c].q.h3s.conn),
+        run[m + 1].slots[c].q.h3s.conn.v_phase_spec() is Draining ==> state_told(run[m + 1].hist, run[m + 1].last_now,
+            drained(since_to(run, units, m + 1, c, Some(end_of(run, m, c)), None)), run[m + 1].slots[c].q.h3s.conn),
 {
     let (a, b) = (run[m].slots[c].q.h3s.conn, run[m + 1].slots[c].q.h3s.conn);
     assert(run[m + 1].last_now == run[m].last_now);
@@ -940,6 +1022,29 @@ pub proof fn lemma_kept_first(run: Seq<SpecServer>, units: Seq<Unit>, m: int, c:
     reveal(state_told);
     reveal(ended_in);
     assert(a.now <= run[m].last_now);
+}
+
+proof fn lemma_drained_step(run: Seq<SpecServer>, units: Seq<Unit>, i: int, c: ConnId, t: Option<int>, n: Option<nat>)
+    requires
+        0 <= i < units.len(),
+        unit_ok(run[i], units[i], run[i + 1]) && unit_turn(run[i], units[i]),
+        run[i].hist.is_prefix_of(run[i + 1].hist),
+        run[i].slots.contains_key(c) && run[i + 1].slots.contains_key(c),
+        state_told(run[i].hist, run[i].last_now, drained(since_to(run, units, i, c, t, n)), run[i].slots[c].q.h3s.conn),
+        quictls::api_spec::qs_view::stash_on_path(run[i].slots[c].q),
+    ensures
+        state_told(run[i + 1].hist, run[i + 1].last_now, drained(since_to(run, units, i + 1, c, t, n)), run[i + 1].slots[c].q.h3s.conn),
+{
+    let y = drained(since_to(run, units, i, c, t, n));
+    let z = Else { held: y.held || holds_back(run[i], units[i], c), timed: y.timed || times_out(run[i], units[i], run[i + 1], c), till: y.till, mute: y.mute, drains: y.drains };
+    let x = drained(since_to(run, units, i + 1, c, t, n));
+    assert(state_told(run[i + 1].hist, run[i + 1].last_now, z, run[i + 1].slots[c].q.h3s.conn)) by {
+        lemma_state_unit(run[i], units[i], run[i + 1], c, y);
+    }
+    assert((z.held ==> x.held) && (z.timed ==> x.timed) && x.till == z.till && x.mute == z.mute && x.drains == z.drains) by {
+        lemma_since_next(run, units, i, c);
+    }
+    lemma_more_else(run[i + 1].hist, run[i + 1].last_now, z, x, run[i + 1].slots[c].q.h3s.conn);
 }
 
 /// One unit on.
@@ -951,11 +1056,17 @@ proof fn lemma_kept_step(run: Seq<SpecServer>, units: Seq<Unit>, i: int, c: Conn
         run[i].hist.is_prefix_of(run[i + 1].hist),
         run[i].slots.contains_key(c) && run[i + 1].slots.contains_key(c),
         state_told(run[i].hist, run[i].last_now, since_to(run, units, i, c, t, n), run[i].slots[c].q.h3s.conn),
+        quictls::api_spec::qs_view::stash_on_path(run[i].slots[c].q),
     ensures
         state_told(run[i + 1].hist, run[i + 1].last_now, since_to(run, units, i + 1, c, t, n), run[i + 1].slots[c].q.h3s.conn),
+        state_told(run[i].hist, run[i].last_now, drained(since_to(run, units, i, c, t, n)), run[i].slots[c].q.h3s.conn) ==> state_told(
+            run[i + 1].hist, run[i + 1].last_now, drained(since_to(run, units, i + 1, c, t, n)), run[i + 1].slots[c].q.h3s.conn),
 {
+    if state_told(run[i].hist, run[i].last_now, drained(since_to(run, units, i, c, t, n)), run[i].slots[c].q.h3s.conn) {
+        lemma_drained_step(run, units, i, c, t, n);
+    }
     let y = since_to(run, units, i, c, t, n);
-    let z = Else { held: y.held || holds_back(run[i], units[i], c), timed: y.timed || times_out(run[i], units[i], run[i + 1], c), till: y.till, mute: y.mute };
+    let z = Else { held: y.held || holds_back(run[i], units[i], c), timed: y.timed || times_out(run[i], units[i], run[i + 1], c), till: y.till, mute: y.mute, drains: y.drains };
     let x = since_to(run, units, i + 1, c, t, n);
     assert(state_told(run[i + 1].hist, run[i + 1].last_now, z, run[i + 1].slots[c].q.h3s.conn)) by {
         lemma_state_unit(run[i], units[i], run[i + 1], c, y);
@@ -973,6 +1084,7 @@ proof fn lemma_more_else(h: Seq<Ev>, now: u64, z: Else, x: Else, c: SpecConn)
         z.timed ==> x.timed,
         x.till == z.till,
         x.mute == z.mute,
+        x.drains == z.drains,
     ensures
         state_told(h, now, x, c),
 {
@@ -990,6 +1102,8 @@ pub proof fn lemma_kept_on(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, un
         state_told(run[m].hist, run[m].last_now, since_to(run, units, m, c, t, n), run[m].slots[c].q.h3s.conn),
     ensures
         state_told(run[k].hist, run[k].last_now, since_to(run, units, k, c, t, n), run[k].slots[c].q.h3s.conn),
+        state_told(run[m].hist, run[m].last_now, drained(since_to(run, units, m, c, t, n)), run[m].slots[c].q.h3s.conn) ==> state_told(
+            run[k].hist, run[k].last_now, drained(since_to(run, units, k, c, t, n)), run[k].slots[c].q.h3s.conn),
     decreases k - m,
 {
     if m < k {
@@ -1001,6 +1115,7 @@ pub proof fn lemma_kept_on(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, un
             assert(run[i + 1].hist.take(run[i].hist.len() as int) == run[i].hist && run[i].hist.len() <= run[i + 1].hist.len());
         }
         assert(run[i].slots.contains_key(c) && run[k].slots.contains_key(c));
+        crate::gone::lemma_stash(h, cfg, run, units, i, c);
         lemma_kept_step(run, units, i, c, t, n);
     }
 }
@@ -1017,7 +1132,7 @@ pub proof fn lemma_ender_whole(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>
         0 <= j < led_of(run, units, m).0.ls.len(),
         led_of(run, units, m).0.ls[j].acts.len() > 0,
     ensures
-        whole_of(run, units, m + 1)[j] == put_all(
+        !ends_here(run[m], units[m], run[m + 1], led_of(run, units, m + 1).0, j) ==> whole_of(run, units, m + 1)[j] == put_all(
             whole_of(run, units, m)[j],
             led_of(run, units, m + 1).0.ls[j].acts.skip(led_of(run, units, m).0.ls[j].acts.len() as int),
         ),
@@ -1035,8 +1150,8 @@ pub proof fn lemma_ender_whole(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>
     lemma_went_grows(h, run[m], units[m], run[m + 1], w, w1);
     assert(life_grows(w.ls[j], w1.ls[j]));
     assert(led(w1, j) && leader(w1, j) == c);
-    assert(whole_of(run, units, m + 1)[j] == put_all(f, w1.ls[j].acts.skip(w.ls[j].acts.len() as int))) by {
-        reveal(whole_next);
+    if !ends_here(run[m], units[m], run[m + 1], w1, j) {
+        lemma_put_shape(run[m], units[m], run[m + 1], w, w1, whole_of(run, units, m), j);
     }
     lemma_wholes_upto(h, cfg, run, units, m, m);
     assert(f.len() > 0 && (f[0] is Opened || f[0] is Refused)) by {
@@ -1070,13 +1185,54 @@ proof fn lemma_ender_acts(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, uni
             said_like(h, cfg, l, whole_of(run, units, m)[j], whole_of(run, units, m + 1)[j], x)
         }),
 {
+    hide(server_ok_run);
     let (w, w1) = (led_of(run, units, m).0, led_of(run, units, m + 1).0);
     let j = w1.who[c];
     let xs = w1.ls[j].acts.skip(w.ls[j].acts.len() as int);
     lemma_ender_whole(h, cfg, run, units, m, c, j);
     lemma_home_skip(h, w1.ls[j].acts, w.ls[j].acts.len() as int, x);
     lemma_slight_mild(h, xs, x);
-    lemma_said_all(h, cfg, l, whole_of(run, units, m)[j], xs, x);
+    let (old, u, new) = (run[m], units[m], run[m + 1]);
+    let f = whole_of(run, units, m)[j];
+    if ends_here(old, u, new, w1, j) {
+        let d = leader(w1, j);
+        lemma_unit_at(h, cfg, run, units, m);
+        assert(j < w1.ls.len()) by {
+            reveal(crate::judged_run::unit_at);
+        }
+        lemma_ends_shape(h, old, u, new, w, w1, whole_of(run, units, m), j);
+        let o = old.slots[d].q.h3s.conn.ld.steps.len() as int;
+        lemma_said_woven(h, cfg, l, end_ld(old, u->Transmit_now, new, d), new.slots[d].addrs, o, f, xs, x);
+    } else {
+        assert forall|v: int| 0 <= v < xs.len() implies mild(h, #[trigger] xs[v], x) && !is_rec(xs[v]) by {
+            assert(slight(xs[v]));
+        }
+        lemma_said_all(h, cfg, l, f, xs, x);
+    }
+}
+
+/// ... and so does a transmit that ended its connection, woven with its polls.
+#[verifier::spinoff_prover]
+proof fn lemma_said_woven(h: Seq<Ev>, cfg: SpecConfig, l: Life, r: LdRun, addrs: Map<PathId, Addr>, o: int, f: Seq<Act>, xs: Seq<Act>, x: Addr)
+    requires
+        homebody(h, f, x),
+        f.len() > 0,
+        f[0] is Opened || f[0] is Refused,
+        0 <= o <= r.steps.len(),
+        polls_on(r, o),
+        forall|t: int| 0 <= t < xs.len() ==> mild(h, #[trigger] xs[t], x),
+    ensures
+        said_like(h, cfg, l, f, woven(r, addrs, true, o, f, xs), x),
+{
+    let q = |y: Act| mild(h, y, x) || poll_added(y);
+    assert(puts_all(xs, q)) by {
+        reveal(puts_all);
+        assert forall|i: int, a: Seq<Act>| 0 <= i < xs.len() && !is_rec(xs[i]) implies q(#[trigger] moved(a, xs[i])) by {
+            assert(mild(h, xs[i], x));
+        }
+    }
+    lemma_polls_woven(r, addrs, o, f, xs, q);
+    lemma_said_on(h, cfg, l, f, woven(r, addrs, true, o, f, xs), x);
 }
 
 proof fn lemma_slight_mild(h: Seq<Ev>, xs: Seq<Act>, x: Addr)
@@ -1104,6 +1260,8 @@ pub proof fn lemma_kept_view(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, 
         last_word(led_of(run, units, i).0.ls[led_of(run, units, i).0.who[c]].acts, v, led_of(run, units, m).0.ls[led_of(run, units, i).0.who[c]].acts.len()),
     ensures
         state_told(run[i].hist, run[i].last_now, since_to(run, units, i, c, Some(end_of(run, m, c)), None), run[i].slots[c].q.h3s.conn),
+        run[m + 1].slots[c].q.h3s.conn.v_phase_spec() is Draining ==> state_told(run[i].hist, run[i].last_now,
+            drained(since_to(run, units, i, c, Some(end_of(run, m, c)), None)), run[i].slots[c].q.h3s.conn),
 {
     lemma_ender(h, cfg, run, units, m, i, c, v);
     lemma_over(h, cfg, run, units, m, c);
