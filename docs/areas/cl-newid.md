@@ -140,3 +140,10 @@ To close the `NewId` arm, left:
 Checked at 99520e003: quick.sh on seeds 0-4 on the changed modules (`shell/master` among them; `api_spec::conn_step` holds only specs), seed 0 on the
 other 71 modules that name `accounts`, `life_ok`, `chances` or `asleep_ok`, cargo test, the text gates, mutants.sh check. Not run: whole crates, mutants,
 ct-check, ct-binary, interop, gate-demos.
+
+Done since (Ready 011523675): `drawn_pool` says two ranges hold the same bytes only where two candidates of the pool do (`pool_repeats`), so two
+equal draws of one timer are a repeat as `id_draw_repeated` counts it.
+
+Next brick, from reading only: a refused timer draw gives `id_draw_repeated`. It needs each ID of `ever_spec` to be a draw of the history
+(`ever_spec` is `issued_g` where `reset_inv`'s log is fresh, as `units_g::qsg_needs` shows inside a unit; `turn_lives::lemma_drawn_known` dates a
+draw; `unlucky::lemma_held_drawn` has the same-turn split for a dropped datagram).
