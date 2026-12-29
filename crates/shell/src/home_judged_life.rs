@@ -5,7 +5,9 @@ use vstd::prelude::*;
 
 use crate::home::*;
 use crate::home_ack::*;
+use crate::acked_run::{begins_at, lemma_placed_heard, lemma_placed_less, lemma_unit_begins, lemma_view_begins, lemma_weave_placed, placed};
 use crate::exact::*;
+use crate::flags::flags_early;
 use crate::decided::*;
 use crate::home_cc::*;
 use crate::home_fired::*;
@@ -238,6 +240,9 @@ proof fn lemma_judged_none(h: Seq<Ev>, cfg: SpecConfig, l: Life, r: LdRun, i: in
     }
     assert(stamps(h, a, r, i)) by {
         reveal(stamps);
+        assert forall|c: int| 0 <= c < r.at(i).v.backlog.len() implies flags_early(a, #[trigger] r.at(i).v.backlog[c]) by {
+            assert(r.at(i).v.backlog[c].records.len() == 0);
+        }
         assert forall|c: int| 0 <= c < r.at(i).v.backlog.len() implies floor_shown(h, a, #[trigger] r.at(i).v.backlog[c]) by {
             assert(r.at(i).v.backlog[c].records.len() == 0);
         }
@@ -267,6 +272,7 @@ proof fn lemma_judged_range(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, r
         paid(r, 0),
         timed_from(r, o, t),
         a.len() > 0,
+        placed(a, r, j),
         time_of(h, a) == t,
     ensures
         judged_at(h, cfg, l, a + run_acts(r, m, i, j), r, j, x),
@@ -282,6 +288,7 @@ proof fn lemma_judged_range(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, r
         assert(p > i ==> ripe_in(r, i, n, e, mad) && ripe_in(r, n, n + 1, e, mad)) by {
             reveal(ripe_in);
         }
+        lemma_placed_less(a, r, n, j);
         lemma_judged_range(h, cfg, l, a, r, i, n, p, fs, m, x, e, mad, o, t);
         let zs = run_acts(r, m, i, n);
         let b = a + zs;
@@ -294,9 +301,11 @@ proof fn lemma_judged_range(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, r
         assert(takes_live(r.at(n), r.steps[n].act) ==> p > n) by {
             reveal(unpumped_from);
         }
-        if takes_live(r.at(n), r.steps[n].act) {
-            lemma_heard_to_on(a, zs, r, p, n);
+        assert(ld_ok(r)) by {
+            reveal(beside);
         }
+        lemma_placed_heard(a, r, n, j);
+        lemma_heard_to_on(a, zs, r, n, n);
         lemma_judged_step(h, cfg, l, b, r, n, fs, m, x, e, mad);
         assert(a + run_acts(r, m, i, j) =~= b + step_acts(r.at(n), r.steps[n].act, r.steps[n].to, m));
         lemma_steps_rec(r, m, i, j);
@@ -327,6 +336,7 @@ proof fn lemma_judged_join(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, r:
         paid(r, 0),
         timed_from(r, o, t),
         a.len() > 0 ==> time_of(h, a) == t,
+        a.len() > 0 ==> placed(a, r, j),
     ensures
         judged_at(h, cfg, l, join(a, run_acts(r, m, i, j)), r, j, x),
         a.len() > 0 ==> join(a, run_acts(r, m, i, j)).len() > 0 && time_of(h, join(a, run_acts(r, m, i, j))) == t,
@@ -413,6 +423,7 @@ proof fn lemma_judged_weave_acts(h: Seq<Ev>, cfg: SpecConfig, l: Life, r: LdRun,
     p: int, e: SpecPathRtt, mad: u64, t: u64)
     requires
         starts_at(h, r, tx, o, b, xs, m),
+        begins_at(h, r, tx, o, b, xs),
         lasting_from(h, cfg, l, r, tx, o, b, xs, x, p, e, mad),
         judged_from(h, cfg, l, r, o, b, xs, x, t),
         homed(r, 0),
@@ -434,6 +445,7 @@ proof fn lemma_judged_weave_acts(h: Seq<Ev>, cfg: SpecConfig, l: Life, r: LdRun,
     lemma_far(h, r, tx, o, b, xs, m, n);
     reveal(lasting_from);
     reveal(judged_from);
+    lemma_weave_placed(h, r, m, tx, o, b, xs, n);
     if n == 0 {
         assert(xs.take(0) =~= Seq::<Act>::empty());
         assert(flights(h, b) + flights(h, xs.take(0)) =~= flights(h, b));
@@ -495,6 +507,7 @@ proof fn lemma_judged_woven(h: Seq<Ev>, cfg: SpecConfig, l: Life, r: LdRun, tx: 
     e: SpecPathRtt, mad: u64, t: u64)
     requires
         starts_at(h, r, tx, o, b, xs, m),
+        begins_at(h, r, tx, o, b, xs),
         lasting_from(h, cfg, l, r, tx, o, b, xs, x, p, e, mad),
         judged_from(h, cfg, l, r, o, b, xs, x, t),
         homed(r, 0),
@@ -506,6 +519,7 @@ proof fn lemma_judged_woven(h: Seq<Ev>, cfg: SpecConfig, l: Life, r: LdRun, tx: 
 {
     hide(judged_at);
     let n = xs.len() as int;
+    lemma_weave_placed(h, r, m, tx, o, b, xs, n);
     let k = r.steps.len() as int;
     let fs = flights(h, b) + flights(h, xs);
     let i = stop(r, tx, o, xs, n);
@@ -642,6 +656,8 @@ proof fn lemma_unit_core(h: Seq<Ev>, cfg: SpecConfig, l: Life, old: SpecServer, 
         unreset(new.slots[c].q.h3s.conn.ld),
         starts_at(h, new.slots[c].q.h3s.conn.ld, u is Transmit, old.slots[c].q.h3s.conn.ld.steps.len() as int, a,
             w2.ls[w.who[c]].acts.skip(w.ls[w.who[c]].acts.len() as int), new.slots[c].addrs),
+        crate::acked_run::begins_at(h, new.slots[c].q.h3s.conn.ld, u is Transmit, old.slots[c].q.h3s.conn.ld.steps.len() as int, a,
+            w2.ls[w.who[c]].acts.skip(w.ls[w.who[c]].acts.len() as int)),
         stayed_by(h, woven(new.slots[c].q.h3s.conn.ld, new.slots[c].addrs, u is Transmit, old.slots[c].q.h3s.conn.ld.steps.len() as int, a,
             w2.ls[w.who[c]].acts.skip(w.ls[w.who[c]].acts.len() as int)), new.slots[c].q.h3s.conn.ld, new.slots[c].addrs, x),
     ensures
@@ -678,6 +694,30 @@ proof fn lemma_unit_core(h: Seq<Ev>, cfg: SpecConfig, l: Life, old: SpecServer, 
         lemma_heard_to(a, e, r, p);
         lemma_judged_woven(h, cfg, l, r, u is Transmit, o, a, xs, n.addrs, x, p, e0, m0, t);
     }
+}
+
+/// What `lemma_unit_core` asks of where a slot's steps start.
+#[verifier::spinoff_prover]
+proof fn lemma_core_begins(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, i: int, c: ConnId)
+    requires
+        server_ok_run(h, cfg, run, units),
+        0 <= i < units.len(),
+        led_of(run, units, i).0.who.contains_key(c) && led_of(run, units, i + 1).0.who.contains_key(c),
+        led_of(run, units, i + 1).0.who[c] == led_of(run, units, i).0.who[c],
+        0 <= led_of(run, units, i).0.who[c] < led_of(run, units, i).0.ls.len(),
+        run[i].slots.contains_key(c),
+        run[i + 1].slots[c].q.h3s.conn.v_phase_spec() is Open,
+    ensures
+        ({
+            let (old, u, new) = (run[i], units[i], run[i + 1]);
+            let (w, w2) = (led_of(run, units, i).0, led_of(run, units, i + 1).0);
+            let j = w.who[c];
+            crate::acked_run::begins_at(h, new.slots[c].q.h3s.conn.ld, u is Transmit, old.slots[c].q.h3s.conn.ld.steps.len() as int,
+                whole_of(run, units, i)[j], w2.ls[j].acts.skip(w.ls[j].acts.len() as int))
+        }),
+{
+    hide(server_ok_run);
+    lemma_unit_begins(h, cfg, run, units, i, c);
 }
 
 /// A slot that was there takes its unit.
@@ -753,6 +793,7 @@ proof fn lemma_unit_judged(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<
     assert(floors(r)) by {
         reveal(lasting_slot);
     }
+    lemma_core_begins(h, cfg, run, units, i, c);
     lemma_unit_core(h, cfg, ls[j], old, u, new, w, w2, a, c, x);
 }
 
@@ -1139,6 +1180,24 @@ proof fn lemma_born_facts(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<S
 }
 
 /// The datagram that makes a slot.
+/// What `lemma_born_tail` asks of where a newborn's steps start.
+#[verifier::spinoff_prover]
+proof fn lemma_born_begins(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, i: int, c: ConnId)
+    requires
+        server_ok_run(h, cfg, run, units),
+        0 <= i < units.len(),
+        !led_of(run, units, i).0.who.contains_key(c) && led_of(run, units, i + 1).0.who.contains_key(c),
+        run[i + 1].slots[c].q.h3s.conn.v_phase_spec() is Open,
+    ensures
+        crate::acked_run::begins_at(h, run[i + 1].slots[c].q.h3s.conn.ld, units[i] is Transmit, 0, Seq::empty(),
+            led_of(run, units, i + 1).0.ls[led_of(run, units, i + 1).0.who[c]].acts),
+{
+    hide(server_ok_run);
+    lemma_unit_begins(h, cfg, run, units, i, c);
+    let acts = led_of(run, units, i + 1).0.ls[led_of(run, units, i + 1).0.who[c]].acts;
+    assert(acts.skip(0) =~= acts);
+}
+
 #[verifier::spinoff_prover]
 proof fn lemma_born_judged(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<SpecServer>, units: Seq<Unit>, i: int, c: ConnId, x: Addr)
     requires
@@ -1158,6 +1217,7 @@ proof fn lemma_born_judged(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<
     let ss = lemma_born_facts(h, cfg, ls, run, units, i, c, x);
     let j = led_of(run, units, i + 1).0.who[c];
     let (old, u, n) = (run[i], units[i], run[i + 1].slots[c]);
+    lemma_born_begins(h, cfg, run, units, i, c);
     lemma_born_tail(h, cfg, ls[j], n.q.h3s.conn.ld, u is Transmit, led_of(run, units, i + 1).0.ls[j].acts, n.addrs, x, old.last_now, n.q.log,
         old.hist.len() as int, draw_ix(old.hist), ss);
 }
@@ -1176,6 +1236,7 @@ proof fn lemma_born_tail(h: Seq<Ev>, cfg: SpecConfig, l: Life, r: LdRun, tx: boo
         homed(r, 0),
         unreset(r),
         starts_at(h, r, tx, 0, Seq::empty(), xs, m),
+        begins_at(h, r, tx, 0, Seq::empty(), xs),
         stayed_by(h, woven(r, m, tx, 0, Seq::empty(), xs), r, m, x),
         xs == log_acts(log, 1, log.len() as int, at, rd, 0) + ss,
         forall|v: int| 0 <= v < ss.len() ==> crate::h3_told::is_said(#[trigger] ss[v]),
@@ -1532,6 +1593,7 @@ proof fn lemma_stopped(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<Spec
             &&& y.n > m ==> {
                 &&& whole_of(run, units, i + 1)[j] == put_all(g, xs.skip(y.n - m))
                 &&& starts_at(h, r, true, o, b, zs, y.addrs)
+                &&& begins_at(h, r, true, o, b, zs)
                 &&& lasting_from(h, cfg, l, r, true, o, b, zs, x, r.steps.len() as int, e.now_state().v.rtt[0], ack_tp_in(s.q.log).mad)
                 &&& judged_from(h, cfg, l, r, o, b, zs, x, t)
                 &&& ld_ok(r) && homed(r, 0) && unreset(r) && floors(r) && calm(e, r)
@@ -1571,6 +1633,10 @@ proof fn lemma_stopped(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<Spec
             assert(zs[v] == xs[v]);
         }
         lemma_ending_history(h, cfg, l, b, zs, e, r, t, x);
+        assert(r.grew(e)) by {
+            reveal(calm);
+        }
+        lemma_view_begins(h, cfg, run, units, i, c, r, zs);
         assert(unreset(r)) by {
             reveal(stayed_by);
         }

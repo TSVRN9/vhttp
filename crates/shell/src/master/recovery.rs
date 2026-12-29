@@ -723,11 +723,13 @@ pub open spec fn persistent_seen(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Ac
 //= https://www.rfc-editor.org/rfc/rfc9002#section-7.6.2
 //# *  across all packet number spaces, none of the packets sent between
 //#    the send times of these two packets are acknowledged;
-/// An ACK frame read named a packet between packets `i` and `j`: acknowledged, though the acts say `Acked` only of one that counted and was
-/// still outstanding.
+/// An ACK frame read before packets `i` and `j` were both declared lost named a packet between them: acknowledged, though the acts say
+/// `Acked` only of one that counted and was still outstanding. A frame read after both losses excuses nothing: RFC 9002 B.8 judges at
+/// the loss.
 pub open spec fn named_between(h: Seq<Ev>, a: Seq<Act>, i: int, j: int) -> bool {
     let xs = pkts(h, a);
-    exists|m: int, n: int| i < m < j && 0 <= n < frames_in(h, a).len() && names_pkt((#[trigger] frames_in(h, a)[n]).f, frames_in(h, a)[n].k, #[trigger] xs[m])
+    exists|m: int, t: int, n: int| i < m < j && 0 <= t <= a.len() && !(is_lost(a.take(t), xs[i].k, xs[i].pn) && is_lost(a.take(t), xs[j].k, xs[j].pn))
+        && 0 <= n < frames_in(h, a.take(t)).len() && names_pkt((#[trigger] frames_in(h, a.take(t))[n]).f, frames_in(h, a.take(t))[n].k, #[trigger] xs[m])
 }
 
 /// The last act of `b` counted the second of packets `i` and `j`, and they showed persistent congestion then.

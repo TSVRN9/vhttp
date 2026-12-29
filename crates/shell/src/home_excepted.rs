@@ -136,8 +136,9 @@ proof fn lemma_unnamed(h: Seq<Ev>, a: Seq<Act>, n: int, p: int, q: int)
     assert(pkts(h, b)[p] == pkts(h, a)[p] && pkts(h, b)[q] == pkts(h, a)[q]);
     if heard_between(b, pkts(h, a)[p], pkts(h, a)[q]) {
         let k = pkts(h, a)[p].k;
-        let pn = choose|pn: u64| #[trigger] heard_ack(b, k, pn) && pkts(h, a)[p].pn < pn < pkts(h, a)[q].pn;
-        lemma_heard_named(h, b, a.skip(n), k, pn, p, q);
+        let (t, pn) = choose|t: int, pn: u64| 0 <= t <= b.len() && #[trigger] heard_ack(b.take(t), k, pn) && pkts(h, a)[p].pn < pn < pkts(h, a)[q].pn
+            && !is_lost(b.take(t), k, pkts(h, a)[p].pn);
+        lemma_heard_named(h, b, a.skip(n), t, k, pn, p, q);
     }
 }
 

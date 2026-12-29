@@ -104,6 +104,8 @@ pub mod flushed;
 pub mod handler;
 pub mod fed;
 pub mod fed_once;
+#[cfg(verus_keep_ghost)]
+pub mod flags;
 pub mod tp_ids;
 pub mod story;
 pub mod strip;

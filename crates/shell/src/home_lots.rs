@@ -6,6 +6,7 @@
 use vstd::prelude::*;
 
 use crate::home::*;
+use crate::flags::*;
 use crate::home_ack::*;
 use crate::home_cc::*;
 use crate::home_lasting::*;
@@ -274,6 +275,7 @@ pub open spec fn stamps(h: Seq<Ev>, a: Seq<Act>, r: LdRun, i: int) -> bool {
     &&& forall|k: PacketKind| (#[trigger] r.at(i).v.acked_at[sp(k)]) > 0 ==> acked_since(h, a, k, r.at(i).v.acked_at[sp(k)])
     &&& forall|k: PacketKind| #[trigger] newly(r.steps.take(i), k) ==> acked_since(h, a, k, time_of(h, a))
     &&& forall|c: int| 0 <= c < r.at(i).v.backlog.len() ==> floor_shown(h, a, #[trigger] r.at(i).v.backlog[c])
+    &&& forall|c: int| 0 <= c < r.at(i).v.backlog.len() ==> flags_early(a, #[trigger] r.at(i).v.backlog[c])
 }
 
 proof fn lemma_since_more(h: Seq<Ev>, a: Seq<Act>, ys: Seq<Act>, k: PacketKind, t: u64)
@@ -312,6 +314,8 @@ pub proof fn lemma_stamps_step(h: Seq<Ev>, a: Seq<Act>, r: LdRun, i: int, m: Map
         a.len() > 0,
         stamps(h, a, r, i),
         on_time(r.steps[i].act, time_of(h, a)),
+        linked(a, r, i),
+        crate::home_judged::heard_to(a, r, i),
     ensures
         stamps(h, a + step_acts(r.at(i), r.steps[i].act, r.steps[i].to, m), r, i + 1),
 {
@@ -353,6 +357,21 @@ pub proof fn lemma_stamps_step(h: Seq<Ev>, a: Seq<Act>, r: LdRun, i: int, m: Map
         }
     }
     lemma_queue_from(s, act, z);
+    assert forall|c: int| 0 <= c < z.v.backlog.len() implies flags_early(b, #[trigger] z.v.backlog[c]) by {
+        let d = z.v.backlog[c];
+        if d.lost {
+            if exists|j: int| 0 <= j < s.v.backlog.len() && same_batch(#[trigger] s.v.backlog[j], d) {
+                let j = choose|j: int| 0 <= j < s.v.backlog.len() && same_batch(#[trigger] s.v.backlog[j], d);
+                assert(flags_early(a, s.v.backlog[j]));
+                assert(flags_early(a, d));
+            } else {
+                assert(pushed(s, act, d));
+                let k = if act is Lost { act->Lost_k } else { act->Evicted_k };
+                lemma_flags_new(a, r, i, d, k);
+            }
+            lemma_flags_more(a, ys, d);
+        }
+    }
     assert forall|c: int| 0 <= c < z.v.backlog.len() implies floor_shown(h, b, #[trigger] z.v.backlog[c]) by {
         let d = z.v.backlog[c];
         if d.lost && d.records.len() > 1 && d.floor > 0 && !(d.floor < d.records[0].time) {
@@ -403,6 +422,9 @@ pub proof fn lemma_stamps_more(h: Seq<Ev>, a: Seq<Act>, ys: Seq<Act>, r: LdRun, 
             let g = choose|g: PacketKind| sp(g) != d.space && #[trigger] acked_since(h, a, g, d.floor);
             lemma_since_more(h, a, ys, g, d.floor);
         }
+    }
+    assert forall|c: int| 0 <= c < s.v.backlog.len() implies flags_early(b, #[trigger] s.v.backlog[c]) by {
+        lemma_flags_more(a, ys, s.v.backlog[c]);
     }
 }
 

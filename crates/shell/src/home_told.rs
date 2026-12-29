@@ -814,9 +814,11 @@ proof fn lemma_nums_longer(s: Seq<Pkt>, i: int, j: int, k: PacketKind)
 
 /// A number between those of two packets that the acts `b` sent, which an ACK frame of `b` names, is that of a packet between them: `b` named it
 /// (`master::named_between`), where `b` begins acts that skip no number.
-pub proof fn lemma_heard_named(h: Seq<Ev>, b: Seq<Act>, rest: Seq<Act>, k: PacketKind, x: u64, p: int, q: int)
+pub proof fn lemma_heard_named(h: Seq<Ev>, b: Seq<Act>, rest: Seq<Act>, t: int, k: PacketKind, x: u64, p: int, q: int)
     requires
-        heard_ack(b, k, x),
+        0 <= t <= b.len(),
+        heard_ack(b.take(t), k, x),
+        !is_lost(b.take(t), k, pkts(h, b)[p].pn),
         no_gap(pkts(h, b + rest)),
         0 <= p < q < pkts(h, b).len(),
         pkts(h, b)[p].k == k && pkts(h, b)[q].k == k,
@@ -827,7 +829,7 @@ pub proof fn lemma_heard_named(h: Seq<Ev>, b: Seq<Act>, rest: Seq<Act>, k: Packe
     let s = pkts(h, b + rest);
     crate::judged_run::lemma_pkts_cat(h, b, rest);
     assert(s[p] == pkts(h, b)[p] && s[q] == pkts(h, b)[q]);
-    let f = lemma_heard_frames(h, b, k, x);
+    let f = lemma_heard_frames(h, b.take(t), k, x);
     lemma_num_of(s, p);
     lemma_num_of(s, q);
     let (cp, cq) = (nums(s.take(p), k).len() as int, nums(s.take(q), k).len() as int);
@@ -842,7 +844,7 @@ pub proof fn lemma_heard_named(h: Seq<Ev>, b: Seq<Act>, rest: Seq<Act>, k: Packe
     }
     assert(p < i < q);
     assert(s[i] == pkts(h, b)[i]);
-    assert(names_pkt(frames_in(h, b)[f].f, frames_in(h, b)[f].k, pkts(h, b)[i]));
+    assert(names_pkt(frames_in(h, b.take(t))[f].f, frames_in(h, b.take(t))[f].k, pkts(h, b)[i]));
 }
 
 } // verus!

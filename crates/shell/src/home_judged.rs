@@ -11,6 +11,7 @@ use crate::home_lasting::*;
 #[cfg(verus_keep_ghost)]
 use quic::api_spec::ld_run::{paid, timed_anew};
 use crate::home_lots::*;
+use crate::flags::*;
 use crate::home_told::{ack_pkt, heard_ack};
 use crate::home_run::lemma_time_rec;
 use crate::master::*;
@@ -125,9 +126,9 @@ pub proof fn lemma_heard_to(a: Seq<Act>, e: LdRun, r: LdRun, p: int)
     }
 }
 
-/// An ACK frame of `b` named a number between those of packets `x` and `y`.
+/// An ACK frame of `b` named a number between those of packets `x` and `y` before `x` was declared lost.
 pub open spec fn heard_between(b: Seq<Act>, x: Pkt, y: Pkt) -> bool {
-    exists|pn: u64| #[trigger] heard_ack(b, x.k, pn) && x.pn < pn < y.pn
+    exists|t: int, pn: u64| 0 <= t <= b.len() && #[trigger] heard_ack(b.take(t), x.k, pn) && x.pn < pn < y.pn && !is_lost(b.take(t), x.k, x.pn)
 }
 
 /// Packets `x` and `y` are records `u` and `v` of the lost batch `b`, and show persistent congestion by its floor and its round trip.
@@ -657,53 +658,52 @@ proof fn lemma_judged_new(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, d: 
     lemma_est_then(a, d, r, i, g, k, z1);
     if exists|w: int| y1 < w <= z1 && (#[trigger] c.records[w]).acked_before {
         let w = choose|w: int| y1 < w <= z1 && (#[trigger] c.records[w]).acked_before;
-        lemma_flag_heard(a, d, r, i, g, k, y1, z1, w);
+        lemma_flag_heard(h, a, d, r, i, k, y1, z1, w);
     }
     (y1, z1)
 }
 
-/// A record of the batch that says it follows one acknowledged: a frame of the acts named a number before it.
+/// A record of the batch that says it follows one acknowledged: a frame of the acts named a number before it, before the batch's losses.
 #[verifier::spinoff_prover]
-proof fn lemma_flag_heard(a: Seq<Act>, d: Act, r: LdRun, i: int, g: int, k: PacketKind, y: int, z: int, w: int)
+proof fn lemma_flag_heard(h: Seq<Ev>, a: Seq<Act>, d: Act, r: LdRun, i: int, k: PacketKind, y: int, z: int, w: int)
     requires
-        ld_ok(r),
-        0 <= g < i <= r.steps.len(),
-        heard_to(a, r, i),
+        stamps(h, a, r, i),
         r.at(i).v.backlog.len() > 0,
         ({
             let c = r.at(i).v.backlog[0];
+            &&& c.lost && c.space == sp(k)
             &&& in_order(c.records)
             &&& 0 <= y < w <= z < c.records.len()
-            &&& c.records.len() <= r.at(g).fl[sp(k)].len()
-            &&& forall|v: int| 0 <= v < c.records.len() ==> #[trigger] c.records[v] == r.at(g).fl[sp(k)][v]
             &&& c.records[w].acked_before
         }),
     ensures
-        exists|pn: u64| #[trigger] heard_ack(a.push(d), k, pn) && r.at(i).v.backlog[0].records[y].pn < pn < r.at(i).v.backlog[0].records[z].pn,
+        exists|t: int, pn: u64| 0 <= t <= a.push(d).len() && #[trigger] heard_ack(a.push(d).take(t), k, pn) && r.at(i).v.backlog[0].records[y].pn < pn
+            < r.at(i).v.backlog[0].records[z].pn && !is_lost(a.push(d).take(t), k, r.at(i).v.backlog[0].records[y].pn),
 {
     let c = r.at(i).v.backlog[0];
-    let s = r.at(g).fl[sp(k)];
-    theorem_flagged(r, g, k);
-    assert(c.records[w] == s[w] && c.records[w - 1] == s[w - 1]);
-    reveal(flagged);
-    assert(between(told_nums(r, g, k), s[w - 1].pn, s[w].pn as int));
-    let pn = choose|pn: u64| #[trigger] told_nums(r, g, k).contains(pn) && s[w - 1].pn < pn && pn < s[w].pn as int;
-    let v = choose|v: int| 0 <= v < g && #[trigger] names_at(r, v, k, pn);
-    assert(heard_ack(a, k, pn)) by {
-        reveal(heard_to);
+    assert(flags_early(a, c)) by {
+        reveal(stamps);
     }
-    assert(a + seq![d] =~= a.push(d));
-    lemma_heard_on(a, seq![d], k, pn);
-    assert(c.records[y].pn <= c.records[w - 1].pn) by {
+    assert(space_kind(c.space) == k) by {
+        match k { PacketKind::Initial => {}, PacketKind::Handshake => {}, PacketKind::OneRtt => {} }
+    }
+    let (lo, hi) = (c.records[w - 1].pn, c.records[w].pn);
+    assert(early_between(a, k, lo, hi, c.records));
+    let (t, pn) = choose|t: int, pn: u64| 0 <= t <= a.len() && #[trigger] heard_ack(a.take(t), k, pn) && lo < pn < hi && forall|v: int|
+        0 <= v < c.records.len() ==> !is_lost(a.take(t), k, (#[trigger] c.records[v]).pn);
+    assert(a.push(d).take(t) =~= a.take(t));
+    assert(c.records[y].pn <= lo) by {
         if y < w - 1 {
             assert(c.records[y].pn < c.records[w - 1].pn);
         }
     }
-    assert(c.records[w].pn <= c.records[z].pn) by {
+    assert(hi <= c.records[z].pn) by {
         if w < z {
             assert(c.records[w].pn < c.records[z].pn);
         }
     }
+    assert(!is_lost(a.push(d).take(t), k, c.records[y].pn));
+    assert(heard_ack(a.push(d).take(t), k, pn));
 }
 
 /// The batch's floor is before a packet that no other space was acknowledged after.
@@ -1074,7 +1074,8 @@ pub proof fn lemma_judged_step(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>
         judged_at(h, cfg, l, a, r, i, x),
         slot_addr(m, 0) == x,
         crate::home_lots::on_time(r.steps[i].act, time_of(h, a)),
-        takes_live(r.at(i), r.steps[i].act) ==> level(h, cfg, l, a, x, e, mad) && ripe_in(r, i, i + 1, e, mad) && heard_to(a, r, i),
+        takes_live(r.at(i), r.steps[i].act) ==> level(h, cfg, l, a, x, e, mad) && ripe_in(r, i, i + 1, e, mad),
+        heard_to(a, r, i),
     ensures
         judged_at(h, cfg, l, a + step_acts(r.at(i), r.steps[i].act, r.steps[i].to, m), r, i + 1, x),
 {
