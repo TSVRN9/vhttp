@@ -66,6 +66,8 @@ pub open spec fn told_step(old: SpecServer, j: ConnId, d: Seq<u8>, from: Addr, n
     &&& exists|ev: Seq<AppEvent>| #[trigger] qs_reset_step(old.slots[j].q, tail, now, new.slots[j].q, ev)
         && h3s_held_ok(new.slots[j].q.h3s) && accept_kept(old.slots[j].q, new.slots[j].q) && key_carried(old.slots[j].q, new.slots[j].q)
         && reset_on_path(old.slots[j], from, tail, now, new.slots[j].q, ev)
+    // the token was one of an ID it sent with on that path, so an open connection drains with no close of its own (RFC 9000 §10.3.1)
+    &&& old.slots[j].q.v_conn_spec().v_phase_spec() is Open ==> quictls::resets::quiet(new.slots[j].q.h3s.conn)
 }
 
 /// A connection that sends nothing more: draining, or closed (RFC 9000 §10.2.2).

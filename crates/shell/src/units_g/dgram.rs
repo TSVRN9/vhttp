@@ -700,6 +700,8 @@ proof fn lemma_told_end(v: SpecServer, m: SpecServer, c: ConnId, d: Seq<u8>, fro
         m.hist == v.hist,
         units_frame(v, m, Some(c)),
         v.slots.dom().len() <= MAX_CONNS,
+        v.slots[c].q.v_conn_spec().v_reset_matches_on(d.subrange(d.len() - 16, d.len() as int), path),
+        quic::api::conn::conn_inv(v.slots[c].q.h3s.conn),
     ensures
         crate::told_token::told_step(v, c, d, from, now, m),
         admitted_ok(v, m),
@@ -707,6 +709,9 @@ proof fn lemma_told_end(v: SpecServer, m: SpecServer, c: ConnId, d: Seq<u8>, fro
     quictls::api::lemma_accept_kept(v.slots[c].q, m.slots[c].q);
     quictls::api::lemma_key_step(v.slots[c].q, m.slots[c].q);
     assert(m.slots.dom() =~= v.slots.dom());
+    if v.slots[c].q.v_conn_spec().v_phase_spec() is Open {
+        quictls::resets::lemma_reset_quiet(v.slots[c].q, d.subrange(d.len() - 16, d.len() as int), path, now, m.slots[c].q, ev);
+    }
     assert(reset_on_path(v.slots[c], from, d.subrange(d.len() - 16, d.len() as int), now, m.slots[c].q, ev));
 }
 
@@ -2652,6 +2657,7 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
             assert(m.conn.v_phase_spec() is Draining);
             reveal(quic::api_spec::h3s_compose::h3s_step_pump);
             assert(crate::told_token::silent(g.q.view()));
+            assert(quic::api::conn::conn_inv(q0.h3s.conn));
         }
         let ghost base0 = SpecServer { hist: v0.hist, ..slot_left(v0, cc, g.q.view(), g.q.mem_len()) };
         let ghost ks = Seq::<Seq<u8>>::empty();

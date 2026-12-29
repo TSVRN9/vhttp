@@ -791,6 +791,9 @@ proof fn lemma_apart_who(old: SpecServer, u: Unit, new: SpecServer, p: (int, int
             }) && w2.owner.contains_key(old.hist.len() as int) && w2.owner[old.hist.len() as int] == w2.who[c]
         }),
 {
+    hide(unit_ok);
+    hide(dispatch_ok);
+    hide(world_ok);
     let (w, w2) = (r.0, led_next(old, u, new, p, r).0);
     let n = old.hist.len() as int;
     let z = acts_next(old, u, new, w);
@@ -799,20 +802,77 @@ proof fn lemma_apart_who(old: SpecServer, u: Unit, new: SpecServer, p: (int, int
         reveal(led_next);
     }
     lemma_moved(old, u, new, w);
-    assert(w.who.contains_key(c) && w.who[c] == w2.who[c]) by {
+    lemma_apart_moved(old, u, new, w, w2, c);
+    assert forall|e: int| w.owner.contains_key(e) implies w2.owner.contains_key(e) && w2.owner[e] == #[trigger] w.owner[e] by {
+        crate::lives::lemma_sub(w.owner, w2.owner, e);
+    }
+}
+
+/// The same of any world `x` with the unit's owners and leaders.
+#[verifier::spinoff_prover]
+proof fn lemma_apart_moved(old: SpecServer, u: Unit, new: SpecServer, w: World, x: World, c: ConnId)
+    requires
+        world_ok(old, w),
+        world_ok(new, x),
+        unit_ok(old, u, new),
+        x.who == moved_next(old, u, new, w).who,
+        x.owner == moved_next(old, u, new, w).owner,
+        x.who.contains_key(c),
+        x.who[c] < w.ls.len(),
+    ensures
+        w.who.contains_key(c) && w.who[c] == x.who[c],
+        old.slots.contains_key(c) && new.slots.contains_key(c),
+        old.hist.is_prefix_of(new.hist),
+        w.owner.submap_of(x.owner),
+        keeps_new(old, u, new, c) ==> old.hist.len() < new.hist.len() && new.hist[old.hist.len() as int] == (Ev::Recv {
+            now: u->Datagram_now,
+            from: u->Datagram_from,
+            bytes: u->Datagram_d,
+        }) && x.owner.contains_key(old.hist.len() as int) && x.owner[old.hist.len() as int] == x.who[c],
+{
+    hide(unit_ok);
+    hide(dispatch_ok);
+    hide(world_ok);
+    assert(w.who.contains_key(c) && w.who[c] == x.who[c]) by {
         reveal(moved_next);
+        reveal(world_ok);
     }
     assert(old.slots.contains_key(c) && new.slots.contains_key(c)) by {
+        reveal(world_ok);
         assert(w.who.dom().contains(c));
-        assert(w2.who.dom().contains(c));
+        assert(x.who.dom().contains(c));
     }
-    assert(old.hist.is_prefix_of(new.hist));
-    assert forall|e: int| w.owner.contains_key(e) implies w2.owner.contains_key(e) && w2.owner[e] == #[trigger] w.owner[e] by {
-        assert(0 <= e < n);
-        reveal(moved_next);
-    }
+    lemma_apart_prefix(old, u, new);
     if keeps_new(old, u, new, c) {
         lemma_apart_new(old, u, new, w, c);
+    }
+    lemma_apart_owned(old, u, new, w);
+}
+
+/// A unit only adds to the history.
+#[verifier::spinoff_prover]
+proof fn lemma_apart_prefix(old: SpecServer, u: Unit, new: SpecServer)
+    requires
+        unit_ok(old, u, new),
+    ensures
+        old.hist.is_prefix_of(new.hist),
+{
+    reveal(dispatch_ok);
+}
+
+/// No datagram the run had changes hands.
+#[verifier::spinoff_prover]
+proof fn lemma_apart_owned(old: SpecServer, u: Unit, new: SpecServer, w: World)
+    requires
+        world_ok(old, w),
+    ensures
+        w.owner.submap_of(moved_next(old, u, new, w).owner),
+{
+    let w2 = moved_next(old, u, new, w);
+    assert forall|e: int| #[trigger] w.owner.dom().contains(e) implies w2.owner.dom().contains(e) && w2.owner[e] == w.owner[e] by {
+        assert(w.owner.contains_key(e));
+        assert(0 <= e < old.hist.len());
+        reveal(moved_next);
     }
 }
 
