@@ -763,49 +763,6 @@ pub proof fn lemma_lawful_none()
     }
 }
 
-/// The PATH_CHALLENGE that an answer answers was sent before it.
-pub proof fn lemma_answer_asked(t: Seq<AmpEv>, n: int) -> (i: int)
-    requires
-        run_may(t),
-        0 <= n < t.len(),
-        t[n] is Answered,
-    ensures
-        0 <= i < n,
-        t[i] matches AmpEv::Asked { data, .. } && data == t[n]->Answered_0,
-{
-    super::path_run::lemma_run_prefix(t, n);
-    super::path_run::lemma_run_prefix(t, n + 1);
-    let (u, v) = (t.take(n), t.take(n + 1));
-    assert(v.drop_last() =~= u && v.last() == t[n]);
-    let x = t[n]->Answered_0;
-    let w = val_run(u);
-    let i = if !w.owed && (w.challenge matches Some(c) && c.0 == x) {
-        lemma_asked(u)
-    } else {
-        super::path_run::lemma_past_asked(u, x)
-    };
-    assert(u[i] == t[i]);
-    i
-}
-
-/// A validated history has the event that did it.
-pub proof fn lemma_valid_at(t: Seq<AmpEv>) -> (n: int)
-    requires
-        validated_in(t),
-    ensures
-        0 <= n < t.len(),
-        t[n] is Validated || t[n] is Answered,
-    decreases t.len(),
-{
-    if t.last() is Validated || t.last() is Answered {
-        t.len() - 1
-    } else {
-        let n = lemma_valid_at(t.drop_last());
-        assert(t.drop_last()[n] == t[n]);
-        n
-    }
-}
-
 /// Events of a send that are not the bytes count nothing and validate nothing.
 proof fn lemma_unspent(t: Seq<AmpEv>, u: Seq<AmpEv>)
     requires
