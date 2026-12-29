@@ -696,6 +696,17 @@ pub trait QuicServerApi<'a>: Sized {
             Self::capped() ==> final(b).asked() <= old(b).asked(),
     ;
 
+    /// Whether a datagram is kept, to be taken up when its keys come (RFC 9001 §5.7): it may yet be processed.
+    fn keeps_datagram(&self, Tracked(b): Tracked<&mut Budget>) -> (r: bool)
+        requires
+            self.wf(),
+            old(b).n() >= x_qs_call(self.mem_len()),
+        ensures
+            r == (self.view().stash is Some),
+            old(b).n() - final(b).n() <= x_qs_call(self.mem_len()),
+            Self::capped() ==> final(b).asked() <= old(b).asked(),
+    ;
+
     /// N1 (UNITS-C): the connection reached Closed (RFC 9000 §10.2), in O(1).
     fn is_closed(&self, Tracked(b): Tracked<&mut Budget>) -> (r: bool)
         requires

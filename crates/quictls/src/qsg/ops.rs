@@ -1294,6 +1294,18 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
         self.s.taken_mark(Tracked(b))
     }
 
+    pub fn keeps_datagram(&self, Tracked(b): Tracked<&mut Budget>) -> (r: bool)
+        requires
+            self.wf(),
+            old(b).n() >= x_qs_call(self.mem_len()),
+        ensures
+            r == (self.view().stash is Some),
+            old(b).n() - final(b).n() <= x_qs_call(self.mem_len()),
+            final(b).asked() <= old(b).asked(),
+    {
+        self.stash.is_some()
+    }
+
     pub fn is_closed(&self, Tracked(b): Tracked<&mut Budget>) -> (r: bool)
         requires
             self.wf(),
