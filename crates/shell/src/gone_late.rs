@@ -15,21 +15,16 @@ use quic::datagram::PathId;
 use quic::route::ConnId;
 use quictls::api_spec::qs_step::*;
 use quictls::api_spec::qs_view::SpecQuicServer;
-use quictls::shut::{call_at, close_logged, closes_it, conn_shut, lemma_sent_restarts, lemma_shut};
+use quictls::shut::{call_at, close_logged, conn_shut, lemma_sent_restarts, lemma_shut};
 
 verus! {
-
-/// A close of ours is in the connection's log.
-pub open spec fn said_close(c: SpecConn) -> bool {
-    exists|n: int| 0 <= n < c.v_out_log().len() && closes_it(#[trigger] c.v_out_log()[n])
-}
 
 /// The period of a closing connection whose first close was sent at `now` or later: it ends three PTOs after `now`, at least.
 pub open spec fn sent_late(c: SpecConn, now: u64) -> bool {
     &&& close_logged(c)
     &&& c.v_phase_spec() is Closing
     &&& c.lc.lc.choice_spec()
-    &&& said_close(c) ==> c.v_closes() > 0
+    &&& closed_sent(c) ==> c.v_closes() > 0
     &&& c.v_closes() > 0 ==> (c.lc.lc.deadline_spec() matches Some(x) && x >= spec_sat_add(now, spec_sat3(c.v_pto_spec())))
 }
 
@@ -49,7 +44,7 @@ proof fn lemma_step_late(p: SpecQuicServer, now: u64, q: SpecQuicServer, to: Opt
     reveal(conn_shut);
     assert(close_logged(c));
     assert(c.lc.lc.choice_spec());
-    if said_close(c) && !said_close(a) {
+    if closed_sent(c) && !closed_sent(a) {
         lemma_sent_restarts(p, now, q, to, b);
     }
 }
@@ -157,9 +152,9 @@ pub proof fn lemma_late_kept(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, 
         stays(run, c, k, i),
         run[k].slots[c].q.h3s.conn.v_phase_spec() is Closing,
         run[k].slots[c].q.h3s.conn.lc.lc.choice_spec(),
-        !said_close(run[k].slots[c].q.h3s.conn),
+        !closed_sent(run[k].slots[c].q.h3s.conn),
         run[k + 1].slots[c].q.h3s.conn.v_phase_spec() is Closing,
-        said_close(run[k + 1].slots[c].q.h3s.conn),
+        closed_sent(run[k + 1].slots[c].q.h3s.conn),
     ensures
         state_told(run[i].hist, run[i].last_now, since_to(run, units, i, c, Some(end_of(run, k, c)), None), run[i].slots[c].q.h3s.conn),
 {
@@ -183,9 +178,9 @@ proof fn lemma_late_unit(run: Seq<SpecServer>, units: Seq<Unit>, k: int, c: Conn
         over_ok(run, units, k + 1, c),
         run[k].slots[c].q.h3s.conn.v_phase_spec() is Closing,
         run[k].slots[c].q.h3s.conn.lc.lc.choice_spec(),
-        !said_close(run[k].slots[c].q.h3s.conn),
+        !closed_sent(run[k].slots[c].q.h3s.conn),
         run[k + 1].slots[c].q.h3s.conn.v_phase_spec() is Closing,
-        said_close(run[k + 1].slots[c].q.h3s.conn),
+        closed_sent(run[k + 1].slots[c].q.h3s.conn),
     ensures
         state_told(run[k + 1].hist, run[k + 1].last_now, since_to(run, units, k + 1, c, Some(end_of(run, k, c)), None), run[k + 1].slots[c].q.h3s.conn),
 {
