@@ -2675,6 +2675,7 @@ impl Connection {
             final(bud).asked() <= old(bud).asked() + 6 * crate::avl::node_bytes::<crate::sent::SentRecord>() + 32 + 2 * crate::ask::m_cid(),
             Self::on_timeout_ensures(*old(self), *final(self), now, rand),
             crate::api_spec::conn_paths::v_armed(final(self).view_spec()),
+            final(self).phase_spec() is Open ==> crate::api_spec::conn_paths::v_short_refused(old(self).view_spec(), final(self).view_spec(), rand@),
             old(bud).n() - final(bud).n() <= c_timeout(),
             Connection::rs_kept(*old(self), *final(self)),
             conn_rec_kept(old(self).view_spec(), final(self).view_spec()),
@@ -2772,6 +2773,7 @@ impl Connection {
             pto_ran(old(self).rs.view(), final(self).rs.view(), final(self).ld_env(), t),
             // N9: the CIDs issued are `rand`'s.
             crate::api_spec::conn_paths::v_armed(final(self).view_spec()),
+            crate::api_spec::conn_paths::v_short_refused(old(self).view_spec(), final(self).view_spec(), rand@),
             Connection::n9_from(*old(self), *final(self), rand@),
             crate::cid::ids_stay(old(self).local_cids, final(self).local_cids),
             crate::api_spec::conn_marks::local_marks(old(self).local_cids, final(self).local_cids),
@@ -2880,6 +2882,7 @@ impl Connection {
             Connection::n9_kept(*old(self), *final(self)),
             final(self).peer_cids.retire_unacked_spec() == old(self).peer_cids.retire_unacked_spec(),
             final(self).local_cids == old(self).local_cids,
+            final(self).redraw_at == old(self).redraw_at,
             // What `timeout_open_b` requires.
             r.0 == r.1@.pto_spec(),
             Connection::moved_paths(r.1@, *final(self)) || *final(self) == r.1@,
@@ -2909,7 +2912,7 @@ impl Connection {
             self.fail_paths(t, pto0, Tracked(bud));
         }
         proof {
-            assert(self.local_cids == o.local_cids) by { reveal(Connection::moved_stamp); reveal(Connection::moved_phase); reveal(Connection::moved_paths); }
+            assert(self.local_cids == o.local_cids && self.redraw_at == o.redraw_at) by { reveal(Connection::moved_stamp); reveal(Connection::moved_phase); reveal(Connection::moved_paths); }
             assert(self.timed_out(o, now)) by { Connection::lemma_timed_out(o, s1, s2, *self, *self, now); }
             assert(Connection::moved_open(*self, *self)) by { reveal(Connection::moved_open); }
             Connection::lemma_timeout_frame(o, s1, s2, *self, *self);
@@ -2982,6 +2985,7 @@ impl Connection {
             final(self).paths.ids() == old(self).paths.ids(),
             // N9: the CIDs issued are `rand`'s.
             crate::api_spec::conn_paths::v_armed(final(self).view_spec()),
+            final(self).phase_spec() is Open ==> crate::api_spec::conn_paths::v_short_refused(old(self).view_spec(), final(self).view_spec(), rand@),
             Connection::n9_from(*old(self), *final(self), rand@),
             crate::cid::ids_stay(old(self).local_cids, final(self).local_cids),
             crate::api_spec::conn_marks::local_marks(old(self).local_cids, final(self).local_cids),
@@ -3055,6 +3059,7 @@ impl Connection {
             final(self).paths.ids() == old(self).paths.ids(),
             // N9: the CIDs issued are `rand`'s.
             crate::api_spec::conn_paths::v_armed(final(self).view_spec()),
+            crate::api_spec::conn_paths::v_short_refused(old(self).view_spec(), final(self).view_spec(), rand@),
             Connection::n9_from(*old(self), *final(self), rand@),
             crate::cid::ids_stay(old(self).local_cids, final(self).local_cids),
             crate::api_spec::conn_marks::local_marks(old(self).local_cids, final(self).local_cids),
@@ -3127,6 +3132,7 @@ impl Connection {
             final(self).paths.ids() == old(self).paths.ids(),
             // N9: the CIDs issued are `rand`'s.
             crate::api_spec::conn_paths::v_armed(final(self).view_spec()),
+            final(self).phase_spec() is Open ==> crate::api_spec::conn_paths::v_short_refused(old(self).view_spec(), final(self).view_spec(), rand@),
             Connection::n9_from(*old(self), *final(self), rand@),
             crate::cid::ids_stay(old(self).local_cids, final(self).local_cids),
             crate::api_spec::conn_marks::local_marks(old(self).local_cids, final(self).local_cids),

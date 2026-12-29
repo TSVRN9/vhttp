@@ -2719,6 +2719,7 @@ proof fn lemma_sat_open_at(z: SpecConn, tp_peer: TransportParams)
     ensures
         conn_sat_open_at(z, tp_peer),
 {
+    crate::cid::lemma_refused_repeated(z.cids.local_cids, sat_rand());
     crate::conn::lemma_judged_empty(z, z, 1, 0, None);
     crate::rfc_conn::lemma_lawful_none(z, z);
     crate::api_spec::path_by::lemma_by_self(z.paths.paths, 1, ISet::empty());

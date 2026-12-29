@@ -149,6 +149,16 @@ pub open spec fn v_armed_kept(o: SpecConn, n: SpecConn) -> bool {
     v_armed(o) ==> v_armed(n)
 }
 
+/// An ID still short after `on_timeout`: where the redraw was due, one of `rand`'s draws was a real repeat
+/// (`crate::cid::draw_repeated`), of an ID issued before `o` or of another draw of `rand`; where it was not, the ID was short before.
+pub open spec fn v_short_refused(o: SpecConn, v: SpecConn, rand: Seq<u8>) -> bool {
+    v_wants_id(v) ==> if o.redraw_at <= v.now || o.redraw_at == u64::MAX {
+        crate::cid::draw_repeated(v.cids.local_cids, o.cids.local_cids.ever_spec().len() as int, rand)
+    } else {
+        v_wants_id(o)
+    }
+}
+
 /// The connection is on the same path, and could go to the same ones.
 pub open spec fn paths_stand(a: crate::path::Paths, b: crate::path::Paths) -> bool {
     &&& a.active_spec() == b.active_spec()
