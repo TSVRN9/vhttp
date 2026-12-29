@@ -528,7 +528,8 @@ impl Streams {
             self.conn_recv.lemma_wf();
             lemma_take_room(s0, i as int, ne, k);
         }
-        self.conn_recv.on_consumed(k);
+        let spent = self.conn_counted >= self.conn_recv.limit();
+        self.conn_recv.on_consumed(k, spent);
         let _ = self.entries.em_swap(id, Ghost(i), &mut en);
         if enq {
             proof {
@@ -605,7 +606,8 @@ impl Streams {
             self.conn_recv.lemma_wf();
             lemma_take_room(s0, i as int, ne, k);
         }
-        self.conn_recv.on_consumed(k);
+        let spent = self.conn_counted >= self.conn_recv.limit();
+        self.conn_recv.on_consumed(k, spent);
         let _ = self.entries.em_swap_b(id, Ghost(i), &mut en, Tracked(bud));
         if enq {
             proof {

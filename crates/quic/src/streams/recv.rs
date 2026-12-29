@@ -147,7 +147,8 @@ impl Streams {
                     lemma_recv_ok(s0, i as int, ne, n);
                 }
                 self.conn_counted = self.conn_counted + n;
-                self.conn_recv.on_consumed(dt);
+                let spent = self.conn_counted >= self.conn_recv.limit();
+                self.conn_recv.on_consumed(dt, spent);
                 self.rtr = Ghost(self.rtr@.insert(id, tr));
                 proof {
                     assert(forall|j: u64| #[trigger]
@@ -358,7 +359,8 @@ impl Streams {
                 p.lemma_same_but_td(e1.send->0);
             }
         }
-        self.conn_recv.on_consumed(dt);
+        let spent = self.conn_counted >= self.conn_recv.limit();
+        self.conn_recv.on_consumed(dt, spent);
         if has_recv {
             self.rtr = Ghost(self.rtr@.insert(x, ne.recv->0.trace()));
         }
@@ -1153,7 +1155,8 @@ impl Streams {
                     lemma_recv_ok(s0, i as int, ne, n);
                 }
                 self.conn_counted = self.conn_counted + n;
-                self.conn_recv.on_consumed(dt);
+                let spent = self.conn_counted >= self.conn_recv.limit();
+                self.conn_recv.on_consumed(dt, spent);
                 self.rtr = Ghost(self.rtr@.insert(id, tr));
                 proof {
                     assert(forall|j: u64| #[trigger]
@@ -1258,7 +1261,8 @@ impl Streams {
                 p.lemma_same_but_td(e1.send->0);
             }
         }
-        self.conn_recv.on_consumed(dt);
+        let spent = self.conn_counted >= self.conn_recv.limit();
+        self.conn_recv.on_consumed(dt, spent);
         if has_recv {
             self.rtr = Ghost(self.rtr@.insert(x, ne.recv->0.trace()));
         }

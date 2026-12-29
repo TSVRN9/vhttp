@@ -2013,7 +2013,8 @@ impl RecvStream {
         self.trace = Ghost(self.trace@.push(SpecRecvIn::Take));
         self.pend = self.pend - 1;
         self.unpolled = 0;
-        self.credit.on_consumed(k);
+        let spent = self.high >= self.credit.limit();
+        self.credit.on_consumed(k, spent);
         k
     }
 
