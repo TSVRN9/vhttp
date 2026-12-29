@@ -1722,13 +1722,11 @@ impl Connection {
             crate::api_spec::path_heard::lemma_tr_trans(old(self).paths, s1.paths, self.paths);
             assert forall|q: PathId| crate::conn::chal_same(#[trigger] crate::conn::known_path(old(self).paths, q), crate::conn::known_path(self.paths, q)) by {
                 assert(self.paths.ever(q) == s1.paths.ever(q));
-                assert(self.paths.has(q) == s1.paths.has(q) && s1.paths.has(q) == old(self).paths.has(q));
-                if old(self).paths.has(q) {
+                assert(self.paths.has(q) == s1.paths.has(q));
+                if s1.paths.has(q) {
                     assert(self.paths.path(q) == s1.paths.path(q));
-                    if q != v {
-                        assert(s1.paths.path(q) == old(self).paths.path(q));
-                    }
                 }
+                assert(crate::conn::chal_same(crate::conn::known_path(old(self).paths, q), crate::conn::known_path(s1.paths, q)));
             }
         }
     }
@@ -1754,6 +1752,7 @@ impl Connection {
             crate::api_spec::path_heard::tr_same(old(self).paths, final(self).paths),
             Connection::rs_kept(*old(self), *final(self)),
             chals_same(old(self).paths, final(self).paths),
+            crate::api_spec::path_heard::chals_held(old(self).paths, final(self).paths),
             Connection::ids_kept(*old(self), *final(self)),
             r matches Some(u) ==> final(self).paths.has(u) && final(self).paths.path(u).dcid is Some && usable(final(self).paths.path(u))
                 && crate::api_spec::p10a::fallback_home(final(self).paths, old(self).paths, old(self).peer_cids.entries()) == Some(u),
@@ -1784,6 +1783,11 @@ impl Connection {
                 assert(self.paths.wf()) by { reveal(parts::wf_parts); }
                 self.paths.lemma_wf();
                 self.paths.lemma_fallback();
+                assert forall|q: PathId| crate::conn::chal_same(#[trigger] crate::conn::known_path(s0.paths, q), crate::conn::known_path(self.paths, q)) by {
+                    if q != v && s0.paths.has(q) {
+                        assert(self.paths.path(q) == s0.paths.path(q));
+                    }
+                }
             }
             return Some(v);
         }
