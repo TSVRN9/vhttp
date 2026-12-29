@@ -3,6 +3,8 @@
 //! the last packet of a lost batch, two packets of it far enough apart with no record so flagged between are found (`theorem_judged`).
 #![allow(unused_imports)]
 use vstd::prelude::*;
+#[cfg(verus_keep_ghost)]
+use crate::api::recovery::pc_due;
 
 use super::ld_fence::*;
 use super::ld_rtt::declares;
@@ -356,7 +358,8 @@ pub open spec fn shows(b: SpecRecBatch, q: PathId, c: SpecPathCc, first: Option<
     &&& forall|l: int| y < l <= z ==> !(#[trigger] b.records[l]).acked_before
 }
 
-/// The step that takes the last packet of a lost batch of a space in use declares the persistent congestion that two of them show.
+/// The step that takes the last packet of a lost batch that is judged (`pc_due`: every batch of a space in use) declares the persistent congestion
+/// that two of them show.
 pub proof fn theorem_judged(r: LdRun, v: int, q: PathId, w: SpecRecovery, k: PacketKind, y: int, z: int)
     requires
         ld_ok(r),
@@ -366,7 +369,7 @@ pub proof fn theorem_judged(r: LdRun, v: int, q: PathId, w: SpecRecovery, k: Pac
         r.at(v).v.backlog.len() > 0,
         ({
             let b = r.at(v).v.backlog[0];
-            &&& b.lost && b.space == sp(k) && b.gen == r.at(v).v.space_gen[sp(k)] && b.next + 1 >= b.records.len()
+            &&& b.lost && b.space == sp(k) && pc_due(r.at(v).v, b) && b.next + 1 >= b.records.len()
             &&& shows(b, q, w.cc[q], w.rtt[q].first_sample_time, est_dur(b.est, q, b.mad), y, z)
         }),
     ensures

@@ -15,6 +15,8 @@ use crate::master::*;
 use crate::recs::{flights, flown, recorded, tied, Flown};
 use crate::strip::is_rec;
 use crate::theorem::*;
+#[cfg(verus_keep_ghost)]
+use quic::api::recovery::pc_due;
 use crate::woven::*;
 #[cfg(verus_keep_ghost)]
 use quic::api::recovery::*;
@@ -58,6 +60,11 @@ verus! {
 // =====================================================================================================================
 // Losses with only losses between are of one step
 // =====================================================================================================================
+
+/// The step takes a packet whose batch is judged at its end: one of a space in use, or a lost one that `pc_due` allows.
+pub open spec fn takes_judged(a: LdState, act: LdAct) -> bool {
+    takes_live(a, act) || (takes(a, act).len() > 0 && a.v.backlog[0].lost && pc_due(a.v, a.v.backlog[0]))
+}
 
 /// Step `u` lost packet `pn` of `k`.
 pub open spec fn lost_by_step(r: LdRun, u: int, k: PacketKind, pn: u64) -> bool {
@@ -107,7 +114,7 @@ proof fn lemma_spoken(r: LdRun, i: int, m: Map<PathId, Addr>)
         step_acts(r.at(i), r.steps[i].act, r.steps[i].to, m).len() > 0,
         !(r.steps[i].act is Lost) && !(r.steps[i].act is Evicted),
 {
-    if takes_live(r.at(i), r.steps[i].act) {
+    if takes_judged(r.at(i), r.steps[i].act) {
         lemma_taken_act(r.at(i), r.steps[i].act, r.steps[i].to, m);
     }
 }

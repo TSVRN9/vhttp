@@ -49,7 +49,7 @@ use quic::api_spec::ld_floor::{floors, lemma_floors_on, lemma_newly_at};
 #[cfg(verus_keep_ghost)]
 use quic::api_spec::ld_fold::takes;
 #[cfg(verus_keep_ghost)]
-use quic::api_spec::ld_lots::takes_live;
+use crate::home_lots::takes_judged;
 #[cfg(verus_keep_ghost)]
 use quic::api_spec::ld_path::{homed, lemma_homed_new, lemma_unreset_new, unreset};
 #[cfg(verus_keep_ghost)]
@@ -298,7 +298,7 @@ proof fn lemma_judged_range(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, r
         assert(on_time(r.steps[n].act, t)) by {
             reveal(timed_from);
         }
-        assert(takes_live(r.at(n), r.steps[n].act) ==> p > n) by {
+        assert(takes_judged(r.at(n), r.steps[n].act) ==> p > n) by {
             reveal(unpumped_from);
         }
         assert(ld_ok(r)) by {

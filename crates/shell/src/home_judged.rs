@@ -12,6 +12,7 @@ use crate::home_lasting::*;
 use quic::api_spec::ld_run::{paid, timed_anew};
 use crate::home_lots::*;
 use crate::flags::*;
+use crate::home_lots::takes_judged;
 use crate::home_told::{ack_pkt, heard_ack};
 use crate::home_run::lemma_time_rec;
 use crate::master::*;
@@ -345,7 +346,7 @@ pub proof fn lemma_judged_more(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>
         unreset(r),
         0 <= i <= j <= i + 1,
         j <= r.steps.len(),
-        i < j ==> !takes_live(r.at(i), r.steps[i].act),
+        i < j ==> !takes_judged(r.at(i), r.steps[i].act),
         judged_all(h, cfg, l, a, r, i, x),
         forall|n: int| 0 <= n < ys.len() ==> ((#[trigger] ys[n]) matches Act::Counted { k, .. } ==> given_up(r.at(i), k)),
     ensures
@@ -429,7 +430,7 @@ proof fn lemma_counts_gone(r: LdRun, i: int, m: Map<PathId, Addr>)
     requires
         ld_ok(r),
         0 <= i < r.steps.len(),
-        !takes_live(r.at(i), r.steps[i].act),
+        !takes_judged(r.at(i), r.steps[i].act),
     ensures
         forall|n: int| 0 <= n < step_acts(r.at(i), r.steps[i].act, r.steps[i].to, m).len() ==> ((#[trigger] step_acts(
             r.at(i),
@@ -598,7 +599,7 @@ proof fn lemma_judged_new(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, d: 
         linked(a, r, i),
         lotted(h, a, r, i),
         stamps(h, a, r, i),
-        takes_live(r.at(i), r.steps[i].act),
+        takes_judged(r.at(i), r.steps[i].act),
         d matches Act::Counted { k, pn, .. } && k == space_kind(r.at(i).v.backlog[0].space) && pn == r.at(i).v.backlog[0].records[r.at(i).v.backlog[0].next as int].pn,
         r.at(i + 1).v.rtt[0].first_sample_time == rtt(h, cfg, l, a.push(d), x).first_sample_time,
         judged_in_run(h, cfg, l, a.push(d), to, p, q),
@@ -803,7 +804,7 @@ proof fn lemma_ends_declared(r: LdRun, i: int, y: Pkt, z: Pkt, u: int, v: int)
         homed(r, 0),
         unreset(r),
         0 <= i < r.steps.len(),
-        takes_live(r.at(i), r.steps[i].act),
+        takes_judged(r.at(i), r.steps[i].act),
         r.at(i).v.backlog[0].next + 1 >= r.at(i).v.backlog[0].records.len(),
         shown_in(r.at(i).v.backlog[0], y, z, u, v),
         r.at(i + 1).v.rtt[0].first_sample_time matches Some(f) && f < r.at(i).v.backlog[0].records[u].time,
@@ -822,7 +823,7 @@ proof fn lemma_fated_last(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, r: 
         ld_ok(r) && homed(r, 0) && unreset(r),
         0 <= i < r.steps.len(),
         slot_addr(m, 0) == x,
-        takes_live(r.at(i), r.steps[i].act),
+        takes_judged(r.at(i), r.steps[i].act),
         0 <= n <= (a + step_acts(r.at(i), r.steps[i].act, r.steps[i].to, m)).len(),
         shown_in(r.at(i).v.backlog[0], pkts(h, a)[p], pkts(h, a)[q], u, v),
         r.at(i + 1).v.rtt[0].first_sample_time matches Some(f) && f < r.at(i).v.backlog[0].records[u].time,
@@ -852,7 +853,7 @@ proof fn lemma_fated_kept(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, r: 
         ld_ok(r) && homed(r, 0) && unreset(r),
         0 <= i < r.steps.len(),
         slot_addr(m, 0) == x,
-        takes_live(r.at(i), r.steps[i].act),
+        takes_judged(r.at(i), r.steps[i].act),
         0 <= n <= (a + step_acts(r.at(i), r.steps[i].act, r.steps[i].to, m)).len(),
         shown_in(r.at(i).v.backlog[0], pkts(h, a)[p], pkts(h, a)[q], u, v),
         r.at(i + 1).v.rtt[0].first_sample_time matches Some(f) && f < r.at(i).v.backlog[0].records[u].time,
@@ -886,7 +887,7 @@ proof fn lemma_fated_shown(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, r:
         ld_ok(r) && homed(r, 0) && unreset(r),
         0 <= i < r.steps.len(),
         slot_addr(m, 0) == x,
-        takes_live(r.at(i), r.steps[i].act),
+        takes_judged(r.at(i), r.steps[i].act),
         0 <= n <= (a + step_acts(r.at(i), r.steps[i].act, r.steps[i].to, m)).len(),
         shown_in(r.at(i).v.backlog[0], pkts(h, a)[p], pkts(h, a)[q], u, v),
         r.at(i + 1).v.rtt[0].first_sample_time matches Some(f) && f < r.at(i).v.backlog[0].records[u].time,
@@ -919,7 +920,7 @@ proof fn lemma_fated_taken(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, r:
         judged_all(h, cfg, l, a, r, i, x),
         heard_to(a, r, i),
         slot_addr(m, 0) == x,
-        takes_live(r.at(i), r.steps[i].act),
+        takes_judged(r.at(i), r.steps[i].act),
         ({
             let ys = step_acts(r.at(i), r.steps[i].act, r.steps[i].to, m);
             &&& r.at(i + 1).v.rtt[0].first_sample_time == rtt(h, cfg, l, a.push(ys[0]), x).first_sample_time
@@ -1004,7 +1005,7 @@ pub proof fn lemma_judged_taken(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act
         stamps(h, a, r, i),
         judged_all(h, cfg, l, a, r, i, x),
         slot_addr(m, 0) == x,
-        takes_live(r.at(i), r.steps[i].act),
+        takes_judged(r.at(i), r.steps[i].act),
         level(h, cfg, l, a, x, e, mad),
         ripe_in(r, i, i + 1, e, mad),
         heard_to(a, r, i),
@@ -1074,7 +1075,7 @@ pub proof fn lemma_judged_step(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>
         judged_at(h, cfg, l, a, r, i, x),
         slot_addr(m, 0) == x,
         crate::home_lots::on_time(r.steps[i].act, time_of(h, a)),
-        takes_live(r.at(i), r.steps[i].act) ==> level(h, cfg, l, a, x, e, mad) && ripe_in(r, i, i + 1, e, mad),
+        takes_judged(r.at(i), r.steps[i].act) ==> level(h, cfg, l, a, x, e, mad) && ripe_in(r, i, i + 1, e, mad),
         heard_to(a, r, i),
     ensures
         judged_at(h, cfg, l, a + step_acts(r.at(i), r.steps[i].act, r.steps[i].to, m), r, i + 1, x),
@@ -1087,7 +1088,7 @@ pub proof fn lemma_judged_step(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>
     lemma_linked_step(a, r, i, m);
     lemma_lotted_step(h, a, r, i, m);
     lemma_stamps_step(h, a, r, i, m);
-    if takes_live(r.at(i), r.steps[i].act) {
+    if takes_judged(r.at(i), r.steps[i].act) {
         lemma_judged_taken(h, cfg, l, a, r, i, fs, m, x, e, mad);
     } else {
         lemma_counts_gone(r, i, m);
