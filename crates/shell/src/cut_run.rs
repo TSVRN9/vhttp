@@ -359,6 +359,7 @@ pub proof fn lemma_cut(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units:
     lemma_cut_closes(run, units, n);
     lemma_cut_reads(run, units, n);
     lemma_cut_share(run, units, n);
+    crate::order::lemma_order_cut(run, units, n);
 }
 
 proof fn lemma_cut_drawn(run: Seq<SpecServer>, units: Seq<Unit>, n: int, k: int)

@@ -132,6 +132,10 @@ pub mod ld_fired;
 #[cfg(verus_keep_ghost)]
 pub mod ld_floor;
 #[cfg(verus_keep_ghost)]
+pub mod ld_judged;
+#[cfg(verus_keep_ghost)]
+pub mod ld_lots;
+#[cfg(verus_keep_ghost)]
 pub mod ld_persist;
 #[cfg(verus_keep_ghost)]
 pub mod ld_anew;

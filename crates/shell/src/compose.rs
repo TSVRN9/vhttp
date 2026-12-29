@@ -850,9 +850,12 @@ pub proof fn lemma_run_push(cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Un
         server_ok_run(run.last().hist, cfg, run, units),
         step_ok(run.last(), u, new),
         draws(u) ==> draws_once(run.push(new), units.push(u)),
+        u is Timer ==> crate::order::clean(run, units),
     ensures
         server_ok_run(new.hist, cfg, run.push(new), units.push(u)),
 {
+    assert(run.len() == units.len() + 1);
+    crate::order::lemma_order_push(run, units, u, new);
     lemma_run_push_run(cfg, run, units, u, new);
     lemma_server_ok_t1_t6(new.hist, cfg, run.push(new), units.push(u));
     lemma_run_push_t2(run, new);
@@ -987,12 +990,27 @@ pub proof fn lemma_told_refl(a: SpecServer)
     crate::dropped::lemma_left_kept_same(a, a);
 }
 
+/// `order::lemma_kept_push` at the view the run explains.
+pub proof fn lemma_kept_view(v: SpecServer, run: Seq<SpecServer>, units: Seq<Unit>, u: Unit, new: SpecServer)
+    requires
+        explained(v, run, units),
+        !(u matches Unit::Transmit { slot, now } && crate::order::early(v, slot, now)),
+    ensures
+        crate::order::kept(run, units, run.push(new), units.push(u)),
+{
+    assert(run.len() == units.len() + 1 && run.last() == v) by {
+        reveal(explained);
+    }
+    crate::order::lemma_kept_push(run, units, u, new);
+}
+
 /// `explained` after one step.
 pub proof fn lemma_explained_push(v: SpecServer, run: Seq<SpecServer>, units: Seq<Unit>, u: Unit, new: SpecServer)
     requires
         explained(v, run, units),
         step_ok(v, u, new),
         draws(u) ==> draws_once(run.push(new), units.push(u)),
+        u is Timer ==> crate::order::clean(run, units),
         new.cfg == v.cfg,
     ensures
         explained(new, run.push(new), units.push(u)),
@@ -1098,6 +1116,8 @@ pub proof fn lemma_unit_preserves_observe(v: SpecServer, run: Seq<SpecServer>, u
         none_drew(run, units, run.push(new), units.push(Unit::Observe { e })),
         taken(run.push(new), units.push(Unit::Observe { e }), 3 * v.hist.len() as int),
         told_kept(v, new),
+        e is Clock ==> crate::order::clean(run.push(new), units.push(Unit::Observe { e })),
+        crate::order::kept(run, units, run.push(new), units.push(Unit::Observe { e })),
 {
     reveal(explained);
     lemma_taken_rest(run, units, Unit::Observe { e }, new);
@@ -1106,6 +1126,10 @@ pub proof fn lemma_unit_preserves_observe(v: SpecServer, run: Seq<SpecServer>, u
     lemma_run_observe(v.hist, v.cfg, run, units, e, new);
     reveal(told_kept);
     crate::dropped::lemma_left_kept_same(v, new);
+    lemma_kept_view(v, run, units, Unit::Observe { e }, new);
+    if e is Clock {
+        crate::order::lemma_clean_read(run, units, e, new);
+    }
 }
 
 /// A deferred unit (SCT-R10): nothing moves.
@@ -1118,9 +1142,11 @@ pub proof fn lemma_unit_preserves_deferred(v: SpecServer, run: Seq<SpecServer>, 
         explained(new, run.push(new), units.push(Unit::Deferred { pool })),
         told_kept(v, new),
         new.hist == v.hist,
+        crate::order::kept(run, units, run.push(new), units.push(Unit::Deferred { pool })),
 {
     assert(new.hist.take(v.hist.len() as int) =~= v.hist);
     lemma_explained_push(v, run, units, Unit::Deferred { pool }, new);
+    lemma_kept_view(v, run, units, Unit::Deferred { pool }, new);
 }
 
 /// A datagram dropped for a starved pool (SCT-R10): its receipt recorded, nothing else moves.
@@ -1146,10 +1172,12 @@ pub proof fn lemma_unit_preserves_dropped(
         explained(new, run.push(new), units.push(Unit::Dropped { d, from, now, pool })),
         told_kept(v, new),
         dispatch_hist(v.hist, Ev::Recv { now, from, bytes: d }, new.hist),
+        crate::order::kept(run, units, run.push(new), units.push(Unit::Dropped { d, from, now, pool })),
 {
     assert(new.hist.take(v.hist.len() as int) =~= v.hist);
     assert(new.hist.take(v.hist.len() + 1int) =~= v.hist.push(Ev::Recv { now, from, bytes: d }));
     lemma_explained_push(v, run, units, Unit::Dropped { d, from, now, pool }, new);
+    lemma_kept_view(v, run, units, Unit::Dropped { d, from, now, pool }, new);
 }
 
 /// The datagram unit's history: its `Recv`, then at most one `Sent` (a Version Negotiation answer or a Retry).
@@ -1239,11 +1267,13 @@ pub proof fn lemma_unit_preserves_datagram(
         explained(new, run.push(new), units.push(Unit::Datagram { d, from, now, rnd })),
         told_kept(v, new),
         dispatch_hist(v.hist, Ev::Recv { now, from, bytes: d }, new.hist),
+        crate::order::kept(run, units, run.push(new), units.push(Unit::Datagram { d, from, now, rnd })),
 {
     let u = Unit::Datagram { d, from, now, rnd };
     lemma_dispatch_moves(v, d, from, now, rnd, new);
     assert(unit_ok(v, u, new));
     lemma_explained_push(v, run, units, u, new);
+    lemma_kept_view(v, run, units, u, new);
 }
 
 /// A due timer's slot step (`timeout_step`): the history unchanged.
@@ -1263,10 +1293,12 @@ pub proof fn lemma_unit_preserves_timer(
         crate::dropped::slots_sound(v),
         exists|at: (int, int)| #[trigger] drew_at(v.hist, Unit::Timer { now, rnd }, at),
         draws_once(run.push(new), units.push(Unit::Timer { now, rnd })),
+        crate::order::clean(run, units),
     ensures
         explained(new, run.push(new), units.push(Unit::Timer { now, rnd })),
         told_kept(v, new),
         new.hist == v.hist,
+        crate::order::kept(run, units, run.push(new), units.push(Unit::Timer { now, rnd })),
 {
     let (c, ev) = choose|c: ConnId, ev: Seq<AppEvent>|
         v.timers.contains_key(c) && v.timers[c] <= now && v.slots.contains_key(c) && new.slots.contains_key(c)
@@ -1278,6 +1310,7 @@ pub proof fn lemma_unit_preserves_timer(
     assert(conn_moved(cert_names(v.cfg), v.slots[c].q, new.slots[c].q));
     assert(new.hist.take(v.hist.len() as int) =~= v.hist);
     lemma_explained_push(v, run, units, Unit::Timer { now, rnd }, new);
+    lemma_kept_view(v, run, units, Unit::Timer { now, rnd }, new);
 }
 
 /// One backlog step (`pump_step`): the history unchanged.
@@ -1300,6 +1333,7 @@ pub proof fn lemma_unit_preserves_pump(
         explained(new, run.push(new), units.push(Unit::Pump { now, rnd })),
         told_kept(v, new),
         new.hist == v.hist,
+        crate::order::kept(run, units, run.push(new), units.push(Unit::Pump { now, rnd })),
 {
     let (c, ev, prog) = choose|c: ConnId, ev: Seq<AppEvent>, prog: (nat, nat, nat)|
         v.backlog.contains(c) && v.slots.contains_key(c) && new.slots.contains_key(c) && #[trigger] pump_step(
@@ -1313,6 +1347,7 @@ pub proof fn lemma_unit_preserves_pump(
     assert(conn_moved(cert_names(v.cfg), v.slots[c].q, new.slots[c].q));
     assert(new.hist.take(v.hist.len() as int) =~= v.hist);
     lemma_explained_push(v, run, units, Unit::Pump { now, rnd }, new);
+    lemma_kept_view(v, run, units, Unit::Pump { now, rnd }, new);
 }
 
 /// A stopping server's step on slot `c` (`Unit::Part`): the history unchanged, the client told or its connection ended.
@@ -1335,10 +1370,12 @@ pub proof fn lemma_unit_preserves_part(
         explained(new, run.push(new), units.push(Unit::Part { c, end, now })),
         told_kept(v, new),
         new.hist == v.hist,
+        crate::order::kept(run, units, run.push(new), units.push(Unit::Part { c, end, now })),
 {
     assert(conn_moved(cert_names(v.cfg), v.slots[c].q, new.slots[c].q));
     assert(new.hist.take(v.hist.len() as int) =~= v.hist);
     lemma_explained_push(v, run, units, Unit::Part { c, end, now }, new);
+    lemma_kept_view(v, run, units, Unit::Part { c, end, now }, new);
 }
 
 /// One of the shell's own calls on slot `c` (`Unit::Slot`): the history unchanged; the slot moved by a relation
@@ -1351,12 +1388,14 @@ pub proof fn lemma_unit_preserves_slot(v: SpecServer, run: Seq<SpecServer>, unit
         explained(new, run.push(new), units.push(Unit::Slot { c })),
         told_kept(v, new),
         new.hist == v.hist,
+        crate::order::kept(run, units, run.push(new), units.push(Unit::Slot { c })),
 {
     if new.slots.contains_key(c) {
         assert(conn_moved(cert_names(v.cfg), v.slots[c].q, new.slots[c].q));
     }
     assert(new.hist.take(v.hist.len() as int) =~= v.hist);
     lemma_explained_push(v, run, units, Unit::Slot { c }, new);
+    lemma_kept_view(v, run, units, Unit::Slot { c }, new);
 }
 
 /// `none_drew` over one more unit that draws nothing.
@@ -1407,6 +1446,7 @@ proof fn lemma_tail_push(run: Seq<SpecServer>, units: Seq<Unit>, c: ConnId, v0: 
         w.hist == v.hist,
         told_kept(v0, w),
         none_new(v0, w),
+        crate::order::kept(r0, u0, r0.push(w), u0.push(Unit::Slot { c })),
 {
     lemma_unit_preserves_slot(v, r0, u0, c, w);
     assert(none_new(v, w));
@@ -1435,6 +1475,7 @@ pub proof fn lemma_unit_preserves_tail(run: Seq<SpecServer>, units: Seq<Unit>, c
         vs.last().hist == vs[0].hist,
         told_kept(vs[0], vs.last()),
         none_new(vs[0], vs.last()),
+        crate::order::kept(run, units, r.0, r.1),
     decreases vs.len(),
 {
     hide(unit_step);
@@ -1574,6 +1615,10 @@ proof fn lemma_send_step(
     assert(sent_at(b.hist, a.hist.len() as int, a.slots[slot], now, p2, c2, 0));
     lemma_chain_waiting(old, slot, now, new, chain, paths, i);
     lemma_chain_waiting(old, slot, now, new, chain, paths, i + 1);
+    assert(crate::order::chain_ready(c2, now)) by {
+        reveal(crate::order::chain_ready);
+        assert(c2[1] == c2[2]);
+    }
     assert(sends_chain(a, slot, now, b, c2, p2));
     assert(sent_ok(a, slot, now, b));
     assert(admitted_ok(a, b));
@@ -1636,6 +1681,9 @@ proof fn lemma_send_last(
     let c2 = seq![chain[k], chain[k + 1]];
     let p2 = Seq::<PathId>::empty();
     lemma_chain_waiting(old, slot, now, new, chain, paths, k);
+    assert(crate::order::chain_ready(c2, now)) by {
+        reveal(crate::order::chain_ready);
+    }
     assert(sends_chain(a, slot, now, new, c2, p2));
     assert(sent_ok(a, slot, now, new));
     assert(admitted_ok(a, new));
@@ -1680,6 +1728,7 @@ proof fn lemma_sends_prefix(
         forall|j: int| units.len() <= j < r.1.len() ==> #[trigger] r.1[j] == (Unit::Transmit { slot, now }),
         none_drew(run, units, r.0, r.1),
         told_kept(v, send_view(v, slot, new, chain, i)),
+        !crate::order::early(v, slot, now) ==> crate::order::kept(run, units, r.0, r.1),
     decreases i,
 {
     if i == 0 {
@@ -1698,6 +1747,13 @@ proof fn lemma_sends_prefix(
         lemma_send_step(v, slot, now, new, chain, paths, i - 1);
         let s = send_view(v, slot, new, chain, i);
         lemma_explained_push(send_view(v, slot, new, chain, i - 1), r0, u0, Unit::Transmit { slot, now }, s);
+        if !crate::order::early(v, slot, now) {
+            if now < u64::MAX {
+                assert(chain[0] == v.slots[slot].q);
+                crate::order::lemma_chain_ready(chain, now, i - 1);
+            }
+            lemma_kept_view(send_view(v, slot, new, chain, i - 1), r0, u0, Unit::Transmit { slot, now }, s);
+        }
         lemma_told_trans(v, send_view(v, slot, new, chain, i - 1), s);
         lemma_part_push(send_view(v, slot, new, chain, i - 1), r0, u0, Unit::Transmit { slot, now }, s, None);
         lemma_none_drew_push(send_view(v, slot, new, chain, i - 1), run, units, r0, u0, Unit::Transmit { slot, now }, s);
@@ -1734,6 +1790,7 @@ pub proof fn lemma_unit_preserves_transmit(
         r.1.len() > 1 && swept_at(r.0, r.1, r.1.len() - 2, slot),
         told_kept(v, new),
         all_sent(new.hist, v.hist.len() as int, new.hist.len() as int),
+        !crate::order::early(v, slot, now) ==> crate::order::kept(run, units, r.0, r.1),
 {
     let (r0, u0) = lemma_sends_run(v, run, units, slot, now, mid);
     let s = Unit::Slot { c: slot };
@@ -1774,6 +1831,7 @@ proof fn lemma_sends_run(
         r.1.len() > 0 && spent_at(r.0, r.1, r.1.len() - 1, slot),
         told_kept(v, new),
         all_sent(new.hist, v.hist.len() as int, new.hist.len() as int),
+        !crate::order::early(v, slot, now) ==> crate::order::kept(run, units, r.0, r.1),
 {
     let k = new.hist.len() - v.hist.len();
     let (chain, paths) = choose|chain: Seq<SpecQuicServer>, paths: Seq<PathId>| #[trigger]
@@ -1784,6 +1842,13 @@ proof fn lemma_sends_run(
     lemma_chain_counted(v, slot, now, new, chain, paths, k);
     lemma_send_last(v, slot, now, new, chain, paths);
     lemma_explained_push(send_view(v, slot, new, chain, k), r0, u0, Unit::Transmit { slot, now }, new);
+    if !crate::order::early(v, slot, now) {
+        if now < u64::MAX {
+            assert(chain[0] == v.slots[slot].q);
+            crate::order::lemma_chain_ready(chain, now, k);
+        }
+        lemma_kept_view(send_view(v, slot, new, chain, k), r0, u0, Unit::Transmit { slot, now }, new);
+    }
     lemma_told_trans(v, send_view(v, slot, new, chain, k), new);
     lemma_part_push(send_view(v, slot, new, chain, k), r0, u0, Unit::Transmit { slot, now }, new, None);
     lemma_none_drew_push(send_view(v, slot, new, chain, k), run, units, r0, u0, Unit::Transmit { slot, now }, new);

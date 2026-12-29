@@ -801,6 +801,33 @@ proof fn lemma_laid_next(g: Rx, k: int, d: LdRun, e: LdRun)
     assert(run_acts(g.r, g.addrs, s0, s1) =~= run_acts(g.r, g.addrs, i, j));
 }
 
+/// Steps that lose nothing go by any delay.
+#[verifier::spinoff_prover]
+proof fn lemma_first_delays(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, r: LdRun, m: LdRun, e: LdRun, o: int)
+    requires
+        0 <= o <= m.steps.len(),
+        lossless(m, o),
+        r.grew(m),
+        ld_idle(m, e),
+        forall|v: int| 0 <= v < e.steps.len() ==> (#[trigger] e.steps[v]) == r.steps[v],
+    ensures
+        crate::late::delays_as(h, cfg, l, a, r, o, e.steps.len() as int),
+{
+    lemma_grew_refl(m);
+    lemma_steps_kept(m, m, r);
+    reveal(crate::late::delays_as);
+    assert forall|v: int| o <= v < e.steps.len() implies !((#[trigger] r.steps[v]).act is Lost) && !(r.steps[v].act is Evicted) by {
+        if v < m.steps.len() {
+            reveal(lossless);
+            assert(r.steps[v] == m.steps[v]);
+        } else {
+            reveal(ld_idle);
+            assert(r.steps[v] == e.steps[v]);
+            assert(no_frames(e.steps[v].act));
+        }
+    }
+}
+
 /// The steps before the first entry lose nothing.
 #[verifier::spinoff_prover]
 proof fn lemma_first_timely(g: Rx, e: LdRun)
@@ -841,6 +868,7 @@ proof fn lemma_first_timely(g: Rx, e: LdRun)
         }
     }
     reveal(Rx::begun);
+    lemma_first_delays(g.h, g.cfg, g.l, g.b, g.r, m, e, o);
     lemma_timely(g.h, g.cfg, g.l, g.b, g.r, o, j, flights(g.h, g.b), g.addrs, t);
 }
 

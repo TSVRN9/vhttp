@@ -69,15 +69,15 @@ pub proof fn lemma_cnt_sent(v: SpecRecovery, w: SpecRecovery, k: PacketKind, pn:
 }
 
 /// A batch pushed (an ACK's or a loss's records): they stay counted, in a live batch.
-pub proof fn lemma_cnt_push(v: SpecRecovery, w: SpecRecovery, k: PacketKind, lost: bool, recs: Seq<SpecRecord>)
+pub proof fn lemma_cnt_push(v: SpecRecovery, w: SpecRecovery, k: PacketKind, lost: bool, recs: Seq<SpecRecord>, mad: u64)
     requires
         rec_inv(v),
-        rec_step_push(v, w, k, lost, recs),
+        rec_step_push(v, w, k, lost, recs, mad),
     ensures
         rec_cnt(w) == rec_cnt(v),
         w.records_total == v.records_total,
 {
-    let x = SpecRecBatch { lost, space: sp(k) as nat, gen: v.space_gen[sp(k)], records: recs, next: 0, floor: pc_floor(v, k), est: v.rtt };
+    let x = SpecRecBatch { lost, space: sp(k) as nat, gen: v.space_gen[sp(k)], records: recs, next: 0, floor: lot_floor(v, k, recs), est: v.rtt, mad };
     lemma_sums_push(v.backlog, x, v.space_gen, sp(k) as nat, 0);
     assert(w.backlog == v.backlog.push(x));
 }
@@ -198,13 +198,9 @@ pub proof fn lemma_pump_epochs(v: SpecRecovery, w: SpecRecovery, mad: u64, now: 
         let b = v.backlog[0];
         let r = b.records[b.next as int];
         let live = b.gen == v.space_gen[b.space as int];
-        let mid = if live {
-            pump_account(v, b, r, now)
-        } else {
-            pump_skip(v)
-        };
+        let mid = pump_mid(v, b, r, now);
         assert(w.cc.dom() == mid.cc.dom());
-        if live {
+        if live || b.lost {
             assert(mid.cc.dom() == v.cc.dom().insert(r.path));
             assert(v.cc.dom().contains(r.path));
         }
@@ -212,8 +208,8 @@ pub proof fn lemma_pump_epochs(v: SpecRecovery, w: SpecRecovery, mad: u64, now: 
         if b.next + 1 >= b.records.len() {
             let done = SpecRecovery { backlog: v.backlog.skip(1), ..mid };
             assert(epochs_kept(v, done));
-            if live && b.lost {
-                assert(epochs_kept(done, pc_apply(done, b.records, b.floor, b.est, mad)));
+            if b.lost && pc_due(v, b) {
+                assert(epochs_kept(done, pc_apply(done, b.records, b.floor, b.est, b.mad)));
             }
         }
     }
@@ -883,13 +879,13 @@ proof fn lemma_sent_pieces(r1: RecSpaces, r0: RecSpaces, k: PacketKind, e: (u64,
 
 /// `on_ack_range_b`, `on_lost_b`: the records cut from the store (`cut`, with `kept` left in it) join the backlog as a
 /// batch, the store's other records' frames as they were: every space's pieces are as they were.
-proof fn lemma_cut_pieces(r1: RecSpaces, r0: RecSpaces, k: PacketKind, kept: Seq<SpecRecord>, cut: Seq<SpecRecord>, lost: bool)
+proof fn lemma_cut_pieces(r1: RecSpaces, r0: RecSpaces, k: PacketKind, kept: Seq<SpecRecord>, cut: Seq<SpecRecord>, lost: bool, mad: u64)
     requires
         r1.others_same(r0, k),
         recs_pieces(recs_view(r0.store(k).ents())) == recs_pieces(kept).add(recs_pieces(cut)),
         recs_pieces(recs_view(r1.store(k).ents())) == recs_pieces(kept),
         cut.len() > 0 ==> r1.view().backlog == r0.view().backlog.push(
-            SpecRecBatch { lost, space: sp(k) as nat, gen: r0.view().space_gen[sp(k)], records: cut, next: 0, floor: pc_floor(r0.view(), k), est: r0.view().rtt },
+            SpecRecBatch { lost, space: sp(k) as nat, gen: r0.view().space_gen[sp(k)], records: cut, next: 0, floor: lot_floor(r0.view(), k, cut), est: r0.view().rtt, mad },
         ),
         cut.len() == 0 ==> r1.view().backlog == r0.view().backlog,
         r1.view().space_gen == r0.view().space_gen,
@@ -902,7 +898,7 @@ proof fn lemma_cut_pieces(r1: RecSpaces, r0: RecSpaces, k: PacketKind, kept: Seq
         if sp(k2) == sp(k) {
             assert(k2 == k);
             if cut.len() > 0 {
-                let b = SpecRecBatch { lost, space: sp(k) as nat, gen: r0.view().space_gen[sp(k)], records: cut, next: 0, floor: pc_floor(r0.view(), k), est: r0.view().rtt };
+                let b = SpecRecBatch { lost, space: sp(k) as nat, gen: r0.view().space_gen[sp(k)], records: cut, next: 0, floor: lot_floor(r0.view(), k, cut), est: r0.view().rtt, mad };
                 lemma_bl_pieces_push(r0.view().backlog, r0.view().space_gen, sp(k) as nat, b);
                 assert(left_of(b) =~= cut);
                 assert(bl_live(b, r0.view().space_gen, sp(k) as nat));
@@ -916,7 +912,7 @@ proof fn lemma_cut_pieces(r1: RecSpaces, r0: RecSpaces, k: PacketKind, kept: Seq
         } else {
             assert(r1.store(k2) == r0.store(k2));
             if cut.len() > 0 {
-                let b = SpecRecBatch { lost, space: sp(k) as nat, gen: r0.view().space_gen[sp(k)], records: cut, next: 0, floor: pc_floor(r0.view(), k), est: r0.view().rtt };
+                let b = SpecRecBatch { lost, space: sp(k) as nat, gen: r0.view().space_gen[sp(k)], records: cut, next: 0, floor: lot_floor(r0.view(), k, cut), est: r0.view().rtt, mad };
                 lemma_bl_pieces_push(r0.view().backlog, r0.view().space_gen, sp(k2) as nat, b);
                 assert(!bl_live(b, r0.view().space_gen, sp(k2) as nat));
                 assert(r1.pieces(k2) =~= r0.pieces(k2));
@@ -941,8 +937,8 @@ proof fn lemma_pump_dom(v: SpecRecovery, w: SpecRecovery, mad: u64, now: u64)
         let r = b.records[b.next as int];
         assert(v.cc.contains_key(r.path));
         let live = b.gen == v.space_gen[b.space as int];
-        if live {
-            let mid = pump_account(v, b, r, now);
+        if live || b.lost {
+            let mid = pump_mid(v, b, r, now);
             assert(mid.cc.dom() =~= v.cc.dom());
         }
     }
@@ -1064,7 +1060,7 @@ fn range_w(
                     old(st).ents().subrange(j, old(st).ents().len() as int),
                 )
                 &&& if i < j {
-                    rec_step_push(old(rec).v(), final(rec).v(), k, false, recs_view(old(st).ents().subrange(i, j)))
+                    rec_step_push(old(rec).v(), final(rec).v(), k, false, recs_view(old(st).ents().subrange(i, j)), 0)
                 } else {
                     final(rec).v() == old(rec).v()
                 }
@@ -1097,7 +1093,7 @@ fn range_w(
             lemma_seq_node(m);
             lemma_recs_match(e0.subrange(i, j));
         }
-        rec.push_batch(k, false, m, Ghost(recs_view(e0.subrange(i, j))), Tracked(bud));
+        rec.push_batch(k, false, m, 0, Ghost(recs_view(e0.subrange(i, j))), Tracked(bud));
     } else {
         proof {
             assert(e0.subrange(i, j) =~= Seq::<(u64, SentRecord)>::empty());
@@ -1152,7 +1148,7 @@ proof fn lemma_range_link(v: SpecRecovery, w: SpecRecovery, k: PacketKind, e0: S
         backlog_by(v, clock),
         0 <= i <= j <= e0.len(),
         forall|x: int| 0 <= x < recs_view(e0.subrange(i, j)).len() ==> (#[trigger] recs_view(e0.subrange(i, j))[x]).time <= clock,
-        i < j ==> rec_step_push(v, w, k, false, recs_view(e0.subrange(i, j))),
+        i < j ==> rec_step_push(v, w, k, false, recs_view(e0.subrange(i, j)), 0),
         i == j ==> w == v,
     ensures
         store_link(w, k, recs_view(e0.subrange(0, i) + mark_first(e0.subrange(j, e0.len() as int)))),
@@ -1168,7 +1164,7 @@ proof fn lemma_range_link(v: SpecRecovery, w: SpecRecovery, k: PacketKind, e0: S
     lemma_recs_view_app(ea, mark_first(ec));
     lemma_mark_same(ec);
     if i < j {
-        lemma_push_link(v, w, k, false, recs_view(ea), recs_view(em), recs_view(ec), recs_view(mark_first(ec)));
+        lemma_push_link(v, w, k, false, recs_view(ea), recs_view(em), recs_view(ec), recs_view(mark_first(ec)), 0);
     } else {
         assert(em =~= Seq::<(u64, SentRecord)>::empty());
         assert(recs_view(ea) + recs_view(em) =~= recs_view(ea));
@@ -1209,6 +1205,7 @@ fn lost_w(
     k: PacketKind,
     now: u64,
     delay: u64,
+    mad: u64,
     Ghost(clock): Ghost<u64>,
     Tracked(bud): Tracked<&mut Budget>,
 )
@@ -1232,7 +1229,7 @@ fn lost_w(
                 &&& #[trigger] lost_cut(old(st).ents(), old(st).largest_acked_spec()->0, now, delay, n)
                 &&& final(st).ents() == old(st).ents().skip(n)
                 &&& if n > 0 {
-                    rec_step_push(old(rec).v(), final(rec).v(), k, true, recs_view(old(st).ents().take(n)))
+                    rec_step_push(old(rec).v(), final(rec).v(), k, true, recs_view(old(st).ents().take(n)), mad)
                 } else {
                     final(rec).v() == old(rec).v()
                 }
@@ -1271,14 +1268,14 @@ fn lost_w(
             lemma_push_req(v, k, Seq::<SpecRecord>::empty(), recs_view(em), recs_view(ec));
             lemma_recs_match(em);
         }
-        rec.push_batch(k, true, lost, Ghost(recs_view(em)), Tracked(bud));
+        rec.push_batch(k, true, lost, mad, Ghost(recs_view(em)), Tracked(bud));
         proof {
             let w = rec.v();
             assert forall|x: int| 0 <= x < recs_view(em).len() implies (#[trigger] recs_view(em)[x]).time <= clock by {
                 assert(recs_view(em)[x] == recs_view(e0)[x]);
             }
             lemma_same_refl(recs_view(ec));
-            lemma_push_link(v, w, k, true, Seq::<SpecRecord>::empty(), recs_view(em), recs_view(ec), recs_view(ec));
+            lemma_push_link(v, w, k, true, Seq::<SpecRecord>::empty(), recs_view(em), recs_view(ec), recs_view(ec), mad);
         }
     } else {
         proof {
@@ -1288,15 +1285,16 @@ fn lost_w(
     }
 }
 
-/// QC6CUT6-R2: space `k`'s oldest record in flight evicted to the backlog as a lost batch of one (a full table frees
-/// a slot for an owed probe: ngtcp2's bounded table and `reclaim_on_pto`).
-fn evict_w(rec: &mut Recovery, st: &mut SentStore, k: PacketKind, Ghost(clock): Ghost<u64>, Tracked(bud): Tracked<&mut Budget>)
+/// QC6CUT6-R2: space `k`'s oldest records in flight evicted to the backlog as one lost batch, `n` of them (a full table
+/// frees slots for an owed probe: ngtcp2's bounded table and `reclaim_on_pto`).
+fn evict_w(rec: &mut Recovery, st: &mut SentStore, k: PacketKind, three: bool, mad: u64, Ghost(clock): Ghost<u64>, Tracked(bud): Tracked<&mut Budget>)
     requires
         old(rec).wf_r(),
         space_ok(old(rec).v(), *old(st), k, clock),
         backlog_by(old(rec).v(), clock),
         old(st).ents().len() > 0,
-        old(bud).n() >= c_st_pop() + x_rec(0),
+        three ==> old(st).ents().len() >= 3,
+        old(bud).n() >= c_st_three() + x_rec(0),
     ensures
         final(rec).wf_r(),
         space_ok(final(rec).v(), *final(st), k, clock),
@@ -1306,10 +1304,10 @@ fn evict_w(rec: &mut Recovery, st: &mut SentStore, k: PacketKind, Ghost(clock): 
         final(st).issued() == old(st).issued(),
         final(st).largest_acked_spec() == old(st).largest_acked_spec(),
         final(st).mark_next_spec() == old(st).mark_next_spec(),
-        final(st).ents() == old(st).ents().skip(1),
-        rec_step_push(old(rec).v(), final(rec).v(), k, true, recs_view(old(st).ents().take(1))),
-        old(bud).n() - final(bud).n() <= c_st_pop() + x_rec(0),
-        final(bud).asked() <= old(bud).asked() + node_bytes::<SentRecord>(),
+        final(st).ents() == old(st).ents().skip(if three { 3int } else { 1int }),
+        rec_step_push(old(rec).v(), final(rec).v(), k, true, recs_view(old(st).ents().take(if three { 3int } else { 1int })), mad),
+        old(bud).n() - final(bud).n() <= c_st_three() + x_rec(0),
+        final(bud).asked() <= old(bud).asked() + 3 * node_bytes::<SentRecord>(),
 {
     let ghost v = rec.v();
     let ghost e0 = st.ents();
@@ -1317,9 +1315,17 @@ fn evict_w(rec: &mut Recovery, st: &mut SentStore, k: PacketKind, Ghost(clock): 
         rec.lemma_wf_r();
         lemma_times_by(*st, clock);
     }
-    let lost = st.pop_front_b(Tracked(bud));
-    let ghost em = e0.take(1);
-    let ghost ec = e0.skip(1);
+    proof {
+        crate::sent_store::lemma_st_costs();
+    }
+    let ghost n = if three { 3int } else { 1int };
+    let lost = if three {
+        st.pop_three_b(Tracked(bud))
+    } else {
+        st.pop_front_b(Tracked(bud))
+    };
+    let ghost em = e0.take(n);
+    let ghost ec = e0.skip(n);
     proof {
         assert(e0 =~= em + ec);
         assert(Seq::<(u64, SentRecord)>::empty() + em + ec =~= e0);
@@ -1328,19 +1334,19 @@ fn evict_w(rec: &mut Recovery, st: &mut SentStore, k: PacketKind, Ghost(clock): 
         assert(Seq::<SpecRecord>::empty() + recs_view(em) + recs_view(ec) =~= recs_view(e0));
         assert(Seq::<SpecRecord>::empty() + recs_view(ec) =~= recs_view(ec));
         st.lemma_wf();
-        assert(seq(lost).len() == 1);
+        assert(seq(lost).len() == n);
         lemma_seq_node(lost);
         lemma_push_req(v, k, Seq::<SpecRecord>::empty(), recs_view(em), recs_view(ec));
         lemma_recs_match(em);
     }
-    rec.push_batch(k, true, lost, Ghost(recs_view(em)), Tracked(bud));
+    rec.push_batch(k, true, lost, mad, Ghost(recs_view(em)), Tracked(bud));
     proof {
         let w = rec.v();
         assert forall|x: int| 0 <= x < recs_view(em).len() implies (#[trigger] recs_view(em)[x]).time <= clock by {
             assert(recs_view(em)[x] == recs_view(e0)[x]);
         }
         lemma_same_refl(recs_view(ec));
-        lemma_push_link(v, w, k, true, Seq::<SpecRecord>::empty(), recs_view(em), recs_view(ec), recs_view(ec));
+        lemma_push_link(v, w, k, true, Seq::<SpecRecord>::empty(), recs_view(em), recs_view(ec), recs_view(ec), mad);
     }
 }
 
@@ -1567,6 +1573,16 @@ impl RecSpaces {
         self.rec.has_backlog_core()
     }
 
+    /// Space `k`'s loss time, on no budget.
+    pub fn loss_time_core(&self, k: PacketKind) -> (r: Option<u64>)
+        requires
+            self.wf(),
+        ensures
+            r == self.view().loss_time[sp(k)],
+    {
+        self.rec.loss_time_core(k)
+    }
+
     /// How many batches of packets acknowledged or lost wait for the pump, on no budget.
     pub fn batches_core(&self) -> (r: usize)
         requires
@@ -1720,12 +1736,12 @@ impl RecSpaces {
             self.ld@ == o.ld@.then(LdAct::Acked { k, lo, hi, i, j }, self.ld_state()),
             self.others_same(o, k),
             self.clock() == o.clock(),
-            hi < o.store(k).next_pn_spec(),
+            lo <= hi < o.store(k).next_pn_spec(),
             o.store(k).largest_acked_spec() matches Some(l) && hi <= l < o.store(k).next_pn_spec(),
             range_cut(o.store(k).ents(), lo, hi, i, j),
             self.store(k).ents() == o.store(k).ents().subrange(0, i) + mark_first(o.store(k).ents().subrange(j, o.store(k).ents().len() as int)),
             if i < j {
-                rec_step_push(o.view(), self.view(), k, false, recs_view(o.store(k).ents().subrange(i, j)))
+                rec_step_push(o.view(), self.view(), k, false, recs_view(o.store(k).ents().subrange(i, j)), 0)
             } else {
                 self.view() == o.view()
             },
@@ -1747,7 +1763,7 @@ impl RecSpaces {
 
     /// The first `n` packets left the store lost: declared so (`Lost`), or given up (`Evicted`).
     #[verifier::spinoff_prover]
-    proof fn lemma_did_lost(&self, o: RecSpaces, k: PacketKind, act: LdAct, n: int)
+    proof fn lemma_did_lost(&self, o: RecSpaces, k: PacketKind, act: LdAct, n: int, mad: u64)
         requires
             o.wf_ld(),
             self.wf_core(),
@@ -1756,19 +1772,20 @@ impl RecSpaces {
             self.others_same(o, k),
             self.clock() == o.clock(),
             0 <= n <= o.store(k).ents().len(),
+            ready(o.ld@.steps, act),
             match act {
-                LdAct::Lost { k: k2, now, q, n: n2 } => {
-                    &&& k2 == k && n2 == n
+                LdAct::Lost { k: k2, now, q, n: n2, mad: m } => {
+                    &&& k2 == k && n2 == n && m == mad
                     &&& o.store(k).largest_acked_spec() is Some
                     &&& o.view().rtt.contains_key(q)
                     &&& lost_cut(o.store(k).ents(), o.store(k).largest_acked_spec()->0, now, loss_delay_spec(o.view().rtt[q]), n)
                 },
-                LdAct::Evicted { k: k2 } => k2 == k && n == 1 && probe_owed(o.view()) && o.view().records_total + 3 > MAX_RECORDS,
+                LdAct::Evicted { k: k2, mad: m } => k2 == k && m == mad && n == evict_n(o.ld_state(), k) && !rec_has_backlog(o.view()) && probe_owed(o.view()) && o.view().records_total + 3 > MAX_RECORDS,
                 _ => false,
             },
             self.store(k).ents() == o.store(k).ents().skip(n),
             if n > 0 {
-                rec_step_push(o.view(), self.view(), k, true, recs_view(o.store(k).ents().take(n)))
+                rec_step_push(o.view(), self.view(), k, true, recs_view(o.store(k).ents().take(n)), mad)
             } else {
                 self.view() == o.view()
             },
@@ -1821,19 +1838,20 @@ impl RecSpaces {
     }
 
     /// `lemma_did_lost` for a loss pass by path `q`'s time threshold.
-    proof fn lemma_did_pass(&self, o: RecSpaces, k: PacketKind, now: u64, q: PathId, n: int)
+    proof fn lemma_did_pass(&self, o: RecSpaces, k: PacketKind, now: u64, q: PathId, n: int, mad: u64)
         requires
             o.wf(),
             self.wf_core(),
-            self.ld@ == o.ld@.then(LdAct::Lost { k, now, q, n }, self.ld_state()),
+            self.ld@ == o.ld@.then(LdAct::Lost { k, now, q, n, mad }, self.ld_state()),
             self.others_same(o, k),
             self.clock() == o.clock(),
+            newly(o.ld().steps, k) || (o.view().loss_time[sp(k)] matches Some(x) && x <= now && x < u64::MAX),
             o.store(k).largest_acked_spec() is Some,
             o.view().rtt.contains_key(q),
             lost_cut(o.store(k).ents(), o.store(k).largest_acked_spec()->0, now, loss_delay_spec(o.view().rtt[q]), n),
             self.store(k).ents() == o.store(k).ents().skip(n),
             if n > 0 {
-                rec_step_push(o.view(), self.view(), k, true, recs_view(o.store(k).ents().take(n)))
+                rec_step_push(o.view(), self.view(), k, true, recs_view(o.store(k).ents().take(n)), mad)
             } else {
                 self.view() == o.view()
             },
@@ -1842,10 +1860,11 @@ impl RecSpaces {
             self.store(k).mark_next_spec() == o.store(k).mark_next_spec(),
         ensures
             self.wf_ld(),
-            self.ld_did(o, LdAct::Lost { k, now, q, n }),
+            self.ld_did(o, LdAct::Lost { k, now, q, n, mad }),
     {
         o.lemma_wf();
-        self.lemma_did_lost(o, k, LdAct::Lost { k, now, q, n }, n);
+        o.lemma_loss_due(k, now);
+        self.lemma_did_lost(o, k, LdAct::Lost { k, now, q, n, mad }, n, mad);
     }
 
     #[verifier::spinoff_prover]
@@ -1859,6 +1878,7 @@ impl RecSpaces {
             self.st_h == o.st_h,
             self.st_1 == o.st_1,
             self.clock == o.clock,
+            ready(o.ld@.steps, LdAct::LossTime { k, q }),
             o.view().rtt.contains_key(q),
             rec_step_loss_time(o.view(), self.view(), k, loss_time_of(o.store(k), loss_delay_spec(o.view().rtt[q]))),
         ensures
@@ -1916,7 +1936,8 @@ impl RecSpaces {
             #[trigger] self.ld_did(o, act),
         ensures
             forall|mad: u64| send_act(act, mad) ==> #[trigger] ld_sent(o.ld(), self.ld(), mad),
-            forall|mad: u64| room_act(act, mad) && (makes_room(act) ==> crowded(o.ld().now_state())) ==> #[trigger] ld_room(o.ld(), self.ld(), mad),
+            forall|mad: u64| room_act(act, mad) && (makes_room(act) ==> scarce(act, o.ld().now_state())) ==> #[trigger] ld_making(o.ld(), self.ld(), mad),
+            forall|mad: u64| room_act(act, mad) && !(act is Evicted) && (makes_room(act) ==> scarce(act, o.ld().now_state())) ==> #[trigger] ld_room(o.ld(), self.ld(), mad),
             dry_act(act) ==> ld_dry(o.ld(), self.ld()),
             crate::api_spec::ld_run::mute_act(act) ==> crate::api_spec::ld_run::ld_unloaded(o.ld(), self.ld()),
             quiet_act(act) ==> ld_quiet(o.ld(), self.ld()),
@@ -1939,6 +1960,35 @@ impl RecSpaces {
         self.store(k).lemma_wf();
     }
 
+    /// A loss time in the state is in the history's last step.
+    pub proof fn lemma_loss_due(&self, k: PacketKind, now: u64)
+        requires
+            self.wf(),
+        ensures
+            self.view().loss_time[sp(k)] is Some ==> self.ld().steps.len() > 0 && self.ld().steps.last().to == self.ld().now_state(),
+            self.ld().now_state().v == self.view(),
+    {
+        self.lemma_wf();
+        self.lemma_ld_state();
+    }
+
+    /// The loss time set anew puts the old one off.
+    pub proof fn lemma_put_off(&self, k: PacketKind, q: PathId)
+        requires
+            self.wf(),
+            self.view().rtt.contains_key(q),
+            self.view().loss_time[sp(k)] matches Some(was) && (loss_time_of(self.store(k), loss_delay_spec(self.view().rtt[q])) matches Some(x)
+                ==> was <= x),
+        ensures
+            ready(self.ld().steps, LdAct::LossTime { k, q }),
+    {
+        self.lemma_loss_due(k, 0);
+        self.lemma_wf();
+        self.lemma_ld_state();
+        lemma_view_pns(self.store(k));
+        assert(self.store(k).ents() == self.store(k).ents());
+    }
+
     /// `act` alone led here.
     pub proof fn lemma_did_one(&self, o: RecSpaces, act: LdAct)
         requires
@@ -1956,12 +2006,28 @@ impl RecSpaces {
         requires
             self.ld_did(o, act),
             ld_by(a, o.ld(), c),
+            !(act is Lost),
             caused(c, act),
         ensures
             ld_by(a, self.ld(), c),
     {
         reveal(RecSpaces::ld_did);
         lemma_by_then(a, o.ld(), act, self.ld_state(), c);
+    }
+
+    /// A loss pass, then its space's loss time: two steps of `c`.
+    pub proof fn lemma_did_passed(&self, m: RecSpaces, o: RecSpaces, act: LdAct, act2: LdAct, c: LdCause)
+        requires
+            m.ld_did(o, act),
+            self.ld_did(m, act2),
+            act matches LdAct::Lost { k, q, .. } && act2 == (LdAct::LossTime { k, q }),
+            caused(c, act),
+            caused(c, act2),
+        ensures
+            ld_by(o.ld(), self.ld(), c),
+    {
+        reveal(RecSpaces::ld_did);
+        crate::api_spec::ld_run::lemma_by_pass(o.ld(), act, m.ld_state(), act2, self.ld_state(), c);
     }
 
     /// The run's state, by space.
@@ -2483,7 +2549,7 @@ impl RecSpaces {
                         old(self).store(k).ents().subrange(j, old(self).store(k).ents().len() as int),
                     )
                     &&& if i < j {
-                        rec_step_push(old(self).view(), final(self).view(), k, false, recs_view(old(self).store(k).ents().subrange(i, j)))
+                        rec_step_push(old(self).view(), final(self).view(), k, false, recs_view(old(self).store(k).ents().subrange(i, j)), 0)
                     } else {
                         final(self).view() == old(self).view()
                     }
@@ -2511,7 +2577,7 @@ impl RecSpaces {
                         o.store(k).ents().subrange(j, o.store(k).ents().len() as int),
                     )
                     &&& if i < j {
-                        rec_step_push(o.view(), self.view(), k, false, recs_view(o.store(k).ents().subrange(i, j)))
+                        rec_step_push(o.view(), self.view(), k, false, recs_view(o.store(k).ents().subrange(i, j)), 0)
                     } else {
                         self.view() == o.view()
                     }
@@ -2519,12 +2585,12 @@ impl RecSpaces {
         proof {
             o.lemma_wf();
             if i < j {
-                lemma_cnt_push(o.view(), self.view(), k, false, recs_view(o.store(k).ents().subrange(i, j)));
+                lemma_cnt_push(o.view(), self.view(), k, false, recs_view(o.store(k).ents().subrange(i, j)), 0);
             }
             self.lemma_after(o, k, c, c);
             lemma_range_pieces(o.store(k).ents(), i, j);
             if i < j {
-                lemma_weight_push(o.view(), self.view(), k, false, recs_view(o.store(k).ents().subrange(i, j)));
+                lemma_weight_push(o.view(), self.view(), k, false, recs_view(o.store(k).ents().subrange(i, j)), 0);
             }
             let cut = recs_view(o.store(k).ents().subrange(i, j));
             lemma_cut_pieces(
@@ -2534,6 +2600,7 @@ impl RecSpaces {
                 recs_view(self.store(k).ents()),
                 cut,
                 false,
+                0,
             );
         }
         let ghost p = *self;
@@ -2550,13 +2617,15 @@ impl RecSpaces {
     //# conditions:
     /// D6: the loss pass of space `k` at `now` with time threshold `delay` (its largest acknowledged known): the lost
     /// prefix moves to the backlog as one batch in O(log n), declared lost when `pump_b` reaches it (D18).
-    pub fn on_lost_b(&mut self, k: PacketKind, now: u64, delay: u64, Ghost(q): Ghost<PathId>, Tracked(bud): Tracked<&mut Budget>)
+    pub fn on_lost_b(&mut self, k: PacketKind, now: u64, delay: u64, mad: u64, Ghost(q): Ghost<PathId>, Tracked(bud): Tracked<&mut Budget>)
         requires
             old(self).wf(),
             old(self).store(k).largest_acked_spec() is Some,
             // The time threshold is a path's (§6.1.2).
             old(self).view().rtt.contains_key(q),
             delay == loss_delay_spec(old(self).view().rtt[q]),
+            // A loss pass has a cause: an ACK's news, or the space's loss time reached (A.7, A.9).
+            newly(old(self).ld().steps, k) || (old(self).view().loss_time[sp(k)] matches Some(x) && x <= now && x < u64::MAX),
             old(bud).n() >= c_st_lost() + x_rec(0),
         ensures
             rec_weight(final(self).view()) <= rec_weight(old(self).view()),
@@ -2571,10 +2640,10 @@ impl RecSpaces {
             exists|n: int|
                 {
                     &&& #[trigger] lost_cut(old(self).store(k).ents(), old(self).store(k).largest_acked_spec()->0, now, delay, n)
-                    &&& final(self).ld_did(*old(self), LdAct::Lost { k, now, q, n })
+                    &&& final(self).ld_did(*old(self), LdAct::Lost { k, now, q, n, mad })
                     &&& final(self).store(k).ents() == old(self).store(k).ents().skip(n)
                     &&& if n > 0 {
-                        rec_step_push(old(self).view(), final(self).view(), k, true, recs_view(old(self).store(k).ents().take(n)))
+                        rec_step_push(old(self).view(), final(self).view(), k, true, recs_view(old(self).store(k).ents().take(n)), mad)
                     } else {
                         final(self).view() == old(self).view()
                     }
@@ -2589,16 +2658,16 @@ impl RecSpaces {
             self.lemma_wf();
         }
         match k {
-            PacketKind::Initial => lost_w(&mut self.rec, &mut self.st_i, k, now, delay, Ghost(c), Tracked(bud)),
-            PacketKind::Handshake => lost_w(&mut self.rec, &mut self.st_h, k, now, delay, Ghost(c), Tracked(bud)),
-            PacketKind::OneRtt => lost_w(&mut self.rec, &mut self.st_1, k, now, delay, Ghost(c), Tracked(bud)),
+            PacketKind::Initial => lost_w(&mut self.rec, &mut self.st_i, k, now, delay, mad, Ghost(c), Tracked(bud)),
+            PacketKind::Handshake => lost_w(&mut self.rec, &mut self.st_h, k, now, delay, mad, Ghost(c), Tracked(bud)),
+            PacketKind::OneRtt => lost_w(&mut self.rec, &mut self.st_1, k, now, delay, mad, Ghost(c), Tracked(bud)),
         }
         let ghost n = choose|n: int|
                 {
                     &&& #[trigger] lost_cut(o.store(k).ents(), o.store(k).largest_acked_spec()->0, now, delay, n)
                     &&& self.store(k).ents() == o.store(k).ents().skip(n)
                     &&& if n > 0 {
-                        rec_step_push(o.view(), self.view(), k, true, recs_view(o.store(k).ents().take(n)))
+                        rec_step_push(o.view(), self.view(), k, true, recs_view(o.store(k).ents().take(n)), mad)
                     } else {
                         self.view() == o.view()
                     }
@@ -2607,36 +2676,39 @@ impl RecSpaces {
             assert(0 <= n <= o.store(k).ents().len());
             o.lemma_wf();
             if n > 0 {
-                lemma_cnt_push(o.view(), self.view(), k, true, recs_view(o.store(k).ents().take(n)));
+                lemma_cnt_push(o.view(), self.view(), k, true, recs_view(o.store(k).ents().take(n)), mad);
             }
             self.lemma_after(o, k, c, c);
             lemma_lost_pieces(o.store(k).ents(), n);
             if n > 0 {
-                lemma_weight_push(o.view(), self.view(), k, true, recs_view(o.store(k).ents().take(n)));
+                lemma_weight_push(o.view(), self.view(), k, true, recs_view(o.store(k).ents().take(n)), mad);
             }
-            lemma_cut_pieces(*self, o, k, recs_view(self.store(k).ents()), recs_view(o.store(k).ents().take(n)), true);
+            lemma_cut_pieces(*self, o, k, recs_view(self.store(k).ents()), recs_view(o.store(k).ents().take(n)), true, mad);
         }
         let ghost p = *self;
-        self.ld = Ghost(self.ld@.then(LdAct::Lost { k, now, q, n }, self.ld_state()));
+        self.ld = Ghost(self.ld@.then(LdAct::Lost { k, now, q, n, mad }, self.ld_state()));
         proof {
             self.lemma_ld_frame(p);
-            self.lemma_did_pass(o, k, now, q, n);
+            self.lemma_did_pass(o, k, now, q, n, mad);
         }
     }
 
-    /// QC6CUT6-R2: space `k`'s oldest record evicted to the backlog as a lost batch of one (`evict_w`), in O(log n):
-    /// a full table's way to free a slot for an owed probe, `pump_b` declaring it lost.
-    pub fn evict_b(&mut self, k: PacketKind, Tracked(bud): Tracked<&mut Budget>)
+    /// QC6CUT6-R2: space `k`'s oldest records evicted to the backlog as one lost batch (`evict_w`), in O(log n): a full
+    /// table's way to free slots for an owed probe, `pump_b` declaring them lost. Three where an ACK frame of `k` came,
+    /// so that one poll gives up once and the packets are one lot, else one (`evict_n`): RFC 9002 §6.1 calls no packet of
+    /// an unacknowledged space lost by time.
+    pub fn evict_b(&mut self, k: PacketKind, mad: u64, Tracked(bud): Tracked<&mut Budget>)
         requires
             old(self).wf(),
-            old(self).store(k).ents().len() > 0,
+            old(self).store(k).ents().len() >= 3,
+            !rec_has_backlog(old(self).view()),
             probe_owed(old(self).view()),
             old(self).view().records_total + 3 > MAX_RECORDS,
-            old(bud).n() >= c_st_pop() + x_rec(0),
+            old(bud).n() >= c_st_three() + x_rec(0),
         ensures
             rec_weight(final(self).view()) <= rec_weight(old(self).view()),
             final(self).wf(),
-            final(self).ld_did(*old(self), LdAct::Evicted { k }),
+            final(self).ld_did(*old(self), LdAct::Evicted { k, mad }),
             epochs_kept(old(self).view(), final(self).view()),
             final(self).clock() == old(self).clock(),
             final(self).others_same(*old(self), k),
@@ -2644,39 +2716,49 @@ impl RecSpaces {
             final(self).store(k).issued() == old(self).store(k).issued(),
             final(self).store(k).largest_acked_spec() == old(self).store(k).largest_acked_spec(),
             final(self).store(k).mark_next_spec() == old(self).store(k).mark_next_spec(),
-            final(self).store(k).ents() == old(self).store(k).ents().skip(1),
-            rec_step_push(old(self).view(), final(self).view(), k, true, recs_view(old(self).store(k).ents().take(1))),
+            final(self).store(k).ents() == old(self).store(k).ents().skip(evict_n(old(self).ld_state(), k)),
+            rec_step_push(old(self).view(), final(self).view(), k, true, recs_view(old(self).store(k).ents().take(evict_n(old(self).ld_state(), k))), mad),
             rec_has_backlog(final(self).view()),
             final(self).view().records_total == old(self).view().records_total,
             forall|k2: PacketKind| #[trigger] final(self).pieces(k2) == old(self).pieces(k2),
-            old(bud).n() - final(bud).n() <= c_st_pop() + x_rec(0),
-            final(bud).asked() <= old(bud).asked() + node_bytes::<SentRecord>(),
+            old(bud).n() - final(bud).n() <= c_st_three() + x_rec(0),
+            final(bud).asked() <= old(bud).asked() + 3 * node_bytes::<SentRecord>(),
     {
         let ghost o = *self;
         let ghost c = self.clock;
         proof {
             self.lemma_wf();
         }
+        let three = match k {
+            PacketKind::Initial => self.st_i.largest_acked().is_some(),
+            PacketKind::Handshake => self.st_h.largest_acked().is_some(),
+            PacketKind::OneRtt => self.st_1.largest_acked().is_some(),
+        };
+        let ghost n = evict_n(self.ld_state(), k);
+        proof {
+            assert(self.ld_state().la[sp(k)] == self.store(k).largest_acked_spec());
+            assert(n == if three { 3int } else { 1int });
+        }
         match k {
-            PacketKind::Initial => evict_w(&mut self.rec, &mut self.st_i, k, Ghost(c), Tracked(bud)),
-            PacketKind::Handshake => evict_w(&mut self.rec, &mut self.st_h, k, Ghost(c), Tracked(bud)),
-            PacketKind::OneRtt => evict_w(&mut self.rec, &mut self.st_1, k, Ghost(c), Tracked(bud)),
+            PacketKind::Initial => evict_w(&mut self.rec, &mut self.st_i, k, three, mad, Ghost(c), Tracked(bud)),
+            PacketKind::Handshake => evict_w(&mut self.rec, &mut self.st_h, k, three, mad, Ghost(c), Tracked(bud)),
+            PacketKind::OneRtt => evict_w(&mut self.rec, &mut self.st_1, k, three, mad, Ghost(c), Tracked(bud)),
         }
         proof {
-            let one = recs_view(o.store(k).ents().take(1));
+            let one = recs_view(o.store(k).ents().take(n));
             o.lemma_wf();
-            lemma_cnt_push(o.view(), self.view(), k, true, one);
+            lemma_cnt_push(o.view(), self.view(), k, true, one, mad);
             self.lemma_after(o, k, c, c);
-            lemma_lost_pieces(o.store(k).ents(), 1);
-            lemma_weight_push(o.view(), self.view(), k, true, one);
-            lemma_cut_pieces(*self, o, k, recs_view(self.store(k).ents()), one, true);
+            lemma_lost_pieces(o.store(k).ents(), n);
+            lemma_weight_push(o.view(), self.view(), k, true, one, mad);
+            lemma_cut_pieces(*self, o, k, recs_view(self.store(k).ents()), one, true, mad);
             assert(self.view().backlog.len() > 0);
         }
         let ghost p = *self;
-        self.ld = Ghost(self.ld@.then(LdAct::Evicted { k }, self.ld_state()));
+        self.ld = Ghost(self.ld@.then(LdAct::Evicted { k, mad }, self.ld_state()));
         proof {
             self.lemma_ld_frame(p);
-            self.lemma_did_lost(o, k, LdAct::Evicted { k }, 1);
+            self.lemma_did_lost(o, k, LdAct::Evicted { k, mad }, n, mad);
         }
     }
 
@@ -3280,6 +3362,7 @@ impl RecSpaces {
             old(self).wf(),
             old(self).view().rtt.contains_key(q),
             delay == loss_delay_spec(old(self).view().rtt[q]),
+            ready(old(self).ld().steps, LdAct::LossTime { k, q }),
             old(bud).n() >= c_st_first() + x_rec(0),
         ensures
             rec_weight(final(self).view()) <= rec_weight(old(self).view()),
@@ -3436,14 +3519,14 @@ impl RecSpaces {
         }
     }
 
-    /// Whether space `k` counts at least two records, on no budget (`Recovery::has_two_core`).
-    pub fn has_two_core(&self, k: PacketKind) -> (r: bool)
+    /// Whether space `k` counts at least four records, on no budget (`Recovery::has_four_core`).
+    pub fn has_four_core(&self, k: PacketKind) -> (r: bool)
         requires
             self.wf(),
         ensures
-            r == (self.view().space_count[sp(k)] >= 2),
+            r == (self.view().space_count[sp(k)] >= 4),
     {
-        self.rec.has_two_core(k)
+        self.rec.has_four_core(k)
     }
 
     /// Whether space `k` owes a probe, and whether a record can be taken once `n` more are

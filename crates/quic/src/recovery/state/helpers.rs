@@ -226,13 +226,13 @@ pub(in crate::recovery::state) fn fold_all(
     }
 }
 
-/// Each slot's `est_base` now.
-pub(in crate::recovery::state) fn bases_of(slots: &[PathSlot; MAX_PATHS], n: usize, Tracked(b): Tracked<&mut Budget>) -> (r: [u64; MAX_PATHS])
+/// Each slot's persistent congestion duration now, by the peer's max_ack_delay `mad`.
+pub(in crate::recovery::state) fn bases_of(slots: &[PathSlot; MAX_PATHS], n: usize, mad: u64, Tracked(b): Tracked<&mut Budget>) -> (r: [u64; MAX_PATHS])
     requires
         n <= MAX_PATHS,
         old(b).n() >= MAX_PATHS,
     ensures
-        forall|m: int| 0 <= m < MAX_PATHS ==> #[trigger] r@[m] == if m < n { rtt_base(slots@[m].rtt@, 0, PacketKind::OneRtt) } else { u64::MAX },
+        forall|m: int| 0 <= m < MAX_PATHS ==> #[trigger] r@[m] == if m < n { base_dur(rtt_base(slots@[m].rtt@, 0, PacketKind::OneRtt), mad) } else { u64::MAX },
         old(b).n() - final(b).n() <= MAX_PATHS,
         final(b).asked() <= old(b).asked(),
 {
@@ -242,13 +242,13 @@ pub(in crate::recovery::state) fn bases_of(slots: &[PathSlot; MAX_PATHS], n: usi
         invariant
             b.asked() <= old(b).asked(),
             m <= n <= MAX_PATHS,
-            forall|a: int| 0 <= a < MAX_PATHS ==> #[trigger] r@[a] == if a < m { rtt_base(slots@[a].rtt@, 0, PacketKind::OneRtt) } else { u64::MAX },
+            forall|a: int| 0 <= a < MAX_PATHS ==> #[trigger] r@[a] == if a < m { base_dur(rtt_base(slots@[a].rtt@, 0, PacketKind::OneRtt), mad) } else { u64::MAX },
             old(b).n() >= MAX_PATHS,
             old(b).n() - b.n() <= m,
         decreases n - m,
     {
         tick(Tracked(b), 1);
-        r[m] = slots[m].rtt.base(0, PacketKind::OneRtt);
+        r[m] = dur_of(slots[m].rtt.base(0, PacketKind::OneRtt), mad);
         m = m + 1;
     }
     r
@@ -264,7 +264,7 @@ pub(in crate::recovery::state) fn dur_of(base: u64, mad: u64) -> (r: u64)
 }
 
 /// §7.6.2's response on every slot whose fold found persistent congestion over the batch, by the batch's `bases`.
-pub(in crate::recovery::state) fn pc_all(slots: &mut [PathSlot; MAX_PATHS], n: usize, bases: &[u64; MAX_PATHS], mad: u64, Tracked(b): Tracked<&mut Budget>)
+pub(in crate::recovery::state) fn pc_all(slots: &mut [PathSlot; MAX_PATHS], n: usize, bases: &[u64; MAX_PATHS], Tracked(b): Tracked<&mut Budget>)
     requires
         n <= MAX_PATHS,
         old(b).n() >= MAX_PATHS,
@@ -272,7 +272,7 @@ pub(in crate::recovery::state) fn pc_all(slots: &mut [PathSlot; MAX_PATHS], n: u
         forall|m: int| 0 <= m < MAX_PATHS ==> {
             let o = old(slots)@[m];
             let x = #[trigger] final(slots)@[m];
-            let hit = m < n && o.run@.best > base_dur(bases@[m], mad);
+            let hit = m < n && o.run@.best > bases@[m];
             &&& x.id == o.id
             &&& x.run == o.run
             &&& x.bytes@ == o.bytes@
@@ -299,7 +299,7 @@ pub(in crate::recovery::state) fn pc_all(slots: &mut [PathSlot; MAX_PATHS], n: u
             forall|a: int| 0 <= a < MAX_PATHS ==> {
                 let o = old(slots)@[a];
                 let x = #[trigger] slots@[a];
-                let hit = a < m && o.run@.best > base_dur(bases@[a], mad);
+                let hit = a < m && o.run@.best > bases@[a];
                 &&& x.id == o.id
                 &&& x.run == o.run
                 &&& x.bytes@ == o.bytes@
@@ -321,7 +321,7 @@ pub(in crate::recovery::state) fn pc_all(slots: &mut [PathSlot; MAX_PATHS], n: u
     {
         tick(Tracked(b), 1);
         let mut x = slots[m];
-        if x.run.best() > dur_of(bases[m], mad) {
+        if x.run.best() > bases[m] {
             x.cc.persistent();
             x.rtt.min_to_latest();
         }

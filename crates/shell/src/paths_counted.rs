@@ -1,7 +1,8 @@
 //! What the congestion controller takes, wherever the client is (row mm-rec-paths; docs/areas/cl-recpaths.md step 3): each `Counted` act
-//! of a life's whole acts takes a packet that left, counts, was decided, waits, and whose space is not discarded
-//! (`paths_home::counts_right`). The first four are `judged_run`'s. For the space: recovery takes a packet only in the steps before a
-//! unit's first ACK frame (`pumps_first`), where the acts discard what recovery had given up, or in a unit whose acts discard nothing.
+//! of a life's whole acts takes a packet that left, counts, was decided, waits, and grows no window for a space that is discarded
+//! (`paths_home::counts_right`). The first four are `judged_run`'s. For the space: recovery grows a window only for a packet of a batch
+//! that was not lost and whose space it holds; it takes packets only in the steps before a unit's first ACK frame (`pumps_first`), where
+//! the acts discard what recovery had given up, or in a unit whose acts discard nothing.
 #![allow(unused_imports)]
 use vstd::prelude::*;
 
@@ -44,10 +45,10 @@ use quictls::glue::TlsCall;
 
 verus! {
 
-/// The controller takes no packet of a space that the acts before discarded.
+/// The controller grows no window for a packet of a space that the acts before discarded (it may still take one that was lost).
 #[verifier::opaque]
 pub open spec fn counted_held(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>) -> bool {
-    forall|i: int| 0 <= i < a.len() ==> ((#[trigger] a[i]) matches Act::Counted { k, .. } ==> !discarded(h, cfg, l, a.take(i), k))
+    forall|i: int| 0 <= i < a.len() ==> ((#[trigger] a[i]) matches Act::Counted { k, grow, .. } ==> (grow ==> !discarded(h, cfg, l, a.take(i), k)))
 }
 
 /// An act that discards no space.
@@ -190,13 +191,13 @@ proof fn lemma_rec_still(ys: Seq<Act>)
 proof fn lemma_held_push(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, y: Act)
     requires
         counted_held(h, cfg, l, a),
-        y matches Act::Counted { k, .. } ==> !discarded(h, cfg, l, a, k),
+        y matches Act::Counted { k, grow, .. } ==> (grow ==> !discarded(h, cfg, l, a, k)),
     ensures
         counted_held(h, cfg, l, a.push(y)),
 {
     reveal(counted_held);
     let b = a.push(y);
-    assert forall|i: int| 0 <= i < b.len() implies ((#[trigger] b[i]) matches Act::Counted { k, .. } ==> !discarded(h, cfg, l, b.take(i), k)) by {
+    assert forall|i: int| 0 <= i < b.len() implies ((#[trigger] b[i]) matches Act::Counted { k, grow, .. } ==> (grow ==> !discarded(h, cfg, l, b.take(i), k))) by {
         if i < a.len() {
             assert(b.take(i) =~= a.take(i));
             assert(b[i] == a[i]);
@@ -280,7 +281,7 @@ proof fn lemma_held_pathed(h: Seq<Ev>, cfg: SpecConfig, l: Life, g: Seq<Ev>, a: 
         let c = turned(a, i, to);
         assert(c =~= a.take(i).push(e) + a.skip(i));
         reveal(counted_held);
-        assert forall|m: int| 0 <= m < c.len() implies ((#[trigger] c[m]) matches Act::Counted { k, .. } ==> !discarded(h, cfg, l, c.take(m), k)) by {
+        assert forall|m: int| 0 <= m < c.len() implies ((#[trigger] c[m]) matches Act::Counted { k, grow, .. } ==> (grow ==> !discarded(h, cfg, l, c.take(m), k))) by {
             if m < i {
                 assert(c[m] == a[m]);
                 assert(c.take(m) =~= a.take(m));
@@ -320,18 +321,21 @@ proof fn lemma_held_step(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, r: L
     lemma_step_is(s, act, t, addrs);
     if d.len() > 0 {
         assert forall|m: int| 0 <= m < ys.len() implies !((#[trigger] ys[m]) is Counted) by {
-            assert(ys[m] == verdict(d[m], s.v.rtt));
+            assert(ys[m] == verdict(d[m], s.v.rtt, crate::woven::act_mad(act)));
         }
         lemma_held_add(h, cfg, l, a, ys);
-    } else if p.len() > 0 && quic::api_spec::ld_fate::live(s.v, p[0]) {
+    } else if p.len() > 0 && (p[0].lost || quic::api_spec::ld_fate::live(s.v, p[0])) {
         let k = space_kind(p[0].space);
         assert(act is Pump && s.v.teardown == 0 && s.v.backlog.len() > 0);
-        lemma_front_live(h, cfg, l, a, r, v);
-        assert(!discarded(h, cfg, l, a, k)) by {
-            assert(p[0].space == s.v.backlog[0].space && p[0].gen == s.v.backlog[0].gen);
+        // a lost record grows nothing, whatever became of its space
+        if !p[0].lost {
+            lemma_front_live(h, cfg, l, a, r, v);
+            assert(!discarded(h, cfg, l, a, k)) by {
+                assert(p[0].space == s.v.backlog[0].space && p[0].gen == s.v.backlog[0].gen);
+            }
         }
         let zs = ys.skip(1);
-        assert(!discarded(h, cfg, l, a, ys[0]->Counted_k));
+        assert(ys[0]->Counted_grow ==> !discarded(h, cfg, l, a, ys[0]->Counted_k));
         lemma_held_push(h, cfg, l, a, ys[0]);
         assert forall|m: int| 0 <= m < zs.len() implies !((#[trigger] zs[m]) is Counted) by {
             assert(zs[m] == ys[m + 1]);
@@ -1381,16 +1385,16 @@ proof fn lemma_counted_flew(h: Seq<Ev>, a: Seq<Act>, m: int, k: PacketKind, pn: 
 
 /// A packet that had left before the first `i` of acts whose packets are apart, its space kept, is one to take.
 #[verifier::spinoff_prover]
-proof fn lemma_flew_to_count(h: Seq<Ev>, cfg: SpecConfig, l: Life, b: Seq<Act>, i: int, k: PacketKind, pn: u64)
+proof fn lemma_flew_to_count(h: Seq<Ev>, cfg: SpecConfig, l: Life, b: Seq<Act>, i: int, k: PacketKind, pn: u64, grow: bool)
     requires
         0 <= i <= b.len(),
         flew(h, b.take(i), k, pn),
         !is_counted(b, k, pn),
         is_acked(b, k, pn) || is_lost(b, k, pn),
         apart_all(pkts(h, b)),
-        !discarded(h, cfg, l, b, k),
+        grow ==> !discarded(h, cfg, l, b, k),
     ensures
-        to_count(h, cfg, l, b, k, pn),
+        to_count(h, cfg, l, b, k, pn, grow),
 {
     hide(discarded);
     let c = b.take(i);
@@ -1407,15 +1411,15 @@ proof fn lemma_flew_to_count(h: Seq<Ev>, cfg: SpecConfig, l: Life, b: Seq<Act>, 
 }
 
 #[verifier::spinoff_prover]
-proof fn lemma_taken_flown(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, m: int, k: PacketKind, pn: u64)
+proof fn lemma_taken_flown(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, m: int, k: PacketKind, pn: u64, grow: bool)
     requires
         0 <= m < a.len(),
-        a[m] matches Act::Counted { k: k2, pn: n, .. } && k2 == k && n == pn,
+        a[m] matches Act::Counted { k: k2, pn: n, grow: g } && k2 == k && n == pn && g == grow,
         all_judged(h, a),
         apart_all(pkts(h, a.take(m))),
-        !discarded(h, cfg, l, a.take(m), k),
+        grow ==> !discarded(h, cfg, l, a.take(m), k),
     ensures
-        to_count(h, cfg, l, a.take(m), k, pn),
+        to_count(h, cfg, l, a.take(m), k, pn, grow),
 {
     hide(discarded);
     let b = a.take(m);
@@ -1424,12 +1428,12 @@ proof fn lemma_taken_flown(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, m:
     }
     let i = lemma_counted_flew(h, a, m, k, pn);
     assert(b.take(i) =~= a.take(i));
-    lemma_flew_to_count(h, cfg, l, b, i, k, pn);
+    lemma_flew_to_count(h, cfg, l, b, i, k, pn, grow);
 }
 
 /// Every `Counted` act of `a` takes a packet that the controller had yet to take.
 pub open spec fn all_taken(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>) -> bool {
-    forall|i: int| 0 <= i < a.len() ==> ((#[trigger] a[i]) matches Act::Counted { k, pn, .. } ==> to_count(h, cfg, l, a.take(i), k, pn))
+    forall|i: int| 0 <= i < a.len() ==> ((#[trigger] a[i]) matches Act::Counted { k, pn, grow } ==> to_count(h, cfg, l, a.take(i), k, pn, grow))
 }
 
 /// The packets of the first acts are apart if all are.
@@ -1461,18 +1465,18 @@ proof fn lemma_all_taken(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>)
 {
     hide(discarded);
     hide(pkts);
-    assert forall|i: int| 0 <= i < a.len() implies ((#[trigger] a[i]) matches Act::Counted { k, pn, .. } ==> to_count(h, cfg, l, a.take(i), k, pn)) by {
-        if let Act::Counted { k, pn, .. } = a[i] {
-            assert(!discarded(h, cfg, l, a.take(i), k)) by {
+    assert forall|i: int| 0 <= i < a.len() implies ((#[trigger] a[i]) matches Act::Counted { k, pn, grow } ==> to_count(h, cfg, l, a.take(i), k, pn, grow)) by {
+        if let Act::Counted { k, pn, grow } = a[i] {
+            assert(grow ==> !discarded(h, cfg, l, a.take(i), k)) by {
                 reveal(counted_held);
             }
             lemma_apart_prefix(h, a.take(i), a);
-            lemma_taken_flown(h, cfg, l, a, i, k, pn);
+            lemma_taken_flown(h, cfg, l, a, i, k, pn, grow);
         }
     }
 }
 
-/// At a view: the controller takes no packet of a space that the acts of life `j` so far discarded, and each act of them is judged.
+/// At a view: the controller grows no window for a space that the acts of life `j` so far discarded, and each act of them is judged.
 #[verifier::spinoff_prover]
 pub proof fn lemma_view_held(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ls: Seq<Life>, k: int, j: int)
     requires

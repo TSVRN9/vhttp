@@ -77,11 +77,11 @@ pub proof fn lemma_right_settled(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Ac
             Act::Acked { k, pn } => {
                 assert(verdict_ok(h, cfg, l, a.take(i), k, pn, None));
             },
-            Act::Lost { k, pn, est } => {
-                assert(verdict_ok(h, cfg, l, a.take(i), k, pn, Some(est)));
+            Act::Lost { k, pn, est, mad } => {
+                assert(verdict_ok(h, cfg, l, a.take(i), k, pn, Some((est, mad))));
             },
-            Act::Counted { k, pn, .. } => {
-                assert(to_count(h, cfg, l, a.take(i), k, pn));
+            Act::Counted { k, pn, grow } => {
+                assert(to_count(h, cfg, l, a.take(i), k, pn, grow));
             },
             _ => {},
         }
