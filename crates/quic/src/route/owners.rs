@@ -506,6 +506,7 @@ proof fn lemma_framed_more(a: Seq<u32>, b: Seq<u32>, c: Seq<u32>, u: Seq<int>, v
 }
 
 /// What a relinking gives: `t` held, balanced, over the slots `s`, its height one of two.
+#[verifier::opaque]
 spec fn joined(t: Sh, a: Seq<u32>, b: Seq<u32>, s: Seq<int>, hl: nat, hr: nat) -> bool {
     let m = if hl >= hr { hl } else { hr };
     &&& rep(t, b)
@@ -823,6 +824,7 @@ fn rot_rr(lk: &mut Vec<u32>, lli: usize, x: usize, lri: usize, i: usize, ri: usi
         final(bud).asked() == old(bud).asked(),
         old(bud).n() - 3 <= final(bud).n() <= old(bud).n(),
 {
+    reveal(joined);
     let t = lean_r(lk, lli, x, lri, i, ri, Ghost(a), Ghost(b), Ghost(c), Tracked(bud));
     (x, t)
 }
@@ -856,6 +858,7 @@ fn rot_ll(lk: &mut Vec<u32>, li: usize, i: usize, rli: usize, x: usize, rri: usi
         final(bud).asked() == old(bud).asked(),
         old(bud).n() - 3 <= final(bud).n() <= old(bud).n(),
 {
+    reveal(joined);
     let t = lean_l(lk, li, i, rli, x, rri, Ghost(a), Ghost(b), Ghost(c), Tracked(bud));
     (x, t)
 }
@@ -895,6 +898,7 @@ fn rot_lr(lk: &mut Vec<u32>, ai: usize, x: usize, bi: usize, y: usize, ci: usize
         final(bud).asked() == old(bud).asked(),
         old(bud).n() - 3 <= final(bud).n() <= old(bud).n(),
 {
+    reveal(joined);
     let t = fork(lk, ai, x, bi, y, ci, z, di, Ghost(a), Ghost(b), Ghost(c), Ghost(d), Tracked(bud));
     (y, t)
 }
@@ -934,8 +938,19 @@ fn rot_rl(lk: &mut Vec<u32>, ai: usize, x: usize, bi: usize, y: usize, ci: usize
         final(bud).asked() == old(bud).asked(),
         old(bud).n() - 3 <= final(bud).n() <= old(bud).n(),
 {
+    reveal(joined);
     let t = fork(lk, ai, x, bi, y, ci, z, di, Ghost(a), Ghost(b), Ghost(c), Ghost(d), Tracked(bud));
     (y, t)
+}
+
+/// A double rotation regroups the same slots, from either side.
+proof fn lemma_regroup(a: Seq<int>, x: int, b: Seq<int>, y: int, c: Seq<int>, z: int, d: Seq<int>)
+    ensures
+        (a + seq![x] + (b + seq![y] + c)) + seq![z] + d == (a + seq![x] + b) + seq![y] + (c + seq![z] + d),
+        a + seq![x] + ((b + seq![y] + c) + seq![z] + d) == (a + seq![x] + b) + seq![y] + (c + seq![z] + d),
+{
+    assert((a + seq![x] + (b + seq![y] + c)) + seq![z] + d =~= (a + seq![x] + b) + seq![y] + (c + seq![z] + d));
+    assert(a + seq![x] + ((b + seq![y] + c) + seq![z] + d) =~= (a + seq![x] + b) + seq![y] + (c + seq![z] + d));
 }
 
 /// The left part two taller: rotate right.
@@ -969,7 +984,9 @@ fn rot_r(lk: &mut Vec<u32>, li: usize, i: usize, ri: usize, Ghost(l): Ghost<Sh>,
         rot_rr(lk, lli, li, lri, i, ri, Ghost(ll), Ghost(lr), Ghost(r), Tracked(bud))
     } else {
         let (m1i, m2i, Ghost(m1), Ghost(m2)) = open(lk, lri, Ghost(lr));
-        assert((ino(ll) + seq![li as int] + ino(m1)) + seq![lri as int] + (ino(m2) + seq![i as int] + ino(r)) =~= s);
+        proof {
+            lemma_regroup(ino(ll), li as int, ino(m1), lri as int, ino(m2), i as int, ino(r));
+        }
         rot_lr(lk, lli, li, m1i, lri, m2i, i, ri, Ghost(ll), Ghost(m1), Ghost(m2), Ghost(r), Tracked(bud))
     }
 }
@@ -1005,7 +1022,9 @@ fn rot_l(lk: &mut Vec<u32>, li: usize, i: usize, ri: usize, Ghost(l): Ghost<Sh>,
         rot_ll(lk, li, i, rli, ri, rri, Ghost(l), Ghost(rl), Ghost(rr), Tracked(bud))
     } else {
         let (m1i, m2i, Ghost(m1), Ghost(m2)) = open(lk, rli, Ghost(rl));
-        assert((ino(l) + seq![i as int] + ino(m1)) + seq![rli as int] + (ino(m2) + seq![ri as int] + ino(rr)) =~= s);
+        proof {
+            lemma_regroup(ino(l), i as int, ino(m1), rli as int, ino(m2), ri as int, ino(rr));
+        }
         rot_rl(lk, li, i, m1i, rli, m2i, ri, rri, Ghost(l), Ghost(m1), Ghost(m2), Ghost(rr), Tracked(bud))
     }
 }
@@ -1033,6 +1052,7 @@ fn join(lk: &mut Vec<u32>, li: usize, i: usize, ri: usize, Ghost(l): Ghost<Sh>, 
         final(bud).asked() == old(bud).asked(),
         old(bud).n() - 3 <= final(bud).n() <= old(bud).n(),
 {
+    reveal(joined);
     let hl = height(lk, li, Ghost(l));
     let hr = height(lk, ri, Ghost(r));
     if hl > hr + 1 {
@@ -1288,6 +1308,7 @@ fn ins(lk: &mut Vec<u32>, keys: &Vec<[u64; 9]>, cur: usize, j: usize, Ghost(s): 
         old(bud).n() - (16 * ht(s) + 4) <= final(bud).n() <= old(bud).n(),
     decreases s,
 {
+    reveal(joined);
     let ghost lk0 = lk@;
     let ghost k = keys@[j as int]@;
     if cur == CAP {
@@ -1465,6 +1486,7 @@ proof fn lemma_unlinked(l: Sh, i: int, r: Sh, x: Sh, t: Sh, a: Seq<u32>, b: Seq<
     ensures
         removed(t, Sh::Node(Box::new(l), i, Box::new(r)), a, c, if left { p } else { ino(l).len() + 1 + p }),
 {
+    reveal(joined);
     let s = Sh::Node(Box::new(l), i, Box::new(r));
     lemma_node(l, i, r);
     lemma_rem_side(ino(l), i, ino(r), p, left);
@@ -1506,6 +1528,7 @@ proof fn lemma_replaced(l: Sh, i: int, r: Sh, x: Sh, m: int, t: Sh, a: Seq<u32>,
     ensures
         removed(t, Sh::Node(Box::new(l), i, Box::new(r)), a, c, ino(l).len() as int),
 {
+    reveal(joined);
     let s = Sh::Node(Box::new(l), i, Box::new(r));
     lemma_node(l, i, r);
     lemma_successor(ino(l), i, ino(r), ino(x), m);
@@ -1539,6 +1562,7 @@ fn pop(lk: &mut Vec<u32>, cur: usize, Ghost(s): Ghost<Sh>, Tracked(bud): Tracked
         old(bud).n() - 4 * ht(s) <= final(bud).n() <= old(bud).n(),
     decreases s,
 {
+    reveal(joined);
     let ghost lk0 = lk@;
     let ghost (l, i, r) = match s {
         Sh::Node(a, i, b) => (*a, i, *b),
@@ -1658,6 +1682,7 @@ fn unlink(lk: &mut Vec<u32>, keys: &Vec<[u64; 9]>, cur: usize, k: &[u64; 9], Gho
         old(bud).n() - 18 * ht(s) <= final(bud).n() <= old(bud).n(),
     decreases s,
 {
+    reveal(joined);
     let ghost lk0 = lk@;
     let ghost (l, i, r) = match s {
         Sh::Node(a, i, b) => (*a, i, *b),
