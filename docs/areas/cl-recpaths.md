@@ -326,3 +326,16 @@ Not done, so `gone_excused` keeps `!one_address`:
   both need restating over the current path;
 - the TLS and birth arms (`gone_tls`, born connections), which read `rtt(x)`;
 - the proof at the views of `paths_told`, `on_the_road` and `stays`.
+
+## The join (recpaths3 owns it): what stands between these lemmas and `act_ok`
+
+`act_ok` cannot call them yet: each still takes a premise no run gives, and `act_ok` takes none. So the uncalled lines stay. Merged into
+phase-cl-recpaths3: phase-cl-recpaths-joint bf38ed259 and phase-cl-recpaths5 cc55bfe45.
+
+| Open | Where it is asked | Who |
+|---|---|---|
+| `road_step` of moving datagrams, timers that fail a validation, pump, transmit and slot units (`road_upto`, `road_held`) | `lemma_road_rtts` | recpaths5 |
+| `open_carried`: a datagram on a new path (the walk has `no_path`); a pump of a slot not known sound (above) | `rtts_step`, `paths_all` | recpaths3 |
+| `dg_left`: no answer lost, the earlier packets keep `current_path`, `road_view`'s failed arm | `rtts_step` | recpaths3 |
+| `lasting_views` (step 6's `all_lasting` at each view) | `paths_run`, `told_views` | nobody |
+| `cut_seen`'s `app_closing` conjunct | `gone_paths_took` | recpaths5 |
