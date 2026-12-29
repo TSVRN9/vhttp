@@ -1574,6 +1574,8 @@ mod crates/shell/src/lib.rs pub gone_stop ;
 mod crates/shell/src/lib.rs pub gone_app ;
 mod crates/shell/src/lib.rs pub gone_still ;
 mod crates/shell/src/lib.rs pub gone_tls ;
+mod crates/shell/src/lib.rs pub gone_tls_lone ;
+mod crates/shell/src/lib.rs pub gone_tls_fed ;
 mod crates/shell/src/lib.rs pub gone_lone ;
 mod crates/shell/src/lib.rs pub gone_idle ;
 mod crates/shell/src/lib.rs pub gone_unasked ;
