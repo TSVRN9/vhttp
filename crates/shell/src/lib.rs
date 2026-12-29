@@ -149,6 +149,8 @@ pub mod paths_fits;
 #[cfg(verus_keep_ghost)]
 pub mod paths_fits_run;
 #[cfg(verus_keep_ghost)]
+pub mod paths_met;
+#[cfg(verus_keep_ghost)]
 pub mod paths_kept;
 #[cfg(verus_keep_ghost)]
 pub mod paths_rtt;
