@@ -37,7 +37,8 @@ every history not marked proved.
 | The same, the packet a 1-RTT one; and bytes for TLS before the packet of `closed_by_stop`, `closed_after`, `closed_held` | left | a pump calls TLS and then takes the 1-RTT packet kept; the three still ask `took_last` |
 | That packet asks us to retire connection IDs (`asks_retire`) | proved, no excuse at one address | retiring leaves no ID only with a second path (`ends::ended_in`, `gone_first::lemma_unstranded`); the closes above include these packets |
 | A close of ours to a client that never proved its address, gone at the packet's time (`gone_still::close_timely`), with the ACK condition or an application's close as above | proved | `closed_after`; `lasted_for` gives the period from the packet, and `close_timely` puts the first end no later |
-| The same, the close first going out later (the amplification limit held it) | left, now true of the server | the close of choice restarts the period (`lifecycle::restart_at`); needs the shell to follow the new deadline from the send's unit, and that the PTO of a connection that is not open does not fall (below) |
+| The same, the close first going out later (the amplification limit held it), a close of choice: the client's `max_ack_delay` not 25 ms, nobody asked, no space's numbers used up | proved; five fns over 8M | `gone_latest::lemma_gone_late`, `gone_late::closed_late` |
+| The same, the client's `max_ack_delay` 25 ms or none told | left | needs: a call on a connection that has ended keeps the client's transport parameters when none were known before (`peer_tp_stands` says so of known ones only) |
 | A close never sent: the packet first of its datagram and last heard, nothing sent or heard after, `ended_for >= kept_for` | proved | `closed_held` |
 | A close never sent, otherwise: a later datagram of the client's, a probe or datagram of ours after the packet, `ended_for < kept_for`, a shutdown's close (no `may_close` of a packet) | left | `gone_held`'s argument, over more datagrams; `shut_unsaid` or `lasted_at` |
 | Closed in the first datagram but for `closed_at_birth` | left | the born-closed work |
@@ -47,29 +48,17 @@ every history not marked proved.
 
 **A held close that goes out late** (docs/rca/2026-12-29-late-held-close-deadline.md). The first send of a close of choice (`lifecycle::by_choice`)
 restarts the closing period, so the server keeps the state three PTOs from when it was said, as `end_at` counts. Where a required close carries the
-same code, `Lifecycle::mark_may` tells the two apart. Left: the proof of the drop after such a late close (the arm still excuses it).
+same code, `Lifecycle::mark_may` tells the two apart. The drop after it is proved in the row above.
 
-**Which histories are still excused.** Lateness matters only for a client that never proved its address: for a proved one
-`close_timely` holds at once, and `closed_by_stop` asks no time of the close. An unproved client has no request, so the
-close of choice left is a shutdown during the handshake, held by the amplification limit until the client sends more.
+**The late close** (`closed_late`). `gone_late` has the run's facts: the `transmit` that first logs a close of choice, the closing period that
+begins there, no round-trip sample and the client's parameters kept since the connection ended. `gone_latest` lifts them to the life that was
+dropped, in a module of its own so that each proof has less in its context. Every fn verifies at `--rlimit 40`; at the gate's 4 these are
+over 8,000,000: `gone_latest::{lemma_late_then (20.8M), lemma_late_given (9.7M), lemma_late_is_first (9.5M), lemma_late_found (8.9M)}`,
+`gone_late::lemma_late_first (17.4M)`. What brought the others down: opaque bundles for the facts between two steps (`logged_by`,
+`lives_at`, `sends_in`, `then_given`, `long_kept`, `first_given`).
 
-State on `cl-goneshut-closes` (not to be merged: `proof-callers.sh` is red there, nothing calls these yet). Proved of a run:
-
-- `gone_late::lemma_send_unit`: the `transmit` unit that first sends the close;
-- `gone_late::lemma_late_kept`: a close of choice keeps the connection three PTOs from that call, to any later view;
-- `gone_late::lemma_open_unsent`: an open connection has sent no close;
-- `quictls::qsg::cuts::lemma_call_unsampled`, `quictls::cids::lemma_call_tp_stands`: a call on a connection that is not
-  open takes no round-trip sample and keeps the client's transport parameters.
-
-Missing, for the predicate that narrows `gone_excused`:
-
-- the PTO of the state that sent it is no less than what `kept_for` counts: `gone_kept::lemma_pto_left`'s argument from the
-  view before the ender to the send, over the units between. It needs the client's parameters on the connection when the
-  ender runs (`wire.hs is Some`, `v_tls_going`), since a call says `peer_tp_stands` of known ones only;
-- the lift: from the lives' act of the first close to that unit, and from `kept_till` at the drop to the time of the drop
-  (as `gone_first::lemma_took_lasts` does for a packet), with the born-closed and timed-out cases;
-- `lemma_late_kept` asks every CONNECTION_CLOSE sent to be of choice. A shutdown in the handshake sends APPLICATION_ERROR
-  below 1-RTT, so it must ask it of the datagram's last close only, as `closed_by_us` reads it.
+**Meets `cl-gone2`** (228529b44) at its merge: it replaces `gone_lift::lemma_why_till`, which `gone_latest::lemma_late_why` no longer
+uses; `gone_lift::lemma_drop_side` will ask `gone_pn::few`, which `lemma_late_then` has as `!numbers_out` just before the call.
 
 ## Left of a failed handshake (still excused)
 

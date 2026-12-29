@@ -1562,6 +1562,7 @@ mod crates/shell/src/lib.rs pub gone_lead ;
 mod crates/shell/src/lib.rs pub gone_home ;
 mod crates/shell/src/lib.rs pub gone_kept ;
 mod crates/shell/src/lib.rs pub gone_late ;
+mod crates/shell/src/lib.rs pub gone_latest ;
 mod crates/shell/src/lib.rs pub gone_reset ;
 mod crates/shell/src/lib.rs pub gone_lift ;
 mod crates/shell/src/lib.rs pub gone_tied ;
