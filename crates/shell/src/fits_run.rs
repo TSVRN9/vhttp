@@ -100,7 +100,7 @@ proof fn lemma_owed_step(h: Seq<Ev>, r: LdRun, m: Map<PathId, Addr>, a: Seq<Act>
         lemma_step_rec(s, act, t, m);
         if let LdAct::Pump { mad, .. } = act {
             if s.v.backlog.len() > 0 {
-                lemma_persist_plain(t.v, s.v.backlog[0], mad, m, s.v.backlog[0].records.len() as int);
+                lemma_persist_plain(t.v, s.v.backlog[0], mad, m, s.v.backlog[0].next + 1int);
             }
         }
         assert forall|v: int| 0 <= v < ys.len() implies no_probing(#[trigger] ys[v]) by {}

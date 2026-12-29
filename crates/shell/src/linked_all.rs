@@ -773,7 +773,7 @@ proof fn lemma_polls_unacked(r: LdRun, m: Map<PathId, Addr>, o: int, i: int, j: 
         let st = r.at(j - 1);
         if r.steps[j - 1].act is Pump && st.v.backlog.len() > 0 {
             let q = st.v.backlog[0];
-            crate::home_cc::lemma_persist_kind(r.steps[j - 1].to.v, q, m, q.records.len() as int);
+            crate::home_cc::lemma_persist_kind(r.steps[j - 1].to.v, q, m, q.next + 1int);
         }
         assert forall|x: int| 0 <= x < ys.len() implies !((#[trigger] ys[x]) is Acked) by {}
         let xs = run_acts(r, m, i, j - 1);

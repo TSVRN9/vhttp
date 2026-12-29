@@ -946,7 +946,7 @@ proof fn lemma_step_added(a: LdState, act: LdAct, b: LdState, addrs: Map<PathId,
 {
     if act is Pump {
         if a.v.backlog.len() > 0 {
-            lemma_persist_added(b.v, a.v.backlog[0], addrs, a.v.backlog[0].records.len() as int);
+            lemma_persist_added(b.v, a.v.backlog[0], addrs, a.v.backlog[0].next + 1int);
         }
     }
 }

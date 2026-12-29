@@ -102,7 +102,7 @@ proof fn lemma_step_kinds(a: LdState, act: LdAct, b: LdState, addrs: Map<PathId,
     if let LdAct::Pump { mad, .. } = act {
         if a.v.backlog.len() > 0 {
             let c = a.v.backlog[0];
-            lemma_persist_kinds(b.v, c, mad, addrs, c.records.len() as int);
+            lemma_persist_kinds(b.v, c, mad, addrs, c.next + 1int);
         }
     }
 }

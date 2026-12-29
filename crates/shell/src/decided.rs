@@ -174,7 +174,7 @@ pub proof fn lemma_step_is(a: LdState, act: LdAct, b: LdState, addrs: Map<PathId
         LdAct::Pump { mad, .. } => {
             if a.v.backlog.len() > 0 {
                 let x = a.v.backlog[0];
-                lemma_persist_idle(b.v, x, addrs, x.records.len() as int);
+                lemma_persist_idle(b.v, x, addrs, x.next + 1int);
             }
         },
         _ => {},

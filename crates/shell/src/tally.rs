@@ -116,7 +116,7 @@ proof fn lemma_pump_acts(a: LdState, b: LdState, mad: u64, addrs: Map<PathId, Ad
     let ys = pump_acts(a.v, b.v, mad, addrs);
     if ys.len() > 0 {
         let c = a.v.backlog[0];
-        lemma_persist_acts(b.v, c, addrs, c.records.len() as int);
+        lemma_persist_acts(b.v, c, addrs, c.next + 1int);
         assert forall|i: int| 0 <= i < ys.len() implies !picked(#[trigger] ys[i], pto) by {}
         lemma_tallied_none(ys, pto);
     }

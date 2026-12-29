@@ -1,6 +1,7 @@
-//! The controller takes the packets of one batch, all of them, before it takes one of the next (`theorem_batch_unbroken`): when a batch's last
-//! packet is taken, and persistent congestion judged of its lost ones (RFC 9002 §7.6.2), no packet of a batch judged later was taken. So two
-//! packets that show persistent congestion show it once.
+//! The controller takes the packets of one batch, all of them, before it takes one of the next (`theorem_batch_unbroken`): when persistent
+//! congestion is judged of a batch's lost ones (RFC 9002 §7.6.2), at its last packet or for a discardable space at any, no packet of a batch
+//! judged later was taken. So two packets that show persistent congestion show it once. The record taken next is taken for the first time
+//! (`theorem_next_undrawn`).
 #![allow(unused_imports)]
 use vstd::prelude::*;
 
@@ -259,12 +260,62 @@ proof fn lemma_begun_after(r: LdRun, v: int, i: int)
     }
 }
 
-/// When step `v` had taken the last packet of a batch, no packet was taken of the one that is first after `i` steps.
+/// Step `v` takes a packet of a batch of another space than `k`.
+pub open spec fn takes_other(r: LdRun, v: int, k: PacketKind) -> bool {
+    let q = r.at(v).v;
+    &&& 0 <= v < r.steps.len()
+    &&& r.steps[v].act is Pump && q.teardown == 0 && q.backlog.len() > 0
+    &&& q.backlog[0].space != sp(k)
+}
+
+/// After step `v` takes a packet, the packets taken of a first batch of another space are taken later.
+#[verifier::spinoff_prover]
+proof fn lemma_begun_other(r: LdRun, v: int, i: int, k: PacketKind)
+    requires
+        ld_ok(r),
+        takes_other(r, v, k),
+        v < i <= r.steps.len(),
+        r.at(i).v.backlog.len() > 0,
+        r.at(i).v.backlog[0].space != r.at(v).v.backlog[0].space,
+        r.at(i).v.backlog[0].next > 0,
+    ensures
+        taken(r, v + 1).len() + r.at(i).v.backlog[0].next <= taken(r, i).len(),
+    decreases i,
+{
+    let n = i - 1;
+    lemma_at(r, n);
+    lemma_fit(r, n);
+    lemma_begun(r, n);
+    let (a, act, b) = (r.at(n), r.steps[n].act, r.at(i));
+    let (p, q, s) = (a.v.backlog, b.v.backlog, takes(a, act));
+    lemma_queue_moves(a, act, b);
+    lemma_taken_grows(r, v + 1, i);
+    if s.len() == 0 {
+        if q != p {
+            assert(q.drop_last()[0] == q[0]);
+        }
+    } else {
+        lemma_taken_grows(r, v + 1, n + 1);
+        assert(taken(r, i) == taken(r, n) + s);
+        if p[0].next + 1 >= p[0].records.len() {
+            assert(q[0] == p[1]);
+        }
+    }
+    if n > v {
+        lemma_taken_grows(r, v + 1, n);
+        if p.len() > 0 && p[0].next > 0 && p[0].space != r.at(v).v.backlog[0].space {
+            lemma_begun_other(r, v, n, k);
+        }
+    }
+}
+
+/// When step `v` had taken the last packet of a batch, or a packet of another space's, no packet was taken of the one that is first after
+/// `i` steps.
 #[verifier::spinoff_prover]
 pub proof fn theorem_batch_unbroken(r: LdRun, v: int, i: int, k: PacketKind, y: int)
     requires
         ld_ok(r),
-        ends_batch(r, v),
+        ends_batch(r, v) || takes_other(r, v, k),
         v < i <= r.steps.len(),
         r.at(i).v.backlog.len() > 0,
         r.at(i).v.backlog[0].space == sp(k),
@@ -275,7 +326,11 @@ pub proof fn theorem_batch_unbroken(r: LdRun, v: int, i: int, k: PacketKind, y: 
     let b = r.at(i).v.backlog[0];
     let (t, d) = (taken(r, i), detected(r, i));
     lemma_begun(r, i);
-    lemma_begun_after(r, v, i);
+    if ends_batch(r, v) {
+        lemma_begun_after(r, v, i);
+    } else {
+        lemma_begun_other(r, v, i, k);
+    }
     lemma_taken_grows(r, v + 1, i);
     theorem_declared_in_order(r, i);
     let z = t.len() - b.next + y;
@@ -286,6 +341,51 @@ pub proof fn theorem_batch_unbroken(r: LdRun, v: int, i: int, k: PacketKind, y: 
         assert(t[x] == taken(r, v + 1)[x]);
         assert(d[x] == t[x]);
         lemma_detected_apart(r, i, x, z);
+    }
+}
+
+proof fn lemma_waiting_first(q: Seq<SpecRecBatch>)
+    requires
+        q.len() > 0,
+        q[0].next < q[0].records.len(),
+    ensures
+        waiting(q).len() > 0,
+        waiting(q)[0] == fate_of(q[0], q[0].next as int),
+    decreases q.len(),
+{
+    let b = q.last();
+    if q.len() == 1 {
+        assert(q.drop_last() =~= Seq::<SpecRecBatch>::empty());
+        assert(waiting(q.drop_last()) =~= Seq::<Fate>::empty());
+        assert(waiting(q) =~= fates(b.lost, b.space, b.gen, b.records.skip(b.next as int)));
+    } else {
+        assert(q.drop_last()[0] == q[0]);
+        lemma_waiting_first(q.drop_last());
+    }
+}
+
+/// The record the controller takes next was not taken before.
+#[verifier::spinoff_prover]
+pub proof fn theorem_next_undrawn(r: LdRun, i: int, k: PacketKind)
+    requires
+        ld_ok(r),
+        0 <= i <= r.steps.len(),
+        r.at(i).v.backlog.len() > 0,
+        r.at(i).v.backlog[0].space == sp(k),
+        r.at(i).v.backlog[0].next < r.at(i).v.backlog[0].records.len(),
+    ensures
+        !drawn(r, i, k, r.at(i).v.backlog[0].records[r.at(i).v.backlog[0].next as int].pn),
+{
+    let b = r.at(i).v.backlog[0];
+    let (t, d) = (taken(r, i), detected(r, i));
+    let pn = b.records[b.next as int].pn;
+    theorem_declared_in_order(r, i);
+    lemma_waiting_first(r.at(i).v.backlog);
+    assert(d[t.len() as int] == fate_of(b, b.next as int));
+    if drawn(r, i, k, pn) {
+        let x = choose|x: int| 0 <= x < taken(r, i).len() && (#[trigger] taken(r, i)[x]).space == sp(k) && taken(r, i)[x].r.pn == pn;
+        assert(d[x] == t[x]);
+        lemma_detected_apart(r, i, x, t.len() as int);
     }
 }
 

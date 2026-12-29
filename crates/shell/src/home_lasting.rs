@@ -168,7 +168,7 @@ pub proof fn lemma_only_lost(s: LdState, act: LdAct, t: LdState, m: Map<PathId, 
 {
     if let LdAct::Pump { mad, .. } = act {
         if s.v.backlog.len() > 0 {
-            lemma_persist_kind(t.v, s.v.backlog[0], m, s.v.backlog[0].records.len() as int);
+            lemma_persist_kind(t.v, s.v.backlog[0], m, s.v.backlog[0].next + 1int);
         }
     }
 }
@@ -337,7 +337,7 @@ pub proof fn lemma_only_acked(s: LdState, act: LdAct, t: LdState, m: Map<PathId,
 {
     if let LdAct::Pump { mad, .. } = act {
         if s.v.backlog.len() > 0 {
-            lemma_persist_kind(t.v, s.v.backlog[0], m, s.v.backlog[0].records.len() as int);
+            lemma_persist_kind(t.v, s.v.backlog[0], m, s.v.backlog[0].next + 1int);
         }
     }
 }
@@ -381,14 +381,15 @@ pub proof fn lemma_known_more(a: Seq<Act>, ys: Seq<Act>, r: LdRun, i: int)
     }
 }
 
-/// Step `v` took a batch's last packet, and what the acts counted before their `n`th was taken by then.
+/// Step `v` took a packet at which persistent congestion may be judged, a batch's last or one of a discardable space, and what the acts
+/// counted before their `n`th was taken by then.
 pub open spec fn shown_by(a: Seq<Act>, r: LdRun, n: int, v: int) -> bool {
-    &&& ends_batch(r, v)
+    &&& ends_batch(r, v) || takes_other(r, v, PacketKind::OneRtt)
     &&& forall|k: PacketKind, pn: u64| #[trigger] is_counted(a.take(n), k, pn) ==> drawn(r, v + 1, k, pn)
 }
 
-/// The packets of the batch begun are counted, only what the first `i` steps took is, and each persistent congestion is of a batch that one of
-/// them ended.
+/// The packets of the batch begun are counted, only what the first `i` steps took is, and each persistent congestion is of a packet that one of
+/// them judged it at.
 #[verifier::opaque]
 pub open spec fn tallied(a: Seq<Act>, r: LdRun, i: int) -> bool {
     &&& begun_counted(a, r.at(i).v)
@@ -550,7 +551,7 @@ proof fn lemma_tallied_more(a: Seq<Act>, ys: Seq<Act>, r: LdRun, i: int)
     reveal(tallied);
 }
 
-/// The controller takes a packet, lost or with its keys still there: it is counted, and the persistent congestion, if any, is of the batch it ends.
+/// The controller takes a packet, lost or with its keys still there: it is counted, and the persistent congestion, if any, is judged at it.
 #[verifier::spinoff_prover]
 proof fn lemma_tallied_step(a: Seq<Act>, r: LdRun, i: int, m: Map<PathId, Addr>)
     requires
@@ -594,7 +595,7 @@ proof fn lemma_tallied_step(a: Seq<Act>, r: LdRun, i: int, m: Map<PathId, Addr>)
                 lemma_shown_cat(a, ys, r, i, n);
             } else {
                 assert(b[n] == ys[n - a.len()]);
-                assert(ends_batch(r, i));
+                assert(ends_batch(r, i) || takes_other(r, i, PacketKind::OneRtt));
                 assert forall|k2: PacketKind, pn: u64| #[trigger] is_counted(b.take(n), k2, pn) implies drawn(r, i + 1, k2, pn) by {
                     lemma_counted_cat(b.take(n), b.skip(n));
                     assert(b.take(n) + b.skip(n) =~= b);
@@ -661,11 +662,11 @@ pub proof fn lemma_taken_act(s: LdState, act: LdAct, t: LdState, m: Map<PathId, 
             let (ys, c) = (step_acts(s, act, t, m), s.v.backlog[0]);
             &&& ys.len() > 0
             &&& ys[0] matches Act::Counted { k, pn, .. } && k == space_kind(c.space) && pn == c.records[c.next as int].pn
-            &&& ys.len() > 1 ==> c.next + 1 >= c.records.len()
+            &&& ys.len() > 1 ==> pc_takes(c)
             &&& forall|n: int| 1 <= n < ys.len() ==> (#[trigger] ys[n]) is Persist
         }),
 {
-    lemma_persist_kind(t.v, s.v.backlog[0], m, s.v.backlog[0].records.len() as int);
+    lemma_persist_kind(t.v, s.v.backlog[0], m, s.v.backlog[0].next + 1int);
 }
 
 #[verifier::spinoff_prover]
@@ -913,21 +914,24 @@ pub proof fn lemma_linked_weave(h: Seq<Ev>, r: LdRun, o: int, b: Seq<Act>, xs: S
     }
 }
 
-/// The two packets of a batch that show persistent congestion are counted, and were not both at an earlier one.
+/// The packets of a batch taken so far are counted, and of two that show persistent congestion at the last of them, one was not at an
+/// earlier `Persist`: any but the batch's last for the 1-RTT space, judged once; the one taken last for a discardable space.
 pub open spec fn counted_anew(b: Seq<Act>, c: SpecRecBatch) -> bool {
     let k = space_kind(c.space);
-    &&& forall|y: int| 0 <= y < c.records.len() ==> is_counted(b, k, (#[trigger] c.records[y]).pn)
-    &&& forall|y: int, n: int| 0 <= y < c.records.len() - 1 && 0 <= n < b.len() && (#[trigger] b[n]) is Persist ==> !is_counted(b.take(n), k, (#[trigger] c.records[y]).pn)
+    &&& forall|y: int| 0 <= y <= c.next ==> is_counted(b, k, (#[trigger] c.records[y]).pn)
+    &&& forall|y: int, n: int| (if c.space < 2 { y == c.next } else { 0 <= y < c.records.len() - 1 }) && 0 <= n < b.len() && (#[trigger] b[n]) is Persist
+        ==> !is_counted(b.take(n), k, (#[trigger] c.records[y]).pn)
 }
 
-/// So it is once the last packet of the batch is taken.
+/// So it is once a packet is taken at which persistent congestion is judged.
 #[verifier::spinoff_prover]
 proof fn lemma_counted_anew(a: Seq<Act>, c: Act, r: LdRun, i: int)
     requires
         ld_ok(r),
         0 <= i < r.steps.len(),
         tallied(a, r, i),
-        ends_batch(r, i),
+        r.steps[i].act is Pump && r.at(i).v.teardown == 0 && r.at(i).v.backlog.len() > 0,
+        pc_takes(r.at(i).v.backlog[0]),
         r.at(i).v.backlog[0].lost || r.at(i).v.backlog[0].gen == r.at(i).v.space_gen[r.at(i).v.backlog[0].space as int],
         c matches Act::Counted { k, pn, .. } && k == space_kind(r.at(i).v.backlog[0].space) && pn == r.at(i).v.backlog[0].records[r.at(i).v.backlog[0].next as int].pn,
     ensures
@@ -941,15 +945,30 @@ proof fn lemma_counted_anew(a: Seq<Act>, c: Act, r: LdRun, i: int)
     lemma_counted_cat(a, seq![c]);
     assert(b[a.len() as int] == c);
     reveal(tallied);
-    assert forall|y: int, n: int| 0 <= y < q.records.len() - 1 && 0 <= n < b.len() && (#[trigger] b[n]) is Persist implies !is_counted(
+    assert(begun_counted(a, r.at(i).v));
+    assert forall|y: int| 0 <= y <= q.next implies is_counted(b, k, (#[trigger] q.records[y]).pn) by {
+        if y < q.next {
+            assert(is_counted(a, k, q.records[y].pn));
+        }
+    }
+    assert forall|y: int, n: int| (if q.space < 2 { y == q.next } else { 0 <= y < q.records.len() - 1 }) && 0 <= n < b.len() && (#[trigger] b[n]) is Persist implies !is_counted(
         b.take(n),
         k,
         (#[trigger] q.records[y]).pn,
     ) by {
         assert(a[n] == b[n]);
         assert(b.take(n) =~= a.take(n));
-        let v = choose|v: int| v < i && #[trigger] shown_by(a, r, n, v);
-        theorem_batch_unbroken(r, v, i, k, y);
+        if is_counted(a.take(n), k, q.records[y].pn) {
+            if q.space < 2 {
+                lemma_counted_cat(a.take(n), a.skip(n));
+                assert(a.take(n) + a.skip(n) =~= a);
+                assert(is_counted(a, k, q.records[y].pn));
+                theorem_next_undrawn(r, i, k);
+            } else {
+                let v = choose|v: int| v < i && #[trigger] shown_by(a, r, n, v);
+                theorem_batch_unbroken(r, v, i, k, y);
+            }
+        }
     }
 }
 
@@ -1201,6 +1220,31 @@ proof fn lemma_est_told(a: Seq<Act>, r: LdRun, v: int, u: int, k: PacketKind, z:
     lemma_est_dur(r.at(u).v.rtt, 0, mad);
 }
 
+/// Records `y` and `z` of the batch `c`, packets `i` and `j` of the acts, were not both counted at an earlier `Persist`.
+proof fn lemma_new_pair(h: Seq<Ev>, a: Seq<Act>, to: Addr, i: int, j: int, c: SpecRecBatch, y: int, z: int)
+    requires
+        counted_anew(a, c),
+        0 <= y < z <= c.next < c.records.len(),
+        c.space < 2 ==> z == c.next,
+        pkts(h, a)[i].k == space_kind(c.space) && pkts(h, a)[i].pn == c.records[y].pn,
+        pkts(h, a)[j].k == space_kind(c.space) && pkts(h, a)[j].pn == c.records[z].pn,
+    ensures
+        persist_new(h, a, to, i, j),
+{
+    let k = space_kind(c.space);
+    assert(is_counted(a, k, c.records[y].pn));
+    assert(is_counted(a, k, c.records[z].pn));
+    let w = if c.space < 2 { z } else { y };
+    assert forall|n: int| 0 <= n < a.len() && (#[trigger] a[n]) == (Act::Persist { to }) implies !(is_counted(a.take(n), k, c.records[y].pn) && is_counted(
+        a.take(n),
+        k,
+        c.records[z].pn,
+    )) by {
+        assert(a[n] is Persist);
+        assert(!is_counted(a.take(n), k, c.records[w].pn));
+    }
+}
+
 /// Step `v` declares persistent congestion: the acts `a` show it, which stand where that step does.
 #[verifier::spinoff_prover]
 pub proof fn lemma_shown(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, r: LdRun, v: int, fs: Seq<Flown>, m: Map<PathId, Addr>, x: Addr)
@@ -1227,6 +1271,14 @@ pub proof fn lemma_shown(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, r: L
         reveal(beside);
     }
     let (u, k, y, z) = theorem_persistent(r, v, 0, t);
+    assert(r.at(v).v.backlog[0].next < r.at(v).v.backlog[0].records.len()) by {
+        lemma_fit(r, v);
+        reveal(declares);
+        reveal(rec_inv);
+    }
+    assert(z <= r.at(v).v.backlog[0].next) by {
+        reveal(declares);
+    }
     let (p, q) = (r.at(u).fl[sp(k)][y], r.at(u).fl[sp(k)][z]);
     let o = lemma_found_at(h, a, r, fs, m, x, v, u, k, y);
     let w = lemma_found_at(h, a, r, fs, m, x, v, u, k, z);
@@ -1251,11 +1303,7 @@ pub proof fn lemma_shown(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, r: L
     }
     lemma_est_told(a, r, v, u, k, z, mad);
     assert(persistent_loss(h, cfg, l, a, x, i, j));
-    assert(persist_new(h, a, x, i, j)) by {
-        let c = r.at(v).v.backlog[0];
-        assert(c.records[y] == p && c.records[z] == q);
-        assert(space_kind(c.space) == k);
-    }
+    lemma_new_pair(h, a, x, i, j, r.at(v).v.backlog[0], y, z);
     reveal(lasts_anew);
 }
 

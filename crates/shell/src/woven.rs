@@ -23,7 +23,7 @@ use crate::wrote::*;
 #[cfg(verus_keep_ghost)]
 use quic::api::ld_timer::rfc_pto_time_and_space;
 #[cfg(verus_keep_ghost)]
-use quic::api::recovery::{controller_takes, est_dur, pc_declared, pc_due, pc_rtt};
+use quic::api::recovery::{controller_takes, est_dur, pc_before, pc_due, pc_hit, pc_rtt, pc_takes, pc_upto};
 use quic::api_spec::conn_api::{SpecPathRtt, SpecRecBatch, SpecRecord, SpecRecovery};
 #[cfg(verus_keep_ghost)]
 use quic::api::recovery::sp;
@@ -65,9 +65,10 @@ pub open spec fn slot_addr(addrs: Map<PathId, Addr>, s: PathId) -> Addr {
     addrs[choose|q: PathId| #[trigger] holds_slot(addrs, s, q)]
 }
 
-/// The lost batch `rs` showed persistent congestion on slot `q` (RFC 9002 §7.6), as `pc_apply` judges it.
+/// The records of the lost batch `b` taken with the next one show persistent congestion on slot `q` (RFC 9002 §7.6) that those
+/// judged before did not, as `pc_apply` judges it.
 pub open spec fn persists_on(v: SpecRecovery, b: SpecRecBatch, q: PathId) -> bool {
-    v.cc.contains_key(q) && pc_declared(b.records, q, v.cc[q], pc_rtt(v.rtt[q], b.floor), est_dur(b.est, q, b.mad))
+    v.cc.contains_key(q) && pc_hit(pc_before(b), pc_upto(b), q, v.cc[q], pc_rtt(v.rtt[q], b.floor), est_dur(b.est, q, b.mad))
 }
 
 /// One act for each path that the first `n` records of the batch are of, if it did.
@@ -86,8 +87,8 @@ pub open spec fn persist_acts(v: SpecRecovery, b: SpecRecBatch, addrs: Map<PathI
     }
 }
 
-/// The controller takes the backlog's next record, a lost one also of a space discarded since; after a lost batch's last,
-/// persistent congestion is judged (`quic::api::recovery::pc_due`).
+/// The controller takes the backlog's next record, a lost one also of a space discarded since; with a lost one persistent
+/// congestion is judged where `quic::api::recovery::pc_takes` and `pc_due` say.
 pub open spec fn pump_acts(v: SpecRecovery, w: SpecRecovery, mad: u64, addrs: Map<PathId, Addr>) -> Seq<Act> {
     if controller_takes(v) is None {
         Seq::empty()
@@ -95,8 +96,8 @@ pub open spec fn pump_acts(v: SpecRecovery, w: SpecRecovery, mad: u64, addrs: Ma
         let b = v.backlog[0];
         let r = b.records[b.next as int];
         let grow = !b.lost && v.cc.contains_key(r.path) && !v.cc[r.path].app_limited;
-        seq![Act::Counted { k: space_kind(b.space), pn: r.pn, grow }] + if b.lost && pc_due(v, b) && b.next + 1 >= b.records.len() {
-            persist_acts(w, b, addrs, b.records.len() as int)
+        seq![Act::Counted { k: space_kind(b.space), pn: r.pn, grow }] + if b.lost && pc_takes(b) && pc_due(v, b) {
+            persist_acts(w, b, addrs, b.next + 1int)
         } else {
             Seq::empty()
         }
@@ -436,7 +437,7 @@ pub proof fn lemma_step_rec(a: LdState, act: LdAct, b: LdState, addrs: Map<PathI
 {
     if let LdAct::Pump { mad, .. } = act {
         if a.v.backlog.len() > 0 {
-            lemma_persist_rec(b.v, a.v.backlog[0], addrs, a.v.backlog[0].records.len() as int);
+            lemma_persist_rec(b.v, a.v.backlog[0], addrs, a.v.backlog[0].next + 1int);
         }
     }
 }

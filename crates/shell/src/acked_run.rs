@@ -586,7 +586,7 @@ proof fn lemma_no_acked(s: quic::api_spec::ld_run::LdState, act: LdAct, t: quic:
     if let LdAct::Pump { mad, .. } = act {
         let b = s.v.backlog[0];
         if y > 0 {
-            lemma_persist_kind(t.v, b, addrs, b.records.len() as int, y - 1);
+            lemma_persist_kind(t.v, b, addrs, b.next + 1int, y - 1);
         }
     }
 }

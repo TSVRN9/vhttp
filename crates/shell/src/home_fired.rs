@@ -201,7 +201,7 @@ proof fn lemma_step_pto(a: LdState, act: LdAct, b: LdState, addrs: Map<PathId, A
         step_acts(a, act, b, addrs).len() == 1,
 {
     if act is Pump {
-        lemma_persist_none(b.v, a.v.backlog[0], addrs, a.v.backlog[0].records.len() as int);
+        lemma_persist_none(b.v, a.v.backlog[0], addrs, a.v.backlog[0].next + 1int);
     }
 }
 
