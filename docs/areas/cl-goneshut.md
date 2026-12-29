@@ -57,12 +57,21 @@ connection that is not open stays as it was over `receive`, `on_timeout`, `pump_
 
 ## Left of a failed handshake (still excused)
 
-- A packet of the datagram TLS failed on carried an ACK, a PATH_RESPONSE or a NEW_CONNECTION_ID that retires: what those
-  left of the round trip has to be read off a call that ran TLS (`tls_rtt` reads only a call whose packets have none).
+- A packet of the datagram TLS failed on carried an ACK, a PATH_RESPONSE or a NEW_CONNECTION_ID that retires, and that
+  datagram had more than one packet, or the packet was 1-RTT or of the first datagram: the round trip has to be read off a call
+  that ran TLS (`tls_rtt` reads only a call whose packets have none). The one packet of its datagram, not 1-RTT and not of
+  the first, is proved (`gone_lone::lone_last`, `gone_tls_lone::lemma_lone_call`).
 - The client's `max_ack_delay` is over 25 ms and no packet followed a datagram of the server's after it was read: the connection's first
   datagram, or a failure before the server sent anything. The server keeps the client's value once read (`peer_told`), so no change of it is
   needed; what is missing is that a first datagram's connection applied the parameters of an answer it then failed after.
 - A token came, the server was asked, or a space's packet numbers were used up.
+
+## Checked (the one-packet case)
+
+At 054c96d90: `quick.sh` on `shell/{gone_tls,gone_tls_fed,gone_lone,gone_idle,gone_first,born_shut,gone_lead}` and
+`quictls/qsg::unheard`; seeds 1-4 of `shell/{gone_tls,gone_tls_lone,gone_tls_fed}`; textgate; `cargo test -p shell`. Not run:
+a whole crate, ct-check, the other cheap gates. A `hide` in a lemma with a large context can loop on the `fuel_defaults`
+axioms (seen with `smt.qi.profile`); taking the `hide`s out fixed four fns here.
 
 ## Checked (item 1)
 
