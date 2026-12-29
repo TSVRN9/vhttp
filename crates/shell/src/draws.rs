@@ -362,6 +362,9 @@ pub proof fn lemma_drawn_refl(p: Seq<u8>)
     assert forall|j: int| 0 <= j < N_RANGES implies #[trigger] spared(p, j, cand(p, j)) by {
         assert(cand(p, j) == cand(p, j));
     }
+    assert forall|j: int, c: int| 0 <= j < c < N_RANGES && #[trigger] cand(p, j) == #[trigger] cand(p, c) implies pool_repeats(p, cand(p, j)) by {
+        assert(0 <= j < n_cands() && 0 <= c < n_cands());
+    }
 }
 
 /// The turn's draw, just recorded.

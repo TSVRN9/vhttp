@@ -2728,6 +2728,14 @@ pub open spec fn drawn_pool(p2: Seq<u8>, p: Seq<u8>) -> bool {
     &&& p.len() == crate::io::RAND_POOL && p2.len() == crate::io::RAND_POOL
     &&& forall|i: int| 0 <= i < crate::io::RAND_POOL && !in_ranges(i) ==> p2[i] == p[i]
     &&& forall|j: int| 0 <= j < N_RANGES ==> #[trigger] spared(p, j, cand(p2, j))
+    // no candidate of `p` serves twice: two ranges hold the same bytes only where two candidates of `p` do
+    &&& forall|j: int, c: int|
+        0 <= j < c < N_RANGES && #[trigger] cand(p2, j) == #[trigger] cand(p2, c) ==> pool_repeats(p, cand(p2, j))
+}
+
+/// Two candidates of `p` hold `x`.
+pub open spec fn pool_repeats(p: Seq<u8>, x: Seq<u8>) -> bool {
+    exists|a: int, b: int| 0 <= a < n_cands() && 0 <= b < n_cands() && a != b && #[trigger] cand(p, a) == x && #[trigger] cand(p, b) == x
 }
 
 /// `x` is range `j` of pool `p` or one of its spares.
