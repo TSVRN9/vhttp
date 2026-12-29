@@ -981,7 +981,7 @@ proof fn lemma_first_kept(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, uni
         ends_unit(run, m, i, c),
         run[m].slots.contains_key(c) && run[m + 1].slots.contains_key(c),
         ended_first(h, cfg, run, units, l, m, c, j, y),
-        !quic::conn::conn_stranded(run[m + 1].slots[c].q.h3s.conn),
+        !quic::conn::conn_two_paths(run[m + 1].slots[c].q.h3s.conn),
     ensures
         state_told(run[i].hist, run[i].last_now, since_to(run, units, i, c, Some(end_of(run, m, c)), None), run[i].slots[c].q.h3s.conn),
         run[m + 1].slots[c].q.h3s.conn.v_phase_spec() is Draining ==> state_told(run[i].hist, run[i].last_now,
@@ -1171,7 +1171,7 @@ proof fn lemma_took_why(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units
         ends_unit(run, m, i, c),
         run[m].slots.contains_key(c) && run[m + 1].slots.contains_key(c),
         ended_first(h, cfg, run, units, ls[j], m, c, j, ts[j].acts.drop_last()[v]),
-        !quic::conn::conn_stranded(run[m + 1].slots[c].q.h3s.conn),
+        !quic::conn::conn_two_paths(run[m + 1].slots[c].q.h3s.conn),
     ensures
         ({
             let g = ls[j].acts.drop_last();
@@ -1230,7 +1230,7 @@ proof fn lemma_unstranded(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, uni
         ends_unit(run, m, i, c),
         run[m].slots.contains_key(c) && run[m + 1].slots.contains_key(c),
     ensures
-        !quic::conn::conn_stranded(run[m + 1].slots[c].q.h3s.conn),
+        !quic::conn::conn_two_paths(run[m + 1].slots[c].q.h3s.conn),
 {
     hide(server_ok_run);
     crate::gone_home::lemma_unretired(h, cfg, run, units, ts, ls, j, x, i, c);
