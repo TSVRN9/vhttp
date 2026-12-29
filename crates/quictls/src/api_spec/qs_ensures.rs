@@ -560,6 +560,8 @@ pub open spec fn qs_ensures_pump_backlog(old: SpecQuicServer, new: SpecQuicServe
     // RFC 9000 §10.2: with a backlog or without, what is left to free of an ended connection does not grow.
     // Row closed-wake: a pump leaves a Closed connection no 1-RTT records outside its teardown.
     &&& old.v_conn_spec().v_phase_spec() is Closed ==> !quic::conn::v_rec_left(new.v_conn_spec())
+    // and h3 of a retired one ends the pump with no stream tracked.
+    &&& old.v_conn_spec().v_phase_spec() is Closed && old.v_conn_spec().v_closed_retired() ==> h3::api::h3_droppable(new.h3s.h3)
     &&& qs_left_kept(old, new)
     // A handshake once complete stays so.
     &&& old.v_conn_spec().v_live(PacketKind::OneRtt) ==> new.v_conn_spec().v_live(PacketKind::OneRtt)

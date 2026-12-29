@@ -21,7 +21,11 @@ pub open spec fn conn_left(v: SpecConn) -> nat {
 /// A Closed, retired connection has nothing left to free exactly when no pump has work on it.
 #[verifier::opaque]
 pub open spec fn conn_left_ok(v: SpecConn) -> bool {
-    v.v_phase_spec() is Closed && v.v_closed_retired() ==> (conn_left(v) == 0 <==> !v.v_td_pending() && !v_rec_backlog(v))
+    v.v_phase_spec() is Closed && v.v_closed_retired() ==> {
+        &&& conn_left(v) == 0 <==> !v.v_td_pending() && !v_rec_backlog(v)
+        // Row closed-wake: the recovery's part alone, whatever teardown is left.
+        &&& v_rec_measure(v) == 0 <==> !v_rec_backlog(v)
+    }
 }
 
 /// A retired connection has no stream event left to hand up (N8, RFC 9000 §10.2).
