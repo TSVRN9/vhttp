@@ -1475,6 +1475,24 @@ pub open spec fn send_view(old: SpecServer, slot: ConnId, new: SpecServer, chain
     }
 }
 
+/// Nothing waits in any state a transmit passes through (`quictls::api_spec::qs_step::transmit_step`), if nothing did at the first.
+#[verifier::spinoff_prover]
+proof fn lemma_chain_waiting(old: SpecServer, slot: ConnId, now: u64, new: SpecServer, chain: Seq<SpecQuicServer>, paths: Seq<PathId>, i: int)
+    requires
+        none_waiting(old.slots[slot].q),
+        sends_chain(old, slot, now, new, chain, paths),
+        0 <= i <= new.hist.len() - old.hist.len(),
+    ensures
+        none_waiting(chain[i]),
+    decreases i,
+{
+    if i > 0 {
+        lemma_chain_waiting(old, slot, now, new, chain, paths, i - 1);
+        assert(sent_at(new.hist, old.hist.len() as int, old.slots[slot], now, paths, chain, i - 1));
+        reveal(transmit_step);
+    }
+}
+
 /// One send, as a run step of its own.
 proof fn lemma_send_step(
     old: SpecServer,
@@ -1519,6 +1537,8 @@ proof fn lemma_send_step(
     assert(sent_at(new.hist, old.hist.len() as int, old.slots[slot], now, paths, chain, i));
     assert(a.slots[slot].addrs == old.slots[slot].addrs);
     assert(sent_at(b.hist, a.hist.len() as int, a.slots[slot], now, p2, c2, 0));
+    lemma_chain_waiting(old, slot, now, new, chain, paths, i);
+    lemma_chain_waiting(old, slot, now, new, chain, paths, i + 1);
     assert(sends_chain(a, slot, now, b, c2, p2));
     assert(sent_ok(a, slot, now, b));
     assert(admitted_ok(a, b));
@@ -1578,6 +1598,7 @@ proof fn lemma_send_last(
     assert(units_frame(a, new, Some(slot)));
     let c2 = seq![chain[k], chain[k + 1]];
     let p2 = Seq::<PathId>::empty();
+    lemma_chain_waiting(old, slot, now, new, chain, paths, k);
     assert(sends_chain(a, slot, now, new, c2, p2));
     assert(sent_ok(a, slot, now, new));
     assert(admitted_ok(a, new));

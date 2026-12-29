@@ -15,6 +15,7 @@ use crate::api_spec::conn_api::next_timeout_ok;
 #[cfg(verus_keep_ghost)]
 use crate::api_spec::mem_ask::*;
 use crate::api_spec::conn_step::*;
+use crate::api_spec::conn_record::*;
 use crate::api_spec::conn_view::*;
 #[allow(unused_imports)]
 use crate::api_spec::conn_vocab::*;
@@ -29,7 +30,7 @@ use crate::datagram::{OutDatagram, PathId, PlainPacket, SpecOutDatagram, SpecPla
 #[cfg(verus_keep_ghost)]
 use crate::datagram::plain_wf;
 #[cfg(verus_keep_ghost)]
-use crate::conn::{conn_peer_inv, conn_rec_kept, has_short, v_rec_backlog};
+use crate::conn::{conn_peer_inv, conn_rec_kept, has_short, v_has_records, v_rec_backlog, v_rec_measure};
 use crate::lifecycle::Phase;
 use crate::path::PathState;
 use crate::payload::PacketKind;
@@ -515,6 +516,8 @@ pub trait ConnApi: Sized {
                 },
             ),
             old(b).n() - final(b).n() <= x_conn(crate::datagram::MAX_DATAGRAM as nat),
+            // A send leaves recovery's queue empty, if it was.
+            !v_has_records(old(self).view()) ==> !v_has_records(final(self).view()),
             r matches Some(d) ==> d@.packets.len() <= 3,
     ;
 
@@ -749,6 +752,34 @@ pub trait ConnApi: Sized {
             final(b).asked() <= old(b).asked(),
             r == conn_has_backlog(self.view()),
             old(b).n() - final(b).n() <= x_conn(0),
+    ;
+
+    /// Whether loss recovery has a record, or a discarded space's node, still to process.
+    fn has_records(&self, Tracked(b): Tracked<&mut Budget>) -> (r: bool)
+        requires
+            self.wf(),
+            old(b).n() >= x_conn(0),
+        ensures
+            final(b).asked() <= old(b).asked(),
+            r == v_has_records(self.view()),
+            old(b).n() - final(b).n() <= x_conn(0),
+    ;
+
+    /// One record of loss recovery's queue processed: what `backlog_step` does of it, and nothing else. The weight never
+    /// exceeds `2 * MAX_RECORDS`, and what a step asks for is paid by what the weight falls (`m_c_weight`).
+    fn count_record(&mut self, Tracked(b): Tracked<&mut Budget>)
+        requires
+            old(self).wf(),
+            old(b).n() >= x_bstep(),
+        ensures
+            sized() && Self::capped() ==> final(b).asked() + m_c_weight() * v_rec_measure(final(self).view()) <= old(b).asked()
+                + m_c_weight() * v_rec_measure(old(self).view()),
+            final(self).wf(),
+            conn_step_counted(old(self).view(), final(self).view()),
+            v_rec_measure(old(self).view()) <= 2 * crate::api::recovery::MAX_RECORDS,
+            // each call with a record to process is one step nearer the queue's end
+            v_has_records(old(self).view()) ==> v_rec_measure(final(self).view()) < v_rec_measure(old(self).view()),
+            old(b).n() - final(b).n() <= x_bstep(),
     ;
 
     /// D13: one bounded step of the stream backlog and the teardown slots (`B_PUMP` units of each share).
@@ -1064,6 +1095,7 @@ pub open spec fn conn_sat(z: SpecConn, zc: SpecConn, tp: TransportParams, tp_pee
     &&& conn_step_on_reset_candidate(z, z, Seq::new(16, |_i: int| 0u8), 0)
     &&& conn_step_close(z, z, 0, false, Seq::empty(), 0)
     &&& conn_step_backlog_step(z, z)
+    &&& conn_step_counted(z, z)
     &&& conn_step_discard_closed(z, z)
     &&& conn_droppable(zc)
 }
@@ -1329,6 +1361,8 @@ pub open spec fn conn_sat_open_trace(w: SatOpen) -> bool {
     &&& conn_step_stream_release(w.zs, w.zr, 0)
     &&& conn_step_poll_stream_events(w.zr, w.ze, Seq::empty(), w.zr.v_events_spec())
     &&& conn_step_backlog_step(w.ze, w.zb)
+    // no record left: the step changes nothing
+    &&& conn_step_counted(SpecConn { rs: None, ..w.zu }, SpecConn { rs: None, ..w.zu })
     &&& conn_step_stream_write(w.zb, w.zw, 0, Seq::empty(), false, Ok(0))
     &&& conn_step_stream_reset(w.zw, w.zt, 0, 0)
     &&& conn_step_stream_stop_sending(w.zt, w.zu, 0, 0)

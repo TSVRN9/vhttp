@@ -113,7 +113,7 @@ pub proof fn lemma_two_asked(din: nat, j: nat, k: nat, out: nat)
     requires
         j + k <= out,
     ensures
-        m_timer() + m_unit_transmit(j) + (m_middle(din) + m_timer() + m_unit_transmit(k)) <= m_turn(din, out),
+        m_timer() + m_drain() + m_unit_transmit(j) + (m_middle(din) + m_timer() + m_drain() + m_unit_transmit(k)) <= m_turn(din, out),
 {
     let t = m_transmit();
     assert((j + 2) * t + (k + 2) * t == (j + k + 4) * t) by (nonlinear_arith);
@@ -150,7 +150,7 @@ pub proof fn lemma_turn_asked(h0: Seq<Ev>, h2: Seq<Ev>, ht: Seq<Ev>, h4: Seq<Ev>
         k <= MAX_POLL_DGRAMS,
         k <= turn_sends(ht, h4),
         all_sent(ht, h2.len() as int, ht.len() as int),
-        asked <= m_timer() + m_unit_transmit(j) + m_middle(din) + m_timer() + m_unit_transmit(k),
+        asked <= m_timer() + m_drain() + m_unit_transmit(j) + m_middle(din) + m_timer() + m_drain() + m_unit_transmit(k),
     ensures
         turn_asked(h0, h4, asked),
 {
@@ -176,7 +176,7 @@ pub proof fn lemma_part_asked(h0: Seq<Ev>, h3: Seq<Ev>, h4: Seq<Ev>, asked: nat)
         all_sent(h4, h3.len() as int, h4.len() as int),
         grown(h3, h4) <= MAX_POLL_DGRAMS,
         turn_in(h0, h4) <= MAX_RECV,
-        asked <= m_unit_part() + m_unit_transmit(grown(h3, h4)),
+        asked <= m_unit_part() + m_drain() + m_unit_transmit(grown(h3, h4)),
     ensures
         turn_asked(h0, h4, asked),
 {
@@ -272,7 +272,7 @@ pub proof fn lemma_peak_boot(h: Seq<Ev>)
     lemma_cost_boot(h, Res { conns: Seq::empty(), mem: 0, steps: Seq::empty(), asked: Seq::empty(), boot: 0 });
 }
 
-/// The bytes held at any moment of any turn are at most 2,403,140,389 (2.23 GiB). `held` is what the server held when turn `i`
+/// The bytes held at any moment of any turn are at most 2,367,489,349 (2.20 GiB). `held` is what the server held when turn `i`
 /// began: `mem_bounded` of the measurements then (`before`), which `Server` ensures after boot and after every turn. `since` is what the
 /// turn had asked of the allocator by that moment: `Budget::asked` only rises, so it is at most the turn's whole. What the
 /// turn gives back is not taken off, so the bytes held are at most the sum. Before the first turn the bytes held are at most `BOOT_MEM`, less than
@@ -286,7 +286,7 @@ pub proof fn theorem_peak_shipped(h: Seq<Ev>, r: Res, before: Res, i: int, since
         since <= r.asked[i],
     ensures
         before.mem + since <= MEM_TOTAL() + TURN_MEM(),
-        MEM_TOTAL() + TURN_MEM() == 2_403_140_389,
+        MEM_TOTAL() + TURN_MEM() == 2_367_489_349,
         r.boot <= BOOT_MEM() ==> r.boot <= MEM_TOTAL() + TURN_MEM(),
 {
     reveal(peak_ok);
