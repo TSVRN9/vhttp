@@ -1214,26 +1214,94 @@ proof fn lemma_hushed_ended(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, u
         lemma_hushed_sends(h, b, xs, xs.len() as int);
         assert(xs.take(xs.len() as int) =~= xs);
     } else {
-        let k = y.n - m;
-        let (zs, us) = (xs.take(k), xs.skip(k));
-        let o = run[i].slots[c].q.h3s.conn.ld.steps.len() as int;
-        let g = woven(y.r, y.addrs, true, o, b, zs);
-        assert forall|v: int| 0 <= v < zs.len() && (#[trigger] zs[v]) is Sent implies hushed(h, weave(y.r, y.addrs, true, o, b, zs, v), zs[v]->Sent_ps) by {
-            lemma_hushed_before(h, cfg, run, units, i, c, y, v);
-        }
-        lemma_hushed_woven(h, y.r, y.addrs, true, o, b, zs);
-        assert forall|v: int| 0 <= v < us.len() implies (#[trigger] us[v]) is Sent && hushed(h, g + us.take(v), us[v]->Sent_ps) by {
-            assert(us[v] == xs[k + v]);
-            assert(all_close(us[v]->Sent_ps)) by {
-                assert(crate::home_end::quit_act(xs[k + v]));
-                reveal(crate::home_end::quit_act);
-            }
-            lemma_close_hushed(h, g + us.take(v), us[v]->Sent_ps);
-        }
-        lemma_put_all_sent(g, us);
-        lemma_hushed_sends(h, g, us, us.len() as int);
-        assert(us.take(us.len() as int) =~= us);
+        lemma_hushed_late(h, cfg, run, units, i, c, y, xs);
     }
+}
+
+/// What was woven of it, up to its last open datagram (split off for the rlimit).
+#[verifier::spinoff_prover]
+proof fn lemma_hushed_polled(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, i: int, c: ConnId, y: Rec, xs: Seq<Act>)
+    requires
+        server_ok_run(h, cfg, run, units),
+        0 <= i < units.len(),
+        units[i] is Transmit,
+        led_of(run, units, i).0.who.contains_key(c),
+        ({
+            let (w, w2) = (led_of(run, units, i).0, led_of(run, units, i + 1).0);
+            let (j, e) = (w.who[c], run[i].slots[c].q.h3s.conn);
+            let (m, a, b) = (w.ls[j].acts.len() as int, w2.ls[j].acts, whole_of(run, units, i)[j]);
+            &&& 0 <= j < w.ls.len() && w.ls[j].acts.is_prefix_of(a)
+            &&& e.v_phase_spec() is Open
+            &&& xs == a.skip(m)
+            &&& m < y.n <= a.len() && ld_ok(y.r) && y.r.grew(e.ld)
+            &&& tied(sents(y.r.steps), flights(run[i + 1].hist, a.take(y.n)), y.addrs) && polls_on(y.r, e.ld.steps.len() as int)
+            &&& sent_hushed(h, b)
+        }),
+    ensures
+        ({
+            let (w, e) = (led_of(run, units, i).0, run[i].slots[c].q.h3s.conn);
+            let j = w.who[c];
+            sent_hushed(h, woven(y.r, y.addrs, true, e.ld.steps.len() as int, whole_of(run, units, i)[j], xs.take(y.n - w.ls[j].acts.len())))
+        }),
+{
+    hide(server_ok_run);
+    let (w, w2) = (led_of(run, units, i).0, led_of(run, units, i + 1).0);
+    let j = w.who[c];
+    let (a, b) = (w.ls[j].acts, whole_of(run, units, i)[j]);
+    let zs = xs.take(y.n - a.len() as int);
+    let o = run[i].slots[c].q.h3s.conn.ld.steps.len() as int;
+    assert forall|v: int| 0 <= v < zs.len() && (#[trigger] zs[v]) is Sent implies hushed(h, weave(y.r, y.addrs, true, o, b, zs, v), zs[v]->Sent_ps) by {
+        lemma_hushed_before(h, cfg, run, units, i, c, y, v);
+    }
+    lemma_hushed_woven(h, y.r, y.addrs, true, o, b, zs);
+}
+
+/// `lemma_hushed_ended` of a transmit that polled past the life's acts (split off for the rlimit).
+#[verifier::spinoff_prover]
+proof fn lemma_hushed_late(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, i: int, c: ConnId, y: Rec, xs: Seq<Act>)
+    requires
+        server_ok_run(h, cfg, run, units),
+        0 <= i < units.len(),
+        units[i] matches Unit::Transmit { slot, .. } && slot == c,
+        led_of(run, units, i).0.who.contains_key(c),
+        ({
+            let (w, w2) = (led_of(run, units, i).0, led_of(run, units, i + 1).0);
+            let (j, e) = (w.who[c], run[i].slots[c].q.h3s.conn);
+            let (m, a, b) = (w.ls[j].acts.len() as int, w2.ls[j].acts, whole_of(run, units, i)[j]);
+            &&& 0 <= j < w.ls.len() && w.ls[j].acts.is_prefix_of(a)
+            &&& e.v_phase_spec() is Open
+            &&& xs == a.skip(m)
+            &&& forall|v: int| 0 <= v < xs.len() ==> (#[trigger] xs[v]) is Sent
+            &&& forall|v: int| 0 <= v < xs.len() && y.n <= m + v ==> crate::home_end::quit_act(#[trigger] xs[v])
+            &&& m < y.n <= a.len() && ld_ok(y.r) && y.r.grew(e.ld)
+            &&& tied(sents(y.r.steps), flights(run[i + 1].hist, a.take(y.n)), y.addrs) && polls_on(y.r, e.ld.steps.len() as int)
+            &&& whole_of(run, units, i + 1)[j] == put_all(woven(y.r, y.addrs, true, e.ld.steps.len() as int, b, xs.take(y.n - m)), xs.skip(y.n - m))
+            &&& sent_hushed(h, b)
+        }),
+    ensures
+        sent_hushed(h, whole_of(run, units, i + 1)[led_of(run, units, i).0.who[c]]),
+{
+    hide(server_ok_run);
+    let (w, w2) = (led_of(run, units, i).0, led_of(run, units, i + 1).0);
+    let j = w.who[c];
+    let (a, a2, b) = (w.ls[j].acts, w2.ls[j].acts, whole_of(run, units, i)[j]);
+    let m = a.len() as int;
+    let k = y.n - m;
+    let (zs, us) = (xs.take(k), xs.skip(k));
+    let o = run[i].slots[c].q.h3s.conn.ld.steps.len() as int;
+    let g = woven(y.r, y.addrs, true, o, b, zs);
+    lemma_hushed_polled(h, cfg, run, units, i, c, y, xs);
+    assert forall|v: int| 0 <= v < us.len() implies (#[trigger] us[v]) is Sent && hushed(h, g + us.take(v), us[v]->Sent_ps) by {
+        assert(us[v] == xs[k + v]);
+        assert(all_close(us[v]->Sent_ps)) by {
+            assert(crate::home_end::quit_act(xs[k + v]));
+            reveal(crate::home_end::quit_act);
+        }
+        lemma_close_hushed(h, g + us.take(v), us[v]->Sent_ps);
+    }
+    lemma_put_all_sent(g, us);
+    lemma_hushed_sends(h, g, us, us.len() as int);
+    assert(us.take(us.len() as int) =~= us);
 }
 
 /// The packets of a life's acts and of the first of a transmit's after them are apart (split from `lemma_hushed_before` for the rlimit).
