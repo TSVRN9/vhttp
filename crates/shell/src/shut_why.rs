@@ -29,15 +29,19 @@ verus! {
 
 /// The last event of `h` is a datagram that ends in a reset token the client gave (`c`'s logs).
 pub open spec fn token_last(h: Seq<Ev>, c: quic::api_spec::conn_view::SpecConn) -> bool {
-    h.len() > 0 && h.last() is Recv && ev_data(h.last()).len() >= 16 && quic::rfc_tokens::token_told(
-        c.rx_log,
+    h.len() > 0 && h.last() is Recv && ev_data(h.last()).len() >= 16 && quic::rfc_resets::token_held(
+        c,
         ev_data(h.last()).subrange(ev_data(h.last()).len() - 16, ev_data(h.last()).len() as int),
     )
 }
 
-/// A connection whose draining period that datagram began, its close unsent: its life says no `Reset` (`quietness::quiet`).
+/// A connection whose draining period that datagram began, its close unsent, the token one to take no more (`reset_told`): the datagram
+/// retired its ID (`shut_ticks.rs`).
 pub open spec fn drained_unsaid(h: Seq<Ev>, v: quic::api_spec::conn_view::SpecConn) -> bool {
-    v.v_phase_spec() is Draining && v.v_close_spec() is Some && !peer_end(v) && token_last(h, v)
+    v.v_phase_spec() is Draining && v.v_close_spec() is Some && !peer_end(v) && token_last(h, v) && !quic::rfc_resets::reset_told(
+        v,
+        ev_data(h.last()).subrange(ev_data(h.last()).len() - 16, ev_data(h.last()).len() as int),
+    )
 }
 
 /// At view `m` slot `c`, there ever since, had begun to close or drain, or a timer ended it, as no later view says of it.
@@ -50,11 +54,16 @@ pub open spec fn went_at(run: Seq<SpecServer>, units: Seq<Unit>, m: int, k: int,
     })
 }
 
+/// The last packet it took has us retire connection IDs of the client's (`retire_end`, less the second path).
+pub open spec fn retired_last(v: quic::api_spec::conn_view::SpecConn) -> bool {
+    v.rx_log.len() > 0 && quic::rfc_conn::pkt_retires(v.rx_log.last())
+}
+
 /// Why a connection that drains or is over at view `k` got so, its life `a` there.
 #[verifier::opaque]
 pub open spec fn gone_for(run: Seq<SpecServer>, units: Seq<Unit>, a: Seq<Act>, k: int, c: ConnId) -> bool {
     let v = run[k].slots[c].q.h3s.conn;
-    ||| peer_end(v) || closed_sent(v) || retire_end(v) || spent_all(v.out_log)
+    ||| peer_end(v) || closed_sent(v) || retired_last(v) || spent_all(v.out_log)
     ||| was_reset(a)
     ||| exists|m: int| 0 <= m <= k && #[trigger] went_at(run, units, m, k, c)
 }
@@ -110,6 +119,10 @@ pub proof fn lemma_gone_why(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, u
         assert(crate::drain_told::told_drained(run[k], w3, c)) by {
             reveal(crate::drain_told::all_told);
         }
+        if u is Datagram && old.slots[c].q.h3s.conn.v_phase_spec() is Open && !quietness::peer_closed(old.slots[c].q.h3s.conn,
+            new.slots[c].q.h3s.conn) && crate::drain_told::drained_reset(u, new.slots[c].q.h3s.conn) {
+            crate::drain_told::lemma_reset_at_unit(h, cfg, run, units, i, c);
+        }
         lemma_gone_now(run, units, y, i, c);
     }
 }
@@ -127,6 +140,9 @@ proof fn lemma_token_drained(old: SpecServer, u: Unit, new: SpecServer, c: ConnI
         !quietness::peer_closed(old.slots[c].q.h3s.conn, new.slots[c].q.h3s.conn),
     ensures
         token_last(new.hist, new.slots[c].q.h3s.conn),
+        new.hist.last() is Recv,
+        ev_data(new.hist.last()) == u->Datagram_d,
+        u->Datagram_d.len() >= 21,
 {
     let (p, q) = (old.slots[c].q, new.slots[c].q);
     assert(p != q);
@@ -189,6 +205,8 @@ proof fn lemma_gone_now(run: Seq<SpecServer>, units: Seq<Unit>, y: Seq<Act>, i: 
             run[i], units[i], run[i + 1], c),
         quietness::quiet(run[i + 1].slots[c].q.h3s.conn) && !peer_end(run[i + 1].slots[c].q.h3s.conn) ==> was_reset(y),
         unit_ok(run[i], units[i], run[i + 1]),
+        units[i] is Datagram && run[i].slots[c].q.h3s.conn.v_phase_spec() is Open && !quietness::peer_closed(run[i].slots[c].q.h3s.conn,
+            run[i + 1].slots[c].q.h3s.conn) && crate::drain_told::drained_reset(units[i], run[i + 1].slots[c].q.h3s.conn) ==> was_reset(y),
     ensures
         gone_for(run, units, y, i + 1, c),
 {
@@ -205,7 +223,7 @@ proof fn lemma_gone_now(run: Seq<SpecServer>, units: Seq<Unit>, y: Seq<Act>, i: 
     } else if v.v_phase_spec() is Draining {
         if quictls::resets::peer_closed(p, v) {
             assert(pkt_closes(v.rx_log[v.rx_log.len() - 1]));
-        } else if !peer_end(v) && v.v_close_spec() is Some {
+        } else if !peer_end(v) && v.v_close_spec() is Some && !was_reset(y) {
             assert(stays(run, c, k, k));
             assert(went_at(run, units, k, k, c));
         }
