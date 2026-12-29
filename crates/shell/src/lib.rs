@@ -175,6 +175,8 @@ pub mod paths_lasting;
 #[cfg(verus_keep_ghost)]
 pub mod paths_counted;
 #[cfg(verus_keep_ghost)]
+pub mod paths_heard;
+#[cfg(verus_keep_ghost)]
 pub mod home_end;
 #[cfg(verus_keep_ghost)]
 pub mod ending_home;
