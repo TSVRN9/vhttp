@@ -1105,7 +1105,7 @@ pub proof fn lemma_revert_astray_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a
         !stays_to_close(h, cfg, l, a, ev_peer(h[at]), ps),
         0 <= k < ps.len() && !probing(ps[k].frames),
         !only_closes(ps) || Some(ev_peer(h[at])) != last_valid(h, cfg, l, a, a.len()) || forall|m: int|
-            0 <= m < a.len() ==> ((#[trigger] a[m]) matches Act::Sent { at: b, ps: qs, .. } && only_closes(qs) ==> !path_failed(h, cfg, l, a, ev_peer(h[b]))),
+            0 <= m < a.len() ==> ((#[trigger] a[m]) matches Act::Sent { at: b, ps: qs, .. } ==> (only_closes(qs) ==> !path_failed(h, cfg, l, a, ev_peer(h[b])))),
     ensures
         !sent_allowed(h, cfg, l, a, at, ps, gens),
 {
