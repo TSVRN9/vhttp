@@ -1434,7 +1434,7 @@ pub open spec fn all_taken(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>) ->
 
 /// The packets of the first acts are apart if all are.
 #[verifier::spinoff_prover]
-proof fn lemma_apart_prefix(h: Seq<Ev>, a: Seq<Act>, b: Seq<Act>)
+pub proof fn lemma_apart_prefix(h: Seq<Ev>, a: Seq<Act>, b: Seq<Act>)
     requires
         a.is_prefix_of(b),
         apart_all(pkts(h, b)),

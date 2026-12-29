@@ -254,9 +254,11 @@ proof fn lemma_put_ok(h: Seq<Ev>, a: Seq<Act>, y: Act, s: LdState, m: Map<PathId
         assert forall|n: int| 0 <= n < w.len() && live(s.v, w[n]) implies told_as(b, #[trigger] w[n]) by {
             assert(told_as(a, w[n]));
         }
-        assert forall|n: int| 0 <= n < w.len() && live(s.v, w[n]) implies of_queue(h, b, s, m, #[trigger] w[n]) by {
-            assert(of_queue(h, a, s, m, w[n]));
-            lemma_of_push(h, a, z, s, m, w[n]);
+        assert forall|bi: int, y: int|
+            0 <= bi < s.v.backlog.len() && 0 <= y < s.v.backlog[bi].records.len() && live(s.v, rec_fate(s.v.backlog, bi, y)) implies of_queue(h, b, s, m,
+                #[trigger] rec_fate(s.v.backlog, bi, y)) by {
+            assert(of_queue(h, a, s, m, rec_fate(s.v.backlog, bi, y)));
+            lemma_of_push(h, a, z, s, m, rec_fate(s.v.backlog, bi, y));
         }
     }
 }

@@ -111,6 +111,11 @@ changes to quic and `gone.rs` (seen by `dev.sh` with them reverted to a86a06318)
 At `lemma_held_bare`: `quick.sh` on `shell/{gone_paths,gone_paths_took}` (seed 0); the lemma by `dev.sh` on seeds 0-4; `cargo test
 --workspace`; textgate, comment_gate.
 
+At 96e60ba76 (road_held, births, road_upto's split): `quick.sh` on the modules changed and their direct users (the quictls modules,
+`quic/{h3s_send,h3s_own,h3_server_api,conn::cids}`, `shell/{road_upto,road_held,amps,compose,heard_step,replies,wake,gone_paths,
+gone_paths_took,roads,away,amps_named,paths_born}`) on seeds 0-4; `cargo test --workspace`; textgate, comment_gate (both at cc55bfe45,
+which differs by one verifier attribute). Later commits add docs and `road_units.rs`, not yet in lib.rs.
+
 ## The round-trip step (`shell/rtts_step.rs`)
 
 `rtts_step::lemma_rtts_step` gives `rtts_step` from `server_ok_run`, `tps_as` of the last view, `open_carried_upto` of the whole run, and
@@ -134,3 +139,23 @@ Open in `dg_left`, per datagram:
   strengthened specs: `timeout_step` ensures `trs_lawful`; the shell's calls (`send_response`, `send_body`, `goaway`, `end`, `retire`) and the
   reset candidate ensure the paths unchanged.
 - `road_held::lemma_born_road`: a connection's first unit gives `road_view` at the view after it.
+
+## Road step, units that change no path (`shell/road_units.rs`)
+
+`quiet` / `calm` acts keep `road_view`; recovery's (`lemma_run_calm`) and HTTP/3's (`lemma_said_calm`) are calm. Proved of a Slot,
+Part, Deferred or Dropped unit (`lemma_road_shell`), and of a Timer that leaves the path (`lemma_road_said`, which asks that the road be
+unchanged). Left of road_step here: Transmit (its sent challenges, the open row below) and a Timer that fails the path.
+Checked at f4b1aba5b: `quick.sh shell/{road_units,road_held,road_upto}` seeds 0-4, `rtts_step` seed 0, `cargo test --workspace`, textgate,
+comment_gate. proof-callers is red on `lemma_held_bare`, `lemma_paths_took`, `lemma_rtts_step`, four stale lines and MAX_UNCALLED.
+
+## Open row: an answer got before its challenge was sent
+
+`master::challenged(.., answered = true)` asks only that a PATH_RESPONSE with the challenge's bytes is among `frames_in(a)`, earlier
+ones included, and no premise stops one life drawing the same 8 bytes twice (`draws_apart` speaks of two lives). Such a run: the acts
+hold the path to `x` failed, the server has not yet run its timers, and it sends `x` a challenge whose bytes a response already held.
+`path_failed(.., x)` then turns false and `road_view` does not hold. The quiet units (`shell/road_units.rs`, `quiet`) ask that a sent
+challenge has no response among the frames got: that condition is open. How an answer counts for a challenge is pathact's definition
+(being changed with the owner's approval).
+pathact (2026-12-29, their change not landed yet): `answered_in` and `carried_full` will count a response only after its challenge's Sent
+act; `challenged(.., true)`, which `path_failed` uses, stays unordered. Ordering it would be a further change of the statement, for the
+coordinator or owner to rule on.

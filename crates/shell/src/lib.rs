@@ -215,6 +215,8 @@ pub mod paths_pto;
 #[cfg(verus_keep_ghost)]
 pub mod paths_lasting;
 #[cfg(verus_keep_ghost)]
+pub mod paths_lasts;
+#[cfg(verus_keep_ghost)]
 pub mod paths_valid;
 #[cfg(verus_keep_ghost)]
 pub mod paths_counted;
@@ -343,6 +345,8 @@ pub mod gone_paths;
 pub mod road_upto;
 #[cfg(verus_keep_ghost)]
 pub mod road_held;
+#[cfg(verus_keep_ghost)]
+pub mod road_units;
 #[cfg(verus_keep_ghost)]
 pub mod rtts_step;
 /// Proof only.

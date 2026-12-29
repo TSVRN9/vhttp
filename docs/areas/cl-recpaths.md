@@ -164,8 +164,20 @@ the PTO count, the spaces given up) and, in each space in use, `flight_told` (`p
 `known`, `level` at `m[q]`, `counted_anew`, the run facts `floored` and `ordered`, and `fresh`: a batch packet of the path's current epoch
 left after the address was last confirmed. `ld_persist::theorem_persistent` now says the two packets are of that epoch. No caller yet.
 
-`paths_lasting::lemma_tab_step_lasting`: a pump step keeps `all_lasting` of the acts, one `Persist` per declared path, so an induction over
-the steps can call it (`ripe`: `level`, `fresh` and the paths' estimators per declared path; `counted_anew` as `home_lasting` has it).
+`paths_lasting::lemma_tab_step_lasting`: a pump step keeps `all_lasting` of the acts, one `Persist` per declared path (`ripe`: `level`,
+`fresh` and the paths' estimators per declared path; `counted_anew` as `home_lasting` has it). Its induction over the steps and the run is
+`paths_lasts` (below).
+
+## `lasting_views` of every run (paths_lasts, session cl-lastviews)
+
+`paths_lasts::lemma_lasting_views`: `lasting_views` of every run under `dg_held` and `open_carried`; `paths_run::lemma_paths_views` calls
+it, so `told_views` no longer asks it. The induction keeps `home_lasting::lasting_slot` of each open slot at each view
+(`view_lasts`): `lemma_lasting_born` where a unit made the slot, `lemma_lasting_next` over every other unit, walking the unit's steps
+(`grounds`: what they go by) with `lemma_tab_step_lasting` at each pump.
+
+What a pump takes of a batch after the batch was begun in an earlier unit is read of the queue: `paths_q::queue_ok`'s third clause is
+`all_queued`, every record of every batch whose keys are kept, one the controller has taken too (it was `waiting` only). So each record's
+epoch is its path's current one iff the packet is not `too_old`, at every view, and no account of when an epoch grew is needed.
 
 ## The walk (branch phase-cl-recpaths-walk)
 
@@ -261,8 +273,8 @@ the acts' for the address the acts are on after the packet.
 `paths_run::lemma_paths_views`: at every view of every run (the one after the last unit too), of every open slot with a life
 (`view_told`), the round trip of each path of the table is the acts' (`rtt_view`), each path's bytes in flight are theirs and an address
 with no path is unmet (`flight_view`), and each window's `cwnd` is theirs (`paths_fits_run::told_view`). The round trips and the windows
-are of `paths_all::lemma_paths_carried`; so its premises are those (`dg_held`, `open_carried`) and `lasting_views`:
-step 6's `all_lasting` at each view (not discharged: `paths_lasting::lemma_tab_step_lasting` has no induction over it).
+are of `paths_all::lemma_paths_carried`; so its premises are those (`dg_held`, `open_carried`). Step 6's `all_lasting` at each view
+(`lasting_views`) is `paths_lasts::lemma_lasting_views`, of the same two.
 `lemma_views_told`: `told_views` of the same premises; no caller yet.
 
 Of a unit that hears no datagram the round trips are kept (`lemma_quiet_view`), over `paths_calm` (now also over a step that starts a
@@ -357,7 +369,6 @@ phase-cl-recpaths3: phase-cl-recpaths-joint bf38ed259 and phase-cl-recpaths5 cc5
 | `road_step` of moving datagrams, timers that fail a validation, pump, transmit and slot units (`road_upto`, `road_held`) | `lemma_road_rtts` | recpaths5 |
 | `open_carried`: a pump of a slot not known sound (above); a datagram outside `heard_case` and `new_case` | `rtts_step`, `paths_all` | recpaths6 |
 | `dg_left`: no answer lost, the earlier packets keep `current_path`, `road_view`'s failed arm | `rtts_step` | recpaths3 |
-| `lasting_views` (step 6's `all_lasting` at each view) | `paths_run`, `told_views`, `lemma_rtts_step` (of the new-path datagram) | lastviews (proved there, not merged here) |
 | `cut_seen`'s `app_closing` conjunct | `gone_paths_took` | recpaths5 |
 
 ## Merge of cl-pathact (adce03942) into cl-recpaths-dgleft: WIP, not Ready

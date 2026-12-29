@@ -249,7 +249,7 @@ proof fn lemma_sents_on(r: LdRun, o: int, j: int)
 }
 
 #[verifier::spinoff_prover]
-proof fn lemma_since_step(r: LdRun, o: int, j: int)
+pub proof fn lemma_since_step(r: LdRun, o: int, j: int)
     requires
         ld_ok(r),
         0 <= o <= j < r.steps.len(),

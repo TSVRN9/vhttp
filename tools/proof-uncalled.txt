@@ -92,7 +92,6 @@ shell::lemma_born_pto	a step of row e5-deadlines (docs/areas/cl-gone.md, the fir
 shell::lemma_born_kept_view	the same row, step 3: a slot born closing or draining is kept until three PTO from its first datagram; the same form calls it (batch 10)
 shell::lemma_paths_move	row mm-rec-paths: the walk of recpaths, not yet joined
 shell::lemma_tab_pto	row mm-rec-paths: the walk of recpaths, not yet joined
-shell::lemma_tab_step_lasting	row mm-rec-paths: the walk of recpaths, not yet joined
 shell::paths_view::lemma_view_told	row mm-rec-paths: the walk of recpaths, not yet joined
 shell::lemma_views_told	told_views at every view, waits for its caller: act_ok's window clauses, once the premises of paths_all are proved (row mm-rec-paths)
 shell::gone_held::lemma_moved_held	gone_ok of a held close of a client that moved; its caller needs gone_took over several paths (row e5-deadlines)
@@ -100,18 +99,17 @@ shell::lemma_moved_ours	gone_ok after our close, of a client that moved; its cal
 shell::lemma_moved_packet	gone_ok after a closing packet, of a client that moved; its caller needs gone_took over several paths (row e5-deadlines)
 shell::lemma_moved_waited	the timer arm of gone_ok of a client that moved; its caller needs paths_told at the views (row mm-rec-paths)
 shell::gone_paths::lemma_paths_kept	gone_kept of a client at any number of addresses; its caller needs the views' round trips and road (row mm-rec-paths)
-shell::road_upto::lemma_road_rtts	the induction over the road step and the round-trip step, both still to prove (rows mm-path-act, mm-rec-paths)
-shell::road_upto::lemma_road_observe	the road step of an observed event; road_step, still to prove for the other units, takes it (row mm-path-act)
-shell::road_upto::lemma_road_stayed	the road of a client that stayed at one address; road_step, still to prove, takes it (row mm-path-act)
-shell::road_held::lemma_born_road	the road step of a new connection; road_step, still to prove, takes it (row mm-path-act)
+shell::lemma_road_rtts	the induction over the road step and the round-trip step, both still to prove (rows mm-path-act, mm-rec-paths)
+shell::lemma_road_observe	the road step of an observed event; road_step, still to prove for the other units, takes it (row mm-path-act)
+shell::lemma_road_stayed	the road of a client that stayed at one address; road_step, still to prove, takes it (row mm-path-act)
+shell::lemma_born_road	the road step of a new connection; road_step, still to prove, takes it (row mm-path-act)
 shell::gone_paths::lemma_held_bare	what never_held starts from: a held-back close has no reason (row mm-rec-paths)
 shell::gone_paths_took::lemma_paths_took	gone_took of a client at any number of addresses; its caller needs the views' round trips, the road and the cuts (row mm-rec-paths)
 shell::lemma_first_active	the first path is the active one until the handshake is confirmed; its caller is the held close of a client that moved (row e5-deadlines)
-shell::lemma_paths_calm_range	round trips over several paths, for the step 4 induction (row mm-rec-paths)
 shell::lemma_paths_move	round trips over several paths, for the step 4 induction (row mm-rec-paths)
 shell::lemma_tab_pto	pto_at over several paths; waits for paths_told at the views (row mm-rec-paths)
-shell::lemma_tab_step_lasting	persistent congestion over several paths; waits for paths_told at the views (row mm-rec-paths)
 quictls::lemma_moved_ran	row mm-rec-paths (cl-recpaths-walk): the recovery history of log_moved, for the run induction
 shell::lemma_too_small	open work (row mm-path-act, item 3): its premises (2) to (5) are not proved of runs, so nothing calls it yet (docs/areas/cl-pathact.md)
 shell::lemma_kept_answer_counts	spec sanity witness (RFC 9000 §8.2.4, master::answer_counts): an answer to one of the newest challenges, or of the MAX_PAST before it, counts; no caller by design
 shell::lemma_revert_allowed	spec sanity witness (RFC 9000 §9.3.2, master::reverts_to_close): the close said again on the last validated address is allowed; no caller by design
+shell::lemma_road_shell	the road step of the shell's own calls and the minor units; road_step, still to prove, takes it (row mm-path-act)
