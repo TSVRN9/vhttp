@@ -84,6 +84,10 @@ use quictls::api_spec::qs_heard::stashed;
 use quic::h3s_event::AppEvent;
 use quic::h3_server_api::SendError;
 use quic::api_spec::conn_view::SpecConn;
+#[cfg(verus_keep_ghost)]
+use crate::ending_heard::cuts_here;
+#[cfg(verus_keep_ghost)]
+use quic::api_spec::ld_path::{lemma_frames_led, no_answer, rx_step};
 
 
 use crate::home_rtt::*;
@@ -1492,6 +1496,16 @@ pub proof fn lemma_due_upto(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq
             assert(all_due(h, cfg, ls[j], fs[j]));
             lemma_woven_still(r, new.slots[c].addrs, true, o, fs[j], xs);
             lemma_due_on(h, cfg, ls[j], fs[j], woven(r, new.slots[c].addrs, true, o, fs[j], xs));
+        } else if crate::ending_heard::cuts_here(old, u, new, w2, j) {
+            let c = leader(w2, j);
+            crate::ending_heard::lemma_cuts_shape(h, old, u, new, w, w2, fs, j);
+            let o = old.slots[c].q.h3s.conn.ld.steps.len() as int;
+            let r = cut_ld(old, u->Datagram_now, new, c);
+            let xs = w2.ls[j].acts.skip(w.ls[j].acts.len() as int);
+            assert(all_due(h, cfg, ls[j], fs[j]));
+            lemma_cut_rx(h, old, u, new, w, w2, j, x);
+            lemma_woven_still(r, new.slots[c].addrs, false, o, fs[j], xs);
+            lemma_due_on(h, cfg, ls[j], fs[j], woven(r, new.slots[c].addrs, false, o, fs[j], xs));
         } else if !(led(w2, j) && new.slots[leader(w2, j)].q.h3s.conn.v_phase_spec() is Open) {
             let (b, n) = if j < w.ls.len() { (fs[j], w.ls[j].acts.len() as int) } else { (Seq::empty(), 0) };
             let xs = w2.ls[j].acts.skip(n);
@@ -1570,6 +1584,186 @@ proof fn lemma_born_due(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<Spe
     }
     lemma_sampled_new(o, new.last_now);
     lemma_ran_sampled(o, r, q.log, 1, u->Datagram_now, new.last_now);
+}
+
+// =====================================================================================================================
+// A datagram that ended the connection: the history before the ending packet
+// =====================================================================================================================
+
+/// The entries of a log that answer no path's challenge take only steps of packets received: no probe timeout among them.
+pub proof fn lemma_ran_rx(o: LdRun, n: LdRun, b: Seq<TlsCall>, i: nat, now: u64)
+    requires
+        log_ran(o, n, b, i, now),
+        forall|k: int| i <= k < b.len() && (#[trigger] b[k]) is Got ==> no_reply(b[k]->Got_p.frames),
+    ensures
+        n.grew(o),
+        forall|v: int| o.steps.len() <= v < n.steps.len() ==> rx_step((#[trigger] n.steps[v]).act),
+    decreases b.len(),
+{
+    reveal_with_fuel(log_ran, 1);
+    if b.len() <= i {
+        lemma_idle_rx(o, n);
+    } else {
+        let m = choose|m: LdRun| log_ran(o, m, b.drop_last(), i, now) && #[trigger] entry_ran(m, n, b.drop_last(), b.last(), now);
+        assert forall|k: int| i <= k < b.drop_last().len() && (#[trigger] b.drop_last()[k]) is Got implies no_reply(b.drop_last()[k]->Got_p.frames) by {
+            assert(b.drop_last()[k] == b[k]);
+        }
+        lemma_ran_rx(o, m, b.drop_last(), i, now);
+        let e = b[b.len() - 1];
+        if e is Got {
+            let p = e->Got_p;
+            let xs = of_kind(p.kind, p.frames);
+            assert(no_answer(xs)) by {
+                assert forall|v: int| 0 <= v < xs.len() implies !((#[trigger] xs[v]).1 is PathResponse) by {
+                    assert(!(p.frames[v] is PathResponse));
+                }
+            }
+            lemma_frames_led(m, n, xs, now, ack_tp_in(b.drop_last().take(e->Got_seen as int)));
+        } else {
+            lemma_idle_rx(m, n);
+        }
+        lemma_grew_trans(o, m, n);
+        lemma_rx_cat(o, m, n);
+    }
+}
+
+proof fn lemma_idle_rx(o: LdRun, n: LdRun)
+    requires
+        ld_idle(o, n),
+    ensures
+        n.grew(o),
+        forall|v: int| o.steps.len() <= v < n.steps.len() ==> rx_step((#[trigger] n.steps[v]).act),
+{
+    lemma_idle_grew(o, n);
+    reveal(ld_idle);
+}
+
+proof fn lemma_rx_cat(o: LdRun, m: LdRun, n: LdRun)
+    requires
+        m.grew(o),
+        n.grew(m),
+        forall|v: int| o.steps.len() <= v < m.steps.len() ==> rx_step((#[trigger] m.steps[v]).act),
+        forall|v: int| m.steps.len() <= v < n.steps.len() ==> rx_step((#[trigger] n.steps[v]).act),
+    ensures
+        forall|v: int| o.steps.len() <= v < n.steps.len() ==> rx_step((#[trigger] n.steps[v]).act),
+{
+    lemma_steps_kept(o, m, n);
+    assert forall|v: int| o.steps.len() <= v < n.steps.len() implies rx_step((#[trigger] n.steps[v]).act) by {
+        if v < m.steps.len() {
+            assert(n.steps[v] == m.steps[v]);
+        }
+    }
+}
+
+/// The history before the ending packet of a life whose client stayed took only the steps of packets received.
+#[verifier::spinoff_prover]
+pub proof fn lemma_cut_rx(h: Seq<Ev>, old: SpecServer, u: Unit, new: SpecServer, w: World, w2: World, j: int, x: Addr)
+    requires
+        unit_at(h, old, u, new, w, w2),
+        acts_as(w2, acts_next(old, u, new, w)),
+        0 <= j < w2.ls.len(),
+        cuts_here(old, u, new, w2, j),
+        stayed(h, w2, j, x),
+    ensures
+        ({
+            let c = leader(w2, j);
+            let e = old.slots[c].q.h3s.conn.ld;
+            let z = cut_ld(old, u->Datagram_now, new, c);
+            &&& z.grew(e)
+            &&& unfired(z, e.steps.len() as int)
+            &&& forall|v: int| e.steps.len() <= v < z.steps.len() ==> rx_step((#[trigger] z.steps[v]).act)
+        }),
+{
+    let c = leader(w2, j);
+    let now = u->Datagram_now;
+    let (p, q) = (old.slots[c].q, new.slots[c].q);
+    let z = cut_ld(old, now, new, c);
+    let e = p.h3s.conn.ld;
+    assert(cut_history(old, now, new, c, z));
+    let k = choose|k: int| #[trigger] cut_before(old, now, new, c, k, z);
+    let t = clamped(now, p.h3s.conn.now);
+    let b = q.log.take(k);
+    assert forall|v: int| p.log.len() <= v < b.len() && (#[trigger] b[v]) is Got implies no_reply(b[v]->Got_p.frames) by {
+        assert(b[v] == q.log[v]);
+        lemma_cut_heard(h, old, u, new, w, w2, j, x, v);
+    }
+    lemma_ran_rx(e, z, b, p.log.len(), t);
+    assert(unfired(z, e.steps.len() as int)) by {
+        reveal(unfired);
+    }
+}
+
+/// An entry that such a unit added to the log answers no challenge.
+#[verifier::spinoff_prover]
+pub proof fn lemma_cut_heard(h: Seq<Ev>, old: SpecServer, u: Unit, new: SpecServer, w: World, w2: World, j: int, x: Addr, k: int)
+    requires
+        unit_at(h, old, u, new, w, w2),
+        acts_as(w2, acts_next(old, u, new, w)),
+        0 <= j < w2.ls.len(),
+        cuts_here(old, u, new, w2, j),
+        stayed(h, w2, j, x),
+        old.slots[leader(w2, j)].q.log.len() <= k < new.slots[leader(w2, j)].q.log.len(),
+        new.slots[leader(w2, j)].q.log[k] is Got,
+    ensures
+        no_reply(new.slots[leader(w2, j)].q.log[k]->Got_p.frames),
+{
+    let c = leader(w2, j);
+    let (d, from, now, rnd) = (u->Datagram_d, u->Datagram_from, u->Datagram_now, u->Datagram_rnd);
+    let (p, q) = (old.slots[c].q, new.slots[c].q);
+    assert(w2.who.contains_key(c) && w2.who[c] == j);
+    assert(unit_ok(old, u, new) && world_ok(old, w) && grows(w.ls, w2.ls)) by {
+        reveal(unit_at);
+    }
+    assert(old.slots.dom().contains(c));
+    assert(w.who.contains_key(c) && w.who[c] == j) by {
+        reveal(unit_at);
+        if !w.who.contains_key(c) {
+            assert(!old.slots.dom().contains(c));
+        }
+    }
+    assert(dispatch_ok(old, d, from, now, rnd, new));
+    assert(shell_route(old, d, from) == SpecRoute::Existing(c) && delivered(old, c, d, from, now, rnd, new)
+        && route_spec(old.route, d) == SpecRoute::Existing(c)) by {
+        match shell_route(old, d, from) {
+            SpecRoute::Reset(e) if e == c => {
+                let tail = d.subrange(d.len() - 16, d.len() as int);
+                let ev = choose|ev: Seq<AppEvent>| #[trigger] qs_reset_step(p, tail, now, q, ev);
+                reveal(qs_reset_step);
+                assert(q.log == p.log);
+            },
+            SpecRoute::NewInitial => {
+                assert(initial_ok(old, d, from, now, rnd, new));
+                assert(new.slots[c] == old.slots[c]);
+            },
+            SpecRoute::Existing(e) => {
+                assert(e == c && delivered(old, c, d, from, now, rnd, new)) by {
+                    if e != c {
+                        assert(new.slots[c] == old.slots[c]);
+                    }
+                }
+            },
+            _ => {
+                assert(new.slots[c] == old.slots[c]);
+            },
+        }
+    }
+    assert(hears(old, u, new, c)) by {
+        reveal(hears);
+    }
+    let ss = lemma_more_heard(old, u, new, w, w2, c);
+    let at = old.hist.len() as int;
+    let ys = heard_more(w.ls[j], p.log, q.log, at, draw_ix(old.hist));
+    let n = w.ls[j].acts.len() as int;
+    assert(homebody(h, w2.ls[j].acts, x)) by {
+        reveal(stayed);
+    }
+    assert(n <= w2.ls[j].acts.len()) by {
+        assert(life_grows(w.ls[j], w2.ls[j]));
+    }
+    lemma_home_skip(h, w2.ls[j].acts, n, x);
+    lemma_home_skip(h, w2.ls[j].acts.skip(n), ys.len() as int, x);
+    assert(w2.ls[j].acts.skip(n).take(ys.len() as int) =~= ys);
+    lemma_heard_home(h, q.log, p.log.len() as int, at, draw_ix(old.hist), w.ls[j].acts.len(), x, k);
 }
 
 } // verus!
