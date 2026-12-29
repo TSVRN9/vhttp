@@ -360,6 +360,8 @@ pub proof fn lemma_transmit_wait(old: SpecQuicServer, now: u64, new: SpecQuicSer
     ensures
         quic::api_spec::conn_paths::conn_chal_kept(old.h3s.conn, new.h3s.conn),
         old.h3s.conn.v_phase_spec() is Open,
+        // Each challenge it sent is to be waited for three times that.
+        quic::api_spec::path_heard::asked_pto(old.h3s.conn.paths.paths, new.h3s.conn.paths.paths, p, quic::api_spec::conn_paths::conn_chal_pto(old.h3s.conn, p)),
 {
     reveal(transmit_step);
     let i = qs_updated(old, now, true);
