@@ -49,22 +49,18 @@ stayed at one address until the clock read and has not proved it (`!master::vali
 sent (`amps`) and as received no less than `master::bytes_from` (`amps_named`), so `master::may_answer` is false. (The bytes side is the
 absurd case that `quic`'s saturating count leaves: it is a side condition of the exclusion, the statement is unchanged.)
 
-Proved away too (2026-12-29): a closing connection with no close, client stayed, that **took a Handshake packet before the last
-packet it took** (`uses_held::hs_early`). `quic` has that path validated (`held::lemma_held_back`: `hs_logged`, `hs_proved`,
-`road_ok`), so no such state is met at a clock read at all.
+Proved away too (2026-12-29): a closing connection with no close, client stayed, that **took a Handshake packet, the one that
+closed it included** (`uses_held::hs_taken`). `quic` has that path validated (`held::lemma_held_back`), so no such state is met at
+a clock read at all. The part new in `quic`: `took::hs_ok`, a Handshake packet processed is recorded or, if it closed the
+connection, `hs_path` is validated (`took_one`, `dgram_in`), kept by every operation in `held::hs_logged`
+(`rx_gone::shut_gated_b` validates for it, and where the Initial space was gone an earlier packet had, `timers::lemma_hs_before`).
+No server bug.
 
 Still asked of this arm:
-1. a validated client whose only Handshake packet is the very last one taken, the one that closed the connection. No server bug:
-   `rx.rs` `shut_gated_b` validates the path for it (`validate_closed_b` while Initial was live; else it was validated before).
-   No ensures says so. What is needed: `quic` keeps, of a closing connection, that a Handshake packet in `rx_log` has
-   `hs_path` validated. It can go beside `held::hs_logged` in `conn_inv` (from an open connection it follows from `rec_tied` and
-   `hs_proved`; `lemma_hs_kept` needs that no op unvalidates `hs_path`), but the datagram step needs a new ensures of the last
-   packet carried from `shut_gated_b` through `took_one`/`dgram_in` to `on_datagram`;
-2. one whose client moved: `current_path` is the active path's address only for one that stayed, and `amps_named` ties `bytes_from` to path 0;
+1. one whose client moved: `current_path` is the active path's address only for one that stayed, and `amps_named` ties `bytes_from` to path 0;
+2. a client `master::validated` (by the statement's acts) that stayed, with no Handshake packet in `quic`'s log (an answered
+   challenge, if a stayed client can have one): not looked at;
 3. one over some other way (Closed or Draining, no close), and the spaces a sent close left out (below).
-
-Status 2026-12-29 11:41 UTC: item 1's quic part is written and on side branch `phase-cl-asleep4-road`, not yet Ready: its modules
-verify bar a witness lemma's precondition in `conn_vocab/sat.rs`; the `quictls`/`shell` checks have not run.
 
 Ownership (coordinator, 2026-12-29 10:12 UTC): `Wake` of a connection that is not open, and the queued open connection's duties that
 rest on work left, are session echofull2's (`phase-cl-queued`). This area keeps every `Close` arm and `owes_wide` of a moved client.

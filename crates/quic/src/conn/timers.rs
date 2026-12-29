@@ -819,7 +819,7 @@ impl Connection {
 
     /// Every path `o` had is still here, its amplification trace only extended: the §8.1 counts
     /// of a datagram are never undone by what processing its packets does.
-    pub(super) open(super) spec fn amp_grew(&self, o: Connection) -> bool {
+    pub open(super) spec fn amp_grew(&self, o: Connection) -> bool {
         forall|q: PathId| #[trigger] o.paths.has(q) ==> {
             &&& self.paths.has(q)
             &&& o.paths.amp_trace(q).len() <= self.paths.amp_trace(q).len()
@@ -846,6 +846,85 @@ impl Connection {
         if o.paths.state_spec(q) is Validated {
             crate::amp::lemma_valid_grew(o.paths.amp_trace(q), c.paths.amp_trace(q));
         }
+    }
+
+    /// What `held::hs_logged`'s steps ask of the handshake's path from `o` to `c`.
+    pub(super) proof fn lemma_hs_ready(o: Connection, c: Connection)
+        requires
+            o.wf() && c.wf() && c.settled(),
+            c.amp_grew(o),
+            c.hs_path == o.hs_path,
+        ensures
+            crate::api_spec::crypto_log::hs_proved(c.view_spec()),
+            o.view_spec().paths.paths.state_spec(o.view_spec().hs.hs_path) is Validated ==> c.view_spec().paths.paths.state_spec(
+                c.view_spec().hs.hs_path,
+            ) is Validated,
+    {
+        Connection::lemma_proved_on(o, c);
+        super::bridge::lemma_bridge_recv();
+        crate::api_spec::conn_vocab::unfold::lemma_unfold_v_recv(c.view_spec(), PacketKind::Handshake);
+    }
+
+    /// `lemma_hs_ready` of an operation known by its paths' histories alone.
+    pub(super) proof fn lemma_hs_grown(o: Connection, c: Connection)
+        requires
+            o.wf() && c.wf() && c.settled(),
+            c.hs_path == o.hs_path,
+            forall|q: PathId| crate::api_spec::path_heard::tr_grew(
+                crate::api_spec::path_heard::tr(o.paths, q),
+                #[trigger] crate::api_spec::path_heard::tr(c.paths, q),
+            ),
+        ensures
+            crate::api_spec::crypto_log::hs_proved(c.view_spec()),
+            o.view_spec().paths.paths.state_spec(o.view_spec().hs.hs_path) is Validated ==> c.view_spec().paths.paths.state_spec(
+                c.view_spec().hs.hs_path,
+            ) is Validated,
+    {
+        reveal(parts::wf_parts);
+        o.paths.lemma_wf();
+        c.paths.lemma_wf();
+        let q = o.hs_path;
+        assert(o.paths.has(q) && c.paths.has(q));
+        assert(crate::api_spec::path_heard::tr_grew(crate::api_spec::path_heard::tr(o.paths, q), crate::api_spec::path_heard::tr(c.paths, q)));
+        if o.paths.state_spec(q) is Validated {
+            crate::amp::lemma_valid_grew(o.paths.amp_trace(q), c.paths.amp_trace(q));
+        }
+        super::bridge::lemma_bridge_recv();
+        crate::api_spec::conn_vocab::unfold::lemma_unfold_v_recv(c.view_spec(), PacketKind::Handshake);
+    }
+
+    /// `lemma_hs_grown` of a send (`api_spec::held::hs_logged`'s step).
+    pub(super) proof fn lemma_hs_sent(o: Connection, c: Connection, r: Option<crate::datagram::SpecOutDatagram>, now: u64)
+        requires
+            o.wf() && c.wf() && c.settled(),
+            c.hs_path == o.hs_path,
+            crate::api_spec::path_heard::paths_sent(o.view_spec().paths.paths, c.view_spec().paths.paths, r, now),
+        ensures
+            crate::api_spec::crypto_log::hs_proved(c.view_spec()),
+            o.view_spec().paths.paths.state_spec(o.view_spec().hs.hs_path) is Validated ==> c.view_spec().paths.paths.state_spec(
+                c.view_spec().hs.hs_path,
+            ) is Validated,
+    {
+        reveal(crate::api_spec::path_heard::paths_sent);
+        reveal(crate::api_spec::path_heard::tr_same);
+        assert(o.view_spec().paths.paths == o.paths && c.view_spec().paths.paths == c.paths);
+        Connection::lemma_hs_grown(o, c);
+    }
+
+    /// An open connection whose Initial space a Handshake packet ended, and that takes another, validated the path before:
+    /// its Handshake space is live, so the handshake is not complete (RFC 9000 §8.1).
+    pub(super) proof fn lemma_hs_before(o: Connection)
+        requires
+            o.wf() && o.settled(),
+            o.phase_spec() is Open,
+            o.live(PacketKind::Handshake),
+            !o.live(PacketKind::Initial),
+        ensures
+            o.paths.state_spec(o.hs_path) is Validated,
+    {
+        reveal(parts::wf_parts);
+        reveal(crate::crx::crx_ok);
+        assert(!o.complete);
     }
 
     pub(super) proof fn lemma_proved_step(o: Connection, c: Connection)

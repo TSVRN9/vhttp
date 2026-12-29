@@ -17,13 +17,23 @@ use crate::payload::PacketKind;
 use crate::rfc_conn::{conn_took_logged, marked_pkts};
 use vstd::prelude::*;
 
+#[cfg(verus_keep_ghost)]
+use crate::conn::took_hs;
+
 verus! {
 
-/// Of a closing connection: if a packet it received before the last is a Handshake packet, one is recorded.
+/// Of a closing connection: if a packet it received before the last is a Handshake packet, one is recorded; and if any is, the last
+/// one too, the handshake's path is validated (RFC 9000 §8.1).
 #[verifier::opaque]
 pub open spec fn hs_logged(v: SpecConn) -> bool {
-    v.v_phase_spec() is Closing ==> forall|j: int|
-        0 <= j < v.rx_log.len() - 1 && (#[trigger] v.rx_log[j]).p.kind is Handshake ==> v.spaces.recv_h.received_pns() != Set::<u64>::empty()
+    v.v_phase_spec() is Closing ==> {
+        &&& forall|j: int|
+            0 <= j < v.rx_log.len() - 1 && (#[trigger] v.rx_log[j]).p.kind is Handshake ==> v.spaces.recv_h.received_pns()
+                != Set::<u64>::empty()
+        &&& forall|j: int|
+            0 <= j < v.rx_log.len() && (#[trigger] v.rx_log[j]).p.kind is Handshake ==> v.paths.paths.state_spec(v.hs.hs_path)
+                is Validated
+    }
 }
 
 //= https://www.rfc-editor.org/rfc/rfc9000#section-9
@@ -56,6 +66,9 @@ pub proof fn lemma_hs_kept(o: SpecConn, n: SpecConn)
     requires
         hs_logged(o),
         o.v_phase_spec() is Open ==> rec_tied(o),
+        n.v_phase_spec() is Closing ==> crate::api_spec::crypto_log::hs_proved(n),
+        n.v_phase_spec() is Closing && o.v_phase_spec() is Closing && o.paths.paths.state_spec(o.hs.hs_path) is Validated
+            ==> n.paths.paths.state_spec(n.hs.hs_path) is Validated,
         n.v_phase_spec() is Closing ==> {
             &&& o.v_phase_spec() is Open || o.v_phase_spec() is Closing
             &&& n.rx_log == o.rx_log
@@ -71,6 +84,14 @@ pub proof fn lemma_hs_kept(o: SpecConn, n: SpecConn)
             assert(o.rx_log[j] == n.rx_log[j]);
             lemma_open_logged(o, j);
             lemma_unfold_v_recv(o, PacketKind::Handshake);
+        }
+        assert forall|j: int| 0 <= j < n.rx_log.len() && (#[trigger] n.rx_log[j]).p.kind is Handshake implies n.paths.paths.state_spec(
+            n.hs.hs_path,
+        ) is Validated by {
+            assert(o.rx_log[j] == n.rx_log[j]);
+            lemma_open_logged(o, j);
+            lemma_unfold_v_recv(o, PacketKind::Handshake);
+            assert(o.spaces.recv_h.received_pns().contains(o.rx_log[j].p.pn));
         }
     }
 }
@@ -114,6 +135,9 @@ pub proof fn lemma_hs_dgram(o: SpecConn, n: SpecConn, path: PathId, len: usize, 
         n.v_dgram_in(o, ps, took, e),
         conn_took_logged(o, n, path, len, now, ps, e, took),
         !(o.v_phase_spec() is Open) ==> n.rx_log == o.rx_log,
+        n.v_phase_spec() is Closing ==> crate::api_spec::crypto_log::hs_proved(n),
+        n.v_phase_spec() is Closing && o.v_phase_spec() is Closing && o.paths.paths.state_spec(o.hs.hs_path) is Validated
+            ==> n.paths.paths.state_spec(n.hs.hs_path) is Validated,
     ensures
         hs_logged(n),
 {
@@ -148,6 +172,22 @@ pub proof fn lemma_hs_dgram(o: SpecConn, n: SpecConn, path: PathId, len: usize, 
                 assert(n.v_recv(ps[i].kind).received_pns().contains(ps[i].pn));
             }
         }
+        assert forall|j: int| 0 <= j < n.rx_log.len() && (#[trigger] n.rx_log[j]).p.kind is Handshake implies n.paths.paths.state_spec(
+            n.hs.hs_path,
+        ) is Validated by {
+            if !(o.v_phase_spec() is Open) {
+                assert(o.rx_log[j] == n.rx_log[j]);
+                assert(o.paths.paths.state_spec(o.hs.hs_path) is Validated);
+            } else if j < m0 {
+                assert(n.rx_log[j] == o.rx_log[j]);
+                lemma_open_logged(o, j);
+                assert(n.v_recv(k).received_pns().contains(o.rx_log[j].p.pn));
+            } else {
+                let i = lemma_marked_before(path, crate::rfc_conn::rx_time(o, now), o.out_log.len(), ps, took, j - m0);
+                assert(took[i] && ps[i].kind is Handshake);
+                assert(took_hs(ps, took));
+            }
+        }
     }
 }
 
@@ -158,7 +198,7 @@ pub proof fn lemma_held_back(v: SpecConn, j: int)
         v.v_phase_spec() is Closing,
         v.v_budget_at(v.paths.paths.active_spec()) < u64::MAX,
         forall|p: PathId, q: PathId| #[trigger] v.paths.paths.has(p) && #[trigger] v.paths.paths.has(q) ==> p == q,
-        0 <= j < v.rx_log.len() - 1,
+        0 <= j < v.rx_log.len(),
     ensures
         !(v.rx_log[j].p.kind is Handshake),
 {
