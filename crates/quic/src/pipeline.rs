@@ -304,7 +304,7 @@ pub fn receive_b(
             // `PeerCids::matches_reset`: the tokens in a row, 16 bytes each, and a flag for each.
             bud.ask(17 * crate::cid::PEER_CID_CAP as nat);
         }
-        c.on_reset_candidate(&tail, now);
+        c.on_reset_candidate(&tail, path, now);
     }
     proof {
         Connection::lemma_crypto_kept_g_zero(*c, c1);

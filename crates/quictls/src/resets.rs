@@ -4,7 +4,7 @@
 use vstd::prelude::*;
 
 #[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
-use crate::api::qs_reset_step;
+use crate::api::{qs_reset_at, qs_reset_step};
 #[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
 use crate::cids::{lemma_pipe_cids, lemma_pump_cids, lemma_refeed_cids, lemma_settle_cids};
 use crate::api_spec::qs_ensures::*;
@@ -14,7 +14,7 @@ use crate::api_spec::qs_view::*;
 #[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
 use quic::api::conn::{conn_inv, conn_step_crypto_drop};
 #[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
-use quic::api_spec::conn_step::{conn_step_on_datagram, conn_step_on_reset_candidate};
+use quic::api_spec::conn_step::{conn_reset_at, conn_step_on_datagram, conn_step_on_reset_candidate};
 use quic::api_spec::conn_view::SpecConn;
 #[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
 use quic::api_spec::conn_vocab::unfold::lemma_unfold_v_out_log;
@@ -40,7 +40,7 @@ use quic::recv_stream::event_views;
 #[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
 use quic::rfc_conn::{lemma_closed_retires, lemma_drained_closed, pkt_closes, pkt_retires};
 #[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
-use quic::rfc_resets::{reset_told, told_alone};
+use quic::rfc_resets::{reset_told, told_alone, reset_told_on, told_alone_on};
 #[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
 use quic::rfc_tokens::token_told;
 use tls::flight::Level;
@@ -249,11 +249,11 @@ pub proof fn lemma_drained_pass(old: SpecQuicServer, d: Seq<u8>, path: PathId, n
         ({
             let rx = rx_of_kp(old.h3s.conn, old.keys, old.kp, old.failed_lh, qs_nn(old), d, now).0;
             &&& rx.packets.len() == 0 && rx.error is None && old.h3s.conn.v_phase_spec() is Open
-            &&& rx.reset_tail matches Some(x) && old.h3s.conn.v_reset_matches(x)
+            &&& rx.reset_tail matches Some(x) && old.h3s.conn.v_reset_matches_on(x, path)
         }) ==> s1.h3s.conn.v_phase_spec() is Draining,
 {
     let rx0 = rx_of_kp(old.h3s.conn, old.keys, old.kp, old.failed_lh, qs_nn(old), d, now).0;
-    if rx0.packets.len() == 0 && rx0.error is None && old.h3s.conn.v_phase_spec() is Open && (rx0.reset_tail matches Some(x) && old.h3s.conn.v_reset_matches(x)) {
+    if rx0.packets.len() == 0 && rx0.error is None && old.h3s.conn.v_phase_spec() is Open && (rx0.reset_tail matches Some(x) && old.h3s.conn.v_reset_matches_on(x, path)) {
         lemma_untaken_resets(old, d, path, now, rand, s1);
     }
     let t = tail_of(d);
@@ -304,6 +304,7 @@ proof fn lemma_untaken_kept(a: SpecConn, c: SpecConn, path: PathId, len: usize, 
     ensures
         c.v_phase_spec() is Open,
         c.v_reset_matches(t) == a.v_reset_matches(t),
+        c.v_reset_matches_on(t, path) == a.v_reset_matches_on(t, path),
         c.rx_log == a.rx_log,
         c.v_close_spec() is None,
 {
@@ -351,6 +352,8 @@ proof fn lemma_untaken_kept(a: SpecConn, c: SpecConn, path: PathId, len: usize, 
     }
     quic::api_spec::conn_vocab::unfold::lemma_unfold_v_reset_matches(a, t);
     quic::api_spec::conn_vocab::unfold::lemma_unfold_v_reset_matches(c, t);
+    quic::api_spec::conn_vocab::unfold::lemma_unfold_v_reset_matches_on(a, t, path);
+    quic::api_spec::conn_vocab::unfold::lemma_unfold_v_reset_matches_on(c, t, path);
 }
 
 //= https://www.rfc-editor.org/rfc/rfc9000#section-10.3.1
@@ -366,7 +369,7 @@ pub proof fn lemma_untaken_resets(old: SpecQuicServer, d: Seq<u8>, path: PathId,
         ({
             let rx = rx_of_kp(old.h3s.conn, old.keys, old.kp, old.failed_lh, qs_nn(old), d, now).0;
             &&& rx.error is None
-            &&& rx.reset_tail matches Some(t) && old.h3s.conn.v_reset_matches(t)
+            &&& rx.reset_tail matches Some(t) && old.h3s.conn.v_reset_matches_on(t, path)
         }),
         old.h3s.conn.v_phase_spec() is Open,
     ensures
@@ -430,12 +433,12 @@ pub proof fn lemma_receive_drained(old: SpecQuicServer, d: Seq<u8>, path: PathId
             let rx = rx_of_kp(old.h3s.conn, old.keys, old.kp, old.failed_lh, qs_nn(old), d, now).0;
             &&& conn_inv(old.h3s.conn) && old.h3s.conn.v_phase_spec() is Open
             &&& rx.packets.len() == 0 && rx.error is None
-            &&& rx.reset_tail matches Some(x) && old.h3s.conn.v_reset_matches(x)
+            &&& rx.reset_tail matches Some(x) && old.h3s.conn.v_reset_matches_on(x, path)
         }) ==> quiet(new.h3s.conn) && !peer_closed(old.h3s.conn, new.h3s.conn),
 {
     let rx0 = rx_of_kp(old.h3s.conn, old.keys, old.kp, old.failed_lh, qs_nn(old), d, now).0;
     if conn_inv(old.h3s.conn) && old.h3s.conn.v_phase_spec() is Open && rx0.packets.len() == 0 && rx0.error is None && (rx0.reset_tail matches Some(x)
-        && old.h3s.conn.v_reset_matches(x)) {
+        && old.h3s.conn.v_reset_matches_on(x, path)) {
         lemma_receive_resets(old, d, path, now, r, new, ev);
     }
     reveal(receive_step);
@@ -460,7 +463,7 @@ pub proof fn lemma_receive_resets(old: SpecQuicServer, d: Seq<u8>, path: PathId,
         ({
             let rx = rx_of_kp(old.h3s.conn, old.keys, old.kp, old.failed_lh, qs_nn(old), d, now).0;
             &&& rx.error is None
-            &&& rx.reset_tail matches Some(t) && old.h3s.conn.v_reset_matches(t)
+            &&& rx.reset_tail matches Some(t) && old.h3s.conn.v_reset_matches_on(t, path)
         }),
     ensures
         ({
@@ -478,19 +481,20 @@ pub proof fn lemma_receive_resets(old: SpecQuicServer, d: Seq<u8>, path: PathId,
 
 /// An open connection that is given a token it looks for is reset: it drains with no close, its own or the client's (RFC 9000 §10.3.1).
 #[verifier::spinoff_prover]
-pub proof fn lemma_reset_quiet(old: SpecQuicServer, tail: Seq<u8>, now: u64, new: SpecQuicServer, ev: Seq<AppEvent>)
+pub proof fn lemma_reset_quiet(old: SpecQuicServer, tail: Seq<u8>, path: PathId, now: u64, new: SpecQuicServer, ev: Seq<AppEvent>)
     requires
-        qs_reset_step(old, tail, now, new, ev),
+        qs_reset_at(old, tail, path, now, new, ev),
         conn_inv(old.h3s.conn),
         old.h3s.conn.v_phase_spec() is Open,
-        old.h3s.conn.v_reset_matches(tail),
+        old.h3s.conn.v_reset_matches_on(tail, path),
     ensures
         quiet(new.h3s.conn),
         !peer_closed(old.h3s.conn, new.h3s.conn),
 {
+    lemma_reset_heard_on(old, tail, path, now, new, ev);
     reveal(qs_reset_step);
     let m = choose|m: SpecH3Server| #[trigger] conn_step_on_reset_candidate(old.h3s.conn, m.conn, tail, now)
-        && h3s_conn_only(old.h3s, m) && h3s_step_pump(m, new.h3s, Seq::empty(), ev);
+        && conn_reset_at(old.h3s.conn, m.conn, tail, path) && h3s_conn_only(old.h3s, m) && h3s_step_pump(m, new.h3s, Seq::empty(), ev);
     lemma_drained_tail(old.h3s.conn, m.conn, tail, now);
     lemma_drained_pump(m, new.h3s, Seq::empty(), ev);
 }
@@ -501,13 +505,7 @@ pub proof fn lemma_reset_drained(old: SpecQuicServer, tail: Seq<u8>, now: u64, n
         qs_reset_step(old, tail, now, new, ev),
     ensures
         drained_by(old.h3s.conn, new.h3s.conn, Some(tail)),
-        old.h3s.conn.v_phase_spec() is Open && old.h3s.conn.v_reset_matches(tail) ==> !(new.h3s.conn.v_phase_spec() is Open),
-        // Said of the logs: no token of an ID in use is passed over.
-        conn_inv(old.h3s.conn) && old.h3s.conn.v_phase_spec() is Open && told_alone(old.h3s.conn, tail) ==> !(new.h3s.conn.v_phase_spec() is Open),
 {
-    if conn_inv(old.h3s.conn) && old.h3s.conn.v_phase_spec() is Open && told_alone(old.h3s.conn, tail) {
-        quic::rfc_resets::lemma_told_matches(old.h3s.conn, tail);
-    }
     reveal(qs_reset_step);
     let m = choose|m: SpecH3Server| #[trigger] conn_step_on_reset_candidate(old.h3s.conn, m.conn, tail, now)
         && h3s_conn_only(old.h3s, m) && h3s_step_pump(m, new.h3s, Seq::empty(), ev);
@@ -515,6 +513,39 @@ pub proof fn lemma_reset_drained(old: SpecQuicServer, tail: Seq<u8>, now: u64, n
     lemma_drained_pump(m, new.h3s, Seq::empty(), ev);
     lemma_drained_more(m.conn, new.h3s.conn, Some(tail));
     lemma_drained_trans(old.h3s.conn, m.conn, new.h3s.conn, Some(tail));
+}
+
+//= https://www.rfc-editor.org/rfc/rfc9000#section-10.3.1
+//# The endpoint
+//# identifies a received datagram as a Stateless Reset by comparing the
+//# last 16 bytes of the datagram with all stateless reset tokens
+//# associated with the remote address on which the datagram was
+//# received.
+/// And where it came by `path`: a token looked for on it ends an open connection, and no token of an ID in use that went under on it is passed over.
+pub proof fn lemma_reset_heard_on(old: SpecQuicServer, tail: Seq<u8>, path: PathId, now: u64, new: SpecQuicServer, ev: Seq<AppEvent>)
+    requires
+        qs_reset_at(old, tail, path, now, new, ev),
+    ensures
+        old.h3s.conn.v_phase_spec() is Open && old.h3s.conn.v_reset_matches_on(tail, path) ==> !(new.h3s.conn.v_phase_spec() is Open),
+        // Only for a token of an ID that went under on the path's slot.
+        conn_inv(old.h3s.conn) && old.h3s.conn.v_phase_spec() is Open && !(new.h3s.conn.v_phase_spec() is Open) ==> reset_told_on(
+            old.h3s.conn,
+            tail,
+            path,
+        ),
+        // Said of the logs.
+        conn_inv(old.h3s.conn) && old.h3s.conn.v_phase_spec() is Open && told_alone_on(old.h3s.conn, tail, path) ==> !(new.h3s.conn.v_phase_spec() is Open),
+{
+    if conn_inv(old.h3s.conn) && old.h3s.conn.v_phase_spec() is Open && told_alone_on(old.h3s.conn, tail, path) {
+        quic::rfc_resets::lemma_told_matches_on(old.h3s.conn, tail, path);
+    }
+    reveal(qs_reset_step);
+    let m = choose|m: SpecH3Server| #[trigger] conn_step_on_reset_candidate(old.h3s.conn, m.conn, tail, now)
+        && conn_reset_at(old.h3s.conn, m.conn, tail, path) && h3s_conn_only(old.h3s, m) && h3s_step_pump(m, new.h3s, Seq::empty(), ev);
+    lemma_drained_pump(m, new.h3s, Seq::empty(), ev);
+    if conn_inv(old.h3s.conn) && old.h3s.conn.v_phase_spec() is Open && old.h3s.conn.v_reset_matches_on(tail, path) {
+        quic::rfc_resets::lemma_reset_told_on(old.h3s.conn, tail, path);
+    }
 }
 
 /// `accept`: a connection that its first datagram ended, too, was ended by the peer's close (`c0`, as it was before that datagram).

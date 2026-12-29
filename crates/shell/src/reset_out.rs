@@ -30,7 +30,10 @@ use quic::frame::SpecFrame;
 use quic::h3s_event::AppEvent;
 use quic::rfc_cids::contradicts;
 use quic::rfc_conn::{frames_of as rx_specs, rx_of};
-use quic::rfc_resets::{reset_by as token_by, told_alone};
+use quic::rfc_resets::{reset_by as token_by, told_alone, told_alone_on};
+use quic::datagram::PathId;
+use crate::path_link::{sent_to, slot_path};
+use crate::slot_paths::addrs_apart;
 use quic::rfc_tokens::has_token;
 use quic::route::{find_key, ConnId, SpecRoute};
 use quictls::api::qs_reset_step;
@@ -159,19 +162,64 @@ proof fn lemma_no_times(fs: Seq<Fr>, f: SpecFrame, i: int)
     }
 }
 
-/// What the acts have of the token the connection's logs have.
-#[verifier::spinoff_prover]
-proof fn lemma_acts_told(h: Seq<Ev>, a: Seq<Act>, q: SpecQuicServer, d: Seq<u8>, to: Addr)
+//= https://www.rfc-editor.org/rfc/rfc9000#section-10.3.1
+//# The endpoint
+//# identifies a received datagram as a Stateless Reset by comparing the
+//# last 16 bytes of the datagram with all stateless reset tokens
+//# associated with the remote address on which the datagram was
+//# received.
+/// The connection of slot `s` looks for `t` in what comes from `from`: a path of its has that address, and on each that does the
+/// token is one looked for.
+pub open spec fn held_at(s: SpecSlot, t: Seq<u8>, from: Addr) -> bool {
+    &&& holds_addr(s, from)
+    &&& forall|p: PathId| #[trigger] s.addrs.contains_key(p) && s.addrs[p] == from ==> s.q.h3s.conn.v_reset_matches_on(t, p)
+}
+
+/// The `x`th datagram sent is that of act `n`, and went to the address of the datagram it answers.
+proof fn lemma_sent_at(h: Seq<Ev>, a: Seq<Act>, n: int) -> (x: int)
     requires
-        bare(frames_in(h, a)) == rx_specs(rx_of(q.h3s.conn.rx_log)),
-        sents(a) == sent_log(q),
-        quic::rfc_conn::ends_of(q.h3s.conn).cs == first_scid(a),
+        0 <= n < a.len(),
+        a[n] is Sent,
+    ensures
+        0 <= x < sents(a).len(),
+        x < sent_to(h, a).len(),
+        sents(a)[x] == a[n]->Sent_ps,
+        sent_to(h, a)[x] == ev_peer(h[a[n]->Sent_at]),
+        sents(a).len() == sent_to(h, a).len(),
+    decreases a.len(),
+{
+    let b = a.drop_last();
+    crate::path_link::lemma_sent_counts(h, a);
+    crate::path_link::lemma_sent_counts(h, b);
+    if n == a.len() - 1 {
+        sents(a).len() - 1
+    } else {
+        assert(b[n] == a[n]);
+        let x = lemma_sent_at(h, b, n);
+        assert(sents(a)[x] == sents(b)[x]);
+        assert(sent_to(h, a)[x] == sent_to(h, b)[x]);
+        x
+    }
+}
+
+/// What the acts have of the token the connection's logs have, and on the path of the address it was sent to.
+#[verifier::spinoff_prover]
+proof fn lemma_acts_told(h: Seq<Ev>, a: Seq<Act>, s0: SpecSlot, d: Seq<u8>, to: Addr)
+    requires
+        slot_path(h, a, s0),
+        addrs_apart(s0.addrs),
+        bare(frames_in(h, a)) == rx_specs(rx_of(s0.q.h3s.conn.rx_log)),
+        sents(a) == sent_log(s0.q),
+        quic::rfc_conn::ends_of(s0.q.h3s.conn).cs == first_scid(a),
         token_alone(h, a, d, to),
     ensures
-        told_alone(q.h3s.conn, d.skip(d.len() - 16)),
+        told_alone(s0.q.h3s.conn, d.skip(d.len() - 16)),
+        holds_addr(s0, to),
+        forall|p: PathId| #[trigger] s0.addrs.contains_key(p) && s0.addrs[p] == to ==> told_alone_on(s0.q.h3s.conn, d.skip(d.len() - 16), p),
 {
+    reveal(holds_addr);
     reveal(token_alone);
-    let (v, t, fs) = (q.h3s.conn, d.skip(d.len() - 16), frames_in(h, a));
+    let (v, t, fs) = (s0.q.h3s.conn, d.skip(d.len() - 16), frames_in(h, a));
     let (g, out) = (rx_specs(rx_of(v.rx_log)), v.out_log);
     quic::api_spec::conn_vocab::unfold::lemma_unfold_v_out_log(v);
     let i = choose|i: int| #[trigger] token_at(h, a, d, to, i);
@@ -190,9 +238,18 @@ proof fn lemma_acts_told(h: Seq<Ev>, a: Seq<Act>, q: SpecQuicServer, d: Seq<u8>,
     assert(!told_to_retire(fs, s));
     let n = choose|n: int| 0 <= n < a.len() && #[trigger] sent_with(h, a[n], c, to);
     let x = lemma_sent_log(a, n);
-    assert(sent_log(q)[x] == out[x].packets);
+    assert(sent_log(s0.q)[x] == out[x].packets);
     assert(quic::cid_went::gone_under(out, c));
     assert(token_by(g, out, i, s, c, t));
+    let y = lemma_sent_at(h, a, n);
+    let p0 = out[y].path;
+    assert(sent_log(s0.q)[y] == out[y].packets);
+    assert(s0.addrs.contains_key(p0) && s0.addrs[p0] == to);
+    assert forall|p: PathId| #[trigger] s0.addrs.contains_key(p) && s0.addrs[p] == to implies told_alone_on(v, t, p) by {
+        assert(p == p0);
+        assert(quic::cid_went::gone_on(out, c, p));
+        assert(quic::rfc_resets::reset_by(g, out, i, s, c, t));
+    }
 }
 
 /// An open connection's life sent under the client's IDs alone.
@@ -259,6 +316,8 @@ proof fn lemma_acts_known(h: Seq<Ev>, a: Seq<Act>, q: SpecQuicServer)
 #[verifier::spinoff_prover]
 pub(crate) proof fn lemma_token_held(h: Seq<Ev>, cfg: SpecConfig, l: Life, s: SpecSlot, d: Seq<u8>, to: Addr)
     requires
+        slot_path(h, l.acts, s),
+        addrs_apart(s.addrs),
         view_known(h, cfg, l, s),
         slot_sound(s.q),
         s.q.h3s.conn.v_phase_spec() is Open,
@@ -266,6 +325,7 @@ pub(crate) proof fn lemma_token_held(h: Seq<Ev>, cfg: SpecConfig, l: Life, s: Sp
         token_alone(h, l.acts, d, to),
     ensures
         held_token(s.q, d.skip(d.len() - 16)),
+        held_at(s, d.skip(d.len() - 16), to),
 {
     let q = s.q;
     reveal(view_known);
@@ -283,13 +343,16 @@ pub(crate) proof fn lemma_token_held(h: Seq<Ev>, cfg: SpecConfig, l: Life, s: Sp
         reveal(pkts_told);
         quictls::api_spec::qs_credit::lemma_rx_plain(q.h3s.conn.rx_log);
     }
-    lemma_acts_told(h, l.acts, q, d, to);
+    lemma_acts_told(h, l.acts, s, d, to);
     assert(quic::api::conn::conn_inv(q.h3s.conn)) by {
         reveal(slot_sound);
     }
     let t = d.skip(d.len() - 16);
     quic::rfc_resets::lemma_told_matches(q.h3s.conn, t);
     lemma_match_held(q, t);
+    assert forall|p: PathId| #[trigger] s.addrs.contains_key(p) && s.addrs[p] == to implies q.h3s.conn.v_reset_matches_on(t, p) by {
+        quic::rfc_resets::lemma_told_matches_on(q.h3s.conn, t, p);
+    }
 }
 
 #[verifier::spinoff_prover]
@@ -395,7 +458,7 @@ pub(crate) proof fn lemma_reset_unit(old: SpecServer, u: Unit, new: SpecServer, 
         old.slots.contains_key(c),
         slot_sound(old.slots[c].q),
         old.slots[c].q.h3s.conn.v_phase_spec() is Open,
-        old.slots[c].q.h3s.conn.v_reset_matches(u->Datagram_d.skip(u->Datagram_d.len() - 16)),
+        held_at(old.slots[c], u->Datagram_d.skip(u->Datagram_d.len() - 16), u->Datagram_from),
         u->Datagram_d.len() >= 21,
     ensures
         new.slots.contains_key(c),
@@ -407,11 +470,13 @@ pub(crate) proof fn lemma_reset_unit(old: SpecServer, u: Unit, new: SpecServer, 
     let (p, q) = (old.slots[c].q, new.slots[c].q);
     let tail = d.subrange(d.len() - 16, d.len() as int);
     assert(d.skip(d.len() - 16) =~= tail);
-    let ev = choose|ev: Seq<AppEvent>| #[trigger] qs_reset_step(p, tail, t, q, ev);
+    let ev = choose|ev: Seq<AppEvent>| #[trigger] qs_reset_step(p, tail, t, q, ev) && reset_on_path(old.slots[c], from, tail, t, q, ev);
+    let path = choose|path: PathId| #[trigger] old.slots[c].addrs.contains_key(path) && old.slots[c].addrs[path] == from
+        && quictls::api::qs_reset_at(p, tail, path, t, q, ev);
     assert(quic::api::conn::conn_inv(p.h3s.conn)) by {
         reveal(slot_sound);
     }
-    quictls::resets::lemma_reset_quiet(p, tail, t, q, ev);
+    quictls::resets::lemma_reset_quiet(p, tail, path, t, q, ev);
 }
 
 /// So the life has the act.
@@ -644,7 +709,7 @@ proof fn lemma_reset_step(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, uni
         run[k].slots.contains_key(c),
         slot_sound(run[k].slots[c].q),
         run[k].slots[c].q.h3s.conn.v_phase_spec() is Open,
-        run[k].slots[c].q.h3s.conn.v_reset_matches(units[k]->Datagram_d.skip(units[k]->Datagram_d.len() - 16)),
+        held_at(run[k].slots[c], units[k]->Datagram_d.skip(units[k]->Datagram_d.len() - 16), units[k]->Datagram_from),
         route_spec(run[k].route, units[k]->Datagram_d) == SpecRoute::Reset(c),
         holds_addr(run[k].slots[c], units[k]->Datagram_from),
         led_of(run, units, k).0.who.contains_key(c) && led_of(run, units, k).0.who[c] == j,
@@ -675,7 +740,7 @@ proof fn lemma_reset_led(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, unit
         run[k].slots.contains_key(c),
         slot_sound(run[k].slots[c].q),
         run[k].slots[c].q.h3s.conn.v_phase_spec() is Open,
-        run[k].slots[c].q.h3s.conn.v_reset_matches(units[k]->Datagram_d.skip(units[k]->Datagram_d.len() - 16)),
+        held_at(run[k].slots[c], units[k]->Datagram_d.skip(units[k]->Datagram_d.len() - 16), units[k]->Datagram_from),
         route_spec(run[k].route, units[k]->Datagram_d) == SpecRoute::Reset(c),
         holds_addr(run[k].slots[c], units[k]->Datagram_from),
         led_of(run, units, k).0.who.contains_key(c) && led_of(run, units, k).0.who[c] == j,
@@ -758,6 +823,7 @@ proof fn lemma_open_reset(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, uni
         reveal(tokens_synced);
     }
     lemma_view_known(h, cfg, run, units, k, c);
+    crate::path_link::lemma_slot_paths(h, cfg, run, units, k, c);
     lemma_token_held(h, cfg, led_of(run, units, k).0.ls[j], s.slots[c], d, ev_peer(h[at]));
     lemma_led_or_twice(h, cfg, run, units, ls, k, c, j, at);
     if !given_elsewhere(h, ls, at, j) {
@@ -766,7 +832,6 @@ proof fn lemma_open_reset(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, uni
         }
         lemma_unowned(h, cfg, run, units, ls, k, at);
         lemma_reset_route(s, d, c);
-        lemma_held_match(q, d.skip(d.len() - 16));
         lemma_token_addr(h, cfg, run, units, k, c, j, d, ev_peer(h[at]));
         lemma_reset_led(h, cfg, run, units, ls, k, c, j);
     }

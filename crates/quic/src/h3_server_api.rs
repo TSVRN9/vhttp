@@ -969,7 +969,7 @@ pub trait H3ServerApi: Sized {
     ;
 
     /// A stateless reset candidate's last 16 bytes (RFC 9000 §10.3.1).
-    fn on_reset_candidate(&mut self, tail: &[u8; 16], now: u64, Tracked(b): Tracked<&mut Budget>)
+    fn on_reset_candidate(&mut self, tail: &[u8; 16], path: PathId, now: u64, Tracked(b): Tracked<&mut Budget>)
         requires
             old(self).wf(),
             old(b).n() >= x_h3s_call(old(self).mem_len()),
@@ -977,6 +977,7 @@ pub trait H3ServerApi: Sized {
             sized() && Self::capped() ==> final(b).asked() <= old(b).asked() + m_h3s_small(),
             final(self).wf(),
             conn_step_on_reset_candidate(old(self).view().conn, final(self).view().conn, tail@, now),
+            conn_reset_at(old(self).view().conn, final(self).view().conn, tail@, path),
             h3s_conn_only(old(self).view(), final(self).view()),
             old(b).n() - final(b).n() <= x_h3s_call(old(self).mem_len()),
     ;

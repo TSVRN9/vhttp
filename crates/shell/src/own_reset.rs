@@ -16,6 +16,8 @@ use crate::master::*;
 use crate::outs::*;
 use crate::received::lemma_lives_then;
 use crate::reset_out::*;
+use crate::path_link::{lemma_slot_paths, slot_path};
+use crate::slot_paths::addrs_apart;
 use crate::taken::lemma_added;
 use crate::theorem::*;
 use crate::token_lives::*;
@@ -271,6 +273,8 @@ proof fn lemma_in_use(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, y: Seq<
 #[verifier::spinoff_prover]
 proof fn lemma_shut_to(h: Seq<Ev>, cfg: SpecConfig, l: Life, s: SpecSlot, d: Seq<u8>, to: Addr, now: u64)
     requires
+        slot_path(h, l.acts, s),
+        addrs_apart(s.addrs),
         view_known(h, cfg, l, s),
         slot_sound(s.q),
         all_in(s.q.kp, s.q.log),
@@ -289,6 +293,7 @@ proof fn lemma_shut_to(h: Seq<Ev>, cfg: SpecConfig, l: Life, s: SpecSlot, d: Seq
             &&& rx.reset_tail == Some(d.subrange(d.len() - 16, d.len() as int))
         }),
         s.q.h3s.conn.v_reset_matches(d.subrange(d.len() - 16, d.len() as int)),
+        held_at(s, d.subrange(d.len() - 16, d.len() as int), to),
 {
     let q = s.q;
     assert(d.len() >= 21) by {
@@ -436,6 +441,8 @@ proof fn lemma_unread_log(h: Seq<Ev>, cfg: SpecConfig, l: Life, s: SpecSlot, d: 
 proof fn lemma_receive_own(h: Seq<Ev>, cfg: SpecConfig, l: Life, s: SpecSlot, c: ConnId, old: SpecServer, d: Seq<u8>, from: Addr, now: u64,
     rnd: SpecRand, new: SpecServer)
     requires
+        slot_path(h, l.acts, s),
+        addrs_apart(s.addrs),
         view_known(h, cfg, l, s),
         old.slots.contains_key(c) && old.slots[c] == s,
         slot_sound(s.q),
@@ -452,6 +459,10 @@ proof fn lemma_receive_own(h: Seq<Ev>, cfg: SpecConfig, l: Life, s: SpecSlot, c:
     let q = s.q;
     let (path, ev) = choose|path: PathId, ev: Seq<AppEvent>| path_of(old.slots[c], from, path, new.slots[c]) && #[trigger] receive_step(
         old.slots[c].q, d, path, now, rnd, new.slots[c].q, ev);
+    assert(s.addrs.contains_key(path) && s.addrs[path] == from) by {
+        reveal(holds_addr);
+        lemma_shut_to(h, cfg, l, s, d, from, now);
+    }
     lemma_shut_to(h, cfg, l, s, d, from, now);
     quictls::resets::lemma_receive_resets(q, d, path, now, rnd, new.slots[c].q, ev);
 }
@@ -474,6 +485,8 @@ spec fn unit_processed(old: SpecServer, u: Unit, new: SpecServer, c: ConnId) -> 
 #[verifier::spinoff_prover]
 proof fn lemma_own_unit(h: Seq<Ev>, cfg: SpecConfig, l: Life, old: SpecServer, u: Unit, new: SpecServer, c: ConnId)
     requires
+        slot_path(h, l.acts, old.slots[c]),
+        addrs_apart(old.slots[c].addrs),
         u is Datagram,
         unit_ok(old, u, new),
         old.slots.contains_key(c),
@@ -691,6 +704,7 @@ proof fn lemma_open_own(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units
         reveal(tokens_synced);
     }
     lemma_view_known(h, cfg, run, units, k, c);
+    lemma_slot_paths(h, cfg, run, units, k, c);
     lemma_record_held(h, cfg, run, units, k, c);
     lemma_token_held(h, cfg, l, s.slots[c], d, from);
     lemma_led_or_twice(h, cfg, run, units, ls, k, c, j, at);
@@ -736,6 +750,7 @@ proof fn lemma_open_led(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units
     hide(server_ok_run);
     let (d, from) = (ev_data(h[at]), ev_peer(h[at]));
     let l = led_of(run, units, k).0.ls[j];
+    lemma_slot_paths(h, cfg, run, units, k, c);
     lemma_token_held(h, cfg, l, run[k].slots[c], d, from);
     lemma_led_or_twice(h, cfg, run, units, ls, k, c, j, at);
     assert(d.len() >= 21) by {
@@ -799,9 +814,13 @@ proof fn lemma_open_unit(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, unit
         route_spec(run[k].route, ev_data(h[at])) == SpecRoute::Existing(c) || route_spec(run[k].route, ev_data(h[at])) == SpecRoute::Reset(c),
         holds_addr(run[k].slots[c], ev_peer(h[at])),
         !shut_out(run[k].slots[c], ev_peer(h[at])),
+        slot_path(h, led_of(run, units, k).0.ls[j].acts, run[k].slots[c]),
+        addrs_apart(run[k].slots[c].addrs),
     ensures
         turn_took(h, cfg, ls, led_of(run, units, k).0.ls[j], at, j),
 {
+    hide(slot_path);
+    hide(addrs_apart);
     hide(server_ok_run);
     hide(run_ok);
     reveal(turn_took);
@@ -1335,6 +1354,7 @@ proof fn lemma_table_to(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units
         reveal(tokens_synced);
     }
     lemma_view_known(h, cfg, run, units, k, c);
+    lemma_slot_paths(h, cfg, run, units, k, c);
     lemma_token_held(h, cfg, led_of(run, units, k).0.ls[j], s.slots[c], d, ev_peer(h[at]));
     lemma_led_or_twice(h, cfg, run, units, ls, k, c, j, at);
     if !given_elsewhere(h, ls, at, j) {

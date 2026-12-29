@@ -78,31 +78,7 @@ proof fn lemma_sent_to_quiet(h: Seq<Ev>, a: Seq<Act>, b: Seq<Act>)
     }
 }
 
-/// The `n`th datagram of the acts `a`, as an act of theirs.
-pub proof fn lemma_sent_nth(h: Seq<Ev>, a: Seq<Act>, n: int) -> (i: int)
-    requires
-        0 <= n < sent_to(h, a).len(),
-    ensures
-        0 <= i < a.len(),
-        a[i] is Sent,
-        ev_peer(h[a[i]->Sent_at]) == sent_to(h, a)[n],
-        sents(a).len() == sent_to(h, a).len(),
-        a[i]->Sent_ps == sents(a)[n],
-    decreases a.len(),
-{
-    lemma_sent_counts(h, a);
-    let q = a.drop_last();
-    lemma_sent_counts(h, q);
-    if a.last() is Sent && n == sent_to(h, q).len() {
-        a.len() - 1
-    } else {
-        let i = lemma_sent_nth(h, q, n);
-        assert(a[i] == q[i]);
-        i
-    }
-}
-
-proof fn lemma_sent_counts(h: Seq<Ev>, a: Seq<Act>)
+pub proof fn lemma_sent_counts(h: Seq<Ev>, a: Seq<Act>)
     ensures
         sents(a).len() == sent_to(h, a).len(),
     decreases a.len(),
@@ -444,22 +420,27 @@ proof fn lemma_paths_acts(h: Seq<Ev>, s: SpecServer, v: World, w: World)
     }
 }
 
-/// A datagram that the connection of slot `c` logged on a path is a datagram its life sent to the path's address.
+/// The slot that leads a life at a view of a run has each datagram of its log sent to its path's address, and no two paths at one.
 #[verifier::spinoff_prover]
-pub proof fn lemma_logged_sent(h: Seq<Ev>, a: Seq<Act>, s: SpecSlot, n: int) -> (i: int)
+pub proof fn lemma_slot_paths(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, k: int, c: ConnId)
     requires
-        slot_path(h, a, s),
-        sents(a) == sent_log(s.q),
-        0 <= n < s.q.h3s.conn.v_out_log().len(),
+        server_ok_run(h, cfg, run, units),
+        run_ok(h, cfg, run, units),
+        0 <= k < units.len(),
+        run[k].slots.contains_key(c),
+        led_of(run, units, k).0.who.contains_key(c),
     ensures
-        0 <= i < a.len(),
-        a[i] is Sent,
-        ev_peer(h[a[i]->Sent_at]) == s.addrs[s.q.h3s.conn.v_out_log()[n].path],
-        a[i]->Sent_ps == s.q.h3s.conn.v_out_log()[n].packets,
+        slot_path(h, led_of(run, units, k).0.ls[led_of(run, units, k).0.who[c]].acts, run[k].slots[c]),
+        crate::slot_paths::addrs_apart(run[k].slots[c].addrs),
 {
-    let i = lemma_sent_nth(h, a, n);
-    assert(s.q.h3s.conn.v_out_log()[n].path == s.q.h3s.conn.v_out_log()[n].path);
-    i
+    hide(server_ok_run);
+    lemma_paths_upto(h, cfg, run, units, k);
+    reveal(paths_told);
+    assert(k < run.len()) by {
+        reveal(server_ok_run);
+    }
+    crate::slot_paths::lemma_slots_on_paths(h, cfg, run, units, k);
+    reveal(crate::slot_paths::slots_on_paths);
 }
 
 } // verus!

@@ -668,7 +668,7 @@ pub trait ConnApi: Sized {
 
     /// A datagram that matched no connection ended in `tail`, which may be this connection's peer's stateless reset
     /// token (RFC 9000 §10.3.1).
-    fn on_reset_candidate(&mut self, tail: &[u8; 16], now: u64, Tracked(b): Tracked<&mut Budget>)
+    fn on_reset_candidate(&mut self, tail: &[u8; 16], path: PathId, now: u64, Tracked(b): Tracked<&mut Budget>)
         requires
             old(self).wf(),
             old(b).n() >= x_conn(0),
@@ -676,6 +676,7 @@ pub trait ConnApi: Sized {
             sized() && Self::capped() ==> final(b).asked() <= old(b).asked() + m_c_small(),
             final(self).wf(),
             conn_step_on_reset_candidate(old(self).view(), final(self).view(), tail@, now),
+            conn_reset_at(old(self).view(), final(self).view(), tail@, path),
             old(b).n() - final(b).n() <= x_conn(0),
     ;
 
