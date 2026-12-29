@@ -168,10 +168,10 @@ still in use after it. `tp_is`, `tab_home`, `apart_all` and the time are derived
 
 `ld_on` is no longer assumed. `quic::api_spec::ld_heard::theorem_heard_on_rfc9002_6_1_2` (and `ld_path::lemma_on_datagram_path`):
 a datagram's loss passes are all by the path the connection was on as it arrived. `quictls::qsg::rans::lemma_read_receive`: so of
-the whole of a `receive` on a connection that has its 1-RTT keys, `w` being the slot of its active path before the call. **Not of
-the `receive` that completes the handshake**: its refeed reads the path active after the first pass, and that this is the same one
-is not proved (a `Moved` event needs a 1-RTT packet or a NEW_CONNECTION_ID frame, and `rx_rec_ev_ok` alone excludes neither of an
-Initial or Handshake packet). Neither is of the pump of a kept datagram.
+the whole of a `receive` on a connection that has its 1-RTT keys, `w` being the slot of its active path before the call. Of the
+`receive` of a connection that has had one path only (`paths_heard::one_slot`, `ld_path::homed`) it holds since there is no other path's
+threshold: that covers the datagrams before the 1-RTT keys and the `receive` that completes the handshake. **Not of one without the
+1-RTT keys on a connection that has had two** (not shown impossible). Neither is of the pump of a kept datagram.
 
 `paths_heard` calls it from a run. `lemma_dg_of`: for a slot with its 1-RTT keys that hears a datagram on a path it has, no new path
 starting (`dg_case`), `server_ok_run` and `view_all` of the view before give `Dg::runs` and `Dg::begun` (`dg_of`). `lemma_dg_next`:
@@ -192,37 +192,33 @@ For phase-cl-recpaths3 (pushed at a61859276):
   does not give them: it has to take them. Of `calm_run`, the unit has no `Reset` (`paths_run::quiet_at`) and no `Acked`
   (`home_run::hushed`, from `home_unit::quiet_on`). No lemma gives that it takes no `LdAct::Path`, nor `within`.
 
-`paths_all::lemma_paths_carried`: `carried` at every view, under four premises, all open:
+`paths_all::lemma_paths_carried`: `carried` at every view, under three premises, all open:
 - `quiet_windows`: a unit that hears no datagram keeps every path's window (branch phase-cl-recpaths3 proves it);
 - `dg_held`: `dg_of(..).all_held()` of each `dg_case` unit;
 - `open_carried`: the other units that hear one (the pump of a kept datagram, with `Persist` and `Dropped`; a datagram on a new path,
-  `paths_walk::no_path`; one that completes the handshake);
-- `born_carried`: a connection's first unit (`lemma_kept_born` has its round trips only).
+  `paths_walk::no_path`; one before the 1-RTT keys on a connection that has had two paths, not shown impossible. The `receive` that
+  completes the handshake is in `dg_case` since `one_slot`).
 
-Not done: the four premises; `paths_run::lemma_paths_views` still asks `heard_kept` (it does not call `lemma_paths_carried`);
+A connection's first unit is proved (`paths_born::lemma_born_carried_at`): it numbers no packet, so recovery takes no ACK frame
+(`largest < next`), has nothing in flight and every window initial; its acts send nothing and name nothing.
+
+Not done: the three premises;
 `paths_q::queue_ok` (phase-cl-recpaths3) in the datagram invariant: `paths_q::of_queue` wants a waiting record's `size` and
-`path_datagram` to be its packet's, which `of_tab`, `recs::tied` and `recs::recorded` do not say; `settled`, `all_verdicts`, `waits` and
+`path_datagram` to be its packet's (`recs::recorded` gives both: `carries` has `size == size_of(t)` and `path_datagram == probe`); `settled`, `all_verdicts`, `waits` and
 `nears` over several paths.
 
 ## The run (paths_run)
 
-`paths_run::lemma_paths_views`: at every view of every run (the one after the last unit too), of every open slot with a life, the round trip of each path of the table is the
-acts' (`rtt_view`), each path's bytes in flight are theirs and an address with no path is unmet (`flight_view`), and each window is theirs
-(`paths_fits_run::told_view`). Premises:
-- `heard_kept`: a unit in which a slot that was there takes up a datagram (one delivered to it, or its pump of the one it keeps) keeps
-  the round trips (`rtt_kept_at`: of a slot open after unit `i`, told before it). **This is what is open of the round trip.** The walk
-  (`paths_walk`, `paths_view`) is the middle of the datagram's case, and takes the road hypothesis
-  (`m[w] == current_path(acts before the datagram)`, row mm-path-act) and `paths_walk::frames_told`; neither is a premise of the run lemma
-  yet, because `paths_heard::lemma_dg_next`, which calls the walk from a run, has no caller: it wants `view_all` of the view before.
-- `lasting_views`: step 6's `all_lasting` at each view (not discharged: `paths_lasting::lemma_tab_step_lasting` has no induction over it).
-- `paths_fits_run::told_views`: the windows, which branch phase-cl-recpaths3 proves (since f2f3a7c1e it is `windows_told`: `cwnd` only,
-  not `paths_home::same_cwnd`, so `paths_told` itself is not concluded).
+`paths_run::lemma_paths_views`: at every view of every run (the one after the last unit too), of every open slot with a life
+(`view_told`), the round trip of each path of the table is the acts' (`rtt_view`), each path's bytes in flight are theirs and an address
+with no path is unmet (`flight_view`), and each window's `cwnd` is theirs (`paths_fits_run::told_view`). The round trips and the windows
+are of `paths_all::lemma_paths_carried`; so its premises are those (`quiet_windows`, `dg_held`, `open_carried`) and `lasting_views`:
+step 6's `all_lasting` at each view (not discharged: `paths_lasting::lemma_tab_step_lasting` has no induction over it).
+`lemma_views_told`: `told_views` of the same premises; no caller yet.
 
-Proved inside it: every unit that takes up no datagram (another slot's, a transmit, a timer, an observation, a pump of a slot that keeps
-none) keeps the round trips (`lemma_kept_quiet`), over `paths_calm` (now also over a step that starts a new path) and
-`quic::api_spec::ld_batches::lemma_batch_sent` (every record of a waiting batch is on a path it was sent on, so `batch_known` holds).
-A connection's first unit keeps them (`lemma_kept_born`): its life has sent nothing in flight, so recovery has taken no sample
-(`ld_batches::lemma_unsent_rtt`) and the acts have none. The bytes in flight and the unmet addresses are `paths_rtt::lemma_paths_flights`.
+Of a unit that hears no datagram the round trips are kept (`lemma_quiet_view`), over `paths_calm` (now also over a step that starts a
+new path) and `quic::api_spec::ld_batches::lemma_batch_sent` (every record of a waiting batch is on a path it was sent on, so
+`batch_known` holds). The bytes in flight and the unmet addresses are `paths_rtt::lemma_paths_flights`.
 
 ## Step 7 (branch phase-cl-recpaths3): the datagram, where no record made room
 

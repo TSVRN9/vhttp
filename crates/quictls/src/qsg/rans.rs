@@ -40,6 +40,8 @@ use quic::api_spec::ld_sent::sent_more;
 #[cfg(verus_keep_ghost)]
 use quic::api_spec::p4d_pipe::*;
 #[cfg(verus_keep_ghost)]
+use quic::api_spec::passes::{open_next_kp, pass_at, pass_due, passes, PassCx};
+#[cfg(verus_keep_ghost)]
 use quic::api_spec::rec_at::*;
 #[cfg(verus_keep_ghost)]
 use quic::api_spec::pipe_step::accept_datagram_step;
@@ -91,7 +93,7 @@ use quic::api_spec::pipe_step::pass_cx;
 #[cfg(verus_keep_ghost)]
 use quic::api_spec::p4d::SpecKeyPhase;
 #[cfg(verus_keep_ghost)]
-use quic::api_spec::passes::{lemma_passes_keep, open_next_kp, pass_at, passes, PassCx};
+use quic::api_spec::passes::lemma_passes_keep;
 #[cfg(verus_keep_ghost)]
 use quic::api_spec::conn_step::conn_step_pass;
 
@@ -668,6 +670,61 @@ proof fn lemma_read_fed(a: SpecQuicServer, b: SpecQuicServer, q: PathId)
     }
 }
 
+/// From `o` to `a`, between two passes over a datagram: by the threshold of `p`, on which the connection stays while bytes are left.
+spec fn read_mid(o: SpecConn, a: SpecConn, p: PathId, more: bool) -> bool {
+    &&& a.rs is Some
+    &&& a.ld.grew(o.ld)
+    &&& ld_on(o.ld, a.ld, path_slot(p))
+    &&& more ==> a.paths.paths.active_spec() == p
+}
+
+/// One pass more.
+#[verifier::spinoff_prover]
+proof fn lemma_read_pass(o: SpecConn, p: PathId, w: PassCx, a: SpecConn, off: nat, kp: Option<SpecKeyPhase>, f: nat, b: SpecConn)
+    requires
+        pass_at(w, a, off, kp, f, b),
+        read_mid(o, a, p, true),
+    ensures
+        read_mid(o, b, p, open_next_kp(w, off, kp, f).4 < w.d.len()),
+{
+    hide(rfc_unprotect_kp);
+    let r = open_next_kp(w, off, kp, f);
+    quic::api_spec::passes::lemma_next_short(w, off, kp, f);
+    quic::api_spec::ld_path::lemma_on_pass_path(a, b, w.path, w.d.len() as usize, r.0, r.1, w.now, w.rand, false);
+    quic::api_spec::ld_path::lemma_on_cat(o.ld, a.ld, b.ld, path_slot(p));
+}
+
+/// The passes behind the first in error.
+#[verifier::spinoff_prover]
+proof fn lemma_read_passes(o: SpecConn, p: PathId, w: PassCx, m: SpecConn, off: nat, kp: Option<SpecKeyPhase>, f: nat, n: SpecConn,
+    kp1: Option<SpecKeyPhase>, f1: nat)
+    requires
+        passes(w, m, off, kp, f, n, kp1, f1),
+        read_mid(o, m, p, off < w.d.len()),
+    ensures
+        read_mid(o, n, p, false),
+    decreases w.d.len() - off,
+{
+    hide(rfc_unprotect_kp);
+    hide(pass_at);
+    hide(read_mid);
+    if pass_due(w, m, off, kp, f) {
+        let r = open_next_kp(w, off, kp, f);
+        if r.0.len() == 0 && r.1 is None {
+            assert(read_mid(o, m, p, r.4 < w.d.len())) by {
+                reveal(read_mid);
+            }
+            lemma_read_passes(o, p, w, m, r.4, r.2, r.3, n, kp1, f1);
+        } else {
+            let b = choose|b: SpecConn| #[trigger] pass_at(w, m, off, kp, f, b) && passes(w, b, r.4, r.2, r.3, n, kp1, f1);
+            lemma_read_pass(o, p, w, m, off, kp, f, b);
+            lemma_read_passes(o, p, w, b, r.4, r.2, r.3, n, kp1, f1);
+        }
+    } else {
+        reveal(read_mid);
+    }
+}
+
 /// The datagram's first pass.
 #[verifier::spinoff_prover]
 proof fn lemma_read_first(a: SpecQuicServer, b: SpecQuicServer, d: Seq<u8>, path: PathId, now: u64, rand: Seq<u8>)
@@ -678,13 +735,28 @@ proof fn lemma_read_first(a: SpecQuicServer, b: SpecQuicServer, d: Seq<u8>, path
         read_on(a, b, path_slot(a.h3s.conn.paths.paths.active_spec())),
         b.h3s.conn.v_phase_spec() is Open ==> a.h3s.conn.v_phase_spec() is Open,
 {
+    hide(passes);
+    hide(rfc_open_datagram_kp);
     let (c0, c2) = (a.h3s.conn, b.h3s.conn);
     if c2.v_phase_spec() is Open {
         reveal(h3s_step_receive_kp);
+        let p = c0.paths.paths.active_spec();
         let x = rx_of_kp(c0, a.keys, a.kp, a.failed_lh, qs_nn(a), d, now);
         let w = quic::api_spec::pipe_step::pass_cx(c0, a.keys, qs_nn(a), d, path, now, rand);
         let (m, c1) = choose|m: SpecConn, c1: SpecConn| #[trigger] quic::api_spec::pipe_step::pipe_mid(w, c0, x.0, x.1, x.2, m, c1, c2, b.kp, b.failed_lh);
-        quic::api_spec::ld_path::lemma_on_datagram_path(c0, m, path, d.len() as usize, x.0.packets, x.0.error, now, rand);
+        quic::api_spec::passes::lemma_first_short(w, a.kp, a.failed_lh);
+        quic::api_spec::ld_path::lemma_on_pass_path(c0, m, path, d.len() as usize, x.0.packets, x.0.error, now, rand, true);
+        assert(read_mid(c0, m, p, x.0.end < w.d.len()));
+        lemma_read_passes(c0, p, w, m, x.0.end, x.1, x.2, c1, b.kp, b.failed_lh);
+        if !(m.v_phase_spec() is Open) {
+            quic::api_spec::passes::lemma_passes_ended(w, m, x.0.end, x.1, x.2, c1, b.kp, b.failed_lh);
+        }
+        assert(c1.v_phase_spec() is Open);
+        assert(m.v_phase_spec() is Open);
+        assert(c0.v_phase_spec() is Open);
+        if x.0.reset_tail is Some {
+            quic::api_spec::conn_on::lemma_on_kept(c1, c2);
+        }
     }
 }
 

@@ -2209,7 +2209,7 @@ proof fn lemma_plain_log(h: Seq<Ev>, log: Seq<TlsCall>, a: Seq<Act>, at: int, rd
     }
 }
 
-proof fn lemma_born_len(log: Seq<TlsCall>, d: Seq<u8>, rt: Seq<u8>)
+pub proof fn lemma_born_len(log: Seq<TlsCall>, d: Seq<u8>, rt: Seq<u8>)
     requires
         quictls::api_spec::qs_heard::born_by(log, d, rt),
     ensures

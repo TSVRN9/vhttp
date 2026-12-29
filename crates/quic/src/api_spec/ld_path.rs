@@ -10,7 +10,7 @@ use super::ld_run::*;
 use super::ld_thm::lemma_at;
 use crate::api::ld_timer::LdEnv;
 use crate::api::recovery::*;
-use crate::conn::{lemma_rx_rec_steps_unfold, rx_rec_chain, rx_rec_ev_ok, RecSt, RxRecEv};
+use crate::conn::{has_short, lemma_rx_rec_steps_unfold, paths_in, rx_rec_chain, rx_rec_ev_ok, RecSt, RxRecEv};
 use crate::datagram::{PathId, SpecPlain};
 use crate::frame::SpecFrame;
 use crate::payload::PacketKind;
@@ -215,6 +215,50 @@ pub proof fn lemma_on_shed(a: LdRun, b: LdRun, q: PathId)
     reveal(ld_shed);
     assert forall|i: int| a.steps.len() <= i < b.steps.len() implies super::ld_heard::act_on((#[trigger] b.steps[i]).act, q) by {
         assert(b.steps[i].act is Discard);
+    }
+}
+
+/// A pass over a datagram reads the time threshold of the path active as it started, and without a 1-RTT packet leaves the connection on
+/// that path (RFC 9000 §9.3).
+pub proof fn lemma_on_pass_path(a: SpecConn, b: SpecConn, path: PathId, len: usize, packets: Seq<SpecPlain>, error: Option<(u64, SpecPlain)>,
+    now: u64, rand: Seq<u8>, first: bool)
+    requires
+        a.rs is Some,
+        conn_step_pass(a, b, path, len, packets, error, now, rand, first),
+    ensures
+        b.rs is Some,
+        b.ld.grew(a.ld),
+        super::ld_heard::ld_on(a.ld, b.ld, path_slot(a.paths.paths.active_spec())),
+        !has_short(packets) ==> b.paths.paths.active_spec() == a.paths.paths.active_spec(),
+{
+    super::ld_marks::lemma_rs_pass(a, b, path, len, packets, error, now, rand, first);
+    let (w, req) = (paths_in(b.v_rx_paths(a, len as nat, rand), first), b.v_rx_rec_req(a, path));
+    let (t0, tp) = (b.v_now_spec(), a.v_peer_ack_tp_spec());
+    super::conn_vocab::unfold::lemma_unfold_v_rx_paths(b, a, len as nat, rand);
+    super::ld_heard::theorem_heard_on_rfc9002_6_1_2(a.rs->0, b.rs->0, a.ld, b.ld, path, packets, t0, tp, req, w);
+    if !has_short(packets) {
+        lemma_rx_rec_steps_unfold(a.rs, b.rs, a.ld, b.ld, path, packets, t0, tp, req, w);
+        let at = w.a.active_spec();
+        let (evs, t) = choose|evs: Seq<RxRecEv>, t: Seq<RecSt>| #[trigger] rx_rec_chain(RecSt { v: a.rs->0, ld: a.ld, active: w.a.active_spec() },
+            RecSt { v: b.rs->0, ld: b.ld, active: w.b.active_spec() }, evs, t, path, packets, t0, tp, at, req) && crate::conn::rx_paths_ok(w, evs, path, packets, t0, tp);
+        lemma_stayed(t, evs, evs.len() as int, path, packets, t0, tp, at);
+    }
+}
+
+/// Events of a datagram with no 1-RTT packet move nothing.
+proof fn lemma_stayed(t: Seq<RecSt>, evs: Seq<RxRecEv>, x: int, path: PathId, packets: Seq<SpecPlain>, now: u64, tp: AckTp, at: PathId)
+    requires
+        t.len() == evs.len() + 1,
+        0 <= x <= evs.len(),
+        !has_short(packets),
+        forall|y: int| 0 <= y < evs.len() ==> rx_rec_ev_ok(t[y], t[y + 1], #[trigger] evs[y], path, packets, now, tp, at),
+    ensures
+        t[x].active == t[0].active,
+    decreases x,
+{
+    if x > 0 {
+        lemma_stayed(t, evs, x - 1, path, packets, now, tp, at);
+        assert(rx_rec_ev_ok(t[x - 1], t[x], evs[x - 1], path, packets, now, tp, at));
     }
 }
 

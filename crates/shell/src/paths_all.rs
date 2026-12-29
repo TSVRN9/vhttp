@@ -1,7 +1,8 @@
 //! `view_all` of every open slot at every view of every run (row mm-rec-paths, docs/areas/cl-recpaths.md), by induction over the units:
 //! the round trip of each path, and in each space in use the largest number named and in flight what no act decided. A unit that hears no
 //! datagram keeps it (`paths_quiet`), its window as `quiet_windows` says (a premise). A delivered datagram keeps it (`paths_carry`), of
-//! its packets `dg_held`. The other units that hear one, and a connection's first, are premises (`open_carried`, `born_carried`).
+//! its packets `dg_held`. A connection's first unit leaves it so (`paths_born`). The other units that hear one are a premise
+//! (`open_carried`).
 #![allow(unused_imports)]
 use vstd::prelude::*;
 
@@ -14,6 +15,7 @@ use crate::home_unit::hears;
 use crate::judged_run::*;
 use crate::lives::*;
 use crate::master::*;
+use crate::paths_born::lemma_born_carried_at;
 use crate::paths_carry::*;
 use crate::paths_fated::*;
 use crate::paths_heard::*;
@@ -75,17 +77,9 @@ pub open spec fn open_carried(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: S
             && !dg_case(run, units, i, c) && carried(h, cfg, ls, run, units, i, c) ==> #[trigger] carried(h, cfg, ls, run, units, i + 1, c)
 }
 
-/// A connection's first unit leaves it `carried`.
-#[verifier::opaque]
-pub open spec fn born_carried(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<SpecServer>, units: Seq<Unit>) -> bool {
-    forall|i: int, c: ConnId|
-        0 <= i < units.len() && !led_of(run, units, i).0.who.contains_key(c) && open_led(run, units, i + 1, c) ==> #[trigger] carried(
-            h, cfg, ls, run, units, i + 1, c)
-}
-
 /// `rtt_view` is the round trips of `carried`.
 #[verifier::spinoff_prover]
-proof fn lemma_carried_rtt(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<SpecServer>, units: Seq<Unit>, k: int, c: ConnId)
+pub proof fn lemma_carried_rtt(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<SpecServer>, units: Seq<Unit>, k: int, c: ConnId)
     requires
         carried(h, cfg, ls, run, units, k, c),
         crate::slot_paths::addrs_apart(run[k].slots[c].addrs),
@@ -322,7 +316,6 @@ proof fn lemma_carried_upto(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq
         quiet_windows(h, cfg, ls, run, units),
         dg_held(h, cfg, ls, run, units),
         open_carried(h, cfg, ls, run, units),
-        born_carried(h, cfg, ls, run, units),
         0 <= k <= units.len(),
         tps_as(led_of(run, units, k).0, ls),
         open_led(run, units, k, c),
@@ -341,25 +334,13 @@ proof fn lemma_carried_upto(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq
             lemma_carried_upto(h, cfg, ls, run, units, i, c);
             lemma_carried_next(h, cfg, ls, run, units, i, c);
         } else {
-            lemma_born(h, cfg, ls, run, units, i, c);
+            lemma_born_carried_at(h, cfg, ls, run, units, i, c);
         }
     }
 }
 
-proof fn lemma_born(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<SpecServer>, units: Seq<Unit>, i: int, c: ConnId)
-    requires
-        born_carried(h, cfg, ls, run, units),
-        0 <= i < units.len(),
-        !led_of(run, units, i).0.who.contains_key(c),
-        open_led(run, units, i + 1, c),
-    ensures
-        carried(h, cfg, ls, run, units, i + 1, c),
-{
-    reveal(born_carried);
-}
-
 /// Every open slot at every view of every run has `view_all` (RFC 9002 §5, §6, B.2). Premises: `quiet_windows`, `dg_held`,
-/// `open_carried`, `born_carried`.
+/// `open_carried`.
 #[verifier::spinoff_prover]
 pub proof fn lemma_paths_carried(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<SpecServer>, units: Seq<Unit>)
     requires
@@ -368,7 +349,6 @@ pub proof fn lemma_paths_carried(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run
         quiet_windows(h, cfg, ls, run, units),
         dg_held(h, cfg, ls, run, units),
         open_carried(h, cfg, ls, run, units),
-        born_carried(h, cfg, ls, run, units),
     ensures
         forall|k: int, c: ConnId| 0 <= k <= units.len() && #[trigger] open_led(run, units, k, c) ==> carried(h, cfg, ls, run, units, k, c),
 {

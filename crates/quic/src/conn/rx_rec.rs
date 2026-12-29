@@ -259,6 +259,8 @@ pub open spec fn rx_moved_ok(o: RecSt, n: RecSt, i: nat, j: nat, path: PathId, p
     &&& n.v == o.v
     &&& n.ld == o.ld
     &&& i < packets.len()
+    // RFC 9000 §12.4: either way the datagram has a 1-RTT packet.
+    &&& has_short(packets)
     &&& (rx_frame(packets, i, j) matches Some(SpecFrame::NewConnectionId { .. }))
         || (j == rx_frames_len(packets, i) + 2 && n.active == path && rx_moves(packets[i as int]))
 }

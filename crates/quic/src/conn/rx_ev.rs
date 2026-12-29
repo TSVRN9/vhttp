@@ -1116,6 +1116,9 @@ impl Connection {
                     assert((r1.validated)(q));
                 }
             }
+            assert(has_short(cx.packets)) by {
+                assert(cx.packets[i].kind is OneRtt);
+            }
             assert(rx_rec_ev_ok(b.rec_st(), c.rec_st(), g, cx.path, cx.packets, cx.now, cx.tp, cx.at));
             lemma_sound_one(b.rec_st(), c.rec_st(), g, cx);
             lemma_sound_cat(a.rec_st(), b.rec_st(), c.rec_st(), e, seq![g], cx);
