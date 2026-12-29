@@ -1143,6 +1143,7 @@ pub proof fn lemma_unit_preserves_dropped(
         explained(v, run, units),
         unit_ok(v, Unit::Dropped { d, from, now, pool }, new),
         clock_read(v.hist),
+        routes_held(v),
         work_pool(v.hist, pool),
         draws_once(run.push(new), units.push(Unit::Dropped { d, from, now, pool })),
     ensures

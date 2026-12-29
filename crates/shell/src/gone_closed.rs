@@ -30,7 +30,7 @@ pub open spec fn closed_by_packet(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<A
 /// ... act `s` of `a` is that packet.
 pub open spec fn packet_close_at(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, at: int, s: int) -> bool {
     &&& took_last(a, s) && ending(h, cfg, l, a.take(s + 1))
-    &&& !asks_retire(a[s]) && !(token_came(h, a, at) && !was_reset(a)) && !asked_ever(h, a)
+    &&& !asked_ever(h, a)
     &&& forall|k: PacketKind| #[trigger] count_of(pkts(h, a), k) < spent_count(k)
     &&& forall|i: int| 0 <= i <= s ==> !ending(h, cfg, l, #[trigger] a.take(i + 0))
 }
@@ -44,7 +44,7 @@ pub open spec fn closed_by_server(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<A
 /// ... act `s` of `a` is that datagram.
 pub open spec fn server_close_at(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, at: int, s: int) -> bool {
     &&& spoke_last(a, s)
-    &&& closed_by_us(h, a) is Some && !unproved(a) && !(token_came(h, a, at) && !was_reset(a)) && !asked_ever(h, a)
+    &&& closed_by_us(h, a) is Some && !unproved(a) && !asked_ever(h, a)
     &&& forall|k: PacketKind| #[trigger] count_of(pkts(h, a), k) < spent_count(k)
     &&& forall|i: int| 0 <= i <= s ==> !ending(h, cfg, l, #[trigger] a.take(i + 0))
 }
@@ -132,7 +132,7 @@ proof fn lemma_over(h: Seq<Ev>, cfg: SpecConfig, m: Life, a: Seq<Act>, t: int)
 
 /// Acts that take nothing in and send nothing but a close leave the closing period as it was.
 #[verifier::spinoff_prover]
-proof fn lemma_same_kept(h: Seq<Ev>, cfg: SpecConfig, m: Life, a: Seq<Act>, k: int, n: int, x: Addr)
+pub(crate) proof fn lemma_same_kept(h: Seq<Ev>, cfg: SpecConfig, m: Life, a: Seq<Act>, k: int, n: int, x: Addr)
     requires
         0 < k <= n <= a.len(),
         homebody(h, a, x),
@@ -184,7 +184,7 @@ proof fn lemma_by_lasted_at(h: Seq<Ev>, cfg: SpecConfig, m: Life, a: Seq<Act>, s
 }
 
 /// The acts before `Gone` of such a life: at one address, the first a packet, and the clock only went on.
-proof fn lemma_before(h: Seq<Ev>, m: Life, x: Addr)
+pub(crate) proof fn lemma_before(h: Seq<Ev>, m: Life, x: Addr)
     requires
         clocked(h, m),
         one_address(h, m, x),
@@ -251,7 +251,7 @@ proof fn lemma_no_later(h: Seq<Ev>, m: Life, n: int, k: int)
 }
 
 /// The wait for the client had run out (`waited_at`).
-proof fn lemma_by_waited(h: Seq<Ev>, cfg: SpecConfig, m: Life, s: int, n: int, x: Addr)
+pub(crate) proof fn lemma_by_waited(h: Seq<Ev>, cfg: SpecConfig, m: Life, s: int, n: int, x: Addr)
     requires
         one_clock(h),
         clocked(h, m),
@@ -278,7 +278,7 @@ pub proof fn lemma_gone_packet(h: Seq<Ev>, cfg: SpecConfig, m: Life, x: Addr)
         clocked(h, m),
         one_address(h, m, x),
         m.acts.len() > 0 && m.acts.last() is Gone,
-        gone_took(h, cfg, m),
+        crate::gone_first::took_whole(h, cfg, m),
         closed_by_packet(h, cfg, m, m.acts.drop_last(), m.acts.last()->Gone_at),
     ensures
         gone_ok(h, cfg, m, m.acts.drop_last()),
@@ -289,11 +289,11 @@ pub proof fn lemma_gone_packet(h: Seq<Ev>, cfg: SpecConfig, m: Life, x: Addr)
     lemma_packet_cases(h, cfg, m, s, x);
 }
 
-/// `gone_took` of that packet.
+/// `took_whole` of that packet.
 proof fn lemma_took_it(h: Seq<Ev>, cfg: SpecConfig, m: Life, s: int)
     requires
         m.acts.len() > 0 && m.acts.last() is Gone,
-        gone_took(h, cfg, m),
+        crate::gone_first::took_whole(h, cfg, m),
         packet_close_at(h, cfg, m, m.acts.drop_last(), m.acts.last()->Gone_at, s),
     ensures
         ({
@@ -391,11 +391,10 @@ proof fn lemma_first_end(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, k: i
 
 /// The first end was no later than the time `lasted_at` counts from: the close went out at that time.
 #[verifier::spinoff_prover]
-proof fn lemma_end_time(h: Seq<Ev>, cfg: SpecConfig, m: Life, a: Seq<Act>, n: int) -> (e: int)
+pub(crate) proof fn lemma_end_time(h: Seq<Ev>, cfg: SpecConfig, m: Life, a: Seq<Act>, n: int) -> (e: int)
     requires
         0 < n <= a.len(),
         closed_by_us(h, a) is Some,
-        !unproved(a),
         forall|i: int| n <= i < a.len() && (#[trigger] a[i]) is Sent && closed_by_us(h, a.take(i)) is None ==> time_of(h, a.take(i)) == time_of(
             h,
             a.take(n),
@@ -412,14 +411,23 @@ proof fn lemma_end_time(h: Seq<Ev>, cfg: SpecConfig, m: Life, a: Seq<Act>, n: in
     assert(ending(h, cfg, m, a.take(i + 1)));
     let e = lemma_first_end(h, cfg, m, a, i + 1);
     if e > n {
-        assert(a[i] is Sent);
-        assert(time_of(h, a.take(i)) == time_of(h, a.take(n)));
-        assert(a.take(i + 1).drop_last() =~= a.take(i));
-        assert(a.take(i + 1).last() == a[i]);
-        assert(time_of(h, a.take(i + 1)) == time_of(h, a.take(i)));
+        lemma_sent_time(h, a, i, n);
         assert(time_of(h, a.take(e)) <= time_of(h, a.take(i + 1)));
     }
     e
+}
+
+/// The datagram `i`, sent after `n` acts at their time, leaves the clock there.
+proof fn lemma_sent_time(h: Seq<Ev>, a: Seq<Act>, i: int, n: int)
+    requires
+        0 <= i < a.len(),
+        a[i] is Sent,
+        time_of(h, a.take(i)) == time_of(h, a.take(n)),
+    ensures
+        time_of(h, a.take(i + 1)) == time_of(h, a.take(n)),
+{
+    assert(a.take(i + 1).drop_last() =~= a.take(i));
+    assert(a.take(i + 1).last() == a[i]);
 }
 
 /// `lasted_at` of a connection that we closed.
@@ -482,7 +490,7 @@ proof fn lemma_quiet_after(a: Seq<Act>, s: int)
 }
 
 /// The period from the first end on was over before the time `a` reached.
-proof fn lemma_ended_by(h: Seq<Ev>, cfg: SpecConfig, m: Life, a: Seq<Act>, e: int, n: int)
+pub(crate) proof fn lemma_ended_by(h: Seq<Ev>, cfg: SpecConfig, m: Life, a: Seq<Act>, e: int, n: int)
     requires
         0 < e <= a.len(),
         ending(h, cfg, m, a.take(e)),

@@ -500,7 +500,7 @@ proof fn lemma_blind_issued(h: Seq<Ev>, a: Seq<Act>, b: Seq<Act>, c: Seq<u8>)
 }
 
 /// `lemma_blind` for the frames sent, whatever the first act is.
-proof fn lemma_blind_out(h: Seq<Ev>, a: Seq<Act>)
+pub(crate) proof fn lemma_blind_out(h: Seq<Ev>, a: Seq<Act>)
     ensures
         frames_out(h, a) == frames_out(h, strip(a)),
     decreases a.len(),
@@ -582,7 +582,7 @@ pub proof fn lemma_until_value(h: Seq<Ev>, l: Life, m: Life, at: int)
     }
 }
 
-proof fn lemma_blind_names(h: Seq<Ev>, l: Life, m: Life, at: int, c: Seq<u8>)
+pub(crate) proof fn lemma_blind_names(h: Seq<Ev>, l: Life, m: Life, at: int, c: Seq<u8>)
     requires
         same_life(l, m),
         life_timed(h, l),
@@ -744,7 +744,7 @@ proof fn lemma_blind_apart(h: Seq<Ev>, cfg: SpecConfig, l: Life, l2: Life, m: Li
     }
 }
 
-proof fn lemma_blind_names_first(h: Seq<Ev>, cfg: SpecConfig, l: Life, m: Life, at: int, c: Seq<u8>)
+pub(crate) proof fn lemma_blind_names_first(h: Seq<Ev>, cfg: SpecConfig, l: Life, m: Life, at: int, c: Seq<u8>)
     requires
         same_life(l, m),
         life_timed(h, l),

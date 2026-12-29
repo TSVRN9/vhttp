@@ -416,7 +416,7 @@ pub proof fn lemma_took_soon_rejects(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>,
         forall|n: int| !#[trigger] waited_at(h, cfg, ls[j], ls[j].acts.drop_last(), n),
         ({
             let a = ls[j].acts.drop_last();
-            &&& !token_came(h, a, at) && !asked_ever(h, a)
+            &&& !asked_ever(h, a)
             &&& forall|k: PacketKind| #[trigger] count_of(pkts(h, a), k) < spent_count(k)
         }),
     ensures
@@ -440,7 +440,7 @@ pub proof fn lemma_forgot_soon_rejects(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life
         forall|n: int| !#[trigger] waited_at(h, cfg, ls[j], ls[j].acts.drop_last(), n),
         ({
             let a = ls[j].acts.drop_last();
-            &&& !token_came(h, a, at) && !asked_ever(h, a)
+            &&& !asked_ever(h, a)
             &&& forall|k: PacketKind| #[trigger] count_of(pkts(h, a), k) < spent_count(k)
         }),
     ensures
@@ -449,6 +449,29 @@ pub proof fn lemma_forgot_soon_rejects(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life
     let a = ls[j].acts.drop_last();
     lemma_none_lasts(h, cfg, ls[j], a, s);
     assert(!gone_kept(h, cfg, ls[j]));
+}
+
+/// The same with the client's reset token at the end of a datagram: that was a ground to forget the connection at once, and is none. A reset begins
+/// the draining period (RFC 9000 §10.3.1), or leaves the end of the one there is where it was (§10.2.2).
+pub proof fn lemma_forgot_at_reset_rejects(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, j: int, at: int, x: Addr, s: int)
+    requires
+        0 <= j < ls.len(),
+        one_address(h, ls[j], x),
+        ls[j].acts.len() > 0,
+        ls[j].acts.last() == (Act::Gone { at }),
+        token_came(h, ls[j].acts.drop_last(), at),
+        kept_short(h, cfg, ls[j], ls[j].acts.drop_last(), s) || took_short(h, cfg, ls[j], ls[j].acts.drop_last(), s),
+        forall|n: int| !#[trigger] waited_at(h, cfg, ls[j], ls[j].acts.drop_last(), n),
+        !asked_ever(h, ls[j].acts.drop_last()),
+        forall|k: PacketKind| #[trigger] count_of(pkts(h, ls[j].acts.drop_last()), k) < spent_count(k),
+    ensures
+        !recovery_proved(h, cfg, ls),
+{
+    if kept_short(h, cfg, ls[j], ls[j].acts.drop_last(), s) {
+        lemma_forgot_soon_rejects(h, cfg, ls, j, at, x, s);
+    } else {
+        lemma_took_soon_rejects(h, cfg, ls, j, at, x, s);
+    }
 }
 
 /// There is such a history: the good run whose server forgets the connection right after the response.

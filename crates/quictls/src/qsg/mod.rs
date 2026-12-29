@@ -58,8 +58,6 @@ pub mod sends;
 pub mod feds;
 #[cfg(verus_keep_ghost)]
 pub mod recs;
-#[cfg(verus_keep_ghost)]
-pub mod born;
 pub mod acked;
 pub mod limit;
 #[cfg(verus_keep_ghost)]
@@ -94,6 +92,13 @@ pub mod heard_one;
 #[cfg(verus_keep_ghost)]
 pub mod unheard;
 pub mod tls_tp;
+/// Proof only.
+#[cfg(verus_keep_ghost)]
+pub mod born_rtt;
+#[cfg(verus_keep_ghost)]
+mod born_side;
+#[cfg(verus_keep_ghost)]
+pub mod tls_rtt;
 
 use inv::*;
 #[cfg(verus_keep_ghost)]

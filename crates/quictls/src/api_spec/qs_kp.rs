@@ -673,6 +673,30 @@ pub open spec fn pump_mid_kp(
     &&& new.stash == s3c.stash
 }
 
+/// What `accept_mid_kp` says of the states in the middle of the call, each fact at hand.
+#[verifier::opaque]
+pub open spec fn born_told(
+    d: Seq<u8>,
+    path: PathId,
+    now: u64,
+    r: SpecRand,
+    tp: TransportParams,
+    q: SpecQuicServer,
+    ev: Seq<AppEvent>,
+    k: Seq<Option<SpecKeyPair>>,
+    c: SpecConn,
+    s1: SpecQuicServer,
+    s2: SpecQuicServer,
+) -> bool {
+    &&& quic::api_spec::pipe_step::accept_datagram_step(d, path, now, r.conn, tp, k, Some(c))
+    &&& s1.h3s.conn == c
+    &&& super::tls_broke::born_clean(s1)
+    &&& born_logged(s1, d)
+    &&& super::qs_ensures::qs_ensures_tls_step(s1, s2, now, r, d.len())
+    &&& qs_kp_glue(s2, q)
+    &&& super::qs_ensures::qs_ensures_settle(s2, q, Seq::empty(), ev)
+}
+
 /// `accept_mid` with the key phase: the accepting datagram's failures counted (`accept_failed`), no key phase until
 /// TLS installs the 1-RTT keys.
 #[verifier::opaque]
@@ -693,6 +717,7 @@ pub open spec fn accept_mid_kp(
     &&& s1.kp is None && s1.sec is None && s1.failed_lh == accept_failed(d, k)
     // the datagram's packets are entered in the log
     &&& born_logged(s1, d)
+    &&& born_told(d, path, now, r, tp, q, ev, k, c, s1, s2)
     &&& qs_kp_glue(s1, s2)
     &&& super::tls_broke::tls_told(s1, s2)
     &&& qs_kp_glue(s2, q)
