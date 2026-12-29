@@ -1,8 +1,8 @@
 diff --git a/crates/quic/src/streams/send.rs b/crates/quic/src/streams/send.rs
-index 155c44008..eb1000a15 100644
+index 27ebd7468..0605132a0 100644
 --- a/crates/quic/src/streams/send.rs
 +++ b/crates/quic/src/streams/send.rs
-@@ -371,9 +371,6 @@ impl Streams {
+@@ -396,9 +396,6 @@ impl Streams {
                      Some(p) => p.has_td(),
                      None => false,
                  };
@@ -12,7 +12,7 @@ index 155c44008..eb1000a15 100644
                  let ghost ne = e;
                  proof {
                      assert(e0 == s0.entries@[i as int]);
-@@ -392,9 +389,6 @@ impl Streams {
+@@ -417,9 +414,6 @@ impl Streams {
                      lemma_reset_enqueue(s0, i as int, ne, enq);
                  }
                  let _ = self.entries.em_swap(id, Ghost(i), &mut e);

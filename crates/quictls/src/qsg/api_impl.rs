@@ -102,10 +102,10 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerApi<'a> for
         QuicServerG::<'a, C, T, H, S>::poll_cid_updates(self, Tracked(b))
     }
 
-    fn on_reset_candidate(&mut self, tail: &[u8; 16], now: u64, Tracked(b): Tracked<&mut Budget>) -> (ev: CapVec<
+    fn on_reset_candidate(&mut self, tail: &[u8; 16], path: PathId, now: u64, Tracked(b): Tracked<&mut Budget>) -> (ev: CapVec<
         AppEvent,
     >) {
-        QuicServerG::<'a, C, T, H, S>::on_reset_candidate(self, tail, now, Tracked(b))
+        QuicServerG::<'a, C, T, H, S>::on_reset_candidate(self, tail, path, now, Tracked(b))
     }
 
     fn has_records(&self, Tracked(b): Tracked<&mut Budget>) -> (r: bool) {

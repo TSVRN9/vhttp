@@ -34,6 +34,9 @@ pub mod sent_known;
 pub mod sent_shut;
 /// Proof only.
 #[cfg(verus_keep_ghost)]
+pub mod shut_why;
+/// Proof only.
+#[cfg(verus_keep_ghost)]
 pub mod sent_from;
 /// Proof only.
 #[cfg(verus_keep_ghost)]
@@ -117,6 +120,8 @@ pub mod host;
 pub mod io;
 pub mod lives;
 pub mod outs;
+#[cfg(verus_keep_ghost)]
+pub mod path_link;
 pub mod master;
 pub mod mem_ask;
 pub mod acked_run;
@@ -210,6 +215,8 @@ pub mod paths_valid;
 pub mod paths_counted;
 #[cfg(verus_keep_ghost)]
 pub mod paths_heard;
+#[cfg(verus_keep_ghost)]
+pub mod paths_fresh;
 #[cfg(verus_keep_ghost)]
 pub mod paths_pumped;
 #[cfg(verus_keep_ghost)]
@@ -321,6 +328,8 @@ pub mod idled;
 pub mod gone;
 #[cfg(verus_keep_ghost)]
 pub mod gone_first;
+#[cfg(verus_keep_ghost)]
+pub mod gone_lead;
 #[cfg(verus_keep_ghost)]
 pub mod gone_home;
 #[cfg(verus_keep_ghost)]

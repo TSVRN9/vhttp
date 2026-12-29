@@ -931,7 +931,7 @@ proof fn lemma_ran_sampled(o: LdRun, n: LdRun, b: Seq<TlsCall>, i: nat, now: u64
 }
 
 /// The history that one went on from is allowed too, and its clock is no later.
-proof fn lemma_prefix_ok(m: LdRun, n: LdRun)
+pub proof fn lemma_prefix_ok(m: LdRun, n: LdRun)
     requires
         ld_ok(n),
         n.grew(m),

@@ -9,7 +9,12 @@ use crate::api_spec::qs_taken::*;
 #[cfg(verus_keep_ghost)]
 use crate::api_spec::qs_second::{mid_sound, sound_here};
 #[cfg(verus_keep_ghost)]
-use crate::api_spec::qs_late::only_app;
+#[cfg(verus_keep_ghost)]
+use crate::api_spec::qs_late::{app_only, fed_then_app, only_app};
+#[cfg(verus_keep_ghost)]
+use crate::api_spec::qs_heard::{heard, log_by};
+#[cfg(verus_keep_ghost)]
+use crate::api_spec::qs_held::log_ext;
 #[cfg(verus_keep_ghost)]
 use crate::api_spec::qs_ran::conn_moved;
 #[cfg(verus_keep_ghost)]
@@ -159,6 +164,7 @@ pub open spec fn rx_half(v0: SpecQuicServer, s1: SpecQuicServer, s2: SpecQuicSer
     &&& s1 == (SpecQuicServer { h3s: s1.h3s, kp: s1.kp, sec: s1.sec, failed_lh: s1.failed_lh, log: s1.log, ..v0 })
     &&& rx_logged(v0, s1, d)
     &&& conn_moved(v0.h3s.conn, s1.h3s.conn, v0.log, s1.log, path)
+    &&& young_first(v0, s1)
     &&& crate::api_spec::qs_drops::rx_placed(v0, s1, d, path, now, r.conn)
     &&& qs_ensures_tls_step(s1, s2, now, r, feed_max(d))
     &&& s2.stash == s1.stash
@@ -210,6 +216,102 @@ pub open spec fn rx_post(
     &&& v.h3s.conn.v_phase_spec() is Open ==> v_crypto_held_ok(v.h3s.conn)
     &&& v_loads_ok(v.h3s.conn)
     &&& ev_load(v.h3s.conn) <= ev_load(v0.h3s.conn) + 2 * d.len()
+}
+
+/// A packet taken after TLS was called is one of the refeed's.
+#[verifier::spinoff_prover]
+proof fn lemma_rx_fed_app(v0: SpecQuicServer, v: SpecQuicServer, d: Seq<u8>, path: PathId, now: u64, r: SpecRand,
+    s1: SpecQuicServer, s2: SpecQuicServer, s2b: SpecQuicServer)
+    requires
+        rx_post(v0, v, d, path, now, r, s1, s2, s2b),
+    ensures
+        fed_then_app(v0.log, v.log),
+{
+    let e = lemma_rx_runs(v0, v, d, path, now, r, s1, s2, s2b);
+    lemma_fed_app(v0.log, s1.log, s2.log, e, v.log, d, r.tls);
+}
+
+/// The log's runs after the datagram's packets and TLS's step; `e` is where the refeed's packets end.
+#[verifier::spinoff_prover]
+proof fn lemma_rx_runs(v0: SpecQuicServer, v: SpecQuicServer, d: Seq<u8>, path: PathId, now: u64, r: SpecRand,
+    s1: SpecQuicServer, s2: SpecQuicServer, s2b: SpecQuicServer) -> (e: Seq<TlsCall>)
+    requires
+        rx_post(v0, v, d, path, now, r, s1, s2, s2b),
+    ensures
+        rx_ext(v0.log, s1.log, d),
+        log_by(s1.log, s2.log, None, r.tls),
+        log_ext(s2.log, e),
+        only_app(s2.log, e),
+        log_by(e, v.log, None, r.tls),
+{
+    assert(rx_half(v0, s1, s2, d, path, now, r) && (if !v0.v_conn_spec().v_live(PacketKind::OneRtt) && s2.v_conn_spec().v_live(PacketKind::OneRtt) {
+        refed_half(s2, s2b, v, d, path, now, r)
+    } else {
+        v == s2
+    })) by {
+        reveal(rx_post);
+    }
+    assert(rx_ext(v0.log, s1.log, d)) by {
+        reveal(crate::api_spec::qs_taken::rx_logged);
+    }
+    if !v0.v_conn_spec().v_live(PacketKind::OneRtt) && s2.v_conn_spec().v_live(PacketKind::OneRtt) {
+        lemma_refed_runs(s2, s2b, v, d, path, now, r);
+        s2b.log
+    } else {
+        reveal(only_app);
+        crate::api_spec::qs_held::lemma_ext_refl(s2.log);
+        crate::api_spec::qs_heard::lemma_by_refl(s2.log, None, r.tls);
+        s2.log
+    }
+}
+
+proof fn lemma_refed_runs(s2: SpecQuicServer, s2b: SpecQuicServer, v: SpecQuicServer, d: Seq<u8>, path: PathId, now: u64, r: SpecRand)
+    requires
+        refed_half(s2, s2b, v, d, path, now, r),
+    ensures
+        log_ext(s2.log, s2b.log),
+        only_app(s2.log, s2b.log),
+        log_by(s2b.log, v.log, None, r.tls),
+{
+    hide(h3s_step_refeed_kp);
+    reveal(crate::api_spec::qs_taken::rx_logged);
+    reveal(crate::api_spec::qs_taken::rx_ext);
+    let (ok, w, wb) = choose|ok: bool, w: SpecQuicServer, wb: Seq<u8>| #[trigger]
+        qs_ensures_feed(s2b, v, Level::OneRtt, now, r, true, feed_max(d), ok, w, wb);
+    assert(log_by(s2b.log, v.log, None, r.tls));
+}
+
+/// The log's four runs: the datagram's packets, TLS's step, the refeed's packets, its feed.
+proof fn lemma_fed_app(a: Seq<TlsCall>, b: Seq<TlsCall>, c: Seq<TlsCall>, e: Seq<TlsCall>, f: Seq<TlsCall>, d: Seq<u8>, rt: Seq<u8>)
+    requires
+        rx_ext(a, b, d),
+        log_by(b, c, None, rt),
+        log_ext(c, e),
+        only_app(c, e),
+        log_by(e, f, None, rt),
+    ensures
+        fed_then_app(a, f),
+{
+    reveal(fed_then_app);
+    reveal(only_app);
+    reveal(log_ext);
+    reveal(crate::api_spec::qs_taken::rx_ext);
+    reveal(crate::api_spec::qs_heard::log_by);
+    assert forall|i: int, k: int| a.len() <= i < k < f.len() && (#[trigger] f[i]) is Fed && (#[trigger] f[k]) is Got implies app_only(f[k]) by {
+        if i < b.len() {
+            assert(f[i] == b[i]);
+            assert(rx_from(b[i], d));
+        }
+        if k < c.len() {
+            assert(f[k] == c[k]);
+            assert(heard(c[k], b.len(), None, rt));
+        } else if k < e.len() {
+            assert(f[k] == e[k]);
+            assert(app_only(e[k]));
+        } else {
+            assert(heard(f[k], e.len(), None, rt));
+        }
+    }
 }
 
 /// What `receive` reads of `rx_post`.
@@ -354,6 +456,8 @@ proof fn lemma_received(v0: SpecQuicServer, d: Seq<u8>, path: PathId, now: u64, 
         quic::conn::conn_ld_ok(v0.v_conn_spec()) && quic::conn::conn_ld_ok(v.v_conn_spec()),
         crate::api_spec::qs_keyed::keyed(v),
         v.h3s.conn.v_phase_spec() is Open && v.tls.hs.phase is Complete ==> v.h3s.conn.v_live(PacketKind::OneRtt),
+        v0.v_conn_spec().v_phase_spec() is Open ==> conn_inv(v0.h3s.conn),
+        v.v_conn_spec().v_phase_spec() is Open ==> conn_inv(v.h3s.conn),
         quic::api_spec::conn_fed::trs_lawful(v0.v_conn_spec()),
         quic::api_spec::conn_fed::trs_lawful(v.v_conn_spec()),
         v.v_conn_spec().v_phase_spec() is Open ==> quic::api_spec::conn_fed::hs_validated(v.v_conn_spec()),
@@ -363,12 +467,14 @@ proof fn lemma_received(v0: SpecQuicServer, d: Seq<u8>, path: PathId, now: u64, 
     reveal(rx_kept);
     reveal(rx_post);
     reveal(receive_step);
+    reveal(crate::api_spec::qs_step::both_kept);
     let (s1, s2, s2b) = mid;
     lemma_stash_glue(v3c, v4, v);
     assert(SpecQuicServer { stash: v.stash, ..v3c } == v4);
     assert(receive_mid_kp(v0, d, path, now, r, v, ev, s1, s2, s2b, v3, v3c));
     lemma_receive_tls(v0, d, path, now, r, v, ev, s1, s2, s2b, v3, v3c);
     lemma_receive_heard(v0, d, path, now, r, v, ev, s1, s2, s2b, v3, v3c);
+    lemma_rx_fed_app(v0, v3, d, path, now, r, s1, s2, s2b);
 }
 
 /// `receive_tls`'s charge: the completion getter twice, the pipeline, TLS's step and the refeed.
@@ -1127,6 +1233,7 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
             }),
             rx_logged(old(self).view(), final(self).view(), d@),
             crate::api_spec::qs_ran::conn_moved(old(self).view().h3s.conn, final(self).view().h3s.conn, old(self).view().log, final(self).view().log, path),
+            young_first(old(self).view(), final(self).view()),
             crate::api_spec::qs_drops::rx_placed(old(self).view(), final(self).view(), d@, path, now, r.conn@),
             h3s_step_receive_kp(old(self).view().h3s, old(self).view().keys, old(self).view().kp, old(self).view().failed_lh,
                 qs_nn(old(self).view()), d@, path, now, r.conn@, final(self).view().h3s, final(self).view().kp,
@@ -1167,6 +1274,7 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
                     v.failed_lh);
             }
             lemma_rx_pipe(v0, v, d@, path, now, r.conn@, feed_max(d@));
+            super::rans::lemma_young_first(v0, v, d@, path, now, r.conn@);
             crate::shut::lemma_shut_pipe(v0.h3s, v0.keys, v0.kp, v0.failed_lh, qs_nn(v0), d@, path, now, r.conn@, v.h3s, v.kp, v.failed_lh);
             lemma_receive_ok(v0, v, qs_nn(v0), d@, path, now, r.conn@);
         }

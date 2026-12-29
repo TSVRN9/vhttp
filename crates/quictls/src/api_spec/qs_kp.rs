@@ -500,6 +500,13 @@ pub open spec fn unopened_stood(o: SpecQuicServer, s: SpecQuicServer, d: Seq<u8>
     o.stash is Some && hs_waits(s) && opened_none(o, d, now) ==> crypto_stood(o, s)
 }
 
+/// Without the 1-RTT keys before the datagram, its first pass left the handshake's path alone in the table of a connection
+/// still open.
+pub open spec fn young_first(old: SpecQuicServer, s1: SpecQuicServer) -> bool {
+    !old.v_conn_spec().v_live(PacketKind::OneRtt) && s1.h3s.conn.v_phase_spec() is Open
+        ==> forall|x: PathId| #[trigger] s1.h3s.conn.paths.paths.has(x) ==> x == old.h3s.conn.hs.hs_path
+}
+
 /// `receive_mid` with the key phase: the pipeline opens under the key phase (`h3s_step_receive_kp`), as does the
 /// refeed; TLS's steps and `settle` open nothing (`qs_kp_glue`); AEAD_LIMIT_REACHED closes when due before `settle`
 /// (`s3c`).
@@ -538,6 +545,8 @@ pub open spec fn receive_mid_kp(
     &&& rx_logged(old, s1, d)
     // ... with what each made of loss recovery and the paths, one after another (row mm-rec-paths)
     &&& super::qs_ran::conn_moved(old.h3s.conn, s1.h3s.conn, old.log, s1.log, path)
+    // RFC 9000 §9: before the handshake is complete the pass leaves the handshake's path alone in the table
+    &&& young_first(old, s1)
     // ... at the place in the datagram where the walk found it
     &&& super::qs_drops::rx_placed(old, s1, d, path, now, r.conn)
     // TLS's step on the CRYPTO bytes the datagram added; it keeps the stash
@@ -680,6 +689,30 @@ pub open spec fn pump_mid_kp(
     &&& new.stash == s3c.stash
 }
 
+/// What `accept_mid_kp` says of the states in the middle of the call, each fact at hand.
+#[verifier::opaque]
+pub open spec fn born_told(
+    d: Seq<u8>,
+    path: PathId,
+    now: u64,
+    r: SpecRand,
+    tp: TransportParams,
+    q: SpecQuicServer,
+    ev: Seq<AppEvent>,
+    k: Seq<Option<SpecKeyPair>>,
+    c: SpecConn,
+    s1: SpecQuicServer,
+    s2: SpecQuicServer,
+) -> bool {
+    &&& quic::api_spec::pipe_step::accept_datagram_step(d, path, now, r.conn, tp, k, Some(c))
+    &&& s1.h3s.conn == c
+    &&& super::tls_broke::born_clean(s1)
+    &&& born_logged(s1, d)
+    &&& super::qs_ensures::qs_ensures_tls_step(s1, s2, now, r, d.len())
+    &&& qs_kp_glue(s2, q)
+    &&& super::qs_ensures::qs_ensures_settle(s2, q, Seq::empty(), ev)
+}
+
 /// `accept_mid` with the key phase: the accepting datagram's failures counted, in all its passes (`accept_counted`), no key phase until
 /// TLS installs the 1-RTT keys.
 #[verifier::opaque]
@@ -700,6 +733,7 @@ pub open spec fn accept_mid_kp(
     &&& s1.kp is None && s1.sec is None && accept_counted(d, path, now, r.conn, tp, k, c, s1.failed_lh)
     // the datagram's packets are entered in the log
     &&& born_logged(s1, d)
+    &&& born_told(d, path, now, r, tp, q, ev, k, c, s1, s2)
     &&& qs_kp_glue(s1, s2)
     &&& super::tls_broke::tls_told(s1, s2)
     &&& qs_kp_glue(s2, q)

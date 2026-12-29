@@ -193,13 +193,65 @@ pub proof fn lemma_pkt_moved(o: LdRun, m: LdRun, n: LdRun, a: Paths, p: Paths, b
 // ---- A datagram, packet by packet ----------------------------------------------------------------------------------------
 
 /// What a datagram does between the packets it processes (its path counted or added, a packet dropped, the validations started
-/// after them): recovery takes only steps of no frame, the table what a packet of no frames may (`paths_took`), no path goes, and
-/// a datagram on a path the table has adds none.
+/// after them): recovery takes only steps of no frame, the table what a packet of no frames may (`paths_took`), no path goes,
+/// a datagram on a path the table has adds none, and recovery starts a path's estimator only for the one added (`gap_path`).
 pub open spec fn gap(o: LdRun, n: LdRun, a: Paths, b: Paths, hs: PathId, path: PathId) -> bool {
     &&& ld_idle(o, n)
     &&& paths_took(a, b, hs, path, Seq::empty())
     &&& forall|q: PathId| #[trigger] a.has(q) ==> b.has(q)
     &&& a.has(path) ==> b.ids() == a.ids()
+    &&& gap_path(o, n, a, b, path)
+}
+
+/// RFC 9002 A.1, RFC 9000 §9.4: the only estimator the steps from `o` to `n` start is that of the datagram's path, when the
+/// table takes that path, and then they do start it.
+pub open spec fn gap_path(o: LdRun, n: LdRun, a: Paths, b: Paths, path: PathId) -> bool {
+    &&& forall|i: int| o.steps.len() <= i < n.steps.len() && (#[trigger] n.steps[i]).act is Path ==> n.steps[i].act->Path_q == super::evict::path_slot(path)
+        && !a.has(path) && b.has(path)
+    &&& !a.has(path) && b.has(path) ==> exists|i: int| o.steps.len() <= i < n.steps.len() && (#[trigger] n.steps[i]).act == (LdAct::Path {
+        q: super::evict::path_slot(path),
+    })
+}
+
+/// Keys given up start no path's estimator.
+pub proof fn lemma_shed_no_path(o: LdRun, n: LdRun, a: Paths, path: PathId)
+    requires
+        super::ld_frames::ld_shed(o, n),
+    ensures
+        gap_path(o, n, a, a, path),
+{
+    reveal(super::ld_frames::ld_shed);
+}
+
+pub proof fn lemma_gap_path_cat(o: LdRun, m: LdRun, n: LdRun, a: Paths, p: Paths, b: Paths, path: PathId)
+    requires
+        super::ld_frames::ld_idle(o, m),
+        super::ld_frames::ld_idle(m, n),
+        gap_path(o, m, a, p, path),
+        gap_path(m, n, p, b, path),
+        a.has(path) ==> p.has(path),
+        p.has(path) ==> b.has(path),
+    ensures
+        gap_path(o, n, a, b, path),
+{
+    reveal(super::ld_frames::ld_idle);
+    assert forall|i: int| o.steps.len() <= i < n.steps.len() && (#[trigger] n.steps[i]).act is Path implies n.steps[i].act->Path_q == super::evict::path_slot(path)
+        && !a.has(path) && b.has(path) by {
+        if i < m.steps.len() {
+            assert(n.steps.take(m.steps.len() as int)[i] == m.steps[i]);
+        }
+    }
+    if !a.has(path) && b.has(path) {
+        let z = LdAct::Path { q: super::evict::path_slot(path) };
+        if p.has(path) {
+            let i = choose|i: int| o.steps.len() <= i < m.steps.len() && (#[trigger] m.steps[i]).act == z;
+            assert(n.steps.take(m.steps.len() as int)[i] == m.steps[i]);
+            assert(n.steps[i].act == z);
+        } else {
+            let i = choose|i: int| m.steps.len() <= i < n.steps.len() && (#[trigger] n.steps[i]).act == z;
+            assert(n.steps[i].act == z);
+        }
+    }
 }
 
 /// What the gate and the record say of a packet processed: an Initial or Handshake packet came on the handshake's path, its
@@ -284,6 +336,7 @@ pub proof fn lemma_gap_cat(o: LdRun, m: LdRun, n: LdRun, a: Paths, p: Paths, b: 
     let e = Seq::<SpecFrame>::empty();
     crate::conn::lemma_took_cat(a, p, b, hs, path, e, e);
     assert(e + e =~= e);
+    lemma_gap_path_cat(o, m, n, a, p, b, path);
 }
 
 /// A gap before a packet is one with the packet's own.
@@ -346,6 +399,39 @@ proof fn lemma_moved_ids(o: LdRun, n: LdRun, a: Paths, b: Paths, hs: PathId, pat
         let (m, p) = choose|m: LdRun, p: Paths| frames_moved(o, m, a, p, hs, path, k, fs.drop_last(), now, tp) && #[trigger] frame_moved(m, n, p, b, hs, path, (k, fs.last()), now, tp);
         lemma_moved_ids(o, m, a, p, hs, path, k, fs.drop_last(), now, tp);
     }
+}
+
+/// The state at which a packet processed begins: its gap ends there, and its frames' steps go on from it.
+pub proof fn lemma_end_split(o: LdRun, n: LdRun, a: Paths, b: Paths, hs: PathId, path: PathId, p: SpecPlain, now: u64, tp: AckTp) -> (r: (LdRun, Paths))
+    requires
+        pkt_end(o, n, a, b, hs, path, p, true, now, tp),
+    ensures
+        gap(o, r.0, a, r.1, hs, path),
+        pkt_end(r.0, n, r.1, b, hs, path, p, true, now, tp),
+        ld_frames(r.0, n, of_kind(p.kind, p.frames), now, tp),
+        r.1.ids() == b.ids(),
+{
+    reveal(pkt_end);
+    let (m, q) = choose|m: LdRun, q: Paths| gap(o, m, a, q, hs, path) && #[trigger] pkt_moved(m, n, q, b, hs, path, p.kind, p.frames, now, tp) && taken_facts(b, hs, path, p)
+        && taken_left(n, b, path, p);
+    lemma_pkt_ld(m, n, q, b, hs, path, p.kind, p.frames, now, tp);
+    assert(bounded(q)) by {
+        reveal(crate::conn::paths_took);
+        assert forall|x: PathId| #[trigger] q.has(x) implies q.path(x).responses.len() <= crate::path::MAX_RESPONSES by {
+            assert(crate::conn::path_took(crate::conn::known_path(a, x), q.path(x), Seq::empty(), Seq::empty(), x == hs)) by {
+                assert(crate::conn::challenges_in(Seq::<SpecFrame>::empty()) =~= Seq::<Seq<u8>>::empty());
+            }
+            assert(crate::conn::data_views(q.path(x).responses).len() == q.path(x).responses.len());
+        }
+    }
+    assert(b.ids() == q.ids()) by {
+        reveal(pkt_moved);
+        let (y, z) = choose|y: LdRun, z: Paths| #[trigger] frames_moved(m, y, q, z, hs, path, p.kind, p.frames, now, tp) && ld_idle(y, n) && paths_took(z, b, hs, path, Seq::empty())
+            && b.ids() == z.ids();
+        lemma_moved_ids(m, y, q, z, hs, path, p.kind, p.frames, now, tp);
+    }
+    lemma_end_of(m, n, q, b, hs, path, p, true, now, tp);
+    (m, q)
 }
 
 /// No packet of a datagram forgets a path, processed or dropped.

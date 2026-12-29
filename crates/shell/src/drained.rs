@@ -21,9 +21,9 @@ use quictls::api_spec::qs_view::SpecQuicServer;
 
 verus! {
 
-/// The connection has ended and has no close to send.
+/// The connection is draining or closed: it sends nothing more (RFC 9000 §10.2), a close it recorded before or not.
 pub open spec fn mute(v: SpecConn) -> bool {
-    !(v.v_phase_spec() is Open) && v.v_close_spec() is None
+    v.v_phase_spec() is Draining || v.v_phase_spec() is Closed
 }
 
 /// Every life sent nothing after a Reset, and a connection whose life has one is mute.
@@ -49,7 +49,7 @@ proof fn lemma_chain_mute(old: SpecServer, slot: ConnId, now: u64, new: SpecServ
         lemma_chain_mute(old, slot, now, new, chain, paths, i);
         let n0 = old.hist.len() as int;
         assert(sent_at(new.hist, n0, old.slots[slot], now, paths, chain, i));
-        let _ = lemma_one_sent(chain[i], now, chain[i + 1], Some(paths[i]), new.hist[n0 + i]->Sent_bytes);
+        quictls::closing::lemma_close_dgram(chain[i], now, chain[i + 1], Some(paths[i]), new.hist[n0 + i]->Sent_bytes);
     }
 }
 

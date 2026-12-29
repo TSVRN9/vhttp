@@ -1600,6 +1600,16 @@ pub(super) proof fn lemma_bridge_reset_matches()
     }
 }
 
+/// `v_reset_matches_on` is `reset_matches_on` on the view.
+pub(super) proof fn lemma_bridge_reset_matches_on()
+    ensures
+        forall|cn: Connection, tail: Seq<u8>, path: PathId| #![trigger cn.view_spec().v_reset_matches_on(tail, path)] #![trigger cn.reset_matches_on(tail, path)] cn.view_spec().v_reset_matches_on(tail, path) == cn.reset_matches_on(tail, path),
+{
+    assert forall|cn: Connection, tail: Seq<u8>, path: PathId| #![trigger cn.view_spec().v_reset_matches_on(tail, path)] #![trigger cn.reset_matches_on(tail, path)] cn.view_spec().v_reset_matches_on(tail, path) == cn.reset_matches_on(tail, path) by {
+        lemma_unfold_v_reset_matches_on(cn.view_spec(), tail, path);
+    }
+}
+
 /// `v_responses_echoed` is `responses_echoed` on the view.
 pub(super) proof fn lemma_bridge_responses_echoed()
     ensures
@@ -2190,9 +2200,9 @@ pub(super) proof fn lemma_step_on_peer_params(old: Connection, new: Connection, 
 }
 
 /// `on_reset_candidate_ensures`'s ensures over the views is `conn_step_on_reset_candidate`.
-pub(super) proof fn lemma_step_on_reset_candidate(old: Connection, new: Connection, tail: &[u8; 16], now: u64)
+pub(super) proof fn lemma_step_on_reset_candidate(old: Connection, new: Connection, tail: &[u8; 16], path: PathId, now: u64)
     requires
-        Connection::on_reset_candidate_ensures(old, new, tail, now),
+        Connection::on_reset_candidate_ensures(old, new, tail, path, now),
         frame_on_reset_candidate(old.view_spec(), new.view_spec()),
         conn_peer_step(old.view_spec(), new.view_spec()),
         conn_hist_step(old.view_spec(), new.view_spec(), ISet::empty(), None),
@@ -2206,6 +2216,7 @@ pub(super) proof fn lemma_step_on_reset_candidate(old: Connection, new: Connecti
         crate::rfc_resets::reset_so(old.view_spec(), new.view_spec(), tail@),
     ensures
         conn_step_on_reset_candidate(old.view_spec(), new.view_spec(), tail@, now),
+        conn_reset_at(old.view_spec(), new.view_spec(), tail@, path),
 {
     lemma_bridge_out_log();
     lemma_bridge_now_spec();
@@ -2216,6 +2227,7 @@ pub(super) proof fn lemma_step_on_reset_candidate(old: Connection, new: Connecti
     lemma_bridge_amp_trace();
     lemma_bridge_crypto_kept();
     lemma_bridge_drained_kept();
+    lemma_bridge_reset_matches_on();
 }
 
 /// `on_timeout_ensures`'s ensures over the views is `conn_step_on_timeout`.

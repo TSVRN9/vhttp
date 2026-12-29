@@ -10,7 +10,7 @@ use crate::exact::*;
 use crate::fated::tp_is;
 use crate::gone::*;
 use crate::gone_first::{ended_first, first_ended, lemma_first_before, lemma_first_ends, lemma_first_kept, lemma_first_lasts, lemma_first_retires, lemma_first_say, lemma_first_tp,
-    lemma_not_born, lemma_put_first, lemma_slot_after, lemma_told_run, lemma_took_blind, lemma_took_first_acts, lemma_took_retires, lemma_unit_entry, lemma_unit_rec,
+    lemma_not_born, lemma_put_first, lemma_slot_after, lemma_told_run, lemma_unit_entry, lemma_unit_rec,
     took_or_why, closed_app, lasted_whole, app_closing};
 use crate::gone_kept::*;
 use crate::gone_lift::*;
@@ -158,6 +158,7 @@ proof fn lemma_call_first(h: Seq<Ev>, cfg: SpecConfig, l: Life, q: Seq<Act>, y: 
         cut_seen(h, cfg, l, q, y, n, f, p, z),
     ensures
         first_ended(h, cfg, l, q, y, s, n, now),
+        last_retires(s.q.h3s.conn, n.q.h3s.conn) ==> asks_retire(y),
 {
     lemma_call_log(h, cfg, l, q, s.q, n.q, d, path, rnd, ev, now, k);
     let e = lemma_one_heard(s.q, d, path, now, rnd, n.q, ev, k);
@@ -200,6 +201,7 @@ proof fn lemma_unit_any(h: Seq<Ev>, cfg: SpecConfig, l: Life, old: SpecServer, u
         u is Datagram,
         forall|t: int| v <= t < w2.ls[j].acts.len() ==> !((#[trigger] w2.ls[j].acts[t]) is Sent),
         first_ended(h, cfg, l, fs[j], moved(fs[j], w2.ls[j].acts[v]), old.slots[c], new.slots[c], old.last_now),
+        last_retires(old.slots[c].q.h3s.conn, new.slots[c].q.h3s.conn) ==> asks_retire(w2.ls[j].acts[v]),
 {
     let (s, n) = (old.slots[c], new.slots[c]);
     lemma_unit_rec(h, old, u, new, w, w2, c);
@@ -358,6 +360,7 @@ proof fn lemma_run_unit(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units
             &&& !(units[m] is Observe)
             &&& unsent_from(w1.ls[j].acts, v)
             &&& first_ended(h, cfg, ls[j], q, moved(q, x), run[m].slots[c], run[m + 1].slots[c], run[m].last_now)
+            &&& last_retires(run[m].slots[c].q.h3s.conn, run[m + 1].slots[c].q.h3s.conn) ==> asks_retire(x)
         }),
 {
     let (w, w1) = (led_of(run, units, m).0, led_of(run, units, m + 1).0);
@@ -376,6 +379,79 @@ proof fn lemma_run_unit(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units
     let (f, p, z) = lemma_cut_pick(h, cfg, ls, run, units, m, c, j, y);
     lemma_unit_any(h, cfg, ls[j], run[m], units[m], run[m + 1], w, w1, fs, c, j, v, f, p, z);
     reveal(unsent_from);
+}
+
+/// `gone_first::lemma_took_blind`, of a last packet as `gone_took` has it.
+#[verifier::spinoff_prover]
+proof fn lemma_last_blind(a: Seq<Act>, g: Seq<Act>, s: int) -> (v: int)
+    requires
+        strip(a) == strip(g),
+        starts(g),
+        took_last(g, s),
+    ensures
+        took_last(a, v),
+        strip(a.take(v)) == strip(g.take(s)),
+        blank(a[v]) == blank(g[s]),
+{
+    let v = lemma_place(a, g, s);
+    assert(v > 0) by {
+        lemma_strip_len(g.take(s));
+        assert(g.take(s)[0] == g[0]);
+        assert(v == 0 ==> strip(a.take(v)).len() == 0);
+    }
+    assert(live_act(a[v]) && a[v] is Opened);
+    assert forall|t: int| v < t < a.len() implies !live_act(#[trigger] a[t]) && !heard_act(a[t]) by {
+        if live_act(a[t]) || heard_act(a[t]) {
+            let n = lemma_place(g, a, t);
+            lemma_place_order(g, a, v, t, s, n);
+            assert(live_act(g[n]) || heard_act(g[n]));
+        }
+    }
+    assert forall|t: int| 0 <= t < v && dgram_of(#[trigger] a[t]) is Some implies dgram_of(a[t]) != dgram_of(a[v]) by {
+        let n = lemma_place(g, a, t);
+        lemma_place_order(g, a, t, v, n, s);
+        assert(dgram_of(g[n]) == dgram_of(a[t]));
+    }
+    assert forall|t: int| 0 <= t < v && (#[trigger] a[t]) is Tls implies exists|k: int| t < k < v && (#[trigger] a[k]) is Sent by {
+        let n = lemma_place(g, a, t);
+        lemma_place_order(g, a, t, v, n, s);
+        assert(g[n] is Tls);
+        let k = choose|k: int| n < k < s && (#[trigger] g[k]) is Sent;
+        let i = lemma_place(a, g, k);
+        lemma_place_order(a, g, n, k, t, i);
+        lemma_place_order(a, g, k, s, i, v);
+        assert(a[i] is Sent);
+    }
+    v
+}
+
+/// `gone_first::lemma_took_first_acts`, of a last packet as `gone_took` has it.
+proof fn lemma_last_on_prefix(b: Seq<Act>, a: Seq<Act>, v: int)
+    requires
+        b.is_prefix_of(a),
+        v < b.len(),
+        took_last(a, v),
+    ensures
+        took_last(b, v),
+{
+    assert forall|i: int| 0 <= i < b.len() implies #[trigger] b[i] == a[i] by {}
+    assert(b[v] == a[v]);
+    if works_on(b, v + 1) {
+        let i = choose|i: int| v + 1 <= i < b.len() && #[trigger] live_act(b[i]);
+        assert(live_act(a[i]));
+        assert(works_on(a, v + 1));
+    }
+    assert forall|i: int| v < i < b.len() implies !heard_act(#[trigger] b[i]) by {
+        assert(b[i] == a[i]);
+    }
+    assert forall|i: int| 0 <= i < v && dgram_of(#[trigger] b[i]) is Some implies dgram_of(b[i]) != dgram_of(b[v]) by {
+        assert(b[i] == a[i]);
+    }
+    assert forall|i: int| 0 <= i < v && (#[trigger] b[i]) is Tls implies exists|k: int| i < k < v && (#[trigger] b[k]) is Sent by {
+        assert(b[i] == a[i]);
+        let k = choose|k: int| i < k < v && (#[trigger] a[k]) is Sent;
+        assert(b[k] == a[k]);
+    }
 }
 
 /// What the run gives of unit `m`, before what it did.
@@ -407,7 +483,7 @@ proof fn lemma_run_ends(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units
     let (w1, a) = (led_of(run, units, m + 1).0, led_of(run, units, i).0.ls[j].acts);
     lemma_ender_begins(h, cfg, run, units, m, i, c, v);
     reveal(ender_life);
-    lemma_took_first_acts(w1.ls[j].acts, a, v);
+    lemma_last_on_prefix(w1.ls[j].acts, a, v);
 }
 
 /// The unit that took the packet did not end the life with a transmit.
@@ -530,6 +606,7 @@ proof fn lemma_run_any(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units:
         led_of(run, units, m).0.ls[j].acts.len() == v,
         run[m + 1].slots.contains_key(c),
         led_of(run, units, m + 1).0.ls[j].acts.is_prefix_of(led_of(run, units, i).0.ls[j].acts),
+        last_retires(run[m].slots[c].q.h3s.conn, run[m + 1].slots[c].q.h3s.conn) ==> asks_retire(led_of(run, units, i).0.ls[j].acts[v]),
 {
     let a = led_of(run, units, i).0.ls[j].acts;
     lemma_run_ends(h, cfg, run, units, ts, m, i, c, j, v);
@@ -542,6 +619,11 @@ proof fn lemma_run_any(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units:
 // =====================================================================================================================
 // The clause
 // =====================================================================================================================
+
+/// `gone_first::took_or_why`, or the packet had us retire IDs: of a client at several addresses that may leave no path to send to.
+pub open spec fn took_or_retires(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, s: int) -> bool {
+    took_or_why(h, cfg, l, a, s) || asks_retire(a[s])
+}
 
 /// Why its state went, if the packet had us retire none.
 #[verifier::spinoff_prover]
@@ -653,7 +735,7 @@ proof fn lemma_any_else(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units
         g.len() > 0,
         j < ts.len(),
     ensures
-        took_or_why(h, cfg, ls[j], g.drop_last(), s),
+        took_or_retires(h, cfg, ls[j], g.drop_last(), s),
 {
     hide(server_ok_run);
     lemma_told_run(h, cfg, run, units, ts);
@@ -665,8 +747,7 @@ proof fn lemma_any_else(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units
     lemma_run_any(h, cfg, run, units, ts, ls, m, i, c, j, v);
     lemma_told_run(h, cfg, run, units, ts);
     if last_retires(run[m].slots[c].q.h3s.conn, run[m + 1].slots[c].q.h3s.conn) {
-        assert(a[v] is Opened);
-        lemma_took_retires(h, cfg, run, units, ls[j], m, c, j, a[v], e[s]);
+        assert(a[v] is Opened && a[v]->Opened_p == e[s]->Opened_p);
     } else {
         lemma_any_why(h, cfg, run, units, ts, ls[j], m, i, c, j, v, a, e);
         if end_of(run, m, c) <= run[i].last_now {
@@ -703,12 +784,12 @@ proof fn lemma_any_one(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units:
         g.len() > 0,
         j < ts.len(),
     ensures
-        took_or_why(h, cfg, ls[j], g.drop_last(), s),
+        took_or_retires(h, cfg, ls[j], g.drop_last(), s),
 {
     hide(server_ok_run);
     lemma_told_run(h, cfg, run, units, ts);
     let (a, e) = (l.drop_last(), g.drop_last());
-    let v = lemma_took_blind(a, e, s);
+    let v = lemma_last_blind(a, e, s);
     let m = lemma_ends_unit(h, cfg, run, units, i, c);
     assert(a[0] is Opened || a[0] is Refused) by {
         lemma_led_heard(h, cfg, run, units, i);
@@ -754,7 +835,7 @@ pub proof fn lemma_paths_took(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>,
         assert(strip(z.acts) == strip(l.acts)) by {
             reveal(same_life);
         }
-        assert forall|s: int| #[trigger] took_last(g, s) implies took_or_why(h, cfg, ls[j], g, s) by {
+        assert forall|s: int| #[trigger] took_last(g, s) implies took_or_retires(h, cfg, ls[j], g, s) by {
             lemma_any_one(h, cfg, run, units, ts, ls, i, c, j, l.acts, z.acts, s);
         }
     }

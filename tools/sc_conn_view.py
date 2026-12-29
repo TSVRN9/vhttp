@@ -478,6 +478,16 @@ def conjuncts(body):
     return out, com
 
 
+# A step stated as two relations: `op` -> (the second's name, what marks its conjuncts, the argument only they read, its doc).
+# `ConnApi` names both, and `lemma_step_<op>` ensures both of the exec ensures, so no conjunct goes unchecked.
+SPLIT = {'on_reset_candidate': ('conn_reset_at', 'reset_matches_on(', 'path', '''//= https://www.rfc-editor.org/rfc/rfc9000#section-10.3.1
+//# If the last 16 bytes of the datagram are identical in value to a
+//# stateless reset token, the endpoint MUST enter the draining period
+//# and not send any further packets on this connection.
+/// `on_reset_candidate` of a datagram that came by `path`: a token of an ID sent with on that path ends the connection, and no
+/// other does (§10.3.1 compares with the tokens of the datagram's remote address).''')}
+
+
 def step_of(name, text, frames):
     op = name[:-len('_ensures')]
     t = '\n'.join(text)
@@ -506,6 +516,20 @@ def step_of(name, text, frames):
         for q in QUALIFIED:
             j = '\n'.join(code_sub(l, r'\b%s\(' % q, 'crate::conn::%s(' % q) for l in j.split('\n'))
         kept.append('\n'.join(l[4:] if l.startswith('    ') else l for l in com + j.split('\n')))
+    second = ''
+    if op in SPLIT:
+        other, mark, arg, odoc = SPLIT[op]
+        mine = [k for k in kept if mark in k]
+        kept = [k for k in kept if mark not in k]
+        head, n = re.subn(r'\bconn_step_%s\(' % STEP_NAME.get(op, op), other + '(', sig.rstrip())
+        sig, m = re.subn(r'\b%s: \w+, ' % arg, '', sig)
+        if not mine or n != 1 or m != 1:
+            sys.exit('sc_conn_view: the split of %s finds no conjunct or no argument' % op)
+        # the second takes only what its conjuncts read
+        for pn, pt in re.findall(r'\b(\w+): ([\w<>&;\[\] ]+?)(?=[,)])', head):
+            if not re.search(r'\b%s\b' % pn, '\n'.join(mine)):
+                head = re.sub(r',\s*%s: %s(?=[,)])' % (pn, re.escape(pt)), '', head)
+        second = '\n' + odoc + '\n' + head + ' {\n' + '\n'.join(mine) + '\n}\n'
     fr = frames.get(op)
     if fr is not None:
         kept.append('    // The frame (design §9.10): every field the op never writes.\n    &&& frame_%s(old, new)' % op)
@@ -535,7 +559,7 @@ def step_of(name, text, frames):
                     '\n'.join('    &&& ' + c for c in REDRAW_STEP[op]))
     doc = '/// `Connection::%s`\'s postcondition over the view (text unchanged but for the arguments\' views), less `wf`,\n' \
           '/// `settled` and the cost, which `ConnApi` states apart; plus the op\'s frame.' % op
-    return doc + DOC_MORE.get(op, '') + '\n' + sig.rstrip() + ' {\n' + '\n'.join(kept) + '\n}\n' + STEP_AFTER.get(op, '')
+    return doc + DOC_MORE.get(op, '') + '\n' + sig.rstrip() + ' {\n' + '\n'.join(kept) + '\n}\n' + second + STEP_AFTER.get(op, '')
 
 
 # ---------------------------------------------------------------------------------------------------------------------
@@ -891,6 +915,12 @@ def step_lemmas(d, step_text, frames, names):
         step = STEP_NAME.get(op, op)
         _, _, vps, _, sbody = sig_parts(sdefs['conn_step_' + step][1])
         cps_kept = [p for p in cps if p[1] != 'Ghost<nat>']
+        mine, theirs = [p for p, _ in vps], []
+        if op in SPLIT:
+            _, _, ops, _, obody = sig_parts(sdefs[SPLIT[op][0]][1])
+            theirs, sbody = [p for p, _ in ops], sbody + obody
+            both = dict(vps + ops)
+            vps = [(p, both[p]) for p, _ in cps_kept if p in both]
         if len(cps_kept) != len(vps):
             sys.exit('sc_conn_view: %s and conn_step_%s differ in arity' % (n, op))
         args = []
@@ -914,7 +944,9 @@ def step_lemmas(d, step_text, frames, names):
         lps = cps_kept + [p for p in cps if p[1] == 'Ghost<nat>']
         o += ['/// `%s`\'s ensures over the views is `conn_step_%s`.' % (n, step)] + spin('lemma_step_%s' % step) + [
               'pub(super) proof fn lemma_step_%s(%s)' % (step, ', '.join('%s: %s' % p for p in lps)), '    requires'] + req + \
-             ['    ensures', '        conn_step_%s(%s),' % (step, ', '.join(args)), '{']
+             ['    ensures'] + \
+             ['        conn_step_%s(%s),' % (step, ', '.join(a for a, (vn, _) in zip(args, vps) if not theirs or vn in mine))] + \
+             (['        %s(%s),' % (SPLIT[op][0], ', '.join(a for a, (vn, _) in zip(args, vps) if vn in theirs))] if theirs else []) + ['{']
         o += ['    lemma_bridge_%s();' % c for c in callees(sbody, names, None)]
         o += ['}', '']
     return o
