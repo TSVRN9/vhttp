@@ -308,3 +308,29 @@ fn a_challenge_keeps_the_deadline_it_went_with() {
     t.wait(at + THREE);
     assert_eq!((t.c.active_path(), t.c.phase()), (0, Phase::Open));
 }
+
+//= https://www.rfc-editor.org/rfc/rfc9000#section-9.3.2
+//= type=test
+//# To protect the connection from failing due to such a spurious
+//# migration, an endpoint MUST revert to using the last validated peer
+//# address when validation of a new peer address fails.
+/// A connection closed by a packet from a third address says so on the path it was on, and after that path's validation fails, on the last
+/// validated one (docs/areas/cl-pathact.md, the run against `sent_allowed`).
+#[test]
+fn a_closing_connection_reverts_when_the_validation_fails() {
+    let mut t = open_holding(4);
+    let one = t.ids[0].clone();
+    t.send(1, &one, vec![Frame::Ping], 100 * MS);
+    let bad = Frame::Ack(AckFrame { largest: 9999, delay: 0, first_range: 0, ranges: vec![].into(), ecn: None });
+    let feed = |t: &mut Client, path: PathId, frames: Vec<Frame>, now: u64| {
+        let p = PlainPacket { kind: PacketKind::OneRtt, dcid: one.to_vec(), scid: vec![], token: vec![], pn: t.pn, frames };
+        t.pn += 1;
+        t.c.on_datagram_b(path, 1200, vec![p], None, now, &rnd(10 + 8 * t.pn as u8), Tracked::assume_new());
+        t.drain(now);
+    };
+    feed(&mut t, 2, vec![bad], 200 * MS);
+    assert_eq!((t.c.phase(), t.out.last().unwrap().1), (Phase::Closing, 1));
+    t.wait(100 * MS + THREE);
+    feed(&mut t, 1, vec![Frame::Ping], 100 * MS + THREE + MS);
+    assert_eq!((t.c.phase(), t.out.last().unwrap().1), (Phase::Closing, 0));
+}

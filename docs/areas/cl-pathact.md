@@ -76,7 +76,10 @@ not as at the expiry; `paths_asked` lost the PTO argument. Left: row mm-path-bac
 ## For the integrator (2026-12-29)
 
 - **Ruling needed, item 1**: note 6 above (the history per path against P14, `dcid_unshared`).
-- **Possible run against `sent_allowed`, item 5** (read from the code, not run): the client moves from path 0 to 1; a packet from path 2 carries a
-  frame that closes, and the close goes to path 1 (`stays_to_close`); the validation of path 1 then fails and `fall_back` goes to path 0; the
-  repeated close goes to path 0. The words: `to == current_path(h, cfg, l, a) || stays_to_close(h, cfg, l, a, to, ps) || forall|i: int| 0 <= i <
-  ps.len() ==> probing((#[trigger] ps[i]).frames)`, where `current_path(a)` is path 2. A server fix comes first.
+- **A run that `sent_allowed` refuses, item 5** (run on quic: tests/path_given_up.rs `a_closing_connection_reverts_when_the_validation_fails`):
+  the client moves from path 0 to 1; a packet from path 2 acknowledges a packet never sent, and the close goes to path 1 (`stays_to_close`); the
+  validation of path 1 then fails while the connection is still closing, and the close is repeated to path 0. The words:
+  `to == current_path(h, cfg, l, a) || stays_to_close(h, cfg, l, a, to, ps) || forall|i: int| 0 <= i < ps.len() ==> probing((#[trigger]
+  ps[i]).frames)`, where `current_path(a)` is path 2 (not failed: no challenge went to it). The server is as RFC 9000 9.3.2 asks ("an endpoint
+  MUST revert to using the last validated peer address when validation of a new peer address fails"), so it is unchanged. The statement
+  needs the revert: a close repeated on the last validated address once the one it closed on has failed. `master.rs` is as it was.
