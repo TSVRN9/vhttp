@@ -1,5 +1,5 @@
 diff --git a/crates/shell/src/theorem.rs b/crates/shell/src/theorem.rs
-index 4949f596b..28d5e4279 100644
+index 656da3da6..c3f9436e7 100644
 --- a/crates/shell/src/theorem.rs
 +++ b/crates/shell/src/theorem.rs
 @@ -837,7 +837,7 @@ pub proof fn lemma_refused_dispatch(v0: SpecServer, s1: SpecServer, d: Seq<u8>,

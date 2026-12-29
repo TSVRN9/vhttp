@@ -284,6 +284,7 @@ STREAMS_STEP['stream_release'] = ['conn_release_step(old, new, id)', 'conn_judge
 # Ruling H34F-R14: on_datagram's appended events weigh at most the packets' load (a STREAM frame delivers at most its
 # own length, `Deliver { max: data.len() }`; buffered bytes beyond wait for backlog_step's `deliver_some`).
 STREAMS_STEP['on_datagram'] = ['conn_peer_step(old, new)', 'conn_hist_step(old, new, packets_frames(packets), None)', 'conn_limits_kept(old, new)',
+                               'old.streams.streams is None ==> new.streams.streams is None',
                                'h3s_events_load(ev_pushed(old.streams.events, new.streams.events)) <= plains_load(packets)']
 STREAMS_STEP['on_timeout'] = ['conn_peer_step(old, new)', 'conn_hist_step(old, new, ISet::empty(), None)', 'conn_judges_kept(old, new)']
 # QS-G (G9): backlog_step's delivery queues at most one `Data` event of at most `B_PUMP` bytes (`deliver_some_b`), so
@@ -341,7 +342,7 @@ REC_STEP['poll_transmit'] = ['conn_ld_sent(old, new, r is None)']
 PATHS_STEP = {
     'accept': ['conn_accept_paths(r, path)', 'conn_accept_chals(r)', 'conn_accept_tp(r, first.dcid, local_tp)', 'conn_accept_ld(r, path, now)',
                'conn_accept_rx(r, path)', 'conn_accept_recs(r)'],
-    'on_datagram': ['conn_paths_within(old, new, path)', 'conn_paths_fresh(old, new)', 'conn_chals_drawn(old, new, rand)', 'conn_spin_kept(old, new)', 'conn_moved_asked(old, new)', 'conn_probes_kept(old, new)'],
+    'on_datagram': ['conn_paths_within(old, new, path)', 'conn_paths_fresh(old, new)', 'crate::api_spec::conn_paths::conn_chals_in(old, new, rand, first)', 'conn_spin_kept(old, new)', 'conn_moved_asked(old, new)', 'conn_probes_kept(old, new)'],
     'on_timeout': ['conn_paths_kept(old, new)', 'conn_paths_timed(old, new)', 'crate::api_spec::echoes::echoes_out(old, new, None)'],
     'on_handshake_complete': ['conn_spin_kept(old, new)'],
     'poll_transmit': ['conn_paths_kept(old, new)', 'conn_chals_sent(old, r)', 'conn_paths_sent(old, new, r)', 'crate::api_spec::echoes::echoes_out(old, new, r)', 'conn_sent_held(old, r)',
@@ -407,6 +408,49 @@ CIDS_STEP['poll_cid_updates'] = [
 ]
 
 
+# Option R (api_spec/passes.rs): `on_datagram_ensures` takes `first`, so its relation is one pass over a datagram. The relation and its
+# bridge are `conn_step_pass` / `lemma_step_pass`; `conn_step_on_datagram`, what `ConnApi::on_datagram` names, is the pass with `first`.
+STEP_NAME = {'on_datagram': 'pass'}
+# More of a relation's doc comment, and what follows the relation.
+DOC_MORE = {'on_datagram': ' One pass over a datagram (`api_spec::passes`): its packets up\n'
+                           '/// to the first in error, and that error. The `first` counts the datagram and starts the draws of `rand`; a further one, of the same\n'
+                           '/// datagram, goes on from there.'}
+STEP_AFTER = {'on_datagram': """
+/// What `on_datagram` does: the first pass over its datagram, all of it unless a packet was in error (`conn_step_pass`).
+pub open spec fn conn_step_on_datagram(
+    old: SpecConn,
+    new: SpecConn,
+    path: PathId,
+    datagram_len: usize,
+    packets: Seq<SpecPlain>,
+    error: Option<(u64, SpecPlain)>,
+    now: u64,
+    rand: Seq<u8>,
+) -> bool {
+    conn_step_pass(old, new, path, datagram_len, packets, error, now, rand, true)
+}
+
+/// The connection is between two passes over a datagram that came on `path` at `now` (`api_spec::passes`): open, the datagram counted if it
+/// has the path, two of its four challenge draws left for a move to another path (RFC 9000 §9.3), its clock at the datagram's.
+pub open spec fn mid_dgram(v: SpecConn, path: PathId, now: u64) -> bool {
+    &&& v.v_phase_spec() is Open
+    &&& v.paths.chal_used <= 2
+    &&& now <= v.now
+    &&& v.paths.paths.has(path) ==> super::p6::resp_slack(v.out_log, v.paths.paths.path(path), path)
+}
+"""}
+# Comment lines above an added clause in the relation.
+CLAUSE_NOTE = {'old.streams.streams is None ==> new.streams.streams is None':
+               "A received packet makes no streams: the client's transport parameters do."}
+# quic::conn's free spec fns a relation names by their full path, not through the `use`.
+QUALIFIED = ('paths_in',)
+
+
+def clauses(cs):
+    return '\n'.join(('    // %s\n' % CLAUSE_NOTE[c] if c in CLAUSE_NOTE else '') + '    &&& ' +
+                     c.replace('crate::api_spec::conn_paths::', 'super::conn_paths::') for c in cs)
+
+
 def conjuncts(body):
     """The `&&&` conjuncts of a relation body (lines between the signature and the closing brace), each with the
     comment lines above it."""
@@ -441,7 +485,7 @@ def step_of(name, text, frames):
         sig = sig.replace(a, b)
     sig = re.sub(r',\s*r: Ghost<nat>,', ',', sig)
     sig = re.sub(r',\s*r: Ghost<nat>\)', ')', sig)
-    sig = re.sub(r'pub open spec fn \w+_ensures', 'pub open spec fn conn_step_' + op, sig)
+    sig = re.sub(r'pub open spec fn \w+_ensures', 'pub open spec fn conn_step_' + STEP_NAME.get(op, op), sig)
     sig = '\n'.join(code_sub(l, r'\bConnection\b', 'SpecConn') for l in sig.split('\n') if not l.strip().startswith('///'))
     sig = '\n'.join(l[4:] if l.startswith('    ') else l for l in sig.split('\n'))
     cs, tail = conjuncts([l for l in body.split('\n') if l.strip()])
@@ -457,37 +501,39 @@ def step_of(name, text, frames):
         # a relation over the views, read by the ensures itself (`conn_took_logged`): here both are views already
         j = re.sub(r'\b(old|new)\.view_spec\(\)', r'\1', j)
         j = '\n'.join(code_sub(l, r'\bConnection\b', 'SpecConn') for l in j.split('\n'))
+        for q in QUALIFIED:
+            j = '\n'.join(code_sub(l, r'\b%s\(' % q, 'crate::conn::%s(' % q) for l in j.split('\n'))
         kept.append('\n'.join(l[4:] if l.startswith('    ') else l for l in com + j.split('\n')))
     fr = frames.get(op)
     if fr is not None:
         kept.append('    // The frame (design §9.10): every field the op never writes.\n    &&& frame_%s(old, new)' % op)
     if op in STREAMS_STEP:
         kept.append('    // QS-4b (G1): the streams\' step and the peer limits (conn/stream_count.rs).\n' +
-                    '\n'.join('    &&& ' + c for c in STREAMS_STEP[op]))
+                    clauses(STREAMS_STEP[op]))
     if op in REC_STEP:
         kept.append('    // CONN-IF (QC6A2-R10): the recovery pump\'s progress (conn/rec_view.rs).\n' +
-                    '\n'.join('    &&& ' + c for c in REC_STEP[op]))
+                    clauses(REC_STEP[op]))
     if op in ENDED_STEP:
         kept.append('    // RFC 9000 §10: a silent end has its ground (conn/stream_count.rs).\n' +
-                    '\n'.join('    &&& ' + c for c in ENDED_STEP[op]))
+                    clauses(ENDED_STEP[op]))
     if op in PATHS_STEP:
         kept.append('    // N7 (COORD-R3): the paths held (api_spec/conn_paths.rs).\n' +
-                    '\n'.join('    &&& ' + c for c in PATHS_STEP[op]))
+                    clauses(PATHS_STEP[op]))
     if op in HS_STEP:
         kept.append('    // RFC 9001 §4.9: the handshake\'s spaces (api_spec/crypto_log.rs).\n' +
-                    '\n'.join('    &&& ' + c for c in HS_STEP[op]))
+                    clauses(HS_STEP[op]))
     if op in CLOSE_STEP:
         kept.append('    // 9b P4: the recorded close (api_spec/p9c.rs, conn/stream_count.rs).\n' +
-                    '\n'.join('    &&& ' + c for c in CLOSE_STEP[op]))
+                    clauses(CLOSE_STEP[op]))
     if op in CIDS_STEP:
         kept.append('    // N9 (SCT-R10): the CIDs issued grow by the op\'s draws only (conn/cid_log.rs).\n' +
-                    '\n'.join('    &&& ' + c for c in CIDS_STEP[op]))
+                    clauses(CIDS_STEP[op]))
     if op in REDRAW_STEP:
         kept.append('    // RFC 9000 §5.1.1: an ID still short is drawn again at once (conn/rx.rs).\n' +
                     '\n'.join('    &&& ' + c for c in REDRAW_STEP[op]))
     doc = '/// `Connection::%s`\'s postcondition over the view (text unchanged but for the arguments\' views), less `wf`,\n' \
           '/// `settled` and the cost, which `ConnApi` states apart; plus the op\'s frame.' % op
-    return doc + '\n' + sig.rstrip() + ' {\n' + '\n'.join(kept) + '\n}\n'
+    return doc + DOC_MORE.get(op, '') + '\n' + sig.rstrip() + ' {\n' + '\n'.join(kept) + '\n}\n' + STEP_AFTER.get(op, '')
 
 
 # ---------------------------------------------------------------------------------------------------------------------
@@ -827,7 +873,7 @@ STEP_ARG = {
 
 # The lemmas that get a Z3 process of their own: the dear ones (docs/design/gatespeed.md). A process per lemma writes and reads
 # the whole context again, which for these hundreds of one-line lemmas was nearly all of their modules' time.
-SPIN = {'lemma_bridge_dgram_in', 'lemma_bridge_transmit_ok', 'lemma_step_on_datagram', 'lemma_step_poll_transmit'}
+SPIN = {'lemma_bridge_dgram_in', 'lemma_bridge_transmit_ok', 'lemma_step_pass', 'lemma_step_poll_transmit'}
 
 
 def spin(name):
@@ -840,7 +886,8 @@ def step_lemmas(d, step_text, frames, names):
     for n in sorted(x for x in d if x.endswith('_ensures')):
         op = n[:-len('_ensures')]
         _, _, cps, _, _ = sig_parts(d[n][1])
-        _, _, vps, _, sbody = sig_parts(sdefs['conn_step_' + op][1])
+        step = STEP_NAME.get(op, op)
+        _, _, vps, _, sbody = sig_parts(sdefs['conn_step_' + step][1])
         cps_kept = [p for p in cps if p[1] != 'Ghost<nat>']
         if len(cps_kept) != len(vps):
             sys.exit('sc_conn_view: %s and conn_step_%s differ in arity' % (n, op))
@@ -861,9 +908,11 @@ def step_lemmas(d, step_text, frames, names):
         for c in STREAMS_STEP.get(op, []) + REC_STEP.get(op, []) + ENDED_STEP.get(op, []) + PATHS_STEP.get(op, []) + HS_STEP.get(op, []) + \
                 CLOSE_STEP.get(op, []) + CIDS_STEP.get(op, []) + REDRAW_STEP.get(op, []):
             req.append('        %s,' % re.sub(r'\b(%s)\b' % '|'.join(map(re.escape, sub)), lambda m: sub[m.group(1)], c))
-        o += ['/// `%s`\'s ensures over the views is `conn_step_%s`.' % (n, op)] + spin('lemma_step_%s' % op) + [
-              'pub(super) proof fn lemma_step_%s(%s)' % (op, ', '.join('%s: %s' % p for p in cps)), '    requires'] + req + \
-             ['    ensures', '        conn_step_%s(%s),' % (op, ', '.join(args)), '{']
+        # the lemma's parameters: the ghost cost last
+        lps = cps_kept + [p for p in cps if p[1] == 'Ghost<nat>']
+        o += ['/// `%s`\'s ensures over the views is `conn_step_%s`.' % (n, step)] + spin('lemma_step_%s' % step) + [
+              'pub(super) proof fn lemma_step_%s(%s)' % (step, ', '.join('%s: %s' % p for p in lps)), '    requires'] + req + \
+             ['    ensures', '        conn_step_%s(%s),' % (step, ', '.join(args)), '{']
         o += ['    lemma_bridge_%s();' % c for c in callees(sbody, names, None)]
         o += ['}', '']
     return o
@@ -964,7 +1013,7 @@ def main():
         (methods if method else frees).append(body)
     local = {re.search(r'spec fn (\w+)', '\n'.join(b)).group(1) for b in frees}
     conn_names = sorted(n for n, (m, t, pub) in d.items() if not m and pub and n not in local
-                        and not n.endswith('_ensures') and n in closure_all)
+                        and not n.endswith('_ensures') and n in closure_all and n not in QUALIFIED)
     NAMES[0].extend(re.search(r'spec fn (\w+)', '\n'.join(b)).group(1) for b in methods)
     NAMES[1].extend(re.search(r'spec fn (\w+)', '\n'.join(b)).group(1) for b in frees)
     o = header(lines, "`Connection`'s spec vocabulary that the op relations read, over `SpecConn`\n"

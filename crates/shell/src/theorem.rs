@@ -859,10 +859,17 @@ pub open spec fn admitted_ok(old: SpecServer, new: SpecServer) -> bool {
         < RETRY_THRESHOLD && !old.stop
 }
 
+/// No record waits in the connection's recovery queue (`quic::conn::v_has_records`).
+pub open spec fn none_waiting(q: SpecQuicServer) -> bool {
+    !quic::conn::v_has_records(q.v_conn_spec())
+}
+
 /// `transmit` on `slot`: at most `MAX_POLLS` datagrams, each `transmit_step`'s bytes sent to its
 /// path's address and recorded with the result `send` gave; nothing else moves.
 pub open spec fn sent_ok(old: SpecServer, slot: ConnId, now: u64, new: SpecServer) -> bool {
     &&& old.slots.contains_key(slot) && new.slots.contains_key(slot)
+    // RFC 9002 §6, §7: what was found acknowledged or lost is all taken in before the sends, and the sends leave it so.
+    &&& none_waiting(old.slots[slot].q) && none_waiting(new.slots[slot].q)
     &&& units_frame(old, new, Some(slot))
     &&& new.route == old.route
     &&& new.hist.len() >= old.hist.len()

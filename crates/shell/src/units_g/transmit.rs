@@ -705,6 +705,7 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
         requires
             old(self).inv(),
             old(self).v@.slots.contains_key(slot),
+            crate::theorem::none_waiting(old(self).v@.slots[slot].q),
             old(b).n() >= x_transmit(out_max(), old(self).v@.size),
         ensures
             kept(*old(io), *final(io)),
@@ -747,6 +748,7 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
         requires
             old(self).inv(),
             old(self).v@.slots.contains_key(slot),
+            crate::theorem::none_waiting(old(self).v@.slots[slot].q),
             old(b).n() >= x_transmit(out_max(), old(self).v@.size),
         ensures
             kept(*old(io), *final(io)),
@@ -816,6 +818,7 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
         h: Seq<Ev>,
     ) -> bool {
         let s0 = a.v@.slots[slot];
+        &&& crate::theorem::none_waiting(s0.q) && crate::theorem::none_waiting(chain.last())
         &&& a.inv()
         &&& a.v@.slots.contains_key(slot)
         &&& a.slots@[slot as int] matches Some(g0) && g.addrs == g0.addrs && g.hshake == g0.hshake
@@ -1032,6 +1035,7 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
             slot_on_paths(s0),
             rested::<S>(s0.q),
             tokens_held(s0.q.v_conn_spec()),
+            crate::theorem::none_waiting(s0.q),
             old(b).n() >= x_polls(n),
         ensures
             kept(*old(io), *final(io)),
@@ -1048,6 +1052,7 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
             rested::<S>(final(g).q.view()),
             accept_kept(s0.q, final(g).q.view()),
             tokens_held(final(g).q.view().v_conn_spec()),
+            crate::theorem::none_waiting(final(g).q.view()),
             r.0 <= MAX_POLL_DGRAMS,
             r.0 < MAX_POLLS,
             // the timers later than `now` stay so, and the last call leaves the ACK timers later too.
@@ -1091,6 +1096,9 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
                 done ==> g.q.view().v_conn_spec().v_acks_later(now),
                 accept_kept(s0.q, g.q.view()),
                 tokens_held(g.q.view().v_conn_spec()),
+                crate::theorem::none_waiting(g.q.view()),
+                done ==> crate::theorem::none_waiting(chain.last()),
+                !done ==> crate::theorem::none_waiting(chain.last()),
                 k + polls_left(g.q.view()) <= MAX_POLL_DGRAMS || done && k <= MAX_POLL_DGRAMS,
                 chain.len() == k + 1,
                 paths.len() == k,
@@ -1203,6 +1211,7 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
         gh0: bool,
     )
         requires
+            crate::theorem::none_waiting(a.v@.slots[slot].q) && crate::theorem::none_waiting(chain.last()),
             a.inv(),
             a.v@.slots.contains_key(slot),
             self.slots@ == a.slots@.update(slot as int, x),
@@ -1342,9 +1351,48 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
         lemma_chain_end(slot, vs, self.v@);
     }
 
-    /// What `lemma_drain_end` says of the views, apart for the rlimit.
+    /// `lemma_drain_end`'s count of the handshakes.
     #[verifier::spinoff_prover]
-    proof fn lemma_drain_views(&self, a: Self, slot: ConnId, g0: SlotG<S>, g1: SlotG<S>)
+    proof fn lemma_drain_hs(&self, a: Self, slot: ConnId, g0: SlotG<S>, g1: SlotG<S>)
+        requires
+            a.inv(),
+            a.v@.slots.contains_key(slot),
+            slot_base(a.slots@[slot as int]->Some_0, a.v@.slots[slot]),
+            g0.q.wf(),
+            count_kept::<S>(a.v@.slots[slot].q, g0.q.view()),
+            g1.q == g0.q,
+            g0.hshake == a.slots@[slot as int]->Some_0.hshake,
+            g1.hshake == !g1.q.view().v_conn_spec().v_live(PacketKind::OneRtt),
+            self.hs as int == a.hs as int - (if g0.hshake { 1int } else { 0int }) + (if g1.hshake { 1int } else { 0int }),
+            self.v@.slots == a.v@.slots.insert(slot, SpecSlot { q: g1.q.view(), mem: g1.q.mem_len(), ..a.v@.slots[slot] }),
+        ensures
+            self.hs == handshakes(self.v@).len(),
+    {
+        let v0 = a.v@;
+        let w = self.v@;
+        a.lemma_drain_slot(slot);
+        a.lemma_back_facts(slot, g1.q.view());
+        assert(w.slots.dom() =~= v0.slots.dom());
+        assert(w.slots.dom() =~= v0.slots.dom().insert(slot));
+        lemma_theorem_mem_values();
+        let h0 = handshakes(v0);
+        assert(h0.finite()) by {
+            vstd::set_lib::lemma_len_subset(h0, v0.slots.dom());
+        }
+        if !g1.q.view().v_conn_spec().v_live(PacketKind::OneRtt) {
+            assert(h0.insert(slot) =~= h0.remove(slot).insert(slot));
+        }
+        assert(a.hs == h0.len()) by {
+            reveal(UnitsG::inv);
+        }
+        assert(g0.hshake == h0.contains(slot));
+        assert(handshakes(w) =~= if g1.hshake { h0.insert(slot) } else { h0.remove(slot) });
+        assert(self.hs == handshakes(w).len());
+    }
+
+    /// `lemma_drain_end`'s slot and ring: the drained slot's tail keeps the server's invariant.
+    #[verifier::spinoff_prover]
+    proof fn lemma_drain_tail(&self, a: Self, slot: ConnId, g0: SlotG<S>, g1: SlotG<S>)
         requires
             a.inv(),
             a.v@.slots.contains_key(slot),
@@ -1383,21 +1431,13 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
         ensures
             units_inv(self.v@),
             self.v@.slots.dom().finite(),
-            self.v@.size == self.v@.slots.dom().len(),
+            units_frame(a.v@, self.v@, Some(slot)),
             handshakes(self.v@) == if !g1.q.view().v_conn_spec().v_live(PacketKind::OneRtt) {
                 handshakes(a.v@).insert(slot)
             } else {
                 handshakes(a.v@).remove(slot)
             },
-            handshakes(a.v@).finite(),
-            base_ok(a.v@, self.v@, slot),
-            a.v@.slots.dom().len() <= MAX_CONNS,
-            units_frame(a.v@, self.v@, Some(slot)),
-            self.v@.slots[slot].addrs == a.v@.slots[slot].addrs && self.v@.slots[slot].started == a.v@.slots[slot].started,
-            self.v@.route == a.v@.route && self.v@.hist == a.v@.hist && self.v@.cfg == a.v@.cfg,
-            self.v@.last_now == a.v@.last_now && self.v@.stop == a.v@.stop && self.v@.size == a.v@.size,
-            self.v@.slots.contains_key(slot),
-            self.v@.slots[slot].q == g0.q.view(),
+            slot_inv(self.v@.cfg.reset_key, self.v@.slots[slot], slot, self.v@.timers),
             crate::fair::ring_grew(a.v@.backlog, self.v@.backlog),
     {
         let v0 = a.v@;
@@ -1422,13 +1462,6 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
             assert(w.slots.insert(slot, SpecSlot { q: g1.q.view(), ..w.slots[slot] }) =~= w.slots);
         }
         lemma_tail_end(v0, w, slot, qs, ts, false, w.route);
-        let h0 = handshakes(v0);
-        assert(h0.finite()) by {
-            vstd::set_lib::lemma_len_subset(h0, v0.slots.dom());
-        }
-        if !g1.q.view().v_conn_spec().v_live(PacketKind::OneRtt) {
-            assert(h0.insert(slot) =~= h0.remove(slot).insert(slot));
-        }
     }
 
     /// `drain_unit`'s end, from what `settle` and `set_slot` ensure.
@@ -1480,13 +1513,11 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
             self.v@.slots[slot].q == g0.q.view(),
             crate::fair::ring_grew(a.v@.backlog, self.v@.backlog),
     {
-        self.lemma_drain_views(a, slot, g0, g1);
+        self.lemma_drain_tail(a, slot, g0, g1);
         let v0 = a.v@;
         let w = self.v@;
         g1.q.lemma_wf();
-        lemma_theorem_mem_values();
-        let h0 = handshakes(v0);
-        assert(self.hs == handshakes(w).len());
+        self.lemma_drain_hs(a, slot, g0, g1);
         assert(self.free_ok());
         assert(self.tables_ok());
         assert(rested::<S>(v0.slots[slot].q)) by {
@@ -1540,6 +1571,65 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
         crate::fair::lemma_grew_same(a.v@.backlog);
     }
 
+    /// `drain_unit`'s end: the drained slot back, its timer and its place in the ring set.
+    #[verifier::spinoff_prover]
+    fn drain_store(&mut self, Ghost(a): Ghost<Self>, slot: ConnId, g: SlotG<S>, vs: Ghost<Seq<SpecServer>>, Tracked(b): Tracked<&mut Budget>) -> (r: Ghost<Seq<SpecServer>>)
+        requires
+            a.inv(),
+            a.v@.slots.contains_key(slot),
+            slot < MAX_CONNS,
+            slot_base(a.slots@[slot as int]->Some_0, a.v@.slots[slot]),
+            *old(self) == (Self { slots: old(self).slots, ..a }),
+            old(self).slots@ == a.slots@.update(slot as int, None),
+            g.q.wf(),
+            g.hshake == a.slots@[slot as int]->Some_0.hshake,
+            g.addrs == a.slots@[slot as int]->Some_0.addrs,
+            count_kept::<S>(a.v@.slots[slot].q, g.q.view()),
+            ready_kept(a.v@.slots[slot].q, g.q.view()),
+            !quic::conn::v_has_records(g.q.view().v_conn_spec()),
+            drain_run(a.v@, slot, vs@),
+            vs@.len() > 1,
+            vs@.last() == counted(a.v@, slot, g.q.view(), g.q.mem_len()),
+            old(b).n() >= 4 * x_q(0) + x_tm() + 1,
+        ensures
+            final(self).inv(),
+            drained_to(a.v@, slot, r@, final(self).v@),
+            old(b).n() - final(b).n() <= 4 * x_q(0) + x_tm() + 1,
+            S::capped() ==> final(b).asked() <= old(b).asked(),
+    {
+        hide(UnitsG::inv);
+        let ghost v0 = a.v@;
+        let ghost s0 = v0.slots[slot];
+        let ghost mut vs = vs@;
+        let c = slot as usize;
+        let mut g = g;
+        proof {
+            a.lemma_drain_slot(slot);
+            g.q.lemma_wf();
+        }
+        let ghost g0 = g;
+        proof {
+            a.lemma_back_facts(slot, g.q.view());
+        }
+        settle(&mut g, &mut self.timers, &mut self.backlog, &mut self.hs, c as u32, Tracked(b));
+        let ghost sl = SpecSlot { q: g.q.view(), mem: g.q.mem_len(), ..s0 };
+        let ghost z = SpecServer {
+            slots: v0.slots.insert(slot, sl),
+            timers: timers_at(v0.timers, self.timers.view(), slot),
+            backlog: ring_view(self.backlog.items()),
+            ..v0
+        };
+        let ghost g1 = g;
+        self.set_slot(c, Some(g), Tracked(b));
+        self.v = Ghost(z);
+        proof {
+            assert(self.slots@ =~= a.slots@.update(c as int, Some(g1)));
+            self.lemma_drain_finish(a, slot, g0, g1, vs);
+            vs = vs.update(vs.len() - 1, self.v@);
+        }
+        Ghost(vs)
+    }
+
     /// Every record of `slot`'s loss recovery processed (RFC 9002 §6.3: what one ACK or timeout marks lost is
     /// acted on before the next send), then its timer re-armed: a `Unit::Slot` step for each record.
     #[verifier::spinoff_prover]
@@ -1584,27 +1674,8 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
             }
             return Ghost(vs);
         }
-        let ghost g0 = g;
-        proof {
-            a.lemma_back_facts(slot, g.q.view());
-        }
-        settle(&mut g, &mut self.timers, &mut self.backlog, &mut self.hs, c as u32, Tracked(b));
-        let ghost sl = SpecSlot { q: g.q.view(), mem: g.q.mem_len(), ..s0 };
-        let ghost z = SpecServer {
-            slots: v0.slots.insert(slot, sl),
-            timers: timers_at(v0.timers, self.timers.view(), slot),
-            backlog: ring_view(self.backlog.items()),
-            ..v0
-        };
-        let ghost g1 = g;
-        self.set_slot(c, Some(g), Tracked(b));
-        self.v = Ghost(z);
-        proof {
-            assert(self.slots@ =~= a.slots@.update(c as int, Some(g1)));
-            self.lemma_drain_finish(a, slot, g0, g1, vs);
-            vs = vs.update(vs.len() - 1, self.v@);
-        }
-        Ghost(vs)
+        let Ghost(vs1) = self.drain_store(Ghost(a), slot, g, Ghost(vs), Tracked(b));
+        Ghost(vs1)
     }
 
 }

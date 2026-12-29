@@ -1,5 +1,5 @@
 diff --git a/crates/quic/src/h3_server_api.rs b/crates/quic/src/h3_server_api.rs
-index e6b741718..9c94b16fc 100644
+index 38ed36d83..bce60f9fe 100644
 --- a/crates/quic/src/h3_server_api.rs
 +++ b/crates/quic/src/h3_server_api.rs
 @@ -360,7 +360,7 @@ pub open spec fn h3s_pending_events(v: SpecH3Server) -> nat {

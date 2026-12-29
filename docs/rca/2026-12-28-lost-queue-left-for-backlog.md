@@ -9,8 +9,9 @@
 - **Escape**: `lives_asleep_rest` and `moves::keeps` were premises of `master`, so no proof asked that a lost record be in hand at a clock
   read. Found by reading (docs/areas/cl-asleep2.md, row moves-lost-queue); no run showed it.
 - **Class**: C9 (a bound proved per function, not composed): each call was bounded, nothing said the queue is empty when the server sends.
-- **Catch**: `server::transmit_touched` ensures `!v_has_records` of the connection at the transmit's first poll; a turn that skips the
-  drain does not verify.
-- **Statement**: `lives_asleep_rest` still holds this as a premise (row moves-lost-queue stays open until `moves::keeps` and the premise are
-  narrowed). Left open: a record a transmit evicts from a full table waits until the next drain of its slot (docs/areas/cl-lostq.md).
-- **Evidence**: verification fails with the drain call removed from `transmit_touched` (the ensures has no other source).
+- **Catch**: `theorem::sent_ok` says no record waits before a transmit unit's sends or after them, and `settled::clocked_ok` that
+  none waits in any slot at a clock read; a turn that skips the drain, or a send that leaves a record, does not verify.
+- **Statement**: `uses_rest::again_owed` assumed the empty queue, so `lives_asleep_rest` said nothing of a clock read with a record
+  waiting. That conjunct is gone, and the row is closed. A send keeps the queue empty, the eviction of a full table too
+  (`conn::rec_room::free_one_b`); the note of 2026-12-28 that it did not was wrong.
+- **Evidence**: verification fails with the drain call removed from `transmit_touched` (`transmit_polled` requires the empty queue).

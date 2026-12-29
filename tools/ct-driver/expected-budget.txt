@@ -358,6 +358,7 @@ none quic::conn::api_impl::<impl quic::api::conn::ConnApi for quic::conn::Connec
 none quic::conn::api_impl::<impl quic::api::conn::ConnApi for quic::conn::Connection>::now Unsupported
 none quic::conn::api_impl::<impl quic::api::conn::ConnApi for quic::conn::Connection>::on_datagram Unsupported
 none quic::conn::api_impl::<impl quic::api::conn::ConnApi for quic::conn::Connection>::on_handshake_complete Unsupported
+none quic::conn::api_impl::<impl quic::api::conn::ConnApi for quic::conn::Connection>::on_more Unsupported
 none quic::conn::api_impl::<impl quic::api::conn::ConnApi for quic::conn::Connection>::on_peer_params Unsupported
 none quic::conn::api_impl::<impl quic::api::conn::ConnApi for quic::conn::Connection>::on_reset_candidate Unsupported
 none quic::conn::api_impl::<impl quic::api::conn::ConnApi for quic::conn::Connection>::on_timeout Unsupported
@@ -379,6 +380,7 @@ none quic::conn::api_impl::<impl quic::api::conn::ConnApi for quic::conn::Connec
 none quic::conn::api_impl::<impl quic::api::conn::ConnApi for quic::conn::Connection>::teardown_pending Unsupported
 none quic::conn::api_impl::<impl quic::api::p4d::ConnKpApi for quic::conn::Connection>::largest_acked_1rtt Unsupported
 none quic::conn::api_impl::<impl quic::api::p4d::ConnKpApi for quic::conn::Connection>::pto Unsupported
+none quic::conn::api_impl::<impl quic::conn::Connection>::pass Unsupported
 none quic::conn::app::<impl quic::conn::Connection>::stream_release_b Unsupported
 none quic::conn::app::<impl quic::conn::Connection>::stream_release_body_b Unsupported
 none quic::conn::app::<impl quic::conn::Connection>::stream_reset_b Unsupported
@@ -388,6 +390,9 @@ none quic::conn::app::<impl quic::conn::Connection>::stream_write_b Unsupported
 none quic::conn::app::<impl quic::conn::Connection>::stream_write_core_b Unsupported
 none quic::conn::app::<impl quic::conn::Connection>::stream_write_part_b Unsupported
 none quic::conn::app::<impl quic::conn::Connection>::write_in_room_b Unsupported
+none quic::conn::behind::<impl quic::conn::Connection>::behind_b Unsupported
+none quic::conn::behind::<impl quic::conn::Connection>::behind_one_b Unsupported
+none quic::conn::behind::open_one_b Unsupported
 none quic::conn::cids::<impl quic::conn::Connection>::acked_crypto_rec_b Unsupported
 none quic::conn::cids::<impl quic::conn::Connection>::acked_retire_rec_b Unsupported
 none quic::conn::cids::<impl quic::conn::Connection>::after_one_rtt Unsupported
@@ -619,10 +624,12 @@ none quic::h3s_held::held_remove Unsupported
 none quic::h3s_held::held_take Unsupported
 none quic::h3s_kp::open_accept Unsupported
 none quic::h3s_queue::<impl quic::h3s_glue::PendQ>::new Unsupported
+none quic::h3s_rx::open_none Unsupported
 none quic::h3s_send::queue_goaway Unresolved
 none quic::h3s_send::resp_over Unsupported
 none quic::key_phase::KeyPhase::note_sent Unresolved
 none quic::key_phase::seal_into Unsupported
+none quic::passes::open_one Unsupported
 none quic::path::Paths::evict_at Unresolved
 none quic::path::Paths::replace_path Unresolved
 none quic::payload::more_room Unsupported
@@ -630,6 +637,7 @@ none quic::payload::next_frame Unresolved
 none quic::payload::parse_payload Unsupported
 none quic::payload::push_frame Unresolved
 none quic::pipeline::accept_datagram_b Unsupported
+none quic::pipeline::judge_opened_b Unsupported
 none quic::pipeline::open_first_b Unsupported
 none quic::pipeline::open_for_b Unsupported
 none quic::pipeline::receive_b Unsupported
@@ -653,6 +661,7 @@ none quic::protect_b::scan_b Unsupported
 none quic::protect_kp::count_1rtt_b Unsupported
 none quic::protect_kp::open_1rtt_kp Unsupported
 none quic::protect_kp::open_datagram_kp_b Unsupported
+none quic::protect_kp::open_next_b Unsupported
 none quic::protect_kp::protect_datagram_kp_b Unresolved
 none quic::protect_kp::protect_kept_kp_c Unsupported
 none quic::protect_kp::protect_kept_one_c Unresolved
