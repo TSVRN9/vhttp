@@ -117,7 +117,7 @@ pub open spec fn heard_kept(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq
 
 /// No window of a life lasts anew unshown: step 6's, of every view (`paths_lasting`).
 pub open spec fn lasting_views(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<SpecServer>, units: Seq<Unit>) -> bool {
-    forall|k: int, c: ConnId| 0 <= k < units.len() && #[trigger] open_led(run, units, k, c) ==> {
+    forall|k: int, c: ConnId| 0 <= k <= units.len() && #[trigger] open_led(run, units, k, c) ==> {
         let j = led_of(run, units, k).0.who[c];
         all_lasting(h, cfg, ls[j], whole_of(run, units, k)[j])
     }
@@ -192,7 +192,7 @@ proof fn lemma_tps_upto(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<Spe
 proof fn lemma_flight_at(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<SpecServer>, units: Seq<Unit>, k: int, c: ConnId)
     requires
         server_ok_run(h, cfg, run, units),
-        0 <= k < units.len(),
+        0 <= k <= units.len(),
         tps_as(led_of(run, units, k).0, ls),
         open_led(run, units, k, c),
         lasting_views(h, cfg, ls, run, units),
@@ -208,7 +208,7 @@ proof fn lemma_flight_at(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<Sp
 proof fn lemma_window_at(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<SpecServer>, units: Seq<Unit>, k: int, c: ConnId)
     requires
         told_views(h, cfg, ls, run, units),
-        0 <= k < units.len(),
+        0 <= k <= units.len(),
         open_led(run, units, k, c),
     ensures
         told_view(h, cfg, ls, run, units, k, c),
@@ -227,14 +227,14 @@ pub proof fn lemma_paths_views(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: 
         lasting_views(h, cfg, ls, run, units),
         told_views(h, cfg, ls, run, units),
     ensures
-        forall|k: int, c: ConnId| 0 <= k < units.len() && #[trigger] open_led(run, units, k, c) ==> rtt_view(h, cfg, ls, run, units, k, c)
+        forall|k: int, c: ConnId| 0 <= k <= units.len() && #[trigger] open_led(run, units, k, c) ==> rtt_view(h, cfg, ls, run, units, k, c)
             && flight_view(h, cfg, ls, run, units, k, c) && told_view(h, cfg, ls, run, units, k, c),
 {
     hide(server_ok_run);
     hide(told_view);
     hide(lasting_views);
     hide(heard_kept);
-    assert forall|k: int, c: ConnId| 0 <= k < units.len() && #[trigger] open_led(run, units, k, c) implies rtt_view(h, cfg, ls, run, units, k, c)
+    assert forall|k: int, c: ConnId| 0 <= k <= units.len() && #[trigger] open_led(run, units, k, c) implies rtt_view(h, cfg, ls, run, units, k, c)
         && flight_view(h, cfg, ls, run, units, k, c) && told_view(h, cfg, ls, run, units, k, c) by {
         lemma_tps_upto(h, cfg, ls, run, units, k);
         lemma_rtt_upto(h, cfg, ls, run, units, k, c);
