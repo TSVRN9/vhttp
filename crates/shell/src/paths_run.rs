@@ -1,7 +1,7 @@
-//! What recovery keeps of each path of every open slot at every view, by induction over the units (row mm-rec-paths,
-//! docs/areas/cl-recpaths.md). The induction is of the round trips (`rtt_view`): the bytes in flight hold of every view already
-//! (`paths_rtt::lemma_paths_flights`), and the windows are `paths_fits_run::told_views`, a premise here. A unit that hears nothing keeps
-//! the round trips; `heard_kept` is left to prove of one that does, and of a connection's first.
+//! What recovery keeps of each path of every open slot at every view (row mm-rec-paths, docs/areas/cl-recpaths.md). The bytes in flight
+//! hold of every view (`paths_rtt::lemma_paths_flights`); the round trips and the windows are of `paths_all::lemma_paths_carried`, under
+//! its premises (`lemma_paths_views`). Here too: what a unit that hears no datagram keeps of the round trips (`lemma_quiet_view`), and
+//! that a connection's first unit sends nothing in flight (`lemma_kept_born`).
 #![allow(unused_imports)]
 use vstd::prelude::*;
 
@@ -21,7 +21,13 @@ use crate::home_unit::{acts_as, hears, lemma_calm_hushed, lemma_more_heard, lemm
 use crate::judged_run::*;
 use crate::lives::*;
 use crate::master::*;
+use crate::paths_all::{dg_held, lemma_carried_rtt, lemma_paths_carried, open_carried, quiet_windows};
 use crate::paths_calm::*;
+use crate::paths_carry::carried;
+use crate::paths_fits::windows_told;
+#[cfg(verus_keep_ghost)]
+use crate::paths_home::same_cwnd;
+use crate::paths_win::win_all;
 use crate::paths_fits_run::{told_view, told_views};
 use crate::paths_home::path_unmet;
 use crate::paths_load::lemma_paths_load;
@@ -107,14 +113,6 @@ pub open spec fn idle_pump(old: SpecServer, u: Unit, c: ConnId) -> bool {
     u is Pump && old.slots[c].q.stash is None
 }
 
-/// ... where unit `i` is one that the slot `c`, there before it, hears a datagram in: one delivered to it, or its pump of the one it
-/// keeps. Of every other it is proved (`lemma_kept_quiet`, and of a connection's first `lemma_kept_born`).
-pub open spec fn heard_kept(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<SpecServer>, units: Seq<Unit>) -> bool {
-    forall|i: int, c: ConnId|
-        0 <= i < units.len() && led_of(run, units, i).0.who.contains_key(c) && hears(run[i], units[i], run[i + 1], c) && !idle_pump(run[i], units[i], c) ==> #[trigger] rtt_kept_at(
-            h, cfg, ls, run, units, i, c)
-}
-
 /// No window of a life lasts anew unshown: step 6's, of every view (`paths_lasting`).
 pub open spec fn lasting_views(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<SpecServer>, units: Seq<Unit>) -> bool {
     forall|k: int, c: ConnId| 0 <= k <= units.len() && #[trigger] open_led(run, units, k, c) ==> {
@@ -140,37 +138,6 @@ pub proof fn lemma_was_open(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, u
 {
     hide(server_ok_run);
     lemma_open_any(h, cfg, run, units, i, c);
-}
-
-#[verifier::spinoff_prover]
-proof fn lemma_rtt_upto(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<SpecServer>, units: Seq<Unit>, k: int, c: ConnId)
-    requires
-        server_ok_run(h, cfg, run, units),
-        heard_kept(h, cfg, ls, run, units),
-        0 <= k <= units.len(),
-        tps_as(led_of(run, units, k).0, ls),
-        open_led(run, units, k, c),
-    ensures
-        rtt_view(h, cfg, ls, run, units, k, c),
-    decreases k,
-{
-    hide(server_ok_run);
-    if k == 0 {
-        assert(led_of(run, units, k).0.who =~= Map::<ConnId, int>::empty());
-    } else {
-        let i = k - 1;
-        if led_of(run, units, i).0.who.contains_key(c) {
-            lemma_was_open(h, cfg, run, units, i, c);
-            lemma_tps_back(h, cfg, ls, run, units, i);
-            lemma_rtt_upto(h, cfg, ls, run, units, i, c);
-        }
-        if !led_of(run, units, i).0.who.contains_key(c) {
-            lemma_kept_born(h, cfg, ls, run, units, i, c);
-        } else if !hears(run[i], units[i], run[k], c) || idle_pump(run[i], units[i], c) {
-            lemma_kept_quiet(h, cfg, ls, run, units, i, c);
-        }
-        assert(rtt_kept_at(h, cfg, ls, run, units, i, c));
-    }
 }
 
 pub proof fn lemma_tps_upto(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<SpecServer>, units: Seq<Unit>, k: int)
@@ -204,42 +171,119 @@ proof fn lemma_flight_at(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<Sp
     reveal(flight_view);
 }
 
-#[verifier::spinoff_prover]
-proof fn lemma_window_at(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<SpecServer>, units: Seq<Unit>, k: int, c: ConnId)
+proof fn lemma_flight_apart(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<SpecServer>, units: Seq<Unit>, k: int, c: ConnId)
     requires
-        told_views(h, cfg, ls, run, units),
-        0 <= k <= units.len(),
-        open_led(run, units, k, c),
+        flight_view(h, cfg, ls, run, units, k, c),
     ensures
-        told_view(h, cfg, ls, run, units, k, c),
+        addrs_apart(run[k].slots[c].addrs),
 {
-    reveal(told_views);
+    reveal(flight_view);
 }
 
-/// The round trips, the bytes in flight and the windows of every path of every open slot at every view. Premises: the units that hear
-/// a datagram keep the round trips (`heard_kept`); step 6's (`lasting_views`); and the windows (`told_views`).
+/// The windows of `carried`.
+#[verifier::spinoff_prover]
+proof fn lemma_told_windows(h: Seq<Ev>, a: Seq<Act>, s: LdState, m: Map<PathId, Addr>)
+    requires
+        win_all(h, a, s, m),
+        addrs_apart(m),
+    ensures
+        windows_told(h, a, s, m),
+{
+    assert forall|q: PathId| #[trigger] m.contains_key(q) implies s.v.cc.contains_key(q) && s.v.cc[q].cwnd == cc(h, a, m[q]).cwnd by {
+        assert(same_cwnd(cc(h, a, m[q]), s.v.cc[q]));
+    }
+}
+
+/// The round trips and the windows of `carried`.
+#[verifier::spinoff_prover]
+proof fn lemma_carried_view(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<SpecServer>, units: Seq<Unit>, k: int, c: ConnId)
+    requires
+        carried(h, cfg, ls, run, units, k, c),
+        flight_view(h, cfg, ls, run, units, k, c),
+    ensures
+        rtt_view(h, cfg, ls, run, units, k, c),
+        told_view(h, cfg, ls, run, units, k, c),
+{
+    let j = led_of(run, units, k).0.who[c];
+    let (a, s, m) = (whole_of(run, units, k)[j], run[k].slots[c].q.h3s.conn.ld.now_state(), run[k].slots[c].addrs);
+    lemma_flight_apart(h, cfg, ls, run, units, k, c);
+    lemma_carried_rtt(h, cfg, ls, run, units, k, c);
+    assert(win_all(h, a, s, m)) by {
+        reveal(carried);
+    }
+    lemma_told_windows(h, a, s, m);
+}
+
+/// The round trips, the bytes in flight and the windows, at view `k`.
+#[verifier::opaque]
+pub open spec fn view_told(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<SpecServer>, units: Seq<Unit>, k: int, c: ConnId) -> bool {
+    &&& rtt_view(h, cfg, ls, run, units, k, c)
+    &&& flight_view(h, cfg, ls, run, units, k, c)
+    &&& told_view(h, cfg, ls, run, units, k, c)
+}
+
+/// One view.
+#[verifier::spinoff_prover]
+proof fn lemma_view_at(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<SpecServer>, units: Seq<Unit>, k: int, c: ConnId)
+    requires
+        server_ok_run(h, cfg, run, units),
+        tps_as(led_of(run, units, units.len() as int).0, ls),
+        lasting_views(h, cfg, ls, run, units),
+        0 <= k <= units.len(),
+        open_led(run, units, k, c),
+        carried(h, cfg, ls, run, units, k, c),
+    ensures
+        view_told(h, cfg, ls, run, units, k, c),
+{
+    hide(server_ok_run);
+    lemma_tps_upto(h, cfg, ls, run, units, k);
+    lemma_flight_at(h, cfg, ls, run, units, k, c);
+    lemma_carried_view(h, cfg, ls, run, units, k, c);
+    reveal(view_told);
+}
+
+/// The round trips, the bytes in flight and the windows of every path of every open slot at every view (`view_told`). Premises: `paths_all`'s of the
+/// units that are not yet proved (`quiet_windows`, `dg_held`, `open_carried`) and step 6's (`lasting_views`).
 #[verifier::spinoff_prover]
 pub proof fn lemma_paths_views(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<SpecServer>, units: Seq<Unit>)
     requires
         server_ok_run(h, cfg, run, units),
         tps_as(led_of(run, units, units.len() as int).0, ls),
-        heard_kept(h, cfg, ls, run, units),
+        quiet_windows(h, cfg, ls, run, units),
+        dg_held(h, cfg, ls, run, units),
+        open_carried(h, cfg, ls, run, units),
         lasting_views(h, cfg, ls, run, units),
-        told_views(h, cfg, ls, run, units),
     ensures
-        forall|k: int, c: ConnId| 0 <= k <= units.len() && #[trigger] open_led(run, units, k, c) ==> rtt_view(h, cfg, ls, run, units, k, c)
-            && flight_view(h, cfg, ls, run, units, k, c) && told_view(h, cfg, ls, run, units, k, c),
+        forall|k: int, c: ConnId| 0 <= k <= units.len() && #[trigger] open_led(run, units, k, c) ==> view_told(h, cfg, ls, run, units, k, c),
 {
     hide(server_ok_run);
-    hide(told_view);
-    hide(lasting_views);
-    hide(heard_kept);
-    assert forall|k: int, c: ConnId| 0 <= k <= units.len() && #[trigger] open_led(run, units, k, c) implies rtt_view(h, cfg, ls, run, units, k, c)
-        && flight_view(h, cfg, ls, run, units, k, c) && told_view(h, cfg, ls, run, units, k, c) by {
-        lemma_tps_upto(h, cfg, ls, run, units, k);
-        lemma_rtt_upto(h, cfg, ls, run, units, k, c);
-        lemma_flight_at(h, cfg, ls, run, units, k, c);
-        lemma_window_at(h, cfg, ls, run, units, k, c);
+    lemma_paths_carried(h, cfg, ls, run, units);
+    assert forall|k: int, c: ConnId| 0 <= k <= units.len() && #[trigger] open_led(run, units, k, c) implies view_told(h, cfg, ls, run, units, k, c) by {
+        lemma_view_at(h, cfg, ls, run, units, k, c);
+    }
+}
+
+/// ... so the windows are `paths_fits_run::told_views`, which `data_fits` and `grows_met` ask.
+#[verifier::spinoff_prover]
+pub proof fn lemma_views_told(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<SpecServer>, units: Seq<Unit>)
+    requires
+        server_ok_run(h, cfg, run, units),
+        tps_as(led_of(run, units, units.len() as int).0, ls),
+        quiet_windows(h, cfg, ls, run, units),
+        dg_held(h, cfg, ls, run, units),
+        open_carried(h, cfg, ls, run, units),
+        lasting_views(h, cfg, ls, run, units),
+    ensures
+        told_views(h, cfg, ls, run, units),
+{
+    hide(server_ok_run);
+    lemma_paths_views(h, cfg, ls, run, units);
+    reveal(told_views);
+    assert forall|k: int, c: ConnId|
+        0 <= k <= units.len() && led_of(run, units, k).0.who.contains_key(c) && run[k].slots[c].q.h3s.conn.v_phase_spec() is Open implies #[trigger] told_view(
+        h, cfg, ls, run, units, k, c) by {
+        assert(open_led(run, units, k, c));
+        reveal(view_told);
     }
 }
 
@@ -955,23 +999,6 @@ pub proof fn lemma_quiet_view(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: S
     let b = whole_of(run, units, i)[j];
     reveal(rtt_view);
     lemma_quiet_rtt_told(h, cfg, ls[j], e, r, m, units[i] is Transmit, b, xs);
-}
-
-/// A unit that hears no datagram keeps the round trips.
-#[verifier::spinoff_prover]
-pub proof fn lemma_kept_quiet(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<SpecServer>, units: Seq<Unit>, i: int, c: ConnId)
-    requires
-        server_ok_run(h, cfg, run, units),
-        0 <= i < units.len(),
-        led_of(run, units, i).0.who.contains_key(c),
-        !hears(run[i], units[i], run[i + 1], c) || idle_pump(run[i], units[i], c),
-    ensures
-        rtt_kept_at(h, cfg, ls, run, units, i, c),
-{
-    hide(server_ok_run);
-    if open_led(run, units, i + 1, c) && rtt_view(h, cfg, ls, run, units, i, c) {
-        lemma_quiet_view(h, cfg, ls, run, units, i, c);
-    }
 }
 
 } // verus!

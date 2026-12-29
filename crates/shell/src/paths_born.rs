@@ -655,7 +655,6 @@ proof fn lemma_born_make(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<Sp
     ensures
         carried(h, cfg, ls, run, units, k, c),
 {
-    hide(led_of);
     let j = led_of(run, units, k).0.who[c];
     let (a, s, m) = (whole_of(run, units, k)[j], run[k].slots[c].q.h3s.conn.ld.now_state(), run[k].slots[c].addrs);
     assert(rtt_told(h, cfg, ls[j], a, s, m)) by {
@@ -695,7 +694,6 @@ pub proof fn lemma_born_carried_at(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, r
         carried(h, cfg, ls, run, units, i + 1, c),
 {
     hide(server_ok_run);
-    hide(led_of);
     lemma_first_unit(h, cfg, run, units, i, c);
     lemma_kept_born(h, cfg, ls, run, units, i, c);
     lemma_born_make(h, cfg, ls, run, units, i + 1, c);

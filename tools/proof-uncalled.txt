@@ -82,7 +82,7 @@ tls::theorem_hs_floor	rule 5 witness (CCF-R5): a message within the 4096 bytes R
 shell::lemma_open_findings	the findings against server_ok still open (docs/areas/cl-mastercheck.md): each shows a bad history accepted, so nothing in the proof of the server can use it, no caller
 shell::lemma_data_fits_end	waits for its caller: act_ok, once the window of each path at each view is proved (row mm-rec-paths)
 shell::lemma_paths_grows_met	waits for its caller: act_ok::window_left's and verdict_left's grows_met, once told_views is proved (row mm-rec-paths)
-shell::lemma_paths_carried	view_all of every open slot at every view, waits for its caller: the clauses that read it, once its premises are proved (row mm-rec-paths)
+shell::lemma_views_told	told_views at every view, waits for its caller: act_ok's window clauses, once the premises of paths_all are proved (row mm-rec-paths)
 shell::lemma_pump_step	waits for its caller: the walk that keeps each path's window at each view (row mm-rec-paths)
 shell::lemma_still_step	waits for its caller: the walk that keeps each path's window at each view (row mm-rec-paths)
 shell::lemma_loss_step	waits for its caller: the walk that keeps each path's window at each view (row mm-rec-paths)

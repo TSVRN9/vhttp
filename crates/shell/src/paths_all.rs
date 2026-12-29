@@ -79,7 +79,7 @@ pub open spec fn open_carried(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: S
 
 /// `rtt_view` is the round trips of `carried`.
 #[verifier::spinoff_prover]
-proof fn lemma_carried_rtt(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<SpecServer>, units: Seq<Unit>, k: int, c: ConnId)
+pub proof fn lemma_carried_rtt(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<SpecServer>, units: Seq<Unit>, k: int, c: ConnId)
     requires
         carried(h, cfg, ls, run, units, k, c),
         crate::slot_paths::addrs_apart(run[k].slots[c].addrs),
