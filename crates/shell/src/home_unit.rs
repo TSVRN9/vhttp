@@ -118,7 +118,7 @@ proof fn lemma_quiet_refl(a: SpecSlot)
     reveal(fired_right);
 }
 
-proof fn lemma_calm_hushed(e: LdRun, r: LdRun)
+pub proof fn lemma_calm_hushed(e: LdRun, r: LdRun)
     requires
         calm(e, r),
     ensures

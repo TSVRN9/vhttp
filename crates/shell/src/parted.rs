@@ -576,7 +576,7 @@ pub proof fn lemma_view(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units
 
 /// Every life of `ls` is `parted`.
 #[verifier::opaque]
-spec fn all_parted(h: Seq<Ev>, ls: Seq<Life>) -> bool {
+pub(crate) open spec fn all_parted(h: Seq<Ev>, ls: Seq<Life>) -> bool {
     forall|j: int| 0 <= j < ls.len() ==> parted(h, #[trigger] ls[j])
 }
 
@@ -648,7 +648,7 @@ proof fn lemma_parted_unit(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, un
 }
 
 #[verifier::spinoff_prover]
-proof fn lemma_parted_upto(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, k: int)
+pub(crate) proof fn lemma_parted_upto(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, k: int)
     requires
         server_ok_run(h, cfg, run, units),
         run_ok(h, cfg, run, units),

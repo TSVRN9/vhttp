@@ -15,6 +15,8 @@ use crate::outs::*;
 #[cfg(verus_keep_ghost)]
 use crate::pathed::{lemma_pathed_strip, on_road, pathed, road};
 use crate::recs::*;
+#[cfg(verus_keep_ghost)]
+use crate::recovered::{chain_of, chain_rec, Rec};
 use crate::strip::*;
 use crate::theorem::*;
 use crate::wrote::*;
@@ -36,6 +38,7 @@ use quic::datagram::{PathId, SpecOutPacket};
 use quic::frame::SpecFrame;
 use quic::payload::PacketKind;
 use quic::route::ConnId;
+use quictls::api_spec::qs_view::SpecQuicServer;
 
 verus! {
 
@@ -285,14 +288,33 @@ pub open spec fn put_all(b: Seq<Act>, xs: Seq<Act>) -> Seq<Act>
 // The lives of a run
 // =====================================================================================================================
 
-/// The acts of the life that slot `c` leads, `b` before the unit, `xs` what it did in it but for recovery's. A unit that ended the
-/// connection leaves nothing more to recover (RFC 9000 §10.2): its steps are no acts.
-/// Where a connection that goes on did not follow the packets of its client, the act that says where it is stands after them (`pathed`).
+/// The unit ended the connection of slot `c`: it was open before it, and is not after.
+pub open spec fn ending_unit(old: SpecServer, new: SpecServer, c: ConnId) -> bool {
+    &&& old.slots.contains_key(c)
+    &&& old.slots[c].q.h3s.conn.v_phase_spec() is Open
+    &&& !(new.slots[c].q.h3s.conn.v_phase_spec() is Open)
+}
+
+/// A transmit of slot `c` ended its connection: recovery's history as the last call on an open connection left it. What it sent after that
+/// only closes (RFC 9000 §10.2).
+pub open spec fn end_ld(old: SpecServer, now: u64, new: SpecServer, c: ConnId) -> LdRun {
+    let x = Rec { r: old.slots[c].q.h3s.conn.ld, addrs: old.slots[c].addrs, n: 0 };
+    chain_rec(chain_of(old, c, now, new).0, old.slots[c].addrs, 0, x, new.hist.len() - old.hist.len()).r
+}
+
+/// The acts of the life that slot `c` leads, `b` before the unit, `xs` what it did in it but for recovery's. Of a transmit that ended the
+/// connection, recovery's steps are acts as far as the connection was open (`end_ld`). A connection that ended otherwise, or before the unit,
+/// recovers nothing more (RFC 9000 §10.2). Where one that goes on did not follow the packets of its client, the act that says where it is
+/// stands after them (`pathed`).
 pub open spec fn whole_one(old: SpecServer, u: Unit, new: SpecServer, c: ConnId, b: Seq<Act>, xs: Seq<Act>) -> Seq<Act> {
     let q = new.slots[c].q.h3s.conn;
     let o = if old.slots.contains_key(c) { old.slots[c].q.h3s.conn.ld.steps.len() as int } else { 0 };
     if !(q.v_phase_spec() is Open) {
-        put_all(b, xs)
+        if u matches Unit::Transmit { slot, now } && slot == c && ending_unit(old, new, c) {
+            woven(end_ld(old, u->Transmit_now, new, c), new.slots[c].addrs, true, o, b, xs)
+        } else {
+            put_all(b, xs)
+        }
     } else {
         let a = woven(q.ld, new.slots[c].addrs, u is Transmit, o, b, xs);
         if on_road(old, new, c) {
@@ -536,6 +558,9 @@ proof fn lemma_one_strip(old: SpecServer, u: Unit, new: SpecServer, c: ConnId, b
 {
     lemma_put_all_strip(b, xs);
     let o = if old.slots.contains_key(c) { old.slots[c].q.h3s.conn.ld.steps.len() as int } else { 0 };
+    if u matches Unit::Transmit { slot, now } && slot == c && ending_unit(old, new, c) {
+        lemma_woven_strip(end_ld(old, u->Transmit_now, new, c), new.slots[c].addrs, true, o, b, xs);
+    }
     let a = woven(new.slots[c].q.h3s.conn.ld, new.slots[c].addrs, u is Transmit, o, b, xs);
     lemma_woven_strip(new.slots[c].q.h3s.conn.ld, new.slots[c].addrs, u is Transmit, o, b, xs);
     if on_road(old, new, c) {
