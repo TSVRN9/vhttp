@@ -96,6 +96,9 @@ new rule of a history: `val_may` lets a validated path `Asked` only with `padded
 
 ## For the integrator (2026-12-29)
 
+- **Item 3's open premise**: `waits_until(..) <= send time + spec_sat3(pto_us)` of the challenge's `Asked` event. cl-quits owns it and cannot
+  promise it yet: it needs `master::rtt` and the recovery's estimates by slot to agree for a client with several addresses.
+
 - **Ruling needed, item 1**: note 6 above (the history per path against P14, `dcid_unshared`).
 - **A run that `sent_allowed` refuses, item 5** (run on quic: tests/path_given_up.rs `a_closing_connection_reverts_when_the_validation_fails`):
   the client moves from path 0 to 1; a packet from path 2 acknowledges a packet never sent, and the close goes to path 1 (`stays_to_close`); the
