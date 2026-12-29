@@ -1595,6 +1595,7 @@ impl Connection {
             Connection::rs_kept(*old(self), *final(self)),
             chals_same(old(self).paths, final(self).paths),
             Connection::ids_kept(*old(self), *final(self)),
+            crate::api_spec::path_heard::chals_held(old(self).paths, final(self).paths),
     {
         proof { reveal(Connection::moved_paths); reveal(Connection::moved_dcid); }
         proof { reveal(parts::wf_streams); reveal(parts::wf_parts); }
@@ -1678,6 +1679,7 @@ impl Connection {
             Connection::rs_kept(*old(self), *final(self)),
             chals_same(old(self).paths, final(self).paths),
             Connection::ids_kept(*old(self), *final(self)),
+            crate::api_spec::path_heard::chals_held(old(self).paths, final(self).paths),
     {
         // `fresh_dcid`'s `peer_used_kept` is never read here; unopened, its quantifier stays out.
         hide(Connection::peer_used_kept);
@@ -1715,6 +1717,16 @@ impl Connection {
             }
             crate::api_spec::path_heard::lemma_tr_table(s1.paths, self.paths);
             crate::api_spec::path_heard::lemma_tr_trans(old(self).paths, s1.paths, self.paths);
+            assert forall|q: PathId| crate::conn::chal_same(#[trigger] crate::conn::known_path(old(self).paths, q), crate::conn::known_path(self.paths, q)) by {
+                assert(self.paths.ever(q) == s1.paths.ever(q));
+                assert(self.paths.has(q) == s1.paths.has(q) && s1.paths.has(q) == old(self).paths.has(q));
+                if old(self).paths.has(q) {
+                    assert(self.paths.path(q) == s1.paths.path(q));
+                    if q != v {
+                        assert(s1.paths.path(q) == old(self).paths.path(q));
+                    }
+                }
+            }
         }
     }
 

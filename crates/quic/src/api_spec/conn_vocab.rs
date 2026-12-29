@@ -571,6 +571,8 @@ impl SpecConn {
         &&& crate::api_spec::ld_frames::ld_frames(o.ld, self.ld, crate::api_spec::ld_frames::taken_kinds(ps, took), self.now, self.v_peer_ack_tp_spec())
         // RFC 9000 §10.1: the idle timer restarts if one was processed, and only then.
         &&& self.lc.idle == idle_after(o.lc.idle, took.contains(true), self.now)
+        // Row mm-rec-paths: ... and both, packet after packet (api_spec/ld_resp.rs).
+        &&& crate::api_spec::ld_resp::dgram_moved(o.ld, self.ld, o.paths.paths, self.paths.paths, o.hs.hs_path, path, ps, took, self.now, self.v_peer_ack_tp_spec())
     }
 
     //= https://www.rfc-editor.org/rfc/rfc9001#section-4.1.2
