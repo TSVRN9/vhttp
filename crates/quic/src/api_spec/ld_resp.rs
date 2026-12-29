@@ -194,13 +194,64 @@ pub proof fn lemma_pkt_moved(o: LdRun, m: LdRun, n: LdRun, a: Paths, p: Paths, b
 
 /// What a datagram does between the packets it processes (its path counted or added, a packet dropped, the validations started
 /// after them): recovery takes only steps of no frame, the table what a packet of no frames may (`paths_took`), no path goes,
-/// a datagram on a path the table has adds none, and one that adds its path began recovery's estimator for it (RFC 9002 A.1).
+/// a datagram on a path the table has adds none, and recovery starts a path's estimator only for the one added (`gap_path`).
 pub open spec fn gap(o: LdRun, n: LdRun, a: Paths, b: Paths, hs: PathId, path: PathId) -> bool {
     &&& ld_idle(o, n)
     &&& paths_took(a, b, hs, path, Seq::empty())
     &&& forall|q: PathId| #[trigger] a.has(q) ==> b.has(q)
     &&& a.has(path) ==> b.ids() == a.ids()
-    &&& !a.has(path) && b.has(path) ==> super::ld_begun::slot_begun(n, super::evict::path_slot(path))
+    &&& gap_path(o, n, a, b, path)
+}
+
+/// RFC 9002 A.1, RFC 9000 §9.4: the only estimator the steps from `o` to `n` start is that of the datagram's path, when the
+/// table takes that path, and then they do start it.
+pub open spec fn gap_path(o: LdRun, n: LdRun, a: Paths, b: Paths, path: PathId) -> bool {
+    &&& forall|i: int| o.steps.len() <= i < n.steps.len() && (#[trigger] n.steps[i]).act is Path ==> n.steps[i].act->Path_q == super::evict::path_slot(path)
+        && !a.has(path) && b.has(path)
+    &&& !a.has(path) && b.has(path) ==> exists|i: int| o.steps.len() <= i < n.steps.len() && (#[trigger] n.steps[i]).act == (LdAct::Path {
+        q: super::evict::path_slot(path),
+    })
+}
+
+/// Keys given up start no path's estimator.
+pub proof fn lemma_shed_no_path(o: LdRun, n: LdRun, a: Paths, path: PathId)
+    requires
+        super::ld_frames::ld_shed(o, n),
+    ensures
+        gap_path(o, n, a, a, path),
+{
+    reveal(super::ld_frames::ld_shed);
+}
+
+pub proof fn lemma_gap_path_cat(o: LdRun, m: LdRun, n: LdRun, a: Paths, p: Paths, b: Paths, path: PathId)
+    requires
+        super::ld_frames::ld_idle(o, m),
+        super::ld_frames::ld_idle(m, n),
+        gap_path(o, m, a, p, path),
+        gap_path(m, n, p, b, path),
+        a.has(path) ==> p.has(path),
+        p.has(path) ==> b.has(path),
+    ensures
+        gap_path(o, n, a, b, path),
+{
+    reveal(super::ld_frames::ld_idle);
+    assert forall|i: int| o.steps.len() <= i < n.steps.len() && (#[trigger] n.steps[i]).act is Path implies n.steps[i].act->Path_q == super::evict::path_slot(path)
+        && !a.has(path) && b.has(path) by {
+        if i < m.steps.len() {
+            assert(n.steps.take(m.steps.len() as int)[i] == m.steps[i]);
+        }
+    }
+    if !a.has(path) && b.has(path) {
+        let z = LdAct::Path { q: super::evict::path_slot(path) };
+        if p.has(path) {
+            let i = choose|i: int| o.steps.len() <= i < m.steps.len() && (#[trigger] m.steps[i]).act == z;
+            assert(n.steps.take(m.steps.len() as int)[i] == m.steps[i]);
+            assert(n.steps[i].act == z);
+        } else {
+            let i = choose|i: int| m.steps.len() <= i < n.steps.len() && (#[trigger] n.steps[i]).act == z;
+            assert(n.steps[i].act == z);
+        }
+    }
 }
 
 /// What the gate and the record say of a packet processed: an Initial or Handshake packet came on the handshake's path, its
@@ -285,9 +336,7 @@ pub proof fn lemma_gap_cat(o: LdRun, m: LdRun, n: LdRun, a: Paths, p: Paths, b: 
     let e = Seq::<SpecFrame>::empty();
     crate::conn::lemma_took_cat(a, p, b, hs, path, e, e);
     assert(e + e =~= e);
-    if !a.has(path) && p.has(path) {
-        super::ld_begun::lemma_begun_idle(m, n, super::evict::path_slot(path));
-    }
+    lemma_gap_path_cat(o, m, n, a, p, b, path);
 }
 
 /// A gap before a packet is one with the packet's own.

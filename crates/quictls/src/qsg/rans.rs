@@ -1148,6 +1148,7 @@ proof fn lemma_moved_fed(o: LdRun, p0: Paths, a: SpecQuicServer, b: SpecQuicServ
     assert(ld_idle(a.h3s.conn.ld, b.h3s.conn.ld)) by {
         lemma_shed_idle(a.h3s.conn.ld, b.h3s.conn.ld);
     }
+    quic::api_spec::ld_resp::lemma_shed_no_path(a.h3s.conn.ld, b.h3s.conn.ld, a.h3s.conn.paths.paths, path);
     assert(b.h3s.conn.paths.paths == a.h3s.conn.paths.paths);
     lemma_moved_tls(o, a.h3s.conn.ld, b.h3s.conn.ld, p0, a.h3s.conn.paths.paths, a.log, b.log, i, now, hs, path);
 }
@@ -1234,6 +1235,7 @@ proof fn lemma_moved_settled(o: LdRun, p0: Paths, s: SpecQuicServer, c: SpecQuic
     assert(ld_idle(s.h3s.conn.ld, n.h3s.conn.ld)) by {
         lemma_shed_idle(s.h3s.conn.ld, n.h3s.conn.ld);
     }
+    quic::api_spec::ld_resp::lemma_shed_no_path(s.h3s.conn.ld, n.h3s.conn.ld, s.h3s.conn.paths.paths, path);
     lemma_moved_gap(o, s.h3s.conn.ld, n.h3s.conn.ld, p0, s.h3s.conn.paths.paths, n.h3s.conn.paths.paths, n.log, i, t, hs, path);
 }
 
@@ -1259,6 +1261,7 @@ proof fn lemma_still_settled(o: LdRun, p0: Paths, s: SpecQuicServer, m: SpecQuic
     assert(ld_idle(s.h3s.conn.ld, n.h3s.conn.ld)) by {
         lemma_shed_idle(s.h3s.conn.ld, n.h3s.conn.ld);
     }
+    quic::api_spec::ld_resp::lemma_shed_no_path(s.h3s.conn.ld, n.h3s.conn.ld, s.h3s.conn.paths.paths, path);
     lemma_moved_gap(o, s.h3s.conn.ld, n.h3s.conn.ld, p0, s.h3s.conn.paths.paths, n.h3s.conn.paths.paths, n.log, i, t, hs, path);
     quic::api_spec::ld_path::lemma_on_shed(s.h3s.conn.ld, n.h3s.conn.ld, q);
 }
