@@ -84,3 +84,4 @@ tls::theorem_server_no_second_hrr	the only statement that the server never sends
 shell::lemma_open_findings	the findings against server_ok still open (docs/areas/cl-mastercheck.md): each shows a bad history accepted, so nothing in the proof of the server can use it, no caller
 shell::lemma_too_small	open work (row mm-path-act, item 3): its premises (2) to (5) are not proved of runs, so nothing calls it yet (docs/areas/cl-pathact.md)
 shell::lemma_kept_answer_counts	spec sanity witness (RFC 9000 §8.2.4, master::answer_counts): an answer to one of the newest challenges, or of the MAX_PAST before it, counts; no caller by design
+shell::lemma_revert_allowed	spec sanity witness (RFC 9000 §9.3.2, master::reverts_to_close): the close said again on the last validated address is allowed; no caller by design

@@ -128,6 +128,9 @@ over the cap. Left: those two, the whole runs again, seeds 0-4. Paused for the l
 
 - **Ruled (the owner, 2026-12-29)**, row mm-past-full: an answer counts only of the newest challenge sent to the address since it was forgotten, or one
   of the 8 before it (`master::answer_counts`, used by `answered_in` and `carried_full`); `drop_ok` is back to its text. The server is as it was.
+- **Ruled (the owner, 2026-12-29)**, row mm-close-revert: the run below that `sent_allowed` refused is allowed by `master::reverts_to_close` (a closing
+  connection says its CONNECTION_CLOSE again to the last validated address once the one it went to has failed). The server is as it was. The path
+  clause of a client with several addresses is still a left premise (`act_ok::window_left`). Both questions for a ruling on item 5 are answered.
 - `proof-callers` is one over `MAX_UNCALLED` (the line of `lemma_too_small`, which waits on the open premise); left to the merge.
 
 - **Item 3's open premise**: `waits_until(..) <= send time + spec_sat3(pto_us)` of the challenge's `Asked` event. cl-quits owns it and cannot

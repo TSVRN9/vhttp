@@ -373,6 +373,7 @@ pub proof fn lemma_off_path_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq
     requires
         ev_peer(h[at]) != current_path(h, cfg, l, a),
         !stays_to_close(h, cfg, l, a, ev_peer(h[at]), ps),
+        !reverts_to_close(h, cfg, l, a, ev_peer(h[at]), ps),
         0 <= i < ps.len() && !probing(ps[i].frames),
     ensures
         !sent_allowed(h, cfg, l, a, at, ps, gens),
@@ -1090,6 +1091,39 @@ pub proof fn lemma_kept_answer_counts(h: Seq<Ev>, a: Seq<Act>, x: Act, to: Addr,
     let b = a.push(x);
     assert(b.take(a.len() as int) =~= a);
     assert(answered_by(b[a.len() as int], d));
+}
+
+//= https://www.rfc-editor.org/rfc/rfc9000#section-9.3.2
+//# To protect the connection from failing due to such a spurious
+//# migration, an endpoint MUST revert to using the last validated peer
+//# address when validation of a new peer address fails.
+/// One step past the revert: more than a close goes back; or it goes to another address than the one validated last; or no close went to an address
+/// whose validation has failed.
+pub proof fn lemma_revert_astray_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, at: int, ps: Seq<SpecOutPacket>, gens: Seq<nat>, k: int)
+    requires
+        ev_peer(h[at]) != current_path(h, cfg, l, a),
+        !stays_to_close(h, cfg, l, a, ev_peer(h[at]), ps),
+        0 <= k < ps.len() && !probing(ps[k].frames),
+        !only_closes(ps) || Some(ev_peer(h[at])) != last_valid(h, cfg, l, a, a.len()) || forall|m: int|
+            0 <= m < a.len() ==> ((#[trigger] a[m]) matches Act::Sent { at: b, ps: qs, .. } && only_closes(qs) ==> !path_failed(h, cfg, l, a, ev_peer(h[b]))),
+    ensures
+        !sent_allowed(h, cfg, l, a, at, ps, gens),
+{
+    reveal(reverts_to_close);
+    lemma_off_path_rejects(h, cfg, l, a, at, ps, gens, k);
+}
+
+/// Its witness: the close said again where it must go once the address the first went to has failed.
+pub proof fn lemma_revert_allowed(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, to: Addr, ps: Seq<SpecOutPacket>, m: int)
+    requires
+        only_closes(ps),
+        Some(to) == last_valid(h, cfg, l, a, a.len()),
+        0 <= m < a.len(),
+        a[m] matches Act::Sent { at, ps: qs, .. } && only_closes(qs) && path_failed(h, cfg, l, a, ev_peer(h[at])),
+    ensures
+        reverts_to_close(h, cfg, l, a, to, ps),
+{
+    reveal(reverts_to_close);
 }
 
 } // verus!
