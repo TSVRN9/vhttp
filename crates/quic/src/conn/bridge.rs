@@ -2124,9 +2124,9 @@ pub(super) proof fn lemma_step_on_handshake_complete(old: Connection, new: Conne
 }
 
 /// `on_peer_params_ensures`'s ensures over the views is `conn_step_on_peer_params`.
-pub(super) proof fn lemma_step_on_peer_params(old: Connection, new: Connection, tp: &TransportParams, now: u64)
+pub(super) proof fn lemma_step_on_peer_params(old: Connection, new: Connection, tp: &TransportParams, first: Option<u64>, now: u64)
     requires
-        Connection::on_peer_params_ensures(old, new, tp, now),
+        Connection::on_peer_params_ensures(old, new, tp, first, now),
         frame_on_peer_params(old.view_spec(), new.view_spec()),
         conn_peer_step(old.view_spec(), new.view_spec()),
         conn_hist_step(old.view_spec(), new.view_spec(), ISet::empty(), None),
@@ -2138,7 +2138,7 @@ pub(super) proof fn lemma_step_on_peer_params(old: Connection, new: Connection, 
         conn_owed_kept(old.view_spec(), new.view_spec()),
         peer_tp_stands(old.view_spec(), new.view_spec()),
     ensures
-        conn_step_on_peer_params(old.view_spec(), new.view_spec(), *tp, now),
+        conn_step_on_peer_params(old.view_spec(), new.view_spec(), *tp, first, now),
 {
     lemma_bridge_rx_measure();
     lemma_bridge_out_log();

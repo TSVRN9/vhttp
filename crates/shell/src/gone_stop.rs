@@ -73,14 +73,14 @@ proof fn lemma_took_blind(a: Seq<Act>, g: Seq<Act>, s: int) -> (v: int)
     v
 }
 
-/// Act `z` of `a` sends an application close with H3_NO_ERROR: the connection recorded that close.
-proof fn lemma_recorded(h: Seq<Ev>, a: Seq<Act>, v: quic::api_spec::conn_view::SpecConn)
+/// Act `z` of `a` sends an application close with `code`: the connection recorded that close.
+pub(crate) proof fn lemma_recorded(h: Seq<Ev>, a: Seq<Act>, v: quic::api_spec::conn_view::SpecConn, code: u64)
     requires
         shut_by(sents(a), v),
-        closed_by_us(h, a) == Some((true, H3_NO_ERROR)),
+        closed_by_us(h, a) == Some((true, code)),
     ensures
         !(v.v_phase_spec() is Open),
-        v.v_close_spec() matches Some((app, c, _)) && app && c == H3_NO_ERROR,
+        v.v_close_spec() matches Some((app, c, _)) && app && c == code,
         exists|i: int| 0 <= i < sents(a).len() && has_close(#[trigger] sents(a)[i]),
 {
     let (n, j, i) = crate::close_said::lemma_first_shut(h, a);
@@ -122,7 +122,7 @@ proof fn lemma_part_after(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, uni
     assert(shut_by(sents(a), q.v_conn_spec()) && sents(a) == sent_log(q)) by {
         reveal(lives_shut);
     }
-    lemma_recorded(h, a, q.v_conn_spec());
+    lemma_recorded(h, a, q.v_conn_spec(), H3_NO_ERROR);
     assert(shows_app(run, c, i, H3_NO_ERROR)) by {
         let z = choose|z: int| 0 <= z < sents(a).len() && has_close(#[trigger] sents(a)[z]);
         assert(has_close(sent_log(q)[z]));
@@ -140,7 +140,7 @@ proof fn lemma_part_after(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, uni
 }
 
 /// A connection that is not open stays so.
-proof fn lemma_still_shut(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, m: int, i: int, k: int, c: ConnId)
+pub(crate) proof fn lemma_still_shut(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, m: int, i: int, k: int, c: ConnId)
     requires
         server_ok_run(h, cfg, run, units),
         ends_unit(run, m, i, c),

@@ -1203,6 +1203,7 @@ impl Connection {
             !r ==> forall|q: PathId|
                 #[trigger] self.paths.has(q) && q != a && self.paths.path(q).dcid == Some(cur@)
                     ==> self.paths.path(q).peer_used is Some && self.paths.path(q).peer_used == self.paths.path(a).peer_used,
+            r ==> self.two_paths(),
     {
         proof { self.paths.lemma_wf(); }
         let n = self.paths.len();
@@ -1230,6 +1231,7 @@ impl Connection {
                 self.paths.peer_used(q),
                 self.paths.peer_used(a),
             )) {
+                assert(self.paths.has(q) && self.paths.has(a) && q != a);
                 return true;
             }
             i += 1;
@@ -1253,6 +1255,13 @@ impl Connection {
     pub(super) open(super) spec fn stranded(&self) -> bool {
         &&& forall|i: int| 0 <= i < self.peer_cids.entries().len() ==> (#[trigger] self.peer_cids.entries()[i]).3
         &&& forall|q: PathId| #[trigger] self.paths.has(q) && q != self.paths.active_spec() ==> !self.is_home(q)
+        &&& self.two_paths()
+    }
+
+    /// The connection has two paths at least. Only then is its ID taken by another (`cur_taken`), so only then is it stranded: with one
+    /// path the ID that a NEW_CONNECTION_ID leaves it, one at or past the floor, is its own to send with.
+    pub(super) open(super) spec fn two_paths(&self) -> bool {
+        exists|p: PathId, q: PathId| #[trigger] self.paths.has(p) && #[trigger] self.paths.has(q) && p != q
     }
 
     /// No path but the active one came to be a path that may be sent on.
@@ -1457,9 +1466,14 @@ impl Connection {
             m.paths.active_spec() == o.paths.active_spec(),
             crate::path::kept(o.paths, m.paths, o.paths.active_spec()),
             Connection::no_new_home(m, c),
+            forall|q: PathId| #[trigger] o.paths.has(q) ==> c.paths.has(q),
         ensures
             c.stranded(),
     {
+        assert(c.two_paths()) by {
+            let (p, q) = choose|p: PathId, q: PathId| #[trigger] o.paths.has(p) && #[trigger] o.paths.has(q) && p != q;
+            assert(c.paths.has(p) && c.paths.has(q));
+        }
         assert forall|r: PathId| #[trigger] c.paths.has(r) && r != c.paths.active_spec() implies !c.is_home(r) by {
             assert(m.paths.has(r));
             assert(o.paths.has(r));
@@ -2371,6 +2385,7 @@ impl Connection {
         requires
             old(self).wf(),
             old(self).paths.has(q),
+            old(self).paths.may_ask(q),
         ensures
             Connection::n9_from(*old(self), *final(self), rand@),
             final(self).amp_grew(*old(self)),
@@ -2790,6 +2805,7 @@ impl Connection {
         let path = self.paths.active();
         // §9, §9.3: not if validation is already underway (preflight M9).
         let fresh = matches!(self.paths.state(path), PathState::Unvalidated);
+        proof { self.paths.lemma_two_paths(path, before); }
         self.ask_if(fresh, path, now, rand);
         let ghost s1 = *self;
         proof {
@@ -2803,6 +2819,10 @@ impl Connection {
             assert(pto == s0.pto_spec());
         }
         let waits = self.paths.challenge_waits(before, self.now, pto);
+        proof {
+            assert(s1.paths.has(path));
+            self.paths.lemma_two_paths(path, before);
+        }
         self.ask_if(!waits, before, now, rand);
         proof {
             assert(self.paths.wf()) by { reveal(parts::wf_parts); }
@@ -2888,6 +2908,7 @@ impl Connection {
             old(self).wf(),
             old(self).paths.has(q),
             old(self).chal_used <= 3,
+            go ==> old(self).paths.may_ask(q),
         ensures
             Connection::asks(*old(self), *final(self), now, rand@),
             final(self).wf(),

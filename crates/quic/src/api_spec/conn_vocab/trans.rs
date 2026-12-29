@@ -10,6 +10,16 @@ use super::*;
 
 verus! {
 
+/// `crypto_kept_base` composes, as `crypto_kept` does.
+pub proof fn lemma_crypto_kept_base_trans(c: SpecConn, b: SpecConn, a: SpecConn)
+    requires
+        c.v_crypto_kept_base(b),
+        b.v_crypto_kept_base(a),
+    ensures
+        c.v_crypto_kept_base(a),
+{
+}
+
 /// `crypto_kept` composes: two steps that each keep the CRYPTO state keep it across both.
 pub proof fn lemma_crypto_kept_trans(c: SpecConn, b: SpecConn, a: SpecConn)
     requires
