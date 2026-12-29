@@ -1521,6 +1521,7 @@ proof fn lemma_sat_budget()
 /// `verus_keep_ghost`. Every call in it is total and terminating, so its ensures is reached. It holds no `[T; 0]`
 /// local (scripts/ct-zarr.py).
 #[cfg(verus_keep_ghost)]
+#[verifier::spinoff_prover]
 pub fn sat_ConnApi_open(Tracked(bud): Tracked<&mut byteq::budget::Budget>) -> (r: Ghost<SatOpen>)
     requires
         old(bud).n() >= crate::ack_track::c_rp_add(),
