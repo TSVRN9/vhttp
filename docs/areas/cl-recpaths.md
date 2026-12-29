@@ -65,3 +65,10 @@ overflowed (row mm-past-full).
 
 - Fixed on the way (handed over on phase-cl-recpaths): an ACK after a NEW_CONNECTION_ID that moved the connection took the new path's threshold
   (docs/rca/2026-12-28-ack-after-a-move-took-the-new-paths-threshold.md).
+
+## The give-up time of a challenge (2026-12-29)
+
+cl-recpaths' own fix (5238c6fbc) is reverted: cl-pathact's fixed deadline is merged instead (a34efbb58). Checked on the merged tree:
+quic and quictls whole (seed 0), 24 shell modules (seed 0), the modules resolved or about the deadline on seeds 0-4, cargo test of
+quic, quictls and shell, textgate, rfc-quantity. Not checked: shell whole (rust_verify was killed for memory, six tries).
+`shell::gone_lift::lemma_why_told` (cl-pathact's, unchanged by the merge) is 118% of the limit when its module runs alone.
