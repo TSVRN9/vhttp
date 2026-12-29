@@ -584,38 +584,6 @@ proof fn lemma_polled_framed(b: SpecConn, c: SpecConn, now: u64, d: SpecOutDatag
     assert(close_carries(b, d));
 }
 
-/// A `transmit` of a closing connection leaves it closing: it takes nothing in, and ends no period.
-#[verifier::spinoff_prover]
-pub proof fn lemma_transmit_stays_closing(old: SpecQuicServer, now: u64, new: SpecQuicServer, p: Option<PathId>, o: Seq<u8>)
-    requires
-        transmit_step(old, now, new, p, o),
-        old.h3s.conn.v_phase_spec() is Closing,
-    ensures
-        new.h3s.conn.v_phase_spec() is Closing,
-{
-    hide(conn_step_poll_transmit);
-    reveal(transmit_step);
-    let i = qs_updated(old, now, p is Some);
-    let m = choose|m: SpecQuicServer| #[trigger] qs_aead_close(i, m, now) && qs_tx_kp(m, now, new, p, o);
-    reveal(qs_tx_kp);
-    let dg = choose|dg: Option<SpecOutDatagram>| #[trigger] h3s_step_transmit(m.h3s, new.h3s, now, dg)
-        && (p is Some <==> dg is Some) && (dg matches Some(x) ==> p == Some(x.path));
-    reveal(h3s_step_transmit);
-    assert(i.h3s.conn == old.h3s.conn);
-    assert(m == i);
-    lemma_polled_stays(m.h3s.conn, new.h3s.conn, now, dg);
-}
-
-#[verifier::spinoff_prover]
-proof fn lemma_polled_stays(b: SpecConn, c: SpecConn, now: u64, dg: Option<SpecOutDatagram>)
-    requires
-        conn_step_poll_transmit(b, c, now, dg),
-        b.v_phase_spec() is Closing,
-    ensures
-        c.v_phase_spec() is Closing,
-{
-}
-
 /// The `transmit` that sends the first close of a closing period, one the server need not make, leaves the period's end three PTOs after
 /// the call at least, and the close counted as sent (`lifecycle::sent_restarted`; RFC 9000 §10.2, "at least").
 #[verifier::spinoff_prover]
