@@ -158,21 +158,33 @@ before it and by recovery after it.
 
 `paths_unit::lemma_dg_views` is the induction over a datagram's log entries (`home_log::lemma_unit_level`'s form) over the weave:
 `view_all` and `ledger` from the history's step where the entries begin to the history's end, every packet of the datagram included.
-It takes `Dg::runs` (history, table, log; no step starts a path; the 1-RTT keys are kept), `Dg::begun` (`view_all`, `ledger`, the time,
-TLS and the packets where the entries begin) and `Dg::all_held`: of each packet entered `pkt_held`, at the acts before **that packet**
-(not before the datagram): a path `w` of the table is where the acts have the connection and `ld_on(d, e, w)`; `frames_told`; and an
-Initial or Handshake packet's space is still in use after it. **`ld_on` is assumed, not discharged**: quic proves it in `conn`
-(`rx_rec`, `rec_ack`) and `ld_frames` / quictls `log_ran` drop it, so no fact about `shell` can yet give it. `tp_is`, `tab_home`,
-`apart_all` and the time are derived inside from `runs` and `begun`.
+It takes `Dg::runs` (history, table, log; no step starts a path; the 1-RTT keys are kept; every loss pass of the entries' steps is
+by the threshold of path `g.w`, `ld_on(c, r, w)`), `Dg::begun` (`view_all`, `ledger`, the time, TLS and the packets where the
+entries begin) and `Dg::all_held`: of each packet entered `pkt_held`, at the acts before **that packet** (not before the datagram):
+`m[w]` is where the acts have the connection (the road hypothesis); `frames_told`; and an Initial or Handshake packet's space is
+still in use after it. `tp_is`, `tab_home`, `apart_all` and the time are derived inside from `runs` and `begun`.
 
-Not done: `lemma_dg_views` has no caller, so `heard_kept` is still a premise. Missing: `begun` and `runs` of a server run (the steps a
-unit takes before its log entries, which `view_all` is not yet carried over; `lemma_all_idle` is the piece), the said acts and
-`Act::Path` after the entries, and `paths_run` calling it; `Pump`'s `Persist` and `Dropped` (the pump of a kept datagram); a datagram
-that brings a new path (`paths_walk::no_path`); `settled`, `all_verdicts`, `waits` and `nears` over several paths.
+`ld_on` is no longer assumed. `quic::api_spec::ld_heard::theorem_heard_on_rfc9002_6_1_2` (and `ld_path::lemma_on_datagram_path`):
+a datagram's loss passes are all by the path the connection was on as it arrived. `quictls::qsg::rans::lemma_read_receive`: so of
+the whole of a `receive` on a connection that has its 1-RTT keys, `w` being the slot of its active path before the call. **Not of
+the `receive` that completes the handshake**: its refeed reads the path active after the first pass, and that this is the same one
+is not proved (a `Moved` event needs a 1-RTT packet or a NEW_CONNECTION_ID frame, and `rx_rec_ev_ok` alone excludes neither of an
+Initial or Handshake packet). Neither is of the pump of a kept datagram.
+
+Not done: `lemma_dg_views` has no caller, so `heard_kept` is still a premise. Next:
+- `runs` and `begun` of a server run's `receive`. `receive` takes no step of recovery before its entries (`rans::ran` is
+  `log_ran(a.ld, b.ld)`), so `c` is the history before the unit and `first()` the life's acts: `begun` is `view_all` and `ledger`
+  **at the view before**. Nothing proves `view_all` of a view: the run's induction (`paths_run`) carries the round trips only. It
+  has to carry `view_all` (the largest acknowledged and the undecided records of each space too) over every unit, the quiet ones
+  included, whose timer's loss passes decide packets (`lemma_all_idle` is for steps of no frame only; `paths_calm` keeps the round
+  trips alone).
+- the said acts and `Act::Path` after the entries, and `paths_run` calling it.
+- `Pump`'s `Persist` and `Dropped` (the pump of a kept datagram); a datagram that brings a new path (`paths_walk::no_path`);
+  `settled`, `all_verdicts`, `waits` and `nears` over several paths.
 
 ## The run (paths_run)
 
-`paths_run::lemma_paths_views`: at every view of every run, of every open slot with a life, the round trip of each path of the table is the
+`paths_run::lemma_paths_views`: at every view of every run (the one after the last unit too), of every open slot with a life, the round trip of each path of the table is the
 acts' (`rtt_view`), each path's bytes in flight are theirs and an address with no path is unmet (`flight_view`), and each window is theirs
 (`paths_fits_run::told_view`). Premises:
 - `heard_kept`: a unit in which a slot that was there takes up a datagram (one delivered to it, or its pump of the one it keeps) keeps
