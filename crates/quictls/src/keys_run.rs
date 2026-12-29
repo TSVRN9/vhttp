@@ -668,10 +668,6 @@ pub proof fn lemma_key_step(old: SpecQuicServer, new: SpecQuicServer)
         crate::cids::lemma_issues_retire(old, new);
         lemma_kept_carried(old, new);
     }
-    if crate::api::qs_count_step(old, new) {
-        crate::cids::lemma_issues_count(old, new);
-        lemma_kept_carried(old, new);
-    }
     assert forall|ev: Seq<AppEvent>| #[trigger] qs_goaway_step(old, new, ev) implies key_carried(old, new) by {
         lemma_goaway_carried(old, new, ev);
     }

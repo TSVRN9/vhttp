@@ -732,10 +732,6 @@ pub proof fn lemma_rest_step(old: SpecQuicServer, new: SpecQuicServer)
         crate::cids::lemma_issues_retire(old, new);
         lemma_drew_rest(old, new, none);
     }
-    if crate::api::qs_count_step(old, new) {
-        crate::cids::lemma_issues_count(old, new);
-        lemma_drew_rest(old, new, none);
-    }
     assert forall|ev: Seq<AppEvent>| #[trigger] qs_goaway_step(old, new, ev) implies rest_carried(old, new) by {
         crate::cids::lemma_issues_goaway(old, new, ev);
         lemma_drew_rest(old, new, none);

@@ -50,9 +50,3 @@ connection need not keep). Neither is stated of the receive path today. Merge ph
 ensures (conflicts in `conn_vocab/sat.rs`, `conn/tx_went.rs`, `carryovers.tsv`).
 
 The rest of `mm-quits-settled` (`Opened` with only closes behind it) is being done on phase-cl-quits.
-
-## Handover of 2026-12-28 (checked at 401608ff7)
-
-`frame_left` and `packet_left` are gone, with lostq's drain ahead of each transmit merged. `quick.sh` passes on the changed shell modules and their users
-and on the modules the merges of cl-quits and cl-lostq brought in, but `shell/ran_out` (from cl-quits, unchanged here): Verus crashes there on a `hide`
-that reaches nothing and one proof is over the rlimit. phase-cl-quits deletes that file at 6363c79c6.

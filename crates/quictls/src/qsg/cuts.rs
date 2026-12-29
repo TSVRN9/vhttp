@@ -605,37 +605,6 @@ proof fn lemma_ended_app(old: SpecQuicServer, new: SpecQuicServer, t: u64)
     }
 }
 
-/// A datagram's call that ended the connection: its history went on from the connection's own by the log's new entries, the last packet's
-/// perhaps not to the end, with no step between.
-pub proof fn lemma_receive_cut(old: SpecQuicServer, d: Seq<u8>, path: PathId, now: u64, r: SpecRand, new: SpecQuicServer, ev: Seq<AppEvent>)
-    requires
-        receive_step(old, d, path, now, r, new, ev),
-        old.h3s.conn.v_phase_spec() is Open,
-        !(new.h3s.conn.v_phase_spec() is Open),
-    ensures
-        log_ext(old.log, new.log),
-        log_cut(old.h3s.conn.ld, new.h3s.conn.ld, new.log, old.log.len(), clamped(now, old.h3s.conn.now)),
-        quic::conn::conn_ld_ok(new.h3s.conn),
-{
-    lemma_cut_receive(old, d, path, now, r, new, ev);
-    reveal(cut);
-    assert(crate::shut::call_at(old, new, now));
-    super::unheard::lemma_call_led(old, new, now);
-}
-
-/// A call that ends a connection leaves it a history of loss recovery that RFC 9002 allows.
-pub proof fn lemma_call_ld_ok(old: SpecQuicServer, new: SpecQuicServer, t: u64)
-    requires
-        crate::shut::call_at(old, new, t),
-        old.h3s.conn.v_phase_spec() is Open,
-        !(new.h3s.conn.v_phase_spec() is Open),
-    ensures
-        quic::conn::conn_ld_ok(old.h3s.conn),
-        quic::conn::conn_ld_ok(new.h3s.conn),
-{
-    super::unheard::lemma_call_led(old, new, t);
-}
-
 /// Every call that ends a connection.
 pub proof fn lemma_ended_by(old: SpecQuicServer, new: SpecQuicServer, t: u64)
     requires

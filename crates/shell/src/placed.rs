@@ -292,13 +292,6 @@ proof fn lemma_fits_one(old: SpecServer, u: Unit, new: SpecServer, c: ConnId, a:
             assert(xs.take(n) =~= xs);
             lemma_steps_rec(r, addrs, stop(r, true, o, xs, n), r.steps.len() as int);
             lemma_fits_join(a + xs, weave(r, addrs, true, o, b, xs, n), run_acts(r, addrs, stop(r, true, o, xs, n), r.steps.len() as int));
-        } else if u is Datagram && crate::woven::ending_unit(old, new, c) && crate::woven::cut_there(old, u->Datagram_now, new, c) {
-            let o = if old.slots.contains_key(c) { old.slots[c].q.h3s.conn.ld.steps.len() as int } else { 0 };
-            let (r, addrs, n) = (crate::woven::cut_ld(old, u->Datagram_now, new, c), new.slots[c].addrs, xs.len() as int);
-            lemma_fits_weave(r, addrs, false, o, a, b, xs, n);
-            assert(xs.take(n) =~= xs);
-            lemma_steps_rec(r, addrs, stop(r, false, o, xs, n), r.steps.len() as int);
-            lemma_fits_join(a + xs, weave(r, addrs, false, o, b, xs, n), run_acts(r, addrs, stop(r, false, o, xs, n), r.steps.len() as int));
         } else {
             lemma_fits_all(a, b, xs);
         }

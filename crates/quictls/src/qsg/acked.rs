@@ -86,7 +86,7 @@ pub open spec fn acks_told(q: SpecQuicServer) -> bool {
 }
 
 /// The entries of `b` from the `i`th on.
-pub proof fn lemma_log_acks(o: LdRun, n: LdRun, b: Seq<TlsCall>, i: nat, now: u64)
+proof fn lemma_log_acks(o: LdRun, n: LdRun, b: Seq<TlsCall>, i: nat, now: u64)
     requires
         i <= b.len(),
         acked_by(o, acks_got(b.take(i as int))),
