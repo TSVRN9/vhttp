@@ -70,8 +70,7 @@ pub open spec fn dg_held(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<Sp
             && carried(h, cfg, ls, run, units, i, c) ==> answers_kept(h, run, units, i, c) && roads_kept(#[trigger] dg_of(cfg, ls, run, units, h, i, c))
 }
 
-/// A unit that hears a datagram otherwise (a pump of the one kept, a datagram on a new path, one that completes the handshake) keeps
-/// `carried`.
+/// A unit that hears a datagram otherwise (a pump of the one kept, a datagram on a new path) keeps `carried`.
 #[verifier::opaque]
 pub open spec fn open_carried(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<SpecServer>, units: Seq<Unit>) -> bool {
     forall|i: int, c: ConnId|
