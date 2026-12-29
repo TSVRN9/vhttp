@@ -873,4 +873,63 @@ pub proof fn lemma_paths_kept(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>,
     }
 }
 
+// =====================================================================================================================
+// The first path
+// =====================================================================================================================
+
+/// Until the handshake is complete, and on a server confirmed (RFC 9001 §4.1.2), the path a server is on is the one its first datagram
+/// made, wherever the client's later ones came from (RFC 9000 §9): so of a connection whose close a clock read finds held back, it is
+/// the address of the life's first datagram that may not be sent more.
+#[verifier::spinoff_prover]
+pub proof fn lemma_first_active(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, k: int, c: ConnId)
+    requires
+        server_ok_run(h, cfg, run, units),
+        run_ok(h, cfg, run, units),
+        0 <= k < units.len(),
+        units[k] is Observe && units[k]->e is Clock,
+        run[k].slots.contains_key(c),
+        led_of(run, units, k).0.who.contains_key(c),
+        !run[k].slots[c].q.h3s.conn.live.complete,
+    ensures
+        ({
+            let s = run[k].slots[c];
+            let w = led_of(run, units, k).0;
+            &&& s.q.h3s.conn.paths.paths.active_spec() == 0
+            &&& s.addrs.contains_key(0) && s.addrs.dom() =~= set![0 as PathId]
+            &&& s.addrs[0] == ev_peer(h[born(w.ls[w.who[c]])])
+        }),
+{
+    hide(server_ok_run);
+    let s = run[k].slots[c];
+    let v = s.q.h3s.conn;
+    assert(unit_ok(run[k], units[k], run[k + 1]));
+    assert(quic::api::conn::conn_inv(v)) by {
+        reveal(crate::settled::clocked_ok);
+        reveal(crate::dropped::slots_sound);
+        reveal(crate::dropped::slot_sound);
+    }
+    crate::birthplace::lemma_homes(h, cfg, run, units, k);
+    assert(s.addrs.contains_key(0) && s.addrs[0] == ev_peer(h[born(led_of(run, units, k).0.ls[led_of(run, units, k).0.who[c]])])) by {
+        reveal(crate::birthplace::homes);
+    }
+    assert(crate::slot_paths::slot_on_paths(s)) by {
+        crate::slot_paths::lemma_slots_on_paths(h, cfg, run, units, k);
+        reveal(crate::slot_paths::slots_on_paths);
+    }
+    assert(quic::api_spec::held::one_path(v)) by {
+        reveal(quic::api::conn::conn_inv);
+    }
+    reveal(quic::api_spec::held::one_path);
+    quic::api_spec::conn_paths::lemma_conn_paths(v);
+    let ps = v.paths.paths;
+    ps.lemma_wf();
+    assert(s.addrs.dom().contains(0));
+    assert(ps.has(0));
+    assert(ps.has(ps.active_spec()));
+    assert forall|p: PathId| #[trigger] s.addrs.dom().contains(p) implies p == 0 by {
+        assert(ps.has(p));
+    }
+    assert(s.addrs.dom() =~= set![0 as PathId]);
+}
+
 } // verus!
