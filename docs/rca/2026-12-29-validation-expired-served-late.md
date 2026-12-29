@@ -20,24 +20,24 @@
   leave alone; in `Server::part`, on the pool that call draws and used to drop. A part without four new IDs puts the work off: a turn
   takes nothing (the datagram stays held, the backlog as it is), `part` sends nothing (what it queued goes out later).
 - **Fix, so far** (WIP, runtime only): datagram, backlog step and `Server::part` (tests `a_validation_over_is_acted_on_before_*`,
-  each failing without its call). No proof of a caller: `second_half` and `part_work` do not verify. No test draws the put-off.
-- **To prove**:
-  - Done: the part of the draw for the new unit (`drew_at` part 3, ordered by `part_ord` between the first timer and the work).
-  - The put-off widens no excuse if proved as follows: when the first half served a timer, `spare_part` (`fresh_pool` over all
-    ranges, `cids_drawn(.., 4)`) gives the third part fresh, so only a turn whose first half was starved (`late`) can be put off, and
-    `waits::bad_draw` already has it. `turn_tied` must then let `src is Timer` stand for `late` as well as `pools_clash`.
-  - `work_tied`, `unit_tied`, `timer_kept`, `half_two` are stated from the view after the first half and must admit the one unit
-    before the work's; `cids_after(.., first pool)` already covers the IDs it issues. `serve_again`'s "known fresh if it is the
-    slot served first" shortcut is over `vt.route`, so `work_rest` must be given the view after the new unit, with `spare_part`
-    allowing third-part IDs.
-  - `x_half_max` needs `x_aim`, `x_spare`, `x_timer` more; `lemma_two_fit` (the bound `X_TURN`) and `lemma_turn_asked`
-    (`m_vn`, `m_timer`) one more unit.
-  - `flushed`: the timer unit queues output, so its slot must be transmitted to in the same turn. The server takes it as the slot
-    to transmit when the work touched none. That the work touches no other slot needs `on_datagram` to ensure that an
-    `Existing(c)` datagram's slot is `c`, and the timer unit to leave that route (it issues IDs and retires none a client uses);
-    neither is stated today.
-  - `second_half` is best split: the unit ahead, then the present body over the view after it (`vp`). Its statements then hold from
-    `vp`, and `timer_half`, `pump_less` and `half_two` are lifted over one `units_frame` step.
+  each failing without its call). `second_half` and `part_work` do not verify. No test draws the put-off.
+- **Proved since**:
+  - `Units::on_timer_of`: the slot keeps every route it had, when none of its CID updates waited (`routes::lemma_timer_route`,
+    `quictls::cids::lemma_routes_grew`: the client's first ID stays in use as it was, so `retire` now ensures `first_same`).
+  - `Units::on_datagram`: no connection but the one the route names is touched, and Version Negotiation touches none.
+  - `Units::aim`: its budget is `x_spare`, which a caller can meet (`x_aim` of a table the server cannot bound is gone).
+  - `server::serve_first` and `lemma_ahead_ran` (the unit in the turn's run, from `drew_at` part 3); `lemma_ahead_fresh`: after a
+    first half that served a slot, the third part is fresh, so only a turn whose first half served none is put off.
+- **To prove** (`second_half` and `part_work` still do not verify):
+  - Run the unit ahead only when `aimed != served`, and then skip `serve_again`, so that the second half runs at most one timer
+    unit: `m_turn` and `X_TURN` then need no third unit. The slot run ahead is handed to the transmit when the work touched none
+    and `Units::holds` it. `aim`'s `m_vn` (a Version Negotiation datagram) is not yet in `half_two`'s memory sum.
+  - `second_half` requires `x_half_max() + 2 * x_spare() + x_timer(n_max())` (the unit ahead on top of today's), which
+    `first_half`, `lemma_half_left` and `lemma_two_fit` must then give.
+  - `work_rest` runs from the view after the unit ahead (`vp`), with `spare_part` admitting third-part IDs; `timer_half`,
+    `pump_less` and `half_two` are lifted over that one `units_frame` step.
+  - `turn_tied` must let `src is Timer` stand for `late` as well as `pools_clash`.
+  - `part_work`: its draw has no first timer unit, so the run moves over part 0 first; `lemma_part_runs` takes the extra unit.
   - `rtts_step::dg_left` needs, beside this, the server's deadline no later than `master::waits_until` over a run.
 - **Catch**: the tests above. `dg_left`'s third part is the obligation for the whole class, and it is open.
 - **Statement**: `master::sent_allowed`, the clause on where a datagram goes.
