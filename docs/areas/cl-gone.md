@@ -79,11 +79,9 @@ connection, or the client's CONNECTION_CLOSE. No open connection has such a firs
 slot, and `lemma_newborn` gives the period there.
 
 Still excused:
-- a client whose max_ack_delay is not the default 25 ms (`closed_at_birth` asks it). The acts up to the first packet have no `Tls` act, so
-  `end_at` counts the default; the server keeps three of its own PTO, with the client's value. A client that names more is one the server waits
-  longer for: it needs `their_mad(tls(..)) >= 25_000` to carry over (`lemma_floor` bounds the PTO from the other side). A client that names less
-  is one whose period the server makes shorter than `end_at` says; before the handshake is confirmed the PTO has no max_ack_delay at all
-  (RFC 9002 §6.2.1), so that is a question for the statement, not a server bug.
+- a client whose max_ack_delay is under the default 25 ms (`closed_at_birth` asks 25 ms or more). The acts up to the first packet have no `Tls` act,
+  so `end_at` counts the default; the server keeps three of its own PTO, with the client's value, which is then shorter. Before the handshake is
+  confirmed the PTO has no max_ack_delay at all (RFC 9002 §6.2.1), so that is a question for the statement, not a server bug.
 - an end by a later packet of the first datagram, or by what HTTP/3 or a frame after TLS read made of it;
 - an ACK, a PATH_RESPONSE or a retiring NEW_CONNECTION_ID in the life (`mild_acts`), and the grounds `closed_by_packet` sets aside too.
 

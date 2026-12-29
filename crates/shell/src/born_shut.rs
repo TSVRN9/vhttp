@@ -1,6 +1,6 @@
 //! `master::gone_ok` of a connection closed by the first packet of its first datagram (RFC 9000 §10.2: an endpoint enters the closing or
 //! draining state at once, and keeps it for three PTOs). No slot stood before that datagram, so no other proof of the period covers it: the
-//! server keeps what it made then. The client's max_ack_delay is taken to be the default, which is what the acts until the first one say.
+//! server keeps what it made then. The acts until the first one say the default max_ack_delay; a client that names more is kept longer for.
 #![allow(unused_imports)]
 use vstd::prelude::*;
 
@@ -44,12 +44,12 @@ pub open spec fn closed_in_first(h: Seq<Ev>, cfg: SpecConfig, a: Seq<Act>) -> bo
     a.len() > 0 && (a[0] is Refused || act_ends(h, cfg, a, 0) || last_close(frames_in(h, a.take(1))) is Some)
 }
 
-/// ... and no other ground of a drop is there. The client's max_ack_delay is the default.
+/// ... and no other ground of a drop is there. The client's max_ack_delay is the default or longer.
 #[verifier::opaque]
 pub open spec fn closed_at_birth(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, at: int) -> bool {
     &&& closed_in_first(h, cfg, a)
     &&& mild_acts(a)
-    &&& their_mad(tls(h, cfg, l, a).1) == 25_000
+    &&& their_mad(tls(h, cfg, l, a).1) >= 25_000
     &&& !was_reset(a) && !asked_ever(h, a)
     &&& forall|k: PacketKind| #[trigger] count_of(pkts(h, a), k) < spent_count(k)
 }
@@ -539,7 +539,7 @@ proof fn lemma_born_grounds(h: Seq<Ev>, cfg: SpecConfig, t: Life, l: Life)
         t.tp == l.tp,
         closed_in_first(h, cfg, l.acts),
         mild_acts(l.acts.drop_last()),
-        their_mad(tls(h, cfg, l, l.acts.drop_last()).1) == 25_000,
+        their_mad(tls(h, cfg, l, l.acts.drop_last()).1) >= 25_000,
         l.acts.len() > 1,
 {
     let a = l.acts.drop_last();
@@ -603,7 +603,7 @@ proof fn lemma_born_unit(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, unit
             &&& 0 <= j < led_of(run, units, m + 1).0.ls.len()
             &&& stayed(h, led_of(run, units, units.len() as int).0, j, x)
             &&& strip(a) == strip(a0) && starts(a) && starts(a0)
-            &&& mild_acts(a) && their_mad(tls(h, cfg, l, a).1) == 25_000
+            &&& mild_acts(a) && their_mad(tls(h, cfg, l, a).1) >= 25_000
             &&& l.acts.len() > 1
         }),
 {
@@ -691,7 +691,7 @@ proof fn lemma_born_side(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, unit
         strip(a) == strip(a0),
         starts(a) && starts(a0),
         mild_acts(a),
-        their_mad(tls(h, cfg, ls[j], a).1) == 25_000,
+        their_mad(tls(h, cfg, ls[j], a).1) >= 25_000,
     ensures
         ({
             let q = run[m + 1].slots[c].q.h3s.conn;

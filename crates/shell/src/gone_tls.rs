@@ -389,13 +389,13 @@ proof fn lemma_goes_by(q: SpecQuicServer)
     }
 }
 
-/// ... so its max_ack_delay is no less than the one read, if that is at most the default.
+/// ... so its max_ack_delay is no less than the one read, or than the default where that is more: a connection the parameters never reached
+/// counts the default.
 proof fn lemma_mad(q: SpecQuicServer, ev: Seq<SpecTlsEvent>)
     requires
         goes_by(q, ev),
-        their_mad(ev) <= 25_000,
     ensures
-        q.h3s.conn.v_peer_mad_spec() >= their_mad(ev),
+        q.h3s.conn.v_peer_mad_spec() >= floor_mad(ev),
 {
     lemma_unfold_v_peer_mad_spec(q.h3s.conn);
 }
@@ -668,6 +668,15 @@ proof fn lemma_pumped_call(p: SpecQuicServer, now: u64, rnd: SpecRand, q: SpecQu
 // Its probe timeout
 // =====================================================================================================================
 
+/// The client's max_ack_delay, no more than the default: the floor of what the server's timer goes by.
+pub(crate) open spec fn floor_mad(ev: Seq<SpecTlsEvent>) -> u64 {
+    if their_mad(ev) <= 25_000 {
+        their_mad(ev)
+    } else {
+        25_000
+    }
+}
+
 /// The probe timeout the connection `b` of slot `n` has is no shorter than the initial round trip gives with the max_ack_delay of `ev`.
 proof fn lemma_floor(n: SpecSlot, ev: Seq<SpecTlsEvent>)
     requires
@@ -677,9 +686,8 @@ proof fn lemma_floor(n: SpecSlot, ev: Seq<SpecTlsEvent>)
         n.q.h3s.conn.ld.now_state().v.rtt[0].smoothed == rtt_init().smoothed,
         n.q.h3s.conn.ld.now_state().v.rtt[0].var == rtt_init().var,
         goes_by(n.q, ev),
-        their_mad(ev) <= 25_000,
     ensures
-        n.q.h3s.conn.v_pto_spec() >= rtt_base(rtt_init(), their_mad(ev), PacketKind::OneRtt),
+        n.q.h3s.conn.v_pto_spec() >= rtt_base(rtt_init(), floor_mad(ev), PacketKind::OneRtt),
 {
     lemma_pto_tail(n);
     lemma_mad(n.q, ev);
@@ -895,9 +903,8 @@ pub(crate) proof fn lemma_newborn(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServ
         led_of(run, units, m + 1).0.who.contains_key(c) && led_of(run, units, m + 1).0.who[c] == j,
         mild_acts(ls[j].acts),
         viewed_tls(h, cfg, run, units, ls, m + 1, c, j),
-        their_mad(tls(h, cfg, ls[j], whole_of(run, units, m + 1)[j]).1) <= 25_000,
     ensures
-        run[m + 1].slots[c].q.h3s.conn.v_pto_spec() >= rtt_base(rtt_init(), their_mad(tls(h, cfg, ls[j], whole_of(run, units, m + 1)[j]).1), PacketKind::OneRtt),
+        run[m + 1].slots[c].q.h3s.conn.v_pto_spec() >= rtt_base(rtt_init(), floor_mad(tls(h, cfg, ls[j], whole_of(run, units, m + 1)[j]).1), PacketKind::OneRtt),
         state_told(run[m + 1].hist, run[m + 1].last_now, since_to(run, units, m + 1, c, Some(end_of(run, m, c)), None), run[m + 1].slots[c].q.h3s.conn),
         run[m + 1].last_now == run[m].last_now,
         !(units[m] is Timer),
