@@ -182,6 +182,14 @@ proof fn lemma_pumped_app(old: SpecQuicServer, new: SpecQuicServer)
         assert(pumped(new.h3s));
     } else if qs_retire_step(old, new) {
         assert(pumped(new.h3s));
+    } else if crate::api::qs_count_step(old, new) {
+        quic::api_spec::conn_vocab::unfold::lemma_unfold_v_events_spec(a);
+        quic::api_spec::conn_vocab::unfold::lemma_unfold_v_events_spec(b);
+        assert(b.v_phase_spec() == a.v_phase_spec());
+        assert(b.v_live(PacketKind::OneRtt) == a.v_live(PacketKind::OneRtt));
+        assert(b.v_events_spec() == a.v_events_spec());
+        assert(b.streams.streams is Some ==> a.streams.streams is Some);
+        assert(pumped(new.h3s));
     } else if exists|ev: Seq<AppEvent>| #[trigger] qs_goaway_step(old, new, ev) {
         reveal(h3s_step_shutdown);
         quic::api_spec::conn_vocab::trans::lemma_keeps_later_live_drained(b, a);

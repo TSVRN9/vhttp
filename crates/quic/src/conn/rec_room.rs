@@ -69,6 +69,11 @@ pub open spec fn rs_freed(a: RecSpaces, b: RecSpaces) -> bool {
     &&& forall|s: u64| #[trigger] acked_ret(Some(b.view()), s) ==> acked_ret(Some(a.view()), s)
 }
 
+/// One record waits, no more: what an eviction leaves of an empty queue, and a pump step takes.
+pub open spec fn one_waiting(v: SpecRecovery) -> bool {
+    v.teardown == 0 && v.backlog.len() == 1 && v.backlog[0].records.len() == 1 && v.backlog[0].next == 0
+}
+
 /// One pump step on `rs`: a free round with its stores as they were, one record freed when the pump had work.
 pub open spec fn pump_round(a: RecSpaces, b: RecSpaces) -> bool {
     &&& crate::api_spec::ld_run::ld_quiet(a.ld(), b.ld())
@@ -76,6 +81,24 @@ pub open spec fn pump_round(a: RecSpaces, b: RecSpaces) -> bool {
     &&& forall|k: PacketKind| #[trigger] b.store(k) == a.store(k)
     &&& rec_has_backlog(a.view()) ==> b.view().records_total + 1 == a.view().records_total
     &&& !rec_has_backlog(a.view()) ==> b.view() == a.view()
+}
+
+/// A pump step takes the one record waiting, and leaves nothing.
+#[verifier::spinoff_prover]
+proof fn lemma_pump_empties(a: RecSpaces, b: RecSpaces, mad: u64)
+    requires
+        a.wf(),
+        b.wf(),
+        one_waiting(a.view()),
+        crate::api_spec::ld_heard::did_one(a.ld(), b.ld(), crate::api_spec::ld_run::LdAct::Pump { mad, now: a.ld().now_state().clock }),
+    ensures
+        !rec_has_backlog(b.view()),
+{
+    a.lemma_wf();
+    b.lemma_wf();
+    let act = crate::api_spec::ld_run::LdAct::Pump { mad, now: a.ld().now_state().clock };
+    crate::api_spec::ld_run::lemma_ld_last(a.ld(), act, b.ld().steps.last().to);
+    assert(b.ld().now_state() == b.ld().steps.last().to);
 }
 
 pub proof fn lemma_freed_trans(a: RecSpaces, b: RecSpaces, c: RecSpaces)
@@ -390,6 +413,7 @@ impl Connection {
             rs_freed(old(self).rs, final(self).rs),
             final(self).rs.view().records_total == old(self).rs.view().records_total,
             rec_has_backlog(final(self).rs.view()),
+            one_waiting(final(self).rs.view()),
             forall|k: PacketKind| #[trigger] final(self).rs.pieces(k) == old(self).rs.pieces(k),
             Connection::pns_kept(*final(self), *old(self)),
             old(bud).n() - final(bud).n() <= c_evict(),
@@ -446,6 +470,7 @@ impl Connection {
             final(self).rx_measure() <= old(self).rx_measure(),
             rs_freed(old(self).rs, final(self).rs),
             final(self).rs.view().records_total + 1 == old(self).rs.view().records_total,
+            !rec_has_backlog(old(self).rs.view()) ==> !rec_has_backlog(final(self).rs.view()),
             old(bud).n() - final(bud).n() <= c_free_one(),
     {
         proof {
@@ -482,6 +507,9 @@ impl Connection {
             assert(crate::api_spec::ld_run::ld_room(c1.rs.ld(), self.rs.ld(), c1.peer_mad_spec()));
             assert(crate::api_spec::ld_run::ld_room(c0.rs.ld(), c1.rs.ld(), c1.peer_mad_spec()));
             assert(c1.rs.wf()) by { reveal(parts::wf_pn); }
+            if !backlog {
+                lemma_pump_empties(c1.rs, self.rs, c1.peer_mad_spec());
+            }
             assert(c0.peer_cids.wf()) by { reveal(parts::wf_parts); reveal(parts::wf_cidq); }
             lemma_free_held(c0, c1, *self, act);
             Connection::lemma_quiet_trans(c0, c1, *self);
@@ -507,6 +535,7 @@ impl Connection {
             rs_freed(old(self).rs, final(self).rs),
             old(self).room_short() ==> final(self).rs.view().records_total + 1 == old(self).rs.view().records_total,
             !old(self).room_short() ==> *final(self) == *old(self),
+            !rec_has_backlog(old(self).rs.view()) ==> !rec_has_backlog(final(self).rs.view()),
             old(bud).n() - final(bud).n() <= c_free_one(),
     {
         proof {
@@ -548,6 +577,7 @@ impl Connection {
             !final(self).room_short(),
             // a round frees a record, so a table still full was left alone
             final(self).rs.view().records_total >= MAX_RECORDS ==> *final(self) == *old(self),
+            !rec_has_backlog(old(self).rs.view()) ==> !rec_has_backlog(final(self).rs.view()),
             old(bud).n() - final(bud).n() <= c_free(),
     {
         proof {
@@ -842,6 +872,8 @@ fn rs_relose(rs: &mut RecSpaces, q: PathId, Tracked(bud): Tracked<&mut Budget>)
         forall|mad: u64| #[trigger] crate::api_spec::ld_run::ld_room(old(rs).ld(), final(rs).ld(), mad),
         final(rs).view().records_total == old(rs).view().records_total,
         rec_has_backlog(final(rs).view()) == rec_has_backlog(old(rs).view()),
+        final(rs).view().backlog == old(rs).view().backlog,
+        final(rs).view().teardown == old(rs).view().teardown,
         forall|k: PacketKind| #[trigger] final(rs).pieces(k) == old(rs).pieces(k),
         forall|k: PacketKind| #[trigger] final(rs).store(k) == old(rs).store(k),
         super::sizes::rs_sub(*old(rs), *final(rs)),
@@ -912,6 +944,7 @@ fn rs_evict(rs: &mut RecSpaces, Tracked(bud): Tracked<&mut Budget>)
         crate::api_spec::ld_run::ld_unloaded(old(rs).ld(), final(rs).ld()),
         final(rs).view().records_total == old(rs).view().records_total,
         rec_has_backlog(final(rs).view()),
+        one_waiting(final(rs).view()),
         forall|k: PacketKind| #[trigger] final(rs).pieces(k) == old(rs).pieces(k),
         forall|k: PacketKind| #[trigger] final(rs).store(k).next_pn_spec() == old(rs).store(k).next_pn_spec(),
         super::sizes::rs_sub(*old(rs), *final(rs)),

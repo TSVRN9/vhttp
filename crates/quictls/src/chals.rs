@@ -32,6 +32,22 @@ use quic::route::CidUpdate;
 use quic::tp::TransportParams;
 #[allow(unused_imports)]
 use tls::flight::Level;
+#[cfg(verus_keep_ghost)]
+use quic::api_spec::passes::{lemma_passes_keep, open_next_kp, pass_at, passes, PassCx};
+#[cfg(verus_keep_ghost)]
+use quic::api_spec::pipe_step::pass_cx;
+#[cfg(verus_keep_ghost)]
+use quic::api_spec::pipe_step::accept_cx;
+#[cfg(verus_keep_ghost)]
+use quic::api_spec::p4d_pipe::accept_failed;
+#[cfg(verus_keep_ghost)]
+use quic::api_spec::conn_step::conn_step_pass;
+#[cfg(verus_keep_ghost)]
+use quic::conn::lemma_chals_trans;
+#[cfg(verus_keep_ghost)]
+use quic::api_spec::p4d::SpecKeyPhase;
+#[cfg(verus_keep_ghost)]
+use crate::cids::{accept_rx, lemma_accept_by};
 
 verus! {
 
@@ -71,6 +87,25 @@ proof fn lemma_same_trans(a: Paths, b: Paths, c: Paths)
     }
 }
 
+/// The passes over the packets behind the first in error take the slices behind the first pass's.
+proof fn lemma_passes_chals(o: Paths, w: PassCx, m: SpecConn, off: nat, kp: Option<SpecKeyPhase>, f: nat, n: SpecConn, kp1: Option<SpecKeyPhase>, f1: nat)
+    requires
+        passes(w, m, off, kp, f, n, kp1, f1),
+        chals_from(o, m.paths.paths, w.rand, 0, m.paths.chal_used as int),
+        m.paths.chal_used <= 4,
+    ensures
+        chals_from(o, n.paths.paths, w.rand, 0, n.paths.chal_used as int),
+        n.paths.chal_used <= 4,
+{
+    let inv = |x: SpecConn| chals_from(o, x.paths.paths, w.rand, 0, x.paths.chal_used as int) && x.paths.chal_used <= 4;
+    assert forall|a: SpecConn, z: nat, k: Option<SpecKeyPhase>, g: nat, b: SpecConn| inv(a) && #[trigger] pass_at(w, a, z, k, g, b) implies inv(b) by {
+        let r = open_next_kp(w, z, k, g);
+        assert(conn_step_pass(a, b, w.path, w.d.len() as usize, r.0, r.1, w.now, w.rand, false));
+        lemma_chals_trans(o, a.paths.paths, b.paths.paths, w.rand, 0, a.paths.chal_used as int, b.paths.chal_used as int);
+    }
+    lemma_passes_keep(w, m, off, kp, f, n, kp1, f1, inv);
+}
+
 /// The pipeline's pass over a datagram.
 proof fn lemma_receive_pass(old: SpecQuicServer, d: Seq<u8>, path: PathId, now: u64, rand: Seq<u8>, s1: SpecQuicServer)
     requires
@@ -79,8 +114,11 @@ proof fn lemma_receive_pass(old: SpecQuicServer, d: Seq<u8>, path: PathId, now: 
         chals_from(paths_of(old), paths_of(s1), rand, 0, 4),
 {
     reveal(h3s_step_receive_kp);
-    let c1 = choose|c1: SpecConn| #[trigger] pipe_mid(old.h3s.conn, rx_of_kp(old.h3s.conn, old.keys, old.kp, old.failed_lh, qs_nn(old), d, now).0,
-        d, path, now, rand, c1, s1.h3s.conn);
+    let c0 = old.h3s.conn;
+    let x = rx_of_kp(c0, old.keys, old.kp, old.failed_lh, qs_nn(old), d, now);
+    let w = pass_cx(c0, old.keys, qs_nn(old), d, path, now, rand);
+    let (m, c1) = choose|m: SpecConn, c1: SpecConn| #[trigger] pipe_mid(w, c0, x.0, x.1, x.2, m, c1, s1.h3s.conn, s1.kp, s1.failed_lh);
+    lemma_passes_chals(paths_of(old), w, m, x.0.end, x.1, x.2, c1, s1.kp, s1.failed_lh);
     lemma_chals_ext(paths_of(old), c1.paths.paths, paths_of(old), paths_of(s1), rand, c1.paths.chal_used as int, 4);
 }
 
@@ -169,12 +207,15 @@ pub proof fn lemma_started_accept(d: Seq<u8>, path: PathId, now: u64, r: SpecRan
     let (k, c, s1, s2) = choose|k: Seq<Option<quic::aead::SpecKeyPair>>, c: SpecConn, s1: SpecQuicServer, s2: SpecQuicServer|
         #[trigger] accept_mid_kp(d, path, now, r, tp, q, ev, k, c, s1, s2);
     reveal(accept_mid_kp);
+    let x = lemma_accept_by(d, path, now, r.conn, tp, k, c);
+    let c0 = x.c0;
     reveal(accept_datagram_step);
-    let c0 = choose|c0: SpecConn| #[trigger] quic::api_spec::pipe_step::accept_mid(d, path, now, r.conn, tp, k, c0, c);
     assert(v_fed_kept(s2.h3s.conn, s1.h3s.conn));
     crate::qsg::paths::lemma_settle_paths(s2, q, Seq::empty(), ev);
     lemma_same_trans(paths_of(s1), paths_of(s2), paths_of(q));
     let a = c0.paths.paths;
+    let w = accept_cx(d, path, now, r.conn, k, x.nn);
+    lemma_passes_chals(a, w, x.m, accept_rx(d, k).end, None, accept_failed(d, k), c, x.kp, x.f);
     lemma_chals_ext(a, c.paths.paths, a, paths_of(q), r.conn, c.paths.chal_used as int, 4);
 }
 

@@ -13,6 +13,7 @@ use crate::dropped::{slot_sound, slots_sound};
 use crate::exact::*;
 use crate::excused_run::*;
 use crate::gens::*;
+use crate::later::{opens_after_clock, opens_here_alone};
 use crate::heard::*;
 use crate::heard_step::*;
 use crate::key_early::{all_rx_came, came_in, early_told, opened_rx};
@@ -110,7 +111,7 @@ pub open spec fn each_answered(h: Seq<Ev>, cfg: SpecConfig, l: Life, y: Life, at
 #[verifier::opaque]
 pub open spec fn heard_out(h: Seq<Ev>, cfg: SpecConfig, l: Life, y: Life, at: int) -> bool {
     until_tick(l, tick_of(h, at)) is Some && (dcid_of(ev_data(h[at])) matches Some(x) && names(h, cfg, l, at, x)) ==> exists|m: int, e: int| #[trigger]
-        brought(h, l, at, m, e) && (over_moved(h, cfg, l, y, m, at) || !takes_from(h, l.acts.take(m), ev_peer(h[at])) || each_answered(h, cfg, l, y, at, m, e))
+        brought(h, l, at, m, e) && opens_after_clock(l, at, e) && opens_here_alone(h, l, at, m, e) && (over_moved(h, cfg, l, y, m, at) || !takes_from(h, l.acts.take(m), ev_peer(h[at])) || each_answered(h, cfg, l, y, at, m, e))
 }
 
 /// Every datagram of the history, by every life there.
@@ -658,6 +659,28 @@ proof fn lemma_no_sent(old: SpecServer, new: SpecServer, w: World, w2: World, j:
     }
 }
 
+/// What the life of slot `c` opens after the datagram's unit, it opens after a later clock read (`later.rs`).
+#[verifier::spinoff_prover]
+proof fn lemma_after_given(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ls: Seq<Life>, k: int, c: ConnId, j: int, at: int)
+    requires
+        server_ok_run(h, cfg, run, units),
+        lives_are(run, units, ls),
+        forall|j: int| 0 <= j < ls.len() ==> crate::heard::acts_heard(h, cfg, #[trigger] ls[j]),
+        crate::fair::one_opener_a_turn(units),
+        0 <= k < units.len(),
+        units[k] is Datagram,
+        at == run[k].hist.len(),
+        run[k + 1].hist.len() == at + 1,
+        led_of(run, units, k).0.who.contains_key(c) && led_of(run, units, k).0.who[c] == j,
+    ensures
+        opens_after_clock(ls[j], at, led_of(run, units, k + 1).0.ls[j].acts.len() as int),
+        opens_here_alone(h, ls[j], at, led_of(run, units, k).0.ls[j].acts.len() as int, led_of(run, units, k + 1).0.ls[j].acts.len() as int),
+{
+    hide(server_ok_run);
+    lemma_run_views(h, cfg, run, units, ls, k, j);
+    crate::later::lemma_opens_later(h, cfg, run, units, ls, k, j, at);
+}
+
 /// The datagram that unit `k` gave slot `c`.
 #[verifier::spinoff_prover]
 proof fn lemma_given_out(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ls: Seq<Life>, k: int, c: ConnId, j: int, at: int)
@@ -681,7 +704,10 @@ proof fn lemma_given_out(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, unit
         0 <= j < ls.len(),
         ticks_ok(h, ls[j]),
         until_tick(ls[j], tick_of(h, at)) is Some,
+        crate::fair::one_opener_a_turn(units),
     ensures
+        opens_after_clock(ls[j], at, led_of(run, units, k + 1).0.ls[j].acts.len() as int),
+        opens_here_alone(h, ls[j], at, led_of(run, units, k).0.ls[j].acts.len() as int, led_of(run, units, k + 1).0.ls[j].acts.len() as int),
         ({
             let (m, e) = (led_of(run, units, k).0.ls[j].acts.len() as int, led_of(run, units, k + 1).0.ls[j].acts.len() as int);
             brought(h, ls[j], at, m, e) && (over_moved(h, cfg, ls[j], whole(run, units, ls)[j], m, at) || !takes_from(h, ls[j].acts.take(m), ev_peer(h[at])) || each_answered(h, cfg, ls[j], whole(run, units, ls)[j], at, m, e))
@@ -693,6 +719,10 @@ proof fn lemma_given_out(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, unit
     let (d, from) = (units[k]->Datagram_d, units[k]->Datagram_from);
     lemma_led_here(h, cfg, run, units, ls, k, c, j, at);
     lemma_brought(h, cfg, s, c, l, m, z, at);
+    assert(forall|j: int| 0 <= j < ls.len() ==> crate::heard::acts_heard(h, cfg, #[trigger] ls[j])) by {
+        reveal(run_told);
+    }
+    lemma_after_given(h, cfg, run, units, ls, k, c, j, at);
     if !(q.h3s.conn.v_phase_spec() is Open) {
         crate::moved_over::lemma_over_moved(h, cfg, run, units, ls, k, c, j);
         return;
@@ -800,6 +830,7 @@ proof fn lemma_one_heard(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, unit
         lives_are(run, units, ls),
         packets_answered(run, units, h, cfg, ls),
         forall|j: int| 0 <= j < ls.len() ==> ticks_ok(h, #[trigger] ls[j]),
+        crate::fair::one_opener_a_turn(units),
         1 <= at < h.len(),
         h[at] is Recv,
         0 <= j < ls.len(),
@@ -837,6 +868,7 @@ pub proof fn lemma_all_heard_out(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServe
         lives_are(run, units, ls),
         packets_answered(run, units, h, cfg, ls),
         forall|j: int| 0 <= j < ls.len() ==> ticks_ok(h, #[trigger] ls[j]),
+        crate::fair::one_opener_a_turn(units),
     ensures
         all_heard_out(h, cfg, ls, whole(run, units, ls)),
 {

@@ -1568,7 +1568,7 @@ proof fn lemma_ack_conn(c0: Connection, c1: Connection)
 
 impl Connection {
     /// An ACK frame of space `k` on the budgeted chain (QC6-CUT5 O1; RFC 9002 A.7): `rs_on_ack` on `rs` with the clock
-    /// clamped to the latest send (ruling QC6A2-R4), the active path's estimator and the peer's `max_ack_delay`. The
+    /// clamped to the latest send (ruling QC6A2-R4), the estimator of the path `at` (active as the datagram arrived) and the peer's `max_ack_delay`. The
     /// acknowledged records' frames are the backlog's (`backlog_step`, ruling L-QC-1).
     #[verifier::spinoff_prover]
     pub(super) fn on_ack_frame_rs(
@@ -1576,10 +1576,12 @@ impl Connection {
         k: PacketKind,
         a: &AckFrame,
         now: u64,
+        at: PathId,
         Tracked(bud): Tracked<&mut Budget>,
     ) -> (r: Result<(), u64>)
         requires
             old(self).wf(),
+            old(self).paths.has(at),
             old(self).phase_spec() is Open,
             rfc_ack_ranges_valid(a.largest, a.first_range, a.ranges@),
             crate::frame::frame_wf(SpecFrame::Ack(a@)),
@@ -1603,7 +1605,7 @@ impl Connection {
             // else moves.
             r is Ok ==> rec_ack_step(old(self).rs_view()->0, final(self).rs_view()->0, k, a@, now, old(self).peer_ack_tp_spec()),
             r is Ok ==> crate::api_spec::ld_heard::ld_acked(old(self).ld_run(), final(self).ld_run(), k, a@, now, old(self).peer_ack_tp_spec()),
-            r is Ok ==> crate::api_spec::ld_heard::ld_on(old(self).ld_run(), final(self).ld_run(), crate::api_spec::evict::path_slot(old(self).paths.active_spec())),
+            r is Ok ==> crate::api_spec::ld_heard::ld_on(old(self).ld_run(), final(self).ld_run(), crate::api_spec::evict::path_slot(at)),
             r is Err ==> final(self).rs == old(self).rs,
             // T4: the verdict, and what moved (frame_stop.rs).
             old(self).phase_spec() is Open ==> forall|d: Seq<u8>| #[trigger] Connection::frame_judged(*old(self), *final(self), k, d, SpecFrame::Ack(a@), r),
@@ -1619,7 +1621,8 @@ impl Connection {
             self.paths.lemma_wf();
             assert(c0.wf_pn());
         }
-        let a_path = self.paths.active();
+        // RFC 9002 §6.1.2: the path active as the datagram arrived, not one a frame before this one moved to.
+        let a_path = at;
         let tp = self.peer_ack_tp();
         proof {
             assert(self.paths.ids().contains(a_path));

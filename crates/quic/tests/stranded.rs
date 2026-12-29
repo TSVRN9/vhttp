@@ -6,6 +6,7 @@ mod common;
 use common::*;
 use quic::conn::*;
 use quic::datagram::*;
+use quic::ack::AckFrame;
 use quic::frame::Frame;
 use quic::lifecycle::Phase;
 use quic::path::PathState;
@@ -46,7 +47,7 @@ impl Client {
     fn send(&mut self, path: PathId, dcid: Vec<u8>, frames: Vec<Frame>, now: u64) {
         let p = PlainPacket { kind: PacketKind::OneRtt, dcid, scid: vec![], token: vec![], pn: self.pn, frames };
         self.pn += 1;
-        self.c.on_datagram_b(path, 1200, vec![p], None, now, &rnd(10 + self.pn as u8), Tracked::assume_new());
+        self.c.on_datagram_b(path, 1200, vec![p], None, now, &rnd(10 + self.pn as u8), true, Tracked::assume_new());
         self.drain(now);
     }
 }
@@ -57,9 +58,9 @@ fn open() -> Client {
         frames: vec![Frame::Crypto { offset: 0, data: vec![1; 100] }],
     };
     let mut c = Connection::accept_b(&first(), 1200, 0, 0, &rnd(1), &ltp(), Tracked::assume_new()).unwrap();
-    c.on_datagram_b(0, 1200, vec![first()], None, 0, &rnd(1), Tracked::assume_new());
+    c.on_datagram_b(0, 1200, vec![first()], None, 0, &rnd(1), true, Tracked::assume_new());
     let hs = PlainPacket { kind: PacketKind::Handshake, dcid: L0.to_vec(), scid: C1.to_vec(), token: vec![], pn: 0, frames: vec![Frame::Ping] };
-    c.on_datagram_b(0, 1200, vec![hs], None, 10, &rnd(9), Tracked::assume_new());
+    c.on_datagram_b(0, 1200, vec![hs], None, 10, &rnd(9), true, Tracked::assume_new());
     c.on_peer_params(&ptp(), 10);
     c.on_handshake_complete_b(b"h3", 10, &rnd(2), Tracked::assume_new());
     let mut t = Client { c, pn: 0, ids: vec![], challenge: [None; 2] };
@@ -113,4 +114,40 @@ fn the_path_left_is_challenged_though_never_validated() {
     assert_eq!(t.challenge[1], None);
     t.send(1, other, vec![Frame::PathResponse(first)], 5_000);
     assert_eq!(t.c.path_state(1), Some(PathState::Validated));
+}
+
+/// What `drain` sends now: each packet's number and whether it carries the first byte of stream 3.
+fn sends(t: &mut Client, now: u64) -> Vec<(u64, bool)> {
+    for _ in 0..8 {
+        t.c.backlog_step_b(0, Tracked::assume_new());
+    }
+    let mut out = vec![];
+    while let Some(d) = t.c.poll_transmit_b(now, Tracked::assume_new()) {
+        for p in d.packets.iter() {
+            out.push((p.pn, p.frames.iter().any(|f| matches!(f, Frame::Stream { offset: 0, .. }))));
+        }
+    }
+    out
+}
+
+/// RFC 9002 §6.1.2: the time threshold of the losses an ACK frame shows is that of the path active as its datagram arrived,
+/// although a NEW_CONNECTION_ID before it in the same packet moved the connection. Path 0's round trip is the sample this
+/// ACK gives (1 s, so nothing sent 1 s ago is lost); path 1 was never measured, and by its 333 ms the first packet would be.
+#[test]
+fn an_ack_after_the_move_keeps_the_threshold_of_the_path_it_arrived_under() {
+    let mut t = two_paths();
+    assert_eq!(t.c.stream_write_b(3, &[7; 40], false, Tracked::assume_new()), Ok(40));
+    let first = sends(&mut t, 10_000);
+    assert_eq!(first.len(), 1);
+    assert!(first[0].1);
+    assert_eq!(t.c.stream_write_b(3, &[8; 40], false, Tracked::assume_new()), Ok(40));
+    let second = sends(&mut t, 11_000);
+    assert_eq!(second.len(), 1);
+    let ack = Frame::Ack(AckFrame { largest: second[0].0, delay: 0, first_range: 0, ranges: vec![].into(), ecn: None });
+    let p = PlainPacket { kind: PacketKind::OneRtt, dcid: L0.to_vec(), scid: vec![], token: vec![], pn: t.pn, frames: vec![new_cid(2, 2, D2), ack] };
+    let now = 1_011_000;
+    t.c.on_datagram_b(0, 1200, vec![p], None, now, &rnd(99), true, Tracked::assume_new());
+    assert_eq!(t.c.phase(), Phase::Open);
+    assert_eq!(t.c.active_path(), 1, "the NEW_CONNECTION_ID moved the connection");
+    assert!(sends(&mut t, now).iter().all(|&(_, again)| !again), "the first packet was declared lost by the other path's threshold");
 }

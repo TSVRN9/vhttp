@@ -78,6 +78,8 @@ pub open spec fn owes_none(q: SpecQuicServer) -> bool {
 #[verifier::opaque]
 pub open spec fn clocked_ok(s: SpecServer, slept: Option<Option<u64>>) -> bool {
     &&& forall|c: ConnId| #[trigger] s.slots.contains_key(c) ==> owes_none(s.slots[c].q)
+    // RFC 9002 §6, §7: nor a record of what was found acknowledged or lost and not yet taken in.
+    &&& forall|c: ConnId| #[trigger] s.slots.contains_key(c) ==> none_waiting(s.slots[c].q)
     &&& timers_armed(s)
     &&& slept_ok(s, slept)
     &&& slots_sound(s)
@@ -136,12 +138,16 @@ pub proof fn lemma_sent_slot(s: SpecServer, slept: Option<Option<u64>>, c: ConnI
         s.slots.contains_key(c),
     ensures
         slot_sent(s, c),
+        slot_counted(s, c),
         !slot_due(s, c, s.last_now) ==> slot_waited(s, c, timer_of(s, c)),
 {
     reveal(clocked_ok);
     reveal(slots_sound);
     reveal(slot_waited);
     reveal(slot_sent);
+    reveal(slot_counted);
+    reveal(slot_sound);
+    reveal(quic::conn::conn_ld_ok);
 }
 
 /// An open one with no work left has nothing in recovery's queue.
@@ -215,6 +221,9 @@ pub proof fn lemma_clocked(v: SpecServer, run: Seq<SpecServer>, units: Seq<Unit>
     reveal(crate::compose::explained);
     assert forall|c: ConnId| #[trigger] v.slots.contains_key(c) implies owes_none(v.slots[c].q) by {
         lemma_flushed_none(run, units, run.len() - 1, c);
+    }
+    assert forall|c: ConnId| #[trigger] v.slots.contains_key(c) implies none_waiting(v.slots[c].q) by {
+        lemma_flushed_empty(v.hist, v.cfg, run, units, run.len() - 1, c);
     }
 }
 
@@ -309,6 +318,26 @@ proof fn lemma_spent_none(a: SpecQuicServer, now: u64, b: SpecQuicServer)
     if b.v_conn_spec().v_phase_spec() is Open {
         lemma_spent_numbers(m.h3s.conn, b.h3s.conn, now);
     }
+}
+
+/// A slot with no work left was last transmitted on, which leaves no record waiting, and the poll of its CID updates after it
+/// takes no step of loss recovery.
+#[verifier::spinoff_prover]
+proof fn lemma_flushed_empty(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, n: int, c: ConnId)
+    requires
+        server_ok_run(h, cfg, run, units),
+        flushed(run, units, n),
+        n < run.len(),
+        run[n].slots.contains_key(c),
+    ensures
+        none_waiting(run[n].slots[c].q),
+{
+    reveal(flushed);
+    let k = choose|k: int| 0 <= k < n - 1 && #[trigger] swept_at(run, units, k, c) && run[k + 2].slots[c] == run[n].slots[c];
+    assert(unit_ok(run[k], units[k], run[k + 1]));
+    let (a, b) = (run[k + 1].slots[c].q, run[k + 2].slots[c].q);
+    assert(none_waiting(a));
+    reveal(qs_poll_cids_step);
 }
 
 /// Nor does the poll of the CID updates after it.

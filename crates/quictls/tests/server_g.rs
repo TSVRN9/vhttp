@@ -458,3 +458,23 @@ fn peer_tp_mismatch_no_keys() {
     assert_eq!(close_code(&mut s), 0x08);
     assert_eq!(key_slots(&s), [true, false, false]);
 }
+
+/// The closing period is three PTOs (RFC 9000 §10.2) of the client's max_ack_delay, 1000 ms here, also when bytes left at Initial close
+/// the connection before anything else of TLS's flight is applied: 3 x (999 ms + 1000 ms), accepted parameters or refused ones (an
+/// initial_source_connection_id that is not the client's), PROTOCOL_VIOLATION in both.
+#[test]
+fn unread_bytes_kept_three_pto_of_their_ack_delay() {
+    for tp in ["0f08c1c1c1c1c1c1c1c1 0e0104 0b0243e8", "0f08c2c2c2c2c2c2c2c2 0e0104 0b0243e8"] {
+        let mut ch = h3ch(|e| {
+            for (t, d) in e.iter_mut() {
+                if *t == 0x39 {
+                    *d = qc::hex(tp);
+                }
+            }
+        });
+        ch.push(0x01);
+        let mut s = accept(&ini(&qc::S1, 0, || vec![cr(0, &ch)]));
+        assert_eq!(close_code(&mut s), 0x0a);
+        assert_eq!(s.next_timeout(Tracked::assume_new()), Some(5_997_000), "{tp}");
+    }
+}

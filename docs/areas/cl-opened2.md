@@ -11,20 +11,39 @@ Branch phase-cl-opened2, on phase-srv-int with phase-cl-close-opened merged in.
   `qs_met::left_out` names the same `walk_offs`.
 - A datagram longer than `MAX_UDP_PAYLOAD` has no walk; its entries name some places where its packets open.
 
-The shell reads it for a packet in order (`packets_left::lemma_opened_first`): `turned_oddly` excuses an ID or keys out of use only of a packet in error. Else `first_met::full_oddly` and `left_behind` stand, and so does the premise.
+## Done: a packet in order is not excused for an ID or keys out of use
 
-## Left
+`turn_lost` says the log went on by the places of the marked packets and then 1-RTT packets alone (`places_by`, `qs_where::turn_places`), that
+those before the dropped packet lie in front of it and those after it not, and that with only 1-RTT keys left nothing was opened before it.
+`shell` reads the first half: `whys::came_to` puts what the life had opened in front, and `packets_left::turned_oddly`'s ID-or-keys arm is left
+only for a packet in error (the premise `errors_answered`).
 
-1. `turn_lost` to say that the walk's places of the entries before the dropped packet lie in front of it, and of those after it behind; the
-   entries of the second pass are 1-RTT, so the last packet (`second_pass.rs`).
-2. `shell` to read that: `came_to` becomes `master::in_order_at`, and `turned_oddly` goes (for a packet in error, which is judged after all the
-   others, a later one may still be in the full record: narrow the corner to that, do not widen it).
-3. The first datagram: `qs_first` to expose the walk's places for `first_met::full_oddly`.
-4. `left_behind` (row e4-gen-tried): two invariants are not stated (the server moves on only with a packet of the last keys used opened; it
-   begins no generation without a 1-RTT packet of the client's), and `tries_gen` read at the start of a turn may ask for keys dropped since.
+## Done: the first datagram's packets
 
-## Checked, at 5c996e591
+The first datagram's log names the walk's places too (`qs_taken::born_offs`, kept in `born_logged` as `born_walked`), and
+`qs_first::first_refused` says of them that those of the packets processed before the refusal lie in front and those entered after do not.
+`first_out::first_reason` hands that over as `cut_places`, and `first_heard` says that no act of the turn after the datagram's own opens a
+packet (`later::rest_quiet`). So `first_met::full_oddly` is of a packet in error alone, and the first datagram has no corner for a packet that
+opens (`first_met::lemma_no_first_corner`): `packets_opened` no longer asks of one.
 
-quictls whole, seeds 0-4 (max `pump_front` 6,748,198); shell whole, seed 0 (max `used::lemma_idle_used` 6,869,178); `shell::credit` seeds 1-4;
-`cargo test` of quic, h3, quictls, shell; the text gates of `prepush.sh` but `check-quotes`, whose 19 bad citations are in crates/tls and
-crates/wire, which this branch does not change. Not run: verify.sh, shell on five seeds, ct-check, ct-binary, interop, mutants.
+## Done: a packet that opens is in order where the life was already there
+
+`packets_left::turned_oddly` is of a packet in error alone. For any other, `in_order_at` is proved: what came before lies in front
+(`lemma_opened_first`), and what the acts after it open lies behind (`lemma_opened_rest`):
+- of the datagram's unit, the handshake's by the walk's places (`whys::came_to`, `qs_where::turn_places`), and a 1-RTT packet because it is at
+  the datagram's short header (`later::opens_here_alone`, `walk_gen::lemma_short_is_last`);
+- of later units of the turn there are none: a turn runs at most one unit that opens (`fair::one_opener_a_turn`), so whatever opens later does
+  so after a clock read (`later::opens_after_clock`, `later::rest_quiet`).
+## Done: the premise is gone
+
+The last corner for a packet that opens, the keys left behind, went with cl-gentried (docs/areas/cl-gentried.md). So a packet that opens is in no
+corner (`packets_left::lemma_no_packet_corner`, `first_met::lemma_no_first_corner`), and `packets_opened` is deleted from `assembly::unproved`:
+`assembly::lemma_packets_all` proves `all_opened` of every life with no premise. `errors_answered` keeps its corners. Row gate-log-offsets and the
+premise's part of e4-gen-tried are for the merge.
+
+## Checked, at 2776fddd4 (with srv-int 24f43e318)
+
+quic, quictls and shell whole, seed 0 (max `new_cid_frames` 7,340,354, `pump_front` 6,748,198, `UnitsG::existing` 7,177,711); seeds 1-4 of
+quic `walk_gen`, quictls `qs_where`, `qs_drops`, `qs_met`, `qs_late`, `qs_second`, `qs_kp`, `receive`, and shell `whys`, `left`, `excused`,
+`excused_run`, `packets_left`, `second_out`; `cargo test` of quic, h3, quictls, shell; the cheap gates of `prepush.sh` but `carryovers`, red on
+`docs/roadmap.md`'s cl-asleep2 row, which this branch does not change. Not run: verify.sh, ct-check, ct-binary, interop, mutants.

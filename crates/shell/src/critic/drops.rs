@@ -381,6 +381,7 @@ pub proof fn lemma_birth_turn_datagram_rejects(h: Seq<Ev>, cfg: SpecConfig, ls: 
         ls.len() == 1,
         0 <= at < h.len() && h[at] is Recv && !unlucky_turn(h, ls, at),
         born_with(h, ls[0], at) && !gone_by(ls[0], at) && takes_from(h, ls[0].acts.take(1), ev_peer(h[at])),
+        !ends_in_ended_token(h, cfg, ls, at),
         missed(h, cfg, ls[0], ls[0].acts.take(1), in_turn(h, ls[0], at), at, off, g, p),
     ensures
         !accounts(h, cfg, ls),

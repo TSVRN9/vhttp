@@ -30,6 +30,9 @@ use quic::codes::*;
 use quic::datagram::SpecPlain;
 #[allow(unused_imports)]
 use quic::frame::SpecFrame;
+
+#[cfg(verus_keep_ghost)]
+use quic::rfc_cids::contradicts;
 #[cfg(verus_keep_ghost)]
 use quic::tp::rfc_transport_params;
 #[allow(unused_imports)]
@@ -737,6 +740,18 @@ pub open spec fn is_reset_to(h: Seq<Ev>, a: Seq<Act>, d: Seq<u8>, to: Addr) -> b
     d.len() >= 21 && exists|i: int| 0 <= i < frames_in(h, a).len() && ((#[trigger] frames_in(h, a)[i]).f matches
         SpecFrame::NewConnectionId { seq, cid, reset_token, .. } && reset_token == d.skip(d.len() - 16) && !we_retired(h, a, seq)
         && exists|n: int| 0 <= n < a.len() && #[trigger] sent_with(h, a[n], cid, to))
+}
+
+//= https://www.rfc-editor.org/rfc/rfc9000#section-10.3.2
+//# The same stateless reset token MUST NOT be used for multiple
+//# connection IDs.
+/// `is_reset_to` by a frame that no other of the client's contradicts: none gave its number another ID or token, nor its ID or token another
+/// number (§19.15).
+pub open spec fn is_reset_uncontradicted(h: Seq<Ev>, a: Seq<Act>, d: Seq<u8>, to: Addr) -> bool {
+    d.len() >= 21 && exists|i: int| 0 <= i < frames_in(h, a).len() && ((#[trigger] frames_in(h, a)[i]).f matches
+        SpecFrame::NewConnectionId { seq, cid, reset_token, .. } && reset_token == d.skip(d.len() - 16) && !we_retired(h, a, seq)
+        && (exists|n: int| 0 <= n < a.len() && #[trigger] sent_with(h, a[n], cid, to))
+        && !contradicts(first_scid(a), frames_in(h, a).map_values(|x: Fr| x.f), seq, cid, reset_token))
 }
 
 /// Act `x` sent a packet with Destination Connection ID `cid` to `to`.

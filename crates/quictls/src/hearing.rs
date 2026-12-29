@@ -127,7 +127,7 @@ proof fn lemma_live_on(old: SpecQuicServer, now: u64, new: SpecQuicServer, p: Op
     reveal(qs_tx_kp);
     reveal(h3s_step_transmit);
     let i = qs_updated(old, now, p is Some);
-    let m = choose|m: SpecQuicServer| #[trigger] qs_aead_close(i, m, now) && qs_tx_kp(m, now, new, p, out);
+    let m = choose|m: SpecQuicServer| #[trigger] qs_poll_close(i, m, now) && qs_tx_kp(m, now, new, p, out);
     let dg = choose|dg: Option<quic::datagram::SpecOutDatagram>| #[trigger] h3s_step_transmit(m.h3s, new.h3s, now, dg) && (p is Some <==> dg is Some) && (dg matches Some(
         x) ==> p == Some(x.path));
     lemma_open_on(m.h3s.conn, new.h3s.conn, now, dg);

@@ -1,9 +1,9 @@
 //! RFC 9000 §8.1, the other side of `amps.rs`: servers MUST count all of the payload bytes received in datagrams that are uniquely
 //! attributed to a single connection. What the path a connection began on (path 0) counts as received is at least the bytes of the datagrams
-//! that its life received from that address (`lows_told`), at every view at which the connection is open. By induction over the run: `accept`
+//! that its life received from that address (`lows_told`), at every view at which the connection is open or closing. By induction over the run: `accept`
 //! and `receive` count their whole datagram (`quictls::qsg::feds`), and nothing takes any of it back.
 //!
-//! The statement's own count (`master::bytes_from`) is not yet tied to it (row owes-pathless).
+//! The statement's own count (`master::bytes_from`) is tied to it in `amps_named.rs`.
 #![allow(unused_imports)]
 use vstd::prelude::*;
 
@@ -14,7 +14,7 @@ use crate::exact::*;
 use crate::heard::*;
 use crate::heard_step::*;
 use crate::home_room::lemma_owner_up;
-use crate::judged_run::{lemma_unit_at, lemma_unit_before, unit_at};
+use crate::judged_run::{lemma_unit_at, unit_at};
 use crate::lives::*;
 use crate::master::opened::names;
 use crate::master::*;
@@ -52,9 +52,14 @@ pub open spec fn home_recv(q: SpecQuicServer) -> nat {
     recv_sum(tr(q.h3s.conn.paths.paths, 0))
 }
 
-/// Slot `c`, if its connection is open, counts on path 0 at least what its life received from that path's address.
+/// A connection that may still send counts what comes (RFC 9000 §8.1, §10.2.1).
+pub open spec fn counting(q: SpecQuicServer) -> bool {
+    q.h3s.conn.v_phase_spec() is Open || q.h3s.conn.v_phase_spec() is Closing
+}
+
+/// Slot `c`, if its connection is open or closing, counts on path 0 at least what its life received from that path's address.
 pub open spec fn slot_low(h: Seq<Ev>, s: SpecServer, w: World, c: ConnId) -> bool {
-    s.slots[c].q.h3s.conn.v_phase_spec() is Open ==> recv_by(h, w.owner, w.who[c], s.hist.len() as int, s.slots[c].addrs[0]) <= home_recv(s.slots[c].q)
+    counting(s.slots[c].q) ==> recv_by(h, w.owner, w.who[c], s.hist.len() as int, s.slots[c].addrs[0]) <= home_recv(s.slots[c].q)
 }
 
 #[verifier::opaque]
@@ -183,7 +188,7 @@ proof fn lemma_handed_counts(old: SpecServer, u: Unit, new: SpecServer, c: ConnI
         old.slots[c].addrs[0] == u->Datagram_from,
         crate::amps::addrs_apart(old.slots[c].addrs),
         old.slots[c].q.h3s.conn.rs is Some,
-        old.slots[c].q.h3s.conn.v_phase_spec() is Open,
+        counting(old.slots[c].q),
     ensures
         home_recv(old.slots[c].q) + u->Datagram_d.len() <= home_recv(new.slots[c].q),
 {
@@ -326,42 +331,138 @@ proof fn lemma_handed_event(old: SpecServer, u: Unit, new: SpecServer, c: ConnId
     assert(dispatch_ok(old, u->Datagram_d, u->Datagram_from, u->Datagram_now, u->Datagram_rnd, new));
 }
 
-/// What `low_step` says of a slot that was there.
+/// A connection that may still send after a unit could before it: no phase goes back.
 #[verifier::spinoff_prover]
-proof fn lemma_step_slot(h: Seq<Ev>, old: SpecServer, u: Unit, new: SpecServer, w: World, w2: World, c: ConnId)
+proof fn lemma_counted_before(old: SpecServer, u: Unit, new: SpecServer, c: ConnId)
+    requires
+        unit_ok(old, u, new),
+        old.hist.is_prefix_of(new.hist),
+        old.slots.contains_key(c) && new.slots.contains_key(c),
+        counting(new.slots[c].q),
+    ensures
+        counting(old.slots[c].q),
+{
+    hide(unit_ok);
+    crate::drain_told::lemma_unit_as(old, u, new, c);
+}
+
+/// What `low_step` says of the unit.
+#[verifier::spinoff_prover]
+proof fn lemma_step_unit(h: Seq<Ev>, old: SpecServer, u: Unit, new: SpecServer, w: World, w2: World)
+    requires
+        low_step(h, old, u, new, w, w2),
+    ensures
+        unit_ok(old, u, new) && unit_turn(old, u) && world_ok(old, w) && world_ok(new, w2),
+        old.hist.is_prefix_of(new.hist) && new.hist.is_prefix_of(h),
+        crate::wrote::who_kept(w, w2),
+        amps_told(h, old, w) && slots_on_paths(old),
+{
+    hide(unit_ok);
+    hide(unit_turn);
+    hide(world_ok);
+    reveal(low_step);
+    reveal(unit_at);
+}
+
+/// What the run says of a slot before the unit.
+#[verifier::spinoff_prover]
+proof fn lemma_slot_was(h: Seq<Ev>, s: SpecServer, w: World, c: ConnId)
+    requires
+        amps_told(h, s, w) && slots_on_paths(s),
+        w.who.contains_key(c) && s.slots.contains_key(c),
+    ensures
+        s.slots[c].q.h3s.conn.rs is Some,
+        slot_on_paths(s.slots[c]),
+        s.slots[c].addrs.contains_key(0) && crate::amps::addrs_apart(s.slots[c].addrs),
+{
+    assert(slot_on_paths(s.slots[c]) && crate::slot_paths::addrs_apart(s.slots[c].addrs)) by {
+        reveal(slots_on_paths);
+    }
+    assert(s.slots[c].q.h3s.conn.rs is Some && crate::amps::addrs_apart(s.slots[c].addrs)) by {
+        reveal(amps_told);
+        assert(slot_amp(h, s, w, c));
+        reveal(amp_told);
+    }
+}
+
+/// What `low_step` says of a slot that was there, of the step.
+#[verifier::spinoff_prover]
+proof fn lemma_step_there(h: Seq<Ev>, old: SpecServer, u: Unit, new: SpecServer, w: World, w2: World, c: ConnId)
     requires
         low_step(h, old, u, new, w, w2),
         w.who.contains_key(c) && w2.who.contains_key(c),
-        new.slots[c].q.h3s.conn.v_phase_spec() is Open,
     ensures
         unit_ok(old, u, new) && world_ok(old, w) && world_ok(new, w2),
         old.hist.is_prefix_of(new.hist) && new.hist.is_prefix_of(h),
         w2.who[c] == w.who[c],
         old.slots.contains_key(c) && new.slots.contains_key(c),
-        old.slots[c].q.h3s.conn.v_phase_spec() is Open,
+        unit_turn(old, u),
+        amps_told(h, old, w) && slots_on_paths(old),
+{
+    hide(unit_ok);
+    hide(unit_turn);
+    lemma_step_unit(h, old, u, new, w, w2);
+    assert(new.slots.contains_key(c)) by {
+        assert(w2.who.dom().contains(c));
+    }
+    assert(old.slots.contains_key(c)) by {
+        assert(w.who.dom().contains(c));
+    }
+    assert(w2.who.contains_key(c) && w.who.contains_key(c));
+}
+
+/// And of the slot it was.
+#[verifier::spinoff_prover]
+proof fn lemma_step_slot(h: Seq<Ev>, old: SpecServer, u: Unit, new: SpecServer, w: World, w2: World, c: ConnId)
+    requires
+        low_step(h, old, u, new, w, w2),
+        w.who.contains_key(c) && w2.who.contains_key(c),
+        counting(new.slots[c].q),
+    ensures
+        unit_ok(old, u, new) && world_ok(old, w) && world_ok(new, w2),
+        old.hist.is_prefix_of(new.hist) && new.hist.is_prefix_of(h),
+        w2.who[c] == w.who[c],
+        old.slots.contains_key(c) && new.slots.contains_key(c),
+        counting(old.slots[c].q),
         old.slots[c].q.h3s.conn.rs is Some,
         slot_on_paths(old.slots[c]),
         old.slots[c].addrs.contains_key(0) && crate::amps::addrs_apart(old.slots[c].addrs),
         new.slots[c].addrs[0] == old.slots[c].addrs[0],
 {
-    reveal(low_step);
-    lemma_unit_before(h, old, u, new, w, w2, c);
-    assert(unit_ok(old, u, new) && unit_turn(old, u) && world_ok(old, w) && world_ok(new, w2)) by {
-        reveal(unit_at);
-    }
-    assert(new.slots.dom().contains(c));
-    assert(slot_on_paths(old.slots[c]) && crate::slot_paths::addrs_apart(old.slots[c].addrs)) by {
-        reveal(slots_on_paths);
-    }
-    assert(old.slots[c].q.h3s.conn.rs is Some && crate::amps::addrs_apart(old.slots[c].addrs)) by {
-        reveal(amps_told);
-        assert(slot_amp(h, old, w, c));
-        reveal(amp_told);
-    }
+    hide(unit_ok);
+    hide(unit_turn);
+    hide(world_ok);
+    lemma_step_there(h, old, u, new, w, w2, c);
+    lemma_counted_before(old, u, new, c);
+    lemma_slot_was(h, old, w, c);
+    lemma_first_kept(old, u, new, c);
+}
+
+/// Path 0 keeps its address.
+#[verifier::spinoff_prover]
+proof fn lemma_first_kept(old: SpecServer, u: Unit, new: SpecServer, c: ConnId)
+    requires
+        unit_ok(old, u, new),
+        unit_turn(old, u),
+        old.slots[c].q.h3s.conn.rs is Some,
+        old.slots.contains_key(c) && new.slots.contains_key(c),
+        old.slots[c].addrs.contains_key(0),
+    ensures
+        new.slots[c].addrs[0] == old.slots[c].addrs[0],
+{
+    hide(unit_ok);
+    hide(unit_turn);
     lemma_addrs_on(old, u, new, c);
-    assert(old.hist.is_prefix_of(new.hist) && new.hist.is_prefix_of(h)) by {
-        reveal(unit_at);
-    }
+    lemma_grew_first(old.slots[c].addrs, new.slots[c].addrs);
+}
+
+proof fn lemma_grew_first(a: Map<PathId, Addr>, b: Map<PathId, Addr>)
+    requires
+        crate::recs::addrs_grew(a, b),
+        a.contains_key(0),
+    ensures
+        b[0] == a[0],
+{
 }
 
 /// A slot that was there.
@@ -375,7 +476,7 @@ proof fn lemma_low_on(h: Seq<Ev>, old: SpecServer, u: Unit, new: SpecServer, p: 
     ensures
         slot_low(h, new, led_next(old, u, new, p, r).0, c),
 {
-    if new.slots[c].q.h3s.conn.v_phase_spec() is Open {
+    if counting(new.slots[c].q) {
         let x = old.slots[c].addrs[0];
         lemma_step_slot(h, old, u, new, r.0, led_next(old, u, new, p, r).0, c);
         lemma_recv_unit(h, old, u, new, p, r, c, x);
@@ -494,7 +595,7 @@ proof fn lemma_low_unit(h: Seq<Ev>, old: SpecServer, u: Unit, new: SpecServer, p
 // Over the run
 // =====================================================================================================================
 
-/// RFC 9000 §8.1: at every view of a run, the path that each open connection began on counts all that its life received from there.
+/// RFC 9000 §8.1: at every view of a run, the path that each open or closing connection began on counts all that its life received from there.
 #[verifier::spinoff_prover]
 pub proof fn lemma_lows_upto(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, k: int)
     requires

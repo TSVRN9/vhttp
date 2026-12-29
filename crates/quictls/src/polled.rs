@@ -42,7 +42,7 @@ pub proof fn lemma_step_poll(old: SpecQuicServer, now: u64, new: SpecQuicServer,
 {
     reveal(transmit_step);
     let i = qs_updated(old, now, true);
-    let m = choose|m: SpecQuicServer| #[trigger] qs_aead_close(i, m, now) && qs_tx_kp(m, now, new, Some(path), out);
+    let m = choose|m: SpecQuicServer| #[trigger] qs_poll_close(i, m, now) && qs_tx_kp(m, now, new, Some(path), out);
     assert(i.h3s == old.h3s);
     assert(poll_from(old.h3s.conn, m.h3s.conn, now)) by {
         reveal(poll_from);

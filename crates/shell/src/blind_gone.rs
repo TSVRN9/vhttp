@@ -159,7 +159,7 @@ proof fn lemma_asks_blind(h: Seq<Ev>, a: Seq<Act>, b: Seq<Act>, i: int, d: Seq<u
     k
 }
 
-proof fn lemma_asked_blind(h: Seq<Ev>, a: Seq<Act>, b: Seq<Act>)
+pub proof fn lemma_asked_blind(h: Seq<Ev>, a: Seq<Act>, b: Seq<Act>)
     requires
         strip(a) == strip(b),
         asked_path(h, a),
@@ -221,30 +221,6 @@ pub proof fn lemma_rest_failed(h: Seq<Ev>, cfg: SpecConfig, l: Life, m: Life, a:
     lemma_shown_carried(h, cfg, l, m, a, b, n);
     lemma_blind(h, a);
     lemma_blind(h, b);
-}
-
-/// A close that may have been held back, of two lives that are one.
-pub proof fn lemma_rest_said(h: Seq<Ev>, cfg: SpecConfig, l: Life, m: Life, a: Seq<Act>, b: Seq<Act>, at: int)
-    requires
-        same_life(l, m) && life_timed(h, l) && life_timed(h, m),
-        alike(l, m, a, b),
-        b.is_prefix_of(m.acts),
-        l.acts.len() > 0,
-        else_said_moved(h, cfg, l, m, a, at),
-    ensures
-        crate::gone_told::gone_else_said(h, cfg, m, b, at),
-{
-    lemma_blind(h, a);
-    lemma_blind(h, b);
-    if end_told(h, a, at) {
-        lemma_rest_told(h, a, b, at);
-    } else {
-        lemma_unproved_blind(a, b);
-        reveal(said_moved);
-        let n = choose|n: int| #[trigger] said_from(h, cfg, l, m, a, n);
-        let k = lemma_reason_carried(h, cfg, l, m, a, b, n);
-        assert(shut_from(h, cfg, m, b, k));
-    }
 }
 
 /// Why a connection was over, of two lives that are one.

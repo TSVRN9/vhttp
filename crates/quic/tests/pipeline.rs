@@ -232,23 +232,23 @@ fn other_dcid_behind_an_unopened_first_ignored() {
     assert_eq!(c.largest_pn(PacketKind::Initial), Some(4));
 }
 
-/// An error that the gate lets through still closes, whatever lies behind it.
+/// An error that the gate lets through closes at its turn, and the packet behind it is not processed (RFC 9000 §12.2, §10.2).
 #[test]
 fn error_in_front_closes() {
     let mut c = accepted_a2();
     receive(&mut c, &[reserved_pn(4), ini(&[], 3, vec![Frame::Ping], 1200 - 42 - 39)].concat(), 0, 5, &rnd(2), &K);
     assert_eq!(c.phase(), Phase::Closing);
     assert_eq!(c.close_info(), &Some((false, 0x0a, vec![])));
-    assert_eq!(c.largest_pn(PacketKind::Initial), Some(3));
+    assert_eq!(c.largest_pn(PacketKind::Initial), Some(2));
 }
 
-/// The datagram that begins a connection: the first packet that opens begins it. The one in error in front names no Source Connection ID, so it is not of that
-/// connection (RFC 9000 §7.2) and closes nothing.
+/// The datagram that begins a connection, its first packet in error: it authenticated, so it begins the connection and closes it (RFC 9000 §17.2), and the
+/// Initial behind it is not processed (§12.2: each packet at its turn; docs/rca/2026-12-26-walk-before-the-gate.md).
 #[test]
-fn first_packet_behind_an_error_begins() {
+fn first_packet_in_error_closes_before_the_next() {
     let c = accept_datagram(&[reserved_pn(4), ini(&C1, 2, crypto(), 1200 - 42 - 291)].concat(), 0, 0, &rnd(1), &ltp(), &K).0.expect("accepted");
-    assert_eq!(c.phase(), Phase::Open);
-    assert_eq!(c.largest_pn(PacketKind::Initial), Some(2));
+    assert_eq!(c.phase(), Phase::Closing);
+    assert_eq!(c.close_info(), &Some((false, 0x0a, vec![])));
 }
 
 #[test]
@@ -453,4 +453,37 @@ fn refeed_in_closing_sends_nothing() {
         }
     }
     assert_eq!(n1, 0, "refeed in Closing sent another CONNECTION_CLOSE");
+}
+
+/// RFC 9000 §10.3.1: a datagram of which no packet is processed is compared, also where its first packet opens (a number
+/// already received).
+#[test]
+fn replay_ending_in_reset_token_drains() {
+    let d = ini_c1(2, crypto(), 909);
+    let mut c = accept_datagram(&d, 0, 0, &rnd(1), &ltp(), &K1).0.expect("accepted");
+    c.on_peer_params(&ptp(), 10);
+    c.on_handshake_complete_b(b"h3", 10, &rnd(3), Tracked::assume_new());
+    let one = |pn: u64, frames: Vec<Frame>| {
+        let p = OutPacket {
+            kind: PacketKind::OneRtt,
+            dcid: L0.to_vec(),
+            scid: vec![],
+            pn,
+            pn_len: 4,
+            frames,
+            padding: 3,
+            spin: false,
+        };
+        protected(&p, &T)
+    };
+    let replayed = one(1, vec![Frame::Ping]);
+    receive(&mut c, &replayed, 0, 10, &rnd(2), &K1);
+    let token: [u8; 16] = replayed[replayed.len() - 16..].try_into().unwrap();
+    let id = Frame::NewConnectionId { seq: 1, retire_prior_to: 1, cid: vec![0xd1; 8], reset_token: token };
+    receive(&mut c, &one(2, vec![id]), 0, 11, &rnd(2), &K1);
+    let mut out = Vec::new();
+    while transmit(&mut c, 12, &K1, &mut out).is_some() {}
+    assert_eq!(c.phase(), Phase::Open);
+    receive(&mut c, &replayed, 0, 13, &rnd(2), &K1);
+    assert_eq!(c.phase(), Phase::Draining);
 }

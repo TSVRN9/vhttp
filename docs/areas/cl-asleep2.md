@@ -65,3 +65,18 @@ change of public ensures of `ConnApi::on_datagram`), `Echo` and `Done` with ever
 INTERNAL_ERROR, not built), the second challenge of `owes_wide` (a `ConnApi` invariant that a validated path too narrow has its retry), `Close`.
 Of `shut_silent::unshown`: `told_retire` and `asked_path` are ends by `no_path`, which `master::lapsed` does not have; the 1-RTT count of
 `spent_count` (2^31) is not one of `master::spent`, which has 2^31 packets past the last acknowledged.
+
+## Batch after step 4: what each item needs (read off the code; nothing built or run)
+- **The 2^31 counts.** Our server closes without a word when `next >= pn_end(k)` or `!pn_len_ok(next, largest_acked, 4)`
+  (`conn/cids.rs` `pn_spent`), which is `master::spent`. What the chain keeps of it is weaker: `spent_all(out_log)`, a count
+  (`quic::api_spec::numbered::spent_count`), which `master::gone` (`end_told`, `gone_kept`, `gone_took`) and
+  `shut_silent::unshown` then take. To make them ask `spent`: a `quic` ensures that keeps `pn_spent` at the close, carried
+  through `quictls::ends::call_over`; and in the shell that `largest_acked` of loss recovery is `top_named` of the frames
+  taken, which no lemma says yet. This tightens the statement.
+- **`owes_wide`.** `path.rs` `on_response` of a short challenge leaves a path Validated, `mtu_ok` false, with no challenge;
+  `after_one_rtt` owes the second one on the active path only. `came_after` holds for a 1-RTT packet from any address, so a
+  late, reordered packet from a path since left would owe a challenge that nothing queues (RFC 9000 §8.2.1: "the endpoint
+  MUST perform a second path validation"). No run shows it yet; a test comes first, then the server, the `ConnApi`
+  invariant and the lift.
+- **`Close`.** Needs, at each clock read, `must_close` ==> the close went or has no room, over every ground of
+  `must_close`; `errors_answered` speaks of one datagram's packets and is itself a premise of another area.

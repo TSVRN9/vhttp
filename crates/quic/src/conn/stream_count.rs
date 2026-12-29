@@ -265,6 +265,12 @@ pub open spec fn conn_stranded(c: SpecConn) -> bool {
     &&& forall|i: int| 0 <= i < e.len() ==> (#[trigger] e[i]).3
     &&& forall|q: PathId| #[trigger] ps.has(q) && q != ps.active_spec() ==> !(crate::path::usable(ps.path(q)) && (ps.path(q).dcid
         matches Some(d) && crate::cid::peer_has_cid(e, d)))
+    &&& conn_two_paths(c)
+}
+
+/// The connection has two paths at least.
+pub open spec fn conn_two_paths(c: SpecConn) -> bool {
+    exists|p: PathId, q: PathId| #[trigger] c.paths.paths.has(p) && #[trigger] c.paths.paths.has(q) && p != q
 }
 
 //= https://www.rfc-editor.org/rfc/rfc9000#section-12.3
@@ -979,6 +985,7 @@ pub open spec fn peer_ids_left(o: PeerCids, c: PeerCids) -> bool {
     &&& forall|s: u64| s >= c.largest_rpt_spec() ==> #[trigger] c.evicted(s) == o.evicted(s)
     // One sent with stays marked so (RFC 9000 §10.3.1).
     &&& forall|s: u64| crate::cid_went::went(o.entries(), s) ==> #[trigger] crate::cid_went::went(c.entries(), s)
+    &&& forall|s: u64, p: u64| #![trigger crate::cid_went::went_on(c.entries(), s, p)] crate::cid_went::went_on(o.entries(), s, p) ==> crate::cid_went::went_on(c.entries(), s, p)
 }
 
 /// The events polled: no frame is judged otherwise.
@@ -1866,6 +1873,40 @@ impl Connection {
                 lemma_hist_app(s0, s0, w);
             } else {
                 lemma_peer_app(s0, s1, fin, rst, w);
+            }
+        }
+    }
+
+    /// `streams_quiet` with the events unchanged, over the view: nothing received, nothing delivered.
+    pub(super) proof fn lemma_conn_quiet(o: Connection, c: Connection)
+        requires
+            o.wf(),
+            c.wf(),
+            Connection::streams_quiet(o, c),
+            c.events@ == o.events@,
+            Connection::no_revival(o, c),
+        ensures
+            conn_peer_step(o.view_spec(), c.view_spec()),
+            conn_hist_step(o.view_spec(), c.view_spec(), ISet::empty(), None),
+            conn_turn(o.view_spec(), c.view_spec()),
+            conn_judged(o.view_spec(), c.view_spec()),
+    {
+        Connection::lemma_no_revival(o, c);
+        reveal(parts::wf_streams);
+        assert(o.wf_streams());
+        o.lemma_conn_peer_inv();
+        let e = o.events@;
+        assert(ev_pushed(e, e) =~= Seq::<SpecStreamEvent>::empty());
+        assert(event_views(e) + ev_pushed(e, e) =~= event_views(e));
+        if let Some(s0) = o.streams {
+            let s1 = c.streams->0;
+            if s1 == s0 {
+                lemma_peer_step_refl(s0, ev_pushed(e, e));
+                lemma_tops_id(s0);
+                lemma_turn_refl(s0);
+                lemma_hist_same(s0, s0, ISet::empty());
+            } else {
+                lemma_peer_quiet(s0, s1);
             }
         }
     }
