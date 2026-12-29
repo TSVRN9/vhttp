@@ -37,6 +37,15 @@ Narrower; no premise or excuse added.
 Left: the transmit that ends its connection that way. `woven::whole_one` adds its acts without recovery's steps, so a packet given up
 in it still counts in the acts' flight. The same gap as the second `Opened` case above: weaving the ending unit would take both.
 
-Checked on the tree with phase-cl-acts2 a52547ee7: the changed modules and their users verify on seeds 0-4. Highest:
-`recovered::lemma_recs_life` 90.2% of the rlimit (seed 4).
+Checked on the tree with phase-cl-acts2 a52547ee7: the changed modules and their users verify on seeds 0-4 (`home_fits` alone after
+`lemma_sent_flight` got its own solver). Highest: `ran_out::lemma_lift_keys` 91.6% of the rlimit on each seed. Whole crates not run.
 
+Step 3: closed. `woven::whole_one` weaves recovery's steps into the transmit that ends its connection, up to the last datagram the
+connection was open after (`woven::end_ld`, `ending_home::lemma_ending_split`); what it sent after that only closes. The window is then
+proved of those datagrams as of any other, and the statement says it of every datagram: `takes_reserve`, `no_later_send` and `ran_out`
+are gone from `home_fits::fits_in`, `stay_sent::window_had`, `act_ok::window_left` and the critic. `ran_out.rs` had no other use and is
+gone. The acts the weave adds (`Lost`, `Counted`, `Persist`) keep every other clause of the whole lives: rulings and verdicts
+(`ending_home::lemma_ended_right`), persistent congestion (`lemma_ended_lasting`), the window's use (`home_used::lemma_ended_met`),
+names (`acked_run::lemma_end_begins`). No premise or excuse added; no server fault found.
+
+The second `Opened` case above is not taken by this: it is the unit of a datagram, which `whole_one` still adds by `put_all`.

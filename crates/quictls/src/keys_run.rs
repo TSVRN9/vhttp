@@ -615,6 +615,7 @@ pub proof fn lemma_key_step(old: SpecQuicServer, new: SpecQuicServer)
             transmit_step(old, now, new, p, o) ==> key_carried(old, new),
         forall|out: Seq<CidUpdate>| #[trigger] qs_poll_cids_step(old, new, out) ==> key_carried(old, new),
         qs_retire_step(old, new) ==> key_carried(old, new),
+        crate::api::qs_count_step(old, new) ==> key_carried(old, new),
         forall|ev: Seq<AppEvent>| #[trigger] qs_goaway_step(old, new, ev) ==> key_carried(old, new),
         forall|now: u64| #[trigger] qs_end_step(old, new, now) ==> key_carried(old, new),
         forall|id: u64, resp: SpecResponse, fin: bool, e: Seq<AppEvent>, x: Result<(), SendError>| #[trigger]
@@ -648,6 +649,10 @@ pub proof fn lemma_key_step(old: SpecQuicServer, new: SpecQuicServer)
     }
     if qs_retire_step(old, new) {
         crate::cids::lemma_issues_retire(old, new);
+        lemma_kept_carried(old, new);
+    }
+    if crate::api::qs_count_step(old, new) {
+        crate::cids::lemma_issues_count(old, new);
         lemma_kept_carried(old, new);
     }
     assert forall|ev: Seq<AppEvent>| #[trigger] qs_goaway_step(old, new, ev) implies key_carried(old, new) by {

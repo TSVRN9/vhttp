@@ -28,7 +28,9 @@ use quic::api_spec::p4d_pipe::*;
 use quic::api_spec::pipe_step::pipe_mid;
 #[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
 use quic::conn::{conn_close_kept, conn_cids_by, conn_ended_less, conn_rx_ended, conn_why_kept};
-use quic::datagram::PathId;
+#[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
+use quic::conn::{conn_counted, conn_marked, marks_from, marks_run, packet_runs, packet_taken};
+use quic::datagram::{PathId, SpecPlain};
 #[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
 use quic::h3_server_api::h3s_start_ok;
 use quic::h3s_event::AppEvent;
@@ -252,7 +254,7 @@ pub proof fn lemma_drained_pass(old: SpecQuicServer, d: Seq<u8>, path: PathId, n
 {
     let rx0 = rx_of_kp(old.h3s.conn, old.keys, old.kp, old.failed_lh, qs_nn(old), d, now).0;
     if rx0.packets.len() == 0 && rx0.error is None && old.h3s.conn.v_phase_spec() is Open && (rx0.reset_tail matches Some(x) && old.h3s.conn.v_reset_matches(x)) {
-        lemma_unopened_resets(old, d, path, now, rand, s1);
+        lemma_untaken_resets(old, d, path, now, rand, s1);
     }
     let t = tail_of(d);
     let (a, b) = (old.h3s.conn, s1.h3s.conn);
@@ -269,35 +271,84 @@ pub proof fn lemma_drained_pass(old: SpecQuicServer, d: Seq<u8>, path: PathId, n
     }
 }
 
-/// A datagram of which nothing opened leaves an open connection open, looking for the tokens it looked for.
+/// Packets of which none is marked leave the state as it was.
 #[verifier::spinoff_prover]
-proof fn lemma_unopened_kept(a: SpecConn, c: SpecConn, path: PathId, len: usize, now: u64, rand: Seq<u8>, t: Seq<u8>)
+proof fn lemma_marks_none(v: SpecConn, path: PathId, len: usize, first: Seq<u8>, ps: Seq<SpecPlain>, took: Seq<bool>, v2: SpecConn)
     requires
-        conn_step_on_datagram(a, c, path, len, Seq::empty(), None, now, rand),
+        marks_run(v, path, len, first, ps, took, v2),
+        forall|i: int| 0 <= i < took.len() ==> !#[trigger] took[i],
+    ensures
+        v2 == v,
+    decreases ps.len(),
+{
+    reveal(marks_run);
+    if ps.len() > 0 {
+        let m = choose|m: SpecConn| marks_run(v, path, len, first, ps.drop_last(), took.drop_last(), m) && #[trigger] packet_runs(m, path, len, first,
+            ps.last(), v2) && took.last() == packet_taken(m, path, len, first, ps.last());
+        assert forall|i: int| 0 <= i < took.drop_last().len() implies !#[trigger] took.drop_last()[i] by {
+            assert(!took[i]);
+        }
+        lemma_marks_none(v, path, len, first, ps.drop_last(), took.drop_last(), m);
+        assert(!took[took.len() - 1]);
+        reveal(packet_runs);
+    }
+}
+
+/// A datagram of which no packet was taken and none was in error leaves an open connection open, looking for the tokens it looked for.
+#[verifier::spinoff_prover]
+proof fn lemma_untaken_kept(a: SpecConn, c: SpecConn, path: PathId, len: usize, ps: Seq<SpecPlain>, now: u64, rand: Seq<u8>, t: Seq<u8>)
+    requires
+        conn_step_on_datagram(a, c, path, len, ps, None, now, rand),
         a.v_phase_spec() is Open,
+        ps.len() == 0 || c.rx_log.len() == a.rx_log.len(),
     ensures
         c.v_phase_spec() is Open,
         c.v_reset_matches(t) == a.v_reset_matches(t),
         c.rx_log == a.rx_log,
         c.v_close_spec() is None,
 {
-    assert(c.cids.peer_cids == a.cids.peer_cids) by {
-        reveal(quic::conn::conn_frames_judged);
-        assert(quic::conn::rxq_of(c) == quic::conn::rxq_of(a));
-    }
-    // Nothing was taken, so nothing was logged.
-    let ps = Seq::<quic::datagram::SpecPlain>::empty();
     let took = choose|took: Seq<bool>| took.len() == ps.len() && #[trigger] c.v_dgram_in(a, ps, took, None) && (c.v_phase_spec() is Open
         ==> c.v_dgram_took(a, path, ps, took)) && quic::rfc_conn::conn_took_logged(a, c, path, len, now, ps, None, took);
     let got = quic::rfc_conn::marked_pkts(path, quic::rfc_conn::rx_time(a, now), a.out_log.len(), ps, took);
-    assert(took.len() == 0 && !took.contains(true));
-    assert(got.len() == 0) by {
-        quic::rfc_conn::lemma_marked_some(path, quic::rfc_conn::rx_time(a, now), a.out_log.len(), ps, took);
-    }
-    assert(c.rx_log == a.rx_log + got) by {
+    quic::rfc_conn::lemma_marked_some(path, quic::rfc_conn::rx_time(a, now), a.out_log.len(), ps, took);
+    assert(c.rx_log == a.rx_log + got && conn_marked(a, c, path, len, ps, None, took)) by {
         reveal(quic::rfc_conn::conn_took_logged);
     }
+    if ps.len() == 0 {
+        assert(took.len() == 0 && !took.contains(true));
+    }
+    assert(got.len() == 0);
     assert(c.rx_log =~= a.rx_log);
+    assert forall|i: int| 0 <= i < took.len() implies !#[trigger] took[i] by {
+        if took[i] {
+            assert(took.contains(true));
+        }
+    }
+    if ps.len() == 0 {
+        assert(c.cids.peer_cids == a.cids.peer_cids) by {
+            reveal(quic::conn::conn_frames_judged);
+            assert(quic::conn::rxq_of(c) == quic::conn::rxq_of(a));
+        }
+    } else {
+        reveal(conn_marked);
+        let (v0, n, v) = choose|v0: SpecConn, n: int, v: SpecConn| conn_counted(a, path, len, v0) && #[trigger] marks_from(v0, path, len, ps, n, v, c,
+            None, took);
+        assert forall|i: int| 0 <= i < took.take(n).len() implies !#[trigger] took.take(n)[i] by {
+            assert(!took[i]);
+        }
+        lemma_marks_none(v0, path, len, ps[0].dcid, ps.take(n), took.take(n), v);
+        if n < ps.len() {
+            assert(!took[n]);
+        }
+        assert(c.v_phase_spec() is Open);
+        if n < ps.len() {
+            reveal(quic::conn::packet_stops);
+        }
+        assert(quic::conn::rxq_of(c) == quic::conn::rxq_of(v));
+        assert(c.cids.peer_cids == a.cids.peer_cids) by {
+            assert(quic::conn::rxq_of(v0) == quic::conn::rxq_of(a));
+        }
+    }
     quic::api_spec::conn_vocab::unfold::lemma_unfold_v_reset_matches(a, t);
     quic::api_spec::conn_vocab::unfold::lemma_unfold_v_reset_matches(c, t);
 }
@@ -306,32 +357,43 @@ proof fn lemma_unopened_kept(a: SpecConn, c: SpecConn, path: PathId, len: usize,
 //# However, the comparison MUST be performed
 //# when the first packet in an incoming datagram either cannot be
 //# associated with a connection or cannot be decrypted.
-/// The other way round from `lemma_drained_pass`: where nothing in `d` opened and its first packet did not (`reset_tail`), an open connection
-/// that looks for its last 16 bytes drains in the pipeline's pass.
+/// The other way round from `lemma_drained_pass`: where nothing in `d` is taken and none of its packets is in error, an open connection that looks
+/// for its last 16 bytes drains in the pipeline's pass, whether no packet opened or one did and was not processed.
 #[verifier::spinoff_prover]
-pub proof fn lemma_unopened_resets(old: SpecQuicServer, d: Seq<u8>, path: PathId, now: u64, rand: Seq<u8>, s1: SpecQuicServer)
+pub proof fn lemma_untaken_resets(old: SpecQuicServer, d: Seq<u8>, path: PathId, now: u64, rand: Seq<u8>, s1: SpecQuicServer)
     requires
         h3s_step_receive_kp(old.h3s, old.keys, old.kp, old.failed_lh, qs_nn(old), d, path, now, rand, s1.h3s, s1.kp, s1.failed_lh),
         ({
             let rx = rx_of_kp(old.h3s.conn, old.keys, old.kp, old.failed_lh, qs_nn(old), d, now).0;
-            &&& rx.packets.len() == 0
             &&& rx.error is None
             &&& rx.reset_tail matches Some(t) && old.h3s.conn.v_reset_matches(t)
         }),
         old.h3s.conn.v_phase_spec() is Open,
     ensures
-        s1.h3s.conn.v_phase_spec() is Draining,
-        s1.h3s.conn.rx_log == old.h3s.conn.rx_log,
-        s1.h3s.conn.v_close_spec() is None,
+        ({
+            let rx = rx_of_kp(old.h3s.conn, old.keys, old.kp, old.failed_lh, qs_nn(old), d, now).0;
+            rx.packets.len() > 0 && s1.h3s.conn.rx_log.len() > old.h3s.conn.rx_log.len() || {
+                &&& s1.h3s.conn.v_phase_spec() is Draining
+                &&& s1.h3s.conn.rx_log == old.h3s.conn.rx_log
+                &&& s1.h3s.conn.v_close_spec() is None
+            }
+        }),
 {
     hide(conn_step_on_datagram);
     reveal(h3s_step_receive_kp);
     let (a, b) = (old.h3s.conn, s1.h3s.conn);
     let rx = rx_of_kp(a, old.keys, old.kp, old.failed_lh, qs_nn(old), d, now).0;
     let c1 = choose|c1: SpecConn| #[trigger] pipe_mid(a, rx, d, path, now, rand, c1, b);
-    assert(rx.packets =~= Seq::empty());
-    lemma_unopened_kept(a, c1, path, d.len() as usize, now, rand, rx.reset_tail->Some_0);
-    lemma_drained_tail(c1, b, rx.reset_tail->Some_0, now);
+    let t = rx.reset_tail->Some_0;
+    crate::cids::lemma_mid_cids(a, rx, d, path, now, rand, c1, b);
+    lemma_drained_packets(a, c1, path, d.len() as usize, rx, now, rand);
+    lemma_drained_tail(c1, b, t, now);
+    if rx.packets.len() == 0 {
+        assert(rx.packets =~= Seq::empty());
+    }
+    if rx.packets.len() == 0 || c1.rx_log.len() == a.rx_log.len() {
+        lemma_untaken_kept(a, c1, path, d.len() as usize, rx.packets, now, rand, t);
+    }
 }
 
 /// The rest of `receive`, behind the pipeline's pass (`s1`): TLS, the refeed, AEAD_LIMIT_REACHED and `settle` take no token and end nothing for
@@ -387,7 +449,7 @@ pub proof fn lemma_receive_drained(old: SpecQuicServer, d: Seq<u8>, path: PathId
     lemma_drained_trans(a, b, new.h3s.conn, t);
 }
 
-/// And it does reset: a datagram of which nothing opened, its first packet neither, ending in a token that an open connection looks for, leaves
+/// And it does reset: a datagram of which no packet is taken and none is in error, ending in a token that an open connection looks for, leaves
 /// it draining with no close, its own or the client's (RFC 9000 §10.3.1).
 #[verifier::spinoff_prover]
 pub proof fn lemma_receive_resets(old: SpecQuicServer, d: Seq<u8>, path: PathId, now: u64, r: SpecRand, new: SpecQuicServer, ev: Seq<AppEvent>)
@@ -397,18 +459,20 @@ pub proof fn lemma_receive_resets(old: SpecQuicServer, d: Seq<u8>, path: PathId,
         old.h3s.conn.v_phase_spec() is Open,
         ({
             let rx = rx_of_kp(old.h3s.conn, old.keys, old.kp, old.failed_lh, qs_nn(old), d, now).0;
-            &&& rx.packets.len() == 0
             &&& rx.error is None
             &&& rx.reset_tail matches Some(t) && old.h3s.conn.v_reset_matches(t)
         }),
     ensures
-        quiet(new.h3s.conn),
-        !peer_closed(old.h3s.conn, new.h3s.conn),
+        ({
+            let rx = rx_of_kp(old.h3s.conn, old.keys, old.kp, old.failed_lh, qs_nn(old), d, now).0;
+            rx.packets.len() > 0 && new.h3s.conn.rx_log.len() > old.h3s.conn.rx_log.len() || quiet(new.h3s.conn) && !peer_closed(old.h3s.conn,
+                new.h3s.conn)
+        }),
 {
     reveal(receive_step);
     let (s1, s2, s2b, s3, s3c) = choose|s1: SpecQuicServer, s2: SpecQuicServer, s2b: SpecQuicServer, s3: SpecQuicServer,
         s3c: SpecQuicServer| #[trigger] receive_mid_kp(old, d, path, now, r, new, ev, s1, s2, s2b, s3, s3c);
-    lemma_unopened_resets(old, d, path, now, r.conn, s1);
+    lemma_untaken_resets(old, d, path, now, r.conn, s1);
     lemma_receive_rest(old, d, path, now, r, new, ev, s1, s2, s2b, s3, s3c);
 }
 

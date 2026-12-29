@@ -34,6 +34,9 @@ pub mod sent_known;
 pub mod sent_shut;
 /// Proof only.
 #[cfg(verus_keep_ghost)]
+pub mod shut_why;
+/// Proof only.
+#[cfg(verus_keep_ghost)]
 pub mod sent_from;
 /// Proof only.
 #[cfg(verus_keep_ghost)]
@@ -90,6 +93,7 @@ pub mod cost;
 pub mod critic;
 pub mod crowd;
 pub mod dropped;
+#[cfg(verus_keep_ghost)]
 pub mod ended;
 pub mod fair;
 /// Proof only.
@@ -150,9 +154,9 @@ pub mod paths_counted;
 #[cfg(verus_keep_ghost)]
 pub mod home_end;
 #[cfg(verus_keep_ghost)]
-pub mod rooms;
+pub mod ending_home;
 #[cfg(verus_keep_ghost)]
-pub mod ran_out;
+pub mod rooms;
 #[cfg(verus_keep_ghost)]
 pub mod home_fits;
 #[cfg(verus_keep_ghost)]
