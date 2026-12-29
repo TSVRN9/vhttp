@@ -122,3 +122,38 @@ fn a_discard_with_an_ack_of_an_earlier_handshake_packet_keeps_the_persistent_con
         assert!(before + after >= 1200, "k={k}: {before} + {after} bytes");
     }
 }
+
+/// The client's transport parameters arrive with a `max_ack_delay` of 200 ms after the Initial packets of `run` are lost and
+/// before the controller has all of them, as they do when the client is asked to retry its ClientHello. The lot is judged by
+/// the delay held when it was declared lost, the default 25 ms (RFC 9002 B.8; docs/rca/2026-12-29-delay-at-the-pump.md).
+#[test]
+fn parameters_after_a_loss_do_not_change_its_persistent_congestion() {
+    for k in 0..3 {
+        let mut c = accepted();
+        write(&mut c, PacketKind::Initial, 50);
+        drain(&mut c, 0);
+        c.on_datagram_b(0, 12000, vec![ini(1, vec![ack(0)])], None, 100 * MS, &rnd(2), Tracked::assume_new());
+        pump(&mut c);
+        let mut last = 0;
+        for at in [110, 1150, 1155, 1300] {
+            write(&mut c, PacketKind::Initial, 50);
+            let v = drain(&mut c, at * MS);
+            if let Some(p) = v.iter().filter(|p| p.0 == PacketKind::Initial && p.2).last() {
+                last = p.1;
+            }
+        }
+        c.on_datagram_b(0, 1200, vec![ini(2, vec![ack(last)])], None, 1410 * MS, &rnd(2), Tracked::assume_new());
+        for _ in 0..k {
+            c.backlog_step_b(0, Tracked::assume_new());
+        }
+        let mut p = ptp();
+        p.max_ack_delay = 200;
+        c.on_peer_params(&p, 1410 * MS);
+        assert_eq!(c.phase(), Phase::Open);
+        pump(&mut c);
+        write(&mut c, PacketKind::Initial, 9000);
+        let n = flush(&mut c, 1600 * MS);
+        // kMinimumWindow (2 * 1200)
+        assert!(n >= 1200 && n <= 2400 + 100, "k={k}: {n} bytes");
+    }
+}

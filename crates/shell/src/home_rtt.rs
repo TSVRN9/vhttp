@@ -635,6 +635,12 @@ proof fn lemma_next_on(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, old: SpecServ
         lemma_hears_on(h, cfg, ls, old, u, new, w, w2, fs, c, x);
     } else {
         lemma_made_unit(h, cfg, ls, old, u, new, w, w2, fs, c);
+        assert(ack_tp_in(old.slots[c].q.log).mad == their_mad(tls(h, cfg, ls[j], fs[j]).1)) by {
+            assert(spaces_told(h, cfg, ls[j], fs[j], old.slots[c].q.h3s.conn.ld)) by {
+                lemma_spaces(h, cfg, ls[j], old, w, fs, c);
+            }
+            crate::home_fired::lemma_view_tls(h, cfg, ls[j], old, w, fs, c, x);
+        }
         lemma_quiets_on(h, cfg, ls, old, u, new, w, w2, fs, c, x);
     }
 }
@@ -666,6 +672,7 @@ pub proof fn lemma_tally_use(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, s: Spec
 proof fn lemma_quiets_on(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, old: SpecServer, u: Unit, new: SpecServer, w: World, w2: World, fs: Seq<Seq<Act>>, c: ConnId, x: Addr)
     requires
         unit_at(h, old, u, new, w, w2),
+        ack_tp_in(old.slots[c].q.log).mad == their_mad(tls(h, cfg, ls[w.who[c]], fs[w.who[c]]).1),
         unit_ok(old, u, new),
         world_ok(old, w),
         new.hist.is_prefix_of(h),
@@ -713,6 +720,10 @@ proof fn lemma_quiets_on(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, old: SpecSe
         lemma_unit_quiet(old, u, new, c);
         lemma_unit_risen(h, cfg, ls, old, u, new, w, w2, fs, c, x);
         lemma_unit_tied(h, old, u, new, w, w2, fs, c);
+        assert(crate::late::delays_as(h, cfg, l, a, n.q.h3s.conn.ld, s.q.h3s.conn.ld.steps.len() as int, n.q.h3s.conn.ld.steps.len() as int)) by {
+            crate::home_unit::lemma_unit_quiet(old, u, new, c);
+            crate::late::lemma_delays_by(h, cfg, l, a, n.q.h3s.conn.ld, s.q.h3s.conn.ld.steps.len() as int, n.q.h3s.conn.ld.steps.len() as int, ack_tp_in(s.q.log).mad);
+        }
         lemma_quiet_slot(h, cfg, l, s, n, a, xs, u is Transmit, old.last_now, x);
     }
 }

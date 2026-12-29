@@ -89,7 +89,7 @@ proof fn lemma_spare_rec(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, ys: 
 }
 
 pub open spec fn slack_act(h: Seq<Ev>, cfg: SpecConfig, l: Life, at: Addr, a: Seq<Act>, y: Act) -> bool {
-    y matches Act::Lost { k, pn, est } && slack(h, cfg, l, at, a, k, pn) && est == rtt(h, cfg, l, a, at)
+    y matches Act::Lost { k, pn, est, mad } && slack(h, cfg, l, at, a, k, pn) && est == rtt(h, cfg, l, a, at) && mad == their_mad(tls(h, cfg, l, a).1)
 }
 
 /// Packets lost together, each so.
@@ -131,6 +131,10 @@ pub proof fn lemma_rulings_lose(h: Seq<Ev>, cfg: SpecConfig, l: Life, at: Addr, 
             }
         }
         assert(a + ys =~= (a + zs).push(y));
+        assert forall|m: int| 0 <= m < zs.len() implies !((#[trigger] zs[m]) is Tls) by {
+            assert(slack_act(h, cfg, l, at, a, ys[m]) && zs[m] == ys[m]);
+        }
+        lemma_tls_idle(h, cfg, l, a, zs);
         lemma_rulings_push(h, cfg, l, at, a + zs, y);
     }
 }
@@ -252,11 +256,51 @@ pub proof fn lemma_given_on(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, r
 /// `act`, from `s`, may be what the acts `a` lose next: it is no later than their time, dates the packets as they do, and is of a space in use.
 pub open spec fn in_time(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, s: LdState, act: LdAct) -> bool {
     match act {
-        LdAct::Lost { k, now, .. } => now <= time_of(h, a) && aged(h, a, s, k) && (s.fl[sp(k)].len() > 0 ==> !discarded(h, cfg, l, a, k)),
-        LdAct::Evicted { k } => spare(h, cfg, l, a) && (s.fl[sp(k)].len() > 0 ==> !discarded(h, cfg, l, a, k)),
+        LdAct::Lost { k, now, mad, .. } => mad == their_mad(tls(h, cfg, l, a).1) && now <= time_of(h, a) && aged(h, a, s, k) && (s.fl[sp(k)].len() > 0 ==> !discarded(h, cfg, l, a, k)),
+        LdAct::Evicted { k, mad } => mad == their_mad(tls(h, cfg, l, a).1) && spare(h, cfg, l, a) && (s.fl[sp(k)].len() > 0 ==> !discarded(h, cfg, l, a, k)),
         LdAct::Pump { .. } => s.v.teardown == 0 ==> front_live(h, cfg, l, a, s),
         _ => true,
     }
+}
+
+/// Each loss of steps `i` to `j` keeps the `max_ack_delay` of the client's that the acts `a` have.
+pub open spec fn delays_as(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, r: LdRun, i: int, j: int) -> bool {
+    forall|v: int| i <= v < j && ((#[trigger] r.steps[v]).act is Lost || r.steps[v].act is Evicted) ==> act_mad(r.steps[v].act) == their_mad(tls(h, cfg, l, a).1)
+}
+
+/// Only what TLS is handed changes what it has.
+pub proof fn lemma_tls_idle(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, ys: Seq<Act>)
+    requires
+        forall|i: int| 0 <= i < ys.len() ==> !((#[trigger] ys[i]) is Tls),
+    ensures
+        tls(h, cfg, l, a + ys) == tls(h, cfg, l, a),
+    decreases ys.len(),
+{
+    hide(tls::server::spec_on_crypto);
+    if ys.len() == 0 {
+        assert(a + ys =~= a);
+    } else {
+        let zs = ys.drop_last();
+        assert forall|i: int| 0 <= i < zs.len() implies !((#[trigger] zs[i]) is Tls) by {
+            assert(zs[i] == ys[i]);
+        }
+        lemma_tls_idle(h, cfg, l, a, zs);
+        assert((a + ys).drop_last() =~= a + zs);
+        assert((a + ys).last() == ys[ys.len() - 1]);
+    }
+}
+
+/// ... as the steps of calls that went by that one do.
+pub proof fn lemma_delays_by(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, r: LdRun, i: int, j: int, mad: u64)
+    requires
+        0 <= i,
+        j <= r.steps.len(),
+        mads_by(r, i, mad),
+        mad == their_mad(tls(h, cfg, l, a).1),
+    ensures
+        delays_as(h, cfg, l, a, r, i, j),
+{
+    reveal(mads_by);
 }
 
 /// So are steps `i` to `j` of `r`.
@@ -284,6 +328,10 @@ pub proof fn lemma_timely_part(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>
 {
     reveal(timely);
     lemma_rec_idle(h, a, ys);
+    assert forall|m: int| 0 <= m < ys.len() implies !((#[trigger] ys[m]) is Tls) by {
+        assert(is_rec(ys[m]));
+    }
+    lemma_tls_idle(h, cfg, l, a, ys);
     assert forall|v: int| i2 <= v < j2 implies in_time(h, cfg, l, a + ys, r.at(v), (#[trigger] r.steps[v]).act) by {
         let (s, act) = (r.at(v), r.steps[v].act);
         assert(in_time(h, cfg, l, a, s, act));
@@ -318,6 +366,7 @@ pub proof fn lemma_timely(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, r: 
         given_too(h, cfg, l, a, r.at(i)),
         forall|v: int| i <= v < j ==> ((#[trigger] r.steps[v]).act matches LdAct::Lost { now, .. } ==> now <= t),
         forall|v: int| i <= v < j && (#[trigger] r.steps[v]).act is Evicted ==> spare(h, cfg, l, a),
+        delays_as(h, cfg, l, a, r, i, j),
     ensures
         timely(h, cfg, l, a, r, i, j),
 {
@@ -398,7 +447,7 @@ pub proof fn lemma_lost_slack(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>,
     assert(in_time(h, cfg, l, a, s, act)) by {
         reveal(timely);
     }
-    if let LdAct::Lost { k, now, q, n } = act {
+    if let LdAct::Lost { k, now, q, n, mad } = act {
         assert(s.v.rtt.dom().contains(q));
         assert(q == z);
         assert forall|m: int| 0 <= m < ys.len() implies slack_act(h, cfg, l, x, a, #[trigger] ys[m]) by {

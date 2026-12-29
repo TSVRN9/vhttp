@@ -629,6 +629,7 @@ proof fn lemma_weave_quiet(h: Seq<Ev>, cfg: SpecConfig, l: Life, r: LdRun, addrs
         sync(h, cfg, l, b, r.at(o), 0, x),
         b.len() > 0,
         forall|v: int| 0 <= v < xs.len() ==> sent_or_said(#[trigger] xs[v]),
+        crate::late::delays_as(h, cfg, l, b, r, o, r.steps.len() as int),
         risen(h, b, xs),
         0 <= n <= xs.len(),
         tied(sents(r.steps), flights(h, b) + flights(h, xs), addrs),
@@ -639,6 +640,7 @@ proof fn lemma_weave_quiet(h: Seq<Ev>, cfg: SpecConfig, l: Life, r: LdRun, addrs
     ensures
         ({
             let a = weave(r, addrs, tx, o, b, xs, n);
+            &&& tls(h, cfg, l, a) == tls(h, cfg, l, b)
             &&& o <= stop(r, tx, o, xs, n) <= r.steps.len()
             &&& sync(h, cfg, l, a, r.at(stop(r, tx, o, xs, n)), 0, x)
             &&& a.len() > 0 && a[0] == b[0]
@@ -707,6 +709,7 @@ proof fn lemma_quiet_timely(h: Seq<Ev>, cfg: SpecConfig, l: Life, r: LdRun, addr
         lost_by(r, i, t),
         t <= time_of(h, a),
         forall|v: int| i <= v < j && (#[trigger] r.steps[v]).act is Evicted ==> spare(h, cfg, l, a),
+        crate::late::delays_as(h, cfg, l, a, r, i, j),
     ensures
         timely(h, cfg, l, a, r, i, j),
 {
@@ -777,6 +780,7 @@ pub proof fn lemma_quiet_slot(h: Seq<Ev>, cfg: SpecConfig, l: Life, s: SpecSlot,
         hushed(n.q.h3s.conn.ld, s.q.h3s.conn.ld.steps.len() as int),
         lone(n.q, 0),
         one_addr(n.addrs, 0, x),
+        crate::late::delays_as(h, cfg, l, a, n.q.h3s.conn.ld, s.q.h3s.conn.ld.steps.len() as int, n.q.h3s.conn.ld.steps.len() as int),
         forall|v: int| 0 <= v < xs.len() ==> sent_or_said(#[trigger] xs[v]),
         risen(h, a, xs),
         tied(sents(n.q.h3s.conn.ld.steps), flights(h, a) + flights(h, xs), n.addrs),

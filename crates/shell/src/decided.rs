@@ -131,9 +131,9 @@ pub proof fn lemma_judged_push(h: Seq<Ev>, a: Seq<Act>, x: Act)
 // =====================================================================================================================
 
 /// What the detected packet `f` became, lost by the round trips `est`.
-pub open spec fn verdict(f: Fate, est: Map<PathId, SpecPathRtt>) -> Act {
+pub open spec fn verdict(f: Fate, est: Map<PathId, SpecPathRtt>, mad: u64) -> Act {
     let (k, pn) = (space_kind(f.space), f.r.pn);
-    if f.lost { Act::Lost { k, pn, est: est[f.r.path] } } else { Act::Acked { k, pn } }
+    if f.lost { Act::Lost { k, pn, est: est[f.r.path], mad } } else { Act::Acked { k, pn } }
 }
 
 /// `x` neither decides nor counts.
@@ -148,7 +148,7 @@ pub proof fn lemma_step_is(a: LdState, act: LdAct, b: LdState, addrs: Map<PathId
     ensures
         ({
             let (ys, d, t) = (step_acts(a, act, b, addrs), detects(a, act), pumps(a, act));
-            &&& d.len() > 0 ==> t.len() == 0 && ys == Seq::new(d.len(), |m: int| verdict(d[m], a.v.rtt))
+            &&& d.len() > 0 ==> t.len() == 0 && ys == Seq::new(d.len(), |m: int| verdict(d[m], a.v.rtt, act_mad(act)))
             &&& d.len() == 0 && t.len() > 0 && (t[0].lost || live(a.v, t[0])) ==> t.len() == 1 && ys.len() > 0 && counts(ys[0], space_kind(t[0].space), t[0].r.pn)
                 && (ys[0]->Counted_grow ==> !t[0].lost)
                 && forall|m: int| 1 <= m < ys.len() ==> idle_act(#[trigger] ys[m])
@@ -160,35 +160,35 @@ pub proof fn lemma_step_is(a: LdState, act: LdAct, b: LdState, addrs: Map<PathId
         LdAct::Acked { k, .. } => {
             assert(space_kind(sp(k) as nat) == k);
             assert(ys.len() == d.len());
-            assert(forall|m: int| 0 <= m < d.len() ==> ys[m] == verdict(d[m], a.v.rtt));
-            assert(d.len() > 0 ==> ys =~= Seq::new(d.len(), |m: int| verdict(d[m], a.v.rtt)));
+            assert(forall|m: int| 0 <= m < d.len() ==> ys[m] == verdict(d[m], a.v.rtt, act_mad(act)));
+            assert(d.len() > 0 ==> ys =~= Seq::new(d.len(), |m: int| verdict(d[m], a.v.rtt, act_mad(act))));
         },
         LdAct::Lost { k, .. } => {
             assert(space_kind(sp(k) as nat) == k);
-            assert(d.len() > 0 ==> ys =~= Seq::new(d.len(), |m: int| verdict(d[m], a.v.rtt)));
+            assert(d.len() > 0 ==> ys =~= Seq::new(d.len(), |m: int| verdict(d[m], a.v.rtt, act_mad(act))));
         },
         LdAct::Evicted { k } => {
             assert(space_kind(sp(k) as nat) == k);
-            assert(d.len() > 0 ==> ys =~= Seq::new(d.len(), |m: int| verdict(d[m], a.v.rtt)));
+            assert(d.len() > 0 ==> ys =~= Seq::new(d.len(), |m: int| verdict(d[m], a.v.rtt, act_mad(act))));
         },
         LdAct::Pump { mad, .. } => {
             if a.v.backlog.len() > 0 {
                 let x = a.v.backlog[0];
-                lemma_persist_idle(b.v, x, mad, addrs, x.records.len() as int);
+                lemma_persist_idle(b.v, x, addrs, x.records.len() as int);
             }
         },
         _ => {},
     }
 }
 
-pub proof fn lemma_persist_idle(v: quic::api_spec::conn_api::SpecRecovery, b: quic::api_spec::conn_api::SpecRecBatch, mad: u64, addrs: Map<PathId, Addr>, n: int)
+pub proof fn lemma_persist_idle(v: quic::api_spec::conn_api::SpecRecovery, b: quic::api_spec::conn_api::SpecRecBatch, addrs: Map<PathId, Addr>, n: int)
     ensures
-        forall|x: int| 0 <= x < persist_acts(v, b, mad, addrs, n).len() ==> idle_act(#[trigger] persist_acts(v, b, mad, addrs, n)[x]),
+        forall|x: int| 0 <= x < persist_acts(v, b, addrs, n).len() ==> idle_act(#[trigger] persist_acts(v, b, addrs, n)[x]),
     decreases n,
 {
     if n > 0 {
-        lemma_persist_idle(v, b, mad, addrs, n - 1);
-        let (xs, ys) = (persist_acts(v, b, mad, addrs, n - 1), persist_acts(v, b, mad, addrs, n));
+        lemma_persist_idle(v, b, addrs, n - 1);
+        let (xs, ys) = (persist_acts(v, b, addrs, n - 1), persist_acts(v, b, addrs, n));
         assert forall|x: int| 0 <= x < ys.len() implies idle_act(#[trigger] ys[x]) by {
             if x < xs.len() {
                 assert(ys[x] == xs[x]);

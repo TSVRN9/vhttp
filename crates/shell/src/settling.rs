@@ -41,9 +41,9 @@ pub open spec fn all_settled(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>) 
 
 /// `pn` of `k` left, counts and is outstanding after `a`; the last packet opened acknowledged it iff it is not lost. A loss, by the round trip
 /// `lost`, is one the model allows (`master::lost_ok`).
-pub open spec fn verdict_ok(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, k: PacketKind, pn: u64, lost: Option<SpecPathRtt>) -> bool {
+pub open spec fn verdict_ok(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, k: PacketKind, pn: u64, lost: Option<(SpecPathRtt, u64)>) -> bool {
     &&& find_pkt(pkts(h, a), k, pn) matches Some(x) && x.counts && outstanding(h, cfg, l, a, x) && (fated(h, cfg, l, a, x) == Some(false)) == (lost is None)
-    &&& lost matches Some(est) ==> lost_ok(h, cfg, l, a, k, pn, est)
+    &&& lost matches Some((est, mad)) ==> lost_ok(h, cfg, l, a, k, pn, est, mad)
 }
 
 /// An act of recovery, a datagram sent, what HTTP/3 read or answered, or the client's reset.
@@ -133,7 +133,7 @@ proof fn lemma_live_take(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, m: i
 pub open spec fn all_verdicts(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>) -> bool {
     forall|m: int| 0 <= m < a.len() ==> match #[trigger] a[m] {
         Act::Acked { k, pn } => verdict_ok(h, cfg, l, a.take(m), k, pn, None),
-        Act::Lost { k, pn, est } => verdict_ok(h, cfg, l, a.take(m), k, pn, Some(est)),
+        Act::Lost { k, pn, est, mad } => verdict_ok(h, cfg, l, a.take(m), k, pn, Some((est, mad))),
         Act::Counted { k, pn, grow } => to_count(h, cfg, l, a.take(m), k, pn, grow),
         _ => true,
     }
@@ -149,7 +149,7 @@ proof fn lemma_taken_ok(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, m: in
         grow ==> crate::ruling::held(h, cfg, l, a.take(m), k),
         forall|i: int| 0 <= i < m ==> match #[trigger] a[i] {
             Act::Acked { k, pn } => verdict_ok(h, cfg, l, a.take(i), k, pn, None),
-            Act::Lost { k, pn, est } => verdict_ok(h, cfg, l, a.take(i), k, pn, Some(est)),
+            Act::Lost { k, pn, est, mad } => verdict_ok(h, cfg, l, a.take(i), k, pn, Some((est, mad))),
             _ => true,
         },
     ensures
@@ -255,7 +255,7 @@ proof fn lemma_verdict(h: Seq<Ev>, cfg: SpecConfig, l: Life, at: Addr, a: Seq<Ac
         all_to(h, a, at),
         a.len() > 0 ==> a[0] is Opened || a[0] is Refused,
     ensures
-        verdict_ok(h, cfg, l, a, k, pn, if y is Acked { None } else { Some(y->Lost_est) }),
+        verdict_ok(h, cfg, l, a, k, pn, if y is Acked { None } else { Some((y->Lost_est, y->Lost_mad)) }),
 {
     let f = choose|f: int| 0 <= f < crate::recs::flights(h, a).len() && (#[trigger] crate::recs::flights(h, a)[f]).p.kind == k && crate::recs::flights(h, a)[f].p.pn == pn
         && quic::api_spec::ld_sent::elic(crate::recs::flights(h, a)[f].p);
@@ -296,7 +296,7 @@ proof fn lemma_verdict(h: Seq<Ev>, cfg: SpecConfig, l: Life, at: Addr, a: Seq<Ac
         } else {
             assert(fated(h, cfg, l, a, x) == Some(true));
         }
-        assert(lost_ok(h, cfg, l, a, k, pn, y->Lost_est));
+        assert(lost_ok(h, cfg, l, a, k, pn, y->Lost_est, y->Lost_mad));
     }
 }
 
@@ -314,7 +314,7 @@ proof fn lemma_verdict_at(h: Seq<Ev>, cfg: SpecConfig, l: Life, at: Addr, a: Seq
         a[m] is Acked || a[m] is Lost,
     ensures
         a[m] matches Act::Acked { k, pn } ==> verdict_ok(h, cfg, l, a.take(m), k, pn, None),
-        a[m] matches Act::Lost { k, pn, est } ==> verdict_ok(h, cfg, l, a.take(m), k, pn, Some(est)),
+        a[m] matches Act::Lost { k, pn, est, mad } ==> verdict_ok(h, cfg, l, a.take(m), k, pn, Some((est, mad))),
 {
     reveal(all_ruled);
     reveal(all_judged);
@@ -363,7 +363,7 @@ pub proof fn lemma_rulings_say(h: Seq<Ev>, cfg: SpecConfig, l: Life, at: Addr, a
     reveal(all_judged);
     assert forall|m: int| 0 <= m < a.len() implies match #[trigger] a[m] {
         Act::Acked { k, pn } => verdict_ok(h, cfg, l, a.take(m), k, pn, None),
-        Act::Lost { k, pn, est } => verdict_ok(h, cfg, l, a.take(m), k, pn, Some(est)),
+        Act::Lost { k, pn, est, mad } => verdict_ok(h, cfg, l, a.take(m), k, pn, Some((est, mad))),
         Act::Counted { k, pn, grow } => to_count(h, cfg, l, a.take(m), k, pn, grow),
         _ => true,
     } by {
@@ -374,7 +374,7 @@ pub proof fn lemma_rulings_say(h: Seq<Ev>, cfg: SpecConfig, l: Life, at: Addr, a
             Act::Counted { k, pn, grow } => {
                 assert forall|i: int| 0 <= i < m implies match #[trigger] a[i] {
                     Act::Acked { k, pn } => verdict_ok(h, cfg, l, a.take(i), k, pn, None),
-                    Act::Lost { k, pn, est } => verdict_ok(h, cfg, l, a.take(i), k, pn, Some(est)),
+                    Act::Lost { k, pn, est, mad } => verdict_ok(h, cfg, l, a.take(i), k, pn, Some((est, mad))),
                     _ => true,
                 } by {
                     if a[i] is Acked || a[i] is Lost {

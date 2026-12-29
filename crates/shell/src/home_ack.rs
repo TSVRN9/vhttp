@@ -681,6 +681,10 @@ pub proof fn lemma_packet_ack(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>,
         reveal(sync);
     }
     let c = b + run_acts(r, addrs, i, v);
+    assert(crate::late::delays_as(h, cfg, l, a, r, i, v)) by {
+        quic::api_spec::ld_frames::lemma_frames_mads(e0, e1, of_kind(y->Opened_p.kind, y->Opened_p.frames), now, tp);
+        reveal(quic::api_spec::ld_late::mads_by);
+    }
     lemma_acked_ruled(h, cfg, l, a, y, r, i, v, addrs, p, x);
     lemma_acked_sync(h, cfg, l, a, y, r, i, v, addrs, z, x);
     lemma_idle_tail(h, cfg, l, c, r, v, j, addrs, z, x);
@@ -695,6 +699,7 @@ proof fn lemma_acked_ruled(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, y:
         y is Opened,
         stands(h, a, r, i, addrs, p, x),
         home_act(h, y, x),
+        crate::late::delays_as(h, cfg, l, a, r, i, v),
         all_judged(h, a),
         rulings(h, cfg, l, x, a),
         i <= v <= r.steps.len(),

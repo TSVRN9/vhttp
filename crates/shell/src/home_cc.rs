@@ -701,7 +701,7 @@ pub proof fn lemma_not_dropped(r: LdRun, m: Map<PathId, Addr>, i: int, j: int)
         assert forall|n: int| 0 <= n < ys.len() implies !((#[trigger] ys[n]) is Dropped) by {
             if let LdAct::Pump { mad, .. } = act {
                 if s.v.backlog.len() > 0 {
-                    lemma_persist_kind(t.v, s.v.backlog[0], mad, m, s.v.backlog[0].records.len() as int);
+                    lemma_persist_kind(t.v, s.v.backlog[0], m, s.v.backlog[0].records.len() as int);
                 }
             }
         }
@@ -716,13 +716,13 @@ pub proof fn lemma_not_dropped(r: LdRun, m: Map<PathId, Addr>, i: int, j: int)
     }
 }
 
-pub proof fn lemma_persist_kind(v: SpecRecovery, b: SpecRecBatch, mad: u64, addrs: Map<PathId, Addr>, n: int)
+pub proof fn lemma_persist_kind(v: SpecRecovery, b: SpecRecBatch, addrs: Map<PathId, Addr>, n: int)
     ensures
-        forall|i: int| 0 <= i < persist_acts(v, b, mad, addrs, n).len() ==> (#[trigger] persist_acts(v, b, mad, addrs, n)[i]) is Persist,
+        forall|i: int| 0 <= i < persist_acts(v, b, addrs, n).len() ==> (#[trigger] persist_acts(v, b, addrs, n)[i]) is Persist,
     decreases n,
 {
     if n > 0 {
-        lemma_persist_kind(v, b, mad, addrs, n - 1);
+        lemma_persist_kind(v, b, addrs, n - 1);
     }
 }
 

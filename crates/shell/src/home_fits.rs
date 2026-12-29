@@ -100,7 +100,7 @@ pub open spec fn no_probing(y: Act) -> bool {
 
 pub proof fn lemma_persist_plain(v: quic::api_spec::conn_api::SpecRecovery, b: quic::api_spec::conn_api::SpecRecBatch, mad: u64, addrs: Map<PathId, Addr>, n: int)
     ensures
-        forall|i: int| 0 <= i < persist_acts(v, b, mad, addrs, n).len() ==> (#[trigger] persist_acts(v, b, mad, addrs, n)[i]) is Persist,
+        forall|i: int| 0 <= i < persist_acts(v, b, addrs, n).len() ==> (#[trigger] persist_acts(v, b, addrs, n)[i]) is Persist,
     decreases n,
 {
     if n > 0 {

@@ -102,13 +102,14 @@ verus! {
 // What the acts decided, and what the steps did
 // =====================================================================================================================
 
-/// What is lost stays so, by the round trip it was lost by.
+/// What is lost stays so, by the round trip and the `max_ack_delay` it was lost by.
 pub proof fn lemma_lost_on(a: Seq<Act>, ys: Seq<Act>, k: PacketKind, pn: u64)
     requires
         is_lost(a, k, pn),
     ensures
         is_lost(a + ys, k, pn),
         est_of(a + ys, k, pn) == est_of(a, k, pn),
+        mad_of(a + ys, k, pn) == mad_of(a, k, pn),
     decreases ys.len(),
 {
     if ys.len() == 0 {
@@ -132,6 +133,7 @@ proof fn lemma_lost_first(a: Seq<Act>, ys: Seq<Act>, y: int, k: PacketKind, pn: 
     ensures
         is_lost(a + ys, k, pn),
         est_of(a + ys, k, pn) == ys[y]->Lost_est,
+        mad_of(a + ys, k, pn) == ys[y]->Lost_mad,
 {
     let c = a + ys.take(y);
     let d = c.push(ys[y]);
@@ -161,7 +163,7 @@ pub proof fn lemma_only_lost(s: LdState, act: LdAct, t: LdState, m: Map<PathId, 
 {
     if let LdAct::Pump { mad, .. } = act {
         if s.v.backlog.len() > 0 {
-            lemma_persist_kind(t.v, s.v.backlog[0], mad, m, s.v.backlog[0].records.len() as int);
+            lemma_persist_kind(t.v, s.v.backlog[0], m, s.v.backlog[0].records.len() as int);
         }
     }
 }
@@ -174,7 +176,7 @@ pub open spec fn known(a: Seq<Act>, r: LdRun, i: int) -> bool {
         a,
         k,
         r.at(u).fl[sp(k)][y].pn,
-    ) == r.at(u).v.rtt[r.at(u).fl[sp(k)][y].path]
+    ) == r.at(u).v.rtt[r.at(u).fl[sp(k)][y].path] && mad_of(a, k, r.at(u).fl[sp(k)][y].pn) == act_mad(r.steps[u].act)
     &&& forall|u: int, k: PacketKind, y: int| 0 <= u < i && #[trigger] acks_at(r, u, k, y) ==> is_acked(a, k, r.at(u).fl[sp(k)][y].pn)
     &&& forall|k: PacketKind, pn: u64| #[trigger] is_lost(a, k, pn) ==> exists|u: int, y: int| 0 <= u < i && #[trigger] loses_at(r, u, k, y) && r.at(u).fl[sp(k)][y].pn == pn
 }
@@ -243,7 +245,7 @@ proof fn lemma_known_lost(a: Seq<Act>, r: LdRun, i: int, m: Map<PathId, Addr>)
         b,
         k,
         r.at(u).fl[sp(k)][y].pn,
-    ) == r.at(u).v.rtt[r.at(u).fl[sp(k)][y].path]
+    ) == r.at(u).v.rtt[r.at(u).fl[sp(k)][y].path] && mad_of(b, k, r.at(u).fl[sp(k)][y].pn) == act_mad(r.steps[u].act)
             &&& forall|k: PacketKind, pn: u64| #[trigger] is_lost(b, k, pn) ==> exists|u: int, y: int|
         0 <= u < i + 1 && #[trigger] loses_at(r, u, k, y) && r.at(u).fl[sp(k)][y].pn == pn
         }),
@@ -259,19 +261,19 @@ proof fn lemma_known_lost(a: Seq<Act>, r: LdRun, i: int, m: Map<PathId, Addr>)
         b,
         k,
         r.at(u).fl[sp(k)][y].pn,
-    ) == r.at(u).v.rtt[r.at(u).fl[sp(k)][y].path] by {
+    ) == r.at(u).v.rtt[r.at(u).fl[sp(k)][y].path] && mad_of(b, k, r.at(u).fl[sp(k)][y].pn) == act_mad(r.steps[u].act) by {
         let pn = r.at(u).fl[sp(k)][y].pn;
         if u < i {
             lemma_lost_on(a, ys, k, pn);
         } else {
             let f = s.fl[sp(k)];
-            assert(ys[y] == (Act::Lost { k, pn, est: s.v.rtt[f[y].path] }));
+            assert(ys[y] == (Act::Lost { k, pn, est: s.v.rtt[f[y].path], mad: act_mad(act) }));
             if is_lost(a, k, pn) {
                 let (v, x) = choose|v: int, x: int| 0 <= v < i && #[trigger] loses_at(r, v, k, x) && r.at(v).fl[sp(k)][x].pn == pn;
                 theorem_detected_once(r, v, i, k, x, y);
             }
             assert forall|e: int| 0 <= e < y implies !((#[trigger] ys[e]) matches Act::Lost { k: k2, pn: p, .. } && k2 == k && p == pn) by {
-                assert(ys[e] == (Act::Lost { k, pn: f[e].pn, est: s.v.rtt[f[e].path] }));
+                assert(ys[e] == (Act::Lost { k, pn: f[e].pn, est: s.v.rtt[f[e].path], mad: act_mad(act) }));
                 lemma_flight(r, i, k);
                 assert(f[e].pn < f[y].pn);
             }
@@ -330,7 +332,7 @@ pub proof fn lemma_only_acked(s: LdState, act: LdAct, t: LdState, m: Map<PathId,
 {
     if let LdAct::Pump { mad, .. } = act {
         if s.v.backlog.len() > 0 {
-            lemma_persist_kind(t.v, s.v.backlog[0], mad, m, s.v.backlog[0].records.len() as int);
+            lemma_persist_kind(t.v, s.v.backlog[0], m, s.v.backlog[0].records.len() as int);
         }
     }
 }
@@ -358,7 +360,7 @@ pub proof fn lemma_known_more(a: Seq<Act>, ys: Seq<Act>, r: LdRun, i: int)
         b,
         k,
         r.at(u).fl[sp(k)][y].pn,
-    ) == r.at(u).v.rtt[r.at(u).fl[sp(k)][y].path] by {
+    ) == r.at(u).v.rtt[r.at(u).fl[sp(k)][y].path] && mad_of(b, k, r.at(u).fl[sp(k)][y].pn) == act_mad(r.steps[u].act) by {
         lemma_lost_on(a, ys, k, r.at(u).fl[sp(k)][y].pn);
     }
     assert forall|k: PacketKind, pn: u64| #[trigger] is_lost(b, k, pn) implies is_lost(a, k, pn) by {
@@ -584,7 +586,7 @@ pub proof fn lemma_taken_act(s: LdState, act: LdAct, t: LdState, m: Map<PathId, 
             &&& forall|n: int| 1 <= n < ys.len() ==> (#[trigger] ys[n]) is Persist
         }),
 {
-    lemma_persist_kind(t.v, s.v.backlog[0], act->Pump_mad, m, s.v.backlog[0].records.len() as int);
+    lemma_persist_kind(t.v, s.v.backlog[0], m, s.v.backlog[0].records.len() as int);
 }
 
 #[verifier::spinoff_prover]
@@ -956,6 +958,7 @@ proof fn lemma_est_told(a: Seq<Act>, r: LdRun, v: int, u: int, k: PacketKind, z:
         r.at(u).fl[sp(k)][z].path == 0,
     ensures
         pc_duration(est_of(a, k, r.at(u).fl[sp(k)][z].pn), mad) == est_dur(r.at(u).v.rtt, 0, mad),
+        mad_of(a, k, r.at(u).fl[sp(k)][z].pn) == act_mad(r.steps[u].act),
 {
     reveal(known);
     lemma_homed(r, 0, u);
@@ -983,7 +986,7 @@ pub proof fn lemma_shown(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, r: L
     hide(est_of);
     hide(est_dur);
     let t = r.at(v + 1).v;
-    let mad = r.steps[v].act->Pump_mad;
+    let mad = r.at(v).v.backlog[0].mad;
     assert(ld_ok(r) && homebody(h, a, x) && apart_all(pkts(h, a))) by {
         reveal(beside);
     }
@@ -1943,7 +1946,7 @@ pub proof fn lemma_linked_on(a: Seq<Act>, e: LdRun, r: LdRun)
         a,
         k,
         r.at(u).fl[sp(k)][y].pn,
-    ) == r.at(u).v.rtt[r.at(u).fl[sp(k)][y].path] by {
+    ) == r.at(u).v.rtt[r.at(u).fl[sp(k)][y].path] && mad_of(a, k, r.at(u).fl[sp(k)][y].pn) == act_mad(r.steps[u].act) by {
         lemma_same_step(e, r, u);
         assert(loses_at(e, u, k, y));
     }
