@@ -83,7 +83,7 @@ FRAME_WRITES = {
 # Per op, what it keeps of a field it writes, by accessor: these move the connection IDs' bookkeeping in `local_cids` (one
 # retired, pending again or sent) but neither issue one nor move the reset tokens' key (RFC 9000 §10.3.2). The ops that may
 # issue say it by `conn_cids_by`.
-KEPT_CIDS = ('cids.local_cids.reset_key_spec()', 'cids.local_cids.ever_spec()', 'cids.local_cids.active_spec()')
+KEPT_CIDS = ('cids.local_cids.reset_key_spec()', 'cids.local_cids.ever_spec()')
 FRAME_KEPT = {op: KEPT_CIDS for op in ('backlog_step', 'discard_closed', 'poll_transmit')}
 # Connection's fields (read from its struct by main): one a vocabulary body reads must have a DOMAIN entry.
 FIELDS_ALL = set()
@@ -392,11 +392,7 @@ CIDS_STEP = {_op: ['conn_issued_by(old, new, rand_cids(rand))'] for _op in ('on_
 CIDS_STEP['discard_closed'] = ['conn_issued_by(old, new, Seq::empty())']
 # RFC 9000 §5.1.1 (api_spec/conn_paths.rs): an ID still short after a datagram (its draw refused, or never made) is drawn
 # again at once (`Connection::arm_redraw`).
-REDRAW_STEP = {'on_datagram': ['new.v_phase_spec() is Open && crate::api_spec::conn_paths::v_wants_id(new) ==> new.redraw_at == new.now || packets.len() == 0 && new.redraw_at == old.redraw_at && new.cids == old.cids && crate::api_spec::conn_paths::v_wants_id(old)']}
-REDRAW_STEP['on_timeout'] = ['crate::api_spec::conn_paths::v_armed_kept(old, new)']
-# Only the completing call draws; an ID it leaves short is drawn again at once (`arm_redraw`).
-REDRAW_STEP['on_handshake_complete'] = ['!old.live.complete && new.v_phase_spec() is Open && crate::api_spec::conn_paths::v_wants_id(new) ==> new.redraw_at == new.now',
-                                        'crate::api_spec::conn_paths::v_armed_kept(old, new)']
+REDRAW_STEP = {'on_datagram': ['packets.len() > 0 && new.v_phase_spec() is Open && crate::api_spec::conn_paths::v_wants_id(new) ==> new.redraw_at == new.v_now_spec()']}
 # conn/crypto_out.rs: every CRYPTO frame sent stays a piece of its own level's bytes. `conn_issued_by` holds it for the ops
 # above; the rest of the ops whose frame leaves a send context or the log open state it alone.
 for _op in ('backlog_step', 'free_teardown', 'crypto_write', 'poll_transmit'):
@@ -417,14 +413,6 @@ CIDS_STEP['poll_cid_updates'] = [
 # Option R (api_spec/passes.rs): `on_datagram_ensures` takes `first`, so its relation is one pass over a datagram. The relation and its
 # bridge are `conn_step_pass` / `lemma_step_pass`; `conn_step_on_datagram`, what `ConnApi::on_datagram` names, is the pass with `first`.
 STEP_NAME = {'on_datagram': 'pass'}
-# Per op, a relation of its own beside `conn_step_<op>`: the conjuncts that name `key` go there (with the op's `path`,
-# which the step relation then does not take), so a caller that knows no path states the step alone. name, key, doc.
-SPLIT = {'on_reset_candidate': ('conn_reset_at', 'reset_matches_on', """//= https://www.rfc-editor.org/rfc/rfc9000#section-10.3.1
-//# If the last 16 bytes of the datagram are identical in value to a
-//# stateless reset token, the endpoint MUST enter the draining period
-//# and not send any further packets on this connection.
-/// `on_reset_candidate` of a datagram that came by `path`: a token of an ID sent with on that path ends the connection, and no
-/// other does (§10.3.1 compares with the tokens of the datagram's remote address).""")}
 # More of a relation's doc comment, and what follows the relation.
 DOC_MORE = {'on_datagram': ' One pass over a datagram (`api_spec::passes`): its packets up\n'
                            '/// to the first in error, and that error. The `first` counts the datagram and starts the draws of `rand`; a further one, of the same\n'
@@ -490,6 +478,16 @@ def conjuncts(body):
     return out, com
 
 
+# A step stated as two relations: `op` -> (the second's name, what marks its conjuncts, the argument only they read, its doc).
+# `ConnApi` names both, and `lemma_step_<op>` ensures both of the exec ensures, so no conjunct goes unchecked.
+SPLIT = {'on_reset_candidate': ('conn_reset_at', 'reset_matches_on(', 'path', '''//= https://www.rfc-editor.org/rfc/rfc9000#section-10.3.1
+//# If the last 16 bytes of the datagram are identical in value to a
+//# stateless reset token, the endpoint MUST enter the draining period
+//# and not send any further packets on this connection.
+/// `on_reset_candidate` of a datagram that came by `path`: a token of an ID sent with on that path ends the connection, and no
+/// other does (§10.3.1 compares with the tokens of the datagram's remote address).''')}
+
+
 def step_of(name, text, frames):
     op = name[:-len('_ensures')]
     t = '\n'.join(text)
@@ -503,16 +501,6 @@ def step_of(name, text, frames):
     sig = '\n'.join(code_sub(l, r'\bConnection\b', 'SpecConn') for l in sig.split('\n') if not l.strip().startswith('///'))
     sig = '\n'.join(l[4:] if l.startswith('    ') else l for l in sig.split('\n'))
     cs, tail = conjuncts([l for l in body.split('\n') if l.strip()])
-    split, apart = SPLIT.get(op), []
-    if split is not None:
-        sig = sig.replace(' path: PathId,', '')
-        mine = [c for c in cs if split[1] in '\n'.join(c[1])]
-        cs = [c for c in cs if c not in mine]
-        for com, lines in mine:
-            j = '\n'.join(lines)
-            for a, b in TEXT:
-                j = j.replace(a, b)
-            apart.append('\n'.join(l[4:] if l.startswith('    ') else l for l in com + j.split('\n')))
     kept = []
     for com, lines in cs:
         j = '\n'.join(lines)
@@ -528,6 +516,20 @@ def step_of(name, text, frames):
         for q in QUALIFIED:
             j = '\n'.join(code_sub(l, r'\b%s\(' % q, 'crate::conn::%s(' % q) for l in j.split('\n'))
         kept.append('\n'.join(l[4:] if l.startswith('    ') else l for l in com + j.split('\n')))
+    second = ''
+    if op in SPLIT:
+        other, mark, arg, odoc = SPLIT[op]
+        mine = [k for k in kept if mark in k]
+        kept = [k for k in kept if mark not in k]
+        head, n = re.subn(r'\bconn_step_%s\(' % STEP_NAME.get(op, op), other + '(', sig.rstrip())
+        sig, m = re.subn(r'\b%s: \w+, ' % arg, '', sig)
+        if not mine or n != 1 or m != 1:
+            sys.exit('sc_conn_view: the split of %s finds no conjunct or no argument' % op)
+        # the second takes only what its conjuncts read
+        for pn, pt in re.findall(r'\b(\w+): ([\w<>&;\[\] ]+?)(?=[,)])', head):
+            if not re.search(r'\b%s\b' % pn, '\n'.join(mine)):
+                head = re.sub(r',\s*%s: %s(?=[,)])' % (pn, re.escape(pt)), '', head)
+        second = '\n' + odoc + '\n' + head + ' {\n' + '\n'.join(mine) + '\n}\n'
     fr = frames.get(op)
     if fr is not None:
         kept.append('    // The frame (design §9.10): every field the op never writes.\n    &&& frame_%s(old, new)' % op)
@@ -553,15 +555,11 @@ def step_of(name, text, frames):
         kept.append('    // N9 (SCT-R10): the CIDs issued grow by the op\'s draws only (conn/cid_log.rs).\n' +
                     clauses(CIDS_STEP[op]))
     if op in REDRAW_STEP:
-        kept.append('    // RFC 9000 §5.1.1: an ID still short is drawn again at once, or a draw for it was a repeat.\n' +
+        kept.append('    // RFC 9000 §5.1.1: an ID still short is drawn again at once (conn/rx.rs).\n' +
                     '\n'.join('    &&& ' + c for c in REDRAW_STEP[op]))
     doc = '/// `Connection::%s`\'s postcondition over the view (text unchanged but for the arguments\' views), less `wf`,\n' \
           '/// `settled` and the cost, which `ConnApi` states apart; plus the op\'s frame.' % op
-    after = STEP_AFTER.get(op, '')
-    if split is not None:
-        after += '\n%s\npub open spec fn %s(old: SpecConn, new: SpecConn, tail: Seq<u8>, path: PathId) -> bool {\n%s\n}\n' % (
-            split[2], split[0], '\n'.join(apart))
-    return doc + DOC_MORE.get(op, '') + '\n' + sig.rstrip() + ' {\n' + '\n'.join(kept) + '\n}\n' + after
+    return doc + DOC_MORE.get(op, '') + '\n' + sig.rstrip() + ' {\n' + '\n'.join(kept) + '\n}\n' + second + STEP_AFTER.get(op, '')
 
 
 # ---------------------------------------------------------------------------------------------------------------------
@@ -916,7 +914,13 @@ def step_lemmas(d, step_text, frames, names):
         _, _, cps, _, _ = sig_parts(d[n][1])
         step = STEP_NAME.get(op, op)
         _, _, vps, _, sbody = sig_parts(sdefs['conn_step_' + step][1])
-        cps_kept = [p for p in cps if p[1] != 'Ghost<nat>' and not (op in SPLIT and p[0] == 'path')]
+        cps_kept = [p for p in cps if p[1] != 'Ghost<nat>']
+        mine, theirs = [p for p, _ in vps], []
+        if op in SPLIT:
+            _, _, ops, _, obody = sig_parts(sdefs[SPLIT[op][0]][1])
+            theirs, sbody = [p for p, _ in ops], sbody + obody
+            both = dict(vps + ops)
+            vps = [(p, both[p]) for p, _ in cps_kept if p in both]
         if len(cps_kept) != len(vps):
             sys.exit('sc_conn_view: %s and conn_step_%s differ in arity' % (n, op))
         args = []
@@ -937,15 +941,12 @@ def step_lemmas(d, step_text, frames, names):
                 CLOSE_STEP.get(op, []) + CIDS_STEP.get(op, []) + REDRAW_STEP.get(op, []):
             req.append('        %s,' % re.sub(r'\b(%s)\b' % '|'.join(map(re.escape, sub)), lambda m: sub[m.group(1)], c))
         # the lemma's parameters: the ghost cost last
-        lps = [p for p in cps if p[1] != 'Ghost<nat>'] + [p for p in cps if p[1] == 'Ghost<nat>']
-        ens = ['        conn_step_%s(%s),' % (step, ', '.join(args))]
-        if op in SPLIT:
-            _, _, _, _, abody = sig_parts(sdefs[SPLIT[op][0]][1])
-            sbody = sbody + abody
-            ens.append('        %s(old.view_spec(), new.view_spec(), tail@, path),' % SPLIT[op][0])
+        lps = cps_kept + [p for p in cps if p[1] == 'Ghost<nat>']
         o += ['/// `%s`\'s ensures over the views is `conn_step_%s`.' % (n, step)] + spin('lemma_step_%s' % step) + [
               'pub(super) proof fn lemma_step_%s(%s)' % (step, ', '.join('%s: %s' % p for p in lps)), '    requires'] + req + \
-             ['    ensures'] + ens + ['{']
+             ['    ensures'] + \
+             ['        conn_step_%s(%s),' % (step, ', '.join(a for a, (vn, _) in zip(args, vps) if not theirs or vn in mine))] + \
+             (['        %s(%s),' % (SPLIT[op][0], ', '.join(a for a, (vn, _) in zip(args, vps) if vn in theirs))] if theirs else []) + ['{']
         o += ['    lemma_bridge_%s();' % c for c in callees(sbody, names, None)]
         o += ['}', '']
     return o

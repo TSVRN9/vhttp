@@ -65,23 +65,11 @@ pub open spec fn none_after(a: Seq<Act>, n: int) -> bool {
     forall|i: int| 0 <= i < a.len() && #[trigger] live_act(a[i]) ==> live_at(a[i]) <= n
 }
 
-/// A datagram before `h[at]` ends in a token of the client's and ended the connection as far as the acts show: they have no `Reset`, and
-/// nothing of an open connection after it. That is so where one datagram had the server close and was the client's reset (RFC 9000 §10.3.1).
-pub open spec fn token_ended(h: Seq<Ev>, a: Seq<Act>, at: int) -> bool {
-    &&& !was_reset(a)
-    &&& exists|n: int, i: int| #![trigger h[n], frames_in(h, a)[i]]
-        0 <= n < at && n < h.len() && h[n] is Recv && none_after(a, n) && 0 <= i < frames_in(h, a).len() && (frames_in(h, a)[i].f matches SpecFrame::NewConnectionId {
-            reset_token,
-            ..
-        } && ev_data(h[n]).len() >= 16 && ev_data(h[n]).subrange(ev_data(h[n]).len() - 16, ev_data(h[n]).len() as int) == reset_token)
-}
-
-/// The connection may have ended with nothing said of it: the last packet told us to retire the client's connection IDs, a datagram that closed
-/// it also reset it (`token_ended`), or a space has no number left.
+/// The connection may have ended with nothing said of it: the last packet told us to retire the client's connection IDs, or a space has no
+/// number left.
 #[verifier::opaque]
 pub open spec fn went_silent(h: Seq<Ev>, a: Seq<Act>, at: int) -> bool {
     ||| told_retire(a)
-    ||| token_ended(h, a, at)
     ||| exists|k: PacketKind| #[trigger] count_of(pkts(h, a), k) >= spent_count(k)
 }
 
@@ -453,6 +441,7 @@ proof fn lemma_timer_idle(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, uni
     ensures
         forall|v: int| led_of(run, units, i).0.ls[j].acts.len() <= v < led_of(run, units, i + 1).0.ls[j].acts.len() ==> !is_rx(#[trigger] led_of(run, units, i + 1).0.ls[j].acts[v]),
 {
+    hide(server_ok_run);
     let (old, u, new) = (run[i], units[i], run[i + 1]);
     let (w, w2) = (led_of(run, units, i).0, led_of(run, units, i + 1).0);
     lemma_timer_step_of(h, cfg, run, units, i);
@@ -582,54 +571,6 @@ proof fn lemma_strip_reset(a: Seq<Act>)
                 }
                 if blank(a.last()) is Reset {
                     assert(t[t.len() - 1] is Reset);
-                }
-            }
-        }
-    }
-}
-
-/// Nor does dropping them move an open connection's acts.
-proof fn lemma_strip_after(a: Seq<Act>, n: int)
-    ensures
-        none_after(strip(a), n) == none_after(a, n),
-    decreases a.len(),
-{
-    if a.len() > 0 {
-        let p = a.drop_last();
-        lemma_strip_after(p, n);
-        assert(none_after(a, n) == (none_after(p, n) && (live_act(a.last()) ==> live_at(a.last()) <= n))) by {
-            if none_after(a, n) {
-                assert forall|i: int| 0 <= i < p.len() && #[trigger] live_act(p[i]) implies live_at(p[i]) <= n by {
-                    assert(p[i] == a[i]);
-                }
-            }
-            if none_after(p, n) && (live_act(a.last()) ==> live_at(a.last()) <= n) {
-                assert forall|i: int| 0 <= i < a.len() && #[trigger] live_act(a[i]) implies live_at(a[i]) <= n by {
-                    if i < p.len() {
-                        assert(p[i] == a[i]);
-                    }
-                }
-            }
-        }
-        if is_rec(a.last()) {
-            assert(strip(a) =~= strip(p));
-        } else {
-            let (t, y) = (strip(a), blank(a.last()));
-            assert(t =~= strip(p).push(y));
-            assert(live_act(y) == live_act(a.last()) && live_at(y) == live_at(a.last()));
-            assert(none_after(t, n) == (none_after(strip(p), n) && (live_act(y) ==> live_at(y) <= n))) by {
-                if none_after(t, n) {
-                    assert forall|i: int| 0 <= i < strip(p).len() && #[trigger] live_act(strip(p)[i]) implies live_at(strip(p)[i]) <= n by {
-                        assert(t[i] == strip(p)[i]);
-                    }
-                    assert(t[t.len() - 1] == y);
-                }
-                if none_after(strip(p), n) && (live_act(y) ==> live_at(y) <= n) {
-                    assert forall|i: int| 0 <= i < t.len() && #[trigger] live_act(t[i]) implies live_at(t[i]) <= n by {
-                        if i < strip(p).len() {
-                            assert(t[i] == strip(p)[i]);
-                        }
-                    }
                 }
             }
         }
@@ -1056,23 +997,6 @@ proof fn lemma_went_timed(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, uni
     lemma_view_timed(h, cfg, run, units, ls, ms, m, k, c, j, x);
 }
 
-/// The packet that gave the token is one of the acts'.
-proof fn lemma_token_at(h: Seq<Ev>, a: Seq<Act>, c: SpecConn, x: Seq<u8>) -> (i: int)
-    requires
-        logs_as(h, a, c),
-        quic::rfc_tokens::token_told(c.rx_log, x),
-    ensures
-        0 <= i < frames_in(h, a).len(),
-        frames_in(h, a)[i].f matches SpecFrame::NewConnectionId { reset_token, .. } && reset_token == x,
-{
-    reveal(logs_as);
-    let rx = c.rx_log;
-    let (k, j) = choose|k: int, j: int| #[trigger] quic::rfc_tokens::token_at(rx, k, j, x);
-    let m = lemma_frame_came(h, a, rx, k, j);
-    assert(frames_in(h, a)[m].f is NewConnectionId);
-    m
-}
-
 /// The connection drains from view `m` on, by the datagram before it, with its close unsent: the token ended it as far as the acts show.
 #[verifier::spinoff_prover]
 proof fn lemma_view_unsaid(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ls: Seq<Life>, ms: Seq<Life>, m: int, k: int, c: ConnId, j: int, x: Addr)
@@ -1128,6 +1052,7 @@ proof fn lemma_unsaid_silent(h: Seq<Ev>, h1: Seq<Ev>, v: SpecConn, owner: Map<in
         h1.is_prefix_of(h),
         h1.len() <= at <= h.len(),
         crate::shut_why::token_last(h1, v),
+        !quic::rfc_resets::reset_told(v, ev_data(h1.last()).subrange(ev_data(h1.last()).len() - 16, ev_data(h1.last()).len() as int)),
         l0.acts.is_prefix_of(a),
         !works_on(a, l0.acts.len() as int),
         !was_reset(a),
@@ -1135,24 +1060,23 @@ proof fn lemma_unsaid_silent(h: Seq<Ev>, h1: Seq<Ev>, v: SpecConn, owner: Map<in
         went_silent(h, a, at),
 {
     let a0 = l0.acts;
-    let n = h1.len() - 1;
     let d = ev_data(h1.last());
-    assert(h[n] == h1.last()) by {
-        assert(h1 =~= h.take(h1.len() as int));
+    let m = quic::rfc_resets::lemma_held_retired(v, d.subrange(d.len() - 16, d.len() as int));
+    reveal(logs_as);
+    let n = lemma_last_took(h, a0, v.rx_log);
+    assert(a[n] == a0[n]);
+    assert(retires_at(a, n)) by {
+        assert(v.rx_log.last().p.frames[m] == a[n]->Opened_p.frames[m]);
     }
-    let i = lemma_token_at(h, a0, v, d.subrange(d.len() - 16, d.len() as int));
-    lemma_in_quiet(h, a0, a);
-    assert(none_after(a, n)) by {
-        assert forall|q: int| 0 <= q < a.len() && #[trigger] live_act(a[q]) implies live_at(a[q]) <= n by {
-            if q < a0.len() {
-                assert(a[q] == a0[q]);
-                assert(takes(l0.acts[q], live_at(a0[q])));
-            }
+    assert forall|q: int| n < q < a.len() implies !((#[trigger] a[q]) is Opened) by {
+        if q < a0.len() {
+            assert(a[q] == a0[q]);
+        } else if a[q] is Opened {
+            assert(live_act(a[q]));
+            assert(works_on(a, a0.len() as int));
         }
     }
-    assert(token_ended(h, a, at)) by {
-        assert(frames_in(h, a)[i] == frames_in(h, a0)[i]);
-    }
+    assert(told_retire(a));
     reveal(went_silent);
 }
 

@@ -432,6 +432,7 @@ none quic::conn::cids::<impl quic::conn::Connection>::strand_active Unsupported
 none quic::conn::cids::<impl quic::conn::Connection>::take_back Unsupported
 none quic::conn::cids::part_acked_b Unsupported
 none quic::conn::cids::part_lost_b Unsupported
+none quic::conn::close::<impl quic::conn::Connection>::close Unsupported
 none quic::conn::close::<impl quic::conn::Connection>::discard_b Unsupported
 none quic::conn::close::<impl quic::conn::Connection>::retire_rs_one_rtt_b Unsupported
 none quic::conn::getters::<impl quic::conn::Connection>::stream_unread_b Unsupported
@@ -891,6 +892,7 @@ none quic::streams::recv::send_ctl_b Unsupported
 none quic::streams::release::<impl quic::streams::Streams>::release_b Unsupported
 none quic::streams::send::<impl quic::streams::Streams>::flush_b Unsupported
 none quic::streams::send::<impl quic::streams::Streams>::part_reset_b Unsupported
+none quic::streams::send::<impl quic::streams::Streams>::part_reset_unsent_b Unsupported
 none quic::streams::send::<impl quic::streams::Streams>::part_unread_b Unsupported
 none quic::streams::send::<impl quic::streams::Streams>::reset_b Unsupported
 none quic::streams::send::<impl quic::streams::Streams>::send_room_b Unsupported

@@ -149,6 +149,8 @@ pub open spec fn receive_step(
     // The streams the client allows us are those its log says.
     &&& few_told(new)
     &&& log_by(old.log, new.log, Some(d), r.tls)
+    // ... and a packet taken after a call of TLS is a 1-RTT packet.
+    &&& super::qs_late::fed_then_app(old.log, new.log)
     // The packets the connection processed are those of its log.
     &&& crate::api_spec::qs_link::rx_pkts(new.v_conn_spec()) == got_pkts(new.log)
     // Its path table keeps its invariant, before and after, so the active path is held (`conn_fed::trs_lawful`; RFC 9000 §8.1).

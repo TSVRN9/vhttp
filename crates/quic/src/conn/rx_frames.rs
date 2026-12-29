@@ -833,6 +833,14 @@ impl Connection {
                 assert(none@.take(0) =~= Seq::<u8>::empty());
             }
             proof { bud.ask(0); }  // no reason phrase, so no byte
+            // §19.5, §19.10: a frame for one of the few streams we open, of which nothing shows that it was not (`master::may_pass`)
+            if c == crate::codes::STREAM_STATE_ERROR && match f {
+                Frame::StopSending { stream_id, .. } | Frame::MaxStreamData { stream_id, .. } => *stream_id % 4 == 3 && *stream_id / 4
+                    < crate::stream_id::OPEN_UNI,
+                _ => false,
+            } {
+                self.lc.mark_may(false, c);
+            }
             self.lc.enter_closing(now, pto, false, c, none.as_slice());
             self.bury_streams();
             proof {

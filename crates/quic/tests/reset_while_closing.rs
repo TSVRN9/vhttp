@@ -55,7 +55,7 @@ fn over(c: &mut Connection) -> u64 {
 
 fn closing() -> Connection {
     let mut c = open();
-    c.close(0x100, true, &[], 100 * MS);
+    c.close(0x100, true, &[], 100 * MS, Tracked::assume_new());
     assert_eq!(drain(&mut c, 100 * MS), 1);
     assert_eq!(c.phase(), Phase::Closing);
     c

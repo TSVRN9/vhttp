@@ -82,6 +82,8 @@ pub open spec fn all_own_resets_heard(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>
 #[verifier::spinoff_prover]
 proof fn lemma_tail_held(h: Seq<Ev>, cfg: SpecConfig, l: Life, s: SpecSlot, d: Seq<u8>, to: Addr, now: u64)
     requires
+        slot_path(h, l.acts, s),
+        addrs_apart(s.addrs),
         view_known(h, cfg, l, s),
         slot_sound(s.q),
         s.q.h3s.conn.v_phase_spec() is Open,
@@ -181,6 +183,8 @@ spec fn unit_processed(old: SpecServer, u: Unit, new: SpecServer, c: ConnId) -> 
 
 proof fn lemma_dispatched(old: SpecServer, u: Unit, new: SpecServer, c: ConnId)
     requires
+        slot_path(h, l.acts, old.slots[c]),
+        addrs_apart(old.slots[c].addrs),
         u is Datagram,
         unit_ok(old, u, new),
         old.slots.contains_key(c),

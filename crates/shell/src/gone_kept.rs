@@ -159,6 +159,11 @@ proof fn lemma_send_ended(o: SpecQuicServer, p: SpecQuicServer, now: u64, q: Spe
     lemma_shut(p, q, now);
     lemma_undisturbed_transmit(p, now, q, to, b);
     reveal(unit_ended);
+    crate::units_g::qsg_needs::lemma_qsg_paths(p, q, if to is Some { to->Some_0 } else { 0 });
+    crate::gone::lemma_held_same(p, q);
+    assert forall|r: PathId| #[trigger] p.h3s.conn.paths.paths.has(r) implies q.h3s.conn.paths.paths.has(r) by {
+        assert(crate::gone::paths_held(p.h3s.conn, q.h3s.conn));
+    }
     lemma_ended_next(o.h3s.conn, p.h3s.conn, q.h3s.conn, now);
     lemma_undisturbed_trans(o.h3s.conn, p.h3s.conn, q.h3s.conn);
 }
@@ -1031,7 +1036,7 @@ pub proof fn lemma_kept_first(run: Seq<SpecServer>, units: Seq<Unit>, m: int, c:
         over_ok(run, units, m, c),
         over_ok(run, units, m + 1, c),
         ended_in(run[m].slots[c].q.h3s.conn, run[m + 1].slots[c].q.h3s.conn, run[m].last_now, times_out(run[m], units[m], run[m + 1], c)),
-        !quictls::resets::last_retires(run[m].slots[c].q.h3s.conn, run[m + 1].slots[c].q.h3s.conn),
+        !(quictls::resets::last_retires(run[m].slots[c].q.h3s.conn, run[m + 1].slots[c].q.h3s.conn) && quic::conn::conn_two_paths(run[m + 1].slots[c].q.h3s.conn)),
     ensures
         state_told(run[m + 1].hist, run[m + 1].last_now, since_to(run, units, m + 1, c, Some(end_of(run, m, c)), None), run[m + 1].slots[c].q.h3s.conn),
         run[m + 1].slots[c].q.h3s.conn.v_phase_spec() is Draining ==> state_told(run[m + 1].hist, run[m + 1].last_now,
@@ -1171,6 +1176,7 @@ pub proof fn lemma_ender_whole(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>
             f.len() > 0 && (f[0] is Opened || f[0] is Refused)
         }),
         led_of(run, units, m).0.ls[j].acts.is_prefix_of(led_of(run, units, m + 1).0.ls[j].acts),
+        j < led_of(run, units, m + 1).0.ls.len(),
 {
     hide(server_ok_run);
     let (w, w1) = (led_of(run, units, m).0, led_of(run, units, m + 1).0);
