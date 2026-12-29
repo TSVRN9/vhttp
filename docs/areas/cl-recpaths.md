@@ -311,6 +311,13 @@ new path) and `quic::api_spec::ld_batches::lemma_batch_sent` (every record of a 
   no theorem is weakened by it. To close: `slot_sound` of every view (by induction over `unit_ok`).
 - Found: `paths_told`'s `same_window` compares the controller's `epoch`; recovery counts it up at each validation (`rec_step_validated`)
   and `master::cc` never does, so it cannot hold of a validated path. The step 7 lemmas ask only for `cwnd`. Told recpaths.
+- recpaths6: a datagram on a new path is in `dg_case` (`paths_heard::new_case`). The path comes in partway through its first packet:
+  `paths_fresh` splits the chain at the first state that has it, shows that recovery starts no path after (`held::rec_paths`, new in
+  `conn_inv`) and carries the view across (`lemma_new_half`, `lemma_new_agree`); `paths_heard::lemma_dg_new` is its `lemma_dg_of`.
+  The address it came from is unmet (`paths_rtt::lemma_paths_flights`), so `dg_held` asks `lasting_new` of it (from `lasting_views`).
+  `qs_step::receive_step` says `both_kept` of an open-to-open step. Left in `open_carried`: a pump of a slot not known sound, and a
+  delivered datagram on a path known already that did not move the connection.
+
 ## `gone_ok` of a client that moved (`gone_moved`, on phase-cl-goneshut 0aa4e402a, merged here)
 
 `gone_ok` reads a path only through `three_ptos` of the current one. The timer's arm, with the premises `paths_told` and `on_the_road` at
@@ -327,7 +334,7 @@ Not done, so `gone_excused` keeps `!one_address`:
 - the TLS and birth arms (`gone_tls`, born connections), which read `rtt(x)`;
 - the proof at the views of `paths_told`, `on_the_road` and `stays`.
 
-## The join (recpaths3 owns it): what stands between these lemmas and `act_ok`
+## The join (recpaths6 owns it, after recpaths3): what stands between these lemmas and `act_ok`
 
 `act_ok` cannot call them yet: each still takes a premise no run gives, and `act_ok` takes none. So the uncalled lines stay. Merged into
 phase-cl-recpaths3: phase-cl-recpaths-joint bf38ed259 and phase-cl-recpaths5 cc55bfe45.
@@ -335,7 +342,7 @@ phase-cl-recpaths3: phase-cl-recpaths-joint bf38ed259 and phase-cl-recpaths5 cc5
 | Open | Where it is asked | Who |
 |---|---|---|
 | `road_step` of moving datagrams, timers that fail a validation, pump, transmit and slot units (`road_upto`, `road_held`) | `lemma_road_rtts` | recpaths5 |
-| `open_carried`: a datagram on a new path (the walk has `no_path`); a pump of a slot not known sound (above) | `rtts_step`, `paths_all` | recpaths3 |
+| `open_carried`: a pump of a slot not known sound (above); a datagram outside `heard_case` and `new_case` | `rtts_step`, `paths_all` | recpaths6 |
 | `dg_left`: no answer lost, the earlier packets keep `current_path`, `road_view`'s failed arm | `rtts_step` | recpaths3 |
 | `lasting_views` (step 6's `all_lasting` at each view) | `paths_run`, `told_views` | nobody |
 | `cut_seen`'s `app_closing` conjunct | `gone_paths_took` | recpaths5 |
