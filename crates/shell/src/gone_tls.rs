@@ -9,6 +9,7 @@ use vstd::prelude::*;
 use crate::exact::*;
 use crate::gone::*;
 use crate::gone_kept::*;
+use crate::gone_kept::heard_at;
 use crate::gone_told::*;
 #[cfg(verus_keep_ghost)]
 use crate::gone_lift::lift_from;
@@ -743,7 +744,22 @@ proof fn lemma_unit_step(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, unit
     assert(!crate::judged_run::ends_here(run[m], units[m], run[m + 1], w1, j)) by {
         reveal(hears);
     }
-    lemma_put_prefix(f0, w1.ls[j].acts.skip(w.ls[j].acts.len() as int));
+    // A unit that ended the connection weaves recovery's acts in: the acts before stay in front.
+    assert(f0.is_prefix_of(whole_of(run, units, m + 1)[j])) by {
+        let xs = w1.ls[j].acts.skip(w.ls[j].acts.len() as int);
+        lemma_went_on(h, cfg, run, units, m);
+        crate::slept::lemma_went_grows(h, run[m], units[m], run[m + 1], w, w1);
+        assert(w.ls.len() <= w1.ls.len()) by {
+            reveal(grows);
+        }
+        reveal(whole_next);
+        assert(whole_of(run, units, m + 1) == whole_next(run[m], units[m], run[m + 1], w, w1, whole_of(run, units, m)));
+        if crate::lives::led(w1, j) {
+            crate::woven::lemma_one_strip(run[m], units[m], run[m + 1], crate::wrote::leader(w1, j), f0, xs);
+        } else {
+            lemma_put_prefix(f0, xs);
+        }
+    }
     assert(w1.ls[j].acts =~= w.ls[j].acts + (r0 + r1));
     assert forall|v: int| 0 <= v < r1.len() implies !((#[trigger] r1[v]) is Opened) by {
         assert(is_said(r1[v]));
@@ -2095,29 +2111,34 @@ proof fn lemma_born_end(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units
 // The clause
 // =====================================================================================================================
 
-/// No timer closed a connection that unit `m`, no timer's, ended.
-pub(crate) proof fn lemma_not_timed(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, m: int, i: int, c: ConnId)
+/// No timer but that of unit `m` could have ended it, and unit `m` is none.
+#[verifier::spinoff_prover]
+proof fn lemma_no_timed_slot(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, m: int, i: int, k: int, c: ConnId)
     requires
         server_ok_run(h, cfg, run, units),
         0 <= i < units.len(),
         ends_unit(run, m, i, c),
+        run[i].slots.contains_key(c),
         !(units[m] is Timer),
-        exists|k: int| #[trigger] timed_slot(run, units, k, i, c),
     ensures
-        false,
+        !timed_slot(run, units, k, i, c),
 {
     hide(server_ok_run);
-    let k = choose|k: int| #[trigger] timed_slot(run, units, k, i, c);
-    if k < m {
-        assert(stays(run, c, k, i));
-        assert(run[m].slots.contains_key(c));
-        assert(stays(run, c, k + 1, m)) by {
-            assert forall|t: int| k + 1 <= t <= m implies (#[trigger] run[t]).slots.contains_key(c) by {}
+    if timed_slot(run, units, k, i, c) {
+        if k < m {
+            assert(stays(run, c, k, i));
+            assert(run[m].slots.contains_key(c));
+            assert(stays(run, c, k + 1, m)) by {
+                assert forall|t: int| k + 1 <= t <= m implies (#[trigger] run[t]).slots.contains_key(c) by {}
+            }
+            lemma_shut_log(h, cfg, run, units, k + 1, m, c);
+            assert(false);
+        } else if k > m {
+            assert(stays(run, c, m + 1, k));
+            lemma_shut_log(h, cfg, run, units, m + 1, k, c);
+            assert(false);
         }
-        lemma_shut_log(h, cfg, run, units, k + 1, m, c);
-    } else if k > m {
-        assert(stays(run, c, m + 1, k));
-        lemma_shut_log(h, cfg, run, units, m + 1, k, c);
+        assert(false);
     }
 }
 
@@ -2202,8 +2223,21 @@ proof fn lemma_there_prefix(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, u
     let l = ls[j];
     let f1 = whole_of(run, units, m + 1)[j];
     lemma_failed_there(h, cfg, l, f1, e);
-    assert forall|v: int| 0 <= v < e implies l.acts.drop_last()[v] == f1[v] by {
-        assert(f1[v] == l.acts[v]);
+    lemma_take_prefix(f1, l.acts, e);
+}
+
+/// A prefix of the acts before the last holds their first `e`.
+proof fn lemma_take_prefix(f: Seq<Act>, a: Seq<Act>, e: int)
+    requires
+        f.is_prefix_of(a),
+        0 <= e <= f.len(),
+        a.len() > 0 && a.last() is Gone,
+        e < a.len(),
+    ensures
+        a.drop_last().take(e) =~= f.take(e),
+{
+    assert forall|v: int| 0 <= v < e implies a.drop_last()[v] == f[v] by {
+        assert(f[v] == a[v]);
     }
 }
 
@@ -2366,8 +2400,8 @@ pub(crate) proof fn lemma_ended_time(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecS
     // The period that unit set is over at view `i`: its closed connection has no other reason.
     lemma_kept_till(h, cfg, run, units, m, i, c);
     crate::gone_lift::lemma_why_told(h, cfg, run, units, ts, m, i, c, a0);
-    if exists|k: int| #[trigger] timed_slot(run, units, k, i, c) {
-        lemma_not_timed(h, cfg, run, units, m, i, c);
+    assert forall|k: int| !#[trigger] timed_slot(run, units, k, i, c) by {
+        lemma_no_timed_slot(h, cfg, run, units, m, i, k, c);
     }
     assert(end_of(run, m, c) <= run[i].last_now);
 }

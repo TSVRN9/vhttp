@@ -144,19 +144,45 @@ pub open spec fn small_at(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, n: 
 
 /// The address validated last by the first `n` acts, given up since or not: a client that is gone answers no challenge, neither where it went nor
 /// where it was (§9.3.3), and the server reverts all the same. Not one that is `path_failed`: it carries no 1200 bytes, or was forgotten.
+/// A client that comes back to an address validated before has that one be the last (`heard_at`), not one validated since, which it has left.
 pub open spec fn last_valid(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, n: nat) -> Option<Addr>
     decreases a.len(), 0nat, n, 1nat,
 {
     if n == 0 || n > a.len() {
         None
-    } else if exists|x: Addr| #[trigger] newly_valid(h, a, n, x) && !path_failed(h, cfg, l, a, x) {
-        Some(choose|x: Addr| #[trigger] newly_valid(h, a, n, x) && !path_failed(h, cfg, l, a, x))
+    } else if exists|x: Addr| #[trigger] heard_at(h, a, n, x) && !path_failed(h, cfg, l, a, x) {
+        Some(choose|x: Addr| #[trigger] heard_at(h, a, n, x) && !path_failed(h, cfg, l, a, x))
+    } else if exists|x: Addr| #[trigger] validated_by(h, a, n, x) && !path_failed(h, cfg, l, a, x) {
+        Some(choose|x: Addr| #[trigger] validated_by(h, a, n, x) && !path_failed(h, cfg, l, a, x))
     } else {
         last_valid(h, cfg, l, a, (n - 1) as nat)
     }
 }
 
-/// Act `n - 1` validated `x`.
+/// Act `n - 1` opened the client's newest 1-RTT packet, no probe, which came from `x`, an address validated by then; and the connection went on there
+/// (no `Act::Path` says that it could not).
+#[verifier::opaque]
+pub open spec fn heard_at(h: Seq<Ev>, a: Seq<Act>, n: nat, x: Addr) -> bool {
+    &&& 0 < n <= a.len() && !(n < a.len() && a[n as int] is Path)
+    &&& a[n - 1] matches Act::Opened { at, p, .. } && ev_peer(h[at]) == x && p.kind is OneRtt && !probing(p.frames) && largest_opened(
+        a.take(n as int),
+        p.kind,
+    ) == Some(p.pn)
+    &&& validated(h, a.take(n as int), x)
+}
+
+//= https://www.rfc-editor.org/rfc/rfc9000#section-8.2.3
+//# Path validation succeeds when a PATH_RESPONSE frame is received that
+//# contains the data that was sent in a previous PATH_CHALLENGE frame.
+/// Act `n - 1` validated `x`, for the first time or once more: it brought the answer to a challenge there (§9.3.3 has a path that was left challenged).
+#[verifier::opaque]
+pub open spec fn validated_by(h: Seq<Ev>, a: Seq<Act>, n: nat, x: Addr) -> bool {
+    ||| newly_valid(h, a, n, x)
+    ||| 0 < n <= a.len() && validated(h, a.take(n as int), x) && exists|i: int| 0 <= i < n - 1 && #[trigger] challenged(h, a.take(n as int), i, x, true)
+        && challenged(h, a.take(n - 1), i, x, false)
+}
+
+/// Act `n - 1` validated `x`, which was not.
 pub open spec fn newly_valid(h: Seq<Ev>, a: Seq<Act>, n: nat, x: Addr) -> bool {
     validated(h, a.take(n as int), x) && !validated(h, a.take(n - 1), x)
 }
@@ -417,11 +443,11 @@ pub open spec fn owes_stop(h: Seq<Ev>, a: Seq<Act>, id: u64) -> bool {
 //# connection to avoid the risk of running out of connection IDs; see
 //# Section 10.3.2.
 /// The client holds fewer of our IDs than it allows, by the packets not lost, and than `ISSUE_CAP_ACTIVE`; and the connection has
-/// not issued `ISSUE_CAP_LIFETIME`.
+/// not issued `ISSUE_CAP_LIFETIME`, by all it sent: an ID whose only frame was lost was issued too.
 pub open spec fn owes_id(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>) -> bool {
     let n = our_seqs(kept_out(h, a), frames_in(h, a)).len();
     &&& n < their_tp(tls(h, cfg, l, a).1).active_connection_id_limit && n < quic::cid::ISSUE_CAP_ACTIVE
-    &&& seqs_issued(kept_out(h, a)).len() < quic::cid::ISSUE_CAP_LIFETIME
+    &&& seqs_issued(frames_out(h, a)).len() < quic::cid::ISSUE_CAP_LIFETIME
 }
 
 /// The datagram of the last packet opened, as an index of `h`.
@@ -441,13 +467,18 @@ pub open spec fn last_heard(a: Seq<Act>) -> Option<int>
 //= https://www.rfc-editor.org/rfc/rfc9000#section-5.1
 //# As a trivial example, this means the same connection ID
 //# MUST NOT be issued more than once on the same connection.
-/// Since the turn of the last packet opened, a turn's draw held 8 bytes for a connection ID that had been drawn for one before, or whose reset
-/// token such bytes have: a server may not issue it, and need not draw again before it hears from the client.
+//= https://www.rfc-editor.org/rfc/rfc9000#section-10.3.2
+//# The same stateless reset token MUST NOT be used for multiple
+//# connection IDs.
+/// Since the turn of the last packet opened, a turn's draw held 8 bytes for a connection ID that had been drawn for one before, in an
+/// earlier turn or at another place of the same draw, or whose reset token such bytes have: a server may not issue it, and need not draw
+/// again before it hears from the client.
 #[verifier::opaque]
 pub open spec fn id_draw_repeated(h: Seq<Ev>, cfg: SpecConfig, a: Seq<Act>) -> bool {
     last_heard(a) matches Some(at) && exists|q: int, c: int, p: Seq<u8>, y: Seq<u8>|
         tick_of(h, at) <= q < h.len() && h[q] is Rand && (p == crate::io::first_of(h[q]->Rand_bytes) || p == crate::io::second_of(h[q]->Rand_bytes))
-            && 0 <= c < n_cands() && #[trigger] was_drawn(h, tick_of(h, q), Use::Id, y) && rfc_reset_token(cfg.reset_key, y)
+            && 0 <= c < n_cands() && (#[trigger] was_drawn(h, tick_of(h, q), Use::Id, y) || exists|c2: int|
+            0 <= c2 < n_cands() && c2 != c && y == #[trigger] cand(p, c2)) && rfc_reset_token(cfg.reset_key, y)
             == rfc_reset_token(cfg.reset_key, #[trigger] cand(p, c))
 }
 

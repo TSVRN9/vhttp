@@ -22,8 +22,8 @@ pub enum AmpEv {
     Echoed([u8; 8]),
     /// A validation of the path started with this data, drawn at `now`.
     Started { data: [u8; 8], now: u64 },
-    /// Its PATH_CHALLENGE went out at `now`, `padded` in a datagram of at least 1200 bytes.
-    Asked { data: [u8; 8], padded: bool, now: u64 },
+    /// Its PATH_CHALLENGE went out at `now`, `padded` in a datagram of at least 1200 bytes, to be waited for three times `pto_us` (§8.2.4).
+    Asked { data: [u8; 8], padded: bool, now: u64, pto_us: u64 },
     /// It was given up at `now`, `pto_us` being the PTO then (§8.2.4).
     Expired { now: u64, pto_us: u64 },
     /// A packet processed came on the path under this connection ID of ours (§9.5).
@@ -330,6 +330,16 @@ impl AmpBudget {
             assert(u.drop_last() =~= t);
             lemma_amp_push(t, AmpEv::Recv(n as nat));
         }
+    }
+
+    /// Nothing went to the address yet; asked while §8.1 limits what may.
+    pub fn unsent(&self) -> (b: bool)
+        requires
+            self.wf(),
+        ensures
+            self.budget_spec() < u64::MAX ==> b == (sent_sum(self.trace()) == 0),
+    {
+        self.sent == 0
     }
 
     /// How many more bytes may be sent now.

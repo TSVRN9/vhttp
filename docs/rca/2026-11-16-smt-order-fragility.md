@@ -227,3 +227,14 @@ crate.
 
   ("fails": a FAIL row under at least one seed.) The heaviest h3 fn after the change is
   `qpack::huffman::lemma_unique_bits` at 6,425,562 (untouched; under the cap).
+
+## Incident 15 (2026-12-28): a shared process again
+
+- **Defect**: at 355da8165 `ack_track::lemma_ack_range_is` (seed 3, over 12M; 89,416 on its best seed),
+  `recv_stream::lemma_data_step` (seed 1, 11,260,512) and `streams::lemma_open_one` (seed 2, 9,610,300) went over the cap,
+  though their own bodies had not changed.
+- **How it escaped**: 048d3d38c dropped `spinoff_prover` from proofs that passed five seeds at the time, to save start-up
+  time. In a shared process a proof's cost depends on what its module asks before it, so later additions to the module
+  moved it. Merges run one seed; only the full check runs five over unchanged proofs.
+- **Fix**: the three run in their own process again. The full check's five seeds stay the catch for the class, and a proof
+  it names goes back to its own process.

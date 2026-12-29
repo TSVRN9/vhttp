@@ -242,7 +242,6 @@ proof fn lemma_part_hears_nothing(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServ
         v < led_of(run, units, m).0.ls[led_of(run, units, i).0.who[c]].acts.len(),
 {
     hide(server_ok_run);
-    hide(led_of);
     let j = led_of(run, units, i).0.who[c];
     let a = led_of(run, units, i).0.ls[j].acts;
     assert(live_act(a[v]));
@@ -321,7 +320,7 @@ proof fn lemma_stop_cases(h: Seq<Ev>, cfg: SpecConfig, m: Life, s: int, x: Addr)
         one_address(h, m, x),
         m.acts.len() > 0 && m.acts.last() is Gone,
         stop_close_at(h, cfg, m, m.acts.drop_last(), m.acts.last()->Gone_at, s),
-        kept_or_why(h, cfg, m, m.acts.drop_last(), m.acts.last()->Gone_at),
+        kept_or_why(h, cfg, m, m.acts.drop_last()),
     ensures
         gone_ok(h, cfg, m, m.acts.drop_last()),
 {

@@ -17,7 +17,7 @@ use crate::lives::ticks_ok;
 #[allow(unused_imports)]
 use crate::master::*;
 #[allow(unused_imports)]
-use crate::paths_home::{burst_fits, lost_counted};
+use crate::paths_home::{burst_fits, counts_right, lost_counted};
 #[allow(unused_imports)]
 use crate::outs::all_fresh;
 #[allow(unused_imports)]
@@ -121,21 +121,8 @@ pub open spec fn window_left(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, 
     }
 }
 
-/// Of the datagram `h[at]`: what of `sent_allowed` is not proved (carryover mm-path-room).
-#[verifier::opaque]
-pub open spec fn dgram_left(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, at: int, ps: Seq<SpecOutPacket>) -> bool {
-    let to = ev_peer(h[at]);
-    let now = ev_now(h[at]);
-    let d = ev_data(h[at]);
-    // mm-path-room
-    &&& (exists|i: int, j: int| #![trigger ps[i].frames[j]]
-        0 <= i < ps.len() && 0 <= j < ps[i].frames.len() && (ps[i].frames[j] is PathChallenge || ps[i].frames[j] is PathResponse))
-        ==> d.len() >= MIN_INITIAL_DATAGRAM || !validated(h, a, to)
-    &&& window_left(h, cfg, l, a, at, ps)
-}
-
 pub open spec fn sent_left(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, at: int, ps: Seq<SpecOutPacket>, gens: Seq<nat>) -> bool {
-    dgram_left(h, cfg, l, a, at, ps)
+    &&& window_left(h, cfg, l, a, at, ps)
 }
 
 /// `act_ok` of act `n` of life `l`.
@@ -166,7 +153,9 @@ pub open spec fn is_turning(x: Act) -> bool {
 pub open spec fn verdict_left(h: Seq<Ev>, cfg: SpecConfig, l: Life, n: int) -> bool {
     let a = l.acts.take(n);
     match l.acts[n] {
-        Act::Acked { .. } | Act::Lost { .. } | Act::Counted { .. } | Act::Pto { .. } | Act::Persist { .. } => stays(h, l),
+        Act::Acked { .. } | Act::Lost { .. } | Act::Pto { .. } | Act::Persist { .. } => stays(h, l),
+        // of a client that does not stay, a count that does not grow the window is proved (`paths_counted`)
+        Act::Counted { grow, .. } => grow ==> stays(h, l),
         _ => true,
     }
 }
@@ -218,10 +207,10 @@ pub open spec fn life_had(h: Seq<Ev>, cfg: SpecConfig, l: Life) -> bool {
     &&& crate::client_reset::acts_reset(h, l) && crate::spent::dgrams_unspent(h, cfg, l) && dgrams_shut(h, l) && theirs_last(h, cfg, l) && crate::refused_when::refused_up(h, cfg, l) && keys_there(h, cfg, l) && stays_home(h, l)
     &&& crate::late_reply::replies_timely(h, l) && ticks_shut(h, cfg, l)
     &&& crate::gone_idle::gone_timed(h, cfg, l)
-    &&& refused_live(h, cfg, l) && burst_fits(h, cfg, l) && lost_counted(h, cfg, l)
+    &&& refused_live(h, cfg, l) && burst_fits(h, cfg, l) && lost_counted(h, cfg, l) && counts_right(h, cfg, l)
+    &&& crate::quits_told::quits_told(h, cfg, l)
     &&& resets_unreplied(l)
     &&& crate::linked_all::sent_hushed(h, l.acts)
-    &&& crate::quits_told::quits_told(h, cfg, l)
 }
 
 // =====================================================================================================================
@@ -1038,16 +1027,13 @@ proof fn lemma_sent_let(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, at: i
     requires
         packets_fine(h, cfg, l, a, at, ps, gens),
         dgram_had(h, cfg, l, a, at, ps, gens),
-        dgram_left(h, cfg, l, a, at, ps),
+        window_left(h, cfg, l, a, at, ps),
         window_had(h, cfg, l, a, at, ps),
         paths_here(h, cfg, l, a, at, ps),
     ensures
         sent_allowed(h, cfg, l, a, at, ps, gens),
 {
     lemma_plain_let(h, cfg, l, a, at, ps, gens);
-    assert(window_left(h, cfg, l, a, at, ps)) by {
-        reveal(dgram_left);
-    }
     lemma_window_let(h, cfg, l, a, at, ps);
     lemma_size_let(h, cfg, l, a, at, ps, gens);
     reveal(dgram_plain);
@@ -1061,7 +1047,6 @@ proof fn lemma_sent_let(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, at: i
 proof fn lemma_size_let(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, at: int, ps: Seq<SpecOutPacket>, gens: Seq<nat>)
     requires
         dgram_had(h, cfg, l, a, at, ps, gens),
-        dgram_left(h, cfg, l, a, at, ps),
     ensures
         (exists|i: int, j: int| #![trigger ps[i].frames[j]]
         0 <= i < ps.len() && 0 <= j < ps[i].frames.len() && (ps[i].frames[j] is PathChallenge || ps[i].frames[j] is PathResponse))
@@ -1070,7 +1055,6 @@ proof fn lemma_size_let(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, at: i
     reveal(dgram_had);
     reveal(dgram_from);
     reveal(crate::room_told::sized);
-    reveal(dgram_left);
 }
 
 /// The client has used the address, in the master's words.
@@ -1432,8 +1416,12 @@ proof fn lemma_is_lost(h: Seq<Ev>, cfg: SpecConfig, l: Life, n: int)
     ensures
         act_ok(h, cfg, l, l.acts.take(n), l.acts[n]),
 {
-    hide(sent_allowed);
+    let (k, pn, est) = (l.acts[n]->Lost_k, l.acts[n]->Lost_pn, l.acts[n]->Lost_est);
+    assert(l.acts.take(n).last() == l.acts[n - 1]);
+    lost_act::lemma_lost_act(h, cfg, l, l.acts.take(n), k, pn, est);
+    assert(l.acts[n] == (Act::Lost { k, pn, est }));
 }
+
 
 #[verifier::spinoff_prover]
 proof fn lemma_was_lost(h: Seq<Ev>, cfg: SpecConfig, l: Life, n: int)
@@ -1575,6 +1563,7 @@ proof fn lemma_verdict_arm(h: Seq<Ev>, cfg: SpecConfig, l: Life, n: int)
         0 < n < l.acts.len(),
         !(l.acts[n - 1] is Gone),
         verdict_left(h, cfg, l, n),
+        counts_right(h, cfg, l),
         stays(h, l) ==> ruled(h, cfg, l, n) && probes_let(h, cfg, l) && grows_met(h, cfg, l),
         l.acts[n] is Acked || l.acts[n] is Lost || l.acts[n] is Counted || l.acts[n] is Pto || l.acts[n] is Persist,
     ensures
@@ -1592,7 +1581,12 @@ proof fn lemma_verdict_arm(h: Seq<Ev>, cfg: SpecConfig, l: Life, n: int)
         },
         Act::Lost { .. } => lemma_is_lost(h, cfg, l, n),
         Act::Counted { k, pn, grow } => {
-            lemma_was_counted(h, cfg, l, n);
+            assert(to_count(h, cfg, l, l.acts.take(n), k, pn));
+            if grow {
+                lemma_was_counted(h, cfg, l, n);
+            } else {
+                lemma_count_let(h, cfg, l, l.acts.take(n), k, pn, grow);
+            }
             lemma_is_counted(h, cfg, l, l.acts.take(n), k, pn, grow);
         },
         Act::Pto { k } => {
@@ -1963,6 +1957,7 @@ proof fn lemma_story_paths(h: Seq<Ev>, cfg: SpecConfig, y: Story, j: int)
     ensures
         burst_fits(h, cfg, y.whole()[j]),
         lost_counted(h, cfg, y.whole()[j]),
+        counts_right(h, cfg, y.whole()[j]),
 {
     reveal(accounted_by);
     assert(y.ls.len() == y.whole().len()) by {
@@ -1970,6 +1965,7 @@ proof fn lemma_story_paths(h: Seq<Ev>, cfg: SpecConfig, y: Story, j: int)
     }
     crate::paths_burst::lemma_burst_end(h, cfg, y.run, y.units, y.ls, j);
     crate::paths_kept::lemma_kept_end(h, cfg, y.run, y.units, y.ls, j);
+    crate::paths_counted::lemma_counted_end(h, cfg, y.run, y.units, y.ls, j);
 }
 
 /// The whole lives of a story that accounts for the history have all that the arms use.
@@ -2083,6 +2079,26 @@ pub proof fn lemma_lives_ok(h: Seq<Ev>, cfg: SpecConfig, y: Story)
             reveal(acts_left);
         }
         lemma_life_ok(h, cfg, y.whole()[j]);
+    }
+}
+
+/// Alone in its module: in `act_ok`'s the unfolding of `act_ok` at this act runs out of the limit.
+pub mod lost_act {
+    use vstd::prelude::*;
+
+    use crate::master::*;
+    use crate::theorem::{Ev, SpecConfig};
+    use quic::api_spec::conn_api::SpecPathRtt;
+    use quic::payload::PacketKind;
+
+    pub proof fn lemma_lost_act(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, k: PacketKind, pn: u64, est: SpecPathRtt)
+        requires
+            a.len() > 0 && !(a.last() is Gone),
+            lost_ok(h, cfg, l, a, k, pn, est),
+        ensures
+            act_ok(h, cfg, l, a, Act::Lost { k, pn, est }),
+    {
+        hide(lost_ok);
     }
 }
 

@@ -564,6 +564,7 @@ impl Connection {
             old(bud).n() - final(bud).n() <= c_issue_cids(),
             // The frame (G2).
             Connection::moved_cids(*old(self), *final(self)),
+            final(self).redraw_at == u64::MAX,
             // CONN-IF (G1): no stream state moves.
             final(self).streams == old(self).streams,
             final(self).events == old(self).events,
@@ -589,6 +590,8 @@ impl Connection {
             local_adds(old(self).local_cids, final(self).local_cids),
     {
         proof { reveal(parts::wf_parts); reveal(Connection::moved_cids); crate::cid::lemma_stay_same(self.local_cids, self.local_cids); }
+        // This is the draw an armed redraw waited for.
+        self.redraw_at = u64::MAX;
         if !self.complete {
             return;
         }
@@ -602,7 +605,7 @@ impl Connection {
         while i < 4
             invariant
                 bud.asked() <= old(bud).asked() + 8 * i,
-                *self == (Connection { local_cids: self.local_cids, cid_updates: self.cid_updates, issued_g: self.issued_g, ..*old(self) }),
+                *self == (Connection { local_cids: self.local_cids, cid_updates: self.cid_updates, issued_g: self.issued_g, redraw_at: u64::MAX, ..*old(self) }),
                 i <= 4,
                 old(self).peer_tp matches Some(p) && limit == p@.active_connection_id_limit,
                 issued_from(old(self).issued_g@, self.issued_g@, rand_cids(rand@)),
@@ -751,7 +754,7 @@ impl Connection {
             Connection::rs_kept(*old(self), *final(self)),
             conn_ld_pumped(old(self).view_spec(), final(self).view_spec()),
             conn_rec_kept(old(self).view_spec(), final(self).view_spec()),
-            conn_ids_left(old(self).view_spec(), final(self).view_spec()),
+            conn_ids_left(old(self).view_spec(), final(self).view_spec()), crate::api_spec::conn_paths::ids_stand(final(self).peer_ids(), old(self).peer_ids()),
             conn_rx_ended(old(self).view_spec(), final(self).view_spec()),
     {
         let ghost o_rk = *self;
@@ -952,7 +955,7 @@ impl Connection {
                 Connection::lemma_conn_opened(o, *self);
             }
         };
-        proof { lemma_rs_kept_view(o_rk, *self); Connection::lemma_retired_same(o_rk, *self); Connection::lemma_rx_ended_kept(o_rk, *self); Connection::lemma_op_fields(o_rk, *self, rand@); Connection::lemma_ids_fields(o_rk, *self, rand_cids(rand@)); }
+        proof { lemma_rs_kept_view(o_rk, *self); Connection::lemma_retired_same(o_rk, *self); Connection::lemma_rx_ended_kept(o_rk, *self); Connection::lemma_op_fields(o_rk, *self, rand@, true); Connection::lemma_ids_fields(o_rk, *self, rand_cids(rand@)); }
         r_rk
     }
 
@@ -1854,6 +1857,7 @@ impl Connection {
                 hs_done: final(self).hs_done,
                 spin: final(self).spin,
                 local_cids: final(self).local_cids,
+                redraw_at: final(self).redraw_at,
                 ..*old(self)
             }),
             !old(self).live(PacketKind::OneRtt) && final(self).live(PacketKind::OneRtt) ==> crate::api::recovery::rec_completed(
@@ -1958,6 +1962,7 @@ impl Connection {
                 hs_done: final(self).hs_done,
                 spin: final(self).spin,
                 local_cids: final(self).local_cids,
+                redraw_at: final(self).redraw_at,
                 ..o
             }),
             !o.live(PacketKind::OneRtt) && final(self).live(PacketKind::OneRtt) ==> crate::api::recovery::rec_completed(
@@ -2052,6 +2057,7 @@ impl Connection {
                 hs_done: final(self).hs_done,
                 spin: final(self).spin,
                 local_cids: final(self).local_cids,
+                redraw_at: final(self).redraw_at,
                 ..*old(self)
             }),
             // CONN-IF (G1): no stream state moves.

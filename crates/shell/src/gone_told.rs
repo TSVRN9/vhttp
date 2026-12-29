@@ -656,7 +656,7 @@ proof fn lemma_path_asked(h: Seq<Ev>, o: Map<int, int>, j: int, n: int, a: Seq<A
         amp_told(h, o, j, n, a, q, m),
         q.h3s.conn.v_phase_spec() is Open,
         q.h3s.conn.paths.paths.wf(),
-        expired(q.h3s.conn.paths.paths.path(q.h3s.conn.paths.paths.active_spec()), now, p),
+        expired(q.h3s.conn.paths.paths.path(q.h3s.conn.paths.paths.active_spec()), now),
     ensures
         asked_path(h, a),
 {
@@ -678,7 +678,7 @@ proof fn lemma_path_ever(h: Seq<Ev>, o: Map<int, int>, j: int, n: int, a: Seq<Ac
     requires
         amp_told(h, o, j, n, a, q, m),
         q.h3s.conn.paths.paths.wf(),
-        expired(q.h3s.conn.paths.paths.path(q.h3s.conn.paths.paths.active_spec()), now, p),
+        expired(q.h3s.conn.paths.paths.path(q.h3s.conn.paths.paths.active_spec()), now),
     ensures
         asked_ever(h, a),
 {
@@ -833,7 +833,7 @@ proof fn lemma_timed_by(h: Seq<Ev>, cfg: SpecConfig, l: Life, a0: Seq<Act>, a: S
 /// The timer unit `u` found the time over for the challenge on the path that slot `c` uses.
 pub open spec fn path_out(s: SpecServer, u: Unit, c: ConnId) -> bool {
     let k = s.slots[c].q.h3s.conn;
-    expired(k.paths.paths.path(k.paths.paths.active_spec()), clamped(u->Timer_now, k.now), k.v_pto_spec())
+    expired(k.paths.paths.path(k.paths.paths.active_spec()), clamped(u->Timer_now, k.now))
 }
 
 /// ... if a path in use had not answered in time.

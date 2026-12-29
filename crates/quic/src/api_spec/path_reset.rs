@@ -197,9 +197,9 @@ pub open spec fn slot_reset_traced(w: RxPaths, path: PathId, packets: Seq<SpecPl
 }
 
 /// An event that reset nothing of slot `s`'s keeps its epoch.
-proof fn lemma_ev_epoch(o: RecSt, n: RecSt, e: RxRecEv, path: PathId, packets: Seq<SpecPlain>, now: u64, tp: crate::api::recovery::AckTp, s: PathId)
+proof fn lemma_ev_epoch(o: RecSt, n: RecSt, e: RxRecEv, path: PathId, packets: Seq<SpecPlain>, now: u64, tp: crate::api::recovery::AckTp, at: PathId, s: PathId)
     requires
-        rx_rec_ev_ok(o, n, e, path, packets, now, tp),
+        rx_rec_ev_ok(o, n, e, path, packets, now, tp, at),
         o.v.cc.contains_key(s),
         e matches RxRecEv::AddPath(q) ==> path_slot(q) != s,
         e matches RxRecEv::Validated(q, _, _) ==> path_slot(q) != s,
@@ -238,9 +238,9 @@ proof fn lemma_batches_cc(o: SpecRecovery, m: SpecRecovery, k: PacketKind, a: cr
     }
 }
 
-proof fn lemma_chain_epoch(o: RecSt, n: RecSt, evs: Seq<RxRecEv>, t: Seq<RecSt>, path: PathId, packets: Seq<SpecPlain>, now: u64, tp: crate::api::recovery::AckTp, req: RxRecReq, w: RxPaths, s: PathId, x: int)
+proof fn lemma_chain_epoch(o: RecSt, n: RecSt, evs: Seq<RxRecEv>, t: Seq<RecSt>, path: PathId, packets: Seq<SpecPlain>, now: u64, tp: crate::api::recovery::AckTp, at: PathId, req: RxRecReq, w: RxPaths, s: PathId, x: int)
     requires
-        rx_rec_chain(o, n, evs, t, path, packets, now, tp, req),
+        rx_rec_chain(o, n, evs, t, path, packets, now, tp, at, req),
         resets_traced(w.a, w.b, evs, packets),
         o.v.cc.contains_key(s),
         !slot_reset_traced(w, path, packets, s),
@@ -251,14 +251,14 @@ proof fn lemma_chain_epoch(o: RecSt, n: RecSt, evs: Seq<RxRecEv>, t: Seq<RecSt>,
     decreases x,
 {
     if x > 0 {
-        lemma_chain_epoch(o, n, evs, t, path, packets, now, tp, req, w, s, x - 1);
+        lemma_chain_epoch(o, n, evs, t, path, packets, now, tp, at, req, w, s, x - 1);
         let e = evs[x - 1];
-        assert(rx_rec_ev_ok(t[x - 1], t[x - 1 + 1], e, path, packets, now, tp));
+        assert(rx_rec_ev_ok(t[x - 1], t[x - 1 + 1], e, path, packets, now, tp, at));
         assert(reset_traced(w.a, w.b, e, packets));
         if let RxRecEv::Validated(q, i, j) = e {
             assert(answered_by(w.a, w.b, q, packets, i, j));
         }
-        lemma_ev_epoch(t[x - 1], t[x], e, path, packets, now, tp, s);
+        lemma_ev_epoch(t[x - 1], t[x], e, path, packets, now, tp, at, s);
     }
 }
 
@@ -287,10 +287,10 @@ pub proof fn theorem_reset_traced_rfc9000_9_4(
 {
     lemma_rx_rec_steps_unfold(Some(o), Some(n), ol, nl, path, packets, now, tp, req, w);
     let (ro, rn) = (RecSt { v: o, ld: ol, active: w.a.active_spec() }, RecSt { v: n, ld: nl, active: w.b.active_spec() });
-    let (evs, t) = choose|evs: Seq<RxRecEv>, t: Seq<RecSt>| #[trigger] rx_rec_chain(ro, rn, evs, t, path, packets, now, tp, req)
+    let (evs, t) = choose|evs: Seq<RxRecEv>, t: Seq<RecSt>| #[trigger] rx_rec_chain(ro, rn, evs, t, path, packets, now, tp, w.a.active_spec(), req)
         && rx_paths_ok(w, evs, path, packets, now, tp);
     if !slot_reset_traced(w, path, packets, s) {
-        lemma_chain_epoch(ro, rn, evs, t, path, packets, now, tp, req, w, s, evs.len() as int);
+        lemma_chain_epoch(ro, rn, evs, t, path, packets, now, tp, w.a.active_spec(), req, w, s, evs.len() as int);
         assert(t[evs.len() as int] == rn);
     }
 }

@@ -156,6 +156,8 @@ pub mod paths_burst;
 #[cfg(verus_keep_ghost)]
 pub mod paths_kept;
 #[cfg(verus_keep_ghost)]
+pub mod paths_counted;
+#[cfg(verus_keep_ghost)]
 pub mod home_end;
 #[cfg(verus_keep_ghost)]
 pub mod ending_home;
@@ -467,6 +469,9 @@ pub mod birthplace;
 /// Proof only.
 #[cfg(verus_keep_ghost)]
 pub mod heard_out;
+/// Proof only.
+#[cfg(verus_keep_ghost)]
+pub mod later;
 /// Proof only.
 #[cfg(verus_keep_ghost)]
 pub mod early_home;

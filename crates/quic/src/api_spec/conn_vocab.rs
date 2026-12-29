@@ -7,7 +7,7 @@ use super::conn_view::*;
 use crate::conn::*;
 #[allow(unused_imports)]
 #[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
-use crate::conn::{ack_tells, acked_done, acked_largest, acked_ret, acks_left, acks_told, answered_in, c_assign, c_dgfix, c_dgram, c_disc, c_disc_one, c_dsome, c_frame, c_frames, c_gate, c_home, c_issue_cids, c_new_cid, c_one_rtt_retire, c_owed, c_path_walk, c_pdrop, c_plain, c_plains, c_record, c_retire_cid, c_rs_ack, c_rs_fixed, c_rs_loss, c_rs_range, c_rs_ranges, c_rw_active, c_rw_path, c_rw_stale, c_unit, came, came_in, carries_also, carries_path_frame, chal_same, challenges_in, covers, crypto_chunks, crypto_frame_is, ctx_due, data_views, done_kept, done_moved, done_polled, done_rec, done_rec_to, done_report, done_sent, frame_drawn, frame_from, frame_in_datagram, frames_drawn, has_ack, has_eliciting_initial, ids_report, in_tail, initial_padded, known_path, later, mtu_failed_frames, no_close, one_a_level, one_if, one_rtt_last, only_acks, only_close, out_unanswered, owed_cap, packet_drawn, packet_refused, packets_pns, path_expanded, path_took, paths_took, plain_frames, pn_end, pns_built, pns_ok, polled_placed, polled_streams, pos_lt, pto_max, reason_cap, rec_ack_after, rec_ack_chain, rec_ack_step, rec_acked_batches, rec_gives, rec_left, rec_retires, recv_counted, removes_before_adds, responses_from, rets_acked, rx_burst_step, rx_ev_pos, rx_ev_recorded, rx_evs_in_order, rx_frame, rx_frame_has, rx_frames_len, rx_moved_ok, rx_moves, rx_paths_ok, rx_rec_chain, rx_rec_complete, rx_rec_ev_ok, rx_rec_steps, spin_for, taken_crypto, taken_frames, tokens_changed, tokens_covered, took_hs, took_pn};
+use crate::conn::{ack_tells, acked_done, acked_largest, acked_ret, acks_left, acks_told, answered_in, c_assign, c_assign_bare, c_dgfix, c_dgram, c_disc, c_disc_one, c_dsome, c_frame, c_frames, c_gate, c_home, c_home_first, c_issue_cids, c_new_cid, c_one_rtt_retire, c_owed, c_part, c_path_walk, c_pdrop, c_plain, c_plains, c_record, c_retire_cid, c_rs_ack, c_rs_fixed, c_rs_loss, c_rs_range, c_rs_ranges, c_rw_active, c_rw_path, c_rw_stale, c_unit, came, came_in, carries_also, carries_path_frame, chal_same, challenges_in, covers, crypto_chunks, crypto_frame_is, ctx_due, data_views, done_kept, done_moved, done_polled, done_rec, done_rec_to, done_report, done_sent, frame_drawn, frame_from, frame_in_datagram, frames_drawn, has_ack, has_eliciting_initial, ids_report, in_tail, initial_padded, known_path, later, mtu_failed_frames, no_close, one_a_level, one_if, one_rtt_last, only_acks, only_close, out_unanswered, owed_cap, packet_drawn, packet_refused, packets_pns, path_expanded, path_took, paths_took, plain_frames, pn_end, pns_built, pns_ok, polled_placed, polled_streams, pos_lt, pto_max, reason_cap, rec_ack_after, rec_ack_chain, rec_ack_step, rec_acked_batches, rec_gives, rec_left, rec_retires, recv_counted, removes_before_adds, responses_from, rets_acked, rx_burst_step, rx_ev_pos, rx_ev_recorded, rx_evs_in_order, rx_frame, rx_frame_has, rx_frames_len, rx_paths_ok, rx_rec_chain, rx_rec_complete, rx_rec_ev_ok, rx_rec_steps, spin_for, taken_crypto, taken_frames, tokens_changed, tokens_covered, took_hs, took_pn};
 #[allow(unused_imports)]
 use crate::mem::exact_copy;
 #[allow(unused_imports)]
@@ -698,7 +698,6 @@ impl SpecConn {
         &&& self.streams.streams is Some <==> o.streams.streams is Some
     }
 
-    /// When the handshake must have completed; none once it has.
     pub closed spec fn v_hs_term(&self) -> Option<u64> {
         if self.live.complete {
             None
@@ -856,9 +855,10 @@ impl SpecConn {
         &&& later(self.v_ld_timer(), now)
         &&& later(self.v_idle_term(), now)
         &&& later(self.v_hs_term(), now)
+        &&& later(self.v_redraw_term(), now)
         &&& self.v_acks_later(now)
         &&& forall|q: PathId|
-            #[trigger] self.paths.paths.has(q) && timed(self.paths.paths.path(q)) ==> now < expiry(self.paths.paths.path(q), self.v_pto_spec())
+            #[trigger] self.paths.paths.has(q) && timed(self.paths.paths.path(q)) ==> now < expiry(self.paths.paths.path(q))
     }
 
     pub closed spec fn v_open_weight(&self) -> nat {
@@ -897,7 +897,8 @@ impl SpecConn {
 
     /// A datagram of every PATH frame owed on `q` fits: a DCID to send it under, a record slot, the 1-RTT space, and 1200
     /// bytes, or where §8.1's budget is less the packet's own (at the longest packet number), within the budget, the
-    /// congestion window and the burst limit. A path that failed its MTU check takes only the 1200 (§14.2).
+    /// congestion window and the burst limit. A path that failed its MTU check takes only the 1200 (§14.2), and so does one
+    /// something was sent on: its first datagram alone may be less (docs/rca/2026-12-28-late-path-response.md).
     pub closed spec fn v_path_fits(&self, q: PathId) -> bool {
         match self.rs {
             Some(v) => {
@@ -909,6 +910,7 @@ impl SpecConn {
                     room >= 1200
                 } else {
                     &&& !self.paths.paths.mtu_failed_spec(q)
+                    &&& crate::amp::sent_sum(self.paths.paths.amp_trace(q)) == 0
                     &&& self.v_path_packet_len(q, 4) <= self.paths.paths.budget_spec(q)
                     &&& self.v_path_packet_len(q, 4) <= room
                 }
@@ -1157,6 +1159,16 @@ impl SpecConn {
         }
     }
 
+    /// When the handshake must have completed; none once it has.
+    /// The redraw of a connection ID still owed, if one is armed (`redraw_at`).
+    pub closed spec fn v_redraw_term(&self) -> Option<u64> {
+        if self.redraw_at < u64::MAX {
+            Some(self.redraw_at)
+        } else {
+            None
+        }
+    }
+
     /// The error `e` handed over with the datagram, code and header, of a packet that authenticated and could have been
     /// processed after those of `took`: its space had keys, its number was new, it named this connection.
     pub closed spec fn v_refused_new(&self, o: SpecConn, ps: Seq<SpecPlain>, took: Seq<bool>, h: SpecPlain) -> bool {
@@ -1219,7 +1231,7 @@ impl SpecConn {
 
     /// The paths' step of a call on a datagram of `len` bytes with the random bytes `rand`, from `old` to `self`.
     pub closed spec fn v_rx_paths(&self, old: SpecConn, len: nat, rand: Seq<u8>) -> RxPaths {
-        RxPaths { a: old.paths.paths, b: self.paths.paths, hs: old.hs.hs_path, len, rand }
+        RxPaths { a: old.paths.paths, b: self.paths.paths, hs: old.hs.hs_path, len, rand, first: true }
     }
 
     /// The events `on_datagram` owes on `rs` (`RxRecReq`), read from the connection before (`old`) and after (`self`)
@@ -1261,6 +1273,11 @@ impl SpecConn {
             PacketKind::Handshake => self.spaces.sent_h,
             PacketKind::OneRtt => self.spaces.sent_1,
         }
+    }
+
+    /// How many bytes were sent on path `q`.
+    pub closed spec fn v_sent_at(&self, q: PathId) -> nat {
+        crate::amp::sent_sum(self.paths.paths.amp_trace(q))
     }
 
     /// Some stream has bytes or the FIN left to deliver (D13).
@@ -1330,7 +1347,7 @@ impl SpecConn {
     pub closed spec fn v_timed_out(&self, o: SpecConn, now: u64) -> bool {
         // P15 (§9.3.2, §14.2), in every phase: the active path's challenge expired, so the active path
         // is usable.
-        &&& expired(o.paths.paths.path(o.paths.paths.active_spec()), now, o.v_pto_spec()) ==> usable(
+        &&& expired(o.paths.paths.path(o.paths.paths.active_spec()), now) ==> usable(
             self.paths.paths.path(self.paths.paths.active_spec()),
         ) || self.lc.lc.phase_spec() is Closed
         // §10.1.
@@ -1341,17 +1358,18 @@ impl SpecConn {
         // §10.2.
         &&& (o.lc.lc.phase_spec() is Closing || o.lc.lc.phase_spec() is Draining) && o.lc.lc.deadline_spec() is Some
             && now >= o.lc.lc.deadline_spec()->0 ==> self.lc.lc.phase_spec() is Closed
-        // §9.3.2: the active path moves only when its validation failed, to the most recent usable path.
-        &&& self.paths.paths.active_spec() != o.paths.paths.active_spec() ==> expired(o.paths.paths.path(o.paths.paths.active_spec()), self.now, o.v_pto_spec())
-            && crate::api_spec::p10a::fallback_target(self.paths.paths.hist_spec(), self.paths.paths) == Some(self.paths.paths.active_spec())
+        // §9.3.2: the active path moves only when its validation failed, to the last validated path (`fallback_home`).
+        &&& self.paths.paths.active_spec() != o.paths.paths.active_spec() ==> expired(o.paths.paths.path(o.paths.paths.active_spec()), self.now)
+            && crate::api_spec::p10a::fallback_home(self.paths.paths, o.paths.paths, o.cids.peer_cids.entries()) == Some(self.paths.paths.active_spec())
         // §9.3.2, §10.1, §10.2: it closes only at a deadline, or when that validation failed and nothing is left to
         // revert to; and silently, with no CONNECTION_CLOSE.
         &&& self.lc.lc.phase_spec() is Closing ==> o.lc.lc.phase_spec() is Closing && self.v_closes() == o.v_closes()
         &&& self.lc.lc.phase_spec() is Draining ==> o.lc.lc.phase_spec() is Draining
         &&& self.lc.lc.phase_spec() is Open ==> self.v_closes() == o.v_closes()
         &&& self.lc.lc.phase_spec() is Closed && !(o.lc.lc.phase_spec() is Closed) ==> o.v_deadline_passed(self.now) || (
-            expired(o.paths.paths.path(o.paths.paths.active_spec()), self.now, o.v_pto_spec())
-            && crate::api_spec::p10a::no_fallback(self.paths.paths, self.cids.peer_cids.entries()))
+            expired(o.paths.paths.path(o.paths.paths.active_spec()), self.now)
+            && crate::api_spec::p10a::no_fallback(self.paths.paths, self.cids.peer_cids, self.hs.hs_path)
+            && crate::api_spec::p10a::none_before(self.paths.paths, o.paths.paths, o.cids.peer_cids.entries()))
     }
 
     /// `r` is no later than every deadline `on_timeout` and `poll_transmit` act on, so a shell that
@@ -1361,12 +1379,13 @@ impl SpecConn {
             Phase::Open => {
                 &&& covers(r, self.v_idle_term())
                 &&& covers(r, self.v_hs_term())
+                &&& covers(r, self.v_redraw_term())
                 &&& forall|k: PacketKind| covers(r, #[trigger] self.v_ack_term(k))
                 &&& forall|k: PacketKind| covers(r, #[trigger] self.v_rs_term(k))
                 &&& forall|q: PathId|
                     #[trigger] self.paths.paths.has(q) && timed(self.paths.paths.path(q)) ==> covers(
                         r,
-                        Some(expiry(self.paths.paths.path(q), self.v_pto_spec())),
+                        Some(expiry(self.paths.paths.path(q))),
                     )
             },
             Phase::Closing | Phase::Draining => {
@@ -1374,7 +1393,7 @@ impl SpecConn {
                 &&& forall|q: PathId|
                     #[trigger] self.paths.paths.has(q) && timed(self.paths.paths.path(q)) ==> covers(
                         r,
-                        Some(expiry(self.paths.paths.path(q), self.v_pto_spec())),
+                        Some(expiry(self.paths.paths.path(q))),
                     )
             },
             Phase::Closed => r is None,
@@ -1387,20 +1406,17 @@ impl SpecConn {
             Phase::Open => {
                 &&& later(self.v_idle_term(), now)
                 &&& later(self.v_hs_term(), now)
+                &&& later(self.v_redraw_term(), now)
                 &&& forall|k: PacketKind| later(#[trigger] self.v_rs_term(k), now)
                 &&& forall|q: PathId|
                     #[trigger] self.paths.paths.has(q) && timed(self.paths.paths.path(q)) ==> now < expiry(
-                        self.paths.paths.path(q),
-                        self.v_pto_spec(),
-                    )
+                        self.paths.paths.path(q))
             },
             Phase::Closing | Phase::Draining => {
                 &&& later(self.lc.lc.deadline_spec(), now)
                 &&& forall|q: PathId|
                     #[trigger] self.paths.paths.has(q) && timed(self.paths.paths.path(q)) ==> now < expiry(
-                        self.paths.paths.path(q),
-                        self.v_pto_spec(),
-                    )
+                        self.paths.paths.path(q))
             },
             Phase::Closed => true,
         }
@@ -1559,6 +1575,19 @@ pub open spec fn v_drained_kept(c: SpecConn, o: SpecConn) -> bool {
 /// How many frames a path is owed.
 pub open spec fn v_n_path_frames(a: SpecPath) -> nat {
     a.responses.len() + if a.owed { 1nat } else { 0 }
+}
+
+/// `Moved(i, j)` takes `o` to `n` on the datagram (`path`, `packets`): at frame `j` of packet `i`, a NEW_CONNECTION_ID
+/// that retired the active path's connection ID (RFC 9000 §5.1.2), or past the packet's record: to the path the
+/// datagram came on (§9.3), or where the split of an ID of the peer's that two addresses shared (§9.5) left the
+/// connection, the active path having lost it with no other unused (`Connection::none_robbed`, which bounds that move;
+/// `n.active` is that path or the one the packet came on, if both happen).
+pub open spec fn v_rx_moved_ok(o: RecSt, n: RecSt, i: nat, j: nat, path: PathId, packets: Seq<SpecPlain>) -> bool {
+    &&& n.v == o.v
+    &&& n.ld == o.ld
+    &&& i < packets.len()
+    &&& (rx_frame(packets, i, j) matches Some(SpecFrame::NewConnectionId { .. }))
+        || j == rx_frames_len(packets, i) + 2
 }
 
 //= https://www.rfc-editor.org/rfc/rfc9000#section-12.2

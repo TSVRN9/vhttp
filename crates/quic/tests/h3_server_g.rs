@@ -104,7 +104,7 @@ fn conn() -> Connection {
 
 fn conn_of(l: TransportParams) -> Connection {
     let mut c = Connection::accept_b(&ini(2, first_frames()), 1200, 0, 0, &rnd(1), &l, Tracked::assume_new()).unwrap();
-    c.on_datagram_b(0, 1200, vec![ini(2, first_frames())], None, 0, &rnd(1), Tracked::assume_new());
+    c.on_datagram_b(0, 1200, vec![ini(2, first_frames())], None, 0, &rnd(1), true, Tracked::assume_new());
     c
 }
 
@@ -114,7 +114,7 @@ fn established_with(p: TransportParams) -> Connection {
 
 fn established_of(l: TransportParams, p: TransportParams) -> Connection {
     let mut c = conn_of(l);
-    c.on_datagram_b(0, 1200, vec![hs(0, vec![Frame::Ping])], None, 10, &rnd(9), Tracked::assume_new());
+    c.on_datagram_b(0, 1200, vec![hs(0, vec![Frame::Ping])], None, 10, &rnd(9), true, Tracked::assume_new());
     c.on_peer_params(&p, 10);
     c.on_handshake_complete_b(b"h3", 10, &rnd(2), Tracked::assume_new());
     c
@@ -638,7 +638,7 @@ fn too_small_never_drains() {
     let mut p = ptp();
     p.initial_max_streams_uni = 2;
     let mut c = established_with(p);
-    c.on_datagram_b(0, 300, vec![one(0, vec![stream(0, 0, &get(), true)])], None, 40, &rnd(3), Tracked::assume_new());
+    c.on_datagram_b(0, 300, vec![one(0, vec![stream(0, 0, &get(), true)])], None, 40, &rnd(3), true, Tracked::assume_new());
     let mut s = H3Server::new(c);
     let mut app = Vec::new();
     s.pump(&mut app);
@@ -654,7 +654,7 @@ fn shutdown_before_started_keeps_settings() {
     let mut app = Vec::new();
     s.shutdown(&mut app);
     assert!(s.can_send());
-    s.conn_mut().on_datagram_b(0, 1200, vec![hs(0, vec![Frame::Ping])], None, 10, &rnd(9), Tracked::assume_new());
+    s.conn_mut().on_datagram_b(0, 1200, vec![hs(0, vec![Frame::Ping])], None, 10, &rnd(9), true, Tracked::assume_new());
     s.conn_mut().on_peer_params(&ptp(), 10);
     s.conn_mut().on_handshake_complete_b(b"h3", 10, &rnd(2), Tracked::assume_new());
     s.pump(&mut app);
@@ -705,13 +705,13 @@ fn padded_initial_counts_its_padding() {
 #[test]
 fn path_responses_share_a_counted_datagram() {
     let mut c = established();
-    c.on_datagram_b(0, 1200, vec![one(0, vec![Frame::Ack(ack_of(&[0]))])], None, 20, &rnd(3), Tracked::assume_new());
+    c.on_datagram_b(0, 1200, vec![one(0, vec![Frame::Ack(ack_of(&[0]))])], None, 20, &rnd(3), true, Tracked::assume_new());
     drain(&mut c, 20);
     let room = c.send_room(0, Tracked::assume_new());
     let mut sent = 0;
     for n in 0..20u64 {
         let f = (0..4).map(|x| Frame::PathChallenge(D(4 * n as u8 + x))).collect();
-        c.on_datagram_b(0, 62, vec![one(n + 1, f)], None, 30, &rnd(4), Tracked::assume_new());
+        c.on_datagram_b(0, 62, vec![one(n + 1, f)], None, 30, &rnd(4), true, Tracked::assume_new());
         let before = c.send_room(0, Tracked::assume_new());
         let out: Vec<_> = drain(&mut c, 30).into_iter().filter(|d| {
             d.packets.iter().any(|p| p.frames.iter().any(|f| matches!(f, Frame::PathResponse(_))))
@@ -880,7 +880,7 @@ fn third_path_gets_its_1200_byte_probe() {
     };
     // The client's address changes three times (NAT rebinding: the same connection IDs), each time in a small datagram.
     for q in 1..4u64 {
-        c.on_datagram_b(q, 40, vec![one(q, vec![Frame::Ping])], None, 20 + q, &rnd(20 * q as u8), Tracked::assume_new());
+        c.on_datagram_b(q, 40, vec![one(q, vec![Frame::Ping])], None, 20 + q, &rnd(20 * q as u8), true, Tracked::assume_new());
         note(drain(&mut c, 20 + q), &mut chal);
     }
     let sent = chal;
@@ -889,12 +889,12 @@ fn third_path_gets_its_1200_byte_probe() {
         assert!(n < 1200);
         Frame::PathResponse(x)
     }).collect();
-    c.on_datagram_b(3, 62, vec![one(4, f)], None, 30, &rnd(90), Tracked::assume_new());
+    c.on_datagram_b(3, 62, vec![one(4, f)], None, 30, &rnd(90), true, Tracked::assume_new());
     for q in 1..4 {
         assert_eq!(c.path_state(q), Some(quic::path::PathState::Validated));
     }
     note(drain(&mut c, 30), &mut chal);
-    c.on_datagram_b(3, 40, vec![one(5, vec![Frame::Ping])], None, 40, &rnd(120), Tracked::assume_new());
+    c.on_datagram_b(3, 40, vec![one(5, vec![Frame::Ping])], None, 40, &rnd(120), true, Tracked::assume_new());
     note(drain(&mut c, 40), &mut chal);
     for q in 1..4 {
         let (x, n) = chal[q].unwrap();

@@ -187,6 +187,7 @@ pub open spec fn shut_went(p: Phase, d: Option<u64>, t: u64, q: u64, n: nat, ch:
         (p2 != p ==> d2 is Some) && (d2 == d || p is Closing && ch2 && n == 0 && n2 > 0 && restarted(d, d2, t, t2, q, q2))
     }
     &&& (p2 is Closing || p2 is Draining) && !(p is Open) ==> q2 <= q
+    // Closing and draining keep their count of closes and their kind.
     &&& (p is Closing || p is Draining) && (p2 is Closing || p2 is Draining) ==> n <= n2 && ch == ch2
 }
 

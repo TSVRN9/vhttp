@@ -440,8 +440,8 @@ proof fn lemma_ender_now(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, unit
     lemma_quiet_now(run[m], units[m], run[m + 1]);
 }
 
-/// What `gone_kept` says of the acts `a` of life `l`, whose state went at `at`.
-pub open spec fn kept_or_why(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, at: int) -> bool {
+/// What `gone_kept` says of the acts `a` of life `l`, whose state went.
+pub open spec fn kept_or_why(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>) -> bool {
     ||| exists|n: int| #[trigger] waited_at(h, cfg, l, a, n)
     ||| exists|n: int| #[trigger] lasted_at(h, cfg, l, a, n)
     ||| exists|k: PacketKind| #[trigger] count_of(pkts(h, a), k) >= spent_count(k)
@@ -514,7 +514,7 @@ pub proof fn lemma_kept_else(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, 
         run[m].slots.contains_key(c),
         last_word(ts[j].acts.drop_last(), v, led_of(run, units, m).0.ls[j].acts.len()),
     ensures
-        kept_or_why(h, cfg, ls[j], ls[j].acts.drop_last(), run[i].hist.len() as int),
+        kept_or_why(h, cfg, ls[j], ls[j].acts.drop_last()),
 {
     reveal(lift_from);
     let n = units.len() as int;

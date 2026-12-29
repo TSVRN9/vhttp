@@ -552,7 +552,7 @@ proof fn lemma_marks_grow(xs: Seq<Act>, m: int, n: int)
     }
 }
 
-proof fn lemma_weave_first(r: LdRun, addrs: Map<PathId, Addr>, o: int, b: Seq<Act>, zs: Seq<Act>, us: Seq<Act>, n: int)
+pub proof fn lemma_weave_first(r: LdRun, addrs: Map<PathId, Addr>, o: int, b: Seq<Act>, zs: Seq<Act>, us: Seq<Act>, n: int)
     requires
         0 <= n <= zs.len(),
     ensures
@@ -642,6 +642,46 @@ proof fn lemma_sents_upto(s: Seq<LdStep>, n: int)
     }
 }
 
+/// ... the whole of it woven by the history that the transmit ended with.
+#[verifier::spinoff_prover]
+proof fn lemma_split_woven(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, i: int, c: ConnId)
+    requires
+        server_ok_run(h, cfg, run, units),
+        0 <= i < units.len(),
+        units[i] matches Unit::Transmit { slot, .. } && slot == c,
+        led_of(run, units, i).0.who.contains_key(c),
+        run[i].slots[c].q.h3s.conn.v_phase_spec() is Open,
+        !(run[i + 1].slots[c].q.h3s.conn.v_phase_spec() is Open),
+    ensures
+        ({
+            let (w, w2) = (led_of(run, units, i).0, led_of(run, units, i + 1).0);
+            let (j, e) = (w.who[c], run[i].slots[c].q.h3s.conn);
+            let o = e.ld.steps.len() as int;
+            &&& 0 <= j < w.ls.len() && j < w2.ls.len()
+            &&& 0 <= o <= end_ld(run[i], units[i]->Transmit_now, run[i + 1], c).steps.len()
+            &&& whole_of(run, units, i + 1)[j] == woven(end_ld(run[i], units[i]->Transmit_now, run[i + 1], c), run[i + 1].slots[c].addrs, true, o, whole_of(run, units, i)[j],
+                w2.ls[j].acts.skip(w.ls[j].acts.len() as int))
+        }),
+{
+    hide(server_ok_run);
+    let (old, u, new) = (run[i], units[i], run[i + 1]);
+    let (w, w2, fs) = (led_of(run, units, i).0, led_of(run, units, i + 1).0, whole_of(run, units, i));
+    let j = w.who[c];
+    lemma_unit_at(h, cfg, run, units, i);
+    assert(0 <= j < w.ls.len()) by {
+        reveal(unit_at);
+        assert(old.slots.dom().contains(c));
+    }
+    lemma_transmit_acts(h, cfg, run, units, i, j);
+    assert(old.slots.dom().contains(c)) by {
+        reveal(unit_at);
+    }
+    assert(ending_unit(old, new, c));
+    lemma_leads(old, u, new, w, w2, h, c);
+    assert(ends_here(old, u, new, w2, j));
+    lemma_ends_shape(h, old, u, new, w, w2, fs, j);
+}
+
 /// The life that a transmit ended: the one its last open datagram left, then closes. With none sent while open, the closes join the life before.
 pub proof fn lemma_ending_split(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, i: int, c: ConnId) -> (y: Rec)
     requires
@@ -684,18 +724,11 @@ pub proof fn lemma_ending_split(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer
     lemma_unit_at(h, cfg, run, units, i);
     lemma_transmit_acts(h, cfg, run, units, i, j);
     lemma_split_sent(h, cfg, run, units, i, c, y);
-    assert(old.slots.dom().contains(c)) by {
-        reveal(unit_at);
-    }
-    assert(ending_unit(old, new, c));
-    lemma_leads(old, u, new, w, w2, h, c);
-    assert(ends_here(old, u, new, w2, j));
-    lemma_ends_shape(h, old, u, new, w, w2, fs, j);
+    lemma_split_woven(h, cfg, run, units, i, c);
     let r = end_ld(old, u->Transmit_now, new, c);
     assert(unit_ok(old, u, new) && u->Transmit_now == units[i]->Transmit_now) by {
         reveal(unit_at);
     }
-    assert(whole_of(run, units, i + 1)[j] == woven(r, new.slots[c].addrs, true, o, b, xs));
     let addrs = new.slots[c].addrs;
     assert forall|v: int| 0 <= v < xs.len() implies !is_rec(#[trigger] xs[v]) by {
         assert(xs[v] is Sent);

@@ -459,7 +459,7 @@ proof fn lemma_tally_first(h: Seq<Ev>, cfg: SpecConfig, l: Life, xs: Seq<Act>, o
 
 /// What a unit does to loss recovery of a slot that was there.
 #[verifier::spinoff_prover]
-proof fn lemma_unit_moves(old: SpecServer, u: Unit, new: SpecServer, c: ConnId)
+pub proof fn lemma_unit_moves(old: SpecServer, u: Unit, new: SpecServer, c: ConnId)
     requires
         unit_ok(old, u, new),
         old.slots.contains_key(c) && new.slots.contains_key(c),
@@ -471,6 +471,7 @@ proof fn lemma_unit_moves(old: SpecServer, u: Unit, new: SpecServer, c: ConnId)
     ensures
         gone_told(new.slots[c].q),
         paired(old.slots[c].q.h3s.conn.ld, new.slots[c].q.h3s.conn.ld) || calm(old.slots[c].q.h3s.conn.ld, new.slots[c].q.h3s.conn.ld),
+        hears(old, u, new, c) ==> exists|t: u64| #[trigger] quictls::qsg::went::went(old.slots[c].q, new.slots[c].q, t),
 {
     let (p, q) = (old.slots[c].q, new.slots[c].q);
     if hears(old, u, new, c) {
@@ -481,12 +482,14 @@ proof fn lemma_unit_moves(old: SpecServer, u: Unit, new: SpecServer, c: ConnId)
                     path_of(old.slots[c], from, path, new.slots[c]) && #[trigger] receive_step(p, d, path, now, rnd, q, ev);
                 lemma_went_receive(p, d, path, now, rnd, q, ev);
                 lemma_gone_receive(p, d, path, now, rnd, q, ev);
+                assert(quictls::qsg::went::went(p, q, now));
             },
             Unit::Pump { now, rnd } => {
                 lemma_pumped_is(old, u, new);
                 let (e, ev, prog) = pumped(old, u, new);
                 lemma_went_pump(p, now, rnd, q, ev, prog);
                 lemma_gone_pump(p, now, rnd, q, ev, prog);
+                assert(quictls::qsg::went::went(p, q, now));
             },
             _ => {},
         }
@@ -685,6 +688,23 @@ pub proof fn lemma_tally_upto(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: S
             }
         }
     }
+}
+
+/// At a view, an open connection's TLS told of the spaces it gave up.
+pub proof fn lemma_tally_upto_gone(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, k: int, c: ConnId)
+    requires
+        server_ok_run(h, cfg, run, units),
+        0 <= k <= units.len(),
+        led_of(run, units, k).0.who.contains_key(c),
+        run[k].slots[c].q.h3s.conn.v_phase_spec() is Open,
+    ensures
+        gone_told(run[k].slots[c].q),
+{
+    hide(server_ok_run);
+    let w = led_of(run, units, k).0;
+    lemma_tally_upto(h, cfg, w.ls, run, units, k);
+    reveal(tally_at);
+    reveal(tally_slot);
 }
 
 /// At view `k`: the open connection of slot `c` counts the PTOs its life's whole acts do, and gave up the spaces they discarded.

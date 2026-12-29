@@ -321,6 +321,86 @@ proof fn lemma_pumps_none(run: Seq<SpecServer>, units: Seq<Unit>, a: int, b: int
     }
 }
 
+/// `lemma_work_nearer` where the unit's work is on this slot and its request was met.
+#[verifier::spinoff_prover]
+proof fn lemma_nearer_met(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, i: int, k: int, n: int, d: ConnId, c: ConnId, j: int, id: u64)
+    requires
+        spans(h, cfg, run, units, i, k, c, j, id),
+        work_served(run, units, i, n, d, k + 1),
+        moves_one(units[i]),
+        k < run.len(),
+        d == c,
+        exists|m: int| 0 <= m < run.subrange(i + 1, k + 1).len() && #[trigger] request_met(d, run.subrange(i + 1, k + 1), m),
+    ensures
+        nearer(run[i].slots[c].q, run[k].slots[c].q, id, pumps_in(run, units, i, k, c)),
+{
+    let vs = run.subrange(i + 1, k + 1);
+    let (a, b) = (run[i].slots[c].q, run[k].slots[c].q);
+    assert(0 <= i <= k && run[i].slots.contains_key(c) && run[k].slots.contains_key(c)) by { reveal(spans) }
+    assert(vs.last() == run[k]);
+    let m = choose|m: int| 0 <= m < vs.len() && #[trigger] request_met(d, vs, m);
+    let p = i + 1 + m;
+    assert(vs[m] == run[p]);
+    lemma_spans_in(h, cfg, run, units, i, p, k, c, j, id);
+    let q = run[p].slots[c].q;
+    if !h3s_req_due(q.h3s) {
+        assert(blocked(q)) by {
+            reveal(waits);
+            lemma_held_waits(q.h3s, id);
+            assert(q.h3s.held.dom().contains(id));
+            if q.h3s.held.dom().len() == 0 {
+                assert(q.h3s.held.dom() =~= Set::<u64>::empty());
+            }
+        }
+        lemma_calls_blocked(h, cfg, run, units, p, k, c, j, id);
+    } else {
+        assert(vs[m + 1] == run[p + 1]);
+        let q2 = run[p + 1].slots[c].q;
+        lemma_spans_in(h, cfg, run, units, p, p + 1, k, c, j, id);
+        lemma_answer_passed(q, q2, id);
+        assert(q.h3s.conn.v_phase_spec() is Open) by { reveal(waits) }
+        assert(waits(a, id) && waits(b, id)) by { reveal(spans) }
+        lemma_passed_wider(a, q, q2, b, id, pumps_in(run, units, i, p, c), pumps_in(run, units, p + 1, k, c));
+    }
+    reveal(nearer);
+}
+
+/// `lemma_work_nearer` where the work was on another slot, or no request was met.
+#[verifier::spinoff_prover]
+proof fn lemma_nearer_unmet(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, i: int, k: int, n: int, d: ConnId, c: ConnId, j: int, id: u64)
+    requires
+        spans(h, cfg, run, units, i, k, c, j, id),
+        work_served(run, units, i, n, d, k + 1),
+        moves_one(units[i]),
+        k < run.len(),
+        !(d == c && exists|m: int| 0 <= m < run.subrange(i + 1, k + 1).len() && #[trigger] request_met(d, run.subrange(i + 1, k + 1), m)),
+    ensures
+        nearer(run[i].slots[c].q, run[k].slots[c].q, id, pumps_in(run, units, i, k, c)),
+{
+    let vs = run.subrange(i + 1, k + 1);
+    let (a, b) = (run[i].slots[c].q, run[k].slots[c].q);
+    assert(0 <= i <= k && run[i].slots.contains_key(c) && run[k].slots.contains_key(c)) by { reveal(spans) }
+    assert(vs.last() == run[k]);
+    let met = exists|m: int| 0 <= m < vs.len() && #[trigger] request_met(d, vs, m);
+    assert(met || vs.len() == 1 && vs[0].slots == run[i].slots) by { reveal(unit_served) }
+    assert(units[i] is Pump ==> met) by { reveal(tail_served) }
+    assert(a == b) by {
+        if d != c {
+            reveal(unit_served);
+            reveal(others_kept);
+        }
+    }
+    assert forall|x: int| i <= x < k implies !#[trigger] pumps(run, units, x, c) by {
+        if x > i {
+            assert(units[x] == Unit::Slot { c: d });
+        } else if pumps(run, units, x, c) {
+            reveal(head_pumped);
+        }
+    }
+    lemma_pumps_none(run, units, i, k, c);
+    lemma_nearer_still(a, b, id);
+}
+
 /// The server's work at step `i`, on slot `d`, with the shell's calls after it, up to view `k`.
 #[verifier::spinoff_prover]
 proof fn lemma_work_nearer(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, i: int, k: int, n: int, d: ConnId, c: ConnId, j: int, id: u64)
@@ -333,54 +413,10 @@ proof fn lemma_work_nearer(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, un
         nearer(run[i].slots[c].q, run[k].slots[c].q, id, pumps_in(run, units, i, k, c)),
 {
     let vs = run.subrange(i + 1, k + 1);
-    let (a, b) = (run[i].slots[c].q, run[k].slots[c].q);
-    assert(0 <= i <= k && run[i].slots.contains_key(c) && run[k].slots.contains_key(c)) by { reveal(spans) }
-    assert(vs.last() == run[k]);
-    let met = exists|m: int| 0 <= m < vs.len() && #[trigger] request_met(d, vs, m);
-    assert(met || vs.len() == 1 && vs[0].slots == run[i].slots) by { reveal(unit_served) }
-    assert(units[i] is Pump ==> met) by { reveal(tail_served) }
-    if d == c && met {
-        let m = choose|m: int| 0 <= m < vs.len() && #[trigger] request_met(d, vs, m);
-        let p = i + 1 + m;
-        assert(vs[m] == run[p]);
-        lemma_spans_in(h, cfg, run, units, i, p, k, c, j, id);
-        let q = run[p].slots[c].q;
-        if !h3s_req_due(q.h3s) {
-            assert(blocked(q)) by {
-                reveal(waits);
-                lemma_held_waits(q.h3s, id);
-                assert(q.h3s.held.dom().contains(id));
-                if q.h3s.held.dom().len() == 0 {
-                    assert(q.h3s.held.dom() =~= Set::<u64>::empty());
-                }
-            }
-            lemma_calls_blocked(h, cfg, run, units, p, k, c, j, id);
-        } else {
-            assert(vs[m + 1] == run[p + 1]);
-            let q2 = run[p + 1].slots[c].q;
-            lemma_spans_in(h, cfg, run, units, p, p + 1, k, c, j, id);
-            lemma_answer_passed(q, q2, id);
-            assert(q.h3s.conn.v_phase_spec() is Open) by { reveal(waits) }
-            assert(waits(a, id) && waits(b, id)) by { reveal(spans) }
-            lemma_passed_wider(a, q, q2, b, id, pumps_in(run, units, i, p, c), pumps_in(run, units, p + 1, k, c));
-        }
-        reveal(nearer);
+    if d == c && exists|m: int| 0 <= m < vs.len() && #[trigger] request_met(d, vs, m) {
+        lemma_nearer_met(h, cfg, run, units, i, k, n, d, c, j, id);
     } else {
-        assert(a == b) by {
-            if d != c {
-                reveal(unit_served);
-                reveal(others_kept);
-            }
-        }
-        assert forall|x: int| i <= x < k implies !#[trigger] pumps(run, units, x, c) by {
-            if x > i {
-                assert(units[x] == Unit::Slot { c: d });
-            } else if pumps(run, units, x, c) {
-                reveal(head_pumped);
-            }
-        }
-        lemma_pumps_none(run, units, i, k, c);
-        lemma_nearer_still(a, b, id);
+        lemma_nearer_unmet(h, cfg, run, units, i, k, n, d, c, j, id);
     }
 }
 

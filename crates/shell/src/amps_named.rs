@@ -217,8 +217,8 @@ proof fn lemma_turn_routes(s: SpecServer, u: Unit)
     hide(crate::theorem::drew_at);
 }
 
-/// A dropped datagram is led to no connection by its ID: it was taken for a new one, by `theorem::shell_route` (which puts a reset
-/// token of another address aside).
+/// The table leads a dropped datagram to no connection: it was routed as a new one, maybe past a reset token from an
+/// address its connection does not hold (`shell_route`).
 proof fn lemma_dropped_route(s: SpecServer, u: Unit, t: SpecServer)
     requires
         unit_ok(s, u, t),
@@ -341,7 +341,7 @@ proof fn lemma_named_clocked(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, 
     }
 }
 
-/// A dropped datagram names no life: the table would have led it to the life's slot, not to a new connection.
+/// A dropped datagram names no life: the table would have led it to the life's slot.
 #[verifier::spinoff_prover]
 proof fn lemma_none_dropped(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ls: Seq<Life>, k: int, j: int, at: int)
     requires

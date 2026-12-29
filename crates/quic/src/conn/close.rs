@@ -638,6 +638,51 @@ impl Connection {
         }
     }
 
+    //= https://www.rfc-editor.org/rfc/rfc9000#section-8.2.4
+    //# A value of
+    //# three times the larger of the current PTO or the PTO for the new path
+    //# (using kInitialRtt, as defined in [QUIC-RECOVERY]) is RECOMMENDED.
+    /// The PTO a challenge on path `q`, sent now, is waited for three times: the larger of the current path's and `q`'s, by the
+    /// round trips held now (a path not yet measured has kInitialRtt's).
+    pub open(super) spec fn chal_pto_spec(&self, q: PathId) -> u64 {
+        let (v, mad) = (self.rs_view()->0, self.peer_mad_spec());
+        let a = crate::api::recovery::rtt_base(v.rtt[path_slot(self.paths.active_spec())], mad, PacketKind::OneRtt);
+        let b = crate::api::recovery::rtt_base(v.rtt[path_slot(q)], mad, PacketKind::OneRtt);
+        if a < b {
+            b
+        } else {
+            a
+        }
+    }
+
+    /// `chal_pto_spec`, at least the granularity.
+    pub(super) fn chal_pto(&self, q: PathId) -> (r: u64)
+        requires
+            self.wf(),
+            self.paths.has(q),
+        ensures
+            r == self.chal_pto_spec(q),
+            r >= crate::api::recovery::K_GRANULARITY_US,
+    {
+        proof {
+            reveal(parts::wf_parts);
+            reveal(parts::wf_pn);
+            self.paths.lemma_wf();
+            self.rs.lemma_wf();
+            crate::api_spec::evict::lemma_slots(self.paths.ids());
+            assert(self.paths.ids().contains(self.paths.active_spec()));
+            assert(self.paths.ids().contains(q));
+        }
+        let mad = self.peer_mad();
+        let a = self.rs.rec().base_core(slot_of(self.paths.active()), mad);
+        let b = self.rs.rec().base_core(slot_of(q), mad);
+        if a < b {
+            b
+        } else {
+            a
+        }
+    }
+
     /// `pto_spec` at least the granularity (RFC 9002 §6.2.1's kGranularity floor).
     pub(super) proof fn lemma_pto_spec_pos(&self)
         requires
