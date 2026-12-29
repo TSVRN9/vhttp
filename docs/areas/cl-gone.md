@@ -18,8 +18,7 @@ Branch `phase-cl-gone`, on `phase-cl-acts2`.
 
 A datagram that ends in a reset token and ended nothing as a reset is no excuse any more: `closed_by_packet`, `closed_by_server`, `closed_by_stop`
 and `closed_by_tls` lost that condition, and `master::gone_kept` and `gone_took` that disjunct. The one way it could cut a period was a closing
-connection that came to drain (docs/rca/2026-12-28-closing-period-moved-by-a-reset-token.md). Left: `born_shut::closed_at_birth` still asks
-`!token_came`, which its proof should not need now. `end_told` keeps `token_came` as a ground of `gone_known`.
+connection that came to drain (docs/rca/2026-12-28-closing-period-moved-by-a-reset-token.md). `born_shut::closed_at_birth` no longer asks `!token_came` either. `end_told` keeps `token_came` as a ground of `gone_known`.
 
 ## Left
 
