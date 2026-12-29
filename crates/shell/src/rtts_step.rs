@@ -39,19 +39,19 @@ use crate::paths_carry::carried;
 
 verus! {
 
-/// What `road_view` before a datagram does not say of its packets, of entry `k`: where something can have moved them
-/// (`calm_before` false, `lemma_calm_road`) the acts before it have the connection where the acts before the datagram had it; and of a 1-RTT packet
-/// no answer is lost at any of its frames (row mm-past-full).
+/// What `road_view` before a datagram does not say of its packets, of entry `k`: where the path the acts were on as it arrived
+/// had failed validation already (elsewhere `calm_road::lemma_calm_road` says it), the acts before the entry have the connection
+/// there still; and of a 1-RTT packet no answer is lost at any of its frames (row mm-past-full).
 pub open spec fn entry_left(g: Dg, k: int) -> bool {
-    &&& !calm_before(g) ==> current_path(g.h, g.cfg, g.l, g.laid(k)) == current_path(g.h, g.cfg, g.l, g.b)
+    &&& path_failed(g.h, g.cfg, g.l, g.b, current_path(g.h, g.cfg, g.l, g.b)) ==> current_path(g.h, g.cfg, g.l, g.laid(k)) == current_path(g.h, g.cfg, g.l, g.b)
     &&& g.log[k]->Got_p.kind is OneRtt ==> pkt_kept(g.h, g.laid(k), moved(g.laid(k), g.all()[g.xs(k).len() as int]), g.m, g.state(k).0,
         g.state(k).1, g.hs, g.path, g.now, ack_tp_in(g.log.take(k).take(g.log[k]->Got_seen as int)))
 }
 
 /// Open (row mm-rec-paths), of each datagram heard on a path the slot had:
 /// - no answer lost (`answers_kept`, and `entry_left`'s second part);
-/// - the deadline of a path's validation has passed at the datagram's own time: the path the acts are on stays theirs
-///   (`entry_left`'s first part, where `calm_before` is false);
+/// - the deadline of a path's validation has passed by the datagram's time, the server's timers not having seen it: the path
+///   the acts are on, which failed, stays theirs over the datagram's entries (`entry_left`'s first part);
 /// - a path the acts already hold failed before the datagram, the server's timers not having seen it (`road_view`'s second case),
 ///   is the one the acts are on.
 #[verifier::opaque]
