@@ -4211,7 +4211,7 @@ proof fn lemma_work_end(
         ring_kept(v3.backlog, vm.backlog),
         none_new(v3, vm),
         vm.hist == v3.hist,
-        again ==> touched is Some && units_frame(v3, vm, touched),
+        again ==> (touched matches Some(c) && slot_due(v3, c, now)) && units_frame(v3, vm, touched),
         !again ==> vm == v3 && (served is Some && touched == served ==> !slot_due(v3, served->Some_0, now)),
         again && now < u64::MAX ==> ready(vm.slots[touched->Some_0].q, now),
         touched matches Some(c) ==> drain_ok(vm, c, vd) && told_kept(vm, vd),
