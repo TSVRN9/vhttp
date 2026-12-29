@@ -2276,21 +2276,5 @@ proof fn lemma_other_sent(old: SpecServer, u: Unit, new: SpecServer, c: ConnId)
     assert(sent_ok(old, u->slot, u->Transmit_now, new));
 }
 
-/// The same datagrams, the same closes.
-proof fn lemma_same_sent(a: SpecQuicServer, b: SpecQuicServer)
-    requires
-        sent_log(a) == sent_log(b),
-    ensures
-        closed_sent(a.h3s.conn) ==> closed_sent(b.h3s.conn),
-{
-    if closed_sent(a.h3s.conn) {
-        let n = choose|n: int| 0 <= n < a.h3s.conn.v_out_log().len() && closes_it(#[trigger] a.h3s.conn.v_out_log()[n]);
-        assert(sent_log(a).len() == a.h3s.conn.v_out_log().len() && sent_log(b).len() == b.h3s.conn.v_out_log().len());
-        assert(sent_log(a)[n] == a.h3s.conn.v_out_log()[n].packets);
-        assert(sent_log(b)[n] == b.h3s.conn.v_out_log()[n].packets);
-        assert(closes_it(b.h3s.conn.v_out_log()[n]));
-    }
-}
-
 
 } // verus!
