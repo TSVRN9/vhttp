@@ -25,6 +25,8 @@ use super::state::*;
 use crate::io::rand_of;
 use crate::io::{Io, Pool, RAND_POOL};
 #[allow(unused_imports)]
+#[cfg(verus_keep_ghost)]
+use crate::wake::ready;
 use crate::theorem::*;
 use crate::refusal::refusal;
 #[cfg(verus_keep_ghost)]
@@ -759,13 +761,15 @@ pub open spec fn passed_by(v: SpecServer, c: ConnId, m: SpecServer) -> bool {
 
 /// What `on_datagram` says of who is to be told (`Unit::Told`): `note` is `(j, path)` with `j` due by `tell_due` of the view before and
 /// the view `m` the delivery left, or nothing when none is due; `j` is as it was at the unit's end `end`.
-pub open spec fn told_note(v: SpecServer, d: Seq<u8>, from: Addr, m: SpecServer, note: Option<(usize, usize)>, end: SpecServer) -> bool {
+pub open spec fn told_note(v: SpecServer, d: Seq<u8>, from: Addr, m: SpecServer, note: Option<(usize, usize)>, end: SpecServer, c: Option<ConnId>) -> bool {
     match note {
-        Some((j, path)) => crate::told_token::tell_due(v, d, from, m) == Some(j as u64) && j < MAX_CONNS && d.len() >= 21
+        // `j` is not the connection `c` that the datagram's own unit leaves
+        Some((j, path)) => crate::told_token::tell_due(v, d, from, m) == Some(j as u64) && c != Some(j as u64) && j < MAX_CONNS && d.len() >= 21
             && end.slots.contains_key(j as u64) && end.slots[j as u64].addrs.contains_key(path as u64) && end.slots[j as u64].addrs[path as u64] == from
             // `j` will drain: it is open and takes the token on that path (what `on_told` asks)
             && crate::theorem::conn_open(end.slots[j as u64].q)
-            && end.slots[j as u64].q.v_conn_spec().v_reset_matches_on(d.subrange(d.len() - 16, d.len() as int), path as u64),
+            && end.slots[j as u64].q.v_conn_spec().v_reset_matches_on(d.subrange(d.len() - 16, d.len() as int), path as u64)
+            && end.slots[j as u64].q.h3s.conn.v_events_spec().len() == 0 && crate::theorem::none_waiting(end.slots[j as u64].q),
         None => crate::told_token::tell_due(v, d, from, m) is None,
     }
 }
@@ -1108,7 +1112,7 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
             final(self).inv(),
             dgram_pool(old(self).v@, d@, old(rnd)@, final(rnd)@, r.0.1@, final(self).v@),
             // RFC 9000 §10.3.1: who is to be told of a token behind another connection's ID (`Unit::Told`)
-            dispatch_ok(old(self).v@, d@, from, now, rand_of(final(rnd)@), r.0.2@[0]) ==> told_note(old(self).v@, d@, from, r.0.2@[0], r.1, final(self).v@),
+            dispatch_ok(old(self).v@, d@, from, now, rand_of(final(rnd)@), r.0.2@[0]) ==> told_note(old(self).v@, d@, from, r.0.2@[0], r.1, final(self).v@, r.0.0),
             dispatch_ok(old(self).v@, d@, from, now, rand_of(final(rnd)@), r.0.2@[0]) || unit_ok(
                 old(self).v@,
                 Unit::Dropped { d: d@, from, now, pool: old(rnd)@ },
@@ -1120,6 +1124,8 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
             ring_grew(old(self).v@.backlog, final(self).v@.backlog),
             old(b).n() - final(b).n() + crate::units_g::costs::x_told_all() <= x_datagram(d@.len() as nat, old(self).v@.size),
             calls_capped::<S, R>() ==> final(b).asked() <= old(b).asked() + m_datagram(d@.len()),
+            r.1 is Some ==> dispatch_ok(old(self).v@, d@, from, now, rand_of(final(rnd)@), r.0.2@[0]),
+            r.1 is Some && calls_capped::<S, R>() ==> final(b).asked() + crate::mem_ask::m_told_all() <= old(b).asked() + m_datagram(d@.len()),
     {
         let ghost v0 = self.v@;
         let ghost recv = v0.hist.push(Ev::Recv { now, from, bytes: d@ });
@@ -1637,18 +1643,18 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
             c < MAX_CONNS,
             self.slots@[c as int] is Some,
             route_spec(self.v@.route, d@) == quic::route::SpecRoute::Existing(c as u64),
-            old(b).n() >= x_rt() + x_take_scan() + 2 * x_q(0),
+            old(b).n() >= x_rt() + x_take_scan() + 2 * x_q(0) + quic::api::cost::x_conn(0),
         ensures
-            old(b).n() - final(b).n() <= x_rt() + x_take_scan() + 2 * x_q(0),
+            old(b).n() - final(b).n() <= x_rt() + x_take_scan() + 2 * x_q(0) + quic::api::cost::x_conn(0),
             calls_capped::<S, R>() ==> final(b).asked() <= old(b).asked(),
             match r {
                 Some((j, path)) => crate::told_token::told_pair(self.v@, d@, *from) == Some((c as u64, j as u64)) && j < MAX_CONNS && d@.len() >= 21
                     && self.v@.slots[j as u64].addrs.contains_key(path as u64) && self.v@.slots[j as u64].addrs[path as u64] == *from
                     && crate::theorem::conn_open(self.v@.slots[j as u64].q)
                     && self.v@.slots[j as u64].q.v_conn_spec().v_reset_matches_on(d@.subrange(d@.len() - 16, d@.len() as int), path as u64)
-                    && self.v@.slots[j as u64].q.h3s.conn.v_events_spec().len() == 0,
+                    && self.v@.slots[j as u64].q.h3s.conn.v_events_spec().len() == 0 && crate::theorem::none_waiting(self.v@.slots[j as u64].q),
                 None => crate::told_token::told_pair(self.v@, d@, *from) matches Some((x, y)) ==> self.v@.slots.contains_key(y)
-                    && self.v@.slots[y].q.h3s.conn.v_events_spec().len() > 0,
+                    && (self.v@.slots[y].q.h3s.conn.v_events_spec().len() > 0 || !crate::theorem::none_waiting(self.v@.slots[y].q)),
             },
     {
         let ghost v0 = self.v@;
@@ -1695,6 +1701,9 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
         if g.q.events_waiting(Tracked(b)) {
             return None;
         }
+        if g.q.has_records(Tracked(b)) {
+            return None;
+        }
         let r = taking_path(g, from, &tail, Ghost(sl), Tracked(b));
         proof {
             let t = d@.subrange(d@.len() - 16, d@.len() as int);
@@ -1724,23 +1733,27 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
             old(self).slots@[c as int] is Some,
             route_spec(old(self).v@.route, d@) == quic::route::SpecRoute::Existing(c as u64),
             d@.len() <= MAX_RECV,
-            old(b).n() >= x_q(d@.len() + QS_EVENTS_CAP as nat + quic::conn::B_PUMP as nat) + quictls::api::mem_qs() + x_rt() + x_take_scan() + 7 * x_q(0)
+            old(b).n() >= x_q(d@.len() + QS_EVENTS_CAP as nat + quic::conn::B_PUMP as nat) + quictls::api::mem_qs() + x_rt() + x_take_scan() + 7 * x_q(0) + quic::api::cost::x_conn(0)
                 + x_draw() + x_finish(),
         ensures
             final(self).v@.hist == old(self).v@.hist.push(Ev::Recv { now, from, bytes: d@ }),
             final(self).inv(),
             dgram_pool(old(self).v@, d@, old(rnd)@, final(rnd)@, r.0.1@, final(self).v@),
             dispatch_ok(old(self).v@, d@, from, now, rand_of(final(rnd)@), r.0.2@[0]),
-            told_note(old(self).v@, d@, from, r.0.2@[0], r.1, final(self).v@),
+            told_note(old(self).v@, d@, from, r.0.2@[0], r.1, final(self).v@, r.0.0),
             admitted_ok(old(self).v@, r.0.2@[0]),
             unit_end(old(self).v@, r.0, final(self).v@),
             timer_left(old(self).v@, now, r.0, final(self).v@),
             ring_grew(old(self).v@.backlog, final(self).v@.backlog),
-            old(b).n() - final(b).n() <= x_q(d@.len() + QS_EVENTS_CAP as nat + quic::conn::B_PUMP as nat) + x_rt() + x_take_scan() + 7 * x_q(0)
+            old(b).n() - final(b).n() <= x_q(d@.len() + QS_EVENTS_CAP as nat + quic::conn::B_PUMP as nat) + x_rt() + x_take_scan() + 7 * x_q(0) + quic::api::cost::x_conn(0)
                 + x_draw() + x_finish(),
             calls_capped::<S, R>() ==> final(b).asked() <= old(b).asked() + m_receive(d@.len()) + m_tail(),
+            calls_capped::<S, R>() ==> final(b).asked() + crate::mem_ask::m_told_all() <= old(b).asked() + m_datagram(d@.len()),
     {
         hide(m_receive);
+        proof {
+            crate::mem_ask::lemma_m_told_room(d@.len() as nat);
+        }
         let ghost v0 = self.v@;
         let tell = self.owner_to_tell(c, d, &from, Tracked(b));
         let (r, passed) = self.existing(c, d, from, now, rnd, Tracked(b));
@@ -1752,6 +1765,7 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
         proof {
             if let Some((j, path)) = tell {
                 assert(v0.slots.contains_key(j as u64) && j != c);
+                assert(r.0 matches Some(x) ==> x == c);
                 assert(self.v@.slots.contains_key(j as u64) && self.v@.slots[j as u64] == v0.slots[j as u64]);
             }
         }
@@ -1780,6 +1794,7 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
         ensures
             final(self).v@.hist == old(self).v@.hist.push(Ev::Recv { now, from, bytes: d@ }),
             final(self).inv(),
+            r.0.0 matches Some(x) ==> x == c,
             settled(r.0.2@[0], c as u64),
             r.1 == passed_by(old(self).v@, c as u64, r.0.2@[0]),
             units_frame(old(self).v@, final(self).v@, Some(c as u64)),
@@ -1831,6 +1846,7 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
                 proof {
                     assert(dgram_end(v0, now, r, self.v@, rnd@));
                     assert(r.2@[0].slots[cc] == s0 && q1 == s0.q);
+                    assert(r.0 is None);
                 }
                 (r, !kept)
             },
@@ -1857,6 +1873,7 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
                     } else {
                         assert(cids_drawn(v0.route, self.v@.route, p0, N_RANGES as int));
                     }
+                    assert(r.0.0 matches Some(x) ==> x == c);
                 }
                 r
             },
@@ -1880,6 +1897,7 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
             final(self).inv(),
             final(self).v@ == (SpecServer { hist: h, ..a.v@ }),
             r.2@ == seq![final(self).v@],
+            r.0 is None,
             unit_end(a.v@, r, final(self).v@),
             forall|t: u64, p: Seq<u8>| #[trigger] dgram_end(a.v@, t, r, final(self).v@, p),
             ring_grew(a.v@.backlog, final(self).v@.backlog),
@@ -2642,6 +2660,7 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
             crate::theorem::conn_open(old(self).v@.slots[c as u64].q),
             old(self).v@.slots[c as u64].q.v_conn_spec().v_reset_matches_on(d@.subrange(d@.len() - 16, d@.len() as int), path as u64),
             old(self).v@.slots[c as u64].q.h3s.conn.v_events_spec().len() == 0,
+            crate::theorem::none_waiting(old(self).v@.slots[c as u64].q),
             old(b).n() >= crate::units_g::costs::x_told(),
         ensures
             final(self).v@.hist == old(self).v@.hist,
@@ -2649,6 +2668,11 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
             crate::told_token::told_step(old(self).v@, c as u64, d@, from, now, r.2@[0]),
             crate::told_token::silent(r.2@[0].slots[c as u64].q),
             final(self).v@.slots.contains_key(c as u64),
+            crate::theorem::none_waiting(final(self).v@.slots[c as u64].q),
+            r.0 == Some(c as u64) && final(self).v@.size == old(self).v@.size,
+            // it issued no ID and retired none
+            cids_fewer(old(self).v@.route, final(self).v@.route),
+            now < u64::MAX && ready(old(self).v@.slots[c as u64].q, now) ==> ready(final(self).v@.slots[c as u64].q, now),
             admitted_ok(old(self).v@, r.2@[0]),
             unit_end(old(self).v@, r, final(self).v@),
             r.1@ == c as u64,
@@ -2686,6 +2710,11 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
         QuicServerApi::on_reset_quiet(&mut g.q, &tail, path as PathId, now, Tracked(b));
         let ghost ev = Seq::<AppEvent>::empty();
         proof {
+            if now < u64::MAX && crate::wake::ready(q0, now) {
+                assert(q0.v_conn_spec().v_timers_later(now));
+                assert(g.q.view().kp is None || quictls::api_spec::qs_kp::qs_kp_deadline(g.q.view()) == quictls::api_spec::qs_kp::qs_kp_deadline(q0));
+                assert(crate::wake::ready(g.q.view(), now));
+            }
             assert(quictls::api::qs_reset_at(q0, tail@, path as PathId, now, g.q.view(), ev));
             assert(crate::told_token::silent(g.q.view()));
             assert(quic::api::conn::conn_inv(q0.h3s.conn));
@@ -2729,6 +2758,7 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
         }
         proof {
             lemma_told_end(v0, r.2@[0], cc, d@, from, path as PathId, now, ev);
+            assert(self.v@.slots.dom() =~= v0.slots.dom());
         }
         r
     }

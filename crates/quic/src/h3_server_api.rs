@@ -981,6 +981,7 @@ pub trait H3ServerApi: Sized {
             final(self).wf(),
             conn_step_on_reset_candidate(old(self).view().conn, final(self).view().conn, tail@, now),
             conn_reset_at(old(self).view().conn, final(self).view().conn, tail@, path),
+            crate::conn::v_has_records(final(self).view().conn) == crate::conn::v_has_records(old(self).view().conn),
             h3s_conn_only(old(self).view(), final(self).view()),
             old(b).n() - final(b).n() <= x_h3s_call(old(self).mem_len()),
     ;

@@ -730,6 +730,8 @@ pub trait ConnApi: Sized {
             final(self).wf(),
             conn_step_on_reset_candidate(old(self).view(), final(self).view(), tail@, now),
             conn_reset_at(old(self).view(), final(self).view(), tail@, path),
+            // loss recovery is not touched
+            crate::conn::v_has_records(final(self).view()) == crate::conn::v_has_records(old(self).view()),
             old(b).n() - final(b).n() <= x_conn(0),
     ;
 

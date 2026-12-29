@@ -53,7 +53,9 @@ pub open spec fn tell_due(before: SpecServer, d: Seq<u8>, from: Addr, after: Spe
             // ... as the glue leaves each connection it gave a datagram (`quictls::told_marks` reads the marks of such a one)
             && qs_inv(after.slots[b].q) && conn_inv(after.slots[b].q.v_conn_spec())
             // ... and `j` has no stream event that waits to be heard: one told to drain then has nothing for HTTP/3 (§10.2.2)
-            && before.slots.contains_key(j) && before.slots[j].q.h3s.conn.v_events_spec().len() == 0 => Some(j),
+            && before.slots.contains_key(j) && before.slots[j].q.h3s.conn.v_events_spec().len() == 0
+            // ... and no record of loss recovery, which the transmit that follows would have to take in first
+            && crate::theorem::none_waiting(before.slots[j].q) => Some(j),
         _ => None,
     }
 }

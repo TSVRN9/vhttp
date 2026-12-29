@@ -538,7 +538,7 @@ pub trait Units<'a>: Sized + private::Sealed {
             dgram_pool(old(self).view(), d@, old(rnd)@, final(rnd)@, r.0.1@, final(self).view()),
             // RFC 9000 §10.3.1: who is to be told of a token behind another connection's ID (`Unit::Told`)
             dispatch_ok(old(self).view(), d@, from, now, rand_of(final(rnd)@), r.0.2@[0])
-                ==> crate::units_g::dgram::told_note(old(self).view(), d@, from, r.0.2@[0], r.1, final(self).view()),
+                ==> crate::units_g::dgram::told_note(old(self).view(), d@, from, r.0.2@[0], r.1, final(self).view(), r.0.0),
             dispatch_ok(old(self).view(), d@, from, now, rand_of(final(rnd)@), r.0.2@[0]) || unit_ok(
                 old(self).view(),
                 Unit::Dropped { d: d@, from, now, pool: old(rnd)@ },
@@ -555,6 +555,9 @@ pub trait Units<'a>: Sized + private::Sealed {
             // what it leaves of its share pays for the connection told (`on_told`), if one is
             old(b).n() - final(b).n() + crate::units_g::costs::x_told_all() <= x_datagram(d@.len() as nat, old(self).size()),
             Self::capped() ==> final(b).asked() <= old(b).asked() + m_datagram(d@.len()),
+            // a note only of a datagram routed to a connection, and it leaves what telling and sweeping ask
+            r.1 is Some ==> dispatch_ok(old(self).view(), d@, from, now, rand_of(final(rnd)@), r.0.2@[0]),
+            r.1 is Some && Self::capped() ==> final(b).asked() + crate::mem_ask::m_told_all() <= old(b).asked() + m_datagram(d@.len()),
     ;
 
     /// The connection the datagram unit's note names is told of the datagram (`Unit::Told`, RFC 9000 §10.3.1), on the path that has its sender.
@@ -568,6 +571,7 @@ pub trait Units<'a>: Sized + private::Sealed {
             crate::theorem::conn_open(old(self).view().slots[c as u64].q),
             old(self).view().slots[c as u64].q.v_conn_spec().v_reset_matches_on(d@.subrange(d@.len() - 16, d@.len() as int), path as u64),
             old(self).view().slots[c as u64].q.h3s.conn.v_events_spec().len() == 0,
+            crate::theorem::none_waiting(old(self).view().slots[c as u64].q),
             old(b).n() >= crate::units_g::costs::x_told(),
         ensures
             final(self).wf(),
@@ -575,12 +579,17 @@ pub trait Units<'a>: Sized + private::Sealed {
             crate::told_token::told_step(old(self).view(), c as u64, d@, from, now, r.2@[0]),
             crate::told_token::silent(r.2@[0].slots[c as u64].q),
             final(self).view().slots.contains_key(c as u64) && crate::told_token::silent(final(self).view().slots[c as u64].q),
+            crate::theorem::none_waiting(final(self).view().slots[c as u64].q),
+            // the connection stays, and its timers are later than `now` if they were
+            r.0 == Some(c as u64) && final(self).view().size == old(self).view().size,
+            now < u64::MAX && ready(old(self).view().slots[c as u64].q, now) ==> ready(final(self).view().slots[c as u64].q, now),
             admitted_ok(old(self).view(), r.2@[0]),
             tail_ok(r, final(self).view()),
             r.1@ == c as u64,
             unit_served(old(self).view(), r.1@, r.2@),
             units_frame(old(self).view(), final(self).view(), Some(r.1@)),
             unit_frame(old(self).view(), final(self).view(), r.0),
+            cids_fewer(old(self).view().route, final(self).view().route),
             ring_grew(old(self).view().backlog, final(self).view().backlog),
             old(b).n() - final(b).n() <= crate::units_g::costs::x_told(),
             Self::capped() ==> final(b).asked() <= old(b).asked() + quictls::api_spec::mem_ask::m_reset_quiet(),
@@ -729,6 +738,7 @@ pub trait Units<'a>: Sized + private::Sealed {
                 >= crate::units_g::costs::x_silent(),
         ensures
             // a connection that sends nothing more costs little, and adds nothing to the history (RFC 9000 §10.2.2)
+            crate::told_token::silent(old(self).view().slots[slot].q) ==> final(self).view().size == old(self).view().size,
             crate::told_token::silent(old(self).view().slots[slot].q) ==> old(b).n() - final(b).n() <= crate::units_g::costs::x_silent()
                 && final(self).view().hist.len() == old(self).view().hist.len(),
             kept(*old(io), *final(io)),
@@ -748,6 +758,7 @@ pub trait Units<'a>: Sized + private::Sealed {
             sent_later(old(self).view(), slot, now, final(self).view()),
             old(b).n() - final(b).n() <= x_transmit(sent_since(old(self).view(), final(self).view()), old(self).size()),
             Self::capped() ==> final(b).asked() <= old(b).asked() + m_unit_transmit(grown(old(self).view().hist, final(self).view().hist)),
+            Self::capped() && crate::told_token::silent(old(self).view().slots[slot].q) ==> final(b).asked() <= old(b).asked() + crate::mem_ask::m_silent_sweep(),
     ;
 
     /// The earliest timer (`TimerIndex`'s minimum, O(1)).

@@ -699,6 +699,14 @@ proof fn lemma_sent_held<'a, S: QsNeeds<'a>>(old: SpecQuicServer, now: u64, q: S
 
 impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
     /// Of the invariant: every slot's timer is its connection's, and the ring holds a slot once.
+    proof fn lemma_size(&self)
+        requires
+            self.inv(),
+        ensures
+            self.v@.size == self.v@.slots.dom().len(),
+    {
+    }
+
     proof fn lemma_armed_once(&self)
         requires
             self.inv(),
@@ -719,6 +727,7 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
             old(b).n() >= x_transmit(out_max(), old(self).v@.size) || silent(old(self).v@.slots[slot].q) && old(b).n() >= x_silent(),
         ensures
             silent(old(self).v@.slots[slot].q) ==> old(b).n() - final(b).n() <= x_silent() && final(self).v@.hist.len() == old(self).v@.hist.len(),
+            final(self).v@.size == old(self).v@.size,
             kept(*old(io), *final(io)),
             final(io).seen().only_sent(old(io).seen()),
             old(io).seen().sent == sent_of(old(self).v@.hist) ==> final(io).seen().sent == sent_of(
@@ -736,9 +745,13 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
             sent_later(old(self).v@, slot, now, final(self).v@),
             old(b).n() - final(b).n() <= x_transmit(sent_since(old(self).v@, final(self).v@), old(self).v@.size),
             calls_capped::<S, R>() ==> final(b).asked() <= old(b).asked() + m_unit_transmit(grown(old(self).v@.hist, final(self).v@.hist)),
+            calls_capped::<S, R>() && silent(old(self).v@.slots[slot].q) ==> final(b).asked() <= old(b).asked() + crate::mem_ask::m_silent_sweep(),
     {
         hide(UnitsG::inv);
         let ghost v0 = self.v@;
+        proof {
+            self.lemma_size();
+        }
         self.transmit_sends(slot, now, io, Tracked(b));
         let ghost v1 = self.v@;
         proof {
@@ -751,12 +764,22 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
                 let y = x_q(MAX_DATAGRAM as nat);
                 assert(grown(v0.hist, v1.hist) == 0);
                 assert((0 + 1) * y == y) by (nonlinear_arith);
+                reveal(crate::mem_ask::m_silent_sweep);
+                let w = m_transmit() as int;
+                let g = grown(v0.hist, v1.hist) as int;
+                assert((g + 1) * w == w) by (nonlinear_arith)
+                    requires
+                        g == 0,
+                ;
             }
         }
         self.poll_slot(slot, Tracked(b));
         proof {
             self.lemma_armed_once();
             lemma_unit_done(v0, v1, self.v@, slot, now);
+            self.lemma_size();
+            assert forall|c: ConnId| #[trigger] self.v@.slots.contains_key(c) <==> v0.slots.contains_key(c) by {}
+            assert(self.v@.slots.dom() =~= v0.slots.dom());
         }
         Ghost(v1)
     }

@@ -592,6 +592,11 @@ pub trait QuicServerApi<'a>: Sized {
             old(self).view().v_conn_spec().v_reset_matches_on(tail@, path),
             old(b).n() >= x_qs_bytes(qs_events(old(self).view()) + B_PUMP as nat, old(self).mem_len()),
         ensures
+            // it arms no timer that is due (RFC 9000 §10.2: the draining period lasts)
+            now < u64::MAX && old(self).view().v_conn_spec().v_timers_later(now) ==> final(self).view().v_conn_spec().v_timers_later(now),
+            // the key phase goes with its keys, or stays: no deadline of it is new
+            final(self).view().kp is None || final(self).view().kp == old(self).view().kp,
+            quic::conn::v_has_records(final(self).view().h3s.conn) == quic::conn::v_has_records(old(self).view().h3s.conn),
             final(self).wf(),
             final(self).view().v_conn_spec().v_phase_spec() is Draining,
             qs_ensures_on_reset_candidate(old(self).view(), final(self).view(), tail@, now, Seq::empty(), Seq::empty()),
