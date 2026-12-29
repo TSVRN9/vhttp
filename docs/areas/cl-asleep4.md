@@ -65,11 +65,14 @@ Proved away too (2026-12-29, `uses_held::space_out`), whether a close went or no
 of 1-RTT before TLS says the handshake is complete, none of Handshake once it did, none of Initial once it did or a Handshake packet was
 taken (`master::space_done` and the `hs_complete || tls_over` of the 1-RTT debt, read off the slot's own TLS state).
 
+Proved away too (2026-12-29, `shut_owes::lemma_shut_ending`, `resets::quiet`): of a connection that drains with no close of its own, the client
+closed or reset it (RFC 9000 §10.3.1: `drain_told` has the `Act::Reset`), so it is `closed_by_them` and owes no `Close`, moved clients included.
+
 Still asked of `Close` on a connection that is not open:
 1. Initial or Handshake before the handshake is complete, or 1-RTT after it, with no close logged in that space, on a connection that is
    - closing with no close sent, whose client moved (`current_path` is the active path's address only for one that stayed, and `amps_named`
      ties `bytes_from` to path 0), or
-   - Closed or Draining with no close sent, or
+   - Closed, or Draining with a close that never went (reset while closing), with no close sent, or
    - after a close: Handshake where `quic` had no Handshake keys as it sent, or Initial where `quic` had given Initial up (needs `quictls`
      to tie `secrets` of the statement's TLS to `quic`'s keys, and `quic` to say a close goes in every space it holds; `close_carries` gives
      only the highest).
