@@ -115,3 +115,6 @@ the whole `shell`, five seeds, ct-check.
 
 Checked at 03f650c04 (TLS end, mild last datagram only): whole `quictls`, `shell/{born_shut,born_rtt,gone_tls,gone_idle}`, seeds 1-4 of
 `gone_tls` by `dev.sh`, `cargo test --workspace`, the cheap gates. Not run: the whole `shell`, ct-check.
+
+Checked at 16e31cae4 (late closes found by a mark): whole `quic` and `quictls` by `quick.sh` (seed 0, its agent), the shell users,
+`cargo test --workspace`, the cheap gates. Not run: the whole `shell`, ct-check. `mm-held-close-late` stays open for one case (its row).
