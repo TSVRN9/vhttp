@@ -295,9 +295,6 @@ proof fn lemma_same_open(v: SpecConn, c: SpecConn, now: u64)
         c == v,
 {
     reveal(poll_from);
-    if c != v {
-        assert(conn_step_close(v, c, quic::codes::AEAD_LIMIT_REACHED, false, Seq::empty(), now));
-    }
 }
 
 #[verifier::spinoff_prover]

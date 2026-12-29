@@ -23,10 +23,11 @@ pub open spec fn poll_gave(o: SpecConn, c: SpecConn, now: u64, d: SpecOutDatagra
     conn_step_poll_transmit(o, c, now, Some(d))
 }
 
-/// `o` is the connection `p`, or `p` closed because its keys have sealed all they may.
+/// `o` is the connection `p`, or `p` closed because its keys have sealed all they may, or its table of packets sent was full.
 #[verifier::opaque]
 pub open spec fn poll_from(p: SpecConn, o: SpecConn, now: u64) -> bool {
-    o == p || p.v_phase_spec() is Open && conn_step_close(p, o, quic::codes::AEAD_LIMIT_REACHED, false, Seq::empty(), now)
+    o == p || p.v_phase_spec() is Open && (conn_step_close(p, o, quic::codes::AEAD_LIMIT_REACHED, false, Seq::empty(), now)
+        || conn_step_close(p, o, quic::codes::INTERNAL_ERROR, false, Seq::empty(), now))
 }
 
 /// The poll behind a step that sent `out` on `path`.
