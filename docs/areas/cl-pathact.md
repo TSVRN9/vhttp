@@ -115,6 +115,15 @@ validation abandoned is so by it, `amps::expired_by` keeps that in `amp_told`. W
 `conn.now <= time_of(h, a)`; of an open connection a run has it (`recs::conn_rec`'s `rec_at`, and `idled::idled_at`). (4): quic says of a challenge that waits that no logged answer is for it (`asks_fed`), and nothing of one given up
 (`past`): a converse of `on_response` over the log is needed.
 
+## Item 1, P14 over the history: where it stands (2026-12-29 13:45 UTC)
+
+Ruled (note 6): `dcid_unshared` over the history of the client's reuse. Not on this branch yet; `cl-pathact-wip/p14.patch` is the change on
+a28808498 (`git apply`). On that tree: `quic` (7896), `quictls` (2045) and `shell` (7947) passed whole on seed 0 but for one test, which the
+patch updates; gates passed. Then batch 12 (b460a5db0) was merged (local branch `wip-pathact-1-ruled`; conflicts: `Paths::new`'s two proof
+blocks, both kept, and rows of carryovers.tsv): `cargo test` and the gates pass; whole `quic` failed at `Paths::lemma_set`, which needs
+`lemma_set_wf`'s clause on `amp_trace` (added, not verified), with `Paths::answer_at` at 9.8M and `conn_counted::lemma_path_sized` at 8.1M,
+over the cap. Left: those two, the whole runs again, seeds 0-4. Paused for the lock on the coordinator's word.
+
 ## For the integrator (2026-12-29)
 
 - **Ruling needed, with row mm-past-full** (run on quic: tests/path_given_up.rs `an_answer_to_a_challenge_no_longer_kept_is_not_taken`): an answer
