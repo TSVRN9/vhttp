@@ -807,12 +807,12 @@ proof fn lemma_logs_silent(h: Seq<Ev>, a: Seq<Act>, at: int, c: quic::api_spec::
     requires
         logs_as(h, a, c),
         0 <= at <= h.len(),
-        retire_end(c) || quic::api_spec::numbered::spent_all(c.out_log),
+        crate::shut_why::retired_last(c) || quic::api_spec::numbered::spent_all(c.out_log),
     ensures
         went_silent(h, a, at),
 {
     reveal(went_silent);
-    if retire_end(c) {
+    if crate::shut_why::retired_last(c) {
         reveal(logs_as);
         let rx = c.rx_log;
         let n = lemma_last_took(h, a, rx);
@@ -923,7 +923,7 @@ proof fn lemma_view_logs(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, unit
         !(run[m].slots[c].q.h3s.conn.v_phase_spec() is Open),
         ({
             let v = run[m].slots[c].q.h3s.conn;
-            ||| m == k && (closed_sent(v) || retire_end(v) || quic::api_spec::numbered::spent_all(v.out_log)
+            ||| m == k && (closed_sent(v) || crate::shut_why::retired_last(v) || quic::api_spec::numbered::spent_all(v.out_log)
                 || was_reset(led_of(run, units, m).0.ls[j].acts))
             ||| peer_end(v)
         }),
@@ -1171,7 +1171,7 @@ proof fn lemma_view_gone(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, unit
         led_of(run, units, k).0.who[c] == j,
         run[k].slots.contains_key(c),
         no_more(run[k].slots[c].q),
-        !closed_sent(run[k].slots[c].q.h3s.conn) && !peer_end(run[k].slots[c].q.h3s.conn) && !retire_end(run[k].slots[c].q.h3s.conn),
+        !closed_sent(run[k].slots[c].q.h3s.conn) && !peer_end(run[k].slots[c].q.h3s.conn) && !crate::shut_why::retired_last(run[k].slots[c].q.h3s.conn),
         !quic::api_spec::numbered::spent_all(run[k].slots[c].q.h3s.conn.out_log),
     ensures
         tick_fine(h, cfg, ms[j], whole_of(run, units, k)[j], run[k].hist.len() as int),
@@ -1231,7 +1231,7 @@ proof fn lemma_view_fine(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, unit
     lemma_state(h, cfg, run, units, ls, k, c);
     if v.v_phase_spec() is Closing {
         lemma_view_reason(h, cfg, run, units, ls, ms, k, k, c, j, x);
-    } else if closed_sent(v) || peer_end(v) || retire_end(v) || quic::api_spec::numbered::spent_all(v.out_log) {
+    } else if closed_sent(v) || peer_end(v) || crate::shut_why::retired_last(v) || quic::api_spec::numbered::spent_all(v.out_log) {
         lemma_view_logs(h, cfg, run, units, ls, ms, k, k, c, j, x);
     } else {
         lemma_view_gone(h, cfg, run, units, ls, ms, k, c, j, x);

@@ -1477,7 +1477,6 @@ proof fn lemma_hushed_closed(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, 
         0 <= i < units.len(),
         units[i] matches Unit::Transmit { slot, .. } && slot == c,
         led_of(run, units, i).0.who.contains_key(c),
-        !ending_unit(run[i], run[i + 1], c),
         !(run[i + 1].slots[c].q.h3s.conn.v_phase_spec() is Open),
         0 <= led_of(run, units, i).0.who[c] < led_of(run, units, i).0.ls.len(),
         sent_hushed(h, whole_of(run, units, i)[led_of(run, units, i).0.who[c]]),
@@ -1502,14 +1501,8 @@ proof fn lemma_hushed_closed(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, 
     let (a, a2, b) = (w.ls[j].acts, w2.ls[j].acts, whole_of(run, units, i)[j]);
     let m = a.len() as int;
     let xs = a2.skip(m);
-    lemma_unit_at(h, cfg, run, units, i);
-    assert(!(run[i].slots[c].q.h3s.conn.v_phase_spec() is Open)) by {
-        reveal(unit_at);
-        assert(run[i].slots.dom().contains(c));
-    }
     let y = lemma_transmit_ends(h, cfg, run, units, i, c);
     lemma_transmit_acts(h, cfg, run, units, i, j);
-    assert(y.n <= m);
     assert forall|v: int| 0 <= v < xs.len() implies (#[trigger] xs[v]) is Sent by {
         assert(xs[v] == a2[m + v]);
     }
