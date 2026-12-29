@@ -704,6 +704,7 @@ pub proof fn lemma_push_flats(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>,
     ensures
         view_all(h, cfg, l, a + ys, s, m),
         ledger(h, a + ys, r, i, m),
+        queued(h, a, s, m) ==> queued(h, a + ys, s, m),
     decreases ys.len(),
 {
     if ys.len() == 0 {
