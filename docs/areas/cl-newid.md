@@ -78,15 +78,14 @@ Done, and on the branch:
   none armed.
 - `quictls/redraw.rs`: `asked(v, rand)` (open, none armed, clock not at its end: short only if `rand`'s draw was refused) holds after
   `on_timeout` of its own `rand`, and is kept by the connection's datagram step and h3's pump.
+- `v_armed_kept` (open and short only with the redraw armed stays so) is a conjunct of `cids_kept` and of `conn_cids_by`, so
+  every relation from `pass`, the TLS run and `refeed` carries it, `on_timeout` excluded (`conn_cids_ran`).
 
 Left, in order:
 
-1. `quictls`: a relation from `pass`, the TLS run and `refeed` that keeps "short of an ID only with the redraw armed". The completing
-   call is inside the TLS run, whose relations say `conn_cids_by` and nothing of `redraw_at`. A conjunct there
-   (`armed(o) ==> armed(n)`, false of `on_timeout` alone) is one candidate.
-2. `shell`: over the units, each open slot: `asked(q, r)` for an `r` drawn at or after the turn of `last_heard`.
-3. `shell`: the clock-read lemma (pattern of `home_retires`), with `lemma_ids_said`.
-4. `NewId` in `master::lifted` and in `lives_asleep_rest` for connections not in the backlog with no redraw armed, and a critic.
+1. `shell`: over the units, each open slot: `asked(q, r)` for an `r` drawn at or after the turn of `last_heard`.
+2. `shell`: the clock-read lemma (pattern of `home_retires`), with `lemma_ids_said`.
+3. `NewId` in `master::lifted` and in `lives_asleep_rest` for connections not in the backlog with no redraw armed, and a critic.
 
 `api_spec::conn_vocab::unfold` fails on `lemma_unfold_v_crypto_held_ok` since the merge of `phase-cl-rulings2`, with and without this
 branch's changes (a generated lemma whose text did not change).

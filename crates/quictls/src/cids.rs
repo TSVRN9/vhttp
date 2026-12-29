@@ -176,6 +176,8 @@ proof fn lemma_kept_cids(a: SpecConn, b: SpecConn)
     requires
         b.cids == a.cids,
         b.redraw_at == a.redraw_at,
+        b.live.complete == a.live.complete,
+        a.live.complete ==> b.hs.peer_tp == a.hs.peer_tp,
         b.hs.hs_path == a.hs.hs_path,
         b.hs.hs_dl == a.hs.hs_dl,
         b.hs.local_tp == a.hs.local_tp,
@@ -189,6 +191,9 @@ proof fn lemma_kept_cids(a: SpecConn, b: SpecConn)
     ensures
         cids_kept(a, b),
 {
+    reveal(quic::api_spec::conn_paths::v_armed);
+    lemma_unfold_v_phase_spec(a);
+    lemma_unfold_v_phase_spec(b);
     lemma_unfold_v_crypto_kept(b, a);
     lemma_unfold_v_crypto_kept_g(b, a, 0);
     lemma_unfold_v_crypto_kept_bg(b, a, None, 0);
@@ -258,6 +263,9 @@ pub proof fn lemma_refeed_cids(
     ensures
         conn_cids_by(o.conn, n.conn, rand_cids(rand)),
 {
+    reveal(quic::api_spec::conn_paths::v_armed);
+    lemma_unfold_v_phase_spec(o.conn);
+    lemma_unfold_v_phase_spec(n.conn);
     reveal(h3s_step_refeed_kp);
     let r = rx_of_kp(o.conn, seq![None, None, keys[2]], kp, f, nn, d, now).0;
     if conn_step_on_datagram(o.conn, n.conn, path, quic::api_spec::pipe_step::again_len(o.conn, path, d), r.packets, r.error, now, rand) {
@@ -274,6 +282,9 @@ pub proof fn lemma_mid_cids(c0: SpecConn, rx: quic::protect::SpecRx, d: Seq<u8>,
         conn_cids_ran(c1, c2, rand_cids(rand)),
         conn_tail_ended(c1, c2),
 {
+    reveal(quic::api_spec::conn_paths::v_armed);
+    lemma_unfold_v_phase_spec(c0);
+    lemma_unfold_v_phase_spec(c1);
     reveal(quic::rfc_conn::conn_ends_last);
     lemma_logged_between(c0, c1, path, d.len() as usize, now, rx.packets, rx.error);
 }
@@ -483,6 +494,7 @@ proof fn lemma_sent_cids(o: SpecH3Server, n: SpecH3Server, now: u64, dg: Option<
 {
     hide(log_crypto);
     hide(dgram_crypto);
+    reveal(quic::api_spec::conn_paths::v_armed);
     reveal(h3s_step_transmit);
     let (a, b) = (o.conn, n.conn);
     lemma_unfold_v_out_log(a);
@@ -686,6 +698,7 @@ pub proof fn lemma_accept_pipe(d: Seq<u8>, path: PathId, now: u64, rand: Seq<u8>
         c0.cids.local_cids.reset_key_spec() == rand.subrange(8, 24),
         tp_token(c0.hs.local_tp@, rand.subrange(8, 24)),
         conn_issued_by(c0, c, rand_cids(rand)),
+        quic::api_spec::conn_paths::v_armed_kept(c0, c),
         c0.v_out_log() == Seq::<quic::datagram::SpecOutDatagram>::empty(),
         c0.out_log.len() == 0,
         quic::conn::conn_why_kept(c0, c),
@@ -705,6 +718,9 @@ pub proof fn lemma_accept_pipe(d: Seq<u8>, path: PathId, now: u64, rand: Seq<u8>
     lemma_unfold_v_hs_dl_spec(c0);
     lemma_unfold_v_out_log(c0);
     let rx = quic::protect::rfc_open_datagram(d, quic::pipeline::rx_keys(k, false), seq![None, None, None]);
+    reveal(quic::api_spec::conn_paths::v_armed);
+    lemma_unfold_v_phase_spec(c0);
+    lemma_unfold_v_phase_spec(c);
     lemma_logged_between(c0, c, path, d.len() as usize, now, rx.packets, rx.error);
     c0
 }

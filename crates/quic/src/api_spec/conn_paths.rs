@@ -137,6 +137,17 @@ pub open spec fn v_wants_id(v: SpecConn) -> bool {
     &&& v.cids.local_cids.ever_spec().len() < crate::cid::ISSUE_CAP_LIFETIME
 }
 
+/// Open and short of an ID only with the redraw armed (at a clock's last value none can be).
+#[verifier::opaque]
+pub open spec fn v_armed(v: SpecConn) -> bool {
+    v.v_phase_spec() is Open && v_wants_id(v) && v.now < u64::MAX ==> v.redraw_at < u64::MAX
+}
+
+/// A call that keeps the redraw armed where one is owed: an implication of atoms, which a chain of calls composes by itself.
+pub open spec fn v_armed_kept(o: SpecConn, n: SpecConn) -> bool {
+    v_armed(o) ==> v_armed(n)
+}
+
 /// An ID still short after `rand` was drawn from: one of its draws was a repeat (`crate::cid::draw_refused`).
 pub open spec fn v_short_refused(v: SpecConn, rand: Seq<u8>) -> bool {
     v_wants_id(v) ==> crate::cid::draw_refused(v.cids.local_cids, rand, 4)

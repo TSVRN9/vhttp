@@ -189,6 +189,8 @@ pub open spec fn h3s_step_send_response(
     // The call closes nothing and ends no close.
     &&& new.conn.lc == old.conn.lc
     &&& new.conn.redraw_at == old.conn.redraw_at
+    &&& new.conn.hs.peer_tp == old.conn.hs.peer_tp
+    &&& new.conn.live.complete == old.conn.live.complete
     // Every event of the streams was fed to h3 before, and still is.
     &&& events_drained(old.conn, new.conn)
     &&& table_stood(old.conn, new.conn)
@@ -307,6 +309,8 @@ pub open spec fn h3s_step_send_body(
     // The call closes nothing and ends no close.
     &&& new.conn.lc == old.conn.lc
     &&& new.conn.redraw_at == old.conn.redraw_at
+    &&& new.conn.hs.peer_tp == old.conn.hs.peer_tp
+    &&& new.conn.live.complete == old.conn.live.complete
     // A GOAWAY sent stays sent.
     &&& h3s_h3_called(old.h3, new.h3)
     // Every request waiting for the application still waits, and the other streams stay as they were.
@@ -386,6 +390,8 @@ pub open spec fn h3s_step_shutdown(old: SpecH3Server, new: SpecH3Server, a0: Seq
     // The call closes nothing and ends no close.
     &&& new.conn.lc == old.conn.lc
     &&& new.conn.redraw_at == old.conn.redraw_at
+    &&& new.conn.hs.peer_tp == old.conn.hs.peer_tp
+    &&& new.conn.live.complete == old.conn.live.complete
 }
 
 /// `pipeline::receive` on the connection (the first half of `QuicServerApi::receive`): only the connection moves.

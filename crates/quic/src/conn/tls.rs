@@ -822,6 +822,7 @@ impl Connection {
             !old(self).view_spec().live.complete && final(self).phase_spec() is Open ==> crate::api_spec::conn_paths::v_short_refused(final(self).view_spec(), rand@),
             !old(self).view_spec().live.complete && final(self).phase_spec() is Open && crate::api_spec::conn_paths::v_wants_id(final(self).view_spec())
                 ==> final(self).view_spec().redraw_at == final(self).view_spec().now,
+            crate::api_spec::conn_paths::v_armed(old(self).view_spec()) ==> crate::api_spec::conn_paths::v_armed(final(self).view_spec()),
             old(bud).n() - final(bud).n() <= (if !old(self).live(PacketKind::OneRtt) && final(self).live(PacketKind::OneRtt) {
                 c_complete()
             } else {
@@ -951,6 +952,8 @@ impl Connection {
             final(self).settled(),
             final(self).out_log() == old(self).out_log(),
             final(self).view_spec().redraw_at == old(self).view_spec().redraw_at,
+            final(self).view_spec().hs.peer_tp == old(self).view_spec().hs.peer_tp,
+            final(self).view_spec().live.complete == old(self).view_spec().live.complete,
             final(self).phase_spec() == old(self).phase_spec(),
             final(self).close_spec() == old(self).close_spec() && final(self).closes() == old(self).closes(),
             forall|k: PacketKind| #[trigger] final(self).live(k) == old(self).live(k),
@@ -1794,6 +1797,7 @@ impl Connection {
             !old(self).complete && final(self).phase_spec() is Open ==> crate::api_spec::conn_paths::v_short_refused(final(self).view_spec(), rand@),
             !old(self).complete && final(self).phase_spec() is Open && crate::api_spec::conn_paths::v_wants_id(final(self).view_spec())
                 ==> final(self).view_spec().redraw_at == final(self).view_spec().now,
+            crate::api_spec::conn_paths::v_armed(old(self).view_spec()) ==> crate::api_spec::conn_paths::v_armed(final(self).view_spec()),
             // N9: the CIDs issued are `rand`'s.
             Connection::n9_op(*old(self), *final(self), rand@),
             crate::cid::ids_stay(old(self).local_cids, final(self).local_cids),
@@ -1808,6 +1812,14 @@ impl Connection {
                 reveal(crate::crx::crx_ok);
                 Connection::lemma_retired_same(*old(self), *self);
             }
+            proof {
+                reveal(crate::api_spec::conn_paths::v_armed);
+                let (a, b) = (old(self).view_spec(), self.view_spec());
+                assert(b.redraw_at == a.redraw_at && b.now == a.now && b.lc == a.lc && b.live.complete == a.live.complete);
+                assert(b.hs.peer_tp == a.hs.peer_tp && b.cids.local_cids == a.cids.local_cids);
+                crate::api_spec::conn_vocab::unfold::lemma_unfold_v_phase_spec(a);
+                crate::api_spec::conn_vocab::unfold::lemma_unfold_v_phase_spec(b);
+            }
             return;
         }
         let ghost m = *self;
@@ -1816,6 +1828,9 @@ impl Connection {
         // an ID still short is drawn again at once, as after a datagram
         self.arm_redraw();
         proof {
+            reveal(crate::api_spec::conn_paths::v_armed);
+            crate::api_spec::conn_vocab::unfold::lemma_unfold_v_phase_spec(self.view_spec());
+            assert(self.view_spec().now == self.now && self.view_spec().redraw_at == self.redraw_at);
             Connection::lemma_pns_trans(*old(self), m, k);
         }
     }

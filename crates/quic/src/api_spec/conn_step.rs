@@ -692,6 +692,7 @@ pub open spec fn conn_step_on_handshake_complete(
     // RFC 9000 §5.1.1: an ID still short is drawn again at once, or a draw for it was a repeat.
     &&& !old.live.complete && new.v_phase_spec() is Open ==> crate::api_spec::conn_paths::v_short_refused(new, rand)
     &&& !old.live.complete && new.v_phase_spec() is Open && crate::api_spec::conn_paths::v_wants_id(new) ==> new.redraw_at == new.now
+    &&& crate::api_spec::conn_paths::v_armed(old) ==> crate::api_spec::conn_paths::v_armed(new)
 }
 
 /// `on_peer_params` writes none of these (tools/sc_conn_view.py, from its body; ConnApi's fill proves it).
