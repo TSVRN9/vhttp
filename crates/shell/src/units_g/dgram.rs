@@ -431,7 +431,7 @@ proof fn lemma_dgram_holed<'a, S: QsNeeds<'a>, R: RouteApi>(
         addrs_ok(g.addrs, sl.addrs),
         slot_on_paths(sl),
         slot_from(a.v@.cfg.reset_key, sl),
-        recv.len() == a.v@.hist.len() + 1,
+        recv.len() >= a.v@.hist.len(),
         recv.take(a.v@.hist.len() as int) == a.v@.hist,
         base0 == (SpecServer { slots: a.v@.slots.insert(c as u64, sl), hist: recv, ..a.v@ }),
     ensures
@@ -529,7 +529,7 @@ proof fn lemma_reset_holed<'a, S: QsNeeds<'a>, R: RouteApi>(
         g.hshake == g0.hshake && g.addrs == g0.addrs,
         g.q.wf(),
         quictls::api::qs_reset_step(g0.q.view(), tail, now, g.q.view(), ev),
-        recv.len() == a.v@.hist.len() + 1,
+        recv.len() >= a.v@.hist.len(),
         recv.take(a.v@.hist.len() as int) == a.v@.hist,
         base0 == (SpecServer { hist: recv, ..slot_left(a.v@, c as u64, g.q.view(), g.q.mem_len()) }),
     ensures
@@ -568,6 +568,32 @@ proof fn lemma_reset_end(v: SpecServer, m: SpecServer, c: ConnId, d: Seq<u8>, fr
         v.slots.dom().len() <= MAX_CONNS,
     ensures
         forall|rnd: SpecRand| dispatch_ok(v, d, from, now, rnd, m),
+        admitted_ok(v, m),
+{
+    quictls::api::lemma_accept_kept(v.slots[c].q, m.slots[c].q);
+    quictls::api::lemma_key_step(v.slots[c].q, m.slots[c].q);
+    assert(m.slots.dom() =~= v.slots.dom());
+    assert(reset_on_path(v.slots[c], from, d.subrange(d.len() - 16, d.len() as int), now, m.slots[c].q, ev));
+}
+
+/// The end of `UnitsG::told`, as `lemma_reset_end` is `reset`'s.
+proof fn lemma_told_end(v: SpecServer, m: SpecServer, c: ConnId, d: Seq<u8>, from: Addr, path: PathId, now: u64, ev: Seq<AppEvent>)
+    requires
+        v.slots.contains_key(c),
+        d.len() >= 21,
+        quictls::api::qs_reset_step(v.slots[c].q, d.subrange(d.len() - 16, d.len() as int), now, m.slots[c].q, ev),
+        v.slots[c].addrs.contains_key(path) && v.slots[c].addrs[path] == from,
+        quictls::api::qs_reset_at(v.slots[c].q, d.subrange(d.len() - 16, d.len() as int), path, now, m.slots[c].q, ev),
+        quic::h3_server_api::h3s_held_ok(m.slots[c].q.h3s),
+        m.slots.dom() == v.slots.dom().insert(c),
+        m.slots[c].addrs == v.slots[c].addrs,
+        m.slots[c].started == v.slots[c].started,
+        m.route == v.route,
+        m.hist == v.hist,
+        units_frame(v, m, Some(c)),
+        v.slots.dom().len() <= MAX_CONNS,
+    ensures
+        crate::told_token::told_step(v, c, d, from, now, m),
         admitted_ok(v, m),
 {
     quictls::api::lemma_accept_kept(v.slots[c].q, m.slots[c].q);
@@ -1978,6 +2004,75 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
                 assert(cids_in(v0.route, self.v@.route, ks));
             }
             lemma_reset_end(v0, r.2@[0], cc, d@, from, path as PathId, now, ev@);
+        }
+        r
+    }
+
+    /// Connection `c` is told of a datagram that named another and ends in its token (RFC 9000 §10.3.1, `Unit::Told`): the reset candidate's
+    /// step, with no receipt of its own.
+    #[verifier::spinoff_prover]
+    pub(crate) fn told(&mut self, c: usize, path: usize, d: &[u8], from: Addr, now: u64, Tracked(b): Tracked<&mut Budget>) -> (r: UnitOut)
+        requires
+            old(self).inv(),
+            c < MAX_CONNS,
+            old(self).slots@[c as int] is Some,
+            old(self).v@.slots[c as u64].addrs.contains_key(path as u64) && old(self).v@.slots[c as u64].addrs[path as u64] == from,
+            21 <= d@.len() <= MAX_RECV,
+            old(b).n() >= x_q(d@.len() + QS_EVENTS_CAP as nat + quic::conn::B_PUMP as nat) + quictls::api::mem_qs() + x_finish(),
+        ensures
+            final(self).v@.hist == old(self).v@.hist,
+            final(self).inv(),
+            crate::told_token::told_step(old(self).v@, c as u64, d@, from, now, r.2@[0]),
+            admitted_ok(old(self).v@, r.2@[0]),
+            unit_end(old(self).v@, r, final(self).v@),
+            r.1@ == c as u64,
+            ring_grew(old(self).v@.backlog, final(self).v@.backlog),
+            old(b).n() - final(b).n() <= x_q(d@.len() + QS_EVENTS_CAP as nat + quic::conn::B_PUMP as nat) + x_finish(),
+            calls_capped::<S, R>() ==> final(b).asked() <= old(b).asked() + m_receive(d@.len()) + m_tail(),
+    {
+        hide(slot_on_paths);
+        let ghost a = *self;
+        let ghost v0 = self.v@;
+        let ghost cc = c as u64;
+        proof {
+            assert(v0.slots.contains_key(cc));
+            assert(v0.hist.take(v0.hist.len() as int) =~= v0.hist);
+        }
+        let tmp = self.take_slot(c, Tracked(b));
+        let mut g = match tmp {
+            Some(g) => g,
+            None => {
+                proof {
+                    assert(false);
+                }
+                return self.no_slot(Ghost(v0.hist));
+            },
+        };
+        let tail = last16(d);
+        let ghost g0 = g;
+        let ghost q0 = g.q.view();
+        proof {
+            g.q.lemma_wf();
+            lemma_q_le(
+                quictls::api::qs_events(q0) + quic::conn::B_PUMP as nat,
+                d@.len() + QS_EVENTS_CAP as nat + quic::conn::B_PUMP as nat,
+                g.q.mem_len(),
+            );
+            lemma_m_accept_most(d@.len());
+        }
+        let ev = QuicServerApi::on_reset_candidate(&mut g.q, &tail, path as PathId, now, Tracked(b));
+        let ghost base0 = SpecServer { hist: v0.hist, ..slot_left(v0, cc, g.q.view(), g.q.mem_len()) };
+        let ghost ks = Seq::<Seq<u8>>::empty();
+        proof {
+            assert(quictls::api_spec::qs_ensures::qs_ensures_on_reset_candidate(q0, g.q.view(), tail@, now, Seq::empty(), ev@));
+            assert(quictls::api::qs_reset_step(q0, tail@, now, g.q.view(), ev@));
+            assert(quictls::api::qs_reset_at(q0, tail@, path as PathId, now, g.q.view(), ev@));
+            g.q.lemma_wf();
+            lemma_reset_holed(a, *self, c, g0, g, base0, v0.hist, tail@, now, ev@);
+        }
+        let r = self.finish(c, g, false, ev, Ghost(a), Ghost(base0), Ghost(ks), Tracked(b));
+        proof {
+            lemma_told_end(v0, r.2@[0], cc, d@, from, path as PathId, now, ev@);
         }
         r
     }
