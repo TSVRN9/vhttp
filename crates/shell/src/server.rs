@@ -2194,10 +2194,12 @@ proof fn lemma_timer_run(
         explained(v, run, units),
         slots_sound(v),
         at_draw(v.hist, run, units, if again { 2int } else { 0 }, p0, m),
+        crate::theorem::routes_held(v),
         if again {
-            p == p0 && unit_ok(v, Unit::Timer { now, rnd: rand_of(again_of(p)) }, vs[0])
+            p == p0 && p.len() == RAND_POOL && unit_ok(v, Unit::Timer { now, rnd: rand_of(again_of(p)) }, vs[0]) && part_fresh(again_of(p), v.route)
         } else {
-            drawn_pool(p, p0) && (unit_ok(v, Unit::Timer { now, rnd: rand_of(p) }, vs[0]) || unit_ok(v, Unit::Deferred { pool: p0 }, vs[0]))
+            drawn_pool(p, p0) && (unit_ok(v, Unit::Timer { now, rnd: rand_of(p) }, vs[0]) && part_fresh(p, v.route) || unit_ok(
+                v, Unit::Deferred { pool: p0 }, vs[0]))
         },
         unit_served(v, c, vs),
         slot_tail(c, vs),
@@ -2211,7 +2213,10 @@ proof fn lemma_timer_run(
     let z = if again { 2int } else { 0 };
     let y = if again { 3int } else { 1 };
     let rnd = if again { rand_of(again_of(p)) } else { rand_of(p) };
-    let timer = unit_ok(v, Unit::Timer { now, rnd }, vs[0]);
+    let timer = unit_ok(v, Unit::Timer { now, rnd }, vs[0]) && part_fresh(if again { again_of(p) } else { p }, v.route);
+    if timer {
+        lemma_part_timer(if again { again_of(p) } else { p }, v.route);
+    }
     let u = if timer { Unit::Timer { now, rnd } } else { Unit::Deferred { pool: p0 } };
     let (run1, units1) = (run.push(vs[0]), units.push(u));
     lemma_draw_seen(v.hist, run, units, z, p0, m);
@@ -3797,6 +3802,21 @@ fn serve_again<'a, U: Units<'a>>(
         }
     }
     (false, run, units)
+}
+
+/// A fresh part's four draws are new to the table, as `unit_turn` says it of the timer's.
+proof fn lemma_part_timer(p: Seq<u8>, t: SpecTable)
+    requires
+        p.len() == RAND_POOL,
+        part_fresh(p, t),
+    ensures
+        crate::theorem::timer_fresh(t, rand_of(p).conn),
+{
+    let conn = rand_of(p).conn;
+    assert forall|j: int| 0 <= j < 4 implies find_key(t.cids, #[trigger] conn.subrange(24 * j, 24 * j + 8)) is None by {
+        assert(range_off(j) == 24 * j);
+        assert(cand(p, j) =~= conn.subrange(24 * j, 24 * j + 8));
+    }
 }
 
 /// What a unit that drew `p2` from pool `p` added to the table are candidates of `p`.

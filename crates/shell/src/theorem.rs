@@ -1200,6 +1200,7 @@ pub open spec fn queue_counted(q: SpecQuicServer) -> bool {
 pub open spec fn unit_turn(old: SpecServer, u: Unit) -> bool {
     match u {
         Unit::Datagram { now, .. } | Unit::Timer { now, .. } => now == old.last_now && clock_read(old.hist) && crate::dropped::slots_sound(old)
+            && (u matches Unit::Timer { rnd, .. } ==> routes_held(old) && timer_fresh(old.route, rnd.conn))
             && (u matches Unit::Datagram { d, rnd, .. } ==> routes_held(old) && tokens_synced(old) && rnd_taken(old, d, rnd))
             && exists|at: (int, int)| #[trigger] drew_at(old.hist, u, at),
         Unit::Pump { now, .. } => now == old.last_now && clock_read(old.hist)
@@ -1215,6 +1216,11 @@ pub open spec fn unit_turn(old: SpecServer, u: Unit) -> bool {
         Unit::Observe { .. } => true,
         Unit::Slot { .. } => true,
     }
+}
+
+/// The four connection IDs that a timer's step may issue from its part `conn` of a draw are new to table `t` (RFC 9000 §5.1.1).
+pub open spec fn timer_fresh(t: SpecTable, conn: Seq<u8>) -> bool {
+    forall|j: int| 0 <= j < 4 ==> find_key(t.cids, #[trigger] conn.subrange(24 * j, 24 * j + 8)) is None
 }
 
 /// The operator asked the server to stop, and the clock was read since.

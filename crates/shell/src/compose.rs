@@ -1263,6 +1263,8 @@ pub proof fn lemma_unit_preserves_timer(
         crate::dropped::slots_sound(v),
         exists|at: (int, int)| #[trigger] drew_at(v.hist, Unit::Timer { now, rnd }, at),
         draws_once(run.push(new), units.push(Unit::Timer { now, rnd })),
+        crate::theorem::routes_held(v),
+        crate::theorem::timer_fresh(v.route, rnd.conn),
     ensures
         explained(new, run.push(new), units.push(Unit::Timer { now, rnd })),
         told_kept(v, new),
