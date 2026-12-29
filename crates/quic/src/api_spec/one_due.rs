@@ -66,8 +66,9 @@ proof fn lemma_acked_later(v: SpecConn)
 }
 
 //= https://www.rfc-editor.org/rfc/rfc9001#section-4.9.1
-//# Thus, a server MUST discard Initial keys when it first successfully
-//# processes a Handshake packet.
+//# a server MUST discard Initial keys when it first
+//# successfully processes a Handshake packet.
+// scope: Thus, a client MUST discard Initial keys when it first sends a Handshake packet and: the client's half; this is the server.
 /// Of an open connection at most one space has a packet that could be due.
 pub proof fn theorem_one_due_space_rfc9001_4_9(v: SpecConn, k1: PacketKind, k2: PacketKind)
     requires

@@ -64,10 +64,14 @@ quic::lemma_request_stream_in_room	client lemma (QS-4b, G1) over ConnApi's relat
 quic::sat_H3ServerApi	satisfiability witness (design §7.3) for H3ServerApi's relations: nothing calls a witness
 quic::sat_RouteApi	satisfiability witness (design §7.3) for RouteApi's relations: nothing calls a witness
 quic::theorem_conn_life	theorem for review (RFC 9000 s8, s12.3; RFC 9002 s2, s5, s6, s7): every connection's loss recovery and paths kept to the RFCs over its whole life; it applies ld_thm's, ld_fold's, ld_heard's and path_run's theorems to conn_inv, and nothing composes with it
+quic::theorem_one_due_space_rfc9001_4_9	theorem of row mm-persist-all (RFC 9001 §4.9): at most one space of a connection has a packet that could be due; its caller is the shell's `swept` over a life, still to be written
+quic::theorem_one_lot_a_send_rfc9002_6_2	theorem of row mm-persist-all (RFC 9002 §6.2.4): no second eviction of a lot before a send; the same caller, still to be written
+quic::theorem_one_pass_rfc9002_6_1	theorem of row mm-persist-all (RFC 9002 §6.1): a second loss pass finds nothing; the same caller, still to be written
 quic::theorem_recv_frame_order_free	theorem for review (RFC 9000 §2.2): what a stream receives does not depend on the order or duplication of its frames, deliveries included; the only statement of it for the frame path
 quic::theorem_recv_order_free	theorem for review (RFC 9000 §2.2): the same for STREAM-only traces, where "Data Recvd" alone is order-free too (false once deliveries interleave)
 quictls::lemma_qs_cost_covers	the only statement that QuicServerApi's per-unit cost constants cover their callees' (RCA C23; docs/rca/2026-12-09-cost-callee-fixed.md keeps it as the per-unit envelope); QuicServerG's own cost proofs sum fixed terms instead
 quictls::sat_QuicServerApi	spec sanity witness: QuicServerApi's methods are satisfiable relative to ConnApi (design s7.3); assembles every sat_qs_*, no caller by design
+shell::lemma_looked_look	row mm-persist-all: the step of `looked` over a life for a unit's losses; its callers are the units' `swept` proofs, still to be written (docs/areas/cl-lotarm.md)
 shell::lemma_turn_satisfiable	spec sanity witness: server_ok and turn_events_ok hold together of a real turn (C9, docs/rca/2026-12-03-turn-unsatisfiable.md), no caller by design
 shell::sat_Handler	spec sanity witness: Handler's cost clause is satisfiable from every budget its requires admits (design s7.3), no caller by design
 shell::sat_Units	spec sanity witness: Units' methods are satisfiable (design s7.3; timer and pump from QuicServerApi's slot steps), no caller by design
