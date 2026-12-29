@@ -24,7 +24,28 @@ use crate::outs::*;
 use crate::slept::*;
 use crate::strip::*;
 #[cfg(verus_keep_ghost)]
-use crate::home_full::{goes_on, puts_all};
+use crate::ending_heard::{cuts_here, lemma_cuts_shape};
+#[cfg(verus_keep_ghost)]
+use crate::home_full::{goes_on, puts_all, steps_all};
+#[cfg(verus_keep_ghost)]
+use quic::api_spec::ld_run::{ld_by, LdAct, LdCause, LdStep};
+#[cfg(verus_keep_ghost)]
+use quic::api_spec::ld_frames::{ld_frame, ld_frames, ld_idle, no_frames};
+#[cfg(verus_keep_ghost)]
+use quic::api_spec::ld_heard::{did_one, ld_ack};
+#[cfg(verus_keep_ghost)]
+use quic::api::recovery::AckTp;
+use quic::frame::SpecFrame;
+#[cfg(verus_keep_ghost)]
+use quic::api_spec::ld_frames::of_kind;
+#[cfg(verus_keep_ghost)]
+use quictls::api_spec::qs_ran::ack_tp_in;
+#[cfg(verus_keep_ghost)]
+use crate::heard_step::{heard_ok, slot_told};
+#[cfg(verus_keep_ghost)]
+use quic::api_spec::ld_after::lemma_idle_grew;
+#[cfg(verus_keep_ghost)]
+use quictls::api_spec::qs_ran::{cut_at, entry_ran, log_ran, none_got};
 #[cfg(verus_keep_ghost)]
 use crate::judged_run::{ends_here, lemma_ends_shape, lemma_polls_woven, lemma_put_shape, lemma_unit_at, poll_added};
 #[cfg(verus_keep_ghost)]
@@ -1092,10 +1113,19 @@ pub proof fn lemma_ender_whole(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>
         0 <= j < led_of(run, units, m).0.ls.len(),
         led_of(run, units, m).0.ls[j].acts.len() > 0,
     ensures
-        !ends_here(run[m], units[m], run[m + 1], led_of(run, units, m + 1).0, j) ==> whole_of(run, units, m + 1)[j] == put_all(
+        !ends_here(run[m], units[m], run[m + 1], led_of(run, units, m + 1).0, j) && !cuts_here(run[m], units[m], run[m + 1], led_of(run, units, m + 1).0, j)
+            ==> whole_of(run, units, m + 1)[j] == put_all(
             whole_of(run, units, m)[j],
             led_of(run, units, m + 1).0.ls[j].acts.skip(led_of(run, units, m).0.ls[j].acts.len() as int),
         ),
+        // a datagram that ended it is woven with the history before the ending packet
+        cuts_here(run[m], units[m], run[m + 1], led_of(run, units, m + 1).0, j) ==> ({
+            let (now, e) = (units[m]->Datagram_now, run[m].slots[c].q.h3s.conn.ld);
+            let z = cut_ld(run[m], now, run[m + 1], c);
+            &&& units[m] is Datagram && ending_unit(run[m], run[m + 1], c) && cut_there(run[m], now, run[m + 1], c)
+            &&& whole_of(run, units, m + 1)[j] == woven(z, run[m + 1].slots[c].addrs, false, e.steps.len() as int, whole_of(run, units, m)[j],
+                led_of(run, units, m + 1).0.ls[j].acts.skip(led_of(run, units, m).0.ls[j].acts.len() as int))
+        }),
         ({
             let f = whole_of(run, units, m)[j];
             f.len() > 0 && (f[0] is Opened || f[0] is Refused)
@@ -1110,7 +1140,14 @@ pub proof fn lemma_ender_whole(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>
     lemma_went_grows(h, run[m], units[m], run[m + 1], w, w1);
     assert(life_grows(w.ls[j], w1.ls[j]));
     assert(led(w1, j) && leader(w1, j) == c);
-    if !ends_here(run[m], units[m], run[m + 1], w1, j) {
+    if cuts_here(run[m], units[m], run[m + 1], w1, j) {
+        lemma_unit_at(h, cfg, run, units, m);
+        assert(j < w1.ls.len()) by {
+            reveal(crate::judged_run::unit_at);
+        }
+        lemma_cuts_shape(h, run[m], units[m], run[m + 1], w, w1, whole_of(run, units, m), j);
+        lemma_whole_next_of(run, units, m);
+    } else if !ends_here(run[m], units[m], run[m + 1], w1, j) {
         lemma_put_shape(run[m], units[m], run[m + 1], w, w1, whole_of(run, units, m), j);
     }
     lemma_wholes_upto(h, cfg, run, units, m, m);
@@ -1120,6 +1157,15 @@ pub proof fn lemma_ender_whole(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>
         lemma_strip_len(w.ls[j].acts);
         lemma_strip_len(f);
     }
+}
+
+proof fn lemma_whole_next_of(run: Seq<SpecServer>, units: Seq<Unit>, m: int)
+    requires
+        0 <= m < units.len(),
+    ensures
+        whole_of(run, units, m + 1) == whole_next(run[m], units[m], run[m + 1], led_of(run, units, m).0, led_of(run, units, m + 1).0,
+            whole_of(run, units, m)),
+{
 }
 
 /// They leave how long it is kept.
@@ -1166,6 +1212,29 @@ proof fn lemma_ender_acts(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, uni
     } else {
         assert forall|v: int| 0 <= v < xs.len() implies mild(h, #[trigger] xs[v], x) && !is_rec(xs[v]) by {
             assert(slight(xs[v]));
+        }
+        if cuts_here(old, u, new, w1, j) {
+            // no packet was taken: recovery did nothing that shows
+            let e = old.slots[c].q.h3s.conn.ld;
+            let z = cut_ld(old, u->Datagram_now, new, c);
+            assert forall|t: int| w.ls[j].acts.len() <= t < w1.ls[j].acts.len() implies !((#[trigger] w1.ls[j].acts[t]) is Opened) by {
+                assert(w1.ls[j].acts[t] == xs[t - w.ls[j].acts.len()]);
+                assert(slight(xs[t - w.ls[j].acts.len()]));
+            }
+            lemma_unit_at(h, cfg, run, units, m);
+            assert(j < w1.ls.len()) by {
+                reveal(crate::judged_run::unit_at);
+            }
+            lemma_went_on(h, cfg, run, units, m);
+            lemma_went_worlds(h, old, u, new, w, w1);
+            assert(led(w1, j) && leader(w1, j) == c);
+            lemma_cuts_shape(h, old, u, new, w, w1, whole_of(run, units, m), j);
+            lemma_no_got(h, cfg, run, units, m, c, j);
+            lemma_cut_lead(old, u->Datagram_now, new, c);
+            assert forall|v: int| e.steps.len() <= v < z.steps.len() implies still((#[trigger] z.steps[v]).act) by {
+                reveal(all_still);
+            }
+            lemma_woven_silent(z, new.slots[c].addrs, e.steps.len() as int, f, xs, xs.len() as int);
         }
         lemma_said_all(h, cfg, l, f, xs, x);
     }
@@ -1237,6 +1306,563 @@ pub proof fn lemma_kept_view(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, 
     assert(unit_ok(run[m], units[m], run[m + 1]));
     lemma_kept_first(run, units, m, c);
     lemma_kept_on(h, cfg, run, units, m + 1, i, c, Some(end_of(run, m, c)), None);
+}
+
+// =====================================================================================================================
+// A datagram that ended the connection: what recovery did in front of the first ACK frame shows in no act
+// =====================================================================================================================
+
+/// A step that no act comes of (`woven::step_acts`).
+pub open spec fn still(act: LdAct) -> bool {
+    !(act is Acked || act is Lost || act is Evicted || act is Pto || act is Pump)
+}
+
+/// No ACK frame was begun in the steps `i` to `v` of `s`, `v` with them.
+pub open spec fn unnamed_to(s: Seq<LdStep>, i: int, v: int) -> bool {
+    forall|u: int| i <= u <= v ==> !((#[trigger] s[u]).act is Named)
+}
+
+/// Of the steps since `o`, those before the first ACK frame begun show in no act.
+#[verifier::opaque]
+pub open spec fn lead_still(o: LdRun, n: LdRun) -> bool {
+    forall|v: int| o.steps.len() <= v < n.steps.len() && unnamed_to(n.steps, o.steps.len() as int, v) ==> still((#[trigger] n.steps[v]).act)
+}
+
+/// ... and none of them does.
+#[verifier::opaque]
+pub open spec fn all_still(o: LdRun, n: LdRun) -> bool {
+    forall|v: int| o.steps.len() <= v < n.steps.len() ==> still((#[trigger] n.steps[v]).act)
+}
+
+proof fn lemma_grew_at(o: LdRun, n: LdRun)
+    requires
+        n.grew(o),
+    ensures
+        o.steps.len() <= n.steps.len(),
+        forall|v: int| 0 <= v < o.steps.len() ==> n.steps[v] == #[trigger] o.steps[v],
+{
+    reveal(LdRun::grew);
+    assert forall|v: int| 0 <= v < o.steps.len() implies n.steps[v] == #[trigger] o.steps[v] by {
+        assert(n.steps.subrange(0, o.steps.len() as int)[v] == n.steps[v]);
+    }
+}
+
+proof fn lemma_grew_cat(o: LdRun, m: LdRun, n: LdRun)
+    requires
+        m.grew(o),
+        n.grew(m),
+    ensures
+        n.grew(o),
+{
+    lemma_grew_at(o, m);
+    lemma_grew_at(m, n);
+    reveal(LdRun::grew);
+    assert(o.steps =~= n.steps.subrange(0, o.steps.len() as int));
+}
+
+proof fn lemma_lead_cat(o: LdRun, m: LdRun, n: LdRun)
+    requires
+        m.grew(o),
+        n.grew(m),
+        lead_still(o, m),
+        lead_still(m, n),
+    ensures
+        lead_still(o, n),
+{
+    reveal(lead_still);
+    lemma_grew_at(o, m);
+    lemma_grew_at(m, n);
+    let (i, j) = (o.steps.len() as int, m.steps.len() as int);
+    assert forall|v: int| i <= v < n.steps.len() && unnamed_to(n.steps, i, v) implies still((#[trigger] n.steps[v]).act) by {
+        if v < j {
+            assert(n.steps[v] == m.steps[v]);
+            assert(unnamed_to(m.steps, i, v)) by {
+                assert forall|u: int| i <= u <= v implies !((#[trigger] m.steps[u]).act is Named) by {
+                    assert(n.steps[u] == m.steps[u]);
+                }
+            }
+        } else {
+            assert(unnamed_to(n.steps, j, v));
+        }
+    }
+}
+
+proof fn lemma_still_cat(o: LdRun, m: LdRun, n: LdRun)
+    requires
+        m.grew(o),
+        n.grew(m),
+        all_still(o, m),
+        all_still(m, n),
+    ensures
+        all_still(o, n),
+{
+    reveal(all_still);
+    lemma_grew_at(o, m);
+    lemma_grew_at(m, n);
+    assert forall|v: int| o.steps.len() <= v < n.steps.len() implies still((#[trigger] n.steps[v]).act) by {
+        if v < m.steps.len() {
+            assert(n.steps[v] == m.steps[v]);
+        }
+    }
+}
+
+proof fn lemma_still_lead(o: LdRun, n: LdRun)
+    requires
+        all_still(o, n),
+    ensures
+        lead_still(o, n),
+{
+    reveal(all_still);
+    reveal(lead_still);
+}
+
+proof fn lemma_still_idle(o: LdRun, n: LdRun)
+    requires
+        ld_idle(o, n),
+    ensures
+        n.grew(o),
+        all_still(o, n),
+        lead_still(o, n),
+{
+    lemma_idle_grew(o, n);
+    reveal(ld_idle);
+    reveal(all_still);
+    assert forall|v: int| o.steps.len() <= v < n.steps.len() implies still((#[trigger] n.steps[v]).act) by {
+        assert(no_frames(n.steps[v].act));
+    }
+    lemma_still_lead(o, n);
+}
+
+/// One frame: an ACK's steps begin it, and no other frame's show.
+proof fn lemma_lead_frame(o: LdRun, n: LdRun, x: (PacketKind, SpecFrame), now: u64, tp: AckTp)
+    requires
+        ld_frame(o, n, x, now, tp),
+    ensures
+        n.grew(o),
+        lead_still(o, n),
+{
+    let i = o.steps.len() as int;
+    match x.1 {
+        SpecFrame::Ack(a) => {
+            let t = clamped(now, o.now_state().clock);
+            assert(ld_ack(o, n, x.0, a, t, tp.mad));
+            reveal(ld_ack);
+            let (m, q) = choose|m: LdRun, q: u64| #[trigger] ld_by(m, n, LdCause::Ack { k: x.0, a, now: t, q, mad: tp.mad })
+                && did_one(o, m, LdAct::Named { k: x.0, largest: a.largest });
+            assert(m.grew(o)) by {
+                reveal(LdRun::grew);
+                assert(o.steps =~= m.steps.subrange(0, i));
+            }
+            assert(n.grew(m)) by {
+                reveal(ld_by);
+            }
+            lemma_grew_cat(o, m, n);
+            lemma_grew_at(m, n);
+            assert(n.steps[i] == m.steps[i]);
+            assert(m.steps[i].act is Named);
+            reveal(lead_still);
+            assert forall|v: int| i <= v < n.steps.len() && unnamed_to(n.steps, i, v) implies still((#[trigger] n.steps[v]).act) by {
+                assert(!(n.steps[i].act is Named));
+            }
+        },
+        _ => {
+            if n == o {
+                reveal(LdRun::grew);
+                assert(o.steps.subrange(0, i) =~= o.steps);
+                reveal(lead_still);
+            } else {
+                let q = choose|q: u64| #[trigger] did_one(o, n, LdAct::Reset { q });
+                assert(n.grew(o)) by {
+                    reveal(LdRun::grew);
+                    assert(o.steps =~= n.steps.subrange(0, i));
+                }
+                reveal(lead_still);
+                assert(n.steps.len() == i + 1 && n.steps[i].act == (LdAct::Reset { q }));
+            }
+        },
+    }
+}
+
+proof fn lemma_lead_frames(o: LdRun, n: LdRun, xs: Seq<(PacketKind, SpecFrame)>, now: u64, tp: AckTp)
+    requires
+        ld_frames(o, n, xs, now, tp),
+    ensures
+        n.grew(o),
+        lead_still(o, n),
+    decreases xs.len(),
+{
+    reveal_with_fuel(ld_frames, 1);
+    if xs.len() == 0 {
+        lemma_still_idle(o, n);
+    } else {
+        let (a, b) = choose|a: LdRun, b: LdRun| ld_frames(o, a, xs.drop_last(), now, tp) && #[trigger] ld_frame(a, b, xs.last(), now, tp) && ld_idle(b, n);
+        lemma_lead_frames(o, a, xs.drop_last(), now, tp);
+        lemma_lead_frame(a, b, xs.last(), now, tp);
+        lemma_still_idle(b, n);
+        lemma_grew_cat(o, a, b);
+        lemma_lead_cat(o, a, b);
+        lemma_grew_cat(o, b, n);
+        lemma_lead_cat(o, b, n);
+    }
+}
+
+/// The entries of a log: and where none of them is a packet taken, nothing shows.
+proof fn lemma_lead_ran(o: LdRun, n: LdRun, b: Seq<TlsCall>, i: nat, now: u64)
+    requires
+        log_ran(o, n, b, i, now),
+    ensures
+        n.grew(o),
+        lead_still(o, n),
+        none_got(b, i as int) ==> all_still(o, n),
+    decreases b.len(),
+{
+    reveal_with_fuel(log_ran, 1);
+    if b.len() <= i {
+        lemma_still_idle(o, n);
+    } else {
+        let c = b.drop_last();
+        let m = choose|m: LdRun| log_ran(o, m, c, i, now) && #[trigger] entry_ran(m, n, c, b.last(), now);
+        lemma_lead_ran(o, m, c, i, now);
+        match b.last() {
+            TlsCall::Got { p, seen, .. } => {
+                lemma_lead_frames(m, n, of_kind(p.kind, p.frames), now, ack_tp_in(c.take(seen as int)));
+                assert(b[b.len() - 1] is Got);
+            },
+            _ => {
+                lemma_still_idle(m, n);
+                if none_got(b, i as int) {
+                    assert(none_got(c, i as int)) by {
+                        assert forall|k: int| i <= k < c.len() implies !((#[trigger] c[k]) is Got) by {
+                            assert(c[k] == b[k]);
+                        }
+                    }
+                    lemma_still_cat(o, m, n);
+                }
+            },
+        }
+        lemma_grew_cat(o, m, n);
+        lemma_lead_cat(o, m, n);
+    }
+}
+
+/// Of a connection that a datagram ended, the history before the ending packet.
+pub proof fn lemma_cut_lead(old: SpecServer, now: u64, new: SpecServer, c: ConnId)
+    requires
+        cut_there(old, now, new, c),
+    ensures
+        ({
+            let (e, z) = (old.slots[c].q.h3s.conn.ld, cut_ld(old, now, new, c));
+            &&& z.grew(e) && e.steps.len() <= z.steps.len()
+            &&& lead_still(e, z)
+            &&& none_got(new.slots[c].q.log, old.slots[c].q.log.len() as int) ==> all_still(e, z)
+        }),
+{
+    let (p, q) = (old.slots[c].q, new.slots[c].q);
+    let z = cut_ld(old, now, new, c);
+    assert(cut_history(old, now, new, c, z));
+    let k = choose|k: int| #[trigger] cut_before(old, now, new, c, k, z);
+    let t = clamped(now, p.h3s.conn.now);
+    assert(cut_at(p.h3s.conn.ld, q.h3s.conn.ld, q.log, p.log.len(), t, k, z));
+    lemma_lead_ran(p.h3s.conn.ld, z, q.log.take(k), p.log.len(), t);
+    lemma_grew_at(p.h3s.conn.ld, z);
+    if none_got(q.log, p.log.len() as int) {
+        assert(none_got(q.log.take(k), p.log.len() as int)) by {
+            assert forall|x: int| p.log.len() <= x < q.log.take(k).len() implies !((#[trigger] q.log.take(k)[x]) is Got) by {
+                assert(q.log.take(k)[x] == q.log[x]);
+            }
+        }
+    }
+}
+
+proof fn lemma_silent_steps(r: LdRun, addrs: Map<PathId, Addr>, i: int, j: int)
+    requires
+        forall|v: int| i <= v < j && v < r.steps.len() ==> still((#[trigger] r.steps[v]).act),
+    ensures
+        run_acts(r, addrs, i, j) == Seq::<Act>::empty(),
+    decreases j - i,
+{
+    if !(j <= i || j <= 0 || j > r.steps.len()) {
+        lemma_silent_steps(r, addrs, i, j - 1);
+        assert(still(r.steps[j - 1].act));
+        assert(step_acts(r.at(j - 1), r.steps[j - 1].act, r.steps[j - 1].to, addrs) =~= Seq::<Act>::empty());
+        assert(Seq::<Act>::empty() + Seq::<Act>::empty() =~= Seq::<Act>::empty());
+    }
+}
+
+proof fn lemma_mark_from(s: Seq<LdStep>, i: int, c: nat)
+    requires
+        0 <= i <= s.len(),
+    ensures
+        i <= nth_mark(s, false, i, c) <= s.len(),
+        forall|v: int| i <= v < nth_mark(s, false, i, 0) ==> !((#[trigger] s[v]).act is Named),
+    decreases s.len() - i,
+{
+    if i < s.len() {
+        if !marks(s[i].act, false) {
+            lemma_mark_from(s, i + 1, c);
+        } else {
+            if c > 0 {
+                lemma_mark_from(s, i + 1, (c - 1) as nat);
+            }
+        }
+    }
+}
+
+/// Where nothing shows, the steps woven in are no act.
+pub proof fn lemma_woven_silent(r: LdRun, addrs: Map<PathId, Addr>, o: int, b: Seq<Act>, xs: Seq<Act>, n: int)
+    requires
+        0 <= o <= r.steps.len(),
+        forall|v: int| o <= v < r.steps.len() ==> still((#[trigger] r.steps[v]).act),
+        0 <= n <= xs.len(),
+    ensures
+        weave(r, addrs, false, o, b, xs, n) == put_all(b, xs.take(n)),
+        n == xs.len() ==> woven(r, addrs, false, o, b, xs) == put_all(b, xs),
+    decreases n,
+{
+    let at = |m: int| stop(r, false, o, xs, m);
+    lemma_mark_from(r.steps, o, marks_in(xs, false, n));
+    let w = weave(r, addrs, false, o, b, xs, n);
+    if n == 0 {
+        lemma_silent_steps(r, addrs, o, at(0));
+        assert(xs.take(0) =~= Seq::<Act>::empty());
+        assert(b + Seq::<Act>::empty() =~= b);
+        assert(w =~= b);
+    } else {
+        lemma_woven_silent(r, addrs, o, b, xs, n - 1);
+        lemma_mark_from(r.steps, o, marks_in(xs, false, n - 1));
+        lemma_silent_steps(r, addrs, at(n - 1), at(n));
+        let a = put(weave(r, addrs, false, o, b, xs, n - 1), xs[n - 1]);
+        assert(a + Seq::<Act>::empty() =~= a);
+        assert(xs.take(n).drop_last() =~= xs.take(n - 1));
+        assert(xs.take(n).last() == xs[n - 1]);
+        assert(w =~= a);
+    }
+    if n == xs.len() {
+        lemma_silent_steps(r, addrs, at(n), r.steps.len() as int);
+        assert(xs.take(n) =~= xs);
+        assert(w + Seq::<Act>::empty() =~= w);
+    }
+}
+
+/// `g` is `q`, then `y`, and sends no datagram after it.
+pub open spec fn after_first(g: Seq<Act>, q: Seq<Act>, y: Act) -> bool {
+    &&& q.len() < g.len()
+    &&& g.take(q.len() as int + 1) == q.push(y)
+    &&& forall|t: int| q.len() < t < g.len() ==> !((#[trigger] g[t]) is Sent)
+}
+
+/// So are the acts woven with a history whose steps before the first ACK frame show in none.
+pub proof fn lemma_woven_first(e: LdRun, z: LdRun, addrs: Map<PathId, Addr>, b: Seq<Act>, xs: Seq<Act>)
+    requires
+        e.steps.len() <= z.steps.len(),
+        lead_still(e, z),
+        b.len() > 0,
+        xs.len() > 0,
+        !is_rec(xs[0]),
+        forall|t: int| 0 <= t < xs.len() ==> !((#[trigger] xs[t]) is Sent),
+    ensures
+        after_first(woven(z, addrs, false, e.steps.len() as int, b, xs), b, moved(b, xs[0])),
+{
+    let o = e.steps.len() as int;
+    let g = woven(z, addrs, false, o, b, xs);
+    let first = stop(z, false, o, xs, 0);
+    lemma_mark_from(z.steps, o, 0);
+    assert(first == nth_mark(z.steps, false, o, 0));
+    assert forall|v: int| o <= v < first && v < z.steps.len() implies still((#[trigger] z.steps[v]).act) by {
+        assert(unnamed_to(z.steps, o, v));
+        reveal(lead_still);
+    }
+    lemma_silent_steps(z, addrs, o, first);
+    assert(weave(z, addrs, false, o, b, xs, 0) =~= b);
+    let y = moved(b, xs[0]);
+    assert(put(b, xs[0]) == b.push(y));
+    let one = weave(z, addrs, false, o, b, xs, 1);
+    assert(one.len() > b.len() && one.take(b.len() as int + 1) =~= b.push(y));
+    crate::fits_run::lemma_weave_first(z, addrs, false, o, b, xs, 1);
+    assert(g.take(one.len() as int) == one);
+    assert(g.take(b.len() as int + 1) =~= one.take(b.len() as int + 1));
+    let q = |a: Act| !(a is Sent);
+    assert(steps_all(z, addrs, o, q)) by {
+        reveal(steps_all);
+        assert forall|v: int, a: Act| o <= v < z.steps.len() && #[trigger] step_acts(z.at(v), z.steps[v].act, z.steps[v].to, addrs).contains(a) implies q(a) by {
+            let ys = step_acts(z.at(v), z.steps[v].act, z.steps[v].to, addrs);
+            lemma_step_rec(z.at(v), z.steps[v].act, z.steps[v].to, addrs);
+            let i = choose|i: int| 0 <= i < ys.len() && ys[i] == a;
+            assert(is_rec(ys[i]));
+        }
+    }
+    assert(puts_all(xs, q)) by {
+        reveal(puts_all);
+        assert forall|i: int, a: Seq<Act>| 0 <= i < xs.len() && !is_rec(xs[i]) implies q(#[trigger] moved(a, xs[i])) by {
+            assert(!(xs[i] is Sent));
+        }
+    }
+    crate::home_full::lemma_on_woven(z, addrs, false, o, b, xs, q);
+    reveal(goes_on);
+    assert forall|t: int| b.len() < t < g.len() implies !((#[trigger] g[t]) is Sent) by {
+        assert(q(g[t]));
+    }
+}
+
+/// How many entries of `x` are packets taken.
+spec fn gots(x: Seq<TlsCall>) -> nat
+    decreases x.len(),
+{
+    if x.len() == 0 {
+        0
+    } else {
+        gots(x.drop_last()) + if x.last() is Got {
+            1nat
+        } else {
+            0
+        }
+    }
+}
+
+proof fn lemma_gots_norm(x: Seq<TlsCall>)
+    ensures
+        gots(norm(x)) == gots(x),
+    decreases x.len(),
+{
+    if x.len() > 0 {
+        lemma_gots_norm(x.drop_last());
+        let y = norm(x.drop_last());
+        if kept(x.last()) {
+            let z = plain(x.last(), seen_in(x.drop_last(), x.last()));
+            assert(y.push(z).drop_last() =~= y);
+            assert((z is Got) == (x.last() is Got));
+        }
+    }
+}
+
+/// Acts with no packet opened are entries with none taken.
+proof fn lemma_gots_raw(h: Seq<Ev>, g: Seq<Ev>, a: Seq<Act>, xs: Seq<Act>)
+    requires
+        forall|i: int| 0 <= i < xs.len() ==> !((#[trigger] xs[i]) is Opened),
+    ensures
+        gots(raw(h, a + xs)) == gots(raw(g, a)),
+    decreases a.len() + xs.len(),
+{
+    let s = a + xs;
+    if xs.len() > 0 {
+        let ys = xs.drop_last();
+        assert forall|i: int| 0 <= i < ys.len() implies !((#[trigger] ys[i]) is Opened) by {
+            assert(ys[i] == xs[i]);
+        }
+        lemma_gots_raw(h, g, a, ys);
+        assert(raw(h, s).drop_last() =~= raw(h, a + ys));
+        assert(s.last() == xs[xs.len() - 1]);
+        assert(raw(h, s).last() == raw1(h, s.last()));
+    } else if a.len() > 0 {
+        assert(s =~= a);
+        lemma_gots_raw(h, g, a.drop_last(), xs);
+        assert(a.drop_last() + xs =~= a.drop_last());
+        assert(raw(h, a).drop_last() =~= raw(h, a.drop_last()));
+        assert(raw(g, a).drop_last() =~= raw(g, a.drop_last()));
+        assert(raw(h, a).last() == raw1(h, a.last()));
+        assert(raw(g, a).last() == raw1(g, a.last()));
+    } else {
+        assert(s =~= Seq::<Act>::empty());
+        assert(raw(h, s) =~= Seq::<TlsCall>::empty());
+        assert(raw(g, a) =~= Seq::<TlsCall>::empty());
+    }
+}
+
+/// A log that went on by none counted took no packet.
+proof fn lemma_none_taken(a: Seq<TlsCall>, b: Seq<TlsCall>)
+    requires
+        log_ext(a, b),
+        gots(b) == gots(a),
+    ensures
+        none_got(b, a.len() as int),
+    decreases b.len(),
+{
+    reveal(log_ext);
+    if b.len() == a.len() {
+    } else {
+        let c = b.drop_last();
+        assert(log_ext(a, c)) by {
+            assert forall|i: int| 0 <= i < a.len() implies c[i] == #[trigger] a[i] by {
+                assert(b[i] == a[i]);
+            }
+        }
+        lemma_gots_grow(a, c);
+        lemma_none_taken(a, c);
+        assert forall|k: int| a.len() <= k < b.len() implies !((#[trigger] b[k]) is Got) by {
+            if k < c.len() {
+                assert(c[k] == b[k]);
+            }
+        }
+    }
+}
+
+proof fn lemma_gots_grow(a: Seq<TlsCall>, b: Seq<TlsCall>)
+    requires
+        log_ext(a, b),
+    ensures
+        gots(a) <= gots(b),
+    decreases b.len(),
+{
+    reveal(log_ext);
+    if b.len() == a.len() {
+        assert(a =~= b);
+    } else {
+        let c = b.drop_last();
+        assert(log_ext(a, c)) by {
+            assert forall|i: int| 0 <= i < a.len() implies c[i] == #[trigger] a[i] by {
+                assert(b[i] == a[i]);
+            }
+        }
+        lemma_gots_grow(a, c);
+    }
+}
+
+/// A datagram that gave its life no packet opened had none taken.
+proof fn lemma_no_got(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, m: int, c: ConnId, j: int)
+    requires
+        server_ok_run(h, cfg, run, units),
+        0 <= m < units.len(),
+        units[m] is Datagram,
+        ending_unit(run[m], run[m + 1], c),
+        run[m + 1].slots.contains_key(c),
+        led_of(run, units, m).0.who.contains_key(c) && led_of(run, units, m).0.who[c] == j,
+        led_of(run, units, m + 1).0.who.contains_key(c) && led_of(run, units, m + 1).0.who[c] == j,
+        ({
+            let (a, b) = (led_of(run, units, m).0.ls[j].acts, led_of(run, units, m + 1).0.ls[j].acts);
+            &&& a.is_prefix_of(b)
+            &&& forall|t: int| a.len() <= t < b.len() ==> !((#[trigger] b[t]) is Opened)
+        }),
+    ensures
+        none_got(run[m + 1].slots[c].q.log, run[m].slots[c].q.log.len() as int),
+{
+    hide(server_ok_run);
+    let (w, w1) = (led_of(run, units, m).0, led_of(run, units, m + 1).0);
+    let (a, b) = (w.ls[j].acts, w1.ls[j].acts);
+    let xs = b.skip(a.len() as int);
+    let (p, q) = (run[m].slots[c].q, run[m + 1].slots[c].q);
+    lemma_led_heard(h, cfg, run, units, m);
+    lemma_led_heard(h, cfg, run, units, m + 1);
+    assert(slot_told(run[m].hist, run[m].cfg, w.ls[j], p) && slot_told(run[m + 1].hist, run[m + 1].cfg, w1.ls[j], q)) by {
+        reveal(heard_ok);
+    }
+    assert(norm(raw(run[m].hist, a)) == norm(p.log) && norm(raw(run[m + 1].hist, b)) == norm(q.log)) by {
+        reveal(told_by);
+    }
+    assert(a + xs =~= b);
+    assert forall|t: int| 0 <= t < xs.len() implies !((#[trigger] xs[t]) is Opened) by {
+        assert(xs[t] == b[a.len() + t]);
+    }
+    lemma_gots_raw(run[m + 1].hist, run[m].hist, a, xs);
+    lemma_gots_norm(raw(run[m + 1].hist, b));
+    lemma_gots_norm(raw(run[m].hist, a));
+    lemma_gots_norm(q.log);
+    lemma_gots_norm(p.log);
+    lemma_unit_at(h, cfg, run, units, m);
+    assert(unit_ok(run[m], units[m], run[m + 1])) by {
+        reveal(crate::judged_run::unit_at);
+    }
+    crate::acked_run::lemma_ending_logged(run[m], units[m], run[m + 1], c);
+    lemma_none_taken(p.log, q.log);
 }
 
 /// What the acts `f` of life `j` tell of the connection of slot `c`, open at view `m`.

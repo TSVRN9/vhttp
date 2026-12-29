@@ -960,7 +960,7 @@ proof fn lemma_acks_take(b: Seq<TlsCall>, k: int)
 
 /// A datagram that ends a connection only adds to its log.
 #[verifier::spinoff_prover]
-proof fn lemma_ending_logged(old: SpecServer, u: Unit, new: SpecServer, c: ConnId)
+pub proof fn lemma_ending_logged(old: SpecServer, u: Unit, new: SpecServer, c: ConnId)
     requires
         unit_ok(old, u, new),
         u is Datagram,
