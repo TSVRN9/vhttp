@@ -119,16 +119,21 @@ impl Connection {
         reset_match(self.peer_cids.entries(), tail)
     }
 
+    /// ... and has sent with on path `path`'s slot.
+    pub open(super) spec fn reset_matches_on(&self, tail: Seq<u8>, path: PathId) -> bool {
+        reset_match_on(self.peer_cids.entries(), tail, path)
+    }
+
     /// A datagram's last 16 bytes, when its first packet will not decrypt or the shell routed it as
-    /// a reset: a match with a used, active CID's token ends the connection (§10.3.1).
-    pub fn on_reset_candidate(&mut self, tail: &[u8; 16], now: u64)
+    /// a reset: a match with the token of a CID sent with on the datagram's path ends the connection (§10.3.1).
+    pub fn on_reset_candidate(&mut self, tail: &[u8; 16], path: PathId, now: u64)
         requires
             old(self).wf(),
             old(self).settled(),
         ensures
             // The frame (G2): every field ConnApi's frame names is unchanged.
             frame_on_reset_candidate(old(self).view_spec(), final(self).view_spec()),
-            Self::on_reset_candidate_ensures(*old(self), *final(self), tail, now),
+            Self::on_reset_candidate_ensures(*old(self), *final(self), tail, path, now),
             Connection::rs_kept(*old(self), *final(self)),
             conn_rec_kept(old(self).view_spec(), final(self).view_spec()),
             conn_rec_same(old(self).view_spec(), final(self).view_spec()),
@@ -145,7 +150,7 @@ impl Connection {
         let ghost o_rk = *self;
         let r_rk = {
             let ghost o = *self;
-            self.on_reset_candidate_body(tail, now);
+            self.on_reset_candidate_body(tail, path, now);
             proof {
                 Connection::lemma_conn_opened(o, *self);
             }
@@ -164,7 +169,7 @@ impl Connection {
     //# stateless reset token, the endpoint MUST enter the draining period
     //# and not send any further packets on this connection.
     #[verifier::spinoff_prover]
-    pub(super) fn on_reset_candidate_body(&mut self, tail: &[u8; 16], now: u64)
+    pub(super) fn on_reset_candidate_body(&mut self, tail: &[u8; 16], path: PathId, now: u64)
         requires
             old(self).wf(),
             old(self).settled(),
@@ -175,9 +180,10 @@ impl Connection {
             final(self).wf(),
             final(self).settled(),
             final(self).out_log() == old(self).out_log(),
-            old(self).reset_matches(tail@) && old(self).phase_spec() is Open ==> final(self).phase_spec() is Draining,
-            old(self).reset_matches(tail@) && old(self).phase_spec() is Closing ==> final(self).phase_spec() is Draining,
-            old(self).reset_matches(tail@) ==> !(final(self).phase_spec() is Open),
+            old(self).reset_matches_on(tail@, path) && old(self).phase_spec() is Open ==> final(self).phase_spec() is Draining,
+            old(self).reset_matches_on(tail@, path) && old(self).phase_spec() is Closing ==> final(self).phase_spec() is Draining,
+            old(self).reset_matches_on(tail@, path) ==> !(final(self).phase_spec() is Open),
+            !old(self).reset_matches_on(tail@, path) ==> final(self).phase_spec() == old(self).phase_spec(),
             final(self).phase_spec() is Closed ==> old(self).phase_spec() is Closed,
             final(self).phase_spec() is Closing ==> old(self).phase_spec() is Closing,
             !old(self).reset_matches(tail@) ==> final(self).phase_spec() == old(self).phase_spec(),
@@ -189,12 +195,17 @@ impl Connection {
             Connection::rs_kept(*old(self), *final(self)),
             final(self).rs == old(self).rs,
             // H34F-R7: the streams go only with a matching token, which leaves Open.
-            final(self).streams is None && old(self).reset_matches(tail@) || final(self).streams == old(self).streams,
+            final(self).streams is None && old(self).reset_matches_on(tail@, path) || final(self).streams == old(self).streams,
             Connection::ended_less(*old(self), *final(self)),
             Connection::shut_after(*old(self), *final(self)),
     {
         proof { reveal(parts::wf_streams); reveal(parts::wf_parts); }
-        if self.peer_cids.matches_reset(tail) {
+        proof {
+            if reset_match_on(self.peer_cids.entries(), tail@, path) {
+                crate::cid::lemma_match_on_any(self.peer_cids.entries(), tail@, path);
+            }
+        }
+        if self.peer_cids.matches_reset(tail, path) {
             self.drain_on_reset(now);
         } else {
             if now > self.now {

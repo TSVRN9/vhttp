@@ -1496,6 +1496,7 @@ mod crates/shell/src/lib.rs pub host ;
 mod crates/shell/src/lib.rs pub io ;
 mod crates/shell/src/lib.rs pub lives ;
 mod crates/shell/src/lib.rs pub outs ;
+mod crates/shell/src/lib.rs pub path_link ;
 mod crates/shell/src/lib.rs pub master ;
 mod crates/shell/src/lib.rs pub mem_ask ;
 mod crates/shell/src/lib.rs pub acked_run ;

@@ -112,6 +112,8 @@ pub mod host;
 pub mod io;
 pub mod lives;
 pub mod outs;
+#[cfg(verus_keep_ghost)]
+pub mod path_link;
 pub mod master;
 pub mod mem_ask;
 pub mod acked_run;
