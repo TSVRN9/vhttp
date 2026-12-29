@@ -148,6 +148,12 @@ pub proof fn lemma_keeps_later_refl(c: SpecConn)
     assert forall|t: u64| t < u64::MAX && t <= c.now && #[trigger] c.v_timers_later(t) implies c.v_timers_later(t) by {}
 }
 
+pub proof fn lemma_crypto_kept_same(c: SpecConn)
+    ensures
+        c.v_crypto_kept(c),
+{
+}
+
 //= https://www.rfc-editor.org/rfc/rfc9000#section-7.5
 //# Implementations MUST support buffering at least 4096 bytes of data
 //# received in out-of-order CRYPTO frames.

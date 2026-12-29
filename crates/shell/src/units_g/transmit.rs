@@ -2,9 +2,9 @@
 //! recorded with the result `send` gave (`sent_ok`), until the connection has nothing to send (`polled_out`), at most
 //! `MAX_POLL_DGRAMS` of them by the connection's own measure (`v_poll_left`), so no cap is needed;
 //! then the slot's bookkeeping (`settle`: its timer re-armed, T6's flag, the ring); last, the poll of its CID updates (`slot_poll`).
-#[allow(unused_imports)]
+#[cfg(verus_keep_ghost)]  // a spec fn: erased in a plain build
 use crate::told_token::silent;
-#[allow(unused_imports)]
+#[cfg(verus_keep_ghost)]  // a spec fn: erased in a plain build
 use crate::units_g::costs::x_silent;
 use vstd::prelude::*;
 

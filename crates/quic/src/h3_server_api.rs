@@ -1582,7 +1582,8 @@ pub proof fn lemma_pump_idle(m: SpecH3Server)
     ensures
         h3s_step_pump(m, m, Seq::empty(), Seq::empty()),
 {
-    crate::api_spec::conn_vocab::lemma_conn_later_refl(m.conn);
+    crate::api_spec::conn_vocab::trans::lemma_keeps_later_refl(m.conn);
+    crate::api_spec::conn_vocab::trans::lemma_crypto_kept_same(m.conn);
     broadcast use crate::api_spec::ld_run::group_ld_grew;
 
     crate::api_spec::conn_rx::lemma_rx_run_refl(m.conn);

@@ -807,10 +807,9 @@ pub open spec fn frame_on_reset_candidate(old: SpecConn, new: SpecConn) -> bool 
 /// `settled` and the cost, which `ConnApi` states apart; plus the op's frame.
 pub open spec fn conn_step_on_reset_candidate(old: SpecConn, new: SpecConn, tail: Seq<u8>, now: u64) -> bool {
     &&& new.v_out_log() == old.v_out_log()
-    // It arms no timer that is due: of an open connection with each later than `now`, each still is (the draining period's end among them).
-    &&& old.v_phase_spec() is Open && now < u64::MAX && old.v_timers_later(now) ==> new.v_timers_later(now)
     // The clock is the call's, a match or none: a close that HTTP/3 makes after it starts its period then (§10.2).
     &&& new.v_now_spec() == crate::api_spec::ld_run::clamped(now, old.v_now_spec())
+    &&& old.v_phase_spec() is Open && now < u64::MAX && old.v_timers_later(now) ==> new.v_timers_later(now)
     &&& !old.v_reset_matches(tail) ==> new.v_phase_spec() == old.v_phase_spec()
     &&& old.v_phase_spec() is Open && !(new.v_phase_spec() is Open) ==> new.v_phase_spec() is Draining
     &&& new.v_close_spec() == old.v_close_spec() && new.v_closes() == old.v_closes()
@@ -844,7 +843,6 @@ pub open spec fn conn_step_on_reset_candidate(old: SpecConn, new: SpecConn, tail
 /// other does (§10.3.1 compares with the tokens of the datagram's remote address).
 pub open spec fn conn_reset_at(old: SpecConn, new: SpecConn, tail: Seq<u8>, path: PathId) -> bool {
     &&& old.v_reset_matches_on(tail, path) && old.v_phase_spec() is Open ==> new.v_phase_spec() is Draining
-    // §10.3.1: one that was closing stops sending too.
     &&& old.v_reset_matches_on(tail, path) && old.v_phase_spec() is Closing ==> new.v_phase_spec() is Draining
     &&& old.v_reset_matches_on(tail, path) ==> !(new.v_phase_spec() is Open)
     &&& !old.v_reset_matches_on(tail, path) ==> new.v_phase_spec() == old.v_phase_spec()

@@ -24,13 +24,13 @@ verus! {
 pub const SLOT_KEYS: usize = 128;
 
 // ---- the key ----
-pub open spec fn be(b0: u8, b1: u8, b2: u8, b3: u8, b4: u8, b5: u8, b6: u8, b7: u8) -> u64 {
+pub open spec fn be64(b0: u8, b1: u8, b2: u8, b3: u8, b4: u8, b5: u8, b6: u8, b7: u8) -> u64 {
     (b0 as u64) << 56 | (b1 as u64) << 48 | (b2 as u64) << 40 | (b3 as u64) << 32 | (b4 as u64) << 24 | (b5 as u64) << 16
         | (b6 as u64) << 8 | (b7 as u64)
 }
 
 pub open spec fn word(s: Seq<u8>, i: int) -> u64 {
-    be(s[i], s[i + 1], s[i + 2], s[i + 3], s[i + 4], s[i + 5], s[i + 6], s[i + 7])
+    be64(s[i], s[i + 1], s[i + 2], s[i + 3], s[i + 4], s[i + 5], s[i + 6], s[i + 7])
 }
 
 /// An address as 40 bytes: its 39 and a zero.
