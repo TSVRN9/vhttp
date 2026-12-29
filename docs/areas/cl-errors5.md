@@ -39,5 +39,8 @@ its ID was sent on) and phase-srv-int 1a8d14fe4. Narrowed, not proved: `reset_co
 
 The "longer than a UDP payload" clause is gone: no unit takes such a datagram (`lemma_one_own`).
 
+Checked: `quic`, `quictls` and `shell` on five seeds, every fn under 8,000,000 (the fns that went over were re-run by module); `cargo test` of the three,
+`ct-check.sh`, `mutants.sh check`, cheap gates.
+
 Seams of the merge: `quictls::resets` says of the drain which path it was; a reset now keeps a close that was recorded, so no packet refused behind a
 reset follows from the order of the acts (`shell::refused_when::resets_end`), not from "a reset connection records no close".

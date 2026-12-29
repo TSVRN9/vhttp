@@ -481,8 +481,6 @@ pub proof fn lemma_lift_answered(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServe
     ensures
         answered_ok(h, cfg, ls, at),
 {
-    hide(route_spec);
-    hide(server_ok_run);
     let k = lemma_added(h, cfg, run, units, at);
     let (old, u, new) = (run[k], units[k], run[k + 1]);
     let (now, from, d) = (h[at]->Recv_now, h[at]->Recv_from, h[at]->Recv_bytes);
@@ -512,8 +510,6 @@ proof fn lemma_answered_unit(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, 
     ensures
         answered_ok(h, cfg, ls, at),
 {
-    hide(route_spec);
-    hide(server_ok_run);
     let (old, u, new) = (run[k], units[k], run[k + 1]);
     let (now, from, d) = (h[at]->Recv_now, h[at]->Recv_from, h[at]->Recv_bytes);
     if let SpecRoute::Reset(c) = route_spec(old.route, d) {
@@ -525,15 +521,32 @@ proof fn lemma_answered_unit(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, 
         }
     }
     if route_spec(old.route, d) is Reset {
-        // no unit but a datagram's has it, save a starved one whose Initial came past a token of another address: owed nothing here
         assert(unit_ok(old, u, new));
-        lemma_dropped_initial(old, u, new, d, from, now);
-        crate::theorem::lemma_new_initial(old, d, from);
-        lemma_initial_unanswered(d);
-        reveal(answered_ok);
+        lemma_answered_past(h, cfg, ls, old, u, new, at);
         return;
     }
     lemma_answered_else(h, cfg, run, units, ls, k, at);
+}
+
+/// No unit but a datagram's has a token route, save a starved one whose Initial came past a token of another address: owed nothing here.
+#[verifier::spinoff_prover]
+proof fn lemma_answered_past(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, old: SpecServer, u: Unit, new: SpecServer, at: int)
+    requires
+        unit_ok(old, u, new),
+        0 <= at < h.len(),
+        h[at] is Recv,
+        took(old, u, new, ev_data(h[at]), ev_peer(h[at]), ev_now(h[at])),
+        route_spec(old.route, ev_data(h[at])) is Reset,
+        route_spec(old.route, ev_data(h[at])) matches SpecRoute::Reset(c) ==> !(u is Datagram),
+    ensures
+        answered_ok(h, cfg, ls, at),
+{
+    hide(route_spec);
+    let (now, from, d) = (h[at]->Recv_now, h[at]->Recv_from, h[at]->Recv_bytes);
+    lemma_dropped_initial(old, u, new, d, from, now);
+    crate::theorem::lemma_new_initial(old, d, from);
+    lemma_initial_unanswered(d);
+    reveal(answered_ok);
 }
 
 /// The datagram that no token takes: its Version Negotiation packet, or its Stateless Reset.
@@ -555,8 +568,6 @@ proof fn lemma_answered_else(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, 
     ensures
         answered_ok(h, cfg, ls, at),
 {
-    hide(route_spec);
-    hide(server_ok_run);
     lemma_version(h, cfg, run, units, k, at);
     lemma_reset(h, cfg, run, units, ls, k, at);
     reveal(answered_ok);
