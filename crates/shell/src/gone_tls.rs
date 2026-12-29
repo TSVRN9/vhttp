@@ -1467,27 +1467,6 @@ pub(crate) proof fn lemma_got_grows(a: Seq<TlsCall>, b: Seq<TlsCall>)
     }
 }
 
-/// Mild acts after `f0` leave the round trip it had.
-pub(crate) proof fn lemma_est_same(h: Seq<Ev>, cfg: SpecConfig, l: Life, f0: Seq<Act>, f1: Seq<Act>, e: int, x: Addr)
-    requires
-        homebody(h, f1, x),
-        f0.is_prefix_of(f1),
-        mild_from(f1, f0.len() as int),
-        f0.len() <= e <= f1.len(),
-    ensures
-        same_est(rtt(h, cfg, l, f1.take(e), x), rtt(h, cfg, l, f0, x)),
-{
-    let b = f1.take(e);
-    lemma_home_take(h, b, f1, x);
-    assert(mild_from(b, f0.len() as int)) by {
-        assert forall|v: int| f0.len() <= v < b.len() implies mild(#[trigger] b[v]) by {
-            assert(b[v] == f1[v]);
-        }
-    }
-    lemma_mild_rtt(h, cfg, l, b, f0.len() as int, x);
-    assert(b.take(f0.len() as int) =~= f0);
-}
-
 /// A unit that ended an open connection told the state it left.
 pub(crate) proof fn lemma_there_told(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, m: int, c: ConnId)
     requires

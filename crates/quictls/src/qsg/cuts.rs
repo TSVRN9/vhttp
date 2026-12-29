@@ -836,21 +836,6 @@ proof fn lemma_full_at(a: SpecQuicServer, z: SpecQuicServer, b: SpecQuicServer, 
     lemma_ran_idle(m, m, z.h3s.conn.ld, b.h3s.conn.ld, b.log, a.log.len(), now);
 }
 
-/// `settle` takes no step and logs nothing.
-proof fn lemma_tail_settled(m: SpecQuicServer, n: SpecQuicServer, ev: Seq<AppEvent>)
-    requires
-        qs_ensures_settle(m, n, Seq::empty(), ev),
-    ensures
-        tail_of(m, n),
-        n.log == m.log,
-{
-    reveal(tail_of);
-    reveal(h3s_step_pump);
-    lemma_idle_refl(m.h3s.conn.ld);
-    assert(n.h3s.conn.ld == m.h3s.conn.ld);
-    lemma_ext_refl(m.log);
-}
-
 /// From `a` to `b` TLS failed, by the calls the two logs hold.
 #[verifier::opaque]
 pub open spec fn failed_in(cs: Seq<SpecCertChain>, tp: Seq<u8>, a: SpecQuicServer, b: SpecQuicServer) -> bool {
