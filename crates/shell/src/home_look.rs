@@ -4,10 +4,21 @@
 #![allow(unused_imports)]
 use vstd::prelude::*;
 
+use crate::doomed::{doom, doom_at, doomed, named, parted, unfated};
 use crate::home_judged::{judged_in_run, one_run, seen_in_run};
+use crate::ruling::picks_in;
+use crate::strip::is_rec;
+use crate::woven::{lost_acts, persist_acts, pump_acts, run_acts, step_acts};
 use crate::master::*;
 use crate::theorem::*;
-use quic::api_spec::conn_api::SpecPathRtt;
+use quic::api::recovery::sp;
+#[cfg(verus_keep_ghost)]
+use quic::api::recovery::controller_takes;
+use quic::api_spec::conn_api::{SpecPathRtt, SpecRecBatch, SpecRecovery};
+#[cfg(verus_keep_ghost)]
+use quic::api_spec::ld_fold::detects;
+use quic::api_spec::ld_run::{LdAct, LdRun, LdState};
+use quic::datagram::PathId;
 use quic::payload::PacketKind;
 
 verus! {
@@ -138,6 +149,376 @@ pub proof fn lemma_seen_looked(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>
     lemma_looked_take(h, cfg, l, a, n);
     lemma_judged_looked(h, cfg, l, a.take(n), to, i, j);
     assert(judged_in_run(h, cfg, l, a.take(n), to, i, j));
+}
+
+/// What the frames decided stays.
+pub proof fn lemma_fate_stays(h: Seq<Ev>, cfg: SpecConfig, l: Life, q: Seq<Act>, o: Act, n: int, m: int, x: Pkt)
+    requires
+        fate(h, cfg, l, q, o, n, x) is Some,
+        0 <= n <= m <= o->Opened_p.frames.len(),
+    ensures
+        fate(h, cfg, l, q, o, m, x) == fate(h, cfg, l, q, o, n, x),
+    decreases m - n,
+{
+    if n < m {
+        lemma_fate_stays(h, cfg, l, q, o, n, m - 1, x);
+    }
+}
+
+/// A packet that the frames after `f` declare lost, one of them does.
+proof fn lemma_first_frame(h: Seq<Ev>, cfg: SpecConfig, l: Life, q: Seq<Act>, o: Act, f: int, n: int, x: Pkt) -> (m: int)
+    requires
+        0 <= f <= n <= o->Opened_p.frames.len(),
+        fate(h, cfg, l, q, o, n, x) == Some(true),
+        fate(h, cfg, l, q, o, f, x) != Some(true),
+    ensures
+        f < m <= n,
+        lost_by_frame(h, cfg, l, q, o, x, m),
+    decreases n,
+{
+    if fate(h, cfg, l, q, o, n - 1, x) == Some(true) {
+        lemma_first_frame(h, cfg, l, q, o, f, n - 1, x)
+    } else {
+        n
+    }
+}
+
+/// So the statement's `loser` of a packet lost by the packet `o` is a frame: not after `f`, if the first `f` took it, and after it otherwise.
+proof fn lemma_loser_side(h: Seq<Ev>, cfg: SpecConfig, l: Life, c: Seq<Act>, m: int, q: Seq<Act>, o: Act, f: int, x: Pkt)
+    requires
+        0 <= m <= c.len(),
+        latest_opened(c.take(m)) == Some(q.len() as int),
+        q.len() < m,
+        c.take(q.len() as int) == q,
+        c[q.len() as int] == o,
+        0 <= f <= o->Opened_p.frames.len(),
+        fate(h, cfg, l, q, o, o->Opened_p.frames.len() as int, x) == Some(true),
+        fate(h, cfg, l, q, o, 0, x) is None,
+    ensures
+        loser(h, cfg, l, c, m, x) matches Some(g) && (fate(h, cfg, l, q, o, f, x) == Some(true) ==> g <= f) && (fate(h, cfg, l, q, o, f, x) is None ==> f < g),
+{
+    let b = c.take(m);
+    let n = o->Opened_p.frames.len() as int;
+    assert(b.take(q.len() as int) =~= q);
+    assert(b[q.len() as int] == o);
+    let top = if fate(h, cfg, l, q, o, f, x) == Some(true) { f } else { n };
+    let from = if fate(h, cfg, l, q, o, f, x) is None { f } else { 0 };
+    let w = lemma_first_frame(h, cfg, l, q, o, from, top, x);
+    let g = choose|g: int| #[trigger] lost_by_frame(h, cfg, l, q, o, x, g);
+    // one frame alone declares it
+    if g < w {
+        lemma_fate_stays(h, cfg, l, q, o, g, w - 1, x);
+    } else if w < g {
+        lemma_fate_stays(h, cfg, l, q, o, w, g - 1, x);
+    }
+}
+
+/// Acts that send nothing add no packet.
+proof fn lemma_no_pkts(h: Seq<Ev>, a: Seq<Act>, b: Seq<Act>)
+    requires
+        forall|i: int| 0 <= i < b.len() ==> !((#[trigger] b[i]) is Sent),
+    ensures
+        pkts(h, a + b) == pkts(h, a),
+    decreases b.len(),
+{
+    if b.len() == 0 {
+        assert(a + b =~= a);
+    } else {
+        assert((a + b).drop_last() =~= a + b.drop_last());
+        assert((a + b).last() == b[b.len() - 1]);
+        lemma_no_pkts(h, a, b.drop_last());
+        assert(pkts(h, a + b) =~= pkts(h, a + b.drop_last()));
+    }
+}
+
+/// The step of `r` from `i` to `v` that made the loss `e` of their acts, where its own acts stand, and they are all losses.
+proof fn lemma_lost_from(r: LdRun, addrs: Map<PathId, Addr>, i: int, v: int, e: int) -> (w: int)
+    requires
+        0 <= i <= v <= r.steps.len(),
+        0 <= e < run_acts(r, addrs, i, v).len(),
+        run_acts(r, addrs, i, v)[e] is Lost,
+        forall|u: int| i <= u < v ==> !((#[trigger] r.steps[u]).act is Evicted) && picks_in(r.at(u), r.steps[u].act),
+    ensures
+        i <= w < v,
+        r.steps[w].act matches LdAct::Lost { k, .. } && ({
+            let (s, d) = (run_acts(r, addrs, i, w).len() as int, detects(r.at(w), r.steps[w].act));
+            &&& s <= e < s + d.len()
+            &&& s + d.len() <= run_acts(r, addrs, i, v).len()
+            &&& d[e - s].lost
+            &&& run_acts(r, addrs, i, v)[e] matches Act::Lost { k: k2, pn, .. } && k2 == k && pn == d[e - s].r.pn
+            &&& forall|g: int| s <= g < s + d.len() ==> (#[trigger] run_acts(r, addrs, i, v)[g]) is Lost
+        }),
+    decreases v - i,
+{
+    let xs = run_acts(r, addrs, i, v - 1);
+    let (a, act) = (r.at(v - 1), r.steps[v - 1].act);
+    let ys = step_acts(a, act, r.steps[v - 1].to, addrs);
+    assert(run_acts(r, addrs, i, v) == xs + ys);
+    if e < xs.len() {
+        assert((xs + ys)[e] == xs[e]);
+        let w = lemma_lost_from(r, addrs, i, v - 1, e);
+        let (s, d) = (run_acts(r, addrs, i, w).len() as int, detects(r.at(w), r.steps[w].act));
+        assert forall|g: int| s <= g < s + d.len() implies (#[trigger] run_acts(r, addrs, i, v)[g]) is Lost by {
+            assert((xs + ys)[g] == xs[g]);
+        }
+        w
+    } else {
+        let y = e - xs.len();
+        assert((xs + ys)[e] == ys[y]);
+        assert(!(act is Evicted) && picks_in(a, act));
+        match act {
+            LdAct::Lost { k, n, mad, .. } => {
+                assert(ys == lost_acts(k, a.fl[sp(k)], n, a.v.rtt, mad));
+                let d = detects(a, act);
+                assert(d.len() == ys.len());
+                assert(d[y].r == a.fl[sp(k)][y]);
+                assert forall|g: int| xs.len() <= g < xs.len() + d.len() implies (#[trigger] run_acts(r, addrs, i, v)[g]) is Lost by {
+                    assert((xs + ys)[g] == ys[g - xs.len()]);
+                }
+            },
+            LdAct::Pump { mad, .. } => {
+                crate::decided::lemma_step_is(a, act, r.steps[v - 1].to, addrs);
+                assert(false) by {
+                    lemma_pump_no_loss(a.v, r.steps[v - 1].to.v, mad, addrs, y);
+                }
+            },
+            LdAct::Acked { .. } => {},
+            LdAct::Pto { .. } => {},
+            _ => {},
+        }
+        v - 1
+    }
+}
+
+/// The controller's steps lose nothing.
+proof fn lemma_pump_no_loss(v: SpecRecovery, w: SpecRecovery, mad: u64, addrs: Map<PathId, Addr>, y: int)
+    requires
+        0 <= y < pump_acts(v, w, mad, addrs).len(),
+    ensures
+        !(pump_acts(v, w, mad, addrs)[y] is Lost),
+{
+    if controller_takes(v) is Some {
+        let b = v.backlog[0];
+        lemma_persist_no_loss(w, b, addrs, b.records.len() as int);
+    }
+}
+
+proof fn lemma_persist_no_loss(v: SpecRecovery, b: SpecRecBatch, addrs: Map<PathId, Addr>, n: int)
+    ensures
+        forall|x: int| 0 <= x < persist_acts(v, b, addrs, n).len() ==> !((#[trigger] persist_acts(v, b, addrs, n)[x]) is Lost),
+    decreases n,
+{
+    if n > 0 {
+        lemma_persist_no_loss(v, b, addrs, n - 1);
+        let (xs, ys) = (persist_acts(v, b, addrs, n - 1), persist_acts(v, b, addrs, n));
+        assert forall|x: int| 0 <= x < ys.len() implies !((#[trigger] ys[x]) is Lost) by {
+            if x < xs.len() {
+                assert(ys[x] == xs[x]);
+            }
+        }
+    }
+}
+
+/// The acts of one packet's steps, whose loss passes are parted by frame, keep the list looked.
+#[verifier::spinoff_prover]
+pub proof fn lemma_looked_frames(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, y: Act, r: LdRun, addrs: Map<PathId, Addr>, i: int, v: int)
+    requires
+        looked(h, cfg, l, a),
+        y is Opened,
+        0 <= i <= v <= r.steps.len(),
+        crate::home_ack::apart_all(pkts(h, a)),
+        doomed(h, cfg, l, a, y, y->Opened_p.frames.len() as int, r, i, v),
+        parted(h, cfg, l, a, y, y->Opened_p.frames.len() as int, r, i, v),
+        forall|u: int| i <= u < v ==> !((#[trigger] r.steps[u]).act is Evicted) && picks_in(r.at(u), r.steps[u].act),
+    ensures
+        looked(h, cfg, l, a.push(y) + run_acts(r, addrs, i, v)),
+{
+    reveal(looked);
+    let ys = run_acts(r, addrs, i, v);
+    let c = a.push(y) + ys;
+    let t = a.len() as int;
+    let n = y->Opened_p.frames.len() as int;
+    let xs = pkts(h, a);
+    crate::woven::lemma_steps_rec(r, addrs, i, v);
+    assert(c =~= a + (seq![y] + ys));
+    assert forall|e: int| 0 <= e < (seq![y] + ys).len() implies !((#[trigger] (seq![y] + ys)[e]) is Sent) by {
+        if e > 0 {
+            assert((seq![y] + ys)[e] == ys[e - 1]);
+            assert(is_rec(ys[e - 1]));
+        }
+    }
+    lemma_no_pkts(h, a, seq![y] + ys);
+    assert(c[t] == y);
+    assert(c.take(t) =~= a);
+    assert forall|m: int, m2: int, j: int, j2: int| #![trigger one_look(h, cfg, l, c, m, m2, pkts(h, c)[j], pkts(h, c)[j2])] 0 <= j < pkts(h, c).len() && 0 <= j2 < pkts(h, c).len()
+        && one_look(h, cfg, l, c, m, m2, pkts(h, c)[j], pkts(h, c)[j2]) && loses(c, m, pkts(h, c)[j]) && loses(c, m2, pkts(h, c)[j2]) && pkts(h, c)[j].k == pkts(h, c)[j2].k
+        implies losses_between(c, m, m2) by {
+        let (x, x2) = (xs[j], xs[j2]);
+        assert(c[m] is Lost && c[m2] is Lost);
+        assert(m != t && m2 != t);
+        if m < t && m2 < t {
+            assert(c.take(m) =~= a.take(m));
+            assert(c.take(m2) =~= a.take(m2));
+            assert(c[m] == a[m] && c[m2] == a[m2]);
+            assert(still_between(a, m, m2)) by {
+                assert forall|e: int| m <= e <= m2 || m2 <= e <= m implies !((#[trigger] a[e]) is Tick || a[e] is Opened || a[e] is Sent) by {
+                    assert(c[e] == a[e]);
+                }
+            }
+            assert(one_look(h, cfg, l, a, m, m2, x, x2));
+            assert(loses(a, m, x) && loses(a, m2, x2));
+            assert(losses_between(a, m, m2));
+            assert forall|e: int| m <= e <= m2 || m2 <= e <= m implies (#[trigger] c[e]) is Lost by {
+                assert(c[e] == a[e]);
+            }
+        } else if m < t || m2 < t {
+            // the packet opened lies between them
+            assert(c[t] is Opened);
+        } else {
+            let (e, e2) = (m - t - 1, m2 - t - 1);
+            assert(c[m] == ys[e] && c[m2] == ys[e2]);
+            let w = lemma_lost_from(r, addrs, i, v, e);
+            let w2 = lemma_lost_from(r, addrs, i, v, e2);
+            let (s, d) = (run_acts(r, addrs, i, w).len() as int, detects(r.at(w), r.steps[w].act));
+            let (s2, d2) = (run_acts(r, addrs, i, w2).len() as int, detects(r.at(w2), r.steps[w2].act));
+            if w == w2 {
+                assert forall|g: int| m <= g <= m2 || m2 <= g <= m implies (#[trigger] c[g]) is Lost by {
+                    assert(c[g] == ys[g - t - 1]);
+                    assert(s <= g - t - 1 < s + d.len());
+                }
+            } else {
+                // two passes: of different frames, so of two losers
+                assert(latest_opened(c.take(m)) == Some(t)) by {
+                    lemma_latest(c, t, m);
+                }
+                assert(latest_opened(c.take(m2)) == Some(t)) by {
+                    lemma_latest(c, t, m2);
+                }
+                if w < w2 {
+                    lemma_two_passes(h, cfg, l, a, y, r, i, v, c, m, w, e - s, x, m2, w2, e2 - s2, x2);
+                } else {
+                    lemma_two_passes(h, cfg, l, a, y, r, i, v, c, m2, w2, e2 - s2, x2, m, w, e - s, x);
+                }
+                assert(false);
+            }
+        }
+    }
+}
+
+/// After an `Opened` that only recovery's acts follow, it is the last.
+proof fn lemma_latest(c: Seq<Act>, t: int, z: int)
+    requires
+        0 <= t < z <= c.len(),
+        c[t] is Opened,
+        forall|e: int| t < e < c.len() ==> is_rec(#[trigger] c[e]),
+    ensures
+        latest_opened(c.take(z)) == Some(t),
+    decreases z,
+{
+    let b = c.take(z);
+    assert(b.drop_last() =~= c.take(z - 1));
+    if z - 1 > t {
+        assert(b.last() == c[z - 1]);
+        assert(is_rec(c[z - 1]));
+        lemma_latest(c, t, z - 1);
+    }
+}
+
+/// What a pass of frames `..f` took, `x`, is fated `true` there.
+proof fn lemma_fates_at(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, y: Act, f: int, s: LdState, act: LdAct, d: int, x: Pkt)
+    requires
+        doom_at(h, cfg, l, a, y, f, s, act),
+        0 <= d < detects(s, act).len(),
+        detects(s, act)[d].lost,
+        detects(s, act)[d].r.pn == x.pn,
+        x.k == y->Opened_p.kind,
+        x.counts,
+        pkts(h, a).contains(x),
+    ensures
+        fate(h, cfg, l, a, y, f, x) == Some(true),
+{
+    let j = choose|j: int| 0 <= j < pkts(h, a).len() && pkts(h, a)[j] == x;
+    assert(doom(h, cfg, l, a, y, f, detects(s, act)[d]));
+}
+
+/// A loss by an earlier step and one by a later are of two losers.
+proof fn lemma_two_passes(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, y: Act, r: LdRun, i: int, v: int, c: Seq<Act>, m: int, w: int, d: int, x: Pkt, m2: int, w2: int, d2: int, x2: Pkt)
+    requires
+        y is Opened,
+        crate::home_ack::apart_all(pkts(h, a)),
+        doomed(h, cfg, l, a, y, y->Opened_p.frames.len() as int, r, i, v),
+        parted(h, cfg, l, a, y, y->Opened_p.frames.len() as int, r, i, v),
+        i <= w < w2 < v,
+        r.steps[w].act matches LdAct::Lost { k, .. } && k == x.k,
+        r.steps[w2].act matches LdAct::Lost { k, .. } && k == x2.k,
+        0 <= d < detects(r.at(w), r.steps[w].act).len(),
+        0 <= d2 < detects(r.at(w2), r.steps[w2].act).len(),
+        detects(r.at(w), r.steps[w].act)[d].lost,
+        detects(r.at(w2), r.steps[w2].act)[d2].lost,
+        detects(r.at(w), r.steps[w].act)[d].r.pn == x.pn,
+        detects(r.at(w2), r.steps[w2].act)[d2].r.pn == x2.pn,
+        pkts(h, a).contains(x),
+        pkts(h, a).contains(x2),
+        c.take(a.len() as int) == a,
+        a.len() < c.len(),
+        c[a.len() as int] == y,
+        a.len() < m <= c.len(),
+        a.len() < m2 <= c.len(),
+        latest_opened(c.take(m)) == Some(a.len() as int),
+        latest_opened(c.take(m2)) == Some(a.len() as int),
+    ensures
+        loser(h, cfg, l, c, m, x) != loser(h, cfg, l, c, m2, x2),
+{
+    let n = y->Opened_p.frames.len() as int;
+    lemma_frames_one(h, cfg, l, a, y, r, i, v, w, d, x);
+    lemma_frames_one(h, cfg, l, a, y, r, i, v, w2, d2, x2);
+    reveal(parted);
+    assert(r.steps[w].act is Lost && r.steps[w2].act is Lost);
+    let f = choose|f: int| 0 <= f <= n && #[trigger] doom_at(h, cfg, l, a, y, f, r.at(w), r.steps[w].act) && unfated(h, cfg, l, a, y, f, r.at(w2), r.steps[w2].act);
+    lemma_fates_at(h, cfg, l, a, y, f, r.at(w), r.steps[w].act, d, x);
+    assert(fate(h, cfg, l, a, y, f, x2) is None) by {
+        let xs = pkts(h, a);
+        let j = choose|j: int| 0 <= j < xs.len() && xs[j] == x2;
+        assert(fate(h, cfg, l, a, y, f, xs[j]) is None);
+    }
+    lemma_loser_side(h, cfg, l, c, m, a, y, f, x);
+    lemma_loser_side(h, cfg, l, c, m2, a, y, f, x2);
+}
+
+proof fn lemma_frames_one(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, y: Act, r: LdRun, i: int, v: int, w: int, d: int, x: Pkt)
+    requires
+        y is Opened,
+        crate::home_ack::apart_all(pkts(h, a)),
+        doomed(h, cfg, l, a, y, y->Opened_p.frames.len() as int, r, i, v),
+        parted(h, cfg, l, a, y, y->Opened_p.frames.len() as int, r, i, v),
+        i <= w < v,
+        r.steps[w].act matches LdAct::Lost { k, .. } && k == x.k,
+        0 <= d < detects(r.at(w), r.steps[w].act).len(),
+        detects(r.at(w), r.steps[w].act)[d].lost,
+        detects(r.at(w), r.steps[w].act)[d].r.pn == x.pn,
+        pkts(h, a).contains(x),
+    ensures
+        x.counts && x.k == y->Opened_p.kind && fate(h, cfg, l, a, y, 0, x) is None && fate(h, cfg, l, a, y, y->Opened_p.frames.len() as int, x) == Some(true),
+{
+    reveal(doomed);
+    reveal(parted);
+    let n = y->Opened_p.frames.len() as int;
+    let (s, act, xs) = (r.at(w), r.steps[w].act, pkts(h, a));
+    let ds = detects(s, act);
+    let jx = choose|j: int| 0 <= j < xs.len() && xs[j] == x;
+    assert(r.steps[w].act is Lost);
+    assert(named(h, a, y, s, act) && unfated(h, cfg, l, a, y, 0, s, act));
+    assert(doom_at(h, cfg, l, a, y, n, s, act));
+    assert(doom(h, cfg, l, a, y, n, ds[d]));
+    // its space is the packet's
+    let k = act->Lost_k;
+    assert(ds[d].space == sp(k) as nat);
+    assert(x.k == y->Opened_p.kind);
+    assert(ds[d].lost);
+    let j = choose|j: int| 0 <= j < xs.len() && (#[trigger] xs[j]).k == y->Opened_p.kind && xs[j].pn == ds[d].r.pn && xs[j].counts;
+    assert(j == jx);
+    assert(fate(h, cfg, l, a, y, 0, xs[j]) is None);
+    lemma_fates_at(h, cfg, l, a, y, n, s, act, d, x);
 }
 
 } // verus!

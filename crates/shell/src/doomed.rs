@@ -85,7 +85,7 @@ pub open spec fn named(h: Seq<Ev>, q: Seq<Act>, o: Act, s: LdState, act: LdAct) 
 /// and what the later takes is not.
 #[verifier::opaque]
 pub open spec fn parted(h: Seq<Ev>, cfg: SpecConfig, l: Life, q: Seq<Act>, o: Act, n: int, r: LdRun, i: int, j: int) -> bool {
-    &&& forall|w: int| i <= w < j && (#[trigger] r.steps[w]).act is Lost ==> named(h, q, o, r.at(w), r.steps[w].act)
+    &&& forall|w: int| i <= w < j && (#[trigger] r.steps[w]).act is Lost ==> named(h, q, o, r.at(w), r.steps[w].act) && unfated(h, cfg, l, q, o, 0, r.at(w), r.steps[w].act)
     &&& forall|u: int, w: int| i <= u < w < j && (#[trigger] r.steps[u]).act is Lost && (#[trigger] r.steps[w]).act is Lost ==> exists|f: int| 0 <= f <= n
         && #[trigger] doom_at(h, cfg, l, q, o, f, r.at(u), r.steps[u].act) && unfated(h, cfg, l, q, o, f, r.at(w), r.steps[w].act)
 }
@@ -330,6 +330,23 @@ pub proof fn lemma_doomed_on(h: Seq<Ev>, cfg: SpecConfig, l: Life, q: Seq<Act>, 
     }
 }
 
+/// What the frames leave undecided, nothing before had decided.
+proof fn lemma_unfated_first(h: Seq<Ev>, cfg: SpecConfig, l: Life, q: Seq<Act>, o: Act, n: int, s: LdState, act: LdAct)
+    requires
+        unfated(h, cfg, l, q, o, n, s, act),
+        0 <= n <= o->Opened_p.frames.len(),
+    ensures
+        unfated(h, cfg, l, q, o, 0, s, act),
+{
+    let (d, xs) = (detects(s, act), pkts(h, q));
+    assert forall|v: int, j: int| 0 <= v < d.len() && 0 <= j < xs.len() && (#[trigger] xs[j]).k == o->Opened_p.kind && xs[j].pn == (#[trigger] d[v]).r.pn && xs[j].counts
+        && d[v].lost implies fate(h, cfg, l, q, o, 0, xs[j]) is None by {
+        if fate(h, cfg, l, q, o, 0, xs[j]) is Some {
+            crate::home_look::lemma_fate_stays(h, cfg, l, q, o, 0, n, xs[j]);
+        }
+    }
+}
+
 /// Steps `i` to those of `m` after `n` frames, and on to `m2` with the steps of one more, which made at most one loss pass.
 pub proof fn lemma_parted_on(h: Seq<Ev>, cfg: SpecConfig, l: Life, q: Seq<Act>, o: Act, n: int, i: int, m: LdRun, m2: LdRun)
     requires
@@ -359,9 +376,13 @@ pub proof fn lemma_parted_on(h: Seq<Ev>, cfg: SpecConfig, l: Life, q: Seq<Act>, 
             assert(m2.steps[w - 1] == m.steps[w - 1]);
         }
     }
-    assert forall|w: int| i <= w < m2.steps.len() && (#[trigger] m2.steps[w]).act is Lost implies named(h, q, o, m2.at(w), m2.steps[w].act) by {
+    assert forall|w: int| i <= w < m2.steps.len() && (#[trigger] m2.steps[w]).act is Lost implies named(h, q, o, m2.at(w), m2.steps[w].act)
+        && unfated(h, cfg, l, q, o, 0, m2.at(w), m2.steps[w].act) by {
         if w < c {
             assert(m2.steps[w] == m.steps[w]);
+        } else {
+            assert(unfated(h, cfg, l, q, o, n, m2.at(w), m2.steps[w].act));
+            lemma_unfated_first(h, cfg, l, q, o, n, m2.at(w), m2.steps[w].act);
         }
     }
     assert forall|u: int, w: int| i <= u < w < m2.steps.len() && (#[trigger] m2.steps[u]).act is Lost && (#[trigger] m2.steps[w]).act is Lost implies exists|f: int| 0 <= f <= n + 1
