@@ -1512,6 +1512,7 @@ mod crates/shell/src/lib.rs pub paths_fits_run ;
 mod crates/shell/src/lib.rs pub paths_run ;
 mod crates/shell/src/lib.rs pub paths_cc ;
 mod crates/shell/src/lib.rs pub paths_q ;
+mod crates/shell/src/lib.rs pub paths_q_weave ;
 mod crates/shell/src/lib.rs pub paths_met ;
 mod crates/shell/src/lib.rs pub paths_met_run ;
 mod crates/shell/src/lib.rs pub paths_kept ;
