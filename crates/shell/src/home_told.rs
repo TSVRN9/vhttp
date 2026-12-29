@@ -312,6 +312,21 @@ pub open spec fn told_by_acks(a: Seq<Act>, r: LdRun) -> bool {
     forall|v: int, k: PacketKind, pn: u64| #[trigger] names_at(r, v, k, pn) ==> heard_ack(a, k, pn)
 }
 
+pub proof fn lemma_told_grown(a: Seq<Act>, b: Seq<Act>, r: LdRun)
+    requires
+        told_by_acks(a, r),
+        a.is_prefix_of(b),
+    ensures
+        told_by_acks(b, r),
+{
+    reveal(told_by_acks);
+    assert forall|v: int, k: PacketKind, pn: u64| #[trigger] names_at(r, v, k, pn) implies heard_ack(b, k, pn) by {
+        assert(heard_ack(a, k, pn));
+        let n = choose|n: int| 0 <= n < a.len() && (#[trigger] a[n] matches Act::Opened { p, .. } && ack_pkt(p, k, pn));
+        assert(b[n] == a[n]);
+    }
+}
+
 /// A packet of the log of the acts is one they opened.
 proof fn lemma_raw_opened(h: Seq<Ev>, a: Seq<Act>, m: int) -> (n: int)
     requires
@@ -534,6 +549,37 @@ pub proof fn lemma_told_upto(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, 
         lemma_log_acts(s.hist, l.acts, q.log, z, pn);
         lemma_heard_strip(f, l.acts, z, pn);
     }
+}
+
+/// What a life's acts name, they name still a unit on.
+pub proof fn lemma_told_carried(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, i: int, j: int, r: LdRun)
+    requires
+        server_ok_run(h, cfg, run, units),
+        0 <= i < units.len(),
+        0 <= j < led_of(run, units, i).0.ls.len(),
+        told_by_acks(whole_of(run, units, i)[j], r),
+    ensures
+        told_by_acks(whole_of(run, units, i + 1)[j], r),
+{
+    hide(server_ok_run);
+    lemma_wholes_upto(h, cfg, run, units, i, i);
+    lemma_wholes_upto(h, cfg, run, units, i, i + 1);
+    let (fs, gs) = (whole_of(run, units, i), whole_of(run, units, i + 1));
+    assert(j < fs.len()) by {
+        reveal(wholes);
+    }
+    assert(fs[j].is_prefix_of(gs[j]));
+    lemma_told_grown(fs[j], gs[j], r);
+}
+
+/// A history without a step read nothing.
+pub proof fn lemma_told_none(a: Seq<Act>, r: LdRun)
+    requires
+        r.steps.len() == 0,
+    ensures
+        told_by_acks(a, r),
+{
+    reveal(told_by_acks);
 }
 
 // =====================================================================================================================

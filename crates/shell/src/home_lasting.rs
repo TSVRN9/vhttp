@@ -2346,7 +2346,7 @@ pub open spec fn steps_no_ack(r: LdRun, i: int, j: int) -> bool {
     forall|v: int| i <= v < j ==> !((#[trigger] r.steps[v]).act is Acked)
 }
 
-proof fn lemma_calm_no_ack(e: LdRun, r: LdRun)
+pub(crate) proof fn lemma_calm_no_ack(e: LdRun, r: LdRun)
     requires
         calm(e, r),
     ensures

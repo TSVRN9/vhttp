@@ -31,11 +31,7 @@ Left before `persists_counted` can leave `act_ok::window_left`:
    (see "Discards and names").
 2. The second arm of `lost_together` (`home_look`: one look for losses, the controller's acts between) and eviction; only the first is
    proved.
-3. A life ended by a transmit. Since batch 11 that unit's recovery steps are woven acts (`woven::end_ld`), and `judged_all` is proved
-   only of the open slot that leads a life: `home_judged_life::lemma_judged_upto` lost its clause on a life no open slot leads (nothing
-   read it) rather than gain this case. It needs `lemma_unit_core` at the last open state (`ending_home::slot_at`), as `lemma_ending_home`
-   does for `home_slot`.
-4. `lemma_counted_upto` is at views. `window_left` asks at each datagram sent, a prefix within a unit's woven acts: `judged_at` is carried
+3. `lemma_counted_upto` is at views. `window_left` asks at each datagram sent, a prefix within a unit's woven acts: `judged_at` is carried
    there (`home_judged_life::lemma_judged_range`) but no lemma gives it at the `Sent` act, with `lemma_no_wait`. A
    probe may go while a batch waits, which `window_left` allows.
 

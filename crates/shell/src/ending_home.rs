@@ -350,7 +350,7 @@ proof fn lemma_ending_sent(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<
 }
 
 /// The chain of the unit's states, from a connection with a history.
-proof fn lemma_ending_chain(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, i: int, c: ConnId)
+pub(crate) proof fn lemma_ending_chain(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, i: int, c: ConnId)
     requires
         server_ok_run(h, cfg, run, units),
         0 <= i < units.len(),
@@ -1050,7 +1050,7 @@ pub proof fn lemma_ending_stays(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run:
 
 /// What `home_lasting::lemma_lasting_woven` asks of the steps up to the last open datagram.
 #[verifier::spinoff_prover]
-proof fn lemma_ending_from(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<SpecServer>, units: Seq<Unit>, i: int, c: ConnId, x: Addr, y: Rec)
+pub(crate) proof fn lemma_ending_from(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<SpecServer>, units: Seq<Unit>, i: int, c: ConnId, x: Addr, y: Rec)
     requires
         server_ok_run(h, cfg, run, units),
         0 <= i < units.len(),
@@ -1138,6 +1138,7 @@ pub proof fn lemma_ending_quiet(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run:
             let zs = w2.ls[j].acts.skip(m).take(y.n - m);
             let n = slot_at(s, chain_of(run[i], c, units[i]->Transmit_now, run[i + 1]).0, y.n - m);
             &&& quiet_on(s, n) && n.q.h3s.conn.ld == y.r && homed(y.r, 0)
+            &&& n.q.h3s.conn.v_phase_spec() is Open
             &&& sync(h, cfg, l, b, s.q.h3s.conn.ld.now_state(), 0, x)
             &&& forall|v: int| 0 <= v < zs.len() ==> even_act(#[trigger] zs[v])
         }),
