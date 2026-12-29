@@ -719,21 +719,6 @@ proof fn lemma_silent_fine(h: Seq<Ev>, cfg: SpecConfig, l: Life, m: Life, a: Seq
     if told_retire(a) {
         lemma_retire_blind(a, b);
     }
-    if token_ended(h, a, at) {
-        assert(token_ended(h, b, at)) by {
-            let (n, i) = choose|n: int, i: int| #![trigger h[n], frames_in(h, a)[i]]
-                0 <= n < at && n < h.len() && h[n] is Recv && none_after(a, n) && 0 <= i < frames_in(h, a).len() && (frames_in(h, a)[i].f matches SpecFrame::NewConnectionId {
-                    reset_token,
-                    ..
-                } && ev_data(h[n]).len() >= 16 && ev_data(h[n]).subrange(ev_data(h[n]).len() - 16, ev_data(h[n]).len() as int) == reset_token);
-            assert(strip(a) == strip(b));
-            lemma_strip_reset(a);
-            lemma_strip_reset(b);
-            lemma_strip_after(a, n);
-            lemma_strip_after(b, n);
-            assert(frames_in(h, b)[i] == frames_in(h, a)[i]);
-        }
-    }
     reveal(tick_fine);
 }
 
