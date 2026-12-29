@@ -141,6 +141,82 @@ pub proof fn lemma_looked_block(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act
     }
 }
 
+/// Packet `x`, by the acts `a`, is due to be declared lost now (`due_lost` at their end).
+pub open spec fn due_now(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, x: Pkt) -> bool {
+    due_lost(h, cfg, l, a, a.len() as int, x)
+}
+
+/// Since the last clock read, packet or datagram sent, a look for losses declared a due packet of space `k` lost.
+pub open spec fn spent(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, k: PacketKind) -> bool {
+    exists|m: int, x: Pkt| #![trigger loses(a, m, x)] loses(a, m, x) && x.k == k && pkts(h, a).contains(x) && still_between(a, m, a.len() - 1)
+        && loser(h, cfg, l, a, m, x) is None && due_lost(h, cfg, l, a, m, x)
+}
+
+/// A space that was looked at in this way has no packet left that is due: what a loss pass leaves (RFC 9002 §6.1, A.10).
+pub open spec fn swept(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>) -> bool {
+    forall|i: int| #![trigger pkts(h, a)[i]] 0 <= i < pkts(h, a).len() && spent(h, cfg, l, a, pkts(h, a)[i].k) && due_now(h, cfg, l, a, pkts(h, a)[i])
+        ==> is_lost(a, pkts(h, a)[i].k, pkts(h, a)[i].pn)
+}
+
+/// A looked and swept list stays looked with the losses of another look, each of a packet that was not lost and that no frame declared so.
+pub proof fn lemma_looked_look(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, b: Seq<Act>)
+    requires
+        looked(h, cfg, l, a),
+        swept(h, cfg, l, a),
+        forall|e: int| 0 <= e < b.len() ==> (#[trigger] b[e]) is Lost,
+        // no loss before names a packet that `b` sends
+        forall|m: int, j: int| 0 <= j < pkts(h, a + b).len() && #[trigger] loses(a, m, pkts(h, a + b)[j]) ==> j < pkts(h, a).len(),
+        // and what `b` declares lost by no frame was outstanding, and due only if it was before them
+        forall|n: int, j: int| a.len() <= n < a.len() + b.len() && 0 <= j < pkts(h, a + b).len() && #[trigger] loses(a + b, n, pkts(h, a + b)[j]) ==> {
+            let y = pkts(h, a + b)[j];
+            &&& loser(h, cfg, l, a + b, n, y) is None
+            &&& !is_lost(a, y.k, y.pn)
+            &&& due_lost(h, cfg, l, a + b, n, y) ==> due_now(h, cfg, l, a, y)
+            &&& pkts(h, a).contains(y)
+        },
+    ensures
+        looked(h, cfg, l, a + b),
+{
+    let c = a + b;
+    assert forall|m: int, n: int, i: int, j: int| #![trigger one_look(h, cfg, l, c, m, n, pkts(h, c)[i], pkts(h, c)[j])]
+        0 <= i < pkts(h, c).len() && 0 <= j < pkts(h, c).len() && loses(c, m, pkts(h, c)[i]) && loses(c, n, pkts(h, c)[j])
+            && pkts(h, c)[i].k == pkts(h, c)[j].k && (m < a.len()) != (n < a.len()) implies !one_look(h, cfg, l, c, m, n, pkts(h, c)[i], pkts(h, c)[j]) by {
+        if one_look(h, cfg, l, c, m, n, pkts(h, c)[i], pkts(h, c)[j]) {
+            // the earlier one is `a`'s
+            let (p, q, u, v) = if m < a.len() {
+                (m, n, i, j)
+            } else {
+                (n, m, j, i)
+            };
+            let (x, y) = (pkts(h, c)[u], pkts(h, c)[v]);
+            crate::judged_run::lemma_pkts_cat(h, a, b);
+            assert(c[p] == a[p]);
+            assert(loses(a, p, x));
+            assert(pkts(h, a)[u] == x);
+            assert(still_between(c, p, q));
+            assert(loser(h, cfg, l, c, q, y) is None);
+            assert(loser(h, cfg, l, c, p, x) is None);
+            assert(due_lost(h, cfg, l, c, p, x) && due_lost(h, cfg, l, c, q, y));
+            assert(c.take(p) =~= a.take(p));
+            assert(loser(h, cfg, l, a, p, x) is None);
+            assert(due_lost(h, cfg, l, a, p, x));
+            assert(still_between(a, p, a.len() - 1)) by {
+                assert forall|e: int| p <= e <= a.len() - 1 || a.len() - 1 <= e <= p implies !((#[trigger] a[e]) is Tick || a[e] is Opened || a[e] is Sent) by {
+                    assert(c[e] == a[e]);
+                    assert(p <= e <= q);
+                }
+            }
+            assert(pkts(h, a).contains(x));
+            assert(spent(h, cfg, l, a, y.k));
+            let w = choose|w: int| 0 <= w < pkts(h, a).len() && pkts(h, a)[w] == y;
+            assert(due_now(h, cfg, l, a, y));
+            assert(is_lost(a, pkts(h, a)[w].k, pkts(h, a)[w].pn));
+            assert(false);
+        }
+    }
+    lemma_looked_block(h, cfg, l, a, b);
+}
+
 /// On such acts, two packets of one space lost together are lost with only losses between.
 pub proof fn lemma_together_run(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, i: int, j: int)
     requires
