@@ -111,9 +111,10 @@ proof fn lemma_first_calm(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<S
         !discarded(h, cfg, ls[led_of(run, units, k).0.who[c]], whole_of(run, units, k)[led_of(run, units, k).0.who[c]], PacketKind::Initial),
     ensures
         ({
-            let (a, s) = (whole_of(run, units, k)[led_of(run, units, k).0.who[c]], run[k].slots[c].q.h3s.conn.ld.now_state());
+            let (l, a) = (ls[led_of(run, units, k).0.who[c]], whole_of(run, units, k)[led_of(run, units, k).0.who[c]]);
+            let s = run[k].slots[c].q.h3s.conn.ld.now_state();
             &&& s.v.loss_time[1] is None
-            &&& top_named(frames_in(h, a), PacketKind::Initial) is None ==> s.v.loss_time[0] is None
+            &&& unpassed(h, cfg, l, a, PacketKind::Initial) ==> s.v.loss_time[0] is None
         }),
 {
     hide(server_ok_run);
@@ -136,8 +137,8 @@ proof fn lemma_first_calm(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<S
         assert(false);
     }
     lemma_unnamed(h, cfg, l, s.slots[c], a, s.last_now, x, PacketKind::Handshake);
-    if top_named(frames_in(h, a), PacketKind::Initial) is None {
-        lemma_unnamed(h, cfg, l, s.slots[c], a, s.last_now, x, PacketKind::Initial);
+    if unpassed(h, cfg, l, a, PacketKind::Initial) {
+        lemma_unpassed(h, cfg, l, s.slots[c], a, s.last_now, x, PacketKind::Initial);
     }
 }
 
@@ -145,7 +146,7 @@ proof fn lemma_first_calm(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<S
 #[verifier::opaque]
 spec fn first_of(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, t: int, k: PacketKind) -> bool {
     &&& pto_at(h, cfg, l, a, k) == Some(t) && early(h, cfg, l, a, Duty::Probe(k, 0))
-    &&& top_named(frames_in(h, a), PacketKind::Initial) is None || aged_by(h, cfg, l, a, PacketKind::Initial, t)
+    &&& unpassed(h, cfg, l, a, PacketKind::Initial) || aged_by(h, cfg, l, a, PacketKind::Initial, t)
 }
 
 proof fn lemma_first_pick(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, t: int) -> (k: PacketKind)
@@ -247,7 +248,7 @@ proof fn lemma_first_timer(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, s:
             &&& v.v_phase_spec() is Open && v.paths.paths.active_spec() == 0
             &&& !given_up(r, PacketKind::Initial) && !given_up(r, PacketKind::Handshake) && !(s.slots[c].q.tls.hs.phase is Complete)
             &&& r.v.probes_owed[sp(k)] == 0 && !v.v_pto_blocked_spec(k)
-            &&& r.v.loss_time[1] is None && (top_named(frames_in(h, a), PacketKind::Initial) is None ==> r.v.loss_time[0] is None)
+            &&& r.v.loss_time[1] is None && (unpassed(h, cfg, l, a, PacketKind::Initial) ==> r.v.loss_time[0] is None)
             &&& v.v_peer_mad_spec() == their_mad(tls(h, cfg, l, a).1)
         }),
     ensures
