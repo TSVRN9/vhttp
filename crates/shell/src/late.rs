@@ -387,6 +387,7 @@ pub proof fn lemma_timely(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, r: 
         timely(h, cfg, l, a, r, i, j),
 {
     reveal(timely);
+    reveal(delays_as);
     let ss = sents(r.steps);
     assert forall|v: int| i <= v < j implies in_time(h, cfg, l, a, r.at(v), (#[trigger] r.steps[v]).act) by {
         let act = r.steps[v].act;
