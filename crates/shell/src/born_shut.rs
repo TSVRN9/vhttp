@@ -373,6 +373,21 @@ proof fn lemma_first_at(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units
     lemma_stayed_at(h, cfg, run, units, ls, m, units.len() as int, j, x);
 }
 
+/// The transport parameters of a life of the run are ones the server knows.
+#[verifier::spinoff_prover]
+proof fn lemma_was_known(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ts: Seq<Life>, j: int)
+    requires
+        run_told(h, cfg, run, units, ts),
+        0 <= j < ts.len(),
+    ensures
+        tp_known(h, cfg, ts[j].tp),
+{
+    assert(lives_told(h, cfg, ts)) by {
+        reveal(run_told);
+    }
+    crate::reasons::lemma_began(h, cfg, ts, j);
+}
+
 /// The unit that ended such a connection made its slot: none that was open had such a first act.
 #[verifier::spinoff_prover]
 proof fn lemma_was_born(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ts: Seq<Life>, ls: Seq<Life>, m: int, i: int, c: ConnId, j: int, x: Addr)
@@ -408,12 +423,7 @@ proof fn lemma_was_born(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units
             reveal(world_ok);
         }
         lemma_first_at(h, cfg, run, units, ls, m, c, j, x);
-        assert(tp_known(h, cfg, w.ls[j].tp)) by {
-            assert(lives_told(h, cfg, ts)) by {
-                reveal(run_told);
-            }
-            crate::reasons::lemma_began(h, cfg, ts, j);
-        }
+        lemma_was_known(h, cfg, run, units, ts, j);
         lemma_open_not_closed(h, cfg, run, units, m, c, j);
         assert(false);
     }
