@@ -147,3 +147,7 @@ Checked at e2b65f5e7 (closing packet not first of its datagram, no ACK up to it)
 Checked at 8efc511af (TLS bytes before the closing packet): whole `quictls`, `shell/{gone_lead,gone_first,gone_closed,gone_still,gone_held,
 gone_stop,gone_idle,gone_took,home_run,gone_tls,compose,roads,second_out,heard_step,critic::keys,born_shut,act_ok}`, `cargo test
 --workspace`, the cheap gates; seeds 1-4 of the changed modules by its agent. Not run: the whole `shell`, ct-check.
+
+Checked at 3913addc9 (`mm-held-close-late`'s last case): `quic/{conn::close,conn::api_impl,streams::send,lifecycle}`, whole `quictls`,
+`shell/{heard_again,idled,critic::settled,settled,sent_shut,slept,home_log,gone,gone_tied,gone_pn,born_shut}`, `cargo test --workspace`, the
+cheap gates. Not run: whole `quic` here (killed for memory; its agent ran it at 53a9cd5f4), the whole `shell`, ct-check.
