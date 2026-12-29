@@ -138,7 +138,7 @@ pub open spec fn dg_case(run: Seq<SpecServer>, units: Seq<Unit>, i: int, c: Conn
 }
 
 /// What the life's acts `a` at a view say that no act of recovery changes.
-proof fn lemma_acts_say(h: Seq<Ev>, cfg: SpecConfig, l: Life, s: SpecServer, w: World, fs: Seq<Seq<Act>>, c: ConnId)
+pub proof fn lemma_acts_say(h: Seq<Ev>, cfg: SpecConfig, l: Life, s: SpecServer, w: World, fs: Seq<Seq<Act>>, c: ConnId)
     requires
         seen_at(h, cfg, s, w, fs),
         world_ok(s, w),

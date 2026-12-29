@@ -129,7 +129,7 @@ pub open spec fn lasting_views(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: 
 
 /// A slot open after a unit that had its life before was open before it.
 #[verifier::spinoff_prover]
-proof fn lemma_was_open(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, i: int, c: ConnId)
+pub proof fn lemma_was_open(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, i: int, c: ConnId)
     requires
         server_ok_run(h, cfg, run, units),
         0 <= i < units.len(),
@@ -173,7 +173,7 @@ proof fn lemma_rtt_upto(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<Spe
     }
 }
 
-proof fn lemma_tps_upto(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<SpecServer>, units: Seq<Unit>, k: int)
+pub proof fn lemma_tps_upto(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<SpecServer>, units: Seq<Unit>, k: int)
     requires
         server_ok_run(h, cfg, run, units),
         tps_as(led_of(run, units, units.len() as int).0, ls),
@@ -329,13 +329,13 @@ pub proof fn lemma_kept_born(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Se
 // =====================================================================================================================
 
 /// An act that recovery's steps or a quiet unit make: no packet opened, and no path forgotten.
-spec fn flat(y: Act) -> bool {
+pub open spec fn flat(y: Act) -> bool {
     !(y is Opened || y is Dropped)
 }
 
 /// Every act of `s` is flat.
 #[verifier::opaque]
-spec fn all_flat(s: Seq<Act>) -> bool {
+pub open spec fn all_flat(s: Seq<Act>) -> bool {
     forall|i: int| 0 <= i < s.len() ==> flat(#[trigger] s[i])
 }
 
@@ -375,7 +375,7 @@ proof fn lemma_rtt_cong(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, b: Se
 
 /// Recovery's steps forget no path and open no packet.
 #[verifier::spinoff_prover]
-proof fn lemma_run_flat(r: LdRun, m: Map<PathId, Addr>, i: int, j: int)
+pub proof fn lemma_run_flat(r: LdRun, m: Map<PathId, Addr>, i: int, j: int)
     requires
         0 <= i <= j <= r.steps.len(),
     ensures
@@ -583,14 +583,14 @@ proof fn lemma_batch_known(h: Seq<Ev>, r: LdRun, fs: Seq<crate::recs::Flown>, m:
 /// What a unit that hears nothing is to slot `c`, open after it: the steps from `e` to `r` are calm, and the acts are `b` with flat ones
 /// woven in.
 #[verifier::opaque]
-spec fn quiet_at(h: Seq<Ev>, e: LdRun, r: LdRun, m: Map<PathId, Addr>, tx: bool, b: Seq<Act>, xs: Seq<Act>) -> bool {
+pub open spec fn quiet_at(h: Seq<Ev>, e: LdRun, r: LdRun, m: Map<PathId, Addr>, tx: bool, b: Seq<Act>, xs: Seq<Act>) -> bool {
     let o = e.steps.len() as int;
     &&& starts_at(h, r, tx, o, b, xs, m)
     &&& b.len() > 0
     &&& r.at(o) == e.now_state()
     &&& addrs_apart(m)
     &&& forall|v: int| 0 <= v < xs.len() ==> flat(#[trigger] xs[v])
-    &&& forall|v: int| o <= v < r.steps.len() ==> !((#[trigger] r.steps[v]).act is Sample) && !(r.steps[v].act is Reset)
+    &&& forall|v: int| o <= v < r.steps.len() ==> !((#[trigger] r.steps[v]).act is Sample) && !(r.steps[v].act is Reset) && !(r.steps[v].act is Named)
 }
 
 /// The slot of a unit that hears nothing: its recovery takes calm steps, its addresses stay, and the life's new acts are flat.
@@ -614,7 +614,7 @@ proof fn lemma_quiet_slot_acts(h: Seq<Ev>, old: SpecServer, u: Unit, new: SpecSe
             &&& m == old.slots[c].addrs
             &&& addrs_apart(m)
             &&& forall|v: int| 0 <= v < xs.len() ==> flat(#[trigger] xs[v])
-            &&& forall|v: int| e.steps.len() <= v < r.steps.len() ==> !((#[trigger] r.steps[v]).act is Sample) && !(r.steps[v].act is Reset)
+            &&& forall|v: int| e.steps.len() <= v < r.steps.len() ==> !((#[trigger] r.steps[v]).act is Sample) && !(r.steps[v].act is Reset) && !(r.steps[v].act is Named)
         }),
 {
     let j = w.who[c];
@@ -637,7 +637,7 @@ proof fn lemma_quiet_slot_acts(h: Seq<Ev>, old: SpecServer, u: Unit, new: SpecSe
         reveal(slots_on_paths);
         assert(old.slots.dom().contains(c));
     }
-    assert forall|v: int| o <= v < r.steps.len() implies !((#[trigger] r.steps[v]).act is Sample) && !(r.steps[v].act is Reset) by {
+    assert forall|v: int| o <= v < r.steps.len() implies !((#[trigger] r.steps[v]).act is Sample) && !(r.steps[v].act is Reset) && !(r.steps[v].act is Named) by {
         reveal(crate::home_run::hushed);
     }
 }
@@ -698,7 +698,7 @@ proof fn lemma_unfed_pump(a: SpecQuicServer, now: u64, r: SpecRand, b: SpecQuicS
         a.log.len() <= b.log.len(),
         forall|k: int| a.log.len() <= k < b.log.len() ==> !((#[trigger] b.log[k]) is Got) && !(b.log[k] is Bad),
         forall|v: int| a.h3s.conn.ld.steps.len() <= v < b.h3s.conn.ld.steps.len() ==> !((#[trigger] b.h3s.conn.ld.steps[v]).act is Sample)
-            && !(b.h3s.conn.ld.steps[v].act is Reset),
+            && !(b.h3s.conn.ld.steps[v].act is Reset) && !(b.h3s.conn.ld.steps[v].act is Named),
 {
     assert(log_by(a.log, b.log, stashed(a), r.tls)) by {
         reveal(pump_step);
@@ -727,11 +727,11 @@ proof fn lemma_unfed_pump(a: SpecQuicServer, now: u64, r: SpecRand, b: SpecQuicS
         x.steps.len() <= v < y.steps.len() ==> no_frames((#[trigger] y.steps[v]).act)) by {
         reveal(ld_idle);
     }
-    assert forall|v: int| e.steps.len() <= v < y.steps.len() implies !((#[trigger] y.steps[v]).act is Sample) && !(y.steps[v].act is Reset) by {
+    assert forall|v: int| e.steps.len() <= v < y.steps.len() implies !((#[trigger] y.steps[v]).act is Sample) && !(y.steps[v].act is Reset) && !(y.steps[v].act is Named) by {
         if v < x.steps.len() {
             assert(y.steps.take(x.steps.len() as int)[v] == x.steps[v]);
             reveal(hushed);
-            assert(!(x.steps[v].act is Sample) && !(x.steps[v].act is Reset));
+            assert(!(x.steps[v].act is Sample) && !(x.steps[v].act is Reset) && !(x.steps[v].act is Named));
         } else {
             reveal(no_frames);
             assert(no_frames(y.steps[v].act));
@@ -761,7 +761,7 @@ proof fn lemma_pump_slot_acts(h: Seq<Ev>, old: SpecServer, u: Unit, new: SpecSer
             &&& m == old.slots[c].addrs
             &&& addrs_apart(m)
             &&& forall|v: int| 0 <= v < xs.len() ==> flat(#[trigger] xs[v])
-            &&& forall|v: int| e.steps.len() <= v < r.steps.len() ==> !((#[trigger] r.steps[v]).act is Sample) && !(r.steps[v].act is Reset)
+            &&& forall|v: int| e.steps.len() <= v < r.steps.len() ==> !((#[trigger] r.steps[v]).act is Sample) && !(r.steps[v].act is Reset) && !(r.steps[v].act is Named)
         }),
 {
     let j = w.who[c];
@@ -795,7 +795,7 @@ proof fn lemma_pump_slot_acts(h: Seq<Ev>, old: SpecServer, u: Unit, new: SpecSer
 }
 
 #[verifier::spinoff_prover]
-proof fn lemma_quiet_facts(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, i: int, c: ConnId) -> (xs: Seq<Act>)
+pub proof fn lemma_quiet_facts(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, i: int, c: ConnId) -> (xs: Seq<Act>)
     requires
         server_ok_run(h, cfg, run, units),
         0 <= i < units.len(),
@@ -936,7 +936,7 @@ proof fn lemma_quiet_rtt_path(h: Seq<Ev>, cfg: SpecConfig, l: Life, e: LdRun, r:
 }
 
 #[verifier::spinoff_prover]
-proof fn lemma_quiet_view(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<SpecServer>, units: Seq<Unit>, i: int, c: ConnId)
+pub proof fn lemma_quiet_view(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<SpecServer>, units: Seq<Unit>, i: int, c: ConnId)
     requires
         server_ok_run(h, cfg, run, units),
         0 <= i < units.len(),
