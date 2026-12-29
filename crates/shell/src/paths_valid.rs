@@ -978,6 +978,67 @@ proof fn lemma_turn_of(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units:
 {
 }
 
+/// What one unit keeps and takes of an open slot's paths.
+#[verifier::opaque]
+spec fn told_facts(old: SpecServer, new: SpecServer, c: ConnId) -> bool {
+    let (a, b) = (old.slots[c].q.h3s.conn, new.slots[c].q.h3s.conn);
+    &&& forall|p: PathId| tr_grew(tr(a.paths.paths, p), #[trigger] tr(b.paths.paths, p))
+    &&& crate::recs::addrs_grew(old.slots[c].addrs, new.slots[c].addrs)
+    &&& b.rx_log != a.rx_log ==> takes_fed(a, b) && hs_validated(b) && trs_lawful(b)
+}
+
+#[verifier::spinoff_prover]
+proof fn lemma_told_facts(old: SpecServer, u: Unit, new: SpecServer, c: ConnId)
+    requires
+        unit_ok(old, u, new),
+        unit_turn(old, u),
+        old.slots.contains_key(c),
+        new.slots.contains_key(c),
+        open_slot(new, c),
+        old.slots[c].q.h3s.conn.rs is Some,
+        stash_on_path(old.slots[c].q),
+    ensures
+        told_facts(old, new, c),
+{
+    hide(unit_ok);
+    hide(unit_turn);
+    hide(unit_did);
+    lemma_unit_grew(old, u, new, c);
+    lemma_open_did(old, new, c);
+    crate::birthplace::lemma_addrs_on(old, u, new, c);
+    reveal(told_facts);
+}
+
+/// The three ways the acts `y` came to validate `to`: before the unit, by a Handshake packet of it, or by a PATH_RESPONSE.
+#[verifier::spinoff_prover]
+proof fn lemma_told_cases(h: Seq<Ev>, old: SpecServer, new: SpecServer, c: ConnId, x: Seq<Act>, y: Seq<Act>, path: PathId, to: Addr)
+    requires
+        told_facts(old, new, c),
+        x.len() <= y.len(),
+        y.take(x.len() as int) == x,
+        opened_on(h, x, y, old.slots[c].q.h3s.conn, new.slots[c].q.h3s.conn, new.slots[c].addrs, path),
+        validated(h, x, to) ==> path_told(old, c, to),
+        !validated(h, x, to) && validated(h, y, to) && !hs_from(h, y, to) ==> holds_answer(old, new, c, to),
+        validated(h, y, to),
+    ensures
+        path_told(new, c, to),
+{
+    hide(path_told);
+    hide(holds_answer);
+    hide(opened_on);
+    hide(validated);
+    hide(hs_from);
+    reveal(told_facts);
+    if validated(h, x, to) {
+        lemma_told_stays(old, new, c, to);
+    } else if hs_from(h, y, to) {
+        let z = lemma_hs_new(h, x, y, to);
+        lemma_told_hs(h, new, old.slots[c].q.h3s.conn, c, x, y, path, z, to);
+    } else {
+        lemma_told_answer(old, new, c, to);
+    }
+}
+
 /// One unit of a slot that was there, by the acts `x` before it and `y` after it.
 #[verifier::spinoff_prover]
 proof fn lemma_told_at(h: Seq<Ev>, old: SpecServer, u: Unit, new: SpecServer, c: ConnId, x: Seq<Act>, y: Seq<Act>, path: PathId, to: Addr)
@@ -1004,20 +1065,9 @@ proof fn lemma_told_at(h: Seq<Ev>, old: SpecServer, u: Unit, new: SpecServer, c:
     hide(holds_answer);
     hide(opened_on);
     hide(validated);
-    hide(unit_did);
     hide(hs_from);
-    let (a, b) = (old.slots[c].q.h3s.conn, new.slots[c].q.h3s.conn);
-    lemma_unit_grew(old, u, new, c);
-    lemma_open_did(old, new, c);
-    if validated(h, x, to) {
-        crate::birthplace::lemma_addrs_on(old, u, new, c);
-        lemma_told_stays(old, new, c, to);
-    } else if hs_from(h, y, to) {
-        let z = lemma_hs_new(h, x, y, to);
-        lemma_told_hs(h, new, a, c, x, y, path, z, to);
-    } else {
-        lemma_told_answer(old, new, c, to);
-    }
+    lemma_told_facts(old, u, new, c);
+    lemma_told_cases(h, old, new, c, x, y, path, to);
 }
 
 /// ... at views `i` and `i + 1`.
