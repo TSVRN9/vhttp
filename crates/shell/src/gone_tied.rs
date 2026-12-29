@@ -87,7 +87,7 @@ proof fn lemma_turn_now(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units
 }
 
 /// One unit of the life of slot `c`: its acts go on, and what it sends is sent at the time of the unit.
-proof fn lemma_turn_step(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ls: Seq<Life>, k: int, c: ConnId, j: int, v: int)
+pub(crate) proof fn lemma_turn_step(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ls: Seq<Life>, k: int, c: ConnId, j: int, v: int)
     requires
         run_told(h, cfg, run, units, ls),
         0 <= k < units.len(),

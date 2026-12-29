@@ -584,6 +584,53 @@ proof fn lemma_polled_framed(b: SpecConn, c: SpecConn, now: u64, d: SpecOutDatag
     assert(close_carries(b, d));
 }
 
+/// A datagram with a CONNECTION_CLOSE in it is a close: an open connection sends none, and a closing one nothing else.
+#[verifier::spinoff_prover]
+pub proof fn lemma_sent_has_close(old: SpecQuicServer, now: u64, new: SpecQuicServer, p: Option<PathId>, o: Seq<u8>, i: int, j: int)
+    requires
+        transmit_step(old, now, new, p, o),
+        p is Some,
+        0 <= i < new.h3s.conn.v_out_log().last().packets.len(),
+        0 <= j < new.h3s.conn.v_out_log().last().packets[i].frames.len(),
+        new.h3s.conn.v_out_log().last().packets[i].frames[j] is ConnectionClose,
+    ensures
+        closes_it(new.h3s.conn.v_out_log().last()),
+{
+    hide(conn_step_poll_transmit);
+    reveal(transmit_step);
+    let u = qs_updated(old, now, p is Some);
+    let m = choose|m: SpecQuicServer| #[trigger] qs_aead_close(u, m, now) && qs_tx_kp(m, now, new, p, o);
+    reveal(qs_tx_kp);
+    let dg = choose|dg: Option<SpecOutDatagram>| #[trigger] h3s_step_transmit(m.h3s, new.h3s, now, dg)
+        && (p is Some <==> dg is Some) && (dg matches Some(x) ==> p == Some(x.path));
+    reveal(h3s_step_transmit);
+    let (b, c) = (m.h3s.conn, new.h3s.conn);
+    lemma_polled_close(b, c, now, dg);
+    assert(c.v_out_log().last() == dg->0);
+    lemma_polled_has_close(b, c, now, dg->0, i, j);
+}
+
+#[verifier::spinoff_prover]
+proof fn lemma_polled_has_close(b: SpecConn, c: SpecConn, now: u64, d: SpecOutDatagram, i: int, j: int)
+    requires
+        conn_step_poll_transmit(b, c, now, Some(d)),
+        0 <= i < d.packets.len(),
+        0 <= j < d.packets[i].frames.len(),
+        d.packets[i].frames[j] is ConnectionClose,
+    ensures
+        closes_it(d),
+{
+    lemma_polled_close(b, c, now, Some(d));
+    assert(v_transmit_ok(b, c, d));
+    quic::api_spec::conn_vocab::unfold::lemma_unfold_v_transmit_ok(b, c, d);
+    assert(b.v_phase_spec() is Closing);
+    assert(close_tx_ok(b, Some(d)));
+    assert(close_carries(b, d));
+    let x = b.v_close_spec()->Some_0;
+    assert(d.packets[0].frames.len() > 0);
+    assert(d.packets[0].frames[0] == close_frame_spec(x.0, x.1, x.2, d.packets[0].kind));
+}
+
 /// The `transmit` that sends the first close of a closing period, one the server need not make, leaves the period's end three PTOs after
 /// the call at least, and the close counted as sent (`lifecycle::sent_restarted`; RFC 9000 §10.2, "at least").
 #[verifier::spinoff_prover]
