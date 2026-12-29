@@ -12,3 +12,19 @@ What the merged tree needed (no statement changed by these):
 
 Checked: quic, quictls, h3, shell whole on seed 0 (dearest 7.42M), `cargo test --workspace` (1129), ct-check, the cheap gates, duvet. Not run: seeds 1-4 on
 the merged tree (the split proofs on their modules only), mutants, acceptance.
+
+## Second handover: errors5 and batch 12
+
+On phase-srv-int b460a5db0: the first handover, phase-cl-errors5 c9a912d1b, quits' merge 24d1bd1c8 and phase-srv-int.
+
+What the merged tree needed (no statement changed by these):
+- `tools/sc_conn_view.py` failed `--check` on errors5's own head: `conn_reset_at` had been split off `conn_step_on_reset_candidate` in the generated file.
+  The generator now writes that split from `on_reset_candidate_ensures` (`SPLIT`).
+- quic tests `reset_while_closing`: `on_reset_candidate` takes errors5's `path`.
+- Proofs over the cap or over 7.5M after the merge: quictls `lemma_run_opened`, `lemma_reads_pass`; shell `lemma_reset_at`, `lemma_run_push_run`,
+  `lemma_stood_at`, `lemma_few_known`, `lemma_datagram_hist`, `lemma_who_next`, `lemma_one_first`, `lemma_unit_as`, `lemma_initial_hist`, `lemma_token_addr`,
+  `lemma_born_unmoved`, `lemma_since_step`, `lemma_timer_idle`, `lemma_held_on`.
+
+Checked: quic, quictls, h3, shell whole on seed 0 (dearest 7.48M), `cargo test --workspace` (1169), ct-check (semconf 31723/31723, dumps 58/58), the cheap
+gates, duvet, citations, sc_conn_view, sc_rel. MAX_UNCALLED unchanged. Not run: seeds 1-4 on the merged tree (the split proofs on their modules only),
+mutants, acceptance; `cargo fmt` is not installed here.
