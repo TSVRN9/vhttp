@@ -37,7 +37,9 @@ use quictls::closing::{
 #[cfg(verus_keep_ghost)]  // spec fns and proof fns: erased in a plain build
 use quictls::{api_spec::qs_kp::qs_updated, closing_why::lemma_transmit_why};
 #[allow(unused_imports)]
-use quic::{codes::AEAD_LIMIT_REACHED, datagram::SpecOutDatagram};
+use quic::{codes::AEAD_LIMIT_REACHED, codes::INTERNAL_ERROR, datagram::SpecOutDatagram};
+#[cfg(verus_keep_ghost)]
+use quic::conn::conn_table_stuck;
 #[cfg(verus_keep_ghost)]  // spec fns and proof fns: erased in a plain build
 use quictls::closing_h3::{
     h3_accept_ok, h3_backlog_ok, h3_receive_ok, h3_reset_ok, h3_timeout_ok, lemma_accept_h3_closes,
@@ -65,12 +67,29 @@ pub open spec fn only_close_sent(old: SpecServer, slot: ConnId, now: u64, new: S
         && forall|j: int| 0 <= j < paths.len() ==> #[trigger] close_at(new.hist, old.hist.len() as int, j, chain[j], now, x)
 }
 
-/// Send `j` of a transmit unit closed the connection, from `q` to `q2`: the datagram it sent is that close, for the AEAD's
-/// limits (RFC 9001 §6.6).
-pub open spec fn closing_sent(h: Seq<Ev>, n0: int, j: int, q: SpecQuicServer, now: u64, q2: SpecQuicServer) -> bool {
-    let a = (false, AEAD_LIMIT_REACHED, Seq::<u8>::empty());
+/// Send `j` of a transmit unit closed the connection, from `q` to `q2`, with the close `a`: the datagram it sent is that
+/// close.
+pub open spec fn closed_by(h: Seq<Ev>, n0: int, j: int, q: SpecQuicServer, now: u64, q2: SpecQuicServer, a: (bool, u64, Seq<u8>)) -> bool {
     has_ended(q2, a) && (h[n0 + j] matches Ev::Sent { bytes, .. } && exists|l: SpecOutDatagram| #[trigger] close_dgram_ok(
         qs_updated(q, now, true), l, a, bytes))
+}
+
+/// A send closes the connection for the AEAD's limits (RFC 9001 §6.6), or, its table of packets sent full
+/// (`conn_table_stuck`), as an error of ours that leaves it unable to continue: "INTERNAL_ERROR (0x01): The endpoint
+/// encountered an internal error and cannot continue with the connection" (RFC 9000 §20.1).
+pub open spec fn closing_sent(h: Seq<Ev>, n0: int, j: int, q: SpecQuicServer, now: u64, q2: SpecQuicServer) -> bool {
+    closed_by(h, n0, j, q, now, q2, (false, AEAD_LIMIT_REACHED, Seq::<u8>::empty())) || conn_table_stuck(q.h3s.conn)
+        && closed_by(h, n0, j, q, now, q2, (false, INTERNAL_ERROR, Seq::<u8>::empty()))
+}
+
+/// The near case is refused: with its table not full, a send closes for the AEAD's limits only.
+pub proof fn lemma_closing_sent_narrow(h: Seq<Ev>, n0: int, j: int, q: SpecQuicServer, now: u64, q2: SpecQuicServer)
+    requires
+        closing_sent(h, n0, j, q, now, q2),
+        !conn_table_stuck(q.h3s.conn),
+    ensures
+        q2.v_conn_spec().v_close_spec() == Some((false, AEAD_LIMIT_REACHED, Seq::<u8>::empty())),
+{
 }
 
 /// A transmit unit, its connection open or ended when it began: from the send that closed it on, every datagram is the

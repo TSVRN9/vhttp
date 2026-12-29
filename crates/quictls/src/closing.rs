@@ -38,7 +38,7 @@ use quic::pipeline::rx_keys;
 #[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
 use quic::api_spec::p9c::{close_carries, close_carries_at, close_frame_spec, closed_with};
 use quic::aead::SpecKeyPair;
-use quic::codes::AEAD_LIMIT_REACHED;
+use quic::codes::{AEAD_LIMIT_REACHED, INTERNAL_ERROR};
 #[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
 use quic::cid::LOCAL_CID_LEN;
 #[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
@@ -153,6 +153,9 @@ pub proof fn lemma_close_dgram(old: SpecQuicServer, now: u64, new: SpecQuicServe
                 &&& !(c1.v_phase_spec() is Open) && c1.v_close_spec() == Some(a)
                 &&& r is Some ==> close_dgram_ok(i, l, a, out)
             }
+            &&& c0.v_phase_spec() is Open && !(c1.v_phase_spec() is Open) && c1.v_close_spec() == Some(
+                (false, INTERNAL_ERROR, Seq::<u8>::empty())) && r is Some ==> close_dgram_ok(
+                i, l, (false, INTERNAL_ERROR, Seq::<u8>::empty()), out)
         }),
 {
     reveal(transmit_step);
