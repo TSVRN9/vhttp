@@ -1513,6 +1513,7 @@ mod crates/shell/src/lib.rs pub paths_run ;
 mod crates/shell/src/lib.rs pub paths_carry ;
 mod crates/shell/src/lib.rs pub paths_quiet ;
 mod crates/shell/src/lib.rs pub paths_all ;
+mod crates/shell/src/lib.rs pub paths_born ;
 mod crates/shell/src/lib.rs pub paths_cc ;
 mod crates/shell/src/lib.rs pub paths_q ;
 mod crates/shell/src/lib.rs pub paths_met ;
