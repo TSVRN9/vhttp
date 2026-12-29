@@ -92,7 +92,14 @@ The server does what the RFC asks: §10.2.3 wants a Handshake close where the cl
 ServerHello. `close_wanted`'s own comment says as much ("the client has the keys, or gets them from the handshake bytes sent"); its formula
 does not ask it. Two ways out: (a) the owner makes the formula ask it (a Handshake close is wanted only once a Handshake or ServerHello byte
 went) - a narrower demand, so not ours to make; (b) the server installs the Handshake keys and queues the flight on a refusal too, and
-sends a Handshake close nobody can read - no statement change, a change of `quictls`' apply step and its proofs. Neither is done.
+sends a Handshake close nobody can read - no statement change, a change of `quictls`' apply step. Neither is done.
+(b) looked at again (2026-12-29, read off the code, nothing built). The RFC does not forbid it (§10.2.3: "a server SHOULD send a
+CONNECTION_CLOSE frame in both Handshake and Initial packets"; MAY use a lower level). On the transport-parameter refusal it looks open:
+`on_secrets(Handshake)` and `on_send(Handshake)` before `on_params`, in `apply_events` (the bytes must go in while the connection is Open:
+`quic` queues nothing afterwards, and knows of the keys by them, `hs_keyed`). On the bytes-left-unread refusal it is not: `on_secrets` of the
+Handshake level requires the client's Initial CRYPTO bytes consumed (RFC 9001 §4.1.3's invariant, `qsg/apply.rs`), which is what failed
+there, and `key_changes` promises that its refusal installs nothing and leaves `keys` and the log as they were. (b) would weaken those, so it
+is not done, and doing the first path alone would leave the statement false and narrow nothing: **(a) is what covers both runs.**
 The other runs of `Close(Handshake)` after a close (the batch applied) are unproved, not known false.
 
 **Initial after a close: not asked any more** (2026-12-29, `uses_initial`). `close_carries_at` now says an Initial packet goes while that
