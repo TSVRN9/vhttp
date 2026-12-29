@@ -57,7 +57,7 @@ pub open spec fn queue_ok(h: Seq<Ev>, a: Seq<Act>, s: LdState, m: Map<PathId, Ad
 
 /// Acts that open nothing, forget nothing and send nothing leave `too_old`.
 pub open spec fn quiet_act(y: Act) -> bool {
-    y is Counted || y is Persist
+    y is Counted || y is Persist || y is Pto
 }
 
 proof fn lemma_quiet_push(h: Seq<Ev>, a: Seq<Act>, y: Act, x: Pkt)
@@ -271,6 +271,102 @@ pub proof fn lemma_pump_step(h: Seq<Ev>, a: Seq<Act>, r: LdRun, i: int, m: Map<P
         let j = choose|j: int| 0 <= j < pkts(h, a).len() && (#[trigger] pkts(h, a)[j]).k == space_kind(g.space) && pkts(h, a)[j].counts && rec_at(g.r, pkts(h, a)[j], m) && pkts(h, a)[j].size as u64 == g.r.size && pkts(h, a)[j].probe == g.r.path_datagram && (g.r.epoch == s.v.cc[g.r.path].epoch) == !too_old(h, a, pkts(h, a)[j]);
         assert(too_old(h, a + ys, pkts(h, a)[j]) == too_old(h, a, pkts(h, a)[j]));
     }
+}
+
+/// A `Pto` act moves no window.
+proof fn lemma_pto_win(h: Seq<Ev>, a: Seq<Act>, ys: Seq<Act>, to: Addr)
+    requires
+        forall|j: int| 0 <= j < ys.len() ==> (#[trigger] ys[j]) is Pto,
+    ensures
+        cc(h, a + ys, to) == cc(h, a, to),
+    decreases ys.len(),
+{
+    if ys.len() == 0 {
+        assert(a + ys =~= a);
+    } else {
+        let zs = ys.drop_last();
+        assert forall|j: int| 0 <= j < zs.len() implies (#[trigger] zs[j]) is Pto by {
+            assert(zs[j] == ys[j]);
+        }
+        lemma_pto_win(h, a, zs, to);
+        assert(ys[ys.len() - 1] is Pto);
+        assert((a + ys).drop_last() =~= a + zs);
+        assert((a + ys).last() == ys.last());
+    }
+}
+
+/// A step that detects nothing, hands the controller nothing under live keys and starts no estimator: every path's window and the queue
+/// stay the acts'.
+#[verifier::spinoff_prover]
+pub proof fn lemma_still_step(h: Seq<Ev>, a: Seq<Act>, r: LdRun, i: int, m: Map<PathId, Addr>)
+    requires
+        ld_ok(r),
+        0 <= i < r.steps.len(),
+        !(r.steps[i].act is Reset) && !(r.steps[i].act is Path),
+        detects(r.at(i), r.steps[i].act).len() == 0,
+        takes(r.at(i), r.steps[i].act).len() > 0 ==> !live(r.at(i).v, takes(r.at(i), r.steps[i].act)[0]),
+        win_all(h, a, r.at(i), m),
+        queue_ok(h, a, r.at(i), m),
+    ensures
+        ({
+            let b = a + step_acts(r.at(i), r.steps[i].act, r.steps[i].to, m);
+            win_all(h, b, r.at(i + 1), m) && queue_ok(h, b, r.at(i + 1), m) && pkts(h, b) == pkts(h, a)
+        }),
+{
+    hide(cc);
+    hide(too_old);
+    hide(pkts);
+    hide(is_acked);
+    let (s, act, t) = (r.at(i), r.steps[i].act, r.at(i + 1));
+    let ys = step_acts(s, act, r.steps[i].to, m);
+    let w = waiting(s.v.backlog);
+    let w2 = waiting(t.v.backlog);
+    let p = takes(s, act);
+    lemma_fate_step(r, i);
+    lemma_fit(r, i);
+    quic::api_spec::ld_after::lemma_step_at(r, i);
+    assert(r.steps[i].to == t);
+    assert(w =~= p + w2) by {
+        assert(w + detects(s, act) =~= w);
+    }
+    assert(forall|j: int| 0 <= j < ys.len() ==> (#[trigger] ys[j]) is Pto) by {
+        lemma_still_acts(r, i, m);
+    }
+    assert forall|j: int| 0 <= j < ys.len() implies quiet_act(#[trigger] ys[j]) && !(ys[j] is Acked) by {
+        assert(ys[j] is Pto);
+    }
+    lemma_quiet_add(h, a, ys);
+    assert forall|q: PathId| #[trigger] m.contains_key(q) implies t.v.cc.contains_key(q) && same_cwnd(cc(h, a + ys, m[q]), t.v.cc[q]) by {
+        assert(s.v.cc.contains_key(q));
+        lemma_cwnd_step_on(r, i, q);
+        lemma_pto_win(h, a, ys, m[q]);
+    }
+    lemma_told_on(a, r, i, ys);
+    assert forall|n: int| 0 <= n < w2.len() && live(t.v, w2[n]) implies of_queue(h, a + ys, t, m, #[trigger] w2[n]) by {
+        let g = w2[n];
+        assert(w[n + p.len()] == g);
+        assert(live(s.v, g));
+        assert(of_queue(h, a, s, m, w[n + p.len()]));
+        lemma_cwnd_step_on(r, i, g.r.path);
+        let j = choose|j: int| 0 <= j < pkts(h, a).len() && (#[trigger] pkts(h, a)[j]).k == space_kind(g.space) && pkts(h, a)[j].counts && rec_at(g.r, pkts(h, a)[j], m) && pkts(h, a)[j].size as u64 == g.r.size && pkts(h, a)[j].probe == g.r.path_datagram && (g.r.epoch == s.v.cc[g.r.path].epoch) == !too_old(h, a, pkts(h, a)[j]);
+        assert(too_old(h, a + ys, pkts(h, a)[j]) == too_old(h, a, pkts(h, a)[j]));
+    }
+}
+
+/// Such a step's acts are at most a `Pto`.
+proof fn lemma_still_acts(r: LdRun, i: int, m: Map<PathId, Addr>)
+    requires
+        ld_ok(r),
+        0 <= i < r.steps.len(),
+        detects(r.at(i), r.steps[i].act).len() == 0,
+        takes(r.at(i), r.steps[i].act).len() > 0 ==> !live(r.at(i).v, takes(r.at(i), r.steps[i].act)[0]),
+    ensures
+        forall|j: int| 0 <= j < step_acts(r.at(i), r.steps[i].act, r.steps[i].to, m).len() ==> (#[trigger] step_acts(
+            r.at(i), r.steps[i].act, r.steps[i].to, m)[j]) is Pto,
+{
+    lemma_fit(r, i);
+    quic::api_spec::ld_after::lemma_step_at(r, i);
+    let (s, act) = (r.at(i), r.steps[i].act);
 }
 
 } // verus!

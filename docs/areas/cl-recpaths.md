@@ -221,6 +221,10 @@ A connection's first unit keeps them (`lemma_kept_born`): its life has sent noth
   marks every other path (`LdAct::Lapse`, docs/rca/2026-12-29-a-left-path-grew.md).
 - `paths_cc::lemma_pump_window_on`: the controller's step of `told_view`'s induction, on any path. A datagram's step (`Path`, `Reset`) is
   recpaths' walk (phase-cl-recpaths-walk), under `paths_walk::frames_told`, so beyond `path::MAX_PAST` challenges it stays open (mm-past-full).
+- `paths_q`: what a view needs for the controller (`queue_ok`), kept with every path's window by a pump under live keys (`lemma_pump_step`)
+  and by a step that detects nothing and takes nothing live (`lemma_still_step`). Left of the window at each view: the loss passes of a quiet
+  unit (they need `paths_fated::of_tab` of the flights), the weave with the unit's own acts (`home_cc::lemma_window_weave` is of one address:
+  `put` moves an act before recovery's), and `queue_ok` through a datagram (recpaths' walk).
 - `quic::api_spec::ld_fits_on::lemma_cwnd_step_on`: how one step moves one path's window (for `told_view`, not yet proved).
 - Not done: (a) a `takes_reserve` datagram after a poll of its transmit made room: needs the window and `queue_told` carried over `Pump`
   steps per path (`home_cc::lemma_window_weave` is path 0); (b) `told_view` at every view (`told_views`); (c) wiring `data_fits`
