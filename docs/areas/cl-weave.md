@@ -32,3 +32,8 @@ No statement of the theorem and no excuse changed, and the text of `act_ok::orde
 
 This branch holds the old cl-pathact history (a0c3ac1a5 and its revert 85c42c492). A merge with a side that has phase-cl-pathact's content can
 drop pathact's deadline fix without a conflict: compare crates/quic/src/path.rs (`challenge_waits`, `deadline`, `pto_us`) after it.
+
+## Checked (at d112c1af3)
+
+`scripts/quick.sh` of the changed modules and the users of what changed in them (24 targets), seeds 0-4; `cargo test -p shell -p quic -p quictls
+-p h3`; textgate, proof-callers, exec-callers, check-quotes, stub-gate and duvet. Not merged with phase-srv-int: see above.
