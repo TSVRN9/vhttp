@@ -152,7 +152,7 @@ pub proof fn lemma_dry_why(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, un
         run[m].slots.contains_key(c),
         run[m + 1].slots[c].q.h3s.conn.v_phase_spec() is Closed,
         !times_out(run[m], units[m], run[m + 1], c),
-        !quictls::resets::last_retires(run[m].slots[c].q.h3s.conn, run[m + 1].slots[c].q.h3s.conn),
+        !(quictls::resets::last_retires(run[m].slots[c].q.h3s.conn, run[m + 1].slots[c].q.h3s.conn) && quic::conn::conn_two_paths(run[m + 1].slots[c].q.h3s.conn)),
         a == led_of(run, units, i).0.ls[led_of(run, units, i).0.who[c]].acts,
     ensures
         exists|k: PacketKind| #[trigger] count_of(pkts(h, a), k) >= spent_count(k),

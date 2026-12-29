@@ -630,6 +630,9 @@ pub(crate) proof fn lemma_late_then(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecSe
     assert(!crate::gone_pn::numbers_out(h, ts[j].acts.drop_last())) by {
         lemma_why_blind(h, ts[j].acts.drop_last(), z.acts.drop_last(), 0);
     }
+    assert(crate::gone_pn::few(h, ts[j].acts.drop_last())) by {
+        reveal(crate::gone_pn::few);
+    }
     lemma_drop_side(h, cfg, run, units, ts, m, i, c, j, ts[j].acts, z.acts);
     assert(g.len() < z.acts.len() && e.take(g.len() as int) == g && !works_on(e, g.len() as int));
     lemma_before(h, z, x);

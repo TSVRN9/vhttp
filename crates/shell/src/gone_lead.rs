@@ -1073,6 +1073,7 @@ proof fn lemma_led_lasts(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, unit
         strip(g) == strip(b) && strip(g.drop_last()) == strip(b.drop_last()),
         starts(b.drop_last()) && starts(g.drop_last()),
         !moved_about(h, ts[j]),
+        crate::gone_pn::few(h, b.drop_last()),
         end_of(run, m, c) <= run[i].last_now,
         b.drop_last()[v] is Opened,
         0 <= s < g.len() - 1 && g[s] is Opened,
@@ -1101,6 +1102,19 @@ proof fn lemma_led_lasts(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, unit
     lemma_lasted_for(h, cfg, l, q, xs, e, s, run[m].last_now, run[m + 1].slots[c].q.h3s.conn.v_pto_spec(), run[i].last_now);
 }
 
+/// Numbers used up are among the reasons; without them `gone_lift::lemma_drop_side` can be asked.
+proof fn lemma_led_numbers(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, g: Seq<Act>) -> (out: bool)
+    requires
+        strip(a) == strip(g),
+    ensures
+        out ==> kept_or_why(h, cfg, l, g),
+        !out ==> crate::gone_pn::few(h, a),
+{
+    lemma_why_blind(h, a, g, 0);
+    reveal(crate::gone_pn::few);
+    crate::gone_pn::numbers_out(h, g)
+}
+
 /// Why its state went: it was kept that long, or one of `gone_took`'s other grounds.
 #[verifier::spinoff_prover]
 proof fn lemma_led_why(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ts: Seq<Life>, ls: Seq<Life>, j: int, x: Addr, i: int, c: ConnId,
@@ -1111,6 +1125,7 @@ proof fn lemma_led_why(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units:
     ensures
         lasted_whole(h, cfg, ls[j], ls[j].acts.drop_last(), n + 1) || kept_or_why(h, cfg, ls[j], ls[j].acts.drop_last()),
 {
+    hide(server_ok_run);
     let (a, g) = (ts[j].acts.drop_last(), ls[j].acts.drop_last());
     assert(server_ok_run(h, cfg, run, units) && strip(a) == strip(g) && starts(g) && a == led_of(run, units, i).0.ls[j].acts && 0 <= i < units.len()
         && run[i].slots.contains_key(c) && run[i].slots[c].q.h3s.conn.v_phase_spec() is Closed && led_of(run, units, i).0.who.contains_key(c)
@@ -1119,6 +1134,10 @@ proof fn lemma_led_why(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units:
         reveal(run_told);
     }
     let (v, u) = lemma_led_blind(h, a, g, n, s, x);
+    // numbers used up are among the reasons
+    if lemma_led_numbers(h, cfg, ls[j], a, g) {
+        return v;
+    }
     assert(g[n] is Opened && 0 < n < g.len()) by {
         reveal(led_last);
     }
@@ -1150,6 +1169,7 @@ proof fn lemma_led_took(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units
     v: int, n: int)
     requires
         lift_from(h, cfg, run, units, ts, ls, j, x, i, c),
+        crate::gone_pn::few(h, ts[j].acts.drop_last()),
         ends_unit(run, m, i, c),
         run[m].slots.contains_key(c),
         ended_first(h, cfg, run, units, ls[j], m, c, j, ts[j].acts.drop_last()[v]),
@@ -1175,6 +1195,7 @@ proof fn lemma_led_ending(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, uni
     v: int, u: int, n: int)
     requires
         lift_from(h, cfg, run, units, ts, ls, j, x, i, c),
+        crate::gone_pn::few(h, ts[j].acts.drop_last()),
         ends_unit(run, m, i, c),
         run[m].slots.contains_key(c),
         led_blind(h, ts[j].acts.drop_last(), v, u, x),
