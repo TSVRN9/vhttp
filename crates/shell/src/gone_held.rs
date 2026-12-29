@@ -802,8 +802,8 @@ proof fn lemma_held_over(h: Seq<Ev>, cfg: SpecConfig, l: Life, s: int)
         forall|v: int| s + 1 <= v < l.acts.len() - 1 ==> !((#[trigger] l.acts.drop_last()[v]) is Opened) && !(l.acts.drop_last()[v] is Sent),
         time_of(h, l.acts.drop_last().take(s + 1)) + kept_for(h, cfg, l, l.acts.drop_last().take(s + 1), false) <= time_of(h, l.acts.drop_last()),
 {
-    reveal(answered_in);  // the solver's search is shorter with its body in reach (rlimit)
     hide(kept_for);
+    reveal(answered_in);  // the solver's search is shorter with its body in reach (rlimit)
     let a = l.acts.drop_last();
     lemma_held_took(h, cfg, l, s);
     assert(took_last(a, s) && 0 < s < a.len());
