@@ -247,6 +247,10 @@ impl<'a> QsNeeds<'a> for Shipped<'a> {
         }
     }
 
+    proof fn lemma_routes_grew(a: SpecQuicServer, z: SpecQuicServer, key: Seq<u8>) {
+        quictls::api::lemma_routes_grew(a, z, key);
+    }
+
     proof fn lemma_issued_routed(v: SpecQuicServer, key: Seq<u8>, x: Seq<u8>) {
         quic::api_spec::conn_vocab::unfold::lemma_unfold_v_updates_spec(v.h3s.conn);
         let c = v.v_conn_spec().cids;

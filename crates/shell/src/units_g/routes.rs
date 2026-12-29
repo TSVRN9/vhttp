@@ -1174,4 +1174,84 @@ pub proof fn lemma_slot_no_adds<'a, S: QsNeeds<'a>>(v: SpecServer, c: ConnId)
     reveal(routes_ok);
 }
 
+/// A connection that lasts a unit and knows what it did (`ids_held`) keeps its place in the table, once none of its
+/// updates waited before.
+pub proof fn lemma_routes_kept<'a, S: QsNeeds<'a>>(v: SpecServer, w: SpecServer, c: ConnId)
+    requires
+        routes_ok::<S>(v.slots, v.route),
+        routes_ok::<S>(w.slots, w.route),
+        slots_at(v),
+        slots_at(w),
+        v.cfg.reset_key == w.cfg.reset_key,
+        v.slots.contains_key(c),
+        w.slots.contains_key(c),
+        v.slots[c].q.v_conn_spec().v_updates_spec().len() == 0,
+        quictls::api::ids_held(v.slots[c].q, w.slots[c].q),
+    ensures
+        forall|k: Seq<u8>| #[trigger] find_key(v.route.cids, k) == Some(c) ==> find_key(w.route.cids, k) == Some(c),
+{
+    reveal(routes_ok);
+    let (a, z) = (v.slots[c].q, w.slots[c].q);
+    assert(slot_from(v.cfg.reset_key, v.slots[c]));
+    assert(slot_from(w.cfg.reset_key, w.slots[c]));
+    assert(rested::<S>(a) && S::cid_clean(a));
+    assert(rested::<S>(z) && S::cid_clean(z));
+    S::lemma_routes_grew(a, z, v.cfg.reset_key);
+    assert forall|k: Seq<u8>| #[trigger] find_key(v.route.cids, k) == Some(c) implies find_key(w.route.cids, k) == Some(c) by {
+        assert(S::cid_routed(a).contains(k));
+        assert(S::cid_routed(z).contains(k));
+    }
+}
+
+/// The shell's own calls on slot `c` (`slot_tail`) keep what its connection knows.
+pub proof fn lemma_tail_held(c: ConnId, vs: Seq<SpecServer>)
+    requires
+        crate::compose::slot_tail(c, vs),
+        vs.last().slots.contains_key(c),
+    ensures
+        vs[0].slots.contains_key(c),
+        quictls::api::ids_held(vs[0].slots[c].q, vs.last().slots[c].q),
+    decreases vs.len(),
+{
+    if vs.len() > 1 {
+        let n = vs.len() - 2;
+        let (u, w) = (vs[n], vs[n + 1]);
+        assert(unit_ok(u, Unit::Slot { c }, w));
+        assert(slot_step(u, c, w));
+        let head = vs.drop_last();
+        assert(crate::compose::slot_tail(c, head)) by {
+            assert forall|i: int| 0 <= i < head.len() - 1 implies #[trigger] unit_ok(head[i], Unit::Slot { c }, head[i + 1]) by {
+                assert(unit_ok(vs[i], Unit::Slot { c }, vs[i + 1]));
+            }
+        }
+        lemma_tail_held(c, head);
+        quictls::api::lemma_ids_held(u.slots[c].q, w.slots[c].q);
+        assert(quictls::api::ids_held(u.slots[c].q, w.slots[c].q));
+    }
+}
+
+/// A timer's unit, the call (`vs[0]`) and the shell's own after it (`vs`), keeps the connection's place in the table.
+pub proof fn lemma_timer_route<'a, S: QsNeeds<'a>>(v: SpecServer, c: ConnId, now: u64, rand: Seq<u8>, ev: Seq<quic::h3s_event::AppEvent>, vs: Seq<SpecServer>)
+    requires
+        routes_ok::<S>(v.slots, v.route),
+        routes_ok::<S>(vs.last().slots, vs.last().route),
+        slots_at(v),
+        slots_at(vs.last()),
+        v.cfg.reset_key == vs.last().cfg.reset_key,
+        v.slots.contains_key(c),
+        vs.last().slots.contains_key(c),
+        crate::compose::slot_tail(c, vs),
+        quictls::api_spec::qs_step::timeout_step(v.slots[c].q, now, rand, vs[0].slots[c].q, ev),
+    ensures
+        v.slots[c].q.v_conn_spec().v_updates_spec().len() == 0 ==> forall|k: Seq<u8>| #[trigger]
+            find_key(v.route.cids, k) == Some(c) ==> find_key(vs.last().route.cids, k) == Some(c),
+{
+    if v.slots[c].q.v_conn_spec().v_updates_spec().len() == 0 {
+        lemma_tail_held(c, vs);
+        quictls::api::lemma_ids_held(v.slots[c].q, vs[0].slots[c].q);
+        assert(quictls::api::ids_held(v.slots[c].q, vs[0].slots[c].q));
+        lemma_routes_kept::<S>(v, vs.last(), c);
+    }
+}
+
 } // verus!

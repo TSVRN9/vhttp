@@ -5,6 +5,8 @@
 //! (`tail_view`).
 use byteq::wipe::*;
 use vstd::prelude::*;
+#[cfg(verus_keep_ghost)]
+use quic::route::find_key;
 #[cfg(verus_keep_ghost)]  // a spec fn: erased in a plain build
 use quictls::api::qs_told;
 
@@ -1826,12 +1828,17 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
             unit_served(old(self).v@, r.1@, r.2@),
             units_frame(old(self).v@, final(self).v@, Some(r.1@)),
             unit_frame(old(self).v@, final(self).v@, r.0),
+            old(self).v@.slots[c as u64].q.v_conn_spec().v_updates_spec().len() == 0 ==> forall|k: Seq<u8>| #[trigger]
+                find_key(old(self).v@.route.cids, k) == Some(c as u64) ==> find_key(final(self).v@.route.cids, k) == Some(c as u64),
             old(b).n() - final(b).n() <= x_q(QS_EVENTS_CAP as nat) + 2 * x_tm() + x_finish(),
             calls_capped::<S, R>() ==> final(b).asked() <= old(b).asked() + m_timer(),
     {
         let ghost v0 = self.v@;
         let ghost a = *self;
         let ghost cc = c as u64;
+        proof {
+            super::tail_view::lemma_slots_at(v0);
+        }
         let tmp = self.take_slot(c, Tracked(b));
         let mut g = match tmp {
             Some(g) => g,
@@ -1871,6 +1878,8 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
         proof {
             assert(rr@ == rand_of(rnd@).conn);
             lemma_timer_done(v0, r.2@[0], self.v@, cc, now, rnd@, ev@);
+            super::tail_view::lemma_slots_at(self.v@);
+            super::routes::lemma_timer_route::<S>(v0, cc, now, rr@, ev@, r.2@);
         }
         r
     }

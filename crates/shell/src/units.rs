@@ -619,6 +619,9 @@ pub trait Units<'a>: Sized + private::Sealed {
             unit_frame(old(self).view(), final(self).view(), r.0),
             ring_grew(old(self).view().backlog, final(self).view().backlog),
             now < u64::MAX ==> timer_ran(old(self).view(), now, r.0, final(self).view()),
+            // the connection keeps its place in the table, once none of its updates waited
+            old(self).view().slots[c].q.v_conn_spec().v_updates_spec().len() == 0 ==> forall|k: Seq<u8>| #[trigger]
+                find_key(old(self).view().route.cids, k) == Some(c) ==> find_key(final(self).view().route.cids, k) == Some(c),
             old(b).n() - final(b).n() <= x_timer(old(self).size()),
             Self::capped() ==> final(b).asked() <= old(b).asked() + m_timer(),
     ;

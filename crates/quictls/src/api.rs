@@ -33,7 +33,7 @@ pub use crate::keys_run::{key_carried, key_moved, kp_grown, kp_installed, lemma_
 #[cfg(verus_keep_ghost)]
 pub use crate::rest_run::{lemma_accept_rest, lemma_rest_step, rest_carried};
 #[cfg(verus_keep_ghost)]  // the reset tokens
-pub use crate::cids::{lemma_issued_routed, lemma_issued_token, lemma_sent_token, qs_issued, qs_reset_key, qs_resets_with, tp_token};
+pub use crate::cids::{ids_held, lemma_ids_held, lemma_routes_grew, lemma_issued_routed, lemma_issued_token, lemma_sent_token, qs_issued, qs_reset_key, qs_resets_with, tp_token};
 #[cfg(verus_keep_ghost)]  // why a connection ended in silence
 pub use crate::closing::{conn_ended, end_ground, end_ok, lemma_accept_end, lemma_end_ground, lemma_end_transmit, timer_ground};
 #[cfg(verus_keep_ghost)]  // the graceful shutdown (RFC 9114 §5.2)
