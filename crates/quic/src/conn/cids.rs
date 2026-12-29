@@ -1898,15 +1898,26 @@ impl Connection {
             crate::api_spec::path_heard::lemma_unanswered_lacks(s0.paths, self.paths);
             self.lemma_grew_trans(s1, s0);
             self.lemma_wf_of_weak();
-            assert(Connection::none_robbed(s0, *self)) by {
-                assert forall|q: PathId| #[trigger] s0.paths.has(q) implies s1.paths.has(q) && Connection::same_proof(s0.paths.path(q), s1.paths.path(q))
-                    && s1.paths.path(q).dcid == s0.paths.path(q).dcid by {
-                    if q != path {
-                        assert(s1.paths.path(q) == s0.paths.path(q));
-                    }
+            assert forall|q: PathId| #[trigger] s0.paths.has(q) implies s1.paths.has(q) && Connection::same_proof(s0.paths.path(q), s1.paths.path(q))
+                && s1.paths.path(q).dcid == s0.paths.path(q).dcid by {
+                if q != path {
+                    assert(s1.paths.path(q) == s0.paths.path(q));
                 }
             }
+            Connection::lemma_robbed_past(s0, s1, *self);
         }
+    }
+
+    /// `none_robbed` past a step that kept every path's proof and ID (split from `note_peer_used` for the rlimit).
+    proof fn lemma_robbed_past(a: Connection, b: Connection, c: Connection)
+        requires
+            forall|q: PathId| #[trigger] a.paths.has(q) ==> b.paths.has(q) && Connection::same_proof(a.paths.path(q), b.paths.path(q))
+                && b.paths.path(q).dcid == a.paths.path(q).dcid,
+            b.paths.active_spec() == a.paths.active_spec(),
+            Connection::none_robbed(b, c),
+        ensures
+            Connection::none_robbed(a, c),
+    {
     }
 
     /// Some path other than `a` holds `cur` under another peer CID than `a` does.
