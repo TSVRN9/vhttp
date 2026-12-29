@@ -121,15 +121,19 @@ pub open spec fn base(old: SpecServer, d: ConnId, p: PathId) -> Seq<(int, Seq<u8
     }
 }
 
-/// The offset of the `i`th challenge on path `p` in the turn's draw, whose second pool the unit has: the datagram's draws, then
-/// the refed one's.
-pub open spec fn spot_of(b: Paths, mid: spec_fn(PathId) -> int, p: PathId, i: int) -> int {
-    RAND_POOL + chal_off(if i < mid(p) { 0 } else { 1 }, b.chals(p)[i].0)
+/// The offset of the `i`th challenge on path `p` in the turn's draw, of which the unit has part `part` (`drew_at`): the second pool's
+/// datagram draws, then the refed one's (part 1), or a due timer's in the first pool (parts 0 and 2).
+pub open spec fn spot_of(b: Paths, mid: spec_fn(PathId) -> int, p: PathId, i: int, part: int) -> int {
+    if part == 1 {
+        RAND_POOL + chal_off(if i < mid(p) { 0 } else { 1 }, b.chals(p)[i].0)
+    } else {
+        chal_off(part / 2, b.chals(p)[i].0)
+    }
 }
 
-/// `b` has the challenges slot `d` had, and new ones, each drawn by the event `q` of `old`'s history, each elsewhere in it.
+/// `b` has the challenges slot `d` had, and new ones, each drawn by part `at.1` of the draw `at.0` of `old`'s history, each elsewhere in it.
 #[verifier::opaque]
-pub open spec fn placed(old: SpecServer, d: ConnId, b: Paths, mid: spec_fn(PathId) -> int, q: int) -> bool {
+pub open spec fn placed(old: SpecServer, d: ConnId, b: Paths, mid: spec_fn(PathId) -> int, at: (int, int)) -> bool {
     &&& forall|p: PathId| base(old, d, p).is_prefix_of(#[trigger] b.chals(p))
     &&& forall|p: PathId, i: int|
         base(old, d, p).len() <= i < b.chals(p).len() ==> drawn_at(
@@ -137,15 +141,16 @@ pub open spec fn placed(old: SpecServer, d: ConnId, b: Paths, mid: spec_fn(PathI
             old.hist.len() as int,
             Use::Challenge,
             (#[trigger] b.chals(p)[i]).1,
-            q,
-            spot_of(b, mid, p, i),
-        ) && spot_of(b, mid, p, i) >= RAND_POOL
+            at.0,
+            spot_of(b, mid, p, i, at.1),
+        ) && rank_of((at.0, spot_of(b, mid, p, i, at.1))) == rank(at)
     &&& forall|p: PathId, i: int, q: PathId, j: int| #![trigger b.chals(p)[i], b.chals(q)[j]]
-        base(old, d, p).len() <= i < b.chals(p).len() && base(old, d, q).len() <= j < b.chals(q).len() && spot_of(b, mid, p, i) == spot_of(
+        base(old, d, p).len() <= i < b.chals(p).len() && base(old, d, q).len() <= j < b.chals(q).len() && spot_of(b, mid, p, i, at.1) == spot_of(
             b,
             mid,
             q,
             j,
+            at.1,
         ) ==> p == q && i == j
 }
 
@@ -154,11 +159,11 @@ pub open spec fn unmoved(old: SpecServer, d: ConnId, b: Paths) -> bool {
 }
 
 /// Only slot `c` started challenges, and no path changed its address.
-pub open spec fn unit_started(old: SpecServer, new: SpecServer, c: Option<ConnId>, mid: spec_fn(PathId) -> int, q: int) -> bool {
+pub open spec fn unit_started(old: SpecServer, new: SpecServer, c: Option<ConnId>, mid: spec_fn(PathId) -> int, at: (int, int)) -> bool {
     forall|d: ConnId| #[trigger] new.slots.contains_key(d) ==> {
         &&& old.slots.contains_key(d) ==> old.slots[d].addrs.submap_of(new.slots[d].addrs)
         &&& if c == Some(d) {
-            placed(old, d, paths_of(new.slots[d].q), mid, q)
+            placed(old, d, paths_of(new.slots[d].q), mid, at)
         } else {
             old.slots.contains_key(d) && unmoved(old, d, paths_of(new.slots[d].q))
         }
@@ -202,7 +207,7 @@ proof fn lemma_started_placed(old: SpecServer, d: ConnId, a: Paths, b: Paths, r:
         started(a, b, r),
         forall|p: PathId| #[trigger] a.chals(p) == base(old, d, p),
     ensures
-        placed(old, d, b, mid, at),
+        placed(old, d, b, mid, (at, 1)),
 {
     let m = choose|m: Paths| #[trigger] chals_from(a, m, r.conn, 0, 4) && chals_from(m, b, r.refeed, 0, 4);
     let mid = |p: PathId| m.chals(p).len() as int;
@@ -228,7 +233,8 @@ proof fn lemma_started_placed(old: SpecServer, d: ConnId, a: Paths, b: Paths, r:
     assert forall|p: PathId, i: int| base(old, d, p).len() <= i < b.chals(p).len() implies {
         let e = #[trigger] b.chals(p)[i];
         &&& 0 <= e.0 < 4
-        &&& drawn_at(old.hist, old.hist.len() as int, Use::Challenge, e.1, at, spot_of(b, mid, p, i)) && spot_of(b, mid, p, i) >= RAND_POOL
+        &&& drawn_at(old.hist, old.hist.len() as int, Use::Challenge, e.1, at, spot_of(b, mid, p, i, 1))
+        &&& rank_of((at, spot_of(b, mid, p, i, 1))) == rank((at, 1))
     } by {
         assert(a.chals(p) == base(old, d, p));
         let e = b.chals(p)[i];
@@ -240,11 +246,12 @@ proof fn lemma_started_placed(old: SpecServer, d: ConnId, a: Paths, b: Paths, r:
         }
     }
     assert forall|p: PathId, i: int, q: PathId, j: int| #![trigger b.chals(p)[i], b.chals(q)[j]]
-        base(old, d, p).len() <= i < b.chals(p).len() && base(old, d, q).len() <= j < b.chals(q).len() && spot_of(b, mid, p, i) == spot_of(
+        base(old, d, p).len() <= i < b.chals(p).len() && base(old, d, q).len() <= j < b.chals(q).len() && spot_of(b, mid, p, i, 1) == spot_of(
             b,
             mid,
             q,
             j,
+            1,
         ) implies p == q && i == j by {
         assert(a.chals(p) == base(old, d, p) && a.chals(q) == base(old, d, q));
         let (e, f) = (b.chals(p)[i], b.chals(q)[j]);
@@ -258,19 +265,92 @@ proof fn lemma_started_placed(old: SpecServer, d: ConnId, a: Paths, b: Paths, r:
     mid
 }
 
-proof fn lemma_only(old: SpecServer, new: SpecServer, c: ConnId, moved: bool, mid: spec_fn(PathId) -> int, q: int)
+/// Challenge slice `j` of a due timer's draw was drawn, in the first pool.
+proof fn lemma_timer_slice(h: Seq<Ev>, q: int, again: bool, conn: Seq<u8>, j: int)
+    requires
+        h.len() > 0 && h[0] is Start,
+        timer_drew(h, q, again, conn),
+        0 <= j < 4,
+    ensures
+        drawn_at(h, h.len() as int, Use::Challenge, rand_chal(conn, j), q, chal_off(if again { 1 } else { 0 }, j)),
+{
+    let m: int = if again { 1 } else { 0 };
+    let start = if again { RAND_LEN as int } else { 0 };
+    let (p, p2) = choose|p: Seq<u8>, p2: Seq<u8>| half_at(h, q, true, p) && #[trigger] drawn_pool(p2, p) && conn == p2.subrange(start, start + RAND_LEN);
+    let o = chal_off(m, j);
+    assert(RAND_LEN == 129 && N_RANGES == 12);
+    assert(start == RAND_LEN * m);
+    assert(pool_spot(Use::Challenge, o));
+    assert(0 <= o && o + 8 <= RAND_POOL);
+    lemma_half(h, q, true, p);
+    assert forall|k: int| o <= k < o + 8 implies p2[k] == p[k] by {
+        assert(!in_ranges(k)) by {
+            assert forall|x: int| 0 <= x < N_RANGES implies !(#[trigger] range_off(x) <= k < range_off(x) + 8) by {
+                assert(range_off(x) == 129 * (x / 4) + 24 * (x % 4));
+                assert(0 <= x / 4 < 3 && 0 <= x % 4 < 4);
+            }
+        }
+    }
+    assert(rand_chal(conn, j) =~= p.subrange(o, o + 8));
+}
+
+/// A connection whose challenges, at most one a path by its first slice, came from a due timer's draw.
+#[verifier::spinoff_prover]
+proof fn lemma_timer_placed(old: SpecServer, d: ConnId, a: Paths, b: Paths, conn: Seq<u8>, at: (int, int)) -> (mid: spec_fn(PathId) -> int)
+    requires
+        old.hist.len() > 0 && old.hist[0] is Start,
+        at.1 == 0 || at.1 == 2,
+        timer_drew(old.hist, at.0, at.1 == 2, conn),
+        chals_from(a, b, conn, 0, 1),
+        forall|p: PathId| #[trigger] a.chals(p) == base(old, d, p),
+    ensures
+        placed(old, d, b, mid, at),
+{
+    let mid = |p: PathId| 0int;
+    reveal(chals_from);
+    reveal(placed);
+    assert forall|p: PathId| base(old, d, p).is_prefix_of(#[trigger] b.chals(p)) by {
+        assert(a.chals(p) == base(old, d, p));
+        assert(a.chals(p).is_prefix_of(b.chals(p)));
+    }
+    assert forall|p: PathId, i: int| base(old, d, p).len() <= i < b.chals(p).len() implies {
+        let e = #[trigger] b.chals(p)[i];
+        &&& e.0 == 0
+        &&& drawn_at(old.hist, old.hist.len() as int, Use::Challenge, e.1, at.0, spot_of(b, mid, p, i, at.1))
+        &&& rank_of((at.0, spot_of(b, mid, p, i, at.1))) == rank(at)
+    } by {
+        assert(a.chals(p) == base(old, d, p));
+        assert(RAND_LEN == 129);
+        lemma_timer_slice(old.hist, at.0, at.1 == 2, conn, 0);
+    }
+    assert forall|p: PathId, i: int, q: PathId, j: int| #![trigger b.chals(p)[i], b.chals(q)[j]]
+        base(old, d, p).len() <= i < b.chals(p).len() && base(old, d, q).len() <= j < b.chals(q).len() && spot_of(b, mid, p, i, at.1) == spot_of(
+            b,
+            mid,
+            q,
+            j,
+            at.1,
+        ) implies p == q && i == j by {
+        // one slice, so one challenge
+        assert(a.chals(p) == base(old, d, p) && a.chals(q) == base(old, d, q));
+        assert((b.chals(p)[i]).0 == 0 && (b.chals(q)[j]).0 == 0);
+    }
+    mid
+}
+
+proof fn lemma_only(old: SpecServer, new: SpecServer, c: ConnId, moved: bool, mid: spec_fn(PathId) -> int, at: (int, int))
     requires
         units_frame(old, new, Some(c)),
         new.slots.contains_key(c) ==> {
             &&& old.slots.contains_key(c) ==> old.slots[c].addrs.submap_of(new.slots[c].addrs)
             &&& if moved {
-                placed(old, c, paths_of(new.slots[c].q), mid, q)
+                placed(old, c, paths_of(new.slots[c].q), mid, at)
             } else {
                 old.slots.contains_key(c) && chals_same(paths_of(old.slots[c].q), paths_of(new.slots[c].q))
             }
         },
     ensures
-        unit_started(old, new, if moved { Some(c) } else { None }, mid, q),
+        unit_started(old, new, if moved { Some(c) } else { None }, mid, at),
 {
     assert forall|d: ConnId| #[trigger] new.slots.contains_key(d) implies old.slots.contains_key(d) || d == c by {}
 }
@@ -300,7 +380,7 @@ proof fn lemma_datagram_started(old: SpecServer, d: Seq<u8>, from: Addr, now: u6
         work_took(old.hist, at, rnd),
         dispatch_ok(old, d, from, now, rnd, new),
     ensures
-        unit_started(old, new, r.0, r.1, at),
+        unit_started(old, new, r.0, r.1, (at, 1)),
 {
     let none = |p: PathId| 0int;
     match shell_route(old, d, from) {
@@ -317,14 +397,14 @@ proof fn lemma_datagram_started(old: SpecServer, d: Seq<u8>, from: Addr, now: u6
                     assert(new.slots[c].addrs.contains_key(p) <==> old.slots[c].addrs.contains_key(p));
                 }
             }
-            lemma_only(old, new, c, true, mid, at);
+            lemma_only(old, new, c, true, mid, (at, 1));
             (Some(c), mid)
         },
         SpecRoute::Reset(c) if old.slots.contains_key(c) => {
             let tail = d.subrange(d.len() - 16, d.len() as int);
             let ev = choose|ev: Seq<AppEvent>| #[trigger] qs_reset_step(old.slots[c].q, tail, now, new.slots[c].q, ev);
             lemma_started_never(old.slots[c].q, new.slots[c].q);
-            lemma_only(old, new, c, false, none, at);
+            lemma_only(old, new, c, false, none, (at, 1));
             (None, none)
         },
         SpecRoute::NewInitial if accepted(old, d, from, now, rnd, new) => {
@@ -343,7 +423,7 @@ proof fn lemma_datagram_started(old: SpecServer, d: Seq<u8>, from: Addr, now: u6
             lemma_chals_ext(b, b, b, b, rnd.refeed, 0, 4);
             assert(started(a, b, rnd));
             let mid = lemma_started_placed(old, c, a, b, rnd, at);
-            lemma_only(old, new, c, true, mid, at);
+            lemma_only(old, new, c, true, mid, (at, 1));
             (Some(c), mid)
         },
         _ => {
@@ -355,26 +435,30 @@ proof fn lemma_datagram_started(old: SpecServer, d: Seq<u8>, from: Addr, now: u6
 
 /// One unit: the slot that started challenges, if one did, with the draw the unit took.
 #[verifier::spinoff_prover]
-pub proof fn lemma_unit_started(old: SpecServer, u: Unit, new: SpecServer, at: int) -> (r: (Option<ConnId>, spec_fn(PathId) -> int))
+pub proof fn lemma_unit_started(old: SpecServer, u: Unit, new: SpecServer, at: (int, int)) -> (r: (Option<ConnId>, spec_fn(PathId) -> int))
     requires
         old.hist.len() > 0 && old.hist[0] is Start,
         unit_ok(old, u, new),
-        draws(u) ==> exists|z: int| #[trigger] drew_at(old.hist, u, (at, z)),
+        draws(u) ==> drew_at(old.hist, u, at),
     ensures
         unit_started(old, new, r.0, r.1, at),
-        r.0 is Some ==> u is Datagram || u is Pump,
+        r.0 is Some ==> u is Datagram || u is Pump || u is Timer,
 {
     let none = |p: PathId| 0int;
     match u {
-        Unit::Datagram { d, from, now, rnd } => lemma_datagram_started(old, d, from, now, rnd, new, at),
+        Unit::Datagram { d, from, now, rnd } => {
+            assert(at == (at.0, 1int));
+            lemma_datagram_started(old, d, from, now, rnd, new, at.0)
+        },
         Unit::Timer { now, rnd } => {
             let (c, ev) = choose|c: ConnId, ev: Seq<AppEvent>|
                 old.timers.contains_key(c) && old.slots.contains_key(c) && new.slots.contains_key(c) && #[trigger] timeout_step(
                     old.slots[c].q, now, rnd.conn, new.slots[c].q, ev) && units_frame(old, new, Some(c)) && new.slots[c].addrs
                     == old.slots[c].addrs;
-            lemma_started_never(old.slots[c].q, new.slots[c].q);
-            lemma_only(old, new, c, false, none, at);
-            (None, none)
+            lemma_started_timeout(old.slots[c].q, now, rnd.conn, new.slots[c].q, ev);
+            let mid = lemma_timer_placed(old, c, paths_of(old.slots[c].q), paths_of(new.slots[c].q), rnd.conn, at);
+            lemma_only(old, new, c, true, mid, at);
+            (Some(c), mid)
         },
         Unit::Pump { now, rnd } => {
             let (c, ev, prog) = choose|c: ConnId, ev: Seq<AppEvent>, prog: (nat, nat, nat)|
@@ -382,8 +466,9 @@ pub proof fn lemma_unit_started(old: SpecServer, u: Unit, new: SpecServer, at: i
                     old.slots[c].q, now, rnd, new.slots[c].q, ev, prog) && units_frame(old, new, Some(c)) && new.slots[c].addrs
                     == old.slots[c].addrs;
             lemma_started_pump(old.slots[c].q, now, rnd, new.slots[c].q, ev, prog);
-            crate::theorem::lemma_drew_took(old.hist, u, (at, 1), rnd);
-            let mid = lemma_started_placed(old, c, paths_of(old.slots[c].q), paths_of(new.slots[c].q), rnd, at);
+            assert(at == (at.0, 1int));
+            crate::theorem::lemma_drew_took(old.hist, u, at, rnd);
+            let mid = lemma_started_placed(old, c, paths_of(old.slots[c].q), paths_of(new.slots[c].q), rnd, at.0);
             lemma_only(old, new, c, true, mid, at);
             (Some(c), mid)
         },
@@ -512,27 +597,27 @@ proof fn lemma_sent_none_started(old: SpecServer, slot: ConnId, now: u64, new: S
 // The places, one unit on
 // =====================================================================================================================
 
-pub open spec fn placed_on(old: SpecServer, new: SpecServer, w: World, w2: World, ch: Chals, mid: (spec_fn(PathId) -> int, int)) -> Chals {
+pub open spec fn placed_on(old: SpecServer, new: SpecServer, w: World, w2: World, ch: Chals, mid: (spec_fn(PathId) -> int, (int, int))) -> Chals {
     Chals {
         cnt: |j: int, p: PathId| if led(w2, j) { paths_of(new.slots[leader(w2, j)].q).chals(p).len() } else { (ch.cnt)(j, p) },
         loc: |j: int, p: PathId, i: int|
             if j < w.ls.len() && held(ch, j, p, i) {
                 (ch.loc)(j, p, i)
             } else {
-                (mid.1, spot_of(paths_of(new.slots[leader(w2, j)].q), mid.0, p, i))
+                (mid.1.0, spot_of(paths_of(new.slots[leader(w2, j)].q), mid.0, p, i, mid.1.1))
             },
     }
 }
 
 /// The unit `lemma_challenged_step` is about.
-pub open spec fn step_on(old: SpecServer, new: SpecServer, w: World, w2: World, ch: Chals, b: int, c: Option<ConnId>, mid: (spec_fn(PathId) -> int, int))
+pub open spec fn step_on(old: SpecServer, new: SpecServer, w: World, w2: World, ch: Chals, b: int, c: Option<ConnId>, mid: (spec_fn(PathId) -> int, (int, int)))
     -> bool {
     &&& chals_told(old, w, ch, b)
     &&& world_ok(old, w) && world_ok(new, w2)
     &&& carried(w, w2) && w.ls.len() <= w2.ls.len()
     &&& old.hist.is_prefix_of(new.hist)
     &&& unit_started(old, new, c, mid.0, mid.1)
-    &&& c is Some ==> 0 <= mid.1 && b <= rank((mid.1, 1))
+    &&& c is Some ==> 0 <= mid.1.0 && b <= rank(mid.1)
 }
 
 pub proof fn lemma_leader(s: SpecServer, w: World, d: ConnId)
@@ -551,7 +636,7 @@ pub proof fn lemma_leader(s: SpecServer, w: World, d: ConnId)
 }
 
 /// What a led life had, by its slot.
-proof fn lemma_base(old: SpecServer, new: SpecServer, w: World, w2: World, ch: Chals, b: int, c: Option<ConnId>, mid: (spec_fn(PathId) -> int, int), d: ConnId, p: PathId)
+proof fn lemma_base(old: SpecServer, new: SpecServer, w: World, w2: World, ch: Chals, b: int, c: Option<ConnId>, mid: (spec_fn(PathId) -> int, (int, int)), d: ConnId, p: PathId)
     requires
         step_on(old, new, w, w2, ch, b, c, mid),
         w2.who.contains_key(d),
@@ -579,7 +664,7 @@ proof fn lemma_base(old: SpecServer, new: SpecServer, w: World, w2: World, ch: C
 }
 
 /// A challenge of the lives after the unit: one there was, or a new one of slot `c`.
-proof fn lemma_held(old: SpecServer, new: SpecServer, w: World, w2: World, ch: Chals, b: int, c: Option<ConnId>, mid: (spec_fn(PathId) -> int, int), j: int, p: PathId, i: int)
+proof fn lemma_held(old: SpecServer, new: SpecServer, w: World, w2: World, ch: Chals, b: int, c: Option<ConnId>, mid: (spec_fn(PathId) -> int, (int, int)), j: int, p: PathId, i: int)
     requires
         step_on(old, new, w, w2, ch, b, c, mid),
         0 <= j < w2.ls.len(),
@@ -592,8 +677,8 @@ proof fn lemma_held(old: SpecServer, new: SpecServer, w: World, w2: World, ch: C
             } else {
                 &&& c matches Some(d) && w2.who.contains_key(d) && w2.who[d] == j
                 &&& c matches Some(d) && base(old, d, p).len() <= i < paths_of(new.slots[d].q).chals(p).len() && loc == (
-                    mid.1,
-                    spot_of(paths_of(new.slots[d].q), mid.0, p, i),
+                    mid.1.0,
+                    spot_of(paths_of(new.slots[d].q), mid.0, p, i, mid.1.1),
                 )
             }
         }),
@@ -611,14 +696,14 @@ proof fn lemma_held(old: SpecServer, new: SpecServer, w: World, w2: World, ch: C
     }
 }
 
-/// A new challenge is in the work's part of the unit's draw.
-proof fn lemma_held_rank(old: SpecServer, new: SpecServer, w: World, w2: World, ch: Chals, b: int, c: Option<ConnId>, mid: (spec_fn(PathId) -> int, int), j: int, p: PathId, i: int)
+/// A new challenge is in the unit's part of the draw.
+proof fn lemma_held_rank(old: SpecServer, new: SpecServer, w: World, w2: World, ch: Chals, b: int, c: Option<ConnId>, mid: (spec_fn(PathId) -> int, (int, int)), j: int, p: PathId, i: int)
     requires
         step_on(old, new, w, w2, ch, b, c, mid),
         0 <= j < w2.ls.len(),
         held(placed_on(old, new, w, w2, ch, mid), j, p, i),
     ensures
-        !(j < w.ls.len() && held(ch, j, p, i)) ==> c is Some && rank_of((placed_on(old, new, w, w2, ch, mid).loc)(j, p, i)) == rank((mid.1, 1)),
+        !(j < w.ls.len() && held(ch, j, p, i)) ==> c is Some && rank_of((placed_on(old, new, w, w2, ch, mid).loc)(j, p, i)) == rank(mid.1),
 {
     lemma_held(old, new, w, w2, ch, b, c, mid, j, p, i);
     if !(j < w.ls.len() && held(ch, j, p, i)) {
@@ -629,12 +714,12 @@ proof fn lemma_held_rank(old: SpecServer, new: SpecServer, w: World, w2: World, 
         let ps = paths_of(new.slots[d].q);
         assert(placed(old, d, ps, mid.0, mid.1));
         assert(ps.chals(p)[i] == ps.chals(p)[i]);
-        assert(spot_of(ps, mid.0, p, i) >= RAND_POOL);
+        assert(rank_of((mid.1.0, spot_of(ps, mid.0, p, i, mid.1.1))) == rank(mid.1));
     }
 }
 
 /// What a life had held it still holds, at the same place.
-proof fn lemma_kept(old: SpecServer, new: SpecServer, w: World, w2: World, ch: Chals, b: int, c: Option<ConnId>, mid: (spec_fn(PathId) -> int, int), j: int, p: PathId, i: int)
+proof fn lemma_kept(old: SpecServer, new: SpecServer, w: World, w2: World, ch: Chals, b: int, c: Option<ConnId>, mid: (spec_fn(PathId) -> int, (int, int)), j: int, p: PathId, i: int)
     requires
         step_on(old, new, w, w2, ch, b, c, mid),
         0 <= j < w.ls.len(),
@@ -651,11 +736,11 @@ proof fn lemma_kept(old: SpecServer, new: SpecServer, w: World, w2: World, ch: C
 }
 
 #[verifier::spinoff_prover]
-proof fn lemma_step_apart(old: SpecServer, new: SpecServer, w: World, w2: World, ch: Chals, b: int, c: Option<ConnId>, mid: (spec_fn(PathId) -> int, int), b2: int)
+proof fn lemma_step_apart(old: SpecServer, new: SpecServer, w: World, w2: World, ch: Chals, b: int, c: Option<ConnId>, mid: (spec_fn(PathId) -> int, (int, int)), b2: int)
     requires
         step_on(old, new, w, w2, ch, b, c, mid),
         b <= b2,
-        c is Some ==> rank((mid.1, 1)) < b2,
+        c is Some ==> rank(mid.1) < b2,
     ensures
         places_apart(placed_on(old, new, w, w2, ch, mid), w2.ls.len() as int, b2),
 {
@@ -707,7 +792,7 @@ pub proof fn lemma_sent_to(ch: Chals, n: int, b: int, j: int, addrs: Map<PathId,
 }
 
 #[verifier::spinoff_prover]
-proof fn lemma_step_placed(old: SpecServer, new: SpecServer, w: World, w2: World, ch: Chals, b: int, c: Option<ConnId>, mid: (spec_fn(PathId) -> int, int), d: ConnId)
+proof fn lemma_step_placed(old: SpecServer, new: SpecServer, w: World, w2: World, ch: Chals, b: int, c: Option<ConnId>, mid: (spec_fn(PathId) -> int, (int, int)), d: ConnId)
     requires
         step_on(old, new, w, w2, ch, b, c, mid),
         w2.who.contains_key(d),
@@ -748,7 +833,7 @@ proof fn lemma_step_placed(old: SpecServer, new: SpecServer, w: World, w2: World
 
 /// The draws of a life grew, and are ones of its challenges.
 #[verifier::spinoff_prover]
-proof fn lemma_step_life(old: SpecServer, new: SpecServer, w: World, w2: World, ch: Chals, b: int, c: Option<ConnId>, mid: (spec_fn(PathId) -> int, int), b2: int, tk: IdPlaces, j: int)
+proof fn lemma_step_life(old: SpecServer, new: SpecServer, w: World, w2: World, ch: Chals, b: int, c: Option<ConnId>, mid: (spec_fn(PathId) -> int, (int, int)), b2: int, tk: IdPlaces, j: int)
     requires
         step_on(old, new, w, w2, ch, b, c, mid),
         places_apart(placed_on(old, new, w, w2, ch, mid), w2.ls.len() as int, b2),
@@ -804,12 +889,12 @@ proof fn lemma_step_life(old: SpecServer, new: SpecServer, w: World, w2: World, 
 
 /// One unit: the places of the lives after it (whose tokens are `tk`'s, `tokens.rs`).
 #[verifier::spinoff_prover]
-pub proof fn lemma_challenged_step(old: SpecServer, new: SpecServer, w: World, w2: World, ch: Chals, b: int, c: Option<ConnId>, mid: (spec_fn(PathId) -> int, int), b2: int, tk: IdPlaces)
+pub proof fn lemma_challenged_step(old: SpecServer, new: SpecServer, w: World, w2: World, ch: Chals, b: int, c: Option<ConnId>, mid: (spec_fn(PathId) -> int, (int, int)), b2: int, tk: IdPlaces)
     -> (ch2: Chals)
     requires
         step_on(old, new, w, w2, ch, b, c, mid),
         b <= b2 <= 3 * new.hist.len(),
-        c is Some ==> rank((mid.1, 1)) < b2,
+        c is Some ==> rank(mid.1) < b2,
     ensures
         chals_told(new, filled(new, w2, ch2, tk), ch2, b2),
         forall|j: int| 0 <= j < w2.ls.len() ==> (#[trigger] w2.ls[j]).chals.submap_of(fill_one(new, w2, ch2, tk, j).chals),

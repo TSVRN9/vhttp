@@ -274,8 +274,11 @@ proof fn lemma_sat_pns(z: SpecConn)
 proof fn lemma_sat_held(z: SpecConn)
     requires
         z.rx_log.len() <= 1,
+        z.rx_log.len() > 0 ==> !(z.rx_log[0].p.kind is Handshake),
         z.paths.paths.ids() == seq![0u64],
         z.hs.hs_path == 0,
+        z.out_log.len() == 0 || z.out_log == seq![sat_ping()],
+        z.v_phase_spec() is Closing ==> z.live.live_i || z.live.complete,
     ensures
         crate::api_spec::held::hs_logged(z),
         crate::api_spec::held::one_path(z),
@@ -284,6 +287,11 @@ proof fn lemma_sat_held(z: SpecConn)
     reveal(crate::api_spec::held::hs_logged);
     reveal(crate::api_spec::held::one_path);
     assert(z.paths.paths.ids()[0] == 0u64);
+    assert(!crate::api_spec::held::has_close(z.out_log)) by {
+        if z.out_log == seq![sat_ping()] {
+            assert(sat_ping().packets.len() == 1);
+        }
+    }
 }
 
 /// Nor is a number passed over.
@@ -717,6 +725,7 @@ proof fn lemma_sat_timers(z: SpecConn, zc: SpecConn, tp: TransportParams, tp_pee
     lemma_sat_rx_none(z);
     crate::conn::lemma_chals_kept(z.paths.paths, z.paths.paths, sat_rand(), 0);
     crate::conn::lemma_chals_kept(z.paths.paths, z.paths.paths, sat_rand(), z.paths.chal_used as int);
+    crate::api_spec::conn_paths::lemma_kept_timer(z, z, sat_rand());
     crate::conn::lemma_credits_view_same(z);
     crate::conn::lemma_judged_empty(z, z, 1, 0, None);
     crate::rfc_conn::lemma_lawful_none(z, z);
@@ -1541,6 +1550,7 @@ proof fn lemma_sat_open_inv1(z: SpecConn, tp: TransportParams)
         z.paths.paths.wf(),
         z.hs.hs_path == 0,
         z.rx_log.len() <= 1,
+        z.rx_log.len() > 0 ==> !(z.rx_log[0].p.kind is Handshake),
         z.cids.peer_cids.entries().len() == 1 && z.cids.peer_cids.entries()[0].4 == 0,
         sat_unsent(z.lc.lc),
         z.cids.local_cids.active_spec().len() == 1,
@@ -1662,6 +1672,7 @@ proof fn lemma_sat_halves(z: SpecConn, tp: TransportParams)
     requires
         sat_half_a(z, tp),
         sat_half_b(z),
+        z.rx_log.len() > 0 ==> !(z.rx_log[0].p.kind is Handshake),
     ensures
         conn_inv(z),
 {
@@ -2755,6 +2766,7 @@ proof fn lemma_sat_open_at(z: SpecConn, tp_peer: TransportParams)
     reveal(SpecConn::v_read_same);
     super::unfold::lemma_unfold_v_ld_env(z);
     crate::conn::lemma_chals_kept(z.paths.paths, z.paths.paths, sat_rand(), 0);
+    crate::api_spec::conn_paths::lemma_kept_timer(z, z, sat_rand());
     assert(!z.paths.paths.has(1));
     assert(Seq::<crate::route::CidUpdate>::empty().skip(0) =~= Seq::<crate::route::CidUpdate>::empty());
     assert forall|t: [u8; 16]| !crate::cid::reset_match(z.cids.peer_cids.entries(), t@) by {

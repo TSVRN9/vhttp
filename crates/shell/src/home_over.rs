@@ -579,15 +579,6 @@ proof fn lemma_limit_out(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<Sp
     ensures
         lim <= max_streams(kept_out(h, whole_of(run, units, k)[led_of(run, units, k).0.who[c]]), true, cfg.params@.initial_max_streams_bidi),
 {
-    hide(server_ok_run);
-    hide(sent_all);
-    hide(sent_done);
-    hide(says_told);
-    hide(max_streams);
-    hide(kept_out);
-    hide(kept_in);
-    hide(whole_of);
-    hide(led_of);
     let a = whole_of(run, units, k)[led_of(run, units, k).0.who[c]];
     let first = cfg.params@.initial_max_streams_bidi;
     if lim > first {

@@ -136,6 +136,9 @@ impl Connection {
     {
         let w: int = if !l1 && li && lh { 1 } else { 0 };
         assert(d.packets[w].kind == top_live(li, lh, l1));
+        if li && !l1 {
+            assert(d.packets[0].kind is Initial);
+        }
     }
 
     /// The datagram of `close_packets` for `close_spaces`' spaces is `close_tx`.
