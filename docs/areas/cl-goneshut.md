@@ -29,7 +29,8 @@ every history not marked proved.
 | Our close went out to a proved client after a datagram we sent, nothing having ended the connection before it | proved | `closed_by_server` |
 | Our close (any code) to a proved client after a packet that did not end the connection, whose frames gave no shorter probe timeout than the whole packet (no ACK, or one that did not raise it) | proved | `gone_still::lemma_gone_after`, `closed_after` |
 | The same with H3_NO_ERROR, whatever the ACK did | proved | `closed_by_stop` |
-| The same with another code, and an ACK frame that raised the probe timeout | left | `gone_took` keeps only the least of the cuts. Needed of `gone_first`: a packet after which the unit closed for HTTP/3 had all its frames taken (quictls `took_first` gives some first `f` of them) |
+| An application's close (any code) after that packet, whatever the ACK did | proved | `closed_after`: HTTP/3 closes only once all the frames are taken (quictls `lemma_one_app`, `gone_first::took_whole`, `gone_app`) |
+| A transport close of ours after a packet that did not end the connection, with an ACK frame that raised the probe timeout | left | the close is TLS's (`closed_by_tls` covers some), the AEAD limit's or a timer's; `gone_took` keeps only the least of the cuts |
 | The closing packet (ours found, or the client's CLOSE) not first of its datagram, as an ACK packet before it in one datagram | left | `gone_took` says nothing of it (`took_last`); needs quictls `lemma_one_heard` for a call that took two packets |
 | Bytes for TLS before that packet with no datagram since | left | the same clause |
 | That packet asks us to retire connection IDs (`asks_retire`) | left | `told_retire`, see cl-gone.md |
@@ -102,3 +103,6 @@ Checked: `quic/{path,conn::cids,api_spec::conn_paths}`, `shell/{gone_unasked,gon
 changed. Not run: a crate whole.
 
 Checked at ff4b8aa64: `shell/{gone_still,gone_idle,act_ok}`, `cargo test --workspace`, every cheap gate. Not run: a crate whole, ct-check.
+
+`closed_after` with application closes: `quick.sh` on `shell/{gone_app,gone_first,gone_still,gone_idle,gone_stop,act_ok}` and
+`quictls/{qsg::heard_one,qsg::cuts,closing_read}`. No exec code changed. Not run: a crate whole.
