@@ -28,3 +28,11 @@ What the merged tree needed (no statement changed by these):
 Checked: quic, quictls, h3, shell whole on seed 0 (dearest 7.48M), `cargo test --workspace` (1169), ct-check (semconf 31723/31723, dumps 58/58), the cheap
 gates, duvet, citations, sc_conn_view, sc_rel. MAX_UNCALLED unchanged. Not run: seeds 1-4 on the merged tree (the split proofs on their modules only),
 mutants, acceptance; `cargo fmt` is not installed here.
+
+## Third and fourth handover: quits d3ecbf819, then weave
+
+quits d3ecbf819 (quic only) merged with nothing to mend. weave: 9402426cd, the accepted d112c1af3 with its author's mends for batches 11 and 12, which
+were not reviewed apart from it. One mend of ours: the datagram arm of shell `lemma_unit_as` says the four-argument `moved_as`.
+
+Checked: the four crates whole on seed 0 (quic on the quits tree, which weave does not touch), `cargo test --workspace` (1169), ct-check, the cheap gates.
+Not run: seeds 1-4, mutants, acceptance.
