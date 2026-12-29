@@ -131,6 +131,7 @@ mod tx_close;
 mod getters;
 mod helpers;
 pub(crate) use helpers::copy_tp;
+mod behind;
 mod rx;
 mod rx_frames;
 mod cids;
@@ -2372,6 +2373,7 @@ impl Connection {
         now: u64,
         rand: &[u8; RAND_LEN],
         r: Ghost<nat>,
+        first: bool,
     ) -> bool {
         &&& new.wf()
         &&& new.settled()
@@ -2390,8 +2392,8 @@ impl Connection {
         // The positions held grow by at most the CRYPTO bytes of the packets, and not at all unless open.
         &&& new.crypto_kept_g(old, plains_crypto(crate::protect::plains_view(packets@)))
         &&& !(old.phase_spec() is Open) ==> new.crypto_kept(old)
-        // §8.1: a datagram on a known path is counted, and nothing after undoes the count.
-        &&& old.has_path(path) && !(old.phase_spec() is Draining) && !(old.phase_spec() is Closed) ==> recv_counted(
+        // §8.1: a datagram on a known path is counted by its first pass, and nothing after undoes the count.
+        &&& first && old.has_path(path) && !(old.phase_spec() is Draining) && !(old.phase_spec() is Closed) ==> recv_counted(
             old.amp_trace(path),
             new.amp_trace(path),
             datagram_len as nat,
@@ -2403,7 +2405,7 @@ impl Connection {
         &&& new.now_spec() == crate::api_spec::ld_run::clamped(now, old.now_spec())
         // QC6-LIFT (CIMPL-R1, CONN-ACK): the recovery's events, sound, in datagram order and complete (conn/rx_rec.rs).
         &&& rx_rec_steps(old.rs_view(), new.rs_view(), old.ld_run(), new.ld_run(), path, crate::protect::plains_view(packets@), new.now_spec(),
-            old.peer_ack_tp_spec(), new.rx_rec_req(old, path), new.rx_paths(old, datagram_len as nat, rand@))
+            old.peer_ack_tp_spec(), new.rx_rec_req(old, path), paths_in(new.rx_paths(old, datagram_len as nat, rand@), first))
         // RFC 9000 §19.6: the CRYPTO frames that arrived are the packets' (conn/came.rs).
         &&& new.crypto_came(old, crate::protect::plains_view(packets@))
         // RFC 9002 §7.7: a new burst allowance iff a packet that authenticated was processed (conn/rx_rec.rs).
@@ -3097,6 +3099,7 @@ impl Connection {
         error: Option<(u64, PlainPacket)>,
         now: u64,
         rand: &[u8; RAND_LEN],
+        first: bool,
     ) -> bool {
         &&& new.wf()
         &&& new.settled()
@@ -3112,8 +3115,8 @@ impl Connection {
         // The positions held grow by at most the CRYPTO bytes of the packets, and not at all unless open.
         &&& new.crypto_kept_g(old, plains_crypto(crate::protect::plains_view(packets@)))
         &&& !(old.phase_spec() is Open) ==> new.crypto_kept(old)
-        // §8.1: a datagram on a known path is counted, and nothing after undoes the count.
-        &&& old.has_path(path) && !(old.phase_spec() is Draining) && !(old.phase_spec() is Closed) ==> recv_counted(
+        // §8.1: a datagram on a known path is counted by its first pass, and nothing after undoes the count.
+        &&& first && old.has_path(path) && !(old.phase_spec() is Draining) && !(old.phase_spec() is Closed) ==> recv_counted(
             old.amp_trace(path),
             new.amp_trace(path),
             datagram_len as nat,
@@ -3125,7 +3128,7 @@ impl Connection {
         &&& new.now_spec() == crate::api_spec::ld_run::clamped(now, old.now_spec())
         // QC6-LIFT (CIMPL-R1, CONN-ACK): the recovery's events, sound, in datagram order and complete (conn/rx_rec.rs).
         &&& rx_rec_steps(old.rs_view(), new.rs_view(), old.ld_run(), new.ld_run(), path, crate::protect::plains_view(packets@), new.now_spec(),
-            old.peer_ack_tp_spec(), new.rx_rec_req(old, path), new.rx_paths(old, datagram_len as nat, rand@))
+            old.peer_ack_tp_spec(), new.rx_rec_req(old, path), paths_in(new.rx_paths(old, datagram_len as nat, rand@), first))
         // RFC 9000 §19.6: the CRYPTO frames that arrived are the packets' (conn/came.rs).
         &&& new.crypto_came(old, crate::protect::plains_view(packets@))
         // RFC 9002 §7.7: a new burst allowance iff a packet that authenticated was processed (conn/rx_rec.rs).

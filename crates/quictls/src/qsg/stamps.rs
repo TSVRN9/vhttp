@@ -134,10 +134,11 @@ pub proof fn lemma_stamp_receive(old: SpecQuicServer, d: Seq<u8>, path: PathId, 
     let (c0, c1, c2) = (old.h3s.conn, s1.h3s.conn, s2.h3s.conn);
     assert(stamp_on(old, s1, now) && conn_on(c0, c1)) by {
         reveal(h3s_step_receive_kp);
-        let rx = rx_of_kp(c0, old.keys, old.kp, old.failed_lh, qs_nn(old), d, now).0;
-        lemma_on_pipe(c0, rx, d, path, now, r.conn, c1);
-        lemma_timed_pipe(c0, rx, d, path, now, r.conn, c1);
-        lemma_stamp_pipe(c0, rx, d, path, now, r.conn, c1);
+        let x = rx_of_kp(c0, old.keys, old.kp, old.failed_lh, qs_nn(old), d, now);
+        let w = quic::api_spec::pipe_step::pass_cx(c0, old.keys, qs_nn(old), d, path, now, r.conn);
+        lemma_on_pipe(w, c0, x.0, x.1, x.2, c1, s1.kp, s1.failed_lh);
+        lemma_timed_pipe(w, c0, x.0, x.1, x.2, c1, s1.kp, s1.failed_lh);
+        lemma_stamp_pipe(w, c0, x.0, x.1, x.2, c1, s1.kp, s1.failed_lh);
     }
     lemma_stamp_fed(s1, s2, now);
     lemma_stamp_then(old, s1, s2, now);
@@ -211,12 +212,37 @@ proof fn lemma_stamp_first(d: Seq<u8>, path: PathId, now: u64, rand: Seq<u8>, tp
         stamped(c0, c, now),
         timed_to(c0, c, now),
 {
+    hide(quic::api_spec::conn_step::conn_step_on_datagram);
+    hide(quic::api::conn::conn_inv);
     reveal(accept_datagram_step);
-    let c0 = choose|c0: SpecConn| #[trigger] quic::api_spec::pipe_step::accept_mid(d, path, now, rand, tp, k, c0, c);
+    let f = choose|f: nat| #[trigger] quic::api_spec::pipe_step::accept_counted(d, path, now, rand, tp, k, c, f);
+    reveal(quic::api_spec::pipe_step::accept_counted);
+    let c0 = choose|c0: SpecConn| #[trigger] quic::api_spec::pipe_step::accept_mid(d, path, now, rand, tp, k, c0, c, f);
     let rx = quic::protect::rfc_open_datagram(d, quic::pipeline::rx_keys(k, false), seq![None, None, None]);
-    lemma_timed_datagram(c0, c, path, d.len() as usize, rx.packets, rx.error, now, rand);
-    lemma_stamp_datagram(c0, c, path, d.len() as usize, rx.packets, rx.error, now, rand);
+    let (m, kp, nn) = choose|m: SpecConn, kp: Option<quic::api_spec::p4d::SpecKeyPhase>, nn: SpecKeyPair| quic::api_spec::conn_step::conn_step_on_datagram(c0, m, path,
+        d.len() as usize, rx.packets, rx.error, now, rand) && quic::api::conn::conn_inv(m) && #[trigger] quic::api_spec::passes::passes(
+        quic::api_spec::pipe_step::accept_cx(d, path, now, rand, k, nn), m, rx.end, None, quic::api_spec::p4d_pipe::accept_failed(d, k), c, kp, f);
+    let w = quic::api_spec::pipe_step::accept_cx(d, path, now, rand, k, nn);
+    lemma_stamp_walk(c0, w, m, path, d.len() as usize, rx.packets, rx.error, now, rand, rx.end, quic::api_spec::p4d_pipe::accept_failed(d, k), c, kp, f);
     c0
+}
+
+/// What the first pass and those behind it stamped, from the connection before the datagram.
+#[verifier::spinoff_prover]
+proof fn lemma_stamp_walk(c0: SpecConn, w: quic::api_spec::passes::PassCx, m: SpecConn, path: PathId, len: usize, ps: Seq<quic::datagram::SpecPlain>,
+    e: Option<(u64, quic::datagram::SpecPlain)>, now: u64, rand: Seq<u8>, off: nat, f0: nat, c: SpecConn, kp: Option<quic::api_spec::p4d::SpecKeyPhase>, f: nat)
+    requires
+        quic::api_spec::conn_step::conn_step_on_datagram(c0, m, path, len, ps, e, now, rand),
+        quic::api_spec::passes::passes(w, m, off, None, f0, c, kp, f),
+        w.now == now,
+    ensures
+        stamped(c0, c, now),
+        timed_to(c0, c, now),
+{
+    lemma_timed_datagram(c0, m, path, len, ps, e, now, rand);
+    lemma_stamp_datagram(c0, m, path, len, ps, e, now, rand);
+    lemma_stamp_passes(c0, w, m, off, None, f0, c, kp, f);
+    lemma_timed_passes(c0, w, m, off, None, f0, c, kp, f);
 }
 
 /// The stash's refeed in a pump.
