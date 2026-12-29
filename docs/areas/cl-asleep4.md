@@ -77,6 +77,18 @@ Still asked of `Close` on a connection that is not open:
      to tie `secrets` of the statement's TLS to `quic`'s keys, and `quic` to say a close goes in every space it holds; `close_carries` gives
      only the highest).
 
+**Draining with a close that never went: it happens, and the server is right** (2026-12-29, `quic/tests/closing_packet.rs`
+`a_reset_drops_a_close_held_back_on_a_new_path`). A closing connection whose first close the amplification limit holds back, on a path the
+client moved to, takes a Stateless Reset, drains, and never sends it. RFC 9000 §10.2.2 and §10.3.1 forbid sending there, so no server change.
+The statement needs none either, and no ruling: it excuses a `closed_by_them` connection, and `reset_ok` does not ask the connection to be
+open. It is the server's account that records `Act::Reset` only for an open one (`exact::reset_now`). The work, not started:
+quictls promises a closing connection that drains only `token_told` (`resets::drained_by`), so it first has to promise `reset_told` there;
+then `said_acts` records the `Reset` for Closing too, with `client_reset`, `own_reset`, `reset_out`, `drain_told`, `h3_run` and `closed_h3`
+following. Once that holds, every Draining connection is `closed_by_them` and owes no `Close`, spaces left out included.
+
+`quic` itself puts a close in every live space (`lifecycle::close_spaces`: all live ones until the handshake is complete, then 1-RTT);
+`close_carries_at` promises only the highest. So item 1's last case is a gap in the promise, not in what the server does.
+
 Ownership (coordinator, 2026-12-29 10:12 UTC): `Wake` of a connection that is not open, and the queued open connection's duties that
 rest on work left, are session echofull2's (`phase-cl-queued`). This area keeps every `Close` arm and `owes_wide` of a moved client.
 
