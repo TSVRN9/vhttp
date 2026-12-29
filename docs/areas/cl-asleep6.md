@@ -14,16 +14,23 @@ Takes over from cl-asleep4 (`docs/areas/cl-asleep4.md`, merged here with phase-s
 
 ## Open
 
-- **`owes_wide` of a client that moved.** Not started as a proof. It needs two facts and has neither:
-  1. The server's active path is the acts' `current_path` (the road). Of a moved client that is recpaths' road step
-     (`road_upto::road_step`), under way on phase-cl-recpaths5 and concluded on no branch at 2026-12-29 20:20. `paths_run::lemma_paths_views`
-     and `told_views` give round trips and windows under `dg_held` and `open_carried`, not the road.
-  2. A tie from the acts to the second validation, at every view: the active path is `mtu_due` only if no 1-RTT packet without a
-     PATH_RESPONSE came from its address since the answer (`master::came_after`). quic has the step half (`conn_paths::conn_probes_kept`:
-     a path is left `path_unprobed` only with both probe draws spent) and asks on the next packet and on a path come back or fallen back
-     to. Nothing carries it over the run, and nothing ties `challenged(.., true)` to the path's state.
-  Read off the code, not proved: no server bug. A pending challenge has no deadline until it is sent (`path::take_challenge`), and one sent
-  padded ends the duty.
+- **`owes_wide` of a client that moved.** No lemma yet. phase-cl-recpaths5 (00881ffac) is merged.
+  Read off the code, not proved: no server bug. Every way onto the active path asks (`on_path_response` while two probe draws are left,
+  `after_one_rtt` on the next packet, `migrate`'s `fresh`, the fallback in `timers`); a pending challenge has no deadline until it is
+  sent (`path::take_challenge`); one sent padded ends the duty. `challenged(.., true)` counts an answer the server dropped as late,
+  but then a clock read between the deadline and the answer has moved `current_path` off `x`, so no debt for `x` follows; with no
+  such read, the server takes the answer too (`receive` runs no timer first).
+  Proof wanted, at a clock read of an open connection, `q` the active path, `x` its address and `current_path`:
+  1. The road: `road_upto::road_view` at that view (`road_upto::lemma_road_rtts`, from `road_step`, `rtts_step`, `road_upto(0)`;
+     phase-cl-recpaths5 has `road_step` open). Take it as a `requires`.
+  2. Sent: `q` has no owed challenge (`v_paths_out`, where `may_reach` and `tracked < N_DATA` make `path_fits` true: that tie is not
+     there). `v_paths_out` also asks `path_fits` of `cwnd` and the burst, which `room_on` states of the acts.
+  3. Validated: an answered `x` has `q` validated (`paths_valid::lemma_paths_same`, but where `answers_kept` fails).
+  4. Width: `q.mtu_ok` implies `carried_full(x)`; a challenge `q` waits on went to `x` in an act, padded as `q` has it. No lemma.
+  5. The second validation: `q` active is `path_unprobed` only if no 1-RTT packet without a PATH_RESPONSE came from `x` since the
+     answer (`came_after`). quic has the step (`conn_paths::conn_probes_kept`: unprobed only with both probe draws spent) and
+     `after_one_rtt`'s ensures; nothing carries it to the datagram or the run.
+  Each of 4 and 5 is a walk over every unit kind, of the size of `paths_valid`.
 - **`told_retire` of a moved client.** The next narrowing is cl-asleep4's: the last packet's NEW_CONNECTION_ID repeats a sequence number
   received before (or 0, which no frame need have brought). A new number brings an unused ID, so nothing strands. It needs: `conn_inv`,
   `received_cids` is within 0 and the numbers of the NEW_CONNECTION_ID frames of `rx_log`; the frame step, a `strand_active` comes only
