@@ -615,10 +615,13 @@ proof fn lemma_lift_timed(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, uni
     let (a, g) = (l.acts.drop_last(), m.acts.drop_last());
     let at = run[i].hist.len() as int;
     lemma_gone_how_said(h, cfg, run, units, ts, i, c);
-    if gone_else_said(h, cfg, l, a, at) {
+    assert(m == whole(run, units, ts)[j]) by {
+        reveal(same_life);
+    }
+    if gone_else_said(h, cfg, l, a, at) && crate::moved_over::else_said_moved(h, cfg, l, m, a, at) {
         lemma_rest_said(h, cfg, l, m, a, g, at);
         assert(false);
-    } else if failed_shut(h, cfg, l, a) {
+    } else if failed_shut(h, cfg, l, a) && crate::moved_over::failed_moved(h, cfg, l, m, a) {
         lemma_rest_failed(h, cfg, l, m, a, g);
         assert(false);
     } else if moved_about(h, l) {

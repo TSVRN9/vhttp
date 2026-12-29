@@ -51,6 +51,7 @@ proof fn lemma_by_timer(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units
         same_life(ts[j], l),
         life_timed(h, ts[j]),
         life_timed(h, l),
+        l.acts == whole_of(run, units, units.len() as int)[j],
         one_address(h, l, x),
         l.acts.len() > 0,
         l.acts.last() matches Act::Gone { at } && !gone_else(h, l.acts.drop_last(), at),
@@ -83,7 +84,10 @@ proof fn lemma_by_timer(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units
         lemma_rest_else(h, a, g, at);
         assert(false);
     }
-    if failed_shut(h, cfg, y, a) {
+    if failed_shut(h, cfg, y, a) && crate::moved_over::failed_moved(h, cfg, y, l, a) {
+        assert(l == whole(run, units, ts)[j]) by {
+            reveal(same_life);
+        }
         crate::blind_gone::lemma_rest_failed(h, cfg, y, l, a, g);
         assert(false);
     }
@@ -160,6 +164,7 @@ pub proof fn lemma_open_unended(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer
         same_life(ts[j], ls[j]),
         life_timed(h, ts[j]),
         life_timed(h, ls[j]),
+        ls[j].acts == whole_of(run, units, units.len() as int)[j],
         0 <= k <= units.len(),
         j < led_of(run, units, k).0.ls.len(),
         led(led_of(run, units, k).0, j),
@@ -179,14 +184,21 @@ pub proof fn lemma_open_unended(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer
             assert(w.who.dom().contains(c));
             assert(run[k].slots.dom().contains(c));
         }
-        crate::over_why::lemma_end_known(h, cfg, run, units, ts, k, c);
+        crate::moved_over::lemma_end_moves(h, cfg, run, units, ts, k, c);
         let (a, b) = (w.ls[j].acts, whole_of(run, units, k)[j]);
         lemma_wholes_upto(h, cfg, run, units, k, k);
+        lemma_wholes_upto(h, cfg, run, units, k, units.len() as int);
         assert(strip(a) == strip(b) && starts(a) && starts(b)) by {
             reveal(wholes);
         }
         assert(ls[j] == (Life { acts: ls[j].acts, ..ts[j] })) by {
             reveal(same_life);
+        }
+        assert(ls[j] == whole(run, units, ts)[j]) by {
+            reveal(same_life);
+        }
+        assert(b.is_prefix_of(ls[j].acts)) by {
+            reveal(wholes);
         }
         crate::blind_gone::lemma_rest_end(h, cfg, ts[j], ls[j], a, b, run[k].hist.len() as int);
         assert(false);
