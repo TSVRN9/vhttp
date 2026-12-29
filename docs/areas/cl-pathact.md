@@ -109,13 +109,10 @@ either the server keeps what it takes to honour such an answer (that the path ca
 all), or `carried_full` counts only an answer the server still waits for. The same shape is in item 4 by reading (not run): an answer opened
 before its challenge went (a client that guesses the data) is counted by `challenged` and not taken by quic.
 
-**Left of item 3**: (2) cl-quits. (3): `time_of < u64::MAX` is no longer asked: it follows from `one_clock`, `h[0] is Start` and `ticks_ok`
-(`mtu_acts::lemma_time_low`). The other half, `Expired_now <= time_of`, is open. quic already says it of each call: `paths_step(.., Timer(pto),
-now)` for the timer (`path_heard::why_ok`), and no `Expired` in a datagram (`path_ev_ok`); `conn_fed`, which is all the shell sees of a unit,
-does not carry it. The way: (a) a clause of `conn_fed`: none when `path` is `Some`, else a new `Expired` is at the after-state's `now`, with
-`lemma_fed_trans` asking that the second step leaves `now` or the first added none; (b) `amps::ev_at` says of an `Expired` that its time is a
-clock read of the history after the life's birth; (c) for the timer unit, that its `now` is the last clock read; then `ticks_ok` and
-`one_clock` give `time_of`. (4): quic says of a challenge that waits that no logged answer is for it (`asks_fed`), and nothing of one given up
+**Left of item 3**: (2) cl-quits. (3): `time_of < u64::MAX` follows from `one_clock`, `h[0] is Start` and `ticks_ok`
+(`mtu_acts::lemma_time_low`), and no expiry is asked about any more: `conn_fed` says that the connection's clock does not go back and that a
+validation abandoned is so by it, `amps::expired_by` keeps that in `amp_told`. What `lemma_too_small` asks in its place is
+`conn.now <= time_of(h, a)`; of an open connection a run has it (`recs::conn_rec`'s `rec_at`, and `idled::idled_at`). (4): quic says of a challenge that waits that no logged answer is for it (`asks_fed`), and nothing of one given up
 (`past`): a converse of `on_response` over the log is needed.
 
 ## For the integrator (2026-12-29)

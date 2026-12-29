@@ -139,7 +139,7 @@ proof fn lemma_time_low(h: Seq<Ev>, l: Life, a: Seq<Act>)
 }
 
 /// `too_small` of the address of a path marked `mtu_failed`, given what no lemma says of a run yet, of the challenge given up (asked at `s`,
-/// given up at `e`): (2) the statement waits no longer for it than the server did; (3) the expiry is not after the acts' clock; (4) no packet opened answers it; (5) no answer to a challenge of 1200 bytes, and no Handshake packet, came from there. A run
+/// given up at `e`): (2) the statement waits no longer for it than the server did; (3) the connection's clock is not after the acts'; (4) no packet opened answers it; (5) no answer to a challenge of 1200 bytes, and no Handshake packet, came from there. A run
 /// in which (5) does not hold: quic tests/path_given_up.rs `an_answer_to_a_challenge_no_longer_kept_is_not_taken`.
 pub proof fn lemma_too_small(h: Seq<Ev>, cfg: SpecConfig, l: Life, o: Map<int, int>, j: int, n: int, a: Seq<Act>, q: SpecQuicServer,
     m: Map<PathId, Addr>, p: PathId)
@@ -158,8 +158,7 @@ pub proof fn lemma_too_small(h: Seq<Ev>, cfg: SpecConfig, l: Life, o: Map<int, i
             && ev_data(h[a[i]->Sent_at]).len() >= 1200 ==> waits_until(h, cfg, l, a.take(i), ev_now(h[a[i]->Sent_at]), m[p])
             <= tr(q.h3s.conn.paths.paths, p)[s]->Asked_now + spec_sat3(tr(q.h3s.conn.paths.paths, p)[s]->Asked_pto_us),
         // (3)
-        forall|e: int| 0 <= e < tr(q.h3s.conn.paths.paths, p).len() && (#[trigger] tr(q.h3s.conn.paths.paths, p)[e]) is Expired
-            ==> tr(q.h3s.conn.paths.paths, p)[e]->Expired_now <= time_of(h, a),
+        q.h3s.conn.now <= time_of(h, a),
         // (4)
         forall|s: int, e: int| #[trigger] mtu_gave_up(tr(q.h3s.conn.paths.paths, p), s, e) ==> times_in(
             frames_in(h, a),
@@ -180,6 +179,9 @@ pub proof fn lemma_too_small(h: Seq<Ev>, cfg: SpecConfig, l: Life, o: Map<int, i
     let i = lemma_full_sent(h, o, j, n, a, q, m, p, s);
     let until = waits_until(h, cfg, l, a.take(i), ev_now(h[a[i]->Sent_at]), x);
     assert(until <= t[s]->Asked_now + spec_sat3(t[s]->Asked_pto_us));
+    assert(t[e]->Expired_now <= q.h3s.conn.now) by {
+        reveal(amp_told);
+    }
     assert(until <= time_of(h, a));
     let (at, ps) = (a[i]->Sent_at, a[i]->Sent_ps);
     let k = choose|k: int| 0 <= k < ps.len() && (#[trigger] ps[k]).frames.contains(SpecFrame::PathChallenge(d));
