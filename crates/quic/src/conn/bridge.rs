@@ -2217,7 +2217,6 @@ pub(super) proof fn lemma_step_on_reset_candidate(old: Connection, new: Connecti
         conn_step_on_reset_candidate(old.view_spec(), new.view_spec(), tail@, now),
         conn_reset_at(old.view_spec(), new.view_spec(), tail@, path),
 {
-    lemma_bridge_reset_matches_on();
     lemma_bridge_out_log();
     lemma_bridge_now_spec();
     lemma_bridge_reset_matches();
@@ -2227,6 +2226,7 @@ pub(super) proof fn lemma_step_on_reset_candidate(old: Connection, new: Connecti
     lemma_bridge_amp_trace();
     lemma_bridge_crypto_kept();
     lemma_bridge_drained_kept();
+    lemma_bridge_reset_matches_on();
 }
 
 /// `on_timeout_ensures`'s ensures over the views is `conn_step_on_timeout`.
