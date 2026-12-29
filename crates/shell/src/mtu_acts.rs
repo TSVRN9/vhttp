@@ -7,6 +7,8 @@ use vstd::prelude::*;
 
 use crate::amps::{amp_told, ev_at, full_to};
 use crate::asked_from::lemma_frame_there;
+use crate::gens::lemma_tick_low;
+use crate::lives::ticks_ok;
 use crate::master::*;
 use crate::theorem::*;
 #[cfg(verus_keep_ghost)]
@@ -86,9 +88,58 @@ pub proof fn lemma_failed_valid(h: Seq<Ev>, o: Map<int, int>, j: int, n: int, a:
     w
 }
 
+/// In a run's history, which starts before any clock is read, each time read, received at or sent at is before the clock's end.
+proof fn lemma_read_low(h: Seq<Ev>, at: int)
+    requires
+        one_clock(h),
+        0 <= at < h.len(),
+        h[0] is Start,
+    ensures
+        ev_now(h[at]) < crate::io::CLOCK_END,
+    decreases at,
+{
+    assert(clock_ok(h, at));
+    if h[at] is Clock {
+        lemma_tick_low(h, at - 1);
+        lemma_read_low(h, tick_of(h, at - 1));
+    } else if h[at] is Recv || h[at] is Sent {
+        lemma_tick_low(h, at);
+        lemma_read_low(h, tick_of(h, at));
+    }
+}
+
+/// So the time of a life's acts is (the premise of `master::progress` that the clock is not at its end).
+proof fn lemma_time_low(h: Seq<Ev>, l: Life, a: Seq<Act>)
+    requires
+        one_clock(h),
+        h[0] is Start,
+        ticks_ok(h, l),
+        a.is_prefix_of(l.acts),
+    ensures
+        time_of(h, a) < crate::io::CLOCK_END,
+    decreases a.len(),
+{
+    if a.len() > 0 {
+        let i = a.len() - 1;
+        assert(a.last() == l.acts[i]) by {
+            assert(l.acts.take(a.len() as int)[i] == l.acts[i]);
+        }
+        match a.last() {
+            Act::Tick { at } => lemma_read_low(h, at),
+            Act::Opened { at, .. } if a.len() == 1 => lemma_read_low(h, at),
+            Act::Refused { at, .. } if a.len() == 1 => lemma_read_low(h, at),
+            _ => {
+                assert(a.drop_last().is_prefix_of(l.acts)) by {
+                    assert(a.drop_last() =~= l.acts.take(i));
+                }
+                lemma_time_low(h, l, a.drop_last());
+            },
+        }
+    }
+}
+
 /// `too_small` of the address of a path marked `mtu_failed`, given what no lemma says of a run yet, of the challenge given up (asked at `s`,
-/// given up at `e`): (2) the statement waits no longer for it than the server did; (3) the expiry is not after the acts' clock, which is not
-/// at its end; (4) no packet opened answers it; (5) no answer to a challenge of 1200 bytes, and no Handshake packet, came from there. A run
+/// given up at `e`): (2) the statement waits no longer for it than the server did; (3) the expiry is not after the acts' clock; (4) no packet opened answers it; (5) no answer to a challenge of 1200 bytes, and no Handshake packet, came from there. A run
 /// in which (5) does not hold: quic tests/path_given_up.rs `an_answer_to_a_challenge_no_longer_kept_is_not_taken`.
 pub proof fn lemma_too_small(h: Seq<Ev>, cfg: SpecConfig, l: Life, o: Map<int, int>, j: int, n: int, a: Seq<Act>, q: SpecQuicServer,
     m: Map<PathId, Addr>, p: PathId)
@@ -97,6 +148,10 @@ pub proof fn lemma_too_small(h: Seq<Ev>, cfg: SpecConfig, l: Life, o: Map<int, i
         q.h3s.conn.paths.paths.wf(),
         q.h3s.conn.paths.paths.has(p),
         q.h3s.conn.paths.paths.path(p).mtu_failed,
+        one_clock(h),
+        h.len() > 0 && h[0] is Start,
+        ticks_ok(h, l),
+        a.is_prefix_of(l.acts),
         // (2)
         forall|s: int, i: int| 0 <= s < tr(q.h3s.conn.paths.paths, p).len() && tr(q.h3s.conn.paths.paths, p)[s] is Asked
             && #[trigger] asks_at(h, a, i, (#[trigger] tr(q.h3s.conn.paths.paths, p)[s])->Asked_data@, m[p])
@@ -105,7 +160,6 @@ pub proof fn lemma_too_small(h: Seq<Ev>, cfg: SpecConfig, l: Life, o: Map<int, i
         // (3)
         forall|e: int| 0 <= e < tr(q.h3s.conn.paths.paths, p).len() && (#[trigger] tr(q.h3s.conn.paths.paths, p)[e]) is Expired
             ==> tr(q.h3s.conn.paths.paths, p)[e]->Expired_now <= time_of(h, a),
-        time_of(h, a) < u64::MAX,
         // (4)
         forall|s: int, e: int| #[trigger] mtu_gave_up(tr(q.h3s.conn.paths.paths, p), s, e) ==> times_in(
             frames_in(h, a),
@@ -116,6 +170,7 @@ pub proof fn lemma_too_small(h: Seq<Ev>, cfg: SpecConfig, l: Life, o: Map<int, i
     ensures
         too_small(h, cfg, l, a, m[p]),
 {
+    lemma_time_low(h, l, a);
     let w = lemma_failed_valid(h, o, j, n, a, q, m, p);
     let t = tr(q.h3s.conn.paths.paths, p);
     let (s, e) = w;
