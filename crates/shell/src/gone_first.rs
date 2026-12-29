@@ -225,12 +225,13 @@ proof fn lemma_took_first_acts(b: Seq<Act>, a: Seq<Act>, v: int)
 
 /// The client's transport parameters, for the packet of entry `k`, are what the acts `q` before the call say.
 #[verifier::spinoff_prover]
-proof fn lemma_first_tp(h: Seq<Ev>, cfg: SpecConfig, l: Life, q: Seq<Act>, o: SpecQuicServer, n: SpecQuicServer, k: int, d: Option<Seq<u8>>, rt: Seq<u8>)
+pub proof fn lemma_first_tp(h: Seq<Ev>, cfg: SpecConfig, l: Life, q: Seq<Act>, o: SpecQuicServer, n: SpecQuicServer, k: int, d: Option<Seq<u8>>, rt: Seq<u8>)
     requires
         rx_stepped(o, n, d, rt),
         o.tls.cfg == cfg.chains && o.tls.tp == l.tp,
         tls(h, cfg, l, q) == tls_fold(cfg.chains, l.tp, o.log),
-        one_got(o.log, n.log, k),
+        o.log.len() <= k < n.log.len() && n.log[k] is Got,
+        forall|i: int| o.log.len() <= i < k ==> !((#[trigger] n.log[i]) is Fed),
     ensures
         n.log[k]->Got_seen <= k,
         tp_is(h, cfg, l, q, ack_tp_in(n.log.take(n.log[k]->Got_seen as int))),
@@ -250,9 +251,6 @@ proof fn lemma_first_tp(h: Seq<Ev>, cfg: SpecConfig, l: Life, q: Seq<Act>, o: Sp
         reveal(may_take);
     }
     lemma_answers_got(c, s, d);
-    assert forall|i: int| o.log.len() <= i < k implies !((#[trigger] b[i]) is Fed) by {
-        reveal(quictls::api_spec::tls_broke::unfed);
-    }
     lemma_fold_unfed(cfg.chains, l.tp, o.log, b, k);
     lemma_answered_at(b, n.tls, k);
     assert(b.take(k).take(s) =~= b.take(s));
@@ -383,7 +381,7 @@ proof fn lemma_first_ends(o: SpecQuicServer, n: SpecQuicServer, d: Seq<u8>, path
 }
 
 /// Loss recovery goes on on path 0.
-proof fn lemma_first_homed(o: SpecQuicServer, n: SpecQuicServer, d: Seq<u8>, rnd: SpecRand, ev: Seq<AppEvent>, now: u64)
+pub proof fn lemma_first_homed(o: SpecQuicServer, n: SpecQuicServer, d: Seq<u8>, rnd: SpecRand, ev: Seq<AppEvent>, now: u64)
     requires
         receive_step(o, d, 0, now, rnd, n, ev),
         o.h3s.conn.v_phase_spec() is Open,
@@ -397,7 +395,7 @@ proof fn lemma_first_homed(o: SpecQuicServer, n: SpecQuicServer, d: Seq<u8>, rnd
 }
 
 /// The slot of a connection with one address has path 0 alone.
-proof fn lemma_slot_lone(h: Seq<Ev>, cfg: SpecConfig, l: Life, q: Seq<Act>, s: SpecSlot, now: u64, x: Addr)
+pub proof fn lemma_slot_lone(h: Seq<Ev>, cfg: SpecConfig, l: Life, q: Seq<Act>, s: SpecSlot, now: u64, x: Addr)
     requires
         counts_seen(h, cfg, l, q, s, now, x),
         s.q.h3s.conn.v_phase_spec() is Open,
@@ -410,13 +408,14 @@ proof fn lemma_slot_lone(h: Seq<Ev>, cfg: SpecConfig, l: Life, q: Seq<Act>, s: S
 }
 
 /// What the call logged, and the client's transport parameters by then.
-proof fn lemma_slot_log(h: Seq<Ev>, cfg: SpecConfig, l: Life, q: Seq<Act>, o: SpecQuicServer, n: SpecQuicServer, d: Seq<u8>, rnd: SpecRand, ev: Seq<AppEvent>, now: u64,
+pub proof fn lemma_slot_log(h: Seq<Ev>, cfg: SpecConfig, l: Life, q: Seq<Act>, o: SpecQuicServer, n: SpecQuicServer, d: Seq<u8>, rnd: SpecRand, ev: Seq<AppEvent>, now: u64,
     k: int)
     requires
         receive_step(o, d, 0, now, rnd, n, ev),
         o.tls.cfg == cfg.chains && o.tls.tp == l.tp,
         tls(h, cfg, l, q) == tls_fold(cfg.chains, l.tp, o.log),
-        one_got(o.log, n.log, k),
+        o.log.len() <= k < n.log.len() && n.log[k] is Got,
+        forall|i: int| o.log.len() <= i < k ==> !((#[trigger] n.log[i]) is Fed),
     ensures
         log_ext(o.log, n.log),
         n.log[k]->Got_seen <= k,
@@ -487,6 +486,9 @@ proof fn lemma_slot_first(h: Seq<Ev>, cfg: SpecConfig, l: Life, q: Seq<Act>, y: 
     ensures
         first_ended(h, cfg, l, q, y, s, n, now),
 {
+    assert(forall|i: int| s.q.log.len() <= i < k ==> !((#[trigger] n.q.log[i]) is Fed)) by {
+        reveal(quictls::api_spec::tls_broke::unfed);
+    }
     lemma_slot_log(h, cfg, l, q, s.q, n.q, d, rnd, ev, now, k);
     lemma_slot_pto(h, cfg, l, q, y, s, n, d, rnd, ev, now, x, k);
     lemma_first_ends(s.q, n.q, d, 0, rnd, ev, now);
@@ -545,7 +547,7 @@ proof fn lemma_unit_entry(h: Seq<Ev>, old: SpecServer, u: Unit, new: SpecServer,
 }
 
 /// What the slot's connection holds.
-proof fn lemma_unit_rec(h: Seq<Ev>, old: SpecServer, u: Unit, new: SpecServer, w: World, w2: World, c: ConnId)
+pub proof fn lemma_unit_rec(h: Seq<Ev>, old: SpecServer, u: Unit, new: SpecServer, w: World, w2: World, c: ConnId)
     requires
         went_on(h, old, u, new, w, w2),
         w.who.contains_key(c),
@@ -569,7 +571,7 @@ proof fn lemma_unit_rec(h: Seq<Ev>, old: SpecServer, u: Unit, new: SpecServer, w
 
 /// A datagram that the slot takes in is from the one address.
 #[verifier::spinoff_prover]
-proof fn lemma_from_home(h: Seq<Ev>, old: SpecServer, u: Unit, new: SpecServer, w: World, w2: World, c: ConnId, j: int, x: Addr)
+pub proof fn lemma_from_home(h: Seq<Ev>, old: SpecServer, u: Unit, new: SpecServer, w: World, w2: World, c: ConnId, j: int, x: Addr)
     requires
         u is Datagram,
         hears(old, u, new, c),
