@@ -228,4 +228,5 @@ Trust boundary (accepted): the run file is plain text that git alone can produce
 - `2026-12-28-reuse-asked-of-the-active-path-alone.md`: a client back with an ID of ours that it had used at another address got no DCID, though that address's could be shared; `assign_dcid` now asks every path (`none_to_share`) (C6).
 - `2026-12-28-reply-in-the-turn.md`: a server that had read a request's stream error could answer it as a good one in the same turn, and then owed no RESET_STREAM (C12).
 - `2026-12-28-owed-answer-reset.md`: the statement let a RESET_STREAM stand for the 431, 421 or 501 owed, or cut it with H3_REQUEST_REJECTED; `frame_ok` and `resets_reasoned` narrowed (C12).
+- `2026-12-28-quick-ignored-the-seed.md`: `scripts/quick.sh` ran seed 0 whatever `SEED` was, so some reported five-seed runs were one; it takes `SEED` as `dev.sh` does (C11).
 - `2026-12-28-reset-behind-an-opened-packet.md`: a Stateless Reset behind a packet that opened and was not processed was never looked for; the last 16 bytes are compared whatever the first packet did (C6).
