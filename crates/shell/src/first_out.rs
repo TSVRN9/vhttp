@@ -33,7 +33,6 @@ use quic::route::ConnId;
 use quictls::api_spec::qs_acts::*;
 use quictls::api_spec::qs_first::*;
 use quictls::api_spec::qs_view::SpecQuicServer;
-use quictls::api_spec::qs_where::judged_after;
 use quictls::cids::initial_od;
 use quictls::glue::TlsCall;
 
@@ -60,18 +59,17 @@ pub open spec fn cut_places(l: Life, x: int, e: int, off: nat) -> bool {
 }
 
 /// Why the packet `p` at `off` of `d` is no act: it is to another connection ID than the first (RFC 9000 §12.2), or from another (§7.2); it is in error
-/// (`bad`), and so is one behind it; or when its turn came, for one in error after all others of the datagram, its number was opened already (§12.3), or the record of numbers had no room for it (§13.2.3).
+/// (`bad`), and so is one behind it; or when its turn came its number was opened already (§12.3), or the record of numbers had no room for it (§13.2.3).
 /// At that turn the datagram's acts divide by where their packets lie (`cut_places`).
 pub open spec fn first_reason(h: Seq<Ev>, l: Life, d: Seq<u8>, e: int, off: nat, p: SpecPlain, bad: bool) -> bool {
     ||| p.dcid != l.odcid
     ||| p.scid != first_scid(l.acts)
-    ||| bad && first_behind(d, off)
-    ||| exists|x: int| 0 <= x <= e && #[trigger] first_turn(l, d, judged_after(d, off, bad), x) && (was_opened(l.acts.take(x), PacketKind::Initial, p.pn) || full_record(
+    ||| exists|x: int| 0 <= x <= e && #[trigger] first_turn(l, d, off, x) && (was_opened(l.acts.take(x), PacketKind::Initial, p.pn) || full_record(
         h,
         l.acts.take(x),
         PacketKind::Initial,
         p.pn,
-    )) && cut_places(l, x, e, judged_after(d, off, bad))
+    )) && cut_places(l, x, e, off)
 }
 
 /// Each packet of the datagram `h[at]` that began life `l`, an Initial to the ID the life has for the client's first choice: an act, or a reason why not; or what it brought ended the
@@ -287,8 +285,8 @@ proof fn lemma_first_reason(h: Seq<Ev>, m: Life, z: Life, q: SpecQuicServer, d: 
     ensures
         first_reason(h, z, d, m.acts.len() as int, off, p, bad),
 {
-    if initial_od(d) == Some(p.dcid) && p.scid == scid_of(q.log) && !(bad && first_behind(d, off)) {
-        let y = judged_after(d, off, bad);
+    if initial_od(d) == Some(p.dcid) && p.scid == scid_of(q.log) {
+        let y = off;
         let rx = choose|rx: Seq<RxPkt>| #[trigger] first_refused(q.log, d, y, p.pn, rx);
         let x = lemma_first_cut(h, m, z, q, d, y, p.pn, rx);
         assert(first_turn(z, d, y, x));

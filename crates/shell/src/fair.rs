@@ -59,6 +59,9 @@ use quictls::api_spec::qs_step::pump_step;
 #[cfg(verus_keep_ghost)]
 use quictls::api_spec::qs_view::SpecRand;
 
+#[cfg(verus_keep_ghost)]
+use crate::units_g::transmit::drain_ok;
+
 verus! {
 
 /// What a turn's work was; a due timer's unit goes before it and is no work of its own.
@@ -408,11 +411,11 @@ pub proof fn lemma_work_tied(
 )
     requires
         unit_tied(vt, now, pool, t, touched, v3),
-        if again {
-            touched is Some && units_frame(v3, vm, touched) && vm.hist == v3.hist
-        } else {
-            vm == v3
-        },
+        // `vm`: after the timer served again, if `again`, and the drain of `touched`'s queue
+        units_frame(v3, vm, touched) && vm.hist == v3.hist,
+        again ==> touched is Some,
+        !again ==> (touched matches Some(c) ==> drain_ok(v3, c, vm)),
+        touched is None ==> vm == v3,
         v4.hist.len() >= vm.hist.len(),
         v4.hist.take(vm.hist.len() as int) == vm.hist,
         all_sent(v4.hist, vm.hist.len() as int, v4.hist.len() as int),

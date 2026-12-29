@@ -4,11 +4,8 @@
 //! until nothing more goes (`flushed::polls_end`) and reads the clock after that (`settled::clocked_ok`), so it holds of a connection in the
 //! backlog too.
 //!
-//! What `byte_free` leaves out, `lives_asleep_rest` still asks for, and there it does not hold. A turn takes a datagram or one step of the
-//! backlog, which frees one record of loss recovery's queue, so a clock read may find the queue not empty. While it holds a packet found lost
-//! no packet goes but a probe (`quic::api::recovery::cwnd_gate`, RFC 9002 §7.6.2), nor while the table of packets is full (`rec_free`); and
-//! data that never went may wait behind short pieces whose acknowledgement is in the queue still (`byte_lets`). The acts say that such a byte
-//! is owed, and `moves::keeps` does not count what is sent as in hand (row moves-lost-queue).
+//! What `byte_free` leaves out, `lives_asleep_rest` still asks for: data that never went may wait behind short pieces unacknowledged
+//! (`byte_lets`), and no packet goes but a probe while the table of packets is full (`rec_free`).
 #![allow(unused_imports)]
 use vstd::prelude::*;
 

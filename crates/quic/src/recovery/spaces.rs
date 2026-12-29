@@ -2142,6 +2142,7 @@ impl RecSpaces {
             backlog_by(self.view(), self.clock()),
             ld_ok(self.ld()),
             self.ld().now_state() == self.ld_state(),
+            self.ld().now_state().v == self.view(),
             forall|k: PacketKind| self.view().space_gen[sp(k)] > 0 ==> (#[trigger] self.store(k)).ents().len() == 0,
     {
         self.rec.lemma_wf_r();

@@ -751,6 +751,21 @@ pub proof fn lemma_answerer(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, u
     k
 }
 
+/// The turn before a reset's drew for it and did no other work.
+proof fn lemma_reset_turn(h: Seq<Ev>, cfg: SpecConfig, x: Seq<Ev>, at: int, q: int)
+    requires
+        reset_drew(h, cfg, at, q),
+        0 <= at < h.len(),
+        x == h.take(at - 1),
+    ensures
+        turn_draw(x, q) && work_free(x, q),
+{
+    assert(turn_draw(x, q) && work_free(x, q)) by {
+        let pool = choose|pool: Seq<u8>| at > 1 && #[trigger] half_at(h.take(at - 1), q, false, pool);
+        assert(half_at(x, q, false, pool));
+    }
+}
+
 /// `resets_apart`: the unit that made a reset is its turn's one unit of work.
 #[verifier::spinoff_prover]
 proof fn lemma_lift_reset_draw(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ls: Seq<Life>, at: int, q: int)
@@ -768,10 +783,7 @@ proof fn lemma_lift_reset_draw(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>
     hide(server_ok_run);
     let k = lemma_answerer(h, cfg, run, units, ls, at);
     let x = run[k].hist;
-    assert(turn_draw(x, q) && work_free(x, q)) by {
-        let pool = choose|pool: Seq<u8>| at > 1 && #[trigger] half_at(h.take(at - 1), q, false, pool);
-        assert(half_at(x, q, false, pool));
-    }
+    lemma_reset_turn(h, cfg, x, at, q);
     assert(crate::came::turn_at(x, q)) by {
         assert(q != 1);
     }

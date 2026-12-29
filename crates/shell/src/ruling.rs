@@ -447,6 +447,27 @@ pub proof fn lemma_fated_rec(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, 
     }
 }
 
+/// An act of recovery leaves it.
+#[verifier::spinoff_prover]
+proof fn lemma_rtt_past(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, z: Act, x: Pkt, to: Addr)
+    requires
+        is_rec(z),
+    ensures
+        rtt_fated(h, cfg, l, a.push(z), x, to) == rtt_fated(h, cfg, l, a, x, to),
+{
+    assert(a.push(z).drop_last() =~= a && a.push(z).last() == z);
+}
+
+#[verifier::spinoff_prover]
+proof fn lemma_rtt_open(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, y: Act, x: Pkt, to: Addr)
+    requires
+        y is Opened,
+    ensures
+        rtt_fated(h, cfg, l, a.push(y), x, to) == rtt_upto(h, cfg, l, a, y, y->Opened_p.frames.len() as int, x, to),
+{
+    assert(a.push(y).drop_last() =~= a && a.push(y).last() == y);
+}
+
 /// ... and the round trip that a frame of it left is the same.
 #[verifier::spinoff_prover]
 proof fn lemma_rtt_rec(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, y: Act, ys: Seq<Act>, x: Pkt, to: Addr)
@@ -460,7 +481,7 @@ proof fn lemma_rtt_rec(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, y: Act
     let b = a.push(y);
     if ys.len() == 0 {
         assert(b + ys =~= b);
-        assert(b.drop_last() =~= a && b.last() == y);
+        lemma_rtt_open(h, cfg, l, a, y, x, to);
     } else {
         let zs = ys.drop_last();
         assert forall|i: int| 0 <= i < zs.len() implies is_rec(#[trigger] zs[i]) by {
@@ -468,7 +489,8 @@ proof fn lemma_rtt_rec(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, y: Act
         }
         lemma_rtt_rec(h, cfg, l, a, y, zs, x, to);
         assert(is_rec(ys[ys.len() - 1]));
-        assert((b + ys).drop_last() =~= b + zs);
+        assert(b + ys =~= (b + zs).push(ys.last()));
+        lemma_rtt_past(h, cfg, l, b + zs, ys.last(), x, to);
     }
 }
 

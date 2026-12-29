@@ -118,6 +118,16 @@ proof fn lemma_drained_unit(old: SpecServer, u: Unit, new: SpecServer, p: (int, 
     }
 }
 
+proof fn lemma_run_close_kept(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, i: int, c: ConnId)
+    requires
+        server_ok_run(h, cfg, run, units),
+        0 <= i < units.len(),
+    ensures
+        crate::closes::close_kept(run[i], run[i + 1], c),
+{
+    reveal(crate::closes::closes_ok);
+}
+
 #[verifier::spinoff_prover]
 proof fn lemma_drained_upto(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, k: int)
     requires
@@ -127,7 +137,6 @@ proof fn lemma_drained_upto(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, u
         resets_drain(run[k], led_of(run, units, k).0),
     decreases k,
 {
-    hide(server_ok_run);
     if k == 0 {
         reveal(resets_drain);
     } else {
@@ -138,10 +147,7 @@ proof fn lemma_drained_upto(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, u
         let (r, r2) = (led_of(run, units, i), led_of(run, units, k));
         assert(r2 == led_next(run[i], units[i], run[i + 1], place_of(run, units, i), r));
         assert forall|c: ConnId| #[trigger] r2.0.who.contains_key(c) && was_reset(r2.0.ls[r2.0.who[c]].acts) implies no_more(run[k].slots[c].q) by {
-            assert(crate::closes::close_kept(run[i], run[i + 1], c)) by {
-                reveal(server_ok_run);
-                reveal(crate::closes::closes_ok);
-            }
+            lemma_run_close_kept(h, cfg, run, units, i, c);
             lemma_drained_unit(run[i], units[i], run[i + 1], place_of(run, units, i), r, c);
         }
         reveal(resets_drain);
