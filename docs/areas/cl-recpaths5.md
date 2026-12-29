@@ -39,6 +39,15 @@ At one address all three hold. Nothing is wired into `master.rs`.
   budget. Still to check while proving it: a challenge owed again after its expiry, and a failed validation moving back (to a
   validated path, as far as read). The shell then needs "never challenged" from `!asked_ever` over the run.
 
+## Who has what (2026-12-29, 07:30)
+
+- `rtts_told`: recpaths, `paths_run::lemma_paths_views` (phase-cl-recpaths-walk 5f42ba0f0), still under its own hypotheses
+  (quiet_windows, dg_held, open_carried, lasting_views). Keep it a premise; do not prove it again.
+- `ends_road`: ours. Nobody has road == current_path (recpaths' `dg_held`) at any view: pathact and quits both said no. quits will not
+  start it. Not started. `act_ok`'s `to == current_path` has a refused run after a connection ends (docs/areas/cl-pathact.md, "For the
+  integrator", item 5), so prove it of open views and the ending unit only.
+- `cuts_told`: ours; needs recpaths' per-packet round trips (`paths_packet`, `paths_unit`).
+
 ## Checked
 
 At 610ebdc7b: `quick.sh` on `shell/{gone_paths,gone_tied,gone_lift,gone_moved,gone_waited,gone_first,gone_held,gone_stop,gone_tls,gone_closed,gone_idle,home_end,slept,home_fired,home_new,gone_home,born_shut}` (seed 0); `gone_paths` by `dev.sh` on seeds 0-4; `cargo test --workspace`; textgate, escape-gate, stub-gate, deps-gate, exec-callers, gates-wired, comment_gate. Red: proof-callers on the count over `MAX_UNCALLED` alone, carryovers on docs/roadmap.md (as before this branch). Not run: seeds of the other modules, a whole crate, ct-check.
