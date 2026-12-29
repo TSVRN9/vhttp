@@ -47,3 +47,13 @@ packet sent as outstanding, so its table may read as full where the whole life's
 `closes::closing_sent` let a send close the connection for the AEAD's limits only, so `lemma_sends_close` failed once the glue closed for a
 full table. It now also takes INTERNAL_ERROR, only from a state with `conn_table_stuck` (RFC 9000 §20.1;
 `closes::lemma_closing_sent_narrow_rejects`).
+
+## Checked at cfe7b79c9 (cl-echofull2)
+
+- `scripts/quick.sh` on the changed modules and their direct users (the whole shell check, run once on seed 0 before the last fixes, failed in
+  three places: all three are mended and their modules pass).
+- `SEED=0..4 scripts/dev.sh` on the modules changed for those fixes: all pass. `shut_ticks::lemma_no_tick` reads 92-94% on seeds 0 and 4.
+- `cargo test -p shell -p quic -p quictls`, `scripts/ct-check.sh`, and the cheap gates but two:
+  `proof-callers` (83 uncalled lines, `MAX_UNCALLED` 82: the witness `lemma_brim_close_witness`; left to the merge) and `citations closes`
+  (`quictls::qsg::kp::QuicServerG::poll_close` has no row in tools/mutants.tsv: a cloud session adds no mutant).
+- Not run: the crates whole after the last fixes, `rlimit-seeds`, `prepush.sh`, mutants. Not merged with phase-srv-int past the branch's base.
