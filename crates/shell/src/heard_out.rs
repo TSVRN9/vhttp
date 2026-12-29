@@ -4,6 +4,8 @@
 //! same of a unit and its slot).
 #![allow(unused_imports)]
 use vstd::prelude::*;
+use crate::woven::whole;
+use crate::moved_over::over_moved;
 
 use crate::amps::{amp_told, amps_told, lemma_amps_upto, no_drop, slot_amp};
 use crate::birthplace::*;
@@ -97,24 +99,24 @@ pub open spec fn must_try(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, at:
 }
 
 /// Each packet of `h[at]` is answered (`packet_answered`), the acts of the datagram being `m`..`e`.
-pub open spec fn each_answered(h: Seq<Ev>, cfg: SpecConfig, l: Life, at: int, m: int, e: int) -> bool {
+pub open spec fn each_answered(h: Seq<Ev>, cfg: SpecConfig, l: Life, y: Life, at: int, m: int, e: int) -> bool {
     let a = l.acts.take(m);
     forall|off: nat, g: nat, p: SpecPlain, bad: bool| #[trigger] opens_under(h, cfg, l, a, ev_data(h[at]), off, g, p, bad) && must_try(h, cfg, l, a, at, off, g, p.kind, p.pn)
-        ==> packet_answered(h, cfg, l, a, e as nat, at, ev_data(h[at]), ev_peer(h[at]), off, p, bad)
+        ==> packet_answered(h, cfg, l, y, a, e as nat, at, ev_data(h[at]), ev_peer(h[at]), off, p, bad)
 }
 
 /// Life `l` heard out the datagram `h[at]`: if that names it and it takes datagrams from there (`takes_from`), each packet is answered, unless the
 /// life was over (`was_over`).
 #[verifier::opaque]
-pub open spec fn heard_out(h: Seq<Ev>, cfg: SpecConfig, l: Life, at: int) -> bool {
+pub open spec fn heard_out(h: Seq<Ev>, cfg: SpecConfig, l: Life, y: Life, at: int) -> bool {
     until_tick(l, tick_of(h, at)) is Some && (dcid_of(ev_data(h[at])) matches Some(x) && names(h, cfg, l, at, x)) ==> exists|m: int, e: int| #[trigger]
-        brought(h, l, at, m, e) && (was_over(h, cfg, l, m, at) || !takes_from(h, l.acts.take(m), ev_peer(h[at])) || each_answered(h, cfg, l, at, m, e))
+        brought(h, l, at, m, e) && (over_moved(h, cfg, l, y, m, at) || !takes_from(h, l.acts.take(m), ev_peer(h[at])) || each_answered(h, cfg, l, y, at, m, e))
 }
 
 /// Every datagram of the history, by every life there.
 #[verifier::opaque]
-pub open spec fn all_heard_out(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>) -> bool {
-    forall|at: int, j: int| #![trigger h[at], ls[j]] 1 <= at < h.len() && h[at] is Recv && 0 <= j < ls.len() ==> unlucky_turn(h, ls, at) || heard_out(h, cfg, ls[j], at)
+pub open spec fn all_heard_out(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, ms: Seq<Life>) -> bool {
+    forall|at: int, j: int| #![trigger h[at], ls[j]] 1 <= at < h.len() && h[at] is Recv && 0 <= j < ls.len() ==> unlucky_turn(h, ls, at) || heard_out(h, cfg, ls[j], ms[j], at)
 }
 
 // ---- the generation ------------------------------------------------------------------------------------------------------
@@ -466,9 +468,9 @@ pub proof fn lemma_brought(h: Seq<Ev>, cfg: SpecConfig, s: SpecServer, c: ConnId
 }
 
 /// The datagram went to the connection, which was open and had room.
-proof fn lemma_each(h: Seq<Ev>, cfg: SpecConfig, q: SpecQuicServer, l: Life, m: Life, z: Life, at: int, d: Seq<u8>, from: Addr)
+proof fn lemma_each(h: Seq<Ev>, cfg: SpecConfig, q: SpecQuicServer, l: Life, m: Life, z: Life, y: Life, at: int, d: Seq<u8>, from: Addr)
     requires
-        datagram_answered(h, cfg, q, z, l.acts.len(), m.acts.len(), at, d, from),
+        datagram_answered(h, cfg, q, z, y, l.acts.len(), m.acts.len(), at, d, from),
         d == ev_data(h[at]) && from == ev_peer(h[at]),
         z.acts.take(l.acts.len() as int) == l.acts,
         opens_ready(q),
@@ -478,12 +480,12 @@ proof fn lemma_each(h: Seq<Ev>, cfg: SpecConfig, q: SpecQuicServer, l: Life, m: 
         old_held(h, cfg, l, at, q.kp),
         held_kp(gen_used(at_read(h, z, at)), l.acts, q.kp),
     ensures
-        each_answered(h, cfg, z, at, l.acts.len() as int, m.acts.len() as int),
+        each_answered(h, cfg, z, y, at, l.acts.len() as int, m.acts.len() as int),
 {
     reveal(datagram_answered);
     let a = l.acts;
     assert forall|off: nat, g: nat, p: SpecPlain, bad: bool| #[trigger] opens_under(h, cfg, z, a, d, off, g, p, bad) && must_try(h, cfg, z, a, at, off, g, p.kind, p.pn) implies packet_answered(
-        h, cfg, z, a, m.acts.len(), at, d, from, off, p, bad) by {
+        h, cfg, z, y, a, m.acts.len(), at, d, from, off, p, bad) by {
         lemma_must_tries(h, cfg, l, z, q, at, off, g, p, bad);
     }
 }
@@ -682,7 +684,7 @@ proof fn lemma_given_out(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, unit
     ensures
         ({
             let (m, e) = (led_of(run, units, k).0.ls[j].acts.len() as int, led_of(run, units, k + 1).0.ls[j].acts.len() as int);
-            brought(h, ls[j], at, m, e) && (was_over(h, cfg, ls[j], m, at) || !takes_from(h, ls[j].acts.take(m), ev_peer(h[at])) || each_answered(h, cfg, ls[j], at, m, e))
+            brought(h, ls[j], at, m, e) && (over_moved(h, cfg, ls[j], whole(run, units, ls)[j], m, at) || !takes_from(h, ls[j].acts.take(m), ev_peer(h[at])) || each_answered(h, cfg, ls[j], whole(run, units, ls)[j], at, m, e))
         }),
 {
     hide(server_ok_run);
@@ -692,7 +694,7 @@ proof fn lemma_given_out(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, unit
     lemma_led_here(h, cfg, run, units, ls, k, c, j, at);
     lemma_brought(h, cfg, s, c, l, m, z, at);
     if !(q.h3s.conn.v_phase_spec() is Open) {
-        crate::over_why::lemma_was_over(h, cfg, run, units, ls, k, c, j);
+        crate::moved_over::lemma_over_moved(h, cfg, run, units, ls, k, c, j);
         return;
     }
     lemma_view_known(h, cfg, run, units, k, c);
@@ -707,7 +709,7 @@ proof fn lemma_given_out(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, unit
         return;
     }
     assert(gave_to(s, units[k], c));
-    assert(datagram_answered(h, cfg, q, z, l.acts.len(), m.acts.len(), at, d, from)) by {
+    assert(datagram_answered(h, cfg, q, z, whole(run, units, ls)[j], l.acts.len(), m.acts.len(), at, d, from)) by {
         reveal(packets_answered);
     }
     lemma_slots_upto(h, cfg, run, units, k);
@@ -715,11 +717,11 @@ proof fn lemma_given_out(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, unit
         reveal(led_here);
     }
     crate::gen_held::lemma_held_here(h, cfg, run, units, k, c, z, at);
-    lemma_open_out(h, cfg, s, w, c, l, m, z, at, d, from);
+    lemma_open_out(h, cfg, s, w, c, l, m, z, whole(run, units, ls)[j], at, d, from);
 }
 
 /// It was open and had room.
-proof fn lemma_open_out(h: Seq<Ev>, cfg: SpecConfig, s: SpecServer, w: World, c: ConnId, l: Life, m: Life, z: Life, at: int, d: Seq<u8>, from: Addr)
+proof fn lemma_open_out(h: Seq<Ev>, cfg: SpecConfig, s: SpecServer, w: World, c: ConnId, l: Life, m: Life, z: Life, y: Life, at: int, d: Seq<u8>, from: Addr)
     requires
         view_known(h, cfg, l, s.slots[c]),
         w.who.contains_key(c) && w.ls[w.who[c]] == l,
@@ -730,10 +732,10 @@ proof fn lemma_open_out(h: Seq<Ev>, cfg: SpecConfig, s: SpecServer, w: World, c:
         led_here(h, cfg, s, c, l, m, z, at),
         z.acts.take(l.acts.len() as int) == l.acts,
         d == ev_data(h[at]) && from == ev_peer(h[at]),
-        datagram_answered(h, cfg, s.slots[c].q, z, l.acts.len(), m.acts.len(), at, d, from),
+        datagram_answered(h, cfg, s.slots[c].q, z, y, l.acts.len(), m.acts.len(), at, d, from),
         held_kp(gen_used(at_read(h, z, at)), l.acts, s.slots[c].q.kp),
     ensures
-        each_answered(h, cfg, z, at, l.acts.len() as int, m.acts.len() as int),
+        each_answered(h, cfg, z, y, at, l.acts.len() as int, m.acts.len() as int),
 {
     let q = s.slots[c].q;
     assert(l.odcid == z.odcid && l.tp == z.tp && s.hist.is_prefix_of(h) && at == s.hist.len()) by {
@@ -756,7 +758,7 @@ proof fn lemma_open_out(h: Seq<Ev>, cfg: SpecConfig, s: SpecServer, w: World, c:
         reveal(slots_led);
         reveal(crate::key_early::early_told);
     }
-    lemma_each(h, cfg, q, l, m, z, at, d, from);
+    lemma_each(h, cfg, q, l, m, z, y, at, d, from);
 }
 
 pub proof fn lemma_paths_there(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, k: int)
@@ -802,7 +804,7 @@ proof fn lemma_one_heard(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, unit
         h[at] is Recv,
         0 <= j < ls.len(),
     ensures
-        unlucky_turn(h, ls, at) || heard_out(h, cfg, ls[j], at),
+        unlucky_turn(h, ls, at) || heard_out(h, cfg, ls[j], whole(run, units, ls)[j], at),
 {
     hide(server_ok_run);
     let k = lemma_added(h, cfg, run, units, at);
@@ -836,12 +838,12 @@ pub proof fn lemma_all_heard_out(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServe
         packets_answered(run, units, h, cfg, ls),
         forall|j: int| 0 <= j < ls.len() ==> ticks_ok(h, #[trigger] ls[j]),
     ensures
-        all_heard_out(h, cfg, ls),
+        all_heard_out(h, cfg, ls, whole(run, units, ls)),
 {
     hide(server_ok_run);
     hide(run_ok);
     reveal(all_heard_out);
-    assert forall|at: int, j: int| #![trigger h[at], ls[j]] 1 <= at < h.len() && h[at] is Recv && 0 <= j < ls.len() implies unlucky_turn(h, ls, at) || heard_out(h, cfg, ls[j], at) by {
+    assert forall|at: int, j: int| #![trigger h[at], ls[j]] 1 <= at < h.len() && h[at] is Recv && 0 <= j < ls.len() implies unlucky_turn(h, ls, at) || heard_out(h, cfg, ls[j], whole(run, units, ls)[j], at) by {
         lemma_one_heard(h, cfg, run, units, ls, at, j);
     }
 }
