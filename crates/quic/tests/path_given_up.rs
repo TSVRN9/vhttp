@@ -319,7 +319,7 @@ fn a_closing_connection_reverts_when_the_validation_fails() {
     let feed = |t: &mut Client, path: PathId, frames: Vec<Frame>, now: u64| {
         let p = PlainPacket { kind: PacketKind::OneRtt, dcid: one.to_vec(), scid: vec![], token: vec![], pn: t.pn, frames };
         t.pn += 1;
-        t.c.on_datagram_b(path, 1200, vec![p], None, now, &rnd(10 + 8 * t.pn as u8), Tracked::assume_new());
+        t.c.on_datagram_b(path, 1200, vec![p], None, now, &rnd(10 + 8 * t.pn as u8), true, Tracked::assume_new());
         t.drain(now);
     };
     feed(&mut t, 2, vec![bad], 200 * MS);

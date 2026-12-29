@@ -259,6 +259,53 @@ pub open spec fn ev_at(h: Seq<Ev>, a: Seq<Act>, l: Seq<RxPkt>, p: PathId, e: Amp
     }
 }
 
+/// Each validation that the history of a path has as abandoned was so by the connection's clock.
+pub open spec fn expired_by(c: SpecConn) -> bool {
+    forall|p: PathId, i: int| 0 <= i < tr(c.paths.paths, p).len() && (#[trigger] tr(c.paths.paths, p)[i]) is Expired
+        ==> tr(c.paths.paths, p)[i]->Expired_now <= c.now
+}
+
+/// A step that sends nothing keeps it.
+proof fn lemma_expired_fed(c: SpecConn, c2: SpecConn, path: Option<PathId>, len: nat)
+    requires
+        expired_by(c),
+        conn_fed(c, c2, path, len),
+    ensures
+        expired_by(c2),
+{
+    reveal(conn_fed);
+    let (x, y) = (c.paths.paths, c2.paths.paths);
+    assert forall|p: PathId, i: int| 0 <= i < tr(y, p).len() && (#[trigger] tr(y, p)[i]) is Expired implies tr(y, p)[i]->Expired_now <= c2.now by {
+        assert(tr_grew(tr(x, p), tr(y, p)));
+        if i < tr(x, p).len() {
+            assert(tr(y, p)[i] == tr(x, p)[i]);
+        }
+    }
+}
+
+/// A datagram sent keeps it: it abandons none.
+proof fn lemma_expired_sent(c: SpecConn, c2: SpecConn, dg: SpecOutDatagram)
+    requires
+        expired_by(c),
+        conn_polled(c, c2, Some(dg), c2.now),
+    ensures
+        expired_by(c2),
+{
+    reveal(paths_sent);
+    let (y, z) = (c.paths.paths, c2.paths.paths);
+    assert forall|p: PathId, i: int| 0 <= i < tr(z, p).len() && (#[trigger] tr(z, p)[i]) is Expired implies tr(z, p)[i]->Expired_now <= c2.now by {
+        if p != dg.path {
+            assert(tr(z, p) == tr(y, p));
+        } else if i < tr(y, p).len() {
+            assert(tr(z, p)[i] == tr(y, p)[i]);
+        } else if i < tr(z, p).len() - 1 {
+            let k = i - tr(y, p).len();
+            assert(quic::api_spec::path_heard::frame_out(tr(z, p)[tr(y, p).len() + k], quic::api_spec::path_heard::path_frames(dg)[k], c2.now,
+                out_datagram_len(dg)));
+        }
+    }
+}
+
 /// No path has the address `to`.
 pub open spec fn addr_free(m: Map<PathId, Addr>, to: Addr) -> bool {
     forall|p: PathId| #[trigger] m.contains_key(p) ==> m[p] != to
@@ -346,6 +393,8 @@ pub open spec fn amp_told(h: Seq<Ev>, o: Map<int, int>, j: int, n: int, a: Seq<A
     &&& forall|to: Addr| addr_free(m, to) ==> #[trigger] bytes_to(h, a, to) == 0
     // §8.2.3: a path whose history validated it has its address validated by the acts
     &&& forall|p: PathId| #[trigger] m.contains_key(p) && validated_in(tr(c.paths.paths, p)) ==> validated(h, a, m[p])
+    // RFC 9000 §8.2.4: it abandoned no validation at a time its clock has not reached
+    &&& expired_by(c)
     // RFC 9000 §8.2.2: the responses it sent, and the challenges they are for
     &&& replies_told(h, a, c, m)
     // §8.2.1, §13.3: the challenges it sent
@@ -393,6 +442,12 @@ proof fn lemma_fed_on(h: Seq<Ev>, o: Map<int, int>, o2: Map<int, int>, j: int, n
         reveal(amp_told);
         lemma_asks_fed(h, a, a2, q.h3s.conn, q2.h3s.conn, m, m2, path, len);
         lemma_replies_fed(h, a, a2, q.h3s.conn, q2.h3s.conn, m, m2, path, len);
+    }
+    assert(expired_by(q2.h3s.conn)) by {
+        assert(expired_by(q.h3s.conn)) by {
+            reveal(amp_told);
+        }
+        lemma_expired_fed(q.h3s.conn, q2.h3s.conn, path, len);
     }
     reveal(amp_told);
     reveal(conn_fed);
@@ -879,6 +934,12 @@ proof fn lemma_polled_on(h: Seq<Ev>, o: Map<int, int>, j: int, n: int, a: Seq<Ac
             assert(b.take(a.len() as int) =~= a);
         }
         lemma_valid_more(h, a, b, m[r]);
+    }
+    assert(expired_by(c2)) by {
+        assert(expired_by(c)) by {
+            reveal(amp_told);
+        }
+        lemma_expired_sent(c, c2, dg);
     }
     reveal(amp_told);
     reveal(paths_sent);

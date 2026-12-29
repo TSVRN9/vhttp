@@ -62,6 +62,8 @@ pub open spec fn backed(l: Seq<RxPkt>, q: PathId, e: AmpEv) -> bool {
 pub open spec fn conn_fed(a: SpecConn, b: SpecConn, path: Option<PathId>, n: nat) -> bool {
     &&& (b.rs is Some) == (a.rs is Some)
     &&& b.out_log == a.out_log
+    // the connection's clock does not go back
+    &&& a.now <= b.now
     &&& a.rx_log.len() <= b.rx_log.len() && b.rx_log.take(a.rx_log.len() as int) == a.rx_log
     &&& forall|k: int| a.rx_log.len() <= k < b.rx_log.len() ==> path == Some((#[trigger] b.rx_log[k]).path)
     &&& forall|i: PathId| #[trigger] b.paths.paths.ever(i) ==> a.paths.paths.ever(i) || path == Some(i)
@@ -75,6 +77,10 @@ pub open spec fn conn_fed(a: SpecConn, b: SpecConn, path: Option<PathId>, n: nat
             i,
             tr(b.paths.paths, i)[m],
         )
+    // RFC 9000 §8.2.4: a validation abandoned is so at a time the connection's clock has reached
+    &&& forall|i: PathId, m: int|
+        tr(a.paths.paths, i).len() <= m < tr(b.paths.paths, i).len() && (#[trigger] tr(b.paths.paths, i)[m]) is Expired
+            ==> tr(b.paths.paths, i)[m]->Expired_now <= b.now
     &&& forall|i: PathId| recv_sum(#[trigger] tr(b.paths.paths, i)) <= recv_sum(tr(a.paths.paths, i)) + if path == Some(i) && (
         a.paths.paths.has(i) || !a.paths.paths.ever(i)) { n } else { 0 }
     // and no less, of a path it holds (RFC 9000 §8.1)
@@ -154,6 +160,7 @@ pub proof fn lemma_fed_kept(a: SpecConn, b: SpecConn, path: Option<PathId>, n: n
     requires
         (b.rs is Some) == (a.rs is Some),
         b.out_log == a.out_log,
+        a.now <= b.now,
         b.rx_log == a.rx_log,
         b.paths.paths == a.paths.paths,
         b.v_phase_spec() is Open ==> a.v_phase_spec() is Open && b.hs.hs_path == a.hs.hs_path,
@@ -449,6 +456,7 @@ proof fn lemma_fed_heard(a: SpecConn, b: SpecConn, len: usize, error: Option<(u6
     requires
         (b.rs is Some) == (a.rs is Some),
         b.out_log == a.out_log,
+        a.now <= b.now,
         crate::rfc_conn::conn_took_logged(a, b, cx.path, len, now, cx.packets, error, took),
         paths_heard(a.paths.paths, b.paths.paths, evs, hs, cx, first),
         cx.len == len as nat,
@@ -704,7 +712,7 @@ pub open spec fn close_polled(a: SpecConn, b: SpecConn, r: Option<SpecOutDatagra
 
 /// One poll's step: nothing was received, what went is in the log, the datagram's path has its PATH frames and its bytes, what it answered is owed no more, and no path came or went.
 pub open spec fn conn_polled(a: SpecConn, b: SpecConn, r: Option<SpecOutDatagram>, now: u64) -> bool {
-    super::echoes::echoes_out(a, b, r) && close_polled(a, b, r) && (b.v_phase_spec() is Open ==> a.v_phase_spec() is Open) && b.hs.hs_path == a.hs.hs_path && b.rx_log == a.rx_log && b.out_log == (match r {
+    a.now <= b.now && super::echoes::echoes_out(a, b, r) && close_polled(a, b, r) && (b.v_phase_spec() is Open ==> a.v_phase_spec() is Open) && b.hs.hs_path == a.hs.hs_path && b.rx_log == a.rx_log && b.out_log == (match r {
         Some(d) => a.out_log.push(d),
         None => a.out_log,
     }) && super::conn_paths::conn_paths_kept(a, b) && paths_sent(a.paths.paths, b.paths.paths, r, now)
