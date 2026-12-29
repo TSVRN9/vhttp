@@ -101,6 +101,31 @@ pub open spec fn set_cost<S>(x: Option<S>) -> nat {
     }
 }
 
+/// The transmit of a connection that sends nothing: one call that says so, the slot's moves, and the poll of its CID updates.
+pub open spec fn x_silent() -> nat {
+    x_q(MAX_DATAGRAM as nat) + 8 * x_q(0) + 4 * x_tm() + super::slot_poll::x_slot_poll() + 0x50_0000
+}
+
+/// The connection told of a datagram (`Unit::Told`): its slot taken out, its quiet step (no event waits, so HTTP/3 is not pumped) and the
+/// slot's return.
+pub open spec fn x_told() -> nat {
+    x_q(B_PUMP as nat) + 4 * x_q(0) + x_tm() + 2 + 2 * (X_OWN as nat)
+}
+
+/// ... its drain, and its silent transmit.
+pub open spec fn x_told_all() -> nat {
+    x_told() + x_drain() + x_silent()
+}
+
+/// A silent transmit's share holds its calls.
+pub proof fn lemma_silent_room()
+    ensures
+        x_q(MAX_DATAGRAM as nat) + 6 * x_q(0) + x_tm() + 2 + super::slot_poll::x_slot_poll() + SHELL_OPS <= x_silent(),
+        x_q(MAX_DATAGRAM as nat) <= x_silent(),
+{
+    lemma_envelope_values();
+}
+
 /// `drain`'s calls: the slot's look and count of each of at most `2 * MAX_RECORDS` records, one look more, the timer's
 /// re-arm (`settle`) and the slot's moves.
 pub open spec fn x_drain_loop() -> nat {
@@ -231,7 +256,7 @@ pub proof fn lemma_rt_mono(n: nat)
 /// fixed calls), a timer or backlog unit, and one poll of a transmit.
 pub proof fn lemma_unit_covers(d: nat, n: nat)
     ensures
-        x_q(d + QS_EVENTS_CAP as nat + B_PUMP as nat) + quictls::api::mem_qs() + x_dgram_fixed() + x_adm(d) <= x_datagram(
+        x_q(d + QS_EVENTS_CAP as nat + B_PUMP as nat) + quictls::api::mem_qs() + x_dgram_fixed() + x_adm(d) + x_told_all() <= x_datagram(
             d,
             n,
         ),
@@ -257,6 +282,7 @@ pub proof fn lemma_unit_covers(d: nat, n: nat)
             a == 0x200_0000,
             c_turn_byte() == 0x800_0000,
     ;
+    lemma_x_drain_bound();
     assert(x_q(3 * B_PUMP as nat + quic::aead::MAX_UDP_PAYLOAD as nat + QS_EVENTS_CAP as nat) == a * 1139024 + u);
     assert(x_q(QS_EVENTS_CAP as nat) == a * 1048913 + u);
     assert(x_q(MAX_DATAGRAM as nat) == a * 1201 + u);

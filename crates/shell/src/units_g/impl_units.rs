@@ -763,7 +763,7 @@ pub open spec fn unit_left(old: SpecServer, r: UnitOut, new: SpecServer) -> bool
 }
 
 /// A kept slot's `timer_left`: its timer is its connection's `next_timeout` (`timers_armed`).
-proof fn lemma_left_kept(old: SpecServer, r: UnitOut, new: SpecServer)
+pub(crate) proof fn lemma_left_kept(old: SpecServer, r: UnitOut, new: SpecServer)
     requires
         r.0 == Some(r.1@),
         new.slots.contains_key(r.1@),

@@ -657,6 +657,38 @@ proof fn lemma_reset_holed<'a, S: QsNeeds<'a>, R: RouteApi>(
     lemma_reset_pre::<S>(v0, cc, q1, tail, now, ev);
 }
 
+/// A connection told to drain leaves the tables as they were: it issued no ID and retired none, so `tail` has nothing to do.
+proof fn lemma_quiet_post<'a, S: QsNeeds<'a>>(v: SpecServer, c: ConnId, q: SpecQuicServer, tail: Seq<u8>, now: u64, ev: Seq<AppEvent>)
+    requires
+        routes_ok::<S>(v.slots, v.route),
+        quic::route::table_wf(v.route),
+        v.slots.dom().finite(),
+        v.slots.dom().len() <= MAX_CONNS,
+        v.slots.contains_key(c),
+        quictls::api::qs_reset_step(v.slots[c].q, tail, now, q, ev),
+    ensures
+        tail_post::<S>(v.route, c, q, v.route),
+{
+    lemma_reset_pre::<S>(v, c, q, tail, now, ev);
+    reveal(tail_pre);
+    reveal(tail_post);
+    reveal(routes_ok);
+    let q0 = v.slots[c].q;
+    S::lemma_routed(q0, q, arbitrary(), tail, arbitrary(), now, arbitrary(), arbitrary(), ev, arbitrary(), arbitrary(), arbitrary(), arbitrary());
+    lemma_slot_no_adds::<S>(v, c);
+    assert(S::cid_routed(q) == S::cid_routed(q0));
+    assert(no_adds(qlog(q)));
+    assert(rested::<S>(q0));
+    assert(rested::<S>(q)) by {
+            reveal(named);
+        assert forall|x: Seq<u8>| #[trigger] S::cid_routed(q).contains(x) implies quictls::drawn::own_id(q, x) by {
+            assert(S::cid_routed(q0).contains(x));
+            quictls::drawn::lemma_own_reset(q0, tail, now, q, ev, x);
+        }
+    }
+    assert forall|k: Seq<u8>| #![trigger find_key(v.route.cids, k)] moved_by(v.route, v.route, c, k) by {}
+}
+
 /// The end of `UnitsG::reset`, as `lemma_delivered` is `deliver`'s.
 proof fn lemma_reset_end(v: SpecServer, m: SpecServer, c: ConnId, d: Seq<u8>, from: Addr, path: PathId, now: u64, ev: Seq<AppEvent>)
     requires
@@ -1086,7 +1118,7 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
             unit_end(old(self).v@, r.0, final(self).v@),
             timer_left(old(self).v@, now, r.0, final(self).v@),
             ring_grew(old(self).v@.backlog, final(self).v@.backlog),
-            old(b).n() - final(b).n() <= x_datagram(d@.len() as nat, old(self).v@.size),
+            old(b).n() - final(b).n() + crate::units_g::costs::x_told_all() <= x_datagram(d@.len() as nat, old(self).v@.size),
             calls_capped::<S, R>() ==> final(b).asked() <= old(b).asked() + m_datagram(d@.len()),
     {
         let ghost v0 = self.v@;
@@ -1605,16 +1637,18 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
             c < MAX_CONNS,
             self.slots@[c as int] is Some,
             route_spec(self.v@.route, d@) == quic::route::SpecRoute::Existing(c as u64),
-            old(b).n() >= x_rt() + x_take_scan() + x_q(0),
+            old(b).n() >= x_rt() + x_take_scan() + 2 * x_q(0),
         ensures
-            old(b).n() - final(b).n() <= x_rt() + x_take_scan() + x_q(0),
+            old(b).n() - final(b).n() <= x_rt() + x_take_scan() + 2 * x_q(0),
             calls_capped::<S, R>() ==> final(b).asked() <= old(b).asked(),
             match r {
                 Some((j, path)) => crate::told_token::told_pair(self.v@, d@, *from) == Some((c as u64, j as u64)) && j < MAX_CONNS && d@.len() >= 21
                     && self.v@.slots[j as u64].addrs.contains_key(path as u64) && self.v@.slots[j as u64].addrs[path as u64] == *from
                     && crate::theorem::conn_open(self.v@.slots[j as u64].q)
-                    && self.v@.slots[j as u64].q.v_conn_spec().v_reset_matches_on(d@.subrange(d@.len() - 16, d@.len() as int), path as u64),
-                None => crate::told_token::told_pair(self.v@, d@, *from) is None,
+                    && self.v@.slots[j as u64].q.v_conn_spec().v_reset_matches_on(d@.subrange(d@.len() - 16, d@.len() as int), path as u64)
+                    && self.v@.slots[j as u64].q.h3s.conn.v_events_spec().len() == 0,
+                None => crate::told_token::told_pair(self.v@, d@, *from) matches Some((x, y)) ==> self.v@.slots.contains_key(y)
+                    && self.v@.slots[y].q.h3s.conn.v_events_spec().len() > 0,
             },
     {
         let ghost v0 = self.v@;
@@ -1658,6 +1692,9 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
         if !g.q.is_open(Tracked(b)) {
             return None;
         }
+        if g.q.events_waiting(Tracked(b)) {
+            return None;
+        }
         let r = taking_path(g, from, &tail, Ghost(sl), Tracked(b));
         proof {
             let t = d@.subrange(d@.len() - 16, d@.len() as int);
@@ -1687,7 +1724,7 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
             old(self).slots@[c as int] is Some,
             route_spec(old(self).v@.route, d@) == quic::route::SpecRoute::Existing(c as u64),
             d@.len() <= MAX_RECV,
-            old(b).n() >= x_q(d@.len() + QS_EVENTS_CAP as nat + quic::conn::B_PUMP as nat) + quictls::api::mem_qs() + x_rt() + x_take_scan() + 6 * x_q(0)
+            old(b).n() >= x_q(d@.len() + QS_EVENTS_CAP as nat + quic::conn::B_PUMP as nat) + quictls::api::mem_qs() + x_rt() + x_take_scan() + 7 * x_q(0)
                 + x_draw() + x_finish(),
         ensures
             final(self).v@.hist == old(self).v@.hist.push(Ev::Recv { now, from, bytes: d@ }),
@@ -1699,7 +1736,7 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
             unit_end(old(self).v@, r.0, final(self).v@),
             timer_left(old(self).v@, now, r.0, final(self).v@),
             ring_grew(old(self).v@.backlog, final(self).v@.backlog),
-            old(b).n() - final(b).n() <= x_q(d@.len() + QS_EVENTS_CAP as nat + quic::conn::B_PUMP as nat) + x_rt() + x_take_scan() + 6 * x_q(0)
+            old(b).n() - final(b).n() <= x_q(d@.len() + QS_EVENTS_CAP as nat + quic::conn::B_PUMP as nat) + x_rt() + x_take_scan() + 7 * x_q(0)
                 + x_draw() + x_finish(),
             calls_capped::<S, R>() ==> final(b).asked() <= old(b).asked() + m_receive(d@.len()) + m_tail(),
     {
@@ -2604,7 +2641,8 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
             21 <= d@.len() <= MAX_RECV,
             crate::theorem::conn_open(old(self).v@.slots[c as u64].q),
             old(self).v@.slots[c as u64].q.v_conn_spec().v_reset_matches_on(d@.subrange(d@.len() - 16, d@.len() as int), path as u64),
-            old(b).n() >= x_q(d@.len() + QS_EVENTS_CAP as nat + quic::conn::B_PUMP as nat) + quictls::api::mem_qs() + x_finish(),
+            old(self).v@.slots[c as u64].q.h3s.conn.v_events_spec().len() == 0,
+            old(b).n() >= crate::units_g::costs::x_told(),
         ensures
             final(self).v@.hist == old(self).v@.hist,
             final(self).inv(),
@@ -2615,8 +2653,8 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
             unit_end(old(self).v@, r, final(self).v@),
             r.1@ == c as u64,
             ring_grew(old(self).v@.backlog, final(self).v@.backlog),
-            old(b).n() - final(b).n() <= x_q(d@.len() + QS_EVENTS_CAP as nat + quic::conn::B_PUMP as nat) + x_finish(),
-            calls_capped::<S, R>() ==> final(b).asked() <= old(b).asked() + m_receive(d@.len()) + m_tail(),
+            old(b).n() - final(b).n() <= crate::units_g::costs::x_told(),
+            calls_capped::<S, R>() ==> final(b).asked() <= old(b).asked() + quictls::api_spec::mem_ask::m_reset_quiet(),
     {
         hide(slot_on_paths);
         let ghost a = *self;
@@ -2641,36 +2679,56 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
         let ghost q0 = g.q.view();
         proof {
             g.q.lemma_wf();
-            lemma_q_le(
-                quictls::api::qs_events(q0) + quic::conn::B_PUMP as nat,
-                d@.len() + QS_EVENTS_CAP as nat + quic::conn::B_PUMP as nat,
-                g.q.mem_len(),
-            );
-            lemma_m_accept_most(d@.len());
+            assert(quic::recv_stream::event_views(q0.h3s.conn.v_events_spec()) =~= Seq::empty());
+            assert(quictls::api::qs_events(q0) == 0);
+            lemma_q_le(quic::conn::B_PUMP as nat, quic::conn::B_PUMP as nat, g.q.mem_len());
         }
-        let ev = QuicServerApi::on_reset_candidate(&mut g.q, &tail, path as PathId, now, Tracked(b));
+        QuicServerApi::on_reset_quiet(&mut g.q, &tail, path as PathId, now, Tracked(b));
+        let ghost ev = Seq::<AppEvent>::empty();
         proof {
-            assert(quictls::api::qs_reset_at(q0, tail@, path as PathId, now, g.q.view(), ev@));
-            let m = choose|m: quic::api_spec::h3s_view::SpecH3Server| #[trigger] quic::api_spec::conn_step::conn_step_on_reset_candidate(q0.h3s.conn, m.conn, tail@, now)
-                && quic::api_spec::conn_step::conn_reset_at(q0.h3s.conn, m.conn, tail@, path as PathId) && quic::api_spec::h3s_compose::h3s_conn_only(q0.h3s, m)
-                && quic::api_spec::h3s_compose::h3s_step_pump(m, g.q.view().h3s, Seq::empty(), ev@);
-            assert(m.conn.v_phase_spec() is Draining);
-            reveal(quic::api_spec::h3s_compose::h3s_step_pump);
+            assert(quictls::api::qs_reset_at(q0, tail@, path as PathId, now, g.q.view(), ev));
             assert(crate::told_token::silent(g.q.view()));
             assert(quic::api::conn::conn_inv(q0.h3s.conn));
         }
         let ghost base0 = SpecServer { hist: v0.hist, ..slot_left(v0, cc, g.q.view(), g.q.mem_len()) };
-        let ghost ks = Seq::<Seq<u8>>::empty();
+        let ghost qs = seq![g.q.view()];
+        let ghost ts = seq![v0.route];
         proof {
-            assert(quictls::api_spec::qs_ensures::qs_ensures_on_reset_candidate(q0, g.q.view(), tail@, now, Seq::empty(), ev@));
-            assert(quictls::api::qs_reset_step(q0, tail@, now, g.q.view(), ev@));
-            assert(quictls::api::qs_reset_at(q0, tail@, path as PathId, now, g.q.view(), ev@));
+            assert(quictls::api_spec::qs_ensures::qs_ensures_on_reset_candidate(q0, g.q.view(), tail@, now, Seq::empty(), ev));
+            assert(quictls::api::qs_reset_step(q0, tail@, now, g.q.view(), ev));
             g.q.lemma_wf();
-            lemma_reset_holed(a, *self, c, g0, g, base0, v0.hist, tail@, now, ev@);
+            lemma_reset_holed(a, *self, c, g0, g, base0, v0.hist, tail@, now, ev);
+            a.route.lemma_wf();
+            lemma_quiet_post::<S>(v0, cc, g.q.view(), tail@, now, ev);
+            quictls::api::lemma_accept_kept(g.q.view(), g.q.view());
+            self.route.lemma_wf();
+            assert(crate::units_g::tail_view::tail_chain(a.names@, qs, ts, cc));
+            assert(crate::units_g::impl_units::holed(a, *self, cc, g, false, base0));
+            assert(tail_post::<S>(a.v@.route, cc, qs.last(), ts.last()));
+            assert(quictls::api::accept_kept(qs[0], qs.last()));
+            assert(self.route.wf() && self.route.view() == ts.last());
+            assert(g.q.view().v_conn_spec() == g.q.view().h3s.conn);
+            assert(g.q.view().h3s.conn.v_phase_spec() is Draining);
+            assert(quic::rfc_resets::tokens_held(qs.last().v_conn_spec())) by {
+                reveal(quic::rfc_resets::tokens_held);
+            }
+            assert(qs[0] == base0.slots[cc].q);
+            assert(slot_on_paths(SpecSlot { q: qs.last(), ..base0.slots[cc] })) by {
+                assert(SpecSlot { q: qs.last(), ..base0.slots[cc] } == base0.slots[cc]);
+            }
+            assert(self.mid(a, c, g, false, base0, qs, ts));
         }
-        let r = self.finish(c, g, false, ev, Ghost(a), Ghost(base0), Ghost(ks), Tracked(b));
+        let r = self.finish_kept(c, g, false, Ghost(a), Ghost(base0), Ghost(qs), Ghost(ts), Tracked(b));
         proof {
-            lemma_told_end(v0, r.2@[0], cc, d@, from, path as PathId, now, ev@);
+            crate::units_g::impl_units::lemma_left_kept(a.v@, r, self.v@);
+            assert(crate::units_g::tail_view::tail_done(qs)) by {
+                reveal(crate::units_g::tail_view::tail_done);
+                assert(crate::units_g::tail_view::met_at(qs, 0));
+            }
+            crate::units_g::tail_view::lemma_unit_served(a.v@, cc, qs, r.2@);
+        }
+        proof {
+            lemma_told_end(v0, r.2@[0], cc, d@, from, path as PathId, now, ev);
         }
         r
     }

@@ -2,6 +2,10 @@
 //! recorded with the result `send` gave (`sent_ok`), until the connection has nothing to send (`polled_out`), at most
 //! `MAX_POLL_DGRAMS` of them by the connection's own measure (`v_poll_left`), so no cap is needed;
 //! then the slot's bookkeeping (`settle`: its timer re-armed, T6's flag, the ring); last, the poll of its CID updates (`slot_poll`).
+#[allow(unused_imports)]
+use crate::told_token::silent;
+#[allow(unused_imports)]
+use crate::units_g::costs::x_silent;
 use vstd::prelude::*;
 
 use super::costs::*;
@@ -712,8 +716,9 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
             old(self).inv(),
             old(self).v@.slots.contains_key(slot),
             crate::theorem::none_waiting(old(self).v@.slots[slot].q),
-            old(b).n() >= x_transmit(out_max(), old(self).v@.size),
+            old(b).n() >= x_transmit(out_max(), old(self).v@.size) || silent(old(self).v@.slots[slot].q) && old(b).n() >= x_silent(),
         ensures
+            silent(old(self).v@.slots[slot].q) ==> old(b).n() - final(b).n() <= x_silent() && final(self).v@.hist.len() == old(self).v@.hist.len(),
             kept(*old(io), *final(io)),
             final(io).seen().only_sent(old(io).seen()),
             old(io).seen().sent == sent_of(old(self).v@.hist) ==> final(io).seen().sent == sent_of(
@@ -737,8 +742,16 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
         self.transmit_sends(slot, now, io, Tracked(b));
         let ghost v1 = self.v@;
         proof {
+            crate::units_g::costs::lemma_silent_room();
             lemma_poll_room(grown(v0.hist, v1.hist), v0.size);
             lemma_tx_share(grown(v0.hist, v1.hist), v0.size);
+        }
+        proof {
+            if silent(v0.slots[slot].q) {
+                let y = x_q(MAX_DATAGRAM as nat);
+                assert(grown(v0.hist, v1.hist) == 0);
+                assert((0 + 1) * y == y) by (nonlinear_arith);
+            }
         }
         self.poll_slot(slot, Tracked(b));
         proof {
@@ -755,8 +768,9 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
             old(self).inv(),
             old(self).v@.slots.contains_key(slot),
             crate::theorem::none_waiting(old(self).v@.slots[slot].q),
-            old(b).n() >= x_transmit(out_max(), old(self).v@.size),
+            old(b).n() >= x_transmit(out_max(), old(self).v@.size) || silent(old(self).v@.slots[slot].q) && old(b).n() >= x_silent(),
         ensures
+            silent(old(self).v@.slots[slot].q) ==> final(self).v@.hist.len() == old(self).v@.hist.len(),
             kept(*old(io), *final(io)),
             final(io).seen().only_sent(old(io).seen()),
             old(io).seen().sent == sent_of(old(self).v@.hist) ==> final(io).seen().sent == sent_of(
@@ -782,12 +796,15 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
         let c = slot as usize;
         proof {
             lemma_turn_values();
-            assert(b0 >= x_polls(n) + SHELL_OPS) by (nonlinear_arith)
-                requires
-                    c_turn_byte() == 0x800_0000,
-                    out_max() == 673 * 1200 && SHELL_OPS == 0x40_0300,
-                    b0 >= x_transmit(out_max(), n),
-            ;
+            crate::units_g::costs::lemma_silent_room();
+            if b0 >= x_transmit(out_max(), n) {
+                assert(b0 >= x_polls(n) + SHELL_OPS) by (nonlinear_arith)
+                    requires
+                        c_turn_byte() == 0x800_0000,
+                        out_max() == 673 * 1200 && SHELL_OPS == 0x40_0300,
+                        b0 >= x_transmit(out_max(), n),
+                ;
+            }
         }
         let tmp = self.take_slot(c, Tracked(b));
         let mut g = match tmp {
@@ -807,6 +824,14 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
         let (k, Ghost(chain), Ghost(paths), Ghost(h)) = Self::transmit_polls(&mut g, now, io, Ghost(s0), Ghost(v0.hist), Ghost(n), Tracked(b));
         proof {
             lemma_tx_room((k + 1) as nat, n);
+            if silent(s0.q) {
+                let y = x_q(MAX_DATAGRAM as nat);
+                assert(k == 0);
+                assert((k + 1) * y == y) by (nonlinear_arith)
+                    requires
+                        k == 0,
+                ;
+            }
         }
         self.transmit_back(slot, now, g, k, Ghost(a), Ghost(chain), Ghost(paths), Ghost(h), Tracked(b));
     }
@@ -1044,8 +1069,9 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
             rested::<S>(s0.q),
             tokens_held(s0.q.v_conn_spec()),
             crate::theorem::none_waiting(s0.q),
-            old(b).n() >= x_polls(n),
+            old(b).n() >= x_polls(n) || silent(s0.q) && old(b).n() >= x_q(MAX_DATAGRAM as nat),
         ensures
+            silent(s0.q) ==> r.0 == 0,
             kept(*old(io), *final(io)),
             final(io).seen().only_sent(old(io).seen()),
             old(io).seen().sent == sent_of(h0) ==> final(io).seen().sent == sent_of(
@@ -1117,7 +1143,8 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
                 n0 == h0.len(),
                 h.take(n0) == h0,
                 forall|i: int| 0 <= i < k ==> #[trigger] sent_at(h, n0, s0, now, paths, chain, i),
-                b0 >= x_polls(n),
+                b0 >= x_polls(n) || silent(s0.q) && b0 >= x_q(MAX_DATAGRAM as nat),
+                silent(s0.q) ==> k == 0 && (!done ==> silent(g.q.view())),
                 b0 - b.n() <= (k + (if done { 1int } else { 0int })) * x_q(MAX_DATAGRAM as nat),
             decreases (if done { 0int } else { 1int }), polls_left(g.q.view()),
         {
@@ -1126,6 +1153,7 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
                 g.q.lemma_wf();
                 lemma_q_le(MAX_DATAGRAM as nat, MAX_DATAGRAM as nat, g.q.mem_len());
                 lemma_tx_room(k as nat, n);
+                assert(b.n() >= x_q(MAX_DATAGRAM as nat));
             }
             proof {
                 assert((k + 1) * m_transmit() == k * m_transmit() + m_transmit()) by (nonlinear_arith);
@@ -1149,6 +1177,10 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
                 lemma_sent_held(a1, now, g.q, p, out@);
                 lemma_tx(a1, now, g.q.view(), p, out@);
                 lemma_transmit_later(a1, now, g.q.view(), p, out@);
+                if silent(a1) {
+                    quictls::closing::lemma_close_dgram(a1, now, g.q.view(), p, out@);
+                    assert(p is None);
+                }
                 if p is Some {
                     lemma_tx_left(a1, now, g.q.view(), p, out@);
                 }

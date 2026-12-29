@@ -552,7 +552,8 @@ pub trait Units<'a>: Sized + private::Sealed {
             // the schedule's view of the backlog ring (`fair`)
             ring_grew(old(self).view().backlog, final(self).view().backlog),
             timer_left(old(self).view(), now, r.0, final(self).view()),
-            old(b).n() - final(b).n() <= x_datagram(d@.len() as nat, old(self).size()),
+            // what it leaves of its share pays for the connection told (`on_told`), if one is
+            old(b).n() - final(b).n() + crate::units_g::costs::x_told_all() <= x_datagram(d@.len() as nat, old(self).size()),
             Self::capped() ==> final(b).asked() <= old(b).asked() + m_datagram(d@.len()),
     ;
 
@@ -566,7 +567,8 @@ pub trait Units<'a>: Sized + private::Sealed {
             21 <= d@.len() <= MAX_RECV,
             crate::theorem::conn_open(old(self).view().slots[c as u64].q),
             old(self).view().slots[c as u64].q.v_conn_spec().v_reset_matches_on(d@.subrange(d@.len() - 16, d@.len() as int), path as u64),
-            old(b).n() >= x_datagram(d@.len() as nat, old(self).size()),
+            old(self).view().slots[c as u64].q.h3s.conn.v_events_spec().len() == 0,
+            old(b).n() >= crate::units_g::costs::x_told(),
         ensures
             final(self).wf(),
             final(self).view().hist == old(self).view().hist,
@@ -580,8 +582,8 @@ pub trait Units<'a>: Sized + private::Sealed {
             units_frame(old(self).view(), final(self).view(), Some(r.1@)),
             unit_frame(old(self).view(), final(self).view(), r.0),
             ring_grew(old(self).view().backlog, final(self).view().backlog),
-            old(b).n() - final(b).n() <= x_datagram(d@.len() as nat, old(self).size()),
-            Self::capped() ==> final(b).asked() <= old(b).asked() + quictls::api_spec::mem_ask::m_receive(d@.len()) + m_tail(),
+            old(b).n() - final(b).n() <= crate::units_g::costs::x_told(),
+            Self::capped() ==> final(b).asked() <= old(b).asked() + quictls::api_spec::mem_ask::m_reset_quiet(),
     ;
 
     /// One due timer's slot step (`timeout_step`), then the shell's own calls on that slot; `r.0` is that slot.
@@ -723,8 +725,12 @@ pub trait Units<'a>: Sized + private::Sealed {
             old(self).wf(),
             old(self).view().slots.contains_key(slot),
             crate::theorem::none_waiting(old(self).view().slots[slot].q),
-            old(b).n() >= x_transmit(out_max(), old(self).size()),
+            old(b).n() >= x_transmit(out_max(), old(self).size()) || crate::told_token::silent(old(self).view().slots[slot].q) && old(b).n()
+                >= crate::units_g::costs::x_silent(),
         ensures
+            // a connection that sends nothing more costs little, and adds nothing to the history (RFC 9000 §10.2.2)
+            crate::told_token::silent(old(self).view().slots[slot].q) ==> old(b).n() - final(b).n() <= crate::units_g::costs::x_silent()
+                && final(self).view().hist.len() == old(self).view().hist.len(),
             kept(*old(io), *final(io)),
             final(io).seen().only_sent(old(io).seen()),
             old(io).seen().sent == sent_of(old(self).view().hist) ==> final(io).seen().sent == sent_of(
