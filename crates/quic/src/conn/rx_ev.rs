@@ -1083,7 +1083,7 @@ impl Connection {
                 assert((r1.validated)(q));
             }
         }
-        assert(rx_rec_ev_ok(b.rec_st(), c.rec_st(), g, cx.path, cx.packets, cx.now, cx.tp));
+        assert(rx_rec_ev_ok(b.rec_st(), c.rec_st(), g, cx.path, cx.packets, cx.now, cx.tp, cx.at));
         lemma_sound_one(b.rec_st(), c.rec_st(), g, cx);
         lemma_sound_cat(a.rec_st(), b.rec_st(), c.rec_st(), e, seq![g], cx);
         assert(e + seq![g] =~= e2);
@@ -1142,8 +1142,8 @@ impl Connection {
         let t = choose|t: Seq<RecSt>| #[trigger] rx_sound_t(a.rec_st(), b.rec_st(), e, t, cx);
         let n = e.len() as int - 1;
         let t2 = t.update(n + 1, c.rec_st());
-        assert forall|x: int| 0 <= x < e.len() implies rx_rec_ev_ok(t2[x], t2[x + 1], #[trigger] e[x], cx.path, cx.packets, cx.now, cx.tp) by {
-            assert(rx_rec_ev_ok(t[x], t[x + 1], e[x], cx.path, cx.packets, cx.now, cx.tp));
+        assert forall|x: int| 0 <= x < e.len() implies rx_rec_ev_ok(t2[x], t2[x + 1], #[trigger] e[x], cx.path, cx.packets, cx.now, cx.tp, cx.at) by {
+            assert(rx_rec_ev_ok(t[x], t[x + 1], e[x], cx.path, cx.packets, cx.now, cx.tp, cx.at));
         }
         assert(rx_sound_t(a.rec_st(), c.rec_st(), e, t2, cx));
         crate::api_spec::path_heard::lemma_heard_cat(a.paths, b.paths, c.paths, e, Seq::empty(), a.hs_path, cx, false);
