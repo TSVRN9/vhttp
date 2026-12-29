@@ -390,6 +390,7 @@ pub open spec fn first_ended(h: Seq<Ev>, cfg: SpecConfig, l: Life, q: Seq<Act>, 
     // HTTP/3 closed for what the packet brought: all its frames had been taken
     &&& app_closing(n.q.h3s.conn) ==> p == u64::MAX || 3 * p >= kept_for(h, cfg, l, q.push(y), false)
     &&& ended_in(s.q.h3s.conn, n.q.h3s.conn, now, false)
+    &&& last_retires(s.q.h3s.conn, n.q.h3s.conn) ==> asks_retire(y)
 }
 
 /// Three times the PTO after the packet's first `f` frames.
@@ -618,6 +619,9 @@ proof fn lemma_slot_first(h: Seq<Ev>, cfg: SpecConfig, l: Life, q: Seq<Act>, y: 
     lemma_slot_log(h, cfg, l, q, s.q, n.q, d, rnd, ev, now, k);
     lemma_slot_pto(h, cfg, l, q, y, s, n, d, rnd, ev, now, x, k);
     lemma_first_ends(s.q, n.q, d, 0, rnd, ev, now);
+    if last_retires(s.q.h3s.conn, n.q.h3s.conn) {
+        lemma_first_retires(s.q, n.q, k, y);
+    }
     reveal(first_ended);
 }
 
