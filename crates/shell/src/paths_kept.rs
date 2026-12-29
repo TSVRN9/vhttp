@@ -782,6 +782,52 @@ proof fn lemma_kept_light(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, y: 
     }
 }
 
+/// ... one that was not open before it either: what it sends only closes (split from `lemma_kept_shut` for the rlimit).
+#[verifier::spinoff_prover]
+proof fn lemma_kept_closes(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<SpecServer>, units: Seq<Unit>, i: int, c: ConnId)
+    requires
+        server_ok_run(h, cfg, run, units),
+        0 <= i < units.len(),
+        units[i] matches Unit::Transmit { slot, .. } && slot == c,
+        tps_as(led_of(run, units, i).0, ls),
+        led_of(run, units, i).0.who.contains_key(c),
+        !(run[i].slots[c].q.h3s.conn.v_phase_spec() is Open),
+        !(run[i + 1].slots[c].q.h3s.conn.v_phase_spec() is Open),
+        kept_all(h, cfg, ls[led_of(run, units, i).0.who[c]], whole_of(run, units, i)[led_of(run, units, i).0.who[c]]),
+    ensures
+        kept_all(h, cfg, ls[led_of(run, units, i).0.who[c]], whole_of(run, units, i + 1)[led_of(run, units, i).0.who[c]]),
+{
+    hide(server_ok_run);
+    let (old, u, new) = (run[i], units[i], run[i + 1]);
+    let (w, w2) = (led_of(run, units, i).0, led_of(run, units, i + 1).0);
+    let j = w.who[c];
+    lemma_unit_at(h, cfg, run, units, i);
+    let (a, a2, b, l) = (w.ls[j].acts, w2.ls[j].acts, whole_of(run, units, i)[j], ls[j]);
+    let m = a.len() as int;
+    let xs = a2.skip(m);
+    let p = keeps(h, cfg, l);
+    let y = lemma_transmit_ends(h, cfg, run, units, i, c);
+    assert(y.n <= m);
+    lemma_transmit_acts(h, cfg, run, units, i, j);
+    assert(!ends_here(old, u, new, w2, j)) by {
+        if ends_here(old, u, new, w2, j) {
+            lemma_leads(old, u, new, w, w2, h, c);
+            reveal(ending_unit);
+        }
+    }
+    lemma_leads(old, u, new, w, w2, h, c);
+    lemma_put_shape(old, u, new, w, w2, whole_of(run, units, i), j);
+    assert forall|v: int| 0 <= v < xs.len() implies p(put_all(b, xs.take(v)), moved(put_all(b, xs.take(v)), #[trigger] xs[v])) by {
+        assert(xs[v] == a2[m + v]);
+        assert(crate::recs::all_close(xs[v]->Sent_ps) && xs[v] is Sent) by {
+            reveal(closes_from);
+        }
+        lemma_kept_light(h, cfg, l, put_all(b, xs.take(v)), xs[v]);
+    }
+    lemma_each_puts(p, b, xs, xs.len() as int);
+    assert(xs.take(xs.len() as int) =~= xs);
+}
+
 /// The transmit of a connection that is not open after it.
 #[verifier::spinoff_prover]
 proof fn lemma_kept_shut(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<SpecServer>, units: Seq<Unit>, i: int, c: ConnId)
@@ -828,26 +874,7 @@ proof fn lemma_kept_shut(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<Sp
             assert(us.take(us.len() as int) =~= us);
         }
     } else {
-        let y = lemma_transmit_ends(h, cfg, run, units, i, c);
-        assert(y.n <= m);
-        lemma_transmit_acts(h, cfg, run, units, i, j);
-        assert(!ends_here(old, u, new, w2, j)) by {
-            if ends_here(old, u, new, w2, j) {
-                lemma_leads(old, u, new, w, w2, h, c);
-                reveal(ending_unit);
-            }
-        }
-        lemma_leads(old, u, new, w, w2, h, c);
-        lemma_put_shape(old, u, new, w, w2, whole_of(run, units, i), j);
-        assert forall|v: int| 0 <= v < xs.len() implies p(put_all(b, xs.take(v)), moved(put_all(b, xs.take(v)), #[trigger] xs[v])) by {
-            assert(xs[v] == a2[m + v]);
-            assert(crate::recs::all_close(xs[v]->Sent_ps) && xs[v] is Sent) by {
-                reveal(closes_from);
-            }
-            lemma_kept_light(h, cfg, l, put_all(b, xs.take(v)), xs[v]);
-        }
-        lemma_each_puts(p, b, xs, xs.len() as int);
-        assert(xs.take(xs.len() as int) =~= xs);
+        lemma_kept_closes(h, cfg, ls, run, units, i, c);
     }
 }
 
