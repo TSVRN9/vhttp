@@ -110,22 +110,6 @@ proof fn lemma_route_reset(t: SpecTable, d: Seq<u8>, c: ConnId)
     reveal_with_fuel(quic::route::rfc_route, 1);
 }
 
-/// The slot that the scan found is the one `shell_route` chooses.
-proof fn lemma_first_taker(v: SpecServer, d: Seq<u8>, from: Addr, j: ConnId)
-    requires
-        first_taker(v, d, from, j),
-    ensures
-        (choose|i: ConnId| first_taker(v, d, from, i)) == j,
-{
-    let i = choose|i: ConnId| first_taker(v, d, from, i);
-    if i < j {
-        assert(taker(v, d, from, i));
-    }
-    if j < i {
-        assert(taker(v, d, from, j));
-    }
-}
-
 /// No path for `from`: it is not at the connection's own address, or every path holds another address.
 proof fn lemma_full(a: [Option<Addr>; MAX_PATHS], s: SpecSlot, from: Addr)
     requires
@@ -955,8 +939,8 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
     }
 
     /// A datagram that the table gives to slot `c` by its token: a reset candidate for it where its connection takes the token from
-    /// that address, else for the first that does, and with none the token counts for nothing: a new connection, Version
-    /// Negotiation or nobody's, as without it (`shell_route`, RFC 9000 §10.3.1).
+    /// that address, else the token counts for nothing: a new connection, Version Negotiation or nobody's, as without it
+    /// (`shell_route`, RFC 9000 §10.3.1).
     #[verifier::spinoff_prover]
     fn by_token<I: Io>(&mut self, c: usize, d: &[u8], from: Addr, now: u64, rnd: &mut Pool, io: &mut I, Tracked(b): Tracked<&mut Budget>) -> (r: UnitOut)
         requires
@@ -965,7 +949,7 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
             old(self).slots@[c as int] is Some,
             route_spec(old(self).v@.route, d@) == quic::route::SpecRoute::Reset(c as u64),
             d@.len() <= MAX_RECV,
-            old(b).n() >= TAKE_SCAN + TAKER_SCAN + PAST_TOKEN + x_adm(d@.len() as nat) + x_open(d@.len() as nat),
+            old(b).n() >= TAKE_SCAN + PAST_TOKEN + x_adm(d@.len() as nat) + x_open(d@.len() as nat),
         ensures
             kept(*old(io), *final(io)),
             final(io).seen().only_sent(old(io).seen()),
@@ -981,7 +965,7 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
             unit_end(old(self).v@, r, final(self).v@),
             dgram_end(old(self).v@, now, r, final(self).v@, final(rnd)@),
             ring_grew(old(self).v@.backlog, final(self).v@.backlog),
-            old(b).n() - final(b).n() <= TAKE_SCAN + TAKER_SCAN + PAST_TOKEN + x_adm(d@.len() as nat) + x_open(d@.len() as nat),
+            old(b).n() - final(b).n() <= TAKE_SCAN + PAST_TOKEN + x_adm(d@.len() as nat) + x_open(d@.len() as nat),
             calls_capped::<S, R>() ==> final(b).asked() <= old(b).asked() + m_datagram(d@.len()),
     {
         hide(route_spec);
@@ -1001,26 +985,15 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
                 }
                 self.reset(c, path, d, from, now, Tracked(b))
             },
-            None => match self.taker_slot(&tail, &from, Ghost(d@), Tracked(b)) {
-                Some((j, path)) => {
-                    proof {
-                        reveal(taker_of);
-                        lemma_first_taker(v0, d@, from, j as u64);
-                        assert(shell_route(v0, d@, from) == quic::route::SpecRoute::Reset(j as u64));
-                    }
-                    self.reset(j, path, d, from, now, Tracked(b))
-                },
-                None => {
-                    proof {
-                        reveal(taker_of);
-                        assert(shell_route(v0, d@, from) == rfc_past_token(d@));
-                    }
-                    match past_token(d, Tracked(b)) {
-                        Route::NewInitial => self.initial(d, from, now, rnd, io, Tracked(b)),
-                        Route::VersionNegotiation(v) => self.versions(v.as_slice(), Ghost(d@), from, now, Ghost(rand_of(rnd@)), io),
-                        _ => self.unmatched(d, from, now, rnd, io, Tracked(b)),
-                    }
-                },
+            None => {
+                proof {
+                    assert(shell_route(v0, d@, from) == rfc_past_token(d@));
+                }
+                match past_token(d, Tracked(b)) {
+                    Route::NewInitial => self.initial(d, from, now, rnd, io, Tracked(b)),
+                    Route::VersionNegotiation(v) => self.versions(v.as_slice(), Ghost(d@), from, now, Ghost(rand_of(rnd@)), io),
+                    _ => self.unmatched(d, from, now, rnd, io, Tracked(b)),
+                }
             },
         }
     }
@@ -1093,56 +1066,6 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
             },
             None => None,
         }
-    }
-
-    /// The first slot whose connection takes `tail` from `from`, and the path it does on.
-    #[verifier::spinoff_prover]
-    fn taker_slot(&self, tail: &[u8; 16], from: &Addr, Ghost(d): Ghost<Seq<u8>>, Tracked(b): Tracked<&mut Budget>) -> (r: Option<(usize, usize)>)
-        requires
-            self.inv(),
-            d.len() >= 16,
-            tail@ == d.subrange(d.len() - 16, d.len() as int),
-            old(b).n() >= TAKER_SCAN,
-        ensures
-            old(b).n() - final(b).n() <= TAKER_SCAN,
-            final(b).asked() <= old(b).asked(),
-            r is None ==> forall|j: ConnId| !#[trigger] taker(self.v@, d, *from, j),
-            r matches Some((j, p)) ==> j < MAX_CONNS && self.slots@[j as int] is Some && first_taker(self.v@, d, *from, j as u64)
-                && self.v@.slots[j as u64].addrs.contains_key(p as u64) && self.v@.slots[j as u64].addrs[p as u64] == *from,
-    {
-        proof {
-            assert(TAKER_SCAN == MAX_CONNS * (TAKE_SCAN + 1)) by (compute);
-        }
-        let mut c: usize = 0;
-        while c < MAX_CONNS
-            invariant
-                self.inv(),
-                d.len() >= 16,
-                tail@ == d.subrange(d.len() - 16, d.len() as int),
-                c <= MAX_CONNS,
-                b.asked() <= old(b).asked(),
-                old(b).n() >= TAKER_SCAN,
-                TAKER_SCAN == MAX_CONNS * (TAKE_SCAN + 1),
-                old(b).n() - b.n() <= c * (TAKE_SCAN + 1),
-                forall|j: ConnId| j < c ==> !#[trigger] taker(self.v@, d, *from, j),
-            decreases MAX_CONNS - c,
-        {
-            proof {
-                lemma_step_within(c as nat, MAX_CONNS as nat, (TAKE_SCAN + 1) as nat);
-            }
-            tick(Tracked(b), 1);
-            proof {
-                assert(self.slots@.len() == MAX_CONNS);
-                assert(self.v@.slots.contains_key(c as u64) <==> self.slots@[c as int] is Some);
-            }
-            if self.slots[c].is_some() {
-                if let Some(p) = self.taking_path(c, tail, from, Ghost(d), Tracked(b)) {
-                    return Some((c, p));
-                }
-            }
-            c += 1;
-        }
-        None
     }
 
     /// A datagram that names no connection and opens none: the Stateless Reset for its connection ID, or nothing

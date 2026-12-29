@@ -617,16 +617,6 @@ pub open spec fn takes_token(s: SpecSlot, d: Seq<u8>, from: Addr) -> bool {
     )
 }
 
-/// Slot `j` holds a connection that takes `d` from `from` as its Stateless Reset.
-pub open spec fn taker(old: SpecServer, d: Seq<u8>, from: Addr, j: ConnId) -> bool {
-    j < MAX_CONNS && old.slots.contains_key(j) && takes_token(old.slots[j], d, from)
-}
-
-/// ... and no slot before it does.
-pub open spec fn first_taker(old: SpecServer, d: Seq<u8>, from: Addr, j: ConnId) -> bool {
-    taker(old, d, from, j) && forall|i: ConnId| i < j ==> !#[trigger] taker(old, d, from, i)
-}
-
 //= https://www.rfc-editor.org/rfc/rfc9000#section-10.3.1
 //# The endpoint
 //# identifies a received datagram as a Stateless Reset by comparing the
@@ -634,26 +624,13 @@ pub open spec fn first_taker(old: SpecServer, d: Seq<u8>, from: Addr, j: ConnId)
 //# associated with the remote address on which the datagram was
 //# received.
 /// Where the shell takes datagram `d` from `from`: as the table says (`route_spec`), but a reset token counts only for the address
-/// that the ID of it was sent to (`takes_token`). Where the connection the table names does not take it, the first connection that
-/// does gets it (two clients may give one token, and the table keeps one of them); with none, the datagram goes on past the token's
-/// rule: a new connection, Version Negotiation or nobody's (`rfc_past_token`).
+/// that the ID of it was sent to (`takes_token`). Where the connection the table names does not take it, the datagram goes on past
+/// the token's rule: a new connection, Version Negotiation or nobody's (`rfc_past_token`). The table keeps one connection for a
+/// token, so a second one that gave the same token is not asked (row reset-token-addr: open).
 pub open spec fn shell_route(old: SpecServer, d: Seq<u8>, from: Addr) -> SpecRoute {
     match route_spec(old.route, d) {
-        SpecRoute::Reset(c) if old.slots.contains_key(c) && !takes_token(old.slots[c], d, from) => match taker_of(old, d, from) {
-            Some(j) if old.slots.contains_key(j) => SpecRoute::Reset(j),
-            _ => rfc_past_token(d),
-        },
+        SpecRoute::Reset(c) if old.slots.contains_key(c) && !takes_token(old.slots[c], d, from) => rfc_past_token(d),
         r => r,
-    }
-}
-
-/// The first slot that takes `d` from `from` as its Stateless Reset, if one does.
-#[verifier::opaque]
-pub open spec fn taker_of(old: SpecServer, d: Seq<u8>, from: Addr) -> Option<ConnId> {
-    if exists|j: ConnId| first_taker(old, d, from, j) {
-        Some(choose|j: ConnId| first_taker(old, d, from, j))
-    } else {
-        None
     }
 }
 
