@@ -114,20 +114,6 @@ pub(crate) proof fn lemma_sub_skip(e: Ents, n: int)
     }
 }
 
-/// An eviction: record `n` goes.
-pub(crate) proof fn lemma_sub_remove(e: Ents, n: int)
-    requires
-        0 <= n < e.len(),
-    ensures
-        ents_sub(e, e.remove(n)),
-{
-    reveal(ents_sub);
-    let f = e.remove(n);
-    assert forall|m: int| #![trigger f[m]] 0 <= m < f.len() implies has_rec(e, f[m]) by {
-        assert(f[m] == e[if m < n { m } else { m + 1 }]);
-    }
-}
-
 /// An eviction: records `i..j` go.
 pub(crate) proof fn lemma_sub_hole(e: Ents, i: int, j: int)
     requires

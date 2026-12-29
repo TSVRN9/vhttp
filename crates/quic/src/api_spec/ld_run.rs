@@ -810,19 +810,6 @@ pub open spec fn gave_up(o: LdRun, n: LdRun) -> bool {
     &&& n.steps.len() == i + 2 ==> n.steps[i + 1].act is LossTime
 }
 
-pub proof fn lemma_gave_up(o: LdRun, m: LdRun, n: LdRun)
-    requires
-        m.steps.len() == o.steps.len() + 1,
-        m.steps.last().act is Evicted,
-        n.grew(m),
-        n == m || n.steps.len() == m.steps.len() + 1 && n.steps.last().act is LossTime,
-    ensures
-        gave_up(o, n),
-{
-    reveal(LdRun::grew);
-    assert(n.steps.subrange(0, m.steps.len() as int)[o.steps.len() as int] == m.steps[o.steps.len() as int]);
-}
-
 /// The controller then takes it.
 pub proof fn lemma_paid(o: LdRun, m: LdRun, n: LdRun, act: LdAct, mad: u64)
     requires
@@ -1225,31 +1212,6 @@ pub proof fn lemma_room_chain(o: LdRun, m: LdRun, n: LdRun, mad: u64)
         reveal(ld_making);
     }
     lemma_paid_on(m, n, o.steps.len() as int);
-}
-
-pub proof fn lemma_unloaded_refl(o: LdRun)
-    ensures
-        ld_unloaded(o, o),
-{
-    reveal(ld_unloaded);
-    lemma_grew_refl(o);
-}
-
-pub proof fn lemma_unloaded_chain(o: LdRun, m: LdRun, n: LdRun)
-    requires
-        ld_unloaded(o, m),
-        ld_unloaded(m, n),
-    ensures
-        ld_unloaded(o, n),
-{
-    reveal(ld_unloaded);
-    reveal(LdRun::grew);
-    lemma_grew_trans(o, m, n);
-    assert forall|i: int| o.steps.len() <= i < n.steps.len() implies mute_act((#[trigger] n.steps[i]).act) by {
-        if i < m.steps.len() {
-            assert(n.steps.subrange(0, m.steps.len() as int)[i] == m.steps[i]);
-        }
-    }
 }
 
 pub broadcast proof fn lemma_dry_refl(o: LdRun)
