@@ -504,6 +504,7 @@ proof fn lemma_rested_at(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, unit
             &&& crate::settled::slot_waited(run[k], c, until) ==> rested_ok(g, cfg, l, a, until)
             &&& forall|d: Duty| lifted(g, cfg, l, a, d) && !(d is Wake) ==> !#[trigger] owes(g, cfg, l, a, until, d)
         }),
+        crate::id_quiet::id_still(run[k].slots[c].q, run[k].hist, cfg, ls[led_of(run, units, k).0.who[c]], whole_of(run, units, k)[led_of(run, units, k).0.who[c]]),
 {
     hide(server_ok_run);
     let j = led_of(run, units, k).0.who[c];
@@ -551,6 +552,7 @@ pub proof fn lemma_rested_told(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>
             &&& crate::settled::slot_waited(run[k], c, until) ==> rested_ok(g, cfg, l, a, until)
             &&& forall|d: Duty| lifted(g, cfg, l, a, d) && !(d is Wake) ==> !#[trigger] owes(g, cfg, l, a, until, d)
         }),
+        crate::id_quiet::id_still(run[k].slots[c].q, run[k].hist, cfg, ls[led_of(run, units, k).0.who[c]], whole_of(run, units, k)[led_of(run, units, k).0.who[c]]),
 {
     hide(server_ok_run);
     crate::home_streams::lemma_fed_at(h, cfg, run, units, ts, ls, k, c, x);

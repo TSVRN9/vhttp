@@ -13,6 +13,8 @@ use crate::theorem::*;
 use quic::api_spec::conn_marks::*;
 use quic::api_spec::ld_held::Claim;
 use quic::api_spec::conn_paths::v_wants_id;
+use quic::api_spec::conn_view::SpecConn;
+use quictls::api_spec::qs_view::SpecQuicServer;
 use quic::cid::LocalEntry;
 use quic::frame::SpecFrame;
 use quic::payload::PacketKind;
@@ -22,6 +24,17 @@ use quic::route::ConnId;
 use quic::sent::RecFrame;
 
 verus! {
+
+/// No redraw is armed (at the very end of the clock none can be).
+pub open spec fn unarmed(v: SpecConn) -> bool {
+    v.redraw_at == u64::MAX && v.now < u64::MAX - quic::cid::REDRAW_WAIT
+}
+
+/// With none armed, the handshake complete and room to send: no ID owed.
+#[verifier::opaque]
+pub open spec fn id_still(q: SpecQuicServer, h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>) -> bool {
+    unarmed(q.h3s.conn) && hs_complete(h, cfg, l, a) && may_go(h, cfg, l, a) && !spent(h, cfg, l, a) ==> !owes_id(h, cfg, l, a)
+}
 
 proof fn lemma_said_given(g: Seq<SpecFrame>, s: u64)
     requires
