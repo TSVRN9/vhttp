@@ -28,6 +28,8 @@ use quic::api_spec::ld_run::{lost_step, ready};
 use crate::home::{homebody, sync};
 use crate::ruling::over;
 #[cfg(verus_keep_ghost)]
+use crate::h3_told::is_said;
+#[cfg(verus_keep_ghost)]
 use quic::api_spec::ld_thm::same_packet;
 #[cfg(verus_keep_ghost)]
 use quic::api_spec::ld_fate::{holds, lemma_flying_sent, sent_in};
@@ -553,6 +555,87 @@ pub proof fn lemma_swept_look(h: Seq<Ev>, cfg: SpecConfig, l: Life, c: Seq<Act>,
             assert(is_lost(c, y.k, y.pn));
             let v = choose|v: int| 0 <= v < c.len() && ((#[trigger] c[v]) matches Act::Lost { k: k2, pn: n2, .. } && k2 == y.k && n2 == y.pn);
             assert(z[v] == c[v]);
+        }
+    }
+}
+
+/// What HTTP/3 reads and answers after a unit keeps a list of a client at home looked and swept: none of it loses or sends a packet, or
+/// reads a frame or the clock.
+pub proof fn lemma_looked_said(h: Seq<Ev>, cfg: SpecConfig, l: Life, c: Seq<Act>, b: Seq<Act>, x: Addr)
+    requires
+        looked(h, cfg, l, c),
+        swept(h, cfg, l, c),
+        forall|e: int| 0 <= e < b.len() ==> is_said(#[trigger] b[e]),
+        homebody(h, c + b, x),
+        c.len() > 0,
+        c[0] is Opened || c[0] is Refused,
+    ensures
+        looked(h, cfg, l, c + b),
+        swept(h, cfg, l, c + b),
+    decreases b.len(),
+{
+    if b.len() == 0 {
+        assert(c + b =~= c);
+    } else {
+        let d = b.drop_last();
+        let y = b.last();
+        let a = c + d;
+        let z = c + b;
+        assert(z =~= a.push(y));
+        assert forall|e: int| 0 <= e < d.len() implies is_said(#[trigger] d[e]) by {
+            assert(d[e] == b[e]);
+        }
+        crate::home::lemma_home_take(h, a, z, x);
+        lemma_looked_said(h, cfg, l, c, d, x);
+        assert(is_said(y));
+        assert(a[0] == c[0] && z[0] == c[0]);
+        crate::home::lemma_home_path(h, cfg, l, a, x);
+        crate::home::lemma_home_path(h, cfg, l, z, x);
+        assert(z.drop_last() =~= a && z.last() == y);
+        assert(pkts(h, z) =~= pkts(h, a)) by {
+            reveal_with_fuel(pkts, 2);
+        }
+        assert(frames_in(h, z) =~= frames_in(h, a)) by {
+            reveal_with_fuel(frames_in, 2);
+        }
+        assert(time_of(h, z) == time_of(h, a)) by {
+            reveal_with_fuel(time_of, 2);
+        }
+        assert(rtt(h, cfg, l, z, x) == rtt(h, cfg, l, a, x)) by {
+            reveal_with_fuel(rtt, 2);
+        }
+        let s = seq![y];
+        assert(a + s =~= z);
+        assert forall|f: int, g: int| 0 <= g < pkts(h, a + s).len() && #[trigger] loses(a, f, pkts(h, a + s)[g]) implies g < pkts(h, a).len() by {}
+        assert forall|e: int| 0 <= e < s.len() implies !((#[trigger] s[e]) is Lost) by {}
+        lemma_looked_block(h, cfg, l, a, s);
+        assert forall|i: int| 0 <= i < pkts(h, z).len() && spent(h, cfg, l, z, (#[trigger] pkts(h, z)[i]).k) && due_now(h, cfg, l, z, pkts(h, z)[i])
+            && pkts(h, z)[i].counts && !is_acked(z, pkts(h, z)[i].k, pkts(h, z)[i].pn) implies is_lost(z, pkts(h, z)[i].k, pkts(h, z)[i].pn) by {
+            let p = pkts(h, z)[i];
+            let (m, u) = choose|m: int, u: Pkt| #![trigger loses(z, m, u)] loses(z, m, u) && u.k == p.k && pkts(h, z).contains(u) && still_between(z, m, z.len() - 1)
+                && loser(h, cfg, l, z, m, u) is None && due_lost(h, cfg, l, z, m, u);
+            assert(m < a.len()) by {
+                assert(z[a.len() as int] == y);
+            }
+            assert(z[m] == a[m]);
+            assert(z.take(m) =~= a.take(m));
+            assert(loses(a, m, u));
+            assert(still_between(a, m, a.len() - 1)) by {
+                assert forall|e: int| m <= e <= a.len() - 1 || a.len() - 1 <= e <= m implies !((#[trigger] a[e]) is Tick || a[e] is Opened || a[e] is Sent) by {
+                    assert(z[e] == a[e]);
+                }
+            }
+            assert(spent(h, cfg, l, a, p.k));
+            assert(z.take(z.len() as int) =~= z);
+            assert(a.take(a.len() as int) =~= a);
+            assert(due_now(h, cfg, l, a, p));
+            if is_acked(a, p.k, p.pn) {
+                let v = choose|v: int| 0 <= v < a.len() && ((#[trigger] a[v]) matches Act::Acked { k: k2, pn: n2, .. } && k2 == p.k && n2 == p.pn);
+                assert(z[v] == a[v]);
+            }
+            assert(is_lost(a, p.k, p.pn));
+            let v = choose|v: int| 0 <= v < a.len() && ((#[trigger] a[v]) matches Act::Lost { k: k2, pn: n2, .. } && k2 == p.k && n2 == p.pn);
+            assert(z[v] == a[v]);
         }
     }
 }

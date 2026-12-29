@@ -73,7 +73,7 @@ quictls::lemma_qs_cost_covers	the only statement that QuicServerApi's per-unit c
 quictls::sat_QuicServerApi	spec sanity witness: QuicServerApi's methods are satisfiable relative to ConnApi (design s7.3); assembles every sat_qs_*, no caller by design
 shell::lemma_swept_ended	row mm-persist-all: `swept` carried over a unit's acts; its callers are the units' `swept` proofs, still to be written (docs/areas/cl-lotarm.md)
 shell::lemma_seen_looked	row mm-persist-all: a step of `looked` over a life (from cl-lotarm); its callers are the units' `swept` proofs, still to be written (docs/areas/cl-lotarm.md)
-shell::lemma_timer_looked	row mm-persist-all: a timer unit keeps `looked` and `swept`; its caller is the home run's induction, still to be written (docs/areas/cl-lotarm.md)
+shell::lemma_timer_unit_looked	row mm-persist-all: a timer unit keeps `looked` and `swept`; its caller is the home run's induction, still to be written (docs/areas/cl-lotarm.md)
 shell::lemma_packet_looked	row mm-persist-all: a step of `looked` over a life (from cl-lotarm); its callers are the units' `swept` proofs, still to be written (docs/areas/cl-lotarm.md)
 shell::lemma_turn_satisfiable	spec sanity witness: server_ok and turn_events_ok hold together of a real turn (C9, docs/rca/2026-12-03-turn-unsatisfiable.md), no caller by design
 shell::sat_Handler	spec sanity witness: Handler's cost clause is satisfiable from every budget its requires admits (design s7.3), no caller by design

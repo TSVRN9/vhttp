@@ -992,6 +992,61 @@ pub proof fn lemma_timer_looked(h: Seq<Ev>, cfg: SpecConfig, l: Life, s: SpecSlo
     }
 }
 
+/// ... and over the timer's whole unit: its steps mark nothing, so they stand before what HTTP/3 then reads and answers.
+pub proof fn lemma_timer_unit_looked(h: Seq<Ev>, cfg: SpecConfig, l: Life, s: SpecSlot, n: SpecSlot, a: Seq<Act>, xs: Seq<Act>, tx: bool, t: u64, x: Addr,
+    e: LdEnv)
+    requires
+        timer_unit(h, cfg, l, s, n, a, t, x, e),
+        all_judged(h, a),
+        a.len() > 0,
+        n.q.h3s.conn.now == t,
+        crate::home_look::looked(h, cfg, l, a),
+        crate::home_look::swept(h, cfg, l, a),
+        forall|v: int| 0 <= v < xs.len() ==> crate::h3_told::is_said(#[trigger] xs[v]),
+        homebody(h, woven(n.q.h3s.conn.ld, n.addrs, tx, s.q.h3s.conn.ld.steps.len() as int, a, xs), x),
+    ensures
+        ({
+            let b = woven(n.q.h3s.conn.ld, n.addrs, tx, s.q.h3s.conn.ld.steps.len() as int, a, xs);
+            crate::home_look::looked(h, cfg, l, b) && crate::home_look::swept(h, cfg, l, b)
+        }),
+{
+    let (o, r) = (s.q.h3s.conn.ld, n.q.h3s.conn.ld);
+    let (j, z, m) = (o.steps.len() as int, r.steps.len() as int, n.addrs);
+    let c = a + run_acts(r, m, j, z);
+    reveal(timer_unit);
+    lemma_timer_acts(o, r, e, n.q.h3s.conn.now);
+    lemma_woven_timed(r, m, tx, j, a, xs);
+    lemma_put_said(c, xs);
+    lemma_timer_looked(h, cfg, l, s, n, a, t, x, e, z);
+    assert(a[0] is Opened || a[0] is Refused) by {
+        reveal(seen_all);
+        reveal(stands);
+    }
+    assert(c[0] == a[0]);
+    crate::home_look::lemma_looked_said(h, cfg, l, c, xs, x);
+}
+
+/// Reads and answers are put where they stand, as they are.
+proof fn lemma_put_said(b: Seq<Act>, xs: Seq<Act>)
+    requires
+        forall|v: int| 0 <= v < xs.len() ==> crate::h3_told::is_said(#[trigger] xs[v]),
+    ensures
+        put_all(b, xs) == b + xs,
+    decreases xs.len(),
+{
+    if xs.len() == 0 {
+        assert(b + xs =~= b);
+    } else {
+        let d = xs.drop_last();
+        assert forall|v: int| 0 <= v < d.len() implies crate::h3_told::is_said(#[trigger] d[v]) by {
+            assert(d[v] == xs[v]);
+        }
+        lemma_put_said(b, d);
+        assert(crate::h3_told::is_said(xs.last()));
+        assert((b + d).push(xs.last()) =~= b + xs);
+    }
+}
+
 /// A loss step of a history ok is a loss pass.
 proof fn lemma_lost_ok(r: LdRun, w: int)
     requires

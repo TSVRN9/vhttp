@@ -41,15 +41,18 @@ follows before the next clock read. `critic::order::lemma_late_timer_rejects` re
 - **A timer unit, over recovery's steps** (`home_fired::lemma_timer_looked`): a list that was `looked` and `swept` stays so over the
   timer's steps, where the connection's clock is at the unit's time (`on_timeout` clamps it to the read or later). The passes are of one
   space each, so two losses of one space are of one step; a PTO after them loses nothing. No change to quic.
+- **A timer unit's whole acts** (`home_fired::lemma_timer_unit_looked`): the same with what HTTP/3 then reads and answers
+  (`home_look::lemma_looked_said`).
 
 ## Left
-1. A timer unit's whole acts: what HTTP/3 then reads and answers (`Read`, `Reply`, `Reset`) keeps both.
-2. A transmit unit with an eviction: an eviction with a due packet happens only at a connection that was not `ready`, after which
+1. A transmit unit with an eviction: an eviction with a due packet happens only at a connection that was not `ready`, after which
    `timers_first` has no timer unit follow and `theorem_one_lot` no second eviction before a send; `swept` there may need the form "no
    due packet, or neither can come". Evicted packets that are not due are no `one_look` partner at all.
-3. `looked` and `swept` as an invariant of the home run over every unit (datagram and pump units: the ACK frames' losses have a frame,
+2. `looked` and `swept` as an invariant of the home run over every unit (datagram and pump units: the ACK frames' losses have a frame,
    `home_ack::lemma_packet_looked`; a clock read, a packet or a datagram sent ends the window, `lemma_swept_ended`).
-4. Then the second arm of `lost_together` for `persists_counted`, which gives the pinned lemmas their callers.
+   For datagram and pump units the frame is there: `home_log::lemma_level`'s induction over the log's entries (first, skip, kept), with
+   `lemma_packet_looked` at a `Got` with an ACK frame and `lemma_looked_block` elsewhere.
+3. Then the second arm of `lost_together` for `persists_counted`, which gives the pinned lemmas their callers.
 
 ## Checked (8b514da77, then at a84a5b011 `shell/home_look` and `shell/home_fired` with `lemma_timer_looked`, seeds 0-4, last 36cb633cb; `shell/home_fired` seeds 0-4 after `lemma_paused_swept`; `shell/home_look` again after `lemma_swept_ended` and `lemma_swept_calm`, seeds 0-4)
 - Seeds 0-4: `quic/api_spec::one_due`, `quic/api_spec::one_lot`, `shell/home_look`, `shell/units`, `shell/critic`.
