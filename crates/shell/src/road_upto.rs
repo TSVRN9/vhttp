@@ -523,7 +523,7 @@ pub proof fn lemma_road_observe(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run:
 
 /// The acts of an open connection are no later than the server's last clock read.
 #[verifier::spinoff_prover]
-proof fn lemma_seen_time(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, k: int, c: ConnId)
+pub(crate) proof fn lemma_seen_time(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, k: int, c: ConnId)
     requires
         server_ok_run(h, cfg, run, units),
         0 <= k <= units.len(),
