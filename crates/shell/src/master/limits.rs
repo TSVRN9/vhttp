@@ -171,7 +171,7 @@ pub open spec fn bytes_to(h: Seq<Ev>, a: Seq<Act>, to: Addr) -> nat
 pub open spec fn validated(h: Seq<Ev>, a: Seq<Act>, to: Addr) -> bool {
     ||| exists|i: int| 0 <= i < a.len() && ((#[trigger] a[i]) matches Act::Opened { at, p, .. } && p.kind is Handshake
         && ev_peer(h[at]) == to)
-    ||| answered_in(h, since_drop(a, to), to)
+    ||| answered_in(h, since_drop(a, to), to, false)
 }
 
 /// The acts since the path to `to` was last forgotten: a challenge sent before that is forgotten too.
@@ -185,10 +185,47 @@ pub open spec fn since_drop(a: Seq<Act>, to: Addr) -> Seq<Act>
     }
 }
 
-pub open spec fn answered_in(h: Seq<Ev>, a: Seq<Act>, to: Addr) -> bool {
-    exists|i: int, j: int| #![trigger frames_out(h, a)[i], frames_in(h, a)[j]]
-        0 <= i < frames_out(h, a).len() && 0 <= j < frames_in(h, a).len() && frames_out(h, a)[i].peer == to && (frames_out(h, a)[i].f matches
-            SpecFrame::PathChallenge(x) && frames_in(h, a)[j].f == SpecFrame::PathResponse(x))
+/// The data of the PATH_CHALLENGE frames of `fs`, in order, each with `full`.
+pub open spec fn asks_in(fs: Seq<Fr>, full: bool) -> Seq<(Seq<u8>, bool)>
+    decreases fs.len(),
+{
+    if fs.len() == 0 {
+        Seq::empty()
+    } else {
+        asks_in(fs.drop_last(), full) + match fs.last().f {
+            SpecFrame::PathChallenge(d) => seq![(d, full)],
+            _ => Seq::empty(),
+        }
+    }
+}
+
+/// The PATH_CHALLENGEs that `a` sent `to`, oldest first: the data of each, and whether its datagram had 1200 bytes.
+pub open spec fn asks_sent_to(h: Seq<Ev>, a: Seq<Act>, to: Addr) -> Seq<(Seq<u8>, bool)>
+    decreases a.len(),
+{
+    if a.len() == 0 {
+        Seq::empty()
+    } else {
+        asks_sent_to(h, a.drop_last(), to) + match a.last() {
+            Act::Sent { at, ps, .. } if ev_peer(h[at]) == to => asks_in(frames_of(ev_now(h[at]), to, ps), ev_data(h[at]).len() >= 1200),
+            _ => Seq::empty(),
+        }
+    }
+}
+
+//= https://www.rfc-editor.org/rfc/rfc9000#section-8.2.4
+//# Endpoints SHOULD abandon path validation based on a timer.
+/// An answer with the data `d` counts for `to` after `a`: `d` is of the newest PATH_CHALLENGE sent there, or of one of the
+/// `quic::path::MAX_PAST` before it; with `full`, of one of those that went in 1200 bytes. An answer to an older one is to a
+/// validation abandoned long since.
+pub open spec fn answer_counts(h: Seq<Ev>, a: Seq<Act>, to: Addr, d: Seq<u8>, full: bool) -> bool {
+    let s = asks_sent_to(h, a, to);
+    exists|k: int| 0 <= k < s.len() && s.len() - 1 - quic::path::MAX_PAST <= k && (#[trigger] s[k]).0 == d && (full ==> s[k].1)
+}
+
+/// A packet `a` opened answered a challenge that still counted then (`answer_counts`, of the acts before it).
+pub open spec fn answered_in(h: Seq<Ev>, a: Seq<Act>, to: Addr, full: bool) -> bool {
+    exists|i: int, d: Seq<u8>| #![trigger answered_by(a[i], d)] 0 <= i < a.len() && answered_by(a[i], d) && answer_counts(h, a.take(i), to, d, full)
 }
 
 /// The largest `max` of the frames `g` gives connection-level credit with, from `m`.

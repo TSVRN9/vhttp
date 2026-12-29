@@ -362,7 +362,7 @@ fn late_answer_to_the_first_full_challenge(rounds: u64) -> PathId {
 
 /// An answer to a challenge given up is taken while the path keeps it (§8.2.3): eight are kept (`path::MAX_PAST`). After nine the answer to the
 /// first is dropped, and the path stays without its 1200 bytes, though the client has answered a challenge in a datagram of that size there.
-/// `master::carried_full` counts that answer, so `master::too_small` does not hold of the path the server will not move to (row mm-path-act).
+/// The statement counts it no more than the server does (`master::answer_counts`, the owner's ruling of 2026-12-29).
 #[test]
 fn an_answer_to_a_challenge_no_longer_kept_is_not_taken() {
     assert_eq!(late_answer_to_the_first_full_challenge(8), 1);

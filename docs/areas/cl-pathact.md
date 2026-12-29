@@ -44,7 +44,7 @@ For the integrator: these two and cl-acts2 meet in places that none of them saw 
 3. **`home_ids` of the zero-length ID**: cl-acts2 had made `hist_open` speak of tied IDs alone; it says again that any ID given once
    stays with a path that sends with it (`conn/hist.rs`), which `lemma_home_paths` needs. `home_ids` itself is not narrowed.
 4. Test `only_the_first_path_datagram_is_small`: the late answer validates the path now (cl-recpaths M1), so it asks the wait of the
-   time before the answer. The wait itself stays while a challenge can fall out of the store of 8 (row late-answer-waits, with mm-past-full).
+   time before the answer. Since the ruling of 2026-12-29 no answer the server passes over counts, so taking the wait out is what is left (row late-answer-waits).
 5. Checked at c181ef7e9: `quic`, `quictls` and `shell` ran whole on seed 0; the modules that failed there or changed after were fixed
    and pass on seeds 0-4. `cargo test` (quic, quictls, shell), ct-check and the gates pass, but `carryovers` (a `docs/roadmap.md` row)
    and `ratchet-walk` (shallow clone). Five `shell` proofs ran out of the limit after the merge; no statement changed. A `hide` cost
@@ -120,8 +120,8 @@ clock read of the history after the life's birth; (c) for the timer unit, that i
 
 ## For the integrator (2026-12-29)
 
-- **Ruling needed, with row mm-past-full** (run on quic: tests/path_given_up.rs `an_answer_to_a_challenge_no_longer_kept_is_not_taken`): an answer
-  to a 1200-byte challenge older than the 8 kept is ignored by the server and counted by `master::carried_full`, so `too_small` is false there.
+- **Ruled (the owner, 2026-12-29)**, row mm-past-full: an answer counts only of the newest challenge sent to the address since it was forgotten, or one
+  of the 8 before it (`master::answer_counts`, used by `answered_in` and `carried_full`); `drop_ok` is back to its text. The server is as it was.
 - `proof-callers` is one over `MAX_UNCALLED` (the line of `lemma_too_small`, which waits on the open premise); left to the merge.
 
 - **Item 3's open premise**: `waits_until(..) <= send time + spec_sat3(pto_us)` of the challenge's `Asked` event. cl-quits owns it and cannot

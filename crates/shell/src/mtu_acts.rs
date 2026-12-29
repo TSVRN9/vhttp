@@ -84,7 +84,7 @@ pub proof fn lemma_failed_valid(h: Seq<Ev>, o: Map<int, int>, j: int, n: int, a:
     assert(m.contains_key(p)) by {
         reveal(amp_told);
     }
-    crate::amps::lemma_path_valid(h, o, j, n, a, q, m, p, y.amp_trace);
+    crate::amps::lemma_path_valid(h, o, j, n, a, q, m, p);
     w
 }
 

@@ -228,28 +228,13 @@ pub proof fn lemma_loss_grows_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: S
 {
 }
 
-/// The server forgets an address that is validated, or the one in use, or one it has room for and sent fewer than eight challenges: what
-/// it sent there no longer counts.
+/// The server forgets an address that is validated, or the one in use, or one it has room for: what it sent there no longer counts.
 pub proof fn lemma_forgets_address_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, to: Addr)
     requires
-        validated(h, a, to) || to == current_path(h, cfg, l, a) || addrs(h, a).len() < quic::path::MAX_PATHS && challenges_to(h, a, to)
-            < quic::path::MAX_PAST,
+        validated(h, a, to) || to == current_path(h, cfg, l, a) || addrs(h, a).len() < quic::path::MAX_PATHS,
     ensures
         !act_ok(h, cfg, l, a, Act::Dropped { to }),
 {
-}
-
-/// Once forgotten, an address is not forgotten again for the challenges it had: they count anew, and what was sent there still counts
-/// against what may be (RFC 9000 §8.1).
-pub proof fn lemma_forgets_again_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, to: Addr)
-    ensures
-        challenges_to(h, a.push(Act::Dropped { to }), to) == 0,
-        !act_ok(h, cfg, l, a.push(Act::Dropped { to }), Act::Dropped { to }),
-        bytes_to(h, a.push(Act::Dropped { to }), to) == bytes_to(h, a, to),
-{
-    let b = a.push(Act::Dropped { to });
-    assert(b.drop_last() =~= a);
-    assert(!addrs(h, b).contains(to));
 }
 
 /// MM-115 (fixed): a server that forgot a path has room for another, so it takes the client's next address, and may forget no second path
@@ -258,7 +243,6 @@ pub proof fn lemma_forgotten_makes_room(h: Seq<Ev>, cfg: SpecConfig, l: Life, a:
     requires
         addrs(h, a).len() == quic::path::MAX_PATHS && addrs(h, a).contains(to),
         at_home(h, a, x),
-        challenges_to(h, a, y) < quic::path::MAX_PAST,
     ensures
         takes_from(h, a.push(Act::Dropped { to }), x),
         !act_ok(h, cfg, l, a.push(Act::Dropped { to }), Act::Dropped { to: y }),
@@ -1064,6 +1048,45 @@ pub proof fn lemma_late_first_initial_unowed(h: Seq<Ev>, ls: Seq<Life>, at: int,
         remembered(h, ls, at),
 {
     assert(alive(h, ls, at).contains(j));
+}
+
+//= https://www.rfc-editor.org/rfc/rfc9000#section-8.2.4
+//# Endpoints SHOULD abandon path validation based on a timer.
+/// A server that takes the answer to a challenge with `MAX_PAST` + 1 later ones to the same address, one step further than a kept one, to
+/// validate it, or with `full` to show that 1200 bytes go there; with `full`, too, the answer to one that went in less.
+pub proof fn lemma_forgotten_answer_rejects(h: Seq<Ev>, a: Seq<Act>, x: Act, to: Addr, d: Seq<u8>, full: bool)
+    requires
+        forall|i: int, e: Seq<u8>| 0 <= i < a.len() ==> !#[trigger] answered_by(a[i], e),
+        forall|e: Seq<u8>| #[trigger] answered_by(x, e) ==> e == d,
+        forall|k: int| 0 <= k < asks_sent_to(h, a, to).len() && (#[trigger] asks_sent_to(h, a, to)[k]).0 == d ==> k < asks_sent_to(h, a, to).len() - 1
+            - quic::path::MAX_PAST || full && !asks_sent_to(h, a, to)[k].1,
+    ensures
+        !answered_in(h, a.push(x), to, full),
+{
+    let b = a.push(x);
+    assert forall|i: int, e: Seq<u8>| 0 <= i < b.len() && #[trigger] answered_by(b[i], e) implies !answer_counts(h, b.take(i), to, e, full) by {
+        if i < a.len() {
+            assert(b[i] == a[i]);
+        } else {
+            assert(b.take(i) =~= a);
+        }
+    }
+}
+
+/// And one of the newest, or of the `MAX_PAST` before it, counts.
+pub proof fn lemma_kept_answer_counts(h: Seq<Ev>, a: Seq<Act>, x: Act, to: Addr, d: Seq<u8>, full: bool, k: int)
+    requires
+        answered_by(x, d),
+        0 <= k < asks_sent_to(h, a, to).len(),
+        asks_sent_to(h, a, to).len() - 1 - quic::path::MAX_PAST <= k,
+        asks_sent_to(h, a, to)[k].0 == d,
+        full ==> asks_sent_to(h, a, to)[k].1,
+    ensures
+        answered_in(h, a.push(x), to, full),
+{
+    let b = a.push(x);
+    assert(b.take(a.len() as int) =~= a);
+    assert(answered_by(b[a.len() as int], d));
 }
 
 } // verus!
