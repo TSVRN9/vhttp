@@ -46,3 +46,33 @@ Not of this branch: the subagent's whole-shell run had `home_crypto.rs:835` fail
 Two conflicts: `gone.rs` (both additions kept) and `shut_ticks.rs` (the base's split of `lemma_idle_unit` taken, mine dropped). One break:
 `gone_kept::lemma_drained_step`, new on the base, now requires the old slot's stash on its path. Red here and on the base alike: `proof-callers`
 (three born lemmas), `sc_conn_view --check` (`conn_step.rs`, `bridge.rs`), `carryovers`.
+
+## The token's datagram is no excuse (`went_silent`)
+
+`shut_ticks::token_ended` is gone: a clock read after the client's Stateless Reset is no longer let off because a datagram ended in a token.
+A drain by token from an open connection is one of two. The token is still one to take (`reset_told`), and the life has the `Reset`
+(`exact::reset_now`, whether the datagram had the server close or not). Or it is not, and then a frame of the datagram's own last packet told us
+to retire its ID, which `told_retire` names. A connection that was closing is judged by the earlier view, as before.
+
+| What | Where |
+|---|---|
+| A candidate that drains says what the logs hold of its token | quic `rfc_resets::token_held` in `reset_so`, proved in `conn/api_impl.rs` |
+| Held and not to be taken: the last packet retired it | quic `rfc_resets::lemma_held_retired` |
+| The same over `receive` and the reset unit | quictls `resets::drained_by` |
+| The `Reset` act for a datagram that closed and was the reset | shell `exact::reset_now`, `drain_told::lemma_reset_at_unit`, `shut_why::drained_unsaid` |
+
+The server is unchanged, so no order change and no RCA. Comparing the token before the packets were processed would have drained a connection
+before the datagram's bytes were counted on its path, which `pipeline::receive`'s ensures forbid (RFC 9000 §8.1).
+
+`shut_why::gone_for` names a retirement by the last packet alone (`retired_last`), which a later view keeps; `gone::retire_end`'s second path
+is carried over a send of a closed connection (`drain_told::lemma_retired_send`).
+
+### What the merges needed, and what is red
+
+`drained::mute` is a draining or closed connection, which may keep a close (as `ebb36a32c`), and `refused_when` shows by the order of the acts
+that no packet is refused behind a reset (as `16ffc1251`). `gone_home`, `home_reset` take `5a3fa5aa2`. `gone_pn::lemma_dry` and
+`own_reset::lemma_own_unit` were over the rlimit on the merged tree and are in lemmas of their own, their statements unchanged.
+
+Red, from `phase-cl-gone`: `proof-callers` finds `quictls::lemma_born_rtt`, `shell::lemma_born_kept_view` and `shell::lemma_born_pto`
+uncalled (the born-closed half of `cl-gone.md`); listing them would raise `MAX_UNCALLED`, which is the merge's. `check-quotes` reports 19
+quotes that leave out their scope. Changed modules and their users were checked on seed 0 only.

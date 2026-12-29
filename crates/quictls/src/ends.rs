@@ -445,7 +445,8 @@ pub open spec fn ended_in(a: SpecConn, b: SpecConn, now: u64, timed: bool) -> bo
     &&& ph is Open ==> a.now <= b.now <= clamped(now, a.now)
     &&& ph is Closing || ph is Draining ==> (b.lc.lc.deadline_spec() matches Some(x) && x >= quic::lifecycle::spec_sat_add(
         clamped(now, a.now), quic::lifecycle::spec_sat3(b.v_pto_spec())))
-    &&& ph is Closed ==> last_retires(a, b) || spent_all(b.out_log) || timed
+    // by retiring IDs only with nowhere left to send, which takes a second path
+    &&& ph is Closed ==> last_retires(a, b) && quic::conn::conn_two_paths(b) || spent_all(b.out_log) || timed
 }
 
 /// One call.
@@ -470,12 +471,17 @@ pub proof fn lemma_ended_next(a: SpecConn, b: SpecConn, c: SpecConn, now: u64)
         call_over(b, c, None, false),
         crate::shut::conn_shut(b, c, now),
         c.rx_log == b.rx_log,
+        forall|p: PathId| #[trigger] b.paths.paths.has(p) ==> c.paths.paths.has(p),
     ensures
         ended_in(a, c, now, false),
 {
     reveal(ended_in);
     reveal(call_over);
     reveal(crate::shut::conn_shut);
+    if quic::conn::conn_two_paths(b) {
+        let (p, q) = choose|p: PathId, q: PathId| #[trigger] b.paths.paths.has(p) && #[trigger] b.paths.paths.has(q) && p != q;
+        assert(c.paths.paths.has(p) && c.paths.paths.has(q));
+    }
     if spent_all(b.out_log) {
         quic::api_spec::numbered::lemma_spent_grown(b.out_log, c.out_log);
     }

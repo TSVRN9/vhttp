@@ -2366,7 +2366,7 @@ impl Connection {
             Connection::crx_kept(*old(self), *final(self)),
     {
         hide(kept);
-        proof { reveal(parts::wf_streams); reveal(parts::wf_parts); }
+        proof { reveal(parts::wf_parts); }
         proof {
             self.paths.lemma_wf();
             self.peer_cids.lemma_wf();

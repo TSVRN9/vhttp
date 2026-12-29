@@ -176,8 +176,8 @@ impl<C: ConnApi, H: H3Api> H3ServerApi for H3ServerG<C, H> {
         H3ServerG::<C, H>::close(self, code, app, reason, now, Tracked(b))
     }
 
-    fn on_reset_candidate(&mut self, tail: &[u8; 16], now: u64, Tracked(b): Tracked<&mut Budget>) {
-        H3ServerG::<C, H>::on_reset_candidate(self, tail, now, Tracked(b))
+    fn on_reset_candidate(&mut self, tail: &[u8; 16], path: PathId, now: u64, Tracked(b): Tracked<&mut Budget>) {
+        H3ServerG::<C, H>::on_reset_candidate(self, tail, path, now, Tracked(b))
     }
 
     fn has_records(&self, Tracked(b): Tracked<&mut Budget>) -> (r: bool) {
