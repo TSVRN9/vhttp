@@ -86,7 +86,7 @@ pub proof fn lemma_ledger_at(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, 
 // =====================================================================================================================
 
 /// No act of `a` from the `i`th on opened a packet.
-spec fn shut(a: Seq<Act>, i: int) -> bool {
+pub open spec fn shut(a: Seq<Act>, i: int) -> bool {
     forall|v: int| i <= v < a.len() ==> !((#[trigger] a[v]) is Opened)
 }
 
@@ -106,7 +106,7 @@ proof fn lemma_shut_back(a: Seq<Act>, i: int)
     assert(a.drop_last().push(a.last()) =~= a);
 }
 
-proof fn lemma_turned_pkts(h: Seq<Ev>, a: Seq<Act>, i: int, to: Addr)
+pub proof fn lemma_turned_pkts(h: Seq<Ev>, a: Seq<Act>, i: int, to: Addr)
     requires
         0 <= i <= a.len(),
     ensures
@@ -231,7 +231,7 @@ proof fn lemma_turned_index(h: Seq<Ev>, a: Seq<Act>, i: int, to: Addr, n: int) -
 }
 
 #[verifier::spinoff_prover]
-proof fn lemma_turned_old(h: Seq<Ev>, a: Seq<Act>, i: int, to: Addr, x: Pkt)
+pub proof fn lemma_turned_old(h: Seq<Ev>, a: Seq<Act>, i: int, to: Addr, x: Pkt)
     requires
         0 < i <= a.len(),
         shut(a, i),
@@ -260,7 +260,7 @@ proof fn lemma_turned_old(h: Seq<Ev>, a: Seq<Act>, i: int, to: Addr, x: Pkt)
 
 /// The window and the round trip of `x` are what they were.
 #[verifier::spinoff_prover]
-proof fn lemma_turned_paths(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, i: int, to: Addr, x: Addr)
+pub proof fn lemma_turned_paths(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, i: int, to: Addr, x: Addr)
     requires
         0 < i <= a.len(),
         shut(a, i),

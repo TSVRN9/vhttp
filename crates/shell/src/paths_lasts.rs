@@ -5,10 +5,12 @@
 use vstd::prelude::*;
 
 use crate::home_ack::{apart_all, lemma_flown_pkt};
-use crate::home_lasting::{all_lasting, all_said, even_act, known, placed, lemma_counted_anew, lemma_known_more, lemma_lasting_more, lemma_linked_more,
+use crate::home_lasting::{all_lasting, all_said, counts, even_act, known, placed, shown_by, tallied, lemma_counted_anew, lemma_known_more, lemma_lasting_more, lemma_linked_more,
     lemma_linked_none, lemma_linked_step, lemma_rec_even, level, linked};
 use crate::judged_run::{lemma_far, lemma_flights_cat, lemma_flights_marks, lemma_flights_put, lemma_judged_weave, lemma_pkts_cat, starts_at};
 use crate::master::*;
+use crate::paths_carry::{lemma_turned_old, lemma_turned_paths, lemma_turned_pkts, shut};
+use crate::pathed::{lemma_turned_decided, lemma_turned_last, turned};
 use crate::paths_calm::{batch_known, lemma_own_slot, lemma_paths_calm_range};
 use crate::paths_counted::lemma_apart_prefix;
 use crate::paths_lasting::{lemma_tab_step_lasting, tagged, vouched};
@@ -27,6 +29,8 @@ use quic::api_spec::ld_aloft::n_sent;
 use quic::api_spec::ld_fate::lemma_sents_grow;
 #[cfg(verus_keep_ghost)]
 use quic::api_spec::ld_floor::{floored, floors};
+#[cfg(verus_keep_ghost)]
+use quic::api_spec::ld_anew::drawn;
 #[cfg(verus_keep_ghost)]
 use quic::api_spec::ld_order::lemma_ripe;
 #[cfg(verus_keep_ghost)]
@@ -1090,6 +1094,196 @@ pub proof fn lemma_walk_woven(h: Seq<Ev>, cfg: SpecConfig, l: Life, e: LdRun, r:
     assert(xs.take(n) =~= xs);
     lemma_walk_weave(h, cfg, l, e, r, m, m0, b, big, p, mad, tx, xs, n);
     lemma_walk_join(h, cfg, l, e, r, m, m0, b, big, p, mad, a, i, k);
+}
+
+// =====================================================================================================================
+// The act that says where the connection is
+// =====================================================================================================================
+
+/// The beginnings of `turned`.
+proof fn lemma_turned_take(a: Seq<Act>, i: int, to: Addr, n: int)
+    requires
+        0 <= i <= a.len(),
+        0 <= n <= a.len() + 1,
+    ensures
+        n <= i ==> turned(a, i, to).take(n) == a.take(n),
+        i < n ==> turned(a, i, to).take(n) == turned(a.take(n - 1), i, to),
+        n < i ==> turned(a, i, to)[n] == a[n],
+        n == i ==> turned(a, i, to)[n] == (Act::Path { to }),
+        i < n <= a.len() ==> turned(a, i, to)[n] == a[n - 1],
+{
+    let b = turned(a, i, to);
+    if n <= i {
+        assert(b.take(n) =~= a.take(n));
+    } else {
+        assert(b.take(n) =~= turned(a.take(n - 1), i, to));
+    }
+}
+
+/// The act opens, forgets and declares nothing.
+proof fn lemma_turned_told(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, i: int, to: Addr)
+    requires
+        0 <= i <= a.len(),
+    ensures
+        tls(h, cfg, l, turned(a, i, to)) == tls(h, cfg, l, a),
+        forall|k: PacketKind, pn: u64| #[trigger] is_lost(turned(a, i, to), k, pn) == is_lost(a, k, pn),
+        forall|k: PacketKind, pn: u64| #[trigger] est_of(turned(a, i, to), k, pn) == est_of(a, k, pn),
+    decreases a.len(),
+{
+    lemma_turned_last(a, i, to);
+    let y = Act::Path { to };
+    let b = turned(a, i, to);
+    if i == a.len() {
+        assert(b =~= a.push(y));
+        assert(b.drop_last() =~= a);
+        assert forall|k: PacketKind, pn: u64| #[trigger] is_lost(b, k, pn) == is_lost(a, k, pn) by {
+            lemma_lost_push(a, y, k, pn);
+        }
+        assert forall|k: PacketKind, pn: u64| #[trigger] est_of(b, k, pn) == est_of(a, k, pn) by {
+            assert(b.last() == y);
+        }
+    } else {
+        let (d, c, x) = (a.drop_last(), turned(a.drop_last(), i, to), a.last());
+        lemma_turned_told(h, cfg, l, d, i, to);
+        assert(b =~= c.push(x));
+        assert(c.push(x).drop_last() =~= c);
+        assert(d.push(x) =~= a);
+        assert forall|k: PacketKind, pn: u64| #[trigger] is_lost(b, k, pn) == is_lost(a, k, pn) by {
+            lemma_lost_push(c, x, k, pn);
+            lemma_lost_push(d, x, k, pn);
+        }
+        assert forall|k: PacketKind, pn: u64| #[trigger] est_of(b, k, pn) == est_of(a, k, pn) by {
+            assert(is_lost(c, k, pn) == is_lost(d, k, pn));
+            assert(est_of(c, k, pn) == est_of(d, k, pn));
+        }
+    }
+}
+
+proof fn lemma_lost_push(a: Seq<Act>, y: Act, k: PacketKind, pn: u64)
+    ensures
+        is_lost(a.push(y), k, pn) == (is_lost(a, k, pn) || (y matches Act::Lost { k: k2, pn: n, .. } && k2 == k && n == pn)),
+{
+    let b = a.push(y);
+    if is_lost(a, k, pn) {
+        let n = choose|n: int| 0 <= n < a.len() && ((#[trigger] a[n]) matches Act::Lost { k: k2, pn: m, .. } && k2 == k && m == pn);
+        assert(b[n] == a[n]);
+    }
+    if y matches Act::Lost { k: k2, pn: n, .. } && k2 == k && n == pn {
+        assert(b[a.len() as int] == y);
+    }
+    if is_lost(b, k, pn) {
+        let n = choose|n: int| 0 <= n < b.len() && ((#[trigger] b[n]) matches Act::Lost { k: k2, pn: m, .. } && k2 == k && m == pn);
+        if n < a.len() {
+            assert(b[n] == a[n]);
+        }
+    }
+}
+
+/// What lasts anew does so still.
+#[verifier::spinoff_prover]
+proof fn lemma_turned_lasts(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, i: int, to: Addr, x: Addr)
+    requires
+        0 < i <= a.len(),
+        shut(a, i),
+        lasts_anew(h, cfg, l, a, x),
+    ensures
+        lasts_anew(h, cfg, l, turned(a, i, to), x),
+{
+    hide(too_old);
+    hide(rtt);
+    let b = turned(a, i, to);
+    reveal(lasts_anew);
+    let (u, v) = choose|u: int, v: int| #[trigger] persistent_loss(h, cfg, l, a, x, u, v) && persist_new(h, a, x, u, v);
+    lemma_turned_pkts(h, a, i, to);
+    lemma_turned_paths(h, cfg, l, a, i, to, x);
+    lemma_turned_told(h, cfg, l, a, i, to);
+    lemma_turned_decided(h, a, i, to);
+    let xs = pkts(h, a);
+    lemma_turned_old(h, a, i, to, xs[u]);
+    assert(persistent_loss(h, cfg, l, b, x, u, v)) by {
+        assert forall|m: int| u <= m <= v implies !is_acked(b, (#[trigger] pkts(h, b)[m]).k, pkts(h, b)[m].pn) by {
+            assert(!is_acked(a, xs[m].k, xs[m].pn));
+        }
+    }
+    assert(persist_new(h, b, x, u, v)) by {
+        assert forall|n: int| 0 <= n < b.len() && (#[trigger] b[n]) == (Act::Persist { to: x }) implies !(is_counted(b.take(n), xs[u].k, xs[u].pn)
+            && is_counted(b.take(n), xs[v].k, xs[v].pn)) by {
+            lemma_turned_take(a, i, to, n);
+            if n < i {
+                assert(a[n] == b[n]);
+            } else {
+                assert(n != i);
+                assert(a[n - 1] == (Act::Persist { to: x }));
+                lemma_turned_decided(h, a.take(n - 1), i, to);
+            }
+        }
+    }
+}
+
+proof fn lemma_turned_all_lasting(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, i: int, to: Addr)
+    requires
+        0 < i <= a.len(),
+        shut(a, i),
+        all_lasting(h, cfg, l, a),
+    ensures
+        all_lasting(h, cfg, l, turned(a, i, to)),
+{
+    hide(lasts_anew);
+    reveal(all_lasting);
+    let b = turned(a, i, to);
+    assert forall|n: int| 0 <= n < b.len() implies ((#[trigger] b[n]) matches Act::Persist { to: x } ==> lasts_anew(h, cfg, l, b.take(n), x)) by {
+        lemma_turned_take(a, i, to, n);
+        if let Act::Persist { to: x } = b[n] {
+            if n < i {
+                assert(a[n] == b[n]);
+            } else {
+                assert(n != i);
+                let d = a.take(n - 1);
+                assert(a[n - 1] == b[n]);
+                assert(shut(d, i)) by {
+                    assert forall|v: int| i <= v < d.len() implies !((#[trigger] d[v]) is Opened) by {
+                        assert(d[v] == a[v]);
+                    }
+                }
+                lemma_turned_lasts(h, cfg, l, d, i, to, x);
+            }
+        }
+    }
+}
+
+/// The acts and the steps decide alike still.
+#[verifier::spinoff_prover]
+proof fn lemma_turned_linked(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, i: int, to: Addr, r: LdRun, j: int)
+    requires
+        0 < i <= a.len(),
+        linked(a, r, j),
+    ensures
+        linked(turned(a, i, to), r, j),
+{
+    let b = turned(a, i, to);
+    reveal(linked);
+    reveal(known);
+    reveal(tallied);
+    lemma_turned_told(h, cfg, l, a, i, to);
+    lemma_turned_decided(h, a, i, to);
+    assert(known(b, r, j));
+    assert(tallied(b, r, j)) by {
+        assert forall|n: int| 0 <= n < b.len() && (#[trigger] b[n]) is Persist implies exists|v: int| v < j && #[trigger] shown_by(b, r, n, v) by {
+            lemma_turned_take(a, i, to, n);
+            let m = if n < i { n } else { n - 1 };
+            assert(n != i);
+            assert(a[m] == b[n]);
+            let v = choose|v: int| v < j && #[trigger] shown_by(a, r, m, v);
+            assert forall|k: PacketKind, pn: u64| #[trigger] is_counted(b.take(n), k, pn) implies drawn(r, v + 1, k, pn) by {
+                if n >= i {
+                    lemma_turned_decided(h, a.take(m), i, to);
+                }
+                assert(is_counted(a.take(m), k, pn));
+            }
+            assert(shown_by(b, r, n, v));
+        }
+    }
+    assert(counts(b, r, j));
 }
 
 } // verus!

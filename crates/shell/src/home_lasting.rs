@@ -1828,7 +1828,7 @@ pub proof fn lemma_named_kept(e: LdRun, r: LdRun, log: Seq<TlsCall>)
     }
 }
 
-proof fn lemma_no_named(s: Seq<LdStep>, i: int, p: int)
+pub proof fn lemma_no_named(s: Seq<LdStep>, i: int, p: int)
     requires
         0 <= i <= p <= s.len(),
         forall|v: int| i <= v < p ==> !((#[trigger] s[v]).act is Named),
@@ -2448,7 +2448,7 @@ pub proof fn lemma_born_len(log: Seq<TlsCall>, d: Seq<u8>, rt: Seq<u8>)
     reveal(quictls::api_spec::qs_taken::first_entry);
 }
 
-proof fn lemma_born_floors(q: SpecQuicServer, o: LdRun, now: u64)
+pub proof fn lemma_born_floors(q: SpecQuicServer, o: LdRun, now: u64)
     requires
         o.steps.len() == 0,
         log_ran(o, q.h3s.conn.ld, q.log, 1, now),
