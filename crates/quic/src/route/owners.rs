@@ -34,10 +34,16 @@ pub open spec fn cap() -> nat {
     CAP as nat
 }
 
-/// The shape of the tree: a node holds its slot.
+/// The shape of the tree: a node holds its two children (a sequence, so that no ghost term makes a box, which textgate
+/// would count as a buffer) and its slot.
 pub enum Sh {
     Nil,
-    Node(Box<Sh>, int, Box<Sh>),
+    Node(Seq<Sh>, int),
+}
+
+/// The node of slot `i` over `l` and `r`.
+pub closed spec fn node(l: Sh, i: int, r: Sh) -> Sh {
+    Sh::Node(seq![l, r], i)
 }
 
 /// The set: `keys[i]` and `links[i]` are slot `i`'s; a link word packs the subtree's height and its two children.
@@ -175,7 +181,11 @@ pub closed spec fn ht(s: Sh) -> nat
 {
     match s {
         Sh::Nil => 0,
-        Sh::Node(l, _, r) => 1 + if ht(*l) >= ht(*r) { ht(*l) } else { ht(*r) },
+        Sh::Node(k, _) => if k.len() == 2 {
+            1 + if ht(k[0]) >= ht(k[1]) { ht(k[0]) } else { ht(k[1]) }
+        } else {
+            0
+        },
     }
 }
 
@@ -185,7 +195,11 @@ pub closed spec fn ino(s: Sh) -> Seq<int>
 {
     match s {
         Sh::Nil => Seq::empty(),
-        Sh::Node(l, i, r) => ino(*l) + seq![i] + ino(*r),
+        Sh::Node(k, i) => if k.len() == 2 {
+            ino(k[0]) + seq![i] + ino(k[1])
+        } else {
+            Seq::empty()
+        },
     }
 }
 
@@ -194,7 +208,7 @@ pub closed spec fn balanced(s: Sh) -> bool
 {
     match s {
         Sh::Nil => true,
-        Sh::Node(l, _, r) => ht(*l) <= ht(*r) + 1 && ht(*r) <= ht(*l) + 1 && balanced(*l) && balanced(*r),
+        Sh::Node(k, _) => k.len() == 2 ==> ht(k[0]) <= ht(k[1]) + 1 && ht(k[1]) <= ht(k[0]) + 1 && balanced(k[0]) && balanced(k[1]),
     }
 }
 
@@ -202,7 +216,7 @@ pub closed spec fn balanced(s: Sh) -> bool
 pub closed spec fn rt(s: Sh) -> int {
     match s {
         Sh::Nil => CAP as int,
-        Sh::Node(_, i, _) => i,
+        Sh::Node(_, i) => i,
     }
 }
 
@@ -224,14 +238,15 @@ spec fn rep(s: Sh, lk: Seq<u32>) -> bool
 {
     match s {
         Sh::Nil => true,
-        Sh::Node(l, i, r) => {
+        Sh::Node(k, i) => {
+            &&& k.len() == 2
             &&& 0 <= i < CAP
             &&& i < lk.len()
             &&& w_ht(lk[i]) == ht(s)
-            &&& w_left(lk[i]) == rt(*l)
-            &&& w_right(lk[i]) == rt(*r)
-            &&& rep(*l, lk)
-            &&& rep(*r, lk)
+            &&& w_left(lk[i]) == rt(k[0])
+            &&& w_right(lk[i]) == rt(k[1])
+            &&& rep(k[0], lk)
+            &&& rep(k[1], lk)
         },
     }
 }
@@ -321,17 +336,18 @@ proof fn lemma_rep_framed(s: Sh, a: Seq<u32>, b: Seq<u32>, w: Seq<int>)
         rep(s, b),
     decreases s,
 {
-    if let Sh::Node(l, i, r) = s {
-        lemma_has3(ino(*l), i, ino(*r));
+    if let Sh::Node(k, i) = s {
+        let (l, r) = (k[0], k[1]);
+        lemma_has3(ino(l), i, ino(r));
         assert(ino(s).contains(i));
-        assert forall|x: int| #[trigger] ino(*l).contains(x) implies !w.contains(x) by {
+        assert forall|x: int| #[trigger] ino(l).contains(x) implies !w.contains(x) by {
             assert(ino(s).contains(x));
         }
-        assert forall|x: int| #[trigger] ino(*r).contains(x) implies !w.contains(x) by {
+        assert forall|x: int| #[trigger] ino(r).contains(x) implies !w.contains(x) by {
             assert(ino(s).contains(x));
         }
-        lemma_rep_framed(*l, a, b, w);
-        lemma_rep_framed(*r, a, b, w);
+        lemma_rep_framed(l, a, b, w);
+        lemma_rep_framed(r, a, b, w);
     }
 }
 
@@ -389,14 +405,17 @@ proof fn lemma_fewest(s: Sh)
         fewest(ht(s)) <= ino(s).len(),
     decreases s,
 {
-    if let Sh::Node(l, _, r) = s {
-        lemma_fewest(*l);
-        lemma_fewest(*r);
-        let h = ht(s);
-        if h >= 2 {
-            let lo = (h - 2) as nat;
-            lemma_fewest_mono(lo, ht(*l));
-            lemma_fewest_mono(lo, ht(*r));
+    if let Sh::Node(k, _) = s {
+        if k.len() == 2 {
+            let (l, r) = (k[0], k[1]);
+            lemma_fewest(l);
+            lemma_fewest(r);
+            let h = ht(s);
+            if h >= 2 {
+                let lo = (h - 2) as nat;
+                lemma_fewest_mono(lo, ht(l));
+                lemma_fewest_mono(lo, ht(r));
+            }
         }
     }
 }
@@ -464,7 +483,7 @@ fn mk(lk: &mut Vec<u32>, li: usize, i: usize, ri: usize, Ghost(l): Ghost<Sh>, Gh
         ht(r) <= 22,
         old(bud).n() >= 1,
     ensures
-        t@ == Sh::Node(Box::new(l), i as int, Box::new(r)),
+        t@ == node(l, i as int, r),
         rep(t@, final(lk)@),
         rt(t@) == i,
         ino(t@) == ino(l) + seq![i as int] + ino(r),
@@ -494,7 +513,7 @@ fn mk(lk: &mut Vec<u32>, li: usize, i: usize, ri: usize, Ghost(l): Ghost<Sh>, Gh
         lemma_rep_framed(l, lk0, lk@, one);
         lemma_rep_framed(r, lk0, lk@, one);
     }
-    Ghost(Sh::Node(Box::new(l), i as int, Box::new(r)))
+    Ghost(node(l, i as int, r))
 }
 
 proof fn lemma_framed_more(a: Seq<u32>, b: Seq<u32>, c: Seq<u32>, u: Seq<int>, v: Seq<int>, s: Seq<int>)
@@ -524,7 +543,7 @@ spec fn joined(t: Sh, a: Seq<u32>, b: Seq<u32>, s: Seq<int>, hl: nat, hr: nat) -
 proof fn lemma_node(l: Sh, i: int, r: Sh)
     ensures
         ({
-            let s = Sh::Node(Box::new(l), i, Box::new(r));
+            let s = node(l, i, r);
             &&& ht(s) == 1 + if ht(l) >= ht(r) { ht(l) } else { ht(r) }
             &&& ino(s) == ino(l) + seq![i] + ino(r)
             &&& rt(s) == i
@@ -547,7 +566,7 @@ proof fn lemma_some(s: Sh, lk: Seq<u32>)
 /// What a held node's links say.
 proof fn lemma_open(l: Sh, i: int, r: Sh, lk: Seq<u32>)
     requires
-        rep(Sh::Node(Box::new(l), i, Box::new(r)), lk),
+        rep(node(l, i, r), lk),
     ensures
         0 <= i < CAP,
         i < lk.len(),
@@ -594,7 +613,7 @@ fn lean_r(lk: &mut Vec<u32>, ai: usize, x: usize, bi: usize, y: usize, ci: usize
         nd(ino(a) + seq![x as int] + (ino(b) + seq![y as int] + ino(c))),
         old(bud).n() >= 2,
     ensures
-        t@ == Sh::Node(Box::new(a), x as int, Box::new(Sh::Node(Box::new(b), y as int, Box::new(c)))),
+        t@ == node(a, x as int, node(b, y as int, c)),
         rep(t@, final(lk)@),
         ino(t@) == ino(a) + seq![x as int] + (ino(b) + seq![y as int] + ino(c)),
         framed(old(lk)@, final(lk)@, ino(t@)),
@@ -650,7 +669,7 @@ fn lean_l(lk: &mut Vec<u32>, ai: usize, x: usize, bi: usize, y: usize, ci: usize
         nd((ino(a) + seq![x as int] + ino(b)) + seq![y as int] + ino(c)),
         old(bud).n() >= 2,
     ensures
-        t@ == Sh::Node(Box::new(Sh::Node(Box::new(a), x as int, Box::new(b))), y as int, Box::new(c)),
+        t@ == node(node(a, x as int, b), y as int, c),
         rep(t@, final(lk)@),
         ino(t@) == (ino(a) + seq![x as int] + ino(b)) + seq![y as int] + ino(c),
         framed(old(lk)@, final(lk)@, ino(t@)),
@@ -711,7 +730,7 @@ fn fork(lk: &mut Vec<u32>, ai: usize, x: usize, bi: usize, y: usize, ci: usize, 
         nd((ino(a) + seq![x as int] + ino(b)) + seq![y as int] + (ino(c) + seq![z as int] + ino(d))),
         old(bud).n() >= 3,
     ensures
-        t@ == Sh::Node(Box::new(Sh::Node(Box::new(a), x as int, Box::new(b))), y as int, Box::new(Sh::Node(Box::new(c), z as int, Box::new(d)))),
+        t@ == node(node(a, x as int, b), y as int, node(c, z as int, d)),
         rep(t@, final(lk)@),
         ino(t@) == (ino(a) + seq![x as int] + ino(b)) + seq![y as int] + (ino(c) + seq![z as int] + ino(d)),
         framed(old(lk)@, final(lk)@, ino(t@)),
@@ -777,7 +796,7 @@ fn open(lk: &Vec<u32>, ci: usize, Ghost(s): Ghost<Sh>) -> (res: (usize, usize, G
         ci < CAP,
         res.0 == rt(res.2@),
         res.1 == rt(res.3@),
-        s == Sh::Node(Box::new(res.2@), ci as int, Box::new(res.3@)),
+        s == node(res.2@, ci as int, res.3@),
         rep(res.2@, lk@),
         rep(res.3@, lk@),
         ino(s) == ino(res.2@) + seq![ci as int] + ino(res.3@),
@@ -788,12 +807,15 @@ fn open(lk: &Vec<u32>, ci: usize, Ghost(s): Ghost<Sh>) -> (res: (usize, usize, G
         lemma_some(s, lk@);
     }
     let ghost (a, x, b) = match s {
-        Sh::Node(a, x, b) => (*a, x, *b),
+        Sh::Node(k, x) => (k[0], x, k[1]),
         Sh::Nil => (Sh::Nil, 0int, Sh::Nil),
     };
     proof {
         lemma_node(a, x, b);
         lemma_open(a, x, b, lk@);
+        if let Sh::Node(k, _) = s {
+            assert(k =~= seq![a, b]);
+        }
     }
     (left(lk, ci), right(lk, ci), Ghost(a), Ghost(b))
 }
@@ -1164,7 +1186,7 @@ fn seek(lk: &Vec<u32>, keys: &Vec<[u64; 9]>, cur: usize, k: &[u64; 9], Ghost(s):
         return (None, Ghost(0int));
     }
     let ghost (l, i, r) = match s {
-        Sh::Node(a, i, b) => (*a, i, *b),
+        Sh::Node(k, i) => (k[0], i, k[1]),
         Sh::Nil => (Sh::Nil, 0int, Sh::Nil),
     };
     proof {
@@ -1326,7 +1348,7 @@ fn ins(lk: &mut Vec<u32>, keys: &Vec<[u64; 9]>, cur: usize, j: usize, Ghost(s): 
         return (j, t, Ghost(0int));
     }
     let ghost (l, i, r) = match s {
-        Sh::Node(a, i, b) => (*a, i, *b),
+        Sh::Node(k, i) => (k[0], i, k[1]),
         Sh::Nil => (Sh::Nil, 0int, Sh::Nil),
     };
     let ghost n = ino(l).len() as int;
@@ -1478,7 +1500,7 @@ spec fn removed(t: Sh, s: Sh, a: Seq<u32>, b: Seq<u32>, p: int) -> bool {
 /// A removal in one side and the relinking above it are a removal from the whole.
 proof fn lemma_unlinked(l: Sh, i: int, r: Sh, x: Sh, t: Sh, a: Seq<u32>, b: Seq<u32>, c: Seq<u32>, p: int, left: bool)
     requires
-        balanced(Sh::Node(Box::new(l), i, Box::new(r))),
+        balanced(node(l, i, r)),
         nd(ino(l) + seq![i] + ino(r)),
         removed(x, if left { l } else { r }, a, b, p),
         joined(t, b, c, if left { ino(x) + seq![i] + ino(r) } else { ino(l) + seq![i] + ino(x) }, if left { ht(x) } else { ht(l) }, if left {
@@ -1487,10 +1509,10 @@ proof fn lemma_unlinked(l: Sh, i: int, r: Sh, x: Sh, t: Sh, a: Seq<u32>, b: Seq<
             ht(x)
         }),
     ensures
-        removed(t, Sh::Node(Box::new(l), i, Box::new(r)), a, c, if left { p } else { ino(l).len() + 1 + p }),
+        removed(t, node(l, i, r), a, c, if left { p } else { ino(l).len() + 1 + p }),
 {
     reveal(joined);
-    let s = Sh::Node(Box::new(l), i, Box::new(r));
+    let s = node(l, i, r);
     lemma_node(l, i, r);
     lemma_rem_side(ino(l), i, ino(r), p, left);
     let q = if left { p } else { ino(l).len() + 1 + p };
@@ -1522,17 +1544,17 @@ proof fn lemma_successor(a: Seq<int>, i: int, b: Seq<int>, c: Seq<int>, m: int)
 
 proof fn lemma_root_replaced(l: Sh, i: int, r: Sh, x: Sh, m: int, t: Sh, a: Seq<u32>, b: Seq<u32>, c: Seq<u32>)
     requires
-        balanced(Sh::Node(Box::new(l), i, Box::new(r))),
+        balanced(node(l, i, r)),
         nd(ino(l) + seq![i] + ino(r)),
         ino(r).len() > 0,
         m == ino(r)[0],
         removed(x, r, a, b, 0),
         joined(t, b, c, ino(l) + seq![m] + ino(x), ht(l), ht(x)),
     ensures
-        removed(t, Sh::Node(Box::new(l), i, Box::new(r)), a, c, ino(l).len() as int),
+        removed(t, node(l, i, r), a, c, ino(l).len() as int),
 {
     reveal(joined);
-    let s = Sh::Node(Box::new(l), i, Box::new(r));
+    let s = node(l, i, r);
     lemma_node(l, i, r);
     lemma_successor(ino(l), i, ino(r), ino(x), m);
     let w = ino(l) + seq![m] + ino(x);
@@ -1568,7 +1590,7 @@ fn pop(lk: &mut Vec<u32>, cur: usize, Ghost(s): Ghost<Sh>, Tracked(bud): Tracked
     reveal(joined);
     let ghost lk0 = lk@;
     let ghost (l, i, r) = match s {
-        Sh::Node(a, i, b) => (*a, i, *b),
+        Sh::Node(k, i) => (k[0], i, k[1]),
         Sh::Nil => (Sh::Nil, 0int, Sh::Nil),
     };
     proof {
@@ -1688,7 +1710,7 @@ fn unlink(lk: &mut Vec<u32>, keys: &Vec<[u64; 9]>, cur: usize, k: &[u64; 9], Gho
     reveal(joined);
     let ghost lk0 = lk@;
     let ghost (l, i, r) = match s {
-        Sh::Node(a, i, b) => (*a, i, *b),
+        Sh::Node(k, i) => (k[0], i, k[1]),
         Sh::Nil => (Sh::Nil, 0int, Sh::Nil),
     };
     let ghost n = ino(l).len() as int;
