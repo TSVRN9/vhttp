@@ -57,6 +57,8 @@ use quic::path::MAX_PATHS;
 use quic::route::SpecTable;
 #[cfg(verus_keep_ghost)]
 use quic::route::find_key;
+#[cfg(verus_keep_ghost)]
+use quic::route::rfc_past_token;
 use quic::route::{ConnId, Route, MAX_CONNS};
 use quic::tp::TransportParams;
 use quictls::api::QuicServerApi;
@@ -82,6 +84,32 @@ use crate::mem_ask::*;
 use quictls::api_spec::mem_ask::*;
 
 verus! {
+
+/// The table's `Reset` is for a datagram long enough to end in a token.
+proof fn lemma_route_reset(t: SpecTable, d: Seq<u8>, c: ConnId)
+    requires
+        route_spec(t, d) == quic::route::SpecRoute::Reset(c),
+    ensures
+        d.len() >= 21,
+{
+    reveal_with_fuel(quic::route::rfc_route, 1);
+}
+
+/// The slot that the scan found is the one `shell_route` chooses.
+proof fn lemma_first_taker(v: SpecServer, d: Seq<u8>, from: Addr, j: ConnId)
+    requires
+        first_taker(v, d, from, j),
+    ensures
+        (choose|i: ConnId| first_taker(v, d, from, i)) == j,
+{
+    let i = choose|i: ConnId| first_taker(v, d, from, i);
+    if i < j {
+        assert(taker(v, d, from, i));
+    }
+    if j < i {
+        assert(taker(v, d, from, j));
+    }
+}
 
 /// No path for `from`: it is not at the connection's own address, or every path holds another address.
 proof fn lemma_full(a: [Option<Addr>; MAX_PATHS], s: SpecSlot, from: Addr)
@@ -556,8 +584,8 @@ proof fn lemma_reset_holed<'a, S: QsNeeds<'a>, R: RouteApi>(
 proof fn lemma_reset_end(v: SpecServer, m: SpecServer, c: ConnId, d: Seq<u8>, from: Addr, path: PathId, now: u64, ev: Seq<AppEvent>)
     requires
         v.slots.contains_key(c),
-        route_spec(v.route, d) == quic::route::SpecRoute::Reset(c),
-        holds_addr(v.slots[c], from),
+        shell_route(v, d, from) == quic::route::SpecRoute::Reset(c),
+        d.len() >= 21,
         quictls::api::qs_reset_step(v.slots[c].q, d.subrange(d.len() - 16, d.len() as int), now, m.slots[c].q, ev),
         v.slots[c].addrs.contains_key(path) && v.slots[c].addrs[path] == from,
         quictls::api::qs_reset_at(v.slots[c].q, d.subrange(d.len() - 16, d.len() as int), path, now, m.slots[c].q, ev),
@@ -855,7 +883,7 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
         proof {
             lemma_drawn_refl(rnd@);
             lemma_unit_covers(d@.len() as nat, v0.size);
-            assert(x_rt() >= PATH_SCAN + PAST_TOKEN + X_RESET) by {
+            assert(x_rt() >= PATH_SCAN + PAST_TOKEN + X_RESET && x_rt() >= PAST_TOKEN + X_RESET) by {
                 quic::api::cost::lemma_conn_cost_values();
             }
             self.route.lemma_wf();
@@ -911,9 +939,9 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
         }
     }
 
-    /// A datagram that the table gives to slot `c` by its token: a reset candidate for it at an address of its connection, and at any other
-    /// the
-    /// token counts for nothing: a new connection, Version Negotiation or nobody's, as without it (RFC 9000 §10.3.1).
+    /// A datagram that the table gives to slot `c` by its token: a reset candidate for it where its connection takes the token from
+    /// that address, else for the first that does, and with none the token counts for nothing: a new connection, Version
+    /// Negotiation or nobody's, as without it (`shell_route`, RFC 9000 §10.3.1).
     #[verifier::spinoff_prover]
     fn by_token<I: Io>(&mut self, c: usize, d: &[u8], from: Addr, now: u64, rnd: &mut Pool, io: &mut I, Tracked(b): Tracked<&mut Budget>) -> (r: UnitOut)
         requires
@@ -922,7 +950,7 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
             old(self).slots@[c as int] is Some,
             route_spec(old(self).v@.route, d@) == quic::route::SpecRoute::Reset(c as u64),
             d@.len() <= MAX_RECV,
-            old(b).n() >= PATH_SCAN + PAST_TOKEN + x_adm(d@.len() as nat) + x_open(d@.len() as nat),
+            old(b).n() >= TAKE_SCAN + TAKER_SCAN + PAST_TOKEN + x_adm(d@.len() as nat) + x_open(d@.len() as nat),
         ensures
             kept(*old(io), *final(io)),
             final(io).seen().only_sent(old(io).seen()),
@@ -938,62 +966,150 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
             unit_end(old(self).v@, r, final(self).v@),
             dgram_end(old(self).v@, now, r, final(self).v@, final(rnd)@),
             ring_grew(old(self).v@.backlog, final(self).v@.backlog),
-            old(b).n() - final(b).n() <= PATH_SCAN + PAST_TOKEN + x_adm(d@.len() as nat) + x_open(d@.len() as nat),
+            old(b).n() - final(b).n() <= TAKE_SCAN + TAKER_SCAN + PAST_TOKEN + x_adm(d@.len() as nat) + x_open(d@.len() as nat),
             calls_capped::<S, R>() ==> final(b).asked() <= old(b).asked() + m_datagram(d@.len()),
     {
+        hide(takes_token);
+        hide(route_spec);
+        let ghost v0 = self.v@;
         proof {
             lemma_drawn_refl(rnd@);
             lemma_sent_push(self.v@.hist, Ev::Recv { now, from, bytes: d@ });
             lemma_envelope_values();
             lemma_rt_mono(0);
+            lemma_route_reset(self.v@.route, d@, c as u64);
         }
-        match self.seen_at(c, &from, Tracked(b)) {
-            Some(path) => self.reset(c, path, d, from, now, Tracked(b)),
-            None => match past_token(d, Tracked(b)) {
-                Route::NewInitial => self.initial(d, from, now, rnd, io, Tracked(b)),
-                Route::VersionNegotiation(v) => self.versions(v.as_slice(), Ghost(d@), from, now, Ghost(rand_of(rnd@)), io),
-                _ => self.unmatched(d, from, now, rnd, io, Tracked(b)),
+        let tail = last16(d);
+        match self.taking_path(c, &tail, &from, Ghost(d@), Tracked(b)) {
+            Some(path) => {
+                proof {
+                    assert(shell_route(v0, d@, from) == quic::route::SpecRoute::Reset(c as u64));
+                }
+                self.reset(c, path, d, from, now, Tracked(b))
+            },
+            None => match self.taker_slot(&tail, &from, Ghost(d@), Tracked(b)) {
+                Some((j, path)) => {
+                    proof {
+                        lemma_first_taker(v0, d@, from, j as u64);
+                        assert(shell_route(v0, d@, from) == quic::route::SpecRoute::Reset(j as u64));
+                    }
+                    self.reset(j, path, d, from, now, Tracked(b))
+                },
+                None => {
+                    proof {
+                        assert(shell_route(v0, d@, from) == rfc_past_token(d@));
+                    }
+                    match past_token(d, Tracked(b)) {
+                        Route::NewInitial => self.initial(d, from, now, rnd, io, Tracked(b)),
+                        Route::VersionNegotiation(v) => self.versions(v.as_slice(), Ghost(d@), from, now, Ghost(rand_of(rnd@)), io),
+                        _ => self.unmatched(d, from, now, rnd, io, Tracked(b)),
+                    }
+                },
             },
         }
     }
 
-    /// The path of slot `c` that has the address `from`, if one does.
+    /// The path of slot `c` on which its connection takes `tail` from `from`, if one does.
     #[verifier::spinoff_prover]
-    fn seen_at(&self, c: usize, from: &Addr, Tracked(b): Tracked<&mut Budget>) -> (r: Option<usize>)
+    fn taking_path(&self, c: usize, tail: &[u8; 16], from: &Addr, Ghost(d): Ghost<Seq<u8>>, Tracked(b): Tracked<&mut Budget>) -> (r: Option<usize>)
         requires
             self.inv(),
             c < MAX_CONNS,
             self.slots@[c as int] is Some,
-            old(b).n() >= PATH_SCAN,
+            d.len() >= 16,
+            tail@ == d.subrange(d.len() - 16, d.len() as int),
+            old(b).n() >= TAKE_SCAN,
         ensures
-            old(b).n() - final(b).n() <= PATH_SCAN,
+            old(b).n() - final(b).n() <= TAKE_SCAN,
             final(b).asked() <= old(b).asked(),
             self.v@.slots.contains_key(c as u64),
-            r is Some == holds_addr(self.v@.slots[c as u64], *from),
+            r is Some == takes_token(self.v@.slots[c as u64], d, *from),
             r matches Some(p) ==> self.v@.slots[c as u64].addrs.contains_key(p as u64) && self.v@.slots[c as u64].addrs[p as u64] == *from,
     {
         proof {
-            reveal(holds_addr);
+            reveal(takes_token);
+            assert(slot_ok(self.slots@[c as int]->Some_0, self.v@.slots[c as u64]));
         }
+        let ghost s = self.v@.slots[c as u64];
         match &self.slots[c] {
             Some(g) => {
-                let r = addr_at(&g.addrs, from, Tracked(b));
                 proof {
-                    let (a, s) = (g.addrs, self.v@.slots[c as u64]);
-                    assert(addrs_ok(a, s.addrs));
-                    if let Some(p) = r {
-                        assert(a@[p as int] == Some(*from));
-                        assert(s.addrs.contains_key(p as u64));
-                    }
-                    if holds_addr(s, *from) {
-                        let q = choose|q: PathId| #[trigger] s.addrs.contains_key(q) && s.addrs[q] == *from;
-                        assert(a@[q as int] == Some(*from));
-                    }
+                    g.q.lemma_wf();
                 }
-                r
+                let mut p: usize = 0;
+                while p < MAX_PATHS
+                    invariant
+                        g.q.wf(),
+                        g.q.view() == s.q,
+                        addrs_ok(g.addrs, s.addrs),
+                        tail@ == d.subrange(d.len() - 16, d.len() as int),
+                        p <= MAX_PATHS,
+                        b.asked() <= old(b).asked(),
+                        old(b).n() >= TAKE_SCAN,
+                        old(b).n() - b.n() <= p * (ADDR_CMP + quic::api::conn::X_TAKES),
+                        forall|q: PathId| q < p && #[trigger] s.addrs.contains_key(q) && s.addrs[q] == *from ==> !s.q.h3s.conn.v_reset_matches_on(tail@, q),
+                    decreases MAX_PATHS - p,
+                {
+                    tick(Tracked(b), ADDR_CMP);
+                    let here = match &g.addrs[p] {
+                        Some(x) => addr_eq(x, from),
+                        None => false,
+                    };
+                    proof {
+                        assert(s.addrs.contains_key(p as u64) <==> g.addrs@[p as int] is Some);
+                    }
+                    if here && g.q.takes_reset(tail, p as PathId, Tracked(b)) {
+                        return Some(p);
+                    }
+                    p += 1;
+                }
+                None
             },
             None => None,
         }
+    }
+
+    /// The first slot whose connection takes `tail` from `from`, and the path it does on.
+    #[verifier::spinoff_prover]
+    fn taker_slot(&self, tail: &[u8; 16], from: &Addr, Ghost(d): Ghost<Seq<u8>>, Tracked(b): Tracked<&mut Budget>) -> (r: Option<(usize, usize)>)
+        requires
+            self.inv(),
+            d.len() >= 16,
+            tail@ == d.subrange(d.len() - 16, d.len() as int),
+            old(b).n() >= TAKER_SCAN,
+        ensures
+            old(b).n() - final(b).n() <= TAKER_SCAN,
+            final(b).asked() <= old(b).asked(),
+            r is None ==> forall|j: ConnId| !#[trigger] taker(self.v@, d, *from, j),
+            r matches Some((j, p)) ==> j < MAX_CONNS && self.slots@[j as int] is Some && first_taker(self.v@, d, *from, j as u64)
+                && self.v@.slots[j as u64].addrs.contains_key(p as u64) && self.v@.slots[j as u64].addrs[p as u64] == *from,
+    {
+        let mut c: usize = 0;
+        while c < MAX_CONNS
+            invariant
+                self.inv(),
+                d.len() >= 16,
+                tail@ == d.subrange(d.len() - 16, d.len() as int),
+                c <= MAX_CONNS,
+                b.asked() <= old(b).asked(),
+                old(b).n() >= TAKER_SCAN,
+                old(b).n() - b.n() <= c * (TAKE_SCAN + 1),
+                forall|j: ConnId| j < c ==> !#[trigger] taker(self.v@, d, *from, j),
+            decreases MAX_CONNS - c,
+        {
+            tick(Tracked(b), 1);
+            proof {
+                assert(self.slots@.len() == MAX_CONNS);
+                assert(self.v@.slots.contains_key(c as u64) <==> self.slots@[c as int] is Some);
+            }
+            if self.slots[c].is_some() {
+                if let Some(p) = self.taking_path(c, tail, from, Ghost(d), Tracked(b)) {
+                    return Some((c, p));
+                }
+            }
+            c += 1;
+        }
+        None
     }
 
     /// A datagram that names no connection and opens none: the Stateless Reset for its connection ID, or nothing
@@ -2008,8 +2124,8 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
             old(self).inv(),
             c < MAX_CONNS,
             old(self).slots@[c as int] is Some,
-            route_spec(old(self).v@.route, d@) == quic::route::SpecRoute::Reset(c as u64),
-            holds_addr(old(self).v@.slots[c as u64], from),
+            shell_route(old(self).v@, d@, from) == quic::route::SpecRoute::Reset(c as u64),
+            d@.len() >= 21,
             old(self).v@.slots[c as u64].addrs.contains_key(path as u64) && old(self).v@.slots[c as u64].addrs[path as u64] == from,
             d@.len() <= MAX_RECV,
             old(b).n() >= x_q(d@.len() + QS_EVENTS_CAP as nat + quic::conn::B_PUMP as nat) + quictls::api::mem_qs() + x_finish(),
@@ -2032,9 +2148,6 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
         let ghost recv = v0.hist.push(Ev::Recv { now, from, bytes: d@ });
         proof {
             assert(v0.slots.contains_key(cc));
-            assert(d@.len() >= 16) by {
-                reveal_with_fuel(quic::route::rfc_route, 1);
-            }
         }
         let tmp = self.take_slot(c, Tracked(b));
         let mut g = match tmp {

@@ -1127,6 +1127,17 @@ pub trait H3ServerApi: Sized {
             r == self.view().conn.v_has_path(q),
     ;
 
+    /// Whether `tail` is a Stateless Reset for the connection on path `q` (`ConnApi::takes_reset`).
+    fn takes_reset(&self, tail: &[u8; 16], q: PathId, Tracked(b): Tracked<&mut Budget>) -> (r: bool)
+        requires
+            self.wf(),
+            old(b).n() >= crate::api::conn::X_TAKES,
+        ensures
+            final(b).asked() <= old(b).asked(),
+            old(b).n() - final(b).n() <= crate::api::conn::X_TAKES,
+            r == self.view().conn.v_reset_matches_on(tail@, q),
+    ;
+
     fn is_live(&self, k: PacketKind, Tracked(b): Tracked<&mut Budget>) -> (r: bool)
         requires
             self.wf(),

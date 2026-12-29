@@ -538,6 +538,14 @@ impl ConnApi for Connection {
         Connection::path_state(self, q)
     }
 
+    fn takes_reset(&self, tail: &[u8; 16], q: PathId, Tracked(b): Tracked<&mut Budget>) -> (r: bool) {
+        proof {
+            lemma_bridge_reset_matches();
+        }
+        tick(Tracked(b), X_TAKES);
+        Connection::takes_reset(self, tail, q)
+    }
+
     fn teardown_pending(&self, Tracked(b): Tracked<&mut Budget>) -> (r: bool) {
         proof { lemma_bridge_td_pending(); }
         Connection::teardown_pending(self)

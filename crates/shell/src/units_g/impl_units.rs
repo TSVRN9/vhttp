@@ -237,42 +237,6 @@ pub(crate) fn addr_eq(x: &Addr, y: &Addr) -> (r: bool)
     bytes_eq(&x.b, &y.b) && bytes_eq(&x.local, &y.local) && bytes_eq(&x.link, &y.link)
 }
 
-/// The path that holds `from`, if one does (RFC 9000 §10.3.1: where a connection's reset tokens count).
-pub(crate) fn addr_at(a: &[Option<Addr>; MAX_PATHS], from: &Addr, Tracked(b): Tracked<&mut Budget>) -> (r: Option<usize>)
-    requires
-        old(b).n() >= PATH_SCAN,
-    ensures
-        old(b).n() - final(b).n() <= PATH_SCAN,
-        r is Some == exists|p: int| 0 <= p < MAX_PATHS && #[trigger] a@[p] == Some(*from),
-        r matches Some(p) ==> p < MAX_PATHS && a@[p as int] == Some(*from),
-        final(b).asked() <= old(b).asked(),
-{
-    let mut i: usize = 0;
-    while i < MAX_PATHS
-        invariant
-            b.asked() <= old(b).asked(),
-            i <= MAX_PATHS,
-            old(b).n() >= PATH_SCAN,
-            PATH_SCAN >= MAX_PATHS * ADDR_CMP,
-            old(b).n() - b.n() == i * ADDR_CMP,
-            forall|p: int| 0 <= p < i ==> #[trigger] a@[p] != Some(*from),
-        decreases MAX_PATHS - i,
-    {
-        tick(Tracked(b), ADDR_CMP);
-        match &a[i] {
-            Some(x) => {
-                if addr_eq(x, from) {
-                    assert(a@[i as int] == Some(*from));
-                    return Some(i);
-                }
-            },
-            None => {},
-        }
-        i += 1;
-    }
-    None
-}
-
 fn bytes_eq<const N: usize>(x: &[u8; N], y: &[u8; N]) -> (r: bool)
     ensures
         r == (*x == *y),

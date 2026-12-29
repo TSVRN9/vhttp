@@ -3685,6 +3685,52 @@ impl PeerCids {
     //# When comparing a datagram to stateless reset token values, endpoints
     //# MUST perform the comparison without leaking information about the
     //# value of the token.
+    /// `matches_reset`'s answer, asked without a buffer: each token of an ID sent with on `path` against `tail`, in constant
+    /// time (`ct_eq_token`). The shell asks it of its connections before it gives one a datagram by its token.
+    pub fn takes_reset(&self, tail: &[u8; 16], path: u64) -> (r: bool)
+        requires
+            self.wf(),
+        ensures
+            r == reset_match_on(self.entries(), tail@, path),
+    {
+        proof { reveal(rings_of); }
+        let ghost e = self.active@;
+        let n = self.active.len();
+        let bit = 1u16 << ((path % 16) as u16);
+        let mut i: usize = 0;
+        while i < n
+            invariant
+                self.rings_ok(),
+                e == self.active@,
+                n == e.len(),
+                i <= n,
+                bit == slot_bit(path),
+                forall|j: int| 0 <= j < i ==> !(sent_on((#[trigger] e[j]).4, path) && tok_is(e[j].2, tail@)),
+            decreases n - i,
+        {
+            proof { reveal(rings_of); }
+            if self.active.get(i).4 & bit != 0 {
+                if let Some(t) = &self.active.get(i).2 {
+                    if crate::route::ct_eq_token(t, tail.as_slice()) {
+                        assert(sent_on(e[i as int].4, path) && tok_is(e[i as int].2, tail@));
+                        return true;
+                    }
+                }
+            }
+            i += 1;
+        }
+        false
+    }
+
+    //= https://www.rfc-editor.org/rfc/rfc9000#section-10.3.1
+    //# An endpoint MUST NOT check for any stateless reset tokens associated
+    //# with connection IDs it has not used or for connection IDs that have
+    //# been retired.
+    //
+    //= https://www.rfc-editor.org/rfc/rfc9000#section-10.3.1
+    //# When comparing a datagram to stateless reset token values, endpoints
+    //# MUST perform the comparison without leaking information about the
+    //# value of the token.
     /// Whether `tail` (a datagram's last 16 bytes) is the reset token of an active CID we
     /// have sent with on path `path`, which the datagram came by. The tokens are gathered into one flat buffer (copies, branching only on whether
     /// an entry has a token), and the comparison is `reset_scan`, a CT root.

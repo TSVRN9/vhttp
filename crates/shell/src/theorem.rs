@@ -607,18 +607,44 @@ pub open spec fn holds_addr(s: SpecSlot, from: Addr) -> bool {
     exists|p: PathId| #[trigger] s.addrs.contains_key(p) && s.addrs[p] == from
 }
 
+/// Datagram `d` from `from` is a Stateless Reset for the connection of slot `s`: its last 16 bytes are the token of an ID that the
+/// connection sent with on a path whose address is `from` (RFC 9000 §10.3.1).
+#[verifier::opaque]
+pub open spec fn takes_token(s: SpecSlot, d: Seq<u8>, from: Addr) -> bool {
+    exists|p: PathId| #[trigger] s.addrs.contains_key(p) && s.addrs[p] == from && s.q.h3s.conn.v_reset_matches_on(
+        d.subrange(d.len() - 16, d.len() as int),
+        p,
+    )
+}
+
+/// Slot `j` holds a connection that takes `d` from `from` as its Stateless Reset.
+pub open spec fn taker(old: SpecServer, d: Seq<u8>, from: Addr, j: ConnId) -> bool {
+    j < MAX_CONNS && old.slots.contains_key(j) && takes_token(old.slots[j], d, from)
+}
+
+/// ... and no slot before it does.
+pub open spec fn first_taker(old: SpecServer, d: Seq<u8>, from: Addr, j: ConnId) -> bool {
+    taker(old, d, from, j) && forall|i: ConnId| i < j ==> !#[trigger] taker(old, d, from, i)
+}
+
 //= https://www.rfc-editor.org/rfc/rfc9000#section-10.3.1
 //# The endpoint
 //# identifies a received datagram as a Stateless Reset by comparing the
 //# last 16 bytes of the datagram with all stateless reset tokens
 //# associated with the remote address on which the datagram was
 //# received.
-/// Where the shell takes datagram `d` from `from`: as the table says (`route_spec`), but a reset token counts only at an address of its
-/// connection. From any other address the datagram goes on past the token's rule: a new connection, Version Negotiation or nobody's
-/// (`rfc_past_token`; row reset-token-addr: finer than a connection's addresses, ID by ID, is open).
+/// Where the shell takes datagram `d` from `from`: as the table says (`route_spec`), but a reset token counts only for the address
+/// that the ID of it was sent to (`takes_token`). Where the connection the table names does not take it, the first connection that
+/// does gets it (two clients may give one token, and the table keeps one of them); with none, the datagram goes on past the token's
+/// rule: a new connection, Version Negotiation or nobody's (`rfc_past_token`).
 pub open spec fn shell_route(old: SpecServer, d: Seq<u8>, from: Addr) -> SpecRoute {
     match route_spec(old.route, d) {
-        SpecRoute::Reset(c) if old.slots.contains_key(c) && !holds_addr(old.slots[c], from) => rfc_past_token(d),
+        SpecRoute::Reset(c) if old.slots.contains_key(c) && !takes_token(old.slots[c], d, from) => if exists|j: ConnId|
+            first_taker(old, d, from, j) {
+            SpecRoute::Reset(choose|j: ConnId| first_taker(old, d, from, j))
+        } else {
+            rfc_past_token(d)
+        },
         r => r,
     }
 }

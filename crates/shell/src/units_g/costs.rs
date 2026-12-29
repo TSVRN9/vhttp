@@ -20,7 +20,6 @@ use quic::conn::B_PUMP;
 #[cfg(verus_keep_ghost)]
 use quic::datagram::MAX_DATAGRAM;
 use quic::path::MAX_PATHS;
-#[cfg(verus_keep_ghost)]
 use quic::route::MAX_CONNS;
 
 verus! {
@@ -41,6 +40,13 @@ pub const PATH_SCAN: u64 = (MAX_PATHS as u64 + 1) * ADDR_CMP;
 
 /// One address comparison: 19 bytes and the step.
 pub const ADDR_CMP: u64 = 40;
+
+/// What asking one slot whether it takes a token ticks at most (`UnitsG::taking_path`): for each path, the address compared and,
+/// where it is the datagram's, the connection asked.
+pub const TAKE_SCAN: u64 = MAX_PATHS as u64 * (ADDR_CMP + quic::api::conn::X_TAKES);
+
+/// What asking every slot ticks at most (`UnitsG::taker_slot`).
+pub const TAKER_SCAN: u64 = MAX_CONNS as u64 * (TAKE_SCAN + 1);
 
 /// The bytes one `poll_cid_updates` is charged for at `UPDATES_CAP` updates.
 pub open spec fn poll_bytes() -> nat {
@@ -78,7 +84,7 @@ pub open spec fn x_finish() -> nat {
 /// A datagram unit's fixed calls besides the connection's main call: the lookup, the room check, whether the path is the
 /// connection's (`has_path`), its first connection ID (`first_cid`), `finish`.
 pub open spec fn x_dgram_fixed() -> nat {
-    2 * x_rt() + super::draw::x_draw() + 2 * x_q(0) + x_finish()
+    2 * x_rt() + super::draw::x_draw() + 2 * x_q(0) + x_finish() + (TAKE_SCAN + TAKER_SCAN) as nat
 }
 
 /// A client Initial's admission, for `d` datagram bytes and the 19 of its address: its token checked, at `now` and, when
