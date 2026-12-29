@@ -91,15 +91,21 @@ Still excused:
 Checked for the born-closed and reset-token steps (branch `phase-cl-gone2`): the changed modules on seeds 0-4 under the cap (worst 8.0M or less), `cargo test`,
 the cheap gates but `carryovers` (a docs/roadmap.md cell) and `proof-callers` (`amps_named::lemma_named_counted`, `lemma_from_counted`, the step above).
 
-## Numbers used up, one address (open: cl-gone2-dry-count)
+## Numbers used up (open: cl-gone2-dry-count)
 
 "The server was asked" is no longer excused (`gone_excused` asks `!asked_ever`; `gone_unasked::lemma_unfailed`), and no path fails there.
+Nothing is excused of a connection `master::spent` speaks of (`gone_excused` asks `!spent`; `gone_ok` takes it itself).
 
-`closed_by_packet`, `closed_by_server`, `closed_by_stop`, `closed_by_tls`, `closed_after` and `closed_at_birth` still ask that no space has sent
-`spent_count` packets, so such a life stays excused. Deleting the conjunct fails in the proofs: the time facts come from `gone::kept_till`, which
-lets a Closed connection off its deadline on `spent_all(c.out_log)` (many packets sent, however it ended), and so do `master::gone_kept` and
-`gone_took`. A closing period that ran out and a space that could number no more look the same there. quic knows the difference:
-`numbered::lemma_end_count` gives `dry_space(o, n, k)`, which `quictls::ends::call_over` and `ended_in` drop for `spent_all(b.out_log)`.
-To close it: keep "a space of `b` can number no more" in `call_over` and `ended_in` (its `v_sent` must not change once Closed), give it to
-`kept_till`, turn it into `master::spent` by the acts as `gone_pn::lemma_dry_spent` does, and put `spent` in place of the count in
-`gone_kept` and `gone_took` (stronger). `gone_lift`, `gone_first` and the five predicates follow.
+Still excused: a life with `spent_count` packets sent in a space and not `spent`, because `closed_by_packet`, `closed_by_server`,
+`closed_by_stop`, `closed_by_tls`, `closed_after` and `closed_at_birth` ask the count below it. Deleting the conjunct fails: the time facts
+come from `gone::kept_till`, which lets a Closed connection off its deadline on `spent_all(c.out_log)` (many packets sent, however it
+ended), and so do `master::gone_kept` and `gone_took`.
+
+What closing it takes, as far as read (none of it built):
+- an open connection that runs dry is closed by `transmit`, and `gone_pn::lemma_dried_sent` with `lemma_dry_spent` give `spent` there; no
+  other call closes for good but by retiring the last ID (`quictls::ends::lemma_over_still`, `_receive`, `_reset`, `_pump`, `_accept`).
+  So `kept_till` could ask a "a transmit dried it" flag of `gone::Else` in place of `spent_all`, with no change below the shell;
+- a closing connection can run dry too (`tx_close::close_unnumbered`): a later close finds no number and the state goes before the period
+  ends. There `spent` need not follow: `lemma_top_acked` asks an open connection, and an ACK behind the frame that closed it is in the acts
+  but was never read. The server can keep the closing period and send nothing instead. That is not a local change: `close_out` promises that
+  a closing poll sends unless §8.1 holds it, and `gone.rs` reads an unsent close as held back (`holds_back`).

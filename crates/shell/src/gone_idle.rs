@@ -52,14 +52,18 @@ pub open spec fn gone_else_unasked(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<
 /// nor by a handshake TLS failed (`closed_by_tls`) or the first packet of its first datagram (`closed_at_birth`), and it was no close the
 /// amplification limit held back (`closed_held`), nor one of ours after a packet that was an
 /// application's close or left the probe timeout no shorter, to a proved client or gone at the packet's time (`closed_after`)
-/// (carryover e5-deadlines). The reasons are
+/// (carryover e5-deadlines). Nothing is excused of a connection whose numbers `master::spent` says are used up: `gone_ok` takes that for itself.
+/// The reasons are
 /// `gone_pn`'s: numbers used up are `master::spent`, and the client's asking us to retire connection IDs is none. A path that failed is
 /// none either: a connection to one address never asks it (`gone_unasked`), and nor is the server's having asked, which such a one never does.
 pub open spec fn gone_excused(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, at: int) -> bool {
-    ||| !(exists|x: Addr| #[trigger] one_address(h, l, x))
-    ||| gone_else_unasked(h, cfg, l, a, at) && !asked_ever(h, a) && !closed_by_packet(h, cfg, l, a, at) && !closed_by_server(h, cfg, l, a, at)
-        && !closed_by_stop(h, cfg, l, a, at) && !closed_by_tls(h, cfg, l, a, at) && !closed_held(h, cfg, l, a, at)
-        && !closed_at_birth(h, cfg, l, a, at) && !closed_after(h, cfg, l, a, at)
+    &&& !spent(h, cfg, l, a)
+    &&& {
+        ||| !(exists|x: Addr| #[trigger] one_address(h, l, x))
+        ||| gone_else_unasked(h, cfg, l, a, at) && !asked_ever(h, a) && !closed_by_packet(h, cfg, l, a, at) && !closed_by_server(h, cfg, l, a, at)
+            && !closed_by_stop(h, cfg, l, a, at) && !closed_by_tls(h, cfg, l, a, at) && !closed_held(h, cfg, l, a, at)
+            && !closed_at_birth(h, cfg, l, a, at) && !closed_after(h, cfg, l, a, at)
+    }
 }
 
 /// What the clock facts of a life need: it began with a packet, and its clock reads are reads, after that datagram and in order.
@@ -670,10 +674,16 @@ pub proof fn lemma_gone_timed(h: Seq<Ev>, cfg: SpecConfig, y: Story, j: int)
     ensures
         gone_timed(h, cfg, y.whole()[j]),
 {
+    // `spent` is only handed on: its body is nothing to any branch
+    hide(spent);
     reveal(gone_timed);
     reveal(accounted_by);
     let (run, units, ts, ls) = (y.run, y.units, y.ls, y.whole());
     let m = ls[j];
+    if m.acts.len() > 0 && m.acts.last() is Gone && spent(h, cfg, m, m.acts.drop_last()) {
+        assert(gone_ok(h, cfg, m, m.acts.drop_last()));
+        return;
+    }
     if m.acts.len() > 0 && m.acts.last() is Gone && !gone_excused(h, cfg, m, m.acts.drop_last(), m.acts.last()->Gone_at)
         && (closed_by_packet(h, cfg, m, m.acts.drop_last(), m.acts.last()->Gone_at) || closed_by_server(h, cfg, m, m.acts.drop_last(), m.acts.last()->Gone_at)) {
         let x = choose|x: Addr| #[trigger] one_address(h, m, x);
