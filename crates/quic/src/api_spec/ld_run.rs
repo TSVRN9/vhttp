@@ -519,6 +519,24 @@ pub proof fn lemma_ld_init(first: PathId)
     reveal(ld_ok);
 }
 
+/// The last step of a run that is one RFC 9002 allows.
+pub proof fn lemma_ld_last(r: LdRun, act: LdAct, to: LdState)
+    requires
+        ld_ok(r.then(act, to)),
+    ensures
+        ld_step(r.now_state(), act, to),
+{
+    reveal(ld_ok);
+    let (n, j) = (r.then(act, to), r.steps.len() as int);
+    assert(n.steps[j] == LdStep { act, to });
+    assert(n.at(j) == r.now_state()) by {
+        if j > 0 {
+            assert(n.steps[j - 1] == r.steps[j - 1]);
+        }
+    }
+    assert(ld_step(n.at(j), n.steps[j].act, n.steps[j].to));
+}
+
 pub proof fn lemma_ld_then(r: LdRun, act: LdAct, to: LdState)
     requires
         ld_ok(r),
@@ -734,6 +752,58 @@ pub broadcast proof fn lemma_sent_refl(o: LdRun, mad: u64)
 {
     reveal(ld_sent);
     lemma_grew_refl(o);
+}
+
+/// A step that makes no room leaves recovery's queue as it was.
+proof fn lemma_dry_step(a: LdState, act: LdAct, b: LdState)
+    requires
+        dry_act(act),
+        ld_step(a, act, b),
+    ensures
+        b.v.backlog == a.v.backlog,
+        b.v.teardown == a.v.teardown,
+{
+}
+
+/// So does a run of them.
+proof fn lemma_dry_upto(o: LdRun, n: LdRun, j: int)
+    requires
+        ld_ok(n),
+        o.first == n.first,
+        o.steps.is_prefix_of(n.steps),
+        forall|i: int| o.steps.len() <= i < n.steps.len() ==> dry_act((#[trigger] n.steps[i]).act),
+        o.steps.len() <= j <= n.steps.len(),
+    ensures
+        n.at(j).v.backlog == o.now_state().v.backlog,
+        n.at(j).v.teardown == o.now_state().v.teardown,
+    decreases j - o.steps.len(),
+{
+    reveal(ld_ok);
+    if j == o.steps.len() {
+        assert(n.at(j) == o.now_state()) by {
+            if j > 0 {
+                assert(n.steps[j - 1] == o.steps[j - 1]);
+            }
+        }
+    } else {
+        lemma_dry_upto(o, n, j - 1);
+        assert(ld_step(n.at(j - 1), n.steps[j - 1].act, n.steps[j - 1].to));
+        lemma_dry_step(n.at(j - 1), n.steps[j - 1].act, n.steps[j - 1].to);
+        assert(n.at(j) == n.steps[j - 1].to);
+    }
+}
+
+pub proof fn lemma_dry_backlog(o: LdRun, n: LdRun)
+    requires
+        ld_dry(o, n),
+        ld_ok(o),
+    ensures
+        n.now_state().v.backlog == o.now_state().v.backlog,
+        n.now_state().v.teardown == o.now_state().v.teardown,
+{
+    reveal(ld_dry);
+    reveal(LdRun::grew);
+    lemma_dry_upto(o, n, n.steps.len() as int);
 }
 
 pub broadcast proof fn lemma_dry_refl(o: LdRun)

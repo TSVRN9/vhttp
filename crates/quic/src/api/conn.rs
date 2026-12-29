@@ -469,6 +469,8 @@ pub trait ConnApi: Sized {
                 },
             ),
             old(b).n() - final(b).n() <= x_conn(crate::datagram::MAX_DATAGRAM as nat),
+            // A send leaves recovery's queue empty, if it was.
+            !v_has_records(old(self).view()) ==> !v_has_records(final(self).view()),
             r matches Some(d) ==> d@.packets.len() <= 3,
     ;
 

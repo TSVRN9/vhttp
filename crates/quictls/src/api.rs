@@ -452,6 +452,8 @@ pub trait QuicServerApi<'a>: Sized {
             final(self).wf(),
             r.1.wf(),
             transmit_step(old(self).view(), now, final(self).view(), r.0, r.1@),
+            // A send leaves recovery's queue empty, if it was.
+            !quic::conn::v_has_records(old(self).view().h3s.conn) ==> !quic::conn::v_has_records(final(self).view().h3s.conn),
             old(b).n() - final(b).n() <= x_qs_bytes(MAX_DATAGRAM as nat, old(self).mem_len()),
             Self::capped() ==> final(b).asked() <= old(b).asked() + m_transmit(),
     ;
