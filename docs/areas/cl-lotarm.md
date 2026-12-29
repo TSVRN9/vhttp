@@ -52,7 +52,7 @@ follows before the next clock read. `critic::order::lemma_late_timer_rejects` re
    - the other space: `theorem_one_due_space` (a space with no largest acknowledged has no due packet).
 2. None of this is yet said of `master`'s acts: `lemma_looked_look`'s premises are what each unit's proof has to give.
 
-## Checked (8b514da77; `shell/home_fired` seeds 0-4 after `lemma_paused_swept`; `shell/home_look` again after `lemma_swept_ended` and `lemma_swept_calm`, seeds 0-4)
+## Checked (8b514da77, last 36cb633cb; `shell/home_fired` seeds 0-4 after `lemma_paused_swept`; `shell/home_look` again after `lemma_swept_ended` and `lemma_swept_calm`, seeds 0-4)
 - Seeds 0-4: `quic/api_spec::one_due`, `quic/api_spec::one_lot`, `shell/home_look`, `shell/units`, `shell/critic`.
 - `shell` whole crate once, seed 0 (the merge of cl-lotarm is over most of it): two proofs that merge broke, both mended
   (`units::sat_Units_transmit`, which now asks the connection's `conn_inv`, and `critic::lemma_open_findings`' guard, which did not ask `r.mad`).
