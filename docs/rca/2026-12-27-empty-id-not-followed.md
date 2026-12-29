@@ -1,0 +1,12 @@
+# A client with the zero-length connection ID that moved was not followed (dq-migrate-zero-cid, cl-actok, 2026-12-27)
+
+- **Defect**: a client that chose the zero-length Source Connection ID and came from a new address under another of our connection IDs got a path without a connection ID to send with. `assign_dcid` shared the active path's ID only when the client had used one ID of ours on both, looked
+  for a spare ID, and found none: such a client can give none. So `migrate` did nothing: every datagram went to the old address and the new one was never challenged, for the rest of the connection (RFC 9000 §9 and §9.3, MUST).
+- **Escape**: the specs agreed with the code. `pair_ok`, `cid_joined` and `cid_reuse_ok` read §9.5 ("MUST NOT reuse a connection ID when sending to more than one destination address") of every ID, the zero-length one too, for which §5.1.1 says that it "is used in all packets sent toward
+  such an endpoint over any network path". And the clause that would have shown it, `path_followed`, excused a server that has no ID for the path, whatever the reason. It was found by reading (cl-duvetquic) and stayed open because the correct server was refused by `cid_reuse_ok`.
+- **Class**: C12, a clause that refuses a lawful server, behind which a bug of the server hid. A special value (here the empty ID) that a rule read as an ordinary one.
+- **Fix**: `cid_hist::cid_tied`: §9.5 is said of the IDs that are not empty, with §5.1.1's sentence quoted; `pair_ok`, `wf_dcids`, `dcid_held` and the history behind them the same. `assign_dcid` gives any path the empty ID where the active one sends with it.
+  Of an ID that is not empty every fact is what it was: `lemma_cid_reuse_rejects` refuses the same reuse as before.
+- **Catch**: a proof. `path_followed` (in `conn_step_on_datagram`) takes "it has no ID to send there with" for no excuse of a client that chose the empty ID (`conn_paths::has_dcid`; cl-bugs made the same fix, whose form stands: 2026-12-27-moved-client-without-a-cid.md): a server that stays behind is refused by
+  `lemma_datagram_stays_behind_rejects`. The other uses of `dcid is None` in `conn/` were looked at: `rewrite_path` clears only a retired ID, and an empty one is never retired, for the frame that would do it is refused (`zero_len_spec`).
+- **Evidence**: tests/empty_id.rs, two tests. The first fails on the code before the fix (`path_dcid(1)` is None); the second holds the server to §9.5 for a client with a longer ID. `cid_hist::lemma_cid_empty_accepts`: the lawful server is accepted.

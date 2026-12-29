@@ -18,12 +18,13 @@ proof fn lemma_flights_of(s0: Streams, s1: Streams, i: int)
         s1.entries@[i].id == s0.entries@[i].id,
         s1.entries@[i].send == s0.entries@[i].send,
         s1.entries@ == s0.entries@.update(i, s1.entries@[i]),
+        s1.resets == s0.resets,
     ensures
-        forall|j: u64| #[trigger] s1.tx_flight(j) == s0.tx_flight(j),
+        forall|j: u64| #[trigger] s1.tx_out(j) == s0.tx_out(j),
 {
     lemma_part_at(s0, i);
     lemma_part_at(s1, i);
-    assert forall|j: u64| #[trigger] s1.tx_flight(j) == s0.tx_flight(j) by {
+    assert forall|j: u64| #[trigger] s1.tx_out(j) == s0.tx_out(j) by {
         if j != s0.entries@[i].id {
             lemma_part_other(s0, s1, i, j);
         }
@@ -274,7 +275,7 @@ impl Streams {
         &&& forall|j: u64| #[trigger] new.rx_trace(j) == old.rx_trace(j)
         &&& forall|j: u64| #[trigger] new.is_removed(j) == old.is_removed(j)
         // D10 (b): no flight changes, a new part's included (re-review F2, F3).
-        &&& forall|j: u64| #[trigger] new.tx_flight(j) == old.tx_flight(j)
+        &&& forall|j: u64| #[trigger] new.tx_out(j) == old.tx_out(j)
         &&& tx_kept_but(old, new, None)
         &&& new.measure() == old.measure()
     }
@@ -404,7 +405,7 @@ impl Streams {
                     }
                     lemma_swap(s0, *self, i as int, ne);
                     assert forall|j: u64| #[trigger] self.rx_trace(j) == s0.rx_trace(j) by {}
-                    assert forall|j: u64| j != id implies #[trigger] self.tx_flight(j) == s0.tx_flight(j) by {
+                    assert forall|j: u64| j != id implies #[trigger] self.tx_out(j) == s0.tx_out(j) by {
                         lemma_part_other(s0, *self, i as int, j);
                     }
                     assert(self.send_reset(id));
@@ -441,7 +442,7 @@ impl Streams {
             None => new.tx_part(id) is None,
         }
         &&& forall|j: u64| j != id ==> #[trigger] new.tx_part(j) == old.tx_part(j)
-        &&& forall|j: u64| #[trigger] new.tx_flight(j) == old.tx_flight(j)
+        &&& forall|j: u64| #[trigger] new.tx_out(j) == old.tx_out(j)
         &&& tx_kept_but(old, new, None)
         &&& forall|j: u64| #[trigger] new.send_room_spec(j) == old.send_room_spec(j)
         &&& forall|j: u64| #[trigger] new.reset_rec(j) == old.reset_rec(j)
@@ -499,7 +500,7 @@ impl Streams {
                         lemma_part_other(s0, *self, i as int, j);
                     }
                 }
-                assert forall|j: u64| #[trigger] self.tx_flight(j) == s0.tx_flight(j) by {
+                assert forall|j: u64| #[trigger] self.tx_out(j) == s0.tx_out(j) by {
                     if j != id {
                         lemma_part_other(s0, *self, i as int, j);
                     }
@@ -570,7 +571,7 @@ impl Streams {
                         lemma_part_other(s0, *self, i as int, j);
                     }
                 }
-                assert forall|j: u64| #[trigger] self.tx_flight(j) == s0.tx_flight(j) by {
+                assert forall|j: u64| #[trigger] self.tx_out(j) == s0.tx_out(j) by {
                     if j != id {
                         lemma_part_other(s0, *self, i as int, j);
                     }
@@ -613,7 +614,7 @@ impl Streams {
         &&& forall|j: u64| j != id ==> #[trigger] new.stop_pending(j) == old.stop_pending(j)
         &&& forall|j: u64| #[trigger] new.reset_rec(j) == old.reset_rec(j)
         &&& forall|j: u64| #[trigger] new.is_removed(j) == old.is_removed(j)
-        &&& forall|j: u64| #[trigger] new.tx_flight(j) == old.tx_flight(j)
+        &&& forall|j: u64| #[trigger] new.tx_out(j) == old.tx_out(j)
         &&& tx_kept_but(old, new, None)
         &&& new.measure() == old.measure()
     }
@@ -822,7 +823,7 @@ impl Streams {
                 &&& forall|j: u64| #[trigger] final(self).reset_rec(j) == old(self).reset_rec(j)
                 &&& forall|j: u64| #[trigger] final(self).rx_trace(j) == old(self).rx_trace(j)
                 &&& forall|j: u64| #[trigger] final(self).is_removed(j) == old(self).is_removed(j)
-                &&& forall|j: u64| #[trigger] final(self).tx_flight(j) == old(self).tx_flight(j)
+                &&& forall|j: u64| #[trigger] final(self).tx_out(j) == old(self).tx_out(j)
                 &&& final(self).td_weight() == old(self).td_weight()
                 &&& final(self).rx_backlog() == old(self).rx_backlog()
             }),
@@ -880,7 +881,7 @@ impl Streams {
             lemma_backlog_same(s0, *self);
             lemma_part_at(*self, i as int);
             assert forall|j: u64| #[trigger] self.rx_trace(j) == s0.rx_trace(j) by {}
-            assert forall|j: u64| #[trigger] self.tx_flight(j) == s0.tx_flight(j) by {
+            assert forall|j: u64| #[trigger] self.tx_out(j) == s0.tx_out(j) by {
                 if j != id {
                     lemma_part_other(s0, *self, i as int, j);
                 }
@@ -926,7 +927,7 @@ impl Streams {
             forall|j: u64| #[trigger] final(self).reset_rec(j) == old(self).reset_rec(j),
             forall|j: u64| #[trigger] final(self).rx_trace(j) == old(self).rx_trace(j),
             forall|j: u64| #[trigger] final(self).is_removed(j) == old(self).is_removed(j),
-            forall|j: u64| #[trigger] final(self).tx_flight(j) == old(self).tx_flight(j),
+            forall|j: u64| #[trigger] final(self).tx_out(j) == old(self).tx_out(j),
             final(self).rx_backlog() == old(self).rx_backlog(),
             final(bud).asked() <= old(bud).asked() + 2 * write_cap(*old(self), id) + entry_node() + 3 * avl::node_bytes::<()>(),
     {
@@ -973,7 +974,7 @@ impl Streams {
             lemma_ins_idx(s0.entries@, r as int, e);
             lemma_part_at(*self, r as int);
             assert(self.entries@[r as int] == e);
-            assert forall|j: u64| #[trigger] self.tx_flight(j) == s0.tx_flight(j) by {
+            assert forall|j: u64| #[trigger] self.tx_out(j) == s0.tx_out(j) by {
                 if j != id && has_id(self.entries@, j) {
                     let k = choose|k: int| 0 <= k < self.entries@.len() && (#[trigger] self.entries@[k]).id == j;
                     let kk = if k < r { k } else { k - 1 };
@@ -1073,7 +1074,7 @@ impl Streams {
                     }
                     lemma_swap(s0, *self, i as int, ne);
                     assert forall|j: u64| #[trigger] self.rx_trace(j) == s0.rx_trace(j) by {}
-                    assert forall|j: u64| j != id implies #[trigger] self.tx_flight(j) == s0.tx_flight(j) by {
+                    assert forall|j: u64| j != id implies #[trigger] self.tx_out(j) == s0.tx_out(j) by {
                         lemma_part_other(s0, *self, i as int, j);
                     }
                     assert(self.send_reset(id));

@@ -18,6 +18,10 @@ Of a connection that is no longer open and shows none of its end, the premise no
 is over for one of the reasons of `shut_silent::unshown`: the client's reset token came, its last packet retired the IDs, a packet number space is
 spent, a challenge has no answer, or it went still. For every other one the duty is proved absent (`lemma_silent_owes_none`).
 
+## Step 3: queued connections with recovery's queue empty (`cl-close-asleep/queued.patch`, applied)
+Of an open connection, queued or not, whose client had not moved and whose recovery queue holds no record (`uses_rest::again_owed`): what
+`resting::again_duty` names is not owed. With a record waiting it may be (row moves-lost-queue).
+
 ## Not merged, and why
 - `claude/lift2-echo-done-duty-nigzee`: the record bound (`home_fits::lemma_tracked_any`); only the carryovers rows conflict.
 - `phase-cl-lift2-stream`: conflicts with the change of `reset_corner` that `phase-srv-int` already has. It is about `resets_answered`.
@@ -43,9 +47,13 @@ Not run: ct-check (the exec code changed is what the merged branches bring), int
 
 phase-srv-int up to 4b294e2dd merged in and handed over at 86ea8ba47, with the same checks and h3 whole on seed 0.
 
+Step 2 handed over at c2fd82b1e: shell whole on seed 0, its changed modules on seeds 1 to 4, cargo test, the cheap gates, the mutant registry.
+
+Step 3 handed over at d2acf6b6a: its changed modules and their direct users on seeds 1 to 4, shell whole on seed 0 but home_over (then fixed and checked by module), cargo test, the cheap gates (carryovers.sh complains only of the roadmap cell of phase cl-asleep2, the merge's to fill).
+
 ## The packet counts of `unshown` (cl-asleep4-spent)
 The arm is now `count_of >= spent_count(k)` of a connection that is not `spent`, so of no spent one does the premise ask. `spent`'s 1-RTT arm
-was too wide (`docs/rca/2026-12-28-unacked-numbers-excuse.md`). **Open:** that a connection which quic ended for want of a number is `spent`
+was not too wide after all (2026-12-29: `pn_len_ok` stops at 2^31 before any acknowledgment; see the RCA's end). **Open:** that a connection which quic ended for want of a number is `spent`
 is not proved. `quic` ends one at `v_tx_live(k) && v_no_pn(k)`, which is what `spent` says, but `spent_all` keeps only the count of the log.
 To close it: (1) `quictls::ends` and `shell::gone` keep `v_no_pn(k)` of a space that was live, not `spent_all`; (2) for 1-RTT, quic's largest
 acknowledged number is named by an ACK frame of the life (`top_named`); (3) for Initial and Handshake, keys live in quic are not `discarded`

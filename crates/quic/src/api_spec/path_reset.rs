@@ -286,7 +286,7 @@ pub proof fn theorem_reset_traced_rfc9000_9_4(
         slot_reset_traced(w, path, packets, s),
 {
     lemma_rx_rec_steps_unfold(Some(o), Some(n), ol, nl, path, packets, now, tp, req, w);
-    let (ro, rn) = (RecSt { v: o, ld: ol }, RecSt { v: n, ld: nl });
+    let (ro, rn) = (RecSt { v: o, ld: ol, active: w.a.active_spec() }, RecSt { v: n, ld: nl, active: w.b.active_spec() });
     let (evs, t) = choose|evs: Seq<RxRecEv>, t: Seq<RecSt>| #[trigger] rx_rec_chain(ro, rn, evs, t, path, packets, now, tp, req)
         && rx_paths_ok(w, evs, path, packets, now, tp);
     if !slot_reset_traced(w, path, packets, s) {

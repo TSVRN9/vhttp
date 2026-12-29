@@ -47,11 +47,21 @@ pub open spec fn cid_once(rc: Map<u64, (Seq<u8>, Option<[u8; 16]>)>, c: Seq<u8>)
         ==> s == t
 }
 
+//= https://www.rfc-editor.org/rfc/rfc9000#section-5.1.1
+//# An endpoint that selects a zero-length connection ID during the
+//# handshake cannot issue a new connection ID.  A zero-length
+//# Destination Connection ID field is used in all packets sent toward
+//# such an endpoint over any network path.
+/// §9.5 holds of `c`: the peer issued it once, and it is not the zero-length ID, which goes to every address of the peer that chose it.
+pub open spec fn cid_tied(rc: Map<u64, (Seq<u8>, Option<[u8; 16]>)>, c: Seq<u8>) -> bool {
+    c.len() > 0 && cid_once(rc, c)
+}
+
 //= https://www.rfc-editor.org/rfc/rfc9000#section-9.5
 //# Similarly, an endpoint MUST NOT reuse a connection ID when sending to
 //# more than one destination address.
 /// §9.5 over every pair of packets ever sent, in any space: two datagrams to different addresses carry one Destination
-/// Connection ID, one the peer issued once, only if the peer's own reuse of a CID of ours leads from one address to
+/// Connection ID, one the peer issued once and not the zero-length one (`cid_tied`), only if the peer's own reuse of a CID of ours leads from one address to
 /// the other. More than one step
 /// is the MAY applied again: the peer moves from A to B under one CID, then from B to C under another. Of a CID with octets:
 /// a zero-length one is no identifier that links two addresses, and a client that chose it gets every packet with it
@@ -62,10 +72,7 @@ pub open spec fn cid_reuse_ok(v: SpecConn) -> bool {
     forall|i: int, a: int, j: int, b: int|
         0 <= i < v.out_log.len() && 0 <= a < v.out_log[i].packets.len() && 0 <= j < v.out_log.len() && 0 <= b
             < v.out_log[j].packets.len() && (#[trigger] v.out_log[i].packets[a]).dcid == (
-        #[trigger] v.out_log[j].packets[b]).dcid && v.out_log[i].packets[a].dcid.len() > 0 && cid_once(
-            v.cids.peer_cids.received_cids(),
-            v.out_log[i].packets[a].dcid,
-        )
+        #[trigger] v.out_log[j].packets[b]).dcid && cid_tied(v.cids.peer_cids.received_cids(), v.out_log[i].packets[a].dcid)
             ==> v.out_log[i].path == v.out_log[j].path || exists|ch: Seq<PathId>| #[trigger]
             cid_chain(v.paths.paths, v.out_log[i].packets[a].dcid, ch, v.out_log[i].path, v.out_log[j].path)
 }

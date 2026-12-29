@@ -59,7 +59,6 @@ pub proof fn lemma_left_behind_rejects(run: Seq<SpecServer>, units: Seq<Unit>, k
 pub proof fn lemma_silent_stay_rejects(run: Seq<SpecServer>, units: Seq<Unit>, k: int, c: ConnId, m: int)
     requires
         moving(run, units, k, c, m),
-        on_road(run[k], run[k + 1], c),
         road(run[k + 1], c) != ev_peer(run[k + 1].hist[mover(run, units, k, c, m)->Opened_at]),
         ({
             let a = whole_of(run, units, k + 1)[led_of(run, units, k).0.who[c]];

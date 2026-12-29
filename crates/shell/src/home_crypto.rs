@@ -138,7 +138,7 @@ use quic::api_spec::ld_thm::{in_order, lemma_flight};
 use quic::rec_link::store_link;
 
 use crate::acked_run::lemma_step_got;
-use crate::home_fits::*;
+use crate::home_owed::*;
 use quic::sent::RecFrame;
 #[cfg(verus_keep_ghost)]
 use quic::api_spec::conn_held::*;
@@ -738,6 +738,8 @@ pub open spec fn crypto_rests(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: S
     &&& stayed(h, led_of(run, units, k).0, led_of(run, units, k).0.who[c], x)
     &&& rec_lets(run[k].slots[c].q)
     &&& run[k].slots[c].q.h3s.conn.v_crypto_out()
+    &&& run[k].slots[c].q.h3s.conn.v_probes_out()
+    &&& crate::settled::hs_numbers_left(run[k].slots[c].q.h3s.conn)
     &&& crate::dropped::slot_sound(run[k].slots[c].q)
     &&& crate::slot_paths::slot_on_paths(run[k].slots[c])
     &&& may_go(h, cfg, ls[led_of(run, units, k).0.who[c]], whole_of(run, units, k)[led_of(run, units, k).0.who[c]])
@@ -821,13 +823,40 @@ proof fn lemma_hs_free(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<Spec
         lemma_hs_number_left(h, w.ls[j].acts, q);
         lemma_slot_inv(q);
         lemma_slot_zero();
+        assert(quic::api::conn::conn_inv(q.h3s.conn)) by {
+            reveal(crate::dropped::slot_sound);
+        }
+        lemma_hs_kept_of(q.h3s.conn);
         lemma_hs_crypto_gone(q.h3s.conn);
     } else {
         crate::home_first::lemma_first_view(h, cfg, ls, run, units, k, c, x);
         lemma_slot_zero();
         quic::api_spec::conn_vocab::unfold::lemma_unfold_v_live(q.h3s.conn, PacketKind::Handshake);
+        // the drained connection is open, so its Initial space has a packet number left
+        assert(q.h3s.conn.v_sent(PacketKind::Initial).next_pn_spec() < AEAD_CONF_LIMIT) by {
+            reveal(crate::settled::hs_numbers_left);
+        }
+        assert(quic::api::conn::conn_inv(q.h3s.conn)) by {
+            reveal(crate::dropped::slot_sound);
+        }
+        lemma_hs_kept_of(q.h3s.conn);
         quic::api_spec::road_early::lemma_early_crypto_gone(q.h3s.conn, PacketKind::Handshake);
     }
+}
+
+/// Its loss recovery is the one its logs tell, and has not given the Handshake space up.
+#[verifier::spinoff_prover]
+proof fn lemma_hs_kept_of(v: SpecConn)
+    requires
+        quic::api::conn::conn_inv(v),
+        v.v_phase_spec() is Open,
+        !given_up(v.ld.now_state(), PacketKind::Handshake),
+    ensures
+        quic::conn::conn_ld_ok(v),
+        v.rs == Some(v.ld.now_state().v),
+        v.rs->0.space_gen[1] == 0,
+{
+    reveal(quic::conn::conn_ld_ok);
 }
 
 pub proof fn lemma_hs_quiet(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<SpecServer>, units: Seq<Unit>, k: int, c: ConnId, x: Addr)

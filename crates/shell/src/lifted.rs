@@ -132,7 +132,7 @@ proof fn lemma_retry_drew(old: SpecServer, d: Seq<u8>, from: Addr, now: u64, rnd
     requires
         old.hist.len() > 0 && old.hist[0] is Start,
         unit_turn(old, Unit::Datagram { d, from, now, rnd }),
-        route_spec(old.route, d) is NewInitial,
+        !(route_spec(old.route, d) is Existing),
         old.hist.is_prefix_of(h),
         old.hist.len() <= at < h.len(),
         forall|i: int| old.hist.len() <= i <= at ==> !(#[trigger] h[i] is Clock),
@@ -247,6 +247,39 @@ proof fn lemma_retry_one(scid: Seq<u8>, c: Seq<u8>, t: Seq<u8>, d: Seq<u8>, u: S
     lemma_retry_id(scid, d, u, od);
 }
 
+/// A Retry's new ID was drawn in the unit that sent it.
+#[verifier::spinoff_prover]
+proof fn lemma_retry_drawn(h: Seq<Ev>, old: SpecServer, d: Seq<u8>, from: Addr, now: u64, rnd: SpecRand, new: SpecServer, at: int)
+    requires
+        unit_turn(old, Unit::Datagram { d, from, now, rnd }),
+        !(route_spec(old.route, d) is Existing),
+        old.hist.len() > 0 && old.hist[0] is Start,
+        answered(h, old, d, from, now, at),
+        new.hist.len() == at + 1,
+        new.hist[at] == h[at],
+        retry_sent(old, d, from, now, rnd, new),
+    ensures
+        drawn_now(h, at, Use::Id, retry_scid(rnd)),
+{
+    hide(crate::theorem::units_frame);
+    assert forall|i: int| old.hist.len() <= i <= at implies !(#[trigger] h[i] is Clock) by {
+        assert(i == at - 1 || i == at);
+    }
+    lemma_retry_drew(old, d, from, now, rnd, h, at);
+}
+
+/// Its token gives that ID, and nobody held it.
+#[verifier::spinoff_prover]
+proof fn lemma_retry_free(h: Seq<Ev>, old: SpecServer, at: int, c: Seq<u8>, t: Seq<u8>)
+    requires
+        retry_gives(h, at, c, t),
+        unissued(old, c),
+    ensures
+        retry_unheld(h, old, at),
+{
+    reveal(retry_unheld);
+}
+
 /// A Retry.
 #[verifier::spinoff_prover]
 pub proof fn lemma_lift_retry(h: Seq<Ev>, cfg: SpecConfig, old: SpecServer, d: Seq<u8>, from: Addr, now: u64, rnd: SpecRand, new: SpecServer, at: int)
@@ -257,7 +290,7 @@ pub proof fn lemma_lift_retry(h: Seq<Ev>, cfg: SpecConfig, old: SpecServer, d: S
         answered(h, old, d, from, now, at),
         new.hist.len() == at + 1,
         new.hist[at] == h[at],
-        route_spec(old.route, d) is NewInitial,
+        shell_route(old, d, from) is NewInitial,
         token_of(old, d, from, now) is NotOurs,
         retry_sent(old, d, from, now, rnd, new),
     ensures
@@ -266,22 +299,20 @@ pub proof fn lemma_lift_retry(h: Seq<Ev>, cfg: SpecConfig, old: SpecServer, d: S
         unissued(old, dcid_retried(h, at)),
         retry_unheld(h, old, at),
 {
-    assert(drawn_now(h, at, Use::Id, retry_scid(rnd))) by {
-        assert forall|i: int| old.hist.len() <= i <= at implies !(#[trigger] h[i] is Clock) by {
-            assert(i == at - 1 || i == at);
-        }
-        lemma_retry_drew(old, d, from, now, rnd, h, at);
-    }
+    hide(route_spec);
+    hide(unit_turn);
+    crate::theorem::lemma_new_initial(old, d, from);
+    crate::theorem::lemma_initial_ids(d, old.route);
+    lemma_retry_drawn(h, old, d, from, now, rnd, new, at);
+    assert(new.hist.last() == h[at]);
+    let t = retry_token(old.cfg.retry_key, (retry_stamp(now) + retry_ttl_us()) as u64, from.b@, initial_of(d)->Some_0.0);
+    assert(retry_gives(h, at, retry_scid(rnd), t));
+    lemma_retry_free(h, old, at, retry_scid(rnd), t);
     assert(new.hist.last() == h[at]);
     assert(quic::route::opens_connection(d, quic::header::rfc_header(d, quic::cid::LOCAL_CID_LEN as nat)));
     assert(initial_of(d) is Some);
     assert(token_in(h, cfg, at - 1) is NotOurs);
-    let c = retry_scid(rnd);
-    assert(retry_unheld(h, old, at)) by {
-        reveal(retry_unheld);
-        assert(retry_gives(h, at, c, retry_token(old.cfg.retry_key, (retry_stamp(now) + retry_ttl_us()) as u64, from.b@, initial_of(d)->Some_0.0)));
-    }
-    lemma_retry_is(h, cfg, at, c, initial_of(d)->Some_0.1);
+    lemma_retry_is(h, cfg, at, retry_scid(rnd), initial_of(d)->Some_0.1);
 }
 
 /// A refusing close.
@@ -291,7 +322,7 @@ proof fn lemma_lift_refusal(h: Seq<Ev>, cfg: SpecConfig, old: SpecServer, d: Seq
         old.cfg == cfg,
         old.hist.len() > 0 && old.hist[0] is Start,
         answered(h, old, d, from, now, at),
-        route_spec(old.route, d) is NewInitial,
+        shell_route(old, d, from) is NewInitial,
         ev_data(h[at]) == refusal_of(d, token_of(old, d, from, now) is Stale),
         unissued(old, initial_of(d)->Some_0.0),
         ev_data(h[at]).len() <= d.len(),
@@ -302,6 +333,7 @@ proof fn lemma_lift_refusal(h: Seq<Ev>, cfg: SpecConfig, old: SpecServer, d: Seq
 {
     hide(route_spec);
     reveal(close_bytes);
+    crate::theorem::lemma_new_initial(old, d, from);
     crate::theorem::lemma_initial_ids(d, old.route);
     assert(token_in(h, cfg, at - 1) == token_of(old, d, from, now));
 }
@@ -382,7 +414,7 @@ pub open spec fn sent_how(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, uni
 proof fn lemma_lift_version(h: Seq<Ev>, old: SpecServer, d: Seq<u8>, from: Addr, now: u64, at: int)
     requires
         answered(h, old, d, from, now, at),
-        route_spec(old.route, d) matches SpecRoute::VersionNegotiation(v) && ev_data(h[at]) == v,
+        shell_route(old, d, from) matches SpecRoute::VersionNegotiation(v) && ev_data(h[at]) == v,
     ensures
         versions_told(h, at),
 {
@@ -409,7 +441,7 @@ proof fn lemma_answer_how(h: Seq<Ev>, cfg: SpecConfig, old: SpecServer, d: Seq<u
 {
     hide(unit_turn);
     assert(new.hist[at] == h[at] && new.hist[at - 1] == h[at - 1]);
-    match route_spec(old.route, d) {
+    match shell_route(old, d, from) {
         SpecRoute::VersionNegotiation(v) => lemma_lift_version(h, old, d, from, now, at),
         SpecRoute::NewInitial => if crate::taken::refused_by(old, d, from, now, ev_data(h[at])) {
             reveal(crate::taken::refused_by);
@@ -585,7 +617,7 @@ proof fn lemma_lift_numbers(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, u
     reveal(lives_are);
     crate::numbers::lemma_numbers_rise(h, ls[j]);
     crate::worn::lemma_worn_upto(h, cfg, run, units, units.len() as int);
-    assert(crate::worn::wires_kept(h, ls[j].acts)) by {
+    assert(crate::worn::wires_kept(ls[j].acts)) by {
         reveal(crate::worn::spared_at);
     }
     crate::numbers::lemma_room_kept(h, ls[j]);
@@ -778,7 +810,7 @@ proof fn lemma_lift_each(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, unit
         0 <= j < ls.len(),
     ensures
         life_timed(h, ls[j]) && numbers_rise(h, ls[j]) && credit_kept(h, cfg, ls[j]) && causes_kept(h, ls[j]) && ids_numbered(h, ls[j]),
-        close_last(ls[j]) && closes_known(h, cfg, ls[j]) && closes_first(h, cfg, ls[j]) && closes_timely(h, cfg, ls[j]) && theirs_last(h, cfg, ls[j]) && resets_last(ls[j]) && errors_end(h, cfg, ls[j]) && reads_heard(h, ls[j]) && replies_owed(h, cfg, ls[j]) && crypto_said(h, cfg, ls[j]) && crypto_given(h, cfg, ls[j]),
+        close_last(ls[j]) && closes_known(h, cfg, ls[j]) && closes_first(h, cfg, ls[j]) && closes_timely(h, cfg, ls[j]) && errors_end(h, cfg, ls[j]) && theirs_last(h, cfg, ls[j]) && resets_last(ls[j]) && reads_heard(h, ls[j]) && replies_owed(h, cfg, ls[j]) && crypto_said(h, cfg, ls[j]) && crypto_given(h, cfg, ls[j]),
         crate::tp_ids::params_plain(cfg) ==> params_told(h, cfg, ls[j]),
         refused_live(h, cfg, ls[j]),
 {
@@ -818,7 +850,7 @@ pub proof fn lemma_accounts_proved(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecSer
     hide(server_ok_run);
     lemma_begins(h, cfg, run, units);
     assert forall|j: int| 0 <= j < ls.len() implies life_timed(h, #[trigger] ls[j]) && numbers_rise(h, ls[j]) && credit_kept(h, cfg, ls[j]) && causes_kept(h, ls[j]) && ids_numbered(h, ls[j])
-        && close_last(ls[j]) && closes_known(h, cfg, ls[j]) && closes_first(h, cfg, ls[j]) && closes_timely(h, cfg, ls[j]) && theirs_last(h, cfg, ls[j]) && resets_last(ls[j]) && errors_end(h, cfg, ls[j]) && reads_heard(h, ls[j])
+        && close_last(ls[j]) && closes_known(h, cfg, ls[j]) && closes_first(h, cfg, ls[j]) && closes_timely(h, cfg, ls[j]) && errors_end(h, cfg, ls[j]) && theirs_last(h, cfg, ls[j]) && resets_last(ls[j]) && reads_heard(h, ls[j])
         && replies_owed(h, cfg, ls[j]) && crypto_said(h, cfg, ls[j]) && crypto_given(h, cfg, ls[j]) && (crate::tp_ids::params_plain(cfg) ==> params_told(h, cfg, ls[j])) by {
         lemma_lift_each(h, cfg, run, units, ls, j);
     }
@@ -863,7 +895,7 @@ pub proof fn lemma_accounts_proved(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecSer
     assert forall|j: int| 0 <= j < ls.len() implies room_kept(h, #[trigger] ls[j]) by {
         lemma_lift_numbers(h, cfg, run, units, ls, j);
     }
-    assert forall|j: int| 0 <= j < ls.len() implies amp_kept(h, cfg, #[trigger] ls[j]) by {
+    assert forall|j: int| 0 <= j < ls.len() implies amp_kept(h, cfg, #[trigger] ls[j]) && echoes_kept(h, ls[j]) && closes_kept(h, ls[j]) by {
         crate::attributed::lemma_lift_amp(h, cfg, run, units, ls, j);
     }
     assert forall|j: int| 0 <= j < ls.len() implies gone_known(h, cfg, #[trigger] ls[j]) by {

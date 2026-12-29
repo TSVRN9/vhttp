@@ -105,7 +105,7 @@ proof fn lemma_dispatched(s: SpecServer, d: Seq<u8>, from: Addr, now: u64, rnd: 
         dispatched(s, d, from, now, t),
 {
     let r = s.hist.push(Ev::Recv { now, from, bytes: d });
-    if quic::api_spec::conn_api::route_spec(s.route, d) is NewInitial {
+    if shell_route(s, d, from) is NewInitial {
         crate::master_proof::lemma_initial_hist(s, d, from, now, rnd, t);
         lemma_answered(s, d, from, now, t);
     } else {
@@ -144,7 +144,7 @@ proof fn lemma_datagram_events(s: SpecServer, u: Unit, t: SpecServer)
     hide(initial_ok);
     let n = s.hist.len() as int;
     if let Unit::Datagram { d, from, now, rnd } = u {
-        if quic::api_spec::conn_api::route_spec(s.route, d) is NewInitial {
+        if shell_route(s, d, from) is NewInitial {
             crate::theorem::lemma_initial_cases(s, d, from, now, rnd, t);
         }
         lemma_dispatched(s, d, from, now, rnd, t);

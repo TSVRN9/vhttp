@@ -30,6 +30,7 @@ pub proof fn lemma_waited_unsettled_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life
     lemma_waited_owing_rejects(h, cfg, l, at, i, until, Duty::Control);
 }
 
+#[verifier::spinoff_prover]
 proof fn lemma_control_due(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, until: Option<u64>)
     requires
         free(h, cfg, l, a),
@@ -38,8 +39,6 @@ proof fn lemma_control_due(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, un
         owes(h, cfg, l, a, until, Duty::Control),
 {
     lemma_free_up(h, cfg, l, a);
-    crate::critic::debt::lemma_control_debt(h, cfg, l, a, until);
-    reveal(owing);
 }
 
 /// A challenge the server owes; past the handshake, CRYPTO data or a probe of the handshake's packets; or such a probe before that, the

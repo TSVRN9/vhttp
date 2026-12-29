@@ -23,6 +23,7 @@ pub open spec fn transmit_ok(o: Connection, c: Connection, d: SpecOutDatagram) -
     &&& 1 <= d.packets.len() <= 3
     // RFC 9000 §12.2: nothing can follow a short header.
     &&& one_rtt_last(d.packets)
+    &&& one_a_level(d.packets)
     // P7.
     &&& forall|i: int|
         0 <= i < d.packets.len() ==> out_packet_wf(
@@ -204,11 +205,12 @@ pub open spec fn same_dcid(d: SpecOutDatagram) -> bool {
             == #[trigger] d.packets[j].dcid
 }
 
-/// P3: only CONNECTION_CLOSE.
+/// P3: only CONNECTION_CLOSE, and no padding, so nothing of it is in flight (RFC 9002 §2).
 pub open spec fn only_close(d: SpecOutDatagram) -> bool {
-    forall|i: int, j: int|
+    &&& forall|i: int, j: int|
         0 <= i < d.packets.len() && 0 <= j < d.packets[i].frames.len() ==> #[trigger] d.packets[i].frames[j]
             is ConnectionClose
+    &&& forall|i: int| 0 <= i < d.packets.len() ==> (#[trigger] d.packets[i]).padding == 0
 }
 
 /// P17 (§14.2): what a path that cannot carry 1200 bytes may be sent: probes, in a 1200-byte
@@ -255,9 +257,10 @@ pub open spec fn carries_path_frame(d: SpecOutDatagram) -> bool {
 }
 
 /// P13 (§8.2.1, §8.2.2): such a datagram is 1200 bytes, unless the path's budget, `budget` before
-/// this send, was under that.
-pub open spec fn path_expanded(d: SpecOutDatagram, budget: u64) -> bool {
-    carries_path_frame(d) ==> out_datagram_len(d) == 1200 || budget < 1200
+/// this send, was under that and it is the first on the path: `sent` bytes went there before. A later one waits for the budget
+/// (docs/rca/2026-12-28-late-path-response.md).
+pub open spec fn path_expanded(d: SpecOutDatagram, budget: u64, sent: nat) -> bool {
+    carries_path_frame(d) ==> out_datagram_len(d) == 1200 || budget < 1200 && sent == 0
 }
 
 /// No STREAM-layer frame: `Streams::poll_frames` is their only sender.
@@ -792,6 +795,12 @@ pub(super) open spec fn phase_frames(open: bool, sf: Seq<SpecFrame>) -> bool {
 /// A 1-RTT packet is the last of the datagram `s`.
 pub open spec fn one_rtt_last(s: Seq<SpecOutPacket>) -> bool {
     forall|i: int| 0 <= i < s.len() - 1 ==> !((#[trigger] s[i]).kind is OneRtt)
+}
+
+/// The datagram `s` has at most one packet of each level.
+#[verifier::opaque]
+pub open spec fn one_a_level(s: Seq<SpecOutPacket>) -> bool {
+    forall|i: int, j: int| 0 <= i < j < s.len() ==> (#[trigger] s[i]).kind != (#[trigger] s[j]).kind
 }
 
 /// No packet of `d` closes the connection.
@@ -1346,7 +1355,7 @@ pub(super) proof fn lemma_close_len(f: SpecFrame)
         frame_wf(f),
         f matches SpecFrame::ConnectionClose { reason, .. } && reason.len() <= 64,
     ensures
-        spec_frame_bytes(f).len() <= CLOSE_FRAME_MAX,
+        3 <= spec_frame_bytes(f).len() <= CLOSE_FRAME_MAX,
 {
     if let SpecFrame::ConnectionClose { app, error_code, frame_type, reason } = f {
         theorem_serialize_matches_rfc(spec_frame_type(f));

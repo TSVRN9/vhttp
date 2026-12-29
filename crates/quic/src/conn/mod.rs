@@ -1258,6 +1258,11 @@ impl Connection {
         self.lc.closes_spec()
     }
 
+    /// The next poll owes a CONNECTION_CLOSE (RFC 9000 §10.2.1).
+    pub closed spec fn owes_close(&self) -> bool {
+        self.lc.owed_spec()
+    }
+
     /// A Handshake packet may be sealed: the space is live, and TLS has given its keys. That it has is seen from here by
     /// either thing that needs them: TLS wrote bytes at the level (RFC 9001 §4.1.4), or a Handshake packet was opened, which
     /// alone discards the Initial space (§4.9.1).
@@ -1601,6 +1606,8 @@ impl Connection {
     {
         broadcast use vstd::multiset::group_multiset_axioms;
         reveal(crate::api_spec::conn_flown::flown);
+        reveal(parts::wf_streams);
+        reveal(parts::wf_parts);
         reveal(parts::wf_pn);
         reveal(parts::wf_pieces);
         reveal(pieces_ok);
@@ -1621,10 +1628,12 @@ impl Connection {
         if let Some(s) = self.streams {
             assert forall|id: u64, p: (u64, u64)| !s.send_reset(id) && #[trigger] s.tx_flight(id).contains(p) && p.0 < p.1 implies rides(
                 v.ld.now_state(), 2, (Some(id), p)) by {
-                assert(s.tx_view()(id) == (s.send_reset(id), s.tx_flight(id)));
+                assert(s.wf());
+                s.lemma_let_go(id);
+                assert(s.tx_view()(id) == s.tx_out(id));
                 assert(rec_pieces(Seq::<SentPacket>::empty()).add(x.o).count((Some(id), p)) == 1);
-            assert(rec_pieces(Seq::<SentPacket>::empty()).count((Some(id), p)) == 0);
-            assert(self.rs.pieces(o).count((Some(id), p)) == 1);
+                assert(rec_pieces(Seq::<SentPacket>::empty()).count((Some(id), p)) == 0);
+                assert(self.rs.pieces(o).count((Some(id), p)) == 1);
                 self.rs.lemma_rides(o, (Some(id), p));
             }
         }
@@ -1931,6 +1940,7 @@ impl Connection {
         );
         if !(k is OneRtt) && crypto_piece_of(f) is Some {
             let x = if k is Initial { c0.ctx_i } else { c0.ctx_h };
+            lemma_ctx_both(c0);
             x.lemma_wf();
             x.lemma_flight_idle();
             x.lemma_in_flight(f->Crypto_offset, f->Crypto_data.len() as u64);
@@ -2145,7 +2155,7 @@ impl Connection {
             c0.wf_pieces(),
             c0.peer_tp is None,
             c1.peer_tp is Some,
-            c1.streams matches Some(s) && (forall|id: u64| !#[trigger] s.send_reset(id)) && (forall|id: u64|
+            c1.streams matches Some(s) && (forall|id: u64| !#[trigger] s.let_go(id)) && (forall|id: u64|
                 #[trigger] s.tx_flight(id) == Set::<(u64, u64)>::empty()),
             c1.ctx_i.flight_spec() == c0.ctx_i.flight_spec(),
             c1.ctx_h.flight_spec() == c0.ctx_h.flight_spec(),
@@ -2431,7 +2441,7 @@ impl Connection {
         // §8.2.1: challenge data is what was drawn for the path.
         &&& r matches Some(d) ==> old.challenges_recorded(d@)
         // P13.
-        &&& r matches Some(d) ==> path_expanded(d@, old.budget_at(d@.path))
+        &&& r matches Some(d) ==> path_expanded(d@, old.budget_at(d@.path), old.sent_at(d@.path))
         // P14.
         &&& r matches Some(d) ==> new.dcid_unshared(d@)
         // MC-18: a connection with nothing to send stays open, but for want of a packet number.
@@ -2468,6 +2478,8 @@ impl Connection {
         &&& r is None ==> new.close_out()
         // §10.2.1: a close counts as sent only in the datagram.
         &&& r is None && old.phase_spec() is Closing ==> new.closes() == old.closes()
+        // ... and a call that sends none owes none anew.
+        &&& r is None ==> new.owed_kept(old)
         // RFC 9000 §13.3: an owed HANDSHAKE_DONE counts as sent only in the datagram.
         &&& r matches Some(d) ==> done_sent(old.done_state(), new.done_state(), d@)
         &&& r is None ==> done_kept(old.done_state(), new.done_state())

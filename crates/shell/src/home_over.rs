@@ -134,7 +134,7 @@ use quic::api_spec::ld_thm::{in_order, lemma_flight};
 use quic::rec_link::store_link;
 
 use crate::acked_run::lemma_step_got;
-use crate::home_fits::*;
+use crate::home_owed::*;
 use quic::sent::RecFrame;
 #[cfg(verus_keep_ghost)]
 use quic::api_spec::conn_held::*;
@@ -311,8 +311,12 @@ proof fn lemma_read_there(c0: SpecConn, v: quic::api_spec::h3s_view::SpecH3Serve
         assert(bare(g) =~= crate::h3_run::bare(g));
         lemma_bare_end(g, id, n);
         lemma_here_len(g, id);
-        assert(!quic::streams::cut_off(quic::recv_stream::rfc_recv(id, 0, Seq::empty()), bare(g), id)) by {
-            reveal(quic::streams::cut_off);
+        let r0 = quic::recv_stream::rfc_recv(id, 0, Seq::empty());
+        reveal(quic::streams::cut_off);
+        if quic::streams::cut_off(r0, bare(g), id) {
+            let i = choose|i: int| 0 <= i < bare(g).len() && quic::streams::is_rst(#[trigger] bare(g)[i], id) && !quic::streams::had_all(r0, bare(g).take(i), id);
+            assert(bare(g)[i] matches SpecFrame::ResetStream { stream_id, .. } && stream_id == id);
+            assert(rst_in(bare(g), id));
         }
         lemma_all_read(c0, v, logs(v.conn).1, id);
         assert(h3s_read(v, id).0 == n);
@@ -551,6 +555,21 @@ proof fn lemma_limit_in(h: Seq<Ev>, a: Seq<Act>, first: u64, lim: u64)
     }
 }
 
+/// A limit told, past the first, is carried by a packet not lost.
+#[verifier::spinoff_prover]
+proof fn lemma_limit_carried(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<SpecServer>, units: Seq<Unit>, k: int, c: ConnId, x: Addr, g: RecFrame)
+    requires
+        sent_done(h, cfg, ls, run, units, k, c, x),
+        says_told(run[k].slots[c].q.h3s.conn, g),
+    ensures
+        kept_in(h, whole_of(run, units, k)[led_of(run, units, k).0.who[c]], g),
+{
+    hide(server_ok_run);
+    hide(sent_done);
+    hide(says_told);
+    lemma_told_out(h, cfg, ls, run, units, k, c, x, g);
+}
+
 /// The limit told is one the statement counts.
 #[verifier::spinoff_prover]
 proof fn lemma_limit_out(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<SpecServer>, units: Seq<Unit>, k: int, c: ConnId, x: Addr, lim: u64)
@@ -563,7 +582,10 @@ proof fn lemma_limit_out(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<Sp
     let a = whole_of(run, units, k)[led_of(run, units, k).0.who[c]];
     let first = cfg.params@.initial_max_streams_bidi;
     if lim > first {
-        lemma_told_out(h, cfg, ls, run, units, k, c, x, RecFrame::MaxStreams { bidi: true, max: lim });
+        assert(sent_done(h, cfg, ls, run, units, k, c, x)) by {
+            reveal(sent_all);
+        }
+        lemma_limit_carried(h, cfg, ls, run, units, k, c, x, RecFrame::MaxStreams { bidi: true, max: lim });
     }
     lemma_limit_in(h, a, first, lim);
 }

@@ -294,7 +294,7 @@ pub open spec fn sent_next(old: SpecServer, new: SpecServer, w: World, c: ConnId
 pub open spec fn dgram_next(old: SpecServer, u: Unit, new: SpecServer, w: World) -> World {
     let (d, from, now, rnd) = (u->Datagram_d, u->Datagram_from, u->Datagram_now, u->Datagram_rnd);
     let (n, r) = (old.hist.len() as int, draw_ix(old.hist));
-    match route_spec(old.route, d) {
+    match shell_route(old, d, from) {
         SpecRoute::Existing(c) if old.slots.contains_key(c) && delivered(old, c, d, from, now, rnd, new) => heard_next(old, new, w, c, n, r),
         SpecRoute::NewInitial if new.slots != old.slots => {
             let c = new_slot(old, new);
