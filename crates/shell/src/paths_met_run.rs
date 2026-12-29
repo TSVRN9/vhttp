@@ -318,6 +318,68 @@ proof fn lemma_roaded_goes(h: Seq<Ev>, old: SpecServer, new: SpecServer, c: Conn
 // One unit
 // =====================================================================================================================
 
+/// How such a unit's steps start: from the slot's state before, marking last, its burst counted, and calm, hearing nothing.
+#[verifier::spinoff_prover]
+proof fn lemma_open_how(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, i: int, c: ConnId)
+    requires
+        server_ok_run(h, cfg, run, units),
+        0 <= i < units.len(),
+        led_of(run, units, i).0.who.contains_key(c) && led_of(run, units, i + 1).0.who.contains_key(c),
+        run[i + 1].slots[c].q.h3s.conn.v_phase_spec() is Open,
+        ({
+            let j = led_of(run, units, i).0.who[c];
+            run[i].slots[c].q.h3s.conn.ld.now_state().v.burst_sent <= burst_most(h, whole_of(run, units, i)[j])
+        }),
+    ensures
+        ({
+            let (w, w2) = (led_of(run, units, i).0, led_of(run, units, i + 1).0);
+            let j = w.who[c];
+            let (e, r, m) = (run[i].slots[c].q.h3s.conn.ld, run[i + 1].slots[c].q.h3s.conn.ld, run[i + 1].slots[c].addrs);
+            let (o, b, xs) = (e.steps.len() as int, whole_of(run, units, i)[j], w2.ls[j].acts.skip(w.ls[j].acts.len() as int));
+            &&& run[i].slots.contains_key(c) && run[i].slots[c].q.h3s.conn.v_phase_spec() is Open
+            &&& w2.who[c] == j && 0 <= j < w.ls.len() <= w2.ls.len()
+            &&& starts_at(h, r, units[i] is Transmit, o, b, xs, m)
+            &&& whole_of(run, units, i + 1)[j] == roaded(run[i], run[i + 1], c, woven(r, m, units[i] is Transmit, o, b, xs), b.len() as int)
+            &&& ld_ok(r) && r.at(o) == e.now_state() && r.steps.take(o) =~= e.steps && o <= r.steps.len()
+            &&& marks_last(r, o)
+            &&& burst_how(h, units[i] is Transmit, b, xs, r, o)
+            &&& midst(units, i, c) ==> forall|v: int| o <= v < r.steps.len() ==> !((#[trigger] r.steps[v]).act is Acked)
+        }),
+{
+    hide(server_ok_run);
+    let (old, u, new) = (run[i], units[i], run[i + 1]);
+    let (w, w2) = (led_of(run, units, i).0, led_of(run, units, i + 1).0);
+    lemma_open_any(h, cfg, run, units, i, c);
+    let j = w.who[c];
+    let b = whole_of(run, units, i)[j];
+    let (e, r) = (old.slots[c].q.h3s.conn.ld, new.slots[c].q.h3s.conn.ld);
+    let o = e.steps.len() as int;
+    lemma_unit_at(h, cfg, run, units, i);
+    lemma_cfg_upto(h, cfg, run, units, i);
+    lemma_cfg_upto(h, cfg, run, units, i + 1);
+    lemma_led_heard(h, cfg, run, units, i);
+    lemma_led_heard(h, cfg, run, units, i + 1);
+    lemma_unit_before(h, old, u, new, w, w2, c);
+    assert(unit_ok(old, u, new) && unit_turn(old, u) && grows(w.ls, w2.ls)) by {
+        reveal(unit_at);
+    }
+    assert(w.ls[j].acts.is_prefix_of(w2.ls[j].acts)) by {
+        assert(life_grows(w.ls[j], w2.ls[j]));
+    }
+    assert(ld_ok(r)) by {
+        reveal(starts_at);
+    }
+    lemma_has_rs(h, cfg, run, units, i, c);
+    lemma_has_rs(h, cfg, run, units, i + 1, c);
+    assert(r.at(o) == e.now_state() && r.steps.take(o) =~= e.steps && o <= r.steps.len()) by {
+        reveal(LdRun::grew);
+    }
+    lemma_burst_of(h, old, u, new, w, w2, c, b);
+    if midst(units, i, c) {
+        lemma_hushed_deaf(r, o);
+    }
+}
+
 /// A unit on a slot that was there and is open.
 #[verifier::spinoff_prover]
 proof fn lemma_grown_open(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<SpecServer>, units: Seq<Unit>, i: int, c: ConnId)
@@ -343,7 +405,6 @@ proof fn lemma_grown_open(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<S
     hide(server_ok_run);
     let (old, u, new) = (run[i], units[i], run[i + 1]);
     let (w, w2) = (led_of(run, units, i).0, led_of(run, units, i + 1).0);
-    lemma_open_any(h, cfg, run, units, i, c);
     let j = w.who[c];
     let l = ls[j];
     let (b, g) = (whole_of(run, units, i)[j], whole_of(run, units, i + 1)[j]);
@@ -353,30 +414,10 @@ proof fn lemma_grown_open(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<S
     let tx = u is Transmit;
     let a = woven(r, m, tx, o, b, xs);
     let (calm, spent) = (midst(units, i, c), !midst(units, i + 1, c));
-    lemma_unit_at(h, cfg, run, units, i);
-    lemma_cfg_upto(h, cfg, run, units, i);
-    lemma_cfg_upto(h, cfg, run, units, i + 1);
-    lemma_led_heard(h, cfg, run, units, i);
-    lemma_led_heard(h, cfg, run, units, i + 1);
-    lemma_unit_before(h, old, u, new, w, w2, c);
-    assert(unit_ok(old, u, new) && unit_turn(old, u) && grows(w.ls, w2.ls)) by {
-        reveal(unit_at);
-    }
-    assert(w.ls[j].acts.is_prefix_of(w2.ls[j].acts)) by {
-        assert(life_grows(w.ls[j], w2.ls[j]));
-    }
-    assert(ld_ok(r)) by {
-        reveal(starts_at);
-    }
-    lemma_has_rs(h, cfg, run, units, i, c);
-    lemma_has_rs(h, cfg, run, units, i + 1, c);
-    assert(r.at(o) == e.now_state() && r.steps.take(o) =~= e.steps && o <= r.steps.len()) by {
-        reveal(LdRun::grew);
-    }
     assert(e.now_state().v.burst_sent <= burst_most(h, b)) by {
         reveal(slot_grown);
     }
-    lemma_burst_of(h, old, u, new, w, w2, c, b);
+    lemma_open_how(h, cfg, run, units, i, c);
     lemma_view_tied(h, cfg, run, units, i, c);
     lemma_view_tied(h, cfg, run, units, i + 1, c);
     lemma_unit_flights(h, cfg, run, units, i, j);
@@ -384,11 +425,15 @@ proof fn lemma_grown_open(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<S
         reveal(starts_at);
     }
     // What the unit's steps and acts are.
-    if calm {
-        lemma_hushed_deaf(r, o);
-    } else {
+    if !calm {
         assert(!(u is Transmit && w.who[u->Transmit_slot] == j)) by {
             if u is Transmit && w.who[u->Transmit_slot] == j {
+                lemma_unit_at(h, cfg, run, units, i);
+                lemma_led_heard(h, cfg, run, units, i);
+                assert(unit_ok(old, u, new) && world_ok(old, w)) by {
+                    reveal(unit_at);
+                }
+                assert(old.slots.dom().contains(u->Transmit_slot));
                 lemma_transmit_slot(h, cfg, run, units, i, j, c);
             }
         }
