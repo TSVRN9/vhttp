@@ -718,6 +718,13 @@ proof fn lemma_born_kept_till(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>,
     assert(new.cfg.chains == cfg.chains) by {
         lemma_cfg_upto(h, cfg, run, units, m + 1);
     }
+    assert(mild_acts(whole_of(run, units, m + 1)[j])) by {
+        reveal(viewed_tls);
+        let f = whole_of(run, units, m + 1)[j];
+        assert forall|v: int| 0 <= v < f.len() implies crate::gone_tls::mild(#[trigger] f[v]) by {
+            assert(f[v] == ls[j].acts[v]);
+        }
+    }
     lemma_after_call(h, cfg, run, units, ls, m + 1, c, j);
     let open = quictls::qsg::born_rtt::lemma_born_first(d, 0, now, r, tp, q, ev);
     if open {
