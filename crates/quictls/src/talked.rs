@@ -647,6 +647,7 @@ pub proof fn lemma_answered_step(ans: spec_fn(SpecRequest) -> SpecResponse, old:
             transmit_step(old, now, new, p, o) ==> answered(ans, new.h3s),
         forall|out: Seq<CidUpdate>| #[trigger] qs_poll_cids_step(old, new, out) ==> answered(ans, new.h3s),
         qs_retire_step(old, new) ==> answered(ans, new.h3s),
+        crate::api::qs_count_step(old, new) ==> answered(ans, new.h3s),
         forall|e: Seq<AppEvent>| #[trigger] qs_goaway_step(old, new, e) ==> answered(ans, new.h3s),
         forall|t: u64| #[trigger] qs_end_step(old, new, t) ==> answered(ans, new.h3s),
 {
@@ -962,6 +963,7 @@ pub proof fn lemma_whole_step(old: SpecQuicServer, new: SpecQuicServer)
         qs_retire_step(old, new) ==> answers_whole(old.h3s.emitted, new.h3s),
         forall|e: Seq<AppEvent>| #[trigger] qs_goaway_step(old, new, e) ==> answers_whole(old.h3s.emitted, new.h3s),
         forall|t: u64| #[trigger] qs_end_step(old, new, t) ==> answers_whole(old.h3s.emitted, new.h3s),
+        crate::api::qs_count_step(old, new) ==> answers_whole(old.h3s.emitted, new.h3s),
         forall|id: u64, resp: SpecResponse, fin: bool, ev: Seq<AppEvent>, r: Result<(), SendError>| #[trigger]
             respond_step(old, id, resp, fin, new, ev, r) && h3s_next_req(old.h3s, id) && h3s_held_ok(old.h3s) && h3_on(old)
             ==> answers_whole(

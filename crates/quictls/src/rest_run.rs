@@ -674,6 +674,7 @@ pub proof fn lemma_rest_step(old: SpecQuicServer, new: SpecQuicServer)
         qs_retire_step(old, new) ==> rest_carried(old, new),
         forall|ev: Seq<AppEvent>| #[trigger] qs_goaway_step(old, new, ev) ==> rest_carried(old, new),
         forall|now: u64| #[trigger] qs_end_step(old, new, now) ==> rest_carried(old, new),
+        crate::api::qs_count_step(old, new) ==> rest_carried(old, new),
         forall|id: u64, resp: SpecResponse, fin: bool, e: Seq<AppEvent>, x: Result<(), SendError>| #[trigger]
             respond_step(old, id, resp, fin, new, e, x) ==> rest_carried(old, new),
         forall|id: u64, data: Seq<u8>, fin: bool, e: Seq<AppEvent>, x: Result<usize, SendError>| #[trigger]
@@ -681,6 +682,11 @@ pub proof fn lemma_rest_step(old: SpecQuicServer, new: SpecQuicServer)
 {
     lemma_key_step(old, new);
     let none = Seq::<Seq<u8>>::empty();
+    if crate::api::qs_count_step(old, new) {
+        crate::cids::lemma_issues_count(old, new);
+        assert(new.log == old.log);
+        lemma_drew_rest(old, new, none);
+    }
     assert forall|d: Seq<u8>, path: PathId, now: u64, r: SpecRand, ev: Seq<AppEvent>| #[trigger]
         receive_step(old, d, path, now, r, new, ev) implies rest_carried(old, new) by {
         if rest_ok(old) && kp_installed(old) && named_ok(old) {

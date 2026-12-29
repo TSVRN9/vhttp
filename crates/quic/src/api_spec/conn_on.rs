@@ -12,6 +12,7 @@ use super::pipe_step::pipe_mid;
 use crate::amp::AmpEv;
 use crate::api::conn::conn_inv;
 use crate::api_spec::conn_step::*;
+use crate::api_spec::conn_record_step::*;
 use crate::conn::{conn_rec_kept, lemma_rx_rec_steps_unfold, rx_paths_ok, rx_rec_chain, RecSt, RxRecEv};
 use crate::datagram::{PathId, SpecPlain};
 use crate::path::Paths;
@@ -102,6 +103,16 @@ pub proof fn lemma_on_kept(a: SpecConn, b: SpecConn)
     reveal(conn_on);
     reveal(trs_on);
     reveal(conn_rec_kept);
+}
+
+pub proof fn lemma_on_counted(a: SpecConn, b: SpecConn)
+    requires
+        conn_step_counted(a, b),
+    ensures
+        conn_on(a, b),
+{
+    reveal(conn_on);
+    reveal(trs_on);
 }
 
 pub proof fn lemma_on_backlog(a: SpecConn, b: SpecConn)

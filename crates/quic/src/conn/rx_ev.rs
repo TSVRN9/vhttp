@@ -991,6 +991,8 @@ impl Connection {
         crate::api_spec::path_by::lemma_by_same(a.paths, a.paths, a.hs_path, iset![cx.packets[i]]);
         if d != a {
             assert(iset![cx.packets[i]].contains(cx.packets[i]));
+            assert(es.contains(RxRecEv::Burst(i as nat)));
+            assert(crate::api_spec::path_heard::handshake_done(es, i as nat));
             crate::api_spec::path_by::lemma_by_one(a.paths, d.paths, a.hs_path, AmpEv::Validated, a.hs_path, iset![cx.packets[i]]);
             crate::api_spec::path_heard::lemma_heard_then(a.paths, a.paths, d.paths, a.hs_path, AmpEv::Validated, es, a.hs_path, cx, false);
         }

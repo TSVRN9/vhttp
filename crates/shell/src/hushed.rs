@@ -299,7 +299,7 @@ pub proof fn lemma_hushed_act(h: Seq<Ev>, r: LdRun, o: int, b: Seq<Act>, xs: Seq
 
 /// How far recovery's history had come at the acts `f`.
 #[verifier::spinoff_prover]
-proof fn lemma_linked_before(h: Seq<Ev>, r: LdRun, o: int, b: Seq<Act>, xs: Seq<Act>, m: Map<PathId, Addr>, n: int, f: Seq<Act>) -> (p: int)
+pub proof fn lemma_linked_before(h: Seq<Ev>, r: LdRun, o: int, b: Seq<Act>, xs: Seq<Act>, m: Map<PathId, Addr>, n: int, f: Seq<Act>) -> (p: int)
     requires
         starts_at(h, r, true, o, b, xs, m),
         even(h, r, o, b),

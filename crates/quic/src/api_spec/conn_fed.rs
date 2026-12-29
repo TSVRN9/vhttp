@@ -7,6 +7,7 @@ use vstd::prelude::*;
 use super::chals_by::{chals_fed, lemma_chals_heard, lemma_chals_still, lemma_chals_trans};
 use super::conn_on::of_send;
 use super::conn_step::*;
+use super::conn_record_step::*;
 use super::conn_view::{RxPkt, SpecConn};
 #[cfg(verus_keep_ghost)]
 use super::conn_paths::conn_paths_within;
@@ -288,6 +289,15 @@ pub proof fn lemma_fed_trans(a: SpecConn, b: SpecConn, c: SpecConn, path: Option
     assert forall|i: PathId| recv_sum(#[trigger] tr(r, i)) <= recv_sum(tr(p, i)) + if path == Some(i) { n + m } else { 0 } by {
         assert(recv_sum(tr(q, i)) <= recv_sum(tr(p, i)) + if path == Some(i) { n } else { 0 });
     }
+}
+
+pub proof fn lemma_fed_counted(a: SpecConn, b: SpecConn)
+    requires
+        conn_step_counted(a, b),
+    ensures
+        conn_fed(a, b, None, 0),
+{
+    lemma_fed_kept(a, b, None, 0);
 }
 
 pub proof fn lemma_fed_backlog(a: SpecConn, b: SpecConn)
