@@ -289,6 +289,42 @@ pub struct Path {
 }
 
 impl Path {
+    /// The record's part of `Paths::answer_at` (split for the rlimit): `data`, which the path takes, came back.
+    #[verifier::spinoff_prover]
+    fn settle_answer(&mut self, data: [u8; 8], wide: bool, cur: bool, failed: bool)
+        requires
+            path_wf(*old(self)),
+            takes(old(self)@, data),
+            cur == answers(old(self)@, data),
+            wide == (old(self)@.mtu_ok || if cur { old(self)@.challenge.unwrap().2 } else { past_wide(old(self)@.past, data) }),
+            failed == (!cur && old(self)@.mtu_failed && !wide),
+        ensures
+            path_wf(*final(self)),
+            final(self)@ == (SpecPath { budget: final(self)@.budget, ..answered_path(old(self)@, data) }),
+            final(self).id == old(self).id,
+    {
+        let ghost p = self@;
+        if cur {
+            self.challenge = None;
+        } else if !wide && !self.challenge_owed {
+            if let Some((d, _, padded)) = self.challenge {
+                if !padded {
+                    self.past.push((d, false));
+                    self.challenge = None;
+                }
+            }
+        }
+        self.amp.answered(Ghost(data));
+        self.state = PathState::Validated;
+        self.mtu_ok = wide;
+        self.mtu_failed = failed;
+        proof {
+            let t = p.amp_trace;
+            assert(t.push(AmpEv::Answered(data)).drop_last() =~= t);
+            lemma_ran_step(p, self@, AmpEv::Answered(data));
+        }
+    }
+
     /// What dropping it visits and frees, a term per buffer (no `..`: a new field fails to compile until it has one).
     closed spec fn drop_work(&self) -> nat {
         let Path {
@@ -2742,24 +2778,8 @@ impl Paths {
         if !failed {
             self.note_validated(id);
         }
-        if cur {
-            self.paths.at_mut(i).challenge = None;
-        } else if !wide && !self.paths.index(i).challenge_owed {
-            if let Some((d, _, padded)) = self.paths.index(i).challenge {
-                if !padded {
-                    self.paths.at_mut(i).past.push((d, false));
-                    self.paths.at_mut(i).challenge = None;
-                }
-            }
-        }
-        self.paths.at_mut(i).amp.answered(Ghost(data));
-        self.paths.at_mut(i).state = PathState::Validated;
-        self.paths.at_mut(i).mtu_ok = wide;
-        self.paths.at_mut(i).mtu_failed = failed;
+        self.paths.at_mut(i).settle_answer(data, wide, cur, failed);
         proof {
-            let t = a.paths@[i as int].amp.trace();
-            assert(t.push(AmpEv::Answered(data)).drop_last() =~= t);
-            lemma_ran_step(p, self.paths@[i as int]@, AmpEv::Answered(data));
             Paths::lemma_set(a, *self, i as int);
         }
         id
