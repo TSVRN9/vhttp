@@ -2902,6 +2902,20 @@ impl Connection {
         }
     }
 
+    proof fn lemma_homed_usable(hist: Seq<PathId>, a: crate::path::Paths, b: crate::path::Paths, o: crate::path::Paths)
+        requires
+            forall|q: PathId| #[trigger] crate::api_spec::p10a::usable(b, q) == crate::api_spec::p10a::usable(a, q),
+        ensures
+            crate::api_spec::p10a::homed_target(hist, b, o) == crate::api_spec::p10a::homed_target(hist, a, o),
+        decreases hist.len(),
+    {
+        if hist.len() > 0 {
+            let q = hist.last();
+            assert(crate::api_spec::p10a::usable(b, q) == crate::api_spec::p10a::usable(a, q));
+            Connection::lemma_homed_usable(hist.drop_last(), a, b, o);
+        }
+    }
+
     /// What a timeout ensured before its last step (`timeout_probe`), it ensures after: that step starts a challenge and no more.
     #[verifier::spinoff_prover]
     proof fn lemma_probed_timeout(o: Connection, m: Connection, c: Connection, now: u64, rand: &[u8; RAND_LEN])
@@ -2974,6 +2988,7 @@ impl Connection {
             assert(c.paths.has(q) == m.paths.has(q));
         }
         Connection::lemma_target_same(m.paths.hist_spec(), m.paths, c.paths);
+        Connection::lemma_homed_usable(m.paths.hist_spec(), m.paths, c.paths, o.paths);
         assert forall|q: PathId| #[trigger] c.paths.has(q) == m.paths.has(q) by {}
         assert(c.view_spec().v_pto_spec() == m.view_spec().v_pto_spec()) by {
             super::bridge::lemma_bridge_pto_spec();
@@ -2988,6 +3003,7 @@ impl Connection {
             super::bridge::lemma_bridge_timed_out();
             assert(c.view_spec().v_timed_out(o.view_spec(), now) == m.view_spec().v_timed_out(o.view_spec(), now)) by {
                 reveal_with_fuel(crate::api_spec::p10a::fallback_target, 1);
+                reveal_with_fuel(crate::api_spec::p10a::homed_target, 1);
             }
         }
         assert(c.timers_later(now)) by {
