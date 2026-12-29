@@ -553,6 +553,7 @@ impl Connection {
             self.wf_hist(),
             self.wf_went(),
             forall|s: u64| crate::cid_went::went(o.peer_cids.entries(), s) ==> #[trigger] crate::cid_went::went(self.peer_cids.entries(), s),
+            forall|s: u64, p: u64| #![trigger crate::cid_went::went_on(self.peer_cids.entries(), s, p)] crate::cid_went::went_on(o.peer_cids.entries(), s, p) ==> crate::cid_went::went_on(self.peer_cids.entries(), s, p),
     {
         let e0 = o.peer_cids.entries();
         let e1 = self.peer_cids.entries();
@@ -564,8 +565,11 @@ impl Connection {
         let rc = o.peer_cids.received_cids();
         assert(self.wf_went()) by {
             reveal(parts::wf_went);
-            assert forall|i: int| 0 <= i < e1.len() && (#[trigger] e1[i]).4 implies crate::cid_went::gone_under(o.out_log@, e1[i].1@) by {
-                assert(e0[i].4);
+            assert forall|i: int| 0 <= i < e1.len() && (#[trigger] e1[i]).4 != 0 implies crate::cid_went::gone_under(o.out_log@, e1[i].1@) by {
+                assert(e0[i].4 != 0);
+            }
+            assert forall|i: int, p: u64| 0 <= i < e1.len() && #[trigger] crate::cid::sent_on(e1[i].4, p) implies crate::cid_went::gone_on(o.out_log@, e1[i].1@, p) by {
+                assert(crate::cid::sent_on(e0[i].4, p));
             }
         }
         self.peer_cids.lemma_wf();
@@ -1127,6 +1131,7 @@ impl Connection {
             final(self).amp_grew(*old(self)),
             final(self).wf(),
             final(self).frames_kept(*old(self)),
+            final(self).paths.active_spec() == old(self).paths.active_spec(),
             final(self).paths.path(path).peer_used == Some(dcid@),
             final(self).chal_used == old(self).chal_used,
             final(self).paths.active_spec() == old(self).paths.active_spec(),
@@ -1203,6 +1208,7 @@ impl Connection {
             !r ==> forall|q: PathId|
                 #[trigger] self.paths.has(q) && q != a && self.paths.path(q).dcid == Some(cur@)
                     ==> self.paths.path(q).peer_used is Some && self.paths.path(q).peer_used == self.paths.path(a).peer_used,
+            r ==> self.two_paths(),
     {
         proof { self.paths.lemma_wf(); }
         let n = self.paths.len();
@@ -1230,6 +1236,7 @@ impl Connection {
                 self.paths.peer_used(q),
                 self.paths.peer_used(a),
             )) {
+                assert(self.paths.has(q) && self.paths.has(a) && q != a);
                 return true;
             }
             i += 1;
@@ -1253,6 +1260,13 @@ impl Connection {
     pub(super) open(super) spec fn stranded(&self) -> bool {
         &&& forall|i: int| 0 <= i < self.peer_cids.entries().len() ==> (#[trigger] self.peer_cids.entries()[i]).3
         &&& forall|q: PathId| #[trigger] self.paths.has(q) && q != self.paths.active_spec() ==> !self.is_home(q)
+        &&& self.two_paths()
+    }
+
+    /// The connection has two paths at least. Only then is its ID taken by another (`cur_taken`), so only then is it stranded: with one
+    /// path the ID that a NEW_CONNECTION_ID leaves it, one at or past the floor, is its own to send with.
+    pub(super) open(super) spec fn two_paths(&self) -> bool {
+        exists|p: PathId, q: PathId| #[trigger] self.paths.has(p) && #[trigger] self.paths.has(q) && p != q
     }
 
     /// No path but the active one came to be a path that may be sent on.
@@ -1457,9 +1471,14 @@ impl Connection {
             m.paths.active_spec() == o.paths.active_spec(),
             crate::path::kept(o.paths, m.paths, o.paths.active_spec()),
             Connection::no_new_home(m, c),
+            forall|q: PathId| #[trigger] o.paths.has(q) ==> c.paths.has(q),
         ensures
             c.stranded(),
     {
+        assert(c.two_paths()) by {
+            let (p, q) = choose|p: PathId, q: PathId| #[trigger] o.paths.has(p) && #[trigger] o.paths.has(q) && p != q;
+            assert(c.paths.has(p) && c.paths.has(q));
+        }
         assert forall|r: PathId| #[trigger] c.paths.has(r) && r != c.paths.active_spec() implies !c.is_home(r) by {
             assert(m.paths.has(r));
             assert(o.paths.has(r));

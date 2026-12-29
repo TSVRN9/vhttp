@@ -19,6 +19,20 @@ use quic::api_spec::opened::*;
 use quic::api_spec::p4d::SpecKeyPhase;
 #[cfg(verus_keep_ghost)]
 use quic::api_spec::refusals::{rec_tied, recs_plain};
+#[cfg(verus_keep_ghost)]
+use quic::api_spec::conn_step::{conn_step_accept, conn_step_on_datagram};
+#[cfg(verus_keep_ghost)]
+use quic::api_spec::p4d_pipe::accept_failed;
+#[cfg(verus_keep_ghost)]
+use quic::api_spec::passes::PassCx;
+#[cfg(verus_keep_ghost)]
+use quic::api_spec::passes_flat::{in_turns, listed_offs, pipe_told};
+#[cfg(verus_keep_ghost)]
+use quic::api_spec::pipe_step::accept_cx;
+#[cfg(verus_keep_ghost)]
+use quic::protect::{rfc_open_datagram, SpecRx};
+#[cfg(verus_keep_ghost)]
+use quic::tp::TransportParams;
 use crate::glue::*;
 #[cfg(verus_keep_ghost)]
 use quic::conn::{crypto_chunks, packet_refused, taken_crypto, taken_frames, took_pn};
@@ -589,6 +603,55 @@ pub open spec fn first_entry(log: Seq<TlsCall>, od: Seq<u8>) -> bool {
     }
 }
 
+// ---- the walk over the datagram that starts a connection -------------------------------------------------------------------
+
+/// Its keys: those of the client's first Initial, and no others.
+#[verifier::opaque]
+pub open spec fn born_keys(d: Seq<u8>) -> Seq<Option<SpecKeyPair>> {
+    seq![Some(crate::keys::rfc_initial_keys(crate::cids::initial_od(d)->0)), None, None]
+}
+
+/// No packet number read yet.
+pub open spec fn born_largest() -> Seq<Option<u64>> {
+    seq![None::<u64>, None, None]
+}
+
+/// What the walk makes of it.
+#[verifier::opaque]
+pub open spec fn born_rx(d: Seq<u8>) -> SpecRx {
+    rfc_open_datagram(d, born_keys(d), born_largest())
+}
+
+/// What the passes over `d` are given: `born_keys`, and the call's path, time and random bytes.
+pub open spec fn born_cx(d: Seq<u8>, path: PathId, now: u64, rand: Seq<u8>) -> PassCx {
+    accept_cx(d, path, now, rand, born_keys(d), born_keys(d)[0]->Some_0)
+}
+
+/// All that `d` lists for the connection it starts.
+pub open spec fn born_all(d: Seq<u8>, path: PathId, now: u64, rand: Seq<u8>) -> Seq<(SpecPlain, bool)> {
+    in_turns(born_cx(d, path, now, rand), born_rx(d), None, accept_failed(d, born_keys(d)))
+}
+
+/// The connection `c0` was accepted and took `d` to `c`, the listed packets that `took` marks logged at their places in `log`.
+#[verifier::opaque]
+pub open spec fn born_took(c0: SpecConn, c: SpecConn, log: Seq<TlsCall>, d: Seq<u8>, f: SpecPlain, path: PathId, now: u64, rand: Seq<u8>, tp: TransportParams,
+    took: Seq<bool>) -> bool {
+    let (rx, all) = (born_rx(d), born_all(d, path, now, rand));
+    &&& conn_step_accept(f, d.len() as usize, path, now, rand, tp, Some(c0))
+    &&& rx.packets.len() > 0 || rx.error is Some
+    &&& all.len() > 0 && f == all[0].0
+    &&& crate::cids::initial_od(d) == Some(f.dcid)
+    &&& c.v_client_scid_spec() == c0.v_client_scid_spec()
+    &&& pipe_told(c0, c, path, d.len() as usize, quic::rfc_conn::rx_time(c0, now), all, took)
+    &&& c.v_phase_spec() is Open ==> took.len() == all.len()
+    &&& got_places(log) == marked_off(listed_offs(born_cx(d, path, now, rand), None, 0), took)
+}
+
+#[verifier::opaque]
+pub open spec fn born_walked(c: SpecConn, log: Seq<TlsCall>, d: Seq<u8>) -> bool {
+    exists|c0: SpecConn, f: SpecPlain, path: PathId, now: u64, rand: Seq<u8>, tp: TransportParams, took: Seq<bool>| #[trigger] born_took(c0, c, log, d, f, path, now, rand, tp, took)
+}
+
 /// The log of the connection the client's datagram `d` opened, before TLS's first step: its first Destination Connection
 /// ID, then `d`'s packets; and why it closed, if it did.
 #[verifier::opaque]
@@ -604,6 +667,8 @@ pub open spec fn born_logged(n: SpecQuicServer, d: Seq<u8>) -> bool {
     &&& streams_took_log(c, n.log)
     &&& c.v_client_scid_spec() == scid_of(n.log)
     &&& super::qs_link::pkts_told(n)
+    // ... at the places where the walk took them
+    &&& born_walked(c, n.log, d)
     &&& c.v_phase_spec() is Closing ==> (c.v_close_spec() matches Some((app, x, w)) && !app && w.len() == 0 && reason_in(Seq::empty(), a, n.log, x)
         && closed_told(c, a, n.log, x))
 }

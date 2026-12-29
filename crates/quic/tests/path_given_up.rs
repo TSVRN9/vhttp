@@ -48,7 +48,7 @@ impl Client {
     fn send_len(&mut self, path: PathId, dcid: &[u8], frames: Vec<Frame>, now: u64, len: usize) {
         let p = PlainPacket { kind: PacketKind::OneRtt, dcid: dcid.to_vec(), scid: vec![], token: vec![], pn: self.pn, frames };
         self.pn += 1;
-        self.c.on_datagram_b(path, len, vec![p], None, now, &rnd(10 + 8 * self.pn as u8), Tracked::assume_new());
+        self.c.on_datagram_b(path, len, vec![p], None, now, &rnd(10 + 8 * self.pn as u8), true, Tracked::assume_new());
         assert_eq!(self.c.phase(), Phase::Open);
         self.drain(now);
     }
@@ -100,9 +100,9 @@ fn open_holding(ids: u64) -> Client {
     let mut tp = ltp();
     tp.active_connection_id_limit = ids;
     let mut c = Connection::accept_b(&first(), 1200, 0, 0, &rnd(1), &tp, Tracked::assume_new()).unwrap();
-    c.on_datagram_b(0, 1200, vec![first()], None, 0, &rnd(1), Tracked::assume_new());
+    c.on_datagram_b(0, 1200, vec![first()], None, 0, &rnd(1), true, Tracked::assume_new());
     let hs = PlainPacket { kind: PacketKind::Handshake, dcid: L0.to_vec(), scid: C1.to_vec(), token: vec![], pn: 0, frames: vec![Frame::Ping] };
-    c.on_datagram_b(0, 1200, vec![hs], None, 10, &rnd(9), Tracked::assume_new());
+    c.on_datagram_b(0, 1200, vec![hs], None, 10, &rnd(9), true, Tracked::assume_new());
     c.on_peer_params(&ptp(), 10);
     c.on_handshake_complete_b(b"h3", 10, &rnd(2), Tracked::assume_new());
     let mut t = Client { c, pn: 0, ids: vec![], out: vec![], lens: vec![] };

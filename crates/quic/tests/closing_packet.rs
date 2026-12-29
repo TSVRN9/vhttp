@@ -25,9 +25,9 @@ fn open() -> (Connection, Vec<Vec<u8>>) {
         frames: vec![Frame::Crypto { offset: 0, data: vec![1; 100] }],
     };
     let mut c = Connection::accept_b(&first(), 1200, 0, 0, &rnd(1), &ltp(), Tracked::assume_new()).unwrap();
-    c.on_datagram_b(0, 1200, vec![first()], None, 0, &rnd(1), Tracked::assume_new());
+    c.on_datagram_b(0, 1200, vec![first()], None, 0, &rnd(1), true, Tracked::assume_new());
     let hs = PlainPacket { kind: PacketKind::Handshake, dcid: L0.to_vec(), scid: C1.to_vec(), token: vec![], pn: 0, frames: vec![Frame::Ping] };
-    c.on_datagram_b(0, 1200, vec![hs], None, 10, &rnd(9), Tracked::assume_new());
+    c.on_datagram_b(0, 1200, vec![hs], None, 10, &rnd(9), true, Tracked::assume_new());
     c.on_peer_params(&ptp(), 10);
     c.on_handshake_complete_b(b"h3", 10, &rnd(2), Tracked::assume_new());
     let mut ids = vec![];
@@ -54,7 +54,7 @@ fn sent(c: &mut Connection, now: u64) -> Vec<(PathId, OutPacket)> {
 
 fn take(c: &mut Connection, path: PathId, dcid: &[u8], pn: u64, frames: Vec<Frame>, now: u64) {
     let p = PlainPacket { kind: PacketKind::OneRtt, dcid: dcid.to_vec(), scid: vec![], token: vec![], pn, frames };
-    c.on_datagram_b(path, 1200, vec![p], None, now, &rnd(10 + pn as u8), Tracked::assume_new());
+    c.on_datagram_b(path, 1200, vec![p], None, now, &rnd(10 + pn as u8), true, Tracked::assume_new());
 }
 
 fn closes(out: &[(PathId, OutPacket)]) -> Vec<PathId> {
@@ -122,7 +122,7 @@ fn a_stop_with_no_budget_left_closes_in_silence() {
         frames: vec![Frame::Crypto { offset: 0, data: vec![1; 100] }],
     };
     let mut c = Connection::accept_b(&first(), 1200, 0, 0, &rnd(1), &ltp(), Tracked::assume_new()).unwrap();
-    c.on_datagram_b(0, 1200, vec![first()], None, 0, &rnd(1), Tracked::assume_new());
+    c.on_datagram_b(0, 1200, vec![first()], None, 0, &rnd(1), true, Tracked::assume_new());
     c.crypto_write_b(PacketKind::Initial, &[2; 90], Tracked::assume_new());
     c.crypto_write_b(PacketKind::Handshake, &[2; 4000], Tracked::assume_new());
     assert!(!sent(&mut c, 0).is_empty());

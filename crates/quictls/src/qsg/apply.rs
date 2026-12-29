@@ -557,7 +557,7 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
                 false
             },
             Some(Ok(t)) => {
-                self.s.on_peer_params(t, now, Tracked(b));
+                self.s.on_peer_params(t, None, now, Tracked(b));
                 proof {
                     // TLS has not completed (`WaitFinished`), so no ID is owed yet.
                     reveal(quic::api_spec::conn_paths::v_armed);

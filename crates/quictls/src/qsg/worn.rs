@@ -208,10 +208,7 @@ proof fn lemma_received_moved(a: SpecQuicServer, b: SpecQuicServer, d: Seq<u8>, 
     ensures
         super::kp::kp_moved(a.kp, b.kp, qs_nn(a)),
 {
-    let c = a.h3s.conn;
-    super::kp::lemma_rx_moved(d, rx_keys(a.keys, quic::api_spec::pipe_step::opens_1rtt(c)), a.kp, a.failed_lh, largest3(c), qs_nn(a), now, c.v_pto_spec());
-    assert(super::kp::kp_moved(a.kp, a.kp, qs_nn(a)));
-    reveal(h3s_step_receive_kp);
+    super::kp::lemma_received_kp(a.h3s, a.keys, a.kp, a.failed_lh, qs_nn(a), d, path, now, rand, b.h3s, b.kp, b.failed_lh);
 }
 
 pub proof fn lemma_worn_received(a: SpecQuicServer, b: SpecQuicServer, d: Seq<u8>, path: PathId, now: u64, rand: Seq<u8>)

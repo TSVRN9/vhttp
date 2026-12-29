@@ -246,6 +246,7 @@ proof fn lemma_rx_unopened(v0: SpecQuicServer, v3: SpecQuicServer, v3c: SpecQuic
     s1: SpecQuicServer, s2: SpecQuicServer, s2b: SpecQuicServer)
     requires
         rx_post(v0, v3, d, path, now, r, s1, s2, s2b),
+        v0.keys.len() == 3,
         v_fed_kept(v3c.h3s.conn, v3.h3s.conn),
         quic::api::conn::conn_inv(v0.h3s.conn),
         quic::api::conn::conn_inv(v3c.h3s.conn),
@@ -266,6 +267,7 @@ proof fn lemma_kept_end(v0: SpecQuicServer, v3: SpecQuicServer, v3c: SpecQuicSer
     now: u64, r: SpecRand, s1: SpecQuicServer, s2: SpecQuicServer, s2b: SpecQuicServer)
     requires
         rx_post(v0, v3, d, path, now, r, s1, s2, s2b),
+        v0.keys.len() == 3,
         quic::api::conn::conn_inv(v0.h3s.conn),
         quic::api::conn::conn_inv(v3c.h3s.conn),
         v3c == (SpecQuicServer { h3s: v3c.h3s, ..v3 }),
@@ -342,6 +344,7 @@ proof fn lemma_received(v0: SpecQuicServer, d: Seq<u8>, path: PathId, now: u64, 
         crate::api_spec::qs_credit::few_told(v),
         crate::api_spec::qs_link::rx_pkts(v.v_conn_spec()) == crate::api_spec::qs_acts::got_pkts(v.log),
         crate::api_spec::qs_gone::gone_told(v),
+        crate::api_spec::qs_view::peer_told(v.h3s.conn, v.tls),
         crate::api_spec::qs_gone::timer_told(v0),
         quic::conn::conn_ld_ok(v0.v_conn_spec()) && quic::conn::conn_ld_ok(v.v_conn_spec()),
         crate::api_spec::qs_keyed::keyed(v),
@@ -398,25 +401,41 @@ pub proof fn lemma_dgram_phase(c0: SpecConn, c1: SpecConn, path: PathId, len: us
     lemma_g_phase(c1, c0, quic::crypto_count::plains_crypto(ps));
 }
 
-/// Nor does the pipeline's step.
-pub proof fn lemma_pipe_phase(c0: SpecConn, keys: Seq<Option<SpecKeyPair>>, d: Seq<u8>, path: PathId, now: u64, rand: Seq<u8>, c1: SpecConn)
+/// Nor do the pipeline's passes over an opened datagram.
+#[verifier::spinoff_prover]
+proof fn lemma_pipe_rx_phase(w: quic::api_spec::passes::PassCx, c0: SpecConn, c1: SpecConn, kp1: Option<quic::api_spec::p4d::SpecKeyPhase>, f1: nat)
     requires
-        quic::api_spec::pipe_step::pipe_receive_step(c0, keys, d, path, now, rand, c1),
+        quic::api_spec::p4d_pipe::pipe_receive_rx(w, c0, quic::protect::rfc_open_datagram(w.d, w.keys, w.largest), None, 0, c1, kp1, f1),
+        w.keys.len() == 3,
+        w.largest.len() == 3,
     ensures
         !(c0.v_phase_spec() is Open) ==> !(c1.v_phase_spec() is Open),
         c1.v_client_scid_spec() == c0.v_client_scid_spec(),
 {
     hide(quic::protect::rfc_open_datagram);
+    hide(quic::api_spec::p4d_pipe::pipe_receive_rx);
+    quic::api_spec::passes::lemma_first_none(w.d, w.keys, w.largest);
+    quic::api_spec::open_kinds::lemma_open_datagram_kinds(w.d, w.keys, w.largest);
+    crate::qsg::pipe::lemma_pipe_grown(w, c0, quic::protect::rfc_open_datagram(w.d, w.keys, w.largest), None, 0, c1, kp1, f1);
+}
+
+/// Nor does the pipeline's step.
+#[verifier::spinoff_prover]
+pub proof fn lemma_pipe_phase(c0: SpecConn, keys: Seq<Option<SpecKeyPair>>, d: Seq<u8>, path: PathId, now: u64, rand: Seq<u8>, c1: SpecConn)
+    requires
+        quic::api_spec::pipe_step::pipe_receive_step(c0, keys, d, path, now, rand, c1),
+        keys.len() == 3,
+    ensures
+        !(c0.v_phase_spec() is Open) ==> !(c1.v_phase_spec() is Open),
+        c1.v_client_scid_spec() == c0.v_client_scid_spec(),
+{
+    hide(quic::protect::rfc_open_datagram);
+    hide(quic::api_spec::p4d_pipe::pipe_receive_rx);
     reveal(quic::api_spec::pipe_step::pipe_receive_step);
-    let rx = quic::api_spec::pipe_step::rx_of(c0, keys, d);
-    let c = choose|c: SpecConn| #[trigger] quic::api_spec::pipe_step::pipe_mid(c0, rx, d, path, now, rand, c, c1);
-    lemma_dgram_phase(c0, c, path, d.len() as usize, rx.packets, rx.error, now, rand);
-    let took = super::logrx::lemma_rx_took(c0, c, path, d.len() as usize, rx.packets, rx.error, now, rand);
-    quic::api_spec::conn_vocab::unfold::lemma_unfold_v_dgram_in(c, c0, rx.packets, took, rx.error);
-    if rx.reset_tail is Some {
-        lemma_kept_elim(c1, c);
-        crate::api_spec::tls_broke::lemma_scid_same(c1, c);
-    }
+    let (nn, kp1, f1) = choose|nn: SpecKeyPair, kp1: Option<quic::api_spec::p4d::SpecKeyPhase>, f1: nat| #[trigger] quic::api_spec::p4d_pipe::pipe_receive_rx(
+        quic::api_spec::pipe_step::pass_cx(c0, keys, nn, d, path, now, rand), c0, quic::api_spec::pipe_step::rx_of(c0, keys, d), None, 0, c1, kp1, f1);
+    let w = quic::api_spec::pipe_step::pass_cx(c0, keys, nn, d, path, now, rand);
+    lemma_pipe_rx_phase(w, c0, c1, kp1, f1);
 }
 
 /// The pipeline's step keeps the glue's parts and bounds TLS's input (D6): every level within `max` more than it may
@@ -442,7 +461,7 @@ pub proof fn lemma_rx_pipe(v0: SpecQuicServer, s1: SpecQuicServer, d: Seq<u8>, p
     reveal(h3s_step_receive_kp);
     let c0 = v0.h3s.conn;
     let c1 = s1.h3s.conn;
-    lemma_pipe_step(c0, v0.keys, v0.kp, v0.failed_lh, qs_nn(v0), d, path, now, rand, c1);
+    lemma_pipe_step(c0, v0.keys, v0.kp, v0.failed_lh, qs_nn(v0), d, path, now, rand, c1, s1.kp, s1.failed_lh);
     if tls::server::spec_rank(v0.tls.hs.phase) > 1 && c0.v_phase_spec() is Open {
         // TLS gave no handshake secrets yet, so there are no Handshake keys.
         reveal(qsg_known_ok);
