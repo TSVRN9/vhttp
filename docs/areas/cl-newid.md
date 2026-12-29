@@ -65,25 +65,32 @@ Done:
 `lives_asleep_rest` asks no `NewId` of a connection queued or not (`uses_rest::unarmed_duty`, `lemma_unarmed`). No room and spent packet
 numbers need no excuse: a duty that is owed can go (`able`).
 
-Left in the premise: `NewId` **while a redraw is armed**, that is, between a refused draw and the retry that succeeds.
+Left in the premise: `NewId` **while a redraw is armed**.
 
-### The corner, and the run that keeps it (2026-12-29, read off the code)
+### The server's change for it (2026-12-29, ruled by the coordinator)
 
-Excusing that needs: a refused draw is `id_draw_repeated`. Equal bytes across a turn's two pools are kept apart already (an earlier note here
-said otherwise): a datagram's pool is redrawn where it meets the route table, which holds what the timer's unit issued, and the part the timer's
-second run draws from is checked against the second pool (`units::clashes`). Left: two different IDs whose reset tokens are equal. The excuse
-takes equal tokens only against an ID drawn in an earlier turn or at another place of the same pool.
+`RETIRE_CONNECTION_ID` and the completion of the handshake only arm the redraw, due at once; `on_timeout` alone draws, where it is due. So
+one connection's draws of a turn come from one pool, and `quic` says again what a draw that left an ID short was refused
+(`conn_paths::v_short_refused` on `on_timeout`; `quictls::redraw::lemma_short_timeout`). The replacement goes out in the same turn
+(`server::serve_again`). The quic tests run the due timer after the handshake completes.
 
-Arming a redraw later where a call drew (instead of at once) does not keep a connection from both pools of one turn:
+### Why `NewId` still cannot leave the premise (read off the code, not shown by a run)
 
-1. Turn T, connection c open, handshake complete, short of an ID, a timer of it due.
-2. The timer's unit: `on_timeout` issues x, drawn from the first pool; the poll puts x in the table.
-3. The same turn's datagram, for c, holds RETIRE_CONNECTION_ID. `issue_cids` draws y from the second pool (rx_frames): y != x, token(y) == token(x).
-4. y is refused. x was not drawn before T and is no candidate of y's pool, so `id_draw_repeated` is false, and `NewId` is owed at the wait.
+The table that draws are held against also holds each client's original destination ID, which the client chose. A draw that equals one is
+refused by the shell, not by the connection, and `id_draw_repeated` does not count it: it takes an ID drawn in an earlier turn or at another
+place of the same pool. `master` counts it as bad luck for `moves` (`id_known` has `odcid`; `unlucky`), not for `asleep_ok`.
 
-For the owner, either: a RETIRE only arms the redraw and `on_timeout` draws only where it is due (then a connection's draws of one turn come from
-one pool), a server change not made; or "another place of the same draw" in the excuse means the whole `Rand` event of the turn. The run needs a
-collision of 16-byte HMAC outputs.
+1. A client's first datagram names the 8-byte ID x, and its connection stays.
+2. Turn T, no timer due at its start, so the timer's pool is not drawn. Its datagram, for c, holds RETIRE_CONNECTION_ID; c arms the redraw.
+3. The OS drew x in the second range of the timer's pool. `serve_again` sees the part is not fresh and leaves c's due timer.
+4. At the next clock read c owes `NewId`, and no draw since it was last heard from repeated anything.
+
+No order within the turn closes it: drawing that pool whether or not a timer is due needs more such collisions than the spares (13), not
+none. Either the statement excuses it (a turn since the client was last heard from was `unlucky`, as `moves` does; then the server draws the
+pool in every turn), or the premise keeps it.
+
+Not done: the run invariant for the rest of the armed state (every other short connection was refused a repeat since it was last heard
+from). It needs a turn-level fact of `server.rs` and an induction over the units with the lives.
 
 So `NewId` is in the narrowed premise's excuses and not in `master::lifted`, which reads the acts alone and cannot say "no redraw armed".
 
