@@ -1176,6 +1176,52 @@ proof fn lemma_born_earlier(h: Seq<Ev>, l: Life, z: Life, at: int)
     assert(l.acts[i] is Tick);
 }
 
+/// `lemma_one_met`'s end, once the life is known to have had its room, apart for the rlimit.
+#[verifier::spinoff_prover]
+proof fn lemma_one_turned(h: Seq<Ev>, cfg: SpecConfig, l: Life, z: Life, at: int, off: nat, g: nat, p: SpecPlain, bad: bool, m: int, e: int)
+    requires
+        alike(l, z, in_turn(h, l, at), in_turn(h, z, at)),
+        alike(l, z, at_read(h, l, at), at_read(h, z, at)),
+        brought(h, l, at, m, e),
+        ({
+            let (a, u) = (at_read(h, z, at), at_read(h, l, at));
+            &&& u.len() > 0 && a.len() > 0 && !is_rec(a.last())
+            &&& u == l.acts.take(u.len() as int) && u.len() <= m
+            &&& a == z.acts.take(a.len() as int) && a.len() <= in_turn(h, z, at).len() <= z.acts.len()
+            &&& in_turn(h, z, at) == z.acts.take(in_turn(h, z, at).len() as int)
+        }),
+        !was_over(h, cfg, l, m, at) && !was_over(h, cfg, l, e, at + 1),
+        each_answered(h, cfg, l, at, m, e),
+        !packet_corner(h, cfg, l, at, off, g, p, bad),
+        opens_under(h, cfg, l, l.acts.take(m), ev_data(h[at]), off, g, p, bad),
+        must_try(h, cfg, l, l.acts.take(m), at, off, g, p.kind, p.pn),
+        !odd_initial(l.acts, ev_data(h[at]), p),
+        !crate::second_out::to_another(ev_data(h[at]), p.dcid),
+        !(p.kind is OneRtt) && ev_peer(h[at]) != ev_peer(h[born(l)]) ==> current_path(h, cfg, z, at_read(h, z, at)) == ev_peer(h[born(l)]),
+        crate::later::opens_after_clock(l, at, e),
+        crate::later::opens_here_alone(h, l, at, m, e),
+        ticks_ok(h, l),
+        born(l) <= at,
+    ensures
+        seen_to(h, cfg, z, at_read(h, z, at), in_turn(h, z, at), at, off, p, bad),
+{
+    let (a, c, d, x) = (at_read(h, z, at), l.acts.take(m), ev_data(h[at]), ev_peer(h[at]));
+    lemma_no_corner(h, cfg, l, z, at, off, g, p, bad, m, e);
+    if !bad && act_since(l, c.len(), e as nat, at, p) {
+        lemma_act_too(h, l, z, at, m, e, p);
+    } else if !(p.kind is OneRtt) && x != ev_peer(h[born(l)]) {
+        assert(x != current_path(h, cfg, z, a));
+        assert(passed_over(h, cfg, z, a, in_turn(h, z, at), at, off, p));
+    } else {
+        let n = choose|n: int| #[trigger] turned_at(h, cfg, l, c, l.acts.take(e), d, x, judged_after(d, off, bad), p, n);
+        assert(!bad ==> off < d.len() && quic::api_spec::opened::packet_at(d, off)) by {
+            reveal(opens_under);
+            crate::opens_here::lemma_there(d, off);
+        }
+        lemma_turned_there(h, cfg, l, z, at, off, p, bad, m, e, n);
+    }
+}
+
 /// **One packet**: outside the corners `heard_out` gives what the master asks.
 #[verifier::spinoff_prover]
 proof fn lemma_one_met(h: Seq<Ev>, cfg: SpecConfig, l: Life, z: Life, at: int, off: nat, g: nat, p: SpecPlain, bad: bool, m: int, e: int)
@@ -1214,20 +1260,7 @@ proof fn lemma_one_met(h: Seq<Ev>, cfg: SpecConfig, l: Life, z: Life, at: int, o
     assert(!crate::second_out::to_another(d, p.dcid));
     lemma_asked_gen(h, cfg, z, at_read(h, z, at), at, off, g, p, bad);
     lemma_asked_must(h, cfg, l, z, at, off, g, p, m, e);
-    lemma_no_corner(h, cfg, l, z, at, off, g, p, bad, m, e);
-    if !bad && act_since(l, c.len(), e as nat, at, p) {
-        lemma_act_too(h, l, z, at, m, e, p);
-    } else if !(p.kind is OneRtt) && x != ev_peer(h[born(l)]) {
-        assert(x != current_path(h, cfg, z, a));
-        assert(passed_over(h, cfg, z, a, in_turn(h, z, at), at, off, p));
-    } else {
-        let n = choose|n: int| #[trigger] turned_at(h, cfg, l, c, l.acts.take(e), d, x, judged_after(d, off, bad), p, n);
-        assert(!bad ==> off < d.len() && quic::api_spec::opened::packet_at(d, off)) by {
-            reveal(opens_under);
-            crate::opens_here::lemma_there(d, off);
-        }
-        lemma_turned_there(h, cfg, l, z, at, off, p, bad, m, e, n);
-    }
+    lemma_one_turned(h, cfg, l, z, at, off, g, p, bad, m, e);
 }
 
 /// A handshake packet that the master asks for finds the connection at the address where it began.
