@@ -24,12 +24,11 @@ use quic::payload::PacketKind;
 verus! {
 
 /// What recovery's state `s` and the table `m` say of the acts `a`, between two packets: every path's round trip, the largest
-/// number named in space `k`, a space still in use, and in flight what is outstanding.
+/// number named in space `k`, and in flight what no act decided (a space given up is not asked of: recovery forgot its records).
 pub open spec fn view_tab(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, k: PacketKind, s: LdState, m: Map<PathId, Addr>) -> bool {
     &&& forall|p: PathId| #[trigger] m.contains_key(p) ==> s.v.rtt.contains_key(p) && s.v.cc.contains_key(p) && s.v.rtt[p] == rtt(h, cfg, l, a, m[p])
     &&& s.la[sp(k)] == top_named(frames_in(h, a), k)
-    &&& !discarded(h, cfg, l, a, k)
-    &&& aloft_tab(h, a, k, s, m, |x: Pkt| outstanding(h, cfg, l, a, x))
+    &&& aloft_tab(h, a, k, s, m, |x: Pkt| !decided(a, x.k, x.pn))
 }
 
 /// `paths_told` has the round trips, under the same keys: a table's paths are their own slots.
@@ -93,7 +92,7 @@ pub proof fn lemma_tab_start(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, 
 {
     let k = o->Opened_p.kind;
     let c = a.push(cut_to(o, 0));
-    let was = |x: Pkt| outstanding(h, cfg, l, a, x);
+    let was = |x: Pkt| !decided(a, x.k, x.pn);
     let open = |x: Pkt| fate(h, cfg, l, a, o, 0, x) is None;
     assert(s.la[sp(k)] == top_after(h, a, o, 0)) by {
         assert(o->Opened_p.frames.take(0) =~= Seq::<quic::frame::SpecFrame>::empty());
@@ -205,7 +204,6 @@ pub proof fn lemma_tab_end(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, o:
         o is Opened,
         mid_tab(h, cfg, l, a, o, o->Opened_p.frames.len() as int, s, m),
         forall|i: int| 0 <= i < ys.len() ==> decides(#[trigger] ys[i]),
-        !discarded(h, cfg, l, a.push(o) + ys, o->Opened_p.kind),
         forall|i: int| 0 <= i < pkts(h, a).len() && (#[trigger] pkts(h, a)[i]).k == o->Opened_p.kind && pkts(h, a)[i].counts ==> !decided(a.push(o) + ys, o->Opened_p.kind, pkts(h, a)[i].pn)
             == (fate(h, cfg, l, a, o, o->Opened_p.frames.len() as int, pkts(h, a)[i]) is None),
     ensures
@@ -234,7 +232,7 @@ pub proof fn lemma_tab_end(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, o:
     }
     lemma_old_after(h, c, ys);
     lemma_cut_pkts(h, a, o, n);
-    let is = |x: Pkt| outstanding(h, cfg, l, b, x);
+    let is = |x: Pkt| !decided(b, x.k, x.pn);
     let xs = pkts(h, a);
     assert forall|i: int| 0 <= i < xs.len() && (#[trigger] xs[i]).k == k && xs[i].counts implies is(xs[i]) == aloft_at(s.fl[sp(k)], xs[i], m) by {
         assert(open(xs[i]) == aloft_at(s.fl[sp(k)], xs[i], m));

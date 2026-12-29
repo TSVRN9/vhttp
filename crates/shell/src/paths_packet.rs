@@ -69,19 +69,18 @@ pub open spec fn view_all(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, s: 
     &&& forall|k: PacketKind| s.v.space_gen[#[trigger] sp(k)] == 0 ==> space_tab(h, a, k, s, m)
 }
 
-/// ... gives `paths_view::view_tab` of a space that the acts and recovery still use.
+/// ... gives `paths_view::view_tab` of a space that recovery still uses.
 pub proof fn lemma_all_one(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, k: PacketKind, s: LdState, m: Map<PathId, Addr>)
     requires
         view_all(h, cfg, l, a, s, m),
         s.v.space_gen[sp(k)] == 0,
-        !discarded(h, cfg, l, a, k),
     ensures
         view_tab(h, cfg, l, a, k, s, m),
 {
     assert(s.la[sp(k)] == top_named(frames_in(h, a), k) && aloft_tab(h, a, k, s, m, undecided(a))) by {
         reveal(space_tab);
     }
-    let was = |x: Pkt| outstanding(h, cfg, l, a, x);
+    let was = |x: Pkt| !decided(a, x.k, x.pn);
     let xs = pkts(h, a);
     assert forall|i: int| 0 <= i < xs.len() && (#[trigger] xs[i]).k == k && xs[i].counts implies was(xs[i]) == aloft_at(s.fl[sp(k)], xs[i], m) by {
         assert(undecided(a)(xs[i]) == aloft_at(s.fl[sp(k)], xs[i], m));
@@ -620,7 +619,6 @@ proof fn lemma_packet_walked(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, 
         r.grew(e1),
         ld_ok(r),
         view_all(h, cfg, l, a, e0.now_state(), m),
-        !discarded(h, cfg, l, a, o->Opened_p.kind),
         e1.now_state().v.space_gen[sp(o->Opened_p.kind)] == 0,
     ensures
         o is Opened,
@@ -652,7 +650,6 @@ proof fn lemma_packet_closed(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, 
         r.at(j) == t,
         flights(h, a.push(o) + ys) == flights(h, a),
         forall|v: int| 0 <= v < ys.len() ==> decides(#[trigger] ys[v]),
-        !discarded(h, cfg, l, a, o->Opened_p.kind),
         t.v.space_gen[sp(o->Opened_p.kind)] == 0,
         apart_all(pkts(h, a)),
     ensures
@@ -676,7 +673,6 @@ proof fn lemma_packet_closed(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, 
     assert(flights(h, q) =~= flights(h, a));
     assert(pkts(h, q) =~= pkts(h, a));
     lemma_tab_decided(h, c, q, k, r, j, m, open);
-    lemma_rec_keep_all(h, cfg, l, a, o, ys);
     lemma_tab_end(h, cfg, l, a, o, ys, t, m);
     lemma_view_space(h, cfg, l, c, k, t, m);
 }
@@ -689,7 +685,7 @@ proof fn lemma_view_space(h: Seq<Ev>, cfg: SpecConfig, l: Life, c: Seq<Act>, k: 
         rtt_all(h, cfg, l, c, t, m),
         space_tab(h, c, k, t, m),
 {
-    let was = |x: Pkt| outstanding(h, cfg, l, c, x);
+    let was = |x: Pkt| !decided(c, x.k, x.pn);
     let xs = pkts(h, c);
     assert(aloft_tab(h, c, k, t, m, was));
     assert forall|v: int| 0 <= v < xs.len() && (#[trigger] xs[v]).k == k && xs[v].counts implies undecided(c)(xs[v]) == aloft_at(t.fl[sp(k)], xs[v], m) by {
@@ -725,26 +721,6 @@ proof fn lemma_plain_run(r: LdRun, e1: LdRun, i: int)
     assert forall|v: int| i <= v < e1.steps.len() implies plain_step((#[trigger] r.steps[v]).act) by {
         assert(r.steps.subrange(0, e1.steps.len() as int)[v] == r.steps[v]);
     }
-}
-
-/// The packet and what it decided discard nothing of its own space.
-proof fn lemma_rec_keep_all(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, o: Act, ys: Seq<Act>)
-    requires
-        o is Opened,
-        !discarded(h, cfg, l, a, o->Opened_p.kind),
-        forall|v: int| 0 <= v < ys.len() ==> decides(#[trigger] ys[v]),
-    ensures
-        !discarded(h, cfg, l, a.push(o) + ys, o->Opened_p.kind),
-{
-    let zs = seq![o] + ys;
-    assert forall|v: int| 0 <= v < zs.len() implies crate::settling::tame(#[trigger] zs[v]) || (zs[v] matches Act::Opened { p, .. } && p.kind == o->Opened_p.kind) by {
-        if v > 0 {
-            assert(zs[v] == ys[v - 1]);
-            assert(decides(ys[v - 1]));
-        }
-    }
-    crate::settling::lemma_rec_keep(h, cfg, l, a, zs, o->Opened_p.kind);
-    assert(a + zs =~= a.push(o) + ys);
 }
 
 /// Another space after the packet.
@@ -881,8 +857,7 @@ proof fn lemma_other_aloft(h: Seq<Ev>, a: Seq<Act>, o: Act, c: Seq<Act>, k: Pack
 }
 
 /// One packet of a datagram: from the facts before it to the facts after it, on every path and in every space in use. Premises besides
-/// those: the space of the packet is in use before it by the acts and after it by recovery; `packet_at`'s, the road hypothesis and
-/// `frames_told` among them.
+/// those: recovery still uses the packet's space after it; `packet_at`'s, the road hypothesis and `frames_told` among them.
 #[verifier::spinoff_prover]
 pub proof fn lemma_all_packet(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, o: Act, r: LdRun, e0: LdRun, e1: LdRun, m: Map<PathId, Addr>, w: PathId, at: u64, tp: AckTp)
     requires
@@ -890,7 +865,6 @@ pub proof fn lemma_all_packet(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>,
         r.grew(e1),
         ledger(h, a, r, e0.steps.len() as int, m),
         view_all(h, cfg, l, a, e0.now_state(), m),
-        !discarded(h, cfg, l, a, o->Opened_p.kind),
         e1.now_state().v.space_gen[sp(o->Opened_p.kind)] == 0,
         apart_all(pkts(h, a)),
     ensures
