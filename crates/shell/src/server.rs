@@ -4628,7 +4628,7 @@ fn work_rest<'a, U: Units<'a>, I: Io>(
     }
     let (again, Ghost(runm), Ghost(unitsm)) = if ahead {
         proof {
-            u.lemma_wf();
+            lemma_wf_sized(u);
             lemma_told_refl(v3);
             lemma_ran_refl(v3, run@, units@);
             lemma_grew_same(v3.backlog);
@@ -4640,13 +4640,13 @@ fn work_rest<'a, U: Units<'a>, I: Io>(
     };
     let ghost vm = u.view();
     proof {
-        u.lemma_wf();
+        lemma_wf_sized(u);
         lemma_x_mono(vm.size, n_max());
     }
     let (Ghost(run4), Ghost(units4), Ghost(out), Ghost(vd)) = transmit_touched(u, touched, now, io, Ghost(runm), Ghost(unitsm), Tracked(b));
     let ghost v4 = u.view();
     proof {
-        u.lemma_wf();
+        lemma_wf_sized(u);
         lemma_work_end(vt, v3, vm, vd, v4, now, q0, tn, touched, served, timer_due(v2, now), again, din, run@, units@, runm, unitsm, run4, units4, (v3.size, vm.size), out, (b3, b.n()), (a3, b.asked()), U::capped(), ahead);
     }
     (Ghost(run4), Ghost(units4), Ghost(grown(v3.hist, v4.hist)))
@@ -5324,88 +5324,103 @@ fn work_half<'a, U: Units<'a>, I: Io>(
     );
     let ghost v4 = u.view();
     proof {
-        u.lemma_wf();
-        lemma_ahead_left((vt, vp, v3, v4), now, served, ran_ahead, touched);
-        lemma_half_end((vt, vp, v3, v4), now, served, timer_due(v2, now), (din, k), (b0, b1, b3, b.n()), (a0, a1, a3, b.asked()), U::capped(), (p0, q0), tn,
-            touched, ahead_ran_it, slot, (r.0, r.1), (runp, unitsp), (run3, units3), (run4, units4));
+        lemma_wf_sized(u);
+        lemma_ahead_left(vt, vp, v3, v4, now, served, ran_ahead, touched);
+        lemma_half_end(vt, vp, v3, v4, now, served, timer_due(v2, now), din, k, b0, b1, b3, b.n(), a0, a1, a3, b.asked(), U::capped(), p0, q0, tn,
+            touched, ahead_ran_it, slot, r.0, r.1, runp, unitsp, run3, units3, run4, units4);
     }
     (held2, Ghost(run4), Ghost(units4), Ghost(din), Ghost(sent_since(vt, v4)), next2, Ghost(tn), Ghost(k))
 }
 
 /// What `work_half` needs of the slot served ahead, `ran`: it is not the one the first half served, whose quiet timer stays
 /// so, and it is transmitted to unless it is gone.
-proof fn lemma_ahead_left(v: (SpecServer, SpecServer, SpecServer, SpecServer), now: u64, served: Option<ConnId>, ran: Option<ConnId>, t: Option<ConnId>)
+proof fn lemma_ahead_left(vt: SpecServer, vp: SpecServer, v3: SpecServer, v4: SpecServer, now: u64, served: Option<ConnId>, ran: Option<ConnId>, t: Option<ConnId>)
     requires
-        ran is None ==> v.1 == v.0,
-        ran matches Some(d) ==> served != Some(d) && units_frame(v.0, v.1, Some(d)),
-        ran matches Some(d) ==> (t == Some(d) || t is None && !v.2.slots.contains_key(d)),
-        none_new(v.2, v.3),
+        ran is None ==> vp == vt,
+        ran matches Some(d) ==> served != Some(d) && units_frame(vt, vp, Some(d)),
+        ran matches Some(d) ==> (t == Some(d) || t is None && !v3.slots.contains_key(d)),
+        none_new(v3, v4),
     ensures
-        served matches Some(c) ==> (timer_quiet(v.0, c, now) ==> timer_quiet(v.1, c, now)),
-        ran matches Some(d) ==> units_frame(v.0, v.1, Some(d)) && (t == Some(d) || t is None && !v.3.slots.contains_key(d)),
+        served matches Some(c) ==> (timer_quiet(vt, c, now) ==> timer_quiet(vp, c, now)),
+        ran matches Some(d) ==> units_frame(vt, vp, Some(d)) && (t == Some(d) || t is None && !v4.slots.contains_key(d)),
 {
     if let (Some(c), Some(d)) = (served, ran) {
-        if timer_quiet(v.0, c, now) {
-            assert(v.1.slots.contains_key(c));
-            assert(v.1.timers.contains_key(c) <==> v.0.timers.contains_key(c));
+        if timer_quiet(vt, c, now) {
+            assert(vp.slots.contains_key(c));
+            assert(vp.timers.contains_key(c) <==> vt.timers.contains_key(c));
         }
     }
 }
 
 /// The end of `work_half`: from the view after the unit ahead (`v.1`), the work's unit (`v.2`) and the rest (`v.3`).
 proof fn lemma_half_end(
-    v: (SpecServer, SpecServer, SpecServer, SpecServer),
+    vt: SpecServer,
+    vp: SpecServer,
+    v3: SpecServer,
+    v4: SpecServer,
     now: u64,
     served: Option<ConnId>,
     due: bool,
-    n: (nat, nat),
-    left: (nat, nat, nat, nat),
-    asked: (nat, nat, nat, nat),
+    din: nat,
+    kk: nat,
+    b0: nat,
+    b1: nat,
+    b3: nat,
+    b4: nat,
+    a0: nat,
+    a1: nat,
+    a3: nat,
+    a4: nat,
     capped: bool,
-    pools: (Seq<u8>, Seq<u8>),
+    p0: Seq<u8>,
+    q0: Seq<u8>,
     tn: Turn,
     t: Option<ConnId>,
     ahead: bool,
     d: ConnId,
-    r: (Seq<SpecServer>, Seq<Unit>),
-    rp: (Seq<SpecServer>, Seq<Unit>),
-    r3: (Seq<SpecServer>, Seq<Unit>),
-    r4: (Seq<SpecServer>, Seq<Unit>),
+    r0: Seq<SpecServer>,
+    u0: Seq<Unit>,
+    r1: Seq<SpecServer>,
+    u1: Seq<Unit>,
+    r3: Seq<SpecServer>,
+    u3: Seq<Unit>,
+    r4: Seq<SpecServer>,
+    u4: Seq<Unit>,
 )
     requires
-        told_kept(v.0, v.1) && told_kept(v.1, v.2) && told_kept(v.2, v.3),
-        none_new(v.1, v.0) && none_new(v.2, v.3),
-        v.1.hist == v.0.hist,
-        v.1.size <= v.0.size + size_step(),
-        !ahead ==> v.1 == v.0,
-        n.0 <= MAX_RECV,
-        left.0 - left.1 <= 2 * x_spare() + if ahead { x_timer(v.0.size) } else { 0 },
-        left.1 - left.2 <= x_datagram(n.0, v.1.size),
-        capped ==> asked.2 <= asked.0 + m_middle(n.0) + if ahead { m_timer() } else { 0 },
-        served matches Some(c) ==> (timer_quiet(v.0, c, now) ==> timer_quiet(v.1, c, now)),
-        rest_two(v.1, v.3, now, served, due, (n.0, n.1), (left.2, left.3), (asked.2, asked.3), capped, ahead),
-        ahead_of_work(v.0, v.1, now, pools.0),
-        work_at(v.1, v.3, now, pools.1, tn, due),
-        explained(v.0, r.0, r.1),
-        explained(v.3, r4.0, r4.1),
-        ran(r.0, r.1, rp.0, rp.1, None),
-        ran(rp.0, rp.1, r3.0, r3.1, Some(tn)),
-        ran(r3.0, r3.1, r4.0, r4.1, None),
-        ahead ==> units_frame(v.0, v.1, Some(d)) && (t == Some(d) || t is None && !v.3.slots.contains_key(d)),
-        others_kept(v.1, t, v.3),
-        t matches Some(c) ==> r4.1.len() > 1 && swept_at(r4.0, r4.1, r4.1.len() - 2, c),
-        ring_grew(v.0.backlog, v.1.backlog) || v.1.backlog == v.0.backlog,
+        told_kept(vt, vp) && told_kept(vp, v3) && told_kept(v3, v4),
+        none_new(vp, vt) && none_new(v3, v4),
+        vp.hist == vt.hist,
+        vp.size <= vt.size + size_step(),
+        !ahead ==> vp == vt,
+        din <= MAX_RECV,
+        b0 - b1 <= 2 * x_spare() + if ahead { x_timer(vt.size) } else { 0 },
+        b1 - b3 <= x_datagram(din, vp.size),
+        capped ==> a3 <= a0 + m_middle(din) + if ahead { m_timer() } else { 0 },
+        served matches Some(c) ==> (timer_quiet(vt, c, now) ==> timer_quiet(vp, c, now)),
+        rest_two(vp, v4, now, served, due, (din, kk), (b3, b4), (a3, a4), capped, ahead),
+        ahead_of_work(vt, vp, now, p0),
+        work_at(vp, v4, now, q0, tn, due),
+        explained(vt, r0, u0),
+        explained(v4, r4, u4),
+        ran(r0, u0, r1, u1, None),
+        ran(r1, u1, r3, u3, Some(tn)),
+        ran(r3, u3, r4, u4, None),
+        ahead ==> units_frame(vt, vp, Some(d)) && (t == Some(d) || t is None && !v4.slots.contains_key(d)),
+        others_kept(vp, t, v4),
+        t matches Some(c) ==> u4.len() > 1 && swept_at(r4, u4, u4.len() - 2, c),
+        ring_grew(vt.backlog, vp.backlog) || vp.backlog == vt.backlog,
     ensures
-        work_tied(v.0, v.3, now, pools.0, pools.1, tn, due),
-        half_two(v.0, v.3, now, served, due, (n.0, sent_since(v.0, v.3), n.1), (left.0, left.3), (asked.0, asked.3), capped),
-        ran(r.0, r.1, r4.0, r4.1, Some(tn)),
-        flushed(r.0, r.1, r.0.len() - 1) ==> flushed(r4.0, r4.1, r4.0.len() - 1),
-        ring_kept(v.0.backlog, v.1.backlog),
+        work_tied(vt, v4, now, p0, q0, tn, due),
+        half_two(vt, v4, now, served, due, (din, sent_since(vt, v4), kk), (b0, b4), (a0, a4), capped),
+        ran(r0, u0, r4, u4, Some(tn)),
+        flushed(r0, u0, r0.len() - 1) ==> flushed(r4, u4, r4.len() - 1),
+        ring_kept(vt.backlog, vp.backlog),
 {
-    lemma_tied_over(v.0, v.1, v.3, now, pools.0, pools.1, tn, due);
-    lemma_half_two(v.0, v.1, v.2, v.3, now, served, due, (n.0, sent_since(v.0, v.3), n.1), left, asked, capped, ahead);
-    lemma_half_runs(v.0, v.1, v.3, t, ahead, d, tn, r, rp, r3, r4);
-    lemma_ahead_ring(v.0.backlog, v.1.backlog);
+    lemma_tied_over(vt, vp, v4, now, p0, q0, tn, due);
+    lemma_half_two(vt, vp, v3, v4, now, served, due, (din, sent_since(vt, v4), kk), (b0, b1, b3, b4), (a0, a1, a3, a4), capped, ahead);
+    lemma_half_runs(vt, vp, v4, t, ahead, d, tn, (r0, u0), (r1, u1), (r3, u3), (r4, u4));
+    lemma_ahead_ring(vt.backlog, vp.backlog);
 }
 
 /// What the second half is given covers the unit ahead's timer.
