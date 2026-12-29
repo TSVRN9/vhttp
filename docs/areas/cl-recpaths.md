@@ -146,7 +146,9 @@ give `view_tab` again, under the premise that a tracked packet of the space is d
 is to come of `decided::agrees` and `recs::tied` for the records `mid_tab` leaves in flight). Which of `Acked` and `Lost` each is, the
 rulings need, and nothing here says.
 
-`paths_packet` carries every space over one packet. `view_all`: every path has the acts' round trip, and every space whose keys
+`paths_packet` carries every space over one packet. `view_all`: every path has the acts' round trip and window (`paths_win::win_all`,
+`paths_home::same_cwnd`: a datagram moves a window only by a `Reset`, where `confirms` holds, under `frames_told`; `paths_win` says
+nothing of the controller's `Pump`, which `paths_cc::lemma_pump_window_on` of branch phase-cl-recpaths3 does), and every space whose keys
 recovery has has the acts' largest named number and in flight what no act decided. `ledger`: `decided::agrees`, `all_judged`,
 `recs::tied`, all sent by then. `lemma_all_idle` keeps `view_all` over steps of no frame (before, between and after a datagram's
 packets); `lemma_all_packet` takes `view_all` and `ledger` over one packet: its own space by the walk, with `lemma_tab_end`'s premise

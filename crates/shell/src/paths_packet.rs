@@ -11,9 +11,12 @@ use crate::fated::{lemma_find, tp_is};
 use crate::home_ack::{apart_all, lemma_pkt_flown};
 use crate::judged_run::lemma_judged_add;
 use crate::master::*;
+#[cfg(verus_keep_ghost)]
+use crate::paths_home::same_cwnd;
 use crate::paths_fated::*;
 use crate::paths_view::*;
 use crate::paths_walk::*;
+use crate::paths_win::*;
 #[cfg(verus_keep_ghost)]
 use crate::paths_walk::no_path;
 use crate::recs::{flights, recorded, tied};
@@ -66,6 +69,7 @@ pub open spec fn rtt_all(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, s: L
 /// What recovery's state says of the acts between two packets, in every space whose keys it has.
 pub open spec fn view_all(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, s: LdState, m: Map<PathId, Addr>) -> bool {
     &&& rtt_all(h, cfg, l, a, s, m)
+    &&& win_all(h, a, s, m)
     &&& forall|k: PacketKind| s.v.space_gen[#[trigger] sp(k)] == 0 ==> space_tab(h, a, k, s, m)
 }
 
@@ -111,6 +115,12 @@ pub proof fn lemma_all_idle(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, o
     }
     lemma_still(o, n, PacketKind::OneRtt, j);
     assert(t.v.rtt == s.v.rtt && t.v.cc.dom() == s.v.cc.dom());
+    assert(win_all(h, a, t, m)) by {
+        lemma_idle_win(o, n);
+        assert forall|p: PathId| #[trigger] m.contains_key(p) implies t.v.cc.contains_key(p) && same_cwnd(cc(h, a, m[p]), t.v.cc[p]) by {
+            assert(s.v.cc.contains_key(p));
+        }
+    }
     assert(rtt_all(h, cfg, l, a, t, m)) by {
         assert forall|p: PathId| #[trigger] m.contains_key(p) implies t.v.rtt.contains_key(p) && t.v.cc.contains_key(p) && t.v.rtt[p] == rtt(h, cfg, l, a, m[p]) by {
             assert(s.v.cc.dom().contains(p));
@@ -891,11 +901,34 @@ pub proof fn lemma_all_packet(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>,
         lemma_packet_spot(r, e0, e1);
     }
     lemma_packet_closed(h, cfg, l, a, o, ys, r, j, t, m);
+    assert(win_all(h, c, t, m)) by {
+        lemma_packet_no_pump(h, cfg, l, a, o, r, e0, e1, m, w, at, tp);
+        lemma_packet_win(h, a, o, r, e0, e1, m, w, at, tp);
+    }
     assert forall|k: PacketKind| t.v.space_gen[#[trigger] sp(k)] == 0 implies space_tab(h, c, k, t, m) by {
         if k != o->Opened_p.kind {
             lemma_packet_other(h, cfg, l, a, o, r, e0, e1, m, w, k, at, tp);
         }
     }
+}
+
+/// The packet's steps run no backlog, fire no PTO and evict nothing.
+proof fn lemma_packet_no_pump(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, o: Act, r: LdRun, e0: LdRun, e1: LdRun, m: Map<PathId, Addr>, w: PathId, at: u64, tp: AckTp)
+    requires
+        packet_at(h, cfg, l, a, o, e0, e1, m, w, at, tp),
+        r.grew(e1),
+    ensures
+        o is Opened,
+        forall|v: int| e0.steps.len() <= v < e1.steps.len() ==> !((#[trigger] r.steps[v]).act is Pump || r.steps[v].act is Pto || r.steps[v].act is Evicted),
+        0 <= e0.steps.len() <= e1.steps.len() <= r.steps.len(),
+{
+    hide(tp_is);
+    hide(current_path);
+    let i = e0.steps.len() as int;
+    assert(o is Opened);
+    lemma_packet_spot(r, e0, e1);
+    lemma_told_plain(h, a, o, m, e0, e1, o->Opened_p.frames.len() as int, at, tp);
+    lemma_plain_run(r, e1, i);
 }
 
 #[verifier::spinoff_prover]

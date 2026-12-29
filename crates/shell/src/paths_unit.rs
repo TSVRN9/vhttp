@@ -16,6 +16,7 @@ use crate::home_log::{lemma_answers_got, lemma_nth_first, lemma_nth_from, lemma_
 use crate::judged_run::{lemma_judged_add, lemma_nth_mono};
 use crate::master::*;
 use crate::paths_fated::*;
+use crate::paths_win::lemma_cc_flat;
 use crate::paths_packet::*;
 #[cfg(verus_keep_ghost)]
 use crate::paths_packet::packet_at;
@@ -396,6 +397,7 @@ proof fn lemma_push_flat(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, y: A
         }
     }
     lemma_mute_push(h, cfg, l, a, y, arbitrary());
+    lemma_cc_flat(h, a, y, s, m);
     assert forall|k: PacketKind| s.v.space_gen[#[trigger] sp(k)] == 0 implies space_tab(h, c, k, s, m) by {
         lemma_flat_space(h, a, y, k, s, m);
     }
