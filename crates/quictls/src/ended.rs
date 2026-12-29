@@ -134,6 +134,8 @@ pub proof fn lemma_left_backlog(v0: SpecQuicServer, va: SpecQuicServer, v1: Spec
     ensures
         quic::conn::conn_cids_by(v0.h3s.conn, v4.h3s.conn, qs_rand_cids(r)),
         qs_left_kept(v0, v4),
+        // Row closed-wake: `backlog_step` left no 1-RTT record of a Closed one outside its teardown, and none comes back.
+        v0.h3s.conn.v_phase_spec() is Closed ==> !quic::conn::v_rec_left(v4.h3s.conn),
 {
     reveal(qs_left_kept);
     reveal(drain_post);

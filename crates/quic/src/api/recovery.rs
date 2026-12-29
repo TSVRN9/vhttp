@@ -1061,6 +1061,21 @@ pub open spec fn rec_step_pump(old: SpecRecovery, new: SpecRecovery, mad: u64, n
     }
 }
 
+/// Row closed-wake: from `old` to `new` no discarded 1-RTT space takes a record.
+pub open spec fn files_no_one_rtt(old: SpecRecovery, new: SpecRecovery) -> bool {
+    !(old.space_gen[2] == 0 && old.space_count[2] > 0) ==> !(new.space_gen[2] == 0 && new.space_count[2] > 0)
+}
+
+/// The pump frees and reports records, and files none. `pc_apply` writes no count.
+pub proof fn lemma_pump_files_none(old: SpecRecovery, new: SpecRecovery, mad: u64, now: u64)
+    requires
+        rec_step_pump(old, new, mad, now),
+        pump_report(old) is Some ==> old.space_count[old.backlog[0].space as int] > 0,
+    ensures
+        files_no_one_rtt(old, new),
+{
+}
+
 /// D13: a slot for path `q` with initial values.
 pub open spec fn rec_step_add_path(old: SpecRecovery, new: SpecRecovery, q: PathId) -> bool {
     new == SpecRecovery { rtt: old.rtt.insert(q, rtt_init()), cc: old.cc.insert(q, cc_init(0)), ..old }

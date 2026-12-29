@@ -25,6 +25,11 @@ pub open spec fn v_rec_backlog(v: SpecConn) -> bool {
     }
 }
 
+/// A Closed connection's 1-RTT records wait to be moved to the teardown (`rec_one_rtt_left`).
+pub open spec fn v_rec_left(v: SpecConn) -> bool {
+    v.rs matches Some(r) && rec_one_rtt_left(v.v_phase_spec() is Closed, r)
+}
+
 //= https://www.rfc-editor.org/rfc/rfc9000#section-10.2
 //# Once its closing or draining state ends, an endpoint SHOULD discard
 //# all connection state.
@@ -326,6 +331,7 @@ impl Connection {
     /// weight no higher, and the burst gate live. `conn_rec_kept` over the views.
     pub open(super) spec fn rs_left(o: Connection, c: Connection) -> bool {
         &&& c.rec_w() <= o.rec_w()
+        &&& !crate::conn::rec_view::rec_one_rtt_left(true, o.rs.view()) ==> !crate::conn::rec_view::rec_one_rtt_left(true, c.rs.view())
         &&& Connection::burst_kept(o, c)
         // RFC 9002: loss recovery's history goes on, and no packet is sent.
         &&& crate::api_spec::ld_run::ld_quiet(o.rs.ld(), c.rs.ld())
@@ -373,7 +379,7 @@ impl Connection {
     }
 
     /// N8: a Closed connection's 1-RTT records not yet moved to the teardown (`rec_one_rtt_left`).
-    pub closed spec fn rec_left_spec(&self) -> bool {
+    pub open(super) spec fn rec_left_spec(&self) -> bool {
         rec_one_rtt_left(self.phase_spec() is Closed, self.rs.view())
     }
 

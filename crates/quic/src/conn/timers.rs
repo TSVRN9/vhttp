@@ -1972,6 +1972,7 @@ fn rs_lost_step(r: &mut RecSpaces, k: PacketKind, t: u64, delay: u64, Ghost(e): 
         delay == crate::api::recovery::loss_delay_spec(old(r).view().rtt[e.active]),
         old(bud).n() >= crate::sent_store::c_st_lost() + crate::api::cost::x_rec(0),
     ensures
+        crate::api::recovery::files_no_one_rtt(old(r).view(), final(r).view()),
         final(bud).asked() <= old(bud).asked() + 2 * node_bytes::<crate::sent::SentRecord>(),
         final(r).wf(),
         ld_by(old(r).ld(), final(r).ld(), LdCause::Timer { e, t }),
@@ -2097,6 +2098,8 @@ pub(super) fn rs_loss_pass(r: &mut RecSpaces, k: PacketKind, t: u64, delay: u64,
         final(r).view().loss_time[crate::api::recovery::sp(k)] matches Some(x) ==> t < x || x == u64::MAX,
         forall|k2: PacketKind| crate::api::recovery::sp(k2) != crate::api::recovery::sp(k) ==> #[trigger] final(r).store(k2)
             == old(r).store(k2) && final(r).view().loss_time[crate::api::recovery::sp(k2)] == old(r).view().loss_time[crate::api::recovery::sp(k2)],
+        // Row closed-wake: a timeout files no record.
+        crate::api::recovery::files_no_one_rtt(old(r).view(), final(r).view()),
         lt_ok(*old(r)) ==> lt_ok(*final(r)),
         super::sizes::rs_sub(*old(r), *final(r)),
         // QC6CUT6-R6: the PTO's inputs (RFC 9002 §6.2.1) are not the loss pass's.
@@ -2271,6 +2274,7 @@ fn rs_loss_all(r: &mut RecSpaces, t: u64, delay: u64, Ghost(e): Ghost<LdEnv>, Tr
         delay == crate::api::recovery::loss_delay_spec(old(r).view().rtt[e.active]),
         old(bud).n() >= 3 * c_rs_loss(),
     ensures
+        crate::api::recovery::files_no_one_rtt(old(r).view(), final(r).view()),
         final(bud).asked() <= old(bud).asked() + 6 * node_bytes::<crate::sent::SentRecord>(),
         final(r).wf(),
         // Every packet it declares lost is one §6.1 declares lost, by the active path's time threshold.
@@ -2338,6 +2342,7 @@ fn rs_pto_pass(r: &mut RecSpaces, t: u64, li: bool, lh: bool, lo: bool, blocked:
         old(r).view().rtt.contains_key(a),
         old(bud).n() >= crate::api::cost::x_rec(0),
     ensures
+        crate::api::recovery::files_no_one_rtt(old(r).view(), final(r).view()),
         final(bud).asked() <= old(bud).asked(),
         final(r).wf(),
         ld_by(old(r).ld(), final(r).ld(), LdCause::Timer { e: ld_env_of(li, lh, lo, blocked, a, mad), t }),
@@ -2438,6 +2443,8 @@ fn rs_timeout_r(
         forall|k: PacketKind| later(#[trigger] ld_term(final(r).view(), ld_env_of(li, lh, lo, blocked, a, mad), k), t),
         // A.9: a PTO fires exactly when it expired with no loss time set in any space, one per expiry.
         pto_ran(old(r).view(), final(r).view(), ld_env_of(li, lh, lo, blocked, a, mad), t),
+        // Row closed-wake: a timeout files no record.
+        crate::api::recovery::files_no_one_rtt(old(r).view(), final(r).view()),
         lt_ok(*old(r)) ==> lt_ok(*final(r)),
         super::sizes::rs_sub(*old(r), *final(r)),
         forall|k2: PacketKind| #[trigger] final(r).store(k2).largest_acked_spec() == old(r).store(k2).largest_acked_spec(),
@@ -2506,6 +2513,8 @@ fn rs_timeout_new(
         final(r).view().cc.dom() == old(r).view().cc.dom(),
         forall|k: PacketKind| later(#[trigger] ld_term(final(r).view(), ld_env_of(li, lh, lo, blocked, a, mad), k), t),
         pto_ran(old(r).view(), final(r).view(), ld_env_of(li, lh, lo, blocked, a, mad), t),
+        // Row closed-wake: a timeout files no record.
+        crate::api::recovery::files_no_one_rtt(old(r).view(), final(r).view()),
         lt_ok(*old(r)) ==> lt_ok(*final(r)),
         super::sizes::rs_sub(*old(r), *final(r)),
         forall|k2: PacketKind| #[trigger] final(r).store(k2).largest_acked_spec() == old(r).store(k2).largest_acked_spec(),
