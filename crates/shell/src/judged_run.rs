@@ -828,6 +828,46 @@ proof fn lemma_end_flights(h: Seq<Ev>, old: SpecServer, u: Unit, new: SpecServer
     crate::recs::lemma_flights_on(new.hist, h, t, t);
 }
 
+/// What the ended life's history is told of: the one it had, then the transmit's acts (split from `lemma_end_starts` for the rlimit).
+#[verifier::spinoff_prover]
+proof fn lemma_end_told(h: Seq<Ev>, old: SpecServer, u: Unit, new: SpecServer, w: World, w2: World, fs: Seq<Seq<Act>>, c: ConnId) -> (n: int)
+    requires
+        unit_at(h, old, u, new, w, w2),
+        judged_at(h, old, w, fs),
+        wholes(w.ls, fs),
+        u matches Unit::Transmit { slot, .. } && slot == c,
+        ending_unit(old, new, c),
+        w2.who.contains_key(c),
+        w.who.contains_key(c),
+        w2.who[c] == w.who[c],
+    ensures
+        ({
+            let j = w.who[c];
+            let l2 = w.ls[j].acts + chain_acts(old, c, u->Transmit_now, new);
+            &&& 0 <= j < w.ls.len() && j < w2.ls.len()
+            &&& w2.ls[j].acts == l2
+            &&& rec_told(new.hist, l2, end_ld(old, u->Transmit_now, new, c), old.slots[c].addrs, n)
+            &&& sent_ok(old, c, u->Transmit_now, new)
+            &&& end_ld(old, u->Transmit_now, new, c).grew(old.slots[c].q.h3s.conn.ld)
+        }),
+{
+    reveal(unit_at);
+    let (j, now) = (w.who[c], u->Transmit_now);
+    assert(old.slots.dom().contains(c));
+    let q0 = old.slots[c].q;
+    let (m, a) = (old.slots[c].addrs, w.ls[j].acts);
+    assert(sent_ok(old, c, now, new));
+    assert(now == old.last_now);
+    assert(conn_rec(old.hist, a, q0.h3s.conn, m, old.last_now));
+    crate::recs::lemma_owned_in(old, w, j);
+    let n = lemma_end_history(old, c, now, new, a);
+    let l2 = a + chain_acts(old, c, now, new);
+    assert(w2.ls[j].acts == l2) by {
+        reveal(unit_chained);
+    }
+    n
+}
+
 /// The life that a transmit ended: the history of its last open call is one of its packets, and goes on from the one it had.
 #[verifier::spinoff_prover]
 pub proof fn lemma_end_starts(h: Seq<Ev>, old: SpecServer, u: Unit, new: SpecServer, w: World, w2: World, fs: Seq<Seq<Act>>, c: ConnId)
@@ -854,18 +894,11 @@ pub proof fn lemma_end_starts(h: Seq<Ev>, old: SpecServer, u: Unit, new: SpecSer
     assert(old.slots.dom().contains(c));
     let q0 = old.slots[c].q;
     let (o, m, a) = (q0.h3s.conn.ld, old.slots[c].addrs, w.ls[j].acts);
-    assert(sent_ok(old, c, now, new));
-    assert(now == old.last_now);
-    assert(conn_rec(old.hist, a, q0.h3s.conn, m, old.last_now));
+    let n = lemma_end_told(h, old, u, new, w, w2, fs, c);
     crate::recs::lemma_owned_in(old, w, j);
-    let n = lemma_end_history(old, c, now, new, a);
     let r = end_ld(old, now, new, c);
     let xs = chain_acts(old, c, now, new);
     let l2 = a + xs;
-    assert(w2.ls[j].acts == l2) by {
-        reveal(unit_chained);
-    }
-    assert(rec_told(new.hist, l2, r, m, n));
     lemma_unit_acts(h, old, u, new, w, w2, j);
     assert(l2.skip(a.len() as int) =~= xs);
     lemma_end_flights(h, old, u, new, w, w2, j, l2, n);

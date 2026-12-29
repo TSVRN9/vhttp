@@ -92,7 +92,7 @@ pub open spec fn slot_seen(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, s:
 }
 
 /// Three times the probe timeout `p` waited, or the idle timeout `t` advertised: `idle_end`.
-proof fn lemma_idle_from(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, x: Addr, p: u64, t: u64, now: u64)
+pub(crate) proof fn lemma_idle_from(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, x: Addr, p: u64, t: u64, now: u64)
     requires
         current_path(h, cfg, l, a) == x,
         p >= rtt_base(rtt(h, cfg, l, a, x), their_mad(tls(h, cfg, l, a).1), PacketKind::OneRtt),
@@ -118,7 +118,7 @@ pub proof fn lemma_three(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, x: A
 }
 
 /// What the connection's two deadlines are, in numbers.
-proof fn lemma_deadline_open(k: SpecConn, now: u64)
+pub(crate) proof fn lemma_deadline_open(k: SpecConn, now: u64)
     requires
         k.v_phase_spec() is Open,
         k.v_deadline_passed(now),
@@ -138,7 +138,7 @@ proof fn lemma_deadline_open(k: SpecConn, now: u64)
     lemma_unfold_v_hs_dl_spec(k);
 }
 
-proof fn lemma_waited_here(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, now: u64)
+pub(crate) proof fn lemma_waited_here(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, now: u64)
     requires
         time_of(h, a) == now,
         (idle_end(h, cfg, l, a) matches Some(d) && d <= now) || !hs_complete(h, cfg, l, a) && hs_deadline(time_of(h, a.take(1))) <= now,
@@ -317,7 +317,7 @@ pub proof fn lemma_before_gone(a0: Seq<Act>, b: Seq<Act>, f: Seq<Act>, g: Seq<Ac
 
 /// The time of the timer unit `m` is the last clock read's.
 #[verifier::spinoff_prover]
-proof fn lemma_timer_now(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ts: Seq<Life>, m: int, i: int, c: ConnId)
+pub(crate) proof fn lemma_timer_now(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ts: Seq<Life>, m: int, i: int, c: ConnId)
     requires
         run_told(h, cfg, run, units, ts),
         i <= units.len(),
@@ -336,7 +336,7 @@ proof fn lemma_timer_now(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, unit
 }
 
 /// The acts of the life at the timer unit `m`, whole: the first of `g`'s before the last, and no later one is an open connection's.
-proof fn lemma_timer_acts(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, m: int, i: int, c: ConnId, b: Seq<Act>, g: Seq<Act>)
+pub(crate) proof fn lemma_timer_acts(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, m: int, i: int, c: ConnId, b: Seq<Act>, g: Seq<Act>)
     requires
         server_ok_run(h, cfg, run, units),
         i <= units.len(),
@@ -420,7 +420,7 @@ pub proof fn lemma_timed_waited(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer
     lemma_waited_on(h, cfg, ls[j], f, g.drop_last());
 }
 
-proof fn lemma_waited_on(h: Seq<Ev>, cfg: SpecConfig, l: Life, f: Seq<Act>, g: Seq<Act>)
+pub(crate) proof fn lemma_waited_on(h: Seq<Ev>, cfg: SpecConfig, l: Life, f: Seq<Act>, g: Seq<Act>)
     requires
         waited_at(h, cfg, l, f, f.len() as int),
         f.len() <= g.len(),

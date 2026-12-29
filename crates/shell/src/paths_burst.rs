@@ -289,7 +289,7 @@ proof fn lemma_burst_puts(h: Seq<Ev>, cfg: SpecConfig, l: Life, b: Seq<Act>, xs:
     }
 }
 
-/// The datagrams of a transmit that ended its connection, from before it did, woven with recovery's acts.
+/// Up to its last open datagram, the transmit that ended its connection is woven, and keeps the clause as one of an open connection does.
 #[verifier::spinoff_prover]
 proof fn lemma_burst_ended(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<SpecServer>, units: Seq<Unit>, i: int, c: ConnId, y: Rec)
     requires
@@ -299,6 +299,7 @@ proof fn lemma_burst_ended(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<
         tps_as(led_of(run, units, i).0, ls),
         led_of(run, units, i).0.who.contains_key(c),
         run[i].slots[c].q.h3s.conn.v_phase_spec() is Open,
+        all_burst(h, cfg, ls[led_of(run, units, i).0.who[c]], whole_of(run, units, i)[led_of(run, units, i).0.who[c]]),
         ({
             let (w, w2) = (led_of(run, units, i).0, led_of(run, units, i + 1).0);
             let (j, e) = (w.who[c], run[i].slots[c].q.h3s.conn);
@@ -322,15 +323,11 @@ proof fn lemma_burst_ended(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<
     let j = w.who[c];
     let (a, a2, b, l) = (w.ls[j].acts, w2.ls[j].acts, whole_of(run, units, i)[j], ls[j]);
     let m = a.len() as int;
-    let xs = a2.skip(m);
-    let zs = xs.take(y.n - m);
+    let zs = a2.skip(m).take(y.n - m);
     let e = run[i].slots[c].q.h3s.conn.ld;
     let o = e.steps.len() as int;
-    assert forall|q: int| 0 <= q < xs.len() implies (#[trigger] xs[q]) is Sent by {
-        assert(xs[q] == a2[m + q]);
-    }
     assert forall|q: int| 0 <= q < zs.len() implies (#[trigger] zs[q]) is Sent by {
-        assert(zs[q] == xs[q]);
+        assert(zs[q] == a2[m + q]);
     }
     lemma_ends_start(h, cfg, run, units, i, c, y);
     assert(y.r.at(o) == e.now_state() && y.r.steps.take(o) == e.steps) by {
@@ -347,7 +344,7 @@ proof fn lemma_burst_ended(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<
     lemma_burst_recs(h, cfg, l, weave(y.r, y.addrs, true, o, b, zs, n), y.r, y.addrs, stop(y.r, true, o, zs, n), y.r.steps.len() as int);
 }
 
-/// Datagrams that only close weigh nothing.
+/// A close after the acts before it: within any burst.
 proof fn lemma_burst_closes(h: Seq<Ev>, cfg: SpecConfig, l: Life, b: Seq<Act>, xs: Seq<Act>)
     requires
         all_burst(h, cfg, l, b),
@@ -380,44 +377,45 @@ proof fn lemma_burst_shut(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<S
     let (old, u, new) = (run[i], units[i], run[i + 1]);
     let (w, w2) = (led_of(run, units, i).0, led_of(run, units, i + 1).0);
     let j = w.who[c];
-    let (b, l) = (whole_of(run, units, i)[j], ls[j]);
-    let m = w.ls[j].acts.len() as int;
-    let xs = w2.ls[j].acts.skip(m);
+    lemma_unit_at(h, cfg, run, units, i);
+    let (a, a2, b, l) = (w.ls[j].acts, w2.ls[j].acts, whole_of(run, units, i)[j], ls[j]);
+    let m = a.len() as int;
+    let xs = a2.skip(m);
     if old.slots[c].q.h3s.conn.v_phase_spec() is Open {
         let y = crate::ending_home::lemma_ending_split(h, cfg, run, units, i, c);
-        let k = if y.n <= m { 0int } else { y.n - m };
-        let g = if y.n <= m { b } else { woven(y.r, y.addrs, true, old.slots[c].q.h3s.conn.ld.steps.len() as int, b, xs.take(k)) };
-        if y.n > m {
-            assert forall|q: int| m <= q < w2.ls[j].acts.len() implies (#[trigger] w2.ls[j].acts[q]) is Sent by {
-                assert(w2.ls[j].acts[q] == xs[q - m]);
+        if y.n <= m {
+            assert forall|v: int| 0 <= v < xs.len() implies ((#[trigger] xs[v]) matches Act::Sent { ps, .. } && all_close(ps)) by {
+                assert(crate::home_end::quit_act(xs[v]));
+            }
+            lemma_burst_closes(h, cfg, l, b, xs);
+        } else {
+            let k = y.n - m;
+            let (zs, us) = (xs.take(k), xs.skip(k));
+            let g = woven(y.r, y.addrs, true, old.slots[c].q.h3s.conn.ld.steps.len() as int, b, zs);
+            assert forall|q: int| m <= q < a2.len() implies (#[trigger] a2[q]) is Sent by {
+                assert(a2[q] == xs[q - m]);
             }
             lemma_burst_ended(h, cfg, ls, run, units, i, c, y);
+            assert forall|v: int| 0 <= v < us.len() implies ((#[trigger] us[v]) matches Act::Sent { ps, .. } && all_close(ps)) by {
+                assert(us[v] == xs[k + v]);
+                assert(crate::home_end::quit_act(xs[k + v]));
+            }
+            lemma_burst_closes(h, cfg, l, g, us);
         }
-        let us = xs.skip(k);
-        assert(xs.skip(0) =~= xs);
-        assert(whole_of(run, units, i + 1)[j] == put_all(g, us));
-        assert forall|v: int| 0 <= v < us.len() implies ((#[trigger] us[v]) matches Act::Sent { ps, .. } && all_close(ps)) by {
-            assert(us[v] == xs[k + v]);
-            assert(crate::home_end::quit_act(xs[k + v]));
-        }
-        lemma_burst_closes(h, cfg, l, g, us);
     } else {
         let y = lemma_transmit_ends(h, cfg, run, units, i, c);
         assert(y.n <= m);
         lemma_transmit_acts(h, cfg, run, units, i, j);
-        lemma_unit_at(h, cfg, run, units, i);
         assert(!ends_here(old, u, new, w2, j)) by {
             if ends_here(old, u, new, w2, j) {
                 lemma_leads(old, u, new, w, w2, h, c);
                 reveal(ending_unit);
             }
         }
-        assert(!(led(w2, j) && new.slots[leader(w2, j)].q.h3s.conn.v_phase_spec() is Open)) by {
-            lemma_leads(old, u, new, w, w2, h, c);
-        }
+        lemma_leads(old, u, new, w, w2, h, c);
         lemma_put_shape(old, u, new, w, w2, whole_of(run, units, i), j);
         assert forall|v: int| 0 <= v < xs.len() implies ((#[trigger] xs[v]) matches Act::Sent { ps, .. } && all_close(ps)) by {
-            assert(xs[v] == w2.ls[j].acts[m + v]);
+            assert(xs[v] == a2[m + v]);
             reveal(closes_from);
         }
         lemma_burst_closes(h, cfg, l, b, xs);

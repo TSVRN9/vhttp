@@ -274,6 +274,11 @@ pub open spec fn ev_chals(evs: Seq<RxRecEv>, packets: Seq<SpecPlain>) -> Seq<Seq
     }
 }
 
+/// Packet `i` was processed: recorded (`Burst`), or it ended the connection, and the Initial space went with it (RFC 9001 §4.9.1).
+pub open spec fn handshake_done(evs: Seq<RxRecEv>, i: nat) -> bool {
+    evs.contains(RxRecEv::Burst(i)) || evs.contains(RxRecEv::DiscardInitial(i))
+}
+
 /// Event `e` of path `q` has its cause in the datagram `cx`, whose packets' work was `evs`; `hs` is the handshake's path.
 pub open spec fn path_ev_ok(e: AmpEv, q: PathId, evs: Seq<RxRecEv>, hs: PathId, cx: RxCx) -> bool {
     match e {
@@ -285,7 +290,7 @@ pub open spec fn path_ev_ok(e: AmpEv, q: PathId, evs: Seq<RxRecEv>, hs: PathId, 
         //# Once an
         //# endpoint has successfully processed a Handshake packet from the peer,
         //# it can consider the peer address to have been validated.
-        AmpEv::Validated => q == hs && exists|i: nat| #[trigger] evs.contains(RxRecEv::Burst(i)) && i < cx.packets.len()
+        AmpEv::Validated => q == hs && exists|i: nat| #[trigger] handshake_done(evs, i) && i < cx.packets.len()
             && cx.packets[i as int].kind is Handshake,
         AmpEv::Used(x) => q == cx.path && exists|i: int| 0 <= i < cx.packets.len() && (#[trigger] cx.packets[i]).dcid == x,
         AmpEv::Started { data, now } => now == cx.now && drawn(cx.rand, data),
@@ -560,16 +565,21 @@ pub proof fn lemma_heard_moved(a: Paths, b: Paths, evs: Seq<RxRecEv>, g: RxRecEv
     let e = evs.push(g);
     assert(e.drop_last() =~= evs);
     assert(ev_chals(e, cx.packets) == ev_chals(evs, cx.packets));
-    assert forall|i: nat| evs.contains(RxRecEv::Burst(i)) implies #[trigger] e.contains(RxRecEv::Burst(i)) by {
-        let y = choose|y: int| 0 <= y < evs.len() && evs[y] == RxRecEv::Burst(i);
-        assert(e[y] == evs[y]);
+    assert forall|i: nat| handshake_done(evs, i) implies #[trigger] handshake_done(e, i) by {
+        if evs.contains(RxRecEv::Burst(i)) {
+            let y = choose|y: int| 0 <= y < evs.len() && evs[y] == RxRecEv::Burst(i);
+            assert(e[y] == evs[y]);
+        } else {
+            let y = choose|y: int| 0 <= y < evs.len() && evs[y] == RxRecEv::DiscardInitial(i);
+            assert(e[y] == evs[y]);
+        }
     }
     assert forall|q: PathId, n: int| tr(a, q).len() <= n < tr(b, q).len() implies path_ev_ok(#[trigger] tr(b, q)[n], q, e, hs, cx) by {
         let v = tr(b, q)[n];
         assert(path_ev_ok(v, q, evs, hs, cx));
         if v is Validated {
-            let i = choose|i: nat| #[trigger] evs.contains(RxRecEv::Burst(i)) && i < cx.packets.len() && cx.packets[i as int].kind is Handshake;
-            assert(e.contains(RxRecEv::Burst(i)));
+            let i = choose|i: nat| #[trigger] handshake_done(evs, i) && i < cx.packets.len() && cx.packets[i as int].kind is Handshake;
+            assert(handshake_done(e, i));
         }
     }
     assert forall|y: int| 0 <= y < e.len() implies ((#[trigger] e[y]) matches RxRecEv::Validated(q, i, j)
@@ -606,14 +616,14 @@ pub proof fn lemma_heard_cat(a: Paths, b: Paths, c: Paths, e1: Seq<RxRecEv>, e2:
             assert(v == tr(b, q)[n]);
             assert(path_ev_ok(tr(b, q)[n], q, e1, hs, cx));
             if v is Validated {
-                let i = choose|i: nat| #[trigger] e1.contains(RxRecEv::Burst(i)) && i < cx.packets.len() && cx.packets[i as int].kind is Handshake;
-                assert(e.contains(RxRecEv::Burst(i)));
+                let i = choose|i: nat| #[trigger] handshake_done(e1, i) && i < cx.packets.len() && cx.packets[i as int].kind is Handshake;
+                assert(handshake_done(e, i));
             }
         } else {
             assert(path_ev_ok(v, q, e2, hs, cx));
             if v is Validated {
-                let i = choose|i: nat| #[trigger] e2.contains(RxRecEv::Burst(i)) && i < cx.packets.len() && cx.packets[i as int].kind is Handshake;
-                assert(e.contains(RxRecEv::Burst(i)));
+                let i = choose|i: nat| #[trigger] handshake_done(e2, i) && i < cx.packets.len() && cx.packets[i as int].kind is Handshake;
+                assert(handshake_done(e, i));
             }
         }
     }
@@ -709,7 +719,7 @@ pub open spec fn path_frames(d: SpecOutDatagram) -> Seq<SpecFrame> {
 pub open spec fn frame_out(e: AmpEv, f: SpecFrame, now: u64, n: nat) -> bool {
     match f {
         SpecFrame::PathResponse(x) => e matches AmpEv::Echoed(y) && y@ == x,
-        SpecFrame::PathChallenge(x) => e matches AmpEv::Asked { data, padded, now: t } && data@ == x && t == now && padded == (n == 1200),
+        SpecFrame::PathChallenge(x) => e matches AmpEv::Asked { data, padded, now: t, pto_us: _ } && data@ == x && t == now && padded == (n == 1200),
         _ => false,
     }
 }
@@ -746,11 +756,11 @@ pub proof fn lemma_sent_none(a: Paths, now: u64)
 }
 
 /// The frames owed on a path are no datagram: §8.1's count waits for the send.
-pub proof fn lemma_owed_unsent(t: Seq<AmpEv>, p: SpecPath, padded: bool, now: u64)
+pub proof fn lemma_owed_unsent(t: Seq<AmpEv>, p: SpecPath, padded: bool, now: u64, pto_us: u64)
     ensures
-        sent_entries(t + owed_evs(p, padded, now)) == sent_entries(t),
+        sent_entries(t + owed_evs(p, padded, now, pto_us)) == sent_entries(t),
 {
-    let es = owed_evs(p, padded, now);
+    let es = owed_evs(p, padded, now, pto_us);
     assert forall|i: int| 0 <= i < es.len() implies !(#[trigger] es[i] is Sent) by {
         if i < p.responses.len() {
             assert(es[i] == AmpEv::Echoed(p.responses[i]));
@@ -793,21 +803,21 @@ pub proof fn lemma_sent_plain(a: Paths, b: Paths, d: SpecOutDatagram, now: u64)
 }
 
 /// The events of taking the frames owed on a path (`take_path_frames`): its responses, then its owed challenge.
-pub open spec fn owed_evs(p: SpecPath, padded: bool, now: u64) -> Seq<AmpEv> {
+pub open spec fn owed_evs(p: SpecPath, padded: bool, now: u64, pto_us: u64) -> Seq<AmpEv> {
     p.responses.map_values(|x: [u8; 8]| AmpEv::Echoed(x)) + if p.owed {
-        seq![AmpEv::Asked { data: (p.challenge->0).0, padded, now }]
+        seq![AmpEv::Asked { data: (p.challenge->0).0, padded, now, pto_us }]
     } else {
         Seq::empty()
     }
 }
 
 /// The datagram of the frames owed on its path (`fs`, taken from `a` to `m`), then charged (`b`).
-pub proof fn lemma_sent_owed(a: Paths, m: Paths, b: Paths, d: SpecOutDatagram, padded: bool, now: u64)
+pub proof fn lemma_sent_owed(a: Paths, m: Paths, b: Paths, d: SpecOutDatagram, padded: bool, now: u64, pto_us: u64)
     requires
         a.has(d.path),
         kept(a, m, d.path),
         kept(m, b, d.path),
-        m.amp_trace(d.path) == a.amp_trace(d.path) + owed_evs(a.path(d.path), padded, now),
+        m.amp_trace(d.path) == a.amp_trace(d.path) + owed_evs(a.path(d.path), padded, now, pto_us),
         b.amp_trace(d.path) == m.amp_trace(d.path).push(AmpEv::Sent(out_datagram_len(d))),
         a.path(d.path).owed ==> padded == (out_datagram_len(d) == 1200),
         d.packets.len() == 1,
@@ -819,7 +829,7 @@ pub proof fn lemma_sent_owed(a: Paths, m: Paths, b: Paths, d: SpecOutDatagram, p
     reveal(paths_sent);
     let p = a.path(d.path);
     let fs = path_frames_of(p);
-    let es = owed_evs(p, padded, now);
+    let es = owed_evs(p, padded, now, pto_us);
     let (t, u) = (tr(a, d.path), tr(b, d.path));
     assert(b.ids() == a.ids());
     assert forall|q: PathId| q != d.path implies #[trigger] tr(b, q) == tr(a, q) by {

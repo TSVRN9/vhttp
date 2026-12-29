@@ -5,17 +5,7 @@ use vstd::prelude::*;
 
 use crate::master::*;
 use crate::theorem::*;
-use crate::gone_waited::lemma_three;
-use crate::home_new::theirs;
-use quic::api::recovery::{rec_init, rtt_base, rtt_init};
-use quic::payload::PacketKind;
-#[cfg(verus_keep_ghost)]
-use quic::api_spec::conn_view::SpecConn;
-#[cfg(verus_keep_ghost)]
-use quic::api_spec::conn_vocab::unfold::{lemma_unfold_v_peer_mad_spec, lemma_unfold_v_peer_tp_known_spec};
-#[cfg(verus_keep_ghost)]
-use quic::api_spec::ld_rtt::rtt_like;
-use tls::flight::SpecTlsEvent;
+use quic::api::recovery::rtt_init;
 #[cfg(verus_keep_ghost)]
 use quic::api_spec::conn_api::SpecPathRtt;
 
@@ -82,42 +72,6 @@ pub proof fn lemma_mute_rtt(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, t
             lemma_mute_acked(h, cfg, l, q, a.last(), p.frames.len() as int, to);
         }
     }
-}
-
-/// A connection that took the client's parameters, or whose client names no more than the default max_ack_delay (RFC 9000 §18.2), allows for
-/// that delay, open or not.
-pub proof fn lemma_mad_floor(c: SpecConn, ev: Seq<SpecTlsEvent>)
-    requires
-        theirs(c, ev),
-        c.v_peer_tp_known_spec() || their_mad(ev) <= 25_000,
-    ensures
-        c.v_peer_mad_spec() >= their_mad(ev),
-{
-    reveal(theirs);
-    lemma_unfold_v_peer_mad_spec(c);
-    lemma_unfold_v_peer_tp_known_spec(c);
-}
-
-/// The probe timeout of such a connection that has the initial round trip is no less than the one `gone_ok` waits three of, for acts that sent
-/// nothing ack-eliciting.
-pub proof fn lemma_born_pto(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, x: Addr, n: SpecSlot)
-    requires
-        quic::conn::conn_ld_ok(n.q.h3s.conn),
-        crate::slot_paths::slot_on_paths(n),
-        n.addrs.contains_key(0),
-        rtt_like(rec_init(0), n.q.h3s.conn.ld.now_state().v, 0),
-        theirs(n.q.h3s.conn, tls(h, cfg, l, a).1),
-        n.q.h3s.conn.v_peer_tp_known_spec() || their_mad(tls(h, cfg, l, a).1) <= 25_000,
-        unasking(pkts(h, a)),
-        current_path(h, cfg, l, a) == x,
-    ensures
-        3 * n.q.h3s.conn.v_pto_spec() >= three_ptos(h, cfg, l, a),
-{
-    let c = n.q.h3s.conn;
-    lemma_mad_floor(c, tls(h, cfg, l, a).1);
-    lemma_mute_rtt(h, cfg, l, a, x);
-    crate::gone_kept::lemma_pto_tail(n);
-    lemma_three(h, cfg, l, a, x);
 }
 
 } // verus!

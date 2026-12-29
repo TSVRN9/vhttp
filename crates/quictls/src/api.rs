@@ -148,6 +148,23 @@ pub open spec fn qs_reset_step(
     &&& crate::api_spec::qs_gone::timer_told(old)
 }
 
+/// `count_record()`: one record of loss recovery's queue processed. Only the connection moves, by `count_record`'s
+/// relation; nothing is received, and h3 and the glue's fields stay.
+pub open spec fn qs_count_step(old: SpecQuicServer, new: SpecQuicServer) -> bool {
+    &&& qs_h3s_only(old, new)
+    &&& h3s_conn_only(old.h3s, new.h3s)
+    &&& quic::api_spec::conn_record::conn_step_counted(old.v_conn_spec(), new.v_conn_spec())
+    // RFC 9002 §6.2.1: what the loss detection timer reads was told by its log.
+    &&& crate::api_spec::qs_gone::timer_told(old)
+    &&& h3s_held_ok(new.h3s)
+    &&& crate::api_spec::qs_view::h3_on(new)
+}
+
+/// `count_record`'s work: the connection's step and the key slots' sync, both constants.
+pub open spec fn x_qs_count() -> nat {
+    quic::api::cost::x_bstep() + 4 * crate::qsg::cost::k_h3s()
+}
+
 /// `retire()`: today's `retire_closed` ensures (a Closed connection's structures to its teardown slots, the backlog
 /// measure not raised); only the connection and the key slots move, and those of a connection not Closed stay.
 pub open spec fn qs_retire_step(old: SpecQuicServer, new: SpecQuicServer) -> bool {
@@ -437,6 +454,8 @@ pub trait QuicServerApi<'a>: Sized {
             final(self).wf(),
             r.1.wf(),
             transmit_step(old(self).view(), now, final(self).view(), r.0, r.1@),
+            // A send leaves recovery's queue empty, if it was.
+            !quic::conn::v_has_records(old(self).view().h3s.conn) ==> !quic::conn::v_has_records(final(self).view().h3s.conn),
             old(b).n() - final(b).n() <= x_qs_bytes(MAX_DATAGRAM as nat, old(self).mem_len()),
             Self::capped() ==> final(b).asked() <= old(b).asked() + m_transmit(),
     ;
@@ -571,6 +590,34 @@ pub trait QuicServerApi<'a>: Sized {
             qs_reset_step(old(self).view(), tail@, now, final(self).view(), ev@),
             old(b).n() - final(b).n() <= x_qs_bytes(qs_events(old(self).view()) + B_PUMP as nat, old(self).mem_len()),
             Self::capped() ==> final(b).asked() <= old(b).asked() + m_reset(),
+    ;
+
+    /// Whether loss recovery has a record still to process.
+    fn has_records(&self, Tracked(b): Tracked<&mut Budget>) -> (r: bool)
+        requires
+            self.wf(),
+            old(b).n() >= quic::api::cost::x_conn(0),
+        ensures
+            final(b).asked() <= old(b).asked(),
+            old(b).n() - final(b).n() <= quic::api::cost::x_conn(0),
+            r == quic::conn::v_has_records(self.view().v_conn_spec()),
+    ;
+
+    /// One record of loss recovery's queue processed, in constant work: a caller empties the queue before it sends.
+    fn count_record(&mut self, Tracked(b): Tracked<&mut Budget>)
+        requires
+            old(self).wf(),
+            old(b).n() >= x_qs_count(),
+        ensures
+            final(self).wf(),
+            qs_count_step(old(self).view(), final(self).view()),
+            quic::conn::v_rec_measure(old(self).view().v_conn_spec()) <= 2 * quic::api::recovery::MAX_RECORDS,
+            quic::conn::v_has_records(old(self).view().v_conn_spec()) ==> quic::conn::v_rec_measure(
+                final(self).view().v_conn_spec()) < quic::conn::v_rec_measure(old(self).view().v_conn_spec()),
+            old(b).n() - final(b).n() <= x_qs_count(),
+            Self::capped() ==> final(b).asked() + quic::api_spec::mem_ask::m_c_weight() * quic::conn::v_rec_measure(
+                final(self).view().v_conn_spec()) <= old(b).asked() + quic::api_spec::mem_ask::m_c_weight()
+                * quic::conn::v_rec_measure(old(self).view().v_conn_spec()),
     ;
 
     /// 9b4 D9: a Closed connection's live structures to its teardown slots, in O(1).
@@ -894,6 +941,7 @@ pub proof fn sat_qs_accept(d: Seq<u8>, path: PathId, now: u64, r: SpecRand, tp: 
 pub proof fn sat_qs_transmit(c: SpecConn, c2: SpecConn, t: SpecTls, now: u64) -> (r: (SpecQuicServer, SpecQuicServer))
     requires
         conn_step_poll_transmit(c, c2, now, None),
+        !quic::conn::v_has_records(c) ==> !quic::conn::v_has_records(c2),
         v_crypto_held_ok(c),
         sat_tls_ok(c, t),
         h3s_silent(c),
@@ -1672,6 +1720,7 @@ pub proof fn sat_QuicServerApi(
         !h3s_can_start(cr),
         h3s_conn_refl(cr),
         conn_step_poll_transmit(c, cp, now, None),
+        !quic::conn::v_has_records(c) ==> !quic::conn::v_has_records(cp),
         quic::api::conn::conn_inv(c),
         quic::api::conn::conn_inv(cp),
         v_crypto_held_ok(cp),

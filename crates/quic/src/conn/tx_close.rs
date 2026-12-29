@@ -478,6 +478,8 @@ impl Connection {
             forall|i: int| 0 <= i < d@.packets.len() ==> out_packet_sized(#[trigger] d@.packets[i]),
             forall|i: int| 0 <= i < d@.packets.len() ==> self.close_built(#[trigger] d@.packets[i], spaces[i]),
             out_datagram_len(d@) <= CLOSE_PACKET_MAX * 2,
+            spaces.len() == 1 && spaces[0] is OneRtt && (self.close_spec() matches Some(c) && c.2.len() == 0) ==> out_datagram_len(d@)
+                <= CLOSE_BARE_MAX,
     {
         let s = d@.packets;
         assert forall|i: int| 0 <= i < s.len() implies out_packet_sized(#[trigger] s[i]) by {
@@ -492,6 +494,24 @@ impl Connection {
                 requires
                     s.len() <= 2,
             ;
+        }
+        if spaces.len() == 1 && spaces[0] is OneRtt && (self.close_spec() matches Some(c) && c.2.len() == 0) {
+            let c = self.close_spec()->Some_0;
+            let p = s[0];
+            assert(self.close_built(p, spaces[0]));
+            let g = close_frame_spec(c.0, c.1, c.2, PacketKind::OneRtt);
+            assert(p.frames =~= seq![g]);
+            assert(g->ConnectionClose_reason.len() == 0);
+            assert(frame_wf(g)) by {
+                assert(out_packet_wf(p, self.sent(spaces[0]).largest_acked_spec()));
+            }
+            lemma_close_len(g);
+            assert(seq![g] =~= Seq::<SpecFrame>::empty().push(g));
+            lemma_frames_bytes_push(Seq::<SpecFrame>::empty(), g);
+            assert(packets_len(s.drop_last()) == 0) by {
+                assert(s.drop_last() =~= Seq::<SpecOutPacket>::empty());
+            }
+            assert(s.last() == p);
         }
     }
 
@@ -524,7 +544,11 @@ impl Connection {
         &&& (r is None ==> m.tx_pns_same(a))
         &&& (r is Some ==> m.lc.phase_spec() is Closing)
         &&& (m.lc.phase_spec() is Closed || (m.lc.phase_spec() is Closing
-                && m.lc.deadline_spec() == a.lc.deadline_spec()))
+                && m.lc.deadline_spec() == if r is Some && a.lc.choice_spec() && !a.lc.first_sent_spec() {
+                    Some(crate::lifecycle::restart_at(a.lc.deadline_spec(), a.now, m.pto_spec()))
+                } else {
+                    a.lc.deadline_spec()
+                }))
         &&& m.expiries_kept(a)
         &&& crate::api_spec::path_heard::paths_sent(a.paths, m.paths, match r { Some(d) => Some(d@), None => None }, a.now)
         &&& Connection::streams_cut(a, m)
@@ -632,6 +656,11 @@ impl Connection {
             proof {
                 assert(n <= CLOSE_DATAGRAM_MAX) by { assert(CLOSE_PACKET_MAX * 2 == CLOSE_DATAGRAM_MAX); }
                 self.lc.lemma_may_send(n, CLOSE_DATAGRAM_MAX);
+                if self.complete && (self.close_spec() matches Some(c) && c.2.len() == 0) {
+                    assert(spaces@.len() == 1 && spaces@[0] is OneRtt);
+                    assert(n <= CLOSE_BARE_MAX);
+                    self.lc.lemma_may_send(n, CLOSE_BARE_MAX);
+                }
             }
             return None;
         }
@@ -680,7 +709,13 @@ impl Connection {
             final(self).close_sent(o, out_datagram_len(d@)),
             final(self).path_rules(o, d@),
             final(self).poll_left() < old(self).poll_left(),
-            final(self).lc.phase_spec() is Closing && final(self).lc.deadline_spec() == old(self).lc.deadline_spec(),
+            final(self).lc.phase_spec() is Closing,
+            final(self).now == old(self).now,
+            final(self).lc.deadline_spec() == if old(self).lc.choice_spec() && !old(self).lc.first_sent_spec() {
+                Some(crate::lifecycle::restart_at(old(self).lc.deadline_spec(), old(self).now, final(self).pto_spec()))
+            } else {
+                old(self).lc.deadline_spec()
+            },
             final(self).expiries_kept(*old(self)),
             crate::api_spec::path_heard::paths_sent(old(self).paths, final(self).paths, Some(d@), old(self).now),
             Connection::streams_cut(*old(self), *final(self)),
@@ -705,7 +740,9 @@ impl Connection {
         }
         let ghost c = *self;
         self.commit_datagram(q, d, Tracked(bud));
-        self.lc.on_close_sent(n);
+        let pto = self.pto();
+        let ghost cl = *self;
+        self.lc.on_close_sent(n, self.now, pto);
         proof {
             self.lemma_only_logged(c);
             self.lemma_built_sent(c, o, d@);

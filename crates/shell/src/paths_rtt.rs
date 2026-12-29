@@ -252,7 +252,7 @@ pub proof fn lemma_paths_unmet(h: Seq<Ev>, cfg: SpecConfig, l: Life, run: Seq<Sp
 
 /// At view `k`: no two paths of the led slot `c` are to one address.
 #[verifier::spinoff_prover]
-proof fn lemma_apart_at(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, k: int, c: ConnId)
+pub proof fn lemma_apart_at(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, k: int, c: ConnId)
     requires
         server_ok_run(h, cfg, run, units),
         0 <= k <= units.len(),

@@ -156,6 +156,8 @@ mod accept;
 mod mem;
 // CONN-IF (QC6A2-R10): the budgeted chain's recovery over the view (`conn_has_backlog`, `backlog_step`).
 mod rec_view;
+// `count_record`'s bridge, by hand.
+mod counted;
 mod rec_pump;
 mod rec_room;
 mod tx_probe;
@@ -1281,6 +1283,10 @@ impl Connection {
         self.phase_spec() is Closing ==> {
             &&& self.lc.may_send_spec(CLOSE_DATAGRAM_MAX) ==> self.budget_at(self.paths.active_spec()) < CLOSE_DATAGRAM_MAX
             &&& self.closes() == 0 ==> self.budget_at(self.paths.active_spec()) < CLOSE_DATAGRAM_MAX
+            &&& self.complete && (self.close_spec() matches Some(c) && c.2.len() == 0) ==> {
+                &&& self.lc.may_send_spec(CLOSE_BARE_MAX) ==> self.budget_at(self.paths.active_spec()) < CLOSE_BARE_MAX
+                &&& self.closes() == 0 ==> self.budget_at(self.paths.active_spec()) < CLOSE_BARE_MAX
+            }
         }
     }
 
@@ -2601,7 +2607,8 @@ impl Connection {
         &&& forall|k: PacketKind, p: nat| #[trigger] new.crypto_received(k, p) == old.crypto_received(k, p)
         &&& forall|k: PacketKind| #[trigger] new.live(k) == old.live(k)
         &&& new.peer_tp_known_spec() == old.peer_tp_known_spec()
-        &&& new.peer_ids().zero_len_spec() == old.peer_ids().zero_len_spec()
+        // The client's IDs are the same (`rx_followed`).
+        &&& crate::api_spec::conn_paths::ids_stand(new.peer_ids(), old.peer_ids())
         &&& new.rx_measure() <= old.rx_measure()
         &&& old.stream_backlog() ==> new.rx_measure() < old.rx_measure()
         // The send side's teardown (D10 (e)): a CRYPTO send context's slot or a closed connection's streams.

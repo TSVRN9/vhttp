@@ -56,10 +56,6 @@ use quictls::api_spec::qs_view::{SpecQuicServer, SpecRand};
 #[cfg(verus_keep_ghost)]
 use quictls::shut::closes_it;
 
-use crate::gone_home::{end_told_home, gone_else_home};
-#[cfg(verus_keep_ghost)]
-use quic::conn::conn_two_paths;
-
 verus! {
 
 // =====================================================================================================================
@@ -318,7 +314,6 @@ pub proof fn lemma_logs_gone(h: Seq<Ev>, a: Seq<Act>, at: int, c: SpecConn)
         closed_sent(c) || peer_end(c) || token_end(h.take(at), c) || retire_end(c) || spent_all(c.out_log),
     ensures
         end_told(h, a, at),
-        !retire_end(c) ==> end_told_home(h, a, at),
 {
     reveal(logs_as);
     reveal(end_told);
@@ -373,7 +368,6 @@ pub proof fn lemma_drain_gone(h: Seq<Ev>, a: Seq<Act>, b: Seq<Act>, at: int, at2
         peer_end(c) || token_end(h.take(at), c),
     ensures
         end_told(h, b, at2),
-        end_told_home(h, b, at2),
 {
     lemma_in_quiet(h, a, b);
     reveal(logs_as);
@@ -662,7 +656,7 @@ proof fn lemma_path_asked(h: Seq<Ev>, o: Map<int, int>, j: int, n: int, a: Seq<A
         amp_told(h, o, j, n, a, q, m),
         q.h3s.conn.v_phase_spec() is Open,
         q.h3s.conn.paths.paths.wf(),
-        expired(q.h3s.conn.paths.paths.path(q.h3s.conn.paths.paths.active_spec()), now, p),
+        expired(q.h3s.conn.paths.paths.path(q.h3s.conn.paths.paths.active_spec()), now),
     ensures
         asked_path(h, a),
 {
@@ -684,7 +678,7 @@ proof fn lemma_path_ever(h: Seq<Ev>, o: Map<int, int>, j: int, n: int, a: Seq<Ac
     requires
         amp_told(h, o, j, n, a, q, m),
         q.h3s.conn.paths.paths.wf(),
-        expired(q.h3s.conn.paths.paths.path(q.h3s.conn.paths.paths.active_spec()), now, p),
+        expired(q.h3s.conn.paths.paths.path(q.h3s.conn.paths.paths.active_spec()), now),
     ensures
         asked_ever(h, a),
 {
@@ -839,7 +833,7 @@ proof fn lemma_timed_by(h: Seq<Ev>, cfg: SpecConfig, l: Life, a0: Seq<Act>, a: S
 /// The timer unit `u` found the time over for the challenge on the path that slot `c` uses.
 pub open spec fn path_out(s: SpecServer, u: Unit, c: ConnId) -> bool {
     let k = s.slots[c].q.h3s.conn;
-    expired(k.paths.paths.path(k.paths.paths.active_spec()), clamped(u->Timer_now, k.now), k.v_pto_spec())
+    expired(k.paths.paths.path(k.paths.paths.active_spec()), clamped(u->Timer_now, k.now))
 }
 
 /// ... if a path in use had not answered in time.
@@ -1238,7 +1232,7 @@ proof fn lemma_addrs_step(h: Seq<Ev>, old: SpecServer, u: Unit, new: SpecServer,
     reveal(addrs_came);
 }
 
-proof fn lemma_addrs_upto(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, k: int)
+pub(crate) proof fn lemma_addrs_upto(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, k: int)
     requires
         server_ok_run(h, cfg, run, units),
         0 <= k <= units.len(),
@@ -1528,14 +1522,6 @@ pub proof fn lemma_gone_how_said(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServe
             ||| failed_shut(h, cfg, ls[j], led_of(run, units, i).0.ls[j].acts)
             ||| exists|m: int| #[trigger] timed_slot(run, units, m, i, c)
         }),
-        // with one path the client's asking us to retire connection IDs is no ground
-        !conn_two_paths(run[i].slots[c].q.h3s.conn) ==> {
-            let j = led_of(run, units, i).0.who[c];
-            ||| gone_else_home(h, cfg, ls[j], led_of(run, units, i).0.ls[j].acts, run[i].hist.len() as int)
-            ||| moved_about(h, ls[j])
-            ||| failed_shut(h, cfg, ls[j], led_of(run, units, i).0.ls[j].acts)
-            ||| exists|m: int| #[trigger] timed_slot(run, units, m, i, c)
-        },
 {
     hide(server_ok_run);
     reveal(run_told);

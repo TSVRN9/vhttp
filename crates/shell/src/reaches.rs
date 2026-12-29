@@ -32,7 +32,7 @@ pub proof fn lemma_datagram_turn(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServe
     requires
         server_ok_run(h, cfg, run, units),
         0 <= k < units.len(),
-        units[k] is Datagram,
+        units[k] is Datagram || units[k] is Dropped,
         run[k].hist.is_prefix_of(h),
         run[k].hist.len() < h.len(),
         !(h[run[k].hist.len() as int] is Clock),
@@ -47,7 +47,11 @@ pub proof fn lemma_datagram_turn(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServe
     let p = place_of(run, units, k);
     lemma_led_step(h, cfg, run, units, k);
     lemma_led_heard(h, cfg, run, units, k);
-    lemma_turn_at(s.hist, units[k], p);
+    if units[k] is Datagram {
+        lemma_turn_at(s.hist, units[k], p);
+    } else {
+        assert(crate::theorem::half_at(s.hist, p.0, false, units[k]->Dropped_pool));
+    }
     let r = p.0;
     assert forall|i: int| r - 1 < i <= n implies !(#[trigger] h[i] is Clock) by {
         if i < n {
@@ -155,6 +159,40 @@ pub proof fn lemma_reaches(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, un
     reveal(lives_are);
     let c = lemma_led_there(s, w, h, ls, j, r - 1);
     lemma_reached_at(h, cfg, s, w, ls, j, r, c, units[k]->Datagram_d, x);
+    c
+}
+
+/// A datagram that was dropped for want of fresh IDs names no such life: the table would have led it there.
+#[verifier::spinoff_prover]
+pub proof fn lemma_reaches_dropped(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ls: Seq<Life>, k: int, j: int, x: Seq<u8>) -> (c: ConnId)
+    requires
+        server_ok_run(h, cfg, run, units),
+        0 <= k < units.len(),
+        units[k] is Dropped,
+        routes_held(run[k]),
+        run[k].cfg == cfg,
+        run[k].hist.is_prefix_of(h),
+        run[k].hist.len() < h.len(),
+        !(h[run[k].hist.len() as int] is Clock),
+        lives_are(run, units, ls),
+        0 <= j < ls.len(),
+        ticks_ok(h, ls[j]),
+        until_tick(ls[j], tick_of(h, run[k].hist.len() as int)) is Some,
+        dcid_of(units[k]->Dropped_d) == Some(x),
+        names(h, cfg, ls[j], run[k].hist.len() as int, x),
+    ensures
+        reached(run[k], led_of(run, units, k).0, units[k]->Dropped_d, c, j),
+{
+    hide(server_ok_run);
+    let (s, w) = (run[k], led_of(run, units, k).0);
+    let r = lemma_datagram_turn(h, cfg, run, units, k);
+    lemma_led_step(h, cfg, run, units, k);
+    lemma_led_heard(h, cfg, run, units, k);
+    lemma_drawn_for(h, cfg, run, units, k);
+    lemma_later(h, cfg, run, units, k, units.len() as int);
+    reveal(lives_are);
+    let c = lemma_led_there(s, w, h, ls, j, r - 1);
+    lemma_reached_at(h, cfg, s, w, ls, j, r, c, units[k]->Dropped_d, x);
     c
 }
 

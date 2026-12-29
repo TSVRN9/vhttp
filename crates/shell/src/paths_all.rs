@@ -74,6 +74,70 @@ pub open spec fn open_carried(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: S
             h, run, units, i, c) ==> queue_at(h, run, units, i + 1, c))
 }
 
+/// `dg_held` of the units before `n` only.
+#[verifier::opaque]
+pub open spec fn dg_held_upto(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<SpecServer>, units: Seq<Unit>, n: int) -> bool {
+    forall|i: int, c: ConnId|
+        0 <= i < n && i < units.len() && led_of(run, units, i).0.who.contains_key(c) && open_led(run, units, i + 1, c) && dg_case(run, units, i, c)
+            && carried(h, cfg, ls, run, units, i, c) ==> answers_kept(h, run, units, i, c) && roads_kept(#[trigger] dg_of(cfg, ls, run, units, h, i, c))
+}
+
+/// `open_carried` of the units before `n` only.
+#[verifier::opaque]
+pub open spec fn open_carried_upto(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<SpecServer>, units: Seq<Unit>, n: int) -> bool {
+    forall|i: int, c: ConnId|
+        0 <= i < n && i < units.len() && led_of(run, units, i).0.who.contains_key(c) && open_led(run, units, i + 1, c) && !quiet_unit(run, units, i, c)
+            && !dg_case(run, units, i, c) && carried(h, cfg, ls, run, units, i, c) ==> #[trigger] carried(h, cfg, ls, run, units, i + 1, c) && (queue_at(
+            h, run, units, i, c) ==> queue_at(h, run, units, i + 1, c))
+}
+
+/// The premises of a whole run are those of its units before any `n`.
+pub proof fn lemma_held_upto(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<SpecServer>, units: Seq<Unit>, n: int)
+    ensures
+        dg_held(h, cfg, ls, run, units) ==> dg_held_upto(h, cfg, ls, run, units, n),
+        open_carried(h, cfg, ls, run, units) ==> open_carried_upto(h, cfg, ls, run, units, n),
+{
+    reveal(dg_held);
+    reveal(dg_held_upto);
+    reveal(open_carried);
+    reveal(open_carried_upto);
+}
+
+/// The round trips of every open slot at every view up to `m` (RFC 9002 §5), from what the units before `m` are held to: nothing
+/// of a later unit.
+#[verifier::spinoff_prover]
+pub proof fn lemma_rtt_upto(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<SpecServer>, units: Seq<Unit>, m: int)
+    requires
+        server_ok_run(h, cfg, run, units),
+        0 <= m <= units.len(),
+        tps_as(led_of(run, units, m).0, ls),
+        dg_held_upto(h, cfg, ls, run, units, m),
+        open_carried_upto(h, cfg, ls, run, units, m),
+    ensures
+        forall|k: int, c: ConnId| 0 <= k <= m && #[trigger] open_led(run, units, k, c) ==> rtt_view(h, cfg, ls, run, units, k, c),
+{
+    hide(server_ok_run);
+    assert forall|k: int, c: ConnId| 0 <= k <= m && #[trigger] open_led(run, units, k, c) implies rtt_view(h, cfg, ls, run, units, k, c) by {
+        crate::resting::lemma_tps_back(h, cfg, run, units, ls, k, m);
+        lemma_upto_less(h, cfg, ls, run, units, k, m);
+        lemma_carried_upto(h, cfg, ls, run, units, k, c);
+        crate::paths_rtt::lemma_apart_at(h, cfg, run, units, k, c);
+        lemma_carried_rtt(h, cfg, ls, run, units, k, c);
+    }
+}
+
+/// What holds of the units before `n` holds of those before an earlier view.
+pub proof fn lemma_upto_less(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<SpecServer>, units: Seq<Unit>, k: int, n: int)
+    requires
+        k <= n,
+    ensures
+        dg_held_upto(h, cfg, ls, run, units, n) ==> dg_held_upto(h, cfg, ls, run, units, k),
+        open_carried_upto(h, cfg, ls, run, units, n) ==> open_carried_upto(h, cfg, ls, run, units, k),
+{
+    reveal(dg_held_upto);
+    reveal(open_carried_upto);
+}
+
 /// `rtt_view` is the round trips of `carried`.
 #[verifier::spinoff_prover]
 pub proof fn lemma_carried_rtt(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<SpecServer>, units: Seq<Unit>, k: int, c: ConnId)
@@ -281,8 +345,8 @@ proof fn lemma_quiet_spaces(h: Seq<Ev>, cfg: SpecConfig, l: Life, b: Seq<Act>, t
 proof fn lemma_carried_next(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<SpecServer>, units: Seq<Unit>, i: int, c: ConnId)
     requires
         server_ok_run(h, cfg, run, units),
-        dg_held(h, cfg, ls, run, units),
-        open_carried(h, cfg, ls, run, units),
+        dg_held_upto(h, cfg, ls, run, units, i + 1),
+        open_carried_upto(h, cfg, ls, run, units, i + 1),
         0 <= i < units.len(),
         tps_as(led_of(run, units, i).0, ls),
         tps_as(led_of(run, units, i + 1).0, ls),
@@ -295,8 +359,8 @@ proof fn lemma_carried_next(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq
         queue_at(h, run, units, i + 1, c),
 {
     hide(server_ok_run);
-    reveal(dg_held);
-    reveal(open_carried);
+    reveal(dg_held_upto);
+    reveal(open_carried_upto);
     if quiet_unit(run, units, i, c) {
         lemma_quiet_win(h, cfg, ls, run, units, i, c);
         lemma_quiet_carried(h, cfg, ls, run, units, i, c);
@@ -365,8 +429,8 @@ proof fn lemma_dg_queue_next(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Se
 proof fn lemma_carried_upto(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<SpecServer>, units: Seq<Unit>, k: int, c: ConnId)
     requires
         server_ok_run(h, cfg, run, units),
-        dg_held(h, cfg, ls, run, units),
-        open_carried(h, cfg, ls, run, units),
+        dg_held_upto(h, cfg, ls, run, units, k),
+        open_carried_upto(h, cfg, ls, run, units, k),
         0 <= k <= units.len(),
         tps_as(led_of(run, units, k).0, ls),
         open_led(run, units, k, c),
@@ -383,6 +447,7 @@ proof fn lemma_carried_upto(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq
         if led_of(run, units, i).0.who.contains_key(c) {
             lemma_was_open(h, cfg, run, units, i, c);
             crate::fits_run::lemma_tps_back(h, cfg, ls, run, units, i);
+            lemma_upto_less(h, cfg, ls, run, units, i, k);
             lemma_carried_upto(h, cfg, ls, run, units, i, c);
             lemma_carried_next(h, cfg, ls, run, units, i, c);
         } else {
@@ -409,6 +474,7 @@ pub proof fn lemma_paths_carried(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run
     assert forall|k: int, c: ConnId| 0 <= k <= units.len() && #[trigger] open_led(run, units, k, c) implies carried(h, cfg, ls, run, units, k, c)
         && queue_at(h, run, units, k, c) by {
         lemma_tps_upto(h, cfg, ls, run, units, k);
+        lemma_held_upto(h, cfg, ls, run, units, k);
         lemma_carried_upto(h, cfg, ls, run, units, k, c);
     }
 }

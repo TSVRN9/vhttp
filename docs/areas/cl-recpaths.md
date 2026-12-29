@@ -212,7 +212,12 @@ still in use after it. `tp_is`, `tab_home`, `apart_all` and the time are derived
 a datagram's loss passes are all by the path the connection was on as it arrived. `quictls::qsg::rans::lemma_read_receive`: so of
 the whole of a `receive` on a connection that has its 1-RTT keys, `w` being the slot of its active path before the call. Without the
 keys `rans::lemma_read_young` has it, the refeed of the completing call included: the connection's one path is the handshake's
-(RFC 9000 §9, `held::one_path`; `paths_heard::young_dg`), so there is no second case. Not said of the pump of a kept datagram.
+(RFC 9000 §9, `held::one_path`; `paths_heard::young_dg`), so there is no second case.
+
+The pump of a kept datagram, in quictls (`qsg::rans::lemma_moved_pump`, `pump_refed` now carrying `conn_moved`): from the state `v1`
+after recovery's own step, `log_moved` over the entries of the refeed (or of none) and `ld_on` by `v1`'s active path. No caller yet:
+in the shell the unit is still in `open_carried`, and it needs `Dg` to begin at `v1` (the acts of the `Pump` step) and, in the run of
+acts, `Persist` over several paths (step 6, not proved of a run) and `Dropped`.
 
 `paths_heard` calls it from a run (`all_held`: see Step 4). `lemma_dg_of`: for a slot that hears a datagram on a path it has, no new path
 starting (`dg_case`), `server_ok_run` and `view_all` of the view before give `Dg::runs` and `Dg::begun` (`dg_of`). `lemma_dg_next`:
@@ -293,3 +298,18 @@ new path) and `quic::api_spec::ld_batches::lemma_batch_sent` (every record of a 
 - Not done: wiring `data_fits` and `grows_met` into `act_ok`, once `dg_held` and `open_carried` are proved.
 - Found: `paths_told`'s `same_window` compares the controller's `epoch`; recovery counts it up at each validation (`rec_step_validated`)
   and `master::cc` never does, so it cannot hold of a validated path. The step 7 lemmas ask only for `cwnd`. Told recpaths.
+## `gone_ok` of a client that moved (`gone_moved`, on phase-cl-goneshut 0aa4e402a, merged here)
+
+`gone_ok` reads a path only through `three_ptos` of the current one. The timer's arm, with the premises `paths_told` and `on_the_road` at
+the view: `lemma_moved_pto_low` (the connection's PTO is at least the acts' for that path), `lemma_moved_waited` (a timer that fired had
+waited in full) and `lemma_moved_late` (the acts after it keep `gone_ok`, while they forget no current path and move it nowhere).
+`gone_closed` and `gone_stop` share the road premise `stays(a, s+1)`: from the last live act on, the current path does not change and is
+not forgotten. One address gives it (`lemma_home_stays`); of a client that moved the view must. Their case analyses take it, and the arms
+`lemma_moved_packet`, `lemma_moved_ours` and `lemma_stop_cases` hold of any client.
+
+Not done, so `gone_excused` keeps `!one_address`:
+- the run-level halves of the timer and stop arms (`lift_from`, `lemma_kept_else`), which ask `stayed` at one address;
+- `closed_held` is stated `forall x: one_address(x) ==> ..`, vacuous for a moved client, and `gone_held` counts amplification per `x`:
+  both need restating over the current path;
+- the TLS and birth arms (`gone_tls`, born connections), which read `rtt(x)`;
+- the proof at the views of `paths_told`, `on_the_road` and `stays`.

@@ -127,6 +127,61 @@ proof fn lemma_ack_flight(r: LdRun, i: int, k: PacketKind, z: int) -> (y: int)
     }
 }
 
+/// ... what flies after it, and the packets and their ages, are as before (split from `lemma_ack_queue_step` for the rlimit).
+#[verifier::spinoff_prover]
+proof fn lemma_ack_flying(h: Seq<Ev>, a: Seq<Act>, r: LdRun, i: int, m: Map<PathId, Addr>)
+    requires
+        ld_ok(r),
+        0 <= i < r.steps.len(),
+        ack_act(r.steps[i].act),
+        detects(r.at(i), r.steps[i].act).len() > 0 ==> agrees(a, r, i),
+        flying_ok(h, a, r.at(i), m),
+    ensures
+        ({
+            let b = a + step_acts(r.at(i), r.steps[i].act, r.steps[i].to, m);
+            flying_ok(h, b, r.at(i + 1), m) && pkts(h, b) == pkts(h, a) && forall|x: Pkt| #[trigger] too_old(h, b, x) == too_old(h, a, x)
+        }),
+{
+    hide(too_old);
+    hide(pkts);
+    let (s, act, t) = (r.at(i), r.steps[i].act, r.at(i + 1));
+    let ys = step_acts(s, act, r.steps[i].to, m);
+    let b = a + ys;
+    let d = detects(s, act);
+    lemma_fate_step(r, i);
+    lemma_fit(r, i);
+    lemma_step_at(r, i);
+    assert(takes(s, act).len() == 0);
+    assert forall|q: PathId| #[trigger] s.v.cc.contains_key(q) implies t.v.cc.contains_key(q) && t.v.cc[q].epoch == s.v.cc[q].epoch by {
+        lemma_cwnd_step_on(r, i, q);
+    }
+    if d.len() == 0 {
+        assert(ys =~= Seq::<Act>::empty()) by {
+            match act {
+                LdAct::Acked { i: x, j, .. } => {},
+                LdAct::Lost { n, .. } => {},
+                _ => {},
+            }
+        }
+        assert(b =~= a);
+    }
+    assert forall|k: PacketKind, z: int| 0 <= z < t.fl[sp(k)].len() implies of_queue(h, b, t, m, as_fate(k, #[trigger] t.fl[sp(k)][z])) by {
+        let y = lemma_ack_flight(r, i, k, z);
+        assert(of_queue(h, a, s, m, as_fate(k, s.fl[sp(k)][y])));
+        if d.len() == 0 {
+            assert(b =~= a);
+        }
+        assert(pkts(h, b) == pkts(h, a) && forall|x: Pkt| #[trigger] too_old(h, b, x) == too_old(h, a, x)) by {
+            if d.len() > 0 {
+                lemma_detect_still(h, a, ys, r, i, m);
+            }
+        }
+    }
+    if d.len() > 0 {
+        lemma_detect_still(h, a, ys, r, i, m);
+    }
+}
+
 /// One step of an ACK frame: the queue and what flies stay the acts'.
 #[verifier::spinoff_prover]
 proof fn lemma_ack_queue_step(h: Seq<Ev>, a: Seq<Act>, r: LdRun, i: int, m: Map<PathId, Addr>)
@@ -201,21 +256,7 @@ proof fn lemma_ack_queue_step(h: Seq<Ev>, a: Seq<Act>, r: LdRun, i: int, m: Map<
             assert(of_queue(h, a, s, m, w[n]));
         }
     }
-    assert forall|k: PacketKind, z: int| 0 <= z < t.fl[sp(k)].len() implies of_queue(h, b, t, m, as_fate(k, #[trigger] t.fl[sp(k)][z])) by {
-        let y = lemma_ack_flight(r, i, k, z);
-        assert(of_queue(h, a, s, m, as_fate(k, s.fl[sp(k)][y])));
-        if d.len() == 0 {
-            assert(b =~= a);
-        }
-        assert(pkts(h, b) == pkts(h, a) && forall|x: Pkt| #[trigger] too_old(h, b, x) == too_old(h, a, x)) by {
-            if d.len() > 0 {
-                lemma_detect_still(h, a, ys, r, i, m);
-            }
-        }
-    }
-    if d.len() > 0 {
-        lemma_detect_still(h, a, ys, r, i, m);
-    }
+    lemma_ack_flying(h, a, r, i, m);
 }
 
 /// The controller's queue through the steps `i` to `j` of `r`, all of an ACK frame: `c` is the acts before them.

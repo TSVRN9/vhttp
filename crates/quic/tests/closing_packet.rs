@@ -134,3 +134,61 @@ fn a_stop_with_no_budget_left_closes_in_silence() {
     c.on_timeout_b(end, &rnd(3), Tracked::assume_new());
     assert_eq!(c.phase(), Phase::Closed);
 }
+
+/// RFC 9000 §8.1: "receipt of a packet protected with Handshake keys confirms that the peer successfully processed an Initial packet. Once an
+/// endpoint has successfully processed a Handshake packet from the peer, it can consider the peer address to have been validated." So does the
+/// server for the packet it closes for: a client that used up what it may be sent hears why.
+#[test]
+fn a_close_for_a_handshake_packet_goes_whatever_was_sent() {
+    let first = || PlainPacket {
+        kind: PacketKind::Initial, dcid: S1.to_vec(), scid: C1.to_vec(), token: vec![], pn: 0,
+        frames: vec![Frame::Crypto { offset: 0, data: vec![1; 100] }],
+    };
+    let mut c = Connection::accept_b(&first(), 1200, 0, 0, &rnd(1), &ltp(), Tracked::assume_new()).unwrap();
+    c.on_datagram_b(0, 1200, vec![first()], None, 0, &rnd(1), true, Tracked::assume_new());
+    c.crypto_write_b(PacketKind::Initial, &[2; 90], Tracked::assume_new());
+    c.crypto_write_b(PacketKind::Handshake, &[2; 4000], Tracked::assume_new());
+    assert!(!sent(&mut c, 0).is_empty());
+    // an ACK of a number never sent (§13.1), in a datagram too small to open the limit for an answer
+    let bad = Frame::Ack(AckFrame { largest: 1000, delay: 0, first_range: 0, ranges: vec![].into(), ecn: None });
+    let p = PlainPacket { kind: PacketKind::Handshake, dcid: L0.to_vec(), scid: C1.to_vec(), token: vec![], pn: 0, frames: vec![bad] };
+    c.on_datagram_b(0, 1, vec![p], None, 1_000, &rnd(2), true, Tracked::assume_new());
+    assert_eq!(c.phase(), Phase::Closing);
+    assert_eq!(closes(&sent(&mut c, 1_000)), vec![0]);
+}
+
+/// A close held back by the limit of RFC 9000 §8.1 goes once a datagram of the client's makes room, 100 ms before the closing period would
+/// have ended. Returns the end set when it began, the time the close went, and the end after that.
+fn late_held_close(app: bool, code: u64) -> (u64, u64, u64) {
+    let first = || PlainPacket {
+        kind: PacketKind::Initial, dcid: S1.to_vec(), scid: C1.to_vec(), token: vec![], pn: 0,
+        frames: vec![Frame::Crypto { offset: 0, data: vec![1; 100] }],
+    };
+    let mut c = Connection::accept_b(&first(), 1200, 0, 0, &rnd(1), &ltp(), Tracked::assume_new()).unwrap();
+    c.on_datagram_b(0, 1200, vec![first()], None, 0, &rnd(1), true, Tracked::assume_new());
+    c.crypto_write_b(PacketKind::Initial, &[2; 90], Tracked::assume_new());
+    c.crypto_write_b(PacketKind::Handshake, &[2; 4000], Tracked::assume_new());
+    assert!(!sent(&mut c, 0).is_empty());
+    c.close(code, app, &[], 1_000);
+    assert_eq!(closes(&sent(&mut c, 1_000)), Vec::<PathId>::new());
+    let end = c.next_timeout().unwrap();
+    let late = end - 100_000;
+    let ping = PlainPacket { kind: PacketKind::Initial, dcid: S1.to_vec(), scid: C1.to_vec(), token: vec![], pn: 1, frames: vec![Frame::Ping] };
+    c.on_datagram_b(0, 1200, vec![ping], None, late, &rnd(2), true, Tracked::assume_new());
+    assert!(!closes(&sent(&mut c, late)).is_empty());
+    (end, late, c.next_timeout().unwrap())
+}
+
+/// The server's own shutdown did not have to close: the client, told late, is given three PTOs from then (§10.2, "at least").
+#[test]
+fn a_late_held_close_of_choice_restarts_the_period() {
+    let (end, late, after) = late_held_close(true, 0x100);
+    assert_eq!(after, late + (end - 1_000));
+}
+
+/// A close that the RFC requires keeps the end it was given: the period began with the error.
+#[test]
+fn a_late_held_required_close_keeps_its_end() {
+    let (end, _, after) = late_held_close(false, 0x0a);
+    assert_eq!(after, end);
+}

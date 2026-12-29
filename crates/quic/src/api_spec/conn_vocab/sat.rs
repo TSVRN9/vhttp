@@ -9,6 +9,8 @@ use super::*;
 use crate::api::conn::*;
 use crate::api_spec::conn_api::next_timeout_ok;
 use crate::api_spec::conn_step::*;
+#[cfg(verus_keep_ghost)]
+use crate::api_spec::conn_record::*;
 use crate::api_spec::conn_paths::conn_chals_drawn;
 use crate::api_spec::p10a::hs_deadline;
 use crate::crypto_stream::{crypto_contiguous, lemma_backlog3, CryptoStream};
@@ -1465,6 +1467,7 @@ proof fn lemma_sat_trs(z: SpecConn)
     ensures
         crate::api_spec::conn_fed::trs_lawful(z),
         crate::api_spec::road::road_ok(z),
+        crate::api_spec::home_ids::home_ok(z),
 {
     use crate::amp::{amp_ok, lemma_amp_push, recv_sum, sent_sum};
     use crate::api_spec::path_run::run_may;
@@ -1488,6 +1491,18 @@ proof fn lemma_sat_trs(z: SpecConn)
     assert(run_may(t2));
     assert(run_may(t3));
     let t = z.paths.paths.path(0).amp_trace;
+    assert(crate::api_spec::home_ids::home_ok(z)) by {
+        use crate::api_spec::home_ids::{home_ok, hs_in, lemma_hs_push};
+        reveal(home_ok);
+        lemma_hs_push(t0, AmpEv::Recv(400));
+        lemma_hs_push(t1, AmpEv::Sent(1200));
+        lemma_hs_push(t2, AmpEv::Recv(1200));
+        assert(!hs_in(t0));
+        assert(t =~= t0 || t =~= t1 || t =~= t2 || t =~= t3);
+        assert forall|q: u64| #[trigger] z.paths.paths.has(q) implies q == 0 by {
+            assert(z.paths.paths.ids().contains(q));
+        }
+    }
     assert(t =~= t0 || t =~= t1 || t =~= t2 || t =~= t3);
     assert forall|q: u64| amp_ok(#[trigger] crate::api_spec::path_heard::tr(z.paths.paths, q)) && run_may(crate::api_spec::path_heard::tr(z.paths.paths, q)) by {
         if z.paths.paths.has(q) {
@@ -3770,6 +3785,25 @@ proof fn lemma_sat_open_pump_rec(w: SatOpen, p: SatOpenParts)
     crate::api_spec::ld_run::lemma_sat_ld();
 }
 
+/// `count_record` with no record left.
+#[verifier::spinoff_prover]
+proof fn lemma_sat_open_counted(w: SatOpen, p: SatOpenParts)
+    requires
+        sat_open_base(w, p),
+    ensures
+        conn_step_counted(SpecConn { rs: None, ..w.zu }, SpecConn { rs: None, ..w.zu }),
+{
+    let z = SpecConn { rs: None, ..w.zu };
+    lemma_sat_unheard(z);
+    lemma_sat_refl(z, p.s6);
+    reveal(crate::conn::conn_ld_pumped);
+    reveal(crate::api::recovery::burst_ok);
+    reveal(crate::conn::conn_rec_kept);
+    lemma_sat_open_limits(w, p);
+    crate::api::recovery::lemma_sat_rec_chain();
+    crate::api_spec::ld_run::lemma_sat_ld();
+}
+
 /// `lemma_sat_open_app_a`'s last step.
 #[verifier::spinoff_prover]
 proof fn lemma_sat_open_pumped(w: SatOpen, p: SatOpenParts)
@@ -3949,10 +3983,12 @@ proof fn lemma_sat_open_app_a(w: SatOpen, p: SatOpenParts)
         conn_step_stream_release(w.zs, w.zr, 0),
         conn_step_poll_stream_events(w.zr, w.ze, Seq::empty(), w.zr.v_events_spec()),
         conn_step_backlog_step(w.ze, w.zb),
+        conn_step_counted(SpecConn { rs: None, ..w.zu }, SpecConn { rs: None, ..w.zu }),
 {
     lemma_sat_open_released(w, p);
     lemma_sat_open_events(w, p);
     lemma_sat_open_pumped(w, p);
+    lemma_sat_open_counted(w, p);
 }
 
 /// The stream ops after those: an empty write, a reset and a STOP_SENDING.

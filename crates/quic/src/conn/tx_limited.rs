@@ -32,6 +32,8 @@ impl Connection {
             final(self).settled(),
             final(self).phase_spec() is Open ==> rec_limited(final(self).rs.view(), path_slot(final(self).paths.active_spec())),
             final(self).phase_spec() is Open ==> others_limited(final(self).rs.view(), path_slot(final(self).paths.active_spec())),
+            final(self).rs.view().backlog == old(self).rs.view().backlog,
+            final(self).rs.view().teardown == old(self).rs.view().teardown,
             old(bud).n() - final(bud).n() <= 2 * crate::api::cost::x_rec(0),
     {
         proof { reveal(parts::wf_pn); reveal(parts::wf_parts); }
