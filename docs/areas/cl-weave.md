@@ -19,11 +19,12 @@ No statement of the theorem and no excuse changed, and the text of `act_ok::orde
 
 ## Left
 
-- `order_left`'s `Opened` arm. It still stands for a packet behind the ending one, where the last packet opened had an ACK frame that no act
-  follows: the ending packet's own ACK frames, or one of a packet behind it. Where the connection ended for a reason that `ending` has (the
-  client's CONNECTION_CLOSE or reset, an error that must close) `may_go_on` holds by `ending`, which `quits_told::turn_told` does not say yet:
-  that is the next step. Where it did not (an error the server may close for, a connection ended without a word), `may_go_on` asks `settled`
-  and `shuts` allows no `Opened`; whether the server opens such a packet there is not settled. Not checked.
+- `order_left`'s `Opened` arm. For a datagram unit nothing should be left of it: the server takes no packet behind the one that ended the
+  connection (`Connection::on_counted_b` returns on a closing connection, `on_gated_one_b` stops the loop), and `qs_ran::cut_at` has `none_got`
+  behind the cut; no server change is needed. A `Pump` unit is not covered: it feeds stashed packets (`qsg::cuts::lemma_cut_stash`), so it can
+  take a packet with an ACK frame and then one that ends the connection, and `whole_one` weaves no history for it (read from the code, no
+  test). So the arm stays. To remove it: the same arm of `whole_one` for a `Pump` that ends its connection, then `quits_told::turn_told` can be
+  false of an `Opened` (`pure_ok`, with "no `Opened` of the unit but its first act behind the front" out of `home_end::lemma_cut_done`).
 - Copies to merge: `home_end::lemma_heard_shut` is `ending_home::lemma_woven_shut` with `tx` false; `home_end`'s front lemmas are
   `ending_heard`'s private ones with more in their ensures.
 
