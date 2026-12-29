@@ -1323,6 +1323,7 @@ proof fn sat_qs_receive_ends(old: SpecQuicServer, s1: SpecQuicServer, new: SpecQ
     r: SpecRand)
     requires
         receive_mid_kp(old, d, path, now, r, new, Seq::empty(), s1, s1, s1, s1, s1),
+        !(old.v_conn_spec().v_phase_spec() is Open),
         qs_inv(old),
         qs_inv(new),
         new.tls == old.tls,

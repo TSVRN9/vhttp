@@ -355,6 +355,8 @@ proof fn lemma_received(v0: SpecQuicServer, d: Seq<u8>, path: PathId, now: u64, 
         quic::conn::conn_ld_ok(v0.v_conn_spec()) && quic::conn::conn_ld_ok(v.v_conn_spec()),
         crate::api_spec::qs_keyed::keyed(v),
         v.h3s.conn.v_phase_spec() is Open && v.tls.hs.phase is Complete ==> v.h3s.conn.v_live(PacketKind::OneRtt),
+        v0.v_conn_spec().v_phase_spec() is Open ==> conn_inv(v0.h3s.conn),
+        v.v_conn_spec().v_phase_spec() is Open ==> conn_inv(v.h3s.conn),
         quic::api_spec::conn_fed::trs_lawful(v0.v_conn_spec()),
         quic::api_spec::conn_fed::trs_lawful(v.v_conn_spec()),
         v.v_conn_spec().v_phase_spec() is Open ==> quic::api_spec::conn_fed::hs_validated(v.v_conn_spec()),
@@ -364,6 +366,7 @@ proof fn lemma_received(v0: SpecQuicServer, d: Seq<u8>, path: PathId, now: u64, 
     reveal(rx_kept);
     reveal(rx_post);
     reveal(receive_step);
+    reveal(crate::api_spec::qs_step::both_kept);
     let (s1, s2, s2b) = mid;
     lemma_stash_glue(v3c, v4, v);
     assert(SpecQuicServer { stash: v.stash, ..v3c } == v4);

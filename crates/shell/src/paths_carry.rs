@@ -475,6 +475,7 @@ pub proof fn lemma_dg_whole(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq
         dg_case(run, units, i, c),
         carried(h, cfg, ls, run, units, i, c),
         dg_of(cfg, ls, run, units, h, i, c).all_held(),
+        lasting_new(h, cfg, ls, run, units, i, c),
         pg_queue(h, run, units, i, c),
     ensures
         led_of(run, units, i + 1).0.who.contains_key(c) && led_of(run, units, i + 1).0.who[c] == led_of(run, units, i).0.who[c],
@@ -526,6 +527,7 @@ pub proof fn lemma_dg_queue(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq
         carried(h, cfg, ls, run, units, i, c),
         dg_of(cfg, ls, run, units, h, i, c).all_held(),
         queued_at(h, run, units, i, c),
+        lasting_new(h, cfg, ls, run, units, i, c),
         pg_queue(h, run, units, i, c),
     ensures
         queued_at(h, run, units, i + 1, c),

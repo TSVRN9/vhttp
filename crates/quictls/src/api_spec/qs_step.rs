@@ -135,6 +135,8 @@ pub open spec fn receive_step(
     ev: Seq<AppEvent>,
 ) -> bool {
     &&& qs_ensures_receive(old, new, d, path, now, r, Seq::empty(), ev)
+    // What an open connection that stays open keeps, before and after.
+    &&& old.v_conn_spec().v_phase_spec() is Open && new.v_conn_spec().v_phase_spec() is Open ==> both_kept(old.v_conn_spec(), new.v_conn_spec())
     &&& ev.len() <= qs_ev_cap()
     &&& exists|s1: SpecQuicServer, s2: SpecQuicServer, s2b: SpecQuicServer, s3: SpecQuicServer, s3c: SpecQuicServer|
         #[trigger] receive_mid_kp(old, d, path, now, r, new, ev, s1, s2, s2b, s3, s3c)

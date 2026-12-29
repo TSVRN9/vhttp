@@ -1017,6 +1017,7 @@ pub proof fn lemma_new_half(h: Seq<Ev>, cfg: SpecConfig, l: Life, old: SpecServe
         path_unmet(h, cfg, l, b, u->Datagram_from),
     ensures
         g == new_of(dg_at(h, cfg, l, old, u, new, c, b, n), old.slots[c].q.h3s.conn.paths.paths, new.slots[c].q.h3s.conn.paths.paths),
+        split_facts(h, cfg, l, old, u, new, c, b, g),
         g.runs(),
         g.begun(),
         g.first() == b,
@@ -1095,6 +1096,24 @@ proof fn lemma_queued_idle(h: Seq<Ev>, z: Seq<Act>, r: LdRun, m: Map<PathId, Add
             assert(z + run_acts(r, m, v, j) =~= z);
         }
     }
+}
+
+/// The tables of `split_facts`: the one at the split is the old one with the new path.
+pub proof fn lemma_split_tables(h: Seq<Ev>, cfg: SpecConfig, l: Life, old: SpecServer, u: Unit, new: SpecServer, c: ConnId, b: Seq<Act>, g: Dg)
+    requires
+        split_facts(h, cfg, l, old, u, new, c, b, g),
+    ensures
+        ({
+            let (p, q) = (old.slots[c].q.h3s.conn.paths.paths, g.state(g.n0 as int).1);
+            let path = dg_path(old, u, new, c);
+            &&& may_gap(old.slots[c].q.h3s.conn.ld, g.c, p, q, g.hs, path)
+            &&& !p.has(path) && q.has(path)
+            &&& forall|x: PathId| #[trigger] q.has(x) <==> p.has(x) || x == path
+            &&& g.h == h && g.b == b && g.path == path && g.hs == old.slots[c].q.h3s.conn.hs.hs_path && g.n0 == old.slots[c].q.log.len()
+            &&& g.m == old.slots[c].addrs.insert(path, u->Datagram_from)
+        }),
+{
+    reveal(split_facts);
 }
 
 }
