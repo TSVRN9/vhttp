@@ -19,3 +19,5 @@
   the streams we open (`on_stream_frame_b`), our control stream stopped before any 1-RTT packet went (`Connection::close`,
   H3_CLOSED_CRITICAL_STREAM). Left (row mm-held-close-late): the control stream stopped when 1-RTT packets went and none carried it, which a
   client's stream window of 0 on unidirectional streams allows.
+  FLOW_CONTROL_ERROR, which `master::may_pass` also lets wait on a stream past or against its final size, is not marked: a part judges the
+  final size first (`streams::rx_outcome`), so the server says FINAL_SIZE_ERROR there, which is of choice by its code.
