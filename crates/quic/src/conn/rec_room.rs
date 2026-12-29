@@ -549,6 +549,55 @@ impl Connection {
             forall|t: u64| #[trigger] o.timers_later(t) ==> c.timers_later(t),
             c.pto_spec() == o.pto_spec(),
     {
+        Connection::lemma_freed_pto(o, c);
+        Connection::lemma_freed_terms(o, c);
+        assert forall|t: u64| #[trigger] o.timers_later(t) implies c.timers_later(t) by {
+            if c.lc.phase_spec() is Open {
+                assert forall|k: PacketKind| later(#[trigger] c.rs_term(k), t) by {
+                    assert(later(o.rs_term(k), t));
+                }
+            }
+        }
+    }
+
+    /// QC6CUT6-R6: every path's RTT estimate and the backoff kept, so the PTO.
+    proof fn lemma_freed_pto(o: Connection, c: Connection)
+        requires
+            o.wf(),
+            c.wf(),
+            Connection::freed_part(o, c),
+            rs_freed(o.rs, c.rs),
+        ensures
+            c.pto_spec() == o.pto_spec(),
+    {
+        reveal(parts::wf_pn);
+        reveal(parts::wf_parts);
+        assert(o.wf_pn());
+        assert(c.wf_pn());
+        assert(o.wf_parts());
+        let (a, b) = (o.rs, c.rs);
+        a.lemma_wf();
+        b.lemma_wf();
+        o.paths.lemma_wf();
+        crate::api_spec::evict::lemma_slots(o.paths.ids());
+        assert forall|p: PathId| #[trigger] slots(o.paths.ids()).contains(p) implies b.view().rtt[p].smoothed == a.view().rtt[p].smoothed
+            && b.view().rtt[p].var == a.view().rtt[p].var by {
+            assert(a.view().cc.contains_key(p));
+            assert(a.view().rtt.contains_key(p));
+        }
+        lemma_pto_max_same(a.view(), b.view(), slots(o.paths.ids()), o.peer_mad_spec());
+    }
+
+    /// Every store's loss detection term is no earlier.
+    proof fn lemma_freed_terms(o: Connection, c: Connection)
+        requires
+            o.wf(),
+            c.wf(),
+            Connection::freed_part(o, c),
+            rs_freed(o.rs, c.rs),
+        ensures
+            forall|k: PacketKind, t: u64| #![trigger later(c.rs_term(k), t)] later(o.rs_term(k), t) ==> later(c.rs_term(k), t),
+    {
         reveal(parts::wf_pn);
         reveal(parts::wf_parts);
         assert(o.wf_pn());
@@ -563,14 +612,6 @@ impl Connection {
         crate::api_spec::evict::lemma_slots(o.paths.ids());
         assert(a.view().cc.contains_key(path_slot(q)));
         assert(a.view().rtt.contains_key(path_slot(q)));
-        // QC6CUT6-R6: every path's RTT estimate and the backoff kept, so the PTO.
-        assert forall|p: PathId| #[trigger] slots(o.paths.ids()).contains(p) implies b.view().rtt[p].smoothed == a.view().rtt[p].smoothed
-            && b.view().rtt[p].var == a.view().rtt[p].var by {
-            assert(a.view().cc.contains_key(p));
-            assert(a.view().rtt.contains_key(p));
-        }
-        lemma_pto_max_same(a.view(), b.view(), slots(o.paths.ids()), o.peer_mad_spec());
-        assert(c.pto_spec() == o.pto_spec());
         assert forall|k: PacketKind| #[trigger] rec_flight(b.view(), k) == rec_flight(a.view(), k) by {
             a.lemma_flight_store(k);
             b.lemma_flight_store(k);
@@ -580,13 +621,6 @@ impl Connection {
         lemma_ld_freed(a, b, o.ld_env());
         assert forall|k: PacketKind, t: u64| #![trigger later(c.rs_term(k), t)] later(o.rs_term(k), t) implies later(c.rs_term(k), t) by {
             assert(later(crate::api::ld_timer::ld_term(a.view(), o.ld_env(), k), t) ==> later(crate::api::ld_timer::ld_term(b.view(), o.ld_env(), k), t));
-        }
-        assert forall|t: u64| #[trigger] o.timers_later(t) implies c.timers_later(t) by {
-            if c.lc.phase_spec() is Open {
-                assert forall|k: PacketKind| later(#[trigger] c.rs_term(k), t) by {
-                    assert(later(o.rs_term(k), t));
-                }
-            }
         }
     }
 
