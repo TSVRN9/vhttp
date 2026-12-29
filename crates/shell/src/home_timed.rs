@@ -68,7 +68,7 @@ use quictls::glue::TlsCall;
 use quic::api_spec::rec_at::rec_at;
 use quic::route::{CidUpdate, ConnId, SpecRoute};
 #[cfg(verus_keep_ghost)]
-use quictls::api::{qs_end_step, qs_goaway_step, qs_poll_cids_step, qs_reset_step, qs_retire_step};
+use quictls::api::{qs_count_step, qs_end_step, qs_goaway_step, qs_poll_cids_step, qs_reset_step, qs_retire_step};
 #[cfg(verus_keep_ghost)]
 use quictls::api_spec::qs_step::*;
 use quictls::api_spec::qs_view::{SpecQuicServer, SpecRand};
@@ -346,7 +346,7 @@ proof fn lemma_quiet_timed(old: SpecServer, u: Unit, new: SpecServer, c: ConnId,
             }
         },
         Unit::Slot { c: e } => if e == c {
-            lemma_call_timed(a, b);
+            lemma_call_timed(a, b, t);
         } else {
             assert(new.slots[c] == old.slots[c]);
         },
@@ -364,23 +364,28 @@ proof fn lemma_quiet_timed(old: SpecServer, u: Unit, new: SpecServer, c: ConnId,
     }
 }
 
-/// The shell's own calls take no step.
-proof fn lemma_call_timed(p: SpecQuicServer, q: SpecQuicServer)
+/// The shell's own calls declare nothing lost: all take no step but the count of a record, one `Pump`.
+proof fn lemma_call_timed(p: SpecQuicServer, q: SpecQuicServer, t: u64)
     requires
         shell_moved(p, q),
         q.h3s.conn.v_phase_spec() is Open,
     ensures
-        q.h3s.conn.ld == p.h3s.conn.ld,
+        lost_right(q.h3s.conn.ld, p.h3s.conn.ld.steps.len() as int, t),
 {
-    if exists|out: Seq<CidUpdate>| #[trigger] qs_poll_cids_step(p, q, out) {
-        let out = choose|out: Seq<CidUpdate>| #[trigger] qs_poll_cids_step(p, q, out);
-        lemma_went_cids(p, q, out, 0);
-    } else if qs_retire_step(p, q) {
-        lemma_went_retire(p, q, 0);
+    if qs_count_step(p, q) {
+        lemma_went_count(p, q, t);
     } else {
-        let (id, resp, fin, ev, r) = choose|id: u64, resp: h3::message::SpecResponse, fin: bool, ev: Seq<AppEvent>, r: Result<(), SendError>|
-            #[trigger] respond_step(p, id, resp, fin, q, ev, r);
-        lemma_went_respond(p, id, resp, fin, q, ev, r, 0);
+        if exists|out: Seq<CidUpdate>| #[trigger] qs_poll_cids_step(p, q, out) {
+            let out = choose|out: Seq<CidUpdate>| #[trigger] qs_poll_cids_step(p, q, out);
+            lemma_went_cids(p, q, out, 0);
+        } else if qs_retire_step(p, q) {
+            lemma_went_retire(p, q, 0);
+        } else {
+            let (id, resp, fin, ev, r) = choose|id: u64, resp: h3::message::SpecResponse, fin: bool, ev: Seq<AppEvent>, r: Result<(), SendError>|
+                #[trigger] respond_step(p, id, resp, fin, q, ev, r);
+            lemma_went_respond(p, id, resp, fin, q, ev, r, 0);
+        }
+        lemma_late_none(p.h3s.conn.ld, p.h3s.conn.ld.steps.len() as int, t);
     }
 }
 
