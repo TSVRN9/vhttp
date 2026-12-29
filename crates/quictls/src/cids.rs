@@ -345,6 +345,8 @@ pub proof fn lemma_pipe_cids(
         conn_cids_ran(o.conn, n.conn, rand_cids(rand)),
         conn_tail_ended(o.conn, n.conn),
 {
+    hide(quic::api_spec::conn_step::conn_step_on_datagram);
+    hide(quic::api_spec::conn_step::conn_step_on_reset_candidate);
     reveal(h3s_step_receive_kp);
     let x = rx_of_kp(o.conn, keys, kp, f, nn, d, now);
     let w = pass_cx(o.conn, keys, nn, d, path, now, rand);
@@ -1222,6 +1224,48 @@ pub proof fn lemma_end_tp_stands(old: SpecQuicServer, new: SpecQuicServer, t: u6
         lemma_issues_end(old, new, t);
     } else if crate::shut::still_call(old, new) {
         crate::shut::lemma_still_open(old, new);
+    }
+}
+
+/// No call changes the client's transport parameters once they are known (RFC 9000 §7.4).
+#[verifier::spinoff_prover]
+pub proof fn lemma_call_tp_stands(old: SpecQuicServer, new: SpecQuicServer, t: u64)
+    requires
+        crate::shut::call_at(old, new, t),
+    ensures
+        quic::conn::peer_tp_stands(old.h3s.conn, new.h3s.conn),
+{
+    lemma_tp_receive(old, new, t);
+    lemma_tp_timeout(old, new, t);
+    lemma_tp_pump(old, new, t);
+    lemma_tp_reset(old, new, t);
+    lemma_tp_transmit(old, new, t);
+    if qs_end_step(old, new, t) {
+        lemma_issues_end(old, new, t);
+    } else if crate::shut::still_call(old, new) {
+        lemma_tp_still(old, new);
+    }
+}
+
+#[verifier::spinoff_prover]
+proof fn lemma_tp_still(old: SpecQuicServer, new: SpecQuicServer)
+    requires
+        crate::shut::still_call(old, new),
+    ensures
+        quic::conn::peer_tp_stands(old.h3s.conn, new.h3s.conn),
+{
+    if exists|out: Seq<CidUpdate>| #[trigger] qs_poll_cids_step(old, new, out) {
+    } else if qs_retire_step(old, new) {
+        lemma_issues_retire(old, new);
+    } else if exists|ev: Seq<AppEvent>| #[trigger] qs_goaway_step(old, new, ev) {
+        reveal(h3s_step_shutdown);
+    } else if exists|id: u64, resp: SpecResponse, fin: bool, e: Seq<AppEvent>, x: Result<(), SendError>| #[trigger]
+        respond_step(old, id, resp, fin, new, e, x) {
+        reveal(respond_step);
+        reveal(h3s_step_send_response);
+    } else {
+        reveal(send_body_step);
+        reveal(h3s_step_send_body);
     }
 }
 

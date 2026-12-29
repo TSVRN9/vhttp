@@ -29,6 +29,8 @@ use quic::api_spec::ld_frames::*;
 use quic::api_spec::ld_path::*;
 use quic::api_spec::ld_run::{clamped, LdRun};
 use quic::api_spec::p4d_pipe::*;
+use quic::api_spec::pipe_step::pipe_mid;
+use quic::protect::SpecRx;
 use quic::datagram::{PathId, SpecOutDatagram, SpecPlain};
 use quic::h3_server_api::SendError;
 use quic::h3s_event::AppEvent;
@@ -649,4 +651,315 @@ pub proof fn lemma_ended_by(old: SpecQuicServer, new: SpecQuicServer, t: u64)
     }
 }
 
+// =====================================================================================================================
+// A connection that had ended
+// =====================================================================================================================
+
+/// Loss recovery went on from `a` to `b` with no step that an ACK frame decides, and no path's estimate was started again: what the probe
+/// timeout is made of is no lower (RFC 9002 §6.2.1).
+#[verifier::opaque]
+pub open spec fn unsampled(a: LdRun, b: LdRun) -> bool {
+    &&& b.grew(a)
+    &&& forall|i: int| a.steps.len() <= i < b.steps.len() ==> !quic::api_spec::ld_named::by_ack((#[trigger] b.steps[i]).act) && !(b.steps[i].act is Reset)
+}
+
+proof fn lemma_unsampled_idle(a: LdRun, b: LdRun)
+    requires
+        ld_idle(a, b),
+    ensures
+        unsampled(a, b),
+{
+    quic::api_spec::ld_after::lemma_idle_grew(a, b);
+    reveal(unsampled);
+    reveal(ld_idle);
+    assert forall|i: int| a.steps.len() <= i < b.steps.len() implies !quic::api_spec::ld_named::by_ack((#[trigger] b.steps[i]).act) && !(b.steps[i].act is Reset) by {
+        assert(no_frames(b.steps[i].act));
+    }
+}
+
+proof fn lemma_unsampled_calm(a: LdRun, b: LdRun)
+    requires
+        calm(a, b),
+    ensures
+        unsampled(a, b),
+{
+    reveal(calm);
+    reveal(unsampled);
+}
+
+pub proof fn lemma_unsampled_trans(a: LdRun, b: LdRun, c: LdRun)
+    requires
+        unsampled(a, b),
+        unsampled(b, c),
+    ensures
+        unsampled(a, c),
+{
+    reveal(unsampled);
+    quic::api_spec::ld_run::lemma_grew_trans(a, b, c);
+    quic::api_spec::ld_rtt::lemma_steps_kept(a, b, c);
+    assert forall|i: int| a.steps.len() <= i < c.steps.len() implies !quic::api_spec::ld_named::by_ack((#[trigger] c.steps[i]).act) && !(c.steps[i].act is Reset) by {
+        if i < b.steps.len() {
+            assert(c.steps[i] == b.steps[i]);
+        }
+    }
+}
+
+proof fn lemma_spent_unsampled(a: SpecQuicServer, b: SpecQuicServer)
+    requires
+        spent(a, b),
+        !(a.h3s.conn.v_phase_spec() is Open),
+    ensures
+        unsampled(a.h3s.conn.ld, b.h3s.conn.ld),
+        !(b.h3s.conn.v_phase_spec() is Open),
+{
+    reveal(spent);
+    lemma_unsampled_idle(a.h3s.conn.ld, b.h3s.conn.ld);
+}
+
+/// The datagram's first pass on a connection that had ended.
+#[verifier::spinoff_prover]
+proof fn lemma_spent_first(a: SpecQuicServer, b: SpecQuicServer, d: Seq<u8>, path: PathId, now: u64, rand: Seq<u8>)
+    requires
+        h3s_step_receive_kp(a.h3s, a.keys, a.kp, a.failed_lh, qs_nn(a), d, path, now, rand, b.h3s, b.kp, b.failed_lh),
+        rx_logged(a, b, d),
+        !(a.h3s.conn.v_phase_spec() is Open),
+    ensures
+        spent(a, b),
+{
+    let (c0, c2) = (a.h3s.conn, b.h3s.conn);
+    assert(b.log == a.log && !(c2.v_phase_spec() is Open)) by {
+        reveal(rx_logged);
+    }
+    lemma_ext_refl(a.log);
+    let rx = rx_of_kp(c0, a.keys, a.kp, a.failed_lh, qs_nn(a), d, now).0;
+    let m = choose|m: SpecConn| #[trigger] pipe_mid(c0, rx, d, path, now, rand, m, c2);
+    assert(pipe_mid(c0, rx, d, path, now, rand, m, c2)) by {
+        reveal(h3s_step_receive_kp);
+    }
+    lemma_heard_spent(c0, m, path, d.len() as usize, rx.packets, rx.error, now, rand);
+    assert(ld_idle(m.ld, c2.ld)) by {
+        lemma_idle_refl(m.ld);
+    }
+    lemma_idle_cat(c0.ld, m.ld, c2.ld);
+    reveal(spent);
+}
+
+/// `receive` on a connection that had ended.
+#[verifier::spinoff_prover]
+proof fn lemma_spent_mid(old: SpecQuicServer, d: Seq<u8>, path: PathId, now: u64, r: SpecRand, new: SpecQuicServer, ev: Seq<AppEvent>,
+    s1: SpecQuicServer, s2: SpecQuicServer, s2b: SpecQuicServer, s3: SpecQuicServer, s3c: SpecQuicServer)
+    requires
+        receive_mid_kp(old, d, path, now, r, new, ev, s1, s2, s2b, s3, s3c),
+        !(old.h3s.conn.v_phase_spec() is Open),
+    ensures
+        spent(old, new),
+{
+    lemma_spent_first(old, s1, d, path, now, r.conn);
+    assert(spent(s1, s2) && !(s1.h3s.conn.v_phase_spec() is Open)) by {
+        lemma_part_fed(old, d, path, now, r, new, ev, s1, s2, s2b, s3, s3c);
+        reveal(spent);
+    }
+    lemma_spent_trans(old, s1, s2);
+    assert(spent(old, s2) && !(s2.h3s.conn.v_phase_spec() is Open)) by {
+        reveal(spent);
+    }
+    if !old.v_conn_spec().v_live(PacketKind::OneRtt) && s2.v_conn_spec().v_live(PacketKind::OneRtt) {
+        assert(s2b.h3s.conn == s2.h3s.conn ==> s2b.log == s2.log || s2.h3s.conn.now >= now) by {
+            lemma_receive_late(old, d, path, now, r, new, ev, s1, s2, s2b, s3, s3c);
+        }
+        lemma_cut_again(s2, s2b, s3, d, path, now, r, feed_max(d));
+        lemma_spent_trans(old, s2, s3);
+    } else {
+        assert(s3 == s2);
+    }
+    assert(!(s3.h3s.conn.v_phase_spec() is Open)) by {
+        reveal(spent);
+    }
+    lemma_cut_settle(s3, s3c, SpecQuicServer { stash: new.stash, ..s3c }, new, now, now, ev);
+    lemma_spent_trans(old, s3, new);
+}
+
+/// Every call on a connection that had ended and is not yet Closed (no packet is sent after that).
+pub proof fn lemma_call_unsampled(old: SpecQuicServer, new: SpecQuicServer, t: u64)
+    requires
+        call_at(old, new, t),
+        !(old.h3s.conn.v_phase_spec() is Open),
+        !(old.h3s.conn.v_phase_spec() is Closed),
+    ensures
+        unsampled(old.h3s.conn.ld, new.h3s.conn.ld),
+        !(new.h3s.conn.v_phase_spec() is Open),
+{
+    crate::shut::lemma_shut(old, new, t);
+    assert(!(new.h3s.conn.v_phase_spec() is Open)) by {
+        reveal(crate::shut::conn_shut);
+    }
+    if exists|d: Seq<u8>, path: PathId, r: SpecRand, ev: Seq<AppEvent>| #[trigger] receive_step(old, d, path, t, r, new, ev) {
+        let (d, path, r, ev) = choose|d: Seq<u8>, path: PathId, r: SpecRand, ev: Seq<AppEvent>| #[trigger]
+            receive_step(old, d, path, t, r, new, ev);
+        lemma_unsampled_receive(old, d, path, t, r, new, ev);
+    } else if exists|rand: Seq<u8>, ev: Seq<AppEvent>| #[trigger] timeout_step(old, t, rand, new, ev) {
+        let (rand, ev) = choose|rand: Seq<u8>, ev: Seq<AppEvent>| #[trigger] timeout_step(old, t, rand, new, ev);
+        lemma_unsampled_timeout(old, t, rand, new, ev);
+    } else if exists|r: SpecRand, ev: Seq<AppEvent>, p: (nat, nat, nat)| #[trigger] pump_step(old, t, r, new, ev, p) {
+        let (r, ev, p) = choose|r: SpecRand, ev: Seq<AppEvent>, p: (nat, nat, nat)| #[trigger] pump_step(old, t, r, new, ev, p);
+        lemma_unsampled_pump(old, t, r, new, ev, p);
+    } else if exists|d: Seq<u8>, ev: Seq<AppEvent>| #[trigger] qs_reset_step(old, d, t, new, ev) {
+        let (d, ev) = choose|d: Seq<u8>, ev: Seq<AppEvent>| #[trigger] qs_reset_step(old, d, t, new, ev);
+        lemma_unsampled_reset(old, d, t, new, ev);
+    } else if exists|p: Option<PathId>, o: Seq<u8>| #[trigger] transmit_step(old, t, new, p, o) {
+        let (p, o) = choose|p: Option<PathId>, o: Seq<u8>| #[trigger] transmit_step(old, t, new, p, o);
+        lemma_unsampled_transmit(old, t, new, p, o);
+    } else {
+        lemma_unsampled_app(old, new, t);
+    }
+}
+
+proof fn lemma_unsampled_receive(old: SpecQuicServer, d: Seq<u8>, path: PathId, now: u64, r: SpecRand, new: SpecQuicServer, ev: Seq<AppEvent>)
+    requires
+        receive_step(old, d, path, now, r, new, ev),
+        !(old.h3s.conn.v_phase_spec() is Open),
+    ensures
+        unsampled(old.h3s.conn.ld, new.h3s.conn.ld),
+{
+    assert(exists|s1: SpecQuicServer, s2: SpecQuicServer, s2b: SpecQuicServer, s3: SpecQuicServer,
+        s3c: SpecQuicServer| #[trigger] receive_mid_kp(old, d, path, now, r, new, ev, s1, s2, s2b, s3, s3c)) by {
+        reveal(receive_step);
+    }
+    let (s1, s2, s2b, s3, s3c) = choose|s1: SpecQuicServer, s2: SpecQuicServer, s2b: SpecQuicServer, s3: SpecQuicServer,
+        s3c: SpecQuicServer| #[trigger] receive_mid_kp(old, d, path, now, r, new, ev, s1, s2, s2b, s3, s3c);
+    lemma_spent_mid(old, d, path, now, r, new, ev, s1, s2, s2b, s3, s3c);
+    lemma_spent_unsampled(old, new);
+}
+
+/// `pump_step` says it: the pump's own lemma.
+proof fn lemma_unsampled_pump(old: SpecQuicServer, now: u64, r: SpecRand, new: SpecQuicServer, ev: Seq<AppEvent>, prog: (nat, nat, nat))
+    requires
+        pump_step(old, now, r, new, ev, prog),
+        !(old.h3s.conn.v_phase_spec() is Open),
+        !(old.h3s.conn.v_phase_spec() is Closed),
+    ensures
+        unsampled(old.h3s.conn.ld, new.h3s.conn.ld),
+{
+    reveal(pump_step);
+}
+
+/// The pump of a connection that had ended and is not Closed, from its steps: the backlog's reports decide no estimate, nothing is read
+/// for TLS, and the stash is refed in vain.
+#[verifier::spinoff_prover]
+pub(super) proof fn lemma_unsampled_steps(v0: SpecQuicServer, v1: SpecQuicServer, v2: SpecQuicServer, v3: SpecQuicServer, v4: SpecQuicServer,
+    now: u64, r: SpecRand, ev: Seq<AppEvent>)
+    requires
+        !(v0.h3s.conn.v_phase_spec() is Open),
+        !(v0.h3s.conn.v_phase_spec() is Closed),
+        conn_step_backlog_step(v0.h3s.conn, v1.h3s.conn),
+        v2 == v1,
+        pump_refeed(v2, v3, now, r),
+        qs_ensures_settle(v3, v4, Seq::empty(), ev),
+    ensures
+        unsampled(v0.h3s.conn.ld, v4.h3s.conn.ld),
+{
+    let (o, m) = (v0.h3s.conn, v1.h3s.conn);
+    assert(calm(o.ld, m.ld) && !(m.v_phase_spec() is Open)) by {
+        reveal(quic::conn::conn_ld_pumped);
+        lemma_calm_refl(o.ld);
+        if m.ld != o.ld {
+            lemma_calm_pumped(o.ld, m.ld, o.v_peer_mad_spec());
+        }
+    }
+    lemma_unsampled_calm(o.ld, m.ld);
+    lemma_cut_stash(v2, v3, v4, now, r, ev);
+    lemma_spent_unsampled(v2, v4);
+    lemma_unsampled_trans(o.ld, m.ld, v4.h3s.conn.ld);
+}
+
+pub proof fn lemma_unsampled_refl(a: LdRun)
+    ensures
+        unsampled(a, a),
+{
+    lemma_idle_refl(a);
+    lemma_unsampled_idle(a, a);
+}
+
+proof fn lemma_unsampled_timeout(old: SpecQuicServer, now: u64, rand: Seq<u8>, new: SpecQuicServer, ev: Seq<AppEvent>)
+    requires
+        timeout_step(old, now, rand, new, ev),
+    ensures
+        unsampled(old.h3s.conn.ld, new.h3s.conn.ld),
+{
+    reveal(timeout_step);
+    reveal(h3s_step_on_timeout);
+    let m = choose|m: SpecH3Server| #[trigger] conn_step_on_timeout(old.h3s.conn, m.conn, now, rand) && h3s_conn_only(old.h3s, m)
+        && h3s_step_pump(m, new.h3s, Seq::empty(), ev);
+    reveal(h3s_step_pump);
+    lemma_calm_timed(old.h3s.conn.ld, m.conn.ld, m.conn.v_ld_env(), m.conn.v_now_spec());
+    lemma_unsampled_calm(old.h3s.conn.ld, m.conn.ld);
+    assert(new.h3s.conn.ld == m.conn.ld);
+}
+
+#[verifier::spinoff_prover]
+proof fn lemma_unsampled_transmit(old: SpecQuicServer, now: u64, new: SpecQuicServer, p: Option<PathId>, out: Seq<u8>)
+    requires
+        transmit_step(old, now, new, p, out),
+    ensures
+        unsampled(old.h3s.conn.ld, new.h3s.conn.ld),
+{
+    super::acked::lemma_tx_mid(old, now, new, p, out);
+    reveal(transmit_step);
+    let i = qs_updated(old, now, p is Some);
+    let m = choose|m: SpecQuicServer| #[trigger] qs_aead_close(i, m, now) && qs_tx_kp(m, now, new, p, out);
+    reveal(qs_tx_kp);
+    let dg = choose|dg: Option<SpecOutDatagram>| #[trigger] h3s_step_transmit(m.h3s, new.h3s, now, dg)
+        && (p is Some <==> dg is Some) && (dg matches Some(x) ==> p == Some(x.path));
+    reveal(h3s_step_transmit);
+    lemma_calm_sent(m.h3s.conn.ld, new.h3s.conn.ld, m.h3s.conn.v_peer_mad_spec(), p is None);
+    assert(m.h3s.conn.ld == old.h3s.conn.ld);
+    lemma_unsampled_calm(old.h3s.conn.ld, new.h3s.conn.ld);
+}
+
+proof fn lemma_unsampled_reset(old: SpecQuicServer, tail: Seq<u8>, now: u64, new: SpecQuicServer, ev: Seq<AppEvent>)
+    requires
+        qs_reset_step(old, tail, now, new, ev),
+    ensures
+        unsampled(old.h3s.conn.ld, new.h3s.conn.ld),
+{
+    reveal(qs_reset_step);
+    let m = choose|m: SpecH3Server| #[trigger] conn_step_on_reset_candidate(old.h3s.conn, m.conn, tail, now)
+        && h3s_conn_only(old.h3s, m) && h3s_step_pump(m, new.h3s, Seq::empty(), ev);
+    reveal(h3s_step_pump);
+    lemma_idle_refl(old.h3s.conn.ld);
+    assert(new.h3s.conn.ld == old.h3s.conn.ld);
+    lemma_unsampled_idle(old.h3s.conn.ld, new.h3s.conn.ld);
+}
+
+proof fn lemma_unsampled_app(old: SpecQuicServer, new: SpecQuicServer, t: u64)
+    requires
+        qs_end_step(old, new, t) || still_call(old, new),
+        !(old.h3s.conn.v_phase_spec() is Open),
+        !(old.h3s.conn.v_phase_spec() is Closed),
+    ensures
+        unsampled(old.h3s.conn.ld, new.h3s.conn.ld),
+{
+    lemma_unfold_v_phase_spec(old.h3s.conn);
+    if qs_end_step(old, new, t) {
+        reveal(qs_end_step);
+    } else if exists|out: Seq<CidUpdate>| #[trigger] qs_poll_cids_step(old, new, out) {
+        reveal(qs_poll_cids_step);
+    } else if qs_retire_step(old, new) {
+        reveal(qs_retire_step);
+        assert(new == old);
+    } else if exists|ev: Seq<AppEvent>| #[trigger] qs_goaway_step(old, new, ev) {
+        reveal(qs_goaway_step);
+        reveal(h3s_step_shutdown);
+    } else if exists|id: u64, resp: SpecResponse, fin: bool, e: Seq<AppEvent>, x: Result<(), SendError>| #[trigger]
+        respond_step(old, id, resp, fin, new, e, x) {
+        reveal(respond_step);
+        reveal(h3s_step_send_response);
+    } else {
+        reveal(send_body_step);
+        reveal(h3s_step_send_body);
+    }
+    lemma_idle_refl(old.h3s.conn.ld);
+    assert(new.h3s.conn.ld == old.h3s.conn.ld);
+    lemma_unsampled_idle(old.h3s.conn.ld, new.h3s.conn.ld);
+}
 } // verus!

@@ -300,7 +300,7 @@ proof fn lemma_state_chain(h: Seq<Ev>, x: Else, old: SpecServer, c: ConnId, now:
     }
 }
 
-proof fn lemma_state_send(h: Seq<Ev>, x: Else, p: SpecQuicServer, now: u64, q: SpecQuicServer, to: Option<PathId>, b: Seq<u8>)
+pub(crate) proof fn lemma_state_send(h: Seq<Ev>, x: Else, p: SpecQuicServer, now: u64, q: SpecQuicServer, to: Option<PathId>, b: Seq<u8>)
     requires
         state_told(h, now, x, p.h3s.conn),
         transmit_step(p, now, q, to, b),

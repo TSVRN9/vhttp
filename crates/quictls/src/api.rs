@@ -1130,6 +1130,7 @@ pub proof fn sat_qs_pump(c: SpecConn, t: SpecTls, now: u64, r: SpecRand) -> (q: 
         reveal(crate::api_spec::tls_broke::aside_told);
     }
     quic::h3s_once::lemma_once_same(q.h3s, q.h3s);
+    crate::qsg::cuts::lemma_unsampled_refl(q.h3s.conn.ld);
     assert(pump_mid_kp(q, now, r, q, q, q, q, q));
     assert(pump_chals(q, now, r, q, q, q)) by {
         reveal(pump_refeed);

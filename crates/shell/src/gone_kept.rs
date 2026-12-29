@@ -417,7 +417,7 @@ proof fn lemma_said_one(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, y: Ac
 
 /// `g` says of a connection to `x` what `f` does: how long it is kept, and the time.
 #[verifier::opaque]
-spec fn said_like(h: Seq<Ev>, cfg: SpecConfig, l: Life, f: Seq<Act>, g: Seq<Act>, x: Addr) -> bool {
+pub(crate) open spec fn said_like(h: Seq<Ev>, cfg: SpecConfig, l: Life, f: Seq<Act>, g: Seq<Act>, x: Addr) -> bool {
     &&& homebody(h, g, x)
     &&& kept_for(h, cfg, l, g, false) == kept_for(h, cfg, l, f, false)
     &&& time_of(h, g) == time_of(h, f)
@@ -794,7 +794,7 @@ pub proof fn lemma_born_shut(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, 
 }
 
 /// None of those is a datagram sent.
-proof fn lemma_mute_first(log: Seq<TlsCall>, at: int, r: int, ss: Seq<Act>, a: Seq<Act>, v: int)
+pub(crate) proof fn lemma_mute_first(log: Seq<TlsCall>, at: int, r: int, ss: Seq<Act>, a: Seq<Act>, v: int)
     requires
         (log_acts(log, 1, log.len() as int, at, r, 0) + ss).is_prefix_of(a),
         0 <= v < (log_acts(log, 1, log.len() as int, at, r, 0) + ss).len(),
@@ -1082,7 +1082,7 @@ proof fn lemma_kept_step(run: Seq<SpecServer>, units: Seq<Unit>, i: int, c: Conn
     lemma_more_else(run[i + 1].hist, run[i + 1].last_now, z, x, run[i + 1].slots[c].q.h3s.conn);
 }
 
-proof fn lemma_more_else(h: Seq<Ev>, now: u64, z: Else, x: Else, c: SpecConn)
+pub(crate) proof fn lemma_more_else(h: Seq<Ev>, now: u64, z: Else, x: Else, c: SpecConn)
     requires
         state_told(h, now, z, c),
         z.held ==> x.held,
@@ -1288,7 +1288,7 @@ pub proof fn lemma_kept_view(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, 
 }
 
 /// What the acts `f` of life `j` tell of the connection of slot `c`, open at view `m`.
-proof fn lemma_ender_read(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ls: Seq<Life>, m: int, c: ConnId, x: Addr, j: int, f: Seq<Act>)
+pub(crate) proof fn lemma_ender_read(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ls: Seq<Life>, m: int, c: ConnId, x: Addr, j: int, f: Seq<Act>)
     requires
         server_ok_run(h, cfg, run, units),
         0 <= m < units.len(),
@@ -1351,7 +1351,7 @@ proof fn lemma_ender_pto(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, unit
 
 /// The acts of life `j`, `f` before the unit `m` that ended it and `g` after, say the same of how long it is kept.
 #[verifier::spinoff_prover]
-proof fn lemma_ender_like(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, l: Life, m: int, i: int, c: ConnId, v: int, x: Addr, j: int, f: Seq<Act>, g: Seq<Act>)
+pub(crate) proof fn lemma_ender_like(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, l: Life, m: int, i: int, c: ConnId, v: int, x: Addr, j: int, f: Seq<Act>, g: Seq<Act>)
     requires
         server_ok_run(h, cfg, run, units),
         i <= units.len(),

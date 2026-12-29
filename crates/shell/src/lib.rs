@@ -273,6 +273,10 @@ pub mod gone_home;
 #[cfg(verus_keep_ghost)]
 pub mod gone_kept;
 #[cfg(verus_keep_ghost)]
+pub mod gone_late;
+#[cfg(verus_keep_ghost)]
+pub mod gone_latest;
+#[cfg(verus_keep_ghost)]
 pub mod gone_reset;
 #[cfg(verus_keep_ghost)]
 pub mod gone_lift;

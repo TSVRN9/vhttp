@@ -598,6 +598,12 @@ pub open spec fn pump_step(
     // Acceptance (rule 5): on an open connection, every close is one of these steps', with its code.
     &&& old.v_conn_spec().v_phase_spec() is Open ==> exists|v1: SpecQuicServer, v2: SpecQuicServer, v3: SpecQuicServer|
         #[trigger] pump_mid(old, now, r, new, ev, v1, v2, v3)
+    // RFC 9002 §6.2.1: once it is no longer open (and until it is Closed, after which nothing is sent), no pump samples the round trip or
+    // starts an estimate again, so the probe timeout a closing period is counted by is no lower.
+    &&& !(old.v_conn_spec().v_phase_spec() is Open) && !(old.v_conn_spec().v_phase_spec() is Closed) ==> crate::qsg::cuts::unsampled(
+        old.h3s.conn.ld,
+        new.h3s.conn.ld,
+    )
     // TLS moved by reading CRYPTO bytes alone.
     &&& tls_fed_by(old.tls, new.tls, r.tls)
     // The log stays one the RFC allows: its new packets are the stash's, its new calls of TLS drew `r.tls`.

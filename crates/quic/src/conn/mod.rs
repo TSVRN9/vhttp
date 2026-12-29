@@ -2421,6 +2421,12 @@ impl Connection {
     }
 
     /// `poll_transmit`'s postcondition as a relation (design §8.1): its ensures, text unchanged.
+    /// `lifecycle::sent_restarted`, of a call from `o` to here.
+    pub closed spec fn close_restarted(&self, o: Connection) -> bool {
+        crate::lifecycle::sent_restarted(o.closes(), self.closes(), self.lc.choice_spec(), self.phase_spec(), self.lc.deadline_spec(), self.now,
+            self.pto_spec())
+    }
+
     pub open spec fn poll_transmit_ensures(old: Connection, new: Connection, now: u64, r: Option<OutDatagram>) -> bool {
         &&& new.wf()
         &&& new.settled()
@@ -2435,6 +2441,8 @@ impl Connection {
         &&& r matches Some(d) ==> initial_padded(d@)
         // P3.
         &&& old.phase_spec() is Draining || old.phase_spec() is Closed ==> r is None
+        // §10.2: the first CONNECTION_CLOSE of choice restarts the closing period from this call.
+        &&& new.close_restarted(old)
         &&& r matches Some(d) ==> (old.phase_spec() is Closing ==> only_close(d@) && new.close_sent(
             old,
             out_datagram_len(d@),
