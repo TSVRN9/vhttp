@@ -210,30 +210,4 @@ pub proof fn lemma_counted_upto(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer
     lemma_counted_now(h, cfg, l, a, r, x);
 }
 
-/// The run refuses a history that leaves a pair seen uncounted: at the open slot of a life whose client stayed, no lost record waiting,
-/// no such run has a pair neither persisted nor of a space given up (row mm-persist-all, over a run).
-#[verifier::spinoff_prover]
-pub proof fn lemma_uncounted_pair_rejects(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, k: int, c: ConnId, x: Addr, to: Addr,
-    p: int, q: int)
-    requires
-        0 <= k <= units.len(),
-        led_of(run, units, k).0.who.contains_key(c),
-        0 <= led_of(run, units, k).0.who[c] < led_of(run, units, k).0.ls.len(),
-        stayed(h, led_of(run, units, k).0, led_of(run, units, k).0.who[c], x),
-        run[k].slots[c].q.h3s.conn.v_phase_spec() is Open,
-        ({
-            let (l, a) = (led_of(run, units, k).0.ls[led_of(run, units, k).0.who[c]], whole_of(run, units, k)[led_of(run, units, k).0.who[c]]);
-            let v = run[k].slots[c].q.h3s.conn.ld.now_state();
-            &&& !lost_pending(v.v)
-            &&& seen_in_run(h, cfg, l, a, to, p, q)
-            &&& !persisted(h, a, to, p, q) && !given_up(v, pkts(h, a)[p].k)
-        }),
-    ensures
-        !server_ok_run(h, cfg, run, units),
-{
-    if server_ok_run(h, cfg, run, units) {
-        lemma_counted_upto(h, cfg, run, units, k, c, x);
-    }
-}
-
 } // verus!

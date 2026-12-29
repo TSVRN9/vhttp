@@ -79,6 +79,17 @@ pub proof fn lemma_loss_by_another_estimate_rejects(h: Seq<Ev>, cfg: SpecConfig,
 {
 }
 
+/// A loss that carries another `max_ack_delay` than the client's: persistent congestion would be judged by it.
+pub proof fn lemma_loss_by_another_delay_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, k: PacketKind, pn: u64, est: SpecPathRtt, mad: u64)
+    requires
+        mad != their_mad(tls(h, cfg, l, a).1),
+    ensures
+        !act_ok(h, cfg, l, a, Act::Lost { k, pn, est, mad }),
+{
+}
+
+//= https://www.rfc-editor.org/rfc/rfc9002#appendix-B.8
+//# This is invoked when DetectAndRemoveLostPackets deems packets lost.
 /// MM-201 (fixed): a sample that comes after the loss judges it.
 pub proof fn lemma_later_sample_judges_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, x: Act, k: PacketKind, pn: u64)
     requires
