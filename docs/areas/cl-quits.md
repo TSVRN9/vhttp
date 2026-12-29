@@ -89,3 +89,9 @@ state the poll began with (RFC 9000 §8.2.4). `lemma_path_sized`, at 49-150% of 
 reads only what it needs of the send step (25-29%). Checked at d3ecbf819, on phase-srv-int b460a5db0: `quick.sh` whole on seed 0 for quic,
 quictls and shell; the changed quic modules and their direct users on seeds 1-4 (549 verified each); 587 tests of the three crates;
 textgate, stub, deps, gates-wired and escape.
+
+2026-12-29, second step, on the lives (`shell::chal_wait`, on phase-cl-recpaths3 17124acb7): after a unit that hears no datagram, a challenge
+of a path is waited three times `conn_chal_pto` of the connection before the unit (`lemma_wait_unit`). Checked: `chal_wait` with `paths_run`
+(only two visibilities changed there) on seeds 0-4; `quick.sh` whole on seed 0, quic and quictls pass, shell has no verification error
+but `paths_pumped::lemma_pg_of`, a module not edited here, is at 9.71M of 8M (whether quic's new postcondition adds to it was not
+measured); 587 tests; textgate, stub, deps, gates-wired, escape and carryovers.
