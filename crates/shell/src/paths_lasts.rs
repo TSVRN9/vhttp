@@ -1026,6 +1026,25 @@ proof fn lemma_walk_put(h: Seq<Ev>, cfg: SpecConfig, l: Life, b: Seq<Act>, a: Se
     }
 }
 
+/// A step of the weave is a prefix of the next, and of what that one is a prefix of.
+proof fn lemma_put_prefixes(a: Seq<Act>, y: Act, z: Seq<Act>, big: Seq<Act>)
+    requires
+        join(put(a, y), z).is_prefix_of(big),
+    ensures
+        a.is_prefix_of(big),
+{
+    let (d, c) = (put(a, y), join(put(a, y), z));
+    assert(d.is_prefix_of(c)) by {
+        assert(c.take(d.len() as int) =~= d);
+    }
+    assert(a.is_prefix_of(d)) by {
+        assert(d.take(a.len() as int) =~= a);
+    }
+    assert(a.is_prefix_of(big)) by {
+        assert(big.take(a.len() as int) =~= big.take(c.len() as int).take(d.len() as int).take(a.len() as int));
+    }
+}
+
 #[verifier::spinoff_prover]
 proof fn lemma_walk_weave(h: Seq<Ev>, cfg: SpecConfig, l: Life, e: LdRun, r: LdRun, m: Map<PathId, Addr>, m0: Map<PathId, Addr>, b: Seq<Act>,
     big: Seq<Act>, p: int, mad: u64, tx: bool, xs: Seq<Act>, n: int)
@@ -1047,8 +1066,6 @@ proof fn lemma_walk_weave(h: Seq<Ev>, cfg: SpecConfig, l: Life, e: LdRun, r: LdR
         weave(r, m, tx, e.steps.len() as int, b, xs, n).len() == 0 ==> p <= e.steps.len(),
     decreases n,
 {
-    hide(run_acts);
-    hide(nth_mark);
     let o = e.steps.len() as int;
     let j = stop(r, tx, o, xs, n);
     lemma_far(h, r, tx, o, b, xs, m, n);
@@ -1067,19 +1084,7 @@ proof fn lemma_walk_weave(h: Seq<Ev>, cfg: SpecConfig, l: Life, e: LdRun, r: LdR
         let d = put(a, y);
         let c = join(d, run_acts(r, m, i, j));
         assert(c == weave(r, m, tx, o, b, xs, n));
-        assert(d.is_prefix_of(c)) by {
-            assert(c.take(d.len() as int) =~= d);
-        }
-        assert(a.is_prefix_of(d)) by {
-            if d != a {
-                assert(d.take(a.len() as int) =~= a);
-            } else {
-                assert(d.take(a.len() as int) =~= a);
-            }
-        }
-        assert(a.is_prefix_of(big)) by {
-            assert(big.take(a.len() as int) =~= big.take(c.len() as int).take(d.len() as int).take(a.len() as int));
-        }
+        lemma_put_prefixes(a, y, run_acts(r, m, i, j), big);
         lemma_far(h, r, tx, o, b, xs, m, n - 1);
         lemma_judged_weave(h, r, m, tx, o, b, xs, m, n - 1);
         lemma_flights_marks(h, xs, n - 1);
@@ -1521,6 +1526,47 @@ proof fn lemma_addrs_on(old: SpecServer, u: Unit, new: SpecServer, c: ConnId)
     }
 }
 
+/// What the view before a unit gives of the slot.
+#[verifier::spinoff_prover]
+proof fn lemma_unit_old(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<SpecServer>, units: Seq<Unit>, i: int, c: ConnId)
+    requires
+        server_ok_run(h, cfg, run, units),
+        0 <= i < units.len(),
+        tps_as(led_of(run, units, i).0, ls),
+        open_led(run, units, i, c),
+        ({
+            let j = led_of(run, units, i).0.who[c];
+            lasting_slot(h, cfg, ls[j], whole_of(run, units, i)[j], run[i].slots[c].q)
+        }),
+    ensures
+        ({
+            let j = led_of(run, units, i).0.who[c];
+            let e = run[i].slots[c].q.h3s.conn.ld;
+            let b = whole_of(run, units, i)[j];
+            &&& linked(b, e, e.steps.len() as int)
+            &&& all_lasting(h, cfg, ls[j], b)
+            &&& floors(e) && ordered(e.now_state())
+            &&& their_mad(tls(h, cfg, ls[j], b).1) == ack_tp_in(run[i].slots[c].q.log).mad
+        }),
+{
+    hide(server_ok_run);
+    let (w, fs) = (led_of(run, units, i).0, whole_of(run, units, i));
+    let j = w.who[c];
+    let s = run[i].slots[c];
+    let (e, b, l) = (s.q.h3s.conn.ld, fs[j], ls[j]);
+    lemma_log_good(h, cfg, ls, run, units, i, c);
+    assert(linked(b, e, e.steps.len() as int) && all_lasting(h, cfg, l, b) && floors(e) && named_got(e.now_state(), s.q.log)) by {
+        reveal(lasting_slot);
+    }
+    lemma_good_ordered(s.q);
+    assert(0 <= j < ls.len()) by {
+        lemma_unit_at(h, cfg, run, units, i);
+        reveal(unit_at);
+        reveal(world_ok);
+    }
+    crate::gone_paths::lemma_slot_tls(h, cfg, run, units, ls, ls, i, c, j);
+}
+
 /// What a unit of a slot that was there and is open starts from.
 #[verifier::spinoff_prover]
 proof fn lemma_unit_head(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<SpecServer>, units: Seq<Unit>, i: int, c: ConnId)
@@ -1538,22 +1584,14 @@ proof fn lemma_unit_head(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<Sp
     ensures
         ({
             let j = led_of(run, units, i).0.who[c];
-            let xs = led_of(run, units, i + 1).0.ls[j].acts.skip(led_of(run, units, i).0.ls[j].acts.len() as int);
-            let (e, r) = (run[i].slots[c].q.h3s.conn.ld, run[i + 1].slots[c].q.h3s.conn.ld);
-            let m = run[i + 1].slots[c].addrs;
+            let e = run[i].slots[c].q.h3s.conn.ld;
+            let r = run[i + 1].slots[c].q.h3s.conn.ld;
             let b = whole_of(run, units, i)[j];
-            let tx = units[i] is Transmit;
-            let o = e.steps.len() as int;
-            &&& led_of(run, units, i + 1).0.who[c] == j
             &&& 0 <= j < ls.len()
             &&& open_led(run, units, i, c)
-            &&& run[i].slots.contains_key(c) && run[i + 1].slots.contains_key(c)
-            &&& whole_of(run, units, i + 1)[j] == roaded(run[i], run[i + 1], c, woven(r, m, tx, o, b, xs), b.len() as int)
-            &&& starts_at(h, r, tx, o, b, xs, m)
-            &&& linked(b, r, o)
+            &&& linked(b, r, e.steps.len() as int)
             &&& all_lasting(h, cfg, ls[j], b)
-            &&& b.len() > 0
-            &&& floors(e) && ordered(e.now_state()) && r.grew(e) && r.at(o) == e.now_state()
+            &&& floors(e) && ordered(e.now_state())
             &&& their_mad(tls(h, cfg, ls[j], b).1) == ack_tp_in(run[i].slots[c].q.log).mad
         }),
 {
@@ -1563,34 +1601,14 @@ proof fn lemma_unit_head(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<Sp
     let j = w.who[c];
     lemma_was_open(h, cfg, run, units, i, c);
     lemma_open_any(h, cfg, run, units, i, c);
-    let (s, n) = (old.slots[c], new.slots[c]);
-    let (e, r, m, m0) = (s.q.h3s.conn.ld, n.q.h3s.conn.ld, n.addrs, s.addrs);
-    let o = e.steps.len() as int;
-    let (b, xs) = (fs[j], w2.ls[j].acts.skip(w.ls[j].acts.len() as int));
-    let tx = u is Transmit;
-    let big = woven(r, m, tx, o, b, xs);
-    let l = ls[j];
-    lemma_unit_at(h, cfg, run, units, i);
-    assert(unit_ok(old, u, new) && unit_turn(old, u) && world_ok(old, w)) by {
-        reveal(unit_at);
-    }
-    lemma_log_good(h, cfg, ls, run, units, i, c);
-    lemma_log_good(h, cfg, ls, run, units, i + 1, c);
-    assert(linked(b, e, o) && all_lasting(h, cfg, l, b) && floors(e) && named_got(e.now_state(), s.q.log)) by {
-        reveal(lasting_slot);
-    }
-    lemma_good_ordered(s.q);
-    assert(r.grew(e)) by {
-        lemma_unit_before(h, old, u, new, w, w2, c);
-    }
-    lemma_linked_on(b, e, r);
+    lemma_unit_old(h, cfg, ls, run, units, i, c);
+    let (e, r) = (old.slots[c].q.h3s.conn.ld, new.slots[c].q.h3s.conn.ld);
+    lemma_linked_on(fs[j], e, r);
     assert(0 <= j < ls.len()) by {
+        lemma_unit_at(h, cfg, run, units, i);
         reveal(unit_at);
         reveal(world_ok);
     }
-    crate::gone_paths::lemma_slot_tls(h, cfg, run, units, ls, ls, i, c, j);
-    let mad = their_mad(tls(h, cfg, l, b).1);
-    assert(mad == ack_tp_in(s.q.log).mad);
 }
 
 /// What holds of the views on both sides of a unit, whatever its steps.
@@ -1618,6 +1636,33 @@ pub open spec fn calm_kinds(r: LdRun, o: int, p: int, mad: u64) -> bool {
         &&& !((#[trigger] r.steps[v]).act is Named) && !(r.steps[v].act is Acked) && !(r.steps[v].act is Sample) && !(r.steps[v].act is Reset)
         &&& r.steps[v].act matches LdAct::Pump { mad: x, .. } ==> x == mad
     }
+}
+
+/// What the acts laid after a unit of an open slot start from.
+#[verifier::spinoff_prover]
+proof fn lemma_unit_starts(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, i: int, c: ConnId)
+    requires
+        server_ok_run(h, cfg, run, units),
+        0 <= i < units.len(),
+        led_of(run, units, i).0.who.contains_key(c),
+        led_of(run, units, i + 1).0.who.contains_key(c),
+        run[i + 1].slots[c].q.h3s.conn.v_phase_spec() is Open,
+    ensures
+        ({
+            let (w, w2) = (led_of(run, units, i).0, led_of(run, units, i + 1).0);
+            let j = w.who[c];
+            let (e, r, m) = (run[i].slots[c].q.h3s.conn.ld, run[i + 1].slots[c].q.h3s.conn.ld, run[i + 1].slots[c].addrs);
+            let (b, xs) = (whole_of(run, units, i)[j], w2.ls[j].acts.skip(w.ls[j].acts.len() as int));
+            &&& run[i].slots.contains_key(c)
+            &&& starts_at(h, r, units[i] is Transmit, e.steps.len() as int, b, xs, m)
+            &&& r.grew(e) && r.at(e.steps.len() as int) == e.now_state()
+            &&& w2.who[c] == j
+            &&& b.len() > 0
+            &&& whole_of(run, units, i + 1)[j] == roaded(run[i], run[i + 1], c, woven(r, m, units[i] is Transmit, e.steps.len() as int, b, xs), b.len() as int)
+        }),
+{
+    hide(server_ok_run);
+    lemma_open_any(h, cfg, run, units, i, c);
 }
 
 /// The tables and the acts laid after a unit: what was sent went by the table it left.
@@ -1655,10 +1700,12 @@ proof fn lemma_unit_laid(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<Sp
             &&& their_mad(tls(h, cfg, ls[j], b).1) == ack_tp_in(run[i].slots[c].q.log).mad
         }),
 {
+    hide(server_ok_run);
     let (old, u, new) = (run[i], units[i], run[i + 1]);
     let (w, w2, fs) = (led_of(run, units, i).0, led_of(run, units, i + 1).0, whole_of(run, units, i));
     let j = w.who[c];
     lemma_unit_head(h, cfg, ls, run, units, i, c);
+    lemma_unit_starts(h, cfg, run, units, i, c);
     let (s, n) = (old.slots[c], new.slots[c]);
     let (e, r, m, m0) = (s.q.h3s.conn.ld, n.q.h3s.conn.ld, n.addrs, s.addrs);
     let o = e.steps.len() as int;
@@ -1711,6 +1758,7 @@ proof fn lemma_unit_pre(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<Spe
     let (w, w2, fs) = (led_of(run, units, i).0, led_of(run, units, i + 1).0, whole_of(run, units, i));
     let j = w.who[c];
     lemma_unit_head(h, cfg, ls, run, units, i, c);
+    lemma_unit_starts(h, cfg, run, units, i, c);
     let (s, n) = (old.slots[c], new.slots[c]);
     let (e, r, m, m0) = (s.q.h3s.conn.ld, n.q.h3s.conn.ld, n.addrs, s.addrs);
     let o = e.steps.len() as int;
@@ -1993,6 +2041,7 @@ proof fn lemma_lasting_next(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq
     reveal(view_lasts);
     let p = lemma_unit_grounds(h, cfg, ls, run, units, i, c);
     lemma_unit_head(h, cfg, ls, run, units, i, c);
+    lemma_unit_starts(h, cfg, run, units, i, c);
     let (w, w2, fs) = (led_of(run, units, i).0, led_of(run, units, i + 1).0, whole_of(run, units, i));
     let j = w.who[c];
     let (e, r, m0, m) = (old.slots[c].q.h3s.conn.ld, new.slots[c].q.h3s.conn.ld, old.slots[c].addrs, new.slots[c].addrs);
