@@ -33,9 +33,9 @@ every history not marked proved.
 | A transport close of ours after a packet that did not end the connection, with an ACK frame that raised the probe timeout | left | the close is TLS's (`closed_by_tls` covers some), the AEAD limit's or a timer's; `gone_took` keeps only the least of the cuts |
 | The closing packet (ours found, or the client's CLOSE) not first of its datagram, as an ACK packet before it in one datagram | left | `gone_took` says nothing of it (`took_last`); needs quictls `lemma_one_heard` for a call that took two packets |
 | Bytes for TLS before that packet with no datagram since | left | the same clause |
-| That packet asks us to retire connection IDs (`asks_retire`) | left | `told_retire`, see cl-gone.md |
+| That packet asks us to retire connection IDs (`asks_retire`) | proved, no excuse at one address | retiring leaves no ID only with a second path (`ends::ended_in`, `gone_first::lemma_unstranded`); the closes above include these packets |
 | A close of ours to a client that never proved its address, gone at the packet's time (`gone_still::close_timely`), with the ACK condition or an application's close as above | proved | `closed_after`; `lasted_for` gives the period from the packet, and `close_timely` puts the first end no later |
-| The same, the close first going out later (the amplification limit held it) | left, now true of the server but for row mm-held-close-late's one case | the close of choice restarts the period (`lifecycle::restart_at`); needs the shell to follow the new deadline from the send's unit |
+| The same, the close first going out later (the amplification limit held it) | left, now true of the server but for row mm-held-close-late's one case | the close of choice restarts the period (`lifecycle::restart_at`); needs the shell to follow the new deadline from the send's unit, and that the PTO of a connection that is not open does not fall (below) |
 | A close never sent: the packet first of its datagram and last heard, nothing sent or heard after, `ended_for >= kept_for` | proved | `closed_held` |
 | A close never sent, otherwise: a later datagram of the client's, a probe or datagram of ours after the packet, `ended_for < kept_for`, a shutdown's close (no `may_close` of a packet) | left | `gone_held`'s argument, over more datagrams; `shut_unsaid` or `lasted_at` |
 | Closed in the first datagram but for `closed_at_birth` | left | the born-closed work |
@@ -46,6 +46,12 @@ every history not marked proved.
 **A held close that goes out late** (docs/rca/2026-12-29-late-held-close-deadline.md). The first send of a close of choice (`lifecycle::by_choice`)
 restarts the closing period, so the server keeps the state three PTOs from when it was said, as `end_at` counts. Where a required close carries the
 same code, `Lifecycle::mark_may` tells the two apart. Left: one case (row mm-held-close-late), and the proof of the drop after such a late close (the arm still excuses it).
+
+The drop after a late close needs, in order: (1) the `transmit` that first sends a close of choice leaves three PTOs after that call
+(branch `wip-late-close`: `quic` passes, `quictls::cids::lemma_pipe_cids` was over the rlimit on it, no caller yet); (2) loss recovery's RTT of a
+connection that is not open stays as it was over `receive`, `on_timeout`, `pump_backlog` and a reset (`transmit` has it,
+`qsg::unheard::lemma_undisturbed_transmit`), or `shut_went`'s PTO only "does not grow" and `3·pto` at the send need not cover `kept_for`;
+(3) `kept_till` with that later end from the send's unit to the drop.
 
 ## Left of a failed handshake (still excused)
 
