@@ -321,6 +321,7 @@ pub open spec fn holed_tables<'a, S: QsNeeds<'a>, R: RouteApi>(
     &&& a.inv()
     &&& c < MAX_CONNS
     &&& z.slots@ == a.slots@.update(c as int, None)
+    &&& super::owners::held_ok(z.owners, z.slots@)
     &&& z.cfg == a.cfg && z.names == a.names && z.stop == a.stop && z.rst == a.rst && z.tp == a.tp && z.adm == a.adm
     &&& z.timers == a.timers
     &&& z.v == a.v
@@ -544,7 +545,8 @@ proof fn lemma_taken_holed<'a, S: QsNeeds<'a>, R: RouteApi>(a: UnitsG<'a, S, R>,
         a.v@.slots.contains_key(c as u64),
         c < a.slots@.len(),
         a.slots@[c as int] == Some(g0),
-        z == (UnitsG { slots: z.slots, ..a }),
+        z == (UnitsG { slots: z.slots, owners: z.owners, ..a }),
+        super::owners::held_ok(z.owners, z.slots@),
         z.slots@ == a.slots@.update(c as int, None),
         g.hshake == g0.hshake && g.addrs == g0.addrs,
         g.q.wf(),
@@ -569,7 +571,8 @@ proof fn lemma_popped_holed<'a, S: QsNeeds<'a>, R: RouteApi>(a: UnitsG<'a, S, R>
         a.v@.slots.contains_key(c as u64),
         c < a.slots@.len(),
         a.slots@[c as int] == Some(g0),
-        z == (UnitsG { slots: z.slots, backlog: z.backlog, ..a }),
+        z == (UnitsG { slots: z.slots, owners: z.owners, backlog: z.backlog, ..a }),
+        super::owners::held_ok(z.owners, z.slots@),
         z.slots@ == a.slots@.update(c as int, None),
         z.backlog.wf() && z.backlog.cap() == MAX_CONNS,
         a.backlog.items().len() > 0 && a.backlog.items()[0] == c as u32,
@@ -831,20 +834,43 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
     pub(crate) fn take_slot(&mut self, c: usize, Tracked(b): Tracked<&mut Budget>) -> (r: Option<SlotG<S>>)
         requires
             c < old(self).slots@.len(),
-            old(b).n() >= 1,
+            super::owners::held_ok(old(self).owners, old(self).slots@),
+            old(self).slots@[c as int] matches Some(g) ==> g.q.wf(),
+            old(b).n() >= X_OWN + 1,
         ensures
             r == old(self).slots@[c as int],
+            super::owners::held_ok(final(self).owners, final(self).slots@),
+            final(self).owners->0.mem_len() == old(self).owners->0.mem_len(),
             final(self).slots@ == old(self).slots@.update(c as int, None),
             final(self).cfg == old(self).cfg && final(self).names == old(self).names && final(self).stop == old(self).stop && final(self).rst == old(self).rst && final(self).tp == old(self).tp && final(self).adm == old(self).adm && final(self).free == old(self).free,
             final(self).route == old(self).route && final(self).timers == old(self).timers,
             final(self).backlog == old(self).backlog && final(self).hs == old(self).hs && final(self).v == old(self).v,
             final(self).handler == old(self).handler,
-            old(b).n() - final(b).n() == 1,
+            old(b).n() - final(b).n() <= X_OWN + 1,
             final(b).asked() <= old(b).asked(),
     {
+        proof {
+            reveal(super::owners::held_ok);
+        }
         tick(Tracked(b), 1);
+        let ghost s0 = self.slots@;
         let mut tmp: Option<SlotG<S>> = None;
         self.slots.set_and_swap(c, &mut tmp);
+        proof {
+            assert(s0.len() == MAX_CONNS);
+        }
+        match &tmp {
+            Some(g) => {
+                if let Some(t) = self.owners.take() {
+                    self.owners = Some(super::owners::drop_keys(t, g, c, Ghost(s0), Tracked(b)));
+                }
+            },
+            None => {
+                proof {
+                    assert(self.slots@ =~= s0);
+                }
+            },
+        }
         tmp
     }
 
@@ -852,17 +878,38 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
     pub(crate) fn set_slot(&mut self, c: usize, x: Option<SlotG<S>>, Tracked(b): Tracked<&mut Budget>)
         requires
             c < old(self).slots@.len(),
-            old(b).n() >= 1,
+            super::owners::held_ok(old(self).owners, old(self).slots@),
+            old(self).slots@[c as int] is None,
+            x matches Some(g) ==> g.q.wf(),
+            old(b).n() >= set_cost(x),
         ensures
+            super::owners::held_ok(final(self).owners, final(self).slots@),
+            final(self).owners->0.mem_len() == old(self).owners->0.mem_len(),
             final(self).slots@ == old(self).slots@.update(c as int, x),
             final(self).cfg == old(self).cfg && final(self).names == old(self).names && final(self).stop == old(self).stop && final(self).rst == old(self).rst && final(self).tp == old(self).tp && final(self).adm == old(self).adm && final(self).free == old(self).free,
             final(self).route == old(self).route && final(self).timers == old(self).timers,
             final(self).backlog == old(self).backlog && final(self).hs == old(self).hs && final(self).v == old(self).v,
             final(self).handler == old(self).handler,
-            old(b).n() - final(b).n() == 1,
+            old(b).n() - final(b).n() <= set_cost(x),
             final(b).asked() <= old(b).asked(),
     {
+        proof {
+            reveal(super::owners::held_ok);
+        }
         tick(Tracked(b), 1);
+        let ghost s0 = self.slots@;
+        match &x {
+            Some(g) => {
+                if let Some(t) = self.owners.take() {
+                    self.owners = Some(super::owners::add_keys(t, g, c, Ghost(s0), Tracked(b)));
+                }
+            },
+            None => {
+                proof {
+                    assert(s0.update(c as int, x) =~= s0);
+                }
+            },
+        }
         self.slots.set(c, x);
     }
 
@@ -885,7 +932,7 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
             holed(a, *old(self), c as u64, g, pumped, base0),
             ev.wf(),
             ev.cap() <= qs_ev_cap(),
-            old(b).n() >= x_finish(),
+            old(b).n() >= x_back(),
             tail_pre::<S>(a.v@.route, c as u64, g.q.view(), ks),
         ensures
             final(self).inv(),
@@ -921,7 +968,7 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
                 &&& v0.hist == base0.hist
                 &&& units_frame(a.v@, v0, Some(c as u64))
             }),
-            old(b).n() - final(b).n() <= x_finish(),
+            old(b).n() - final(b).n() <= x_back(),
             calls_capped::<S, R>() ==> final(b).asked() <= old(b).asked() + m_tail(),
     {
         let ghost b0 = b.n();
@@ -1044,7 +1091,7 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
     ) -> (r: UnitOut)
         requires
             old(self).mid(a, c, g, pumped, base0, qs, ts),
-            old(b).n() >= 4 * x_q(0) + x_tm() + 1,
+            old(b).n() >= 4 * x_q(0) + x_tm() + 1 + X_OWN,
         ensures
             final(self).inv(),
             unit_left(a.v@, r, final(self).view_spec()),
@@ -1059,7 +1106,7 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
             final(self).v@.hist == base0.hist,
             first_view(a.v@, base0, r.2@[0], c as u64),
             tail_shows(c as u64, qs, r.2@),
-            old(b).n() - final(b).n() <= 4 * x_q(0) + x_tm() + 1,
+            old(b).n() - final(b).n() <= 4 * x_q(0) + x_tm() + 1 + X_OWN,
             S::capped() ==> final(b).asked() <= old(b).asked(),
     {
         let ghost cc = c as u64;
@@ -1129,6 +1176,7 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
             quictls::api::hs_open(g.q.view()) ==> z.timers.view().contains_key(c as u32) && z.timers.view()[c as u32]
                 <= g.q.view().v_conn_spec().v_hs_dl_spec(),
             z.slots == o.slots,
+            z.owners == o.owners,
             z.free == o.free,
             z.route == o.route,
             z.cfg == o.cfg && z.names == o.names && z.stop == o.stop && z.rst == o.rst && z.tp == o.tp && z.adm == o.adm,
@@ -1227,6 +1275,7 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
                 d < MAX_CONNS ==> (#[trigger] z.free.items().contains(d as u32) <==> (!base0.slots.contains_key(d) || d == c as u64)),
             z.hs as int == o.hs as int - (if g.hshake { 1int } else { 0int }),
             z.slots == o.slots,
+            z.owners == o.owners,
             z.backlog == o.backlog,
             z.cfg == o.cfg && z.names == o.names && z.stop == o.stop && z.rst == o.rst && z.tp == o.tp && z.adm == o.adm,
         ensures
@@ -1267,6 +1316,7 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
                 || d == c as u64)),
             final(self).hs as int == old(self).hs as int - (if g.hshake { 1int } else { 0int }),
             final(self).slots == old(self).slots,
+            final(self).owners == old(self).owners,
             final(self).backlog == old(self).backlog,
             final(self).v == old(self).v,
             final(self).cfg == old(self).cfg && final(self).names == old(self).names && final(self).stop == old(self).stop && final(self).rst == old(self).rst && final(self).tp == old(self).tp && final(self).adm == old(self).adm,
@@ -1333,6 +1383,7 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
         &&& base0.size == base0.slots.dom().len()
         &&& base0.slots.dom().len() <= MAX_CONNS
         &&& self.slots@ == a.slots@.update(c as int, None)
+        &&& super::owners::held_ok(self.owners, self.slots@)
         &&& self.cfg == a.cfg && self.names == a.names && self.stop == a.stop && self.rst == a.rst && self.tp == a.tp && self.adm == a.adm
         &&& tail_chain(a.names@, qs, ts, c as u64)
         &&& ts[0] == a.v@.route
@@ -1401,7 +1452,7 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
         Tracked(b): Tracked<&mut Budget>,
     ) -> (r: UnitOut)
         requires
-            old(b).n() >= 1,
+            old(b).n() >= set_cost(x),
             old(self).back_pre(a, c, x, pumped, kept, base0, base, qs, ts, td, i1, gh0),
         ensures
             final(self).inv(),
@@ -1419,7 +1470,7 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
             final(self).v@.hist == base0.hist,
             first_view(a.v@, base0, r.2@[0], c as u64),
             tail_shows(c as u64, qs, r.2@),
-            old(b).n() - final(b).n() == 1,
+            old(b).n() - final(b).n() <= set_cost(x),
             final(b).asked() <= old(b).asked(),
     {
         let ghost cc = c as u64;
@@ -1573,6 +1624,7 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
             base0.size == base0.slots.dom().len(),
             base0.slots.dom().len() <= MAX_CONNS,
             self.slots@ == a.slots@.update(c as int, x),
+            super::owners::held_ok(self.owners, self.slots@),
             self.cfg == a.cfg && self.names == a.names && self.stop == a.stop && self.rst == a.rst && self.tp == a.tp && self.adm == a.adm,
             // the tail
             tail_chain(a.names@, qs, ts, c as u64),
@@ -2005,6 +2057,7 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> Units<'a> for UnitsG<'a, S, R> {
         self.route.lemma_wf();
         self.tp.lemma_mem();
         crate::cost::lemma_mem_sum(self.v@, 0);
+        super::owners::lemma_held_mem(self.owners, self.slots@);
         assert(self.slots@.len() == MAX_CONNS);
         crate::cost::theorem_mem_shipped(self.v@, self.tables_mem_spec());
         reveal(own_tp_ok);
@@ -2059,7 +2112,7 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> Units<'a> for UnitsG<'a, S, R> {
             },
         };
         let tp = local_tp();
-        let Tracked(mut bb) = mint(Ghost(quic::api::cost::x_route_op(0) + MAX_CONNS as nat));
+        let Tracked(mut bb) = mint(Ghost(quic::api::cost::x_route_op(0) + MAX_CONNS as nat + quic::route::owners::c_new()));
         let route = R::new(sip, Tracked(&mut bb));
         // at its full length from the start: no push moves the table
         let mut slots: Vec<Option<SlotG<S>>> = room(MAX_CONNS, Ghost(SLOT_BYTES as nat), Tracked(lv));
@@ -2071,7 +2124,7 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> Units<'a> for UnitsG<'a, S, R> {
                 *lv == lv1,
                 i <= MAX_CONNS,
                 slots@.len() == i,
-                bb.n() >= MAX_CONNS - i,
+                bb.n() >= MAX_CONNS - i + quic::route::owners::c_new(),
                 forall|j: int| 0 <= j < i ==> (#[trigger] slots@[j]) is None,
                 free.wf(),
                 free.cap() == MAX_CONNS,
@@ -2088,6 +2141,8 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> Units<'a> for UnitsG<'a, S, R> {
             }
             i += 1;
         }
+        // the owners' set, all its room at once
+        let owners = Some(quic::route::owners::new(Tracked(&mut bb)));
         let spec_cfg = Ghost(SpecConfig { chains, params: tp, tp: Seq::empty(), retry_key: rkey@, reset_key: skey@ });
         let ghost v = SpecServer {
             cfg: spec_cfg@,
@@ -2108,6 +2163,7 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> Units<'a> for UnitsG<'a, S, R> {
             route,
             timers: TimerIndex::new(MAX_CONNS, Tracked(lv)),
             backlog: IdRing::new(MAX_CONNS, Tracked(lv)),
+            owners,
             hs: 0,
             handler: StaticHandler,
             adm: RetryKey::new(rkey),
@@ -2128,6 +2184,8 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> Units<'a> for UnitsG<'a, S, R> {
             assert(u.slots_ok(None));
             assert(u.free_ok());
             assert(u.tables_ok());
+            super::owners::lemma_owners_new::<S>(u.owners->0, u.slots@);
+            reveal(super::owners::held_ok);
             reveal(slots_inv);
             assert(u.view_ok());
             lemma_routes_boot::<S>(v.route);

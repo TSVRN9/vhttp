@@ -1790,7 +1790,6 @@ fn ends_in(token: [u8; 16]) -> Vec<u8> {
 /// RFC 9000 §10.3.1: a token is compared with those of the remote address the datagram came from, so two clients at two addresses that give the same
 /// token are each reset by it at their own.
 #[test]
-#[ignore = "row reset-token-addr: an index by (address, token) needs about 8.6 MB more than the memory clause (mem_shipped) allows"]
 fn two_clients_with_one_token_are_each_reset_at_their_own_address() {
     let mut r = Rig::new();
     let token = [0x66; 16];

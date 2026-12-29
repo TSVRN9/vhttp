@@ -8,6 +8,9 @@ use vstd::prelude::*;
 use vstd::slice::{slice_subrange, slice_to_vec};
 
 use super::costs::*;
+use super::owners::first_owner;
+#[cfg(verus_keep_ghost)]
+use super::owners::{key_words, lemma_key_inj, takes_key};
 use super::events::*;
 use super::impl_units::*;
 #[cfg(verus_keep_ghost)]
@@ -108,6 +111,49 @@ proof fn lemma_route_reset(t: SpecTable, d: Seq<u8>, c: ConnId)
         d.len() >= 21,
 {
     reveal_with_fuel(quic::route::rfc_route, 1);
+}
+
+/// The slot the lookup found is the one `shell_route` chooses.
+proof fn lemma_first_taker(v: SpecServer, d: Seq<u8>, from: Addr, j: ConnId)
+    requires
+        first_taker(v, d, from, j),
+    ensures
+        (choose|i: ConnId| first_taker(v, d, from, i)) == j,
+{
+    let i = choose|i: ConnId| first_taker(v, d, from, i);
+    if i < j {
+        assert(taker(v, d, from, i));
+    }
+    if j < i {
+        assert(taker(v, d, from, j));
+    }
+}
+
+/// The owners' set holds the key of `d`'s token at `from` for slot `c` exactly where that slot takes it.
+proof fn lemma_key_takes<'a, S: QsNeeds<'a>>(g: SlotG<S>, s: SpecSlot, c: u64, d: Seq<u8>, from: Addr)
+    requires
+        slot_ok(g, s),
+        d.len() >= 16,
+    ensures
+        takes_key(g, c, key_words(from, d.subrange(d.len() - 16, d.len() as int), c)) == takes_token(s, d, from),
+{
+    reveal(takes_token);
+    let tail = d.subrange(d.len() - 16, d.len() as int);
+    let k = key_words(from, tail, c);
+    assert(g.q.view() == s.q);
+    if takes_key(g, c, k) {
+        let (p, t) = choose|p: PathId, t: Seq<u8>|
+            p < MAX_PATHS && g.addrs@[p as int] is Some && t.len() == 16 && #[trigger] g.q.view().h3s.conn.v_reset_matches_on(t, p)
+                && k == #[trigger] key_words(g.addrs@[p as int]->0, t, c);
+        lemma_key_inj(from, tail, c, g.addrs@[p as int]->0, t, c);
+        assert(s.addrs.contains_key(p));
+    }
+    if takes_token(s, d, from) {
+        let p = choose|p: PathId| #[trigger] s.addrs.contains_key(p) && s.addrs[p] == from && s.q.h3s.conn.v_reset_matches_on(tail, p);
+        assert(g.addrs@[p as int] == Some(from));
+        assert(g.q.view().h3s.conn.v_reset_matches_on(tail, p));
+        assert(k == key_words(g.addrs@[p as int]->0, tail, c));
+    }
 }
 
 /// No path for `from`: it is not at the connection's own address, or every path holds another address.
@@ -455,7 +501,8 @@ proof fn lemma_dgram_holed<'a, S: QsNeeds<'a>, R: RouteApi>(
         a.v@.slots.contains_key(c as u64),
         a.slots@[c as int] matches Some(g0) && g.hshake == g0.hshake,
         z.slots@ == a.slots@.update(c as int, None),
-        z == (UnitsG { slots: z.slots, ..a }),
+        z == (UnitsG { slots: z.slots, owners: z.owners, ..a }),
+        super::owners::held_ok(z.owners, z.slots@),
         g.q.wf(),
         sl.q == g.q.view(),
         addrs_ok(g.addrs, sl.addrs),
@@ -555,7 +602,8 @@ proof fn lemma_reset_holed<'a, S: QsNeeds<'a>, R: RouteApi>(
         a.v@.slots.contains_key(c as u64),
         a.slots@[c as int] == Some(g0),
         z.slots@ == a.slots@.update(c as int, None),
-        z == (UnitsG { slots: z.slots, ..a }),
+        z == (UnitsG { slots: z.slots, owners: z.owners, ..a }),
+        super::owners::held_ok(z.owners, z.slots@),
         g.hshake == g0.hshake && g.addrs == g0.addrs,
         g.q.wf(),
         quictls::api::qs_reset_step(g0.q.view(), tail, now, g.q.view(), ev),
@@ -939,8 +987,8 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
     }
 
     /// A datagram that the table gives to slot `c` by its token: a reset candidate for it where its connection takes the token from
-    /// that address, else the token counts for nothing: a new connection, Version Negotiation or nobody's, as without it
-    /// (`shell_route`, RFC 9000 §10.3.1).
+    /// that address, else for the first that does, and with none the token counts for nothing: a new connection, Version
+    /// Negotiation or nobody's, as without it (`shell_route`, RFC 9000 §10.3.1).
     #[verifier::spinoff_prover]
     fn by_token<I: Io>(&mut self, c: usize, d: &[u8], from: Addr, now: u64, rnd: &mut Pool, io: &mut I, Tracked(b): Tracked<&mut Budget>) -> (r: UnitOut)
         requires
@@ -949,7 +997,7 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
             old(self).slots@[c as int] is Some,
             route_spec(old(self).v@.route, d@) == quic::route::SpecRoute::Reset(c as u64),
             d@.len() <= MAX_RECV,
-            old(b).n() >= TAKE_SCAN + PAST_TOKEN + x_adm(d@.len() as nat) + x_open(d@.len() as nat),
+            old(b).n() >= TAKE_SCAN + OWNER_LOOKUP + PAST_TOKEN + x_adm(d@.len() as nat) + x_open(d@.len() as nat),
         ensures
             kept(*old(io), *final(io)),
             final(io).seen().only_sent(old(io).seen()),
@@ -965,7 +1013,7 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
             unit_end(old(self).v@, r, final(self).v@),
             dgram_end(old(self).v@, now, r, final(self).v@, final(rnd)@),
             ring_grew(old(self).v@.backlog, final(self).v@.backlog),
-            old(b).n() - final(b).n() <= TAKE_SCAN + PAST_TOKEN + x_adm(d@.len() as nat) + x_open(d@.len() as nat),
+            old(b).n() - final(b).n() <= TAKE_SCAN + OWNER_LOOKUP + PAST_TOKEN + x_adm(d@.len() as nat) + x_open(d@.len() as nat),
             calls_capped::<S, R>() ==> final(b).asked() <= old(b).asked() + m_datagram(d@.len()),
     {
         hide(route_spec);
@@ -985,15 +1033,26 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
                 }
                 self.reset(c, path, d, from, now, Tracked(b))
             },
-            None => {
-                proof {
-                    assert(shell_route(v0, d@, from) == rfc_past_token(d@));
-                }
-                match past_token(d, Tracked(b)) {
-                    Route::NewInitial => self.initial(d, from, now, rnd, io, Tracked(b)),
-                    Route::VersionNegotiation(v) => self.versions(v.as_slice(), Ghost(d@), from, now, Ghost(rand_of(rnd@)), io),
-                    _ => self.unmatched(d, from, now, rnd, io, Tracked(b)),
-                }
+            None => match self.token_owner(&tail, &from, Ghost(d@), Tracked(b)) {
+                Some((j, path)) => {
+                    proof {
+                        reveal(crate::theorem::token_owner);
+                        lemma_first_taker(v0, d@, from, j as u64);
+                        assert(shell_route(v0, d@, from) == quic::route::SpecRoute::Reset(j as u64));
+                    }
+                    self.reset(j, path, d, from, now, Tracked(b))
+                },
+                None => {
+                    proof {
+                        reveal(crate::theorem::token_owner);
+                        assert(shell_route(v0, d@, from) == rfc_past_token(d@));
+                    }
+                    match past_token(d, Tracked(b)) {
+                        Route::NewInitial => self.initial(d, from, now, rnd, io, Tracked(b)),
+                        Route::VersionNegotiation(v) => self.versions(v.as_slice(), Ghost(d@), from, now, Ghost(rand_of(rnd@)), io),
+                        _ => self.unmatched(d, from, now, rnd, io, Tracked(b)),
+                    }
+                },
             },
         }
     }
@@ -1065,6 +1124,74 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
                 None
             },
             None => None,
+        }
+    }
+
+    /// The first slot whose connection takes `tail` from `from`, and the path it does on: one lookup in the owners' set.
+    #[verifier::spinoff_prover]
+    fn token_owner(&self, tail: &[u8; 16], from: &Addr, Ghost(d): Ghost<Seq<u8>>, Tracked(b): Tracked<&mut Budget>) -> (r: Option<(usize, usize)>)
+        requires
+            self.inv(),
+            d.len() >= 16,
+            tail@ == d.subrange(d.len() - 16, d.len() as int),
+            old(b).n() >= OWNER_LOOKUP,
+        ensures
+            old(b).n() - final(b).n() <= OWNER_LOOKUP,
+            final(b).asked() <= old(b).asked(),
+            r is None ==> forall|j: ConnId| !#[trigger] taker(self.v@, d, *from, j),
+            r matches Some((j, p)) ==> j < MAX_CONNS && self.slots@[j as int] is Some && first_taker(self.v@, d, *from, j as u64)
+                && self.v@.slots[j as u64].addrs.contains_key(p as u64) && self.v@.slots[j as u64].addrs[p as u64] == *from,
+    {
+        proof {
+            reveal(super::owners::held_ok);
+            assert(OWNER_LOOKUP == 11739 + TAKE_SCAN) by (compute);
+            assert forall|j: ConnId| j < MAX_CONNS implies #[trigger] taker(self.v@, d, *from, j) == (self.slots@[j as int] matches Some(g)
+                && takes_key(g, j, key_words(*from, tail@, j))) by {
+                assert(self.v@.slots.contains_key(j) <==> self.slots@[j as int] is Some);
+                if self.slots@[j as int] is Some {
+                    assert(slot_ok(self.slots@[j as int]->Some_0, self.v@.slots[j]));
+                    lemma_key_takes(self.slots@[j as int]->Some_0, self.v@.slots[j], j, d, *from);
+                }
+            }
+        }
+        let t = match &self.owners {
+            Some(t) => t,
+            None => {
+                proof {
+                    assert(false);
+                }
+                return None;
+            },
+        };
+        match first_owner::<S>(t, from, tail, Ghost(self.slots@), Tracked(b)) {
+            Some(j) => {
+                let c = j as usize;
+                proof {
+                    assert(taker(self.v@, d, *from, j));
+                    assert forall|i: ConnId| i < j implies !#[trigger] taker(self.v@, d, *from, i) by {
+                        assert(taker(self.v@, d, *from, i) == (self.slots@[i as int] matches Some(g) && takes_key(g, i, key_words(*from, tail@, i))));
+                    }
+                }
+                match self.taking_path(c, tail, from, Ghost(d), Tracked(b)) {
+                    Some(p) => Some((c, p)),
+                    None => {
+                        proof {
+                            assert(false);
+                        }
+                        None
+                    },
+                }
+            },
+            None => {
+                proof {
+                    assert forall|j: ConnId| !#[trigger] taker(self.v@, d, *from, j) by {
+                        if j < MAX_CONNS {
+                            assert(taker(self.v@, d, *from, j) == (self.slots@[j as int] matches Some(g) && takes_key(g, j, key_words(*from, tail@, j))));
+                        }
+                    }
+                }
+                None
+            },
         }
     }
 
@@ -1225,13 +1352,14 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
             c < MAX_CONNS,
             a.slots@[c as int] == Some(g),
             old(self).slots@ == a.slots@.update(c as int, None),
+            super::owners::held_ok(old(self).owners, old(self).slots@),
             old(self).cfg == a.cfg && old(self).tp == a.tp && old(self).names == a.names && old(self).adm == a.adm && old(self).stop == a.stop && old(self).rst == a.rst && old(self).route == a.route && old(self).timers == a.timers,
             old(self).v == a.v && old(self).backlog == a.backlog && old(self).free == a.free && old(self).hs == a.hs,
             route_spec(a.v@.route, d@) == quic::route::SpecRoute::Existing(c as u64),
             d@.len() <= MAX_RECV,
             p < MAX_PATHS && path_free(g.addrs, from, p as int),
             fresh_pool(rnd@, a.v@.route, None) || own_ranges(rnd@, quictls::drawn::draws_of(a.v@.slots[c as u64].q)),
-            old(b).n() >= x_q(d@.len() + QS_EVENTS_CAP as nat + quic::conn::B_PUMP as nat) + x_q(0) + x_finish(),
+            old(b).n() >= x_q(d@.len() + QS_EVENTS_CAP as nat + quic::conn::B_PUMP as nat) + x_q(0) + x_back(),
         ensures
             final(self).v@.hist == a.v@.hist.push(Ev::Recv { now, from, bytes: d@ }),
             final(self).inv(),
@@ -1398,10 +1526,11 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
             c < MAX_CONNS,
             a.slots@[c as int] == Some(g),
             old(self).slots@ == a.slots@.update(c as int, None),
+            super::owners::held_ok(old(self).owners, old(self).slots@),
             old(self).cfg == a.cfg && old(self).tp == a.tp && old(self).names == a.names && old(self).adm == a.adm && old(self).stop == a.stop && old(self).rst == a.rst && old(self).route == a.route && old(self).timers == a.timers,
             old(self).v == a.v && old(self).backlog == a.backlog && old(self).free == a.free && old(self).hs == a.hs,
             a.v@.hist.is_prefix_of(h),
-            old(b).n() >= 1,
+            old(b).n() >= X_OWN + 1,
         ensures
             final(self).inv(),
             final(self).v@ == (SpecServer { hist: h, ..a.v@ }),
@@ -1409,9 +1538,14 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
             unit_end(a.v@, r, final(self).v@),
             forall|t: u64, p: Seq<u8>| #[trigger] dgram_end(a.v@, t, r, final(self).v@, p),
             ring_grew(a.v@.backlog, final(self).v@.backlog),
-            old(b).n() - final(b).n() == 1,
+            old(b).n() - final(b).n() <= X_OWN + 1,
             final(b).asked() <= old(b).asked(),
     {
+        proof {
+            assert(slot_ok(a.slots@[c as int]->Some_0, a.v@.slots[c as u64])) by {
+                assert(a.v@.slots.contains_key(c as u64));
+            }
+        }
         self.set_slot(c, Some(g), Tracked(b));
         proof {
             assert(self.slots@ =~= a.slots@);
@@ -1928,6 +2062,7 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
         &&& c < MAX_CONNS
         &&& !a.v@.slots.contains_key(c)
         &&& self.slots@ == a.slots@
+        &&& super::owners::held_ok(self.owners, self.slots@)
         &&& self.cfg == a.cfg && self.tp == a.tp && self.names == a.names && self.adm == a.adm && self.stop == a.stop && self.rst == a.rst
         &&& self.route == a.route && self.timers == a.timers && self.backlog == a.backlog
         &&& self.hs == a.hs && self.v == a.v

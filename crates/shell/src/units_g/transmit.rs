@@ -414,7 +414,7 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
             now < u64::MAX && ready(old(self).v@.slots[slot].q, now) ==> ready(final(self).v@.slots[slot].q, now),
             final(self).v@.slots[slot].q.v_conn_spec().v_acks_later(now),
             old(b).n() - final(b).n() <= (grown(old(self).v@.hist, final(self).v@.hist) + 1) * x_q(MAX_DATAGRAM as nat) + 4 * x_q(0)
-                + x_tm() + 2,
+                + x_tm() + 2 + 2 * X_OWN,
             S::capped() ==> final(b).asked() <= old(b).asked() + (grown(old(self).v@.hist, final(self).v@.hist) + 1) * m_transmit(),
     {
         let ghost a = *self;
@@ -427,7 +427,7 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
             assert(b0 >= x_polls(n) + SHELL_OPS) by (nonlinear_arith)
                 requires
                     c_turn_byte() == 0x800_0000,
-                    out_max() == 673 * 1200 && SHELL_OPS == 0x300,
+                    out_max() == 673 * 1200 && SHELL_OPS == 0x40_0300,
                     b0 >= x_transmit(out_max(), n),
             ;
         }
@@ -470,6 +470,7 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
         &&& a.v@.slots.contains_key(slot)
         &&& a.slots@[slot as int] matches Some(g0) && g.addrs == g0.addrs && g.hshake == g0.hshake
         &&& self.slots@ == a.slots@.update(slot as int, None)
+        &&& super::owners::held_ok(self.owners, self.slots@)
         &&& self.cfg == a.cfg && self.names == a.names && self.stop == a.stop && self.rst == a.rst && self.tp == a.tp && self.adm == a.adm
         &&& self.free == a.free && self.route == a.route && self.timers == a.timers && self.backlog == a.backlog
         &&& self.hs == a.hs && self.v == a.v
@@ -578,6 +579,7 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
             quictls::api::hs_open(g1.q.view()) ==> self.timers.view().contains_key(slot as u32)
                 && self.timers.view()[slot as u32] <= g1.q.view().v_conn_spec().v_hs_dl_spec(),
             self.slots@ == mid.slots@.update(slot as int, Some(g1)),
+            super::owners::held_ok(self.owners, self.slots@),
             self.cfg == mid.cfg && self.names == mid.names && self.stop == mid.stop && self.rst == mid.rst && self.tp == mid.tp && self.adm == mid.adm,
             self.route == mid.route,
             self.free == mid.free,
@@ -624,7 +626,7 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
     )
         requires
             old(self).sent_mid(a, slot, now, g, k as int, chain, paths, h),
-            old(b).n() >= 4 * x_q(0) + x_tm() + 1,
+            old(b).n() >= 4 * x_q(0) + x_tm() + 1 + X_OWN,
         ensures
             final(self).inv(),
             final(self).v@.hist == h,
@@ -635,7 +637,7 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
             crate::fair::ring_grew(a.v@.backlog, final(self).v@.backlog),
             now < u64::MAX && ready(a.v@.slots[slot].q, now) ==> ready(final(self).v@.slots[slot].q, now),
             final(self).v@.slots[slot].q.v_conn_spec().v_acks_later(now),
-            old(b).n() - final(b).n() <= 4 * x_q(0) + x_tm() + 1,
+            old(b).n() - final(b).n() <= 4 * x_q(0) + x_tm() + 1 + X_OWN,
             S::capped() ==> final(b).asked() <= old(b).asked(),
     {
         let mut g = g;
@@ -856,6 +858,7 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
             a.inv(),
             a.v@.slots.contains_key(slot),
             self.slots@ == a.slots@.update(slot as int, x),
+            super::owners::held_ok(self.owners, self.slots@),
             self.cfg == a.cfg && self.names == a.names && self.stop == a.stop && self.rst == a.rst && self.tp == a.tp && self.adm == a.adm,
             self.route == a.route,
             self.free == a.free,
