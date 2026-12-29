@@ -123,7 +123,7 @@ proof fn lemma_drain_budget(i: nat)
         i <= 2 * quic::api::recovery::MAX_RECORDS,
     ensures
         i * (quic::api::cost::x_conn(0) + quictls::api::x_qs_count()) + quic::api::cost::x_conn(0) + quictls::api::x_qs_count()
-            <= x_drain() - 2,
+            <= x_drain_loop() - 2,
 {
     let u = quic::api::cost::x_conn(0) + quictls::api::x_qs_count();
     let m = 2 * quic::api::recovery::MAX_RECORDS;
@@ -324,7 +324,7 @@ fn drain_loop<'a, S: QsNeeds<'a>>(
         v0.slots.contains_key(slot),
         v0.slots.dom().len() <= MAX_CONNS,
         old(g).q.view() == v0.slots[slot].q,
-        old(b).n() >= x_drain() - 2,
+        old(b).n() >= x_drain_loop() - 2,
     ensures
         final(g).q.wf(),
         final(g).addrs == old(g).addrs,
@@ -337,7 +337,7 @@ fn drain_loop<'a, S: QsNeeds<'a>>(
         r.0 == 0 ==> *final(g) == *old(g),
         r.0 > 0 ==> r.1@.last() == counted(v0, slot, final(g).q.view(), final(g).q.mem_len()),
         S::capped() && sized() ==> final(b).asked() <= old(b).asked() + quic::api_spec::mem_ask::m_c_records(),
-        old(b).n() - final(b).n() <= x_drain() - 4 * x_q(0) - x_tm() - 3,
+        old(b).n() - final(b).n() <= x_drain_loop() - 4 * x_q(0) - x_tm() - 3,
 {
     let ghost q0 = g.q.view();
     let ghost g_in = *g;
@@ -374,7 +374,7 @@ fn drain_loop<'a, S: QsNeeds<'a>>(
             i == 0 ==> *g == g_in && g.q.view() == q0 && vs == seq![v0] && v_rec_measure(g.q.view().v_conn_spec()) == m0,
             i > 0 ==> vs.last() == counted(v0, slot, g.q.view(), g.q.mem_len()),
             S::capped() && sized() ==> b.asked() + w * v_rec_measure(g.q.view().v_conn_spec()) <= a0 + w * m0,
-            b0 >= x_drain() - 2,
+            b0 >= x_drain_loop() - 2,
         ensures
             !quic::conn::v_has_records(g.q.view().v_conn_spec()),
             i <= 2 * quic::api::recovery::MAX_RECORDS,
@@ -414,7 +414,7 @@ proof fn lemma_drain_total(i: nat)
     requires
         i <= 2 * quic::api::recovery::MAX_RECORDS,
     ensures
-        i * (quic::api::cost::x_conn(0) + quictls::api::x_qs_count()) + quic::api::cost::x_conn(0) <= x_drain() - 4 * x_q(0)
+        i * (quic::api::cost::x_conn(0) + quictls::api::x_qs_count()) + quic::api::cost::x_conn(0) <= x_drain_loop() - 4 * x_q(0)
             - x_tm() - 4,
 {
     let u = quic::api::cost::x_conn(0) + quictls::api::x_qs_count();
@@ -772,7 +772,7 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
             now < u64::MAX && ready(old(self).v@.slots[slot].q, now) ==> ready(final(self).v@.slots[slot].q, now),
             final(self).v@.slots[slot].q.v_conn_spec().v_acks_later(now),
             old(b).n() - final(b).n() <= (grown(old(self).v@.hist, final(self).v@.hist) + 1) * x_q(MAX_DATAGRAM as nat) + 4 * x_q(0)
-                + x_tm() + 2,
+                + x_tm() + 2 + 2 * X_OWN,
             S::capped() ==> final(b).asked() <= old(b).asked() + (grown(old(self).v@.hist, final(self).v@.hist) + 1) * m_transmit(),
     {
         let ghost a = *self;
@@ -785,7 +785,7 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
             assert(b0 >= x_polls(n) + SHELL_OPS) by (nonlinear_arith)
                 requires
                     c_turn_byte() == 0x800_0000,
-                    out_max() == 673 * 1200 && SHELL_OPS == 0x300,
+                    out_max() == 673 * 1200 && SHELL_OPS == 0x40_0300,
                     b0 >= x_transmit(out_max(), n),
             ;
         }
@@ -829,6 +829,7 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
         &&& a.v@.slots.contains_key(slot)
         &&& a.slots@[slot as int] matches Some(g0) && g.addrs == g0.addrs && g.hshake == g0.hshake
         &&& self.slots@ == a.slots@.update(slot as int, None)
+        &&& super::owners::held_ok(self.owners, self.slots@)
         &&& self.cfg == a.cfg && self.names == a.names && self.stop == a.stop && self.rst == a.rst && self.tp == a.tp && self.adm == a.adm
         &&& self.free == a.free && self.route == a.route && self.timers == a.timers && self.backlog == a.backlog
         &&& self.hs == a.hs && self.v == a.v
@@ -937,6 +938,7 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
             quictls::api::hs_open(g1.q.view()) ==> self.timers.view().contains_key(slot as u32)
                 && self.timers.view()[slot as u32] <= g1.q.view().v_conn_spec().v_hs_dl_spec(),
             self.slots@ == mid.slots@.update(slot as int, Some(g1)),
+            super::owners::held_ok(self.owners, self.slots@),
             self.cfg == mid.cfg && self.names == mid.names && self.stop == mid.stop && self.rst == mid.rst && self.tp == mid.tp && self.adm == mid.adm,
             self.route == mid.route,
             self.free == mid.free,
@@ -983,7 +985,7 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
     )
         requires
             old(self).sent_mid(a, slot, now, g, k as int, chain, paths, h),
-            old(b).n() >= 4 * x_q(0) + x_tm() + 1,
+            old(b).n() >= 4 * x_q(0) + x_tm() + 1 + X_OWN,
         ensures
             final(self).inv(),
             final(self).v@.hist == h,
@@ -994,7 +996,7 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
             crate::fair::ring_grew(a.v@.backlog, final(self).v@.backlog),
             now < u64::MAX && ready(a.v@.slots[slot].q, now) ==> ready(final(self).v@.slots[slot].q, now),
             final(self).v@.slots[slot].q.v_conn_spec().v_acks_later(now),
-            old(b).n() - final(b).n() <= 4 * x_q(0) + x_tm() + 1,
+            old(b).n() - final(b).n() <= 4 * x_q(0) + x_tm() + 1 + X_OWN,
             S::capped() ==> final(b).asked() <= old(b).asked(),
     {
         let mut g = g;
@@ -1221,6 +1223,7 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
             a.inv(),
             a.v@.slots.contains_key(slot),
             self.slots@ == a.slots@.update(slot as int, x),
+            super::owners::held_ok(self.owners, self.slots@),
             self.cfg == a.cfg && self.names == a.names && self.stop == a.stop && self.rst == a.rst && self.tp == a.tp && self.adm == a.adm,
             self.route == a.route,
             self.free == a.free,
@@ -1326,6 +1329,7 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
             quictls::api::hs_open(g1.q.view()) ==> self.timers.view().contains_key(slot as u32)
                 && self.timers.view()[slot as u32] <= g1.q.view().v_conn_spec().v_hs_dl_spec(),
             self.slots@ == a.slots@.update(slot as int, Some(g1)),
+            super::owners::held_ok(self.owners, self.slots@),
             self.cfg == a.cfg && self.names == a.names && self.stop == a.stop && self.rst == a.rst && self.tp == a.tp && self.adm == a.adm,
             self.route == a.route,
             self.free == a.free,
@@ -1425,6 +1429,7 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
             quictls::api::hs_open(g1.q.view()) ==> self.timers.view().contains_key(slot as u32)
                 && self.timers.view()[slot as u32] <= g1.q.view().v_conn_spec().v_hs_dl_spec(),
             self.slots@ == a.slots@.update(slot as int, Some(g1)),
+            super::owners::held_ok(self.owners, self.slots@),
             self.cfg == a.cfg && self.names == a.names && self.stop == a.stop && self.rst == a.rst && self.tp == a.tp && self.adm == a.adm,
             self.route == a.route,
             self.free == a.free,
@@ -1499,6 +1504,7 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
             quictls::api::hs_open(g1.q.view()) ==> self.timers.view().contains_key(slot as u32)
                 && self.timers.view()[slot as u32] <= g1.q.view().v_conn_spec().v_hs_dl_spec(),
             self.slots@ == a.slots@.update(slot as int, Some(g1)),
+            super::owners::held_ok(self.owners, self.slots@),
             self.cfg == a.cfg && self.names == a.names && self.stop == a.stop && self.rst == a.rst && self.tp == a.tp && self.adm == a.adm,
             self.route == a.route,
             self.free == a.free,
@@ -1545,6 +1551,7 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
             self.slots@[slot as int] is Some,
             slot_ok(self.slots@[slot as int]->Some_0, self.v@.slots[slot]),
             self.v@.slots.dom().len() <= MAX_CONNS,
+            super::owners::held_ok(self.owners, self.slots@),
     {
         self.lemma_back_facts(slot, self.v@.slots[slot].q);
         super::impl_units::lemma_hs_cap(self.v@);
@@ -1558,6 +1565,7 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
             a.inv(),
             a.v@.slots.contains_key(slot),
             self.slots@ == a.slots@.update(slot as int, a.slots@[slot as int]),
+            super::owners::held_ok(self.owners, self.slots@),
             self.cfg == a.cfg && self.names == a.names && self.stop == a.stop && self.rst == a.rst && self.tp == a.tp && self.adm == a.adm,
             self.route == a.route && self.free == a.free && self.timers == a.timers && self.backlog == a.backlog,
             self.hs == a.hs && self.v == a.v && self.handler == a.handler,
@@ -1585,8 +1593,9 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
             a.v@.slots.contains_key(slot),
             slot < MAX_CONNS,
             slot_base(a.slots@[slot as int]->Some_0, a.v@.slots[slot]),
-            *old(self) == (Self { slots: old(self).slots, ..a }),
+            *old(self) == (Self { slots: old(self).slots, owners: old(self).owners, ..a }),
             old(self).slots@ == a.slots@.update(slot as int, None),
+            super::owners::held_ok(old(self).owners, old(self).slots@),
             g.q.wf(),
             g.hshake == a.slots@[slot as int]->Some_0.hshake,
             g.addrs == a.slots@[slot as int]->Some_0.addrs,
@@ -1596,11 +1605,11 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
             drain_run(a.v@, slot, vs@),
             vs@.len() > 1,
             vs@.last() == counted(a.v@, slot, g.q.view(), g.q.mem_len()),
-            old(b).n() >= 4 * x_q(0) + x_tm() + 1,
+            old(b).n() >= 4 * x_q(0) + x_tm() + 1 + X_OWN,
         ensures
             final(self).inv(),
             drained_to(a.v@, slot, r@, final(self).v@),
-            old(b).n() - final(b).n() <= 4 * x_q(0) + x_tm() + 1,
+            old(b).n() - final(b).n() <= 4 * x_q(0) + x_tm() + 1 + X_OWN,
             S::capped() ==> final(b).asked() <= old(b).asked(),
     {
         hide(UnitsG::inv);

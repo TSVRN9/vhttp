@@ -19,7 +19,6 @@ use crate::outs::*;
 use crate::theorem::*;
 use crate::told_clean::{lemma_run_step, lemma_run_told, lemma_run_turn, lemma_run_view, told_run};
 use crate::wrote::*;
-use quic::api_spec::conn_api::route_spec;
 use quic::cid_went::gone_under;
 use quic::datagram::{PathId, SpecOutDatagram, SpecOutPacket};
 use quic::frame::SpecFrame;
@@ -368,7 +367,7 @@ proof fn lemma_unit_reset(old: SpecServer, u: Unit, new: SpecServer, c: ConnId)
             &&& 0 <= n < new.hist.len() && new.hist[n] is Recv
             &&& taken_up(old, u, new)->Some_0.0 == n
             &&& u is Datagram ==> u->Datagram_d == d && new.hist == old.hist.push(new.hist.last())
-                && (route_spec(old.route, d) == SpecRoute::Existing(c) || route_spec(old.route, d) == SpecRoute::Reset(c))
+                && (shell_route(old, d, u->Datagram_from) == SpecRoute::Existing(c) || shell_route(old, d, u->Datagram_from) == SpecRoute::Reset(c))
             &&& u is Told ==> u->Told_c == c && new.hist == old.hist
             &&& u is Datagram || u is Told
             &&& d.len() >= 21 && reset_told(new.slots[c].q.h3s.conn, d.subrange(d.len() - 16, d.len() as int))
@@ -576,7 +575,7 @@ proof fn lemma_new_reset(old: SpecServer, u: Unit, new: SpecServer, w: World, j:
 /// The unit's datagram went to slot `c`, which leads life `j`.
 spec fn reset_to(old: SpecServer, u: Unit, w: World, c: ConnId, j: int) -> bool {
     &&& w.who.contains_key(c) && w.who[c] == j
-    &&& u is Datagram && (route_spec(old.route, u->Datagram_d) == SpecRoute::Existing(c) || route_spec(old.route, u->Datagram_d) == SpecRoute::Reset(c))
+    &&& u is Datagram && (shell_route(old, u->Datagram_d, u->Datagram_from) == SpecRoute::Existing(c) || shell_route(old, u->Datagram_d, u->Datagram_from) == SpecRoute::Reset(c))
         || u is Told && u->Told_c == c
 }
 

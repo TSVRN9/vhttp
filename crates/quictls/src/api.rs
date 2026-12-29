@@ -781,6 +781,30 @@ pub trait QuicServerApi<'a>: Sized {
             old(b).n() - final(b).n() <= x_qs_call(self.mem_len()),
     ;
 
+    /// The connection's tokens with the paths they count on (`ConnApi::token_marks`, RFC 9000 §10.3.1).
+    fn token_marks(&self, Tracked(b): Tracked<&mut Budget>) -> (r: quic::cid::TokenMarks)
+        requires
+            self.wf(),
+            old(b).n() >= quic::api::conn::X_TAKES,
+        ensures
+            final(b).asked() <= old(b).asked(),
+            old(b).n() - final(b).n() <= quic::api::conn::X_TAKES,
+            forall|t: Seq<u8>, q: PathId| #[trigger] self.view().h3s.conn.v_reset_matches_on(t, q) <==> exists|i: int|
+                0 <= i < 8 && #[trigger] quic::cid::marked_at(r@, i, t, q),
+    ;
+
+    /// Whether a datagram that came by path `q` and ends in `tail` is a Stateless Reset for this connection
+    /// (`ConnApi::takes_reset`, RFC 9000 §10.3.1).
+    fn takes_reset(&self, tail: &[u8; 16], q: PathId, Tracked(b): Tracked<&mut Budget>) -> (r: bool)
+        requires
+            self.wf(),
+            old(b).n() >= quic::api::conn::X_TAKES,
+        ensures
+            r == self.view().h3s.conn.v_reset_matches_on(tail@, q),
+            final(b).asked() <= old(b).asked(),
+            old(b).n() - final(b).n() <= quic::api::conn::X_TAKES,
+    ;
+
     /// The first connection ID the connection drew (RFC 9000 §5.1), the one its long headers carry: always one of its own.
     fn first_cid(&self, Tracked(b): Tracked<&mut Budget>) -> (r: [u8; 8])
         requires

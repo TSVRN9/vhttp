@@ -647,6 +647,27 @@ impl ConnApi for Connection {
         Connection::path_state(self, q)
     }
 
+    fn token_marks(&self, Tracked(b): Tracked<&mut Budget>) -> (r: crate::cid::TokenMarks) {
+        tick(Tracked(b), X_TAKES);
+        let r = Connection::token_marks(self);
+        proof {
+            assert forall|t: Seq<u8>, q: PathId| #[trigger] self.view_spec().v_reset_matches_on(t, q) <==> exists|i: int|
+                0 <= i < 8 && #[trigger] crate::cid::marked_at(r@, i, t, q) by {
+                crate::api_spec::conn_vocab::unfold::lemma_unfold_v_reset_matches_on(self.view_spec(), t, q);
+                assert(self.view_spec().v_reset_matches_on(t, q) == self.reset_matches_on(t, q));
+            }
+        }
+        r
+    }
+
+    fn takes_reset(&self, tail: &[u8; 16], q: PathId, Tracked(b): Tracked<&mut Budget>) -> (r: bool) {
+        proof {
+            crate::api_spec::conn_vocab::unfold::lemma_unfold_v_reset_matches_on(self.view_spec(), tail@, q);
+        }
+        tick(Tracked(b), X_TAKES);
+        Connection::takes_reset(self, tail, q)
+    }
+
     fn teardown_pending(&self, Tracked(b): Tracked<&mut Budget>) -> (r: bool) {
         proof { lemma_bridge_td_pending(); }
         Connection::teardown_pending(self)

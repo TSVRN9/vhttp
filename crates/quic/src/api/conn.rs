@@ -84,6 +84,9 @@ use crate::streams::{ev_pushed, Streams};
 
 verus! {
 
+/// What `takes_reset` costs at most: one token compared with each of a connection's `PEER_CID_CAP`.
+pub const X_TAKES: u64 = 0x200;
+
 impl SlotType for StreamEvent {
 
 }
@@ -1036,6 +1039,31 @@ pub trait ConnApi: Sized {
                 None
             },
             old(b).n() - final(b).n() <= x_conn(0),
+    ;
+
+    /// The tokens `takes_reset` compares, each with the paths it counts on (`cid::marks_say`): the shell indexes them by address.
+    fn token_marks(&self, Tracked(b): Tracked<&mut Budget>) -> (r: crate::cid::TokenMarks)
+        requires
+            self.wf(),
+            old(b).n() >= X_TAKES,
+        ensures
+            final(b).asked() <= old(b).asked(),
+            old(b).n() - final(b).n() <= X_TAKES,
+            forall|t: Seq<u8>, q: PathId| #[trigger] self.view().v_reset_matches_on(t, q) <==> exists|i: int|
+                0 <= i < 8 && #[trigger] crate::cid::marked_at(r@, i, t, q),
+    ;
+
+    /// Whether a datagram that came by path `q` and ends in `tail` is a Stateless Reset for this connection: `tail` is the
+    /// reset token of an ID it sent with on that path (RFC 9000 §10.3.1). The shell asks before it gives a datagram to a
+    /// connection by its token.
+    fn takes_reset(&self, tail: &[u8; 16], q: PathId, Tracked(b): Tracked<&mut Budget>) -> (r: bool)
+        requires
+            self.wf(),
+            old(b).n() >= X_TAKES,
+        ensures
+            final(b).asked() <= old(b).asked(),
+            r == self.view().v_reset_matches_on(tail@, q),
+            old(b).n() - final(b).n() <= X_TAKES,
     ;
 
     /// Some teardown slot holds something.

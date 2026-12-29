@@ -45,7 +45,7 @@ verus! {
 
 /// `poll_slot`'s calls: the poll with its route operations, then the slot's bookkeeping, taken out and put back.
 pub open spec fn x_slot_poll() -> nat {
-    x_q(poll_bytes()) + POLL_OUT_CAP as nat * x_rt() + 4 * x_q(0) + x_tm() + 2
+    x_q(poll_bytes()) + POLL_OUT_CAP as nat * x_rt() + 4 * x_q(0) + x_tm() + 2 + 2 * (X_OWN + 1) as nat
 }
 
 /// The sends of a transmit, at most `MAX_POLL_DGRAMS` and the empty poll, its bookkeeping and the poll after them fit its share.
@@ -53,7 +53,7 @@ pub proof fn lemma_poll_room(k: nat, n: nat)
     requires
         k <= MAX_POLL_DGRAMS,
     ensures
-        (k + 1) * x_q(MAX_DATAGRAM as nat) + 4 * x_q(0) + x_tm() + 2 + x_slot_poll() <= x_polls(n),
+        (k + 1) * x_q(MAX_DATAGRAM as nat) + 4 * x_q(0) + x_tm() + 2 + 2 * X_OWN + x_slot_poll() <= x_polls(n),
 {
     lemma_envelope_values();
     lemma_turn_values();
@@ -65,8 +65,8 @@ pub proof fn lemma_poll_room(k: nat, n: nat)
     assert(u >= 0x4000_0000_0000);
     assert(q >= 0x40_0000_0000);
     assert(t == x_q(0) + 1200 * 0x200_0000);
-    assert(x_slot_poll() <= x_tail() + 4 * x_q(0) + x_tm() + 2);
-    assert(4 * x_q(0) + x_tm() + 2 + x_slot_poll() <= u);
+    assert(x_slot_poll() <= x_tail() + 4 * x_q(0) + x_tm() + 2 + 2 * (X_OWN + 1));
+    assert(4 * x_q(0) + x_tm() + 2 + 2 * X_OWN + x_slot_poll() <= u);
     assert(t <= q);
     assert((k + 1) * t <= p * q) by (nonlinear_arith)
         requires

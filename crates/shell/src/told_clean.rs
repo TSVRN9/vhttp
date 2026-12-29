@@ -812,14 +812,34 @@ proof fn lemma_apart_who(old: SpecServer, u: Unit, new: SpecServer, p: (int, int
         reveal(moved_next);
     }
     if keeps_new(old, u, new, c) {
-        let (x, from, now, rnd) = (u->Datagram_d, u->Datagram_from, u->Datagram_now, u->Datagram_rnd);
-        assert(dispatch_ok(old, x, from, now, rnd, new));
-        assert(new.hist == old.hist.push(Ev::Recv { now, from, bytes: x }));
-        assert(w2.owner.contains_key(n) && w2.owner[n] == w.who[c]) by {
-            reveal(moved_next);
-            assert(!w.owner.contains_key(n));
-            assert(vstd::set_lib::set_int_range(n, new.hist.len() as int).contains(n));
-        }
+        lemma_apart_new(old, u, new, w, c);
+    }
+}
+
+/// ... and the datagram a slot may keep, new to the history, is that slot's life's.
+#[verifier::spinoff_prover]
+proof fn lemma_apart_new(old: SpecServer, u: Unit, new: SpecServer, w: World, c: ConnId)
+    requires
+        world_ok(old, w),
+        unit_ok(old, u, new),
+        keeps_new(old, u, new, c),
+        w.who.contains_key(c),
+    ensures
+        ({
+            let n = old.hist.len() as int;
+            let w2 = moved_next(old, u, new, w);
+            &&& n < new.hist.len() && new.hist[n] == (Ev::Recv { now: u->Datagram_now, from: u->Datagram_from, bytes: u->Datagram_d })
+            &&& w2.owner.contains_key(n) && w2.owner[n] == w.who[c]
+        }),
+{
+    let n = old.hist.len() as int;
+    let (x, from, now, rnd) = (u->Datagram_d, u->Datagram_from, u->Datagram_now, u->Datagram_rnd);
+    assert(dispatch_ok(old, x, from, now, rnd, new));
+    assert(new.hist == old.hist.push(Ev::Recv { now, from, bytes: x }));
+    assert(moved_next(old, u, new, w).owner.contains_key(n) && moved_next(old, u, new, w).owner[n] == w.who[c]) by {
+        reveal(moved_next);
+        assert(!w.owner.contains_key(n));
+        assert(vstd::set_lib::set_int_range(n, new.hist.len() as int).contains(n));
     }
 }
 

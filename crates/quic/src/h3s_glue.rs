@@ -768,6 +768,33 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
         self.conn.path_state(q, Tracked(b)).is_some()
     }
 
+    /// The connection's tokens with the paths they count on (`ConnApi::token_marks`).
+    pub fn token_marks(&self, Tracked(b): Tracked<&mut Budget>) -> (r: crate::cid::TokenMarks)
+        requires
+            self.wf(),
+            old(b).n() >= crate::api::conn::X_TAKES,
+        ensures
+            final(b).asked() <= old(b).asked(),
+            old(b).n() - final(b).n() <= crate::api::conn::X_TAKES,
+            forall|t: Seq<u8>, q: PathId| #[trigger] self.view().conn.v_reset_matches_on(t, q) <==> exists|i: int|
+                0 <= i < 8 && #[trigger] crate::cid::marked_at(r@, i, t, q),
+    {
+        self.conn.token_marks(Tracked(b))
+    }
+
+    /// Whether `tail` is a Stateless Reset for the connection on path `q` (`ConnApi::takes_reset`).
+    pub fn takes_reset(&self, tail: &[u8; 16], q: PathId, Tracked(b): Tracked<&mut Budget>) -> (r: bool)
+        requires
+            self.wf(),
+            old(b).n() >= crate::api::conn::X_TAKES,
+        ensures
+            final(b).asked() <= old(b).asked(),
+            old(b).n() - final(b).n() <= crate::api::conn::X_TAKES,
+            r == self.view().conn.v_reset_matches_on(tail@, q),
+    {
+        self.conn.takes_reset(tail, q, Tracked(b))
+    }
+
     pub fn is_live(&self, k: PacketKind, Tracked(b): Tracked<&mut Budget>) -> (r: bool)
         requires
             self.wf(),

@@ -176,6 +176,14 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerApi<'a> for
         QuicServerG::<'a, C, T, H, S>::has_path(self, q, Tracked(b))
     }
 
+    fn token_marks(&self, Tracked(b): Tracked<&mut Budget>) -> (r: quic::cid::TokenMarks) {
+        QuicServerG::<'a, C, T, H, S>::token_marks(self, Tracked(b))
+    }
+
+    fn takes_reset(&self, tail: &[u8; 16], q: PathId, Tracked(b): Tracked<&mut Budget>) -> (r: bool) {
+        QuicServerG::<'a, C, T, H, S>::takes_reset(self, tail, q, Tracked(b))
+    }
+
     fn first_cid(&self, Tracked(b): Tracked<&mut Budget>) -> (r: [u8; 8]) {
         QuicServerG::<'a, C, T, H, S>::first_cid(self, Tracked(b))
     }

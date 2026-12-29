@@ -791,3 +791,10 @@ it passed with one lemma for each source and the premises handed between them un
 Three splits moved nothing; `#[verifier::opaque]` on the `forall`, revealed at its two users, took it to 82%. Try that before splitting.
 The same day a new opaque conjunct of a bundle (`drops_by`'s `places_by`) showed as `rlimit exceeded` in callers, not as a failed assert:
 they needed the `reveal` or a `requires` that had not been passed down (`qs_met::lemma_met_here`, `offs == walk_offs`).
+
+## A tree in arrays (quic `route::owners`, 2026-12-29)
+- **The ghost shape of an arena tree: keep the in-order slot list as what rotations preserve.** The links hold the shape (`rep`), keys never move during a relink, so order and membership are facts about `ino(shape)` alone and balance about
+  heights alone; a write outside `ino(shape)` leaves `rep` (one lemma). Each arm's facts before and after the recursive call go to lemmas, and the relation the relinking ensures (`joined`, `removed`) is opaque: `ins`/`unlink` swung 71% to
+  150% over five seeds with the lemmas' `forall`s in the exec body, at most 77% after. A rotation that regroups four sequences: the `=~=` in a lemma of its own (`lemma_regroup`; `rot_r` over 150% to under 35%).
+- **textgate counts a ghost `Box::new` as an allocation site** (`MAX_ASKS` is full): a recursive ghost datatype holds its children in a `Seq` (`enum Sh { Nil, Node(Seq<Sh>, int) }`), not in `Box`es. It costs seed stability; see above.
+- **Disk full:** `DEVFAST_HOME=/dev/shm/x` moves dev.sh's copy to RAM, `CARGO_TARGET_DIR` does it for quick.sh (about 1 GB each for quic).

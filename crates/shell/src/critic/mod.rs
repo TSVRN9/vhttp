@@ -164,6 +164,7 @@ pub proof fn lemma_open_findings(
     w: (Life, Seq<Act>, (int, int), (u64, u64), SpecOutPacket, Life),
     r: get::run::Run,
 ) {
+    hide(crate::theorem::shell_route);
     if get::calm::good_run(r) && get::built::sized(r) && get::built::wired_up(r) {
         get::probe::lemma_good_pto(r);
         if r.upd && get::lost::waited(r) {
