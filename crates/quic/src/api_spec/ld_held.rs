@@ -409,6 +409,17 @@ pub proof fn lemma_acked_more(o: LdRun, n: LdRun, f: Claim)
     assert(acks_rec(n, t, x));
 }
 
+/// No step adds a space or takes one.
+#[verifier::spinoff_prover]
+proof fn lemma_step_len(a: LdState, act: LdAct, b: LdState)
+    requires
+        a.fl.len() == 3,
+        ld_step(a, act, b),
+    ensures
+        b.fl.len() == 3,
+{
+}
+
 pub(super) proof fn lemma_at_shape(r: LdRun, m: int)
     requires
         ld_ok(r),
@@ -418,13 +429,13 @@ pub(super) proof fn lemma_at_shape(r: LdRun, m: int)
         rec_inv(r.at(m).v),
     decreases m,
 {
+    hide(ld_step);
     if m > 0 {
         lemma_at_shape(r, m - 1);
         super::ld_fate::lemma_fit(r, m - 1);
         super::ld_thm::lemma_at(r, m - 1);
         let (a, act, b) = (r.at(m - 1), r.steps[m - 1].act, r.at(m));
-        assert(ld_step(a, act, b));
-        assert(b.fl.len() == 3);
+        lemma_step_len(a, act, b);
     } else {
         lemma_ld_init_fit(r.first);
         reveal(ld_fit);

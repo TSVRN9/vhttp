@@ -938,31 +938,6 @@ pub proof fn lemma_room_chain(o: LdRun, m: LdRun, n: LdRun, mad: u64)
     }
 }
 
-pub proof fn lemma_unloaded_refl(o: LdRun)
-    ensures
-        ld_unloaded(o, o),
-{
-    reveal(ld_unloaded);
-    lemma_grew_refl(o);
-}
-
-pub proof fn lemma_unloaded_chain(o: LdRun, m: LdRun, n: LdRun)
-    requires
-        ld_unloaded(o, m),
-        ld_unloaded(m, n),
-    ensures
-        ld_unloaded(o, n),
-{
-    reveal(ld_unloaded);
-    reveal(LdRun::grew);
-    lemma_grew_trans(o, m, n);
-    assert forall|i: int| o.steps.len() <= i < n.steps.len() implies mute_act((#[trigger] n.steps[i]).act) by {
-        if i < m.steps.len() {
-            assert(n.steps.subrange(0, m.steps.len() as int)[i] == m.steps[i]);
-        }
-    }
-}
-
 pub broadcast proof fn lemma_dry_refl(o: LdRun)
     ensures
         #[trigger] ld_dry(o, o),

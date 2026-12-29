@@ -2,7 +2,7 @@
 
 | Row | What | State |
 |---|---|---|
-| mm-loss-time-kept | an eviction left the loss time of the packet given up | mended for the 1-RTT space after the handshake (`conn/rec_room.rs`, `rs_relose`; docs/rca/2026-12-27-loss-time-outlived-its-packet.md); open, narrowed |
+| mm-loss-time-kept | an eviction left the loss time of the packet given up | mended (docs/areas/cl-losstime.md) |
 | echo-held-records | a PATH_RESPONSE or a lost HANDSHAKE_DONE held with all 1024 records in use | open |
 
 ## echo-held-records: what is read, not yet built
