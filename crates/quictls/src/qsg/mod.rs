@@ -88,6 +88,8 @@ pub mod tls_step;
 #[cfg(verus_keep_ghost)]
 pub mod turned;
 #[cfg(verus_keep_ghost)]
+pub mod heard_lead;
+#[cfg(verus_keep_ghost)]
 pub mod heard_one;
 #[cfg(verus_keep_ghost)]
 pub mod unheard;
