@@ -584,13 +584,13 @@ pub proof fn lemma_went_timeout(old: SpecQuicServer, now: u64, rand: Seq<u8>, ne
         lemma_unfold_v_now_spec(m.conn);
         assert(new.h3s.conn.now == m.conn.now);
         lemma_late_timed(old.h3s.conn.ld, m.conn.ld, m.conn.v_ld_env(), m.conn.v_now_spec());
+        lemma_timer_env(old, m.conn, now, rand);
         lemma_mads_timed(old.h3s.conn.ld, m.conn.ld, m.conn.v_ld_env(), m.conn.v_now_spec(), ack_tp_in(old.log).mad);
         lemma_marks_timed(old.h3s.conn.ld, m.conn.ld, m.conn.v_ld_env(), m.conn.v_now_spec());
         assert forall|p: PathId| #[trigger] lone(old, p) implies lone(new, p) by {
             lemma_homed_timed(old.h3s.conn.ld, m.conn.ld, m.conn.v_ld_env(), m.conn.v_now_spec(), path_slot(p));
         }
         assert(timed_by(old, new, m.conn.v_ld_env())) by {
-            lemma_timer_env(old, m.conn, now, rand);
             quic::conn::lemma_let_before(old.h3s.conn, m.conn, m.conn.v_ld_env());
         }
     }

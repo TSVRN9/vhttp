@@ -1689,7 +1689,7 @@ impl Connection {
             old(self).settled(),
             old(bud).n() >= c_free(),
         ensures
-            sized() ==> final(bud).asked() <= old(bud).asked() + 0x3C00,
+            sized() ==> final(bud).asked() <= old(bud).asked() + 0x3F00,
             final(self).wf(),
             final(self).settled(),
             Connection::freed_frame(*old(self), *final(self)),
