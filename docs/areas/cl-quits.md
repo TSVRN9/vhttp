@@ -67,3 +67,7 @@ On `origin/phase-srv-int` cb67daabd (6be26028e): `linked_all` and `paths_counted
 (`lemma_hushed_ended`, `lemma_life_ended`). Checked: `quick.sh shell` whole on seed 0, the changed modules together on seeds 1-4 (994 verified),
 544 tests of shell, quic and quictls, the cheap gates but `carryovers`, whose ratchet walks this branch's merge of phase-cl-pathact and misses
 that branch's `cl-pathfix` rows here.
+
+Do not merge `phase-cl-quits` past 6be26028e: its history counts phase-cl-pathact's commits as merged while its tree leaves their changes out,
+so a later merge of that branch would drop them. This branch has the same tree as that one's merge with srv-int 5a3fa5aa2 (424421f91: `quick.sh
+shell` whole on seed 0, 548 tests) on parents without that history: c73bd925e. The `carryovers` gate passes here.
