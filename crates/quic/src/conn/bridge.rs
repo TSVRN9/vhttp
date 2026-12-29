@@ -2255,6 +2255,7 @@ pub(super) proof fn lemma_step_on_timeout(old: Connection, new: Connection, now:
     ensures
         conn_step_on_timeout(old.view_spec(), new.view_spec(), now, rand@),
 {
+    new.lemma_rx_ok();
     lemma_bridge_out_log();
     lemma_bridge_timed_out();
     lemma_bridge_timers_later();

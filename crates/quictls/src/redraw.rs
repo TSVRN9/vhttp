@@ -32,6 +32,9 @@ pub proof fn lemma_short_timeout(old: SpecQuicServer, now: u64, rand: Seq<u8>, n
         new.h3s.conn.v_phase_spec() is Open ==> old.h3s.conn.v_phase_spec() is Open,
         // The timer's step logs no packet.
         new.h3s.conn.rx_log == old.h3s.conn.rx_log,
+        // Nor does it complete a handshake, and the IDs issued stay those recorded.
+        new.h3s.conn.live == old.h3s.conn.live,
+        new.h3s.conn.cids.local_cids.issued() == new.h3s.conn.cids.issued_g,
 {
     reveal(timeout_step);
     reveal(h3s_step_on_timeout);
