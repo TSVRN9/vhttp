@@ -1,8 +1,7 @@
-//! The client's Stateless Reset to the connection that the datagram's first bytes name (RFC 9000 §10.3.1): it names no other connection there, and no
-//! key of the life makes an error of any packet of it, whatever their headers, and one of 1-RTT opens one only as a number that the life had taken under
-//! those keys before (`own_errless`). Then the walk finds no error (no KEY_UPDATE_ERROR: the key phase's record is in order with that number in), and where the connection processes no packet of it the reset token at its end drains the connection, by `receive` where the table still
-//! leads the ID there, by the token's route where it does not. Where no key opens any packet of it (`own_unread`) none is processed. `reset_out.rs`
-//! has the datagram that names no connection. docs/areas/cl-recv.md.
+//! The client's Stateless Reset to the connection that the datagram's first bytes name (RFC 9000 §10.3.1): it names no other connection there
+//! (`names_no_other`). Whatever the connection's keys make of its packets: where the server processes none, the token at its end drains the connection,
+//! by `receive` where the table still leads the ID there, by the token's route where it does not, and also where a packet in error had closed it
+//! first. `reset_out.rs` has the datagram that names no connection. docs/areas/cl-recv.md.
 #![allow(unused_imports)]
 use vstd::prelude::*;
 
@@ -58,74 +57,6 @@ pub open spec fn names_no_other(h: Seq<Ev>, ls: Seq<Life>, at: int, j: int) -> b
         h, ls[i], x)
 }
 
-/// No key that life `l` has after the acts `a`, and may use, opens any packet of `d`, the coalesced ones too: none of a discarded space, and of
-/// 1-RTT none before the handshake is complete (RFC 9001 §4.9, §5.7); of each, any generation, the number read against the largest opened (§5.3,
-/// §5.4).
-#[verifier::opaque]
-pub open spec fn unread(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, d: Seq<u8>) -> bool {
-    &&& d.len() <= quic::aead::MAX_UDP_PAYLOAD
-    &&& forall|off: nat| packet_at(d, off) ==> #[trigger] shut(h, cfg, l, a, d, off)
-}
-
-/// The same of the packet at `off` of `d`.
-pub open spec fn shut(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, d: Seq<u8>, off: nat) -> bool {
-    forall|k: PacketKind, g: nat| !discarded(h, cfg, l, a, k) && (k is OneRtt ==> hs_complete(h, cfg, l, a)) ==> (#[trigger] unprotected(h, cfg, l,
-        a, d, off, k, g, largest_opened(a, k))) matches Ok((None, _))
-}
-
-/// The acts `a` opened a 1-RTT packet numbered `pn` under the keys of generation `g`.
-pub open spec fn opened_app(a: Seq<Act>, pn: u64, g: nat) -> bool {
-    exists|i: int| 0 <= i < a.len() && ((#[trigger] a[i]) matches Act::Opened { gen, p, .. } && p.kind is OneRtt && p.pn == pn && gen == g)
-}
-
-/// No key that life `l` has after the acts `a`, and may use, makes a connection error of the packet at `off` of `d`, and one of 1-RTT opens it only
-/// as a number that the life opened under the same generation before: it may open as a repeated packet, or as an Initial or a Handshake one, or
-/// not at all.
-pub open spec fn clean(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, d: Seq<u8>, off: nat) -> bool {
-    forall|k: PacketKind, g: nat| !discarded(h, cfg, l, a, k) && (k is OneRtt ==> hs_complete(h, cfg, l, a)) ==> ((#[trigger] unprotected(h, cfg, l,
-        a, d, off, k, g, largest_opened(a, k))) matches Ok((q, _)) && (k is OneRtt ==> (q matches Some(p) ==> opened_app(a, p.pn, g))))
-}
-
-/// The same of every packet of `d`.
-#[verifier::opaque]
-pub open spec fn errless(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, d: Seq<u8>) -> bool {
-    &&& d.len() <= quic::aead::MAX_UDP_PAYLOAD
-    &&& forall|off: nat| packet_at(d, off) ==> #[trigger] clean(h, cfg, l, a, d, off)
-}
-
-//= https://www.rfc-editor.org/rfc/rfc9000#section-10.3.1
-//# Endpoints MAY skip this check if any
-//# packet from a datagram is successfully processed.
-/// `h[at]` names at most life `j`, whose keys make no error of it.
-pub open spec fn own_errless(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, at: int, j: int) -> bool {
-    &&& names_no_other(h, ls, at, j)
-    &&& forall|m: int| #[trigger] there_by(h, ls[j], at, m) ==> errless(h, cfg, ls[j], ls[j].acts.take(m), ev_data(h[at]))
-}
-
-/// What no key opens, no key makes an error of.
-pub proof fn lemma_unread_errless(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, d: Seq<u8>)
-    requires
-        unread(h, cfg, l, a, d),
-    ensures
-        errless(h, cfg, l, a, d),
-{
-    reveal(unread);
-    reveal(errless);
-    assert forall|off: nat| packet_at(d, off) implies #[trigger] clean(h, cfg, l, a, d, off) by {
-        assert(shut(h, cfg, l, a, d, off));
-    }
-}
-
-//= https://www.rfc-editor.org/rfc/rfc9000#section-10.3.1
-//# However, the comparison MUST be performed
-//# when the first packet in an incoming datagram either cannot be
-//# associated with a connection or cannot be decrypted.
-/// `h[at]` names at most life `j`, which cannot decrypt it.
-pub open spec fn own_unread(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, at: int, j: int) -> bool {
-    &&& names_no_other(h, ls, at, j)
-    &&& forall|m: int| #[trigger] there_by(h, ls[j], at, m) ==> unread(h, cfg, ls[j], ls[j].acts.take(m), ev_data(h[at]))
-}
-
 /// Life `l`, there when the turn of `h[at]` began and when it came, and not over: if the datagram is a Stateless Reset for it, that ended it, or it
 /// takes no datagram from where this one came.
 #[verifier::opaque]
@@ -135,162 +66,37 @@ pub open spec fn own_heard(h: Seq<Ev>, cfg: SpecConfig, l: Life, at: int) -> boo
         brought(h, l, at, m, e)) || token_not(h, l.acts.take(m), ev_data(h[at]), ev_peer(h[at])) || reset_then(l, m, at))
 }
 
-/// Every datagram of the history that its life cannot decrypt and no other life is named by; and every one that its life's keys make no error of,
-/// but for one that the server opened a packet of.
+//= https://www.rfc-editor.org/rfc/rfc9000#section-10.3.1
+//# Endpoints MAY skip this check if any
+//# packet from a datagram is successfully processed.
+/// Every datagram of the history that names no other life: its life heard it as a Stateless Reset, unless the server processed a packet of it.
 #[verifier::opaque]
 pub open spec fn all_own_resets_heard(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>) -> bool {
-    &&& forall|at: int, j: int| #![trigger h[at], ls[j]] 1 <= at < h.len() && h[at] is Recv && 0 <= j < ls.len() && own_unread(h, cfg, ls, at, j)
-        ==> unlucky_turn(h, ls, at) || given_elsewhere(h, ls, at, j) || own_heard(h, cfg, ls[j], at)
-    &&& forall|at: int, j: int| #![trigger h[at], ls[j]] 1 <= at < h.len() && h[at] is Recv && 0 <= j < ls.len() && own_errless(h, cfg, ls, at, j)
+    forall|at: int, j: int| #![trigger h[at], ls[j]] 1 <= at < h.len() && h[at] is Recv && 0 <= j < ls.len() && names_no_other(h, ls, at, j)
         ==> unlucky_turn(h, ls, at) || given_elsewhere(h, ls, at, j) || own_heard(h, cfg, ls[j], at) || opened_by_one(ls, at)
 }
 
 // ---- the connection ------------------------------------------------------------------------------------------------------
 
-/// No key of the log in use opens what no key of the acts opens.
+/// An open connection looks for the last 16 bytes of the datagram, and its walk has them in hand.
 #[verifier::spinoff_prover]
-proof fn lemma_log_unread(h: Seq<Ev>, cfg: SpecConfig, l: Life, log: Seq<quictls::glue::TlsCall>, d: Seq<u8>, off: nat, k: PacketKind, g: nat,
-    key: quic::aead::SpecKeyPair)
+proof fn lemma_tail_held(h: Seq<Ev>, cfg: SpecConfig, l: Life, s: SpecSlot, d: Seq<u8>, to: Addr, now: u64)
     requires
-        told_by(h, cfg.chains, l, log),
-        log.len() > 0,
-        key_is(log, k, g, key),
-        !gone(cfg.chains, l.tp, log, k),
-        k is OneRtt ==> done_at(cfg.chains, l.tp, log),
-        packet_at(d, off),
-        unread(h, cfg, l, l.acts, d),
-    ensures
-        unprotected_at(d, off, k, key, largest_got(log, k)) matches Ok((None, _)),
-{
-    hide(keys_of);
-    hide(key_is);
-    assert(keys_of(h, cfg, l, l.acts, k, g) == Some(key)) by {
-        reveal(told_by);
-        assert(log.take(log.len() as int) =~= log);
-        crate::heard_fold::lemma_keys(h, cfg, l, l.acts, log, log.len() as int, k, g, key);
-    }
-    assert(norm(raw(h, l.acts)) == norm(log)) by {
-        reveal(told_by);
-    }
-    lemma_in_use(h, cfg, l, l.acts, log, k);
-    assert(shut(h, cfg, l, l.acts, d, off)) by {
-        reveal(unread);
-    }
-    let x = quic::conn::space_idx(k);
-    assert(Seq::new(3, |i: int| if i == x { keys_of(h, cfg, l, l.acts, k, g) } else { None }) =~= Seq::new(3, |i: int| if i == x { Some(key) } else { None }));
-    assert(unprotected(h, cfg, l, l.acts, d, off, k, g, largest_opened(l.acts, k)) matches Ok((None, _)));
-}
-
-/// No key of the log in use makes an error of what no key of the acts does.
-#[verifier::spinoff_prover]
-proof fn lemma_log_errless(h: Seq<Ev>, cfg: SpecConfig, l: Life, log: Seq<quictls::glue::TlsCall>, d: Seq<u8>, off: nat, k: PacketKind, g: nat,
-    key: quic::aead::SpecKeyPair)
-    requires
-        told_by(h, cfg.chains, l, log),
-        log.len() > 0,
-        key_is(log, k, g, key),
-        !gone(cfg.chains, l.tp, log, k),
-        k is OneRtt ==> done_at(cfg.chains, l.tp, log),
-        packet_at(d, off),
-        errless(h, cfg, l, l.acts, d),
-    ensures
-        unprotected_at(d, off, k, key, largest_got(log, k)) matches Ok((q, _)) && (k is OneRtt ==> (q matches Some(p) ==> took_app(log, p.pn, g))),
-{
-    hide(keys_of);
-    hide(key_is);
-    assert(keys_of(h, cfg, l, l.acts, k, g) == Some(key)) by {
-        reveal(told_by);
-        assert(log.take(log.len() as int) =~= log);
-        crate::heard_fold::lemma_keys(h, cfg, l, l.acts, log, log.len() as int, k, g, key);
-    }
-    assert(norm(raw(h, l.acts)) == norm(log)) by {
-        reveal(told_by);
-    }
-    lemma_in_use(h, cfg, l, l.acts, log, k);
-    assert(clean(h, cfg, l, l.acts, d, off)) by {
-        reveal(errless);
-    }
-    let x = quic::conn::space_idx(k);
-    assert(Seq::new(3, |i: int| if i == x { keys_of(h, cfg, l, l.acts, k, g) } else { None }) =~= Seq::new(3, |i: int| if i == x { Some(key) } else { None }));
-    let r = unprotected(h, cfg, l, l.acts, d, off, k, g, largest_opened(l.acts, k));
-    assert(r matches Ok((q, _)) && (k is OneRtt ==> (q matches Some(p) ==> opened_app(l.acts, p.pn, g))));
-    if let Ok((Some(p), _)) = r {
-        if k is OneRtt {
-            lemma_app_taken(h, l.acts, log, p.pn, g);
-        }
-    }
-}
-
-/// A 1-RTT packet of the acts is one of the log in use, under the same generation.
-#[verifier::spinoff_prover]
-proof fn lemma_app_taken(h: Seq<Ev>, a: Seq<Act>, log: Seq<quictls::glue::TlsCall>, pn: u64, g: nat)
-    requires
-        norm(raw(h, a)) == norm(log),
-        opened_app(a, pn, g),
-    ensures
-        took_app(log, pn, g),
-{
-    let x = raw(h, a);
-    let i = choose|i: int| 0 <= i < a.len() && ((#[trigger] a[i]) matches Act::Opened { gen, p, .. } && p.kind is OneRtt && p.pn == pn && gen == g);
-    assert(x[i] == raw1(h, a[i]));
-    crate::heard_fold::lemma_norm_here(x, i);
-    crate::heard_fold::lemma_norm_len(x);
-    crate::heard_fold::lemma_norm_len(log);
-    let n = count(x.take(i));
-    let m = crate::heard_fold::lemma_norm_at(log, n);
-    crate::heard_fold::lemma_norm_here(log, m);
-    assert(app_got(log[m]) == Some((pn, g)));
-    reveal(took_app);
-}
-
-/// Keys the log has in use, the acts have not discarded.
-#[verifier::spinoff_prover]
-proof fn lemma_in_use(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, y: Seq<quictls::glue::TlsCall>, k: PacketKind)
-    requires
-        norm(raw(h, a)) == norm(y),
-        !gone(cfg.chains, l.tp, y, k),
-    ensures
-        !discarded(h, cfg, l, a, k),
-        hs_complete(h, cfg, l, a) == done_at(cfg.chains, l.tp, y),
-        largest_opened(a, k) == largest_got(y, k),
-{
-    lemma_tls_raw(h, cfg, l, a);
-    lemma_fold_same(cfg.chains, l.tp, raw(h, a), y);
-    lemma_largest_raw(h, a, k);
-    lemma_got_same(raw(h, a), y, k);
-    if k is Initial && discarded(h, cfg, l, a, k) {
-        let i = choose|i: int| 0 <= i < a.len() && ((#[trigger] a[i]) matches Act::Opened { p, .. } && p.kind is Handshake);
-        let pn = a[i]->Opened_p.pn;
-        assert(was_opened(a, PacketKind::Handshake, pn));
-        lemma_opened_raw(h, a, PacketKind::Handshake, pn);
-        lemma_got_same(raw(h, a), y, PacketKind::Handshake);
-        assert(was_got(y, PacketKind::Handshake, pn));
-    }
-}
-
-/// An open connection whose life's keys make no error of `d`, and that looks for its last 16 bytes, finds none in it and has its token in hand; and
-/// where no key opens any packet of it, it opens nothing.
-#[verifier::spinoff_prover]
-proof fn lemma_shut_to(h: Seq<Ev>, cfg: SpecConfig, l: Life, s: SpecSlot, d: Seq<u8>, to: Addr, now: u64)
-    requires
-        slot_path(h, l.acts, s),
-        addrs_apart(s.addrs),
         view_known(h, cfg, l, s),
         slot_sound(s.q),
-        all_in(s.q.kp, s.q.log),
         s.q.h3s.conn.v_phase_spec() is Open,
         s.q.v_conn_spec().v_tokens_in_sync(),
         token_alone(h, l.acts, d, to),
-        errless(h, cfg, l, l.acts, d),
+        d.len() <= quic::aead::MAX_UDP_PAYLOAD,
+        slot_path(h, l.acts, s),
+        addrs_apart(s.addrs),
     ensures
         quic::api::conn::conn_inv(s.q.h3s.conn),
         d.len() >= 21,
         ({
             let q = s.q;
             let rx = quic::api_spec::p4d_pipe::rx_of_kp(q.h3s.conn, q.keys, q.kp, q.failed_lh, quictls::api_spec::qs_kp::qs_nn(q), d, now).0;
-            &&& unread(h, cfg, l, l.acts, d) ==> rx.packets.len() == 0
-            &&& rx.error is None
-            &&& rx.reset_tail == Some(d.subrange(d.len() - 16, d.len() as int))
+            rx.reset_tail == Some(d.subrange(d.len() - 16, d.len() as int))
         }),
         s.q.h3s.conn.v_reset_matches(d.subrange(d.len() - 16, d.len() as int)),
         held_at(s, d.subrange(d.len() - 16, d.len() as int), to),
@@ -303,140 +109,15 @@ proof fn lemma_shut_to(h: Seq<Ev>, cfg: SpecConfig, l: Life, s: SpecSlot, d: Seq
         crate::dropped::lemma_sound_fit(q);
         reveal(slot_sound);
     }
-    lemma_opens(h, cfg, l, s);
     assert(!quic::api_spec::p4d_pipe::rx_over(q.kp, q.failed_lh)) by {
         reveal(slot_sound);
-    }
-    assert(d.len() <= quic::aead::MAX_UDP_PAYLOAD) by {
-        reveal(errless);
-    }
-    assert(quictls::api_spec::qs_view::qs_keys_discarded(q)) by {
-        reveal(slot_sound);
-    }
-    lemma_errless_walk(h, cfg, l, s, d, now);
-    if unread(h, cfg, l, l.acts, d) {
-        lemma_unread_walk(h, cfg, l, s, d, now);
     }
     lemma_token_held(h, cfg, l, s, d, to);
     assert(d.skip(d.len() - 16) =~= d.subrange(d.len() - 16, d.len() as int));
     lemma_held_match(q, d.skip(d.len() - 16));
 }
 
-#[verifier::spinoff_prover]
-proof fn lemma_errless_walk(h: Seq<Ev>, cfg: SpecConfig, l: Life, s: SpecSlot, d: Seq<u8>, now: u64)
-    requires
-        view_known(h, cfg, l, s),
-        opens_ready(s.q),
-        quictls::api_spec::qs_view::qs_keys_discarded(s.q),
-        all_in(s.q.kp, s.q.log),
-        !quic::api_spec::p4d_pipe::rx_over(s.q.kp, s.q.failed_lh),
-        21 <= d.len() <= quic::aead::MAX_UDP_PAYLOAD,
-        errless(h, cfg, l, l.acts, d),
-    ensures
-        ({
-            let rx = quic::api_spec::p4d_pipe::rx_of_kp(s.q.h3s.conn, s.q.keys, s.q.kp, s.q.failed_lh, quictls::api_spec::qs_kp::qs_nn(s.q), d, now).0;
-            &&& rx.error is None
-            &&& rx.reset_tail == Some(d.subrange(d.len() - 16, d.len() as int))
-        }),
-{
-    let q = s.q;
-    assert forall|off: nat| quic::api_spec::opened::packet_at(d, off) implies #[trigger] errless_at(q, d, off) by {
-        reveal(errless_at);
-        assert forall|k: PacketKind, g: nat, key: quic::aead::SpecKeyPair| #[trigger] key_is(q.log, k, g, key) && !gone(q.tls.cfg, q.tls.tp, q.log, k)
-            && (k is OneRtt ==> done_at(q.tls.cfg, q.tls.tp, q.log)) implies (unprotected_at(d, off, k, key, largest_got(q.log, k)) matches Ok((x, _))
-            && (k is OneRtt ==> (x matches Some(p) ==> took_app(q.log, p.pn, g)))) by {
-            lemma_errless_log(h, cfg, l, s, d, off, k, g, key);
-        }
-    }
-    quictls::api_spec::qs_opens::lemma_errless_dropped(q, d, now);
-}
-
-#[verifier::spinoff_prover]
-proof fn lemma_unread_walk(h: Seq<Ev>, cfg: SpecConfig, l: Life, s: SpecSlot, d: Seq<u8>, now: u64)
-    requires
-        view_known(h, cfg, l, s),
-        opens_ready(s.q),
-        quictls::api_spec::qs_view::qs_keys_discarded(s.q),
-        !quic::api_spec::p4d_pipe::rx_over(s.q.kp, s.q.failed_lh),
-        21 <= d.len() <= quic::aead::MAX_UDP_PAYLOAD,
-        unread(h, cfg, l, l.acts, d),
-    ensures
-        quic::api_spec::p4d_pipe::rx_of_kp(s.q.h3s.conn, s.q.keys, s.q.kp, s.q.failed_lh, quictls::api_spec::qs_kp::qs_nn(s.q), d, now).0.packets.len()
-            == 0,
-{
-    let q = s.q;
-    assert forall|off: nat| quic::api_spec::opened::packet_at(d, off) implies #[trigger] shut_at(q, d, off) by {
-        reveal(shut_at);
-        assert forall|k: PacketKind, g: nat, key: quic::aead::SpecKeyPair| #[trigger] key_is(q.log, k, g, key) && !gone(q.tls.cfg, q.tls.tp, q.log, k)
-            && (k is OneRtt ==> done_at(q.tls.cfg, q.tls.tp, q.log)) implies unprotected_at(d, off, k, key, largest_got(q.log, k)) matches Ok((None,
-            _)) by {
-            lemma_unread_log(h, cfg, l, s, d, off, k, g, key);
-        }
-    }
-    quictls::api_spec::qs_opens::lemma_unopened_dropped(q, d, now);
-}
-
-proof fn lemma_errless_log(h: Seq<Ev>, cfg: SpecConfig, l: Life, s: SpecSlot, d: Seq<u8>, off: nat, k: PacketKind, g: nat,
-    key: quic::aead::SpecKeyPair)
-    requires
-        view_known(h, cfg, l, s),
-        key_is(s.q.log, k, g, key),
-        !gone(s.q.tls.cfg, s.q.tls.tp, s.q.log, k),
-        k is OneRtt ==> done_at(s.q.tls.cfg, s.q.tls.tp, s.q.log),
-        quic::api_spec::opened::packet_at(d, off),
-        errless(h, cfg, l, l.acts, d),
-    ensures
-        unprotected_at(d, off, k, key, largest_got(s.q.log, k)) matches Ok((q, _)) && (k is OneRtt ==> (q matches Some(p) ==> took_app(s.q.log, p.pn,
-            g))),
-{
-    hide(key_is);
-    assert(s.q.log.len() > 0 && told_by(h, cfg.chains, l, s.q.log)) by {
-        reveal(view_known);
-        reveal(first_rx);
-    }
-    assert(s.q.tls.cfg == cfg.chains && s.q.tls.tp == l.tp) by {
-        reveal(view_known);
-    }
-    lemma_log_errless(h, cfg, l, s.q.log, d, off, k, g, key);
-}
-
-proof fn lemma_opens(h: Seq<Ev>, cfg: SpecConfig, l: Life, s: SpecSlot)
-    requires
-        view_known(h, cfg, l, s),
-        slot_sound(s.q),
-        s.q.h3s.conn.v_phase_spec() is Open,
-    ensures
-        opens_ready(s.q),
-{
-    reveal(slot_sound);
-    reveal(view_known);
-    quictls::api_spec::qs_opens::lemma_opens_ready(s.q);
-}
-
-proof fn lemma_unread_log(h: Seq<Ev>, cfg: SpecConfig, l: Life, s: SpecSlot, d: Seq<u8>, off: nat, k: PacketKind, g: nat,
-    key: quic::aead::SpecKeyPair)
-    requires
-        view_known(h, cfg, l, s),
-        key_is(s.q.log, k, g, key),
-        !gone(s.q.tls.cfg, s.q.tls.tp, s.q.log, k),
-        k is OneRtt ==> done_at(s.q.tls.cfg, s.q.tls.tp, s.q.log),
-        quic::api_spec::opened::packet_at(d, off),
-        unread(h, cfg, l, l.acts, d),
-    ensures
-        unprotected_at(d, off, k, key, largest_got(s.q.log, k)) matches Ok((None, _)),
-{
-    hide(key_is);
-    assert(s.q.log.len() > 0 && told_by(h, cfg.chains, l, s.q.log)) by {
-        reveal(view_known);
-        reveal(first_rx);
-    }
-    assert(s.q.tls.cfg == cfg.chains && s.q.tls.tp == l.tp) by {
-        reveal(view_known);
-    }
-    lemma_log_unread(h, cfg, l, s.q.log, d, off, k, g, key);
-}
-
-/// `receive` of it resets the connection, unless the connection processes a packet of it, which it does of none that no key opens.
+/// `receive` of it resets the connection, unless the connection processes a packet of it.
 #[verifier::spinoff_prover]
 proof fn lemma_receive_own(h: Seq<Ev>, cfg: SpecConfig, l: Life, s: SpecSlot, c: ConnId, old: SpecServer, d: Seq<u8>, from: Addr, now: u64,
     rnd: SpecRand, new: SpecServer)
@@ -446,25 +127,42 @@ proof fn lemma_receive_own(h: Seq<Ev>, cfg: SpecConfig, l: Life, s: SpecSlot, c:
         view_known(h, cfg, l, s),
         old.slots.contains_key(c) && old.slots[c] == s,
         slot_sound(s.q),
-        all_in(s.q.kp, s.q.log),
         s.q.h3s.conn.v_phase_spec() is Open,
         s.q.v_conn_spec().v_tokens_in_sync(),
         token_alone(h, l.acts, d, from),
-        errless(h, cfg, l, l.acts, d),
+        d.len() <= quic::aead::MAX_UDP_PAYLOAD,
         delivered(old, c, d, from, now, rnd, new),
     ensures
         new.slots.contains_key(c),
-        reset_now(Some(s.q), new.slots[c].q, d) || !unread(h, cfg, l, l.acts, d) && new.slots[c].q.h3s.conn.rx_log.len() > s.q.h3s.conn.rx_log.len(),
+        reset_now(Some(s.q), new.slots[c].q, d) || new.slots[c].q.h3s.conn.rx_log.len() > s.q.h3s.conn.rx_log.len(),
 {
     let q = s.q;
     let (path, ev) = choose|path: PathId, ev: Seq<AppEvent>| path_of(old.slots[c], from, path, new.slots[c]) && #[trigger] receive_step(
         old.slots[c].q, d, path, now, rnd, new.slots[c].q, ev);
     assert(s.addrs.contains_key(path) && s.addrs[path] == from) by {
         reveal(holds_addr);
-        lemma_shut_to(h, cfg, l, s, d, from, now);
+        lemma_tail_held(h, cfg, l, s, d, from, now);
     }
-    lemma_shut_to(h, cfg, l, s, d, from, now);
-    quictls::resets::lemma_receive_resets(q, d, path, now, rnd, new.slots[c].q, ev);
+    lemma_tail_held(h, cfg, l, s, d, from, now);
+    lemma_receive_takes(q, d, path, now, rnd, new.slots[c].q, ev);
+}
+
+/// The same of the connection alone.
+#[verifier::spinoff_prover]
+proof fn lemma_receive_takes(q: SpecQuicServer, d: Seq<u8>, path: PathId, now: u64, rnd: SpecRand, n: SpecQuicServer, ev: Seq<AppEvent>)
+    requires
+        receive_step(q, d, path, now, rnd, n, ev),
+        quic::api::conn::conn_inv(q.h3s.conn),
+        q.h3s.conn.v_phase_spec() is Open,
+        d.len() >= 21,
+        quic::api_spec::p4d_pipe::rx_of_kp(q.h3s.conn, q.keys, q.kp, q.failed_lh, quictls::api_spec::qs_kp::qs_nn(q), d, now).0.reset_tail == Some(
+            d.subrange(d.len() - 16, d.len() as int)),
+        q.h3s.conn.v_reset_matches_on(d.subrange(d.len() - 16, d.len() as int), path),
+    ensures
+        reset_now(Some(q), n, d) || n.h3s.conn.rx_log.len() > q.h3s.conn.rx_log.len(),
+{
+    hide(quic::api_spec::p4d_pipe::rx_of_kp);
+    quictls::resets_idle::lemma_receive_idle(q, d, path, now, rnd, n, ev);
 }
 
 /// The unit took the datagram up and reset the connection of slot `c`.
@@ -481,6 +179,78 @@ spec fn unit_processed(old: SpecServer, u: Unit, new: SpecServer, c: ConnId) -> 
     &&& new.slots[c].q.h3s.conn.rx_log.len() > old.slots[c].q.h3s.conn.rx_log.len()
 }
 
+proof fn lemma_dispatched(old: SpecServer, u: Unit, new: SpecServer, c: ConnId)
+    requires
+        u is Datagram,
+        unit_ok(old, u, new),
+        old.slots.contains_key(c),
+        route_spec(old.route, u->Datagram_d) == SpecRoute::Existing(c) || route_spec(old.route, u->Datagram_d) == SpecRoute::Reset(c),
+        holds_addr(old.slots[c], u->Datagram_from),
+        !shut_out(old.slots[c], u->Datagram_from),
+    ensures
+        route_spec(old.route, u->Datagram_d) == SpecRoute::Existing(c) ==> delivered(old, c, u->Datagram_d, u->Datagram_from, u->Datagram_now,
+            u->Datagram_rnd, new),
+        route_spec(old.route, u->Datagram_d) == SpecRoute::Existing(c) ==> new.hist == old.hist.push(
+            Ev::Recv { now: u->Datagram_now, from: u->Datagram_from, bytes: u->Datagram_d }),
+{
+    let (d, from, t, rnd) = (u->Datagram_d, u->Datagram_from, u->Datagram_now, u->Datagram_rnd);
+    assert(dispatch_ok(old, d, from, t, rnd, new));
+}
+
+/// Given by the ID it names: `receive` took it.
+#[verifier::spinoff_prover]
+proof fn lemma_own_named(h: Seq<Ev>, cfg: SpecConfig, l: Life, old: SpecServer, c: ConnId, d: Seq<u8>, from: Addr, now: u64, rnd: SpecRand,
+    new: SpecServer)
+    requires
+        slot_path(h, l.acts, old.slots[c]),
+        addrs_apart(old.slots[c].addrs),
+        view_known(h, cfg, l, old.slots[c]),
+        old.slots.contains_key(c),
+        slot_sound(old.slots[c].q),
+        old.slots[c].q.h3s.conn.v_phase_spec() is Open,
+        old.slots[c].q.v_conn_spec().v_tokens_in_sync(),
+        token_alone(h, l.acts, d, from),
+        d.len() <= quic::aead::MAX_UDP_PAYLOAD,
+        delivered(old, c, d, from, now, rnd, new),
+        new.hist == old.hist.push(Ev::Recv { now, from, bytes: d }),
+    ensures
+        new.slots.contains_key(c),
+        unit_reset(old, new, c) || new.slots[c].q.h3s.conn.rx_log.len() > old.slots[c].q.h3s.conn.rx_log.len(),
+{
+    hide(reset_now);
+    reveal(unit_reset);
+    lemma_receive_own(h, cfg, l, old.slots[c], c, old, d, from, now, rnd, new);
+    assert(ev_data(new.hist[old.hist.len() as int]) == d);
+}
+
+/// Given by the token at its end: the unit reset the connection.
+#[verifier::spinoff_prover]
+proof fn lemma_own_token(h: Seq<Ev>, cfg: SpecConfig, l: Life, old: SpecServer, u: Unit, new: SpecServer, c: ConnId)
+    requires
+        slot_path(h, l.acts, old.slots[c]),
+        addrs_apart(old.slots[c].addrs),
+        u is Datagram,
+        unit_ok(old, u, new),
+        old.slots.contains_key(c),
+        view_known(h, cfg, l, old.slots[c]),
+        slot_sound(old.slots[c].q),
+        old.slots[c].q.h3s.conn.v_phase_spec() is Open,
+        old.slots[c].q.v_conn_spec().v_tokens_in_sync(),
+        token_alone(h, l.acts, u->Datagram_d, u->Datagram_from),
+        route_spec(old.route, u->Datagram_d) == SpecRoute::Reset(c),
+        holds_addr(old.slots[c], u->Datagram_from),
+    ensures
+        new.slots.contains_key(c),
+        unit_reset(old, new, c),
+{
+    hide(reset_now);
+    reveal(unit_reset);
+    let (d, from, t) = (u->Datagram_d, u->Datagram_from, u->Datagram_now);
+    lemma_tail_held(h, cfg, l, old.slots[c], d, from, t);
+    assert(d.skip(d.len() - 16) =~= d.subrange(d.len() - 16, d.len() as int));
+    lemma_reset_unit(old, u, new, c, t);
+}
+
 /// The unit that took it up reset the connection that the ID or the token leads to, or `receive` processed a packet of it.
 #[verifier::spinoff_prover]
 proof fn lemma_own_unit(h: Seq<Ev>, cfg: SpecConfig, l: Life, old: SpecServer, u: Unit, new: SpecServer, c: ConnId)
@@ -492,29 +262,25 @@ proof fn lemma_own_unit(h: Seq<Ev>, cfg: SpecConfig, l: Life, old: SpecServer, u
         old.slots.contains_key(c),
         view_known(h, cfg, l, old.slots[c]),
         slot_sound(old.slots[c].q),
-        all_in(old.slots[c].q.kp, old.slots[c].q.log),
         old.slots[c].q.h3s.conn.v_phase_spec() is Open,
         old.slots[c].q.v_conn_spec().v_tokens_in_sync(),
         token_alone(h, l.acts, u->Datagram_d, u->Datagram_from),
-        errless(h, cfg, l, l.acts, u->Datagram_d),
+        u->Datagram_d.len() <= quic::aead::MAX_UDP_PAYLOAD,
         route_spec(old.route, u->Datagram_d) == SpecRoute::Existing(c) || route_spec(old.route, u->Datagram_d) == SpecRoute::Reset(c),
         holds_addr(old.slots[c], u->Datagram_from),
         !shut_out(old.slots[c], u->Datagram_from),
     ensures
         new.slots.contains_key(c),
-        unit_reset(old, new, c) || !unread(h, cfg, l, l.acts, u->Datagram_d) && unit_processed(old, u, new, c),
+        unit_reset(old, new, c) || unit_processed(old, u, new, c),
 {
-    reveal(unit_reset);
+    hide(unit_ok);
     reveal(unit_processed);
     let (d, from, t, rnd) = (u->Datagram_d, u->Datagram_from, u->Datagram_now, u->Datagram_rnd);
-    assert(dispatch_ok(old, d, from, t, rnd, new));
-    lemma_shut_to(h, cfg, l, old.slots[c], d, from, t);
     if route_spec(old.route, d) == SpecRoute::Existing(c) {
-        lemma_receive_own(h, cfg, l, old.slots[c], c, old, d, from, t, rnd, new);
-
+        lemma_dispatched(old, u, new, c);
+        lemma_own_named(h, cfg, l, old, c, d, from, t, rnd, new);
     } else {
-        assert(d.skip(d.len() - 16) =~= d.subrange(d.len() - 16, d.len() as int));
-        lemma_reset_unit(old, u, new, c, t);
+        lemma_own_token(h, cfg, l, old, u, new, c);
     }
 }
 
@@ -646,28 +412,13 @@ proof fn lemma_own_led(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units:
     lemma_then_on(r2.0.ls[j], ls[j], r.0.ls[j].acts.len() as int, old.hist.len() as int);
 }
 
-/// What the datagram's turn did to life `j`, which had done the acts `l.acts`: it ended it, or, where some key of it opens a packet, the server
-/// opened one of it.
+/// What the datagram's turn did to life `j`, which had done the acts `l.acts`: it ended it, or the server opened a packet of it.
 #[verifier::opaque]
 spec fn turn_took(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, l: Life, at: int, j: int) -> bool {
-    reset_then(ls[j], l.acts.len() as int, at) || !unread(h, cfg, l, l.acts, ev_data(h[at])) && opened_by_one(ls, at)
+    reset_then(ls[j], l.acts.len() as int, at) || opened_by_one(ls, at)
 }
 
-/// Each 1-RTT packet the slot's log took is in the record of its key phase (`phases::keys_ok`).
-#[verifier::spinoff_prover]
-proof fn lemma_record_held(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, k: int, c: ConnId)
-    requires
-        server_ok_run(h, cfg, run, units),
-        0 <= k < units.len(),
-        run[k].slots.contains_key(c),
-    ensures
-        all_in(run[k].slots[c].q.kp, run[k].slots[c].q.log),
-{
-    assert(crate::phases::keys_ok(run));
-    crate::phases::lemma_rested_at(run, k);
-}
-
-/// The connection was open, and the datagram a reset for it that its keys make no error of: it ended the connection, or the server processed a
+/// The connection was open, and the datagram a reset for it: it ended the connection, or the server processed a
 /// packet of it.
 #[verifier::spinoff_prover]
 proof fn lemma_open_own(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ls: Seq<Life>, k: int, c: ConnId, j: int, at: int)
@@ -690,7 +441,7 @@ proof fn lemma_open_own(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units
         j < ls.len(),
         run[k].slots[c].q.h3s.conn.v_phase_spec() is Open,
         token_alone(h, led_of(run, units, k).0.ls[j].acts, ev_data(h[at]), ev_peer(h[at])),
-        errless(h, cfg, led_of(run, units, k).0.ls[j], led_of(run, units, k).0.ls[j].acts, ev_data(h[at])),
+        ev_data(h[at]).len() <= quic::aead::MAX_UDP_PAYLOAD,
         !shut_out(run[k].slots[c], ev_peer(h[at])),
     ensures
         given_elsewhere(h, ls, at, j) || turn_took(h, cfg, ls, led_of(run, units, k).0.ls[j], at, j),
@@ -704,8 +455,6 @@ proof fn lemma_open_own(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units
         reveal(tokens_synced);
     }
     lemma_view_known(h, cfg, run, units, k, c);
-    lemma_slot_paths(h, cfg, run, units, k, c);
-    lemma_record_held(h, cfg, run, units, k, c);
     lemma_token_held(h, cfg, l, s.slots[c], d, from);
     lemma_led_or_twice(h, cfg, run, units, ls, k, c, j, at);
     if !given_elsewhere(h, ls, at, j) {
@@ -735,12 +484,11 @@ proof fn lemma_open_led(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units
         j < ls.len(),
         run[k].slots[c].q.h3s.conn.v_phase_spec() is Open,
         token_alone(h, led_of(run, units, k).0.ls[j].acts, ev_data(h[at]), ev_peer(h[at])),
-        errless(h, cfg, led_of(run, units, k).0.ls[j], led_of(run, units, k).0.ls[j].acts, ev_data(h[at])),
+        ev_data(h[at]).len() <= quic::aead::MAX_UDP_PAYLOAD,
         !shut_out(run[k].slots[c], ev_peer(h[at])),
         unit_ok(run[k], units[k], run[k + 1]),
         view_known(h, cfg, led_of(run, units, k).0.ls[j], run[k].slots[c]),
         slot_sound(run[k].slots[c].q),
-        all_in(run[k].slots[c].q.kp, run[k].slots[c].q.log),
         run[k].slots[c].q.v_conn_spec().v_tokens_in_sync(),
         !given_elsewhere(h, ls, at, j),
     ensures
@@ -775,11 +523,10 @@ proof fn lemma_open_led(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units
     assert(unit_ok(run[k], units[k], run[k + 1]));
     assert(view_known(h, cfg, led_of(run, units, k).0.ls[j], run[k].slots[c]));
     assert(slot_sound(run[k].slots[c].q));
-    assert(all_in(run[k].slots[c].q.kp, run[k].slots[c].q.log));
     assert(run[k].slots[c].q.h3s.conn.v_phase_spec() is Open);
     assert(run[k].slots[c].q.v_conn_spec().v_tokens_in_sync());
     assert(token_alone(h, led_of(run, units, k).0.ls[j].acts, ev_data(h[at]), ev_peer(h[at])));
-    assert(errless(h, cfg, led_of(run, units, k).0.ls[j], led_of(run, units, k).0.ls[j].acts, ev_data(h[at])));
+    assert(ev_data(h[at]).len() <= quic::aead::MAX_UDP_PAYLOAD);
     assert(route_spec(run[k].route, ev_data(h[at])) == SpecRoute::Existing(c) || route_spec(run[k].route, ev_data(h[at])) == SpecRoute::Reset(c));
     assert(holds_addr(run[k].slots[c], ev_peer(h[at])));
     assert(!shut_out(run[k].slots[c], ev_peer(h[at])));
@@ -806,11 +553,10 @@ proof fn lemma_open_unit(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, unit
         unit_ok(run[k], units[k], run[k + 1]),
         view_known(h, cfg, led_of(run, units, k).0.ls[j], run[k].slots[c]),
         slot_sound(run[k].slots[c].q),
-        all_in(run[k].slots[c].q.kp, run[k].slots[c].q.log),
         run[k].slots[c].q.h3s.conn.v_phase_spec() is Open,
         run[k].slots[c].q.v_conn_spec().v_tokens_in_sync(),
         token_alone(h, led_of(run, units, k).0.ls[j].acts, ev_data(h[at]), ev_peer(h[at])),
-        errless(h, cfg, led_of(run, units, k).0.ls[j], led_of(run, units, k).0.ls[j].acts, ev_data(h[at])),
+        ev_data(h[at]).len() <= quic::aead::MAX_UDP_PAYLOAD,
         route_spec(run[k].route, ev_data(h[at])) == SpecRoute::Existing(c) || route_spec(run[k].route, ev_data(h[at])) == SpecRoute::Reset(c),
         holds_addr(run[k].slots[c], ev_peer(h[at])),
         !shut_out(run[k].slots[c], ev_peer(h[at])),
@@ -1156,10 +902,9 @@ proof fn lemma_one_own(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units:
         1 <= at < h.len(),
         h[at] is Recv,
         0 <= j < ls.len(),
-        own_errless(h, cfg, ls, at, j),
+        names_no_other(h, ls, at, j),
     ensures
-        unlucky_turn(h, ls, at) || given_elsewhere(h, ls, at, j) || own_heard(h, cfg, ls[j], at) || !own_unread(h, cfg, ls, at, j)
-            && opened_by_one(ls, at),
+        unlucky_turn(h, ls, at) || given_elsewhere(h, ls, at, j) || own_heard(h, cfg, ls[j], at) || opened_by_one(ls, at),
 {
     hide(server_ok_run);
     let k = lemma_added(h, cfg, run, units, at);
@@ -1170,16 +915,16 @@ proof fn lemma_one_own(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units:
         assert(unlucky(h, ls, r));
         return;
     }
+    // No unit takes a longer one (`unit_step`).
+    assert(ev_data(h[at]).len() <= quic::aead::MAX_UDP_PAYLOAD) by {
+        assert(unit_ok(s, u, run[k + 1]));
+    }
     if until_tick(ls[j], tick_of(h, at)) is Some && !gone_by(ls[j], at) {
         crate::compose::lemma_run_cfg(h, cfg, run, units, k);
         let c = lemma_there_then(h, cfg, run, units, ls, k, j, at);
         let w = led_of(run, units, k).0;
         let m = w.ls[j].acts.len() as int;
         assert(there_by(h, ls[j], at, m));
-        lemma_same_reads(h, cfg, run, units, ls, k, j, at, m);
-        if unread(h, cfg, ls[j], ls[j].acts.take(m), ev_data(h[at])) {
-            lemma_same_unread(h, cfg, run, units, ls, k, j, at, m);
-        }
         if !(s.slots[c].q.h3s.conn.v_phase_spec() is Open) {
             crate::over_why::lemma_was_over(h, cfg, run, units, ls, k, c, j);
         } else if token_alone(h, ls[j].acts.take(m), ev_data(h[at]), ev_peer(h[at])) {
@@ -1201,125 +946,6 @@ proof fn lemma_one_own(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units:
         }
     }
     reveal(own_heard);
-}
-
-/// What the acts and the unread say at the view.
-#[verifier::spinoff_prover]
-proof fn lemma_same_reads(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ls: Seq<Life>, k: int, j: int, at: int, m: int)
-    requires
-        server_ok_run(h, cfg, run, units),
-        lives_are(run, units, ls),
-        0 <= k < units.len(),
-        0 <= j < led_of(run, units, k).0.ls.len(),
-        j < ls.len(),
-        m == led_of(run, units, k).0.ls[j].acts.len(),
-        ls[j].acts.take(m) == led_of(run, units, k).0.ls[j].acts,
-        errless(h, cfg, ls[j], ls[j].acts.take(m), ev_data(h[at])),
-    ensures
-        errless(h, cfg, led_of(run, units, k).0.ls[j], led_of(run, units, k).0.ls[j].acts, ev_data(h[at])),
-{
-    hide(server_ok_run);
-    let (l, z, d) = (led_of(run, units, k).0.ls[j], ls[j], ev_data(h[at]));
-    lemma_lives_then(h, cfg, run, units, ls, k, j);
-    assert(l.odcid == z.odcid && l.tp == z.tp);
-    lemma_errless_life(h, cfg, z, l, l.acts, d);
-}
-
-#[verifier::spinoff_prover]
-proof fn lemma_same_unread(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ls: Seq<Life>, k: int, j: int, at: int, m: int)
-    requires
-        server_ok_run(h, cfg, run, units),
-        lives_are(run, units, ls),
-        0 <= k < units.len(),
-        0 <= j < led_of(run, units, k).0.ls.len(),
-        j < ls.len(),
-        m == led_of(run, units, k).0.ls[j].acts.len(),
-        ls[j].acts.take(m) == led_of(run, units, k).0.ls[j].acts,
-        unread(h, cfg, ls[j], ls[j].acts.take(m), ev_data(h[at])),
-    ensures
-        unread(h, cfg, led_of(run, units, k).0.ls[j], led_of(run, units, k).0.ls[j].acts, ev_data(h[at])),
-{
-    hide(server_ok_run);
-    let (l, z, d) = (led_of(run, units, k).0.ls[j], ls[j], ev_data(h[at]));
-    lemma_lives_then(h, cfg, run, units, ls, k, j);
-    assert(l.odcid == z.odcid && l.tp == z.tp);
-    lemma_unread_life(h, cfg, z, l, l.acts, d);
-}
-
-/// Unread by one life, unread by any with the same parameters and first ID.
-#[verifier::spinoff_prover]
-proof fn lemma_unread_life(h: Seq<Ev>, cfg: SpecConfig, z: Life, l: Life, a: Seq<Act>, d: Seq<u8>)
-    requires
-        unread(h, cfg, z, a, d),
-        l.tp == z.tp && l.odcid == z.odcid,
-    ensures
-        unread(h, cfg, l, a, d),
-{
-    reveal(unread);
-    assert forall|off: nat| packet_at(d, off) implies #[trigger] shut(h, cfg, l, a, d, off) by {
-        assert(shut(h, cfg, z, a, d, off));
-        lemma_shut_same(h, cfg, z, l, a, d, off);
-    }
-}
-
-#[verifier::spinoff_prover]
-proof fn lemma_shut_same(h: Seq<Ev>, cfg: SpecConfig, z: Life, l: Life, a: Seq<Act>, d: Seq<u8>, off: nat)
-    requires
-        shut(h, cfg, z, a, d, off),
-        l.tp == z.tp && l.odcid == z.odcid,
-    ensures
-        shut(h, cfg, l, a, d, off),
-{
-    hide(tls);
-    hide(keys_of);
-    hide(quic::protect::rfc_unprotect);
-    crate::sealed::lemma_keys_life(h, cfg, z, l, a);
-    crate::sealed::lemma_tls_life(h, cfg, z, l, a);
-    assert forall|k: PacketKind, g: nat| !discarded(h, cfg, l, a, k) && (k is OneRtt ==> hs_complete(h, cfg, l, a)) implies (#[trigger]
-        unprotected(h, cfg, l, a, d, off, k, g, largest_opened(a, k))) matches Ok((None, _)) by {
-        assert(discarded(h, cfg, l, a, k) == discarded(h, cfg, z, a, k));
-        assert(unprotected(h, cfg, z, a, d, off, k, g, largest_opened(a, k)) matches Ok((None, _)));
-        assert(keys_of(h, cfg, l, a, k, g) == keys_of(h, cfg, z, a, k, g));
-    }
-}
-
-/// The same of what a life's keys make no error of.
-#[verifier::spinoff_prover]
-proof fn lemma_errless_life(h: Seq<Ev>, cfg: SpecConfig, z: Life, l: Life, a: Seq<Act>, d: Seq<u8>)
-    requires
-        errless(h, cfg, z, a, d),
-        l.tp == z.tp && l.odcid == z.odcid,
-    ensures
-        errless(h, cfg, l, a, d),
-{
-    reveal(errless);
-    assert forall|off: nat| packet_at(d, off) implies #[trigger] clean(h, cfg, l, a, d, off) by {
-        assert(clean(h, cfg, z, a, d, off));
-        lemma_clean_same(h, cfg, z, l, a, d, off);
-    }
-}
-
-#[verifier::spinoff_prover]
-proof fn lemma_clean_same(h: Seq<Ev>, cfg: SpecConfig, z: Life, l: Life, a: Seq<Act>, d: Seq<u8>, off: nat)
-    requires
-        clean(h, cfg, z, a, d, off),
-        l.tp == z.tp && l.odcid == z.odcid,
-    ensures
-        clean(h, cfg, l, a, d, off),
-{
-    hide(tls);
-    hide(keys_of);
-    hide(quic::protect::rfc_unprotect);
-    crate::sealed::lemma_keys_life(h, cfg, z, l, a);
-    crate::sealed::lemma_tls_life(h, cfg, z, l, a);
-    assert forall|k: PacketKind, g: nat| !discarded(h, cfg, l, a, k) && (k is OneRtt ==> hs_complete(h, cfg, l, a)) implies ((#[trigger]
-        unprotected(h, cfg, l, a, d, off, k, g, largest_opened(a, k))) matches Ok((q, _)) && (k is OneRtt ==> (q matches Some(p) ==> opened_app(a, p.pn, g))))
-        by {
-        assert(discarded(h, cfg, l, a, k) == discarded(h, cfg, z, a, k));
-        assert(unprotected(h, cfg, z, a, d, off, k, g, largest_opened(a, k)) matches Ok((q, _)) && (k is OneRtt ==> (q matches Some(p) ==> opened_app(a,
-            p.pn, g))));
-        assert(keys_of(h, cfg, l, a, k, g) == keys_of(h, cfg, z, a, k, g));
-    }
 }
 
 /// The table leads an open connection's datagram to it.
@@ -1380,14 +1006,7 @@ pub proof fn lemma_all_own_resets_heard(h: Seq<Ev>, cfg: SpecConfig, run: Seq<Sp
 {
     hide(server_ok_run);
     reveal(all_own_resets_heard);
-    assert forall|at: int, j: int| #![trigger h[at], ls[j]] 1 <= at < h.len() && h[at] is Recv && 0 <= j < ls.len() && own_unread(h, cfg, ls, at, j)
-        implies unlucky_turn(h, ls, at) || given_elsewhere(h, ls, at, j) || own_heard(h, cfg, ls[j], at) by {
-        assert forall|m: int| #[trigger] there_by(h, ls[j], at, m) implies errless(h, cfg, ls[j], ls[j].acts.take(m), ev_data(h[at])) by {
-            lemma_unread_errless(h, cfg, ls[j], ls[j].acts.take(m), ev_data(h[at]));
-        }
-        lemma_one_own(h, cfg, run, units, ls, at, j);
-    }
-    assert forall|at: int, j: int| #![trigger h[at], ls[j]] 1 <= at < h.len() && h[at] is Recv && 0 <= j < ls.len() && own_errless(h, cfg, ls, at, j)
+    assert forall|at: int, j: int| #![trigger h[at], ls[j]] 1 <= at < h.len() && h[at] is Recv && 0 <= j < ls.len() && names_no_other(h, ls, at, j)
         implies unlucky_turn(h, ls, at) || given_elsewhere(h, ls, at, j) || own_heard(h, cfg, ls[j], at) || opened_by_one(ls, at) by {
         lemma_one_own(h, cfg, run, units, ls, at, j);
     }

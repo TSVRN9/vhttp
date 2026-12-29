@@ -1,5 +1,5 @@
 //! A datagram of which the connection processes no packet, whether or not one of them is in error: it drains the open connection exactly when it
-//! ends in a token that the connection looks for (RFC 9000 §10.3.1). A packet in error may have closed the connection first; the token drains it
+//! ends in a token that the connection looks for on its path (RFC 9000 §10.3.1). A packet in error may have closed the connection first; the token drains it
 //! all the same, and nothing more is sent. `resets.rs` has it of a datagram with no error.
 #![allow(unused_imports)]  // the lemmas are erased in a plain build
 use vstd::prelude::*;
@@ -8,9 +8,9 @@ use crate::api_spec::qs_step::*;
 use crate::api_spec::qs_view::*;
 use crate::resets::*;
 use quic::api::conn::conn_inv;
-use quic::api_spec::conn_step::{conn_step_on_reset_candidate, conn_step_pass};
+use quic::api_spec::conn_step::{conn_reset_at, conn_step_on_reset_candidate, conn_step_pass};
 use quic::api_spec::conn_view::SpecConn;
-use quic::api_spec::conn_vocab::unfold::{lemma_unfold_v_out_log, lemma_unfold_v_reset_matches};
+use quic::api_spec::conn_vocab::unfold::{lemma_unfold_v_out_log, lemma_unfold_v_reset_matches, lemma_unfold_v_reset_matches_on};
 use quic::api_spec::p4d_pipe::*;
 use quic::api_spec::pipe_step::pass_cx;
 use quic::api_spec::passes::{lemma_passes_keep, open_next_kp, pass_at, passes, PassCx};
@@ -131,7 +131,7 @@ proof fn lemma_idle_pipe(old: SpecQuicServer, d: Seq<u8>, path: PathId, now: u64
             let (a, b) = (old.h3s.conn, s1.h3s.conn);
             &&& a.rx_log.len() <= b.rx_log.len()
             &&& b.rx_log.len() == a.rx_log.len() ==> match rx.reset_tail {
-                Some(t) if a.v_reset_matches(t) => b.v_phase_spec() is Draining && b.rx_log == a.rx_log && reset_told(b, t),
+                Some(t) if a.v_reset_matches_on(t, path) => b.v_phase_spec() is Draining && b.rx_log == a.rx_log && reset_told(b, t),
                 _ => b.v_phase_spec() is Open || b.v_phase_spec() is Closing,
             }
         }),
@@ -148,9 +148,11 @@ proof fn lemma_idle_pipe(old: SpecQuicServer, d: Seq<u8>, path: PathId, now: u64
         lemma_drained_tail(c1, b, t, now);
         assert(b.rx_log == c1.rx_log && b.out_log == c1.out_log);
         if c1.rx_log.len() == a.rx_log.len() {
-            lemma_unfold_v_reset_matches(a, t);
-            lemma_unfold_v_reset_matches(c1, t);
-            if a.v_reset_matches(t) {
+            lemma_unfold_v_reset_matches_on(a, t, path);
+            lemma_unfold_v_reset_matches_on(c1, t, path);
+            if a.v_reset_matches_on(t, path) {
+                lemma_unfold_v_reset_matches(a, t);
+                quic::cid::lemma_match_on_any(a.cids.peer_cids.entries(), t, path);
                 quic::rfc_resets::lemma_reset_told(a, t);
                 assert(reset_told(b, t));
             }
@@ -158,8 +160,8 @@ proof fn lemma_idle_pipe(old: SpecQuicServer, d: Seq<u8>, path: PathId, now: u64
     }
 }
 
-/// `receive`: with no packet of the datagram processed, the connection drains iff the datagram ends in a token it looks for, and then its logs
-/// say so (`reset_told`).
+/// `receive`: with no packet of the datagram processed, the connection drains iff the datagram ends in a token it looks for on its path, and
+/// then its logs say so (`reset_told`).
 #[verifier::spinoff_prover]
 pub proof fn lemma_receive_idle(old: SpecQuicServer, d: Seq<u8>, path: PathId, now: u64, r: SpecRand, new: SpecQuicServer, ev: Seq<AppEvent>)
     requires
@@ -174,7 +176,7 @@ pub proof fn lemma_receive_idle(old: SpecQuicServer, d: Seq<u8>, path: PathId, n
             // the tail is the datagram's last 16 bytes
             &&& rx.reset_tail matches Some(t) ==> d.len() >= 21 && t == d.subrange(d.len() - 16, d.len() as int)
             &&& b.rx_log.len() == a.rx_log.len() ==> match rx.reset_tail {
-                Some(t) if a.v_reset_matches(t) => b.v_phase_spec() is Draining && b.rx_log == a.rx_log && reset_told(b, t),
+                Some(t) if a.v_reset_matches_on(t, path) => b.v_phase_spec() is Draining && b.rx_log == a.rx_log && reset_told(b, t),
                 _ => !(b.v_phase_spec() is Draining),
             }
         }),

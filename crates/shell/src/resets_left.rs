@@ -23,11 +23,11 @@ use quic::rfc_cids::contradicts;
 
 verus! {
 
-/// Where nothing is proved of a Stateless Reset for life `j` in `h[at]`: the datagram's first bytes name a connection there, but not life `j` alone, or
-/// it is longer than a UDP payload (`own_named`), or another life was given the token too (the client's fault, §10.3.1). A connection that was
-/// over is no corner (`over_by`), and neither is a token that was retired or contradicted: then `reset_seen` asks nothing (`lemma_token_then`).
+/// Where nothing is proved of a Stateless Reset for life `j` in `h[at]`: the datagram's first bytes name a connection there, but not life `j` alone
+/// (`names_no_other`), or another life was given the token too (the client's fault, §10.3.1). A connection that was over is no corner
+/// (`over_by`), and neither is a token that was retired or contradicted: then `reset_seen` asks nothing (`lemma_token_then`).
 pub open spec fn reset_corner(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, at: int, j: int) -> bool {
-    !(names_nobody(h, ls, at) || own_named(h, ls, at, j)) || given_elsewhere(h, ls, at, j)
+    !(names_nobody(h, ls, at) || names_no_other(h, ls, at, j)) || given_elsewhere(h, ls, at, j)
 }
 
 /// `reset_seen` asks something of the datagram: by all that the connection had done when it came, it ends in a token it must take.
