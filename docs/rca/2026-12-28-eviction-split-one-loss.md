@@ -16,6 +16,11 @@ only probes and path datagrams fill the rest, in an established connection with 
 packets as one lot (`ld_run::evict_n`, `sent_store::pop_three_b`); elsewhere one, as before. Three packets free the room an
 eviction is for, so no second one follows in the poll. Such a lot can itself show persistent congestion, by the ordinary rule.
 
+With the loss time kept (docs/rca/2026-12-27-loss-time-outlived-its-packet.md) the lot is the packets after the oldest, which
+stays: the space must count five records, the lot is records 1 to 3 (record 1 alone where no ACK frame came), and an
+`acked_before` among them passes to the record after the lot (`ld_run::evict_recs`, `sent_store::evict_ents`). A batch of
+such a lot starts at `ld_run::lot_lo` of its step, which every lemma over a batch's records now says.
+
 **Catch.** `ld_run::evicted_step` says how many one eviction takes; `rec_step_push` puts them in one batch, and `ld_floor`'s
 floor invariant covers it. That a poll makes at most one eviction is read from `free_room_b`, not ensured: the second arm's
 proof (row mm-persist-all) is what will hold it.
