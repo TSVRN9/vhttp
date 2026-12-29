@@ -101,11 +101,13 @@ Still excused: a life with `spent_count` packets sent in a space and not `spent`
 come from `gone::kept_till`, which lets a Closed connection off its deadline on `spent_all(c.out_log)` (many packets sent, however it
 ended), and so do `master::gone_kept` and `gone_took`.
 
-What closing it takes, as far as read (none of it built):
-- an open connection that runs dry is closed by `transmit`, and `gone_pn::lemma_dried_sent` with `lemma_dry_spent` give `spent` there; no
-  other call closes for good but by retiring the last ID (`quictls::ends::lemma_over_still`, `_receive`, `_reset`, `_pump`, `_accept`).
-  So `kept_till` could ask a "a transmit dried it" flag of `gone::Else` in place of `spent_all`, with no change below the shell;
-- a closing connection can run dry too (`tx_close::close_unnumbered`): a later close finds no number and the state goes before the period
-  ends. There `spent` need not follow: `lemma_top_acked` asks an open connection, and an ACK behind the frame that closed it is in the acts
-  but was never read. The server can keep the closing period and send nothing instead. That is not a local change: `close_out` promises that
-  a closing poll sends unless §8.1 holds it, and `gone.rs` reads an unsent close as held back (`holds_back`).
+Done toward it (the server changed: docs/rca/2026-12-29-closing-forgotten-for-numbers.md):
+- a closing connection that can number nothing sends nothing and keeps its period. `v_close_out` excepts it (`v_pn_dry`); `gone.rs` reads
+  an unsent close as held back or dry, the dry one from the send log (`spent_all`, by `numbered`, which `conn_inv` has);
+- `kept_till` has no numbers escape. An open connection that a `transmit` closed for its numbers is told by `gone_pn::lemma_dry_ender`
+  (its acts have the packets) before `lemma_kept_first` is asked; `gone_tied` and what reads it ask `gone_pn::few`.
+
+What is left: `master::gone_kept` and `gone_took` still take `count_of(pkts, k) >= spent_count(k)`. To drop the conjunct from the six
+`closed_by_*` predicates, those disjuncts must give way to `spent` (which `gone_ok` takes itself). For the open end `lemma_dried_spent`
+gives it (it asks `one_clock`, to be handed up to `gone_lift`'s and `gone_first`'s lemmas); a closing one dry with its close unsent needs
+`spent` too, or a promise of quic's that it sends nothing later.
