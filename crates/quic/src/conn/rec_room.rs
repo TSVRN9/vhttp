@@ -1014,6 +1014,66 @@ fn rs_relose(rs: &mut RecSpaces, q: PathId, Tracked(bud): Tracked<&mut Budget>)
     }
 }
 
+#[verifier::spinoff_prover]
+proof fn lemma_evicted_freed(r0: RecSpaces, r2: RecSpaces, k: PacketKind, mad: u64)
+    requires
+        r0.wf(),
+        r2.wf(),
+        timers::lt_ok(r0),
+        r0.view().records_total > 3,
+        crate::api_spec::ld_run::probe_owed(r0.view()),
+        r0.view().records_total + 3 > MAX_RECORDS,
+        !rec_has_backlog(r0.view()),
+        r0.store(k).ents().len() >= 4,
+        r0.store(PacketKind::Initial).ents().len() + r0.store(PacketKind::Handshake).ents().len()
+            + r0.store(PacketKind::OneRtt).ents().len() == r0.view().records_total,
+        r2.ld_did(r0, crate::api_spec::ld_run::LdAct::Evicted { k, mad }),
+        r2.clock() == r0.clock(),
+        r2.others_same(r0, k),
+        r2.store(k).next_pn_spec() == r0.store(k).next_pn_spec(),
+        r2.store(k).largest_acked_spec() == r0.store(k).largest_acked_spec(),
+        r2.store(k).ents() == r0.store(k).ents().skip(crate::api_spec::ld_run::evict_n(r0.ld_state(), k)),
+        rec_step_push(r0.view(), r2.view(), k, true, recs_view(r0.store(k).ents().take(crate::api_spec::ld_run::evict_n(r0.ld_state(), k))), mad),
+    ensures
+        rs_freed(r0, r2),
+{
+    let (i, h, o) = (PacketKind::Initial, PacketKind::Handshake, PacketKind::OneRtt);
+    r0.lemma_wf();
+    r0.lemma_ld_state();
+    r2.lemma_wf();
+    assert(crate::api_spec::ld_run::crowded(r0.ld().now_state()));
+    r2.lemma_did_facts(r0, crate::api_spec::ld_run::LdAct::Evicted { k, mad });
+    r2.lemma_did_one(r0, crate::api_spec::ld_run::LdAct::Evicted { k, mad });
+    let r1 = r2;
+    assert forall|k2: PacketKind| sp(k2) != sp(k) implies #[trigger] r2.store(k2) == r0.store(k2) by {
+    }
+    lemma_push_acked(r0.view(), r2.view(), k, recs_view(r0.store(k).ents().take(crate::api_spec::ld_run::evict_n(r0.ld_state(), k))), mad);
+    // At most three of the store's four or more leave it, so it still holds one.
+    assert(r0.store(i).ents().len() + r0.store(h).ents().len() + r0.store(o).ents().len() == r0.view().records_total);
+    assert(r2.store(i) == r1.store(i) && r2.store(h) == r1.store(h) && r2.store(o) == r1.store(o));
+    assert(r2.store(i).ents().len() > 0 || r2.store(h).ents().len() > 0 || r2.store(o).ents().len() > 0);
+    r2.lemma_flight_store(i);
+    r2.lemma_flight_store(h);
+    r2.lemma_flight_store(o);
+    assert(burst_kept(r0.view(), r2.view())) by {
+        reveal(burst_ok);
+        r0.lemma_flight_store(i);
+        r0.lemma_flight_store(h);
+        r0.lemma_flight_store(o);
+        assert forall|full: bool| #[trigger] burst_ok(r0.view(), full) implies burst_ok(r2.view(), full) by {
+            if burst_spent(r2.view()) {
+                let x = choose|x: PacketKind| #[trigger] rec_timed(r0.view(), x, full);
+                assert(rec_timed(r2.view(), i, full) || rec_timed(r2.view(), h, full) || rec_timed(r2.view(), o, full));
+            }
+        }
+    }
+    assert forall|k2: PacketKind| (#[trigger] r2.store(k2).ents().len() > 0) == (r0.store(k2).ents().len() > 0) by {
+        if sp(k2) != sp(k) {
+            assert(r2.store(k2) == r0.store(k2));
+        }
+    }
+}
+
 /// What one eviction of space `k` leaves (split from `rs_evict` for the rlimit): `rs_freed`, the numbers and the sizes kept.
 #[verifier::spinoff_prover]
 proof fn lemma_rs_evicted(r0: RecSpaces, r2: RecSpaces, k: PacketKind, mad: u64)
@@ -1056,32 +1116,7 @@ proof fn lemma_rs_evicted(r0: RecSpaces, r2: RecSpaces, k: PacketKind, mad: u64)
     assert forall|k2: PacketKind| sp(k2) != sp(k) implies #[trigger] r2.store(k2) == r0.store(k2) by {
     }
     lemma_push_acked(r0.view(), r2.view(), k, recs_view(r0.store(k).ents().take(crate::api_spec::ld_run::evict_n(r0.ld_state(), k))), mad);
-    assert(rs_freed(r0, r2)) by {
-        // At most three of the store's four or more leave it, so it still holds one.
-        assert(r0.store(i).ents().len() + r0.store(h).ents().len() + r0.store(o).ents().len() == r0.view().records_total);
-        assert(r2.store(i) == r1.store(i) && r2.store(h) == r1.store(h) && r2.store(o) == r1.store(o));
-        assert(r2.store(i).ents().len() > 0 || r2.store(h).ents().len() > 0 || r2.store(o).ents().len() > 0);
-        r2.lemma_flight_store(i);
-        r2.lemma_flight_store(h);
-        r2.lemma_flight_store(o);
-        assert(burst_kept(r0.view(), r2.view())) by {
-            reveal(burst_ok);
-            r0.lemma_flight_store(i);
-            r0.lemma_flight_store(h);
-            r0.lemma_flight_store(o);
-            assert forall|full: bool| #[trigger] burst_ok(r0.view(), full) implies burst_ok(r2.view(), full) by {
-                if burst_spent(r2.view()) {
-                    let x = choose|x: PacketKind| #[trigger] rec_timed(r0.view(), x, full);
-                    assert(rec_timed(r2.view(), i, full) || rec_timed(r2.view(), h, full) || rec_timed(r2.view(), o, full));
-                }
-            }
-        }
-        assert forall|k2: PacketKind| (#[trigger] r2.store(k2).ents().len() > 0) == (r0.store(k2).ents().len() > 0) by {
-            if sp(k2) != sp(k) {
-                assert(r2.store(k2) == r0.store(k2));
-            }
-        }
-    }
+    lemma_evicted_freed(r0, r2, k, mad);
     assert(timers::lt_ok(r2)) by {
         assert forall|k2: PacketKind| #[trigger] r2.store(k2).ents().len() == 0 implies r2.view().loss_time[sp(k2)] is None by {
             if sp(k2) != sp(k) {

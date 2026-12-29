@@ -77,6 +77,7 @@ cost-rel quic::recovery::state::helpers::fold_all
 cost-rel quic::recovery::state::helpers::pc_all
 cost-rel quic::recovery::state::helpers::reset_runs
 cost-rel quic::recovery::state::pump::judge
+cost-rel quic::recovery::state::pump::judge_take
 cost-rel quic::ring::Page::write_new_b
 cost-rel quictls::keys::key_pair_b
 cost-rel quictls::keys::next_keys

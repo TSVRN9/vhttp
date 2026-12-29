@@ -757,13 +757,7 @@ impl Recovery {
         proof {
             Self::lemma_after_fold(old(self), s1, s2, bv, r, now, live);
         }
-        // the 1-RTT space is judged at its batch's last only, over all of it
-        if i == 2 {
-            prev = [0u64; MAX_PATHS];
-        }
-        if lost && (i < 2 || t2.is_none()) {
-            judge(&mut self.slots, self.n, &bases, &prev, &self.acked_sent, i, live, floor, Ghost(o), Ghost(bv), Tracked(b));
-        }
+        judge_take(&mut self.slots, self.n, &bases, &mut prev, &self.acked_sent, i, lost, t2.is_none(), live, floor, Ghost(o), Ghost(bv), Tracked(b));
         let ghost s3 = self.slots@;
         proof {
             Self::lemma_prev_by(old(self), s1, s2, bv, prev@);
@@ -1364,6 +1358,50 @@ impl Recovery {
             assert(seq(t2)[j] == seq(fb.tree)[j + 1]);
             assert(rec_matches(seq(fb.tree)[j + 1].1, fb.recs@[fb.next@ + (j + 1)]));
         }
+    }
+}
+
+/// The judgment of one take: the 1-RTT space is judged at its batch's last record only (`last`), over all of it, so nothing was
+/// judged before it there.
+#[verifier::spinoff_prover]
+fn judge_take(
+    slots: &mut [PathSlot; MAX_PATHS],
+    n: usize,
+    bases: &[u64; MAX_PATHS],
+    prev: &mut [u64; MAX_PATHS],
+    acked_sent: &[u64; 3],
+    i: usize,
+    lost: bool,
+    last: bool,
+    live: bool,
+    floor: u64,
+    Ghost(v): Ghost<SpecRecovery>,
+    Ghost(bv): Ghost<SpecRecBatch>,
+    Tracked(b): Tracked<&mut Budget>,
+)
+    requires
+        n <= MAX_PATHS,
+        i < 3,
+        bv.space == i,
+        bv.lost == lost,
+        bv.floor == floor,
+        pc_takes(bv) == (i < 2 || last),
+        live == (bv.gen == v.space_gen[i as int]),
+        v.acked_sent == acked_sent@,
+        old(b).n() >= MAX_PATHS,
+    ensures
+        i < 2 ==> final(prev)@ == old(prev)@,
+        i == 2 ==> forall|m: int| 0 <= m < MAX_PATHS ==> #[trigger] final(prev)@[m] == 0,
+        !Recovery::judges(v, bv) ==> final(slots)@ == old(slots)@,
+        Recovery::judges(v, bv) ==> Recovery::pc_slots(old(slots)@, final(slots)@, n as nat, bases@, final(prev)@),
+        old(b).n() - final(b).n() <= MAX_PATHS,
+        final(b).asked() <= old(b).asked(),
+{
+    if i == 2 {
+        *prev = [0u64; MAX_PATHS];
+    }
+    if lost && (i < 2 || last) {
+        judge(slots, n, bases, prev, acked_sent, i, live, floor, Ghost(v), Ghost(bv), Tracked(b));
     }
 }
 

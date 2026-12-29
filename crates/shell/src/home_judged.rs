@@ -1269,28 +1269,56 @@ proof fn lemma_told_taken(a: Seq<Act>, r: LdRun, i: int, m: Map<PathId, Addr>, x
                 lemma_lot_told_more(a, ys, c, x);
                 assert(lot_told(a + ys, d, x));
             } else {
-                if shown_before(r.at(i + 1), c) {
-                    lemma_shown_taken(r, i);
-                }
-                assert(pc_due(r.at(i).v, c)) by {
-                    reveal(takes_live);
-                }
-                lemma_unreset(r, 0, i);
-                lemma_unreset(r, 0, i + 1);
-                assert(declares(r.at(i), r.steps[i].act, r.at(i + 1).v, 0));
-                let f = lemma_declared_acts(r, i, m, x);
-                lemma_lot_lost(a, r, i);
-                let n = a.len() as int + 1;
-                let b = a + ys;
-                assert(b[n] == (Act::Persist { to: x }));
-                assert(b.take(n) =~= a + seq![f]);
-                assert forall|y: int| 0 <= y < d.records.len() implies is_lost(b.take(n), space_kind(d.space), (#[trigger] d.records[y]).pn) by {
-                    lemma_lost_on(a, seq![f], space_kind(c.space), c.records[y].pn);
-                }
-                assert(lot_told(b, d, x));
+                lemma_told_declared(a, r, i, m, x);
             }
         }
     }
+}
+
+/// The take that first shows a pair of a discardable batch counts it.
+#[verifier::spinoff_prover]
+proof fn lemma_told_declared(a: Seq<Act>, r: LdRun, i: int, m: Map<PathId, Addr>, x: Addr)
+    requires
+        ld_ok(r) && homed(r, 0) && unreset(r),
+        0 <= i < r.steps.len(),
+        slot_addr(m, 0) == x,
+        takes_judged(r.at(i), r.steps[i].act),
+        r.steps[i].act is Pump && r.at(i).v.teardown == 0 && r.at(i).v.backlog.len() > 0,
+        linked(a, r, i),
+        !shown_before(r.at(i), r.at(i).v.backlog[0]),
+        shown_before(r.at(i + 1), SpecRecBatch { next: r.at(i).v.backlog[0].next + 1, ..r.at(i).v.backlog[0] }),
+    ensures
+        lot_told(a + step_acts(r.at(i), r.steps[i].act, r.steps[i].to, m), SpecRecBatch {
+            next: r.at(i).v.backlog[0].next + 1,
+            ..r.at(i).v.backlog[0]
+        }, x),
+{
+    hide(step_acts);
+    let ys = step_acts(r.at(i), r.steps[i].act, r.steps[i].to, m);
+    let c = r.at(i).v.backlog[0];
+    let d = SpecRecBatch { next: c.next + 1, ..c };
+    assert(pc_before(d) == pc_upto(c));
+    assert(!shown_before(r.at(i + 1), c)) by {
+        if shown_before(r.at(i + 1), c) {
+            lemma_shown_taken(r, i);
+        }
+    }
+    assert(pc_due(r.at(i).v, c)) by {
+        reveal(takes_live);
+    }
+    lemma_unreset(r, 0, i);
+    lemma_unreset(r, 0, i + 1);
+    assert(declares(r.at(i), r.steps[i].act, r.at(i + 1).v, 0));
+    let f = lemma_declared_acts(r, i, m, x);
+    lemma_lot_lost(a, r, i);
+    let n = a.len() as int + 1;
+    let b = a + ys;
+    assert(b[n] == (Act::Persist { to: x }));
+    assert(b.take(n) =~= a + seq![f]);
+    assert forall|y: int| 0 <= y < d.records.len() implies is_lost(b.take(n), space_kind(d.space), (#[trigger] d.records[y]).pn) by {
+        lemma_lost_on(a, seq![f], space_kind(c.space), c.records[y].pn);
+    }
+    assert(lot_told(b, d, x));
 }
 
 /// Of one pair, after a step that takes a packet of a space in use.
