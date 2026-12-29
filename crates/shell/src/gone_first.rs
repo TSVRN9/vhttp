@@ -2,7 +2,7 @@
 //! life's (quictls `lemma_one_heard`), the PTO it left is what the packet's first frames gave (gone_took.rs), and gone_lift.rs carries the end
 //! of the period to the drop (RFC 9000 §10.2).
 #![allow(unused_imports)]
-use crate::gone_pn::{few, numbers_out};
+use crate::gone_pn::numbers_out;
 use vstd::prelude::*;
 
 use crate::blind_gone::*;
@@ -1141,7 +1141,6 @@ proof fn lemma_first_lasts(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, un
         b.drop_last()[v] is Opened,
         0 <= s < g.len() - 1 && g[s] is Opened,
         strip(b.drop_last().take(v)) == strip(g.drop_last().take(s)),
-        few(h, b.drop_last()),
     ensures
         lasted_for(h, cfg, l, g.drop_last(), s + 1),
         app_closing(run[m + 1].slots[c].q.h3s.conn) ==> lasted_whole(h, cfg, l, g.drop_last(), s + 1),
@@ -1238,7 +1237,6 @@ proof fn lemma_took_lasts(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, uni
         run[m + 1].slots.contains_key(c),
         led_of(run, units, m + 1).0.ls[j].acts.is_prefix_of(ts[j].acts.drop_last()),
         end_of(run, m, c) <= run[i].last_now,
-        few(h, ts[j].acts.drop_last()),
     ensures
         lasted_for(h, cfg, ls[j], ls[j].acts.drop_last(), s + 1),
         closed_app(h, ls[j].acts.drop_last()) ==> lasted_whole(h, cfg, ls[j], ls[j].acts.drop_last(), s + 1),
@@ -1375,10 +1373,6 @@ proof fn lemma_took_else(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, unit
         return;
     }
     lemma_lift_sides(h, cfg, run, units, ts, ls, j, x, i, c);
-    assert(few(h, ts[j].acts.drop_last())) by {
-        lemma_why_blind(h, ts[j].acts.drop_last(), ls[j].acts.drop_last(), 0);
-        reveal(few);
-    }
     if end_of(run, m, c) <= run[i].last_now {
         lemma_took_lasts(h, cfg, run, units, ts, ls, j, x, i, c, m, v, s);
     } else if exists|k: int| #[trigger] timed_slot(run, units, k, i, c) {

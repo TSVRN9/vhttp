@@ -1081,9 +1081,6 @@ proof fn lemma_born_time(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, unit
     let at = l.acts.last()->Gone_at;
     assert(at == run[i].hist.len() as int);
     crate::gone_lift::lemma_why_blind(h, a0, a, at);
-    assert(crate::gone_pn::few(h, ts[j].acts.drop_last())) by {
-        reveal(crate::gone_pn::few);
-    }
     crate::gone_lift::lemma_drop_side(h, cfg, run, units, ts, m, i, c, j, ts[j].acts, l.acts);
     lemma_kept_on(h, cfg, run, units, m + 1, i, c, Some(born_till(run, m)), None);
     let y = since_to(run, units, i, c, Some(born_till(run, m)), None);

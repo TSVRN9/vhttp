@@ -2319,9 +2319,6 @@ pub(crate) proof fn lemma_ended_time(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecS
     let at = l.acts.last()->Gone_at;
     assert(at == run[i].hist.len() as int);
     crate::gone_lift::lemma_why_blind(h, a0, a, at);
-    assert(crate::gone_pn::few(h, ts[j].acts.drop_last())) by {
-        reveal(crate::gone_pn::few);
-    }
     crate::gone_lift::lemma_drop_side(h, cfg, run, units, ts, m, i, c, j, ts[j].acts, l.acts);
     // The period that unit set is over at view `i`: its closed connection has no other reason.
     lemma_kept_till(h, cfg, run, units, m, i, c);

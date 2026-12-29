@@ -2,7 +2,7 @@
 //! closing connection with its close sent, or held back by the limit of RFC 9000 §8.1 (`gone::lemma_clock_holds`), and one that drains or
 //! is over sends nothing (§10.2.2).
 #![allow(unused_imports)]
-use crate::gone_pn::{few, numbers_out};
+use crate::gone_pn::numbers_out;
 use vstd::prelude::*;
 
 use crate::blind_gone::*;
@@ -150,23 +150,6 @@ proof fn lemma_sent_in_turn(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, u
     }
 }
 
-/// Acts that begin with that many packets have them.
-proof fn lemma_numbers_grow(h: Seq<Ev>, a: Seq<Act>, b: Seq<Act>)
-    requires
-        a.is_prefix_of(b),
-        numbers_out(h, a),
-    ensures
-        numbers_out(h, b),
-{
-    crate::act_ok::lemma_pkts_prefix(h, b, a.len() as int);
-    assert(b.take(a.len() as int) =~= a);
-    let (x, y) = (pkts(h, a), pkts(h, b));
-    assert(y =~= x + y.skip(x.len() as int));
-    let k = choose|k: PacketKind| #[trigger] count_of(pkts(h, a), k) >= spent_count(k);
-    crate::gone_pn::lemma_count_add(x, y.skip(x.len() as int), k);
-    assert(count_of(pkts(h, b), k) >= spent_count(k));
-}
-
 /// A connection that is not open while the clock is read has sent its close, or is held back, or sends nothing any more.
 #[verifier::spinoff_prover]
 proof fn lemma_turn_shut(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ls: Seq<Life>, r: int, i: int, c: ConnId)
@@ -176,10 +159,6 @@ proof fn lemma_turn_shut(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, unit
         units[r] is Observe && units[r]->e is Clock,
         stays(run, c, r, i),
         !(run[r].slots[c].q.h3s.conn.v_phase_spec() is Open),
-        ({
-            let j = led_of(run, units, r).0.who[c];
-            few(h, led_of(run, units, i).0.ls[j].acts)
-        }),
     ensures
         ({
             let j = led_of(run, units, r).0.who[c];
@@ -202,39 +181,32 @@ proof fn lemma_turn_shut(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, unit
     assert(quictls::shut::close_logged(p)) by {
         reveal(state_told);
     }
+    if p.v_phase_spec() is Closing && p.v_closes() > 0 {
+        lemma_closed_told(h, a, p);
+        return;
+    }
     if p.v_phase_spec() is Closing {
-        if p.v_closes() == 0 {
-            lemma_clock_holds(run[r], units[r], run[r + 1], c);
-            if spent_all(p.out_log) {
-                lemma_unfold_v_out_log(p);
-                assert(sents(a) == p.out_log.map_values(|d: SpecOutDatagram| d.packets)) by {
-                    reveal(logs_as);
-                }
-                crate::gone_told::lemma_spent_acts(h, a, p.out_log);
-                lemma_shut_on(h, cfg, run, units, ls, r, i, c, j);
-                lemma_numbers_grow(h, a, b);
-                reveal(few);
-            }
+        lemma_clock_holds(run[r], units[r], run[r + 1], c);
+        if !p.v_pn_dry() {
             lemma_held_told(h, cfg, run, units, ls, r, i, c);
             reveal(held_told);
-        } else {
-            lemma_closed_told(h, a, p);
+            return;
         }
-    } else {
-        let n = Some(p.out_log.len());
-        assert(state_told(run[r].hist, run[r].last_now, since_to(run, units, r, c, None, n), p)) by {
-            reveal(state_told);
-        }
-        lemma_kept_on(h, cfg, run, units, r, i, c, None, n);
-        assert(q.out_log.len() == p.out_log.len()) by {
-            reveal(state_told);
-        }
-        lemma_view_told(h, cfg, run, units, i, c);
-        lemma_logs_as(h, run[i], led_of(run, units, i).0.ls[j], run[i].slots[c].q);
-        lemma_unfold_v_out_log(p);
-        lemma_unfold_v_out_log(q);
-        reveal(logs_as);
     }
+    // Nothing more is sent: it drains, is over, or is closing and can number nothing.
+    let n = Some(p.out_log.len());
+    assert(state_told(run[r].hist, run[r].last_now, since_to(run, units, r, c, None, n), p)) by {
+        reveal(state_told);
+    }
+    lemma_kept_on(h, cfg, run, units, r, i, c, None, n);
+    assert(q.out_log.len() == p.out_log.len()) by {
+        reveal(state_told);
+    }
+    lemma_view_told(h, cfg, run, units, i, c);
+    lemma_logs_as(h, run[i], led_of(run, units, i).0.ls[j], run[i].slots[c].q);
+    lemma_unfold_v_out_log(p);
+    lemma_unfold_v_out_log(q);
+    reveal(logs_as);
 }
 
 proof fn lemma_closed_later(h: Seq<Ev>, a: Seq<Act>, b: Seq<Act>)
@@ -357,7 +329,6 @@ pub proof fn lemma_tied(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units
         stays(run, c, m, i),
         !(run[m].slots[c].q.h3s.conn.v_phase_spec() is Open),
         led_of(run, units, m).0.who[c] == j,
-        few(h, led_of(run, units, i).0.ls[j].acts),
     ensures
         ({
             let (a, b) = (led_of(run, units, m).0.ls[j].acts, led_of(run, units, i).0.ls[j].acts);

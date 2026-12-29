@@ -12,7 +12,7 @@ use crate::fated::tp_is;
 use crate::gone::*;
 use crate::gone_closed::*;
 use crate::gone_first::first_ended;
-use crate::gone_pn::{few, numbers_out};
+use crate::gone_pn::numbers_out;
 use crate::gone_first::*;
 use crate::gone_idle::{clocked, lemma_still};
 use crate::gone_kept::*;
@@ -1062,7 +1062,6 @@ proof fn lemma_led_lasts(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, unit
         b.drop_last()[v] is Opened,
         0 <= s < g.len() - 1 && g[s] is Opened,
         strip(b.drop_last().take(v)) == strip(g.drop_last().take(s)),
-        few(h, b.drop_last()),
     ensures
         lasted_whole(h, cfg, l, g.drop_last(), s + 1),
 {
@@ -1146,7 +1145,6 @@ proof fn lemma_led_took(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units
         0 <= v < ts[j].acts.drop_last().len() && ts[j].acts.drop_last()[v] is Opened && live_act(ts[j].acts.drop_last()[v]),
         0 < n < ls[j].acts.drop_last().len() && ls[j].acts.drop_last()[n] is Opened,
         strip(ts[j].acts.drop_last().take(v)) == strip(ls[j].acts.drop_last().take(n)),
-        few(h, ts[j].acts.drop_last()),
     ensures
         lasted_whole(h, cfg, ls[j], ls[j].acts.drop_last(), n + 1),
 {
@@ -1179,10 +1177,6 @@ proof fn lemma_led_ending(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, uni
         return;
     }
     lemma_lift_sides(h, cfg, run, units, ts, ls, j, x, i, c);
-    assert(few(h, ts[j].acts.drop_last())) by {
-        lemma_why_blind(h, ts[j].acts.drop_last(), ls[j].acts.drop_last(), 0);
-        reveal(few);
-    }
     if end_of(run, m, c) <= run[i].last_now {
         lemma_led_took(h, cfg, run, units, ts, ls, j, x, i, c, m, v, n);
     } else if exists|k: int| #[trigger] timed_slot(run, units, k, i, c) {

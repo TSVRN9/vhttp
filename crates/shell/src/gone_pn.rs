@@ -90,12 +90,6 @@ pub proof fn lemma_retire_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<A
 {
 }
 
-/// The acts have no space's `spent_count` packets. Opaque: it is carried through lemmas near their limit.
-#[verifier::opaque]
-pub open spec fn few(h: Seq<Ev>, a: Seq<Act>) -> bool {
-    !numbers_out(h, a)
-}
-
 /// No view of slot `c` up to `i` was ended by a packet that has us retire connection IDs.
 #[verifier::opaque]
 pub open spec fn unretired(run: Seq<SpecServer>, c: ConnId, i: int) -> bool {
