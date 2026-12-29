@@ -282,7 +282,6 @@ pub open spec fn first_ended(h: Seq<Ev>, cfg: SpecConfig, l: Life, q: Seq<Act>, 
     // HTTP/3 closed for what the packet brought: all its frames had been taken
     &&& app_closing(n.q.h3s.conn) ==> p == u64::MAX || 3 * p >= kept_for(h, cfg, l, q.push(y), false)
     &&& ended_in(s.q.h3s.conn, n.q.h3s.conn, now, false)
-    &&& last_retires(s.q.h3s.conn, n.q.h3s.conn) ==> asks_retire(y)
 }
 
 /// Three times the PTO after the packet's first `f` frames.
@@ -367,25 +366,6 @@ proof fn lemma_cut_whole(h: Seq<Ev>, cfg: SpecConfig, l: Life, q: Seq<Act>, y: A
     lemma_home_path(h, cfg, l, q, x);
     lemma_home_path(h, cfg, l, a, x);
     reveal(kept_cut);
-}
-
-/// If it had us retire the last connection ID, the packet says so.
-proof fn lemma_first_retires(o: SpecQuicServer, n: SpecQuicServer, k: int, y: Act)
-    requires
-        log_ext(o.log, n.log),
-        one_got(o.log, n.log, k),
-        pkts_told(n),
-        last_retires(o.h3s.conn, n.h3s.conn),
-        y is Opened && y->Opened_p == n.log[k]->Got_p,
-    ensures
-        asks_retire(y),
-{
-    lemma_one_pkt(o.log, n.log, k);
-    reveal(pkts_told);
-    let c = n.h3s.conn;
-    assert(rx_pkts(c).last() == c.rx_log.last().p);
-    let i = choose|i: int| 0 <= i < c.rx_log.last().p.frames.len() && quic::conn::retires(#[trigger] c.rx_log.last().p.frames[i]);
-    assert(y->Opened_p.frames[i] == c.rx_log.last().p.frames[i]);
 }
 
 /// The period, by the call.
@@ -510,9 +490,6 @@ proof fn lemma_slot_first(h: Seq<Ev>, cfg: SpecConfig, l: Life, q: Seq<Act>, y: 
     lemma_slot_log(h, cfg, l, q, s.q, n.q, d, rnd, ev, now, k);
     lemma_slot_pto(h, cfg, l, q, y, s, n, d, rnd, ev, now, x, k);
     lemma_first_ends(s.q, n.q, d, 0, rnd, ev, now);
-    if last_retires(s.q.h3s.conn, n.q.h3s.conn) {
-        lemma_first_retires(s.q, n.q, k, y);
-    }
     reveal(first_ended);
 }
 
@@ -1004,7 +981,7 @@ proof fn lemma_first_kept(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, uni
         ends_unit(run, m, i, c),
         run[m].slots.contains_key(c) && run[m + 1].slots.contains_key(c),
         ended_first(h, cfg, run, units, l, m, c, j, y),
-        !last_retires(run[m].slots[c].q.h3s.conn, run[m + 1].slots[c].q.h3s.conn),
+        !quic::conn::conn_stranded(run[m + 1].slots[c].q.h3s.conn),
     ensures
         state_told(run[i].hist, run[i].last_now, since_to(run, units, i, c, Some(end_of(run, m, c)), None), run[i].slots[c].q.h3s.conn),
         run[m + 1].slots[c].q.h3s.conn.v_phase_spec() is Draining ==> state_told(run[i].hist, run[i].last_now,
@@ -1110,16 +1087,16 @@ proof fn lemma_first_before(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, u
 
 /// What `gone_took` says of the acts `a` of life `l`, whose state went at `at`, and of its last packet, act `s`.
 pub open spec fn took_or_why(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, at: int, s: int) -> bool {
-    lasted_for(h, cfg, l, a, s + 1) && (closed_app(h, a) ==> lasted_whole(h, cfg, l, a, s + 1)) || asks_retire(a[s]) || kept_or_why(h, cfg, l, a, at)
+    lasted_for(h, cfg, l, a, s + 1) && (closed_app(h, a) ==> lasted_whole(h, cfg, l, a, s + 1)) || kept_or_why(h, cfg, l, a, at)
 }
 
-/// What `gone_took` leaves open of a close of ours with an application's error: the wait was for three times the PTO that the whole packet left.
+/// `gone_took`, but that a packet which has us retire IDs is no excuse at one address, and that after a close of ours with an application's error
+/// the wait was for three times the PTO that the whole packet left.
 pub open spec fn took_whole(h: Seq<Ev>, cfg: SpecConfig, l: Life) -> bool {
     l.acts.len() > 0 ==> (l.acts.last() matches Act::Gone { at } ==> {
         let a = l.acts.drop_last();
-        forall|s: int| #[trigger] took_last(a, s) && closed_app(h, a) ==> {
-            ||| lasted_for(h, cfg, l, a, s + 1) && lasted_whole(h, cfg, l, a, s + 1)
-            ||| asks_retire(a[s])
+        forall|s: int| #[trigger] took_last(a, s) ==> {
+            ||| lasted_for(h, cfg, l, a, s + 1) && (closed_app(h, a) ==> lasted_whole(h, cfg, l, a, s + 1))
             ||| exists|n: int| #[trigger] waited_at(h, cfg, l, a, n)
             ||| exists|n: int| #[trigger] lasted_at(h, cfg, l, a, n)
             ||| token_came(h, a, at) && !was_reset(a)
@@ -1127,22 +1104,6 @@ pub open spec fn took_whole(h: Seq<Ev>, cfg: SpecConfig, l: Life) -> bool {
             ||| asked_ever(h, a)
         }
     })
-}
-
-/// The packet had us retire a connection ID.
-proof fn lemma_took_retires(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, l: Life, m: int, c: ConnId, j: int, y: Act, z: Act)
-    requires
-        ended_first(h, cfg, run, units, l, m, c, j, y),
-        last_retires(run[m].slots[c].q.h3s.conn, run[m + 1].slots[c].q.h3s.conn),
-        y is Opened && blank(y) == blank(z),
-    ensures
-        asks_retire(z),
-{
-    assert(asks_retire(moved(whole_of(run, units, m)[j], y))) by {
-        reveal(ended_first);
-        reveal(first_ended);
-    }
-    assert(y->Opened_p == z->Opened_p);
 }
 
 /// It was kept as long as it had to be.
@@ -1210,7 +1171,7 @@ proof fn lemma_took_why(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units
         ends_unit(run, m, i, c),
         run[m].slots.contains_key(c) && run[m + 1].slots.contains_key(c),
         ended_first(h, cfg, run, units, ls[j], m, c, j, ts[j].acts.drop_last()[v]),
-        !last_retires(run[m].slots[c].q.h3s.conn, run[m + 1].slots[c].q.h3s.conn),
+        !quic::conn::conn_stranded(run[m + 1].slots[c].q.h3s.conn),
     ensures
         ({
             let g = ls[j].acts.drop_last();
@@ -1251,17 +1212,39 @@ proof fn lemma_took_else(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, unit
         took_or_why(h, cfg, ls[j], ls[j].acts.drop_last(), run[i].hist.len() as int, s),
 {
     lemma_took_run(h, cfg, run, units, ts, ls, j, x, i, c, m, v);
-    if last_retires(run[m].slots[c].q.h3s.conn, run[m + 1].slots[c].q.h3s.conn) {
-        lemma_took_retires(h, cfg, run, units, ls[j], m, c, j, ts[j].acts.drop_last()[v], ls[j].acts.drop_last()[s]);
-    } else {
-        lemma_took_why(h, cfg, run, units, ts, ls, j, x, i, c, m, v);
-        if end_of(run, m, c) <= run[i].last_now {
-            lemma_took_lasts(h, cfg, run, units, ts, ls, j, x, i, c, m, v, s);
-        } else if exists|k: int| #[trigger] timed_slot(run, units, k, i, c) {
-            let k = choose|k: int| #[trigger] timed_slot(run, units, k, i, c);
-            lemma_took_timed(h, cfg, run, units, ts, ls, j, x, i, c, k);
-        }
+    lemma_unstranded(h, cfg, run, units, ts, ls, j, x, i, c, m);
+    lemma_took_why(h, cfg, run, units, ts, ls, j, x, i, c, m, v);
+    if end_of(run, m, c) <= run[i].last_now {
+        lemma_took_lasts(h, cfg, run, units, ts, ls, j, x, i, c, m, v, s);
+    } else if exists|k: int| #[trigger] timed_slot(run, units, k, i, c) {
+        let k = choose|k: int| #[trigger] timed_slot(run, units, k, i, c);
+        lemma_took_timed(h, cfg, run, units, ts, ls, j, x, i, c, k);
     }
+}
+
+/// A connection to one address has no second path, so retiring IDs never leaves it with none to send to (RFC 9000 §5.1.2).
+#[verifier::spinoff_prover]
+proof fn lemma_unstranded(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ts: Seq<Life>, ls: Seq<Life>, j: int, x: Addr, i: int, c: ConnId, m: int)
+    requires
+        lift_from(h, cfg, run, units, ts, ls, j, x, i, c),
+        ends_unit(run, m, i, c),
+        run[m].slots.contains_key(c) && run[m + 1].slots.contains_key(c),
+    ensures
+        !quic::conn::conn_stranded(run[m + 1].slots[c].q.h3s.conn),
+{
+    hide(server_ok_run);
+    crate::gone_home::lemma_unretired(h, cfg, run, units, ts, ls, j, x, i, c);
+    assert(server_ok_run(h, cfg, run, units) && run_ok(h, cfg, run, units) && i < units.len()) by {
+        reveal(lift_from);
+        reveal(run_told);
+        reveal(server_ok_run);
+    }
+    assert(led_of(run, units, m + 1).0.who.contains_key(c) && stayed(h, led_of(run, units, m + 1).0, led_of(run, units, m + 1).0.who[c], x)) by {
+        crate::gone_told::lemma_who_back(h, cfg, run, units, m + 1, i, c);
+        reveal(lift_from);
+        crate::gone_home::lemma_stayed_to(h, cfg, run, units, m + 1, units.len() as int, j, x);
+    }
+    crate::gone_home::lemma_one_path(h, cfg, run, units, m + 1, c, x);
 }
 
 /// The unit, of such a life.

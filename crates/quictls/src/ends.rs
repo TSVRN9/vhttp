@@ -445,7 +445,8 @@ pub open spec fn ended_in(a: SpecConn, b: SpecConn, now: u64, timed: bool) -> bo
     &&& ph is Open ==> a.now <= b.now <= clamped(now, a.now)
     &&& ph is Closing || ph is Draining ==> (b.lc.lc.deadline_spec() matches Some(x) && x >= quic::lifecycle::spec_sat_add(
         clamped(now, a.now), quic::lifecycle::spec_sat3(b.v_pto_spec())))
-    &&& ph is Closed ==> last_retires(a, b) || spent_all(b.out_log) || timed
+    // by retiring IDs only with nowhere left to send, which takes a second path
+    &&& ph is Closed ==> last_retires(a, b) && quic::conn::conn_stranded(b) || spent_all(b.out_log) || timed
 }
 
 /// One call.

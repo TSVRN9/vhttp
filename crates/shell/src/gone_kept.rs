@@ -935,7 +935,7 @@ pub proof fn lemma_kept_first(run: Seq<SpecServer>, units: Seq<Unit>, m: int, c:
         over_ok(run, units, m, c),
         over_ok(run, units, m + 1, c),
         ended_in(run[m].slots[c].q.h3s.conn, run[m + 1].slots[c].q.h3s.conn, run[m].last_now, times_out(run[m], units[m], run[m + 1], c)),
-        !quictls::resets::last_retires(run[m].slots[c].q.h3s.conn, run[m + 1].slots[c].q.h3s.conn),
+        !(quictls::resets::last_retires(run[m].slots[c].q.h3s.conn, run[m + 1].slots[c].q.h3s.conn) && quic::conn::conn_stranded(run[m + 1].slots[c].q.h3s.conn)),
     ensures
         state_told(run[m + 1].hist, run[m + 1].last_now, since_to(run, units, m + 1, c, Some(end_of(run, m, c)), None), run[m + 1].slots[c].q.h3s.conn),
         run[m + 1].slots[c].q.h3s.conn.v_phase_spec() is Draining ==> state_told(run[m + 1].hist, run[m + 1].last_now,

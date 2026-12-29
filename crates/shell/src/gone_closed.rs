@@ -30,7 +30,7 @@ pub open spec fn closed_by_packet(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<A
 /// ... act `s` of `a` is that packet.
 pub open spec fn packet_close_at(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, at: int, s: int) -> bool {
     &&& took_last(a, s) && ending(h, cfg, l, a.take(s + 1))
-    &&& !asks_retire(a[s]) && !(token_came(h, a, at) && !was_reset(a)) && !asked_ever(h, a)
+    &&& !(token_came(h, a, at) && !was_reset(a)) && !asked_ever(h, a)
     &&& forall|k: PacketKind| #[trigger] count_of(pkts(h, a), k) < spent_count(k)
     &&& forall|i: int| 0 <= i <= s ==> !ending(h, cfg, l, #[trigger] a.take(i + 0))
 }
@@ -278,7 +278,7 @@ pub proof fn lemma_gone_packet(h: Seq<Ev>, cfg: SpecConfig, m: Life, x: Addr)
         clocked(h, m),
         one_address(h, m, x),
         m.acts.len() > 0 && m.acts.last() is Gone,
-        gone_took(h, cfg, m),
+        crate::gone_first::took_whole(h, cfg, m),
         closed_by_packet(h, cfg, m, m.acts.drop_last(), m.acts.last()->Gone_at),
     ensures
         gone_ok(h, cfg, m, m.acts.drop_last()),
@@ -289,11 +289,11 @@ pub proof fn lemma_gone_packet(h: Seq<Ev>, cfg: SpecConfig, m: Life, x: Addr)
     lemma_packet_cases(h, cfg, m, s, x);
 }
 
-/// `gone_took` of that packet.
+/// `took_whole` of that packet.
 proof fn lemma_took_it(h: Seq<Ev>, cfg: SpecConfig, m: Life, s: int)
     requires
         m.acts.len() > 0 && m.acts.last() is Gone,
-        gone_took(h, cfg, m),
+        crate::gone_first::took_whole(h, cfg, m),
         packet_close_at(h, cfg, m, m.acts.drop_last(), m.acts.last()->Gone_at, s),
     ensures
         ({

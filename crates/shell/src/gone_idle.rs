@@ -674,23 +674,7 @@ pub proof fn lemma_gone_timed(h: Seq<Ev>, cfg: SpecConfig, y: Story, j: int)
     reveal(accounted_by);
     let (run, units, ts, ls) = (y.run, y.units, y.ls, y.whole());
     let m = ls[j];
-    if m.acts.len() > 0 && m.acts.last() is Gone && !gone_excused(h, cfg, m, m.acts.drop_last(), m.acts.last()->Gone_at)
-        && (closed_by_packet(h, cfg, m, m.acts.drop_last(), m.acts.last()->Gone_at) || closed_by_server(h, cfg, m, m.acts.drop_last(), m.acts.last()->Gone_at)) {
-        let x = choose|x: Addr| #[trigger] one_address(h, m, x);
-        assert(same_life(ts[j], m) && life_timed(h, m) && ticks_ok(h, ts[j])) by {
-            reveal(same_lives);
-        }
-        assert(clocked(h, m)) by {
-            reveal(same_life);
-            lemma_whole_clocked(h, ts[j], m);
-        }
-        assert(gone_took(h, cfg, m) && gone_kept(h, cfg, m));
-        if closed_by_packet(h, cfg, m, m.acts.drop_last(), m.acts.last()->Gone_at) {
-            crate::gone_closed::lemma_gone_packet(h, cfg, m, x);
-        } else {
-            crate::gone_closed::lemma_gone_ours(h, cfg, m, x);
-        }
-    } else if m.acts.len() > 0 && m.acts.last() is Gone && !gone_excused(h, cfg, m, m.acts.drop_last(), m.acts.last()->Gone_at) {
+    if m.acts.len() > 0 && m.acts.last() is Gone && !gone_excused(h, cfg, m, m.acts.drop_last(), m.acts.last()->Gone_at) {
         let x = choose|x: Addr| #[trigger] one_address(h, m, x);
         let n = units.len() as int;
         assert(run_ok(h, cfg, run, units)) by {
@@ -713,7 +697,21 @@ pub proof fn lemma_gone_timed(h: Seq<Ev>, cfg: SpecConfig, y: Story, j: int)
         assert(same_life(ts[j], m) && life_timed(h, ts[j]) && life_timed(h, m) && ticks_ok(h, ts[j])) by {
             reveal(same_lives);
         }
-        if closed_by_stop(h, cfg, m, m.acts.drop_last(), m.acts.last()->Gone_at) {
+        assert(crate::gone_first::took_whole(h, cfg, m)) by {
+            crate::gone_first::lemma_lift_took(h, cfg, run, units, ts, ls, j, x);
+        }
+        if closed_by_packet(h, cfg, m, m.acts.drop_last(), m.acts.last()->Gone_at) || closed_by_server(h, cfg, m, m.acts.drop_last(), m.acts.last()->Gone_at) {
+            assert(clocked(h, m)) by {
+                reveal(same_life);
+                lemma_whole_clocked(h, ts[j], m);
+            }
+            assert(gone_took(h, cfg, m) && gone_kept(h, cfg, m));
+            if closed_by_packet(h, cfg, m, m.acts.drop_last(), m.acts.last()->Gone_at) {
+                crate::gone_closed::lemma_gone_packet(h, cfg, m, x);
+            } else {
+                crate::gone_closed::lemma_gone_ours(h, cfg, m, x);
+            }
+        } else if closed_by_stop(h, cfg, m, m.acts.drop_last(), m.acts.last()->Gone_at) {
             assert(clocked(h, m)) by {
                 reveal(same_life);
                 lemma_whole_clocked(h, ts[j], m);
@@ -730,16 +728,12 @@ pub proof fn lemma_gone_timed(h: Seq<Ev>, cfg: SpecConfig, y: Story, j: int)
                 reveal(same_life);
                 lemma_whole_clocked(h, ts[j], m);
             }
-            assert(ticks_ok(h, ts[j]) && gone_took(h, cfg, m));
+            assert(ticks_ok(h, ts[j]));
             crate::gone_held::lemma_gone_held(h, cfg, run, units, ts, ls, j, x);
         } else if closed_after(h, cfg, m, m.acts.drop_last(), m.acts.last()->Gone_at) {
             assert(clocked(h, m)) by {
                 reveal(same_life);
                 lemma_whole_clocked(h, ts[j], m);
-            }
-            assert(ticks_ok(h, ts[j]) && gone_took(h, cfg, m));
-            assert(crate::gone_first::took_whole(h, cfg, m)) by {
-                crate::gone_first::lemma_lift_took(h, cfg, run, units, ts, ls, j, x);
             }
             crate::gone_still::lemma_gone_after(h, cfg, m, x);
         } else if closed_at_birth(h, cfg, m, m.acts.drop_last(), m.acts.last()->Gone_at) {
