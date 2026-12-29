@@ -139,6 +139,9 @@ pub mod ld_sane;
 pub mod ld_acked;
 #[cfg(verus_keep_ghost)]
 pub mod ld_frames;
+/// A connection that sent nothing takes no step for an ACK.
+#[cfg(verus_keep_ghost)]
+pub mod ld_unsent;
 #[cfg(verus_keep_ghost)]
 pub mod rec_at;
 #[cfg(verus_keep_ghost)]

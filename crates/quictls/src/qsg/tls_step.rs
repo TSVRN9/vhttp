@@ -585,6 +585,14 @@ proof fn lemma_tls_step_stops(v0: SpecQuicServer, va: SpecQuicServer, vb: SpecQu
     reveal(feeds_stopped);
 }
 
+/// What the invariant says of a step that leaves the connection open.
+proof fn lemma_open_told(o: SpecQuicServer, n: SpecQuicServer)
+    ensures
+        qsg_core_ok(n) && n.h3s.conn.v_phase_spec() is Open ==> open_told(o, n),
+{
+    reveal(crate::api_spec::qs_tls::ran_ok);
+}
+
 /// `qs_ensures_tls_step` from its parts: `superseded` (`v0` to `va`), the feeds (`va` to `vb`, or none), the sync.
 #[verifier::spinoff_prover]
 pub proof fn lemma_tls_step_post(v0: SpecQuicServer, va: SpecQuicServer, vb: SpecQuicServer, v: SpecQuicServer,
@@ -654,6 +662,7 @@ pub proof fn lemma_tls_step_post(v0: SpecQuicServer, va: SpecQuicServer, vb: Spe
     if v.tls.hs.phase is Failed && !(v0.tls.hs.phase is Failed) && !was {
         assert(v.keys[2] == vb.keys[2] || v.keys[2] is None);
     }
+    lemma_open_told(v0, v);
 }
 
 /// `allowed_qs_superseded_err`'s reads are the RFC's quantities: `init_end` is past every Initial offset received when TLS

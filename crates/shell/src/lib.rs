@@ -304,6 +304,14 @@ pub mod gone_still;
 #[cfg(verus_keep_ghost)]
 pub mod gone_tls;
 #[cfg(verus_keep_ghost)]
+pub mod gone_tls_born;
+#[cfg(verus_keep_ghost)]
+pub mod gone_tls_lone;
+#[cfg(verus_keep_ghost)]
+pub mod gone_ended;
+#[cfg(verus_keep_ghost)]
+pub mod gone_lone;
+#[cfg(verus_keep_ghost)]
 pub mod gone_idle;
 #[cfg(verus_keep_ghost)]
 pub mod gone_unasked;

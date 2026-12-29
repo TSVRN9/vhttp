@@ -289,7 +289,7 @@ pub proof fn lemma_left_quiet(h: Seq<Ev>, cfg: SpecConfig, l: Life, q: Seq<Act>,
 }
 
 /// The first frames of a packet send nothing and reset no path.
-proof fn lemma_frames_mute(e: LdRun, z: LdRun, xs: Seq<(PacketKind, SpecFrame)>, now: u64, tp: AckTp)
+pub(crate) proof fn lemma_frames_mute(e: LdRun, z: LdRun, xs: Seq<(PacketKind, SpecFrame)>, now: u64, tp: AckTp)
     requires
         ld_frames(e, z, xs, now, tp),
         no_answer(xs),
