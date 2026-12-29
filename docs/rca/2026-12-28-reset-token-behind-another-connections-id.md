@@ -23,3 +23,10 @@ Known from reading `rfc_route` (docs/areas/cl-recv.md); now reproduced by a test
   R2c excuses only the opening and the errors of the packets. Ways out: the server counts the datagram's bytes for b without reading it (RFC 9000 §8.1; a unit that changes two slots,
   and an address b has no path at yet has nowhere to count them), or a ruling on `bytes_from`. No proved conjunct was seen to rest on it (the duties before validation that
   `rests` asks are bounded by `heard_room`, of bytes taken); that is from reading the definitions, not from a proof.
+- **Without diverting** (read of `master`, 2026-12-29; no code changed): b gets the datagram as now, and j is told of the reset too. Telling j *always* makes `owned_once` false (in `accounts_woven`,
+  proved of the server): `takes` counts `Opened`, `Refused` and `Reset`, so b's packet and j's `Reset` cannot both be at one datagram. It holds if j is told only where b took no packet and was not
+  reset itself; where b opened one, `reset_seen(..) || opened_by_one` already excuses j (§10.3.1 lets the check be skipped). One case stays: b only *refuses* a packet of it (`Refused`, not
+  `Opened`), and j's `Reset` is asked but cannot be given. One j at most (`owned_once`; `given_to_another` excuses the rest).
+- **What that variant needs**: quic saying whether a datagram was taken (the receive log is ghost); and a unit that changes j after b's. `exact::taken_up` puts a `Reset` at the history
+  position a unit *adds*, so a second unit that adds none gets no act, and the ledger takes each position to be unowned when its unit comes. That is a new `Unit` kind or a two-slot `Datagram`
+  unit, through the unit relations and the lemmas over them (about 90 modules of the shell name `Unit::`).
