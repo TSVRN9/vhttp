@@ -19,6 +19,8 @@ use quic::api::recovery::{rec_init, rtt_base, rtt_init, AckTp};
 use crate::api_spec::qs_ran::ack_tp_in;
 use quic::api_spec::conn_view::SpecConn;
 use quic::api_spec::evict::path_slot;
+use quic::api_spec::passes::PassCx;
+use quic::api_spec::p4d::SpecKeyPhase;
 use quic::api_spec::h3s_compose::*;
 use quic::api_spec::ld_frames::*;
 use quic::api_spec::ld_path::calm;
@@ -381,9 +383,9 @@ proof fn lemma_born_clean_on(s1: SpecQuicServer, q: SpecQuicServer, r: SpecRand)
 /// The period that the datagram's close began, when TLS had read nothing.
 #[verifier::spinoff_prover]
 proof fn lemma_born_period(d: Seq<u8>, path: PathId, now: u64, r: SpecRand, tp: TransportParams, k: Seq<Option<SpecKeyPair>>, c0: SpecConn,
-    c: SpecConn, s1: SpecQuicServer, q: SpecQuicServer)
+    c: SpecConn, s1: SpecQuicServer, q: SpecQuicServer, f: nat)
     requires
-        quic::api_spec::pipe_step::accept_mid(d, path, now, r.conn, tp, k, c0, c),
+        quic::api_spec::pipe_step::accept_mid(d, path, now, r.conn, tp, k, c0, c, f),
         c0.now <= now,
         born_logged(s1, d),
         s1.h3s.conn == c,
@@ -406,7 +408,7 @@ proof fn lemma_born_period(d: Seq<u8>, path: PathId, now: u64, r: SpecRand, tp: 
         lemma_born_pto(c, path);
     }
     assert(quic::conn::conn_shut_now(c0, c) && c.now >= now && c0.v_phase_spec() is Open) by {
-        lemma_born_shut_now(d, path, now, r, tp, k, c0, c);
+        lemma_born_shut_now(d, path, now, r, tp, k, c0, c, f);
     }
     lemma_born_deadline(c0, c, q.h3s.conn, now, rtt_base(rtt_init(), 25_000, PacketKind::OneRtt));
 }
@@ -414,9 +416,9 @@ proof fn lemma_born_period(d: Seq<u8>, path: PathId, now: u64, r: SpecRand, tp: 
 /// What the datagram's step says of the period.
 #[verifier::spinoff_prover]
 proof fn lemma_born_shut_now(d: Seq<u8>, path: PathId, now: u64, r: SpecRand, tp: TransportParams, k: Seq<Option<SpecKeyPair>>, c0: SpecConn,
-    c: SpecConn)
+    c: SpecConn, f: nat)
     requires
-        quic::api_spec::pipe_step::accept_mid(d, path, now, r.conn, tp, k, c0, c),
+        quic::api_spec::pipe_step::accept_mid(d, path, now, r.conn, tp, k, c0, c, f),
         c0.now <= now,
     ensures
         quic::conn::conn_shut_now(c0, c),
@@ -428,7 +430,12 @@ proof fn lemma_born_shut_now(d: Seq<u8>, path: PathId, now: u64, r: SpecRand, tp
     hide(quic::protect::rfc_open_datagram);
     hide(quic::conn::conn_shut_now);
     let rx = quic::protect::rfc_open_datagram(d, quic::pipeline::rx_keys(k, false), seq![None, None, None]);
-    crate::shut::lemma_shut_heard(c0, c, path, d.len() as usize, rx.packets, rx.error, now, r.conn);
+    let failed = quic::api_spec::p4d_pipe::accept_failed(d, k);
+    let (m, kp, nn) = choose|m: SpecConn, kp: Option<SpecKeyPhase>, nn: SpecKeyPair| quic::api_spec::conn_step::conn_step_on_datagram(c0, m, path,
+        d.len() as usize, rx.packets, rx.error, now, r.conn) && quic::api::conn::conn_inv(m)
+        && #[trigger] quic::api_spec::passes::passes(quic::api_spec::pipe_step::accept_cx(d, path, now, r.conn, k, nn), m, rx.end, None, failed, c, kp, f);
+    crate::shut::lemma_shut_first(c0, m, path, d.len() as usize, rx.packets, rx.error, now, r.conn);
+    crate::shut::lemma_shut_passes(c0, quic::api_spec::pipe_step::accept_cx(d, path, now, r.conn, k, nn), m, rx.end, None, failed, c, kp, f);
     quic::api_spec::conn_vocab::unfold::lemma_unfold_v_now_spec(c0);
     quic::api_spec::conn_vocab::unfold::lemma_unfold_v_now_spec(c);
 }
@@ -514,12 +521,12 @@ proof fn lemma_born_step_side(d: Seq<u8>, path: PathId, now: u64, r: SpecRand, t
 /// The connection before the datagram's step, and the path its loss recovery started on.
 #[verifier::spinoff_prover]
 proof fn lemma_born_c0(d: Seq<u8>, path: PathId, now: u64, r: SpecRand, tp: TransportParams, q: SpecQuicServer, ev: Seq<AppEvent>,
-    k: Seq<Option<SpecKeyPair>>, c: SpecConn, s1: SpecQuicServer, s2: SpecQuicServer) -> (c0: SpecConn)
+    k: Seq<Option<SpecKeyPair>>, c: SpecConn, s1: SpecQuicServer, s2: SpecQuicServer) -> (z: (SpecConn, nat))
     requires
         born_told(d, path, now, r, tp, q, ev, k, c, s1, s2),
     ensures
-        quic::api_spec::pipe_step::accept_mid(d, path, now, r.conn, tp, k, c0, c),
-        c0.now <= now,
+        quic::api_spec::pipe_step::accept_mid(d, path, now, r.conn, tp, k, z.0, c, z.1),
+        z.0.now <= now,
         !c.v_peer_tp_known_spec(),
         c.v_has_path(path),
         c.ld.first == path_slot(path),
@@ -531,16 +538,17 @@ proof fn lemma_born_c0(d: Seq<u8>, path: PathId, now: u64, r: SpecRand, tp: Tran
         reveal(quic::api_spec::ld_path::homed);
     }
     let c0 = crate::cids::lemma_accept_pipe(d, path, now, r.conn, tp, k, c);
-    lemma_born_conn(d, path, now, r, tp, k, c0, c);
-    c0
+    let f = choose|f: nat| #[trigger] quic::api_spec::pipe_step::accept_mid(d, path, now, r.conn, tp, k, c0, c, f);
+    lemma_born_conn(d, path, now, r, tp, k, c0, c, f);
+    (c0, f)
 }
 
 /// The accepted connection has its path, and no parameters of the client's yet.
 #[verifier::spinoff_prover]
 proof fn lemma_born_conn(d: Seq<u8>, path: PathId, now: u64, r: SpecRand, tp: TransportParams, k: Seq<Option<SpecKeyPair>>, c0: SpecConn,
-    c: SpecConn)
+    c: SpecConn, f: nat)
     requires
-        quic::api_spec::pipe_step::accept_mid(d, path, now, r.conn, tp, k, c0, c),
+        quic::api_spec::pipe_step::accept_mid(d, path, now, r.conn, tp, k, c0, c, f),
     ensures
         !c.v_peer_tp_known_spec(),
         c.v_has_path(path),
@@ -548,13 +556,39 @@ proof fn lemma_born_conn(d: Seq<u8>, path: PathId, now: u64, r: SpecRand, tp: Tr
     hide(quic::protect::rfc_open_datagram);
     let rx = quic::protect::rfc_open_datagram(d, quic::pipeline::rx_keys(k, false), seq![None, None, None]);
     let first = if rx.packets.len() > 0 { rx.packets[0] } else { rx.error->Some_0.1 };
+    let failed = quic::api_spec::p4d_pipe::accept_failed(d, k);
+    let (m, kp, nn) = choose|m: SpecConn, kp: Option<SpecKeyPhase>, nn: SpecKeyPair| quic::api_spec::conn_step::conn_step_on_datagram(c0, m, path,
+        d.len() as usize, rx.packets, rx.error, now, r.conn) && quic::api::conn::conn_inv(m)
+        && #[trigger] quic::api_spec::passes::passes(quic::api_spec::pipe_step::accept_cx(d, path, now, r.conn, k, nn), m, rx.end, None, failed, c, kp, f);
     assert(quic::api_spec::conn_step::conn_step_accept(first, d.len() as usize, path, now, r.conn, tp, Some(c0)));
     assert(!c0.v_peer_tp_known_spec() && c0.paths.paths.has(path));
-    assert(quic::api_spec::conn_step::frame_on_datagram(c0, c) && quic::api_spec::conn_paths::conn_paths_within(c0, c, path));
-    assert(c.paths.paths.has(path));
+    assert(quic::api_spec::conn_step::frame_on_datagram(c0, m) && quic::api_spec::conn_paths::conn_paths_within(c0, m, path));
+    assert(m.paths.paths.has(path));
     quic::api_spec::conn_vocab::unfold::lemma_unfold_v_peer_tp_known_spec(c0);
-    quic::api_spec::conn_vocab::unfold::lemma_unfold_v_peer_tp_known_spec(c);
+    quic::api_spec::conn_vocab::unfold::lemma_unfold_v_peer_tp_known_spec(m);
+    lemma_born_passed(quic::api_spec::pipe_step::accept_cx(d, path, now, r.conn, k, nn), m, rx.end, None, failed, c, kp, f);
     quic::api_spec::conn_vocab::unfold::lemma_unfold_v_has_path(c, path);
+}
+
+/// The passes after the first keep both.
+#[verifier::spinoff_prover]
+proof fn lemma_born_passed(w: PassCx, m: SpecConn, off: nat, kp: Option<SpecKeyPhase>, g: nat, n: SpecConn, kp1: Option<SpecKeyPhase>, g1: nat)
+    requires
+        quic::api_spec::passes::passes(w, m, off, kp, g, n, kp1, g1),
+        !m.v_peer_tp_known_spec(),
+        m.paths.paths.has(w.path),
+    ensures
+        !n.v_peer_tp_known_spec(),
+        n.paths.paths.has(w.path),
+{
+    let inv = |x: SpecConn| !x.v_peer_tp_known_spec() && x.paths.paths.has(w.path);
+    assert forall|a: SpecConn, z: nat, kk: Option<SpecKeyPhase>, h: nat, b: SpecConn| inv(a)
+        && #[trigger] quic::api_spec::passes::pass_at(w, a, z, kk, h, b) implies inv(b) by {
+        assert(quic::api_spec::conn_step::frame_on_datagram(a, b) && quic::api_spec::conn_paths::conn_paths_within(a, b, w.path));
+        quic::api_spec::conn_vocab::unfold::lemma_unfold_v_peer_tp_known_spec(a);
+        quic::api_spec::conn_vocab::unfold::lemma_unfold_v_peer_tp_known_spec(b);
+    }
+    quic::api_spec::passes::lemma_passes_keep(w, m, off, kp, g, n, kp1, g1, inv);
 }
 
 /// What the steps after the datagram's kept of the state it left.
@@ -628,11 +662,11 @@ proof fn lemma_born_closed(d: Seq<u8>, path: PathId, now: u64, r: SpecRand, tp: 
     lemma_born_ld(s1);
     lemma_born_same(d, path, now, r, tp, q, ev, k, c, s1, s2);
     lemma_cids_ends(c, q.h3s.conn, qs_rand_cids(r));
-    let c0 = lemma_born_c0(d, path, now, r, tp, q, ev, k, c, s1, s2);
+    let (c0, f) = lemma_born_c0(d, path, now, r, tp, q, ev, k, c, s1, s2);
     assert(quiet_log(s1.log)) by {
         lemma_born_prefix(s1.log, q.log, r);
     }
-    lemma_born_period(d, path, now, r, tp, k, c0, c, s1, q);
+    lemma_born_period(d, path, now, r, tp, k, c0, c, s1, q, f);
 }
 
 proof fn lemma_born_prefix(a: Seq<TlsCall>, b: Seq<TlsCall>, r: SpecRand)
