@@ -61,8 +61,8 @@ pub open spec fn val0() -> PathVal {
 /// When the challenge sent is given up.
 //= https://www.rfc-editor.org/rfc/rfc9000#section-8.2.4
 //# Endpoints SHOULD abandon path validation based on a timer.
-pub open spec fn val_expiry(v: PathVal, pto_us: u64) -> u64 {
-    spec_sat_add((v.challenge->0).1, spec_sat3(pto_us))
+pub open spec fn val_expiry(v: PathVal) -> u64 {
+    (v.challenge->0).1
 }
 
 /// Event `e` may happen to a path at `v`.
@@ -70,13 +70,14 @@ pub open spec fn val_may(v: PathVal, e: AmpEv) -> bool {
     match e {
         // A response echoes the oldest challenge not yet answered.
         AmpEv::Echoed(x) => v.responses.len() > 0 && v.responses[0] == x,
-        // A challenge goes out once per start, with the data it was started with.
-        AmpEv::Asked { data, .. } => v.owed && (v.challenge matches Some(c) && c.0 == data),
+        // A challenge goes out once per start, with the data it was started with; in 1200 bytes on a validated path,
+        // which §8.1 does not limit (§8.2.1).
+        AmpEv::Asked { data, padded, .. } => v.owed && (v.challenge matches Some(c) && c.0 == data) && (v.state is Validated ==> padded),
         //= https://www.rfc-editor.org/rfc/rfc9000#section-8.2.3
         //# Path validation succeeds when a PATH_RESPONSE frame is received that
         //# contains the data that was sent in a previous PATH_CHALLENGE frame.
         AmpEv::Answered(x) => (!v.owed && (v.challenge matches Some(c) && c.0 == x)) || past_has(v.past, x),
-        AmpEv::Expired { now, pto_us } => !v.owed && v.challenge is Some && now >= val_expiry(v, pto_us),
+        AmpEv::Expired { now, .. } => !v.owed && v.challenge is Some && now >= val_expiry(v),
         _ => true,
     }
 }
@@ -103,7 +104,7 @@ pub open spec fn val_step(v: PathVal, e: AmpEv) -> PathVal {
             state: if v.state is Unvalidated { PathState::Validating } else { v.state },
             ..v
         },
-        AmpEv::Asked { data, padded, now } => PathVal { challenge: Some((data, now, padded)), owed: false, ..v },
+        AmpEv::Asked { data, padded, now, pto_us } => PathVal { challenge: Some((data, spec_sat_add(now, spec_sat3(pto_us)), padded)), owed: false, ..v },
         // (`path::answered_path`)
         AmpEv::Answered(x) => {
             let cur = !v.owed && (v.challenge matches Some(c) && c.0 == x);
@@ -312,7 +313,7 @@ pub proof fn lemma_run_prefix(t: Seq<AmpEv>, n: int)
 /// answer to a kept one, with other data, leaves it out).
 pub open spec fn asked_at(t: Seq<AmpEv>, i: int, c: ([u8; 8], u64, bool)) -> bool {
     &&& 0 <= i < t.len()
-    &&& t[i] == (AmpEv::Asked { data: c.0, padded: c.2, now: c.1 })
+    &&& t[i] matches AmpEv::Asked { data, padded, now, pto_us } && data == c.0 && padded == c.2 && c.1 == spec_sat_add(now, spec_sat3(pto_us))
     &&& forall|j: int| i < j < t.len() ==> !answer_of(#[trigger] t[j], c.0) && !(t[j] is Expired) && !(t[j] is Started)
 }
 
@@ -502,19 +503,113 @@ proof fn lemma_started(t: Seq<AmpEv>) -> (i: int)
 //# A value of
 //# three times the larger of the current PTO or the PTO for the new path
 //# (using kInitialRtt, as defined in [QUIC-RECOVERY]) is RECOMMENDED.
-/// A validation is given up only once three PTOs have passed since its challenge was sent.
+/// A validation is given up only once three PTOs, as they were when its challenge was sent, have passed since (the timer is set then).
 pub proof fn theorem_expired_rfc9000_8_2_4(t: Seq<AmpEv>, n: int) -> (i: int)
     requires
         run_may(t),
         0 <= n < t.len(),
         t[n] is Expired,
     ensures
-        exists|c: ([u8; 8], u64, bool)| #[trigger] asked_at(t.take(n), i, c) && t[n]->Expired_now >= spec_sat_add(c.1, spec_sat3(t[n]->pto_us)),
+        exists|c: ([u8; 8], u64, bool)| #[trigger] asked_at(t.take(n), i, c) && t[n]->Expired_now >= spec_sat_add(t[i]->Asked_now, spec_sat3(t[i]->Asked_pto_us)),
 {
     lemma_run_prefix(t, n);
     let i = lemma_asked(t.take(n));
     assert(asked_at(t.take(n), i, val_run(t.take(n)).challenge->0));
+    assert(t.take(n)[i] == t[i]);
     i
+}
+
+/// Of a path not confirmed to carry 1200 bytes: a challenge that is out on it, validated, went in that size; and only such a
+/// path fails its MTU check. No handshake validated one that is so.
+pub open spec fn mtu_kept(v: PathVal) -> bool {
+    &&& v.state is Validated && !v.mtu_ok && !v.owed && v.challenge is Some ==> (v.challenge->0).2
+    &&& v.mtu_failed ==> v.state is Validated && !v.mtu_ok
+}
+
+proof fn lemma_mtu_kept(t: Seq<AmpEv>)
+    requires
+        run_may(t),
+    ensures
+        mtu_kept(val_run(t)),
+        !val_run(t).mtu_ok ==> forall|n: int| 0 <= n < t.len() ==> !(#[trigger] t[n] is Validated),
+    decreases t.len(),
+{
+    if t.len() > 0 {
+        let d = t.drop_last();
+        lemma_mtu_kept(d);
+        if !val_run(t).mtu_ok {
+            assert(!val_run(d).mtu_ok);
+            assert forall|n: int| 0 <= n < t.len() implies !(#[trigger] t[n] is Validated) by {
+                if n < d.len() {
+                    assert(d[n] == t[n]);
+                }
+            }
+        }
+    }
+}
+
+/// The index of the expiry that failed the MTU check.
+proof fn lemma_mtu_expired(t: Seq<AmpEv>) -> (n: int)
+    requires
+        run_may(t),
+        val_run(t).mtu_failed,
+    ensures
+        0 <= n < t.len(),
+        t[n] is Expired,
+        val_run(t.take(n)).state is Validated && !val_run(t.take(n)).mtu_ok,
+    decreases t.len(),
+{
+    let d = t.drop_last();
+    let n = t.len() - 1;
+    assert(t.take(n) =~= d);
+    if val_run(d).mtu_failed {
+        let m = lemma_mtu_expired(d);
+        assert(d[m] == t[m]);
+        assert(d.take(m) =~= t.take(m));
+        m
+    } else {
+        n
+    }
+}
+
+/// The challenge asked at `s` of `t`, in a datagram of 1200 bytes, is the one given up at `e`: nothing between answered it, and
+/// three PTOs, as they were at `s`, had passed.
+pub open spec fn mtu_gave_up(t: Seq<AmpEv>, s: int, e: int) -> bool {
+    &&& 0 <= s < e < t.len()
+    &&& t[e] is Expired
+    &&& exists|c: ([u8; 8], u64, bool)| #[trigger] asked_at(t.take(e), s, c) && c.2
+    &&& t[s] matches AmpEv::Asked { padded, now, pto_us, .. } && padded && t[e]->Expired_now >= spec_sat_add(now, spec_sat3(pto_us))
+}
+
+//= https://www.rfc-editor.org/rfc/rfc9000#section-14.2
+//# If a QUIC endpoint determines that the PMTU between any pair of local
+//# and remote IP addresses cannot support the smallest allowed maximum
+//# datagram size of 1200 bytes, it MUST immediately cease sending QUIC
+//# packets, except for those in PMTU probes or those containing
+//# CONNECTION_CLOSE frames, on the affected path.
+/// A path marked as carrying no 1200 bytes: a challenge sent on it in a datagram of that size stayed unanswered for three PTOs,
+/// as they were at the send; and no handshake showed that it carries as much.
+pub proof fn theorem_mtu_failed_rfc9000_14_2(p: SpecPath) -> (w: (int, int))
+    requires
+        path_ran(p),
+        p.mtu_failed,
+    ensures
+        mtu_gave_up(p.amp_trace, w.0, w.1),
+        p.state is Validated && !p.mtu_ok,
+        forall|n: int| 0 <= n < p.amp_trace.len() ==> !(#[trigger] p.amp_trace[n] is Validated),
+{
+    reveal(path_ran);
+    let t = p.amp_trace;
+    lemma_mtu_kept(t);
+    let j = lemma_mtu_expired(t);
+    lemma_run_prefix(t, j);
+    lemma_mtu_kept(t.take(j));
+    let i = lemma_asked(t.take(j));
+    let c = val_run(t.take(j)).challenge->0;
+    assert(c.2);
+    assert(asked_at(t.take(j), i, c));
+    assert(t.take(j)[i] == t[i]);
+    (i, j)
 }
 
 //= https://www.rfc-editor.org/rfc/rfc9000#section-8.1

@@ -149,6 +149,7 @@ impl Connection {
     proof fn lemma_went_rest(o: Connection, m: Connection, n: Connection, now: u64, d: SpecOutDatagram)
         requires
             n == (Connection { peer_cids: n.peer_cids, ..m }),
+            n.peer_cids.received_cids() == m.peer_cids.received_cids(),
         ensures
             m.timers_later(now) ==> n.timers_later(now),
             m.crypto_kept(o) ==> n.crypto_kept(o),
@@ -181,6 +182,7 @@ impl Connection {
             n == (Connection { peer_cids: n.peer_cids, ..m }),
             rets_acked(o.rs_view(), o.peer_cids, n.peer_cids),
             Connection::poll_transmit_ensures(o, m, now, Some(d)),
+            n.peer_cids.received_cids() == m.peer_cids.received_cids(),
         ensures
             Connection::poll_transmit_ensures(o, n, now, Some(d)),
     {

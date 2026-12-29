@@ -34,6 +34,8 @@ use crate::close_said::*;
 use crate::ids_count::*;
 use crate::keys_live::{keys_there, lemma_keys_there};
 use crate::one_road::road_let;
+use crate::pathed::follows;
+use crate::roads::off_road;
 use crate::sent_ids::*;
 #[allow(unused_imports)]
 use crate::sent_shut::*;
@@ -53,7 +55,7 @@ use crate::theorem::*;
 #[allow(unused_imports)]
 use crate::whole_heard::*;
 #[allow(unused_imports)]
-use crate::woven::{plain_acts, whole};
+use crate::woven::{plain_acts, whole, whole_of};
 #[cfg(verus_keep_ghost)]
 use h3::conn::ctrl_preamble;
 #[cfg(verus_keep_ghost)]
@@ -218,6 +220,18 @@ pub open spec fn gone_left(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, at
     crate::gone_idle::gone_excused(h, cfg, l, a, at) ==> gone_ok(h, cfg, l, a)
 }
 
+/// `Act::Path`: what of `path_ok` is not proved (carryover mm-path-act), of one right after a packet that moves a connection: that the
+/// connection cannot use that packet's path, and that where it says it is, is where it was or a path it may go on at. That the act stands
+/// right after the packet and names another address than its, `roads::off_road` has.
+#[verifier::opaque]
+pub open spec fn path_left(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, to: Addr) -> bool {
+    let x = current_path(h, cfg, l, a);
+    let was = current_path(h, cfg, l, a.drop_last());
+    &&& a.len() > 1 && follows(a)
+    &&& unusable(h, cfg, l, a, x)
+    &&& to == was || validated(h, a, to) && !unusable(h, cfg, l, a, to) && unusable(h, cfg, l, a, was)
+}
+
 /// Of act `n` of life `l`: what of `act_ok` is not proved (carryover mm-rec-paths, mm-path-act, and those of the arms).
 pub open spec fn act_left(h: Seq<Ev>, cfg: SpecConfig, l: Life, n: int) -> bool {
     &&& order_left(h, cfg, l, n)
@@ -234,7 +248,7 @@ pub open spec fn act_left(h: Seq<Ev>, cfg: SpecConfig, l: Life, n: int) -> bool 
         // no life has one: the server forgets no path (`kept_paths`)
         Act::Dropped { .. } => true,
         // mm-path-act: a run writes it (`pathed`), and why it stands there is in `roads_told`
-        Act::Path { .. } => act_fine(h, cfg, l, n),
+        Act::Path { to } => path_left(h, cfg, l, l.acts.take(n), to) || act_fine(h, cfg, l, n),
         // e5-deadlines: but of a connection to one address that its time alone ended (`gone_idle::gone_timed`)
         Act::Gone { at } => gone_left(h, cfg, l, l.acts.take(n), at),
     }
@@ -1660,11 +1674,40 @@ proof fn lemma_later_ruled(h: Seq<Ev>, cfg: SpecConfig, l: Life, n: int)
     }
 }
 
+/// `Path`, from what is left of it.
+#[verifier::spinoff_prover]
+proof fn lemma_path_arm(h: Seq<Ev>, cfg: SpecConfig, l: Life, n: int)
+    requires
+        off_road(h, l.acts),
+        0 < n < l.acts.len(),
+        l.acts[n] is Path,
+        path_left(h, cfg, l, l.acts.take(n), l.acts[n]->Path_to),
+    ensures
+        act_fine(h, cfg, l, n),
+{
+    let (a, to) = (l.acts.take(n), l.acts[n]->Path_to);
+    assert(a.len() > 1 && follows(a)) by {
+        reveal(path_left);
+    }
+    assert(a.last() == l.acts[n - 1]);
+    assert(a.last() is Opened && to != ev_peer(h[a.last()->Opened_at])) by {
+        reveal(crate::roads::off_road);
+        assert(l.acts.take(n) == a);
+    }
+    assert(current_path(h, cfg, l, a) == ev_peer(h[a.last()->Opened_at]));
+    assert(path_ok(h, cfg, l, a, to)) by {
+        reveal(path_left);
+        reveal(path_ok);
+    }
+    reveal(act_fine);
+}
+
 /// Every act but the first.
 #[verifier::spinoff_prover]
 proof fn lemma_later_ok(h: Seq<Ev>, cfg: SpecConfig, l: Life, n: int)
     requires
         life_had(h, cfg, l),
+        off_road(h, l.acts),
         act_left(h, cfg, l, n),
         0 < n < l.acts.len(),
     ensures
@@ -1710,6 +1753,11 @@ proof fn lemma_later_ok(h: Seq<Ev>, cfg: SpecConfig, l: Life, n: int)
         Act::Acked { .. } | Act::Lost { .. } | Act::Counted { .. } | Act::Pto { .. } | Act::Persist { .. } => {
             lemma_later_ruled(h, cfg, l, n);
         },
+        Act::Path { .. } => {
+            if !act_fine(h, cfg, l, n) {
+                lemma_path_arm(h, cfg, l, n);
+            }
+        },
         Act::Gone { at } => {
             reveal(act_fine);
             assert(crate::gone_idle::gone_excused(h, cfg, l, l.acts.take(n), at) || gone_ok(h, cfg, l, l.acts.take(n))) by {
@@ -1731,7 +1779,6 @@ proof fn lemma_later_ok(h: Seq<Ev>, cfg: SpecConfig, l: Life, n: int)
                 reveal(none_dropped);
             }
         },
-        Act::Path { .. } => {},
     }
 }
 
@@ -1740,6 +1787,7 @@ proof fn lemma_later_ok(h: Seq<Ev>, cfg: SpecConfig, l: Life, n: int)
 pub proof fn lemma_act_ok(h: Seq<Ev>, cfg: SpecConfig, l: Life, n: int)
     requires
         life_had(h, cfg, l),
+        off_road(h, l.acts),
         act_left(h, cfg, l, n),
         0 <= n < l.acts.len(),
     ensures
@@ -1771,6 +1819,7 @@ pub proof fn lemma_act_ok(h: Seq<Ev>, cfg: SpecConfig, l: Life, n: int)
 pub proof fn lemma_life_ok(h: Seq<Ev>, cfg: SpecConfig, l: Life)
     requires
         life_had(h, cfg, l),
+        off_road(h, l.acts),
         tokens_ok(h, cfg, l) && ids_drawn_for(h, l) && goaways_ok(h, l),
         forall|n: int| 0 <= n < l.acts.len() ==> act_fine(h, cfg, l, n) || #[trigger] act_left(h, cfg, l, n),
         slept_well(h, cfg, l),
@@ -1962,6 +2011,30 @@ pub open spec fn acts_left(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>) -> bool {
     forall|j: int, n: int| 0 <= j < ls.len() && 0 <= n < ls[j].acts.len() ==> act_fine(h, cfg, ls[j], n) || #[trigger] act_left(h, cfg, ls[j], n)
 }
 
+/// Where each `Act::Path` of the whole lives stands.
+proof fn lemma_off_lives(h: Seq<Ev>, cfg: SpecConfig, y: Story)
+    requires
+        accounted_by(h, cfg, y),
+    ensures
+        forall|j: int| 0 <= j < y.whole().len() ==> off_road(h, (#[trigger] y.whole()[j]).acts),
+{
+    hide(server_ok_run);
+    assert(server_ok_run(h, cfg, y.run, y.units)) by {
+        reveal(accounted_by);
+    }
+    let n = y.units.len() as int;
+    crate::roads::lemma_off_upto(h, cfg, y.run, y.units, n);
+    crate::woven::lemma_wholes_upto(h, cfg, y.run, y.units, n, n);
+    assert(y.whole().len() == whole_of(y.run, y.units, n).len()) by {
+        reveal(accounted_by);
+        reveal(crate::exact::lives_are);
+        reveal(crate::woven::wholes);
+    }
+    assert forall|j: int| 0 <= j < y.whole().len() implies off_road(h, (#[trigger] y.whole()[j]).acts) by {
+        assert(y.whole()[j].acts == whole_of(y.run, y.units, n)[j]);
+    }
+}
+
 /// `life_ok` of every life, but for what is left (`act_left`, `slept_well`).
 pub proof fn lemma_lives_ok(h: Seq<Ev>, cfg: SpecConfig, y: Story)
     requires
@@ -1979,8 +2052,10 @@ pub proof fn lemma_lives_ok(h: Seq<Ev>, cfg: SpecConfig, y: Story)
         reveal(accounted_by);
         lemma_paths_kept(h, cfg, y.run, y.units, y.units.len() as int);
     }
+    lemma_off_lives(h, cfg, y);
     assert forall|j: int| 0 <= j < y.whole().len() implies life_ok(h, cfg, #[trigger] y.whole()[j]) by {
         lemma_life_had(h, cfg, y, j);
+        assert(off_road(h, y.whole()[j].acts));
         assert forall|n: int| 0 <= n < y.whole()[j].acts.len() implies act_fine(h, cfg, y.whole()[j], n) || #[trigger] act_left(h, cfg, y.whole()[j], n) by {
             reveal(acts_left);
         }

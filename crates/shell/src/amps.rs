@@ -158,6 +158,7 @@ proof fn lemma_more_acts(h: Seq<Ev>, a: Seq<Act>, b: Seq<Act>, to: Addr)
         hs_from(h, a, to) ==> hs_from(h, b, to),
         forall|d: Seq<u8>| #[trigger] used_by(h, a, d, to) ==> used_by(h, b, d, to),
         forall|d: Seq<u8>| #[trigger] asked_to(h, a, d, to) ==> asked_to(h, b, d, to),
+        forall|d: Seq<u8>| #[trigger] full_to(h, a, d, to) ==> full_to(h, b, d, to),
 {
     if hs_from(h, a, to) {
         let i = choose|i: int| 0 <= i < a.len() && is_hs_from(h, #[trigger] a[i], to);
@@ -166,6 +167,12 @@ proof fn lemma_more_acts(h: Seq<Ev>, a: Seq<Act>, b: Seq<Act>, to: Addr)
     assert forall|d: Seq<u8>| #[trigger] used_by(h, a, d, to) implies used_by(h, b, d, to) by {
         let i = choose|i: int| 0 <= i < a.len() && is_under(h, #[trigger] a[i], d, to);
         assert(b[i] == a[i]);
+    }
+    assert forall|d: Seq<u8>| #[trigger] full_to(h, a, d, to) implies full_to(h, b, d, to) by {
+        reveal(full_to);
+        let i = choose|i: int| #[trigger] asks_at(h, a, i, d, to) && ev_data(h[a[i]->Sent_at]).len() >= 1200;
+        assert(b[i] == a[i]);
+        assert(asks_at(h, b, i, d, to));
     }
     lemma_out_prefix(h, a, b);
     assert forall|d: Seq<u8>| #[trigger] asked_to(h, a, d, to) implies asked_to(h, b, d, to) by {
@@ -236,10 +243,16 @@ pub open spec fn rx_at(h: Seq<Ev>, a: Seq<Act>, x: RxPkt, m: Map<PathId, Addr>) 
     m.contains_key(x.path) && used_by(h, a, x.p.dcid, m[x.path]) && (x.p.kind is Handshake ==> hs_from(h, a, m[x.path]))
 }
 
+/// A datagram of 1200 bytes or more, sent to `to`, carried a PATH_CHALLENGE with the data `d`.
+#[verifier::opaque]
+pub open spec fn full_to(h: Seq<Ev>, a: Seq<Act>, d: Seq<u8>, to: Addr) -> bool {
+    exists|i: int| #[trigger] asks_at(h, a, i, d, to) && ev_data(h[a[i]->Sent_at]).len() >= 1200
+}
+
 /// Event `e` of path `p`: a validation is by a packet processed, a challenge went to the path's address.
 pub open spec fn ev_at(h: Seq<Ev>, a: Seq<Act>, l: Seq<RxPkt>, p: PathId, e: AmpEv, m: Map<PathId, Addr>) -> bool {
     match e {
-        AmpEv::Asked { data, .. } => m.contains_key(p) && asked_to(h, a, data@, m[p]),
+        AmpEv::Asked { data, padded, .. } => m.contains_key(p) && asked_to(h, a, data@, m[p]) && (padded ==> full_to(h, a, data@, m[p])),
         _ => backed(l, p, e),
     }
 }
@@ -670,6 +683,9 @@ proof fn lemma_polled_on(h: Seq<Ev>, o: Map<int, int>, j: int, n: int, a: Seq<Ac
         } else if tr(z, r)[i] is Asked {
             lemma_poll_asked(c, c2, dg, c2.now, i);
             lemma_asked_now(h, a, x, tr(z, r)[i]->Asked_data@);
+            if tr(z, r)[i]->Asked_padded {
+                lemma_full_now(h, a, x, tr(z, r)[i]->Asked_data@);
+            }
         } else if i < tr(z, r).len() - 1 {
             let k = i - tr(y, r).len();
             assert(quic::api_spec::path_heard::frame_out(tr(z, r)[tr(y, r).len() + k], quic::api_spec::path_heard::path_frames(dg)[k], c2.now, out_datagram_len(dg)));
@@ -678,6 +694,23 @@ proof fn lemma_polled_on(h: Seq<Ev>, o: Map<int, int>, j: int, n: int, a: Seq<Ac
     assert forall|to: Addr| addr_free(m, to) implies #[trigger] bytes_to(h, b, to) == 0 by {
         assert(bytes_to(h, a, to) == 0);
     }
+}
+
+/// ... and in a datagram of its size.
+proof fn lemma_full_now(h: Seq<Ev>, a: Seq<Act>, x: Act, d: Seq<u8>)
+    requires
+        x is Sent,
+        x->Sent_ps.len() == 1,
+        x->Sent_ps[0].frames.contains(SpecFrame::PathChallenge(d)),
+        ev_data(h[x->Sent_at]).len() >= 1200,
+    ensures
+        full_to(h, a.push(x), d, ev_peer(h[x->Sent_at])),
+{
+    reveal(full_to);
+    let b = a.push(x);
+    assert(b[a.len() as int] == x);
+    assert(x->Sent_ps[0] == x->Sent_ps.last());
+    assert(asks_at(h, b, a.len() as int, d, ev_peer(h[x->Sent_at])));
 }
 
 /// The PATH_CHALLENGE of a datagram of one packet went to its address.

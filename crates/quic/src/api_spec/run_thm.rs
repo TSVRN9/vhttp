@@ -56,13 +56,15 @@ pub open spec fn path_life(p: SpecPath, n: int) -> bool {
     let t = p.amp_trace;
     // RFC 9000 §8.2.3: validated by the handshake or by the echo of the challenge last sent there.
     &&& p.state is Validated ==> exists|v: int| 0 <= v < t.len() && #[trigger] validated_by(t, v)
+    // §14.2: marked as carrying no 1200 bytes only once a challenge in that size stayed unanswered.
+    &&& p.mtu_failed ==> exists|s: int, e: int| #[trigger] mtu_gave_up(t, s, e)
     &&& 0 <= n < t.len() ==> {
         // §8.2.1: a challenge sent has the data drawn for it, and is sent once.
         &&& t[n] is Asked ==> exists|s: int| 0 <= s < n && (#[trigger] t[s] matches AmpEv::Started { data, .. } && data == t[n]->Asked_data)
             && forall|u: int| s < u < n ==> !(#[trigger] t[u] is Asked)
         // §8.2.4: given up no sooner than three PTOs after it went.
         &&& t[n] is Expired ==> exists|s: int, c: ([u8; 8], u64, bool)| #[trigger] asked_at(t.take(n), s, c)
-            && t[n]->Expired_now >= spec_sat_add(c.1, spec_sat3(t[n]->pto_us))
+            && t[n]->Expired_now >= spec_sat_add(t[s]->Asked_now, spec_sat3(t[s]->Asked_pto_us))
         // §8.1: until the address is validated, at most three times the bytes received.
         &&& t[n] is Sent && !validated_in(t.take(n)) ==> sent_sum(t.take(n)) + t[n]->Sent_0 <= 3 * recv_sum(t.take(n))
     }
@@ -113,6 +115,10 @@ proof fn lemma_path_life(p: SpecPath, n: int)
         let v = theorem_validated_rfc9000_8_2_3(p);
         assert(validated_by(t, v));
     }
+    if p.mtu_failed {
+        let w = theorem_mtu_failed_rfc9000_14_2(p);
+        assert(mtu_gave_up(t, w.0, w.1));
+    }
     reveal(path_ran);
     if 0 <= n < t.len() {
         if t[n] is Asked {
@@ -122,7 +128,7 @@ proof fn lemma_path_life(p: SpecPath, n: int)
         if t[n] is Expired {
             let s = theorem_expired_rfc9000_8_2_4(t, n);
             let c = choose|c: ([u8; 8], u64, bool)| #[trigger] asked_at(t.take(n), s, c)
-                && t[n]->Expired_now >= spec_sat_add(c.1, spec_sat3(t[n]->pto_us));
+                && t[n]->Expired_now >= spec_sat_add(t[s]->Asked_now, spec_sat3(t[s]->Asked_pto_us));
             assert(asked_at(t.take(n), s, c));
         }
         if t[n] is Sent && !validated_in(t.take(n)) {

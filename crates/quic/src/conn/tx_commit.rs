@@ -944,6 +944,7 @@ impl Connection {
             self.paths_charged(c, d.path, out_datagram_len(d)),
             self.ids == c.ids,
             self.spin == c.spin,
+            !self.closed_spec(),
         ensures
             transmit_ok(o, *self, d),
             same_dcid(d),
@@ -1042,6 +1043,7 @@ impl Connection {
             self.paths_charged(c, d.path, out_datagram_len(d)),
             self.ids == c.ids,
             self.spin == c.spin,
+            !self.closed_spec(),
         ensures
             self.path_rules(o, d),
     {
@@ -1073,16 +1075,30 @@ impl Connection {
         }
     }
 
-    /// §9.5 for a path holding `c`: the pair conjunct of `wf_dcids`.
+    /// §9.5 for a path holding `c`: the holders of a tied CID are joined (`wf_hist`), while anything may still be sent.
     pub(super) proof fn lemma_held(&self, q: PathId, c: Seq<u8>)
         requires
             self.wf(),
+            !self.closed_spec(),
             self.paths.has(q),
             self.paths.path(q).dcid == Some(c),
         ensures
             self.dcid_held(q, c),
     {
-        reveal(parts::wf_dcids);
+        if crate::api_spec::cid_hist::cid_tied(self.peer_cids.received_cids(), c) {
+            reveal(parts::wf_hist);
+            assert(self.wf_hist());
+            assert(crate::api_spec::cid_hist::cid_joined(self.paths, c));
+            assert(crate::api_spec::cid_hist::cid_held(self.paths, q, c));
+            assert forall|r: PathId| #[trigger] self.paths.has(r) && r != q && self.paths.path(r).dcid == Some(c) implies crate::api_spec::cid_hist::cid_same(
+                self.paths,
+                q,
+                r,
+            ) by {
+                assert(crate::api_spec::cid_hist::cid_held(self.paths, r, c));
+                crate::api_spec::cid_hist::lemma_joined_same(self.paths, c, q, r);
+            }
+        }
     }
 
     /// Whether `paths.mtu_failed` holds for `q`.
@@ -1228,13 +1244,19 @@ impl Connection {
         self.paths.lemma_wf();
     }
 
-    /// Path `q` holds DCID `c`, and any other path holding `c` has the `peer_used` `q` has, unless `c` is the zero-length one, which goes
-    /// to every address of the peer that chose it (RFC 9000 §5.1.1).
+    //= https://www.rfc-editor.org/rfc/rfc9000#section-9.5
+    //# Due to network changes outside
+    //# the control of its peer, an endpoint might receive packets from a new
+    //# source address with the same Destination Connection ID field value, in
+    //# which case it MAY continue to use the current connection ID with the
+    //# new remote address while still sending from the same local address.
+    /// Path `q` holds DCID `c`, and any other path holding `c` is one the peer's own reuse of our CIDs joins to `q` (`cid_same`), of a `c`
+    /// the peer issued once and not the zero-length one (`cid_tied`), which goes to every address of the peer that chose it (§5.1.1).
     pub(super) open(super) spec fn dcid_held(&self, q: PathId, c: Seq<u8>) -> bool {
         &&& self.paths.has(q) && self.paths.path(q).dcid == Some(c)
-        &&& c.len() > 0 ==> forall|r: PathId|
+        &&& crate::api_spec::cid_hist::cid_tied(self.peer_cids.received_cids(), c) ==> forall|r: PathId|
             #[trigger] self.paths.has(r) && r != q && self.paths.path(r).dcid == Some(c)
-                ==> self.paths.path(r).peer_used == self.paths.path(q).peer_used
+                ==> crate::api_spec::cid_hist::cid_same(self.paths, q, r)
     }
 
     //= https://www.rfc-editor.org/rfc/rfc9000#section-7.2
