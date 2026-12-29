@@ -404,6 +404,12 @@ proof fn lemma_owned_on(h: Seq<Ev>, o: Map<int, int>, o2: Map<int, int>, j: int,
             assert(b[i] == a[i]);
             if let Act::Opened { at: x, .. } = a[i] {
                 assert(o.dom().contains(x));
+                assert(o2.dom().contains(x) && o2[x] == o[x]);
+            }
+        } else {
+            let e = b[i];
+            if let Act::Opened { at: x, .. } = e {
+                assert(x == at && 0 <= at < n2 && h[at] is Recv && o2.contains_key(at) && o2[at] == j);
             }
         }
     }
