@@ -145,14 +145,14 @@ fn a_close_for_a_handshake_packet_goes_whatever_was_sent() {
         frames: vec![Frame::Crypto { offset: 0, data: vec![1; 100] }],
     };
     let mut c = Connection::accept_b(&first(), 1200, 0, 0, &rnd(1), &ltp(), Tracked::assume_new()).unwrap();
-    c.on_datagram_b(0, 1200, vec![first()], None, 0, &rnd(1), Tracked::assume_new());
+    c.on_datagram_b(0, 1200, vec![first()], None, 0, &rnd(1), true, Tracked::assume_new());
     c.crypto_write_b(PacketKind::Initial, &[2; 90], Tracked::assume_new());
     c.crypto_write_b(PacketKind::Handshake, &[2; 4000], Tracked::assume_new());
     assert!(!sent(&mut c, 0).is_empty());
     // an ACK of a number never sent (§13.1), in a datagram too small to open the limit for an answer
     let bad = Frame::Ack(AckFrame { largest: 1000, delay: 0, first_range: 0, ranges: vec![].into(), ecn: None });
     let p = PlainPacket { kind: PacketKind::Handshake, dcid: L0.to_vec(), scid: C1.to_vec(), token: vec![], pn: 0, frames: vec![bad] };
-    c.on_datagram_b(0, 1, vec![p], None, 1_000, &rnd(2), Tracked::assume_new());
+    c.on_datagram_b(0, 1, vec![p], None, 1_000, &rnd(2), true, Tracked::assume_new());
     assert_eq!(c.phase(), Phase::Closing);
     assert_eq!(closes(&sent(&mut c, 1_000)), vec![0]);
 }

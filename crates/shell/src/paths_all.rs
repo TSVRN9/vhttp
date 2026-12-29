@@ -142,7 +142,7 @@ pub proof fn lemma_rtt_upto(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq
 }
 
 /// What holds of the units before `n` holds of those before an earlier view.
-proof fn lemma_upto_less(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<SpecServer>, units: Seq<Unit>, k: int, n: int)
+pub proof fn lemma_upto_less(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<SpecServer>, units: Seq<Unit>, k: int, n: int)
     requires
         k <= n,
     ensures
