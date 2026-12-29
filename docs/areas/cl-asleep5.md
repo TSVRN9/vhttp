@@ -1,0 +1,27 @@
+# cl-asleep5: the `Close` arms of a connection that is no longer open
+
+Follows cl-asleep4 (its note has the cases). Branch `phase-cl-asleep5`.
+
+## Done
+
+**The clause: a close in a Handshake packet is owed only once the client may have the keys** (ruling of the coordinator, RFC 9000 §10.2.3).
+`close_wanted` asks `master::hs_offered` for that space: a Handshake packet went, or an Initial packet with CRYPTO bytes went once TLS had
+written its Handshake flight. The Initial close stays owed. Critics: `critic::ends::lemma_close_initial_alone_after_hello_rejects` and
+`lemma_refused_hello_silent_rejects`.
+
+Choice made here, for the coordinator: the ruling reads "an Initial packet with a CRYPTO frame (the ServerHello)". Our TLS also sends a
+HelloRetryRequest, which is CRYPTO in an Initial packet with no Handshake keys behind it, so the clause asks for the flight too
+(`tls_messages(.., Level::Handshake).len() > 0`). Without that a server that sent a HelloRetryRequest and then refused the second
+ClientHello would owe a close that the client cannot read.
+
+**After a close** (`quic`, `api_spec::held`): `close_hs`: a connection that sent a close is open no more, and one went in a Handshake packet
+unless the handshake was complete, or TLS had written no flight and no Handshake packet had gone. The shell takes it for a connection whose
+TLS answered no flight (`uses_held::no_flight`, `lemma_flightless_close`), and `lives_asleep_rest` excludes that case.
+
+## Open
+
+- **TLS answered its flight and the connection closed before any of it was written** (TLS's answers carry a refusal we make, such as a bad
+  transport parameter). No Initial CRYPTO goes after that, so `hs_offered` is false and nothing is owed, but the premise still assumes it: to
+  show it takes the order of the sends and TLS's answers over the run (a CRYPTO packet left an open connection, whose stream held the
+  flight). `quic` and `quictls` have it for one moment only (`qs_ate::all_queued`, open connections).
+- A closing connection that a Stateless Reset drains: as cl-asleep4's note has it, not started.

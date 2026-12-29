@@ -4,6 +4,12 @@
 //! one address. A closing connection with no close sent took no Handshake packet, be it the one that closed it (`quic` would have the path
 //! validated, `held::lemma_held_back`), and a client that stayed answers no challenge: so it has not proved its address.
 #![allow(unused_imports)]
+use tls::flight::Level;
+use quictls::api_spec::qs_tls::tls_sent;
+use quic::datagram::SpecOutDatagram;
+use quic::api_spec::held::{handshake_closed, handshake_sent, has_close, hs_logged};
+use crate::shut_owes::closed_in;
+use crate::outs::{sent_log, sents};
 use vstd::prelude::*;
 
 use crate::exact::{led_of, lives_are};
@@ -776,7 +782,7 @@ pub open spec fn space_out(q: SpecQuicServer, k: PacketKind) -> bool {
 
 /// The statement's TLS, of a slot whose log it tells, is the slot's.
 #[verifier::spinoff_prover]
-proof fn lemma_tls_is(g: Seq<Ev>, cfg: SpecConfig, l: Life, q: SpecQuicServer, z: Life, a: Seq<Act>)
+pub(crate) proof fn lemma_tls_is(g: Seq<Ev>, cfg: SpecConfig, l: Life, q: SpecQuicServer, z: Life, a: Seq<Act>)
     requires
         slot_told(g, cfg, l, q),
         z.tp == l.tp,
@@ -892,6 +898,218 @@ pub proof fn lemma_space_owes_none(t: Told, h: Seq<Ev>, cfg: SpecConfig, ls: Seq
     }
     lemma_space_done(h.take(n), cfg, l, q, z, a, pk);
     lemma_done_unable(h, cfg, z, n, timer_of(v, c), pk);
+}
+
+
+
+/// TLS has answered the client with no byte at the Handshake level.
+pub open spec fn no_flight(q: SpecQuicServer) -> bool {
+    tls_sent(answers(q.log), PacketKind::Handshake).len() == 0
+}
+
+/// One of the `Sent` acts is among `sents`.
+proof fn lemma_among_sents(a: Seq<Act>, i: int) -> (n: int)
+    requires
+        0 <= i < a.len(),
+        a[i] is Sent,
+    ensures
+        0 <= n < sents(a).len(),
+        sents(a)[n] == a[i]->Sent_ps,
+    decreases a.len(),
+{
+    if i == a.len() - 1 {
+        sents(a).len() - 1
+    } else {
+        lemma_among_sents(a.drop_last(), i)
+    }
+}
+
+/// Loss recovery's acts send nothing.
+proof fn lemma_sents_stripped(a: Seq<Act>)
+    ensures
+        sents(strip(a)) == sents(a),
+    decreases a.len(),
+{
+    if a.len() > 0 {
+        lemma_sents_stripped(a.drop_last());
+        if !is_rec(a.last()) {
+            assert(strip(a).drop_last() =~= strip(a.drop_last()));
+        }
+    }
+}
+
+/// TLS's answers only grow with the acts.
+proof fn lemma_tls_grows(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, i: int, lv: Level)
+    requires
+        0 <= i <= a.len(),
+    ensures
+        tls_messages(tls(h, cfg, l, a.take(i)).1, lv).len() <= tls_messages(tls(h, cfg, l, a).1, lv).len(),
+    decreases a.len() - i,
+{
+    hide(tls::server::spec_on_crypto);
+    if i < a.len() {
+        lemma_tls_grows(h, cfg, l, a.drop_last(), i, lv);
+        assert(a.drop_last().take(i) =~= a.take(i));
+        let (s, ev, stop) = tls(h, cfg, l, a.drop_last());
+        let after = tls(h, cfg, l, a).1;
+        assert(ev.is_prefix_of(after));
+        lemma_messages_grow(ev, after, lv);
+    } else {
+        assert(a.take(i) =~= a);
+    }
+}
+
+proof fn lemma_messages_grow(a: Seq<SpecTlsEvent>, b: Seq<SpecTlsEvent>, lv: Level)
+    requires
+        a.is_prefix_of(b),
+    ensures
+        tls_messages(a, lv).len() <= tls_messages(b, lv).len(),
+    decreases b.len(),
+{
+    if a.len() < b.len() {
+        assert(a.is_prefix_of(b.drop_last()));
+        lemma_messages_grow(a, b.drop_last(), lv);
+    } else {
+        assert(a =~= b);
+    }
+}
+
+/// The connection of a slot with no flight sent no close but in a Handshake packet, unless no Handshake packet ever went.
+#[verifier::spinoff_prover]
+proof fn lemma_no_handshake(q: SpecQuicServer)
+    requires
+        crate::dropped::slot_sound(q),
+        has_close(q.h3s.conn.out_log),
+        !closed_in(q.h3s.conn, PacketKind::Handshake),
+        !tls_done(q),
+    ensures
+        !handshake_sent(q.h3s.conn.out_log),
+{
+    let v = q.h3s.conn;
+    assert(quic::api::conn::conn_inv(v) && quictls::api_spec::qs_tls::done_told(v, answers(q.log))) by {
+        reveal(crate::dropped::slot_sound);
+    }
+    assert(quic::api_spec::held::close_hs(v)) by {
+        reveal(hs_logged);
+    }
+    quic::api_spec::conn_vocab::unfold::lemma_unfold_v_out_log(v);
+    if handshake_closed(v.out_log) {
+        let (n, x, m) = choose|n: int, x: int, m: int| #![trigger v.out_log[n].packets[x].frames[m]]
+            0 <= n < v.out_log.len() && 0 <= x < v.out_log[n].packets.len() && v.out_log[n].packets[x].kind is Handshake && 0 <= m
+                < v.out_log[n].packets[x].frames.len() && v.out_log[n].packets[x].frames[m] is ConnectionClose;
+        assert(v.v_out_log()[n].packets[x].frames[m] is ConnectionClose);
+    }
+    if v.live.complete {
+        quic::api_spec::conn_vocab::unfold::lemma_unfold_v_live(v, PacketKind::OneRtt);
+        reveal(quictls::api_spec::qs_tls::done_told);
+    }
+}
+
+/// So the statement's acts offered the client no Handshake keys.
+#[verifier::spinoff_prover]
+proof fn lemma_none_offered(g: Seq<Ev>, cfg: SpecConfig, l: Life, q: SpecQuicServer, z: Life, a: Seq<Act>)
+    requires
+        slot_told(g, cfg, l, q),
+        sents(l.acts) == q.h3s.conn.v_out_log().map_values(|d: SpecOutDatagram| d.packets),
+        z.tp == l.tp,
+        strip(a) == strip(l.acts),
+        no_flight(q),
+        !handshake_sent(q.h3s.conn.out_log),
+    ensures
+        !hs_offered(g, cfg, z, a),
+{
+    hide(tls);
+    hide(answers);
+    lemma_tls_is(g, cfg, l, q, z, a);
+    crate::spoken::lemma_messages(answers(q.log), PacketKind::Handshake);
+    assert forall|i: int, j: int| #![trigger a[i]->Sent_ps[j]] 0 <= i < a.len() && a[i] is Sent && 0 <= j < a[i]->Sent_ps.len() implies
+        !(a[i]->Sent_ps[j].kind is Handshake) && tls_messages(tls(g, cfg, z, a.take(i)).1, Level::Handshake).len() == 0 by {
+        lemma_tls_grows(g, cfg, z, a, i, Level::Handshake);
+        if a[i]->Sent_ps[j].kind is Handshake {
+            let n = lemma_among_sents(a, i);
+            lemma_sents_stripped(a);
+            lemma_sents_stripped(l.acts);
+            let log = q.h3s.conn.v_out_log();
+            assert(log[n].packets[j].kind is Handshake);
+            quic::api_spec::conn_vocab::unfold::lemma_unfold_v_out_log(q.h3s.conn);
+        }
+    }
+}
+
+/// At a clock read, a connection that sent a close and whose TLS answered no flight owes none in a Handshake packet.
+#[verifier::spinoff_prover]
+pub proof fn lemma_flightless_close(t: Told, h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, ms: Seq<Life>, j: int, c: ConnId, k: int)
+    requires
+        told_ok(t, h, cfg, ls, ms),
+        ms == whole(t.run, t.units, ls),
+        reads_at(t.r, k),
+        0 <= j < ms.len(),
+        leads(t.run, t.units, t.at[k], c, j),
+        has_close(t.r.views[k].slots[c].q.h3s.conn.out_log),
+        no_flight(t.r.views[k].slots[c].q),
+        !closed_in(t.r.views[k].slots[c].q.h3s.conn, PacketKind::Handshake),
+        !space_out(t.r.views[k].slots[c].q, PacketKind::Handshake),
+    ensures
+        !owing(h, cfg, ms[j], pos(t.r, k), timer_of(t.r.views[k], c), Duty::Close(PacketKind::Handshake)),
+{
+    hide(server_ok_run);
+    let (run, units, i, n) = (t.run, t.units, t.at[k], pos(t.r, k));
+    let v = t.r.views[k];
+    lemma_held_view(t, h, cfg, ls, ms, j, c, k);
+    let l = led_of(run, units, i).0.ls[j];
+    let z = ms[j];
+    let a = until_tick(z, n)->0;
+    let q = v.slots[c].q;
+    crate::uses_close::lemma_grew_life(h, cfg, run, units, ls, i, j);
+    assert(z.tp == l.tp) by {
+        reveal(crate::strip::same_life);
+    }
+    crate::owed::lemma_slot_known(h, cfg, run, units, i, c);
+    crate::home_rtt::lemma_cfg_upto(h, cfg, run, units, i);
+    assert(slot_told(run[i].hist, cfg, l, q)) by {
+        reveal(crate::owed::known);
+    }
+    assert(run[i].hist == h.take(n)) by {
+        crate::home_tally::lemma_hist_in(h, cfg, run, units, i);
+        assert(run[i].hist =~= h.take(n));
+    }
+    lemma_slot_sound_at(h, cfg, run, units, i, c);
+    assert(crate::dropped::slot_sound(q));
+    assert(sents(l.acts) == sent_log(q)) by {
+        reveal(crate::owed::known);
+    }
+    assert(!tls_done(q)) by {
+        reveal(space_out);
+    }
+    lemma_no_handshake(q);
+    lemma_none_offered(h.take(n), cfg, l, q, z, a);
+    lemma_unoffered(h, cfg, z, n, timer_of(v, c));
+}
+
+/// A slot's invariants at a view where the clock is read.
+#[verifier::spinoff_prover]
+proof fn lemma_slot_sound_at(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, i: int, c: ConnId)
+    requires
+        server_ok_run(h, cfg, run, units),
+        run_ok(h, cfg, run, units),
+        clock_next(run, units, i),
+        led_of(run, units, i).0.who.contains_key(c),
+        run[i].slots.contains_key(c),
+    ensures
+        crate::dropped::slot_sound(run[i].slots[c].q),
+{
+    hide(server_ok_run);
+    crate::uses_initial::lemma_view_sound(h, cfg, run, units, i, c);
+}
+
+/// No close in a Handshake packet is owed where none was offered.
+proof fn lemma_unoffered(h: Seq<Ev>, cfg: SpecConfig, z: Life, n: int, until: Option<u64>)
+    requires
+        !hs_offered(h.take(n), cfg, z, until_tick(z, n)->0),
+    ensures
+        !owing(h, cfg, z, n, until, Duty::Close(PacketKind::Handshake)),
+{
+    reveal(owing);
 }
 
 } // verus!

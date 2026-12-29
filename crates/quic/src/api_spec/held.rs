@@ -20,7 +20,7 @@ use crate::rfc_conn::{conn_took_logged, marked_pkts};
 use vstd::prelude::*;
 
 #[cfg(verus_keep_ghost)]
-use crate::conn::took_hs;
+use crate::conn::{keys_shown, took_hs};
 
 verus! {
 
@@ -34,6 +34,13 @@ pub open spec fn has_close(l: Seq<SpecOutDatagram>) -> bool {
 pub open spec fn initial_closed(l: Seq<SpecOutDatagram>) -> bool {
     exists|n: int, j: int, m: int| #![trigger l[n].packets[j].frames[m]]
         0 <= n < l.len() && 0 <= j < l[n].packets.len() && l[n].packets[j].kind is Initial && 0 <= m < l[n].packets[j].frames.len()
+            && l[n].packets[j].frames[m] is ConnectionClose
+}
+
+/// One went in a Handshake packet.
+pub open spec fn handshake_closed(l: Seq<SpecOutDatagram>) -> bool {
+    exists|n: int, j: int, m: int| #![trigger l[n].packets[j].frames[m]]
+        0 <= n < l.len() && 0 <= j < l[n].packets.len() && l[n].packets[j].kind is Handshake && 0 <= m < l[n].packets[j].frames.len()
             && l[n].packets[j].frames[m] is ConnectionClose
 }
 
@@ -54,12 +61,35 @@ pub open spec fn close_first(v: SpecConn) -> bool {
     has_close(v.out_log) ==> initial_closed(v.out_log) || v.live.complete || hs_came(v)
 }
 
+//= https://www.rfc-editor.org/rfc/rfc9000#section-10.2.3
+//# *  Prior to confirming the handshake, a peer might be unable to
+//#    process 1-RTT packets, so an endpoint SHOULD send a
+//#    CONNECTION_CLOSE frame in both Handshake and 1-RTT packets.
+/// Once a close went the connection is open no more, and one went in a Handshake packet unless the handshake was complete, or TLS
+/// had written no Handshake flight (`keys_shown`) and no Handshake packet had gone, which then stays so (`lemma_hs_kept`).
+pub open spec fn close_hs(v: SpecConn) -> bool {
+    has_close(v.out_log) ==> !(v.v_phase_spec() is Open) && (handshake_closed(v.out_log) || v.live.complete || !keys_shown(v)
+        && !handshake_sent(v.out_log))
+}
+
+/// A Handshake packet went.
+pub open spec fn handshake_sent(l: Seq<SpecOutDatagram>) -> bool {
+    exists|n: int, j: int| #![trigger l[n].packets[j]] 0 <= n < l.len() && 0 <= j < l[n].packets.len() && l[n].packets[j].kind is Handshake
+}
+
+/// Once a Handshake packet went, there were keys for it: TLS had written its flight, or the Initial space was done with.
+pub open spec fn hs_sent(v: SpecConn) -> bool {
+    handshake_sent(v.out_log) ==> keys_shown(v) || !v.live.live_i
+}
+
 /// Of a closing connection: if a packet it received before the last is a Handshake packet, one is recorded; and if any is, the last
 /// one too, the handshake's path is validated (RFC 9000 §8.1). Its Initial space ended only as `close_first` says. And of every one,
 /// `close_first`.
 #[verifier::opaque]
 pub open spec fn hs_logged(v: SpecConn) -> bool {
     &&& close_first(v)
+    &&& close_hs(v)
+    &&& hs_sent(v)
     &&& v.v_phase_spec() is Closing && !v.live.complete && !v.live.live_i ==> hs_came(v)
     &&& v.v_phase_spec() is Closing ==> {
         &&& forall|j: int|
@@ -108,6 +138,15 @@ pub proof fn lemma_hs_kept(o: SpecConn, n: SpecConn)
         initial_closed(o.out_log) ==> initial_closed(n.out_log),
         has_close(n.out_log) ==> has_close(o.out_log) || initial_closed(n.out_log) || o.live.complete || o.v_phase_spec() is Closing
             && !o.live.live_i,
+        // a connection that is open no more stays so, and its Handshake keys show no more
+        !(o.v_phase_spec() is Open) ==> !(n.v_phase_spec() is Open) && (keys_shown(n) ==> keys_shown(o)),
+        keys_shown(o) ==> keys_shown(n),
+        !o.live.live_i ==> !n.live.live_i,
+        handshake_sent(n.out_log) ==> handshake_sent(o.out_log) || keys_shown(o) || !o.live.live_i,
+        !(o.v_phase_spec() is Open) && handshake_sent(n.out_log) ==> handshake_sent(o.out_log) || handshake_closed(n.out_log),
+        handshake_closed(o.out_log) ==> handshake_closed(n.out_log),
+        has_close(n.out_log) ==> has_close(o.out_log) || !(o.v_phase_spec() is Open) && !(n.v_phase_spec() is Open) && (handshake_closed(
+            n.out_log) || o.live.complete || !keys_shown(o) && !handshake_sent(n.out_log)),
         n.v_phase_spec() is Closing ==> crate::api_spec::crypto_log::hs_proved(n),
         n.v_phase_spec() is Closing && o.v_phase_spec() is Closing && o.paths.paths.state_spec(o.hs.hs_path) is Validated
             ==> n.paths.paths.state_spec(n.hs.hs_path) is Validated,
@@ -243,6 +282,9 @@ pub proof fn lemma_hs_dgram(o: SpecConn, n: SpecConn, path: PathId, len: usize, 
         crate::api_spec::crypto_log::spaces_kept(o),
         o.live.complete ==> n.live.complete,
         n.out_log == o.out_log,
+        !(o.v_phase_spec() is Open) ==> !(n.v_phase_spec() is Open) && (keys_shown(n) ==> keys_shown(o)),
+        keys_shown(o) ==> keys_shown(n),
+        !o.live.live_i ==> !n.live.live_i,
         n.v_phase_spec() is Closing ==> crate::api_spec::crypto_log::hs_proved(n),
         n.v_phase_spec() is Closing && o.v_phase_spec() is Closing && o.paths.paths.state_spec(o.hs.hs_path) is Validated
             ==> n.paths.paths.state_spec(n.hs.hs_path) is Validated,

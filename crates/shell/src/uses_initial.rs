@@ -56,7 +56,7 @@ pub proof fn lemma_initial_close(t: Told, h: Seq<Ev>, cfg: SpecConfig, ls: Seq<L
 
 /// A slot's invariants and its packets, at a view where the clock is read.
 #[verifier::spinoff_prover]
-proof fn lemma_view_sound(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, i: int, c: ConnId)
+pub(crate) proof fn lemma_view_sound(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, i: int, c: ConnId)
     requires
         server_ok_run(h, cfg, run, units),
         run_ok(h, cfg, run, units),
