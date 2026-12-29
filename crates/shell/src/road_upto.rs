@@ -170,7 +170,7 @@ proof fn lemma_tick_silent(h: Seq<Ev>, b: Seq<Act>, a: Seq<Act>, at: int, x: Add
 
 /// The challenge of act `n` to `x` is one `path_failed` goes by.
 #[verifier::opaque]
-spec fn failed_by(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, n: int, x: Addr) -> bool {
+pub(crate) open spec fn failed_by(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, n: int, x: Addr) -> bool {
     &&& 0 <= n < a.len()
     &&& challenged(h, a, n, x, false)
     &&& waits_until(h, cfg, l, a.take(n), ev_now(h[a[n]->Sent_at]), x) <= time_of(h, a)
@@ -184,7 +184,7 @@ spec fn failed_by(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, n: int, x: 
     &&& !validated(h, a, x) || !carried_full(h, a, x) && ev_data(h[a[n]->Sent_at]).len() >= MIN_INITIAL_DATAGRAM
 }
 
-proof fn lemma_failed_is(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, n: int, x: Addr)
+pub(crate) proof fn lemma_failed_is(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, n: int, x: Addr)
     requires
         0 <= n < a.len(),
         challenged(h, a, n, x, false),
@@ -200,7 +200,7 @@ proof fn lemma_failed_is(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, n: i
     reveal(failed_by);
 }
 
-proof fn lemma_failed_to(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, n: int, x: Addr)
+pub(crate) proof fn lemma_failed_to(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, n: int, x: Addr)
     requires
         failed_by(h, cfg, l, a, n, x),
     ensures

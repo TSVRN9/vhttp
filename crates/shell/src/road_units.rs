@@ -10,6 +10,9 @@ use crate::master::*;
 use crate::road_upto::{failed_by, lemma_failed_is, lemma_failed_to};
 use crate::theorem::*;
 use quic::codes::MIN_INITIAL_DATAGRAM;
+use quic::frame::SpecFrame;
+use quic::datagram::SpecOutPacket;
+use quic::payload::PacketKind;
 
 verus! {
 
@@ -247,7 +250,51 @@ proof fn lemma_quiet_unanswered(h: Seq<Ev>, b: Seq<Act>, e: Act, x: Addr, i: int
     }
 }
 
+/// No act after a challenge says more of it for a quiet one.
+proof fn lemma_quiet_silent(h: Seq<Ev>, b: Seq<Act>, e: Act, x: Addr, n: int, t: int)
+    requires
+        quiet(h, b, e, x),
+        0 <= n < b.len(),
+        forall|i: int| n < i < b.len() ==> !#[trigger] challenged(h, b, i, x, true) && !came_from(h, b, i, x, t),
+    ensures
+        forall|i: int| n < i < b.push(e).len() ==> !#[trigger] challenged(h, b.push(e), i, x, true) && !came_from(h, b.push(e), i, x, t),
+{
+    let a = b.push(e);
+    assert forall|i: int| n < i < b.push(e).len() implies !#[trigger] challenged(h, b.push(e), i, x, true) && !came_from(
+        h,
+        b.push(e),
+        i,
+        x,
+        t,
+    ) by {
+        lemma_quiet_at(h, b, e, x, n, i, t);
+    }
+}
+
+proof fn lemma_quiet_at(h: Seq<Ev>, b: Seq<Act>, e: Act, x: Addr, n: int, i: int, t: int)
+    requires
+        quiet(h, b, e, x),
+        0 <= n < i < b.len() + 1,
+        forall|m: int| n < m < b.len() ==> !#[trigger] challenged(h, b, m, x, true) && !came_from(h, b, m, x, t),
+    ensures
+        !challenged(h, b.push(e), i, x, true),
+        !came_from(h, b.push(e), i, x, t),
+{
+    let a = b.push(e);
+    if challenged(h, a, i, x, true) {
+        lemma_quiet_unanswered(h, b, e, x, i);
+    }
+    if i < b.len() {
+        assert(a[i] == b[i] && a.take(i + 1) =~= b.take(i + 1));
+        assert(!challenged(h, b, i, x, true));
+        assert(!came_from(h, b, i, x, t));
+    } else {
+        assert(a[i] == e);
+    }
+}
+
 /// The challenge that says a path failed says so still after a quiet act.
+#[verifier::spinoff_prover]
 proof fn lemma_quiet_by(h: Seq<Ev>, cfg: SpecConfig, l: Life, b: Seq<Act>, e: Act, x: Addr, n: int)
     requires
         failed_by(h, cfg, l, b, n, x),
@@ -255,27 +302,34 @@ proof fn lemma_quiet_by(h: Seq<Ev>, cfg: SpecConfig, l: Life, b: Seq<Act>, e: Ac
     ensures
         failed_by(h, cfg, l, b.push(e), n, x),
 {
+    hide(challenged);
+    hide(waits_until);
+    hide(validated);
+    hide(carried_full);
+    hide(came_from);
     lemma_failed_parts(h, cfg, l, b, n, x);
     let a = b.push(e);
     let t = waits_until(h, cfg, l, b.take(n), ev_now(h[b[n]->Sent_at]), x);
     assert(a.drop_last() =~= b);
     assert(a[n] == b[n] && a.take(n) =~= b.take(n));
     assert(time_of(h, b) <= time_of(h, a));
-    lemma_quiet_frames(h, b, e, x);
     lemma_quiet_valid(h, b, e, x);
-    assert(challenged(h, a, n, x, false));
-    assert forall|i: int| n < i < a.len() implies !#[trigger] challenged(h, a, i, x, true) && !came_from(h, a, i, x, t) by {
-        if challenged(h, a, i, x, true) {
-            lemma_quiet_unanswered(h, b, e, x, i);
-        }
-        if i < b.len() {
-            assert(a[i] == b[i] && a.take(i + 1) =~= b.take(i + 1));
-            assert(!came_from(h, b, i, x, t));
-        } else {
-            assert(a[i] == e);
-        }
-    }
+    lemma_quiet_keeps(h, b, e, x, n);
+    lemma_quiet_silent(h, b, e, x, n, t);
     lemma_failed_is(h, cfg, l, a, n, x);
+}
+
+/// A challenge without its answer has none after a quiet act.
+proof fn lemma_quiet_keeps(h: Seq<Ev>, b: Seq<Act>, e: Act, x: Addr, n: int)
+    requires
+        quiet(h, b, e, x),
+        0 <= n < b.len(),
+        challenged(h, b, n, x, false),
+    ensures
+        challenged(h, b.push(e), n, x, false),
+{
+    lemma_quiet_frames(h, b, e, x);
+    assert(b.push(e)[n] == b[n]);
 }
 
 proof fn lemma_failed_parts(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, n: int, x: Addr)
