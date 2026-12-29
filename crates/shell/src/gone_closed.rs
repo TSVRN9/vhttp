@@ -14,6 +14,7 @@ use crate::home_run::*;
 use crate::lives::*;
 use crate::master::*;
 use crate::theorem::*;
+use crate::gone_first::took_far;
 use quic::frame::SpecFrame;
 use quic::payload::PacketKind;
 #[cfg(verus_keep_ghost)]
@@ -21,7 +22,7 @@ use quic::api_spec::numbered::spent_count;
 
 verus! {
 
-/// The last thing the connection did while open was to take a packet after which it was over, the first packet of its datagram (`took_last`),
+/// The last thing the connection did while open was to take a packet after which it was over, the first packet of its datagram (`took_far`),
 /// nothing having ended it before; and no other ground of a drop is there.
 pub open spec fn closed_by_packet(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, at: int) -> bool {
     exists|s: int| #[trigger] packet_close_at(h, cfg, l, a, at, s)
@@ -29,7 +30,7 @@ pub open spec fn closed_by_packet(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<A
 
 /// ... act `s` of `a` is that packet.
 pub open spec fn packet_close_at(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, at: int, s: int) -> bool {
-    &&& took_last(a, s) && ending(h, cfg, l, a.take(s + 1))
+    &&& took_far(a, s) && ending(h, cfg, l, a.take(s + 1))
     &&& !asked_ever(h, a)
     &&& forall|k: PacketKind| #[trigger] count_of(pkts(h, a), k) < spent_count(k)
     &&& forall|i: int| 0 <= i <= s ==> !ending(h, cfg, l, #[trigger] a.take(i + 0))
@@ -206,10 +207,10 @@ pub(crate) proof fn lemma_before(h: Seq<Ev>, m: Life, x: Addr)
     assert(a[0] == m.acts[0]);
 }
 
-/// What `took_last` and the end say of the acts.
+/// What `took_far` and the end say of the acts.
 proof fn lemma_last_open(h: Seq<Ev>, cfg: SpecConfig, m: Life, a: Seq<Act>, s: int)
     requires
-        took_last(a, s),
+        took_far(a, s),
         ending(h, cfg, m, a.take(s + 1)),
         forall|i: int| 0 <= i <= s ==> !ending(h, cfg, m, #[trigger] a.take(i + 0)),
     ensures
@@ -302,7 +303,7 @@ proof fn lemma_took_it(h: Seq<Ev>, cfg: SpecConfig, m: Life, s: int)
         }),
 {
     let a = m.acts.drop_last();
-    assert(took_last(a, s));
+    assert(took_far(a, s));
 }
 
 /// The three ways `gone_took` leaves it.
@@ -322,7 +323,7 @@ proof fn lemma_packet_cases(h: Seq<Ev>, cfg: SpecConfig, m: Life, s: int, x: Add
         gone_ok(h, cfg, m, m.acts.drop_last()),
 {
     let a = m.acts.drop_last();
-    assert(took_last(a, s) && ending(h, cfg, m, a.take(s + 1)));
+    assert(took_far(a, s) && ending(h, cfg, m, a.take(s + 1)));
     assert(forall|i: int| 0 <= i <= s ==> !ending(h, cfg, m, #[trigger] a.take(i + 0)));
     lemma_before(h, m, x);
     lemma_last_open(h, cfg, m, a, s);

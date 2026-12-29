@@ -28,6 +28,13 @@ pub open spec fn only_app(a: Seq<TlsCall>, b: Seq<TlsCall>) -> bool {
     forall|i: int| a.len() <= i < b.len() ==> app_only(#[trigger] b[i])
 }
 
+/// Of the entries from `a` to `b`, a packet taken after a call of TLS is a 1-RTT packet: `receive` hands TLS bytes once the datagram's
+/// packets are through, and takes none after but the 1-RTT packet it kept (RFC 9001 §5.7).
+#[verifier::opaque]
+pub open spec fn fed_then_app(a: Seq<TlsCall>, b: Seq<TlsCall>) -> bool {
+    forall|i: int, k: int| a.len() <= i < k < b.len() && (#[trigger] b[i]) is Fed && (#[trigger] b[k]) is Got ==> app_only(b[k])
+}
+
 /// The handshake is under way: TLS's run over `log` neither completed nor stopped.
 pub open spec fn undone(cfg: Seq<SpecCertChain>, tp: Seq<u8>, log: Seq<TlsCall>) -> bool {
     !done_at(cfg, tp, log) && tls_fold(cfg, tp, log).2 is None
