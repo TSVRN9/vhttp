@@ -2373,31 +2373,6 @@ proof fn lemma_step_room<'a, U: Units<'a>>(u: &U, din: nat)
     ;
 }
 
-/// What the unit left of a turn's budget covers the transmit.
-proof fn lemma_transmit_budget(v0: SpecServer, v3: SpecServer, din: nat, b3: nat)
-    requires
-        units_inv(v0),
-        units_inv(v3),
-        din <= MAX_RECV,
-        v3.size <= v0.size + size_step(),
-        X_TURN() - b3 <= x_datagram(din, v0.size),
-    ensures
-        b3 >= x_drain() + x_transmit(out_max(), v3.size),
-{
-    lemma_x_mono(v0.size, n_max());
-    lemma_x_mono(v3.size, n_max());
-    lemma_half_left(v0.size, v3.size, out_max());
-    let c0 = c_turn_byte();
-    assert(c0 * (din + 1) <= c0 * (MAX_RECV as nat + 1)) by (nonlinear_arith)
-        requires
-            din <= MAX_RECV,
-    ;
-    let out = (MAX_POLLS * MAX_DATAGRAM) as nat;
-    lemma_x_turn_max(din, out, v0.size);
-    lemma_units_fit_turn(din, out, v0.size, v3.size);
-    lemma_bytes_mono(out_max(), out, v3.size);
-}
-
 /// A timer unit's run and history, its slot tail included, by the part of the draw it takes (`drew_at`): 0, on the draw's first
 /// pool `p0`, as redrawn (`p`); 3, ahead of the work, and 2, served again after it, on a later part of what the first left.
 #[verifier::spinoff_prover]
@@ -4244,22 +4219,6 @@ proof fn lemma_ahead_ring(a: Seq<ConnId>, b: Seq<ConnId>)
 {
     lemma_grew_same(a);
     lemma_kept_grew(a, if ring_grew(a, b) { b } else { a });
-}
-
-proof fn lemma_work_cost(again: bool, n: nat, n3: nat, nm: nat, din: nat, out: nat, all: nat, look: nat)
-    requires
-        look <= x_spare(),
-        n3 <= n + size_step(),
-        nm <= n3 + if again { size_step() } else { 0 },
-        out <= all,
-    ensures
-        x_datagram(din, n) + look + (if again { x_timer(n3) } else { 0 }) + x_drain() + x_transmit(out, nm) <= work_cost(n, din, all),
-{
-    let s = size_step();
-    lemma_x_mono(n, n + s);
-    lemma_x_mono(n3, n + s);
-    lemma_bytes_mono(out, all, nm);
-    lemma_x_mono(nm, n + 2 * s);
 }
 
 /// The served timer is quiet at the turn's end: left alone by the work, or past the clock after it, or served again; and the
