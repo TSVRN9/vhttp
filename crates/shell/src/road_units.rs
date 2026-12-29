@@ -640,7 +640,7 @@ pub proof fn lemma_woven_calm(h: Seq<Ev>, got: Seq<Fr>, r: LdRun, addrs: Map<Pat
 // =====================================================================================================================
 
 /// What HTTP/3 read and answered, and a reset, are calm.
-pub proof fn lemma_said_calm(h: Seq<Ev>, got: Seq<Fr>, p: Option<SpecQuicServer>, q: SpecQuicServer, a: Seq<Act>, at: Option<int>, x: Addr)
+pub proof fn lemma_said_calm(h: Seq<Ev>, got: Seq<Fr>, p: Option<SpecQuicServer>, q: SpecQuicServer, a: Seq<Act>, at: Option<(int, Seq<u8>)>, x: Addr)
     ensures
         forall|i: int| 0 <= i < said_acts(p, q, a, at).len() ==> calm(h, got, #[trigger] said_acts(p, q, a, at)[i], x),
 {
