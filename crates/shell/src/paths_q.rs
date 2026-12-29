@@ -91,12 +91,12 @@ pub open spec fn quiet_act(y: Act) -> bool {
     y is Counted || y is Persist || y is Pto || y is Lost
 }
 
-/// ... as do those a detection adds: a path is confirmed by the packet's own act (`confirms`), none of these.
+/// ... as do any that open and forget nothing: a path is confirmed by a packet's own act (`confirms`).
 pub open spec fn silent_act(y: Act) -> bool {
-    quiet_act(y) || y is Acked
+    !(y is Opened || y is Dropped || y is Sent)
 }
 
-proof fn lemma_quiet_push(h: Seq<Ev>, a: Seq<Act>, y: Act, x: Pkt)
+pub proof fn lemma_quiet_push(h: Seq<Ev>, a: Seq<Act>, y: Act, x: Pkt)
     requires
         silent_act(y),
         pkts(h, a.push(y)) == pkts(h, a),

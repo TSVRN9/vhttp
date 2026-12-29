@@ -327,7 +327,7 @@ pub open spec fn age_ok(h: Seq<Ev>, a: Seq<Act>, s: LdState, p: PathId, e: u32, 
 
 /// The queue and what flies, from acts `a` and state `s` to acts `b` and state `t` that keep every packet sent, what was
 /// acknowledged, what waits and flies, and every record's age.
-proof fn lemma_queue_as(h: Seq<Ev>, a: Seq<Act>, b: Seq<Act>, s: LdState, t: LdState, m: Map<PathId, Addr>)
+pub proof fn lemma_queue_as(h: Seq<Ev>, a: Seq<Act>, b: Seq<Act>, s: LdState, t: LdState, m: Map<PathId, Addr>)
     requires
         queue_ok(h, a, s, m),
         flying_ok(h, a, s, m),
@@ -604,7 +604,7 @@ pub proof fn lemma_queue_upto(h: Seq<Ev>, q: Seq<Act>, o: Act, n: int, r: LdRun,
 }
 
 /// Steps of no frame, without a new path, are frame steps of `w`.
-proof fn lemma_idle_steps(a: LdRun, b: LdRun, w: LdRun)
+pub proof fn lemma_idle_steps(a: LdRun, b: LdRun, w: LdRun)
     requires
         ld_idle(a, b),
         w.grew(b),
@@ -684,6 +684,45 @@ proof fn lemma_frame_cut(h: Seq<Ev>, q: Seq<Act>, o: Act, n: int, m: Map<PathId,
         lemma_cut_run(h, q, o, n, w, m, i, ja, jb);
         lemma_frames_verdicts(w, m, i, jb);
         lemma_cut_same(h, q, o, n, run_acts(w, m, i, jb), w.at(jb), m);
+    }
+}
+
+/// The controller's queue and what flies are the acts'.
+pub open spec fn queued(h: Seq<Ev>, a: Seq<Act>, s: LdState, m: Map<PathId, Addr>) -> bool {
+    queue_ok(h, a, s, m) && flying_ok(h, a, s, m)
+}
+
+/// An act that sends, opens, forgets and acknowledges nothing leaves `queued`.
+#[verifier::spinoff_prover]
+pub proof fn lemma_queued_push(h: Seq<Ev>, a: Seq<Act>, y: Act, s: LdState, m: Map<PathId, Addr>)
+    requires
+        !(y is Opened || y is Dropped || y is Acked || y is Sent),
+        pkts(h, a.push(y)) == pkts(h, a),
+    ensures
+        queued(h, a, s, m) ==> queued(h, a.push(y), s, m),
+{
+    hide(too_old);
+    hide(pkts);
+    hide(find_pkt);
+    hide(queue_ok);
+    hide(flying_ok);
+    if queued(h, a, s, m) {
+        let b = a.push(y);
+        assert forall|k: PacketKind, pn: u64| #[trigger] is_acked(b, k, pn) == is_acked(a, k, pn) by {
+            if is_acked(b, k, pn) {
+                let x = choose|x: int| 0 <= x < b.len() && ((#[trigger] b[x]) matches Act::Acked { k: k2, pn: p, .. } && k2 == k && p == pn);
+                assert(x < a.len() && a[x] == b[x]);
+            }
+            if is_acked(a, k, pn) {
+                let x = choose|x: int| 0 <= x < a.len() && ((#[trigger] a[x]) matches Act::Acked { k: k2, pn: p, .. } && k2 == k && p == pn);
+                assert(a[x] == b[x]);
+            }
+        }
+        assert forall|p: PathId, e: u32, x: Pkt| m.contains_key(p) && s.v.cc.contains_key(p) && m[p] == x.to && find_pkt(pkts(h, a), x.k, x.pn) is Some
+            && #[trigger] age_ok(h, a, s, p, e, x) implies age_ok(h, b, s, p, e, x) by {
+            lemma_quiet_push(h, a, y, x);
+        }
+        lemma_queue_as(h, a, b, s, s, m);
     }
 }
 
