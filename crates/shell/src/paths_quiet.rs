@@ -16,6 +16,8 @@ use crate::paths_carry::*;
 use crate::paths_fated::*;
 use crate::paths_packet::*;
 use crate::paths_q::of_queue;
+#[cfg(verus_keep_ghost)]
+use crate::paths_q_ack::{as_fate, flying_ok};
 use crate::paths_run::*;
 use quic::api_spec::ld_aloft::{lemma_in_sents, lemma_sents_in};
 use quic::api_spec::ld_fate::lemma_sents_grow;
@@ -896,6 +898,40 @@ proof fn lemma_queue_of_tab(h: Seq<Ev>, a: Seq<Act>, r: LdRun, j: int, m: Map<Pa
         }
     }
     assert(space_kind(f.space) == k);
+}
+
+/// So, between two units, is everything in flight: every space in use is the acts' (`view_all`), and the others have nothing in
+/// flight (RFC 9002 §6.4).
+#[verifier::spinoff_prover]
+pub proof fn lemma_flying_view(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, r: LdRun, m: Map<PathId, Addr>)
+    requires
+        view_all(h, cfg, l, a, r.now_state(), m),
+        ledger(h, a, r, r.steps.len() as int, m),
+        apart_all(pkts(h, a)),
+        addrs_apart(m),
+    ensures
+        flying_ok(h, a, r.now_state(), m),
+{
+    hide(too_old);
+    let n = r.steps.len() as int;
+    let s = r.now_state();
+    assert(r.at(n) == s);
+    assert(r.steps.take(n) =~= r.steps);
+    assert(sents(r.steps).len() == flights(h, a).len()) by {
+        reveal(tied);
+    }
+    assert forall|k: PacketKind, y: int| 0 <= y < s.fl[sp(k)].len() implies of_queue(h, a, s, m, as_fate(k, #[trigger] s.fl[sp(k)][y])) by {
+        quic::api_spec::ld_last::lemma_gone_empty(r, n, k);
+        assert(s.v.space_gen[sp(k)] == 0);
+        assert(space_tab(h, a, k, s, m));
+        assert(of_tab(h, a, k, s, m, y)) by {
+            reveal(space_tab);
+        }
+        assert forall|x: int| 0 <= x < sents(r.steps.take(n)).len() implies recorded(#[trigger] sents(r.steps.take(n))[x], flights(h, a)[x], m) by {
+            reveal(tied);
+        }
+        lemma_queue_of_tab(h, a, r, n, m, k, y, as_fate(k, s.fl[sp(k)][y]));
+    }
 }
 
 /// The packet of the `n`th flight, with what its record says of it.
