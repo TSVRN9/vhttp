@@ -49,3 +49,16 @@ gone. The acts the weave adds (`Lost`, `Counted`, `Persist`) keep every other cl
 names (`acked_run::lemma_end_begins`). No premise or excuse added; no server fault found.
 
 The second `Opened` case above is not taken by this: it is the unit of a datagram, which `whole_one` still adds by `put_all`.
+
+Checked at b53cf7e7e (with `origin/phase-srv-int` 355da8165 merged in): the shell modules this branch changes and their direct users verify
+on seed 0 (1108 obligations), and `shut_ticks`, `gone_first`, `act_ok` were run again on the other seeds after their last edits;
+`cargo test -p shell -p quic -p quictls` and the cheap gates pass.
+`mm-quits-settled` stays open in part.
+
+b53cf7e7e is withdrawn (docs/rca/2026-12-28-ready-without-the-users-of-whole-one.md). Checked at 72762ab81: `scripts/quick.sh shell` whole on seed
+0 (largest 7.89M), `cargo test -p shell -p quic -p quictls` (541 passed) and the cheap gates. The branch head also has `origin/phase-cl-pathact`
+at a0c3ac1a5 (WIP), which that check does not cover.
+
+72762ab81 is withdrawn: `paths_kept::lemma_kept_shut` was 104% of the limit on seed 1 among the changed modules. Split at 22ac46df9, checked: the
+changed modules on seeds 0 and 1 together (984 verified), seeds 2-4 of the split module and its user, `quick.sh shell` whole on seed 0; the other
+modules' seeds 2-4 at 72762ab81.
