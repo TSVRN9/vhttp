@@ -15,7 +15,12 @@ use crate::master::*;
 use crate::paths_carry::*;
 use crate::paths_fated::*;
 use crate::paths_packet::*;
+use crate::paths_q::of_queue;
 use crate::paths_run::*;
+use quic::api_spec::ld_aloft::{lemma_in_sents, lemma_sents_in};
+use quic::api_spec::ld_fate::lemma_sents_grow;
+use quic::api_spec::ld_fold::{detects, Fate};
+use quic::api_spec::ld_run::after_acked;
 use crate::paths_win::win_all;
 use crate::recs::{flights, recorded, tied};
 use crate::slot_paths::addrs_apart;
@@ -839,6 +844,133 @@ pub proof fn lemma_quiet_space(h: Seq<Ev>, b: Seq<Act>, t: Seq<Act>, r: LdRun, o
     }
     assert(aloft_tab(h, a, k, s, m, undecided(a)));
     reveal(space_tab);
+}
+
+// =====================================================================================================================
+// What a loss pass of the unit detects
+// =====================================================================================================================
+
+/// A record in flight that `of_tab` holds of is `paths_q::of_queue`, if every record sent by then is a flight of `a`: its size and
+/// `path_datagram` are those of the record that was sent (`ld_aloft::lemma_in_sents`), so its packet's (`recs::recorded`).
+#[verifier::spinoff_prover]
+proof fn lemma_queue_of_tab(h: Seq<Ev>, a: Seq<Act>, r: LdRun, j: int, m: Map<PathId, Addr>, k: PacketKind, y: int, f: Fate)
+    requires
+        ld_ok(r),
+        0 <= j <= r.steps.len(),
+        0 <= y < r.at(j).fl[sp(k)].len(),
+        of_tab(h, a, k, r.at(j), m, y),
+        sents(r.steps.take(j)).len() <= flights(h, a).len(),
+        forall|n: int| 0 <= n < sents(r.steps.take(j)).len() ==> recorded(#[trigger] sents(r.steps.take(j))[n], flights(h, a)[n], m),
+        apart_all(pkts(h, a)),
+        addrs_apart(m),
+        f.space == sp(k),
+        f.r == r.at(j).fl[sp(k)][y],
+    ensures
+        of_queue(h, a, r.at(j), m, f),
+{
+    hide(too_old);
+    let z = f.r;
+    let x = lemma_in_sents(r, j, k, y);
+    lemma_sents_in(r, j, x);
+    let q = sents(r.steps.take(j))[x];
+    assert(q == sents(r.steps)[x]);
+    assert(recorded(q, flights(h, a)[x], m));
+    assert(q.1.pn == z.pn && q.1.size == z.size && q.1.time == z.time && q.1.path == z.path && q.1.path_datagram == z.path_datagram) by {
+        assert(q.1.pn == after_acked(q.1).pn && z.pn == after_acked(z).pn);
+        assert(q.1.size == after_acked(q.1).size && z.size == after_acked(z).size);
+        assert(q.1.time == after_acked(q.1).time && z.time == after_acked(z).time);
+        assert(q.1.path == after_acked(q.1).path && z.path == after_acked(z).path);
+        assert(q.1.path_datagram == after_acked(q.1).path_datagram && z.path_datagram == after_acked(z).path_datagram);
+    }
+    let (i2, size, probe) = lemma_flight_pkt(h, a, x, q, m);
+    reveal(of_tab);
+    let i = choose|i: int| 0 <= i < pkts(h, a).len() && (#[trigger] pkts(h, a)[i]).k == k && pkts(h, a)[i].counts && rec_at(z, pkts(h, a)[i], m)
+        && (z.epoch == r.at(j).v.cc[z.path].epoch) == !too_old(h, a, pkts(h, a)[i]);
+    let (u, v) = (pkts(h, a)[i], pkts(h, a)[i2]);
+    assert(i == i2) by {
+        if i < i2 {
+            assert(!(pkts(h, a)[i].k == pkts(h, a)[i2].k && pkts(h, a)[i].pn == pkts(h, a)[i2].pn));
+        }
+        if i2 < i {
+            assert(!(pkts(h, a)[i2].k == pkts(h, a)[i].k && pkts(h, a)[i2].pn == pkts(h, a)[i].pn));
+        }
+    }
+    assert(space_kind(f.space) == k);
+}
+
+/// The packet of the `n`th flight, with what its record says of it.
+#[verifier::spinoff_prover]
+proof fn lemma_flight_pkt(h: Seq<Ev>, a: Seq<Act>, n: int, q: (PacketKind, SpecRecord), m: Map<PathId, Addr>) -> (o: (int, u64, bool))
+    requires
+        0 <= n < flights(h, a).len(),
+        recorded(q, flights(h, a)[n], m),
+    ensures
+        0 <= o.0 < pkts(h, a).len(),
+        pkts(h, a)[o.0].k == q.0,
+        pkts(h, a)[o.0].pn == q.1.pn,
+        pkts(h, a)[o.0].size as u64 == q.1.size,
+        pkts(h, a)[o.0].probe == q.1.path_datagram,
+{
+    let f = flights(h, a)[n];
+    let p = choose|p: PathId| #[trigger] m.contains_key(p) && m[p] == f.to && carries(q, f.p, path_slot(p), f.t);
+    let i = lemma_flown_pkt(h, a, n);
+    (i, q.1.size, q.1.path_datagram)
+}
+
+/// Every record that a loss pass of a unit that hears no datagram detects is `paths_q::of_queue`: what `paths_q::lemma_loss_step`
+/// asks (RFC 9002 §6.1, §7). `b + t` is any acts that hold what the unit had sent by that step.
+pub proof fn lemma_quiet_loss_queue(h: Seq<Ev>, b: Seq<Act>, t: Seq<Act>, r: LdRun, o: int, j: int, m: Map<PathId, Addr>)
+    requires
+        ld_ok(r),
+        0 <= o <= j < r.steps.len(),
+        r.steps[j].act is Lost || r.steps[j].act is Evicted,
+        forall|v: int| o <= v < r.steps.len() ==> mild((#[trigger] r.steps[v]).act),
+        still_shut(t),
+        addrs_apart(m),
+        tied(sents(r.steps.take(o)), flights(h, b), m),
+        sent_by(h, b, b + t, r, j, m),
+        apart_all(pkts(h, b + t)),
+        forall|k: PacketKind, x: int| 0 <= x < r.at(o).fl[sp(k)].len() ==> #[trigger] of_tab(h, b, k, r.at(o), m, x),
+    ensures
+        forall|n: int| 0 <= n < detects(r.at(j), r.steps[j].act).len() ==> of_queue(h, b + t, r.at(j), m, #[trigger] detects(r.at(j), r.steps[j].act)[n]),
+{
+    let (s, act) = (r.at(j), r.steps[j].act);
+    assert(sents(r.steps.take(o)).len() == flights(h, b).len()) by {
+        reveal(tied);
+    }
+    assert forall|n: int| 0 <= n < sents(r.steps.take(j)).len() implies recorded(#[trigger] sents(r.steps.take(j))[n], flights(h, b + t)[n], m) by {
+        if n < flights(h, b).len() {
+            lemma_sents_grow(r.steps, o, j);
+            assert(sents(r.steps.take(j)).take(sents(r.steps.take(o)).len() as int)[n] == sents(r.steps.take(j))[n]);
+            lemma_cat_flights(h, b, t);
+            assert(flights(h, b + t)[n] == flights(h, b)[n]);
+            assert(recorded(sents(r.steps.take(o))[n], flights(h, b)[n], m)) by {
+                reveal(tied);
+            }
+        }
+    }
+    let d = detects(s, act);
+    lemma_fit(r, j);
+    quic::api_spec::ld_after::lemma_step_at(r, j);
+    lemma_three(r, j);
+    match act {
+        LdAct::Lost { k, n, .. } => {
+            assert(0 <= n <= s.fl[sp(k)].len()) by {
+                reveal(quic::api_spec::ld_run::first_lost);
+            }
+        },
+        _ => {},
+    }
+    assert forall|n: int| 0 <= n < d.len() implies of_queue(h, b + t, s, m, #[trigger] d[n]) by {
+        let k = match act {
+            LdAct::Lost { k, .. } => k,
+            _ => act->Evicted_k,
+        };
+        assert(0 <= n < s.fl[sp(k)].len() && d[n].space == sp(k) && d[n].r == s.fl[sp(k)][n]);
+        lemma_quiet_tab_at(h, b, t, r, o, j, m, k);
+        assert(of_tab(h, b + t, k, s, m, n));
+        lemma_queue_of_tab(h, b + t, r, j, m, k, n, d[n]);
+    }
 }
 
 // =====================================================================================================================
