@@ -1278,6 +1278,22 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
     }
 
     /// N1: the connection's phase is Closed.
+    pub fn reset_matches_on(&self, tail: &[u8; 16], path: PathId, Tracked(b): Tracked<&mut Budget>) -> (r: bool)
+        requires
+            self.wf(),
+            old(b).n() >= x_qs_call(self.mem_len()),
+        ensures
+            r == self.view().v_conn_spec().v_reset_matches_on(tail@, path),
+            old(b).n() - final(b).n() <= x_qs_call(self.mem_len()),
+            final(b).asked() <= old(b).asked(),
+    {
+        proof {
+            self.s.lemma_wf();
+            lemma_ledger_getters(self.s.mem_len(), self.mem_len());
+        }
+        self.s.reset_matches_on(tail, path, Tracked(b))
+    }
+
     pub fn taken_mark(&self, Tracked(b): Tracked<&mut Budget>) -> (r: quic::taken_mark::TakenMark)
         requires
             self.wf(),

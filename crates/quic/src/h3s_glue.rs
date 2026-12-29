@@ -692,6 +692,21 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
         self.started
     }
 
+    pub fn reset_matches_on(&self, tail: &[u8; 16], path: PathId, Tracked(b): Tracked<&mut Budget>) -> (r: bool)
+        requires
+            self.wf(),
+            old(b).n() >= x_h3s_call(self.mem_len()),
+        ensures
+            final(b).asked() <= old(b).asked(),
+            old(b).n() - final(b).n() <= x_h3s_call(self.mem_len()),
+            r == self.view().conn.v_reset_matches_on(tail@, path),
+    {
+        proof {
+            lemma_conn_le_glue(0, self.mem_len());
+        }
+        self.conn.reset_matches_on(tail, path, Tracked(b))
+    }
+
     pub fn taken_mark(&self, Tracked(b): Tracked<&mut Budget>) -> (r: crate::taken_mark::TakenMark)
         requires
             self.wf(),

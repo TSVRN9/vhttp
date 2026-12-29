@@ -567,6 +567,10 @@ impl ConnApi for Connection {
         Connection::droppable(self)
     }
 
+    fn reset_matches_on(&self, tail: &[u8; 16], path: PathId, Tracked(b): Tracked<&mut Budget>) -> (r: bool) {
+        Connection::reset_matches_on_path(self, tail, path)
+    }
+
     fn taken_mark(&self, Tracked(b): Tracked<&mut Budget>) -> (r: crate::taken_mark::TakenMark) {
         Connection::taken_mark(self)
     }

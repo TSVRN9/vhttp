@@ -696,6 +696,17 @@ pub trait QuicServerApi<'a>: Sized {
             Self::capped() ==> final(b).asked() <= old(b).asked(),
     ;
 
+    /// Whether `tail` is the token of a CID sent with on `path`: what `on_reset_candidate` drains an open connection for (RFC 9000 §10.3.1).
+    fn reset_matches_on(&self, tail: &[u8; 16], path: PathId, Tracked(b): Tracked<&mut Budget>) -> (r: bool)
+        requires
+            self.wf(),
+            old(b).n() >= x_qs_call(self.mem_len()),
+        ensures
+            r == self.view().v_conn_spec().v_reset_matches_on(tail@, path),
+            old(b).n() - final(b).n() <= x_qs_call(self.mem_len()),
+            Self::capped() ==> final(b).asked() <= old(b).asked(),
+    ;
+
     /// Whether a datagram is kept, to be taken up when its keys come (RFC 9001 §5.7): it may yet be processed.
     fn keeps_datagram(&self, Tracked(b): Tracked<&mut Budget>) -> (r: bool)
         requires
