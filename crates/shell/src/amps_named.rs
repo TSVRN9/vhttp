@@ -217,13 +217,14 @@ proof fn lemma_turn_routes(s: SpecServer, u: Unit)
     hide(crate::theorem::drew_at);
 }
 
-/// A dropped datagram was routed as a new connection.
+/// A dropped datagram is led to no connection by its ID: it was taken for a new one, by `theorem::shell_route` (which puts a reset
+/// token of another address aside).
 proof fn lemma_dropped_route(s: SpecServer, u: Unit, t: SpecServer)
     requires
         unit_ok(s, u, t),
         u is Dropped,
     ensures
-        route_spec(s.route, u->Dropped_d) is NewInitial,
+        !(route_spec(s.route, u->Dropped_d) is Existing),
 {
     hide(crate::theorem::admitted_ok);
 }
@@ -289,7 +290,7 @@ proof fn lemma_took_one(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units
         run[k].hist.is_prefix_of(h),
         routes_held(run[k]),
         units[k] is Datagram && units[k]->Datagram_d == ev_data(h[at]) && units[k]->Datagram_from == ev_peer(h[at])
-            || units[k] is Dropped && units[k]->Dropped_d == ev_data(h[at]) && route_spec(run[k].route, units[k]->Dropped_d) is NewInitial,
+            || units[k] is Dropped && units[k]->Dropped_d == ev_data(h[at]) && !(route_spec(run[k].route, units[k]->Dropped_d) is Existing),
 {
     hide(server_ok_run);
     hide(run_ok);
@@ -348,7 +349,7 @@ proof fn lemma_none_dropped(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, u
         lives_are(run, units, ls),
         0 <= k < units.len(),
         units[k] is Dropped,
-        route_spec(run[k].route, units[k]->Dropped_d) is NewInitial,
+        !(route_spec(run[k].route, units[k]->Dropped_d) is Existing),
         routes_held(run[k]),
         run[k].cfg == cfg,
         run[k].hist.is_prefix_of(h),
@@ -407,7 +408,7 @@ proof fn lemma_goes_there(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, uni
         0 <= j < ls.len(),
         ticks_ok(h, ls[j]),
         0 <= k < units.len(),
-        units[k] is Datagram || units[k] is Dropped && route_spec(run[k].route, units[k]->Dropped_d) is NewInitial,
+        units[k] is Datagram || units[k] is Dropped && !(route_spec(run[k].route, units[k]->Dropped_d) is Existing),
         routes_held(run[k]),
         run[k].cfg == cfg,
         run[k].hist.is_prefix_of(h),
