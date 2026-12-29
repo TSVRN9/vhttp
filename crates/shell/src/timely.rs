@@ -578,13 +578,13 @@ proof fn lemma_pumped_step(old: SpecServer, u: Unit, new: SpecServer)
     assert(pump_step(old.slots[x0.0].q, now, rnd, new.slots[x0.0].q, x0.1, x0.2));
 }
 
-/// HTTP/3 of a connection that had ended reads and answers nothing.
+/// HTTP/3 of a connection that had ended reads and answers nothing: the unit adds at most the client's Stateless Reset.
 proof fn lemma_said_none(p: SpecQuicServer, q: SpecQuicServer, m: Seq<Act>, at: Option<(int, Seq<u8>)>)
     requires
         !(p.h3s.conn.v_phase_spec() is Open),
         !(q.h3s.conn.v_phase_spec() is Open),
     ensures
-        said_acts(Some(p), q, m, at) == Seq::<Act>::empty(),
+        forall|i: int| 0 <= i < said_acts(Some(p), q, m, at).len() ==> !takes_in(#[trigger] said_acts(Some(p), q, m, at)[i]),
 {
 }
 
@@ -593,7 +593,8 @@ proof fn lemma_then_said(u: Unit, a: Seq<Act>, m: Seq<Act>, xs: Seq<Act>, ended:
     requires
         moved_so(u, a, m, ended),
         forall|i: int| 0 <= i < xs.len() ==> is_said(#[trigger] xs[i]),
-        u is Transmit || u is Observe || ended ==> xs == Seq::<Act>::empty(),
+        u is Transmit || u is Observe ==> xs == Seq::<Act>::empty(),
+        ended ==> forall|i: int| 0 <= i < xs.len() ==> !takes_in(#[trigger] xs[i]),
     ensures
         a.is_prefix_of(m + xs),
         one_unit(m + xs, a.len() as int, ended),
@@ -602,7 +603,7 @@ proof fn lemma_then_said(u: Unit, a: Seq<Act>, m: Seq<Act>, xs: Seq<Act>, ended:
     let b = m + xs;
     let n = a.len() as int;
     assert(b.take(n) =~= m.take(n));
-    if u is Transmit || u is Observe || ended {
+    if u is Transmit || u is Observe {
         assert(b =~= m);
         assert forall|i: int| n <= i < b.len() implies !takes_in(#[trigger] b[i]) by {
             assert(m[i] == b[i]);
@@ -614,6 +615,15 @@ proof fn lemma_then_said(u: Unit, a: Seq<Act>, m: Seq<Act>, xs: Seq<Act>, ended:
                 assert(b[i] == m[i]);
             } else {
                 assert(is_said(xs[i - m.len()]));
+            }
+        }
+        if ended {
+            assert forall|i: int| n <= i < b.len() implies !takes_in(#[trigger] b[i]) by {
+                if i < m.len() {
+                    assert(b[i] == m[i]);
+                } else {
+                    assert(b[i] == xs[i - m.len()]);
+                }
             }
         }
     }

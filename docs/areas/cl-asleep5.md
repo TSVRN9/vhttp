@@ -24,4 +24,10 @@ TLS answered no flight (`uses_held::no_flight`, `lemma_flightless_close`), and `
   transport parameter). No Initial CRYPTO goes after that, so `hs_offered` is false and nothing is owed, but the premise still assumes it: to
   show it takes the order of the sends and TLS's answers over the run (a CRYPTO packet left an open connection, whose stream held the
   flight). `quic` and `quictls` have it for one moment only (`qs_ate::all_queued`, open connections).
-- A closing connection that a Stateless Reset drains: as cl-asleep4's note has it, not started.
+- **A closing connection that a Stateless Reset drains** is recorded now (`exact::reset_now`: `Act::Reset` for a connection that was open or
+  closing), so it is `closed_by_them` and owes no `Close`. It is recorded where the logs show the token as one to take
+  (`rfc_resets::reset_told`). Neither obstacle of cl-asleep4's note was in the way: the condition is read off the drained connection, and
+  only `timely`'s two private lemmas had to allow the act. Not proved: that every such drain shows its token. `quictls` promises only
+  `token_told` for it (`resets::drained_by`); `rfc_tokens::lemma_held_given` gives what is missing, except where the packet that closed
+  the connection also carried, behind the error, a NEW_CONNECTION_ID that retires the ID. There `reset_told` is false and `reset_ok`
+  would refuse the act too, so the premise still assumes it.
