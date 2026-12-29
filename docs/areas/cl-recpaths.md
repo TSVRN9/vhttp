@@ -72,3 +72,12 @@ cl-recpaths' own fix (5238c6fbc) is reverted: cl-pathact's fixed deadline is mer
 quic and quictls whole (seed 0), 24 shell modules (seed 0), the modules resolved or about the deadline on seeds 0-4, cargo test of
 quic, quictls and shell, textgate, rfc-quantity. Not checked: shell whole (rust_verify was killed for memory, six tries).
 `shell::gone_lift::lemma_why_told` (cl-pathact's, unchanged by the merge) is 118% of the limit when its module runs alone.
+
+## mm-past-full after the fixed deadline (2026-12-29; not built)
+
+From reading, not proved. The longer wait than `master::waits_until` is gone with cl-pathact's deadline. Under the named hypothesis
+road == `current_path` (row mm-path-act, quits/pathact), `to != current_path` is had by forgetting no active path, and the run of a
+packet taken between a deadline and its timer is that hypothesis's to show or to refuse. Left to build, all of it: recovery forgetting
+a path's bytes in flight and estimates (a new recovery step), quic giving a forgotten slot's PathId to a new address, `Act::Dropped`
+through the shell's weave, and the proofs that assume no life has `Dropped` (act_ok, amps, home*, kept_paths, room_told, placed,
+opened_from, heard_out, packets_left, woven). Analysis of each: the same note on phase-cl-recpaths-drop (76850eac6).
