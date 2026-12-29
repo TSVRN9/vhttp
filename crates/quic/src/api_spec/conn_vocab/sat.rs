@@ -128,7 +128,7 @@ pub open spec fn sat_base(z: SpecConn, zc: SpecConn, tp: TransportParams, tp_pee
     &&& z.cids.local_cids.sent_spec().len() == 0 && z.cids.local_cids.active_spec().len() == 1
     &&& z.cids.tokens_registered.len() == 0
     &&& z.cids.peer_cids.entries().len() == 1
-    &&& z.cids.peer_cids.entries()[0].2 is None && !z.cids.peer_cids.entries()[0].4
+    &&& z.cids.peer_cids.entries()[0].2 is None && z.cids.peer_cids.entries()[0].4 == 0
     &&& z.cids.peer_cids.received_cids() == Map::<u64, (Seq<u8>, Option<[u8; 16]>)>::empty().insert(0u64, (z.hs.ids@.client_scid, None))
     &&& z.spaces.sent_i.next_pn_spec() == 0
     &&& z.spaces.sent_h.next_pn_spec() == 0
@@ -763,7 +763,7 @@ proof fn lemma_sat_app(z: SpecConn, zc: SpecConn, tp: TransportParams, tp_peer: 
     assert(Seq::<crate::route::CidUpdate>::empty().skip(0) =~= Seq::<crate::route::CidUpdate>::empty());
     assert forall|t: [u8; 16]| !crate::cid::reset_match(z.cids.peer_cids.entries(), t@) by {
         let e = z.cids.peer_cids.entries();
-        assert forall|i: int| 0 <= i < e.len() implies !(#[trigger] e[i]).4 || !crate::cid::tok_is(e[i].2, t@) by {
+        assert forall|i: int| 0 <= i < e.len() implies !(#[trigger] e[i]).4 == 0 || !crate::cid::tok_is(e[i].2, t@) by {
             assert(i == 0);
         }
     }
@@ -835,6 +835,7 @@ pub proof fn lemma_sat_conn(z: SpecConn, zc: SpecConn, tp: TransportParams, tp_p
         conn_sat(z, zc, tp, tp_peer),
 {
     assert(conn_inv(z) && conn_inv(zc)) by {
+        crate::cid_went::lemma_unsent();
         reveal(crate::rfc_resets::used_sent);
         reveal(crate::rfc_dcids::dcids_theirs);
         crate::api_spec::ids_held::lemma_allowed_new(z.cids.local_cids, z.hs.peer_tp);
@@ -919,6 +920,7 @@ pub open spec fn sat_frame() -> SpecFrame {
 pub open spec fn sat_open_zp(w: SatOpen) -> bool {
     let z = w.zp;
     &&& z.now == 0
+    &&& z.redraw_at == u64::MAX
     &&& z.hs.hs_path == 0
     &&& z.paths.paths.wf()
     &&& z.hs.hs_dl == hs_deadline(0)
@@ -966,7 +968,7 @@ pub open spec fn sat_open_zp(w: SatOpen) -> bool {
     &&& crate::rfc_conn::levels_fresh(crate::conn::rxq_of(z))
     &&& z.cids.tokens_registered.len() == 0
     &&& z.cids.peer_cids.entries().len() == 1
-    &&& z.cids.peer_cids.entries()[0].2 is None && !z.cids.peer_cids.entries()[0].4
+    &&& z.cids.peer_cids.entries()[0].2 is None && z.cids.peer_cids.entries()[0].4 == 0
     &&& z.out_log.len() == 0
     &&& z.tls_out == crate::api_spec::crypto_log::SpecTlsOut::none(z.tls_out.key)
     &&& z.rx_log.len() == 0
@@ -1035,6 +1037,8 @@ pub open spec fn sat_open_views(w: SatOpen, p: SatOpenParts) -> bool {
         lc: SpecLifecycle { idle: IdleTimer { last: w.zo.now, eliciting_since_rx: false }, ..w.zo.lc },
         streams: SpecStreams { streams: Some(p.s1), dead: None, events: p.ev1 },
         rx_log: w.zo.rx_log.push(crate::api_spec::conn_view::RxPkt { path: 0, now: 0, sent: w.zo.out_log.len(), p: w.pkt }),
+        // RFC 9000 §5.1.1: the connection is short of IDs, so the datagram leaves the redraw due at once.
+        redraw_at: w.zo.now,
         ..w.zo
     }
     &&& w.zs.spaces.recv_1.received_pns() == Set::<u64>::empty().insert(0)
@@ -1514,7 +1518,7 @@ proof fn lemma_sat_open_inv1(z: SpecConn, tp: TransportParams)
         z.paths.paths.wf(),
         z.hs.hs_path == 0,
         z.rx_log.len() <= 1,
-        z.cids.peer_cids.entries().len() == 1 && !z.cids.peer_cids.entries()[0].4,
+        z.cids.peer_cids.entries().len() == 1 && z.cids.peer_cids.entries()[0].4 == 0,
         sat_unsent(z.lc.lc),
         z.cids.local_cids.active_spec().len() == 1,
         !(z.hs.hs_done is Sent) && !(z.hs.hs_done is Acked) && (z.live.complete ==> z.hs.hs_done is Pending),
@@ -1530,6 +1534,7 @@ proof fn lemma_sat_open_inv1(z: SpecConn, tp: TransportParams)
     z.crypto.ctx_h.lemma_wf();
     crate::api_spec::conn_flown::lemma_flown_none(z);
     crate::api_spec::conn_crypt::lemma_crypt_none(z.crypto.ctx_i, z.crypto.ctx_h, z.ld);
+    crate::cid_went::lemma_unsent();
     reveal(crate::rfc_resets::used_sent);
     crate::api_spec::ids_held::lemma_allowed_new(z.cids.local_cids, z.hs.peer_tp);
     assert(crate::rfc_dcids::dcids_theirs(z)) by {
@@ -1621,7 +1626,7 @@ spec fn sat_half_b(z: SpecConn) -> bool {
     &&& z.paths.paths.wf()
     &&& z.hs.hs_path == 0
     &&& z.rx_log.len() <= 1
-    &&& z.cids.peer_cids.entries().len() == 1 && !z.cids.peer_cids.entries()[0].4
+    &&& z.cids.peer_cids.entries().len() == 1 && z.cids.peer_cids.entries()[0].4 == 0
     &&& sat_unsent(z.lc.lc) && z.cids.local_cids.active_spec().len() == 1
 }
 
@@ -2465,10 +2470,11 @@ pub open spec fn sat_open_ready(z: SpecConn, tp_peer: TransportParams) -> bool {
     &&& crate::conn::n9_polled(z)
     &&& z.cids.tokens_registered.len() == 0
     &&& z.cids.peer_cids.entries().len() == 1
-    &&& z.cids.peer_cids.entries()[0].2 is None && !z.cids.peer_cids.entries()[0].4
+    &&& z.cids.peer_cids.entries()[0].2 is None && z.cids.peer_cids.entries()[0].4 == 0
     &&& z.streams.streams matches Some(s) && s.wf()
     &&& z.streams.dead is None
     &&& z.polled.len() == 0
+    &&& z.redraw_at == u64::MAX
 }
 
 /// No timer on a ready view but that of the one ACK owed, `max_ack_delay` after its packet came at time 0: no idle timeout
@@ -2726,7 +2732,7 @@ proof fn lemma_sat_open_at(z: SpecConn, tp_peer: TransportParams)
     assert(Seq::<crate::route::CidUpdate>::empty().skip(0) =~= Seq::<crate::route::CidUpdate>::empty());
     assert forall|t: [u8; 16]| !crate::cid::reset_match(z.cids.peer_cids.entries(), t@) by {
         let e = z.cids.peer_cids.entries();
-        assert forall|i: int| 0 <= i < e.len() implies !(#[trigger] e[i]).4 || !crate::cid::tok_is(e[i].2, t@) by {
+        assert forall|i: int| 0 <= i < e.len() implies !(#[trigger] e[i]).4 == 0 || !crate::cid::tok_is(e[i].2, t@) by {
             assert(i == 0);
         }
     }
@@ -2790,7 +2796,7 @@ proof fn lemma_sat_open_tx(z: SpecConn, tp_peer: TransportParams)
     assert(Seq::<crate::route::CidUpdate>::empty().skip(0) =~= Seq::<crate::route::CidUpdate>::empty());
     assert forall|t: [u8; 16]| !crate::cid::reset_match(z.cids.peer_cids.entries(), t@) by {
         let e = z.cids.peer_cids.entries();
-        assert forall|i: int| 0 <= i < e.len() implies !(#[trigger] e[i]).4 || !crate::cid::tok_is(e[i].2, t@) by {
+        assert forall|i: int| 0 <= i < e.len() implies !(#[trigger] e[i]).4 == 0 || !crate::cid::tok_is(e[i].2, t@) by {
             assert(i == 0);
         }
     }
@@ -3301,6 +3307,7 @@ proof fn lemma_sat_blocked(z: SpecConn)
         z.spaces.recv_1.eliciting_since_ack() == 0,
         z.hs.hs_dl > 0,
         z.lc.lc.phase_spec() is Open,
+        z.redraw_at == u64::MAX,
     ensures
         z.v_timers_later(0),
 {
@@ -3720,6 +3727,7 @@ proof fn lemma_timers_same(a: SpecConn, b: SpecConn, t: u64)
         a.v_idle_term() == b.v_idle_term(),
         a.v_hs_term() == b.v_hs_term(),
         a.v_pto_spec() == b.v_pto_spec(),
+        a.redraw_at == b.redraw_at,
         forall|k: PacketKind| #[trigger] a.v_rs_term(k) == b.v_rs_term(k),
         a.v_timers_later(t),
     ensures
@@ -3737,6 +3745,7 @@ proof fn lemma_sat_released_terms(w: SatOpen, p: SatOpenParts)
         sat_open_base(w, p),
     ensures
         w.zs.lc == w.zr.lc,
+        w.zs.redraw_at == w.zr.redraw_at,
         w.zs.paths == w.zr.paths,
         w.zs.v_idle_term() == w.zr.v_idle_term(),
         w.zs.v_hs_term() == w.zr.v_hs_term(),
@@ -4077,11 +4086,12 @@ pub proof fn lemma_sat_open(w: SatOpen, p: SatOpenParts)
     }
     lemma_sat_open_trace(w, p);
     lemma_sat_open_limits(w, p);
-    assert(conn_sat_open_at(w.zu, w.tp_peer)) by {
+    let zu = SpecConn { redraw_at: u64::MAX, ..w.zu };
+    assert(conn_sat_open_at(zu, w.tp_peer)) by {
         lemma_sat_open_inv(w, p);
-        assert(sat_open_ready(w.zu, w.tp_peer));
-        lemma_sat_room(w.zu);
-        lemma_sat_open_at(w.zu, w.tp_peer);
+        assert(sat_open_ready(zu, w.tp_peer));
+        lemma_sat_room(zu);
+        lemma_sat_open_at(zu, w.tp_peer);
     }
 }
 

@@ -393,6 +393,9 @@ pub struct Connection {
     /// N9 (cid_log.rs): the CIDs issued (`local_cids.issued()`), written by `issue_cids` only; how many of them a
     /// poll has taken; the original DCID while its `Add` is unpolled.
     issued_g: Ghost<Seq<Seq<u8>>>,
+    /// The timer that redraws a connection ID still owed (cids.rs): the clock at the last datagram that left the connection
+    /// short of one; `u64::MAX`: none. `issue_cids` clears it, so each datagram arms it at most once.
+    redraw_at: u64,
     add_mark: Ghost<nat>,
     od_add: Ghost<Seq<Seq<u8>>>,
     /// N11 (cid_route.rs): the CIDs the last poll left routed, written by `poll_cid_updates` only; how many polls
