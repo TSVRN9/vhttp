@@ -809,9 +809,8 @@ pub open spec fn conn_step_on_reset_candidate(old: SpecConn, new: SpecConn, tail
     &&& new.v_out_log() == old.v_out_log()
     // The clock is the call's, a match or none: a close that HTTP/3 makes after it starts its period then (§10.2).
     &&& new.v_now_spec() == crate::api_spec::ld_run::clamped(now, old.v_now_spec())
-    &&& old.v_reset_matches(tail) && old.v_phase_spec() is Open ==> new.v_phase_spec() is Draining
-    &&& old.v_reset_matches(tail) ==> !(new.v_phase_spec() is Open)
     &&& !old.v_reset_matches(tail) ==> new.v_phase_spec() == old.v_phase_spec()
+    &&& old.v_phase_spec() is Open && !(new.v_phase_spec() is Open) ==> new.v_phase_spec() is Draining
     &&& new.v_close_spec() == old.v_close_spec() && new.v_closes() == old.v_closes()
     &&& new.v_phase_spec() is Closing ==> old.v_phase_spec() is Closing
     &&& forall|q: PathId| #[trigger] new.v_amp_trace(q) == old.v_amp_trace(q)
@@ -833,6 +832,18 @@ pub open spec fn conn_step_on_reset_candidate(old: SpecConn, new: SpecConn, tail
     &&& conn_shut_now(old, new)
     // 9b P4: the recorded close (api_spec/p9c.rs, conn/stream_count.rs).
     &&& crate::rfc_resets::reset_so(old, new, tail)
+}
+
+//= https://www.rfc-editor.org/rfc/rfc9000#section-10.3.1
+//# If the last 16 bytes of the datagram are identical in value to a
+//# stateless reset token, the endpoint MUST enter the draining period
+//# and not send any further packets on this connection.
+/// `on_reset_candidate` of a datagram that came by `path`: a token of an ID sent with on that path ends the connection, and no
+/// other does (§10.3.1 compares with the tokens of the datagram's remote address).
+pub open spec fn conn_reset_at(old: SpecConn, new: SpecConn, tail: Seq<u8>, path: PathId) -> bool {
+    &&& old.v_reset_matches_on(tail, path) && old.v_phase_spec() is Open ==> new.v_phase_spec() is Draining
+    &&& old.v_reset_matches_on(tail, path) ==> !(new.v_phase_spec() is Open)
+    &&& !old.v_reset_matches_on(tail, path) ==> new.v_phase_spec() == old.v_phase_spec()
 }
 
 /// `on_timeout` writes none of these (tools/sc_conn_view.py, from its body; ConnApi's fill proves it).

@@ -1,8 +1,8 @@
 diff --git a/crates/quic/src/conn/close.rs b/crates/quic/src/conn/close.rs
-index 19425a978..3e0e24dae 100644
+index 41bf59511..3f9491417 100644
 --- a/crates/quic/src/conn/close.rs
 +++ b/crates/quic/src/conn/close.rs
-@@ -248,7 +248,6 @@ impl Connection {
+@@ -324,7 +324,6 @@ impl Connection {
      {
          let now = self.now;
          let none: Vec<u8> = Vec::new();

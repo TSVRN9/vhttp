@@ -741,6 +741,7 @@ proof fn lemma_unprotect_at_kp_bounds(
 
 /// A packet `rfc_unprotect_kp` opens carries at most the bytes it consumes, as CRYPTO data and as load
 /// (`crypto_count.rs`'s `lemma_unprotect_crypto`/`_load` with the key phase).
+#[verifier::spinoff_prover]
 pub(super) proof fn lemma_unprotect_kp_bounds(
     b: Seq<u8>,
     keys: Seq<Option<SpecKeyPair>>,

@@ -1,4 +1,4 @@
-//! `master::gone_ok` of a connection whose close was held back: the client had never proved its address, a packet brought a reason to close that the
+//! `master::gone_ok` of a connection whose close was held back: the client had yet to prove its address, a packet brought a reason to close that the
 //! server need not act on (`may_close`), and the limit of RFC 9000 §8.1 had no room for the CONNECTION_CLOSE (`shut_unsaid`). What the statement
 //! asks of the close is that it did not fit (`!close_fits`); what is said here of the history (`closed_held`) says nothing of the limit: the close
 //! never went, the address was never proved, and the client sent nothing after the datagram with that packet. That the bytes did not allow it is
@@ -59,7 +59,7 @@ pub open spec fn silent_after(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>,
 /// (`took_last`). No datagram went since, the close none at all; nothing else had ended the connection; the client never proved the address the
 /// connection is on (`current_path`, the one address of a client that stayed) and sent nothing more from there. The packet's frames give no shorter period than the whole packet (`ended_for`).
 pub open spec fn held_close_at(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, at: int, s: int) -> bool {
-    &&& took_last(a, s) && !asks_retire(a[s])
+    &&& took_last(a, s)
     &&& exists|app: bool, c: u64| #[trigger] may_close(h, cfg, l, a.take(s + 1), app, c)
     &&& forall|i: int| s < i < a.len() ==> !((#[trigger] a[i]) is Sent)
     &&& !end_told(h, a, at) && !asked_ever(h, a)
@@ -69,7 +69,7 @@ pub open spec fn held_close_at(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>
     &&& silent_after(h, cfg, l, a, s, current_path(h, cfg, l, a))
 }
 
-/// A close of ours that the limit of §8.1 held back from a client that had not proved its address, and no other ground of a drop
+/// A close of ours that the limit of §8.1 held back from a client that had yet to prove its address, and no other ground of a drop
 /// (carryover e5-deadlines).
 pub open spec fn closed_held(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, at: int) -> bool {
     exists|s: int| #[trigger] held_close_at(h, cfg, l, a, at, s)
@@ -698,7 +698,7 @@ proof fn lemma_why_timed(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, unit
 proof fn lemma_held_took(h: Seq<Ev>, cfg: SpecConfig, l: Life, s: int)
     requires
         l.acts.len() > 0 && l.acts.last() is Gone,
-        gone_took(h, cfg, l),
+        crate::gone_first::took_whole(h, cfg, l),
         held_close_at(h, cfg, l, l.acts.drop_last(), l.acts.last()->Gone_at, s),
     ensures
         ({
@@ -710,6 +710,7 @@ proof fn lemma_held_took(h: Seq<Ev>, cfg: SpecConfig, l: Life, s: int)
 {
     let (a, at) = (l.acts.drop_last(), l.acts.last()->Gone_at);
     assert(took_last(a, s));
+    assert(crate::gone_first::took_far(a, s));
     reveal(end_told);
 }
 
@@ -767,7 +768,7 @@ proof fn lemma_held_ok(h: Seq<Ev>, cfg: SpecConfig, l: Life, s: int)
         crate::gone_idle::clocked(h, l),
         crate::gone_closed::stays(h, cfg, l, l.acts.drop_last(), s + 1),
         l.acts.len() > 0 && l.acts.last() is Gone,
-        gone_took(h, cfg, l),
+        crate::gone_first::took_whole(h, cfg, l),
         held_close_at(h, cfg, l, l.acts.drop_last(), l.acts.last()->Gone_at, s),
         last_tick(l.acts.drop_last()) matches Some(t) && !close_fits(h, cfg, l, l.acts.drop_last(), t as nat, current_path(h, cfg, l, l.acts.drop_last())),
     ensures
@@ -791,7 +792,7 @@ proof fn lemma_held_over(h: Seq<Ev>, cfg: SpecConfig, l: Life, s: int)
         crate::gone_idle::clocked(h, l),
         crate::gone_closed::stays(h, cfg, l, l.acts.drop_last(), s + 1),
         l.acts.len() > 0 && l.acts.last() is Gone,
-        gone_took(h, cfg, l),
+        crate::gone_first::took_whole(h, cfg, l),
         held_close_at(h, cfg, l, l.acts.drop_last(), l.acts.last()->Gone_at, s),
         !exists|n: int| #[trigger] waited_at(h, cfg, l, l.acts.drop_last(), n),
     ensures
@@ -801,6 +802,7 @@ proof fn lemma_held_over(h: Seq<Ev>, cfg: SpecConfig, l: Life, s: int)
         forall|v: int| s + 1 <= v < l.acts.len() - 1 ==> !((#[trigger] l.acts.drop_last()[v]) is Opened) && !(l.acts.drop_last()[v] is Sent),
         time_of(h, l.acts.drop_last().take(s + 1)) + kept_for(h, cfg, l, l.acts.drop_last().take(s + 1), false) <= time_of(h, l.acts.drop_last()),
 {
+    hide(kept_for);
     let a = l.acts.drop_last();
     lemma_held_took(h, cfg, l, s);
     assert(took_last(a, s) && 0 < s < a.len());
@@ -941,7 +943,7 @@ pub proof fn lemma_gone_held(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, 
         one_clock(h),
         crate::gone_idle::clocked(h, ls[j]),
         ls[j].acts.len() > 0 && ls[j].acts.last() is Gone,
-        gone_took(h, cfg, ls[j]),
+        crate::gone_first::took_whole(h, cfg, ls[j]),
         closed_held(h, cfg, ls[j], ls[j].acts.drop_last(), ls[j].acts.last()->Gone_at),
     ensures
         gone_ok(h, cfg, ls[j], ls[j].acts.drop_last()),

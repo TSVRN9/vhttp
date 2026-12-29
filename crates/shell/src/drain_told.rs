@@ -17,9 +17,12 @@ use quic::api_spec::conn_api::route_spec;
 use quic::api_spec::conn_view::SpecConn;
 use quic::datagram::PathId;
 use quic::h3s_event::AppEvent;
+use quic::api_spec::numbered::spent_all;
 use quic::rfc_conn::pkt_closes;
 use quic::route::{ConnId, SpecRoute};
 use quictls::api::qs_reset_step;
+#[cfg(verus_keep_ghost)]
+use quic::rfc_resets::reset_told;
 use quictls::api_spec::qs_step::*;
 use quictls::api_spec::qs_view::{SpecQuicServer, SpecRand};
 use quictls::ends::*;
@@ -28,7 +31,10 @@ use quictls::resets::{peer_closed, quiet, tail_of};
 verus! {
 
 /// What a call does that concerns this: `datagram`, one that came for the connection.
-pub open spec fn moved_as(a: SpecConn, b: SpecConn, datagram: bool) -> bool {
+pub open spec fn moved_as(a: SpecConn, b: SpecConn, datagram: bool, timer: bool) -> bool {
+    &&& quic::conn::log_grown(a.out_log, b.out_log)
+    // A connection is over for a frame that retires IDs, for numbers used up, or by a timer.
+    &&& !(a.v_phase_spec() is Closed) && b.v_phase_spec() is Closed ==> crate::gone::retire_end(b) || spent_all(b.out_log) || timer
     &&& !(a.v_phase_spec() is Open) ==> b.rx_log == a.rx_log
     &&& b.v_phase_spec() is Open ==> a.v_phase_spec() is Open
     &&& b.v_phase_spec() is Closing ==> a.v_phase_spec() is Open || a.v_phase_spec() is Closing
@@ -43,15 +49,34 @@ proof fn lemma_as_over(a: SpecConn, b: SpecConn, t: Option<Seq<u8>>, timed: bool
         call_over(a, b, t, timed),
         t is Some ==> datagram,
     ensures
-        moved_as(a, b, datagram),
+        moved_as(a, b, datagram, timed),
 {
     reveal(call_over);
 }
 
 proof fn lemma_still_as(a: SpecConn)
     ensures
-        moved_as(a, a, false),
+        moved_as(a, a, false, false),
 {
+}
+
+/// A send keeps a closed connection's reason: its paths and the packets it took.
+proof fn lemma_retired_send(p: SpecQuicServer, now: u64, q: SpecQuicServer, to: Option<PathId>, b: Seq<u8>)
+    requires
+        transmit_step(p, now, q, to, b),
+    ensures
+        p.h3s.conn.v_phase_spec() is Closed && crate::gone::retire_end(p.h3s.conn) ==> crate::gone::retire_end(q.h3s.conn),
+{
+    let (a, c) = (p.h3s.conn, q.h3s.conn);
+    lemma_over_transmit(p, now, q, to, b);
+    reveal(call_over);
+    crate::units_g::qsg_needs::lemma_qsg_paths(p, q, if to is Some { to->Some_0 } else { 0 });
+    crate::gone::lemma_held_same(p, q);
+    if a.v_phase_spec() is Closed && crate::gone::retire_end(a) {
+        let (x, y) = choose|x: PathId, y: PathId| #[trigger] a.paths.paths.has(x) && #[trigger] a.paths.paths.has(y) && x != y;
+        assert(c.paths.paths.has(x) && c.paths.paths.has(y));
+        assert(c.rx_log == a.rx_log);
+    }
 }
 
 #[verifier::spinoff_prover]
@@ -61,7 +86,7 @@ proof fn lemma_chain_as(old: SpecServer, c: ConnId, now: u64, new: SpecServer, c
         old.hist.len() <= new.hist.len(),
         0 <= i < chain.len(),
     ensures
-        moved_as(chain[0].h3s.conn, chain[i].h3s.conn, false),
+        moved_as(chain[0].h3s.conn, chain[i].h3s.conn, false, false),
     decreases i,
 {
     if i > 0 {
@@ -73,11 +98,14 @@ proof fn lemma_chain_as(old: SpecServer, c: ConnId, now: u64, new: SpecServer, c
             let b = new.hist[old.hist.len() + i - 1]->Sent_bytes;
             assert(transmit_step(p, now, q, Some(paths[i - 1]), b));
             lemma_over_transmit(p, now, q, Some(paths[i - 1]), b);
+            lemma_retired_send(p, now, q, Some(paths[i - 1]), b);
             lemma_as_over(p.h3s.conn, q.h3s.conn, None, false, false);
         } else if !(k > 0 && chain[k + 1] == chain[k]) {
             lemma_over_transmit(p, now, q, None, Seq::empty());
+            lemma_retired_send(p, now, q, None, Seq::empty());
             lemma_as_over(p.h3s.conn, q.h3s.conn, None, false, false);
         }
+        quic::api_spec::numbered::lemma_spent_grown(p.h3s.conn.out_log, q.h3s.conn.out_log);
     }
 }
 
@@ -90,12 +118,16 @@ pub proof fn lemma_unit_as(old: SpecServer, u: Unit, new: SpecServer, c: ConnId)
         old.slots.contains_key(c),
         new.slots.contains_key(c),
     ensures
-        moved_as(old.slots[c].q.h3s.conn, new.slots[c].q.h3s.conn, u is Datagram),
+        moved_as(old.slots[c].q.h3s.conn, new.slots[c].q.h3s.conn, u is Datagram, u is Timer),
+        // and a timer that does so is one that would by itself
+        u is Timer && old.slots[c].q.h3s.conn.v_phase_spec() is Open && new.slots[c].q.h3s.conn.v_phase_spec() is Closed ==> crate::gone::times_out(old, u, new, c),
 {
+    hide(dispatch_ok);
     let (p, q) = (old.slots[c].q, new.slots[c].q);
     lemma_still_as(p.h3s.conn);
     match u {
         Unit::Datagram { d, from, now, rnd } => {
+            reveal(dispatch_ok);
             assert(dispatch_ok(old, d, from, now, rnd, new));
             match shell_route(old, d, from) {
                 SpecRoute::Existing(e) => {
@@ -262,6 +294,38 @@ proof fn lemma_slot_told(old: SpecServer, u: Unit, new: SpecServer, w: World, c:
     }
 }
 
+/// The connection drains, and the datagram of `u` ends in a token to take, as the logs say it (RFC 9000 §10.3.1).
+pub open spec fn drained_reset(u: Unit, v: SpecConn) -> bool {
+    u matches Unit::Datagram { d, .. } && v.v_phase_spec() is Draining && d.len() >= 21 && reset_told(v, d.subrange(d.len() - 16, d.len() as int))
+}
+
+/// The unit that drained an open connection by a token to take says the reset.
+#[verifier::spinoff_prover]
+pub proof fn lemma_reset_at_unit(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, i: int, c: ConnId)
+    requires
+        run_ok(h, cfg, run, units),
+        server_ok_run(h, cfg, run, units),
+        0 <= i < units.len(),
+        run[i].slots.contains_key(c),
+        run[i + 1].slots.contains_key(c),
+        run[i].slots[c].q.h3s.conn.v_phase_spec() is Open,
+        !peer_closed(run[i].slots[c].q.h3s.conn, run[i + 1].slots[c].q.h3s.conn),
+        units[i] is Datagram,
+        drained_reset(units[i], run[i + 1].slots[c].q.h3s.conn),
+        led_of(run, units, i + 1).0.who.contains_key(c),
+    ensures
+        was_reset(led_of(run, units, i + 1).0.ls[led_of(run, units, i + 1).0.who[c]].acts),
+{
+    hide(server_ok_run);
+    lemma_told_upto(h, cfg, run, units, i);
+    lemma_unit_has(h, cfg, run, units, i);
+    let (old, u, new, w, w3) = (run[i], units[i], run[i + 1], led_of(run, units, i).0, led_of(run, units, i + 1).0);
+    let w2 = acts_next(old, u, new, w);
+    assert(w2.who.contains_key(c));
+    lemma_reset_said(old, u, new, w, c);
+    assert(w3.ls[w3.who[c]].acts == w2.ls[w2.who[c]].acts);
+}
+
 /// A datagram that left an open connection drained with no close, and none of the client's: the life says it was reset.
 #[verifier::spinoff_prover]
 proof fn lemma_reset_said(old: SpecServer, u: Unit, new: SpecServer, w: World, c: ConnId)
@@ -273,7 +337,7 @@ proof fn lemma_reset_said(old: SpecServer, u: Unit, new: SpecServer, w: World, c
         old.slots.contains_key(c),
         new.slots.contains_key(c),
         old.slots[c].q.h3s.conn.v_phase_spec() is Open,
-        quiet(new.slots[c].q.h3s.conn),
+        quiet(new.slots[c].q.h3s.conn) || drained_reset(u, new.slots[c].q.h3s.conn),
         !peer_closed(old.slots[c].q.h3s.conn, new.slots[c].q.h3s.conn),
         acts_next(old, u, new, w).who.contains_key(c),
     ensures
@@ -298,10 +362,10 @@ proof fn lemma_reset_said(old: SpecServer, u: Unit, new: SpecServer, w: World, c
         let (dg, from, now, rnd) = (u->Datagram_d, u->Datagram_from, u->Datagram_now, u->Datagram_rnd);
         assert(dispatch_ok(old, dg, from, now, rnd, new));
     }
-    assert(reset_now(p, q));
-    assert(said_acts(p, q, m.ls[j].acts, at) == seq![Act::Reset { at: at->0 }]);
+    assert(reset_now(p, q, at->Some_0.1));
+    assert(said_acts(p, q, m.ls[j].acts, at) == seq![Act::Reset { at: at->Some_0.0 }]);
     let y = w2.ls[j].acts;
-    assert(y == m.ls[j].acts + seq![Act::Reset { at: at->0 }]);
+    assert(y == m.ls[j].acts + seq![Act::Reset { at: at->Some_0.0 }]);
     assert(y[m.ls[j].acts.len() as int] is Reset);
 }
 

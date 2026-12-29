@@ -711,6 +711,9 @@ impl Connection {
             final(self).poll_left() < old(self).poll_left(),
             final(self).lc.phase_spec() is Closing,
             final(self).now == old(self).now,
+            final(self).lc.may_spec() == old(self).lc.may_spec(),
+            final(self).lc.close_spec() == old(self).lc.close_spec(),
+            final(self).lc.closes_spec() == old(self).lc.closes_spec() + 1,
             final(self).lc.deadline_spec() == if old(self).lc.choice_spec() && !old(self).lc.first_sent_spec() {
                 Some(crate::lifecycle::restart_at(old(self).lc.deadline_spec(), old(self).now, final(self).pto_spec()))
             } else {

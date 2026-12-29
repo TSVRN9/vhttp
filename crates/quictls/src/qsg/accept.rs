@@ -663,6 +663,7 @@ proof fn lemma_first_step(c: SpecConn, k: Seq<Option<SpecKeyPair>>, failed: nat,
     requires
         conn_fresh(c, d.len()),
         born_logged(s1, d),
+        crate::api_spec::tls_broke::born_clean(s1),
         accept_fresh(s1, c),
         s1.keys == k && k.len() == 3,
         s1.kp is None && s1.sec is None && s1.failed_lh == failed,
@@ -675,6 +676,8 @@ proof fn lemma_first_step(c: SpecConn, k: Seq<Option<SpecKeyPair>>, failed: nat,
         first_step(c, k, failed, s1, s2, now, r, d),
         kp_pre(s2),
         qs_events(s2) <= d.len(),
+        s2.h3s.conn.v_phase_spec() is Open ==> v_crypto_held_ok(s2.h3s.conn),
+        v_loads_ok(s2.h3s.conn),
 {
     reveal(conn_fresh);
     reveal(first_step);
@@ -877,6 +880,32 @@ proof fn lemma_fresh_logged(s0: SpecQuicServer, q: SpecQuicServer, c: SpecConn, 
     lemma_ended_hs_same(q, s0);
 }
 
+/// A log linked to an open connection has no packet refused.
+proof fn lemma_fresh_unrefused(q: SpecQuicServer)
+    requires
+        crate::api_spec::qs_link::link_ok(q),
+    ensures
+        q.h3s.conn.v_phase_spec() is Open ==> crate::api_spec::qs_link::none_refused(q.log),
+{
+    reveal(crate::api_spec::qs_link::taken_same);
+}
+
+/// An open connection that holds its invariant judged every frame it took.
+proof fn lemma_fresh_clean(v: SpecQuicServer)
+    requires
+        conn_inv(v.h3s.conn),
+        v.h3s.conn.v_phase_spec() is Open ==> crate::api_spec::qs_link::none_refused(v.log),
+    ensures
+        crate::api_spec::tls_broke::born_clean(v),
+{
+    assert(quic::rfc_conn::conn_lawful(v.h3s.conn)) by {
+        reveal(quic::rfc_conn::conn_lawful);
+    }
+    if v.h3s.conn.v_phase_spec() is Open {
+        quic::rfc_conn::lemma_lawful_open(v.h3s.conn);
+    }
+}
+
 /// The glue around the accepted connection, `s0` but for its log, and that log.
 #[verifier::spinoff_prover]
 proof fn lemma_fresh_server(s0: SpecQuicServer, c: SpecConn, n: nat, failed: nat, x: Accepting) -> (log: Seq<TlsCall>)
@@ -907,6 +936,7 @@ proof fn lemma_fresh_server(s0: SpecQuicServer, c: SpecConn, n: nat, failed: nat
             &&& kp_pre(q)
             &&& born_logged(q, x.d)
         }),
+        c.v_phase_spec() is Open ==> crate::api_spec::qs_link::none_refused(log),
         held_ok_plus(c, n),
         v_loads_ok(c),
 {
@@ -921,6 +951,7 @@ proof fn lemma_fresh_server(s0: SpecQuicServer, c: SpecConn, n: nat, failed: nat
     hide(v_loads_ok);
     lemma_fresh_held(s0, c, n);
     let log = lemma_fresh_log(s0, c, failed, x);
+    lemma_fresh_unrefused(SpecQuicServer { log, ..s0 });
     lemma_fresh_logged(s0, SpecQuicServer { log, ..s0 }, c, x.d);
     log
 }
@@ -944,11 +975,73 @@ pub open spec fn first_step(c: SpecConn, k: Seq<Option<SpecKeyPair>>, failed: na
     &&& s1.keys == k
     &&& s1.kp is None && s1.sec is None && s1.failed_lh == failed
     &&& born_logged(s1, d)
+    &&& crate::api_spec::tls_broke::born_clean(s1)
     &&& qs_ensures_tls_step(s1, s2, now, r, d.len())
     &&& s2.stash == s1.stash
     &&& kp_ok(s1)
     &&& kp_step(s1, s2)
     &&& crate::api_spec::tls_broke::tls_told(s1, s2)
+}
+
+/// What `born_told` says of the datagram's step, from `conn_from`.
+#[verifier::spinoff_prover]
+proof fn lemma_told_conn(d: Seq<u8>, path: PathId, now: u64, rand: Seq<u8>, tp: TransportParams,
+    k: Seq<Option<SpecKeyPair>>, c: SpecConn, failed: nat)
+    requires
+        conn_from(d, path, now, rand, tp, k, c, failed),
+    ensures
+        accept_datagram_step(d, path, now, rand, tp, k, Some(c)),
+{
+    reveal(conn_from);
+}
+
+/// ... and of TLS's first step, from `first_step`.
+#[verifier::spinoff_prover]
+proof fn lemma_told_first(c: SpecConn, k: Seq<Option<SpecKeyPair>>, failed: nat, s1: SpecQuicServer, s2: SpecQuicServer,
+    now: u64, r: SpecRand, d: Seq<u8>)
+    requires
+        first_step(c, k, failed, s1, s2, now, r, d),
+    ensures
+        s1.h3s.conn == c,
+        crate::api_spec::tls_broke::born_clean(s1),
+        born_logged(s1, d),
+        qs_ensures_tls_step(s1, s2, now, r, d.len()),
+{
+    hide(qs_ensures_tls_step);
+    hide(crate::api_spec::tls_broke::born_clean);
+    reveal(first_step);
+    lemma_fresh_conn(s1, c);
+}
+
+/// `born_told` from its parts.
+#[verifier::spinoff_prover]
+proof fn lemma_born_told(d: Seq<u8>, path: PathId, now: u64, r: SpecRand, tp: TransportParams, q: SpecQuicServer,
+    ev: Seq<AppEvent>, k: Seq<Option<SpecKeyPair>>, c: SpecConn, s1: SpecQuicServer, s2: SpecQuicServer)
+    requires
+        accept_datagram_step(d, path, now, r.conn, tp, k, Some(c)),
+        s1.h3s.conn == c,
+        crate::api_spec::tls_broke::born_clean(s1),
+        born_logged(s1, d),
+        qs_ensures_tls_step(s1, s2, now, r, d.len()),
+        qs_ensures_settle(s2, q, Seq::empty(), ev),
+        kp_ok(s2),
+        kp_step(s2, q),
+    ensures
+        crate::api_spec::qs_kp::born_told(d, path, now, r, tp, q, ev, k, c, s1, s2),
+{
+    hide(qs_ensures_tls_step);
+    hide(qs_ensures_settle);
+    hide(crate::api_spec::tls_broke::born_clean);
+    reveal(crate::api_spec::qs_kp::born_told);
+    lemma_kp_step_glue(s2, q);
+}
+
+proof fn lemma_fresh_conn(s1: SpecQuicServer, c: SpecConn)
+    requires
+        accept_fresh(s1, c),
+    ensures
+        s1.h3s.conn == c,
+{
 }
 
 /// `accepted_ok` from its parts.
@@ -980,6 +1073,9 @@ proof fn lemma_started(d: Seq<u8>, path: PathId, now: u64, r: SpecRand, tp: Tran
     lemma_kp_step_glue(s1, s2);
     lemma_kp_step_glue(s2, q);
     assert(crate::api_spec::qs_step::accept_mid(d, path, now, r, tp, q, ev, k, c, s1, s2));
+    lemma_told_conn(d, path, now, r.conn, tp, k, c, failed);
+    lemma_told_first(c, k, failed, s1, s2, now, r, d);
+    lemma_born_told(d, path, now, r, tp, q, ev, k, c, s1, s2);
     reveal(accept_mid_kp);
     lemma_accepted_ok(d, path, now, r, tp, q, ev, k, c, s1, s2);
 }
@@ -1181,6 +1277,7 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
             ended_ok(q.view()) && ended_hs(q.view()),
             kp_pre(q.view()),
             born_logged(q.view(), x.d),
+            crate::api_spec::tls_broke::born_clean(q.view()),
             conn_inv(c),
             held_ok_plus(c, n),
             v_loads_ok(c),
@@ -1220,6 +1317,9 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
         let ghost s0 = q.view();
         let ghost log = lemma_fresh_server(s0, c, n, failed as nat, x);
         q.log = Ghost(log);
+        proof {
+            lemma_fresh_clean(q.view());
+        }
         q
     }
 
@@ -1257,6 +1357,7 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
             old(b).n() - final(b).n() <= x_fresh() + x_tls_step(d@.len() as nat),
             sized() && S::capped() ==> final(b).asked() <= old(b).asked() + MAX_SERVER_TP_LEN + m_tls_new(MAX_SERVER_TP_LEN as nat) + 2 * m_feed() + m_h3s_close(0),
     {
+        hide(qsg_core_ok);
         let ghost c = s.view().conn;
         let ghost k = keys.deep_view();
         let mut q = Self::fresh_server(cfg, s, keys, failed, Ghost(d@.len() as nat), Ghost(c), Ghost(x), Tracked(b));
