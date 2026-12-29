@@ -390,7 +390,7 @@ proof fn lemma_unit_reset(old: SpecServer, u: Unit, new: SpecServer, c: ConnId)
 }
 
 /// A `Reset` among what a unit's end says of a connection is all of it.
-proof fn lemma_said_reset(p: Option<SpecQuicServer>, q: SpecQuicServer, a: Seq<Act>, at: Option<(int, Seq<u8>)>, i: int)
+pub proof fn lemma_said_reset(p: Option<SpecQuicServer>, q: SpecQuicServer, a: Seq<Act>, at: Option<(int, Seq<u8>)>, i: int)
     requires
         0 <= i < said_acts(p, q, a, at).len(),
         said_acts(p, q, a, at)[i] is Reset,
