@@ -224,7 +224,8 @@ pub fn rs_on_ack(
 proof fn lemma_on_ack_still(o: RecSpaces, r1: RecSpaces, r: RecSpaces, k: PacketKind, a: SpecAck, now: u64, active: PathId, tp: AckTp)
     requires
         rs_ranged(o, r1, r, k, a, LdCause::Ack { k, a, now, q: active, mad: tp.mad }, 0),
-        forall|k2: PacketKind| #[trigger] r.store(k2).ents().len() == r1.store(k2).ents().len(),
+        forall|k2: PacketKind| same_head(#[trigger] r1.store(k2), r.store(k2)),
+        r1.store(k).largest_acked_spec() == raised(o.store(k).largest_acked_spec(), a.largest),
     ensures
         rs_acked(o, r, k, a, now, active, tp),
 {
@@ -252,7 +253,7 @@ proof fn lemma_on_ack_moved(o: RecSpaces, r1: RecSpaces, r2: RecSpaces, r: RecSp
         r.wf(),
         ld_by(r2.ld(), r.ld(), LdCause::Ack { k, a, now, q: active, mad: tp.mad }),
         forall|k2: PacketKind| #[trigger] r.store(k2).largest_acked_spec() == r2.store(k2).largest_acked_spec(),
-        r.store(k).ents().len() == 0 ==> r.view().loss_time[crate::api::recovery::sp(k)] is None,
+        r.view().loss_time[crate::api::recovery::sp(k)] is Some ==> super::timers::lt_held(r.store(k)),
         others_kept(r2, r, k),
         rec_ack_after(r2.view(), r.view(), k, a, now, tp, r1.view().backlog.len()),
         moved_to(r2.store(k).ents(), r.store(k).ents(), r.view().backlog, r2.view().backlog.len(), k, true, 0, u64::MAX),
@@ -620,7 +621,7 @@ fn rs_ack_after(
         rs_ack_kept(*old(r), *final(r)),
         ld_by(old(r).ld(), final(r).ld(), LdCause::Ack { k, a: a@, now, q: active, mad: tp.mad }),
         forall|k2: PacketKind| #[trigger] final(r).store(k2).largest_acked_spec() == old(r).store(k2).largest_acked_spec(),
-        final(r).store(k).ents().len() == 0 ==> final(r).view().loss_time[crate::api::recovery::sp(k)] is None,
+        final(r).view().loss_time[crate::api::recovery::sp(k)] is Some ==> super::timers::lt_held(final(r).store(k)),
         others_kept(*old(r), *final(r), k),
         rec_ack_after(old(r).view(), final(r).view(), k, a@, now, tp, base),
         moved_to(old(r).store(k).ents(), final(r).store(k).ents(), final(r).view().backlog, old(r).view().backlog.len(), k, true, 0, u64::MAX),
@@ -766,7 +767,7 @@ fn rs_ack_ranges(
         forall|k2: PacketKind| crate::api::recovery::sp(k2) != crate::api::recovery::sp(k) ==> #[trigger] final(r).store(k2) == old(r).store(k2),
         final(r).view().loss_time == old(r).view().loss_time,
         exists|cnt: nat| #[trigger] rec_acked_batches(old(r).view(), final(r).view(), k, a@, cnt) && (moved <==> cnt > 0),
-        !moved ==> forall|k2: PacketKind| #[trigger] final(r).store(k2).ents().len() == old(r).store(k2).ents().len(),
+        !moved ==> forall|k2: PacketKind| same_head(old(r).store(k2), #[trigger] final(r).store(k2)),
         // The Largest Acknowledged's record, if held, is in a batch the call pushed (the First ACK Range's).
         sample matches Some((t, q, e)) ==> exists|s: SpecRecord|
             #[trigger] acked_largest(final(r).view(), old(r).view().backlog.len(), a@, s) && s.time == t && s.path == q && s.epoch == e,
@@ -837,7 +838,7 @@ fn rs_ack_ranges(
             ack_split(e0, r.store(k).ents(), r.view().backlog, bl, k, a@),
             rec_acked_batches(o.view(), r.view(), k, a@, cnt),
             moved <==> cnt > 0,
-            !moved ==> forall|k2: PacketKind| #[trigger] r.store(k2).ents().len() == o.store(k2).ents().len(),
+            !moved ==> forall|k2: PacketKind| same_head(o.store(k2), #[trigger] r.store(k2)),
             r1.view().backlog.len() <= r.view().backlog.len(),
             forall|y: int| 0 <= y < r1.view().backlog.len() ==> #[trigger] r.view().backlog[y] == r1.view().backlog[y],
             u == c_rs_range(),
@@ -879,8 +880,9 @@ fn rs_ack_ranges(
                 cnt = cnt + 1;
             }
             if !moved && !m {
-                assert forall|k2: PacketKind| #[trigger] r.store(k2).ents().len() == o.store(k2).ents().len() by {
-                    assert(r.store(k2).ents().len() == rp.store(k2).ents().len());
+                assert forall|k2: PacketKind| same_head(o.store(k2), #[trigger] r.store(k2)) by {
+                    assert(same_head(o.store(k2), rp.store(k2)));
+                    assert(same_head(rp.store(k2), r.store(k2)));
                 }
             }
         }
@@ -949,7 +951,7 @@ pub open spec fn range_push(o: RecSpaces, n: RecSpaces, k: PacketKind, lo: u64, 
         crate::api::recovery::rec_step_push(o.view(), n.view(), k, false, crate::sent_store::recs_view(o.store(k).ents().subrange(i, j)))
     } else {
         &&& n.view() == o.view()
-        &&& n.store(k).ents().len() == o.store(k).ents().len()
+        &&& same_head(o.store(k), n.store(k))
     }
 }
 
@@ -991,7 +993,7 @@ proof fn lemma_batch_first(o: RecSpaces, r: RecSpaces, k: PacketKind, a: SpecAck
         exists|i: int, j: int| #[trigger] range_push(o, r, k, lo, hi, i, j) && m == (i < j),
     ensures
         rec_acked_batches(o.view(), r.view(), k, a, if m { 1 } else { 0 }),
-        !m ==> r.store(k).ents().len() == o.store(k).ents().len(),
+        !m ==> same_head(o.store(k), r.store(k)),
 {
     assert(rec_acked_batches(o.view(), o.view(), k, a, 0));
     lemma_batch_push(o.view(), o, r, k, a, 0, -1, lo, hi, m);
@@ -1015,6 +1017,12 @@ proof fn lemma_batch_next(o: RecSpaces, rp: RecSpaces, r: RecSpaces, k: PacketKi
 /// `c` is an ACK frame of space `k`.
 pub open spec fn ack_cause(c: LdCause, k: PacketKind) -> bool {
     c matches LdCause::Ack { k: k2, .. } && k2 == k
+}
+
+/// Store `b` holds as many records as `a`, under the same oldest packet number.
+pub open spec fn same_head(a: crate::sent_store::SentStore, b: crate::sent_store::SentStore) -> bool {
+    &&& b.ents().len() == a.ents().len()
+    &&& a.ents().len() > 0 ==> b.ents()[0].0 == a.ents()[0].0
 }
 
 /// Every batch from `base` on is one acknowledged in space `k`.
@@ -1288,7 +1296,8 @@ proof fn lemma_ranges_lt(o: RecSpaces, r1: RecSpaces, r: RecSpaces, k: PacketKin
         r1.store(k).ents() == o.store(k).ents(),
         forall|k2: PacketKind| k2 != k ==> #[trigger] r1.store(k2) == o.store(k2),
         forall|k2: PacketKind| #[trigger] r.store(k2).largest_acked_spec() == r1.store(k2).largest_acked_spec(),
-        forall|k2: PacketKind| #[trigger] r.store(k2).ents().len() == r1.store(k2).ents().len(),
+        forall|k2: PacketKind| same_head(#[trigger] r1.store(k2), r.store(k2)),
+        r1.store(k).largest_acked_spec() matches Some(l2) && (o.store(k).largest_acked_spec() matches Some(l) ==> l <= l2),
         r.view().loss_time == r1.view().loss_time,
     ensures
         forall|k2: PacketKind| k2 != k ==> #[trigger] r.store(k2).largest_acked_spec() == o.store(k2).largest_acked_spec(),
@@ -1298,12 +1307,12 @@ proof fn lemma_ranges_lt(o: RecSpaces, r1: RecSpaces, r: RecSpaces, k: PacketKin
         assert(r1.store(k2) == o.store(k2));
     }
     if lt_ok(o) {
-        assert forall|k2: PacketKind| #[trigger] r.store(k2).ents().len() == 0 implies r.view().loss_time[crate::api::recovery::sp(k2)] is None by {
-            assert(r.store(k2).ents().len() == r1.store(k2).ents().len());
+        assert forall|k2: PacketKind| r.view().loss_time[crate::api::recovery::sp(k2)] is Some implies super::timers::lt_held(#[trigger] r.store(k2)) by {
+            assert(same_head(r1.store(k2), r.store(k2)));
             if k2 != k {
                 assert(r1.store(k2) == o.store(k2));
             }
-            assert(o.store(k2).ents().len() == 0);
+            assert(super::timers::lt_held(o.store(k2)));
         }
     }
 }
@@ -1317,7 +1326,7 @@ proof fn lemma_after_lt(o: RecSpaces, r1: RecSpaces, r2: RecSpaces, r: RecSpaces
         forall|k2: PacketKind| crate::api::recovery::sp(k2) != crate::api::recovery::sp(k) ==> #[trigger] r2.store(k2) == r1.store(k2),
         r2.view().loss_time == r1.view().loss_time,
         forall|k2: PacketKind| #[trigger] r.store(k2).largest_acked_spec() == r2.store(k2).largest_acked_spec(),
-        r.store(k).ents().len() == 0 ==> r.view().loss_time[crate::api::recovery::sp(k)] is None,
+        r.view().loss_time[crate::api::recovery::sp(k)] is Some ==> super::timers::lt_held(r.store(k)),
         others_kept(r2, r, k),
     ensures
         forall|k2: PacketKind| k2 != k ==> #[trigger] r.store(k2).largest_acked_spec() == o.store(k2).largest_acked_spec(),
@@ -1329,7 +1338,7 @@ proof fn lemma_after_lt(o: RecSpaces, r1: RecSpaces, r2: RecSpaces, r: RecSpaces
     }
     lemma_others_two(o, r1, r2, k);
     if lt_ok(o) {
-        assert forall|k2: PacketKind| #[trigger] r.store(k2).ents().len() == 0 implies r.view().loss_time[crate::api::recovery::sp(k2)] is None by {
+        assert forall|k2: PacketKind| r.view().loss_time[crate::api::recovery::sp(k2)] is Some implies super::timers::lt_held(#[trigger] r.store(k2)) by {
             if k2 != k {
                 assert(r2.store(k2) == o.store(k2));
                 assert(crate::api::recovery::sp(k2) != crate::api::recovery::sp(k)) by {
@@ -1337,6 +1346,8 @@ proof fn lemma_after_lt(o: RecSpaces, r1: RecSpaces, r2: RecSpaces, r: RecSpaces
                     match k { PacketKind::Initial => {}, PacketKind::Handshake => {}, PacketKind::OneRtt => {} }
                 }
                 assert(r.store(k2) == r2.store(k2));
+                assert(r.view().loss_time[crate::api::recovery::sp(k2)] == o.view().loss_time[crate::api::recovery::sp(k2)]);
+                assert(super::timers::lt_held(o.store(k2)));
             }
         }
     }

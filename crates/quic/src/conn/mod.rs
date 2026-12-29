@@ -1727,6 +1727,7 @@ impl Connection {
             forall|j: PacketKind| crate::api::recovery::sp(j) != crate::api::recovery::sp(k) ==> #[trigger] c1.rs.store(j)
                 == c0.rs.store(j),
             c1.rs.store(k).ents().len() > 0,
+            c0.rs.store(k).ents().len() > 0 ==> c1.rs.store(k).ents()[0].0 == c0.rs.store(k).ents()[0].0,
             c1.rs.view().space_gen == c0.rs.view().space_gen,
             c1.rs.view().cc.dom() == c0.rs.view().cc.dom(),
             c1.rs.view().loss_time == c0.rs.view().loss_time,
@@ -1756,8 +1757,8 @@ impl Connection {
         assert(r1.store(h).largest_acked_spec() == r0.store(h).largest_acked_spec());
         assert(r1.store(o).largest_acked_spec() == r0.store(o).largest_acked_spec());
         assert(timers::lt_ok(r1)) by {
-            assert forall|j: PacketKind| #[trigger] r1.store(j).ents().len() == 0 implies r1.view().loss_time[
-                crate::api::recovery::sp(j)] is None by {
+            assert forall|j: PacketKind| r1.view().loss_time[crate::api::recovery::sp(j)] is Some implies timers::lt_held(#[trigger] r1.store(j)) by {
+                assert(timers::lt_held(r0.store(j)));
                 if crate::api::recovery::sp(j) != crate::api::recovery::sp(k) {
                     assert(r1.store(j) == r0.store(j));
                 } else {
