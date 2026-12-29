@@ -948,6 +948,7 @@ impl Connection {
             final(self).wf(),
             final(self).settled(),
             final(self).out_log() == old(self).out_log(),
+            final(self).view_spec().redraw_at == old(self).view_spec().redraw_at,
             final(self).phase_spec() == old(self).phase_spec(),
             final(self).close_spec() == old(self).close_spec() && final(self).closes() == old(self).closes(),
             forall|k: PacketKind| #[trigger] final(self).live(k) == old(self).live(k),
