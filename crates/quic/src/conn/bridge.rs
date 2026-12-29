@@ -2131,9 +2131,9 @@ pub(super) proof fn lemma_step_on_handshake_complete(old: Connection, new: Conne
         conn_owed_kept(old.view_spec(), new.view_spec()),
         conn_spin_kept(old.view_spec(), new.view_spec()),
         conn_issued_by(old.view_spec(), new.view_spec(), rand_cids(rand@)),
-        !old.view_spec().live.complete && new.view_spec().v_phase_spec() is Open ==> crate::api_spec::conn_paths::v_short_refused(new.view_spec(), rand@),
+        !old.view_spec().live.complete && new.view_spec().v_phase_spec() is Open ==> crate::api_spec::conn_paths::v_short_refused(old.view_spec(), new.view_spec(), rand@),
         !old.view_spec().live.complete && new.view_spec().v_phase_spec() is Open && crate::api_spec::conn_paths::v_wants_id(new.view_spec()) ==> new.view_spec().redraw_at == new.view_spec().now,
-        crate::api_spec::conn_paths::v_armed(old.view_spec()) ==> crate::api_spec::conn_paths::v_armed(new.view_spec()),
+        crate::api_spec::conn_paths::v_armed_kept(old.view_spec(), new.view_spec()),
     ensures
         conn_step_on_handshake_complete(old.view_spec(), new.view_spec(), alpn@, now, rand@),
 {
@@ -2229,7 +2229,7 @@ pub(super) proof fn lemma_step_on_timeout(old: Connection, new: Connection, now:
         conn_paths_timed(old.view_spec(), new.view_spec()),
         crate::api_spec::echoes::echoes_out(old.view_spec(), new.view_spec(), None),
         conn_issued_by(old.view_spec(), new.view_spec(), rand_cids(rand@)),
-        new.view_spec().v_phase_spec() is Open ==> crate::api_spec::conn_paths::v_short_refused(new.view_spec(), rand@),
+        new.view_spec().v_phase_spec() is Open ==> crate::api_spec::conn_paths::v_short_refused(old.view_spec(), new.view_spec(), rand@),
     ensures
         conn_step_on_timeout(old.view_spec(), new.view_spec(), now, rand@),
 {

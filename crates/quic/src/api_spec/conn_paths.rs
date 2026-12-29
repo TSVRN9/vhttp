@@ -143,14 +143,16 @@ pub open spec fn v_armed(v: SpecConn) -> bool {
     v.v_phase_spec() is Open && v_wants_id(v) && v.now < u64::MAX ==> v.redraw_at < u64::MAX
 }
 
-/// A call that keeps the redraw armed where one is owed: an implication of atoms, which a chain of calls composes by itself.
+/// A call that leaves no connection short of an ID with no redraw armed that was not so before it, with the same IDs issued:
+/// an implication of atoms, which a chain of calls composes by itself.
 pub open spec fn v_armed_kept(o: SpecConn, n: SpecConn) -> bool {
-    v_armed(o) ==> v_armed(n)
+    !v_armed(n) ==> !v_armed(o) && n.cids.local_cids.ever_spec() == o.cids.local_cids.ever_spec()
 }
 
-/// An ID still short after `rand` was drawn from: one of its draws was a repeat (`crate::cid::draw_refused`).
-pub open spec fn v_short_refused(v: SpecConn, rand: Seq<u8>) -> bool {
-    v_wants_id(v) ==> crate::cid::draw_refused(v.cids.local_cids, rand, 4)
+/// An ID still short after `rand` was drawn from: one of its draws was a real repeat (`crate::cid::draw_repeated`), of an ID
+/// issued before `o` or of another draw of `rand`.
+pub open spec fn v_short_refused(o: SpecConn, v: SpecConn, rand: Seq<u8>) -> bool {
+    v_wants_id(v) ==> crate::cid::draw_repeated(v.cids.local_cids, o.cids.local_cids.ever_spec().len() as int, rand)
 }
 
 /// The connection is on the same path, and could go to the same ones.
