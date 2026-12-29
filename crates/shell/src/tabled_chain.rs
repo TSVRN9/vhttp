@@ -4,6 +4,8 @@ use crate::aead_worn::lemma_slot_called;
 use crate::amps::{lemma_amps_upto, lemma_chain_amp, amp_told, amps_told, slot_amp};
 use crate::blind_rest::{lemma_broken, lemma_discarded, lemma_folds, lemma_may, alike};
 use crate::closing_frame::acts_so;
+#[cfg(verus_keep_ghost)]
+use crate::decided::agrees;
 use crate::echo_from::echoes_by;
 use crate::exact::*;
 use crate::gens::{chain_acts, lemma_chain_is};
@@ -41,18 +43,182 @@ pub open spec fn both_full(h: Seq<Ev>, cfg: SpecConfig, l: Life, m: Life, la: Se
     full_table(h, cfg, l, la) && full_table(h, cfg, m, wa)
 }
 
+/// The whole list of the life after `lo` datagrams of the unit, `g`: the view's, with what recovery did among them.
+#[verifier::opaque]
+pub open spec fn based_at(run: Seq<SpecServer>, units: Seq<Unit>, ls: Seq<Life>, n: int, c: ConnId, now: u64, chain: Seq<SpecQuicServer>, g: Seq<Act>, lo: int) -> bool {
+    let j = led_of(run, units, n).0.who[c];
+    let (a, b, xs) = (led_of(run, units, n).0.ls[j].acts, whole_of(run, units, n)[j], chain_acts(run[n], c, now, run[n + 1]));
+    &&& b.is_prefix_of(g)
+    &&& forall|i: int| b.len() <= i < g.len() ==> crate::settling::tame(#[trigger] g[i])
+    &&& alike(ls[j], whole(run, units, ls)[j], a + xs.take(lo), g)
+    &&& chain[lo].h3s.conn.v_phase_spec() is Open ==> agrees(g, chain[lo].h3s.conn.ld, chain[lo].h3s.conn.ld.steps.len() as int)
+}
+
+/// `based_at`, at a datagram of the unit.
+pub open spec fn based(run: Seq<SpecServer>, units: Seq<Unit>, ls: Seq<Life>, n: int, c: ConnId, now: u64, chain: Seq<SpecQuicServer>, g: Seq<Act>, lo: int) -> bool {
+    &&& 0 <= lo <= run[n + 1].hist.len() - run[n].hist.len()
+    &&& based_at(run, units, ls, n, c, now, chain, g, lo)
+}
+
+/// `based`, from its parts.
+pub proof fn lemma_based_new(run: Seq<SpecServer>, units: Seq<Unit>, ls: Seq<Life>, n: int, c: ConnId, now: u64, chain: Seq<SpecQuicServer>, g: Seq<Act>, lo: int,
+    a: Seq<Act>, b: Seq<Act>, xs: Seq<Act>)
+    requires
+        a == led_of(run, units, n).0.ls[led_of(run, units, n).0.who[c]].acts,
+        b == whole_of(run, units, n)[led_of(run, units, n).0.who[c]],
+        xs == chain_acts(run[n], c, now, run[n + 1]),
+        0 <= lo <= run[n + 1].hist.len() - run[n].hist.len(),
+        b.is_prefix_of(g),
+        forall|i: int| b.len() <= i < g.len() ==> crate::settling::tame(#[trigger] g[i]),
+        alike(ls[led_of(run, units, n).0.who[c]], whole(run, units, ls)[led_of(run, units, n).0.who[c]], a + xs.take(lo), g),
+        chain[lo].h3s.conn.v_phase_spec() is Open ==> agrees(g, chain[lo].h3s.conn.ld, chain[lo].h3s.conn.ld.steps.len() as int),
+    ensures
+        based(run, units, ls, n, c, now, chain, g, lo),
+{
+    reveal(based_at);
+}
+
+/// What `based` says of the two lists' being one but for recovery's.
+pub proof fn lemma_based_alike(run: Seq<SpecServer>, units: Seq<Unit>, ls: Seq<Life>, n: int, c: ConnId, now: u64, chain: Seq<SpecQuicServer>, g: Seq<Act>, lo: int)
+    requires
+        based(run, units, ls, n, c, now, chain, g, lo),
+    ensures
+        alike(ls[led_of(run, units, n).0.who[c]], whole(run, units, ls)[led_of(run, units, n).0.who[c]],
+            led_of(run, units, n).0.ls[led_of(run, units, n).0.who[c]].acts + chain_acts(run[n], c, now, run[n + 1]).take(lo), g),
+        whole_of(run, units, n)[led_of(run, units, n).0.who[c]].len() <= g.len(),
+{
+    reveal(based_at);
+}
+
+/// A beginning's beginning and its end, taken from the whole.
+pub proof fn lemma_of_take<A>(s: Seq<A>, lo: int, m: int)
+    requires
+        0 <= lo <= m <= s.len(),
+    ensures
+        s.take(m).take(lo) == s.take(lo),
+        s.take(m).subrange(lo, m) == s.subrange(lo, m),
+{
+    assert(s.take(m).take(lo) =~= s.take(lo));
+    assert(s.take(m).subrange(lo, m) =~= s.subrange(lo, m));
+}
+
+/// A list with the first `m` of `xs` is one with the first `lo` of them, and the rest of the `m`.
+pub proof fn lemma_of_join<A>(a: Seq<A>, xs: Seq<A>, lo: int, m: int)
+    requires
+        0 <= lo <= m <= xs.len(),
+    ensures
+        a + xs.take(m) == (a + xs.take(lo)) + xs.subrange(lo, m),
+{
+    assert(a + xs.take(m) =~= (a + xs.take(lo)) + xs.subrange(lo, m));
+}
+
+pub proof fn lemma_all_sent(xs: Seq<Act>, lo: int, m: int)
+    requires
+        0 <= lo <= m <= xs.len(),
+        forall|i: int| 0 <= i < xs.len() ==> (#[trigger] xs[i]) is Sent,
+    ensures
+        forall|i: int| 0 <= i < xs.subrange(lo, m).len() ==> (#[trigger] xs.subrange(lo, m)[i]) is Sent,
+{
+    assert forall|i: int| 0 <= i < xs.subrange(lo, m).len() implies (#[trigger] xs.subrange(lo, m)[i]) is Sent by {
+        assert(xs.subrange(lo, m)[i] == xs[lo + i]);
+    }
+}
+
+/// The view's plain acts and the datagrams since have none of recovery's.
+#[verifier::spinoff_prover]
+pub proof fn lemma_plain_base(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ls: Seq<Life>, n: int, c: ConnId, now: u64,
+    chain: Seq<SpecQuicServer>, paths: Seq<PathId>, lo: int)
+    requires
+        server_ok_run(h, cfg, run, units),
+        run_ok(h, cfg, run, units),
+        lives_are(run, units, ls),
+        lives_told(h, cfg, ls),
+        0 <= n < units.len(),
+        led_of(run, units, n).0.who.contains_key(c),
+        sends_chain(run[n], c, now, run[n + 1], chain, paths),
+        0 <= lo <= run[n + 1].hist.len() - run[n].hist.len(),
+    ensures
+        crate::woven::plain_acts(led_of(run, units, n).0.ls[led_of(run, units, n).0.who[c]].acts + chain_acts(run[n], c, now, run[n + 1]).take(lo)),
+        led_of(run, units, n).0.ls[led_of(run, units, n).0.who[c]].acts.len() > 0,
+        whole_of(run, units, n)[led_of(run, units, n).0.who[c]].len() > 0,
+{
+    hide(server_ok_run);
+    hide(run_ok);
+    let (old, new, w) = (run[n], run[n + 1], led_of(run, units, n).0);
+    let j = w.who[c];
+    crate::plain::lemma_plain_upto(h, cfg, run, units, n);
+    lemma_life_here(h, cfg, run, units, ls, n, c);
+    assert(crate::woven::plain_acts(w.ls[j].acts)) by {
+        reveal(crate::plain::all_plain);
+    }
+    lemma_plain_chain(old, c, now, new, chain, paths, w.ls[j].acts, lo);
+}
+
+pub proof fn lemma_plain_chain(old: SpecServer, c: ConnId, now: u64, new: SpecServer, chain: Seq<SpecQuicServer>, paths: Seq<PathId>, a: Seq<Act>, lo: int)
+    requires
+        sends_chain(old, c, now, new, chain, paths),
+        crate::woven::plain_acts(a),
+        0 <= lo <= new.hist.len() - old.hist.len(),
+    ensures
+        crate::woven::plain_acts(a + chain_acts(old, c, now, new).take(lo)),
+{
+    lemma_sent_so_far(old, c, now, new, chain, paths, lo);
+    lemma_plain_sends(a, chain_acts(old, c, now, new), lo);
+}
+
+pub proof fn lemma_plain_sends(a: Seq<Act>, xs: Seq<Act>, lo: int)
+    requires
+        crate::woven::plain_acts(a),
+        0 <= lo <= xs.len(),
+        forall|i: int| 0 <= i < xs.len() ==> (#[trigger] xs[i]) is Sent,
+    ensures
+        crate::woven::plain_acts(a + xs.take(lo)),
+{
+    reveal(crate::woven::plain_acts);
+    let c = a + xs.take(lo);
+    assert forall|i: int| 0 <= i < c.len() implies !is_rec(#[trigger] c[i]) && !(c[i] is Dropped) by {
+        if i < a.len() {
+            assert(c[i] == a[i]);
+            assert(!is_rec(a[i]) && !(a[i] is Dropped));
+        } else {
+            let y = xs[i - a.len()];
+            assert(c[i] == y);
+            assert(y is Sent);
+        }
+    }
+}
+
+/// `based` at the view's own list, before the unit's first datagram.
+#[verifier::spinoff_prover]
+pub proof fn lemma_based_zero(run: Seq<SpecServer>, units: Seq<Unit>, ls: Seq<Life>, n: int, c: ConnId, now: u64, chain: Seq<SpecQuicServer>, a: Seq<Act>, b: Seq<Act>)
+    requires
+        a == led_of(run, units, n).0.ls[led_of(run, units, n).0.who[c]].acts,
+        b == whole_of(run, units, n)[led_of(run, units, n).0.who[c]],
+        run[n].hist.len() <= run[n + 1].hist.len(),
+        alike(ls[led_of(run, units, n).0.who[c]], whole(run, units, ls)[led_of(run, units, n).0.who[c]], a, b),
+        chain[0].h3s.conn.v_phase_spec() is Open ==> agrees(b, chain[0].h3s.conn.ld, chain[0].h3s.conn.ld.steps.len() as int),
+    ensures
+        based(run, units, ls, n, c, now, chain, b, 0),
+{
+    hide(chain_acts);
+    let xs = chain_acts(run[n], c, now, run[n + 1]);
+    assert(xs.take(0) =~= Seq::<Act>::empty());
+    assert(a + xs.take(0) =~= a);
+    reveal(based_at);
+}
+
 /// A full table stays one while the unit's next datagram has only closes.
 #[verifier::spinoff_prover]
-pub proof fn lemma_full_on(h: Seq<Ev>, cfg: SpecConfig, l: Life, m: Life, a: Seq<Act>, b: Seq<Act>, xs: Seq<Act>, y: int)
+pub proof fn lemma_full_on(h: Seq<Ev>, cfg: SpecConfig, l: Life, m: Life, a: Seq<Act>, g: Seq<Act>, xs: Seq<Act>, lo: int, y: int)
     requires
-        both_full(h, cfg, l, m, a + xs.take(y), b + xs.take(y)),
-        0 <= y < xs.len(),
+        both_full(h, cfg, l, m, a + xs.take(y), g + xs.subrange(lo, y)),
+        0 <= lo <= y < xs.len(),
         xs[y] matches Act::Sent { ps, .. } && only_closes(ps),
     ensures
-        both_full(h, cfg, l, m, a + xs.take(y + 1), b + xs.take(y + 1)),
+        both_full(h, cfg, l, m, a + xs.take(y + 1), g + xs.subrange(lo, y + 1)),
 {
     reveal(both_full);
-    let (a1, b1, a2, b2) = (a + xs.take(y), b + xs.take(y), a + xs.take(y + 1), b + xs.take(y + 1));
+    let (a1, b1, a2, b2) = (a + xs.take(y), g + xs.subrange(lo, y), a + xs.take(y + 1), g + xs.subrange(lo, y + 1));
     assert(a1 =~= a2.take(a1.len() as int));
     assert(b1 =~= b2.take(b1.len() as int));
     assert forall|i: int| a1.len() <= i < a2.len() implies ((#[trigger] a2[i]) matches Act::Sent { ps, .. } ==> only_closes(ps)) by {
@@ -63,6 +229,16 @@ pub proof fn lemma_full_on(h: Seq<Ev>, cfg: SpecConfig, l: Life, m: Life, a: Seq
     }
     lemma_full_grows(h, cfg, l, a1, a2);
     lemma_full_grows(h, cfg, m, b1, b2);
+}
+
+/// An open connection has no close to give a reason for.
+pub proof fn lemma_open_why(q: SpecQuicServer, t: bool)
+    requires
+        q.h3s.conn.v_phase_spec() is Open,
+    ensures
+        why_so(false, (true, t), q),
+{
+    reveal(why_so);
 }
 
 /// One `transmit` keeps `why_so` where `t` says whether the table was full before it: a stuck table makes it so.
@@ -115,7 +291,58 @@ pub proof fn lemma_one_step(h: Seq<Ev>, n0: int, s0: SpecSlot, now: u64, paths: 
 {
 }
 
-/// Where the glue finds the table stuck, both lists of acts so far are full.
+/// Where the glue finds the table stuck, the list `g` with the datagrams since has as many packets outstanding as the table holds.
+#[verifier::spinoff_prover]
+pub proof fn lemma_stuck_records(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ls: Seq<Life>, n: int, c: ConnId, now: u64,
+    chain: Seq<SpecQuicServer>, paths: Seq<PathId>, g: Seq<Act>, lo: int, m: int)
+    requires
+        based(run, units, ls, n, c, now, chain, g, lo),
+        lo <= m,
+        server_ok_run(h, cfg, run, units),
+        one_clock(h),
+        run_ok(h, cfg, run, units),
+        lives_are(run, units, ls),
+        lives_told(h, cfg, ls),
+        0 <= n < units.len(),
+        units[n] == (Unit::Transmit { slot: c, now }),
+        sends_chain(run[n], c, now, run[n + 1], chain, paths),
+        chain == crate::recovered::chain_of(run[n], c, now, run[n + 1]).0,
+        paths == crate::recovered::chain_of(run[n], c, now, run[n + 1]).1,
+        0 <= m <= run[n + 1].hist.len() - run[n].hist.len(),
+        conn_table_stuck(chain[m].h3s.conn),
+    ensures
+        tracked(h, cfg, ls[led_of(run, units, n).0.who[c]], g + chain_acts(run[n], c, now, run[n + 1]).subrange(lo, m)) >= MAX_RECORDS,
+{
+    hide(server_ok_run);
+    let (old, new, w) = (run[n], run[n + 1], led_of(run, units, n).0);
+    let v = chain[m].h3s.conn;
+    crate::wrote::lemma_led_step(h, cfg, run, units, n);
+    assert(w.who.contains_key(c)) by {
+        assert(old.slots.dom().contains(c));
+        assert(w.who.dom().contains(c));
+    }
+    let j = w.who[c];
+    assert(crate::home_rtt::tps_as(led_of(run, units, units.len() as int).0, ls)) by {
+        reveal(lives_are);
+    }
+    crate::resting::lemma_tps_back(h, cfg, run, units, ls, n, units.len() as int);
+    let gs = unit_gens(old, c, now, new);
+    let xs = chain_acts(old, c, now, new);
+    let ys = sent_acts(old.hist.len() as int, old.slots[c].q, chain[m], m, gs);
+    lemma_sent_so_far(old, c, now, new, chain, paths, m);
+    assert(ys == xs.take(m));
+    lemma_of_take(xs, lo, m);
+    let r = v.ld.now_state().v;
+    assert(r.records_total >= MAX_RECORDS && !rec_has_backlog(r)) by {
+    }
+    reveal(based_at);
+    crate::table_at::lemma_tracked_chain(h, cfg, ls, run, units, n, c, now, chain, paths, gs, g, lo, m);
+    assert(r.records_total == r.space_count[0] + r.space_count[1] + r.space_count[2]) by {
+        reveal_with_fuel(quic::api::recovery::stale_left_s, 1);
+    }
+}
+
+/// Where the glue finds the table stuck, the plain acts so far owe an echo.
 #[verifier::spinoff_prover]
 pub proof fn lemma_stuck_echo(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ls: Seq<Life>, n: int, c: ConnId, now: u64,
     chain: Seq<SpecQuicServer>, paths: Seq<PathId>, m: int) -> (x: Addr)
@@ -133,11 +360,7 @@ pub proof fn lemma_stuck_echo(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>,
         0 <= m <= run[n + 1].hist.len() - run[n].hist.len(),
         conn_table_stuck(chain[m].h3s.conn),
     ensures
-        ({
-            let (j, xs) = (led_of(run, units, n).0.who[c], chain_acts(run[n], c, now, run[n + 1]).take(m));
-            &&& echoes_due(h, led_of(run, units, n).0.ls[j].acts + xs, x) > 0
-            &&& tracked(h, cfg, ls[j], whole_of(run, units, n)[j] + xs) >= MAX_RECORDS
-        }),
+        echoes_due(h, led_of(run, units, n).0.ls[led_of(run, units, n).0.who[c]].acts + chain_acts(run[n], c, now, run[n + 1]).take(m), x) > 0,
 {
     let (old, new, w) = (run[n], run[n + 1], led_of(run, units, n).0);
     let k = new.hist.len() - old.hist.len();
@@ -156,27 +379,13 @@ pub proof fn lemma_stuck_echo(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>,
         assert(w.who.dom().contains(c));
     }
     let j = w.who[c];
-    assert(crate::home_rtt::tps_as(led_of(run, units, units.len() as int).0, ls)) by {
-        reveal(lives_are);
-    }
-    crate::resting::lemma_tps_back(h, cfg, run, units, ls, n, units.len() as int);
     let gs = unit_gens(old, c, now, new);
     let xs = chain_acts(old, c, now, new);
     let ys = sent_acts(old.hist.len() as int, old.slots[c].q, chain[m], m, gs);
     lemma_sent_so_far(old, c, now, new, chain, paths, m);
     assert(ys == xs.take(m));
-    // the records
-    crate::table_at::lemma_tracked_chain(h, cfg, ls, run, units, n, c, now, chain, paths, gs, m);
-    let r = v.ld.now_state().v;
-    assert(r.records_total >= MAX_RECORDS && !rec_has_backlog(r)) by {
-        }
-    assert(r.records_total == r.space_count[0] + r.space_count[1] + r.space_count[2]) by {
-        reveal_with_fuel(quic::api::recovery::stale_left_s, 1);
-    }
-    let l = ls[j];
-    let mm = whole(run, units, ls)[j];
-    let (a0, b0) = (w.ls[j].acts, whole_of(run, units, n)[j]);
-    let (a, b) = (a0 + ys, b0 + ys);
+    let a0 = w.ls[j].acts;
+    let a = a0 + ys;
     // the echo, by the acts
     lemma_amps_upto(h, cfg, run, units, n);
     assert(slot_amp(h, old, w, c)) by {
@@ -193,15 +402,15 @@ pub proof fn lemma_stuck_echo(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>,
     assert(am.contains_key(p));
     let x = am[p];
     assert(echoes_due(h, a, x) > 0);
-    assert(tracked(h, cfg, l, b) >= MAX_RECORDS);
     x
 }
 
 /// Where the glue finds the table stuck, both lists of acts so far are full.
 #[verifier::spinoff_prover]
 pub proof fn lemma_stuck_full(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ls: Seq<Life>, n: int, c: ConnId, now: u64,
-    chain: Seq<SpecQuicServer>, paths: Seq<PathId>, m: int)
+    chain: Seq<SpecQuicServer>, paths: Seq<PathId>, g: Seq<Act>, lo: int, m: int)
     requires
+        based(run, units, ls, n, c, now, chain, g, lo),
         server_ok_run(h, cfg, run, units),
         one_clock(h),
         run_ok(h, cfg, run, units),
@@ -212,39 +421,36 @@ pub proof fn lemma_stuck_full(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>,
         sends_chain(run[n], c, now, run[n + 1], chain, paths),
         chain == crate::recovered::chain_of(run[n], c, now, run[n + 1]).0,
         paths == crate::recovered::chain_of(run[n], c, now, run[n + 1]).1,
-        0 <= m <= run[n + 1].hist.len() - run[n].hist.len(),
+        lo <= m <= run[n + 1].hist.len() - run[n].hist.len(),
         conn_table_stuck(chain[m].h3s.conn),
     ensures
         ({
             let (j, xs) = (led_of(run, units, n).0.who[c], chain_acts(run[n], c, now, run[n + 1]).take(m));
-            both_full(h, cfg, ls[j], whole(run, units, ls)[j], led_of(run, units, n).0.ls[j].acts + xs, whole_of(run, units, n)[j] + xs)
+            both_full(h, cfg, ls[j], whole(run, units, ls)[j], led_of(run, units, n).0.ls[j].acts + xs,
+                g + chain_acts(run[n], c, now, run[n + 1]).subrange(lo, m))
         }),
 {
     reveal(both_full);
     let (old, new, w) = (run[n], run[n + 1], led_of(run, units, n).0);
     let x = lemma_stuck_echo(h, cfg, run, units, ls, n, c, now, chain, paths, m);
+    lemma_stuck_records(h, cfg, run, units, ls, n, c, now, chain, paths, g, lo, m);
     crate::wrote::lemma_led_step(h, cfg, run, units, n);
     assert(w.who.contains_key(c)) by {
         assert(old.slots.dom().contains(c));
         assert(w.who.dom().contains(c));
     }
     let j = w.who[c];
-    let gs = unit_gens(old, c, now, new);
-    let ys = sent_acts(old.hist.len() as int, old.slots[c].q, chain[m], m, gs);
-    lemma_sent_so_far(old, c, now, new, chain, paths, m);
     let l = ls[j];
     let mm = whole(run, units, ls)[j];
-    let (a0, b0) = (w.ls[j].acts, whole_of(run, units, n)[j]);
-    let (a, b) = (a0 + ys, b0 + ys);
-    // whole and plain agree but for recovery's
-    crate::woven::lemma_wholes_upto(h, cfg, run, units, n, n);
-    crate::plain::lemma_plain_upto(h, cfg, run, units, n);
-    lemma_life_here(h, cfg, run, units, ls, n, c);
-    assert(crate::woven::plain_acts(a0)) by {
-        reveal(crate::plain::all_plain);
-    }
-    assert forall|i: int| 0 <= i < ys.len() implies (#[trigger] ys[i]) is Sent by {}
-    lemma_full_both(h, cfg, l, mm, a0, b0, ys, x);
+    let all = chain_acts(old, c, now, new);
+    lemma_sent_so_far(old, c, now, new, chain, paths, m);
+    let (a0, b0) = (w.ls[j].acts + all.take(lo), g);
+    let zs = all.subrange(lo, m);
+    lemma_of_join(w.ls[j].acts, all, lo, m);
+    lemma_plain_base(h, cfg, run, units, ls, n, c, now, chain, paths, lo);
+    lemma_all_sent(all, lo, m);
+    lemma_based_alike(run, units, ls, n, c, now, chain, g, lo);
+    lemma_full_both(h, cfg, l, mm, a0, b0, zs, x);
 }
 
 /// Plain acts and whole ones, after datagrams sent: an echo owed by the one and a table full by the other are both of each.
@@ -285,8 +491,9 @@ pub proof fn lemma_full_both(h: Seq<Ev>, cfg: SpecConfig, l: Life, mm: Life, a0:
 /// The states of the unit: `why_so` holds at each, with the table full, or not, by the acts so far.
 #[verifier::spinoff_prover]
 pub proof fn lemma_chain_tabled(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ls: Seq<Life>, n: int, c: ConnId, now: u64,
-    chain: Seq<SpecQuicServer>, paths: Seq<PathId>, m: int)
+    chain: Seq<SpecQuicServer>, paths: Seq<PathId>, g: Seq<Act>, lo: int, m: int)
     requires
+        based(run, units, ls, n, c, now, chain, g, lo),
         server_ok_run(h, cfg, run, units),
         one_clock(h),
         run_ok(h, cfg, run, units),
@@ -297,34 +504,33 @@ pub proof fn lemma_chain_tabled(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer
         sends_chain(run[n], c, now, run[n + 1], chain, paths),
         chain == crate::recovered::chain_of(run[n], c, now, run[n + 1]).0,
         paths == crate::recovered::chain_of(run[n], c, now, run[n + 1]).1,
-        0 <= m <= run[n + 1].hist.len() - run[n].hist.len(),
+        lo <= m <= run[n + 1].hist.len() - run[n].hist.len(),
         ({
             let j = led_of(run, units, n).0.who[c];
-            why_so(false, (true, both_full(h, cfg, ls[j], whole(run, units, ls)[j], led_of(run, units, n).0.ls[j].acts, whole_of(run, units, n)[j])),
-                run[n].slots[c].q)
+            why_so(false, (true, both_full(h, cfg, ls[j], whole(run, units, ls)[j], led_of(run, units, n).0.ls[j].acts
+                + chain_acts(run[n], c, now, run[n + 1]).take(lo), g)), chain[lo])
         }),
     ensures
         ({
             let j = led_of(run, units, n).0.who[c];
             let xs = chain_acts(run[n], c, now, run[n + 1]);
             why_so(false, (true, both_full(h, cfg, ls[j], whole(run, units, ls)[j], led_of(run, units, n).0.ls[j].acts + xs.take(m),
-                whole_of(run, units, n)[j] + xs.take(m))), chain[m])
+                g + xs.subrange(lo, m))), chain[m])
         }),
     decreases m,
 {
     hide(run_ok);
     let (old, new) = (run[n], run[n + 1]);
     let j = led_of(run, units, n).0.who[c];
-    let (l, mm, a, b) = (ls[j], whole(run, units, ls)[j], led_of(run, units, n).0.ls[j].acts, whole_of(run, units, n)[j]);
+    let (l, mm, a) = (ls[j], whole(run, units, ls)[j], led_of(run, units, n).0.ls[j].acts);
     let xs = chain_acts(old, c, now, new);
-    if m == 0 {
-        lemma_shape(old, c, now, new, chain, paths);
-        assert(a + xs.take(0) =~= a && b + xs.take(0) =~= b);
+    if m == lo {
+        assert(g + xs.subrange(lo, lo) =~= g);
     } else {
         let y = m - 1;
-        lemma_chain_tabled(h, cfg, run, units, ls, n, c, now, chain, paths, y);
-        let t = both_full(h, cfg, l, mm, a + xs.take(y), b + xs.take(y));
-        let t2 = both_full(h, cfg, l, mm, a + xs.take(m), b + xs.take(m));
+        lemma_chain_tabled(h, cfg, run, units, ls, n, c, now, chain, paths, g, lo, y);
+        let t = both_full(h, cfg, l, mm, a + xs.take(y), g + xs.subrange(lo, y));
+        let t2 = both_full(h, cfg, l, mm, a + xs.take(m), g + xs.subrange(lo, m));
         let h0 = old.hist.len() as int;
         let out = ev_data(new.hist[h0 + y]);
         lemma_shape(old, c, now, new, chain, paths);
@@ -334,12 +540,12 @@ pub proof fn lemma_chain_tabled(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer
         lemma_chain_dgram(old, c, now, new, chain, paths, y);
         let (p, q) = (chain[y], chain[m]);
         if conn_table_stuck(p.h3s.conn) {
-            lemma_stuck_full(h, cfg, run, units, ls, n, c, now, chain, paths, y);
+            lemma_stuck_full(h, cfg, run, units, ls, n, c, now, chain, paths, g, lo, y);
         }
         if !(p.h3s.conn.v_phase_spec() is Open) || conn_table_stuck(p.h3s.conn) {
             lemma_only_closes_at(old, c, now, new, chain, paths, y);
             if t {
-                lemma_full_on(h, cfg, l, mm, a, b, xs, y);
+                lemma_full_on(h, cfg, l, mm, a, g, xs, lo, y);
             }
         }
         lemma_step_why(p, now, q, Some(paths[y]), out, t, t2);
@@ -349,8 +555,9 @@ pub proof fn lemma_chain_tabled(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer
 /// A datagram with a close is sent by a connection with a reason, by the table full before it.
 #[verifier::spinoff_prover]
 pub proof fn lemma_dgram_reasoned(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ls: Seq<Life>, n: int, c: ConnId, now: u64,
-    chain: Seq<SpecQuicServer>, paths: Seq<PathId>, i: int)
+    chain: Seq<SpecQuicServer>, paths: Seq<PathId>, g: Seq<Act>, lo: int, i: int)
     requires
+        based(run, units, ls, n, c, now, chain, g, lo),
         server_ok_run(h, cfg, run, units),
         one_clock(h),
         run_ok(h, cfg, run, units),
@@ -361,28 +568,28 @@ pub proof fn lemma_dgram_reasoned(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServ
         sends_chain(run[n], c, now, run[n + 1], chain, paths),
         chain == crate::recovered::chain_of(run[n], c, now, run[n + 1]).0,
         paths == crate::recovered::chain_of(run[n], c, now, run[n + 1]).1,
-        0 <= i < run[n + 1].hist.len() - run[n].hist.len(),
+        lo <= i < run[n + 1].hist.len() - run[n].hist.len(),
         has_close(chain_acts(run[n], c, now, run[n + 1])[i]->Sent_ps),
         ({
             let j = led_of(run, units, n).0.who[c];
-            why_so(false, (true, both_full(h, cfg, ls[j], whole(run, units, ls)[j], led_of(run, units, n).0.ls[j].acts, whole_of(run, units, n)[j])),
-                run[n].slots[c].q)
+            why_so(false, (true, both_full(h, cfg, ls[j], whole(run, units, ls)[j], led_of(run, units, n).0.ls[j].acts
+                + chain_acts(run[n], c, now, run[n + 1]).take(lo), g)), chain[lo])
         }),
     ensures
         ({
             let j = led_of(run, units, n).0.who[c];
             let xs = chain_acts(run[n], c, now, run[n + 1]);
             reasoned_by((true, both_full(h, cfg, ls[j], whole(run, units, ls)[j], led_of(run, units, n).0.ls[j].acts + xs.take(i),
-                whole_of(run, units, n)[j] + xs.take(i))), chain[i + 1])
+                g + xs.subrange(lo, i))), chain[i + 1])
         }),
 {
     let (old, new) = (run[n], run[n + 1]);
     let j = led_of(run, units, n).0.who[c];
     let xs = chain_acts(old, c, now, new);
-    let t = both_full(h, cfg, ls[j], whole(run, units, ls)[j], led_of(run, units, n).0.ls[j].acts + xs.take(i), whole_of(run, units, n)[j] + xs.take(i));
-    lemma_chain_tabled(h, cfg, run, units, ls, n, c, now, chain, paths, i);
+    let t = both_full(h, cfg, ls[j], whole(run, units, ls)[j], led_of(run, units, n).0.ls[j].acts + xs.take(i), g + xs.subrange(lo, i));
+    lemma_chain_tabled(h, cfg, run, units, ls, n, c, now, chain, paths, g, lo, i);
     if conn_table_stuck(chain[i].h3s.conn) {
-        lemma_stuck_full(h, cfg, run, units, ls, n, c, now, chain, paths, i);
+        lemma_stuck_full(h, cfg, run, units, ls, n, c, now, chain, paths, g, lo, i);
     }
     let h0 = old.hist.len() as int;
     lemma_shape(old, c, now, new, chain, paths);
@@ -416,8 +623,9 @@ pub proof fn lemma_has_close(d: quic::datagram::SpecOutDatagram, ps: Seq<SpecOut
 /// The last call of the unit, which sends nothing, keeps `why_so`.
 #[verifier::spinoff_prover]
 pub proof fn lemma_end_tabled(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ls: Seq<Life>, n: int, c: ConnId, now: u64,
-    chain: Seq<SpecQuicServer>, paths: Seq<PathId>)
+    chain: Seq<SpecQuicServer>, paths: Seq<PathId>, g: Seq<Act>, lo: int)
     requires
+        based(run, units, ls, n, c, now, chain, g, lo),
         server_ok_run(h, cfg, run, units),
         one_clock(h),
         run_ok(h, cfg, run, units),
@@ -430,41 +638,67 @@ pub proof fn lemma_end_tabled(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>,
         paths == crate::recovered::chain_of(run[n], c, now, run[n + 1]).1,
         ({
             let j = led_of(run, units, n).0.who[c];
-            why_so(false, (true, both_full(h, cfg, ls[j], whole(run, units, ls)[j], led_of(run, units, n).0.ls[j].acts, whole_of(run, units, n)[j])),
-                run[n].slots[c].q)
+            why_so(false, (true, both_full(h, cfg, ls[j], whole(run, units, ls)[j], led_of(run, units, n).0.ls[j].acts
+                + chain_acts(run[n], c, now, run[n + 1]).take(lo), g)), chain[lo])
         }),
     ensures
         ({
             let j = led_of(run, units, n).0.who[c];
             let xs = chain_acts(run[n], c, now, run[n + 1]);
             why_so(false, (true, both_full(h, cfg, ls[j], whole(run, units, ls)[j], led_of(run, units, n).0.ls[j].acts + xs,
-                whole_of(run, units, n)[j] + xs)), run[n + 1].slots[c].q)
+                g + xs.subrange(lo, xs.len() as int))), run[n + 1].slots[c].q)
         }),
 {
     let (old, new) = (run[n], run[n + 1]);
     let k = new.hist.len() - old.hist.len();
     let j = led_of(run, units, n).0.who[c];
-    let (l, mm, a, b) = (ls[j], whole(run, units, ls)[j], led_of(run, units, n).0.ls[j].acts, whole_of(run, units, n)[j]);
+    let (l, mm, a) = (ls[j], whole(run, units, ls)[j], led_of(run, units, n).0.ls[j].acts);
     let xs = chain_acts(old, c, now, new);
     lemma_shape(old, c, now, new, chain, paths);
     assert(chain[k + 1] == new.slots[c].q);
-    lemma_chain_tabled(h, cfg, run, units, ls, n, c, now, chain, paths, k);
+    lemma_chain_tabled(h, cfg, run, units, ls, n, c, now, chain, paths, g, lo, k);
     lemma_sent_so_far(old, c, now, new, chain, paths, k);
     assert(xs.take(k) =~= xs);
-    let t = both_full(h, cfg, l, mm, a + xs, b + xs);
+    assert(xs.len() == k && xs.subrange(lo, k) =~= xs.subrange(lo, xs.len() as int));
+    let t = both_full(h, cfg, l, mm, a + xs, g + xs.subrange(lo, k));
     if chain[k + 1] != chain[k] {
         if conn_table_stuck(chain[k].h3s.conn) {
-            lemma_stuck_full(h, cfg, run, units, ls, n, c, now, chain, paths, k);
+            lemma_stuck_full(h, cfg, run, units, ls, n, c, now, chain, paths, g, lo, k);
         }
         lemma_step_why(chain[k], now, chain[k + 1], None, Seq::empty(), t, t);
     }
 }
 
+/// `lemma_known_judged`, the plain acts and those of the datagrams cut at `lo`: the whole list `g` answers to the first `lo` of them.
+pub proof fn lemma_known_split(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, j: int, mm: Life, a: Seq<Act>, xs: Seq<Act>, lo: int, i: int, g: Seq<Act>,
+    ps: Seq<SpecOutPacket>, q: SpecQuicServer, kind: PacketKind)
+    requires
+        lives_told(h, cfg, ls),
+        0 <= j < ls.len(),
+        a.len() > 0 && a[0] == ls[j].acts[0],
+        0 <= lo <= i <= xs.len(),
+        g.len() > 0,
+        alike(ls[j], mm, a + xs.take(lo), g),
+        ground(h, cfg.chains, ls[j].tp, a + xs.take(i), ps, q),
+        !(q.h3s.conn.v_phase_spec() is Open),
+        q.h3s.conn.v_close_spec() matches Some((app, x, _)) && !app && x == INTERNAL_ERROR,
+        reason_by((false, false), q, INTERNAL_ERROR),
+    ensures
+        close_known(h, cfg, ls[j], a + xs.take(i), kind, false, INTERNAL_ERROR),
+        close_known(h, cfg, mm, g + xs.subrange(lo, i), kind, false, INTERNAL_ERROR),
+{
+    let (a0, zs) = (a + xs.take(lo), xs.subrange(lo, i));
+    lemma_of_join(a, xs, lo, i);
+    assert(a0[0] == a[0]);
+    lemma_known_judged(h, cfg, ls, j, mm, a0, g, zs, ps, q, kind);
+}
+
 /// A datagram of the unit with a close of INTERNAL_ERROR, the connection closed at the unit's end.
 #[verifier::spinoff_prover]
 pub proof fn lemma_dgram_known(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ls: Seq<Life>, n: int, c: ConnId, now: u64,
-    chain: Seq<SpecQuicServer>, paths: Seq<PathId>, i: int, p: int, x: int)
+    chain: Seq<SpecQuicServer>, paths: Seq<PathId>, g: Seq<Act>, lo: int, i: int, p: int, x: int)
     requires
+        based(run, units, ls, n, c, now, chain, g, lo),
         server_ok_run(h, cfg, run, units),
         one_clock(h),
         run_ok(h, cfg, run, units),
@@ -475,11 +709,11 @@ pub proof fn lemma_dgram_known(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>
         sends_chain(run[n], c, now, run[n + 1], chain, paths),
         chain == crate::recovered::chain_of(run[n], c, now, run[n + 1]).0,
         paths == crate::recovered::chain_of(run[n], c, now, run[n + 1]).1,
-        0 <= i < run[n + 1].hist.len() - run[n].hist.len(),
+        lo <= i < run[n + 1].hist.len() - run[n].hist.len(),
         ({
             let j = led_of(run, units, n).0.who[c];
-            why_so(false, (true, both_full(h, cfg, ls[j], whole(run, units, ls)[j], led_of(run, units, n).0.ls[j].acts, whole_of(run, units, n)[j])),
-                run[n].slots[c].q)
+            why_so(false, (true, both_full(h, cfg, ls[j], whole(run, units, ls)[j], led_of(run, units, n).0.ls[j].acts
+                + chain_acts(run[n], c, now, run[n + 1]).take(lo), g)), chain[lo])
         }),
         ({
             let ps = chain_acts(run[n], c, now, run[n + 1])[i]->Sent_ps;
@@ -492,7 +726,7 @@ pub proof fn lemma_dgram_known(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>
             let xs = chain_acts(run[n], c, now, run[n + 1]);
             let k = xs[i]->Sent_ps[p].kind;
             &&& close_known(h, cfg, ls[j], led_of(run, units, n).0.ls[j].acts + xs.take(i), k, false, INTERNAL_ERROR)
-            &&& close_known(h, cfg, whole(run, units, ls)[j], whole_of(run, units, n)[j] + xs.take(i), k, false, INTERNAL_ERROR)
+            &&& close_known(h, cfg, whole(run, units, ls)[j], g + xs.subrange(lo, i), k, false, INTERNAL_ERROR)
         }),
 {
     hide(run_ok);
@@ -501,14 +735,14 @@ pub proof fn lemma_dgram_known(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>
     let kn = new.hist.len() - old.hist.len();
     let w = led_of(run, units, n).0;
     let j = w.who[c];
-    let (l, mm, a, b) = (ls[j], whole(run, units, ls)[j], w.ls[j].acts, whole_of(run, units, n)[j]);
+    let (l, mm, a) = (ls[j], whole(run, units, ls)[j], w.ls[j].acts);
     let xs = chain_acts(old, c, now, new);
-    let (a1, b1) = (a + xs.take(i), b + xs.take(i));
+    let (a1, b1) = (a + xs.take(i), g + xs.subrange(lo, i));
     let ps = xs[i]->Sent_ps;
     assert(has_close(ps)) by {
         assert(ps[p].frames[x] is ConnectionClose);
     }
-    lemma_dgram_reasoned(h, cfg, run, units, ls, n, c, now, chain, paths, i);
+    lemma_dgram_reasoned(h, cfg, run, units, ls, n, c, now, chain, paths, g, lo, i);
     let t = both_full(h, cfg, l, mm, a1, b1);
     assert(reasoned_by((true, t), chain[i + 1]));
     let q = new.slots[c].q;
@@ -546,7 +780,9 @@ pub proof fn lemma_dgram_known(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>
         assert(reason_by((false, false), chain[i + 1], INTERNAL_ERROR));
         assert(reasoned_by((false, false), chain[i + 1]));
         assert(reason_by((false, false), q, INTERNAL_ERROR));
-        lemma_known_judged(h, cfg, ls, j, mm, a, b, xs.take(i), ps, q, kind);
+        lemma_based_alike(run, units, ls, n, c, now, chain, g, lo);
+        assert(a.len() > 0 && a[0] == l.acts[0] && g.len() > 0);
+        lemma_known_split(h, cfg, ls, j, mm, a, xs, lo, i, g, ps, q, kind);
     }
 }
 

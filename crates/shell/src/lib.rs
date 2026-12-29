@@ -213,6 +213,8 @@ pub mod tabled;
 #[cfg(verus_keep_ghost)]
 pub mod tabled_chain;
 #[cfg(verus_keep_ghost)]
+pub mod tabled_end;
+#[cfg(verus_keep_ghost)]
 pub mod home_held;
 #[cfg(verus_keep_ghost)]
 pub mod home_frames;

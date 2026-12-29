@@ -707,6 +707,7 @@ pub proof fn lemma_ending_split(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer
                 &&& y.r == chain_of(run[i], c, units[i]->Transmit_now, run[i + 1]).0[y.n - m].h3s.conn.ld
                 &&& crate::rooms::ran(chain_of(run[i], c, units[i]->Transmit_now, run[i + 1]).0, y.n - m)
                 &&& y.n - m <= run[i + 1].hist.len() - run[i].hist.len()
+                &&& end_ld(run[i], units[i]->Transmit_now, run[i + 1], c) == y.r
                 &&& whole_of(run, units, i + 1)[j] == put_all(woven(y.r, y.addrs, true, e.ld.steps.len() as int, b, xs.take(y.n - m)), xs.skip(y.n - m))
             }
         }),

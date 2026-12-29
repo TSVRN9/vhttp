@@ -15,6 +15,10 @@ use crate::lives::*;
 use crate::master::*;
 use crate::outs::*;
 use crate::recs::*;
+use crate::strip::strip;
+use quictls::qsg::recs::lemma_rec_transmit;
+#[cfg(verus_keep_ghost)]
+use quic::api_spec::rec_at::rec_at;
 use crate::theorem::*;
 use crate::woven::*;
 use crate::wrote::*;
@@ -79,11 +83,39 @@ proof fn lemma_decided_sends(a: Seq<Act>, xs: Seq<Act>)
     }
 }
 
+/// An open state of a transmit grew from each before it.
+#[verifier::spinoff_prover]
+pub proof fn lemma_grew_between(old: SpecServer, c: ConnId, now: u64, new: SpecServer, chain: Seq<SpecQuicServer>, paths: Seq<PathId>, lo: int, m: int)
+    requires
+        sends_chain(old, c, now, new, chain, paths),
+        old.slots[c].q.h3s.conn.v_phase_spec() is Open ==> rec_at(old.slots[c].q.h3s.conn, now),
+        0 <= lo <= m <= new.hist.len() - old.hist.len(),
+        chain[m].h3s.conn.v_phase_spec() is Open,
+    ensures
+        chain[lo].h3s.conn.v_phase_spec() is Open,
+        chain[m].h3s.conn.ld.grew(chain[lo].h3s.conn.ld),
+    decreases m,
+{
+    crate::recs::lemma_chain_grew(old, c, now, new, chain, paths, m);
+    if lo == m {
+        let a = chain[m].h3s.conn;
+        quic::api_spec::ld_run::lemma_by_refl(a.ld, arbitrary());
+        reveal(quic::api_spec::ld_run::ld_by);
+    } else {
+        let k = m - 1;
+        crate::recs::lemma_chain_grew(old, c, now, new, chain, paths, k);
+        assert(sent_at(new.hist, old.hist.len() as int, old.slots[c], now, paths, chain, k));
+        lemma_rec_transmit(chain[k], now, chain[m], Some(paths[k]), ev_data(new.hist[old.hist.len() + k]));
+        lemma_grew_between(old, c, now, new, chain, paths, lo, k);
+        quic::api_spec::ld_run::lemma_grew_trans(chain[lo].h3s.conn.ld, chain[k].h3s.conn.ld, chain[m].h3s.conn.ld);
+    }
+}
+
 /// At any point of a transmit at which the connection is open with its queue of losses and acknowledgements empty, it holds no more
-/// records than its acts have outstanding: those of the view before, and the datagrams sent since.
+/// records than its acts have outstanding: the list `g` of them after `lo` datagrams, and the datagrams sent since.
 #[verifier::spinoff_prover]
 pub proof fn lemma_tracked_chain(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<SpecServer>, units: Seq<Unit>, n: int, c: ConnId, now: u64,
-    chain: Seq<SpecQuicServer>, paths: Seq<PathId>, gs: Seq<Seq<nat>>, m: int)
+    chain: Seq<SpecQuicServer>, paths: Seq<PathId>, gs: Seq<Seq<nat>>, g: Seq<Act>, lo: int, m: int)
     requires
         server_ok_run(h, cfg, run, units),
         0 <= n < units.len(),
@@ -91,15 +123,24 @@ pub proof fn lemma_tracked_chain(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run
         sends_chain(run[n], c, now, run[n + 1], chain, paths),
         tps_as(led_of(run, units, n).0, ls),
         led_of(run, units, n).0.who.contains_key(c),
-        0 <= m <= run[n + 1].hist.len() - run[n].hist.len(),
+        0 <= lo <= m <= run[n + 1].hist.len() - run[n].hist.len(),
         chain[m].h3s.conn.v_phase_spec() is Open,
+        // `g` is the view's whole list, with what recovery did for the first `lo` datagrams
+        ({
+            let (j, ys) = (led_of(run, units, n).0.who[c], sent_acts(run[n].hist.len() as int, run[n].slots[c].q, chain[m], m, gs));
+            let (a, b, e) = (whole_of(run, units, n)[j], led_of(run, units, n).0.ls[j].acts, chain[lo].h3s.conn.ld);
+            &&& a.is_prefix_of(g)
+            &&& forall|i: int| a.len() <= i < g.len() ==> crate::settling::tame(#[trigger] g[i])
+            &&& strip(g) == strip(b + ys.take(lo))
+            &&& chain[lo].h3s.conn.v_phase_spec() is Open ==> agrees(g, e, e.steps.len() as int)
+        }),
         !rec_has_backlog(chain[m].h3s.conn.ld.now_state().v),
     ensures
         ({
             let (j, v) = (led_of(run, units, n).0.who[c], chain[m].h3s.conn.ld.now_state().v);
             &&& 0 <= j < ls.len()
-            &&& v.space_count[0] + v.space_count[1] + v.space_count[2] <= tracked(h, cfg, ls[j], whole_of(run, units, n)[j] + sent_acts(
-                run[n].hist.len() as int, run[n].slots[c].q, chain[m], m, gs))
+            &&& v.space_count[0] + v.space_count[1] + v.space_count[2] <= tracked(h, cfg, ls[j], g + sent_acts(
+                run[n].hist.len() as int, run[n].slots[c].q, chain[m], m, gs).subrange(lo, m))
         }),
 {
     hide(server_ok_run);
@@ -143,11 +184,18 @@ pub proof fn lemma_tracked_chain(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run
         reveal(conn_rec);
     }
     assert(bb.take(bb.len() as int) =~= bb);
-    let aa = a + xs;
+    let zs = xs.subrange(lo, m);
+    let aa = g + zs;
     lemma_flights_on(new.hist, h, bb, bb);
     lemma_whole_flights(h, w.ls, fs, j);
     lemma_flights_cat(h, a, xs);
     lemma_flights_cat(h, b, xs);
+    assert(flights(h, a + xs) == flights(h, bb));
+    crate::woven::lemma_strip_cat(g, zs);
+    crate::woven::lemma_strip_cat(b + xs.take(lo), zs);
+    assert(b + xs.take(lo) + zs =~= bb);
+    crate::judged_run::lemma_flights_strip(h, aa);
+    crate::judged_run::lemma_flights_strip(h, bb);
     assert(flights(h, aa) == flights(h, bb));
     let (i0, i1) = (p.h3s.conn.ld.steps.len() as int, r.steps.len() as int);
     assert(r.at(i0) == p.h3s.conn.ld.now_state() && i0 <= i1) by {
@@ -158,16 +206,27 @@ pub proof fn lemma_tracked_chain(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run
     }
     assert(r.at(i1) == r.now_state());
     assert forall|i: int| 0 <= i < xs.len() implies (#[trigger] xs[i]) is Sent && crate::settling::tame(xs[i]) by {}
+    let t = aa.skip(a.len() as int);
+    assert(a + t =~= aa);
+    assert forall|i: int| 0 <= i < t.len() implies crate::settling::tame(#[trigger] t[i]) by {
+        if a.len() + i < g.len() {
+            assert(t[i] == g[a.len() + i]);
+        } else {
+            assert(t[i] == zs[a.len() + i - g.len()]);
+        }
+    }
     assert(given_too(h, cfg, ls[j], aa, r.at(i0))) by {
-        lemma_given_add(h, cfg, ls[j], a, xs, r.at(i0));
+        lemma_given_add(h, cfg, ls[j], a, t, r.at(i0));
     }
     lemma_given_on(h, cfg, ls[j], aa, r, i0, i1);
-    assert(agrees(a, p.h3s.conn.ld, i0)) by {
-        reveal(crate::judged_run::judged_at);
-    }
-    crate::judged_run::lemma_agrees_grew(a, p.h3s.conn.ld, r);
-    lemma_decided_on(a, r, i0, i1);
-    lemma_decided_sends(a, xs);
+    // `chain[m]` grew from `chain[lo]`, where `g` agrees
+    lemma_grew_between(old, c, now, new, chain, paths, lo, m);
+    let e = chain[lo].h3s.conn.ld;
+    let ie = e.steps.len() as int;
+    crate::judged_run::lemma_agrees_grew(g, e, r);
+    lemma_decided_on(g, r, ie, i1);
+    assert forall|i: int| 0 <= i < zs.len() implies (#[trigger] zs[i]) is Sent by {}
+    lemma_decided_sends(g, zs);
     assert(held_tied(h, cfg, ls[j], aa, r, old.slots[c].addrs)) by {
         reveal(given_too);
     }

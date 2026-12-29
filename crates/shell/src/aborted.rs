@@ -770,7 +770,7 @@ proof fn lemma_held_at(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units:
 }
 
 #[verifier::spinoff_prover]
-proof fn lemma_begins(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, k: int, c: ConnId, now: u64, q2: SpecQuicServer, p: quic::datagram::PathId, out: Seq<u8>)
+pub proof fn lemma_begins(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, k: int, c: ConnId, now: u64, q2: SpecQuicServer, p: quic::datagram::PathId, out: Seq<u8>)
     requires
         server_ok_run(h, cfg, run, units),
         0 <= k < units.len(),
@@ -822,7 +822,7 @@ proof fn lemma_slot_hearing(s: SpecServer, w: World, c: ConnId, now: u64, q2: Sp
 
 /// Along the sends of a transmit.
 #[verifier::spinoff_prover]
-proof fn lemma_chain_hearing(old: SpecServer, c: ConnId, now: u64, new: SpecServer, chain: Seq<SpecQuicServer>, paths: Seq<quic::datagram::PathId>, i: int)
+pub proof fn lemma_chain_hearing(old: SpecServer, c: ConnId, now: u64, new: SpecServer, chain: Seq<SpecQuicServer>, paths: Seq<quic::datagram::PathId>, i: int)
     requires
         sends_chain(old, c, now, new, chain, paths),
         hearing(old.slots[c].q),

@@ -34,7 +34,8 @@ use quictls::api_spec::qs_view::SpecQuicServer;
 use quictls::worn_out::pkts_from;
 use quictls::qsg::recs::last_dgram;
 use quictls::why_known::{lemma_accept_known, lemma_close_by, lemma_spend_step, lemma_transmit_known, lemma_why_more, reason_by, reasoned_by, why_so};
-use crate::tabled_chain::{both_full, lemma_dgram_reasoned, lemma_end_tabled, lemma_dgram_known};
+use crate::tabled_end::{lemma_based0, lemma_ending_shape};
+use crate::tabled_chain::{based, both_full, lemma_dgram_reasoned, lemma_end_tabled, lemma_dgram_known};
 
 verus! {
 
@@ -524,11 +525,17 @@ pub proof fn lemma_transmit_tabled_slots(h: Seq<Ev>, cfg: SpecConfig, run: Seq<S
     }
     let q = new.slots[c].q;
     let closed = !(q.h3s.conn.v_phase_spec() is Open);
-    if closed {
-        lemma_ended_acts(h, cfg, run, units, n, c, now);
-    }
+    let (g, lo) = if closed {
+        lemma_ending_shape(h, cfg, run, units, ls, n, c, now, chain, paths)
+    } else {
+        lemma_based0(h, cfg, run, units, ls, n, c, now, chain, paths);
+        assert(chain[0] == old.slots[c].q && xs.take(0) =~= Seq::<Act>::empty() && w.ls[j].acts + xs.take(0) =~= w.ls[j].acts) by {
+            crate::tabled_chain::lemma_shape(old, c, now, new, chain, paths);
+        }
+        (fs[j], 0)
+    };
     // the states
-    lemma_end_tabled(h, cfg, run, units, ls, n, c, now, chain, paths);
+    lemma_end_tabled(h, cfg, run, units, ls, n, c, now, chain, paths, g, lo);
     assert(chain[kn + 1] == q);
     assert(slots_tabled(h, cfg, ls, ms, new, w2, fs2)) by {
         assert forall|d: ConnId| #[trigger] w2.who.contains_key(d) implies why_so(false, (true, both_full(h, cfg, ls[w2.who[d]], ms[w2.who[d]],
@@ -536,7 +543,7 @@ pub proof fn lemma_transmit_tabled_slots(h: Seq<Ev>, cfg: SpecConfig, run: Seq<S
             if d == c {
                 if closed {
                     assert(w2.ls[j].acts == w.ls[j].acts + xs);
-                    assert(fs2[j] == fs[j] + xs);
+                    assert(fs2[j] == g + xs.subrange(lo, xs.len() as int));
                 } else {
                     reveal(why_so);
                 }
@@ -588,8 +595,9 @@ pub proof fn lemma_transmit_tabled_plain(h: Seq<Ev>, cfg: SpecConfig, run: Seq<S
     }
     let q = new.slots[c].q;
     let closed = !(q.h3s.conn.v_phase_spec() is Open);
-    if closed {
-        lemma_ended_acts(h, cfg, run, units, n, c, now);
+    lemma_based0(h, cfg, run, units, ls, n, c, now, chain, paths);
+    assert(chain[0] == old.slots[c].q && xs.take(0) =~= Seq::<Act>::empty() && w.ls[j].acts + xs.take(0) =~= w.ls[j].acts) by {
+        crate::tabled_chain::lemma_shape(old, c, now, new, chain, paths);
     }
     assert forall|i2: int, i: int| 0 <= i2 < w2.ls.len() && 0 <= i < w2.ls[i2].acts.len() implies #[trigger] internal_known(h, cfg, ls[i2], w2.ls[i2].acts, i) by {
         let a = w.ls[i2].acts;
@@ -607,7 +615,7 @@ pub proof fn lemma_transmit_tabled_plain(h: Seq<Ev>, cfg: SpecConfig, run: Seq<S
                 matches SpecFrame::ConnectionClose { app, error_code, .. } ==> !app && error_code == INTERNAL_ERROR ==> close_known(
                 h, cfg, ls[j], w2.ls[i2].acts.take(i), ps[p].kind, false, INTERNAL_ERROR)) by {
                 if ps[p].frames[x] matches SpecFrame::ConnectionClose { app, error_code, .. } && !app && error_code == INTERNAL_ERROR {
-                    lemma_dgram_known(h, cfg, run, units, ls, n, c, now, chain, paths, m, p, x);
+                    lemma_dgram_known(h, cfg, run, units, ls, n, c, now, chain, paths, fs[j], 0, m, p, x);
                 }
             }
         }
@@ -620,7 +628,7 @@ pub proof fn lemma_transmit_tabled_plain(h: Seq<Ev>, cfg: SpecConfig, run: Seq<S
 /// A datagram of the unit that ends a connection, in the whole list of acts.
 #[verifier::spinoff_prover]
 pub proof fn lemma_whole_closing(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ls: Seq<Life>, n: int, c: ConnId, now: u64,
-    chain: Seq<SpecQuicServer>, paths: Seq<PathId>, m: int)
+    chain: Seq<SpecQuicServer>, paths: Seq<PathId>, g: Seq<Act>, lo: int, m: int)
     requires
         server_ok_run(h, cfg, run, units),
         one_clock(h),
@@ -632,32 +640,34 @@ pub proof fn lemma_whole_closing(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServe
         sends_chain(run[n], c, now, run[n + 1], chain, paths),
         chain == crate::recovered::chain_of(run[n], c, now, run[n + 1]).0,
         paths == crate::recovered::chain_of(run[n], c, now, run[n + 1]).1,
-        0 <= m < chain_acts(run[n], c, now, run[n + 1]).len(),
+        lo <= m < chain_acts(run[n], c, now, run[n + 1]).len(),
+        based(run, units, ls, n, c, now, chain, g, lo),
         ({
             let j = led_of(run, units, n).0.who[c];
-            why_so(false, (true, both_full(h, cfg, ls[j], whole(run, units, ls)[j], led_of(run, units, n).0.ls[j].acts, whole_of(run, units, n)[j])),
-                run[n].slots[c].q)
+            why_so(false, (true, both_full(h, cfg, ls[j], whole(run, units, ls)[j], led_of(run, units, n).0.ls[j].acts
+                + chain_acts(run[n], c, now, run[n + 1]).take(lo), g)), chain[lo])
         }),
     ensures
         ({
             let j = led_of(run, units, n).0.who[c];
-            let (b, xs) = (whole_of(run, units, n)[j], chain_acts(run[n], c, now, run[n + 1]));
-            internal_known(h, cfg, whole(run, units, ls)[j], b + xs, b.len() + m)
+            let xs = chain_acts(run[n], c, now, run[n + 1]);
+            internal_known(h, cfg, whole(run, units, ls)[j], g + xs.subrange(lo, xs.len() as int), g.len() + m - lo)
         }),
 {
     hide(run_ok);
     let j = led_of(run, units, n).0.who[c];
-    let (b, xs) = (whole_of(run, units, n)[j], chain_acts(run[n], c, now, run[n + 1]));
+    let xs = chain_acts(run[n], c, now, run[n + 1]);
+    let b = g + xs.subrange(lo, xs.len() as int);
     let ms = whole(run, units, ls);
-    let i = b.len() + m;
-    assert((b + xs)[i] == xs[m] && (b + xs).take(i) =~= b + xs.take(m));
+    let i = g.len() + m - lo;
+    assert(b[i] == xs[m] && b.take(i) =~= g + xs.subrange(lo, m));
     if xs[m] is Sent {
         let ps = xs[m]->Sent_ps;
         assert forall|p: int, x: int| 0 <= p < ps.len() && 0 <= x < ps[p].frames.len() implies (#[trigger] ps[p].frames[x]
             matches SpecFrame::ConnectionClose { app, error_code, .. } ==> !app && error_code == INTERNAL_ERROR ==> close_known(
-            h, cfg, ms[j], (b + xs).take(i), ps[p].kind, false, INTERNAL_ERROR)) by {
+            h, cfg, ms[j], b.take(i), ps[p].kind, false, INTERNAL_ERROR)) by {
             if ps[p].frames[x] matches SpecFrame::ConnectionClose { app, error_code, .. } && !app && error_code == INTERNAL_ERROR {
-                lemma_dgram_known(h, cfg, run, units, ls, n, c, now, chain, paths, m, p, x);
+                lemma_dgram_known(h, cfg, run, units, ls, n, c, now, chain, paths, g, lo, m, p, x);
             }
         }
     }
@@ -694,7 +704,13 @@ pub proof fn lemma_open_no_close(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServe
     let kn = new.hist.len() - old.hist.len();
     lemma_sent_so_far(old, c, now, new, chain, paths, 0);
     if has_close(xs[y]->Sent_ps) {
-        lemma_dgram_reasoned(h, cfg, run, units, ls, n, c, now, chain, paths, y);
+        let j = led_of(run, units, n).0.who[c];
+        lemma_based0(h, cfg, run, units, ls, n, c, now, chain, paths);
+        assert(chain[0] == old.slots[c].q && xs.take(0) =~= Seq::<Act>::empty()
+            && led_of(run, units, n).0.ls[j].acts + xs.take(0) =~= led_of(run, units, n).0.ls[j].acts) by {
+            crate::tabled_chain::lemma_shape(old, c, now, new, chain, paths);
+        }
+        lemma_dgram_reasoned(h, cfg, run, units, ls, n, c, now, chain, paths, whole_of(run, units, n)[j], 0, y);
         lemma_closed_keeps((false, false), old, c, now, new, chain, paths, y + 1, kn + 1);
     }
 }
@@ -740,9 +756,11 @@ pub proof fn lemma_transmit_tabled_whole_at(h: Seq<Ev>, cfg: SpecConfig, run: Se
     }
     let q = new.slots[c].q;
     let closed = !(q.h3s.conn.v_phase_spec() is Open);
-    if closed {
-        lemma_ended_acts(h, cfg, run, units, n, c, now);
-    }
+    let (g, lo) = if closed {
+        lemma_ending_shape(h, cfg, run, units, ls, n, c, now, chain, paths)
+    } else {
+        (fs[j], 0)
+    };
     let b = fs[i2];
     assert(b.is_prefix_of(fs2[i2])) by {
         reveal(acts_grow);
@@ -753,10 +771,20 @@ pub proof fn lemma_transmit_tabled_whole_at(h: Seq<Ev>, cfg: SpecConfig, run: Se
             reveal(whole_known);
         }
     } else if i2 == j && closed {
-        let m = i - b.len();
-        assert(fs2[i2] == b + xs);
-        assert(fs2[i2][i] == xs[m] && fs2[i2].take(i) =~= b + xs.take(m));
-        lemma_whole_closing(h, cfg, run, units, ls, n, c, now, chain, paths, m);
+        if i >= g.len() {
+            lemma_whole_closing(h, cfg, run, units, ls, n, c, now, chain, paths, g, lo, i - g.len() + lo);
+        } else if fs2[i2][i] is Sent {
+            // sent while the connection was open: no close
+            assert(fs2[i2][i] == g[i]);
+            assert(b.is_prefix_of(g));
+            let s = lemma_sent_new(b, g, i);
+            let zs = xs.take(lo);
+            assert forall|y: int| 0 <= y < zs.len() implies (#[trigger] zs[y]) is Sent && !has_close(zs[y]->Sent_ps) by {
+                assert(zs[y] == xs[y]);
+            }
+            let m = s - sents(b).len();
+            lemma_sents_each(zs, m);
+        }
     } else if fs2[i2][i] is Sent {
         // a datagram here is one of the unit's, sent by a connection still open: no close
         let s = lemma_sent_new(b, fs2[i2], i);
@@ -875,37 +903,6 @@ pub proof fn lemma_sents_count(xs: Seq<Act>)
             reveal_with_fuel(sents, 2);
         }
     }
-}
-
-/// A unit that ends a connection adds its datagrams to its whole life, and nothing of recovery's.
-pub proof fn lemma_ended_acts(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, n: int, c: ConnId, now: u64)
-    requires
-        server_ok_run(h, cfg, run, units),
-        0 <= n < units.len(),
-        units[n] == (Unit::Transmit { slot: c, now }),
-        !(run[n + 1].slots[c].q.h3s.conn.v_phase_spec() is Open),
-    ensures
-        ({
-            let j = led_of(run, units, n).0.who[c];
-            whole_of(run, units, n + 1)[j] == whole_of(run, units, n)[j] + chain_acts(run[n], c, now, run[n + 1])
-        }),
-{
-    hide(server_ok_run);
-    let (old, u, new) = (run[n], units[n], run[n + 1]);
-    let (w, w2) = (led_of(run, units, n).0, led_of(run, units, n + 1).0);
-    let fs = whole_of(run, units, n);
-    lemma_unit_acts(h, cfg, run, units, n, c, now);
-    let j = w.who[c];
-    let xs = chain_acts(old, c, now, new);
-    let (chain, paths) = lemma_chain_is(old, c, now, new);
-    lemma_sent_so_far(old, c, now, new, chain, paths, 0);
-    crate::wrote::lemma_led_step(h, cfg, run, units, n);
-    let b = fs[j];
-    assert(w2.ls[j].acts.skip(w.ls[j].acts.len() as int) =~= xs);
-    crate::challenged::lemma_leader(new, w2, c);
-    lemma_put_sends(b, xs);
-    assert(whole_of(run, units, n + 1) == whole_next(old, u, new, w, w2, fs));
-    reveal(whole_next);
 }
 
 /// A slot that the transmit did not send for.
