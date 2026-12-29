@@ -326,7 +326,7 @@ pub proof fn lemma_acts_say(h: Seq<Ev>, cfg: SpecConfig, l: Life, s: SpecServer,
 }
 
 /// Every packet of the acts that counts was sent in flight, and asks for an ACK.
-proof fn lemma_counted_elic(h: Seq<Ev>, a: Seq<Act>, r: LdRun, m: Map<PathId, Addr>)
+pub proof fn lemma_counted_elic(h: Seq<Ev>, a: Seq<Act>, r: LdRun, m: Map<PathId, Addr>)
     requires
         ld_ok(r),
         tied(sents(r.steps), flights(h, a), m),
@@ -543,7 +543,7 @@ proof fn lemma_begun_make(g: Dg)
 
 /// The time of the life's acts is the server's.
 #[verifier::spinoff_prover]
-proof fn lemma_time_view(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, i: int, c: ConnId)
+pub proof fn lemma_time_view(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, i: int, c: ConnId)
     requires
         server_ok_run(h, cfg, run, units),
         0 <= i < units.len(),
@@ -562,7 +562,7 @@ proof fn lemma_time_view(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, unit
 
 /// What the view before the unit says of the life's acts, and of TLS.
 #[verifier::spinoff_prover]
-proof fn lemma_say_view(h: Seq<Ev>, cfg: SpecConfig, l: Life, run: Seq<SpecServer>, units: Seq<Unit>, i: int, c: ConnId)
+pub proof fn lemma_say_view(h: Seq<Ev>, cfg: SpecConfig, l: Life, run: Seq<SpecServer>, units: Seq<Unit>, i: int, c: ConnId)
     requires
         server_ok_run(h, cfg, run, units),
         0 <= i < units.len(),
@@ -591,7 +591,7 @@ proof fn lemma_say_view(h: Seq<Ev>, cfg: SpecConfig, l: Life, run: Seq<SpecServe
 }
 
 /// What the lives' histories say of an open connection's clock.
-proof fn lemma_rec_clock(s: SpecServer, w: World, c: ConnId)
+pub proof fn lemma_rec_clock(s: SpecServer, w: World, c: ConnId)
     requires
         recs_told(s, w),
         w.who.contains_key(c),
@@ -605,7 +605,7 @@ proof fn lemma_rec_clock(s: SpecServer, w: World, c: ConnId)
 
 /// ... and of what was sent.
 #[verifier::spinoff_prover]
-proof fn lemma_sent_view(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, i: int, c: ConnId)
+pub proof fn lemma_sent_view(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, i: int, c: ConnId)
     requires
         server_ok_run(h, cfg, run, units),
         0 <= i < units.len(),
@@ -628,7 +628,7 @@ proof fn lemma_sent_view(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, unit
 
 /// ... and of the table's addresses.
 #[verifier::spinoff_prover]
-proof fn lemma_apart_view(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, i: int, c: ConnId)
+pub proof fn lemma_apart_view(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, i: int, c: ConnId)
     requires
         server_ok_run(h, cfg, run, units),
         0 <= i < units.len(),
@@ -682,7 +682,7 @@ pub proof fn lemma_dg_who(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, uni
 
 /// 1-RTT keys are never given up (RFC 9001 §4.9).
 #[verifier::spinoff_prover]
-proof fn lemma_dg_keys(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<SpecServer>, units: Seq<Unit>, k: int, c: ConnId)
+pub proof fn lemma_dg_keys(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<SpecServer>, units: Seq<Unit>, k: int, c: ConnId)
     requires
         server_ok_run(h, cfg, run, units),
         0 <= k <= units.len(),
@@ -1015,7 +1015,7 @@ proof fn lemma_dg_log(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: 
 
 /// The history at view `i` is where the history was.
 #[verifier::spinoff_prover]
-proof fn lemma_at_hist(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, i: int)
+pub proof fn lemma_at_hist(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, i: int)
     requires
         server_ok_run(h, cfg, run, units),
         0 <= i < units.len(),
@@ -1204,7 +1204,7 @@ pub proof fn lemma_at_unit(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, un
 
 /// The lives after unit `i` are those that it leads to.
 #[verifier::spinoff_prover]
-proof fn lemma_at_acts(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, i: int)
+pub proof fn lemma_at_acts(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, i: int)
     requires
         server_ok_run(h, cfg, run, units),
         0 <= i < units.len(),
