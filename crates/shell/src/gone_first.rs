@@ -951,7 +951,7 @@ proof fn lemma_run_first(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, unit
         ends_unit(run, m, i, c),
         run[m].slots.contains_key(c),
         led_of(run, units, i).0.who[c] == j,
-        took_last(led_of(run, units, i).0.ls[j].acts, v),
+        took_far(led_of(run, units, i).0.ls[j].acts, v),
         led_of(run, units, m).0.ls[j].acts.len() <= v,
         tps_as(led_of(run, units, units.len() as int).0, ls),
         stayed(h, led_of(run, units, units.len() as int).0, j, x),
@@ -964,15 +964,13 @@ proof fn lemma_run_first(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, unit
     hide(server_ok_run);
     let a = led_of(run, units, i).0.ls[j].acts;
     lemma_run_unit(h, cfg, run, units, ls, m, i, c, j, x, v);
-    assert(a[v] is Opened) by {
-        reveal(took_last);
-    }
+    assert(a[v] is Opened);
     lemma_run_said(h, cfg, run, units, ls[j], m, c, j, a, v);
 }
 
 /// ... from what the unit is.
 #[verifier::spinoff_prover]
-proof fn lemma_run_said(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, l: Life, m: int, c: ConnId, j: int, a: Seq<Act>, v: int)
+pub(crate) proof fn lemma_run_said(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, l: Life, m: int, c: ConnId, j: int, a: Seq<Act>, v: int)
     requires
         server_ok_run(h, cfg, run, units),
         run_ok(h, cfg, run, units),
@@ -1142,7 +1140,7 @@ proof fn lemma_place_same(g: Seq<Act>, s: int, t: int)
 }
 
 /// `lasted_for`, over its parts: `f` are the acts after the unit, `q` those before it, `e` all of them.
-proof fn lemma_lasted_for(h: Seq<Ev>, cfg: SpecConfig, l: Life, q: Seq<Act>, z: Act, f: Seq<Act>, e: Seq<Act>, s: int, t: u64, p: u64, now: u64)
+pub(crate) proof fn lemma_lasted_for(h: Seq<Ev>, cfg: SpecConfig, l: Life, q: Seq<Act>, z: Act, f: Seq<Act>, e: Seq<Act>, s: int, t: u64, p: u64, now: u64)
     requires
         q.len() > 0 && time_of(h, q) == t,
         z is Opened,
@@ -1185,7 +1183,7 @@ proof fn lemma_tied_more(h: Seq<Ev>, e: Seq<Act>, n: int, k: int, t: u64)
 }
 
 /// The packet's place among the whole acts.
-proof fn lemma_first_place(q: Seq<Act>, z: Act, f: Seq<Act>, e: Seq<Act>, a0: Seq<Act>, s: int)
+pub(crate) proof fn lemma_first_place(q: Seq<Act>, z: Act, f: Seq<Act>, e: Seq<Act>, a0: Seq<Act>, s: int)
     requires
         z is Opened,
         after_first(f, q, moved(q, z)),
@@ -1591,59 +1589,6 @@ proof fn lemma_took_one(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units
     } else {
         lemma_took_else(h, cfg, run, units, ts, ls, j, x, i, c, m, v, s);
     }
-}
-
-/// `lasted_for`, over its parts: `f` are the acts after the unit, `q` those before it, `e` all of them.
-pub(crate) proof fn lemma_lasted_for_run(h: Seq<Ev>, cfg: SpecConfig, l: Life, q: Seq<Act>, xs: Seq<Act>, e: Seq<Act>, s: int, t: u64, p: u64, now: u64)
-    requires
-        q.len() > 0 && time_of(h, q) == t,
-        xs.len() > 0 && xs[0] is Opened,
-        forall|i: int| 0 <= i < xs.len() ==> !((#[trigger] xs[i]) is Sent),
-        put_all(q, xs).len() <= e.len(),
-        e.take(put_all(q, xs).len() as int) == put_all(q, xs),
-        s == q.len(),
-        p == u64::MAX || 3 * p >= ended_for(h, cfg, l, q.push(moved(q, xs[0])), false),
-        t + 3 * p <= now,
-        time_of(h, e) == now,
-        unproved(e) || crate::gone_tied::tied(h, e, put_all(q, xs).len() as int, t),
-    ensures
-        lasted_for(h, cfg, l, e, s + 1),
-        p == u64::MAX || 3 * p >= kept_for(h, cfg, l, q.push(moved(q, xs[0])), false) ==> lasted_whole(h, cfg, l, e, s + 1),
-{
-    let (y, f) = (moved(q, xs[0]), put_all(q, xs));
-    lemma_put_first(q, xs);
-    assert(e.take(s + 1) =~= f.take(s + 1));
-    assert forall|i: int| s + 1 <= i < f.len() implies !((#[trigger] e[i]) is Sent) by {
-        assert(e[i] == f[i]);
-    }
-    assert(q.push(y).drop_last() =~= q);
-    assert(time_of(h, q.push(y)) == t);
-    if !unproved(e) {
-        lemma_tied_more(h, e, s + 1, f.len() as int, t);
-        reveal(crate::gone_tied::tied);
-    }
-}
-
-/// The packet's place among the whole acts.
-pub(crate) proof fn lemma_first_place_run(q: Seq<Act>, xs: Seq<Act>, e: Seq<Act>, a0: Seq<Act>, s: int)
-    requires
-        xs.len() > 0 && xs[0] is Opened,
-        forall|i: int| 0 <= i < xs.len() ==> !((#[trigger] xs[i]) is Sent),
-        put_all(q, xs).len() <= e.len(),
-        e.take(put_all(q, xs).len() as int) == put_all(q, xs),
-        strip(q) == strip(a0),
-        0 <= s < e.len() && e[s] is Opened,
-        strip(e.take(s)) == strip(a0),
-    ensures
-        s == q.len(),
-{
-    let f = put_all(q, xs);
-    let t = q.len() as int;
-    lemma_put_first(q, xs);
-    assert(e.take(t) =~= f.take(t + 1).take(t));
-    assert(f.take(t + 1).take(t) =~= q);
-    assert(e[t] == f.take(t + 1)[t]);
-    lemma_place_same(e, s, t);
 }
 
 } // verus!
