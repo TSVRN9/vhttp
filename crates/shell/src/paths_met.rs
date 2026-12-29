@@ -451,36 +451,19 @@ proof fn lemma_met_window(h: Seq<Ev>, cfg: SpecConfig, l: Life, g: Seq<Act>, n: 
     assert(c.take(n) =~= g.take(n));
 }
 
-/// What one unit of a slot leaves: of its history `r` from step `o` on, whose acts are woven into `g`.
-#[verifier::spinoff_prover]
-pub proof fn lemma_unit_grows(h: Seq<Ev>, cfg: SpecConfig, l: Life, r: LdRun, m: Map<PathId, Addr>, tx: bool, o: int, b: Seq<Act>, xs: Seq<Act>, calm: bool, spent: bool)
+/// A unit's growths, of its acts `g`: those before it, and then none that grows but for a packet of a path whose mark was down, and
+/// calm, none that acknowledges.
+pub proof fn lemma_woven_goes(h: Seq<Ev>, r: LdRun, m: Map<PathId, Addr>, tx: bool, o: int, b: Seq<Act>, xs: Seq<Act>, g: Seq<Act>, calm: bool)
     requires
-        starts_at(h, r, tx, o, b, xs, m),
         ld_ok(r),
+        tied(sents(r.steps), flights(h, g), m),
         0 <= o <= r.steps.len(),
         marks_last(r, o),
-        sents(r.steps.take(o)).len() == flights(h, b).len(),
-        flights(h, woven(r, m, tx, o, b, xs)) == flights(h, b) + flights(h, xs),
-        tied(sents(r.steps), flights(h, woven(r, m, tx, o, b, xs)), m),
-        burst_how(h, tx, b, xs, r, o),
-        addrs_apart(m),
-        apart_all(pkts(h, woven(r, m, tx, o, b, xs))),
-        all_grown(h, cfg, l, b),
-        r.at(o).v.burst_sent <= burst_most(h, b),
-        paths_met(h, cfg, l, b, r.at(o), m, !calm),
-        calm ==> forall|v: int| o <= v < r.steps.len() ==> !((#[trigger] r.steps[v]).act is Acked),
-        !calm ==> flights(h, xs).len() == 0,
-        weighs_paths(h, cfg, l, woven(r, m, tx, o, b, xs), r.now_state().v, m),
-        // A unit that ends a poll left a mark right and the others up.
-        calm && spent ==> marked_one(r.now_state().v),
+        calm ==> forall|w: int| o <= w < r.steps.len() ==> !((#[trigger] r.steps[w]).act is Acked),
     ensures
-        all_grown(h, cfg, l, woven(r, m, tx, o, b, xs)),
-        paths_met(h, cfg, l, woven(r, m, tx, o, b, xs), r.now_state(), m, spent),
-        r.now_state().v.burst_sent <= burst_most(h, woven(r, m, tx, o, b, xs)),
+        goes_on(b, woven(r, m, tx, o, b, xs), |y: Act| grows_on(h, g, r, o, m, calm, y)),
 {
-    let (g, z) = (woven(r, m, tx, o, b, xs), r.steps.len() as int);
     let pred = |y: Act| grows_on(h, g, r, o, m, calm, y);
-    lemma_judged_woven(h, r, m, tx, o, b, xs, m);
     assert(steps_all(r, m, o, pred)) by {
         reveal(steps_all);
         assert forall|v: int, y: Act| o <= v < r.steps.len() && #[trigger] step_acts(r.at(v), r.steps[v].act, r.steps[v].to, m).contains(y) implies pred(y) by {
@@ -491,7 +474,34 @@ pub proof fn lemma_unit_grows(h: Seq<Ev>, cfg: SpecConfig, l: Life, r: LdRun, m:
         reveal(puts_all);
     }
     lemma_on_woven(r, m, tx, o, b, xs, pred);
-    assert(goes_on(b, g, pred));
+}
+
+/// What one unit of a slot leaves: of its history `r` from step `o` on, the acts `b` before it and `g` after.
+#[verifier::spinoff_prover]
+pub proof fn lemma_unit_grows(h: Seq<Ev>, cfg: SpecConfig, l: Life, r: LdRun, m: Map<PathId, Addr>, o: int, b: Seq<Act>, xs: Seq<Act>, g: Seq<Act>, calm: bool, spent: bool)
+    requires
+        ld_ok(r),
+        0 <= o <= r.steps.len(),
+        marks_last(r, o),
+        goes_on(b, g, |y: Act| grows_on(h, g, r, o, m, calm, y)),
+        flights(h, g) == flights(h, b) + flights(h, xs),
+        all_judged(h, g),
+        addrs_apart(m),
+        apart_all(pkts(h, g)),
+        all_grown(h, cfg, l, b),
+        paths_met(h, cfg, l, b, r.at(o), m, !calm),
+        !calm ==> flights(h, xs).len() == 0,
+        weighs_paths(h, cfg, l, g, r.now_state().v, m),
+        // The connection counts no more of a burst than the acts do.
+        r.now_state().v.burst_sent <= burst_most(h, g),
+        // A unit that ends a poll left a mark right and the others up.
+        calm && spent ==> marked_one(r.now_state().v),
+    ensures
+        all_grown(h, cfg, l, g),
+        paths_met(h, cfg, l, g, r.now_state(), m, spent),
+{
+    let z = r.steps.len() as int;
+    let pred = |y: Act| grows_on(h, g, r, o, m, calm, y);
     assert(b.is_prefix_of(g)) by {
         reveal(goes_on);
         assert(g.take(b.len() as int) =~= b);
@@ -508,7 +518,6 @@ pub proof fn lemma_unit_grows(h: Seq<Ev>, cfg: SpecConfig, l: Life, r: LdRun, m:
             }
         }
     }
-    lemma_unit_burst(h, r, m, tx, o, b, xs);
     reveal(paths_met);
     assert forall|q: PathId| #[trigger] m.contains_key(q) && lets_on(r.now_state(), path_slot(q)) implies met_to(h, cfg, l, g, m[q]) && (spent ==> just_to(h, cfg, l, g, m[q])) by {
         let (s, x) = (path_slot(q), m[q]);
