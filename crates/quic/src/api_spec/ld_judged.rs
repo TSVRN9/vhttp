@@ -189,7 +189,7 @@ proof fn lemma_num_step(r: LdRun, i: int, k: PacketKind)
 
 /// `theorem_flagged`'s step: the packets in flight.
 #[verifier::spinoff_prover]
-proof fn lemma_flag_step(r: LdRun, i: int, k: PacketKind)
+proof fn lemma_flags_grow(r: LdRun, i: int, k: PacketKind)
     requires
         ld_ok(r),
         0 <= i < r.steps.len(),
@@ -317,7 +317,7 @@ pub proof fn theorem_flagged(r: LdRun, n: int, k: PacketKind)
         } else if act is Sent && act->Sent_k == k {
             lemma_flag_sent(r, i, k);
         } else {
-            lemma_flag_step(r, i, k);
+            lemma_flags_grow(r, i, k);
         }
         lemma_told_more(r, i, k);
         lemma_queue_from(a, act, b);

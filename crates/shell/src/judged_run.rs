@@ -864,13 +864,24 @@ proof fn lemma_flew_found(h: Seq<Ev>, l: Life, i: int, k: PacketKind, pn: u64)
     ensures
         find_pkt(pkts(h, l.acts.take(i)), k, pn) matches Some(y) && y.counts,
 {
+    hide(pkts);
     let a = l.acts.take(i);
     let m = choose|m: int| 0 <= m < flights(h, a).len() && (#[trigger] flights(h, a)[m]).p.kind == k && flights(h, a)[m].p.pn == pn && elic(flights(h, a)[m].p);
     let n = lemma_flew_pkt(h, a, m);
     lemma_pkts_cat(h, a, l.acts.skip(i));
     assert(a + l.acts.skip(i) =~= l.acts);
-    let xs = pkts(h, a);
-    let ys = pkts(h, l.acts);
+    lemma_find_in_prefix(pkts(h, a), pkts(h, l.acts), n);
+}
+
+/// `lemma_find_at` in a prefix of a list with rising numbers.
+proof fn lemma_find_in_prefix(xs: Seq<Pkt>, ys: Seq<Pkt>, n: int)
+    requires
+        0 <= n < xs.len(),
+        xs.is_prefix_of(ys),
+        forall|i: int, j: int| 0 <= i < j < ys.len() && (#[trigger] ys[i]).k == (#[trigger] ys[j]).k ==> ys[i].pn < ys[j].pn,
+    ensures
+        find_pkt(xs, xs[n].k, xs[n].pn) == Some(xs[n]),
+{
     assert forall|i: int, j: int| 0 <= i < j < xs.len() && (#[trigger] xs[i]).k == (#[trigger] xs[j]).k implies xs[i].pn < xs[j].pn by {
         assert(xs[i] == ys[i] && xs[j] == ys[j]);
     }
