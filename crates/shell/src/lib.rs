@@ -34,6 +34,9 @@ pub mod sent_known;
 pub mod sent_shut;
 /// Proof only.
 #[cfg(verus_keep_ghost)]
+pub mod shut_why;
+/// Proof only.
+#[cfg(verus_keep_ghost)]
 pub mod sent_from;
 /// Proof only.
 #[cfg(verus_keep_ghost)]
@@ -90,6 +93,7 @@ pub mod cost;
 pub mod critic;
 pub mod crowd;
 pub mod dropped;
+#[cfg(verus_keep_ghost)]
 pub mod ended;
 pub mod fair;
 /// Proof only.
@@ -140,13 +144,25 @@ pub mod home_load;
 #[cfg(verus_keep_ghost)]
 pub mod home_cc;
 #[cfg(verus_keep_ghost)]
+pub mod paths_home;
+#[cfg(verus_keep_ghost)]
+pub mod paths_burst;
+#[cfg(verus_keep_ghost)]
+pub mod paths_kept;
+#[cfg(verus_keep_ghost)]
 pub mod home_end;
+#[cfg(verus_keep_ghost)]
+pub mod ending_home;
+#[cfg(verus_keep_ghost)]
+pub mod rooms;
 #[cfg(verus_keep_ghost)]
 pub mod home_fits;
 #[cfg(verus_keep_ghost)]
 pub mod fits_run;
 #[cfg(verus_keep_ghost)]
 pub mod hushed;
+#[cfg(verus_keep_ghost)]
+pub mod cut_let;
 #[cfg(verus_keep_ghost)]
 pub mod stay_sent;
 #[cfg(verus_keep_ghost)]
@@ -157,6 +173,8 @@ pub mod probe_owed;
 pub mod probe_at;
 #[cfg(verus_keep_ghost)]
 pub mod home_lasting;
+#[cfg(verus_keep_ghost)]
+pub mod linked_all;
 #[cfg(verus_keep_ghost)]
 pub mod home_room;
 #[cfg(verus_keep_ghost)]
@@ -266,6 +284,8 @@ pub mod gone_idle;
 #[cfg(verus_keep_ghost)]
 pub mod gone_pn;
 #[cfg(verus_keep_ghost)]
+pub mod quits_told;
+#[cfg(verus_keep_ghost)]
 pub mod gone_waited;
 #[cfg(verus_keep_ghost)]
 pub mod open_until;
@@ -325,6 +345,10 @@ pub mod shut_owes;
 #[cfg(verus_keep_ghost)]
 pub mod rest_credit;
 #[cfg(verus_keep_ghost)]
+pub mod still;
+#[cfg(verus_keep_ghost)]
+pub mod shut_silent;
+#[cfg(verus_keep_ghost)]
 pub mod uses_rest;
 #[cfg(verus_keep_ghost)]
 pub mod uses_hs;
@@ -355,6 +379,8 @@ pub mod drained;
 #[cfg(verus_keep_ghost)]
 pub mod key_early;
 /// Proof only.
+#[cfg(verus_keep_ghost)]
+pub mod gen_held;
 #[cfg(verus_keep_ghost)]
 pub mod gens;
 /// Proof only.

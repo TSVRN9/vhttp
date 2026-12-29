@@ -121,9 +121,9 @@ pub const H3S_PENDING_CAP: u64 = MAX_LOCAL_STREAMS + 4;
 /// what `h3_server_compose::lemma_h3s_mem_parts` charges to the glue's queue, whatever response size the
 /// application brings. `send_response` takes a response of at most `H3S_PIECE_CAP` and `send_body` at most
 /// `H3S_BODY_CHUNK` bytes a call; the rest of this is h3's own small answers and control-stream writes.
-pub const H3S_PENDING_BYTES: u64 = 0xF_D000;
+pub const H3S_PENDING_BYTES: u64 = 0xF_CB00;
 
-/// The most a response (its encoded head and first piece) the glue accepts at once may be; the 52 KiB above it are for our own small answers.
+/// The most a response (its encoded head and first piece) the glue accepts at once may be; the 0xCB00 bytes above it are for our own small answers.
 pub const H3S_PIECE_CAP: u64 = 0xF_0000;
 
 /// The most body bytes one `send_body` call takes (quiche's `send_body` and quinn's `write` return how many bytes
@@ -995,6 +995,34 @@ pub trait H3ServerApi: Sized {
             final(self).view().conn.now == crate::api_spec::ld_run::clamped(now, old(self).view().conn.now),
             h3s_conn_only(old(self).view(), final(self).view()),
             old(b).n() - final(b).n() <= x_h3s_bytes(B_PUMP as nat, old(self).mem_len()),
+    ;
+
+    /// Whether loss recovery has a record still to process.
+    fn has_records(&self, Tracked(b): Tracked<&mut Budget>) -> (r: bool)
+        requires
+            self.wf(),
+            old(b).n() >= crate::api::cost::x_conn(0),
+        ensures
+            final(b).asked() <= old(b).asked(),
+            old(b).n() - final(b).n() <= crate::api::cost::x_conn(0),
+            r == crate::conn::v_has_records(self.view().conn),
+    ;
+
+    /// One record of loss recovery's queue processed, and nothing of what was received.
+    fn count_record(&mut self, Tracked(b): Tracked<&mut Budget>)
+        requires
+            old(self).wf(),
+            old(b).n() >= crate::api::cost::x_bstep(),
+        ensures
+            sized() && Self::capped() ==> final(b).asked() + m_c_weight() * crate::conn::v_rec_measure(final(self).view().conn) <= old(b).asked()
+                + m_c_weight() * crate::conn::v_rec_measure(old(self).view().conn),
+            final(self).wf(),
+            conn_step_counted(old(self).view().conn, final(self).view().conn),
+            crate::conn::v_rec_measure(old(self).view().conn) <= 2 * crate::api::recovery::MAX_RECORDS,
+            crate::conn::v_has_records(old(self).view().conn) ==> crate::conn::v_rec_measure(final(self).view().conn)
+                < crate::conn::v_rec_measure(old(self).view().conn),
+            h3s_conn_only(old(self).view(), final(self).view()),
+            old(b).n() - final(b).n() <= crate::api::cost::x_bstep(),
     ;
 
     /// A closed connection's live structures to its teardown slots (9b4 D9).

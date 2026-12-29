@@ -42,7 +42,7 @@ pub proof fn lemma_cut_over(s: Streams, id: u64, code: u64, final_size: u64)
     assert(reset_heard(id, s.marks_spec()));
 }
 
-/// A part we reset and whose RESET_STREAM was never told is at its end, or the stream has left.
+/// A part we reset and whose RESET_STREAM was never told is at its end: all it had sent came through first.
 pub proof fn lemma_uncut(s: Streams, id: u64)
     requires
         s.wf(),
@@ -51,7 +51,9 @@ pub proof fn lemma_uncut(s: Streams, id: u64)
         s.send_reset(id),
         !reset_said(id, s.marks_spec()),
     ensures
-        false,
+        s.tx_part(id)->0.state() is ResetRecvd,
+        s.marks_spec().got.contains(Claim::End { id }),
+        s.fin_sent(id),
 {
     let k = lemma_part_entry(s, id);
     lemma_told_ent(s, k);
@@ -59,6 +61,8 @@ pub proof fn lemma_uncut(s: Streams, id: u64)
     p.lemma_wf();
     super::poll::lemma_clear_of(s);
     lemma_part_reset(id, p, s.marks@);
+    reveal(wf_fins);
+    assert(fin_of(s.entries@[k]));
 }
 
 /// A request stream has a sending part until it leaves.

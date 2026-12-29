@@ -422,10 +422,13 @@ proof fn lemma_life_home(h: Seq<Ev>, old: SpecServer, u: Unit, new: SpecServer, 
             }
             lemma_next_woven(h, old, u, new, w, w2, fs, c, x);
             lemma_woven_home(h, r, m, u is Transmit, o, b, xs, x);
+        } else if ends_here(old, u, new, w2, j) {
+            let c = leader(w2, j);
+            lemma_ends_shape(h, old, u, new, w, w2, fs, j);
+            let o = old.slots[c].q.h3s.conn.ld.steps.len() as int;
+            lemma_woven_home(h, end_ld(old, u->Transmit_now, new, c), new.slots[c].addrs, true, o, b, xs, x);
         } else {
-            assert(g == put_all(b, xs)) by {
-                reveal(whole_next);
-            }
+            lemma_put_shape(old, u, new, w, w2, fs, j);
             assert(puts_all(xs, q)) by {
                 reveal(puts_all);
                 reveal(homebody);

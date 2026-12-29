@@ -1213,7 +1213,7 @@ proof fn lemma_unit_room(h: Seq<Ev>, cfg: SpecConfig, old: SpecServer, u: Unit, 
             reveal(unit_at);
             reveal(moved_next);
         }
-        match route_spec(old.route, d) {
+        match crate::theorem::shell_route(old, d, from) {
             SpecRoute::Existing(c) if old.slots.contains_key(c) && delivered(old, c, d, from, now, rnd, new) => {
                 lemma_delivered_room(h, cfg, old, u, new, w, w2, c);
             },

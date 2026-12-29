@@ -219,6 +219,50 @@ pub open spec fn conn_step_backlog_step(old: SpecConn, new: SpecConn) -> bool {
     &&& crypto_step(old, new)
 }
 
+/// `count_record`: one record of loss recovery's queue, and nothing of what was received. `conn_step_backlog_step` less the
+/// progress of the stream delivery and the teardown, and the clock's turn; it queues no event.
+pub open spec fn conn_step_counted(old: SpecConn, new: SpecConn) -> bool {
+    &&& new.v_crypto_td_total() <= old.v_crypto_td_total()
+    &&& new.v_crypto_kept(old)
+    &&& v_drained_kept(new, old)
+    &&& new.v_out_log() == old.v_out_log()
+    &&& new.v_phase_spec() == old.v_phase_spec()
+    &&& new.v_close_spec() == old.v_close_spec() && new.v_closes() == old.v_closes()
+    &&& forall|k: PacketKind| #[trigger] new.v_crypto_end_spec(k) == old.v_crypto_end_spec(k)
+    &&& forall|k: PacketKind| #[trigger] new.v_crypto_held(k) == old.v_crypto_held(k)
+    &&& forall|k: PacketKind| #[trigger] new.v_crypto_contiguous_spec(k) == old.v_crypto_contiguous_spec(k)
+    &&& forall|k: PacketKind| #[trigger] new.v_crypto_base_spec(k) == old.v_crypto_base_spec(k)
+    &&& forall|k: PacketKind, p: nat| #[trigger] new.v_crypto_received(k, p) == old.v_crypto_received(k, p)
+    &&& forall|k: PacketKind| #[trigger] new.v_live(k) == old.v_live(k)
+    &&& new.v_peer_tp_known_spec() == old.v_peer_tp_known_spec()
+    &&& new.v_peer_ids().zero_len_spec() == old.v_peer_ids().zero_len_spec()
+    &&& new.v_rx_measure() <= old.v_rx_measure()
+    &&& new.streams.events == old.streams.events
+    &&& (new.streams.streams is Some) == (old.streams.streams is Some)
+    // RFC 9002 §6.2: a record processed arms no timer, and leaves the probe timeout.
+    &&& forall|t: u64| #[trigger] old.v_timers_later(t) ==> new.v_timers_later(t)
+    &&& new.v_pto_spec() == old.v_pto_spec()
+    // RFC 9000 §13.3: the record's report, as `conn_step_backlog_step` has it.
+    &&& done_kept(old.v_done_state(), new.v_done_state())
+    &&& old.rs matches Some(v) ==> new.v_done_state() == done_report(old.v_done_state(), crate::api::recovery::pump_report(v))
+    &&& old.rs matches Some(v) ==> ids_report(old.v_peer_ids(), old.v_local_ids(), crate::api::recovery::pump_report(v), new.v_peer_ids(), new.v_local_ids())
+    &&& frame_backlog_step(old, new)
+    &&& new.now == old.now
+    &&& conn_peer_step(old, new)
+    &&& conn_hist_step(old, new, ISet::empty(), None)
+    &&& conn_turn(old, new)
+    &&& conn_judged(old, new)
+    &&& conn_told_report(old, new)
+    // The recovery's weight never rises, and falls while its queue has work.
+    &&& v_rec_measure(new) <= v_rec_measure(old)
+    &&& v_has_records(old) ==> v_rec_measure(new) < v_rec_measure(old)
+    &&& (new.rs is Some) == (old.rs is Some)
+    &&& crate::api_spec::ld_run::ld_quiet(old.ld, new.ld)
+    &&& conn_ld_pumped(old, new)
+    &&& conn_rx_ended(old, new)
+    &&& crypto_step(old, new)
+}
+
 /// `close` writes none of these (tools/sc_conn_view.py, from its body; ConnApi's fill proves it).
 pub open spec fn frame_close(old: SpecConn, new: SpecConn) -> bool {
     &&& new.hs == old.hs
@@ -1133,6 +1177,7 @@ pub open spec fn conn_step_poll_transmit(old: SpecConn, new: SpecConn, now: u64,
     &&& crate::conn::log_spun(new.v_out_log(), new.paths.spin)
     // RFC 9001 §4.9: the handshake's spaces (api_spec/crypto_log.rs).
     &&& crate::api_spec::crypto_log::hs_same(old, new)
+    &&& crate::api_spec::crypto_log::spaces_unrevived(old, new)
     // 9b P4: the recorded close (api_spec/p9c.rs, conn/stream_count.rs).
     &&& close_tx_ok(old, r)
     &&& crate::api_spec::acks::conn_acks_told(old, new, r)

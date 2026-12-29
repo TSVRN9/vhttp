@@ -1669,7 +1669,7 @@ impl Connection {
             self.mark_went(d, Tracked(bud));
             proof {
                 Connection::lemma_went_done(*old(self), c, *self, now, *d);
-                Connection::lemma_went_held(c, *self, d@.packets[0].dcid);
+                Connection::lemma_went_held(c, *self, d@.packets[0].dcid, d@.path);
             }
         }
         r

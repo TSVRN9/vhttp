@@ -160,7 +160,7 @@ proof fn lemma_first_frame(now: u64, to: Addr, ps: Seq<SpecOutPacket>)
 }
 
 /// A CONNECTION_CLOSE sent.
-proof fn lemma_close_sent(h: Seq<Ev>, a: Seq<Act>, n: int)
+pub proof fn lemma_close_sent(h: Seq<Ev>, a: Seq<Act>, n: int)
     requires
         0 <= n < sents(a).len(),
         sents(a)[n].len() > 0 && sents(a)[n][0].frames.len() > 0 && sents(a)[n][0].frames[0] is ConnectionClose,
@@ -951,7 +951,7 @@ pub proof fn lemma_timer_after(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>
 
 /// ... and at the view it ran out in.
 #[verifier::spinoff_prover]
-proof fn lemma_timer_view(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ls: Seq<Life>, m: int, c: ConnId)
+pub proof fn lemma_timer_view(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ls: Seq<Life>, m: int, c: ConnId)
     requires
         run_told(h, cfg, run, units, ls),
         0 <= m < units.len(),
@@ -1179,7 +1179,7 @@ pub proof fn lemma_born_own(old: SpecServer, u: Unit, new: SpecServer, w: World,
     let (d0, now0, r0, tp0, ev0) = crate::compose::lemma_new_slot_accepted(old, u, new, c);
     let (d, from, now, rnd) = (u->Datagram_d, u->Datagram_from, u->Datagram_now, u->Datagram_rnd);
     assert(dispatch_ok(old, d, from, now, rnd, new));
-    assert(route_spec(old.route, d) is NewInitial);
+    assert(shell_route(old, d, from) is NewInitial);
     assert(accepted(old, d, from, now, rnd, new));
     assert(new.slots != old.slots);
     crate::h3_told::lemma_moved(old, u, new, w);

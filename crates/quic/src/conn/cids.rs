@@ -553,6 +553,7 @@ impl Connection {
             self.wf_hist(),
             self.wf_went(),
             forall|s: u64| crate::cid_went::went(o.peer_cids.entries(), s) ==> #[trigger] crate::cid_went::went(self.peer_cids.entries(), s),
+            forall|s: u64, p: u64| #![trigger crate::cid_went::went_on(self.peer_cids.entries(), s, p)] crate::cid_went::went_on(o.peer_cids.entries(), s, p) ==> crate::cid_went::went_on(self.peer_cids.entries(), s, p),
     {
         let e0 = o.peer_cids.entries();
         let e1 = self.peer_cids.entries();
@@ -564,8 +565,11 @@ impl Connection {
         let rc = o.peer_cids.received_cids();
         assert(self.wf_went()) by {
             reveal(parts::wf_went);
-            assert forall|i: int| 0 <= i < e1.len() && (#[trigger] e1[i]).4 implies crate::cid_went::gone_under(o.out_log@, e1[i].1@) by {
-                assert(e0[i].4);
+            assert forall|i: int| 0 <= i < e1.len() && (#[trigger] e1[i]).4 != 0 implies crate::cid_went::gone_under(o.out_log@, e1[i].1@) by {
+                assert(e0[i].4 != 0);
+            }
+            assert forall|i: int, p: u64| 0 <= i < e1.len() && #[trigger] crate::cid::sent_on(e1[i].4, p) implies crate::cid_went::gone_on(o.out_log@, e1[i].1@, p) by {
+                assert(crate::cid::sent_on(e0[i].4, p));
             }
         }
         self.peer_cids.lemma_wf();
@@ -2173,6 +2177,16 @@ impl Connection {
                 s0.paths.lemma_wf();
                 self.paths.lemma_wf();
                 assert(s0.paths.index_spec(q) is Some);
+                assert(crate::path::takes(s0.paths.path(q), data) && self.paths.state_spec(q) is Validated);
+                assert forall|p: PathId| #[trigger] self.paths.has(p) && crate::path::answers(self.paths.path(p), data) implies crate::path::out_too(s0.paths, p, data) by {
+                    if p != q {
+                        assert(self.paths.path(p) == s0.paths.path(p));
+                        assert(s0.paths.has(p) && crate::path::answers(s0.paths.path(p), data));
+                        assert(crate::path::answers(s0.paths.path(q), data));
+                    } else {
+                        assert(crate::path::answers(s0.paths.path(q), data));
+                    }
+                }
                 assert forall|p: PathId| #[trigger] Connection::newly_validated(s0, *self, p) <==> res == Some(p) by {
                     if p != q {
                         assert(self.paths.path(p) == s0.paths.path(p));
@@ -3151,6 +3165,8 @@ proof fn lemma_part_op_le(p: SendStream)
 fn part_acked_b(p: &mut SendStream, off: u64, len: u64, fin: bool, Tracked(bud): Tracked<&mut Budget>)
     requires
         old(p).wf(),
+        // A live space's CRYPTO data is never reset.
+        !(old(p).state() is ResetSent),
         !is_reset(old(p).state()) && len > 0 ==> old(p).in_flight(off, len),
         old(bud).n() >= c_ack_part(),
     ensures
@@ -3197,6 +3213,8 @@ fn part_acked_b(p: &mut SendStream, off: u64, len: u64, fin: bool, Tracked(bud):
 fn part_lost_b(p: &mut SendStream, off: u64, len: u64, fin: bool, Tracked(bud): Tracked<&mut Budget>)
     requires
         old(p).wf(),
+        // A live space's CRYPTO data is never reset.
+        !(old(p).state() is ResetSent),
         !is_reset(old(p).state()) && len > 0 ==> old(p).in_flight(off, len),
         old(bud).n() >= c_ack_part(),
     ensures
@@ -3645,6 +3663,7 @@ impl Connection {
                     proof {
                         lemma_ctx_both(*old(self));
                         lemma_ctx_done(c, self.live_i);
+                        c.lemma_wf();
                     }
                     part_acked_b(&mut self.ctx_i, *offset, *len as u64, false, Tracked(bud));
                     proof {
@@ -3661,6 +3680,7 @@ impl Connection {
                     proof {
                         lemma_ctx_both(*old(self));
                         lemma_ctx_done(c, self.live_h);
+                        c.lemma_wf();
                     }
                     part_acked_b(&mut self.ctx_h, *offset, *len as u64, false, Tracked(bud));
                     proof {
@@ -4000,6 +4020,7 @@ impl Connection {
                     proof {
                         lemma_ctx_both(*old(self));
                         lemma_ctx_done(c, self.live_i);
+                        c.lemma_wf();
                     }
                     part_lost_b(&mut self.ctx_i, *offset, *len as u64, false, Tracked(bud));
                     proof {
@@ -4016,6 +4037,7 @@ impl Connection {
                     proof {
                         lemma_ctx_both(*old(self));
                         lemma_ctx_done(c, self.live_h);
+                        c.lemma_wf();
                     }
                     part_lost_b(&mut self.ctx_h, *offset, *len as u64, false, Tracked(bud));
                     proof {
