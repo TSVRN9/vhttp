@@ -42,6 +42,13 @@ of one `loser` with no clock read or packet between are of one step; and evictio
    (`ld_run::evict_n`), so their `Lost` acts are contiguous (the first arm). Left to the proof: that a poll makes at most one
    eviction. No test shows the history (1022 packets in flight).
 
+**The lot and the empty queue (merge of cl-lostq).** A send keeps recovery's queue empty (`theorem::sent_ok`), and a lot of three is three
+pump steps. A poll's three free rounds now take it (`rec_room::free_step_b`: a round runs while a lot an eviction of this poll left still
+waits), and an eviction gives up from a space with an ACK frame first (`acked_full`), so a single-packet eviction is never followed by a lot
+of three. Proved: `free_room_b` leaves the queue empty if it found it empty. Two specs read differently: a pump step may take a record of a
+lot given up down to five records under full (`ld_run::scarce`; an eviction still only where three would not fit), and `ld_fits::full` is the
+data gate, `N_DATA`, not three under `MAX_RECORDS`. No test drives a poll over a full table.
+
 ## Discards and names
 - Space given up: mended (`docs/rca/2026-12-28-discard-dropped-losses.md`). The controller takes a discarded space's lost records still,
   one a pump, judges at the batch's last, and nothing but a probe or an ACK goes before.
