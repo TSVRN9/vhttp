@@ -639,13 +639,18 @@ pub open spec fn first_taker(old: SpecServer, d: Seq<u8>, from: Addr, j: ConnId)
 /// rule: a new connection, Version Negotiation or nobody's (`rfc_past_token`).
 pub open spec fn shell_route(old: SpecServer, d: Seq<u8>, from: Addr) -> SpecRoute {
     match route_spec(old.route, d) {
-        SpecRoute::Reset(c) if old.slots.contains_key(c) && !takes_token(old.slots[c], d, from) => if exists|j: ConnId|
-            first_taker(old, d, from, j) {
-            SpecRoute::Reset(choose|j: ConnId| first_taker(old, d, from, j))
-        } else {
-            rfc_past_token(d)
-        },
+        SpecRoute::Reset(c) if old.slots.contains_key(c) && !takes_token(old.slots[c], d, from) => token_elsewhere(old, d, from),
         r => r,
+    }
+}
+
+/// Where the connection that the table names does not take the token.
+#[verifier::opaque]
+pub open spec fn token_elsewhere(old: SpecServer, d: Seq<u8>, from: Addr) -> SpecRoute {
+    if exists|j: ConnId| first_taker(old, d, from, j) {
+        SpecRoute::Reset(choose|j: ConnId| first_taker(old, d, from, j))
+    } else {
+        rfc_past_token(d)
     }
 }
 

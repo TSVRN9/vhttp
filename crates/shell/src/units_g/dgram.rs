@@ -990,6 +990,7 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
             None => match self.taker_slot(&tail, &from, Ghost(d@), Tracked(b)) {
                 Some((j, path)) => {
                     proof {
+                        reveal(token_elsewhere);
                         lemma_first_taker(v0, d@, from, j as u64);
                         assert(shell_route(v0, d@, from) == quic::route::SpecRoute::Reset(j as u64));
                     }
@@ -997,6 +998,7 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
                 },
                 None => {
                     proof {
+                        reveal(token_elsewhere);
                         assert(shell_route(v0, d@, from) == rfc_past_token(d@));
                     }
                     match past_token(d, Tracked(b)) {
