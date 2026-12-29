@@ -25,9 +25,9 @@ fn open() -> (Connection, Vec<Vec<u8>>) {
         frames: vec![Frame::Crypto { offset: 0, data: vec![1; 100] }],
     };
     let mut c = Connection::accept_b(&first(), 1200, 0, 0, &rnd(1), &ltp(), Tracked::assume_new()).unwrap();
-    c.on_datagram_b(0, 1200, vec![first()], None, 0, &rnd(1), Tracked::assume_new());
+    c.on_datagram_b(0, 1200, vec![first()], None, 0, &rnd(1), true, Tracked::assume_new());
     let hs = PlainPacket { kind: PacketKind::Handshake, dcid: L0.to_vec(), scid: C1.to_vec(), token: vec![], pn: 0, frames: vec![Frame::Ping] };
-    c.on_datagram_b(0, 1200, vec![hs], None, 10, &rnd(9), Tracked::assume_new());
+    c.on_datagram_b(0, 1200, vec![hs], None, 10, &rnd(9), true, Tracked::assume_new());
     c.on_peer_params(&ptp(), 10);
     c.on_handshake_complete_b(b"h3", 10, &rnd(2), Tracked::assume_new());
     let mut ids = vec![];
@@ -54,7 +54,7 @@ fn sent(c: &mut Connection, now: u64) -> Vec<(PathId, OutPacket)> {
 
 fn take(c: &mut Connection, path: PathId, dcid: &[u8], pn: u64, frames: Vec<Frame>, now: u64) {
     let p = PlainPacket { kind: PacketKind::OneRtt, dcid: dcid.to_vec(), scid: vec![], token: vec![], pn, frames };
-    c.on_datagram_b(path, 1200, vec![p], None, now, &rnd(10 + pn as u8), Tracked::assume_new());
+    c.on_datagram_b(path, 1200, vec![p], None, now, &rnd(10 + pn as u8), true, Tracked::assume_new());
 }
 
 fn closes(out: &[(PathId, OutPacket)]) -> Vec<PathId> {
@@ -122,7 +122,7 @@ fn a_stop_with_no_budget_left_closes_in_silence() {
         frames: vec![Frame::Crypto { offset: 0, data: vec![1; 100] }],
     };
     let mut c = Connection::accept_b(&first(), 1200, 0, 0, &rnd(1), &ltp(), Tracked::assume_new()).unwrap();
-    c.on_datagram_b(0, 1200, vec![first()], None, 0, &rnd(1), Tracked::assume_new());
+    c.on_datagram_b(0, 1200, vec![first()], None, 0, &rnd(1), true, Tracked::assume_new());
     c.crypto_write_b(PacketKind::Initial, &[2; 90], Tracked::assume_new());
     c.crypto_write_b(PacketKind::Handshake, &[2; 4000], Tracked::assume_new());
     assert!(!sent(&mut c, 0).is_empty());
@@ -147,9 +147,9 @@ fn a_held_back_first_close_goes_later() {
     let sent_close = |c: &mut Connection, now| sent(c, now).iter().any(|(_, p)| p.frames.iter().any(|f| matches!(f, Frame::ConnectionClose { .. })));
     assert!(!sent_close(&mut c, 1), "nothing counted yet: no room for a close");
     // nothing opened in this one, and still too little
-    c.on_datagram_b(0, 5, vec![], None, 2, &rnd(2), Tracked::assume_new());
+    c.on_datagram_b(0, 5, vec![], None, 2, &rnd(2), true, Tracked::assume_new());
     assert!(!sent_close(&mut c, 2));
-    c.on_datagram_b(0, 100, vec![], None, 3, &rnd(3), Tracked::assume_new());
+    c.on_datagram_b(0, 100, vec![], None, 3, &rnd(3), true, Tracked::assume_new());
     assert!(sent_close(&mut c, 3));
 }
 
@@ -163,14 +163,14 @@ fn a_close_for_a_handshake_packet_goes_whatever_was_sent() {
         frames: vec![Frame::Crypto { offset: 0, data: vec![1; 100] }],
     };
     let mut c = Connection::accept_b(&first(), 1200, 0, 0, &rnd(1), &ltp(), Tracked::assume_new()).unwrap();
-    c.on_datagram_b(0, 1200, vec![first()], None, 0, &rnd(1), Tracked::assume_new());
+    c.on_datagram_b(0, 1200, vec![first()], None, 0, &rnd(1), true, Tracked::assume_new());
     c.crypto_write_b(PacketKind::Initial, &[2; 90], Tracked::assume_new());
     c.crypto_write_b(PacketKind::Handshake, &[2; 4000], Tracked::assume_new());
     assert!(!sent(&mut c, 0).is_empty());
     // an ACK of a number never sent (§13.1), in a datagram too small to open the limit for an answer
     let bad = Frame::Ack(AckFrame { largest: 1000, delay: 0, first_range: 0, ranges: vec![].into(), ecn: None });
     let p = PlainPacket { kind: PacketKind::Handshake, dcid: L0.to_vec(), scid: C1.to_vec(), token: vec![], pn: 0, frames: vec![bad] };
-    c.on_datagram_b(0, 1, vec![p], None, 1_000, &rnd(2), Tracked::assume_new());
+    c.on_datagram_b(0, 1, vec![p], None, 1_000, &rnd(2), true, Tracked::assume_new());
     assert_eq!(c.phase(), Phase::Closing);
     assert_eq!(closes(&sent(&mut c, 1_000)), vec![0]);
 }

@@ -9,11 +9,12 @@ Takes over from cl-asleep2 (`docs/areas/cl-asleep2.md`, whose last section says 
   timer starts no challenge" had to become "at most one, on the path fallen back to" (`conn_paths_timer`).
 - An open connection owes no `Close` at any clock read (`shell::uses_close::lemma_open_no_close`), and
   `uses_rest::lives_asleep_rest` no longer asks for it.
-- An open connection with nothing in recovery's queue, of a client that had not moved, owes none of
-  `uses_rest::again_owed`: what was sent once, and that every packet decided is counted (cl-close-asleep's
-  `queued.patch`).
-- `master::spent`: unacknowledged 1-RTT numbers run out at 2^32, not 2^31 (RFC 9000 §17.1; RFC's side);
-  `unshown`'s packet counts leave out what is spent (`docs/rca/2026-12-28-unacked-numbers-excuse.md`).
+- An open connection of a client that had not moved owes none of `uses_rest::again_owed`: what was sent once, and
+  that every packet decided is counted (cl-close-asleep's `queued.patch`). It first needed recovery's queue empty;
+  cl-lostq proved that no record waits there at any clock read (`settled::clocked_ok`, row moves-lost-queue closed,
+  merged from phase-srv-int e1526eb95), so the condition is gone and nothing is left open about that queue.
+- `unshown`'s packet counts leave out what `master::spent` says (`docs/rca/2026-12-28-unacked-numbers-excuse.md`;
+  the 2^32 unacknowledged numbers tried there were wrong, `quic` refuses at 2^31 before any acknowledgment).
 
 - An open connection of a client that had not moved owes no `Challenge`, the second one of 1200 bytes included: it
   follows an answered one, and such a client sent no PATH_RESPONSE (`uses_rest::lemma_no_wide`). No invariant over
@@ -27,7 +28,6 @@ A duty owed at a clock read must be `keeps` (queued, for what a clock read uses;
 
 | Arm | Duties | Who |
 |---|---|---|
-| open connection, not queued or queued, outside `settled_duty`, `hs_settled`, `queued_duty`, `again_owed`, `rested_duty`: what rests on records waiting in recovery's queue | all sent ones | lostq (`keeps`) |
 | open connection: what rests on work left, a client that moved | sent ones | here / recpaths |
 | `owes_wide` of a client that moved | `Challenge` | here |
 | `Echo`, `Done` with all records in use | | echofull |
@@ -70,7 +70,7 @@ Still asked of this arm:
   connection neither complete nor open, and its entry points ensure it (`v_one_rtt_forgotten`, RFC 8446 §6).
 - That a connection quic ended for running out of numbers is `master::spent`; `master::gone::end_told` still has the
   loose count.
-- The queued connection's duties that rest on records waiting in recovery's queue, and on the work left.
+- The queued connection's duties that rest on the work left.
 - `shut_silent::unshown`.
 
 ## `unshown`'s `told_retire` arm (row left open; no server bug shown)

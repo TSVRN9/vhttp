@@ -125,6 +125,21 @@ pub proof fn lemma_opened_short(d: Seq<u8>, off: nat, keys: Seq<Option<SpecKeyPa
     lemma_header_bounds(d.skip(off as int));
 }
 
+/// The same of one refused.
+pub proof fn lemma_refused_short(d: Seq<u8>, off: nat, keys: Seq<Option<SpecKeyPair>>, kp: Option<SpecKeyPhase>, largest: Seq<Option<u64>>, c: u64, h: SpecPlain)
+    requires
+        h.kind is OneRtt,
+        refused_at(d, off, keys, kp, largest, c, h),
+    ensures
+        short_at(d, off),
+{
+    hide(packet_at);
+    hide(sel_at);
+    hide(kp_pn);
+    hide(kp_bit);
+    lemma_header_bounds(d.skip(off as int));
+}
+
 /// Of the packets opened before, those opened with newer keys than `sel` names are numbered above `pn`.
 proof fn lemma_sel_below(k: SpecKeyPhase, bit: bool, pn: u64)
     requires
@@ -272,8 +287,8 @@ proof fn lemma_walk_rx_from(d: Seq<u8>, off: nat, keys: Seq<Option<SpecKeyPair>>
         lemma_step_rx(d, off, keys, k, f, largest, nn, now, pto);
         lemma_unprotect_at(d, off, keys, Some(k), f, largest, nn, now, pto);
         let u = rfc_unprotect_kp(d.skip(off as int), keys, Some(k), f, largest, nn, now, pto);
-        let (p, n, _) = walk_own(d, walk_step(d.skip(off as int), u.0));
-        if n > 0 && off + n <= d.len() {
+        let (p, n, e) = walk_own(d, walk_step(d.skip(off as int), u.0));
+        if n > 0 && off + n <= d.len() && e is None {
             let r = open_from_kp(d, off + n, keys, u.1, u.2, largest, nn, now, pto);
             if off + n < d.len() {
                 lemma_walk_rx_from(d, off + n, keys, k, u.2, largest, nn, now, pto);
@@ -354,8 +369,8 @@ proof fn lemma_walk_ends_from(d: Seq<u8>, off: nat, keys: Seq<Option<SpecKeyPair
     if off < d.len() && !rx_over(kp, f) {
         lemma_step_ends(d.skip(off as int), keys, kp, f, largest, nn, now, pto);
         let u = rfc_unprotect_kp(d.skip(off as int), keys, kp, f, largest, nn, now, pto);
-        let (p, n, _) = walk_own(d, walk_step(d.skip(off as int), u.0));
-        if n > 0 && off + n <= d.len() {
+        let (p, n, e) = walk_own(d, walk_step(d.skip(off as int), u.0));
+        if n > 0 && off + n <= d.len() && e is None {
             let r = open_from_kp(d, off + n, keys, u.1, u.2, largest, nn, now, pto);
             lemma_walk_ends_from(d, off + n, keys, u.1, u.2, largest, nn, now, pto);
             if p is Some {

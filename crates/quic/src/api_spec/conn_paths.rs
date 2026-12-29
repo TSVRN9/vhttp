@@ -155,6 +155,17 @@ pub proof fn lemma_path_followed_rejects(c: crate::path::Paths, path: PathId, fs
 {
 }
 
+//= https://www.rfc-editor.org/rfc/rfc9000#section-5.1.1
+//# An endpoint SHOULD ensure that its peer has a sufficient number of
+//# available and unused connection IDs.
+/// We may issue a connection ID more: the peer's limit and ours leave room for one.
+pub open spec fn v_wants_id(v: SpecConn) -> bool {
+    &&& v.live.complete
+    &&& v.hs.peer_tp matches Some(t) && v.cids.local_cids.active_spec().len() < t.active_connection_id_limit
+    &&& v.cids.local_cids.active_spec().len() < crate::cid::ISSUE_CAP_ACTIVE
+    &&& v.cids.local_cids.ever_spec().len() < crate::cid::ISSUE_CAP_LIFETIME
+}
+
 /// The connection is on the same path, and could go to the same ones.
 pub open spec fn paths_stand(a: crate::path::Paths, b: crate::path::Paths) -> bool {
     &&& a.active_spec() == b.active_spec()
@@ -230,6 +241,17 @@ pub open spec fn conn_chals_drawn(old: SpecConn, new: SpecConn, rand: Seq<u8>) -
     &&& new.paths.chal_used <= 4
     &&& chals_from(old.paths.paths, new.paths.paths, rand, 0, new.paths.chal_used as int)
     &&& crate::conn::chals_all(old.paths.paths, new.paths.paths, 0, new.paths.chal_used as int)
+}
+
+/// So in one pass over a datagram: the first takes the slices from the start, a further one those behind the last pass's
+/// (`api_spec::passes`; one `rand` for the whole datagram).
+pub open spec fn conn_chals_in(old: SpecConn, new: SpecConn, rand: Seq<u8>, first: bool) -> bool {
+    if first {
+        conn_chals_drawn(old, new, rand)
+    } else {
+        &&& new.paths.chal_used <= 4
+        &&& chals_from(old.paths.paths, new.paths.paths, rand, old.paths.chal_used as int, new.paths.chal_used as int)
+    }
 }
 
 /// A step starts no challenge.

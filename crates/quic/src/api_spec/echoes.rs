@@ -183,6 +183,7 @@ proof fn lemma_holds_trans(a: SpecConn, b: SpecConn, c: SpecConn)
         assert(owed_ch(b, q) <= MAX_RESPONSES);
         if k < b.rx_log.len() {
             assert(b.rx_log[k] == c.rx_log[k]);
+            assert(b.rx_log[k].p.frames.contains(SpecFrame::PathChallenge(y)) && owed_ch(a, b.rx_log[k].path) <= MAX_RESPONSES);
             assert(to_echo(b, q, y));
         }
     }

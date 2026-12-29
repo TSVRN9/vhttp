@@ -55,6 +55,18 @@ use quic::route::CidUpdate;
 use quic::tp::TransportParams;
 #[allow(unused_imports)]
 use tls::flight::Level;
+#[cfg(verus_keep_ghost)]
+use crate::cids::{accept_rx, lemma_accept_by};
+#[cfg(verus_keep_ghost)]
+use quic::api_spec::pipe_step::accept_cx;
+#[cfg(verus_keep_ghost)]
+use quic::api_spec::p4d_pipe::accept_failed;
+#[cfg(verus_keep_ghost)]
+use quic::api_spec::pipe_step::pass_cx;
+#[cfg(verus_keep_ghost)]
+use quic::api_spec::p4d::SpecKeyPhase;
+#[cfg(verus_keep_ghost)]
+use quic::api_spec::passes::{lemma_passes_keep, open_next_kp, pass_at, passes, PassCx};
 
 verus! {
 
@@ -226,8 +238,9 @@ pub proof fn lemma_feds_receive(old: SpecQuicServer, d: Seq<u8>, path: PathId, n
     let p = Some(path);
     assert(conn_fed(c0, c1, p, d.len()) && d.len() <= usize::MAX) by {
         reveal(h3s_step_receive_kp);
-        let rx = rx_of_kp(c0, old.keys, old.kp, old.failed_lh, qs_nn(old), d, now).0;
-        lemma_fed_pipe(c0, rx, d, path, now, r.conn, c1);
+        let x = rx_of_kp(c0, old.keys, old.kp, old.failed_lh, qs_nn(old), d, now);
+        let w = pass_cx(c0, old.keys, qs_nn(old), d, path, now, r.conn);
+        lemma_fed_pipe(w, c0, x.0, x.1, x.2, c1, s1.kp, s1.failed_lh);
     }
     lemma_feds_quiet(c0, c1, c2, p, d.len());
     if !old.v_conn_spec().v_live(PacketKind::OneRtt) && s2.v_conn_spec().v_live(PacketKind::OneRtt) {
@@ -251,9 +264,10 @@ proof fn lemma_pass_counts(old: SpecQuicServer, d: Seq<u8>, path: PathId, now: u
 {
     let (c0, c1) = (old.h3s.conn, s1.h3s.conn);
     reveal(quic::api_spec::p4d_pipe::h3s_step_receive_kp);
-    let rx = rx_of_kp(c0, old.keys, old.kp, old.failed_lh, qs_nn(old), d, now).0;
-    lemma_counted_pipe(c0, rx, d, path, now, rand, c1);
-    lemma_fed_pipe(c0, rx, d, path, now, rand, c1);
+    let x = rx_of_kp(c0, old.keys, old.kp, old.failed_lh, qs_nn(old), d, now);
+    let w = pass_cx(c0, old.keys, qs_nn(old), d, path, now, rand);
+    lemma_counted_pipe(w, c0, x.0, x.1, x.2, c1, s1.kp, s1.failed_lh);
+    lemma_fed_pipe(w, c0, x.0, x.1, x.2, c1, s1.kp, s1.failed_lh);
     lemma_fed_some(c0, c1, Some(path), d.len());
 }
 
@@ -494,7 +508,7 @@ pub proof fn lemma_feds_shell(old: SpecQuicServer, new: SpecQuicServer, out: Seq
             new,
             ev,
             rb,
-        ) || qs_goaway_step(old, new, ev) || qs_end_step(old, new, now),
+        ) || qs_goaway_step(old, new, ev) || qs_end_step(old, new, now) || crate::api::qs_count_step(old, new),
     ensures
         feds_on(old, new, None, 0),
 {
@@ -509,6 +523,9 @@ pub proof fn lemma_feds_shell(old: SpecQuicServer, new: SpecQuicServer, out: Seq
             crate::closing::lemma_close_kept(old, new);
         }
         lemma_fed_kept(old.h3s.conn, new.h3s.conn, None, 0);
+    }
+    if crate::api::qs_count_step(old, new) {
+        quic::api_spec::conn_fed::lemma_fed_counted(old.h3s.conn, new.h3s.conn);
     }
 }
 
@@ -566,17 +583,41 @@ pub proof fn lemma_accept_counts(d: Seq<u8>, path: PathId, now: u64, r: SpecRand
     lemma_fed_counts(c, q.h3s.conn, p, 0, path);
 }
 
+/// The passes over the packets behind the first in error take none of the count back.
+proof fn lemma_passes_count(w: PassCx, m: SpecConn, off: nat, kp: Option<SpecKeyPhase>, f: nat, n: SpecConn, kp1: Option<SpecKeyPhase>, f1: nat)
+    requires
+        passes(w, m, off, kp, f, n, kp1, f1),
+        m.rs is Some,
+    ensures
+        recv_sum(tr(m.paths.paths, w.path)) <= recv_sum(tr(n.paths.paths, w.path)),
+{
+    let inv = |x: SpecConn| x.rs is Some && recv_sum(tr(m.paths.paths, w.path)) <= recv_sum(tr(x.paths.paths, w.path));
+    assert forall|a: SpecConn, z: nat, k: Option<SpecKeyPhase>, g: nat, b: SpecConn| inv(a) && #[trigger] pass_at(w, a, z, k, g, b) implies inv(b) by {
+        let r = open_next_kp(w, z, k, g);
+        let len = w.d.len() as usize;
+        lemma_fed_pass(a, b, w.path, len, r.0, r.1, w.now, w.rand, false);
+        let got = if !a.paths.paths.ever(w.path) { len as nat } else { 0 };
+        lemma_fed_some(a, b, Some(w.path), got);
+        lemma_fed_counts(a, b, Some(w.path), got, w.path);
+    }
+    lemma_passes_keep(w, m, off, kp, f, n, kp1, f1, inv);
+}
+
 proof fn lemma_first_counts(d: Seq<u8>, path: PathId, now: u64, rand: Seq<u8>, tp: TransportParams, k: Seq<Option<SpecKeyPair>>, c: SpecConn)
     requires
         accept_datagram_step(d, path, now, rand, tp, k, Some(c)),
     ensures
         d.len() <= recv_sum(tr(c.paths.paths, path)),
 {
+    let x = lemma_accept_by(d, path, now, rand, tp, k, c);
     reveal(accept_datagram_step);
-    let c0 = choose|c0: SpecConn| #[trigger] quic::api_spec::pipe_step::accept_mid(d, path, now, rand, tp, k, c0, c);
-    let rx = quic::protect::rfc_open_datagram(d, quic::pipeline::rx_keys(k, false), seq![None, None, None]);
+    let (c0, m) = (x.c0, x.m);
+    let rx = accept_rx(d, k);
     quic::api_spec::conn_vocab::unfold::lemma_unfold_v_has_path(c0, path);
-    lemma_counted_datagram(c0, c, path, d.len() as usize, rx.packets, rx.error, now, rand);
+    lemma_counted_datagram(c0, m, path, d.len() as usize, rx.packets, rx.error, now, rand);
+    lemma_fed_datagram(c0, m, path, d.len() as usize, rx.packets, rx.error, now, rand);
+    lemma_fed_some(c0, m, Some(path), d.len());
+    lemma_passes_count(accept_cx(d, path, now, rand, k, x.nn), m, rx.end, None, accept_failed(d, k), c, x.kp, x.f);
 }
 
 proof fn lemma_feds_first(d: Seq<u8>, path: PathId, now: u64, rand: Seq<u8>, tp: TransportParams, k: Seq<Option<SpecKeyPair>>, c: SpecConn)
@@ -587,17 +628,19 @@ proof fn lemma_feds_first(d: Seq<u8>, path: PathId, now: u64, rand: Seq<u8>, tp:
         fed_none(c0, path),
         conn_fed(c0, c, Some(path), d.len()),
 {
+    let x = lemma_accept_by(d, path, now, rand, tp, k, c);
     reveal(accept_datagram_step);
-    let c0 = choose|c0: SpecConn| #[trigger] quic::api_spec::pipe_step::accept_mid(d, path, now, rand, tp, k, c0, c);
-    let rx = quic::protect::rfc_open_datagram(d, quic::pipeline::rx_keys(k, false), seq![None, None, None]);
+    let c0 = x.c0;
+    let rx = accept_rx(d, k);
     assert(conn_accept_ld(Some(c0), path, now));
     assert forall|i: PathId| #[trigger] quic::conn::owed_ch(c0, i) == 0 by {
         quic::api_spec::conn_vocab::unfold::lemma_unfold_v_has_path(c0, i);
     }
-    assert forall|i: PathId, x: [u8; 8]| !#[trigger] quic::api_spec::echoes::asked_out(c0, i, x) by {
+    assert forall|i: PathId, y: [u8; 8]| !#[trigger] quic::api_spec::echoes::asked_out(c0, i, y) by {
         assert(c0.paths.paths.has(i) == (i == path));
     }
-    lemma_fed_datagram(c0, c, path, d.len() as usize, rx.packets, rx.error, now, rand);
+    lemma_fed_datagram(c0, x.m, path, d.len() as usize, rx.packets, rx.error, now, rand);
+    lemma_fed_passes(c0, accept_cx(d, path, now, rand, k, x.nn), x.m, rx.end, None, accept_failed(d, k), c, x.kp, x.f);
     c0
 }
 

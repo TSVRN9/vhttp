@@ -197,6 +197,7 @@ pub proof fn lemma_left(old: SpecQuicServer, new: SpecQuicServer)
             transmit_step(old, now, new, p, o) ==> qs_left_kept(old, new),
         forall|out: Seq<CidUpdate>| #[trigger] qs_poll_cids_step(old, new, out) ==> qs_left_kept(old, new),
         qs_retire_step(old, new) ==> qs_left_kept(old, new),
+        crate::api::qs_count_step(old, new) ==> qs_left_kept(old, new),
         forall|id: u64, resp: SpecResponse, fin: bool, e: Seq<AppEvent>, x: Result<(), SendError>| #[trigger]
             respond_step(old, id, resp, fin, new, e, x) ==> qs_left_kept(old, new),
         forall|id: u64, data: Seq<u8>, fin: bool, e: Seq<AppEvent>, x: Result<usize, SendError>| #[trigger]

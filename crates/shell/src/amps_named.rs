@@ -521,6 +521,34 @@ proof fn lemma_world(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: S
     lemma_led_step(h, cfg, run, units, k);
 }
 
+/// A datagram routed to a slot of life `j`, from the address the life began at, is given to the life (split from `lemma_given_at` for the rlimit).
+#[verifier::spinoff_prover]
+proof fn lemma_given_slot(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ls: Seq<Life>, k: int, j: int, c: ConnId)
+    requires
+        server_ok_run(h, cfg, run, units),
+        run_ok(h, cfg, run, units),
+        lives_are(run, units, ls),
+        0 <= j < ls.len(),
+        0 <= k < units.len(),
+        unit_ok(run[k], units[k], run[k + 1]),
+        units[k] is Datagram,
+        units[k]->Datagram_from == ev_peer(h[born(ls[j])]),
+        reached(run[k], led_of(run, units, k).0, units[k]->Datagram_d, c, j),
+    ensures
+        led_of(run, units, k + 1).0.owner.contains_key(run[k].hist.len() as int),
+        led_of(run, units, k + 1).0.owner[run[k].hist.len() as int] == j,
+{
+    hide(unit_ok);
+    hide(run_ok);
+    hide(server_ok_run);
+    let (s, u, new) = (run[k], units[k], run[k + 1]);
+    let w = led_of(run, units, k).0;
+    lemma_world(h, cfg, run, units, k);
+    lemma_slot_home(h, cfg, run, units, ls, k, j, c);
+    lemma_taken_in(s, u, new, w, c);
+    lemma_next_owner(run, units, k);
+}
+
 /// The unit that added a datagram which names a life, from the address the life began at, gave it that life.
 #[verifier::spinoff_prover]
 proof fn lemma_given_at(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ls: Seq<Life>, k: int, j: int, at: int)
@@ -548,12 +576,7 @@ proof fn lemma_given_at(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units
     hide(took);
     hide(server_ok_run);
     let c = lemma_taken_there(h, cfg, run, units, ls, k, j, at);
-    let (s, u, new) = (run[k], units[k], run[k + 1]);
-    let (w, w2) = (led_of(run, units, k).0, led_of(run, units, k + 1).0);
-    lemma_world(h, cfg, run, units, k);
-    lemma_slot_home(h, cfg, run, units, ls, k, j, c);
-    lemma_taken_in(s, u, new, w, c);
-    lemma_next_owner(run, units, k);
+    lemma_given_slot(h, cfg, run, units, ls, k, j, c);
 }
 
 /// Each such datagram is the life's: the one it began with, and each that names it.

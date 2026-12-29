@@ -59,3 +59,33 @@ To close it: (1) `quictls::ends` and `shell::gone` keep `v_no_pn(k)` of a space 
 acknowledged number is named by an ACK frame of the life (`top_named`); (3) for Initial and Handshake, keys live in quic are not `discarded`
 by the acts, and `sealed` (datagrams) counts as many as the packets numbered. `master::gone::end_told` has the same arm and the same gap: it
 accepts the drop of a connection with 2^31 1-RTT packets sent, acknowledged or not.
+
+## Step 4: more of a queued connection (handed over at aaf4f9182)
+Of an open connection whose client had not moved: HANDSHAKE_DONE while the table of packets sent holds any place, with the recovery queue empty
+(`again_duty`, was: below the probes reserve); the probes of a handshake not yet under way (`sent_duty`); its CRYPTO data, with the queue empty.
+`claude/lift2-echo-done-duty-nigzee` is merged (`home_fits::lemma_tracked_any`).
+
+Checked at aaf4f9182: the modules changed against phase-srv-int (bc339165f) and their direct users on seeds 0 to 4, cargo test, the cheap gates, the
+mutant registry.
+
+## What the next duties need (read off the code, nothing built)
+Each of what `lifted` does not name asks for a change of the server or of the statement, not for a lift alone: `NewId` (docs/areas/cl-newid.md: a
+change of public ensures of `ConnApi::on_datagram`), `Echo` and `Done` with every record in use (row echo-held-records: close with
+INTERNAL_ERROR, not built), the second challenge of `owes_wide` (a `ConnApi` invariant that a validated path too narrow has its retry), `Close`.
+Of `shut_silent::unshown`: `told_retire` and `asked_path` are ends by `no_path`, which `master::lapsed` does not have; the 1-RTT count of
+`spent_count` (2^31) is not one of `master::spent`, which has 2^31 packets past the last acknowledged.
+
+## Batch after step 4: what each item needs (read off the code; nothing built or run)
+- **The 2^31 counts.** Our server closes without a word when `next >= pn_end(k)` or `!pn_len_ok(next, largest_acked, 4)`
+  (`conn/cids.rs` `pn_spent`), which is `master::spent`. What the chain keeps of it is weaker: `spent_all(out_log)`, a count
+  (`quic::api_spec::numbered::spent_count`), which `master::gone` (`end_told`, `gone_kept`, `gone_took`) and
+  `shut_silent::unshown` then take. To make them ask `spent`: a `quic` ensures that keeps `pn_spent` at the close, carried
+  through `quictls::ends::call_over`; and in the shell that `largest_acked` of loss recovery is `top_named` of the frames
+  taken, which no lemma says yet. This tightens the statement.
+- **`owes_wide`.** `path.rs` `on_response` of a short challenge leaves a path Validated, `mtu_ok` false, with no challenge;
+  `after_one_rtt` owes the second one on the active path only. `came_after` holds for a 1-RTT packet from any address, so a
+  late, reordered packet from a path since left would owe a challenge that nothing queues (RFC 9000 §8.2.1: "the endpoint
+  MUST perform a second path validation"). No run shows it yet; a test comes first, then the server, the `ConnApi`
+  invariant and the lift.
+- **`Close`.** Needs, at each clock read, `must_close` ==> the close went or has no room, over every ground of
+  `must_close`; `errors_answered` speaks of one datagram's packets and is itself a premise of another area.

@@ -20,8 +20,6 @@ use quic::api_spec::conn_view::SpecConn;
 use quic::api_spec::conn_vocab::unfold::*;
 #[cfg(verus_keep_ghost)]
 use quic::api_spec::p4d_pipe::*;
-#[cfg(verus_keep_ghost)]
-use quic::api_spec::pipe_step::pipe_mid;
 #[allow(unused_imports)]
 use quic::datagram::PathId;
 #[allow(unused_imports)]
@@ -63,33 +61,22 @@ proof fn lemma_none_new(o: SpecConn, c: SpecConn)
     }
 }
 
-/// `lemma_unopened_pass`, of what the datagram opened to.
-proof fn lemma_unopened_pipe(c0: SpecConn, rx: SpecRx, d: Seq<u8>, path: PathId, now: u64, rand: Seq<u8>, c2: SpecConn)
-    requires
-        pipe_receive_rx(c0, rx, d, path, now, rand, c2),
-        rx.packets.len() == 0,
-    ensures
-        none_new(c0, c2),
-{
-    let c1 = choose|c1: SpecConn| #[trigger] pipe_mid(c0, rx, d, path, now, rand, c1, c2);
-    assert(quic::crypto_count::plains_crypto(rx.packets) == 0);
-    lemma_none_new(c0, c1);
-    if rx.reset_tail is Some {
-        lemma_unfold_v_crypto_kept(c2, c1);
-        lemma_none_new(c1, c2);
-    }
-}
-
-/// The pipeline's pass over a datagram none of whose packets opened.
+/// The pipeline's passes over a datagram none of whose packets opened.
 pub proof fn lemma_unopened_pass(o: SpecQuicServer, d: Seq<u8>, path: PathId, now: u64, rand: Seq<u8>, s1: SpecQuicServer)
     requires
         h3s_step_receive_kp(o.h3s, o.keys, o.kp, o.failed_lh, qs_nn(o), d, path, now, rand, s1.h3s, s1.kp, s1.failed_lh),
+        o.keys.len() == 3,
         opened_none(o, d, now),
     ensures
         none_new(o.h3s.conn, s1.h3s.conn),
 {
     reveal(h3s_step_receive_kp);
-    lemma_unopened_pipe(o.h3s.conn, rx_of_kp(o.h3s.conn, o.keys, o.kp, o.failed_lh, qs_nn(o), d, now).0, d, path, now, rand, s1.h3s.conn);
+    let c0 = o.h3s.conn;
+    let r = rx_of_kp(c0, o.keys, o.kp, o.failed_lh, qs_nn(o), d, now);
+    let w = quic::api_spec::pipe_step::pass_cx(c0, o.keys, qs_nn(o), d, path, now, rand);
+    quic::api_spec::passes_flat::lemma_all_same(w, quic::api_spec::pipe_step::pass_cx(c0, o.keys, qs_nn(o), d, 0, now, Seq::empty()), r.0.end, r.1, r.2);
+    crate::qsg::pipe::lemma_pipe_step(c0, o.keys, o.kp, o.failed_lh, qs_nn(o), d, path, now, rand, s1.h3s.conn, s1.kp, s1.failed_lh);
+    lemma_none_new(c0, s1.h3s.conn);
 }
 
 /// The handshake bytes reach no further where none is new.

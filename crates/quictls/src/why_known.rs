@@ -400,6 +400,7 @@ pub proof fn lemma_transmit_known(b: bool, w: bool, old: SpecQuicServer, now: u6
 pub open spec fn app_call(old: SpecQuicServer, new: SpecQuicServer) -> bool {
     ||| exists|out: Seq<CidUpdate>| #[trigger] qs_poll_cids_step(old, new, out)
     ||| qs_retire_step(old, new)
+    ||| crate::api::qs_count_step(old, new)
     ||| exists|ev: Seq<AppEvent>| #[trigger] qs_goaway_step(old, new, ev)
     ||| exists|now: u64| #[trigger] qs_end_step(old, new, now)
     ||| exists|id: u64, resp: SpecResponse, fin: bool, e: Seq<AppEvent>, x: Result<(), SendError>| #[trigger]
@@ -431,6 +432,8 @@ pub proof fn lemma_app_known(b: bool, w: bool, old: SpecQuicServer, new: SpecQui
         quic::api_spec::conn_vocab::unfold::lemma_unfold_v_closes(new.h3s.conn);
     } else if qs_retire_step(old, new) {
         lemma_issues_retire(old, new);
+    } else if crate::api::qs_count_step(old, new) {
+        crate::cids::lemma_issues_count(old, new);
     } else if exists|ev: Seq<AppEvent>| #[trigger] qs_goaway_step(old, new, ev) {
         let ev = choose|ev: Seq<AppEvent>| #[trigger] qs_goaway_step(old, new, ev);
         lemma_issues_goaway(old, new, ev);
