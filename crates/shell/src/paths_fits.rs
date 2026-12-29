@@ -215,7 +215,7 @@ proof fn lemma_path_load(h: Seq<Ev>, cfg: SpecConfig, l: Life, r: LdRun, o: int,
 }
 
 /// What was sent by step `p` is the front of what was sent.
-proof fn lemma_sents_prefix(s: Seq<quic::api_spec::ld_run::LdStep>, p: int)
+pub proof fn lemma_sents_prefix(s: Seq<quic::api_spec::ld_run::LdStep>, p: int)
     requires
         0 <= p <= s.len(),
     ensures
