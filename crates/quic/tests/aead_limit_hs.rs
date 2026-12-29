@@ -48,7 +48,7 @@ fn nothing_goes_at_the_limit() {
 fn a_closing_connection_at_the_limit_is_silent() {
     for kind in [PacketKind::Initial, PacketKind::Handshake] {
         let mut c = at(kind, AEAD_CONF_LIMIT);
-        c.close(0, false, &[], 0);
+        c.close(0, false, &[], 0, Tracked::assume_new());
         assert_eq!(c.phase(), Phase::Closing);
         assert!(c.poll_transmit_b(0, Tracked::assume_new()).is_none());
         assert_eq!(c.phase(), Phase::Closed, "{kind:?}");
