@@ -83,3 +83,9 @@ first-parent history only, at the subject of merge 1af1bfd26 (it names phase-cl-
 other branches were not rechecked on seeds 1-4.
 
 This merge narrows `acts_allowed` by nothing of this lane's own. road == `current_path` is recpaths5's; `mm-path-backoff` is not proved.
+
+2026-12-29, first step of `mm-path-backoff`: `conn_paths_sent` says each challenge a poll sent is waited three times `conn_chal_pto` of the
+state the poll began with (RFC 9000 §8.2.4). `lemma_path_sized`, at 49-150% of the limit over five seeds before and after the change, now
+reads only what it needs of the send step (25-29%). Checked at d3ecbf819, on phase-srv-int b460a5db0: `quick.sh` whole on seed 0 for quic,
+quictls and shell; the changed quic modules and their direct users on seeds 1-4 (549 verified each); 587 tests of the three crates;
+textgate, stub, deps, gates-wired and escape.
