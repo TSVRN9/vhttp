@@ -1342,9 +1342,9 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
         lemma_chain_end(slot, vs, self.v@);
     }
 
-    /// The server's state after `drain_unit` (`lemma_drain_end`): the units' invariant, and every other slot as it was.
+    /// What `lemma_drain_end` says of the views, apart for the rlimit.
     #[verifier::spinoff_prover]
-    proof fn lemma_drain_world(&self, a: Self, slot: ConnId, g0: SlotG<S>, g1: SlotG<S>)
+    proof fn lemma_drain_views(&self, a: Self, slot: ConnId, g0: SlotG<S>, g1: SlotG<S>)
         requires
             a.inv(),
             a.v@.slots.contains_key(slot),
@@ -1384,16 +1384,20 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
             units_inv(self.v@),
             self.v@.slots.dom().finite(),
             self.v@.size == self.v@.slots.dom().len(),
-            self.v@.slots.contains_key(slot),
-            units_frame(a.v@, self.v@, Some(slot)),
             handshakes(self.v@) == if !g1.q.view().v_conn_spec().v_live(PacketKind::OneRtt) {
                 handshakes(a.v@).insert(slot)
             } else {
                 handshakes(a.v@).remove(slot)
             },
-            armed(self.v@, slot),
-            slot_base(g1, self.v@.slots[slot]),
+            handshakes(a.v@).finite(),
+            base_ok(a.v@, self.v@, slot),
             a.v@.slots.dom().len() <= MAX_CONNS,
+            units_frame(a.v@, self.v@, Some(slot)),
+            self.v@.slots[slot].addrs == a.v@.slots[slot].addrs && self.v@.slots[slot].started == a.v@.slots[slot].started,
+            self.v@.route == a.v@.route && self.v@.hist == a.v@.hist && self.v@.cfg == a.v@.cfg,
+            self.v@.last_now == a.v@.last_now && self.v@.stop == a.v@.stop && self.v@.size == a.v@.size,
+            self.v@.slots.contains_key(slot),
+            self.v@.slots[slot].q == g0.q.view(),
             crate::fair::ring_grew(a.v@.backlog, self.v@.backlog),
     {
         let v0 = a.v@;
@@ -1418,7 +1422,13 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
             assert(w.slots.insert(slot, SpecSlot { q: g1.q.view(), ..w.slots[slot] }) =~= w.slots);
         }
         lemma_tail_end(v0, w, slot, qs, ts, false, w.route);
-        assert(armed(w, slot));
+        let h0 = handshakes(v0);
+        assert(h0.finite()) by {
+            vstd::set_lib::lemma_len_subset(h0, v0.slots.dom());
+        }
+        if !g1.q.view().v_conn_spec().v_live(PacketKind::OneRtt) {
+            assert(h0.insert(slot) =~= h0.remove(slot).insert(slot));
+        }
     }
 
     /// `drain_unit`'s end, from what `settle` and `set_slot` ensure.
@@ -1470,20 +1480,12 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
             self.v@.slots[slot].q == g0.q.view(),
             crate::fair::ring_grew(a.v@.backlog, self.v@.backlog),
     {
+        self.lemma_drain_views(a, slot, g0, g1);
         let v0 = a.v@;
         let w = self.v@;
-        self.lemma_drain_world(a, slot, g0, g1);
-        a.lemma_back_facts(slot, g1.q.view());
         g1.q.lemma_wf();
-        lemma_timers_at(a.timers.view(), v0.timers, self.timers.view(), slot);
         lemma_theorem_mem_values();
         let h0 = handshakes(v0);
-        assert(h0.finite()) by {
-            vstd::set_lib::lemma_len_subset(h0, v0.slots.dom());
-        }
-        if !g1.q.view().v_conn_spec().v_live(PacketKind::OneRtt) {
-            assert(h0.insert(slot) =~= h0.remove(slot).insert(slot));
-        }
         assert(self.hs == handshakes(w).len());
         assert(self.free_ok());
         assert(self.tables_ok());
