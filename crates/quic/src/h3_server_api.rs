@@ -1083,8 +1083,8 @@ pub trait H3ServerApi: Sized {
             r matches Some(p) ==> h3s_next_req(self.view(), p.0),
     ;
 
-    /// One bounded step of h3's teardown once the connection has left Open (ruling QSG-R3, rule 7's
-    /// move-aside-and-drain): h3 closed and one tracked stream dropped (`H3Api::drain_step`), nothing else moved.
+    /// h3's teardown once the connection has left Open (ruling QSG-R3; row closed-wake): h3 closed and every tracked
+    /// stream dropped (`H3Api::drain_all`, a constant number of them), nothing else moved.
     fn drain_h3(&mut self, Tracked(b): Tracked<&mut Budget>)
         requires
             old(self).wf(),
@@ -1094,6 +1094,7 @@ pub trait H3ServerApi: Sized {
             sized() && Self::capped() ==> final(b).asked() <= old(b).asked() + m_h3s_small(),
             final(self).wf(),
             h3_step_drain(old(self).view().h3, final(self).view().h3),
+            h3_droppable(final(self).view().h3),
             final(self).view() == (SpecH3Server { h3: final(self).view().h3, ..old(self).view() }),
             old(b).n() - final(b).n() <= x_h3s_call(old(self).mem_len()),
     ;
