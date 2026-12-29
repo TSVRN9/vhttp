@@ -1172,6 +1172,47 @@ proof fn lemma_before_call(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, un
     }
 }
 
+/// Mild acts after `f0` leave the round trip it had.
+proof fn lemma_est_same(h: Seq<Ev>, cfg: SpecConfig, l: Life, f0: Seq<Act>, f1: Seq<Act>, e: int, x: Addr)
+    requires
+        homebody(h, f1, x),
+        f0.is_prefix_of(f1),
+        mild_from(f1, f0.len() as int),
+        f0.len() <= e <= f1.len(),
+    ensures
+        same_est(rtt(h, cfg, l, f1.take(e), x), rtt(h, cfg, l, f0, x)),
+{
+    let b = f1.take(e);
+    lemma_home_take(h, b, f1, x);
+    assert(mild_from(b, f0.len() as int)) by {
+        assert forall|v: int| f0.len() <= v < b.len() implies mild(#[trigger] b[v]) by {
+            assert(b[v] == f1[v]);
+        }
+    }
+    lemma_mild_rtt(h, cfg, l, b, f0.len() as int, x);
+    assert(b.take(f0.len() as int) =~= f0);
+}
+
+/// A unit that ended an open connection told the state it left.
+proof fn lemma_there_told(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, m: int, c: ConnId)
+    requires
+        run_ok(h, cfg, run, units),
+        0 <= m < units.len(),
+        run[m].slots.contains_key(c) && run[m + 1].slots.contains_key(c),
+        run[m].slots[c].q.h3s.conn.v_phase_spec() is Open,
+        !(run[m + 1].slots[c].q.h3s.conn.v_phase_spec() is Open),
+        ended_call(run[m].slots[c].q, run[m + 1].slots[c].q, run[m].last_now),
+        unit_ok(run[m], units[m], run[m + 1]),
+        !(units[m] is Observe) && !(units[m] is Timer),
+        !quictls::resets::last_retires(run[m].slots[c].q.h3s.conn, run[m + 1].slots[c].q.h3s.conn),
+    ensures
+        state_told(run[m + 1].hist, run[m + 1].last_now, since_to(run, units, m + 1, c, Some(end_of(run, m, c)), None), run[m + 1].slots[c].q.h3s.conn),
+{
+    lemma_over(h, cfg, run, units, m, c);
+    lemma_over(h, cfg, run, units, m + 1, c);
+    lemma_kept_first(run, units, m, c);
+}
+
 /// ... and after it.
 #[verifier::spinoff_prover]
 proof fn lemma_after_there(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ls: Seq<Life>, m: int, c: ConnId, j: int, x: Addr, e: int, a: Seq<Act>)
@@ -1221,17 +1262,7 @@ proof fn lemma_after_there(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, un
     quictls::qsg::tls_rtt::lemma_end_rtt_from(p, q, run[m].last_now);
     lemma_goes_by(q);
     let f0 = whole_of(run, units, m)[j];
-    assert(same_est(rtt(h, cfg, l, f1.take(e), x), rtt(h, cfg, l, f0, x))) by {
-        let b = f1.take(e);
-        lemma_home_take(h, b, f1, x);
-        assert(mild_from(b, f0.len() as int)) by {
-            assert forall|v: int| f0.len() <= v < b.len() implies mild(#[trigger] b[v]) by {
-                assert(b[v] == f1[v]);
-            }
-        }
-        lemma_mild_rtt(h, cfg, l, b, f0.len() as int, x);
-        assert(b.take(f0.len() as int) =~= f0);
-    }
+    lemma_est_same(h, cfg, l, f0, f1, e, x);
     assert(tls(h, cfg, l, f1).1 == quictls::api_spec::qs_tls::answers(q.log)) by {
         lemma_answers(cfg.chains, l.tp, q);
     }
@@ -1243,10 +1274,7 @@ proof fn lemma_after_there(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, un
     lemma_zero_kept(run[m], units[m], run[m + 1], c);
     lemma_floor(s1, tls(h, cfg, l, f1).1, rtt(h, cfg, l, f1.take(e), x));
     // its period has its end
-    lemma_over(h, cfg, run, units, m, c);
-    lemma_over(h, cfg, run, units, m + 1, c);
-    assert(!quictls::resets::last_retires(p.h3s.conn, q.h3s.conn));
-    lemma_kept_first(run, units, m, c);
+    lemma_there_told(h, cfg, run, units, m, c);
 }
 
 /// A connection that was there, at view `m`, when TLS failed in unit `m`.
