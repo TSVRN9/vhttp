@@ -63,6 +63,9 @@ Still asked of this arm:
 2. one whose client moved: `current_path` is the active path's address only for one that stayed, and `amps_named` ties `bytes_from` to path 0;
 3. one over some other way (Closed or Draining, no close), and the spaces a sent close left out (below).
 
+Status 2026-12-29 11:41 UTC: item 1's quic part is written and on side branch `phase-cl-asleep4-road`, not yet Ready: its modules
+verify bar a witness lemma's precondition in `conn_vocab/sat.rs`; the `quictls`/`shell` checks have not run.
+
 Ownership (coordinator, 2026-12-29 10:12 UTC): `Wake` of a connection that is not open, and the queued open connection's duties that
 rest on work left, are session echofull2's (`phase-cl-queued`). This area keeps every `Close` arm and `owes_wide` of a moved client.
 
