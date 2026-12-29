@@ -617,7 +617,7 @@ proof fn lemma_woven_said(r: LdRun, m: Map<PathId, Addr>, o: int, b: Seq<Act>, x
 /// The datagram's unit keeps what the views say (RFC 9002 §5, §6, A.7): from `view_all` of the view before and `all_held`, `view_all` of the acts
 /// that it wove. The unit's acts are those, with the path act where the connection is not where they say (`fits_run::roaded`).
 #[verifier::spinoff_prover]
-pub proof fn lemma_dg_next(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<SpecServer>, units: Seq<Unit>, i: int, c: ConnId)
+pub proof fn lemma_dg_next(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<SpecServer>, units: Seq<Unit>, i: int, c: ConnId) -> (a: Seq<Act>)
     requires
         server_ok_run(h, cfg, run, units),
         0 <= i < units.len(),
@@ -638,12 +638,9 @@ pub proof fn lemma_dg_next(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<
             let (r, m) = (run[i + 1].slots[c].q.h3s.conn.ld, run[i + 1].slots[c].addrs);
             let n = whole_of(run, units, i)[j].len() as int;
             &&& w2.who.contains_key(c) && w2.who[c] == j
-            &&& exists|a: Seq<Act>|
-                {
-                    &&& whole_of(run, units, i + 1)[j] == #[trigger] crate::fits_run::roaded(run[i], run[i + 1], c, a, n)
-                    &&& view_all(h, cfg, ls[j], a, r.now_state(), m)
-                    &&& ledger(h, a, r, r.steps.len() as int, m)
-                }
+            &&& whole_of(run, units, i + 1)[j] == crate::fits_run::roaded(run[i], run[i + 1], c, a, n)
+            &&& view_all(h, cfg, ls[j], a, r.now_state(), m)
+            &&& ledger(h, a, r, r.steps.len() as int, m)
         }),
 {
     hide(server_ok_run);
@@ -656,6 +653,7 @@ pub proof fn lemma_dg_next(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<
     lemma_dg_said(g, ss);
     let a = woven(g.r, g.m, false, g.o, g.b, g.all() + ss);
     assert(whole_of(run, units, i + 1)[j] == crate::fits_run::roaded(run[i], run[i + 1], c, a, g.b.len() as int));
+    a
 }
 
 /// `lemma_dg_views`, with the said acts after the entries'.
