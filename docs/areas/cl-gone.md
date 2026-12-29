@@ -20,6 +20,11 @@ A datagram that ends in a reset token and ended nothing as a reset is no excuse 
 and `closed_by_tls` lost that condition, and `master::gone_kept` and `gone_took` that disjunct. The one way it could cut a period was a closing
 connection that came to drain (docs/rca/2026-12-28-closing-period-moved-by-a-reset-token.md). `born_shut::closed_at_birth` no longer asks `!token_came` either. `end_told` keeps `token_came` as a ground of `gone_known`.
 
+**At the merge, keep `cl-pathact`'s drain (a34efbb58, docs/rca/2026-12-28-reset-moved-the-end.md), not this branch's.** Theirs leaves a closing
+connection's end as it was (RFC 9000 §10.2.2: "the endpoint uses the same end time"). This branch keeps the later of that end and three PTOs from the
+reset, which still moves the end later and is wrong by the same sentence. Their `shut_went`/`shut_now` (the end unchanged from Closing, and
+`lifecycle::lemma_moved_end_rejects`) imply this branch's clause (no earlier end), so nothing of ours is added to theirs.
+
 ## Left
 
 - **An end that TLS made** is proved (`gone_tls::lemma_gone_tls`, excuse `gone_tls::closed_by_tls`; in the first datagram too) but for a failed
