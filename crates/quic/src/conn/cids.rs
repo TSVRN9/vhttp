@@ -2395,6 +2395,7 @@ impl Connection {
             Connection::rx_quiet_any(*old(self), *final(self)),
             Connection::crx_kept(*old(self), *final(self)),
     {
+        hide(kept);
         proof { reveal(parts::wf_streams); reveal(parts::wf_parts); }
         proof {
             self.paths.lemma_wf();
