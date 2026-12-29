@@ -174,3 +174,10 @@ other changed modules, ct-check. Still left in that case: a max_ack_delay of 25 
 
 Checked for the late close at any `max_ack_delay`: whole `quic` and whole `quictls` by `quick.sh`, `shell/{gone_late,gone_latest,gone_idle}`,
 seeds 0-4 on `gone_late` and `gone_latest`, `proof-callers`, `textgate`.
+
+Checked at 054c96d90 merged (a handshake TLS failed in a datagram of one packet, with ACKs). Whole `quictls` and
+`shell/{gone_tls,gone_tls_fed,gone_lone,gone_idle,gone_first,born_shut,gone_lead,gone_late,gone_latest}` pass by `quick.sh`; after three
+uncalled or doubled lemmas were taken out, `quictls/qsg::cuts` and `shell/{gone_tls,gone_tls_lone,gone_tls_fed}` again, and `proof-callers`
+and `textgate`. `cargo test --workspace` and the other cheap gates pass (`carryovers.sh` red on the roadmap's cl-asleep2 row, as at base).
+Seeds 1-4 were run on the three `gone_tls*` modules before the merge (`gone_tls::lemma_there_mad` 7.8M on seed 4). Not run: whole `quic`
+and `shell` here, ct-check.
