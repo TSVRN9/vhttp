@@ -296,6 +296,10 @@ new path) and `quic::api_spec::ld_batches::lemma_batch_sent` (every record of a 
   `paths_carry::lemma_dg_queue` (through `paths_unit::level`, `paths_q_ack::lemma_queue_upto` and `paths_q_ack::lemma_ack_queue`). The open
   units' premise `open_carried` now concludes `queue_at` from `queue_at` too: it is what is left to prove there.
 - Not done: wiring `data_fits` and `grows_met` into `act_ok`, once `dg_held` and `open_carried` are proved.
+- The pump of a kept datagram (`paths_pumped`, new): the call's facts (`lemma_pg_call`), recovery's own step (`lemma_pg_step`), and the
+  `Dg` that begins after it (`pg_at`) with `runs` (`lemma_pg_runs`) and `begun` and `queue_at` (`lemma_pg_begun`). Not done: the case in
+  `dg_case`/`dg_of` (at the view: the path from `gone::lemma_stash` and `amps::lemma_stash_from`), `dg_held`, `queue_at` of the next view.
+  A lemma that assembles `runs` and `begun` from facts about `old` and `new` alone ran into the resource limit: call the two.
 - Found: `paths_told`'s `same_window` compares the controller's `epoch`; recovery counts it up at each validation (`rec_step_validated`)
   and `master::cc` never does, so it cannot hold of a validated path. The step 7 lemmas ask only for `cwnd`. Told recpaths.
 ## `gone_ok` of a client that moved (`gone_moved`, on phase-cl-goneshut 0aa4e402a, merged here)
