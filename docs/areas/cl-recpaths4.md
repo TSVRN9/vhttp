@@ -39,3 +39,11 @@ The wiring of the step 4 lemmas into `act_ok` waits for recpaths to hand step 4 
 - Two proofs failed afterwards. `amps_named` said a dropped datagram was routed as a new connection; a reset token now counts only at its
   connection's addresses (`shell_route`), so what it says is that the table names no connection by ID, which is all it used.
   `gone_pn::lemma_dry` went over the cap and is in four steps. No statement changed.
+
+## Checked
+
+- On the merge with batch 10: `quick.sh quic quictls shell h3` once, seed 0 (`quic`, `quictls` ok; `shell` failed the two proofs above,
+  repaired and checked by module); `h3` whole after the repair; `gone_pn` and `amps_named` on seeds 0-4; `gone_held` on seeds 0-4 before
+  the merge; `cargo test --workspace`; the cheap gates. `proof-callers` is red on the count alone: tools/proof-uncalled.txt lists the
+  lemmas that wait for step 4 and is over MAX_UNCALLED, which the merge sets.
+- Not run: `shell` whole after the repairs, seeds of a whole crate, ct-check, mutants.
