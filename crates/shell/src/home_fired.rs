@@ -21,6 +21,10 @@ use crate::home_log::*;
 use crate::home_run::*;
 use crate::home_unit::*;
 use crate::decided::{agrees, all_judged, sent_by};
+use crate::ruling::over;
+use quic::api_spec::ld_sent::elic;
+#[cfg(verus_keep_ghost)]
+use quic::api_spec::ld_fate::holds;
 use crate::judged_run::*;
 use crate::master::*;
 use crate::recs::*;
@@ -865,6 +869,168 @@ pub proof fn lemma_paused_swept(h: Seq<Ev>, cfg: SpecConfig, l: Life, s: SpecSlo
     lemma_homed(r, 0, r.steps.len() as int);
     assert(e.active == 0);
     crate::home_look::lemma_lost_step_sweeps(h, cfg, l, b, p, i, m, x, k, t, count, mad);
+}
+
+/// A list that was looked and swept stays so over the timer's steps until `i` (RFC 9002 B.8: what one look lost has only losses
+/// between): each loss pass declares what the acts call due, the passes are of one space each, and a probe timeout loses nothing.
+#[verifier::spinoff_prover]
+pub proof fn lemma_timer_looked(h: Seq<Ev>, cfg: SpecConfig, l: Life, s: SpecSlot, n: SpecSlot, a: Seq<Act>, t: u64, x: Addr, e: LdEnv, i: int)
+    requires
+        timer_unit(h, cfg, l, s, n, a, t, x, e),
+        all_judged(h, a),
+        a.len() > 0,
+        n.q.h3s.conn.now == t,
+        crate::home_look::looked(h, cfg, l, a),
+        crate::home_look::swept(h, cfg, l, a),
+        s.q.h3s.conn.ld.steps.len() <= i <= n.q.h3s.conn.ld.steps.len(),
+    ensures
+        ({
+            let b = a + run_acts(n.q.h3s.conn.ld, n.addrs, s.q.h3s.conn.ld.steps.len() as int, i);
+            crate::home_look::looked(h, cfg, l, b) && crate::home_look::swept(h, cfg, l, b)
+        }),
+    decreases i,
+{
+    hide(tls::server::spec_on_crypto);
+    let (o, r) = (s.q.h3s.conn.ld, n.q.h3s.conn.ld);
+    let (j, m, v) = (o.steps.len() as int, n.addrs, n.q.h3s.conn.now);
+    if i <= j {
+        assert(run_acts(r, m, j, i) =~= Seq::<Act>::empty());
+        assert(a + run_acts(r, m, j, i) =~= a);
+        return;
+    }
+    lemma_timer_looked(h, cfg, l, s, n, a, t, x, e, i - 1);
+    let w = i - 1;
+    let c = a + run_acts(r, m, j, w);
+    let st = r.at(w);
+    let y = step_acts(st, r.steps[w].act, r.steps[w].to, m);
+    assert(a + run_acts(r, m, j, i) =~= c + y);
+    reveal(timer_unit);
+    lemma_timer_acts(o, r, e, v);
+    assert(quic::api_spec::ld_run::caused(LdCause::Timer { e, t: v }, r.steps[w].act)) by {
+        reveal(ld_by);
+    }
+    assert(stands(h, a, o, j, m, 0, x)) by {
+        reveal(seen_all);
+    }
+    assert(a.len() > 0 && tied(sents(o.steps), flights(h, a), m) && one_addr(m, 0, x) && (a[0] is Opened || a[0] is Refused)) by {
+        reveal(stands);
+    }
+    // what recovery had before the step, and what the acts said of it
+    lemma_paused_stands(h, a, o, r, m, x, w);
+    lemma_paused_slot(h, cfg, l, s, n, a, t, x, e, w);
+    lemma_paused_seen(h, cfg, l, s, n, a, t, x, e, w);
+    lemma_cut(o, r, w);
+    lemma_cut(o, r, i);
+    let p = cut(r, w);
+    assert(p.at(w) == st);
+    assert(homebody(h, c, x) && apart_all(pkts(h, c)) && agrees(c, p, w)) by {
+        reveal(stands);
+    }
+    assert(c.len() > 0 && c[0] == a[0]);
+    lemma_paused_stands(h, a, o, r, m, x, i);
+    assert(homebody(h, c + y, x)) by {
+        reveal(stands);
+    }
+    match r.steps[w].act {
+        LdAct::Lost { k, now, q, n: count, mad } => {
+            assert(over(h, cfg, l, c)) by {
+                reveal(sync);
+            }
+            lemma_lost_ok(r, w);
+            lemma_three(r, w);
+            assert(y =~= lost_acts(k, st.fl[sp(k)], count, st.v.rtt, mad));
+            assert forall|u: int| 0 <= u < y.len() implies (#[trigger] y[u]) is Lost && exists|q2: int| 0 <= q2 < pkts(h, c).len() && (#[trigger] pkts(h, c)[q2]).k
+                == y[u]->Lost_k && pkts(h, c)[q2].pn == y[u]->Lost_pn && pkts(h, c)[q2].counts && !crate::decided::decided(c, y[u]->Lost_k, y[u]->Lost_pn) by {
+                let pn = st.fl[sp(k)][u].pn;
+                assert(holds(st.fl[sp(k)], pn));
+                let q2 = lemma_held_pkt(h, c, p, w, m, x, k, pn);
+            }
+            crate::home_look::lemma_looked_losses(h, cfg, l, c, y, x);
+            assert forall|u: int| 0 <= u < y.len() implies (#[trigger] y[u]) is Lost by {}
+            crate::home_look::lemma_losses_mute(h, cfg, l, c, y, x);
+            let z = c + y;
+            lemma_home_path(h, cfg, l, c, x);
+            assert(z[0] == c[0]);
+            lemma_home_path(h, cfg, l, z, x);
+            if y.len() > 0 {
+                assert(st.fl[sp(k)].len() > 0);
+                quic::api_spec::ld_late::lemma_flight_live(r, w, k);
+                assert(r.at(i).v.space_gen[sp(k)] == 0) by {
+                    reveal(quic::api_spec::ld_run::detected);
+                }
+                lemma_paused_swept(h, cfg, l, s, n, a, t, x, e, w, k);
+                crate::home_look::lemma_swept_look(h, cfg, l, c, y, k);
+            } else {
+                assert(z =~= c);
+            }
+        },
+        LdAct::Pto { e: e2, t: t2 } => {
+            if y.len() > 0 {
+                let y0 = y[0];
+                assert(y =~= seq![y0]);
+                assert(c + y =~= c.push(y0));
+                lemma_home_path(h, cfg, l, c, x);
+                assert((c + y)[0] == c[0]);
+                lemma_home_path(h, cfg, l, c + y, x);
+                assert forall|u: int| 0 <= u < y.len() implies !((#[trigger] y[u]) is Lost) by {}
+                assert forall|f: int, g: int| 0 <= g < pkts(h, c + y).len() && #[trigger] crate::home_look::loses(c, f, pkts(h, c + y)[g]) implies g < pkts(h, c).len() by {
+                    assert((c + y).drop_last() =~= c && (c + y).last() == y0);
+                    assert(pkts(h, c + y) =~= pkts(h, c)) by {
+                        reveal_with_fuel(pkts, 2);
+                    }
+                }
+                crate::home_look::lemma_looked_block(h, cfg, l, c, y);
+                crate::home_look::lemma_swept_calm(h, cfg, l, c, y0);
+            } else {
+                assert(c + y =~= c);
+            }
+        },
+        _ => {
+            assert(y =~= Seq::<Act>::empty());
+            assert(c + y =~= c);
+        },
+    }
+}
+
+/// A loss step of a history ok is a loss pass.
+proof fn lemma_lost_ok(r: LdRun, w: int)
+    requires
+        ld_ok(r),
+        0 <= w < r.steps.len(),
+        r.steps[w].act is Lost,
+    ensures
+        match r.steps[w].act {
+            LdAct::Lost { k, now, q, n, mad } => quic::api_spec::ld_run::lost_step(r.at(w), r.at(w + 1), k, now, q, n, mad),
+            _ => true,
+        },
+{
+    hide(quic::api_spec::ld_run::ready);
+    reveal(ld_ok);
+    assert(r.steps[w].act == r.steps[w].act);
+    assert(r.at(w + 1) == r.steps[w].to);
+}
+
+/// A packet in flight is one that the acts sent, counted, and of which they decided nothing.
+proof fn lemma_held_pkt(h: Seq<Ev>, a: Seq<Act>, r: LdRun, i: int, m: Map<PathId, Addr>, x: Addr, k: PacketKind, pn: u64) -> (j: int)
+    requires
+        stands(h, a, r, i, m, 0, x),
+        holds(r.at(i).fl[sp(k)], pn),
+    ensures
+        0 <= j < pkts(h, a).len(),
+        pkts(h, a)[j].k == k && pkts(h, a)[j].pn == pn && pkts(h, a)[j].counts,
+        !crate::decided::decided(a, k, pn),
+{
+    assert(ld_ok(r) && 0 <= i <= r.steps.len() && agrees(a, r, i) && tied(sents(r.steps), flights(h, a), m)) by {
+        reveal(stands);
+    }
+    assert(!crate::decided::decided(a, k, pn)) by {
+        reveal(agrees);
+    }
+    let v = quic::api_spec::ld_fate::lemma_flying_sent(r, i, k, pn);
+    assert(v < flights(h, a).len() && recorded(sents(r.steps)[v], flights(h, a)[v], m) && elic(flights(h, a)[v].p)) by {
+        reveal(tied);
+    }
+    lemma_flown_pkt(h, a, v)
 }
 
 /// A probe timeout of the timer's step `i` was due by the acts before it.

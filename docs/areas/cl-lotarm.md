@@ -38,21 +38,20 @@ follows before the next clock read. `critic::order::lemma_late_timer_rejects` re
   acknowledged and delay are theirs, and no packet in flight of a space is past a threshold, every packet of that space that left in flight
   and is due was acknowledged or declared lost. So `looked` is proved over a life once `swept` is carried with it.
 
-## Left
-1. `swept` over a life's acts, by kind of unit. Had already: a read, a packet or a datagram sent ends the window
-   (`lemma_swept_ended`), and the controller's acts and a probe timeout keep it where the current path stays (`lemma_swept_calm`; a path
-   whose check has just failed is left at the next act, so each unit has to say that of its acts). To show:
-   - a timer unit: had at each loss step of the unit's time (`home_fired::lemma_paused_swept`, by `home_look::lemma_lost_step_sweeps`:
-     no packet of the pass's space is left due and undecided in the acts until then). Still to do: that the connection's clock
-     is at the unit's time (`timer_unit` says only that it is not past `t`; `on_timeout` clamps it to the read or later), the pass's steps to the whole
-     unit's acts (`woven`, with the controller's between: `lemma_swept_calm`), and `looked` of those acts by `lemma_looked_look`.
-   - a transmit: an eviction with a due packet happens only at a connection that was not `ready`, after which `timers_first` has no timer
-     unit follow and `theorem_one_lot` no second eviction before a send; `swept` there may need the form "no due packet, or neither can
-     come". Evicted packets that are not due are no `one_look` partner at all.
-   - the other space: `theorem_one_due_space` (a space with no largest acknowledged has no due packet).
-2. None of this is yet said of `master`'s acts: `lemma_looked_look`'s premises are what each unit's proof has to give.
+- **A timer unit, over recovery's steps** (`home_fired::lemma_timer_looked`): a list that was `looked` and `swept` stays so over the
+  timer's steps, where the connection's clock is at the unit's time (`on_timeout` clamps it to the read or later). The passes are of one
+  space each, so two losses of one space are of one step; a PTO after them loses nothing. No change to quic.
 
-## Checked (8b514da77, last 36cb633cb; `shell/home_fired` seeds 0-4 after `lemma_paused_swept`; `shell/home_look` again after `lemma_swept_ended` and `lemma_swept_calm`, seeds 0-4)
+## Left
+1. A timer unit's whole acts: what HTTP/3 then reads and answers (`Read`, `Reply`, `Reset`) keeps both.
+2. A transmit unit with an eviction: an eviction with a due packet happens only at a connection that was not `ready`, after which
+   `timers_first` has no timer unit follow and `theorem_one_lot` no second eviction before a send; `swept` there may need the form "no
+   due packet, or neither can come". Evicted packets that are not due are no `one_look` partner at all.
+3. `looked` and `swept` as an invariant of the home run over every unit (datagram and pump units: the ACK frames' losses have a frame,
+   `home_ack::lemma_packet_looked`; a clock read, a packet or a datagram sent ends the window, `lemma_swept_ended`).
+4. Then the second arm of `lost_together` for `persists_counted`, which gives the pinned lemmas their callers.
+
+## Checked (8b514da77, then `shell/home_look` and `shell/home_fired` with `lemma_timer_looked`, seeds 0-4, last 36cb633cb; `shell/home_fired` seeds 0-4 after `lemma_paused_swept`; `shell/home_look` again after `lemma_swept_ended` and `lemma_swept_calm`, seeds 0-4)
 - Seeds 0-4: `quic/api_spec::one_due`, `quic/api_spec::one_lot`, `shell/home_look`, `shell/units`, `shell/critic`.
 - `shell` whole crate once, seed 0 (the merge of cl-lotarm is over most of it): two proofs that merge broke, both mended
   (`units::sat_Units_transmit`, which now asks the connection's `conn_inv`, and `critic::lemma_open_findings`' guard, which did not ask `r.mad`).

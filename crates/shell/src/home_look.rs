@@ -25,7 +25,8 @@ use quic::api_spec::ld_fold::detects;
 use quic::api_spec::ld_run::{ld_ok, rfc_lost, sents, LdAct, LdRun, LdState};
 #[cfg(verus_keep_ghost)]
 use quic::api_spec::ld_run::{lost_step, ready};
-use crate::home::sync;
+use crate::home::{homebody, sync};
+use crate::ruling::over;
 #[cfg(verus_keep_ghost)]
 use quic::api_spec::ld_thm::same_packet;
 #[cfg(verus_keep_ghost)]
@@ -346,6 +347,214 @@ pub proof fn lemma_lost_step_sweeps(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq
         assert(t.fl[sp(k)][y] == s.fl[sp(k)][y + n]);
     }
     lemma_pass_sweeps(h, cfg, l, a, r, i + 1, m, 0, x, k);
+}
+
+/// Losses added change none of what a look reads.
+pub proof fn lemma_losses_mute(h: Seq<Ev>, cfg: SpecConfig, l: Life, c: Seq<Act>, b: Seq<Act>, to: Addr)
+    requires
+        forall|e: int| 0 <= e < b.len() ==> (#[trigger] b[e]) is Lost,
+    ensures
+        frames_in(h, c + b) == frames_in(h, c),
+        time_of(h, c + b) == time_of(h, c),
+        pkts(h, c + b) == pkts(h, c),
+        rtt(h, cfg, l, c + b, to) == rtt(h, cfg, l, c, to),
+    decreases b.len(),
+{
+    if b.len() == 0 {
+        assert(c + b =~= c);
+    } else {
+        let d = b.drop_last();
+        assert forall|e: int| 0 <= e < d.len() implies (#[trigger] d[e]) is Lost by {
+            assert(d[e] == b[e]);
+        }
+        lemma_losses_mute(h, cfg, l, c, d, to);
+        let z = c + b;
+        assert(z.drop_last() =~= c + d);
+        assert(z.last() == b[b.len() - 1]);
+        assert(frames_in(h, z) =~= frames_in(h, c + d)) by {
+            reveal_with_fuel(frames_in, 2);
+        }
+        assert(time_of(h, z) == time_of(h, c + d)) by {
+            reveal_with_fuel(time_of, 2);
+        }
+        assert(pkts(h, z) =~= pkts(h, c + d)) by {
+            reveal_with_fuel(pkts, 2);
+        }
+        assert(rtt(h, cfg, l, z, to) == rtt(h, cfg, l, c + d, to)) by {
+            reveal_with_fuel(rtt, 2);
+        }
+    }
+}
+
+/// What the last packet opened decided of nothing that no act says, no frame declared lost.
+pub proof fn lemma_over_unframed(h: Seq<Ev>, cfg: SpecConfig, l: Life, c: Seq<Act>, y: Pkt)
+    requires
+        fated(h, cfg, l, c, y) != Some(true),
+    ensures
+        latest_opened(c) matches Some(i) ==> 0 <= i < c.len() && c[i] is Opened && fate(h, cfg, l, c.take(i), c[i], c[i]->Opened_p.frames.len() as int, y) != Some(true),
+    decreases c.len(),
+{
+    if c.len() > 0 {
+        let d = c.drop_last();
+        if c.last() is Opened {
+            assert(c.take(c.len() - 1) =~= d);
+        } else {
+            lemma_over_unframed(h, cfg, l, d, y);
+            if latest_opened(d) is Some {
+                let i = latest_opened(d)->0;
+                assert(c.take(i) =~= d.take(i) && c[i] == d[i]);
+            }
+        }
+    }
+}
+
+/// ... so a loss with losses alone since is of no frame.
+pub proof fn lemma_block_unframed(h: Seq<Ev>, cfg: SpecConfig, l: Life, c: Seq<Act>, b: Seq<Act>, v: int, y: Pkt)
+    requires
+        fated(h, cfg, l, c, y) != Some(true),
+        forall|e: int| 0 <= e < b.len() ==> (#[trigger] b[e]) is Lost,
+        c.len() <= v <= c.len() + b.len(),
+    ensures
+        loser(h, cfg, l, c + b, v, y) is None,
+    decreases v,
+{
+    let t = (c + b).take(v);
+    if v == c.len() {
+        assert(t =~= c);
+        lemma_over_unframed(h, cfg, l, c, y);
+    } else {
+        lemma_block_unframed(h, cfg, l, c, b, v - 1, y);
+        assert(t.drop_last() =~= (c + b).take(v - 1));
+        assert(t.last() == b[v - 1 - c.len()]);
+        assert(latest_opened(t) == latest_opened(t.drop_last()));
+        if latest_opened(t) is Some {
+            let w = (c + b).take(v - 1);
+            lemma_opened_below(w);
+            let i = latest_opened(t)->0;
+            assert(t.take(i) =~= w.take(i) && t[i] == w[i]);
+        }
+    }
+}
+
+proof fn lemma_opened_below(a: Seq<Act>)
+    ensures
+        latest_opened(a) matches Some(i) ==> 0 <= i < a.len(),
+    decreases a.len(),
+{
+    if a.len() > 0 && !(a.last() is Opened) {
+        lemma_opened_below(a.drop_last());
+    }
+}
+
+/// A looked and swept list of a client at home stays looked with the losses of one more look: of packets that left in flight and of which
+/// nothing was decided.
+pub proof fn lemma_looked_losses(h: Seq<Ev>, cfg: SpecConfig, l: Life, c: Seq<Act>, b: Seq<Act>, x: Addr)
+    requires
+        looked(h, cfg, l, c),
+        swept(h, cfg, l, c),
+        over(h, cfg, l, c),
+        apart_all(pkts(h, c)),
+        homebody(h, c + b, x),
+        c.len() > 0,
+        c[0] is Opened || c[0] is Refused,
+        forall|e: int| 0 <= e < b.len() ==> (#[trigger] b[e]) is Lost && exists|q: int| 0 <= q < pkts(h, c).len() && (#[trigger] pkts(h, c)[q]).k == b[e]->Lost_k
+            && pkts(h, c)[q].pn == b[e]->Lost_pn && pkts(h, c)[q].counts && !decided(c, b[e]->Lost_k, b[e]->Lost_pn),
+    ensures
+        looked(h, cfg, l, c + b),
+{
+    let z = c + b;
+    lemma_losses_mute(h, cfg, l, c, b, x);
+    crate::home::lemma_home_take(h, c, z, x);
+    crate::home::lemma_home_path(h, cfg, l, c, x);
+    assert forall|n: int, j: int| c.len() <= n < c.len() + b.len() && 0 <= j < pkts(h, z).len() && #[trigger] loses(z, n, pkts(h, z)[j]) implies {
+        let y = pkts(h, z)[j];
+        &&& loser(h, cfg, l, z, n, y) is None
+        &&& !is_lost(c, y.k, y.pn)
+        &&& !is_acked(c, y.k, y.pn)
+        &&& y.counts
+        &&& due_lost(h, cfg, l, z, n, y) ==> due_now(h, cfg, l, c, y)
+        &&& pkts(h, c).contains(y)
+    } by {
+        let y = pkts(h, z)[j];
+        let e = n - c.len();
+        assert(z[n] == b[e]);
+        assert(b[e] is Lost);
+        let q = choose|q: int| 0 <= q < pkts(h, c).len() && (#[trigger] pkts(h, c)[q]).k == b[e]->Lost_k && pkts(h, c)[q].pn == b[e]->Lost_pn
+            && pkts(h, c)[q].counts && !decided(c, b[e]->Lost_k, b[e]->Lost_pn);
+        assert(q == j) by {
+            if q < j {
+                assert(!(pkts(h, c)[q].k == pkts(h, c)[j].k && pkts(h, c)[q].pn == pkts(h, c)[j].pn));
+            } else if j < q {
+                assert(!(pkts(h, c)[j].k == pkts(h, c)[q].k && pkts(h, c)[j].pn == pkts(h, c)[q].pn));
+            }
+        }
+        assert(fated(h, cfg, l, c, y) is None) by {
+            reveal(over);
+        }
+        lemma_block_unframed(h, cfg, l, c, b, n, y);
+        let t = z.take(n);
+        let d = b.take(e);
+        assert(t =~= c + d);
+        assert forall|f: int| 0 <= f < d.len() implies (#[trigger] d[f]) is Lost by {
+            assert(d[f] == b[f]);
+        }
+        lemma_losses_mute(h, cfg, l, c, d, x);
+        crate::home::lemma_home_take(h, t, z, x);
+        assert(t[0] == c[0]);
+        crate::home::lemma_home_path(h, cfg, l, t, x);
+        assert(c.take(c.len() as int) =~= c);
+    }
+    lemma_looked_look(h, cfg, l, c, b);
+}
+
+/// The losses of a pass of space `k` keep the list swept, if the pass left no packet of `k` due.
+pub proof fn lemma_swept_look(h: Seq<Ev>, cfg: SpecConfig, l: Life, c: Seq<Act>, b: Seq<Act>, k: PacketKind)
+    requires
+        swept(h, cfg, l, c),
+        forall|e: int| 0 <= e < b.len() ==> (#[trigger] b[e]) is Lost && b[e]->Lost_k == k,
+        pkts(h, c + b) == pkts(h, c),
+        frames_in(h, c + b) == frames_in(h, c),
+        time_of(h, c + b) == time_of(h, c),
+        current_path(h, cfg, l, c + b) == current_path(h, cfg, l, c),
+        rtt(h, cfg, l, c + b, current_path(h, cfg, l, c)) == rtt(h, cfg, l, c, current_path(h, cfg, l, c)),
+        forall|j: int| 0 <= j < pkts(h, c + b).len() && (#[trigger] pkts(h, c + b)[j]).k == k && pkts(h, c + b)[j].counts && due_now(h, cfg, l, c + b, pkts(h, c + b)[j])
+            ==> decided(c + b, k, pkts(h, c + b)[j].pn),
+    ensures
+        swept(h, cfg, l, c + b),
+{
+    let z = c + b;
+    assert forall|i: int| 0 <= i < pkts(h, z).len() && spent(h, cfg, l, z, (#[trigger] pkts(h, z)[i]).k) && due_now(h, cfg, l, z, pkts(h, z)[i])
+        && pkts(h, z)[i].counts && !is_acked(z, pkts(h, z)[i].k, pkts(h, z)[i].pn) implies is_lost(z, pkts(h, z)[i].k, pkts(h, z)[i].pn) by {
+        let y = pkts(h, z)[i];
+        if y.k != k {
+            let (m, u) = choose|m: int, u: Pkt| #![trigger loses(z, m, u)] loses(z, m, u) && u.k == y.k && pkts(h, z).contains(u) && still_between(z, m, z.len() - 1)
+                && loser(h, cfg, l, z, m, u) is None && due_lost(h, cfg, l, z, m, u);
+            assert(m < c.len()) by {
+                if m >= c.len() {
+                    assert(z[m] == b[m - c.len()]);
+                }
+            }
+            assert(z[m] == c[m]);
+            assert(z.take(m) =~= c.take(m));
+            assert(loses(c, m, u));
+            assert(still_between(c, m, c.len() - 1)) by {
+                assert forall|e: int| m <= e <= c.len() - 1 || c.len() - 1 <= e <= m implies !((#[trigger] c[e]) is Tick || c[e] is Opened || c[e] is Sent) by {
+                    assert(z[e] == c[e]);
+                }
+            }
+            assert(spent(h, cfg, l, c, y.k));
+            assert(z.take(z.len() as int) =~= z);
+            assert(c.take(c.len() as int) =~= c);
+            assert(due_now(h, cfg, l, c, y));
+            if is_acked(c, y.k, y.pn) {
+                let v = choose|v: int| 0 <= v < c.len() && ((#[trigger] c[v]) matches Act::Acked { k: k2, pn: n2, .. } && k2 == y.k && n2 == y.pn);
+                assert(z[v] == c[v]);
+            }
+            assert(is_lost(c, y.k, y.pn));
+            let v = choose|v: int| 0 <= v < c.len() && ((#[trigger] c[v]) matches Act::Lost { k: k2, pn: n2, .. } && k2 == y.k && n2 == y.pn);
+            assert(z[v] == c[v]);
+        }
+    }
 }
 
 /// A looked and swept list stays looked with the losses of another look, each of a packet that was not lost and that no frame declared so.
