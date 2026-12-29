@@ -23,6 +23,19 @@ use quic::api_spec::ld_last::lemma_sized;
 use quic::api_spec::ld_thm::lemma_at;
 #[cfg(verus_keep_ghost)]
 use quic::api_spec::ld_run::{ld_ok, ld_step};
+#[cfg(verus_keep_ghost)]
+use quic::api_spec::ld_frames::lemma_idle_refl;
+#[cfg(verus_keep_ghost)]
+use quic::api_spec::ld_resp::{gap, lemma_end_split};
+#[cfg(verus_keep_ghost)]
+use quic::api_spec::evict::path_slot;
+use quic::path::MAX_PATHS;
+#[cfg(verus_keep_ghost)]
+use quictls::api_spec::qs_ran::{ack_tp_in, entry_moved, entry_ran, lemma_may_cat, may_gap};
+#[cfg(verus_keep_ghost)]
+use crate::paths_heard::{chain_of, lemma_chain_has};
+use quic::path::Paths;
+use quictls::glue::TlsCall;
 use quic::api_spec::ld_run::{LdAct, LdRun, LdState};
 use quic::datagram::PathId;
 use quic::payload::PacketKind;
@@ -201,6 +214,188 @@ proof fn lemma_view_fresh(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, s0:
         assert(space_tab(h, a, k, s0, m0));
         lemma_space_fresh(h, a, k, s0, s, m0, z, to);
     }
+}
+
+/// No entry before the `j`th of a chain is a packet processed: up to there recovery and the table went on by one gap.
+#[verifier::spinoff_prover]
+proof fn lemma_before_got(ts: Seq<(LdRun, Paths)>, b: Seq<TlsCall>, i: nat, now: u64, hs: PathId, path: PathId, j: int)
+    requires
+        ts.len() == b.len() - i + 1,
+        forall|x: int| 0 <= x < b.len() - i ==> entry_moved(ts[x].0, (#[trigger] ts[x + 1]).0, ts[x].1, ts[x + 1].1, b.take(i + x), b[i + x], now, hs, path),
+        0 <= j <= b.len() - i,
+        forall|x: int| 0 <= x < j ==> !((#[trigger] b[i + x]) is Got),
+    ensures
+        may_gap(ts[0].0, ts[j].0, ts[0].1, ts[j].1, hs, path),
+    decreases j,
+{
+    if j == 0 {
+        lemma_idle_refl(ts[0].0);
+        assert(may_gap(ts[0].0, ts[0].0, ts[0].1, ts[0].1, hs, path));
+    } else {
+        let x = j - 1;
+        lemma_before_got(ts, b, i, now, hs, path, x);
+        assert(!(b[i + x] is Got));
+        assert(entry_moved(ts[x].0, ts[x + 1].0, ts[x].1, ts[x + 1].1, b.take(i + x), b[i + x], now, hs, path));
+        lemma_may_cat(ts[0].0, ts[x].0, ts[j].0, ts[0].1, ts[x].1, ts[j].1, hs, path);
+    }
+}
+
+/// The first state of a chain, from the `j`th on, whose table has `path`; one past the last where none has.
+pub open spec fn added_at(ts: Seq<(LdRun, Paths)>, path: PathId, j: int) -> int
+    decreases ts.len() - j,
+{
+    if j < 0 || j >= ts.len() {
+        ts.len() as int
+    } else if ts[j].1.has(path) {
+        j
+    } else {
+        added_at(ts, path, j + 1)
+    }
+}
+
+proof fn lemma_added_at(ts: Seq<(LdRun, Paths)>, path: PathId, j: int)
+    requires
+        0 <= j <= ts.len(),
+    ensures
+        j <= added_at(ts, path, j) <= ts.len(),
+        added_at(ts, path, j) < ts.len() ==> ts[added_at(ts, path, j)].1.has(path),
+        forall|x: int| j <= x < added_at(ts, path, j) ==> !(#[trigger] ts[x]).1.has(path),
+    decreases ts.len() - j,
+{
+    if j < ts.len() && !ts[j].1.has(path) {
+        lemma_added_at(ts, path, j + 1);
+    }
+}
+
+/// A chain, its states before the `j`th taken to be `(c, q)`.
+pub open spec fn cut_to(ts: Seq<(LdRun, Paths)>, c: LdRun, q: Paths, j: int) -> Seq<(LdRun, Paths)> {
+    Seq::new(ts.len(), |x: int| if x < j { (c, q) } else { ts[x] })
+}
+
+/// A chain that gains `path` splits where it does: one gap to `c`, from which the entries go on, the table having the path from
+/// there, and no packet processed before (`ld_resp::lemma_end_split` where the first one adds it).
+#[verifier::spinoff_prover]
+pub proof fn lemma_chain_split(ts: Seq<(LdRun, Paths)>, e: LdRun, r: LdRun, p: Paths, t: Paths, b: Seq<TlsCall>, i: nat, now: u64, hs: PathId, path: PathId) -> (s: (LdRun, Paths, int))
+    requires
+        i <= b.len(),
+        chain_of(ts, e, r, p, t, b, i, now, hs, path),
+        !p.has(path),
+        t.has(path),
+    ensures
+        may_gap(e, s.0, p, s.1, hs, path),
+        s.1.has(path),
+        0 < s.2 <= ts.len(),
+        chain_of(cut_to(ts, s.0, s.1, s.2), s.0, r, s.1, t, b, i, now, hs, path),
+        cut_to(ts, s.0, s.1, s.2)[0] == (s.0, s.1),
+{
+    let n = b.len() - i;
+    let j = added_at(ts, path, 0);
+    lemma_added_at(ts, path, 0);
+    assert(ts[0] == (e, p));
+    assert(j > 0);
+    // no packet is processed two entries or more before the path is in the table
+    assert forall|x: int| 0 <= x < j - 1 implies !((#[trigger] b[i + x]) is Got) by {
+        if b[i + x] is Got {
+            let y = x + 1;
+            lemma_chain_has(ts, t, b, i, now, hs, path, x, y);
+            assert(!ts[y].1.has(path));
+        }
+    }
+    if j == ts.len() {
+        assert(n >= 0);
+        if n > 0 && b[i + n - 1] is Got {
+            lemma_chain_has(ts, t, b, i, now, hs, path, n - 1, n);
+            assert(!ts[n].1.has(path));
+        }
+        assert forall|x: int| 0 <= x < n implies !((#[trigger] b[i + x]) is Got) by {}
+        lemma_before_got(ts, b, i, now, hs, path, n);
+        lemma_may_cat(e, ts[n].0, r, p, ts[n].1, t, hs, path);
+        let u = cut_to(ts, r, t, j);
+        lemma_idle_refl(r);
+        assert(may_gap(r, r, t, t, hs, path));
+        assert forall|k: int| 0 <= k < n implies entry_moved(u[k].0, (#[trigger] u[k + 1]).0, u[k].1, u[k + 1].1, b.take(i + k), b[i + k], now, hs, path) by {
+            assert(!(b[i + k] is Got));
+        }
+        assert forall|k: int| 0 <= k < n implies entry_ran(u[k].0, (#[trigger] u[k + 1]).0, b.take(i + k), b[i + k], now) by {
+            assert(!(b[i + k] is Got));
+        }
+        (r, t, j)
+    } else {
+        let x = j - 1;
+        lemma_before_got(ts, b, i, now, hs, path, x);
+        assert(entry_moved(ts[x].0, ts[x + 1].0, ts[x].1, ts[x + 1].1, b.take(i + x), b[i + x], now, hs, path));
+        assert(entry_ran(ts[x].0, ts[x + 1].0, b.take(i + x), b[i + x], now));
+        let (c, q) = match b[i + x] {
+            TlsCall::Got { p: pkt, seen, .. } => {
+                let tp = ack_tp_in(b.take(i + x).take(seen as int));
+                let (m, q) = lemma_end_split(ts[x].0, ts[j].0, ts[x].1, ts[j].1, hs, path, pkt, now, tp);
+                assert(may_gap(ts[x].0, m, ts[x].1, q, hs, path));
+                assert(q.has(path));
+                (m, q)
+            },
+            _ => (ts[j].0, ts[j].1),
+        };
+        lemma_may_cat(e, ts[x].0, c, p, ts[x].1, q, hs, path);
+        let u = cut_to(ts, c, q, j);
+        lemma_idle_refl(c);
+        assert(may_gap(c, c, q, q, hs, path));
+        assert forall|k: int| 0 <= k < n implies entry_moved(u[k].0, (#[trigger] u[k + 1]).0, u[k].1, u[k + 1].1, b.take(i + k), b[i + k], now, hs, path)
+            && entry_ran(u[k].0, u[k + 1].0, b.take(i + k), b[i + k], now) by {
+            if k + 1 < j {
+                assert(!(b[i + k] is Got));
+            } else if k >= j {
+                assert(entry_moved(ts[k].0, ts[k + 1].0, ts[k].1, ts[k + 1].1, b.take(i + k), b[i + k], now, hs, path));
+                assert(entry_ran(ts[k].0, ts[k + 1].0, b.take(i + k), b[i + k], now));
+            } else {
+                assert(k == x);
+            }
+        }
+        assert forall|k: int| 0 <= k < n implies entry_ran(u[k].0, (#[trigger] u[k + 1]).0, b.take(i + k), b[i + k], now) by {
+            assert(entry_moved(u[k].0, u[k + 1].0, u[k].1, u[k + 1].1, b.take(i + k), b[i + k], now, hs, path));
+        }
+        (c, q, j)
+    }
+}
+
+/// So the state the first packet processed begins at says of every path what the view before says, and of the new one that no
+/// packet of the life was sent on it (RFC 9002 A.1, RFC 9000 §9.4).
+#[verifier::spinoff_prover]
+pub proof fn lemma_split_view(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, e: LdRun, c: LdRun, p: Paths, q: Paths, hs: PathId, path: PathId, m0: Map<PathId, Addr>, from: Addr)
+    requires
+        may_gap(e, c, p, q, hs, path),
+        !p.has(path),
+        q.has(path),
+        path < quic::path::MAX_PATHS,
+        ld_ok(c),
+        view_all(h, cfg, l, a, e.now_state(), m0),
+        !m0.contains_key(path),
+        path_unmet(h, cfg, l, a, from),
+    ensures
+        ld_idle(e, c),
+        view_all(h, cfg, l, a, c.now_state(), m0.insert(path, from)),
+{
+    assert(gap(e, c, p, q, hs, path));
+    assert(path_slot(path) == path) by {
+        assert(MAX_PATHS == 16) by (compute_only);
+        vstd::arithmetic::div_mod::lemma_small_mod(path as nat, 16);
+    }
+    let n = c.steps.len() as int;
+    assert forall|x: PathId| #[trigger] m0.contains_key(x) implies e.now_state().v.rtt.contains_key(x) && e.now_state().v.cc.contains_key(x) by {
+        assert(rtt_all(h, cfg, l, a, e.now_state(), m0));
+    }
+    assert(e.steps.len() <= n) by {
+        reveal(ld_idle);
+    }
+    lemma_upto_fresh(e, c, m0, path, n);
+    assert(started(e, c, path, n)) by {
+        assert(e.steps.len() <= n);
+    }
+    assert(c.at(n) == c.now_state()) by {
+        if n > 0 {
+            assert(c.at(n) == c.steps[n - 1].to);
+        }
+    }
+    lemma_view_fresh(h, cfg, l, a, e.now_state(), c.now_state(), m0, path, from);
 }
 
 }

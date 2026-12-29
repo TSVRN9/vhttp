@@ -409,7 +409,7 @@ proof fn lemma_dg_call(h: Seq<Ev>, cfg: SpecConfig, old: SpecServer, u: Unit, ne
 
 /// A packet processed left the datagram's path in the table, which no later one forgets.
 #[verifier::spinoff_prover]
-proof fn lemma_chain_has(ts: Seq<(LdRun, Paths)>, t: Paths, b: Seq<TlsCall>, i: nat, now: u64, hs: PathId, path: PathId, k: int, j: int)
+pub proof fn lemma_chain_has(ts: Seq<(LdRun, Paths)>, t: Paths, b: Seq<TlsCall>, i: nat, now: u64, hs: PathId, path: PathId, k: int, j: int)
     requires
         ts.len() == b.len() - i + 1,
         forall|x: int| 0 <= x < b.len() - i ==> entry_moved(ts[x].0, (#[trigger] ts[x + 1]).0, ts[x].1, ts[x + 1].1, b.take(i + x), b[i + x], now, hs, path),
