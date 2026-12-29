@@ -752,7 +752,7 @@ pub proof fn lemma_gone_timed(h: Seq<Ev>, cfg: SpecConfig, y: Story, j: int)
                 reveal(same_life);
                 lemma_whole_clocked(h, ts[j], m);
             }
-            crate::gone_late::lemma_gone_late(h, cfg, run, units, ts, ls, j, x);
+            crate::gone_latest::lemma_gone_late(h, cfg, run, units, ts, ls, j, x);
         } else if closed_at_birth(h, cfg, m, m.acts.drop_last(), m.acts.last()->Gone_at) {
             assert(clocked(h, m)) by {
                 reveal(same_life);
