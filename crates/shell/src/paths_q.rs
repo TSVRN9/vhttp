@@ -334,7 +334,7 @@ pub proof fn lemma_still_step(h: Seq<Ev>, a: Seq<Act>, r: LdRun, i: int, m: Map<
     requires
         ld_ok(r),
         0 <= i < r.steps.len(),
-        !(r.steps[i].act is Reset) && !(r.steps[i].act is Path),
+        !(r.steps[i].act is Reset),
         detects(r.at(i), r.steps[i].act).len() == 0,
         takes(r.at(i), r.steps[i].act).len() > 0 ==> !live(r.at(i).v, takes(r.at(i), r.steps[i].act)[0]),
         win_all(h, a, r.at(i), m),

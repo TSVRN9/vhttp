@@ -163,6 +163,8 @@ pub mod paths_q;
 #[cfg(verus_keep_ghost)]
 pub mod paths_q_weave;
 #[cfg(verus_keep_ghost)]
+pub mod paths_q_quiet;
+#[cfg(verus_keep_ghost)]
 pub mod paths_met;
 #[cfg(verus_keep_ghost)]
 pub mod paths_met_run;

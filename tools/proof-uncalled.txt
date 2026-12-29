@@ -85,11 +85,12 @@ shell::lemma_open_findings	the findings against server_ok still open (docs/areas
 shell::lemma_data_fits_end	waits for its caller: act_ok, once the window of each path at each view is proved (row mm-rec-paths)
 shell::lemma_paths_grows_met	waits for its caller: act_ok::window_left's and verdict_left's grows_met, once told_views is proved (row mm-rec-paths)
 shell::lemma_paths_flights	recpaths' lemma of phase-cl-recpaths-rtt, waits for its caller (row mm-rec-paths)
-shell::lemma_woven_ok	waits for its caller: the run's views (row mm-rec-paths)
 shell::lemma_born_pto	a step of row e5-deadlines (docs/areas/cl-gone.md, the first datagram, 2): a connection born over has the initial PTO; the born form of lemma_end_late, not yet written, calls it (batch 10; delete the line then)
 shell::lemma_born_kept_view	the same row, step 3: a slot born closing or draining is kept until three PTO from its first datagram; the same form calls it (batch 10)
 shell::lemma_paths_carried	view_all of every open slot at every view, waits for its caller: the clauses that read it, once its premises are proved (row mm-rec-paths)
-shell::lemma_pump_step	waits for its caller: the walk that keeps each path's window at each view (row mm-rec-paths)
-shell::lemma_still_step	waits for its caller: the walk that keeps each path's window at each view (row mm-rec-paths)
-shell::lemma_loss_step	waits for its caller: the walk that keeps each path's window at each view (row mm-rec-paths)
-shell::lemma_quiet_tabbed	waits for its caller: paths_q_weave::tabbed of a unit that hears no datagram (row mm-rec-paths)
+shell::lemma_quiet_win	row mm-rec-paths: paths_all::quiet_windows, once queue_at is carried through the datagram units
+shell::lemma_paths_move	row mm-rec-paths: the walk of recpaths, not yet joined
+shell::lemma_paths_views	row mm-rec-paths: the walk of recpaths, not yet joined
+shell::lemma_tab_pto	row mm-rec-paths: the walk of recpaths, not yet joined
+shell::lemma_tab_step_lasting	row mm-rec-paths: the walk of recpaths, not yet joined
+shell::paths_view::lemma_view_told	row mm-rec-paths: the walk of recpaths, not yet joined

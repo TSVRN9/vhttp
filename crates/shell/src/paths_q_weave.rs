@@ -47,7 +47,7 @@ pub open spec fn ok_at(h: Seq<Ev>, a: Seq<Act>, s: LdState, m: Map<PathId, Addr>
 pub open spec fn calm_run(r: LdRun, o: int) -> bool {
     forall|k: int| o <= k < r.steps.len() ==> {
         let act = (#[trigger] r.steps[k]).act;
-        &&& !(act is Reset) && !(act is Path) && !(act is Acked)
+        &&& !(act is Reset) && !(act is Acked)
         &&& detects(r.at(k), act).len() > 0 ==> act is Lost || act is Evicted
     }
 }
@@ -159,7 +159,7 @@ proof fn lemma_any_step(h: Seq<Ev>, a: Seq<Act>, r: LdRun, k: int, m: Map<PathId
     hide(queue_ok);
     let (s, act) = (r.at(k), r.steps[k].act);
     let t = takes(s, act);
-    assert(!(act is Reset) && !(act is Path) && !(act is Acked));
+    assert(!(act is Reset) && !(act is Acked));
     if detects(s, act).len() > 0 {
         assert(sents(r.steps.take(k)).len() <= flights(h, a).len());
         assert forall|n: int| 0 <= n < detects(s, act).len() implies of_queue(h, a, s, m, #[trigger] detects(s, act)[n]) by {}
@@ -168,6 +168,9 @@ proof fn lemma_any_step(h: Seq<Ev>, a: Seq<Act>, r: LdRun, k: int, m: Map<PathId
         assert(act is Pump);
         lemma_apart_prefix(h, a, f);
         lemma_clock_last(h, a, r, k, fs, m);
+        assert(crate::paths_q::batches_in(r.at(k), m)) by {
+            reveal(queue_ok);
+        }
         lemma_pump_step(h, a, r, k, m);
     } else {
         lemma_still_step(h, a, r, k, m);
