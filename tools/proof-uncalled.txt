@@ -94,3 +94,4 @@ shell::paths_view::lemma_view_told	row mm-rec-paths: the walk of recpaths, not y
 shell::lemma_views_told	told_views at every view, waits for its caller: act_ok's window clauses, once the premises of paths_all are proved (row mm-rec-paths)
 shell::lemma_born_queue	row mm-rec-paths: queue_at at births, for the run induction of queue_at
 shell::lemma_quiet_fits	row mm-rec-paths: data_fits of a transmit with no takes_reserve excuse, once carried and queue_at are at every view
+quictls::lemma_moved_ran	row mm-rec-paths (cl-recpaths-walk): the recovery history of log_moved, for the run induction
