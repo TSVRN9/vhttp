@@ -26,11 +26,10 @@ pub open spec fn short(q: SpecQuicServer) -> bool {
     q.h3s.conn.v_phase_spec() is Open && v_wants_id(q.h3s.conn)
 }
 
-/// Unit `u` gave slot `c` a datagram with a packet of it.
+/// The unit logged a packet of slot `c`'s connection.
 #[verifier::opaque]
-pub open spec fn heard(old: SpecServer, u: Unit, new: SpecServer, c: ConnId) -> bool {
-    u matches Unit::Datagram { d, from, now, rnd } && shell_route(old, d, from) == SpecRoute::Existing(c) && delivered(old, c, d, from, now, rnd, new)
-        && rx_of_kp(old.slots[c].q.h3s.conn, old.slots[c].q.keys, old.slots[c].q.kp, old.slots[c].q.failed_lh, qs_nn(old.slots[c].q), d, now).0.packets.len() > 0
+pub open spec fn heard(old: SpecServer, new: SpecServer, c: ConnId) -> bool {
+    new.slots[c].q.h3s.conn.rx_log.len() > old.slots[c].q.h3s.conn.rx_log.len()
 }
 
 /// Unit `u`, a timer's, left slot `c` short: a draw of its randomness held a real repeat.
@@ -45,7 +44,7 @@ pub open spec fn refused(old: SpecServer, u: Unit, new: SpecServer, c: ConnId) -
 pub open spec fn unheard_since(run: Seq<SpecServer>, units: Seq<Unit>, j: int, k: int, c: ConnId) -> bool {
     &&& 0 <= j < k
     &&& refused(run[j], units[j], run[j + 1], c)
-    &&& forall|i: int| j < i < k ==> !#[trigger] heard(run[i], units[i], run[i + 1], c)
+    &&& forall|i: int| j < i < k ==> !#[trigger] heard(run[i], run[i + 1], c)
     &&& forall|i: int| j < i <= k ==> (#[trigger] run[i]).slots.contains_key(c)
 }
 
@@ -60,9 +59,7 @@ proof fn lemma_dgram_due(old: SpecServer, d: Seq<u8>, from: Addr, now: u64, rnd:
         old.slots.contains_key(c) && new.slots.contains_key(c),
     ensures
         v_due_kept(old.slots[c].q.h3s.conn, new.slots[c].q.h3s.conn),
-        heard(old, Unit::Datagram { d, from, now, rnd }, new, c) ==> v_due(new.slots[c].q.h3s.conn),
 {
-    reveal(heard);
     match shell_route(old, d, from) {
         SpecRoute::Existing(e) if e == c && delivered(old, c, d, from, now, rnd, new) => {
             let (path, ev) = choose|path: PathId, ev: Seq<AppEvent>|
@@ -149,7 +146,7 @@ proof fn lemma_unit_due(old: SpecServer, u: Unit, new: SpecServer, c: ConnId)
         old.slots.contains_key(c) && new.slots.contains_key(c),
         short(new.slots[c].q),
     ensures
-        heard(old, u, new, c) ==> v_due(new.slots[c].q.h3s.conn),
+        heard(old, new, c) ==> v_due(new.slots[c].q.h3s.conn),
         v_due_kept(old.slots[c].q.h3s.conn, new.slots[c].q.h3s.conn) || refused(old, u, new, c)
             || short(old.slots[c].q) && !v_due(old.slots[c].q.h3s.conn),
 {
@@ -196,7 +193,7 @@ proof fn lemma_due_step(run: Seq<SpecServer>, units: Seq<Unit>, k: int, c: ConnI
         run[k - 1].slots.contains_key(c),
         run[k].slots.contains_key(c),
         !v_due(run[k].slots[c].q.h3s.conn),
-        refused(run[k - 1], units[k - 1], run[k], c) || !heard(run[k - 1], units[k - 1], run[k], c) && accounted(run, units, k - 1, c)
+        refused(run[k - 1], units[k - 1], run[k], c) || !heard(run[k - 1], run[k], c) && accounted(run, units, k - 1, c)
             && !v_due(run[k - 1].slots[c].q.h3s.conn),
     ensures
         accounted(run, units, k, c),
@@ -233,7 +230,7 @@ pub proof fn lemma_due(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units:
             lemma_unit_due(old, u, new, c);
             let (a, b) = (old.slots[c].q.h3s.conn, new.slots[c].q.h3s.conn);
             if !v_due(b) {
-                assert(!heard(old, u, new, c));
+                assert(!heard(old, new, c));
                 if !refused(old, u, new, c) {
                     assert(short(old.slots[c].q) && !v_due(a)) by {
                         reveal(v_due);

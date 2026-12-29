@@ -855,6 +855,7 @@ impl Connection {
             n.local_cids.active_spec() == o.local_cids.active_spec(),
             n.local_cids.ever_spec() == o.local_cids.ever_spec(),
             n.view_spec().cids.issued_g == o.view_spec().cids.issued_g,
+            n.view_spec().rx_log == o.view_spec().rx_log,
         ensures
             crate::api_spec::conn_paths::v_armed_kept(o.view_spec(), n.view_spec()),
             crate::api_spec::conn_paths::v_due_kept(o.view_spec(), n.view_spec()),

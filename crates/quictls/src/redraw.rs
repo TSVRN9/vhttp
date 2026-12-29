@@ -47,6 +47,8 @@ pub proof fn lemma_short_timeout(old: SpecQuicServer, now: u64, rand: Seq<u8>, n
         new.h3s.conn.v_phase_spec() is Open ==> v_short_refused(old.h3s.conn, new.h3s.conn, rand),
         old.h3s.conn.now <= new.h3s.conn.now,
         new.h3s.conn.v_phase_spec() is Open ==> old.h3s.conn.v_phase_spec() is Open,
+        // The timer's step logs no packet.
+        new.h3s.conn.rx_log == old.h3s.conn.rx_log,
 {
     reveal(timeout_step);
     reveal(h3s_step_on_timeout);
@@ -60,6 +62,7 @@ pub proof fn lemma_short_timeout(old: SpecQuicServer, now: u64, rand: Seq<u8>, n
     quic::api_spec::conn_vocab::unfold::lemma_unfold_v_now_spec(o.conn);
     quic::api_spec::conn_vocab::unfold::lemma_unfold_v_now_spec(m.conn);
     quic::api_spec::conn_vocab::unfold::lemma_unfold_v_now_spec(n.conn);
+    quic::api_spec::conn_vocab::unfold::lemma_unfold_v_keeps_later(n.conn, m.conn);
 }
 
 pub proof fn lemma_armed_receive(old: SpecQuicServer, d: Seq<u8>, path: PathId, now: u64, r: SpecRand, new: SpecQuicServer, ev: Seq<AppEvent>)

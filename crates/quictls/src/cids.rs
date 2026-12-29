@@ -282,6 +282,7 @@ pub proof fn lemma_refeed_cids(
     lemma_unfold_v_phase_spec(o.conn);
     lemma_unfold_v_phase_spec(n.conn);
     reveal(h3s_step_refeed_kp);
+    reveal(quic::rfc_conn::conn_rx_logged);
     let r = rx_of_kp(o.conn, seq![None, None, keys[2]], kp, f, nn, d, now).0;
     if conn_step_on_datagram(o.conn, n.conn, path, quic::api_spec::pipe_step::again_len(o.conn, path, d), r.packets, r.error, now, rand) {
         lemma_logged_between(o.conn, n.conn, path, quic::api_spec::pipe_step::again_len(o.conn, path, d), now, r.packets, r.error);
@@ -301,6 +302,7 @@ pub proof fn lemma_pass_cids(a: SpecConn, b: SpecConn, path: PathId, len: usize,
     lemma_unfold_v_phase_spec(a);
     lemma_unfold_v_phase_spec(b);
     reveal(quic::rfc_conn::conn_ends_last);
+    reveal(quic::rfc_conn::conn_rx_logged);
     lemma_logged_between(a, b, path, len, now, ps, err);
 }
 
