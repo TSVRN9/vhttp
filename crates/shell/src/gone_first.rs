@@ -335,8 +335,8 @@ pub(crate) proof fn lemma_first_tp(h: Seq<Ev>, cfg: SpecConfig, l: Life, q: Seq<
         rx_stepped(o, n, d, rt),
         o.tls.cfg == cfg.chains && o.tls.tp == l.tp,
         tls(h, cfg, l, q) == tls_fold(cfg.chains, l.tp, o.log),
-        quictls::api_spec::tls_broke::unfed(o.log, n.log),
         o.log.len() <= k < n.log.len() && n.log[k] is Got,
+        forall|i: int| o.log.len() <= i < k ==> !((#[trigger] n.log[i]) is Fed),
     ensures
         n.log[k]->Got_seen <= k,
         tp_is(h, cfg, l, q, ack_tp_in(n.log.take(n.log[k]->Got_seen as int))),
@@ -356,9 +356,6 @@ pub(crate) proof fn lemma_first_tp(h: Seq<Ev>, cfg: SpecConfig, l: Life, q: Seq<
         reveal(may_take);
     }
     lemma_answers_got(c, s, d);
-    assert forall|i: int| o.log.len() <= i < k implies !((#[trigger] b[i]) is Fed) by {
-        reveal(quictls::api_spec::tls_broke::unfed);
-    }
     lemma_fold_unfed(cfg.chains, l.tp, o.log, b, k);
     lemma_answered_at(b, n.tls, k);
     assert(b.take(k).take(s) =~= b.take(s));
@@ -522,8 +519,8 @@ pub(crate) proof fn lemma_slot_log(h: Seq<Ev>, cfg: SpecConfig, l: Life, q: Seq<
         receive_step(o, d, 0, now, rnd, n, ev),
         o.tls.cfg == cfg.chains && o.tls.tp == l.tp,
         tls(h, cfg, l, q) == tls_fold(cfg.chains, l.tp, o.log),
-        quictls::api_spec::tls_broke::unfed(o.log, n.log),
         o.log.len() <= k < n.log.len() && n.log[k] is Got,
+        forall|i: int| o.log.len() <= i < k ==> !((#[trigger] n.log[i]) is Fed),
     ensures
         log_ext(o.log, n.log),
         n.log[k]->Got_seen <= k,
@@ -594,6 +591,9 @@ proof fn lemma_slot_first(h: Seq<Ev>, cfg: SpecConfig, l: Life, q: Seq<Act>, y: 
     ensures
         first_ended(h, cfg, l, q, y, s, n, now),
 {
+    assert(forall|i: int| s.q.log.len() <= i < k ==> !((#[trigger] n.q.log[i]) is Fed)) by {
+        reveal(quictls::api_spec::tls_broke::unfed);
+    }
     lemma_slot_log(h, cfg, l, q, s.q, n.q, d, rnd, ev, now, k);
     lemma_slot_pto(h, cfg, l, q, y, s, n, d, rnd, ev, now, x, k);
     lemma_first_ends(s.q, n.q, d, 0, rnd, ev, now);
