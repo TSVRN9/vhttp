@@ -78,6 +78,9 @@ pub struct Dg {
     pub rd: int,
     pub cnt: nat,
     pub now: u64,
+    /// The path whose time threshold the datagram's loss passes read: the one the connection was on as it arrived
+    /// (`quictls::qsg::rans::lemma_read_receive`).
+    pub w: PathId,
 }
 
 impl Dg {
@@ -112,6 +115,8 @@ impl Dg {
         &&& self.r.grew(self.c)
         &&& no_path(self.c, self.r)
         &&& addrs_apart(self.m)
+        &&& self.m.contains_key(self.w)
+        &&& ld_on(self.c, self.r, self.w)
         &&& self.r.now_state().v.space_gen[sp(PacketKind::OneRtt)] == 0
         &&& self.n0 <= self.log.len()
         &&& acts_ok(self.cfg.chains, self.l.tp, self.log)
@@ -140,17 +145,17 @@ impl Dg {
         forall|k: int, d: LdRun, e: LdRun|
             #![trigger self.log.take(k), log_ran(self.c, d, self.log.take(k), self.n0, self.now), log_ran(self.c, e, self.log.take(k + 1), self.n0, self.now)]
             self.n0 <= k < self.log.len() && self.log[k] is Got && log_ran(self.c, d, self.log.take(k), self.n0, self.now) && log_ran(self.c, e, self.log.take(k + 1), self.n0, self.now)
-                && self.r.grew(e) && entry_ran(d, e, self.log.take(k), self.log[k], self.now) ==> pkt_held(self.h, self.cfg, self.l, self.laid(k), moved(self.laid(k), self.all()[self.xs(k).len() as int]), self.m, d, e, self.now,
+                && self.r.grew(e) && entry_ran(d, e, self.log.take(k), self.log[k], self.now) ==> pkt_held(self.h, self.cfg, self.l, self.laid(k), moved(self.laid(k), self.all()[self.xs(k).len() as int]), self.m, self.w, d, e, self.now,
                 ack_tp_in(self.log.take(k).take(self.log[k]->Got_seen as int)))
     }
 }
 
-/// Of the packet that `o` opened after the acts `a`, whose frames took the history from `d` to `e`: its loss passes read the time
-/// threshold of a path `w` of the table to where the acts have the connection (the road hypothesis, RFC 9002 §6.1.2, row mm-path-act);
+/// Of the packet that `o` opened after the acts `a`, whose frames took the history from `d` to `e`: the path `w` whose time threshold
+/// its loss passes read is to where the acts have the connection (the road hypothesis, RFC 9002 §6.1.2, row mm-path-act);
 /// a PATH_RESPONSE started a path again iff it confirmed its address (`paths_walk::frames_told`); and recovery still has the keys of an
 /// Initial or Handshake packet's space after it (RFC 9001 §4.9).
-pub open spec fn pkt_held(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, o: Act, m: Map<PathId, Addr>, d: LdRun, e: LdRun, at: u64, tp: AckTp) -> bool {
-    &&& exists|w: PathId| #[trigger] m.contains_key(w) && m[w] == current_path(h, cfg, l, a) && ld_on(d, e, w)
+pub open spec fn pkt_held(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, o: Act, m: Map<PathId, Addr>, w: PathId, d: LdRun, e: LdRun, at: u64, tp: AckTp) -> bool {
+    &&& m[w] == current_path(h, cfg, l, a)
     &&& frames_told(h, a, o, m, d, e, o->Opened_p.frames.len() as int, at, tp)
     &&& !(o->Opened_p.kind is OneRtt) ==> e.now_state().v.space_gen[sp(o->Opened_p.kind)] == 0
 }
@@ -595,7 +600,7 @@ proof fn lemma_entry_steps(g: Dg, k: int, d: LdRun, e: LdRun)
         TlsCall::Got { p, seen, .. } => {
             let o = moved(g.laid(k), g.all()[g.xs(k).len() as int]);
             let tp = ack_tp_in(g.log.take(k).take(seen as int));
-            assert(pkt_held(g.h, g.cfg, g.l, g.laid(k), o, g.m, d, e, g.now, tp)) by {
+            assert(pkt_held(g.h, g.cfg, g.l, g.laid(k), o, g.m, g.w, d, e, g.now, tp)) by {
                 reveal(Dg::all_held);
             }
             lemma_xs_at(g, k);
@@ -821,9 +826,28 @@ proof fn lemma_runs_hist(g: Dg)
         g.r.grew(g.c),
         no_path(g.c, g.r),
         addrs_apart(g.m),
+        g.m.contains_key(g.w),
+        ld_on(g.c, g.r, g.w),
         g.r.now_state().v.space_gen[sp(PacketKind::OneRtt)] == 0,
 {
     reveal(Dg::runs);
+}
+
+/// A stretch of a history whose loss passes are by `w`'s threshold is one too.
+proof fn lemma_on_part(c: LdRun, d: LdRun, e: LdRun, r: LdRun, w: PathId)
+    requires
+        ld_on(c, r, w),
+        r.grew(e),
+        e.grew(d),
+        c.steps.len() <= d.steps.len(),
+    ensures
+        ld_on(d, e, w),
+{
+    reveal(LdRun::grew);
+    assert forall|x: int| d.steps.len() <= x < e.steps.len() implies quic::api_spec::ld_heard::act_on((#[trigger] e.steps[x]).act, w) by {
+        assert(r.steps.subrange(0, e.steps.len() as int)[x] == e.steps[x]);
+        assert(r.steps[x] == e.steps[x]);
+    }
 }
 
 /// `pkt_held` of entry `k`'s packet.
@@ -841,10 +865,9 @@ proof fn lemma_held_at(g: Dg, k: int, d: LdRun, e: LdRun, a: Seq<Act>, o: Act, t
         o == moved(a, g.all()[g.xs(k).len() as int]),
         tp == ack_tp_in(g.log.take(k).take(g.log[k]->Got_seen as int)),
     ensures
-        pkt_held(g.h, g.cfg, g.l, a, o, g.m, d, e, g.now, tp),
+        pkt_held(g.h, g.cfg, g.l, a, o, g.m, g.w, d, e, g.now, tp),
 {
     hide(pkt_held);
-    hide(log_ran);
     hide(entry_ran);
     reveal(Dg::all_held);
 }
@@ -873,9 +896,11 @@ proof fn lemma_clock_same(r: LdRun, z: int, i: int)
 /// What `paths_packet` asks of the packet that `o` opened after the acts `a`, whose frames took the history from `d` to `e`, of a
 /// history `r` in which nothing was sent since `c`.
 #[verifier::spinoff_prover]
-proof fn lemma_packet_ready(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, o: Act, r: LdRun, c: LdRun, d: LdRun, e: LdRun, m: Map<PathId, Addr>, now: u64, tp: AckTp) -> (w: PathId)
+proof fn lemma_packet_ready(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, o: Act, r: LdRun, c: LdRun, d: LdRun, e: LdRun, m: Map<PathId, Addr>, w: PathId, now: u64, tp: AckTp)
     requires
-        pkt_held(h, cfg, l, a, o, m, d, e, now, tp),
+        pkt_held(h, cfg, l, a, o, m, w, d, e, now, tp),
+        m.contains_key(w),
+        ld_on(c, r, w),
         tp_is(h, cfg, l, a, tp),
         ld_ok(r),
         r.grew(c),
@@ -913,7 +938,9 @@ proof fn lemma_packet_ready(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, o
             assert(e.steps[v] == r.steps[v]);
         }
     }
-    let w = choose|w: PathId| #[trigger] m.contains_key(w) && m[w] == current_path(h, cfg, l, a) && ld_on(d, e, w);
+    assert(ld_on(d, e, w)) by {
+        lemma_on_part(c, d, e, r, w);
+    }
     assert(a.push(o).drop_last() =~= a);
     if o->Opened_p.kind is OneRtt {
         lemma_grew_refl(e);
@@ -921,7 +948,6 @@ proof fn lemma_packet_ready(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, o
         assert(r.at(r.steps.len() as int) == r.now_state());
         lemma_rest_range(r, j, r.steps.len() as int, PacketKind::OneRtt);
     }
-    w
 }
 
 /// The packet, after the acts `a`: what holds after it of the acts that record it.
@@ -1014,7 +1040,6 @@ proof fn lemma_got_laid(g: Dg, k: int, d: LdRun, e: LdRun, a: Seq<Act>, o: Act)
         nameds(g.r.steps.take(e.steps.len() as int)) == nameds(g.r.steps.take(g.o)) + marks_in(g.all(), false, g.xs(k + 1).len() as int),
 {
     hide(run_acts);
-    hide(frames_told);
     lemma_xs_at(g, k);
     assert(g.all()[g.xs(k).len() as int] is Opened);
     lemma_entry_count(g, k, d, e);
@@ -1055,7 +1080,6 @@ proof fn lemma_got_close(g: Dg, k: int, d: LdRun, e: LdRun, a: Seq<Act>, o: Act)
     hide(view_all);
     hide(ledger);
     hide(run_acts);
-    hide(frames_told);
     let (i, j) = (d.steps.len() as int, e.steps.len() as int);
     let b = a.push(o) + run_acts(g.r, g.m, i, j);
     assert(i <= j) by {
@@ -1107,8 +1131,8 @@ proof fn lemma_level_got(g: Dg, k: int, d: LdRun, e: LdRun)
     lemma_level_parts(g, k, a, i);
     lemma_held_at(g, k, d, e, a, o, tp);
     lemma_got_tp(g, k, a);
-    let w = lemma_packet_ready(g.h, g.cfg, g.l, a, o, g.r, g.c, d, e, g.m, g.now, tp);
-    lemma_packet_step(g.h, g.cfg, g.l, a, o, g.r, d, e, g.m, w, g.now, tp);
+    lemma_packet_ready(g.h, g.cfg, g.l, a, o, g.r, g.c, d, e, g.m, g.w, g.now, tp);
+    lemma_packet_step(g.h, g.cfg, g.l, a, o, g.r, d, e, g.m, g.w, g.now, tp);
     assert(frames_told(g.h, a, o, g.m, d, e, p.frames.len() as int, g.now, tp)) by {
         reveal(pkt_held);
     }
