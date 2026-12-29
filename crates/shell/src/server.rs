@@ -3331,6 +3331,10 @@ fn timer_step<'a, U: Units<'a>>(
     let ghost mut rt = Seq::<SpecServer>::empty();
     let ghost mut ut = Seq::<Unit>::empty();
     proof {
+        if fresh_pool(pool@, v2.route, None) {
+            assert forall|j: int| 0 <= j < 4 implies find_key(v2.route.cids, #[trigger] cand(pool@, j)) is None by {}
+            assert forall|i: int, j: int| 0 <= i < j < 4 implies #[trigger] cand(pool@, i) != #[trigger] cand(pool@, j) by {}
+        }
         let (a, z) = lemma_timer_run(v2, run, units, now, p0, pool@, more@, false, tc, vs);
         rt = a;
         ut = z;

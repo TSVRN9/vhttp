@@ -1543,43 +1543,28 @@ proof fn lemma_there_same(h: Seq<Ev>, cfg: SpecConfig, l: Life, f0: Seq<Act>, f1
     lemma_read_there(h, cfg, l, f0, f1, w0, w1, ys, r1, e);
 }
 
-/// ... where it reads more than the default.
+/// ... where it reads more than the default, on the sequences alone.
 #[verifier::spinoff_prover]
-proof fn lemma_there_over(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ls: Seq<Life>, m: int, c: ConnId, j: int, e: int,
-    r1: Seq<Act>, at: int, r: int)
+proof fn lemma_over_grown(h: Seq<Ev>, cfg: SpecConfig, l: Life, f0: Seq<Act>, f1: Seq<Act>, w0: Seq<Act>, w1: Seq<Act>, log: Seq<TlsCall>,
+    from: int, at: int, r: int, r1: Seq<Act>, e: int)
     requires
-        server_ok_run(h, cfg, run, units),
-        run_ok(h, cfg, run, units),
-        0 <= m < units.len(),
-        run[m].slots.contains_key(c) && run[m + 1].slots.contains_key(c),
-        led_of(run, units, m).0.who.contains_key(c) && led_of(run, units, m).0.who[c] == j,
-        led_of(run, units, m + 1).0.who.contains_key(c) && led_of(run, units, m + 1).0.who[c] == j,
-        0 <= j < led_of(run, units, m).0.ls.len(),
-        0 <= j < led_of(run, units, m + 1).0.ls.len(),
-        viewed_tls(h, cfg, run, units, ls, m, c, j),
-        viewed_tls(h, cfg, run, units, ls, m + 1, c, j),
-        tls_failed_at(h, cfg, ls[j], ls[j].acts.drop_last(), e),
-        ls[j].acts.len() > 0,
-        whole_of(run, units, m)[j].is_prefix_of(whole_of(run, units, m + 1)[j]),
-        whole_of(run, units, m + 1)[j].is_prefix_of(ls[j].acts),
-        whole_of(run, units, m)[j].len() <= e <= whole_of(run, units, m + 1)[j].len(),
-        tls(h, cfg, ls[j], whole_of(run, units, m + 1)[j]).2 is Some,
-        unit_grew(led_of(run, units, m).0.ls[j].acts, led_of(run, units, m + 1).0.ls[j].acts, run[m + 1].slots[c].q.log, run[m].slots[c].q.log.len() as int, at, r,
-            r1),
+        tls_failed_at(h, cfg, l, l.acts.drop_last(), e),
+        l.acts.len() > 0,
+        f0.is_prefix_of(f1),
+        f1.is_prefix_of(l.acts),
+        f0.len() <= e <= f1.len(),
+        strip(f0) == strip(w0),
+        strip(f1) == strip(w1),
+        unit_grew(w0, w1, log, from, at, r, r1),
         forall|v: int| 0 <= v < r1.len() ==> !((#[trigger] r1[v]) is Opened),
-        !(their_mad(tls(h, cfg, ls[j], whole_of(run, units, m + 1)[j]).1) <= 25_000),
+        !(their_mad(tls(h, cfg, l, f1).1) <= 25_000),
     ensures
-        their_mad(tls(h, cfg, ls[j], whole_of(run, units, m + 1)[j]).1) == their_mad(tls(h, cfg, ls[j], whole_of(run, units, m)[j]).1),
+        their_mad(tls(h, cfg, l, f1).1) == their_mad(tls(h, cfg, l, f0).1),
 {
     hide(tls_failed_at);
-    let l = ls[j];
-    let (f0, f1) = (whole_of(run, units, m)[j], whole_of(run, units, m + 1)[j]);
-    let (p, q) = (run[m].slots[c].q, run[m + 1].slots[c].q);
-    let (w0, w1) = (led_of(run, units, m).0.ls[j].acts, led_of(run, units, m + 1).0.ls[j].acts);
-    let ys = log_acts(q.log, p.log.len() as int, q.log.len() as int, at, r, w0.len());
-    lemma_view_strip(h, cfg, run, units, ls, m, c, j);
-    lemma_view_strip(h, cfg, run, units, ls, m + 1, c, j);
-    lemma_log_none_sent(q.log, p.log.len() as int, q.log.len() as int, at, r, w0.len());
+    hide(tls);
+    let ys = log_acts(log, from, log.len() as int, at, r, w0.len());
+    lemma_log_none_sent(log, from, log.len() as int, at, r, w0.len());
     assert(w1 == w0 + (ys + r1)) by {
         reveal(unit_grew);
     }
@@ -1619,7 +1604,11 @@ proof fn lemma_there_mad(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, unit
 {
     hide(server_ok_run);
     if !(their_mad(tls(h, cfg, ls[j], whole_of(run, units, m + 1)[j]).1) <= 25_000) {
-        lemma_there_over(h, cfg, run, units, ls, m, c, j, e, r1, at, r);
+        let (p, q) = (run[m].slots[c].q, run[m + 1].slots[c].q);
+        lemma_view_strip(h, cfg, run, units, ls, m, c, j);
+        lemma_view_strip(h, cfg, run, units, ls, m + 1, c, j);
+        lemma_over_grown(h, cfg, ls[j], whole_of(run, units, m)[j], whole_of(run, units, m + 1)[j], led_of(run, units, m).0.ls[j].acts,
+            led_of(run, units, m + 1).0.ls[j].acts, q.log, p.log.len() as int, at, r, r1, e);
     }
 }
 

@@ -1488,6 +1488,18 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
             self.s.discard_closed(Tracked(b));
             proof {
                 lemma_crypto_kept_trans(self.s.view().conn, c1, v0.h3s.conn);
+                // a Closed connection is short of no ID, so both steps keep it armed and due (`conn_cids_by`)
+                assert(quic::api_spec::conn_paths::v_armed_kept(v0.h3s.conn, c1) && quic::api_spec::conn_paths::v_due_kept(v0.h3s.conn, c1)) by {
+                    reveal(quic::api_spec::conn_paths::v_armed);
+                    reveal(quic::api_spec::conn_paths::v_due);
+                }
+                assert(quic::api_spec::conn_paths::v_armed_kept(c1, self.s.view().conn) && quic::api_spec::conn_paths::v_due_kept(
+                    c1, self.s.view().conn)) by {
+                    reveal(quic::api_spec::conn_paths::v_armed);
+                    reveal(quic::api_spec::conn_paths::v_due);
+                }
+                assert(quic::conn::conn_cids_by(v0.h3s.conn, c1, Seq::empty()));
+                assert(quic::conn::conn_cids_by(c1, self.s.view().conn, Seq::empty()));
                 quic::conn::lemma_cids_by_trans(v0.h3s.conn, c1, self.s.view().conn, Seq::empty());
                 if v0.h3s.conn.v_closed_retired() {
                     quic::api_spec::conn_vocab::unfold::lemma_unfold_v_updates_spec(v0.h3s.conn);

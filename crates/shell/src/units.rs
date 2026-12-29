@@ -587,7 +587,8 @@ pub trait Units<'a>: Sized + private::Sealed {
                 final(self).view().route,
                 final(rnd)@,
                 4,
-            ) || starved(old(rnd)@, old(self).view().route, None) && final(self).view() == old(self).view() && r.0 is None,
+            ) && unit_ok(old(self).view(), Unit::Timer { now, rnd: rand_of(final(rnd)@) }, r.2@[0]) || starved(old(rnd)@, old(self).view().route, None)
+                && final(self).view() == old(self).view() && r.0 is None && unit_ok(old(self).view(), Unit::Deferred { pool: old(rnd)@ }, r.2@[0]),
             old(b).n() - final(b).n() <= x_timer(old(self).size()),
             Self::capped() ==> final(b).asked() <= old(b).asked() + m_timer(),
     ;
