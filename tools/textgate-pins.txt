@@ -614,7 +614,7 @@ mod crates/quic/src/api_spec/mod.rs pub conn_paths ;
 mod crates/quic/src/api_spec/mod.rs pub conn_counted ;
 mod crates/quic/src/api_spec/mod.rs pub conn_fed ;
 mod crates/quic/src/api_spec/mod.rs pub echoes ;
-mod crates/quic/src/api_spec/mod.rs pub conn_counted ;
+mod crates/quic/src/api_spec/mod.rs pub conn_record ;
 mod crates/quic/src/api_spec/mod.rs pub conn_on ;
 mod crates/quic/src/api_spec/mod.rs pub dgram_owes ;
 mod crates/quic/src/api_spec/mod.rs pub conn_rx ;

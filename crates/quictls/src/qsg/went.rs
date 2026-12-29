@@ -781,6 +781,7 @@ pub proof fn lemma_went_count(old: SpecQuicServer, new: SpecQuicServer, t: u64)
         quic::api_spec::ld_heard::lemma_heard_one_grew(o, n, quic::api_spec::ld_run::LdAct::Pump { mad, now: o.now_state().clock });
         lemma_lossless_pumped(o, n, mad);
         lemma_mads_pumped(o, n, mad);
+        lemma_unrenewed_pumped(o, n, mad);
         lemma_mads_none(o, o.steps.len() as int, ack_tp_in(old.log).mad);
         assert(n.steps.len() == o.steps.len() + 1);
         assert(lost_by(n, o.steps.len() as int, new.h3s.conn.now)) by {

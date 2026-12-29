@@ -13,6 +13,8 @@
 - RFC 9000 §13.3 is read as: what an acknowledgment read has found lost is taken in before the server sends.
 - `count_record`'s step relation is `quic::api_spec::conn_record` (`conn_counted` is the bytes a path counts).
 
+- `units::sat_Units` now takes a connection with no record waiting, as `accept` gives (`Units::transmit` requires it).
+
 ## Cost rulings
 - `quic::api_spec::mem_ask::m_c_load()` is 0x8F0 (was 0xA00), so that two drains a turn fit; `m_turn` includes `2 * m_drain()`;
   `TURN_MEM` is 951,248,197 and `MEM_TOTAL + TURN_MEM` 2,367,489,349 (lower than before). `cost_ok`'s form is unchanged.
