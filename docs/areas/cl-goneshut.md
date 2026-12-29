@@ -49,17 +49,27 @@ every history not marked proved.
 restarts the closing period, so the server keeps the state three PTOs from when it was said, as `end_at` counts. Where a required close carries the
 same code, `Lifecycle::mark_may` tells the two apart. Left: the proof of the drop after such a late close (the arm still excuses it).
 
-The drop after a late close needs, in order: (1) the `transmit` that first sends a close of choice leaves three PTOs after that call
-(branch `wip-late-close`: `quic` passes, `quictls::cids::lemma_pipe_cids` was over the rlimit on it, no caller yet); (2) loss recovery's RTT of a
-connection that is not open stays as it was over `receive`, `on_timeout`, `pump_backlog` and a reset (`transmit` has it,
-`qsg::unheard::lemma_undisturbed_transmit`), or `shut_went`'s PTO only "does not grow" and `3·pto` at the send need not cover `kept_for`;
-(3) `kept_till` with that later end from the send's unit to the drop.
+**Which histories are still excused.** Lateness matters only for a client that never proved its address: for a proved one
+`close_timely` holds at once, and `closed_by_stop` asks no time of the close. An unproved client has no request, so the
+close of choice left is a shutdown during the handshake, held by the amplification limit until the client sends more.
 
-State on `cl-goneshut-closes`: (1) is `quictls::shut::lemma_sent_restarts` and (2) is `quictls::qsg::cuts::lemma_call_unsampled`, both verified
-and uncalled (`proof-callers.sh` is red there for that alone, so it is not to be merged). (3) has two parts. The carrying exists:
-`gone_kept::lemma_kept_on` takes any end. Missing: that the probe timeout at the send is no less than the one `ended_for`/`kept_for` count
-(from (2)); and a fact over the run, as `gone_first::took_whole` is for a packet, that names the act of the first close sent and says the life
-was kept three PTOs from its time, threaded to the theorem, with the predicate that narrows `gone_excused`.
+State on `cl-goneshut-closes` (not to be merged: `proof-callers.sh` is red there, nothing calls these yet). Proved of a run:
+
+- `gone_late::lemma_send_unit`: the `transmit` unit that first sends the close;
+- `gone_late::lemma_late_kept`: a close of choice keeps the connection three PTOs from that call, to any later view;
+- `gone_late::lemma_open_unsent`: an open connection has sent no close;
+- `quictls::qsg::cuts::lemma_call_unsampled`, `quictls::cids::lemma_call_tp_stands`: a call on a connection that is not
+  open takes no round-trip sample and keeps the client's transport parameters.
+
+Missing, for the predicate that narrows `gone_excused`:
+
+- the PTO of the state that sent it is no less than what `kept_for` counts: `gone_kept::lemma_pto_left`'s argument from the
+  view before the ender to the send, over the units between. It needs the client's parameters on the connection when the
+  ender runs (`wire.hs is Some`, `v_tls_going`), since a call says `peer_tp_stands` of known ones only;
+- the lift: from the lives' act of the first close to that unit, and from `kept_till` at the drop to the time of the drop
+  (as `gone_first::lemma_took_lasts` does for a packet), with the born-closed and timed-out cases;
+- `lemma_late_kept` asks every CONNECTION_CLOSE sent to be of choice. A shutdown in the handshake sends APPLICATION_ERROR
+  below 1-RTT, so it must ask it of the datagram's last close only, as `closed_by_us` reads it.
 
 ## Left of a failed handshake (still excused)
 
