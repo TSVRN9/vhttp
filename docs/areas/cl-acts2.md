@@ -56,6 +56,16 @@ The merged tree needed (statements unchanged except where said):
 - shell: proofs over the cap after the merges, split or rid of the one `hide` that cost: `born_shut::lemma_was_born`, `answers`, `amps_named`, `replies::lemma_work_nearer`,
   `gone_pn::lemma_dry`, `UnitsG::lemma_drain_end`, `server::work_rest`, `server::first_sent`.
 
-Premises of `assembly::unproved` here: `acts_left`, `lives_asleep_rest`, `errors_answered`, `resets_answered`.
+Then phase-srv-int e1526eb95 (errors_answered proved, lostq finished). Where it and this batch disagreed:
+
+- `server.rs`, `units_g/transmit.rs`: the same splits made twice; phase-srv-int's taken.
+- The server's second turn: `again` keeps this batch's `slot_due` (stronger than "a slot was touched"), and `fair::work_end` keeps `slot_due || drain_ok`.
+- `unit_turn` keeps `queue_counted` (cl-resent); lostq's `none_waiting` gives it (`server::lemma_drained_counted`).
+- `api_spec/conn_record_step.rs` was phase-srv-int's `conn_record.rs` under another name: removed.
+
+Premises of `assembly::unproved` now: `acts_left`, `lives_asleep_rest`, `resets_answered`.
+
+Run on the merged tree: quic, quictls, h3, shell whole (seed 0), cargo test (1129), ct-check, the cheap gates. Not run: seeds 1-4 on the merged tree, mutants,
+acceptance, duvet. Seeds 1-4 passed on the modules split for the cap before the merge.
 
 Do not merge claude/http3-assembly-acts-verification-m2xxxe up to 7ddcaed63 (docs/rca/2026-12-29-merge-kept-history-not-changes.md).
