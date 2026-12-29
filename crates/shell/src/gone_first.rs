@@ -1219,7 +1219,7 @@ pub(crate) proof fn lemma_first_before(h: Seq<Ev>, cfg: SpecConfig, run: Seq<Spe
 
 /// What `gone_took` says of the acts `a` of life `l`, whose state went, and of its last packet, act `s`.
 pub open spec fn took_or_why(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, s: int) -> bool {
-    lasted_for(h, cfg, l, a, s + 1) && (closed_app(h, a) ==> lasted_whole(h, cfg, l, a, s + 1)) || asks_retire(a[s]) || kept_or_why(h, cfg, l, a)
+    lasted_for(h, cfg, l, a, s + 1) && (closed_app(h, a) ==> lasted_whole(h, cfg, l, a, s + 1)) || kept_or_why(h, cfg, l, a)
 }
 
 /// `gone_took`, but that a packet which has us retire IDs is no excuse at one address, and that after a close of ours with an application's error
@@ -1417,7 +1417,7 @@ pub proof fn lemma_lift_took(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, 
         let g = ls[j].acts.drop_last();
         assert forall|s: int| #[trigger] took_last(g, s) implies took_far(g, s) by {}
         let (i, c) = lemma_lift_from(h, cfg, run, units, ts, ls, j, x);
-        assert forall|s: int| #[trigger] took_last(g, s) implies took_or_why(h, cfg, ls[j], g, s) by {
+        assert forall|s: int| #[trigger] took_far(g, s) implies took_or_why(h, cfg, ls[j], g, s) by {
             lemma_took_one(h, cfg, run, units, ts, ls, j, x, i, c, s);
         }
         assert(ls[j].acts.last() == (Act::Gone { at: run[i].hist.len() as int })) by {
