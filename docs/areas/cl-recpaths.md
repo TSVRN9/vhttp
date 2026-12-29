@@ -144,10 +144,21 @@ epoch is below `u32::MAX`. The session of branch phase-cl-recpaths-reset is to p
 trips of `view_tab` are those of `paths_told`. `lemma_tab_end`: where the frames are done, acts that are `Acked`, `Lost` or `Counted`
 give `view_tab` again, under the premise that a tracked packet of the space is decided by them iff `fate` decided it (not discharged: it
 is to come of `decided::agrees` and `recs::tied` for the records `mid_tab` leaves in flight). Which of `Acked` and `Lost` each is, the
-rulings need, and nothing here says. No caller yet.
+rulings need, and nothing here says.
 
-Not done: the packet's steps before its frames (the other spaces' flight, `flights` and the rulings are not carried); `Pump`'s
-`Persist` and `Dropped`; `settled`, `all_verdicts`, `waits` and `nears` over several paths. The walk is not yet called by the run.
+`paths_packet` carries every space over one packet. `view_all`: every path has the acts' round trip, and every space whose keys
+recovery has has the acts' largest named number and in flight what no act decided. `ledger`: `decided::agrees`, `all_judged`,
+`recs::tied`, all sent by then. `lemma_all_idle` keeps `view_all` over steps of no frame (before, between and after a datagram's
+packets); `lemma_all_packet` takes `view_all` and `ledger` over one packet: its own space by the walk, with `lemma_tab_end`'s premise
+now discharged (`lemma_tab_decided`), the others because no step of the frames touches them (`lemma_rest_upto`: a path starts a new
+epoch iff the packet confirmed its address). The rulings are not needed for this: `fate` carries what the round trip reads.
+Premises (`packet_at`): the road hypothesis, `frames_told`, the steps start no path (`paths_walk::no_path`: a datagram that brings a
+new path is not covered), `ld_on`, the parameters and time of the packet (`tp_is`, `tab_home`); the packet's space in use by the acts
+before it and by recovery after it.
+
+Not done: the induction over a datagram's log entries (`home_log::lemma_unit_level`'s form, with `view_all` and `ledger` in place of
+`sync`, over the weave), so `heard_kept` is still a premise and nothing calls `paths_packet`; `Pump`'s `Persist` and `Dropped` (the
+pump of a kept datagram); a datagram that brings a new path; `settled`, `all_verdicts`, `waits` and `nears` over several paths.
 
 ## The run (paths_run)
 

@@ -93,7 +93,7 @@ pub open spec fn frames_told(h: Seq<Ev>, q: Seq<Act>, o: Act, m: Map<PathId, Add
     }
 }
 
-proof fn lemma_told_grew(h: Seq<Ev>, q: Seq<Act>, o: Act, m: Map<PathId, Addr>, r: LdRun, e: LdRun, n: int, at: u64, tp: AckTp)
+pub proof fn lemma_told_grew(h: Seq<Ev>, q: Seq<Act>, o: Act, m: Map<PathId, Addr>, r: LdRun, e: LdRun, n: int, at: u64, tp: AckTp)
     requires
         frames_told(h, q, o, m, r, e, n, at, tp),
     ensures
@@ -115,7 +115,7 @@ proof fn lemma_told_grew(h: Seq<Ev>, q: Seq<Act>, o: Act, m: Map<PathId, Addr>, 
 }
 
 /// Steps that no frame decides, and that take no new path, start none again.
-proof fn lemma_idle_one_path(o: LdRun, n: LdRun)
+pub proof fn lemma_idle_one_path(o: LdRun, n: LdRun)
     requires
         ld_idle(o, n),
         no_path(o, n),
@@ -340,7 +340,7 @@ proof fn lemma_tab_tail(h: Seq<Ev>, cfg: SpecConfig, l: Life, q: Seq<Act>, o: Ac
 }
 
 /// What holds of the steps from `r` to `e` holds of every stretch of them.
-proof fn lemma_part(r: LdRun, a: LdRun, b: LdRun, e: LdRun, w: PathId)
+pub proof fn lemma_part(r: LdRun, a: LdRun, b: LdRun, e: LdRun, w: PathId)
     requires
         a.grew(r) && b.grew(a) && e.grew(b),
         no_path(r, e),

@@ -51,7 +51,7 @@ pub proof fn lemma_view_told(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, 
 }
 
 /// A packet cut to no frame confirms no address.
-proof fn lemma_confirms_start(h: Seq<Ev>, a: Seq<Act>, o: Act, to: Addr)
+pub proof fn lemma_confirms_start(h: Seq<Ev>, a: Seq<Act>, o: Act, to: Addr)
     requires
         o is Opened,
     ensures
@@ -129,7 +129,7 @@ pub open spec fn decides(y: Act) -> bool {
 }
 
 /// Such acts leave the packets and what they make too old.
-proof fn lemma_old_after(h: Seq<Ev>, a: Seq<Act>, ys: Seq<Act>)
+pub proof fn lemma_old_after(h: Seq<Ev>, a: Seq<Act>, ys: Seq<Act>)
     requires
         forall|i: int| 0 <= i < ys.len() ==> decides(#[trigger] ys[i]),
     ensures
