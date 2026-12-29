@@ -27,3 +27,10 @@ Not done here. A trial at e1526eb95 conflicts in quic `conn_vocab/sat.rs`, `pipe
 quictls `api_spec/qs_kp.rs`, `resets.rs`, `shut.rs`; shell `act_ok.rs`, `compose.rs`, `gone_closed.rs`, `gone_idle.rs`, `gone_lift.rs`,
 `gone_stop.rs`, `gone_tls.rs`, `ran_out.rs` (deleted here, changed there), `server.rs`, `shut_ticks.rs`, `units_g/transmit.rs`; docs
 `areas/cl-actok.md`, `carryovers.tsv`, `master-theorem.md`.
+
+## Checked
+
+At 73ca03c83 and before: seed 0 of the shell modules both sides changed (`closed_h3`, `compose`, `critic::goodbye`, `drain_told`, `gone`,
+`gone_first`, `gone_idle`, `gone_kept`, `gone_told`, `over`, `theorem`), `act_ok`, `gone_held`; seeds 0-4 of `gone`, `gone_first`,
+`gone_idle`, `gone_kept`, `gone_told` (dearest 6.49M); `cargo test --workspace`; the cheap gates but the two below. Not run: a whole crate,
+ct-check.
