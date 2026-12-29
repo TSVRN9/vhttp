@@ -120,10 +120,6 @@ over the log is needed.
   to a 1200-byte challenge older than the 8 kept is ignored by the server and counted by `master::carried_full`, so `too_small` is false there.
 - `proof-callers` is one over `MAX_UNCALLED` (the line of `lemma_too_small`, which waits on the open premise); left to the merge.
 
-- **Ruling needed, with row mm-past-full** (run on quic: tests/path_given_up.rs `an_answer_to_a_challenge_no_longer_kept_is_not_taken`): an answer
-  to a 1200-byte challenge older than the 8 kept is ignored by the server and counted by `master::carried_full`, so `too_small` is false there.
-- `proof-callers` is one over `MAX_UNCALLED` (the line of `lemma_too_small`, which waits on the open premise); left to the merge.
-
 - **Item 3's open premise**: `waits_until(..) <= send time + spec_sat3(pto_us)` of the challenge's `Asked` event. cl-quits owns it and cannot
   promise it yet: it needs `master::rtt` and the recovery's estimates by slot to agree for a client with several addresses.
 
