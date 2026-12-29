@@ -1354,7 +1354,7 @@ pub open spec fn run_ok(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units
     // no two units take the same random draw
     &&& draws_once(run, units)
     // a connection is told of a datagram that named another only right after that one's unit left it due
-    &&& forall|k: int| 0 <= k < units.len() && #[trigger] units[k] is Told ==> crate::told_token::told_follows(run, units, k)
+    &&& crate::told_token::all_follow(run, units)
     &&& run.last().hist == h
 }
 
@@ -1959,7 +1959,9 @@ pub proof fn lemma_run_observe(
             assert(run2[i] == run[i] && run2[i + 1] == run[i + 1]);
         }
     }
-    assert(run_ok(new.hist, cfg, run2, units2));
+    assert(run_ok(new.hist, cfg, run2, units2)) by {
+        crate::told_token::lemma_follows_push(run, units, Unit::Observe { e }, new);
+    }
     lemma_resets_observe(run, units, e, new);
     assert forall|i: int| #![trigger units2[i]] 0 <= i < units2.len() implies (units2[i] matches Unit::Datagram {
         d,

@@ -376,6 +376,13 @@ pub proof fn lemma_unit_issued(old: SpecServer, u: Unit, new: SpecServer, at: (i
     let none = (|n: int| 0int, at);
     match u {
         Unit::Datagram { d, from, now, rnd } => lemma_datagram_issued(old, d, from, now, rnd, new, at),
+        Unit::Told { c, d, from, now } => {
+            let tail = d.subrange(d.len() - 16, d.len() as int);
+            let ev = choose|ev: Seq<AppEvent>| #[trigger] qs_reset_step(old.slots[c].q, tail, now, new.slots[c].q, ev);
+            quictls::drawn::lemma_reset_drew_none(old.slots[c].q, tail, now, new.slots[c].q, ev);
+            lemma_only_issued(old, new, c, false, none);
+            (None, none)
+        },
         Unit::Timer { now, rnd } => {
             let (c, ev) = choose|c: ConnId, ev: Seq<AppEvent>|
                 old.timers.contains_key(c) && old.slots.contains_key(c) && new.slots.contains_key(c) && #[trigger] timeout_step(

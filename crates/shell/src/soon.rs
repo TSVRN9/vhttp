@@ -242,6 +242,12 @@ proof fn lemma_unit_fell(old: SpecServer, u: Unit, new: SpecServer, c: ConnId)
     let (a, b) = (old.slots[c].q, new.slots[c].q);
     match u {
         Unit::Datagram { d, from, now, rnd } => lemma_dgram_fell(old, d, from, now, rnd, new, c),
+        Unit::Told { c: c1, d, from, now } => {
+            assert(c1 == c);
+            let tail = d.subrange(d.len() - 16, d.len() as int);
+            let ev = choose|ev: Seq<AppEvent>| #[trigger] qs_reset_step(a, tail, now, b, ev);
+            lemma_turned_reset(a, tail, now, b, ev);
+        },
         Unit::Timer { now, rnd } => {
             let (c1, ev) = choose|c1: ConnId, ev: Seq<AppEvent>|
                 old.timers.contains_key(c1) && old.slots.contains_key(c1) && new.slots.contains_key(c1) && #[trigger] timeout_step(

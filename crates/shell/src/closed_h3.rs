@@ -434,6 +434,13 @@ proof fn lemma_unit_app(old: SpecServer, u: Unit, new: SpecServer, c: ConnId, x:
     lemma_no_close(a, b);
     match u {
         Unit::Datagram { d, from, now, rnd } => lemma_dgram_app(old, d, from, now, rnd, new, c),
+        Unit::Told { c: e, d, from, now } => {
+            assert(c == e);
+            reveal(held);
+            let tail = d.subrange(d.len() - 16, d.len() as int);
+            let ev = choose|ev: Seq<AppEvent>| #[trigger] qs_reset_step(a, tail, now, b, ev);
+            lemma_reset_closed(a, tail, now, b, ev);
+        },
         Unit::Timer { now, rnd } => {
             let (k, ev) = choose|k: ConnId, ev: Seq<AppEvent>|
                 old.slots.contains_key(k) && new.slots.contains_key(k) && #[trigger]

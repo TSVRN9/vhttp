@@ -618,6 +618,14 @@ proof fn lemma_slot_logged(old: SpecServer, u: Unit, new: SpecServer, c: ConnId)
                 },
             }
         },
+        Unit::Told { c: c1, d, from, now } => {
+            assert(c1 == c);
+            let tail = d.subrange(d.len() - 16, d.len() as int);
+            let ev = choose|ev: Seq<AppEvent>| #[trigger] quictls::api::qs_reset_step(a, tail, now, b, ev);
+            lemma_reset_rx(a, tail, now, b, ev);
+            quictls::qsg::reads::lemma_reads_reset(a, tail, now, b, ev);
+            lemma_same_logged(a, b);
+        },
         Unit::Pump { now, rnd } => {
             let (c1, ev, prog) = choose|c1: ConnId, ev: Seq<AppEvent>, prog: (nat, nat, nat)|
                 old.backlog.contains(c1) && old.slots.contains_key(c1) && new.slots.contains_key(c1) && #[trigger] pump_step(

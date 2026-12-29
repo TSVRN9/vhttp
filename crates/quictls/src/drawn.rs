@@ -290,6 +290,17 @@ pub proof fn lemma_drew_none(old: SpecQuicServer, new: SpecQuicServer)
     }
 }
 
+/// A Stateless Reset taken draws nothing.
+pub proof fn lemma_reset_drew_none(old: SpecQuicServer, tail: Seq<u8>, now: u64, new: SpecQuicServer, ev: Seq<AppEvent>)
+    requires
+        qs_reset_step(old, tail, now, new, ev),
+    ensures
+        draws_of(new) == draws_of(old),
+{
+    crate::cids::lemma_issues_reset(old, tail, now, new, ev);
+    lemma_drew_empty(old, new);
+}
+
 /// No draw, none issued.
 proof fn lemma_drew_empty(a: SpecQuicServer, b: SpecQuicServer)
     requires

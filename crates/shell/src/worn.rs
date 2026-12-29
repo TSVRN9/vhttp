@@ -229,6 +229,12 @@ proof fn lemma_slot_worn(old: SpecServer, u: Unit, new: SpecServer, c: ConnId)
     lemma_worn_refl(a);
     match u {
         Unit::Datagram { d, from, now, rnd } => lemma_dgram_worn(old, d, from, now, rnd, new, c),
+        Unit::Told { c: e, d, from, now } => if e == c {
+            let tail = d.subrange(d.len() - 16, d.len() as int);
+            let ev = choose|ev: Seq<AppEvent>| #[trigger] qs_reset_step(a, tail, now, b, ev);
+            reveal(qs_reset_step);
+            lemma_worn_h3s(a, b);
+        },
         Unit::Timer { now, rnd } => {
             let (e, ev) = choose|e: ConnId, ev: Seq<AppEvent>|
                 old.timers.contains_key(e) && old.slots.contains_key(e) && new.slots.contains_key(e) && #[trigger] timeout_step(

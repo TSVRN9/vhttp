@@ -53,7 +53,7 @@ pub open spec fn poll_goes_on(run: Seq<SpecServer>, units: Seq<Unit>, i: int, n:
 
 /// The units that move a connection, with the shell's own calls on it after them.
 pub open spec fn moves_one(u: Unit) -> bool {
-    u is Datagram || u is Timer || u is Pump || u is Part
+    u is Datagram || u is Timer || u is Pump || u is Part || u is Told
 }
 
 /// The shell's own calls after step `i`, up to view `e - 1`, are on connection `c`, and with them it was served (`units::unit_served`).

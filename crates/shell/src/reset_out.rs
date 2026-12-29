@@ -487,7 +487,7 @@ pub(crate) proof fn lemma_reset_act(old: SpecServer, u: Unit, new: SpecServer, p
         world_ok(new, led_next(old, u, new, p, r).0),
         grows(r.0.ls, led_next(old, u, new, p, r).0.ls),
         sends_new(old, new, r.0, led_next(old, u, new, p, r).0),
-        !(u is Transmit || u is Observe),
+        u is Datagram,
         r.0.who.contains_key(c) && r.0.who[c] == j,
         old.slots.contains_key(c) && new.slots.contains_key(c),
         reset_now(Some(old.slots[c].q), new.slots[c].q, ev_data(new.hist[old.hist.len() as int])),

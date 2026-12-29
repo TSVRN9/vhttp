@@ -90,7 +90,7 @@ pub proof fn lemma_unit_as(old: SpecServer, u: Unit, new: SpecServer, c: ConnId)
         old.slots.contains_key(c),
         new.slots.contains_key(c),
     ensures
-        moved_as(old.slots[c].q.h3s.conn, new.slots[c].q.h3s.conn, u is Datagram),
+        moved_as(old.slots[c].q.h3s.conn, new.slots[c].q.h3s.conn, u is Datagram || u is Told),
 {
     let (p, q) = (old.slots[c].q, new.slots[c].q);
     lemma_still_as(p.h3s.conn);
@@ -118,6 +118,14 @@ pub proof fn lemma_unit_as(old: SpecServer, u: Unit, new: SpecServer, c: ConnId)
                     assert(new.slots.contains_key(c) && new.slots[c] == old.slots[c]);
                 },
                 _ => {},
+            }
+        },
+        Unit::Told { c: e, d, from, now } => {
+            if e == c {
+                let t = d.subrange(d.len() - 16, d.len() as int);
+                let ev = choose|ev: Seq<AppEvent>| #[trigger] qs_reset_step(p, t, now, q, ev);
+                lemma_over_reset(p, t, now, q, ev);
+                lemma_as_over(p.h3s.conn, q.h3s.conn, Some(t), false, true);
             }
         },
         Unit::Timer { now, rnd } => {
@@ -205,6 +213,7 @@ proof fn lemma_slot_told(old: SpecServer, u: Unit, new: SpecServer, w: World, c:
     requires
         world_ok(old, w),
         unit_ok(old, u, new),
+        unit_turn(old, u),
         old.hist.is_prefix_of(new.hist),
         all_told(old, w),
         world_ok(new, acts_next(old, u, new, w)),
@@ -243,7 +252,7 @@ proof fn lemma_slot_told(old: SpecServer, u: Unit, new: SpecServer, w: World, c:
                 assert(pkt_closes(b.rx_log[b.rx_log.len() - 1]));
             }
             if quiet(b) && !crate::gone::peer_end(b) && a.v_phase_spec() is Open {
-                assert(u is Datagram);
+                assert(u is Datagram || u is Told);
                 lemma_reset_said(old, u, new, w, c);
             } else if quiet(b) && !crate::gone::peer_end(b) {
                 assert(b.rx_log == a.rx_log);
@@ -268,7 +277,8 @@ proof fn lemma_reset_said(old: SpecServer, u: Unit, new: SpecServer, w: World, c
     requires
         world_ok(old, w),
         unit_ok(old, u, new),
-        u is Datagram,
+        unit_turn(old, u),
+        u is Datagram || u is Told,
         world_ok(new, acts_next(old, u, new, w)),
         old.slots.contains_key(c),
         new.slots.contains_key(c),
@@ -295,8 +305,10 @@ proof fn lemma_reset_said(old: SpecServer, u: Unit, new: SpecServer, w: World, c
     assert(d == c);
     let (p, q, at) = (conn_in(old, c), new.slots[c].q, taken_up(old, u, new));
     assert(at is Some) by {
-        let (dg, from, now, rnd) = (u->Datagram_d, u->Datagram_from, u->Datagram_now, u->Datagram_rnd);
-        assert(dispatch_ok(old, dg, from, now, rnd, new));
+        if u is Datagram {
+            let (dg, from, now, rnd) = (u->Datagram_d, u->Datagram_from, u->Datagram_now, u->Datagram_rnd);
+            assert(dispatch_ok(old, dg, from, now, rnd, new));
+        }
     }
     assert(reset_now(p, q, at->Some_0.1));
     assert(said_acts(p, q, m.ls[j].acts, at) == seq![Act::Reset { at: at->Some_0.0 }]);

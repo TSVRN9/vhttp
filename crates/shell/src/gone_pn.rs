@@ -1035,6 +1035,13 @@ proof fn lemma_dried_other(old: SpecServer, u: Unit, new: SpecServer, c: ConnId)
                 _ => {},
             }
         },
+        Unit::Told { c: e, d, from, now } => {
+            if e == c {
+                let t = d.subrange(d.len() - 16, d.len() as int);
+                let ev = choose|ev: Seq<AppEvent>| #[trigger] quictls::api::qs_reset_step(p, t, now, q, ev);
+                lemma_over_reset(p, t, now, q, ev);
+            }
+        },
         Unit::Timer { now, rnd } => {
             let (e, ev) = choose|e: ConnId, ev: Seq<AppEvent>|
                 old.slots.contains_key(e) && new.slots.contains_key(e) && #[trigger]

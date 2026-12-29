@@ -190,6 +190,11 @@ pub proof fn lemma_unit_quiet(old: SpecServer, u: Unit, new: SpecServer, c: Conn
                     _ => {},
                 }
             },
+            Unit::Told { c: c1, d, from, now } => {
+                assert(c1 == c);
+                reveal(qs_reset_step);
+                lemma_goaways_step(a, b);
+            },
             Unit::Transmit { slot, now } => {
                 assert(slot == c);
                 let (chain, paths) = choose|chain: Seq<SpecQuicServer>, paths: Seq<PathId>| #[trigger]

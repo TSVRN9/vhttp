@@ -49,6 +49,7 @@ pub open spec fn tell_due(before: SpecServer, d: Seq<u8>, from: Addr, after: Spe
 /// The step of `j`: the candidate's, on its path with that address (`dispatch_ok`'s `Reset` arm), with no receipt of its own.
 pub open spec fn told_step(old: SpecServer, j: ConnId, d: Seq<u8>, from: Addr, now: u64, new: SpecServer) -> bool {
     let tail = d.subrange(d.len() - 16, d.len() as int);
+    &&& d.len() >= 21
     &&& old.slots.contains_key(j) && new.slots.contains_key(j)
     &&& units_frame(old, new, Some(j)) && new.hist == old.hist && new.route == old.route
     &&& new.slots[j].addrs == old.slots[j].addrs && new.slots[j].started == old.slots[j].started
@@ -57,11 +58,84 @@ pub open spec fn told_step(old: SpecServer, j: ConnId, d: Seq<u8>, from: Addr, n
         && reset_on_path(old.slots[j], from, tail, now, new.slots[j].q, ev)
 }
 
+/// Unit `i` is the datagram unit that the `Told` at `k` follows.
+pub open spec fn told_follows_at(run: Seq<SpecServer>, units: Seq<Unit>, k: int, i: int) -> bool {
+    units[k] matches Unit::Told { c, d, from, now } && units[i] is Datagram && units[i]->Datagram_d == d && units[i]->Datagram_from == from
+        && units[i]->Datagram_now == now && tell_due(run[i], d, from, run[i + 1]) == Some(c) && forall|m: int| i < m < k ==> #[trigger] units[m] is Slot
+}
+
 /// The `Told` at `k` of a run follows the unit of its datagram, with the shell's own calls on slots between them, and that unit left it due.
+#[verifier::opaque]
 pub open spec fn told_follows(run: Seq<SpecServer>, units: Seq<Unit>, k: int) -> bool {
-    units[k] matches Unit::Told { c, d, from, now } && exists|i: int| 0 <= i < k && #[trigger] units[i] is Datagram && units[i]->Datagram_d == d
-        && units[i]->Datagram_from == from && units[i]->Datagram_now == now && tell_due(run[i], d, from, run[i + 1]) == Some(c)
-        && forall|m: int| i < m < k ==> #[trigger] units[m] is Slot
+    exists|i: int| 0 <= i < k && #[trigger] told_follows_at(run, units, k, i)
+}
+
+/// Every `Told` of a run follows its datagram.
+pub open spec fn all_follow(run: Seq<SpecServer>, units: Seq<Unit>) -> bool {
+    forall|k: int| 0 <= k < units.len() && #[trigger] units[k] is Told ==> told_follows(run, units, k)
+}
+
+/// So it does with one unit more.
+pub proof fn lemma_follows_push(run: Seq<SpecServer>, units: Seq<Unit>, u: Unit, new: SpecServer)
+    requires
+        run.len() == units.len() + 1,
+        all_follow(run, units),
+        u is Told ==> told_follows(run.push(new), units.push(u), units.len() as int),
+    ensures
+        all_follow(run.push(new), units.push(u)),
+{
+    let (run2, units2) = (run.push(new), units.push(u));
+    assert forall|k: int| 0 <= k < units2.len() && #[trigger] units2[k] is Told implies told_follows(run2, units2, k) by {
+        if k < units.len() {
+            assert(units2[k] == units[k]);
+            lemma_follows_kept(run, units, run2, units2, k);
+        }
+    }
+}
+
+/// So it does of the first `n` units.
+pub proof fn lemma_follows_take(run: Seq<SpecServer>, units: Seq<Unit>, n: int)
+    requires
+        run.len() == units.len() + 1,
+        0 <= n <= units.len(),
+        all_follow(run, units),
+    ensures
+        all_follow(run.take(n + 1), units.take(n)),
+{
+    let (run2, units2) = (run.take(n + 1), units.take(n));
+    assert forall|k: int| 0 <= k < units2.len() && #[trigger] units2[k] is Told implies told_follows(run2, units2, k) by {
+        assert(units2[k] == units[k]);
+        lemma_follows_kept(run2, units2, run, units, k);
+    }
+}
+
+/// What it says of the `Told` at `k` is said of the units up to `k` alone.
+proof fn lemma_follows_kept(run: Seq<SpecServer>, units: Seq<Unit>, run2: Seq<SpecServer>, units2: Seq<Unit>, k: int)
+    requires
+        0 <= k < units.len(),
+        k < units2.len(),
+        k + 1 < run.len(),
+        k + 1 < run2.len(),
+        forall|i: int| 0 <= i <= k ==> #[trigger] units[i] == units2[i],
+        forall|i: int| 0 <= i <= k + 1 ==> #[trigger] run[i] == run2[i],
+        units[k] is Told,
+    ensures
+        told_follows(run, units, k) == told_follows(run2, units2, k),
+{
+    reveal(told_follows);
+    assert(units[k] == units2[k]);
+    assert forall|i: int| 0 <= i < k && told_follows_at(run, units, k, i) implies told_follows_at(run2, units2, k, i) by {
+        assert(units[i] == units2[i] && run[i] == run2[i] && run[i + 1] == run2[i + 1]);
+        assert forall|m: int| i < m < k implies #[trigger] units2[m] is Slot by {
+            assert(units[m] == units2[m]);
+        }
+    }
+    assert forall|i: int| 0 <= i < k && told_follows_at(run2, units2, k, i) implies told_follows_at(run, units, k, i) by {
+        assert(units[i] == units2[i] && run[i] == run2[i] && run[i + 1] == run2[i + 1]);
+        assert forall|m: int| i < m < k implies #[trigger] units[m] is Slot by {
+            assert(units[m] == units2[m]);
+        }
+    }
 }
 
 } // verus!

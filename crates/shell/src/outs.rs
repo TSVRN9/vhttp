@@ -1391,6 +1391,13 @@ pub proof fn lemma_told_moved(old: SpecServer, u: Unit, new: SpecServer, w: Worl
             lemma_told_quiet(old, new, w)
         },
         Unit::Slot { .. } | Unit::Part { .. } => lemma_told_called(old, u, new, w),
+        Unit::Told { c, d, from, now } => {
+            let tail = d.subrange(d.len() - 16, d.len() as int);
+            let ev = choose|ev: Seq<AppEvent>| #[trigger] qs_reset_step(old.slots[c].q, tail, now, new.slots[c].q, ev);
+            lemma_sent_reset(old.slots[c].q, tail, now, new.slots[c].q, ev);
+            lemma_reset_rx(old.slots[c].q, tail, now, new.slots[c].q, ev);
+            lemma_told_slot(old, new, w, c)
+        },
         _ => lemma_told_quiet(old, new, w),
     }
 }

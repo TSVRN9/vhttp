@@ -75,11 +75,12 @@ pub proof fn lemma_said_kind(p: Option<SpecQuicServer>, q: SpecQuicServer, a: Se
 pub proof fn lemma_says(old: SpecServer, u: Unit, new: SpecServer, w: World)
     ensures
         says(w.ls, said_next(old, u, new, w).ls),
-        forall|j: int| 0 <= j < w.ls.len() ==> resets_by(new.hist.len() as int, #[trigger] said_next(old, u, new, w).ls[j].acts, w.ls[j].acts.len() as int),
+        u is Told ==> old.hist.len() <= new.hist.len() ==> forall|j: int| 0 <= j < w.ls.len() ==> resets_by(new.hist.len() as int, #[trigger] said_next(old, u, new, w).ls[j].acts, w.ls[j].acts.len() as int),
+        !(u is Told) ==> forall|j: int| 0 <= j < w.ls.len() ==> resets_by(new.hist.len() as int, #[trigger] said_next(old, u, new, w).ls[j].acts, w.ls[j].acts.len() as int),
 {
     let b = said_next(old, u, new, w).ls;
-    assert forall|j: int| 0 <= j < b.len() implies said_on(w.ls[j], #[trigger] b[j]) && resets_by(
-        new.hist.len() as int, b[j].acts, w.ls[j].acts.len() as int) by {
+    assert forall|j: int| 0 <= j < b.len() implies said_on(w.ls[j], #[trigger] b[j]) && ((u is Told ==> old.hist.len() <= new.hist.len()) ==> resets_by(
+        new.hist.len() as int, b[j].acts, w.ls[j].acts.len() as int)) by {
         if led(w, j) {
             let (p, q, a, at) = (conn_in(old, leader(w, j)), new.slots[leader(w, j)].q, w.ls[j].acts, taken_up(old, u, new));
             lemma_said_kind(p, q, a, at);
