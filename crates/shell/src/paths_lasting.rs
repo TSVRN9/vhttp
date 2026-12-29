@@ -604,8 +604,7 @@ pub proof fn lemma_tab_step_lasting(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq
                 &&& ordered(s)
                 &&& batch_known(s.v, m)
                 &&& known(a1, r, v)
-                &&& counted_anew(a1, s.v.backlog[0])
-                &&& ripe(h, cfg, l, a1, r, v, m)
+                &&& s.v.backlog[0].lost && s.v.backlog[0].next + 1 >= s.v.backlog[0].records.len() ==> counted_anew(a1, s.v.backlog[0]) && ripe(h, cfg, l, a1, r, v, m)
             }
         }),
     ensures

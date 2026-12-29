@@ -389,7 +389,7 @@ spec fn unopened(s: Seq<Act>, n: int) -> bool {
 
 /// Acts that are no packet opened move a round trip only by `Persist`, so what is equal stays equal.
 #[verifier::spinoff_prover]
-proof fn lemma_rtt_cong(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, b: Seq<Act>, ys: Seq<Act>, to: Addr)
+pub proof fn lemma_rtt_cong(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, b: Seq<Act>, ys: Seq<Act>, to: Addr)
     requires
         rtt(h, cfg, l, a, to) == rtt(h, cfg, l, b, to),
         forall|i: int| 0 <= i < ys.len() ==> flat(#[trigger] ys[i]),
