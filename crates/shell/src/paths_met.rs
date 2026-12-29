@@ -379,7 +379,7 @@ proof fn lemma_full_here(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, x: A
 
 /// A unit's growths.
 #[verifier::spinoff_prover]
-proof fn lemma_grown_on(h: Seq<Ev>, cfg: SpecConfig, l: Life, b: Seq<Act>, g: Seq<Act>, xs: Seq<Act>, r: LdRun, o: int, m: Map<PathId, Addr>, calm: bool)
+pub proof fn lemma_grown_on(h: Seq<Ev>, cfg: SpecConfig, l: Life, b: Seq<Act>, g: Seq<Act>, xs: Seq<Act>, r: LdRun, o: int, m: Map<PathId, Addr>, calm: bool)
     requires
         all_grown(h, cfg, l, b),
         forall|q: PathId| #[trigger] m.contains_key(q) && lets_on(r.at(o), path_slot(q)) ==> found_on(h, cfg, l, b, xs, m[q], calm),
