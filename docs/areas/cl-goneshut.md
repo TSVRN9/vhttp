@@ -217,3 +217,12 @@ crate, `cargo test`, the other cheap gates, ct-check.
 Checked at c88264aa7 (a handshake TLS failed in the first datagram, whatever its ACKs). Its author's `quick.sh` runs on the changed modules
 and users, seeds 0-4 and `proof-callers` are of this same tree; here the cheap gates and `cargo test --workspace` pass (`carryovers.sh`
 red on the roadmap's cl-asleep2 row, as at base). Not run: whole crates, ct-check.
+
+## Open: the closing packet carrying an ACK (not proved)
+
+Branch `cl-goneshut-led2-wip` (aef88d1cf) has step (a), `quictls::qsg::heard_lead::lemma_lead_last`: verified by `dev.sh` on seeds 0-4,
+not called, so not merged. Still to do: `gone_ended::lemma_ended_sync` on the log before that packet, handing out `sync` and `stands` at
+its history; `gone_took::lemma_left` split so that it can take those facts instead of `seen_all`; then `gone_lead`'s chain measuring the
+closing packet. There `lasted_for` is enough (`gone_closed::lemma_by_lasted_for`), so an application's close needs no fact about the
+cut. `gone_first::lemma_took_why` asks `ended_first` of the first packet's bound, which an ACK in a later packet can break, though its
+proof reads only `ended_in` and `!(units[m] is Observe)` of it (by reading, not tried).
