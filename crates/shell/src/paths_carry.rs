@@ -4,6 +4,10 @@
 #![allow(unused_imports)]
 use vstd::prelude::*;
 
+#[cfg(verus_keep_ghost)]
+use crate::paths_q::queue_ok;
+#[cfg(verus_keep_ghost)]
+use crate::paths_q_ack::{age_ok, flying_ok, lemma_queue_as, queued};
 use crate::decided::{agrees, all_judged, decided};
 use crate::exact::*;
 use crate::fits_run::roaded;
@@ -323,6 +327,7 @@ pub proof fn lemma_roaded_view(h: Seq<Ev>, cfg: SpecConfig, l: Life, old: SpecSe
     ensures
         view_all(h, cfg, l, roaded(old, new, c, a, n), s, m),
         ledger(h, roaded(old, new, c, a, n), r, v, m),
+        queued(h, a, s, m) ==> queued(h, roaded(old, new, c, a, n), s, m),
 {
     if on_road(old, new, c) {
         let (from, to) = (road(old, c), road(new, c));
@@ -336,8 +341,47 @@ pub proof fn lemma_roaded_view(h: Seq<Ev>, cfg: SpecConfig, l: Life, old: SpecSe
             assert(shut(a, i));
             lemma_turned_view(h, cfg, l, a, i, to, s, m);
             lemma_turned_decided(h, a, i, to);
+            lemma_turned_queued(h, a, i, to, s, m);
         }
         assert(agrees(b, r, v));
+    }
+}
+
+/// The act that says where the connection is leaves the controller's queue: it confirms, drops and acknowledges nothing.
+#[verifier::spinoff_prover]
+proof fn lemma_turned_queued(h: Seq<Ev>, a: Seq<Act>, i: int, to: Addr, s: LdState, m: Map<PathId, Addr>)
+    requires
+        0 < i <= a.len(),
+        shut(a, i),
+    ensures
+        queued(h, a, s, m) ==> queued(h, turned(a, i, to), s, m),
+{
+    hide(too_old);
+    hide(pkts);
+    hide(find_pkt);
+    hide(queue_ok);
+    hide(flying_ok);
+    if queued(h, a, s, m) {
+        let b = turned(a, i, to);
+        lemma_turned_pkts(h, a, i, to);
+        lemma_turned_last(a, i, to);
+        assert forall|k: PacketKind, pn: u64| #[trigger] is_acked(b, k, pn) == is_acked(a, k, pn) by {
+            assert(b.len() == a.len() + 1 && b[i] == (Act::Path { to }));
+            if is_acked(b, k, pn) {
+                let x = choose|x: int| 0 <= x < b.len() && ((#[trigger] b[x]) matches Act::Acked { k: k2, pn: p, .. } && k2 == k && p == pn);
+                assert(x != i);
+                assert(b[x] == a[if x < i { x } else { x - 1 }]);
+            }
+            if is_acked(a, k, pn) {
+                let x = choose|x: int| 0 <= x < a.len() && ((#[trigger] a[x]) matches Act::Acked { k: k2, pn: p, .. } && k2 == k && p == pn);
+                assert(a[x] == b[if x < i { x } else { x + 1 }]);
+            }
+        }
+        assert forall|p: PathId, e: u32, x: Pkt| m.contains_key(p) && s.v.cc.contains_key(p) && m[p] == x.to && find_pkt(pkts(h, a), x.k, x.pn) is Some
+            && #[trigger] age_ok(h, a, s, p, e, x) implies age_ok(h, b, s, p, e, x) by {
+            lemma_turned_old(h, a, i, to, x);
+        }
+        lemma_queue_as(h, a, b, s, s, m);
     }
 }
 
@@ -411,6 +455,13 @@ pub open spec fn carried(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<Sp
     view_all(h, cfg, ls[j], whole_of(run, units, k)[j], run[k].slots[c].q.h3s.conn.ld.now_state(), run[k].slots[c].addrs)
 }
 
+/// The controller's queue and what flies are the acts' at view `k` of the open slot `c`.
+#[verifier::opaque]
+pub open spec fn queued_at(h: Seq<Ev>, run: Seq<SpecServer>, units: Seq<Unit>, k: int, c: ConnId) -> bool {
+    let j = led_of(run, units, k).0.who[c];
+    queued(h, whole_of(run, units, k)[j], run[k].slots[c].q.h3s.conn.ld.now_state(), run[k].slots[c].addrs)
+}
+
 /// Unit `i` delivers a datagram to the slot `c` (`dg_case`): `carried` after it, from `carried` before and its packets `all_held`.
 #[verifier::spinoff_prover]
 pub proof fn lemma_dg_whole(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<SpecServer>, units: Seq<Unit>, i: int, c: ConnId)
@@ -458,6 +509,62 @@ proof fn lemma_carried_dg(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<S
     let r = run[k].slots[c].q.h3s.conn.ld;
     lemma_roaded_view(h, cfg, ls[j], old, new, c, a, n, r.now_state(), r, r.steps.len() as int, run[k].slots[c].addrs);
     reveal(carried);
+}
+
+/// ... and the controller's queue and what flies, from before it to after.
+#[verifier::spinoff_prover]
+pub proof fn lemma_dg_queue(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<SpecServer>, units: Seq<Unit>, i: int, c: ConnId)
+    requires
+        server_ok_run(h, cfg, run, units),
+        0 <= i < units.len(),
+        tps_as(led_of(run, units, i).0, ls),
+        tps_as(led_of(run, units, i + 1).0, ls),
+        led_of(run, units, i).0.who.contains_key(c),
+        run[i + 1].slots[c].q.h3s.conn.v_phase_spec() is Open,
+        dg_case(run, units, i, c),
+        carried(h, cfg, ls, run, units, i, c),
+        dg_of(cfg, ls, run, units, h, i, c).all_held(),
+        queued_at(h, run, units, i, c),
+    ensures
+        queued_at(h, run, units, i + 1, c),
+{
+    hide(server_ok_run);
+    hide(queued);
+    let j = led_of(run, units, i).0.who[c];
+    assert(view_all(h, cfg, ls[j], whole_of(run, units, i)[j], run[i].slots[c].q.h3s.conn.ld.now_state(), run[i].slots[c].addrs)) by {
+        reveal(carried);
+    }
+    assert(queued(h, whole_of(run, units, i)[j], run[i].slots[c].q.h3s.conn.ld.now_state(), run[i].slots[c].addrs)) by {
+        reveal(queued_at);
+    }
+    let a = lemma_dg_next(h, cfg, ls, run, units, i, c);
+    lemma_queue_road(h, cfg, ls, run, units, i + 1, c, run[i], run[i + 1], a, whole_of(run, units, i)[j].len() as int);
+}
+
+#[verifier::spinoff_prover]
+proof fn lemma_queue_road(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<SpecServer>, units: Seq<Unit>, k: int, c: ConnId, old: SpecServer, new: SpecServer, a: Seq<Act>, n: int)
+    requires
+        0 <= n,
+        ({
+            let j = led_of(run, units, k).0.who[c];
+            let r = run[k].slots[c].q.h3s.conn.ld;
+            &&& whole_of(run, units, k)[j] == roaded(old, new, c, a, n)
+            &&& view_all(h, cfg, ls[j], a, r.now_state(), run[k].slots[c].addrs)
+            &&& ledger(h, a, r, r.steps.len() as int, run[k].slots[c].addrs)
+            &&& queued(h, a, r.now_state(), run[k].slots[c].addrs)
+        }),
+    ensures
+        queued_at(h, run, units, k, c),
+{
+    hide(led_of);
+    hide(whole_of);
+    hide(queued);
+    hide(view_all);
+    hide(ledger);
+    let j = led_of(run, units, k).0.who[c];
+    let r = run[k].slots[c].q.h3s.conn.ld;
+    lemma_roaded_view(h, cfg, ls[j], old, new, c, a, n, r.now_state(), r, r.steps.len() as int, run[k].slots[c].addrs);
+    reveal(queued_at);
 }
 
 } // verus!
