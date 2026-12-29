@@ -155,7 +155,7 @@ proof fn lemma_born_rest(s1: SpecQuicServer, s2: SpecQuicServer, q: SpecQuicServ
 }
 
 /// `s1`, the server with the datagram's packets taken, and `s2`, it after TLS's step.
-proof fn lemma_born_mid(d: Seq<u8>, path: PathId, now: u64, r: SpecRand, tp: TransportParams, q: SpecQuicServer, ev: Seq<AppEvent>)
+pub(super) proof fn lemma_born_mid(d: Seq<u8>, path: PathId, now: u64, r: SpecRand, tp: TransportParams, q: SpecQuicServer, ev: Seq<AppEvent>)
     -> (m: (Seq<Option<SpecKeyPair>>, SpecConn, SpecQuicServer, SpecQuicServer))
     requires
         accepted_ok(d, path, now, r, tp, Some(q), ev),
@@ -171,7 +171,7 @@ proof fn lemma_born_mid(d: Seq<u8>, path: PathId, now: u64, r: SpecRand, tp: Tra
 }
 
 /// ... and what that says of them.
-proof fn lemma_born_parts(d: Seq<u8>, path: PathId, now: u64, r: SpecRand, tp: TransportParams, q: SpecQuicServer, ev: Seq<AppEvent>,
+pub(super) proof fn lemma_born_parts(d: Seq<u8>, path: PathId, now: u64, r: SpecRand, tp: TransportParams, q: SpecQuicServer, ev: Seq<AppEvent>,
     k: Seq<Option<SpecKeyPair>>, c: SpecConn, s1: SpecQuicServer, s2: SpecQuicServer)
     requires
         accept_mid_kp(d, path, now, r, tp, q, ev, k, c, s1, s2),
@@ -491,7 +491,7 @@ proof fn lemma_born_pto(c: SpecConn, path: PathId)
 
 /// What `accept_mid_kp` says of them.
 #[verifier::spinoff_prover]
-proof fn lemma_born_unpack(d: Seq<u8>, path: PathId, now: u64, r: SpecRand, tp: TransportParams, q: SpecQuicServer, ev: Seq<AppEvent>,
+pub(super) proof fn lemma_born_unpack(d: Seq<u8>, path: PathId, now: u64, r: SpecRand, tp: TransportParams, q: SpecQuicServer, ev: Seq<AppEvent>,
     k: Seq<Option<SpecKeyPair>>, c: SpecConn, s1: SpecQuicServer, s2: SpecQuicServer)
     requires
         accept_mid_kp(d, path, now, r, tp, q, ev, k, c, s1, s2),
@@ -503,7 +503,7 @@ proof fn lemma_born_unpack(d: Seq<u8>, path: PathId, now: u64, r: SpecRand, tp: 
 
 /// ... and of the steps after it.
 #[verifier::spinoff_prover]
-proof fn lemma_born_step_side(d: Seq<u8>, path: PathId, now: u64, r: SpecRand, tp: TransportParams, q: SpecQuicServer, ev: Seq<AppEvent>,
+pub(super) proof fn lemma_born_step_side(d: Seq<u8>, path: PathId, now: u64, r: SpecRand, tp: TransportParams, q: SpecQuicServer, ev: Seq<AppEvent>,
     k: Seq<Option<SpecKeyPair>>, c: SpecConn, s1: SpecQuicServer, s2: SpecQuicServer)
     requires
         born_told(d, path, now, r, tp, q, ev, k, c, s1, s2),
