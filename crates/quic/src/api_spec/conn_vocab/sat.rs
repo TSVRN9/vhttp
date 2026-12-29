@@ -3142,6 +3142,7 @@ proof fn lemma_sat_open_sent(w: SatOpen, p: SatOpenParts)
         if a.ids().contains(q) {}
     }
     assert(!crate::api_spec::path_heard::path_frame(sat_ping().packets[0].frames[0]));
+    crate::api_spec::path_heard::lemma_asked_plain(a, b, sat_ping(), w.zy.now, crate::api_spec::conn_paths::conn_chal_pto(w.zd, sat_ping().path));
     crate::api_spec::echoes::lemma_echoes_still(w.zd, w.zy, Some(sat_ping()));
 }
 
