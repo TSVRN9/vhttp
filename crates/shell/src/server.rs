@@ -2612,7 +2612,7 @@ fn datagram_step<'a, U: Units<'a>, I: Io>(
         }
     }
     let ghost p0 = pool@;
-    let (t, Ghost(tc), Ghost(vs)) = u.on_datagram(d, from, now, pool, io, Tracked(b));
+    let ((t, Ghost(tc), Ghost(vs)), _note) = u.on_datagram(d, from, now, pool, io, Tracked(b));
     let ghost v3 = u.view();
     proof {
         u.lemma_wf();

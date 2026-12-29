@@ -1614,7 +1614,7 @@ impl Bare {
     fn feed(&mut self, d: &[u8], from: &Addr) -> Vec<(Vec<u8>, Addr)> {
         let (now, mut pool) = (self.io.clock(), Pool::zero());
         self.io.random(&mut pool, &mut Pool::zero());
-        let (slot, _, _) = self.u.on_datagram(d, from.clone(), now, &mut pool, &mut self.io, Tracked::assume_new());
+        let ((slot, _, _), _) = self.u.on_datagram(d, from.clone(), now, &mut pool, &mut self.io, Tracked::assume_new());
         if let Some(c) = slot {
             self.u.transmit(c, now, &mut self.io, Tracked::assume_new());
         }

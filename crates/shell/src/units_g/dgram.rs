@@ -602,6 +602,34 @@ proof fn lemma_told_end(v: SpecServer, m: SpecServer, c: ConnId, d: Seq<u8>, fro
     assert(reset_on_path(v.slots[c], from, d.subrange(d.len() - 16, d.len() as int), now, m.slots[c].q, ev));
 }
 
+/// What `j`'s step needs of the datagram's connection `c`, at the view `m` its delivery left.
+pub open spec fn settled(m: SpecServer, c: ConnId) -> bool {
+    m.slots.contains_key(c) && quictls::api::qs_inv(m.slots[c].q) && quic::api::conn::conn_inv(m.slots[c].q.v_conn_spec())
+}
+
+/// Connection `c` took nothing of the datagram and holds none for later (`told_token::tell_due`).
+pub open spec fn passed_by(v: SpecServer, c: ConnId, m: SpecServer) -> bool {
+    crate::told_token::took_none(v.slots[c].q, m.slots[c].q) && m.slots[c].q.stash is None
+}
+
+/// What `on_datagram` says of who is to be told (`Unit::Told`): `note` is `(j, path)` with `j` due by `tell_due` of the view before and
+/// the view `m` the delivery left, or nothing when none is due; `j` is as it was at the unit's end `end`.
+pub open spec fn told_note(v: SpecServer, d: Seq<u8>, from: Addr, m: SpecServer, note: Option<(usize, usize)>, end: SpecServer) -> bool {
+    match note {
+        Some((j, path)) => crate::told_token::tell_due(v, d, from, m) == Some(j as u64) && j < MAX_CONNS && d.len() >= 21
+            && end.slots.contains_key(j as u64) && end.slots[j as u64].addrs.contains_key(path as u64) && end.slots[j as u64].addrs[path as u64] == from,
+        None => crate::told_token::tell_due(v, d, from, m) is None,
+    }
+}
+
+/// `stood` in exec.
+fn stood(a: quic::taken_mark::TakenMark, b: quic::taken_mark::TakenMark) -> (r: bool)
+    ensures
+        r == quic::taken_mark::mark_stood(a, b),
+{
+    a.initial == b.initial && a.handshake == b.handshake && a.one_rtt == b.one_rtt && (!b.draining || a.draining) && (!a.open || b.open || b.aead)
+}
+
 /// The close sent: its history is `refused_sent`, so the step is `dispatch_ok` and `admitted_ok`. Apart from
 /// `refuse_initial`, whose body these facts do not fit beside.
 #[verifier::spinoff_prover]
@@ -720,7 +748,7 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
         rnd: &mut Pool,
         io: &mut I,
         Tracked(b): Tracked<&mut Budget>,
-    ) -> (r: UnitOut)
+    ) -> (r: (UnitOut, Option<(usize, usize)>))
         requires
             old(self).inv(),
             d@.len() <= MAX_RECV,
@@ -732,15 +760,17 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
                 final(self).v@.hist,
             ),
             final(self).inv(),
-            dgram_pool(old(self).v@, d@, old(rnd)@, final(rnd)@, r.1@, final(self).v@),
-            dispatch_ok(old(self).v@, d@, from, now, rand_of(final(rnd)@), r.2@[0]) || unit_ok(
+            dgram_pool(old(self).v@, d@, old(rnd)@, final(rnd)@, r.0.1@, final(self).v@),
+            // RFC 9000 §10.3.1: who is to be told of a token behind another connection's ID (`Unit::Told`)
+            dispatch_ok(old(self).v@, d@, from, now, rand_of(final(rnd)@), r.0.2@[0]) ==> told_note(old(self).v@, d@, from, r.0.2@[0], r.1, final(self).v@),
+            dispatch_ok(old(self).v@, d@, from, now, rand_of(final(rnd)@), r.0.2@[0]) || unit_ok(
                 old(self).v@,
                 Unit::Dropped { d: d@, from, now, pool: old(rnd)@ },
-                r.2@[0],
+                r.0.2@[0],
             ),
-            admitted_ok(old(self).v@, r.2@[0]),
-            unit_end(old(self).v@, r, final(self).v@),
-            timer_left(old(self).v@, now, r, final(self).v@),
+            admitted_ok(old(self).v@, r.0.2@[0]),
+            unit_end(old(self).v@, r.0, final(self).v@),
+            timer_left(old(self).v@, now, r.0, final(self).v@),
             ring_grew(old(self).v@.backlog, final(self).v@.backlog),
             old(b).n() - final(b).n() <= x_datagram(d@.len() as nat, old(self).v@.size),
             calls_capped::<S, R>() ==> final(b).asked() <= old(b).asked() + m_datagram(d@.len()),
@@ -763,13 +793,13 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
         match rt {
             Route::Existing(c) => {
                 if c < MAX_CONNS as u64 && self.slots[c as usize].is_some() {
-                    self.existing(c as usize, d, from, now, rnd, Tracked(b))
+                    self.existing_told(c as usize, d, from, now, rnd, Tracked(b))
                 } else {
                     let r = self.unrouted(Ghost(d@), from, now, Ghost(rand_of(rnd@)));
                     proof {
                         lemma_dgram_left(v0, d@, now, p0, rnd@, r, self.v@);
                     }
-                    r
+                    (r, None)
                 }
             },
             Route::NewInitial => {
@@ -777,14 +807,14 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
                 proof {
                     lemma_dgram_left(v0, d@, now, p0, rnd@, r, self.v@);
                 }
-                r
+                (r, None)
             },
             Route::VersionNegotiation(v) => {
                 let r = self.versions(v.as_slice(), Ghost(d@), from, now, Ghost(rand_of(rnd@)), io);
                 proof {
                     lemma_dgram_left(v0, d@, now, p0, rnd@, r, self.v@);
                 }
-                r
+                (r, None)
             },
             Route::Reset(c) => {
                 let r = if c < MAX_CONNS as u64 && self.slots[c as usize].is_some() {
@@ -795,14 +825,14 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
                 proof {
                     lemma_dgram_left(v0, d@, now, p0, rnd@, r, self.v@);
                 }
-                r
+                (r, None)
             },
             Route::Drop => {
                 let r = self.unmatched(d, from, now, rnd, io, Tracked(b));
                 proof {
                     lemma_dgram_left(v0, d@, now, p0, rnd@, r, self.v@);
                 }
-                r
+                (r, None)
             },
         }
     }
@@ -1043,7 +1073,7 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
         rnd: &Pool,
         Ghost(a): Ghost<Self>,
         Tracked(b): Tracked<&mut Budget>,
-    ) -> (r: UnitOut)
+    ) -> (r: (UnitOut, bool))
         requires
             a.inv(),
             c < MAX_CONNS,
@@ -1055,18 +1085,20 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
             d@.len() <= MAX_RECV,
             p < MAX_PATHS && path_free(g.addrs, from, p as int),
             fresh_pool(rnd@, a.v@.route, None) || own_ranges(rnd@, quictls::drawn::draws_of(a.v@.slots[c as u64].q)),
-            old(b).n() >= x_q(d@.len() + QS_EVENTS_CAP as nat + quic::conn::B_PUMP as nat) + x_q(0) + x_finish(),
+            old(b).n() >= x_q(d@.len() + QS_EVENTS_CAP as nat + quic::conn::B_PUMP as nat) + 4 * x_q(0) + x_finish(),
         ensures
             final(self).v@.hist == a.v@.hist.push(Ev::Recv { now, from, bytes: d@ }),
             final(self).inv(),
-            dispatch_ok(a.v@, d@, from, now, rand_of(rnd@), r.2@[0]),
-            admitted_ok(a.v@, r.2@[0]),
-            unit_end(a.v@, r, final(self).v@),
-            timer_left(a.v@, now, r, final(self).v@),
-            r.1@ == c as u64,
+            settled(r.0.2@[0], c as u64),
+            r.1 == passed_by(a.v@, c as u64, r.0.2@[0]),
+            dispatch_ok(a.v@, d@, from, now, rand_of(rnd@), r.0.2@[0]),
+            admitted_ok(a.v@, r.0.2@[0]),
+            unit_end(a.v@, r.0, final(self).v@),
+            timer_left(a.v@, now, r.0, final(self).v@),
+            r.0.1@ == c as u64,
             cids_in(a.v@.route, final(self).v@.route, dgram_ids(rnd@, a.v@.route)),
             ring_grew(a.v@.backlog, final(self).v@.backlog),
-            old(b).n() - final(b).n() + SHELL_OPS <= x_q(d@.len() + QS_EVENTS_CAP as nat + quic::conn::B_PUMP as nat) + x_q(0) + x_finish(),
+            old(b).n() - final(b).n() + SHELL_OPS <= x_q(d@.len() + QS_EVENTS_CAP as nat + quic::conn::B_PUMP as nat) + 4 * x_q(0) + x_finish(),
             calls_capped::<S, R>() ==> final(b).asked() <= old(b).asked() + m_receive(d@.len()) + m_tail(),
     {
         let ghost v0 = a.v@;
@@ -1089,6 +1121,7 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
                 g.q.mem_len(),
             );
         }
+        let m0 = g.q.taken_mark(Tracked(b));
         let ev = g.q.receive(d, p as u64, now, &rr, Tracked(b));
         let ghost ks = dgram_ids(rnd@, v0.route);
         proof {
@@ -1101,6 +1134,17 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
             assert(recv.take(v0.hist.len() as int) =~= v0.hist);
             lemma_dgram_holed(a, *self, c, g, sl, base0, recv);
         }
+        proof {
+            g.q.lemma_wf();
+            lemma_q_le(0, 0, g.q.mem_len());
+        }
+        let m1 = g.q.taken_mark(Tracked(b));
+        let kept = g.q.keeps_datagram(Tracked(b));
+        let passed = stood(m0, m1) && !kept;
+        let ghost q1 = g.q.view();
+        proof {
+            assert(quictls::api::qs_inv(q1) && quic::api::conn::conn_inv(q1.v_conn_spec()));
+        }
         let ghost ev0 = ev@;
         let r = self.finish(c, g, false, ev, Ghost(a), Ghost(base0), Ghost(ks), Tracked(b));
         proof {
@@ -1108,8 +1152,127 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
             assert(q0 == s0.q && qs_rand(rr) == rand_of(rnd@));
             lemma_routes_own::<S>(v0, d@, cc);
             lemma_delivered(v0, r.2@[0], cc, d@, from, p as u64, now, rand_of(rnd@), sl, ev0);
+            assert(r.2@[0].slots[cc].q == q1);
         }
-        r
+        (r, passed)
+    }
+
+    /// Who is to be told of datagram `d` from `from`, whose first bytes name `c`, and on which path: `told_pair` in exec (the route table's
+    /// owner of its last 16 bytes, RFC 9000 §10.3.1).
+    #[verifier::spinoff_prover]
+    fn owner_to_tell(&self, c: usize, d: &[u8], from: &Addr, Tracked(b): Tracked<&mut Budget>) -> (r: Option<(usize, usize)>)
+        requires
+            self.inv(),
+            c < MAX_CONNS,
+            self.slots@[c as int] is Some,
+            route_spec(self.v@.route, d@) == quic::route::SpecRoute::Existing(c as u64),
+            old(b).n() >= x_rt() + PATH_SCAN + x_q(0),
+        ensures
+            old(b).n() - final(b).n() <= x_rt() + PATH_SCAN + x_q(0),
+            calls_capped::<S, R>() ==> final(b).asked() <= old(b).asked(),
+            match r {
+                Some((j, path)) => crate::told_token::told_pair(self.v@, d@, *from) == Some((c as u64, j as u64)) && j < MAX_CONNS && d@.len() >= 21
+                    && self.v@.slots[j as u64].addrs.contains_key(path as u64) && self.v@.slots[j as u64].addrs[path as u64] == *from,
+                None => crate::told_token::told_pair(self.v@, d@, *from) is None,
+            },
+    {
+        let ghost v0 = self.v@;
+        proof {
+            self.route.lemma_wf();
+            lemma_route_size(self.route.view());
+            assert(self.route.view() == v0.route);
+        }
+        if d.len() < 21 {
+            return None;
+        }
+        let tail = last16(d);
+        let j = match self.route.reset_owner(&tail, Tracked(b)) {
+            Some(j) => j,
+            None => return None,
+        };
+        if j >= MAX_CONNS as u64 || j == c as u64 {
+            proof {
+                if j >= MAX_CONNS as u64 {
+                    assert(!v0.slots.contains_key(j));
+                }
+            }
+            return None;
+        }
+        let j = j as usize;
+        let path = match &self.slots[j] {
+            None => {
+                proof {
+                    assert(!v0.slots.contains_key(j as u64));
+                }
+                return None;
+            },
+            Some(_) => match self.seen_at(j, from, Tracked(b)) {
+                Some(p) => p,
+                None => return None,
+            },
+        };
+        let open = match &self.slots[j] {
+            Some(g) => {
+                proof {
+                    g.q.lemma_wf();
+                    assert(slot_ok(self.slots@[j as int]->Some_0, v0.slots[j as u64]));
+                    lemma_q_le(0, 0, g.q.mem_len());
+                }
+                g.q.is_open(Tracked(b))
+            },
+            None => false,
+        };
+        if open {
+            Some((j, path))
+        } else {
+            None
+        }
+    }
+
+    /// `existing`, and who is to be told of the datagram afterwards (`told_note`).
+    #[verifier::spinoff_prover]
+    fn existing_told(&mut self, c: usize, d: &[u8], from: Addr, now: u64, rnd: &mut Pool, Tracked(b): Tracked<&mut Budget>) -> (r: (
+        UnitOut,
+        Option<(usize, usize)>,
+    ))
+        requires
+            old(self).inv(),
+            c < MAX_CONNS,
+            old(self).slots@[c as int] is Some,
+            route_spec(old(self).v@.route, d@) == quic::route::SpecRoute::Existing(c as u64),
+            d@.len() <= MAX_RECV,
+            old(b).n() >= x_q(d@.len() + QS_EVENTS_CAP as nat + quic::conn::B_PUMP as nat) + quictls::api::mem_qs() + x_rt() + PATH_SCAN + 6 * x_q(0)
+                + x_draw() + x_finish(),
+        ensures
+            final(self).v@.hist == old(self).v@.hist.push(Ev::Recv { now, from, bytes: d@ }),
+            final(self).inv(),
+            dgram_pool(old(self).v@, d@, old(rnd)@, final(rnd)@, r.0.1@, final(self).v@),
+            dispatch_ok(old(self).v@, d@, from, now, rand_of(final(rnd)@), r.0.2@[0]),
+            told_note(old(self).v@, d@, from, r.0.2@[0], r.1, final(self).v@),
+            admitted_ok(old(self).v@, r.0.2@[0]),
+            unit_end(old(self).v@, r.0, final(self).v@),
+            timer_left(old(self).v@, now, r.0, final(self).v@),
+            ring_grew(old(self).v@.backlog, final(self).v@.backlog),
+            old(b).n() - final(b).n() <= x_q(d@.len() + QS_EVENTS_CAP as nat + quic::conn::B_PUMP as nat) + x_rt() + PATH_SCAN + 6 * x_q(0)
+                + x_draw() + x_finish(),
+            calls_capped::<S, R>() ==> final(b).asked() <= old(b).asked() + m_receive(d@.len()) + m_tail(),
+    {
+        hide(m_receive);
+        let ghost v0 = self.v@;
+        let tell = self.owner_to_tell(c, d, &from, Tracked(b));
+        let (r, passed) = self.existing(c, d, from, now, rnd, Tracked(b));
+        let note = if passed {
+            tell
+        } else {
+            None
+        };
+        proof {
+            if let Some((j, path)) = tell {
+                assert(v0.slots.contains_key(j as u64) && j != c);
+                assert(self.v@.slots.contains_key(j as u64) && self.v@.slots[j as u64] == v0.slots[j as u64]);
+            }
+        }
+        (r, note)
     }
 
     /// The route names existing slot `c`: `receive` on the path `from` takes, or nothing when every path holds
@@ -1123,25 +1286,28 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
         now: u64,
         rnd: &mut Pool,
         Tracked(b): Tracked<&mut Budget>,
-    ) -> (r: UnitOut)
+    ) -> (r: (UnitOut, bool))
         requires
             old(self).inv(),
             c < MAX_CONNS,
             old(self).slots@[c as int] is Some,
             route_spec(old(self).v@.route, d@) == quic::route::SpecRoute::Existing(c as u64),
             d@.len() <= MAX_RECV,
-            old(b).n() >= x_q(d@.len() + QS_EVENTS_CAP as nat + quic::conn::B_PUMP as nat) + 2 * x_q(0) + quictls::api::mem_qs() + x_draw() + x_finish(),
+            old(b).n() >= x_q(d@.len() + QS_EVENTS_CAP as nat + quic::conn::B_PUMP as nat) + 5 * x_q(0) + quictls::api::mem_qs() + x_draw() + x_finish(),
         ensures
             final(self).v@.hist == old(self).v@.hist.push(Ev::Recv { now, from, bytes: d@ }),
             final(self).inv(),
-            dgram_pool(old(self).v@, d@, old(rnd)@, final(rnd)@, r.1@, final(self).v@),
-            dispatch_ok(old(self).v@, d@, from, now, rand_of(final(rnd)@), r.2@[0]),
-            admitted_ok(old(self).v@, r.2@[0]),
-            unit_end(old(self).v@, r, final(self).v@),
-            timer_left(old(self).v@, now, r, final(self).v@),
+            settled(r.0.2@[0], c as u64),
+            r.1 == passed_by(old(self).v@, c as u64, r.0.2@[0]),
+            units_frame(old(self).v@, final(self).v@, Some(c as u64)),
+            dgram_pool(old(self).v@, d@, old(rnd)@, final(rnd)@, r.0.1@, final(self).v@),
+            dispatch_ok(old(self).v@, d@, from, now, rand_of(final(rnd)@), r.0.2@[0]),
+            admitted_ok(old(self).v@, r.0.2@[0]),
+            unit_end(old(self).v@, r.0, final(self).v@),
+            timer_left(old(self).v@, now, r.0, final(self).v@),
             ring_grew(old(self).v@.backlog, final(self).v@.backlog),
             old(b).n() - final(b).n() <= x_q(d@.len() + QS_EVENTS_CAP as nat + quic::conn::B_PUMP as nat)
-                + 2 * x_q(0) + x_draw() + x_finish(),
+                + 5 * x_q(0) + x_draw() + x_finish(),
             calls_capped::<S, R>() ==> final(b).asked() <= old(b).asked() + m_receive(d@.len()) + m_tail(),
     {
         hide(m_receive);
@@ -1161,7 +1327,7 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
                 proof {
                     assert(false);
                 }
-                return self.no_slot(Ghost(recv));
+                return (self.no_slot(Ghost(recv)), false);
             },
         };
         let ghost s0 = v0.slots[cc];
@@ -1172,11 +1338,19 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
                     assert(addrs_ok(g.addrs, s0.addrs));
                     lemma_full(g.addrs, s0, from);
                 }
+                proof {
+                    assert(slot_ok(a.slots@[c as int]->Some_0, s0));
+                    g.q.lemma_wf();
+                    lemma_q_le(0, 0, g.q.mem_len());
+                }
+                let kept = g.q.keeps_datagram(Tracked(b));
+                let ghost q1 = g.q.view();
                 let r = self.unserved(c, g, Ghost(a), Ghost(recv), Tracked(b));
                 proof {
                     assert(dgram_end(v0, now, r, self.v@, rnd@));
+                    assert(r.2@[0].slots[cc] == s0 && q1 == s0.q);
                 }
-                r
+                (r, !kept)
             },
             Some(p) => {
                 let ghost p0 = rnd@;

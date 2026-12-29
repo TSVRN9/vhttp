@@ -523,7 +523,7 @@ pub trait Units<'a>: Sized + private::Sealed {
         rnd: &mut Pool,
         io: &mut I,
         Tracked(b): Tracked<&mut Budget>,
-    ) -> (r: UnitOut)
+    ) -> (r: (UnitOut, Option<(usize, usize)>))
         requires
             old(self).wf(),
             d@.len() <= MAX_RECV,
@@ -535,22 +535,49 @@ pub trait Units<'a>: Sized + private::Sealed {
                 final(self).view().hist,
             ),
             final(self).wf(),
-            dgram_pool(old(self).view(), d@, old(rnd)@, final(rnd)@, r.1@, final(self).view()),
-            dispatch_ok(old(self).view(), d@, from, now, rand_of(final(rnd)@), r.2@[0]) || unit_ok(
+            dgram_pool(old(self).view(), d@, old(rnd)@, final(rnd)@, r.0.1@, final(self).view()),
+            // RFC 9000 §10.3.1: who is to be told of a token behind another connection's ID (`Unit::Told`)
+            dispatch_ok(old(self).view(), d@, from, now, rand_of(final(rnd)@), r.0.2@[0])
+                ==> crate::units_g::dgram::told_note(old(self).view(), d@, from, r.0.2@[0], r.1, final(self).view()),
+            dispatch_ok(old(self).view(), d@, from, now, rand_of(final(rnd)@), r.0.2@[0]) || unit_ok(
                 old(self).view(),
                 Unit::Dropped { d: d@, from, now, pool: old(rnd)@ },
-                r.2@[0],
+                r.0.2@[0],
             ),
+            admitted_ok(old(self).view(), r.0.2@[0]),
+            tail_ok(r.0, final(self).view()),
+            unit_served(old(self).view(), r.0.1@, r.0.2@),
+            units_frame(old(self).view(), final(self).view(), Some(r.0.1@)),
+            unit_frame(old(self).view(), final(self).view(), r.0.0),
+            // the schedule's view of the backlog ring (`fair`)
+            ring_grew(old(self).view().backlog, final(self).view().backlog),
+            timer_left(old(self).view(), now, r.0, final(self).view()),
+            old(b).n() - final(b).n() <= x_datagram(d@.len() as nat, old(self).size()),
+            Self::capped() ==> final(b).asked() <= old(b).asked() + m_datagram(d@.len()),
+    ;
+
+    /// The connection the datagram unit's note names is told of the datagram (`Unit::Told`, RFC 9000 §10.3.1), on the path that has its sender.
+    fn on_told(&mut self, c: usize, path: usize, d: &[u8], from: Addr, now: u64, Tracked(b): Tracked<&mut Budget>) -> (r: UnitOut)
+        requires
+            old(self).wf(),
+            c < MAX_CONNS,
+            old(self).view().slots.contains_key(c as u64),
+            old(self).view().slots[c as u64].addrs.contains_key(path as u64) && old(self).view().slots[c as u64].addrs[path as u64] == from,
+            21 <= d@.len() <= MAX_RECV,
+            old(b).n() >= x_datagram(d@.len() as nat, old(self).size()),
+        ensures
+            final(self).wf(),
+            final(self).view().hist == old(self).view().hist,
+            crate::told_token::told_step(old(self).view(), c as u64, d@, from, now, r.2@[0]),
             admitted_ok(old(self).view(), r.2@[0]),
             tail_ok(r, final(self).view()),
+            r.1@ == c as u64,
             unit_served(old(self).view(), r.1@, r.2@),
             units_frame(old(self).view(), final(self).view(), Some(r.1@)),
             unit_frame(old(self).view(), final(self).view(), r.0),
-            // the schedule's view of the backlog ring (`fair`)
             ring_grew(old(self).view().backlog, final(self).view().backlog),
-            timer_left(old(self).view(), now, r, final(self).view()),
             old(b).n() - final(b).n() <= x_datagram(d@.len() as nat, old(self).size()),
-            Self::capped() ==> final(b).asked() <= old(b).asked() + m_datagram(d@.len()),
+            Self::capped() ==> final(b).asked() <= old(b).asked() + quictls::api_spec::mem_ask::m_receive(d@.len()) + m_tail(),
     ;
 
     /// One due timer's slot step (`timeout_step`), then the shell's own calls on that slot; `r.0` is that slot.

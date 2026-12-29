@@ -2238,8 +2238,16 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> Units<'a> for UnitsG<'a, S, R> {
         rnd: &mut Pool,
         io: &mut I,
         Tracked(b): Tracked<&mut Budget>,
-    ) -> (r: UnitOut) {
+    ) -> (r: (UnitOut, Option<(usize, usize)>)) {
         self.datagram(d, from, now, rnd, io, Tracked(b))
+    }
+
+    fn on_told(&mut self, c: usize, path: usize, d: &[u8], from: Addr, now: u64, Tracked(b): Tracked<&mut Budget>) -> (r: UnitOut) {
+        proof {
+            lemma_unit_covers(d@.len() as nat, self.v@.size);
+            self.route.lemma_wf();
+        }
+        self.told(c, path, d, from, now, Tracked(b))
     }
 
     fn on_timer(&mut self, at: ConnId, now: u64, rnd: &mut Pool, Tracked(b): Tracked<&mut Budget>) -> (r: UnitOut) {
