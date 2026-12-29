@@ -76,9 +76,15 @@ Not proved: `s.v.rtt[q] == rtt(..)` and `same_window(cc(..), s.v.cc[q])`.
   that fails and takes the connection back is not in it).
 - (Fixed: an ACK after a NEW_CONNECTION_ID that moved the connection took the new path's threshold; recovery now takes
   the path active as the datagram arrived. docs/rca/2026-12-28-ack-after-a-move-took-the-new-paths-threshold.md.)
-- Both the round trip and the window reset on `master::confirms`, recovery on `LdAct::Reset`. That the two happen at
-  the same packets is proved only of a client that never moved (which has no challenge at all). Over several paths it
-  needs a history where no path's challenge list overflowed (`path::MAX_PAST`, row mm-past-full).
+- Both the round trip and the window reset on `master::confirms`, recovery on `LdAct::Reset`. Which addresses are
+  validated is proved equal at every view of an open slot, however often the client moved
+  (`paths_valid::lemma_paths_same`: `master::validated` by the slot's acts iff its path table has a validated path with
+  that address). The one case left out is `paths_valid::answers_kept`: a unit that the acts have first validate an
+  address by a PATH_RESPONSE, whose challenge the server's path for it no longer holds (`path::MAX_PAST`, row
+  mm-past-full; also a second path with the same eight random bytes).
+- Not proved: that `confirms` holds at the same packet, and at the same frame of it, as recovery's `LdAct::Reset`.
+  The server side of a frame is the event chain of one `conn_step_on_datagram` (`RxRecEv::Validated`,
+  `quic::api_spec::path_reset`); neither quictls nor the shell carries it, so it takes new step relations.
 
 ## Steps 5 and 6 (session recpaths2, branch phase-cl-recpaths2)
 

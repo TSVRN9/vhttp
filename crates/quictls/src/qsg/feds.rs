@@ -88,6 +88,7 @@ pub(super) proof fn lemma_feds_aead(o: SpecQuicServer, n: SpecQuicServer, now: u
         qs_aead_close(o, n, now),
     ensures
         feds_on(o, n, None, 0),
+        n.h3s.conn.paths.paths == o.h3s.conn.paths.paths,
 {
     reveal(quic::conn::conn_rec_kept);
     lemma_fed_kept(o.h3s.conn, n.h3s.conn, None, 0);
@@ -316,6 +317,7 @@ pub proof fn lemma_feds_transmit(old: SpecQuicServer, now: u64, new: SpecQuicSer
         transmit_step(old, now, new, p, out),
     ensures
         feds_polled(old, r.0, new, r.1),
+        r.0.paths.paths == old.h3s.conn.paths.paths,
         trs_lawful(new.h3s.conn),
         p is Some <==> r.1 is Some,
         r.1 matches Some(x) ==> p == Some(x.path) && x == new.h3s.conn.v_out_log().last() && out.len() == out_datagram_len(x),

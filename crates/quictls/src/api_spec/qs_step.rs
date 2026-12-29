@@ -153,6 +153,8 @@ pub open spec fn receive_step(
     &&& crate::api_spec::qs_link::rx_pkts(new.v_conn_spec()) == got_pkts(new.log)
     // Its path table keeps its invariant, before and after, so the active path is held (`conn_fed::trs_lawful`; RFC 9000 §8.1).
     &&& quic::api_spec::conn_fed::trs_lawful(old.v_conn_spec()) && quic::api_spec::conn_fed::trs_lawful(new.v_conn_spec())
+    // RFC 9000 §8.1: a Handshake packet processed validated the address of the handshake's path.
+    &&& new.v_conn_spec().v_phase_spec() is Open ==> quic::api_spec::conn_fed::hs_validated(new.v_conn_spec())
     // RFC 9001 §4.9: which packet number spaces it gave up is told by its log too.
     &&& gone_told(new)
     &&& h3s_held_ok(new.h3s)
@@ -427,6 +429,9 @@ pub open spec fn accepted_ok(
     &&& res is None ==> allowed_accept_err(d, tp, accept_keys(d))
     // C34 (ruling COORD-R6): nothing owed yet is lost.
     &&& res matches Some(q) ==> h3s_held_ok(q.h3s)
+    // Its path table keeps its invariant: each path's history is one that was allowed (`conn_fed::trs_lawful`; RFC 9000 §8.1).
+    &&& res matches Some(q) ==> quic::api_spec::conn_fed::trs_lawful(q.v_conn_spec())
+    &&& res matches Some(q) ==> (q.v_conn_spec().v_phase_spec() is Open ==> quic::api_spec::conn_fed::hs_validated(q.v_conn_spec()))
 }
 
 //= https://www.rfc-editor.org/rfc/rfc9001#section-5.2
@@ -601,6 +606,8 @@ pub open spec fn pump_step(
     &&& crate::api_spec::qs_link::rx_pkts(new.v_conn_spec()) == got_pkts(new.log)
     // Its path table keeps its invariant, before and after, so the active path is held (`conn_fed::trs_lawful`; RFC 9000 §8.1).
     &&& quic::api_spec::conn_fed::trs_lawful(old.v_conn_spec()) && quic::api_spec::conn_fed::trs_lawful(new.v_conn_spec())
+    // RFC 9000 §8.1: a Handshake packet processed validated the address of the handshake's path.
+    &&& new.v_conn_spec().v_phase_spec() is Open ==> quic::api_spec::conn_fed::hs_validated(new.v_conn_spec())
     // RFC 9001 §4.9: which packet number spaces it gave up is told by its log too.
     &&& gone_told(new)
     // RFC 9002 §7.6.1: the max_ack_delay by which persistent congestion is judged is the one that its log tells.

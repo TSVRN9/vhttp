@@ -348,6 +348,7 @@ proof fn lemma_received(v0: SpecQuicServer, d: Seq<u8>, path: PathId, now: u64, 
         v.h3s.conn.v_phase_spec() is Open && v.tls.hs.phase is Complete ==> v.h3s.conn.v_live(PacketKind::OneRtt),
         quic::api_spec::conn_fed::trs_lawful(v0.v_conn_spec()),
         quic::api_spec::conn_fed::trs_lawful(v.v_conn_spec()),
+        v.v_conn_spec().v_phase_spec() is Open ==> quic::api_spec::conn_fed::hs_validated(v.v_conn_spec()),
     ensures
         receive_step(v0, d, path, now, r, v, ev),
 {

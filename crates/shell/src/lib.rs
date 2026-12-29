@@ -173,6 +173,8 @@ pub mod paths_pto;
 #[cfg(verus_keep_ghost)]
 pub mod paths_lasting;
 #[cfg(verus_keep_ghost)]
+pub mod paths_valid;
+#[cfg(verus_keep_ghost)]
 pub mod paths_counted;
 #[cfg(verus_keep_ghost)]
 pub mod home_end;

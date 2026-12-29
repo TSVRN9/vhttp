@@ -606,6 +606,7 @@ impl Connection {
             final(self).paths.path(q).state == old(self).paths.path(q).state,
             final(self).paths.path(q).mtu_failed == old(self).paths.path(q).mtu_failed,
             final(self).paths.path(q).challenge == old(self).paths.path(q).challenge,
+            final(self).paths.path(q).past == old(self).paths.path(q).past,
             final(self).paths.path(q).owed == old(self).paths.path(q).owed,
             final(self).lc == old(self).lc,
             final(self).clocks_kept(*old(self)),
