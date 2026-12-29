@@ -412,6 +412,95 @@ proof fn lemma_slot_key<'a, S: QsNeeds<'a>>(x: Option<SlotG<S>>, c: u64, k: Seq<
     lemma_upto(marks_of(g.q), g.addrs@, c, 128);
 }
 
+/// The set less every key of slot `c` is the table's with that slot empty.
+#[verifier::spinoff_prover]
+proof fn lemma_dropped<'a, S: QsNeeds<'a>>(t0: Trie, t: Trie, g: SlotG<S>, c: int, slots: Seq<Option<SlotG<S>>>)
+    requires
+        owners_ok(t0, slots),
+        0 <= c < MAX_CONNS,
+        slots[c] == Some(g),
+        owners::ok(t, 9),
+        owners::cnt(t, 9) + slot_keys(slots[c], c as u64).len() == owners::cnt(t0, 9),
+        forall|k: Seq<u64>|
+            k.len() == 9 ==> #[trigger] owners::holds(t, k) == (owners::holds(t0, k) && !slot_keys(slots[c], c as u64).contains(k)),
+    ensures
+        owners_ok(t, slots.update(c, None)),
+{
+    let cc = c as u64;
+    let own = slot_keys(slots[c], cc);
+    let z = slots.update(c, None);
+    lemma_total_update(slots, c, None, MAX_CONNS as nat);
+    assert(slot_keys(None::<SlotG<S>>, cc) =~= Set::<Seq<u64>>::empty());
+    assert forall|d: int| 0 <= d < MAX_CONNS implies marked(#[trigger] z[d]) by {
+        assert(marked(slots[d]) || d == c);
+    }
+    assert forall|k: Seq<u64>| k.len() == 9 implies (#[trigger] owners::holds(t, k) <==> exists|d: int|
+        0 <= d < MAX_CONNS && #[trigger] slot_keys(z[d], d as u64).contains(k)) by {
+        if owners::holds(t, k) {
+            let d = choose|d: int| 0 <= d < MAX_CONNS && #[trigger] slot_keys(slots[d], d as u64).contains(k);
+            assert(d != c);
+            assert(z[d] == slots[d]);
+            assert(slot_keys(z[d], d as u64).contains(k));
+        }
+        if exists|d: int| 0 <= d < MAX_CONNS && #[trigger] slot_keys(z[d], d as u64).contains(k) {
+            let d = choose|d: int| 0 <= d < MAX_CONNS && #[trigger] slot_keys(z[d], d as u64).contains(k);
+            assert(d != c);
+            assert(z[d] == slots[d]);
+            assert(slot_keys(slots[d], d as u64).contains(k));
+            assert(owners::holds(t0, k));
+            lemma_slot_key(slots[d], d as u64, k);
+            if own.contains(k) {
+                lemma_slot_key(slots[c], cc, k);
+            }
+        }
+    }
+}
+
+/// ... and with every key of the slot put there, the table's with it full.
+#[verifier::spinoff_prover]
+proof fn lemma_added<'a, S: QsNeeds<'a>>(t0: Trie, t: Trie, g: SlotG<S>, c: int, slots: Seq<Option<SlotG<S>>>)
+    requires
+        owners_ok(t0, slots),
+        0 <= c < MAX_CONNS,
+        slots[c] is None,
+        marked(Some(g)),
+        owners::ok(t, 9),
+        owners::cnt(t, 9) == owners::cnt(t0, 9) + slot_keys(Some(g), c as u64).len(),
+        forall|k: Seq<u64>|
+            k.len() == 9 ==> #[trigger] owners::holds(t, k) == (owners::holds(t0, k) || slot_keys(Some(g), c as u64).contains(k)),
+    ensures
+        owners_ok(t, slots.update(c, Some(g))),
+{
+    let cc = c as u64;
+    let z = slots.update(c, Some(g));
+    lemma_total_update(slots, c, Some(g), MAX_CONNS as nat);
+    assert(slot_keys(slots[c], cc) =~= Set::<Seq<u64>>::empty());
+    assert forall|d: int| 0 <= d < MAX_CONNS implies marked(#[trigger] z[d]) by {
+        assert(marked(slots[d]) || d == c);
+    }
+    assert forall|k: Seq<u64>| k.len() == 9 implies (#[trigger] owners::holds(t, k) <==> exists|d: int|
+        0 <= d < MAX_CONNS && #[trigger] slot_keys(z[d], d as u64).contains(k)) by {
+        if owners::holds(t, k) {
+            if owners::holds(t0, k) {
+                let d = choose|d: int| 0 <= d < MAX_CONNS && #[trigger] slot_keys(slots[d], d as u64).contains(k);
+                assert(d != c);
+                assert(z[d] == slots[d]);
+                assert(slot_keys(z[d], d as u64).contains(k));
+            } else {
+                assert(slot_keys(z[c], cc).contains(k));
+            }
+        }
+        if exists|d: int| 0 <= d < MAX_CONNS && #[trigger] slot_keys(z[d], d as u64).contains(k) {
+            let d = choose|d: int| 0 <= d < MAX_CONNS && #[trigger] slot_keys(z[d], d as u64).contains(k);
+            if d != c {
+                assert(z[d] == slots[d]);
+                assert(slot_keys(slots[d], d as u64).contains(k));
+                assert(owners::holds(t0, k));
+            }
+        }
+    }
+}
+
 /// Every key of slot `c` of `g` out of the set (`take_slot`).
 #[verifier::spinoff_prover]
 pub(crate) fn drop_keys<'a, S: QsNeeds<'a>>(t: Trie, g: &SlotG<S>, c: usize, Ghost(slots): Ghost<Seq<Option<SlotG<S>>>>, Tracked(b): Tracked<&mut Budget>) -> (r: Trie)
@@ -504,32 +593,7 @@ pub(crate) fn drop_keys<'a, S: QsNeeds<'a>>(t: Trie, g: &SlotG<S>, c: usize, Gho
         j += 1;
     }
     proof {
-        let z = slots.update(c as int, None);
-        lemma_total_update(slots, c as int, None, MAX_CONNS as nat);
-        assert(slot_keys(None::<SlotG<S>>, cc) =~= Set::<Seq<u64>>::empty());
-        assert forall|d: int| 0 <= d < MAX_CONNS implies marked(#[trigger] z[d]) by {
-            assert(marked(slots[d]) || d == c);
-        }
-        assert forall|k: Seq<u64>| k.len() == 9 implies (#[trigger] owners::holds(t, k) <==> exists|d: int|
-            0 <= d < MAX_CONNS && #[trigger] slot_keys(z[d], d as u64).contains(k)) by {
-            if owners::holds(t, k) {
-                let d = choose|d: int| 0 <= d < MAX_CONNS && #[trigger] slot_keys(slots[d], d as u64).contains(k);
-                assert(d != c);
-                assert(z[d] == slots[d]);
-                assert(slot_keys(z[d], d as u64).contains(k));
-            }
-            if exists|d: int| 0 <= d < MAX_CONNS && #[trigger] slot_keys(z[d], d as u64).contains(k) {
-                let d = choose|d: int| 0 <= d < MAX_CONNS && #[trigger] slot_keys(z[d], d as u64).contains(k);
-                assert(d != c);
-                assert(z[d] == slots[d]);
-                assert(slot_keys(slots[d], d as u64).contains(k));
-                assert(owners::holds(t0, k));
-                lemma_slot_key(slots[d], d as u64, k);
-                if own.contains(k) {
-                    lemma_slot_key(slots[c as int], cc, k);
-                }
-            }
-        }
+        lemma_dropped(t0, t, *g, c as int, slots);
     }
     t
 }
@@ -626,41 +690,14 @@ pub(crate) fn add_keys<'a, S: QsNeeds<'a>>(t: Trie, g: &SlotG<S>, c: usize, Ghos
         j += 1;
     }
     proof {
-        let z = slots.update(c as int, Some(*g));
         lemma_marks_keys(*g, cc, m);
         let mo = marks_of(g.q);
         assert(says(mo, g.q));
         lemma_marks_keys(*g, cc, mo);
         lemma_upto(m, a, cc, 128);
         lemma_upto(mo, a, cc, 128);
-        let own = slot_keys(Some(*g), cc);
-        assert(own =~= keys_upto(m, a, cc, 128));
-        lemma_total_update(slots, c as int, Some(*g), MAX_CONNS as nat);
-        assert(slot_keys(slots[c as int], cc) =~= Set::<Seq<u64>>::empty());
-        assert forall|d: int| 0 <= d < MAX_CONNS implies marked(#[trigger] z[d]) by {
-            assert(marked(slots[d]) || d == c);
-        }
-        assert forall|k: Seq<u64>| k.len() == 9 implies (#[trigger] owners::holds(t, k) <==> exists|d: int|
-            0 <= d < MAX_CONNS && #[trigger] slot_keys(z[d], d as u64).contains(k)) by {
-            if owners::holds(t, k) {
-                if owners::holds(t0, k) {
-                    let d = choose|d: int| 0 <= d < MAX_CONNS && #[trigger] slot_keys(slots[d], d as u64).contains(k);
-                    assert(d != c);
-                    assert(z[d] == slots[d]);
-                    assert(slot_keys(z[d], d as u64).contains(k));
-                } else {
-                    assert(slot_keys(z[c as int], cc).contains(k));
-                }
-            }
-            if exists|d: int| 0 <= d < MAX_CONNS && #[trigger] slot_keys(z[d], d as u64).contains(k) {
-                let d = choose|d: int| 0 <= d < MAX_CONNS && #[trigger] slot_keys(z[d], d as u64).contains(k);
-                if d != c {
-                    assert(z[d] == slots[d]);
-                    assert(slot_keys(slots[d], d as u64).contains(k));
-                    assert(owners::holds(t0, k));
-                }
-            }
-        }
+        assert(slot_keys(Some(*g), cc) =~= keys_upto(m, a, cc, 128));
+        lemma_added(t0, t, *g, c as int, slots);
     }
     t
 }

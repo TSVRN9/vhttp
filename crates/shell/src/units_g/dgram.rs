@@ -562,6 +562,36 @@ proof fn lemma_dgram_left(v: SpecServer, d: Seq<u8>, now: u64, p: Seq<u8>, p2: S
 {
 }
 
+/// The connection's first connection ID into every range of the pool `p` was drawn from (`draw` found no four fresh ones):
+/// every range is one of its own, so it issues none.
+#[verifier::spinoff_prover]
+fn lend_own<'a, S: QsNeeds<'a>>(q: &S, rnd: &mut Pool, Ghost(t): Ghost<quic::route::SpecTable>, Ghost(p): Ghost<Seq<u8>>, Tracked(b): Tracked<&mut Budget>)
+    requires
+        q.wf(),
+        drawn_pool(old(rnd)@, p),
+        old(b).n() >= x_q(0),
+    ensures
+        own_ranges(final(rnd)@, quictls::drawn::draws_of(q.view())),
+        rest_kept(final(rnd)@, p),
+        !fresh_pool(final(rnd)@, t, None),
+        old(b).n() - final(b).n() <= x_q(0),
+        final(b).asked() <= old(b).asked(),
+{
+    let ghost own = quictls::drawn::draws_of(q.view());
+    proof {
+        q.lemma_wf();
+        lemma_q_le(0, 0, q.mem_len());
+    }
+    let x = q.first_cid(Tracked(b));
+    lend(rnd, &x);
+    proof {
+        assert(own[0] == x@);
+        assert(rest_kept(rnd@, p));
+        assert(own_ranges(rnd@, own));
+        lemma_own_stale(rnd@, x@, t);
+    }
+}
+
 /// Ranges that all hold one ID are not fresh.
 proof fn lemma_own_stale(p: Seq<u8>, x: Seq<u8>, t: SpecTable)
     requires
@@ -1492,17 +1522,10 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
                     let ghost p1 = rnd@;
                     proof {
                         assert(slot_ok(a.slots@[c as int]->Some_0, s0));
-                        g.q.lemma_wf();
-                        lemma_q_le(0, 0, g.q.mem_len());
                     }
-                    let x = g.q.first_cid(Tracked(b));
-                    lend(rnd, &x);
+                    lend_own(&g.q, rnd, Ghost(v0.route), Ghost(p0), Tracked(b));
                     proof {
-                        assert(own[0] == x@);
-                        assert(rest_kept(rnd@, p0));
-                        assert(own_ranges(rnd@, own));
                         assert(lent_to(v0, d@, p0, rnd@));
-                        lemma_own_stale(rnd@, x@, v0.route);
                     }
                 }
                 let r = self.deliver(c, g, p, d, from, now, rnd, Ghost(a), Tracked(b));
