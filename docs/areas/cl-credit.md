@@ -3,7 +3,8 @@
 ## Done
 - `b6487abfd`: a client with no credit left is given more by the first delivery that takes any (`flow::credit_due`'s `spent`);
   `docs/rca/2026-12-29-credit-kept-from-a-blocked-client.md`.
-- `40757a125`: the same as an invariant of `Streams` (`streams::spent::wf_spent`, `recv_stream::spent_ok`).
+- `40757a125`: the same as an invariant of `Streams` (`streams::spent::wf_spent`, `recv_stream::spent_ok`). Ready: seeds 0-4
+  and `cargo test` pass.
 
 - A queued open connection, its client not moved, owes no credit for data at a clock read (`rest_credit::lemma_slot_heard`,
   `uses_rest::settled_duty`). `moves::keeps` did not have to grow: recovery has handed on all it found at every clock read
