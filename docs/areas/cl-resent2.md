@@ -24,3 +24,21 @@ The unit of a datagram that ends its connection is added by `woven::whole_one` w
 packet of that datagram decided is not done in the acts. Weaving it as `end_ld` does for a transmit needs the history of loss recovery up
 to the ending packet, and every fact of it from quic up is stated of a connection open after the call (`quictls::qsg::went::heard_on`,
 `conn_ran`). Not started.
+
+## Handover of step 1 (2026-12-29)
+
+Checked: `quic` (seed 0, whole, after the merges; its one failure fixed and its module rechecked), `quictls` and `shell` (whole, seed 0;
+every fn verifies), `shell/units_g::transmit` and `shell/gone_first` (module) after the last changes, `cargo test --workspace`, the cheap
+gates. Seeds 1-4 not run.
+
+Fixed after the merges, each a proof broken by one branch's change meeting another's: `rfc_resets::lemma_held_same`; the counted step's
+case (`qs_count_step`) in `lemma_went_count`, `lemma_spoke_step`, `lemma_whole_step`, `lemma_rest_step`, `lemma_key_step`, `lemma_left`;
+the transmit that ends its connection in `linked_all` (`lemma_hushed_ended`), and in `paths_burst`, `paths_kept`, `gone_first` as
+phase-cl-quits has it (10c8249e6, 235d8dc74); cl-lostq's `lemma_wf` for the ring (08c5278f4).
+
+Left for the merge:
+- `rfc-quantity` fails: `quic::api_spec::pipe_step::allowed_accept_err` changed since its vouches were reviewed (from a merged branch).
+- `requirements.sh` cannot walk the ratchet in a shallow clone.
+- Over 8,000,000 in the merged tree (all verify; rlimit 4): `gone_first::lemma_run_first` 8.84M, `answers::lemma_answered_unit` 8.60M,
+  `ending_home::lemma_ending_split` 8.50M, `answers::lemma_lift_answered` 8.21M, `UnitsG::drain_unit` 8.10M,
+  `replies::lemma_work_nearer` 8.10M.
