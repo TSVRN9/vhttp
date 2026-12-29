@@ -245,7 +245,7 @@ impl Connection {
             old(self).wf_rest(),
             old(self).dcids_weak(),
         ensures
-            final(bud).asked() <= old(bud).asked() + 4 * crate::ask::m_cid() + 1280,
+            final(bud).asked() <= old(bud).asked() + 10 * crate::ask::m_cid() + 1280,
             old(bud).n() - final(bud).n() <= c_rw_stale() + c_owed(),
             final(self).phase_spec() is Closing ==> final(self).lc == old(self).lc,
             final(self).close_spec() == old(self).close_spec() && final(self).closes() == old(self).closes(),
@@ -268,7 +268,7 @@ impl Connection {
         self.rewrite_stale(rand, Tracked(bud));
         let ghost s1 = *self;
         if !self.is_closed() {
-            self.assign_owed(rand, Tracked(bud));
+            self.assign_owed(Tracked(bud));
         }
         proof {
             crate::api_spec::path_heard::lemma_tr_trans(n0.paths, s1.paths, self.paths);
@@ -287,7 +287,7 @@ impl Connection {
         ensures
             // Only a NEW_CONNECTION_ID moves the connection (RFC 9000 §5.1.2).
             f@ is RetireConnectionId ==> final(self).paths.active_spec() == old(self).paths.active_spec(),
-            final(bud).asked() <= old(bud).asked() + 5 * crate::ask::m_cid() + 1280,
+            final(bud).asked() <= old(bud).asked() + 11 * crate::ask::m_cid() + 1280,
             old(bud).n() - final(bud).n() <= c_frame(f@),
             // C8: a close here is silent, so it sends no code (docs/design/rfcq-verus.md).
             final(self).phase_spec() is Closing ==> final(self).lc == old(self).lc,
@@ -357,7 +357,7 @@ impl Connection {
             frame_wf(SpecFrame::NewConnectionId { seq, retire_prior_to, cid: cid@, reset_token: reset_token@ }),
             dcid.len() <= MAX_CID_LEN,
         ensures
-            final(bud).asked() <= old(bud).asked() + 5 * crate::ask::m_cid() + 1280,
+            final(bud).asked() <= old(bud).asked() + 11 * crate::ask::m_cid() + 1280,
             old(bud).n() - final(bud).n() <= c_frame(SpecFrame::NewConnectionId { seq, retire_prior_to, cid: cid@, reset_token: reset_token@ }),
             // C8: a close here is silent, so it sends no code (docs/design/rfcq-verus.md).
             final(self).phase_spec() is Closing ==> final(self).lc == old(self).lc,

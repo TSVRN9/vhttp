@@ -17,8 +17,16 @@ impl Connection {
             self.wf(),
         ensures
             road_ok(self.view_spec()),
+            crate::api_spec::home_ids::home_ok(self.view_spec()),
     {
         reveal(road_ok);
+        assert(crate::api_spec::home_ids::home_ok(self.view_spec())) by {
+            reveal(crate::api_spec::home_ids::home_ok);
+            assert(self.wf_hist());
+            if !self.closed_spec() {
+                self.lemma_home_ids();
+            }
+        }
         assert(self.rs.wf()) by {
             reveal(parts::wf_parts);
             reveal(parts::wf_pn);

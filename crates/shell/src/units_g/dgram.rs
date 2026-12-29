@@ -1125,7 +1125,6 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
         let ghost recv = v0.hist.push(Ev::Recv { now, from, bytes: d@ });
         proof {
             assert(v0.slots.contains_key(cc));
-            lemma_drawn_refl(rnd@);
             quictls::api::lemma_qs_cost_values();
         }
         let tmp = self.take_slot(c, Tracked(b));
