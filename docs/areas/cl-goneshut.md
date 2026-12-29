@@ -213,3 +213,7 @@ Checked for the first-datagram case: `quick.sh` on `quic/api_spec::ld_unsent`, `
 `shell/{gone_tls_born,gone_idle,act_ok,gone_pn,born_shut,gone_tls}`; seeds 0-4 of `ld_unsent`, `born_rtt`, `gone_tls_born` by
 `dev.sh` (dearest: `gone_tls_born::lemma_no_turn`, 74.3% of 8M); textgate, `proof-callers`. No exec code changed. Not run: a whole
 crate, `cargo test`, the other cheap gates, ct-check.
+
+Checked at c88264aa7 (a handshake TLS failed in the first datagram, whatever its ACKs). Its author's `quick.sh` runs on the changed modules
+and users, seeds 0-4 and `proof-callers` are of this same tree; here the cheap gates and `cargo test --workspace` pass (`carryovers.sh`
+red on the roadmap's cl-asleep2 row, as at base). Not run: whole crates, ct-check.
