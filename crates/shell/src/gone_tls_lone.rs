@@ -509,40 +509,47 @@ pub(crate) proof fn lemma_lone_close(h: Seq<Ev>, cfg: SpecConfig, l: Life, f0: S
     reveal(lone_done);
 }
 
+/// What both arms of `lemma_lone_call` are of, as one fact (the rlimit).
+#[verifier::opaque]
+pub(crate) open spec fn lone_pre(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ls: Seq<Life>, m: int, c: ConnId, j: int, x: Addr, e: int, a: Seq<Act>) -> bool {
+    &&& server_ok_run(h, cfg, run, units)
+    &&& run_ok(h, cfg, run, units)
+    &&& 0 <= m < units.len()
+    &&& run[m].slots.contains_key(c) && run[m + 1].slots.contains_key(c)
+    &&& run[m].slots[c].q.h3s.conn.v_phase_spec() is Open
+    &&& !(run[m + 1].slots[c].q.h3s.conn.v_phase_spec() is Open)
+    &&& led_of(run, units, m).0.who.contains_key(c) && led_of(run, units, m).0.who[c] == j
+    &&& led_of(run, units, m + 1).0.who.contains_key(c) && led_of(run, units, m + 1).0.who[c] == j
+    &&& 0 <= j < led_of(run, units, m).0.ls.len()
+    &&& 0 <= j < led_of(run, units, m + 1).0.ls.len()
+    &&& ls[j].acts == whole_of(run, units, units.len() as int)[j]
+    &&& tps_as(led_of(run, units, units.len() as int).0, ls)
+    &&& stayed(h, led_of(run, units, units.len() as int).0, j, x)
+    &&& one_address(h, ls[j], x)
+    &&& ended_call(run[m].slots[c].q, run[m + 1].slots[c].q, run[m].last_now)
+    &&& unit_ok(run[m], units[m], run[m + 1])
+    &&& !(units[m] is Observe)
+    &&& units[m] is Datagram || units[m] is Pump
+    &&& est_before(h, cfg, ls[j], whole_of(run, units, m)[j], run[m].slots[c], x)
+    &&& tls(h, cfg, ls[j], whole_of(run, units, m)[j]).2 is None
+    &&& hears(run[m], units[m], run[m + 1], c)
+    &&& viewed_tls(h, cfg, run, units, ls, m, c, j)
+    &&& viewed_tls(h, cfg, run, units, ls, m + 1, c, j)
+    &&& crate::gone_lone::lone_last(h, a, e)
+    &&& tls_failed_at(h, cfg, ls[j], a, e)
+    &&& agree(whole_of(run, units, m + 1)[j], a)
+    &&& homebody(h, whole_of(run, units, m + 1)[j], x)
+    &&& whole_of(run, units, m + 1)[j].is_prefix_of(ls[j].acts)
+    &&& 0 <= e <= whole_of(run, units, m + 1)[j].len() && whole_of(run, units, m)[j].len() <= e
+    &&& tls(h, cfg, ls[j], whole_of(run, units, m + 1)[j]).2 is Some
+}
+
 /// The call that took the one packet: it is the first of the call's acts, and the round trip after it is that of the server.
 /// ... where the datagram had a packet of its own.
 #[verifier::spinoff_prover]
 pub(crate) proof fn lemma_lone_call_got(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ls: Seq<Life>, m: int, c: ConnId, j: int, x: Addr, e: int, a: Seq<Act>, k: int)
     requires
-        server_ok_run(h, cfg, run, units),
-        run_ok(h, cfg, run, units),
-        0 <= m < units.len(),
-        run[m].slots.contains_key(c) && run[m + 1].slots.contains_key(c),
-        run[m].slots[c].q.h3s.conn.v_phase_spec() is Open,
-        !(run[m + 1].slots[c].q.h3s.conn.v_phase_spec() is Open),
-        led_of(run, units, m).0.who.contains_key(c) && led_of(run, units, m).0.who[c] == j,
-        led_of(run, units, m + 1).0.who.contains_key(c) && led_of(run, units, m + 1).0.who[c] == j,
-        0 <= j < led_of(run, units, m).0.ls.len(),
-        0 <= j < led_of(run, units, m + 1).0.ls.len(),
-        ls[j].acts == whole_of(run, units, units.len() as int)[j],
-        tps_as(led_of(run, units, units.len() as int).0, ls),
-        stayed(h, led_of(run, units, units.len() as int).0, j, x),
-        one_address(h, ls[j], x),
-        ended_call(run[m].slots[c].q, run[m + 1].slots[c].q, run[m].last_now),
-        unit_ok(run[m], units[m], run[m + 1]),
-        !(units[m] is Observe),
-        units[m] is Datagram || units[m] is Pump,
-        tls(h, cfg, ls[j], whole_of(run, units, m)[j]).2 is None,
-        hears(run[m], units[m], run[m + 1], c),
-        viewed_tls(h, cfg, run, units, ls, m, c, j),
-        viewed_tls(h, cfg, run, units, ls, m + 1, c, j),
-        crate::gone_lone::lone_last(h, a, e),
-        tls_failed_at(h, cfg, ls[j], a, e),
-        agree(whole_of(run, units, m + 1)[j], a),
-        homebody(h, whole_of(run, units, m + 1)[j], x),
-        whole_of(run, units, m + 1)[j].is_prefix_of(ls[j].acts),
-        0 <= e <= whole_of(run, units, m + 1)[j].len() && whole_of(run, units, m)[j].len() <= e,
-        tls(h, cfg, ls[j], whole_of(run, units, m + 1)[j]).2 is Some,
+        lone_pre(h, cfg, run, units, ls, m, c, j, x, e, a),
         run[m].slots[c].q.log.len() <= k,
         k < run[m + 1].slots[c].q.log.len(),
         run[m + 1].slots[c].q.log[k] is Got,
@@ -550,6 +557,7 @@ pub(crate) proof fn lemma_lone_call_got(h: Seq<Ev>, cfg: SpecConfig, run: Seq<Sp
         !quictls::resets::last_retires(run[m].slots[c].q.h3s.conn, run[m + 1].slots[c].q.h3s.conn),
         same_est(run[m + 1].slots[c].q.h3s.conn.ld.now_state().v.rtt[0], rtt(h, cfg, ls[j], whole_of(run, units, m + 1)[j].take(e), x)),
 {
+    reveal(lone_pre);
     let (p, q) = (run[m].slots[c].q, run[m + 1].slots[c].q);
     let l = ls[j];
     let (f0, f1) = (whole_of(run, units, m)[j], whole_of(run, units, m + 1)[j]);
@@ -595,27 +603,14 @@ pub(crate) proof fn lemma_lone_none_mild(h: Seq<Ev>, cfg: SpecConfig, run: Seq<S
 #[verifier::spinoff_prover]
 pub(crate) proof fn lemma_lone_call_none(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ls: Seq<Life>, m: int, c: ConnId, j: int, x: Addr, e: int, a: Seq<Act>)
     requires
-        server_ok_run(h, cfg, run, units),
-        run_ok(h, cfg, run, units),
-        0 <= m < units.len(),
-        run[m].slots.contains_key(c) && run[m + 1].slots.contains_key(c),
-        run[m].slots[c].q.h3s.conn.v_phase_spec() is Open,
-        !(run[m + 1].slots[c].q.h3s.conn.v_phase_spec() is Open),
-        led_of(run, units, m).0.who.contains_key(c) && led_of(run, units, m).0.who[c] == j,
-        led_of(run, units, m + 1).0.who.contains_key(c) && led_of(run, units, m + 1).0.who[c] == j,
-        0 <= j < led_of(run, units, m).0.ls.len(),
-        ended_call(run[m].slots[c].q, run[m + 1].slots[c].q, run[m].last_now),
-        !(units[m] is Observe),
-        est_before(h, cfg, ls[j], whole_of(run, units, m)[j], run[m].slots[c], x),
-        hears(run[m], units[m], run[m + 1], c),
-        homebody(h, whole_of(run, units, m + 1)[j], x),
-        0 <= e <= whole_of(run, units, m + 1)[j].len() && whole_of(run, units, m)[j].len() <= e,
+        lone_pre(h, cfg, run, units, ls, m, c, j, x, e, a),
         no_got(run[m + 1].slots[c].q.log, run[m].slots[c].q.log.len() as int),
     ensures
         !quictls::resets::last_retires(run[m].slots[c].q.h3s.conn, run[m + 1].slots[c].q.h3s.conn),
         same_est(run[m + 1].slots[c].q.h3s.conn.ld.now_state().v.rtt[0], rtt(h, cfg, ls[j], whole_of(run, units, m + 1)[j].take(e), x)),
 {
     hide(server_ok_run);
+    reveal(lone_pre);
     let (p, q) = (run[m].slots[c].q, run[m + 1].slots[c].q);
     let l = ls[j];
     let (f0, f1) = (whole_of(run, units, m)[j], whole_of(run, units, m + 1)[j]);
@@ -634,41 +629,11 @@ pub(crate) proof fn lemma_lone_call_none(h: Seq<Ev>, cfg: SpecConfig, run: Seq<S
 #[verifier::spinoff_prover]
 pub(crate) proof fn lemma_lone_call(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ls: Seq<Life>, m: int, c: ConnId, j: int, x: Addr, e: int, a: Seq<Act>)
     requires
-        server_ok_run(h, cfg, run, units),
-        run_ok(h, cfg, run, units),
-        0 <= m < units.len(),
-        run[m].slots.contains_key(c) && run[m + 1].slots.contains_key(c),
-        run[m].slots[c].q.h3s.conn.v_phase_spec() is Open,
-        !(run[m + 1].slots[c].q.h3s.conn.v_phase_spec() is Open),
-        led_of(run, units, m).0.who.contains_key(c) && led_of(run, units, m).0.who[c] == j,
-        led_of(run, units, m + 1).0.who.contains_key(c) && led_of(run, units, m + 1).0.who[c] == j,
-        0 <= j < led_of(run, units, m).0.ls.len(),
-        0 <= j < led_of(run, units, m + 1).0.ls.len(),
-        ls[j].acts == whole_of(run, units, units.len() as int)[j],
-        tps_as(led_of(run, units, units.len() as int).0, ls),
-        stayed(h, led_of(run, units, units.len() as int).0, j, x),
-        one_address(h, ls[j], x),
-        ended_call(run[m].slots[c].q, run[m + 1].slots[c].q, run[m].last_now),
-        unit_ok(run[m], units[m], run[m + 1]),
-        !(units[m] is Observe),
-        units[m] is Datagram || units[m] is Pump,
-        est_before(h, cfg, ls[j], whole_of(run, units, m)[j], run[m].slots[c], x),
-        tls(h, cfg, ls[j], whole_of(run, units, m)[j]).2 is None,
-        hears(run[m], units[m], run[m + 1], c),
-        viewed_tls(h, cfg, run, units, ls, m, c, j),
-        viewed_tls(h, cfg, run, units, ls, m + 1, c, j),
-        crate::gone_lone::lone_last(h, a, e),
-        tls_failed_at(h, cfg, ls[j], a, e),
-        agree(whole_of(run, units, m + 1)[j], a),
-        homebody(h, whole_of(run, units, m + 1)[j], x),
-        whole_of(run, units, m + 1)[j].is_prefix_of(ls[j].acts),
-        0 <= e <= whole_of(run, units, m + 1)[j].len() && whole_of(run, units, m)[j].len() <= e,
-        tls(h, cfg, ls[j], whole_of(run, units, m + 1)[j]).2 is Some,
+        lone_pre(h, cfg, run, units, ls, m, c, j, x, e, a),
     ensures
         !quictls::resets::last_retires(run[m].slots[c].q.h3s.conn, run[m + 1].slots[c].q.h3s.conn),
         same_est(run[m + 1].slots[c].q.h3s.conn.ld.now_state().v.rtt[0], rtt(h, cfg, ls[j], whole_of(run, units, m + 1)[j].take(e), x)),
 {
-    hide(crate::theorem::run_ok);
     let n = run[m].slots[c].q.log.len() as int;
     let log = run[m + 1].slots[c].q.log;
     if exists|k: int| n <= k < log.len() && (#[trigger] log[k]) is Got {

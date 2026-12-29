@@ -10,6 +10,7 @@ use vstd::prelude::*;
 use crate::exact::*;
 use crate::gone::*;
 use crate::gone_kept::*;
+use crate::gone_kept::heard_at;
 use crate::gone_told::*;
 #[cfg(verus_keep_ghost)]
 use crate::gone_lift::lift_from;
@@ -1371,6 +1372,9 @@ pub(crate) proof fn lemma_call_rtt(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecSer
     } else {
         assert(est_before(h, cfg, ls[j], whole_of(run, units, m)[j], run[m].slots[c], x)) by {
             reveal(est_before);
+        }
+        assert(crate::gone_tls_lone::lone_pre(h, cfg, run, units, ls, m, c, j, x, e, a)) by {
+            reveal(crate::gone_tls_lone::lone_pre);
         }
         lemma_lone_call(h, cfg, run, units, ls, m, c, j, x, e, a);
     }

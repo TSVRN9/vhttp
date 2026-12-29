@@ -110,7 +110,6 @@ proof fn lemma_addrs_from(h: Seq<Ev>, old: SpecServer, u: Unit, new: SpecServer,
         u->Datagram_from == x,
 {
     hide(unit_ok);
-    hide(world_ok);
     lemma_heard_own(old, u, new, w, c);
     reveal(stayed);
     let n = old.hist.len() as int;
