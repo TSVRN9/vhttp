@@ -8,6 +8,28 @@ use crate::home_unit::{hears, lemma_pumped_is};
 use crate::master::*;
 use crate::paths_heard::chain_of;
 use crate::theorem::*;
+use crate::paths_walk::no_path;
+use crate::decided::{agrees, all_judged};
+use crate::home_ack::apart_all;
+use quic::api_spec::ld_named::nameds;
+use crate::judged_run::starts_at;
+use crate::paths_heard::{lemma_begun_ledger, lemma_runs_make};
+use crate::paths_packet::{ledger, view_all};
+use crate::paths_q::queue_ok;
+use crate::paths_q_quiet::lemma_quiet_run;
+use crate::paths_quiet::{mild, quiet_from, still_shut};
+use crate::paths_run::quiet_at;
+use crate::paths_unit::lemma_ledger_agrees;
+use crate::recs::{flights, tied};
+use crate::woven::{persist_acts, run_acts, step_acts, stop, woven};
+use quic::api_spec::conn_api::{SpecRecBatch, SpecRecovery};
+use quic::api_spec::ld_run::{act_sent, ld_step, sents};
+use crate::lives::*;
+use crate::paths_unit::Dg;
+use crate::home_unit::lemma_calm_hushed;
+use quic::api_spec::ld_heard::{did_one, pumped};
+use quic::api_spec::ld_path::{calm, lemma_calm_pumped, lemma_calm_refl};
+use quic::api_spec::ld_run::LdAct;
 use crate::exact::*;
 use quic::route::ConnId;
 use quictls::api_spec::qs_view::{SpecQuicServer, SpecRand};
@@ -18,6 +40,8 @@ use quic::api_spec::ld_heard::ld_on;
 use quic::api_spec::evict::path_slot;
 use quic::conn::conn_ld_pumped;
 use quic::datagram::PathId;
+use quic::payload::PacketKind;
+use quic::api::recovery::sp;
 use quic::path::Paths;
 use quictls::api_spec::qs_acts::acts_ok;
 use quictls::api_spec::qs_heard::{log_by, stashed};
@@ -135,7 +159,7 @@ pub proof fn lemma_pg_call(h: Seq<Ev>, cfg: SpecConfig, old: SpecServer, u: Unit
     hide(tls::server::spec_on_crypto);
     let (now, rnd) = (u->Pump_now, u->Pump_rnd);
     lemma_pumped_is(old, u, new);
-    let (e, ev, prog) = pumped(old, u, new);
+    let (e, ev, prog) = crate::exact::pumped(old, u, new);
     assert(e == c) by {
         reveal(hears);
     }
@@ -144,6 +168,473 @@ pub proof fn lemma_pg_call(h: Seq<Ev>, cfg: SpecConfig, old: SpecServer, u: Unit
     lemma_pg_mid(old, new, c, now, rnd, ev, prog);
     lemma_pg_log(p, now, rnd, new.slots[c].q, ev, prog);
     lemma_drew_in(h, old, u, rnd);
+}
+
+/// The states that the entries passed through, from where recovery's own step left the connection.
+pub open spec fn pg_states(old: SpecServer, new: SpecServer, c: ConnId) -> Seq<(LdRun, Paths)> {
+    let (p, q, v) = (old.slots[c].q, new.slots[c].q, pump_mid_of(old, new, c).h3s.conn);
+    choose|ts: Seq<(LdRun, Paths)>| chain_of(ts, v.ld, q.h3s.conn.ld, v.paths.paths, q.h3s.conn.paths.paths, q.log, p.log.len(), old.last_now, p.h3s.conn.hs.hs_path,
+        kept_path(old, c))
+}
+
+/// The history, the table and the log of the pump of a kept datagram that came in at `h[at]`, its life's acts `b` before it, `n` of
+/// them written.
+pub open spec fn pg_at(h: Seq<Ev>, cfg: SpecConfig, l: Life, old: SpecServer, new: SpecServer, c: ConnId, b: Seq<Act>, n: nat, at: int) -> Dg {
+    Dg {
+        h,
+        cfg,
+        l,
+        r: new.slots[c].q.h3s.conn.ld,
+        m: new.slots[c].addrs,
+        o: old.slots[c].q.h3s.conn.ld.steps.len() as int,
+        b,
+        c: pump_mid_of(old, new, c).h3s.conn.ld,
+        log: new.slots[c].q.log,
+        n0: old.slots[c].q.log.len(),
+        at,
+        rd: draw_ix(old.hist),
+        cnt: n,
+        now: old.last_now,
+        w: path_slot(old.slots[c].q.h3s.conn.paths.paths.active_spec()),
+        ts: pg_states(old, new, c),
+        hs: old.slots[c].q.h3s.conn.hs.hs_path,
+        path: kept_path(old, c),
+    }
+}
+
+/// Recovery's own step of the pump: at most the one step, which sends and names nothing.
+#[verifier::spinoff_prover]
+pub proof fn lemma_pg_step(old: SpecServer, new: SpecServer, c: ConnId)
+    requires
+        pump_mid_at(old, new, c, pump_mid_of(old, new, c)),
+        old.slots[c].q.h3s.conn.v_phase_spec() is Open,
+        ld_ok(new.slots[c].q.h3s.conn.ld),
+    ensures
+        ({
+            let (e, x) = (old.slots[c].q.h3s.conn.ld, pump_mid_of(old, new, c).h3s.conn.ld);
+            &&& calm(e, x)
+            &&& x.grew(e)
+            &&& ld_ok(x)
+            &&& x.steps == e.steps || x.steps.len() == e.steps.len() + 1 && x.steps.drop_last() == e.steps && x.steps.last().act is Pump
+        }),
+{
+    let v = pump_mid_of(old, new, c);
+    let (e, x) = (old.slots[c].q.h3s.conn.ld, v.h3s.conn.ld);
+    let mad = old.slots[c].q.h3s.conn.v_peer_mad_spec();
+    assert(x == e || pumped(e, x, mad, false)) by {
+        reveal(conn_ld_pumped);
+    }
+    if x == e {
+        lemma_calm_refl(e);
+    } else {
+        lemma_calm_pumped(e, x, mad);
+        let act = LdAct::Pump { mad, now: e.now_state().clock };
+        assert(did_one(e, x, act));
+        assert(x.steps.drop_last() =~= e.steps);
+        quic::api_spec::ld_heard::lemma_heard_one_grew(e, x, act);
+    }
+    lemma_calm_hushed(e, x);
+    quic::api_spec::ld_run::lemma_grew_refl(x);
+    quic::api_spec::ld_after::lemma_before(x, x, new.slots[c].q.h3s.conn.ld);
+}
+
+/// Acts that only count packets for the controller, or find congestion persistent, send and hear nothing.
+pub open spec fn counted_only(t: Seq<Act>) -> bool {
+    forall|i: int| 0 <= i < t.len() ==> (#[trigger] t[i]) is Counted || t[i] is Persist
+}
+
+proof fn lemma_persists(v: SpecRecovery, b: SpecRecBatch, mad: u64, addrs: Map<PathId, Addr>, n: int)
+    ensures
+        counted_only(persist_acts(v, b, mad, addrs, n)),
+    decreases n,
+{
+    if n > 0 {
+        lemma_persists(v, b, mad, addrs, n - 1);
+    }
+}
+
+/// So the packets, TLS and the clock are as they were.
+#[verifier::spinoff_prover]
+proof fn lemma_pg_bare(h: Seq<Ev>, cfg: SpecConfig, l: Life, b: Seq<Act>, t: Seq<Act>)
+    requires
+        counted_only(t),
+        b.len() > 0,
+    ensures
+        pkts(h, b + t) == pkts(h, b),
+        time_of(h, b + t) == time_of(h, b),
+        tls(h, cfg, l, b + t) == tls(h, cfg, l, b),
+    decreases t.len(),
+{
+    hide(tls::server::spec_on_crypto);
+    if t.len() == 0 {
+        assert(b + t =~= b);
+    } else {
+        let u = t.drop_last();
+        assert(counted_only(u)) by {
+            assert forall|i: int| 0 <= i < u.len() implies (#[trigger] u[i]) is Counted || u[i] is Persist by {
+                assert(u[i] == t[i]);
+            }
+        }
+        lemma_pg_bare(h, cfg, l, b, u);
+        assert((b + t).drop_last() =~= b + u);
+        assert((b + t).last() == t[t.len() - 1]);
+        assert(pkts(h, b + t) =~= pkts(h, b + u));
+    }
+}
+
+/// What recovery's own step decided: counts, and persistent congestion.
+#[verifier::spinoff_prover]
+proof fn lemma_pg_decided(e: LdRun, x: LdRun, r: LdRun, m: Map<PathId, Addr>)
+    requires
+        x.steps == e.steps || x.steps.len() == e.steps.len() + 1 && x.steps.drop_last() == e.steps && x.steps.last().act is Pump,
+        x.grew(e),
+        r.grew(x),
+    ensures
+        counted_only(run_acts(x, m, e.steps.len() as int, x.steps.len() as int)),
+        run_acts(r, m, e.steps.len() as int, x.steps.len() as int) == run_acts(x, m, e.steps.len() as int, x.steps.len() as int),
+{
+    let (o, n) = (e.steps.len() as int, x.steps.len() as int);
+    assert(run_acts(x, m, o, o) =~= Seq::<Act>::empty());
+    assert(run_acts(r, m, o, o) =~= Seq::<Act>::empty());
+    if x.steps != e.steps {
+        assert(n == o + 1);
+        assert(r.steps.take(n) =~= x.steps && n <= r.steps.len()) by {
+            reveal(LdRun::grew);
+        }
+        assert(r.steps[o] == x.steps[o] && r.at(o) == x.at(o)) by {
+            assert(r.steps.take(n)[o] == r.steps[o]);
+            if o > 0 {
+                assert(r.steps.take(n)[o - 1] == r.steps[o - 1]);
+            }
+            reveal(LdRun::grew);
+        }
+        let s = x.steps[o];
+        assert(x.steps.last() == s);
+        let ys = step_acts(x.at(o), s.act, s.to, m);
+        assert(run_acts(x, m, o, n) =~= ys);
+        assert(run_acts(r, m, o, n) =~= ys);
+        let (v, w, mad) = (x.at(o).v, s.to.v, s.act->Pump_mad);
+        if !(v.teardown > 0 || v.backlog.len() == 0 || v.backlog[0].gen != v.space_gen[v.backlog[0].space as int]) {
+            let bt = v.backlog[0];
+            lemma_persists(w, bt, mad, m, bt.records.len() as int);
+            let ps = persist_acts(w, bt, mad, m, bt.records.len() as int);
+            assert forall|i: int| 0 <= i < ys.len() implies (#[trigger] ys[i]) is Counted || ys[i] is Persist by {
+                if i > 0 {
+                    assert(ys[i] == ps[i - 1]);
+                }
+            }
+        }
+    }
+}
+
+/// Where the entries of the kept datagram begin (RFC 9002 §6): after recovery's own step, the life's acts have what it decided.
+#[verifier::spinoff_prover]
+pub proof fn lemma_pg_begun(cfg: SpecConfig, g: Dg, e: LdRun)
+    requires
+        g.o == e.steps.len(),
+        g.c.steps == e.steps || g.c.steps.len() == e.steps.len() + 1 && g.c.steps.drop_last() == e.steps && g.c.steps.last().act is Pump,
+        calm(e, g.c),
+        g.c.grew(e),
+        ld_ok(g.c),
+        ld_ok(g.r),
+        g.r.grew(g.c),
+        g.cfg == cfg,
+        g.b.len() > 0,
+        crate::slot_paths::addrs_apart(g.m),
+        view_all(g.h, cfg, g.l, g.b, e.now_state(), g.m),
+        queue_ok(g.h, g.b, e.now_state(), g.m),
+        ledger(g.h, g.b, e, g.o, g.m),
+        ledger(g.h, g.b, g.r, g.o, g.m),
+        e.now_state().clock <= g.now,
+        time_of(g.h, g.b) == g.now,
+        tls(g.h, cfg, g.l, g.b) == tls_fold(cfg.chains, g.l.tp, g.log.take(g.n0 as int)),
+        apart_all(pkts(g.h, g.b)),
+        forall|i: int| 0 <= i < pkts(g.h, g.b).len() && (#[trigger] pkts(g.h, g.b)[i]).counts ==> pkts(g.h, g.b)[i].eliciting,
+    ensures
+        g.begun(),
+        queue_ok(g.h, g.first(), g.c.now_state(), g.m),
+{
+    hide(view_all);
+    hide(queue_ok);
+    let (h, l, x, r, m, b, o) = (g.h, g.l, g.c, g.r, g.m, g.b, g.o);
+    let n = x.steps.len() as int;
+    let t = run_acts(x, m, o, n);
+    let a = b + t;
+    lemma_pg_decided(e, x, r, m);
+    assert(g.first() == a);
+    lemma_pg_bare(h, cfg, l, b, t);
+    lemma_pg_quiet(h, cfg, l, e, x, m, b);
+    assert(x.now_state().clock == e.now_state().clock) by {
+        if x.steps != e.steps {
+            lemma_pg_clock(e, x);
+        }
+    }
+    assert(ledger(h, a, r, n, m)) by {
+        lemma_pg_ledger(h, b, x, r, o, m);
+    }
+    assert(nameds(r.steps.take(n)) == nameds(r.steps.take(o))) by {
+        assert(r.steps.take(n) =~= x.steps && r.steps.take(o) =~= e.steps) by {
+            reveal(LdRun::grew);
+        }
+        if x.steps != e.steps {
+            assert(x.steps.drop_last() == e.steps);
+        }
+    }
+    reveal(Dg::begun);
+}
+
+/// Recovery's step moves no clock.
+proof fn lemma_pg_clock(e: LdRun, x: LdRun)
+    requires
+        ld_ok(x),
+        x.grew(e),
+        x.steps.len() == e.steps.len() + 1,
+        x.steps.last().act is Pump,
+    ensures
+        x.now_state().clock == e.now_state().clock,
+{
+    let o = e.steps.len() as int;
+    assert(x.at(o) == e.now_state()) by {
+        reveal(LdRun::grew);
+        if o > 0 {
+            assert(x.steps.take(o)[o - 1] == x.steps[o - 1]);
+        }
+    }
+    assert(ld_step(x.at(o), x.steps[o].act, x.steps[o].to)) by {
+        reveal(ld_ok);
+    }
+}
+
+/// The ledger after what recovery's step decided, at any history that goes on from it and sends nothing.
+#[verifier::spinoff_prover]
+proof fn lemma_pg_ledger(h: Seq<Ev>, b: Seq<Act>, x: LdRun, r: LdRun, o: int, m: Map<PathId, Addr>)
+    requires
+        b.len() > 0,
+        ledger(h, b, r, o, m),
+        r.grew(x),
+        o <= x.steps.len(),
+    ensures
+        ledger(h, b + run_acts(r, m, o, x.steps.len() as int), r, x.steps.len() as int, m),
+{
+    let n = x.steps.len() as int;
+    let t = run_acts(r, m, o, n);
+    let len = r.steps.len() as int;
+    assert(n <= len) by {
+        reveal(LdRun::grew);
+    }
+    lemma_ledger_agrees(h, b, r, o, n, m);
+    quic::api_spec::ld_fate::lemma_sents_grow(r.steps, o, n);
+    quic::api_spec::ld_fate::lemma_sents_grow(r.steps, n, len);
+    assert(r.steps.take(len) =~= r.steps);
+    assert(sents(r.steps.take(n)) =~= sents(r.steps)) by {
+        let c = sents(r.steps.take(n));
+        assert(c.take(c.len() as int) =~= c);
+        assert(sents(r.steps).take(c.len() as int) =~= sents(r.steps));
+    }
+}
+
+/// The view after recovery's own step: it sends nothing, and hears nothing.
+#[verifier::spinoff_prover]
+proof fn lemma_pg_quiet(h: Seq<Ev>, cfg: SpecConfig, l: Life, e: LdRun, x: LdRun, m: Map<PathId, Addr>, b: Seq<Act>)
+    requires
+        x.steps == e.steps || x.steps.len() == e.steps.len() + 1 && x.steps.drop_last() == e.steps && x.steps.last().act is Pump,
+        calm(e, x),
+        x.grew(e),
+        ld_ok(x),
+        b.len() > 0,
+        crate::slot_paths::addrs_apart(m),
+        view_all(h, cfg, l, b, e.now_state(), m),
+        queue_ok(h, b, e.now_state(), m),
+        ledger(h, b, e, e.steps.len() as int, m),
+        apart_all(pkts(h, b)),
+    ensures
+        view_all(h, cfg, l, b + run_acts(x, m, e.steps.len() as int, x.steps.len() as int), x.now_state(), m),
+        queue_ok(h, b + run_acts(x, m, e.steps.len() as int, x.steps.len() as int), x.now_state(), m),
+{
+    hide(view_all);
+    hide(queue_ok);
+    let (o, n) = (e.steps.len() as int, x.steps.len() as int);
+    let t = run_acts(x, m, o, n);
+    let xs = Seq::<Act>::empty();
+    lemma_pg_starts(h, e, x, m, b);
+    quic::api_spec::ld_run::lemma_grew_refl(x);
+    lemma_pg_decided(e, x, x, m);
+    lemma_pg_bare(h, cfg, l, b, t);
+    assert(ledger(h, b, x, o, m)) by {
+        lemma_begun_ledger(h, e, x, b, xs, m);
+    }
+    lemma_pg_ledger(h, b, x, x, o, m);
+    lemma_pg_at(h, e, x, m, b);
+    lemma_pg_from(h, b, t, e, x, m);
+    assert(woven(x, m, false, o, b, xs) == b + t) by {
+        let z = stop(x, false, o, xs, 0);
+        crate::judged_run::lemma_far(h, x, false, o, b, xs, m, 0);
+        crate::home_ack::lemma_run_split(x, m, o, z, n);
+        assert((b + run_acts(x, m, o, z)) + run_acts(x, m, z, n) =~= b + t);
+    }
+    lemma_quiet_run(h, cfg, l, e, x, m, b, t, xs);
+}
+
+#[verifier::spinoff_prover]
+proof fn lemma_pg_at(h: Seq<Ev>, e: LdRun, x: LdRun, m: Map<PathId, Addr>, b: Seq<Act>)
+    requires
+        calm(e, x),
+        b.len() > 0,
+        crate::slot_paths::addrs_apart(m),
+        starts_at(h, x, false, e.steps.len() as int, b, Seq::empty(), m),
+        x.at(e.steps.len() as int) == e.now_state(),
+    ensures
+        quiet_at(h, e, x, m, false, b, Seq::empty()),
+{
+    lemma_calm_hushed(e, x);
+    lemma_pg_calm_steps(e, x);
+    reveal(crate::home_run::hushed);
+    reveal(quiet_at);
+}
+
+#[verifier::spinoff_prover]
+proof fn lemma_pg_from(h: Seq<Ev>, b: Seq<Act>, t: Seq<Act>, e: LdRun, x: LdRun, m: Map<PathId, Addr>)
+    requires
+        calm(e, x),
+        ld_ok(x),
+        counted_only(t),
+        crate::slot_paths::addrs_apart(m),
+        e.steps.len() <= x.steps.len(),
+        x.steps.take(e.steps.len() as int) == e.steps,
+        sents(e.steps).len() == flights(h, b).len(),
+        ledger(h, b + t, x, x.steps.len() as int, m),
+        apart_all(pkts(h, b + t)),
+    ensures
+        quiet_from(h, b, t, x, e.steps.len() as int, m),
+{
+    lemma_calm_hushed(e, x);
+    lemma_pg_calm_steps(e, x);
+    assert(still_shut(t));
+}
+
+/// Recovery's own step hears nothing.
+proof fn lemma_pg_calm_steps(e: LdRun, x: LdRun)
+    requires
+        calm(e, x),
+    ensures
+        forall|v: int| e.steps.len() <= v < x.steps.len() ==> mild((#[trigger] x.steps[v]).act) && !(x.steps[v].act is Acked),
+{
+    reveal(calm);
+}
+
+#[verifier::spinoff_prover]
+proof fn lemma_pg_starts(h: Seq<Ev>, e: LdRun, x: LdRun, m: Map<PathId, Addr>, b: Seq<Act>)
+    requires
+        x.steps == e.steps || x.steps.len() == e.steps.len() + 1 && x.steps.drop_last() == e.steps && x.steps.last().act is Pump,
+        x.grew(e),
+        ld_ok(x),
+        ledger(h, b, e, e.steps.len() as int, m),
+    ensures
+        starts_at(h, x, false, e.steps.len() as int, b, Seq::empty(), m),
+        x.at(e.steps.len() as int) == e.now_state(),
+        x.steps.take(e.steps.len() as int) == e.steps,
+        sents(e.steps).len() == flights(h, b).len(),
+{
+    let o = e.steps.len() as int;
+    assert(x.steps.take(o) =~= e.steps && o <= x.steps.len()) by {
+        reveal(LdRun::grew);
+    }
+    assert(e.steps.take(o) =~= e.steps);
+    assert(x.at(o) == e.now_state()) by {
+        if o > 0 {
+            assert(x.steps.take(o)[o - 1] == x.steps[o - 1]);
+        }
+        reveal(LdRun::grew);
+    }
+    crate::judged_run::lemma_agrees_grew(b, e, x);
+    assert(sents(x.steps) =~= sents(e.steps)) by {
+        reveal(sents);
+        if x.steps != e.steps {
+            assert(x.steps.drop_last() == e.steps);
+            assert(act_sent(x.steps.last().act) =~= Seq::<(PacketKind, quic::api_spec::conn_api::SpecRecord)>::empty());
+        } else {
+            assert(x.steps =~= e.steps);
+        }
+    }
+    assert(flights(h, b) + flights(h, Seq::<Act>::empty()) =~= flights(h, b));
+    assert(sents(e.steps).len() == flights(h, b).len()) by {
+        reveal(tied);
+    }
+    reveal(starts_at);
+}
+
+/// The kept datagram's entries have their states, from where recovery's step left the connection.
+#[verifier::spinoff_prover]
+proof fn lemma_pg_chain(old: SpecServer, new: SpecServer, c: ConnId)
+    requires
+        pump_mid_at(old, new, c, pump_mid_of(old, new, c)),
+        old.slots[c].q.log.len() <= new.slots[c].q.log.len(),
+    ensures
+        ({
+            let (p, q, v) = (old.slots[c].q, new.slots[c].q, pump_mid_of(old, new, c).h3s.conn);
+            chain_of(pg_states(old, new, c), v.ld, q.h3s.conn.ld, v.paths.paths, q.h3s.conn.paths.paths, q.log, p.log.len(), old.last_now, p.h3s.conn.hs.hs_path,
+                kept_path(old, c))
+        }),
+{
+    let (p, q, v) = (old.slots[c].q, new.slots[c].q, pump_mid_of(old, new, c).h3s.conn);
+    let ts = lemma_moved_states(v.ld, q.h3s.conn.ld, v.paths.paths, q.h3s.conn.paths.paths, q.log, p.log.len(), old.last_now, p.h3s.conn.hs.hs_path,
+        kept_path(old, c));
+    assert(chain_of(ts, v.ld, q.h3s.conn.ld, v.paths.paths, q.h3s.conn.paths.paths, q.log, p.log.len(), old.last_now, p.h3s.conn.hs.hs_path, kept_path(old, c)));
+}
+
+/// Its `runs`.
+#[verifier::spinoff_prover]
+pub proof fn lemma_pg_runs(h: Seq<Ev>, cfg: SpecConfig, l: Life, old: SpecServer, new: SpecServer, c: ConnId, b: Seq<Act>, n: nat, at: int)
+    requires
+        pump_mid_at(old, new, c, pump_mid_of(old, new, c)),
+        old.slots[c].q.h3s.conn.v_phase_spec() is Open,
+        ld_ok(new.slots[c].q.h3s.conn.ld),
+        no_path(old.slots[c].q.h3s.conn.ld, new.slots[c].q.h3s.conn.ld),
+        new.slots[c].addrs == old.slots[c].addrs,
+        crate::slot_paths::addrs_apart(old.slots[c].addrs),
+        new.slots[c].addrs.contains_key(path_slot(old.slots[c].q.h3s.conn.paths.paths.active_spec())),
+        new.slots[c].q.h3s.conn.ld.now_state().v.space_gen[sp(PacketKind::OneRtt)] == 0,
+        new.slots[c].q.log.len() >= old.slots[c].q.log.len(),
+        new.slots[c].q.log.take(old.slots[c].q.log.len() as int) == old.slots[c].q.log,
+        acts_ok(cfg.chains, l.tp, new.slots[c].q.log),
+        forall|k: int| 0 <= k <= new.slots[c].q.log.len() ==> tls_fold(cfg.chains, l.tp, #[trigger] new.slots[c].q.log.take(k)).1 == answers(new.slots[c].q.log.take(k)),
+        forall|k: int| old.slots[c].q.log.len() <= k < new.slots[c].q.log.len() && (#[trigger] new.slots[c].q.log[k]) is Fed ==> new.slots[c].q.log[k]->Fed_rand == tls_rand(h,
+            draw_ix(old.hist)),
+        new.slots[c].addrs.contains_key(kept_path(old, c)),
+        new.slots[c].addrs[kept_path(old, c)] == ev_peer(h[at]),
+        tls(h, cfg, l, b) == tls_fold(cfg.chains, l.tp, old.slots[c].q.log),
+    ensures
+        ({
+            let g = pg_at(h, cfg, l, old, new, c, b, n, at);
+            &&& g.runs()
+            &&& g.state(g.n0 as int).1 == old.slots[c].q.h3s.conn.paths.paths
+        }),
+{
+    hide(tls::server::spec_on_crypto);
+    let g = pg_at(h, cfg, l, old, new, c, b, n, at);
+    let (p, q, v) = (old.slots[c].q, new.slots[c].q, pump_mid_of(old, new, c).h3s.conn);
+    let (e, r) = (p.h3s.conn.ld, q.h3s.conn.ld);
+    lemma_pg_step(old, new, c);
+    lemma_pg_chain(old, new, c);
+    assert(r.grew(v.ld) && ld_on(v.ld, r, g.w) && v.paths.paths == p.h3s.conn.paths.paths);
+    assert(no_path(v.ld, r)) by {
+        lemma_pg_no_path(e, v.ld, r);
+    }
+    assert(g.o <= v.ld.steps.len());
+    lemma_runs_make(g, q.h3s.conn.paths.paths);
+}
+
+/// A part of a stretch that starts no path starts none.
+proof fn lemma_pg_no_path(e: LdRun, x: LdRun, r: LdRun)
+    requires
+        no_path(e, r),
+        x.grew(e),
+        r.grew(x),
+    ensures
+        no_path(x, r),
+{
+    reveal(LdRun::grew);
+    reveal(crate::paths_walk::no_path);
 }
 
 } // verus!

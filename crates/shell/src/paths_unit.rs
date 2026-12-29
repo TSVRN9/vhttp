@@ -1587,13 +1587,15 @@ proof fn lemma_got_queued(g: Dg, d: LdRun, e: LdRun, a: Seq<Act>, o: Act, tp: Ac
 }
 
 /// Where the ledger holds, the acts agree with recovery at every later step, the verdicts since among them.
-proof fn lemma_ledger_agrees(h: Seq<Ev>, a: Seq<Act>, r: LdRun, i: int, v: int, m: Map<PathId, Addr>)
+pub proof fn lemma_ledger_agrees(h: Seq<Ev>, a: Seq<Act>, r: LdRun, i: int, v: int, m: Map<PathId, Addr>)
     requires
         ledger(h, a, r, i, m),
         a.len() > 0,
         i <= v <= r.steps.len(),
     ensures
         agrees(a + run_acts(r, m, i, v), r, v),
+        all_judged(h, a + run_acts(r, m, i, v)),
+        flights(h, a + run_acts(r, m, i, v)) == flights(h, a),
 {
     let fs = flights(h, a);
     let n = r.steps.len() as int;
