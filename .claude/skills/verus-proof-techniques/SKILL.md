@@ -771,6 +771,11 @@ it passed with one lemma for each source and the premises handed between them un
   section's quote above it, and the mutant row that names the close moves to it.
 - **One `=~=` over an accumulator in a loop** can be most of the fn: put it in a lemma over the sequences alone. `quic::protect::open_datagram_w`, `lemma_step_acc`: 100% to 22% (dev).
 - **Before splitting, try the cheap ones**: `spinoff_prover`; take out each `hide` and `reveal` in turn; drop a lemma call (`lemma_sat_released_terms` 80% to 34% with one call less). A `hide` of a spec nothing reaches crashes the whole crate run.
+## From cl-gone2
+- **A `hide` of a spec that is not `opaque` can be the cost, not the cure.** `shell::born_shut` hid `server_ok_run`, `run_ok`, `led_of` and the like in lemmas that
+  only pass them on: `lemma_was_born` ran past 12M, and was 152k with the `hide`s taken out (the module's worst went from over 12M to 1.5M). Lemmas split off to
+  get under the cap were over it for the same reason. When a fn with a three-call body is over, delete every `hide` in the module and measure before anything else.
+
 ## From cl-hunt-h3
 - **A packed-flags word that decodes to a struct** (`flags_sum(class, flags) == *s`): the struct equality, not the per-bit facts, is what costs, and it grows fast
   with the fields. `h3::qpack::section_dec::pack` stood at 27% with 14 flags; a 15th bit in the same word timed out, also split into helper lemmas with every

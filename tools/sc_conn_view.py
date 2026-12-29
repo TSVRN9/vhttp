@@ -88,6 +88,8 @@ FRAME_KEPT = {op: KEPT_CIDS for op in ('backlog_step', 'discard_closed', 'poll_t
 # Connection's fields (read from its struct by main): one a vocabulary body reads must have a DOMAIN entry.
 FIELDS_ALL = set()
 OPAQUE = set()  # vocabulary accessors marked #[verifier::opaque]: their unfold and bridge reveal them
+# Accessors whose body is one `forall` that Z3 does not see to be its own copy when the module is large: the unfold has its own prover.
+ALONE = {'crypto_held_ok'}
 VIEWED = {'events', 'cid_updates', 'tokens_registered', 'out_log', 'rx_log', 'polled', 'tls_out', 'issued_g', 'add_mark', 'od_add', 'routed_g', 'dirty_g', 'tls_left'}  # Vec / Ghost: the view holds `@`
 
 # Ops that only set the clock, to `clamped` of the call's time (each caller's own ensures says so).
@@ -736,7 +738,7 @@ def unfold_file(vdefs):
         sig = ', '.join(['this: SpecConn'] * method + ['%s: %s' % p for p in params])
         call = ('this.v_%s(%s)' if method else 'v_%s(%s)') % (n, args)
         b = [code_sub(l, r'\bself\b', 'this') for l in body]
-        o += ['/// `v_%s`\'s body.' % n, 'pub proof fn lemma_unfold_v_%s(%s)' % (n, sig),
+        o += ['/// `v_%s`\'s body.' % n] + ['#[verifier::spinoff_prover]'] * (n in ALONE) + ['pub proof fn lemma_unfold_v_%s(%s)' % (n, sig),
               '    ensures', '        %s == ({' % call] + ['            ' + l for l in b] + ['        }),', '{']
         if n in OPAQUE:
             o.append('    reveal(%sv_%s);' % ('SpecConn::' if method else '', n))

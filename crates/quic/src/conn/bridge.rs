@@ -12,7 +12,7 @@ use crate::api_spec::conn_step::*;
 #[cfg(verus_keep_ghost)]
 use crate::api_spec::conn_vocab::unfold::*;
 #[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
-use crate::api_spec::conn_vocab::{v_complete_close_ok, v_count_ch, v_crypto_drained, v_crypto_held_ok, v_crypto_read_bytes, v_crypto_read_len, v_drained_kept, v_n_path_frames, v_same_dcid, v_transmit_ok};
+use crate::api_spec::conn_vocab::{v_complete_close_ok, v_count_ch, v_crypto_drained, v_crypto_held_ok, v_crypto_read_bytes, v_crypto_read_len, v_drained_kept, v_n_path_frames, v_rx_moved_ok, v_same_dcid, v_transmit_ok};
 
 verus! {
 
@@ -1195,7 +1195,6 @@ pub(super) proof fn lemma_bridge_timers_later()
     lemma_bridge_hs_term();
     lemma_bridge_redraw_term();
     lemma_bridge_rs_term();
-    lemma_bridge_pto_spec();
     assert forall|cn: Connection, now: u64| #![trigger cn.view_spec().v_timers_later(now)] #![trigger cn.timers_later(now)] cn.view_spec().v_timers_later(now) == cn.timers_later(now) by {
         lemma_unfold_v_timers_later(cn.view_spec(), now);
     }
@@ -1270,7 +1269,6 @@ pub(super) proof fn lemma_bridge_one_ld_later()
     lemma_bridge_hs_term();
     lemma_bridge_redraw_term();
     lemma_bridge_acks_later();
-    lemma_bridge_pto_spec();
     assert forall|cn: Connection, now: u64| #![trigger cn.view_spec().v_one_ld_later(now)] #![trigger cn.one_ld_later(now)] cn.view_spec().v_one_ld_later(now) == cn.one_ld_later(now) by {
         lemma_unfold_v_one_ld_later(cn.view_spec(), now);
     }
@@ -1611,6 +1609,16 @@ pub(super) proof fn lemma_bridge_responses_echoed()
     }
 }
 
+/// `v_rx_moved_ok` is `rx_moved_ok` on the view.
+pub(super) proof fn lemma_bridge_rx_moved_ok()
+    ensures
+        forall|o: RecSt, n: RecSt, i: nat, j: nat, path: PathId, packets: Seq<SpecPlain>| #![trigger v_rx_moved_ok(o, n, i, j, path, packets)] #![trigger super::rx_rec::rx_moved_ok(o, n, i, j, path, packets)] v_rx_moved_ok(o, n, i, j, path, packets) == super::rx_rec::rx_moved_ok(o, n, i, j, path, packets),
+{
+    assert forall|o: RecSt, n: RecSt, i: nat, j: nat, path: PathId, packets: Seq<SpecPlain>| #![trigger v_rx_moved_ok(o, n, i, j, path, packets)] #![trigger super::rx_rec::rx_moved_ok(o, n, i, j, path, packets)] v_rx_moved_ok(o, n, i, j, path, packets) == super::rx_rec::rx_moved_ok(o, n, i, j, path, packets) by {
+        lemma_unfold_v_rx_moved_ok(o, n, i, j, path, packets);
+    }
+}
+
 /// `v_rx_paths` is `rx_paths` on the view.
 pub(super) proof fn lemma_bridge_rx_paths()
     ensures
@@ -1754,7 +1762,6 @@ pub(super) proof fn lemma_bridge_timed_out()
     ensures
         forall|cn: Connection, o: Connection, now: u64| #![trigger cn.view_spec().v_timed_out(o.view_spec(), now)] #![trigger cn.timed_out(o, now)] cn.view_spec().v_timed_out(o.view_spec(), now) == cn.timed_out(o, now),
 {
-    lemma_bridge_pto_spec();
     lemma_bridge_idle_term();
     lemma_bridge_closes();
     lemma_bridge_deadline_passed();
@@ -1773,7 +1780,6 @@ pub(super) proof fn lemma_bridge_timers_cover()
     lemma_bridge_redraw_term();
     lemma_bridge_ack_term();
     lemma_bridge_rs_term();
-    lemma_bridge_pto_spec();
     assert forall|cn: Connection, r: Option<u64>| #![trigger cn.view_spec().v_timers_cover(r)] #![trigger cn.timers_cover(r)] cn.view_spec().v_timers_cover(r) == cn.timers_cover(r) by {
         lemma_unfold_v_timers_cover(cn.view_spec(), r);
     }

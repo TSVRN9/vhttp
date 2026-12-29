@@ -395,6 +395,22 @@ proof fn lemma_receive_late(old: SpecQuicServer, d: Seq<u8>, path: PathId, now: 
     }
 }
 
+/// `receive`'s steps before its pump, if they left the connection open: loss recovery took all the frames of the packets entered.
+#[verifier::spinoff_prover]
+pub(super) proof fn lemma_ran_rx(old: SpecQuicServer, d: Seq<u8>, path: PathId, now: u64, r: SpecRand, new: SpecQuicServer, ev: Seq<AppEvent>,
+    s1: SpecQuicServer, s2: SpecQuicServer, s2b: SpecQuicServer, s3: SpecQuicServer, s3c: SpecQuicServer)
+    requires
+        receive_mid_kp(old, d, path, now, r, new, ev, s1, s2, s2b, s3, s3c),
+    ensures
+        ran(old, s3, now),
+{
+    lemma_part_first(old, d, path, now, r, new, ev, s1, s2, s2b, s3, s3c);
+    lemma_part_fed(old, d, path, now, r, new, ev, s1, s2, s2b, s3, s3c);
+    lemma_part_trans(old, s1, s2, now);
+    lemma_part_again(old, d, path, now, r, new, ev, s1, s2, s2b, s3, s3c);
+    reveal(part);
+}
+
 /// `receive`.
 proof fn lemma_cut_mid(old: SpecQuicServer, d: Seq<u8>, path: PathId, now: u64, r: SpecRand, new: SpecQuicServer, ev: Seq<AppEvent>,
     s1: SpecQuicServer, s2: SpecQuicServer, s2b: SpecQuicServer, s3: SpecQuicServer, s3c: SpecQuicServer)

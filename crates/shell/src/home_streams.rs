@@ -492,6 +492,26 @@ pub open spec fn sent_all(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<S
     sent_done(h, cfg, ls, run, units, k, c, x) && fed(cfg, run[k].slots[c].q)
 }
 
+/// The conjuncts of `sent_all`, taken one by one. (With nothing hidden: each `hide` here costs a hundredfold.)
+#[verifier::spinoff_prover]
+pub proof fn lemma_all_sent(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<SpecServer>, units: Seq<Unit>, k: int, c: ConnId, x: Addr)
+    requires
+        server_ok_run(h, cfg, run, units),
+        0 <= k <= units.len(),
+        tps_as(led_of(run, units, k).0, ls),
+        led_of(run, units, k).0.who.contains_key(c),
+        run[k].slots[c].q.h3s.conn.v_phase_spec() is Open,
+        stayed(h, led_of(run, units, k).0, led_of(run, units, k).0.who[c], x),
+        slot_done(run[k].slots[c].q),
+        crate::dropped::slot_sound(run[k].slots[c].q),
+        run[k].slots[c].q.h3s.conn.v_owed_clear(),
+        hs_complete(h, cfg, ls[led_of(run, units, k).0.who[c]], whole_of(run, units, k)[led_of(run, units, k).0.who[c]]),
+        fed(cfg, run[k].slots[c].q),
+    ensures
+        sent_all(h, cfg, ls, run, units, k, c, x),
+{
+}
+
 /// What a connection that sent all it could says, a packet not lost says.
 pub proof fn lemma_told_out(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<SpecServer>, units: Seq<Unit>, k: int, c: ConnId, x: Addr, g: RecFrame)
     requires

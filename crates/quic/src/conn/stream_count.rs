@@ -290,7 +290,8 @@ pub open spec fn conn_pn_spent(c: SpecConn, k: PacketKind) -> bool {
 /// A Closed connection stays Closed, and what is left to free of it (`backlog_step`'s measure) never grows, so the pumps
 /// that free it are bounded and its slot goes (RFC 9000 §10: an ended connection's state is discarded).
 pub open spec fn conn_ended_less(old: SpecConn, new: SpecConn) -> bool {
-    &&& shut_went(old.v_phase_spec(), old.lc.lc.deadline_spec(), old.now, old.v_pto_spec(), new.v_phase_spec(), new.lc.lc.deadline_spec(), new.now, new.v_pto_spec())
+    &&& shut_went(old.v_phase_spec(), old.lc.lc.deadline_spec(), old.now, old.v_pto_spec(), old.v_closes(), old.lc.lc.choice_spec(), new.v_phase_spec(),
+        new.lc.lc.deadline_spec(), new.now, new.v_pto_spec(), new.v_closes(), new.lc.lc.choice_spec())
     &&& old.v_phase_spec() is Closed ==> {
         &&& new.v_phase_spec() is Closed
         &&& new.v_rx_measure() <= old.v_rx_measure()
@@ -301,9 +302,10 @@ pub open spec fn conn_ended_less(old: SpecConn, new: SpecConn) -> bool {
     }
 }
 
-/// The closing or draining period that this call began ends after the call's own time, and at least three times the PTO after it.
+/// The closing or draining period that this call began ends after the call's own time, and at least three times the PTO after it. A closing
+/// connection that it drained ends when it would have.
 pub open spec fn conn_shut_now(old: SpecConn, new: SpecConn) -> bool {
-    shut_now(old.v_phase_spec(), new.v_phase_spec(), new.lc.lc.deadline_spec(), new.now, new.v_pto_spec())
+    shut_now(old.v_phase_spec(), old.lc.lc.deadline_spec(), new.v_phase_spec(), new.lc.lc.deadline_spec(), new.now, new.v_pto_spec())
 }
 
 //= https://www.rfc-editor.org/rfc/rfc9000#section-10.2.1
@@ -1250,6 +1252,7 @@ impl Connection {
             Connection::ended_less(o, c) <==> conn_ended_less(o.view_spec(), c.view_spec()),
             c.owed_kept(o) <==> conn_owed_kept(o.view_spec(), c.view_spec()),
     {
+        super::bridge::lemma_bridge_closes();
         super::bridge::lemma_bridge_phase_spec();
         super::bridge::lemma_bridge_rx_measure();
         super::bridge::lemma_bridge_crypto_backlog();
