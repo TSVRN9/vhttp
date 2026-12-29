@@ -69,7 +69,7 @@ pub proof fn lemma_received_cost(n: nat, end: nat, load: nat)
     lemma_conn_cost_values();
     assert(m_c_load() * load + (250 + m_c_load()) * (n - end) <= m_c_load() * n + 250 * (n - end)) by (nonlinear_arith)
         requires
-            m_c_load() == 0xA00,
+            m_c_load() == 0x8F0,
             load <= end <= n,
     ;
 }

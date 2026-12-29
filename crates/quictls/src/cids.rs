@@ -324,6 +324,7 @@ pub proof fn lemma_mid_cids(w: PassCx, c0: SpecConn, rx: quic::protect::SpecRx, 
 }
 
 /// The pipeline's receive issues from its draw only.
+#[verifier::spinoff_prover]
 pub proof fn lemma_pipe_cids(
     o: SpecH3Server,
     keys: Seq<Option<SpecKeyPair>>,

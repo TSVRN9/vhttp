@@ -4169,8 +4169,19 @@ proof fn lemma_work_end(
     unitsm: Seq<Unit>,
     run4: Seq<SpecServer>,
     units4: Seq<Unit>,
+    // `lemma_rest_two`'s own (rlimit: one call of `work_rest`'s, not two).
+    sizes: (nat, nat),
+    out: nat,
+    left: (nat, nat),
+    asked: (nat, nat),
+    capped: bool,
 )
     requires
+        sizes.0 <= vt.size + size_step(),
+        sizes.1 <= sizes.0 + if again { size_step() } else { 0 },
+        out == sent_bytes(v4.hist.subrange(v3.hist.len() as int, v4.hist.len() as int)),
+        left.0 - left.1 <= x_spare() + (if again { x_timer(sizes.0) } else { 0 }) + x_drain() + x_transmit(out, sizes.1),
+        capped ==> asked.1 <= asked.0 + m_timer() + m_drain() + m_unit_transmit(grown(v3.hist, v4.hist)),
         touched matches Some(c) ==> v3.slots.contains_key(c),
         unit_tied(vt, now, q0, tn, touched, v3),
         unit_hist(vt.hist, v3.hist, din),
@@ -4212,9 +4223,11 @@ proof fn lemma_work_end(
         others_kept(vt, touched, v4),
         grown(v3.hist, v4.hist) <= MAX_POLL_DGRAMS,
         grown(v3.hist, v4.hist) <= turn_sends(vt.hist, v4.hist),
+        rest_two(vt, v4, now, served, due, (din, grown(v3.hist, v4.hist)), left, asked, capped),
 {
     lemma_drained_rest(v3, vm, vd, now, touched, again);
     lemma_rest_end(vt, v3, vd, v4, now, q0, tn, touched, served, due, again, din, run, units, runm, unitsm, run4, units4);
+    lemma_rest_two(vt, v4, now, served, due, again, sizes, (din, out, grown(v3.hist, v4.hist)), left, asked, capped);
 }
 
 /// The work after its unit (from `vt`, with labels `tn`): its connection's timer once more if the first half served it and it is
@@ -4294,8 +4307,7 @@ fn work_rest<'a, U: Units<'a>, I: Io>(
     let ghost v4 = u.view();
     proof {
         u.lemma_wf();
-        lemma_work_end(vt, v3, vm, vd, v4, now, q0, tn, touched, served, timer_due(v2, now), again, din, run@, units@, runm, unitsm, run4, units4);
-        lemma_rest_two(vt, v4, now, served, timer_due(v2, now), again, (v3.size, vm.size), (din, out, grown(v3.hist, v4.hist)), (b3, b.n()), (a3, b.asked()), U::capped());
+        lemma_work_end(vt, v3, vm, vd, v4, now, q0, tn, touched, served, timer_due(v2, now), again, din, run@, units@, runm, unitsm, run4, units4, (v3.size, vm.size), out, (b3, b.n()), (a3, b.asked()), U::capped());
     }
     (Ghost(run4), Ghost(units4), Ghost(grown(v3.hist, v4.hist)))
 }
