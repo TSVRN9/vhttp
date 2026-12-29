@@ -780,21 +780,44 @@ proof fn lemma_turn_began(v: SpecQuicServer, ks: Seq<Option<SpecKeyPair>>, d: Se
     assert(began_at(v.log, d, v.kp->Some_0.gen + 1, off, v.log.len(), r.1));
 }
 
-/// A packet the pipeline opened, whose space is live and has not seen its number, may be taken.
-pub proof fn lemma_takes(v: SpecQuicServer, ks: Seq<Option<SpecKeyPair>>, d: Seq<u8>, p: SpecPlain, kp2: Option<SpecKeyPhase>)
+/// The datagram's keys are no newer than those the walk ended with.
+#[verifier::spinoff_prover]
+proof fn lemma_dgram_gen(v: SpecQuicServer, ks: Seq<Option<SpecKeyPair>>, d: Seq<u8>, kp2: Option<SpecKeyPhase>, p: SpecPlain)
     requires
         rx_ready(v),
         keys_from(v, ks),
+        v.kp is Some,
+        p.kind is OneRtt,
+        ks[space_idx(p.kind)] is Some,
+        v.h3s.conn.v_live(p.kind),
+        !v.h3s.conn.v_recv(p.kind).received_pns().contains(p.pn),
+        opened_to(d, ks, v.kp, largest3(v.h3s.conn), kp2, p),
+    ensures
+        dgram_gen(v, d) <= top_gen(kp2),
+{
+    hide(unprotected_at);
+    hide(sel_at);
+    let off = choose|off: nat| opened_under(d, off, ks, v.kp, largest3(v.h3s.conn), kp2, p);
+    assert(packet_at(d, off));
+    let r = lemma_key_at(v, ks, d, off, p.kind, p.pn);
+    lemma_short_gen(d, off, ks, v.kp->Some_0, largest3(v.h3s.conn), 0, p);
+}
+
+/// A packet the pipeline opened, whose space is live and has not seen its number, may be taken.
+pub proof fn lemma_takes(v: SpecQuicServer, ks: Seq<Option<SpecKeyPair>>, d: Seq<u8>, off: nat, p: SpecPlain, kp2: Option<SpecKeyPhase>)
+    requires
+        rx_ready(v),
+        keys_from(v, ks),
+        opened_at(d, off, ks, v.kp, largest3(v.h3s.conn), p),
         opened_to(d, ks, v.kp, largest3(v.h3s.conn), kp2, p),
         v.h3s.conn.v_live(p.kind),
         !v.h3s.conn.v_recv(p.kind).received_pns().contains(p.pn),
     ensures
-        takes(top_gen(kp2), v.tls.cfg, v.tls.tp, v.log, d, dgram_gen(v, d), p),
+        takes(top_gen(kp2), v.tls.cfg, v.tls.tp, v.log, d, off, dgram_gen(v, d), p),
         !was_got(v.log, p.kind, p.pn),
 {
     reveal(takes);
     reveal(got_ok);
-    let off = choose|off: nat| opened_under(d, off, ks, v.kp, largest3(v.h3s.conn), kp2, p);
     if p.kind is OneRtt {
         assert(v.kp is Some) by {
             reveal(rx_ready);
@@ -808,6 +831,7 @@ pub proof fn lemma_takes(v: SpecQuicServer, ks: Seq<Option<SpecKeyPair>>, d: Seq
             reveal(rx_ready);
         }
         lemma_short_gen(d, off, ks, v.kp->Some_0, largest3(v.h3s.conn), 0, p);
+        lemma_dgram_gen(v, ks, d, kp2, p);
     }
     assert(got_ok(v.tls.cfg, v.tls.tp, v.log, d, off, r.0, v.log.len(), p));
 }

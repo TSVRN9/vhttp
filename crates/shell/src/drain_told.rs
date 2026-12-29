@@ -192,7 +192,7 @@ proof fn lemma_keeps_life(old: SpecServer, u: Unit, new: SpecServer, w: World, c
     assert(w.who.dom().contains(c));
     reveal(moved_next);
     if let Unit::Datagram { d, from, now, rnd } = u {
-        if route_spec(old.route, d) is NewInitial && new.slots != old.slots {
+        if shell_route(old, d, from) is NewInitial && new.slots != old.slots {
             assert(dispatch_ok(old, d, from, now, rnd, new));
             assert(exists|n: ConnId| #[trigger] new.slots.contains_key(n) && !old.slots.contains_key(n));
         }

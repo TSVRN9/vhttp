@@ -32,7 +32,7 @@ use quic::api_spec::p4d_order::*;
 use quic::api_spec::p4d_pipe::*;
 use quic::api_spec::p9c::*;
 use quic::api_spec::pipe_step::*;
-use quic::codes::AEAD_LIMIT_REACHED;
+use quic::codes::{AEAD_LIMIT_REACHED, INTERNAL_ERROR};
 use quic::conn::*;
 use quic::datagram::*;
 use quic::h3_server_api::*;
@@ -365,6 +365,21 @@ pub open spec fn qs_aead_close(old: SpecQuicServer, new: SpecQuicServer, now: u6
     }
 }
 
+/// The glue's closes before a poll: AEAD_LIMIT_REACHED's (`qs_aead_close`), or else INTERNAL_ERROR's for a full table of packets sent with a
+/// PATH_RESPONSE owed (`conn_table_stuck`; row echo-held-records). RFC 9000 §8.2.2 lets only congestion control delay a response, and with
+/// every record in flight none is free to send it in: the connection ends.
+pub open spec fn qs_poll_close(old: SpecQuicServer, new: SpecQuicServer, now: u64) -> bool {
+    if conn_table_stuck(old.h3s.conn) && !qs_close_due(old, now) {
+        &&& conn_step_close(old.h3s.conn, new.h3s.conn, INTERNAL_ERROR, false, Seq::empty(), now)
+        &&& closed_with(old.h3s.conn, new.h3s.conn, false, INTERNAL_ERROR)
+        &&& h3s_conn_only(old.h3s, new.h3s)
+        &&& new == (SpecQuicServer { h3s: new.h3s, ..old })
+        &&& gen_told(old, now)
+    } else {
+        qs_aead_close(old, new, now)
+    }
+}
+
 //= https://www.rfc-editor.org/rfc/rfc9001#section-6.6
 //# Endpoints MUST initiate a key update
 //# before sending more protected packets than the confidentiality limit
@@ -532,6 +547,8 @@ pub open spec fn receive_mid_kp(
     &&& s1 == (SpecQuicServer { h3s: s1.h3s, kp: s1.kp, sec: s1.sec, failed_lh: s1.failed_lh, log: s1.log, ..old })
     // each packet it processed is entered in the log
     &&& rx_logged(old, s1, d)
+    // ... at the place in the datagram where the walk found it
+    &&& super::qs_drops::rx_placed(old, s1, d, path, now, r.conn)
     // TLS's step on the CRYPTO bytes the datagram added; it keeps the stash
     &&& qs_ensures_tls_step(s1, s2, now, r, feed_max(d))
     &&& s2.stash == s1.stash
@@ -559,6 +576,7 @@ pub open spec fn receive_mid_kp(
         &&& s2b.sec == sec_after(s2.kp, s2b.kp, s2.sec)
         &&& s2b == (SpecQuicServer { h3s: s2b.h3s, kp: s2b.kp, sec: s2b.sec, failed_lh: s2b.failed_lh, log: s2b.log, ..s2 })
         &&& rx_logged(s2, s2b, d)
+        &&& super::qs_late::only_app(s2.log, s2b.log)
         &&& exists|ok: bool, w: SpecQuicServer, wb: Seq<u8>| #[trigger] qs_ensures_feed(
             s2b,
             s3,

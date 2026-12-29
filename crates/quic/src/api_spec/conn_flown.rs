@@ -18,10 +18,10 @@ pub open spec fn flown(v: SpecConn) -> bool {
     &&& forall|p: (u64, u64)| #[trigger] v.crypto.ctx_h.flight_spec().contains(p) && p.0 < p.1 ==> rides(v.ld.now_state(), 1, (None, p))
 }
 
-/// No stream has data in flight.
+/// No stream that we did not reset has data in flight.
 #[verifier::opaque]
 pub open spec fn grounded(s: Streams) -> bool {
-    forall|id: u64, p: (u64, u64)| #[trigger] s.tx_flight(id).contains(p) ==> p.0 >= p.1
+    forall|id: u64, p: (u64, u64)| !s.send_reset(id) && #[trigger] s.tx_flight(id).contains(p) ==> p.0 >= p.1
 }
 
 /// A connection with nothing in flight.
@@ -30,6 +30,8 @@ pub proof fn lemma_flown_none(v: SpecConn)
         v.streams.streams matches Some(s) ==> grounded(s),
         v.crypto.ctx_i.ranges_held() == 0,
         v.crypto.ctx_h.ranges_held() == 0,
+        !(v.crypto.ctx_i.state() is ResetSent),
+        !(v.crypto.ctx_h.state() is ResetSent),
     ensures
         flown(v),
 {

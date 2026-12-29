@@ -232,8 +232,8 @@ proof fn lemma_not_first(h: Seq<Ev>, ys: Seq<Life>, ms: Seq<Life>, at: int, j: i
 proof fn lemma_resets_all(h: Seq<Ev>, cfg: SpecConfig, ys: Seq<Life>, ms: Seq<Life>)
     requires
         both_lives(h, ys, ms),
-        crate::reset_out::all_resets_heard(h, cfg, ys),
-        crate::own_reset::all_own_resets_heard(h, cfg, ys),
+        crate::reset_out::all_resets_heard(h, cfg, ys, ms),
+        crate::own_reset::all_own_resets_heard(h, cfg, ys, ms),
         resets_answered(h, cfg, ys, ms),
     ensures
         resets_all(h, cfg, ms),
@@ -257,7 +257,7 @@ proof fn lemma_resets_all(h: Seq<Ev>, cfg: SpecConfig, ys: Seq<Life>, ms: Seq<Li
 proof fn lemma_met_there(h: Seq<Ev>, cfg: SpecConfig, ys: Seq<Life>, ms: Seq<Life>, at: int, j: int, bad: bool)
     requires
         both_lives(h, ys, ms),
-        crate::heard_out::all_heard_out(h, cfg, ys) && crate::early_home::all_early(h, cfg, ys, ms),
+        crate::heard_out::all_heard_out(h, cfg, ys, ms) && crate::early_home::all_early(h, cfg, ys, ms),
         if bad { errors_answered(h, cfg, ys, ms) } else { packets_opened(h, cfg, ys, ms) },
         came_well(h, ms, at) && 0 <= j < ms.len() && there_for(h, ms[j], at),
     ensures
@@ -285,7 +285,7 @@ proof fn lemma_met_there(h: Seq<Ev>, cfg: SpecConfig, ys: Seq<Life>, ms: Seq<Lif
 proof fn lemma_met_first(h: Seq<Ev>, cfg: SpecConfig, ys: Seq<Life>, ms: Seq<Life>, j: int, bad: bool)
     requires
         both_lives(h, ys, ms),
-        crate::first_out::all_first_heard(h, cfg, ys),
+        crate::first_out::all_first_heard(h, cfg, ys, ms),
         if bad { errors_answered(h, cfg, ys, ms) } else { packets_opened(h, cfg, ys, ms) },
         0 <= j < ms.len() && ms[j].acts.len() > 0 && came_well(h, ms, born(ms[j])),
     ensures
@@ -301,7 +301,7 @@ proof fn lemma_met_first(h: Seq<Ev>, cfg: SpecConfig, ys: Seq<Life>, ms: Seq<Lif
             assert(ys.len() == ms.len() && same_life(ys[j], ms[j])) by {
                 reveal(same_lives);
             }
-            lemma_first_met(h, cfg, ys, j, ms[j], at, off, g, p, bad);
+            lemma_first_met(h, cfg, ys, ms, j, ms[j], at, off, g, p, bad);
         }
     }
 }
@@ -310,8 +310,8 @@ proof fn lemma_met_first(h: Seq<Ev>, cfg: SpecConfig, ys: Seq<Life>, ms: Seq<Lif
 proof fn lemma_packets_all(h: Seq<Ev>, cfg: SpecConfig, ys: Seq<Life>, ms: Seq<Life>)
     requires
         both_lives(h, ys, ms),
-        crate::heard_out::all_heard_out(h, cfg, ys) && crate::early_home::all_early(h, cfg, ys, ms),
-        crate::first_out::all_first_heard(h, cfg, ys),
+        crate::heard_out::all_heard_out(h, cfg, ys, ms) && crate::early_home::all_early(h, cfg, ys, ms),
+        crate::first_out::all_first_heard(h, cfg, ys, ms),
         packets_opened(h, cfg, ys, ms),
     ensures
         packets_all(h, cfg, ms),
@@ -333,8 +333,8 @@ proof fn lemma_packets_all(h: Seq<Ev>, cfg: SpecConfig, ys: Seq<Life>, ms: Seq<L
 proof fn lemma_errors_all(h: Seq<Ev>, cfg: SpecConfig, ys: Seq<Life>, ms: Seq<Life>)
     requires
         both_lives(h, ys, ms),
-        crate::heard_out::all_heard_out(h, cfg, ys) && crate::early_home::all_early(h, cfg, ys, ms),
-        crate::first_out::all_first_heard(h, cfg, ys),
+        crate::heard_out::all_heard_out(h, cfg, ys, ms) && crate::early_home::all_early(h, cfg, ys, ms),
+        crate::first_out::all_first_heard(h, cfg, ys, ms),
         errors_answered(h, cfg, ys, ms),
     ensures
         errors_all(h, cfg, ms),
@@ -678,8 +678,8 @@ proof fn lemma_accounts(r: Run, v: SpecServer, next: bool, y: Story)
         reveal(accounted_by);
     }
     lemma_lives_fine(t, h, cfg, y);
-    assert(both_lives(h, y.ls, ms) && crate::reset_out::all_resets_heard(h, cfg, y.ls) && crate::own_reset::all_own_resets_heard(h, cfg, y.ls) && crate::heard_out::all_heard_out(h, cfg, y.ls) && crate::early_home::all_early(h, cfg, y.ls, ms)
-        && crate::first_out::all_first_heard(h, cfg, y.ls)) by {
+    assert(both_lives(h, y.ls, ms) && crate::reset_out::all_resets_heard(h, cfg, y.ls, ms) && crate::own_reset::all_own_resets_heard(h, cfg, y.ls, ms) && crate::heard_out::all_heard_out(h, cfg, y.ls, ms) && crate::early_home::all_early(h, cfg, y.ls, ms)
+        && crate::first_out::all_first_heard(h, cfg, y.ls, ms)) by {
         reveal(both_lives);
         reveal(accounted_by);
         reveal(told_ok);

@@ -74,7 +74,7 @@ proof fn lemma_dgram_deaf(old: SpecServer, u: Unit, new: SpecServer, w: World, j
         j < dgram_next(old, u, new, w).ls.len(),
         deaf_on(w.ls[j], dgram_next(old, u, new, w).ls[j]),
 {
-    match route_spec(old.route, u->Datagram_d) {
+    match shell_route(old, u->Datagram_d, u->Datagram_from) {
         SpecRoute::Existing(c) => if old.slots.contains_key(c) {
             lemma_who_has(old, w, c);
             lemma_heard_none(old, new, w, c, old.hist.len() as int, draw_ix(old.hist), j);
@@ -107,7 +107,7 @@ proof fn lemma_work_deaf(old: SpecServer, u: Unit, new: SpecServer, w: World, j:
 }
 
 /// The states a transmit unit passes through, from one that has ended.
-proof fn lemma_chain_closes(old: SpecServer, slot: ConnId, now: u64, new: SpecServer, chain: Seq<SpecQuicServer>, paths: Seq<PathId>, j: int)
+pub proof fn lemma_chain_closes(old: SpecServer, slot: ConnId, now: u64, new: SpecServer, chain: Seq<SpecQuicServer>, paths: Seq<PathId>, j: int)
     requires
         sends_chain(old, slot, now, new, chain, paths),
         !(chain[0].h3s.conn.v_phase_spec() is Open),
@@ -244,7 +244,7 @@ proof fn lemma_call_ended(names: Seq<Seq<u8>>, a: SpecQuicServer, b: SpecQuicSer
 }
 
 #[verifier::spinoff_prover]
-pub(crate) proof fn lemma_unit_ended(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, k: int)
+pub proof fn lemma_unit_ended(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, k: int)
     requires
         server_ok_run(h, cfg, run, units),
         0 <= k < units.len(),

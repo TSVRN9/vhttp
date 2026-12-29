@@ -523,7 +523,7 @@ proof fn lemma_born_hist(old: SpecServer, u: Unit, new: SpecServer, c: ConnId)
 
 /// A `Tick` that a life gained in the unit is of the clock read the unit is.
 #[verifier::spinoff_prover]
-proof fn lemma_tick_new(h: Seq<Ev>, old: SpecServer, u: Unit, new: SpecServer, w: World, w2: World, j: int, n: int, at: int)
+pub proof fn lemma_tick_new(h: Seq<Ev>, old: SpecServer, u: Unit, new: SpecServer, w: World, w2: World, j: int, n: int, at: int)
     requires
         went_on(h, old, u, new, w, w2),
         0 <= j < w2.ls.len(),

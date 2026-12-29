@@ -155,7 +155,7 @@ pub proof fn lemma_live_transmit(old: SpecQuicServer, now: u64, new: SpecQuicSer
 {
     reveal(transmit_step);
     let i = qs_updated(old, now, p is Some);
-    let m = choose|m: SpecQuicServer| #[trigger] qs_aead_close(i, m, now) && qs_tx_kp(m, now, new, p, o);
+    let m = choose|m: SpecQuicServer| #[trigger] qs_poll_close(i, m, now) && qs_tx_kp(m, now, new, p, o);
     crate::qsg::kp::lemma_aead_close_kept(i, m, now);
     reveal(qs_tx_kp);
     reveal(h3s_step_transmit);

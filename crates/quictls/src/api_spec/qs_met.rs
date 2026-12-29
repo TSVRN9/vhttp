@@ -73,7 +73,7 @@ pub open spec fn walked(o: SpecQuicServer, d: Seq<u8>, now: u64, offs: Seq<nat>,
 /// The datagram `d` left out packet `i` of those that open, `p`, for one of `dropped_for`'s reasons. `took` marks the packets before it that were entered.
 pub open spec fn left_out(o: SpecQuicServer, n: SpecQuicServer, d: Seq<u8>, path: PathId, now: u64, off: nat, p: SpecPlain, took: Seq<bool>, offs: Seq<nat>, stop: nat, i: int) -> bool {
     let (c, ps) = (o.h3s.conn, opened_by(o, d, now));
-    &&& drops_by(o, n, d, path, now, took) && walked(o, d, now, offs, stop)
+    &&& drops_by(o, n, d, path, now, took) && walked(o, d, now, offs, stop) && offs == walk_offs(o, d, now)
     &&& 0 <= i < ps.len() && offs[i] == off && ps[i] == p && !took[i]
     &&& dropped_for(c, n.h3s.conn, path, d.len() as usize, rx_time(c, now), ps, took, i)
 }
@@ -81,7 +81,7 @@ pub open spec fn left_out(o: SpecQuicServer, n: SpecQuicServer, d: Seq<u8>, path
 /// The walk of `d` kept a packet in error, `h`, at `stop`, which was dropped for one of the reasons too.
 pub open spec fn error_out(o: SpecQuicServer, n: SpecQuicServer, d: Seq<u8>, path: PathId, now: u64, h: SpecPlain, took: Seq<bool>, offs: Seq<nat>, stop: nat) -> bool {
     let (c, ps) = (o.h3s.conn, opened_by(o, d, now));
-    &&& drops_by(o, n, d, path, now, took) && walked(o, d, now, offs, stop)
+    &&& drops_by(o, n, d, path, now, took) && walked(o, d, now, offs, stop) && offs == walk_offs(o, d, now)
     &&& error_by(o, d, now) matches Some((_, e)) && e == h
     &&& dropped_for(c, n.h3s.conn, path, d.len() as usize, rx_time(c, now), ps.push(h), took.push(false), ps.len() as int)
 }
@@ -112,11 +112,29 @@ pub proof fn lemma_walked(o: SpecQuicServer, d: Seq<u8>, now: u64) -> (r: (Seq<n
         d.len() <= quic::aead::MAX_UDP_PAYLOAD,
     ensures
         walked(o, d, now, r.0, r.1),
+        r.0 == walk_offs(o, d, now),
 {
     hide(rfc_open_datagram_kp);
-    reveal(walked);
     let c = o.h3s.conn;
-    lemma_walk_placed(d, rx_keys(o.keys, quic::api_spec::pipe_step::opens_1rtt(c)), o.kp, o.failed_lh, largest3(c), qs_nn(o), now, c.v_pto_spec())
+    let x = lemma_walk_placed(d, rx_keys(o.keys, quic::api_spec::pipe_step::opens_1rtt(c)), o.kp, o.failed_lh, largest3(c), qs_nn(o), now, c.v_pto_spec());
+    assert(walked(o, d, now, x.0, x.1)) by {
+        reveal(walked);
+    }
+    assert(walked_somewhere(o, d, now, x.0));
+    let offs = walk_offs(o, d, now);
+    assert(walked_somewhere(o, d, now, offs));
+    let stop = choose|stop: nat| #[trigger] walked(o, d, now, offs, stop);
+    (offs, stop)
+}
+
+/// The places of the packets that the walk over `d` opens (`walked`): the offsets that the log's entries for them name.
+pub open spec fn walk_offs(o: SpecQuicServer, d: Seq<u8>, now: u64) -> Seq<nat> {
+    choose|offs: Seq<nat>| #[trigger] walked_somewhere(o, d, now, offs)
+}
+
+/// `walked`, stopping somewhere.
+pub open spec fn walked_somewhere(o: SpecQuicServer, d: Seq<u8>, now: u64, offs: Seq<nat>) -> bool {
+    exists|stop: nat| #[trigger] walked(o, d, now, offs, stop)
 }
 
 /// A packet marked is among those marked.
@@ -264,6 +282,7 @@ proof fn lemma_met_here(o: SpecQuicServer, n: SpecQuicServer, d: Seq<u8>, path: 
         d.len() <= quic::aead::MAX_UDP_PAYLOAD,
         drops_by(o, n, d, path, now, took),
         walked(o, d, now, offs, stop),
+        offs == walk_offs(o, d, now),
         opens_at(d, off, rx_keys(o.keys, quic::api_spec::pipe_step::opens_1rtt(o.h3s.conn)), o.kp, largest3(o.h3s.conn), k),
         p.kind == k,
         match tries_at(o, d, off, k) {

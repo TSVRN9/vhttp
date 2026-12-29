@@ -308,12 +308,12 @@ pub open spec fn detected_at(r: LdRun, i: int, k: PacketKind, x: int) -> bool {
 }
 
 /// `pn` of space `k` is spent and not in flight.
-spec fn absent(r: LdRun, m: int, k: PacketKind, pn: u64) -> bool {
+pub open spec fn absent(r: LdRun, m: int, k: PacketKind, pn: u64) -> bool {
     &&& spent(r, m, k, pn)
     &&& forall|x: int| 0 <= x < r.at(m).fl[sp(k)].len() ==> (#[trigger] r.at(m).fl[sp(k)][x]).pn != pn
 }
 
-proof fn lemma_absent(r: LdRun, i: int, m: int, k: PacketKind, pn: u64)
+pub proof fn lemma_absent(r: LdRun, i: int, m: int, k: PacketKind, pn: u64)
     requires
         ld_ok(r),
         0 <= i <= m <= r.steps.len(),

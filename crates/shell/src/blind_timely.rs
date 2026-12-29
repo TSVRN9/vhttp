@@ -43,7 +43,7 @@ pub proof fn lemma_must_shut(h: Seq<Ev>, cfg: SpecConfig, l: Life, m: Life, a: S
 }
 
 /// Act `i` of `b`, one behind the first `k`, in `a`: it is behind the first `n`.
-proof fn lemma_behind(a: Seq<Act>, b: Seq<Act>, n: int, k: int, i: int) -> (p: int)
+pub proof fn lemma_behind(a: Seq<Act>, b: Seq<Act>, n: int, k: int, i: int) -> (p: int)
     requires
         strip(a) == strip(b),
         0 <= n <= a.len(),

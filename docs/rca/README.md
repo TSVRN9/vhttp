@@ -189,6 +189,7 @@ Trust boundary (accepted): the run file is plain text that git alone can produce
 - `2026-12-25-closing-from-an-old-clock.md`: HTTP/3's close inside the pump or after a reset candidate counted its closing period from the connection's last event, so it could be over as it began; every call now ensures a period that ends after the call's own time (C6).
 - `2026-12-25-validated-path-had-a-limit.md`: the amplification limit went on counting after the address was validated, so 2^64 bytes would have ended what may go there; now nothing is counted from the validation on (C6).
 - `2026-12-27-path-size-refused.md`: a small datagram with a path frame was refused unless the most a server may count from the address had no room for 1200 bytes; a duty that a limit excuses goes by the least it must count (C12).
+- `2026-12-28-late-path-response.md`: a path not validated got every path frame at once, however small, also after the client had answered too late for quic; only the first may be small now (C9).
 - `2026-12-26-first-close-refused.md`: a datagram that elicits nothing could go only from a connection already ending, so the close for a reason that ends nothing by itself was refused (C12).
 - `2026-12-26-close-answers-any-name.md`: a close said again was allowed only for a datagram to an ID the client had been told, though the server may answer whatever it attributes to the connection (C12).
 - `2026-12-27-empty-id-not-followed.md`: a client with the zero-length connection ID that moved got no path to be sent on: §9.5 was read of the empty ID too, and the clause for a move excused a missing ID whatever the reason; both now quote §5.1.1 (C12).
@@ -228,3 +229,4 @@ Trust boundary (accepted): the run file is plain text that git alone can produce
 - `2026-12-28-reuse-asked-of-the-active-path-alone.md`: a client back with an ID of ours that it had used at another address got no DCID, though that address's could be shared; `assign_dcid` now asks every path (`none_to_share`) (C6).
 - `2026-12-28-reply-in-the-turn.md`: a server that had read a request's stream error could answer it as a good one in the same turn, and then owed no RESET_STREAM (C12).
 - `2026-12-28-owed-answer-reset.md`: the statement let a RESET_STREAM stand for the 431, 421 or 501 owed, or cut it with H3_REQUEST_REJECTED; `frame_ok` and `resets_reasoned` narrowed (C12).
+- `2026-12-28-quick-ignored-the-seed.md`: `scripts/quick.sh` ran seed 0 whatever `SEED` was, so some reported five-seed runs were one; it takes `SEED` as `dev.sh` does (C11).

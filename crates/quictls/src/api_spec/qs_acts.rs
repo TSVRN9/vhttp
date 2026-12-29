@@ -82,6 +82,20 @@ pub open spec fn got_pkts(log: Seq<TlsCall>) -> Seq<SpecPlain>
     }
 }
 
+/// Where in their datagrams the packets taken lay, in the order of `got_pkts`.
+pub open spec fn got_places(log: Seq<TlsCall>) -> Seq<nat>
+    decreases log.len(),
+{
+    if log.len() == 0 {
+        Seq::empty()
+    } else {
+        match log.last() {
+            TlsCall::Got { off, .. } => got_places(log.drop_last()).push(off),
+            _ => got_places(log.drop_last()),
+        }
+    }
+}
+
 /// The Destination Connection ID the client chose for its first Initial, or a Retry gave it.
 pub open spec fn odcid_of(log: Seq<TlsCall>) -> Seq<u8> {
     log[0]->odcid
@@ -303,6 +317,10 @@ pub proof fn lemma_got_push(a: Seq<TlsCall>, e: TlsCall)
         got_pkts(a.push(e)) == match e {
             TlsCall::Got { p, .. } => got_pkts(a).push(p),
             _ => got_pkts(a),
+        },
+        got_places(a.push(e)) == match e {
+            TlsCall::Got { off, .. } => got_places(a).push(off),
+            _ => got_places(a),
         },
 {
     reveal(was_got);

@@ -218,12 +218,12 @@ pub proof fn lemma_cut_cat(o: LdRun, m: LdRun, n: LdRun, b: Seq<TlsCall>, c: Seq
 }
 
 /// One datagram's packets, entered after the log `a`, up to the one that ended the connection.
-pub proof fn lemma_cut_gots(top: nat, cfg: Seq<SpecCertChain>, tp: Seq<u8>, a: Seq<TlsCall>, d: Seq<u8>, gn: nat, ps: Seq<SpecPlain>, took: Seq<bool>, o: LdRun,
+pub proof fn lemma_cut_gots(top: nat, cfg: Seq<SpecCertChain>, tp: Seq<u8>, a: Seq<TlsCall>, d: Seq<u8>, offs: Seq<nat>, gn: nat, ps: Seq<SpecPlain>, took: Seq<bool>, o: LdRun,
     n: LdRun, now: u64)
     requires
         kinds_upto(o, n, ps, took, now, ack_tp_in(a)),
     ensures
-        log_cut(o, n, got_run(top, cfg, tp, a, d, gn, ps, took), a.len(), now),
+        log_cut(o, n, got_run(top, cfg, tp, a, d, offs, gn, ps, took), a.len(), now),
     decreases took.len(),
 {
     reveal_with_fuel(kinds_upto, 1);
@@ -232,11 +232,11 @@ pub proof fn lemma_cut_gots(top: nat, cfg: Seq<SpecCertChain>, tp: Seq<u8>, a: S
         lemma_cut_ran(o, n, a, a.len(), now);
     } else {
         let (t, p) = (took.drop_last(), ps[took.len() - 1]);
-        let g = got_run(top, cfg, tp, a, d, gn, ps, t);
+        let g = got_run(top, cfg, tp, a, d, offs, gn, ps, t);
         if took.last() {
             let m = choose|m: LdRun| #[trigger] ld_frames(o, m, taken_kinds(ps, t), now, ack_tp_in(a)) && ld_upto(m, n, of_kind(p.kind, p.frames), now, ack_tp_in(a));
-            lemma_ran_gots(top, cfg, tp, a, d, gn, ps, t, o, m, now);
-            let e = got_entry(top, cfg, tp, a, d, gn, p);
+            lemma_ran_gots(top, cfg, tp, a, d, offs, gn, ps, t, o, m, now);
+            let e = got_entry(top, cfg, tp, a, d, offs[took.len() - 1], gn, p);
             let b = g.push(e);
             let j = g.len() as int;
             assert(b.take(j) =~= g && b[j] == e);
@@ -246,7 +246,7 @@ pub proof fn lemma_cut_gots(top: nat, cfg: Seq<SpecCertChain>, tp: Seq<u8>, a: S
             assert(cut_at(o, n, b, a.len(), now, j, m));
             reveal(log_cut);
         } else {
-            lemma_cut_gots(top, cfg, tp, a, d, gn, ps, t, o, n, now);
+            lemma_cut_gots(top, cfg, tp, a, d, offs, gn, ps, t, o, n, now);
         }
     }
 }
@@ -350,14 +350,14 @@ pub proof fn lemma_ran_cat(o: LdRun, m: LdRun, n: LdRun, b: Seq<TlsCall>, c: Seq
 }
 
 /// One datagram's packets, entered after the log `a` (`got_run`).
-pub proof fn lemma_ran_gots(top: nat, cfg: Seq<SpecCertChain>, tp: Seq<u8>, a: Seq<TlsCall>, d: Seq<u8>, gn: nat, ps: Seq<SpecPlain>, took: Seq<bool>, o: LdRun,
+pub proof fn lemma_ran_gots(top: nat, cfg: Seq<SpecCertChain>, tp: Seq<u8>, a: Seq<TlsCall>, d: Seq<u8>, offs: Seq<nat>, gn: nat, ps: Seq<SpecPlain>, took: Seq<bool>, o: LdRun,
     n: LdRun, now: u64)
     requires
         ld_frames(o, n, taken_kinds(ps, took), now, ack_tp_in(a)),
     ensures
-        log_ran(o, n, got_run(top, cfg, tp, a, d, gn, ps, took), a.len(), now),
-        got_run(top, cfg, tp, a, d, gn, ps, took).len() >= a.len(),
-        got_run(top, cfg, tp, a, d, gn, ps, took).take(a.len() as int) == a,
+        log_ran(o, n, got_run(top, cfg, tp, a, d, offs, gn, ps, took), a.len(), now),
+        got_run(top, cfg, tp, a, d, offs, gn, ps, took).len() >= a.len(),
+        got_run(top, cfg, tp, a, d, offs, gn, ps, took).take(a.len() as int) == a,
     decreases took.len(),
 {
     if took.len() == 0 {
@@ -368,11 +368,11 @@ pub proof fn lemma_ran_gots(top: nat, cfg: Seq<SpecCertChain>, tp: Seq<u8>, a: S
         lemma_ran_none(o, n, a, now);
     } else {
         let (t, p) = (took.drop_last(), ps[took.len() - 1]);
-        let g = got_run(top, cfg, tp, a, d, gn, ps, t);
+        let g = got_run(top, cfg, tp, a, d, offs, gn, ps, t);
         if took.last() {
             let m = lemma_frames_split(o, n, taken_kinds(ps, t), of_kind(p.kind, p.frames), now, ack_tp_in(a));
-            lemma_ran_gots(top, cfg, tp, a, d, gn, ps, t, o, m, now);
-            let e = got_entry(top, cfg, tp, a, d, gn, p);
+            lemma_ran_gots(top, cfg, tp, a, d, offs, gn, ps, t, o, m, now);
+            let e = got_entry(top, cfg, tp, a, d, offs[took.len() - 1], gn, p);
             let b = g.push(e);
             assert(b.drop_last() =~= g);
             assert(b.take(a.len() as int) =~= g.take(a.len() as int));
@@ -385,7 +385,7 @@ pub proof fn lemma_ran_gots(top: nat, cfg: Seq<SpecCertChain>, tp: Seq<u8>, a: S
                 reveal_with_fuel(log_ran, 1);
             }
         } else {
-            lemma_ran_gots(top, cfg, tp, a, d, gn, ps, t, o, n, now);
+            lemma_ran_gots(top, cfg, tp, a, d, offs, gn, ps, t, o, n, now);
         }
     }
 }

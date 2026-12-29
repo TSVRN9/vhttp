@@ -465,7 +465,10 @@ pub proof fn lemma_lift_waited(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>
         lemma_gone_how(h, cfg, run, units, ts, i, c);
         if gone_else(h, a, at) {
             lemma_rest_else(h, a, g, at);
-        } else if failed_shut(h, cfg, l, a) {
+        } else if failed_shut(h, cfg, l, a) && crate::moved_over::failed_moved(h, cfg, l, m, a) {
+            assert(m == whole(run, units, ts)[j]) by {
+                reveal(same_life);
+            }
             crate::blind_gone::lemma_rest_failed(h, cfg, l, m, a, g);
         } else if moved_about(h, l) {
             lemma_moved(h, l, m);

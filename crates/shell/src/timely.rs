@@ -429,7 +429,7 @@ proof fn lemma_dgram_so(old: SpecServer, u: Unit, new: SpecServer, w: World, c: 
     if 0 <= j < w.ls.len() {
         lemma_so_same(u, w.ls[j].acts, ended);
     }
-    match route_spec(old.route, d) {
+    match shell_route(old, d, from) {
         SpecRoute::Existing(c1) => if old.slots.contains_key(c1) && delivered(old, c1, d, from, now, rnd, new) {
             assert(w.who.dom().contains(c1));
             if w.who[c1] == j {
@@ -464,7 +464,7 @@ proof fn lemma_born_slot(old: SpecServer, u: Unit, new: SpecServer)
     requires
         unit_ok(old, u, new),
         u is Datagram,
-        route_spec(old.route, u->Datagram_d) is NewInitial,
+        shell_route(old, u->Datagram_d, u->Datagram_from) is NewInitial,
         new.slots != old.slots,
     ensures
         new.slots.contains_key(new_slot(old, new)) && !old.slots.contains_key(new_slot(old, new)),
@@ -1015,7 +1015,7 @@ proof fn lemma_refuser_dgram(old: SpecServer, u: Unit, new: SpecServer, w: World
 {
     reveal(moved_next);
     let (d, from, now, rnd) = (u->Datagram_d, u->Datagram_from, u->Datagram_now, u->Datagram_rnd);
-    match route_spec(old.route, d) {
+    match shell_route(old, d, from) {
         SpecRoute::Existing(c) => {
             if old.slots.contains_key(c) && delivered(old, c, d, from, now, rnd, new) {
                 assert(old.slots.dom().contains(c));

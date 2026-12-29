@@ -54,14 +54,14 @@ pub open spec fn accounted_by(h: Seq<Ev>, cfg: SpecConfig, y: Story) -> bool {
         h,
         cfg,
         y.ls,
-    ) && crate::h3_run::seen_told(y.run, y.units) && crate::met_run::packets_met(y.run, y.units, h, cfg, y.ls) && crate::excused_run::packets_answered(y.run, y.units, h, cfg, y.ls) && crate::heard_out::all_heard_out(h, cfg, y.ls) && crate::first_out::all_first_heard(h, cfg, y.ls)
+    ) && crate::h3_run::seen_told(y.run, y.units) && crate::met_run::packets_met(y.run, y.units, h, cfg, y.ls) && crate::excused_run::packets_answered(y.run, y.units, h, cfg, y.ls) && crate::heard_out::all_heard_out(h, cfg, y.ls, y.whole()) && crate::first_out::all_first_heard(h, cfg, y.ls, y.whole())
     // until its handshake is complete a connection is where its client's first datagram came from: at each datagram that names it, by the whole acts
     && crate::early_home::all_early(h, cfg, y.ls, y.whole())
     // and so of the 1-RTT packets in the datagram that completes the handshake: taken up on a second pass, once it is complete
-    && crate::second_out::all_second_heard(h, cfg, y.ls)
+    && crate::second_out::all_second_heard(h, cfg, y.ls, y.whole())
     // and of the client's Stateless Resets whose first bytes name no connection there: each ended the connection it is for
-    && crate::reset_out::all_resets_heard(h, cfg, y.ls)
-    && crate::own_reset::all_own_resets_heard(h, cfg, y.ls)
+    && crate::reset_out::all_resets_heard(h, cfg, y.ls, y.whole())
+    && crate::own_reset::all_own_resets_heard(h, cfg, y.ls, y.whole())
     // clause E2 of what was received: at every wait, HTTP/3 and TLS had all of it that came in order
     && crate::used::used_told(cfg, y.run, y.units)
     // and TLS's messages are all in the CRYPTO streams `settled` speaks of

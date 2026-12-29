@@ -1557,6 +1557,16 @@ impl RecSpaces {
         self.clock
     }
 
+    /// Every place of the table of packets sent is taken (`records_total` at `MAX_RECORDS`).
+    pub fn table_full_core(&self) -> (r: bool)
+        requires
+            self.wf(),
+        ensures
+            r == (self.view().records_total >= MAX_RECORDS),
+    {
+        self.rec.table_full_core()
+    }
+
     /// D18: the pump has work (`rec_has_backlog`), on no budget (CONN-IF: the connection's budget-free getter).
     pub fn has_backlog_core(&self) -> (r: bool)
         requires

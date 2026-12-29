@@ -1053,7 +1053,7 @@ pub open spec fn conn_step_poll_transmit(old: SpecConn, new: SpecConn, now: u64,
     // §8.2.1: challenge data is what was drawn for the path.
     &&& r matches Some(d) ==> old.v_challenges_recorded(d)
     // P13.
-    &&& r matches Some(d) ==> path_expanded(d, old.v_budget_at(d.path))
+    &&& r matches Some(d) ==> path_expanded(d, old.v_budget_at(d.path), old.v_sent_at(d.path))
     // P14.
     &&& r matches Some(d) ==> new.v_dcid_unshared(d)
     // MC-18: a connection with nothing to send stays open, but for want of a packet number.
@@ -1119,6 +1119,7 @@ pub open spec fn conn_step_poll_transmit(old: SpecConn, new: SpecConn, now: u64,
     &&& conn_credits_sent(old, new)
     // CONN-IF (QC6A2-R10): the recovery pump's progress (conn/rec_view.rs).
     &&& conn_ld_sent(old, new, r is None)
+    &&& r is None && crate::conn::conn_table_stuck(new) ==> crate::conn::conn_table_stuck(old)
     // RFC 9000 §10: a silent end has its ground (conn/stream_count.rs).
     &&& conn_tx_ended(old, new)
     // N7 (COORD-R3): the paths held (api_spec/conn_paths.rs).
@@ -1136,6 +1137,7 @@ pub open spec fn conn_step_poll_transmit(old: SpecConn, new: SpecConn, now: u64,
     &&& crate::conn::log_spun(new.v_out_log(), new.paths.spin)
     // RFC 9001 §4.9: the handshake's spaces (api_spec/crypto_log.rs).
     &&& crate::api_spec::crypto_log::hs_same(old, new)
+    &&& crate::api_spec::crypto_log::spaces_unrevived(old, new)
     // 9b P4: the recorded close (api_spec/p9c.rs, conn/stream_count.rs).
     &&& close_tx_ok(old, r)
     &&& crate::api_spec::acks::conn_acks_told(old, new, r)

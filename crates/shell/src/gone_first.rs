@@ -870,6 +870,24 @@ pub(crate) proof fn lemma_slot_after(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecS
     crate::compose::lemma_run_cfg(h, cfg, run, units, m);
 }
 
+/// The unit that took the first packet past the view did not end the life with a transmit: all that a transmit adds is a datagram sent.
+#[verifier::spinoff_prover]
+proof fn lemma_first_goes_on(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, m: int, j: int, v: int)
+    requires
+        server_ok_run(h, cfg, run, units),
+        0 <= m < units.len(),
+        0 <= j < led_of(run, units, m + 1).0.ls.len(),
+        led_of(run, units, m).0.ls[j].acts.len() <= v < led_of(run, units, m + 1).0.ls[j].acts.len(),
+        !(led_of(run, units, m + 1).0.ls[j].acts[v] is Sent),
+    ensures
+        !crate::judged_run::ends_here(run[m], units[m], run[m + 1], led_of(run, units, m + 1).0, j),
+{
+    hide(server_ok_run);
+    if units[m] is Transmit {
+        crate::home_end::lemma_transmit_acts(h, cfg, run, units, m, j);
+    }
+}
+
 #[verifier::spinoff_prover]
 proof fn lemma_run_first(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ls: Seq<Life>, m: int, i: int, c: ConnId, j: int, x: Addr, v: int)
     requires
@@ -909,6 +927,7 @@ proof fn lemma_run_first(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, unit
     assert(ls[j].tp == w.ls[j].tp);
     lemma_unit_first(h, cfg, ls[j], run[m], units[m], run[m + 1], w, w1, fs, c, j, x, v);
     assert(w.ls[j].acts.len() > 0);
+    lemma_first_goes_on(h, cfg, run, units, m, j, v);
     lemma_ender_whole(h, cfg, run, units, m, c, j);
     lemma_unit_of(h, cfg, run, units, m);
     lemma_quiet_now(run[m], units[m], run[m + 1]);

@@ -116,7 +116,7 @@ pub proof fn lemma_reads_settle(o: SpecQuicServer, n: SpecQuicServer, a0: Seq<Ap
 /// AEAD_LIMIT_REACHED's check: nothing, or a close.
 pub proof fn lemma_reads_aead(o: SpecQuicServer, n: SpecQuicServer, now: u64)
     requires
-        qs_aead_close(o, n, now),
+        qs_aead_close(o, n, now) || qs_poll_close(o, n, now),
     ensures
         conn_rx_run(o.h3s.conn, n.h3s.conn, Seq::empty()),
         conn_read_still(o.h3s.conn, n.h3s.conn),
@@ -274,7 +274,7 @@ pub proof fn lemma_reads_transmit(old: SpecQuicServer, now: u64, new: SpecQuicSe
 {
     reveal(transmit_step);
     let i = qs_updated(old, now, p is Some);
-    let m = choose|m: SpecQuicServer| #[trigger] qs_aead_close(i, m, now) && qs_tx_kp(m, now, new, p, out);
+    let m = choose|m: SpecQuicServer| #[trigger] qs_poll_close(i, m, now) && qs_tx_kp(m, now, new, p, out);
     lemma_reads_aead(i, m, now);
     reveal(qs_tx_kp);
     let dg = choose|dg: Option<SpecOutDatagram>| #[trigger] h3s_step_transmit(m.h3s, new.h3s, now, dg)

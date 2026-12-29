@@ -780,3 +780,31 @@ it passed with one lemma for each source and the premises handed between them un
 - **A packed-flags word that decodes to a struct** (`flags_sum(class, flags) == *s`): the struct equality, not the per-bit facts, is what costs, and it grows fast
   with the fields. `h3::qpack::section_dec::pack` stood at 27% with 14 flags; a 15th bit in the same word timed out, also split into helper lemmas with every
   field asserted. A new flag as a field of the record beside the word cost nothing.
+
+## From cl-close-opened
+- **A quantifier over `clocks(h)[k] <= q < clocks(h)[k + 1]` triggered on `clocks(h)[k]` feeds itself** (the term at `k + 1` instantiates it again): a lemma that
+  only passes it on ran out with every other spec hidden. Name it in an opaque spec fn and reveal it where it is used (`shell::critic::busy::all_lucky`).
+
+## A `forall` over an open spec in a `requires` (quictls, 2026-12-28)
+`logrx::lemma_rx_log` gained `opens_each` (a `forall` whose body is the large open spec `opened_at`) and went from under the cap to 103%.
+Three splits moved nothing; `#[verifier::opaque]` on the `forall`, revealed at its two users, took it to 82%. Try that before splitting.
+The same day a new opaque conjunct of a bundle (`drops_by`'s `places_by`) showed as `rlimit exceeded` in callers, not as a failed assert:
+they needed the `reveal` or a `requires` that had not been passed down (`qs_met::lemma_met_here`, `offs == walk_offs`).
+
+## From cl-recpaths
+- **Every obligation after some point fails, `assert` of an `ensures` just assumed included**: something assumed diverges, and `--profile` shows nothing (a few hundred
+  cheap instantiations). Bisect with `assume(false)`, then with `assert(x); assume(false)`. In `shell::paths_counted` the ones found were a `reveal(accounts_woven)`
+  inside a gathering fn, an open `forall` spec in a callee's `ensures` (`all_taken`: `hide` it) and an `ensures` over `whole(..)[j]` with a prefix of `whole_of(..)[j]`.
+  What got through: each in a lemma of its own over abstract `Life`/`Seq<Act>`, and the end stated at the last view, where no prefix or transfer is needed.
+
+## Context that a new premise brings (cl-echofull2)
+
+- A quantified premise (`forall|j| .. known(ms[j])`) in a heavy context (a run's requires) can make the check of one call loop although each
+  `assert` alone passes. Wrap it in an `#[verifier::opaque]` spec and `reveal` it in the one lemma that instantiates it (`blind_rest::all_gone`,
+  `blind_recv::both_timed`).
+- `hide(X)` in a fn whose context never names `X` crashes Verus ("undeclared variable fuel%X"). `dev.sh` then drops every `hide(X)` of the
+  target set and remembers it, so other fns of the set "fail" at 150%. Check the changed fn alone (`dev.sh crate/mod/fn`), remove its `hide`.
+- A precondition that does not hold shows as an rlimit blow-up (one call, 484%): read the errors above the profile first.
+- A lemma over budget that splitting by cases does not save: give each fact that a heavy lemma gets from a call its own small caller, and state
+  take/skip/concat equalities in generic lemmas over plain `Seq<T>` arguments. `assert(false);` moved down a body and `scripts/dev.sh` finds the
+  line where the cost jumps (`assume(false);` before a line costs what stands above it); remove it before committing.

@@ -64,11 +64,13 @@ pub closed spec fn x_bstep() -> nat {
 /// pins `initial_max_data` to at most `LOCAL_MAX_DATA` (1 MiB), which bounds the receive rings' pages.
 /// Raised by F-QREC (ruling R5, 2026-12-03) by recovery's growth to its derived `rec_mem_cap`. CONN-MEM (2026-12-09,
 /// CMEM-R1): `Connection::lemma_mem` proves `mem_len() <= conn_mem_cap()` from `wf`, every field's bytes summed
-/// (`conn::mem::conn_mem_sum`, 4,433,401 bytes), in place of the hand-typed sum of `lemma_conn_mem_parts`. Raised
+/// (`conn::mem::conn_mem_sum`, 4,434,681 bytes), in place of the hand-typed sum of `lemma_conn_mem_parts`. Raised
 /// from 0x42_0000 (2026-12-27) for the RTT bases each loss batch keeps, one a path of 16 (128 KiB); h3's cap and the glue's queue gave up what
-/// they did not need, so `mem_qs`, the server's share per connection, stays.
+/// they did not need, so `mem_qs`, the server's share per connection, stays. Raised by 1280 bytes (2026-12-28) for the challenge
+/// data a path keeps (`path::Past`, 80 bytes a path of 16); the glue's queue (`H3S_PENDING_BYTES`) gave them up, so `mem_h3s` and
+/// `mem_qs` stay.
 pub closed spec fn conn_mem_cap() -> nat {
-    0x43_A600
+    0x43_AB00
 }
 
 // ---------------------------------------------------------------------------------------------------------------------
@@ -151,7 +153,7 @@ pub proof fn lemma_conn_cost_values()
         c_conn_byte() == 0x4_0000,
         c_conn_call() == 0x4_0000,
         x_bstep() == 0x15_0000,
-        conn_mem_cap() == 0x43_A600,
+        conn_mem_cap() == 0x43_AB00,
         c_route_level() == 0x400,
         c_route_call() == 0x1_0000,
         route_mem_cap() == 0x10_0000,
