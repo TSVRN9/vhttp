@@ -540,7 +540,7 @@ impl ConnApi for Connection {
 
     fn takes_reset(&self, tail: &[u8; 16], q: PathId, Tracked(b): Tracked<&mut Budget>) -> (r: bool) {
         proof {
-            lemma_bridge_reset_matches();
+            crate::api_spec::conn_vocab::unfold::lemma_unfold_v_reset_matches_on(self.view_spec(), tail@, q);
         }
         tick(Tracked(b), X_TAKES);
         Connection::takes_reset(self, tail, q)

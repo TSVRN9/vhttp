@@ -18,7 +18,6 @@ use crate::master::*;
 use crate::outs::*;
 use crate::theorem::*;
 use crate::wrote::*;
-use quic::api_spec::conn_api::route_spec;
 use quic::cid_went::gone_under;
 use quic::datagram::{PathId, SpecOutDatagram, SpecOutPacket};
 use quic::frame::SpecFrame;
@@ -342,7 +341,7 @@ proof fn lemma_unit_reset(old: SpecServer, u: Unit, new: SpecServer, c: ConnId)
             let d = ev_data(new.hist[n]);
             &&& u is Datagram && u->Datagram_d == d
             &&& new.hist == old.hist.push(new.hist.last()) && new.hist.last() is Recv
-            &&& route_spec(old.route, d) == SpecRoute::Existing(c) || route_spec(old.route, d) == SpecRoute::Reset(c)
+            &&& shell_route(old, d, u->Datagram_from) == SpecRoute::Existing(c) || shell_route(old, d, u->Datagram_from) == SpecRoute::Reset(c)
             &&& d.len() >= 21 && reset_told(new.slots[c].q.h3s.conn, d.subrange(d.len() - 16, d.len() as int))
         }),
 {
@@ -514,7 +513,7 @@ proof fn lemma_new_reset(old: SpecServer, u: Unit, new: SpecServer, w: World, j:
 spec fn reset_to(old: SpecServer, u: Unit, w: World, c: ConnId, j: int) -> bool {
     &&& w.who.contains_key(c) && w.who[c] == j
     &&& u is Datagram
-    &&& route_spec(old.route, u->Datagram_d) == SpecRoute::Existing(c) || route_spec(old.route, u->Datagram_d) == SpecRoute::Reset(c)
+    &&& shell_route(old, u->Datagram_d, u->Datagram_from) == SpecRoute::Existing(c) || shell_route(old, u->Datagram_d, u->Datagram_from) == SpecRoute::Reset(c)
 }
 
 proof fn lemma_prefixed(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, k: int)

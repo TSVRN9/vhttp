@@ -194,6 +194,7 @@ pub proof fn lemma_unit_covers(d: nat, n: nat)
     let a = quictls::api::c_qs_byte();
     let u = quictls::api::c_qs_unit() + 0x1_0000 * 24;
     assert(x_unit(n) >= 0x4000_0000_0000);
+    assert(TAKE_SCAN + TAKER_SCAN <= 0x20_0000) by (compute);
     assert(B_PUMP == 8192 && quic::aead::MAX_UDP_PAYLOAD == 65535 && QS_EVENTS_CAP == 0x10_0150 && MAX_DATAGRAM == 1200);
     assert(x_q(d + QS_EVENTS_CAP as nat + B_PUMP as nat) == a * (d + 1057105) + u);
     quic::api::cost::lemma_conn_cost_values();

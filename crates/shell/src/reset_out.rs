@@ -467,6 +467,14 @@ pub(crate) proof fn lemma_reset_unit(old: SpecServer, u: Unit, new: SpecServer, 
 {
     let (d, from, t, rnd) = (u->Datagram_d, u->Datagram_from, u->Datagram_now, u->Datagram_rnd);
     assert(dispatch_ok(old, d, from, t, rnd, new));
+    assert(takes_token(old.slots[c], d, from)) by {
+        reveal(takes_token);
+        reveal(holds_addr);
+        let p = choose|p: PathId| #[trigger] old.slots[c].addrs.contains_key(p) && old.slots[c].addrs[p] == from;
+        assert(d.skip(d.len() - 16) =~= d.subrange(d.len() - 16, d.len() as int));
+        assert(old.slots[c].q.h3s.conn.v_reset_matches_on(d.skip(d.len() - 16), p));
+    }
+    assert(shell_route(old, d, from) == SpecRoute::Reset(c));
     let (p, q) = (old.slots[c].q, new.slots[c].q);
     let tail = d.subrange(d.len() - 16, d.len() as int);
     assert(d.skip(d.len() - 16) =~= tail);
