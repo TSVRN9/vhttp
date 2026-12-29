@@ -375,8 +375,12 @@ proof fn lemma_unit_reset(old: SpecServer, u: Unit, new: SpecServer, c: ConnId)
             assert(quic::api::conn::conn_inv(p.h3s.conn)) by {
                 reveal(conns_fine);
             }
-            if p.h3s.conn.v_reset_matches(tail) {
-                quictls::resets::lemma_reset_quiet(p, tail, now, q, ev);
+            let ev2 = choose|ev: Seq<AppEvent>| #[trigger] qs_reset_step(p, tail, now, q, ev) && reset_on_path(old.slots[c], from, tail, now, q, ev);
+            let path = choose|path: PathId| #[trigger] old.slots[c].addrs.contains_key(path) && old.slots[c].addrs[path] == from
+                && quictls::api::qs_reset_at(p, tail, path, now, q, ev2);
+            quictls::resets::lemma_reset_heard_on(p, tail, path, now, q, ev2);
+            if p.h3s.conn.v_reset_matches_on(tail, path) {
+                quictls::resets::lemma_reset_quiet(p, tail, path, now, q, ev2);
             }
         },
         _ => {
