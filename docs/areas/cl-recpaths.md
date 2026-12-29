@@ -334,6 +334,12 @@ Not done, so `gone_excused` keeps `!one_address`:
 - the TLS and birth arms (`gone_tls`, born connections), which read `rtt(x)`;
 - the proof at the views of `paths_told`, `on_the_road` and `stays`.
 
+## Open: a close held back after a packet that has us retire IDs, several addresses (row mm-rec-paths)
+
+`closed_held` no longer says `!asks_retire` of the packet (phase-srv-int), so such a close needs `gone_ok`. One address: proved
+(`gone_first::took_whole`). Several: `gone_paths_took` excuses the packet (`took_or_retires`), so nothing says how long the connection was kept,
+and `gone_held::lemma_moved_held` asks for `took_whole`. Whoever joins `Gone` of a client that moved owes the period for that packet.
+
 ## The join (recpaths6 owns it, after recpaths3): what stands between these lemmas and `act_ok`
 
 `act_ok` cannot call them yet: each still takes a premise no run gives, and `act_ok` takes none. So the uncalled lines stay. Merged into
