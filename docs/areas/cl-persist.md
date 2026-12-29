@@ -74,7 +74,7 @@ Done: the critic for a wrong `max_ack_delay` (`critic::rtt::lemma_loss_by_anothe
 
 `named_between` now takes a packet strictly between the pair (`i < m < j`).
 
-Open, row mm-persist-late-ack: `named_between` is to count only ACK frames read before the later of the pair's two `Lost` acts. The server already flags records that way (`acked_before` is set before the batch is declared). The proof does not know it:
-`heard_to` says the acts name what the steps read, not where among the acts. Needed: an ACK frame's `Opened` act stands before the `Lost`
-acts of the passes that follow it, kept as a fact of the batches' flags (`home_lots::stamps`).
+Done (row mm-persist-late-ack): `named_between` also asks that the ACK frame was read while one of the pair was not yet lost, so a frame read after both losses excuses nothing
+(`critic::rtt::lemma_late_ack_excuses_rejects`). The server meets it unchanged: recovery sets `acked_before` when a packet is sent, so the frame is read before the batch is
+declared. The proof carries that in `flags::flags_early` (part of `home_lots::stamps`), and `acked_run::placed` hands every weave step the ACK frames recovery had read.
 
