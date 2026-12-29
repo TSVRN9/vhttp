@@ -45,3 +45,20 @@ not start draining. It is `reset`'s body without the receipt. The token lookup i
 1. quic `packets_taken` with its clause (quic, quictls, h3s API). 2. `Unit::Told`, `unit_step`, `unit_turn`, `run_ok`; every `match` on `Unit` in the
 shell (about 118 files name it; most arms are `Timer`'s). 3. `moved_next` and the ledger's lemmas. 4. Exec, `server_ok_run`'s proof.
 5. `resets_left::reset_corner` shrinks; the test `respond_g::a_reset_behind_another_connections_id_is_heard` loses its `#[ignore]`.
+
+## Step 1, state (2026-12-29)
+
+Done in quic, verified on five seeds by module (and quick.sh quic once, before the two lemmas):
+
+- `RecvPns` counts the packet numbers it processed; `Connection::packets_taken(k)` returns it. This replaces the single
+  `packets_taken() == rx_log.len()` of the sketch above: the receive loop's contract is untouched.
+- `Connection::lemma_logged_takes`: open before and after one `conn_rx_logged` step, a log that moved means some space has a
+  number it had not.
+
+Not done, and next:
+
+- quictls gives the shell only its own log (`qs_taken::rx_logged`), not `conn_rx_logged` of each pass. It needs one more clause,
+  composed over the passes of `QuicServerG::receive`: the log moved ==> `quic::rfc_conn::taken_new(o.h3s.conn, n.h3s.conn)`,
+  and the numbers only grow (`taken_within`). The other way (the log stood ==> the counts are equal) follows from `recs_told`.
+- The query through `ConnApi`, `H3ServerApi`, `QuicServerApi`.
+- Then `Unit::Told`, `moved_next` and the dispatch, as above. No shell file is changed yet, and `reset_corner` is as it was.
