@@ -481,8 +481,6 @@ pub proof fn lemma_lift_answered(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServe
     ensures
         answered_ok(h, cfg, ls, at),
 {
-    hide(route_spec);
-    hide(server_ok_run);
     let k = lemma_added(h, cfg, run, units, at);
     let (old, u, new) = (run[k], units[k], run[k + 1]);
     let (now, from, d) = (h[at]->Recv_now, h[at]->Recv_from, h[at]->Recv_bytes);
@@ -512,8 +510,6 @@ proof fn lemma_answered_unit(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, 
     ensures
         answered_ok(h, cfg, ls, at),
 {
-    hide(route_spec);
-    hide(server_ok_run);
     let (old, u, new) = (run[k], units[k], run[k + 1]);
     let (now, from, d) = (h[at]->Recv_now, h[at]->Recv_from, h[at]->Recv_bytes);
     if let SpecRoute::Reset(c) = route_spec(old.route, d) {
@@ -555,8 +551,6 @@ proof fn lemma_answered_else(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, 
     ensures
         answered_ok(h, cfg, ls, at),
 {
-    hide(route_spec);
-    hide(server_ok_run);
     lemma_version(h, cfg, run, units, k, at);
     lemma_reset(h, cfg, run, units, ls, k, at);
     reveal(answered_ok);

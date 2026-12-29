@@ -226,7 +226,7 @@ proof fn lemma_refed_plain(s2: SpecQuicServer, d: Seq<u8>, path: PathId, now: u6
 
 /// `receive`'s steps before its pump.
 #[verifier::spinoff_prover]
-proof fn lemma_receive_plain(old: SpecQuicServer, d: Seq<u8>, path: PathId, now: u64, r: SpecRand, new: SpecQuicServer, ev: Seq<AppEvent>,
+pub(crate) proof fn lemma_receive_plain(old: SpecQuicServer, d: Seq<u8>, path: PathId, now: u64, r: SpecRand, new: SpecQuicServer, ev: Seq<AppEvent>,
     s1: SpecQuicServer, s2: SpecQuicServer, s2b: SpecQuicServer, s3: SpecQuicServer, s3c: SpecQuicServer)
     requires
         receive_mid_kp(old, d, path, now, r, new, ev, s1, s2, s2b, s3, s3c),

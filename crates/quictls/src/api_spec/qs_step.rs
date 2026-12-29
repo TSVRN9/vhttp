@@ -188,6 +188,8 @@ pub open spec fn transmit_step(
 ) -> bool {
     &&& exists|m: SpecQuicServer| #[trigger] qs_aead_close(qs_updated(old, now, r is Some), m, now) && qs_tx_kp(m, now, new, r, out)
     // C34 (ruling COORD-R6): every request h3 lets the application answer is held, every byte h3 emitted sent or queued.
+    // A send leaves recovery's queue empty, if it was: it gives up a packet only then, and takes it in at once.
+    &&& !quic::conn::v_has_records(old.h3s.conn) ==> !quic::conn::v_has_records(new.h3s.conn)
     &&& h3s_held_ok(new.h3s)
     // HTTP/3 of an open connection has started and been told all that the streams had for it.
     &&& h3_on(new)

@@ -67,6 +67,17 @@ pub open spec fn token_alone(h: Seq<Ev>, a: Seq<Act>, d: Seq<u8>, to: Addr) -> b
     d.len() >= 21 && exists|i: int| #[trigger] token_at(h, a, d, to, i)
 }
 
+/// Every datagram that the acts `a` sent went under an ID that the client had given by them: its first, or one of a frame received.
+#[verifier::opaque]
+pub open spec fn sent_known(h: Seq<Ev>, a: Seq<Act>) -> bool {
+    forall|n: int, c: Seq<u8>, to: Addr| 0 <= n < a.len() && #[trigger] sent_with(h, a[n], c, to) ==> theirs(frames_in(h, a), a, c)
+}
+
+/// The acts `a` have no token in `d` to take for a Stateless Reset, and it is not for want of the frame behind an ID they sent to.
+pub open spec fn token_not(h: Seq<Ev>, a: Seq<Act>, d: Seq<u8>, to: Addr) -> bool {
+    !token_alone(h, a, d, to) && sent_known(h, a)
+}
+
 /// The first bytes of `h[at]` name no connection there.
 pub open spec fn names_nobody(h: Seq<Ev>, ls: Seq<Life>, at: int) -> bool {
     dcid_of(ev_data(h[at])) matches Some(x) ==> forall|j: int| #![trigger ls[j]] alive(h, ls, at).contains(j) ==> x != ls[j].odcid && !issued_id(h, ls[j], x)
@@ -96,7 +107,7 @@ pub open spec fn given_elsewhere(h: Seq<Ev>, ls: Seq<Life>, at: int, j: int) -> 
 #[verifier::opaque]
 pub open spec fn reset_heard(h: Seq<Ev>, cfg: SpecConfig, l: Life, at: int) -> bool {
     until_tick(l, tick_of(h, at)) is Some && !gone_by(l, at) ==> exists|m: int| #[trigger]
-        there_by(h, l, at, m) && had_by(l, at, m) && (was_over(h, cfg, l, m, at) || !token_alone(h, l.acts.take(m), ev_data(h[at]), ev_peer(h[at]))
+        there_by(h, l, at, m) && had_by(l, at, m) && (was_over(h, cfg, l, m, at) || token_not(h, l.acts.take(m), ev_data(h[at]), ev_peer(h[at]))
             || reset_then(l, m, at))
 }
 
@@ -182,6 +193,66 @@ proof fn lemma_acts_told(h: Seq<Ev>, a: Seq<Act>, q: SpecQuicServer, d: Seq<u8>,
     assert(sent_log(q)[x] == out[x].packets);
     assert(quic::cid_went::gone_under(out, c));
     assert(token_by(g, out, i, s, c, t));
+}
+
+/// An open connection's life sent under the client's IDs alone.
+#[verifier::spinoff_prover]
+pub(crate) proof fn lemma_sent_known(h: Seq<Ev>, cfg: SpecConfig, l: Life, s: SpecSlot)
+    requires
+        view_known(h, cfg, l, s),
+        slot_sound(s.q),
+        s.q.h3s.conn.v_phase_spec() is Open,
+    ensures
+        sent_known(h, l.acts),
+{
+    let q = s.q;
+    reveal(view_known);
+    crate::dropped::lemma_sound_fit(q);
+    assert(quictls::api_spec::qs_opens::opens_ready(q)) by {
+        reveal(slot_sound);
+        quictls::api_spec::qs_opens::lemma_opens_ready(q);
+    }
+    lemma_slot_facts(h, cfg, l, q);
+    assert(quic::rfc_conn::ends_of(q.h3s.conn).cs == first_scid(l.acts)) by {
+        reveal(crate::reason_ids::slot_facts);
+    }
+    crate::credit::lemma_in_log(h, cfg.chains, l, q.log);
+    assert(bare(frames_in(h, l.acts)) == rx_specs(rx_of(q.h3s.conn.rx_log))) by {
+        reveal(pkts_told);
+        quictls::api_spec::qs_credit::lemma_rx_plain(q.h3s.conn.rx_log);
+    }
+    assert(quic::api::conn::conn_inv(q.h3s.conn)) by {
+        reveal(slot_sound);
+    }
+    lemma_acts_known(h, l.acts, q);
+}
+
+/// What the connection's logs have of the IDs it sent under, the acts have.
+#[verifier::spinoff_prover]
+proof fn lemma_acts_known(h: Seq<Ev>, a: Seq<Act>, q: SpecQuicServer)
+    requires
+        bare(frames_in(h, a)) == rx_specs(rx_of(q.h3s.conn.rx_log)),
+        sents(a) == sent_log(q),
+        quic::rfc_conn::ends_of(q.h3s.conn).cs == first_scid(a),
+        quic::api::conn::conn_inv(q.h3s.conn),
+        q.h3s.conn.v_phase_spec() is Open,
+    ensures
+        sent_known(h, a),
+{
+    reveal(sent_known);
+    let (v, fs) = (q.h3s.conn, frames_in(h, a));
+    let (g, out) = (rx_specs(rx_of(v.rx_log)), v.out_log);
+    quic::api_spec::conn_vocab::unfold::lemma_unfold_v_out_log(v);
+    quic::rfc_resets::lemma_sent_given(v);
+    assert forall|n: int, c: Seq<u8>, to: Addr| 0 <= n < a.len() && #[trigger] sent_with(h, a[n], c, to) implies theirs(fs, a, c) by {
+        let x = lemma_sent_log(a, n);
+        assert(sent_log(q)[x] == out[x].packets);
+        assert(out[x].packets.len() > 0 && out[x].packets[0].dcid == c);
+        if c != first_scid(a) {
+            let i = choose|i: int| 0 <= i < g.len() && ((#[trigger] g[i]) matches SpecFrame::NewConnectionId { cid, .. } && cid == c);
+            assert(bare(fs)[i] == fs[i].f);
+        }
+    }
 }
 
 /// An open connection whose life the datagram is a reset for has registered the token.
@@ -714,6 +785,32 @@ pub(crate) proof fn lemma_held_match(q: SpecQuicServer, t: Seq<u8>)
     quic::api_spec::conn_vocab::unfold::lemma_unfold_v_tokens_in_sync(v);
 }
 
+/// `lemma_sent_known` of the life that an open slot leads when unit `k` takes its datagram up.
+#[verifier::spinoff_prover]
+pub(crate) proof fn lemma_known_at(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, k: int, c: ConnId)
+    requires
+        server_ok_run(h, cfg, run, units),
+        run_ok(h, cfg, run, units),
+        0 <= k < units.len(),
+        units[k] is Datagram,
+        run[k].hist.is_prefix_of(h),
+        run[k].cfg == cfg,
+        run[k].slots.contains_key(c),
+        run[k].slots[c].q.h3s.conn.v_phase_spec() is Open,
+    ensures
+        sent_known(h, led_of(run, units, k).0.ls[led_of(run, units, k).0.who[c]].acts),
+{
+    hide(server_ok_run);
+    let s = run[k];
+    assert(unit_ok(s, units[k], run[k + 1]) && unit_turn(s, units[k]));
+    assert(slot_sound(s.slots[c].q) && s.slots[c].q.v_conn_spec().v_tokens_in_sync()) by {
+        reveal(slots_sound);
+        reveal(tokens_synced);
+    }
+    lemma_view_known(h, cfg, run, units, k, c);
+    lemma_sent_known(h, cfg, led_of(run, units, k).0.ls[led_of(run, units, k).0.who[c]], s.slots[c]);
+}
+
 /// One datagram, one life.
 #[verifier::spinoff_prover]
 proof fn lemma_one_reset(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ls: Seq<Life>, at: int, j: int)
@@ -748,6 +845,8 @@ proof fn lemma_one_reset(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, unit
             crate::over_why::lemma_was_over(h, cfg, run, units, ls, k, c, j);
         } else if token_alone(h, ls[j].acts.take(m), ev_data(h[at]), ev_peer(h[at])) {
             lemma_open_reset(h, cfg, run, units, ls, k, c, j, at);
+        } else {
+            lemma_known_at(h, cfg, run, units, k, c);
         }
         assert(there_by(h, ls[j], at, m));
     }

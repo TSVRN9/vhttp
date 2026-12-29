@@ -290,7 +290,8 @@ pub open spec fn conn_pn_spent(c: SpecConn, k: PacketKind) -> bool {
 /// A Closed connection stays Closed, and what is left to free of it (`backlog_step`'s measure) never grows, so the pumps
 /// that free it are bounded and its slot goes (RFC 9000 §10: an ended connection's state is discarded).
 pub open spec fn conn_ended_less(old: SpecConn, new: SpecConn) -> bool {
-    &&& shut_went(old.v_phase_spec(), old.lc.lc.deadline_spec(), old.now, old.v_pto_spec(), new.v_phase_spec(), new.lc.lc.deadline_spec(), new.now, new.v_pto_spec())
+    &&& shut_went(old.v_phase_spec(), old.lc.lc.deadline_spec(), old.now, old.v_pto_spec(), old.v_closes(), old.lc.lc.choice_spec(), new.v_phase_spec(),
+        new.lc.lc.deadline_spec(), new.now, new.v_pto_spec(), new.v_closes(), new.lc.lc.choice_spec())
     &&& old.v_phase_spec() is Closed ==> {
         &&& new.v_phase_spec() is Closed
         &&& new.v_rx_measure() <= old.v_rx_measure()
@@ -301,9 +302,10 @@ pub open spec fn conn_ended_less(old: SpecConn, new: SpecConn) -> bool {
     }
 }
 
-/// The closing or draining period that this call began ends after the call's own time, and at least three times the PTO after it.
+/// The closing or draining period that this call began ends after the call's own time, and at least three times the PTO after it. A closing
+/// connection that it drained ends when it would have.
 pub open spec fn conn_shut_now(old: SpecConn, new: SpecConn) -> bool {
-    shut_now(old.v_phase_spec(), new.v_phase_spec(), new.lc.lc.deadline_spec(), new.now, new.v_pto_spec())
+    shut_now(old.v_phase_spec(), old.lc.lc.deadline_spec(), new.v_phase_spec(), new.lc.lc.deadline_spec(), new.now, new.v_pto_spec())
 }
 
 //= https://www.rfc-editor.org/rfc/rfc9000#section-10.2.1
@@ -1250,6 +1252,7 @@ impl Connection {
             Connection::ended_less(o, c) <==> conn_ended_less(o.view_spec(), c.view_spec()),
             c.owed_kept(o) <==> conn_owed_kept(o.view_spec(), c.view_spec()),
     {
+        super::bridge::lemma_bridge_closes();
         super::bridge::lemma_bridge_phase_spec();
         super::bridge::lemma_bridge_rx_measure();
         super::bridge::lemma_bridge_crypto_backlog();
@@ -1873,6 +1876,40 @@ impl Connection {
                 lemma_hist_app(s0, s0, w);
             } else {
                 lemma_peer_app(s0, s1, fin, rst, w);
+            }
+        }
+    }
+
+    /// `streams_quiet` with the events unchanged, over the view: nothing received, nothing delivered.
+    pub(super) proof fn lemma_conn_quiet(o: Connection, c: Connection)
+        requires
+            o.wf(),
+            c.wf(),
+            Connection::streams_quiet(o, c),
+            c.events@ == o.events@,
+            Connection::no_revival(o, c),
+        ensures
+            conn_peer_step(o.view_spec(), c.view_spec()),
+            conn_hist_step(o.view_spec(), c.view_spec(), ISet::empty(), None),
+            conn_turn(o.view_spec(), c.view_spec()),
+            conn_judged(o.view_spec(), c.view_spec()),
+    {
+        Connection::lemma_no_revival(o, c);
+        reveal(parts::wf_streams);
+        assert(o.wf_streams());
+        o.lemma_conn_peer_inv();
+        let e = o.events@;
+        assert(ev_pushed(e, e) =~= Seq::<SpecStreamEvent>::empty());
+        assert(event_views(e) + ev_pushed(e, e) =~= event_views(e));
+        if let Some(s0) = o.streams {
+            let s1 = c.streams->0;
+            if s1 == s0 {
+                lemma_peer_step_refl(s0, ev_pushed(e, e));
+                lemma_tops_id(s0);
+                lemma_turn_refl(s0);
+                lemma_hist_same(s0, s0, ISet::empty());
+            } else {
+                lemma_peer_quiet(s0, s1);
             }
         }
     }

@@ -55,31 +55,6 @@ pub proof fn lemma_why_told(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, u
     ensures
         ({
             ||| end_of(run, m, c) <= run[i].last_now
-            ||| token_came(h, a, run[i].hist.len() as int) && !was_reset(a)
-            ||| exists|k: PacketKind| #[trigger] count_of(pkts(h, a), k) >= spent_count(k)
-            ||| asked_ever(h, a)
-            ||| exists|k: int| #[trigger] timed_slot(run, units, k, i, c)
-        }),
-{
-    lemma_why_of(h, cfg, run, units, ls, m, i, c, a, why_state(run, units, i, c, m, a));
-}
-
-/// ... of whatever state `x` the connection is told with.
-#[verifier::spinoff_prover]
-pub proof fn lemma_why_of(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ls: Seq<Life>, m: int, i: int, c: ConnId, a: Seq<Act>, x: Else)
-    requires
-        run_told(h, cfg, run, units, ls),
-        0 <= i < units.len(),
-        run[i].slots.contains_key(c),
-        run[i].slots[c].q.h3s.conn.v_phase_spec() is Closed,
-        a == led_of(run, units, i).0.ls[led_of(run, units, i).0.who[c]].acts,
-        state_told(run[i].hist, run[i].last_now, x, run[i].slots[c].q.h3s.conn),
-        x.till == Some(end_of(run, m, c)),
-        x.timed == since(run, units, i, c).timed,
-    ensures
-        ({
-            ||| end_of(run, m, c) <= run[i].last_now
-            ||| token_came(h, a, run[i].hist.len() as int) && !x.drains
             ||| exists|k: PacketKind| #[trigger] count_of(pkts(h, a), k) >= spent_count(k)
             ||| asked_ever(h, a)
             ||| exists|k: int| #[trigger] timed_slot(run, units, k, i, c)
@@ -89,6 +64,7 @@ pub proof fn lemma_why_of(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, uni
         reveal(run_told);
     }
     let q = run[i].slots[c].q.h3s.conn;
+    let x = since_to(run, units, i, c, Some(end_of(run, m, c)), None);
     assert(kept_till(run[i].hist, run[i].last_now, x, q, end_of(run, m, c))) by {
         reveal(state_told);
     }
@@ -97,9 +73,7 @@ pub proof fn lemma_why_of(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, uni
     lemma_who_back(h, cfg, run, units, i, i, c);
     lemma_view_told(h, cfg, run, units, i, c);
     lemma_logs_as(h, run[i], led_of(run, units, i).0.ls[led_of(run, units, i).0.who[c]], run[i].slots[c].q);
-    if token_end(run[i].hist, q) && !x.drains {
-        lemma_token_told(h, a, run[i].hist.len() as int, q);
-    } else if spent_all(q.out_log) {
+    if spent_all(q.out_log) {
         assert(sents(a) == q.out_log.map_values(|l: SpecOutDatagram| l.packets)) by {
             reveal(logs_as);
             lemma_unfold_v_out_log(q);
@@ -158,7 +132,6 @@ pub(crate) proof fn lemma_kept_why(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecSer
     ensures
         ({
             ||| end_of(run, m, c) <= run[i].last_now
-            ||| token_came(h, a, run[i].hist.len() as int) && !was_reset(a)
             ||| exists|k: PacketKind| #[trigger] count_of(pkts(h, a), k) >= spent_count(k)
             ||| asked_ever(h, a)
             ||| exists|k: int| #[trigger] timed_slot(run, units, k, i, c)
@@ -444,11 +417,10 @@ pub(crate) proof fn lemma_ender_now(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecSe
     lemma_quiet_now(run[m], units[m], run[m + 1]);
 }
 
-/// What `gone_kept` says of the acts `a` of life `l`, whose state went at `at`.
-pub open spec fn kept_or_why(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, at: int) -> bool {
+/// What `gone_kept` says of the acts `a` of life `l`, whose state went.
+pub open spec fn kept_or_why(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>) -> bool {
     ||| exists|n: int| #[trigger] waited_at(h, cfg, l, a, n)
     ||| exists|n: int| #[trigger] lasted_at(h, cfg, l, a, n)
-    ||| token_came(h, a, at) && !was_reset(a)
     ||| exists|k: PacketKind| #[trigger] count_of(pkts(h, a), k) >= spent_count(k)
     ||| asked_ever(h, a)
 }
@@ -519,7 +491,7 @@ pub proof fn lemma_kept_else(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, 
         run[m].slots.contains_key(c),
         last_word(ts[j].acts.drop_last(), v, led_of(run, units, m).0.ls[j].acts.len()),
     ensures
-        kept_or_why(h, cfg, ls[j], ls[j].acts.drop_last(), run[i].hist.len() as int),
+        kept_or_why(h, cfg, ls[j], ls[j].acts.drop_last()),
 {
     reveal(lift_from);
     let n = units.len() as int;

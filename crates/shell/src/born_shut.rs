@@ -50,7 +50,7 @@ pub open spec fn closed_at_birth(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Ac
     &&& closed_in_first(h, cfg, a)
     &&& mild_acts(a)
     &&& their_mad(tls(h, cfg, l, a).1) == 25_000
-    &&& !token_came(h, a, at) && !was_reset(a) && !asked_ever(h, a)
+    &&& !was_reset(a) && !asked_ever(h, a)
     &&& forall|k: PacketKind| #[trigger] count_of(pkts(h, a), k) < spent_count(k)
 }
 
@@ -68,7 +68,6 @@ proof fn lemma_ends_same(h: Seq<Ev>, cfg: SpecConfig, a: Seq<Act>, b: Seq<Act>)
     ensures
         act_ends(h, cfg, b, 0),
 {
-    hide(frame_ends);
     assert(a.take(0) =~= Seq::<Act>::empty() && b.take(0) =~= Seq::<Act>::empty());
     let (x, y) = (a.take(1), b.take(1));
     assert(x =~= seq![a[0]] && y =~= seq![b[0]]);
@@ -89,7 +88,6 @@ proof fn lemma_first_same(h: Seq<Ev>, cfg: SpecConfig, a: Seq<Act>, b: Seq<Act>)
     ensures
         closed_in_first(h, cfg, b),
 {
-    hide(act_ends);
     reveal(closed_in_first);
     assert(a.take(1) =~= seq![a[0]] && b.take(1) =~= seq![b[0]]);
     if act_ends(h, cfg, a, 0) {
@@ -151,7 +149,6 @@ proof fn lemma_first_ends(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>)
     ensures
         ending(h, cfg, l, a.take(1)),
 {
-    hide(frame_ends);
     reveal(closed_in_first);
     let x = a.take(1);
     assert(x[0] == a[0]);
@@ -225,6 +222,26 @@ proof fn lemma_first_period(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, x
 // The slot
 // =====================================================================================================================
 
+#[verifier::spinoff_prover]
+proof fn lemma_open_heard(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, m: int, c: ConnId, j: int)
+    requires
+        server_ok_run(h, cfg, run, units),
+        run_ok(h, cfg, run, units),
+        0 <= m <= units.len(),
+        led_of(run, units, m).0.who.contains_key(c) && led_of(run, units, m).0.who[c] == j,
+        run[m].slots[c].q.h3s.conn.v_phase_spec() is Open,
+        tp_known(h, cfg, led_of(run, units, m).0.ls[j].tp),
+    ensures
+        no_end(h, cfg, led_of(run, units, m).0.ls[j], led_of(run, units, m).0.ls[j].acts),
+        last_close(frames_in(h, led_of(run, units, m).0.ls[j].acts)) is None,
+{
+    let l = led_of(run, units, m).0.ls[j];
+    crate::timely::lemma_opens_fine(h, cfg, run, units, m);
+    assert(no_end(h, cfg, l, l.acts) && last_close(frames_in(h, l.acts)) is None) by {
+        reveal(opens_fine);
+    }
+}
+
 /// What an open connection's acts lack.
 #[verifier::spinoff_prover]
 proof fn lemma_open_fine(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, m: int, c: ConnId, j: int)
@@ -240,16 +257,7 @@ proof fn lemma_open_fine(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, unit
         !must_close(h, cfg, led_of(run, units, m).0.ls[j], led_of(run, units, m).0.ls[j].acts),
         last_close(frames_in(h, led_of(run, units, m).0.ls[j].acts)) is None,
 {
-    hide(server_ok_run);
-    hide(run_ok);
-    hide(must_close);
-    hide(frames_in);
-    hide(tp_known);
-    let l = led_of(run, units, m).0.ls[j];
-    crate::timely::lemma_opens_fine(h, cfg, run, units, m);
-    assert(no_end(h, cfg, l, l.acts) && last_close(frames_in(h, l.acts)) is None) by {
-        reveal(opens_fine);
-    }
+    lemma_open_heard(h, cfg, run, units, m, c, j);
     reveal(no_end);
 }
 
@@ -261,8 +269,6 @@ proof fn lemma_first_breaks(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>)
     ensures
         must_close(h, cfg, l, a) || last_close(frames_in(h, a)) is Some,
 {
-    hide(act_ends);
-    hide(tls);
     reveal(closed_in_first);
     if a[0] is Refused {
         assert(must_end(h, cfg, l, a));
@@ -283,12 +289,11 @@ proof fn lemma_open_not_closed(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>
         led_of(run, units, m).0.who.contains_key(c) && led_of(run, units, m).0.who[c] == j,
         0 <= j < led_of(run, units, m).0.ls.len(),
         run[m].slots[c].q.h3s.conn.v_phase_spec() is Open,
-        tp_known(h, cfg, led_of(run, units, m).0.ls[j].tp),
+        shut_view(h, cfg, led_of(run, units, m).0.ls[j]),
     ensures
-        !closed_in_first(h, cfg, led_of(run, units, m).0.ls[j].acts),
+        false,
 {
-    hide(server_ok_run);
-    hide(run_ok);
+    reveal(shut_view);
     let l = led_of(run, units, m).0.ls[j];
     lemma_wrote_own(h, cfg, run, units, m, j);
     lemma_open_fine(h, cfg, run, units, m, c, j);
@@ -307,7 +312,6 @@ proof fn lemma_wrote_own(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, unit
     ensures
         crate::parted::wrote_on(led_of(run, units, m).0.ls[j], led_of(run, units, m).0.ls[j]),
 {
-    hide(server_ok_run);
     crate::parted::lemma_parted_upto(h, cfg, run, units, m);
     reveal(crate::parted::all_parted);
     crate::parted::lemma_parted_wrote(h, led_of(run, units, m).0.ls[j]);
@@ -322,7 +326,6 @@ proof fn lemma_has_acts(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units
     ensures
         led_of(run, units, m).0.ls[j].acts.len() > 0,
 {
-    hide(server_ok_run);
     lemma_idled(h, cfg, run, units, m);
     reveal(idled_at);
 }
@@ -333,7 +336,6 @@ proof fn lemma_first_nonempty(h: Seq<Ev>, cfg: SpecConfig, a: Seq<Act>)
     ensures
         a.len() > 0,
 {
-    hide(act_ends);
     reveal(closed_in_first);
 }
 
@@ -354,8 +356,6 @@ proof fn lemma_first_at(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units
         closed_in_first(h, cfg, led_of(run, units, m).0.ls[j].acts),
         led_of(run, units, m).0.ls[j].tp == ls[j].tp,
 {
-    hide(server_ok_run);
-    hide(run_ok);
     let l = led_of(run, units, m).0.ls[j];
     let f = whole_of(run, units, m)[j];
     lemma_view_of_acts(h, cfg, run, units, ls, m, c, j, x);
@@ -373,59 +373,116 @@ proof fn lemma_first_at(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units
     lemma_stayed_at(h, cfg, run, units, ls, m, units.len() as int, j, x);
 }
 
-/// The transport parameters of a life of the run are ones the server knows.
 #[verifier::spinoff_prover]
-proof fn lemma_was_known(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ts: Seq<Life>, j: int)
+proof fn lemma_at_view(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ts: Seq<Life>, ls: Seq<Life>, m: int, i: int, c: ConnId, j: int, x: Addr)
     requires
-        run_told(h, cfg, run, units, ts),
+        server_ok_run(h, cfg, run, units),
+        run_ok(h, cfg, run, units),
+        lives_told(h, cfg, ts),
+        0 <= i < units.len(),
+        0 <= m <= i,
+        run[i].slots.contains_key(c),
+        led_of(run, units, i).0.who.contains_key(c) && led_of(run, units, i).0.who[c] == j,
+        0 <= j < ts.len(),
+        ts[j].tp == ls[j].tp,
+        ran_shut(h, cfg, run, units, ls, j, x),
+        run[m].slots.contains_key(c),
+        stays(run, c, m, i),
+    ensures
+        led_of(run, units, m).0.who.contains_key(c) && led_of(run, units, m).0.who[c] == j,
+        0 <= j < led_of(run, units, m).0.ls.len(),
+        shut_view(h, cfg, led_of(run, units, m).0.ls[j]),
+{
+    lemma_who_at(h, cfg, run, units, m, i, c, j);
+    let w = led_of(run, units, m).0;
+    reveal(ran_shut);
+    lemma_first_at(h, cfg, run, units, ls, m, c, j, x);
+    lemma_tp_of(h, cfg, ts, j);
+    reveal(shut_view);
+}
+
+/// What a view says of the life that a slot leads, when the first act ended it: in one piece, the `exists` of `tp_known` with it.
+#[verifier::opaque]
+spec fn shut_view(h: Seq<Ev>, cfg: SpecConfig, l: Life) -> bool {
+    closed_in_first(h, cfg, l.acts) && tp_known(h, cfg, l.tp)
+}
+
+/// The life a slot led at view `i` it led at the views since it was there.
+#[verifier::spinoff_prover]
+proof fn lemma_who_at(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, m: int, i: int, c: ConnId, j: int)
+    requires
+        server_ok_run(h, cfg, run, units),
+        0 <= m <= i < units.len(),
+        stays(run, c, m, i),
+        run[i].slots.contains_key(c),
+        led_of(run, units, i).0.who.contains_key(c) && led_of(run, units, i).0.who[c] == j,
+    ensures
+        led_of(run, units, m).0.who.contains_key(c) && led_of(run, units, m).0.who[c] == j,
+        0 <= j < led_of(run, units, m).0.ls.len(),
+{
+    lemma_who_back(h, cfg, run, units, m, i, c);
+    lemma_led_heard(h, cfg, run, units, m);
+    reveal(world_ok);
+}
+
+/// What the whole run says of life `j`, in one piece: its quantifiers stay out of the queries that only pass it on.
+#[verifier::opaque]
+spec fn ran_shut(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ls: Seq<Life>, j: int, x: Addr) -> bool {
+    &&& ls[j].acts == whole_of(run, units, units.len() as int)[j]
+    &&& tps_as(led_of(run, units, units.len() as int).0, ls)
+    &&& stayed(h, led_of(run, units, units.len() as int).0, j, x)
+    &&& closed_in_first(h, cfg, ls[j].acts)
+}
+
+
+/// The server heard the parameters of each life of the run.
+#[verifier::spinoff_prover]
+proof fn lemma_tp_of(h: Seq<Ev>, cfg: SpecConfig, ts: Seq<Life>, j: int)
+    requires
+        lives_told(h, cfg, ts),
         0 <= j < ts.len(),
     ensures
         tp_known(h, cfg, ts[j].tp),
 {
-    assert(lives_told(h, cfg, ts)) by {
-        reveal(run_told);
-    }
     crate::reasons::lemma_began(h, cfg, ts, j);
+}
+
+/// A slot open before the unit that ended its connection is there from it on.
+proof fn lemma_stays_from(run: Seq<SpecServer>, m: int, i: int, c: ConnId)
+    requires
+        ends_unit(run, m, i, c),
+        run[m].slots.contains_key(c),
+        run[i].slots.contains_key(c),
+    ensures
+        stays(run, c, m, i),
+        0 <= m <= i,
+        run[m].slots[c].q.h3s.conn.v_phase_spec() is Open,
+{
+    assert(stays(run, c, m + 1, i));
+    assert forall|k: int| m <= k <= i implies (#[trigger] run[k]).slots.contains_key(c) by {}
 }
 
 /// The unit that ended such a connection made its slot: none that was open had such a first act.
 #[verifier::spinoff_prover]
 proof fn lemma_was_born(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ts: Seq<Life>, ls: Seq<Life>, m: int, i: int, c: ConnId, j: int, x: Addr)
     requires
-        run_told(h, cfg, run, units, ts),
+        server_ok_run(h, cfg, run, units),
+        run_ok(h, cfg, run, units),
+        lives_told(h, cfg, ts),
         0 <= i < units.len(),
         ends_unit(run, m, i, c),
         run[i].slots.contains_key(c),
         led_of(run, units, i).0.who.contains_key(c) && led_of(run, units, i).0.who[c] == j,
         0 <= j < ts.len(),
         ts[j].tp == ls[j].tp,
-        ls[j].acts == whole_of(run, units, units.len() as int)[j],
-        tps_as(led_of(run, units, units.len() as int).0, ls),
-        stayed(h, led_of(run, units, units.len() as int).0, j, x),
-        closed_in_first(h, cfg, ls[j].acts),
+        ran_shut(h, cfg, run, units, ls, j, x),
     ensures
         !run[m].slots.contains_key(c),
 {
-    hide(run_ok);
-    hide(server_ok_run);
-    assert(server_ok_run(h, cfg, run, units) && run_ok(h, cfg, run, units)) by {
-        reveal(run_told);
-    }
     if run[m].slots.contains_key(c) {
-        assert(stays(run, c, m, i)) by {
-            assert(stays(run, c, m + 1, i));
-            assert forall|k: int| m <= k <= i implies (#[trigger] run[k]).slots.contains_key(c) by {}
-        }
-        lemma_who_back(h, cfg, run, units, m, i, c);
-        let w = led_of(run, units, m).0;
-        assert(w.who.contains_key(c) && w.who[c] == j && 0 <= j < w.ls.len()) by {
-            lemma_led_heard(h, cfg, run, units, m);
-            reveal(world_ok);
-        }
-        lemma_first_at(h, cfg, run, units, ls, m, c, j, x);
-        lemma_was_known(h, cfg, run, units, ts, j);
+        lemma_stays_from(run, m, i, c);
+        lemma_at_view(h, cfg, run, units, ts, ls, m, i, c, j, x);
         lemma_open_not_closed(h, cfg, run, units, m, c, j);
-        assert(false);
     }
 }
 
@@ -461,7 +518,6 @@ proof fn lemma_born_where(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, uni
         led_of(run, units, m + 1).0.who.contains_key(c) && led_of(run, units, m + 1).0.who[c] == j,
         0 <= j < led_of(run, units, m + 1).0.ls.len(),
 {
-    hide(server_ok_run);
     let m = lemma_ends_unit(h, cfg, run, units, i, c);
     assert(stays(run, c, m + 1, i));
     lemma_who_back(h, cfg, run, units, m + 1, i, c);
@@ -486,7 +542,6 @@ proof fn lemma_born_grounds(h: Seq<Ev>, cfg: SpecConfig, t: Life, l: Life)
         their_mad(tls(h, cfg, l, l.acts.drop_last()).1) == 25_000,
         l.acts.len() > 1,
 {
-    hide(tls);
     let a = l.acts.drop_last();
     assert(t.tp == l.tp) by {
         reveal(same_life);
@@ -505,6 +560,7 @@ proof fn lemma_lift_parts(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, uni
         ({
             let (a, a0) = (ls[j].acts.drop_last(), led_of(run, units, i).0.ls[j].acts);
             &&& run_told(h, cfg, run, units, ts) && server_ok_run(h, cfg, run, units) && run_ok(h, cfg, run, units)
+            &&& lives_told(h, cfg, ts)
             &&& stayed(h, led_of(run, units, units.len() as int).0, j, x)
             &&& strip(a) == strip(a0) && starts(a) && starts(a0)
             &&& 0 <= i < units.len() && run[i].slots.contains_key(c)
@@ -514,7 +570,7 @@ proof fn lemma_lift_parts(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, uni
         }),
 {
     reveal(crate::gone_lift::lift_from);
-    assert(server_ok_run(h, cfg, run, units) && run_ok(h, cfg, run, units)) by {
+    assert(server_ok_run(h, cfg, run, units) && run_ok(h, cfg, run, units) && lives_told(h, cfg, ts)) by {
         reveal(run_told);
     }
     assert(0 <= j < led_of(run, units, i).0.ls.len()) by {
@@ -551,14 +607,14 @@ proof fn lemma_born_unit(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, unit
             &&& l.acts.len() > 1
         }),
 {
-    hide(server_ok_run);
-    hide(tls);
-    hide(run_ok);
     let l = ls[j];
     let (a, a0) = (l.acts.drop_last(), led_of(run, units, i).0.ls[j].acts);
     lemma_lift_parts(h, cfg, run, units, ts, ls, j, x, i, c);
     let m = lemma_born_where(h, cfg, run, units, i, c, j);
     lemma_born_grounds(h, cfg, ts[j], ls[j]);
+    assert(ran_shut(h, cfg, run, units, ls, j, x)) by {
+        reveal(ran_shut);
+    }
     lemma_was_born(h, cfg, run, units, ts, ls, m, i, c, j, x);
     m
 }
@@ -580,12 +636,6 @@ proof fn lemma_gone_born_at(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, u
     ensures
         gone_ok(h, cfg, ls[j], ls[j].acts.drop_last()),
 {
-    hide(one_clock);
-    hide(one_address);
-    hide(crate::gone_idle::clocked);
-    hide(tls);
-    hide(gone_ok);
-    hide(run_ok);
     let m = lemma_born_unit(h, cfg, run, units, ts, ls, j, x, i, c);
     let (a, a0) = (ls[j].acts.drop_last(), led_of(run, units, i).0.ls[j].acts);
     lemma_born_side(h, cfg, run, units, ls, m, i, c, j, x, a, a0);
@@ -613,8 +663,6 @@ pub proof fn lemma_gone_born(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, 
     ensures
         gone_ok(h, cfg, ls[j], ls[j].acts.drop_last()),
 {
-    hide(tls);
-    hide(gone_ok);
     let (i, c) = crate::gone_lift::lemma_lift_from(h, cfg, run, units, ts, ls, j, x);
     lemma_gone_born_at(h, cfg, run, units, ts, ls, j, x, i, c);
 }
@@ -658,7 +706,6 @@ proof fn lemma_born_side(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, unit
             &&& time_of(h, f) == run[m + 1].last_now
         }),
 {
-    hide(server_ok_run);
     let l = ls[j];
     assert(run[m + 1].slots.contains_key(c));
     lemma_viewed(h, cfg, run, units, ls, i, c, j, x);
@@ -713,7 +760,6 @@ proof fn lemma_born_acts_side(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>,
     ensures
         gone_ok(h, cfg, ls[j], ls[j].acts.drop_last()),
 {
-    hide(server_ok_run);
     reveal(closed_at_birth);
     let l = ls[j];
     let a = l.acts.drop_last();

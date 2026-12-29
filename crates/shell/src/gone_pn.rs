@@ -1123,21 +1123,23 @@ proof fn lemma_view_logs(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, unit
     }
 }
 
-/// The acts at a later view of a life that was not open take nothing in and send only closes.
+/// `lemma_shut_on` of the life the slot is.
 #[verifier::spinoff_prover]
-proof fn lemma_shut_on(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ls: Seq<Life>, i: int, c: ConnId)
+proof fn lemma_shut_life(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ls: Seq<Life>, i: int, c: ConnId, j: int)
     requires
         run_told(h, cfg, run, units, ls),
         0 <= i < units.len(),
         run[i].slots.contains_key(c),
         run[i + 1].slots.contains_key(c),
         !(run[i].slots[c].q.h3s.conn.v_phase_spec() is Open),
-    ensures
         led_of(run, units, i).0.who.contains_key(c),
+        led_of(run, units, i).0.who[c] == j,
         led_of(run, units, i + 1).0.who.contains_key(c),
-        led_of(run, units, i + 1).0.who[c] == led_of(run, units, i).0.who[c],
+        led_of(run, units, i + 1).0.who[c] == j,
+        0 <= j < led_of(run, units, i).0.ls.len(),
+        0 <= j < led_of(run, units, i + 1).0.ls.len(),
+    ensures
         ({
-            let j = led_of(run, units, i).0.who[c];
             let (a, b) = (led_of(run, units, i).0.ls[j].acts, led_of(run, units, i + 1).0.ls[j].acts);
             &&& a.is_prefix_of(b)
             &&& forall|n: int| a.len() <= n < b.len() ==> !is_rx(#[trigger] b[n])
@@ -1147,9 +1149,6 @@ proof fn lemma_shut_on(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units:
     assert(server_ok_run(h, cfg, run, units) && run_ok(h, cfg, run, units) && lives_are(run, units, ls)) by {
         reveal(run_told);
     }
-    assert(stays(run, c, i, i + 1));
-    lemma_who_back(h, cfg, run, units, i, i + 1, c);
-    let j = led_of(run, units, i).0.who[c];
     lemma_lives_grow(h, cfg, run, units, i);
     let (a, b) = (led_of(run, units, i).0.ls[j].acts, led_of(run, units, i + 1).0.ls[j].acts);
     assert(life_grows(led_of(run, units, i).0.ls[j], led_of(run, units, i + 1).0.ls[j]));
@@ -1179,6 +1178,37 @@ proof fn lemma_quiet_slice(l: Life, a: Seq<Act>, b: Seq<Act>)
             assert(!live_act(b[n]));
         }
     }
+}
+
+/// The acts at a later view of a life that was not open take nothing in and send only closes.
+#[verifier::spinoff_prover]
+proof fn lemma_shut_on(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ls: Seq<Life>, i: int, c: ConnId)
+    requires
+        run_told(h, cfg, run, units, ls),
+        0 <= i < units.len(),
+        run[i].slots.contains_key(c),
+        run[i + 1].slots.contains_key(c),
+        !(run[i].slots[c].q.h3s.conn.v_phase_spec() is Open),
+    ensures
+        led_of(run, units, i).0.who.contains_key(c),
+        led_of(run, units, i + 1).0.who.contains_key(c),
+        led_of(run, units, i + 1).0.who[c] == led_of(run, units, i).0.who[c],
+        ({
+            let j = led_of(run, units, i).0.who[c];
+            let (a, b) = (led_of(run, units, i).0.ls[j].acts, led_of(run, units, i + 1).0.ls[j].acts);
+            &&& a.is_prefix_of(b)
+            &&& forall|n: int| a.len() <= n < b.len() ==> !is_rx(#[trigger] b[n])
+            &&& !works_on(b, a.len() as int)
+        }),
+{
+    assert(server_ok_run(h, cfg, run, units) && run_ok(h, cfg, run, units) && lives_are(run, units, ls)) by {
+        reveal(run_told);
+    }
+    assert(stays(run, c, i, i + 1));
+    lemma_who_back(h, cfg, run, units, i, i + 1, c);
+    lemma_led_heard(h, cfg, run, units, i);
+    lemma_led_heard(h, cfg, run, units, i + 1);
+    lemma_shut_life(h, cfg, run, units, ls, i, c, led_of(run, units, i).0.who[c]);
 }
 
 /// What `lemma_dry_spent` asks of the datagrams of life `j` at view `i`.
@@ -1498,12 +1528,8 @@ proof fn lemma_dry(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq
         !timed_since(run, units, i, c),
         unretired(run, c, i),
     ensures
-        led_of(run, units, i).0.who.contains_key(c),
-        ({
-            let j = led_of(run, units, i).0.who[c];
-            dry_told(h, cfg, ls[j], led_of(run, units, i).0.ls[j].acts, run[i].hist.len() as int)
-        }),
-    decreases i, 2int,
+        dry_concl(h, cfg, run, units, ls, i, c),
+    decreases i, 2nat,
 {
     assert(server_ok_run(h, cfg, run, units) && run_ok(h, cfg, run, units)) by {
         reveal(run_told);
@@ -1514,97 +1540,125 @@ proof fn lemma_dry(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq
     lemma_view_logs(h, cfg, run, units, ls, i, c);
     lemma_unretired_at(run, c, i, i);
     if closed_sent(q) || peer_end(q) || token_end(run[i].hist, q) {
-        return;
+        reveal(dry_concl);
+        reveal(dry_told);
+    } else {
+        lemma_dry_earlier(h, cfg, run, units, ls, i, c);
     }
-    lemma_dry_back(h, cfg, run, units, ls, i, c);
 }
 
-/// ... where the connection's own logs say nothing of it: by the view before.
+/// `lemma_dry`'s conclusion.
+#[verifier::opaque]
+spec fn dry_concl(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ls: Seq<Life>, i: int, c: ConnId) -> bool {
+    let w = led_of(run, units, i).0;
+    w.who.contains_key(c) && dry_told(h, cfg, ls[w.who[c]], w.ls[w.who[c]].acts, run[i].hist.len() as int)
+}
+
+/// ... of a connection whose logs say nothing of its end: numbers ran out, at this unit or an earlier one.
 #[verifier::spinoff_prover]
-proof fn lemma_dry_back(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ls: Seq<Life>, i: int, c: ConnId)
+proof fn lemma_dry_earlier(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ls: Seq<Life>, i: int, c: ConnId)
     requires
         run_told(h, cfg, run, units, ls),
         one_clock(h),
         0 <= i <= units.len(),
         run[i].slots.contains_key(c),
+        led_of(run, units, i).0.who.contains_key(c),
         run[i].slots[c].q.h3s.conn.v_phase_spec() is Closed,
         !held_since(run, units, i, c),
         !timed_since(run, units, i, c),
-        unretired(run, c, i),
-        ({
-            let q = run[i].slots[c].q.h3s.conn;
-            !closed_sent(q) && !peer_end(q) && !token_end(run[i].hist, q)
-        }),
-        led_of(run, units, i).0.who.contains_key(c),
+        !closed_sent(run[i].slots[c].q.h3s.conn),
+        !peer_end(run[i].slots[c].q.h3s.conn),
+        !token_end(run[i].hist, run[i].slots[c].q.h3s.conn),
         !retire_end(run[i].slots[c].q.h3s.conn),
+        unretired(run, c, i),
     ensures
-        led_of(run, units, i).0.who.contains_key(c),
-        ({
-            let j = led_of(run, units, i).0.who[c];
-            dry_told(h, cfg, ls[j], led_of(run, units, i).0.ls[j].acts, run[i].hist.len() as int)
-        }),
-    decreases i, 1int,
+        dry_concl(h, cfg, run, units, ls, i, c),
+    decreases i, 1nat,
 {
     assert(server_ok_run(h, cfg, run, units) && run_ok(h, cfg, run, units)) by {
         reveal(run_told);
     }
     lemma_dry_out(h, cfg, run, units, ls, i, c);
-    assert(i > 0) by {
-        if i == 0 {
-            assert(led_of(run, units, 0).0.ls.len() == 0);
-        }
+    lemma_led_later(run, units, i, c);
+    let m = i - 1;
+    lemma_views(h, cfg, run, units);
+    lemma_dry_there(h, cfg, run, units, m, c);
+    if run[m].slots[c].q.h3s.conn.v_phase_spec() is Closed {
+        lemma_dry_carried(h, cfg, run, units, ls, i, c);
+    } else {
+        lemma_dry_ending(h, cfg, run, units, ls, i, c);
     }
-    lemma_dry_step(h, cfg, run, units, ls, i, c);
 }
 
-/// ... from a view before, its numbers out.
+/// ... of a connection that the unit before the view ended.
 #[verifier::spinoff_prover]
-proof fn lemma_dry_step(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ls: Seq<Life>, i: int, c: ConnId)
+proof fn lemma_dry_ending(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ls: Seq<Life>, i: int, c: ConnId)
     requires
         run_told(h, cfg, run, units, ls),
         one_clock(h),
-        0 <= i <= units.len(),
+        0 < i <= units.len(),
+        run[i - 1].slots.contains_key(c),
         run[i].slots.contains_key(c),
+        !(run[i - 1].slots[c].q.h3s.conn.v_phase_spec() is Closed),
+        run[i].slots[c].q.h3s.conn.v_phase_spec() is Closed,
+        !closed_sent(run[i].slots[c].q.h3s.conn),
+        !retire_end(run[i].slots[c].q.h3s.conn),
+        !timed_since(run, units, i, c),
+        numbers_out(h, led_of(run, units, i).0.ls[led_of(run, units, i).0.who[c]].acts),
+        unretired(run, c, i),
+    ensures
+        dry_concl(h, cfg, run, units, ls, i, c),
+{
+    let m = i - 1;
+    assert(!retire_end(run[m].slots[c].q.h3s.conn)) by {
+        assert(stays(run, c, m, i));
+        lemma_unretired_at(run, c, m, i);
+    }
+    lemma_dry_last(h, cfg, run, units, ls, m, c);
+    reveal(dry_concl);
+}
+
+/// A slot that leads a life was made by a unit: the view is past the boot.
+proof fn lemma_led_later(run: Seq<SpecServer>, units: Seq<Unit>, i: int, c: ConnId)
+    requires
+        led_of(run, units, i).0.who.contains_key(c),
+    ensures
+        i > 0,
+{
+    if i <= 0 {
+        assert(led_of(run, units, i) == led_none());
+    }
+}
+
+/// ... of a connection that was over the view before.
+#[verifier::spinoff_prover]
+proof fn lemma_dry_carried(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ls: Seq<Life>, i: int, c: ConnId)
+    requires
+        run_told(h, cfg, run, units, ls),
+        one_clock(h),
+        0 < i <= units.len(),
+        run[i - 1].slots.contains_key(c),
+        run[i].slots.contains_key(c),
+        run[i - 1].slots[c].q.h3s.conn.v_phase_spec() is Closed,
         run[i].slots[c].q.h3s.conn.v_phase_spec() is Closed,
         !held_since(run, units, i, c),
         !timed_since(run, units, i, c),
         unretired(run, c, i),
-        ({
-            let q = run[i].slots[c].q.h3s.conn;
-            !closed_sent(q) && !peer_end(q) && !token_end(run[i].hist, q)
-        }),
-        led_of(run, units, i).0.who.contains_key(c),
-        !retire_end(run[i].slots[c].q.h3s.conn),
-        0 < i,
-        numbers_out(h, led_of(run, units, i).0.ls[led_of(run, units, i).0.who[c]].acts),
     ensures
-        led_of(run, units, i).0.who.contains_key(c),
-        ({
-            let j = led_of(run, units, i).0.who[c];
-            dry_told(h, cfg, ls[j], led_of(run, units, i).0.ls[j].acts, run[i].hist.len() as int)
-        }),
-    decreases i, 0int,
+        dry_concl(h, cfg, run, units, ls, i, c),
+    decreases i, 0nat,
 {
-    assert(server_ok_run(h, cfg, run, units) && run_ok(h, cfg, run, units)) by {
-        reveal(run_told);
-    }
     let m = i - 1;
-    lemma_views(h, cfg, run, units);
-    lemma_dry_there(h, cfg, run, units, m, c);
-    let p = run[m].slots[c].q.h3s.conn;
-    if p.v_phase_spec() is Closed {
-        lemma_dry_was(h, cfg, run, units, ls, m, c);
-    } else {
-        assert(stays(run, c, m, i)) by {
-            assert forall|t: int| m <= t <= i implies (#[trigger] run[t]).slots.contains_key(c) by {
-                if t != m {
-                    assert(t == i);
-                }
-            }
-        }
-        lemma_unretired_at(run, c, m, i);
-        lemma_dry_last(h, cfg, run, units, ls, m, c);
+    assert(stays(run, c, m, i));
+    assert(unretired(run, c, m)) by {
+        lemma_unretired_before(run, c, m, i);
     }
+    assert(!held_since(run, units, m, c) && !timed_since(run, units, m, c)) by {
+        lemma_since_next(run, units, m, c);
+    }
+    lemma_dry(h, cfg, run, units, ls, m, c);
+    reveal(dry_concl);
+    lemma_dry_kept_on(h, cfg, run, units, ls, m, c);
 }
 
 /// ... of a connection that was over the view before too.
@@ -1744,6 +1798,7 @@ pub proof fn lemma_gone_how_dry(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer
         }
     } else {
         lemma_dry(h, cfg, run, units, ls, i, c);
+        reveal(dry_concl);
     }
 }
 

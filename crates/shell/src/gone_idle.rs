@@ -50,7 +50,8 @@ pub open spec fn gone_else_unasked(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<
 /// time, or a close that may not have gone (to a client that never proved its address), and it was ended neither by a
 /// packet it took (`closed_by_packet`) nor by a close of ours (`closed_by_server`, and `closed_by_stop` after a packet that did not end it),
 /// nor by a handshake TLS failed (`closed_by_tls`) or the first packet of its first datagram (`closed_at_birth`), and it was no close the
-/// amplification limit held back (`closed_held`), nor one of ours after a packet that left the probe timeout no shorter (`closed_after`)
+/// amplification limit held back (`closed_held`), nor one of ours after a packet that was an
+/// application's close or left the probe timeout no shorter, to a proved client or gone at the packet's time (`closed_after`)
 /// (carryover e5-deadlines). The reasons are
 /// `gone_pn`'s: numbers used up are `master::spent`, and the client's asking us to retire connection IDs is none. A path that failed is
 /// none either: a connection to one address never asks it (`gone_unasked`).
@@ -737,6 +738,9 @@ pub proof fn lemma_gone_timed(h: Seq<Ev>, cfg: SpecConfig, y: Story, j: int)
                 lemma_whole_clocked(h, ts[j], m);
             }
             assert(ticks_ok(h, ts[j]) && gone_took(h, cfg, m));
+            assert(crate::gone_first::took_whole(h, cfg, m)) by {
+                crate::gone_first::lemma_lift_took(h, cfg, run, units, ts, ls, j, x);
+            }
             crate::gone_still::lemma_gone_after(h, cfg, m, x);
         } else if closed_at_birth(h, cfg, m, m.acts.drop_last(), m.acts.last()->Gone_at) {
             assert(clocked(h, m)) by {
