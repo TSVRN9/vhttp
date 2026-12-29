@@ -259,10 +259,11 @@ new path) and `quic::api_spec::ld_batches::lemma_batch_sent` (every record of a 
 
 - `quic::api_spec::ld_fits_on`: the send gate on any path `q` (`lemma_fits_on`, `lemma_even_on`, `lemma_no_room_on`).
 - `paths_fits::lemma_path_fits`: under `paths_from` (the unit's start, with `paths_told` at its view), a datagram of a transmit with a packet
-  in flight that takes nothing of the records kept for probes (`!takes_reserve`), or before which no record made room, has
+  in flight that takes nothing of the records kept for probes (`!takes_reserve`), or before which no record made room, or where the
+  windows are the acts' there, has
   `path_fits`: `none_kept` and `flight + ps_flight <= cwnd` on its own address, or it is the probe of a PTO.
-- `paths_fits_run::lemma_data_fits_end`: of every whole life of a run, `data_fits` (every datagram of data with a packet in flight has
-  `path_fits` after the acts before it), given `told_views`: `paths_fits::windows_told` (each path's `cwnd` is the acts'; `addrs_apart`) of each open slot at each view. `lemma_path_fits` is called there.
+- `paths_fits_run::lemma_data_fits_end`: of every whole life of a run, `data_fits` (every datagram with a packet in flight has
+  `path_fits` after the acts before it). `lemma_path_fits` is called there.
 - `paths_met_run::lemma_paths_grows_met`: `grows_met` of every whole life of a run, however many paths its client has used, given `told_views`
   (`told_view` of each open slot at every view, the last too) and `apart_all` of each life's packets. The unit is `paths_met::lemma_unit_grows`:
   a path's mark is down only if the window to its address was full after every packet to it that is acknowledged. A poll that sends nothing
@@ -281,15 +282,14 @@ new path) and `quic::api_spec::ld_batches::lemma_batch_sent` (every record of a 
 - Since the merge of phase-srv-int (several passes over a datagram): `quictls::qsg::paths::lemma_begun_first` and `rans::lemma_read_first`
   re-proved over the passes; `rx_moved_ok` says a move's datagram has a 1-RTT packet (RFC 9000 §9.3), which its producer already had.
 - Row mm-past-full (assigned to recpaths3): not started. Analysis on origin/phase-cl-recpaths-drop.
-- `paths_q_quiet::lemma_quiet_fits` (item (a) below, done for a transmit that hears nothing): every datagram of it fits its path, whatever
-  it takes of the probe records and whether a poll made room before it, from `carried` and `queue_at` at its view. `lemma_ending_fits` is the same for the transmit
-  that ends its connection (the datagrams from before it did; those after are closes, which weigh nothing). Not yet wired into `data_fits` (`data_fit` keeps its `takes_reserve` excuse until the run has both at every view).
+- `data_fits` has no `takes_reserve` excuse: every datagram with a packet in flight fits its path, whatever it takes of the probe records
+  and whether a poll of its transmit made room before it. `paths_fits_run::lemma_data_fits_end` has the premises of
+  `paths_all::lemma_paths_carried` (`dg_held`, `open_carried`); what each transmit starts with is `paths_q_quiet::lemma_quiet_unit_o`, and
+  of one that ends its connection `lemma_ending_unit_o`.
 - `quiet_windows` is gone: `paths_all::lemma_paths_carried` carries `paths_q_quiet::queue_at` beside `carried` through every unit, and
   concludes both. A quiet unit keeps it by `lemma_quiet_win`, a birth by `lemma_born_queue`, a delivered datagram by
   `paths_carry::lemma_dg_queue` (through `paths_unit::level`, `paths_q_ack::lemma_queue_upto` and `paths_q_ack::lemma_ack_queue`). The open
   units' premise `open_carried` now concludes `queue_at` from `queue_at` too: it is what is left to prove there.
-- Not done: (a) a `takes_reserve` datagram after a poll of its transmit made room: needs the window and `queue_told` carried over `Pump`
-  steps per path (`home_cc::lemma_window_weave` is path 0); (b) `told_view` at every view (`told_views`); (c) wiring `data_fits`
-  and `grows_met` into `act_ok`, which waits for (b). Their lemmas have no caller until then (tools/proof-uncalled.txt).
+- Not done: wiring `data_fits` and `grows_met` into `act_ok`, once `dg_held` and `open_carried` are proved.
 - Found: `paths_told`'s `same_window` compares the controller's `epoch`; recovery counts it up at each validation (`rec_step_validated`)
   and `master::cc` never does, so it cannot hold of a validated path. The step 7 lemmas ask only for `cwnd`. Told recpaths.

@@ -82,7 +82,7 @@ tls::theorem_no_unsolicited	the only statement that negotiation succeeds only on
 tls::theorem_run_rfc8446	clause C over any run of spec_on_crypto, for the master theorem's fold (crates/shell/src/master.rs, phase-cl-live), which will call it; the shipped server's own is TlsApi::lemma_wf
 tls::theorem_server_no_second_hrr	the only statement that the server never sends a second HelloRetryRequest, by phase or by random (RFC 8446 s4.1.4); a theorem about spec_step, no caller
 shell::lemma_open_findings	the findings against server_ok still open (docs/areas/cl-mastercheck.md): each shows a bad history accepted, so nothing in the proof of the server can use it, no caller
-shell::lemma_data_fits_end	waits for its caller: act_ok, once the window of each path at each view is proved (row mm-rec-paths)
+shell::lemma_data_fits_end	waits for its caller: act_ok, once the premises of paths_all are proved (row mm-rec-paths)
 shell::lemma_paths_grows_met	waits for its caller: act_ok::window_left's and verdict_left's grows_met, once told_views is proved (row mm-rec-paths)
 shell::lemma_born_pto	a step of row e5-deadlines (docs/areas/cl-gone.md, the first datagram, 2): a connection born over has the initial PTO; the born form of lemma_end_late, not yet written, calls it (batch 10; delete the line then)
 shell::lemma_born_kept_view	the same row, step 3: a slot born closing or draining is kept until three PTO from its first datagram; the same form calls it (batch 10)
@@ -91,6 +91,4 @@ shell::lemma_tab_pto	row mm-rec-paths: the walk of recpaths, not yet joined
 shell::lemma_tab_step_lasting	row mm-rec-paths: the walk of recpaths, not yet joined
 shell::paths_view::lemma_view_told	row mm-rec-paths: the walk of recpaths, not yet joined
 shell::lemma_views_told	told_views at every view, waits for its caller: act_ok's window clauses, once the premises of paths_all are proved (row mm-rec-paths)
-shell::lemma_quiet_fits	row mm-rec-paths: data_fits of a transmit with no takes_reserve excuse, once carried and queue_at are at every view
-shell::lemma_ending_fits	row mm-rec-paths: lemma_quiet_fits of the transmit that closes its connection; same wiring
 quictls::lemma_moved_ran	row mm-rec-paths (cl-recpaths-walk): the recovery history of log_moved, for the run induction
