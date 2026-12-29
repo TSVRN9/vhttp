@@ -681,11 +681,33 @@ pub proof fn lemma_packet_ack(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>,
         reveal(sync);
     }
     let c = b + run_acts(r, addrs, i, v);
+    lemma_packet_delays(h, cfg, l, a, y, r, e0, e1, now, tp, v);
     lemma_acked_ruled(h, cfg, l, a, y, r, i, v, addrs, p, x);
     lemma_acked_sync(h, cfg, l, a, y, r, i, v, addrs, z, x);
     lemma_idle_tail(h, cfg, l, c, r, v, j, addrs, z, x);
     lemma_run_split(r, addrs, i, v, j);
     assert(c + run_acts(r, addrs, v, j) =~= b + run_acts(r, addrs, i, j));
+}
+
+/// The steps of its ACK frames go by the delay that TLS has.
+#[verifier::spinoff_prover]
+proof fn lemma_packet_delays(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, y: Act, r: LdRun, e0: LdRun, e1: LdRun, now: u64, tp: AckTp, v: int)
+    requires
+        took(r, e0, e1, y, now, tp),
+        tp_is(h, cfg, l, a, tp),
+        v <= e1.steps.len(),
+    ensures
+        crate::late::delays_as(h, cfg, l, a, r, e0.steps.len() as int, v),
+{
+    let (i, j) = (e0.steps.len() as int, e1.steps.len() as int);
+    lemma_took(r, e0, e1, y, now, tp);
+    quic::api_spec::ld_frames::lemma_frames_mads(e0, e1, of_kind(y->Opened_p.kind, y->Opened_p.frames), now, tp);
+    assert forall|w: int| i <= w < v implies (((#[trigger] r.steps[w]).act is Lost || r.steps[w].act is Evicted) ==> crate::woven::act_mad(r.steps[w].act)
+        == their_mad(tls(h, cfg, l, a).1)) by {
+        assert(r.steps[w] == e1.steps[w]);
+        reveal(quic::api_spec::ld_late::mads_by);
+    }
+    reveal(crate::late::delays_as);
 }
 
 /// There, the acts acknowledged and lost what the packet decided, and all of it.
@@ -695,6 +717,7 @@ proof fn lemma_acked_ruled(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, y:
         y is Opened,
         stands(h, a, r, i, addrs, p, x),
         home_act(h, y, x),
+        crate::late::delays_as(h, cfg, l, a, r, i, v),
         all_judged(h, a),
         rulings(h, cfg, l, x, a),
         i <= v <= r.steps.len(),
@@ -706,6 +729,7 @@ proof fn lemma_acked_ruled(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, y:
     ensures
         rulings(h, cfg, l, x, a.push(y) + run_acts(r, addrs, i, v)),
 {
+    reveal(crate::late::delays_as);
     let (k, n, b, ys) = (y->Opened_p.kind, r.steps.len() as int, a.push(y), run_acts(r, addrs, i, v));
     let c = b + ys;
     let fs = flights(h, a);

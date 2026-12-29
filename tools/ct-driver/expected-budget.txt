@@ -74,7 +74,9 @@ cost-rel quic::codec_c::put_u8
 cost-rel quic::key_phase::acks_from_e
 cost-rel quic::protect_b::short_prefix_c
 cost-rel quic::recovery::state::helpers::fold_all
+cost-rel quic::recovery::state::helpers::pc_all
 cost-rel quic::recovery::state::helpers::reset_runs
+cost-rel quic::recovery::state::pump::judge
 cost-rel quic::ring::Page::write_new_b
 cost-rel quictls::keys::key_pair_b
 cost-rel quictls::keys::next_keys
@@ -506,6 +508,7 @@ none quic::conn::timers::<impl quic::conn::Connection>::timeout_fired_b Unsuppor
 none quic::conn::timers::<impl quic::conn::Connection>::timeout_open_b Unsupported
 none quic::conn::timers::<impl quic::conn::Connection>::timeout_quiet Unsupported
 none quic::conn::timers::rs_loss_all Unsupported
+none quic::conn::timers::rs_loss_due Unsupported
 none quic::conn::timers::rs_loss_pass Unsupported
 none quic::conn::timers::rs_lost_step Unsupported
 none quic::conn::timers::rs_pto_pass Unsupported
@@ -751,7 +754,6 @@ none quic::recovery::state::backlog::<impl quic::recovery::state::Recovery>::on_
 none quic::recovery::state::backlog::<impl quic::recovery::state::Recovery>::push_batch Unsupported
 none quic::recovery::state::helpers::bases_of Unresolved
 none quic::recovery::state::helpers::find_slot Unresolved
-none quic::recovery::state::helpers::pc_all Unresolved
 none quic::recovery::state::ops::<impl quic::recovery::state::Recovery>::ack_only_clear Unsupported
 none quic::recovery::state::ops::<impl quic::recovery::state::Recovery>::add_path Unsupported
 none quic::recovery::state::ops::<impl quic::recovery::state::Recovery>::burst_reset Unsupported
@@ -764,10 +766,12 @@ none quic::recovery::state::ops::<impl quic::recovery::state::Recovery>::on_sent
 none quic::recovery::state::ops::<impl quic::recovery::state::Recovery>::set_app_limited Unsupported
 none quic::recovery::state::ops::<impl quic::recovery::state::Recovery>::set_loss_time Unsupported
 none quic::recovery::state::pump::<impl quic::recovery::state::Recovery>::account Unsupported
+none quic::recovery::state::pump::<impl quic::recovery::state::Recovery>::answer_late Unsupported
 none quic::recovery::state::pump::<impl quic::recovery::state::Recovery>::pump_front Unsupported
 none quic::recovery::state::pump::<impl quic::recovery::state::Recovery>::pump_step Unsupported
 none quic::recovery::state::pump::<impl quic::recovery::state::Recovery>::pump_step_sp Unsupported
 none quic::recovery::state::pump::<impl quic::recovery::state::Recovery>::pump_td Unsupported
+none quic::recovery::state::pump::<impl quic::recovery::state::Recovery>::take_record Unsupported
 none quic::recv_stream::RecvStream::data_buffer_b Unsupported
 none quic::recv_stream::RecvStream::deliver_b Unsupported
 none quic::recv_stream::RecvStream::on_data_b Unsupported
@@ -817,6 +821,7 @@ none quic::send_stream::SendStream::write_b Unsupported
 none quic::sent_store::SentStore::first_b Unsupported
 none quic::sent_store::SentStore::on_sent_b Unsupported
 none quic::sent_store::SentStore::pop_front_b Unsupported
+none quic::sent_store::SentStore::pop_three_b Unsupported
 none quic::sent_store::SentStore::sent_time_b Unsupported
 none quic::sent_store::SentStore::split_lost_b Unsupported
 none quic::sent_store::SentStore::take_range_b Unsupported

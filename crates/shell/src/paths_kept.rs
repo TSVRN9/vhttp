@@ -44,7 +44,7 @@ use quic::api_spec::ld_gone::given_up;
 #[cfg(verus_keep_ghost)]
 use quic::api_spec::ld_out::owing;
 #[cfg(verus_keep_ghost)]
-use quic::api_spec::ld_run::{crowded, ld_ok, ld_step, makes_room, sents};
+use quic::api_spec::ld_run::{ld_ok, ld_step, makes_room, scarce, sents};
 use quic::api_spec::ld_run::{LdAct, LdRun, LdState};
 use quic::datagram::PathId;
 use quic::payload::PacketKind;
@@ -64,7 +64,7 @@ proof fn lemma_poll_any(a: LdState, act: LdAct, b: LdState)
         ld_step(a, act, b),
         rec_inv(a.v),
         poll_act(act),
-        makes_room(act) ==> crowded(a),
+        makes_room(act) ==> scarce(act, a),
     ensures
         makes_room(act) || full(a.v) ==> full(b.v),
         !makes_room(act) ==> b.v.backlog == a.v.backlog && b.v.space_gen == a.v.space_gen,
@@ -81,7 +81,7 @@ proof fn lemma_poll_step_at(r: LdRun, i: int, v: int)
         ld_step(r.at(v), r.steps[v].act, r.at(v + 1)),
         rec_inv(r.at(v).v),
         poll_act(r.steps[v].act),
-        makes_room(r.steps[v].act) ==> crowded(r.at(v)),
+        makes_room(r.steps[v].act) ==> scarce(r.steps[v].act, r.at(v)),
 {
     reveal(polls_on);
     lemma_step_at(r, v);

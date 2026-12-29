@@ -423,8 +423,8 @@ proof fn lemma_epoch_flight(a: LdState, act: LdAct, b: LdState, z: PathId, k: Pa
         LdAct::Lost { k: k2, n, .. } if sp(k2) == sp(k) => {
             assert(t[x] == s[x + n]);
         },
-        LdAct::Evicted { k: k2 } if sp(k2) == sp(k) => {
-            assert(t[x] == s[x + 1]);
+        LdAct::Evicted { k: k2, .. } if sp(k2) == sp(k) => {
+            assert(t[x] == s[x + evict_n(a, k2)]);
         },
         LdAct::Discard { k: k2 } => {
             assert(sp(k2) != sp(k));

@@ -38,12 +38,12 @@ pub open spec fn held(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, k: Pack
 
 /// The act `y` after `a` acknowledges or loses what the last packet opened did; and before it is a packet or a clock's reading, nothing
 /// that the last one decided is left (`over`). Only acts of recovery came since that packet (`fresh`). A loss that it did not decide has
-/// another reason (`late::slack`), by the round trip to `at`. The controller takes no packet of a space discarded.
+/// another reason (`late::slack`), by the round trip to `at`. The window grows for no packet of a space discarded.
 pub open spec fn ruled_as(h: Seq<Ev>, cfg: SpecConfig, l: Life, at: Addr, a: Seq<Act>, y: Act) -> bool {
     match y {
         Act::Acked { k, pn } => !decided(a, k, pn) ==> fresh(a) && forall|j: int| #[trigger] known(h, a, k, pn, j) ==> fated(h, cfg, l, a, pkts(h, a)[j])
             == Some(false),
-        Act::Lost { k, pn, est } => !decided(a, k, pn) ==> forall|j: int| #[trigger] known(h, a, k, pn, j) ==> est == est_lost(h, cfg, l, a, pkts(h, a)[j], at) && fated(h, cfg, l, a, pkts(h, a)[j]) != Some(
+        Act::Lost { k, pn, est, mad } => !decided(a, k, pn) ==> forall|j: int| #[trigger] known(h, a, k, pn, j) ==> est == est_lost(h, cfg, l, a, pkts(h, a)[j], at) && mad == their_mad(tls(h, cfg, l, a).1) && fated(h, cfg, l, a, pkts(h, a)[j]) != Some(
             false,
         ) && (fated(h, cfg, l, a, pkts(h, a)[j]) is Some ==> fresh(a)) && (fated(h, cfg, l, a, pkts(h, a)[j]) is None ==> slack(
             h,
@@ -55,7 +55,7 @@ pub open spec fn ruled_as(h: Seq<Ev>, cfg: SpecConfig, l: Life, at: Addr, a: Seq
             pn,
         )),
         Act::Tick { .. } | Act::Opened { .. } | Act::Sent { .. } => over(h, cfg, l, a),
-        Act::Counted { k, .. } => held(h, cfg, l, a, k),
+        Act::Counted { k, grow, .. } => grow ==> held(h, cfg, l, a, k),
         _ => true,
     }
 }
@@ -133,8 +133,8 @@ pub proof fn lemma_rulings_push(h: Seq<Ev>, cfg: SpecConfig, l: Life, at: Addr, 
     requires
         rulings(h, cfg, l, at, a),
         !(y is Opened) && !(y is Acked) && !(y is Sent),
-        y matches Act::Lost { k, pn, est } ==> slack(h, cfg, l, at, a, k, pn) && est == rtt(h, cfg, l, a, at),
-        y matches Act::Counted { k, .. } ==> held(h, cfg, l, a, k),
+        y matches Act::Lost { k, pn, est, mad } ==> slack(h, cfg, l, at, a, k, pn) && est == rtt(h, cfg, l, a, at) && mad == their_mad(tls(h, cfg, l, a).1),
+        y matches Act::Counted { k, grow, .. } ==> grow ==> held(h, cfg, l, a, k),
     ensures
         rulings(h, cfg, l, at, a.push(y)),
 {
@@ -494,9 +494,36 @@ proof fn lemma_rtt_rec(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, y: Act
     }
 }
 
+/// A lost packet's estimate is the one of its path, after the acts of recovery too.
+proof fn lemma_lost_est(h: Seq<Ev>, cfg: SpecConfig, l: Life, at: Addr, a: Seq<Act>, y: Act, us: Seq<Act>, est: Map<PathId, SpecPathRtt>, f: Fate)
+    requires
+        y is Opened,
+        forall|i: int| 0 <= i < us.len() ==> is_rec(#[trigger] us[i]),
+        f.lost,
+        doom(h, cfg, l, a, y, y->Opened_p.frames.len() as int, f),
+        doom_est(h, cfg, l, a, y, y->Opened_p.frames.len() as int, est, f),
+        current_path(h, cfg, l, a) == at,
+        est.contains_key(f.r.path),
+        fresh(a.push(y) + us),
+    ensures
+        forall|j: int| #[trigger] known(h, a.push(y) + us, space_kind(f.space), f.r.pn, j) ==> est[f.r.path] == est_lost(h, cfg, l, a.push(y) + us, pkts(h, a.push(y) + us)[j], at),
+        tls(h, cfg, l, a.push(y) + us).1 == tls(h, cfg, l, a).1,
+{
+    let (c, n) = (a.push(y) + us, y->Opened_p.frames.len() as int);
+    lemma_fated_rec(h, cfg, l, a, y, us);
+    crate::late::lemma_tls_idle(h, cfg, l, a, seq![y] + us);
+    assert(a + (seq![y] + us) =~= c);
+    assert forall|j: int| #[trigger] known(h, c, space_kind(f.space), f.r.pn, j) implies est[f.r.path] == est_lost(h, cfg, l, c, pkts(h, c)[j], at) by {
+        let x = pkts(h, c)[j];
+        assert(x == pkts(h, a)[j]);
+        lemma_rtt_rec(h, cfg, l, a, y, us, x, at);
+        assert(fate(h, cfg, l, a, y, n, x) == Some(true));
+    }
+}
+
 /// The verdict on `f`, which the last packet decided, is right after acts `us` of recovery.
 #[verifier::spinoff_prover]
-proof fn lemma_verdict_right(h: Seq<Ev>, cfg: SpecConfig, l: Life, at: Addr, a: Seq<Act>, y: Act, us: Seq<Act>, est: Map<PathId, SpecPathRtt>, f: Fate)
+proof fn lemma_verdict_right(h: Seq<Ev>, cfg: SpecConfig, l: Life, at: Addr, a: Seq<Act>, y: Act, us: Seq<Act>, est: Map<PathId, SpecPathRtt>, f: Fate, mad: u64)
     requires
         y is Opened,
         forall|i: int| 0 <= i < us.len() ==> is_rec(#[trigger] us[i]),
@@ -504,20 +531,16 @@ proof fn lemma_verdict_right(h: Seq<Ev>, cfg: SpecConfig, l: Life, at: Addr, a: 
         f.lost ==> doom_est(h, cfg, l, a, y, y->Opened_p.frames.len() as int, est, f),
         current_path(h, cfg, l, a) == at,
         est.contains_key(f.r.path),
+        f.lost ==> mad == their_mad(tls(h, cfg, l, a).1),
         fresh(a.push(y) + us),
     ensures
-        ruled_as(h, cfg, l, at, a.push(y) + us, verdict(f, est)),
+        ruled_as(h, cfg, l, at, a.push(y) + us, verdict(f, est, mad)),
 {
     let (c, n) = (a.push(y) + us, y->Opened_p.frames.len() as int);
     lemma_fated_rec(h, cfg, l, a, y, us);
     assert(space_kind(sp(y->Opened_p.kind) as nat) == y->Opened_p.kind);
     if f.lost {
-        assert forall|j: int| #[trigger] known(h, c, space_kind(f.space), f.r.pn, j) implies est[f.r.path] == est_lost(h, cfg, l, c, pkts(h, c)[j], at) by {
-            let x = pkts(h, c)[j];
-            assert(x == pkts(h, a)[j]);
-            lemma_rtt_rec(h, cfg, l, a, y, us, x, at);
-            assert(fate(h, cfg, l, a, y, n, x) == Some(true));
-        }
+        lemma_lost_est(h, cfg, l, at, a, y, us, est, f);
     }
 }
 
@@ -533,6 +556,7 @@ proof fn lemma_ruled_step(h: Seq<Ev>, cfg: SpecConfig, l: Life, at: Addr, a: Seq
         forall|m: int| 0 <= m < detects(s, act).len() ==> s.v.rtt.contains_key((#[trigger] detects(s, act)[m]).r.path),
         picks_in(s, act),
         !(act is Pump),
+        act is Lost || act is Evicted ==> act_mad(act) == their_mad(tls(h, cfg, l, a).1),
         0 <= n <= step_acts(s, act, t, addrs).len(),
     ensures
         all_ruled(h, cfg, l, at, a.push(y) + (zs + step_acts(s, act, t, addrs).take(n))),
@@ -561,9 +585,9 @@ proof fn lemma_ruled_step(h: Seq<Ev>, cfg: SpecConfig, l: Life, at: Addr, a: Seq
             lemma_step_is(s, act, t, addrs);
             let d = detects(s, act);
             if x is Acked || x is Lost {
-                assert(x == verdict(d[n - 1], s.v.rtt));
+                assert(x == verdict(d[n - 1], s.v.rtt, act_mad(act)));
                 assert(doom(h, cfg, l, a, y, y->Opened_p.frames.len() as int, d[n - 1]));
-                lemma_verdict_right(h, cfg, l, at, a, y, us, s.v.rtt, d[n - 1]);
+                lemma_verdict_right(h, cfg, l, at, a, y, us, s.v.rtt, d[n - 1], act_mad(act));
             }
         }
         lemma_all_ruled_push(h, cfg, l, at, b + us, x);
@@ -572,7 +596,7 @@ proof fn lemma_ruled_step(h: Seq<Ev>, cfg: SpecConfig, l: Life, at: Addr, a: Seq
 
 /// The packets a step takes are in flight.
 pub open spec fn picks_in(s: LdState, act: LdAct) -> bool {
-    quic::api_spec::ld_fate::picks(act) matches Some((k, x, y)) ==> 0 <= x <= y <= s.fl[sp(k)].len()
+    quic::api_spec::ld_fate::picks(s, act) matches Some((k, x, y)) ==> 0 <= x <= y <= s.fl[sp(k)].len()
 }
 
 /// What a step detects went on a path that has a round trip.
@@ -595,7 +619,7 @@ proof fn lemma_detects_pathed(r: LdRun, i: int)
             LdAct::Lost { k, .. } => {
                 assert(d[m].r == s.fl[sp(k)][m]);
             },
-            LdAct::Evicted { k } => {
+            LdAct::Evicted { k, .. } => {
                 assert(d[m].r == s.fl[sp(k)][m]);
             },
             _ => {},
@@ -613,6 +637,7 @@ pub proof fn lemma_ruled_run(h: Seq<Ev>, cfg: SpecConfig, l: Life, at: Addr, a: 
         current_path(h, cfg, l, a) == at,
         doomed(h, cfg, l, a, y, y->Opened_p.frames.len() as int, r, i, j),
         forall|v: int| i <= v < j ==> !((#[trigger] r.steps[v]).act is Pump),
+        forall|v: int| i <= v < j && ((#[trigger] r.steps[v]).act is Lost || r.steps[v].act is Evicted) ==> act_mad(r.steps[v].act) == their_mad(tls(h, cfg, l, a).1),
     ensures
         all_ruled(h, cfg, l, at, a.push(y) + run_acts(r, addrs, i, j)),
     decreases j - i,

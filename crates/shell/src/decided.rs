@@ -3,6 +3,8 @@
 //! took was decided, and is taken once (`judged`). The invariant ties the acts so far to the recovery's state (`agrees`): no packet
 //! in flight is decided, and each detected one that the controller has yet to take is.
 #![allow(unused_imports)]
+#[cfg(verus_keep_ghost)]
+use quic::api_spec::conn_api::SpecRecovery;
 use vstd::prelude::*;
 
 use crate::lives::*;
@@ -129,9 +131,9 @@ pub proof fn lemma_judged_push(h: Seq<Ev>, a: Seq<Act>, x: Act)
 // =====================================================================================================================
 
 /// What the detected packet `f` became, lost by the round trips `est`.
-pub open spec fn verdict(f: Fate, est: Map<PathId, SpecPathRtt>) -> Act {
+pub open spec fn verdict(f: Fate, est: Map<PathId, SpecPathRtt>, mad: u64) -> Act {
     let (k, pn) = (space_kind(f.space), f.r.pn);
-    if f.lost { Act::Lost { k, pn, est: est[f.r.path] } } else { Act::Acked { k, pn } }
+    if f.lost { Act::Lost { k, pn, est: est[f.r.path], mad } } else { Act::Acked { k, pn } }
 }
 
 /// `x` neither decides nor counts.
@@ -142,15 +144,15 @@ pub open spec fn idle_act(x: Act) -> bool {
 /// The step's acts are the verdicts on what it detects, or the packet that the controller takes with nothing else of that kind.
 pub proof fn lemma_step_is(a: LdState, act: LdAct, b: LdState, addrs: Map<PathId, Addr>)
     requires
-        picks(act) matches Some((k, x, y)) ==> 0 <= x <= y <= a.fl[sp(k)].len(),
+        picks(a, act) matches Some((k, x, y)) ==> 0 <= x <= y <= a.fl[sp(k)].len(),
     ensures
         ({
             let (ys, d, t) = (step_acts(a, act, b, addrs), detects(a, act), pumps(a, act));
-            &&& d.len() > 0 ==> t.len() == 0 && ys == Seq::new(d.len(), |m: int| verdict(d[m], a.v.rtt))
-            &&& d.len() == 0 && t.len() > 0 && live(a.v, t[0]) ==> t.len() == 1 && ys.len() > 0 && counts(ys[0], space_kind(t[0].space), t[0].r.pn)
+            &&& d.len() > 0 ==> t.len() == 0 && ys == Seq::new(d.len(), |m: int| verdict(d[m], a.v.rtt, act_mad(act)))
+            &&& d.len() == 0 && t.len() > 0 && (t[0].lost || live(a.v, t[0])) ==> t.len() == 1 && ys.len() > 0 && counts(ys[0], space_kind(t[0].space), t[0].r.pn)
                 && (ys[0]->Counted_grow ==> !t[0].lost)
                 && forall|m: int| 1 <= m < ys.len() ==> idle_act(#[trigger] ys[m])
-            &&& d.len() == 0 && !(t.len() > 0 && live(a.v, t[0])) ==> t.len() <= 1 && forall|m: int| 0 <= m < ys.len() ==> idle_act(#[trigger] ys[m])
+            &&& d.len() == 0 && !(t.len() > 0 && (t[0].lost || live(a.v, t[0]))) ==> t.len() <= 1 && forall|m: int| 0 <= m < ys.len() ==> idle_act(#[trigger] ys[m])
         }),
 {
     let (ys, d, t) = (step_acts(a, act, b, addrs), detects(a, act), pumps(a, act));
@@ -158,35 +160,35 @@ pub proof fn lemma_step_is(a: LdState, act: LdAct, b: LdState, addrs: Map<PathId
         LdAct::Acked { k, .. } => {
             assert(space_kind(sp(k) as nat) == k);
             assert(ys.len() == d.len());
-            assert(forall|m: int| 0 <= m < d.len() ==> ys[m] == verdict(d[m], a.v.rtt));
-            assert(d.len() > 0 ==> ys =~= Seq::new(d.len(), |m: int| verdict(d[m], a.v.rtt)));
+            assert(forall|m: int| 0 <= m < d.len() ==> ys[m] == verdict(d[m], a.v.rtt, act_mad(act)));
+            assert(d.len() > 0 ==> ys =~= Seq::new(d.len(), |m: int| verdict(d[m], a.v.rtt, act_mad(act))));
         },
         LdAct::Lost { k, .. } => {
             assert(space_kind(sp(k) as nat) == k);
-            assert(d.len() > 0 ==> ys =~= Seq::new(d.len(), |m: int| verdict(d[m], a.v.rtt)));
+            assert(d.len() > 0 ==> ys =~= Seq::new(d.len(), |m: int| verdict(d[m], a.v.rtt, act_mad(act))));
         },
-        LdAct::Evicted { k } => {
+        LdAct::Evicted { k, .. } => {
             assert(space_kind(sp(k) as nat) == k);
-            assert(d.len() > 0 ==> ys =~= Seq::new(d.len(), |m: int| verdict(d[m], a.v.rtt)));
+            assert(d.len() > 0 ==> ys =~= Seq::new(d.len(), |m: int| verdict(d[m], a.v.rtt, act_mad(act))));
         },
         LdAct::Pump { mad, .. } => {
             if a.v.backlog.len() > 0 {
                 let x = a.v.backlog[0];
-                lemma_persist_idle(b.v, x, mad, addrs, x.records.len() as int);
+                lemma_persist_idle(b.v, x, addrs, x.records.len() as int);
             }
         },
         _ => {},
     }
 }
 
-pub proof fn lemma_persist_idle(v: quic::api_spec::conn_api::SpecRecovery, b: quic::api_spec::conn_api::SpecRecBatch, mad: u64, addrs: Map<PathId, Addr>, n: int)
+pub proof fn lemma_persist_idle(v: quic::api_spec::conn_api::SpecRecovery, b: quic::api_spec::conn_api::SpecRecBatch, addrs: Map<PathId, Addr>, n: int)
     ensures
-        forall|x: int| 0 <= x < persist_acts(v, b, mad, addrs, n).len() ==> idle_act(#[trigger] persist_acts(v, b, mad, addrs, n)[x]),
+        forall|x: int| 0 <= x < persist_acts(v, b, addrs, n).len() ==> idle_act(#[trigger] persist_acts(v, b, addrs, n)[x]),
     decreases n,
 {
     if n > 0 {
-        lemma_persist_idle(v, b, mad, addrs, n - 1);
-        let (xs, ys) = (persist_acts(v, b, mad, addrs, n - 1), persist_acts(v, b, mad, addrs, n));
+        lemma_persist_idle(v, b, addrs, n - 1);
+        let (xs, ys) = (persist_acts(v, b, addrs, n - 1), persist_acts(v, b, addrs, n));
         assert forall|x: int| 0 <= x < ys.len() implies idle_act(#[trigger] ys[x]) by {
             if x < xs.len() {
                 assert(ys[x] == xs[x]);
@@ -230,6 +232,11 @@ pub open spec fn all_queued(a: Seq<Act>, s: LdState) -> bool {
     forall|k: PacketKind, pn: u64| #[trigger] decided(a, k, pn) && !is_counted(a, k, pn) && s.v.space_gen[sp(k)] == 0 ==> in_queue(s, k, pn)
 }
 
+/// The controller has yet to hear of `f`: a loss it hears of though the keys of its space went since (`quic::api::recovery::controller_takes`).
+pub open spec fn due(v: SpecRecovery, f: Fate) -> bool {
+    f.lost || live(v, f)
+}
+
 /// The acts `a` say of the packets what the recovery's state after `i` steps does.
 #[verifier::opaque]
 pub open spec fn agrees(a: Seq<Act>, r: LdRun, i: int) -> bool {
@@ -237,8 +244,8 @@ pub open spec fn agrees(a: Seq<Act>, r: LdRun, i: int) -> bool {
     let w = waiting(v.backlog);
     &&& forall|k: PacketKind, pn: u64| #[trigger] decided(a, k, pn) ==> spent(r, i, k, pn) && !holds(r.at(i).fl[sp(k)], pn)
     &&& forall|k: PacketKind, pn: u64| #[trigger] is_counted(a, k, pn) ==> decided(a, k, pn)
-    &&& forall|n: int| 0 <= n < w.len() && live(v, w[n]) ==> waits(a, #[trigger] w[n])
-    &&& forall|m: int, n: int| 0 <= m < n < w.len() && live(v, w[m]) && live(v, w[n]) ==> apart(#[trigger] w[m], #[trigger] w[n])
+    &&& forall|n: int| 0 <= n < w.len() && due(v, w[n]) ==> waits(a, #[trigger] w[n])
+    &&& forall|m: int, n: int| 0 <= m < n < w.len() && due(v, w[m]) && due(v, w[n]) ==> apart(#[trigger] w[m], #[trigger] w[n])
     &&& all_there(a, r, i)
     &&& all_queued(a, r.at(i))
 }
@@ -402,7 +409,7 @@ pub proof fn lemma_waits(a: Seq<Act>, r: LdRun, i: int, n: int)
     requires
         agrees(a, r, i),
         0 <= n < waiting(r.at(i).v.backlog).len(),
-        live(r.at(i).v, waiting(r.at(i).v.backlog)[n]),
+        due(r.at(i).v, waiting(r.at(i).v.backlog)[n]),
     ensures
         waits(a, waiting(r.at(i).v.backlog)[n]),
 {
@@ -413,8 +420,8 @@ proof fn lemma_waits_apart(a: Seq<Act>, r: LdRun, i: int, m: int, n: int)
     requires
         agrees(a, r, i),
         0 <= m < n < waiting(r.at(i).v.backlog).len(),
-        live(r.at(i).v, waiting(r.at(i).v.backlog)[m]),
-        live(r.at(i).v, waiting(r.at(i).v.backlog)[n]),
+        due(r.at(i).v, waiting(r.at(i).v.backlog)[m]),
+        due(r.at(i).v, waiting(r.at(i).v.backlog)[n]),
     ensures
         apart(waiting(r.at(i).v.backlog)[m], waiting(r.at(i).v.backlog)[n]),
 {
@@ -436,7 +443,7 @@ pub proof fn lemma_agrees_as(a: Seq<Act>, b: Seq<Act>, r: LdRun, i: int)
     assert forall|k: PacketKind, pn: u64| #[trigger] decided(b, k, pn) implies spent(r, i, k, pn) && !holds(s.fl[sp(k)], pn) by {
         assert(decided(a, k, pn));
     }
-    assert forall|n: int| 0 <= n < w.len() && live(s.v, w[n]) implies waits(b, #[trigger] w[n]) by {
+    assert forall|n: int| 0 <= n < w.len() && due(s.v, w[n]) implies waits(b, #[trigger] w[n]) by {
         assert(waits(a, w[n]));
     }
     assert(all_there(b, r, i)) by {
@@ -525,32 +532,32 @@ pub open spec fn among(d: Seq<Fate>, n: int, k: PacketKind, pn: u64) -> bool {
     exists|m: int| 0 <= m < n && space_kind((#[trigger] d[m]).space) == k && d[m].r.pn == pn
 }
 
-pub open spec fn verdicts(d: Seq<Fate>, est: Map<PathId, SpecPathRtt>, n: int) -> Seq<Act> {
-    Seq::new(n as nat, |m: int| verdict(d[m], est))
+pub open spec fn verdicts(d: Seq<Fate>, est: Map<PathId, SpecPathRtt>, mad: u64, n: int) -> Seq<Act> {
+    Seq::new(n as nat, |m: int| verdict(d[m], est, mad))
 }
 
 /// The verdicts on the first `n` of them.
 #[verifier::spinoff_prover]
-proof fn lemma_verdicts(h: Seq<Ev>, a: Seq<Act>, d: Seq<Fate>, est: Map<PathId, SpecPathRtt>, n: int)
+proof fn lemma_verdicts(h: Seq<Ev>, a: Seq<Act>, d: Seq<Fate>, est: Map<PathId, SpecPathRtt>, mad: u64, n: int)
     requires
         all_judged(h, a),
         news_all(h, a, d),
         0 <= n <= d.len(),
     ensures
-        all_judged(h, a + verdicts(d, est, n)),
-        forall|k: PacketKind, pn: u64| #[trigger] decided(a + verdicts(d, est, n), k, pn) == (decided(a, k, pn) || among(d, n, k, pn)),
-        forall|k: PacketKind, pn: u64| #[trigger] is_counted(a + verdicts(d, est, n), k, pn) == is_counted(a, k, pn),
-        forall|k: PacketKind, pn: u64| #[trigger] is_acked(a, k, pn) ==> is_acked(a + verdicts(d, est, n), k, pn),
-        forall|m: int| 0 <= m < n && !(#[trigger] d[m]).lost ==> is_acked(a + verdicts(d, est, n), space_kind(d[m].space), d[m].r.pn),
+        all_judged(h, a + verdicts(d, est, mad, n)),
+        forall|k: PacketKind, pn: u64| #[trigger] decided(a + verdicts(d, est, mad, n), k, pn) == (decided(a, k, pn) || among(d, n, k, pn)),
+        forall|k: PacketKind, pn: u64| #[trigger] is_counted(a + verdicts(d, est, mad, n), k, pn) == is_counted(a, k, pn),
+        forall|k: PacketKind, pn: u64| #[trigger] is_acked(a, k, pn) ==> is_acked(a + verdicts(d, est, mad, n), k, pn),
+        forall|m: int| 0 <= m < n && !(#[trigger] d[m]).lost ==> is_acked(a + verdicts(d, est, mad, n), space_kind(d[m].space), d[m].r.pn),
     decreases n,
 {
     if n == 0 {
-        assert(a + verdicts(d, est, n) =~= a);
+        assert(a + verdicts(d, est, mad, n) =~= a);
     } else {
-        lemma_verdicts(h, a, d, est, n - 1);
-        let (b, x, f) = (a + verdicts(d, est, n - 1), verdict(d[n - 1], est), d[n - 1]);
+        lemma_verdicts(h, a, d, est, mad, n - 1);
+        let (b, x, f) = (a + verdicts(d, est, mad, n - 1), verdict(d[n - 1], est, mad), d[n - 1]);
         let k0 = space_kind(f.space);
-        assert(a + verdicts(d, est, n) =~= b.push(x));
+        assert(a + verdicts(d, est, mad, n) =~= b.push(x));
         lemma_one_more(b, x);
         assert(judged(h, b, x)) by {
             assert(!among(d, n - 1, k0, f.r.pn)) by {
@@ -560,12 +567,12 @@ proof fn lemma_verdicts(h: Seq<Ev>, a: Seq<Act>, d: Seq<Fate>, est: Map<PathId, 
                 }
             }
             assert(!decided(b, k0, f.r.pn));
-            assert forall|m: int| 0 <= m < verdicts(d, est, n - 1).len() implies is_rec(#[trigger] verdicts(d, est, n - 1)[m]) by {}
-            lemma_flights_rec(h, a, verdicts(d, est, n - 1));
+            assert forall|m: int| 0 <= m < verdicts(d, est, mad, n - 1).len() implies is_rec(#[trigger] verdicts(d, est, mad, n - 1)[m]) by {}
+            lemma_flights_rec(h, a, verdicts(d, est, mad, n - 1));
             assert(flew(h, a, k0, f.r.pn));
         }
         lemma_judged_push(h, b, x);
-        assert forall|k: PacketKind, pn: u64| #[trigger] decided(a + verdicts(d, est, n), k, pn) == (decided(a, k, pn) || among(d, n, k, pn)) by {
+        assert forall|k: PacketKind, pn: u64| #[trigger] decided(a + verdicts(d, est, mad, n), k, pn) == (decided(a, k, pn) || among(d, n, k, pn)) by {
             assert(decided(b.push(x), k, pn) == (decided(b, k, pn) || decides(x, k, pn)));
             assert(among(d, n, k, pn) == (among(d, n - 1, k, pn) || (k == k0 && pn == f.r.pn))) by {
                 if among(d, n - 1, k, pn) {
@@ -577,14 +584,14 @@ proof fn lemma_verdicts(h: Seq<Ev>, a: Seq<Act>, d: Seq<Fate>, est: Map<PathId, 
                 }
             }
         }
-        assert forall|k: PacketKind, pn: u64| #[trigger] is_counted(a + verdicts(d, est, n), k, pn) == is_counted(a, k, pn) by {
+        assert forall|k: PacketKind, pn: u64| #[trigger] is_counted(a + verdicts(d, est, mad, n), k, pn) == is_counted(a, k, pn) by {
             assert(is_counted(b.push(x), k, pn) == is_counted(b, k, pn));
         }
-        assert forall|k: PacketKind, pn: u64| #[trigger] is_acked(a, k, pn) implies is_acked(a + verdicts(d, est, n), k, pn) by {
+        assert forall|k: PacketKind, pn: u64| #[trigger] is_acked(a, k, pn) implies is_acked(a + verdicts(d, est, mad, n), k, pn) by {
             assert(is_acked(b, k, pn));
             assert(is_acked(b.push(x), k, pn));
         }
-        assert forall|m: int| 0 <= m < n && !(#[trigger] d[m]).lost implies is_acked(a + verdicts(d, est, n), space_kind(d[m].space), d[m].r.pn) by {
+        assert forall|m: int| 0 <= m < n && !(#[trigger] d[m]).lost implies is_acked(a + verdicts(d, est, mad, n), space_kind(d[m].space), d[m].r.pn) by {
             assert(is_acked(b.push(x), space_kind(d[m].space), d[m].r.pn));
         }
     }
@@ -665,11 +672,11 @@ pub proof fn lemma_judged_step(h: Seq<Ev>, a: Seq<Act>, r: LdRun, i: int, fs: Se
                 reveal(agrees);
             }
         }
-        lemma_verdicts(h, a, d, s.v.rtt, d.len() as int);
-        assert(ys =~= verdicts(d, s.v.rtt, d.len() as int));
+        lemma_verdicts(h, a, d, s.v.rtt, act_mad(act), d.len() as int);
+        assert(ys =~= verdicts(d, s.v.rtt, act_mad(act), d.len() as int));
         assert(w2 =~= w + d);
         lemma_agrees_detect(a, a + ys, r, i, d);
-    } else if p.len() > 0 && live(s.v, p[0]) {
+    } else if p.len() > 0 && due(s.v, p[0]) {
         lemma_front_space(r, i);
         assert(w =~= seq![p[0]] + w2);
         let (x, zs) = (ys[0], ys.skip(1));
@@ -753,7 +760,7 @@ proof fn lemma_agrees_detect(a: Seq<Act>, b: Seq<Act>, r: LdRun, i: int, d: Seq<
         reveal(agrees);
         assert(sp(space_kind(d[m].space)) == d[m].space);
     }
-    assert forall|n: int| 0 <= n < w2.len() && live(t.v, w2[n]) implies waits(b, #[trigger] w2[n]) by {
+    assert forall|n: int| 0 <= n < w2.len() && due(t.v, w2[n]) implies waits(b, #[trigger] w2[n]) by {
         if n < w.len() {
             assert(w2[n] == w[n]);
             lemma_waits(a, r, i, n);
@@ -763,7 +770,7 @@ proof fn lemma_agrees_detect(a: Seq<Act>, b: Seq<Act>, r: LdRun, i: int, d: Seq<
             assert(among(d, d.len() as int, space_kind(d[m].space), d[m].r.pn));
         }
     }
-    assert forall|m: int, n: int| 0 <= m < n < w2.len() && live(t.v, w2[m]) && live(t.v, w2[n]) implies apart(#[trigger] w2[m], #[trigger] w2[n]) by {
+    assert forall|m: int, n: int| 0 <= m < n < w2.len() && due(t.v, w2[m]) && due(t.v, w2[n]) implies apart(#[trigger] w2[m], #[trigger] w2[n]) by {
         if n < w.len() {
             assert(w2[m] == w[m] && w2[n] == w[n]);
             lemma_waits_apart(a, r, i, m, n);
@@ -788,7 +795,7 @@ proof fn lemma_agrees_pump(a: Seq<Act>, b: Seq<Act>, r: LdRun, i: int, f: Fate)
         ld_ok(r),
         0 <= i < r.steps.len(),
         agrees(a, r, i),
-        live(r.at(i).v, f),
+        due(r.at(i).v, f),
         f.space < 3,
         detects(r.at(i), r.steps[i].act).len() == 0,
         pumps(r.at(i), r.steps[i].act).len() == 1 && pumps(r.at(i), r.steps[i].act)[0] == f,
@@ -804,12 +811,12 @@ proof fn lemma_agrees_pump(a: Seq<Act>, b: Seq<Act>, r: LdRun, i: int, f: Fate)
     let (w, w2) = (waiting(s.v.backlog), waiting(t.v.backlog));
     lemma_still_spent(a, b, r, i);
     assert(w[0] == f);
-    assert forall|n: int| 0 <= n < w2.len() && live(t.v, w2[n]) implies waits(b, #[trigger] w2[n]) by {
+    assert forall|n: int| 0 <= n < w2.len() && due(t.v, w2[n]) implies waits(b, #[trigger] w2[n]) by {
         assert(w2[n] == w[n + 1]);
         lemma_waits(a, r, i, n + 1);
         lemma_waits_apart(a, r, i, 0, n + 1);
     }
-    assert forall|m: int, n: int| 0 <= m < n < w2.len() && live(t.v, w2[m]) && live(t.v, w2[n]) implies apart(#[trigger] w2[m], #[trigger] w2[n]) by {
+    assert forall|m: int, n: int| 0 <= m < n < w2.len() && due(t.v, w2[m]) && due(t.v, w2[n]) implies apart(#[trigger] w2[m], #[trigger] w2[n]) by {
         assert(w2[m] == w[m + 1] && w2[n] == w[n + 1]);
         lemma_waits_apart(a, r, i, m + 1, n + 1);
     }
@@ -818,7 +825,7 @@ proof fn lemma_agrees_pump(a: Seq<Act>, b: Seq<Act>, r: LdRun, i: int, f: Fate)
     reveal(agrees);
 }
 
-/// A step that detects nothing and takes nothing that is live.
+/// A step that detects nothing and hands the controller nothing.
 #[verifier::spinoff_prover]
 proof fn lemma_agrees_idle(a: Seq<Act>, r: LdRun, i: int)
     requires
@@ -827,7 +834,7 @@ proof fn lemma_agrees_idle(a: Seq<Act>, r: LdRun, i: int)
         agrees(a, r, i),
         detects(r.at(i), r.steps[i].act).len() == 0,
         pumps(r.at(i), r.steps[i].act).len() <= 1,
-        pumps(r.at(i), r.steps[i].act).len() > 0 ==> !live(r.at(i).v, pumps(r.at(i), r.steps[i].act)[0]),
+        pumps(r.at(i), r.steps[i].act).len() > 0 ==> !due(r.at(i).v, pumps(r.at(i), r.steps[i].act)[0]),
         waiting(r.at(i).v.backlog) + detects(r.at(i), r.steps[i].act) == pumps(r.at(i), r.steps[i].act) + waiting(r.at(i + 1).v.backlog),
         live_kept(r.at(i), r.at(i + 1)),
     ensures
@@ -838,11 +845,11 @@ proof fn lemma_agrees_idle(a: Seq<Act>, r: LdRun, i: int)
     lemma_still_spent(a, a, r, i);
     let c = p.len() as int;
     assert(w =~= p + w2);
-    assert forall|n: int| 0 <= n < w2.len() && live(t.v, w2[n]) implies waits(a, #[trigger] w2[n]) by {
+    assert forall|n: int| 0 <= n < w2.len() && due(t.v, w2[n]) implies waits(a, #[trigger] w2[n]) by {
         assert(w2[n] == w[n + c]);
         lemma_waits(a, r, i, n + c);
     }
-    assert forall|m: int, n: int| 0 <= m < n < w2.len() && live(t.v, w2[m]) && live(t.v, w2[n]) implies apart(#[trigger] w2[m], #[trigger] w2[n]) by {
+    assert forall|m: int, n: int| 0 <= m < n < w2.len() && due(t.v, w2[m]) && due(t.v, w2[n]) implies apart(#[trigger] w2[m], #[trigger] w2[n]) by {
         assert(w2[m] == w[m + c] && w2[n] == w[n + c]);
         lemma_waits_apart(a, r, i, m + c, n + c);
     }

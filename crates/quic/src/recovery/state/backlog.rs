@@ -73,6 +73,7 @@ impl Recovery {
         k: PacketKind,
         lost: bool,
         tree: Tree<SentRecord>,
+        mad: u64,
         recs: Ghost<Seq<SpecRecord>>,
         Tracked(b): Tracked<&mut Budget>,
     )
@@ -98,7 +99,7 @@ impl Recovery {
             old(b).n() >= x_rec(0),
         ensures
             final(self).wf_r(),
-            rec_step_push(old(self).v(), final(self).v(), k, lost, recs@),
+            rec_step_push(old(self).v(), final(self).v(), k, lost, recs@, mad),
             old(b).n() - final(b).n() <= x_rec(0),
             final(b).asked() <= old(b).asked(),
     {
@@ -107,34 +108,87 @@ impl Recovery {
             let o = old(self).v();
             assert(o.space_count[sp(k)] <= o.records_total);
             lemma_push_room(o, k, recs@.len());
-            assert(bwf(Batch { tree, space: sp(k) as u8, gen: o.space_gen[sp(k)], lost, floor: 0, bases: arbitrary(), est: Ghost(o.rtt), recs, next: Ghost(0) })) by {
+            assert(bwf(Batch { tree, space: sp(k) as u8, gen: o.space_gen[sp(k)], lost, floor: 0, bases: arbitrary(), est: Ghost(o.rtt), recs, next: Ghost(0), mad: Ghost(mad) })) by {
                 assert forall|j: int| 0 <= j < seq(tree).len() implies rec_matches(#[trigger] seq(tree)[j].1, recs@[0 + j]) by {}
             }
         }
         tick(Tracked(b), 1);
         let i = Self::idx(k);
+        proof {
+            lemma_height21(tree);
+            assert(seq(tree)[0] == seq(tree)[0]);
+            assert(rec_matches(seq(tree)[0].1, recs@[0]));
+        }
+        proof {
+            crate::sent_store::lemma_cost_h(byteq::avl::c_first(), byteq::avl::ht(tree));
+        }
+        let sent0 = match byteq::avl::first_b(&tree, Tracked(b)) {
+            Some((_, x)) => x.time,
+            None => 0,
+        };
+        let sent1 = if lost {
+            0
+        } else {
+            proof {
+                Self::lemma_newest(tree);
+            }
+            match byteq::avl::get_le_b(&tree, u64::MAX, Tracked(b)) {
+                Some((_, x)) => x.time,
+                None => 0,
+            }
+        };
+        proof {
+            if !lost {
+                assert(rec_matches(seq(tree)[recs@.len() - 1].1, recs@.last()));
+                assert(sent1 == recs@.last().time);
+            }
+        }
         let (a, c) = match k {
             PacketKind::Initial => (self.acked_at[1], self.acked_at[2]),
             PacketKind::Handshake => (self.acked_at[0], self.acked_at[2]),
             PacketKind::OneRtt => (self.acked_at[0], self.acked_at[1]),
         };
-        let floor = if a > c { a } else { c };
-        let bases = bases_of(&self.slots, self.n, Tracked(b));
-        let x = Batch { tree, space: i as u8, gen: self.space_gen[i], lost, floor, bases, est: Ghost(old(self).v().rtt), recs, next: Ghost(0) };
+        let before = if sent0 > 0 { sent0 - 1 } else { 0 };
+        let known = if a > c { a } else { c };
+        let floor = if known > before { known } else { before };
+        let bases = bases_of(&self.slots, self.n, mad, Tracked(b));
+        let x = Batch { tree, space: i as u8, gen: self.space_gen[i], lost, floor, bases, est: Ghost(old(self).v().rtt), recs, next: Ghost(0), mad: Ghost(mad) };
         proof {
             Self::lemma_est_push(old(self), x);
         }
         let p = (self.head + self.len) % FIFO_CAP;
         let _blank = self.fifo.replace(p, x);
         self.len = self.len + 1;
+        if !lost && sent1 > self.acked_sent[i] {
+            self.acked_sent[i] = sent1;
+        }
         if lost {
             proof {
-                lemma_lost_le(old(self).backlog_v(), old(self).space_gen@, i as nat);
+                lemma_lost_le(old(self).backlog_v(), i as nat);
             }
             self.lost_n[i] = self.lost_n[i] + 1;
         }
         proof {
+            if !lost {
+                assert(self.acked_sent@ =~= old(self).acked_sent@.update(sp(k), max64(old(self).acked_sent@[sp(k)], recs@.last().time)));
+            }
             Self::lemma_push_done(old(self), self, x, k, lost, recs@);
+        }
+    }
+
+    /// The entry `get_le` finds below the largest number is the tree's last.
+    proof fn lemma_newest(t: Tree<SentRecord>)
+        requires
+            avl_wf(t),
+        ensures
+            forall|j: int, key: u64, x: SentRecord| #[trigger] byteq::avl::last_le(seq(t), u64::MAX, j, key, x) ==> j == seq(t).len() - 1
+                && x == seq(t).last().1,
+    {
+        assert forall|j: int, key: u64, x: SentRecord| #[trigger] byteq::avl::last_le(seq(t), u64::MAX, j, key, x) implies j == seq(t).len() - 1
+            && x == seq(t).last().1 by {
+            if j < seq(t).len() - 1 {
+                assert(seq(t)[j + 1].0 > u64::MAX);
+            }
         }
     }
 
@@ -143,12 +197,12 @@ impl Recovery {
         requires
             old.parts_ok(),
             x.est@ == old.v().rtt,
-            forall|m: int| 0 <= m < MAX_PATHS ==> #[trigger] x.bases@[m] == if m < old.n { rtt_base(old.slots@[m].rtt@, 0, PacketKind::OneRtt) } else { u64::MAX },
+            forall|m: int| 0 <= m < MAX_PATHS ==> #[trigger] x.bases@[m] == if m < old.n { base_dur(rtt_base(old.slots@[m].rtt@, 0, PacketKind::OneRtt), x.mad@) } else { u64::MAX },
         ensures
             est_ok(x, old.slots@, old.n as nat),
     {
         reveal(est_ok);
-        assert forall|m: int| 0 <= m < MAX_PATHS implies #[trigger] x.bases@[m] == if m < old.n { est_base(x.est@, old.slots@[m].id) } else { u64::MAX } by {
+        assert forall|m: int| 0 <= m < MAX_PATHS implies #[trigger] x.bases@[m] == if m < old.n { base_dur(est_base(x.est@, old.slots@[m].id), x.mad@) } else { u64::MAX } by {
             if m < old.n {
                 old.lemma_slot(m);
             }
@@ -174,7 +228,7 @@ impl Recovery {
             bwf(x),
             x.space == sp(k),
             x.gen == old.space_gen[sp(k)],
-            x.floor == pc_floor(old.v(), k),
+            x.floor == lot_floor(old.v(), k, recs),
             x.lost == lost,
             x.est@ == old.v().rtt,
             est_ok(x, old.slots@, old.n as nat),
@@ -201,6 +255,11 @@ impl Recovery {
             new.ack_only_last == old.ack_only_last,
             new.mark_next == old.mark_next,
             new.acked_at == old.acked_at,
+            new.acked_sent@ == if lost {
+                old.acked_sent@
+            } else {
+                old.acked_sent@.update(sp(k), max64(old.acked_sent@[sp(k)], recs.last().time))
+            },
             new.space_count == old.space_count,
             new.space_gen == old.space_gen,
             new.records_total == old.records_total,
@@ -209,17 +268,17 @@ impl Recovery {
             new.td2 == old.td2,
         ensures
             new.wf_r(),
-            rec_step_push(old.v(), new.v(), k, lost, recs),
+            rec_step_push(old.v(), new.v(), k, lost, recs, x.mad@),
     {
         let o = old.v();
-        let sx = SpecRecBatch { lost, space: sp(k) as nat, gen: o.space_gen[sp(k)], records: recs, next: 0, floor: pc_floor(o, k), est: o.rtt };
+        let sx = SpecRecBatch { lost, space: sp(k) as nat, gen: o.space_gen[sp(k)], records: recs, next: 0, floor: lot_floor(o, k, recs), est: o.rtt, mad: x.mad@ };
         assert(bview(x) == sx);
         Self::lemma_ring_push(old, new, x);
         Self::lemma_v_frame_ring(old, new);
         let v = new.v();
         assert(v.backlog == o.backlog.push(sx));
-        assert(v == (SpecRecovery { backlog: o.backlog.push(sx), ..o }));
-        lemma_pres_push(o, v, k, lost, recs);
+        assert(v == (SpecRecovery { backlog: o.backlog.push(sx), acked_sent: v.acked_sent, ..o }));
+        lemma_pres_push(o, v, k, lost, recs, x.mad@);
         assert forall|j: int| 0 <= j < new.len implies #[trigger] bwf(new.at(j)) by {
             if j < old.len {
                 assert(new.at(j) == old.at(j));
@@ -235,14 +294,13 @@ impl Recovery {
         ) by {}
         assert forall|j: int| 0 <= j < 3 implies #[trigger] new.lost_n[j] == lost_cnt(
             new.backlog_v(),
-            new.space_gen@,
             j as nat,
         ) by {
-            lemma_lost_push(old.backlog_v(), sx, old.space_gen@, j as nat);
+            lemma_lost_push(old.backlog_v(), sx, j as nat);
             vstd::array::lemma_array_index(new.lost_n, j);
             vstd::array::lemma_array_index(old.lost_n, j);
-            assert(old.lost_n[j] == lost_cnt(old.backlog_v(), old.space_gen@, j as nat));
-            lemma_lost_le(old.backlog_v(), old.space_gen@, j as nat);
+            assert(old.lost_n[j] == lost_cnt(old.backlog_v(), j as nat));
+            lemma_lost_le(old.backlog_v(), j as nat);
             assert(new.backlog_v() == old.backlog_v().push(sx));
             if lost && j == sp(k) {
                 assert(new.lost_n@[j] == old.lost_n@[j] + 1);
@@ -384,6 +442,7 @@ impl Recovery {
                 self.ack_only_last == old(self).ack_only_last,
                 self.mark_next == old(self).mark_next,
                 self.acked_at == old(self).acked_at,
+                self.acked_sent == old(self).acked_sent,
                 self.space_count == old(self).space_count,
                 self.space_gen == old(self).space_gen,
                 self.records_total == old(self).records_total,
@@ -415,7 +474,6 @@ impl Recovery {
         // R7: `records_total` keeps the space's records until `pump_step` frees them.
         self.space_count[i] = 0;
         self.space_gen[i] = self.space_gen[i] + 1;
-        self.lost_n[i] = 0;
         self.loss_time[i] = None;
         self.last_sent[i] = 0;
         self.probes_owed[i] = 0;
@@ -541,11 +599,12 @@ impl Recovery {
             new.burst_sent == 0,
             new.ack_only_last@ == old.ack_only_last@.update(sp(k), None),
             new.mark_next@ == old.mark_next@.update(sp(k), false),
+            new.acked_sent == old.acked_sent,
             new.acked_at == old.acked_at,
             new.space_count@ == old.space_count@.update(sp(k), 0),
             new.space_gen@ == old.space_gen@.update(sp(k), (old.space_gen[sp(k)] + 1) as u32),
             new.records_total == old.records_total,
-            new.lost_n@ == old.lost_n@.update(sp(k), 0),
+            new.lost_n@ == old.lost_n@,
             new.fifo == old.fifo,
             new.head == old.head,
             new.len == old.len,
@@ -582,18 +641,10 @@ impl Recovery {
         assert forall|j: int| 1 <= j < new.len implies (#[trigger] new.at(j)).next@ == 0 by {
             assert(new.at(j) == old.at(j));
         }
-        assert forall|j: int| 0 <= j < 3 implies #[trigger] new.lost_n[j] == lost_cnt(
-            new.backlog_v(),
-            new.space_gen@,
-            j as nat,
-        ) by {
-            assert forall|jj: int| 0 <= jj < o.backlog.len() implies (#[trigger] o.backlog[jj]).space < o.space_gen.len()
-                && o.backlog[jj].gen <= o.space_gen[o.backlog[jj].space as int] by {
-                let bb = o.backlog[jj];
-            }
-            lemma_lost_discard(old.backlog_v(), old.space_gen@, i, j as nat);
+        assert forall|j: int| 0 <= j < 3 implies #[trigger] new.lost_n[j] == lost_cnt(new.backlog_v(), j as nat) by {
             vstd::array::lemma_array_index(new.lost_n, j);
             vstd::array::lemma_array_index(old.lost_n, j);
+            assert(old.lost_n[j] == lost_cnt(old.backlog_v(), j as nat));
         }
         assert forall|j: int| 0 <= j < new.len implies est_ok(#[trigger] new.at(j), new.slots@, new.n as nat) by {
             assert(new.at(j) == old.at(j));

@@ -122,11 +122,11 @@ proof fn lemma_gen_same(a: LdState, act: LdAct, b: LdState)
 }
 
 /// The space of the packets in flight that `act` detects, and which of them it does: `x` to `y`.
-pub open spec fn picks(act: LdAct) -> Option<(PacketKind, int, int)> {
+pub open spec fn picks(a: LdState, act: LdAct) -> Option<(PacketKind, int, int)> {
     match act {
         LdAct::Acked { k, i, j, .. } => Some((k, i, j)),
         LdAct::Lost { k, n, .. } => Some((k, 0, n)),
-        LdAct::Evicted { k } => Some((k, 0, 1)),
+        LdAct::Evicted { k, .. } => Some((k, 0, evict_n(a, k))),
         _ => None,
     }
 }
@@ -137,7 +137,7 @@ proof fn lemma_picks_lost(a: LdState, act: LdAct, b: LdState)
         shaped(a),
         act is Lost,
     ensures
-        match picks(act) {
+        match picks(a, act) {
             Some((k, x, y)) => cut(a.fl[sp(k)], b.fl[sp(k)], x, y) && exists|lost: bool| detects(a, act) == #[trigger] fates(
                 lost,
                 sp(k) as nat,
@@ -158,7 +158,7 @@ proof fn lemma_picks_evicted(a: LdState, act: LdAct, b: LdState)
         shaped(a),
         act is Evicted,
     ensures
-        match picks(act) {
+        match picks(a, act) {
             Some((k, x, y)) => cut(a.fl[sp(k)], b.fl[sp(k)], x, y) && exists|lost: bool| detects(a, act) == #[trigger] fates(
                 lost,
                 sp(k) as nat,
@@ -169,8 +169,9 @@ proof fn lemma_picks_evicted(a: LdState, act: LdAct, b: LdState)
         },
 {
     let k = act->Evicted_k;
-    assert(a.fl[sp(k)].subrange(0, 1) =~= a.fl[sp(k)].take(1));
-    assert(detects(a, act) == fates(true, sp(k) as nat, a.v.space_gen[sp(k)], a.fl[sp(k)].subrange(0, 1)));
+    let n = evict_n(a, k);
+    assert(a.fl[sp(k)].subrange(0, n) =~= a.fl[sp(k)].take(n));
+    assert(detects(a, act) == fates(true, sp(k) as nat, a.v.space_gen[sp(k)], a.fl[sp(k)].subrange(0, n)));
 }
 
 proof fn lemma_picks_acked(a: LdState, act: LdAct, b: LdState)
@@ -179,7 +180,7 @@ proof fn lemma_picks_acked(a: LdState, act: LdAct, b: LdState)
         shaped(a),
         act is Acked,
     ensures
-        match picks(act) {
+        match picks(a, act) {
             Some((k, x, y)) => cut(a.fl[sp(k)], b.fl[sp(k)], x, y) && exists|lost: bool| detects(a, act) == #[trigger] fates(
                 lost,
                 sp(k) as nat,
@@ -198,7 +199,7 @@ pub proof fn lemma_picks(a: LdState, act: LdAct, b: LdState)
         ld_step(a, act, b),
         shaped(a),
     ensures
-        match picks(act) {
+        match picks(a, act) {
             Some((k, x, y)) => cut(a.fl[sp(k)], b.fl[sp(k)], x, y) && exists|lost: bool| detects(a, act) == #[trigger] fates(
                 lost,
                 sp(k) as nat,
@@ -229,7 +230,7 @@ proof fn lemma_detects(r: LdRun, i: int)
     lemma_at(r, i);
     lemma_shaped(r, i);
     lemma_picks(a, act, b);
-    if let Some((k, x, y)) = picks(act) {
+    if let Some((k, x, y)) = picks(a, act) {
         lemma_flight(r, i, k);
         let (s, t, g) = (a.fl[sp(k)], b.fl[sp(k)], a.v.space_gen[sp(k)]);
         lemma_cut(s, t, x, y);
@@ -311,8 +312,8 @@ pub proof fn lemma_flight_step(r: LdRun, i: int, k: PacketKind, pn: u64)
         LdAct::Lost { k: k2, n, .. } if sp(k2) == sp(k) => {
             assert(s[z + n].pn == pn);
         },
-        LdAct::Evicted { k: k2 } if sp(k2) == sp(k) => {
-            assert(s[z + 1].pn == pn);
+        LdAct::Evicted { k: k2, .. } if sp(k2) == sp(k) => {
+            assert(s[z + evict_n(r.at(i), k2)].pn == pn);
         },
         _ => {
             lemma_other_space(r.at(i), r.steps[i].act, r.at(i + 1), k);
@@ -328,7 +329,7 @@ proof fn lemma_other_space(a: LdState, act: LdAct, b: LdState, k: PacketKind)
         !(act matches LdAct::Sent { k: k2, .. } && sp(k2) == sp(k)),
         !(act matches LdAct::Acked { k: k2, .. } && sp(k2) == sp(k)),
         !(act matches LdAct::Lost { k: k2, .. } && sp(k2) == sp(k)),
-        !(act matches LdAct::Evicted { k: k2 } && sp(k2) == sp(k)),
+        !(act matches LdAct::Evicted { k: k2, .. } && sp(k2) == sp(k)),
         b.fl[sp(k)].len() > 0,
     ensures
         b.fl[sp(k)] == a.fl[sp(k)],
@@ -404,7 +405,7 @@ proof fn lemma_left_cut(a: LdState, act: LdAct, b: LdState, k: PacketKind, z: in
     lemma_live_back(a, act, b, k);
     let (s, t) = (a.fl[sp(k)], b.fl[sp(k)]);
     lemma_picks(a, act, b);
-    if let Some((k2, x, y)) = picks(act) {
+    if let Some((k2, x, y)) = picks(a, act) {
         if sp(k2) == sp(k) {
             if z < x {
                 assert(t[z].pn == s[z].pn);

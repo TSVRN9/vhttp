@@ -616,6 +616,28 @@ proof fn lemma_quiet_act(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, b: S
     lemma_given_add(h, cfg, l, a, ys, s0);
 }
 
+proof fn lemma_said_tls(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, x: Act)
+    requires
+        sent_or_said(x),
+    ensures
+        tls(h, cfg, l, a + seq![x]) == tls(h, cfg, l, a),
+{
+    crate::late::lemma_tls_idle(h, cfg, l, a, seq![x]);
+}
+
+/// Recovery's acts hand TLS nothing.
+proof fn lemma_run_tls(h: Seq<Ev>, cfg: SpecConfig, l: Life, r: LdRun, addrs: Map<PathId, Addr>, i: int, j: int, a: Seq<Act>)
+    ensures
+        tls(h, cfg, l, join(a, run_acts(r, addrs, i, j))) == tls(h, cfg, l, a),
+{
+    let ys = run_acts(r, addrs, i, j);
+    crate::woven::lemma_steps_rec(r, addrs, i, j);
+    assert forall|x: int| 0 <= x < ys.len() implies !((#[trigger] ys[x]) is Tls) by {
+        assert(crate::strip::is_rec(ys[x]));
+    }
+    crate::late::lemma_tls_idle(h, cfg, l, a, ys);
+}
+
 /// Datagrams sent, each before its steps.
 #[verifier::spinoff_prover]
 proof fn lemma_weave_quiet(h: Seq<Ev>, cfg: SpecConfig, l: Life, r: LdRun, addrs: Map<PathId, Addr>, tx: bool, o: int, b: Seq<Act>, xs: Seq<Act>, n: int,
@@ -629,6 +651,7 @@ proof fn lemma_weave_quiet(h: Seq<Ev>, cfg: SpecConfig, l: Life, r: LdRun, addrs
         sync(h, cfg, l, b, r.at(o), 0, x),
         b.len() > 0,
         forall|v: int| 0 <= v < xs.len() ==> sent_or_said(#[trigger] xs[v]),
+        crate::late::delays_as(h, cfg, l, b, r, o, r.steps.len() as int),
         risen(h, b, xs),
         0 <= n <= xs.len(),
         tied(sents(r.steps), flights(h, b) + flights(h, xs), addrs),
@@ -639,6 +662,7 @@ proof fn lemma_weave_quiet(h: Seq<Ev>, cfg: SpecConfig, l: Life, r: LdRun, addrs
     ensures
         ({
             let a = weave(r, addrs, tx, o, b, xs, n);
+            &&& tls(h, cfg, l, a) == tls(h, cfg, l, b)
             &&& o <= stop(r, tx, o, xs, n) <= r.steps.len()
             &&& sync(h, cfg, l, a, r.at(stop(r, tx, o, xs, n)), 0, x)
             &&& a.len() > 0 && a[0] == b[0]
@@ -658,8 +682,10 @@ proof fn lemma_weave_quiet(h: Seq<Ev>, cfg: SpecConfig, l: Life, r: LdRun, addrs
         lemma_nth_mono(s, tx, o, 0, 0);
         assert(xs.take(0) =~= Seq::<Act>::empty());
         assert(flights(h, b) + Seq::<Flown>::empty() =~= flights(h, b));
+        crate::late::lemma_delays_keep(h, cfg, l, b, b, r, o, r.steps.len() as int, o, j);
         lemma_quiet_timely(h, cfg, l, r, addrs, o, o, j, b, flights(h, b) + flights(h, xs), t);
         lemma_quiet_steps(h, cfg, l, r, addrs, o, j, b, x);
+        lemma_run_tls(h, cfg, l, r, addrs, o, j, b);
     } else {
         lemma_weave_quiet(h, cfg, l, r, addrs, tx, o, b, xs, n - 1, x, t);
         let i = stop(r, tx, o, xs, n - 1);
@@ -674,8 +700,11 @@ proof fn lemma_weave_quiet(h: Seq<Ev>, cfg: SpecConfig, l: Life, r: LdRun, addrs
         assert(lost_by(r, i, t)) by {
             reveal(lost_by);
         }
+        lemma_said_tls(h, cfg, l, a, xs[n - 1]);
+        crate::late::lemma_delays_keep(h, cfg, l, b, a + ys, r, o, r.steps.len() as int, i, j);
         lemma_quiet_timely(h, cfg, l, r, addrs, o, i, j, a + ys, flights(h, b) + flights(h, xs), t);
         lemma_quiet_steps(h, cfg, l, r, addrs, i, j, a + ys, x);
+        lemma_run_tls(h, cfg, l, r, addrs, i, j, a + ys);
     }
 }
 
@@ -707,6 +736,7 @@ proof fn lemma_quiet_timely(h: Seq<Ev>, cfg: SpecConfig, l: Life, r: LdRun, addr
         lost_by(r, i, t),
         t <= time_of(h, a),
         forall|v: int| i <= v < j && (#[trigger] r.steps[v]).act is Evicted ==> spare(h, cfg, l, a),
+        crate::late::delays_as(h, cfg, l, a, r, i, j),
     ensures
         timely(h, cfg, l, a, r, i, j),
 {
@@ -744,7 +774,7 @@ proof fn lemma_quiet_steps(h: Seq<Ev>, cfg: SpecConfig, l: Life, r: LdRun, addrs
     }
 }
 
-proof fn lemma_time_rec(h: Seq<Ev>, a: Seq<Act>, ys: Seq<Act>)
+pub proof fn lemma_time_rec(h: Seq<Ev>, a: Seq<Act>, ys: Seq<Act>)
     requires
         a.len() > 0,
         forall|v: int| 0 <= v < ys.len() ==> is_rec(#[trigger] ys[v]),
@@ -777,6 +807,7 @@ pub proof fn lemma_quiet_slot(h: Seq<Ev>, cfg: SpecConfig, l: Life, s: SpecSlot,
         hushed(n.q.h3s.conn.ld, s.q.h3s.conn.ld.steps.len() as int),
         lone(n.q, 0),
         one_addr(n.addrs, 0, x),
+        crate::late::delays_as(h, cfg, l, a, n.q.h3s.conn.ld, s.q.h3s.conn.ld.steps.len() as int, n.q.h3s.conn.ld.steps.len() as int),
         forall|v: int| 0 <= v < xs.len() ==> sent_or_said(#[trigger] xs[v]),
         risen(h, a, xs),
         tied(sents(n.q.h3s.conn.ld.steps), flights(h, a) + flights(h, xs), n.addrs),
@@ -811,6 +842,7 @@ pub proof fn lemma_quiet_slot(h: Seq<Ev>, cfg: SpecConfig, l: Life, s: SpecSlot,
     assert(forall|v: int| i <= v < k ==> !((#[trigger] r.steps[v]).act is Evicted)) by {
         reveal(made_for);
     }
+    crate::late::lemma_delays_keep(h, cfg, l, a, weave(r, n.addrs, tx, o, a, xs, xs.len() as int), r, o, k, i, k);
     lemma_quiet_timely(h, cfg, l, r, n.addrs, o, i, k, weave(r, n.addrs, tx, o, a, xs, xs.len() as int), flights(h, a) + flights(h, xs), v);
     assert(hushed(r, i)) by {
         reveal(hushed);

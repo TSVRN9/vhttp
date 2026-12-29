@@ -39,7 +39,7 @@ pub open spec fn calm_run(r: Run) -> bool {
 
 /// The same of the whole run.
 pub open spec fn good_run(r: Run) -> bool {
-    calm_run(r) && !r.short && (lossy(r) ==> r.est == rtt(hist(r), r.cfg, life(r), upto(r, 17), r.from))
+    calm_run(r) && !r.short && (lossy(r) ==> r.est == rtt(hist(r), r.cfg, life(r), upto(r, 17), r.from) && r.mad == their_mad(tls(hist(r), r.cfg, life(r), upto(r, 17)).1))
 }
 
 /// The chunks of the request's stream.
