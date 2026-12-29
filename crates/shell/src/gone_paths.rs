@@ -899,7 +899,7 @@ pub(crate) proof fn lemma_paths_else(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecS
         ends_road(h, cfg, ls, run, units),
         moved_about(h, ts[j]) ==> never_held(run, units, j),
     ensures
-        kept_or_why(h, cfg, ls[j], g.drop_last(), run[i].hist.len() as int),
+        kept_or_why(h, cfg, ls[j], g.drop_last()),
 {
     hide(server_ok_run);
     assert(server_ok_run(h, cfg, run, units) && run_ok(h, cfg, run, units)) by {

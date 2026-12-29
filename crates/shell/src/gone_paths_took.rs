@@ -638,7 +638,7 @@ proof fn lemma_any_else(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units
         g.len() > 0,
         j < ts.len(),
     ensures
-        took_or_why(h, cfg, ls[j], g.drop_last(), run[i].hist.len() as int, s),
+        took_or_why(h, cfg, ls[j], g.drop_last(), s),
 {
     hide(server_ok_run);
     lemma_told_run(h, cfg, run, units, ts);
@@ -688,7 +688,7 @@ proof fn lemma_any_one(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units:
         g.len() > 0,
         j < ts.len(),
     ensures
-        took_or_why(h, cfg, ls[j], g.drop_last(), run[i].hist.len() as int, s),
+        took_or_why(h, cfg, ls[j], g.drop_last(), s),
 {
     hide(server_ok_run);
     lemma_told_run(h, cfg, run, units, ts);
@@ -739,7 +739,7 @@ pub proof fn lemma_paths_took(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>,
         assert(strip(z.acts) == strip(l.acts)) by {
             reveal(same_life);
         }
-        assert forall|s: int| #[trigger] took_last(g, s) implies took_or_why(h, cfg, ls[j], g, run[i].hist.len() as int, s) by {
+        assert forall|s: int| #[trigger] took_last(g, s) implies took_or_why(h, cfg, ls[j], g, s) by {
             lemma_any_one(h, cfg, run, units, ts, ls, i, c, j, l.acts, z.acts, s);
         }
     }
