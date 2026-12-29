@@ -113,3 +113,4 @@ shell::lemma_tab_ack	an ACK frame over several paths, for the step 4 induction (
 shell::lemma_tab_other	a frame other than ACK over several paths, for the step 4 induction (row mm-rec-paths)
 shell::lemma_tab_pto	pto_at over several paths; waits for paths_told at the views (row mm-rec-paths)
 shell::lemma_tab_step_lasting	persistent congestion over several paths; waits for paths_told at the views (row mm-rec-paths)
+quictls::lemma_moved_ran	row mm-rec-paths (cl-recpaths-walk): the recovery history of log_moved, for the run induction
