@@ -29,9 +29,13 @@ lost record waiting, every pair seen is persisted or of a space given up.
 Left before `persists_counted` can leave `act_ok::window_left`:
 1. Given-up space. The judged invariant now covers every lot `pc_due` judges, a discarded space's too (`home_lots::takes_judged`,
    `ld_judged::theorem_judged` asks `pc_due`). Left: a discarded space's lot that `pc_due` refuses, which `home_judged::excepted` still
-   excuses as `given_up`. No server change is owed: `persistent_judged` asks nothing of it. `sent_floor` past the lot's floor comes from an
-   ACK read after the lot was declared (one read before is below `pc_floor`), so an `Acked` act of another space stands after the two
-   packets were sent. To prove: that act, from `acked_sent` over the run; then `excepted` drops `given_up`.
+   excuses as `given_up`. No server change is owed: `persistent_judged` asks nothing of it, the ACK that lifts `sent_floor` past the lot's
+   floor being read after the lot was declared. Plan: (a) `ld_persist::theorem_sent_floored` (`cl-persist-floor.patch`, verifies, not
+   applied: no caller yet) says a live lot has `sent_floor` at or below its floor at a state with `floored`; (b) a `stamps` conjunct:
+   `sent_floor` past a queued lot's floor implies an `Acked` of another space after the lot's `Lost` acts (kept by every step: only
+   `Acked` raises `acked_sent`); (c) at the refused take that act denies `persistent_judged`'s last conjunct, and `excepted` drops
+   `given_up`. Open in (b): `floored` at the step that pushes the lot. `ld_floor` gives it at unit boundaries, not between an ACK's loss
+   pass and a discard in the same coalesced datagram.
 2. The second arm of `lost_together` (`home_look`: one look for losses, the controller's acts between) and eviction; only the first is
    proved.
 3. `lemma_counted_upto` is at views. `window_left` asks at each datagram sent, a prefix within a unit's woven acts: `judged_at` is carried
