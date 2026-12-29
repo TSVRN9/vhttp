@@ -4,7 +4,7 @@
 use vstd::prelude::*;
 
 use crate::cids::*;
-use crate::api::{qs_end_step, qs_poll_cids_step, qs_reset_step, qs_retire_step, qs_goaway_step};
+use crate::api::{qs_end_step, qs_poll_cids_step, qs_reset_step, qs_count_step, qs_retire_step, qs_goaway_step};
 use crate::api_spec::qs_step::{accepted_ok, pump_step, receive_step, respond_step, timeout_step, transmit_step};
 use crate::api_spec::qs_view::{SpecQuicServer, SpecRand};
 use quic::api_spec::conn_paths::{v_armed, v_armed_kept, v_wants_id};
@@ -90,6 +90,14 @@ pub proof fn lemma_armed_reset(old: SpecQuicServer, d: Seq<u8>, now: u64, new: S
 pub proof fn lemma_armed_retire(old: SpecQuicServer, new: SpecQuicServer)
     requires
         qs_retire_step(old, new),
+    ensures
+        v_armed_kept(old.h3s.conn, new.h3s.conn),
+{
+}
+
+pub proof fn lemma_armed_count(old: SpecQuicServer, new: SpecQuicServer)
+    requires
+        qs_count_step(old, new),
     ensures
         v_armed_kept(old.h3s.conn, new.h3s.conn),
 {

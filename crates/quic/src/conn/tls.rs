@@ -813,7 +813,25 @@ impl Connection {
         r_rk
     }
 
+    /// A record counted issues no ID and drops no redraw.
+    pub(super) proof fn lemma_count_armed(o: Connection, n: Connection)
+        requires
+            n.phase_spec() == o.phase_spec(),
+            n.view_spec().now == o.view_spec().now,
+            n.redraw_at == o.redraw_at,
+            n.view_spec().live == o.view_spec().live,
+            n.view_spec().hs.peer_tp == o.view_spec().hs.peer_tp,
+            n.local_cids.active_spec() == o.local_cids.active_spec(),
+            n.local_cids.ever_spec() == o.local_cids.ever_spec(),
+        ensures
+            crate::api_spec::conn_paths::v_armed_kept(o.view_spec(), n.view_spec()),
+    {
+        reveal(crate::api_spec::conn_paths::v_armed);
+        super::bridge::lemma_bridge_phase_spec();
+    }
+
     /// One record of loss recovery's queue (`pump_rec_b`), for a caller that empties the queue before it sends.
+    #[verifier::spinoff_prover]
     pub(super) fn count_record_b(&mut self, Tracked(bud): Tracked<&mut Budget>)
         requires
             old(self).wf(),
@@ -869,6 +887,7 @@ impl Connection {
             final(self).rx_measure() <= old(self).rx_measure(),
             final(self).local_cids.reset_key_spec() == old(self).local_cids.reset_key_spec(),
             final(self).local_cids.ever_spec() == old(self).local_cids.ever_spec(),
+            final(self).local_cids.active_spec() == old(self).local_cids.active_spec(),
             done_kept(old(self).hs_done, final(self).hs_done),
             final(self).peer_cids.entries() == old(self).peer_cids.entries(),
             final(self).hs_done == done_report(old(self).hs_done, crate::api::recovery::pump_report(old(self).rs.view())),

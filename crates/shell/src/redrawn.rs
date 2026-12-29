@@ -62,6 +62,8 @@ proof fn lemma_call_kept(a: SpecQuicServer, b: SpecQuicServer)
         lemma_armed_poll(a, b, out);
     } else if qs_retire_step(a, b) {
         lemma_armed_retire(a, b);
+    } else if qs_count_step(a, b) {
+        lemma_armed_count(a, b);
     } else {
         let (id, resp, fin, ev, r) = choose|id: u64, resp: h3::message::SpecResponse, fin: bool, ev: Seq<AppEvent>, r: Result<(), quic::h3_server_api::SendError>|
             #[trigger] respond_step(a, id, resp, fin, b, ev, r);
