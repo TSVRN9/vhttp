@@ -43,8 +43,8 @@ follows before the next clock read. `critic::order::lemma_late_timer_rejects` re
    (`lemma_swept_ended`), and the controller's acts and a probe timeout keep it where the current path stays (`lemma_swept_calm`; a path
    whose check has just failed is left at the next act, so each unit has to say that of its acts). To show:
    - a timer unit: had at each loss step of the unit's time (`home_fired::lemma_paused_swept`, by `home_look::lemma_lost_step_sweeps`:
-     no packet of the pass's space is left due and undecided in the acts until then). Still to do: that the timer's loss steps are at the
-     unit's time and on path 0 (`ld_by`; `timer_unit` says only that the connection's clock is not past `t`), the pass's steps to the whole
+     no packet of the pass's space is left due and undecided in the acts until then). Still to do: that the connection's clock
+     is at the unit's time (`timer_unit` says only that it is not past `t`; `on_timeout` clamps it to the read or later), the pass's steps to the whole
      unit's acts (`woven`, with the controller's between: `lemma_swept_calm`), and `looked` of those acts by `lemma_looked_look`.
    - a transmit: an eviction with a due packet happens only at a connection that was not `ready`, after which `timers_first` has no timer
      unit follow and `theorem_one_lot` no second eviction before a send; `swept` there may need the form "no due packet, or neither can

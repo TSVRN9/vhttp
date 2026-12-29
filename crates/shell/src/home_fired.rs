@@ -814,12 +814,13 @@ proof fn lemma_paused_seen(h: Seq<Ev>, cfg: SpecConfig, l: Life, s: SpecSlot, n:
 /// `home_look::swept`).
 #[verifier::spinoff_prover]
 pub proof fn lemma_paused_swept(h: Seq<Ev>, cfg: SpecConfig, l: Life, s: SpecSlot, n: SpecSlot, a: Seq<Act>, t: u64, x: Addr, e: LdEnv, i: int,
-    k: PacketKind, count: int, mad: u64)
+    k: PacketKind)
     requires
         timer_unit(h, cfg, l, s, n, a, t, x, e),
         all_judged(h, a),
         s.q.h3s.conn.ld.steps.len() <= i < n.q.h3s.conn.ld.steps.len(),
-        n.q.h3s.conn.ld.steps[i].act == (LdAct::Lost { k, now: t, q: 0, n: count, mad }),
+        n.q.h3s.conn.ld.steps[i].act matches LdAct::Lost { k: k2, .. } && k2 == k,
+        n.q.h3s.conn.now == t,
         n.q.h3s.conn.ld.at(i + 1).v.space_gen[sp(k)] == 0,
     ensures
         ({
@@ -852,6 +853,17 @@ pub proof fn lemma_paused_swept(h: Seq<Ev>, cfg: SpecConfig, l: Life, s: SpecSlo
     }
     lemma_home_path(h, cfg, l, b, x);
     assert(p.steps[i] == r.steps[i] && p.at(i + 1) == r.at(i + 1));
+    let (now, q, count, mad) = match r.steps[i].act {
+        LdAct::Lost { now, q, n, mad, .. } => (now, q, n, mad),
+        _ => arbitrary(),
+    };
+    // the timer's steps are at the connection's time, on the active path
+    assert(now == t && q == e.active) by {
+        reveal(ld_by);
+        assert(quic::api_spec::ld_run::caused(LdCause::Timer { e, t: v }, r.steps[i].act));
+    }
+    lemma_homed(r, 0, r.steps.len() as int);
+    assert(e.active == 0);
     crate::home_look::lemma_lost_step_sweeps(h, cfg, l, b, p, i, m, x, k, t, count, mad);
 }
 
