@@ -2301,6 +2301,10 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> Units<'a> for UnitsG<'a, S, R> {
     fn aim(&self, d: Option<&[u8]>, Tracked(b): Tracked<&mut Budget>) -> (r: Option<ConnId>) {
         proof {
             self.route.lemma_wf();
+            lemma_route_size(self.route.view());
+            assert(x_rt() + 1 <= x_spare()) by {
+                lemma_envelope_values();
+            }
         }
         match d {
             Some(x) => match self.route.lookup(x, Tracked(b)) {

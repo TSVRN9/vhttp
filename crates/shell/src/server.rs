@@ -1107,7 +1107,7 @@ fn part_work<'a, U: Units<'a>, I: Io>(
     let (now, Ghost(run2), Ghost(units2), Ghost(e1), Ghost(e2), mut pool) = part_seen(u, last_now, io, run, units);
     let ghost v2 = u.view();
     // a validation that is over is acted on before anything is sent for this slot
-    let (off, _) = serve_first(u, c, now, &pool, Tracked(&mut b));
+    let (off, _, _) = serve_first(u, c, now, &pool, Tracked(&mut b));
     pool.wipe();
     let (t, Ghost(r3), Ghost(u3)) = part_unit(u, c, end, now, Ghost(run2), Ghost(units2), Tracked(&mut b));
     // if it could not be, what is queued waits for the turn that serves it
@@ -3870,6 +3870,36 @@ proof fn lemma_again_after(p: Seq<u8>, q0: Seq<u8>, t0: SpecTable, t1: SpecTable
     }
 }
 
+/// The third part is fresh after the first half's timer unit: the table has gained only the first part's IDs. So the unit
+/// ahead of the work is put off only in a turn whose first half served no slot (`second_half`).
+proof fn lemma_ahead_fresh(p: Seq<u8>, t0: SpecTable, t1: SpecTable)
+    requires
+        p.len() == RAND_POOL,
+        fresh_pool(p, t0, None),
+        cids_drawn(t0, t1, p, 4),
+    ensures
+        part_fresh(ahead_of(p), t1),
+{
+    let z = ahead_of(p);
+    assert forall|j: int| 0 <= j < 4 implies #[trigger] cand(z, j) == cand(p, j + 8) by {
+        assert(range_off(j + 8) == 2 * RAND_LEN + 24 * j && range_off(j) == 24 * j);
+        assert(cand(z, j) =~= cand(p, j + 8));
+    }
+    assert forall|j: int| 0 <= j < 4 implies find_key(t1.cids, #[trigger] cand(z, j)) is None by {
+        let k = cand(p, j + 8);
+        assert(cand(z, j) == k);
+        assert(find_key(t0.cids, k) is None);
+        if find_key(t1.cids, k) is Some {
+            let i = choose|i: int| 0 <= i < 4 && #[trigger] cand(p, i) == k;
+            assert(cand(p, i) != cand(p, j + 8));
+        }
+    }
+    assert forall|i: int, j: int| 0 <= i < j < 4 implies #[trigger] cand(z, i) != #[trigger] cand(z, j) by {
+        assert(cand(z, i) == cand(p, i + 8) && cand(z, j) == cand(p, j + 8));
+        assert(find_key(t0.cids, cand(p, j + 8)) is None);
+    }
+}
+
 /// What the work's last two steps keep, over both.
 proof fn lemma_steps_kept(
     v3: SpecServer,
@@ -4424,27 +4454,78 @@ proof fn lemma_half_runs(
 /// Slot `c`'s timer served ahead of work on it, when it is due: a path validation that is over is acted on before anything is
 /// taken from, or sent on, that path (RFC 9000 §9.3.2). On `part`, which no unit of the turn has used. `r`: it is due and
 /// `part` does not hold four new IDs (two draws of the operating system's bytes met): the work is to be put off. `r.1`: the
-/// slot, if its timer ran and it is still there, to be transmitted to.
-fn serve_first<'a, U: Units<'a>>(u: &mut U, c: ConnId, now: u64, part: &Pool, Tracked(b): Tracked<&mut Budget>) -> (r: (bool, Option<ConnId>))
+/// slot, if its timer ran and it is still there, to be transmitted to. `r.2`: its unit's views (`lemma_ahead_ran`).
+fn serve_first<'a, U: Units<'a>>(u: &mut U, c: ConnId, now: u64, part: &Pool, Tracked(b): Tracked<&mut Budget>) -> (r: (bool, Option<ConnId>, Ghost<Seq<SpecServer>>))
     requires
         old(u).wf(),
         old(b).n() >= x_spare() + x_timer(old(u).view().size),
     ensures
         final(u).wf(),
-        r.0 ==> slot_due(old(u).view(), c, now) && final(u).view() == old(u).view(),
-        r.1 matches Some(d) ==> d == c,
+        r.0 ==> slot_due(old(u).view(), c, now) && !part_fresh(part@, old(u).view().route),
+        r.1 is None ==> final(u).view() == old(u).view(),
+        r.1 matches Some(d) ==> ahead_ran(old(u).view(), final(u).view(), now, part@, c, r.2@) && d == c && !r.0,
+        old(b).n() - final(b).n() <= x_spare() + x_timer(old(u).view().size),
+        U::capped() ==> final(b).asked() <= old(b).asked() + m_timer(),
 {
     proof {
         u.lemma_wf();
     }
     if !u.due(c, now) {
-        return (false, None);
+        return (false, None, Ghost(Seq::empty()));
     }
     if !u.spare(part, Tracked(b)) {
-        return (true, None);
+        return (true, None, Ghost(Seq::empty()));
     }
-    let (t, _, _) = u.on_timer_of(c, now, part, Tracked(b));
-    (false, t)
+    let (t, _, Ghost(vs)) = u.on_timer_of(c, now, part, Tracked(b));
+    (false, t, Ghost(vs))
+}
+
+/// What `serve_first` did when it ran slot `c`'s timer, from `v` to `w`, on the pool `p`: the unit, its views `vs`.
+pub open spec fn ahead_ran(v: SpecServer, w: SpecServer, now: u64, p: Seq<u8>, c: ConnId, vs: Seq<SpecServer>) -> bool {
+    &&& unit_ok(v, Unit::Timer { now, rnd: rand_of(p) }, vs[0])
+    &&& unit_served(v, c, vs)
+    &&& slot_tail(c, vs)
+    &&& vs.last() == w
+    &&& units_frame(v, w, Some(c))
+    &&& ring_grew(v.backlog, w.backlog)
+    &&& w.slots.contains_key(c)
+    // the connection keeps its place in the table, once none of its updates waited
+    &&& v.slots[c].q.v_conn_spec().v_updates_spec().len() == 0 ==> forall|k: Seq<u8>| #[trigger] find_key(v.route.cids, k)
+        == Some(c) ==> find_key(w.route.cids, k) == Some(c)
+}
+
+/// The unit ahead of the work in the turn's run: the draw moves on past it, whether or not it ran.
+proof fn lemma_ahead_ran(
+    v: SpecServer, w: SpecServer, run: Seq<SpecServer>, units: Seq<Unit>, now: u64, p: Seq<u8>, m: Seq<u8>, c: ConnId,
+    ran_it: bool, vs: Seq<SpecServer>,
+) -> (r: (Seq<SpecServer>, Seq<Unit>))
+    requires
+        now == v.last_now,
+        explained(v, run, units),
+        slots_sound(v),
+        at_draw(v.hist, run, units, 1, p, m),
+        ran_it ==> ahead_ran(v, w, now, ahead_of(p), c, vs),
+        !ran_it ==> w == v,
+    ensures
+        explained(w, r.0, r.1),
+        ran(run, units, r.0, r.1, None),
+        at_draw(w.hist, r.0, r.1, 2, p, m),
+        told_kept(v, w),
+        w.hist == v.hist,
+{
+    if ran_it {
+        lemma_timer_run(v, run, units, now, p, p, m, 3, c, vs)
+    } else {
+        lemma_draw_seen(v.hist, run, units, 1, p, m);
+        lemma_drawn_refl(p);
+        lemma_quiet_same(v.hist);
+        lemma_none_drew_refl(run, units);
+        lemma_kept_draw(v.hist, run, units, v.hist, run, units);
+        lemma_draw_on(v.hist, run, units, v.hist, run, units, 1, 2, p, p, m);
+        lemma_told_refl(v);
+        lemma_ran_refl(v, run, units);
+        (run, units)
+    }
 }
 
 /// The turn's work, on the draw's second pool (`more`): one unit (`one_unit`), its connection's timer once more if the first
@@ -4531,12 +4612,23 @@ fn second_half<'a, U: Units<'a>, I: Io>(
     };
     // a slot whose timer the unit ahead of the work ran: it is transmitted to whether or not the work then touches it
     let mut ran_ahead = None;
+    let ghost mut ahead_vs = Seq::<SpecServer>::empty();
     if let Some(c) = aimed {
         let mut part = ahead(pool);
-        let (off, t) = serve_first(u, c, now, &part, Tracked(b));
+        let (off, t, Ghost(vs)) = serve_first(u, c, now, &part, Tracked(b));
         ran_ahead = t;
+        proof {
+            ahead_vs = vs;
+        }
         part.wipe();
         if off {
+            // only a turn whose first half served no slot is put off
+            assert(served is None) by {
+                if served is Some {
+                    u.lemma_wf();
+                    lemma_ahead_fresh(pool@, v2.route, vt.route);
+                }
+            }
             // nothing is taken: the datagram stays held, the backlog as it is, and the next turn draws again
             let ghost tn = Turn { src: Src::Timer, pumped: None, fore: vt.backlog, mid: vt.backlog, ask, starved: false, late: false };
             return (held, run, units, Ghost(0), Ghost(0), dgrams_next, Ghost(tn), Ghost(0));
