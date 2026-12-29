@@ -1552,7 +1552,6 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
             S::capped() && sized() ==> final(b).asked() <= old(b).asked() + quic::api_spec::mem_ask::m_c_records(),
             old(b).n() - final(b).n() <= x_drain(),
     {
-        hide(UnitsG::inv);
         let ghost a = *self;
         let ghost v0 = self.v@;
         let ghost s0 = v0.slots[slot];
