@@ -1216,6 +1216,7 @@ proof fn lemma_waited_end(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, uni
 #[verifier::spinoff_prover]
 proof fn lemma_kept_end(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ls: Seq<Life>, j: int, x: Addr)
     requires
+        one_clock(h),
         server_ok_run(h, cfg, run, units),
         run_ok(h, cfg, run, units),
         lives_are(run, units, ls),
@@ -1248,6 +1249,7 @@ proof fn lemma_kept_end(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units
 #[verifier::spinoff_prover]
 proof fn lemma_took_end(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ls: Seq<Life>, j: int, x: Addr)
     requires
+        one_clock(h),
         server_ok_run(h, cfg, run, units),
         run_ok(h, cfg, run, units),
         lives_are(run, units, ls),

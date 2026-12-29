@@ -392,6 +392,8 @@ pub open spec fn h3s_ensures_send_response(old: SpecH3Server, new: SpecH3Server,
     &&& r is Ok ==> exists|a: Seq<SpecOutput>| #[trigger] one_response_f(a, id, resp, fin)
             && forall|j: u64| #[trigger] new.v_emitted(j) == old.v_emitted(j) + writes_on(a, j)
     &&& r is Err ==> forall|j: u64| #[trigger] new.v_emitted(j) == old.v_emitted(j)
+    // A connection that is not open gains no space and no number (`conn_rec_kept`).
+    &&& crate::conn::conn_rec_kept(old.v_conn_spec(), new.v_conn_spec())
     &&& new.v_conn_spec().v_crypto_kept(old.v_conn_spec())
     &&& v_drained_kept(new.v_conn_spec(), old.v_conn_spec())
     // The first piece is held whole (the glue's memory, `H3S_PIECE_CAP`), so a response over it is refused.
@@ -438,6 +440,8 @@ pub open spec fn h3s_ensures_shutdown(old: SpecH3Server, new: SpecH3Server, a0: 
     &&& crate::conn::conn_rec_same(old.v_conn_spec(), new.v_conn_spec())
     // Nothing is received (api_spec/conn_fed.rs).
     &&& crate::api_spec::conn_fed::conn_fed(old.v_conn_spec(), new.v_conn_spec(), None, 0)
+    // A connection that is not open gains no space and no number (`conn_rec_kept`).
+    &&& crate::conn::conn_rec_kept(old.v_conn_spec(), new.v_conn_spec())
     &&& new.v_conn_spec().now == old.v_conn_spec().now
 }
 

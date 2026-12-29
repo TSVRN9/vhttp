@@ -894,6 +894,40 @@ pub proof fn lemma_still_ends(old: SpecQuicServer, new: SpecQuicServer, t: u64)
     }
 }
 
+/// And keep a connection that is not open (`shut_kept`).
+#[verifier::spinoff_prover]
+pub proof fn lemma_still_shut(old: SpecQuicServer, new: SpecQuicServer, t: u64)
+    requires
+        qs_end_step(old, new, t) || still_call(old, new),
+    ensures
+        quic::api_spec::numbered::shut_kept(old.h3s.conn, new.h3s.conn),
+{
+    let (a, b) = (old.h3s.conn, new.h3s.conn);
+    lemma_unfold_v_phase_spec(a);
+    lemma_unfold_v_phase_spec(b);
+    if qs_end_step(old, new, t) {
+        quic::api_spec::numbered::lemma_shut_kept(a, b);
+    } else if exists|out: Seq<CidUpdate>| #[trigger] qs_poll_cids_step(old, new, out) {
+        quic::api_spec::numbered::lemma_shut_kept(a, b);
+    } else if qs_retire_step(old, new) {
+        // Only a Closed connection moves, and one stays Closed.
+        lemma_still_ends(old, new, t);
+        reveal(quic::api_spec::numbered::shut_kept);
+    } else if exists|ev: Seq<AppEvent>| #[trigger] qs_goaway_step(old, new, ev) {
+        reveal(h3s_step_shutdown);
+        quic::api_spec::numbered::lemma_shut_kept(a, b);
+    } else if exists|id: u64, resp: SpecResponse, fin: bool, e: Seq<AppEvent>, x: Result<(), SendError>| #[trigger]
+        respond_step(old, id, resp, fin, new, e, x) {
+        reveal(respond_step);
+        reveal(h3s_step_send_response);
+        quic::api_spec::numbered::lemma_shut_kept(a, b);
+    } else {
+        reveal(send_body_step);
+        reveal(h3s_step_send_body);
+        quic::api_spec::numbered::lemma_shut_kept(a, b);
+    }
+}
+
 /// The calls that read no clock leave an open connection open.
 pub proof fn lemma_still_open(old: SpecQuicServer, new: SpecQuicServer)
     requires

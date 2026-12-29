@@ -93,23 +93,18 @@ Still excused:
 Checked for the born-closed and reset-token steps (branch `phase-cl-gone2`): the changed modules on seeds 0-4 under the cap (worst 8.0M or less), `cargo test`,
 the cheap gates but `carryovers` (a docs/roadmap.md cell) and `proof-callers` (`amps_named::lemma_named_counted`, `lemma_from_counted`, the step above).
 
-## Numbers used up (open: cl-gone2-dry-count)
+## Numbers used up (closed: cl-gone2-dry-count)
 
 "The server was asked" is no longer excused (`gone_excused` asks `!asked_ever`; `gone_unasked::lemma_unfailed`), and no path fails there.
-Nothing is excused of a connection `master::spent` speaks of (`gone_excused` asks `!spent`; `gone_ok` takes it itself).
+Nothing is excused of a connection `master::spent` speaks of (`gone_excused` asks `!spent`; `gone_ok` takes it itself). Nor do many packets
+excuse anything besides: `master::gone_kept` and `gone_took` take `count_of(pkts, k) >= spent_count(k)` only with `errors::spent`
+(`critic::gone::lemma_forgot_numbered_rejects`), and the `closed_by_*` predicates ask nothing of the count.
 
-Still excused: a life with `spent_count` packets sent in a space and not `spent`, because `closed_by_packet`, `closed_by_server`,
-`closed_by_stop`, `closed_by_tls`, `closed_after` and `closed_at_birth` ask the count below it. Deleting the conjunct fails: the time facts
-come from `gone::kept_till`, which lets a Closed connection off its deadline on `spent_all(c.out_log)` (many packets sent, however it
-ended), and so do `master::gone_kept` and `gone_took`.
-
-Done toward it (the server changed: docs/rca/2026-12-29-closing-forgotten-for-numbers.md):
-- a closing connection that can number nothing sends nothing and keeps its period. `v_close_out` excepts it (`v_pn_dry`); `gone.rs` reads
-  an unsent close as held back or dry, the dry one from the send log (`spent_all`, by `numbered`, which `conn_inv` has);
-- `kept_till` has no numbers escape. An open connection that a `transmit` closed for its numbers is told by `gone_pn::lemma_dry_ender`
-  (its acts have the packets) before `lemma_kept_first` is asked; `gone_tied` and what reads it ask `gone_pn::few`.
-
-What is left: `master::gone_kept` and `gone_took` still take `count_of(pkts, k) >= spent_count(k)`. To drop the conjunct from the six
-`closed_by_*` predicates, those disjuncts must give way to `spent` (which `gone_ok` takes itself). For the open end `lemma_dried_spent`
-gives it (it asks `one_clock`, to be handed up to `gone_lift`'s and `gone_first`'s lemmas); a closing one dry with its close unsent needs
-`spent` too, or a promise of quic's that it sends nothing later.
+What it took:
+- a closing connection that can number nothing sends nothing and keeps its period (the server changed:
+  docs/rca/2026-12-29-closing-forgotten-for-numbers.md);
+- and it sends nothing later: quic keeps what says whether a space can be numbered through every call that sends none
+  (`conn_rec_kept`, `numbered::shut_kept`), a poll that can number nothing sends nothing (`conn_step_poll_transmit`), and
+  `quictls::ends::call_over` says it of every call. So `gone.rs` reads such a connection as mute (`Else::mute`);
+- an open connection that a `transmit` closed for its numbers is told by `spent` (`gone_pn::lemma_dry_ender`, which asks `one_clock`, so
+  `lemma_lift_kept`, `lemma_lift_took` and what calls them do).

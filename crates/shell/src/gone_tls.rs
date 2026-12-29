@@ -34,7 +34,6 @@ use quic::frame::SpecFrame;
 use quic::payload::PacketKind;
 use quic::route::ConnId;
 #[cfg(verus_keep_ghost)]
-use quic::api_spec::numbered::spent_count;
 use quictls::api_spec::qs_step::*;
 use quictls::api_spec::qs_tls::{ran_ok, tls_fold};
 use quictls::api_spec::qs_view::SpecQuicServer;
@@ -100,7 +99,6 @@ pub open spec fn mild_last(h: Seq<Ev>, a: Seq<Act>, e: int) -> bool {
 pub open spec fn closed_by_tls(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, at: int) -> bool {
     &&& exists|e: int| #[trigger] tls_failed_at(h, cfg, l, a, e) && (mild_acts(a) || mild_last(h, a, e))
     &&& !was_reset(a) && !asked_ever(h, a)
-    &&& forall|k: PacketKind| #[trigger] count_of(pkts(h, a), k) < spent_count(k)
 }
 
 // =====================================================================================================================
@@ -2409,7 +2407,6 @@ proof fn lemma_ended_acts(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, uni
         tls_failed_at(h, cfg, ls[j], ls[j].acts.drop_last(), e),
         !was_reset(ls[j].acts.drop_last()),
         !asked_ever(h, ls[j].acts.drop_last()),
-        forall|k: PacketKind| #[trigger] count_of(pkts(h, ls[j].acts.drop_last()), k) < spent_count(k),
         viewed_tls(h, cfg, run, units, ls, m + 1, c, j),
         tls(h, cfg, ls[j], whole_of(run, units, m + 1)[j]).2 is Some,
         ({
@@ -2444,7 +2441,6 @@ pub(crate) proof fn lemma_ended_time(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecS
         one_clock(h),
         !was_reset(ls[j].acts.drop_last()),
         !asked_ever(h, ls[j].acts.drop_last()),
-        forall|k: PacketKind| #[trigger] count_of(pkts(h, ls[j].acts.drop_last()), k) < spent_count(k),
         state_told(run[m + 1].hist, run[m + 1].last_now, since_to(run, units, m + 1, c, Some(end_of(run, m, c)), None), run[m + 1].slots[c].q.h3s.conn),
         !(units[m] is Timer),
         run[m + 1].last_now == run[m].last_now,
@@ -2458,9 +2454,6 @@ pub(crate) proof fn lemma_ended_time(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecS
     let at = l.acts.last()->Gone_at;
     assert(at == run[i].hist.len() as int);
     crate::gone_lift::lemma_why_blind(h, a0, a, at);
-    assert(crate::gone_pn::few(h, ts[j].acts.drop_last())) by {
-        reveal(crate::gone_pn::few);
-    }
     crate::gone_lift::lemma_drop_side(h, cfg, run, units, ts, m, i, c, j, ts[j].acts, l.acts);
     // The period that unit set is over at view `i`: its closed connection has no other reason.
     lemma_kept_till(h, cfg, run, units, m, i, c);

@@ -31,7 +31,6 @@ use quic::frame::SpecFrame;
 use quic::payload::PacketKind;
 use quic::route::ConnId;
 #[cfg(verus_keep_ghost)]
-use quic::api_spec::numbered::spent_count;
 use crate::compose::*;
 use crate::heard_step::*;
 use crate::home_rtt::{lemma_born_is, lemma_cfg_upto};
@@ -66,7 +65,6 @@ pub open spec fn closed_at_birth(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Ac
     &&& closed_in_first(h, cfg, a)
     &&& mild_acts(a)
     &&& !was_reset(a) && !asked_ever(h, a)
-    &&& forall|k: PacketKind| #[trigger] count_of(pkts(h, a), k) < spent_count(k)
 }
 
 // =====================================================================================================================
@@ -1067,7 +1065,6 @@ proof fn lemma_born_time(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, unit
         one_clock(h),
         !was_reset(ls[j].acts.drop_last()),
         !asked_ever(h, ls[j].acts.drop_last()),
-        forall|k: PacketKind| #[trigger] count_of(pkts(h, ls[j].acts.drop_last()), k) < spent_count(k),
         state_told(run[m + 1].hist, run[m + 1].last_now, since_to(run, units, m + 1, c, Some(born_till(run, m)), None), run[m + 1].slots[c].q.h3s.conn),
         !(units[m] is Timer),
         run[m + 1].last_now == run[m].last_now,
@@ -1081,9 +1078,6 @@ proof fn lemma_born_time(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, unit
     let at = l.acts.last()->Gone_at;
     assert(at == run[i].hist.len() as int);
     crate::gone_lift::lemma_why_blind(h, a0, a, at);
-    assert(crate::gone_pn::few(h, ts[j].acts.drop_last())) by {
-        reveal(crate::gone_pn::few);
-    }
     crate::gone_lift::lemma_drop_side(h, cfg, run, units, ts, m, i, c, j, ts[j].acts, l.acts);
     lemma_kept_on(h, cfg, run, units, m + 1, i, c, Some(born_till(run, m)), None);
     let y = since_to(run, units, i, c, Some(born_till(run, m)), None);

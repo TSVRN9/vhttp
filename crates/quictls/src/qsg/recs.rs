@@ -312,7 +312,9 @@ pub proof fn lemma_pump_recs(v0: SpecQuicServer, va: SpecQuicServer, v1: SpecQui
     ensures
         timed_to(v0.h3s.conn, v4.h3s.conn, now),
         recs_on(v0, v4),
+        quic::api_spec::numbered::shut_kept(v0.h3s.conn, v4.h3s.conn),
 {
+    crate::resets::lemma_pump_shut(v0, va, v1, v2, v3, v4, drained, now, r, ev);
     let (c0, c1, c2) = (v0.h3s.conn, v1.h3s.conn, v2.h3s.conn);
     assert(conn_on(c0, c1) && timed_to(c0, c1, now)) by {
         reveal(super::pump::drain_post);

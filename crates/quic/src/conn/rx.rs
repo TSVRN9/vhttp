@@ -3387,7 +3387,8 @@ impl Connection {
             final(self).peer_used_kept(*old(self)),
             final(self).crypto_kept_g(*old(self), 0) && final(self).pns_same(*old(self)) && final(self).rx_log == old(self).rx_log,
             old(bud).n() - final(bud).n() <= c_disc(),
-            Connection::rs_left(*old(self), *final(self)),
+            Connection::rs_base(*old(self), *final(self)),
+            !(old(self).phase_spec() is Closing && old(self).live(PacketKind::Initial)) ==> Connection::rs_left(*old(self), *final(self)),
             final(self).streams == old(self).streams,
             final(self).events == old(self).events,
             // G2: the datagram's frame, and the clock.

@@ -52,7 +52,8 @@ impl Connection {
             final(self).now == old(self).now,
             final(self).out_log() == old(self).out_log(),
             final(self).crypto_kept_g(*old(self), 0),
-            Connection::rs_left(*old(self), *final(self)),
+            Connection::rs_base(*old(self), *final(self)),
+            !(old(self).phase_spec() is Closing && hs) ==> Connection::rs_left(*old(self), *final(self)),
             Connection::dgram_frame(*old(self), *final(self)),
             Connection::n9_kept(*old(self), *final(self)),
             Connection::streams_left(*old(self), *final(self)),
@@ -257,6 +258,7 @@ impl Connection {
         Ghost(p): Ghost<PlainPacket>, Ghost(path): Ghost<PathId>, Ghost(len): Ghost<usize>, Ghost(first): Ghost<Seq<u8>>, Ghost(e0): Ghost<Seq<RxRecEv>>, Ghost(e1): Ghost<Seq<RxRecEv>>,
         Ghost(cx): Ghost<RxCx>, Ghost(i): Ghost<int>)
         requires
+            o.phase_spec() is Open,
             old(self).wf(),
             old(self).settled(),
             r is Err || !(old(self).phase_spec() is Open),
@@ -388,6 +390,7 @@ impl Connection {
         Ghost(r): Ghost<Result<(), u64>>, Ghost(p): Ghost<PlainPacket>, Ghost(path): Ghost<PathId>, Ghost(len): Ghost<usize>, Ghost(first): Ghost<Seq<u8>>, Ghost(e0): Ghost<Seq<RxRecEv>>, Ghost(e1): Ghost<Seq<RxRecEv>>,
         Ghost(cx): Ghost<RxCx>, Ghost(i): Ghost<int>)
         requires
+            o.phase_spec() is Open,
             Connection::shut_rx(m, *old(self)),
             old(self).wf(),
             old(self).settled(),

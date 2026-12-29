@@ -71,6 +71,9 @@ pub open spec fn conn_rec_kept(old: SpecConn, new: SpecConn) -> bool {
     &&& crate::api_spec::ld_run::ld_quiet(old.ld, new.ld)
     // T4: nor does a space take a packet number.
     &&& new.v_tx_pns_same(old)
+    // A connection that is not open does not open again, and while it closes, what says whether a space can be numbered stays.
+    &&& !(old.v_phase_spec() is Open) ==> !(new.v_phase_spec() is Open) && (new.v_phase_spec() is Closing ==> old.v_phase_spec() is Closing
+        && new.v_tx_frozen(old))
 }
 
 /// The recovery is where its history led, and every step of that history is one RFC 9002 allows (`api_spec::ld_run`): the
@@ -263,6 +266,8 @@ pub proof fn lemma_rs_kept_view(o: Connection, c: Connection)
     assert(c.view_spec().v_phase_spec() == c.phase_spec());
     super::bridge::lemma_bridge_tx_pns_same();
     assert(c.view_spec().v_tx_pns_same(o.view_spec()) == c.tx_pns_same(o));
+    super::bridge::lemma_bridge_tx_frozen();
+    assert(c.view_spec().v_tx_frozen(o.view_spec()) == c.tx_frozen(o));
 }
 
 /// A view is `conn_rec_kept` of itself (the satisfiability witnesses' no-op steps).
@@ -281,6 +286,7 @@ pub proof fn lemma_rec_kept_same(a: SpecConn, b: SpecConn)
         a.ld == b.ld,
         b.v_phase_spec() is Open ==> a.v_phase_spec() is Open,
         b.v_tx_pns_same(a),
+        !(a.v_phase_spec() is Open) ==> !(b.v_phase_spec() is Open) && (b.v_phase_spec() is Closing ==> a.v_phase_spec() is Closing && b.v_tx_frozen(a)),
     ensures
         conn_rec_kept(a, b),
 {
@@ -325,11 +331,27 @@ impl Connection {
     /// What an op that does not send leaves of the budgeted chain's recovery (QC6CUT2-R3): its presence, and its
     /// weight no higher, and the burst gate live. `conn_rec_kept` over the views.
     pub open(super) spec fn rs_left(o: Connection, c: Connection) -> bool {
+        Connection::rs_base(o, c) && Connection::shut_keeps(o, c)
+    }
+
+    /// A connection that is not open does not open again, and while it closes, a space that was in use stays so and hears of no larger
+    /// acknowledged number (`v_tx_frozen`): so one that could be numbered no more (RFC 9000 §12.3) stays so.
+    pub open(super) spec fn shut_keeps(o: Connection, c: Connection) -> bool {
+        !(o.phase_spec() is Open) ==> !(c.phase_spec() is Open) && (c.phase_spec() is Closing ==> o.phase_spec() is Closing && c.tx_frozen(o))
+    }
+
+    /// ... and what an op leaves of the recovery, whatever it does to the spaces (a discard's part of `rs_left`).
+    pub open(super) spec fn rs_base(o: Connection, c: Connection) -> bool {
         &&& c.rec_w() <= o.rec_w()
         &&& Connection::burst_kept(o, c)
         // RFC 9002: loss recovery's history goes on, and no packet is sent.
         &&& crate::api_spec::ld_run::ld_quiet(o.rs.ld(), c.rs.ld())
         &&& c.tx_pns_same(o)
+    }
+
+    /// No space in use came or went since `o`, and none heard of a larger acknowledged number (`v_tx_frozen`).
+    pub open(super) spec fn tx_frozen(&self, o: Connection) -> bool {
+        forall|k: PacketKind| (#[trigger] self.sent(k)).largest_acked_spec() == o.sent(k).largest_acked_spec() && (o.tx_live(k) ==> self.tx_live(k))
     }
 
     /// `rs_left`, and no packet logged as processed: every op but `on_datagram`, whose log is written last.

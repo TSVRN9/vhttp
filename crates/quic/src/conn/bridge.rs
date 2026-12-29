@@ -308,20 +308,28 @@ pub(super) proof fn lemma_bridge_close_out()
     lemma_bridge_no_pn();
     assert forall|cn: Connection| #![trigger cn.view_spec().v_close_out()] #![trigger cn.close_out()] cn.view_spec().v_close_out() == cn.close_out() by {
         lemma_unfold_v_close_out(cn.view_spec());
-        reveal(Connection::pn_out);
-        reveal(Connection::no_pn);
-        let v = cn.view_spec();
-        assert(v.v_pn_dry() == cn.pn_out()) by {
-            if v.v_pn_dry() {
-                let k = choose|k: PacketKind| #[trigger] v.v_tx_live(k) && v.v_no_pn(k);
-                assert(cn.tx_live(k) && cn.pn_spent(k));
-            }
-            if cn.pn_out() {
-                let k = choose|k: PacketKind| #[trigger] cn.tx_live(k) && cn.pn_spent(k);
-                assert(cn.no_pn(k));
-                assert(v.v_tx_live(k) && v.v_no_pn(k));
-            }
-        }
+        lemma_bridge_pn_dry(cn);
+    }
+}
+
+/// `v_pn_dry` is `pn_out` on the view.
+pub(super) proof fn lemma_bridge_pn_dry(cn: Connection)
+    ensures
+        cn.view_spec().v_pn_dry() == cn.pn_out(),
+{
+    lemma_bridge_tx_live();
+    lemma_bridge_no_pn();
+    reveal(Connection::pn_out);
+    reveal(Connection::no_pn);
+    let v = cn.view_spec();
+    if v.v_pn_dry() {
+        let k = choose|k: PacketKind| #[trigger] v.v_tx_live(k) && v.v_no_pn(k);
+        assert(cn.tx_live(k) && cn.pn_spent(k));
+    }
+    if cn.pn_out() {
+        let k = choose|k: PacketKind| #[trigger] cn.tx_live(k) && cn.pn_spent(k);
+        assert(cn.no_pn(k));
+        assert(v.v_tx_live(k) && v.v_no_pn(k));
     }
 }
 
@@ -1366,6 +1374,33 @@ pub(super) proof fn lemma_bridge_tx_live()
     }
 }
 
+/// `v_tx_frozen` is `tx_frozen` on the view.
+pub(super) proof fn lemma_bridge_tx_frozen()
+    ensures
+        forall|cn: Connection, o: Connection| #![trigger cn.view_spec().v_tx_frozen(o.view_spec())] #![trigger cn.tx_frozen(o)] cn.view_spec().v_tx_frozen(o.view_spec()) == cn.tx_frozen(o),
+{
+    lemma_bridge_sent();
+    lemma_bridge_tx_live();
+    assert forall|cn: Connection, o: Connection| #![trigger cn.view_spec().v_tx_frozen(o.view_spec())] #![trigger cn.tx_frozen(o)] cn.view_spec().v_tx_frozen(o.view_spec()) == cn.tx_frozen(o) by {
+        let (v, w) = (cn.view_spec(), o.view_spec());
+        assert forall|k: PacketKind| (#[trigger] v.v_sent(k)) == cn.sent(k) && w.v_sent(k) == o.sent(k) && v.v_tx_live(k) == cn.tx_live(k)
+            && w.v_tx_live(k) == o.tx_live(k) by {}
+        if v.v_tx_frozen(w) {
+            assert forall|k: PacketKind| (#[trigger] cn.sent(k)).largest_acked_spec() == o.sent(k).largest_acked_spec() && (o.tx_live(k)
+                ==> cn.tx_live(k)) by {
+                assert(v.v_sent(k) == cn.sent(k));
+            }
+        }
+        if cn.tx_frozen(o) {
+            assert forall|k: PacketKind| (#[trigger] v.v_sent(k)).largest_acked_spec() == w.v_sent(k).largest_acked_spec() && (w.v_tx_live(k)
+                ==> v.v_tx_live(k)) by {
+                assert(w.v_sent(k) == o.sent(k));
+                assert(cn.sent(k).largest_acked_spec() == o.sent(k).largest_acked_spec());
+            }
+        }
+    }
+}
+
 /// `v_no_pn_for` is `no_pn_for` on the view.
 pub(super) proof fn lemma_bridge_no_pn_for()
     ensures
@@ -2344,6 +2379,7 @@ pub(super) proof fn lemma_step_poll_stream_events(old: Connection, new: Connecti
 #[verifier::spinoff_prover]
 pub(super) proof fn lemma_step_poll_transmit(old: Connection, new: Connection, now: u64, r: Option<OutDatagram>)
     requires
+        Connection::dry_quiet(old, new, r),
         Connection::poll_transmit_ensures(old, new, now, r),
         frame_poll_transmit(old.view_spec(), new.view_spec()),
         conn_peer_step(old.view_spec(), new.view_spec()),
@@ -2373,6 +2409,8 @@ pub(super) proof fn lemma_step_poll_transmit(old: Connection, new: Connection, n
     ensures
         conn_step_poll_transmit(old.view_spec(), new.view_spec(), now, match r { Some(d) => Some(d@), None => None }),
 {
+    lemma_bridge_pn_dry(old);
+    lemma_bridge_pn_dry(new);
     lemma_bridge_out_log();
     lemma_bridge_transmit_ok();
     lemma_bridge_polled();
