@@ -99,7 +99,7 @@ pub proof fn lemma_drained_trans(a: SpecConn, b: SpecConn, c: SpecConn, t: Optio
 {
 }
 
-proof fn lemma_drained_more(a: SpecConn, b: SpecConn, t: Option<Seq<u8>>)
+pub(crate) proof fn lemma_drained_more(a: SpecConn, b: SpecConn, t: Option<Seq<u8>>)
     requires
         drained_by(a, b, None),
     ensures
@@ -108,7 +108,7 @@ proof fn lemma_drained_more(a: SpecConn, b: SpecConn, t: Option<Seq<u8>>)
 }
 
 /// A step that sends nothing and drains nothing open.
-proof fn lemma_drained_not(o: SpecConn, n: SpecConn)
+pub(crate) proof fn lemma_drained_not(o: SpecConn, n: SpecConn)
     requires
         n.v_out_log() == o.v_out_log(),
         conn_why_kept(o, n),
@@ -229,7 +229,7 @@ pub proof fn lemma_drained_pump(o: SpecH3Server, n: SpecH3Server, a0: Seq<AppEve
     lemma_drained_not(o.conn, n.conn);
 }
 
-proof fn lemma_drained_settle(o: SpecQuicServer, n: SpecQuicServer, a0: Seq<AppEvent>, a1: Seq<AppEvent>)
+pub(crate) proof fn lemma_drained_settle(o: SpecQuicServer, n: SpecQuicServer, a0: Seq<AppEvent>, a1: Seq<AppEvent>)
     requires
         qs_ensures_settle(o, n, a0, a1),
     ensures
@@ -246,7 +246,7 @@ proof fn lemma_drained_settle(o: SpecQuicServer, n: SpecQuicServer, a0: Seq<AppE
     }
 }
 
-proof fn lemma_drained_aead(o: SpecQuicServer, n: SpecQuicServer, now: u64)
+pub(crate) proof fn lemma_drained_aead(o: SpecQuicServer, n: SpecQuicServer, now: u64)
     requires
         qs_aead_close(o, n, now),
     ensures

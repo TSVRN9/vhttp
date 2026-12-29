@@ -1309,6 +1309,7 @@ proof fn sat_qs_receive_mid(old: SpecQuicServer, s1: SpecQuicServer, new: SpecQu
         s1.h3s.conn.v_phase_spec() is Open ==> !quic::api_spec::ld_marks::renewed(s1.h3s.conn.ld, c0.ld.steps.len() as int),
         qs_inv(old),
         new.v_one_rtt_forgotten(),
+        s1.h3s.conn.v_phase_spec() is Open ==> quic::api_spec::refusals::rec_tied(s1.h3s.conn),
     ensures
         receive_mid_kp(old, d, path, now, r, new, Seq::empty(), s1, s1, s1, s1, s1),
 {
