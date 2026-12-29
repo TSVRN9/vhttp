@@ -240,11 +240,6 @@ proof fn lemma_open_fine(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, unit
         !must_close(h, cfg, led_of(run, units, m).0.ls[j], led_of(run, units, m).0.ls[j].acts),
         last_close(frames_in(h, led_of(run, units, m).0.ls[j].acts)) is None,
 {
-    hide(server_ok_run);
-    hide(run_ok);
-    hide(must_close);
-    hide(frames_in);
-    hide(tp_known);
     let l = led_of(run, units, m).0.ls[j];
     crate::timely::lemma_opens_fine(h, cfg, run, units, m);
     assert(no_end(h, cfg, l, l.acts) && last_close(frames_in(h, l.acts)) is None) by {
