@@ -273,6 +273,7 @@ pub proof fn lemma_clock_holds(old: SpecServer, u: Unit, new: SpecServer, c: Con
     let q = old.slots[c].q;
     assert(owes_none(q));
     lemma_unfold_v_close_out(q.h3s.conn);
+    quic::api_spec::conn_vocab::trans::lemma_pn_dry_out(q.h3s.conn);
     if q.h3s.conn.v_pn_dry() {
         assert(old.slots.contains_key(c) && crate::dropped::slot_sound(q)) by {
             reveal(clocked_ok);

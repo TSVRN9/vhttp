@@ -152,10 +152,20 @@ pub proof fn lemma_unfold_v_client_scid_spec(this: SpecConn)
 pub proof fn lemma_unfold_v_close_out(this: SpecConn)
     ensures
         this.v_close_out() == ({
-            this.v_phase_spec() is Closing && !this.v_pn_dry() ==> {
+            this.v_phase_spec() is Closing && !this.v_pn_out() ==> {
                 &&& this.lc.lc.may_send_spec(CLOSE_DATAGRAM_MAX) ==> this.v_budget_at(this.paths.paths.active_spec()) < CLOSE_DATAGRAM_MAX
                 &&& this.v_closes() == 0 ==> this.v_budget_at(this.paths.paths.active_spec()) < CLOSE_DATAGRAM_MAX
             }
+        }),
+{
+}
+
+/// `v_close_restarted`'s body.
+pub proof fn lemma_unfold_v_close_restarted(this: SpecConn, o: SpecConn)
+    ensures
+        this.v_close_restarted(o) == ({
+            crate::lifecycle::sent_restarted(o.v_closes(), this.v_closes(), this.lc.lc.choice_spec(), this.v_phase_spec(), this.lc.lc.deadline_spec(), this.now,
+                this.v_pto_spec())
         }),
 {
 }
@@ -1173,6 +1183,26 @@ pub proof fn lemma_unfold_v_phase_spec(this: SpecConn)
     ensures
         this.v_phase_spec() == ({
             this.lc.lc.phase_spec()
+        }),
+{
+}
+
+/// `v_pn_out`'s body.
+pub proof fn lemma_unfold_v_pn_out(this: SpecConn)
+    ensures
+        this.v_pn_out() == ({
+            exists|k: PacketKind| #[trigger] this.v_tx_live(k) && this.v_pn_spent(k)
+        }),
+{
+    reveal(SpecConn::v_pn_out);
+}
+
+/// `v_pn_spent`'s body.
+pub proof fn lemma_unfold_v_pn_spent(this: SpecConn, k: PacketKind)
+    ensures
+        this.v_pn_spent(k) == ({
+            let s = this.v_sent(k);
+            s.next_pn_spec() >= pn_end(k) || !crate::pn::pn_len_ok(s.next_pn_spec(), s.largest_acked_spec(), 4)
         }),
 {
 }

@@ -3472,6 +3472,7 @@ impl Connection {
             c == (Connection { now: c.now, polled: Ghost(Seq::empty()), ..o }),
             c.now == clamped(now, o.now),
             Connection::close_step(o, c, m, r),
+            Connection::dry_quiet(o, m, r),
         ensures
             Connection::closing_polled(o, m, now, r),
     {

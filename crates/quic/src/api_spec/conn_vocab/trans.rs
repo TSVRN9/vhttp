@@ -101,6 +101,8 @@ pub proof fn lemma_polled_quiet(a: SpecConn, b: SpecConn, o0: Seq<CidUpdate>, o1
     assert forall|q: PathId| #![trigger b.v_path_fits(q)] #![trigger a.v_path_fits(q)] b.v_path_fits(q) == a.v_path_fits(q) by {}
     assert(b.v_stream_fits() == a.v_stream_fits());
     assert(b.v_owed_clear() == a.v_owed_clear());
+    lemma_pn_dry_out(a);
+    lemma_pn_dry_out(b);
     assert(b.v_pn_dry() == a.v_pn_dry()) by {
         assert forall|k: PacketKind| #![trigger b.v_tx_live(k)] #![trigger a.v_tx_live(k)] b.v_tx_live(k) == a.v_tx_live(k) && b.v_no_pn(k) == a.v_no_pn(k) by {
             super::unfold::lemma_unfold_v_tx_live(a, k);
@@ -204,6 +206,63 @@ pub proof fn lemma_v_room_fresh(c: SpecConn, g: nat)
             PacketKind::Handshake => {},
             PacketKind::OneRtt => {},
         }
+    }
+}
+
+impl SpecConn {
+    /// Some space in use can number no packet more: nothing further may be sent (RFC 9000 §12.3).
+    pub open spec fn v_pn_dry(&self) -> bool {
+        exists|k: PacketKind| #[trigger] self.v_tx_live(k) && self.v_no_pn(k)
+    }
+
+    /// No space in use went since `o`, and none heard of a larger acknowledged number.
+    pub open spec fn v_tx_frozen(&self, o: SpecConn) -> bool {
+        forall|k: PacketKind| (#[trigger] self.v_sent(k)).largest_acked_spec() == o.v_sent(k).largest_acked_spec() && (o.v_tx_live(k)
+            ==> self.v_tx_live(k))
+    }
+
+    /// The pump's step keeps every packet number space, and the ones in use.
+    pub proof fn lemma_backlog_tx(o: SpecConn, n: SpecConn)
+        requires
+            crate::api_spec::conn_step::conn_step_backlog_step(o, n),
+        ensures
+            n.v_tx_frozen(o),
+            n.v_tx_pns_same(o),
+    {
+        assert forall|k: PacketKind| (#[trigger] n.v_sent(k)).largest_acked_spec() == o.v_sent(k).largest_acked_spec() && (o.v_tx_live(k)
+            ==> n.v_tx_live(k)) by {}
+    }
+
+    /// A record processed (`count_record`) keeps them too.
+    pub proof fn lemma_counted_tx(o: SpecConn, n: SpecConn)
+        requires
+            crate::api_spec::conn_record::conn_step_counted(o, n),
+        ensures
+            n.v_tx_frozen(o),
+            n.v_tx_pns_same(o),
+    {
+        assert forall|k: PacketKind| (#[trigger] n.v_sent(k)).largest_acked_spec() == o.v_sent(k).largest_acked_spec() && (o.v_tx_live(k)
+            ==> n.v_tx_live(k)) by {}
+    }
+}
+
+/// `v_pn_dry` is `v_pn_out`, the generated view of `Connection::pn_out`.
+pub proof fn lemma_pn_dry_out(v: SpecConn)
+    ensures
+        v.v_pn_dry() == v.v_pn_out(),
+{
+    super::unfold::lemma_unfold_v_pn_out(v);
+    if v.v_pn_dry() {
+        let k = choose|k: PacketKind| #[trigger] v.v_tx_live(k) && v.v_no_pn(k);
+        super::unfold::lemma_unfold_v_no_pn(v, k);
+        super::unfold::lemma_unfold_v_pn_spent(v, k);
+        assert(v.v_tx_live(k) && v.v_pn_spent(k));
+    }
+    if v.v_pn_out() {
+        let k = choose|k: PacketKind| #[trigger] v.v_tx_live(k) && v.v_pn_spent(k);
+        super::unfold::lemma_unfold_v_no_pn(v, k);
+        super::unfold::lemma_unfold_v_pn_spent(v, k);
+        assert(v.v_tx_live(k) && v.v_no_pn(k));
     }
 }
 

@@ -195,6 +195,7 @@ pub proof fn lemma_poll_sits_on_close_rejects(old: SpecConn, new: SpecConn, now:
         !conn_step_poll_transmit(old, new, now, None),
 {
     super::unfold::lemma_unfold_v_close_out(new);
+    super::trans::lemma_pn_dry_out(new);
 }
 
 /// A Handshake packet built before TLS has given the Handshake keys, which nothing can seal: refused.

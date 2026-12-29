@@ -125,6 +125,7 @@ pub proof fn lemma_close_kept_rejects(r: Run, k: int, c: ConnId)
 {
     reveal(settled);
     reveal(owes_none);
+    quic::api_spec::conn_vocab::trans::lemma_pn_dry_out(r.views[k].slots[c].q.v_conn_spec());
     lemma_unfold_v_close_out(r.views[k].slots[c].q.v_conn_spec());
 }
 

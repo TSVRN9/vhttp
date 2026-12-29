@@ -2012,7 +2012,7 @@ impl Connection {
 
     /// `no_pn_left`, opaque: a live space can number no packet more, so the connection can send no word of its end.
     #[verifier::opaque]
-    pub(super) open(super) spec fn pn_out(&self) -> bool {
+    pub open(super) spec fn pn_out(&self) -> bool {
         exists|k: PacketKind| #[trigger] self.tx_live(k) && self.pn_spent(k)
     }
 
@@ -3751,6 +3751,7 @@ impl Connection {
         // §8.2.1: and a path come back to that was validated in a short datagram alone gets its second validation here: the packets that moved
         // the connection there came while it was not active (docs/rca/2026-12-28-probe-owed-on-a-path-come-back-to.md).
         let fresh = matches!(self.paths.state(path), PathState::Unvalidated) || self.paths.needs_mtu_probe(path);
+        proof { self.paths.lemma_two_paths(path, before); }
         self.ask_if(fresh, path, now, rand);
         let ghost s1 = *self;
         proof {

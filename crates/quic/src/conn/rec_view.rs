@@ -273,8 +273,35 @@ pub proof fn lemma_rs_kept_view(o: Connection, c: Connection)
     assert(c.view_spec().v_phase_spec() == c.phase_spec());
     super::bridge::lemma_bridge_tx_pns_same();
     assert(c.view_spec().v_tx_pns_same(o.view_spec()) == c.tx_pns_same(o));
-    super::bridge::lemma_bridge_tx_frozen();
+    lemma_bridge_tx_frozen();
     assert(c.view_spec().v_tx_frozen(o.view_spec()) == c.tx_frozen(o));
+}
+
+/// `v_tx_frozen` is `tx_frozen` on the view.
+proof fn lemma_bridge_tx_frozen()
+    ensures
+        forall|cn: Connection, o: Connection| #![trigger cn.view_spec().v_tx_frozen(o.view_spec())] #![trigger cn.tx_frozen(o)] cn.view_spec().v_tx_frozen(o.view_spec()) == cn.tx_frozen(o),
+{
+    super::bridge::lemma_bridge_sent();
+    super::bridge::lemma_bridge_tx_live();
+    assert forall|cn: Connection, o: Connection| #![trigger cn.view_spec().v_tx_frozen(o.view_spec())] #![trigger cn.tx_frozen(o)] cn.view_spec().v_tx_frozen(o.view_spec()) == cn.tx_frozen(o) by {
+        let (v, w) = (cn.view_spec(), o.view_spec());
+        assert forall|k: PacketKind| (#[trigger] v.v_sent(k)) == cn.sent(k) && w.v_sent(k) == o.sent(k) && v.v_tx_live(k) == cn.tx_live(k)
+            && w.v_tx_live(k) == o.tx_live(k) by {}
+        if v.v_tx_frozen(w) {
+            assert forall|k: PacketKind| (#[trigger] cn.sent(k)).largest_acked_spec() == o.sent(k).largest_acked_spec() && (o.tx_live(k)
+                ==> cn.tx_live(k)) by {
+                assert(v.v_sent(k) == cn.sent(k));
+            }
+        }
+        if cn.tx_frozen(o) {
+            assert forall|k: PacketKind| (#[trigger] v.v_sent(k)).largest_acked_spec() == w.v_sent(k).largest_acked_spec() && (w.v_tx_live(k)
+                ==> v.v_tx_live(k)) by {
+                assert(w.v_sent(k) == o.sent(k));
+                assert(cn.sent(k).largest_acked_spec() == o.sent(k).largest_acked_spec());
+            }
+        }
+    }
 }
 
 /// A view is `conn_rec_kept` of itself (the satisfiability witnesses' no-op steps).

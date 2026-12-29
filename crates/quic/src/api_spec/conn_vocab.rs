@@ -191,18 +191,21 @@ impl SpecConn {
         self.hs.ids@.client_scid
     }
 
-    /// Some space in use can number no packet more: nothing further may be sent (RFC 9000 §12.3).
-    pub open spec fn v_pn_dry(&self) -> bool {
-        exists|k: PacketKind| #[trigger] self.v_tx_live(k) && self.v_no_pn(k)
-    }
-
     /// A Closing connection's `poll_transmit` that sends nothing: it had no close to send, or the path's limit (§8.1) holds
-    /// it back, or no packet can be numbered (`v_pn_dry`). The first close is owed from the start, so it is not sent only for one of those two.
+    /// it back, or a space in use can number no packet more (§12.3: nothing further may be sent). The first close is owed from the start, so
+    /// it is not sent only for one of those two.
     pub closed spec fn v_close_out(&self) -> bool {
-        self.v_phase_spec() is Closing && !self.v_pn_dry() ==> {
+        self.v_phase_spec() is Closing && !self.v_pn_out() ==> {
             &&& self.lc.lc.may_send_spec(CLOSE_DATAGRAM_MAX) ==> self.v_budget_at(self.paths.paths.active_spec()) < CLOSE_DATAGRAM_MAX
             &&& self.v_closes() == 0 ==> self.v_budget_at(self.paths.paths.active_spec()) < CLOSE_DATAGRAM_MAX
         }
+    }
+
+    /// `poll_transmit`'s postcondition as a relation (design §8.1): its ensures, text unchanged.
+    /// `lifecycle::sent_restarted`, of a call from `o` to here.
+    pub closed spec fn v_close_restarted(&self, o: SpecConn) -> bool {
+        crate::lifecycle::sent_restarted(o.v_closes(), self.v_closes(), self.lc.lc.choice_spec(), self.v_phase_spec(), self.lc.lc.deadline_spec(), self.now,
+            self.v_pto_spec())
     }
 
     /// `self` is `o` after a close of `n` bytes, sent as `o`'s closing state allowed: the first
@@ -984,6 +987,19 @@ impl SpecConn {
         self.lc.lc.phase_spec()
     }
 
+    /// `no_pn_left`, opaque: a live space can number no packet more, so the connection can send no word of its end.
+    #[verifier::opaque]
+    pub closed spec fn v_pn_out(&self) -> bool {
+        exists|k: PacketKind| #[trigger] self.v_tx_live(k) && self.v_pn_spent(k)
+    }
+
+    /// Space `k` can number no packet more: its numbers are used up (RFC 9000 §12.3), or four bytes no longer tell the
+    /// next one from those the peer has not acknowledged (§17.1).
+    pub closed spec fn v_pn_spent(&self, k: PacketKind) -> bool {
+        let s = self.v_sent(k);
+        s.next_pn_spec() >= pn_end(k) || !crate::pn::pn_len_ok(s.next_pn_spec(), s.largest_acked_spec(), 4)
+    }
+
     /// `pns_same`, and what keys a connection open or closing needs did not grow either.
     pub open spec fn v_pns_keyed(&self, o: SpecConn) -> bool {
         self.v_pns_same(o) && self.v_keyed_same(o)
@@ -1483,36 +1499,6 @@ impl SpecConn {
     /// never returns to), which the client's transport parameters come before: TLS gives them with its 1-RTT secrets.
     pub closed spec fn v_tx_open(&self) -> bool {
         self.live.complete || !(self.hs.hs_done is No) && self.hs.peer_tp is Some
-    }
-
-    /// No space in use went since `o`, and none heard of a larger acknowledged number.
-    pub open spec fn v_tx_frozen(&self, o: SpecConn) -> bool {
-        forall|k: PacketKind| (#[trigger] self.v_sent(k)).largest_acked_spec() == o.v_sent(k).largest_acked_spec() && (o.v_tx_live(k)
-            ==> self.v_tx_live(k))
-    }
-
-    /// The pump's step keeps every packet number space, and the ones in use.
-    pub proof fn lemma_backlog_tx(o: SpecConn, n: SpecConn)
-        requires
-            crate::api_spec::conn_step::conn_step_backlog_step(o, n),
-        ensures
-            n.v_tx_frozen(o),
-            n.v_tx_pns_same(o),
-    {
-        assert forall|k: PacketKind| (#[trigger] n.v_sent(k)).largest_acked_spec() == o.v_sent(k).largest_acked_spec() && (o.v_tx_live(k)
-            ==> n.v_tx_live(k)) by {}
-    }
-
-    /// A record processed (`count_record`) keeps them too.
-    pub proof fn lemma_counted_tx(o: SpecConn, n: SpecConn)
-        requires
-            crate::api_spec::conn_record::conn_step_counted(o, n),
-        ensures
-            n.v_tx_frozen(o),
-            n.v_tx_pns_same(o),
-    {
-        assert forall|k: PacketKind| (#[trigger] n.v_sent(k)).largest_acked_spec() == o.v_sent(k).largest_acked_spec() && (o.v_tx_live(k)
-            ==> n.v_tx_live(k)) by {}
     }
 
     /// The spaces took no packet number since `o`.
