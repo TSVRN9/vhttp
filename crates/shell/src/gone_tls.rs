@@ -1213,11 +1213,17 @@ proof fn lemma_there_told(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, uni
         unit_ok(run[m], units[m], run[m + 1]),
         !(units[m] is Observe) && !(units[m] is Timer),
         !quictls::resets::last_retires(run[m].slots[c].q.h3s.conn, run[m + 1].slots[c].q.h3s.conn),
+        !(units[m] is Transmit),
     ensures
         state_told(run[m + 1].hist, run[m + 1].last_now, since_to(run, units, m + 1, c, Some(end_of(run, m, c)), None), run[m + 1].slots[c].q.h3s.conn),
 {
     lemma_over(h, cfg, run, units, m, c);
     lemma_over(h, cfg, run, units, m + 1, c);
+    // only a transmit or a timer closes an open one for good at once
+    if run[m + 1].slots[c].q.h3s.conn.v_phase_spec() is Closed {
+        assert(unit_turn(run[m], units[m]));
+        crate::gone_pn::lemma_dried_other(run[m], units[m], run[m + 1], c);
+    }
     lemma_kept_first(run, units, m, c);
 }
 
@@ -1255,6 +1261,7 @@ proof fn lemma_after_there(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, un
         viewed_tls(h, cfg, run, units, ls, m + 1, c, j),
         tls(h, cfg, ls[j], whole_of(run, units, m + 1)[j]).2 is Some,
         their_mad(tls(h, cfg, ls[j], whole_of(run, units, m + 1)[j]).1) <= 25_000,
+        !(units[m] is Transmit),
     ensures
         run[m + 1].slots[c].q.h3s.conn.v_pto_spec() >= rtt_base(rtt(h, cfg, ls[j], whole_of(run, units, m + 1)[j].take(e), x), their_mad(tls(h, cfg, ls[j], whole_of(run, units, m + 1)[j]).1), PacketKind::OneRtt),
         state_told(run[m + 1].hist, run[m + 1].last_now, since_to(run, units, m + 1, c, Some(end_of(run, m, c)), None), run[m + 1].slots[c].q.h3s.conn),
@@ -1313,6 +1320,7 @@ proof fn lemma_there(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: S
         run[m + 1].slots[c].q.h3s.conn.v_pto_spec() >= rtt_base(rtt(h, cfg, ls[j], whole_of(run, units, m + 1)[j].take(e), x), their_mad(tls(h, cfg, ls[j], whole_of(run, units, m + 1)[j]).1), PacketKind::OneRtt),
         state_told(run[m + 1].hist, run[m + 1].last_now, since_to(run, units, m + 1, c, Some(end_of(run, m, c)), None), run[m + 1].slots[c].q.h3s.conn),
         run[m + 1].last_now == run[m].last_now,
+        !(units[m] is Transmit),
         !(units[m] is Timer),
 {
     hide(server_ok_run);
@@ -1954,8 +1962,11 @@ pub(crate) proof fn lemma_ended_time(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecS
     let (a, a0) = (l.acts.drop_last(), led_of(run, units, i).0.ls[j].acts);
     let at = l.acts.last()->Gone_at;
     assert(at == run[i].hist.len() as int);
-    crate::gone_lift::lemma_drop_side(h, cfg, run, units, ts, m, i, c, j, ts[j].acts, l.acts);
     crate::gone_lift::lemma_why_blind(h, a0, a, at);
+    assert(crate::gone_pn::few(h, ts[j].acts.drop_last())) by {
+        reveal(crate::gone_pn::few);
+    }
+    crate::gone_lift::lemma_drop_side(h, cfg, run, units, ts, m, i, c, j, ts[j].acts, l.acts);
     // The period that unit set is over at view `i`: its closed connection has no other reason.
     lemma_kept_till(h, cfg, run, units, m, i, c);
     crate::gone_lift::lemma_why_told(h, cfg, run, units, ts, m, i, c, a0);

@@ -43,7 +43,8 @@ fn nothing_goes_at_the_limit() {
     assert_eq!(c.phase(), Phase::Closed);
 }
 
-/// RFC 9000 §12.3: no CONNECTION_CLOSE frame either (docs/rca/2026-12-25-close-from-a-spent-connection.md).
+/// RFC 9000 §12.3: no CONNECTION_CLOSE frame either (docs/rca/2026-12-25-close-from-a-spent-connection.md). The connection keeps its
+/// closing period all the same (§10.2; docs/rca/2026-12-29-closing-forgotten-for-numbers.md).
 #[test]
 fn a_closing_connection_at_the_limit_is_silent() {
     for kind in [PacketKind::Initial, PacketKind::Handshake] {
@@ -51,6 +52,9 @@ fn a_closing_connection_at_the_limit_is_silent() {
         c.close(0, false, &[], 0);
         assert_eq!(c.phase(), Phase::Closing);
         assert!(c.poll_transmit_b(0, Tracked::assume_new()).is_none());
+        assert_eq!(c.phase(), Phase::Closing, "{kind:?}");
+        let end = c.next_timeout().unwrap();
+        c.on_timeout_b(end, &rnd(3), Tracked::assume_new());
         assert_eq!(c.phase(), Phase::Closed, "{kind:?}");
     }
 }

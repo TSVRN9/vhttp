@@ -1,6 +1,7 @@
 //! `master::gone_kept` of the server's own lives (`lemma_lift_kept`): from the unit that ended a connection (gone_kept.rs), its first close
 //! (gone_tied.rs), to the unit that dropped its state.
 #![allow(unused_imports)]
+use crate::gone_pn::{few, numbers_out};
 use vstd::prelude::*;
 
 use crate::blind_gone::*;
@@ -331,6 +332,7 @@ proof fn lemma_whole_tied(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, uni
         led_of(run, units, m).0.ls[j].acts.len() <= a.len(),
         strip(a.take(led_of(run, units, m).0.ls[j].acts.len() as int)) == strip(e.take(k)),
         !moved_about(h, ts[j]),
+        few(h, a),
     ensures
         unproved(e) || tied(h, e, k, run[m].last_now),
 {
@@ -357,6 +359,7 @@ pub proof fn lemma_drop_side(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, 
         strip(g) == strip(b) && strip(g.drop_last()) == strip(b.drop_last()),
         starts(b.drop_last()) && starts(g.drop_last()),
         !moved_about(h, ts[j]),
+        few(h, b.drop_last()),
     ensures
         ({
             let (e, f) = (g.drop_last(), whole_of(run, units, m + 1)[j]);
@@ -433,6 +436,7 @@ proof fn lemma_lasts(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: S
         stayed(h, led_of(run, units, units.len() as int).0, j, x),
         !moved_about(h, ts[j]),
         end_of(run, m, c) <= run[i].last_now,
+        few(h, b.drop_last()),
     ensures
         exists|n: int| #[trigger] lasted_at(h, cfg, ls[j], g.drop_last(), n),
 {
@@ -549,6 +553,13 @@ pub proof fn lemma_kept_else(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, 
     let (a, g) = (l.acts.drop_last(), z.acts.drop_last());
     lemma_kept_why(h, cfg, run, units, ts, m, i, c, v, a);
     lemma_why_blind(h, a, g, run[i].hist.len() as int);
+    if numbers_out(h, g) {
+        // that many packets are ground enough
+        return;
+    }
+    assert(few(h, a)) by {
+        reveal(few);
+    }
     if end_of(run, m, c) <= run[i].last_now {
         lemma_lasts(h, cfg, run, units, ts, ls, m, i, c, v, x, j, l.acts, z.acts);
     } else if exists|k: int| #[trigger] timed_slot(run, units, k, i, c) {

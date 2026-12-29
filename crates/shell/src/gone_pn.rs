@@ -90,6 +90,12 @@ pub proof fn lemma_retire_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<A
 {
 }
 
+/// The acts have no space's `spent_count` packets. Opaque: it is carried through lemmas near their limit.
+#[verifier::opaque]
+pub open spec fn few(h: Seq<Ev>, a: Seq<Act>) -> bool {
+    !numbers_out(h, a)
+}
+
 /// No view of slot `c` up to `i` was ended by a packet that has us retire connection IDs.
 #[verifier::opaque]
 pub open spec fn unretired(run: Seq<SpecServer>, c: ConnId, i: int) -> bool {
@@ -100,7 +106,7 @@ pub open spec fn unretired(run: Seq<SpecServer>, c: ConnId, i: int) -> bool {
 // Acts that take nothing in
 // =====================================================================================================================
 
-proof fn lemma_count_add(x: Seq<Pkt>, y: Seq<Pkt>, k: PacketKind)
+pub(crate) proof fn lemma_count_add(x: Seq<Pkt>, y: Seq<Pkt>, k: PacketKind)
     ensures
         count_of(x + y, k) == count_of(x, k) + count_of(y, k),
     decreases y.len(),
@@ -873,24 +879,6 @@ proof fn lemma_stays_unclosed(old: SpecServer, c: ConnId, now: u64, new: SpecSer
     }
 }
 
-/// The last poll of a chain logs no datagram.
-proof fn lemma_last_poll(old: SpecServer, c: ConnId, now: u64, new: SpecServer, chain: Seq<SpecQuicServer>, paths: Seq<PathId>)
-    requires
-        sends_chain(old, c, now, new, chain, paths),
-        old.hist.len() <= new.hist.len(),
-    ensures
-        new.slots[c].q.h3s.conn.v_out_log() == chain[new.hist.len() - old.hist.len()].h3s.conn.v_out_log(),
-{
-    let count = new.hist.len() - old.hist.len();
-    assert(chain.last() == chain[count + 1]);
-    if !(count > 0 && chain[count + 1] == chain[count]) {
-        quictls::qsg::sends::lemma_sent_transmit(chain[count], now, chain[count + 1], None, Seq::empty());
-        lemma_unfold_v_out_log(chain[count].h3s.conn);
-    } else {
-        assert(chain[count + 1] == chain[count]);
-    }
-}
-
 /// `transmit` of an open connection that leaves it closed for good with no close sent: it had no number left.
 #[verifier::spinoff_prover]
 proof fn lemma_dried_sent(old: SpecServer, c: ConnId, now: u64, new: SpecServer) -> (r: (SpecQuicServer, PacketKind))
@@ -1006,7 +994,7 @@ proof fn lemma_dried(old: SpecServer, u: Unit, new: SpecServer, c: ConnId) -> (r
 }
 
 #[verifier::spinoff_prover]
-proof fn lemma_dried_other(old: SpecServer, u: Unit, new: SpecServer, c: ConnId)
+pub(crate) proof fn lemma_dried_other(old: SpecServer, u: Unit, new: SpecServer, c: ConnId)
     requires
         unit_ok(old, u, new),
         unit_turn(old, u),
