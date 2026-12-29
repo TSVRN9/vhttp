@@ -46,7 +46,7 @@ pub open spec fn closed_by_stop(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act
 pub open spec fn stop_close_at(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, at: int, s: int) -> bool {
     &&& took_last(a, s)
     &&& closed_by_us(h, a) == Some((true, H3_NO_ERROR))
-    &&& !unproved(a) && !token_came(h, a, at) && !asked_ever(h, a)
+    &&& !unproved(a) && !asked_ever(h, a)
     &&& forall|k: PacketKind| #[trigger] count_of(pkts(h, a), k) < spent_count(k)
     &&& forall|i: int| 0 <= i <= s ==> !ending(h, cfg, l, #[trigger] a.take(i + 0))
 }
