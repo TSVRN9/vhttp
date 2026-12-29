@@ -84,4 +84,12 @@ Found in doing it, and changed from the sketch above:
 - **Completeness.** `reset_seen` needs the run to say too that each due datagram IS followed by its `Told`; `all_follow` says only
   the converse.
 
-Left: `client_reset`'s ledger invariant, quictls's clause (the marks against the log), the exec and `reset_corner`.
+Done since:
+
+- quictls's clause is `told_marks::lemma_receive_marks`: a mark that stood means no `Got` and no `Bad` was logged. A mark that did not
+  stand may also come of a close with nothing logged (`told_marks::silent_close`); the server then tells nobody.
+- `tell_due` also asks that `b` is left with its own invariant (`qs_inv`, `conn_inv`), which the glue keeps.
+- The ledger's invariant is `client_reset::apart`: no other life takes a reset's datagram (`others_leave`), and another life that was
+  given it keeps none from before it (`none_kept`). When a `Told` comes no life takes its datagram yet (`told_clean::clean`).
+
+Left: the exec, the completeness conjunct and `reset_corner`.
