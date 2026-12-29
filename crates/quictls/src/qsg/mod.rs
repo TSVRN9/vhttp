@@ -95,6 +95,8 @@ pub mod tls_tp;
 /// Proof only.
 #[cfg(verus_keep_ghost)]
 pub mod born_rtt;
+#[cfg(verus_keep_ghost)]
+pub mod tls_rtt;
 
 use inv::*;
 #[cfg(verus_keep_ghost)]

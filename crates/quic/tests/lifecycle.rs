@@ -64,13 +64,13 @@ fn closing_budget() {
     assert_eq!(l.phase(), Phase::Closing);
     assert_eq!(l.deadline(), Some(3000));
     assert!(l.may_send_close(30));
-    l.on_close_sent(30);
+    l.on_close_sent(30, 0, 1000);
     assert!(!l.may_send_close(30));
     l.on_recv_closing(9);
     assert!(!l.may_send_close(30));
     l.on_recv_closing(9);
     assert!(l.may_send_close(30));
-    l.on_close_sent(30);
+    l.on_close_sent(30, 0, 1000);
     l.on_timeout(2999);
     assert_eq!(l.phase(), Phase::Closing);
     l.on_timeout(3000);
@@ -83,7 +83,7 @@ fn no_bytes_owe_no_close() {
     let mut l = Lifecycle::new();
     l.enter_closing(0, 1000, false, 0x0a, b"");
     l.on_recv_closing(1000);
-    l.on_close_sent(30);
+    l.on_close_sent(30, 0, 1000);
     l.on_recv_closing(0);
     assert!(!l.may_send_close(30));
     l.on_recv_closing(1);
@@ -117,7 +117,7 @@ fn draining_silent() {
     l.enter_closing(0, 1000, false, 1, b"");
     l.enter_draining(5, 1000);
     assert_eq!(l.phase(), Phase::Draining);
-    assert_eq!(l.deadline(), Some(3005));
+    assert_eq!(l.deadline(), Some(3000));
     let mut l = Lifecycle::new();
     l.close_silently();
     assert_eq!(l.phase(), Phase::Closed);
