@@ -157,6 +157,8 @@ pub mod paths_quiet;
 #[cfg(verus_keep_ghost)]
 pub mod paths_all;
 #[cfg(verus_keep_ghost)]
+pub mod paths_born;
+#[cfg(verus_keep_ghost)]
 pub mod paths_cc;
 #[cfg(verus_keep_ghost)]
 pub mod paths_q;

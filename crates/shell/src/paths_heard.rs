@@ -684,7 +684,7 @@ proof fn lemma_dg_said(g: Dg, ss: Seq<Act>)
 
 /// What the run says of view `i` and unit `i`.
 #[verifier::spinoff_prover]
-proof fn lemma_at_unit(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, i: int)
+pub proof fn lemma_at_unit(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, i: int)
     requires
         server_ok_run(h, cfg, run, units),
         0 <= i < units.len(),

@@ -192,16 +192,18 @@ For phase-cl-recpaths3 (pushed at a61859276):
   does not give them: it has to take them. Of `calm_run`, the unit has no `Reset` (`paths_run::quiet_at`) and no `Acked`
   (`home_run::hushed`, from `home_unit::quiet_on`). No lemma gives that it takes no `LdAct::Path`, nor `within`.
 
-`paths_all::lemma_paths_carried`: `carried` at every view, under four premises, all open:
+`paths_all::lemma_paths_carried`: `carried` at every view, under three premises, all open:
 - `quiet_windows`: a unit that hears no datagram keeps every path's window (branch phase-cl-recpaths3 proves it);
 - `dg_held`: `dg_of(..).all_held()` of each `dg_case` unit;
 - `open_carried`: the other units that hear one (the pump of a kept datagram, with `Persist` and `Dropped`; a datagram on a new path,
-  `paths_walk::no_path`; one that completes the handshake);
-- `born_carried`: a connection's first unit (`lemma_kept_born` has its round trips only).
+  `paths_walk::no_path`; one that completes the handshake).
 
-Not done: the four premises; `paths_run::lemma_paths_views` still asks `heard_kept` (it does not call `lemma_paths_carried`);
+A connection's first unit is proved (`paths_born::lemma_born_carried_at`): it numbers no packet, so recovery takes no ACK frame
+(`largest < next`), has nothing in flight and every window initial; its acts send nothing and name nothing.
+
+Not done: the three premises; `paths_run::lemma_paths_views` still asks `heard_kept` (it does not call `lemma_paths_carried`);
 `paths_q::queue_ok` (phase-cl-recpaths3) in the datagram invariant: `paths_q::of_queue` wants a waiting record's `size` and
-`path_datagram` to be its packet's, which `of_tab`, `recs::tied` and `recs::recorded` do not say; `settled`, `all_verdicts`, `waits` and
+`path_datagram` to be its packet's (`recs::recorded` gives both: `carries` has `size == size_of(t)` and `path_datagram == probe`); `settled`, `all_verdicts`, `waits` and
 `nears` over several paths.
 
 ## The run (paths_run)
