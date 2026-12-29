@@ -698,7 +698,6 @@ impl SpecConn {
         &&& self.streams.streams is Some <==> o.streams.streams is Some
     }
 
-    /// When the handshake must have completed; none once it has.
     pub closed spec fn v_hs_term(&self) -> Option<u64> {
         if self.live.complete {
             None
@@ -856,6 +855,7 @@ impl SpecConn {
         &&& later(self.v_ld_timer(), now)
         &&& later(self.v_idle_term(), now)
         &&& later(self.v_hs_term(), now)
+        &&& later(self.v_redraw_term(), now)
         &&& self.v_acks_later(now)
         &&& forall|q: PathId|
             #[trigger] self.paths.paths.has(q) && timed(self.paths.paths.path(q)) ==> now < expiry(self.paths.paths.path(q), self.v_pto_spec())
@@ -897,7 +897,8 @@ impl SpecConn {
 
     /// A datagram of every PATH frame owed on `q` fits: a DCID to send it under, a record slot, the 1-RTT space, and 1200
     /// bytes, or where §8.1's budget is less the packet's own (at the longest packet number), within the budget, the
-    /// congestion window and the burst limit. A path that failed its MTU check takes only the 1200 (§14.2).
+    /// congestion window and the burst limit. A path that failed its MTU check takes only the 1200 (§14.2), and so does one
+    /// something was sent on: its first datagram alone may be less (docs/rca/2026-12-28-late-path-response.md).
     pub closed spec fn v_path_fits(&self, q: PathId) -> bool {
         match self.rs {
             Some(v) => {
@@ -909,6 +910,7 @@ impl SpecConn {
                     room >= 1200
                 } else {
                     &&& !self.paths.paths.mtu_failed_spec(q)
+                    &&& crate::amp::sent_sum(self.paths.paths.amp_trace(q)) == 0
                     &&& self.v_path_packet_len(q, 4) <= self.paths.paths.budget_spec(q)
                     &&& self.v_path_packet_len(q, 4) <= room
                 }
@@ -1157,6 +1159,16 @@ impl SpecConn {
         }
     }
 
+    /// When the handshake must have completed; none once it has.
+    /// The redraw of a connection ID still owed, if one is armed (`redraw_at`).
+    pub closed spec fn v_redraw_term(&self) -> Option<u64> {
+        if self.redraw_at < u64::MAX {
+            Some(self.redraw_at)
+        } else {
+            None
+        }
+    }
+
     /// The error `e` handed over with the datagram, code and header, of a packet that authenticated and could have been
     /// processed after those of `took`: its space had keys, its number was new, it named this connection.
     pub closed spec fn v_refused_new(&self, o: SpecConn, ps: Seq<SpecPlain>, took: Seq<bool>, h: SpecPlain) -> bool {
@@ -1214,7 +1226,7 @@ impl SpecConn {
 
     /// The paths' step of a call on a datagram of `len` bytes with the random bytes `rand`, from `old` to `self`.
     pub closed spec fn v_rx_paths(&self, old: SpecConn, len: nat, rand: Seq<u8>) -> RxPaths {
-        RxPaths { a: old.paths.paths, b: self.paths.paths, hs: old.hs.hs_path, len, rand }
+        RxPaths { a: old.paths.paths, b: self.paths.paths, hs: old.hs.hs_path, len, rand, first: true }
     }
 
     /// The events `on_datagram` owes on `rs` (`RxRecReq`), read from the connection before (`old`) and after (`self`)
@@ -1256,6 +1268,11 @@ impl SpecConn {
             PacketKind::Handshake => self.spaces.sent_h,
             PacketKind::OneRtt => self.spaces.sent_1,
         }
+    }
+
+    /// How many bytes were sent on path `q`.
+    pub closed spec fn v_sent_at(&self, q: PathId) -> nat {
+        crate::amp::sent_sum(self.paths.paths.amp_trace(q))
     }
 
     /// Some stream has bytes or the FIN left to deliver (D13).
@@ -1356,6 +1373,7 @@ impl SpecConn {
             Phase::Open => {
                 &&& covers(r, self.v_idle_term())
                 &&& covers(r, self.v_hs_term())
+                &&& covers(r, self.v_redraw_term())
                 &&& forall|k: PacketKind| covers(r, #[trigger] self.v_ack_term(k))
                 &&& forall|k: PacketKind| covers(r, #[trigger] self.v_rs_term(k))
                 &&& forall|q: PathId|
@@ -1382,6 +1400,7 @@ impl SpecConn {
             Phase::Open => {
                 &&& later(self.v_idle_term(), now)
                 &&& later(self.v_hs_term(), now)
+                &&& later(self.v_redraw_term(), now)
                 &&& forall|k: PacketKind| later(#[trigger] self.v_rs_term(k), now)
                 &&& forall|q: PathId|
                     #[trigger] self.paths.paths.has(q) && timed(self.paths.paths.path(q)) ==> now < expiry(

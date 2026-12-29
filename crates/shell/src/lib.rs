@@ -201,6 +201,8 @@ pub mod fits_run;
 #[cfg(verus_keep_ghost)]
 pub mod hushed;
 #[cfg(verus_keep_ghost)]
+pub mod cut_let;
+#[cfg(verus_keep_ghost)]
 pub mod stay_sent;
 #[cfg(verus_keep_ghost)]
 pub mod home_fired;
@@ -210,6 +212,8 @@ pub mod probe_owed;
 pub mod probe_at;
 #[cfg(verus_keep_ghost)]
 pub mod home_lasting;
+#[cfg(verus_keep_ghost)]
+pub mod linked_all;
 #[cfg(verus_keep_ghost)]
 pub mod home_room;
 #[cfg(verus_keep_ghost)]
@@ -294,7 +298,11 @@ pub mod gone;
 #[cfg(verus_keep_ghost)]
 pub mod gone_first;
 #[cfg(verus_keep_ghost)]
+pub mod gone_home;
+#[cfg(verus_keep_ghost)]
 pub mod gone_kept;
+#[cfg(verus_keep_ghost)]
+pub mod gone_reset;
 #[cfg(verus_keep_ghost)]
 pub mod gone_lift;
 #[cfg(verus_keep_ghost)]
@@ -304,7 +312,15 @@ pub mod gone_told;
 #[cfg(verus_keep_ghost)]
 pub mod gone_took;
 #[cfg(verus_keep_ghost)]
+pub mod born_rtt;
+#[cfg(verus_keep_ghost)]
+pub mod born_gone;
+#[cfg(verus_keep_ghost)]
 pub mod gone_closed;
+#[cfg(verus_keep_ghost)]
+pub mod gone_stop;
+#[cfg(verus_keep_ghost)]
+pub mod gone_tls;
 #[cfg(verus_keep_ghost)]
 pub mod gone_idle;
 #[cfg(verus_keep_ghost)]
@@ -473,6 +489,9 @@ pub mod birthplace;
 /// Proof only.
 #[cfg(verus_keep_ghost)]
 pub mod heard_out;
+/// Proof only.
+#[cfg(verus_keep_ghost)]
+pub mod later;
 /// Proof only.
 #[cfg(verus_keep_ghost)]
 pub mod early_home;

@@ -41,7 +41,7 @@ impl Client {
     fn send(&mut self, path: PathId, dcid: Vec<u8>, frames: Vec<Frame>, now: u64) {
         let p = PlainPacket { kind: PacketKind::OneRtt, dcid, scid: vec![], token: vec![], pn: self.pn, frames };
         self.pn += 1;
-        self.c.on_datagram_b(path, 1200, vec![p], None, now, &rnd(10 + self.pn as u8), Tracked::assume_new());
+        self.c.on_datagram_b(path, 1200, vec![p], None, now, &rnd(10 + self.pn as u8), true, Tracked::assume_new());
         self.drain(now);
     }
 
@@ -56,9 +56,9 @@ fn open(scid: &[u8]) -> Client {
         frames: vec![Frame::Crypto { offset: 0, data: vec![1; 100] }],
     };
     let mut c = Connection::accept_b(&first(), 1200, 0, 0, &rnd(1), &ltp(), Tracked::assume_new()).unwrap();
-    c.on_datagram_b(0, 1200, vec![first()], None, 0, &rnd(1), Tracked::assume_new());
+    c.on_datagram_b(0, 1200, vec![first()], None, 0, &rnd(1), true, Tracked::assume_new());
     let hs = PlainPacket { kind: PacketKind::Handshake, dcid: L0.to_vec(), scid: scid.to_vec(), token: vec![], pn: 0, frames: vec![Frame::Ping] };
-    c.on_datagram_b(0, 1200, vec![hs], None, 10, &rnd(9), Tracked::assume_new());
+    c.on_datagram_b(0, 1200, vec![hs], None, 10, &rnd(9), true, Tracked::assume_new());
     let mut tp = ptp();
     tp.initial_source_connection_id = Some(scid.to_vec());
     c.on_peer_params(&tp, 10);

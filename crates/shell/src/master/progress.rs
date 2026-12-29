@@ -417,11 +417,11 @@ pub open spec fn owes_stop(h: Seq<Ev>, a: Seq<Act>, id: u64) -> bool {
 //# connection to avoid the risk of running out of connection IDs; see
 //# Section 10.3.2.
 /// The client holds fewer of our IDs than it allows, by the packets not lost, and than `ISSUE_CAP_ACTIVE`; and the connection has
-/// not issued `ISSUE_CAP_LIFETIME`.
+/// not issued `ISSUE_CAP_LIFETIME`, by all it sent: an ID whose only frame was lost was issued too.
 pub open spec fn owes_id(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>) -> bool {
     let n = our_seqs(kept_out(h, a), frames_in(h, a)).len();
     &&& n < their_tp(tls(h, cfg, l, a).1).active_connection_id_limit && n < quic::cid::ISSUE_CAP_ACTIVE
-    &&& seqs_issued(kept_out(h, a)).len() < quic::cid::ISSUE_CAP_LIFETIME
+    &&& seqs_issued(frames_out(h, a)).len() < quic::cid::ISSUE_CAP_LIFETIME
 }
 
 /// The datagram of the last packet opened, as an index of `h`.
@@ -441,13 +441,18 @@ pub open spec fn last_heard(a: Seq<Act>) -> Option<int>
 //= https://www.rfc-editor.org/rfc/rfc9000#section-5.1
 //# As a trivial example, this means the same connection ID
 //# MUST NOT be issued more than once on the same connection.
-/// Since the turn of the last packet opened, a turn's draw held 8 bytes for a connection ID that had been drawn for one before, or whose reset
-/// token such bytes have: a server may not issue it, and need not draw again before it hears from the client.
+//= https://www.rfc-editor.org/rfc/rfc9000#section-10.3.2
+//# The same stateless reset token MUST NOT be used for multiple
+//# connection IDs.
+/// Since the turn of the last packet opened, a turn's draw held 8 bytes for a connection ID that had been drawn for one before, in an
+/// earlier turn or at another place of the same draw, or whose reset token such bytes have: a server may not issue it, and need not draw
+/// again before it hears from the client.
 #[verifier::opaque]
 pub open spec fn id_draw_repeated(h: Seq<Ev>, cfg: SpecConfig, a: Seq<Act>) -> bool {
     last_heard(a) matches Some(at) && exists|q: int, c: int, p: Seq<u8>, y: Seq<u8>|
         tick_of(h, at) <= q < h.len() && h[q] is Rand && (p == crate::io::first_of(h[q]->Rand_bytes) || p == crate::io::second_of(h[q]->Rand_bytes))
-            && 0 <= c < n_cands() && #[trigger] was_drawn(h, tick_of(h, q), Use::Id, y) && rfc_reset_token(cfg.reset_key, y)
+            && 0 <= c < n_cands() && (#[trigger] was_drawn(h, tick_of(h, q), Use::Id, y) || exists|c2: int|
+            0 <= c2 < n_cands() && c2 != c && y == #[trigger] cand(p, c2)) && rfc_reset_token(cfg.reset_key, y)
             == rfc_reset_token(cfg.reset_key, #[trigger] cand(p, c))
 }
 
@@ -1206,10 +1211,22 @@ pub open spec fn errors_seen(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, 
 //# However, the comparison MUST be performed
 //# when the first packet in an incoming datagram either cannot be
 //# associated with a connection or cannot be decrypted.
-/// A stateless reset ends the connection, unless a packet of its datagram opened, or it was over already (`over_by`).
-pub open spec fn reset_seen(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, b: Seq<Act>, at: int) -> bool {
-    is_reset_to(h, a, ev_data(h[at]), ev_peer(h[at])) ==> over_by(h, cfg, l, b, at) || ending(h, cfg, l, b) || exists|i: int|
-        0 <= i < b.len() && ((#[trigger] b[i]) matches Act::Opened { at: n, .. } && n == at)
+//
+//= https://www.rfc-editor.org/rfc/rfc9000#section-10.3.1
+//# An endpoint MUST NOT check for any stateless reset tokens associated
+//# with connection IDs it has not used or for connection IDs that have
+//# been retired.
+/// A stateless reset ends the connection, unless a packet of its datagram opened, or it was over already (`over_by`), or the client
+/// contradicted the frame that gave the token (`is_reset_uncontradicted`). The token is judged by what the connection had done when the datagram
+/// came (`had_all_by`): one of an ID in use then is asked, though first used within the turn; one of an ID retired by then is not.
+pub open spec fn reset_seen(h: Seq<Ev>, cfg: SpecConfig, l: Life, b: Seq<Act>, at: int) -> bool {
+    (exists|m: int| #[trigger] had_all_by(l, at, m) && is_reset_uncontradicted(h, l.acts.take(m), ev_data(h[at]), ev_peer(h[at]))) ==> over_by(
+        h,
+        cfg,
+        l,
+        b,
+        at,
+    ) || ending(h, cfg, l, b) || exists|i: int| 0 <= i < b.len() && ((#[trigger] b[i]) matches Act::Opened { at: n, .. } && n == at)
 }
 
 /// The amplification limit lets a datagram go to the client, and there is a connection ID to send it with.

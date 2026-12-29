@@ -168,6 +168,7 @@ pub open spec fn frame_backlog_step(old: SpecConn, new: SpecConn) -> bool {
     &&& new.rx_log == old.rx_log
     &&& new.polled == old.polled
     &&& new.tls_out == old.tls_out
+    &&& new.redraw_at == old.redraw_at
     &&& new.cids.local_cids.reset_key_spec() == old.cids.local_cids.reset_key_spec()
     &&& new.cids.local_cids.ever_spec() == old.cids.local_cids.ever_spec()
 }
@@ -233,6 +234,7 @@ pub open spec fn frame_close(old: SpecConn, new: SpecConn) -> bool {
     &&& new.rx_log == old.rx_log
     &&& new.polled == old.polled
     &&& new.tls_out == old.tls_out
+    &&& new.redraw_at == old.redraw_at
 }
 
 /// `Connection::close`'s postcondition over the view (text unchanged but for the arguments' views), less `wf`,
@@ -293,6 +295,7 @@ pub open spec fn frame_crypto_read(old: SpecConn, new: SpecConn) -> bool {
     &&& new.rx_log == old.rx_log
     &&& new.polled == old.polled
     &&& new.tls_out == old.tls_out
+    &&& new.redraw_at == old.redraw_at
 }
 
 /// `Connection::crypto_read`'s postcondition over the view (text unchanged but for the arguments' views), less `wf`,
@@ -360,6 +363,7 @@ pub open spec fn frame_crypto_write(old: SpecConn, new: SpecConn) -> bool {
     &&& new.out_log == old.out_log
     &&& new.rx_log == old.rx_log
     &&& new.polled == old.polled
+    &&& new.redraw_at == old.redraw_at
 }
 
 /// `Connection::crypto_write`'s postcondition over the view (text unchanged but for the arguments' views), less `wf`,
@@ -427,6 +431,7 @@ pub open spec fn frame_discard_closed(old: SpecConn, new: SpecConn) -> bool {
     &&& new.rx_log == old.rx_log
     &&& new.polled == old.polled
     &&& new.tls_out == old.tls_out
+    &&& new.redraw_at == old.redraw_at
     &&& new.cids.local_cids.reset_key_spec() == old.cids.local_cids.reset_key_spec()
     &&& new.cids.local_cids.ever_spec() == old.cids.local_cids.ever_spec()
 }
@@ -481,6 +486,7 @@ pub open spec fn frame_free_teardown(old: SpecConn, new: SpecConn) -> bool {
     &&& new.rx_log == old.rx_log
     &&& new.polled == old.polled
     &&& new.tls_out == old.tls_out
+    &&& new.redraw_at == old.redraw_at
 }
 
 /// `Connection::free_teardown`'s postcondition over the view (text unchanged but for the arguments' views), less `wf`,
@@ -531,8 +537,10 @@ pub open spec fn frame_on_datagram(old: SpecConn, new: SpecConn) -> bool {
 }
 
 /// `Connection::on_datagram`'s postcondition over the view (text unchanged but for the arguments' views), less `wf`,
-/// `settled` and the cost, which `ConnApi` states apart; plus the op's frame.
-pub open spec fn conn_step_on_datagram(
+/// `settled` and the cost, which `ConnApi` states apart; plus the op's frame. One pass over a datagram (`api_spec::passes`): its packets up
+/// to the first in error, and that error. The `first` counts the datagram and starts the draws of `rand`; a further one, of the same
+/// datagram, goes on from there.
+pub open spec fn conn_step_pass(
     old: SpecConn,
     new: SpecConn,
     path: PathId,
@@ -541,13 +549,14 @@ pub open spec fn conn_step_on_datagram(
     error: Option<(u64, SpecPlain)>,
     now: u64,
     rand: Seq<u8>,
+    first: bool,
 ) -> bool {
     &&& new.v_out_log() == old.v_out_log()
     // The positions held grow by at most the CRYPTO bytes of the packets, and not at all unless open.
     &&& new.v_crypto_kept_g(old, plains_crypto(packets))
     &&& !(old.v_phase_spec() is Open) ==> new.v_crypto_kept(old)
-    // §8.1: a datagram on a known path is counted, and nothing after undoes the count.
-    &&& old.v_has_path(path) && !(old.v_phase_spec() is Draining) && !(old.v_phase_spec() is Closed) ==> recv_counted(
+    // §8.1: a datagram on a known path is counted by its first pass, and nothing after undoes the count.
+    &&& first && old.v_has_path(path) && !(old.v_phase_spec() is Draining) && !(old.v_phase_spec() is Closed) ==> recv_counted(
         old.v_amp_trace(path),
         new.v_amp_trace(path),
         datagram_len as nat,
@@ -559,7 +568,7 @@ pub open spec fn conn_step_on_datagram(
     &&& new.v_now_spec() == crate::api_spec::ld_run::clamped(now, old.v_now_spec())
     // QC6-LIFT (CIMPL-R1, CONN-ACK): the recovery's events, sound, in datagram order and complete (conn/rx_rec.rs).
     &&& rx_rec_steps(old.rs, new.rs, old.ld, new.ld, path, packets, new.v_now_spec(),
-        old.v_peer_ack_tp_spec(), new.v_rx_rec_req(old, path), new.v_rx_paths(old, datagram_len as nat, rand))
+        old.v_peer_ack_tp_spec(), new.v_rx_rec_req(old, path), crate::conn::paths_in(new.v_rx_paths(old, datagram_len as nat, rand), first))
     // RFC 9000 §19.6: the CRYPTO frames that arrived are the packets' (conn/came.rs).
     &&& new.v_crypto_came(old, packets)
     // RFC 9002 §7.7: a new burst allowance iff a packet that authenticated was processed (conn/rx_rec.rs).
@@ -579,6 +588,8 @@ pub open spec fn conn_step_on_datagram(
     &&& conn_hist_step(old, new, packets_frames(packets), None)
     &&& conn_turn(old, new)
     &&& conn_limits_kept(old, new)
+    // A received packet makes no streams: the client's transport parameters do.
+    &&& old.streams.streams is None ==> new.streams.streams is None
     &&& h3s_events_load(ev_pushed(old.streams.events, new.streams.events)) <= plains_load(packets)
     // CONN-IF (QC6A2-R10): the recovery pump's progress (conn/rec_view.rs).
     &&& conn_rec_kept(old, new)
@@ -588,7 +599,7 @@ pub open spec fn conn_step_on_datagram(
     // N7 (COORD-R3): the paths held (api_spec/conn_paths.rs).
     &&& conn_paths_within(old, new, path)
     &&& conn_paths_fresh(old, new)
-    &&& conn_chals_drawn(old, new, rand)
+    &&& super::conn_paths::conn_chals_in(old, new, rand, first)
     &&& conn_spin_kept(old, new)
     &&& conn_moved_asked(old, new)
     &&& conn_probes_kept(old, new)
@@ -605,6 +616,31 @@ pub open spec fn conn_step_on_datagram(
     &&& new.v_phase_spec() is Open ==> new.v_close_spec() is None
     // N9 (SCT-R10): the CIDs issued grow by the op's draws only (conn/cid_log.rs).
     &&& conn_issued_by(old, new, rand_cids(rand))
+    // RFC 9000 §5.1.1: an ID still short is drawn again at once (conn/rx.rs).
+    &&& packets.len() > 0 && new.v_phase_spec() is Open && crate::api_spec::conn_paths::v_wants_id(new) ==> new.redraw_at == new.v_now_spec()
+}
+
+/// What `on_datagram` does: the first pass over its datagram, all of it unless a packet was in error (`conn_step_pass`).
+pub open spec fn conn_step_on_datagram(
+    old: SpecConn,
+    new: SpecConn,
+    path: PathId,
+    datagram_len: usize,
+    packets: Seq<SpecPlain>,
+    error: Option<(u64, SpecPlain)>,
+    now: u64,
+    rand: Seq<u8>,
+) -> bool {
+    conn_step_pass(old, new, path, datagram_len, packets, error, now, rand, true)
+}
+
+/// The connection is between two passes over a datagram that came on `path` at `now` (`api_spec::passes`): open, the datagram counted if it
+/// has the path, two of its four challenge draws left for a move to another path (RFC 9000 §9.3), its clock at the datagram's.
+pub open spec fn mid_dgram(v: SpecConn, path: PathId, now: u64) -> bool {
+    &&& v.v_phase_spec() is Open
+    &&& v.paths.chal_used <= 2
+    &&& now <= v.now
+    &&& v.paths.paths.has(path) ==> super::p6::resp_slack(v.out_log, v.paths.paths.path(path), path)
 }
 
 /// `on_handshake_complete` writes none of these (tools/sc_conn_view.py, from its body; ConnApi's fill proves it).
@@ -699,11 +735,12 @@ pub open spec fn frame_on_peer_params(old: SpecConn, new: SpecConn) -> bool {
     &&& new.rx_log == old.rx_log
     &&& new.polled == old.polled
     &&& new.tls_out == old.tls_out
+    &&& new.redraw_at == old.redraw_at
 }
 
 /// `Connection::on_peer_params`'s postcondition over the view (text unchanged but for the arguments' views), less `wf`,
 /// `settled` and the cost, which `ConnApi` states apart; plus the op's frame.
-pub open spec fn conn_step_on_peer_params(old: SpecConn, new: SpecConn, tp: TransportParams, now: u64) -> bool {
+pub open spec fn conn_step_on_peer_params(old: SpecConn, new: SpecConn, tp: TransportParams, first: Option<u64>, now: u64) -> bool {
     &&& new.v_rx_measure() <= old.v_rx_measure()
     &&& new.v_out_log() == old.v_out_log()
     // The clock stays while the connection is open: only a datagram, the timer and a poll read it then.
@@ -711,12 +748,12 @@ pub open spec fn conn_step_on_peer_params(old: SpecConn, new: SpecConn, tp: Tran
     &&& old.v_now_spec() <= new.v_now_spec() <= crate::api_spec::ld_run::clamped(now, old.v_now_spec())
     &&& old.v_phase_spec() is Open && !(new.v_phase_spec() is Open) ==> {
         &&& new.v_phase_spec() is Closing
-        &&& new.v_close_spec() == Some((false, TRANSPORT_PARAMETER_ERROR, Seq::<u8>::empty()))
-        &&& tp@.initial_source_connection_id != Some(old.v_client_scid_spec())
+        &&& new.v_close_spec() == Some((false, match first { Some(c) => c, None => TRANSPORT_PARAMETER_ERROR }, Seq::<u8>::empty()))
+        &&& first is Some || tp@.initial_source_connection_id != Some(old.v_client_scid_spec())
     }
     &&& old.v_phase_spec() is Open && !old.v_peer_tp_known_spec() ==> (!(new.v_phase_spec() is Open)
-        <==> tp@.initial_source_connection_id != Some(old.v_client_scid_spec()))
-    &&& old.v_phase_spec() is Open && !old.v_peer_tp_known_spec() && tp@.initial_source_connection_id is None
+        <==> first is Some || tp@.initial_source_connection_id != Some(old.v_client_scid_spec()))
+    &&& old.v_phase_spec() is Open && !old.v_peer_tp_known_spec() && tp@.initial_source_connection_id is None && first is None
         ==> new.v_phase_spec() is Closing
         && new.v_close_spec() == Some((false, TRANSPORT_PARAMETER_ERROR, Seq::<u8>::empty()))
     // Accepted parameters are known, with the stream table they install (the glue's acceptance reads them, QT-2).
@@ -724,6 +761,9 @@ pub open spec fn conn_step_on_peer_params(old: SpecConn, new: SpecConn, tp: Tran
         && new.v_streams_known_spec()
     &&& !(old.v_phase_spec() is Open) ==> new.v_phase_spec() == old.v_phase_spec()
         && new.v_close_spec() == old.v_close_spec() && new.v_closes() == old.v_closes()
+    // The PTO is of the client's max_ack_delay, parameters refused too: the closing period is three PTOs (RFC 9000 §10.2).
+    &&& old.v_phase_spec() is Open && !old.v_peer_tp_known_spec() ==> new.v_peer_tp_known_spec()
+        && new.v_peer_mad_spec() == spec_ms_to_us(tp@.max_ack_delay)
     &&& new.v_tp_by(old, tp@)
     &&& new.v_crypto_kept_base(old)
     &&& new.v_crypto_end_spec(PacketKind::Initial) == old.v_crypto_end_spec(PacketKind::Initial)
@@ -759,6 +799,7 @@ pub open spec fn frame_on_reset_candidate(old: SpecConn, new: SpecConn) -> bool 
     &&& new.rx_log == old.rx_log
     &&& new.polled == old.polled
     &&& new.tls_out == old.tls_out
+    &&& new.redraw_at == old.redraw_at
 }
 
 /// `Connection::on_reset_candidate`'s postcondition over the view (text unchanged but for the arguments' views), less `wf`,
@@ -865,6 +906,7 @@ pub open spec fn frame_on_tls_alert(old: SpecConn, new: SpecConn) -> bool {
     &&& new.rx_log == old.rx_log
     &&& new.polled == old.polled
     &&& new.tls_out == old.tls_out
+    &&& new.redraw_at == old.redraw_at
 }
 
 /// `Connection::on_tls_alert`'s postcondition over the view (text unchanged but for the arguments' views), less `wf`,
@@ -911,6 +953,7 @@ pub open spec fn frame_poll_cid_updates(old: SpecConn, new: SpecConn) -> bool {
     &&& new.rx_log == old.rx_log
     &&& new.polled == old.polled
     &&& new.tls_out == old.tls_out
+    &&& new.redraw_at == old.redraw_at
 }
 
 /// `Connection::poll_cid_updates`'s postcondition over the view (text unchanged but for the arguments' views), less `wf`,
@@ -970,6 +1013,7 @@ pub open spec fn frame_poll_stream_events(old: SpecConn, new: SpecConn) -> bool 
     &&& new.rx_log == old.rx_log
     &&& new.polled == old.polled
     &&& new.tls_out == old.tls_out
+    &&& new.redraw_at == old.redraw_at
 }
 
 /// `Connection::poll_stream_events`'s postcondition over the view (text unchanged but for the arguments' views), less `wf`,
@@ -1019,6 +1063,7 @@ pub open spec fn frame_poll_transmit(old: SpecConn, new: SpecConn) -> bool {
     &&& new.cids.dirty_g == old.cids.dirty_g
     &&& new.rx_log == old.rx_log
     &&& new.tls_out == old.tls_out
+    &&& new.redraw_at == old.redraw_at
     &&& new.cids.local_cids.reset_key_spec() == old.cids.local_cids.reset_key_spec()
     &&& new.cids.local_cids.ever_spec() == old.cids.local_cids.ever_spec()
 }
@@ -1050,7 +1095,7 @@ pub open spec fn conn_step_poll_transmit(old: SpecConn, new: SpecConn, now: u64,
     // §8.2.1: challenge data is what was drawn for the path.
     &&& r matches Some(d) ==> old.v_challenges_recorded(d)
     // P13.
-    &&& r matches Some(d) ==> path_expanded(d, old.v_budget_at(d.path))
+    &&& r matches Some(d) ==> path_expanded(d, old.v_budget_at(d.path), old.v_sent_at(d.path))
     // P14.
     &&& r matches Some(d) ==> new.v_dcid_unshared(d)
     // MC-18: a connection with nothing to send stays open, but for want of a packet number.
@@ -1154,6 +1199,7 @@ pub open spec fn frame_stream_release(old: SpecConn, new: SpecConn) -> bool {
     &&& new.rx_log == old.rx_log
     &&& new.polled == old.polled
     &&& new.tls_out == old.tls_out
+    &&& new.redraw_at == old.redraw_at
 }
 
 /// `Connection::stream_release`'s postcondition over the view (text unchanged but for the arguments' views), less `wf`,
@@ -1190,6 +1236,7 @@ pub open spec fn frame_stream_reset(old: SpecConn, new: SpecConn) -> bool {
     &&& new.rx_log == old.rx_log
     &&& new.polled == old.polled
     &&& new.tls_out == old.tls_out
+    &&& new.redraw_at == old.redraw_at
 }
 
 /// `Connection::stream_reset`'s postcondition over the view (text unchanged but for the arguments' views), less `wf`,
@@ -1230,6 +1277,7 @@ pub open spec fn frame_stream_stop_sending(old: SpecConn, new: SpecConn) -> bool
     &&& new.rx_log == old.rx_log
     &&& new.polled == old.polled
     &&& new.tls_out == old.tls_out
+    &&& new.redraw_at == old.redraw_at
 }
 
 /// `Connection::stream_stop_sending`'s postcondition over the view (text unchanged but for the arguments' views), less `wf`,
@@ -1271,6 +1319,7 @@ pub open spec fn frame_stream_write(old: SpecConn, new: SpecConn) -> bool {
     &&& new.rx_log == old.rx_log
     &&& new.polled == old.polled
     &&& new.tls_out == old.tls_out
+    &&& new.redraw_at == old.redraw_at
 }
 
 /// `Connection::stream_write`'s postcondition over the view (text unchanged but for the arguments' views), less `wf`,

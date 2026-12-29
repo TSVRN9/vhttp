@@ -31,6 +31,16 @@ use quic::api_spec::h3s_compose::*;
 use quic::api_spec::h3s_view::SpecH3Server;
 #[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
 use quic::api_spec::pipe_step::{accept_datagram_step, pipe_mid};
+#[cfg(verus_keep_ghost)]  // spec and proof fns: erased in a plain build
+use quic::api_spec::pipe_step::{accept_counted, accept_cx, accept_mid, pass_cx};
+#[cfg(verus_keep_ghost)]
+use quic::api_spec::p4d_pipe::accept_failed;
+#[cfg(verus_keep_ghost)]
+use quic::api_spec::passes::{lemma_passes_keep, open_next_kp, pass_at, passes, PassCx};
+#[cfg(verus_keep_ghost)]
+use quic::api_spec::conn_step::conn_step_pass;
+#[cfg(verus_keep_ghost)]
+use quic::api::conn::conn_inv;
 use crate::api_spec::qs_kp::*;
 #[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
 use quic::api_spec::p4d::SpecKeyPhase;
@@ -68,6 +78,8 @@ use quic::frame::SpecFrame;
 use quic::cid::tokens_of_key;
 #[cfg(verus_keep_ghost)]
 use quic::stateless::rfc_reset_token;
+#[cfg(verus_keep_ghost)]
+use quic::api_spec::passes::{lemma_pass_moved, lemma_passes_moved};
 
 verus! {
 
@@ -264,17 +276,51 @@ pub proof fn lemma_refeed_cids(
     }
 }
 
-/// The pipeline's two steps issue from its draw only.
-pub proof fn lemma_mid_cids(c0: SpecConn, rx: quic::protect::SpecRx, d: Seq<u8>, path: PathId, now: u64, rand: Seq<u8>, c1: SpecConn, c2: SpecConn)
+/// One pass over a datagram, the first or a further one, issues from its draw only.
+pub proof fn lemma_pass_cids(a: SpecConn, b: SpecConn, path: PathId, len: usize, ps: Seq<quic::datagram::SpecPlain>,
+    err: Option<(u64, quic::datagram::SpecPlain)>, now: u64, rand: Seq<u8>, first: bool)
     requires
-        pipe_mid(c0, rx, d, path, now, rand, c1, c2),
+        conn_step_pass(a, b, path, len, ps, err, now, rand, first),
     ensures
-        conn_cids_by(c0, c1, rand_cids(rand)),
-        conn_cids_ran(c1, c2, rand_cids(rand)),
+        conn_cids_by(a, b, rand_cids(rand)),
+{
+    reveal(quic::rfc_conn::conn_ends_last);
+    lemma_logged_between(a, b, path, len, now, ps, err);
+}
+
+/// So the passes over the packets behind the first in error.
+pub proof fn lemma_passes_cids(o: SpecConn, w: PassCx, m: SpecConn, off: nat, kp: Option<SpecKeyPhase>, f: nat, n: SpecConn,
+    kp1: Option<SpecKeyPhase>, f1: nat)
+    requires
+        passes(w, m, off, kp, f, n, kp1, f1),
+        conn_cids_by(o, m, rand_cids(w.rand)),
+    ensures
+        conn_cids_by(o, n, rand_cids(w.rand)),
+        v_cids_inv(m) ==> v_cids_inv(n),
+{
+    let ks = rand_cids(w.rand);
+    let inv = |x: SpecConn| conn_cids_by(o, x, ks) && (v_cids_inv(m) ==> v_cids_inv(x));
+    assert forall|a: SpecConn, z: nat, k: Option<SpecKeyPhase>, g: nat, b: SpecConn| inv(a) && #[trigger] pass_at(w, a, z, k, g, b) implies inv(b) by {
+        let r = open_next_kp(w, z, k, g);
+        lemma_pass_cids(a, b, w.path, w.d.len() as usize, r.0, r.1, w.now, w.rand, false);
+        lemma_cids_by_trans(o, a, b, ks);
+    }
+    lemma_passes_keep(w, m, off, kp, f, n, kp1, f1, inv);
+}
+
+/// The pipeline's steps issue from its draw only.
+pub proof fn lemma_mid_cids(w: PassCx, c0: SpecConn, rx: quic::protect::SpecRx, kp: Option<SpecKeyPhase>, f: nat, m: SpecConn, c1: SpecConn,
+    c2: SpecConn, kp1: Option<SpecKeyPhase>, f1: nat)
+    requires
+        pipe_mid(w, c0, rx, kp, f, m, c1, c2, kp1, f1),
+    ensures
+        conn_cids_by(c0, c1, rand_cids(w.rand)),
+        conn_cids_ran(c1, c2, rand_cids(w.rand)),
         conn_tail_ended(c1, c2),
 {
     reveal(quic::rfc_conn::conn_ends_last);
-    lemma_logged_between(c0, c1, path, d.len() as usize, now, rx.packets, rx.error);
+    lemma_pass_cids(c0, m, w.path, w.d.len() as usize, rx.packets, rx.error, w.now, w.rand, true);
+    lemma_passes_cids(c0, w, m, rx.end, kp, f, c1, kp1, f1);
 }
 
 /// The pipeline's receive issues from its draw only.
@@ -299,9 +345,10 @@ pub proof fn lemma_pipe_cids(
         conn_tail_ended(o.conn, n.conn),
 {
     reveal(h3s_step_receive_kp);
-    let rx = rx_of_kp(o.conn, keys, kp, f, nn, d, now).0;
-    let c1 = choose|c1: SpecConn| #[trigger] pipe_mid(o.conn, rx, d, path, now, rand, c1, n.conn);
-    lemma_mid_cids(o.conn, rx, d, path, now, rand, c1, n.conn);
+    let x = rx_of_kp(o.conn, keys, kp, f, nn, d, now);
+    let w = pass_cx(o.conn, keys, nn, d, path, now, rand);
+    let (m, c1) = choose|m: SpecConn, c1: SpecConn| #[trigger] pipe_mid(w, o.conn, x.0, x.1, x.2, m, c1, n.conn, kp1, f1);
+    lemma_mid_cids(w, o.conn, x.0, x.1, x.2, m, c1, n.conn, kp1, f1);
     lemma_cids_ran_trans(o.conn, c1, n.conn, rand_cids(rand));
 }
 
@@ -693,19 +740,101 @@ pub proof fn lemma_accept_pipe(d: Seq<u8>, path: PathId, now: u64, rand: Seq<u8>
         c0.v_phase_spec() is Open,
         c0.v_closes() == 0,
         c0.now <= now,
-        quic::api_spec::pipe_step::accept_mid(d, path, now, rand, tp, k, c0, c),
+        exists|f: nat| #[trigger] accept_mid(d, path, now, rand, tp, k, c0, c, f),
         log_crypto(c0.out_log, c0.tls_out),
         c0.tls_out.key == c0.cids.local_cids.reset_key_spec(),
         initial_od(d) == Some(c0.v_odcid_spec()),
 {
-    hide(quic::protect::rfc_open_datagram);
-    reveal(accept_datagram_step);
-    let c0 = choose|c0: SpecConn| #[trigger] quic::api_spec::pipe_step::accept_mid(d, path, now, rand, tp, k, c0, c);
+    let x = lemma_accept_by(d, path, now, rand, tp, k, c);
+    let c0 = x.c0;
     lemma_unfold_v_hs_dl_spec(c0);
     lemma_unfold_v_out_log(c0);
-    let rx = quic::protect::rfc_open_datagram(d, quic::pipeline::rx_keys(k, false), seq![None, None, None]);
-    lemma_logged_between(c0, c, path, d.len() as usize, now, rx.packets, rx.error);
+    lemma_accept_passed(d, path, now, rand, tp, k, c, x);
     c0
+}
+
+/// The accepting datagram as the client's Initial keys open it.
+pub open spec fn accept_rx(d: Seq<u8>, k: Seq<Option<SpecKeyPair>>) -> quic::protect::SpecRx {
+    quic::protect::rfc_open_datagram(d, quic::pipeline::rx_keys(k, false), seq![None, None, None])
+}
+
+/// The middle states of `accept_datagram`: the connection `c0` it made, `m` after `on_datagram`'s pass, and what the passes behind it
+/// read and left.
+#[cfg(verus_keep_ghost)]
+pub ghost struct AcceptPath {
+    pub c0: SpecConn,
+    pub m: SpecConn,
+    pub nn: SpecKeyPair,
+    pub kp: Option<SpecKeyPhase>,
+    pub f: nat,
+}
+
+/// `c` came from the datagram `d` by the steps of `x`.
+pub open spec fn accept_by(d: Seq<u8>, path: PathId, now: u64, rand: Seq<u8>, tp: TransportParams, k: Seq<Option<SpecKeyPair>>, c: SpecConn,
+    x: AcceptPath) -> bool {
+    let rx = accept_rx(d, k);
+    &&& d.len() <= quic::aead::MAX_UDP_PAYLOAD
+    &&& accept_mid(d, path, now, rand, tp, k, x.c0, c, x.f)
+    &&& conn_step_on_datagram(x.c0, x.m, path, d.len() as usize, rx.packets, rx.error, now, rand)
+    &&& conn_inv(x.m)
+    &&& passes(accept_cx(d, path, now, rand, k, x.nn), x.m, rx.end, None, accept_failed(d, k), c, x.kp, x.f)
+    &&& conn_inv(c)
+}
+
+pub proof fn lemma_accept_by(d: Seq<u8>, path: PathId, now: u64, rand: Seq<u8>, tp: TransportParams, k: Seq<Option<SpecKeyPair>>, c: SpecConn)
+    -> (x: AcceptPath)
+    requires
+        accept_datagram_step(d, path, now, rand, tp, k, Some(c)),
+    ensures
+        accept_by(d, path, now, rand, tp, k, c, x),
+{
+    reveal(accept_datagram_step);
+    let f = choose|f: nat| #[trigger] accept_counted(d, path, now, rand, tp, k, c, f);
+    reveal(accept_counted);
+    let c0 = choose|c0: SpecConn| #[trigger] accept_mid(d, path, now, rand, tp, k, c0, c, f);
+    let rx = accept_rx(d, k);
+    let (m, kp, nn) = choose|m: SpecConn, kp: Option<SpecKeyPhase>, nn: SpecKeyPair| conn_step_on_datagram(c0, m, path, d.len() as usize,
+        rx.packets, rx.error, now, rand) && conn_inv(m) && #[trigger] passes(accept_cx(d, path, now, rand, k, nn), m, rx.end, None,
+        accept_failed(d, k), c, kp, f);
+    AcceptPath { c0, m, nn, kp, f }
+}
+
+/// Nor do they move the handshake's state, nor send.
+pub proof fn lemma_accept_moved(d: Seq<u8>, path: PathId, now: u64, rand: Seq<u8>, tp: TransportParams, k: Seq<Option<SpecKeyPair>>, c: SpecConn,
+    x: AcceptPath)
+    requires
+        accept_by(d, path, now, rand, tp, k, c, x),
+    ensures
+        c.hs == x.c0.hs,
+        c.v_out_log() == x.c0.v_out_log(),
+{
+    let rx = accept_rx(d, k);
+    let w = accept_cx(d, path, now, rand, k, x.nn);
+    lemma_pass_moved(x.c0, x.m, path, d.len() as usize, rx.packets, rx.error, now, rand, true);
+    lemma_passes_moved(x.c0, w, x.m, rx.end, None, accept_failed(d, k), c, x.kp, x.f);
+    quic::api_spec::conn_vocab::unfold::lemma_unfold_v_out_log(x.c0);
+    quic::api_spec::conn_vocab::unfold::lemma_unfold_v_out_log(c);
+}
+
+/// All passes over the accepting datagram issue from its draw only.
+pub proof fn lemma_accept_passed(d: Seq<u8>, path: PathId, now: u64, rand: Seq<u8>, tp: TransportParams, k: Seq<Option<SpecKeyPair>>, c: SpecConn,
+    x: AcceptPath)
+    requires
+        accept_by(d, path, now, rand, tp, k, c, x),
+    ensures
+        conn_cids_by(x.c0, c, rand_cids(rand)),
+        conn_issued_by(x.c0, c, rand_cids(rand)),
+        quic::conn::conn_why_kept(x.c0, c),
+        quic::conn::conn_rx_ended(x.c0, c),
+{
+    let rx = accept_rx(d, k);
+    let w = accept_cx(d, path, now, rand, k, x.nn);
+    lemma_pass_cids(x.c0, x.m, path, d.len() as usize, rx.packets, rx.error, now, rand, true);
+    lemma_passes_cids(x.c0, w, x.m, rx.end, None, accept_failed(d, k), c, x.kp, x.f);
+    // the CIDs kept whole are an issue of none
+    if !conn_issued_by(x.c0, c, rand_cids(rand)) {
+        assert(cids_kept(x.c0, c));
+    }
 }
 
 /// The glue's part of `accept`: past the pipeline's connection `c`, TLS's step and `settle` issue from the draws only.

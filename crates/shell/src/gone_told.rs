@@ -56,6 +56,10 @@ use quictls::api_spec::qs_view::{SpecQuicServer, SpecRand};
 #[cfg(verus_keep_ghost)]
 use quictls::shut::closes_it;
 
+use crate::gone_home::{end_told_home, gone_else_home};
+#[cfg(verus_keep_ghost)]
+use quic::conn::conn_two_paths;
+
 verus! {
 
 // =====================================================================================================================
@@ -314,6 +318,7 @@ pub proof fn lemma_logs_gone(h: Seq<Ev>, a: Seq<Act>, at: int, c: SpecConn)
         closed_sent(c) || peer_end(c) || token_end(h.take(at), c) || retire_end(c) || spent_all(c.out_log),
     ensures
         end_told(h, a, at),
+        !retire_end(c) ==> end_told_home(h, a, at),
 {
     reveal(logs_as);
     reveal(end_told);
@@ -368,6 +373,7 @@ pub proof fn lemma_drain_gone(h: Seq<Ev>, a: Seq<Act>, b: Seq<Act>, at: int, at2
         peer_end(c) || token_end(h.take(at), c),
     ensures
         end_told(h, b, at2),
+        end_told_home(h, b, at2),
 {
     lemma_in_quiet(h, a, b);
     reveal(logs_as);
@@ -1142,7 +1148,7 @@ proof fn lemma_addrs_next(old: SpecServer, u: Unit, new: SpecServer, c: ConnId)
 
 /// The datagram that slot `c` heard is its life's.
 #[verifier::spinoff_prover]
-proof fn lemma_heard_own(old: SpecServer, u: Unit, new: SpecServer, w: World, c: ConnId)
+pub proof fn lemma_heard_own(old: SpecServer, u: Unit, new: SpecServer, w: World, c: ConnId)
     requires
         world_ok(old, w),
         unit_ok(old, u, new),
@@ -1162,7 +1168,7 @@ proof fn lemma_heard_own(old: SpecServer, u: Unit, new: SpecServer, w: World, c:
 
 /// The slot a unit makes has the one address its datagram came from.
 #[verifier::spinoff_prover]
-proof fn lemma_born_own(old: SpecServer, u: Unit, new: SpecServer, w: World, c: ConnId)
+pub proof fn lemma_born_own(old: SpecServer, u: Unit, new: SpecServer, w: World, c: ConnId)
     requires
         unit_ok(old, u, new),
         !old.slots.contains_key(c) && new.slots.contains_key(c),
@@ -1522,6 +1528,14 @@ pub proof fn lemma_gone_how_said(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServe
             ||| failed_shut(h, cfg, ls[j], led_of(run, units, i).0.ls[j].acts)
             ||| exists|m: int| #[trigger] timed_slot(run, units, m, i, c)
         }),
+        // with one path the client's asking us to retire connection IDs is no ground
+        !conn_two_paths(run[i].slots[c].q.h3s.conn) ==> {
+            let j = led_of(run, units, i).0.who[c];
+            ||| gone_else_home(h, cfg, ls[j], led_of(run, units, i).0.ls[j].acts, run[i].hist.len() as int)
+            ||| moved_about(h, ls[j])
+            ||| failed_shut(h, cfg, ls[j], led_of(run, units, i).0.ls[j].acts)
+            ||| exists|m: int| #[trigger] timed_slot(run, units, m, i, c)
+        },
 {
     hide(server_ok_run);
     reveal(run_told);

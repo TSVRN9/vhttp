@@ -61,10 +61,14 @@ pub mod evict;
 /// Proof only: a packet opens only under its own level's keys (RFC 9001 §4.9.1).
 #[cfg(verus_keep_ghost)]
 pub mod open_kinds;
+/// A history with nothing sent has the initial round trip.
+#[cfg(verus_keep_ghost)]
+pub mod ld_born;
 /// RFC 9002 over a connection's whole life: every step its loss recovery took.
 pub mod ld_run;
 pub mod ld_told;
 pub mod held;
+pub mod hs_home;
 pub mod numbered;
 pub mod ld_held;
 pub mod ld_set;
@@ -178,6 +182,8 @@ pub mod opened;
 pub mod walk_order;
 pub mod walk_gen;
 pub mod p4d_pipe;
+pub mod passes;
+pub mod passes_flat;
 pub mod p6;
 pub mod p9c;
 pub mod pipe_step;

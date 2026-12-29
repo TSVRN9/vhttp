@@ -1108,6 +1108,19 @@ impl Connection {
         crate::api_spec::p6::resp_slack(self.out_log@, self.paths.path(q), q)
     }
 
+    /// While the connection is open, a path it has is in slack: its bytes were counted by this datagram, and nothing sent since.
+    pub(super) open(super) spec fn fit(&self, q: PathId) -> bool {
+        self.phase_spec() is Open && self.paths.has(q) ==> self.slack(q)
+    }
+
+    /// Between two passes over a datagram that came on `q` at `now` (`conn_step::mid_dgram`).
+    pub open(super) spec fn mid(&self, q: PathId, now: u64) -> bool {
+        &&& self.phase_spec() is Open
+        &&& self.chal_used <= 2
+        &&& now <= self.now
+        &&& self.paths.has(q) ==> self.slack(q)
+    }
+
     /// The slack stays while nothing is sent.
     pub(super) proof fn lemma_slack_kept(&self, o: Connection, q: PathId)
         requires
@@ -1187,6 +1200,11 @@ impl Connection {
         self.paths.budget_spec(q)
     }
 
+    /// How many bytes were sent on path `q`.
+    pub open(super) spec fn sent_at(&self, q: PathId) -> nat {
+        crate::amp::sent_sum(self.paths.amp_trace(q))
+    }
+
     /// P12 (§8.2.2): the PATH_RESPONSEs in `d` are the responses `o` owed on `d`'s path, all of them, each once, now
     /// moved to the taken ones. `wf` keeps the taken ones and the owed ones, in order, a subsequence
     /// of the challenges received on the path, so each echoes one challenge, once.
@@ -1252,7 +1270,7 @@ impl Connection {
     pub(super) open(super) spec fn path_rules(&self, o: Connection, d: SpecOutDatagram) -> bool {
         &&& self.responses_echoed(o, d)
         &&& o.challenges_recorded(d)
-        &&& path_expanded(d, o.budget_at(d.path))
+        &&& path_expanded(d, o.budget_at(d.path), o.sent_at(d.path))
         &&& self.dcid_unshared(d)
     }
 

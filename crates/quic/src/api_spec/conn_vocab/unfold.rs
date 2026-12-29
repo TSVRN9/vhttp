@@ -1010,6 +1010,7 @@ pub proof fn lemma_unfold_v_one_ld_later(this: SpecConn, now: u64)
             &&& later(this.v_ld_timer(), now)
             &&& later(this.v_idle_term(), now)
             &&& later(this.v_hs_term(), now)
+            &&& later(this.v_redraw_term(), now)
             &&& this.v_acks_later(now)
             &&& forall|q: PathId|
                 #[trigger] this.paths.paths.has(q) && timed(this.paths.paths.path(q)) ==> now < expiry(this.paths.paths.path(q), this.v_pto_spec())
@@ -1072,6 +1073,7 @@ pub proof fn lemma_unfold_v_path_fits(this: SpecConn, q: PathId)
                         room >= 1200
                     } else {
                         &&& !this.paths.paths.mtu_failed_spec(q)
+                        &&& crate::amp::sent_sum(this.paths.paths.amp_trace(q)) == 0
                         &&& this.v_path_packet_len(q, 4) <= this.paths.paths.budget_spec(q)
                         &&& this.v_path_packet_len(q, 4) <= room
                     }
@@ -1389,6 +1391,19 @@ pub proof fn lemma_unfold_v_recv(this: SpecConn, k: PacketKind)
 {
 }
 
+/// `v_redraw_term`'s body.
+pub proof fn lemma_unfold_v_redraw_term(this: SpecConn)
+    ensures
+        this.v_redraw_term() == ({
+            if this.redraw_at < u64::MAX {
+                Some(this.redraw_at)
+            } else {
+                None
+            }
+        }),
+{
+}
+
 /// `v_refused_new`'s body.
 pub proof fn lemma_unfold_v_refused_new(this: SpecConn, o: SpecConn, ps: Seq<SpecPlain>, took: Seq<bool>, h: SpecPlain)
     ensures
@@ -1468,7 +1483,7 @@ pub proof fn lemma_unfold_v_rx_measure(this: SpecConn)
 pub proof fn lemma_unfold_v_rx_paths(this: SpecConn, old: SpecConn, len: nat, rand: Seq<u8>)
     ensures
         this.v_rx_paths(old, len, rand) == ({
-            RxPaths { a: old.paths.paths, b: this.paths.paths, hs: old.hs.hs_path, len, rand }
+            RxPaths { a: old.paths.paths, b: this.paths.paths, hs: old.hs.hs_path, len, rand, first: true }
         }),
 {
 }
@@ -1524,6 +1539,15 @@ pub proof fn lemma_unfold_v_sent(this: SpecConn, k: PacketKind)
                 PacketKind::Handshake => this.spaces.sent_h,
                 PacketKind::OneRtt => this.spaces.sent_1,
             }
+        }),
+{
+}
+
+/// `v_sent_at`'s body.
+pub proof fn lemma_unfold_v_sent_at(this: SpecConn, q: PathId)
+    ensures
+        this.v_sent_at(q) == ({
+            crate::amp::sent_sum(this.paths.paths.amp_trace(q))
         }),
 {
 }
@@ -1637,6 +1661,7 @@ pub proof fn lemma_unfold_v_timers_cover(this: SpecConn, r: Option<u64>)
                 Phase::Open => {
                     &&& covers(r, this.v_idle_term())
                     &&& covers(r, this.v_hs_term())
+                    &&& covers(r, this.v_redraw_term())
                     &&& forall|k: PacketKind| covers(r, #[trigger] this.v_ack_term(k))
                     &&& forall|k: PacketKind| covers(r, #[trigger] this.v_rs_term(k))
                     &&& forall|q: PathId|
@@ -1667,6 +1692,7 @@ pub proof fn lemma_unfold_v_timers_later(this: SpecConn, now: u64)
                 Phase::Open => {
                     &&& later(this.v_idle_term(), now)
                     &&& later(this.v_hs_term(), now)
+                    &&& later(this.v_redraw_term(), now)
                     &&& forall|k: PacketKind| later(#[trigger] this.v_rs_term(k), now)
                     &&& forall|q: PathId|
                         #[trigger] this.paths.paths.has(q) && timed(this.paths.paths.path(q)) ==> now < expiry(
@@ -1853,6 +1879,12 @@ pub proof fn lemma_unfold_v_crypto_held_ok(c: SpecConn)
                     && c.v_crypto_load(k) <= MAX_CRYPTO_BUFFER + crate::aead::MAX_UDP_PAYLOAD
         }),
 {
+    if v_crypto_held_ok(c) {
+        assert forall|k: PacketKind| #![trigger c.v_crypto_held(k)] c.v_crypto_held(k) <= MAX_CRYPTO_BUFFER && c.v_crypto_base_spec(k) <= c.v_crypto_contiguous_spec(k)
+            && c.v_crypto_load(k) <= MAX_CRYPTO_BUFFER + crate::aead::MAX_UDP_PAYLOAD by {
+            assert(c.v_crypto_held(k) <= MAX_CRYPTO_BUFFER);
+        }
+    }
 }
 
 /// `v_crypto_read_bytes`'s body.
