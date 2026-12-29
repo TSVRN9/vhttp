@@ -168,6 +168,11 @@ pub proof fn lemma_ending_home(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: 
     let n = slot_at(s, chain, k);
     let t = chain[k].h3s.conn.now;
     lemma_ending_sent(h, cfg, ls, run, units, i, c, x, y);
+    assert(crate::late::delays_as(h, cfg, l, b, n.q.h3s.conn.ld, o, n.q.h3s.conn.ld.steps.len() as int)) by {
+        lemma_ending_mad(h, cfg, ls, run, units, i, c, x);
+        lemma_chain_quiet(old, c, now, new, chain, paths, k, t);
+        crate::late::lemma_delays_by(h, cfg, l, b, n.q.h3s.conn.ld, o, n.q.h3s.conn.ld.steps.len() as int, ack_tp_in(s.q.log).mad);
+    }
     lemma_quiet_slot(h, cfg, l, s, n, b, zs, true, old.last_now, x);
 }
 
