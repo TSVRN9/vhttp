@@ -478,8 +478,24 @@ pub fn sat_paths_asked() -> (r: (Ghost<crate::path::Paths>, Ghost<crate::path::P
         r.3@.path(0).owed && paths_asked(r.3@, 0, 3000),
 {
     let mut paths = crate::path::Paths::new(0);
+    // a second path: quic asks a lone one nothing before its handshake validated it (`Paths::may_ask`)
     proof {
-        assert(paths.ids()[0] == 0u64);
+        assert(paths.ids() =~= seq![0u64]);
+        assert(crate::api_spec::evict::path_slot(0) == 0 && crate::api_spec::evict::path_slot(1) == 1);
+        assert(paths.fresh_id(1)) by {
+            assert forall|q: u64| #[trigger] paths.has(q) implies crate::api_spec::evict::path_slot(q) != 1 by {
+                let i = choose|i: int| 0 <= i < paths.ids().len() && paths.ids()[i] == q;
+                assert(q == 0u64);
+            }
+        }
+    }
+    let added = paths.insert(1);
+    proof {
+        assert(added && paths.has(0) && paths.has(1)) by {
+            paths.lemma_wf();
+            assert(paths.ids()[0] == 0u64 && paths.ids()[1] == 1u64);
+        }
+        paths.lemma_two_paths(0, 1);
     }
     paths.start_challenge(0, [1u8; 8], 0, Ghost(0int));
     let owed = Ghost(paths);
@@ -498,6 +514,12 @@ pub fn sat_paths_asked() -> (r: (Ghost<crate::path::Paths>, Ghost<crate::path::P
         assert(failed is Some);
         assert(failed->0 == 0u64);
         assert(paths.ids()[0] == 0u64);
+    }
+    proof {
+        paths.lemma_wf();
+        assert(paths.ids()[1] == 1u64);
+        assert(paths.has(1));
+        paths.lemma_two_paths(0, 1);
     }
     paths.start_challenge(0, [2u8; 8], 3000, Ghost(1int));
     (owed, out, over, Ghost(paths))
