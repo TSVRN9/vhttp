@@ -478,6 +478,27 @@ pub proof fn lemma_new_agree(h: Seq<Ev>, a: Seq<Act>, e: LdRun, c: LdRun, p: Pat
         frame_agree(h, a, p, hs, m0) ==> frame_agree(h, a, q, hs, m0.insert(path, from)),
 {
     let m = m0.insert(path, from);
+    // the new path takes nothing, and the others what they took
+    assert(crate::counted::takes_counted(h, a, p, m0) && (forall|x: PathId| #[trigger] p.has(x) <==> m0.contains_key(x)) ==> crate::counted::takes_counted(h, a, q, m)) by {
+        assert(forall|x: PathId| #[trigger] q.has(x) ==> quic::conn::path_took(quic::conn::known_path(p, x), q.path(x), Seq::empty(), Seq::empty(), x == hs)) by {
+            reveal(quic::conn::paths_took);
+            assert(quic::conn::challenges_in(Seq::<SpecFrame>::empty()) =~= Seq::<Seq<u8>>::empty());
+        }
+        if crate::counted::takes_counted(h, a, p, m0) && (forall|x: PathId| #[trigger] p.has(x) <==> m0.contains_key(x)) {
+            reveal(crate::counted::takes_counted);
+            assert forall|x: PathId, d: [u8; 8]| m.contains_key(x) && !validated(h, a, m[x]) && #[trigger] quic::path::takes(q.path(x), d) implies answer_counts(h, a, m[x],
+                d@, false) by {
+                if x == path {
+                    assert(q.has(path));
+                    assert(quic::conn::path_took(quic::conn::known_path(p, path), q.path(path), Seq::empty(), Seq::empty(), false));
+                } else {
+                    assert(m0.contains_key(x) && p.has(x) && q.has(x));
+                    assert(quic::conn::path_took(quic::conn::known_path(p, x), q.path(x), Seq::empty(), Seq::empty(), x == hs));
+                    assert(quic::path::takes(p.path(x), d));
+                }
+            }
+        }
+    }
     assert(gap(e, c, p, q, hs, path));
     assert forall|x: PathId| #[trigger] q.has(x) implies quic::conn::path_took(quic::conn::known_path(p, x), q.path(x), Seq::empty(), Seq::empty(), x == hs) by {
         reveal(quic::conn::paths_took);

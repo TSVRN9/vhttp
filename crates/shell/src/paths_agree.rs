@@ -388,6 +388,7 @@ pub proof fn lemma_view_near(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, 
     lemma_view_keys(h, cfg, run, units, k, c);
     lemma_view_valid(h, cfg, run, units, k, c);
     lemma_view_asked(h, cfg, run, units, k, c);
+    lemma_view_counts(h, cfg, run, units, k, c);
 }
 
 /// The same where a 1-RTT packet of the datagram's first begins, before any frame of it: an opened packet of no frames changes
@@ -415,7 +416,8 @@ pub proof fn lemma_agree_opened(h: Seq<Ev>, q: Seq<Act>, o: Act, pa: Paths, hs: 
     assert forall|to: Addr| #[trigger] validated(h, x, to) <==> validated(h, q, to) by {
         crate::amps::lemma_since_all(q, to);
         crate::amps::lemma_since_all(x, to);
-        assert(answered_in(h, x, to, false) == answered_in(h, q, to, false));
+        crate::counted::lemma_answered_push(h, q, cut_to(o, 0), to, false);
+        assert forall|d: Seq<u8>| !#[trigger] answered_by(cut_to(o, 0), d) by {}
         let hsq = exists|i: int| 0 <= i < q.len() && ((#[trigger] q[i]) matches Act::Opened { at, p, .. } && p.kind is Handshake && ev_peer(h[at]) == to);
         let hsx = exists|i: int| 0 <= i < x.len() && ((#[trigger] x[i]) matches Act::Opened { at, p, .. } && p.kind is Handshake && ev_peer(h[at]) == to);
         assert(hsq <==> hsx) by {
@@ -435,7 +437,11 @@ pub proof fn lemma_agree_opened(h: Seq<Ev>, q: Seq<Act>, o: Act, pa: Paths, hs: 
             }
         }
     }
-    assert forall|d: Seq<u8>, to: Addr| #[trigger] asked_to(h, x, d, to) == asked_to(h, q, d, to) by {}
+    assert forall|d: Seq<u8>, to: Addr| #[trigger] asked_to(h, x, d, to) == asked_to(h, q, d, to) by {}    assert forall|to: Addr| #[trigger] asks_sent_to(h, x, to) == asks_sent_to(h, q, to) by {
+        crate::counted::lemma_asks_unsent_push(h, q, cut_to(o, 0), to);
+    }
+    assert forall|to: Addr| validated(h, q, to) implies #[trigger] validated(h, x, to) by {}
+    crate::counted::lemma_counted_acts(h, q, x, pa, m);
 }
 
 // ---- through a datagram's entries (`quictls::api_spec::qs_ran::log_moved`) ----------------------------------------------------
@@ -447,12 +453,14 @@ pub open spec fn near_agree(h: Seq<Ev>, a: Seq<Act>, pa: Paths, hs: PathId, m: M
     &&& forall|p: PathId| #[trigger] m.contains_key(p) && validated(h, a, m[p]) ==> pa.state_spec(p) is Validated
     &&& forall|p: PathId| #[trigger] m.contains_key(p) && pa.state_spec(p) is Validated && p != hs ==> validated(h, a, m[p])
     &&& forall|p: PathId, d: [u8; 8]| m.contains_key(p) && #[trigger] quic::path::takes(pa.path(p), d) ==> asked_to(h, a, d@, m[p])
+    &&& crate::counted::takes_counted(h, a, pa, m)
 }
 
 /// The two acts validate and ask the same: all that the table is read against.
 pub open spec fn same_agree(h: Seq<Ev>, a: Seq<Act>, b: Seq<Act>) -> bool {
     &&& forall|to: Addr| #[trigger] validated(h, a, to) == validated(h, b, to)
     &&& forall|d: Seq<u8>, to: Addr| #[trigger] asked_to(h, a, d, to) == asked_to(h, b, d, to)
+    &&& forall|to: Addr| #[trigger] asks_sent_to(h, a, to) == asks_sent_to(h, b, to)
 }
 
 /// Acts that are the same but for loss recovery's agree the same.
@@ -462,6 +470,10 @@ pub proof fn lemma_same_strip(h: Seq<Ev>, a: Seq<Act>, b: Seq<Act>)
     ensures
         same_agree(h, a, b),
 {
+    assert forall|to: Addr| #[trigger] asks_sent_to(h, a, to) == asks_sent_to(h, b, to) by {
+        crate::blind::lemma_blind_asks(h, a, to);
+        crate::blind::lemma_blind_asks(h, b, to);
+    }
     assert forall|to: Addr| #[trigger] validated(h, a, to) == validated(h, b, to) by {
         if validated(h, a, to) {
             crate::blind::lemma_blind_valid(h, a, b, to);
@@ -487,6 +499,13 @@ pub proof fn lemma_same_agrees(h: Seq<Ev>, a: Seq<Act>, b: Seq<Act>, pa: Paths, 
         near_agree(h, a, pa, hs, m) == near_agree(h, b, pa, hs, m),
         frame_agree(h, a, pa, hs, m) == frame_agree(h, b, pa, hs, m),
 {
+    if crate::counted::takes_counted(h, a, pa, m) {
+        crate::counted::lemma_counted_acts(h, a, b, pa, m);
+    }
+    if crate::counted::takes_counted(h, b, pa, m) {
+        assert forall|to: Addr| #[trigger] asks_sent_to(h, a, to) == asks_sent_to(h, b, to) by {}
+        crate::counted::lemma_counted_acts(h, b, a, pa, m);
+    }
 }
 
 /// An act that is no packet taken and none sent validates and asks nothing.
@@ -511,7 +530,8 @@ pub proof fn lemma_same_flat(h: Seq<Ev>, q: Seq<Act>, y: Act)
     assert forall|to: Addr| #[trigger] validated(h, x, to) == validated(h, q, to) by {
         crate::amps::lemma_since_all(q, to);
         crate::amps::lemma_since_all(x, to);
-        assert(answered_in(h, x, to, false) == answered_in(h, q, to, false));
+        crate::counted::lemma_answered_push(h, q, y, to, false);
+        assert forall|d: Seq<u8>| !#[trigger] answered_by(y, d) by {}
         let hsq = exists|i: int| 0 <= i < q.len() && ((#[trigger] q[i]) matches Act::Opened { at, p, .. } && p.kind is Handshake && ev_peer(h[at]) == to);
         let hsx = exists|i: int| 0 <= i < x.len() && ((#[trigger] x[i]) matches Act::Opened { at, p, .. } && p.kind is Handshake && ev_peer(h[at]) == to);
         assert(hsq <==> hsx) by {
@@ -532,6 +552,9 @@ pub proof fn lemma_same_flat(h: Seq<Ev>, q: Seq<Act>, y: Act)
         }
     }
     assert forall|d: Seq<u8>, to: Addr| #[trigger] asked_to(h, x, d, to) == asked_to(h, q, d, to) by {}
+    assert forall|to: Addr| #[trigger] asks_sent_to(h, x, to) == asks_sent_to(h, q, to) by {
+        crate::counted::lemma_asks_unsent_push(h, q, y, to);
+    }
 }
 
 /// A table that took frames with no PATH_RESPONSE among them agrees as it did: no path but the handshake's newly validated, no
@@ -550,6 +573,16 @@ proof fn lemma_quiet_agree(h: Seq<Ev>, a: Seq<Act>, pa: Paths, pb: Paths, hs: Pa
         && (p != hs && pb.state_spec(p) is Validated ==> pa.state_spec(p) is Validated) by {
         assert(pb.has(p));
         assert(known_path(pa, p) == pa.path(p));
+    }
+    assert forall|p: PathId, d: [u8; 8]| m.contains_key(p) && #[trigger] quic::path::takes(pb.path(p), d) && pa.has(p) implies quic::path::takes(pa.path(p), d) by {}
+    if crate::counted::takes_counted(h, a, pa, m) {
+        assert forall|p: PathId, d: [u8; 8]| m.contains_key(p) && #[trigger] quic::path::takes(pb.path(p), d) && (forall|x: PathId| #[trigger] pa.has(x) <==> m.contains_key(x))
+            implies quic::path::takes(pa.path(p), d) by {
+            assert(pa.has(p));
+        }
+        if forall|x: PathId| #[trigger] pa.has(x) <==> m.contains_key(x) {
+            crate::counted::lemma_counted_table(h, a, pa, pb, m);
+        }
     }
     if near_agree(h, a, pa, hs, m) {
         assert forall|p: PathId| #[trigger] pb.has(p) <==> m.contains_key(p) by {
@@ -645,7 +678,8 @@ proof fn lemma_begun(h: Seq<Ev>, q: Seq<Act>, o: Act)
     assert forall|to: Addr| #[trigger] validated(h, x, to) <==> validated(h, q, to) || (o->Opened_p.kind is Handshake && ev_peer(h[o->Opened_at]) == to) by {
         crate::amps::lemma_since_all(q, to);
         crate::amps::lemma_since_all(x, to);
-        assert(answered_in(h, x, to, false) == answered_in(h, q, to, false));
+        crate::counted::lemma_answered_push(h, q, cut_to(o, 0), to, false);
+        assert forall|d: Seq<u8>| !#[trigger] answered_by(cut_to(o, 0), d) by {}
         let hsq = exists|i: int| 0 <= i < q.len() && ((#[trigger] q[i]) matches Act::Opened { at, p, .. } && p.kind is Handshake && ev_peer(h[at]) == to);
         let hsx = exists|i: int| 0 <= i < x.len() && ((#[trigger] x[i]) matches Act::Opened { at, p, .. } && p.kind is Handshake && ev_peer(h[at]) == to);
         if hsq {
@@ -795,6 +829,15 @@ pub proof fn lemma_pkt_told(h: Seq<Ev>, q: Seq<Act>, o: Act, m: Map<PathId, Addr
         }
         assert forall|p: PathId| #[trigger] m.contains_key(p) && pb.state_spec(p) is Validated && p != hs implies validated(h, z, m[p]) by {
             assert(validated(h, q, m[p]));
+        }
+        assert(crate::counted::takes_counted(h, z, pb, m)) by {
+            assert forall|to: Addr| #[trigger] asks_sent_to(h, z, to) == asks_sent_to(h, q, to) by {
+                crate::counted::lemma_asks_unsent_push(h, q, o, to);
+            }
+            assert forall|to: Addr| validated(h, q, to) implies #[trigger] validated(h, z, to) by {
+                crate::counted::lemma_valid_push(h, q, o, to);
+            }
+            crate::counted::lemma_counted_acts(h, q, z, pb, m);
         }
         assert(near_agree(h, z, pb, hs, m));
         if full {
