@@ -921,15 +921,15 @@ pub open spec fn poll_added(y: Act) -> bool {
     y is Lost || y is Counted || y is Persist
 }
 
-proof fn lemma_persist_added(v: SpecRecovery, b: SpecRecBatch, mad: u64, addrs: Map<PathId, Addr>, n: int)
+proof fn lemma_persist_added(v: SpecRecovery, b: SpecRecBatch, addrs: Map<PathId, Addr>, n: int)
     ensures
-        forall|i: int| 0 <= i < persist_acts(v, b, mad, addrs, n).len() ==> poll_added(#[trigger] persist_acts(v, b, mad, addrs, n)[i]),
+        forall|i: int| 0 <= i < persist_acts(v, b, addrs, n).len() ==> poll_added(#[trigger] persist_acts(v, b, addrs, n)[i]),
     decreases n,
 {
     if n > 0 {
-        lemma_persist_added(v, b, mad, addrs, n - 1);
-        let ys = persist_acts(v, b, mad, addrs, n - 1);
-        let zs = persist_acts(v, b, mad, addrs, n);
+        lemma_persist_added(v, b, addrs, n - 1);
+        let ys = persist_acts(v, b, addrs, n - 1);
+        let zs = persist_acts(v, b, addrs, n);
         assert forall|i: int| 0 <= i < zs.len() implies poll_added(#[trigger] zs[i]) by {
             if i < ys.len() {
                 assert(zs[i] == ys[i]);
@@ -944,9 +944,9 @@ proof fn lemma_step_added(a: LdState, act: LdAct, b: LdState, addrs: Map<PathId,
     ensures
         forall|i: int| 0 <= i < step_acts(a, act, b, addrs).len() ==> poll_added(#[trigger] step_acts(a, act, b, addrs)[i]),
 {
-    if let LdAct::Pump { mad, .. } = act {
+    if act is Pump {
         if a.v.backlog.len() > 0 {
-            lemma_persist_added(b.v, a.v.backlog[0], mad, addrs, a.v.backlog[0].records.len() as int);
+            lemma_persist_added(b.v, a.v.backlog[0], addrs, a.v.backlog[0].records.len() as int);
         }
     }
 }
