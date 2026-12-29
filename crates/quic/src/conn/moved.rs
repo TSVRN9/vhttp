@@ -221,7 +221,8 @@ impl Connection {
 
     /// The closing or draining period, once it begins, has a fixed end (`shut_went`).
     pub(super) open(super) spec fn shut_on(o: Connection, c: Connection) -> bool {
-        shut_went(o.phase_spec(), o.lc.deadline_spec(), o.now, o.pto_spec(), c.phase_spec(), c.lc.deadline_spec(), c.now, c.pto_spec())
+        shut_went(o.phase_spec(), o.lc.deadline_spec(), o.now, o.pto_spec(), o.closes(), o.lc.choice_spec(), c.phase_spec(), c.lc.deadline_spec(),
+            c.now, c.pto_spec(), c.closes(), c.lc.choice_spec())
     }
 
     /// `shut_on` of an op that sends nothing: it sends no close either.

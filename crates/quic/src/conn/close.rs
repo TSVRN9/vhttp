@@ -217,6 +217,82 @@ impl Connection {
     //= https://www.rfc-editor.org/rfc/rfc9000#section-10.3
     //# An endpoint that wishes to communicate a fatal
     //# connection error MUST use a CONNECTION_CLOSE frame if it is able.
+    /// The transport error about to close with `code` is one that the connection need not close for (`Lifecycle::mark_may`): nothing else
+    /// moves.
+    pub(super) fn mark_may_conn(&mut self, app: bool, code: u64)
+        requires
+            old(self).wf(),
+            old(self).settled(),
+        ensures
+            *final(self) == (Connection { lc: final(self).lc, ..*old(self) }),
+            final(self).wf(),
+            final(self).settled(),
+            final(self).phase_spec() == old(self).phase_spec(),
+            final(self).lc.deadline_spec() == old(self).lc.deadline_spec(),
+            final(self).close_spec() == old(self).close_spec(),
+            final(self).closes() == old(self).closes(),
+            final(self).owed_kept(*old(self)),
+            !(old(self).phase_spec() is Open) ==> *final(self) == *old(self),
+    {
+        proof { reveal(parts::wf_streams); reveal(parts::wf_parts); }
+        self.lc.mark_may(app, code);
+        proof {
+            assert(self.wf_parts());
+            assert(self.wf_streams());
+            assert(self.wf_ev());
+            assert(self.wf_cidq());
+            assert(self.wf_amp());
+            assert(self.wf_pn());
+            assert(self.wf_log_paths());
+            assert(self.wf_dcids());
+            assert(self.wf_hist());
+            assert(self.wf_went());
+            assert(self.wf_solo());
+            assert(self.wf_epoch());
+        }
+    }
+
+    /// `close_internal`, the error marked first as one that need not close the connection, if `may`.
+    #[verifier::spinoff_prover]
+    pub(super) fn close_internal_may(&mut self, code: u64, may: bool)
+        requires
+            old(self).wf(),
+            old(self).settled(),
+            code <= VARINT_MAX,
+        ensures
+            Connection::shut_on(*old(self), *final(self)),
+            Connection::shut_after(*old(self), *final(self)),
+            final(self).closes() == old(self).closes(),
+            // The frame (G2): no other field moves.
+            *final(self) == (Connection { now: final(self).now, lc: final(self).lc, streams: final(self).streams, dead: final(self).dead, ..*old(self) }),
+            final(self).rx_measure() <= old(self).rx_measure(),
+            final(self).paths == old(self).paths,
+            final(self).wf(),
+            final(self).settled(),
+            final(self).out_log() == old(self).out_log(),
+            old(self).phase_spec() is Open ==> final(self).phase_spec() is Closing
+                && final(self).close_spec() == Some((false, code, Seq::<u8>::empty())),
+            !(old(self).phase_spec() is Open) ==> final(self).phase_spec() == old(self).phase_spec()
+                && final(self).close_spec() == old(self).close_spec() && final(self).closes() == old(self).closes() && final(self).owed_kept(*old(self)),
+            final(self).crypto_same(*old(self)),
+            // QS-4b: the streams are gone (to `dead`).
+            final(self).streams is None,
+            Connection::rs_kept(*old(self), *final(self)),
+            final(self).rs == old(self).rs,
+            // QC6-LIFT (CONN-ACK): the clock does not move.
+            final(self).now == old(self).now,
+    {
+        if may {
+            self.mark_may_conn(false, code);
+        }
+        self.close_internal(code);
+    }
+
+    //= https://www.rfc-editor.org/rfc/rfc9000#section-11.1
+    //# Errors that result in the connection being unusable, such as an
+    //# obvious violation of protocol semantics or corruption of state that
+    //# affects an entire connection, MUST be signaled using a
+    //# CONNECTION_CLOSE frame (Section 19.19).
     /// Closes with a transport error.
     pub(super) fn close_internal(&mut self, code: u64)
         requires
@@ -306,8 +382,13 @@ impl Connection {
             conn_judges_kept(old(self).view_spec(), final(self).view_spec()),
     {
         let ghost o_rk = *self;
+        // RFC 9114 §6.2.1: the client asked ours to stop, the control stream of which no 1-RTT packet can have carried anything yet. The
+        // request may be taken so, and need not be (`master::app_may`).
+        if app && code == h3::codes::H3_CLOSED_CRITICAL_STREAM && self.sent_next_pn(PacketKind::OneRtt) == 0 {
+            self.mark_may_conn(app, code);
+        }
         let r_rk = {
-            let ghost o = *self;
+            let ghost o = o_rk;
             self.close_body(code, app, reason, now);
             proof {
                 Connection::lemma_conn_opened(o, *self);
@@ -412,6 +493,7 @@ impl Connection {
                 &&& final(self).lc.budget_trace() == old(self).lc.budget_trace()
             },
             final(self).lc.closes_spec() == old(self).lc.closes_spec(),
+            final(self).lc.may_spec() == old(self).lc.may_spec(),
             crate::amp::amp_ok(final(self).lc.budget_trace()),
             Connection::rs_kept(*old(self), *final(self)),
             final(self).rs == old(self).rs,

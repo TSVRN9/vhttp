@@ -156,3 +156,58 @@ fn a_close_for_a_handshake_packet_goes_whatever_was_sent() {
     assert_eq!(c.phase(), Phase::Closing);
     assert_eq!(closes(&sent(&mut c, 1_000)), vec![0]);
 }
+
+/// A close held back by the limit of RFC 9000 §8.1 goes once a datagram of the client's makes room, 100 ms before the closing period would
+/// have ended. Returns the end set when it began, the time the close went, and the end after that.
+fn late_held_close(end_it: impl FnOnce(&mut Connection)) -> (u64, u64, u64) {
+    let first = || PlainPacket {
+        kind: PacketKind::Initial, dcid: S1.to_vec(), scid: C1.to_vec(), token: vec![], pn: 0,
+        frames: vec![Frame::Crypto { offset: 0, data: vec![1; 100] }],
+    };
+    let mut c = Connection::accept_b(&first(), 1200, 0, 0, &rnd(1), &ltp(), Tracked::assume_new()).unwrap();
+    c.on_datagram_b(0, 1200, vec![first()], None, 0, &rnd(1), Tracked::assume_new());
+    c.crypto_write_b(PacketKind::Initial, &[2; 90], Tracked::assume_new());
+    c.crypto_write_b(PacketKind::Handshake, &[2; 4000], Tracked::assume_new());
+    assert!(!sent(&mut c, 0).is_empty());
+    end_it(&mut c);
+    assert_eq!(closes(&sent(&mut c, 1_000)), Vec::<PathId>::new());
+    let end = c.next_timeout().unwrap();
+    let late = end - 100_000;
+    let ping = PlainPacket { kind: PacketKind::Initial, dcid: S1.to_vec(), scid: C1.to_vec(), token: vec![], pn: 1, frames: vec![Frame::Ping] };
+    c.on_datagram_b(0, 1200, vec![ping], None, late, &rnd(2), Tracked::assume_new());
+    assert!(!closes(&sent(&mut c, late)).is_empty());
+    (end, late, c.next_timeout().unwrap())
+}
+
+/// The server's own shutdown did not have to close: the client, told late, is given three PTOs from then (§10.2, "at least").
+#[test]
+fn a_late_held_close_of_choice_restarts_the_period() {
+    let (end, late, after) = late_held_close(|c| c.close(0x100, true, &[], 1_000));
+    assert_eq!(after, late + (end - 1_000));
+}
+
+/// A close that the RFC requires keeps the end it was given: the period began with the error.
+#[test]
+fn a_late_held_required_close_keeps_its_end() {
+    let (end, _, after) = late_held_close(|c| c.close(0x0a, false, &[], 1_000));
+    assert_eq!(after, end);
+}
+
+/// Nor did an ACK of a number never sent (§13.1, "SHOULD"), which the code alone does not tell from a violation that must close. An Initial
+/// with one opens room for its own close (§14.1), so the lateness here is the caller's: it polls 100 ms after.
+#[test]
+fn a_late_close_for_an_unsent_ack_restarts_the_period() {
+    let first = PlainPacket {
+        kind: PacketKind::Initial, dcid: S1.to_vec(), scid: C1.to_vec(), token: vec![], pn: 0,
+        frames: vec![Frame::Crypto { offset: 0, data: vec![1; 100] }],
+    };
+    let mut c = Connection::accept_b(&first, 1200, 0, 0, &rnd(1), &ltp(), Tracked::assume_new()).unwrap();
+    c.on_datagram_b(0, 1200, vec![first], None, 0, &rnd(1), Tracked::assume_new());
+    let bad = Frame::Ack(AckFrame { largest: 1000, delay: 0, first_range: 0, ranges: vec![].into(), ecn: None });
+    let p = PlainPacket { kind: PacketKind::Initial, dcid: S1.to_vec(), scid: C1.to_vec(), token: vec![], pn: 1, frames: vec![bad] };
+    c.on_datagram_b(0, 1200, vec![p], None, 1_000, &rnd(2), Tracked::assume_new());
+    assert_eq!(c.phase(), Phase::Closing);
+    let end = c.next_timeout().unwrap();
+    assert!(!closes(&sent(&mut c, 101_000)).is_empty());
+    assert_eq!(c.next_timeout(), Some(end + 100_000));
+}
