@@ -38,6 +38,8 @@ use quic::route::ConnId;
 use quictls::api_spec::qs_acts::{got_is, got_pkts, was_got};
 use quictls::api_spec::qs_gone::hs_got;
 use quictls::api_spec::qs_link::{pkts_told, rx_pkts};
+use quictls::api_spec::qs_tls::{answers, ran_ok, tls_fold};
+use tls::flight::SpecTlsEvent;
 use quictls::api_spec::qs_view::SpecQuicServer;
 use quictls::glue::TlsCall;
 
@@ -755,6 +757,141 @@ pub proof fn lemma_held_owes_none(t: Told, h: Seq<Ev>, cfg: SpecConfig, ls: Seq<
     lemma_view_unproved(h, cfg, run, units, i, c, z, a, n, x);
     lemma_held_core(h, cfg, run, units, ls, ms, i, j, c, x, a);
     lemma_unable(h, cfg, ms[j], n, timer_of(v, c), pk);
+}
+
+/// TLS has said that the handshake is complete.
+pub open spec fn tls_done(q: SpecQuicServer) -> bool {
+    q.tls.hs.phase is Complete || answers(q.log).contains(SpecTlsEvent::Complete)
+}
+
+/// No close is wanted in space `k` of the connection `q`, whether one went or not: 1-RTT's before the handshake is complete, the handshake's
+/// spaces once it is, and Initial's once a Handshake packet was taken.
+pub open spec fn space_out(q: SpecQuicServer, k: PacketKind) -> bool {
+    match k {
+        PacketKind::OneRtt => !tls_done(q),
+        PacketKind::Handshake => tls_done(q),
+        PacketKind::Initial => answers(q.log).contains(SpecTlsEvent::Complete) || hs_got(q.log),
+    }
+}
+
+/// The statement's TLS, of a slot whose log it tells, is the slot's.
+#[verifier::spinoff_prover]
+proof fn lemma_tls_is(g: Seq<Ev>, cfg: SpecConfig, l: Life, q: SpecQuicServer, z: Life, a: Seq<Act>)
+    requires
+        slot_told(g, cfg, l, q),
+        z.tp == l.tp,
+        strip(a) == strip(l.acts),
+    ensures
+        tls(g, cfg, z, a).0 == q.tls.hs,
+        tls(g, cfg, z, a).1 == answers(q.log),
+{
+    hide(tls_fold);
+    hide(tls);
+    hide(answers);
+    crate::ran::lemma_tls_told(g, cfg, l, q.log);
+    crate::strip::lemma_blind_tls(g, cfg, z, l, a);
+    crate::strip::lemma_blind_tls(g, cfg, l, l, l.acts);
+    lemma_ran_tls(q);
+}
+
+/// Where TLS is, is where its calls bring it.
+#[verifier::spinoff_prover]
+proof fn lemma_ran_tls(q: SpecQuicServer)
+    requires
+        ran_ok(q.log, q.tls),
+    ensures
+        tls_fold(q.tls.cfg, q.tls.tp, q.log).0 == q.tls.hs,
+        tls_fold(q.tls.cfg, q.tls.tp, q.log).1 == answers(q.log),
+{
+    hide(tls_fold);
+    hide(answers);
+    reveal(ran_ok);
+}
+
+/// What the statement's TLS and its acts say of a slot whose log it tells: it is done with the space.
+#[verifier::spinoff_prover]
+proof fn lemma_space_done(g: Seq<Ev>, cfg: SpecConfig, l: Life, q: SpecQuicServer, z: Life, a: Seq<Act>, k: PacketKind)
+    requires
+        slot_told(g, cfg, l, q),
+        z.tp == l.tp,
+        strip(a) == strip(l.acts),
+        space_out(q, k),
+    ensures
+        k is OneRtt ==> !hs_complete(g, cfg, z, a) && !tls_over(g, cfg, z, a),
+        !(k is OneRtt) ==> space_done(g, cfg, z, a, k),
+{
+    hide(tls);
+    hide(answers);
+    lemma_tls_is(g, cfg, l, q, z, a);
+    if k is Initial && hs_got(q.log) {
+        lemma_initial_done(g, cfg, l, q, z, a);
+    }
+}
+
+/// A Handshake packet was taken: the statement discards Initial.
+#[verifier::spinoff_prover]
+proof fn lemma_initial_done(g: Seq<Ev>, cfg: SpecConfig, l: Life, q: SpecQuicServer, z: Life, a: Seq<Act>)
+    requires
+        slot_told(g, cfg, l, q),
+        strip(a) == strip(l.acts),
+        hs_got(q.log),
+    ensures
+        discarded(g, cfg, z, a, PacketKind::Initial),
+{
+    assert(told_by(g, cfg.chains, l, q.log));
+    crate::home_tally::lemma_hs_told(g, cfg.chains, l, q.log, a);
+}
+
+/// Such a space is owed no close.
+proof fn lemma_done_unable(h: Seq<Ev>, cfg: SpecConfig, z: Life, n: int, until: Option<u64>, k: PacketKind)
+    requires
+        ({
+            let (g, a) = (h.take(n), until_tick(z, n)->0);
+            &&& k is OneRtt ==> !hs_complete(g, cfg, z, a) && !tls_over(g, cfg, z, a)
+            &&& !(k is OneRtt) ==> space_done(g, cfg, z, a, k)
+        }),
+    ensures
+        !owing(h, cfg, z, n, until, Duty::Close(k)),
+{
+    reveal(owing);
+}
+
+/// No close is owed in such a space, at any clock read.
+#[verifier::spinoff_prover]
+pub proof fn lemma_space_owes_none(t: Told, h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, ms: Seq<Life>, j: int, c: ConnId, k: int, pk: PacketKind)
+    requires
+        told_ok(t, h, cfg, ls, ms),
+        ms == whole(t.run, t.units, ls),
+        reads_at(t.r, k),
+        0 <= j < ms.len(),
+        leads(t.run, t.units, t.at[k], c, j),
+        space_out(t.r.views[k].slots[c].q, pk),
+    ensures
+        !owing(h, cfg, ms[j], pos(t.r, k), timer_of(t.r.views[k], c), Duty::Close(pk)),
+{
+    hide(server_ok_run);
+    let (run, units, i, n) = (t.run, t.units, t.at[k], pos(t.r, k));
+    let v = t.r.views[k];
+    lemma_held_view(t, h, cfg, ls, ms, j, c, k);
+    let l = led_of(run, units, i).0.ls[j];
+    let z = ms[j];
+    let a = until_tick(z, n)->0;
+    let q = v.slots[c].q;
+    crate::uses_close::lemma_grew_life(h, cfg, run, units, ls, i, j);
+    assert(z.tp == l.tp) by {
+        reveal(crate::strip::same_life);
+    }
+    crate::owed::lemma_slot_known(h, cfg, run, units, i, c);
+    crate::home_rtt::lemma_cfg_upto(h, cfg, run, units, i);
+    assert(slot_told(run[i].hist, cfg, l, q)) by {
+        reveal(crate::owed::known);
+    }
+    assert(run[i].hist == h.take(n)) by {
+        crate::home_tally::lemma_hist_in(h, cfg, run, units, i);
+        assert(run[i].hist =~= h.take(n));
+    }
+    lemma_space_done(h.take(n), cfg, l, q, z, a, pk);
+    lemma_done_unable(h, cfg, z, n, timer_of(v, c), pk);
 }
 
 } // verus!

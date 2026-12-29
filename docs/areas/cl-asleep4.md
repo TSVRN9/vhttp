@@ -61,9 +61,18 @@ statement or not. It took no Handshake packet (above), so no act opened one (`le
 sends no PATH_RESPONSE: the statement does not call it validated either. So the whole case "closing, no close sent, client stayed" is out
 of the premise (the bytes side condition above still stands).
 
-Still asked of this arm:
-1. one whose client moved: `current_path` is the active path's address only for one that stayed, and `amps_named` ties `bytes_from` to path 0;
-2. one over some other way (Closed or Draining, no close), and the spaces a sent close left out (below).
+Proved away too (2026-12-29, `uses_held::space_out`), whether a close went or not, in any phase, for a client that moved too: no `Close`
+of 1-RTT before TLS says the handshake is complete, none of Handshake once it did, none of Initial once it did or a Handshake packet was
+taken (`master::space_done` and the `hs_complete || tls_over` of the 1-RTT debt, read off the slot's own TLS state).
+
+Still asked of `Close` on a connection that is not open:
+1. Initial or Handshake before the handshake is complete, or 1-RTT after it, with no close logged in that space, on a connection that is
+   - closing with no close sent, whose client moved (`current_path` is the active path's address only for one that stayed, and `amps_named`
+     ties `bytes_from` to path 0), or
+   - Closed or Draining with no close sent, or
+   - after a close: Handshake where `quic` had no Handshake keys as it sent, or Initial where `quic` had given Initial up (needs `quictls`
+     to tie `secrets` of the statement's TLS to `quic`'s keys, and `quic` to say a close goes in every space it holds; `close_carries` gives
+     only the highest).
 
 Ownership (coordinator, 2026-12-29 10:12 UTC): `Wake` of a connection that is not open, and the queued open connection's duties that
 rest on work left, are session echofull2's (`phase-cl-queued`). This area keeps every `Close` arm and `owes_wide` of a moved client.
@@ -71,12 +80,7 @@ rest on work left, are session echofull2's (`phase-cl-queued`). This area keeps 
 ## Open
 
 - `owes_wide` of a client that moved.
-- `Close` of a connection that is no longer open and not closed by the client, in a space where it logged no close:
-  - the spaces the close datagram leaves out are discarded or have no keys. `quic`'s `close_carries` gives only the
-    highest live level (its builder knows all of them, `close_tx`); the shell also has to tie `quic`'s live and keyed
-    spaces at the send to `discarded` and `keys_of` of the acts.
-  - one that logged no close at all: a first close the anti-amplification limit holds back (`may_send_close` lets it go
-    on any later datagram) against `may_answer`, and one that ended without a close.
+- `Close` of a connection that is no longer open: what is left of it is listed above.
 - RFC 9000 §10.2.3: before the handshake completes the server sends no 1-RTT CONNECTION_CLOSE (SHOULD). The master
   statement does not owe one there (`k is OneRtt ==> hs_complete`), so no premise rests on it. A tried fix
   (`c6c041f8c` on `phase-cl-asleep4-close1`, quic only) does not reach the wire: quictls forgets the 1-RTT keys of a
