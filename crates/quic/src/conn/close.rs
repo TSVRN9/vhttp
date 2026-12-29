@@ -368,7 +368,8 @@ impl Connection {
             old(bud).n() >= crate::streams::c_find() + crate::streams::c_swap(),
         ensures
             old(bud).n() - final(bud).n() <= crate::streams::c_find() + crate::streams::c_swap(),
-            final(bud).asked() <= old(bud).asked(),
+            // at most 64 bytes of the reason (`Lifecycle::enter_closing`)
+            final(bud).asked() <= old(bud).asked() + 64,
             Connection::rs_kept(*old(self), *final(self)),
             conn_rec_kept(old(self).view_spec(), final(self).view_spec()),
             conn_rec_same(old(self).view_spec(), final(self).view_spec()),
@@ -400,6 +401,9 @@ impl Connection {
         }
         let r_rk = {
             let ghost o = o_rk;
+            proof {
+                Budget::ask(bud, 64);
+            }
             self.close_body(code, app, reason, now);
             proof {
                 Connection::lemma_conn_opened(o, *self);

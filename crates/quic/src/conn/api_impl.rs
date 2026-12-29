@@ -406,10 +406,6 @@ impl ConnApi for Connection {
     fn close(&mut self, code: u64, app: bool, reason: &[u8], now: u64, Tracked(b): Tracked<&mut Budget>) {
         let ghost o = *self;
         proof {
-            // at most 64 bytes of the reason (`Lifecycle::enter_closing`)
-            Budget::ask(b, 64);
-        }
-        proof {
             lemma_conn_cost_values();
             crate::streams::lemma_map_costs();
         }
