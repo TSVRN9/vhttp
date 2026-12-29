@@ -36,7 +36,7 @@ use crate::wake::{timer_served, timers_armed, woke_ok};
 #[cfg(verus_keep_ghost)]
 use crate::wire::{reads_of, tallies, Came, Seen};
 #[cfg(verus_keep_ghost)]
-use crate::theorem::{cand, n_cands, pools_clash, starved, turn_events_ok, units_frame};
+use crate::theorem::{cand, n_cands, pools_clash, starved, turn_events_ok, unit_ok, units_frame};
 #[allow(unused_imports)]
 use crate::theorem::{Ev, SpecServer, SpecSlot, Unit};
 #[cfg(verus_keep_ghost)]
@@ -278,9 +278,31 @@ pub open spec fn work_end(v3: SpecServer, v4: SpecServer, c: ConnId, now: u64) -
         && sent_polled(vm, c, now, v4)
 }
 
+/// The timer unit served ahead of a turn's work, from `vt` to `vm`: a due slot's, with the shell's own calls on it, so that a
+/// path validation that is over is acted on before anything is taken from that path (RFC 9000 §9.3.2: "If path validation
+/// fails [...] the server MUST revert to using the old peer address").
+pub open spec fn ahead_step(vt: SpecServer, vm: SpecServer, now: u64) -> bool {
+    &&& half_left(vt, vm)
+    &&& vm.hist == vt.hist && vm.last_now == vt.last_now
+    &&& exists|d: ConnId, rnd: SpecRand, vs: Seq<SpecServer>|
+        #![trigger unit_ok(vt, Unit::Timer { now, rnd }, vs[0]), slot_due(vt, d, now)]
+        unit_ok(vt, Unit::Timer { now, rnd }, vs[0]) && slot_due(vt, d, now) && slot_tail(d, vs) && vs.last() == vm
+            && units_frame(vt, vm, Some(d))
+}
+
+/// The view the work starts from: the first half's, or that after the unit ahead, on IDs of the draw's first pool `p`.
+pub open spec fn ahead_of_work(vt: SpecServer, vm: SpecServer, now: u64, p: Seq<u8>) -> bool {
+    vm == vt || ahead_step(vt, vm, now) && cids_after(vt.route, vm.route, p)
+}
+
+/// The work from `vt` to `v4`, after a unit ahead of it if one ran.
+pub open spec fn pump_half(vt: SpecServer, v4: SpecServer, now: u64, c: ConnId, rnd: SpecRand, vs: Seq<SpecServer>, due: bool) -> bool {
+    exists|vm: SpecServer| (vm == vt || ahead_step(vt, vm, now)) && #[trigger] pump_from(vm, v4, now, c, rnd, vs, due)
+}
+
 /// The work from `vt` to `v4`: the ring's head `c` pumped, then the shell's own calls on it (`vs`, its removal once droppable
 /// among them), then the turn's end.
-pub open spec fn pump_half(vt: SpecServer, v4: SpecServer, now: u64, c: ConnId, rnd: SpecRand, vs: Seq<SpecServer>, due: bool) -> bool {
+pub open spec fn pump_from(vt: SpecServer, v4: SpecServer, now: u64, c: ConnId, rnd: SpecRand, vs: Seq<SpecServer>, due: bool) -> bool {
     &&& slot_tail(c, vs)
     &&& head_pumped(vt, now, rnd, c, vs[0])
     &&& work_end(vs.last(), v4, c, now)
@@ -329,12 +351,22 @@ pub open spec fn turn_tied(v0: SpecServer, v1: SpecServer, t: Turn) -> bool {
         timer_due(v0, v1.last_now),
         bytes,
     ))
-    &&& t.src is Timer ==> v1.hist.len() > n + 1 && (v1.hist[n + 1] matches Ev::Rand { bytes } && pools_clash(
+    &&& t.src is Timer && !t.late ==> v1.hist.len() > n + 1 && (v1.hist[n + 1] matches Ev::Rand { bytes } && pools_clash(
         first_of(bytes),
         second_of(bytes),
     ))
     &&& t.late ==> v1.hist.len() > n + 1 && (v1.hist[n + 1] matches Ev::Rand { bytes } && starved(first_of(bytes), v0.route, None))
     &&& t.src is Datagram <==> exists|i: int| n <= i < v1.hist.len() && #[trigger] v1.hist[i] is Recv
+}
+
+/// Two steps that added only candidates of `p` did so together.
+pub proof fn lemma_cids_after_on(t0: SpecTable, t1: SpecTable, t2: SpecTable, p: Seq<u8>)
+    requires
+        cids_after(t0, t1, p),
+        cids_after(t1, t2, p),
+    ensures
+        cids_after(t0, t2, p),
+{
 }
 
 /// The same for the work's unit alone, from `v2` to `v3` with pool `pool`; `touched`: the slot it leaves to transmit.
@@ -381,13 +413,19 @@ pub proof fn lemma_unit_tied(
     assert(unit_tied(v2, now, pool, t, r.0, v3));
 }
 
-/// The same for the whole work, from `vt` to `v4`.
+/// The same for the whole work, from `vt` to `v4`; `first`: the draw's first pool, whose third part the unit ahead takes.
 #[verifier::opaque]
-pub open spec fn work_tied(vt: SpecServer, v4: SpecServer, now: u64, pool: Seq<u8>, t: Turn, due: bool) -> bool {
+pub open spec fn work_tied(vt: SpecServer, v4: SpecServer, now: u64, first: Seq<u8>, pool: Seq<u8>, t: Turn, due: bool) -> bool {
+    exists|vm: SpecServer| ahead_of_work(vt, vm, now, first) && #[trigger] work_at(vm, v4, now, pool, t, due)
+}
+
+/// `work_tied` past the unit ahead.
+#[verifier::opaque]
+pub open spec fn work_at(vt: SpecServer, v4: SpecServer, now: u64, pool: Seq<u8>, t: Turn, due: bool) -> bool {
     let n = vt.hist.len() as int;
     let z = v4.hist.len() as int;
     &&& z >= n && v4.hist.take(n) == vt.hist
-    &&& t.pumped matches Some(c) ==> pump_less(vt, v4, c) && exists|rnd: SpecRand, vs: Seq<SpecServer>| #[trigger] pump_half(vt, v4, now, c, rnd, vs, due)
+    &&& t.pumped matches Some(c) ==> pump_less(vt, v4, c) && exists|rnd: SpecRand, vs: Seq<SpecServer>| #[trigger] pump_from(vt, v4, now, c, rnd, vs, due)
     &&& t.starved ==> starved(pool, vt.route, None)
     &&& if t.src is Datagram {
         z > n && v4.hist[n] is Recv && all_sent(v4.hist, n + 1, z)
@@ -426,10 +464,10 @@ pub proof fn lemma_work_tied(
         },
         left_kept(v3, v4) && none_new(v3, v4) && slots_sound(v4),
     ensures
-        work_tied(vt, v4, now, pool, t, due),
+        work_at(vt, v4, now, pool, t, due),
 {
     reveal(unit_tied);
-    reveal(work_tied);
+    reveal(work_at);
     let n = vt.hist.len() as int;
     let (h2, h3, h4) = (vt.hist, v3.hist, v4.hist);
     let m = h3.len() as int;
@@ -438,7 +476,7 @@ pub proof fn lemma_work_tied(
             #[trigger] head_pumped(vt, now, rnd, c, vs[0]) && slot_tail(c, vs) && vs.last() == v3;
         assert(units_frame(v3, vm, Some(c)));
         assert(work_end(v3, v4, c, now));
-        assert(pump_half(vt, v4, now, c, rnd, vs, due));
+        assert(pump_from(vt, v4, now, c, rnd, vs, due));
         crate::dropped::lemma_pump_less_then(vt, v3, v4, c);
     }
     if t.src is Datagram {
@@ -482,9 +520,9 @@ pub proof fn lemma_turn_tied(
         cids_after(v2.route, vt.route, p),
         v4.last_now == now,
         if t.src is Timer {
-            v4 == vt && t.pumped is None && !t.starved && pools_clash(p, q)
+            v4 == vt && t.pumped is None && !t.starved && (t.late || pools_clash(p, q))
         } else {
-            work_tied(vt, v4, now, q, t, timer_due(v2, now))
+            work_tied(vt, v4, now, p, q, t, timer_due(v2, now))
         },
         t.late ==> starved(p, v2.route, None),
         half_left(v2, vt),
@@ -492,8 +530,17 @@ pub proof fn lemma_turn_tied(
         turn_tied(v0, v4, t),
 {
     reveal(timer_half);
-    reveal(work_tied);
     reveal(turn_tied);
+    let ghost vm = if t.src is Timer {
+        vt
+    } else {
+        reveal(work_tied);
+        choose|vm: SpecServer| ahead_of_work(vt, vm, now, p) && #[trigger] work_at(vm, v4, now, q, t, timer_due(v2, now))
+    };
+    if !(t.src is Timer) {
+        reveal(work_at);
+        assert(vm.hist == vt.hist);
+    }
     let n = v0.hist.len() as int;
     let (h2, ht, h4) = (v2.hist, vt.hist, v4.hist);
     let m = ht.len() as int;
@@ -524,15 +571,36 @@ pub proof fn lemma_turn_tied(
     assert(first_of(p + q) =~= p);
     assert(second_of(p + q) =~= q);
     if let Some(c) = t.pumped {
-        let (rnd, vs) = choose|rnd: SpecRand, vs: Seq<SpecServer>| #[trigger] pump_half(vt, v4, now, c, rnd, vs, timer_due(v2, now));
+        let (rnd, vs) = choose|rnd: SpecRand, vs: Seq<SpecServer>| #[trigger] pump_from(vm, v4, now, c, rnd, vs, timer_due(v2, now));
+        assert(pump_half(vt, v4, now, c, rnd, vs, timer_due(v2, now)));
         assert(pump_chain(observed(v0, v4), vt, v4, c, rnd, vs));
+        if vm != vt {
+            crate::dropped::lemma_pump_less_before(vt, vm, v4, c);
+        }
         crate::dropped::lemma_pump_less_before(v2, vt, v4, c);
         assert(pump_less(v0, v4, c)) by {
             reveal(pump_less);
         }
     }
     if t.starved {
-        assert(cids_after(v0.route, vt.route, first_of(p + q)));
+        // the work's pool was starved of the table it found: the first half's, or that after the unit ahead
+        assert(cids_after(v0.route, vm.route, first_of(p + q))) by {
+            if vm != vt {
+                lemma_cids_after_on(v2.route, vt.route, vm.route, p);
+            }
+        }
+        if !timer_due(v0, v4.last_now) {
+            assert(vm == vt) by {
+                if vm != vt {
+                    let (d, rnd2, vs2) = choose|d: ConnId, rnd: SpecRand, vs: Seq<SpecServer>|
+                        #![trigger unit_ok(vt, Unit::Timer { now, rnd }, vs[0]), slot_due(vt, d, now)]
+                        unit_ok(vt, Unit::Timer { now, rnd }, vs[0]) && slot_due(vt, d, now) && slot_tail(d, vs)
+                            && vs.last() == vm && units_frame(vt, vm, Some(d));
+                    assert(vt == v2);
+                    assert(v2.timers.contains_key(d) && v2.timers[d] <= now);
+                }
+            }
+        }
     }
     if t.src is Datagram {
         assert(h4[m] is Recv);
@@ -1648,9 +1716,9 @@ pub proof fn lemma_sched_turn(
         cids_after(v2.route, vt.route, p),
         v4.last_now == now,
         if t.src is Timer {
-            v4 == vt && t.pumped is None && !t.starved && pools_clash(p, pool)
+            v4 == vt && t.pumped is None && !t.starved && (t.late || pools_clash(p, pool))
         } else {
-            work_tied(vt, v4, now, pool, t, timer_due(v2, now))
+            work_tied(vt, v4, now, p, pool, t, timer_due(v2, now))
         },
         turn_fair(v0.backlog, an, timer_due(v0, now), t, v4.backlog, zn),
         turn_events_ok(v0.hist, v4.hist, v0.last_now),

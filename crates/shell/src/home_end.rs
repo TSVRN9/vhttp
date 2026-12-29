@@ -1083,7 +1083,10 @@ proof fn lemma_rests_end(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, unit
         rests(h, cfg, whole(run, units, ls)[j]),
 {
     let (ms, n) = (whole(run, units, ls), units.len() as int);
-    lemma_stayed_end(h, cfg, run, units, ls, j, x);
+    // Scoped: what it takes to get there stays out of the rest (rlimit).
+    assert(stayed(h, led_of(run, units, n).0, j, x)) by {
+        lemma_stayed_end(h, cfg, run, units, ls, j, x);
+    }
     assert(led_of(run, units, n).0.ls == ls) by {
         reveal(lives_are);
     }

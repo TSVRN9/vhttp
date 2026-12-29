@@ -13,7 +13,7 @@ use crate::io::{Pool, OPEN_LEN, RAND_POOL, SEC_LEN};
 #[allow(unused_imports)]
 use crate::theorem::*;
 #[cfg(verus_keep_ghost)]
-use crate::units::{again_of, cids_drawn, clashes, part_fresh};
+use crate::units::{again_of, ahead_of, cids_drawn, clashes, part_fresh};
 use byteq::budget::{tick, Budget};
 use quic::api::route::RouteApi;
 #[cfg(verus_keep_ghost)]
@@ -895,6 +895,29 @@ pub(crate) fn again(p: &Pool) -> (r: Pool)
         i += 1;
     }
     assert(r@ =~= again_of(p@));
+    r
+}
+
+/// `again` for the third part (`ahead_of`).
+pub(crate) fn ahead(p: &Pool) -> (r: Pool)
+    ensures
+        r@ == ahead_of(p@),
+{
+    let mut r = Pool::zero();
+    let mut i: usize = 0;
+    while i < quic::conn::RAND_LEN
+        invariant
+            i <= quic::conn::RAND_LEN,
+            3 * quic::conn::RAND_LEN <= OPEN_LEN,
+            forall|k: int| 0 <= k < i ==> r.open@[k] == p.open@[2 * quic::conn::RAND_LEN + k],
+            forall|k: int| i <= k < OPEN_LEN ==> r.open@[k] == 0u8,
+            r.sec@ == byteq::wipe::zeroed(SEC_LEN as nat),
+        decreases quic::conn::RAND_LEN - i,
+    {
+        r.open[i] = p.open[2 * quic::conn::RAND_LEN + i];
+        i += 1;
+    }
+    assert(r@ =~= ahead_of(p@));
     r
 }
 

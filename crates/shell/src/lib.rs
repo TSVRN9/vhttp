@@ -344,6 +344,9 @@ pub mod road_held;
 pub mod road_units;
 #[cfg(verus_keep_ghost)]
 pub mod rtts_step;
+/// Proof only.
+#[cfg(verus_keep_ghost)]
+pub mod calm_road;
 #[cfg(verus_keep_ghost)]
 pub mod gone_paths_took;
 #[cfg(verus_keep_ghost)]

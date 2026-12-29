@@ -825,3 +825,9 @@ they needed the `reveal` or a `requires` that had not been passed down (`qs_met:
 - An `ensures` under a `let` block cost three times the same clauses written out (102% against 47%). When asserts of each clause pass and the
   postcondition does not, write the clauses out.
 - Items added to a module can push an unrelated, stable lemma of it over on two seeds. Put the new family in a module of its own.
+
+## From cl-recpaths-dgleft (2026-12-29)
+- A hypothesis that loops by itself (`receive_mid_kp` outside its own modules: 150% in a lemma whose whole body is its `requires` and one conjunct of it): have
+  a lemma that already unfolds it return the states and the conjuncts wanted, and `hide` it at the caller.
+- `choose` over a copy of `path_failed`'s body with its inner `forall` inline ran out; with the inner `forall` named (`unanswered`) it took 6%.
+- Recursive-fn lemmas that pass alone and run out in their module: move them to a module of their own (`shell/calm_road.rs`).
