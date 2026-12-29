@@ -8,7 +8,7 @@ use crate::blind::*;
 use crate::blind_rest::*;
 use crate::blind_timely::*;
 use crate::close_said::lemma_first_shut;
-use crate::drained::{all_drained, lemma_drained_upto, mute};
+use crate::drained::{all_drained, lemma_drained_upto};
 use crate::exact::*;
 use crate::h3_run::acts_before;
 use crate::h3_told::{is_said, lemma_moved};
@@ -361,23 +361,21 @@ proof fn lemma_refused_keys(h: Seq<Ev>, cfg: SpecConfig, s: SpecServer, w: World
     crate::live_rx::lemma_told_refused(h, cfg, m, q.log, i);
 }
 
-/// The client had not ended the connection before a packet refused.
+/// The client had not closed the connection before a packet refused. (A reset before one: `resets_end`.)
 #[verifier::spinoff_prover]
-proof fn lemma_refused_unended(h: Seq<Ev>, cfg: SpecConfig, s: SpecServer, w: World, c: ConnId, i: int)
+proof fn lemma_refused_unclosed(h: Seq<Ev>, cfg: SpecConfig, s: SpecServer, w: World, c: ConnId, i: int)
     requires
         heard_ok(s, w),
         all_led(s, w),
-        all_drained(s, w),
         s.cfg == cfg,
         s.hist.is_prefix_of(h),
         w.who.contains_key(c),
         0 <= i < w.ls[w.who[c]].acts.len(),
         w.ls[w.who[c]].acts[i] is Refused,
     ensures
-        !closed_by_them(h, w.ls[w.who[c]].acts.take(i)),
+        last_close(frames_in(h, w.ls[w.who[c]].acts.take(i))) is None,
 {
     let (m, q) = (w.ls[w.who[c]], s.slots[c].q);
-    let a = m.acts.take(i);
     assert(slot_told(s.hist, s.cfg, m, q)) by {
         reveal(heard_ok);
     }
@@ -389,16 +387,34 @@ proof fn lemma_refused_unended(h: Seq<Ev>, cfg: SpecConfig, s: SpecServer, w: Wo
     assert(quictls::api_spec::qs_link::refused_unclosed(q.log)) by {
         reveal(refused_said);
     }
-    let n = crate::live_rx::lemma_told_unclosed(h, cfg, m, q.log, i);
-    if was_reset(a) {
-        let k = choose|k: int| 0 <= k < a.len() && (#[trigger] a[k]) is Reset;
-        assert(m.acts[k] is Reset);
-        assert(mute(q.v_conn_spec())) by {
-            reveal(all_drained);
-        }
-        reveal(refused_said);
-        assert(q.log[n] is Bad);
+    let _ = crate::live_rx::lemma_told_unclosed(h, cfg, m, q.log, i);
+}
+
+/// A `Reset` that the step from `w` to `w2` added to a life is its last act.
+#[verifier::opaque]
+spec fn resets_end(w: World, w2: World) -> bool {
+    forall|j: int, i: int| 0 <= j < w2.ls.len() && acts_before(w, j).len() <= i < w2.ls[j].acts.len() && (#[trigger] w2.ls[j].acts[i]) is Reset
+        ==> w2.ls[j].acts.len() == i + 1
+}
+
+#[verifier::spinoff_prover]
+proof fn lemma_resets_end(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, k: int)
+    requires
+        server_ok_run(h, cfg, run, units),
+        0 <= k < units.len(),
+    ensures
+        resets_end(led_of(run, units, k).0, led_of(run, units, k + 1).0),
+{
+    hide(server_ok_run);
+    let (old, u, new, w, w3) = (run[k], units[k], run[k + 1], led_of(run, units, k).0, led_of(run, units, k + 1).0);
+    crate::drained::lemma_unit_has(h, cfg, run, units, k);
+    let w2 = acts_next(old, u, new, w);
+    assert forall|j: int, i: int| 0 <= j < w3.ls.len() && acts_before(w, j).len() <= i < w3.ls[j].acts.len() && (#[trigger] w3.ls[j].acts[i]) is Reset
+        implies w3.ls[j].acts.len() == i + 1 by {
+        assert(w3.ls[j].acts == w2.ls[j].acts);
+        let _ = crate::client_reset::lemma_added_reset(old, u, new, w, j, i);
     }
+    reveal(resets_end);
 }
 
 /// A packet that the unit refused.
@@ -412,6 +428,7 @@ proof fn lemma_up_new(h: Seq<Ev>, cfg: SpecConfig, old: SpecServer, u: Unit, new
         heard_ok(new, w2),
         all_led(new, w2),
         all_drained(new, w2),
+        resets_end(w, w2),
         w2.who.contains_key(c),
         new.cfg == cfg,
         new.hist.is_prefix_of(h),
@@ -466,7 +483,19 @@ proof fn lemma_up_new(h: Seq<Ev>, cfg: SpecConfig, old: SpecServer, u: Unit, new
         lemma_refused_keys(h, cfg, new, w2, c, i);
         reveal(keys_gone);
     }
-    lemma_refused_unended(h, cfg, new, w2, c, i);
+    lemma_refused_unclosed(h, cfg, new, w2, c, i);
+    // Nor reset: not before the unit, and one that the unit added comes last.
+    assert(!was_reset(b)) by {
+        assert forall|x: int| 0 <= x < b.len() implies !((#[trigger] b[x]) is Reset) by {
+            assert(b[x] == m.acts[x]);
+            if x < n {
+                assert(a[x] == b[x]);
+            } else if b[x] is Reset {
+                reveal(resets_end);
+                assert(m.acts.len() == x + 1);
+            }
+        }
+    }
     reveal(up);
 }
 
@@ -504,6 +533,7 @@ proof fn lemma_step_has(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units
         lives_shut(run[k], led_of(run, units, k).0),
         all_drained(run[k], led_of(run, units, k).0),
         all_drained(run[k + 1], led_of(run, units, k + 1).0),
+        resets_end(led_of(run, units, k).0, led_of(run, units, k + 1).0),
         heard_ok(run[k + 1], led_of(run, units, k + 1).0),
         all_led(run[k + 1], led_of(run, units, k + 1).0),
 {
@@ -513,6 +543,7 @@ proof fn lemma_step_has(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units
     lemma_shut_upto(h, cfg, run, units, k);
     lemma_drained_upto(h, cfg, run, units, k);
     lemma_drained_upto(h, cfg, run, units, k + 1);
+    lemma_resets_end(h, cfg, run, units, k);
     crate::wrote::lemma_led_heard(h, cfg, run, units, k + 1);
     lemma_led_known(h, cfg, run, units, k + 1);
 }
