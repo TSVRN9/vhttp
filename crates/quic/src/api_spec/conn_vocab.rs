@@ -486,9 +486,8 @@ impl SpecConn {
     //# source address with the same Destination Connection ID field value, in
     //# which case it MAY continue to use the current connection ID with the
     //# new remote address while still sending from the same local address.
-    /// Path `q` holds DCID `c`, and any other path holding `c` is one the peer's own reuse of our CIDs joins to `q` (`cid_same`, over the
-    /// history of its packets). Of a `c` the peer issued once and not the zero-length one (`cid_tied`), which goes to every address of the
-    /// peer that chose it (RFC 9000 §5.1.1).
+    /// Path `q` holds DCID `c`, and any other path holding `c` is one the peer's own reuse of our CIDs joins to `q` (`cid_same`), of a `c`
+    /// the peer issued once and not the zero-length one (`cid_tied`), which goes to every address of the peer that chose it (§5.1.1).
     pub closed spec fn v_dcid_held(&self, q: PathId, c: Seq<u8>) -> bool {
         &&& self.paths.paths.has(q) && self.paths.paths.path(q).dcid == Some(c)
         &&& crate::api_spec::cid_hist::cid_tied(self.cids.peer_cids.received_cids(), c) ==> forall|r: PathId|
