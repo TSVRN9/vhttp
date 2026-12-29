@@ -754,6 +754,24 @@ proof fn lemma_chain_dropped(o: LdRun, n: LdRun, a: Paths, t: Paths, b: Seq<TlsC
     }
 }
 
+/// An entry that took both took loss recovery's history as `entry_ran` says.
+pub proof fn lemma_entry_moved_ran(o: LdRun, n: LdRun, a: Paths, t: Paths, b: Seq<TlsCall>, e: TlsCall, now: u64, hs: PathId, path: PathId)
+    requires
+        entry_moved(o, n, a, t, b, e, now, hs, path),
+    ensures
+        entry_ran(o, n, b, e, now),
+{
+    if let TlsCall::Got { p, seen, .. } = e {
+        let tp = ack_tp_in(b.take(seen as int));
+        let x = lemma_end_ld(o, n, a, t, hs, path, p, now, tp);
+        let none = Seq::<(PacketKind, SpecFrame)>::empty();
+        let fs = of_kind(p.kind, p.frames);
+        lemma_frames_nil(o, x, none, now, tp);
+        lemma_frames_cat(o, x, n, none, fs, now, tp);
+        assert(none + fs =~= fs);
+    }
+}
+
 /// The states the entries passed through (`log_moved`): `ts[k]`, recovery's history and the path table before entry `i + k`; a gap
 /// after the last of them ends at `(n, t)`. Each history is one `log_ran` allows where it stands.
 pub proof fn lemma_moved_states(o: LdRun, n: LdRun, a: Paths, t: Paths, b: Seq<TlsCall>, i: nat, now: u64, hs: PathId, path: PathId) -> (ts: Seq<(LdRun, Paths)>)
@@ -765,11 +783,16 @@ pub proof fn lemma_moved_states(o: LdRun, n: LdRun, a: Paths, t: Paths, b: Seq<T
         ts[0] == (o, a),
         may_gap(ts.last().0, n, ts.last().1, t, hs, path),
         forall|k: int| 0 <= k < b.len() - i ==> entry_moved(ts[k].0, (#[trigger] ts[k + 1]).0, ts[k].1, ts[k + 1].1, b.take(i + k), b[i + k], now, hs, path),
+        forall|k: int| 0 <= k < b.len() - i ==> entry_ran(ts[k].0, (#[trigger] ts[k + 1]).0, b.take(i + k), b[i + k], now),
         forall|k: int| 0 <= k < ts.len() ==> log_ran(o, (#[trigger] ts[k]).0, b.take(i + k), i, now),
 {
     reveal(log_moved);
     let (m, q) = choose|m: LdRun, q: Paths| #[trigger] log_ents(o, m, a, q, b, i, now, hs, path) && may_gap(m, n, q, t, hs, path);
-    lemma_ents_states(o, m, a, q, b, i, now, hs, path)
+    let ts = lemma_ents_states(o, m, a, q, b, i, now, hs, path);
+    assert forall|k: int| 0 <= k < b.len() - i implies entry_ran(ts[k].0, (#[trigger] ts[k + 1]).0, b.take(i + k), b[i + k], now) by {
+        lemma_entry_moved_ran(ts[k].0, ts[k + 1].0, ts[k].1, ts[k + 1].1, b.take(i + k), b[i + k], now, hs, path);
+    }
+    ts
 }
 
 proof fn lemma_ents_states(o: LdRun, n: LdRun, a: Paths, t: Paths, b: Seq<TlsCall>, i: nat, now: u64, hs: PathId, path: PathId) -> (ts: Seq<(LdRun, Paths)>)

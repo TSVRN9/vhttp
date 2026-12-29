@@ -46,7 +46,7 @@ pub open spec fn frame_kept(h: Seq<Ev>, q: Seq<Act>, o: Act, n: int, pa: Paths, 
 
 /// The acts with the first `n + 1` frames validate what they did with the first `n`, and where the frame is a PATH_RESPONSE, the
 /// addresses that its data was sent to.
-proof fn lemma_cut_valid(h: Seq<Ev>, q: Seq<Act>, o: Act, n: int, to: Addr)
+pub(crate) proof fn lemma_cut_valid(h: Seq<Ev>, q: Seq<Act>, o: Act, n: int, to: Addr)
     requires
         o is Opened,
         0 <= n < o->Opened_p.frames.len(),
@@ -126,7 +126,7 @@ proof fn lemma_cut_valid(h: Seq<Ev>, q: Seq<Act>, o: Act, n: int, to: Addr)
 }
 
 /// A challenge sent to an address is one the acts asked there, whatever is being opened.
-proof fn lemma_cut_asked(h: Seq<Ev>, q: Seq<Act>, o: Act, n: int, d: Seq<u8>, to: Addr)
+pub(crate) proof fn lemma_cut_asked(h: Seq<Ev>, q: Seq<Act>, o: Act, n: int, d: Seq<u8>, to: Addr)
     requires
         o is Opened,
     ensures
