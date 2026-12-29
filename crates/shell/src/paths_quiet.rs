@@ -539,47 +539,81 @@ pub open spec fn quiet_from(h: Seq<Ev>, b: Seq<Act>, t: Seq<Act>, r: LdRun, o: i
     &&& apart_all(pkts(h, b + t))
 }
 
-/// A packet in flight at the end is one of `of_tab`.
-#[verifier::spinoff_prover]
-proof fn lemma_quiet_of(h: Seq<Ev>, b: Seq<Act>, t: Seq<Act>, r: LdRun, o: int, m: Map<PathId, Addr>, k: PacketKind, y: int)
+/// The records that the unit has sent by the `j`th step are the flights of `a` after those of `b`.
+pub open spec fn sent_by(h: Seq<Ev>, b: Seq<Act>, a: Seq<Act>, r: LdRun, j: int, m: Map<PathId, Addr>) -> bool {
+    let (s, f) = (sents(r.steps.take(j)), flights(h, a));
+    &&& s.len() <= f.len()
+    &&& forall|n: int| flights(h, b).len() <= n < s.len() ==> recorded(#[trigger] s[n], f[n], m)
+}
+
+/// What holds at the `j`th step of a unit whose acts before it were `b`, and `b + t` by then.
+pub open spec fn tab_from(h: Seq<Ev>, b: Seq<Act>, t: Seq<Act>, r: LdRun, o: int, j: int, m: Map<PathId, Addr>) -> bool {
+    &&& since(r, o, j)
+    &&& 0 <= o <= j <= r.steps.len()
+    &&& still_shut(t)
+    &&& addrs_apart(m)
+    &&& sents(r.steps.take(o)).len() == flights(h, b).len()
+    &&& sent_by(h, b, b + t, r, j, m)
+    &&& apart_all(pkts(h, b + t))
+}
+
+/// Every record in flight at the `j`th step of a unit that hears no datagram is of `of_tab`, given those before the unit (RFC 9002
+/// §A.1: what a loss pass of the unit reads). `b + t` is any acts that hold what it had sent by that step.
+pub proof fn lemma_quiet_tab_at(h: Seq<Ev>, b: Seq<Act>, t: Seq<Act>, r: LdRun, o: int, j: int, m: Map<PathId, Addr>, k: PacketKind)
     requires
-        quiet_from(h, b, t, r, o, m),
-        since(r, o, r.steps.len() as int),
+        ld_ok(r),
+        0 <= o <= j <= r.steps.len(),
+        forall|v: int| o <= v < r.steps.len() ==> mild((#[trigger] r.steps[v]).act),
+        still_shut(t),
+        addrs_apart(m),
+        sents(r.steps.take(o)).len() == flights(h, b).len(),
+        sent_by(h, b, b + t, r, j, m),
+        apart_all(pkts(h, b + t)),
         forall|x: int| 0 <= x < r.at(o).fl[sp(k)].len() ==> #[trigger] of_tab(h, b, k, r.at(o), m, x),
-        0 <= y < r.now_state().fl[sp(k)].len(),
     ensures
-        of_tab(h, b + t, k, r.now_state(), m, y),
+        forall|y: int| 0 <= y < r.at(j).fl[sp(k)].len() ==> #[trigger] of_tab(h, b + t, k, r.at(j), m, y),
 {
-    let len = r.steps.len() as int;
-    let z = r.now_state().fl[sp(k)][y];
-    assert(r.at(len) == r.now_state());
-    assert(from_old(r, o, len, k, z)) by {
+    lemma_since(r, o, j);
+    assert forall|y: int| 0 <= y < r.at(j).fl[sp(k)].len() implies #[trigger] of_tab(h, b + t, k, r.at(j), m, y) by {
+        lemma_quiet_of(h, b, t, r, o, j, m, k, y);
+    }
+}
+
+#[verifier::spinoff_prover]
+proof fn lemma_quiet_of(h: Seq<Ev>, b: Seq<Act>, t: Seq<Act>, r: LdRun, o: int, j: int, m: Map<PathId, Addr>, k: PacketKind, y: int)
+    requires
+        tab_from(h, b, t, r, o, j, m),
+        forall|x: int| 0 <= x < r.at(o).fl[sp(k)].len() ==> #[trigger] of_tab(h, b, k, r.at(o), m, x),
+        0 <= y < r.at(j).fl[sp(k)].len(),
+    ensures
+        of_tab(h, b + t, k, r.at(j), m, y),
+{
+    let z = r.at(j).fl[sp(k)][y];
+    assert(from_old(r, o, j, k, z)) by {
         reveal(since);
     }
     if exists|x: int| 0 <= x < r.at(o).fl[sp(k)].len() && same_sent(#[trigger] r.at(o).fl[sp(k)][x], z) {
         let x = choose|x: int| 0 <= x < r.at(o).fl[sp(k)].len() && same_sent(#[trigger] r.at(o).fl[sp(k)][x], z);
         assert(of_tab(h, b, k, r.at(o), m, x));
-        lemma_of_old(h, b, t, r, o, m, k, x, y);
+        lemma_of_old(h, b, t, r, o, j, m, k, x, y);
     } else {
-        lemma_of_new(h, b, t, r, o, m, k, y);
+        lemma_of_new(h, b, t, r, o, j, m, k, y);
     }
 }
 
 #[verifier::spinoff_prover]
-proof fn lemma_of_old(h: Seq<Ev>, b: Seq<Act>, t: Seq<Act>, r: LdRun, o: int, m: Map<PathId, Addr>, k: PacketKind, x: int, y: int)
+proof fn lemma_of_old(h: Seq<Ev>, b: Seq<Act>, t: Seq<Act>, r: LdRun, o: int, j: int, m: Map<PathId, Addr>, k: PacketKind, x: int, y: int)
     requires
         still_shut(t),
-        since(r, o, r.steps.len() as int),
+        since(r, o, j),
         of_tab(h, b, k, r.at(o), m, x),
-        0 <= y < r.now_state().fl[sp(k)].len(),
-        same_sent(r.at(o).fl[sp(k)][x], r.now_state().fl[sp(k)][y]),
+        0 <= y < r.at(j).fl[sp(k)].len(),
+        same_sent(r.at(o).fl[sp(k)][x], r.at(j).fl[sp(k)][y]),
     ensures
-        of_tab(h, b + t, k, r.now_state(), m, y),
+        of_tab(h, b + t, k, r.at(j), m, y),
 {
     hide(too_old);
-    let len = r.steps.len() as int;
-    let (s, n) = (r.at(o), r.now_state());
-    assert(r.at(len) == n);
+    let (s, n) = (r.at(o), r.at(j));
     let (u, z) = (s.fl[sp(k)][x], n.fl[sp(k)][y]);
     reveal(of_tab);
     assert(s.v.cc.contains_key(u.path));
@@ -596,41 +630,39 @@ proof fn lemma_of_old(h: Seq<Ev>, b: Seq<Act>, t: Seq<Act>, r: LdRun, o: int, m:
 
 /// ... and one sent in the unit.
 #[verifier::spinoff_prover]
-proof fn lemma_of_new(h: Seq<Ev>, b: Seq<Act>, t: Seq<Act>, r: LdRun, o: int, m: Map<PathId, Addr>, k: PacketKind, y: int)
+proof fn lemma_of_new(h: Seq<Ev>, b: Seq<Act>, t: Seq<Act>, r: LdRun, o: int, j: int, m: Map<PathId, Addr>, k: PacketKind, y: int)
     requires
-        quiet_from(h, b, t, r, o, m),
-        since(r, o, r.steps.len() as int),
-        from_old(r, o, r.steps.len() as int, k, r.now_state().fl[sp(k)][y]),
-        !exists|x: int| 0 <= x < r.at(o).fl[sp(k)].len() && same_sent(#[trigger] r.at(o).fl[sp(k)][x], r.now_state().fl[sp(k)][y]),
-        0 <= y < r.now_state().fl[sp(k)].len(),
+        tab_from(h, b, t, r, o, j, m),
+        from_old(r, o, j, k, r.at(j).fl[sp(k)][y]),
+        !exists|x: int| 0 <= x < r.at(o).fl[sp(k)].len() && same_sent(#[trigger] r.at(o).fl[sp(k)][x], r.at(j).fl[sp(k)][y]),
+        0 <= y < r.at(j).fl[sp(k)].len(),
     ensures
-        of_tab(h, b + t, k, r.now_state(), m, y),
+        of_tab(h, b + t, k, r.at(j), m, y),
 {
     hide(too_old);
-    let len = r.steps.len() as int;
-    let s = r.now_state();
+    let s = r.at(j);
     let z = s.fl[sp(k)][y];
-    assert(r.at(len) == s);
-    assert(r.steps.take(len) =~= r.steps);
-    let n = choose|n: int| sents(r.steps.take(o)).len() <= n < sents(r.steps.take(len)).len() && (#[trigger] sents(r.steps.take(len))[n]).0 == k
-        && same_sent(sents(r.steps.take(len))[n].1, z) && r.at(len).v.cc.contains_key(z.path) && z.epoch == r.at(len).v.cc[z.path].epoch && z.time
-        <= r.at(len).clock;
-    let i = lemma_sent_pkt(h, b, t, r, m, k, n, z);
-    let x = pkts(h, b + t)[i];
-    lemma_shut_old(h, b, t, x);
+    let n = choose|n: int| sents(r.steps.take(o)).len() <= n < sents(r.steps.take(j)).len() && (#[trigger] sents(r.steps.take(j))[n]).0 == k
+        && same_sent(sents(r.steps.take(j))[n].1, z) && r.at(j).v.cc.contains_key(z.path) && z.epoch == r.at(j).v.cc[z.path].epoch && z.time
+        <= r.at(j).clock;
+    let x = sents(r.steps.take(j))[n];
+    assert(recorded(x, flights(h, b + t)[n], m));
+    let i = lemma_sent_pkt(h, b, t, x, m, k, n, z);
+    let p = pkts(h, b + t)[i];
+    lemma_shut_old(h, b, t, p);
     lemma_unsent_young(h, b, t, i);
     reveal(of_tab);
 }
 
 /// The packet of the unit's `n`th record, among those that it sent.
 #[verifier::spinoff_prover]
-proof fn lemma_sent_pkt(h: Seq<Ev>, b: Seq<Act>, t: Seq<Act>, r: LdRun, m: Map<PathId, Addr>, k: PacketKind, n: int, z: SpecRecord) -> (i: int)
+proof fn lemma_sent_pkt(h: Seq<Ev>, b: Seq<Act>, t: Seq<Act>, x: (PacketKind, SpecRecord), m: Map<PathId, Addr>, k: PacketKind, n: int, z: SpecRecord) -> (i: int)
     requires
-        tied(sents(r.steps), flights(h, b + t), m),
         addrs_apart(m),
-        flights(h, b).len() <= n < sents(r.steps).len(),
-        sents(r.steps)[n].0 == k,
-        same_sent(sents(r.steps)[n].1, z),
+        flights(h, b).len() <= n < flights(h, b + t).len(),
+        recorded(x, flights(h, b + t)[n], m),
+        x.0 == k,
+        same_sent(x.1, z),
     ensures
         pkts(h, b).len() <= i < pkts(h, b + t).len(),
         pkts(h, b + t)[i].k == k,
@@ -640,10 +672,7 @@ proof fn lemma_sent_pkt(h: Seq<Ev>, b: Seq<Act>, t: Seq<Act>, r: LdRun, m: Map<P
     lemma_cat_flights(h, b, t);
     lemma_cat_pkts(h, b, t);
     let fs = flights(h, b + t);
-    let (x, f) = (sents(r.steps)[n], fs[n]);
-    assert(sents(r.steps).len() == fs.len() && recorded(x, f, m)) by {
-        reveal(tied);
-    }
+    let f = fs[n];
     let q = choose|q: PathId| #[trigger] m.contains_key(q) && m[q] == f.to && carries(x, f.p, path_slot(q), f.t);
     crate::paths_calm::lemma_own_slot(m, q);
     assert(path_slot(q) == q) by {
@@ -793,8 +822,16 @@ pub proof fn lemma_quiet_space(h: Seq<Ev>, b: Seq<Act>, t: Seq<Act>, r: LdRun, o
     }
     let a = b + t;
     lemma_shut_frames(h, b, t);
+    assert(r.steps.take(len) =~= r.steps);
+    assert(sents(r.steps).len() == flights(h, a).len()) by {
+        reveal(tied);
+    }
+    assert forall|n: int| flights(h, b).len() <= n < sents(r.steps).len() implies recorded(#[trigger] sents(r.steps)[n], flights(h, a)[n], m) by {
+        reveal(tied);
+    }
+    assert(tab_from(h, b, t, r, o, len, m));
     assert forall|y: int| 0 <= y < s.fl[sp(k)].len() implies #[trigger] of_tab(h, a, k, s, m, y) by {
-        lemma_quiet_of(h, b, t, r, o, m, k, y);
+        lemma_quiet_of(h, b, t, r, o, len, m, k, y);
     }
     assert forall|v: int| 0 <= v < pkts(h, a).len() && (#[trigger] pkts(h, a)[v]).k == k && pkts(h, a)[v].counts implies undecided(a)(pkts(h, a)[v]) == aloft_at(
         s.fl[sp(k)], pkts(h, a)[v], m) by {

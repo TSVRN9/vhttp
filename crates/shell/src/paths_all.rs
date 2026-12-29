@@ -138,7 +138,7 @@ proof fn lemma_apart_at_view(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, 
 
 /// The two views' ledgers, and what the unit's steps and acts are to them.
 #[verifier::spinoff_prover]
-proof fn lemma_quiet_start(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, i: int, c: ConnId) -> (t: Seq<Act>)
+pub proof fn lemma_quiet_start(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, i: int, c: ConnId) -> (t: Seq<Act>)
     requires
         server_ok_run(h, cfg, run, units),
         0 <= i < units.len(),
