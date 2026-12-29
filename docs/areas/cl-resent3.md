@@ -25,3 +25,7 @@ A way to it, not yet proved:
 
 - `act_ok::sent_left` is `window_left` alone: the merge of cl-resent2 had kept a call of `packet_left`, which that branch removed.
 - `gone_first::lemma_run_first` was at 8.84M of the 8M cap on the merged tree; split (`lemma_run_unit`).
+
+Checked, on the merged tree: `scripts/quick.sh` of h3, quictls and quic whole on seed 0; `quick.sh shell` whole on seed 0, whose one failure was
+that lemma, and `shell/gone_first` after the split on seeds 0-4; `cargo test -p shell -p quic -p quictls -p h3`; textgate, proof-callers,
+exec-callers, check-quotes, duvet, stub-gate and citations. `scripts/carryovers.sh` and `requirements.sh` need history this clone does not have.
