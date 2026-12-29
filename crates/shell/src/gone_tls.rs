@@ -1433,7 +1433,6 @@ proof fn lemma_born_mild(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, unit
         }),
 {
     hide(server_ok_run);
-    hide(accepted_ok);
     let q = run[m + 1].slots[c].q;
     let l = ls[j];
     let a = l.acts.drop_last();
@@ -1506,7 +1505,6 @@ proof fn lemma_born_step(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, unit
         }),
 {
     hide(server_ok_run);
-    hide(accepted_ok);
     let (old, new) = (run[m], run[m + 1]);
     let (w, w1) = (led_of(run, units, m).0, led_of(run, units, m + 1).0);
     let q = new.slots[c].q;
