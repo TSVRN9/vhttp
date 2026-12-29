@@ -2212,6 +2212,7 @@ proof fn lemma_sat_open_inv_a(w: SatOpen, p: SatOpenParts)
     hide(sat_open_base);
     lemma_sat_open_inv_a1(w, p);
     lemma_sat_open_inv_a2(w, p);
+    lemma_sat_open_inv_a3(w, p);
 }
 
 #[verifier::spinoff_prover]
@@ -2237,6 +2238,38 @@ proof fn lemma_sat_open_inv_a2(w: SatOpen, p: SatOpenParts)
         sat_open_base(w, p),
     ensures
         conn_inv(w.zd),
+{
+    lemma_sat_open_ld(w, p);
+    crate::api_spec::ld_run::lemma_sat_ld();
+    lemma_sat_open_limits(w, p);
+    lemma_sat_ev_data(w.tp, p);
+    lemma_sat_open_tied(w, p);
+    // What `zd` takes of `lemma_sat_open_inv1`'s preconditions, in groups: left to the call, Z3's search is seed-unstable.
+    let z = w.zd;
+    assert(sat_crx(z.crypto.crx_i) && sat_crx(z.crypto.crx_h) && sat_crx(z.crypto.crx_1) && sat_ctx(z.crypto.ctx_i) && sat_ctx(z.crypto.ctx_h));
+    assert(z.hs.ids@.client_scid.len() == 0 && z.hs.local_tp == w.tp && server_tp_wf(w.tp@) && local_tp_ok(w.tp@) && z.hs.hs_path == 0);
+    assert(z.streams.dead is None && z.streams.events.len() <= EV_CAP && crate::streams::ev_bytes(z.streams.events) <= crate::streams::EV_DATA_CAP as nat);
+    assert(z.streams.streams matches Some(s) ==> s.wf() && s.peer_limit(true) == w.tp.initial_max_streams_bidi
+        && s.peer_limit(false) == w.tp.initial_max_streams_uni && ev_match(s, event_views(z.streams.events)));
+    assert(z.streams.streams matches Some(s) ==> (z.hs.peer_tp matches Some(q) && grants_from(s.grants_spec(), q@) && s.grants_spec().fs.len() == 0));
+    assert(sat_tops(z));
+    assert(crate::conn::n9_polled(z));
+    assert(z.paths.paths.wf() && z.paths.paths.active_spec() == 0 && z.paths.paths.ids() == seq![0u64]);
+    assert(z.paths.paths.path(0).dcid is None && z.paths.paths.retired_spec() == Map::<u64, SpecPath>::empty()
+        && sat_trace(z.paths.paths.path(0).amp_trace) && z.paths.paths.path(0).chals.len() == 0);
+    assert(crate::conn::conn_ld_ok(z));
+    assert(crate::api_spec::ld_told::sat_run(z.ld) && crate::api_spec::ld_acked::ackless(z.rx_log));
+    assert(crate::rfc_conn::conn_tied(z));
+    assert(sat_unsent(z.lc.lc) && z.cids.local_cids.active_spec().len() == 1 && z.cids.cid_updates.len() == 0);
+    assert(z.lc.lc.phase_spec() is Open ==> crate::api_spec::conn_held::none_marked(z));
+    lemma_sat_open_inv1(w.zd, w.tp);
+}
+
+#[verifier::spinoff_prover]
+proof fn lemma_sat_open_inv_a3(w: SatOpen, p: SatOpenParts)
+    requires
+        sat_open_base(w, p),
+    ensures
         conn_inv(w.zx),
 {
     lemma_sat_open_ld(w, p);
@@ -2244,7 +2277,6 @@ proof fn lemma_sat_open_inv_a2(w: SatOpen, p: SatOpenParts)
     lemma_sat_open_limits(w, p);
     lemma_sat_ev_data(w.tp, p);
     lemma_sat_open_tied(w, p);
-    lemma_sat_open_inv1(w.zd, w.tp);
     lemma_sat_open_inv1(w.zx, w.tp);
 }
 
