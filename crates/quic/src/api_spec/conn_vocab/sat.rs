@@ -270,17 +270,42 @@ proof fn lemma_sat_pns(z: SpecConn)
     }
 }
 
+/// The witnesses' histories have the one controller, of slot 0.
+proof fn lemma_sat_one_slot(r: crate::api_spec::ld_run::LdRun)
+    requires
+        crate::api_spec::ld_told::sat_run(r),
+    ensures
+        forall|x: PathId| #[trigger] r.now_state().v.cc.contains_key(x) <==> x == 0,
+{
+    reveal(crate::api_spec::ld_run::sat_d1);
+    reveal(crate::api_spec::ld_run::sat_d2);
+    reveal(crate::api_spec::ld_run::sat_d3);
+}
+
 /// Of one packet received none is before the last, and the handshake's path is held.
 proof fn lemma_sat_held(z: SpecConn)
     requires
         z.rx_log.len() <= 1,
         z.paths.paths.ids() == seq![0u64],
         z.hs.hs_path == 0,
+        crate::api_spec::ld_told::sat_run(z.ld),
     ensures
         crate::api_spec::held::hs_logged(z),
         crate::api_spec::held::one_path(z),
         z.paths.paths.has(z.hs.hs_path),
+        crate::api_spec::held::rec_paths(z),
 {
+    assert(crate::api_spec::held::rec_paths(z)) by {
+        reveal(crate::api_spec::held::rec_paths);
+        crate::api_spec::evict::lemma_slots(z.paths.paths.ids());
+        let ids = z.paths.paths.ids();
+        lemma_sat_one_slot(z.ld);
+        assert(ids =~= seq![0u64]);
+        assert(crate::api_spec::evict::slots(ids) =~= seq![0u64]);
+        assert forall|s: PathId| #[trigger] crate::api_spec::evict::slots(ids).contains(s) <==> z.ld.now_state().v.cc.contains_key(s) by {
+            assert(seq![0u64][0] == 0u64);
+        }
+    }
     reveal(crate::api_spec::held::hs_logged);
     reveal(crate::api_spec::held::one_path);
     assert(z.paths.paths.ids()[0] == 0u64);

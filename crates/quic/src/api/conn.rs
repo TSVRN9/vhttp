@@ -197,6 +197,8 @@ pub open spec fn conn_inv(v: SpecConn) -> bool {
     &&& crate::api_spec::conn_crypt::ctx_sound(v)
     // RFC 9000 §9: no other path than the handshake's until the handshake is complete.
     &&& crate::api_spec::held::one_path(v)
+    // RFC 9002 A.1: an estimator and a controller only for the slot of a path held.
+    &&& crate::api_spec::held::rec_paths(v)
     // RFC 9002 §6.2.1: the probe timeout is at least the granularity, so a period of it from `now` ends later.
     &&& v.v_pto_spec() > 0
     // RFC 9002 §7.7: the burst limit never stops an Open connection with nothing in flight.

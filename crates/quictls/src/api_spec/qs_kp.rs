@@ -500,6 +500,13 @@ pub open spec fn unopened_stood(o: SpecQuicServer, s: SpecQuicServer, d: Seq<u8>
     o.stash is Some && hs_waits(s) && opened_none(o, d, now) ==> crypto_stood(o, s)
 }
 
+/// Without the 1-RTT keys before the datagram, its first pass left the handshake's path alone in the table of a connection
+/// still open.
+pub open spec fn young_first(old: SpecQuicServer, s1: SpecQuicServer) -> bool {
+    !old.v_conn_spec().v_live(PacketKind::OneRtt) && s1.h3s.conn.v_phase_spec() is Open
+        ==> forall|x: PathId| #[trigger] s1.h3s.conn.paths.paths.has(x) ==> x == old.h3s.conn.hs.hs_path
+}
+
 /// `receive_mid` with the key phase: the pipeline opens under the key phase (`h3s_step_receive_kp`), as does the
 /// refeed; TLS's steps and `settle` open nothing (`qs_kp_glue`); AEAD_LIMIT_REACHED closes when due before `settle`
 /// (`s3c`).
@@ -538,6 +545,8 @@ pub open spec fn receive_mid_kp(
     &&& rx_logged(old, s1, d)
     // ... with what each made of loss recovery and the paths, one after another (row mm-rec-paths)
     &&& super::qs_ran::conn_moved(old.h3s.conn, s1.h3s.conn, old.log, s1.log, path)
+    // RFC 9000 §9: before the handshake is complete the pass leaves the handshake's path alone in the table
+    &&& young_first(old, s1)
     // ... at the place in the datagram where the walk found it
     &&& super::qs_drops::rx_placed(old, s1, d, path, now, r.conn)
     // TLS's step on the CRYPTO bytes the datagram added; it keeps the stash
