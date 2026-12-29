@@ -147,3 +147,21 @@ equal draws of one timer are a repeat as `id_draw_repeated` counts it.
 Next brick, from reading only: a refused timer draw gives `id_draw_repeated`. It needs each ID of `ever_spec` to be a draw of the history
 (`ever_spec` is `issued_g` where `reset_inv`'s log is fresh, as `units_g::qsg_needs` shows inside a unit; `turn_lives::lemma_drawn_known` dates a
 draw; `unlucky::lemma_held_drawn` has the same-turn split for a dropped datagram).
+
+### Session newid3 (2026-12-29)
+
+Done:
+
+- `shell::new_ids::lemma_ids_before`: an open connection past its handshake holds only IDs drawn before the turn, or of the turn's first pool.
+  A connection the turn's datagram opened has not completed its handshake (`quictls::qsg::born_unkeyed`).
+- `shell::new_ids::lemma_refused_repeats`: a refused timer draw repeats an ID or token drawn before the turn or of the same pool
+  (`new_ids::repeats`, the body of `id_draw_repeated` at that turn).
+- For them: `unit_turn` of a timer asks `routes_held` and `timer_fresh` (its four draws are new to the table; `server.rs` proves it);
+  `conn_inv` and `conn_step_on_timeout` say `local_cids.issued() == issued_g`.
+
+Left:
+
+- *refused and unheard owes none*: `redue::lemma_due` + `lemma_refused_repeats` give `id_draw_repeated` (an `Act::Opened` only if `rx_log` grew).
+- *due at a clock read*: keeps(v, c, NewId) is false, so the case must be excused. A redraw that time made due had a refusal before (excused). One
+  a datagram armed and `serve_again` skipped needs that fact in the run (a model obligation the server proves).
+- *the excuse*.
