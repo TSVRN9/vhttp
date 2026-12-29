@@ -129,3 +129,12 @@ At `lemma_held_bare`: `quick.sh` on `shell/{gone_paths,gone_paths_took}` (seed 0
   strengthened specs: `timeout_step` ensures `trs_lawful`; the shell's calls (`send_response`, `send_body`, `goaway`, `end`, `retire`) and the
   reset candidate ensure the paths unchanged.
 - `road_held::lemma_born_road`: a connection's first unit gives `road_view` at the view after it.
+
+## Open row: an answer got before its challenge was sent
+
+`master::challenged(.., answered = true)` asks only that a PATH_RESPONSE with the challenge's bytes is among `frames_in(a)`, earlier
+ones included, and no premise stops one life drawing the same 8 bytes twice (`draws_apart` speaks of two lives). Such a run: the acts
+hold the path to `x` failed, the server has not yet run its timers, and it sends `x` a challenge whose bytes a response already held.
+`path_failed(.., x)` then turns false and `road_view` does not hold. The quiet units (`shell/road_units.rs`, `quiet`) ask that a sent
+challenge has no response among the frames got: that condition is open. How an answer counts for a challenge is pathact's definition
+(being changed with the owner's approval).
