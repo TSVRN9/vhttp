@@ -2426,6 +2426,60 @@ impl Connection {
             }
             return a;
         }
+        self.leave_active(a, cur.as_slice(), Tracked(bud))
+    }
+
+    /// `rewrite_active` with no ID left for `a`, which keeps none of the peer's it may send with: home, or closed silently (apart for
+    /// the rlimit).
+    #[verifier::spinoff_prover]
+    fn leave_active(&mut self, a: PathId, cur: &[u8], Tracked(bud): Tracked<&mut Budget>) -> (r: PathId)
+        requires
+            old(bud).n() >= c_home() + c_path_walk(),
+            old(self).wf_rest(),
+            old(self).dcids_weak(),
+            a == old(self).paths.active_spec(),
+            !old(self).not_stale(a),
+            cur@.len() <= MAX_CID_LEN,
+            peer_has_cid(old(self).peer_cids.entries(), cur@),
+            forall|i: int| 0 <= i < old(self).peer_cids.entries().len() ==> (#[trigger] old(self).peer_cids.entries()[i]).3,
+            old(self).two_paths(),
+        ensures
+            final(bud).asked() <= old(bud).asked() + m_cid(),
+            old(bud).n() - final(bud).n() <= c_home() + c_path_walk(),
+            // C8: a close here is silent (`close_silently`), so it sends no code.
+            final(self).phase_spec() is Closing ==> final(self).lc == old(self).lc,
+            final(self).close_spec() == old(self).close_spec() && final(self).closes() == old(self).closes(),
+            Connection::n9_kept(*old(self), *final(self)),
+            final(self).amp_grew(*old(self)),
+            final(self).wf_rest(),
+            final(self).dcids_weak(),
+            final(self).frames_kept(*old(self)),
+            final(self).paths.active_spec() == r,
+            final(self).not_stale(r),
+            final(self).paths.ids() == old(self).paths.ids(),
+            // It moves only to a path it may send on, and closes only when there is none.
+            r != a ==> final(self).lc == old(self).lc && old(self).is_home(r),
+            final(self).lc == old(self).lc || final(self).phase_spec() is Closed && final(self).stranded(),
+            (exists|i: int|
+                0 <= i < old(self).peer_cids.entries().len() && !(
+                #[trigger] old(self).peer_cids.entries()[i]).3) ==> kept(
+                old(self).paths,
+                final(self).paths,
+                a,
+            ),
+            !kept(old(self).paths, final(self).paths, a) ==> final(self).phase_spec() is Closed || r != a,
+            Connection::rs_kept(*old(self), *final(self)),
+            Connection::streams_cut(*old(self), *final(self)),
+            // QC6-LIFT (CONN-ACK).
+            Connection::rx_quiet_any(*old(self), *final(self)),
+            Connection::crx_kept(*old(self), *final(self)),
+    {
+        hide(kept);
+        proof { reveal(parts::wf_parts); }
+        proof {
+            self.paths.lemma_wf();
+            self.peer_cids.lemma_wf();
+        }
         if let Some(v) = self.other_home(a, Tracked(bud)) {
             self.go_home(v);
             return v;
@@ -2435,7 +2489,7 @@ impl Connection {
                 assert forall|r: PathId| #[trigger] self.paths.has(r) && r != self.paths.active_spec() implies !self.is_home(r) by {}
             }
         }
-        self.strand_active(a, cur.as_slice(), Tracked(bud));
+        self.strand_active(a, cur, Tracked(bud));
         a
     }
 
