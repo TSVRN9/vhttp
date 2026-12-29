@@ -458,6 +458,7 @@ impl Connection {
             final(self).crypto_end_spec(PacketKind::Initial) == old(self).crypto_end_spec(PacketKind::Initial),
             drained_kept(*final(self), *old(self)),
             Connection::streams_opened(*old(self), *final(self)),
+            !(old(self).phase_spec() is Open) ==> final(self).peer_tp == old(self).peer_tp,
             old(self).peer_tp is Some ==> final(self).peer_tp == old(self).peer_tp,
             !(old(self).phase_spec() is Open) ==> final(self).streams == old(self).streams,
     {
