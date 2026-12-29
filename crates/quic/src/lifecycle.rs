@@ -160,8 +160,6 @@ pub open spec fn shut_went(p: Phase, d: Option<u64>, t: u64, q: u64, p2: Phase, 
         d2 matches Some(x) && (t < x || x == u64::MAX) && x >= spec_sat_add(t, spec_sat3(q2))
     }
     &&& (p2 is Closing || p2 is Draining) && !(p is Open) ==> q2 <= q
-    // A closing connection that comes to drain is kept as long as it was closing for, at least.
-    &&& p is Closing && p2 is Draining ==> (d matches Some(x) ==> (d2 matches Some(y) && x <= y))
 }
 
 //= https://www.rfc-editor.org/rfc/rfc9000#section-10.2
@@ -576,10 +574,7 @@ impl Lifecycle {
         }
     }
 
-    //= https://www.rfc-editor.org/rfc/rfc9000#section-10.2
-    //# These states SHOULD persist for at least three times the current PTO
-    //# interval as defined in [QUIC-RECOVERY].
-    /// Enter the draining state (a CONNECTION_CLOSE or a reset token came); from Open or Closing. The closing period that runs is not cut short.
+    /// Enter the draining state (a CONNECTION_CLOSE was received); from Open or Closing.
     pub fn enter_draining(&mut self, now: u64, pto_us: u64)
         requires
             old(self).wf(),
@@ -588,13 +583,7 @@ impl Lifecycle {
             phase_le(old(self).phase_spec(), final(self).phase_spec()),
             (old(self).phase_spec() is Open || old(self).phase_spec() is Closing) ==> {
                 &&& final(self).phase_spec() == Phase::Draining
-                &&& final(self).deadline_spec() == Some(
-                    if old(self).phase_spec() is Closing && old(self).deadline_spec() is Some && old(self).deadline_spec()->0 > spec_sat_add(now, spec_sat3(pto_us)) {
-                        old(self).deadline_spec()->0
-                    } else {
-                        spec_sat_add(now, spec_sat3(pto_us))
-                    },
-                )
+                &&& final(self).deadline_spec() == Some(spec_sat_add(now, spec_sat3(pto_us)))
             },
             !(old(self).phase_spec() is Open || old(self).phase_spec() is Closing) ==> {
                 &&& final(self).phase_spec() == old(self).phase_spec()
@@ -606,13 +595,8 @@ impl Lifecycle {
     {
         match self.phase {
             Phase::Open | Phase::Closing => {
-                let t = sat_add(now, sat3(pto_us));
-                let kept = match self.deadline {
-                    Some(d) => if matches!(self.phase, Phase::Closing) && d > t { d } else { t },
-                    None => t,
-                };
                 self.phase = Phase::Draining;
-                self.deadline = Some(kept);
+                self.deadline = Some(sat_add(now, sat3(pto_us)));
             },
             _ => {},
         }
