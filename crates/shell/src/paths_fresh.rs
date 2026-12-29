@@ -35,6 +35,13 @@ use quictls::api_spec::qs_ran::{ack_tp_in, entry_moved, entry_ran, lemma_may_cat
 #[cfg(verus_keep_ghost)]
 use crate::paths_heard::{chain_of, lemma_chain_has};
 use quic::path::Paths;
+#[cfg(verus_keep_ghost)]
+use crate::paths_agree::near_agree;
+#[cfg(verus_keep_ghost)]
+use crate::paths_resp::frame_agree;
+#[cfg(verus_keep_ghost)]
+use crate::amps::asked_to;
+use quic::frame::SpecFrame;
 use quictls::glue::TlsCall;
 use quic::api_spec::ld_run::{LdAct, LdRun, LdState};
 use quic::datagram::PathId;
@@ -396,6 +403,76 @@ pub proof fn lemma_split_view(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>,
         }
     }
     lemma_view_fresh(h, cfg, l, a, e.now_state(), c.now_state(), m0, path, from);
+}
+
+/// The table that gained a path agrees with the acts as the one before did: the new path is unvalidated and asks nothing, and the
+/// acts had not validated its address (RFC 9000 §8.2.1, §9.3).
+#[verifier::spinoff_prover]
+pub proof fn lemma_new_agree(h: Seq<Ev>, a: Seq<Act>, e: LdRun, c: LdRun, p: Paths, q: Paths, hs: PathId, path: PathId, m0: Map<PathId, Addr>, from: Addr)
+    requires
+        may_gap(e, c, p, q, hs, path),
+        !p.has(path),
+        q.has(path),
+        forall|x: PathId| #[trigger] q.has(x) <==> p.has(x) || x == path,
+        hs != path,
+        !validated(h, a, from),
+        !m0.contains_key(path),
+    ensures
+        near_agree(h, a, p, hs, m0) ==> near_agree(h, a, q, hs, m0.insert(path, from)),
+        frame_agree(h, a, p, hs, m0) ==> frame_agree(h, a, q, hs, m0.insert(path, from)),
+{
+    let m = m0.insert(path, from);
+    assert(gap(e, c, p, q, hs, path));
+    assert forall|x: PathId| #[trigger] q.has(x) implies quic::conn::path_took(quic::conn::known_path(p, x), q.path(x), Seq::empty(), Seq::empty(), x == hs) by {
+        reveal(quic::conn::paths_took);
+        assert(quic::conn::challenges_in(Seq::<SpecFrame>::empty()) =~= Seq::<Seq<u8>>::empty());
+    }
+    // the new path: unvalidated, and no challenge of ours out on it
+    assert(q.path(path).state is Unvalidated || q.path(path).state is Validating) by {
+        assert(quic::conn::path_took(quic::conn::known_path(p, path), q.path(path), Seq::empty(), Seq::empty(), false));
+    }
+    assert forall|d: [u8; 8]| !#[trigger] quic::path::takes(q.path(path), d) by {
+        assert(quic::conn::path_took(quic::conn::known_path(p, path), q.path(path), Seq::empty(), Seq::empty(), false));
+    }
+    if near_agree(h, a, p, hs, m0) {
+        assert forall|x: PathId| #[trigger] q.has(x) <==> m.contains_key(x) by {
+            assert(p.has(x) <==> m0.contains_key(x));
+        }
+        assert forall|x: PathId| #[trigger] m.contains_key(x) && validated(h, a, m[x]) implies q.state_spec(x) is Validated by {
+            assert(x != path);
+            assert(p.has(x) && q.has(x));
+            assert(p.state_spec(x) is Validated);
+        }
+        assert forall|x: PathId| #[trigger] m.contains_key(x) && q.state_spec(x) is Validated && x != hs implies validated(h, a, m[x]) by {
+            assert(x != path);
+            assert(p.has(x) && q.has(x));
+        }
+        assert forall|x: PathId, d: [u8; 8]| m.contains_key(x) && #[trigger] quic::path::takes(q.path(x), d) implies asked_to(h, a, d@, m[x]) by {
+            assert(x != path);
+            assert(p.has(x) && q.has(x));
+            assert(quic::path::takes(p.path(x), d));
+        }
+    }
+    if frame_agree(h, a, p, hs, m0) {
+        assert forall|x: PathId| #[trigger] q.has(x) <==> m.contains_key(x) by {
+            assert(p.has(x) <==> m0.contains_key(x));
+        }
+        assert forall|x: PathId| #[trigger] m.contains_key(x) implies (q.state_spec(x) is Validated <==> validated(h, a, m[x])) by {
+            if x != path {
+                assert(m0.contains_key(x));
+                assert(p.has(x) && q.has(x));
+            }
+        }
+        assert forall|x: PathId, d: [u8; 8]| m.contains_key(x) && #[trigger] quic::path::takes(q.path(x), d) implies asked_to(h, a, d@, m[x]) by {
+            assert(x != path);
+            assert(m0.contains_key(x));
+            assert(p.has(x) && q.has(x));
+            assert(quic::path::takes(p.path(x), d));
+        }
+        assert(q.has(hs) ==> q.state_spec(hs) is Validated) by {
+            assert(q.has(hs) ==> p.has(hs));
+        }
+    }
 }
 
 }
