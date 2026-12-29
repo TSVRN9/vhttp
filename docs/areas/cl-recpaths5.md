@@ -1,4 +1,4 @@
-# cl-recpaths5: `gone_kept` over several paths
+# cl-recpaths5: `gone_kept` and `gone_took` over several paths
 
 Rows e5-deadlines, mm-rec-paths: the first arm of `gone_excused` (`!one_address`). Branch from phase-cl-recpaths4.
 
@@ -19,11 +19,17 @@ Premises of `lemma_paths_kept` that no run gives yet (the walk's to prove, then 
 
 At one address all three hold. Nothing is wired into `master.rs`.
 
+## Proved (`shell/gone_paths_took.rs`)
+
+- `lemma_paths_took`: `master::gone_took` of a life whatever addresses its client used, from the three premises above and `cuts_told`:
+  after a datagram that ended a connection, the slot has a path whose round trip is the acts' with some first frames of the closing
+  packet (`ended_for` is the least over those cuts, and the packet's ACKs may lower a round trip), for the address the connection was
+  on before or after that packet. Only a datagram ends a connection by a packet (`lemma_unit_any`). No run gives `cuts_told` yet.
+
 ## Left
 
-- `gone_took` over several paths. It needs one more premise: `ended_for` is the least over the packet's cuts, and the closing packet's
-  ACKs may lower a round trip, so the slot after the unit must have, for some cut, the round trips the acts give with that cut.
-  `gone_first` also reads `stayed` to place the unit's first act (`lemma_unit_first`) and for the PTO (`lemma_slot_pto`).
+- `rtts_told`, `ends_road`, `cuts_told`, `never_held` from a run; then `master.rs` takes `lemma_paths_kept` and `lemma_paths_took` for
+  lives at several addresses.
 - A close held back after the handshake is confirmed: the server moved to an address not validated and closed in the same unit, so no
   PATH_CHALLENGE went (`asked_ever` false), `unproved` false, and `gone_kept` asks a first close at the time of the unit. The budget
   there is three times one datagram; a CONNECTION_CLOSE fits in that for any packet seen in practice, but `holds_back` knows only

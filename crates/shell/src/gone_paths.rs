@@ -191,7 +191,7 @@ proof fn lemma_view_tls_any(h: Seq<Ev>, cfg: SpecConfig, l: Life, s: SpecServer,
     let (q, j) = (s.slots[c].q, w.who[c]);
     reveal(spaces_as);
     crate::home_tally::lemma_app_told(h, cfg, l, s, w, fs, c);
-    lemma_slot_log(h, cfg, l, s, w, fs, c);
+    lemma_slot_log_any(h, cfg, l, s, w, fs, c);
     crate::home_log::lemma_tp_same(q.log);
     assert(tls_fold(cfg.chains, l.tp, q.log).1 == answers(q.log)) by {
         assert(slot_told(s.hist, s.cfg, w.ls[j], q)) by {
@@ -203,7 +203,7 @@ proof fn lemma_view_tls_any(h: Seq<Ev>, cfg: SpecConfig, l: Life, s: SpecServer,
 
 /// The same from the run.
 #[verifier::spinoff_prover]
-proof fn lemma_slot_tls(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ts: Seq<Life>, ls: Seq<Life>, m: int, c: ConnId, j: int)
+pub(crate) proof fn lemma_slot_tls(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ts: Seq<Life>, ls: Seq<Life>, m: int, c: ConnId, j: int)
     requires
         server_ok_run(h, cfg, run, units),
         0 <= m <= units.len(),
@@ -248,7 +248,7 @@ proof fn lemma_slot_backoff(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, u
 
 /// What TLS says by the whole acts of a life is what its slot's log says, wherever the client was (`home_unit::lemma_before_unit`).
 #[verifier::spinoff_prover]
-proof fn lemma_slot_log(h: Seq<Ev>, cfg: SpecConfig, l: Life, s: SpecServer, w: World, fs: Seq<Seq<Act>>, c: ConnId)
+pub(crate) proof fn lemma_slot_log_any(h: Seq<Ev>, cfg: SpecConfig, l: Life, s: SpecServer, w: World, fs: Seq<Seq<Act>>, c: ConnId)
     requires
         seen_at(h, cfg, s, w, fs),
         world_ok(s, w),
@@ -370,7 +370,7 @@ proof fn lemma_addr_kept(old: SpecServer, u: Unit, new: SpecServer, c: ConnId, p
 
 /// No less than any path's.
 #[verifier::spinoff_prover]
-proof fn lemma_pto_has(n: SpecSlot, p: PathId)
+pub(crate) proof fn lemma_pto_has(n: SpecSlot, p: PathId)
     requires
         quic::conn::conn_ld_ok(n.q.h3s.conn),
         crate::slot_paths::slot_on_paths(n),
@@ -508,7 +508,7 @@ proof fn lemma_road_rtt(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<Spe
 }
 
 /// The acts of a life at a view tell the view's time.
-proof fn lemma_view_time(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, m: int, c: ConnId, j: int)
+pub(crate) proof fn lemma_view_time(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, m: int, c: ConnId, j: int)
     requires
         server_ok_run(h, cfg, run, units),
         run_ok(h, cfg, run, units),
@@ -601,7 +601,7 @@ proof fn lemma_paths_late(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, uni
 }
 
 /// No clock read from view `m` to view `i` found the close of the life's slot held back.
-proof fn lemma_unheld(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, m: int, i: int, c: ConnId, j: int)
+pub(crate) proof fn lemma_unheld(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, m: int, i: int, c: ConnId, j: int)
     requires
         server_ok_run(h, cfg, run, units),
         0 <= m <= i < units.len(),
@@ -746,7 +746,7 @@ proof fn lemma_timer_due(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, unit
 
 /// A timer had run out at unit `m`: `g` are the acts of the life (`gone_waited::lemma_timed_waited`).
 #[verifier::spinoff_prover]
-proof fn lemma_paths_timed(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ts: Seq<Life>, ls: Seq<Life>, m: int, i: int, c: ConnId, j: int,
+pub(crate) proof fn lemma_paths_timed(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ts: Seq<Life>, ls: Seq<Life>, m: int, i: int, c: ConnId, j: int,
     b: Seq<Act>, g: Seq<Act>)
     requires
         run_told(h, cfg, run, units, ts),
@@ -783,7 +783,7 @@ proof fn lemma_paths_timed(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, un
 // =====================================================================================================================
 
 #[verifier::spinoff_prover]
-proof fn lemma_paths_else(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ts: Seq<Life>, ls: Seq<Life>, m: int, i: int, c: ConnId, v: int, j: int,
+pub(crate) proof fn lemma_paths_else(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ts: Seq<Life>, ls: Seq<Life>, m: int, i: int, c: ConnId, v: int, j: int,
     l: Seq<Act>, g: Seq<Act>)
     requires
         run_told(h, cfg, run, units, ts),
