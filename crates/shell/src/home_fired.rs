@@ -1697,7 +1697,7 @@ pub proof fn lemma_cut_rx(h: Seq<Ev>, old: SpecServer, u: Unit, new: SpecServer,
     let b = q.log.take(k);
     assert forall|v: int| p.log.len() <= v < b.len() && (#[trigger] b[v]) is Got implies no_reply(b[v]->Got_p.frames) by {
         assert(b[v] == q.log[v]);
-        lemma_cut_heard(h, old, u, new, w, w2, j, x, v);
+        lemma_cut_entry_quiet(h, old, u, new, w, w2, j, x, v);
     }
     lemma_ran_rx(e, z, b, p.log.len(), t);
     assert(unfired(z, e.steps.len() as int)) by {
@@ -1769,7 +1769,7 @@ proof fn lemma_reset_kept(p: SpecQuicServer, tail: Seq<u8>, now: u64, q: SpecQui
 
 /// An entry that such a unit added to the log answers no challenge.
 #[verifier::spinoff_prover]
-pub proof fn lemma_cut_heard(h: Seq<Ev>, old: SpecServer, u: Unit, new: SpecServer, w: World, w2: World, j: int, x: Addr, k: int)
+pub proof fn lemma_cut_entry_quiet(h: Seq<Ev>, old: SpecServer, u: Unit, new: SpecServer, w: World, w2: World, j: int, x: Addr, k: int)
     requires
         unit_at(h, old, u, new, w, w2),
         acts_as(w2, acts_next(old, u, new, w)),

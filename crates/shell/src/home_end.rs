@@ -1434,7 +1434,7 @@ proof fn lemma_cut_said(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units
         }
     }
     assert forall|k: int| n0 <= k < jc && (#[trigger] q.log[k]) is Got implies no_reply(q.log[k]->Got_p.frames) by {
-        lemma_cut_heard(h, old, u, new, w, w2, j, x, k);
+        lemma_cut_entry_quiet(h, old, u, new, w, w2, j, x, k);
     }
 }
 
