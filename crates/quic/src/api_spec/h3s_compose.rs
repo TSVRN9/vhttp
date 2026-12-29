@@ -64,8 +64,10 @@ pub open spec fn h3s_step_pump(old: SpecH3Server, new: SpecH3Server, a0: Seq<App
     &&& conn_paths_kept(old.conn, new.conn)
     // RFC 9000 §9.3: nor is another taken for the one sent on.
     &&& new.conn.paths == old.conn.paths
-    // Nor does it arm or clear the redraw of a connection ID.
+    // Nor does it arm or clear the redraw of a connection ID, or move what makes one owed.
     &&& new.conn.redraw_at == old.conn.redraw_at
+    &&& new.conn.hs.peer_tp == old.conn.hs.peer_tp
+    &&& new.conn.live.complete == old.conn.live.complete
     // What h3 emitted, exactly.
     &&& h3s_pump_emits(old, new)
     // S3 (RFC 9114 §8): an HTTP/3 or QPACK connection error h3 reports closes with exactly its code, and nothing else
