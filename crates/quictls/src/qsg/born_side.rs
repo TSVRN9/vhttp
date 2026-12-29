@@ -27,9 +27,6 @@ pub(crate) proof fn lemma_born_state_side(d: Seq<u8>, path: PathId, now: u64, r:
     hide(qs_ensures_tls_step);
     hide(qs_ensures_settle);
     hide(qs_kp_glue);
-    hide(crate::api_spec::tls_broke::born_clean);
-    hide(born_logged);
-    hide(quic::api_spec::pipe_step::accept_datagram_step);
     reveal(born_told);
 }
 
