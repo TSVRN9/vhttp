@@ -287,6 +287,7 @@ proof fn lemma_judged_range(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, r
         p > i ==> level(h, cfg, l, a, x, e, mad) && ripe_in(r, i, j, e, mad) && heard_to(a, r, p),
         timed_anew(r, 0),
         paid(r, 0),
+        floors(r),
         timed_from(r, o, t),
         a.len() > 0,
         placed(a, r, j),
@@ -351,6 +352,7 @@ proof fn lemma_judged_join(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, r:
         p > i ==> heard_to(a, r, p),
         timed_anew(r, 0),
         paid(r, 0),
+        floors(r),
         timed_from(r, o, t),
         a.len() > 0 ==> time_of(h, a) == t,
         a.len() > 0 ==> placed(a, r, j),
@@ -392,6 +394,7 @@ pub open spec fn judged_from(h: Seq<Ev>, cfg: SpecConfig, l: Life, r: LdRun, o: 
     &&& judged_at(h, cfg, l, b, r, o, x)
     &&& timed_anew(r, 0)
     &&& paid(r, 0)
+    &&& floors(r)
     &&& timed_from(r, o, t)
     &&& tickless(xs)
     &&& b.len() > 0 ==> time_of(h, b) == t
@@ -553,7 +556,7 @@ proof fn lemma_judged_woven(h: Seq<Ev>, cfg: SpecConfig, l: Life, r: LdRun, tx: 
     assert(unpumped_from(r, p) && (p > o ==> ripe_in(r, o, k, e, mad)) && (all_said(xs) || p <= stop(r, tx, o, xs, 0))) by {
         reveal(lasting_from);
     }
-    assert(timed_anew(r, 0) && paid(r, 0) && timed_from(r, o, t)) by {
+    assert(timed_anew(r, 0) && paid(r, 0) && floors(r) && timed_from(r, o, t)) by {
         reveal(judged_from);
     }
     if a.len() > 0 && p > i {
@@ -631,6 +634,7 @@ proof fn lemma_owes_nothing(r: LdRun)
     ensures
         timed_anew(r, 0),
         paid(r, 0),
+        floors(r),
         settled(r, r.steps.len() as int),
 {
     reveal(floors);
@@ -1133,7 +1137,7 @@ proof fn lemma_born_facts(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<S
             let b = Seq::<Act>::empty();
             &&& whole_of(run, units, i + 1)[j] == woven(r, n.addrs, u is Transmit, 0, b, xs)
             &&& ld_ok(r) && unpumped_from(r, 0) && homed(r, 0) && unreset(r)
-            &&& timed_anew(r, 0) && paid(r, 0) && timed_from(r, 0, old.last_now) && settled(r, r.steps.len() as int)
+            &&& timed_anew(r, 0) && paid(r, 0) && floors(r) && timed_from(r, 0, old.last_now) && settled(r, r.steps.len() as int)
             &&& starts_at(h, r, u is Transmit, 0, b, xs, n.addrs)
             &&& stayed_by(h, woven(r, n.addrs, u is Transmit, 0, b, xs), r, n.addrs, x)
             &&& xs == log_acts(q.log, 1, q.log.len() as int, at, draw_ix(old.hist), 0) + ss
@@ -1251,6 +1255,7 @@ proof fn lemma_born_tail(h: Seq<Ev>, cfg: SpecConfig, l: Life, r: LdRun, tx: boo
         unpumped_from(r, 0),
         timed_anew(r, 0),
         paid(r, 0),
+        floors(r),
         timed_from(r, 0, t),
         settled(r, r.steps.len() as int),
         homed(r, 0),

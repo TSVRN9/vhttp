@@ -39,7 +39,13 @@ use quic::api_spec::ld_gone::{given_up, lemma_gone_range};
 #[cfg(verus_keep_ghost)]
 use quic::api_spec::ld_judged::*;
 #[cfg(verus_keep_ghost)]
-use quic::api_spec::ld_lots::{all_of, lemma_batch_whole, lemma_first_kept, lemma_late_sample, lemma_kept_from, speaks, takes_live, theorem_lots};
+use quic::api_spec::ld_floor::{aged, floors, theorem_due_back};
+#[cfg(verus_keep_ghost)]
+use quic::api_spec::ld_due::lemma_aged;
+#[cfg(verus_keep_ghost)]
+use quic::api_spec::ld_last::lemma_sized;
+#[cfg(verus_keep_ghost)]
+use quic::api_spec::ld_lots::{all_of, theorem_acked_since, lemma_batch_whole, lemma_first_kept, lemma_late_sample, lemma_kept_from, speaks, takes_live, theorem_lots};
 #[cfg(verus_keep_ghost)]
 use quic::api_spec::ld_order::lemma_sents_rise;
 #[cfg(verus_keep_ghost)]
@@ -168,17 +174,19 @@ pub open spec fn lot_told(a: Seq<Act>, c: SpecRecBatch, x: Addr) -> bool {
         ==> is_lost(a.take(n), space_kind(c.space), (#[trigger] c.records[y]).pn)
 }
 
-/// What a discardable batch begun showed, the acts counted at once: the space may be given up before its last packet is taken.
+/// What a batch begun showed that the controller still judges, the acts counted at once: its space may be given up before its last
+/// packet is taken.
 #[verifier::opaque]
 pub open spec fn told_front(a: Seq<Act>, r: LdRun, i: int, x: Addr) -> bool {
     let q = r.at(i).v.backlog;
-    q.len() > 0 && !given_up(r.at(i), space_kind(q[0].space)) && shown_before(r.at(i), q[0]) ==> lot_told(a, q[0], x)
+    q.len() > 0 && pc_due(r.at(i).v, q[0]) && shown_before(r.at(i), q[0]) ==> lot_told(a, q[0], x)
 }
 
-/// What excuses packets `p` and `q`, judged by the first `n` acts.
+/// What excuses packets `p` and `q`, judged by the first `n` acts: they are 1-RTT packets of a connection that has closed, which is when
+/// that space is discarded; or an ACK came between them.
 pub open spec fn excepted(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, r: LdRun, i: int, n: int, p: int, q: int) -> bool {
     let (x, y) = (pkts(h, a)[p], pkts(h, a)[q]);
-    ||| given_up(r.at(i), x.k)
+    ||| x.k is OneRtt && given_up(r.at(i), x.k)
     ||| heard_between(a.take(n), x, y)
 }
 
@@ -322,14 +330,13 @@ proof fn lemma_told_more(a: Seq<Act>, ys: Seq<Act>, r: LdRun, i: int, j: int, x:
 {
     reveal(told_front);
     let q = r.at(j).v.backlog;
-    if q.len() > 0 && !given_up(r.at(j), space_kind(q[0].space)) && shown_before(r.at(j), q[0]) {
+    if q.len() > 0 && pc_due(r.at(j).v, q[0]) && shown_before(r.at(j), q[0]) {
         let c = q[0];
         if i < j {
             lemma_at(r, i);
             lemma_fit(r, i);
             lemma_queue_moves(r.at(i), r.steps[i].act, r.at(j));
             let p = r.at(i).v.backlog;
-            lemma_gone_range(r, i, j, space_kind(c.space));
             if takes(r.at(i), r.steps[i].act).len() > 0 {
                 assert(c.next > 0);
                 assert(c.space == p[0].space && p[0].gen == r.at(i).v.space_gen[p[0].space as int] ==> takes_live(r.at(i), r.steps[i].act)) by {
@@ -340,7 +347,6 @@ proof fn lemma_told_more(a: Seq<Act>, ys: Seq<Act>, r: LdRun, i: int, j: int, x:
                     lemma_begun(r, i);
                     assert(false);
                 }
-                lemma_stale_gone(r, i);
                 assert(false);
             }
             if p.len() == 0 {
@@ -351,6 +357,8 @@ proof fn lemma_told_more(a: Seq<Act>, ys: Seq<Act>, r: LdRun, i: int, j: int, x:
             lemma_front_kept(r, i);
             assert(c == p[0]);
             lemma_shown_back(r, i);
+            assert(r.at(i).v.backlog[0] == c);
+            theorem_due_back(r, i, c);
         }
         lemma_lot_told_more(a, ys, c, x);
     }
@@ -415,29 +423,211 @@ proof fn lemma_front_kept(r: LdRun, i: int)
 }
 
 /// A pair that the controller judges by a packet of a space given up is excepted: its keys went.
+/// The record `u` of `k` in flight at step `g` and the packet of its number have one send time.
 #[verifier::spinoff_prover]
-proof fn lemma_judged_gone(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, ys: Seq<Act>, r: LdRun, i: int, j: int, n: int, to: Addr, p: int, q: int)
+proof fn lemma_record_time(h: Seq<Ev>, a: Seq<Act>, r: LdRun, i: int, fs: Seq<Flown>, m: Map<PathId, Addr>, x: Addr, g: int, k: PacketKind, u: int, p: int)
     requires
-        ld_ok(r),
-        0 <= i <= j <= i + 1,
-        j <= r.steps.len(),
-        forall|e: int| 0 <= e < ys.len() ==> ((#[trigger] ys[e]) matches Act::Counted { k, .. } ==> given_up(r.at(i), k)),
-        a.len() < n <= (a + ys).len(),
-        judged_in_run(h, cfg, l, (a + ys).take(n), to, p, q),
+        beside(h, a, r, fs, m, x),
+        0 <= g <= i <= r.steps.len(),
+        n_sent(r, i) <= flights(h, a).len(),
+        0 <= u < r.at(g).fl[sp(k)].len(),
+        0 <= p < pkts(h, a).len(),
+        pkts(h, a)[p].k == k,
+        r.at(g).fl[sp(k)][u].pn == pkts(h, a)[p].pn,
     ensures
-        0 <= p < q < pkts(h, a + ys).len(),
-        excepted(h, cfg, l, a + ys, r, j, n, p, q),
+        r.at(g).fl[sp(k)][u].time == pkts(h, a)[p].time,
+{
+    assert(ld_ok(r) && apart_all(pkts(h, a))) by {
+        reveal(beside);
+    }
+    let o = lemma_found_at(h, a, r, fs, m, x, i, g, k, u);
+    lemma_apart_at(pkts(h, a), o.1, p);
+}
+
+/// Where the step takes a record of a lost batch that `pc_due` refuses, and `p` or `q` is the packet of that record: another space's
+/// news came no earlier than the batch's last record left, so no earlier than packet `p` did.
+#[verifier::spinoff_prover]
+proof fn lemma_refused_news(h: Seq<Ev>, a: Seq<Act>, r: LdRun, i: int, fs: Seq<Flown>, m: Map<PathId, Addr>, x: Addr, p: int, q: int) -> (j: PacketKind)
+    requires
+        beside(h, a, r, fs, m, x),
+        0 <= i < r.steps.len(),
+        n_sent(r, i) <= flights(h, a).len(),
+        aged(r, i + 1),
+        r.steps[i].act is Pump,
+        r.at(i).v.backlog.len() > 0,
+        r.at(i).v.backlog[0].lost,
+        r.at(i).v.backlog[0].next < r.at(i).v.backlog[0].records.len(),
+        r.at(i).v.backlog[0].gen != r.at(i).v.space_gen[r.at(i).v.backlog[0].space as int],
+        !pc_due(r.at(i).v, r.at(i).v.backlog[0]),
+        0 <= p < q < pkts(h, a).len(),
+        pkts(h, a)[p].k == pkts(h, a)[q].k,
+        0 < pkts(h, a)[p].time <= pkts(h, a)[q].time,
+        ({
+            let c = r.at(i).v.backlog[0];
+            let w = c.records[c.next as int].pn;
+            &&& sp(pkts(h, a)[p].k) == c.space
+            &&& w == pkts(h, a)[p].pn || w == pkts(h, a)[q].pn
+        }),
+    ensures
+        sp(j) != sp(pkts(h, a)[p].k),
+        r.at(i).v.acked_at[sp(j)] >= pkts(h, a)[p].time,
+        r.at(i).v.acked_at[sp(j)] > 0,
+{
+    hide(pkts);
+    let c = r.at(i).v.backlog[0];
+    let (y, z) = (pkts(h, a)[p], pkts(h, a)[q]);
+    assert(ld_ok(r) && apart_all(pkts(h, a))) by {
+        reveal(beside);
+    }
+    let (g, k) = lemma_batch_whole(r, i, 0);
+    assert(k == y.k && c.space == sp(k)) by {
+        reveal(all_of);
+        match k { PacketKind::Initial => {}, PacketKind::Handshake => {}, PacketKind::OneRtt => {} }
+        match y.k { PacketKind::Initial => {}, PacketKind::Handshake => {}, PacketKind::OneRtt => {} }
+    }
+    let w = c.next as int;
+    assert(loses_at(r, g, k, w) && c.records[w] == r.at(g).fl[sp(k)][w]);
+    let last = c.records.len() - 1;
+    assert(loses_at(r, g, k, last) && c.records[last] == r.at(g).fl[sp(k)][last]);
+    lemma_sized(r, g);
+    lemma_aged(r, g, k);
+    assert(c.records[w].time <= c.records[last].time);
+    let cp = if c.records[w].pn == y.pn { p } else { q };
+    lemma_record_time(h, a, r, i, fs, m, x, g, k, w, cp);
+    let j = theorem_acked_since(r, i);
+    lemma_given(r.at(i).v, c, k);
+    assert(sent_floor(r.at(i).v, k) > c.floor);
+    assert(j != k);
+    j
+}
+
+/// A batch of a space given up that `pc_due` refuses has its floor under what another space's ACKs cover.
+proof fn lemma_given(v: quic::api_spec::conn_api::SpecRecovery, c: SpecRecBatch, k: PacketKind)
+    requires
+        sp(k) == c.space,
+        c.gen != v.space_gen[c.space as int],
+        !pc_due(v, c),
+    ensures
+        sent_floor(v, k) > c.floor,
+{
+    reveal(pc_due);
+}
+
+/// A step that takes a record of a batch that `pc_due` refuses judges nothing: the ACK frame that brought another space's news was read
+/// after both packets of any pair (`persistent_judged`'s last conjunct).
+#[verifier::spinoff_prover]
+proof fn lemma_refused_none(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, r: LdRun, i: int, fs: Seq<Flown>, m: Map<PathId, Addr>, x: Addr, n: int, to: Addr, p: int, q: int)
+    requires
+        beside(h, a, r, fs, m, x),
+        0 <= i < r.steps.len(),
+        n_sent(r, i) <= flights(h, a).len(),
+        stamps(h, a, r, i),
+        aged(r, i + 1),
+        !takes_judged(r.at(i), r.steps[i].act),
+        a.len() < n <= (a + step_acts(r.at(i), r.steps[i].act, r.steps[i].to, m)).len(),
+    ensures
+        !judged_in_run(h, cfg, l, (a + step_acts(r.at(i), r.steps[i].act, r.steps[i].to, m)).take(n), to, p, q),
 {
     hide(judged_in_run);
     hide(tls);
     hide(pkts);
-    let c = (a + ys).take(n);
-    lemma_judged_facts(h, cfg, l, c, to, p, q);
-    assert(c + (a + ys).skip(n) =~= a + ys);
-    crate::judged_run::lemma_pkts_cat(h, c, (a + ys).skip(n));
-    assert(pkts(h, c)[p] == pkts(h, a + ys)[p]);
-    assert(c.last() == ys[n - a.len() - 1]);
-    lemma_gone_range(r, i, j, pkts(h, a + ys)[p].k);
+    hide(pc_due);
+    let (s, act) = (r.at(i), r.steps[i].act);
+    let ys = step_acts(s, act, r.steps[i].to, m);
+    let d = (a + ys).take(n);
+    if judged_in_run(h, cfg, l, d, to, p, q) {
+        lemma_judged_facts(h, cfg, l, d, to, p, q);
+        assert(d.last() == ys[n - a.len() - 1]);
+        assert(ld_ok(r)) by {
+            reveal(beside);
+        }
+        lemma_refused_act(a, r, i, m, n);
+        lemma_pkts_quiet_one(h, d);
+        let y = pkts(h, a)[p];
+        let j = lemma_refused_news(h, a, r, i, fs, m, x, p, q);
+        lemma_ack_after(h, a, r, i, j, d);
+        assert(false);
+    }
+}
+
+/// The acts `d`, which grow `a`, have an ACK of `j`'s space read no earlier than the step's `acked_at` of it.
+#[verifier::spinoff_prover]
+proof fn lemma_ack_after(h: Seq<Ev>, a: Seq<Act>, r: LdRun, i: int, j: PacketKind, d: Seq<Act>)
+    requires
+        stamps(h, a, r, i),
+        r.at(i).v.acked_at[sp(j)] > 0,
+        a.len() <= d.len(),
+        d.take(a.len() as int) == a,
+    ensures
+        exists|v: int| 0 <= v < d.len() && ((#[trigger] d[v]) matches Act::Acked { k: f, .. } && f == j) && r.at(i).v.acked_at[sp(j)] <= time_of(h, d.take(v)),
+{
+    let t = r.at(i).v.acked_at[sp(j)];
+    assert(acked_since(h, a, j, t)) by {
+        reveal(stamps);
+    }
+    let v = choose|v: int| 0 <= v < a.len() && ((#[trigger] a[v]) matches Act::Acked { k: f, .. } && f == j) && t <= time_of(h, a.take(v));
+    assert(d[v] == d.take(a.len() as int)[v]);
+    assert(d.take(v) =~= d.take(a.len() as int).take(v));
+}
+
+/// Where a step that `takes_judged` refuses has a `Counted` act among its own, it takes a record of a lost batch of a space given up
+/// that `pc_due` refuses, and that act is its first.
+#[verifier::spinoff_prover]
+proof fn lemma_refused_act(a: Seq<Act>, r: LdRun, i: int, m: Map<PathId, Addr>, n: int)
+    requires
+        ld_ok(r),
+        0 <= i < r.steps.len(),
+        !takes_judged(r.at(i), r.steps[i].act),
+        a.len() < n <= (a + step_acts(r.at(i), r.steps[i].act, r.steps[i].to, m)).len(),
+        (a + step_acts(r.at(i), r.steps[i].act, r.steps[i].to, m)).take(n).last() is Counted,
+    ensures
+        ({
+            let (c, ys) = (r.at(i).v.backlog[0], step_acts(r.at(i), r.steps[i].act, r.steps[i].to, m));
+            let d = (a + ys).take(n);
+            &&& r.steps[i].act is Pump && r.at(i).v.backlog.len() > 0
+            &&& c.lost && c.next < c.records.len() && c.gen != r.at(i).v.space_gen[c.space as int] && !pc_due(r.at(i).v, c)
+            &&& d == a.push(ys[0]) && d.drop_last() == a && d.take(a.len() as int) == a
+            &&& d.last() matches Act::Counted { k, pn, .. } && sp(k) == c.space && pn == c.records[c.next as int].pn
+        }),
+{
+    hide(pc_due);
+    let (s, act) = (r.at(i), r.steps[i].act);
+    let ys = step_acts(s, act, r.steps[i].to, m);
+    let d = (a + ys).take(n);
+    assert(d.last() == ys[n - a.len() - 1]);
+    if !(takes(s, act).len() > 0 && (s.v.backlog[0].lost || s.v.backlog[0].gen == s.v.space_gen[s.v.backlog[0].space as int])) {
+        lemma_untaken_acts(s, act, r.steps[i].to, m);
+        assert(false);
+    }
+    lemma_at(r, i);
+    lemma_fit(r, i);
+    lemma_taken_act(s, act, r.steps[i].to, m);
+    let c = s.v.backlog[0];
+    assert(c.lost && !pc_due(s.v, c) && c.gen != s.v.space_gen[c.space as int]) by {
+        assert(takes_live(s, act) <== c.gen == s.v.space_gen[c.space as int]) by {
+            reveal(takes_live);
+        }
+    }
+    assert(n == a.len() + 1 && act is Pump) by {
+        assert(ys[n - a.len() - 1] is Counted);
+    }
+    assert(c.next < c.records.len() && c.space < 3) by {
+        reveal(rec_inv);
+    }
+    assert(d =~= a.push(ys[0]));
+    assert(d.drop_last() =~= a);
+    assert(d.take(a.len() as int) =~= a);
+}
+
+/// A last act that sends nothing lists no packet.
+proof fn lemma_pkts_quiet_one(h: Seq<Ev>, d: Seq<Act>)
+    requires
+        d.len() > 0,
+        d.last() is Counted,
+    ensures
+        pkts(h, d) == pkts(h, d.drop_last()),
+{
+    assert(pkts(h, d) =~= pkts(h, d.drop_last()));
 }
 
 /// A pair that a prefix of `a` judged is of packets of `a`.
@@ -468,7 +658,7 @@ pub proof fn lemma_judged_more(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>
         j <= r.steps.len(),
         i < j ==> !takes_judged(r.at(i), r.steps[i].act),
         judged_all(h, cfg, l, a, r, i, x),
-        forall|n: int| 0 <= n < ys.len() ==> ((#[trigger] ys[n]) matches Act::Counted { k, .. } ==> given_up(r.at(i), k)),
+        forall|n: int, to: Addr, p: int, q: int| a.len() < n <= (a + ys).len() ==> !#[trigger] judged_in_run(h, cfg, l, (a + ys).take(n), to, p, q),
     ensures
         judged_all(h, cfg, l, a + ys, r, j, x),
 {
@@ -482,7 +672,7 @@ pub proof fn lemma_judged_more(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>
     let b = a + ys;
     assert forall|n: int, to: Addr, p: int, q: int| 0 < n <= b.len() && #[trigger] judged_in_run(h, cfg, l, b.take(n), to, p, q) implies fated(h, cfg, l, b, r, j, n, to, p, q, x) by {
         if n > a.len() {
-            lemma_judged_gone(h, cfg, l, a, ys, r, i, j, n, to, p, q);
+            assert(false);
         } else {
             assert(b.take(n) =~= a.take(n));
             lemma_prefix_pair(h, cfg, l, a, n, to, p, q);
@@ -538,35 +728,13 @@ proof fn lemma_front_gone(r: LdRun, i: int, y: Pkt, z: Pkt)
         awaited(r, i, y, z),
         r.at(i).v.backlog[0].gen != r.at(i).v.space_gen[r.at(i).v.backlog[0].space as int],
     ensures
+        y.k is OneRtt,
         given_up(r.at(i), y.k),
 {
     let c = r.at(i).v.backlog[0];
     let (u, v) = choose|u: int, v: int| #[trigger] shown_in(c, y, z, u, v);
     lemma_stale_gone(r, i);
     assert(sp(space_kind(c.space)) == sp(y.k));
-}
-
-/// A step that takes no packet of a space in use counts only packets of spaces given up.
-proof fn lemma_counts_gone(r: LdRun, i: int, m: Map<PathId, Addr>)
-    requires
-        ld_ok(r),
-        0 <= i < r.steps.len(),
-        !takes_judged(r.at(i), r.steps[i].act),
-    ensures
-        forall|n: int| 0 <= n < step_acts(r.at(i), r.steps[i].act, r.steps[i].to, m).len() ==> ((#[trigger] step_acts(
-            r.at(i),
-            r.steps[i].act,
-            r.steps[i].to,
-            m,
-        )[n]) matches Act::Counted { k, .. } ==> given_up(r.at(i), k)),
-{
-    let (s, act, t) = (r.at(i), r.steps[i].act, r.steps[i].to);
-    if takes(s, act).len() > 0 && s.v.backlog[0].lost && s.v.backlog[0].gen != s.v.space_gen[s.v.backlog[0].space as int] {
-        lemma_taken_act(s, act, t, m);
-        lemma_stale_gone(r, i);
-    } else {
-        lemma_untaken_acts(s, act, t, m);
-    }
 }
 
 /// Two packets of `k` that one step lost, as the acts have them: the earlier is the earlier record.
@@ -1091,11 +1259,9 @@ proof fn lemma_fated_shown(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, r:
         } else {
             lemma_fated_kept(h, cfg, l, a, r, i, m, x, n, p, q, u, v);
         }
-    } else if given_up(r.at(i + 1), k) {
-        assert(excepted(h, cfg, l, a + ys, r, i + 1, n, p, q));
     } else if shown_before(r.at(i), c) {
-        assert(!given_up(r.at(i), k)) by {
-            lemma_gone_range(r, i, i + 1, k);
+        assert(pc_due(r.at(i).v, c)) by {
+            reveal(takes_live);
         }
         assert(space_kind(c.space) == k) by {
             match k { PacketKind::Initial => {}, PacketKind::Handshake => {}, PacketKind::OneRtt => {} }
@@ -1245,7 +1411,7 @@ proof fn lemma_told_taken(a: Seq<Act>, r: LdRun, i: int, m: Map<PathId, Addr>, x
     let q = r.at(i + 1).v.backlog;
     assert(told_front(a + ys, r, i + 1, x)) by {
         reveal(told_front);
-        if q.len() > 0 && !given_up(r.at(i + 1), space_kind(q[0].space)) && shown_before(r.at(i + 1), q[0]) {
+        if q.len() > 0 && pc_due(r.at(i + 1).v, q[0]) && shown_before(r.at(i + 1), q[0]) {
             let d = q[0];
             let p = r.at(i).v.backlog;
             lemma_at(r, i);
@@ -1501,6 +1667,7 @@ pub proof fn lemma_judged_step(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>
         crate::home_lots::on_time(r.steps[i].act, time_of(h, a)),
         takes_judged(r.at(i), r.steps[i].act) ==> level(h, cfg, l, a, x, e, mad) && ripe_in(r, i, i + 1, e, mad),
         heard_to(a, r, i),
+        floors(r),
     ensures
         judged_at(h, cfg, l, a + step_acts(r.at(i), r.steps[i].act, r.steps[i].to, m), r, i + 1, x),
 {
@@ -1509,13 +1676,19 @@ pub proof fn lemma_judged_step(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>
     assert(ld_ok(r) && homed(r, 0) && unreset(r)) by {
         reveal(beside);
     }
+    assert(aged(r, i + 1)) by {
+        reveal(floors);
+        reveal(aged);
+    }
     lemma_linked_step(a, r, i, m);
     lemma_lotted_step(h, a, r, i, m);
     lemma_stamps_step(h, a, r, i, m);
     if takes_judged(r.at(i), r.steps[i].act) {
         lemma_judged_taken(h, cfg, l, a, r, i, fs, m, x, e, mad);
     } else {
-        lemma_counts_gone(r, i, m);
+        assert forall|n: int, to: Addr, p: int, q: int| a.len() < n <= (a + ys).len() implies !#[trigger] judged_in_run(h, cfg, l, (a + ys).take(n), to, p, q) by {
+            lemma_refused_none(h, cfg, l, a, r, i, fs, m, x, n, to, p, q);
+        }
         lemma_judged_more(h, cfg, l, a, ys, r, i, i + 1, x);
     }
 }

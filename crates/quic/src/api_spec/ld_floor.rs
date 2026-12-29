@@ -194,7 +194,11 @@ proof fn lemma_marks_step(a: LdState, act: LdAct, b: LdState, k: PacketKind)
         ld_step(a, act, b),
         sized(a),
         a.v.acked_at.len() == 3,
+        a.v.acked_sent.len() == 3,
+        a.v.space_gen.len() == 3,
     ensures
+        b.v.acked_sent[sp(k)] >= a.v.acked_sent[sp(k)],
+        b.v.space_gen[sp(k)] >= a.v.space_gen[sp(k)],
         !(act is Named && act->Named_k == k) ==> b.la[sp(k)] == a.la[sp(k)],
         a.la[sp(k)] is Some ==> b.la[sp(k)] is Some,
         b.v.acked_at[sp(k)] >= a.v.acked_at[sp(k)],
@@ -213,6 +217,8 @@ proof fn lemma_stamps(r: LdRun, n: int)
         0 <= n <= r.steps.len(),
     ensures
         r.at(n).v.acked_at.len() == 3,
+        r.at(n).v.acked_sent.len() == 3,
+        r.at(n).v.space_gen.len() == 3,
 {
     reveal(ld_ok);
     reveal(ld_fit);
@@ -868,6 +874,40 @@ proof fn lemma_no_old(o: LdRun, n: LdRun, k: PacketKind, a: SpecAck, c: LdCause,
 
 /// ... and its own space's: the backoff's reset notes the time.
 #[verifier::spinoff_prover]
+/// No step lets the controller judge a batch that it would not judge before: what was acknowledged does not fall, and a space
+/// given up does not come back.
+pub proof fn theorem_due_back(r: LdRun, i: int, c: SpecRecBatch)
+    requires
+        ld_ok(r),
+        0 <= i < r.steps.len(),
+        r.at(i).v.backlog.contains(c),
+        pc_due(r.at(i + 1).v, c),
+    ensures
+        pc_due(r.at(i).v, c),
+{
+    let m = choose|m: int| 0 <= m < r.at(i).v.backlog.len() && r.at(i).v.backlog[m] == c;
+    lemma_at(r, i);
+    lemma_sized(r, i);
+    lemma_stamps(r, i);
+    assert(c.space < 3 && c.gen <= r.at(i).v.space_gen[c.space as int]) by {
+        reveal(rec_inv);
+        super::ld_fate::lemma_fit(r, i);
+    }
+    let k = if c.space == 0 {
+        PacketKind::Initial
+    } else if c.space == 1 {
+        PacketKind::Handshake
+    } else {
+        PacketKind::OneRtt
+    };
+    assert(sp(k) == c.space);
+    lemma_marks_step(r.at(i), r.steps[i].act, r.at(i + 1), PacketKind::Initial);
+    lemma_marks_step(r.at(i), r.steps[i].act, r.at(i + 1), PacketKind::Handshake);
+    lemma_marks_step(r.at(i), r.steps[i].act, r.at(i + 1), PacketKind::OneRtt);
+    lemma_marks_step(r.at(i), r.steps[i].act, r.at(i + 1), k);
+    reveal(pc_due);
+}
+
 /// `acked_at` never falls.
 pub proof fn lemma_acked_at_rises(r: LdRun, i: int, j: int, k: PacketKind)
     requires
