@@ -413,6 +413,28 @@ impl Recovery {
         r
     }
 
+    /// The slots in use: at most `MAX_PATHS`, their ids apart.
+    pub(in crate::recovery::state) proof fn lemma_wf_slots(&self)
+        requires
+            self.parts_ok(),
+        ensures
+            distinct(self.slots@, self.n as nat),
+            self.n <= MAX_PATHS,
+            self.n <= self.slots@.len(),
+    {
+    }
+
+    /// A path of the view has a slot.
+    pub(in crate::recovery::state) proof fn lemma_key(&self, q: PathId)
+        requires
+            self.parts_ok(),
+            self.v().cc.contains_key(q),
+        ensures
+            exists|i: int| 0 <= i < self.n && (#[trigger] self.slots@[i]).id == q,
+    {
+        lemma_smap_dom(self.slots@, self.n as nat, f_cc(), q);
+    }
+
     /// Slot `i`'s view entries.
     pub(in crate::recovery::state) proof fn lemma_slot(&self, i: int)
         requires
@@ -491,7 +513,7 @@ impl Recovery {
             old(b).n() >= x_rec(0),
         ensures
             r == under_used(self.v(), q),
-            old(b).n() - final(b).n() <= x_rec(0),
+            old(b).n() - final(b).n() <= MAX_PATHS + 1,
             final(b).asked() <= old(b).asked(),
     {
         proof {
