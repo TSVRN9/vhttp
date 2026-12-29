@@ -715,6 +715,80 @@ pub proof fn lemma_open_no_close(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServe
     }
 }
 
+/// An act that the unit ending a connection added to its whole life.
+#[verifier::spinoff_prover]
+pub proof fn lemma_ended_at(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ls: Seq<Life>, n: int, c: ConnId, now: u64,
+    chain: Seq<SpecQuicServer>, paths: Seq<PathId>, i: int)
+    requires
+        server_ok_run(h, cfg, run, units),
+        one_clock(h),
+        run_ok(h, cfg, run, units),
+        lives_are(run, units, ls),
+        lives_told(h, cfg, ls),
+        0 <= n < units.len(),
+        units[n] == (Unit::Transmit { slot: c, now }),
+        sends_chain(run[n], c, now, run[n + 1], chain, paths),
+        chain == crate::recovered::chain_of(run[n], c, now, run[n + 1]).0,
+        paths == crate::recovered::chain_of(run[n], c, now, run[n + 1]).1,
+        !(run[n + 1].slots[c].q.h3s.conn.v_phase_spec() is Open),
+        ({
+            let j = led_of(run, units, n).0.who[c];
+            why_so(false, (true, both_full(h, cfg, ls[j], whole(run, units, ls)[j], led_of(run, units, n).0.ls[j].acts, whole_of(run, units, n)[j])),
+                run[n].slots[c].q)
+        }),
+        ({
+            let j = led_of(run, units, n).0.who[c];
+            whole_of(run, units, n)[j].len() <= i < whole_of(run, units, n + 1)[j].len()
+        }),
+    ensures
+        ({
+            let j = led_of(run, units, n).0.who[c];
+            internal_known(h, cfg, whole(run, units, ls)[j], whole_of(run, units, n + 1)[j], i)
+        }),
+{
+    hide(run_ok);
+    let (old, new) = (run[n], run[n + 1]);
+    let j = led_of(run, units, n).0.who[c];
+    let b = whole_of(run, units, n)[j];
+    let a = whole_of(run, units, n + 1)[j];
+    let xs = chain_acts(old, c, now, new);
+    let (g, lo) = lemma_ending_shape(h, cfg, run, units, ls, n, c, now, chain, paths);
+    if i >= g.len() {
+        lemma_sent_so_far(old, c, now, new, chain, paths, 0);
+        lemma_whole_closing(h, cfg, run, units, ls, n, c, now, chain, paths, g, lo, i - g.len() + lo);
+    } else if a[i] is Sent {
+        // sent while the connection was open: no close
+        assert(b.is_prefix_of(g)) by {
+            reveal(crate::tabled_chain::based_at);
+        }
+        lemma_sent_so_far(old, c, now, new, chain, paths, 0);
+        lemma_quiet_woven(b, g, xs, lo, i);
+        assert(a[i] == g[i]);
+    }
+}
+
+/// A datagram among what the woven list added to the view's has no close, where none of the unit's first `lo` does.
+pub proof fn lemma_quiet_woven(b: Seq<Act>, g: Seq<Act>, xs: Seq<Act>, lo: int, i: int)
+    requires
+        b.len() <= i < g.len(),
+        0 <= lo <= xs.len(),
+        g[i] is Sent,
+        b.is_prefix_of(g),
+        sents(g) == sents(b) + sents(xs.take(lo)),
+        forall|y: int| 0 <= y < xs.len() ==> (#[trigger] xs[y]) is Sent,
+        forall|y: int| 0 <= y < lo ==> !has_close((#[trigger] xs[y])->Sent_ps),
+    ensures
+        !has_close(g[i]->Sent_ps),
+{
+    let s = lemma_sent_new(b, g, i);
+    let zs = xs.take(lo);
+    assert forall|y: int| 0 <= y < zs.len() implies (#[trigger] zs[y]) is Sent && !has_close(zs[y]->Sent_ps) by {
+        assert(zs[y] == xs[y]);
+    }
+    let m = s - sents(b).len();
+    lemma_sents_each(zs, m);
+}
+
 /// One act of `lemma_transmit_tabled_whole`.
 #[verifier::spinoff_prover]
 pub proof fn lemma_transmit_tabled_whole_at(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ls: Seq<Life>, n: int, c: ConnId, now: u64, i2: int, i: int)
@@ -756,11 +830,6 @@ pub proof fn lemma_transmit_tabled_whole_at(h: Seq<Ev>, cfg: SpecConfig, run: Se
     }
     let q = new.slots[c].q;
     let closed = !(q.h3s.conn.v_phase_spec() is Open);
-    let (g, lo) = if closed {
-        lemma_ending_shape(h, cfg, run, units, ls, n, c, now, chain, paths)
-    } else {
-        (fs[j], 0)
-    };
     let b = fs[i2];
     assert(b.is_prefix_of(fs2[i2])) by {
         reveal(acts_grow);
@@ -771,20 +840,7 @@ pub proof fn lemma_transmit_tabled_whole_at(h: Seq<Ev>, cfg: SpecConfig, run: Se
             reveal(whole_known);
         }
     } else if i2 == j && closed {
-        if i >= g.len() {
-            lemma_whole_closing(h, cfg, run, units, ls, n, c, now, chain, paths, g, lo, i - g.len() + lo);
-        } else if fs2[i2][i] is Sent {
-            // sent while the connection was open: no close
-            assert(fs2[i2][i] == g[i]);
-            assert(b.is_prefix_of(g));
-            let s = lemma_sent_new(b, g, i);
-            let zs = xs.take(lo);
-            assert forall|y: int| 0 <= y < zs.len() implies (#[trigger] zs[y]) is Sent && !has_close(zs[y]->Sent_ps) by {
-                assert(zs[y] == xs[y]);
-            }
-            let m = s - sents(b).len();
-            lemma_sents_each(zs, m);
-        }
+        lemma_ended_at(h, cfg, run, units, ls, n, c, now, chain, paths, i);
     } else if fs2[i2][i] is Sent {
         // a datagram here is one of the unit's, sent by a connection still open: no close
         let s = lemma_sent_new(b, fs2[i2], i);
