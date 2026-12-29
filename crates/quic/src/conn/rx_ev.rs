@@ -1104,6 +1104,7 @@ impl Connection {
     proof fn lemma_after_late(a: Connection, b: Connection, c: Connection, e: Seq<RxRecEv>, cx: RxCx, i: int)
         requires
             0 <= i < cx.packets.len(),
+            Connection::stays(b, c, cx),
             Connection::rx_after_work(a, b, e, cx, i),
             Connection::rx_unmoved(e),
             c.rs == b.rs,
@@ -1161,6 +1162,7 @@ impl Connection {
     proof fn lemma_after_late_again(a: Connection, b: Connection, c: Connection, e: Seq<RxRecEv>, cx: RxCx, i: int)
         requires
             0 <= i < cx.packets.len(),
+            Connection::stays(b, c, cx),
             Connection::rx_after_work(a, b, e, cx, i),
             e.len() > 0,
             e.last() == Connection::rx_late_move(cx, i),

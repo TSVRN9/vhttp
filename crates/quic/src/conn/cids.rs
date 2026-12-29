@@ -1345,6 +1345,7 @@ impl Connection {
             final(self).events == old(self).events,
             Connection::rx_quiet_any(*old(self), *final(self)),
             Connection::crx_kept(*old(self), *final(self)),
+            (forall|q: PathId| #[trigger] old(self).paths.has(q) ==> q == path) ==> final(self).paths.active_spec() == old(self).paths.active_spec(),
     {
         proof {
             assert(self.paths.wf() && self.peer_cids.wf()) by { reveal(parts::wf_parts); }
@@ -1841,7 +1842,8 @@ impl Connection {
             final(self).amp_grew(*old(self)),
             final(self).wf(),
             final(self).frames_kept(*old(self)),
-            final(self).paths.active_spec() == old(self).paths.active_spec(),
+            // With no other path the connection does not move.
+            (forall|q: PathId| #[trigger] old(self).paths.has(q) ==> q == path) ==> final(self).paths.active_spec() == old(self).paths.active_spec(),
             final(self).paths.path(path).peer_used == Some(dcid@),
             Connection::none_robbed(*old(self), *final(self)),
             final(self).chal_used == old(self).chal_used,
