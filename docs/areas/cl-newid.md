@@ -136,3 +136,7 @@ To close the `NewId` arm, left:
 - *due at a clock read.* `serve_again` left it unserved since last heard: that fact is to be carried in the run from `server.rs`. A clash with
   a drawn ID is `id_draw_repeated`; with a live client's first ID, `client_id_drawn` (check the table drops that ID with the life).
 - *the excuse.* `lives_asleep`/`moves` ask `asleep_ok_in`, `uses_rest` excuses `NewId` as a whole, and `full_duty` goes.
+
+Checked at 99520e003: quick.sh on seeds 0-4 on the changed modules (`shell/master` among them; `api_spec::conn_step` holds only specs), seed 0 on the
+other 71 modules that name `accounts`, `life_ok`, `chances` or `asleep_ok`, cargo test, the text gates, mutants.sh check. Not run: whole crates, mutants,
+ct-check, ct-binary, interop, gate-demos.
