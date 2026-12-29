@@ -818,6 +818,17 @@ pub proof fn lemma_pump_post(v0: SpecQuicServer, va: SpecQuicServer, v1: SpecQui
     assert(pump_chals(v0, now, r, v4, v2, v3));
     if v0.h3s.conn.v_phase_spec() is Open {
         lemma_pump_mid(v0, va, v1, v2, v3, v4, drained, now, r, ev);
+    } else if !(v0.h3s.conn.v_phase_spec() is Closed) {
+        assert(va.h3s.conn == v0.h3s.conn) by {
+            reveal(drain_post);
+        }
+        assert(conn_step_backlog_step(va.h3s.conn, v1.h3s.conn)) by {
+            reveal(step_post);
+        }
+        assert(v2 == v1) by {
+            reveal(crypto_post);
+        }
+        super::cuts::lemma_unsampled_steps(v0, v1, v2, v3, v4, now, r, ev);
     }
     crate::cids::lemma_settle_cids(v3, v4, Seq::empty(), ev);
     crate::why_known::lemma_settle_aside(v3, v4, ev);
