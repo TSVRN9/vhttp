@@ -723,11 +723,11 @@ pub open spec fn persistent_seen(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Ac
 //= https://www.rfc-editor.org/rfc/rfc9002#section-7.6.2
 //# *  across all packet number spaces, none of the packets sent between
 //#    the send times of these two packets are acknowledged;
-/// An ACK frame read named one of the packets `i` to `j`: acknowledged, though the acts say `Acked` only of one that counted and was
+/// An ACK frame read named a packet between packets `i` and `j`: acknowledged, though the acts say `Acked` only of one that counted and was
 /// still outstanding.
 pub open spec fn named_between(h: Seq<Ev>, a: Seq<Act>, i: int, j: int) -> bool {
     let xs = pkts(h, a);
-    exists|m: int, n: int| i <= m <= j && 0 <= n < frames_in(h, a).len() && names_pkt((#[trigger] frames_in(h, a)[n]).f, frames_in(h, a)[n].k, #[trigger] xs[m])
+    exists|m: int, n: int| i < m < j && 0 <= n < frames_in(h, a).len() && names_pkt((#[trigger] frames_in(h, a)[n]).f, frames_in(h, a)[n].k, #[trigger] xs[m])
 }
 
 /// The last act of `b` counted the second of packets `i` and `j`, and they showed persistent congestion then.

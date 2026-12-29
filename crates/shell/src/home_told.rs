@@ -840,7 +840,7 @@ pub proof fn lemma_heard_named(h: Seq<Ev>, b: Seq<Act>, rest: Seq<Act>, k: Packe
     if q < i {
         lemma_nums_longer(s, q, i, k);
     }
-    assert(p <= i <= q);
+    assert(p < i < q);
     assert(s[i] == pkts(h, b)[i]);
     assert(names_pkt(frames_in(h, b)[f].f, frames_in(h, b)[f].k, pkts(h, b)[i]));
 }

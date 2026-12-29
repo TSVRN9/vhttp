@@ -57,8 +57,8 @@ data gate, `N_DATA`, not three under `MAX_RECORDS`. No test drives a poll over a
   it unjudged, the pair's own times not being compared (conservative).
 - **Open: `losses_counted` excuses a space discarded** (`uncounted`), whenever the loss was declared. `takeable` permits the take; no
   clause demands it, and `persistent_judged` sees only what was taken.
-- **A number named between: ruled, on the RFC's side.** `persistent_judged` now also bars `named_between`: an ACK frame read named one of the
-  packets `i` to `j`. RFC 9002 §7.6.2: "none of the packets sent between the send times of these two packets are acknowledged"; an ACK that
+- **A number named between: ruled, on the RFC's side.** `persistent_judged` now also bars `named_between`: an ACK frame read named a packet
+  between `i` and `j`. RFC 9002 §7.6.2: "none of the packets sent between the send times of these two packets are acknowledged"; an ACK that
   names an ACK-only packet, or one already declared lost, acknowledges it though no `Acked` act says so. Only the demand narrows
   (`persistent_judged`); `persistent_loss`, and so the excuse `lasts_anew`, are as they were. The near case, no ACK naming one, is still
   refused (`critic::rtt::lemma_one_frame_counted_between_rejects`). Before the ruling, quic did this and the statement refused it: pair at
@@ -72,8 +72,9 @@ Done: the critic for a wrong `max_ack_delay` (`critic::rtt::lemma_loss_by_anothe
 `proof-callers` is red on `lemma_counted_upto` until `persists_counted` leaves `window_left`; rows corrected and added.
 `ending_home` was red at a567040ac (a caller of `lemma_quiet_slot` without its `delays_as`): mended.
 
-Open, row mm-persist-late-ack: `named_between` is to count only ACK frames read before the later of the pair's two `Lost` acts, strictly
-between the pair. The server already flags records that way (`acked_before` is set before the batch is declared). The proof does not know it:
+`named_between` now takes a packet strictly between the pair (`i < m < j`).
+
+Open, row mm-persist-late-ack: `named_between` is to count only ACK frames read before the later of the pair's two `Lost` acts. The server already flags records that way (`acked_before` is set before the batch is declared). The proof does not know it:
 `heard_to` says the acts name what the steps read, not where among the acts. Needed: an ACK frame's `Opened` act stands before the `Lost`
 acts of the passes that follow it, kept as a fact of the batches' flags (`home_lots::stamps`).
 
