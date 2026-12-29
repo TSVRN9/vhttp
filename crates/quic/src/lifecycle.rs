@@ -169,11 +169,14 @@ pub open spec fn restarted(d: Option<u64>, d2: Option<u64>, t: u64, t2: u64, q: 
     exists|s: u64, r: u64| t <= s <= t2 && q2 <= r <= q && d2 == Some(#[trigger] restart_at(d, s, r))
 }
 
+//= https://www.rfc-editor.org/rfc/rfc9000#section-10.2.2
+//# In this case, the draining state
+//# ends when the closing state would have ended.
 /// The connection's clock and phase never go back, and the closing or draining period has its end fixed when it begins, after that moment
 /// (an end past the clock's range stands at `u64::MAX`) and at least three times the PTO (`q`, then `q2`) later, which does not grow once the
 /// connection is not open. One thing moves a fixed end: the first send (`n`, the closes sent, goes from 0) of a close that the server need not
-/// make (`ch`, `by_choice`), which restarts the period from that send (`restarted`; RFC 9000 §10.2, "at least"). A closing connection that drains
-/// keeps the end it has (§10.2.2). Transitive.
+/// make (`ch`, `by_choice`), which restarts the period from that send (`restarted`; RFC 9000 §10.2, "at least"). Transitive.
+/// A closing connection that drains keeps the end it has (§10.2.2): the end moves on the way only by that restart, which a later drain keeps.
 pub open spec fn shut_went(p: Phase, d: Option<u64>, t: u64, q: u64, n: nat, ch: bool, p2: Phase, d2: Option<u64>, t2: u64, q2: u64, n2: nat,
     ch2: bool) -> bool {
     &&& t <= t2
@@ -201,8 +204,8 @@ pub open spec fn shut_now(p: Phase, d: Option<u64>, p2: Phase, d2: Option<u64>, 
     }
 }
 
-/// What both refuse: a closing connection that drains to another end, later or sooner, with no close sent meanwhile: a reset sends none
-/// (docs/rca/2026-12-28-reset-moved-the-end.md). The first send of a close by choice moves the end (`shut_went`).
+/// What both refuse: a closing connection that a call which sends no close drains to another end, later or sooner
+/// (docs/rca/2026-12-28-reset-moved-the-end.md).
 pub proof fn lemma_moved_end_rejects(d: Option<u64>, t: u64, q: u64, n: nat, ch: bool, d2: Option<u64>, t2: u64, q2: u64, ch2: bool)
     requires
         d2 != d,
@@ -400,12 +403,14 @@ pub struct Lifecycle {
     closes: u16,
     owed: bool,
     budget: AmpBudget,
+    /// A close that need not be made, told by the frame that gave the reason (`mark_may`).
+    may: Option<(bool, u64)>,
 }
 
 impl Lifecycle {
     /// What dropping it visits and frees, a term per buffer (no `..`: a new field fails to compile until it has one).
     pub closed spec fn drop_work(&self) -> nat {
-        let Lifecycle { phase: _, deadline: _, close: _close, closes: _, owed: _, budget } = *self;
+        let Lifecycle { phase: _, deadline: _, close: _close, closes: _, owed: _, budget, may: _ } = *self;
         // `close`: the reason phrase.
         1 + budget.drop_work()
     }
@@ -454,9 +459,35 @@ impl Lifecycle {
     {
     }
 
-    /// The recorded close is one that the server need not make.
+    /// The close that was found to be one the server need not make, before it closed (`mark_may`).
+    pub closed spec fn may_spec(&self) -> Option<(bool, u64)> {
+        self.may
+    }
+
+    /// The recorded close is one that the server need not make: by its code, or by what gave the reason.
     pub open spec fn choice_spec(&self) -> bool {
-        self.close_spec() matches Some((a, c, _)) && by_choice(a, c)
+        self.close_spec() matches Some((a, c, _)) && (by_choice(a, c) || self.may_spec() == Some((a, c)))
+    }
+
+    /// What is about to close the connection with `code` is one that an RFC only lets it close for, where the code alone does not say so.
+    /// Only while Open: a recorded close stays what it is.
+    pub fn mark_may(&mut self, app: bool, code: u64)
+        requires
+            old(self).wf(),
+        ensures
+            final(self).wf(),
+            final(self).may_spec() == if old(self).phase_spec() is Open { Some((app, code)) } else { old(self).may_spec() },
+            !(old(self).phase_spec() is Open) ==> *final(self) == *old(self),
+            final(self).phase_spec() == old(self).phase_spec(),
+            final(self).deadline_spec() == old(self).deadline_spec(),
+            final(self).close_spec() == old(self).close_spec(),
+            final(self).closes_spec() == old(self).closes_spec(),
+            final(self).owed_spec() == old(self).owed_spec(),
+            final(self).budget_trace() == old(self).budget_trace(),
+    {
+        if let Phase::Open = self.phase {
+            self.may = Some((app, code));
+        }
     }
 
     pub closed spec fn owed_spec(&self) -> bool {
@@ -532,6 +563,7 @@ impl Lifecycle {
             closes: 0,
             owed: false,
             budget: AmpBudget::new(),
+            may: None,
         }
     }
 
@@ -583,6 +615,7 @@ impl Lifecycle {
             code <= VARINT_MAX,
         ensures
             final(self).wf(),
+            final(self).may_spec() == old(self).may_spec(),
             phase_le(old(self).phase_spec(), final(self).phase_spec()),
             old(self).phase_spec() is Open ==> {
                 &&& final(self).phase_spec() == Phase::Closing
@@ -632,6 +665,7 @@ impl Lifecycle {
             old(self).wf(),
         ensures
             final(self).wf(),
+            final(self).may_spec() == old(self).may_spec(),
             phase_le(old(self).phase_spec(), final(self).phase_spec()),
             old(self).phase_spec() is Open ==> {
                 &&& final(self).phase_spec() == Phase::Draining
@@ -667,6 +701,7 @@ impl Lifecycle {
             old(self).wf(),
         ensures
             final(self).wf(),
+            final(self).may_spec() == old(self).may_spec(),
             final(self).phase_spec() == Phase::Closed,
             phase_le(old(self).phase_spec(), final(self).phase_spec()),
             final(self).owed_spec() == old(self).owed_spec(),
@@ -684,6 +719,7 @@ impl Lifecycle {
             old(self).wf(),
         ensures
             final(self).wf(),
+            final(self).may_spec() == old(self).may_spec(),
             final(self).phase_spec() == old(self).phase_spec(),
             phase_le(old(self).phase_spec(), final(self).phase_spec()),
             final(self).close_spec() == old(self).close_spec(),
@@ -742,6 +778,7 @@ impl Lifecycle {
             old(self).may_send_spec(n),
         ensures
             final(self).wf(),
+            final(self).may_spec() == old(self).may_spec(),
             final(self).phase_spec() == old(self).phase_spec(),
             phase_le(old(self).phase_spec(), final(self).phase_spec()),
             old(self).owed_spec(),
@@ -765,7 +802,11 @@ impl Lifecycle {
             } else {
                 *code == FINAL_SIZE_ERROR || *code == INVALID_TOKEN || *code == KEY_UPDATE_ERROR || *code == AEAD_LIMIT_REACHED
             };
-            if choice {
+            let marked = match self.may {
+                Some((a, c)) => a == *app && c == *code,
+                None => false,
+            };
+            if choice || marked {
                 let x = sat_add(now, sat3(pto_us));
                 self.deadline = match self.deadline {
                     Some(d) if d > x => Some(d),
@@ -784,6 +825,7 @@ impl Lifecycle {
             final(self).close_spec() == old(self).close_spec(),
             final(self).closes_spec() == old(self).closes_spec(),
             final(self).wf(),
+            final(self).may_spec() == old(self).may_spec(),
             phase_le(old(self).phase_spec(), final(self).phase_spec()),
             (old(self).phase_spec() is Closing || old(self).phase_spec() is Draining)
                 && (old(self).deadline_spec() matches Some(d) && now >= d)

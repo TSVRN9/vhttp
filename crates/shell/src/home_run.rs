@@ -210,7 +210,7 @@ pub proof fn lemma_heard_home(h: Seq<Ev>, log: Seq<TlsCall>, n: int, at: int, rd
     }
 }
 
-proof fn lemma_acts_at(log: Seq<TlsCall>, n: int, k: int, at: int, rd: int, m: nat, j: int)
+pub(crate) proof fn lemma_acts_at(log: Seq<TlsCall>, n: int, k: int, at: int, rd: int, m: nat, j: int)
     requires
         0 <= n <= k < j <= log.len(),
         kept(log[k]),

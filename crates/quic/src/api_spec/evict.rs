@@ -185,7 +185,10 @@ pub open spec fn conn_evicts(old: SpecConn, new: SpecConn, v: PathId) -> bool {
     &&& first_free(p0, 0) is None && v + MAX_PATHS <= path_id_max() && conn_next_path(old) == Some((v + MAX_PATHS) as u64)
     &&& paths_replace(p0, p1, v)
     &&& old.rs matches Some(r0) && new.rs matches Some(r1) && rec_path_in(r0, r1, (v + MAX_PATHS) as u64)
-    &&& cids_evict(old.cids.peer_cids, new.cids.peer_cids, p0.path(v).dcid, dcid_shared(p0, v))
+    // The slot's new address has been sent nothing, so no token counts from there yet (§10.3.1).
+    &&& exists|m: PeerCids| #[trigger] cids_evict(old.cids.peer_cids, m, p0.path(v).dcid, dcid_shared(p0, v))
+        && crate::cid::slot_unmarked(m.entries(), new.cids.peer_cids.entries(), v)
+        && PeerCids::but_marks(m, new.cids.peer_cids)
     &&& new == (SpecConn {
         paths: super::conn_view::SpecPaths { paths: p1, ..old.paths },
         cids: super::conn_view::SpecCids { peer_cids: new.cids.peer_cids, ..old.cids },
@@ -413,7 +416,7 @@ fn sat_paths_full() -> (p: Paths)
 #[cfg(verus_keep_ghost)]
 pub fn sat_conn_evicts(Tracked(b): Tracked<&mut Budget>) -> (r: (Ghost<SpecConn>, Ghost<SpecConn>))
     requires
-        old(b).n() >= crate::cid::c_evict_cid() + crate::path::c_replace_path(),
+        old(b).n() >= crate::cid::c_evict_cid() + crate::cid::c_pc_walk() + crate::path::c_replace_path(),
     ensures
         conn_evicts(r.0@, r.1@, 1),
         r.0@.paths.paths.wf() && r.1@.paths.paths.wf(),
@@ -474,9 +477,17 @@ pub fn sat_conn_evicts(Tracked(b): Tracked<&mut Budget>) -> (r: (Ghost<SpecConn>
         }
     }
     let ok = pc.evict_cid(cid.as_slice(), Tracked(b));
+    let ghost pcm = pc;
+    proof {
+        crate::cid::lemma_evicted_room(pc0, pcm, cid@);
+    }
+    pc.unmark_slot(1, Tracked(b));
+    proof {
+        assert(cids_evict(pc0, pcm, p0.path(1).dcid, dcid_shared(p0, 1)) && crate::cid::slot_unmarked(pcm.entries(), pc.entries(), 1)
+            && crate::cid::PeerCids::but_marks(pcm, pc));
+    }
     proof {
         assert(ok);
-        crate::cid::lemma_evicted_room(pc0, pc, cid@);
     }
     p.replace_path(1, Tracked(b));
     let ghost r1 = SpecRecovery {

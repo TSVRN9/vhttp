@@ -52,6 +52,8 @@ use quictls::api_spec::qs_tls::{answers, lemma_answered_at, tls_fold};
 use quictls::api_spec::qs_view::{SpecQuicServer, SpecRand};
 use quictls::ends::*;
 use quictls::glue::TlsCall;
+#[cfg(verus_keep_ghost)]
+use quictls::api_spec::qs_late::{app_only, fed_then_app};
 use quictls::qsg::heard_one::*;
 use quictls::resets::{last_retires, tail_of};
 use quictls::shut::{call_at, lemma_shut};
@@ -68,9 +70,9 @@ proof fn lemma_took_blind(a: Seq<Act>, g: Seq<Act>, s: int) -> (v: int)
     requires
         strip(a) == strip(g),
         starts(g),
-        took_last(g, s),
+        took_far(g, s),
     ensures
-        took_last(a, v),
+        took_far(a, v),
         strip(a.take(v)) == strip(g.take(s)),
         blank(a[v]) == blank(g[s]),
 {
@@ -93,10 +95,10 @@ proof fn lemma_took_blind(a: Seq<Act>, g: Seq<Act>, s: int) -> (v: int)
         lemma_place_order(g, a, t, v, n, s);
         assert(dgram_of(g[n]) == dgram_of(a[t]));
     }
-    assert forall|t: int| 0 <= t < v && (#[trigger] a[t]) is Tls implies exists|k: int| t < k < v && (#[trigger] a[k]) is Sent by {
+    assert forall|t: int| 0 <= t < v && (#[trigger] a[t]) is Tls && a[v]->Opened_p.kind is OneRtt implies exists|k: int| t < k < v && (#[trigger] a[k]) is Sent by {
         let n = lemma_place(g, a, t);
         lemma_place_order(g, a, t, v, n, s);
-        assert(g[n] is Tls);
+        assert(g[n] is Tls && g[s]->Opened_p.kind is OneRtt);
         let k = choose|k: int| n < k < s && (#[trigger] g[k]) is Sent;
         let i = lemma_place(a, g, k);
         lemma_place_order(a, g, n, k, t, i);
@@ -106,8 +108,109 @@ proof fn lemma_took_blind(a: Seq<Act>, g: Seq<Act>, s: int) -> (v: int)
     v
 }
 
+/// `took_last`, but that bytes for TLS which no datagram of ours followed excuse nothing before an Initial or a Handshake packet.
+pub open spec fn took_far(a: Seq<Act>, s: int) -> bool {
+    &&& 0 < s < a.len() && a[s] is Opened && !works_on(a, s + 1)
+    &&& forall|i: int| s < i < a.len() ==> !heard_act(#[trigger] a[i])
+    &&& forall|i: int| 0 <= i < s && dgram_of(#[trigger] a[i]) is Some ==> dgram_of(a[i]) != dgram_of(a[s])
+    &&& forall|i: int| 0 <= i < s && (#[trigger] a[i]) is Tls && a[s]->Opened_p.kind is OneRtt ==> exists|k: int| i < k < s && (#[trigger] a[k]) is Sent
+}
+
+/// The entry of the act `t` of a log's, if it is TLS's.
+proof fn lemma_log_fed(log: Seq<TlsCall>, n: int, k: int, at: int, r: int, m: nat, t: int) -> (e: int)
+    requires
+        0 <= n && k <= log.len(),
+        0 <= t < log_acts(log, n, k, at, r, m).len(),
+        log_acts(log, n, k, at, r, m)[t] is Tls,
+    ensures
+        n <= e < k,
+        log[e] is Fed,
+        log_acts(log, n, e, at, r, m).len() == t,
+    decreases k,
+{
+    let (xs, ys) = (log_acts(log, n, k - 1, at, r, m), log_acts(log, n, k, at, r, m));
+    if t < xs.len() {
+        assert(ys[t] == xs[t]);
+        lemma_log_fed(log, n, k - 1, at, r, m, t)
+    } else {
+        k - 1
+    }
+}
+
+/// Of the unit's acts, a packet after bytes for TLS is a 1-RTT packet: `receive` calls TLS once the datagram's packets are through, and a
+/// pump takes 1-RTT packets alone.
+pub(crate) open spec fn fed_first_app(ys: Seq<Act>) -> bool {
+    forall|i: int, j: int| 0 <= i < j < ys.len() && (#[trigger] ys[i]) is Tls && (#[trigger] ys[j]) is Opened ==> ys[j]->Opened_p.kind is OneRtt
+}
+
+#[verifier::spinoff_prover]
+proof fn lemma_log_order(a: Seq<TlsCall>, b: Seq<TlsCall>, at: int, r: int, m: nat)
+    requires
+        a.len() <= b.len(),
+        forall|i: int, k: int| a.len() <= i < k < b.len() && (#[trigger] b[i]) is Fed && (#[trigger] b[k]) is Got ==> app_only(b[k]),
+    ensures
+        fed_first_app(log_acts(b, a.len() as int, b.len() as int, at, r, m)),
+{
+    let (e, len) = (a.len() as int, b.len() as int);
+    let ys = log_acts(b, e, len, at, r, m);
+    assert forall|i: int, j: int| 0 <= i < j < ys.len() && (#[trigger] ys[i]) is Tls && (#[trigger] ys[j]) is Opened implies ys[j]->Opened_p.kind is OneRtt by {
+        let x = lemma_log_fed(b, e, len, at, r, m, i);
+        let y = crate::gone_lead::lemma_log_at(b, e, len, at, r, m, j);
+        if y <= x {
+            crate::gone_lead::lemma_log_longer(b, e, y, x, at, r, m);
+        }
+        assert(app_only(b[y]));
+    }
+}
+
+#[verifier::spinoff_prover]
+pub(crate) proof fn lemma_led_order(old: SpecServer, unit: Unit, new: SpecServer, c: ConnId, at: int, rd: int, m: nat)
+    requires
+        hears(old, unit, new, c),
+        unit_ok(old, unit, new),
+        old.slots.contains_key(c) && new.slots.contains_key(c),
+    ensures
+        fed_first_app(log_acts(new.slots[c].q.log, old.slots[c].q.log.len() as int, new.slots[c].q.log.len() as int, at, rd, m)),
+{
+    let (s, n) = (old.slots[c], new.slots[c]);
+    let (a, b) = (s.q.log, n.q.log);
+    match unit {
+        Unit::Datagram { d, from, now, rnd } => {
+            assert(delivered(old, c, d, from, now, rnd, new)) by {
+                reveal(hears);
+            }
+            assert(a.len() <= b.len()) by {
+                crate::gone_lead::lemma_led_grew(s, d, from, now, rnd, n);
+            }
+            let (path, ev) = choose|path: PathId, ev: Seq<AppEvent>| path_of(s, from, path, n) && #[trigger] receive_step(s.q, d, path, now, rnd, n.q, ev);
+            assert(fed_then_app(a, b)) by {
+                reveal(receive_step);
+            }
+            reveal(fed_then_app);
+        },
+        Unit::Pump { now, rnd } => {
+            assert(pumped(old, unit, new).0 == c) by {
+                reveal(hears);
+            }
+            lemma_pumped_is(old, unit, new);
+            let (cid, ev, prog) = pumped(old, unit, new);
+            crate::heard_step::lemma_pump_rx(s.q, now, rnd, n.q, ev, prog);
+            assert(a.len() <= b.len()) by {
+                reveal(crate::heard_step::rx_stepped);
+                reveal(quictls::api_spec::qs_heard::log_by);
+                reveal(log_ext);
+            }
+            reveal(quictls::api_spec::qs_late::late);
+        },
+        _ => {
+            reveal(hears);
+        },
+    }
+    lemma_log_order(a, b, at, rd, m);
+}
+
 /// The acts of a log are of the datagram, or TLS's.
-proof fn lemma_log_dgram(log: Seq<TlsCall>, n: int, k: int, at: int, r: int, m: nat)
+pub(crate) proof fn lemma_log_dgram(log: Seq<TlsCall>, n: int, k: int, at: int, r: int, m: nat)
     ensures
         forall|v: int| 0 <= v < log_acts(log, n, k, at, r, m).len() ==> (#[trigger] log_acts(log, n, k, at, r, m)[v]) is Tls || dgram_of(
             log_acts(log, n, k, at, r, m)[v],
@@ -155,11 +258,12 @@ proof fn lemma_log_only(log: Seq<TlsCall>, n: int, k: int, at: int, r: int, m: n
 /// datagram: it is the first of them all.
 proof fn lemma_first_act(b: Seq<Act>, n: int, ys: Seq<Act>, ss: Seq<Act>, at: int, v: int)
     requires
-        took_last(b, v),
+        took_far(b, v),
         0 <= n <= v,
         b.skip(n) == ys + ss,
         forall|t: int| 0 <= t < ss.len() ==> is_said(#[trigger] ss[t]),
         forall|t: int| 0 <= t < ys.len() ==> (#[trigger] ys[t]) is Tls || dgram_of(ys[t]) == Some(at),
+        fed_first_app(ys),
     ensures
         v == n,
         ys.len() > 0,
@@ -180,6 +284,7 @@ proof fn lemma_first_act(b: Seq<Act>, n: int, ys: Seq<Act>, ss: Seq<Act>, at: in
     if i > 0 {
         assert(b[n] == ys[0]);
         if ys[0] is Tls {
+            assert(b[v] == ys[i] && ys[i] is Opened);
             let k = choose|k: int| n < k < v && (#[trigger] b[k]) is Sent;
             assert(b[k] == ys[k - n]);
             assert(false);
@@ -196,9 +301,9 @@ proof fn lemma_took_first_acts(b: Seq<Act>, a: Seq<Act>, v: int)
     requires
         b.is_prefix_of(a),
         v < b.len(),
-        took_last(a, v),
+        took_far(a, v),
     ensures
-        took_last(b, v),
+        took_far(b, v),
 {
     assert forall|i: int| 0 <= i < b.len() implies #[trigger] b[i] == a[i] by {}
     assert(b[v] == a[v]);
@@ -213,8 +318,8 @@ proof fn lemma_took_first_acts(b: Seq<Act>, a: Seq<Act>, v: int)
     assert forall|i: int| 0 <= i < v && dgram_of(#[trigger] b[i]) is Some implies dgram_of(b[i]) != dgram_of(b[v]) by {
         assert(b[i] == a[i]);
     }
-    assert forall|i: int| 0 <= i < v && (#[trigger] b[i]) is Tls implies exists|k: int| i < k < v && (#[trigger] b[k]) is Sent by {
-        assert(b[i] == a[i]);
+    assert forall|i: int| 0 <= i < v && (#[trigger] b[i]) is Tls && b[v]->Opened_p.kind is OneRtt implies exists|k: int| i < k < v && (#[trigger] b[k]) is Sent by {
+        assert(b[i] == a[i] && b[v] == a[v]);
         let k = choose|k: int| i < k < v && (#[trigger] a[k]) is Sent;
         assert(b[k] == a[k]);
     }
@@ -226,12 +331,13 @@ proof fn lemma_took_first_acts(b: Seq<Act>, a: Seq<Act>, v: int)
 
 /// The client's transport parameters, for the packet of entry `k`, are what the acts `q` before the call say.
 #[verifier::spinoff_prover]
-proof fn lemma_first_tp(h: Seq<Ev>, cfg: SpecConfig, l: Life, q: Seq<Act>, o: SpecQuicServer, n: SpecQuicServer, k: int, d: Option<Seq<u8>>, rt: Seq<u8>)
+pub(crate) proof fn lemma_first_tp(h: Seq<Ev>, cfg: SpecConfig, l: Life, q: Seq<Act>, o: SpecQuicServer, n: SpecQuicServer, k: int, d: Option<Seq<u8>>, rt: Seq<u8>)
     requires
         rx_stepped(o, n, d, rt),
         o.tls.cfg == cfg.chains && o.tls.tp == l.tp,
         tls(h, cfg, l, q) == tls_fold(cfg.chains, l.tp, o.log),
-        one_got(o.log, n.log, k),
+        quictls::api_spec::tls_broke::unfed(o.log, n.log),
+        o.log.len() <= k < n.log.len() && n.log[k] is Got,
     ensures
         n.log[k]->Got_seen <= k,
         tp_is(h, cfg, l, q, ack_tp_in(n.log.take(n.log[k]->Got_seen as int))),
@@ -283,7 +389,6 @@ pub open spec fn first_ended(h: Seq<Ev>, cfg: SpecConfig, l: Life, q: Seq<Act>, 
     // HTTP/3 closed for what the packet brought: all its frames had been taken
     &&& app_closing(n.q.h3s.conn) ==> p == u64::MAX || 3 * p >= kept_for(h, cfg, l, q.push(y), false)
     &&& ended_in(s.q.h3s.conn, n.q.h3s.conn, now, false)
-    &&& last_retires(s.q.h3s.conn, n.q.h3s.conn) ==> asks_retire(y)
 }
 
 /// Three times the PTO after the packet's first `f` frames.
@@ -370,27 +475,8 @@ proof fn lemma_cut_whole(h: Seq<Ev>, cfg: SpecConfig, l: Life, q: Seq<Act>, y: A
     reveal(kept_cut);
 }
 
-/// If it had us retire the last connection ID, the packet says so.
-proof fn lemma_first_retires(o: SpecQuicServer, n: SpecQuicServer, k: int, y: Act)
-    requires
-        log_ext(o.log, n.log),
-        one_got(o.log, n.log, k),
-        pkts_told(n),
-        last_retires(o.h3s.conn, n.h3s.conn),
-        y is Opened && y->Opened_p == n.log[k]->Got_p,
-    ensures
-        asks_retire(y),
-{
-    lemma_one_pkt(o.log, n.log, k);
-    reveal(pkts_told);
-    let c = n.h3s.conn;
-    assert(rx_pkts(c).last() == c.rx_log.last().p);
-    let i = choose|i: int| 0 <= i < c.rx_log.last().p.frames.len() && quic::conn::retires(#[trigger] c.rx_log.last().p.frames[i]);
-    assert(y->Opened_p.frames[i] == c.rx_log.last().p.frames[i]);
-}
-
 /// The period, by the call.
-proof fn lemma_first_ends(o: SpecQuicServer, n: SpecQuicServer, d: Seq<u8>, path: PathId, rnd: SpecRand, ev: Seq<AppEvent>, now: u64)
+pub(crate) proof fn lemma_first_ends(o: SpecQuicServer, n: SpecQuicServer, d: Seq<u8>, path: PathId, rnd: SpecRand, ev: Seq<AppEvent>, now: u64)
     requires
         receive_step(o, d, path, now, rnd, n, ev),
         o.h3s.conn.v_phase_spec() is Open,
@@ -404,7 +490,7 @@ proof fn lemma_first_ends(o: SpecQuicServer, n: SpecQuicServer, d: Seq<u8>, path
 }
 
 /// Loss recovery goes on on path 0.
-proof fn lemma_first_homed(o: SpecQuicServer, n: SpecQuicServer, d: Seq<u8>, rnd: SpecRand, ev: Seq<AppEvent>, now: u64)
+pub(crate) proof fn lemma_first_homed(o: SpecQuicServer, n: SpecQuicServer, d: Seq<u8>, rnd: SpecRand, ev: Seq<AppEvent>, now: u64)
     requires
         receive_step(o, d, 0, now, rnd, n, ev),
         o.h3s.conn.v_phase_spec() is Open,
@@ -418,7 +504,7 @@ proof fn lemma_first_homed(o: SpecQuicServer, n: SpecQuicServer, d: Seq<u8>, rnd
 }
 
 /// The slot of a connection with one address has path 0 alone.
-proof fn lemma_slot_lone(h: Seq<Ev>, cfg: SpecConfig, l: Life, q: Seq<Act>, s: SpecSlot, now: u64, x: Addr)
+pub(crate) proof fn lemma_slot_lone(h: Seq<Ev>, cfg: SpecConfig, l: Life, q: Seq<Act>, s: SpecSlot, now: u64, x: Addr)
     requires
         counts_seen(h, cfg, l, q, s, now, x),
         s.q.h3s.conn.v_phase_spec() is Open,
@@ -431,13 +517,14 @@ proof fn lemma_slot_lone(h: Seq<Ev>, cfg: SpecConfig, l: Life, q: Seq<Act>, s: S
 }
 
 /// What the call logged, and the client's transport parameters by then.
-proof fn lemma_slot_log(h: Seq<Ev>, cfg: SpecConfig, l: Life, q: Seq<Act>, o: SpecQuicServer, n: SpecQuicServer, d: Seq<u8>, rnd: SpecRand, ev: Seq<AppEvent>, now: u64,
+pub(crate) proof fn lemma_slot_log(h: Seq<Ev>, cfg: SpecConfig, l: Life, q: Seq<Act>, o: SpecQuicServer, n: SpecQuicServer, d: Seq<u8>, rnd: SpecRand, ev: Seq<AppEvent>, now: u64,
     k: int)
     requires
         receive_step(o, d, 0, now, rnd, n, ev),
         o.tls.cfg == cfg.chains && o.tls.tp == l.tp,
         tls(h, cfg, l, q) == tls_fold(cfg.chains, l.tp, o.log),
-        one_got(o.log, n.log, k),
+        quictls::api_spec::tls_broke::unfed(o.log, n.log),
+        o.log.len() <= k < n.log.len() && n.log[k] is Got,
     ensures
         log_ext(o.log, n.log),
         n.log[k]->Got_seen <= k,
@@ -511,9 +598,6 @@ proof fn lemma_slot_first(h: Seq<Ev>, cfg: SpecConfig, l: Life, q: Seq<Act>, y: 
     lemma_slot_log(h, cfg, l, q, s.q, n.q, d, rnd, ev, now, k);
     lemma_slot_pto(h, cfg, l, q, y, s, n, d, rnd, ev, now, x, k);
     lemma_first_ends(s.q, n.q, d, 0, rnd, ev, now);
-    if last_retires(s.q.h3s.conn, n.q.h3s.conn) {
-        lemma_first_retires(s.q, n.q, k, y);
-    }
     reveal(first_ended);
 }
 
@@ -530,7 +614,7 @@ proof fn lemma_unit_entry(h: Seq<Ev>, old: SpecServer, u: Unit, new: SpecServer,
         w2.who[c] == w.who[c] && w.who[c] == j,
         old.slots.contains_key(c) && new.slots.contains_key(c),
         !(u is Observe),
-        took_last(w2.ls[j].acts, v),
+        took_far(w2.ls[j].acts, v),
         w.ls[j].acts.len() <= v,
     ensures
         v == w.ls[j].acts.len(),
@@ -550,6 +634,11 @@ proof fn lemma_unit_entry(h: Seq<Ev>, old: SpecServer, u: Unit, new: SpecServer,
     }
     let (at, r) = (heard_at(old, u, w, c), draw_ix(old.hist));
     lemma_log_dgram(log, e, log.len() as int, at, r, n as nat);
+    assert(unit_ok(old, u, new)) by {
+        reveal(went_on);
+        reveal(crate::judged_run::unit_at);
+    }
+    lemma_led_order(old, u, new, c, at, r, n as nat);
     lemma_first_act(b, n, ys, ss, at, v);
     let k = lemma_log_only(log, e, log.len() as int, at, r, n as nat);
     assert(one_got(old.slots[c].q.log, log, k)) by {
@@ -569,7 +658,7 @@ proof fn lemma_unit_entry(h: Seq<Ev>, old: SpecServer, u: Unit, new: SpecServer,
 }
 
 /// What the slot's connection holds.
-proof fn lemma_unit_rec(h: Seq<Ev>, old: SpecServer, u: Unit, new: SpecServer, w: World, w2: World, c: ConnId)
+pub(crate) proof fn lemma_unit_rec(h: Seq<Ev>, old: SpecServer, u: Unit, new: SpecServer, w: World, w2: World, c: ConnId)
     requires
         went_on(h, old, u, new, w, w2),
         w.who.contains_key(c),
@@ -593,7 +682,7 @@ proof fn lemma_unit_rec(h: Seq<Ev>, old: SpecServer, u: Unit, new: SpecServer, w
 
 /// A datagram that the slot takes in is from the one address.
 #[verifier::spinoff_prover]
-proof fn lemma_from_home(h: Seq<Ev>, old: SpecServer, u: Unit, new: SpecServer, w: World, w2: World, c: ConnId, j: int, x: Addr)
+pub(crate) proof fn lemma_from_home(h: Seq<Ev>, old: SpecServer, u: Unit, new: SpecServer, w: World, w2: World, c: ConnId, j: int, x: Addr)
     requires
         u is Datagram,
         hears(old, u, new, c),
@@ -616,7 +705,7 @@ proof fn lemma_from_home(h: Seq<Ev>, old: SpecServer, u: Unit, new: SpecServer, 
 }
 
 /// A life that stayed after a unit had stayed before it.
-proof fn lemma_went_stayed(h: Seq<Ev>, old: SpecServer, u: Unit, new: SpecServer, w: World, w2: World, j: int, x: Addr)
+pub(crate) proof fn lemma_went_stayed(h: Seq<Ev>, old: SpecServer, u: Unit, new: SpecServer, w: World, w2: World, j: int, x: Addr)
     requires
         went_on(h, old, u, new, w, w2),
         0 <= j < w.ls.len(),
@@ -647,7 +736,7 @@ proof fn lemma_unit_first(h: Seq<Ev>, cfg: SpecConfig, l: Life, old: SpecServer,
         counts_seen(h, cfg, l, fs[j], old.slots[c], old.last_now, x),
         homebody(h, w2.ls[j].acts, x),
         stayed(h, w2, j, x),
-        took_last(w2.ls[j].acts, v),
+        took_far(w2.ls[j].acts, v),
         w.ls[j].acts.len() <= v,
         pkts_told(new.slots[c].q),
         crate::slot_paths::slot_on_paths(new.slots[c]),
@@ -758,7 +847,7 @@ proof fn lemma_like_told(h: Seq<Ev>, s: SpecServer, l: Life, q: SpecQuicServer)
 
 /// The slot at the view after unit `m`.
 #[verifier::spinoff_prover]
-proof fn lemma_slot_after(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, m: int, c: ConnId)
+pub(crate) proof fn lemma_slot_after(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, m: int, c: ConnId)
     requires
         server_ok_run(h, cfg, run, units),
         run_ok(h, cfg, run, units),
@@ -784,7 +873,7 @@ proof fn lemma_slot_after(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, uni
 
 /// The unit that took the first packet past the view did not end the life with a transmit: all that a transmit adds is a datagram sent.
 #[verifier::spinoff_prover]
-proof fn lemma_first_goes_on(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, m: int, j: int, v: int)
+pub(crate) proof fn lemma_first_goes_on(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, m: int, j: int, v: int)
     requires
         server_ok_run(h, cfg, run, units),
         0 <= m < units.len(),
@@ -809,7 +898,7 @@ proof fn lemma_run_first(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, unit
         ends_unit(run, m, i, c),
         run[m].slots.contains_key(c),
         led_of(run, units, i).0.who[c] == j,
-        took_last(led_of(run, units, i).0.ls[j].acts, v),
+        took_far(led_of(run, units, i).0.ls[j].acts, v),
         led_of(run, units, m).0.ls[j].acts.len() <= v,
         tps_as(led_of(run, units, units.len() as int).0, ls),
         stayed(h, led_of(run, units, units.len() as int).0, j, x),
@@ -846,7 +935,7 @@ proof fn lemma_run_first(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, unit
     lemma_first_say(h, cfg, run, units, ls[j], m, c, j, a, v);
 }
 
-proof fn lemma_first_say(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, l: Life, m: int, c: ConnId, j: int, a: Seq<Act>, v: int)
+pub(crate) proof fn lemma_first_say(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, l: Life, m: int, c: ConnId, j: int, a: Seq<Act>, v: int)
     requires
         ({
             let (w, w1) = (led_of(run, units, m).0, led_of(run, units, m + 1).0);
@@ -876,7 +965,7 @@ proof fn lemma_first_say(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, unit
 // =====================================================================================================================
 
 /// The first of the acts put after `q`.
-proof fn lemma_put_first(q: Seq<Act>, xs: Seq<Act>)
+pub(crate) proof fn lemma_put_first(q: Seq<Act>, xs: Seq<Act>)
     requires
         xs.len() > 0,
         !is_rec(xs[0]),
@@ -917,7 +1006,7 @@ proof fn lemma_place_same(g: Seq<Act>, s: int, t: int)
 }
 
 /// `lasted_for`, over its parts: `f` are the acts after the unit, `q` those before it, `e` all of them.
-proof fn lemma_lasted_for(h: Seq<Ev>, cfg: SpecConfig, l: Life, q: Seq<Act>, xs: Seq<Act>, e: Seq<Act>, s: int, t: u64, p: u64, now: u64)
+pub(crate) proof fn lemma_lasted_for(h: Seq<Ev>, cfg: SpecConfig, l: Life, q: Seq<Act>, xs: Seq<Act>, e: Seq<Act>, s: int, t: u64, p: u64, now: u64)
     requires
         q.len() > 0 && time_of(h, q) == t,
         xs.len() > 0 && xs[0] is Opened,
@@ -960,7 +1049,7 @@ proof fn lemma_tied_more(h: Seq<Ev>, e: Seq<Act>, n: int, k: int, t: u64)
 }
 
 /// The packet's place among the whole acts.
-proof fn lemma_first_place(q: Seq<Act>, xs: Seq<Act>, e: Seq<Act>, a0: Seq<Act>, s: int)
+pub(crate) proof fn lemma_first_place(q: Seq<Act>, xs: Seq<Act>, e: Seq<Act>, a0: Seq<Act>, s: int)
     requires
         xs.len() > 0 && xs[0] is Opened,
         forall|i: int| 0 <= i < xs.len() ==> !((#[trigger] xs[i]) is Sent),
@@ -987,7 +1076,7 @@ proof fn lemma_not_born(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units
         server_ok_run(h, cfg, run, units),
         i <= units.len(),
         ends_unit(run, m, i, c),
-        took_last(led_of(run, units, i).0.ls[led_of(run, units, i).0.who[c]].acts, v),
+        took_far(led_of(run, units, i).0.ls[led_of(run, units, i).0.who[c]].acts, v),
         ({
             let a = led_of(run, units, i).0.ls[led_of(run, units, i).0.who[c]].acts;
             a[0] is Opened || a[0] is Refused
@@ -1017,14 +1106,14 @@ proof fn lemma_not_born(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units
 
 /// The period of the connection that unit `m` ended for the last packet, at view `i`.
 #[verifier::spinoff_prover]
-proof fn lemma_first_kept(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, l: Life, m: int, i: int, c: ConnId, j: int, y: Act)
+pub(crate) proof fn lemma_first_kept(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, l: Life, m: int, i: int, c: ConnId, j: int, y: Act)
     requires
         run_ok(h, cfg, run, units),
         i < units.len(),
         ends_unit(run, m, i, c),
         run[m].slots.contains_key(c) && run[m + 1].slots.contains_key(c),
         ended_first(h, cfg, run, units, l, m, c, j, y),
-        !last_retires(run[m].slots[c].q.h3s.conn, run[m + 1].slots[c].q.h3s.conn),
+        !quic::conn::conn_two_paths(run[m + 1].slots[c].q.h3s.conn),
     ensures
         state_told(run[i].hist, run[i].last_now, since_to(run, units, i, c, Some(end_of(run, m, c)), None), run[i].slots[c].q.h3s.conn),
         run[m + 1].slots[c].q.h3s.conn.v_phase_spec() is Draining ==> state_told(run[i].hist, run[i].last_now,
@@ -1105,7 +1194,7 @@ proof fn lemma_first_lasts(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, un
 }
 
 /// The acts before the unit, and whole.
-proof fn lemma_first_before(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, m: int, i: int, c: ConnId, j: int, v: int)
+pub(crate) proof fn lemma_first_before(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, m: int, i: int, c: ConnId, j: int, v: int)
     requires
         server_ok_run(h, cfg, run, units),
         i <= units.len(),
@@ -1130,38 +1219,22 @@ proof fn lemma_first_before(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, u
 
 /// What `gone_took` says of the acts `a` of life `l`, whose state went, and of its last packet, act `s`.
 pub open spec fn took_or_why(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, s: int) -> bool {
-    lasted_for(h, cfg, l, a, s + 1) && (closed_app(h, a) ==> lasted_whole(h, cfg, l, a, s + 1)) || asks_retire(a[s]) || kept_or_why(h, cfg, l, a)
+    lasted_for(h, cfg, l, a, s + 1) && (closed_app(h, a) ==> lasted_whole(h, cfg, l, a, s + 1)) || kept_or_why(h, cfg, l, a)
 }
 
-/// What `gone_took` leaves open of a close of ours with an application's error: the wait was for three times the PTO that the whole packet left.
+/// `gone_took`, but that a packet which has us retire IDs is no excuse at one address, and that after a close of ours with an application's error
+/// the wait was for three times the PTO that the whole packet left.
 pub open spec fn took_whole(h: Seq<Ev>, cfg: SpecConfig, l: Life) -> bool {
     l.acts.len() > 0 ==> (l.acts.last() is Gone ==> {
         let a = l.acts.drop_last();
-        forall|s: int| #[trigger] took_last(a, s) && closed_app(h, a) ==> {
-            ||| lasted_for(h, cfg, l, a, s + 1) && lasted_whole(h, cfg, l, a, s + 1)
-            ||| asks_retire(a[s])
+        forall|s: int| #[trigger] took_far(a, s) ==> {
+            ||| lasted_for(h, cfg, l, a, s + 1) && (closed_app(h, a) ==> lasted_whole(h, cfg, l, a, s + 1))
             ||| exists|n: int| #[trigger] waited_at(h, cfg, l, a, n)
             ||| exists|n: int| #[trigger] lasted_at(h, cfg, l, a, n)
             ||| exists|k: PacketKind| #[trigger] count_of(pkts(h, a), k) >= spent_count(k)
             ||| asked_ever(h, a)
         }
     })
-}
-
-/// The packet had us retire a connection ID.
-proof fn lemma_took_retires(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, l: Life, m: int, c: ConnId, j: int, y: Act, z: Act)
-    requires
-        ended_first(h, cfg, run, units, l, m, c, j, y),
-        last_retires(run[m].slots[c].q.h3s.conn, run[m + 1].slots[c].q.h3s.conn),
-        y is Opened && blank(y) == blank(z),
-    ensures
-        asks_retire(z),
-{
-    assert(asks_retire(moved(whole_of(run, units, m)[j], y))) by {
-        reveal(ended_first);
-        reveal(first_ended);
-    }
-    assert(y->Opened_p == z->Opened_p);
 }
 
 /// It was kept as long as it had to be.
@@ -1172,8 +1245,8 @@ proof fn lemma_took_lasts(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, uni
         lift_from(h, cfg, run, units, ts, ls, j, x, i, c),
         ends_unit(run, m, i, c),
         run[m].slots.contains_key(c),
-        took_last(ts[j].acts.drop_last(), v),
-        took_last(ls[j].acts.drop_last(), s),
+        took_far(ts[j].acts.drop_last(), v),
+        took_far(ls[j].acts.drop_last(), s),
         strip(ts[j].acts.drop_last().take(v)) == strip(ls[j].acts.drop_last().take(s)),
         blank(ts[j].acts.drop_last()[v]) == blank(ls[j].acts.drop_last()[s]),
         led_of(run, units, m).0.ls[j].acts.len() <= v,
@@ -1199,7 +1272,7 @@ proof fn lemma_took_lasts(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, uni
     }
 }
 
-proof fn lemma_told_run(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ts: Seq<Life>)
+pub(crate) proof fn lemma_told_run(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ts: Seq<Life>)
     requires
         run_told(h, cfg, run, units, ts),
     ensures
@@ -1209,7 +1282,7 @@ proof fn lemma_told_run(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units
 }
 
 /// A timer closed it.
-proof fn lemma_took_timed(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ts: Seq<Life>, ls: Seq<Life>, j: int, x: Addr, i: int, c: ConnId, k: int)
+pub(crate) proof fn lemma_took_timed(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ts: Seq<Life>, ls: Seq<Life>, j: int, x: Addr, i: int, c: ConnId, k: int)
     requires
         lift_from(h, cfg, run, units, ts, ls, j, x, i, c),
         timed_slot(run, units, k, i, c),
@@ -1223,13 +1296,13 @@ proof fn lemma_took_timed(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, uni
 
 /// Why its state went, if the packet had us retire none.
 #[verifier::spinoff_prover]
-proof fn lemma_took_why(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ts: Seq<Life>, ls: Seq<Life>, j: int, x: Addr, i: int, c: ConnId, m: int, v: int)
+pub(crate) proof fn lemma_took_why(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ts: Seq<Life>, ls: Seq<Life>, j: int, x: Addr, i: int, c: ConnId, m: int, v: int)
     requires
         lift_from(h, cfg, run, units, ts, ls, j, x, i, c),
         ends_unit(run, m, i, c),
         run[m].slots.contains_key(c) && run[m + 1].slots.contains_key(c),
         ended_first(h, cfg, run, units, ls[j], m, c, j, ts[j].acts.drop_last()[v]),
-        !last_retires(run[m].slots[c].q.h3s.conn, run[m + 1].slots[c].q.h3s.conn),
+        !quic::conn::conn_two_paths(run[m + 1].slots[c].q.h3s.conn),
     ensures
         ({
             let g = ls[j].acts.drop_last();
@@ -1260,8 +1333,8 @@ proof fn lemma_took_else(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, unit
         lift_from(h, cfg, run, units, ts, ls, j, x, i, c),
         ends_unit(run, m, i, c),
         run[m].slots.contains_key(c),
-        took_last(ts[j].acts.drop_last(), v),
-        took_last(ls[j].acts.drop_last(), s),
+        took_far(ts[j].acts.drop_last(), v),
+        took_far(ls[j].acts.drop_last(), s),
         strip(ts[j].acts.drop_last().take(v)) == strip(ls[j].acts.drop_last().take(s)),
         blank(ts[j].acts.drop_last()[v]) == blank(ls[j].acts.drop_last()[s]),
         led_of(run, units, m).0.ls[j].acts.len() <= v,
@@ -1269,17 +1342,39 @@ proof fn lemma_took_else(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, unit
         took_or_why(h, cfg, ls[j], ls[j].acts.drop_last(), s),
 {
     lemma_took_run(h, cfg, run, units, ts, ls, j, x, i, c, m, v);
-    if last_retires(run[m].slots[c].q.h3s.conn, run[m + 1].slots[c].q.h3s.conn) {
-        lemma_took_retires(h, cfg, run, units, ls[j], m, c, j, ts[j].acts.drop_last()[v], ls[j].acts.drop_last()[s]);
-    } else {
-        lemma_took_why(h, cfg, run, units, ts, ls, j, x, i, c, m, v);
-        if end_of(run, m, c) <= run[i].last_now {
-            lemma_took_lasts(h, cfg, run, units, ts, ls, j, x, i, c, m, v, s);
-        } else if exists|k: int| #[trigger] timed_slot(run, units, k, i, c) {
-            let k = choose|k: int| #[trigger] timed_slot(run, units, k, i, c);
-            lemma_took_timed(h, cfg, run, units, ts, ls, j, x, i, c, k);
-        }
+    lemma_unstranded(h, cfg, run, units, ts, ls, j, x, i, c, m);
+    lemma_took_why(h, cfg, run, units, ts, ls, j, x, i, c, m, v);
+    if end_of(run, m, c) <= run[i].last_now {
+        lemma_took_lasts(h, cfg, run, units, ts, ls, j, x, i, c, m, v, s);
+    } else if exists|k: int| #[trigger] timed_slot(run, units, k, i, c) {
+        let k = choose|k: int| #[trigger] timed_slot(run, units, k, i, c);
+        lemma_took_timed(h, cfg, run, units, ts, ls, j, x, i, c, k);
     }
+}
+
+/// A connection to one address has no second path, so retiring IDs never leaves it with none to send to (RFC 9000 §5.1.2).
+#[verifier::spinoff_prover]
+pub(crate) proof fn lemma_unstranded(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ts: Seq<Life>, ls: Seq<Life>, j: int, x: Addr, i: int, c: ConnId, m: int)
+    requires
+        lift_from(h, cfg, run, units, ts, ls, j, x, i, c),
+        ends_unit(run, m, i, c),
+        run[m].slots.contains_key(c) && run[m + 1].slots.contains_key(c),
+    ensures
+        !quic::conn::conn_two_paths(run[m + 1].slots[c].q.h3s.conn),
+{
+    hide(server_ok_run);
+    crate::gone_home::lemma_unretired(h, cfg, run, units, ts, ls, j, x, i, c);
+    assert(server_ok_run(h, cfg, run, units) && run_ok(h, cfg, run, units) && i < units.len()) by {
+        reveal(lift_from);
+        reveal(run_told);
+        reveal(server_ok_run);
+    }
+    assert(led_of(run, units, m + 1).0.who.contains_key(c) && stayed(h, led_of(run, units, m + 1).0, led_of(run, units, m + 1).0.who[c], x)) by {
+        crate::gone_told::lemma_who_back(h, cfg, run, units, m + 1, i, c);
+        reveal(lift_from);
+        crate::gone_home::lemma_stayed_to(h, cfg, run, units, m + 1, units.len() as int, j, x);
+    }
+    crate::gone_home::lemma_one_path(h, cfg, run, units, m + 1, c, x);
 }
 
 /// The unit, of such a life.
@@ -1288,7 +1383,7 @@ proof fn lemma_took_run(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units
         lift_from(h, cfg, run, units, ts, ls, j, x, i, c),
         ends_unit(run, m, i, c),
         run[m].slots.contains_key(c),
-        took_last(ts[j].acts.drop_last(), v),
+        took_far(ts[j].acts.drop_last(), v),
         led_of(run, units, m).0.ls[j].acts.len() <= v,
     ensures
         ended_first(h, cfg, run, units, ls[j], m, c, j, ts[j].acts.drop_last()[v]),
@@ -1320,8 +1415,9 @@ pub proof fn lemma_lift_took(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, 
 {
     if ls[j].acts.len() > 0 && ls[j].acts.last() is Gone {
         let g = ls[j].acts.drop_last();
+        assert forall|s: int| #[trigger] took_last(g, s) implies took_far(g, s) by {}
         let (i, c) = lemma_lift_from(h, cfg, run, units, ts, ls, j, x);
-        assert forall|s: int| #[trigger] took_last(g, s) implies took_or_why(h, cfg, ls[j], g, s) by {
+        assert forall|s: int| #[trigger] took_far(g, s) implies took_or_why(h, cfg, ls[j], g, s) by {
             lemma_took_one(h, cfg, run, units, ts, ls, j, x, i, c, s);
         }
         assert(ls[j].acts.last() == (Act::Gone { at: run[i].hist.len() as int })) by {
@@ -1335,7 +1431,7 @@ pub proof fn lemma_lift_took(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, 
 proof fn lemma_took_one(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ts: Seq<Life>, ls: Seq<Life>, j: int, x: Addr, i: int, c: ConnId, s: int)
     requires
         lift_from(h, cfg, run, units, ts, ls, j, x, i, c),
-        took_last(ls[j].acts.drop_last(), s),
+        took_far(ls[j].acts.drop_last(), s),
     ensures
         took_or_why(h, cfg, ls[j], ls[j].acts.drop_last(), s),
 {

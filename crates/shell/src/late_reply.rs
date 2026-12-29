@@ -531,7 +531,7 @@ proof fn lemma_new_timely(old: SpecServer, u: Unit, new: SpecServer, w: World, g
 }
 
 /// Only an open connection answers.
-proof fn lemma_open_answers(p0: Option<SpecQuicServer>, q: SpecQuicServer, b: Seq<Act>, at: Option<int>, i: int)
+proof fn lemma_open_answers(p0: Option<SpecQuicServer>, q: SpecQuicServer, b: Seq<Act>, at: Option<(int, Seq<u8>)>, i: int)
     requires
         0 <= i < said_acts(p0, q, b, at).len(),
         said_acts(p0, q, b, at)[i] is Reply,

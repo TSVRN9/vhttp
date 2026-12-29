@@ -1189,6 +1189,11 @@ impl SpecConn {
         reset_match(self.cids.peer_cids.entries(), tail)
     }
 
+    /// ... and has sent with on path `path`'s slot.
+    pub closed spec fn v_reset_matches_on(&self, tail: Seq<u8>, path: PathId) -> bool {
+        reset_match_on(self.cids.peer_cids.entries(), tail, path)
+    }
+
     /// P12 (§8.2.2): the PATH_RESPONSEs in `d` are the responses `o` owed on `d`'s path, all of them, each once, now
     /// moved to the taken ones. `wf` keeps the taken ones and the owed ones, in order, a subsequence
     /// of the challenges received on the path, so each echoes one challenge, once.

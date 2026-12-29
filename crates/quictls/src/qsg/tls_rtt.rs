@@ -132,6 +132,7 @@ pub proof fn lemma_end_rtt_from(old: SpecQuicServer, new: SpecQuicServer, t: u64
         conn_ld_ok(new.h3s.conn),
         new.h3s.conn.ld.now_state().v.rtt[0].smoothed == old.h3s.conn.ld.now_state().v.rtt[0].smoothed,
         new.h3s.conn.ld.now_state().v.rtt[0].var == old.h3s.conn.ld.now_state().v.rtt[0].var,
+        crate::api_spec::qs_gone::timer_told(old),
 {
     super::unheard::lemma_call_led(old, new, t);
     lemma_ended_by(old, new, t);

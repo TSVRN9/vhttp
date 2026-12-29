@@ -500,7 +500,7 @@ proof fn lemma_blind_issued(h: Seq<Ev>, a: Seq<Act>, b: Seq<Act>, c: Seq<u8>)
 }
 
 /// `lemma_blind` for the frames sent, whatever the first act is.
-proof fn lemma_blind_out(h: Seq<Ev>, a: Seq<Act>)
+pub(crate) proof fn lemma_blind_out(h: Seq<Ev>, a: Seq<Act>)
     ensures
         frames_out(h, a) == frames_out(h, strip(a)),
     decreases a.len(),
