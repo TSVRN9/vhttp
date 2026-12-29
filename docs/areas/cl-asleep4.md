@@ -80,6 +80,21 @@ Still asked of `Close` on a connection that is not open:
      says it of a live one, and the keys are installed before the bytes are written); and a close without a Handshake packet, so a
      connection with no Handshake bytes, gets none afterwards.
 
+**`lives_asleep_rest` is false for one kind of run: `Close(Handshake)` after a ClientHello we refuse. Needs the owner's ruling**
+(2026-12-29; test `quictls/tests/server_g.rs` `bad_tp_closes_in_initial_only`; the duty read off the definitions, not machine-checked).
+The client's first datagram carries a whole ClientHello whose transport parameters are invalid. TLS answers in one call with PeerParams,
+ServerHello, the Handshake secrets, the flight and the 1-RTT secrets (`tls::flight::theorem_flight_order`). `quictls` refuses at the first
+event: no ServerHello goes, no Handshake keys are installed, and the close is one Initial packet. The statement reads TLS's answers
+(`keys_of`), so `close_wanted(Handshake)` holds at the next clock read (`must_close` by `broken`'s transport parameter arm, no close logged in
+the space, not `space_done`), and `may_answer` holds after a 1200-byte datagram. The pre-check that refuses the whole batch (bytes left
+unread at the key change, `trailing_initial_bytes_pv`) is the same case.
+The server does what the RFC asks: §10.2.3 wants a Handshake close where the client may have Handshake keys, and it cannot without a
+ServerHello. `close_wanted`'s own comment says as much ("the client has the keys, or gets them from the handshake bytes sent"); its formula
+does not ask it. Two ways out: (a) the owner makes the formula ask it (a Handshake close is wanted only once a Handshake or ServerHello byte
+went) - a narrower demand, so not ours to make; (b) the server installs the Handshake keys and queues the flight on a refusal too, and
+sends a Handshake close nobody can read - no statement change, a change of `quictls`' apply step and its proofs. Neither is done.
+The other runs of `Close(Handshake)` after a close (the batch applied) are unproved, not known false.
+
 **Initial after a close: not asked any more** (2026-12-29, `uses_initial`). `close_carries_at` now says an Initial packet goes while that
 space is in use and the handshake is not complete (RFC 9000 §10.2.3; the code already did this). `held::hs_logged` keeps of every connection
 that a close went without an Initial one only where the handshake is complete or a Handshake packet came (`close_first`), and either ends what
