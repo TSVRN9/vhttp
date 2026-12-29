@@ -527,8 +527,8 @@ pub proof fn lemma_reset_heard_on(old: SpecQuicServer, tail: Seq<u8>, path: Path
         qs_reset_at(old, tail, path, now, new, ev),
     ensures
         old.h3s.conn.v_phase_spec() is Open && old.h3s.conn.v_reset_matches_on(tail, path) ==> !(new.h3s.conn.v_phase_spec() is Open),
-        // Only for a token of an ID that went under on the path's slot.
-        conn_inv(old.h3s.conn) && old.h3s.conn.v_phase_spec() is Open && !(new.h3s.conn.v_phase_spec() is Open) ==> reset_told_on(
+        // It drains only for a token of an ID that went under on the path's slot.
+        conn_inv(old.h3s.conn) && old.h3s.conn.v_phase_spec() is Open && new.h3s.conn.v_phase_spec() is Draining ==> reset_told_on(
             old.h3s.conn,
             tail,
             path,
