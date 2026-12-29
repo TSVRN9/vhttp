@@ -932,4 +932,32 @@ pub proof fn lemma_first_active(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer
     assert(s.addrs.dom() =~= set![0 as PathId]);
 }
 
+/// A close held back once the handshake is complete: what the path may be sent is less than `CLOSE_BARE_MAX`, the close having no
+/// reason (`aead_worn::worn_told`).
+pub proof fn lemma_held_bare(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, m: int, c: ConnId)
+    requires
+        server_ok_run(h, cfg, run, units),
+        0 <= m < units.len(),
+        holds_back(run[m], units[m], c),
+        led_of(run, units, m).0.who.contains_key(c),
+        run[m].slots[c].q.h3s.conn.live.complete,
+    ensures
+        ({
+            let q = run[m].slots[c].q.h3s.conn;
+            q.v_budget_at(q.paths.paths.active_spec()) < quic::conn::CLOSE_BARE_MAX
+        }),
+{
+    hide(server_ok_run);
+    crate::gens::lemma_slots_upto(h, cfg, run, units, m);
+    let w = led_of(run, units, m).0;
+    let q = run[m].slots[c].q;
+    assert(crate::aead_worn::worn_told(run[m].hist, w.owner, w.who[c], w.ls[w.who[c]].acts, q)) by {
+        reveal(crate::gens::slots_led);
+    }
+    assert(q.h3s.conn.v_close_spec() matches Some(x) && x.2.len() == 0) by {
+        reveal(crate::aead_worn::worn_told);
+        reveal(quictls::why_known::why_so);
+    }
+}
+
 } // verus!
