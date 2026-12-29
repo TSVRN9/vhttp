@@ -3451,6 +3451,7 @@ proof fn lemma_sat_open_dgram(w: SatOpen, p: SatOpenParts)
 }
 
 /// Its packet is well-formed.
+#[verifier::spinoff_prover]
 proof fn lemma_sat_pkt_wf(w: SatOpen, p: SatOpenParts)
     requires
         sat_open_base(w, p),
