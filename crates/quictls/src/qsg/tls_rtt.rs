@@ -39,7 +39,7 @@ pub open spec fn quiet_from(b: Seq<TlsCall>, i: int) -> bool {
     forall|k: int| i <= k < b.len() ==> (#[trigger] b[k] matches TlsCall::Got { p, .. } ==> rtt_quiet(p.frames))
 }
 
-pub(super) proof fn lemma_quiet_frames(o: LdRun, n: LdRun, xs: Seq<(PacketKind, SpecFrame)>, now: u64, tp: AckTp)
+proof fn lemma_quiet_frames(o: LdRun, n: LdRun, xs: Seq<(PacketKind, SpecFrame)>, now: u64, tp: AckTp)
     requires
         ld_frames(o, n, xs, now, tp),
         forall|i: int| 0 <= i < xs.len() ==> !((#[trigger] xs[i]).1 is Ack) && !(xs[i].1 is PathResponse),

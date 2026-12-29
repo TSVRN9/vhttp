@@ -43,7 +43,7 @@ use quictls::api_spec::qs_acts::got_pkts;
 use crate::slept::lemma_went_on;
 use crate::h3_told::is_said;
 use crate::gone_first::{lemma_from_home, lemma_unit_rec};
-use crate::gone_lone::{lone_before, only_got};
+use crate::gone_lone::lone_before;
 use crate::gone_tls_lone::{lemma_log_plain, lemma_lone_call};
 use quic::api_spec::conn_api::SpecPathRtt;
 use quictls::api_spec::qs_view::SpecRand;
@@ -634,11 +634,11 @@ pub(crate) proof fn lemma_born_not_lone(h: Seq<Ev>, a: Seq<Act>, f1: Seq<Act>, w
     assert(f1.skip(0) =~= f1);
     assert(w1 =~= nw);
     lemma_log_opened(log, 1, log.len() as int, at, r, 0);
-    let j = choose|j: int| #![trigger a[j]] 0 <= j < e && j < a.len() && a[j] is Opened && (forall|i: int| j < i < a.len() ==> mild(#[trigger] a[i]))
-        && (forall|i: int| 0 <= i < j && (#[trigger] a[i]) is Opened ==> a[i]->Opened_at != a[j]->Opened_at)
-        && (exists|i: int| 0 <= i < j && (#[trigger] a[i]) is Opened) && !(a[j]->Opened_p.kind is OneRtt)
+    let j = choose|j: int| #![trigger a[j]] 0 <= j < e && j < a.len() && a[j] is Opened && (forall|i: int| 0 <= i < a.len() && i != j
+            && (#[trigger] a[i]) is Opened && (j < i || a[i]->Opened_at == a[j]->Opened_at) ==> mild(a[i]))
+        && (exists|i: int| 0 <= i < j && (#[trigger] a[i]) is Opened && a[i]->Opened_at != a[j]->Opened_at) && !(a[j]->Opened_p.kind is OneRtt)
         && (forall|f: int| 0 <= f < a[j]->Opened_p.frames.len() ==> !quic::conn::retires(#[trigger] a[j]->Opened_p.frames[f]));
-    let i = choose|i: int| 0 <= i < j && (#[trigger] a[i]) is Opened;
+    let i = choose|i: int| 0 <= i < j && (#[trigger] a[i]) is Opened && a[i]->Opened_at != a[j]->Opened_at;
     assert(a[j] == f1[j]);
     assert(a[i] == f1[i]);
     lemma_new_at(a, f1, 0, f1, nw, ys, ss, at, j);
@@ -765,6 +765,7 @@ pub(crate) proof fn lemma_unit_step(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecSe
             &&& f1 == put_all(f0, log_acts(log, run[m].slots[c].q.log.len() as int, log.len() as int, at, r, w0.len()) + r1)
             &&& w1 == w0 + (log_acts(log, run[m].slots[c].q.log.len() as int, log.len() as int, at, r, w0.len()) + r1)
             &&& said_only(r1)
+            &&& r == draw_ix(run[m].hist)
         }),
 {
     hide(server_ok_run);

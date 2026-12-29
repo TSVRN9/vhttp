@@ -6,16 +6,19 @@ use vstd::prelude::*;
 
 use crate::exact::*;
 use crate::gone::*;
-use crate::gone_first::{lemma_first_homed, lemma_first_tp, lemma_slot_lone, lemma_slot_log, lemma_unit_rec};
+use crate::gone_first::{lemma_first_homed, lemma_slot_lone, lemma_unit_rec};
 use crate::gone_kept::*;
 use crate::gone_lift::*;
 use crate::gone_told::*;
-use crate::gone_took::{left_by, lemma_left};
+use crate::decided::{agrees, all_judged};
+use crate::late::given_too;
+use crate::recs::{flights, tied};
+use crate::exact::log_acts;
 use crate::fated::tp_is;
 use crate::heard::*;
 use crate::heard_step::{act_of, rx_stepped};
 use crate::home::*;
-use crate::home_ack::one_addr;
+use crate::home_ack::{apart_all, one_addr};
 use crate::home_run::*;
 use crate::lives::*;
 use crate::master::*;
@@ -25,7 +28,7 @@ use crate::theorem::*;
 use crate::woven::*;
 use quic::api_spec::conn_view::SpecConn;
 use quic::api_spec::ld_frames::*;
-use quic::api_spec::ld_path::homed;
+use quic::api_spec::ld_path::{homed, led_from};
 use quic::api_spec::ld_run::{clamped, LdRun};
 use quic::datagram::PathId;
 use quic::frame::SpecFrame;
@@ -33,29 +36,25 @@ use quic::h3s_event::AppEvent;
 use quic::payload::PacketKind;
 use quic::route::ConnId;
 use quictls::api_spec::qs_held::log_ext;
-use quictls::api_spec::qs_ran::ack_tp_in;
+#[cfg(verus_keep_ghost)]
+use quictls::api_spec::qs_ran::*;
 use quictls::api_spec::qs_step::*;
 use quictls::api_spec::qs_tls::{fold_ok, ran_ok, tls_fold};
 use quictls::api_spec::qs_view::{SpecQuicServer, SpecRand};
 use quictls::glue::TlsCall;
+use quic::api_spec::ld_run::sents;
+use quictls::api_spec::qs_acts::acts_ok;
 
 verus! {
 
-/// The packet TLS failed on or before, `a[j]`, is the first opened of its datagram, after an earlier datagram, and nothing opened after it
-/// had a frame that the round trip or our connection IDs could be read off (`gone_tls::mild`).
+/// The one packet, `a[j]`, TLS failed on or before, of the last datagram opened or not, that may have had a frame the round trip or our
+/// connection IDs could be read off (`gone_tls::mild`): all else of its datagram, and all opened after it, had none. An earlier datagram
+/// was opened before it.
 pub open spec fn lone_last(h: Seq<Ev>, a: Seq<Act>, e: int) -> bool {
-    exists|j: int| #![trigger a[j]] 0 <= j < e && j < a.len() && a[j] is Opened && (forall|i: int| j < i < a.len() ==> crate::gone_tls::mild(#[trigger] a[i]))
-        && (forall|i: int| 0 <= i < j && (#[trigger] a[i]) is Opened ==> a[i]->Opened_at != a[j]->Opened_at)
-        && (exists|i: int| 0 <= i < j && (#[trigger] a[i]) is Opened) && !(a[j]->Opened_p.kind is OneRtt)
+    exists|j: int| #![trigger a[j]] 0 <= j < e && j < a.len() && a[j] is Opened && (forall|i: int| 0 <= i < a.len() && i != j && (#[trigger] a[i]) is Opened
+            && (j < i || a[i]->Opened_at == a[j]->Opened_at) ==> crate::gone_tls::mild(a[i]))
+        && (exists|i: int| 0 <= i < j && (#[trigger] a[i]) is Opened && a[i]->Opened_at != a[j]->Opened_at) && !(a[j]->Opened_p.kind is OneRtt)
         && (forall|f: int| 0 <= f < a[j]->Opened_p.frames.len() ==> !quic::conn::retires(#[trigger] a[j]->Opened_p.frames[f]))
-}
-
-/// Entry `k` is the first packet the log took from `n` on, and those after it have mild frames.
-#[verifier::opaque]
-pub open spec fn only_got(log: Seq<TlsCall>, n: int, k: int) -> bool {
-    &&& n <= k < log.len() && log[k] is Got
-    &&& forall|i: int| n <= i < k ==> !((#[trigger] log[i]) is Got)
-    &&& forall|i: int| k < i < log.len() && (#[trigger] log[i]) is Got ==> crate::gone_tls::mild_frames(log[i]->Got_p.frames)
 }
 
 /// TLS and loss recovery of the slot `s`, open, as the acts `f` of its life give them.
@@ -69,93 +68,201 @@ pub open spec fn lone_before(h: Seq<Ev>, cfg: SpecConfig, l: Life, f: Seq<Act>, 
     &&& s.q.h3s.conn.rs is Some && s.q.h3s.conn.now <= now && s.q.h3s.conn.ld.now_state().clock <= now
 }
 
-/// The call of a datagram in which TLS failed, and whose first packet is entry `k`: loss recovery ran its frames.
-proof fn lemma_lone_ran(cs: Seq<tls::config::SpecCertChain>, tp: Seq<u8>, o: SpecQuicServer, d: Seq<u8>, path: PathId, now: u64, rnd: SpecRand,
-    n: SpecQuicServer, ev: Seq<AppEvent>, k: int)
-    requires
-        receive_step(o, d, path, now, rnd, n, ev),
-        o.h3s.conn.v_phase_spec() is Open,
-        quictls::qsg::cuts::failed_in(cs, tp, o, n),
-        o.log.len() <= k < n.log.len() && n.log[k] is Got,
-        only_got(n.log, o.log.len() as int, k),
-        n.log[k]->Got_seen <= k,
-    ensures
-        ld_frames(o.h3s.conn.ld, n.h3s.conn.ld, of_kind(n.log[k]->Got_p.kind, n.log[k]->Got_p.frames), clamped(now, o.h3s.conn.now),
-            ack_tp_in(n.log.take(n.log[k]->Got_seen as int))),
-{
-    quictls::qsg::cuts::lemma_full_receive(o, d, path, now, rnd, n, ev, cs, tp);
-    reveal(only_got);
-    assert forall|v: int| k < v < n.log.len() && (#[trigger] n.log[v]) is Got implies quictls::qsg::born_rtt::rtt_quiet(n.log[v]->Got_p.frames) by {
-        let fs = n.log[v]->Got_p.frames;
-        assert(crate::gone_tls::mild_frames(fs));
-        assert forall|f: int| 0 <= f < fs.len() implies !((#[trigger] fs[f]) is Ack) && !(fs[f] is PathResponse) by {}
-    }
-    quictls::qsg::heard_one::lemma_ran_first(o.h3s.conn.ld, n.h3s.conn.ld, n.log, o.log.len(), k, clamped(now, o.h3s.conn.now));
-}
-
-/// What such a packet left of the round trip: all of its frames' samples.
+/// Unit `u`, a datagram, that ended the connection for TLS: the round trip it left is that of the acts `q` before it, those of the
+/// call's packets `xs`, and the recovery acts its ACK frames made, however many there were.
 #[verifier::spinoff_prover]
-proof fn lemma_lone_left(h: Seq<Ev>, cfg: SpecConfig, l: Life, q: Seq<Act>, y: Act, s: SpecSlot, n: SpecSlot, now: u64, x: Addr, tp: quic::api::recovery::AckTp)
-    requires
-        y is Opened && home_act(h, y, x),
-        counts_seen(h, cfg, l, q, s, now, x),
-        s.q.h3s.conn.now <= now && s.q.h3s.conn.ld.now_state().clock <= now,
-        s.q.h3s.conn.v_phase_spec() is Open,
-        ld_frames(s.q.h3s.conn.ld, n.q.h3s.conn.ld, of_kind(y->Opened_p.kind, y->Opened_p.frames), now, tp),
-        tp_is(h, cfg, l, q, tp),
-        homed(n.q.h3s.conn.ld, 0),
-        quic::conn::conn_ld_ok(n.q.h3s.conn),
-    ensures
-        n.q.h3s.conn.ld.now_state().v.rtt[0] == rtt_acked(h, cfg, l, q, y, y->Opened_p.frames.len() as int, x),
-{
-    let (e, z) = (s.q.h3s.conn.ld, n.q.h3s.conn.ld);
-    let f = y->Opened_p.frames.len() as int;
-    lemma_counts_told(h, cfg, l, q, s, now, x);
-    assert(crate::home_pto::seen_all(h, cfg, l, q, e, s.addrs, x) && sync(h, cfg, l, q, e.now_state(), 0, x)) by {
-        reveal(counts_seen);
-        reveal(home_slot);
-    }
-    assert(time_of(h, q) == now) by {
-        reveal(counts_seen);
-        reveal(home_slot);
-    }
-    assert(quic::api_spec::ld_run::ld_ok(z)) by {
-        reveal(quic::conn::conn_ld_ok);
-    }
-    assert(y->Opened_p.frames.take(f) =~= y->Opened_p.frames);
-    lemma_left(h, cfg, l, q, y, f, e, z, s.addrs, x, now, tp);
-    assert(cut_to(y, f) == y) by {
-        assert(cut_to(y, f)->Opened_p.frames =~= y->Opened_p.frames);
-    }
-    reveal(left_by);
-}
-
-/// Unit `u`, a datagram, that ended the connection for TLS and entered the one packet `y`: the round trip it left is what the acts `q`
-/// before it and that packet give.
-#[verifier::spinoff_prover]
-pub proof fn lemma_lone_rtt(h: Seq<Ev>, cfg: SpecConfig, l: Life, q: Seq<Act>, y: Act, old: SpecServer, c: ConnId, d: Seq<u8>, from: Addr, now: u64,
-    rnd: SpecRand, new: SpecServer, x: Addr, k: int)
+pub proof fn lemma_lone_rtt(h: Seq<Ev>, cfg: SpecConfig, l: Life, q: Seq<Act>, xs: Seq<Act>, old: SpecServer, c: ConnId, d: Seq<u8>, from: Addr, now: u64,
+    rnd: SpecRand, new: SpecServer, x: Addr, at: int, rd: int, cnt: nat)
     requires
         lone_before(h, cfg, l, q, old.slots[c], now, x),
         delivered(old, c, d, from, now, rnd, new),
         from == x,
         old.slots[c].q.h3s.conn.v_phase_spec() is Open,
         tls_fold(cfg.chains, l.tp, new.slots[c].q.log).2 is Some,
-        only_got(new.slots[c].q.log, old.slots[c].q.log.len() as int, k),
-        !(new.slots[c].q.log[k]->Got_p.kind is OneRtt),
-        y is Opened && y->Opened_p == new.slots[c].q.log[k]->Got_p,
-        home_act(h, y, x),
         quic::conn::conn_ld_ok(new.slots[c].q.h3s.conn),
+        all_judged(h, q),
+        tls_rand(h, rd) == rnd.tls,
+        xs == log_acts(new.slots[c].q.log, old.slots[c].q.log.len() as int, new.slots[c].q.log.len() as int, at, rd, cnt),
+        homebody(h, xs, x),
     ensures
-        new.slots[c].q.h3s.conn.ld.now_state().v.rtt[0] == rtt_acked(h, cfg, l, q, y, y->Opened_p.frames.len() as int, x),
+        ({
+            let (o, z) = (old.slots[c].q.h3s.conn.ld.steps.len() as int, new.slots[c].q.h3s.conn.ld);
+            &&& 0 <= o <= z.steps.len() && led_from(z, o)
+            &&& z.now_state().v.rtt[0] == rtt(h, cfg, l, woven(z, old.slots[c].addrs, false, o, q, xs), x)
+        }),
 {
-    reveal(only_got);
     reveal(lone_before);
     let (s, n) = (old.slots[c], new.slots[c]);
     let ev = lemma_lone_path(h, cfg, l, q, old, c, d, from, now, rnd, new, x);
     lemma_lone_failed(cfg.chains, l.tp, s.q, n.q);
-    lemma_lone_taken(h, cfg, l, q, y, s, n, d, rnd, ev, now, x, k);
+    lemma_lone_homed(h, cfg, l, q, s, n, d, rnd, ev, now, x);
+    lemma_lone_call(h, cfg, l, q, xs, s, n, d, rnd, ev, now, x, at, rd, cnt);
 }
+
+/// The history and the log of that call.
+#[verifier::spinoff_prover]
+proof fn lemma_lone_call(h: Seq<Ev>, cfg: SpecConfig, l: Life, q: Seq<Act>, xs: Seq<Act>, s: SpecSlot, n: SpecSlot, d: Seq<u8>, rnd: SpecRand,
+    ev: Seq<AppEvent>, now: u64, x: Addr, at: int, rd: int, cnt: nat)
+    requires
+        receive_step(s.q, d, 0, now, rnd, n.q, ev),
+        s.q.h3s.conn.v_phase_spec() is Open,
+        quictls::qsg::cuts::failed_in(cfg.chains, l.tp, s.q, n.q),
+        s.q.tls.cfg == cfg.chains && s.q.tls.tp == l.tp,
+        tls(h, cfg, l, q) == tls_fold(cfg.chains, l.tp, s.q.log),
+        counts_seen(h, cfg, l, q, s, now, x),
+        s.q.h3s.conn.now <= now && s.q.h3s.conn.ld.now_state().clock <= now,
+        homed(n.q.h3s.conn.ld, 0),
+        quic::conn::conn_ld_ok(n.q.h3s.conn),
+        all_judged(h, q),
+        tls_rand(h, rd) == rnd.tls,
+        xs == log_acts(n.q.log, s.q.log.len() as int, n.q.log.len() as int, at, rd, cnt),
+        homebody(h, xs, x),
+    ensures
+        ({
+            let (o, z) = (s.q.h3s.conn.ld.steps.len() as int, n.q.h3s.conn.ld);
+            &&& 0 <= o <= z.steps.len() && led_from(z, o)
+            &&& z.now_state().v.rtt[0] == rtt(h, cfg, l, woven(z, s.addrs, false, o, q, xs), x)
+        }),
+{
+    lemma_lone_old(h, cfg, l, q, s, now, x);
+    lemma_lone_entries(h, cfg, xs, s, n, d, rnd, ev, now, x, at, rd, cnt, l);
+    lemma_lone_sync(h, cfg, l, q, xs, s, n, now, x, at, rd, cnt);
+}
+
+#[verifier::spinoff_prover]
+proof fn lemma_lone_sync(h: Seq<Ev>, cfg: SpecConfig, l: Life, q: Seq<Act>, xs: Seq<Act>, s: SpecSlot, n: SpecSlot, now: u64, x: Addr, at: int,
+    rd: int, cnt: nat)
+    requires
+        old_facts(h, cfg, l, q, s, now, x),
+        call_facts(h, cfg, l, s, n, now, rd),
+        s.q.h3s.conn.now <= now && s.q.h3s.conn.ld.now_state().clock <= now,
+        all_judged(h, q),
+        tls(h, cfg, l, q) == tls_fold(cfg.chains, l.tp, s.q.log),
+        xs == log_acts(n.q.log, s.q.log.len() as int, n.q.log.len() as int, at, rd, cnt),
+        homebody(h, xs, x),
+    ensures
+        ({
+            let (o, z) = (s.q.h3s.conn.ld.steps.len() as int, n.q.h3s.conn.ld);
+            &&& 0 <= o <= z.steps.len() && led_from(z, o)
+            &&& z.now_state().v.rtt[0] == rtt(h, cfg, l, woven(z, s.addrs, false, o, q, xs), x)
+        }),
+{
+    let (e, z, log) = (s.q.h3s.conn.ld, n.q.h3s.conn.ld, n.q.log);
+    reveal(old_facts);
+    reveal(call_facts);
+    assert(e.steps.len() <= z.steps.len()) by {
+        reveal(LdRun::grew);
+    }
+    assert(flights(h, xs).len() == 0) by {
+        crate::gone_kept::lemma_log_unsent(n.q.log, s.q.log.len() as int, n.q.log.len() as int, at, rd, cnt);
+        crate::gone_ended::lemma_no_flights(h, xs);
+    }
+    crate::gone_ended::lemma_ended_sync(h, cfg, l, s, q, xs, log, z, n.q.tls, now, x, at, rd, cnt);
+}
+
+/// TLS after the call is what its log says.
+#[verifier::spinoff_prover]
+proof fn lemma_lone_ran_ok(a: SpecQuicServer, d: Seq<u8>, now: u64, rnd: SpecRand, b: SpecQuicServer, ev: Seq<AppEvent>)
+    requires
+        receive_step(a, d, 0, now, rnd, b, ev),
+    ensures
+        rx_stepped(a, b, Some(d), rnd.tls),
+{
+    crate::heard_step::lemma_receive_rx(a, d, 0, now, rnd, b, ev);
+}
+
+/// What the slot before the call says of the acts before it.
+#[verifier::opaque]
+pub closed spec fn old_facts(h: Seq<Ev>, cfg: SpecConfig, l: Life, q: Seq<Act>, s: SpecSlot, now: u64, x: Addr) -> bool {
+    let e = s.q.h3s.conn.ld;
+    &&& home_slot(h, cfg, l, s, q, now, x)
+    &&& sents(e.steps).len() == flights(h, q).len()
+    &&& agrees(q, e, e.steps.len() as int)
+    &&& tied(sents(e.steps), flights(h, q), s.addrs)
+    &&& apart_all(pkts(h, q))
+    &&& homebody(h, q, x)
+    &&& given_too(h, cfg, l, q, e.now_state())
+}
+
+#[verifier::spinoff_prover]
+proof fn lemma_lone_old(h: Seq<Ev>, cfg: SpecConfig, l: Life, q: Seq<Act>, s: SpecSlot, now: u64, x: Addr)
+    requires
+        counts_seen(h, cfg, l, q, s, now, x),
+        s.q.h3s.conn.v_phase_spec() is Open,
+        s.q.h3s.conn.now <= now && s.q.h3s.conn.ld.now_state().clock <= now,
+    ensures
+        old_facts(h, cfg, l, q, s, now, x),
+{
+    reveal(old_facts);
+    lemma_counts_told(h, cfg, l, q, s, now, x);
+    reveal(counts_seen);
+    let e = s.q.h3s.conn.ld;
+    assert(agrees(q, e, e.steps.len() as int) && tied(sents(e.steps), flights(h, q), s.addrs) && apart_all(pkts(h, q)) && homebody(h, q, x)) by {
+        reveal(crate::home_pto::seen_all);
+        reveal(crate::home_ack::stands);
+    }
+    assert(sents(e.steps).len() == flights(h, q).len()) by {
+        reveal(tied);
+    }
+    assert(given_too(h, cfg, l, q, e.now_state())) by {
+        reveal(crate::home_pto::seen_all);
+    }
+}
+
+/// ... and what the call says of its log and history.
+#[verifier::opaque]
+pub closed spec fn call_facts(h: Seq<Ev>, cfg: SpecConfig, l: Life, s: SpecSlot, n: SpecSlot, now: u64, rd: int) -> bool {
+    let (e, z, log) = (s.q.h3s.conn.ld, n.q.h3s.conn.ld, n.q.log);
+    let n0 = s.q.log.len() as int;
+    &&& log_ran(e, z, log, s.q.log.len(), clamped(now, s.q.h3s.conn.now))
+    &&& s.q.log.len() <= log.len() && log.take(n0) == s.q.log
+    &&& forall|k: int| n0 <= k < log.len() && (#[trigger] log[k]) is Fed ==> log[k]->Fed_rand == tls_rand(h, rd)
+    &&& z.grew(e) && led_from(z, e.steps.len() as int) && sents(z.steps) == sents(e.steps)
+    &&& quic::api_spec::ld_run::ld_ok(z) && homed(z, 0)
+    &&& acts_ok(cfg.chains, l.tp, log) && ran_ok(log, n.q.tls) && n.q.tls.cfg == cfg.chains && n.q.tls.tp == l.tp
+}
+
+#[verifier::spinoff_prover]
+proof fn lemma_lone_entries(h: Seq<Ev>, cfg: SpecConfig, xs: Seq<Act>, s: SpecSlot, n: SpecSlot, d: Seq<u8>, rnd: SpecRand,
+    ev: Seq<AppEvent>, now: u64, x: Addr, at: int, rd: int, cnt: nat, l: Life)
+    requires
+        receive_step(s.q, d, 0, now, rnd, n.q, ev),
+        s.q.h3s.conn.v_phase_spec() is Open,
+        s.q.h3s.conn.now <= now,
+        quictls::qsg::cuts::failed_in(cfg.chains, l.tp, s.q, n.q),
+        s.q.tls.cfg == cfg.chains && s.q.tls.tp == l.tp,
+        tls_rand(h, rd) == rnd.tls,
+        xs == log_acts(n.q.log, s.q.log.len() as int, n.q.log.len() as int, at, rd, cnt),
+        homebody(h, xs, x),
+        homed(n.q.h3s.conn.ld, 0),
+        quic::conn::conn_ld_ok(n.q.h3s.conn),
+    ensures
+        call_facts(h, cfg, l, s, n, now, rd),
+{
+    reveal(call_facts);
+    assert(quic::api_spec::ld_run::ld_ok(n.q.h3s.conn.ld)) by {
+        reveal(quic::conn::conn_ld_ok);
+    }
+    lemma_lone_ran_ok(s.q, d, now, rnd, n.q, ev);
+    let (e, z, log) = (s.q.h3s.conn.ld, n.q.h3s.conn.ld, n.q.log);
+    let n0 = s.q.log.len() as int;
+    crate::heard_step::lemma_receive_rx(s.q, d, 0, now, rnd, n.q, ev);
+    quictls::qsg::cuts::lemma_full_receive(s.q, d, 0, now, rnd, n.q, ev, cfg.chains, l.tp);
+    assert(clamped(now, s.q.h3s.conn.now) == now);
+    assert(log_ran(e, z, log, s.q.log.len(), now) && log.take(n0) == s.q.log && n0 <= log.len()) by {
+        reveal(quictls::api_spec::qs_held::log_ext);
+        assert(log.take(n0) =~= s.q.log);
+    }
+    assert forall|k: int| n0 <= k < log.len() && (#[trigger] log[k]) is Fed implies log[k]->Fed_rand == tls_rand(h, rd) by {
+        reveal(quictls::api_spec::qs_heard::log_by);
+        assert(quictls::api_spec::qs_heard::heard(log[k], s.q.log.len(), Some(d), rnd.tls));
+    }
+    assert forall|k: int| n0 <= k < log.len() && (#[trigger] log[k]) is Got implies no_reply(log[k]->Got_p.frames) by {
+        crate::home_run::lemma_heard_home(h, log, n0, at, rd, cnt, x, k);
+    }
+    crate::gone_ended::lemma_ran_led(e, z, log, s.q.log.len(), now);
+}
+
 
 proof fn lemma_lone_failed(cs: Seq<tls::config::SpecCertChain>, tp: Seq<u8>, o: SpecQuicServer, n: SpecQuicServer)
     requires
@@ -194,78 +301,6 @@ proof fn lemma_lone_path(h: Seq<Ev>, cfg: SpecConfig, l: Life, q: Seq<Act>, old:
     ev
 }
 
-/// And the slot took it.
-#[verifier::spinoff_prover]
-proof fn lemma_lone_taken(h: Seq<Ev>, cfg: SpecConfig, l: Life, q: Seq<Act>, y: Act, s: SpecSlot, n: SpecSlot, d: Seq<u8>, rnd: SpecRand,
-    ev: Seq<AppEvent>, now: u64, x: Addr, k: int)
-    requires
-        receive_step(s.q, d, 0, now, rnd, n.q, ev),
-        s.q.h3s.conn.v_phase_spec() is Open,
-        quictls::qsg::cuts::failed_in(cfg.chains, l.tp, s.q, n.q),
-        s.q.tls.cfg == cfg.chains && s.q.tls.tp == l.tp,
-        tls(h, cfg, l, q) == tls_fold(cfg.chains, l.tp, s.q.log),
-        s.q.log.len() <= k < n.q.log.len() && n.q.log[k] is Got,
-        only_got(n.q.log, s.q.log.len() as int, k),
-        !(n.q.log[k]->Got_p.kind is OneRtt),
-        y is Opened && y->Opened_p == n.q.log[k]->Got_p,
-        home_act(h, y, x),
-        counts_seen(h, cfg, l, q, s, now, x),
-        s.q.h3s.conn.now <= now && s.q.h3s.conn.ld.now_state().clock <= now,
-        s.q.h3s.conn.rs is Some,
-        quic::conn::conn_ld_ok(n.q.h3s.conn),
-    ensures
-        n.q.h3s.conn.ld.now_state().v.rtt[0] == rtt_acked(h, cfg, l, q, y, y->Opened_p.frames.len() as int, x),
-{
-    let tp = lemma_lone_read(h, cfg, l, q, s.q, n.q, d, rnd, ev, now, k);
-    lemma_lone_homed(h, cfg, l, q, s, n, d, rnd, ev, now, x);
-    lemma_lone_left(h, cfg, l, q, y, s, n, now, x, tp);
-}
-
-/// What the call did of the packet, and by which transport parameters.
-#[verifier::spinoff_prover]
-proof fn lemma_lone_read(h: Seq<Ev>, cfg: SpecConfig, l: Life, q: Seq<Act>, o: SpecQuicServer, n: SpecQuicServer, d: Seq<u8>, rnd: SpecRand,
-    ev: Seq<AppEvent>, now: u64, k: int) -> (tp: quic::api::recovery::AckTp)
-    requires
-        receive_step(o, d, 0, now, rnd, n, ev),
-        o.h3s.conn.v_phase_spec() is Open,
-        o.h3s.conn.now <= now,
-        quictls::qsg::cuts::failed_in(cfg.chains, l.tp, o, n),
-        o.tls.cfg == cfg.chains && o.tls.tp == l.tp,
-        tls(h, cfg, l, q) == tls_fold(cfg.chains, l.tp, o.log),
-        o.log.len() <= k < n.log.len() && n.log[k] is Got,
-        only_got(n.log, o.log.len() as int, k),
-        !(n.log[k]->Got_p.kind is OneRtt),
-    ensures
-        tp_is(h, cfg, l, q, tp),
-        ld_frames(o.h3s.conn.ld, n.h3s.conn.ld, of_kind(n.log[k]->Got_p.kind, n.log[k]->Got_p.frames), now, tp),
-{
-    let tp = lemma_lone_log(h, cfg, l, q, o, n, d, rnd, ev, now, k);
-    assert(clamped(now, o.h3s.conn.now) == now);
-    lemma_lone_ran(cfg.chains, l.tp, o, d, 0, now, rnd, n, ev, k);
-    tp
-}
-
-/// The client's transport parameters for the packet are what the acts before the call say.
-#[verifier::spinoff_prover]
-proof fn lemma_lone_log(h: Seq<Ev>, cfg: SpecConfig, l: Life, q: Seq<Act>, o: SpecQuicServer, n: SpecQuicServer, d: Seq<u8>, rnd: SpecRand,
-    ev: Seq<AppEvent>, now: u64, k: int) -> (tp: quic::api::recovery::AckTp)
-    requires
-        receive_step(o, d, 0, now, rnd, n, ev),
-        o.tls.cfg == cfg.chains && o.tls.tp == l.tp,
-        tls(h, cfg, l, q) == tls_fold(cfg.chains, l.tp, o.log),
-        o.log.len() <= k < n.log.len() && n.log[k] is Got,
-        !(n.log[k]->Got_p.kind is OneRtt),
-    ensures
-        n.log[k]->Got_seen <= k,
-        tp == ack_tp_in(n.log.take(n.log[k]->Got_seen as int)),
-        tp_is(h, cfg, l, q, tp),
-{
-    hide(tp_is);
-    lemma_lone_order(o, d, now, rnd, n, ev, k);
-    lemma_slot_log(h, cfg, l, q, o, n, d, rnd, ev, now, k);
-    ack_tp_in(n.log.take(n.log[k]->Got_seen as int))
-}
-
 /// Loss recovery goes on on the one path.
 #[verifier::spinoff_prover]
 proof fn lemma_lone_homed(h: Seq<Ev>, cfg: SpecConfig, l: Life, q: Seq<Act>, s: SpecSlot, n: SpecSlot, d: Seq<u8>, rnd: SpecRand,
@@ -280,18 +315,6 @@ proof fn lemma_lone_homed(h: Seq<Ev>, cfg: SpecConfig, l: Life, q: Seq<Act>, s: 
 {
     lemma_slot_lone(h, cfg, l, q, s, now, x);
     lemma_first_homed(s.q, n.q, d, rnd, ev, now);
-}
-
-/// No packet but a 1-RTT one is entered after TLS was fed.
-proof fn lemma_lone_order(o: SpecQuicServer, d: Seq<u8>, now: u64, rnd: SpecRand, n: SpecQuicServer, ev: Seq<AppEvent>, k: int)
-    requires
-        receive_step(o, d, 0, now, rnd, n, ev),
-        o.log.len() <= k < n.log.len() && n.log[k] is Got,
-        !(n.log[k]->Got_p.kind is OneRtt),
-    ensures
-        forall|i: int| o.log.len() <= i < k ==> !((#[trigger] n.log[i]) is Fed),
-{
-    quictls::qsg::cuts::lemma_receive_behind(o, d, 0, now, rnd, n, ev);
 }
 
 // =====================================================================================================================
@@ -316,21 +339,6 @@ pub proof fn lemma_log_pos(log: Seq<TlsCall>, n: int, k: int, at: int, r: int, m
         lemma_log_pos(log, n, k - 1, at, r, m, i);
         let v = log_acts(log, n, i, at, r, m).len() as int;
         assert(ys[v] == xs[v]);
-    }
-}
-
-/// No kept entry, no act.
-pub proof fn lemma_log_none(log: Seq<TlsCall>, n: int, k: int, at: int, r: int, m: nat)
-    requires
-        0 <= n && k <= log.len(),
-        forall|i: int| n <= i < k ==> !kept(#[trigger] log[i]),
-    ensures
-        log_acts(log, n, k, at, r, m).len() == 0,
-    decreases k,
-{
-    if !(k <= n || k <= 0) {
-        assert(!kept(log[k - 1]));
-        lemma_log_none(log, n, k - 1, at, r, m);
     }
 }
 

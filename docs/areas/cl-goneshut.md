@@ -63,12 +63,12 @@ uses; `gone_lift::lemma_drop_side` will ask `gone_pn::few`, which `lemma_late_th
 
 ## Left of a failed handshake (still excused)
 
-- A packet of the datagram TLS failed on carried an ACK, a PATH_RESPONSE or a NEW_CONNECTION_ID that retires, and it was not
-  the datagram's first opened packet with all after it free of such frames, or it was a 1-RTT packet, or of the first datagram:
-  the round trip has to be read off a call that ran TLS (`tls_rtt` reads only a call whose packets have none). Proved: the first
-  opened packet of its datagram (not 1-RTT, not of the first datagram, retiring nothing), whatever packets follow it
-  without such frames (`gone_lone::lone_last`, `gone_tls_lone::lemma_lone_call`, `quictls::qsg::heard_one::lemma_ran_first`).
-  Two packets of one space with ACKs in one datagram: carryover `goneshut-acks` (the table above).
+- Two or more packets of the datagram TLS failed on each carried an ACK, a PATH_RESPONSE or a NEW_CONNECTION_ID that retires (in
+  different packet number spaces too), or the one that did was a 1-RTT packet, or the datagram was the first. Proved: one such
+  packet, wherever it is in its datagram, not 1-RTT, retiring nothing (`gone_lone::lone_last`, `gone_tls_lone::lemma_lone_call`): the
+  server's round trip after the call is that of the acts woven with recovery's (`gone_ended::lemma_ended_sync`), and after that packet
+  neither says more (`gone_ended::lemma_ended_rtt`). For one such packet in each of two spaces, `lemma_ended_rtt` has to say that
+  another space's recovery acts change no estimate; two of one space are carryover `goneshut-acks` (the table above).
 - The client's `max_ack_delay` is over 25 ms and no packet followed a datagram of the server's after it was read: the connection's first
   datagram, or a failure before the server sent anything. The server keeps the client's value once read (`peer_told`), so no change of it is
   needed; what is missing is that a first datagram's connection applied the parameters of an answer it then failed after.
@@ -189,3 +189,7 @@ Checked at 1c903d46b (TLS failure whose datagram's first opened packet has ACKs,
 changed modules and users are of this same tree; here the cheap gates and `cargo test --workspace` pass (`carryovers.sh` red on the
 roadmap's cl-asleep2 row, as at base). Seeds 1-4 on `gone_tls`, `gone_tls_lone`, `gone_lone`, `qsg::heard_one`. Not run: whole crates,
 ct-check, seed 0-4 on the other modules.
+
+Checked for one non-mild packet anywhere in the failing datagram: `quick.sh` on `shell/{gone_ended,gone_lone,gone_tls,gone_tls_lone,
+gone_idle,gone_took,home_run,client_reset,born_shut,gone_first,gone_lead}` and `quictls/{qsg::cuts,qsg::heard_one,qsg::tls_rtt}`;
+`proof-callers`, textgate. `gone_tls_fed` and the quictls lemmas only it used are gone. Not run: a whole crate, ct-check.

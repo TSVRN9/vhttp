@@ -3,7 +3,6 @@
 //! that began there (RFC 9000 §10.2) is as long as what the connection had heard before, and those frames, ask.
 #![allow(unused_imports)]  // the lemmas are erased in a plain build
 use vstd::prelude::*;
-use super::born_rtt::rtt_quiet;
 
 use super::cuts::*;
 use super::rans::*;
@@ -615,70 +614,6 @@ proof fn lemma_app_open(old: SpecQuicServer, d: Seq<u8>, path: PathId, now: u64,
     let m = SpecQuicServer { stash: new.stash, ..s3c };
     assert(s3c.h3s.conn.v_phase_spec() is Open && new.h3s.conn.ld == s3c.h3s.conn.ld && new.log == s3c.log) by {
         reveal(h3s_step_pump);
-    }
-}
-
-/// With one packet in the entries from `i`, all of it run: its frames, from the history before to that after.
-pub proof fn lemma_ran_one(o: LdRun, n: LdRun, b: Seq<TlsCall>, i: nat, k: int, now: u64)
-    requires
-        log_ran(o, n, b, i, now),
-        i <= k < b.len(),
-        b[k] is Got && b[k]->Got_seen <= k,
-        forall|v: int| i <= v < b.len() && v != k ==> !((#[trigger] b[v]) is Got),
-    ensures
-        ld_frames(o, n, of_kind(b[k]->Got_p.kind, b[k]->Got_p.frames), now, ack_tp_in(b.take(b[k]->Got_seen as int))),
-{
-    let r = lemma_ran_to(o, n, b, i, k, now);
-    let (p, seen) = (b[k]->Got_p, b[k]->Got_seen);
-    lemma_seen_short(b, seen, k);
-    let (xs, none, tp) = (of_kind(p.kind, p.frames), Seq::<(PacketKind, SpecFrame)>::empty(), ack_tp_in(b.take(seen as int)));
-    assert(ld_frames(r.0, r.1, xs, now, tp));
-    lemma_frames_idle(r.0, r.1, n, xs, now, tp);
-    lemma_frames_nil(o, r.0, none, now, tp);
-    lemma_frames_cat(o, r.0, n, none, xs, now, tp);
-    assert(none + xs =~= xs);
-}
-
-/// The first packet of the entries from `i` with an ACK or PATH_RESPONSE, and no other after it with either: its frames, from the history
-/// before the entries to that after them (the later packets' frames mark no step).
-pub proof fn lemma_ran_first(o: LdRun, n: LdRun, b: Seq<TlsCall>, i: nat, k: int, now: u64)
-    requires
-        log_ran(o, n, b, i, now),
-        i <= k < b.len(),
-        b[k] is Got && b[k]->Got_seen <= k,
-        forall|v: int| i <= v < k ==> !((#[trigger] b[v]) is Got),
-        forall|v: int| k < v < b.len() && (#[trigger] b[v]) is Got ==> rtt_quiet(b[v]->Got_p.frames),
-    ensures
-        ld_frames(o, n, of_kind(b[k]->Got_p.kind, b[k]->Got_p.frames), now, ack_tp_in(b.take(b[k]->Got_seen as int))),
-    decreases b.len(),
-{
-    if b.len() == k + 1 {
-        lemma_ran_one(o, n, b, i, k, now);
-    } else {
-        reveal_with_fuel(log_ran, 1);
-        let t = b.drop_last();
-        let d = choose|d: LdRun| log_ran(o, d, t, i, now) && #[trigger] entry_ran(d, n, t, b.last(), now);
-        assert(t[k] == b[k]);
-        assert forall|v: int| i <= v < k implies !((#[trigger] t[v]) is Got) by {
-            assert(t[v] == b[v]);
-        }
-        assert forall|v: int| k < v < t.len() && (#[trigger] t[v]) is Got implies rtt_quiet(t[v]->Got_p.frames) by {
-            assert(t[v] == b[v]);
-        }
-        lemma_ran_first(o, d, t, i, k, now);
-        assert(t.take(b[k]->Got_seen as int) =~= b.take(b[k]->Got_seen as int));
-        match b.last() {
-            TlsCall::Got { p, seen, .. } => {
-                assert(b[b.len() - 1] is Got);
-                let xs = of_kind(p.kind, p.frames);
-                assert forall|v: int| 0 <= v < xs.len() implies !((#[trigger] xs[v]).1 is Ack) && !(xs[v].1 is PathResponse) by {
-                    assert(xs[v].1 == p.frames[v]);
-                }
-                super::tls_rtt::lemma_quiet_frames(d, n, xs, now, ack_tp_in(t.take(seen as int)));
-            },
-            _ => {},
-        }
-        lemma_frames_idle(o, d, n, of_kind(b[k]->Got_p.kind, b[k]->Got_p.frames), now, ack_tp_in(b.take(b[k]->Got_seen as int)));
     }
 }
 
