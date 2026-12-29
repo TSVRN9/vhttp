@@ -100,3 +100,6 @@ measured); 587 tests; textgate, stub, deps, gates-wired, escape and carryovers.
 numbers and sends, so no estimator takes a sample (`lemma_dry_backlog`), and the room made before it keeps each smoothed value and
 variation. quic's poll step says it (`conn_chal_kept`), and `chal_wait::lemma_wait_sends` gives it for every send of a turn while the
 connection is open.
+Checked at 4c688f0dd: `quick.sh` whole on seed 0 for quictls (quic at the commit before, same quic code), shell with no verification error
+but `paths_pumped::lemma_pg_of` still at 9.71M; the changed modules and the users of `tx_frame` on seeds 1-4; 587 tests; textgate, stub,
+deps, gates-wired, escape and carryovers.
