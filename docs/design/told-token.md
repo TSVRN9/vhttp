@@ -52,8 +52,8 @@ Done in quic, verified on five seeds by module (and quick.sh quic once, before t
 
 - `RecvPns` counts the packet numbers it processed; `Connection::packets_taken(k)` returns it. This replaces the single
   `packets_taken() == rx_log.len()` of the sketch above: the receive loop's contract is untouched.
-- `Connection::lemma_logged_takes`: open before and after one `conn_rx_logged` step, a log that moved means some space has a
-  number it had not.
+- (A lemma of `conn_rx_logged` over one step was here and is gone: `quictls::told_marks` takes the count from
+  `RecvPns::lemma_taken` directly.)
 
 Not done, and next:
 
