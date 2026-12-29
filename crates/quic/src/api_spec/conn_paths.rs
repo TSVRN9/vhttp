@@ -149,6 +149,17 @@ pub open spec fn v_armed_kept(o: SpecConn, n: SpecConn) -> bool {
     v_armed(o) ==> v_armed(n)
 }
 
+/// Open and short of an ID only with the redraw due now.
+#[verifier::opaque]
+pub open spec fn v_due(v: SpecConn) -> bool {
+    v.v_phase_spec() is Open && v_wants_id(v) ==> v.redraw_at <= v.now
+}
+
+/// A call that leaves every connection due that was so before it. `on_timeout` claims no such thing: a refused draw waits.
+pub open spec fn v_due_kept(o: SpecConn, n: SpecConn) -> bool {
+    v_due(o) ==> v_due(n)
+}
+
 /// An ID still short after `on_timeout`: where the redraw was due, one of `rand`'s draws was a real repeat
 /// (`crate::cid::draw_repeated`), of an ID issued before `o` or of another draw of `rand`; where it was not, the ID was short before.
 pub open spec fn v_short_refused(o: SpecConn, v: SpecConn, rand: Seq<u8>) -> bool {

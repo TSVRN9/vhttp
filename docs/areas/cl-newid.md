@@ -97,12 +97,17 @@ was last heard from held an ID a client chose). The owner is asked about that ca
 For an open connection short of an ID: a draw since last heard was refused a real repeat, or that case, or its datagram of this turn has armed
 a redraw that is not yet drawn. The last holds only inside a turn.
 
-1. quic, done: `v_short_refused` on `on_timeout`; `on_datagram` arms at `now`.
-2. quictls: the same of each unit (`redraw::lemma_short_timeout` done; the receive passes to do). A pump takes no frame.
-3. shell, `server.rs`: after its second timer unit the turn's connection is drawn, or that case; `serve_again` ensures `ready` when it runs, and
-   when it skips, the part met an entry of the table, which for an existing connection is a drawn ID (`drawn::slots_drawn`) or a client's.
-   To carry up to what `Told` keeps of a turn.
-4. shell: the induction over the units with their lives, and the narrowing in `uses_rest`.
+1. quic, done: `v_short_refused` on `on_timeout`; `on_datagram` arms at `now`; new `v_due` (short and open: redraw due) and `v_due_kept`, a
+   conjunct of `cids_kept`, `conn_cids_by` and the `on_handshake_complete` step, so every call but `on_timeout` keeps a due redraw due.
+2. quictls, in work: `timeout_step` done (`redraw::lemma_short_timeout`); `cids.rs` carries `v_due_kept` through `accept`; the receive's own
+   ensures (a datagram with a packet leaves a short connection due) is next. A pump takes no frame.
+3. shell, `server.rs`, not started: after its second timer unit the turn's connection is drawn, or that case; `serve_again` ensures `ready` when
+   it runs, and when it skips, the part met an entry of the table, which for an existing connection is a drawn ID (`drawn::slots_drawn`) or a
+   client's. To carry up to what `Told` keeps of a turn.
+4. shell, not started: tie `last_heard` (the last `Act::Opened`) to a receive with a packet, the induction over the units with their lives,
+   and the narrowing in `uses_rest`.
+
+State 2026-12-29 11:20 UTC: `lives_asleep_rest` is not narrowed yet, and will not be by 12:00 UTC; steps 3 and 4 are the larger part.
 
 So `NewId` is in the narrowed premise's excuses and not in `master::lifted`, which reads the acts alone and cannot say "no redraw armed".
 

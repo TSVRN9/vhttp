@@ -186,6 +186,7 @@ proof fn lemma_cids_ran_rand(a: SpecConn, b: SpecConn, part: Seq<u8>, r: SpecRan
 /// A step that keeps the CIDs' record, the datagrams sent and what each CRYPTO stream was written keeps the CIDs.
 pub(crate) proof fn lemma_kept_cids(a: SpecConn, b: SpecConn)
     requires
+        a.now <= b.now,
         b.cids == a.cids,
         b.redraw_at == a.redraw_at,
         b.live.complete == a.live.complete,
@@ -204,6 +205,7 @@ pub(crate) proof fn lemma_kept_cids(a: SpecConn, b: SpecConn)
         cids_kept(a, b),
 {
     reveal(quic::api_spec::conn_paths::v_armed);
+    reveal(quic::api_spec::conn_paths::v_due);
     lemma_unfold_v_phase_spec(a);
     lemma_unfold_v_phase_spec(b);
     lemma_unfold_v_crypto_kept(b, a);
@@ -276,6 +278,7 @@ pub proof fn lemma_refeed_cids(
         conn_cids_by(o.conn, n.conn, rand_cids(rand)),
 {
     reveal(quic::api_spec::conn_paths::v_armed);
+    reveal(quic::api_spec::conn_paths::v_due);
     lemma_unfold_v_phase_spec(o.conn);
     lemma_unfold_v_phase_spec(n.conn);
     reveal(h3s_step_refeed_kp);
@@ -294,6 +297,7 @@ pub proof fn lemma_pass_cids(a: SpecConn, b: SpecConn, path: PathId, len: usize,
         conn_cids_by(a, b, rand_cids(rand)),
 {
     reveal(quic::api_spec::conn_paths::v_armed);
+    reveal(quic::api_spec::conn_paths::v_due);
     lemma_unfold_v_phase_spec(a);
     lemma_unfold_v_phase_spec(b);
     reveal(quic::rfc_conn::conn_ends_last);
@@ -782,6 +786,7 @@ pub proof fn lemma_accept_pipe(d: Seq<u8>, path: PathId, now: u64, rand: Seq<u8>
         tp_token(c0.hs.local_tp@, rand.subrange(8, 24)),
         conn_issued_by(c0, c, rand_cids(rand)),
         quic::api_spec::conn_paths::v_armed_kept(c0, c),
+        quic::api_spec::conn_paths::v_due_kept(c0, c),
         !c0.v_peer_tp_known_spec(),
         c0.v_out_log() == Seq::<quic::datagram::SpecOutDatagram>::empty(),
         c0.out_log.len() == 0,
@@ -932,6 +937,19 @@ pub proof fn lemma_accept_ids(d: Seq<u8>, path: PathId, now: u64, r: SpecRand, t
     (s1, s2)
 }
 
+/// The pipeline's IDs, then what `accept` did after it (split from `lemma_accept_from` for the rlimit).
+proof fn lemma_accept_both(c0: SpecConn, c: SpecConn, n: SpecConn, r: SpecRand)
+    requires
+        conn_cids_by(c0, c, rand_cids(r.conn)),
+        conn_cids_by(c, n, qs_rand_cids(r)),
+    ensures
+        conn_cids_by(c0, n, qs_rand_cids(r)),
+{
+    lemma_rand_cids_in(r);
+    lemma_cids_by_mono(c0, c, rand_cids(r.conn), qs_rand_cids(r));
+    lemma_cids_by_trans(c0, c, n, qs_rand_cids(r));
+}
+
 /// The connection `c0` that the pipeline made, and all that came between it and the end of `accept`.
 #[verifier::spinoff_prover]
 proof fn lemma_accept_from(d: Seq<u8>, path: PathId, now: u64, r: SpecRand, tp: TransportParams, new: SpecQuicServer, ev: Seq<AppEvent>) -> (c0: SpecConn)
@@ -961,9 +979,7 @@ proof fn lemma_accept_from(d: Seq<u8>, path: PathId, now: u64, r: SpecRand, tp: 
 {
     let (k, c) = lemma_accept_glue(d, path, now, r, tp, new, ev);
     let c0 = lemma_accept_pipe(d, path, now, r.conn, tp, k, c);
-    lemma_rand_cids_in(r);
-    lemma_cids_by_mono(c0, c, rand_cids(r.conn), qs_rand_cids(r));
-    lemma_cids_by_trans(c0, c, new.h3s.conn, qs_rand_cids(r));
+    lemma_accept_both(c0, c, new.h3s.conn, r);
     c0
 }
 

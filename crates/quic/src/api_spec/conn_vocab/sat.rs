@@ -2889,6 +2889,7 @@ proof fn lemma_sat_open_done_h3(w: SatOpen, p: SatOpenParts)
 {
     hide(crate::conn::conn_ld_completed);
     reveal(crate::api_spec::conn_paths::v_armed);
+    reveal(crate::api_spec::conn_paths::v_due);
     lemma_sat_unheard(w.zo);
     lemma_sat_only_path0(w.zp);
     lemma_sat_done_rec(w, p);
@@ -2927,6 +2928,7 @@ proof fn lemma_sat_open_done_h2(w: SatOpen, p: SatOpenParts)
         conn_step_on_handshake_complete(w.zq, w.zx, sat_h2(), 0, sat_rand()),
 {
     reveal(crate::api_spec::conn_paths::v_armed);
+    reveal(crate::api_spec::conn_paths::v_due);
     lemma_sat_only_path0(w.zp);
     lemma_sat_open_h2_rec(w, p);
     crate::conn::lemma_cids_inv_polled(w.zq);
