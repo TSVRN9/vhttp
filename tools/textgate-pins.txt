@@ -1517,6 +1517,7 @@ mod crates/shell/src/lib.rs pub paths_load ;
 mod crates/shell/src/lib.rs pub paths_calm ;
 mod crates/shell/src/lib.rs pub paths_fated ;
 mod crates/shell/src/lib.rs pub paths_walk ;
+mod crates/shell/src/lib.rs pub paths_resp ;
 mod crates/shell/src/lib.rs pub paths_view ;
 mod crates/shell/src/lib.rs pub paths_packet ;
 mod crates/shell/src/lib.rs pub paths_unit ;

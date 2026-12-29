@@ -135,4 +135,38 @@ pub proof fn lemma_moved_push(o: LdRun, m: LdRun, n: LdRun, a: Paths, p: Paths, 
     assert(fs.take(x + 1).last() == fs[x]);
 }
 
+/// The states a packet's frames passed through: `ts[j]`, recovery's history and the path table before frame `j`.
+pub open spec fn moved_chain(ts: Seq<(LdRun, Paths)>, hs: PathId, path: PathId, k: PacketKind, fs: Seq<SpecFrame>, now: u64, tp: AckTp) -> bool {
+    &&& ts.len() == fs.len() + 1
+    &&& forall|j: int| 0 <= j < fs.len() ==> frame_moved(ts[j].0, (#[trigger] ts[j + 1]).0, ts[j].1, ts[j + 1].1, hs, path, (k, fs[j]), now, tp)
+}
+
+/// `frames_moved` passed through such states.
+pub proof fn lemma_moved_chain(o: LdRun, n: LdRun, a: Paths, b: Paths, hs: PathId, path: PathId, k: PacketKind, fs: Seq<SpecFrame>, now: u64, tp: AckTp) -> (ts: Seq<(LdRun, Paths)>)
+    requires
+        frames_moved(o, n, a, b, hs, path, k, fs, now, tp),
+    ensures
+        moved_chain(ts, hs, path, k, fs, now, tp),
+        ts[0] == (o, a),
+        ts[fs.len() as int] == (n, b),
+    decreases fs.len(),
+{
+    reveal_with_fuel(frames_moved, 1);
+    if fs.len() == 0 {
+        seq![(o, a)]
+    } else {
+        let (m, p) = choose|m: LdRun, p: Paths| frames_moved(o, m, a, p, hs, path, k, fs.drop_last(), now, tp) && #[trigger] frame_moved(m, n, p, b, hs, path, (k, fs.last()), now, tp);
+        let r = lemma_moved_chain(o, m, a, p, hs, path, k, fs.drop_last(), now, tp);
+        let ts = r.push((n, b));
+        assert forall|j: int| 0 <= j < fs.len() implies frame_moved(ts[j].0, (#[trigger] ts[j + 1]).0, ts[j].1, ts[j + 1].1, hs, path, (k, fs[j]), now, tp) by {
+            if j < fs.len() - 1 {
+                assert(ts[j] == r[j] && ts[j + 1] == r[j + 1] && fs[j] == fs.drop_last()[j]);
+            } else {
+                assert(ts[j] == r[j] && ts[j + 1] == (n, b) && fs[j] == fs.last());
+            }
+        }
+        ts
+    }
+}
+
 } // verus!

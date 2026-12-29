@@ -82,9 +82,19 @@ Not proved: `s.v.rtt[q] == rtt(..)` and `same_window(cc(..), s.v.cc[q])`.
   that address). The one case left out is `paths_valid::answers_kept`: a unit that the acts have first validate an
   address by a PATH_RESPONSE, whose challenge the server's path for it no longer holds (`path::MAX_PAST`, row
   mm-past-full; also a second path with the same eight random bytes).
-- Not proved: that `confirms` holds at the same packet, and at the same frame of it, as recovery's `LdAct::Reset`.
-  The server side of a frame is the event chain of one `conn_step_on_datagram` (`RxRecEv::Validated`,
-  `quic::api_spec::path_reset`); neither quictls nor the shell carries it, so it takes new step relations.
+- Frame by frame (branch phase-cl-recpaths-frames). Proved of the server: a PATH_RESPONSE received moves the paths and recovery
+  as `quic::api_spec::ld_resp::resp_step` says (no path validated and recovery left, or `Reset` for the one it validated, its
+  epoch below `u32::MAX`), and `Connection::on_frames_b` gives `ld_resp::frames_moved` of the frames of a packet taken, with the
+  path table between each two (`lemma_moved_chain` makes the states explicit).
+- Proved of the shell, from such states: `paths_resp::lemma_chain_told` gives `paths_walk::frames_told` of a 1-RTT packet. Its
+  premises: the states are a `moved_chain`; where the packet begins `frame_agree` (the table's paths are the slot's addresses,
+  each validated iff the acts validated it, no challenge held but one the acts sent there, the handshake's path validated); and
+  `frame_kept` at each frame: an address that the acts first validate by it had its challenge held by its path and no other
+  (row mm-past-full, or the same eight random bytes drawn twice). It has no caller.
+- Not proved: that the states are of the run. `frames_moved` stops at `on_frames_b`: the packet's, the datagram's
+  (`dgram_took` has `ld_frames` alone) and quictls's log relations (`entry_ran`) do not carry it. Nor `frame_agree` where a
+  packet begins: `paths_valid::lemma_paths_same` is of views between units, and its `takes` half (a challenge held was sent to
+  that address) is not a lemma of its own.
 
 ## Steps 5 and 6 (session recpaths2, branch phase-cl-recpaths2)
 
@@ -141,7 +151,7 @@ of the frames is by path `w`'s threshold (`ld_heard::ld_on`, which quic proves o
 
 The other hypothesis is `paths_walk::frames_told`: `ld_frames::ld_frames`, and of each PATH_RESPONSE (`reset_told`) either recovery
 did nothing and the frame confirms no address of the table, or it did `Reset { q: p }`, `m[p]` alone is confirmed by this frame and `p`'s
-epoch is below `u32::MAX`. The session of branch phase-cl-recpaths-reset is to prove it of a run; not proved.
+epoch is below `u32::MAX`. Not proved of a run: see Step 4's frame-by-frame bullets (`paths_resp`).
 
 `paths_walk::lemma_tab_packet`: the same to the end of the packet's steps, with those after its last frame that decide nothing.
 
