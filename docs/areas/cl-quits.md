@@ -103,3 +103,10 @@ connection is open.
 Checked at 4c688f0dd: `quick.sh` whole on seed 0 for quictls (quic at the commit before, same quic code), shell with no verification error
 but `paths_pumped::lemma_pg_of` still at 9.71M; the changed modules and the users of `tx_frame` on seeds 1-4; 587 tests; textgate, stub,
 deps, gates-wired, escape and carryovers.
+
+2026-12-29, fourth step (with phase-cl-recpaths6 75f8bcf0d merged): `chal_wait::lemma_asked_waits` ties each `Asked` event a transmit
+unit adds to the life. The connection's `rs` and `max_ack_delay` come from the run (`timer_told` in `transmit_step`,
+`gone_paths::lemma_slot_tls`). The active path stays a hypothesis: `road_upto` needs `road_step`, and `road_view` also allows a path the acts
+hold failed. Not started: the give-up condition. It needs a run invariant tying the connection's open challenges to `master::challenged`,
+and pathact's change of which answers count.
+Checked: `chal_wait` on seeds 0-4 and `quictls/qsg::feds` on seeds 0-4; 587 tests; cheap gates. No whole crate run at this step.
