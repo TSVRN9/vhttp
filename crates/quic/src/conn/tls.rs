@@ -590,7 +590,7 @@ impl Connection {
             Connection::rx_quiet(*old(self), *final(self)),
             final(self).crx_i == old(self).crx_i && final(self).crx_h == old(self).crx_h && final(self).crx_1 == old(self).crx_1,
             // N9: the CIDs issued are `rand`'s.
-            Connection::n9_from(*old(self), *final(self), rand@),
+            Connection::n9_drawn(*old(self), *final(self), rand@),
             peer_ids_held(old(self).peer_cids, final(self).peer_cids),
             local_adds(old(self).local_cids, final(self).local_cids),
     {
@@ -1034,6 +1034,7 @@ impl Connection {
             conn_judges_kept(old(self).view_spec(), final(self).view_spec()),
             // N9: the CIDs issued are `rand`'s.
             conn_issued_by(old(self).view_spec(), final(self).view_spec(), rand_cids(rand@)),
+            final(self).view_spec().cids.issued_g == old(self).view_spec().cids.issued_g,
             // §17.4: the spin bit is kept.
             conn_spin_kept(old(self).view_spec(), final(self).view_spec()),
             conn_ids_kept(old(self).view_spec(), final(self).view_spec()),

@@ -2103,6 +2103,7 @@ pub(super) proof fn lemma_step_pass(old: Connection, new: Connection, path: Path
         new.view_spec().v_phase_spec() is Open ==> new.view_spec().v_close_spec() is None,
         conn_issued_by(old.view_spec(), new.view_spec(), rand_cids(rand@)),
         new.view_spec().v_phase_spec() is Open && crate::api_spec::conn_paths::v_wants_id(new.view_spec()) ==> new.view_spec().redraw_at == new.view_spec().now || crate::protect::plains_view(packets@).len() == 0 && new.view_spec().redraw_at == old.view_spec().redraw_at && new.view_spec().cids == old.view_spec().cids && crate::api_spec::conn_paths::v_wants_id(old.view_spec()),
+        new.view_spec().cids.issued_g == old.view_spec().cids.issued_g,
     ensures
         conn_step_pass(old.view_spec(), new.view_spec(), path, datagram_len, crate::protect::plains_view(packets@), crate::protect::error_view(error), now, rand@, first),
 {
@@ -2141,6 +2142,7 @@ pub(super) proof fn lemma_step_on_handshake_complete(old: Connection, new: Conne
         !old.view_spec().live.complete && new.view_spec().v_phase_spec() is Open && crate::api_spec::conn_paths::v_wants_id(new.view_spec()) ==> new.view_spec().redraw_at == new.view_spec().now,
         crate::api_spec::conn_paths::v_armed_kept(old.view_spec(), new.view_spec()),
         crate::api_spec::conn_paths::v_due_kept(old.view_spec(), new.view_spec()),
+        new.view_spec().cids.issued_g == old.view_spec().cids.issued_g,
     ensures
         conn_step_on_handshake_complete(old.view_spec(), new.view_spec(), alpn@, now, rand@),
 {

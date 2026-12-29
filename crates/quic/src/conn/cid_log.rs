@@ -892,9 +892,15 @@ impl Connection {
         &&& c.local_cids.active_spec() == o.local_cids.active_spec()
     }
 
+    /// `n9_drawn` of an op that issues no connection ID: every one but the timer's (`issue_cids`).
+    pub(super) open(super) spec fn n9_from(o: Connection, c: Connection, rand: Seq<u8>) -> bool {
+        &&& Connection::n9_drawn(o, c, rand)
+        &&& c.issued_g == o.issued_g
+    }
+
     /// N9 inside an op: the CIDs issued and the challenges started are draws of `rand` only, none polled; the spin bit is
     /// kept.
-    pub(super) open(super) spec fn n9_from(o: Connection, c: Connection, rand: Seq<u8>) -> bool {
+    pub(super) open(super) spec fn n9_drawn(o: Connection, c: Connection, rand: Seq<u8>) -> bool {
         &&& issued_from(o.issued_g@, c.issued_g@, rand_cids(rand))
         &&& chals_same(o.paths, c.paths) && c.chal_used == o.chal_used || chals_from(o.paths, c.paths, rand, o.chal_used as int, c.chal_used as int)
         &&& chals_all(o.paths, c.paths, o.chal_used as int, c.chal_used as int)
@@ -936,10 +942,12 @@ impl Connection {
     /// `n9_from` composes (either step may be `n9_kept`).
     pub(super) proof fn lemma_n9_trans(a: Connection, b: Connection, c: Connection, rand: Seq<u8>)
         requires
-            Connection::n9_from(a, b, rand) || Connection::n9_kept(a, b),
-            Connection::n9_from(b, c, rand) || Connection::n9_kept(b, c),
+            Connection::n9_drawn(a, b, rand) || Connection::n9_kept(a, b),
+            Connection::n9_drawn(b, c, rand) || Connection::n9_kept(b, c),
         ensures
-            Connection::n9_from(a, c, rand),
+            Connection::n9_drawn(a, c, rand),
+            (Connection::n9_from(a, b, rand) || Connection::n9_kept(a, b)) && (Connection::n9_from(b, c, rand) || Connection::n9_kept(b, c))
+                ==> Connection::n9_from(a, c, rand),
     {
         let ks = rand_cids(rand);
         if chals_same(a.paths, b.paths) && b.chal_used == a.chal_used {
@@ -965,7 +973,7 @@ impl Connection {
         requires
             c0.wf(),
             c1.wf(),
-            Connection::n9_from(c0, c1, rand),
+            Connection::n9_drawn(c0, c1, rand),
             c1.out_log() == c0.out_log(),
             c1.written_same(c0),
             c1.local_tp == c0.local_tp,
@@ -984,7 +992,7 @@ impl Connection {
     /// A call that used no slice started no challenge.
     pub(super) proof fn lemma_op_chals_kept(c0: Connection, c1: Connection, rand: Seq<u8>)
         requires
-            Connection::n9_from(c0, c1, rand),
+            Connection::n9_drawn(c0, c1, rand),
             c1.chal_used == c0.chal_used,
         ensures
             conn_chals_kept(c0.view_spec(), c1.view_spec()),

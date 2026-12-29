@@ -2871,7 +2871,7 @@ impl Connection {
             // N9: the CIDs issued are `rand`'s.
             crate::api_spec::conn_paths::v_armed(final(self).view_spec()),
             crate::api_spec::conn_paths::v_short_refused(old(self).view_spec(), final(self).view_spec(), rand@),
-            Connection::n9_from(*old(self), *final(self), rand@),
+            Connection::n9_drawn(*old(self), *final(self), rand@),
             crate::cid::ids_stay(old(self).local_cids, final(self).local_cids),
             crate::api_spec::conn_marks::local_marks(old(self).local_cids, final(self).local_cids),
             peer_ids_held(old(self).peer_cids, final(self).peer_cids),
@@ -3087,7 +3087,7 @@ impl Connection {
             // N9: the CIDs issued are `rand`'s.
             crate::api_spec::conn_paths::v_armed(final(self).view_spec()),
             final(self).phase_spec() is Open ==> crate::api_spec::conn_paths::v_short_refused(old(self).view_spec(), final(self).view_spec(), rand@),
-            Connection::n9_from(*old(self), *final(self), rand@),
+            Connection::n9_drawn(*old(self), *final(self), rand@),
             crate::cid::ids_stay(old(self).local_cids, final(self).local_cids),
             crate::api_spec::conn_marks::local_marks(old(self).local_cids, final(self).local_cids),
             peer_ids_held(old(self).peer_cids, final(self).peer_cids),
@@ -3161,7 +3161,7 @@ impl Connection {
             // N9: the CIDs issued are `rand`'s.
             crate::api_spec::conn_paths::v_armed(final(self).view_spec()),
             crate::api_spec::conn_paths::v_short_refused(old(self).view_spec(), final(self).view_spec(), rand@),
-            Connection::n9_from(*old(self), *final(self), rand@),
+            Connection::n9_drawn(*old(self), *final(self), rand@),
             crate::cid::ids_stay(old(self).local_cids, final(self).local_cids),
             crate::api_spec::conn_marks::local_marks(old(self).local_cids, final(self).local_cids),
             peer_ids_held(old(self).peer_cids, final(self).peer_cids),
@@ -3234,7 +3234,7 @@ impl Connection {
             // N9: the CIDs issued are `rand`'s.
             crate::api_spec::conn_paths::v_armed(final(self).view_spec()),
             final(self).phase_spec() is Open ==> crate::api_spec::conn_paths::v_short_refused(old(self).view_spec(), final(self).view_spec(), rand@),
-            Connection::n9_from(*old(self), *final(self), rand@),
+            Connection::n9_drawn(*old(self), *final(self), rand@),
             crate::cid::ids_stay(old(self).local_cids, final(self).local_cids),
             crate::api_spec::conn_marks::local_marks(old(self).local_cids, final(self).local_cids),
             peer_ids_held(old(self).peer_cids, final(self).peer_cids),
