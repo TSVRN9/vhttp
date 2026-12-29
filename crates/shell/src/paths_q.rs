@@ -134,7 +134,7 @@ proof fn lemma_quiet_push(h: Seq<Ev>, a: Seq<Act>, y: Act, x: Pkt)
 }
 
 /// `Counted` and `Persist` send nothing and leave `too_old`.
-proof fn lemma_quiet_add(h: Seq<Ev>, a: Seq<Act>, ys: Seq<Act>)
+pub proof fn lemma_quiet_add(h: Seq<Ev>, a: Seq<Act>, ys: Seq<Act>)
     requires
         forall|j: int| 0 <= j < ys.len() ==> silent_act(#[trigger] ys[j]),
     ensures

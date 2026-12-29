@@ -95,5 +95,4 @@ shell::lemma_views_told	told_views at every view, waits for its caller: act_ok's
 shell::lemma_born_queue	row mm-rec-paths: queue_at at births, for the run induction of queue_at
 shell::lemma_quiet_fits	row mm-rec-paths: data_fits of a transmit with no takes_reserve excuse, once carried and queue_at are at every view
 quictls::lemma_moved_ran	row mm-rec-paths (cl-recpaths-walk): the recovery history of log_moved, for the run induction
-shell::lemma_detect_queue	row mm-rec-paths: queue_at through the detecting steps of a datagram, for paths_unit::level
-shell::lemma_ack_queue	row mm-rec-paths: an ACK frame's steps keep the queue; for the frames induction
+shell::lemma_queue_upto	row mm-rec-paths: the queue through a packet's frames, for paths_unit::level
