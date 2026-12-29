@@ -187,10 +187,6 @@ pub proof fn lemma_addrs_home(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>,
         all_at(run[k].slots[c], x),
     decreases k,
 {
-    hide(server_ok_run);
-    hide(run_ok);
-    hide(unit_ok);
-    hide(world_ok);
     if k == 0 {
         lemma_addrs_start(h, cfg, run, units, c);
     } else {
