@@ -13,7 +13,7 @@ use crate::api_spec::qs_held::{lemma_ext_refl, lemma_ext_trans, log_ext};
 use crate::api_spec::qs_kp::*;
 use crate::api_spec::qs_ran::*;
 use crate::api_spec::qs_step::*;
-use crate::api_spec::qs_taken::{born_logged, rx_logged};
+use crate::api_spec::qs_taken::{born_logged, one_got, rx_logged};
 use crate::api_spec::qs_view::*;
 use crate::glue::TlsCall;
 use crate::shut::{call_at, still_call};
@@ -537,6 +537,76 @@ proof fn lemma_ended_pump(old: SpecQuicServer, now: u64, r: SpecRand, new: SpecQ
         lemma_ended_from(old, v1, new, now);
     } else {
         reveal(ended_by);
+    }
+}
+
+/// TLS's entries before and after those of a refeed leave it the only one that takes a packet.
+proof fn lemma_one_got_between(a: Seq<TlsCall>, b: Seq<TlsCall>, c: Seq<TlsCall>, d: Seq<TlsCall>)
+    requires
+        no_rx(a, b),
+        log_ext(b, c),
+        one_got(b, c),
+        no_rx(c, d),
+    ensures
+        one_got(a, d),
+{
+    reveal(no_rx);
+    reveal(log_ext);
+    reveal(one_got);
+    assert forall|k: int, i: int| a.len() <= k < i < d.len() && (#[trigger] d[i]) is Got implies !((#[trigger] d[k]) is Got || d[k] is Bad) by {
+        assert(i < c.len()) by {
+            if i >= c.len() {
+                assert(is_tls(d[i]));
+            }
+        }
+        assert(log_ext(c, d));
+        assert(c[i] == c[i] && c[k] == c[k]);
+        assert(d[i] == c[i] && d[k] == c[k]);
+        assert(i >= b.len()) by {
+            if i < b.len() {
+                assert(b[i] == b[i] && c[i] == b[i]);
+                assert(is_tls(b[i]));
+            }
+        }
+        if k < b.len() {
+            assert(b[k] == b[k] && c[k] == b[k]);
+            assert(is_tls(b[k]));
+        }
+    }
+}
+
+/// So a pump takes one packet at most: the stashed datagram's (RFC 9000 §12.2).
+pub proof fn lemma_pump_one_got(old: SpecQuicServer, now: u64, r: SpecRand, new: SpecQuicServer, ev: Seq<AppEvent>, prog: (nat, nat, nat))
+    requires
+        pump_step(old, now, r, new, ev, prog),
+        old.h3s.conn.v_phase_spec() is Open,
+    ensures
+        one_got(old.log, new.log),
+{
+    reveal(pump_step);
+    crate::api_spec::qs_acts::lemma_no_rx_refl(old.log);
+    let (v1, v2, v3) = choose|v1: SpecQuicServer, v2: SpecQuicServer, v3: SpecQuicServer| #[trigger]
+        pump_mid(old, now, r, new, ev, v1, v2, v3);
+    assert(no_rx(old.log, v2.log)) by {
+        reveal(pump_feed);
+    }
+    crate::api_spec::qs_acts::lemma_no_rx_refl(v2.log);
+    assert(no_rx(v3.log, new.log));
+    reveal(pump_refeed);
+    if v3 == (SpecQuicServer { stash: v3.stash, ..v2 }) {
+        assert(one_got(v2.log, v2.log)) by {
+            reveal(one_got);
+        }
+        lemma_one_got_between(old.log, v2.log, v2.log, new.log);
+    } else {
+        let (d, p, s2b, s3) = choose|d: Seq<u8>, p: PathId, s2b: SpecQuicServer, s3: SpecQuicServer| #[trigger]
+            pump_refed(v2, s3, now, r, d, p, s2b) && qs_aead_close(s3, v3, now);
+        super::logrx::lemma_rx_ext(v2, s2b, d);
+        assert(no_rx(s2b.log, new.log)) by {
+            assert(no_rx(s2b.log, s3.log));
+            crate::api_spec::qs_acts::lemma_no_rx_trans(s2b.log, s3.log, new.log);
+        }
+        lemma_one_got_between(old.log, v2.log, s2b.log, new.log);
     }
 }
 
