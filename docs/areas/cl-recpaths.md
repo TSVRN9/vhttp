@@ -184,6 +184,13 @@ So of this case what is open is `all_held`.
 `paths_carry::lemma_dg_whole`: the delivered datagram of `dg_case`, with `all_held`, keeps `carried` (`view_all` of the unit's whole
 acts, `Act::Path` included). `paths_quiet::lemma_quiet_of` and `lemma_quiet_space`: a unit that hears no datagram keeps every space.
 `paths_quiet::lemma_quiet_tab_at`: what it has in flight at any of its steps is `of_tab` (for the window of its loss passes).
+For phase-cl-recpaths3 (pushed at a61859276):
+- `paths_quiet::lemma_quiet_loss_queue`: every record a loss pass of such a unit detects is `paths_q::of_queue` at acts `b + t` that hold
+  what it had sent by that step.
+- `paths_quiet::lemma_quiet_tabbed`: the conclusion of `paths_q_weave::tabbed` at the beginnings `c` of the unit's acts `f` with
+  `b.is_prefix_of(c)` and `sents(r.steps.take(k)).len() <= flights(h, c).len()`. `tabbed` has neither condition, and `agrees(c, r, k)`
+  does not give them: it has to take them. Of `calm_run`, the unit has no `Reset` (`paths_run::quiet_at`) and no `Acked`
+  (`home_run::hushed`, from `home_unit::quiet_on`). No lemma gives that it takes no `LdAct::Path`, nor `within`.
 
 `paths_all::lemma_paths_carried`: `carried` at every view, under four premises, all open:
 - `quiet_windows`: a unit that hears no datagram keeps every path's window (branch phase-cl-recpaths3 proves it);
