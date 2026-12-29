@@ -126,7 +126,8 @@ Checked at 03f650c04 (TLS end, mild last datagram only): whole `quictls`, `shell
 `gone_tls` by `dev.sh`, `cargo test --workspace`, the cheap gates. Not run: the whole `shell`, ct-check.
 
 Checked at 16e31cae4 (late closes found by a mark): whole `quic` and `quictls` by `quick.sh` (seed 0, its agent), the shell users,
-`cargo test --workspace`, the cheap gates. Not run: the whole `shell`, ct-check. `mm-held-close-late` was open for one case then, closed since.
+`cargo test --workspace`, the cheap gates. Not run: the whole `shell`, ct-check. `mm-held-close-late` was open for one case then, closed since (`Streams::part_reset_unsent_b`; whole `quic` by `quick.sh`,
+`cargo test --workspace`, seeds 1-4 of the three changed modules).
 
 Checked at d8df1fb66 (long `max_ack_delay` after the connection was there): whole `quictls`, `shell/{born_shut,gone_tls,gone_idle}`,
 `cargo test --workspace`, the cheap gates; seeds 0-4 by its agent. Not run: the whole `shell`, ct-check.

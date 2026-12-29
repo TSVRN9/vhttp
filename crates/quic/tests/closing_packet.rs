@@ -126,7 +126,7 @@ fn a_stop_with_no_budget_left_closes_in_silence() {
     c.crypto_write_b(PacketKind::Initial, &[2; 90], Tracked::assume_new());
     c.crypto_write_b(PacketKind::Handshake, &[2; 4000], Tracked::assume_new());
     assert!(!sent(&mut c, 0).is_empty());
-    c.close(0x100, true, &[], 1_000);
+    c.close(0x100, true, &[], 1_000, Tracked::assume_new());
     assert_eq!(c.phase(), Phase::Closing);
     assert_eq!(closes(&sent(&mut c, 1_000)), Vec::<PathId>::new());
     let end = c.next_timeout().unwrap();
@@ -182,14 +182,14 @@ fn late_held_close(end_it: impl FnOnce(&mut Connection)) -> (u64, u64, u64) {
 /// The server's own shutdown did not have to close: the client, told late, is given three PTOs from then (§10.2, "at least").
 #[test]
 fn a_late_held_close_of_choice_restarts_the_period() {
-    let (end, late, after) = late_held_close(|c| c.close(0x100, true, &[], 1_000));
+    let (end, late, after) = late_held_close(|c| c.close(0x100, true, &[], 1_000, Tracked::assume_new()));
     assert_eq!(after, late + (end - 1_000));
 }
 
 /// A close that the RFC requires keeps the end it was given: the period began with the error.
 #[test]
 fn a_late_held_required_close_keeps_its_end() {
-    let (end, _, after) = late_held_close(|c| c.close(0x0a, false, &[], 1_000));
+    let (end, _, after) = late_held_close(|c| c.close(0x0a, false, &[], 1_000, Tracked::assume_new()));
     assert_eq!(after, end);
 }
 
@@ -207,18 +207,6 @@ fn a_late_close_for_an_unsent_ack_restarts_the_period() {
     let p = PlainPacket { kind: PacketKind::Initial, dcid: S1.to_vec(), scid: C1.to_vec(), token: vec![], pn: 1, frames: vec![bad] };
     c.on_datagram_b(0, 1200, vec![p], None, 1_000, &rnd(2), Tracked::assume_new());
     assert_eq!(c.phase(), Phase::Closing);
-    let end = c.next_timeout().unwrap();
-    assert!(!closes(&sent(&mut c, 101_000)).is_empty());
-    assert_eq!(c.next_timeout(), Some(end + 100_000));
-}
-
-/// H3_CLOSED_CRITICAL_STREAM may be for a request to stop a control stream none of which was carried, which the server need not close for
-/// (RFC 9114 §6.2.1), though 1-RTT packets went: the close that the caller polls 100 ms later is heard for the whole period from then.
-#[test]
-fn a_late_close_for_a_critical_stream_restarts_the_period() {
-    // `open` has sent 1-RTT packets
-    let (mut c, _) = open();
-    c.close(0x104, true, &[], 1_000);
     let end = c.next_timeout().unwrap();
     assert!(!closes(&sent(&mut c, 101_000)).is_empty());
     assert_eq!(c.next_timeout(), Some(end + 100_000));

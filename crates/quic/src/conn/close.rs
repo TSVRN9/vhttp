@@ -360,12 +360,15 @@ impl Connection {
     }
 
     /// Enters the closing state (the first error wins, §11.1) and drops the streams.
-    pub fn close(&mut self, code: u64, app: bool, reason: &[u8], now: u64)
+    pub fn close(&mut self, code: u64, app: bool, reason: &[u8], now: u64, Tracked(bud): Tracked<&mut Budget>)
         requires
             old(self).wf(),
             old(self).settled(),
             code <= VARINT_MAX,
+            old(bud).n() >= crate::streams::c_find() + crate::streams::c_swap(),
         ensures
+            old(bud).n() - final(bud).n() <= crate::streams::c_find() + crate::streams::c_swap(),
+            final(bud).asked() <= old(bud).asked(),
             Connection::rs_kept(*old(self), *final(self)),
             conn_rec_kept(old(self).view_spec(), final(self).view_spec()),
             conn_rec_same(old(self).view_spec(), final(self).view_spec()),
@@ -382,11 +385,18 @@ impl Connection {
             conn_judges_kept(old(self).view_spec(), final(self).view_spec()),
     {
         let ghost o_rk = *self;
-        // RFC 9114 §6.2.1: the client's request that we stop our control stream need not end the connection while nothing of the stream was
-        // carried (`master::app_may`), which the close cannot look up, and the code does not tell it from the closing of a stream of the
-        // client's. Each close with it has its period restart at the send, which RFC 9000 §10.2 allows ("at least").
+        // RFC 9114 §6.2.1: the client's request that we stop our control stream (stream 3) need not end the connection while nothing of
+        // the stream was carried (`master::app_may`), and the code does not tell that close from one that must be made. Marked so when ours
+        // was stopped with nothing of it sent: the lookup and two reads.
         if app && code == h3::codes::H3_CLOSED_CRITICAL_STREAM {
-            self.mark_may_conn(app, code);
+            proof { reveal(parts::wf_streams); }
+            let unsent = match &self.streams {
+                Some(s) => s.part_reset_unsent_b(3, Tracked(bud)),
+                None => false,
+            };
+            if unsent {
+                self.mark_may_conn(app, code);
+            }
         }
         let r_rk = {
             let ghost o = o_rk;
