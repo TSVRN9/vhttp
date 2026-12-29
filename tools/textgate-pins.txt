@@ -1574,6 +1574,7 @@ mod crates/shell/src/lib.rs pub gone ;
 mod crates/shell/src/lib.rs pub gone_first ;
 mod crates/shell/src/lib.rs pub gone_home ;
 mod crates/shell/src/lib.rs pub gone_paths ;
+mod crates/shell/src/lib.rs pub road_upto ;
 mod crates/shell/src/lib.rs pub gone_paths_took ;
 mod crates/shell/src/lib.rs pub gone_kept ;
 mod crates/shell/src/lib.rs pub gone_reset ;
