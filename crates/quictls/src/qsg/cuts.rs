@@ -615,9 +615,12 @@ pub proof fn lemma_receive_cut(old: SpecQuicServer, d: Seq<u8>, path: PathId, no
     ensures
         log_ext(old.log, new.log),
         log_cut(old.h3s.conn.ld, new.h3s.conn.ld, new.log, old.log.len(), clamped(now, old.h3s.conn.now)),
+        quic::conn::conn_ld_ok(new.h3s.conn),
 {
     lemma_cut_receive(old, d, path, now, r, new, ev);
     reveal(cut);
+    assert(crate::shut::call_at(old, new, now));
+    super::unheard::lemma_call_led(old, new, now);
 }
 
 /// Every call that ends a connection.

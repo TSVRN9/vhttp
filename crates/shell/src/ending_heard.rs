@@ -7,6 +7,8 @@ use vstd::prelude::*;
 
 use crate::decided::{agrees, all_judged};
 use crate::exact::*;
+#[cfg(verus_keep_ghost)]
+use crate::theorem::delivered;
 use crate::heard::*;
 use crate::home::*;
 use crate::home_ack::*;
@@ -36,6 +38,20 @@ use quic::api_spec::ld_run::{clamped, ld_ok, lemma_grew_refl, sents};
 use quic::api_spec::ld_rtt::lemma_steps_kept;
 use quic::api_spec::ld_run::LdRun;
 use quic::datagram::PathId;
+use quic::route::ConnId;
+#[cfg(verus_keep_ghost)]
+use quictls::qsg::cuts::lemma_receive_cut;
+#[cfg(verus_keep_ghost)]
+use quictls::qsg::recs::{lemma_on_grew, lemma_recs_receive};
+#[cfg(verus_keep_ghost)]
+use quictls::qsg::went::{lemma_went_receive, lone};
+#[cfg(verus_keep_ghost)]
+use quictls::api_spec::qs_held::log_ext;
+#[cfg(verus_keep_ghost)]
+use quictls::api_spec::qs_view::*;
+#[cfg(verus_keep_ghost)]
+use quictls::api_spec::qs_step::receive_step;
+use quic::h3s_event::AppEvent;
 #[cfg(verus_keep_ghost)]
 use quictls::api_spec::qs_acts::{acts_ok, bad_ok, got_ok, may_follow, may_take};
 #[cfg(verus_keep_ghost)]
@@ -204,6 +220,68 @@ proof fn lemma_cut_runs(g: Rx, e: LdRun, r: LdRun, log: Seq<TlsCall>, srv: tls::
         assert(lg[k] == log[k]);
     }
     reveal(Rx::rx_runs);
+}
+
+/// A datagram that ends the connection of slot `c` has a history before the packet that did (`woven::cut_ld`): allowed, on the one
+/// path, going on from the connection's, and no packet sent in it or after it.
+pub proof fn lemma_cut_there(old: SpecServer, c: ConnId, d: Seq<u8>, from: Addr, now: u64, rnd: SpecRand, new: SpecServer)
+    requires
+        delivered(old, c, d, from, now, rnd, new),
+        ending_unit(old, new, c),
+        one_addr(old.slots[c].addrs, 0, from),
+        lone(old.slots[c].q, 0),
+        old.slots[c].q.h3s.conn.rs is Some,
+    ensures
+        ({
+            let z = cut_ld(old, now, new, c);
+            let (e, r) = (old.slots[c].q.h3s.conn.ld, new.slots[c].q.h3s.conn.ld);
+            &&& cut_history(old, now, new, c, z)
+            &&& ld_ok(r) && homed(r, 0)
+            &&& ld_ok(z) && homed(z, 0)
+            &&& r.grew(z) && z.grew(e)
+            &&& sents(r.steps) == sents(e.steps)
+            &&& sents(z.steps) == sents(e.steps)
+            &&& log_ext(old.slots[c].q.log, new.slots[c].q.log)
+        }),
+{
+    let (p, q) = (old.slots[c].q, new.slots[c].q);
+    let (path, ev) = choose|path: PathId, ev: Seq<AppEvent>|
+        path_of(old.slots[c], from, path, new.slots[c]) && #[trigger] receive_step(p, d, path, now, rnd, q, ev);
+    assert(path == 0) by {
+        assert(old.slots[c].addrs.contains_key(0));
+    }
+    lemma_receive_cut(p, d, path, now, rnd, q, ev);
+    lemma_went_receive(p, d, path, now, rnd, q, ev);
+    lemma_recs_receive(p, d, path, now, rnd, q, ev);
+    lemma_on_grew(p.h3s.conn, q.h3s.conn);
+    lemma_slot_zero();
+    let (e, r, t) = (p.h3s.conn.ld, q.h3s.conn.ld, clamped(now, p.h3s.conn.now));
+    assert(exists|z: LdRun| #[trigger] cut_history(old, now, new, c, z)) by {
+        reveal(log_cut);
+        let (j, z) = choose|j: int, z: LdRun| #[trigger] cut_at(e, r, q.log, p.log.len(), t, j, z);
+        assert(cut_before(old, now, new, c, j, z));
+        assert(cut_history(old, now, new, c, z));
+    }
+    let z = cut_ld(old, now, new, c);
+    assert(cut_history(old, now, new, c, z));
+    let j = choose|j: int| #[trigger] cut_before(old, now, new, c, j, z);
+    lemma_cut_grew(e, r, q.log, p.log.len(), t, j, z);
+    assert(ld_ok(r) && homed(r, 0)) by {
+        reveal(quic::conn::conn_ld_ok);
+    }
+    lemma_before_kept(r, z, 0);
+    lemma_steps_kept(e, z, r);
+    let (m, n, k) = (e.steps.len() as int, z.steps.len() as int, r.steps.len() as int);
+    assert(z.steps.take(m) =~= e.steps && r.steps.take(n) =~= z.steps) by {
+        reveal(LdRun::grew);
+    }
+    assert(z.steps.take(n) =~= z.steps);
+    assert(r.steps.take(k) =~= r.steps);
+    lemma_sents_grow(z.steps, m, n);
+    lemma_sents_grow(r.steps, n, k);
+    let s0 = sents(e.steps);
+    assert(s0.take(s0.len() as int) =~= s0);
+    assert(sents(z.steps).take(s0.len() as int) =~= sents(z.steps));
 }
 
 /// A history between two that sent the same sent that too.
