@@ -236,6 +236,7 @@ proof fn lemma_failed_tick(h: Seq<Ev>, cfg: SpecConfig, l: Life, b: Seq<Act>, at
 }
 
 /// A path that had failed validation has failed it a tick later.
+#[verifier::spinoff_prover]
 proof fn lemma_tick_failed(h: Seq<Ev>, cfg: SpecConfig, l: Life, b: Seq<Act>, at: int, x: Addr)
     requires
         path_failed(h, cfg, l, b, x),
