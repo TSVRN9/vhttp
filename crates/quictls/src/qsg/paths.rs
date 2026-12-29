@@ -262,7 +262,7 @@ proof fn lemma_passes_within(o: SpecConn, w: PassCx, m: SpecConn, off: nat, kp: 
 }
 
 /// `receive`'s pipeline pass (`h3s_step_receive_kp`): at most its path more.
-proof fn lemma_paths_receive_pass(old: SpecQuicServer, d: Seq<u8>, path: PathId, now: u64, rand: Seq<u8>,
+pub(crate) proof fn lemma_paths_receive_pass(old: SpecQuicServer, d: Seq<u8>, path: PathId, now: u64, rand: Seq<u8>,
     s1: SpecQuicServer)
     requires
         h3s_step_receive_kp(old.h3s, old.keys, old.kp, old.failed_lh, qs_nn(old), d, path, now, rand, s1.h3s, s1.kp,
@@ -389,30 +389,6 @@ proof fn lemma_paths_receive_fed(old: SpecQuicServer, d: Seq<u8>, path: PathId, 
     if !old.v_conn_spec().v_live(quic::payload::PacketKind::OneRtt) && s2.v_conn_spec().v_live(
         quic::payload::PacketKind::OneRtt) {
         lemma_paths_receive_refeed(old.h3s.conn, s2, d, path, now, r, s2b, s3);
-    }
-}
-
-/// A `receive` that completes the handshake keeps every path of the state between its two passes (RFC 9000 §9: no path is
-/// forgotten in the handshake).
-#[verifier::spinoff_prover]
-pub proof fn lemma_paths_kept_refed(old: SpecQuicServer, d: Seq<u8>, path: PathId, now: u64, r: SpecRand,
-    new: SpecQuicServer, ev: Seq<AppEvent>, s1: SpecQuicServer, s2: SpecQuicServer, s2b: SpecQuicServer,
-    s3: SpecQuicServer, s3c: SpecQuicServer)
-    requires
-        receive_mid_kp(old, d, path, now, r, new, ev, s1, s2, s2b, s3, s3c),
-        !old.v_conn_spec().v_live(quic::payload::PacketKind::OneRtt) && s2.v_conn_spec().v_live(quic::payload::PacketKind::OneRtt),
-    ensures
-        forall|x: PathId| #[trigger] s2.h3s.conn.paths.paths.has(x) ==> new.h3s.conn.paths.paths.has(x),
-{
-    assert(conn_paths_within(s2.h3s.conn, s2.h3s.conn, path));
-    lemma_paths_receive_refeed(s2.h3s.conn, s2, d, path, now, r, s2b, s3);
-    crate::qsg::kp::lemma_aead_close_kept(s3, s3c, now);
-    let m = SpecQuicServer { stash: new.stash, ..s3c };
-    lemma_settle_paths(m, new, Seq::empty(), ev);
-    assert forall|x: PathId| #[trigger] s2.h3s.conn.paths.paths.has(x) implies new.h3s.conn.paths.paths.has(x) by {
-        assert(s3.h3s.conn.paths.paths.has(x));
-        assert(s3c.h3s.conn.paths.paths.has(x));
-        assert(m.h3s.conn.paths.paths.has(x));
     }
 }
 

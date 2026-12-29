@@ -172,7 +172,7 @@ proof fn lemma_dg_half(h: Seq<Ev>, cfg: SpecConfig, l: Life, old: SpecServer, u:
         old.hist.len() < h.len() && ev_peer(h[old.hist.len() as int]) == u->Datagram_from,
         u is Datagram,
         hears(old, u, new, c),
-        old.slots[c].q.v_conn_spec().v_live(PacketKind::OneRtt) || young_dg(old, new, c),
+        slot_table_ok(old.slots[c].q),
         new.slots[c].q.h3s.conn.v_phase_spec() is Open,
         new.slots[c].addrs == old.slots[c].addrs,
         no_path(old.slots[c].q.h3s.conn.ld, new.slots[c].q.h3s.conn.ld),
@@ -205,45 +205,39 @@ proof fn lemma_dg_half(h: Seq<Ev>, cfg: SpecConfig, l: Life, old: SpecServer, u:
     lemma_begun_make(g);
 }
 
-/// Before the handshake is complete the connection's one path is the handshake's, after the datagram too (RFC 9000 §9); and the
-/// key phase the connection holds is of installed keys.
-pub open spec fn young_dg(old: SpecServer, new: SpecServer, c: ConnId) -> bool {
-    &&& old.slots[c].q.h3s.conn.paths.paths.wf()
-    &&& kept_of(old.slots[c].q)
-    &&& forall|x: PathId| #[trigger] new.slots[c].q.h3s.conn.paths.paths.has(x) ==> x == old.slots[c].q.h3s.conn.hs.hs_path
+/// The slot's path table is well formed, and its 1-RTT keys, if it has none, were never given up.
+pub open spec fn slot_table_ok(s: SpecQuicServer) -> bool {
+    s.h3s.conn.paths.paths.wf() && kept_of(s)
 }
 
-/// A connection still without its 1-RTT keys is so: the slot's addresses did not change, and they are of the table's paths.
+/// ... of every slot heard of a run at a delivery.
 #[verifier::spinoff_prover]
-proof fn lemma_dg_young(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, i: int, c: ConnId)
+proof fn lemma_dg_table(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, i: int, c: ConnId)
     requires
         server_ok_run(h, cfg, run, units),
         0 <= i < units.len(),
         led_of(run, units, i).0.who.contains_key(c),
-        run[i].slots.contains_key(c) && run[i + 1].slots.contains_key(c),
+        run[i].slots.contains_key(c),
         units[i] is Datagram,
-        !run[i].slots[c].q.v_conn_spec().v_live(PacketKind::OneRtt),
-        run[i + 1].slots[c].addrs == run[i].slots[c].addrs,
     ensures
-        young_dg(run[i], run[i + 1], c),
+        slot_table_ok(run[i].slots[c].q),
 {
     hide(server_ok_run);
-    let (a, b) = (run[i].slots[c], run[i + 1].slots[c]);
+    let a = run[i].slots[c];
     assert(run_ok(h, cfg, run, units)) by {
         reveal(server_ok_run);
     }
-    lemma_slots_on_paths(h, cfg, run, units, i);
-    lemma_slots_on_paths(h, cfg, run, units, i + 1);
-    assert(slot_on_paths(a) && slot_on_paths(b)) by {
-        reveal(slots_on_paths);
-        assert(run[i].slots.dom().contains(c));
-        assert(run[i + 1].slots.dom().contains(c));
-    }
     lemma_at_unit(h, cfg, run, units, i);
+    assert(run[i].slots.dom().contains(c));
     assert(crate::dropped::slot_sound(a.q)) by {
         reveal(crate::dropped::slots_sound);
     }
-    lemma_young_table(a.q);
+    assert(a.q.h3s.conn.paths.paths.wf()) by {
+        assert(quic::api::conn::conn_inv(a.q.h3s.conn)) by {
+            reveal(crate::dropped::slot_sound);
+        }
+        reveal(quic::api::conn::conn_inv);
+    }
     lemma_worn_upto(h, cfg, run, units, i);
     let w = led_of(run, units, i).0;
     assert(kept_of(a.q)) by {
@@ -251,38 +245,6 @@ proof fn lemma_dg_young(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units
         assert(spared(w.ls[w.who[c]].acts, a.q));
         reveal(spared);
     }
-    let (p, q) = (a.q.h3s.conn, b.q.h3s.conn);
-    lemma_conn_paths(p);
-    lemma_conn_paths(q);
-    assert forall|x: PathId| #[trigger] q.paths.paths.has(x) implies x == p.hs.hs_path by {
-        assert(conn_paths(b.q.v_conn_spec()).contains(x));
-        assert(b.addrs.dom().contains(x));
-        assert(conn_paths(a.q.v_conn_spec()).contains(x));
-        assert(p.paths.paths.has(x));
-    }
-}
-
-/// RFC 9000 §9: what `conn_inv` says of the table then.
-#[verifier::spinoff_prover]
-proof fn lemma_young_table(s: SpecQuicServer)
-    requires
-        crate::dropped::slot_sound(s),
-        !s.v_conn_spec().v_live(PacketKind::OneRtt),
-    ensures
-        s.h3s.conn.paths.paths.wf(),
-        forall|x: PathId| #[trigger] s.h3s.conn.paths.paths.has(x) ==> x == s.h3s.conn.hs.hs_path,
-{
-    let c = s.h3s.conn;
-    assert(quic::api::conn::conn_inv(c)) by {
-        reveal(crate::dropped::slot_sound);
-    }
-    assert(!c.live.complete) by {
-        quic::api_spec::conn_vocab::unfold::lemma_unfold_v_live(c, PacketKind::OneRtt);
-    }
-    assert(quic::api_spec::held::one_path(c) && c.paths.paths.wf()) by {
-        reveal(quic::api::conn::conn_inv);
-    }
-    reveal(quic::api_spec::held::one_path);
 }
 
 /// Unit `i` delivers a datagram to the slot `c` on a path it has, or pumps one it keeps (`paths_pumped::pg_case`): none starts, and the
@@ -385,7 +347,7 @@ proof fn lemma_dg_call(h: Seq<Ev>, cfg: SpecConfig, old: SpecServer, u: Unit, ne
         old.hist.len() > 0 && old.hist[0] is Start,
         u is Datagram,
         hears(old, u, new, c),
-        old.slots[c].q.v_conn_spec().v_live(PacketKind::OneRtt) || young_dg(old, new, c),
+        slot_table_ok(old.slots[c].q),
         new.slots[c].q.h3s.conn.v_phase_spec() is Open,
         ld_ok(new.slots[c].q.h3s.conn.ld),
         quic::api_spec::rec_at::rec_at(old.slots[c].q.h3s.conn, old.last_now),
@@ -422,7 +384,7 @@ proof fn lemma_dg_call(h: Seq<Ev>, cfg: SpecConfig, old: SpecServer, u: Unit, ne
     if p.v_conn_spec().v_live(PacketKind::OneRtt) {
         lemma_read_receive(p, d, path, now, rnd, q, ev);
     } else {
-        lemma_read_young(p, d, path, now, rnd, q, ev, p.h3s.conn.hs.hs_path);
+        lemma_read_young(p, d, path, now, rnd, q, ev);
     }
     lemma_drew_in(h, old, u, rnd);
     assert(clamped(t, p.h3s.conn.now) == t);
@@ -772,9 +734,6 @@ pub proof fn lemma_dg_of(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<Sp
     let o = e.steps.len() as int;
     let t = old.last_now;
     let b = fs[j];
-    if !old.slots[c].q.v_conn_spec().v_live(PacketKind::OneRtt) {
-        lemma_dg_young(h, cfg, run, units, i, c);
-    }
     assert(0 <= j < w.ls.len() && ls[j].tp == w.ls[j].tp) by {
         assert(w.ls.len() <= ls.len()) by {
             reveal(tps_as);
@@ -798,6 +757,7 @@ pub proof fn lemma_dg_of(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<Sp
     lemma_counted_elic(h, b, r, m);
     lemma_dg_keys(h, cfg, ls, run, units, i + 1, c);
     lemma_dg_from(h, cfg, run, units, i, c);
+    lemma_dg_table(h, cfg, run, units, i, c);
     lemma_dg_half(h, cfg, ls[j], old, u, new, c, b, w.ls[j].acts.len());
     let g = dg_of(cfg, ls, run, units, h, i, c);
     assert(g == dg_at(h, cfg, ls[j], old, u, new, c, b, w.ls[j].acts.len()));

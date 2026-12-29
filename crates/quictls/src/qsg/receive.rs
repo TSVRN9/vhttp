@@ -159,6 +159,7 @@ pub open spec fn rx_half(v0: SpecQuicServer, s1: SpecQuicServer, s2: SpecQuicSer
     &&& s1 == (SpecQuicServer { h3s: s1.h3s, kp: s1.kp, sec: s1.sec, failed_lh: s1.failed_lh, log: s1.log, ..v0 })
     &&& rx_logged(v0, s1, d)
     &&& conn_moved(v0.h3s.conn, s1.h3s.conn, v0.log, s1.log, path)
+    &&& young_first(v0, s1)
     &&& crate::api_spec::qs_drops::rx_placed(v0, s1, d, path, now, r.conn)
     &&& qs_ensures_tls_step(s1, s2, now, r, feed_max(d))
     &&& s2.stash == s1.stash
@@ -1127,6 +1128,7 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
             }),
             rx_logged(old(self).view(), final(self).view(), d@),
             crate::api_spec::qs_ran::conn_moved(old(self).view().h3s.conn, final(self).view().h3s.conn, old(self).view().log, final(self).view().log, path),
+            young_first(old(self).view(), final(self).view()),
             crate::api_spec::qs_drops::rx_placed(old(self).view(), final(self).view(), d@, path, now, r.conn@),
             h3s_step_receive_kp(old(self).view().h3s, old(self).view().keys, old(self).view().kp, old(self).view().failed_lh,
                 qs_nn(old(self).view()), d@, path, now, r.conn@, final(self).view().h3s, final(self).view().kp,
@@ -1167,6 +1169,7 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
                     v.failed_lh);
             }
             lemma_rx_pipe(v0, v, d@, path, now, r.conn@, feed_max(d@));
+            super::rans::lemma_young_first(v0, v, d@, path, now, r.conn@);
             crate::shut::lemma_shut_pipe(v0.h3s, v0.keys, v0.kp, v0.failed_lh, qs_nn(v0), d@, path, now, r.conn@, v.h3s, v.kp, v.failed_lh);
             lemma_receive_ok(v0, v, qs_nn(v0), d@, path, now, r.conn@);
         }
