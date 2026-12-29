@@ -283,6 +283,29 @@ proof fn lemma_ended(a: LdState, act: LdAct, b: LdState, k: PacketKind)
 {
 }
 
+/// A space whose keys were given up has nothing in flight (RFC 9002 §6.4).
+pub proof fn lemma_gone_empty(r: LdRun, i: int, k: PacketKind)
+    requires
+        ld_ok(r),
+        0 <= i <= r.steps.len(),
+    ensures
+        r.at(i).v.space_gen[sp(k)] != 0 ==> r.at(i).fl[sp(k)].len() == 0,
+    decreases i,
+{
+    if i > 0 {
+        lemma_gone_empty(r, i - 1, k);
+        lemma_on(r, i, k);
+        if !gives_up(r.steps[i - 1].act, k) {
+            super::ld_gone::lemma_gone_step(r, i - 1, k);
+            lemma_at(r, i - 1);
+            assert(ld_step(r.at(i - 1), r.steps[i - 1].act, r.at(i)));
+            assert(flew(r.at(i - 1), r.steps[i - 1].act, r.at(i), k));
+        }
+    } else {
+        assert(r.at(0).fl[sp(k)].len() == 0);
+    }
+}
+
 /// The last packet sent in a space, and the last in flight there, by their times.
 pub proof fn theorem_last_sent(r: LdRun, i: int, k: PacketKind)
     requires

@@ -1,12 +1,13 @@
 //! What one ACK frame makes of loss recovery's state (RFC 9002 A.7), said as a function of the state before it: which packets
 //! in flight it leaves, and each estimate and timer. `ld_heard` says which steps the frame may cause; this is what they come to,
 //! for the layers above that read a history by its frames.
+use super::ld_fold::detects;
 use super::ld_frames::{ld_frame, ld_frames, ld_idle, no_frames};
 use super::ld_heard::*;
 use super::ld_run::*;
 use crate::ack::{ack_contains, ack_range, SpecAck};
 use crate::api::recovery::*;
-use crate::api_spec::conn_api::{SpecPathRtt, SpecRecord, SpecRecovery};
+use crate::api_spec::conn_api::{SpecPathRtt, SpecRecBatch, SpecRecord, SpecRecovery};
 use crate::datagram::PathId;
 use crate::frame::SpecFrame;
 use crate::payload::PacketKind;
@@ -301,6 +302,58 @@ pub proof fn lemma_told(o: LdRun, n: LdRun, k: PacketKind, a: SpecAck, t: u64, t
     }
 }
 
+/// `lemma_told` by the path `w` whose time threshold every loss pass from `o` to `n` is by (`ld_heard::ld_on`): with nothing newly
+/// acknowledged no threshold is read, and otherwise the steps end with `w`'s loss time.
+#[verifier::spinoff_prover]
+pub proof fn lemma_told_on(o: LdRun, n: LdRun, k: PacketKind, a: SpecAck, t: u64, tp: AckTp, w: PathId)
+    requires
+        ld_ok(o),
+        ld_ack(o, n, k, a, t, tp.mad),
+        ld_ran(o, n, k, a, t, tp),
+        ld_on(o, n, w),
+    ensures
+        ld_ok(n),
+        n.grew(o),
+        ack_told(o.now_state(), n.now_state(), k, a, t, tp, w),
+{
+    reveal(ld_ack);
+    reveal(ld_ran);
+    reveal(ld_by);
+    let (m, p) = choose|m: LdRun, q: u64| #[trigger] ld_by(m, n, LdCause::Ack { k, a, now: t, q, mad: tp.mad })
+        && did_one(o, m, LdAct::Named { k, largest: a.largest });
+    lemma_heard_one_grew(o, m, LdAct::Named { k, largest: a.largest });
+    lemma_grew_trans(o, m, n);
+    let s = o.now_state();
+    let (l, z) = (o.steps.len() as int, n.steps.len() as int);
+    let cut = z - tail_len(s, k, a);
+    assert(n.at(l) == s && n.at(l + 1) == m.now_state() && n.steps[l].act == LdAct::Named { k, largest: a.largest }) by {
+        reveal(LdRun::grew);
+        assert(n.steps.subrange(0, m.steps.len() as int)[l] == m.steps[l]);
+        if l > 0 {
+            assert(n.steps.subrange(0, l)[l - 1] == o.steps[l - 1]);
+        }
+    }
+    let b = n.at(l + 1);
+    lemma_three(n, l);
+    lemma_three(n, l + 1);
+    assert(named_step(s, b, k, a.largest)) by {
+        reveal(ld_ok);
+        assert(ld_step(n.at(l), n.steps[l].act, n.steps[l].to));
+    }
+    assert forall|x: int| l + 1 <= x < cut implies (#[trigger] n.steps[x]).act is Acked && caused(
+        LdCause::Ack { k, a, now: t, q: p, mad: tp.mad }, n.steps[x].act) by {}
+    lemma_ranges(n, l + 1, cut, k, a, t, p, tp.mad);
+    if acks_new(s, k, a) {
+        let q = choose|q: u64| #[trigger] ended(n.steps, k, t, q);
+        assert(q == w) by {
+            assert(act_on(n.steps[z - 1].act, w));
+        }
+        lemma_tail(n, s, b, cut, k, a, t, tp, w);
+    } else {
+        lemma_told_still(s, b, n.now_state(), k, a, t, tp, w);
+    }
+}
+
 /// `lemma_told` past the ranges.
 proof fn lemma_tail(n: LdRun, s: LdState, b: LdState, cut: int, k: PacketKind, a: SpecAck, t: u64, tp: AckTp, q: PathId)
     requires
@@ -403,6 +456,45 @@ proof fn lemma_gens(r: LdRun, i: int)
         reveal(ld_ok);
         reveal(ld_fit);
         assert(ld_fit(r.steps[i - 1].to));
+    }
+}
+
+/// Every record of every batch that waits for the controller is of a path that `on` has.
+pub open spec fn batches_on(b: Seq<SpecRecBatch>, on: spec_fn(PathId) -> bool) -> bool {
+    forall|i: int, j: int| 0 <= i < b.len() && 0 <= j < b[i].records.len() ==> on(#[trigger] b[i].records[j].path)
+}
+
+/// A step adds to the queue only what it detects.
+#[verifier::spinoff_prover]
+pub proof fn lemma_batches_on(a: LdState, act: LdAct, b: LdState, on: spec_fn(PathId) -> bool)
+    requires
+        ld_step(a, act, b),
+        batches_on(a.v.backlog, on),
+        forall|n: int| 0 <= n < detects(a, act).len() ==> on(#[trigger] detects(a, act)[n].r.path),
+    ensures
+        batches_on(b.v.backlog, on),
+{
+    let (x, y) = (a.v.backlog, b.v.backlog);
+    if y.len() > x.len() {
+        assert forall|i: int, j: int| 0 <= i < y.len() && 0 <= j < y[i].records.len() implies on(#[trigger] y[i].records[j].path) by {
+            if i < x.len() {
+                assert(y[i] == x[i]);
+            } else {
+                assert(detects(a, act)[j].r == y[i].records[j]);
+            }
+        }
+    } else if act is Pump && a.v.teardown == 0 && x.len() > 0 {
+        assert forall|i: int, j: int| 0 <= i < y.len() && 0 <= j < y[i].records.len() implies on(#[trigger] y[i].records[j].path) by {
+            if y.len() < x.len() {
+                assert(y[i] == x[i + 1]);
+                assert(x[i + 1].records[j] == y[i].records[j]);
+            } else {
+                assert(y[i].records == x[i].records);
+                assert(x[i].records[j] == y[i].records[j]);
+            }
+        }
+    } else {
+        assert(y =~= x);
     }
 }
 

@@ -60,6 +60,8 @@ use quic::api_spec::ld_run::{clamped, ld_by, LdCause, LdRun};
 use quic::api::ld_timer::LdEnv;
 #[allow(unused_imports)]
 use quic::api_spec::conn_view::SpecConn;
+#[cfg(verus_keep_ghost)]
+use quic::api_spec::conn_api::SpecRecovery;
 #[allow(unused_imports)]
 use quic::datagram::{PathId, SpecOutDatagram};
 #[allow(unused_imports)]
@@ -773,12 +775,28 @@ pub proof fn lemma_went_spent(old: SpecQuicServer, now: u64, new: SpecQuicServer
     quic::api_spec::ld_path::lemma_homed(r, 0, r.steps.len() as int);
 }
 
+/// Path `q`'s mark is right and every other path's is up (RFC 9002 §7.8).
+pub open spec fn one_marked(v: SpecRecovery, q: PathId) -> bool {
+    quic::api::recovery::rec_limited(v, q) && quic::api_spec::conn_paths::others_limited(v, q)
+}
+
+/// A transmit that returns nothing leaves at most one path's mark down, and that one right.
+pub proof fn lemma_went_marked(old: SpecQuicServer, now: u64, new: SpecQuicServer)
+    requires
+        transmit_step(old, now, new, None, Seq::empty()),
+        new.h3s.conn.v_phase_spec() is Open,
+    ensures
+        exists|q: PathId| #[trigger] one_marked(new.h3s.conn.ld.now_state().v, q),
+{
+    lemma_spent_qs(old, now, new);
+}
+
 proof fn lemma_spent_qs(old: SpecQuicServer, now: u64, new: SpecQuicServer)
     requires
         transmit_step(old, now, new, None, Seq::empty()),
         new.h3s.conn.v_phase_spec() is Open,
     ensures
-        exists|q: PathId| quic::api::recovery::rec_limited(new.h3s.conn.ld.now_state().v, q),
+        exists|q: PathId| #[trigger] one_marked(new.h3s.conn.ld.now_state().v, q),
 {
     hide(h3s_step_transmit);
     let m = lemma_spent_tls(old, now, new);
@@ -815,11 +833,11 @@ proof fn lemma_spent_h3s(m: SpecH3Server, n: SpecH3Server, now: u64)
         h3s_step_transmit(m, n, now, None),
         n.conn.v_phase_spec() is Open,
     ensures
-        exists|q: PathId| quic::api::recovery::rec_limited(n.conn.ld.now_state().v, q),
+        exists|q: PathId| #[trigger] one_marked(n.conn.ld.now_state().v, q),
 {
     reveal(h3s_step_transmit);
     lemma_unfold_v_phase_spec(n.conn);
-    assert(quic::api::recovery::rec_limited(n.conn.rs->0, path_slot(n.conn.paths.paths.active_spec())));
+    assert(one_marked(n.conn.rs->0, path_slot(n.conn.paths.paths.active_spec())));
 }
 
 pub proof fn lemma_went_reset(old: SpecQuicServer, tail: Seq<u8>, now: u64, new: SpecQuicServer, ev: Seq<AppEvent>)

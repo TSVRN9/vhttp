@@ -9,6 +9,7 @@ use super::conn_view::SpecConn;
 use super::evict::path_slot;
 #[cfg(verus_keep_ghost)]
 use crate::api::recovery::rec_limited;
+use crate::api_spec::conn_api::SpecRecovery;
 #[cfg(verus_keep_ghost)]
 use crate::conn::{chals_from, chals_same};
 use crate::datagram::{PathId, SpecOutDatagram};
@@ -441,11 +442,16 @@ pub open spec fn conn_sent_held(old: SpecConn, r: Option<SpecOutDatagram>) -> bo
 //# This can happen due to insufficient application data
 //# or flow control limits.
 /// A poll that sends nothing leaves the active path marked application limited iff its window is underutilized; and so its history says.
+/// Every path's controller but `q`'s is marked application limited.
+pub open spec fn others_limited(v: SpecRecovery, q: PathId) -> bool {
+    forall|p: PathId| #[trigger] v.cc.contains_key(p) && p != q ==> v.cc[p].app_limited
+}
+
 pub open spec fn conn_limited(new: SpecConn, r: Option<SpecOutDatagram>) -> bool {
     r is None && new.lc.lc.phase_spec() is Open ==> new.rs is Some && rec_limited(
         new.rs->0,
         path_slot(new.paths.paths.active_spec()),
-    ) && new.ld.now_state().v == new.rs->0
+    ) && new.ld.now_state().v == new.rs->0 && others_limited(new.rs->0, path_slot(new.paths.paths.active_spec()))
 }
 
 /// `sent` are the parameters `tp`, but for the three connection IDs and the reset token, which are each connection's own.

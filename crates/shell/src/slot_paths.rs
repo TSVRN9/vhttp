@@ -300,4 +300,143 @@ pub proof fn lemma_moved_server_rejects(old: SpecSlot, from: Addr, path: PathId,
 {
 }
 
+/// The connection's paths are no more than before the unit, or it took a datagram: on a new connection (`accept`) or on its path (`receive`).
+pub open spec fn gained(old: SpecServer, new: SpecServer, c: ConnId) -> bool {
+    ||| old.slots.contains_key(c) && conn_paths(new.slots[c].q.v_conn_spec()).subset_of(conn_paths(old.slots[c].q.v_conn_spec()))
+    ||| old.slots.contains_key(c) && exists|d: Seq<u8>, path: PathId, now: u64, r: SpecRand, ev: Seq<AppEvent>|
+        conn_paths_within(old.slots[c].q.v_conn_spec(), new.slots[c].q.v_conn_spec(), path)
+            && #[trigger] receive_step(old.slots[c].q, d, path, now, r, new.slots[c].q, ev)
+    ||| !old.slots.contains_key(c) && exists|d: Seq<u8>, now: u64, r: SpecRand, tp: quic::tp::TransportParams, ev: Seq<AppEvent>|
+        #[trigger] accepted_ok(d, 0, now, r, tp, Some(new.slots[c].q), ev)
+}
+
+/// A unit that leaves slot `c`'s connection as it was.
+proof fn lemma_gained_kept(old: SpecServer, new: SpecServer, c: ConnId)
+    requires
+        old.slots.contains_key(c),
+        new.slots[c] == old.slots[c],
+    ensures
+        gained(old, new, c),
+{
+}
+
+proof fn lemma_gained_same(old: SpecServer, new: SpecServer, c: ConnId, d: ConnId)
+    requires
+        old.slots.contains_key(d),
+        units_frame(old, new, Some(d)),
+        new.slots.contains_key(c),
+        c == d ==> qs_paths_same(old.slots[c].q, new.slots[c].q),
+    ensures
+        gained(old, new, c),
+{
+    if c != d {
+        assert(old.slots.contains_key(c) && new.slots[c] == old.slots[c]);
+    }
+}
+
+/// The datagram unit's.
+#[verifier::spinoff_prover]
+proof fn lemma_gained_datagram(old: SpecServer, d: Seq<u8>, from: Addr, now: u64, rnd: SpecRand, new: SpecServer, c: ConnId)
+    requires
+        dispatch_ok(old, d, from, now, rnd, new),
+        new.slots.contains_key(c),
+    ensures
+        gained(old, new, c),
+{
+    if new.slots == old.slots {
+        lemma_gained_kept(old, new, c);
+        return;
+    }
+    match shell_route(old, d, from) {
+        SpecRoute::Existing(e) => {
+            let (path, ev) = choose|path: PathId, ev: Seq<AppEvent>|
+                path_of(old.slots[e], from, path, new.slots[e]) && #[trigger] receive_step(old.slots[e].q, d, path, now, rnd, new.slots[e].q, ev);
+            if c == e {
+                lemma_qsg_paths(old.slots[c].q, new.slots[c].q, path);
+                assert(receive_step(old.slots[c].q, d, path, now, rnd, new.slots[c].q, ev));
+            } else {
+                assert(old.slots.contains_key(c) && new.slots[c] == old.slots[c]);
+            }
+        },
+        SpecRoute::NewInitial => {
+            assert(accepted(old, d, from, now, rnd, new));
+            let (e, tp, ev) = choose|e: ConnId, tp: quic::tp::TransportParams, ev: Seq<AppEvent>|
+                new.slots.contains_key(e) && !old.slots.contains_key(e) && #[trigger] accepted_ok(d, 0, now, rand_keyed(rnd, old.cfg.reset_key), tp, Some(new.slots[e].q), ev)
+                    && new.slots[e].addrs == Map::empty().insert(0, from) && units_frame(old, new, Some(e));
+            if c != e {
+                assert(old.slots.contains_key(c) && new.slots[c] == old.slots[c]);
+            } else {
+                assert(accepted_ok(d, 0, now, rand_keyed(rnd, old.cfg.reset_key), tp, Some(new.slots[c].q), ev));
+            }
+        },
+        SpecRoute::Reset(e) => {
+            lemma_qsg_paths(old.slots[e].q, new.slots[e].q, 0);
+            lemma_gained_same(old, new, c, e);
+        },
+        _ => {},
+    }
+}
+
+/// One unit's.
+#[verifier::spinoff_prover]
+pub proof fn lemma_gained(old: SpecServer, u: Unit, new: SpecServer, c: ConnId)
+    requires
+        slots_on_paths(old),
+        unit_step(old, u, new),
+        new.slots.contains_key(c),
+    ensures
+        gained(old, new, c),
+{
+    match u {
+        Unit::Datagram { d, from, now, rnd } => lemma_gained_datagram(old, d, from, now, rnd, new, c),
+        Unit::Timer { now, rnd } => {
+            let (e, ev) = choose|e: ConnId, ev: Seq<AppEvent>|
+                old.slots.contains_key(e) && new.slots.contains_key(e) && #[trigger] timeout_step(old.slots[e].q, now, rnd.conn, new.slots[e].q, ev)
+                    && units_frame(old, new, Some(e)) && new.slots[e].addrs == old.slots[e].addrs;
+            lemma_qsg_paths(old.slots[e].q, new.slots[e].q, 0);
+            lemma_gained_same(old, new, c, e);
+        },
+        Unit::Pump { now, rnd } => {
+            let (e, ev, prog) = choose|e: ConnId, ev: Seq<AppEvent>, prog: (nat, nat, nat)|
+                old.slots.contains_key(e) && new.slots.contains_key(e) && #[trigger] pump_step(old.slots[e].q, now, rnd, new.slots[e].q, ev, prog)
+                    && units_frame(old, new, Some(e)) && new.slots[e].addrs == old.slots[e].addrs;
+            lemma_qsg_paths(old.slots[e].q, new.slots[e].q, 0);
+            // A pump keeps the paths if what is kept for keys came on one.
+            assert(stash_on_path(old.slots[e].q)) by {
+                assert(old.slots.contains_key(e));
+                reveal(slots_on_paths);
+            }
+            lemma_gained_same(old, new, c, e);
+        },
+        Unit::Transmit { slot, now } => {
+            let (chain, paths) = choose|chain: Seq<SpecQuicServer>, paths: Seq<PathId>| #[trigger] sends_chain(old, slot, now, new, chain, paths);
+            let k = new.hist.len() - old.hist.len();
+            assert forall|i: int| 0 <= i < k + 1 implies #[trigger] qs_paths_same(chain[i], chain[i + 1]) by {
+                if i < k {
+                    assert(sent_at(new.hist, old.hist.len() as int, old.slots[slot], now, paths, chain, i));
+                    lemma_qsg_paths(chain[i], chain[i + 1], paths[i]);
+                } else {
+                    lemma_qsg_paths(chain[i], chain[i + 1], 0);
+                }
+            }
+            lemma_chain_same(chain, k + 1);
+            lemma_gained_same(old, new, c, slot);
+        },
+        Unit::Slot { c: e } => {
+            if new.slots.contains_key(e) {
+                lemma_qsg_paths(old.slots[e].q, new.slots[e].q, 0);
+            }
+            lemma_gained_same(old, new, c, e);
+        },
+        Unit::Part { c: e, end, now } => {
+            crate::units_g::qsg_needs::lemma_qsg_part(old.slots[e].q, new.slots[e].q, end, now);
+            lemma_gained_same(old, new, c, e);
+        },
+        Unit::Observe { .. } | Unit::Deferred { .. } | Unit::Dropped { .. } => {
+            assert(new.slots == old.slots);
+            lemma_gained_kept(old, new, c);
+        },
+    }
+}
+
 } // verus!

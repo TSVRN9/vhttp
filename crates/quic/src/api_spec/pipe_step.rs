@@ -246,6 +246,8 @@ proof fn lemma_accept_failed_walked(d: Seq<u8>, keys: Seq<Option<SpecKeyPair>>, 
         accept_failed(d, keys) <= rfc_open_datagram(d, gk, none).end <= d.len(),
 {
     hide(crate::api_spec::p4d_pipe::rfc_open_datagram_kp);
+    hide(rfc_open_datagram);
+    hide(rx_keys);
     reveal(accept_failed);
     let nn0 = keys[0]->Some_0;
     crate::api_spec::p4d_pipe::lemma_walk_failed_bound(d, gk, none, nn0, 0, 0);

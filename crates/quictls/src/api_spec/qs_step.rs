@@ -155,6 +155,8 @@ pub open spec fn receive_step(
     &&& crate::api_spec::qs_link::rx_pkts(new.v_conn_spec()) == got_pkts(new.log)
     // Its path table keeps its invariant, before and after, so the active path is held (`conn_fed::trs_lawful`; RFC 9000 §8.1).
     &&& quic::api_spec::conn_fed::trs_lawful(old.v_conn_spec()) && quic::api_spec::conn_fed::trs_lawful(new.v_conn_spec())
+    // RFC 9000 §8.1: a Handshake packet processed validated the address of the handshake's path.
+    &&& new.v_conn_spec().v_phase_spec() is Open ==> quic::api_spec::conn_fed::hs_validated(new.v_conn_spec())
     // RFC 9001 §4.9: which packet number spaces it gave up is told by its log too.
     &&& gone_told(new)
     &&& h3s_held_ok(new.h3s)
@@ -439,6 +441,9 @@ pub open spec fn accepted_ok(
     &&& res matches Some(q) ==> peer_told(q.h3s.conn, q.tls)
     // RFC 9002 §6: and its recovery is where its history led, open or not.
     &&& res matches Some(q) ==> quic::conn::conn_ld_ok(q.v_conn_spec())
+    // Its path table keeps its invariant: each path's history is one that was allowed (`conn_fed::trs_lawful`; RFC 9000 §8.1).
+    &&& res matches Some(q) ==> quic::api_spec::conn_fed::trs_lawful(q.v_conn_spec())
+    &&& res matches Some(q) ==> (q.v_conn_spec().v_phase_spec() is Open ==> quic::api_spec::conn_fed::hs_validated(q.v_conn_spec()))
 }
 
 //= https://www.rfc-editor.org/rfc/rfc9001#section-5.2
@@ -484,6 +489,8 @@ pub open spec fn timeout_step(
     ev: Seq<AppEvent>,
 ) -> bool {
     &&& qs_ensures_on_timeout(old, new, now, rand, Seq::empty(), ev)
+    // Its path table keeps its invariant, so the active path is held (`conn_fed::trs_lawful`; RFC 9000 §9).
+    &&& quic::api_spec::conn_fed::trs_lawful(new.v_conn_spec())
     &&& ev.len() <= qs_ev_cap()
     &&& new == (SpecQuicServer { h3s: new.h3s, keys: new.keys, kp: new.kp, sec: new.sec, ..old })
     &&& qs_kp_timeout(old, new, now)
@@ -528,6 +535,8 @@ pub open spec fn pump_refed(v2: SpecQuicServer, s3: SpecQuicServer, now: u64, r:
     &&& s2b.sec == sec_after(v2.kp, s2b.kp, v2.sec)
     &&& s2b == (SpecQuicServer { h3s: s2b.h3s, kp: s2b.kp, sec: s2b.sec, failed_lh: s2b.failed_lh, log: s2b.log, stash: None, ..v2 })
     &&& crate::api_spec::qs_taken::rx_logged(v2, s2b, d)
+    // ... with what each packet made of loss recovery and the paths, one after another (row mm-rec-paths)
+    &&& crate::api_spec::qs_ran::conn_moved(v2.h3s.conn, s2b.h3s.conn, v2.log, s2b.log, p)
     // under the 1-RTT keys alone
     &&& only_app(v2.log, s2b.log)
     &&& super::tls_broke::tls_told(s2b, s3)
@@ -613,6 +622,8 @@ pub open spec fn pump_step(
     &&& crate::api_spec::qs_link::rx_pkts(new.v_conn_spec()) == got_pkts(new.log)
     // Its path table keeps its invariant, before and after, so the active path is held (`conn_fed::trs_lawful`; RFC 9000 §8.1).
     &&& quic::api_spec::conn_fed::trs_lawful(old.v_conn_spec()) && quic::api_spec::conn_fed::trs_lawful(new.v_conn_spec())
+    // RFC 9000 §8.1: a Handshake packet processed validated the address of the handshake's path.
+    &&& new.v_conn_spec().v_phase_spec() is Open ==> quic::api_spec::conn_fed::hs_validated(new.v_conn_spec())
     // RFC 9001 §4.9: which packet number spaces it gave up is told by its log too.
     &&& gone_told(new)
     // RFC 9002 §7.6.1: the max_ack_delay by which persistent congestion is judged is the one that its log tells.

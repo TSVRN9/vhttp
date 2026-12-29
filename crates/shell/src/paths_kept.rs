@@ -327,7 +327,7 @@ proof fn lemma_each_weave(p: spec_fn(Seq<Act>, Act) -> bool, r: LdRun, m: Map<Pa
     }
 }
 
-proof fn lemma_each_woven(p: spec_fn(Seq<Act>, Act) -> bool, r: LdRun, m: Map<PathId, Addr>, tx: bool, o: int, b: Seq<Act>, xs: Seq<Act>)
+pub proof fn lemma_each_woven(p: spec_fn(Seq<Act>, Act) -> bool, r: LdRun, m: Map<PathId, Addr>, tx: bool, o: int, b: Seq<Act>, xs: Seq<Act>)
     requires
         each_act(p, b),
         forall|f: Seq<Act>, y: Act| is_rec(y) ==> #[trigger] p(f, y),
@@ -343,7 +343,7 @@ proof fn lemma_each_woven(p: spec_fn(Seq<Act>, Act) -> bool, r: LdRun, m: Map<Pa
 }
 
 /// `xs`, and no step.
-proof fn lemma_each_puts(p: spec_fn(Seq<Act>, Act) -> bool, b: Seq<Act>, xs: Seq<Act>, n: int)
+pub proof fn lemma_each_puts(p: spec_fn(Seq<Act>, Act) -> bool, b: Seq<Act>, xs: Seq<Act>, n: int)
     requires
         each_act(p, b),
         0 <= n <= xs.len(),
@@ -364,7 +364,7 @@ proof fn lemma_each_puts(p: spec_fn(Seq<Act>, Act) -> bool, b: Seq<Act>, xs: Seq
 }
 
 /// The act that says where the connection went on, after the first `n` acts and with no datagram past them.
-proof fn lemma_each_pathed(p: spec_fn(Seq<Act>, Act) -> bool, h: Seq<Ev>, a: Seq<Act>, n: int, from: Addr, to: Addr)
+pub proof fn lemma_each_pathed(p: spec_fn(Seq<Act>, Act) -> bool, h: Seq<Ev>, a: Seq<Act>, n: int, from: Addr, to: Addr)
     requires
         each_act(p, a),
         0 <= n,
@@ -394,7 +394,7 @@ proof fn lemma_each_pathed(p: spec_fn(Seq<Act>, Act) -> bool, h: Seq<Ev>, a: Seq
 }
 
 /// Past the first `b` of `woven(.., b, xs)` stands no act that `q` is true of, when it is true of no act of `xs` and none of recovery's.
-proof fn lemma_woven_past(q: spec_fn(Act) -> bool, r: LdRun, m: Map<PathId, Addr>, tx: bool, o: int, b: Seq<Act>, xs: Seq<Act>)
+pub proof fn lemma_woven_past(q: spec_fn(Act) -> bool, r: LdRun, m: Map<PathId, Addr>, tx: bool, o: int, b: Seq<Act>, xs: Seq<Act>)
     requires
         forall|y: Act| is_rec(y) ==> !#[trigger] q(y),
         forall|v: int, f: Seq<Act>| 0 <= v < xs.len() ==> !q(#[trigger] moved(f, xs[v])),
@@ -508,7 +508,7 @@ proof fn lemma_kept_sends(
 }
 
 /// The acts at a view are those at the one before with what the unit did.
-proof fn lemma_whole_step(run: Seq<SpecServer>, units: Seq<Unit>, i: int)
+pub proof fn lemma_whole_step(run: Seq<SpecServer>, units: Seq<Unit>, i: int)
     requires
         0 <= i,
     ensures
@@ -602,7 +602,7 @@ proof fn lemma_kept_other(h: Seq<Ev>, cfg: SpecConfig, l: Life, run: Seq<SpecSer
 }
 
 /// The acts before a unit have the lives' connection ids as after it.
-proof fn lemma_tps_back(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<SpecServer>, units: Seq<Unit>, i: int)
+pub proof fn lemma_tps_back(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<SpecServer>, units: Seq<Unit>, i: int)
     requires
         server_ok_run(h, cfg, run, units),
         0 <= i < units.len(),
@@ -620,7 +620,7 @@ proof fn lemma_tps_back(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<Spe
 
 /// A transmit unit adds datagrams alone to a life.
 #[verifier::spinoff_prover]
-proof fn lemma_adds_datagrams(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, i: int, j: int, a: Seq<Act>, a2: Seq<Act>)
+pub proof fn lemma_adds_datagrams(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, i: int, j: int, a: Seq<Act>, a2: Seq<Act>)
     requires
         server_ok_run(h, cfg, run, units),
         0 <= i < units.len(),

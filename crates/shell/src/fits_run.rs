@@ -213,7 +213,7 @@ proof fn lemma_unsent(old: SpecServer, u: Unit, new: SpecServer, w: World, w2: W
 
 /// A life that was there has begun.
 #[verifier::spinoff_prover]
-proof fn lemma_begun(h: Seq<Ev>, s: SpecServer, w: World, c: ConnId)
+pub proof fn lemma_begun(h: Seq<Ev>, s: SpecServer, w: World, c: ConnId)
     requires
         world_ok(s, w),
         w.who.contains_key(c),

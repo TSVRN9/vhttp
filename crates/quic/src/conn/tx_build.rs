@@ -1541,6 +1541,7 @@ impl Connection {
             r is Some ==> c == n,
             r is None ==> Connection::marked(n, c),
             r is None && c.phase_spec() is Open ==> crate::api::recovery::rec_limited(c.rs.view(), path_slot(c.paths.active_spec())),
+            r is None && c.phase_spec() is Open ==> crate::api_spec::conn_paths::others_limited(c.rs.view(), path_slot(c.paths.active_spec())),
             c.rs.ld().now_state().v == c.rs.view(),
         ensures
             crate::api_spec::conn_step::frame_poll_transmit(o.view_spec(), c.view_spec()),
@@ -1577,6 +1578,7 @@ impl Connection {
             r is Some ==> c == n,
             r is None ==> Connection::marked(n, c),
             r is None && c.phase_spec() is Open ==> crate::api::recovery::rec_limited(c.rs.view(), path_slot(c.paths.active_spec())),
+            r is None && c.phase_spec() is Open ==> crate::api_spec::conn_paths::others_limited(c.rs.view(), path_slot(c.paths.active_spec())),
             n.local_cids.sent_spec() == m.local_cids.sent_spec() + match r {
                 Some(d) => ids_of(sent_frames(d@.packets)),
                 None => Seq::empty(),
