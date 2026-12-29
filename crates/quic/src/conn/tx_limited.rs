@@ -10,6 +10,8 @@ use crate::api::recovery::*;
 #[cfg(verus_keep_ghost)]
 use crate::api_spec::conn_api::SpecRecovery;
 #[cfg(verus_keep_ghost)]
+use crate::api_spec::conn_paths::others_limited;
+#[cfg(verus_keep_ghost)]
 use crate::api_spec::evict::{path_slot, lemma_slots};
 
 verus! {
@@ -29,6 +31,7 @@ impl Connection {
             final(self).wf(),
             final(self).settled(),
             final(self).phase_spec() is Open ==> rec_limited(final(self).rs.view(), path_slot(final(self).paths.active_spec())),
+            final(self).phase_spec() is Open ==> others_limited(final(self).rs.view(), path_slot(final(self).paths.active_spec())),
             old(bud).n() - final(bud).n() <= 2 * crate::api::cost::x_rec(0),
     {
         proof { reveal(parts::wf_pn); reveal(parts::wf_parts); }
