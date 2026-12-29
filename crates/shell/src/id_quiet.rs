@@ -1,5 +1,4 @@
-//! A connection short of an ID only with the redraw armed, by the history: one that holds what it wants owes none (RFC 9000 §5.1.1), by the IDs it
-//! said in packets not lost.
+//! A connection that holds the IDs it wants owes no new one, by the history (RFC 9000 §5.1.1): by the IDs it said in packets not lost.
 
 use vstd::prelude::*;
 
@@ -25,15 +24,10 @@ use quic::sent::RecFrame;
 
 verus! {
 
-/// No redraw is armed (at the very end of the clock none can be).
-pub open spec fn unarmed(v: SpecConn) -> bool {
-    v.redraw_at == u64::MAX && v.now < u64::MAX - quic::cid::REDRAW_WAIT
-}
-
-/// With none armed, the handshake complete and room to send: no ID owed.
+/// Holding all it wants, the handshake complete and room to send: no ID owed.
 #[verifier::opaque]
 pub open spec fn id_still(q: SpecQuicServer, h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>) -> bool {
-    unarmed(q.h3s.conn) && hs_complete(h, cfg, l, a) && may_go(h, cfg, l, a) && !spent(h, cfg, l, a) ==> !owes_id(h, cfg, l, a)
+    !v_wants_id(q.h3s.conn) && hs_complete(h, cfg, l, a) && may_go(h, cfg, l, a) && !spent(h, cfg, l, a) ==> !owes_id(h, cfg, l, a)
 }
 
 proof fn lemma_said_given(g: Seq<SpecFrame>, s: u64)
@@ -183,22 +177,6 @@ pub proof fn lemma_unwanted(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq
         }
         vstd::set_lib::lemma_len_subset(w.to_set(), ours);
     }
-}
-
-/// With no redraw armed a connection owes no ID, by the history.
-pub proof fn lemma_id_quiet(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<SpecServer>, units: Seq<Unit>, k: int, c: ConnId, x: Addr)
-    requires
-        sent_done(h, cfg, ls, run, units, k, c, x),
-        run[k].slots.contains_key(c),
-        run[k].slots[c].q.h3s.conn.redraw_at == u64::MAX,
-        run[k].slots[c].q.h3s.conn.now < u64::MAX - quic::cid::REDRAW_WAIT,
-    ensures
-        !owes_id(h, cfg, ls[led_of(run, units, k).0.who[c]], whole_of(run, units, k)[led_of(run, units, k).0.who[c]]),
-{
-    assert(run_ok(h, cfg, run, units) && run.len() == units.len() + 1);
-    crate::redrawn::lemma_armed(h, cfg, run, units, k, c);
-    reveal(quic::api_spec::conn_paths::v_armed);
-    lemma_unwanted(h, cfg, ls, run, units, k, c, x);
 }
 
 } // verus!

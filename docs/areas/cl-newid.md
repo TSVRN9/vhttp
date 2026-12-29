@@ -57,15 +57,12 @@ The owner ruled both on 2026-12-28 (relayed by the reviewing session; `cb67daabd
 
 Done:
 
-- A short open connection always has a redraw armed, at every view of every run (`shell::redrawn::lemma_armed`). A draw that leaves an ID
-  short arms it `REDRAW_WAIT` later (RFC 9000 §5.1.1; no busy loop).
+- A draw that leaves an ID short arms the redraw `REDRAW_WAIT` later (RFC 9000 §5.1.1; no busy loop).
 - A connection that holds the IDs it wants owes none by the history (`shell::id_quiet`).
-- `lives_asleep_rest` asks no `NewId` of a connection not queued, open, with room to send and no redraw armed (`uses_rest::unarmed_duty`).
+- `lives_asleep_rest` asks `NewId` only of an open connection short of an ID (`uses_rest::full_duty`, `lemma_full`): one that holds all
+  it wants owes none, queued or not. No room and spent packet numbers need no excuse: a duty that is owed can go (`able`).
 
-`lives_asleep_rest` asks no `NewId` of a connection queued or not (`uses_rest::unarmed_duty`, `lemma_unarmed`). No room and spent packet
-numbers need no excuse: a duty that is owed can go (`able`).
-
-Left in the premise: `NewId` **while a redraw is armed**.
+Left in the premise: `NewId` **of a connection short of an ID**.
 
 ### The server's change for it (2026-12-29, ruled by the coordinator)
 
@@ -103,30 +100,16 @@ a redraw that is not yet drawn. The last holds only inside a turn.
    gives that a datagram with a packet (`rx_of_kp(..).0.packets.len() > 0`) leaves `v_due`. A pump takes no frame.
 3. shell, done: `redue::lemma_due`: at every view of a run, an open connection short of an ID has its redraw due, or a timer unit refused its
    draw and no datagram with a packet has reached it since. No turn information is used.
-4. Left, and what the reading of it showed (2026-12-29 12:35 UTC). The narrowing to make first: with a refused and unheard connection shown to
-   owe nothing, `uses_rest` asks `NewId` only of one whose redraw is due at the clock read (the skip case, the client's ID in it). No turn fact
-   is needed for that. It needs two things that are not there:
-   - *heard by the acts.* An `Act::Opened` comes from the connection's log (`exact::heard_next`), in a datagram's unit or a pump that refeeds
-     the stash; `redue::heard` reads the datagram's packets. So quic/quictls are to say "a longer `rx_log` leaves a short connection due", and
-     `heard` is to be said over the log.
-   - *the draw by the history.* `id_draw_repeated` wants the clashing ID drawn in an earlier turn or elsewhere in the same pool. An ID issued
-     earlier in the same turn from the work's pool is neither: at unit level nothing says a datagram's unit issued none (the step relation lets
-     it). Either `conn_step_on_datagram` says `local_cids` issues none (true of the code now, one more chain through quictls), or the excuse is
-     taken only for a clash with an ID issued before the turn or in the timer's own input.
-   Then, apart: the case that stays (due at a clock read) split into a drawn ID and a client's, with `serve_again`'s ensures.
-
-State: `lives_asleep_rest` is not narrowed, so no Ready. All pushed work: seed 0 of the changed modules and their users; `cargo test` 164 ok;
-seeds 1-4, `proof_callers` (`redue::lemma_due` has no caller yet) and the other gates not run. Stopped here for the coordinator: carry on with
-the two items above (several hours), or hand over the server change as it stands.
-
-So `NewId` is in the narrowed premise's excuses and not in `master::lifted`, which reads the acts alone and cannot say "no redraw armed".
-
-`api_spec::conn_vocab::unfold` fails on `lemma_unfold_v_crypto_held_ok` since the merge of `phase-cl-rulings2`, with and without this
-branch's changes (a generated lemma whose text did not change).
-
-Checked at b406c485f: quick.sh (seed 0) on the changed modules and their direct users, cargo test, textgate, deps-gate, escape-gate, stub-gate,
-proof_callers, sc_conn_view --check. Not run: seeds, whole crates, ct-check, prepush, mutants.
-
-Checked at 8920aca8d: scripts/dev.sh on every changed module on Z3 seeds 0 to 4 (145 runs, all ok, none at 90% of the cap), quick.sh on the modules of
-this step and their direct users. Not run: whole crates, so no seed gate of a crate; ct-check, prepush, mutants; cargo test since 6b9f7e436
-(proof-only changes).
+4. Session newid2 (2026-12-29), the two things the narrowing to a due redraw needed, done:
+   - *heard by the log.* `v_due_kept` says too that a longer `rx_log` leaves the connection due; `redue::heard` is that the unit made
+     `rx_log` longer. `quictls::redraw::lemma_short_timeout` gives that the timer's step logs no packet.
+   - *no ID from a datagram.* `conn_step_pass`/`on_datagram` and the completion issue no ID (`cids.issued_g` kept, in `v_due_kept`), so an
+     ID of a turn is drawn by the timer alone (or at birth). Ruled: the exact fact, no excuse widened.
+5. Left, in this order:
+   - *IDs by the history.* Every ID of a slot not born in this turn was drawn before the turn, or is a candidate of the turn's first pool.
+   - *fresh at the timer.* A timer unit's four IDs are none the slot has (needed for one case: a first-run ID and a second-run one at one
+     position of the pool). To be proved in `units` from `fresh_pool`/`part_fresh` and the table.
+   - *refused and unheard owes none.* `redue::lemma_due` + the two above give `id_draw_repeated`; a heard packet is an `Act::Opened`
+     only if `rx_log` grew (`rx_pkts == got_pkts(log)`). Then `uses_rest` asks `NewId` only of a redraw due at the clock read.
+   - *due at a clock read.* It was left unserved by `serve_again` (part not fresh) since last heard: needs that fact carried in the run
+     from `server.rs`. A clash with a drawn ID is excused; with a client's original DCID it is the case named above, left to the owner.

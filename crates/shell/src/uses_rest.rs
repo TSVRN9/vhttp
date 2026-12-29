@@ -79,14 +79,14 @@ pub open spec fn again_owed(v: SpecServer, c: ConnId, h: Seq<Ev>, cfg: SpecConfi
     &&& until_tick(l, n) matches Some(a) && crate::resting::again_duty(h.take(n), cfg, l, a, d) && exists|x: Addr| #[trigger] stayed_till(h, l, a, n, x)
 }
 
-/// A new connection ID where no redraw of one is armed: owed by no connection whose client had not moved, queued or not (`lemma_unarmed`).
-pub open spec fn unarmed_duty(v: SpecServer, c: ConnId, h: Seq<Ev>, cfg: SpecConfig, l: Life, n: int, d: Duty) -> bool {
-    &&& d is NewId && crate::id_quiet::unarmed(v.slots[c].q.h3s.conn)
+/// A new connection ID where the connection holds all it wants of them: owed by no connection whose client had not moved, queued or not (`lemma_full`).
+pub open spec fn full_duty(v: SpecServer, c: ConnId, h: Seq<Ev>, cfg: SpecConfig, l: Life, n: int, d: Duty) -> bool {
+    &&& d is NewId && !quic::api_spec::conn_paths::v_wants_id(v.slots[c].q.h3s.conn)
     &&& until_tick(l, n) matches Some(a) && exists|x: Addr| #[trigger] stayed_till(h, l, a, n, x)
 }
 
 /// What is left of `lives_asleep`: at every clock read, what is sent, `Control`, and what waits for time is owed only where the server has
-/// it in hand (`keeps`: a due timer), but for `settled_duty`, `uses_hs::hs_settled`, `queued_duty` and `again_owed` and `unarmed_duty` of an open connection, and `rested_duty`
+/// it in hand (`keeps`: a due timer), but for `settled_duty`, `uses_hs::hs_settled`, `queued_duty` and `again_owed` and `full_duty` of an open connection, and `rested_duty`
 /// of one that is not queued either; and a connection that is no longer open, shows none of its end (`shut_owes::end_shown`) and is over for a
 /// reason that its acts do not make an end of (`shut_silent::unshown`) owes nothing of what it received.
 #[verifier::opaque]
@@ -95,7 +95,7 @@ pub open spec fn lives_asleep_rest(t: Told, h: Seq<Ev>, cfg: SpecConfig, ls: Seq
         let (v, l) = (t.r.views[k], ls[j]);
         let n = v.hist.len() as int;
         &&& forall|d: Duty| !uses(d) && !(v.slots[c].q.h3s.conn.v_phase_spec() is Open && (settled_duty(h, cfg, l, n, v.backlog.contains(c), d) || hs_settled(
-            h, cfg, l, n, v.slots[c].q, d) || queued_duty(h, cfg, l, n, d) || again_owed(v, c, h, cfg, l, n, d) || unarmed_duty(v, c, h, cfg, l, n, d) || !v.backlog.contains(c) && rested_duty(h, cfg, l, n, d))) && #[trigger] owing(h, cfg, l, n, timer_of(v, c), d) ==> keeps(v, c, d)
+            h, cfg, l, n, v.slots[c].q, d) || queued_duty(h, cfg, l, n, d) || again_owed(v, c, h, cfg, l, n, d) || full_duty(v, c, h, cfg, l, n, d) || !v.backlog.contains(c) && rested_duty(h, cfg, l, n, d))) && #[trigger] owing(h, cfg, l, n, timer_of(v, c), d) ==> keeps(v, c, d)
         &&& !(v.slots[c].q.h3s.conn.v_phase_spec() is Open) && !end_shown(v.slots[c].q.h3s.conn) && unshown(h, cfg, l, until_tick(l, n)->0, n)
             ==> forall|d: Duty| uses(d) ==> !#[trigger] owing(h, cfg, l, n, timer_of(v, c), d)
     }
@@ -742,9 +742,9 @@ proof fn lemma_new_here(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units
     crate::rest_held::lemma_again_at(h, cfg, run, units, ms, i, c, x);
 }
 
-/// An open connection, queued or not, with no redraw armed, owes no new connection ID at a clock read.
+/// An open connection, queued or not, that holds the IDs it wants owes no new one at a clock read.
 #[verifier::spinoff_prover]
-proof fn lemma_unarmed(t: Told, h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, ms: Seq<Life>, j: int, c: ConnId, k: int, d: Duty)
+proof fn lemma_full(t: Told, h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, ms: Seq<Life>, j: int, c: ConnId, k: int, d: Duty)
     requires
         told_ok(t, h, cfg, ls, ms),
         ms == whole(t.run, t.units, ls),
@@ -755,7 +755,7 @@ proof fn lemma_unarmed(t: Told, h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, ms: 
         0 <= j < ms.len(),
         leads(t.run, t.units, t.at[k], c, j),
         t.r.views[k].slots[c].q.h3s.conn.v_phase_spec() is Open,
-        unarmed_duty(t.r.views[k], c, h, cfg, ms[j], pos(t.r, k), d),
+        full_duty(t.r.views[k], c, h, cfg, ms[j], pos(t.r, k), d),
         owing(h, cfg, ms[j], pos(t.r, k), timer_of(t.r.views[k], c), d),
     ensures
         false,
@@ -985,7 +985,7 @@ proof fn lemma_rest_here(t: Told, h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, c:
         !uses(d) && !(t.r.views[k].slots[c].q.h3s.conn.v_phase_spec() is Open && (settled_duty(h, cfg, ls[j], pos(t.r, k), t.r.views[k].backlog.contains(c), d)
             || hs_settled(h, cfg, ls[j], pos(t.r, k), t.r.views[k].slots[c].q, d) || queued_duty(h, cfg, ls[j], pos(t.r, k), d)
             || again_owed(t.r.views[k], c, h, cfg, ls[j], pos(t.r, k), d)
-            || unarmed_duty(t.r.views[k], c, h, cfg, ls[j], pos(t.r, k), d)
+            || full_duty(t.r.views[k], c, h, cfg, ls[j], pos(t.r, k), d)
             || !t.r.views[k].backlog.contains(c) && rested_duty(h, cfg, ls[j], pos(t.r, k), d))) ==> keeps(t.r.views[k], c, d),
         uses(d) ==> t.r.views[k].slots[c].q.h3s.conn.v_phase_spec() is Open || end_shown(t.r.views[k].slots[c].q.h3s.conn) || !unshown(
             h,
@@ -1030,8 +1030,8 @@ proof fn lemma_owed_in_hand(t: Told, h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>,
         lemma_again_sent(t, h, cfg, ls, ms, j, c, k, d);
     } else if q.h3s.conn.v_phase_spec() is Open && !v.backlog.contains(c) && rested_duty(h, cfg, ms[j], pos(t.r, k), d) {
         lemma_unqueued_rested(t, h, cfg, ls, ms, j, c, k, d);
-    } else if q.h3s.conn.v_phase_spec() is Open && unarmed_duty(v, c, h, cfg, ms[j], pos(t.r, k), d) {
-        lemma_unarmed(t, h, cfg, ls, ms, j, c, k, d);
+    } else if q.h3s.conn.v_phase_spec() is Open && full_duty(v, c, h, cfg, ms[j], pos(t.r, k), d) {
+        lemma_full(t, h, cfg, ls, ms, j, c, k, d);
     }
     if q.h3s.conn.v_phase_spec() is Open && hs_settled(h, cfg, ms[j], pos(t.r, k), q, d) {
         lemma_hs_done(t, h, cfg, ls, ms, j, c, k, d);

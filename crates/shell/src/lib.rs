@@ -599,9 +599,6 @@ pub mod pathed_probe;
 pub mod roads;
 /// Proof only.
 #[cfg(verus_keep_ghost)]
-pub mod redrawn;
-/// Proof only.
-#[cfg(verus_keep_ghost)]
 pub mod redue;
 #[cfg(verus_keep_ghost)]
 pub mod id_quiet;
