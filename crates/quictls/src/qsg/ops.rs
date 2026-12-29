@@ -1486,6 +1486,10 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
             self.s.discard_closed(Tracked(b));
             proof {
                 lemma_crypto_kept_trans(self.s.view().conn, c1, v0.h3s.conn);
+                // Closed connections want no ID (`v_armed`).
+                assert(quic::api_spec::conn_paths::v_armed(c1) && quic::api_spec::conn_paths::v_armed(self.s.view().conn)) by {
+                    reveal(quic::api_spec::conn_paths::v_armed);
+                }
                 quic::conn::lemma_cids_by_trans(v0.h3s.conn, c1, self.s.view().conn, Seq::empty());
                 if v0.h3s.conn.v_closed_retired() {
                     quic::api_spec::conn_vocab::unfold::lemma_unfold_v_updates_spec(v0.h3s.conn);
