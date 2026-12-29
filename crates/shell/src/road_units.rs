@@ -5,10 +5,20 @@ use vstd::prelude::*;
 #[cfg(verus_keep_ghost)]
 
 use crate::exact::*;
+use crate::h3_told::{is_said, lemma_said_kind};
+use crate::pathed::*;
+use crate::road_upto::road_view;
+use quictls::api_spec::qs_view::SpecQuicServer;
+use quic::route::ConnId;
 use crate::lives::*;
 use crate::master::*;
 use crate::road_upto::{failed_by, lemma_failed_is, lemma_failed_to};
 use crate::theorem::*;
+use crate::strip::is_rec;
+use crate::woven::*;
+use quic::api_spec::conn_api::{SpecRecBatch, SpecRecovery};
+use quic::api_spec::ld_run::{LdAct, LdRun, LdState};
+use quic::datagram::PathId;
 use quic::codes::MIN_INITIAL_DATAGRAM;
 use quic::frame::SpecFrame;
 use quic::datagram::SpecOutPacket;
@@ -386,6 +396,278 @@ pub proof fn lemma_quiet_road(h: Seq<Ev>, cfg: SpecConfig, l: Life, b: Seq<Act>,
     if path_failed(h, cfg, l, b, x) {
         lemma_quiet_failed(h, cfg, l, b, e, x);
     }
+}
+
+// =====================================================================================================================
+// Runs of quiet acts
+// =====================================================================================================================
+
+/// `e` is quiet after any acts that got the frames `got`: it is no clock read either.
+pub open spec fn calm(h: Seq<Ev>, got: Seq<Fr>, e: Act, x: Addr) -> bool {
+    match e {
+        Act::Opened { .. } | Act::Refused { .. } | Act::Path { .. } | Act::Dropped { .. } | Act::Tick { .. } => false,
+        Act::Sent { at, ps, .. } => ev_peer(h[at]) == x ==> forall|i: int|
+            0 <= i < frames_of(0, x, ps).len() ==> ((#[trigger] frames_of(0, x, ps)[i]).f matches SpecFrame::PathChallenge(d) ==> times_in(
+                got,
+                SpecFrame::PathResponse(d),
+            ) == 0),
+        _ => true,
+    }
+}
+
+/// `a` is `b` and calm acts after it.
+pub open spec fn calms(h: Seq<Ev>, got: Seq<Fr>, b: Seq<Act>, a: Seq<Act>, x: Addr) -> bool {
+    &&& b.len() <= a.len()
+    &&& a.take(b.len() as int) == b
+    &&& forall|i: int| b.len() <= i < a.len() ==> calm(h, got, #[trigger] a[i], x)
+}
+
+pub proof fn lemma_calms_same(h: Seq<Ev>, got: Seq<Fr>, b: Seq<Act>, x: Addr)
+    ensures
+        calms(h, got, b, b, x),
+{
+    assert(b.take(b.len() as int) =~= b);
+}
+
+pub proof fn lemma_calms_push(h: Seq<Ev>, got: Seq<Fr>, b: Seq<Act>, a: Seq<Act>, e: Act, x: Addr)
+    requires
+        calms(h, got, b, a, x),
+        calm(h, got, e, x),
+    ensures
+        calms(h, got, b, a.push(e), x),
+{
+    let c = a.push(e);
+    assert(c.take(b.len() as int) =~= a.take(b.len() as int));
+    assert forall|i: int| b.len() <= i < c.len() implies calm(h, got, #[trigger] c[i], x) by {
+        if i < a.len() {
+            assert(c[i] == a[i]);
+        }
+    }
+}
+
+pub proof fn lemma_calms_add(h: Seq<Ev>, got: Seq<Fr>, b: Seq<Act>, a: Seq<Act>, ys: Seq<Act>, x: Addr)
+    requires
+        calms(h, got, b, a, x),
+        forall|i: int| 0 <= i < ys.len() ==> calm(h, got, #[trigger] ys[i], x),
+    ensures
+        calms(h, got, b, a + ys, x),
+    decreases ys.len(),
+{
+    if ys.len() == 0 {
+        assert(a + ys =~= a);
+    } else {
+        let zs = ys.drop_last();
+        assert forall|i: int| 0 <= i < zs.len() implies calm(h, got, #[trigger] zs[i], x) by {
+            assert(zs[i] == ys[i]);
+        }
+        lemma_calms_add(h, got, b, a, zs, x);
+        assert(calm(h, got, ys[ys.len() - 1], x));
+        lemma_calms_push(h, got, b, a + zs, ys.last(), x);
+        assert((a + zs).push(ys.last()) =~= a + ys);
+    }
+}
+
+/// `road_view`'s word on `x` outlasts calm acts.
+pub proof fn lemma_calm_road(h: Seq<Ev>, cfg: SpecConfig, l: Life, b: Seq<Act>, a: Seq<Act>, x: Addr)
+    requires
+        b.len() > 0,
+        calms(h, frames_in(h, b), b, a, x),
+        x == current_path(h, cfg, l, b) || path_failed(h, cfg, l, b, x),
+    ensures
+        x == current_path(h, cfg, l, a) || path_failed(h, cfg, l, a, x),
+        frames_in(h, a) == frames_in(h, b),
+    decreases a.len(),
+{
+    if a.len() == b.len() {
+        assert(a =~= b) by {
+            assert(a.take(b.len() as int) =~= a);
+        }
+    } else {
+        let (c, e) = (a.drop_last(), a.last());
+        assert(c.take(b.len() as int) =~= a.take(b.len() as int));
+        assert forall|i: int| b.len() <= i < c.len() implies calm(h, frames_in(h, b), #[trigger] c[i], x) by {
+            assert(c[i] == a[i]);
+        }
+        lemma_calm_road(h, cfg, l, b, c, x);
+        assert(calm(h, frames_in(h, b), a[a.len() - 1], x));
+        assert(c.push(e) =~= a);
+        lemma_quiet_frames(h, c, e, x);
+        lemma_quiet_road(h, cfg, l, c, e, x);
+    }
+}
+
+// =====================================================================================================================
+// Recovery's acts
+// =====================================================================================================================
+
+/// Recovery's acts are calm: none of them is a packet or names a path the connection is on.
+pub proof fn lemma_run_calm(h: Seq<Ev>, got: Seq<Fr>, r: LdRun, addrs: Map<PathId, Addr>, i: int, j: int, x: Addr)
+    ensures
+        forall|m: int| 0 <= m < run_acts(r, addrs, i, j).len() ==> calm(h, got, #[trigger] run_acts(r, addrs, i, j)[m], x),
+    decreases j - i,
+{
+    if !(j <= i || j <= 0 || j > r.steps.len()) {
+        lemma_run_calm(h, got, r, addrs, i, j - 1, x);
+        let p = run_acts(r, addrs, i, j - 1);
+        let s = step_acts(r.at(j - 1), r.steps[j - 1].act, r.steps[j - 1].to, addrs);
+        lemma_step_calm(h, got, r.at(j - 1), r.steps[j - 1].act, r.steps[j - 1].to, addrs, x);
+        assert forall|m: int| 0 <= m < (p + s).len() implies calm(h, got, #[trigger] (p + s)[m], x) by {
+            if m < p.len() {
+                assert((p + s)[m] == p[m]);
+            } else {
+                assert((p + s)[m] == s[m - p.len()]);
+            }
+        }
+    }
+}
+
+proof fn lemma_step_calm(h: Seq<Ev>, got: Seq<Fr>, a: LdState, act: LdAct, b: LdState, addrs: Map<PathId, Addr>, x: Addr)
+    ensures
+        forall|m: int| 0 <= m < step_acts(a, act, b, addrs).len() ==> calm(h, got, #[trigger] step_acts(a, act, b, addrs)[m], x),
+{
+    if let LdAct::Pump { mad, .. } = act {
+        lemma_pumped_calm(h, got, a.v, b.v, mad, addrs, x);
+    }
+}
+
+proof fn lemma_pumped_calm(h: Seq<Ev>, got: Seq<Fr>, v: SpecRecovery, w: SpecRecovery, mad: u64, addrs: Map<PathId, Addr>, x: Addr)
+    ensures
+        forall|m: int| 0 <= m < pump_acts(v, w, mad, addrs).len() ==> calm(h, got, #[trigger] pump_acts(v, w, mad, addrs)[m], x),
+{
+    if !(v.teardown > 0 || v.backlog.len() == 0 || v.backlog[0].gen != v.space_gen[v.backlog[0].space as int]) {
+        let b = v.backlog[0];
+        lemma_persist_calm(h, got, w, b, mad, addrs, b.records.len() as int, x);
+        let ys = persist_acts(w, b, mad, addrs, b.records.len() as int);
+        let a = pump_acts(v, w, mad, addrs);
+        assert forall|m: int| 0 <= m < a.len() implies calm(h, got, #[trigger] a[m], x) by {
+            if m > 0 {
+                assert(a[m] == ys[m - 1]);
+            }
+        }
+    }
+}
+
+proof fn lemma_persist_calm(h: Seq<Ev>, got: Seq<Fr>, v: SpecRecovery, b: SpecRecBatch, mad: u64, addrs: Map<PathId, Addr>, n: int, x: Addr)
+    ensures
+        forall|m: int| 0 <= m < persist_acts(v, b, mad, addrs, n).len() ==> calm(h, got, #[trigger] persist_acts(v, b, mad, addrs, n)[m], x),
+    decreases n,
+{
+    if n > 0 {
+        lemma_persist_calm(h, got, v, b, mad, addrs, n - 1, x);
+        let xs = persist_acts(v, b, mad, addrs, n - 1);
+        let ys = persist_acts(v, b, mad, addrs, n);
+        assert(ys == xs || ys == xs.push(Act::Persist { to: slot_addr(addrs, b.records[n - 1].path) }));
+        assert forall|m: int| 0 <= m < ys.len() implies calm(h, got, #[trigger] ys[m], x) by {
+            if m < xs.len() {
+                assert(ys[m] == xs[m]);
+            }
+        }
+    }
+}
+
+// =====================================================================================================================
+// The weave
+// =====================================================================================================================
+
+/// Calm acts woven with recovery's are calm.
+pub proof fn lemma_weave_calm(h: Seq<Ev>, got: Seq<Fr>, r: LdRun, addrs: Map<PathId, Addr>, tx: bool, o: int, b: Seq<Act>, xs: Seq<Act>, n: int, x: Addr)
+    requires
+        b.len() > 0,
+        0 <= n <= xs.len(),
+        forall|i: int| 0 <= i < xs.len() ==> calm(h, got, #[trigger] xs[i], x),
+    ensures
+        calms(h, got, b, weave(r, addrs, tx, o, b, xs, n), x),
+    decreases n,
+{
+    lemma_calms_same(h, got, b, x);
+    if n <= 0 {
+        let ys = run_acts(r, addrs, o, stop(r, tx, o, xs, 0));
+        lemma_run_calm(h, got, r, addrs, o, stop(r, tx, o, xs, 0), x);
+        lemma_calms_add(h, got, b, b, ys, x);
+    } else {
+        lemma_weave_calm(h, got, r, addrs, tx, o, b, xs, n - 1, x);
+        let a = weave(r, addrs, tx, o, b, xs, n - 1);
+        let e = xs[n - 1];
+        assert(calm(h, got, e, x));
+        if !is_rec(e) {
+            assert(moved(a, e) == e);
+            lemma_calms_push(h, got, b, a, e, x);
+        }
+        let (i, j) = (stop(r, tx, o, xs, n - 1), stop(r, tx, o, xs, n));
+        lemma_run_calm(h, got, r, addrs, i, j, x);
+        lemma_calms_add(h, got, b, put(a, e), run_acts(r, addrs, i, j), x);
+    }
+}
+
+/// ... and the steps after the last.
+pub proof fn lemma_woven_calm(h: Seq<Ev>, got: Seq<Fr>, r: LdRun, addrs: Map<PathId, Addr>, tx: bool, o: int, b: Seq<Act>, xs: Seq<Act>, x: Addr)
+    requires
+        b.len() > 0,
+        forall|i: int| 0 <= i < xs.len() ==> calm(h, got, #[trigger] xs[i], x),
+    ensures
+        calms(h, got, b, woven(r, addrs, tx, o, b, xs), x),
+{
+    let n = xs.len() as int;
+    lemma_weave_calm(h, got, r, addrs, tx, o, b, xs, n, x);
+    let a = weave(r, addrs, tx, o, b, xs, n);
+    lemma_run_calm(h, got, r, addrs, stop(r, tx, o, xs, n), r.steps.len() as int, x);
+    lemma_calms_add(h, got, b, a, run_acts(r, addrs, stop(r, tx, o, xs, n), r.steps.len() as int), x);
+}
+
+// =====================================================================================================================
+// One unit
+// =====================================================================================================================
+
+/// What HTTP/3 read and answered, and a reset, are calm.
+pub proof fn lemma_said_calm(h: Seq<Ev>, got: Seq<Fr>, p: Option<SpecQuicServer>, q: SpecQuicServer, a: Seq<Act>, at: Option<int>, x: Addr)
+    ensures
+        forall|i: int| 0 <= i < said_acts(p, q, a, at).len() ==> calm(h, got, #[trigger] said_acts(p, q, a, at)[i], x),
+{
+    lemma_said_kind(p, q, a, at);
+    assert forall|i: int| 0 <= i < said_acts(p, q, a, at).len() implies calm(h, got, #[trigger] said_acts(p, q, a, at)[i], x) by {
+        assert(is_said(said_acts(p, q, a, at)[i]));
+    }
+}
+
+/// The whole acts of a connection that stayed open: after calm acts of its own, calm ones, and no act that says where it is.
+pub proof fn lemma_whole_calm(h: Seq<Ev>, old: SpecServer, u: Unit, new: SpecServer, c: ConnId, b: Seq<Act>, xs: Seq<Act>, x: Addr)
+    requires
+        b.len() > 0,
+        new.slots[c].q.h3s.conn.v_phase_spec() is Open,
+        forall|i: int| 0 <= i < xs.len() ==> calm(h, frames_in(h, b), #[trigger] xs[i], x),
+    ensures
+        calms(h, frames_in(h, b), b, whole_one(old, u, new, c, b, xs), x),
+{
+    let q = new.slots[c].q.h3s.conn;
+    let o = if old.slots.contains_key(c) { old.slots[c].q.h3s.conn.ld.steps.len() as int } else { 0 };
+    let a = woven(q.ld, new.slots[c].addrs, u is Transmit, o, b, xs);
+    lemma_woven_calm(h, frames_in(h, b), q.ld, new.slots[c].addrs, u is Transmit, o, b, xs, x);
+    let n = b.len() as int;
+    lemma_last_opened(a, n);
+    assert(last_opened(a, n) == 0) by {
+        if last_opened(a, n) != 0 {
+            assert(calm(h, frames_in(h, b), a[last_opened(a, n) - 1], x));
+        }
+    }
+    reveal(pathed);
+}
+
+/// The road step, of a unit that left slot `c`'s path as it was and put only calm acts after its connection's.
+#[verifier::spinoff_prover]
+pub proof fn lemma_view_calm(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<SpecServer>, units: Seq<Unit>, k: int, c: ConnId, j: int)
+    requires
+        0 <= k < units.len(),
+        j == led_of(run, units, k).0.who[c],
+        led_of(run, units, k + 1).0.who[c] == j,
+        road(run[k + 1], c) == road(run[k], c),
+        run[k + 1].slots[c].addrs.contains_key(run[k + 1].slots[c].q.h3s.conn.paths.paths.active_spec()),
+        road_view(h, cfg, ls, run, units, k, c),
+        whole_of(run, units, k)[j].len() > 0,
+        calms(h, frames_in(h, whole_of(run, units, k)[j]), whole_of(run, units, k)[j], whole_of(run, units, k + 1)[j], road(run[k], c)),
+    ensures
+        road_view(h, cfg, ls, run, units, k + 1, c),
+{
+    lemma_calm_road(h, cfg, ls[j], whole_of(run, units, k)[j], whole_of(run, units, k + 1)[j], road(run[k], c));
 }
 
 } // verus!
