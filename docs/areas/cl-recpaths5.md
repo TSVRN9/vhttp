@@ -29,3 +29,7 @@ At one address all three hold. Nothing is wired into `master.rs`.
   there is three times one datagram; a CONNECTION_CLOSE fits in that for any packet seen in practice, but `holds_back` knows only
   `CLOSE_DATAGRAM_MAX` (292). Either a sharper bound in quic on what a close takes, or the history is a finding on the statement
   (docs/areas/cl-goneshut.md has the one-address form of a late close).
+
+## Checked
+
+At 610ebdc7b: `quick.sh` on `shell/{gone_paths,gone_tied,gone_lift,gone_moved,gone_waited,gone_first,gone_held,gone_stop,gone_tls,gone_closed,gone_idle,home_end,slept,home_fired,home_new,gone_home,born_shut}` (seed 0); `gone_paths` by `dev.sh` on seeds 0-4; `cargo test --workspace`; textgate, escape-gate, stub-gate, deps-gate, exec-callers, gates-wired, comment_gate. Red: proof-callers on the count over `MAX_UNCALLED` alone, carryovers on docs/roadmap.md (as before this branch). Not run: seeds of the other modules, a whole crate, ct-check.
