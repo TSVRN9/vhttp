@@ -198,6 +198,7 @@ impl Connection {
             final(self).streams is None && old(self).reset_matches_on(tail@, path) || final(self).streams == old(self).streams,
             Connection::ended_less(*old(self), *final(self)),
             Connection::shut_after(*old(self), *final(self)),
+            old(self).phase_spec() is Open && now < u64::MAX && old(self).timers_later(now) ==> final(self).timers_later(now),
     {
         proof { reveal(parts::wf_streams); reveal(parts::wf_parts); }
         proof {
@@ -211,7 +212,24 @@ impl Connection {
             if now > self.now {
                 self.now = now;
             }
-            proof { Connection::lemma_retired_same(*old(self), *self); }
+            proof {
+                Connection::lemma_retired_same(*old(self), *self);
+                // a match of nothing moves the clock alone, which no timer's term reads
+                let o = *old(self);
+                if o.phase_spec() is Open && o.timers_later(now) {
+                    assert(self.pto_spec() == o.pto_spec());
+                    assert(later(self.idle_term(), now));
+                    assert(later(self.hs_term(), now));
+                    assert(later(self.redraw_term(), now));
+                    assert forall|k: PacketKind| later(#[trigger] self.rs_term(k), now) by {
+                        assert(later(o.rs_term(k), now));
+                    }
+                    assert forall|q: PathId| #[trigger] self.paths.has(q) && timed(self.paths.path(q)) implies now < expiry(self.paths.path(q), self.pto_spec()) by {
+                        assert(o.paths.has(q) && timed(o.paths.path(q)));
+                    }
+                    assert(self.timers_later(now));
+                }
+            }
         }
     }
 
@@ -241,6 +259,7 @@ impl Connection {
             final(self).streams is None || final(self).streams == old(self).streams,
             Connection::ended_less(*old(self), *final(self)),
             Connection::shut_after(*old(self), *final(self)),
+            old(self).phase_spec() is Open && now < u64::MAX && old(self).timers_later(now) ==> final(self).timers_later(now),
     {
         proof { reveal(parts::wf_streams); reveal(parts::wf_parts); }
         if now > self.now {

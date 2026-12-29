@@ -2220,6 +2220,7 @@ pub(super) proof fn lemma_step_on_reset_candidate(old: Connection, new: Connecti
     lemma_bridge_closes();
     lemma_bridge_amp_trace();
     lemma_bridge_crypto_kept();
+    lemma_bridge_timers_later();
     lemma_bridge_drained_kept();
 }
 

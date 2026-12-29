@@ -2865,6 +2865,7 @@ impl Connection {
         &&& new.now_spec() == crate::api_spec::ld_run::clamped(now, old.now_spec())
         &&& old.reset_matches_on(tail@, path) && old.phase_spec() is Open ==> new.phase_spec() is Draining
         &&& old.reset_matches_on(tail@, path) && old.phase_spec() is Closing ==> new.phase_spec() is Draining
+        &&& old.phase_spec() is Open && now < u64::MAX && old.timers_later(now) ==> new.timers_later(now)
         &&& old.reset_matches_on(tail@, path) ==> !(new.phase_spec() is Open)
         &&& !old.reset_matches_on(tail@, path) ==> new.phase_spec() == old.phase_spec()
         &&& !old.reset_matches(tail@) ==> new.phase_spec() == old.phase_spec()
