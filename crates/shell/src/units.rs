@@ -220,6 +220,11 @@ pub open spec fn unit_frame(old: SpecServer, new: SpecServer, touched: Option<Co
     &&& new.size <= old.size + size_step()
 }
 
+/// `Units::aim`'s budget: a look at the table, or at the ring's head.
+pub open spec fn x_aim(t: SpecTable) -> nat {
+    quic::api::cost::x_route_op(quic::api::route::route_size(t)) + 1
+}
+
 /// A timer is due at `now`.
 pub open spec fn timer_due(s: SpecServer, now: u64) -> bool {
     exists|c: ConnId| #[trigger] s.timers.contains_key(c) && s.timers[c] <= now
@@ -622,6 +627,21 @@ pub trait Units<'a>: Sized + private::Sealed {
             r == part_fresh(rnd@, self.view().route),
             old(b).n() - final(b).n() <= x_spare(),
             Self::capped() ==> final(b).asked() <= old(b).asked(),
+    ;
+
+    /// The slot the turn's work is about to act for: the one the datagram `d` routes to, or without one the backlog's head.
+    fn aim(&self, d: Option<&[u8]>, Tracked(b): Tracked<&mut Budget>) -> (r: Option<ConnId>)
+        requires
+            self.wf(),
+            d matches Some(x) ==> x@.len() <= MAX_RECV,
+            old(b).n() >= x_aim(self.view().route),
+        ensures
+            r matches Some(c) ==> self.view().slots.contains_key(c),
+            d is None && self.view().backlog.len() > 0 ==> r == Some(self.view().backlog[0]),
+            d matches Some(x) ==> forall|c: ConnId| quic::api_spec::conn_api::route_spec(self.view().route, x@) == quic::route::SpecRoute::Existing(c)
+                && #[trigger] self.view().slots.contains_key(c) ==> r == Some(c),
+            old(b).n() - final(b).n() <= x_aim(self.view().route),
+            Self::capped() ==> final(b).asked() <= old(b).asked() + quic::api_spec::mem_ask::m_vn(),
     ;
 
     /// Whether slot `c`'s timer is due: one look at the timer index.

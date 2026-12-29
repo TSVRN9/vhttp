@@ -2289,6 +2289,36 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> Units<'a> for UnitsG<'a, S, R> {
         part_new(rnd, &self.route, Tracked(b))
     }
 
+    fn aim(&self, d: Option<&[u8]>, Tracked(b): Tracked<&mut Budget>) -> (r: Option<ConnId>) {
+        proof {
+            self.route.lemma_wf();
+        }
+        match d {
+            Some(x) => match self.route.lookup(x, Tracked(b)) {
+                quic::route::Route::Existing(c) => if c < MAX_CONNS as u64 && self.slots[c as usize].is_some() {
+                    proof {
+                        assert(self.slots@[c as int] is Some);
+                        assert(self.v@.slots.contains_key(c));
+                    }
+                    Some(c)
+                } else {
+                    None
+                },
+                _ => None,
+            },
+            None => match self.backlog.front(Tracked(b)) {
+                Some(s) => {
+                    proof {
+                        assert(self.v@.backlog[0] == s as u64);
+                        assert(self.v@.slots.contains_key(s as u64));
+                    }
+                    Some(s as u64)
+                },
+                None => None,
+            },
+        }
+    }
+
     fn due(&self, c: ConnId, now: u64) -> (r: bool) {
         c < MAX_CONNS as u64 && self.timers.due(c as u32, now)
     }

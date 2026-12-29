@@ -4416,6 +4416,34 @@ proof fn lemma_half_runs(
     }
 }
 
+/// The connection the work acts for has its due timer served first, on the first pool's part for slot `at`'s second turn:
+/// nothing of a connection is read or sent with a validation's time over and not acted on (RFC 9000 §8.2.4, §9.3.2;
+/// docs/rca/2026-12-29-validation-expired-served-late.md). `r`: it ran.
+fn serve_first<'a, U: Units<'a>>(u: &mut U, c: ConnId, now: u64, pool: &Pool, Tracked(b): Tracked<&mut Budget>) -> (r: bool)
+    requires
+        old(u).wf(),
+        old(b).n() >= x_spare() + x_timer(old(u).view().size),
+    ensures
+        final(u).wf(),
+        r ==> slot_due(old(u).view(), c, now) && units_frame(old(u).view(), final(u).view(), Some(c)),
+        !r ==> final(u).view() == old(u).view(),
+{
+    proof {
+        u.lemma_wf();
+    }
+    let mut r = false;
+    if u.due(c, now) {
+        let mut part = again(pool);
+        if u.spare(&part, Tracked(b)) {
+            let _ = u.on_timer_of(c, now, &part, Tracked(b));
+            r = true;
+        }
+        // its randomness is done with (tr-43)
+        part.wipe();
+    }
+    r
+}
+
 /// The turn's work, on the draw's second pool (`more`): one unit (`one_unit`), its connection's timer once more if the first
 /// half served it and it is due again, then the transmit. Nothing if the draw's pools have an ID in common (`clash`).
 #[verifier::spinoff_prover]
@@ -4489,6 +4517,17 @@ fn second_half<'a, U: Units<'a>, I: Io>(
             lemma_half_idle(vt, run@, units@, tn, now, served, timer_due(v2, now), (b0, a0), U::capped());
         }
         return (held, run, units, Ghost(0), Ghost(0), dgrams_next, Ghost(tn), Ghost(0));
+    }
+    // the connection that unit is for has its due timer served first
+    let aimed = if u.has_backlog() && !(dgrams_next && held.is_some()) {
+        u.aim(None, Tracked(b))
+    } else if let Some((len, _)) = held {
+        u.aim(Some(slice_subrange(array_as_slice(rx), 0, len)), Tracked(b))
+    } else {
+        None
+    };
+    if let Some(c) = aimed {
+        serve_first(u, c, now, pool, Tracked(b));
     }
     let (touched, held, Ghost(run3), Ghost(units3), Ghost(din), next2, Ghost(tn)) = one_unit(
         u,

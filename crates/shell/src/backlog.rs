@@ -201,6 +201,27 @@ impl IdRing {
         }
     }
 
+    /// The oldest queued slot, left queued: O(1).
+    pub fn front(&self, Tracked(b): Tracked<&mut Budget>) -> (r: Option<u32>)
+        requires
+            self.wf(),
+            old(b).n() >= 1,
+        ensures
+            r is None <==> self.items().len() == 0,
+            r matches Some(s) ==> s == self.items()[0],
+            old(b).n() - final(b).n() == 1,
+            final(b).asked() <= old(b).asked(),
+    {
+        tick(Tracked(b), 1);
+        if self.n == 0 {
+            return None;
+        }
+        assert(self.items()[0] == self.buf@[self.head as int]) by {
+            assert(self.ix(0) == self.head);
+        }
+        Some(self.buf[self.head])
+    }
+
     /// Takes the oldest queued slot: O(1).
     pub fn pop(&mut self, Tracked(b): Tracked<&mut Budget>) -> (r: Option<u32>)
         requires

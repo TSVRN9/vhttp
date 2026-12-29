@@ -1029,6 +1029,85 @@ fn moved_client_without_a_cid() {
     check_response(&body);
 }
 
+/// RFC 9000 §9.3.2, §8.2.4 (docs/rca/2026-12-29-validation-expired-served-late.md): two connections' timers are due at once and the
+/// turn's timer goes to the other one. The datagram's connection, whose validation of its new path is over, is back at the address it
+/// had validated before it takes the datagram or sends for it.
+#[test]
+fn a_validation_over_is_acted_on_before_the_datagram() {
+    // The other connection: a flight out and unanswered, so its probe timeout (999 ms, no round trip known) is armed.
+    let (mut r, mut other, mut c) = (Rig::new(), Client::with_odcid([7; 8]), Client::without_cid());
+    let mut got = Vec::new();
+    let (a, b, o) = (addr(52010), addr(52011), addr(52012));
+    handshake(&mut r, &mut c, &a, &mut got);
+    let ds = c.datagrams(None);
+    let mut spare = None;
+    for d in r.exchange(a, ds) {
+        for (_, fs) in c.absorb(&d) {
+            for f in fs {
+                if let Frame::NewConnectionId { cid, .. } = f {
+                    spare = Some(cid);
+                }
+            }
+        }
+    }
+    let ds = other.datagrams(None);
+    r.io.inq.extend(ds.into_iter().map(|d| (d, o)));
+    while !r.io.inq.is_empty() {
+        r.turn();
+    }
+    let its_probe = r.io.now + 999_000;
+    r.io.now = its_probe - 2_000;
+    // The client moves to `b`, is challenged there, and is heard there no more.
+    c.dcid = spare.expect("a second connection ID of the server's");
+    let ack = |c: &Client| {
+        let largest = c.largest[idx(Level::OneRtt)].unwrap();
+        Frame::Ack(AckFrame { largest, delay: 0, first_range: largest, ranges: vec![].into(), ecn: None })
+    };
+    let f = vec![ack(&c), Frame::Ping];
+    let ds = c.datagrams(Some(f));
+    r.io.out.clear();
+    r.io.inq.extend(ds.into_iter().map(|d| (d, b)));
+    r.turn();
+    assert!(r.io.out.iter().any(|(_, to)| to.b == b.b), "nothing to the new address");
+    // what waits is taken in; no time passes
+    r.io.until = Some(0);
+    for _ in 0..3 {
+        r.turn();
+    }
+    r.io.until = None;
+    let mut challenge = None;
+    for (d, to) in std::mem::take(&mut r.io.out) {
+        if to.b != o.b {
+            for (_, fs) in c.absorb(&d) {
+                for f in fs {
+                    if let (Frame::PathChallenge(x), true) = (f, to.b == b.b) {
+                        challenge = Some(x);
+                    }
+                }
+            }
+        }
+    }
+    // Both are due: the other's probe timeout, the earlier one, and the validation of `b`. The answer to the challenge there comes
+    // now, too late (§8.2.4): the connection is back on `a`, and an answer is a probing frame that does not move it (§9.3).
+    r.io.now = its_probe + 5_000_000;
+    let ds = c.datagrams(Some(vec![Frame::PathResponse(challenge.expect("a challenge at the new address"))]));
+    r.io.inq.extend(ds.into_iter().map(|d| (d, b)));
+    r.turn();
+    assert!(r.io.inq.is_empty(), "the datagram was not this turn's work");
+    let probing = |f: &Frame| matches!(f, Frame::PathChallenge(_) | Frame::PathResponse(_) | Frame::NewConnectionId { .. } | Frame::Padding);
+    let mut acked = false;
+    for (d, to) in std::mem::take(&mut r.io.out) {
+        if to.b == o.b {
+            continue;
+        }
+        for (_, fs) in c.absorb(&d) {
+            acked |= to.b == a.b && fs.iter().any(|f| matches!(f, Frame::Ack(_)));
+            assert!(to.b != b.b || fs.iter().all(probing), "sent on the failed path: {fs:?}");
+        }
+    }
+    assert!(acked, "the answer was not acknowledged at the address the connection is on");
+}
+
 #[test]
 fn two_requests_answered_in_order() {
     let got = serve(2);
