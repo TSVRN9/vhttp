@@ -19,6 +19,7 @@ use quic::api_spec::conn_vocab::unfold::{
 };
 use quic::api_spec::conn_view::SpecConn;
 use quic::api_spec::conn_vocab::v_transmit_ok;
+use quic::api_spec::p9c::{close_carries, close_frame_spec, close_tx_ok};
 use quic::api_spec::h3s_compose::*;
 use quic::api_spec::h3s_view::SpecH3Server;
 use quic::api_spec::ld_run::clamped;
@@ -507,6 +508,112 @@ pub proof fn lemma_open_sends_no_close(old: SpecQuicServer, now: u64, new: SpecQ
         quic::api_spec::conn_vocab::unfold::lemma_unfold_v_transmit_ok(b, c, d);
         assert(c.v_out_log().last() == d);
     }
+}
+
+/// A `transmit` whose datagram begins with a CONNECTION_CLOSE sends nothing but the close that the connection has recorded from then on,
+/// each packet's frames as its level has them (RFC 9000 §10.2.3).
+#[verifier::spinoff_prover]
+pub proof fn lemma_sent_close_framed(old: SpecQuicServer, now: u64, new: SpecQuicServer, p: Option<PathId>, o: Seq<u8>)
+    requires
+        transmit_step(old, now, new, p, o),
+        p is Some,
+        closes_it(new.h3s.conn.v_out_log().last()),
+    ensures
+        new.h3s.conn.v_close_spec() matches Some(x) && forall|i: int, j: int|
+            0 <= i < new.h3s.conn.v_out_log().last().packets.len() && 0 <= j < new.h3s.conn.v_out_log().last().packets[i].frames.len()
+                ==> #[trigger] new.h3s.conn.v_out_log().last().packets[i].frames[j] == close_frame_spec(x.0, x.1, x.2,
+                new.h3s.conn.v_out_log().last().packets[i].kind),
+        new.h3s.conn.v_phase_spec() is Closing,
+{
+    hide(conn_step_poll_transmit);
+    reveal(transmit_step);
+    let i = qs_updated(old, now, p is Some);
+    let m = choose|m: SpecQuicServer| #[trigger] qs_aead_close(i, m, now) && qs_tx_kp(m, now, new, p, o);
+    reveal(qs_tx_kp);
+    let dg = choose|dg: Option<SpecOutDatagram>| #[trigger] h3s_step_transmit(m.h3s, new.h3s, now, dg)
+        && (p is Some <==> dg is Some) && (dg matches Some(x) ==> p == Some(x.path));
+    reveal(h3s_step_transmit);
+    let (b, c) = (m.h3s.conn, new.h3s.conn);
+    lemma_polled_close(b, c, now, dg);
+    assert(c.v_out_log().last() == dg->0);
+    lemma_polled_framed(b, c, now, dg->0);
+    lemma_transmit_close_same(old, now, new, p, o, b);
+}
+
+/// The close that a `transmit`'s datagram carries is the one recorded after the call.
+#[verifier::spinoff_prover]
+proof fn lemma_transmit_close_same(old: SpecQuicServer, now: u64, new: SpecQuicServer, p: Option<PathId>, o: Seq<u8>, b: SpecConn)
+    requires
+        transmit_step(old, now, new, p, o),
+        b.v_phase_spec() is Closing,
+        exists|m: SpecQuicServer| #[trigger] qs_aead_close(qs_updated(old, now, p is Some), m, now) && m.h3s.conn == b
+            && qs_tx_kp(m, now, new, p, o),
+    ensures
+        new.h3s.conn.v_close_spec() == b.v_close_spec(),
+{
+    let m = choose|m: SpecQuicServer| #[trigger] qs_aead_close(qs_updated(old, now, p is Some), m, now) && m.h3s.conn == b
+        && qs_tx_kp(m, now, new, p, o);
+    if old.h3s.conn.v_phase_spec() is Open {
+        assert(qs_close_due(qs_updated(old, now, p is Some), now));
+        crate::closing::lemma_close_dgram(old, now, new, p, o);
+    } else {
+        assert(m == qs_updated(old, now, p is Some));
+        crate::closing::lemma_close_kept(old, new);
+        assert(quic::conn::conn_why_kept(old.v_conn_spec(), new.v_conn_spec()));
+    }
+}
+
+/// The datagram that a connection polled, if it begins with a close: the connection was closing, and every frame is the recorded close.
+#[verifier::spinoff_prover]
+proof fn lemma_polled_framed(b: SpecConn, c: SpecConn, now: u64, d: SpecOutDatagram)
+    requires
+        conn_step_poll_transmit(b, c, now, Some(d)),
+        closes_it(d),
+    ensures
+        b.v_phase_spec() is Closing,
+        b.v_close_spec() matches Some(x) && forall|i: int, j: int| 0 <= i < d.packets.len() && 0 <= j < d.packets[i].frames.len()
+            ==> #[trigger] d.packets[i].frames[j] == close_frame_spec(x.0, x.1, x.2, d.packets[i].kind),
+        c.v_out_log().last() == d,
+        c.v_phase_spec() is Closing,
+{
+    lemma_polled_close(b, c, now, Some(d));
+    assert(v_transmit_ok(b, c, d));
+    quic::api_spec::conn_vocab::unfold::lemma_unfold_v_transmit_ok(b, c, d);
+    assert(b.v_phase_spec() is Closing);
+    assert(close_tx_ok(b, Some(d)));
+    assert(close_carries(b, d));
+}
+
+/// A `transmit` of a closing connection leaves it closing: it takes nothing in, and ends no period.
+#[verifier::spinoff_prover]
+pub proof fn lemma_transmit_stays_closing(old: SpecQuicServer, now: u64, new: SpecQuicServer, p: Option<PathId>, o: Seq<u8>)
+    requires
+        transmit_step(old, now, new, p, o),
+        old.h3s.conn.v_phase_spec() is Closing,
+    ensures
+        new.h3s.conn.v_phase_spec() is Closing,
+{
+    hide(conn_step_poll_transmit);
+    reveal(transmit_step);
+    let i = qs_updated(old, now, p is Some);
+    let m = choose|m: SpecQuicServer| #[trigger] qs_aead_close(i, m, now) && qs_tx_kp(m, now, new, p, o);
+    reveal(qs_tx_kp);
+    let dg = choose|dg: Option<SpecOutDatagram>| #[trigger] h3s_step_transmit(m.h3s, new.h3s, now, dg)
+        && (p is Some <==> dg is Some) && (dg matches Some(x) ==> p == Some(x.path));
+    reveal(h3s_step_transmit);
+    assert(i.h3s.conn == old.h3s.conn);
+    assert(m == i);
+    lemma_polled_stays(m.h3s.conn, new.h3s.conn, now, dg);
+}
+
+#[verifier::spinoff_prover]
+proof fn lemma_polled_stays(b: SpecConn, c: SpecConn, now: u64, dg: Option<SpecOutDatagram>)
+    requires
+        conn_step_poll_transmit(b, c, now, dg),
+        b.v_phase_spec() is Closing,
+    ensures
+        c.v_phase_spec() is Closing,
+{
 }
 
 /// The `transmit` that sends the first close of a closing period, one the server need not make, leaves the period's end three PTOs after

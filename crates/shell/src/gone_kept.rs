@@ -1007,7 +1007,7 @@ proof fn lemma_kept_step(run: Seq<SpecServer>, units: Seq<Unit>, i: int, c: Conn
     lemma_more_else(run[i + 1].hist, run[i + 1].last_now, z, x, run[i + 1].slots[c].q.h3s.conn);
 }
 
-proof fn lemma_more_else(h: Seq<Ev>, now: u64, z: Else, x: Else, c: SpecConn)
+pub(crate) proof fn lemma_more_else(h: Seq<Ev>, now: u64, z: Else, x: Else, c: SpecConn)
     requires
         state_told(h, now, z, c),
         z.held ==> x.held,
