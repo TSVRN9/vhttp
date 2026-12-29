@@ -77,7 +77,7 @@ pub open spec fn closed_held(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, 
 // The two lives: with loss recovery's acts and without
 // =====================================================================================================================
 
-proof fn lemma_same_born(t: Life, z: Life)
+pub(crate) proof fn lemma_same_born(t: Life, z: Life)
     requires
         same_life(t, z),
         t.acts.len() > 0,
@@ -89,7 +89,7 @@ proof fn lemma_same_born(t: Life, z: Life)
     lemma_strip_first(z.acts);
 }
 
-proof fn lemma_strip_first(a: Seq<Act>)
+pub(crate) proof fn lemma_strip_first(a: Seq<Act>)
     requires
         starts(a),
         a.len() > 0,
@@ -105,7 +105,7 @@ proof fn lemma_strip_first(a: Seq<Act>)
 }
 
 /// What the statement counts for the whole life is counted for the same life without loss recovery's acts.
-proof fn lemma_bytes_blind(h: Seq<Ev>, cfg: SpecConfig, t: Life, z: Life, n: nat, x: Addr)
+pub(crate) proof fn lemma_bytes_blind(h: Seq<Ev>, cfg: SpecConfig, t: Life, z: Life, n: nat, x: Addr)
     requires
         same_life(t, z),
         life_timed(h, t),
@@ -131,7 +131,7 @@ proof fn lemma_bytes_blind(h: Seq<Ev>, cfg: SpecConfig, t: Life, z: Life, n: nat
     }
 }
 
-proof fn lemma_sent_blind(h: Seq<Ev>, a: Seq<Act>, x: Addr)
+pub(crate) proof fn lemma_sent_blind(h: Seq<Ev>, a: Seq<Act>, x: Addr)
     ensures
         bytes_to(h, strip(a), x) == bytes_to(h, a, x),
     decreases a.len(),
@@ -167,7 +167,7 @@ proof fn lemma_sent_mono(h: Seq<Ev>, f: Seq<Act>, z: Seq<Act>, x: Addr)
 // =====================================================================================================================
 
 /// The addresses of the slot's paths are of datagrams of the life's.
-proof fn lemma_all_at(h: Seq<Ev>, s: SpecServer, w: World, c: ConnId, j: int, x: Addr)
+pub(crate) proof fn lemma_all_at(h: Seq<Ev>, s: SpecServer, w: World, c: ConnId, j: int, x: Addr)
     requires
         crate::gone_told::addrs_came(h, s, w),
         w.who.contains_key(c) && w.who[c] == j,
@@ -186,7 +186,7 @@ proof fn lemma_all_at(h: Seq<Ev>, s: SpecServer, w: World, c: ConnId, j: int, x:
 }
 
 /// A connection whose paths all go to `x`, with no room for a CONNECTION_CLOSE on the one it sends on.
-proof fn lemma_only_path(v: SpecConn, m: Map<PathId, Addr>, x: Addr)
+pub(crate) proof fn lemma_only_path(v: SpecConn, m: Map<PathId, Addr>, x: Addr)
     requires
         quic::api::conn::conn_inv(v),
         m.dom() == conn_paths(v),
@@ -266,7 +266,7 @@ proof fn lemma_amp_gives(h: Seq<Ev>, o: Map<int, int>, j: int, n: int, a: Seq<Ac
 
 /// The slot's paths at a view: their addresses apart, and what the first counted as sent.
 #[verifier::spinoff_prover]
-proof fn lemma_apart(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, p: int, c: ConnId)
+pub(crate) proof fn lemma_apart(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, p: int, c: ConnId)
     requires
         server_ok_run(h, cfg, run, units),
         run_ok(h, cfg, run, units),
@@ -303,7 +303,7 @@ proof fn lemma_run_len(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units:
 
 /// The life began with a datagram of the history.
 #[verifier::spinoff_prover]
-proof fn lemma_born_at(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ts: Seq<Life>, j: int)
+pub(crate) proof fn lemma_born_at(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ts: Seq<Life>, j: int)
     requires
         server_ok_run(h, cfg, run, units),
         run_ok(h, cfg, run, units),
@@ -328,7 +328,7 @@ proof fn lemma_born_at(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units:
 
 /// The path counted as received at least what the statement counts for the life through event `n`.
 #[verifier::spinoff_prover]
-proof fn lemma_view_recv(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ts: Seq<Life>, p: int, c: ConnId, j: int, x: Addr, n: int)
+pub(crate) proof fn lemma_view_recv(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ts: Seq<Life>, p: int, c: ConnId, j: int, x: Addr, n: int)
     requires
         server_ok_run(h, cfg, run, units),
         run_ok(h, cfg, run, units),
@@ -479,7 +479,7 @@ proof fn lemma_unfit(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: S
 }
 
 /// The life was born by the view.
-proof fn lemma_born_before(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ts: Seq<Life>, p: int, i: int, c: ConnId, j: int)
+pub(crate) proof fn lemma_born_before(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ts: Seq<Life>, p: int, i: int, c: ConnId, j: int)
     requires
         server_ok_run(h, cfg, run, units),
         lives_are(run, units, ts),

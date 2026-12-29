@@ -2,8 +2,9 @@
 //! (`credit_quiet`, a part of `uses_rest::settled_duty`): it has no work left, so HTTP/3 read all that came (`home_streams::fed`), and
 //! the output of the clock read is flushed, so what quic had to say is in a packet not lost (`home_fits`, `home_held`). That is what
 //! `rest_held` says of a wait, here at every clock read.
-//! Not of a connection in the backlog: credit is given as data is read (RFC 9000 §4.2), and it may hold data not read yet, or records of
-//! lost packets that loss recovery has not handed on.
+//! For data a connection in the backlog is no different: what it has not delivered yet its limits already leave room past
+//! (`h3s_credit`, on `streams::spent`), and loss recovery has handed on all it found (`settled::clocked_ok`). For streams to open it
+//! is: HTTP/3 may still have requests to take.
 #![allow(unused_imports)]
 use vstd::prelude::*;
 
@@ -15,7 +16,7 @@ use crate::home_end::lemma_stayed_till;
 use crate::home_owed::{lemma_home_owed, slot_done};
 use crate::home_rtt::{stayed, tps_as};
 use crate::home_sent::{lemma_outs_at, outs_as};
-use crate::home_streams::{fed, lemma_data_kept, lemma_fed_of, lemma_ours_at, lemma_took_at, lemma_windows_kept, sent_all};
+use crate::home_streams::{fed, heard, lemma_data_kept, lemma_fed_of, lemma_ours_at, lemma_took_at, lemma_windows_kept, sent_all, sent_done};
 use crate::lives::{led, ticks_ok};
 use crate::master::*;
 use crate::moves::*;
@@ -122,15 +123,13 @@ proof fn lemma_slot_flushed(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, u
         led_of(run, units, i).0.who.contains_key(c),
         run[i].slots[c].q.h3s.conn.v_phase_spec() is Open,
         crate::dropped::slot_sound(run[i].slots[c].q),
-        !crate::units::work_due(run[i].slots[c].q),
     ensures
         ({
             let q = run[i].slots[c].q;
             &&& run[i].slots.contains_key(c)
             &&& slot_done(q)
             &&& crate::slot_paths::slot_on_paths(run[i].slots[c])
-            &&& !quic::h3_server_api::h3s_flush_due(q.h3s)
-            &&& !quic::h3_server_api::h3s_req_due(q.h3s)
+            &&& !crate::units::work_due(q) ==> !quic::h3_server_api::h3s_flush_due(q.h3s) && !quic::h3_server_api::h3s_req_due(q.h3s)
         }),
 {
     hide(server_ok_run);
@@ -155,11 +154,13 @@ proof fn lemma_slot_flushed(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, u
         crate::slot_paths::lemma_slots_on_paths(h, cfg, run, units, i);
         reveal(crate::slot_paths::slots_on_paths);
     }
+    assert(crate::theorem::none_waiting(q)) by {
+        reveal(crate::settled::clocked_ok);
+    }
     assert(slot_done(q)) by {
         reveal(crate::settled::owes_none);
-        reveal(crate::units::work_due);
     }
-    assert(!quic::h3_server_api::h3s_flush_due(q.h3s) && !quic::h3_server_api::h3s_req_due(q.h3s)) by {
+    assert(!crate::units::work_due(q) ==> !quic::h3_server_api::h3s_flush_due(q.h3s) && !quic::h3_server_api::h3s_req_due(q.h3s)) by {
         reveal(crate::units::work_due);
     }
 }
@@ -191,16 +192,43 @@ proof fn lemma_slot_fed(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units
     lemma_fed_of(cfg, q);
 }
 
+/// ... and heard, queued or not: its events are taken at every step.
+#[verifier::spinoff_prover]
+proof fn lemma_slot_heard(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ls: Seq<Life>, i: int, c: ConnId, x: Addr)
+    requires
+        server_ok_run(h, cfg, run, units),
+        lives_told(h, cfg, ls),
+        0 <= i < units.len(),
+        tps_as(led_of(run, units, i).0, ls),
+        led_of(run, units, i).0.who.contains_key(c),
+        run[i].slots.contains_key(c),
+        run[i].slots[c].q.h3s.conn.v_phase_spec() is Open,
+        stayed(h, led_of(run, units, i).0, led_of(run, units, i).0.who[c], x),
+        crate::dropped::slot_sound(run[i].slots[c].q),
+    ensures
+        heard(cfg, run[i].slots[c].q),
+{
+    hide(server_ok_run);
+    let q = run[i].slots[c].q;
+    assert(quictls::rested::pumped(q.h3s)) by {
+        crate::used::lemma_all_pumped(h, cfg, run, units, i);
+        reveal(crate::used::all_pumped);
+    }
+    lemma_ours_at(h, cfg, run, units, ls, ls, i, c, x);
+    lemma_took_at(h, cfg, run, units, i, c, x);
+}
+
 /// Nothing is owed for the connection's credit.
 #[verifier::spinoff_prover]
 proof fn lemma_kept_data(g: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<SpecServer>, units: Seq<Unit>, i: int, c: ConnId, x: Addr, until: Option<u64>, m: u64)
     requires
-        sent_all(g, cfg, ls, run, units, i, c, x),
+        sent_done(g, cfg, ls, run, units, i, c, x),
+        heard(cfg, run[i].slots[c].q),
         params_ok(cfg),
     ensures
         !owes(g, cfg, ls[led_of(run, units, i).0.who[c]], whole_of(run, units, i)[led_of(run, units, i).0.who[c]], until, Duty::Data(m)),
 {
-    hide(sent_all);
+    hide(sent_done);
     lemma_data_kept(g, cfg, ls, run, units, i, c, x, m);
 }
 
@@ -208,12 +236,13 @@ proof fn lemma_kept_data(g: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<Sp
 #[verifier::spinoff_prover]
 proof fn lemma_window_unowed(g: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<SpecServer>, units: Seq<Unit>, i: int, c: ConnId, x: Addr, id: u64, m: u64)
     requires
-        sent_all(g, cfg, ls, run, units, i, c, x),
+        sent_done(g, cfg, ls, run, units, i, c, x),
+        heard(cfg, run[i].slots[c].q),
         params_ok(cfg),
     ensures
         !owes_stream_data(g, cfg, whole_of(run, units, i)[led_of(run, units, i).0.who[c]], id, m),
 {
-    hide(sent_all);
+    hide(sent_done);
     lemma_windows_kept(g, cfg, ls, run, units, i, c, x, id, m);
 }
 
@@ -231,12 +260,13 @@ proof fn lemma_unowed_stream_data(g: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<A
 #[verifier::spinoff_prover]
 proof fn lemma_kept_window(g: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<SpecServer>, units: Seq<Unit>, i: int, c: ConnId, x: Addr, until: Option<u64>, id: u64, m: u64)
     requires
-        sent_all(g, cfg, ls, run, units, i, c, x),
+        sent_done(g, cfg, ls, run, units, i, c, x),
+        heard(cfg, run[i].slots[c].q),
         params_ok(cfg),
     ensures
         !owes(g, cfg, ls[led_of(run, units, i).0.who[c]], whole_of(run, units, i)[led_of(run, units, i).0.who[c]], until, Duty::StreamData(id, m)),
 {
-    hide(sent_all);
+    hide(sent_done);
     lemma_window_unowed(g, cfg, ls, run, units, i, c, x, id, m);
     let j = led_of(run, units, i).0.who[c];
     lemma_unowed_stream_data(g, cfg, ls[j], whole_of(run, units, i)[j], until, id, m);
@@ -304,9 +334,10 @@ proof fn lemma_credit_sent(
         slot_done(run[i].slots[c].q),
         crate::dropped::slot_sound(run[i].slots[c].q),
         crate::slot_paths::slot_on_paths(run[i].slots[c]),
-        fed(cfg, run[i].slots[c].q),
-        !quic::h3_server_api::h3s_flush_due(run[i].slots[c].q.h3s),
-        !quic::h3_server_api::h3s_req_due(run[i].slots[c].q.h3s),
+        heard(cfg, run[i].slots[c].q),
+        // Streams to open wait for HTTP/3 to have nothing left to do; data does not (`h3s_credit`).
+        d is Streams ==> fed(cfg, run[i].slots[c].q) && !quic::h3_server_api::h3s_flush_due(run[i].slots[c].q.h3s)
+            && !quic::h3_server_api::h3s_req_due(run[i].slots[c].q.h3s),
         d is Data || d is StreamData || d is Streams,
         params_ok(cfg),
     ensures
@@ -318,7 +349,10 @@ proof fn lemma_credit_sent(
     if owes(g, cfg, l, a, until, d) {
         assert(hs_complete(g, cfg, l, a) && may_go(g, cfg, l, a) && !spent(g, cfg, l, a));
         lemma_home_owed(g, cfg, ls, run, units, i, c, x);
-        assert(sent_all(g, cfg, ls, run, units, i, c, x));
+        assert(sent_done(g, cfg, ls, run, units, i, c, x));
+        if d is Streams {
+            assert(sent_all(g, cfg, ls, run, units, i, c, x));
+        }
         match d {
             Duty::Data(m) => lemma_kept_data(g, cfg, ls, run, units, i, c, x, until, m),
             Duty::StreamData(id, m) => lemma_kept_window(g, cfg, ls, run, units, i, c, x, until, id, m),
@@ -359,7 +393,8 @@ proof fn lemma_had_stayed(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, uni
     lemma_stayed_till(h, cfg, run, units, ls, m, j, i, x);
 }
 
-/// **An open connection that is not queued, its client not moved, owes no credit at a clock read.**
+/// **An open connection, its client not moved, owes no credit for data at a clock read, queued or not; nor for streams to open,
+/// if it is not queued.**
 #[verifier::spinoff_prover]
 pub proof fn lemma_credit_done(t: Told, h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, ms: Seq<Life>, j: int, c: ConnId, k: int, d: Duty)
     requires
@@ -369,7 +404,8 @@ pub proof fn lemma_credit_done(t: Told, h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Lif
         reads_at(t.r, k),
         leads(t.run, t.units, t.at[k], c, j),
         t.r.views[k].slots[c].q.h3s.conn.v_phase_spec() is Open,
-        !t.r.views[k].backlog.contains(c),
+        // Streams to open wait for HTTP/3's work; credit for data does not.
+        d is Streams ==> !t.r.views[k].backlog.contains(c),
         credit_quiet(h, cfg, ms[j], pos(t.r, k), d),
     ensures
         !owing(h, cfg, ms[j], pos(t.r, k), timer_of(t.r.views[k], c), d),
@@ -399,9 +435,12 @@ pub proof fn lemma_credit_done(t: Told, h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Lif
     let x = choose|x: Addr| #[trigger] stayed_till(h, ms[j], a, n, x);
     lemma_had_stayed(h, cfg, run, units, ls, ms[j], j, i, x);
     let q = v.slots[c].q;
-    assert(!crate::units::work_due(q));
     lemma_slot_flushed(h, cfg, run, units, i, c);
-    lemma_slot_fed(h, cfg, run, units, ls, i, c, x);
+    lemma_slot_heard(h, cfg, run, units, ls, i, c, x);
+    if d is Streams {
+        assert(!crate::units::work_due(q));
+        lemma_slot_fed(h, cfg, run, units, ls, i, c, x);
+    }
     lemma_polls_cut(run, units, i);
     lemma_cut_home(h, cfg, run, units, i, c, x);
     let (r2, u2) = cut(run, units, i);

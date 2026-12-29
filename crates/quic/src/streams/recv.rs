@@ -1,4 +1,5 @@
 use super::*;
+use super::spent;
 
 verus! {
 
@@ -147,7 +148,13 @@ impl Streams {
                     lemma_recv_ok(s0, i as int, ne, n);
                 }
                 self.conn_counted = self.conn_counted + n;
-                self.conn_recv.on_consumed(dt);
+                let spent = self.conn_counted >= self.conn_recv.limit();
+                let ghost cr0 = self.conn_recv;
+                self.conn_recv.on_consumed(dt, spent);
+                proof {
+                    RecvCredit::lemma_consumed_room(cr0, self.conn_recv, dt, self.conn_counted);
+                    spent::lemma_spent_fed(a, i as int, ne, cr0, self.conn_recv, s0.conn_counted, self.conn_counted, dt);
+                }
                 self.rtr = Ghost(self.rtr@.insert(id, tr));
                 proof {
                     assert(forall|j: u64| #[trigger]
@@ -358,7 +365,14 @@ impl Streams {
                 p.lemma_same_but_td(e1.send->0);
             }
         }
-        self.conn_recv.on_consumed(dt);
+        let spent = self.conn_counted >= self.conn_recv.limit();
+        let ghost cr0 = self.conn_recv;
+        self.conn_recv.on_consumed(dt, spent);
+        proof {
+            assert(e0 == a[i as int]);
+            RecvCredit::lemma_consumed_room(cr0, self.conn_recv, dt, self.conn_counted);
+            spent::lemma_spent_fed(a, i as int, ne, cr0, self.conn_recv, self.conn_counted, self.conn_counted, dt);
+        }
         if has_recv {
             self.rtr = Ghost(self.rtr@.insert(x, ne.recv->0.trace()));
         }
@@ -1153,7 +1167,13 @@ impl Streams {
                     lemma_recv_ok(s0, i as int, ne, n);
                 }
                 self.conn_counted = self.conn_counted + n;
-                self.conn_recv.on_consumed(dt);
+                let spent = self.conn_counted >= self.conn_recv.limit();
+                let ghost cr0 = self.conn_recv;
+                self.conn_recv.on_consumed(dt, spent);
+                proof {
+                    RecvCredit::lemma_consumed_room(cr0, self.conn_recv, dt, self.conn_counted);
+                    spent::lemma_spent_fed(a, i as int, ne, cr0, self.conn_recv, s0.conn_counted, self.conn_counted, dt);
+                }
                 self.rtr = Ghost(self.rtr@.insert(id, tr));
                 proof {
                     assert(forall|j: u64| #[trigger]
@@ -1258,7 +1278,14 @@ impl Streams {
                 p.lemma_same_but_td(e1.send->0);
             }
         }
-        self.conn_recv.on_consumed(dt);
+        let spent = self.conn_counted >= self.conn_recv.limit();
+        let ghost cr0 = self.conn_recv;
+        self.conn_recv.on_consumed(dt, spent);
+        proof {
+            assert(e0 == a[i as int]);
+            RecvCredit::lemma_consumed_room(cr0, self.conn_recv, dt, self.conn_counted);
+            spent::lemma_spent_fed(a, i as int, ne, cr0, self.conn_recv, self.conn_counted, self.conn_counted, dt);
+        }
         if has_recv {
             self.rtr = Ghost(self.rtr@.insert(x, ne.recv->0.trace()));
         }
@@ -1948,6 +1975,7 @@ fn send_ctl(e: &mut Entry, f: &Frame, ev: &mut Vec<StreamEvent>, Ghost(bidi): Gh
             &&& old(e).send matches Some(p0) ==> final(e).send->0.reset_spec() == p0.reset_spec()
         },
         sflight(*final(e)) == sflight(*old(e)),
+        spent::entry_lags(*old(e)) ==> spent::entry_lags(*final(e)),
         r.0 ==> {
             &&& old(e).send->0.reset_spec() is None
             &&& final(e).send->0.reset_spec() matches Some(c) && c.0 == crate::send_stream::echo_code(f@->StopSending_error_code)
@@ -2048,6 +2076,7 @@ fn send_ctl_b(e: &mut Entry, f: &Frame, ev: &mut Vec<StreamEvent>, Ghost(bidi): 
             &&& old(e).send matches Some(p0) ==> final(e).send->0.reset_spec() == p0.reset_spec()
         },
         sflight(*final(e)) == sflight(*old(e)),
+        spent::entry_lags(*old(e)) ==> spent::entry_lags(*final(e)),
         stop ==> {
             &&& old(e).send->0.reset_spec() is None
             &&& final(e).send->0.reset_spec() matches Some(c) && c.0 == crate::send_stream::echo_code(f@->StopSending_error_code)
@@ -2120,6 +2149,7 @@ fn peer_stop_entry(e: &mut Entry)
             &&& r1.buffered_len_spec() == r0.buffered_len_spec()
             &&& r1.buffered_phys() == r0.buffered_phys()
             &&& r1.rfc() == (SpecRecv { stop_ev: true, ..r0.rfc() })
+            &&& spent_ok(r0) ==> spent_ok(r1)
         }),
 {
     if let Some(mut r) = e.recv.take() {

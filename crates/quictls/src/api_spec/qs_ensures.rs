@@ -566,6 +566,10 @@ pub open spec fn qs_ensures_pump_backlog(old: SpecQuicServer, new: SpecQuicServe
     &&& old.v_conn_spec().v_stream_backlog() ==> prog.2 >= 1
     &&& old.v_has_backlog_spec() ==> new.v_backlog_measure() < old.v_backlog_measure()
     // RFC 9000 §10.2: with a backlog or without, what is left to free of an ended connection does not grow.
+    // Closed teardown: a pump leaves a Closed connection no 1-RTT records outside its teardown.
+    &&& old.v_conn_spec().v_phase_spec() is Closed ==> !quic::conn::v_rec_left(new.v_conn_spec())
+    // and h3 of a retired one ends the pump with no stream tracked.
+    &&& old.v_conn_spec().v_phase_spec() is Closed && old.v_conn_spec().v_closed_retired() ==> h3::api::h3_droppable(new.h3s.h3)
     &&& qs_left_kept(old, new)
     // A handshake once complete stays so.
     &&& old.v_conn_spec().v_live(PacketKind::OneRtt) ==> new.v_conn_spec().v_live(PacketKind::OneRtt)
@@ -616,6 +620,8 @@ pub open spec fn qs_ensures_retire_closed(old: SpecQuicServer, new: SpecQuicServ
     // A handshake once complete stays so.
     &&& old.v_conn_spec().v_live(PacketKind::OneRtt) ==> new.v_conn_spec().v_live(PacketKind::OneRtt)
     &&& new.v_conn_spec().v_phase_spec() is Closed ==> new.v_conn_spec().v_closed_retired()
+    // Closed teardown: it frees the teardown whole, so only records can keep a retired one from being droppable.
+    &&& new.v_conn_spec().v_phase_spec() is Closed ==> !new.v_conn_spec().v_td_pending()
     // N9 (SCT-R10): no CID issued, none polled.
     &&& conn_cids_by(old.v_conn_spec(), new.v_conn_spec(), Seq::empty())
     // One already retired takes no CID out of use.

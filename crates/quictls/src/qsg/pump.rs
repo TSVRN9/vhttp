@@ -415,7 +415,7 @@ pub proof fn lemma_settle_meas(v3: SpecQuicServer, v4: SpecQuicServer, ev: Seq<A
 #[verifier::opaque]
 pub open spec fn drain_post(v0: SpecQuicServer, va: SpecQuicServer, drained: bool) -> bool {
     &&& drained == (!(v0.h3s.conn.v_phase_spec() is Open) && !h3_droppable(v0.h3s.h3))
-    &&& drained ==> h3_step_drain(v0.h3s.h3, va.h3s.h3) && va == (SpecQuicServer { h3s: va.h3s, ..v0 })
+    &&& drained ==> h3_step_drain(v0.h3s.h3, va.h3s.h3) && h3_droppable(va.h3s.h3) && va == (SpecQuicServer { h3s: va.h3s, ..v0 })
         && va.h3s.conn == v0.h3s.conn && va.h3s.emitted == v0.h3s.emitted && va.h3s.parts == v0.h3s.parts && va.h3s.heard == v0.h3s.heard
         && va.h3s.started == v0.h3s.started && va.h3s.refused == v0.h3s.refused
     &&& !drained ==> va == v0
@@ -721,6 +721,8 @@ proof fn lemma_pump_rel(v0: SpecQuicServer, va: SpecQuicServer, v1: SpecQuicServ
         v4.h3s.h3.v_goaways() == v0.h3s.h3.v_goaways(),
         qs_left_kept(v0, v4),
         crate::told::h3s_told_kept(v0.h3s, v4.h3s),
+        v0.h3s.conn.v_phase_spec() is Closed ==> !quic::conn::v_rec_left(v4.h3s.conn),
+        v0.h3s.conn.v_phase_spec() is Closed && v0.h3s.conn.v_closed_retired() ==> h3::api::h3_droppable(v4.h3s.h3),
     ensures
         qs_ensures_pump_backlog(v0, v4, now, r, Seq::empty(), ev, pump_prog(va, v1, v2, drained)),
         was == v0.h3s.conn.v_live(PacketKind::OneRtt),

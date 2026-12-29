@@ -254,6 +254,7 @@ pub proof fn lemma_done_at(q: SpecQuicServer, s: SpecServer, c: ConnId)
     ensures
         slot_done(q),
         q.h3s.conn.v_crypto_out(),
+        q.h3s.conn.rs == Some(q.h3s.conn.ld.now_state().v),
         q.h3s.conn.v_probes_out(),
         crate::settled::hs_numbers_left(q.h3s.conn),
 {

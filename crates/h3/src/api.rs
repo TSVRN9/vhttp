@@ -375,7 +375,7 @@ pub open spec fn h3_droppable(v: SpecH3) -> bool {
     &&& v.uset.len() == 0
 }
 
-/// `drain_step` (QSG-R3, rule 7's move-aside-and-drain): a droppable h3 is left alone; otherwise h3 is closed (every
+/// h3's teardown (QSG-R3, rule 7's move-aside-and-drain): a droppable h3 is left alone; otherwise h3 is closed (every
 /// later call a no-op, as after its own CloseConnection, with no output) and at least one tracked stream is dropped,
 /// the others' states kept; the control stream, GOAWAYs, limits and histories stay.
 pub open spec fn h3_step_drain(old: SpecH3, new: SpecH3) -> bool {
@@ -468,6 +468,16 @@ pub open spec fn x_h3_call(n: nat) -> nat {
     c_h3_unit() + c_h3_level() * (cost_log2(n) + 1)
 }
 
+/// The streams h3 tracks at most: what `drain_all` drops.
+pub open spec fn h3_drain_most() -> nat {
+    (H3_MAX_PEER_STREAMS + H3_MAX_PEER_UNI) as nat
+}
+
+/// `drain_all`: one call's charge for each stream h3 may track, on a connection at its memory cap.
+pub open spec fn x_h3_drain() -> nat {
+    h3_drain_most() * x_h3_call(mem_h3())
+}
+
 /// `on_stream_data` (9b5): `c·(d+1) + L(n) + avl h`.
 pub open spec fn x_h3_stream_data(d: nat, n: nat) -> nat {
     c_h3_byte() * (d + 1) + x_h3_call(n)
@@ -519,17 +529,20 @@ pub trait H3Api: Sized {
             crate::api_spec::h3_verb::h3_verb_ok(self.view()),
     ;
 
-    /// One bounded step of h3's teardown (ruling QSG-R3): closes h3 and drops one tracked stream.
-    fn drain_step(&mut self, Tracked(b): Tracked<&mut Budget>)
+    /// h3's teardown (ruling QSG-R3; docs/rca/2026-12-29-closed-drained-one-entry-a-pump.md): closes h3 and drops
+    /// every tracked stream, a constant number of
+    /// them (the stream credit), so at a constant cost.
+    fn drain_all(&mut self, Tracked(b): Tracked<&mut Budget>)
         requires
             old(self).wf(),
-            old(b).n() >= x_h3_call(old(self).mem_len()),
+            old(b).n() >= x_h3_drain(),
         ensures
             owed(*final(b), ask_z()) <= owed(*old(b), ask_z()),
-            sized() ==> final(b).asked() <= old(b).asked() + m_h3_small(),
+            final(b).asked() <= old(b).asked(),
             final(self).wf(),
             h3_step_drain(old(self).view(), final(self).view()),
-            old(b).n() - final(b).n() <= x_h3_call(old(self).mem_len()),
+            h3_droppable(final(self).view()),
+            old(b).n() - final(b).n() <= x_h3_drain(),
     ;
 
     /// Whether h3 tracks no stream (ruling QSG-R3: what the glue's backlog getter reads).

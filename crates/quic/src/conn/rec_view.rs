@@ -25,6 +25,11 @@ pub open spec fn v_rec_backlog(v: SpecConn) -> bool {
     }
 }
 
+/// A Closed connection's 1-RTT records wait to be moved to the teardown (`rec_one_rtt_left`).
+pub open spec fn v_rec_left(v: SpecConn) -> bool {
+    v.rs matches Some(r) && rec_one_rtt_left(v.v_phase_spec() is Closed, r)
+}
+
 //= https://www.rfc-editor.org/rfc/rfc9000#section-10.2
 //# Once its closing or draining state ends, an endpoint SHOULD discard
 //# all connection state.
@@ -58,6 +63,8 @@ pub open spec fn conn_rec_step(old: SpecConn, new: SpecConn) -> bool {
     &&& v_rec_backlog(old) ==> v_rec_measure(new) < v_rec_measure(old)
     &&& (new.rs is Some) == (old.rs is Some)
     &&& crate::api_spec::ld_run::ld_quiet(old.ld, new.ld)
+    // Closed teardown: a pump leaves a Closed connection no 1-RTT records outside its teardown.
+    &&& new.v_phase_spec() is Closed ==> !v_rec_left(new)
 }
 
 /// An op that does not send leaves the recovery's weight no higher (QC6CUT2-R3): batching, a pump step, a discard
@@ -175,7 +182,7 @@ pub open spec fn let_out(c: SpecConn, e: crate::api::ld_timer::LdEnv) -> bool {
 /// The timer makes no room.
 pub proof fn lemma_let_before(o: SpecConn, n: SpecConn, e: crate::api::ld_timer::LdEnv)
     requires
-        crate::api_spec::conn_paths::conn_paths_kept(o, n),
+        forall|q: PathId| #[trigger] n.paths.paths.has(q) == o.paths.paths.has(q),
         crate::api_spec::conn_paths::conn_paths_timed(o, n),
         let_out(n, e),
     ensures
@@ -188,7 +195,7 @@ pub proof fn lemma_let_before(o: SpecConn, n: SpecConn, e: crate::api::ld_timer:
             && crate::api_spec::path_run::run_may(crate::api_spec::path_heard::tr(n.paths.paths, q));
         let (x, y) = (crate::api_spec::path_heard::tr(o.paths.paths, q), crate::api_spec::path_heard::tr(n.paths.paths, q));
         assert(crate::api_spec::path_heard::tr_grew(x, y));
-        assert forall|i: int| x.len() <= i < y.len() implies (#[trigger] y[i]) is Expired by {
+        assert forall|i: int| x.len() <= i < y.len() implies (#[trigger] y[i]) is Expired || y[i] is Started by {
             let w = crate::api_spec::path_heard::PathWhy::Timer(o.v_pto_spec());
             assert(crate::api_spec::path_heard::why_ok(w, crate::api_spec::path_heard::tr(n.paths.paths, q)[i], n.now, Seq::empty()));
         }
@@ -343,6 +350,9 @@ impl Connection {
     /// ... and what an op leaves of the recovery, whatever it does to the spaces (a discard's part of `rs_left`).
     pub open(super) spec fn rs_base(o: Connection, c: Connection) -> bool {
         &&& c.rec_w() <= o.rec_w()
+        // Closed teardown: of an ended connection with no 1-RTT record outside its teardown, none comes back.
+        &&& !(o.phase_spec() is Open) && !crate::conn::rec_view::rec_one_rtt_left(true, o.rs.view())
+            ==> !crate::conn::rec_view::rec_one_rtt_left(true, c.rs.view()) && !(c.phase_spec() is Open)
         &&& Connection::burst_kept(o, c)
         // RFC 9002: loss recovery's history goes on, and no packet is sent.
         &&& crate::api_spec::ld_run::ld_quiet(o.rs.ld(), c.rs.ld())
@@ -395,7 +405,7 @@ impl Connection {
     }
 
     /// N8: a Closed connection's 1-RTT records not yet moved to the teardown (`rec_one_rtt_left`).
-    pub closed spec fn rec_left_spec(&self) -> bool {
+    pub open(super) spec fn rec_left_spec(&self) -> bool {
         rec_one_rtt_left(self.phase_spec() is Closed, self.rs.view())
     }
 
@@ -457,6 +467,7 @@ impl Connection {
             crate::api_spec::ld_run::ld_quiet(o.rs.ld(), c.rs.ld()),
             c.rec_w() <= o.rec_w(),
             o.rec_backlog_spec() ==> c.rec_w() < o.rec_w(),
+            !c.rec_left_spec(),
         ensures
             conn_rec_step(o.view_spec(), c.view_spec()),
             c.rec_measure_spec() <= o.rec_measure_spec(),
@@ -464,6 +475,8 @@ impl Connection {
     {
         o.lemma_rec_view();
         c.lemma_rec_view();
+        c.lemma_rec_parts();
+        super::bridge::lemma_bridge_phase_spec();
     }
 
     /// `rs_kept` composes.

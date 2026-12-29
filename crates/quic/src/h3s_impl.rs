@@ -211,6 +211,10 @@ impl<C: ConnApi, H: H3Api> H3ServerApi for H3ServerG<C, H> {
         H3ServerG::<C, H>::next_request(self, Tracked(b))
     }
 
+    fn free_closed(&mut self, Tracked(b): Tracked<&mut Budget>) {
+        H3ServerG::<C, H>::free_closed(self, Tracked(b))
+    }
+
     fn drain_h3(&mut self, Tracked(b): Tracked<&mut Budget>) {
         H3ServerG::<C, H>::drain_h3(self, Tracked(b))
     }

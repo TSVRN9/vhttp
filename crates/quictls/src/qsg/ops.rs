@@ -1502,6 +1502,33 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
                     quic::api_spec::conn_fed::lemma_fed_kept(v0.h3s.conn, self.s.view().conn, None, 0);
                 }
             }
+            // Closed teardown: the teardown the retired connection holds, freed whole.
+            let ghost h1 = self.s.view();
+            let ghost d1 = h1.conn;
+            proof {
+                self.s.lemma_wf();
+                assert(forall|k: PacketKind| #[trigger] c1.v_crypto_held(k) == 0);
+                assert(d1.v_closed_retired());
+                lemma_bpump_le(self.s.mem_len());
+            }
+            self.s.free_closed(Tracked(b));
+            proof {
+                let d2 = self.s.view().conn;
+                lemma_crypto_kept_trans(d2, d1, v0.h3s.conn);
+                quic::conn::lemma_cids_by_trans(v0.h3s.conn, d1, d2, Seq::empty());
+                if v0.h3s.conn.v_closed_retired() {
+                    quic::api_spec::conn_vocab::unfold::lemma_unfold_v_updates_spec(d1);
+                    quic::api_spec::conn_vocab::unfold::lemma_unfold_v_updates_spec(d2);
+                    crate::ended::lemma_swept_same(SpecQuicServer { h3s: h1, ..v0 }, SpecQuicServer { h3s: self.s.view(), ..v0 });
+                }
+                quic::api_spec::conn_on::lemma_on_kept(d1, d2);
+                quic::api_spec::conn_on::lemma_on_trans(v0.h3s.conn, d1, d2);
+                assert(quic::api_spec::conn_fed::conn_fed(v0.h3s.conn, d2, None, 0)) by {
+                    reveal(quic::conn::conn_rec_kept);
+                    quic::api_spec::conn_fed::lemma_fed_kept(d1, d2, None, 0);
+                    quic::api_spec::conn_fed::lemma_fed_trans(v0.h3s.conn, d1, d2, None, 0, 0);
+                }
+            }
         } else {
             proof {
                 lemma_keeps_later_refl(v0.h3s.conn);

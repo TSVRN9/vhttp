@@ -897,7 +897,7 @@ pub open spec fn conn_step_on_timeout(old: SpecConn, new: SpecConn, now: u64, ra
     &&& conn_ended_less(old, new)
     &&& conn_owed_kept(old, new)
     // N7 (COORD-R3): the paths held (api_spec/conn_paths.rs).
-    &&& conn_paths_kept(old, new)
+    &&& conn_paths_timer(old, new, rand)
     &&& conn_paths_timed(old, new)
     &&& crate::api_spec::echoes::echoes_out(old, new, None)
     // N9 (SCT-R10): the CIDs issued grow by the op's draws only (conn/cid_log.rs).
