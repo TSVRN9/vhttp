@@ -4,7 +4,12 @@
 #![allow(unused_imports)]
 use vstd::prelude::*;
 
+use crate::decided::{agrees, all_there, decided};
 use crate::doomed::{doom, doom_at, doomed, named, parted, unfated};
+#[cfg(verus_keep_ghost)]
+use crate::home_ack::{apart_all, flew_as, lemma_flown_pkt, lemma_pkt_flown, stands};
+use crate::recs::{flights, recorded, tied};
+use quic::api_spec::ld_sent::elic;
 use crate::home_judged::{judged_in_run, one_run, seen_in_run};
 use crate::ruling::picks_in;
 use crate::strip::is_rec;
@@ -17,7 +22,11 @@ use quic::api::recovery::{controller_takes, loss_delay_spec};
 use quic::api_spec::conn_api::{SpecPathRtt, SpecRecBatch, SpecRecovery};
 #[cfg(verus_keep_ghost)]
 use quic::api_spec::ld_fold::detects;
-use quic::api_spec::ld_run::{LdAct, LdRun, LdState};
+use quic::api_spec::ld_run::{ld_ok, rfc_lost, sents, LdAct, LdRun, LdState};
+#[cfg(verus_keep_ghost)]
+use quic::api_spec::ld_thm::same_packet;
+#[cfg(verus_keep_ghost)]
+use quic::api_spec::ld_fate::{holds, lemma_flying_sent, sent_in};
 use quic::datagram::PathId;
 use quic::payload::PacketKind;
 
@@ -152,11 +161,11 @@ pub open spec fn spent(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, k: Pac
         && loser(h, cfg, l, a, m, x) is None && due_lost(h, cfg, l, a, m, x)
 }
 
-/// A space that was looked at in this way has no packet left that is due and not acknowledged: what a loss pass leaves (RFC 9002 §6.1,
+/// A space that was looked at in this way has no packet left in flight that is due and not acknowledged: what a loss pass leaves (RFC 9002 §6.1,
 /// A.10).
 pub open spec fn swept(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>) -> bool {
     forall|i: int| #![trigger pkts(h, a)[i]] 0 <= i < pkts(h, a).len() && spent(h, cfg, l, a, pkts(h, a)[i].k) && due_now(h, cfg, l, a, pkts(h, a)[i])
-        && !is_acked(a, pkts(h, a)[i].k, pkts(h, a)[i].pn) ==> is_lost(a, pkts(h, a)[i].k, pkts(h, a)[i].pn)
+        && pkts(h, a)[i].counts && !is_acked(a, pkts(h, a)[i].k, pkts(h, a)[i].pn) ==> is_lost(a, pkts(h, a)[i].k, pkts(h, a)[i].pn)
 }
 
 /// A list that ends with a clock read, a packet or a datagram sent is swept: no look before it counts.
@@ -205,7 +214,7 @@ pub proof fn lemma_swept_calm(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>,
         reveal_with_fuel(rtt, 2);
     }
     assert forall|i: int| 0 <= i < pkts(h, c).len() && spent(h, cfg, l, c, (#[trigger] pkts(h, c)[i]).k) && due_now(h, cfg, l, c, pkts(h, c)[i])
-        && !is_acked(c, pkts(h, c)[i].k, pkts(h, c)[i].pn) implies is_lost(c, pkts(h, c)[i].k, pkts(h, c)[i].pn) by {
+        && pkts(h, c)[i].counts && !is_acked(c, pkts(h, c)[i].k, pkts(h, c)[i].pn) implies is_lost(c, pkts(h, c)[i].k, pkts(h, c)[i].pn) by {
         let z = pkts(h, a)[i];
         let (m, x) = choose|m: int, x: Pkt| #![trigger loses(c, m, x)] loses(c, m, x) && x.k == z.k && pkts(h, c).contains(x) && still_between(c, m, c.len() - 1)
             && loser(h, cfg, l, c, m, x) is None && due_lost(h, cfg, l, c, m, x);
@@ -234,6 +243,65 @@ pub proof fn lemma_swept_calm(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>,
     }
 }
 
+/// What a loss pass leaves, said of the acts: where they say what recovery has (`home_ack::stands`), its largest acknowledged and delay
+/// are theirs, and no packet in flight of space `k` is past a threshold, every packet of `k` that left in flight and is due was
+/// acknowledged or declared lost.
+pub proof fn lemma_pass_sweeps(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, r: LdRun, i: int, m: Map<PathId, Addr>, p: PathId, x: Addr, k: PacketKind)
+    requires
+        stands(h, a, r, i, m, p, x),
+        r.at(i).v.space_gen[sp(k)] == 0,
+        r.at(i).la[sp(k)] == top_named(frames_in(h, a), k),
+        r.at(i).la[sp(k)] is Some ==> forall|y: int| 0 <= y < r.at(i).fl[sp(k)].len() ==> !rfc_lost(
+            #[trigger] r.at(i).fl[sp(k)][y],
+            r.at(i).la[sp(k)]->0,
+            time_of(h, a),
+            loss_delay_spec(rtt(h, cfg, l, a, current_path(h, cfg, l, a))),
+        ),
+    ensures
+        forall|j: int| 0 <= j < pkts(h, a).len() && (#[trigger] pkts(h, a)[j]).k == k && pkts(h, a)[j].counts && due_now(h, cfg, l, a, pkts(h, a)[j])
+            ==> decided(a, k, pkts(h, a)[j].pn),
+{
+    assert forall|j: int| 0 <= j < pkts(h, a).len() && (#[trigger] pkts(h, a)[j]).k == k && pkts(h, a)[j].counts && due_now(h, cfg, l, a, pkts(h, a)[j])
+        implies decided(a, k, pkts(h, a)[j].pn) by {
+        let z = pkts(h, a)[j];
+        let n = lemma_pkt_flown(h, a, j);
+        assert(a.take(a.len() as int) =~= a);
+        assert(ld_ok(r) && 0 <= i <= r.steps.len() && agrees(a, r, i) && apart_all(pkts(h, a)) && sents(r.steps.take(i)) == sents(r.steps)
+            && tied(sents(r.steps), flights(h, a), m)) by {
+            reveal(stands);
+        }
+        assert(n < sents(r.steps).len() && recorded(sents(r.steps)[n], flights(h, a)[n], m)) by {
+            reveal(tied);
+        }
+        assert(sent_in(r, i, k, z.pn)) by {
+            assert(sents(r.steps.take(i))[n].0 == k && sents(r.steps.take(i))[n].1.pn == z.pn);
+        }
+        assert(all_there(a, r, i)) by {
+            reveal(agrees);
+        }
+        if !decided(a, k, z.pn) {
+            let fl = r.at(i).fl[sp(k)];
+            assert(holds(fl, z.pn));
+            let y = choose|y: int| 0 <= y < fl.len() && (#[trigger] fl[y]).pn == z.pn;
+            let v = lemma_flying_sent(r, i, k, z.pn);
+            assert(same_packet(sents(r.steps)[v].1, fl[y]));
+            assert(v < flights(h, a).len() && recorded(sents(r.steps)[v], flights(h, a)[v], m) && elic(flights(h, a)[v].p)) by {
+                reveal(tied);
+            }
+            let j2 = lemma_flown_pkt(h, a, v);
+            assert(pkts(h, a)[j2].k == k && pkts(h, a)[j2].pn == z.pn);
+            assert(j2 == j) by {
+                if j2 < j {
+                    assert(!(pkts(h, a)[j2].k == pkts(h, a)[j].k && pkts(h, a)[j2].pn == pkts(h, a)[j].pn));
+                } else if j < j2 {
+                    assert(!(pkts(h, a)[j].k == pkts(h, a)[j2].k && pkts(h, a)[j].pn == pkts(h, a)[j2].pn));
+                }
+            }
+            assert(fl[y].time == z.time);
+        }
+    }
+}
+
 /// A looked and swept list stays looked with the losses of another look, each of a packet that was not lost and that no frame declared so.
 pub proof fn lemma_looked_look(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, b: Seq<Act>)
     requires
@@ -248,6 +316,7 @@ pub proof fn lemma_looked_look(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>
             &&& loser(h, cfg, l, a + b, n, y) is None
             &&& !is_lost(a, y.k, y.pn)
             &&& !is_acked(a, y.k, y.pn)
+            &&& y.counts
             &&& due_lost(h, cfg, l, a + b, n, y) ==> due_now(h, cfg, l, a, y)
             &&& pkts(h, a).contains(y)
         },

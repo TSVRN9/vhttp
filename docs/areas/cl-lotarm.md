@@ -31,15 +31,20 @@ follows before the next clock read. `critic::order::lemma_late_timer_rejects` re
   same time and delay declares nothing (`theorem_one_pass_rfc9002_6_1`).
 - **The reduction for every unit** (`home_look::lemma_looked_look`): a list that is `looked` and `swept` stays looked with the losses of
   another look. `swept`: a space where a look declared a due packet lost, since the last clock read, packet or datagram, has no due packet
-  left that is neither acknowledged nor lost. (The first form did not leave the acknowledged out, so no list with an old acknowledged
-  packet met it.) The unit has to say that what its look declares was neither. So `looked` is proved over a life once `swept` is carried with it.
+  left that left in flight and is neither acknowledged nor lost. (The first forms did not leave out the acknowledged, nor the packets that
+  carry ACK alone and that recovery never had, so no list with an old one of either met it.) The unit has to say that what its look
+  declares was neither.
+- **The pass, said of the acts** (`home_look::lemma_pass_sweeps`): where the acts say what recovery has (`home_ack::stands`), its largest
+  acknowledged and delay are theirs, and no packet in flight of a space is past a threshold, every packet of that space that left in flight
+  and is due was acknowledged or declared lost. So `looked` is proved over a life once `swept` is carried with it.
 
 ## Left
 1. `swept` over a life's acts, by kind of unit. Had already: a read, a packet or a datagram sent ends the window
    (`lemma_swept_ended`), and the controller's acts and a probe timeout keep it where the current path stays (`lemma_swept_calm`; a path
    whose check has just failed is left at the next act, so each unit has to say that of its acts). To show:
-   - a timer unit: its pass leaves no due packet of its space (`theorem_one_pass`'s ground, `first_lost`), said of the acts: the packets
-     outstanding are recovery's flights (`home_ack::stands`), and the delay the acts' (`home_slot`).
+   - a timer unit: `lemma_pass_sweeps` at the loss step's end. Still to give it: `stands` there (`home_fired::lemma_paused_stands`), the
+     largest acknowledged of the pass's space (`lemma_paused_slot` says 1-RTT's) and the delay (`sync`), and that the pass left no packet
+     past a threshold (`first_lost` with what it took).
    - a transmit: an eviction with a due packet happens only at a connection that was not `ready`, after which `timers_first` has no timer
      unit follow and `theorem_one_lot` no second eviction before a send; `swept` there may need the form "no due packet, or neither can
      come". Evicted packets that are not due are no `one_look` partner at all.
