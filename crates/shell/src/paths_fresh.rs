@@ -1116,4 +1116,38 @@ pub proof fn lemma_split_tables(h: Seq<Ev>, cfg: SpecConfig, l: Life, old: SpecS
     reveal(split_facts);
 }
 
+/// A unit that leaves the table no new path starts none in recovery: each has its controller there already (`held::rec_paths`).
+#[verifier::spinoff_prover]
+pub proof fn lemma_known_no_start(old: SpecConn, new: SpecConn)
+    requires
+        quic::api::conn::conn_inv(old),
+        quic::api::conn::conn_inv(new),
+        ld_ok(new.ld),
+        new.ld.grew(old.ld),
+        forall|x: PathId| #[trigger] new.paths.paths.has(x) ==> old.paths.paths.has(x),
+    ensures
+        no_path(old.ld, new.ld),
+{
+    let r = new.ld;
+    assert forall|z: PathId| #[trigger] r.now_state().v.cc.contains_key(z) implies old.ld.now_state().v.cc.contains_key(z) by {
+        let ids = new.paths.paths.ids();
+        assert(slots(ids).contains(z)) by {
+            reveal(quic::api::conn::conn_inv);
+            reveal(quic::api_spec::held::rec_paths);
+        }
+        let k = choose|k: int| 0 <= k < slots(ids).len() && slots(ids)[k] == z;
+        let x = ids[k];
+        assert(z == path_slot(x));
+        assert(new.paths.paths.has(x));
+        assert(old.paths.paths.has(x));
+        let was = old.paths.paths.ids();
+        let n = choose|n: int| 0 <= n < was.len() && was[n] == x;
+        assert(slots(was)[n] == z);
+        assert(slots(was).contains(z));
+        reveal(quic::api::conn::conn_inv);
+        reveal(quic::api_spec::held::rec_paths);
+    }
+    lemma_no_start(old.ld, r);
+}
+
 }

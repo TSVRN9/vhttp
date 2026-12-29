@@ -24,6 +24,8 @@ use crate::paths_pumped::{lemma_pg_of, lemma_pg_queued, pg_case, pg_of};
 use crate::paths_q::queue_ok;
 use crate::paths_fresh::new_of;
 #[cfg(verus_keep_ghost)]
+use crate::paths_fresh::lemma_known_no_start;
+#[cfg(verus_keep_ghost)]
 use crate::paths_fresh::{lemma_new_agree, lemma_split_tables, split_facts};
 #[cfg(verus_keep_ghost)]
 use crate::paths_valid::lemma_paths_same;
@@ -299,7 +301,6 @@ pub open spec fn heard_case(run: Seq<SpecServer>, units: Seq<Unit>, i: int, c: C
     &&& units[i] is Datagram
     &&& hears(old, units[i], new, c)
     &&& new.slots[c].addrs == old.slots[c].addrs
-    &&& no_path(old.slots[c].q.h3s.conn.ld, new.slots[c].q.h3s.conn.ld)
     &&& new.slots[c].addrs.contains_key(path_slot(old.slots[c].q.h3s.conn.paths.paths.active_spec()))
 }
 
@@ -808,6 +809,7 @@ pub proof fn lemma_dg_of(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<Sp
     assert(ledger(h, b, r, o, m) && ld_ok(r)) by {
         lemma_begun_ledger(h, e, r, b, xs, m);
     }
+    lemma_dg_no_path(h, cfg, run, units, i, c);
     lemma_counted_elic(h, b, r, m);
     lemma_dg_keys(h, cfg, ls, run, units, i + 1, c);
     lemma_dg_from(h, cfg, run, units, i, c);
@@ -957,6 +959,39 @@ proof fn lemma_dg_new_slot(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, un
     lemma_slot_apart(h, cfg, run, units, i, c);
     lemma_slot_apart(h, cfg, run, units, i + 1, c);
     lemma_slot_inv(h, cfg, run, units, i, c);
+}
+
+/// A delivery that leaves the slot's addresses starts no path in recovery (`paths_fresh::lemma_known_no_start`).
+#[verifier::spinoff_prover]
+proof fn lemma_dg_no_path(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, i: int, c: ConnId)
+    requires
+        server_ok_run(h, cfg, run, units),
+        0 <= i < units.len(),
+        heard_case(run, units, i, c),
+        run[i].slots.contains_key(c),
+        run[i + 1].slots.contains_key(c),
+        run[i].slots[c].q.h3s.conn.v_phase_spec() is Open,
+        run[i + 1].slots[c].q.h3s.conn.v_phase_spec() is Open,
+        ld_ok(run[i + 1].slots[c].q.h3s.conn.ld),
+        run[i + 1].slots[c].q.h3s.conn.ld.grew(run[i].slots[c].q.h3s.conn.ld),
+    ensures
+        no_path(run[i].slots[c].q.h3s.conn.ld, run[i + 1].slots[c].q.h3s.conn.ld),
+{
+    hide(server_ok_run);
+    assert(run.len() == units.len() + 1) by {
+        reveal(server_ok_run);
+    }
+    lemma_slot_apart(h, cfg, run, units, i, c);
+    lemma_slot_apart(h, cfg, run, units, i + 1, c);
+    lemma_slot_inv(h, cfg, run, units, i, c);
+    let (old, new) = (run[i].slots[c], run[i + 1].slots[c]);
+    lemma_conn_paths(old.q.v_conn_spec());
+    lemma_conn_paths(new.q.v_conn_spec());
+    assert forall|x: PathId| #[trigger] new.q.h3s.conn.paths.paths.has(x) implies old.q.h3s.conn.paths.paths.has(x) by {
+        assert(new.addrs.contains_key(x));
+        assert(old.addrs.contains_key(x));
+    }
+    lemma_known_no_start(old.q.h3s.conn, new.q.h3s.conn);
 }
 
 /// `lemma_dg_of` of a datagram on a path that the slot did not have (`paths_fresh::lemma_new_half`).
