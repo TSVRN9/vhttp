@@ -1116,6 +1116,7 @@ pub proof fn sat_qs_pump(c: SpecConn, t: SpecTls, now: u64, r: SpecRand) -> (q: 
     }
     reveal(pump_step);
     lemma_ext_refl(q.log);
+    reveal(quic::api_spec::numbered::shut_kept);
     crate::api_spec::qs_acts::lemma_no_rx_refl(q.log);
     crate::qsg::kp::lemma_frames_refl(c);
     tls::rfc8446_run::lemma_fed_none(t, r.tls);

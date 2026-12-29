@@ -153,6 +153,7 @@ proof fn lemma_drained_passes(w: PassCx, m: SpecConn, off: nat, kp: Option<SpecK
 {
     let inv = |x: SpecConn| drained_by(m, x, None);
     assert(inv(m)) by {
+        reveal(quic::api_spec::numbered::shut_kept);
         assert(conn_close_kept(m, m));
         assert(conn_ended_less(m, m));
     }

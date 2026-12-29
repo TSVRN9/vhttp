@@ -1503,6 +1503,18 @@ impl SpecConn {
             ==> n.v_tx_live(k)) by {}
     }
 
+    /// A record processed (`count_record`) keeps them too.
+    pub proof fn lemma_counted_tx(o: SpecConn, n: SpecConn)
+        requires
+            crate::api_spec::conn_record::conn_step_counted(o, n),
+        ensures
+            n.v_tx_frozen(o),
+            n.v_tx_pns_same(o),
+    {
+        assert forall|k: PacketKind| (#[trigger] n.v_sent(k)).largest_acked_spec() == o.v_sent(k).largest_acked_spec() && (o.v_tx_live(k)
+            ==> n.v_tx_live(k)) by {}
+    }
+
     /// The spaces took no packet number since `o`.
     pub open spec fn v_tx_pns_same(&self, o: SpecConn) -> bool {
         forall|k: PacketKind| #[trigger] self.v_sent(k).next_pn_spec() == o.v_sent(k).next_pn_spec()

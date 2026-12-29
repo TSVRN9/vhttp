@@ -913,6 +913,9 @@ pub proof fn lemma_still_shut(old: SpecQuicServer, new: SpecQuicServer, t: u64)
         // Only a Closed connection moves, and one stays Closed.
         lemma_still_ends(old, new, t);
         reveal(quic::api_spec::numbered::shut_kept);
+    } else if crate::api::qs_count_step(old, new) {
+        // A record processed: no phase and no space moves.
+        quic::api_spec::numbered::lemma_shut_counted(a, b);
     } else if exists|ev: Seq<AppEvent>| #[trigger] qs_goaway_step(old, new, ev) {
         reveal(h3s_step_shutdown);
         quic::api_spec::numbered::lemma_shut_kept(a, b);

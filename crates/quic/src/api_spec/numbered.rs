@@ -172,6 +172,17 @@ pub proof fn lemma_shut_backlog(o: SpecConn, n: SpecConn)
     SpecConn::lemma_backlog_tx(o, n);
 }
 
+/// Nor does a record processed (`count_record`).
+pub proof fn lemma_shut_counted(o: SpecConn, n: SpecConn)
+    requires
+        crate::api_spec::conn_record::conn_step_counted(o, n),
+    ensures
+        shut_kept(o, n),
+{
+    reveal(shut_kept);
+    SpecConn::lemma_counted_tx(o, n);
+}
+
 pub proof fn lemma_shut_trans(a: SpecConn, b: SpecConn, c: SpecConn)
     requires
         shut_kept(a, b),
