@@ -623,6 +623,13 @@ impl LocalCids {
         self.max_sent
     }
 
+    pub fn max_sent(&self) -> (r: u64)
+        ensures
+            r == self.max_sent_spec(),
+    {
+        self.max_sent
+    }
+
     pub closed spec fn pending_spec(&self) -> Seq<u64> {
         self.pending@
     }

@@ -3067,7 +3067,8 @@ impl Connection {
         //# changes made during that processing.
         proof { Connection::lemma_admitted(*old(self), b2, g); }
         let hs = matches!(p.kind, PacketKind::Handshake);
-        let r = self.on_packet_b(path, p, now, rand, Tracked(bud), Ghost(cx), Ghost(i));
+        let mut may = false;
+        let r = self.on_packet_b(path, p, now, rand, Tracked(bud), Ghost(cx), Ghost(i), &mut may);
         let ghost e1 = if r is Err || !(self.phase_spec() is Open) {
             choose|e: Seq<RxRecEv>| #[trigger] Connection::rx_frames_work(b2, *self, e, cx, i, false)
         } else {
@@ -3083,7 +3084,7 @@ impl Connection {
         if r.is_err() || !matches!(self.lc.phase(), Phase::Open) {
             let ghost b3 = *self;
             let ghost a3 = bud.asked();
-            self.shut_gated_b(r, hs, Tracked(bud), Ghost(*old(self)), Ghost(b2), Ghost(p0), Ghost(path), Ghost(datagram_len), Ghost(first), Ghost(e_add), Ghost(e1), Ghost(cx), Ghost(i));
+            self.shut_gated_b(r, may, hs, Tracked(bud), Ghost(*old(self)), Ghost(b2), Ghost(p0), Ghost(path), Ghost(datagram_len), Ghost(first), Ghost(e_add), Ghost(e1), Ghost(cx), Ghost(i));
             proof { Connection::lemma_asks_ended(*old(self), old(bud).asked(), b2, a2, b3, a3, *self, bud.asked(), p0@); }
             return None;
         }
@@ -3186,6 +3187,7 @@ impl Connection {
         Tracked(bud): Tracked<&mut Budget>,
         Ghost(cx): Ghost<RxCx>,
         Ghost(i): Ghost<int>,
+        may: &mut bool,
     ) -> (r: Result<(), u64>)
         requires
             cx.rand == rand@,
@@ -3267,7 +3269,7 @@ impl Connection {
             assert(eliciting == crate::payload::frames_elicit(p@.frames)) by { lemma_elicit_view(frames@); }
             assert(non_probing == !crate::api_spec::conn_paths::frames_probe(p@.frames)) by { lemma_probe_view(frames@); }
         }
-        let f = self.on_frames_b(k, path, dcid.as_slice(), frames, now, rand, Tracked(bud), Ghost(cx), Ghost(i));
+        let f = self.on_frames_b(k, path, dcid.as_slice(), frames, now, rand, Tracked(bud), Ghost(cx), Ghost(i), may);
         let ghost s1 = *self;
         let ghost e1 = choose|e: Seq<RxRecEv>| #[trigger] Connection::rx_frames_work(*old(self), s1, e, cx, i, f is Ok);
         proof {
@@ -3644,6 +3646,7 @@ impl Connection {
         Tracked(bud): Tracked<&mut Budget>,
         Ghost(cx): Ghost<RxCx>,
         Ghost(i): Ghost<int>,
+        may: &mut bool,
     ) -> (r: Result<(), u64>)
         requires
             cx.rand == rand@,
@@ -3781,6 +3784,13 @@ impl Connection {
             if let Err(c) = &r {
                 proof { lemma_packet_refused(old(self).out_log(), cx.packets[i], x, *c); }
                 proof { Connection::lemma_frames_false(*old(self), *self, evs, cx, i, r is Ok); }
+                // An ACK of a number never sent (§13.1) and the retirement of the ID its own packet went to (§19.16) need not
+                // close (`master::may_pass`, `frame_why`); a number past every ID sent must.
+                *may = *c == PROTOCOL_VIOLATION && match &f {
+                    Frame::Ack(_) => true,
+                    Frame::RetireConnectionId(q) => *q <= self.local_cids.max_sent(),
+                    _ => false,
+                };
                 return r;
             }
             if !matches!(self.lc.phase(), Phase::Open) {
