@@ -3426,6 +3426,10 @@ impl Connection {
             lemma_transmit_pn_max(o, m, r->0@);
         }
         if now < u64::MAX && o.timers_later(now) {
+            assert(o.lc.wf()) by {
+                reveal(parts::wf_parts);
+            }
+            o.lc.lemma_close_owed();
             Connection::lemma_closing_later(o, m, now);
         }
     }
@@ -3484,7 +3488,8 @@ impl Connection {
         requires
             o.phase_spec() is Closing,
             o.timers_later(n),
-            c.lc.phase_spec() is Closed || (c.lc.phase_spec() is Closing && c.lc.deadline_spec() == o.lc.deadline_spec()),
+            c.lc.phase_spec() is Closed || (c.lc.phase_spec() is Closing && (c.lc.deadline_spec() == o.lc.deadline_spec()
+                || (o.lc.deadline_spec() matches Some(d) && c.lc.deadline_spec() matches Some(x) && d <= x))),
             c.expiries_kept(o),
             Connection::tx_frame(Connection { now: c.now, polled: Ghost(Seq::empty()), ..o }, c),
         ensures
