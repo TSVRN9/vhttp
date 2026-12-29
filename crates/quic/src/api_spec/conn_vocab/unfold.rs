@@ -632,6 +632,7 @@ pub proof fn lemma_unfold_v_dgram_took(this: SpecConn, o: SpecConn, path: PathId
                 && ps[i].pn == ps[j].pn)
             &&& crate::api_spec::ld_frames::ld_frames(o.ld, this.ld, crate::api_spec::ld_frames::taken_kinds(ps, took), this.now, this.v_peer_ack_tp_spec())
             &&& this.lc.idle == idle_after(o.lc.idle, took.contains(true), this.now)
+            &&& crate::api_spec::ld_resp::dgram_moved(o.ld, this.ld, o.paths.paths, this.paths.paths, o.hs.hs_path, path, ps, took, this.now, this.v_peer_ack_tp_spec())
         }),
 {
     reveal(SpecConn::v_dgram_took);

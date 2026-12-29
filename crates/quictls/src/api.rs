@@ -1283,6 +1283,7 @@ proof fn sat_qs_receive_ends(old: SpecQuicServer, s1: SpecQuicServer, new: SpecQ
         quic::conn::conn_ld_ok(old.h3s.conn) && quic::conn::conn_ld_ok(new.h3s.conn),
         quic::api_spec::conn_fed::trs_lawful(old.v_conn_spec()),
         quic::api_spec::conn_fed::trs_lawful(new.v_conn_spec()),
+        new.v_conn_spec().v_phase_spec() is Open ==> quic::api_spec::conn_fed::hs_validated(new.v_conn_spec()),
     ensures
         receive_step(old, d, path, now, r, new, Seq::empty()),
 {

@@ -2236,6 +2236,17 @@ impl Connection {
     // reveals it or calls one of these.
     // -------------------------------------------------------------------------
 
+    /// RFC 9000 §8.1, for row mm-rec-paths: a Handshake packet recorded, the handshake's path is validated.
+    proof fn lemma_hs_seen_validated(c: Connection)
+        requires
+            c.wf(),
+            c.recv(PacketKind::Handshake).received_pns() != Set::<u64>::empty(),
+        ensures
+            c.paths.state_spec(c.hs_path) is Validated,
+    {
+        reveal(parts::wf_epoch);
+    }
+
     /// `wf_parts`'s body, for the fns that read several of its conjuncts.
     proof fn lemma_parts_facts(c: Connection)
         requires
