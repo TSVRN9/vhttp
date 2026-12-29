@@ -55,6 +55,12 @@ connection that is not open stays as it was over `receive`, `on_timeout`, `pump_
 `qsg::unheard::lemma_undisturbed_transmit`), or `shut_went`'s PTO only "does not grow" and `3·pto` at the send need not cover `kept_for`;
 (3) `kept_till` with that later end from the send's unit to the drop.
 
+State on `cl-goneshut-closes`: (1) is `quictls::shut::lemma_sent_restarts` and (2) is `quictls::qsg::cuts::lemma_call_unsampled`, both verified
+and uncalled (`proof-callers.sh` is red there for that alone, so it is not to be merged). (3) has two parts. The carrying exists:
+`gone_kept::lemma_kept_on` takes any end. Missing: that the probe timeout at the send is no less than the one `ended_for`/`kept_for` count
+(from (2)); and a fact over the run, as `gone_first::took_whole` is for a packet, that names the act of the first close sent and says the life
+was kept three PTOs from its time, threaded to the theorem, with the predicate that narrows `gone_excused`.
+
 ## Left of a failed handshake (still excused)
 
 - A packet of the datagram TLS failed on carried an ACK, a PATH_RESPONSE or a NEW_CONNECTION_ID that retires: what those
