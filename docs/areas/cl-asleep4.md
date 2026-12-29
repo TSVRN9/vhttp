@@ -86,6 +86,16 @@ quictls promises a closing connection that drains only `token_told` (`resets::dr
 then `said_acts` records the `Reset` for Closing too, with `client_reset`, `own_reset`, `reset_out`, `drain_told`, `h3_run` and `closed_h3`
 following. Once that holds, every Draining connection is `closed_by_them` and owes no `Close`, spaces left out included.
 
+Tried (2026-12-29), stopped, no code changed. Two obstacles:
+1. `quic` cannot promise `reset_told` for a closing connection from `conn_inv`: the frames and connection IDs it reads it off are tied (`rfc_conn::q_tied`)
+   while the connection is open only. Dropping `lemma_reset_told`'s `Open` requirement fails at its `assert(peer_tied(..) && rets_tied(..))`. Needs a clause of
+   `conn_tied` for `Closing` (each ID held was given by a received frame and not retired), kept by every operation; `used_sent` already holds in every phase.
+2. In `shell`, `gone_reset::lemma_reset_drains` says the unit that ended a connection with a `Reset` took it from open to draining, which would be false;
+   `gone_lift::why_state` and `gone_first` read it.
+Recording the act changes no statement text, but other clauses then apply to that life: `master::gone_kept` and `gone_took` lose the excuse
+`token_came && !was_reset` (`master/gone.rs`), `errors.rs` allows `NO_ERROR` through `closed_by_them` and lifts `must_close`'s demand, and
+`sent.rs` forbids any later send (`after_theirs`, `!was_reset`).
+
 `quic` itself puts a close in every live space (`lifecycle::close_spaces`: all live ones until the handshake is complete, then 1-RTT);
 `close_carries_at` promises only the highest. So item 1's last case is a gap in the promise, not in what the server does.
 
