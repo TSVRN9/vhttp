@@ -19,7 +19,7 @@ fn pkt(kind: PacketKind, dcid: &[u8], pn: u64, frames: Vec<Frame>) -> PlainPacke
 fn flight() -> Connection {
     let first = || pkt(PacketKind::Initial, &S1, 0, vec![Frame::Crypto { offset: 0, data: vec![1; 100] }]);
     let mut c = Connection::accept_b(&first(), 1200, 0, 0, &rnd(1), &ltp(), Tracked::assume_new()).unwrap();
-    c.on_datagram_b(0, 1200, vec![first()], None, 0, &rnd(1), Tracked::assume_new());
+    c.on_datagram_b(0, 1200, vec![first()], None, 0, &rnd(1), true, Tracked::assume_new());
     c.crypto_write_b(PacketKind::Initial, &[7; 90], Tracked::assume_new());
     c.crypto_write_b(PacketKind::Handshake, &[9; 700], Tracked::assume_new());
     c
@@ -65,7 +65,7 @@ fn sent_again_at_its_own_level() {
     }
     assert!(sent > 1, "an Initial probe");
     let f = Frame::Ack(AckFrame { largest: sent - 1, delay: 0, first_range: 0, ranges: vec![].into(), ecn: None });
-    c.on_datagram_b(0, 1200, vec![pkt(PacketKind::Initial, &rnd(1)[..8], 1, vec![f])], None, t + 10_000, &rnd(3), Tracked::assume_new());
+    c.on_datagram_b(0, 1200, vec![pkt(PacketKind::Initial, &rnd(1)[..8], 1, vec![f])], None, t + 10_000, &rnd(3), true, Tracked::assume_new());
     for _ in 0..16 {
         c.backlog_step_b(0, Tracked::assume_new());
     }
@@ -79,7 +79,7 @@ fn no_initial_after_a_handshake_packet() {
     let mut c = flight();
     assert!(drain(&mut c, 0).1.contains(&PacketKind::Initial));
     let hs = pkt(PacketKind::Handshake, &rnd(1)[..8], 0, vec![Frame::Ping]);
-    c.on_datagram_b(0, 1200, vec![hs], None, 1_000, &rnd(3), Tracked::assume_new());
+    c.on_datagram_b(0, 1200, vec![hs], None, 1_000, &rnd(3), true, Tracked::assume_new());
     let mut kinds = drain(&mut c, 1_000).1;
     for _ in 0..4 {
         let Some(t) = c.next_timeout() else { break };
@@ -96,7 +96,7 @@ fn no_initial_close_for_a_handshake_packet() {
     let mut c = flight();
     drain(&mut c, 0);
     let bad = Frame::Ack(AckFrame { largest: 1000, delay: 0, first_range: 0, ranges: vec![].into(), ecn: None });
-    c.on_datagram_b(0, 1200, vec![pkt(PacketKind::Handshake, &rnd(1)[..8], 0, vec![bad])], None, 10, &rnd(3), Tracked::assume_new());
+    c.on_datagram_b(0, 1200, vec![pkt(PacketKind::Handshake, &rnd(1)[..8], 0, vec![bad])], None, 10, &rnd(3), true, Tracked::assume_new());
     let d = c.poll_transmit_b(10, Tracked::assume_new()).expect("a close");
     assert!(d.packets.iter().any(|p| p.frames.iter().any(|f| matches!(f, Frame::ConnectionClose { .. }))));
     let kinds: Vec<_> = d.packets.iter().map(|p| p.kind).collect();

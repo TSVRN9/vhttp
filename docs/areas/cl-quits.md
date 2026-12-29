@@ -62,3 +62,8 @@ at a0c3ac1a5 (WIP), which that check does not cover.
 72762ab81 is withdrawn: `paths_kept::lemma_kept_shut` was 104% of the limit on seed 1 among the changed modules. Split at 22ac46df9, checked: the
 changed modules on seeds 0 and 1 together (984 verified), seeds 2-4 of the split module and its user, `quick.sh shell` whole on seed 0; the other
 modules' seeds 2-4 at 72762ab81.
+
+On `origin/phase-srv-int` cb67daabd (6be26028e): `linked_all` and `paths_counted` adapted to the woven ending transmit
+(`lemma_hushed_ended`, `lemma_life_ended`). Checked: `quick.sh shell` whole on seed 0, the changed modules together on seeds 1-4 (994 verified),
+544 tests of shell, quic and quictls, the cheap gates but `carryovers`, whose ratchet walks this branch's merge of phase-cl-pathact and misses
+that branch's `cl-pathfix` rows here.

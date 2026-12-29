@@ -40,7 +40,7 @@ impl Run {
         self.now += 10;
         let p = PlainPacket { kind: PacketKind::OneRtt, dcid: L0.to_vec(), scid: vec![], token: vec![], pn: self.pn, frames };
         self.pn += 1;
-        self.c.on_datagram_b(0, 1200, vec![p], None, self.now, &rnd(5), Tracked::assume_new());
+        self.c.on_datagram_b(0, 1200, vec![p], None, self.now, &rnd(5), true, Tracked::assume_new());
         for _ in 0..8 {
             self.c.backlog_step_b(0, Tracked::assume_new());
         }
@@ -97,9 +97,9 @@ fn many_held(n: usize) -> Run {
     let mut l = ltp();
     l.initial_max_streams_bidi = STREAMS;
     let mut c = Connection::accept_b(&first(), 1200, 0, 0, &rnd(1), &l, Tracked::assume_new()).unwrap();
-    c.on_datagram_b(0, 1200, vec![first()], None, 0, &rnd(1), Tracked::assume_new());
+    c.on_datagram_b(0, 1200, vec![first()], None, 0, &rnd(1), true, Tracked::assume_new());
     let hs = PlainPacket { kind: PacketKind::Handshake, dcid: L0.to_vec(), scid: C1.to_vec(), token: vec![], pn: 0, frames: vec![Frame::Ping] };
-    c.on_datagram_b(0, 1200, vec![hs], None, 10, &rnd(9), Tracked::assume_new());
+    c.on_datagram_b(0, 1200, vec![hs], None, 10, &rnd(9), true, Tracked::assume_new());
     let mut p = ptp();
     p.initial_max_data = 1 << 30;
     p.initial_max_stream_data_bidi_local = 1 << 30;

@@ -2037,11 +2037,11 @@ pub proof fn lemma_life_had(h: Seq<Ev>, cfg: SpecConfig, y: Story, j: int)
     lemma_ticks_shut(h, cfg, y.run, y.units, y.ls, j);
     lemma_keys_there(h, cfg, y.run, y.units, y.ls, j, m);
     crate::gone_idle::lemma_gone_timed(h, cfg, y, j);
-    crate::quits_told::lemma_quits_told(h, cfg, y, j);
     assert(crate::linked_all::sent_hushed(h, m.acts)) by {
         assert(server_ok_run(h, cfg, y.run, y.units) && crate::exact::lives_are(y.run, y.units, y.ls));
         crate::linked_all::lemma_hushed_lives(h, cfg, y.run, y.units, y.ls, j);
     }
+    crate::quits_told::lemma_quits_told(h, cfg, y, j);
     reveal(life_had);
 }
 

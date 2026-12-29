@@ -524,6 +524,7 @@ proof fn lemma_next_quiet(
     h: Seq<Ev>, cfg: SpecConfig, l: Life, old: SpecServer, u: Unit, new: SpecServer, w: World, w2: World, fs: Seq<Seq<Act>>, j: int, n: int)
     requires
         unit_at(h, old, u, new, w, w2),
+        !ends_here(old, u, new, w2, j),
         0 <= j < w2.ls.len(),
         kept_all(h, cfg, l, if j < w.ls.len() { fs[j] } else { Seq::empty() }),
         n == (if j < w.ls.len() { w.ls[j].acts.len() as int } else { 0 }),
@@ -549,9 +550,7 @@ proof fn lemma_next_quiet(
         lemma_kept_quiet(h, cfg, l, cut_ld(old, u->Datagram_now, new, c), new.slots[c].addrs, false, old.slots[c].q.h3s.conn.ld.steps.len() as int, b, xs,
             arbitrary(), arbitrary(), arbitrary());
     } else {
-        assert(whole_next(old, u, new, w, w2, fs)[j] == put_all(b, xs)) by {
-            reveal(whole_next);
-        }
+        lemma_put_shape(old, u, new, w, w2, fs, j);
         lemma_kept_quiet(h, cfg, l, arbitrary(), arbitrary(), false, 0, b, xs, arbitrary(), arbitrary(), arbitrary());
     }
 }
@@ -600,6 +599,12 @@ proof fn lemma_kept_other(h: Seq<Ev>, cfg: SpecConfig, l: Life, run: Seq<SpecSer
     lemma_unit_unsent(h, cfg, run, units, i, j, n);
     lemma_unit_at(h, cfg, run, units, i);
     lemma_whole_step(run, units, i);
+    assert(!ends_here(run[i], units[i], run[i + 1], w2, j)) by {
+        if ends_here(run[i], units[i], run[i + 1], w2, j) {
+            lemma_transmit_acts(h, cfg, run, units, i, j);
+            assert(w2.who[leader(w2, j)] == j);
+        }
+    }
     lemma_next_quiet(h, cfg, l, run[i], units[i], run[i + 1], w, w2, whole_of(run, units, i), j, n);
 }
 
@@ -728,6 +733,7 @@ proof fn lemma_kept_ended(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<S
             &&& m < y.n <= a.len() && ld_ok(y.r) && y.r.grew(e.ld) && tied(sents(y.r.steps), flights(run[i + 1].hist, a.take(y.n)), y.addrs)
             &&& polls_on(y.r, e.ld.steps.len() as int)
         }),
+        kept_all(h, cfg, ls[led_of(run, units, i).0.who[c]], whole_of(run, units, i)[led_of(run, units, i).0.who[c]]),
     ensures
         ({
             let (w, w2) = (led_of(run, units, i).0, led_of(run, units, i + 1).0);

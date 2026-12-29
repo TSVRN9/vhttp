@@ -309,6 +309,7 @@ proof fn lemma_burst_ended(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<
             &&& polls_on(y.r, e.ld.steps.len() as int)
             &&& forall|q: int| m <= q < a.len() ==> (#[trigger] a[q]) is Sent
         }),
+        all_burst(h, cfg, ls[led_of(run, units, i).0.who[c]], whole_of(run, units, i)[led_of(run, units, i).0.who[c]]),
     ensures
         ({
             let (w, w2) = (led_of(run, units, i).0, led_of(run, units, i + 1).0);

@@ -42,3 +42,30 @@ Handed on: mm-reset-through and mm-resent-acked (resent), mm-rec-paths (recpaths
 ## Batch 8
 
 phase-srv-int d07faac3b, then quits 586b5a44b, gone 823f0e264, recpaths bf845598b, persist 96d1111d1, on 07aa678ea.
+
+## Batch 11
+
+Merged on phase-cl-premises9 c8112a5b2 and phase-srv-int 5a3fa5aa2 (batch 10): resent 401608ff7, lostq 08c5278f4, goneids, quits 22ac46df9 and c73bd925e, close-resets
+344a3b80b, goneshut 0aa4e402a, recpaths 6ef56f54d. Not in it: cl-pathact and cl-goneids' later Readys (ebb36a32c, 5e3bafdb1).
+
+The merged tree needed (statements unchanged except where said):
+
+- quictls: the step lemmas cover a counted record (`cids::lemma_issues_count`); `lemma_went_count` reveals `renewed`.
+- shell: a dropped datagram is only said not to be `Existing` (`amps_named`): since reset-token-addr it may end in another address's token, which `unit_ok` takes.
+- shell: the woven ending transmit sends nothing twice (`linked_all::lemma_hushed_ended`).
+- shell: proofs over the cap after the merges, split or rid of the one `hide` that cost: `born_shut::lemma_was_born`, `answers`, `amps_named`, `replies::lemma_work_nearer`,
+  `gone_pn::lemma_dry`, `UnitsG::lemma_drain_end`, `server::work_rest`, `server::first_sent`.
+
+Then phase-srv-int e1526eb95 (errors_answered proved, lostq finished). Where it and this batch disagreed:
+
+- `server.rs`, `units_g/transmit.rs`: the same splits made twice; phase-srv-int's taken.
+- The server's second turn: `again` keeps this batch's `slot_due` (stronger than "a slot was touched"), and `fair::work_end` keeps `slot_due || drain_ok`.
+- `unit_turn` keeps `queue_counted` (cl-resent); lostq's `none_waiting` gives it (`server::lemma_drained_counted`).
+- `api_spec/conn_record_step.rs` was phase-srv-int's `conn_record.rs` under another name: removed.
+
+Premises of `assembly::unproved` now: `acts_left`, `lives_asleep_rest`, `resets_answered`.
+
+Run on the merged tree: quic, quictls, h3, shell whole (seed 0), cargo test (1129), ct-check, the cheap gates. Not run: seeds 1-4 on the merged tree, mutants,
+acceptance, duvet. Seeds 1-4 passed on the modules split for the cap before the merge.
+
+Do not merge claude/http3-assembly-acts-verification-m2xxxe up to 7ddcaed63 (docs/rca/2026-12-29-merge-kept-history-not-changes.md).

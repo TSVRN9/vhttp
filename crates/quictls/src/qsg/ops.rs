@@ -236,6 +236,7 @@ proof fn lemma_run_composes(v0: SpecQuicServer, m0: SpecQuicServer, now: u64, ne
     assert(crate::api_spec::qs_step::both_kept(v0.v_conn_spec(), new.v_conn_spec())) by {
         reveal(crate::api_spec::qs_step::both_kept);
     }
+    crate::api_spec::qs_nums::lemma_live_ahead(v0);
     lemma_transmit_composes(v0, now, m, new, r, out);
 }
 
@@ -323,6 +324,8 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
         ensures
             crate::api_spec::qs_credit::log_credit(self.view().tls.cfg, self.view().tls.tp, self.view().log, self.view().h3s.conn.v_out_log()),
             crate::api_spec::qs_link::rx_pkts(self.view().h3s.conn) == crate::api_spec::qs_acts::got_pkts(self.view().log),
+            // RFC 9000 §7.4: the client's parameters it goes by are those TLS has.
+            crate::api_spec::qs_view::peer_told(self.view().h3s.conn, self.view().tls),
             // RFC 9001 §4.9: which packet number spaces it gave up is told by its log.
             crate::api_spec::qs_gone::gone_told(self.view()),
             quic::conn::conn_ld_ok(self.view().h3s.conn),
@@ -681,6 +684,7 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
             final(self).wf(),
             qs_tx_kp(with_kp(m0, qs_updated(v0, now, r is Some)), now, final(self).view(), r, out),
             r is Some ==> out.len() == quic::datagram::packets_len(final(self).view().h3s.conn.v_out_log().last().packets),
+            !quic::conn::v_has_records(old(self).view().h3s.conn) ==> !quic::conn::v_has_records(final(self).view().h3s.conn),
             old(b).n() - final(b).n() <= 4 * k_h3s(),
             final(b).asked() <= old(b).asked(),
     {
@@ -721,6 +725,7 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
             r.1.wf(),
             qs_tx_kp(with_kp(old(self).view(), qs_updated(v0, now, r.0 is Some)), now, final(self).view(), r.0, r.1@),
             // Every packet logged is in the bytes.
+            !quic::conn::v_has_records(old(self).view().h3s.conn) ==> !quic::conn::v_has_records(final(self).view().h3s.conn),
             r.0 is Some ==> r.1@.len() == quic::datagram::packets_len(final(self).view().h3s.conn.v_out_log().last().packets),
             old(b).n() - final(b).n() <= x_seal(),
             sized() && S::capped() ==> final(b).asked() <= old(b).asked() + m_h3s_transmit() + MAX_DATAGRAM + m_seal(3, MAX_DATAGRAM as nat),
@@ -741,6 +746,9 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
                 lemma_transmit_facts(m0.h3s, mm.h3s, now, dv);
             }
             self.s.lemma_wf();
+        }
+        assert(!quic::conn::v_has_records(m0.h3s.conn) ==> !quic::conn::v_has_records(mm.h3s.conn)) by {
+            reveal(quic::api_spec::h3s_compose::h3s_step_transmit);
         }
         let (r, out) = match dg {
             Some(d) => {
@@ -770,6 +778,7 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
             final(self).wf(),
             r.1.wf(),
             transmit_step(old(self).view(), now, final(self).view(), r.0, r.1@),
+            !quic::conn::v_has_records(old(self).view().h3s.conn) ==> !quic::conn::v_has_records(final(self).view().h3s.conn),
             old(b).n() - final(b).n() <= x_pre() + x_seal(),
             sized() && S::capped() ==> final(b).asked() <= old(b).asked() + m_h3s_transmit() + MAX_DATAGRAM + m_seal(3, MAX_DATAGRAM as nat) + m_h3s_close(0),
     {
@@ -789,6 +798,10 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
         proof {
             self.s.lemma_wf();
             lemma_run_closed(v0, m0, now);
+        }
+        // A close takes no step of loss recovery.
+        assert(!quic::conn::v_has_records(v0.h3s.conn) ==> !quic::conn::v_has_records(m0.h3s.conn)) by {
+            reveal(quic::api_spec::conn_step::conn_step_close);
         }
         let (r, out) = self.seal(now, inputs, Ghost(v0), Tracked(b));
         proof {
@@ -813,6 +826,7 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
             final(self).wf(),
             r.1.wf(),
             transmit_step(old(self).view(), now, final(self).view(), r.0, r.1@),
+            !quic::conn::v_has_records(old(self).view().h3s.conn) ==> !quic::conn::v_has_records(final(self).view().h3s.conn),
             old(b).n() - final(b).n() <= x_qs_bytes(MAX_DATAGRAM as nat, old(self).mem_len()),
             sized() && S::capped() ==> final(b).asked() <= old(b).asked() + m_transmit(),
     {
