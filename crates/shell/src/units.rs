@@ -559,6 +559,10 @@ pub trait Units<'a>: Sized + private::Sealed {
             // the schedule's view of the backlog ring (`fair`)
             ring_grew(old(self).view().backlog, final(self).view().backlog),
             timer_left(old(self).view(), now, r, final(self).view()),
+            // no connection but the one the route names is touched; Version Negotiation touches none
+            forall|c: ConnId| #[trigger] old(self).view().slots.contains_key(c) && route_spec(old(self).view().route, d@)
+                == quic::route::SpecRoute::Existing(c) ==> (r.0 matches Some(x) ==> x == c),
+            route_spec(old(self).view().route, d@) is VersionNegotiation ==> r.0 is None,
             old(b).n() - final(b).n() <= x_datagram(d@.len() as nat, old(self).size()),
             Self::capped() ==> final(b).asked() <= old(b).asked() + m_datagram(d@.len()),
     ;
