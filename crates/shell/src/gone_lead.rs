@@ -658,6 +658,7 @@ proof fn lemma_led_unit(h: Seq<Ev>, cfg: SpecConfig, l: Life, old: SpecServer, u
     ensures
         v == w.ls[j].acts.len(),
         !(unit is Observe),
+        !(unit is Transmit),
         forall|t: int| v <= t < w2.ls[j].acts.len() ==> !((#[trigger] w2.ls[j].acts[t]) is Sent),
         first_ended(h, cfg, l, fs[j], moved(fs[j], w2.ls[j].acts[v]), old.slots[c], new.slots[c], old.last_now),
         led_pto(h, cfg, l, fs[j], moved(fs[j], w2.ls[j].acts[v]), new.slots[c]),
@@ -1027,6 +1028,8 @@ proof fn lemma_led_say(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units:
         !(run[m + 1].slots[c].q.h3s.conn.v_phase_spec() is Open),
         time_of(h, whole_of(run, units, m)[j]) == run[m].last_now,
         !(units[m] is Observe),
+        // it took a datagram, so wove no polls of its own (`ends_here` is of a transmit)
+        !(units[m] is Transmit),
     ensures
         ended_first(h, cfg, run, units, l, m, c, j, a[v]),
 {

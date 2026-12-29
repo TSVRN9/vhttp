@@ -711,7 +711,8 @@ proof fn lemma_unit_step(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, unit
     let (r0, r1) = lemma_unit_parts(h, run[m], units[m], run[m + 1], w, w1, c, j);
     lemma_has_acts(h, cfg, run, units, m, c, j);
     lemma_ender_whole(h, cfg, run, units, m, c, j);
-    lemma_put_prefix(f0, w1.ls[j].acts.skip(w.ls[j].acts.len() as int));
+    // the whole acts go on, whether or not the unit is a transmit that wove them (`ends_here`)
+    crate::gone_latest::lemma_late_grow(h, cfg, run, units, m, j);
     assert(w1.ls[j].acts =~= w.ls[j].acts + (r0 + r1));
     assert forall|v: int| 0 <= v < r1.len() implies !((#[trigger] r1[v]) is Opened) by {
         assert(is_said(r1[v]));

@@ -24,7 +24,7 @@ use crate::outs::*;
 use crate::slept::*;
 use crate::strip::*;
 #[cfg(verus_keep_ghost)]
-use crate::home_full::{goes_on, puts_all};
+use crate::home_full::{goes_on, lemma_on_put_all, puts_all};
 #[cfg(verus_keep_ghost)]
 use crate::judged_run::{ends_here, lemma_ends_shape, lemma_polls_woven, lemma_put_shape, lemma_unit_at, poll_added};
 #[cfg(verus_keep_ghost)]
@@ -1238,6 +1238,52 @@ proof fn lemma_said_woven(h: Seq<Ev>, cfg: SpecConfig, l: Life, r: LdRun, addrs:
     }
     lemma_polls_woven(r, addrs, o, f, xs, q);
     lemma_said_on(h, cfg, l, f, woven(r, addrs, true, o, f, xs), x);
+}
+
+/// The whole acts of a life go on, at the unit that ended its connection, by slight ones and what recovery's polls add: put there, or
+/// woven with the polls of a transmit that ended it (`ends_here`).
+#[verifier::spinoff_prover]
+pub proof fn lemma_ender_on(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, m: int, c: ConnId, j: int)
+    requires
+        server_ok_run(h, cfg, run, units),
+        0 <= m < units.len(),
+        run[m + 1].slots.contains_key(c),
+        !(run[m + 1].slots[c].q.h3s.conn.v_phase_spec() is Open),
+        led_of(run, units, m + 1).0.who.contains_key(c) && led_of(run, units, m + 1).0.who[c] == j,
+        0 <= j < led_of(run, units, m).0.ls.len(),
+        led_of(run, units, m).0.ls[j].acts.len() > 0,
+        ({
+            let xs = led_of(run, units, m + 1).0.ls[j].acts.skip(led_of(run, units, m).0.ls[j].acts.len() as int);
+            forall|t: int| 0 <= t < xs.len() ==> slight(#[trigger] xs[t])
+        }),
+    ensures
+        goes_on(whole_of(run, units, m)[j], whole_of(run, units, m + 1)[j], |y: Act| slight(y) || poll_added(y)),
+{
+    hide(server_ok_run);
+    let (w, w1) = (led_of(run, units, m).0, led_of(run, units, m + 1).0);
+    let xs = w1.ls[j].acts.skip(w.ls[j].acts.len() as int);
+    let f = whole_of(run, units, m)[j];
+    let q = |y: Act| slight(y) || poll_added(y);
+    lemma_ender_whole(h, cfg, run, units, m, c, j);
+    assert(puts_all(xs, q)) by {
+        reveal(puts_all);
+        assert forall|i: int, a: Seq<Act>| 0 <= i < xs.len() && !is_rec(xs[i]) implies q(#[trigger] moved(a, xs[i])) by {
+            assert(slight(xs[i]));
+        }
+    }
+    let (old, u, new) = (run[m], units[m], run[m + 1]);
+    if ends_here(old, u, new, w1, j) {
+        let d = leader(w1, j);
+        lemma_unit_at(h, cfg, run, units, m);
+        assert(j < w1.ls.len()) by {
+            reveal(crate::judged_run::unit_at);
+        }
+        lemma_ends_shape(h, old, u, new, w, w1, whole_of(run, units, m), j);
+        let o = old.slots[d].q.h3s.conn.ld.steps.len() as int;
+        lemma_polls_woven(end_ld(old, u->Transmit_now, new, d), new.slots[d].addrs, o, f, xs, q);
+    } else {
+        lemma_on_put_all(f, xs, q);
+    }
 }
 
 proof fn lemma_slight_mild(h: Seq<Ev>, xs: Seq<Act>, x: Addr)
