@@ -106,6 +106,7 @@ shell::gone_paths::lemma_paths_kept	gone_kept of a client at any number of addre
 shell::road_upto::lemma_road_rtts	the induction over the road step and the round-trip step, both still to prove (rows mm-path-act, mm-rec-paths)
 shell::road_upto::lemma_road_observe	the road step of an observed event; road_step, still to prove for the other units, takes it (row mm-path-act)
 shell::road_upto::lemma_road_stayed	the road of a client that stayed at one address; road_step, still to prove, takes it (row mm-path-act)
+shell::road_held::lemma_born_road	the road step of a new connection; road_step, still to prove, takes it (row mm-path-act)
 shell::gone_paths::lemma_held_bare	what never_held starts from: a held-back close has no reason (row mm-rec-paths)
 shell::gone_paths_took::lemma_paths_took	gone_took of a client at any number of addresses; its caller needs the views' round trips, the road and the cuts (row mm-rec-paths)
 shell::lemma_first_active	the first path is the active one until the handshake is confirmed; its caller is the held close of a client that moved (row e5-deadlines)

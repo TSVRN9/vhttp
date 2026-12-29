@@ -6,6 +6,7 @@
 //! - the round-trip step (`rtts_step`): the round trips at view `m`, given road at every view up to `m`, and round trips before.
 #![allow(unused_imports)]
 use vstd::prelude::*;
+#[cfg(verus_keep_ghost)]
 
 use crate::exact::*;
 use crate::gone_idle::lemma_strip_head;
@@ -676,7 +677,7 @@ proof fn lemma_stayed_current(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>,
 
 /// A life begins with a packet received, and so do its whole acts.
 #[verifier::spinoff_prover]
-proof fn lemma_first_of(h: Seq<Ev>, run: Seq<SpecServer>, units: Seq<Unit>, k: int, c: ConnId, a: Seq<Act>)
+pub(crate) proof fn lemma_first_of(h: Seq<Ev>, run: Seq<SpecServer>, units: Seq<Unit>, k: int, c: ConnId, a: Seq<Act>)
     requires
         world_ok(run[k], led_of(run, units, k).0),
         wholes(led_of(run, units, k).0.ls, whole_of(run, units, k)),
@@ -704,7 +705,7 @@ proof fn lemma_first_of(h: Seq<Ev>, run: Seq<SpecServer>, units: Seq<Unit>, k: i
 
 /// The slot of an open connection has an address for its active path.
 #[verifier::spinoff_prover]
-proof fn lemma_active_address(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, k: int, c: ConnId)
+pub(crate) proof fn lemma_active_address(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, k: int, c: ConnId)
     requires
         run_ok(h, cfg, run, units),
         0 <= k <= units.len(),

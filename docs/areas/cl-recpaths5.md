@@ -122,3 +122,10 @@ At `lemma_held_bare`: `quick.sh` on `shell/{gone_paths,gone_paths_took}` (seed 0
 - `road_view`'s second case: a path the acts hold failed, whose timers the server has not run. `receive` is not shown to run them
   first, so this is assumed to be the path the acts are on.
 `quiet_windows_upto`, `open_carried_upto` (new paths, pumps of a kept datagram) stay as in `cl-recpaths.md`.
+
+## Active path held, and births (2026-12-29)
+
+- `road_held::lemma_hold_upto`: at every view each slot's connection holds its active path (`holds_active`), from `run_ok` alone. It needed
+  strengthened specs: `timeout_step` ensures `trs_lawful`; the shell's calls (`send_response`, `send_body`, `goaway`, `end`, `retire`) and the
+  reset candidate ensure the paths unchanged.
+- `road_held::lemma_born_road`: a connection's first unit gives `road_view` at the view after it.

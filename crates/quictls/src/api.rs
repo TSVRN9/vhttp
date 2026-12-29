@@ -177,6 +177,7 @@ pub open spec fn qs_retire_step(old: SpecQuicServer, new: SpecQuicServer) -> boo
     &&& quic::api_spec::conn_fed::conn_fed(old.v_conn_spec(), new.v_conn_spec(), None, 0)
     // N7 (COORD-R3): the paths kept.
     &&& quic::api_spec::conn_paths::conn_paths_kept(old.v_conn_spec(), new.v_conn_spec())
+    &&& new.v_conn_spec().paths.paths == old.v_conn_spec().paths.paths
     // C34 (ruling COORD-R6): every request h3 lets the application answer is held.
     &&& h3s_held_ok(new.h3s)
     // HTTP/3 of an open connection has started and been told all that the streams had for it.
@@ -200,6 +201,7 @@ pub open spec fn qs_goaway_step(old: SpecQuicServer, new: SpecQuicServer, ev: Se
     &&& new.v_conn_spec().v_keeps_later(old.v_conn_spec())
     // N7 (COORD-R3): the paths kept.
     &&& quic::api_spec::conn_paths::conn_paths_kept(old.v_conn_spec(), new.v_conn_spec())
+    &&& new.v_conn_spec().paths.paths == old.v_conn_spec().paths.paths
     // C34 (ruling COORD-R6): every request h3 lets the application answer is held.
     &&& h3s_held_ok(new.h3s)
     // HTTP/3 of an open connection has started and been told all that the streams had for it.

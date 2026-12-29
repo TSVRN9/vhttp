@@ -324,6 +324,8 @@ pub mod gone_paths;
 #[cfg(verus_keep_ghost)]
 pub mod road_upto;
 #[cfg(verus_keep_ghost)]
+pub mod road_held;
+#[cfg(verus_keep_ghost)]
 pub mod rtts_step;
 #[cfg(verus_keep_ghost)]
 pub mod gone_paths_took;
