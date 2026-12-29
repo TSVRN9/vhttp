@@ -1814,6 +1814,38 @@ fn two_clients_with_one_token_are_each_reset_at_their_own_address() {
     }
 }
 
+/// RFC 9000 §10.3.1: the comparison is with "all stateless reset tokens associated with the remote address", and is skipped only where a packet of the
+/// datagram was processed. A datagram whose first bytes name one connection, which cannot open it, and whose end is another's token at that one's address
+/// is a Stateless Reset for the other.
+#[test]
+#[ignore = "row cl-reset-corners (4): the route takes the Destination Connection ID before the reset token"]
+fn a_reset_behind_another_connections_id_is_heard() {
+    let mut r = Rig::new();
+    let token = [0x66; 16];
+    let new_id = Frame::NewConnectionId { seq: 1, retire_prior_to: 1, cid: vec![0xcc; 8], reset_token: token };
+    let (a, b) = (addr(50001), addr(50002));
+    let (mut c, mut got) = (Client::new(), Vec::new());
+    handshake(&mut r, &mut c, &a, &mut got);
+    let ds = c.datagrams(None);
+    step(&mut r, &mut c, a.clone(), ds, &mut got);
+    let ds = c.datagrams(Some(vec![new_id]));
+    let out = r.answers(a.clone(), ds);
+    assert!(out.iter().any(|d| d[0] & 0x80 == 0 && d[1..9] == [0xcc; 8]), "nothing went under the new ID");
+    absorb_all(&mut c, &out, &mut got);
+    let (mut other, mut got2) = (Client::with_odcid([0x31; 8]), Vec::new());
+    handshake(&mut r, &mut other, &b, &mut got2);
+    let ds = other.datagrams(None);
+    step(&mut r, &mut other, b.clone(), ds, &mut got2);
+    // the first client's reset, its unpredictable bytes hitting the other connection's ID
+    let mut reset = ends_in(token);
+    reset[1..9].copy_from_slice(&other.dcid);
+    assert!(r.answers(a.clone(), vec![reset]).is_empty(), "the reset was answered");
+    let ds = other.datagrams(Some(vec![Frame::Ping]));
+    assert!(!r.answers(b, ds).is_empty(), "the named connection did not go on");
+    let ds = c.datagrams(Some(vec![Frame::Ping]));
+    assert!(r.answers(a, ds).is_empty(), "the reset did not end its connection");
+}
+
 /// RFC 9000 §10.3.1: "tokens associated with the remote address on which the datagram was received". A connection with two paths has each token at the
 /// addresses its ID was sent to: the token of the ID used at the first address is no reset from the second.
 #[test]

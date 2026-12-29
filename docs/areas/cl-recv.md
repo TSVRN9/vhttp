@@ -117,19 +117,21 @@ Not said:
 
 ## What it takes to delete `resets_answered`
 
-`reset_corner` is wider than the two datagrams above, and the premise asks `reset_seen` of all of it, so proofs alone do not delete it. A connection that was over is no corner any more (resets4):
-`reset_heard` and `own_heard` take the view with the acts that the life had when the datagram came (`had_by`), and `master::over_by` of them is `reset_seen`'s own excuse
-(`resets_left::lemma_was_over_by`). What is left of the corner: `given_elsewhere`; a token that fails `token_alone` at a view with those acts (contradicted, or retired since the turn's clock read);
-and a first ID that names another connection, or a key of the life that errs on a packet or opens one as a new 1-RTT number (not `names_nobody || own_errless`). Each of these needs an excuse in the master's
-`reset_seen`, with the RFC sentence and a witness that the near case is refused, or a server change (read by cl-resets2, not proved):
+`reset_corner` has two disjuncts left: `!(names_nobody || own_errless)` (the first ID names another connection, or a key of the life errs on a packet or
+opens one as a new 1-RTT number) and `given_elsewhere`. The premise still asks `reset_seen` of them.
 
-| Corner | Why the server is silent, lawfully |
-|---|---|
-| `given_elsewhere` | the client broke §10.3.2 ("MUST NOT be used for multiple connection IDs"); the table keeps the first |
-| `token_alone` fails on `contradicts` | the client broke §19.15 |
-| `token_alone` fails on an ID retired between the turn's clock read and the datagram | §10.3.1: "MUST NOT check for ... connection IDs that have been retired"; the master judges at the clock read |
+A token that was retired or contradicted is in the corner no more. No excuse was needed for it, only a proof: what `reset_seen` asks by
+(`had_all_by`) the server already had when it took the datagram up (`resets_left::lemma_token_then`). The acts in between hold no datagram sent
+(`had_by`), so the ID was sent to before; a datagram goes only under an ID the client had given by then (`quic::rfc_resets::lemma_sent_given`,
+`reset_out::sent_known`); a frame that gave the same ID another token or number would contradict; and retiring and contradicting stay.
 
-And "names another" is the server's to fix (above).
+What is left, and why:
+
+| Corner | What the server does | What it would take |
+|---|---|---|
+| `given_elsewhere`, but not `given_to_another` (master excuses that) | The table is keyed by the token alone and keeps the first: another connection given the token, at another address or never sending to it, can hold the entry, and `j` is not reset by a datagram that names nobody | row reset-token-addr: the table by (address, token). The client must give two connections one token (§10.3.2) |
+| the first ID names another connection `b` | `rfc_route` gives the datagram to `b`, which looks for its own tokens only | route by the token first where it is another connection's (R2c lets `b` leave the packets unread once `j` is ended): `rfc_route`, the exec lookup, and every shell proof that gets `Existing(b)` from the DCID. Or a second slot's turn. An honest client gets here only if 8 drawn bytes hit a live ID. Either way the route must know that j's ID was sent to the datagram's own address (R2c's excuse asks it), so row reset-token-addr's match comes first; test and order: docs/rca/2026-12-28-reset-token-behind-another-connections-id.md |
+| `own_errless` fails: a key errs, or a new 1-RTT number is turned away | row cl-reset-corners (1) and (5) | not this unit's |
 
 **The coordinator's plan for this premise (2026-12-28), where it stands.** R0 (resets3) and corners2 are merged; the long header of R2 is proved (`own_unread`, above). No server change in yet for
 R1 (the token table keyed by remote address and token, `reset_ok` and `held_to` at `ev_peer(h[at])`, row reset-token-addr). The coordinator ruled that the statement stays as it is: R2c, R3, R4a and
