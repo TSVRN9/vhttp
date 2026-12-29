@@ -50,18 +50,40 @@ pub open spec fn lets_on(s: LdState, q: PathId) -> bool {
     s.v.cc.contains_key(q) && !s.v.cc[q].app_limited
 }
 
+/// Some packet to `x` the acts `a` say acknowledged.
+pub open spec fn heard_of(h: Seq<Ev>, a: Seq<Act>, x: Addr) -> bool {
+    exists|k: PacketKind, pn: u64| #[trigger] is_acked(a, k, pn) && left(h, a, k, pn, x)
+}
+
+/// Some packet went to `x`.
+pub open spec fn flown_to(h: Seq<Ev>, a: Seq<Act>, x: Addr) -> bool {
+    exists|m: int| 0 <= m < flights(h, a).len() && (#[trigger] flights(h, a)[m]).to == x
+}
+
+/// The window to `x` was found full after the first `n` acts, and every packet to it acknowledged since had left by then.
+pub open spec fn full_at(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, x: Addr, n: int) -> bool {
+    &&& 0 <= n <= a.len()
+    &&& window_full(h, cfg, l, a.take(n), x)
+    &&& forall|k: PacketKind, pn: u64| #[trigger] is_acked(a, k, pn) && left(h, a, k, pn, x) ==> left(h, a.take(n), k, pn, x)
+}
+
+/// ... and every packet to it at all.
+pub open spec fn all_at(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, x: Addr, n: int) -> bool {
+    &&& 0 <= n <= a.len()
+    &&& window_full(h, cfg, l, a.take(n), x)
+    &&& forall|m: int| 0 <= m < flights(h, a).len() && (#[trigger] flights(h, a)[m]).to == x ==> m < flights(h, a.take(n)).len()
+}
+
 /// Every packet to `x` that the acts `a` say acknowledged left before the window to `x` was found full.
 #[verifier::opaque]
 pub open spec fn met_to(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, x: Addr) -> bool {
-    exists|n: int| 0 <= n <= a.len() && window_full(h, cfg, l, #[trigger] a.take(n), x) && forall|k: PacketKind, pn: u64|
-        #[trigger] is_acked(a, k, pn) && left(h, a, k, pn, x) ==> left(h, a.take(n), k, pn, x)
+    heard_of(h, a, x) ==> exists|n: int| #[trigger] full_at(h, cfg, l, a, x, n)
 }
 
 /// ... and so did every packet to it at all.
 #[verifier::opaque]
 pub open spec fn just_to(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, x: Addr) -> bool {
-    exists|n: int| 0 <= n <= a.len() && window_full(h, cfg, l, #[trigger] a.take(n), x) && forall|m: int|
-        0 <= m < flights(h, a).len() && (#[trigger] flights(h, a)[m]).to == x ==> m < flights(h, a.take(n)).len()
+    flown_to(h, a, x) ==> exists|n: int| #[trigger] all_at(h, cfg, l, a, x, n)
 }
 
 /// The window grew, so far, for no packet but one the connection sent before it had used the window.
@@ -265,51 +287,32 @@ proof fn lemma_to_met(h: Seq<Ev>, cfg: SpecConfig, l: Life, b: Seq<Act>, g: Seq<
         calm ==> forall|i: int| b.len() <= i < g.len() ==> !((#[trigger] g[i]) is Acked),
         all_judged(h, g),
         apart_all(pkts(h, g)),
+        calm ==> heard_of(h, g, x),
+        !calm ==> flown_to(h, g, x),
     ensures
-        0 <= n <= b.len() <= g.len(),
-        g.take(n) == b.take(n),
-        window_full(h, cfg, l, g.take(n), x),
-        forall|k: PacketKind, pn: u64| #[trigger] is_acked(g, k, pn) && left(h, g, k, pn, x) ==> left(h, g.take(n), k, pn, x),
-        !calm ==> forall|m: int| 0 <= m < flights(h, g).len() && (#[trigger] flights(h, g)[m]).to == x ==> m < flights(h, g.take(n)).len(),
+        full_at(h, cfg, l, g, x, n),
+        n <= b.len(),
+        !calm ==> all_at(h, cfg, l, g, x, n),
 {
-    reveal(met_to);
-    reveal(just_to);
     assert(g.take(b.len() as int) =~= b);
-    let n = if calm {
-        choose|n: int| 0 <= n <= b.len() && window_full(h, cfg, l, #[trigger] b.take(n), x) && forall|k: PacketKind, pn: u64|
-            #[trigger] is_acked(b, k, pn) && left(h, b, k, pn, x) ==> left(h, b.take(n), k, pn, x)
+    if calm {
+        let (k0, pn0) = choose|k: PacketKind, pn: u64| #[trigger] is_acked(g, k, pn) && left(h, g, k, pn, x);
+        lemma_heard_before(h, b, g, xs, x, k0, pn0);
+        reveal(met_to);
+        let n = choose|n: int| #[trigger] full_at(h, cfg, l, b, x, n);
+        assert(g.take(n) =~= b.take(n));
+        assert forall|k: PacketKind, pn: u64| #[trigger] is_acked(g, k, pn) && left(h, g, k, pn, x) implies left(h, g.take(n), k, pn, x) by {
+            lemma_heard_before(h, b, g, xs, x, k, pn);
+        }
+        n
     } else {
-        choose|n: int| 0 <= n <= b.len() && window_full(h, cfg, l, #[trigger] b.take(n), x) && forall|m: int|
-            0 <= m < flights(h, b).len() && (#[trigger] flights(h, b)[m]).to == x ==> m < flights(h, b.take(n)).len()
-    };
-    assert(g.take(n) =~= b.take(n));
-    if !calm {
         assert(flights(h, g) =~= flights(h, b));
-    }
-    assert forall|k: PacketKind, pn: u64| #[trigger] is_acked(g, k, pn) && left(h, g, k, pn, x) implies left(h, g.take(n), k, pn, x) by {
-        if calm {
-            let i = choose|i: int| 0 <= i < g.len() && ((#[trigger] g[i]) matches Act::Acked { k: k2, pn: n, .. } && k2 == k && n == pn);
-            if i >= b.len() {
-                assert(!(g[i] is Acked));
-            }
-            assert(b[i] == g[i]);
-            assert(is_acked(b, k, pn));
-            assert(all_judged(h, b)) by {
-                reveal(all_judged);
-                assert forall|t: int| 0 <= t < b.len() implies judged(h, b.take(t), #[trigger] b[t]) by {
-                    assert(b.take(t) =~= g.take(t));
-                    assert(b[t] == g[t]);
-                }
-            }
-            let z = lemma_acked_once(h, b, k, pn);
-            lemma_first_flights(h, g, b.len() as int);
-            assert(left(h, g, k, pn, z.1)) by {
-                let t = choose|t: int| 0 <= t < flights(h, b).len() && (#[trigger] flights(h, b)[t]).p.kind == k && flights(h, b)[t].p.pn == pn && elic(
-                    flights(h, b)[t].p) && flights(h, b)[t].to == z.1;
-                assert(flights(h, g)[t] == flights(h, b)[t]);
-            }
-            lemma_left_one(h, g, k, pn, x, z.1);
-        } else {
+        reveal(just_to);
+        let m0 = choose|m: int| 0 <= m < flights(h, g).len() && (#[trigger] flights(h, g)[m]).to == x;
+        assert(flights(h, b)[m0].to == x);
+        let n = choose|n: int| #[trigger] all_at(h, cfg, l, b, x, n);
+        assert(g.take(n) =~= b.take(n));
+        assert forall|k: PacketKind, pn: u64| #[trigger] is_acked(g, k, pn) && left(h, g, k, pn, x) implies left(h, g.take(n), k, pn, x) by {
             let m = choose|m: int| 0 <= m < flights(h, g).len() && (#[trigger] flights(h, g)[m]).p.kind == k && flights(h, g)[m].p.pn == pn && elic(
                 flights(h, g)[m].p) && flights(h, g)[m].to == x;
             assert(flights(h, b)[m].to == x);
@@ -317,8 +320,45 @@ proof fn lemma_to_met(h: Seq<Ev>, cfg: SpecConfig, l: Life, b: Seq<Act>, g: Seq<
             lemma_first_flights(h, b, n);
             assert(flights(h, b.take(n))[m] == flights(h, b)[m]);
         }
+        n
     }
-    n
+}
+
+/// A unit that acknowledges nothing: what the acts `g` say acknowledged to `x`, those before it did.
+proof fn lemma_heard_before(h: Seq<Ev>, b: Seq<Act>, g: Seq<Act>, xs: Seq<Act>, x: Addr, k: PacketKind, pn: u64)
+    requires
+        b.is_prefix_of(g),
+        flights(h, g) == flights(h, b) + flights(h, xs),
+        forall|i: int| b.len() <= i < g.len() ==> !((#[trigger] g[i]) is Acked),
+        all_judged(h, g),
+        apart_all(pkts(h, g)),
+        is_acked(g, k, pn),
+        left(h, g, k, pn, x),
+    ensures
+        is_acked(b, k, pn),
+        left(h, b, k, pn, x),
+{
+    let i = choose|i: int| 0 <= i < g.len() && ((#[trigger] g[i]) matches Act::Acked { k: k2, pn: n, .. } && k2 == k && n == pn);
+    if i >= b.len() {
+        assert(!(g[i] is Acked));
+    }
+    assert(g.take(b.len() as int) =~= b);
+    assert(b[i] == g[i]);
+    assert(is_acked(b, k, pn));
+    assert(all_judged(h, b)) by {
+        reveal(all_judged);
+        assert forall|t: int| 0 <= t < b.len() implies judged(h, b.take(t), #[trigger] b[t]) by {
+            assert(b.take(t) =~= g.take(t));
+            assert(b[t] == g[t]);
+        }
+    }
+    let z = lemma_acked_once(h, b, k, pn);
+    assert(left(h, g, k, pn, z.1)) by {
+        let t = choose|t: int| 0 <= t < flights(h, b).len() && (#[trigger] flights(h, b)[t]).p.kind == k && flights(h, b)[t].p.pn == pn && elic(
+            flights(h, b)[t].p) && flights(h, b)[t].to == z.1;
+        assert(flights(h, g)[t] == flights(h, b)[t]);
+    }
+    lemma_left_one(h, g, k, pn, x, z.1);
 }
 
 /// The window to `x` found full now, every packet to `x` left before it.
@@ -333,7 +373,8 @@ proof fn lemma_full_here(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, x: A
     reveal(just_to);
     let n = a.len() as int;
     assert(a.take(n) =~= a);
-    assert(window_full(h, cfg, l, a.take(n), x));
+    assert(full_at(h, cfg, l, a, x, n));
+    assert(all_at(h, cfg, l, a, x, n));
 }
 
 /// A unit's growths.
@@ -375,6 +416,7 @@ proof fn lemma_grown_on(h: Seq<Ev>, cfg: SpecConfig, l: Life, b: Seq<Act>, g: Se
                     let q = choose|q: PathId| #[trigger] m.contains_key(q) && lets_on(r.at(o), path_slot(q)) && left(h, g, k, pn, m[q]);
                     let x = m[q];
                     assert(found_on(h, cfg, l, b, xs, x, calm));
+                    assert(heard_of(h, g, x));
                     let n = lemma_to_met(h, cfg, l, b, g, xs, x, calm);
                     assert(n <= i);
                     assert(all_judged(h, c)) by {
@@ -502,9 +544,21 @@ pub proof fn lemma_unit_grows(h: Seq<Ev>, cfg: SpecConfig, l: Life, r: LdRun, m:
             }
             assert(lets_on(r.at(o), s));
             assert(found_on(h, cfg, l, b, xs, x, calm));
-            let n = lemma_to_met(h, cfg, l, b, g, xs, x, calm);
-            reveal(met_to);
-            reveal(just_to);
+            assert(met_to(h, cfg, l, g, x)) by {
+                reveal(met_to);
+                if heard_of(h, g, x) {
+                    let n = lemma_to_met(h, cfg, l, b, g, xs, x, calm);
+                }
+            }
+            if spent {
+                assert(!calm);
+                assert(just_to(h, cfg, l, g, x)) by {
+                    reveal(just_to);
+                    if flown_to(h, g, x) {
+                        let n = lemma_to_met(h, cfg, l, b, g, xs, x, calm);
+                    }
+                }
+            }
         }
     }
 }
