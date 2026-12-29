@@ -114,3 +114,6 @@ row, as at the base). Not run: a crate whole, ct-check.
 
 `closed_after` with unproved clients: `quick.sh` on `shell/{gone_still,gone_closed,gone_stop,gone_idle,act_ok}`, seeds 0-4 of the first three by `dev.sh`. No exec
 code changed.
+
+Checked at 070c9e067 (timely close to an unproved client): `shell/{gone_still,gone_closed,gone_stop,gone_idle,act_ok}`,
+`cargo test --workspace`, the cheap gates. Not run: a crate whole, ct-check.
