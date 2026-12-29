@@ -327,7 +327,7 @@ proof fn lemma_carried_make(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq
 
 /// Every space in use after the unit, from those before it.
 #[verifier::spinoff_prover]
-proof fn lemma_quiet_spaces(h: Seq<Ev>, cfg: SpecConfig, l: Life, b: Seq<Act>, t: Seq<Act>, r: LdRun, o: int, m: Map<PathId, Addr>)
+pub proof fn lemma_quiet_spaces(h: Seq<Ev>, cfg: SpecConfig, l: Life, b: Seq<Act>, t: Seq<Act>, r: LdRun, o: int, m: Map<PathId, Addr>)
     requires
         quiet_from(h, b, t, r, o, m),
         view_all(h, cfg, l, b, r.at(o), m),

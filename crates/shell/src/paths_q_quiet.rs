@@ -17,7 +17,7 @@ use crate::paths_q_weave::*;
 #[cfg(verus_keep_ghost)]
 use crate::{fits_run::lemma_open_any, home_ack::apart_all, paths_heard::lemma_dg_who, recovered::{chain_of, Rec}, slot_paths::{lemma_slots_on_paths, slots_on_paths}};
 #[cfg(verus_keep_ghost)]
-use crate::paths_all::lemma_apart_at_view;
+use crate::paths_all::{lemma_apart_at_view, lemma_quiet_spaces};
 #[cfg(verus_keep_ghost)]
 use crate::home_end::lemma_ends_start;
 #[cfg(verus_keep_ghost)]
@@ -27,6 +27,10 @@ use quic::api_spec::ld_fits::{poll_act, polls_on};
 use crate::paths_quiet::*;
 use crate::paths_run::*;
 use crate::paths_win::win_all;
+#[cfg(verus_keep_ghost)]
+use quic::api_spec::evict::path_slot;
+#[cfg(verus_keep_ghost)]
+use crate::paths_packet::{rtt_all, view_all};
 use crate::recs::{flights, recorded, tied, Flown};
 use crate::slot_paths::addrs_apart;
 use crate::theorem::*;
@@ -469,6 +473,58 @@ pub proof fn lemma_ending_unit_o(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run
     }
     lemma_ending_apart(h, cfg, run, units, i, c, woven(y.r, a, true, o, b, zs), us);
     lemma_sent_at_o(h, cfg, ls[j], e, y.r, a, b, zs);
+}
+
+/// The steps of `r` from where `e` ends, woven into the acts `b` with `xs`, keep what recovery says of them, if they are those of a
+/// unit that hears nothing (`paths_run::quiet_at`): recovery's own step of a pump, before the datagram it kept is fed.
+#[verifier::spinoff_prover]
+pub proof fn lemma_quiet_run(h: Seq<Ev>, cfg: SpecConfig, l: Life, e: LdRun, r: LdRun, m: Map<PathId, Addr>, b: Seq<Act>, t: Seq<Act>, xs: Seq<Act>)
+    requires
+        quiet_at(h, e, r, m, false, b, xs),
+        quiet_from(h, b, t, r, e.steps.len() as int, m),
+        ledger(h, b, e, e.steps.len() as int, m),
+        woven(r, m, false, e.steps.len() as int, b, xs) == b + t,
+        view_all(h, cfg, l, b, e.now_state(), m),
+        queue_ok(h, b, e.now_state(), m),
+    ensures
+        view_all(h, cfg, l, b + t, r.now_state(), m),
+        queue_ok(h, b + t, r.now_state(), m),
+{
+    let o = e.steps.len() as int;
+    let (a, s) = (b + t, r.now_state());
+    assert(addrs_apart(m) && r.at(o) == e.now_state()) by {
+        reveal(quiet_at);
+    }
+    lemma_at_o(h, cfg, l, e, r, m, false, b, t, xs);
+    lemma_woven_ok(h, r, m, false, o, b, xs);
+    assert(win_all(h, a, s, m) && queue_ok(h, a, s, m));
+    assert(rtt_told(h, cfg, l, b, e.now_state(), m)) by {
+        reveal(rtt_told);
+        reveal(addrs_apart);
+        assert forall|p: PathId| #[trigger] m.contains_key(p) implies e.now_state().v.rtt.contains_key(path_slot(p)) && e.now_state().v.cc.contains_key(path_slot(p))
+            && e.now_state().v.rtt[path_slot(p)] == rtt(h, cfg, l, b, m[p]) by {
+            assert(p < 16u64);
+            assert(p % 16u64 == p) by (bit_vector)
+                requires
+                    p < 16u64,
+            ;
+            assert(path_slot(p) == p);
+        }
+    }
+    lemma_quiet_rtt_told(h, cfg, l, e, r, m, false, b, xs);
+    assert(rtt_all(h, cfg, l, a, s, m)) by {
+        reveal(rtt_told);
+        reveal(addrs_apart);
+        assert forall|p: PathId| #[trigger] m.contains_key(p) implies s.v.rtt.contains_key(p) && s.v.cc.contains_key(p) && s.v.rtt[p] == rtt(h, cfg, l, a, m[p]) by {
+            assert(p < 16u64);
+            assert(p % 16u64 == p) by (bit_vector)
+                requires
+                    p < 16u64,
+            ;
+            assert(path_slot(p) == p);
+        }
+    }
+    lemma_quiet_spaces(h, cfg, l, b, t, r, o, m);
 }
 
 } // verus!

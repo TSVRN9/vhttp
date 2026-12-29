@@ -115,3 +115,6 @@ shell::lemma_tab_other	a frame other than ACK over several paths, for the step 4
 shell::lemma_tab_pto	pto_at over several paths; waits for paths_told at the views (row mm-rec-paths)
 shell::lemma_tab_step_lasting	persistent congestion over several paths; waits for paths_told at the views (row mm-rec-paths)
 quictls::lemma_moved_ran	row mm-rec-paths (cl-recpaths-walk): the recovery history of log_moved, for the run induction
+shell::lemma_pg_call	row mm-rec-paths: open_carried of the pump of a kept datagram, its Dg
+shell::lemma_pg_runs	row mm-rec-paths: open_carried of the pump of a kept datagram, its Dg
+shell::lemma_pg_begun	row mm-rec-paths: open_carried of the pump of a kept datagram, its Dg

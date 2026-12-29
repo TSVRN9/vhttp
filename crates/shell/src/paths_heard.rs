@@ -489,7 +489,7 @@ proof fn lemma_chain_path(h: Seq<Ev>, old: SpecServer, u: Unit, new: SpecServer,
 }
 
 /// `Dg::runs` from its parts.
-proof fn lemma_runs_make(g: Dg, t: Paths)
+pub proof fn lemma_runs_make(g: Dg, t: Paths)
     requires
         ld_ok(g.r),
         0 <= g.o <= g.c.steps.len(),
@@ -1218,7 +1218,7 @@ proof fn lemma_at_acts(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units:
 }
 
 /// Nothing that the unit sent is missing before it: it sent nothing.
-proof fn lemma_begun_ledger(h: Seq<Ev>, e: LdRun, r: LdRun, b: Seq<Act>, xs: Seq<Act>, m: Map<PathId, Addr>)
+pub proof fn lemma_begun_ledger(h: Seq<Ev>, e: LdRun, r: LdRun, b: Seq<Act>, xs: Seq<Act>, m: Map<PathId, Addr>)
     requires
         starts_at(h, r, false, e.steps.len() as int, b, xs, m),
         r.grew(e),
