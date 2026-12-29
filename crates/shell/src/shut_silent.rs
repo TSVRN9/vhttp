@@ -21,6 +21,7 @@ use crate::slept::{lemma_went_on, went_on};
 use crate::still::*;
 use crate::strip::*;
 use crate::theorem::*;
+use crate::woven::whole;
 use crate::turn_lives::{lemma_slot_ticks, leads, ticks_all};
 use crate::wrote::{lemma_led_heard, lemma_led_step, leader};
 use quic::api_spec::numbered::spent_count;
