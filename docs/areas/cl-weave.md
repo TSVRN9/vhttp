@@ -34,3 +34,10 @@ Neither has a caller yet (`scripts/proof-callers.sh` names both): `woven::whole_
 3. `settled` also reads `opened_live` and `all_to` (`settling::lemma_home_settled`): both over the woven acts.
 4. A `Pump` unit that ends its connection is the same case through another arm.
 5. The ending packet's own ACK frames stay undone; an `Opened` behind it stays in `act_ok::order_left`.
+
+## Before merging phase-srv-int
+
+This branch holds cl-quits' old copy of mm-path-backoff's deadline (a0c3ac1a5) and the revert of it (85c42c492). A merge with a branch that
+has phase-cl-pathact can silently undo pathact's deadline fix (`quic` path.rs: `challenge_waits`, `deadline`, `pto_us`; the build then breaks
+in cids.rs and timers.rs). cl-quits advises `git merge-tree --write-tree --merge-base=6be26028e <ours> <theirs>`; check
+`crates/quic/src/path.rs` afterwards. Not tried here.
