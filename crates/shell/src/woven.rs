@@ -113,7 +113,7 @@ pub open spec fn step_acts(a: LdState, act: LdAct, b: LdState, addrs: Map<PathId
     match act {
         LdAct::Acked { k, i, j, .. } => acked_acts(k, a.fl[sp(k)], i, j),
         LdAct::Lost { k, n, .. } => lost_acts(k, a.fl[sp(k)], n, a.v.rtt),
-        LdAct::Evicted { k } => lost_acts(k, a.fl[sp(k)], 1, a.v.rtt),
+        LdAct::Evicted { k } => lost_acts(k, a.fl[sp(k)].subrange(1, 2), 1, a.v.rtt),
         LdAct::Pto { e, .. } => match rfc_pto_time_and_space(a.v, e) {
             Some((_, k)) => seq![Act::Pto { k }],
             None => Seq::empty(),

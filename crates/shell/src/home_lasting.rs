@@ -222,17 +222,20 @@ proof fn lemma_known_step(a: Seq<Act>, r: LdRun, i: int, m: Map<PathId, Addr>)
             lemma_lost_on(a, ys, k, pn);
         } else {
             let f = s.fl[sp(k)];
-            assert(ys[y] == (Act::Lost { k, pn, est: s.v.rtt[f[y].path] }));
+            // an eviction takes the second packet in flight, a loss pass a prefix
+            let o: int = if act is Evicted { 1 } else { 0 };
+            let j = y - o;
+            assert(ys[j] == (Act::Lost { k, pn, est: s.v.rtt[f[y].path] }));
             if is_lost(a, k, pn) {
                 let (v, x) = choose|v: int, x: int| 0 <= v < i && #[trigger] loses_at(r, v, k, x) && r.at(v).fl[sp(k)][x].pn == pn;
                 theorem_detected_once(r, v, i, k, x, y);
             }
-            assert forall|e: int| 0 <= e < y implies !((#[trigger] ys[e]) matches Act::Lost { k: k2, pn: p, .. } && k2 == k && p == pn) by {
-                assert(ys[e] == (Act::Lost { k, pn: f[e].pn, est: s.v.rtt[f[e].path] }));
+            assert forall|e: int| 0 <= e < j implies !((#[trigger] ys[e]) matches Act::Lost { k: k2, pn: p, .. } && k2 == k && p == pn) by {
+                assert(ys[e] == (Act::Lost { k, pn: f[e + o].pn, est: s.v.rtt[f[e + o].path] }));
                 lemma_flight(r, i, k);
-                assert(f[e].pn < f[y].pn);
+                assert(f[e + o].pn < f[y].pn);
             }
-            lemma_lost_first(a, ys, y, k, pn);
+            lemma_lost_first(a, ys, j, k, pn);
         }
     }
     assert forall|k: PacketKind, pn: u64| #[trigger] is_lost(b, k, pn) implies exists|u: int, y: int|
@@ -247,7 +250,8 @@ proof fn lemma_known_step(a: Seq<Act>, r: LdRun, i: int, m: Map<PathId, Addr>)
             let e = n - a.len();
             assert(b[n] == ys[e]);
             lemma_only_lost(s, act, t, m, e);
-            assert(loses_at(r, i, k, e));
+            let o: int = if act is Evicted { 1 } else { 0 };
+            assert(loses_at(r, i, k, e + o));
         }
     }
     assert forall|u: int, k: PacketKind, y: int| 0 <= u < i + 1 && #[trigger] acks_at(r, u, k, y) implies is_acked(b, k, r.at(u).fl[sp(k)][y].pn) by {
