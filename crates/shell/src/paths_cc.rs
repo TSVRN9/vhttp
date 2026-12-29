@@ -1,7 +1,7 @@
 //! The window of each path of the server's table when recovery's controller takes a packet (RFC 9002 §7, row mm-rec-paths): the step
 //! `LdAct::Pump` of a client with several addresses, one path at a time. `home_cc::lemma_window_take` is the same of a client that stayed.
 //! The statement's controller (`master::cc`) counts no epochs: a record of an earlier one is a packet `too_old` there, and both sides pass it by.
-#![cfg(verus_keep_ghost)]
+#![allow(unused_imports)]
 use vstd::prelude::*;
 
 use crate::master::*;
