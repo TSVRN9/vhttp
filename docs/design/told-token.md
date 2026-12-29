@@ -93,3 +93,22 @@ Done since:
   given it keeps none from before it (`none_kept`). When a `Told` comes no life takes its datagram yet (`told_clean::clean`).
 
 Left: the exec, the completeness conjunct and `reset_corner`.
+
+## Step 3, wiring the server: what the budgets say (2026-12-29)
+
+Done since step 2: the connection told drains and sends nothing after it (`told_token::silent`, `lemma_silent_sends_none`), so the
+turn can poll it once more for `flushed` and no byte goes. Not done: `server::datagram_step` does not call `on_told` yet.
+
+The turn must, beside the datagram's own unit: tell `j`, poll `j`'s transmit (else `flushed` is false at the turn's end), and keep
+`timer_kept` without its `others_kept` half for `j`. Two bounds do not hold it:
+
+- **Time.** `on_told` asks `x_q(.. + QS_EVENTS_CAP + B_PUMP)`, which beside the datagram's is over the datagram's share. It fits if
+  `j` holds no stream events (then `x_q(B_PUMP)`): check that in `owner_to_tell`, and get it at the run from `used::all_pumped`.
+- **Memory.** `on_reset_candidate` pumps HTTP/3 (`m_h3s_pump`, 103 MB) and `told` runs the shell's tail (`m_tail`, 9.8 MB).
+  `m_datagram(d) - m_receive(d) - m_tail()` is 707,344. So either `TURN_MEM` rises from 951,248,197 by about 121 MB, to just under
+  1 GiB (a looser `master::peak_ok`: the owner's call), or `j` gets a path of its own with no pump and no tail (quictls: the
+  connection's step alone, which the pump's relation allows for a draining connection with no events; shell: a tail for a slot that
+  sends nothing). Whether that fits the 707,344 is not checked.
+
+`docs/wip/told-wiring-budgets.patch` holds the unfinished first try (does not verify): `x_datagram` with room for `j`, and the
+transmit of a silent connection for a small budget (`x_silent`), which either way can use.
