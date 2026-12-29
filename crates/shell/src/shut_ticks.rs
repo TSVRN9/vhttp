@@ -432,7 +432,6 @@ proof fn lemma_timer_idle(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, uni
         forall|v: int| led_of(run, units, i).0.ls[j].acts.len() <= v < led_of(run, units, i + 1).0.ls[j].acts.len() ==> !is_rx(#[trigger] led_of(run, units, i + 1).0.ls[j].acts[v]),
 {
     hide(server_ok_run);
-    hide(unit_ok);
     let (old, u, new) = (run[i], units[i], run[i + 1]);
     let (w, w2) = (led_of(run, units, i).0, led_of(run, units, i + 1).0);
     // (rlimit) only these of what the step's lemmas say.

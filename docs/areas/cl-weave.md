@@ -37,7 +37,8 @@ the connection gives one packet opened at most behind the woven front (`lemma_ac
 
 ## phase-srv-int
 
-Batch 11 (b73046202) is merged into this branch; crates/quic/src/path is as there.
+Batches 11 (b73046202) and 12 (b460a5db0) are merged into this branch. crates/quic/src/path is as there. Batch 12 put
+`shut_ticks::lemma_timer_idle` over the cap (8,026,456); without its second `hide` it is at 16% in dev.
 
 ## Checked
 
