@@ -947,6 +947,10 @@ proof fn lemma_held_act(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units
                 lemma_run_view(h, cfg, run, units, k);
                 assert(h[at] == run[k].hist[at]);
             }
+            assert(at != 0) by {
+                lemma_run_view(h, cfg, run, units, 0);
+                assert(h[0] == run[0].hist[0]);
+            }
             crate::told_clean::lemma_apart_on(h, cfg, run, units, k, j, i, at);
         }
     } else if w2.ls[j].acts[i] is Reset {
