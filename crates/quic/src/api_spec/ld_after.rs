@@ -555,7 +555,7 @@ proof fn lemma_doms(r: LdRun, i: int)
 }
 
 /// No step takes a slot's controller away.
-proof fn lemma_slot_kept(r: LdRun, i: int, j: int, s: PathId)
+pub proof fn lemma_slot_kept(r: LdRun, i: int, j: int, s: PathId)
     requires
         ld_ok(r),
         0 <= i <= j <= r.steps.len(),

@@ -482,7 +482,7 @@ pub proof fn lemma_moved_none(o: LdRun, a: Paths, b: Seq<TlsCall>, now: u64, hs:
 }
 
 /// Two gaps are one.
-proof fn lemma_may_cat(o: LdRun, m: LdRun, n: LdRun, a: Paths, q: Paths, t: Paths, hs: PathId, path: PathId)
+pub proof fn lemma_may_cat(o: LdRun, m: LdRun, n: LdRun, a: Paths, q: Paths, t: Paths, hs: PathId, path: PathId)
     requires
         may_gap(o, m, a, q, hs, path),
         may_gap(m, n, q, t, hs, path),

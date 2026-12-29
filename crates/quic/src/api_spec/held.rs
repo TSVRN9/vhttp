@@ -35,10 +35,10 @@ pub open spec fn one_path(v: SpecConn) -> bool {
     !v.live.complete ==> forall|q: PathId| #[trigger] v.paths.paths.has(q) ==> q == v.hs.hs_path
 }
 
-/// Loss recovery has a controller only for the slot of a path held.
+/// Loss recovery has a controller for the slot of each path held, and for no other.
 #[verifier::opaque]
 pub open spec fn rec_paths(v: SpecConn) -> bool {
-    forall|s: PathId| #[trigger] v.ld.now_state().v.cc.contains_key(s) ==> super::evict::slots(v.paths.paths.ids()).contains(s)
+    forall|s: PathId| #[trigger] super::evict::slots(v.paths.paths.ids()).contains(s) <==> v.ld.now_state().v.cc.contains_key(s)
 }
 
 /// An open one records every packet (`rec_tied`).

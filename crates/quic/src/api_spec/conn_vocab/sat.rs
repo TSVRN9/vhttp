@@ -275,7 +275,7 @@ proof fn lemma_sat_one_slot(r: crate::api_spec::ld_run::LdRun)
     requires
         crate::api_spec::ld_told::sat_run(r),
     ensures
-        forall|x: PathId| #[trigger] r.now_state().v.cc.contains_key(x) ==> x == 0,
+        forall|x: PathId| #[trigger] r.now_state().v.cc.contains_key(x) <==> x == 0,
 {
     reveal(crate::api_spec::ld_run::sat_d1);
     reveal(crate::api_spec::ld_run::sat_d2);
@@ -300,8 +300,11 @@ proof fn lemma_sat_held(z: SpecConn)
         crate::api_spec::evict::lemma_slots(z.paths.paths.ids());
         let ids = z.paths.paths.ids();
         lemma_sat_one_slot(z.ld);
-        assert(ids[0] == 0u64 && ids.contains(0u64));
-        assert(crate::api_spec::evict::path_slot(0u64) == 0u64);
+        assert(ids =~= seq![0u64]);
+        assert(crate::api_spec::evict::slots(ids) =~= seq![0u64]);
+        assert forall|s: PathId| #[trigger] crate::api_spec::evict::slots(ids).contains(s) <==> z.ld.now_state().v.cc.contains_key(s) by {
+            assert(seq![0u64][0] == 0u64);
+        }
     }
     reveal(crate::api_spec::held::hs_logged);
     reveal(crate::api_spec::held::one_path);
