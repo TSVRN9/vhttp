@@ -27,9 +27,12 @@ pub open spec fn batch_of(r: LdRun, b: SpecRecBatch, u: int, k: PacketKind) -> b
     &&& 0 <= u < r.steps.len()
     &&& sp(k) == b.space
     &&& b.records.len() <= r.at(u).fl[sp(k)].len()
-    &&& b.records == r.at(u).fl[sp(k)].take(b.records.len() as int)
     &&& b.est == r.at(u).v.rtt
-    &&& forall|y: int| 0 <= y < b.records.len() ==> #[trigger] loses_at(r, u, k, y)
+    &&& {
+        // a loss pass's prefix, or the one packet an eviction took
+        ||| b.records == r.at(u).fl[sp(k)].take(b.records.len() as int) && forall|y: int| 0 <= y < b.records.len() ==> #[trigger] loses_at(r, u, k, y)
+        ||| b.records.len() == 1 && b.records == r.at(u).fl[sp(k)].subrange(1, 2) && loses_at(r, u, k, 1)
+    }
 }
 
 /// Where a lost batch that waits came from.
@@ -73,7 +76,7 @@ pub proof fn lemma_batch_lost(r: LdRun, n: int, m: int) -> (z: (int, PacketKind)
 }
 
 /// No packet of `k` acknowledged is one that a step lost.
-proof fn lemma_not_both(r: LdRun, n: int, k: PacketKind, u: int, y: int)
+pub(crate) proof fn lemma_not_both(r: LdRun, n: int, k: PacketKind, u: int, y: int)
     requires
         ld_ok(r),
         0 <= n <= r.steps.len(),

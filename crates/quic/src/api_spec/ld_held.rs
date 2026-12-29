@@ -148,6 +148,42 @@ proof fn lemma_push_waits(v: SpecRecovery, w: SpecRecovery, k: PacketKind, lost:
     }
 }
 
+/// `lemma_carry_step` of an eviction.
+#[verifier::spinoff_prover]
+proof fn lemma_carry_evicted(a: LdState, act: LdAct, b: LdState, f: Claim)
+    requires
+        a.fl.len() == 3,
+        a.v.space_gen.len() == 3,
+        ld_step(a, act, b),
+        act is Evicted,
+        b.v.space_gen[2] == 0,
+        carry(a, f),
+    ensures
+        carry(b, f),
+{
+    let s = a.fl[2];
+    let k = act->Evicted_k;
+    let u = a.fl[sp(k)];
+    assert(u.subrange(1, 2).len() == 1);
+    lemma_evict_recs(u);
+    lemma_push_waits(a.v, b.v, k, true, u.subrange(1, 2), f);
+    if aloft(a, f) {
+        reveal(aloft);
+        let x = choose|x: int| 0 <= x < s.len() && bears((#[trigger] s[x]).frames, f);
+        if k is OneRtt {
+            if x < 1 {
+                assert(b.fl[2][x].frames == s[x].frames);
+            } else if x == 1 {
+                assert(u.subrange(1, 2)[0] == s[x]);
+            } else {
+                assert(b.fl[2][x - 1].frames == s[x].frames);
+            }
+        } else {
+            assert(b.fl[2] == s);
+        }
+    }
+}
+
 /// No step but a report's or the space's end takes a frame out of `carry`.
 #[verifier::spinoff_prover]
 proof fn lemma_carry_step(a: LdState, act: LdAct, b: LdState, f: Claim)
@@ -212,22 +248,7 @@ proof fn lemma_carry_step(a: LdState, act: LdAct, b: LdState, f: Claim)
             }
         },
         LdAct::Evicted { k } => {
-            let u = a.fl[sp(k)];
-            assert(u.take(1).len() == 1);
-            lemma_push_waits(a.v, b.v, k, true, u.take(1), f);
-            if aloft(a, f) {
-                reveal(aloft);
-                let x = choose|x: int| 0 <= x < s.len() && bears((#[trigger] s[x]).frames, f);
-                if k is OneRtt {
-                    if x < 1 {
-                        assert(u.take(1)[x] == s[x]);
-                    } else {
-                        assert(b.fl[2][x - 1] == s[x]);
-                    }
-                } else {
-                    assert(b.fl[2] == s);
-                }
-            }
+            lemma_carry_evicted(a, act, b, f);
         },
         _ => {
             assert(b.fl[2] == s && b.v.backlog == a.v.backlog);
@@ -324,7 +345,12 @@ proof fn lemma_low_fl(a: LdState, act: LdAct, b: LdState)
                 }
             },
             LdAct::Lost { k, now, q, n } if sp(k) == i => assert(b.fl[i][x] == s[n + x]),
-            LdAct::Evicted { k } if sp(k) == i => assert(b.fl[i][x] == s[1 + x]),
+            LdAct::Evicted { k } if sp(k) == i => {
+                lemma_evict_recs(s);
+                let y = if x < 1 { x } else { x + 1 };
+                assert(b.fl[i][x].frames == s[y].frames);
+                assert(low_ok(s[y]));
+            },
             _ => assert(b.fl[i] == s),
         }
     }
@@ -354,7 +380,7 @@ proof fn lemma_low_step(a: LdState, act: LdAct, b: LdState)
             match act {
                 LdAct::Acked { k, lo, hi, i: x, j: y } => assert(w.backlog[i].records[j] == a.fl[sp(k)][x + j]),
                 LdAct::Lost { k, now, q, n } => assert(w.backlog[i].records[j] == a.fl[sp(k)][j]),
-                LdAct::Evicted { k } => assert(w.backlog[i].records[j] == a.fl[sp(k)][j]),
+                LdAct::Evicted { k } => assert(w.backlog[i].records[j] == a.fl[sp(k)][1 + j]),
                 _ => {},
             }
         }
