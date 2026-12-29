@@ -1,4 +1,4 @@
-//! Every number that loss recovery's history read as acknowledged (`quic::api_spec::ld_judged::told`) is one that an ACK frame of a packet
+//! Every number that loss recovery's history read as acknowledged (`quic::api_spec::ld_judged::told_nums`) is one that an ACK frame of a packet
 //! the life opened names (`told_by_acks`, `lemma_told_upto`). And a life skips no packet number (`lemma_gapless_upto`, RFC 9000 §12.3). So a
 //! number told between two packets sent is one of a packet between them that an ACK frame named (`lemma_heard_named`,
 //! `master::named_between`).

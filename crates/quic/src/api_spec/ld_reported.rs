@@ -212,18 +212,102 @@ pub open spec fn first_said(f: SpecFrame) -> Claim {
     }
 }
 
+/// The first `m` steps reported the acknowledgement of a RESET_STREAM of stream `id`.
+pub open spec fn cut_once(r: LdRun, m: int, id: u64) -> bool {
+    exists|code: u64, final_size: u64| told_once(r, m, #[trigger] crate::streams::is(RecFrame::ResetStream { id, code, final_size }))
+}
+
+/// ... or of the `n` bytes of the stream and its end.
+#[verifier::opaque]
+pub open spec fn through_once(r: LdRun, m: int, id: u64, n: nat) -> bool {
+    cut_once(r, m, id) || told_once(r, m, Claim::End { id }) && forall|o: nat| o < n ==> told_once(r, m, #[trigger] crate::streams::byte(id, o))
+}
+
+/// It stays so.
+pub proof fn lemma_through_later(r: LdRun, i: int, j: int, id: u64, n: nat)
+    requires
+        0 <= i <= j <= r.steps.len(),
+        through_once(r, i, id, n),
+    ensures
+        through_once(r, j, id, n),
+{
+    reveal(through_once);
+    if cut_once(r, i, id) {
+        let (code, final_size) = choose|code: u64, final_size: u64| told_once(r, i, #[trigger] crate::streams::is(RecFrame::ResetStream { id, code, final_size }));
+        lemma_told_later(r, i, j, crate::streams::is(RecFrame::ResetStream { id, code, final_size }));
+    } else {
+        lemma_told_later(r, i, j, Claim::End { id });
+        assert forall|o: nat| o < n implies told_once(r, j, #[trigger] crate::streams::byte(id, o)) by {
+            lemma_told_later(r, i, j, crate::streams::byte(id, o));
+        }
+    }
+}
+
+/// The streams were told of it: they know the stream is over.
+proof fn lemma_through_heard(r: LdRun, st: Option<Streams>, id: u64, n: nat)
+    requires
+        super::ld_caught::caught(r, st),
+        st is Some,
+        r.now_state().v.space_gen[2] == 0,
+        through_once(r, r.steps.len() as int, id, n),
+    ensures
+        crate::streams::over_heard(id, n, st->0.marks_spec()),
+{
+    reveal(through_once);
+    let m = r.steps.len() as int;
+    if cut_once(r, m, id) {
+        let (code, final_size) = choose|code: u64, final_size: u64| told_once(r, m, #[trigger] crate::streams::is(RecFrame::ResetStream { id, code, final_size }));
+        let q = crate::streams::is(RecFrame::ResetStream { id, code, final_size });
+        super::ld_caught::lemma_caught_told(r, st, q);
+        assert(st->0.marks_spec().heard.contains(q));
+    } else {
+        super::ld_caught::lemma_caught_told(r, st, Claim::End { id });
+        assert forall|o: nat| o < n implies st->0.marks_spec().heard.contains(#[trigger] crate::streams::byte(id, o)) by {
+            super::ld_caught::lemma_caught_told(r, st, crate::streams::byte(id, o));
+        }
+    }
+}
+
 //= https://www.rfc-editor.org/rfc/rfc9000#section-13.3
 //# A sender SHOULD avoid retransmitting information from packets once
 //# they are acknowledged.
-/// No STREAM frame of the datagram `d` begins with what a report said is acknowledged, by recovery's history `r` up to it.
+/// Frame `f` is not one that begins with what the first `m` steps reported acknowledged, nor a RESET_STREAM of a stream they reported over
+/// (RFC 9000 §3.3).
+pub open spec fn frame_anew(r: LdRun, m: int, f: SpecFrame) -> bool {
+    match f {
+        SpecFrame::Stream { .. } => !told_once(r, m, first_said(f)),
+        SpecFrame::ResetStream { stream_id, final_size, .. } => !through_once(r, m, stream_id, final_size as nat),
+        _ => true,
+    }
+}
+
+/// `frame_anew` of each frame of the datagram `d`, by recovery's history `r` up to it.
 #[verifier::opaque]
 pub open spec fn dgram_anew(r: LdRun, d: SpecOutDatagram) -> bool {
     r.now_state().v.space_gen[2] == 0 ==> forall|i: int, j: int|
-        0 <= i < d.packets.len() && 0 <= j < d.packets[i].frames.len() && (#[trigger] d.packets[i].frames[j]) is Stream ==> !told_once(
-            r,
-            r.steps.len() as int,
-            first_said(d.packets[i].frames[j]),
-        )
+        0 <= i < d.packets.len() && 0 <= j < d.packets[i].frames.len() ==> frame_anew(r, r.steps.len() as int, #[trigger] d.packets[i].frames[j])
+}
+
+proof fn lemma_through_still(o: LdRun, n: LdRun, id: u64, z: nat)
+    requires
+        n.grew(o),
+        o.steps.len() <= n.steps.len(),
+        forall|t: int| o.steps.len() <= t < n.steps.len() ==> !((#[trigger] n.steps[t]).act is Pump),
+        through_once(n, n.steps.len() as int, id, z),
+    ensures
+        through_once(o, o.steps.len() as int, id, z),
+{
+    reveal(through_once);
+    let m = n.steps.len() as int;
+    if cut_once(n, m, id) {
+        let (code, final_size) = choose|code: u64, final_size: u64| told_once(n, m, #[trigger] crate::streams::is(RecFrame::ResetStream { id, code, final_size }));
+        lemma_told_still(o, n, crate::streams::is(RecFrame::ResetStream { id, code, final_size }));
+    } else {
+        lemma_told_still(o, n, Claim::End { id });
+        assert forall|x: nat| x < z implies told_once(o, o.steps.len() as int, #[trigger] crate::streams::byte(id, x)) by {
+            lemma_told_still(o, n, crate::streams::byte(id, x));
+        }
+    }
 }
 
 /// `dgram_anew` of what a poll of an open connection sent; and its packets below 1-RTT carried CRYPTO data alone.
@@ -252,10 +336,15 @@ pub proof fn lemma_dgram_anew(o: LdRun, n: LdRun, st: Option<Streams>, d: SpecOu
         lemma_gen_back(n, o.steps.len() as int, m);
         lemma_run_at(o, n, o.steps.len() as int);
         assert forall|i: int, j: int|
-            0 <= i < d.packets.len() && 0 <= j < d.packets[i].frames.len() && (#[trigger] d.packets[i].frames[j]) is Stream implies !told_once(n, m, first_said(d.packets[i].frames[j])) by {
+            0 <= i < d.packets.len() && 0 <= j < d.packets[i].frames.len() implies frame_anew(n, m, #[trigger] d.packets[i].frames[j]) by {
             let q = first_said(d.packets[i].frames[j]);
             assert(crate::streams::frame_written(st, d.packets[i].frames[j]));
-            if told_once(n, m, q) {
+            if let SpecFrame::ResetStream { stream_id, final_size, .. } = d.packets[i].frames[j] {
+                if through_once(n, m, stream_id, final_size as nat) {
+                    lemma_through_still(o, n, stream_id, final_size as nat);
+                    lemma_through_heard(o, st, stream_id, final_size as nat);
+                }
+            } else if d.packets[i].frames[j] is Stream && told_once(n, m, q) {
                 lemma_told_still(o, n, q);
                 super::ld_caught::lemma_caught_told(o, st, q);
                 assert(st_took(st, q));
@@ -276,10 +365,20 @@ pub open spec fn first_of(g: RecFrame) -> Claim {
     }
 }
 
-/// Step `t` sends below 1-RTT CRYPTO data alone, and in 1-RTT no STREAM frame that begins with what was reported acknowledged.
+/// `frame_anew` of the frame with descriptor `g`.
+pub open spec fn rec_anew(r: LdRun, m: int, g: RecFrame) -> bool {
+    match g {
+        RecFrame::Stream { .. } => !told_once(r, m, first_of(g)),
+        RecFrame::ResetStream { id, final_size, .. } => !through_once(r, m, id, final_size as nat),
+        _ => true,
+    }
+}
+
+/// Step `t` sends below 1-RTT CRYPTO data alone, and in 1-RTT no STREAM frame that begins with what was reported acknowledged, nor a
+/// RESET_STREAM of a stream reported over.
 pub open spec fn step_anew(r: LdRun, t: int) -> bool {
     r.steps[t].act matches LdAct::Sent { k, r: p, .. } ==> sends_low(r.steps[t].act) && forall|i: int|
-        0 <= i < p.frames.len() && (#[trigger] p.frames[i]) is Stream ==> !told_once(r, t, first_of(p.frames[i]))
+        0 <= i < p.frames.len() ==> rec_anew(r, t, #[trigger] p.frames[i])
 }
 
 /// So does each step from the `i`th on.
@@ -316,7 +415,16 @@ proof fn lemma_step_anew_on(o: LdRun, n: LdRun, t: int)
         reveal(LdRun::grew);
         assert(n.steps.subrange(0, o.steps.len() as int)[t] == o.steps[t]);
     }
-    reveal(told_once);
+    assert forall|q: Claim| #[trigger] told_once(n, t, q) == told_once(o, t, q) by {
+        reveal(told_once);
+    }
+    assert forall|id: u64, z: nat| #[trigger] through_once(n, t, id, z) implies through_once(o, t, id, z) by {
+        reveal(through_once);
+        if cut_once(n, t, id) {
+            let (code, final_size) = choose|code: u64, final_size: u64| told_once(n, t, #[trigger] crate::streams::is(RecFrame::ResetStream { id, code, final_size }));
+            assert(told_once(o, t, crate::streams::is(RecFrame::ResetStream { id, code, final_size })));
+        }
+    }
 }
 
 pub proof fn lemma_anew_then(a: LdRun, b: LdRun, c: LdRun)
@@ -377,13 +485,12 @@ pub proof fn lemma_sends_anew(o: LdRun, n: LdRun, d: SpecOutDatagram, q: PathId,
             let y = super::ld_sized::lemma_sent_in(n, t);
             super::ld_sized::lemma_packet_fits(fs[e]);
             let j = lemma_flying_of(d.packets, e);
-            assert forall|z: int| 0 <= z < p.frames.len() && (#[trigger] p.frames[z]) is Stream implies !told_once(n, t, first_of(p.frames[z])) by {
-                let w = lemma_descs_of(fs[e].frames, z);
-                let f = d.packets[j].frames[w];
-                assert(crate::rec_frames::frame_fits(fs[e].frames[w]));
-                assert(first_of(p.frames[z]) == first_said(f));
-                if told_once(n, t, first_said(f)) {
-                    lemma_told_later(n, t, m, first_said(f));
+            assert forall|z: int| 0 <= z < p.frames.len() implies rec_anew(n, t, #[trigger] p.frames[z]) by {
+                let g = p.frames[z];
+                if g is Stream || g is ResetStream {
+                    let w = lemma_descs_of(fs[e].frames, z);
+                    let f = d.packets[j].frames[w];
+                    assert(crate::rec_frames::frame_fits(fs[e].frames[w]));
                     assert(k is OneRtt) by {
                         assert(!(p.frames[z] is Crypto));
                     }
@@ -391,7 +498,19 @@ pub proof fn lemma_sends_anew(o: LdRun, n: LdRun, d: SpecOutDatagram, q: PathId,
                     assert(n.at(t).v.space_gen[2] == 0);
                     super::ld_gone::lemma_gone_range(n, t, m, PacketKind::OneRtt);
                     assert(n.at(m) == n.now_state());
-                    reveal(dgram_anew);
+                    assert(frame_anew(n, m, f)) by {
+                        reveal(dgram_anew);
+                    }
+                    if let RecFrame::ResetStream { id, final_size, .. } = g {
+                        if through_once(n, t, id, final_size as nat) {
+                            lemma_through_later(n, t, m, id, final_size as nat);
+                        }
+                    } else {
+                        assert(first_of(g) == first_said(f));
+                        if told_once(n, t, first_said(f)) {
+                            lemma_told_later(n, t, m, first_said(f));
+                        }
+                    }
                 }
             }
         }

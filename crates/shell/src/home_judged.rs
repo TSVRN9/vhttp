@@ -687,8 +687,8 @@ proof fn lemma_flag_heard(a: Seq<Act>, d: Act, r: LdRun, i: int, g: int, k: Pack
     theorem_flagged(r, g, k);
     assert(c.records[w] == s[w] && c.records[w - 1] == s[w - 1]);
     reveal(flagged);
-    assert(between(told(r, g, k), s[w - 1].pn, s[w].pn as int));
-    let pn = choose|pn: u64| #[trigger] told(r, g, k).contains(pn) && s[w - 1].pn < pn && pn < s[w].pn as int;
+    assert(between(told_nums(r, g, k), s[w - 1].pn, s[w].pn as int));
+    let pn = choose|pn: u64| #[trigger] told_nums(r, g, k).contains(pn) && s[w - 1].pn < pn && pn < s[w].pn as int;
     let v = choose|v: int| 0 <= v < g && #[trigger] names_at(r, v, k, pn);
     assert(heard_ack(a, k, pn)) by {
         reveal(heard_to);

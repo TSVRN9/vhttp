@@ -385,7 +385,7 @@ pub open spec fn ready(s: Seq<LdStep>, act: LdAct) -> bool {
     }
 }
 
-//= https://www.rfc-editor.org/rfc/rfc9002#section-a.9
+//= https://www.rfc-editor.org/rfc/rfc9002#appendix-A.9
 //# OnLossDetectionTimeout():
 //#   earliest_loss_time, pn_space = GetLossTimeAndSpace()
 //#   if (earliest_loss_time != 0):
