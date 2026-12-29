@@ -1683,6 +1683,7 @@ ask crates/shell/src/units_g/impl_units.rs insert
 ask crates/shell/src/units_g/impl_units.rs insert
 ask crates/shell/src/units_g/impl_units.rs push
 mod crates/shell/src/units_g/mod.rs pub needs ;
+mod crates/shell/src/units_g/mod.rs pub owners ;
 mod crates/shell/src/units_g/mod.rs pub qsg_needs ;
 mod crates/shell/src/units_g/mod.rs pub costs ;
 mod crates/shell/src/units_g/mod.rs pub draw ;
