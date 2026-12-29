@@ -464,7 +464,6 @@ pub proof fn lemma_mid_short(old: SpecQuicServer, d: Seq<u8>, path: PathId, now:
     ensures
         short_from(got_pkts(s2b.log), got_pkts(old.log).len() as int),
 {
-    hide(h3s_step_refeed_kp);
     hide(got_pkts);
     lemma_first_recorded(old, s1, d, path, now, r.conn);
     lemma_logged_recorded(old, s1);

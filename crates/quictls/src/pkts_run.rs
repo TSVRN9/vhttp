@@ -172,7 +172,6 @@ pub proof fn lemma_receive_short(old: SpecQuicServer, d: Seq<u8>, path: PathId, 
     ensures
         short_at_end(new.log, old.log.len() as int),
 {
-    hide(short_at_end);
     hide(receive_mid_kp);
     let (s1, s2, s2b, s3, s3c) = lemma_receive_mid_pkts(old, d, path, now, r, new, ev);
     if !old.v_conn_spec().v_live(quic::payload::PacketKind::OneRtt) && s2.v_conn_spec().v_live(quic::payload::PacketKind::OneRtt) {
