@@ -23,6 +23,7 @@ use vstd::prelude::*;
 
 use crate::aead::KeyPair;
 use crate::api_spec::conn_step::*;
+use crate::api_spec::conn_record::*;
 use crate::api_spec::conn_view::SpecConn;
 #[allow(unused_imports)]
 use crate::api_spec::conn_vocab::*;
@@ -893,15 +894,16 @@ pub trait H3ServerApi: Sized {
             old(b).n() - final(b).n() <= x_h3s_bytes(data@.len() as nat, old(self).mem_len()),
     ;
 
-    fn on_peer_params(&mut self, tp: &TransportParams, now: u64, Tracked(b): Tracked<&mut Budget>)
+    fn on_peer_params(&mut self, tp: &TransportParams, first: Option<u64>, now: u64, Tracked(b): Tracked<&mut Budget>)
         requires
+            first matches Some(c) ==> c <= VARINT_MAX,
             old(self).wf(),
             peer_tp_wf(tp@),
             old(b).n() >= x_h3s_call(old(self).mem_len()),
         ensures
             sized() && Self::capped() ==> final(b).asked() <= old(b).asked() + m_h3s_params(),
             final(self).wf(),
-            conn_step_on_peer_params(old(self).view().conn, final(self).view().conn, *tp, now),
+            conn_step_on_peer_params(old(self).view().conn, final(self).view().conn, *tp, first, now),
             h3s_conn_only(old(self).view(), final(self).view()),
             old(b).n() - final(b).n() <= x_h3s_call(old(self).mem_len()),
     ;
@@ -994,6 +996,34 @@ pub trait H3ServerApi: Sized {
             final(self).view().conn.now == crate::api_spec::ld_run::clamped(now, old(self).view().conn.now),
             h3s_conn_only(old(self).view(), final(self).view()),
             old(b).n() - final(b).n() <= x_h3s_bytes(B_PUMP as nat, old(self).mem_len()),
+    ;
+
+    /// Whether loss recovery has a record still to process.
+    fn has_records(&self, Tracked(b): Tracked<&mut Budget>) -> (r: bool)
+        requires
+            self.wf(),
+            old(b).n() >= crate::api::cost::x_conn(0),
+        ensures
+            final(b).asked() <= old(b).asked(),
+            old(b).n() - final(b).n() <= crate::api::cost::x_conn(0),
+            r == crate::conn::v_has_records(self.view().conn),
+    ;
+
+    /// One record of loss recovery's queue processed, and nothing of what was received.
+    fn count_record(&mut self, Tracked(b): Tracked<&mut Budget>)
+        requires
+            old(self).wf(),
+            old(b).n() >= crate::api::cost::x_bstep(),
+        ensures
+            sized() && Self::capped() ==> final(b).asked() + m_c_weight() * crate::conn::v_rec_measure(final(self).view().conn) <= old(b).asked()
+                + m_c_weight() * crate::conn::v_rec_measure(old(self).view().conn),
+            final(self).wf(),
+            conn_step_counted(old(self).view().conn, final(self).view().conn),
+            crate::conn::v_rec_measure(old(self).view().conn) <= 2 * crate::api::recovery::MAX_RECORDS,
+            crate::conn::v_has_records(old(self).view().conn) ==> crate::conn::v_rec_measure(final(self).view().conn)
+                < crate::conn::v_rec_measure(old(self).view().conn),
+            h3s_conn_only(old(self).view(), final(self).view()),
+            old(b).n() - final(b).n() <= crate::api::cost::x_bstep(),
     ;
 
     /// A closed connection's live structures to its teardown slots (9b4 D9).
@@ -1401,6 +1431,7 @@ pub proof fn sat_h3s_transmit(c: SpecConn, c2: SpecConn, now: u64, d: Option<Spe
 ))
     requires
         conn_step_poll_transmit(c, c2, now, d),
+        !crate::conn::v_has_records(c) ==> !crate::conn::v_has_records(c2),
         h3s_silent(c),
         h3s_silent(c2),
     ensures
@@ -1676,6 +1707,7 @@ pub proof fn sat_H3ServerApi(
         h3s_silent(cp),
         h3s_silent(ct),
         conn_step_poll_transmit(c, cp, now, None),
+        !crate::conn::v_has_records(c) ==> !crate::conn::v_has_records(cp),
         conn_step_on_timeout(c, ct, now, rand),
         h3s_conn_refl(ct),
         !h3s_can_start(c),

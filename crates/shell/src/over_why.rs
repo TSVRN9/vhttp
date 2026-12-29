@@ -446,6 +446,36 @@ pub proof fn lemma_closing_end(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>
     lemma_view_closing(h, cfg, ls, w.owner, w.who[c], run[k].hist, w.ls[w.who[c]], run[k].slots[c].q);
 }
 
+/// ... and so a close held back was for a reason that the acts show, then and later (`shut_from`).
+pub proof fn lemma_held_said(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ls: Seq<Life>, m: int, k: int, c: ConnId)
+    requires
+        run_told(h, cfg, run, units, ls),
+        one_clock(h),
+        0 <= m < k <= units.len(),
+        stays(run, c, m, k),
+        holds_back(run[m], units[m], c),
+    ensures
+        ({
+            let w = led_of(run, units, k).0;
+            crate::gone_told::shut_said(h, cfg, ls[w.who[c]], w.ls[w.who[c]].acts)
+        }),
+{
+    hide(server_ok_run);
+    assert(server_ok_run(h, cfg, run, units)) by {
+        reveal(run_told);
+    }
+    lemma_who_back(h, cfg, run, units, m, k, c);
+    lemma_closing_end(h, cfg, run, units, ls, m, c);
+    lemma_held_after(h, cfg, run, units, m, k, c);
+    let j = led_of(run, units, m).0.who[c];
+    let (a, b) = (led_of(run, units, m).0.ls[j].acts, led_of(run, units, k).0.ls[j].acts);
+    assert(a.is_prefix_of(b) && !works_on(b, a.len() as int)) by {
+        reveal(crate::gone_told::quiet_since);
+    }
+    assert(b.take(a.len() as int) == a);
+    assert(shut_from(h, cfg, ls[j], b, a.len() as int));
+}
+
 /// One whose close was held back until its time was over.
 proof fn lemma_held_end(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ls: Seq<Life>, m: int, k: int, c: ConnId, at: int)
     requires

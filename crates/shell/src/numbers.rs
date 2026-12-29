@@ -355,7 +355,7 @@ proof fn lemma_moved_silent(old: SpecServer, u: Unit, new: SpecServer, w: World)
                 assert(sents(w.ls[j].acts) + sents(xs) =~= sents(w.ls[j].acts));
             }
         },
-        Unit::Datagram { d, from, now, rnd } => match route_spec(old.route, d) {
+        Unit::Datagram { d, from, now, rnd } => match shell_route(old, d, from) {
             SpecRoute::Existing(c) => if old.slots.contains_key(c) && delivered(old, c, d, from, now, rnd, new) {
                 lemma_heard_silent(old, new, w, c, n, r);
             },

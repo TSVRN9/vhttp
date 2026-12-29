@@ -108,6 +108,14 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerApi<'a> for
         QuicServerG::<'a, C, T, H, S>::on_reset_candidate(self, tail, now, Tracked(b))
     }
 
+    fn has_records(&self, Tracked(b): Tracked<&mut Budget>) -> (r: bool) {
+        QuicServerG::<'a, C, T, H, S>::has_records(self, Tracked(b))
+    }
+
+    fn count_record(&mut self, Tracked(b): Tracked<&mut Budget>) {
+        QuicServerG::<'a, C, T, H, S>::count_record(self, Tracked(b))
+    }
+
     fn retire(&mut self, Tracked(b): Tracked<&mut Budget>) {
         QuicServerG::<'a, C, T, H, S>::retire(self, Tracked(b))
     }

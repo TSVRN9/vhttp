@@ -15,6 +15,7 @@ use crate::stay_sent::windows_fit;
 use crate::theorem::*;
 use quic::api::recovery::BURST;
 use quic::datagram::SpecOutPacket;
+use quic::frame::SpecFrame;
 
 verus! {
 
@@ -51,11 +52,11 @@ proof fn lemma_let_window(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, at:
 }
 
 #[verifier::spinoff_prover]
-proof fn lemma_window_fits(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, to: Addr, ps: Seq<SpecOutPacket>)
+proof fn lemma_window_fits(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, to: Addr, at: int, ps: Seq<SpecOutPacket>)
     requires
         window_let(h, cfg, l, a, to, ps),
     ensures
-        fits_in(h, cfg, l, to, a, ps),
+        fits_in(h, cfg, l, to, a, at, ps),
 {
     hide(losses_counted);
     hide(none_kept);
@@ -80,16 +81,46 @@ proof fn lemma_let_peer(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, at: i
 
 /// ... and that it says no stream data again.
 #[verifier::spinoff_prover]
+proof fn lemma_let_new(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, at: int, ps: Seq<SpecOutPacket>, gens: Seq<nat>, j: int, i: int)
+    requires
+        act_ok(h, cfg, l, a, Act::Sent { at, ps, gens }),
+        0 <= j < ps.len() && 0 <= i < ps[j].frames.len(),
+    ensures
+        crate::hushed::says_new(h, a, ps[j].frames[i]),
+{
+    let (now, to) = (ev_now(h[at]), ev_peer(h[at]));
+    assert(packet_allowed(h, cfg, l, a, now, to, ps, gens_at(gens, j), j));
+    let s = sent_before(h, a, now, to, ps, j, i);
+    assert(frame_ok(h, cfg, l, a, s, ps[j].kind, ps[j].pn, to, ps[j].frames[i]));
+    assert(crate::master::frames_out(h, a).is_prefix_of(s));
+    lemma_frame_new(h, cfg, l, a, s, ps[j].kind, ps[j].pn, to, ps[j].frames[i]);
+}
+
+/// A frame allowed after the frames `s` says no stream data again.
+#[verifier::spinoff_prover]
+proof fn lemma_frame_new(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, s: Seq<crate::master::Fr>, k: quic::payload::PacketKind, pn: u64, to: Addr, f: SpecFrame)
+    requires
+        frame_ok(h, cfg, l, a, s, k, pn, to, f),
+        crate::master::frames_out(h, a).is_prefix_of(s),
+    ensures
+        crate::hushed::says_new(h, a, f),
+{
+    if let SpecFrame::ResetStream { stream_id, final_size, .. } = f {
+        if crate::hushed::through_told(h, a, stream_id, final_size as nat) {
+            crate::cut_let::lemma_told_through(h, a, s, stream_id, final_size as nat);
+        }
+    }
+}
+
+#[verifier::spinoff_prover]
 proof fn lemma_let_hushed(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, at: int, ps: Seq<SpecOutPacket>, gens: Seq<nat>)
     requires
         act_ok(h, cfg, l, a, Act::Sent { at, ps, gens }),
     ensures
         crate::hushed::hushed(h, a, ps),
 {
-    let (now, to) = (ev_now(h[at]), ev_peer(h[at]));
-    assert forall|j: int, i: int| 0 <= j < ps.len() && 0 <= i < ps[j].frames.len() && (#[trigger] ps[j].frames[i]) is Stream implies !told_first(h, a, ps[j].frames[i]) by {
-        assert(packet_allowed(h, cfg, l, a, now, to, ps, gens_at(gens, j), j));
-        assert(frame_ok(h, cfg, l, a, sent_before(h, a, now, to, ps, j, i), ps[j].kind, ps[j].pn, to, ps[j].frames[i]));
+    assert forall|j: int, i: int| 0 <= j < ps.len() && 0 <= i < ps[j].frames.len() implies crate::hushed::says_new(h, a, #[trigger] ps[j].frames[i]) by {
+        lemma_let_new(h, cfg, l, a, at, ps, gens, j, i);
     }
     reveal(crate::hushed::hushed);
 }
@@ -118,7 +149,7 @@ proof fn lemma_one_fits(h: Seq<Ev>, cfg: SpecConfig, l: Life, x: Addr, i: int)
     if let Act::Sent { at, ps, gens } = l.acts[i] {
         lemma_let_window(h, cfg, l, a, at, ps, gens);
         if weighs_any(h, at, ps) {
-            lemma_window_fits(h, cfg, l, a, ev_peer(h[at]), ps);
+            lemma_window_fits(h, cfg, l, a, ev_peer(h[at]), at, ps);
         }
         lemma_let_hushed(h, cfg, l, a, at, ps, gens);
         lemma_let_peer(h, cfg, l, a, at, ps, gens);
@@ -164,15 +195,14 @@ pub proof fn lemma_life_fits(h: Seq<Ev>, cfg: SpecConfig, l: Life)
 //# (see Appendix B.2) to be larger than the congestion window, unless
 //# the packet is sent on a PTO timer expiration (see Section 6.2) or
 //# when entering recovery (see Section 7.3.2).
-/// A datagram that goes past the window while no probe may go is refused, of a client that stayed at one address; but for one that validates a
-/// path or brings HANDSHAKE_DONE, which the statement alone refuses (`critic::clauses`; carryover mm-path-window).
+/// A datagram that goes past the window while no probe may go is refused, of a client that stayed at one address.
 pub proof fn lemma_past_window_rejects(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, j: int, m: int, x: Addr)
     requires
         0 <= j < ls.len(),
         0 <= m < ls[j].acts.len(),
         one_address(h, ls[j], x),
         ls[j].acts[m] matches Act::Sent { at, ps, .. } && weighs_any(h, at as int, ps) && flight_bytes(h, cfg, ls[j], ls[j].acts.take(m), x) + ps_flight(ps)
-            > cc(h, ls[j].acts.take(m), x).cwnd && !takes_reserve(ps),
+            > cc(h, ls[j].acts.take(m), x).cwnd,
         probes(h, ls[j].acts.take(m)) == 0,
     ensures
         !recovery_proved(h, cfg, ls),

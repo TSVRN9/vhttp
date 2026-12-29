@@ -56,6 +56,18 @@ proof fn lemma_short_last(d: Seq<u8>, i: nat, j: nat)
     assert(nth_off(d, j) == packet_after(d, off));
 }
 
+/// No packet lies behind one with a short header.
+pub proof fn lemma_short_is_last(d: Seq<u8>, a: nat, x: nat)
+    requires
+        short_at(d, a),
+        packet_at(d, x),
+    ensures
+        x <= a,
+{
+    lemma_header_bounds(d.skip(a as int));
+    crate::api_spec::walk_order::lemma_none_behind(d, a, x);
+}
+
 /// A datagram has one packet with a short header, or none.
 pub proof fn lemma_short_once(d: Seq<u8>, a: nat, b: nat)
     requires
@@ -95,6 +107,37 @@ proof fn lemma_one_rtt_at(d: Seq<u8>, off: nat, keys: Seq<Option<SpecKeyPair>>, 
     let o = 1 + LOCAL_CID_LEN as nat;
     lemma_header_bounds(b);
     lemma_open_pn(b, PacketKind::OneRtt, o, sel_keys(k, sel_at(k, d, off, lg)), lg);
+}
+
+/// A packet that opens as a 1-RTT one has a short header, whatever the key phase.
+#[verifier::spinoff_prover]
+pub proof fn lemma_opened_short(d: Seq<u8>, off: nat, keys: Seq<Option<SpecKeyPair>>, kp: Option<SpecKeyPhase>, largest: Seq<Option<u64>>, p: SpecPlain)
+    requires
+        p.kind is OneRtt,
+        opened_at(d, off, keys, kp, largest, p),
+    ensures
+        short_at(d, off),
+{
+    hide(packet_at);
+    hide(sel_at);
+    hide(kp_pn);
+    hide(kp_bit);
+    lemma_header_bounds(d.skip(off as int));
+}
+
+/// The same of one refused.
+pub proof fn lemma_refused_short(d: Seq<u8>, off: nat, keys: Seq<Option<SpecKeyPair>>, kp: Option<SpecKeyPhase>, largest: Seq<Option<u64>>, c: u64, h: SpecPlain)
+    requires
+        h.kind is OneRtt,
+        refused_at(d, off, keys, kp, largest, c, h),
+    ensures
+        short_at(d, off),
+{
+    hide(packet_at);
+    hide(sel_at);
+    hide(kp_pn);
+    hide(kp_bit);
+    lemma_header_bounds(d.skip(off as int));
 }
 
 /// Of the packets opened before, those opened with newer keys than `sel` names are numbered above `pn`.
@@ -244,8 +287,8 @@ proof fn lemma_walk_rx_from(d: Seq<u8>, off: nat, keys: Seq<Option<SpecKeyPair>>
         lemma_step_rx(d, off, keys, k, f, largest, nn, now, pto);
         lemma_unprotect_at(d, off, keys, Some(k), f, largest, nn, now, pto);
         let u = rfc_unprotect_kp(d.skip(off as int), keys, Some(k), f, largest, nn, now, pto);
-        let (p, n, _) = walk_own(d, walk_step(d.skip(off as int), u.0));
-        if n > 0 && off + n <= d.len() {
+        let (p, n, e) = walk_own(d, walk_step(d.skip(off as int), u.0));
+        if n > 0 && off + n <= d.len() && e is None {
             let r = open_from_kp(d, off + n, keys, u.1, u.2, largest, nn, now, pto);
             if off + n < d.len() {
                 lemma_walk_rx_from(d, off + n, keys, k, u.2, largest, nn, now, pto);
@@ -326,8 +369,8 @@ proof fn lemma_walk_ends_from(d: Seq<u8>, off: nat, keys: Seq<Option<SpecKeyPair
     if off < d.len() && !rx_over(kp, f) {
         lemma_step_ends(d.skip(off as int), keys, kp, f, largest, nn, now, pto);
         let u = rfc_unprotect_kp(d.skip(off as int), keys, kp, f, largest, nn, now, pto);
-        let (p, n, _) = walk_own(d, walk_step(d.skip(off as int), u.0));
-        if n > 0 && off + n <= d.len() {
+        let (p, n, e) = walk_own(d, walk_step(d.skip(off as int), u.0));
+        if n > 0 && off + n <= d.len() && e is None {
             let r = open_from_kp(d, off + n, keys, u.1, u.2, largest, nn, now, pto);
             lemma_walk_ends_from(d, off + n, keys, u.1, u.2, largest, nn, now, pto);
             if p is Some {

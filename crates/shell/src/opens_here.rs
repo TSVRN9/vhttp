@@ -175,7 +175,7 @@ proof fn lemma_key_ready(h: Seq<Ev>, cfg: SpecConfig, l: Life, q: SpecQuicServer
     lemma_not_gone(h, cfg, l, l.acts, q.log, k);
 }
 
-proof fn lemma_there(d: Seq<u8>, off: nat)
+pub(crate) proof fn lemma_there(d: Seq<u8>, off: nat)
     requires
         packet_at(d, off),
     ensures

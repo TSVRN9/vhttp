@@ -23,6 +23,10 @@ use crate::judged_run::*;
 use crate::master::*;
 use crate::recs::*;
 use crate::strip::*;
+#[cfg(verus_keep_ghost)]
+use crate::judged_run::{ends_here, lemma_ends_shape, lemma_put_shape};
+#[cfg(verus_keep_ghost)]
+use crate::woven::end_ld;
 use crate::theorem::*;
 use crate::woven::*;
 use quic::api::recovery::AckTp;
@@ -603,7 +607,16 @@ pub proof fn lemma_roomy_upto(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>,
             lemma_stayed_back(h, old, u, new, w, w2, j, x);
             lemma_roomy_upto(h, cfg, run, units, i, j, x, o);
         }
-        if led(w2, j) && new.slots[leader(w2, j)].q.h3s.conn.v_phase_spec() is Open {
+        if ends_here(old, u, new, w2, j) {
+            let c = leader(w2, j);
+            lemma_ends_shape(h, old, u, new, w, w2, fs, j);
+            let z = old.slots[c].q.h3s.conn.ld.steps.len() as int;
+            let r = end_ld(old, u->Transmit_now, new, c);
+            let xs = w2.ls[j].acts.skip(w.ls[j].acts.len() as int);
+            assert(all_roomy(h, o, j, fs[j], x));
+            lemma_woven_still(r, new.slots[c].addrs, true, z, fs[j], xs);
+            lemma_roomy_on(h, o, j, fs[j], woven(r, new.slots[c].addrs, true, z, fs[j], xs), x);
+        } else if led(w2, j) && new.slots[leader(w2, j)].q.h3s.conn.v_phase_spec() is Open {
             let c = leader(w2, j);
             if w.who.contains_key(c) {
                 lemma_same_who(h, old, u, new, w, w2, c);
@@ -614,9 +627,8 @@ pub proof fn lemma_roomy_upto(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>,
         } else {
             let (b, n) = if j < w.ls.len() { (fs[j], w.ls[j].acts.len() as int) } else { (Seq::empty(), 0) };
             let xs = w2.ls[j].acts.skip(n);
-            assert(whole_of(run, units, k)[j] == put_all(b, xs)) by {
-                reveal(whole_next);
-            }
+            lemma_put_shape(old, u, new, w, w2, fs, j);
+            assert(whole_of(run, units, k)[j] == put_all(b, xs));
             assert(all_roomy(h, o, j, b, x)) by {
                 if j >= w.ls.len() {
                     reveal(all_roomy);

@@ -127,7 +127,7 @@ proof fn lemma_entry_act(log: Seq<TlsCall>, n: int, k: int, at: int, r: int, m: 
 
 /// The datagram's unit gives the slot's life the acts of the entries.
 #[verifier::spinoff_prover]
-proof fn lemma_unit_acts(old: SpecServer, u: Unit, new: SpecServer, at: (int, int), r: Led, c: ConnId)
+pub(crate) proof fn lemma_unit_acts(old: SpecServer, u: Unit, new: SpecServer, at: (int, int), r: Led, c: ConnId)
     requires
         world_ok(old, r.0),
         unit_step(old, u, new),
@@ -373,7 +373,7 @@ pub proof fn lemma_given_unit(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>,
 }
 
 #[verifier::spinoff_prover]
-proof fn lemma_given_step(old: SpecServer, u: Unit, new: SpecServer, c: ConnId)
+pub(crate) proof fn lemma_given_step(old: SpecServer, u: Unit, new: SpecServer, c: ConnId)
     requires
         unit_step(old, u, new),
         gave_to(old, u, c),

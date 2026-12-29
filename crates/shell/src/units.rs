@@ -384,6 +384,8 @@ pub trait Units<'a>: Sized + private::Sealed {
             crate::theorem::routes_held(self.view()),
             // each connection keeps its own invariants (`dropped`)
             slots_sound(self.view()),
+            // the ring holds a slot once
+            self.view().backlog.no_duplicates(),
             self.hist() == self.view().hist,
             self.size() == self.view().size,
             self.mem_len() <= MEM_TOTAL(),
@@ -611,6 +613,17 @@ pub trait Units<'a>: Sized + private::Sealed {
             Self::capped() ==> final(b).asked() <= old(b).asked() + m_timer(),
     ;
 
+    /// Whether the connection's part of `rnd` holds four IDs new to the table (`part_fresh`): a look at each, no draw.
+    fn spare(&self, rnd: &Pool, Tracked(b): Tracked<&mut Budget>) -> (r: bool)
+        requires
+            self.wf(),
+            old(b).n() >= x_spare(),
+        ensures
+            r == part_fresh(rnd@, self.view().route),
+            old(b).n() - final(b).n() <= x_spare(),
+            Self::capped() ==> final(b).asked() <= old(b).asked(),
+    ;
+
     /// Whether slot `c`'s timer is due: one look at the timer index.
     fn due(&self, c: ConnId, now: u64) -> (r: bool)
         requires
@@ -657,6 +670,20 @@ pub trait Units<'a>: Sized + private::Sealed {
             Self::capped() ==> final(b).asked() <= old(b).asked() + m_unit_pump(),
     ;
 
+    /// Every record that waits in `slot`'s loss recovery, counted: one `Unit::Slot` step each (`r`), so that the
+    /// transmit that follows has every acknowledgment read (RFC 9002 §6, RFC 9000 §13.3).
+    fn drain(&mut self, slot: ConnId, Tracked(b): Tracked<&mut Budget>) -> (r: Ghost<Seq<SpecServer>>)
+        requires
+            old(self).wf(),
+            old(self).view().slots.contains_key(slot),
+            old(b).n() >= crate::units_g::costs::x_drain(),
+        ensures
+            final(self).wf(),
+            crate::units_g::transmit::drained_to(old(self).view(), slot, r@, final(self).view()),
+            Self::capped() ==> final(b).asked() <= old(b).asked() + crate::mem_ask::m_drain(),
+            old(b).n() - final(b).n() <= crate::units_g::costs::x_drain(),
+    ;
+
     /// `slot`'s datagrams, at most `MAX_POLLS`, each sent through `io` and recorded with its result (`sent_ok`, up to the view `r`), then
     /// one poll of its CID updates (`polled_on`): a datagram may have been the first with one of the client's IDs, whose reset token the
     /// table must hold before the next datagram comes (RFC 9000 §10.3.1; docs/rca/2026-12-25-token-before-use.md).
@@ -664,6 +691,7 @@ pub trait Units<'a>: Sized + private::Sealed {
         requires
             old(self).wf(),
             old(self).view().slots.contains_key(slot),
+            crate::theorem::none_waiting(old(self).view().slots[slot].q),
             old(b).n() >= x_transmit(out_max(), old(self).size()),
         ensures
             kept(*old(io), *final(io)),
@@ -742,6 +770,8 @@ pub open spec fn sat_hs(q: SpecQuicServer) -> SpecQuicServer {
 pub proof fn sat_Units(cfg: SpecConfig, from: Addr, q: SpecQuicServer, c: ConnId)
     requires
         quictls::api::qs_resets_with(q, cfg.reset_key),
+        // ... and no record waits in its recovery's queue, as at `accept` (`Units::transmit`'s requires).
+        crate::theorem::none_waiting(q),
     ensures
         ({
             let s0 = sat_boot_view(cfg, quic::api::route::route_empty());
@@ -907,6 +937,7 @@ pub proof fn sat_Units_transmit(s: SpecServer, c: ConnId, q1: SpecQuicServer, no
     requires
         units_inv(s),
         s.slots.contains_key(c),
+        crate::theorem::none_waiting(s.slots[c].q),
         transmit_step(s.slots[c].q, now, q1, None, Seq::empty()),
         work_due(q1) ==> s.backlog.contains(c),
     ensures
@@ -920,6 +951,9 @@ pub proof fn sat_Units_transmit(s: SpecServer, c: ConnId, q1: SpecQuicServer, no
     quictls::api::lemma_accept_kept(s.slots[c].q, q1);
     assert(s.hist.take(s.hist.len() as int) =~= s.hist);
     assert(units_frame(s, s2, Some(c)));
+    assert(crate::theorem::none_waiting(q1)) by {
+        reveal(transmit_step);
+    }
     assert(sends_chain(s, c, now, s2, seq![s.slots[c].q, q1], Seq::empty()));
     lemma_sat_moved(s, c, q1);
     assert(units_inv(s2));

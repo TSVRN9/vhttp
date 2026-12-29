@@ -371,7 +371,7 @@ proof fn lemma_datagram_hist(old: SpecServer, d: Seq<u8>, from: Addr, now: u64, 
 {
     hide(initial_ok);
     hide(delivered);
-    if quic::api_spec::conn_api::route_spec(old.route, d) is NewInitial {
+    if shell_route(old, d, from) is NewInitial {
         lemma_initial_hist(old, d, from, now, rnd, new);
     }
 }

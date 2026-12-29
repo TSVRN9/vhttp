@@ -34,8 +34,12 @@ use quic::api_spec::ld_path::*;
 use quic::api_spec::ld_run::*;
 use quic::api_spec::p4d::SpecKeyPhase;
 use quic::api_spec::p4d_pipe::*;
-use quic::api_spec::pipe_step::pipe_mid;
+use quic::api_spec::pipe_step::pass_cx;
+#[cfg(verus_keep_ghost)]  // spec and proof fns: erased in a plain build
+use quic::api_spec::passes::{lemma_passes_keep, open_next_kp, pass_at};
 use quic::conn::conn_ld_ok;
+#[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
+use quic::api::conn::conn_inv;
 use quic::datagram::{PathId, SpecOutDatagram, SpecPlain};
 use quic::h3s_event::AppEvent;
 use quic::payload::PacketKind;
@@ -126,38 +130,70 @@ proof fn lemma_marked_hs(path: PathId, now: u64, sent: nat, ps: Seq<SpecPlain>, 
     }
 }
 
-/// The datagram's pass.
+/// The spaces of `x` are as `o`'s, but that a Handshake packet processed since may have ended the Initial space.
+spec fn hs_kept(o: SpecConn, x: SpecConn) -> bool {
+    &&& x.hs.peer_tp == o.hs.peer_tp
+    &&& x.live.complete == o.live.complete && x.live.live_h == o.live.live_h
+    &&& o.rx_log.len() <= x.rx_log.len()
+    &&& forall|i: int| 0 <= i < o.rx_log.len() ==> #[trigger] x.rx_log[i] == o.rx_log[i]
+    &&& x.live.live_i == o.live.live_i || o.live.live_i && exists|i: int| o.rx_log.len() <= i < x.rx_log.len() && (#[trigger] x.rx_log[i]).p.kind is Handshake
+}
+
+/// One pass over a datagram.
 #[verifier::spinoff_prover]
-proof fn lemma_live_pass(a: SpecQuicServer, b: SpecQuicServer, m: SpecConn, path: PathId, len: usize, ps: Seq<SpecPlain>, e: Option<(u64, SpecPlain)>, now: u64,
-    rand: Seq<u8>, d: Seq<u8>)
+proof fn lemma_hs_pass(o: SpecConn, a: SpecConn, m: SpecConn, path: PathId, len: usize, ps: Seq<SpecPlain>, e: Option<(u64, SpecPlain)>, now: u64,
+    rand: Seq<u8>, first: bool)
     requires
-        conn_step_on_datagram(a.h3s.conn, m, path, len, ps, e, now, rand),
-        b.h3s.conn.live == m.live,
-        b.h3s.conn.rx_log == m.rx_log,
+        hs_kept(o, a),
+        conn_step_pass(a, m, path, len, ps, e, now, rand, first),
+    ensures
+        hs_kept(o, m),
+{
+    let took = choose|took: Seq<bool>| took.len() == ps.len() && #[trigger] m.v_dgram_in(a, ps, took, e) && (m.v_phase_spec() is Open
+        ==> m.v_dgram_took(a, path, ps, took)) && conn_took_logged(a, m, path, len, now, ps, e, took);
+    reveal(conn_took_logged);
+    lemma_unfold_v_dgram_in(m, a, ps, took, e);
+    lemma_unfold_v_live(a, PacketKind::Initial);
+    lemma_unfold_v_live(m, PacketKind::Initial);
+    assert(frame_on_datagram(a, m));
+    let t = quic::rfc_conn::rx_time(a, now);
+    let ms = marked_pkts(path, t, a.out_log.len(), ps, took);
+    assert(m.rx_log == a.rx_log + ms);
+    assert forall|i: int| 0 <= i < o.rx_log.len() implies #[trigger] m.rx_log[i] == o.rx_log[i] by {
+        assert(m.rx_log[i] == a.rx_log[i]);
+    }
+    if m.live.live_i != o.live.live_i {
+        if m.live.live_i != a.live.live_i {
+            lemma_marked_hs(path, t, a.out_log.len(), ps, took);
+            let i = choose|i: int| 0 <= i < ms.len() && (#[trigger] ms[i]).p.kind is Handshake;
+            assert(m.rx_log[a.rx_log.len() + i] == ms[i]);
+        } else {
+            let i = choose|i: int| o.rx_log.len() <= i < a.rx_log.len() && (#[trigger] a.rx_log[i]).p.kind is Handshake;
+            assert(m.rx_log[i] == a.rx_log[i]);
+        }
+    }
+}
+
+/// The pipeline's passes.
+#[verifier::spinoff_prover]
+proof fn lemma_live_pass(a: SpecQuicServer, b: SpecQuicServer, d: Seq<u8>)
+    requires
+        hs_kept(a.h3s.conn, b.h3s.conn),
         rx_logged(a, b, d),
     ensures
         live_kept(a, b),
 {
-    let o = a.h3s.conn;
-    let took = super::logrx::lemma_rx_took(o, m, path, len, ps, e, now, rand);
-    lemma_unfold_v_dgram_in(m, o, ps, took, e);
-    lemma_unfold_v_live(o, PacketKind::Initial);
-    lemma_unfold_v_live(m, PacketKind::Initial);
-    assert(frame_on_datagram(o, m));
+    let (o, m) = (a.h3s.conn, b.h3s.conn);
     if m.live.live_i != o.live.live_i {
-        let t = quic::rfc_conn::rx_time(o, now);
-        lemma_marked_hs(path, t, o.out_log.len(), ps, took);
-        let ms = marked_pkts(path, t, o.out_log.len(), ps, took);
-        let i = choose|i: int| 0 <= i < ms.len() && (#[trigger] ms[i]).p.kind is Handshake;
         assert(recs_told(a, b)) by {
             reveal(rx_logged);
         }
         reveal(recs_told);
         let n = o.rx_log.len();
         assert(got_pkts(a.log).len() == n);
-        assert(m.rx_log[n + i] == ms[i]);
-        assert(rx_pkts(b.h3s.conn)[n + i] == ms[i].p);
-        assert(got_pkts(b.log)[n + i].kind is Handshake);
+        let i = choose|i: int| n <= i < m.rx_log.len() && (#[trigger] m.rx_log[i]).p.kind is Handshake;
+        assert(rx_pkts(b.h3s.conn)[i] == m.rx_log[i].p);
+        assert(got_pkts(b.log)[i].kind is Handshake);
         reveal(more_hs);
     }
 }
@@ -216,12 +252,30 @@ proof fn lemma_kept_pipe(a: SpecQuicServer, b: SpecQuicServer, d: Seq<u8>, path:
 {
     reveal(tp_kept);
     lemma_logged_len(a, b, d);
-    reveal(h3s_step_receive_kp);
+    lemma_hs_pipe(a, b, d, path, now, rand);
+    lemma_live_pass(a, b, d);
+}
+
+/// The pipeline's steps over a datagram, the passes and the reset tail.
+#[verifier::spinoff_prover]
+proof fn lemma_hs_pipe(a: SpecQuicServer, b: SpecQuicServer, d: Seq<u8>, path: PathId, now: u64, rand: Seq<u8>)
+    requires
+        h3s_step_receive_kp(a.h3s, a.keys, a.kp, a.failed_lh, qs_nn(a), d, path, now, rand, b.h3s, b.kp, b.failed_lh),
+    ensures
+        hs_kept(a.h3s.conn, b.h3s.conn),
+{
     let (o, n) = (a.h3s.conn, b.h3s.conn);
-    let rx = rx_of_kp(o, a.keys, a.kp, a.failed_lh, qs_nn(a), d, now).0;
-    let m = choose|m: SpecConn| #[trigger] pipe_mid(o, rx, d, path, now, rand, m, n);
-    assert(frame_on_datagram(o, m));
-    lemma_live_pass(a, b, m, path, d.len() as usize, rx.packets, rx.error, now, rand, d);
+    let x = rx_of_kp(o, a.keys, a.kp, a.failed_lh, qs_nn(a), d, now);
+    let rx = x.0;
+    let w = pass_cx(o, a.keys, qs_nn(a), d, path, now, rand);
+    let (m, c) = crate::closing::lemma_pipe_states(a.h3s, a.keys, a.kp, a.failed_lh, qs_nn(a), d, path, now, rand, b.h3s, b.kp, b.failed_lh);
+    lemma_hs_pass(o, o, m, path, d.len() as usize, rx.packets, rx.error, now, rand, true);
+    let inv = |y: SpecConn| hs_kept(o, y);
+    assert forall|p: SpecConn, z: nat, k: Option<SpecKeyPhase>, g: nat, q: SpecConn| inv(p) && #[trigger] pass_at(w, p, z, k, g, q) implies inv(q) by {
+        let r = open_next_kp(w, z, k, g);
+        lemma_hs_pass(o, p, q, w.path, w.d.len() as usize, r.0, r.1, w.now, w.rand, false);
+    }
+    lemma_passes_keep(w, m, rx.end, x.1, x.2, c, b.kp, b.failed_lh, inv);
 }
 
 proof fn lemma_kept_told(a: SpecQuicServer, b: SpecQuicServer)
@@ -552,6 +606,68 @@ pub proof fn lemma_one_heard(old: SpecQuicServer, d: Seq<u8>, path: PathId, t: u
     reveal(took_first);
     reveal(conn_ld_ok);
     f
+}
+
+/// ... and if the close is an application's (RFC 9114 §8), which HTTP/3's pump alone makes, loss recovery took all the packet's frames: what
+/// came before the pump closes with no such error, so it had left the connection open.
+#[verifier::spinoff_prover]
+pub proof fn lemma_one_app(old: SpecQuicServer, d: Seq<u8>, path: PathId, t: u64, r: SpecRand, new: SpecQuicServer, ev: Seq<AppEvent>, k: int)
+    requires
+        receive_step(old, d, path, t, r, new, ev),
+        old.h3s.conn.v_phase_spec() is Open,
+        new.h3s.conn.v_phase_spec() is Closing,
+        new.h3s.conn.v_close_spec() matches Some((app, _, _)) && app,
+        one_got(old.log, new.log, k),
+        new.log[k]->Got_seen <= k,
+    ensures
+        took_first(old.h3s.conn, new.h3s.conn, new.log, k, new.log[k]->Got_p.frames.len() as int, clamped(t, old.h3s.conn.now)),
+{
+    hide(receive_mid_kp);
+    assert(exists|s1: SpecQuicServer, s2: SpecQuicServer, s2b: SpecQuicServer, s3: SpecQuicServer,
+        s3c: SpecQuicServer| #[trigger] receive_mid_kp(old, d, path, t, r, new, ev, s1, s2, s2b, s3, s3c)) by {
+        reveal(receive_step);
+    }
+    let (s1, s2, s2b, s3, s3c) = choose|s1: SpecQuicServer, s2: SpecQuicServer, s2b: SpecQuicServer, s3: SpecQuicServer,
+        s3c: SpecQuicServer| #[trigger] receive_mid_kp(old, d, path, t, r, new, ev, s1, s2, s2b, s3, s3c);
+    lemma_app_open(old, d, path, t, r, new, ev, s1, s2, s2b, s3, s3c);
+    lemma_ran_rx(old, d, path, t, r, new, ev, s1, s2, s2b, s3, s3c);
+    let (b, i, now) = (new.log, old.log.len(), clamped(t, old.h3s.conn.now));
+    let (x, z) = (old.h3s.conn.ld, new.h3s.conn.ld);
+    assert(b == s3.log && z == s3.h3s.conn.ld && log_ran(x, z, b, i, now)) by {
+        reveal(ran);
+    }
+    assert forall|v: int| i <= v < b.len() && v != k implies !((#[trigger] b[v]) is Got) by {}
+    let y = lemma_ran_to(x, z, b, i, k, now);
+    let p = b[k]->Got_p;
+    let (xs, none, tp) = (of_kind(p.kind, p.frames), Seq::<(PacketKind, SpecFrame)>::empty(), ack_tp_in(b.take(b[k]->Got_seen as int)));
+    lemma_seen_short(b, b[k]->Got_seen, k);
+    lemma_frames_idle(y.0, y.1, z, xs, now, tp);
+    lemma_frames_nil(x, y.0, none, now, tp);
+    lemma_frames_cat(x, y.0, z, none, xs, now, tp);
+    assert(none + xs =~= xs);
+    assert(p.frames.take(p.frames.len() as int) =~= p.frames);
+    reveal(took_first);
+}
+
+/// The pipeline and TLS had left it open, and the pump's close moved no step of loss recovery.
+#[verifier::spinoff_prover]
+proof fn lemma_app_open(old: SpecQuicServer, d: Seq<u8>, path: PathId, now: u64, r: SpecRand, new: SpecQuicServer, ev: Seq<AppEvent>, s1: SpecQuicServer,
+    s2: SpecQuicServer, s2b: SpecQuicServer, s3: SpecQuicServer, s3c: SpecQuicServer)
+    requires
+        receive_mid_kp(old, d, path, now, r, new, ev, s1, s2, s2b, s3, s3c),
+        old.h3s.conn.v_phase_spec() is Open,
+        new.h3s.conn.v_phase_spec() is Closing,
+        new.h3s.conn.v_close_spec() matches Some((app, _, _)) && app,
+    ensures
+        s3.h3s.conn.v_phase_spec() is Open,
+        new.log == s3.log,
+        new.h3s.conn.ld == s3.h3s.conn.ld,
+{
+    crate::closing_read::lemma_receive_plain(old, d, path, now, r, new, ev, s1, s2, s2b, s3, s3c);
+    let m = SpecQuicServer { stash: new.stash, ..s3c };
+    assert(s3c.h3s.conn.v_phase_spec() is Open && new.h3s.conn.ld == s3c.h3s.conn.ld && new.log == s3c.log) by {
+        reveal(h3s_step_pump);
+    }
 }
 
 } // verus!

@@ -5,7 +5,9 @@ use super::conn_step::*;
 use super::conn_view::SpecConn;
 #[cfg(verus_keep_ghost)]
 use super::conn_vocab::unfold::*;
+use super::p4d::SpecKeyPhase;
 use super::p4d_pipe::*;
+use super::passes::*;
 use super::pipe_step::*;
 use crate::protect::SpecRx;
 use crate::datagram::{PathId, SpecPlain};
@@ -50,10 +52,11 @@ pub proof fn lemma_stamp_trans(a: SpecConn, b: SpecConn, c: SpecConn, t: u64)
     }
 }
 
-pub proof fn lemma_stamp_datagram(a: SpecConn, b: SpecConn, path: PathId, len: usize, packets: Seq<SpecPlain>, error: Option<(u64, SpecPlain)>,
-    now: u64, rand: Seq<u8>)
+/// One pass over packets of a datagram (`conn_step_pass`).
+pub proof fn lemma_stamp_pass(a: SpecConn, b: SpecConn, path: PathId, len: usize, packets: Seq<SpecPlain>, error: Option<(u64, SpecPlain)>,
+    now: u64, rand: Seq<u8>, first: bool)
     requires
-        conn_step_on_datagram(a, b, path, len, packets, error, now, rand),
+        conn_step_pass(a, b, path, len, packets, error, now, rand, first),
     ensures
         stamped(a, b, now),
 {
@@ -64,15 +67,46 @@ pub proof fn lemma_stamp_datagram(a: SpecConn, b: SpecConn, path: PathId, len: u
     reveal(stamped);
 }
 
-/// The whole of a received datagram's work (`pipeline::receive`).
-pub proof fn lemma_stamp_pipe(a: SpecConn, rx: SpecRx, d: Seq<u8>, path: PathId, now: u64, rand: Seq<u8>, c: SpecConn)
+pub proof fn lemma_stamp_datagram(a: SpecConn, b: SpecConn, path: PathId, len: usize, packets: Seq<SpecPlain>, error: Option<(u64, SpecPlain)>,
+    now: u64, rand: Seq<u8>)
     requires
-        pipe_receive_rx(a, rx, d, path, now, rand, c),
+        conn_step_on_datagram(a, b, path, len, packets, error, now, rand),
     ensures
-        stamped(a, c, now),
+        stamped(a, b, now),
 {
-    let b = choose|b: SpecConn| #[trigger] pipe_mid(a, rx, d, path, now, rand, b, c);
-    lemma_stamp_datagram(a, b, path, d.len() as usize, rx.packets, rx.error, now, rand);
+    lemma_stamp_pass(a, b, path, len, packets, error, now, rand, true);
+}
+
+/// The passes behind a packet in error (RFC 9000 §12.2).
+pub proof fn lemma_stamp_passes(a: SpecConn, w: PassCx, m: SpecConn, off: nat, kp: Option<SpecKeyPhase>, f: nat, n: SpecConn, kp1: Option<SpecKeyPhase>, f1: nat)
+    requires
+        passes(w, m, off, kp, f, n, kp1, f1),
+        stamped(a, m, w.now),
+        timed_to(a, m, w.now),
+    ensures
+        stamped(a, n, w.now),
+{
+    let inv = |x: SpecConn| stamped(a, x, w.now) && timed_to(a, x, w.now);
+    assert forall|x: SpecConn, z: nat, k: Option<SpecKeyPhase>, g: nat, y: SpecConn| inv(x) && #[trigger] pass_at(w, x, z, k, g, y) implies inv(y) by {
+        let r = open_next_kp(w, z, k, g);
+        lemma_stamp_pass(x, y, w.path, w.d.len() as usize, r.0, r.1, w.now, w.rand, false);
+        lemma_timed_pass(x, y, w.path, w.d.len() as usize, r.0, r.1, w.now, w.rand, false);
+        lemma_stamp_trans(a, x, y, w.now);
+    }
+    lemma_passes_keep(w, m, off, kp, f, n, kp1, f1, inv);
+}
+
+/// The whole of a received datagram's work (`pipeline::receive`).
+pub proof fn lemma_stamp_pipe(w: PassCx, a: SpecConn, rx: SpecRx, kp: Option<SpecKeyPhase>, f: nat, c: SpecConn, kp1: Option<SpecKeyPhase>, f1: nat)
+    requires
+        pipe_receive_rx(w, a, rx, kp, f, c, kp1, f1),
+    ensures
+        stamped(a, c, w.now),
+{
+    let (m, b) = choose|m: SpecConn, b: SpecConn| #[trigger] pipe_mid(w, a, rx, kp, f, m, b, c, kp1, f1);
+    lemma_stamp_datagram(a, m, w.path, w.d.len() as usize, rx.packets, rx.error, w.now, w.rand);
+    lemma_timed_datagram(a, m, w.path, w.d.len() as usize, rx.packets, rx.error, w.now, w.rand);
+    lemma_stamp_passes(a, w, m, rx.end, kp, f, b, kp1, f1);
     if rx.reset_tail is Some {
         assert(c.rx_log =~= b.rx_log);
         reveal(stamped);

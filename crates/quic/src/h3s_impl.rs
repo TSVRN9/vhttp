@@ -150,8 +150,8 @@ impl<C: ConnApi, H: H3Api> H3ServerApi for H3ServerG<C, H> {
         H3ServerG::<C, H>::crypto_write(self, level, data, Tracked(b))
     }
 
-    fn on_peer_params(&mut self, tp: &TransportParams, now: u64, Tracked(b): Tracked<&mut Budget>) {
-        H3ServerG::<C, H>::on_peer_params(self, tp, now, Tracked(b))
+    fn on_peer_params(&mut self, tp: &TransportParams, first: Option<u64>, now: u64, Tracked(b): Tracked<&mut Budget>) {
+        H3ServerG::<C, H>::on_peer_params(self, tp, first, now, Tracked(b))
     }
 
     fn on_handshake_complete(
@@ -178,6 +178,14 @@ impl<C: ConnApi, H: H3Api> H3ServerApi for H3ServerG<C, H> {
 
     fn on_reset_candidate(&mut self, tail: &[u8; 16], now: u64, Tracked(b): Tracked<&mut Budget>) {
         H3ServerG::<C, H>::on_reset_candidate(self, tail, now, Tracked(b))
+    }
+
+    fn has_records(&self, Tracked(b): Tracked<&mut Budget>) -> (r: bool) {
+        H3ServerG::<C, H>::has_records(self, Tracked(b))
+    }
+
+    fn count_record(&mut self, Tracked(b): Tracked<&mut Budget>) {
+        H3ServerG::<C, H>::count_record(self, Tracked(b))
     }
 
     fn backlog_step(&mut self, now: u64, Tracked(b): Tracked<&mut Budget>) {

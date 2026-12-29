@@ -1020,6 +1020,7 @@ pub proof fn lemma_unpolled_head(id: u64, s: SpecRecv)
     }
 }
 
+#[verifier::spinoff_prover]
 proof fn lemma_data_step(id: u64, s: SpecRecv, off: nat, data: Seq<u8>, fin: bool)
     requires
         recv_inv(id, s),

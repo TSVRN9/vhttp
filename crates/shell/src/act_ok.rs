@@ -17,7 +17,7 @@ use crate::lives::ticks_ok;
 #[allow(unused_imports)]
 use crate::master::*;
 #[allow(unused_imports)]
-use crate::paths_home::{burst_fits, lost_counted};
+use crate::paths_home::{burst_fits, counts_right, lost_counted};
 #[allow(unused_imports)]
 use crate::outs::all_fresh;
 #[allow(unused_imports)]
@@ -51,6 +51,7 @@ use crate::home_fits::{none_kept, takes_reserve, weighs_any};
 #[allow(unused_imports)]
 use crate::stay_sent::{window_had, windows_fit};
 #[allow(unused_imports)]
+use crate::recs::all_close;
 use crate::theorem::*;
 #[allow(unused_imports)]
 use crate::whole_heard::*;
@@ -88,61 +89,6 @@ pub open spec fn stays(h: Seq<Ev>, l: Life) -> bool {
     exists|x: Addr| #[trigger] one_address(h, l, x)
 }
 
-/// The reason that `frame_ok` asks of a RESET_STREAM of stream `id` with `c`.
-pub open spec fn reset_reasons(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, s: Seq<Fr>, id: u64, c: u64) -> bool {
-    let g = frames_in(h, a);
-    ||| echoes_stop(g, id, c)
-    ||| read_ids(a).contains(id) && (h3::api_spec::h3_refused::rfc_h3_abort(h3_seen(h, l, a), id, h3_read(a, id).1, c) && cuts_answer(h, cfg, l, a, id, c)
-        || c == h3::codes::H3_REQUEST_REJECTED && turns_away(h, l, a, id))
-    ||| reset_by(g, id) && (c == h3::codes::H3_REQUEST_INCOMPLETE || c == h3::codes::H3_REQUEST_CANCELLED)
-    ||| c == h3::codes::H3_REQUEST_CANCELLED && !was_replied(a, id) && over_their_limit(h, cfg, l, a, id)
-}
-
-/// Of frame `f` sent in a packet of kind `k` to `to`, after the acts `a` and the frames `s`: what of `frame_ok` is not proved (carryover mm-reset-through).
-#[verifier::opaque]
-pub open spec fn frame_left(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, s: Seq<Fr>, k: PacketKind, pn: u64, to: Addr, f: SpecFrame) -> bool {
-    match f {
-        SpecFrame::Padding | SpecFrame::Ping | SpecFrame::Crypto { .. } | SpecFrame::Ack(_) | SpecFrame::RetireConnectionId(_) | SpecFrame::HandshakeDone => true,
-        // `hushed`, of a life whose client stays at one address (row mm-rec-paths); mm-resent-acked: quic may send the bytes of a stream again
-        // that the client has acknowledged to its end, until loss recovery took the last acknowledgment in
-        SpecFrame::Stream { stream_id, .. } => !all_through(h, a, stream_id) && (stays(h, l) || !told_first(h, a, f)),
-        // `close_said`
-        SpecFrame::ConnectionClose { .. } => true,
-        // `sent_order`, `credit_open`
-        SpecFrame::MaxData(_) | SpecFrame::MaxStreamData { .. } | SpecFrame::MaxStreams { .. } | SpecFrame::DataBlocked(_) | SpecFrame::StreamDataBlocked { .. } | SpecFrame::StreamsBlocked { .. } => true,
-        SpecFrame::ResetStream { stream_id, error_code, .. } => {
-            // mm-reset-through: quic forgets at a reset what of the stream was acknowledged; and `aborts_let` does not yet say that a
-            // reason read in the request is one to give up the answer too, nor that no H3_REQUEST_REJECTED follows a reply
-            &&& !all_through(h, a, stream_id)
-            &&& error_code == h3::codes::H3_REQUEST_REJECTED ==> !was_replied(a, stream_id)
-            &&& crate::aborted::read_reason(h, l, a, stream_id, error_code) ==> reset_reasons(h, cfg, l, a, s, stream_id, error_code)
-        },
-        // `aborts_let`
-        SpecFrame::StopSending { .. } => true,
-        // `echoes_kept`: one response for each challenge, where it came from; a challenge is `asks_anew`'s
-        SpecFrame::PathResponse(_) | SpecFrame::PathChallenge(_) => true,
-        // `ids_numbered`, `one_id`, `ids_count`
-        SpecFrame::NewConnectionId { .. } => true,
-    }
-}
-
-/// Of packet `j` of `ps`: what of `packet_allowed` is not proved, that of its frames (`frame_left`; carryover mm-reset-through).
-#[verifier::opaque]
-pub open spec fn packet_left(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, now: u64, to: Addr, ps: Seq<SpecOutPacket>, gens: Seq<nat>, j: int) -> bool {
-    let p = ps[j];
-    &&& forall|i: int| 0 <= i < p.frames.len() ==> frame_left(
-        h,
-        cfg,
-        l,
-        a,
-        sent_before(h, a, now, to, ps, j, i),
-        p.kind,
-        p.pn,
-        to,
-        #[trigger] p.frames[i],
-    )
-}
-
 /// Every persistent congestion that the acts `a` showed was counted: of `losses_counted`, what is not proved (carryover mm-persist-all).
 pub open spec fn persists_counted(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>) -> bool {
     forall|to: Addr, i: int, j: int| #[trigger] persistent_seen(h, cfg, l, a, to, i, j) ==> persisted(h, a, to, i, j)
@@ -157,17 +103,13 @@ spec fn paths_here(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, at: int, p
     }
 }
 
-/// Of where the datagram `h[at]` goes and of its window, what is not proved (carryover mm-persist-all, mm-path-window,
-/// mm-rec-paths).
+/// Of where the datagram `h[at]` goes and of its window, what is not proved (carryover mm-persist-all, mm-rec-paths).
 #[verifier::opaque]
 pub open spec fn window_left(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, at: int, ps: Seq<SpecOutPacket>) -> bool {
     let to = ev_peer(h[at]);
     if stays(h, l) {
         // mm-persist-all
         &&& weighs_any(h, at, ps) ==> persists_counted(h, cfg, l, a) || probes(h, a) > 0 && can_probe(ps)
-        // mm-path-window
-        &&& weighs_any(h, at, ps) && takes_reserve(ps) ==> none_kept(h, cfg, l, a) && flight_bytes(h, cfg, l, a, to) + ps_flight(ps) <= cc(h, a, to).cwnd
-            || probes(h, a) > 0 && can_probe(ps)
     } else {
         // mm-rec-paths
         &&& to == current_path(h, cfg, l, a) || forall|i: int| 0 <= i < ps.len() ==> probing((#[trigger] ps[i]).frames)
@@ -183,7 +125,6 @@ pub open spec fn window_left(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, 
 
 pub open spec fn sent_left(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, at: int, ps: Seq<SpecOutPacket>, gens: Seq<nat>) -> bool {
     &&& window_left(h, cfg, l, a, at, ps)
-    &&& forall|j: int| 0 <= j < ps.len() ==> packet_left(h, cfg, l, a, ev_now(h[at]), ev_peer(h[at]), ps, #[trigger] gens_at(gens, j), j)
 }
 
 /// `act_ok` of act `n` of life `l`.
@@ -195,8 +136,13 @@ pub open spec fn act_fine(h: Seq<Ev>, cfg: SpecConfig, l: Life, n: int) -> bool 
 /// Of the order of the acts: what is not proved (carryover mm-rec-paths, mm-quits-settled).
 #[verifier::opaque]
 pub open spec fn order_left(h: Seq<Ev>, cfg: SpecConfig, l: Life, n: int) -> bool {
-    // mm-rec-paths; mm-quits-settled: a connection that does nothing more but close (of a clock read, only where its end is not told)
-    is_turning(l.acts[n]) && (!stays(h, l) || quits(l.acts, n) && (l.acts[n] matches Act::Tick { at } ==> went_silent(h, l.acts.take(n), at))) ==> may_go_on(h, cfg, l, l.acts.take(n)) || shuts(h, cfg, l, l.acts.take(n), l.acts[n])
+    // mm-rec-paths; mm-quits-settled: a connection that does nothing more but close: a clock read where its end is not told, and one more packet of the
+    // datagram that ended it
+    is_turning(l.acts[n]) && (!stays(h, l) || quits(l.acts, n) && match l.acts[n] {
+        Act::Tick { at } => went_silent(h, l.acts.take(n), at),
+        Act::Opened { .. } => crate::quits_told::shut_in(l.acts, n),
+        _ => false,
+    }) ==> may_go_on(h, cfg, l, l.acts.take(n)) || shuts(h, cfg, l, l.acts.take(n), l.acts[n])
 }
 
 /// The acts before which all that the last packet decided is done.
@@ -209,7 +155,9 @@ pub open spec fn is_turning(x: Act) -> bool {
 pub open spec fn verdict_left(h: Seq<Ev>, cfg: SpecConfig, l: Life, n: int) -> bool {
     let a = l.acts.take(n);
     match l.acts[n] {
-        Act::Acked { .. } | Act::Lost { .. } | Act::Counted { .. } | Act::Pto { .. } | Act::Persist { .. } => stays(h, l),
+        Act::Acked { .. } | Act::Lost { .. } | Act::Pto { .. } | Act::Persist { .. } => stays(h, l),
+        // of a client that does not stay, a count that does not grow the window is proved (`paths_counted`)
+        Act::Counted { grow, .. } => grow ==> stays(h, l),
         _ => true,
     }
 }
@@ -273,7 +221,10 @@ pub open spec fn life_had(h: Seq<Ev>, cfg: SpecConfig, l: Life) -> bool {
     &&& crate::client_reset::acts_reset(h, l) && crate::spent::dgrams_unspent(h, cfg, l) && dgrams_shut(h, l) && theirs_last(h, cfg, l) && crate::refused_when::refused_up(h, cfg, l) && keys_there(h, cfg, l) && stays_home(h, l)
     &&& crate::late_reply::replies_timely(h, l) && ticks_shut(h, cfg, l)
     &&& crate::gone_idle::gone_timed(h, cfg, l)
-    &&& refused_live(h, cfg, l) && burst_fits(h, cfg, l) && lost_counted(h, cfg, l)
+    &&& refused_live(h, cfg, l) && burst_fits(h, cfg, l) && lost_counted(h, cfg, l) && counts_right(h, cfg, l)
+    &&& crate::quits_told::quits_told(h, cfg, l)
+    &&& resets_unreplied(l)
+    &&& crate::linked_all::sent_hushed(h, l.acts)
 }
 
 // =====================================================================================================================
@@ -348,16 +299,16 @@ proof fn lemma_stream_arm(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, s: 
 proof fn lemma_other_arm(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, s: Seq<Fr>, k: PacketKind, pn: u64, to: Addr, f: SpecFrame)
     requires
         !(f is Stream),
-        frame_left(h, cfg, l, a, s, k, pn, to, f),
         frame_had(h, cfg, l, a, s, k, pn, to, f),
+        f matches SpecFrame::ResetStream { stream_id, error_code, .. } ==> !all_through(h, a, stream_id) && (error_code == h3::codes::H3_REQUEST_REJECTED ==> !was_replied(a, stream_id)),
     ensures
         frame_fine(h, cfg, l, a, s, k, pn, to, f),
 {
     reveal(frame_fine);
     reveal(frame_had);
     reveal(read_reason);
+    reveal(answer_given_up);
     reveal(over_there);
-    reveal(frame_left);
     reveal(id_counted);
     reveal(credit_opened);
     reveal(close_fine);
@@ -368,20 +319,33 @@ proof fn lemma_other_arm(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, s: S
 }
 
 #[verifier::spinoff_prover]
-proof fn lemma_frame_arm(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, s: Seq<Fr>, k: PacketKind, pn: u64, to: Addr, f: SpecFrame)
+proof fn lemma_frame_arm(h: Seq<Ev>, cfg: SpecConfig, l: Life, n: int, s: Seq<Fr>, k: PacketKind, pn: u64, to: Addr, f: SpecFrame)
     requires
-        frame_left(h, cfg, l, a, s, k, pn, to, f),
-        frame_had(h, cfg, l, a, s, k, pn, to, f),
-        stays(h, l) && f is Stream ==> !told_first(h, a, f),
+        replies_owed(h, cfg, l),
+        dgrams_ordered(h, cfg, l),
+        0 <= n <= l.acts.len(),
+        frames_out(h, l.acts.take(n)).is_prefix_of(s),
+        frame_had(h, cfg, l, l.acts.take(n), s, k, pn, to, f),
+        f is Stream ==> !told_first(h, l.acts.take(n), f) && crate::cut_let::counted_on(h, l.acts.take(n), f->Stream_stream_id),
+        f matches SpecFrame::ResetStream { stream_id, .. } ==> !all_through(h, l.acts.take(n), stream_id),
+        f matches SpecFrame::ResetStream { stream_id, error_code, .. } ==> error_code == h3::codes::H3_REQUEST_REJECTED ==> !was_replied(
+            l.acts.take(n), stream_id),
     ensures
-        frame_fine(h, cfg, l, a, s, k, pn, to, f),
+        frame_fine(h, cfg, l, l.acts.take(n), s, k, pn, to, f),
 {
+    let a = l.acts.take(n);
     if f is Stream {
+        let id = f->Stream_stream_id;
         lemma_stream_had(h, cfg, l, a, s, k, pn, to, f);
         lemma_stream_order(h, cfg, l, a, s, k, pn, to, f);
-        assert(!told_first(h, a, f) && !all_through(h, a, f->Stream_stream_id)) by {
-            reveal(frame_left);
+        assert(!reset_by(frames_out(h, a), id)) by {
+            if reset_by(frames_out(h, a), id) {
+                let fo = frames_out(h, a);
+                let i = choose|i: int| 0 <= i < fo.len() && ((#[trigger] fo[i]).f matches SpecFrame::ResetStream { stream_id, .. } && stream_id == id);
+                assert(s[i] == fo[i]);
+            }
         }
+        crate::cut_let::lemma_stream_let(h, cfg, l, n, f);
         lemma_stream_arm(h, cfg, l, a, s, k, pn, to, f);
     } else {
         lemma_other_arm(h, cfg, l, a, s, k, pn, to, f);
@@ -554,6 +518,61 @@ spec fn packet_fine(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, now: u64,
     packet_allowed(h, cfg, l, a, now, to, ps, gens, j)
 }
 
+/// `cut_let::lemma_cut_let`, of packet `j`.
+#[verifier::opaque]
+spec fn cuts_let(h: Seq<Ev>, a: Seq<Act>, ps: Seq<SpecOutPacket>, j: int) -> bool {
+    forall|i: int| 0 <= i < ps[j].frames.len() ==> ((#[trigger] ps[j].frames[i]) matches SpecFrame::ResetStream { stream_id, .. } ==> crate::cut_let::counted_on(
+        h, a, stream_id) ==> !all_through(h, a, stream_id))
+}
+
+#[verifier::spinoff_prover]
+proof fn lemma_cuts_arm(h: Seq<Ev>, cfg: SpecConfig, l: Life, n: int, j: int)
+    requires
+        life_had(h, cfg, l),
+        0 <= n < l.acts.len(),
+        l.acts[n] is Sent,
+        0 <= j < l.acts[n]->Sent_ps.len(),
+        crate::hushed::hushed(h, l.acts.take(n), l.acts[n]->Sent_ps),
+    ensures
+        cuts_let(h, l.acts.take(n), l.acts[n]->Sent_ps, j),
+{
+    reveal(cuts_let);
+    let (a, ps) = (l.acts.take(n), l.acts[n]->Sent_ps);
+    assert(replies_owed(h, cfg, l) && dgrams_ordered(h, cfg, l)) by {
+        reveal(life_had);
+    }
+    assert forall|i: int| 0 <= i < ps[j].frames.len() implies ((#[trigger] ps[j].frames[i]) matches SpecFrame::ResetStream { stream_id, .. } ==>
+        crate::cut_let::counted_on(h, a, stream_id) ==> !all_through(h, a, stream_id)) by {
+        assert(crate::hushed::says_new(h, a, ps[j].frames[i])) by {
+            reveal(crate::hushed::hushed);
+        }
+        crate::cut_let::lemma_cut_let(h, cfg, l, n, j, i);
+    }
+}
+
+/// `resets_unreplied`, of the datagram that act `n` is: no reply before it either.
+#[verifier::spinoff_prover]
+proof fn lemma_unreplied_at(h: Seq<Ev>, cfg: SpecConfig, l: Life, n: int)
+    requires
+        life_had(h, cfg, l),
+        0 <= n < l.acts.len(),
+        l.acts[n] is Sent,
+    ensures
+        crate::master::unreplied(l.acts.take(n), l.acts[n]->Sent_ps),
+{
+    let (a, ps) = (l.acts.take(n), l.acts[n]->Sent_ps);
+    assert(resets_unreplied(l)) by {
+        reveal(life_had);
+    }
+    reveal(resets_unreplied);
+    reveal(crate::master::unreplied);
+    assert(crate::master::unreplied(l.acts, ps));
+    assert forall|y: u64| #[trigger] was_replied(a, y) implies was_replied(l.acts, y) by {
+        let i = choose|i: int| 0 <= i < a.len() && #[trigger] a[i] == (Act::Reply { id: y });
+        assert(l.acts[i] == a[i]);
+    }
+}
+
 /// The frames of packet `j`.
 #[verifier::opaque]
 spec fn frames_fine(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, now: u64, to: Addr, ps: Seq<SpecOutPacket>, j: int) -> bool {
@@ -562,25 +581,68 @@ spec fn frames_fine(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, now: u64,
 }
 
 #[verifier::spinoff_prover]
-proof fn lemma_frames_arm(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, now: u64, to: Addr, ps: Seq<SpecOutPacket>, gens: Seq<nat>, j: int)
+proof fn lemma_frames_arm(h: Seq<Ev>, cfg: SpecConfig, l: Life, n: int, now: u64, to: Addr, ps: Seq<SpecOutPacket>, gens: Seq<nat>, j: int)
     requires
+        replies_owed(h, cfg, l),
+        dgrams_ordered(h, cfg, l),
+        0 <= n <= l.acts.len(),
         0 <= j < ps.len(),
-        packet_had(h, cfg, l, a, now, to, ps, gens, j),
-        packet_left(h, cfg, l, a, now, to, ps, gens, j),
-        stays(h, l) ==> crate::hushed::hushed(h, a, ps),
+        packet_had(h, cfg, l, l.acts.take(n), now, to, ps, gens, j),
+        crate::linked_all::calm(h, l.acts.take(n), ps),
+        cuts_let(h, l.acts.take(n), ps, j),
+        crate::master::unreplied(l.acts.take(n), ps),
     ensures
-        frames_fine(h, cfg, l, a, now, to, ps, j),
+        frames_fine(h, cfg, l, l.acts.take(n), now, to, ps, j),
 {
-    reveal(packet_had);
-    reveal(packet_left);
+    let a = l.acts.take(n);
     reveal(frames_fine);
     assert forall|i: int| 0 <= i < ps[j].frames.len() implies frame_fine(
         h, cfg, l, a, sent_before(h, a, now, to, ps, j, i), ps[j].kind, ps[j].pn, to, #[trigger] ps[j].frames[i]) by {
-        assert(stays(h, l) && ps[j].frames[i] is Stream ==> !told_first(h, a, ps[j].frames[i])) by {
-            reveal(crate::hushed::hushed);
-        }
-        lemma_frame_arm(h, cfg, l, a, sent_before(h, a, now, to, ps, j, i), ps[j].kind, ps[j].pn, to, ps[j].frames[i]);
+        lemma_frame_at(h, cfg, l, n, now, to, ps, gens, j, i);
     }
+}
+
+/// Frame `i` of packet `j`.
+#[verifier::spinoff_prover]
+proof fn lemma_frame_at(h: Seq<Ev>, cfg: SpecConfig, l: Life, n: int, now: u64, to: Addr, ps: Seq<SpecOutPacket>, gens: Seq<nat>, j: int, i: int)
+    requires
+        replies_owed(h, cfg, l),
+        dgrams_ordered(h, cfg, l),
+        0 <= n <= l.acts.len(),
+        0 <= j < ps.len(),
+        0 <= i < ps[j].frames.len(),
+        packet_had(h, cfg, l, l.acts.take(n), now, to, ps, gens, j),
+        crate::linked_all::calm(h, l.acts.take(n), ps),
+        cuts_let(h, l.acts.take(n), ps, j),
+        crate::master::unreplied(l.acts.take(n), ps),
+    ensures
+        frame_fine(h, cfg, l, l.acts.take(n), sent_before(h, l.acts.take(n), now, to, ps, j, i), ps[j].kind, ps[j].pn, to, ps[j].frames[i]),
+{
+    let a = l.acts.take(n);
+    let (f, s) = (ps[j].frames[i], sent_before(h, a, now, to, ps, j, i));
+    assert(frame_had(h, cfg, l, a, s, ps[j].kind, ps[j].pn, to, f)) by {
+        reveal(packet_had);
+    }
+    assert(f is Stream ==> !told_first(h, a, f)) by {
+        reveal(crate::hushed::hushed);
+    }
+    if f is Stream || f is ResetStream {
+        assert(!all_close(ps)) by {
+            assert(!(ps[j].frames[i] is ConnectionClose));
+        }
+        let id = if f is Stream { f->Stream_stream_id } else { f->ResetStream_stream_id };
+        crate::linked_all::lemma_settled_counts(h, a, id);
+    }
+    assert(frames_out(h, a).is_prefix_of(s)) by {
+        assert(frames_out(h, a) =~= s.take(frames_out(h, a).len() as int));
+    }
+    assert(f matches SpecFrame::ResetStream { stream_id, .. } ==> crate::cut_let::counted_on(h, a, stream_id) ==> !all_through(h, a, stream_id)) by {
+        reveal(cuts_let);
+    }
+    assert(f matches SpecFrame::ResetStream { stream_id, error_code, .. } ==> error_code == h3::codes::H3_REQUEST_REJECTED ==> !was_replied(a, stream_id)) by {
+        reveal(crate::master::unreplied);
+    }
+    lemma_frame_arm(h, cfg, l, n, s, ps[j].kind, ps[j].pn, to, f);
 }
 
 /// `packet_allowed` but for the frames.
@@ -603,12 +665,10 @@ proof fn lemma_plain_arm(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, now:
     requires
         0 <= j < ps.len(),
         packet_had(h, cfg, l, a, now, to, ps, gens, j),
-        packet_left(h, cfg, l, a, now, to, ps, gens, j),
     ensures
         packet_plain(h, cfg, l, a, to, ps, gens, j),
 {
     reveal(packet_had);
-    reveal(packet_left);
     reveal(packet_plain);
 }
 
@@ -617,7 +677,6 @@ proof fn lemma_packet_arm(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, now
     requires
         0 <= j < ps.len(),
         packet_had(h, cfg, l, a, now, to, ps, gens, j),
-        packet_left(h, cfg, l, a, now, to, ps, gens, j),
         frames_fine(h, cfg, l, a, now, to, ps, j),
     ensures
         packet_fine(h, cfg, l, a, now, to, ps, gens, j),
@@ -636,7 +695,6 @@ proof fn lemma_id_arm(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, now: u6
     requires
         0 <= j < ps.len(),
         packet_had(h, cfg, l, a, now, to, ps, gens, j),
-        packet_left(h, cfg, l, a, now, to, ps, gens, j),
     ensures
         ({
             let (p, g) = (ps[j], frames_in(h, a));
@@ -645,7 +703,6 @@ proof fn lemma_id_arm(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, now: u6
         }),
 {
     reveal(packet_had);
-    reveal(packet_left);
     let (p, g) = (ps[j], frames_in(h, a));
     reveal(road_let);
     if only_closes(ps) {
@@ -836,15 +893,25 @@ proof fn lemma_packets_arm(h: Seq<Ev>, cfg: SpecConfig, l: Life, n: int)
     assert(windows_fit(h, cfg, l)) by {
         reveal(life_had);
     }
-    if stays(h, l) {
-        crate::stay_sent::lemma_stay_hushed(h, cfg, l, n);
+    assert(crate::linked_all::calm(h, a, ps)) by {
+        assert(crate::linked_all::sent_hushed(h, l.acts)) by {
+            reveal(life_had);
+        }
+        reveal(crate::linked_all::sent_hushed);
+        assert(l.acts[n] is Sent);
     }
     assert forall|j: int| 0 <= j < ps.len() implies packet_fine(h, cfg, l, a, ev_now(h[at]), ev_peer(h[at]), ps, #[trigger] gens_at(gens, j), j) by {
         lemma_had_frames(h, cfg, l);
         lemma_had_packets(h, cfg, l);
         lemma_packet_had(h, cfg, l, n, j);
-        assert(packet_left(h, cfg, l, a, ev_now(h[at]), ev_peer(h[at]), ps, gens_at(gens, j), j));
-        lemma_frames_arm(h, cfg, l, a, ev_now(h[at]), ev_peer(h[at]), ps, gens, j);
+        assert(replies_owed(h, cfg, l) && dgrams_ordered(h, cfg, l)) by {
+            reveal(life_had);
+        }
+        lemma_cuts_arm(h, cfg, l, n, j);
+        assert(crate::master::unreplied(a, ps)) by {
+            lemma_unreplied_at(h, cfg, l, n);
+        }
+        lemma_frames_arm(h, cfg, l, n, ev_now(h[at]), ev_peer(h[at]), ps, gens, j);
         lemma_packet_arm(h, cfg, l, a, ev_now(h[at]), ev_peer(h[at]), ps, gens, j);
     }
 }
@@ -1282,18 +1349,21 @@ proof fn lemma_ruled(h: Seq<Ev>, cfg: SpecConfig, l: Life, n: int)
 proof fn lemma_order_arm(h: Seq<Ev>, cfg: SpecConfig, l: Life, n: int)
     requires
         rulings_kept(h, cfg, l) && ticks_shut(h, cfg, l),
+        crate::quits_told::quits_told(h, cfg, l) && closes_known(h, cfg, l),
         order_left(h, cfg, l, n),
         0 < n < l.acts.len(),
     ensures
         is_turning(l.acts[n]) ==> may_go_on(h, cfg, l, l.acts.take(n)) || shuts(h, cfg, l, l.acts.take(n), l.acts[n]),
 {
     reveal(order_left);
+    reveal(may_go_on);
     if stays(h, l) && !quits(l.acts, n) {
         lemma_ruled(h, cfg, l, n);
         reveal(ruled);
-        reveal(may_go_on);
     } else if stays(h, l) && l.acts[n] is Tick && !went_silent(h, l.acts.take(n), l.acts[n]->Tick_at) {
         lemma_tick_shut(h, cfg, l, n);
+    } else if stays(h, l) && (l.acts[n] is Sent || l.acts[n] is Opened) {
+        crate::quits_told::lemma_quits_at(h, cfg, l, n);
     }
 }
 
@@ -1507,6 +1577,7 @@ proof fn lemma_verdict_arm(h: Seq<Ev>, cfg: SpecConfig, l: Life, n: int)
         0 < n < l.acts.len(),
         !(l.acts[n - 1] is Gone),
         verdict_left(h, cfg, l, n),
+        counts_right(h, cfg, l),
         stays(h, l) ==> ruled(h, cfg, l, n) && probes_let(h, cfg, l) && grows_met(h, cfg, l),
         l.acts[n] is Acked || l.acts[n] is Lost || l.acts[n] is Counted || l.acts[n] is Pto || l.acts[n] is Persist,
     ensures
@@ -1524,7 +1595,12 @@ proof fn lemma_verdict_arm(h: Seq<Ev>, cfg: SpecConfig, l: Life, n: int)
         },
         Act::Lost { .. } => lemma_is_lost(h, cfg, l, n),
         Act::Counted { k, pn, grow } => {
-            lemma_was_counted(h, cfg, l, n);
+            assert(to_count(h, cfg, l, l.acts.take(n), k, pn));
+            if grow {
+                lemma_was_counted(h, cfg, l, n);
+            } else {
+                lemma_count_let(h, cfg, l, l.acts.take(n), k, pn, grow);
+            }
             lemma_is_counted(h, cfg, l, l.acts.take(n), k, pn, grow);
         },
         Act::Pto { k } => {
@@ -1614,7 +1690,10 @@ proof fn lemma_later_taken(h: Seq<Ev>, cfg: SpecConfig, l: Life, n: int)
     ensures
         act_fine(h, cfg, l, n),
 {
-    assert(rulings_kept(h, cfg, l) && ticks_shut(h, cfg, l)) by {
+    assert(rulings_kept(h, cfg, l) && ticks_shut(h, cfg, l) && crate::quits_told::quits_told(h, cfg, l) && closes_known(h, cfg, l)) by {
+        reveal(life_had);
+    }
+    assert(crate::quits_told::quits_told(h, cfg, l)) by {
         reveal(life_had);
     }
     lemma_order_arm(h, cfg, l, n);
@@ -1657,7 +1736,10 @@ proof fn lemma_later_ruled(h: Seq<Ev>, cfg: SpecConfig, l: Life, n: int)
     ensures
         act_fine(h, cfg, l, n),
 {
-    assert(rulings_kept(h, cfg, l) && ticks_shut(h, cfg, l)) by {
+    assert(rulings_kept(h, cfg, l) && ticks_shut(h, cfg, l) && crate::quits_told::quits_told(h, cfg, l) && closes_known(h, cfg, l)) by {
+        reveal(life_had);
+    }
+    assert(crate::quits_told::quits_told(h, cfg, l)) by {
         reveal(life_had);
     }
     lemma_order_arm(h, cfg, l, n);
@@ -1713,7 +1795,10 @@ proof fn lemma_later_ok(h: Seq<Ev>, cfg: SpecConfig, l: Life, n: int)
     ensures
         act_fine(h, cfg, l, n),
 {
-    assert(rulings_kept(h, cfg, l) && ticks_shut(h, cfg, l)) by {
+    assert(rulings_kept(h, cfg, l) && ticks_shut(h, cfg, l) && crate::quits_told::quits_told(h, cfg, l) && closes_known(h, cfg, l)) by {
+        reveal(life_had);
+    }
+    assert(crate::quits_told::quits_told(h, cfg, l)) by {
         reveal(life_had);
     }
     lemma_order_arm(h, cfg, l, n);
@@ -1921,6 +2006,7 @@ proof fn lemma_story_paths(h: Seq<Ev>, cfg: SpecConfig, y: Story, j: int)
     ensures
         burst_fits(h, cfg, y.whole()[j]),
         lost_counted(h, cfg, y.whole()[j]),
+        counts_right(h, cfg, y.whole()[j]),
 {
     reveal(accounted_by);
     assert(y.ls.len() == y.whole().len()) by {
@@ -1928,6 +2014,7 @@ proof fn lemma_story_paths(h: Seq<Ev>, cfg: SpecConfig, y: Story, j: int)
     }
     crate::paths_burst::lemma_burst_end(h, cfg, y.run, y.units, y.ls, j);
     crate::paths_kept::lemma_kept_end(h, cfg, y.run, y.units, y.ls, j);
+    crate::paths_counted::lemma_counted_end(h, cfg, y.run, y.units, y.ls, j);
 }
 
 /// The whole lives of a story that accounts for the history have all that the arms use.
@@ -1992,6 +2079,8 @@ pub proof fn lemma_life_had(h: Seq<Ev>, cfg: SpecConfig, y: Story, j: int)
     crate::one_id::lemma_list_whole(h, cfg, l, m);
     crate::late_reply::lemma_replies_timely(h, cfg, y.run, y.units, y.ls, j);
     crate::late_reply::lemma_timely_whole(h, l, m);
+    crate::unreplied::lemma_lift_unreplied(h, cfg, y.run, y.units, y.ls, j);
+    crate::unreplied::lemma_unreplied_whole(h, cfg, l, m);
     assert(crate::gone_told::run_told(h, cfg, y.run, y.units, y.ls)) by {
         assert(run_ok(h, cfg, y.run, y.units)) by {
             reveal(server_ok_run);
@@ -2001,6 +2090,11 @@ pub proof fn lemma_life_had(h: Seq<Ev>, cfg: SpecConfig, y: Story, j: int)
     lemma_ticks_shut(h, cfg, y.run, y.units, y.ls, j);
     lemma_keys_there(h, cfg, y.run, y.units, y.ls, j, m);
     crate::gone_idle::lemma_gone_timed(h, cfg, y, j);
+    assert(crate::linked_all::sent_hushed(h, m.acts)) by {
+        assert(server_ok_run(h, cfg, y.run, y.units) && crate::exact::lives_are(y.run, y.units, y.ls));
+        crate::linked_all::lemma_hushed_lives(h, cfg, y.run, y.units, y.ls, j);
+    }
+    crate::quits_told::lemma_quits_told(h, cfg, y, j);
     reveal(life_had);
 }
 
