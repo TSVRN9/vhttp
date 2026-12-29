@@ -66,7 +66,7 @@ pub open spec fn batches_in(s: LdState, m: Map<PathId, Addr>) -> bool {
 }
 
 /// ... and still is after a step whose detected records are.
-proof fn lemma_step_batches(r: LdRun, i: int, m: Map<PathId, Addr>)
+pub proof fn lemma_batches_still(r: LdRun, i: int, m: Map<PathId, Addr>)
     requires
         ld_ok(r),
         0 <= i < r.steps.len(),
@@ -279,7 +279,7 @@ pub proof fn lemma_pump_step(h: Seq<Ev>, a: Seq<Act>, r: LdRun, i: int, m: Map<P
     quic::api_spec::ld_after::lemma_step_at(r, i);
     assert(r.steps[i].to == t);
     assert(detects(s, act).len() == 0);
-    lemma_step_batches(r, i, m);
+    lemma_batches_still(r, i, m);
     assert(w =~= takes(s, act) + w2) by {
         assert(w + detects(s, act) =~= w);
     }
@@ -362,7 +362,7 @@ pub proof fn lemma_still_step(h: Seq<Ev>, a: Seq<Act>, r: LdRun, i: int, m: Map<
     lemma_fate_step(r, i);
     lemma_fit(r, i);
     quic::api_spec::ld_after::lemma_step_at(r, i);
-    lemma_step_batches(r, i, m);
+    lemma_batches_still(r, i, m);
     assert(r.steps[i].to == t);
     assert(w =~= p + w2) by {
         assert(w + detects(s, act) =~= w);
@@ -441,7 +441,7 @@ pub proof fn lemma_loss_step(h: Seq<Ev>, a: Seq<Act>, r: LdRun, i: int, m: Map<P
     assert forall|n: int| 0 <= n < d.len() implies m.contains_key(#[trigger] d[n].r.path) by {
         assert(of_queue(h, a, s, m, d[n]));
     }
-    lemma_step_batches(r, i, m);
+    lemma_batches_still(r, i, m);
     assert(takes(s, act).len() == 0);
     assert(w2 =~= w + d) by {
         assert(takes(s, act) + w2 =~= w2);
@@ -516,7 +516,7 @@ pub proof fn lemma_detect_queue(h: Seq<Ev>, a: Seq<Act>, ys: Seq<Act>, r: LdRun,
     assert forall|n: int| 0 <= n < d.len() implies m.contains_key(#[trigger] d[n].r.path) by {
         assert(of_queue(h, a, s, m, d[n]));
     }
-    lemma_step_batches(r, i, m);
+    lemma_batches_still(r, i, m);
     assert(w2 =~= w + d) by {
         assert(takes(s, act) + w2 =~= w2);
     }
@@ -535,6 +535,20 @@ pub proof fn lemma_detect_queue(h: Seq<Ev>, a: Seq<Act>, ys: Seq<Act>, r: LdRun,
         let j = choose|j: int| 0 <= j < pkts(h, a).len() && (#[trigger] pkts(h, a)[j]).k == space_kind(g.space) && pkts(h, a)[j].counts && rec_at(g.r, pkts(h, a)[j], m) && pkts(h, a)[j].size as u64 == g.r.size && pkts(h, a)[j].probe == g.r.path_datagram && (g.r.epoch == s.v.cc[g.r.path].epoch) == !too_old(h, a, pkts(h, a)[j]);
         assert(too_old(h, a + ys, pkts(h, a)[j]) == too_old(h, a, pkts(h, a)[j]));
     }
+}
+
+/// A detection's acts send, open and forget nothing.
+pub proof fn lemma_detect_still(h: Seq<Ev>, a: Seq<Act>, ys: Seq<Act>, r: LdRun, i: int, m: Map<PathId, Addr>)
+    requires
+        0 <= i < r.steps.len(),
+        r.steps[i].act is Acked || r.steps[i].act is Lost || r.steps[i].act is Evicted,
+        ys == step_acts(r.at(i), r.steps[i].act, r.steps[i].to, m),
+    ensures
+        pkts(h, a + ys) == pkts(h, a),
+        forall|x: Pkt| #[trigger] too_old(h, a + ys, x) == too_old(h, a, x),
+{
+    assert forall|j: int| 0 <= j < ys.len() implies silent_act(#[trigger] ys[j]) by {}
+    lemma_quiet_add(h, a, ys);
 }
 
 } // verus!
