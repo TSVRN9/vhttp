@@ -1,12 +1,13 @@
 //! What one ACK frame makes of loss recovery's state (RFC 9002 A.7), said as a function of the state before it: which packets
 //! in flight it leaves, and each estimate and timer. `ld_heard` says which steps the frame may cause; this is what they come to,
 //! for the layers above that read a history by its frames.
+use super::ld_fold::detects;
 use super::ld_frames::{ld_frame, ld_frames, ld_idle, no_frames};
 use super::ld_heard::*;
 use super::ld_run::*;
 use crate::ack::{ack_contains, ack_range, SpecAck};
 use crate::api::recovery::*;
-use crate::api_spec::conn_api::{SpecPathRtt, SpecRecord, SpecRecovery};
+use crate::api_spec::conn_api::{SpecPathRtt, SpecRecBatch, SpecRecord, SpecRecovery};
 use crate::datagram::PathId;
 use crate::frame::SpecFrame;
 use crate::payload::PacketKind;
@@ -455,6 +456,45 @@ proof fn lemma_gens(r: LdRun, i: int)
         reveal(ld_ok);
         reveal(ld_fit);
         assert(ld_fit(r.steps[i - 1].to));
+    }
+}
+
+/// Every record of every batch that waits for the controller is of a path that `on` has.
+pub open spec fn batches_on(b: Seq<SpecRecBatch>, on: spec_fn(PathId) -> bool) -> bool {
+    forall|i: int, j: int| 0 <= i < b.len() && 0 <= j < b[i].records.len() ==> on(#[trigger] b[i].records[j].path)
+}
+
+/// A step adds to the queue only what it detects.
+#[verifier::spinoff_prover]
+pub proof fn lemma_batches_on(a: LdState, act: LdAct, b: LdState, on: spec_fn(PathId) -> bool)
+    requires
+        ld_step(a, act, b),
+        batches_on(a.v.backlog, on),
+        forall|n: int| 0 <= n < detects(a, act).len() ==> on(#[trigger] detects(a, act)[n].r.path),
+    ensures
+        batches_on(b.v.backlog, on),
+{
+    let (x, y) = (a.v.backlog, b.v.backlog);
+    if y.len() > x.len() {
+        assert forall|i: int, j: int| 0 <= i < y.len() && 0 <= j < y[i].records.len() implies on(#[trigger] y[i].records[j].path) by {
+            if i < x.len() {
+                assert(y[i] == x[i]);
+            } else {
+                assert(detects(a, act)[j].r == y[i].records[j]);
+            }
+        }
+    } else if act is Pump && a.v.teardown == 0 && x.len() > 0 {
+        assert forall|i: int, j: int| 0 <= i < y.len() && 0 <= j < y[i].records.len() implies on(#[trigger] y[i].records[j].path) by {
+            if y.len() < x.len() {
+                assert(y[i] == x[i + 1]);
+                assert(x[i + 1].records[j] == y[i].records[j]);
+            } else {
+                assert(y[i].records == x[i].records);
+                assert(x[i].records[j] == y[i].records[j]);
+            }
+        }
+    } else {
+        assert(y =~= x);
     }
 }
 

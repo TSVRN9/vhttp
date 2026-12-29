@@ -32,6 +32,8 @@ use quic::api_spec::ld_fits_on::lemma_cwnd_step_on;
 use quic::api_spec::ld_fate::{lemma_fate_step, lemma_fit, live};
 use quic::api_spec::ld_fold::{detects, takes, waiting, Fate};
 #[cfg(verus_keep_ghost)]
+use quic::api_spec::ld_after::{batches_on, lemma_batches_on};
+#[cfg(verus_keep_ghost)]
 use quic::api_spec::ld_rtt::declares;
 use quic::api_spec::ld_run::{ld_ok, LdAct, LdRun, LdState};
 use quic::datagram::PathId;
@@ -54,7 +56,34 @@ pub open spec fn of_queue(h: Seq<Ev>, a: Seq<Act>, s: LdState, m: Map<PathId, Ad
 /// The controller's queue of state `s` is the acts'.
 pub open spec fn queue_ok(h: Seq<Ev>, a: Seq<Act>, s: LdState, m: Map<PathId, Addr>) -> bool {
     &&& queue_told(a, s)
+    &&& batches_in(s, m)
     &&& forall|n: int| 0 <= n < waiting(s.v.backlog).len() && live(s.v, waiting(s.v.backlog)[n]) ==> of_queue(h, a, s, m, #[trigger] waiting(s.v.backlog)[n])
+}
+
+/// Every record of every batch that waits for the controller is of a path of the table.
+pub open spec fn batches_in(s: LdState, m: Map<PathId, Addr>) -> bool {
+    forall|i: int, j: int| 0 <= i < s.v.backlog.len() && 0 <= j < s.v.backlog[i].records.len() ==> m.contains_key(#[trigger] s.v.backlog[i].records[j].path)
+}
+
+/// ... and still is after a step whose detected records are.
+proof fn lemma_step_batches(r: LdRun, i: int, m: Map<PathId, Addr>)
+    requires
+        ld_ok(r),
+        0 <= i < r.steps.len(),
+        batches_in(r.at(i), m),
+        forall|n: int| 0 <= n < detects(r.at(i), r.steps[i].act).len() ==> m.contains_key(#[trigger] detects(r.at(i), r.steps[i].act)[n].r.path),
+    ensures
+        batches_in(r.at(i + 1), m),
+{
+    let on = |p: PathId| m.contains_key(p);
+    quic::api_spec::ld_after::lemma_step_at(r, i);
+    assert(r.steps[i].to == r.at(i + 1));
+    assert(batches_on(r.at(i).v.backlog, on));
+    lemma_batches_on(r.at(i), r.steps[i].act, r.at(i + 1), on);
+    assert forall|x: int, j: int| 0 <= x < r.at(i + 1).v.backlog.len() && 0 <= j < r.at(i + 1).v.backlog[x].records.len() implies m.contains_key(
+        #[trigger] r.at(i + 1).v.backlog[x].records[j].path) by {
+        assert(on(r.at(i + 1).v.backlog[x].records[j].path));
+    }
 }
 
 /// Acts that open nothing, forget nothing and send nothing leave `too_old`.
@@ -150,7 +179,7 @@ proof fn lemma_pump_one(h: Seq<Ev>, a: Seq<Act>, r: LdRun, i: int, m: Map<PathId
         live(r.at(i).v, takes(r.at(i), r.steps[i].act)[0]),
         addrs_apart(m),
         own_slots(m),
-        forall|p: PathId| #[trigger] r.at(i).v.cc.contains_key(p) ==> m.contains_key(p),
+        batches_in(r.at(i), m),
         m.contains_key(q),
         r.at(i).v.cc.contains_key(q),
         same_cwnd(cc(h, a, m[q]), r.at(i).v.cc[q]),
@@ -186,8 +215,8 @@ proof fn lemma_pump_one(h: Seq<Ev>, a: Seq<Act>, r: LdRun, i: int, m: Map<PathId
     assert(apart_from(b, m, q)) by {
         assert forall|j: int| 0 <= j < b.records.len() implies (slot_addr(m, (#[trigger] b.records[j]).path) == slot_addr(m, q)) == (b.records[j].path
             == q) by {
-            assert(s.v.cc.contains_key(b.records[j].path));
             let p = b.records[j].path;
+            assert(m.contains_key(s.v.backlog[0].records[j].path));
             assert(slot_addr(m, p) == m[p] && slot_addr(m, q) == m[q]);
             reveal(addrs_apart);
         }
@@ -219,7 +248,7 @@ pub proof fn lemma_pump_step(h: Seq<Ev>, a: Seq<Act>, r: LdRun, i: int, m: Map<P
         live(r.at(i).v, takes(r.at(i), r.steps[i].act)[0]),
         addrs_apart(m),
         own_slots(m),
-        forall|p: PathId| #[trigger] r.at(i).v.cc.contains_key(p) ==> m.contains_key(p),
+        batches_in(r.at(i), m),
         apart_all(pkts(h, a)),
         win_all(h, a, r.at(i), m),
         queue_ok(h, a, r.at(i), m),
@@ -245,6 +274,7 @@ pub proof fn lemma_pump_step(h: Seq<Ev>, a: Seq<Act>, r: LdRun, i: int, m: Map<P
     quic::api_spec::ld_after::lemma_step_at(r, i);
     assert(r.steps[i].to == t);
     assert(detects(s, act).len() == 0);
+    lemma_step_batches(r, i, m);
     assert(w =~= takes(s, act) + w2) by {
         assert(w + detects(s, act) =~= w);
     }
@@ -327,6 +357,7 @@ pub proof fn lemma_still_step(h: Seq<Ev>, a: Seq<Act>, r: LdRun, i: int, m: Map<
     lemma_fate_step(r, i);
     lemma_fit(r, i);
     quic::api_spec::ld_after::lemma_step_at(r, i);
+    lemma_step_batches(r, i, m);
     assert(r.steps[i].to == t);
     assert(w =~= p + w2) by {
         assert(w + detects(s, act) =~= w);
@@ -402,6 +433,10 @@ pub proof fn lemma_loss_step(h: Seq<Ev>, a: Seq<Act>, r: LdRun, i: int, m: Map<P
     lemma_fate_step(r, i);
     lemma_fit(r, i);
     quic::api_spec::ld_after::lemma_step_at(r, i);
+    assert forall|n: int| 0 <= n < d.len() implies m.contains_key(#[trigger] d[n].r.path) by {
+        assert(of_queue(h, a, s, m, d[n]));
+    }
+    lemma_step_batches(r, i, m);
     assert(takes(s, act).len() == 0);
     assert(w2 =~= w + d) by {
         assert(takes(s, act) + w2 =~= w2);

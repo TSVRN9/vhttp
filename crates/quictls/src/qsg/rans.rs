@@ -681,9 +681,10 @@ proof fn lemma_read_first(a: SpecQuicServer, b: SpecQuicServer, d: Seq<u8>, path
     let (c0, c2) = (a.h3s.conn, b.h3s.conn);
     if c2.v_phase_spec() is Open {
         reveal(h3s_step_receive_kp);
-        let rx = rx_of_kp(c0, a.keys, a.kp, a.failed_lh, qs_nn(a), d, now).0;
-        let c1 = choose|c1: SpecConn| #[trigger] quic::api_spec::pipe_step::pipe_mid(c0, rx, d, path, now, rand, c1, c2);
-        quic::api_spec::ld_path::lemma_on_datagram_path(c0, c1, path, d.len() as usize, rx.packets, rx.error, now, rand);
+        let x = rx_of_kp(c0, a.keys, a.kp, a.failed_lh, qs_nn(a), d, now);
+        let w = quic::api_spec::pipe_step::pass_cx(c0, a.keys, qs_nn(a), d, path, now, rand);
+        let (m, c1) = choose|m: SpecConn, c1: SpecConn| #[trigger] quic::api_spec::pipe_step::pipe_mid(w, c0, x.0, x.1, x.2, m, c1, c2, b.kp, b.failed_lh);
+        quic::api_spec::ld_path::lemma_on_datagram_path(c0, m, path, d.len() as usize, x.0.packets, x.0.error, now, rand);
     }
 }
 

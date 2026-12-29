@@ -2,7 +2,7 @@
 //! of a poll that sent nothing, so between two marks the flag only goes up; and the burst counted goes up with packets sent alone, and is
 //! nothing after a packet processed.
 use super::conn_api::SpecRecord;
-use super::conn_step::conn_step_on_datagram;
+use super::conn_step::{conn_step_on_datagram, conn_step_pass};
 use super::conn_view::SpecConn;
 use super::conn_vocab::unfold::{lemma_unfold_v_dgram_took, lemma_unfold_v_rx_rec_req};
 use super::ld_heard::did_one;
@@ -274,6 +274,18 @@ pub proof fn lemma_ev_grew(o: RecSt, n: RecSt, e: RxRecEv, path: PathId, packets
         },
         RxRecEv::Moved(i, j) => lemma_grew_refl(o.ld),
     }
+}
+
+/// A pass over a datagram neither starts nor drops recovery's state.
+pub proof fn lemma_rs_pass(a: SpecConn, b: SpecConn, path: PathId, len: usize, packets: Seq<SpecPlain>, error: Option<(u64, SpecPlain)>,
+    now: u64, rand: Seq<u8>, first: bool)
+    requires
+        conn_step_pass(a, b, path, len, packets, error, now, rand, first),
+    ensures
+        (b.rs is Some) == (a.rs is Some),
+{
+    let (w, req) = (crate::conn::paths_in(b.v_rx_paths(a, len as nat, rand), first), b.v_rx_rec_req(a, path));
+    lemma_rx_rec_steps_unfold(a.rs, b.rs, a.ld, b.ld, path, packets, b.v_now_spec(), a.v_peer_ack_tp_spec(), req, w);
 }
 
 /// Loss recovery is there after a datagram if it was before.

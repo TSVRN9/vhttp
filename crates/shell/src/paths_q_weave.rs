@@ -52,27 +52,22 @@ pub open spec fn calm_run(r: LdRun, o: int) -> bool {
     }
 }
 
-/// From step `o` on every path of recovery's is one of the table.
-pub open spec fn within(r: LdRun, o: int, m: Map<PathId, Addr>) -> bool {
-    forall|k: int, p: PathId| o <= k <= r.steps.len() && #[trigger] r.at(k).v.cc.contains_key(p) ==> m.contains_key(p)
-}
-
-/// What a step from `o` on detects was in flight as the acts `c` so far have it (`paths_fated::of_tab`), `c` a beginning of the unit's `f`.
-pub open spec fn tabbed(h: Seq<Ev>, r: LdRun, m: Map<PathId, Addr>, o: int, f: Seq<Act>) -> bool {
+/// What a step from `o` on detects was in flight as the acts `c` so far have it (`paths_fated::of_tab`): `c` a beginning of the unit's `f`
+/// that holds its earlier acts `e` and every packet sent by the step.
+pub open spec fn tabbed(h: Seq<Ev>, r: LdRun, m: Map<PathId, Addr>, o: int, e: Seq<Act>, f: Seq<Act>) -> bool {
     forall|k: int, c: Seq<Act>, n: int|
-        o <= k < r.steps.len() && c.is_prefix_of(f) && #[trigger] agrees(c, r, k) && 0 <= n < detects(r.at(k), r.steps[k].act).len() ==> of_queue(
-            h, c, r.at(k), m, #[trigger] detects(r.at(k), r.steps[k].act)[n])
+        o <= k < r.steps.len() && e.is_prefix_of(c) && c.is_prefix_of(f) && sents(r.steps.take(k)).len() <= flights(h, c).len() && 0 <= n
+            < detects(r.at(k), r.steps[k].act).len() ==> #[trigger] of_queue(h, c, r.at(k), m, detects(r.at(k), r.steps[k].act)[n])
 }
 
 /// What the steps below ask of the whole unit: the run, the table, and what its acts `f` sent.
-pub open spec fn frame(h: Seq<Ev>, r: LdRun, m: Map<PathId, Addr>, o: int, f: Seq<Act>, fs: Seq<Flown>) -> bool {
+pub open spec fn frame(h: Seq<Ev>, r: LdRun, m: Map<PathId, Addr>, o: int, e: Seq<Act>, f: Seq<Act>, fs: Seq<Flown>) -> bool {
     &&& ld_ok(r)
     &&& 0 <= o <= r.steps.len()
     &&& addrs_apart(m)
     &&& own_slots(m)
     &&& calm_run(r, o)
-    &&& within(r, o, m)
-    &&& tabbed(h, r, m, o, f)
+    &&& tabbed(h, r, m, o, e, f)
     &&& tied(sents(r.steps), fs, m)
     &&& apart_all(pkts(h, f))
 }
@@ -143,9 +138,10 @@ proof fn lemma_clock_last(h: Seq<Ev>, a: Seq<Act>, r: LdRun, k: int, fs: Seq<Flo
 
 /// One step, whatever its kind.
 #[verifier::spinoff_prover]
-proof fn lemma_any_step(h: Seq<Ev>, a: Seq<Act>, r: LdRun, k: int, m: Map<PathId, Addr>, o: int, f: Seq<Act>, fs: Seq<Flown>)
+proof fn lemma_any_step(h: Seq<Ev>, a: Seq<Act>, r: LdRun, k: int, m: Map<PathId, Addr>, o: int, e: Seq<Act>, f: Seq<Act>, fs: Seq<Flown>)
     requires
-        frame(h, r, m, o, f, fs),
+        frame(h, r, m, o, e, f, fs),
+        e.is_prefix_of(a),
         o <= k < r.steps.len(),
         a.is_prefix_of(f),
         agrees(a, r, k),
@@ -164,8 +160,8 @@ proof fn lemma_any_step(h: Seq<Ev>, a: Seq<Act>, r: LdRun, k: int, m: Map<PathId
     let (s, act) = (r.at(k), r.steps[k].act);
     let t = takes(s, act);
     assert(!(act is Reset) && !(act is Path) && !(act is Acked));
-    assert forall|p: PathId| #[trigger] s.v.cc.contains_key(p) implies m.contains_key(p) by {}
     if detects(s, act).len() > 0 {
+        assert(sents(r.steps.take(k)).len() <= flights(h, a).len());
         assert forall|n: int| 0 <= n < detects(s, act).len() implies of_queue(h, a, s, m, #[trigger] detects(s, act)[n]) by {}
         lemma_loss_step(h, a, r, k, m);
     } else if t.len() > 0 && live(s.v, t[0]) {
@@ -180,9 +176,10 @@ proof fn lemma_any_step(h: Seq<Ev>, a: Seq<Act>, r: LdRun, k: int, m: Map<PathId
 
 /// Steps `i` to `j`.
 #[verifier::spinoff_prover]
-proof fn lemma_range(h: Seq<Ev>, a: Seq<Act>, r: LdRun, i: int, j: int, m: Map<PathId, Addr>, o: int, f: Seq<Act>, fs: Seq<Flown>)
+proof fn lemma_range(h: Seq<Ev>, a: Seq<Act>, r: LdRun, i: int, j: int, m: Map<PathId, Addr>, o: int, e: Seq<Act>, f: Seq<Act>, fs: Seq<Flown>)
     requires
-        frame(h, r, m, o, f, fs),
+        frame(h, r, m, o, e, f, fs),
+        e.is_prefix_of(a),
         o <= i <= j <= r.steps.len(),
         (a + run_acts(r, m, i, j)).is_prefix_of(f),
         all_judged(h, a),
@@ -216,10 +213,13 @@ proof fn lemma_range(h: Seq<Ev>, a: Seq<Act>, r: LdRun, i: int, j: int, m: Map<P
         assert(clocked(flights(h, a), r, i, n) && (r.steps[n].act is Pump && n_sent(r, n) > 0 ==> on_time(flights(h, a), r.at(n).clock))) by {
             reveal(clocked);
         }
-        lemma_range(h, a, r, i, n, m, o, f, fs);
+        lemma_range(h, a, r, i, n, m, o, e, f, fs);
         assert(sent_by(h, a, r, n, fs, m));
         lemma_judged_range(h, a, r, m, i, n, fs, m);
-        lemma_any_step(h, b, r, n, m, o, f, fs);
+        assert(e.is_prefix_of(b)) by {
+            assert(b.take(e.len() as int) =~= a.take(e.len() as int));
+        }
+        lemma_any_step(h, b, r, n, m, o, e, f, fs);
     }
 }
 
@@ -376,7 +376,7 @@ pub open spec fn unit_at_o(h: Seq<Ev>, r: LdRun, m: Map<PathId, Addr>, tx: bool,
     &&& starts_at(h, r, tx, o, b, xs, m)
     &&& even(h, r, o, b)
     &&& b.len() > 0
-    &&& frame(h, r, m, o, woven(r, m, tx, o, b, xs), flights(h, b) + flights(h, xs))
+    &&& frame(h, r, m, o, b, woven(r, m, tx, o, b, xs), flights(h, b) + flights(h, xs))
     &&& ok_at(h, b, r.at(o), m)
     &&& forall|v: int| 0 <= v < xs.len() ==> !((#[trigger] xs[v]) is Opened || xs[v] is Dropped)
 }
@@ -411,7 +411,8 @@ proof fn lemma_weave_ok(h: Seq<Ev>, r: LdRun, m: Map<PathId, Addr>, tx: bool, o:
         }
         assert(weave(r, m, tx, o, b, xs, 0) =~= b + run_acts(r, m, o, j));
         assert(flights(h, b).is_prefix_of(fs));
-        lemma_range(h, b, r, o, j, m, o, f, fs);
+        assert(b.take(b.len() as int) =~= b);
+        lemma_range(h, b, r, o, j, m, o, b, f, fs);
     } else {
         let a = weave(r, m, tx, o, b, xs, n - 1);
         let y = xs[n - 1];
@@ -433,7 +434,10 @@ proof fn lemma_weave_ok(h: Seq<Ev>, r: LdRun, m: Map<PathId, Addr>, tx: bool, o:
         assert(d.len() > 0);
         assert(weave(r, m, tx, o, b, xs, n) =~= d + run_acts(r, m, i, j));
         lemma_put_ok(h, a, y, r.at(i), m);
-        lemma_range(h, d, r, i, j, m, o, f, fs);
+        assert(b.is_prefix_of(d)) by {
+            assert(d.take(b.len() as int) =~= a.take(b.len() as int));
+        }
+        lemma_range(h, d, r, i, j, m, o, b, f, fs);
     }
 }
 
@@ -466,7 +470,8 @@ pub proof fn lemma_woven_ok(h: Seq<Ev>, r: LdRun, m: Map<PathId, Addr>, tx: bool
     assert(f =~= a + run_acts(r, m, i, k));
     assert(f.take(f.len() as int) =~= f);
     assert(r.at(k) == r.now_state());
-    lemma_range(h, a, r, i, k, m, o, f, fs);
+    lemma_weave_holds(r, m, tx, o, b, xs, n);
+    lemma_range(h, a, r, i, k, m, o, b, f, fs);
 }
 
 } // verus!
