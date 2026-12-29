@@ -530,6 +530,64 @@ pub open spec fn path_ok(p: SpecPath) -> bool {
     &&& p.peer_used matches Some(c) ==> c.len() <= MAX_CID_LEN && p.peer_dcids.contains(c)
 }
 
+/// The history `t` has an answer to a challenge of ours.
+pub open spec fn trace_answered(t: Seq<AmpEv>) -> bool {
+    exists|i: int| 0 <= i < t.len() && #[trigger] t[i] is Answered
+}
+
+/// A challenge was started only where one was answered. A connection with one path keeps this: the handshake that validates
+/// the path shows its 1200 bytes (§14.1), so no second validation is due there (§8.2.1), and there is no other address to ask.
+spec fn quiet(t: Seq<AmpEv>) -> bool {
+    (exists|i: int| 0 <= i < t.len() && #[trigger] t[i] is Started) ==> trace_answered(t)
+}
+
+/// One more event keeps it, if it starts nothing or an answer is there.
+proof fn lemma_quiet_push(t: Seq<AmpEv>, e: AmpEv)
+    requires
+        e is Started ==> trace_answered(t),
+    ensures
+        quiet(t) ==> quiet(t.push(e)),
+        trace_answered(t) ==> quiet(t.push(e)),
+{
+    let u = t.push(e);
+    if quiet(t) || trace_answered(t) {
+        if exists|i: int| 0 <= i < u.len() && #[trigger] u[i] is Started {
+            let i = choose|i: int| 0 <= i < u.len() && #[trigger] u[i] is Started;
+            if i < t.len() {
+                assert(t[i] == u[i]);
+            }
+            assert(trace_answered(t));
+            let k = choose|k: int| 0 <= k < t.len() && #[trigger] t[k] is Answered;
+            assert(u[k] == t[k]);
+        }
+    }
+}
+
+/// A history that started nothing asked nothing (§8.2.1: a PATH_CHALLENGE goes out for a validation started).
+proof fn lemma_unasked(t: Seq<AmpEv>)
+    requires
+        crate::api_spec::path_run::run_may(t),
+        forall|i: int| 0 <= i < t.len() ==> !(#[trigger] t[i] is Started),
+    ensures
+        crate::api_spec::path_run::val_run(t).challenge is None,
+        forall|i: int| 0 <= i < t.len() ==> !(#[trigger] t[i] is Asked),
+    decreases t.len(),
+{
+    if t.len() > 0 {
+        let d = t.drop_last();
+        assert forall|i: int| 0 <= i < d.len() implies !(#[trigger] d[i] is Started) by {
+            assert(d[i] == t[i]);
+        }
+        lemma_unasked(d);
+        assert(!(t[t.len() - 1] is Started));
+        assert forall|i: int| 0 <= i < t.len() implies !(#[trigger] t[i] is Asked) by {
+            if i < d.len() {
+                assert(d[i] == t[i]);
+            }
+        }
+    }
+}
+
 spec fn path_wf(p: Path) -> bool {
     p.amp.wf() && p.past.wf() && path_ok(p@) && p.responses.wf() && p.responses.cap_spec() == MAX_RESPONSES
 }
@@ -847,7 +905,71 @@ impl Paths {
         tcount(self.paths@)
     }
 
+    /// The connection has, or had, a second path.
+    pub closed spec fn two_paths(&self) -> bool {
+        self.paths@.len() >= 2 || exists|q: PathId| #[trigger] self.retired@.contains_key(q)
+    }
+
+    /// A challenge may be started on path `id`: there is another path, or the path's history has an answer, or its second
+    /// validation is due (§8.2.1).
+    pub open spec fn may_ask(&self, id: PathId) -> bool {
+        self.two_paths() || trace_answered(self.amp_trace(id)) || self.mtu_due(id)
+    }
+
+    /// With one path, nothing was started on it unless something was answered there.
+    closed spec fn lone_quiet(&self) -> bool {
+        self.two_paths() || forall|i: int| 0 <= i < self.paths@.len() ==> quiet((#[trigger] self.paths@[i])@.amp_trace)
+    }
+
+    /// Two different paths are two.
+    pub proof fn lemma_two_paths(&self, p: PathId, q: PathId)
+        requires
+            self.wf(),
+            self.has(p),
+            self.has(q),
+            p != q,
+        ensures
+            self.two_paths(),
+    {
+        let i = self.lemma_has(p);
+        let j = self.lemma_has(q);
+    }
+
+    /// The one path a connection ever had, where no challenge was answered, has none started and none sent.
+    pub proof fn lemma_lone_unasked(&self, id: PathId)
+        requires
+            self.wf(),
+            self.has(id),
+            forall|q: PathId| #[trigger] self.ever(q) ==> q == id,
+            !trace_answered(self.amp_trace(id)),
+        ensures
+            forall|n: int| 0 <= n < self.amp_trace(id).len() ==> !(#[trigger] self.amp_trace(id)[n] is Started),
+            forall|n: int| 0 <= n < self.amp_trace(id).len() ==> !(#[trigger] self.amp_trace(id)[n] is Asked),
+    {
+        let i = self.lemma_has(id);
+        assert(!self.two_paths()) by {
+            if self.paths@.len() >= 2 {
+                self.lemma_index(0);
+                self.lemma_index(1);
+                assert(self.ever(self.paths@[0].id) && self.ever(self.paths@[1].id));
+            }
+            if exists|q: PathId| #[trigger] self.retired@.contains_key(q) {
+                let q = choose|q: PathId| #[trigger] self.retired@.contains_key(q);
+                assert(self.ever(q));
+            }
+        }
+        let t = self.amp_trace(id);
+        self.lemma_index(i);
+        assert(quiet(self.paths@[i]@.amp_trace));
+        assert(path_wf(self.paths@[i]));
+        assert(crate::api_spec::path_run::run_may(t)) by {
+            reveal(crate::api_spec::path_run::path_ran);
+        }
+        lemma_unasked(t);
+    }
+
     pub closed spec fn wf(&self) -> bool {
+        &&& self.lone_quiet()
         &&& self.paths.wf() && self.paths.cap() == MAX_PATHS
         &&& self.paths@.len() <= MAX_PATHS
         &&& forall|i: int, j: int|
@@ -1040,6 +1162,10 @@ impl Paths {
             b.retired == a.retired,
             b.next == a.next,
             b.nh <= MAX_PATHS,
+            // One event at most, which starts a challenge only where one may be (`lone_quiet`).
+            a.two_paths() || b.paths@[i]@.amp_trace == a.paths@[i]@.amp_trace || b.paths@[i]@.amp_trace == a.paths@[i]@.amp_trace.push(
+                b.paths@[i]@.amp_trace.last(),
+            ) && (b.paths@[i]@.amp_trace.last() is Started ==> trace_answered(a.paths@[i]@.amp_trace)),
             ({
                 let id = a.paths@[i].id;
                 ||| b.hist_spec() == a.hist_spec() && usable(a.paths@[i]@) == usable(b.paths@[i]@)
@@ -1057,6 +1183,20 @@ impl Paths {
         assert(b.ids() =~= a.ids());
         a.lemma_index(i);
         b.lemma_index(i);
+        assert(b.lone_quiet()) by {
+            if !a.two_paths() {
+                let (t, u) = (a.paths@[i]@.amp_trace, b.paths@[i]@.amp_trace);
+                assert(quiet(t));
+                if u != t {
+                    lemma_quiet_push(t, u.last());
+                }
+                assert forall|k: int| 0 <= k < b.paths@.len() implies quiet((#[trigger] b.paths@[k])@.amp_trace) by {
+                    if k != i {
+                        assert(b.paths@[k] == a.paths@[k]);
+                    }
+                }
+            }
+        }
         assert forall|q: PathId| q != id implies #[trigger] b.path(q) == a.path(q) by {
             if a.has(q) {
                 let j = a.lemma_has(q);
@@ -1291,6 +1431,9 @@ impl Paths {
             assert(r.hist_spec().len() == 0);
             assert(r.ids() =~= seq![first]);
             r.lemma_index(0);
+            assert(r.lone_quiet()) by {
+                assert(r.paths@[0]@.amp_trace.len() == 0);
+            }
             assert forall|q: PathId| #[trigger] r.has(q) implies q == first by {
                 let j = r.lemma_has(q);
             }
@@ -1416,6 +1559,10 @@ impl Paths {
                 }
             }
             self.lemma_index(n);
+            // Beside the active path: two.
+            assert(self.lone_quiet()) by {
+                let j = a.lemma_has(a.active);
+            }
             assert forall|q: PathId| q != id implies #[trigger] self.path(q) == a.path(q) by {
                 if a.has(q) {
                     let j = a.lemma_has(q);
@@ -1573,6 +1720,9 @@ impl Paths {
             assert(self.paths@ == a.paths@.remove(n));
             assert(self.ids() =~= a.ids().remove(n));
             Paths::lemma_removed(a, *self, n);
+            assert(self.lone_quiet()) by {
+                assert(self.retired@.contains_key(v));
+            }
             assert(self.retired_ok()) by {
                 assert forall|q: PathId| #[trigger] self.ever(q) == a.ever(q) by {}
             }
@@ -2028,6 +2178,7 @@ impl Paths {
         requires
             old(self).wf(),
             old(self).has(id),
+            old(self).may_ask(id),
         ensures
             final(self).wf(),
             kept(*old(self), *final(self), id),
@@ -2058,6 +2209,16 @@ impl Paths {
         let ghost a = *self;
         proof {
             assert(path_wf(self.paths@[i as int]));
+            a.lemma_index(i as int);
+            // A path due its second validation was validated by an answer: the handshake's shows 1200 bytes.
+            let p = a.paths@[i as int]@;
+            if a.mtu_due(id) && !trace_answered(p.amp_trace) {
+                crate::api_spec::road::lemma_never_small(p.amp_trace);
+                assert(crate::api_spec::path_run::val_of(p) == crate::api_spec::path_run::val_run(p.amp_trace)) by {
+                    reveal(crate::api_spec::path_run::path_ran);
+                }
+                assert(false);
+            }
         }
         self.paths.at_mut(i).chals = Ghost(a.path(id).chals.push((slice, data@)));
         if !self.paths.index(i).challenge_owed {
@@ -2331,6 +2492,7 @@ impl Paths {
             0 <= i < a.paths@.len(),
             b.paths.wf() && b.paths.cap() == a.paths.cap(),
             timed(a.paths@[i]@),
+            e is Expired,
             b.paths@.len() == a.paths@.len(),
             forall|k: int| 0 <= k < a.paths@.len() && k != i ==> b.paths@[k] == a.paths@[k],
             b.paths@[i].id == a.paths@[i].id,
