@@ -71,11 +71,11 @@ pub open spec fn told_view(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<
     windows_told(h, whole_of(run, units, k)[j], run[k].slots[c].q.h3s.conn.ld.now_state(), run[k].slots[c].addrs)
 }
 
-/// ... at every view, of every open slot with a life.
+/// ... at every view, the one after the last unit too, of every open slot with a life.
 #[verifier::opaque]
 pub open spec fn told_views(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<SpecServer>, units: Seq<Unit>) -> bool {
     forall|k: int, c: ConnId|
-        0 <= k < units.len() && led_of(run, units, k).0.who.contains_key(c) && run[k].slots[c].q.h3s.conn.v_phase_spec() is Open ==> #[trigger] told_view(
+        0 <= k <= units.len() && led_of(run, units, k).0.who.contains_key(c) && run[k].slots[c].q.h3s.conn.v_phase_spec() is Open ==> #[trigger] told_view(
             h, cfg, ls, run, units, k, c)
 }
 

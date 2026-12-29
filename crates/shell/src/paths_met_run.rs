@@ -1,6 +1,5 @@
 //! The window grows only where it was used (`master::grows_met`; RFC 9002 §7.8), of every life of a run, however many paths its client
-//! has used (row mm-rec-paths): `paths_met::lemma_unit_grows` along the run. It takes what `paths_fits_run` takes, at every view and the last,
-//! as `told_all`: the window loss recovery keeps of each path is the one the acts have (`paths_fits::windows_told`).
+//! has used (row mm-rec-paths): `paths_met::lemma_unit_grows` along the run. It takes what `paths_fits_run` takes, `told_views`: the window loss recovery keeps of each path is the one the acts have (`paths_fits::windows_told`).
 #![allow(unused_imports)]
 use vstd::prelude::*;
 
@@ -27,7 +26,7 @@ use crate::roads::lemma_pathed_all;
 #[cfg(verus_keep_ghost)]
 use crate::pathed::{lemma_pathed_judged, lemma_pathed_still, lemma_turned_last, on_road, pathed, road, turned};
 use crate::paths_fits::windows_told;
-use crate::paths_fits_run::told_view;
+use crate::paths_fits_run::{told_view, told_views};
 use crate::paths_load::lemma_paths_load;
 use crate::paths_met::*;
 use crate::recs::*;
@@ -53,19 +52,11 @@ use quictls::qsg::went::{lemma_went_marked, one_marked};
 
 verus! {
 
-/// Loss recovery's window on each path of an open slot with a life is the one its acts have, at every view.
-#[verifier::opaque]
-pub open spec fn told_all(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<SpecServer>, units: Seq<Unit>) -> bool {
-    forall|k: int, c: ConnId|
-        0 <= k <= units.len() && led_of(run, units, k).0.who.contains_key(c) && run[k].slots[c].q.h3s.conn.v_phase_spec() is Open ==> #[trigger] told_view(
-            h, cfg, ls, run, units, k, c)
-}
-
 /// What the run is asked: and each life's packets are numbered apart.
 pub open spec fn grow_ok(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<SpecServer>, units: Seq<Unit>) -> bool {
     &&& server_ok_run(h, cfg, run, units)
     &&& polls_end(run, units, 0, units.len() as int)
-    &&& told_all(h, cfg, ls, run, units)
+    &&& told_views(h, cfg, ls, run, units)
     &&& forall|j: int| 0 <= j < ls.len() ==> apart_all(pkts(h, #[trigger] whole_of(run, units, units.len() as int)[j]))
 }
 
@@ -161,7 +152,7 @@ proof fn lemma_view_apart(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<S
 proof fn lemma_view_weighs(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<SpecServer>, units: Seq<Unit>, k: int, c: ConnId)
     requires
         server_ok_run(h, cfg, run, units),
-        told_all(h, cfg, ls, run, units),
+        told_views(h, cfg, ls, run, units),
         0 <= k <= units.len(),
         tps_as(led_of(run, units, k).0, ls),
         led_of(run, units, k).0.who.contains_key(c),
@@ -177,7 +168,7 @@ proof fn lemma_view_weighs(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<
     let (a, v, m) = (whole_of(run, units, k)[j], run[k].slots[c].q.h3s.conn.ld.now_state().v, run[k].slots[c].addrs);
     lemma_paths_load(h, cfg, ls, run, units, k, c);
     assert(told_view(h, cfg, ls, run, units, k, c)) by {
-        reveal(told_all);
+        reveal(told_views);
     }
     lemma_view_tied(h, cfg, run, units, k, c);
     assert forall|q: PathId| #[trigger] m.contains_key(q) && v.cc.contains_key(path_slot(q)) implies flight_bytes(h, cfg, ls[j], a, m[q])
