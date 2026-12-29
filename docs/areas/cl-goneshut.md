@@ -106,3 +106,7 @@ Checked at ff4b8aa64: `shell/{gone_still,gone_idle,act_ok}`, `cargo test --works
 
 `closed_after` with application closes: `quick.sh` on `shell/{gone_app,gone_first,gone_still,gone_idle,gone_stop,act_ok}` and
 `quictls/{qsg::heard_one,qsg::cuts,closing_read}`. No exec code changed. Not run: a crate whole.
+
+Checked at 64a1de8d5 (application closes): `shell/{gone_app,gone_first,gone_still,gone_idle,gone_stop,act_ok}`,
+`quictls/{qsg::heard_one,qsg::cuts,closing_read}`, `cargo test --workspace`, the cheap gates (`carryovers` red on the `cl-asleep2` roadmap
+row, as at the base). Not run: a crate whole, ct-check.
