@@ -773,6 +773,7 @@ pub proof fn lemma_poll_asked(a: SpecConn, b: SpecConn, d: SpecOutDatagram, now:
     ensures
         d.packets.len() == 1,
         d.packets[0].frames.contains(SpecFrame::PathChallenge(tr(b.paths.paths, d.path)[i]->Asked_data@)),
+        tr(b.paths.paths, d.path)[i]->Asked_padded == (out_datagram_len(d) == 1200),
 {
     reveal(paths_sent);
     let (t, u, fs) = (tr(a.paths.paths, d.path), tr(b.paths.paths, d.path), path_frames(d));

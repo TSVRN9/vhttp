@@ -94,6 +94,26 @@ new rule of a history: `val_may` lets a validated path `Asked` only with `padded
 5. `validated(h, a, x) && !carried_full(h, a, x)`: no answer to any 1200-byte challenge of `x` among those frames. A path keeps only
    `MAX_PAST` challenges given up, so an answer to one dropped from `past` is not taken; whether a run gets that far was not looked at.
 
+**The shell's side, first steps** (`shell::mtu_acts`): item 1 is `lemma_full_sent` (`amps::ev_at` now says of a challenge asked in 1200 bytes
+that such a datagram is an act, `full_to`), `validated` of item 5 is `lemma_failed_valid`, and `lemma_too_small` gives `too_small` from the rest
+taken as its `requires`. It has no caller.
+
+**`path_ok`'s `too_small` does not hold of every run.** Item 5 fails (run on quic: tests/path_given_up.rs
+`an_answer_to_a_challenge_no_longer_kept_is_not_taken`): path 1 is validated by the answer to a small challenge, then the client goes on using it
+and nine challenges of 1200 bytes there are given up in turn (`needs_mtu_probe` asks a new one at its next packet). `past` keeps eight, so the
+answer to the first is not taken and the path stays `mtu_failed`; the server will not move to it. `carried_full` counts that answer:
+`challenged(h, a, i, x, true) && ev_data(h[a[i]->Sent_at]).len() >= 1200`, so `too_small(h, cfg, l, a, x)`, which begins
+`validated(h, a, x) && !carried_full(h, a, x)`, is false, and `path_ok`'s `unusable` is left with `no_id_for`. With eight given up the answer is
+taken. RFC 9000 §8.2.4 lets an endpoint abandon a validation, §8.2.3 takes the data of "a previous PATH_CHALLENGE frame": a ruling is needed,
+either the server keeps what it takes to honour such an answer (that the path carried 1200 bytes needs one challenge in that size kept, not
+all), or `carried_full` counts only an answer the server still waits for. The same shape is in item 4 by reading (not run): an answer opened
+before its challenge went (a client that guesses the data) is counted by `challenged` and not taken by quic.
+
+**Left of item 3**: (2) cl-quits. (3): no lemma says when an `Expired` happened by the acts; `conn_fed` does not say which events a step adds
+beyond `backed`, so an induction needs "a new `Expired` is at the timer's `now`" from quic first (`path_heard` has it: `PathWhy::Timer`). (4): quic
+says of a challenge that waits that no logged answer is for it (`asks_fed`), and nothing of one given up (`past`): a converse of `on_response`
+over the log is needed.
+
 ## For the integrator (2026-12-29)
 
 - **Item 3's open premise**: `waits_until(..) <= send time + spec_sat3(pto_us)` of the challenge's `Asked` event. cl-quits owns it and cannot
