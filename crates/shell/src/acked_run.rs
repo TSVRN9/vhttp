@@ -344,31 +344,79 @@ pub proof fn lemma_weave_placed(h: Seq<Ev>, r: LdRun, addrs: Map<PathId, Addr>, 
         n > 0 ==> placed(put(weave(r, addrs, tx, o, b, xs, n - 1), xs[n - 1]), r, stop(r, tx, o, xs, n)),
         n == xs.len() ==> placed(weave(r, addrs, tx, o, b, xs, n), r, r.steps.len() as int),
 {
+    if n == 0 {
+        lemma_first_placed(h, r, tx, o, b, xs);
+    } else {
+        lemma_put_placed(h, r, addrs, tx, o, b, xs, n);
+    }
+    if n == xs.len() {
+        lemma_end_placed(h, r, addrs, tx, o, b, xs);
+    }
+}
+
+#[verifier::spinoff_prover]
+proof fn lemma_first_placed(h: Seq<Ev>, r: LdRun, tx: bool, o: int, b: Seq<Act>, xs: Seq<Act>)
+    requires
+        begins_at(h, r, tx, o, b, xs),
+    ensures
+        placed(b, r, stop(r, tx, o, xs, 0)),
+{
     let ks = acks_in(b) + acks_in(xs);
     assert(ld_ok(r) && acked_by(r, ks)) by {
         reveal(begins_at);
     }
+    lemma_far_acks(h, r, tx, o, b, xs, 0);
+    assert(xs.take(0) =~= Seq::<Act>::empty());
+    assert(acks_in(b) + acks_in(xs.take(0)) =~= acks_in(b));
+    assert(ks.take(acks_in(b).len() as int) =~= acks_in(b));
     reveal(placed);
+}
+
+#[verifier::spinoff_prover]
+proof fn lemma_put_placed(h: Seq<Ev>, r: LdRun, addrs: Map<PathId, Addr>, tx: bool, o: int, b: Seq<Act>, xs: Seq<Act>, n: int)
+    requires
+        begins_at(h, r, tx, o, b, xs),
+        0 < n <= xs.len(),
+    ensures
+        placed(put(weave(r, addrs, tx, o, b, xs, n - 1), xs[n - 1]), r, stop(r, tx, o, xs, n)),
+{
+    let ks = acks_in(b) + acks_in(xs);
+    assert(ld_ok(r) && acked_by(r, ks)) by {
+        reveal(begins_at);
+    }
     lemma_far_acks(h, r, tx, o, b, xs, n);
     lemma_acks_marks(xs, n);
     let got = acks_in(b) + acks_in(xs.take(n));
     assert(got.is_prefix_of(ks)) by {
         assert(ks.take(got.len() as int) =~= acks_in(b) + acks_in(xs).take(acks_in(xs.take(n)).len() as int));
     }
-    if n == 0 {
-        assert(xs.take(0) =~= Seq::<Act>::empty());
-        assert(got =~= acks_in(b));
-    } else {
-        lemma_named_weave(h, r, addrs, tx, o, b, xs, n - 1);
-        lemma_acks_marks(xs, n - 1);
-        lemma_acks_put(weave(r, addrs, tx, o, b, xs, n - 1), xs[n - 1]);
-        assert(acks_in(put(weave(r, addrs, tx, o, b, xs, n - 1), xs[n - 1])) =~= got);
+    lemma_named_weave(h, r, addrs, tx, o, b, xs, n - 1);
+    lemma_acks_marks(xs, n - 1);
+    lemma_acks_put(weave(r, addrs, tx, o, b, xs, n - 1), xs[n - 1]);
+    assert(acks_in(put(weave(r, addrs, tx, o, b, xs, n - 1), xs[n - 1])) =~= got);
+    reveal(placed);
+}
+
+#[verifier::spinoff_prover]
+proof fn lemma_end_placed(h: Seq<Ev>, r: LdRun, addrs: Map<PathId, Addr>, tx: bool, o: int, b: Seq<Act>, xs: Seq<Act>)
+    requires
+        begins_at(h, r, tx, o, b, xs),
+    ensures
+        placed(weave(r, addrs, tx, o, b, xs, xs.len() as int), r, r.steps.len() as int),
+{
+    let n = xs.len() as int;
+    let ks = acks_in(b) + acks_in(xs);
+    assert(ld_ok(r) && acked_by(r, ks)) by {
+        reveal(begins_at);
     }
-    if n == xs.len() {
-        lemma_named_weave(h, r, addrs, tx, o, b, xs, n);
-        assert(xs.take(n) =~= xs);
-        assert(r.steps.take(r.steps.len() as int) =~= r.steps);
+    lemma_named_weave(h, r, addrs, tx, o, b, xs, n);
+    assert(xs.take(n) =~= xs);
+    assert(acks_in(weave(r, addrs, tx, o, b, xs, n)) =~= ks);
+    assert(r.steps.take(r.steps.len() as int) =~= r.steps);
+    assert(nameds(r.steps) == ks.len()) by {
+        reveal(acked_by);
     }
+    reveal(placed);
 }
 
 /// Where the steps of the slot that a unit leaves open start.
