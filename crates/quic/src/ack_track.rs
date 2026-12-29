@@ -2127,6 +2127,18 @@ proof fn lemma_walk(r: Seq<(u64, u64)>, k: nat)
     }
 }
 
+/// What `lemma_ack_range_is` reads of the ranges, at its three indices.
+proof fn lemma_pair_facts(r: Seq<(u64, u64)>, i: int)
+    requires
+        ranges_ok(r),
+        0 <= i < r.len() - 1,
+    ensures
+        r[0].0 <= r[0].1,
+        r[i + 1].0 <= r[i + 1].1,
+        r[i + 1].1 + 1 < r[i].0,
+{
+}
+
 /// Range `i` of `build_ack`'s frame is range `i + 1` of `r`. Its own Z3 process: in the module's shared one it was
 /// seed-fragile (0.36M to over 12M across seeds once an unrelated module joined the crate; RCA
 /// 2026-11-16-smt-order-fragility's class).
@@ -2138,14 +2150,14 @@ proof fn lemma_ack_range_is(r: Seq<(u64, u64)>, k: nat, delay: u64, i: int)
     ensures
         ack_range(ack_of(r, k, delay), i) == (r[i + 1].0 as int, r[i + 1].1 as int),
 {
+    hide(ranges_ok);
+    lemma_pair_facts(r, i);
     let a = ack_of(r, k, delay);
     let g = ack_pairs(r);
     lemma_walk(r, i as nat);
     assert(a.ranges.take(i) =~= g.take(i));
     assert(a.ranges[i] == g[i]);
     // Each step of the arithmetic, so no step is left to the solver's search.
-    assert(r[0].0 <= r[0].1 && r[i + 1].0 <= r[i + 1].1);
-    assert(r[i + 1].1 + 1 < r[i].0);
     assert(a.largest - a.first_range == r[0].0);
     assert(spec_ack_smallest(a.largest - a.first_range, a.ranges.take(i)) == r[i].0);
     assert(g[i].0 == r[i].0 - r[i + 1].1 - 2);
