@@ -1254,6 +1254,9 @@ pub proof fn lemma_moved_pump(old: SpecQuicServer, now: u64, r: SpecRand, new: S
     ensures
         v1.log == old.log,
         quic::conn::conn_ld_pumped(old.h3s.conn, v1.h3s.conn),
+        // recovery's own step moved no path, and not the handshake's
+        v1.h3s.conn.paths == old.h3s.conn.paths && v1.h3s.conn.hs.hs_path == old.h3s.conn.hs.hs_path,
+        (v1.h3s.conn.rs is Some) == (old.h3s.conn.rs is Some),
         log_moved(v1.h3s.conn.ld, new.h3s.conn.ld, v1.h3s.conn.paths.paths, new.h3s.conn.paths.paths, new.log, old.log.len(),
             clamped(now, old.h3s.conn.now), v1.h3s.conn.hs.hs_path, path),
         v1.h3s.conn.rs is Some ==> new.h3s.conn.ld.grew(v1.h3s.conn.ld)
@@ -1264,7 +1267,8 @@ pub proof fn lemma_moved_pump(old: SpecQuicServer, now: u64, r: SpecRand, new: S
     let (v1, v2, v3) = choose|v1: SpecQuicServer, v2: SpecQuicServer, v3: SpecQuicServer| #[trigger]
         pump_mid(old, now, r, new, ev, v1, v2, v3);
     let t = clamped(now, old.h3s.conn.now);
-    assert(v1.log == old.log && quic::conn::conn_ld_pumped(old.h3s.conn, v1.h3s.conn) && v1.h3s.conn.now == t) by {
+    assert(v1.log == old.log && quic::conn::conn_ld_pumped(old.h3s.conn, v1.h3s.conn) && v1.h3s.conn.now == t && v1.h3s.conn.paths == old.h3s.conn.paths
+        && v1.h3s.conn.hs.hs_path == old.h3s.conn.hs.hs_path && (v1.h3s.conn.rs is Some) == (old.h3s.conn.rs is Some)) by {
         lemma_pump_first(old, now, r, new, ev, v1, v2, v3);
     }
     lemma_pump_rest(now, r, new, ev, old, v1, v2, v3, path);
@@ -1281,6 +1285,8 @@ proof fn lemma_pump_first(old: SpecQuicServer, now: u64, r: SpecRand, new: SpecQ
         v1.log == old.log,
         quic::conn::conn_ld_pumped(old.h3s.conn, v1.h3s.conn),
         v1.h3s.conn.now == clamped(now, old.h3s.conn.now),
+        v1.h3s.conn.paths == old.h3s.conn.paths && v1.h3s.conn.hs.hs_path == old.h3s.conn.hs.hs_path,
+        (v1.h3s.conn.rs is Some) == (old.h3s.conn.rs is Some),
 {
     reveal(quic::api_spec::conn_on::conn_on);
 }
