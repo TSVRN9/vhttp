@@ -73,8 +73,12 @@ Still asked of `Close` on a connection that is not open:
    - closing with no close sent, whose client moved (`current_path` is the active path's address only for one that stayed, and `amps_named`
      ties `bytes_from` to path 0), or
    - Closed, or Draining with a close that never went (reset while closing), with no close sent, or
-   - after a close: Handshake where `quic` had no Handshake keys as it sent (needs `quictls` to tie `secrets` of the statement's TLS to
-     `quic`'s keys).
+   - after a close: Handshake where `quic` had no Handshake keys as it sent. It does not go the way Initial did, by `quic` alone:
+     `quic` knows of the keys by the Handshake bytes TLS wrote (`hs_keyed`), and `quictls` keeps only the converse of what is needed
+     (`wrote_ok`: bytes written, so keys installed). Needed, none of it proved: TLS's record has secrets only with Handshake bytes sent
+     (`wire.hs`, `wire.tx_h`); `quic`'s copy of those bytes is the record's also once the connection is no longer going (`v_tls_going`
+     says it of a live one, and the keys are installed before the bytes are written); and a close without a Handshake packet, so a
+     connection with no Handshake bytes, gets none afterwards.
 
 **Initial after a close: not asked any more** (2026-12-29, `uses_initial`). `close_carries_at` now says an Initial packet goes while that
 space is in use and the handshake is not complete (RFC 9000 §10.2.3; the code already did this). `held::hs_logged` keeps of every connection
