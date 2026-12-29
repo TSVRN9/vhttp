@@ -94,8 +94,14 @@ Not proved: `s.v.rtt[q] == rtt(..)` and `same_window(cc(..), s.v.cc[q])`.
 - Proved (`paths_agree::lemma_view_agree`): `frame_agree` at the view before a datagram, of an open slot that processed a
   Handshake packet, under `answers_kept`; `lemma_held_asked`: every challenge a path still answers for was sent to its address;
   `lemma_agree_opened`: the same with a 1-RTT packet of no frames opened. No caller yet.
-- Not proved: that the states are of the run. `frames_moved` stops at `on_frames_b`: the packet's, the datagram's
-  (`dgram_took` has `ld_frames` alone) and quictls's log relations (`entry_ran`) do not carry it. Nor `frame_agree` where a
+- Proved (`on_packet_b`): `quic::api_spec::ld_resp::pkt_moved` of a packet processed: `frames_moved` of its frames, then steps
+  of no frame and `paths_took` of no frame.
+- Found: an ensures added to `quictls`'s `entry_ran` cannot give `frames_told` as `paths_unit::Dg::all_held` asks it, of every
+  `d`, `e` that `log_ran` admits: `entry_ran` has no path table, and a table named only existentially is not the connection's.
+  The log needs a relation of its own, a chain of states and tables from the table of the view, which implies `log_ran`; and
+  `lemma_dg_views` is to take `d` and `e` from that chain.
+- Not proved: that the states are of the run. `pkt_moved` stops at `on_packet_b`: the datagram's (`dgram_took`
+  has `ld_frames` alone) and quictls's log relations (`entry_ran`) do not carry it. Nor `frame_agree` where a
   datagram's later packets begin.
 
 ## Steps 5 and 6 (session recpaths2, branch phase-cl-recpaths2)

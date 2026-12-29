@@ -1,6 +1,6 @@
 //! What one PATH_RESPONSE makes of the path table and of loss recovery together (RFC 9000 §8.2.3, §9.4), and the frames of a
 //! packet one by one with the path table between each two (row mm-rec-paths).
-use super::ld_frames::ld_frame;
+use super::ld_frames::{ld_frame, ld_idle};
 use super::ld_heard::did_one;
 use super::ld_run::{LdAct, LdRun};
 use crate::api::recovery::AckTp;
@@ -167,6 +167,26 @@ pub proof fn lemma_moved_chain(o: LdRun, n: LdRun, a: Paths, b: Paths, hs: PathI
         }
         ts
     }
+}
+
+/// A whole packet processed, its frames and then what its record does: the frames moved recovery and the paths one by one
+/// (`frames_moved`), and after them recovery took only steps of no frame and the table only what a packet of no frames may
+/// (`paths_took`: no path validated but the handshake's, no challenge answered for that was not).
+#[verifier::opaque]
+pub open spec fn pkt_moved(o: LdRun, n: LdRun, a: Paths, b: Paths, hs: PathId, path: PathId, k: PacketKind, fs: Seq<SpecFrame>, now: u64, tp: AckTp) -> bool {
+    exists|m: LdRun, p: Paths| #[trigger] frames_moved(o, m, a, p, hs, path, k, fs, now, tp) && ld_idle(m, n) && paths_took(p, b, hs, path, Seq::empty()) && b.ids() == p.ids()
+}
+
+pub proof fn lemma_pkt_moved(o: LdRun, m: LdRun, n: LdRun, a: Paths, p: Paths, b: Paths, hs: PathId, path: PathId, k: PacketKind, fs: Seq<SpecFrame>, now: u64, tp: AckTp)
+    requires
+        frames_moved(o, m, a, p, hs, path, k, fs, now, tp),
+        ld_idle(m, n),
+        paths_took(p, b, hs, path, Seq::empty()),
+        b.ids() == p.ids(),
+    ensures
+        pkt_moved(o, n, a, b, hs, path, k, fs, now, tp),
+{
+    reveal(pkt_moved);
 }
 
 } // verus!

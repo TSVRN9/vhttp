@@ -3237,6 +3237,8 @@ impl Connection {
             // RFC 9000 §8.2.2, §8.2.3, §2.2 (conn/rx_paths.rs, streams/took.rs): the PATH and STREAM frames taken.
             r is Ok && final(self).phase_spec() is Open ==> Connection::packet_took(*old(self), *final(self), path, p@, true)
                 && final(self).got(*old(self), p.kind, p@.frames) && Connection::recv_moved(*old(self), *final(self), p.kind, p.pn, crate::payload::frames_elicit(p@.frames)),
+            // Row mm-rec-paths: recovery and the paths moved frame by frame, then as the packet's record does (api_spec/ld_resp.rs).
+            r is Ok && final(self).phase_spec() is Open ==> crate::api_spec::ld_resp::pkt_moved(old(self).ld_run(), final(self).ld_run(), old(self).paths, final(self).paths, old(self).hs_path, path, p.kind, p@.frames, now, old(self).peer_ack_tp_spec()),
             final(self).amp_grew(*old(self)),
             final(self).wf(),
             final(self).settled(),
@@ -3336,6 +3338,7 @@ impl Connection {
             assert(self.peer_tp == old(self).peer_tp) by { reveal(Connection::dgram_frame); }
             Connection::lemma_idle_one(*old(self), *self, k, pn);
             Connection::lemma_packet_took(*old(self), s1, *self, path, cx.packets[i]);
+            Connection::lemma_after_pkt(*old(self), s1, *self, path, e2, cx, i, p@.frames, now);
             assert(self.records_only(*old(self), true, k, pn)) by { reveal(Connection::records_only); }
         }
         Ok(())
