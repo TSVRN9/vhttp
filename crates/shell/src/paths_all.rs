@@ -372,6 +372,9 @@ proof fn lemma_carried_next(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq
             run[i].slots[c].addrs)) by {
             reveal(carried);
         }
+        assert(pg_queue(h, run, units, i, c)) by {
+            reveal(queue_at);
+        }
         lemma_dg_held(h, cfg, ls, run, units, i, c);
         lemma_dg_whole(h, cfg, ls, run, units, i, c);
         lemma_dg_queue_next(h, cfg, ls, run, units, i, c);
@@ -406,6 +409,9 @@ proof fn lemma_dg_queue_next(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Se
         if i == 0 {
             assert(led_of(run, units, 0).0.who =~= Map::<ConnId, int>::empty());
         }
+    }
+    assert(pg_queue(h, run, units, i, c)) by {
+        reveal(queue_at);
     }
     lemma_dg_of(h, cfg, ls, run, units, i, c);
     assert(crate::slot_paths::addrs_apart(m)) by {

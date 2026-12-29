@@ -293,7 +293,7 @@ pub open spec fn no_ack_from(log: Seq<TlsCall>, i: nat) -> bool {
 
 /// So the entries of a connection that began with no step keep it, and hold no ACK frame.
 #[verifier::spinoff_prover]
-proof fn lemma_log_still(o: LdRun, n: LdRun, log: Seq<TlsCall>, i: nat, now: u64)
+pub(crate) proof fn lemma_log_still(o: LdRun, n: LdRun, log: Seq<TlsCall>, i: nat, now: u64)
     requires
         log_ran(o, n, log, i, now),
         ld_ok(n),

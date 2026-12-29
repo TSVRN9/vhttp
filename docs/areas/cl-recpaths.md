@@ -247,6 +247,15 @@ A connection's first unit is proved (`paths_born::lemma_born_carried_at`): it nu
 
 Not done: the two premises; `settled`, `all_verdicts`, `waits` and `nears` over several paths.
 
+Open (who discharges it: session recpaths5, as part of `gone_paths_took::cuts_told`). `gone_paths_took::cut_seen` has one
+conjunct more, for the clause `gone_first::first_ended` got from main (64a1de8d5); nothing proves it of a run yet. Of the packet `y`
+that ended the connection, after the acts `q`, with the slot `n` after the unit, and `f`, `p`, `z` those of `cut_seen`:
+
+    app_closing(n.q.h3s.conn) ==> f == y->Opened_p.frames.len() && z == current_path(h, cfg, l, q.push(y))
+
+That is: a connection HTTP/3 or the application closed for the packet took all of its frames, and the round trip of its path `p` is
+the acts' for the address the acts are on after the packet.
+
 ## The run (paths_run)
 
 `paths_run::lemma_paths_views`: at every view of every run (the one after the last unit too), of every open slot with a life
@@ -296,6 +305,10 @@ new path) and `quic::api_spec::ld_batches::lemma_batch_sent` (every record of a 
   `paths_carry::lemma_dg_queue` (through `paths_unit::level`, `paths_q_ack::lemma_queue_upto` and `paths_q_ack::lemma_ack_queue`). The open
   units' premise `open_carried` now concludes `queue_at` from `queue_at` too: it is what is left to prove there.
 - Not done: wiring `data_fits` and `grows_met` into `act_ok`, once `dg_held` and `open_carried` are proved.
+- The pump of a kept datagram is in `dg_case` now (`paths_pumped::pg_case`, `pg_of`, `lemma_pg_of`), so `open_carried` no longer asks it and
+  `dg_held` asks its roads, as of a delivered one. The case asks `slot_sound` of the slot before the pump: `theorem::unit_turn` says it of a
+  datagram's view and a timer's, not of a pump's, and nothing lifts it over a run. So a pump of an unsound slot is still `open_carried`'s;
+  no theorem is weakened by it. To close: `slot_sound` of every view (by induction over `unit_ok`).
 - Found: `paths_told`'s `same_window` compares the controller's `epoch`; recovery counts it up at each validation (`rec_step_validated`)
   and `master::cc` never does, so it cannot hold of a validated path. The step 7 lemmas ask only for `cwnd`. Told recpaths.
 ## `gone_ok` of a client that moved (`gone_moved`, on phase-cl-goneshut 0aa4e402a, merged here)
@@ -313,3 +326,16 @@ Not done, so `gone_excused` keeps `!one_address`:
   both need restating over the current path;
 - the TLS and birth arms (`gone_tls`, born connections), which read `rtt(x)`;
 - the proof at the views of `paths_told`, `on_the_road` and `stays`.
+
+## The join (recpaths3 owns it): what stands between these lemmas and `act_ok`
+
+`act_ok` cannot call them yet: each still takes a premise no run gives, and `act_ok` takes none. So the uncalled lines stay. Merged into
+phase-cl-recpaths3: phase-cl-recpaths-joint bf38ed259 and phase-cl-recpaths5 cc55bfe45.
+
+| Open | Where it is asked | Who |
+|---|---|---|
+| `road_step` of moving datagrams, timers that fail a validation, pump, transmit and slot units (`road_upto`, `road_held`) | `lemma_road_rtts` | recpaths5 |
+| `open_carried`: a datagram on a new path (the walk has `no_path`); a pump of a slot not known sound (above) | `rtts_step`, `paths_all` | recpaths3 |
+| `dg_left`: no answer lost, the earlier packets keep `current_path`, `road_view`'s failed arm | `rtts_step` | recpaths3 |
+| `lasting_views` (step 6's `all_lasting` at each view) | `paths_run`, `told_views` | nobody |
+| `cut_seen`'s `app_closing` conjunct | `gone_paths_took` | recpaths5 |

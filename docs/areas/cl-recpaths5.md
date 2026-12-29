@@ -75,6 +75,27 @@ At one address all three hold. Nothing is wired into `master.rs`.
   server's deadline is not the acts'. It needs pathact's stored deadline (a34efbb58, phase-cl-pathact), which is neither here nor in
   phase-srv-int.
 
+Proved of the road step: `road_upto::lemma_road_observe` (a clock read, random bytes, the DF result, the stop: every connection open
+after it keeps `road_view`), with
+`lemma_tick_road` under it (one tick keeps the path, failed or not). Left: the other unit kinds; births next.
+
+At `lemma_road_observe`: `dev.sh shell/road_upto` seeds 0-4; `quick.sh` on `shell/{road_upto,roads,away}` (the last two only for
+visibility changes); `cargo test --workspace`; textgate, comment_gate.
+
+`road_upto::lemma_road_stayed`: at any view, a connection whose client has stayed at one address (`home_rtt::stayed`) has
+`road_view`, with no induction. Its premise `paths.has(active)` is not yet proved at a view. A connection just born is such a one;
+that `stayed` holds of it is not yet proved either. So the road step proper is left for connections whose client has moved.
+
+## Taking the fixed challenge deadlines: tried 2026-12-29, both aborted
+
+- Merge of `origin/claude/http3-master-theorem-hg99jh` (e01bdc3bb, batch 11 and pathact): 7 files conflict, resolvable, but then
+  `quictls` does not compile: recpaths' additions that this branch carries (`quictls/src/qsg/paths.rs`, the `choose` over `pipe_mid`)
+  are on the passes before batch 11. recpaths' port branches do not contain batch 11 (b73046202) either.
+- Merge of pathact's a34efbb58 alone: the change is not one commit; its branch conflicts in quic (conn_paths, cids, rx_ev, timers),
+  shell (gone, gone_first, gone_lift, master/gone, outs, rest_credit, shut_ticks), mutants and docs.
+- So item (4) of the road step (a path that fails validation) waits for a head that has both the walk and the deadlines. Births and
+  the datagram, pump, transmit and slot units do not use them.
+
 ## Checked
 
 At 610ebdc7b: `quick.sh` on `shell/{gone_paths,gone_tied,gone_lift,gone_moved,gone_waited,gone_first,gone_held,gone_stop,gone_tls,gone_closed,gone_idle,home_end,slept,home_fired,home_new,gone_home,born_shut}` (seed 0); `gone_paths` by `dev.sh` on seeds 0-4; `cargo test --workspace`; textgate, escape-gate, stub-gate, deps-gate, exec-callers, gates-wired, comment_gate. Red: proof-callers on the count over `MAX_UNCALLED` alone, carryovers on docs/roadmap.md (as before this branch). Not run: seeds of the other modules, a whole crate, ct-check.
@@ -101,3 +122,10 @@ At `lemma_held_bare`: `quick.sh` on `shell/{gone_paths,gone_paths_took}` (seed 0
 - `road_view`'s second case: a path the acts hold failed, whose timers the server has not run. `receive` is not shown to run them
   first, so this is assumed to be the path the acts are on.
 `quiet_windows_upto`, `open_carried_upto` (new paths, pumps of a kept datagram) stay as in `cl-recpaths.md`.
+
+## Active path held, and births (2026-12-29)
+
+- `road_held::lemma_hold_upto`: at every view each slot's connection holds its active path (`holds_active`), from `run_ok` alone. It needed
+  strengthened specs: `timeout_step` ensures `trs_lawful`; the shell's calls (`send_response`, `send_body`, `goaway`, `end`, `retire`) and the
+  reset candidate ensure the paths unchanged.
+- `road_held::lemma_born_road`: a connection's first unit gives `road_view` at the view after it.
