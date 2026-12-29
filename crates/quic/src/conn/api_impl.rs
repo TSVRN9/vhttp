@@ -285,10 +285,12 @@ impl ConnApi for Connection {
             lemma_bridge_phase_spec();
             if r is Some {
                 crate::api_spec::conn_vocab::unfold::lemma_unfold_v_transmit_ok(o.view_spec(), self.view_spec(), (r->0)@);
-                lemma_numbered_sent(o.view_spec(), self.view_spec(), (r->0)@); Connection::lemma_hs_sent(o, *self, match &r { Some(d) => Some(d@), None => None }, self.view_spec().now); lemma_hs_kept(o.view_spec(), self.view_spec());
+                lemma_numbered_sent(o.view_spec(), self.view_spec(), (r->0)@);
             } else {
-                lemma_numbered_kept(o.view_spec(), self.view_spec()); Connection::lemma_hs_sent(o, *self, match &r { Some(d) => Some(d@), None => None }, self.view_spec().now); lemma_hs_kept(o.view_spec(), self.view_spec());
+                lemma_numbered_kept(o.view_spec(), self.view_spec());
             }
+            lemma_conn_inv(o);
+            super::api_lemmas::lemma_hs_polled(o, *self, match &r { Some(d) => Some(d@), None => None }, now);
         }
         r
     }

@@ -73,9 +73,13 @@ Still asked of `Close` on a connection that is not open:
    - closing with no close sent, whose client moved (`current_path` is the active path's address only for one that stayed, and `amps_named`
      ties `bytes_from` to path 0), or
    - Closed, or Draining with a close that never went (reset while closing), with no close sent, or
-   - after a close: Handshake where `quic` had no Handshake keys as it sent, or Initial where `quic` had given Initial up (needs `quictls`
-     to tie `secrets` of the statement's TLS to `quic`'s keys, and `quic` to say a close goes in every space it holds; `close_carries` gives
-     only the highest).
+   - after a close: Handshake where `quic` had no Handshake keys as it sent (needs `quictls` to tie `secrets` of the statement's TLS to
+     `quic`'s keys).
+
+**Initial after a close: not asked any more** (2026-12-29, `uses_initial`). `close_carries_at` now says an Initial packet goes while that
+space is in use and the handshake is not complete (RFC 9000 §10.2.3; the code already did this). `held::hs_logged` keeps of every connection
+that a close went without an Initial one only where the handshake is complete or a Handshake packet came (`close_first`), and either ends what
+the statement owes of the space. So no `Close(Initial)` is asked once any close went, in any phase, moved clients too.
 
 **Draining with a close that never went: it happens, and the server is right** (2026-12-29, `quic/tests/closing_packet.rs`
 `a_reset_drops_a_close_held_back_on_a_new_path`). A closing connection whose first close the amplification limit holds back, on a path the
@@ -97,7 +101,7 @@ Recording the act changes no statement text, but other clauses then apply to tha
 `sent.rs` forbids any later send (`after_theirs`, `!was_reset`).
 
 `quic` itself puts a close in every live space (`lifecycle::close_spaces`: all live ones until the handshake is complete, then 1-RTT);
-`close_carries_at` promises only the highest. So item 1's last case is a gap in the promise, not in what the server does.
+`close_carries_at` promises the highest and the Initial one. So item 1's last case is a gap in the promise, not in what the server does.
 
 Ownership (coordinator, 2026-12-29 10:12 UTC): `Wake` of a connection that is not open, and the queued open connection's duties that
 rest on work left, are session echofull2's (`phase-cl-queued`). This area keeps every `Close` arm and `owes_wide` of a moved client.
