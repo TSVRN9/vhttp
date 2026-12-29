@@ -118,7 +118,7 @@ proof fn lemma_quiet_refl(a: SpecSlot)
     reveal(fired_right);
 }
 
-proof fn lemma_calm_hushed(e: LdRun, r: LdRun)
+pub proof fn lemma_calm_hushed(e: LdRun, r: LdRun)
     requires
         calm(e, r),
     ensures
@@ -177,7 +177,7 @@ proof fn lemma_part_quiet(a: SpecSlot, b: SpecSlot, end: bool, now: u64)
 
 /// A transmit's datagrams.
 #[verifier::spinoff_prover]
-proof fn lemma_chain_quiet(old: SpecServer, c: ConnId, now: u64, new: SpecServer, chain: Seq<SpecQuicServer>, paths: Seq<PathId>, i: int, t: u64)
+pub proof fn lemma_chain_quiet(old: SpecServer, c: ConnId, now: u64, new: SpecServer, chain: Seq<SpecQuicServer>, paths: Seq<PathId>, i: int, t: u64)
     requires
         sends_chain(old, c, now, new, chain, paths),
         0 <= i <= new.hist.len() - old.hist.len(),

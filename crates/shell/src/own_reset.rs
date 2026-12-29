@@ -130,7 +130,7 @@ pub open spec fn own_unread(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, at: int,
 pub open spec fn own_heard(h: Seq<Ev>, cfg: SpecConfig, l: Life, at: int) -> bool {
     until_tick(l, tick_of(h, at)) is Some && !gone_by(l, at) ==> exists|m: int| #[trigger]
         there_by(h, l, at, m) && had_by(l, at, m) && (was_over(h, cfg, l, m, at) || (!takes_from(h, l.acts.take(m), ev_peer(h[at])) && exists|e: int| #[trigger]
-        brought(h, l, at, m, e)) || !token_alone(h, l.acts.take(m), ev_data(h[at]), ev_peer(h[at])) || reset_then(l, m, at))
+        brought(h, l, at, m, e)) || token_not(h, l.acts.take(m), ev_data(h[at]), ev_peer(h[at])) || reset_then(l, m, at))
 }
 
 /// Every datagram of the history that its life cannot decrypt and no other life is named by; and every one that its life's keys make no error of,
@@ -1177,6 +1177,8 @@ proof fn lemma_one_own(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units:
                 lemma_open_own(h, cfg, run, units, ls, k, c, j, at);
                 reveal(turn_took);
             }
+        } else {
+            crate::reset_out::lemma_known_at(h, cfg, run, units, k, c);
         }
     }
     reveal(own_heard);

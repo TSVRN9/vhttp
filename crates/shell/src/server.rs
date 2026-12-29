@@ -2935,6 +2935,24 @@ proof fn lemma_drain_quiet(v3: SpecServer, c: ConnId, vd: SpecServer, v4: SpecSe
     reveal(crate::units_g::transmit::ready_kept);
 }
 
+/// Once loss recovery's queue is empty no packet acknowledged waits in it (RFC 9000 §13.3): what a transmit asks (`theorem::unit_turn`).
+proof fn lemma_drained_counted(v: SpecServer, slot: ConnId)
+    requires
+        slots_sound(v),
+        v.slots.contains_key(slot),
+        !quic::conn::v_has_records(v.slots[slot].q.v_conn_spec()),
+    ensures
+        queue_counted(v.slots[slot].q),
+{
+    let q = v.slots[slot].q;
+    assert(quic::api::conn::conn_inv(q.h3s.conn)) by {
+        reveal(crate::dropped::slot_sound);
+        reveal(slots_sound);
+    }
+    reveal(quic::conn::conn_ld_ok);
+    assert(quic::api_spec::ld_fold::waiting(q.h3s.conn.ld.now_state().v.backlog) =~= Seq::empty());
+}
+
 /// The transmit of `transmit_touched`, after its drain.
 #[verifier::spinoff_prover]
 fn transmit_polled<'a, U: Units<'a>, I: Io>(
@@ -3007,6 +3025,7 @@ fn transmit_polled<'a, U: Units<'a>, I: Io>(
                 assert(run@.len() > 0) by {
                     reveal(explained);
                 }
+                lemma_drained_counted(v3, slot);
                 let (a, c) = lemma_unit_preserves_transmit(v3, run@, units@, slot, now, m, v4);
                 reveal(sent_polled);
                 assert(sent_polled(v3, slot, now, v4));
@@ -3422,6 +3441,7 @@ fn first_sent<'a, U: Units<'a>, I: Io>(
         U::capped() ==> final(b).asked() <= old(b).asked() + m_drain() + m_unit_transmit(grown(old(u).view().hist, final(u).view().hist)),
         grown(old(u).view().hist, final(u).view().hist) <= MAX_POLL_DGRAMS,
 {
+    hide(x_timer);
     let t = r0.0;
     let ghost v3 = u.view();
     proof {
@@ -3723,7 +3743,7 @@ fn serve_again<'a, U: Units<'a>>(
         final(u).view().last_now == old(u).view().last_now,
         ring_kept(old(u).view().backlog, final(u).view().backlog),
         touched matches Some(c) ==> final(u).view().slots.contains_key(c),
-        r.0 ==> touched is Some && units_frame(old(u).view(), final(u).view(), touched),
+        r.0 ==> (touched matches Some(c) && slot_due(old(u).view(), c, now)) && units_frame(old(u).view(), final(u).view(), touched),
         !r.0 ==> final(u).view() == old(u).view() && (served is Some && touched == served
             ==> !slot_due(old(u).view(), served->Some_0, now)),
         !r.0 ==> (touched matches Some(c) ==> slot_due(old(u).view(), c, now) ==> !part_fresh(again_of(pool@), old(u).view().route)),
@@ -3947,7 +3967,7 @@ proof fn lemma_work_quiet(
 )
     requires
         timer_kept(vt, now, touched, v3),
-        again ==> touched is Some && units_frame(v3, vm, touched),
+        again ==> (touched matches Some(c) && slot_due(v3, c, now)) && units_frame(v3, vm, touched),
         !again ==> drained_of(v3, touched, vm) && (served is Some && touched == served ==> !slot_due(v3, served->Some_0, now)),
         again && now < u64::MAX ==> ready(vm.slots[touched->Some_0].q, now),
         match touched {
@@ -3997,7 +4017,7 @@ proof fn lemma_rest_quiet(
 )
     requires
         timer_kept(vt, now, touched, v3),
-        again ==> touched is Some && units_frame(v3, vm, touched) && vm.hist == v3.hist,
+        again ==> (touched matches Some(c) && slot_due(v3, c, now)) && units_frame(v3, vm, touched) && vm.hist == v3.hist,
         !again ==> drained_of(v3, touched, vm) && (served is Some && touched == served ==> !slot_due(v3, served->Some_0, now)),
         again && now < u64::MAX ==> ready(vm.slots[touched->Some_0].q, now),
         match touched {
@@ -4094,7 +4114,7 @@ proof fn lemma_rest_end(
         ran(run, units, runm, unitsm, None) && ran(runm, unitsm, run4, units4, None),
         ring_kept(v3.backlog, vm.backlog) && ring_grew(vm.backlog, v4.backlog),
         vm.hist == v3.hist,
-        again ==> touched is Some && units_frame(v3, vm, touched),
+        again ==> (touched matches Some(c) && slot_due(v3, c, now)) && units_frame(v3, vm, touched),
         !again ==> drained_of(v3, touched, vm) && (served is Some && touched == served ==> !slot_due(v3, served->Some_0, now)),
         again && now < u64::MAX ==> ready(vm.slots[touched->Some_0].q, now),
         v4.hist.len() >= vm.hist.len(),
@@ -4191,7 +4211,7 @@ proof fn lemma_work_end(
         ring_kept(v3.backlog, vm.backlog),
         none_new(v3, vm),
         vm.hist == v3.hist,
-        again ==> touched is Some && units_frame(v3, vm, touched),
+        again ==> (touched matches Some(c) && slot_due(v3, c, now)) && units_frame(v3, vm, touched),
         !again ==> vm == v3 && (served is Some && touched == served ==> !slot_due(v3, served->Some_0, now)),
         again && now < u64::MAX ==> ready(vm.slots[touched->Some_0].q, now),
         touched matches Some(c) ==> drain_ok(vm, c, vd) && told_kept(vm, vd),
@@ -4280,6 +4300,7 @@ fn work_rest<'a, U: Units<'a>, I: Io>(
         none_new(old(u).view(), final(u).view()),
         touched matches Some(c) ==> r.1@.len() > 1 && swept_at(r.0@, r.1@, r.1@.len() - 2, c),
 {
+    hide(x_drain);
     let ghost v3 = u.view();
     let ghost (b3, a3) = (b.n(), b.asked());
     proof {

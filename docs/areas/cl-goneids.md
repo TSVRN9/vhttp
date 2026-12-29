@@ -22,3 +22,27 @@ apart: a repeat that raises Retire Prior To to the highest ID leaves that one, u
 ## Numbers used up
 
 See docs/areas/cl-goneids-pn.md.
+
+`gone_excused` asks `gone_pn::gone_else_dry` alone: a close of ours or the client's, a reset, a PATH_CHALLENGE unanswered, or a close
+the acts show the reason of that may not have gone. The client's asking us to retire IDs is none of them (`lemma_retire_rejects`): with
+the one path `gone_home::lemma_unretired` gives, no view of the slot was ended so. `gone_home::gone_else_home` and the ensures that fed
+it are gone.
+
+## What has and has not run (told_retire step)
+
+Checked per module (seed 0): the modules changed in quic, quictls and shell and their direct users. `cargo test -p quic -p quictls -p shell` passes.
+No crate ran whole, no five seeds, no ct-check. Red and not of this branch: `carryovers` (docs/roadmap.md, the phase row cl-asleep2 names no
+ancestor commit), `doclint` (docs/crypto-binary-audit.md and old RCAs).
+
+## The merged step (numbers used up)
+
+Checked per module (seed 0): quic `api_spec::numbered`, `api_spec::ld_acked`, `conn::tx_collect`, `streams::hist`; quictls `ends`, `api_spec::qs_nums`,
+`api_spec::qs_step`, `compose`, `qsg::ops`, `qsg::worn`, `api`, `resets`, `shut`; shell `gone_pn`, `gone_idle`, `gone_home`, `blind_gone`, `act_ok`.
+`cargo test -p quic -p quictls -p shell` passes. No crate ran whole on the merged tree, no five seeds, no ct-check.
+Not of this branch: the subagent's whole-shell run had `home_crypto.rs:835` fail a precondition, as it does on the base.
+
+## Merged with phase-cl-gone at 23396c974
+
+Two conflicts: `gone.rs` (both additions kept) and `shut_ticks.rs` (the base's split of `lemma_idle_unit` taken, mine dropped). One break:
+`gone_kept::lemma_drained_step`, new on the base, now requires the old slot's stash on its path. Red here and on the base alike: `proof-callers`
+(three born lemmas), `sc_conn_view --check` (`conn_step.rs`, `bridge.rs`), `carryovers`.

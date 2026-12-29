@@ -905,6 +905,9 @@ pub proof fn lemma_went_count(old: SpecQuicServer, new: SpecQuicServer, t: u64)
         assert(marks_last(n, o.steps.len() as int)) by {
             reveal(marks_last);
         }
+        assert(!renewed(n, o.steps.len() as int)) by {
+            reveal(renewed);
+        }
         reveal(fired_right);
         lemma_went_calm(old, new, t);
     }

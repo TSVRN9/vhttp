@@ -1516,7 +1516,6 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
         self.lemma_drain_tail(a, slot, g0, g1);
         let v0 = a.v@;
         let w = self.v@;
-        a.lemma_back_facts(slot, g1.q.view());
         g1.q.lemma_wf();
         self.lemma_drain_hs(a, slot, g0, g1);
         assert(self.free_ok());
