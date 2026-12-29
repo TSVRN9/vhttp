@@ -432,7 +432,7 @@ proof fn lemma_dg_queue_next(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Se
 }
 
 #[verifier::spinoff_prover]
-proof fn lemma_carried_upto(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<SpecServer>, units: Seq<Unit>, k: int, c: ConnId)
+pub proof fn lemma_carried_upto(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<SpecServer>, units: Seq<Unit>, k: int, c: ConnId)
     requires
         server_ok_run(h, cfg, run, units),
         dg_held_upto(h, cfg, ls, run, units, k),

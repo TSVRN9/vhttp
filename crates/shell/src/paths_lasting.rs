@@ -178,7 +178,8 @@ pub open spec fn counted_at(b: Seq<Act>, c: SpecRecBatch, x: Addr) -> bool {
 /// Of the record `y` of space `k`: no packet sent as it says left before its address was confirmed, or its path forgotten, unless its
 /// path is past `y`'s epoch in `cc` (RFC 9000 §9.4).
 pub open spec fn vouched(h: Seq<Ev>, a: Seq<Act>, r: LdRun, cc: Map<PathId, SpecPathCc>, k: PacketKind, y: SpecRecord) -> bool {
-    forall|x: int, i: int| #[trigger] placed(h, a, x, i) && x < sents(r.steps).len() && sents(r.steps)[x].0 == k && sents(r.steps)[x].1.pn == y.pn
+    &&& cc.contains_key(y.path) && y.epoch <= cc[y.path].epoch
+    &&& forall|x: int, i: int| #[trigger] placed(h, a, x, i) && x < sents(r.steps).len() && sents(r.steps)[x].0 == k && sents(r.steps)[x].1.pn == y.pn
         && sents(r.steps)[x].1.path == y.path && sents(r.steps)[x].1.epoch == y.epoch && too_old(h, a, pkts(h, a)[i]) ==> cc.contains_key(y.path) && y.epoch
         < cc[y.path].epoch
 }

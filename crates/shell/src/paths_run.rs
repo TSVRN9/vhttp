@@ -593,7 +593,7 @@ proof fn lemma_woven_told(h: Seq<Ev>, cfg: SpecConfig, l: Life, r: LdRun, m: Map
 
 /// Each path of a batch that waits for the controller has an address.
 #[verifier::spinoff_prover]
-proof fn lemma_batch_known(h: Seq<Ev>, r: LdRun, fs: Seq<crate::recs::Flown>, m: Map<PathId, Addr>, i: int)
+pub proof fn lemma_batch_known(h: Seq<Ev>, r: LdRun, fs: Seq<crate::recs::Flown>, m: Map<PathId, Addr>, i: int)
     requires
         ld_ok(r),
         tied(sents(r.steps), fs, m),
