@@ -510,26 +510,89 @@ proof fn lemma_answered_unit(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, 
     ensures
         answered_ok(h, cfg, ls, at),
 {
+    hide(route_spec);
+    hide(server_ok_run);
+    hide(run_ok);
+    let d = h[at]->Recv_bytes;
+    if units[k] is Datagram && route_spec(run[k].route, d) is Reset {
+        lemma_answered_taken(h, cfg, run, units, ls, k, at);
+    } else if route_spec(run[k].route, d) is Reset {
+        lemma_answered_starved(h, cfg, run, units, ls, k, at);
+    } else {
+        lemma_answered_else(h, cfg, run, units, ls, k, at);
+    }
+}
+
+/// ... the one that the table takes by its token (apart for the rlimit).
+#[verifier::spinoff_prover]
+proof fn lemma_answered_taken(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ls: Seq<Life>, k: int, at: int)
+    requires
+        run_told(h, cfg, run, units, ls),
+        one_clock(h),
+        server_ok_run(h, cfg, run, units),
+        run_ok(h, cfg, run, units),
+        lives_are(run, units, ls),
+        forall|j: int| 0 <= j < ls.len() ==> ticks_ok(h, #[trigger] ls[j]),
+        0 <= k < units.len(),
+        run[k].hist.is_prefix_of(h),
+        run[k + 1].hist == h.take(run[k + 1].hist.len() as int),
+        run[k + 1].hist.len() <= h.len(),
+        at == run[k].hist.len(),
+        1 <= at < h.len(),
+        h[at] is Recv,
+        took(run[k], units[k], run[k + 1], ev_data(h[at]), ev_peer(h[at]), ev_now(h[at])),
+        units[k] is Datagram,
+        route_spec(run[k].route, h[at]->Recv_bytes) is Reset,
+    ensures
+        answered_ok(h, cfg, ls, at),
+{
+    hide(route_spec);
+    hide(server_ok_run);
+    let d = h[at]->Recv_bytes;
+    let c = route_spec(run[k].route, d)->Reset_0;
+    assert(unit_turn(run[k], units[k])) by {
+        let _ = units[k];
+    }
+    lemma_token_taken(h, cfg, run, units, ls, k, c, d);
+    lemma_answered_given(h, cfg, ls, at);
+}
+
+/// No unit but a datagram's routes to a token, save a starved one whose Initial came past a token of another address: owed nothing
+/// here (`lemma_answered_unit`, apart for the rlimit).
+#[verifier::spinoff_prover]
+proof fn lemma_answered_starved(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ls: Seq<Life>, k: int, at: int)
+    requires
+        run_told(h, cfg, run, units, ls),
+        one_clock(h),
+        server_ok_run(h, cfg, run, units),
+        run_ok(h, cfg, run, units),
+        lives_are(run, units, ls),
+        forall|j: int| 0 <= j < ls.len() ==> ticks_ok(h, #[trigger] ls[j]),
+        0 <= k < units.len(),
+        run[k].hist.is_prefix_of(h),
+        run[k + 1].hist == h.take(run[k + 1].hist.len() as int),
+        run[k + 1].hist.len() <= h.len(),
+        at == run[k].hist.len(),
+        1 <= at < h.len(),
+        h[at] is Recv,
+        took(run[k], units[k], run[k + 1], ev_data(h[at]), ev_peer(h[at]), ev_now(h[at])),
+        !(units[k] is Datagram),
+        route_spec(run[k].route, h[at]->Recv_bytes) is Reset,
+    ensures
+        answered_ok(h, cfg, ls, at),
+{
+    hide(route_spec);
+    hide(server_ok_run);
+    hide(unit_ok);
     let (old, u, new) = (run[k], units[k], run[k + 1]);
     let (now, from, d) = (h[at]->Recv_now, h[at]->Recv_from, h[at]->Recv_bytes);
-    if let SpecRoute::Reset(c) = route_spec(old.route, d) {
-        if u is Datagram {
-            assert(unit_turn(old, u));
-            lemma_token_taken(h, cfg, run, units, ls, k, c, d);
-            lemma_answered_given(h, cfg, ls, at);
-            return;
-        }
+    assert(unit_ok(old, u, new)) by {
+        let _ = units[k];
     }
-    if route_spec(old.route, d) is Reset {
-        // no unit but a datagram's has it, save a starved one whose Initial came past a token of another address: owed nothing here
-        assert(unit_ok(old, u, new));
-        lemma_dropped_initial(old, u, new, d, from, now);
-        crate::theorem::lemma_new_initial(old, d, from);
-        lemma_initial_unanswered(d);
-        reveal(answered_ok);
-        return;
-    }
-    lemma_answered_else(h, cfg, run, units, ls, k, at);
+    lemma_dropped_initial(old, u, new, d, from, now);
+    crate::theorem::lemma_new_initial(old, d, from);
+    lemma_initial_unanswered(d);
+    reveal(answered_ok);
 }
 
 /// The datagram that no token takes: its Version Negotiation packet, or its Stateless Reset.
