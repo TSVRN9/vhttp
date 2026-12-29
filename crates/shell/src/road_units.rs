@@ -159,39 +159,26 @@ proof fn lemma_quiet_frames(h: Seq<Ev>, b: Seq<Act>, e: Act, x: Addr)
     }
 }
 
-/// An address answered after a quiet act had answered before it.
-proof fn lemma_quiet_answered(h: Seq<Ev>, b: Seq<Act>, e: Act, x: Addr)
+/// An address answered after a quiet act had answered before it: an answer is in a packet opened, and a quiet act adds no frame.
+proof fn lemma_quiet_answered(h: Seq<Ev>, b: Seq<Act>, e: Act, x: Addr, full: bool)
     requires
         quiet(h, b, e, x),
-        answered_in(h, since_drop(b.push(e), x), x),
+        answered_in(h, since_drop(b.push(e), x), x, full),
     ensures
-        answered_in(h, since_drop(b, x), x),
+        answered_in(h, since_drop(b, x), x, full),
 {
     lemma_quiet_frames(h, b, e, x);
-    let s = since_drop(b, x);
-    let (old, new) = (frames_out(h, s), frames_out(h, s.push(e)));
-    let got = frames_in(h, s);
-    let (i, j) = choose|i: int, j: int|
-        #![trigger new[i], got[j]]
-        0 <= i < new.len() && 0 <= j < got.len() && new[i].peer == x && (new[i].f matches SpecFrame::PathChallenge(d) && got[j].f
-            == SpecFrame::PathResponse(d));
-    if i < old.len() {
-        assert(new[i] == old[i]);
-    } else {
-        let at = e->Sent_at;
-        let ps = e->Sent_ps;
-        let to = ev_peer(h[at]);
-        let fs = frames_of(ev_now(h[at]), to, ps);
-        lemma_frames_when(ev_now(h[at]), to, ps);
-        lemma_frames_peer(ev_now(h[at]), to, ps);
-        let n = i - old.len();
-        assert(new[i] == fs[n]);
-        assert(to == x);
-        let d = new[i].f->PathChallenge_0;
-        assert(frames_of(0, x, ps)[n].f == SpecFrame::PathChallenge(d));
-        lemma_has_times(got, j);
-        lemma_since_heard(h, b, x, SpecFrame::PathResponse(d));
+    let a = b.push(e);
+    assert(a.drop_last() =~= b);
+    assert(frames_in(h, a) == frames_in(h, b));
+    assert forall|d: Seq<u8>| !#[trigger] answered_by(e, d) by {
+        if answered_by(e, d) {
+            let p = e->Opened_p;
+            assert(p.frames.len() > 0);
+            assert(frames_in(h, a).len() == frames_in(h, b).len() + p.frames.len());
+        }
     }
+    crate::counted::lemma_answered_push(h, since_drop(b, x), e, x, full);
 }
 
 proof fn lemma_frames_peer(t: u64, to: Addr, ps: Seq<SpecOutPacket>)
@@ -230,8 +217,8 @@ proof fn lemma_quiet_valid(h: Seq<Ev>, b: Seq<Act>, e: Act, x: Addr)
     assert forall|i: int| 0 <= i < b.len() implies #[trigger] a[i] == b[i] by {}
     assert(a[b.len() as int] == e);
     if validated(h, a, x) {
-        if answered_in(h, since_drop(a, x), x) {
-            lemma_quiet_answered(h, b, e, x);
+        if answered_in(h, since_drop(a, x), x, false) {
+            lemma_quiet_answered(h, b, e, x, false);
         } else {
             let i = choose|i: int| 0 <= i < a.len() && ((#[trigger] a[i]) matches Act::Opened { at, p, .. } && p.kind is Handshake
                 && ev_peer(h[at]) == x);
@@ -239,20 +226,12 @@ proof fn lemma_quiet_valid(h: Seq<Ev>, b: Seq<Act>, e: Act, x: Addr)
         }
     }
     if carried_full(h, a, x) {
-        if exists|i: int| 0 <= i < a.len() && ((#[trigger] a[i]) matches Act::Opened { at, p, .. } && p.kind is Handshake && ev_peer(h[at]) == x) {
+        if answered_in(h, since_drop(a, x), x, true) {
+            lemma_quiet_answered(h, b, e, x, true);
+        } else {
             let i = choose|i: int| 0 <= i < a.len() && ((#[trigger] a[i]) matches Act::Opened { at, p, .. } && p.kind is Handshake
                 && ev_peer(h[at]) == x);
             assert(a[i] == b[i]);
-        } else {
-            let i = choose|i: int| 0 <= i < a.len() && #[trigger] challenged(h, a, i, x, true) && ev_data(h[a[i]->Sent_at]).len() >= 1200
-                && forall|m: int| i < m < a.len() ==> #[trigger] a[m] != (Act::Dropped { to: x });
-            assert(challenged(h, a, i, x, true));
-            lemma_quiet_unanswered(h, b, e, x, i);
-            assert(a[i] == b[i]);
-            assert(challenged(h, b, i, x, true));
-            assert forall|m: int| i < m < b.len() implies #[trigger] b[m] != (Act::Dropped { to: x }) by {
-                assert(a[m] == b[m]);
-            }
         }
     }
 }
