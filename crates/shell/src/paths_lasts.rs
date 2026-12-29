@@ -2246,6 +2246,79 @@ proof fn lemma_head_back(r: LdRun, p: int, j: int)
     }
 }
 
+/// The records the controller has taken stay tagged over a unit.
+#[verifier::spinoff_prover]
+proof fn lemma_next_tags(h: Seq<Ev>, cfg: SpecConfig, l: Life, old: SpecServer, u: Unit, new: SpecServer, c: ConnId, e: LdRun, r: LdRun, m: Map<PathId, Addr>,
+    m0: Map<PathId, Addr>, b: Seq<Act>, big: Seq<Act>, p: int, mad: u64, tx: bool, xs: Seq<Act>)
+    requires
+        ld_ok(r) && e.steps.len() <= p <= r.steps.len(),
+        grounds(h, cfg, l, e, r, m, m0, b, big, p, mad),
+        big == woven(r, m, tx, e.steps.len() as int, b, xs),
+        b.len() <= big.len(),
+        unpumped(r, p),
+        sents(e.steps).len() == flights(h, b).len(),
+        hears(old, u, new, c) ==> sents(r.steps) == sents(e.steps) && sents(r.steps).len() == flights(h, b).len() && epochs_on(h, b, roaded(old, new, c, big, b.len() as int), e.now_state().v, r.now_state().v, m0),
+        !hears(old, u, new, c) ==> p == r.steps.len() && all_said(xs),
+    ensures
+        taken_tags(h, roaded(old, new, c, big, b.len() as int), r),
+{
+    reveal(taken_tags);
+    let o = e.steps.len() as int;
+    let a = roaded(old, new, c, big, b.len() as int);
+    let v = r.now_state().v;
+    let k = r.steps.len() as int;
+    assert(r.at(k) == r.now_state());
+    if v.backlog.len() > 0 && v.backlog[0].gen == v.space_gen[v.backlog[0].space as int] && v.backlog[0].next > 0 {
+        let bt = v.backlog[0];
+        lemma_head_back(r, p, k);
+        lemma_walk_queued(h, cfg, l, e, r, m, m0, b, big, p, mad, p);
+        let cc0 = e.now_state().v.cc;
+        assert(queued_tags(h, b, r, cc0, r.at(p)));
+        assert(r.at(p).v.backlog[0] == bt);
+        assert(tagged(h, b, r, cc0, bt));
+        assert forall|z: int| 0 <= z < bt.next && z < bt.records.len() implies vouched(h, a, r, v.cc, space_kind(bt.space), #[trigger] bt.records[z]) by {
+            let y = bt.records[z];
+            let kd = space_kind(bt.space);
+            assert(vouched(h, b, r, cc0, kd, y));
+            let x0 = lemma_batch_sent(r, p, 0, z);
+            assert(tied(sents(r.steps), flights(h, big), m) && apart_all(pkts(h, big)) && b.is_prefix_of(big)) by {
+                reveal(grounds);
+            }
+            lemma_begins(h, b, big);
+            if hears(old, u, new, c) {
+                lemma_roaded_pkts(h, old, new, c, big, b.len() as int);
+                lemma_roaded_begins(old, new, c, b, big);
+                lemma_roaded_flights(h, old, new, c, big, b.len() as int);
+                assert(epochs_on(h, b, a, e.now_state().v, v, m0));
+                assert(addrs_apart(m) && m0.contains_key(sents(r.steps)[x0].1.path) && forall|q: PathId| #[trigger] m0.contains_key(q)
+                    ==> m.contains_key(q) && m[q] == m0[q]) by {
+                    reveal(grounds);
+                }
+                lemma_vouched_heard(h, b, a, r, m0, m, e.now_state().v, v, kd, y, x0);
+            } else {
+                lemma_woven_even(r, m, tx, o, b, xs);
+                lemma_roaded_quiet(h, old, new, c, big, b.len() as int);
+                let t = big.skip(b.len() as int);
+                lemma_woven_even(r, m, tx, o, b, xs);
+                assert(b + t =~= big);
+                lemma_vouched_grown(h, b, t, r, m, big, cc0, kd, y);
+                assert(since(r, o, k)) by {
+                    reveal(grounds);
+                }
+                assert(epochs_kept(e.now_state(), r.now_state())) by {
+                    reveal(since);
+                    reveal(grounds);
+                }
+                assert forall|x: int, q: int| #[trigger] placed(h, big, x, q) && x < sents(r.steps).len() && sents(r.steps)[x].0 == kd
+                    && sents(r.steps)[x].1.pn == y.pn && sents(r.steps)[x].1.path == y.path && sents(r.steps)[x].1.epoch == y.epoch && too_old(h, big,
+                    pkts(h, big)[q]) implies v.cc.contains_key(y.path) && y.epoch < v.cc[y.path].epoch by {
+                    assert(cc0.contains_key(y.path) && y.epoch < cc0[y.path].epoch);
+                }
+            }
+        }
+    }
+}
+
 /// Unit `i`, of a slot that was there.
 #[verifier::spinoff_prover]
 proof fn lemma_lasting_next(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<SpecServer>, units: Seq<Unit>, i: int, c: ConnId)
@@ -2264,7 +2337,6 @@ proof fn lemma_lasting_next(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq
         view_lasts(h, cfg, ls, run, units, i + 1, c),
 {
     hide(server_ok_run);
-    reveal(taken_tags);
     let (old, u, new) = (run[i], units[i], run[i + 1]);
     reveal(view_lasts);
     let p = lemma_unit_grounds(h, cfg, ls, run, units, i, c);
@@ -2287,61 +2359,14 @@ proof fn lemma_lasting_next(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq
         lemma_woven_begins(r, m, tx, o, b, xs);
     }
     lemma_roaded_lasting(h, cfg, l, old, new, c, big, b.len() as int, r);
-    assert(taken_tags(h, a, r)) by {
-        let v = r.now_state().v;
-        let k = r.steps.len() as int;
-        assert(r.at(k) == r.now_state());
-        if v.backlog.len() > 0 && v.backlog[0].gen == v.space_gen[v.backlog[0].space as int] && v.backlog[0].next > 0 {
-            let bt = v.backlog[0];
-            lemma_head_back(r, p, k);
-            lemma_walk_queued(h, cfg, l, e, r, m, m0, b, big, p, mad, p);
-            let cc0 = e.now_state().v.cc;
-            assert(queued_tags(h, b, r, cc0, r.at(p)));
-            assert(r.at(p).v.backlog[0] == bt);
-            assert(tagged(h, b, r, cc0, bt));
-            assert forall|z: int| 0 <= z < bt.next && z < bt.records.len() implies vouched(h, a, r, v.cc, space_kind(bt.space), #[trigger] bt.records[z]) by {
-                let y = bt.records[z];
-                let kd = space_kind(bt.space);
-                assert(vouched(h, b, r, cc0, kd, y));
-                let x0 = lemma_batch_sent(r, p, 0, z);
-                assert(tied(sents(r.steps), flights(h, big), m) && apart_all(pkts(h, big)) && b.is_prefix_of(big)) by {
-                    reveal(grounds);
-                }
-                lemma_begins(h, b, big);
-                if hears(old, u, new, c) {
-                    lemma_roaded_pkts(h, old, new, c, big, b.len() as int);
-                    lemma_roaded_begins(old, new, c, b, big);
-                    lemma_roaded_flights(h, old, new, c, big, b.len() as int);
-                    assert(open_led(run, units, i + 1, c));
-                    assert(whole_of(run, units, i + 1)[j] == a);
-                    assert(epochs_on(h, b, a, e.now_state().v, v, m0));
-                    assert(addrs_apart(m) && m0.contains_key(sents(r.steps)[x0].1.path) && forall|q: PathId| #[trigger] m0.contains_key(q)
-                        ==> m.contains_key(q) && m[q] == m0[q]) by {
-                        reveal(grounds);
-                    }
-                    lemma_vouched_heard(h, b, a, r, m0, m, e.now_state().v, v, kd, y, x0);
-                } else {
-                    lemma_woven_even(r, m, tx, o, b, xs);
-                    lemma_roaded_quiet(h, old, new, c, big, b.len() as int);
-                    let t = big.skip(b.len() as int);
-                    lemma_woven_even(r, m, tx, o, b, xs);
-                    assert(b + t =~= big);
-                    lemma_vouched_grown(h, b, t, r, m, big, cc0, kd, y);
-                    assert(since(r, o, k)) by {
-                        reveal(grounds);
-                    }
-                    assert(epochs_kept(e.now_state(), r.now_state())) by {
-                        reveal(since);
-                        reveal(grounds);
-                    }
-                    assert forall|x: int, q: int| #[trigger] placed(h, big, x, q) && x < sents(r.steps).len() && sents(r.steps)[x].0 == kd
-                        && sents(r.steps)[x].1.pn == y.pn && sents(r.steps)[x].1.path == y.path && sents(r.steps)[x].1.epoch == y.epoch && too_old(h, big,
-                        pkts(h, big)[q]) implies v.cc.contains_key(y.path) && y.epoch < v.cc[y.path].epoch by {
-                        assert(cc0.contains_key(y.path) && y.epoch < cc0[y.path].epoch);
-                    }
-                }
-            }
-        }
+    if hears(old, u, new, c) {
+        assert(open_led(run, units, i + 1, c));
+        assert(whole_of(run, units, i + 1)[j] == a);
+        assert(epochs_on(h, b, a, e.now_state().v, r.now_state().v, m0));
+    }
+    lemma_next_tags(h, cfg, l, old, u, new, c, e, r, m, m0, b, big, p, mad, tx, xs);
+    assert(lasting_slot(h, cfg, ls[j], a, new.slots[c].q)) by {
+        reveal(lasting_slot);
     }
 }
 /// A connection's view keeps the acts lasting anew, the records the controller has taken tagged.
