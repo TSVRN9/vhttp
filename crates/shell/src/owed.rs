@@ -234,7 +234,7 @@ pub open spec fn known(h: Seq<Ev>, cfg: SpecConfig, l: Life, q: SpecQuicServer) 
 }
 
 /// The answers of a unit come last.
-proof fn lemma_replies_last(p0: Option<SpecQuicServer>, q: SpecQuicServer, b: Seq<Act>, i: int, at: Option<(int, Seq<u8>)>)
+proof fn lemma_replies_last(p0: Option<SpecQuicServer>, q: SpecQuicServer, b: Seq<Act>, i: int, at: Option<int>)
     requires
         b.len() <= i < (b + said_acts(p0, q, b, at)).len(),
         (b + said_acts(p0, q, b, at))[i] is Reply,
@@ -308,7 +308,7 @@ proof fn lemma_reply_unspoilt(h: Seq<Ev>, cfg: SpecConfig, l: Life, q: SpecQuicS
 }
 
 /// A `Reply` of the unit just done.
-proof fn lemma_reply_owed(h: Seq<Ev>, cfg: SpecConfig, l: Life, b: Seq<Act>, p0: Option<SpecQuicServer>, q: SpecQuicServer, i: int, at: Option<(int, Seq<u8>)>,
+proof fn lemma_reply_owed(h: Seq<Ev>, cfg: SpecConfig, l: Life, b: Seq<Act>, p0: Option<SpecQuicServer>, q: SpecQuicServer, i: int, at: Option<int>,
     em0: spec_fn(u64) -> Seq<u8>)
     requires
         quictls::talked::answers_whole(em0, q.h3s),

@@ -466,7 +466,7 @@ proof fn lemma_unit_app(old: SpecServer, u: Unit, new: SpecServer, c: ConnId, x:
 
 /// Acts that read on from where HTTP/3 of `p` was read of the last request if it had.
 #[verifier::spinoff_prover]
-proof fn lemma_parted_bye(a: Seq<Act>, b: Seq<Act>, p: SpecQuicServer, q: SpecQuicServer, at: Option<(int, Seq<u8>)>)
+proof fn lemma_parted_bye(a: Seq<Act>, b: Seq<Act>, p: SpecQuicServer, q: SpecQuicServer, at: Option<int>)
     requires
         parted_with(p, q),
         a == b + said_acts(Some(p), q, b, at),
@@ -483,8 +483,8 @@ proof fn lemma_parted_bye(a: Seq<Act>, b: Seq<Act>, p: SpecQuicServer, q: SpecQu
             assert(read_ended(Some(p), q, r));
             assert(read_upto(read_before(Some(p))(x), got_frames(q.log, 0), r, x));
             lemma_reads_to(r, b, all_ids(), x);
-        } else if at is Some && reset_now(Some(p), q, at->Some_0.1) {
-            assert(a =~= b.push(Act::Reset { at: at->Some_0.0 }));
+        } else if at is Some && reset_now(Some(p), q) {
+            assert(a =~= b.push(Act::Reset { at: at->0 }));
             assert(a.drop_last() =~= b);
         } else {
             assert(a =~= b);
@@ -494,7 +494,7 @@ proof fn lemma_parted_bye(a: Seq<Act>, b: Seq<Act>, p: SpecQuicServer, q: SpecQu
 }
 
 /// The connection that made the close says so of the life, which did `b` and then read what it had not said yet.
-proof fn lemma_app_now(h: Seq<Ev>, u: Unit, a: Seq<Act>, b: Seq<Act>, p: Option<SpecQuicServer>, q: SpecQuicServer, c: u64, at: Option<(int, Seq<u8>)>)
+proof fn lemma_app_now(h: Seq<Ev>, u: Unit, a: Seq<Act>, b: Seq<Act>, p: Option<SpecQuicServer>, q: SpecQuicServer, c: u64, at: Option<int>)
     requires
         unit_app(u, p, q, c),
         u is Part ==> stop_ticked(h, a),
@@ -534,7 +534,7 @@ proof fn lemma_app_now(h: Seq<Ev>, u: Unit, a: Seq<Act>, b: Seq<Act>, p: Option<
 
 /// A connection that had ended: its life took in nothing and read nothing in the unit.
 #[verifier::spinoff_prover]
-proof fn lemma_slot_ended(h: Seq<Ev>, h2: Seq<Ev>, a: Seq<Act>, m: Seq<Act>, b: Seq<Act>, p: SpecQuicServer, q: SpecQuicServer, at: Option<(int, Seq<u8>)>)
+proof fn lemma_slot_ended(h: Seq<Ev>, h2: Seq<Ev>, a: Seq<Act>, m: Seq<Act>, b: Seq<Act>, p: SpecQuicServer, q: SpecQuicServer, at: Option<int>)
     requires
         ended_so(h, a, p),
         h.is_prefix_of(h2),

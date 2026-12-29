@@ -305,10 +305,10 @@ proof fn lemma_reset_said(old: SpecServer, u: Unit, new: SpecServer, w: World, c
         let (dg, from, now, rnd) = (u->Datagram_d, u->Datagram_from, u->Datagram_now, u->Datagram_rnd);
         assert(dispatch_ok(old, dg, from, now, rnd, new));
     }
-    assert(reset_now(p, q, at->Some_0.1));
-    assert(said_acts(p, q, m.ls[j].acts, at) == seq![Act::Reset { at: at->Some_0.0 }]);
+    assert(reset_now(p, q));
+    assert(said_acts(p, q, m.ls[j].acts, at) == seq![Act::Reset { at: at->0 }]);
     let y = w2.ls[j].acts;
-    assert(y == m.ls[j].acts + seq![Act::Reset { at: at->Some_0.0 }]);
+    assert(y == m.ls[j].acts + seq![Act::Reset { at: at->0 }]);
     assert(y[m.ls[j].acts.len() as int] is Reset);
 }
 

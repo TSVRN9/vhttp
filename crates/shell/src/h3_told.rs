@@ -63,7 +63,7 @@ pub proof fn lemma_replies_kind(q: SpecQuicServer, a: Seq<Act>, x: int)
     }
 }
 
-pub proof fn lemma_said_kind(p: Option<SpecQuicServer>, q: SpecQuicServer, a: Seq<Act>, at: Option<(int, Seq<u8>)>)
+pub proof fn lemma_said_kind(p: Option<SpecQuicServer>, q: SpecQuicServer, a: Seq<Act>, at: Option<int>)
     ensures
         forall|i: int| 0 <= i < said_acts(p, q, a, at).len() ==> is_said(#[trigger] said_acts(p, q, a, at)[i]),
 {

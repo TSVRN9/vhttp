@@ -454,7 +454,7 @@ proof fn lemma_receive_own(h: Seq<Ev>, cfg: SpecConfig, l: Life, s: SpecSlot, c:
         delivered(old, c, d, from, now, rnd, new),
     ensures
         new.slots.contains_key(c),
-        reset_now(Some(s.q), new.slots[c].q, d) || !unread(h, cfg, l, l.acts, d) && new.slots[c].q.h3s.conn.rx_log.len() > s.q.h3s.conn.rx_log.len(),
+        reset_now(Some(s.q), new.slots[c].q) || !unread(h, cfg, l, l.acts, d) && new.slots[c].q.h3s.conn.rx_log.len() > s.q.h3s.conn.rx_log.len(),
 {
     let q = s.q;
     let (path, ev) = choose|path: PathId, ev: Seq<AppEvent>| path_of(old.slots[c], from, path, new.slots[c]) && #[trigger] receive_step(
@@ -470,7 +470,7 @@ proof fn lemma_receive_own(h: Seq<Ev>, cfg: SpecConfig, l: Life, s: SpecSlot, c:
 /// The unit took the datagram up and reset the connection of slot `c`.
 #[verifier::opaque]
 spec fn unit_reset(old: SpecServer, new: SpecServer, c: ConnId) -> bool {
-    &&& reset_now(Some(old.slots[c].q), new.slots[c].q, ev_data(new.hist[old.hist.len() as int]))
+    &&& reset_now(Some(old.slots[c].q), new.slots[c].q)
     &&& new.hist.len() == old.hist.len() + 1 && new.hist.last() is Recv
 }
 
@@ -629,7 +629,7 @@ proof fn lemma_own_led(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units:
         run[k].slots.contains_key(c),
         run[k + 1].slots.contains_key(c),
         !(units[k] is Transmit || units[k] is Observe),
-        reset_now(Some(run[k].slots[c].q), run[k + 1].slots[c].q, ev_data(run[k + 1].hist[run[k].hist.len() as int])),
+        reset_now(Some(run[k].slots[c].q), run[k + 1].slots[c].q),
         run[k + 1].hist.len() == run[k].hist.len() + 1 && run[k + 1].hist.last() is Recv,
         led_of(run, units, k).0.who.contains_key(c) && led_of(run, units, k).0.who[c] == j,
         0 <= j < led_of(run, units, k).0.ls.len(),
