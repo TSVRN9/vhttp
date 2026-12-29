@@ -184,3 +184,8 @@ uncalled or doubled lemmas were taken out, `quictls/qsg::cuts` and `shell/{gone_
 and `textgate`. `cargo test --workspace` and the other cheap gates pass (`carryovers.sh` red on the roadmap's cl-asleep2 row, as at base).
 Seeds 1-4 were run on the three `gone_tls*` modules before the merge (`gone_tls::lemma_there_mad` 7.8M on seed 4). Not run: whole `quic`
 and `shell` here, ct-check.
+
+Checked at 1c903d46b (TLS failure whose datagram's first opened packet has ACKs, with packets after it). Its author's `quick.sh` runs on the
+changed modules and users are of this same tree; here the cheap gates and `cargo test --workspace` pass (`carryovers.sh` red on the
+roadmap's cl-asleep2 row, as at base). Seeds 1-4 on `gone_tls`, `gone_tls_lone`, `gone_lone`, `qsg::heard_one`. Not run: whole crates,
+ct-check, seed 0-4 on the other modules.
