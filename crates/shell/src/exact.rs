@@ -293,6 +293,16 @@ pub open spec fn sent_next(old: SpecServer, new: SpecServer, w: World, c: ConnId
     touched(old, new, w, c, sent_acts(old.hist.len() as int, old.slots[c].q, new.slots[c].q, k, crate::sealed::unit_gens(old, c, now, new)))
 }
 
+/// Slot `c` was told that the datagram just received, though it named another connection, is a Stateless Reset of its own (RFC 9000
+/// §10.3.1): where that ended it, its life has the `Reset`. A `Reset` needs no owner of its datagram (`lives::owns`).
+pub open spec fn told_next(old: SpecServer, new: SpecServer, w: World, c: ConnId, d: Seq<u8>) -> World {
+    if reset_now(conn_in(old, c), new.slots[c].q, d) {
+        World { ls: w.ls.update(w.who[c], more(w.ls[w.who[c]], seq![Act::Reset { at: old.hist.len() - 1 }])), ..w }
+    } else {
+        w
+    }
+}
+
 /// The acts of a datagram unit: of the connection it reached, or of the one it made; no other outcome is an act of any life.
 pub open spec fn dgram_next(old: SpecServer, u: Unit, new: SpecServer, w: World) -> World {
     let (d, from, now, rnd) = (u->Datagram_d, u->Datagram_from, u->Datagram_now, u->Datagram_rnd);
@@ -439,6 +449,7 @@ pub open spec fn moved_next(old: SpecServer, u: Unit, new: SpecServer, w: World)
         },
         Unit::Transmit { slot, now } => sent_next(old, new, w, slot, now),
         Unit::Slot { c } if !new.slots.contains_key(c) => gone_next(old, w, c),
+        Unit::Told { c, d, .. } => told_next(old, new, w, c, d),
         _ => w,
     }
 }

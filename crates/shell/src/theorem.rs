@@ -192,6 +192,10 @@ pub enum Unit {
     /// A server asked to stop parts with slot `c`'s client (`part_step`): it says so (`end` false: h3's GOAWAY) or ends
     /// the connection.
     Part { c: ConnId, end: bool, now: u64 },
+    /// Connection `c` is told that the datagram `d` is a Stateless Reset of its own, though its first bytes named another
+    /// connection, whose unit took none of it (RFC 9000 §10.3.1; `told_token`). The history does not move: `d`'s receipt is
+    /// that unit's.
+    Told { c: ConnId, d: Seq<u8>, from: Addr, now: u64 },
 }
 
 /// The connection is told that the server is stopping (RFC 9114 §5.2), or ended (H3_NO_ERROR): with `end`, or when its h3
@@ -1048,6 +1052,7 @@ pub open spec fn unit_step(old: SpecServer, u: Unit, new: SpecServer) -> bool {
             new.slots[c].q,
         ) && units_frame(old, new, Some(c)) && new.hist == old.hist && new.route == old.route && new.slots[c].addrs
             == old.slots[c].addrs && new.slots[c].started == old.slots[c].started,
+        Unit::Told { c, d, from, now } => d.len() <= MAX_RECV && crate::told_token::told_step(old, c, d, from, now, new),
     }
 }
 
@@ -1212,6 +1217,9 @@ pub open spec fn unit_turn(old: SpecServer, u: Unit) -> bool {
         Unit::Dropped { now, pool, .. } => now == old.last_now && clock_read(old.hist) && work_pool(old.hist, pool)
             && routes_held(old),
         Unit::Deferred { pool } => pool_drawn(old.hist, pool),
+        // the receipt of the datagram is the last thing that happened: the unit that took it up sent nothing
+        Unit::Told { d, from, now, .. } => now == old.last_now && clock_read(old.hist) && old.hist.len() > 0 && old.hist.last()
+            == (Ev::Recv { now, from, bytes: d }) && crate::dropped::slots_sound(old),
         Unit::Observe { .. } => true,
         Unit::Slot { .. } => true,
     }
@@ -1345,6 +1353,8 @@ pub open spec fn run_ok(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units
     &&& forall|i: int| 0 <= i < units.len() ==> run[i].hist.len() <= (#[trigger] run[i + 1]).hist.len()
     // no two units take the same random draw
     &&& draws_once(run, units)
+    // a connection is told of a datagram that named another only right after that one's unit left it due
+    &&& forall|k: int| 0 <= k < units.len() && #[trigger] units[k] is Told ==> crate::told_token::told_follows(run, units, k)
     &&& run.last().hist == h
 }
 

@@ -484,6 +484,12 @@ pub proof fn lemma_unit_kept(old: SpecServer, u: Unit, new: SpecServer)
             lemma_table_part(old.slots[c].q, new.slots[c].q, end, now);
             lemma_kept_on(old, new, c);
         },
+        Unit::Told { c, d, from, now } => {
+            let tail = d.subrange(d.len() - 16, d.len() as int);
+            let ev = choose|ev: Seq<AppEvent>| #[trigger] qs_reset_step(old.slots[c].q, tail, now, new.slots[c].q, ev);
+            lemma_table_same(old.slots[c].q, new.slots[c].q, tail, 0, now, arbitrary(), arbitrary(), ev, arbitrary(), None, arbitrary());
+            lemma_kept_on(old, new, c);
+        },
         Unit::Observe { .. } | Unit::Deferred { .. } | Unit::Dropped { .. } => {
             reveal(table_kept);
             reveal(ids_on);

@@ -1887,6 +1887,7 @@ pub proof fn lemma_units_frame(old: SpecServer, u: Unit, new: SpecServer) -> (sl
         },
         Unit::Slot { c } => Some(c),
         Unit::Part { c, .. } => Some(c),
+        Unit::Told { c, .. } => Some(c),
         Unit::Deferred { .. } => None,
         Unit::Dropped { .. } => None,
     }

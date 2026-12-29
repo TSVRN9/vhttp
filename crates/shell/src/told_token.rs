@@ -8,10 +8,12 @@ use quic::datagram::PathId;
 use quic::h3_server_api::h3s_held_ok;
 use quic::h3s_event::AppEvent;
 use quic::route::{ConnId, SpecRoute};
+#[cfg(verus_keep_ghost)]
+use quic::taken_mark::{mark_stood, taken_mark_of};
 use quictls::api::{accept_kept, key_carried, qs_reset_step};
 use quictls::api_spec::qs_view::SpecQuicServer;
 
-use crate::theorem::{conn_open, holds_addr, reset_on_path, units_frame, Addr, SpecServer};
+use crate::theorem::{conn_open, holds_addr, reset_on_path, units_frame, Addr, SpecServer, Unit};
 
 verus! {
 
@@ -29,16 +31,17 @@ pub open spec fn told_pair(s: SpecServer, d: Seq<u8>, from: Addr) -> Option<(Con
     }
 }
 
-/// `b` took no packet of the datagram and was not reset by it (RFC 9000 §10.3.1 lets the check be skipped where one was taken).
+/// `b` took no packet of the datagram, and the datagram did not end it (RFC 9000 §10.3.1 lets the check be skipped where a
+/// packet was processed): what `taken_mark` shows, read before and after (`quictls::told_marks` says what it means of the log).
 pub open spec fn took_none(before: SpecQuicServer, after: SpecQuicServer) -> bool {
-    &&& after.v_conn_spec().rx_log == before.v_conn_spec().rx_log
-    &&& after.v_conn_spec().v_phase_spec() is Draining ==> before.v_conn_spec().v_phase_spec() is Draining
+    mark_stood(taken_mark_of(before.v_conn_spec()), taken_mark_of(after.v_conn_spec()))
 }
 
 /// The connection that is told after `b`'s unit, `before` it and `after` it.
 pub open spec fn tell_due(before: SpecServer, d: Seq<u8>, from: Addr, after: SpecServer) -> Option<ConnId> {
     match told_pair(before, d, from) {
-        Some((b, j)) if after.slots.contains_key(b) && took_none(before.slots[b].q, after.slots[b].q) => Some(j),
+        // ... and `b` holds no datagram for later: one it took nothing of may be kept and opened from its backlog (D13's stash)
+        Some((b, j)) if after.slots.contains_key(b) && took_none(before.slots[b].q, after.slots[b].q) && after.slots[b].q.stash is None => Some(j),
         _ => None,
     }
 }
@@ -52,6 +55,13 @@ pub open spec fn told_step(old: SpecServer, j: ConnId, d: Seq<u8>, from: Addr, n
     &&& exists|ev: Seq<AppEvent>| #[trigger] qs_reset_step(old.slots[j].q, tail, now, new.slots[j].q, ev)
         && h3s_held_ok(new.slots[j].q.h3s) && accept_kept(old.slots[j].q, new.slots[j].q) && key_carried(old.slots[j].q, new.slots[j].q)
         && reset_on_path(old.slots[j], from, tail, now, new.slots[j].q, ev)
+}
+
+/// The `Told` at `k` of a run follows the unit of its datagram, with the shell's own calls on slots between them, and that unit left it due.
+pub open spec fn told_follows(run: Seq<SpecServer>, units: Seq<Unit>, k: int) -> bool {
+    units[k] matches Unit::Told { c, d, from, now } && exists|i: int| 0 <= i < k && #[trigger] units[i] is Datagram && units[i]->Datagram_d == d
+        && units[i]->Datagram_from == from && units[i]->Datagram_now == now && tell_due(run[i], d, from, run[i + 1]) == Some(c)
+        && forall|m: int| i < m < k ==> #[trigger] units[m] is Slot
 }
 
 } // verus!
