@@ -87,6 +87,18 @@ use quic::api_spec::conn_view::SpecConn;
 #[cfg(verus_keep_ghost)]
 use crate::ending_heard::cuts_here;
 #[cfg(verus_keep_ghost)]
+use crate::ending_heard::lemma_cuts_shape;
+#[cfg(verus_keep_ghost)]
+use quic::api_spec::conn_step::conn_step_on_reset_candidate;
+#[cfg(verus_keep_ghost)]
+use quic::api_spec::h3s_compose::{h3s_conn_only, h3s_step_pump};
+#[cfg(verus_keep_ghost)]
+use quic::api_spec::ld_marks::marks_last;
+#[cfg(verus_keep_ghost)]
+use crate::home_room::lemma_has_rs;
+#[cfg(verus_keep_ghost)]
+use crate::h3_told::lemma_moved;
+#[cfg(verus_keep_ghost)]
 use quic::api_spec::ld_path::{lemma_frames_led, no_answer, rx_step};
 
 
@@ -1693,6 +1705,68 @@ pub proof fn lemma_cut_rx(h: Seq<Ev>, old: SpecServer, u: Unit, new: SpecServer,
     }
 }
 
+/// The datagram was the slot's own, or it reset it, and then recovery's history and the log stayed.
+#[verifier::spinoff_prover]
+proof fn lemma_cut_route(h: Seq<Ev>, old: SpecServer, u: Unit, new: SpecServer, w: World, w2: World, j: int)
+    requires
+        unit_at(h, old, u, new, w, w2),
+        0 <= j < w2.ls.len(),
+        cuts_here(old, u, new, w2, j),
+    ensures
+        ({
+            let c = leader(w2, j);
+            let (d, from, now, rnd) = (u->Datagram_d, u->Datagram_from, u->Datagram_now, u->Datagram_rnd);
+            let (p, q) = (old.slots[c].q, new.slots[c].q);
+            ||| shell_route(old, d, from) == SpecRoute::Existing(c) && route_spec(old.route, d) == SpecRoute::Existing(c)
+                && delivered(old, c, d, from, now, rnd, new)
+            ||| q.log == p.log && q.h3s.conn.ld == p.h3s.conn.ld
+        }),
+{
+    let c = leader(w2, j);
+    let (d, from, now, rnd) = (u->Datagram_d, u->Datagram_from, u->Datagram_now, u->Datagram_rnd);
+    let (p, q) = (old.slots[c].q, new.slots[c].q);
+    assert(unit_ok(old, u, new)) by {
+        reveal(unit_at);
+    }
+    assert(dispatch_ok(old, d, from, now, rnd, new));
+    match shell_route(old, d, from) {
+        SpecRoute::Reset(e) if e == c => {
+            let tail = d.subrange(d.len() - 16, d.len() as int);
+            let ev = choose|ev: Seq<AppEvent>| #[trigger] qs_reset_step(p, tail, now, q, ev);
+            lemma_reset_kept(p, tail, now, q, ev);
+        },
+        SpecRoute::NewInitial => {
+            assert(initial_ok(old, d, from, now, rnd, new));
+            assert(new.slots[c] == old.slots[c]);
+        },
+        SpecRoute::Existing(e) => {
+            assert(e == c && delivered(old, c, d, from, now, rnd, new)) by {
+                if e != c {
+                    assert(new.slots[c] == old.slots[c]);
+                }
+            }
+        },
+        _ => {
+            assert(new.slots[c] == old.slots[c]);
+        },
+    }
+}
+
+/// A reset takes no step of recovery and logs nothing.
+#[verifier::spinoff_prover]
+proof fn lemma_reset_kept(p: SpecQuicServer, tail: Seq<u8>, now: u64, q: SpecQuicServer, ev: Seq<AppEvent>)
+    requires
+        qs_reset_step(p, tail, now, q, ev),
+    ensures
+        q.log == p.log,
+        q.h3s.conn.ld == p.h3s.conn.ld,
+{
+    reveal(qs_reset_step);
+    let m = choose|m: SpecH3Server| #[trigger] conn_step_on_reset_candidate(p.h3s.conn, m.conn, tail, now)
+        && h3s_conn_only(p.h3s, m) && h3s_step_pump(m, q.h3s, Seq::empty(), ev);
+    reveal(h3s_step_pump);
+}
+
 /// An entry that such a unit added to the log answers no challenge.
 #[verifier::spinoff_prover]
 pub proof fn lemma_cut_heard(h: Seq<Ev>, old: SpecServer, u: Unit, new: SpecServer, w: World, w2: World, j: int, x: Addr, k: int)
@@ -1708,43 +1782,16 @@ pub proof fn lemma_cut_heard(h: Seq<Ev>, old: SpecServer, u: Unit, new: SpecServ
         no_reply(new.slots[leader(w2, j)].q.log[k]->Got_p.frames),
 {
     let c = leader(w2, j);
-    let (d, from, now, rnd) = (u->Datagram_d, u->Datagram_from, u->Datagram_now, u->Datagram_rnd);
     let (p, q) = (old.slots[c].q, new.slots[c].q);
     assert(w2.who.contains_key(c) && w2.who[c] == j);
+    lemma_cut_route(h, old, u, new, w, w2, j);
     assert(unit_ok(old, u, new) && world_ok(old, w) && grows(w.ls, w2.ls)) by {
         reveal(unit_at);
     }
-    assert(old.slots.dom().contains(c));
     assert(w.who.contains_key(c) && w.who[c] == j) by {
         reveal(unit_at);
         if !w.who.contains_key(c) {
             assert(!old.slots.dom().contains(c));
-        }
-    }
-    assert(dispatch_ok(old, d, from, now, rnd, new));
-    assert(shell_route(old, d, from) == SpecRoute::Existing(c) && delivered(old, c, d, from, now, rnd, new)
-        && route_spec(old.route, d) == SpecRoute::Existing(c)) by {
-        match shell_route(old, d, from) {
-            SpecRoute::Reset(e) if e == c => {
-                let tail = d.subrange(d.len() - 16, d.len() as int);
-                let ev = choose|ev: Seq<AppEvent>| #[trigger] qs_reset_step(p, tail, now, q, ev);
-                reveal(qs_reset_step);
-                assert(q.log == p.log);
-            },
-            SpecRoute::NewInitial => {
-                assert(initial_ok(old, d, from, now, rnd, new));
-                assert(new.slots[c] == old.slots[c]);
-            },
-            SpecRoute::Existing(e) => {
-                assert(e == c && delivered(old, c, d, from, now, rnd, new)) by {
-                    if e != c {
-                        assert(new.slots[c] == old.slots[c]);
-                    }
-                }
-            },
-            _ => {
-                assert(new.slots[c] == old.slots[c]);
-            },
         }
     }
     assert(hears(old, u, new, c)) by {
@@ -1764,6 +1811,169 @@ pub proof fn lemma_cut_heard(h: Seq<Ev>, old: SpecServer, u: Unit, new: SpecServ
     lemma_home_skip(h, w2.ls[j].acts.skip(n), ys.len() as int, x);
     assert(w2.ls[j].acts.skip(n).take(ys.len() as int) =~= ys);
     lemma_heard_home(h, q.log, p.log.len() as int, at, draw_ix(old.hist), w.ls[j].acts.len(), x, k);
+}
+
+/// What a unit of a run that ended such a life left of the history before the ending packet.
+#[verifier::spinoff_prover]
+pub proof fn lemma_cut_view(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<SpecServer>, units: Seq<Unit>, i: int, j: int, x: Addr)
+    requires
+        server_ok_run(h, cfg, run, units),
+        0 <= i < units.len(),
+        tps_as(led_of(run, units, i + 1).0, ls),
+        0 <= j < led_of(run, units, i + 1).0.ls.len(),
+        stayed(h, led_of(run, units, i + 1).0, j, x),
+        cuts_here(run[i], units[i], run[i + 1], led_of(run, units, i + 1).0, j),
+    ensures
+        ({
+            let (w, w2) = (led_of(run, units, i).0, led_of(run, units, i + 1).0);
+            let c = leader(w2, j);
+            let e = run[i].slots[c].q.h3s.conn.ld;
+            let z = cut_ld(run[i], units[i]->Datagram_now, run[i + 1], c);
+            let o = e.steps.len() as int;
+            &&& units[i] is Datagram
+            &&& j < w.ls.len() && w.who.contains_key(c) && w.who[c] == j
+            &&& run[i].slots[c].q.h3s.conn.v_phase_spec() is Open
+            &&& tps_as(w, ls) && stayed(h, w, j, x)
+            &&& ld_ok(z) && homed(z, 0) && z.grew(e) && o <= z.steps.len()
+            &&& z.at(o) == e.now_state()
+            &&& marks_last(z, o)
+            &&& unfired(z, o)
+            &&& forall|v: int| o <= v < z.steps.len() ==> rx_step((#[trigger] z.steps[v]).act)
+        }),
+{
+    hide(server_ok_run);
+    let (old, u, new) = (run[i], units[i], run[i + 1]);
+    let (w, w2, fs) = (led_of(run, units, i).0, led_of(run, units, i + 1).0, whole_of(run, units, i));
+    let c = leader(w2, j);
+    lemma_unit_at(h, cfg, run, units, i);
+    assert(acts_as(w2, acts_next(old, u, new, w))) by {
+        reveal(led_next);
+    }
+    lemma_cuts_shape(h, old, u, new, w, w2, fs, j);
+    crate::home_used::lemma_life_back(h, cfg, ls, run, units, i, j, x);
+    lemma_cut_rx(h, old, u, new, w, w2, j, x);
+    lemma_cut_homed(h, cfg, ls, run, units, i, j, x);
+    let e = old.slots[c].q.h3s.conn.ld;
+    let z = cut_ld(old, u->Datagram_now, new, c);
+    let o = e.steps.len() as int;
+    assert(z.at(o) == e.now_state()) by {
+        reveal(LdRun::grew);
+        assert(o > 0 ==> z.steps.subrange(0, o)[o - 1] == z.steps[o - 1]);
+    }
+    assert(marks_last(z, o)) by {
+        reveal(marks_last);
+        assert forall|v: int| o <= v < z.steps.len() - 1 implies !((#[trigger] z.steps[v]).act is Limited) by {
+            assert(rx_step(z.steps[v].act));
+        }
+    }
+}
+
+/// ... on the one path.
+#[verifier::spinoff_prover]
+proof fn lemma_cut_homed(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<SpecServer>, units: Seq<Unit>, i: int, j: int, x: Addr)
+    requires
+        server_ok_run(h, cfg, run, units),
+        0 <= i < units.len(),
+        tps_as(led_of(run, units, i + 1).0, ls),
+        0 <= j < led_of(run, units, i + 1).0.ls.len(),
+        stayed(h, led_of(run, units, i + 1).0, j, x),
+        cuts_here(run[i], units[i], run[i + 1], led_of(run, units, i + 1).0, j),
+    ensures
+        homed(cut_ld(run[i], units[i]->Datagram_now, run[i + 1], leader(led_of(run, units, i + 1).0, j)), 0),
+{
+    hide(server_ok_run);
+    let (old, u, new) = (run[i], units[i], run[i + 1]);
+    let (w, w2, fs) = (led_of(run, units, i).0, led_of(run, units, i + 1).0, whole_of(run, units, i));
+    let c = leader(w2, j);
+    let (d, from, now, rnd) = (u->Datagram_d, u->Datagram_from, u->Datagram_now, u->Datagram_rnd);
+    lemma_unit_at(h, cfg, run, units, i);
+    assert(acts_as(w2, acts_next(old, u, new, w))) by {
+        reveal(led_next);
+    }
+    lemma_cuts_shape(h, old, u, new, w, w2, fs, j);
+    crate::home_used::lemma_life_back(h, cfg, ls, run, units, i, j, x);
+    assert(w2.who.contains_key(c) && w2.who[c] == j);
+    assert(unit_ok(old, u, new) && unit_turn(old, u)) by {
+        reveal(unit_at);
+    }
+    lemma_has_rs(h, cfg, run, units, i, c);
+    lemma_home_upto(h, cfg, ls, run, units, i, x);
+    assert(lone(old.slots[c].q, 0) && one_addr(old.slots[c].addrs, 0, x)) by {
+        reveal(home_at);
+        reveal(home_slot);
+    }
+    lemma_cut_route(h, old, u, new, w, w2, j);
+    if shell_route(old, d, from) == SpecRoute::Existing(c) && delivered(old, c, d, from, now, rnd, new) {
+        lemma_cut_from(h, old, u, new, w, w2, j, x);
+        crate::ending_heard::lemma_cut_there(old, c, d, from, now, rnd, new);
+    } else {
+        lemma_cuts_shape(h, old, u, new, w, w2, fs, j);
+        lemma_still_homed(old, now, new, c);
+    }
+}
+
+/// With no step of its own, the history before the ending packet is the connection's, on its path.
+#[verifier::spinoff_prover]
+proof fn lemma_still_homed(old: SpecServer, now: u64, new: SpecServer, c: ConnId)
+    requires
+        cut_there(old, now, new, c),
+        lone(old.slots[c].q, 0),
+        old.slots[c].q.h3s.conn.v_phase_spec() is Open,
+        new.slots[c].q.h3s.conn.ld == old.slots[c].q.h3s.conn.ld,
+    ensures
+        homed(cut_ld(old, now, new, c), 0),
+{
+    let e = old.slots[c].q.h3s.conn.ld;
+    let z = cut_ld(old, now, new, c);
+    assert(cut_history(old, now, new, c, z));
+    let k = choose|k: int| #[trigger] cut_before(old, now, new, c, k, z);
+    crate::ending_heard::lemma_cut_grew(e, e, new.slots[c].q.log, old.slots[c].q.log.len(), clamped(now, old.slots[c].q.h3s.conn.now), k, z);
+    assert(z.steps =~= e.steps && z.first == e.first) by {
+        reveal(LdRun::grew);
+    }
+    crate::home_run::lemma_slot_zero();
+    assert(homed(e, 0));
+    reveal(homed);
+}
+
+/// ... a datagram from the client's address.
+#[verifier::spinoff_prover]
+proof fn lemma_cut_from(h: Seq<Ev>, old: SpecServer, u: Unit, new: SpecServer, w: World, w2: World, j: int, x: Addr)
+    requires
+        unit_at(h, old, u, new, w, w2),
+        acts_as(w2, acts_next(old, u, new, w)),
+        0 <= j < w2.ls.len(),
+        cuts_here(old, u, new, w2, j),
+        stayed(h, w2, j, x),
+        ({
+            let c = leader(w2, j);
+            let (d, from, now, rnd) = (u->Datagram_d, u->Datagram_from, u->Datagram_now, u->Datagram_rnd);
+            shell_route(old, d, from) == SpecRoute::Existing(c) && delivered(old, c, d, from, now, rnd, new)
+        }),
+    ensures
+        u->Datagram_from == x,
+{
+    let c = leader(w2, j);
+    let (d, from, now, rnd) = (u->Datagram_d, u->Datagram_from, u->Datagram_now, u->Datagram_rnd);
+    let n = old.hist.len() as int;
+    assert(w2.who.contains_key(c) && w2.who[c] == j);
+    assert(unit_ok(old, u, new) && world_ok(old, w) && grows(w.ls, w2.ls) && new.hist.is_prefix_of(h)) by {
+        reveal(unit_at);
+    }
+    assert(old.slots.dom().contains(c));
+    assert(w.who.contains_key(c) && w.who[c] == j) by {
+        reveal(unit_at);
+        if !w.who.contains_key(c) {
+            assert(!old.slots.dom().contains(c));
+        }
+    }
+    assert(dispatch_ok(old, d, from, now, rnd, new));
+    assert(new.hist == old.hist.push(Ev::Recv { now, from, bytes: d }));
+    reveal(stayed);
+    lemma_moved(old, u, new, w);
+    reveal(moved_next);
+    assert(new.hist[n] == h[n]);
+    assert(w2.owner.contains_key(n) && w2.owner[n] == j);
 }
 
 } // verus!
