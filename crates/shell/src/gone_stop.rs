@@ -46,7 +46,7 @@ pub open spec fn closed_by_stop(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act
 pub open spec fn stop_close_at(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, at: int, s: int) -> bool {
     &&& took_last(a, s)
     &&& closed_by_us(h, a) == Some((true, H3_NO_ERROR))
-    &&& !unproved(a) && !token_came(h, a, at) && !asked_ever(h, a)
+    &&& !unproved(a) && !asked_ever(h, a)
     &&& forall|k: PacketKind| #[trigger] count_of(pkts(h, a), k) < spent_count(k)
     &&& forall|i: int| 0 <= i <= s ==> !ending(h, cfg, l, #[trigger] a.take(i + 0))
 }
@@ -225,6 +225,32 @@ proof fn lemma_ender_at(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units
     reveal(ender_life);
 }
 
+/// The unit after view `m`, a part of the server's own, gives life `j` nothing it heard.
+#[verifier::spinoff_prover]
+proof fn lemma_part_deaf(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, m: int, i: int, c: ConnId, j: int, v: int)
+    requires
+        server_ok_run(h, cfg, run, units),
+        0 <= m < units.len(),
+        units[m] is Part,
+        ender_life(h, run, units, m, i, c, j, v),
+    ensures
+        crate::calm::deaf_on(led_of(run, units, m).0.ls[j], led_of(run, units, m + 1).0.ls[j]),
+{
+    hide(server_ok_run);
+    lemma_led_told(h, cfg, run, units, m);
+    reveal(ender_life);
+    let (old, u, new, r) = (run[m], units[m], run[m + 1], led_of(run, units, m));
+    let at = crate::exact::place_of(run, units, m);
+    assert(led_of(run, units, m + 1) == led_next(old, u, new, at, r)) by {
+        reveal(led_of);
+    }
+    crate::calm::lemma_unit_deaf(old, u, new, r.0);
+    crate::calm::lemma_led_deaf(old, u, new, at, r);
+    let (x, y, z) = (r.0.ls[j], crate::exact::moved_next(old, u, new, r.0).ls[j], led_of(run, units, m + 1).0.ls[j]);
+    assert(crate::calm::deaf_on(x, y));
+    assert(crate::calm::deaf_on(y, z));
+}
+
 /// A stopping server's step takes no packet: one that a life had after it, it had before.
 #[verifier::spinoff_prover]
 proof fn lemma_part_hears_nothing(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, m: int, i: int, c: ConnId, v: int)
@@ -251,6 +277,12 @@ proof fn lemma_part_hears_nothing(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServ
     lemma_part_adds_none(run[m], units[m], run[m + 1], crate::exact::place_of(run, units, m), r, j);
     let z = led_of(run, units, m + 1).0.ls[j];
     if v >= r.0.ls[j].acts.len() {
+    lemma_ender_begins(h, cfg, run, units, m, i, c, v);
+    lemma_part_deaf(h, cfg, run, units, m, i, c, j, v);
+    reveal(ender_life);
+    let (x, z) = (led_of(run, units, m).0.ls[j], led_of(run, units, m + 1).0.ls[j]);
+    if v >= x.acts.len() {
+        assert(z.acts[v] == a[v]);
         assert(!crate::heard::is_rx(z.acts[v]));
     }
 }

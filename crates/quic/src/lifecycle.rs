@@ -163,6 +163,8 @@ pub open spec fn shut_went(p: Phase, d: Option<u64>, t: u64, q: u64, p2: Phase, 
         d2 == d && (p2 != p ==> d2 is Some)
     }
     &&& (p2 is Closing || p2 is Draining) && !(p is Open) ==> q2 <= q
+    // A closing connection that comes to drain is kept as long as it was closing for, at least.
+    &&& p is Closing && p2 is Draining ==> (d matches Some(x) ==> (d2 matches Some(y) && x <= y))
 }
 
 //= https://www.rfc-editor.org/rfc/rfc9000#section-10.2

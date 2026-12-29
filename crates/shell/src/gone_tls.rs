@@ -74,7 +74,7 @@ pub open spec fn tls_failed_at(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>
 pub open spec fn closed_by_tls(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, at: int) -> bool {
     &&& exists|e: int| #[trigger] tls_failed_at(h, cfg, l, a, e)
     &&& mild_acts(a)
-    &&& !token_came(h, a, at) && !was_reset(a) && !asked_ever(h, a)
+    &&& !was_reset(a) && !asked_ever(h, a)
     &&& forall|k: PacketKind| #[trigger] count_of(pkts(h, a), k) < spent_count(k)
 }
 
@@ -1108,7 +1108,6 @@ proof fn lemma_ended_acts(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, uni
         one_address(h, ls[j], x),
         tls_failed_at(h, cfg, ls[j], ls[j].acts.drop_last(), e),
         mild_acts(ls[j].acts.drop_last()),
-        !token_came(h, ls[j].acts.drop_last(), ls[j].acts.last()->Gone_at),
         !was_reset(ls[j].acts.drop_last()),
         !asked_ever(h, ls[j].acts.drop_last()),
         forall|k: PacketKind| #[trigger] count_of(pkts(h, ls[j].acts.drop_last()), k) < spent_count(k),
@@ -1144,7 +1143,6 @@ pub(crate) proof fn lemma_ended_time(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecS
         ends_unit(run, m, i, c),
         led_of(run, units, m + 1).0.who.contains_key(c) && led_of(run, units, m + 1).0.who[c] == j,
         one_clock(h),
-        !token_came(h, ls[j].acts.drop_last(), ls[j].acts.last()->Gone_at),
         !was_reset(ls[j].acts.drop_last()),
         !asked_ever(h, ls[j].acts.drop_last()),
         forall|k: PacketKind| #[trigger] count_of(pkts(h, ls[j].acts.drop_last()), k) < spent_count(k),

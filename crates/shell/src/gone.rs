@@ -93,11 +93,12 @@ pub struct Else {
     pub drains: bool,
 }
 
-/// The connection `c`, that is not open, is kept until `d` at least, unless it can send no more or its path failed (`x.timed`). A stateless reset
-/// that comes meanwhile leaves the end where it was (RFC 9000 §10.2.2).
-pub open spec fn kept_till(now: u64, x: Else, c: SpecConn, d: int) -> bool {
+/// The connection `c`, that is not open, is kept until `d` at least, unless it can send no more or its path failed (`x.timed`). A reset token of
+/// the client's does not cut the period (§10.3.1; `quic::lifecycle::shut_went`).
+pub open spec fn kept_till(h: Seq<Ev>, now: u64, x: Else, c: SpecConn, d: int) -> bool {
     let ph = c.v_phase_spec();
     &&& !(ph is Open)
+    &&& x.drains ==> !(ph is Closing)
     &&& ph is Closing || ph is Draining ==> (c.lc.lc.deadline_spec() matches Some(t) && (d <= t || t == u64::MAX))
     &&& ph is Closed ==> d <= now || spent_all(c.out_log) || x.timed || now == u64::MAX
 }
