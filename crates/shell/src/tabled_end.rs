@@ -292,6 +292,91 @@ pub proof fn lemma_split_from(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>,
     lemma_split_starts(h, cfg, run, units, n, c, now, r, m, k);
 }
 
+/// The woven list, after the first `k` datagrams, is what the chain of states asks of one (`based`).
+#[verifier::spinoff_prover]
+pub proof fn lemma_woven_based(h: Seq<Ev>, run: Seq<SpecServer>, units: Seq<Unit>, ls: Seq<Life>, n: int, c: ConnId, now: u64,
+    chain: Seq<SpecQuicServer>, r: LdRun, addrs: Map<PathId, Addr>, o: int, a: Seq<Act>, b: Seq<Act>, xs: Seq<Act>, k: int)
+    requires
+        a == led_of(run, units, n).0.ls[led_of(run, units, n).0.who[c]].acts,
+        b == whole_of(run, units, n)[led_of(run, units, n).0.who[c]],
+        xs == chain_acts(run[n], c, now, run[n + 1]),
+        0 <= k <= run[n + 1].hist.len() - run[n].hist.len(),
+        0 <= k <= xs.len(),
+        forall|i: int| 0 <= i < xs.take(k).len() ==> (#[trigger] xs.take(k)[i]) is Sent,
+        starts_at(h, r, true, o, b, xs.take(k), addrs),
+        polls_on(r, o),
+        r == chain[k].h3s.conn.ld,
+        ({
+            let j = led_of(run, units, n).0.who[c];
+            let g = woven(r, addrs, true, o, b, xs.take(k));
+            alike(ls[j], whole(run, units, ls)[j], a + xs.take(k), g) && b.is_prefix_of(g)
+        }),
+    ensures
+        based(run, units, ls, n, c, now, chain, woven(r, addrs, true, o, b, xs.take(k)), k),
+{
+    hide(chain_acts);
+    hide(woven);
+    lemma_split_judged(h, r, addrs, o, b, xs.take(k));
+    crate::tabled_chain::lemma_based_new(run, units, ls, n, c, now, chain, woven(r, addrs, true, o, b, xs.take(k)), k, a, b, xs);
+}
+
+/// What holds of the list woven for the first `k` datagrams, at the state behind them.
+#[verifier::spinoff_prover]
+pub proof fn lemma_woven_side(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ls: Seq<Life>, n: int, c: ConnId, now: u64,
+    chain: Seq<SpecQuicServer>, paths: Seq<PathId>, r: LdRun, addrs: Map<PathId, Addr>, o: int, a: Seq<Act>, b: Seq<Act>, xs: Seq<Act>, k: int)
+    requires
+        server_ok_run(h, cfg, run, units),
+        one_clock(h),
+        run_ok(h, cfg, run, units),
+        lives_are(run, units, ls),
+        lives_told(h, cfg, ls),
+        0 <= n < units.len(),
+        units[n] == (Unit::Transmit { slot: c, now }),
+        sends_chain(run[n], c, now, run[n + 1], chain, paths),
+        chain == crate::recovered::chain_of(run[n], c, now, run[n + 1]).0,
+        paths == crate::recovered::chain_of(run[n], c, now, run[n + 1]).1,
+        led_of(run, units, n).0.who.contains_key(c),
+        0 <= led_of(run, units, n).0.who[c] < led_of(run, units, n).0.ls.len(),
+        a == led_of(run, units, n).0.ls[led_of(run, units, n).0.who[c]].acts,
+        led_of(run, units, n + 1).0.ls[led_of(run, units, n).0.who[c]].acts == a + xs,
+        b == whole_of(run, units, n)[led_of(run, units, n).0.who[c]],
+        xs == chain_acts(run[n], c, now, run[n + 1]),
+        0 < k <= run[n + 1].hist.len() - run[n].hist.len(),
+        k <= xs.len(),
+        forall|i: int| 0 <= i < xs.take(k).len() ==> (#[trigger] xs.take(k)[i]) is Sent,
+        crate::rooms::ran(chain, k),
+        r == chain[k].h3s.conn.ld,
+        end_ld(run[n], now, run[n + 1], c) == r,
+        o == run[n].slots[c].q.h3s.conn.ld.steps.len(),
+        run[n].slots[c].q.h3s.conn.v_phase_spec() is Open,
+        !(run[n + 1].slots[c].q.h3s.conn.v_phase_spec() is Open),
+        tied(sents_of(r.steps), flights(run[n + 1].hist, led_of(run, units, n + 1).0.ls[led_of(run, units, n).0.who[c]].acts.take(a.len() + k)), addrs),
+        polls_on(r, o),
+        ({
+            let j = led_of(run, units, n).0.who[c];
+            why_so(false, (true, both_full(h, cfg, ls[j], whole(run, units, ls)[j], a, b)), run[n].slots[c].q)
+        }),
+    ensures
+        ({
+            let j = led_of(run, units, n).0.who[c];
+            let g = woven(r, addrs, true, o, b, xs.take(k));
+            &&& based(run, units, ls, n, c, now, chain, g, k)
+            &&& why_so(false, (true, both_full(h, cfg, ls[j], whole(run, units, ls)[j], a + xs.take(k), g)), chain[k])
+            &&& sents(g) == sents(b) + sents(xs.take(k))
+            &&& forall|i: int| 0 <= i < k ==> !has_close((#[trigger] xs[i])->Sent_ps)
+        }),
+{
+    hide(server_ok_run);
+    let j = led_of(run, units, n).0.who[c];
+    let zs = xs.take(k);
+    lemma_view_alike(h, cfg, run, units, ls, n, c);
+    lemma_cut_alike(ls[j], whole(run, units, ls)[j], a, b, zs, r, addrs, o);
+    lemma_split_open(h, cfg, run, units, ls, n, c, now, chain, paths, k);
+    lemma_split_from(h, cfg, run, units, n, c, now, r, addrs, k);
+    lemma_woven_based(h, run, units, ls, n, c, now, chain, r, addrs, o, a, b, xs, k);
+    crate::tabled_chain::lemma_open_why(chain[k], both_full(h, cfg, ls[j], whole(run, units, ls)[j], a + zs, woven(r, addrs, true, o, b, zs)));
+}
+
 /// Recovery's acts woven for the datagrams sent while the connection was open.
 #[verifier::spinoff_prover]
 pub proof fn lemma_shape_woven(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ls: Seq<Life>, n: int, c: ConnId, now: u64,
@@ -357,16 +442,10 @@ pub proof fn lemma_shape_woven(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>
     let g = woven(y.r, y.addrs, true, o, b, zs);
     lemma_skip_added(a, xs, w2.ls[j].acts);
     lemma_cut_sends(a, xs, g, k);
-    lemma_view_alike(h, cfg, run, units, ls, n, c);
-    lemma_cut_alike(ls[j], whole(run, units, ls)[j], a, b, zs, y.r, y.addrs, o);
-    lemma_split_open(h, cfg, run, units, ls, n, c, now, chain, paths, k);
     assert(w2.ls[j].acts == a + xs);
     assert(a.len() + k == y.n);
     assert(0 <= k <= xs.len());
-    lemma_split_from(h, cfg, run, units, n, c, now, y.r, y.addrs, k);
-    lemma_split_judged(h, y.r, y.addrs, o, b, zs);
-    crate::tabled_chain::lemma_based_new(run, units, ls, n, c, now, chain, g, k, a, b, xs);
-    crate::tabled_chain::lemma_open_why(chain[k], both_full(h, cfg, ls[j], whole(run, units, ls)[j], a + zs, g));
+    lemma_woven_side(h, cfg, run, units, ls, n, c, now, chain, paths, y.r, y.addrs, o, a, b, xs, k);
     g
 }
 
