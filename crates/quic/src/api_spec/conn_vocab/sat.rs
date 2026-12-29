@@ -458,7 +458,7 @@ proof fn lemma_sat_rx_quiet(o: SpecConn, n: SpecConn, path: u64, packets: Seq<Sp
 }
 
 /// `lemma_sat_rx_quiet` for a datagram that changes nothing, of a view whose one path is 0.
-proof fn lemma_sat_rx_none(z: SpecConn)
+proof fn lemma_sat_rx_none(z: SpecConn, first: bool)
     requires
         z.paths.paths.ids() == seq![0u64],
         z.paths.paths.path(0).responses.len() <= crate::path::MAX_RESPONSES,
@@ -690,6 +690,7 @@ proof fn lemma_sat_took_one(o: SpecConn, n: SpecConn, p: SpecPlain, now: u64, tp
 
 /// The relations whose clauses read the timers and paths: `on_datagram`, `poll_transmit`, `next_timeout`,
 /// `on_timeout`, `on_reset_candidate`.
+#[verifier::spinoff_prover]
 proof fn lemma_sat_timers(z: SpecConn, zc: SpecConn, tp: TransportParams, tp_peer: TransportParams)
     requires
         sat_base(z, zc, tp, tp_peer),
@@ -714,7 +715,8 @@ proof fn lemma_sat_timers(z: SpecConn, zc: SpecConn, tp: TransportParams, tp_pee
     crate::api_spec::ld_run::lemma_polled_some(z.ld, z.ld, z.ld, z.v_peer_mad_spec(), true);
     crate::api_spec::path_heard::lemma_tr_refl(z.paths.paths);
     crate::api_spec::path_heard::lemma_step_same(z.paths.paths, z.paths.paths, crate::api_spec::path_heard::PathWhy::Timer(z.v_pto_spec()), z.now, Seq::empty());
-    lemma_sat_rx_none(z);
+    lemma_sat_rx_none(z, true);
+    lemma_sat_rx_none(z, false);
     crate::conn::lemma_chals_kept(z.paths.paths, z.paths.paths, sat_rand(), 0);
     crate::conn::lemma_chals_kept(z.paths.paths, z.paths.paths, sat_rand(), z.paths.chal_used as int);
     crate::conn::lemma_credits_view_same(z);
@@ -2710,6 +2712,7 @@ proof fn lemma_sat_slot(z: SpecConn)
 }
 
 /// The witnesses that leave a ready view as it is.
+#[verifier::spinoff_prover]
 proof fn lemma_sat_open_at(z: SpecConn, tp_peer: TransportParams)
     requires
         sat_open_ready(z, tp_peer),
@@ -2735,7 +2738,8 @@ proof fn lemma_sat_open_at(z: SpecConn, tp_peer: TransportParams)
     crate::conn::lemma_rec_kept_refl(z);
     crate::api_spec::path_heard::lemma_tr_refl(z.paths.paths);
     crate::api_spec::path_heard::lemma_step_same(z.paths.paths, z.paths.paths, crate::api_spec::path_heard::PathWhy::Timer(z.v_pto_spec()), z.now, Seq::empty());
-    lemma_sat_rx_none(z);
+    lemma_sat_rx_none(z, true);
+    lemma_sat_rx_none(z, false);
     lemma_sat_refl(z, s);
     lemma_sat_crypto(z);
     lemma_sat_open_timers(z, tp_peer);
@@ -2798,7 +2802,8 @@ proof fn lemma_sat_open_tx(z: SpecConn, tp_peer: TransportParams)
     crate::api_spec::ld_run::lemma_sent_refl(z.ld, z.v_peer_mad_spec());
     crate::api_spec::ld_run::lemma_polled_some(z.ld, z.ld, z.ld, z.v_peer_mad_spec(), true);
     crate::conn::lemma_credits_view_same(z);
-    lemma_sat_rx_none(z);
+    lemma_sat_rx_none(z, true);
+    lemma_sat_rx_none(z, false);
     lemma_sat_refl(z, s);
     super::unfold::lemma_unfold_v_polled(z);
     crate::streams::lemma_frame_set_empty();
@@ -3459,6 +3464,7 @@ proof fn lemma_sat_open_dgram(w: SatOpen, p: SatOpenParts)
 }
 
 /// Its packet is well-formed.
+#[verifier::spinoff_prover]
 proof fn lemma_sat_pkt_wf(w: SatOpen, p: SatOpenParts)
     requires
         sat_open_base(w, p),

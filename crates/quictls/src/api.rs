@@ -71,7 +71,7 @@ use quic::api_spec::p4d::integ_limit;
 #[cfg(verus_keep_ghost)]
 use quic::api_spec::p4d_pipe::{h3s_step_receive_kp, lemma_rx_kp_none, pipe_receive_rx, rx_of_kp};
 #[cfg(verus_keep_ghost)]
-use quic::api_spec::conn_step::{conn_step_close, conn_step_on_reset_candidate, conn_step_on_timeout, conn_step_poll_cid_updates, conn_step_poll_transmit};
+use quic::api_spec::conn_step::{conn_reset_at, conn_step_close, conn_step_on_reset_candidate, conn_step_on_timeout, conn_step_poll_cid_updates, conn_step_poll_transmit};
 #[cfg(verus_keep_ghost)]
 use h3::codes::H3_NO_ERROR;
 #[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
@@ -163,6 +163,13 @@ pub open spec fn qs_count_step(old: SpecQuicServer, new: SpecQuicServer) -> bool
 /// `count_record`'s work: the connection's step and the key slots' sync, both constants.
 pub open spec fn x_qs_count() -> nat {
     quic::api::cost::x_bstep() + 4 * crate::qsg::cost::k_h3s()
+}
+
+/// `qs_reset_step` of a datagram that came by `path` (RFC 9000 §10.3.1): the connection's step drains only for a token of an ID sent with on it.
+pub open spec fn qs_reset_at(old: SpecQuicServer, tail: Seq<u8>, path: PathId, now: u64, new: SpecQuicServer, ev: Seq<AppEvent>) -> bool {
+    &&& qs_reset_step(old, tail, now, new, ev)
+    &&& exists|m: SpecH3Server| #[trigger] conn_step_on_reset_candidate(old.h3s.conn, m.conn, tail, now)
+        && conn_reset_at(old.h3s.conn, m.conn, tail, path) && h3s_conn_only(old.h3s, m) && h3s_step_pump(m, new.h3s, Seq::empty(), ev)
 }
 
 /// `retire()`: today's `retire_closed` ensures (a Closed connection's structures to its teardown slots, the backlog
@@ -576,7 +583,7 @@ pub trait QuicServerApi<'a>: Sized {
     ;
 
     /// A stateless reset candidate's last 16 bytes (RFC 9000 §10.3.1).
-    fn on_reset_candidate(&mut self, tail: &[u8; 16], now: u64, Tracked(b): Tracked<&mut Budget>) -> (ev: CapVec<
+    fn on_reset_candidate(&mut self, tail: &[u8; 16], path: PathId, now: u64, Tracked(b): Tracked<&mut Budget>) -> (ev: CapVec<
         AppEvent,
     >)
         requires
@@ -587,6 +594,7 @@ pub trait QuicServerApi<'a>: Sized {
             ev.wf(),
             ev.cap() <= qs_ev_cap(),
             qs_ensures_on_reset_candidate(old(self).view(), final(self).view(), tail@, now, Seq::empty(), ev@),
+            qs_reset_at(old(self).view(), tail@, path, now, final(self).view(), ev@),
             qs_reset_step(old(self).view(), tail@, now, final(self).view(), ev@),
             old(b).n() - final(b).n() <= x_qs_bytes(qs_events(old(self).view()) + B_PUMP as nat, old(self).mem_len()),
             Self::capped() ==> final(b).asked() <= old(b).asked() + m_reset(),
@@ -1521,12 +1529,13 @@ proof fn sat_qs_pumped(c: SpecConn, c1: SpecConn, t: SpecTls) -> (r: (SpecQuicSe
 
 /// `on_reset_candidate`, wherever the connection's is and its result cannot carry h3 yet.
 #[verifier::spinoff_prover]
-pub proof fn sat_qs_on_reset_candidate(c: SpecConn, c1: SpecConn, t: SpecTls, tail: Seq<u8>, now: u64) -> (r: (
+pub proof fn sat_qs_on_reset_candidate(c: SpecConn, c1: SpecConn, t: SpecTls, tail: Seq<u8>, path: PathId, now: u64) -> (r: (
     SpecQuicServer,
     SpecQuicServer,
 ))
     requires
         conn_step_on_reset_candidate(c, c1, tail, now),
+        conn_reset_at(c, c1, tail, path),
         h3s_conn_refl(c1),
         !h3s_can_start(c1),
         v_crypto_held_ok(c),
@@ -1544,12 +1553,13 @@ pub proof fn sat_qs_on_reset_candidate(c: SpecConn, c1: SpecConn, t: SpecTls, ta
         qs_inv(r.0) && qs_inv(r.1),
         qs_ensures_on_reset_candidate(r.0, r.1, tail, now, Seq::empty(), Seq::empty()),
         qs_reset_step(r.0, tail, now, r.1, Seq::empty()),
+        qs_reset_at(r.0, tail, path, now, r.1, Seq::empty()),
 {
     hide(qs_inv);
     reveal(qs_left_kept);
     let (q, q1) = sat_qs_pumped(c, c1, t);
     let m = q1.h3s;
-    assert(conn_step_on_reset_candidate(q.h3s.conn, m.conn, tail, now) && h3s_conn_only(q.h3s, m) && h3s_step_pump(
+    assert(conn_step_on_reset_candidate(q.h3s.conn, m.conn, tail, now) && conn_reset_at(q.h3s.conn, m.conn, tail, path) && h3s_conn_only(q.h3s, m) && h3s_step_pump(
         m,
         q1.h3s,
         Seq::empty(),
@@ -1564,6 +1574,7 @@ pub proof fn sat_qs_on_reset_candidate(c: SpecConn, c1: SpecConn, t: SpecTls, ta
     reveal(qs_reset_step);
     quic::h3s_once::lemma_once_same(q.h3s, m);
     crate::talked::lemma_quiet_pump(q.h3s, m, m, Seq::empty());
+    assert(qs_reset_at(q, tail, path, now, q1, Seq::empty()));
     (q, q1)
 }
 
@@ -1752,6 +1763,7 @@ pub proof fn sat_QuicServerApi(
         v_drained_kept(cu, c),
         quic::rfc_tokens::registered_told(cu),
         conn_step_on_reset_candidate(c, cx, tail, now),
+        conn_reset_at(c, cx, tail, path),
         h3s_conn_refl(cx),
         !h3s_can_start(cx),
         v_crypto_held_ok(cx),
@@ -1785,7 +1797,7 @@ pub proof fn sat_QuicServerApi(
         exists|a: SpecQuicServer, b: SpecQuicServer| #[trigger]
             qs_poll_cids_step(a, b, out) && qs_inv(a) && qs_inv(b),
         exists|a: SpecQuicServer, b: SpecQuicServer| #[trigger]
-            qs_reset_step(a, tail, now, b, Seq::empty()) && qs_inv(a) && qs_inv(b)
+            qs_reset_step(a, tail, now, b, Seq::empty()) && qs_reset_at(a, tail, path, now, b, Seq::empty()) && qs_inv(a) && qs_inv(b)
                 && qs_ensures_on_reset_candidate(a, b, tail, now, Seq::empty(), Seq::empty()),
         qs_retire_step(qs_around(h3s_around(c), t), qs_around(h3s_around(c), t)),
         qs_goaway_step(qs_around(h3s_around(c), t), qs_around(h3s_around(c), t), Seq::empty()),
@@ -1814,7 +1826,7 @@ pub proof fn sat_QuicServerApi(
     let _ = sat_qs_send_response(c, t, id, resp, fin);
     let _ = sat_qs_send_body(c, t, id, data, fin);
     let _ = sat_qs_poll_cid_updates(c, cu, t, out);
-    let _ = sat_qs_on_reset_candidate(c, cx, t, tail, now);
+    let _ = sat_qs_on_reset_candidate(c, cx, t, tail, path, now);
     sat_qs_retire(c, t);
     let _ = sat_qs_goaway(c, t);
     let _ = sat_qs_end(c, ce, t, now);

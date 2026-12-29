@@ -217,7 +217,7 @@ proof fn lemma_moved_quiet(old: SpecServer, u: Unit, new: SpecServer, w: World, 
     reveal(moved_next);
 }
 
-proof fn lemma_said_opens_nothing(p: Option<quictls::api_spec::qs_view::SpecQuicServer>, q: quictls::api_spec::qs_view::SpecQuicServer, a: Seq<Act>, at: Option<int>)
+proof fn lemma_said_opens_nothing(p: Option<quictls::api_spec::qs_view::SpecQuicServer>, q: quictls::api_spec::qs_view::SpecQuicServer, a: Seq<Act>, at: Option<(int, Seq<u8>)>)
     ensures
         forall|i: int| 0 <= i < said_acts(p, q, a, at).len() ==> !((#[trigger] said_acts(p, q, a, at)[i]) is Opened),
 {

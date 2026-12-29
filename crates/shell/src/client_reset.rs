@@ -30,11 +30,13 @@ use quic::route::{ConnId, SpecRoute};
 use quictls::api::qs_reset_step;
 use quictls::api_spec::qs_credit::plain_frames;
 use quictls::api_spec::qs_link::{pkts_told, rx_pkts};
+use quictls::api_spec::qs_view::SpecRand;
 use quictls::api_spec::qs_step::receive_step;
 use quictls::api_spec::qs_view::SpecQuicServer;
 use quictls::api_spec::qs_acts::got_pkts;
 use quictls::glue::TlsCall;
 use quic::datagram::SpecPlain;
+use crate::reset_drain::*;
 use quictls::resets::{lemma_receive_drained, lemma_reset_drained, quiet, tail_of};
 
 verus! {
@@ -335,7 +337,8 @@ proof fn lemma_unit_reset(old: SpecServer, u: Unit, new: SpecServer, c: ConnId)
         taken_up(old, new) is Some,
         old.slots.contains_key(c),
         new.slots.contains_key(c),
-        reset_now(Some(old.slots[c].q), new.slots[c].q),
+        reset_now(Some(old.slots[c].q), new.slots[c].q, ev_data(new.hist[old.hist.len() as int])),
+        conns_fine(old, u),
     ensures
         ({
             let n = old.hist.len() as int;
@@ -358,7 +361,10 @@ proof fn lemma_unit_reset(old: SpecServer, u: Unit, new: SpecServer, c: ConnId)
             assert(new.hist.last() == e);
             let (path, ev) = choose|path: PathId, ev: Seq<AppEvent>|
                 path_of(old.slots[c], from, path, new.slots[c]) && #[trigger] receive_step(p, d, path, now, rnd, q, ev);
-            lemma_receive_drained(p, d, path, now, rnd, q, ev);
+            assert(quic::api::conn::conn_inv(p.h3s.conn)) by {
+                reveal(conns_fine);
+            }
+            lemma_unit_received(p, d, path, now, rnd, q, ev);
         },
         SpecRoute::Reset(b) => {
             assert(b == c);
@@ -366,6 +372,16 @@ proof fn lemma_unit_reset(old: SpecServer, u: Unit, new: SpecServer, c: ConnId)
             let tail = d.subrange(d.len() - 16, d.len() as int);
             let ev = choose|ev: Seq<AppEvent>| #[trigger] qs_reset_step(p, tail, now, q, ev);
             lemma_reset_drained(p, tail, now, q, ev);
+            assert(quic::api::conn::conn_inv(p.h3s.conn)) by {
+                reveal(conns_fine);
+            }
+            let ev2 = choose|ev: Seq<AppEvent>| #[trigger] qs_reset_step(p, tail, now, q, ev) && reset_on_path(old.slots[c], from, tail, now, q, ev);
+            let path = choose|path: PathId| #[trigger] old.slots[c].addrs.contains_key(path) && old.slots[c].addrs[path] == from
+                && quictls::api::qs_reset_at(p, tail, path, now, q, ev2);
+            quictls::resets::lemma_reset_heard_on(p, tail, path, now, q, ev2);
+            if p.h3s.conn.v_reset_matches_on(tail, path) {
+                quictls::resets::lemma_reset_quiet(p, tail, path, now, q, ev2);
+            }
         },
         _ => {
             assert(false);
@@ -374,14 +390,14 @@ proof fn lemma_unit_reset(old: SpecServer, u: Unit, new: SpecServer, c: ConnId)
 }
 
 /// A `Reset` among what a unit's end says of a connection is all of it.
-proof fn lemma_said_reset(p: Option<SpecQuicServer>, q: SpecQuicServer, a: Seq<Act>, at: Option<int>, i: int)
+proof fn lemma_said_reset(p: Option<SpecQuicServer>, q: SpecQuicServer, a: Seq<Act>, at: Option<(int, Seq<u8>)>, i: int)
     requires
         0 <= i < said_acts(p, q, a, at).len(),
         said_acts(p, q, a, at)[i] is Reset,
     ensures
         i == 0,
-        at is Some && reset_now(p, q),
-        said_acts(p, q, a, at) == seq![Act::Reset { at: at->0 }],
+        at is Some && reset_now(p, q, at->Some_0.1),
+        said_acts(p, q, a, at) == seq![Act::Reset { at: at->Some_0.0 }],
 {
     lemma_reads_kind(read_now(q), a, all_ids());
     lemma_reads_kind(read_last(p, q), a, all_ids());
@@ -421,7 +437,7 @@ proof fn lemma_ended_reset(old: SpecServer, new: SpecServer, m: World, j: int, i
     ensures
         m.who.contains_key(c) && m.who[c] == j,
         taken_up(old, new) is Some,
-        reset_now(conn_in(old, c), new.slots[c].q),
+        reset_now(conn_in(old, c), new.slots[c].q, taken_up(old, new)->Some_0.1),
         said_next(old, new, m).ls[j].acts == said_next(old, new, m).ls[j].acts.take(i).push(Act::Reset { at: old.hist.len() as int }),
 {
     lemma_said_of(old, new, m, j);
@@ -429,7 +445,7 @@ proof fn lemma_ended_reset(old: SpecServer, new: SpecServer, m: World, j: int, i
     let (c, b, z) = (leader(m, j), m.ls[j].acts, said_next(old, new, m).ls[j].acts);
     let (p, q, at) = (conn_in(old, c), new.slots[c].q, taken_up(old, new));
     lemma_said_reset(p, q, b, at, i - b.len());
-    lemma_one_more(z, b, said_acts(p, q, b, at), Act::Reset { at: at->0 }, i);
+    lemma_one_more(z, b, said_acts(p, q, b, at), Act::Reset { at: at->Some_0.0 }, i);
     c
 }
 
@@ -462,7 +478,7 @@ pub proof fn lemma_added_reset(old: SpecServer, u: Unit, new: SpecServer, w: Wor
         !(u is Transmit || u is Observe),
         moved_next(old, u, new, w).who.contains_key(c) && moved_next(old, u, new, w).who[c] == j,
         taken_up(old, new) is Some,
-        reset_now(conn_in(old, c), new.slots[c].q),
+        reset_now(conn_in(old, c), new.slots[c].q, taken_up(old, new)->Some_0.1),
         acts_next(old, u, new, w).ls[j].acts == acts_next(old, u, new, w).ls[j].acts.take(i).push(Act::Reset { at: old.hist.len() as int }),
 {
     let m = moved_next(old, u, new, w);
@@ -488,6 +504,7 @@ proof fn lemma_new_reset(old: SpecServer, u: Unit, new: SpecServer, w: World, j:
         (if j < w.ls.len() { w.ls[j].acts.len() } else { 0 }) <= i < acts_next(old, u, new, w).ls[j].acts.len(),
         acts_next(old, u, new, w).ls[j].acts[i] is Reset,
         forall|x: ConnId| #[trigger] moved_next(old, u, new, w).who.contains_key(x) ==> new.slots.contains_key(x),
+        conns_fine(old, u),
     ensures
         ({
             let (w2, n) = (acts_next(old, u, new, w), old.hist.len() as int);
@@ -638,6 +655,7 @@ proof fn lemma_led_reset(old: SpecServer, u: Unit, new: SpecServer, p: (int, int
         0 <= j < led_next(old, u, new, p, r).0.ls.len(),
         (if j < r.0.ls.len() { r.0.ls[j].acts.len() } else { 0 }) <= i < led_next(old, u, new, p, r).0.ls[j].acts.len(),
         led_next(old, u, new, p, r).0.ls[j].acts[i] is Reset,
+        conns_fine(old, u),
     ensures
         reset_added(old, u, new, r.0, led_next(old, u, new, p, r).0, c, j, i),
         reset_to(old, u, r.0, c, j),
@@ -706,6 +724,7 @@ proof fn lemma_reset_told(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, uni
     lemma_led_step(h, cfg, run, units, k);
     lemma_prefixed(h, cfg, run, units, k + 1);
     assert(r2 == led_next(old, u, new, at, r));
+    lemma_conns_inv(h, cfg, run, units, k);
     let c = lemma_led_reset(old, u, new, at, r, j, i);
     lemma_view_told(h, cfg, run, units, k + 1, c);
     lemma_unit_turn(h, cfg, run, units, k);

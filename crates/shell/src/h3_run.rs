@@ -313,7 +313,7 @@ pub open spec fn reads_from(a: Seq<Act>, q: SpecQuicServer, id: u64) -> bool {
 }
 
 /// What a unit's reads and answers make of a life that goes on from where its connection was.
-proof fn lemma_said_at(p0: Option<SpecQuicServer>, q: SpecQuicServer, a: Seq<Act>, at: Option<int>)
+proof fn lemma_said_at(p0: Option<SpecQuicServer>, q: SpecQuicServer, a: Seq<Act>, at: Option<(int, Seq<u8>)>)
     requires
         q.h3s.conn.v_phase_spec() is Open ==> forall|id: u64| #[trigger] reads_from(a, q, id),
     ensures
@@ -469,7 +469,7 @@ pub open spec fn read_until(b: Seq<Act>, p: Option<SpecQuicServer>) -> bool {
 }
 
 /// The reads and answers of a unit that left the connection open.
-proof fn lemma_open_well(h: Seq<Ev>, chains: Seq<SpecCertChain>, l: Life, p0: Option<SpecQuicServer>, q: SpecQuicServer, at: Option<int>)
+proof fn lemma_open_well(h: Seq<Ev>, chains: Seq<SpecCertChain>, l: Life, p0: Option<SpecQuicServer>, q: SpecQuicServer, at: Option<(int, Seq<u8>)>)
     requires
         told_by(h, chains, l, q.log),
         reads_well(h, l.acts),
@@ -532,7 +532,7 @@ proof fn lemma_last_well(h: Seq<Ev>, chains: Seq<SpecCertChain>, l: Life, p0: Op
 }
 
 /// The reads and answers of a unit.
-proof fn lemma_said_well(h: Seq<Ev>, chains: Seq<SpecCertChain>, l: Life, p0: Option<SpecQuicServer>, q: SpecQuicServer, at: Option<int>)
+proof fn lemma_said_well(h: Seq<Ev>, chains: Seq<SpecCertChain>, l: Life, p0: Option<SpecQuicServer>, q: SpecQuicServer, at: Option<(int, Seq<u8>)>)
     requires
         told_by(h, chains, l, q.log),
         reads_well(h, l.acts),
@@ -547,8 +547,8 @@ proof fn lemma_said_well(h: Seq<Ev>, chains: Seq<SpecCertChain>, l: Life, p0: Op
         lemma_open_well(h, chains, l, p0, q, at);
     } else if exists|r: ReadTo| #[trigger] read_ended(p0, q, r) {
         lemma_last_well(h, chains, l, p0, q);
-    } else if at is Some && reset_now(p0, q) {
-        let x = Act::Reset { at: at->0 };
+    } else if at is Some && reset_now(p0, q, at->Some_0.1) {
+        let x = Act::Reset { at: at->Some_0.0 };
         lemma_well_push(h, l.acts, x);
         assert(l.acts + seq![x] =~= l.acts.push(x));
     } else {
@@ -1025,7 +1025,7 @@ pub proof fn lemma_read_until(p: Option<SpecQuicServer>, a: Seq<Act>, b: Seq<Act
 }
 
 /// The reads and answers of a unit on the connection `q`, before the unit `p0`, of life `l`, which did `b` first.
-proof fn lemma_slot_said(h: Seq<Ev>, cfg: SpecConfig, l: Life, b: Seq<Act>, p0: Option<SpecQuicServer>, q: SpecQuicServer, at: Option<int>)
+proof fn lemma_slot_said(h: Seq<Ev>, cfg: SpecConfig, l: Life, b: Seq<Act>, p0: Option<SpecQuicServer>, q: SpecQuicServer, at: Option<(int, Seq<u8>)>)
     requires
         slot_told(h, cfg, l, q),
         l.acts == b + said_acts(p0, q, b, at),
@@ -1173,7 +1173,7 @@ pub proof fn lemma_before_well(old: SpecServer, w: World, j: int)
 }
 
 /// The acts before a unit's reads received what the life did.
-pub proof fn lemma_told_less(h: Seq<Ev>, chains: Seq<SpecCertChain>, l: Life, b: Seq<Act>, p0: Option<SpecQuicServer>, q: SpecQuicServer, at: Option<int>)
+pub proof fn lemma_told_less(h: Seq<Ev>, chains: Seq<SpecCertChain>, l: Life, b: Seq<Act>, p0: Option<SpecQuicServer>, q: SpecQuicServer, at: Option<(int, Seq<u8>)>)
     requires
         told_by(h, chains, l, q.log),
         l.acts == b + said_acts(p0, q, b, at),

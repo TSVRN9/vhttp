@@ -46,6 +46,9 @@ pub mod talked;
 #[cfg(verus_keep_ghost)]
 pub mod redraw;
 pub mod resets;
+/// Proof only.
+#[cfg(verus_keep_ghost)]
+pub mod resets_idle;
 pub mod told;
 /// Proof only.
 #[cfg(verus_keep_ghost)]
