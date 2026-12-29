@@ -1464,6 +1464,12 @@ impl SpecConn {
         self.live.complete || !(self.hs.hs_done is No) && self.hs.peer_tp is Some
     }
 
+    /// No space in use went since `o`, and none heard of a larger acknowledged number.
+    pub open spec fn v_tx_frozen(&self, o: SpecConn) -> bool {
+        forall|k: PacketKind| (#[trigger] self.v_sent(k)).largest_acked_spec() == o.v_sent(k).largest_acked_spec() && (o.v_tx_live(k)
+            ==> self.v_tx_live(k))
+    }
+
     /// The spaces took no packet number since `o`.
     pub open spec fn v_tx_pns_same(&self, o: SpecConn) -> bool {
         forall|k: PacketKind| #[trigger] self.v_sent(k).next_pn_spec() == o.v_sent(k).next_pn_spec()

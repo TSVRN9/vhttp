@@ -113,6 +113,54 @@ impl Connection {
         forall|k: PacketKind| #[trigger] self.no_pn(k) ==> !self.live(k) && !(k is OneRtt)
     }
 
+    /// A closing connection that can number no packet in some space sends nothing, and cannot after (RFC 9000 §12.3, §10.2).
+    pub open(super) spec fn dry_quiet(o: Connection, c: Connection, r: Option<OutDatagram>) -> bool {
+        o.phase_spec() is Closing && o.pn_out() ==> r is None && !(c.phase_spec() is Open) && (c.phase_spec() is Closing ==> c.pn_out())
+    }
+
+    /// With a number left in every space, none is out of them.
+    proof fn lemma_numbers_in(&self)
+        requires
+            self.nums_left(),
+        ensures
+            !self.pn_out(),
+    {
+        reveal(Connection::pn_out);
+        reveal(Connection::no_pn);
+        if self.pn_out() {
+            let k = choose|k: PacketKind| #[trigger] self.tx_live(k) && self.pn_spent(k);
+            assert(self.no_pn(k));
+        }
+    }
+
+    /// The clock moving and nothing polled leaves a connection as out of numbers as it was.
+    pub(super) proof fn lemma_pn_out_clock(o: Connection, c: Connection)
+        requires
+            c == (Connection { now: c.now, polled: c.polled, ..o }),
+        ensures
+            c.pn_out() == o.pn_out(),
+    {
+        Connection::lemma_pn_out_same(o, c);
+    }
+
+    /// Spaces as in use and as numbered are as out of numbers.
+    pub(super) proof fn lemma_pn_out_same(o: Connection, c: Connection)
+        requires
+            forall|k: PacketKind| #![trigger c.tx_live(k)] #![trigger o.tx_live(k)] c.tx_live(k) == o.tx_live(k) && c.sent(k) == o.sent(k),
+        ensures
+            c.pn_out() == o.pn_out(),
+    {
+        reveal(Connection::pn_out);
+        if o.pn_out() {
+            let k = choose|k: PacketKind| #[trigger] o.tx_live(k) && o.pn_spent(k);
+            assert(c.tx_live(k) && c.pn_spent(k));
+        }
+        if c.pn_out() {
+            let k = choose|k: PacketKind| #[trigger] c.tx_live(k) && c.pn_spent(k);
+            assert(o.tx_live(k) && o.pn_spent(k));
+        }
+    }
+
     /// What `close_tx` reads of `close_built`.
     proof fn lemma_built_frame(&self, p: SpecOutPacket, k: PacketKind)
         requires
@@ -516,6 +564,7 @@ impl Connection {
             old(self).tx_kept(o),
         ensures
             Connection::close_step(o, *old(self), *final(self), r),
+            Connection::dry_quiet(*old(self), *final(self), r),
             r matches Some(d) ==> d@.packets.len() <= 3,
             sized() ==> final(bud).asked() <= old(bud).asked() + m_closing(),
             final(bud).n() == old(bud).n(),
@@ -551,6 +600,7 @@ impl Connection {
             proof { reveal(Connection::pn_out); }
             return None;
         }
+        proof { old(self).lemma_numbers_in(); }
         proof { Budget::ask(bud, spaces_list()); }
         let keyed = self.is_hs_keyed();
         let spaces = close_spaces(self.complete, self.live_i, keyed, self.complete);

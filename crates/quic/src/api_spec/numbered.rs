@@ -143,6 +143,23 @@ pub proof fn lemma_no_pn_count(v: SpecConn, k: PacketKind)
     }
 }
 
+/// A closing connection that could number no packet in some space cannot after a call that sent nothing (`conn_rec_kept`).
+pub proof fn lemma_dry_stays(o: SpecConn, n: SpecConn)
+    requires
+        crate::conn::conn_rec_kept(o, n),
+        o.v_phase_spec() is Closing && n.v_phase_spec() is Closing,
+        o.v_pn_dry(),
+    ensures
+        n.v_pn_dry(),
+{
+    reveal(crate::conn::conn_rec_kept);
+    let k = choose|k: PacketKind| #[trigger] o.v_tx_live(k) && o.v_no_pn(k);
+    assert(n.v_sent(k).largest_acked_spec() == o.v_sent(k).largest_acked_spec() && n.v_tx_live(k));
+    assert(n.v_sent(k).next_pn_spec() == o.v_sent(k).next_pn_spec());
+    super::conn_vocab::unfold::lemma_unfold_v_no_pn(o, k);
+    super::conn_vocab::unfold::lemma_unfold_v_no_pn(n, k);
+}
+
 /// Space `k` could number no packet more, by the largest number acknowledged that `o` had, or that `n` has, and it took no number
 /// between them; one in use.
 pub open spec fn dry_space(o: SpecConn, n: SpecConn, k: PacketKind) -> bool {
