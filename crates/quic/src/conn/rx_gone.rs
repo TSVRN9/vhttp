@@ -253,7 +253,7 @@ impl Connection {
     //# CONNECTION_CLOSE frame (Section 19.19).
     /// `on_gated_one_b`'s end when the packet ended the connection: closed for `r`'s error, then `end_gated_b` (split for the rlimit).
     #[verifier::spinoff_prover]
-    pub(super) fn shut_gated_b(&mut self, r: Result<(), u64>, hs: bool, Tracked(bud): Tracked<&mut Budget>, Ghost(o): Ghost<Connection>, Ghost(b): Ghost<Connection>,
+    pub(super) fn shut_gated_b(&mut self, r: Result<(), u64>, may: bool, hs: bool, Tracked(bud): Tracked<&mut Budget>, Ghost(o): Ghost<Connection>, Ghost(b): Ghost<Connection>,
         Ghost(p): Ghost<PlainPacket>, Ghost(path): Ghost<PathId>, Ghost(len): Ghost<usize>, Ghost(first): Ghost<Seq<u8>>, Ghost(e0): Ghost<Seq<RxRecEv>>, Ghost(e1): Ghost<Seq<RxRecEv>>,
         Ghost(cx): Ghost<RxCx>, Ghost(i): Ghost<int>)
         requires
@@ -318,14 +318,33 @@ impl Connection {
         let ghost m = *self;
         if let Err(c) = r {
             proof { bud.ask(0); }  // no reason phrase, so no byte
-            self.close_internal(c);
+            self.close_internal_may(c, may);
         }
         let had = self.live_i;
+        let ghost solo = *self;
+        proof {
+            if had {
+                reveal(parts::wf_parts);
+                reveal(parts::wf_solo);
+                assert(solo.wf_solo() && !solo.complete);
+                solo.paths.lemma_wf();
+                assert forall|q: PathId| #[trigger] solo.paths.has(q) implies q == solo.hs_path by {
+                    let k = choose|k: int| 0 <= k < solo.paths.ids().len() && solo.paths.ids()[k] == q;
+                    assert(solo.paths.ids()[k] == q);
+                }
+            }
+        }
         self.end_gated_b(hs, Tracked(bud), Ghost(o), Ghost(b), Ghost(m), Ghost(r), Ghost(p), Ghost(path), Ghost(len), Ghost(first), Ghost(e0), Ghost(e1), Ghost(cx), Ghost(i));
         // RFC 9000 §8.1: the handshake's path is validated by the Handshake packet that ends the connection too, so the
         // amplification limit holds back no close for it. Where the Initial space was gone, an earlier one had done it.
         if hs && had && !matches!(self.lc.phase(), Phase::Closed) {
             let ghost d = *self;
+            proof {
+                assert forall|q: PathId| #[trigger] d.paths.has(q) implies q == solo.hs_path by {
+                    assert(solo.paths.has(path));
+                    assert(o.paths.has(q) || q == path);
+                }
+            }
             self.validate_closed_b();
             proof {
                 assert(o.live(PacketKind::Initial)) by {
@@ -476,6 +495,8 @@ impl Connection {
             old(self).wf(),
             old(self).settled(),
             !(old(self).phase_spec() is Open),
+            // Its path is the only one: the handshake was not complete as the packet came.
+            forall|q: PathId| #[trigger] old(self).paths.has(q) ==> q == old(self).hs_path,
         ensures
             *final(self) == (Connection { paths: final(self).paths, ..*old(self) }),
             final(self).wf(),

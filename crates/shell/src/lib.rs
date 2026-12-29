@@ -34,6 +34,9 @@ pub mod sent_known;
 pub mod sent_shut;
 /// Proof only.
 #[cfg(verus_keep_ghost)]
+pub mod shut_why;
+/// Proof only.
+#[cfg(verus_keep_ghost)]
 pub mod sent_from;
 /// Proof only.
 #[cfg(verus_keep_ghost)]
@@ -264,6 +267,8 @@ pub mod gone;
 #[cfg(verus_keep_ghost)]
 pub mod gone_first;
 #[cfg(verus_keep_ghost)]
+pub mod gone_lead;
+#[cfg(verus_keep_ghost)]
 pub mod gone_home;
 #[cfg(verus_keep_ghost)]
 pub mod gone_kept;
@@ -286,9 +291,15 @@ pub mod gone_closed;
 #[cfg(verus_keep_ghost)]
 pub mod gone_stop;
 #[cfg(verus_keep_ghost)]
+pub mod gone_app;
+#[cfg(verus_keep_ghost)]
+pub mod gone_still;
+#[cfg(verus_keep_ghost)]
 pub mod gone_tls;
 #[cfg(verus_keep_ghost)]
 pub mod gone_idle;
+#[cfg(verus_keep_ghost)]
+pub mod gone_unasked;
 /// "Numbers used up", of a state dropped: a connection that its numbers closed had acts that `master::spent` says so of.
 #[cfg(verus_keep_ghost)]
 pub mod gone_pn;

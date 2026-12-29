@@ -1,13 +1,13 @@
 diff --git a/crates/quic/src/conn/rx_gone.rs b/crates/quic/src/conn/rx_gone.rs
-index cf15236b3..d227708b5 100644
+index 5dc081cda..af1de8a62 100644
 --- a/crates/quic/src/conn/rx_gone.rs
 +++ b/crates/quic/src/conn/rx_gone.rs
 @@ -318,7 +318,7 @@ impl Connection {
          let ghost m = *self;
          if let Err(c) = r {
              proof { bud.ask(0); }  // no reason phrase, so no byte
--            self.close_internal(c);
-+            self.close_internal(crate::codes::INTERNAL_ERROR);
+-            self.close_internal_may(c, may);
++            self.close_internal_may(crate::codes::INTERNAL_ERROR, may);
          }
          let had = self.live_i;
-         self.end_gated_b(hs, Tracked(bud), Ghost(o), Ghost(b), Ghost(m), Ghost(r), Ghost(p), Ghost(path), Ghost(len), Ghost(first), Ghost(e0), Ghost(e1), Ghost(cx), Ghost(i));
+         let ghost solo = *self;

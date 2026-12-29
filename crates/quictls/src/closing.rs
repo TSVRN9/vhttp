@@ -671,9 +671,10 @@ pub proof fn lemma_after_pipe(
 /// path in use has failed and `n`, the connection after, has no path left to send on (§8.2.4, §9.3.2).
 pub open spec fn timer_ground(c: SpecConn, n: SpecConn, t: u64) -> bool {
     ||| c.v_deadline_passed(t)
-    ||| quic::path::expired(c.paths.paths.path(c.paths.paths.active_spec()), t, c.v_pto_spec()) && quic::api_spec::p10a::no_fallback(
+    ||| quic::path::expired(c.paths.paths.path(c.paths.paths.active_spec()), t) && quic::api_spec::p10a::no_fallback(
         n.paths.paths,
-        n.cids.peer_cids.entries(),
+        n.cids.peer_cids,
+        n.hs.hs_path,
     )
 }
 

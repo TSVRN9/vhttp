@@ -101,7 +101,7 @@ spec fn paths_here(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, at: int, p
     }
 }
 
-/// Of where the datagram `h[at]` goes and of its window, what is not proved (carryover mm-persist-all, mm-rec-paths).
+/// Of where the datagram `h[at]` goes, and of its window and the burst limit, what is not proved (carryover mm-persist-all, mm-rec-paths).
 #[verifier::opaque]
 pub open spec fn window_left(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, at: int, ps: Seq<SpecOutPacket>) -> bool {
     let to = ev_peer(h[at]);
@@ -1416,8 +1416,12 @@ proof fn lemma_is_lost(h: Seq<Ev>, cfg: SpecConfig, l: Life, n: int)
     ensures
         act_ok(h, cfg, l, l.acts.take(n), l.acts[n]),
 {
-    hide(sent_allowed);
+    let (k, pn, est) = (l.acts[n]->Lost_k, l.acts[n]->Lost_pn, l.acts[n]->Lost_est);
+    assert(l.acts.take(n).last() == l.acts[n - 1]);
+    lost_act::lemma_lost_act(h, cfg, l, l.acts.take(n), k, pn, est);
+    assert(l.acts[n] == (Act::Lost { k, pn, est }));
 }
+
 
 #[verifier::spinoff_prover]
 proof fn lemma_was_lost(h: Seq<Ev>, cfg: SpecConfig, l: Life, n: int)
@@ -2075,6 +2079,26 @@ pub proof fn lemma_lives_ok(h: Seq<Ev>, cfg: SpecConfig, y: Story)
             reveal(acts_left);
         }
         lemma_life_ok(h, cfg, y.whole()[j]);
+    }
+}
+
+/// Alone in its module: in `act_ok`'s the unfolding of `act_ok` at this act runs out of the limit.
+pub mod lost_act {
+    use vstd::prelude::*;
+
+    use crate::master::*;
+    use crate::theorem::{Ev, SpecConfig};
+    use quic::api_spec::conn_api::SpecPathRtt;
+    use quic::payload::PacketKind;
+
+    pub proof fn lemma_lost_act(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, k: PacketKind, pn: u64, est: SpecPathRtt)
+        requires
+            a.len() > 0 && !(a.last() is Gone),
+            lost_ok(h, cfg, l, a, k, pn, est),
+        ensures
+            act_ok(h, cfg, l, a, Act::Lost { k, pn, est }),
+    {
+        hide(lost_ok);
     }
 }
 

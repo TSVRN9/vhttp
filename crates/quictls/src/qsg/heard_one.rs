@@ -306,7 +306,7 @@ proof fn lemma_kept_live(old: SpecQuicServer, s2: SpecQuicServer, s3: SpecQuicSe
 }
 
 #[verifier::spinoff_prover]
-proof fn lemma_kept_receive(old: SpecQuicServer, d: Seq<u8>, path: PathId, now: u64, r: SpecRand, new: SpecQuicServer, ev: Seq<AppEvent>)
+pub(super) proof fn lemma_kept_receive(old: SpecQuicServer, d: Seq<u8>, path: PathId, now: u64, r: SpecRand, new: SpecQuicServer, ev: Seq<AppEvent>)
     requires
         receive_step(old, d, path, now, r, new, ev),
     ensures
@@ -543,7 +543,8 @@ pub proof fn lemma_pump_fed(old: SpecQuicServer, now: u64, r: SpecRand, new: Spe
     requires
         pump_step(old, now, r, new, ev, p),
         new.tls.cfg == old.tls.cfg && new.tls.tp == old.tls.tp,
-        one_got(old.log, new.log, k),
+        unfed(old.log, new.log),
+        old.log.len() <= k < new.log.len() && new.log[k] is Got,
     ensures
         false,
 {
@@ -606,6 +607,68 @@ pub proof fn lemma_one_heard(old: SpecQuicServer, d: Seq<u8>, path: PathId, t: u
     reveal(took_first);
     reveal(conn_ld_ok);
     f
+}
+
+/// ... and if the close is an application's (RFC 9114 §8), which HTTP/3's pump alone makes, loss recovery took all the packet's frames: what
+/// came before the pump closes with no such error, so it had left the connection open.
+#[verifier::spinoff_prover]
+pub proof fn lemma_one_app(old: SpecQuicServer, d: Seq<u8>, path: PathId, t: u64, r: SpecRand, new: SpecQuicServer, ev: Seq<AppEvent>, k: int)
+    requires
+        receive_step(old, d, path, t, r, new, ev),
+        old.h3s.conn.v_phase_spec() is Open,
+        new.h3s.conn.v_phase_spec() is Closing,
+        new.h3s.conn.v_close_spec() matches Some((app, _, _)) && app,
+        one_got(old.log, new.log, k),
+        new.log[k]->Got_seen <= k,
+    ensures
+        took_first(old.h3s.conn, new.h3s.conn, new.log, k, new.log[k]->Got_p.frames.len() as int, clamped(t, old.h3s.conn.now)),
+{
+    hide(receive_mid_kp);
+    assert(exists|s1: SpecQuicServer, s2: SpecQuicServer, s2b: SpecQuicServer, s3: SpecQuicServer,
+        s3c: SpecQuicServer| #[trigger] receive_mid_kp(old, d, path, t, r, new, ev, s1, s2, s2b, s3, s3c)) by {
+        reveal(receive_step);
+    }
+    let (s1, s2, s2b, s3, s3c) = choose|s1: SpecQuicServer, s2: SpecQuicServer, s2b: SpecQuicServer, s3: SpecQuicServer,
+        s3c: SpecQuicServer| #[trigger] receive_mid_kp(old, d, path, t, r, new, ev, s1, s2, s2b, s3, s3c);
+    lemma_app_open(old, d, path, t, r, new, ev, s1, s2, s2b, s3, s3c);
+    lemma_ran_rx(old, d, path, t, r, new, ev, s1, s2, s2b, s3, s3c);
+    let (b, i, now) = (new.log, old.log.len(), clamped(t, old.h3s.conn.now));
+    let (x, z) = (old.h3s.conn.ld, new.h3s.conn.ld);
+    assert(b == s3.log && z == s3.h3s.conn.ld && log_ran(x, z, b, i, now)) by {
+        reveal(ran);
+    }
+    assert forall|v: int| i <= v < b.len() && v != k implies !((#[trigger] b[v]) is Got) by {}
+    let y = lemma_ran_to(x, z, b, i, k, now);
+    let p = b[k]->Got_p;
+    let (xs, none, tp) = (of_kind(p.kind, p.frames), Seq::<(PacketKind, SpecFrame)>::empty(), ack_tp_in(b.take(b[k]->Got_seen as int)));
+    lemma_seen_short(b, b[k]->Got_seen, k);
+    lemma_frames_idle(y.0, y.1, z, xs, now, tp);
+    lemma_frames_nil(x, y.0, none, now, tp);
+    lemma_frames_cat(x, y.0, z, none, xs, now, tp);
+    assert(none + xs =~= xs);
+    assert(p.frames.take(p.frames.len() as int) =~= p.frames);
+    reveal(took_first);
+}
+
+/// The pipeline and TLS had left it open, and the pump's close moved no step of loss recovery.
+#[verifier::spinoff_prover]
+proof fn lemma_app_open(old: SpecQuicServer, d: Seq<u8>, path: PathId, now: u64, r: SpecRand, new: SpecQuicServer, ev: Seq<AppEvent>, s1: SpecQuicServer,
+    s2: SpecQuicServer, s2b: SpecQuicServer, s3: SpecQuicServer, s3c: SpecQuicServer)
+    requires
+        receive_mid_kp(old, d, path, now, r, new, ev, s1, s2, s2b, s3, s3c),
+        old.h3s.conn.v_phase_spec() is Open,
+        new.h3s.conn.v_phase_spec() is Closing,
+        new.h3s.conn.v_close_spec() matches Some((app, _, _)) && app,
+    ensures
+        s3.h3s.conn.v_phase_spec() is Open,
+        new.log == s3.log,
+        new.h3s.conn.ld == s3.h3s.conn.ld,
+{
+    crate::closing_read::lemma_receive_plain(old, d, path, now, r, new, ev, s1, s2, s2b, s3, s3c);
+    let m = SpecQuicServer { stash: new.stash, ..s3c };
+    assert(s3c.h3s.conn.v_phase_spec() is Open && new.h3s.conn.ld == s3c.h3s.conn.ld && new.log == s3c.log) by {
+        reveal(h3s_step_pump);
+    }
 }
 
 } // verus!

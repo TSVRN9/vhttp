@@ -44,7 +44,7 @@ use quic::recv_stream::event_views;
 #[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
 use quic::rfc_conn::{lemma_closed_retires, lemma_drained_closed, lemma_logged_between, pkt_closes, pkt_retires};
 #[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
-use quic::rfc_resets::{reset_told, told_alone, reset_told_on, told_alone_on};
+use quic::rfc_resets::{reset_told, told_alone, reset_told_on, told_alone_on, token_held};
 #[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
 use quic::rfc_tokens::token_told;
 use tls::flight::Level;
@@ -77,7 +77,8 @@ pub open spec fn drained_by(o: SpecConn, n: SpecConn, t: Option<Seq<u8>>) -> boo
     &&& conn_ended_less(o, n)
     // RFC 9000 §10: a call that hears ends a connection with no word only when it has nowhere left to send
     &&& n.v_phase_spec() is Closed && (o.v_phase_spec() is Closed ==> conn_stranded(o)) ==> conn_stranded(n)
-    &&& n.v_phase_spec() is Draining && !(o.v_phase_spec() is Draining) ==> peer_closed(o, n) || (t matches Some(x) && token_told(n.rx_log, x))
+    &&& n.v_phase_spec() is Draining && !(o.v_phase_spec() is Draining) ==> peer_closed(o, n) || (t matches Some(x) && token_told(n.rx_log, x)
+        && token_held(n, x))
     &&& o.v_phase_spec() is Open ==> {
         &&& n.v_phase_spec() is Closing ==> n.v_close_spec() is Some
         &&& quiet(n) ==> peer_closed(o, n) || (t matches Some(x) && reset_told(n, x))
@@ -97,6 +98,11 @@ pub proof fn lemma_drained_trans(a: SpecConn, b: SpecConn, c: SpecConn, t: Optio
     ensures
         drained_by(a, c, t),
 {
+    if b.v_phase_spec() is Draining && !(a.v_phase_spec() is Draining) && !peer_closed(a, b) {
+        lemma_unfold_v_out_log(b);
+        lemma_unfold_v_out_log(c);
+        quic::rfc_resets::lemma_token_held_logs(b, c, t->Some_0);
+    }
 }
 
 pub(crate) proof fn lemma_drained_more(a: SpecConn, b: SpecConn, t: Option<Seq<u8>>)

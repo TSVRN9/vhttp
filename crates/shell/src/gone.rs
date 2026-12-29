@@ -93,14 +93,14 @@ pub struct Else {
     pub drains: bool,
 }
 
-/// The connection `c`, that is not open, is kept until `d` at least, unless it can send no more, its path failed (`x.timed`), or the client
-/// said that it has no state left (§10.3.1: the draining period is then counted anew, but not of one that drains, `x.drains`).
+/// The connection `c`, that is not open, is kept until `d` at least, unless it can send no more or its path failed (`x.timed`). A reset token of
+/// the client's does not cut the period (§10.3.1; `quic::lifecycle::shut_went`).
 pub open spec fn kept_till(h: Seq<Ev>, now: u64, x: Else, c: SpecConn, d: int) -> bool {
     let ph = c.v_phase_spec();
     &&& !(ph is Open)
     &&& x.drains ==> !(ph is Closing)
-    &&& ph is Closing || ph is Draining && (x.drains || !token_end(h, c)) ==> (c.lc.lc.deadline_spec() matches Some(t) && (d <= t || t == u64::MAX))
-    &&& ph is Closed ==> d <= now || token_end(h, c) && !x.drains || spent_all(c.out_log) || x.timed || now == u64::MAX
+    &&& ph is Closing || ph is Draining ==> (c.lc.lc.deadline_spec() matches Some(t) && (d <= t || t == u64::MAX))
+    &&& ph is Closed ==> d <= now || spent_all(c.out_log) || x.timed || now == u64::MAX
 }
 
 /// The connection's state is one that `h` and `x` tell the reasons for, at the time `now`.
@@ -131,10 +131,10 @@ pub open spec fn over_told(h: Seq<Ev>, now: u64, x: Else, c: SpecConn) -> bool {
 /// A timer at `now` that closes `a` for good by itself: the idle timeout or the handshake's deadline, or the path it sends on failed.
 pub open spec fn timer_alone(a: SpecConn, now: u64) -> bool {
     ||| a.v_phase_spec() is Open && a.v_deadline_passed(clamped(now, a.now))
-    ||| !(a.v_phase_spec() is Closed) && expired(a.paths.paths.path(a.paths.paths.active_spec()), clamped(now, a.now), a.v_pto_spec())
+    ||| !(a.v_phase_spec() is Closed) && expired(a.paths.paths.path(a.paths.paths.active_spec()), clamped(now, a.now))
 }
 
-proof fn lemma_held_same(a: SpecQuicServer, b: SpecQuicServer)
+pub(crate) proof fn lemma_held_same(a: SpecQuicServer, b: SpecQuicServer)
     requires
         qs_paths_same(a, b),
     ensures
@@ -216,9 +216,6 @@ pub proof fn lemma_state_later(h: Seq<Ev>, now: u64, x: Else, h2: Seq<Ev>, now2:
         state_told(h2, now2, x2, c),
 {
     reveal(state_told);
-    if c.v_phase_spec() is Draining && token_end(h2, c) && !token_end(h, c) {
-        assert(x2.till matches Some(d) ==> kept_till(h2, now2, x2, c, d));
-    }
     if token_end(h, c) {
         let (n, y) = choose|n: int, y: Seq<u8>| 0 <= n < h.len() && #[trigger] ends_with(h[n], y) && #[trigger] token_told(c.rx_log, y);
         assert(h2[n] == h2.take(h.len() as int)[n]);
