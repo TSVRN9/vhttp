@@ -329,3 +329,43 @@ fn a_closing_connection_reverts_when_the_validation_fails() {
     feed(&mut t, 1, vec![Frame::Ping], 100 * MS + THREE + MS);
     assert_eq!((t.c.phase(), t.out.last().unwrap().1), (Phase::Closing, 0));
 }
+
+/// The client's path 1 is validated in small datagrams, and `rounds` challenges of 1200 bytes there have no answer in time, the client going on
+/// to use it (§8.2.4, §14.2). Then the answer to the first of them comes. The path the server is on afterwards, the client using path 1.
+fn late_answer_to_the_first_full_challenge(rounds: u64) -> PathId {
+    let mut t = open();
+    let id = t.ids[0].clone();
+    t.send_len(1, &id, vec![Frame::Ping], 100 * MS, 60);
+    let (_, _, small) = t.asked(1);
+    // (a gap in the numbers: `rnd` of two neighbours overlaps, and the data of each challenge must be its own)
+    t.pn += 5;
+    t.send(1, &id, vec![Frame::PathResponse(small)], 110 * MS);
+    let (sent, pn, first) = t.asked(1);
+    assert_eq!(sent, 110 * MS);
+    assert!(first != small);
+    let at = t.out.iter().position(|o| o.2 == pn && o.1 == 1).unwrap();
+    assert!(t.lens[t.lens.len() - t.out.len() + at] >= 1200);
+    let mut now = 110 * MS + 2 * THREE;
+    t.wait(now);
+    assert_eq!(t.c.active_path(), 0);
+    for _ in 1..rounds {
+        let before = t.asked(1).2;
+        t.send(1, &id, vec![Frame::Ping], now);
+        assert!(t.asked(1).2 != before);
+        now += 2 * THREE;
+        t.wait(now);
+    }
+    t.send(1, &id, vec![Frame::PathResponse(first)], now + MS);
+    t.send(1, &id, vec![Frame::Ping], now + 2 * MS);
+    assert_eq!(t.c.phase(), Phase::Open);
+    t.c.active_path()
+}
+
+/// An answer to a challenge given up is taken while the path keeps it (§8.2.3): eight are kept (`path::MAX_PAST`). After nine the answer to the
+/// first is dropped, and the path stays without its 1200 bytes, though the client has answered a challenge in a datagram of that size there.
+/// `master::carried_full` counts that answer, so `master::too_small` does not hold of the path the server will not move to (row mm-path-act).
+#[test]
+fn an_answer_to_a_challenge_no_longer_kept_is_not_taken() {
+    assert_eq!(late_answer_to_the_first_full_challenge(8), 1);
+    assert_eq!(late_answer_to_the_first_full_challenge(9), 0);
+}
