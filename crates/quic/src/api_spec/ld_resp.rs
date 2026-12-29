@@ -193,13 +193,14 @@ pub proof fn lemma_pkt_moved(o: LdRun, m: LdRun, n: LdRun, a: Paths, p: Paths, b
 // ---- A datagram, packet by packet ----------------------------------------------------------------------------------------
 
 /// What a datagram does between the packets it processes (its path counted or added, a packet dropped, the validations started
-/// after them): recovery takes only steps of no frame, the table what a packet of no frames may (`paths_took`), no path goes, and
-/// a datagram on a path the table has adds none.
+/// after them): recovery takes only steps of no frame, the table what a packet of no frames may (`paths_took`), no path goes,
+/// a datagram on a path the table has adds none, and one that adds its path began recovery's estimator for it (RFC 9002 A.1).
 pub open spec fn gap(o: LdRun, n: LdRun, a: Paths, b: Paths, hs: PathId, path: PathId) -> bool {
     &&& ld_idle(o, n)
     &&& paths_took(a, b, hs, path, Seq::empty())
     &&& forall|q: PathId| #[trigger] a.has(q) ==> b.has(q)
     &&& a.has(path) ==> b.ids() == a.ids()
+    &&& !a.has(path) && b.has(path) ==> super::ld_begun::slot_begun(n, super::evict::path_slot(path))
 }
 
 /// What the gate and the record say of a packet processed: an Initial or Handshake packet came on the handshake's path, its
@@ -284,6 +285,9 @@ pub proof fn lemma_gap_cat(o: LdRun, m: LdRun, n: LdRun, a: Paths, p: Paths, b: 
     let e = Seq::<SpecFrame>::empty();
     crate::conn::lemma_took_cat(a, p, b, hs, path, e, e);
     assert(e + e =~= e);
+    if !a.has(path) && p.has(path) {
+        super::ld_begun::lemma_begun_idle(m, n, super::evict::path_slot(path));
+    }
 }
 
 /// A gap before a packet is one with the packet's own.

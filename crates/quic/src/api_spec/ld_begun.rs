@@ -42,6 +42,32 @@ pub proof fn lemma_begun_grew(o: LdRun, n: LdRun, z: PathId)
     }
 }
 
+/// Steps of no frame keep what began.
+pub proof fn lemma_begun_idle(o: LdRun, n: LdRun, z: PathId)
+    requires
+        slot_begun(o, z),
+        super::ld_frames::ld_idle(o, n),
+    ensures
+        slot_begun(n, z),
+{
+    reveal(super::ld_frames::ld_idle);
+    if o.first != z {
+        let i = choose|i: int| 0 <= i < o.steps.len() && begins((#[trigger] o.steps[i]).act, z);
+        assert(n.steps.take(o.steps.len() as int)[i] == o.steps[i]);
+        assert(begins(n.steps[i].act, z));
+    }
+}
+
+/// The step that starts a path begins it.
+pub proof fn lemma_begun_one(o: LdRun, n: LdRun, z: PathId)
+    requires
+        did_one(o, n, LdAct::Path { q: z }),
+    ensures
+        slot_begun(n, z),
+{
+    assert(begins(n.steps[n.steps.len() - 1].act, z));
+}
+
 /// No step takes a slot away, and one that begins it leaves it.
 #[verifier::spinoff_prover]
 proof fn lemma_step_slot(a: LdState, act: LdAct, b: LdState, z: PathId)

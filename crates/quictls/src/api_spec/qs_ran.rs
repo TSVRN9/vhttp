@@ -492,6 +492,8 @@ proof fn lemma_may_cat(o: LdRun, m: LdRun, n: LdRun, a: Paths, q: Paths, t: Path
     lemma_idle_cat(o, m, n);
     if gap(o, m, a, q, hs, path) && gap(m, n, q, t, hs, path) {
         lemma_gap_cat(o, m, n, a, q, t, hs, path);
+    } else if gap(o, m, a, q, hs, path) && !a.has(path) && q.has(path) {
+        quic::api_spec::ld_begun::lemma_begun_idle(m, n, quic::api_spec::evict::path_slot(path));
     }
 }
 
