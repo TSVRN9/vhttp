@@ -434,6 +434,7 @@ proof fn lemma_untaken_mid(a: SpecConn, m: SpecConn, path: PathId, len: usize, r
         rx.packets.len() == 0 || m.rx_log.len() == a.rx_log.len() ==> {
             &&& m.v_phase_spec() is Open
             &&& m.v_reset_matches(rx.reset_tail->Some_0) == a.v_reset_matches(rx.reset_tail->Some_0)
+            &&& m.v_reset_matches_on(rx.reset_tail->Some_0, path) == a.v_reset_matches_on(rx.reset_tail->Some_0, path)
             &&& m.rx_log == a.rx_log
             &&& m.v_close_spec() is None
         },
