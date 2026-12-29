@@ -179,23 +179,32 @@ pub(crate) proof fn lemma_late_sender(h: Seq<Ev>, cfg: SpecConfig, run: Seq<Spec
     k
 }
 
+/// What the lives of views `k` and `k + 1` are to that of view `i`. Opaque, as `logged_by`.
+#[verifier::opaque]
+pub open spec fn lives_at(run: Seq<SpecServer>, units: Seq<Unit>, k: int, i: int, c: ConnId, j: int) -> bool {
+    &&& led_of(run, units, k).0.who[c] == j
+    &&& led_of(run, units, k).0.ls[j].acts.is_prefix_of(led_of(run, units, i).0.ls[j].acts)
+    &&& led_of(run, units, k + 1).0.ls[j].acts.is_prefix_of(led_of(run, units, i).0.ls[j].acts)
+    &&& sent_log(run[k].slots[c].q) == sents(led_of(run, units, k).0.ls[j].acts)
+    &&& sent_log(run[k + 1].slots[c].q) == sents(led_of(run, units, k + 1).0.ls[j].acts)
+    &&& sent_log(run[k].slots[c].q).len() == run[k].slots[c].q.h3s.conn.v_out_log().len()
+    &&& sent_log(run[k + 1].slots[c].q).len() == run[k + 1].slots[c].q.h3s.conn.v_out_log().len()
+}
+
 /// The lives of views `k` and `k + 1`, and what they sent.
 #[verifier::spinoff_prover]
-pub(crate) proof fn lemma_late_lives(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ts: Seq<Life>, k: int, i: int, c: ConnId, j: int)
+pub(crate) proof fn lemma_late_lives(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ts: Seq<Life>, k: int, i: int, c: ConnId, j: int, d: int)
     requires
         run_told(h, cfg, run, units, ts),
         server_ok_run(h, cfg, run, units),
-        0 <= k < i < units.len(),
-        stays(run, c, k, i),
+        i < units.len(),
+        logged_by(run, k, i, c, d),
         led_of(run, units, i).0.who[c] == j,
     ensures
-        led_of(run, units, k).0.who[c] == j,
-        led_of(run, units, k).0.ls[j].acts.is_prefix_of(led_of(run, units, i).0.ls[j].acts),
-        led_of(run, units, k + 1).0.ls[j].acts.is_prefix_of(led_of(run, units, i).0.ls[j].acts),
-        sent_log(run[k].slots[c].q) == sents(led_of(run, units, k).0.ls[j].acts),
-        sent_log(run[k + 1].slots[c].q) == sents(led_of(run, units, k + 1).0.ls[j].acts),
+        lives_at(run, units, k, i, c, j),
 {
     hide(server_ok_run);
+    reveal(logged_by);
     assert(run[k].slots.contains_key(c));
     assert(stays(run, c, k + 1, i));
     assert(run[k + 1].slots.contains_key(c));
@@ -205,6 +214,43 @@ pub(crate) proof fn lemma_late_lives(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecS
     lemma_led_on(h, cfg, run, units, ts, k + 1, i, c, j);
     lemma_late_log(h, cfg, run, units, k, c);
     lemma_late_log(h, cfg, run, units, k + 1, c);
+    assert(lives_at(run, units, k, i, c, j)) by {
+        reveal(lives_at);
+    }
+}
+
+/// Act `na` of view `i`'s acts, that sent datagram `d`, is one that unit `k` added.
+#[verifier::spinoff_prover]
+pub(crate) proof fn lemma_late_between(run: Seq<SpecServer>, units: Seq<Unit>, k: int, i: int, c: ConnId, j: int, na: int, d: int)
+    requires
+        lives_at(run, units, k, i, c, j),
+        logged_by(run, k, i, c, d),
+        ({
+            let a = led_of(run, units, i).0.ls[j].acts;
+            &&& 0 <= na < a.len() && a[na] is Sent
+            &&& d == sents(a.take(na)).len()
+        }),
+    ensures
+        ({
+            let a = led_of(run, units, i).0.ls[j].acts;
+            let (b0, b) = (led_of(run, units, k).0.ls[j].acts, led_of(run, units, k + 1).0.ls[j].acts);
+            &&& led_of(run, units, k).0.who[c] == j
+            &&& b.is_prefix_of(a) && b0.len() <= na < b.len()
+            &&& a.take(na) == b.take(na) && b[na] == a[na]
+            &&& sent_log(run[k + 1].slots[c].q) == sents(b) && d < sents(b).len()
+        }),
+{
+    reveal(lives_at);
+    reveal(logged_by);
+    let a = led_of(run, units, i).0.ls[j].acts;
+    let (b0, b) = (led_of(run, units, k).0.ls[j].acts, led_of(run, units, k + 1).0.ls[j].acts);
+    lemma_late_index(a, b0, b, na, d);
+    assert(b[na] == a[na]) by {
+        assert(a.take(b.len() as int)[na] == b[na]);
+    }
+    assert(a.take(na) =~= b.take(na)) by {
+        assert(a.take(b.len() as int) =~= b);
+    }
 }
 
 /// The first close, in the run's acts `a` of the life: unit `k` of slot `c` sent it, datagram `d`.
@@ -225,16 +271,12 @@ pub(crate) proof fn lemma_late_at_time(h: Seq<Ev>, cfg: SpecConfig, run: Seq<Spe
 {
     hide(server_ok_run);
     hide(run_ok);
-    reveal(logged_by);
     let a = led_of(run, units, i).0.ls[j].acts;
     lemma_late_dgram(h, a, na, d);
-    lemma_late_lives(h, cfg, run, units, ts, k, i, c, j);
-    let (b0, b) = (led_of(run, units, k).0.ls[j].acts, led_of(run, units, k + 1).0.ls[j].acts);
-    lemma_late_index(a, b0, b, na, d);
+    lemma_late_lives(h, cfg, run, units, ts, k, i, c, j, d);
+    lemma_late_between(run, units, k, i, c, j, na, d);
+    reveal(logged_by);
     lemma_turn_step(h, cfg, run, units, ts, k, c, j, na);
-    assert(a.take(na) =~= b.take(na)) by {
-        assert(a.take(b.len() as int) =~= b);
-    }
 }
 
 /// The first close, in the run's acts `a` of the life: unit `k` of slot `c` sent it, datagram `d`.
@@ -255,12 +297,11 @@ pub(crate) proof fn lemma_late_is_first(h: Seq<Ev>, cfg: SpecConfig, run: Seq<Sp
 {
     hide(server_ok_run);
     hide(run_ok);
-    reveal(logged_by);
     let a = led_of(run, units, i).0.ls[j].acts;
     lemma_late_dgram(h, a, na, d);
-    lemma_late_lives(h, cfg, run, units, ts, k, i, c, j);
-    let (b0, b) = (led_of(run, units, k).0.ls[j].acts, led_of(run, units, k + 1).0.ls[j].acts);
-    lemma_late_index(a, b0, b, na, d);
+    lemma_late_lives(h, cfg, run, units, ts, k, i, c, j, d);
+    lemma_late_between(run, units, k, i, c, j, na, d);
+    let b = led_of(run, units, k + 1).0.ls[j].acts;
     lemma_late_choice(h, run[k + 1].slots[c].q, a, b, na, d, app, code);
 }
 

@@ -1205,6 +1205,7 @@ pub(crate) proof fn lemma_late_sent(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecSe
         reveal(late_end_unit);
     }
     let s = lemma_late_first(h, cfg, run, units, i, k, c, d, app, code);
+    reveal(first_given);
     lemma_late_order(h, cfg, run, units, m, i, k, c);
     s
 }
@@ -1227,6 +1228,15 @@ pub(crate) proof fn lemma_late_order(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecS
     }
 }
 
+/// What is known of the state `s` that first sent the close. Opaque: this is carried through lemmas near their limit.
+#[verifier::opaque]
+pub open spec fn first_given(run: Seq<SpecServer>, units: Seq<Unit>, k: int, c: ConnId, s: SpecQuicServer) -> bool {
+    &&& !(run[k + 1].slots[c].q.h3s.conn.v_phase_spec() is Open)
+    &&& conn_ld_ok(s.h3s.conn)
+    &&& undisturbed(run[k].slots[c].q.h3s.conn, s.h3s.conn)
+    &&& paths_held(run[k].slots[c].q.h3s.conn, s.h3s.conn)
+}
+
 #[verifier::spinoff_prover]
 pub(crate) proof fn lemma_late_first(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, i: int, k: int, c: ConnId, d: int, app: bool, code: u64) -> (s: SpecQuicServer)
     requires
@@ -1237,11 +1247,8 @@ pub(crate) proof fn lemma_late_first(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecS
         run[k].slots[c].q.h3s.conn.v_out_log().len() <= d < run[k + 1].slots[c].q.h3s.conn.v_out_log().len(),
         first_choice(run[k + 1].slots[c].q.h3s.conn, d, app, code),
     ensures
-        !(run[k + 1].slots[c].q.h3s.conn.v_phase_spec() is Open),
+        first_given(run, units, k, c, s),
         state_told(run[i].hist, run[i].last_now, since_to(run, units, i, c, Some(late_end(run, k, s)), None), run[i].slots[c].q.h3s.conn),
-        conn_ld_ok(s.h3s.conn),
-        undisturbed(run[k].slots[c].q.h3s.conn, s.h3s.conn),
-        paths_held(run[k].slots[c].q.h3s.conn, s.h3s.conn),
 {
     hide(unit_ok);
     hide(unit_turn);
@@ -1250,6 +1257,9 @@ pub(crate) proof fn lemma_late_first(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecS
     assert(run[k].slots.contains_key(c) && run[k + 1].slots.contains_key(c));
     let s = lemma_late_at(h, cfg, run, units, k, c, d, app, code);
     lemma_late_kept(h, cfg, run, units, k, i, c, late_end(run, k, s));
+    assert(first_given(run, units, k, c, s)) by {
+        reveal(first_given);
+    }
     s
 }
 
