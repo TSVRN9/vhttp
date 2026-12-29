@@ -899,9 +899,11 @@ pub proof fn lemma_went_count(old: SpecQuicServer, new: SpecQuicServer, t: u64)
         lemma_unrenewed_pumped(o, n, mad);
         lemma_mads_none(o, o.steps.len() as int, ack_tp_in(old.log).mad);
         assert(n.steps.len() == o.steps.len() + 1);
-        assert(lost_by(n, o.steps.len() as int, new.h3s.conn.now)) by {
+        assert(lost_right(n, o.steps.len() as int, new.h3s.conn.now)) by {
             reveal(lossless);
             reveal(lost_by);
+            reveal(quic::api_spec::ld_run::paid);
+            reveal(quic::api_spec::ld_run::timed_anew);
         }
         assert(unfired(n, o.steps.len() as int)) by {
             reveal(unfired);
