@@ -377,6 +377,9 @@ pub open spec fn local_retires(l: LocalCids, seq: u64, l2: LocalCids) -> bool {
     &&& forall|e: LocalEntry| l.active_spec().contains(e) && e.0 != seq ==> #[trigger] l2.active_spec().contains(e)
     &&& forall|e: LocalEntry| #[trigger] l2.active_spec().contains(e) ==> l.active_spec().contains(e) && e.0 != seq || e.0 >= l.next_seq_spec()
     &&& forall|s: u64| #[trigger] crate::cid::id_ended(l2, s) ==> crate::cid::id_ended(l, s) || s == seq
+    &&& forall|s: u64| #[trigger] crate::cid::id_ended(l, s) ==> crate::cid::id_ended(l2, s)
+    // the one named is in use no longer
+    &&& crate::cid::id_ended(l2, seq)
 }
 
 /// One ID issued (`LocalCids::issue`) after `m`, which `local_adds` to `l`.
@@ -414,6 +417,16 @@ pub proof fn lemma_local_adds(l: LocalCids, m: LocalCids, l2: LocalCids)
                 assert(b[i] == a[i]);
             }
             assert(crate::cid::id_ended(m, s));
+        }
+        assert forall|s: u64| #[trigger] crate::cid::id_ended(l, s) implies crate::cid::id_ended(l2, s) by {
+            assert(crate::cid::id_ended(m, s));
+            let (a, b) = (m.active_spec(), l2.active_spec());
+            if local_has_seq(b, s) {
+                let i = choose|i: int| 0 <= i < b.len() && (#[trigger] b[i]).0 == s;
+                if i < a.len() {
+                    assert(a[i] == b.drop_last()[i]);
+                }
+            }
         }
     }
     let (a, b) = (m.active_spec(), l2.active_spec());
@@ -461,6 +474,23 @@ pub proof fn lemma_local_retires(l: LocalCids, seq: u64, i: int, m: LocalCids, l
             let j = choose|j: int| 0 <= j < a.len() && (#[trigger] a[j]).0 == s;
             assert(b[if j < i { j } else { j - 1 }] == a[j]);
         }
+    }
+    assert forall|s: u64| #[trigger] crate::cid::id_ended(l, s) implies crate::cid::id_ended(l2, s) by {
+        reveal(crate::cid::ids_stay);
+        assert(!local_has_seq(m.active_spec(), s)) by {
+            if local_has_seq(m.active_spec(), s) {
+                let (a, b) = (l.active_spec(), m.active_spec());
+                let j = choose|j: int| 0 <= j < b.len() && (#[trigger] b[j]).0 == s;
+                assert(a[if j < i { j } else { j + 1 }] == b[j]);
+            }
+        }
+        assert(crate::cid::id_ended(m, s));
+    }
+    assert(crate::cid::id_ended(l2, seq)) by {
+        reveal(crate::cid::ids_stay);
+        l.lemma_wf();
+        assert(l.active_spec()[i].0 == seq);
+        assert(crate::cid::id_ended(m, seq));
     }
     let (a, b) = (l.active_spec(), m.active_spec());
     assert forall|e: LocalEntry| a.contains(e) && e.0 != seq implies #[trigger] l2.active_spec().contains(e) by {

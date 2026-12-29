@@ -137,6 +137,18 @@ pub open spec fn v_wants_id(v: SpecConn) -> bool {
     &&& v.cids.local_cids.ever_spec().len() < crate::cid::ISSUE_CAP_LIFETIME
 }
 
+/// Open and short of an ID only with the redraw armed (at the very end of the clock no wait can be added).
+#[verifier::opaque]
+pub open spec fn v_armed(v: SpecConn) -> bool {
+    v.v_phase_spec() is Open && v_wants_id(v) && v.now < u64::MAX - crate::cid::REDRAW_WAIT ==> v.redraw_at < u64::MAX
+}
+
+/// A call that leaves every connection armed that was so before it: an implication of atoms, which a chain of calls
+/// composes by itself.
+pub open spec fn v_armed_kept(o: SpecConn, n: SpecConn) -> bool {
+    v_armed(o) ==> v_armed(n)
+}
+
 /// The connection is on the same path, and could go to the same ones.
 pub open spec fn paths_stand(a: crate::path::Paths, b: crate::path::Paths) -> bool {
     &&& a.active_spec() == b.active_spec()
