@@ -409,7 +409,11 @@ impl ConnApi for Connection {
             // at most 64 bytes of the reason (`Lifecycle::enter_closing`)
             Budget::ask(b, 64);
         }
-        Connection::close(self, code, app, reason, now);
+        proof {
+            lemma_conn_cost_values();
+            crate::streams::lemma_map_costs();
+        }
+        Connection::close(self, code, app, reason, now, Tracked(b));
         proof { lemma_step_close(o, *self, code, app, reason, now); self.lemma_conn_peer_inv(); self.lemma_rx_ok(); crate::api_spec::acks::lemma_kept_pns(o.view_spec(), self.view_spec()); crate::api_spec::owed::lemma_debts_kept(o.view_spec(), self.view_spec()); lemma_op_tied(o.view_spec(), self.view_spec()); lemma_told_kept(o.view_spec(), self.view_spec()); lemma_numbered_kept(o.view_spec(), self.view_spec()); lemma_hs_kept(o.view_spec(), self.view_spec()); super::api_lemmas::lemma_held_op(o, *self); }
     }
 

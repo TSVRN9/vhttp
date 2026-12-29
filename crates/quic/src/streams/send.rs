@@ -226,6 +226,31 @@ impl Streams {
         false
     }
 
+    /// Our sending part of stream `id` was reset and none of it was ever carried (its final size is 0): the lookup and two reads.
+    pub fn part_reset_unsent_b(&self, id: u64, Tracked(bud): Tracked<&mut Budget>) -> (r: bool)
+        requires
+            self.wf(),
+            old(bud).n() >= c_find() + c_swap(),
+        ensures
+            r == (self.part_reset(id) && (self.tx_part(id) matches Some(p) && p.sent_end_spec() == 0)),
+            old(bud).n() - final(bud).n() <= c_find() + c_swap(),
+            final(bud).asked() <= old(bud).asked(),
+    {
+        let (found, Ghost(k)) = self.find_b(id, Tracked(bud));
+        if found {
+            proof {
+                lemma_part_at(*self, k as int);
+            }
+            if let Some(p) = &self.entry_b(id, Ghost(k), Tracked(bud)).send {
+                return match p.state_exec() {
+                    SendState::ResetSent | SendState::ResetRecvd => p.sent_end() == 0,
+                    _ => false,
+                };
+            }
+        }
+        false
+    }
+
     /// `part_unread`, executable: the lookup and two reads.
     pub fn part_unread_b(&self, id: u64, Tracked(bud): Tracked<&mut Budget>) -> (r: bool)
         requires
