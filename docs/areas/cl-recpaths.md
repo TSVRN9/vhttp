@@ -210,12 +210,11 @@ still in use after it. `tp_is`, `tab_home`, `apart_all` and the time are derived
 
 `ld_on` is no longer assumed. `quic::api_spec::ld_heard::theorem_heard_on_rfc9002_6_1_2` (and `ld_path::lemma_on_datagram_path`):
 a datagram's loss passes are all by the path the connection was on as it arrived. `quictls::qsg::rans::lemma_read_receive`: so of
-the whole of a `receive` on a connection that has its 1-RTT keys, `w` being the slot of its active path before the call. Of the
-`receive` of a connection that has had one path only (`paths_heard::one_slot`, `ld_path::homed`) it holds since there is no other path's
-threshold: that covers the datagrams before the 1-RTT keys and the `receive` that completes the handshake. **Not of one without the
-1-RTT keys on a connection that has had two** (not shown impossible). Neither is of the pump of a kept datagram.
+the whole of a `receive` on a connection that has its 1-RTT keys, `w` being the slot of its active path before the call. Without the
+keys `rans::lemma_read_young` has it, the refeed of the completing call included: the connection's one path is the handshake's
+(RFC 9000 §9, `held::one_path`; `paths_heard::young_dg`), so there is no second case. Not said of the pump of a kept datagram.
 
-`paths_heard` calls it from a run (`all_held`: see Step 4). `lemma_dg_of`: for a slot with its 1-RTT keys that hears a datagram on a path it has, no new path
+`paths_heard` calls it from a run (`all_held`: see Step 4). `lemma_dg_of`: for a slot that hears a datagram on a path it has, no new path
 starting (`dg_case`), `server_ok_run` and `view_all` of the view before give `Dg::runs` and `Dg::begun` (`dg_of`). `lemma_dg_next`:
 with `Dg::all_held` (`lemma_dg_held`), the unit's acts are `fits_run::roaded` of acts `a` with `view_all` and `ledger` at the view after.
 
@@ -237,8 +236,7 @@ For phase-cl-recpaths3 (pushed at a61859276):
 - `quiet_windows`: a unit that hears no datagram keeps every path's window (branch phase-cl-recpaths3 proves it);
 - `dg_held`: of each `dg_case` unit, `answers_kept` and `roads_kept` (Step 4, Wired);
 - `open_carried`: the other units that hear one (the pump of a kept datagram, with `Persist` and `Dropped`; a datagram on a new path,
-  `paths_walk::no_path`; one before the 1-RTT keys on a connection that has had two paths, not shown impossible. The `receive` that
-  completes the handshake is in `dg_case` since `one_slot`).
+  `paths_walk::no_path`). Every other delivered datagram is in `dg_case`, with or without the 1-RTT keys.
 
 A connection's first unit is proved (`paths_born::lemma_born_carried_at`): it numbers no packet, so recovery takes no ACK frame
 (`largest < next`), has nothing in flight and every window initial; its acts send nothing and name nothing.

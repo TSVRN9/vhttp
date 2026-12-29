@@ -811,6 +811,235 @@ pub proof fn lemma_read_receive(old: SpecQuicServer, d: Seq<u8>, path: PathId, n
     lemma_read_trans(old, s3, new, q);
 }
 
+/// The refeed of a datagram, as its first pass (`lemma_read_first`).
+#[verifier::spinoff_prover]
+proof fn lemma_read_refeed(a: SpecQuicServer, b: SpecQuicServer, d: Seq<u8>, path: PathId, now: u64, rand: Seq<u8>)
+    requires
+        h3s_step_refeed_kp(a.h3s, a.keys, a.kp, a.failed_lh, qs_nn(a), d, path, now, rand, b.h3s, b.kp, b.failed_lh),
+        rx_logged(a, b, d),
+        b.h3s.conn == a.h3s.conn ==> b.log == a.log || a.h3s.conn.now >= now,
+        a.h3s.conn.rs is Some,
+    ensures
+        read_on(a, b, path_slot(a.h3s.conn.paths.paths.active_spec())),
+        b.h3s.conn.v_phase_spec() is Open ==> a.h3s.conn.v_phase_spec() is Open,
+{
+    let (c0, c1) = (a.h3s.conn, b.h3s.conn);
+    let q = path_slot(c0.paths.paths.active_spec());
+    lemma_ran_refeed(a, b, d, path, now, rand);
+    assert(c1.v_phase_spec() is Open ==> c0.v_phase_spec() is Open) by {
+        reveal(ran);
+    }
+    if c1.v_phase_spec() is Open {
+        if c1 == c0 {
+            lemma_shed_refl(c0.ld);
+            quic::api_spec::ld_path::lemma_on_shed(c0.ld, c1.ld, q);
+        } else {
+            reveal(h3s_step_refeed_kp);
+            let rx = rx_of_kp(c0, seq![None, None, a.keys[2]], a.kp, a.failed_lh, qs_nn(a), d, now).0;
+            quic::api_spec::ld_path::lemma_on_datagram_path(c0, c1, path, quic::api_spec::pipe_step::again_len(c0, path, d), rx.packets, rx.error, now, rand);
+        }
+    }
+}
+
+/// The refeed is made only with the key count within its limit: past it the connection does not stay open (RFC 9001 §6.6).
+#[verifier::spinoff_prover]
+proof fn lemma_refed_within(old: SpecQuicServer, d: Seq<u8>, path: PathId, now: u64, r: SpecRand, new: SpecQuicServer, ev: Seq<AppEvent>,
+    s1: SpecQuicServer, s2: SpecQuicServer, s2b: SpecQuicServer, s3: SpecQuicServer, s3c: SpecQuicServer)
+    requires
+        receive_mid_kp(old, d, path, now, r, new, ev, s1, s2, s2b, s3, s3c),
+        !old.v_conn_spec().v_live(PacketKind::OneRtt) && s2.v_conn_spec().v_live(PacketKind::OneRtt),
+        s3c.h3s.conn.v_phase_spec() is Open,
+        new.h3s.conn.v_phase_spec() is Open,
+        crate::qsg::worn::kept_of(old),
+        crate::api_spec::qs_keyed::keyed(new),
+    ensures
+        !quic::api_spec::p4d_pipe::rx_over(s2.kp, s2.failed_lh),
+{
+    reveal(receive_mid_kp);
+    crate::qsg::worn::lemma_worn_received(old, s1, d, path, now, r.conn);
+    crate::qsg::limit::lemma_fails_glue(s1, s2);
+    assert(crate::qsg::worn::kept_of(s2)) by {
+        reveal(crate::qsg::worn::worn_on);
+        reveal(crate::qsg::limit::fails_on);
+    }
+    crate::qsg::limit::lemma_fails_refed(s2, s2b, d, path, now, r.refeed);
+    crate::qsg::limit::lemma_fails_glue(s2b, s3);
+    crate::qsg::limit::lemma_fails_trans(s2, s2b, s3);
+    let m = SpecQuicServer { stash: new.stash, ..s3c };
+    crate::qsg::limit::lemma_fails_glue(s3c, new);
+    assert(crate::qsg::limit::fails_on(s3, new)) by {
+        reveal(crate::qsg::limit::fails_on);
+        assert(s3c.kp == s3.kp && s3c.log == s3.log && s3c.failed_lh == s3.failed_lh);
+    }
+    if quic::api_spec::p4d_pipe::rx_over(s2.kp, s2.failed_lh) {
+        crate::qsg::limit::lemma_limit_ends(s2, s3, s3c, new, now);
+    }
+}
+
+/// The refeed's clock is the call's.
+#[verifier::spinoff_prover]
+proof fn lemma_refeed_clock(old: SpecQuicServer, d: Seq<u8>, path: PathId, now: u64, r: SpecRand, new: SpecQuicServer, ev: Seq<AppEvent>,
+    s1: SpecQuicServer, s2: SpecQuicServer, s2b: SpecQuicServer, s3: SpecQuicServer, s3c: SpecQuicServer)
+    requires
+        receive_mid_kp(old, d, path, now, r, new, ev, s1, s2, s2b, s3, s3c),
+        !old.v_conn_spec().v_live(PacketKind::OneRtt) && s2.v_conn_spec().v_live(PacketKind::OneRtt),
+        s2.h3s.conn.v_phase_spec() is Open,
+    ensures
+        s2b.h3s.conn == s2.h3s.conn ==> s2b.log == s2.log || s2.h3s.conn.now >= now,
+{
+    assert(h3s_step_receive_kp(old.h3s, old.keys, old.kp, old.failed_lh, qs_nn(old), d, path, now, r.conn, s1.h3s, s1.kp, s1.failed_lh)
+        && v_fed_kept(s2.h3s.conn, s1.h3s.conn)) by {
+        reveal(receive_mid_kp);
+    }
+    lemma_ran_first(old, s1, d, path, now, r.conn);
+    lemma_ran_fed(s1, s2, now);
+    assert(s2.h3s.conn.now == clamped(now, old.h3s.conn.now)) by {
+        reveal(ran);
+    }
+}
+
+/// The refeed of a `receive` that leaves one path only, `z`, by the threshold of the path the connection was on before it.
+#[verifier::spinoff_prover]
+proof fn lemma_read_again(old: SpecQuicServer, d: Seq<u8>, path: PathId, now: u64, r: SpecRand, new: SpecQuicServer, ev: Seq<AppEvent>,
+    s1: SpecQuicServer, s2: SpecQuicServer, s2b: SpecQuicServer, s3: SpecQuicServer, s3c: SpecQuicServer, z: PathId)
+    requires
+        receive_step(old, d, path, now, r, new, ev),
+        receive_mid_kp(old, d, path, now, r, new, ev, s1, s2, s2b, s3, s3c),
+        !old.v_conn_spec().v_live(PacketKind::OneRtt) && s2.v_conn_spec().v_live(PacketKind::OneRtt),
+        old.h3s.conn.paths.paths.wf(),
+        crate::qsg::worn::kept_of(old),
+        crate::api_spec::qs_keyed::keyed(new),
+        s3c.h3s.conn.v_phase_spec() is Open,
+        new.h3s.conn.v_phase_spec() is Open,
+        s2.h3s.conn.v_phase_spec() is Open ==> s2.h3s.conn.rs is Some,
+        forall|x: PathId| #[trigger] new.h3s.conn.paths.paths.has(x) ==> x == z,
+    ensures
+        read_on(s2, s3, path_slot(old.h3s.conn.paths.paths.active_spec())),
+        s3.h3s.conn.v_phase_spec() is Open ==> s2.h3s.conn.v_phase_spec() is Open,
+{
+    let q = path_slot(old.h3s.conn.paths.paths.active_spec());
+    lemma_read_at_mid(old, d, path, now, r, new, ev, s1, s2, s2b, s3, s3c, z);
+    assert(h3s_step_refeed_kp(s2.h3s, s2.keys, s2.kp, s2.failed_lh, qs_nn(s2), d, path, now, r.refeed, s2b.h3s, s2b.kp, s2b.failed_lh)
+        && rx_logged(s2, s2b, d)
+        && (exists|ok: bool, w: SpecQuicServer, wb: Seq<u8>| #[trigger] qs_ensures_feed(s2b, s3, Level::OneRtt, now, r, true,
+            feed_max(d), ok, w, wb)) && qs_kp_glue(s2b, s3)) by {
+        reveal(receive_mid_kp);
+    }
+    assert(s2b.h3s.conn == s2.h3s.conn ==> s2b.log == s2.log || s2.h3s.conn.now >= now) by {
+        lemma_refeed_clock(old, d, path, now, r, new, ev, s1, s2, s2b, s3, s3c);
+    }
+    lemma_read_refeed(s2, s2b, d, path, now, r.refeed);
+    lemma_read_fed(s2b, s3, q);
+    lemma_read_trans(s2, s2b, s3, q);
+}
+
+/// The state between the two passes has its path in the table.
+#[verifier::spinoff_prover]
+proof fn lemma_mid_has(v: SpecQuicServer)
+    requires
+        crate::api_spec::qs_second::mid_sound(v),
+        v.h3s.conn.v_phase_spec() is Open,
+        !quic::api_spec::p4d_pipe::rx_over(v.kp, v.failed_lh),
+    ensures
+        v.h3s.conn.paths.paths.has(v.h3s.conn.paths.paths.active_spec()),
+{
+    assert(quic::api::conn::conn_inv(v.v_conn_spec())) by {
+        reveal(crate::api_spec::qs_second::mid_sound);
+        reveal(crate::api_spec::qs_second::sound_here);
+    }
+    assert(v.v_conn_spec() == v.h3s.conn);
+    lemma_conn_has(v.v_conn_spec());
+}
+
+proof fn lemma_conn_has(c: SpecConn)
+    requires
+        quic::api::conn::conn_inv(c),
+    ensures
+        c.paths.paths.has(c.paths.paths.active_spec()),
+{
+    reveal(quic::api::conn::conn_inv);
+    c.paths.paths.lemma_wf();
+}
+
+/// Between the two passes of such a call the connection is on the path it was on before it (RFC 9000 §9).
+#[verifier::spinoff_prover]
+proof fn lemma_read_at_mid(old: SpecQuicServer, d: Seq<u8>, path: PathId, now: u64, r: SpecRand, new: SpecQuicServer, ev: Seq<AppEvent>,
+    s1: SpecQuicServer, s2: SpecQuicServer, s2b: SpecQuicServer, s3: SpecQuicServer, s3c: SpecQuicServer, z: PathId)
+    requires
+        receive_step(old, d, path, now, r, new, ev),
+        receive_mid_kp(old, d, path, now, r, new, ev, s1, s2, s2b, s3, s3c),
+        !old.v_conn_spec().v_live(PacketKind::OneRtt) && s2.v_conn_spec().v_live(PacketKind::OneRtt),
+        old.h3s.conn.paths.paths.wf(),
+        crate::qsg::worn::kept_of(old),
+        crate::api_spec::qs_keyed::keyed(new),
+        s2.h3s.conn.v_phase_spec() is Open,
+        s3c.h3s.conn.v_phase_spec() is Open,
+        new.h3s.conn.v_phase_spec() is Open,
+        forall|x: PathId| #[trigger] new.h3s.conn.paths.paths.has(x) ==> x == z,
+    ensures
+        s2.h3s.conn.paths.paths.active_spec() == old.h3s.conn.paths.paths.active_spec(),
+{
+    lemma_refed_within(old, d, path, now, r, new, ev, s1, s2, s2b, s3, s3c);
+    assert(crate::api_spec::qs_second::mid_sound(s2)) by {
+        reveal(receive_mid_kp);
+    }
+    lemma_mid_has(s2);
+    let p2 = s2.h3s.conn.paths.paths;
+    crate::qsg::paths::lemma_paths_kept_refed(old, d, path, now, r, new, ev, s1, s2, s2b, s3, s3c);
+    let p0 = old.h3s.conn.paths.paths;
+    p0.lemma_wf();
+    crate::qsg::paths::lemma_paths_receive(old, d, path, now, r, new, ev);
+    assert(new.h3s.conn.paths.paths.has(p0.active_spec()));
+    assert(new.h3s.conn.paths.paths.has(p2.active_spec()));
+}
+
+/// `receive` on a connection that has had one path only after it, without the 1-RTT keys or with them: RFC 9002 §6.1.2's time
+/// threshold is that of the path the connection was on before the datagram, the refeed's passes too.
+#[verifier::spinoff_prover]
+pub proof fn lemma_read_young(old: SpecQuicServer, d: Seq<u8>, path: PathId, now: u64, r: SpecRand, new: SpecQuicServer, ev: Seq<AppEvent>, z: PathId)
+    requires
+        receive_step(old, d, path, now, r, new, ev),
+        old.h3s.conn.rs is Some,
+        old.h3s.conn.paths.paths.wf(),
+        crate::qsg::worn::kept_of(old),
+        !old.v_conn_spec().v_live(PacketKind::OneRtt),
+        forall|x: PathId| #[trigger] new.h3s.conn.paths.paths.has(x) ==> x == z,
+    ensures
+        read_on(old, new, path_slot(old.h3s.conn.paths.paths.active_spec())),
+{
+    let q = path_slot(old.h3s.conn.paths.paths.active_spec());
+    if new.h3s.conn.v_phase_spec() is Open {
+        assert(crate::api_spec::qs_keyed::keyed(new)) by {
+            reveal(receive_step);
+        }
+        assert(exists|s1: SpecQuicServer, s2: SpecQuicServer, s2b: SpecQuicServer, s3: SpecQuicServer,
+            s3c: SpecQuicServer| #[trigger] receive_mid_kp(old, d, path, now, r, new, ev, s1, s2, s2b, s3, s3c)) by {
+            reveal(receive_step);
+        }
+        let (s1, s2, s2b, s3, s3c) = choose|s1: SpecQuicServer, s2: SpecQuicServer, s2b: SpecQuicServer, s3: SpecQuicServer,
+            s3c: SpecQuicServer| #[trigger] receive_mid_kp(old, d, path, now, r, new, ev, s1, s2, s2b, s3, s3c);
+        assert(h3s_step_receive_kp(old.h3s, old.keys, old.kp, old.failed_lh, qs_nn(old), d, path, now, r.conn, s1.h3s, s1.kp, s1.failed_lh)
+            && v_fed_kept(s2.h3s.conn, s1.h3s.conn) && qs_aead_close(s3, s3c, now)
+            && qs_ensures_settle(SpecQuicServer { stash: new.stash, ..s3c }, new, Seq::empty(), ev)) by {
+            reveal(receive_mid_kp);
+        }
+        lemma_read_first(old, s1, d, path, now, r.conn);
+        lemma_read_fed(s1, s2, q);
+        lemma_read_trans(old, s1, s2, q);
+                if s2.v_conn_spec().v_live(PacketKind::OneRtt) {
+            assert(s3.h3s.conn.v_phase_spec() is Open && s3c.h3s.conn.v_phase_spec() is Open);
+            lemma_read_again(old, d, path, now, r, new, ev, s1, s2, s2b, s3, s3c, z);
+            lemma_read_trans(old, s2, s3, q);
+        } else {
+            assert(s3 == s2) by {
+                reveal(receive_mid_kp);
+            }
+        }
+        lemma_read_settle(s3, s3c, SpecQuicServer { stash: new.stash, ..s3c }, new, now, Seq::empty(), ev, q);
+        lemma_read_trans(old, s3, new, q);
+    }
+}
+
 // ---- recovery and the path table together (row mm-rec-paths) ---------------------------------------------------------------
 
 /// The passes keep the handshake's path.
