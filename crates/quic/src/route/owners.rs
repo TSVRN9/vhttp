@@ -1306,6 +1306,106 @@ proof fn lemma_two_steps(a: Seq<u32>, b: Seq<u32>, c: Seq<u32>, u: Seq<int>, i: 
 }
 
 // ---- insertion and removal ----
+/// What the recursion into one side of a node asks, and what the key at the node says of the other.
+proof fn lemma_ins_pre(l: Sh, i: int, r: Sh, ks: Seq<[u64; 9]>, j: int, left: bool)
+    requires
+        rising(ino(node(l, i, r)), ks),
+        !ino(node(l, i, r)).contains(j),
+        forall|x: int| 0 <= x < ino(node(l, i, r)).len() ==> ks[#[trigger] ino(node(l, i, r))[x]]@ != ks[j]@,
+    ensures
+        left ==> rising(ino(l), ks) && !ino(l).contains(j),
+        !left ==> rising(ino(r), ks) && !ino(r).contains(j),
+        left ==> forall|x: int| 0 <= x < ino(l).len() ==> ks[#[trigger] ino(l)[x]]@ != ks[j]@,
+        !left ==> forall|x: int| 0 <= x < ino(r).len() ==> ks[#[trigger] ino(r)[x]]@ != ks[j]@,
+        lex(ks[i]@, ks[j]@) != 0,
+        lex(ks[i]@, ks[j]@) > 0 ==> over(ks, i, ks[j]@),
+        lex(ks[i]@, ks[j]@) < 0 ==> under(ks, i, ks[j]@),
+{
+    let s = node(l, i, r);
+    lemma_node(l, i, r);
+    let n = ino(l).len() as int;
+    let k = ks[j]@;
+    lemma_rising_parts(ino(l), i, ino(r), ks);
+    lemma_has3(ino(l), i, ino(r));
+    assert(ino(s)[n] == i);
+    lemma_lex_eq(ks[i]@, k);
+    assert forall|x: int| 0 <= x < ino(l).len() implies ks[#[trigger] ino(l)[x]]@ != k by {
+        assert(ino(s)[x] == ino(l)[x]);
+    }
+    assert forall|x: int| 0 <= x < ino(r).len() implies ks[#[trigger] ino(r)[x]]@ != k by {
+        assert(ino(s)[n + 1 + x] == ino(r)[x]);
+    }
+}
+
+/// An insertion in one side leaves the other held, and the slots distinct.
+proof fn lemma_ins_mid(l: Sh, i: int, r: Sh, x: Sh, ks: Seq<[u64; 9]>, j: int, p: int, left: bool, a: Seq<u32>, b: Seq<u32>)
+    requires
+        rising(ino(node(l, i, r)), ks),
+        !ino(node(l, i, r)).contains(j),
+        rep(if left { r } else { l }, a),
+        0 <= p <= ino(if left { l } else { r }).len(),
+        ino(x) == ino(if left { l } else { r }).insert(p, j),
+        framed(a, b, ino(x)),
+    ensures
+        rep(if left { r } else { l }, b),
+        nd(if left { ino(x) + seq![i] + ino(r) } else { ino(l) + seq![i] + ino(x) }),
+{
+    let o = if left { l } else { r };
+    let other = if left { r } else { l };
+    lemma_node(l, i, r);
+    lemma_rising_nd(ino(node(l, i, r)), ks);
+    lemma_nd_parts(ino(l), i, ino(r));
+    lemma_has3(ino(l), i, ino(r));
+    lemma_ins_side(ino(l), i, ino(r), p, j, left);
+    lemma_insert_has(ino(o), p, j);
+    assert forall|y: int| #[trigger] ino(other).contains(y) implies !ino(x).contains(y) by {
+        assert(ino(node(l, i, r)).contains(y));
+    }
+    lemma_rep_framed(other, a, b, ino(x));
+}
+
+/// An insertion in one side and the relinking above it are an insertion in the whole.
+proof fn lemma_ins_post(l: Sh, i: int, r: Sh, x: Sh, t: Sh, ks: Seq<[u64; 9]>, j: int, p: int, left: bool, a: Seq<u32>, b: Seq<u32>, c: Seq<u32>)
+    requires
+        rising(ino(node(l, i, r)), ks),
+        !ino(node(l, i, r)).contains(j),
+        balanced(node(l, i, r)),
+        cuts(ino(if left { l } else { r }), p, ks, ks[j]@),
+        ino(x) == ino(if left { l } else { r }).insert(p, j),
+        ht(if left { l } else { r }) <= ht(x) <= ht(if left { l } else { r }) + 1,
+        framed(a, b, ino(x)),
+        joined(t, b, c, if left { ino(x) + seq![i] + ino(r) } else { ino(l) + seq![i] + ino(x) }, if left { ht(x) } else { ht(l) }, if left {
+            ht(r)
+        } else {
+            ht(x)
+        }),
+        left ==> over(ks, i, ks[j]@),
+        !left ==> under(ks, i, ks[j]@),
+    ensures
+        rep(t, c),
+        balanced(t),
+        ht(node(l, i, r)) <= ht(t) <= ht(node(l, i, r)) + 1,
+        cuts(ino(node(l, i, r)), if left { p } else { ino(l).len() + 1 + p }, ks, ks[j]@),
+        ino(t) == ino(node(l, i, r)).insert(if left { p } else { ino(l).len() + 1 + p }, j),
+        framed(a, c, ino(t)),
+{
+    reveal(joined);
+    let s = node(l, i, r);
+    let k = ks[j]@;
+    let o = if left { l } else { r };
+    let q = if left { p } else { ino(l).len() + 1 + p };
+    lemma_node(l, i, r);
+    lemma_rising_nd(ino(s), ks);
+    lemma_ins_side(ino(l), i, ino(r), p, j, left);
+    lemma_insert_has(ino(s), q, j);
+    lemma_two_steps(a, b, c, ino(x), i, ino(if left { r } else { l }), ino(s).insert(q, j), left, ino(t));
+    if left {
+        lemma_cut_left(ino(l), i, ino(r), p, ks, k);
+    } else {
+        lemma_cut_right(ino(l), i, ino(r), p, ks, k);
+    }
+}
+
 /// Links slot `j`, whose key no slot of the tree has, into it.
 #[verifier::spinoff_prover]
 fn ins(lk: &mut Vec<u32>, keys: &Vec<[u64; 9]>, cur: usize, j: usize, Ghost(s): Ghost<Sh>, Tracked(bud): Tracked<&mut Budget>) -> (res: (usize, Ghost<Sh>, Ghost<int>))
@@ -1333,9 +1433,11 @@ fn ins(lk: &mut Vec<u32>, keys: &Vec<[u64; 9]>, cur: usize, j: usize, Ghost(s): 
         old(bud).n() - (16 * ht(s) + 4) <= final(bud).n() <= old(bud).n(),
     decreases s,
 {
-    reveal(joined);
     let ghost lk0 = lk@;
     let ghost k = keys@[j as int]@;
+    proof {
+        lemma_some(s, lk@);
+    }
     if cur == CAP {
         let t = mk(lk, CAP, j, CAP, Ghost(Sh::Nil), Ghost(Sh::Nil), Tracked(bud));
         proof {
@@ -1347,77 +1449,40 @@ fn ins(lk: &mut Vec<u32>, keys: &Vec<[u64; 9]>, cur: usize, j: usize, Ghost(s): 
         }
         return (j, t, Ghost(0int));
     }
-    let ghost (l, i, r) = match s {
-        Sh::Node(k, i) => (k[0], i, k[1]),
-        Sh::Nil => (Sh::Nil, 0int, Sh::Nil),
-    };
+    let (li, ri, Ghost(l), Ghost(r)) = open(lk, cur, Ghost(s));
+    let ghost i = cur as int;
     let ghost n = ino(l).len() as int;
     proof {
-        lemma_rising_parts(ino(l), i, ino(r), keys@);
-        lemma_rising_nd(ino(s), keys@);
-        lemma_nd_parts(ino(l), i, ino(r));
-        lemma_has3(ino(l), i, ino(r));
-        assert(ino(s)[n] == i);
-        lemma_lex_eq(keys@[i]@, k);
+        lemma_ins_pre(l, i, r, keys@, j as int, true);
     }
     tick(Tracked(bud), 1);
     let c = cmp(&keys[cur], &keys[j], Tracked(bud));
-    let li = left(lk, cur);
-    let ri = right(lk, cur);
     assert(c != 0);
     if c > 0 {
-        proof {
-            assert forall|x: int| 0 <= x < ino(l).len() implies keys@[#[trigger] ino(l)[x]]@ != k by {
-                assert(ino(s)[x] == ino(l)[x]);
-            }
-            assert(!ino(l).contains(j as int));
-        }
         let (a, Ghost(l2), Ghost(p)) = ins(lk, keys, li, j, Ghost(l), Tracked(bud));
-        proof {
-            lemma_ins_side(ino(l), i, ino(r), p, j as int, true);
-            assert forall|x: int| #[trigger] ino(r).contains(x) implies !ino(l2).contains(x) by {
-                lemma_insert_has(ino(l), p, j as int);
-            }
-            assert(!ino(l2).contains(i)) by {
-                lemma_insert_has(ino(l), p, j as int);
-            }
-            lemma_rep_framed(r, lk0, lk@, ino(l2));
-        }
         let ghost lk1 = lk@;
+        proof {
+            lemma_ins_mid(l, i, r, l2, keys@, j as int, p, true, lk0, lk1);
+        }
         let (t, Ghost(ts)) = join(lk, a, cur, ri, Ghost(l2), Ghost(r), Tracked(bud));
         proof {
-            lemma_insert_has(ino(s), p, j as int);
-            lemma_two_steps(lk0, lk1, lk@, ino(l2), i, ino(r), ino(s).insert(p, j as int), true, ino(ts));
-            lemma_cut_left(ino(l), i, ino(r), p, keys@, k);
+            lemma_ins_post(l, i, r, l2, ts, keys@, j as int, p, true, lk0, lk1, lk@);
         }
         (t, Ghost(ts), Ghost(p))
     } else {
         proof {
-            assert forall|x: int| 0 <= x < ino(r).len() implies keys@[#[trigger] ino(r)[x]]@ != k by {
-                assert(ino(s)[n + 1 + x] == ino(r)[x]);
-            }
-            assert(!ino(r).contains(j as int));
+            lemma_ins_pre(l, i, r, keys@, j as int, false);
         }
         let (b, Ghost(r2), Ghost(p)) = ins(lk, keys, ri, j, Ghost(r), Tracked(bud));
-        proof {
-            lemma_ins_side(ino(l), i, ino(r), p, j as int, false);
-            assert forall|x: int| #[trigger] ino(l).contains(x) implies !ino(r2).contains(x) by {
-                lemma_insert_has(ino(r), p, j as int);
-            }
-            assert(!ino(r2).contains(i)) by {
-                lemma_insert_has(ino(r), p, j as int);
-            }
-            lemma_rep_framed(l, lk0, lk@, ino(r2));
-        }
         let ghost lk1 = lk@;
-        let (t, Ghost(ts)) = join(lk, li, cur, b, Ghost(l), Ghost(r2), Tracked(bud));
-        let ghost q = n + 1 + p;
         proof {
-            lemma_insert_has(ino(s), q, j as int);
-            lemma_two_steps(lk0, lk1, lk@, ino(r2), i, ino(l), ino(s).insert(q, j as int), false, ino(ts));
-            lemma_cut_right(ino(l), i, ino(r), p, keys@, k);
+            lemma_ins_mid(l, i, r, r2, keys@, j as int, p, false, lk0, lk1);
         }
-        (t, Ghost(ts), Ghost(q))
+        let (t, Ghost(ts)) = join(lk, li, cur, b, Ghost(l), Ghost(r2), Tracked(bud));
+        proof {
+            lemma_ins_post(l, i, r, r2, ts, keys@, j as int, p, false, lk0, lk1, lk@);
+        }
+        (t, Ghost(ts), Ghost(n + 1 + p))
     }
 }
 
@@ -1488,6 +1553,7 @@ proof fn lemma_ins_side(a: Seq<int>, i: int, b: Seq<int>, p: int, j: int, left: 
 }
 
 /// What a removal of the key at `p` gives.
+#[verifier::opaque]
 spec fn removed(t: Sh, s: Sh, a: Seq<u32>, b: Seq<u32>, p: int) -> bool {
     &&& 0 <= p < ino(s).len()
     &&& rep(t, b)
@@ -1495,6 +1561,63 @@ spec fn removed(t: Sh, s: Sh, a: Seq<u32>, b: Seq<u32>, p: int) -> bool {
     &&& ht(t) <= ht(s) <= ht(t) + 1
     &&& ino(t) == ino(s).remove(p)
     &&& framed(a, b, ino(s))
+}
+
+/// Where the key to take out lies, and what the recursion into its side asks.
+proof fn lemma_unlink_pre(l: Sh, i: int, r: Sh, ks: Seq<[u64; 9]>, at: int, k: Seq<u64>)
+    requires
+        rising(ino(node(l, i, r)), ks),
+        0 <= at < ino(node(l, i, r)).len(),
+        ks[ino(node(l, i, r))[at]]@ == k,
+    ensures
+        rising(ino(l), ks),
+        rising(ino(r), ks),
+        nd(ino(l) + seq![i] + ino(r)),
+        nd(ino(r)),
+        lex(ks[i]@, k) > 0 ==> at < ino(l).len() && ks[ino(l)[at]]@ == k,
+        lex(ks[i]@, k) < 0 ==> at > ino(l).len() && at - ino(l).len() - 1 < ino(r).len() && ks[ino(r)[at - ino(l).len() - 1]]@ == k,
+        lex(ks[i]@, k) == 0 ==> at == ino(l).len(),
+{
+    let s = node(l, i, r);
+    lemma_node(l, i, r);
+    let n = ino(l).len() as int;
+    lemma_rising_parts(ino(l), i, ino(r), ks);
+    lemma_rising_nd(ino(s), ks);
+    lemma_nd_parts(ino(l), i, ino(r));
+    assert(ino(s)[n] == i);
+    lemma_lex_eq(ks[i]@, k);
+    if at < n {
+        assert(ino(s)[at] == ino(l)[at]);
+        assert(under(ks, ino(l)[at], ks[i]@));
+        lemma_lex_eq(ks[ino(l)[at]]@, ks[i]@);
+    } else if at > n {
+        assert(ino(s)[at] == ino(r)[at - n - 1]);
+        assert(over(ks, ino(r)[at - n - 1], ks[i]@));
+        lemma_lex_eq(ks[ino(r)[at - n - 1]]@, ks[i]@);
+    }
+}
+
+/// A removal in one side leaves the other held; what the relinking asks.
+proof fn lemma_unlink_mid(l: Sh, i: int, r: Sh, x: Sh, p: int, left: bool, a: Seq<u32>, b: Seq<u32>)
+    requires
+        nd(ino(l) + seq![i] + ino(r)),
+        rep(if left { r } else { l }, a),
+        removed(x, if left { l } else { r }, a, b, p),
+    ensures
+        a.len() == b.len(),
+        rep(if left { r } else { l }, b),
+        rep(x, b),
+        balanced(x),
+        ht(x) <= ht(if left { l } else { r }) <= ht(x) + 1,
+        nd(if left { ino(x) + seq![i] + ino(r) } else { ino(l) + seq![i] + ino(x) }),
+{
+    reveal(removed);
+    let o = if left { l } else { r };
+    let other = if left { r } else { l };
+    lemma_nd_parts(ino(l), i, ino(r));
+    assert forall|y: int| #[trigger] ino(other).contains(y) implies !ino(o).contains(y) by {}
+    lemma_rep_framed(other, a, b, ino(o));
+    lemma_rem_side(ino(l), i, ino(r), p, left);
 }
 
 /// A removal in one side and the relinking above it are a removal from the whole.
@@ -1511,6 +1634,7 @@ proof fn lemma_unlinked(l: Sh, i: int, r: Sh, x: Sh, t: Sh, a: Seq<u32>, b: Seq<
     ensures
         removed(t, node(l, i, r), a, c, if left { p } else { ino(l).len() + 1 + p }),
 {
+    reveal(removed);
     reveal(joined);
     let s = node(l, i, r);
     lemma_node(l, i, r);
@@ -1525,6 +1649,20 @@ proof fn lemma_unlinked(l: Sh, i: int, r: Sh, x: Sh, t: Sh, a: Seq<u32>, b: Seq<
     lemma_has3(ino(l), i, ino(r));
     assert forall|y: int| #[trigger] ino(o).contains(y) implies ino(s).contains(y) by {}
     lemma_framed_more(a, b, c, ino(o), w, ino(s));
+}
+
+/// The least of the right side, taken out, can stand over the two.
+proof fn lemma_popped(l: Sh, i: int, r: Sh, x: Sh, m: int, a: Seq<u32>, b: Seq<u32>)
+    requires
+        nd(ino(l) + seq![i] + ino(r)),
+        ino(r).len() > 0,
+        m == ino(r)[0],
+        removed(x, r, a, b, 0),
+    ensures
+        nd(ino(l) + seq![m] + ino(x)),
+{
+    reveal(removed);
+    lemma_successor(ino(l), i, ino(r), ino(x), m);
 }
 
 /// The least of the right side in place of the root.
@@ -1553,6 +1691,7 @@ proof fn lemma_root_replaced(l: Sh, i: int, r: Sh, x: Sh, m: int, t: Sh, a: Seq<
     ensures
         removed(t, node(l, i, r), a, c, ino(l).len() as int),
 {
+    reveal(removed);
     reveal(joined);
     let s = node(l, i, r);
     lemma_node(l, i, r);
@@ -1572,7 +1711,7 @@ fn pop(lk: &mut Vec<u32>, cur: usize, Ghost(s): Ghost<Sh>, Tracked(bud): Tracked
     requires
         rep(s, old(lk)@),
         cur == rt(s),
-        s is Node,
+        ht(s) > 0,
         balanced(s),
         ht(s) <= 19,
         nd(ino(s)),
@@ -1587,37 +1726,27 @@ fn pop(lk: &mut Vec<u32>, cur: usize, Ghost(s): Ghost<Sh>, Tracked(bud): Tracked
         old(bud).n() - 4 * ht(s) <= final(bud).n() <= old(bud).n(),
     decreases s,
 {
-    reveal(joined);
     let ghost lk0 = lk@;
-    let ghost (l, i, r) = match s {
-        Sh::Node(k, i) => (k[0], i, k[1]),
-        Sh::Nil => (Sh::Nil, 0int, Sh::Nil),
-    };
+    let (li, ri, Ghost(l), Ghost(r)) = open(lk, cur, Ghost(s));
+    let ghost i = cur as int;
     proof {
+        reveal(removed);
+        lemma_some(l, lk@);
         lemma_nd_parts(ino(l), i, ino(r));
-        lemma_has3(ino(l), i, ino(r));
     }
     tick(Tracked(bud), 1);
-    let li = left(lk, cur);
-    let ri = right(lk, cur);
-    proof {
-        lemma_some(l, lk@);
-    }
     if li == CAP {
         proof {
-            assert(l is Nil);
             assert(ino(s)[0] == i);
             assert(ino(r) =~= ino(s).remove(0));
         }
         return (cur, ri, Ghost(r));
     }
     let (m, a, Ghost(l2)) = pop(lk, li, Ghost(l), Tracked(bud));
-    proof {
-        assert forall|x: int| #[trigger] ino(r).contains(x) implies !ino(l).contains(x) by {}
-        lemma_rep_framed(r, lk0, lk@, ino(l));
-        lemma_rem_side(ino(l), i, ino(r), 0, true);
-    }
     let ghost lk1 = lk@;
+    proof {
+        lemma_unlink_mid(l, i, r, l2, 0, true, lk0, lk1);
+    }
     let (t, Ghost(ts)) = join(lk, a, cur, ri, Ghost(l2), Ghost(r), Tracked(bud));
     proof {
         assert(ino(s)[0] == ino(l)[0]);
@@ -1707,89 +1836,68 @@ fn unlink(lk: &mut Vec<u32>, keys: &Vec<[u64; 9]>, cur: usize, k: &[u64; 9], Gho
         old(bud).n() - 18 * ht(s) <= final(bud).n() <= old(bud).n(),
     decreases s,
 {
-    reveal(joined);
     let ghost lk0 = lk@;
-    let ghost (l, i, r) = match s {
-        Sh::Node(k, i) => (k[0], i, k[1]),
-        Sh::Nil => (Sh::Nil, 0int, Sh::Nil),
-    };
+    proof {
+        lemma_some(s, lk@);
+    }
+    let (li, ri, Ghost(l), Ghost(r)) = open(lk, cur, Ghost(s));
+    let ghost i = cur as int;
     let ghost n = ino(l).len() as int;
     proof {
-        lemma_rising_parts(ino(l), i, ino(r), keys@);
-        lemma_rising_nd(ino(s), keys@);
-        lemma_nd_parts(ino(l), i, ino(r));
-        lemma_has3(ino(l), i, ino(r));
-        assert(ino(s)[n] == i);
-        lemma_lex_eq(keys@[i]@, k@);
-        if at < n {
-            assert(ino(s)[at] == ino(l)[at]);
-            assert(under(keys@, ino(l)[at], keys@[i]@));
-            lemma_lex_eq(keys@[ino(l)[at]]@, keys@[i]@);
-        } else if at > n {
-            assert(ino(s)[at] == ino(r)[at - n - 1]);
-            assert(over(keys@, ino(r)[at - n - 1], keys@[i]@));
-            lemma_lex_eq(keys@[ino(r)[at - n - 1]]@, keys@[i]@);
-        }
+        lemma_unlink_pre(l, i, r, keys@, at, k@);
     }
     tick(Tracked(bud), 1);
     let c = cmp(&keys[cur], k, Tracked(bud));
-    let li = left(lk, cur);
-    let ri = right(lk, cur);
     if c > 0 {
-        assert(at < n);
         let (m, a, Ghost(l2)) = unlink(lk, keys, li, k, Ghost(l), Ghost(at), Tracked(bud));
-        proof {
-            assert forall|x: int| #[trigger] ino(r).contains(x) implies !ino(l).contains(x) by {}
-            lemma_rep_framed(r, lk0, lk@, ino(l));
-            lemma_rem_side(ino(l), i, ino(r), at, true);
-        }
         let ghost lk1 = lk@;
+        proof {
+            lemma_unlink_mid(l, i, r, l2, at, true, lk0, lk1);
+        }
         let (t, Ghost(ts)) = join(lk, a, cur, ri, Ghost(l2), Ghost(r), Tracked(bud));
         proof {
             lemma_unlinked(l, i, r, l2, ts, lk0, lk1, lk@, at, true);
+            assert(ino(s)[at] == ino(l)[at]);
         }
         (m, t, Ghost(ts))
     } else if c < 0 {
-        assert(at > n);
         let ghost q = at - n - 1;
         let (m, b, Ghost(r2)) = unlink(lk, keys, ri, k, Ghost(r), Ghost(q), Tracked(bud));
-        proof {
-            assert forall|x: int| #[trigger] ino(l).contains(x) implies !ino(r).contains(x) by {}
-            lemma_rep_framed(l, lk0, lk@, ino(r));
-            lemma_rem_side(ino(l), i, ino(r), q, false);
-        }
         let ghost lk1 = lk@;
+        proof {
+            lemma_unlink_mid(l, i, r, r2, q, false, lk0, lk1);
+        }
         let (t, Ghost(ts)) = join(lk, li, cur, b, Ghost(l), Ghost(r2), Tracked(bud));
         proof {
             lemma_unlinked(l, i, r, r2, ts, lk0, lk1, lk@, q, false);
+            assert(ino(s)[at] == ino(r)[q]);
         }
         (m, t, Ghost(ts))
     } else {
-        assert(at == n);
         proof {
             lemma_some(l, lk@);
             lemma_some(r, lk@);
+            assert(ino(s)[at] == i);
         }
         if li == CAP {
             proof {
-                assert(l is Nil);
+                reveal(removed);
                 assert(ino(r) =~= ino(s).remove(at));
             }
             (cur, ri, Ghost(r))
         } else if ri == CAP {
             proof {
-                assert(r is Nil);
+                reveal(removed);
                 assert(ino(l) =~= ino(s).remove(at));
             }
             (cur, li, Ghost(l))
         } else {
             let (m, b, Ghost(r2)) = pop(lk, ri, Ghost(r), Tracked(bud));
-            proof {
-                assert forall|x: int| #[trigger] ino(l).contains(x) implies !ino(r).contains(x) by {}
-                lemma_rep_framed(l, lk0, lk@, ino(r));
-                lemma_successor(ino(l), i, ino(r), ino(r2), m as int);
-            }
             let ghost lk1 = lk@;
+            proof {
+                lemma_unlink_mid(l, i, r, r2, 0, false, lk0, lk1);
+                lemma_popped(l, i, r, r2, m as int, lk0, lk1);
+            }
             let (t, Ghost(ts)) = join(lk, li, m, b, Ghost(l), Ghost(r2), Tracked(bud));
             proof {
                 lemma_root_replaced(l, i, r, r2, m as int, ts, lk0, lk1, lk@);
@@ -2489,6 +2597,7 @@ fn remove(t: Trie, k: &[u64; 9], Ghost(at): Ghost<int>, Tracked(bud): Tracked<&m
         final(bud).asked() == old(bud).asked(),
         old(bud).n() - 342 <= final(bud).n() <= old(bud).n(),
 {
+    reveal(removed);
     let mut t = t;
     let ghost s = ino(t.sh@);
     let ghost sh0 = t.sh@;
