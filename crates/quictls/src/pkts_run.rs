@@ -14,6 +14,7 @@ use crate::api_spec::qs_taken::{born_logged, rx_logged};
 use crate::api_spec::qs_view::*;
 use crate::cids::*;
 use crate::glue::TlsCall;
+use crate::one_short::{lemma_logged_ext, lemma_mid_short, lemma_short_entries, short_at_end};
 use crate::why_known::{app_call, one_call};
 use h3::message::SpecResponse;
 use quic::api_spec::conn_step::*;
@@ -21,6 +22,7 @@ use quic::api_spec::conn_view::SpecConn;
 use quic::api_spec::conn_vocab::unfold::lemma_unfold_v_crypto_kept;
 use quic::api_spec::h3s_compose::*;
 use quic::api_spec::h3s_view::SpecH3Server;
+use quic::api_spec::p4d_pipe::{h3s_step_receive_kp, h3s_step_refeed_kp};
 use quic::datagram::PathId;
 use quic::h3_server_api::SendError;
 use quic::h3s_event::AppEvent;
@@ -96,13 +98,38 @@ proof fn lemma_aead_pkts(o: SpecQuicServer, n: SpecQuicServer, now: u64)
     lemma_same_pkts(o, n);
 }
 
+/// The states between `receive`'s steps: the record is the log's at each, the TLS steps enter no packet, and the second reading's
+/// entries keep those of the first.
+pub open spec fn mid_told(old: SpecQuicServer, s1: SpecQuicServer, s2: SpecQuicServer, s2b: SpecQuicServer, s3: SpecQuicServer, s3c: SpecQuicServer,
+    new: SpecQuicServer) -> bool {
+    &&& pkts_told(s1) && pkts_told(s2) && pkts_told(s2b) && pkts_told(new)
+    &&& got_pkts(s2.log) == got_pkts(s1.log)
+    &&& got_pkts(new.log) == got_pkts(s2b.log)
+}
+
+/// ... and what they say of its two readings of the datagram.
+pub open spec fn mid_read(old: SpecQuicServer, d: Seq<u8>, path: PathId, now: u64, r: SpecRand, s1: SpecQuicServer, s2: SpecQuicServer,
+    s2b: SpecQuicServer) -> bool {
+    &&& h3s_step_receive_kp(old.h3s, old.keys, old.kp, old.failed_lh, qs_nn(old), d, path, now, r.conn, s1.h3s, s1.kp, s1.failed_lh)
+    &&& if !old.v_conn_spec().v_live(quic::payload::PacketKind::OneRtt) && s2.v_conn_spec().v_live(quic::payload::PacketKind::OneRtt) {
+        &&& h3s_step_refeed_kp(s2.h3s, s2.keys, s2.kp, s2.failed_lh, qs_nn(s2), d, path, now, r.refeed, s2b.h3s, s2b.kp, s2b.failed_lh)
+        &&& rx_logged(s2, s2b, d)
+        &&& crate::api_spec::qs_late::only_app(s2.log, s2b.log)
+    } else {
+        s2b == s2
+    }
+}
+
 #[verifier::spinoff_prover]
-proof fn lemma_receive_pkts(old: SpecQuicServer, d: Seq<u8>, path: PathId, now: u64, r: SpecRand, new: SpecQuicServer, ev: Seq<AppEvent>)
+pub proof fn lemma_receive_mid_pkts(old: SpecQuicServer, d: Seq<u8>, path: PathId, now: u64, r: SpecRand, new: SpecQuicServer, ev: Seq<AppEvent>)
+    -> (st: (SpecQuicServer, SpecQuicServer, SpecQuicServer, SpecQuicServer, SpecQuicServer))
     requires
         pkts_told(old),
         receive_step(old, d, path, now, r, new, ev),
     ensures
-        pkts_told(new),
+        receive_mid_kp(old, d, path, now, r, new, ev, st.0, st.1, st.2, st.3, st.4),
+        mid_told(old, st.0, st.1, st.2, st.3, st.4, new),
+        mid_read(old, d, path, now, r, st.0, st.1, st.2),
 {
     reveal(receive_step);
     let (s1, s2, s2b, s3, s3c) = choose|s1: SpecQuicServer, s2: SpecQuicServer, s2b: SpecQuicServer, s3: SpecQuicServer,
@@ -111,14 +138,50 @@ proof fn lemma_receive_pkts(old: SpecQuicServer, d: Seq<u8>, path: PathId, now: 
         reveal(rx_logged);
     }
     lemma_glue_pkts(s1, s2);
+    lemma_no_rx_pkts(s1.log, s2.log);
     if !old.v_conn_spec().v_live(quic::payload::PacketKind::OneRtt) && s2.v_conn_spec().v_live(quic::payload::PacketKind::OneRtt) {
         assert(pkts_told(s2b)) by {
             reveal(rx_logged);
         }
         lemma_glue_pkts(s2b, s3);
+        lemma_no_rx_pkts(s2b.log, s3.log);
     }
     lemma_aead_pkts(s3, s3c, now);
     lemma_glue_pkts(s3c, new);
+    lemma_no_rx_pkts(s3c.log, new.log);
+    (s1, s2, s2b, s3, s3c)
+}
+
+proof fn lemma_receive_pkts(old: SpecQuicServer, d: Seq<u8>, path: PathId, now: u64, r: SpecRand, new: SpecQuicServer, ev: Seq<AppEvent>)
+    requires
+        pkts_told(old),
+        receive_step(old, d, path, now, r, new, ev),
+    ensures
+        pkts_told(new),
+{
+    let _ = lemma_receive_mid_pkts(old, d, path, now, r, new, ev);
+}
+
+/// `receive` enters no packet behind a 1-RTT one.
+#[verifier::spinoff_prover]
+pub proof fn lemma_receive_short(old: SpecQuicServer, d: Seq<u8>, path: PathId, now: u64, r: SpecRand, new: SpecQuicServer, ev: Seq<AppEvent>)
+    requires
+        pkts_told(old),
+        receive_step(old, d, path, now, r, new, ev),
+        log_ext(old.log, new.log),
+    ensures
+        short_at_end(new.log, old.log.len() as int),
+{
+    hide(short_at_end);
+    hide(receive_mid_kp);
+    let (s1, s2, s2b, s3, s3c) = lemma_receive_mid_pkts(old, d, path, now, r, new, ev);
+    if !old.v_conn_spec().v_live(quic::payload::PacketKind::OneRtt) && s2.v_conn_spec().v_live(quic::payload::PacketKind::OneRtt) {
+        lemma_logged_ext(s2, s2b, d);
+    }
+    lemma_mid_short(old, d, path, now, r, s1, s2, s2b);
+    reveal(log_ext);
+    assert(new.log.take(old.log.len() as int) =~= old.log);
+    lemma_short_entries(new.log, old.log.len() as int);
 }
 
 #[verifier::spinoff_prover]
