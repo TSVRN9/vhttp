@@ -176,6 +176,23 @@ pub struct RecvPns {
     unreported: Ghost<Set<u64>>,
     eliciting_rcvd: Ghost<nat>,
     ack_only_sent: Ghost<nat>,
+    /// How many numbers `received` holds: a packet logged moves it (the server reads it to learn that a datagram logged none).
+    taken: u64,
+}
+
+/// Numbers below `n` are at most `n`.
+proof fn lemma_below(s: Set<u64>, n: u64)
+    requires
+        forall|q: u64| #[trigger] s.contains(q) ==> q < n,
+    ensures
+        s.len() <= n,
+    decreases n,
+{
+    if n == 0 {
+        assert(s =~= Set::<u64>::empty());
+    } else {
+        lemma_below(s.remove((n - 1) as u64), (n - 1) as u64);
+    }
 }
 
 impl RecvPns {
@@ -196,6 +213,7 @@ impl RecvPns {
             unreported: _,
             eliciting_rcvd: _,
             ack_only_sent: _,
+            taken: _,
         } = *self;
         // `ranges`: `Copy` elements.
         1
@@ -223,7 +241,14 @@ impl RecvPns {
         self.received_pns() == self.seen()
     }
 
+    /// The count of the packet numbers ever processed here.
+    pub closed spec fn taken_spec(&self) -> u64 {
+        self.taken
+    }
+
     pub closed spec fn wf(&self) -> bool {
+        &&& self.taken as nat == self.received@.len()
+        &&& forall|q: u64| #[trigger] self.received@.contains(q) ==> q <= PN_MAX
         &&& self.ranges.wf() && self.ranges.cap() == RANGE_SLOTS
         &&& ranges_wf(self.ranges@, self.floor, self.seen@)
         &&& self.seen@.subset_of(self.received@)
@@ -686,9 +711,26 @@ impl RecvPns {
     {
     }
 
+    pub fn taken(&self) -> (r: u64)
+        ensures
+            r == self.taken_spec(),
+    {
+        self.taken
+    }
+
+    /// The count is of `received_pns`.
+    pub proof fn lemma_taken(&self)
+        requires
+            self.wf(),
+        ensures
+            self.taken_spec() as nat == self.received_pns().len(),
+    {
+    }
+
     pub fn new(kind: PacketKind) -> (r: RecvPns)
         ensures
             r.wf(),
+            r.taken_spec() == 0,
             r.kind_spec() == kind,
             r.seen() == Set::<u64>::empty(),
             r.received_pns() == Set::<u64>::empty(),
@@ -720,6 +762,7 @@ impl RecvPns {
             unreported: Ghost(Set::empty()),
             eliciting_rcvd: Ghost(0),
             ack_only_sent: Ghost(0),
+            taken: 0,
         }
     }
 
@@ -744,8 +787,10 @@ impl RecvPns {
             final(self).range_count() == 0,
     {
         let ghost h = self.received@;
+        let t = self.taken;
         *self = RecvPns::new(kind);
         self.received = Ghost(h);
+        self.taken = t;
     }
 
     //= https://www.rfc-editor.org/rfc/rfc9000#section-12.3
@@ -838,6 +883,7 @@ impl RecvPns {
             old(bud).n() >= c_rp_add(),
             old(self).wf(),
             !old(self).is_duplicate_spec(pn),
+            !old(self).received_pns().contains(pn),
             pn <= PN_MAX,
         ensures
             final(bud).asked() <= old(bud).asked(),
@@ -921,6 +967,10 @@ impl RecvPns {
             self.eliciting_rcvd = Ghost(self.eliciting_rcvd@ + 1);
         }
         self.new_since_ack = true;
+        proof {
+            lemma_below(self.received@.insert(pn), (PN_MAX + 1) as u64);
+        }
+        self.taken = self.taken + 1;
         self.seen = Ghost(s1);
         self.received = Ghost(self.received@.insert(pn));
         self.unreported = Ghost(u1);

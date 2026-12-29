@@ -475,6 +475,20 @@ impl Connection {
         }
     }
 
+    /// How many packet numbers space `k` has processed, ever: the server reads it before and after a datagram
+    /// (RFC 9000 §10.3.1: a datagram none of whose packets was processed may be a stateless reset).
+    pub fn packets_taken(&self, k: PacketKind) -> (r: u64)
+        ensures
+            r == self.view_spec().v_recv(k).taken_spec(),
+    {
+        proof { crate::api_spec::conn_vocab::unfold::lemma_unfold_v_recv(self.view_spec(), k); }
+        match k {
+            PacketKind::Initial => self.recv_i.taken(),
+            PacketKind::Handshake => self.recv_h.taken(),
+            PacketKind::OneRtt => self.recv_1.taken(),
+        }
+    }
+
     /// Space `k`'s packet numbers: the next to send and the largest acknowledged, its store's (QC-6b).
     pub closed spec fn sent(&self, k: PacketKind) -> SpecPns {
         match k {
