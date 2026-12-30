@@ -182,3 +182,12 @@ ahead too, so `a_validation_over_is_acted_on_before_the_datagram` is the one tha
 
 An answer before its challenge: cl-recpaths9 (baedb10c8) has `given_up` and `path_failed` read only answers that count (`answer_counts` over the
 acts before the response), so `master::challenged` is not changed here.
+
+## Open for the coordinator: the merge of 55029c2f7
+
+Not merged here: 55029c2f7 conflicts with this head in 24 files, and phase-cl-recpaths8 (0af035180, WIP) already has it and
+conflicts in `conn/cids.rs`, `path.rs` and `docs/carryovers.tsv` only. Proposed: recpaths8 merges phase-cl-pathact; then this
+area applies `cl-pathact-wip/history-on-55029c2f7.patch`, drops it and `expiry-replaced-test.patch`, and closes the RCA.
+
+For recpaths9, from reading and not run: if the same 8 bytes are drawn twice for one address, the answer to the first also
+counts the second as met, since `taken_for` does not ask the answer to come after that act.
