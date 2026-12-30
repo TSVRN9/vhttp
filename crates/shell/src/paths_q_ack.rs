@@ -260,6 +260,7 @@ proof fn lemma_ack_queue_step(h: Seq<Ev>, a: Seq<Act>, r: LdRun, i: int, m: Map<
 }
 
 /// The controller's queue through the steps `i` to `j` of `r`, all of an ACK frame: `c` is the acts before them.
+#[verifier::spinoff_prover]
 pub proof fn lemma_ack_queue(h: Seq<Ev>, c: Seq<Act>, r: LdRun, m: Map<PathId, Addr>, i: int, j: int)
     requires
         ld_ok(r),
@@ -276,6 +277,11 @@ pub proof fn lemma_ack_queue(h: Seq<Ev>, c: Seq<Act>, r: LdRun, m: Map<PathId, A
         }),
     decreases j - i,
 {
+    hide(queue_ok);
+    hide(flying_ok);
+    hide(too_old);
+    hide(step_acts);
+    hide(detects);
     if j == i {
         assert(c + run_acts(r, m, i, j) =~= c);
     } else {
