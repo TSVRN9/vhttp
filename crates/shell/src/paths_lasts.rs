@@ -1757,7 +1757,7 @@ proof fn lemma_unit_starts(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, un
             let j = w.who[c];
             let (e, r, m) = (run[i].slots[c].q.h3s.conn.ld, run[i + 1].slots[c].q.h3s.conn.ld, run[i + 1].slots[c].addrs);
             let (b, xs) = (whole_of(run, units, i)[j], w2.ls[j].acts.skip(w.ls[j].acts.len() as int));
-            &&& run[i].slots.contains_key(c)
+            &&& run[i].slots.contains_key(c) && open_led(run, units, i, c)
             &&& starts_at(h, r, units[i] is Transmit, e.steps.len() as int, b, xs, m)
             &&& r.grew(e) && r.at(e.steps.len() as int) == e.now_state()
             &&& w2.who[c] == j
@@ -1794,7 +1794,8 @@ proof fn lemma_laid_tied(h: Seq<Ev>, r: LdRun, m: Map<PathId, Addr>, tx: bool, o
     lemma_unit_flights(h, r, m, tx, o, b, xs);
 }
 
-/// The tables and the acts laid after a unit: what was sent went by the table it left.
+/// The tables and the acts laid after a unit: what was sent went by the table it left. What the lives hold before it is
+/// `lemma_unit_head`'s (apart for the rlimit).
 /// `lemma_unit_laid`'s part of what was sent: the acts laid over the unit's (split for the rlimit).
 #[verifier::spinoff_prover]
 proof fn lemma_unit_big(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, i: int, c: ConnId)
@@ -1838,20 +1839,12 @@ proof fn lemma_unit_big(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units
 }
 
 #[verifier::spinoff_prover]
-proof fn lemma_unit_laid(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<SpecServer>, units: Seq<Unit>, i: int, c: ConnId)
+proof fn lemma_unit_laid(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, i: int, c: ConnId)
     requires
         server_ok_run(h, cfg, run, units),
         0 <= i < units.len(),
-        tps_as(led_of(run, units, i).0, ls),
-        tps_as(led_of(run, units, i + 1).0, ls),
         led_of(run, units, i).0.who.contains_key(c),
         open_led(run, units, i + 1, c),
-        carried(h, cfg, ls, run, units, i, c),
-        queue_at(h, run, units, i, c),
-        ({
-            let j = led_of(run, units, i).0.who[c];
-            &&& lasting_slot(h, cfg, ls[j], whole_of(run, units, i)[j], run[i].slots[c].q)
-        }),
     ensures
         ({
             let j = led_of(run, units, i).0.who[c];
@@ -1860,22 +1853,18 @@ proof fn lemma_unit_laid(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<Sp
             let (m0, m) = (run[i].slots[c].addrs, run[i + 1].slots[c].addrs);
             let b = whole_of(run, units, i)[j];
             let big = woven(r, m, units[i] is Transmit, e.steps.len() as int, b, xs);
-            &&& 0 <= j < ls.len() && open_led(run, units, i, c)
             &&& ld_ok(r) && r.grew(e) && r.at(e.steps.len() as int) == e.now_state()
             &&& unit_ok(run[i], units[i], run[i + 1]) && run[i].slots.contains_key(c) && run[i + 1].slots.contains_key(c)
             &&& tied(sents(r.steps), flights(h, b) + flights(h, xs), m) && tied(sents(r.steps), flights(h, big), m)
             &&& starts_at(h, r, units[i] is Transmit, e.steps.len() as int, b, xs, m)
             &&& apart_table(m0) && apart_table(m)
             &&& apart_all(pkts(h, big)) && apart_all(pkts(h, b)) && b.is_prefix_of(big)
-            &&& floors(e) && ordered(e.now_state())
-            &&& their_mad(tls(h, cfg, ls[j], b).1) == ack_tp_in(run[i].slots[c].q.log).mad
         }),
 {
     hide(server_ok_run);
     let (old, u, new) = (run[i], units[i], run[i + 1]);
     let (w, w2, fs) = (led_of(run, units, i).0, led_of(run, units, i + 1).0, whole_of(run, units, i));
     let j = w.who[c];
-    lemma_unit_head(h, cfg, ls, run, units, i, c);
     lemma_unit_starts(h, cfg, run, units, i, c);
     let (s, n) = (old.slots[c], new.slots[c]);
     let (e, r, m, m0) = (s.q.h3s.conn.ld, n.q.h3s.conn.ld, n.addrs, s.addrs);
@@ -1929,7 +1918,8 @@ proof fn lemma_unit_pre(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<Spe
     let big = woven(r, m, tx, o, b, xs);
     let l = ls[j];
     let mad = their_mad(tls(h, cfg, l, b).1);
-    lemma_unit_laid(h, cfg, ls, run, units, i, c);
+    lemma_unit_head(h, cfg, ls, run, units, i, c);
+    lemma_unit_laid(h, cfg, run, units, i, c);
     lemma_unit_seen(h, cfg, ls, run, units, i, c, j, r);
     assert(hears(old, u, new, c) ==> flights(h, xs).len() == 0) by {
         if hears(old, u, new, c) {
