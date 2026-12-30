@@ -1141,7 +1141,7 @@ pub proof fn lemma_clause_witnesses(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq
         asks_sent_to(h, a, to).len() - 1 - quic::path::MAX_PAST <= k,
         asks_sent_to(h, a, to)[k].0 == d,
         full ==> asks_sent_to(h, a, to)[k].1,
-        forall|y: Addr| y != to ==> !#[trigger] counted_at(h, since_drop(a, y), y, d, false),
+        forall|y: Addr| y != to ==> !#[trigger] counted_at(h, since_drop(h, a, y), y, d, false),
         only_closes(ps),
         Some(to) == last_valid(h, cfg, l, a, a.len()),
         0 <= m < a.len(),
