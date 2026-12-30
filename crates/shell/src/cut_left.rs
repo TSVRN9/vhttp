@@ -53,6 +53,7 @@ proof fn lemma_agrees_front(a: Seq<Act>, o: LdRun, r: LdRun)
     assert(o.steps.take(n) =~= o.steps);
     assert(r.at(n) == o.at(n));
     assert forall|k: PacketKind, pn: u64| quic::api_spec::ld_thm::spent(r, n, k, pn) implies #[trigger] quic::api_spec::ld_thm::spent(o, n, k, pn) by {}
+    lemma_stepped_as(r, o, n);
     assert(all_there(a, o, n)) by {
         assert forall|k: PacketKind, pn: u64| #[trigger] sent_in(o, n, k, pn) && o.at(n).v.space_gen[sp(k)] == 0 implies decided(a, k, pn) || holds(
             o.at(n).fl[sp(k)],

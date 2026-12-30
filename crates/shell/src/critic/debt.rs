@@ -192,7 +192,8 @@ pub proof fn lemma_close_debt(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>,
     ensures
         owing(h, cfg, l, a, until, Duty::Close(k)),
 {
-    reveal(owing);
+    assert(debt(h, cfg, l, a, until, Duty::Close(k)));
+    lemma_owing(h, cfg, l, a, until, Duty::Close(k));
 }
 
 /// The two halves of `owing`, whatever they say.

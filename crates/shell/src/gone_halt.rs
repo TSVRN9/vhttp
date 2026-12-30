@@ -96,6 +96,25 @@ proof fn lemma_closing_back(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, u
     }
 }
 
+/// ... and had counted no close as sent, if it has not at view `p`.
+proof fn lemma_closes_back(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, k: int, p: int, c: ConnId)
+    requires
+        server_ok_run(h, cfg, run, units) && run_ok(h, cfg, run, units),
+        0 <= k <= p <= units.len(),
+        stays(run, c, k, p),
+        run[k].slots[c].q.h3s.conn.v_phase_spec() is Closing,
+        run[p].slots[c].q.h3s.conn.v_phase_spec() is Closing,
+        run[p].slots[c].q.h3s.conn.v_closes() == 0,
+    ensures
+        run[k].slots[c].q.h3s.conn.v_closes() == 0,
+{
+    assert(crate::gone_late::explained(h, cfg, run, units)) by {
+        reveal(crate::gone_late::explained);
+    }
+    crate::gone_late::lemma_units_went(h, cfg, run, units, k, p, c);
+    reveal(crate::gone_late::went_on_closing);
+}
+
 /// The clock read that stands in the whole acts `f` after unit `m` stands in the lives' own no later than where `m` began: the unit, which ended
 /// the connection, is no clock read's, or gave the life nothing else.
 #[verifier::spinoff_prover]
@@ -267,6 +286,9 @@ proof fn lemma_ender_said(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, uni
     assert(run[m + 1].slots.contains_key(c)) by {
         assert(stays(run, c, m + 1, i));
     }
+    assert(run[m + 1].slots[c].q.h3s.conn.v_closes() == 0) by {
+        lemma_closes_back(h, cfg, run, units, m + 1, p, c);
+    }
     lemma_ender_reason(h, cfg, run, units, ts, ls, j, x, i, c, m);
     m
 }
@@ -286,6 +308,7 @@ proof fn lemma_ender_reason(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, u
         m + 1 < units.len(),
         run[m + 1].slots.contains_key(c),
         run[m + 1].slots[c].q.h3s.conn.v_phase_spec() is Closing,
+        run[m + 1].slots[c].q.h3s.conn.v_closes() == 0,
         led_of(run, units, m + 1).0.who.contains_key(c) && led_of(run, units, m + 1).0.who[c] == j,
         0 <= j < led_of(run, units, m + 1).0.ls.len(),
     ensures

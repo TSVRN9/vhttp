@@ -2784,6 +2784,25 @@ proof fn lemma_sat_open_at(z: SpecConn, tp_peer: TransportParams)
     }
 }
 
+/// A ready view has a packet number left: its one space in use, 1-RTT, has numbered no packet.
+proof fn lemma_sat_numbers(z: SpecConn, tp_peer: TransportParams)
+    requires
+        sat_open_ready(z, tp_peer),
+    ensures
+        !z.v_pn_out(),
+{
+    super::unfold::lemma_unfold_v_pn_out(z);
+    if z.v_pn_out() {
+        let k = choose|k: PacketKind| #[trigger] z.v_tx_live(k) && z.v_pn_spent(k);
+        super::unfold::lemma_unfold_v_tx_live(z, k);
+        super::unfold::lemma_unfold_v_live(z, k);
+        super::unfold::lemma_unfold_v_pn_spent(z, k);
+        super::unfold::lemma_unfold_v_sent(z, k);
+        vstd::arithmetic::power2::lemma2_to64();
+        assert(k is OneRtt);
+    }
+}
+
 /// `poll_transmit`'s witness that leaves a ready view as it is: ruling POLLC-R1, `None` only where no stream frame is
 /// owed (the trace's last view owes a RESET_STREAM, so its witness is the first ready view's).
 proof fn lemma_sat_open_tx(z: SpecConn, tp_peer: TransportParams)
@@ -2796,6 +2815,7 @@ proof fn lemma_sat_open_tx(z: SpecConn, tp_peer: TransportParams)
 {
     reveal(crate::api_spec::acks::conn_acks_told);
     super::unfold::lemma_unfold_v_peer_ids(z);
+    lemma_sat_numbers(z, tp_peer);
     crate::conn::lemma_ids_idle(z.rs, z.cids.peer_cids, z.cids.local_cids, None);
     // No byte may go, so no owed frame fits.
     let k1 = PacketKind::OneRtt;

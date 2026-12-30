@@ -158,7 +158,7 @@ pub open spec fn went(a: SpecConn, b: SpecConn) -> bool {
 
 #[verifier::opaque]
 pub open spec fn went_on_closing(a: SpecConn, b: SpecConn) -> bool {
-    unsampled(a.ld, b.ld) && b.hs.peer_tp == a.hs.peer_tp
+    unsampled(a.ld, b.ld) && b.hs.peer_tp == a.hs.peer_tp && a.v_closes() <= b.v_closes()
 }
 
 /// The steps of a `transmit` unit from the `i`th on.
