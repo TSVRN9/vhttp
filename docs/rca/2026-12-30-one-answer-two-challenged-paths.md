@@ -43,6 +43,10 @@
 - **Class**: closed for answers: the lookup by data is now one that asks uniqueness in the server, the statement and both
   directions of the contract. The other lookup by drawn bytes, connection IDs, is kept unique by drawing again
   (`master::bad_draw`).
+- **Test fixture**: the pool of `shell` `tests/respond_g.rs` was an arithmetic progression (256 distinct eight-byte runs), so
+  `rebound_client` had two paths challenged with the same data by its seventh address. It now draws mixed bytes, as a real
+  source does. With a source that repeats, a path stays unvalidated until data no other path had is drawn: RFC 9000 §8.2.1
+  asks for unpredictable data.
 - **Open, seen on the way** (neither one the server's to reach, or both as rare as the collision):
   - `answer_counts` asks another address over `since_drop(a, x)`, the answered one over `a` cut the same way for itself: data
     a second address got before the answered address was last forgotten is not seen. This server forgets no path

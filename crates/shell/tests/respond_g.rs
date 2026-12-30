@@ -529,6 +529,15 @@ impl MockIo {
     }
 }
 
+/// Byte `i` of draw `n` (SplitMix64). Eight drawn bytes have to differ from one draw to another, as a real source's do: an answer to
+/// data that two paths were challenged with validates neither.
+fn mixed(n: u64, i: u64) -> u8 {
+    let mut z = (n << 32 | i).wrapping_add(0x9e37_79b9_7f4a_7c15);
+    z = (z ^ (z >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
+    z = (z ^ (z >> 27)).wrapping_mul(0x94d0_49bb_1331_11eb);
+    (z >> 56) as u8
+}
+
 impl Io for MockIo {
     fn recv(&mut self, buf: &mut [u8; MAX_RECV], wait_until: Option<u64>) -> Option<(usize, Addr)> {
         let wait_until = [wait_until, self.until].into_iter().flatten().min();
@@ -564,7 +573,7 @@ impl Io for MockIo {
     fn random(&mut self, out: &mut Pool, more: &mut Pool) {
         self.draws += 1;
         for (i, x) in [&mut out.open[..], &mut out.sec, &mut more.open, &mut more.sec].into_iter().flatten().enumerate() {
-            *x = (self.draws.wrapping_mul(37) as u8).wrapping_add((i as u8).wrapping_mul(11)) ^ (self.draws >> 8) as u8;
+            *x = mixed(self.draws as u64, i as u64);
             *x = self.flat.unwrap_or(*x);
         }
         if let Some(x) = self.flat_first {
