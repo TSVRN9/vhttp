@@ -1,6 +1,6 @@
 //! The road step of every unit of a run (`road_upto::road_step`, row mm-rec-paths), from its parts (`road_dgram`, `road_units`,
-//! `road_held`, `road_upto`) and, here, a datagram or a pump that gives the slot nothing to read. Two cases are not proved yet and
-//! are asked of the caller (`road_left`): a timer that changes the server's path, and a datagram of a connection whose path the acts
+//! `road_held`, `road_upto`) and, here, a datagram or a pump that gives the slot nothing to read. Two cases are not proved yet
+//! (carryover mm-rec-paths) and are asked of the caller (`road_left`): a timer that changes the server's path, and a datagram of a connection whose path the acts
 //! already hold failed.
 use vstd::prelude::*;
 
@@ -30,7 +30,7 @@ use quictls::glue::TlsCall;
 
 verus! {
 
-/// Unit `k` is one that the road step is not proved of, for the connection `c`.
+/// Unit `k` is one that the road step is not proved of (carryover mm-rec-paths), for the connection `c`.
 pub open spec fn road_unproved(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<SpecServer>, units: Seq<Unit>, k: int, c: ConnId) -> bool {
     let j = led_of(run, units, k).0.who[c];
     ||| units[k] is Timer && road(run[k + 1], c) != road(run[k], c)
