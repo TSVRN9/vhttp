@@ -19,7 +19,11 @@ floors only of a history that does; that nothing is left owing in it comes of `q
 `lemma_judged_cut` is five lemmas; with its `hide`s it was over 150% of the cap, without any 28% (dev, seed 0).
 
 ## Left
-1. `judged_at` at each `Sent` act within a unit's woven acts, not only at views (`home_judged_life::lemma_judged_range`).
+1. What the pairs seen owe at each datagram sent, not only at views. Had: `lemma_judged_weave_acts` ensures `judged_at` of
+   `weave(.., n)`, the acts in front of the unit's `n`th own act, at step `stop(.., n)`; where `xs[n]` is a `Sent`, that is the datagram and
+   the step of its first packet. Missing: (a) there, no lost record waits (`quic::api_spec::ld_fits::lemma_fits`, of a datagram of records
+   that is no probe), then `home_excepted::lemma_judged_counted` gives the pairs persisted but those of the 1-RTT space given up, which no
+   send follows; (b) the run-level lemma, as `home_judged_life::lemma_judged_closed` assembles a transmit's weave.
 2. With cl-lotarm's second arm of `lost_together`: take `persists_counted` out of `act_ok::window_left`.
 
 ## Checked at this head
