@@ -162,7 +162,7 @@ pub open spec fn last_valid(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, n
 /// PATH_RESPONSE frame in it.
 #[verifier::opaque]
 pub open spec fn last_answered(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, n: nat) -> Addr
-    decreases a.len(), 0nat, n, 0nat,
+    decreases a.len(), 0nat, 0nat, 1nat,
 {
     // Where one packet validated several addresses, the one of the last PATH_RESPONSE frame in it.
     let last = |x: Addr|
