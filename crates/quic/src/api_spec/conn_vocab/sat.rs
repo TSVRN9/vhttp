@@ -575,6 +575,7 @@ proof fn lemma_sat_moved_one(o: SpecConn, n: SpecConn, p: SpecPlain, now: u64, t
         crate::conn::path_idle(o.paths.paths.path(0), n.paths.paths.path(0)),
         n.paths.paths.state_spec(0) == o.paths.paths.state_spec(0),
         o.hs.hs_path == 0,
+        o.paths.paths.wf() ==> n.paths.paths.wf(),
     ensures
         crate::api_spec::ld_resp::dgram_moved(o.ld, n.ld, o.paths.paths, n.paths.paths, o.hs.hs_path, 0, seq![p], seq![true], now, tp),
 {
@@ -626,6 +627,7 @@ proof fn lemma_sat_took_one(o: SpecConn, n: SpecConn, p: SpecPlain, now: u64, tp
         crate::conn::path_idle(o.paths.paths.path(0), n.paths.paths.path(0)),
         n.paths.paths.state_spec(0) == o.paths.paths.state_spec(0),
         n.live == o.live,
+        o.paths.paths.wf() ==> n.paths.paths.wf(),
         o.live.complete,
         p.dcid == o.hs.ids@.odcid,
         n.hs.ids == o.hs.ids,

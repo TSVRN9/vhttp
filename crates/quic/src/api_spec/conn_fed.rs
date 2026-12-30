@@ -117,7 +117,7 @@ pub open spec fn got_resp(a: SpecConn, b: SpecConn, d: [u8; 8]) -> bool {
 }
 
 /// Each path is as `chal_same` has it (no new challenge is taken for, and none validated is so no more), and a PATH_RESPONSE
-/// logged whose data a path still answers for validated that path, unless another had the same data. The handshake's path
+/// logged whose data a path still answers for validated that path, where it was the data's sole taker (`path::sole_taker`). The handshake's path
 /// stays, and every Handshake packet logged came on it (RFC 9000 §8.1).
 #[verifier::opaque]
 pub open spec fn takes_fed(a: SpecConn, b: SpecConn) -> bool {
@@ -125,7 +125,7 @@ pub open spec fn takes_fed(a: SpecConn, b: SpecConn) -> bool {
     &&& forall|k: int| a.rx_log.len() <= k < b.rx_log.len() && (#[trigger] b.rx_log[k]).p.kind is Handshake ==> b.rx_log[k].path == a.hs.hs_path
     &&& forall|q: PathId| #[trigger] b.paths.paths.has(q) ==> crate::conn::chal_same(crate::conn::known_path(a.paths.paths, q), b.paths.paths.path(q))
     &&& forall|q: PathId, d: [u8; 8]| b.paths.paths.has(q) && #[trigger] crate::path::takes(b.paths.paths.path(q), d) && got_resp(a, b, d)
-        ==> b.paths.paths.state_spec(q) is Validated || crate::conn::other_takes(a.paths.paths, q, d)
+        ==> b.paths.paths.state_spec(q) is Validated || !crate::path::sole_taker(a.paths.paths, q, d)
 }
 
 /// A step that logged nothing and left the paths.
@@ -212,28 +212,22 @@ proof fn lemma_takes_trans(a: SpecConn, m: SpecConn, b: SpecConn)
         }
     }
     assert forall|q: PathId, d: [u8; 8]| z.has(q) && #[trigger] crate::path::takes(z.path(q), d) && got_resp(a, b, d)
-        implies z.state_spec(q) is Validated || crate::conn::other_takes(x, q, d) by {
+        implies z.state_spec(q) is Validated || !crate::path::sole_taker(x, q, d) by {
         assert(crate::conn::chal_same(crate::conn::known_path(y, q), z.path(q)));
         assert(crate::path::takes(crate::conn::known_path(y, q), d));
         assert(y.has(q));
         assert(crate::conn::chal_same(crate::conn::known_path(x, q), y.path(q)));
         let k = choose|k: int| a.rx_log.len() <= k < b.rx_log.len() && #[trigger] answers(b.rx_log[k], d@);
-        if k < m.rx_log.len() {
-            assert(b.rx_log.take(m.rx_log.len() as int)[k] == b.rx_log[k]);
-            assert(answers(m.rx_log[k], d@));
-            assert(got_resp(a, m, d));
-            if !crate::conn::other_takes(x, q, d) {
+        if crate::path::sole_taker(x, q, d) && !(z.state_spec(q) is Validated) {
+            assert(x.has(q));
+            if k < m.rx_log.len() {
+                assert(b.rx_log.take(m.rx_log.len() as int)[k] == b.rx_log[k]);
+                assert(answers(m.rx_log[k], d@));
+                assert(got_resp(a, m, d));
                 assert(y.state_spec(q) is Validated);
-            }
-        } else {
-            assert(got_resp(m, b, d));
-            if !(z.state_spec(q) is Validated) {
-                assert(crate::conn::other_takes(y, q, d));
-                let r = choose|r: PathId| r != q && #[trigger] y.has(r) && (crate::path::takes(y.path(r), d) || crate::path::recent(y.path(r), d));
-                assert(crate::conn::chal_same(crate::conn::known_path(x, r), y.path(r)));
-                assert(crate::path::takes(crate::conn::known_path(x, r), d) || crate::path::recent(crate::conn::known_path(x, r), d));
-                assert(x.has(r));
-                assert(crate::path::takes(x.path(r), d) || crate::path::recent(x.path(r), d));
+            } else {
+                assert(got_resp(m, b, d));
+                crate::conn::lemma_sole_stays(x, y, q, d);
             }
         }
     }
@@ -356,7 +350,7 @@ proof fn lemma_takes_datagram(a: SpecConn, b: SpecConn, path: PathId, len: usize
     reveal(takes_fed);
     reveal(crate::conn::resp_landed);
     assert forall|q: PathId, d: [u8; 8]| z.has(q) && #[trigger] crate::path::takes(z.path(q), d) && got_resp(a, b, d)
-        implies z.state_spec(q) is Validated || crate::conn::other_takes(x, q, d) by {
+        implies z.state_spec(q) is Validated || !crate::path::sole_taker(x, q, d) by {
         let k = choose|k: int| a.rx_log.len() <= k < b.rx_log.len() && #[trigger] answers(b.rx_log[k], d@);
         let (t, sent) = (crate::rfc_conn::rx_time(a, now), a.out_log.len());
         assert(b.rx_log[k] == crate::rfc_conn::marked_pkts(path, t, sent, ps, took)[k - a.rx_log.len()]);

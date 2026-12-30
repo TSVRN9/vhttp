@@ -96,6 +96,7 @@ pub proof fn lemma_resp_built(o: LdRun, n: LdRun, a: Paths, b: Paths, y: Seq<u8>
 pub open spec fn frame_moved(o: LdRun, n: LdRun, a: Paths, b: Paths, hs: PathId, path: PathId, x: (PacketKind, SpecFrame), now: u64, tp: AckTp) -> bool {
     &&& ld_frame(o, n, x, now, tp)
     &&& b.ids() == a.ids()
+    &&& a.wf() ==> b.wf()
     &&& forall|q: PathId| #[trigger] a.has(q) && a.state_spec(q) is Validated ==> b.state_spec(q) is Validated
     &&& match x.1 {
         SpecFrame::PathResponse(y) => resp_step(o, n, a, b, y),
@@ -175,7 +176,8 @@ pub proof fn lemma_moved_chain(o: LdRun, n: LdRun, a: Paths, b: Paths, hs: PathI
 /// (`paths_took`: no path validated but the handshake's, no challenge answered for that was not).
 #[verifier::opaque]
 pub open spec fn pkt_moved(o: LdRun, n: LdRun, a: Paths, b: Paths, hs: PathId, path: PathId, k: PacketKind, fs: Seq<SpecFrame>, now: u64, tp: AckTp) -> bool {
-    exists|m: LdRun, p: Paths| #[trigger] frames_moved(o, m, a, p, hs, path, k, fs, now, tp) && ld_idle(m, n) && paths_took(p, b, hs, path, Seq::empty()) && b.ids() == p.ids()
+    &&& a.wf() ==> b.wf()
+    &&& exists|m: LdRun, p: Paths| #[trigger] frames_moved(o, m, a, p, hs, path, k, fs, now, tp) && ld_idle(m, n) && paths_took(p, b, hs, path, Seq::empty()) && b.ids() == p.ids()
 }
 
 pub proof fn lemma_pkt_moved(o: LdRun, m: LdRun, n: LdRun, a: Paths, p: Paths, b: Paths, hs: PathId, path: PathId, k: PacketKind, fs: Seq<SpecFrame>, now: u64, tp: AckTp)
@@ -184,6 +186,7 @@ pub proof fn lemma_pkt_moved(o: LdRun, m: LdRun, n: LdRun, a: Paths, p: Paths, b
         ld_idle(m, n),
         paths_took(p, b, hs, path, Seq::empty()),
         b.ids() == p.ids(),
+        a.wf() ==> b.wf(),
     ensures
         pkt_moved(o, n, a, b, hs, path, k, fs, now, tp),
 {
@@ -200,6 +203,7 @@ pub open spec fn gap(o: LdRun, n: LdRun, a: Paths, b: Paths, hs: PathId, path: P
     &&& paths_took(a, b, hs, path, Seq::empty())
     &&& forall|q: PathId| #[trigger] a.has(q) ==> b.has(q)
     &&& a.has(path) ==> b.ids() == a.ids()
+    &&& a.wf() ==> b.wf()
     &&& gap_path(o, n, a, b, path)
 }
 

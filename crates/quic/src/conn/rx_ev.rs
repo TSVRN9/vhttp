@@ -1365,6 +1365,7 @@ impl Connection {
             paths_took(b.paths, c.paths, b.hs_path, path, Seq::empty()),
             b.hs_path == a.hs_path,
             c.paths.ids() == b.paths.ids(),
+            c.paths.wf(),
         ensures
             crate::api_spec::ld_resp::pkt_moved(a.ld_run(), c.ld_run(), a.paths, c.paths, a.hs_path, path, cx.packets[i].kind, fs, now, a.peer_ack_tp_spec()),
     {
