@@ -68,7 +68,7 @@ pub open spec fn dg_left(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<Sp
 
 /// `dg_held` of the units before `m`, from the road at the views up to `m`.
 #[verifier::spinoff_prover]
-proof fn lemma_dg_road(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<SpecServer>, units: Seq<Unit>, m: int)
+pub(crate) proof fn lemma_dg_road(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<SpecServer>, units: Seq<Unit>, m: int)
     requires
         server_ok_run(h, cfg, run, units),
         tps_as(led_of(run, units, units.len() as int).0, ls),

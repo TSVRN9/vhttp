@@ -357,6 +357,8 @@ pub mod road_units;
 pub mod road_joined;
 #[cfg(verus_keep_ghost)]
 pub mod rtts_step;
+#[cfg(verus_keep_ghost)]
+pub mod paths_join;
 /// Proof only.
 #[cfg(verus_keep_ghost)]
 pub mod calm_road;
