@@ -257,6 +257,37 @@ pub open(super) spec fn free_ask() -> nat {
     byteq::avl::node_bytes::<crate::sent::SentRecord>() + super::rec_pump::rec_ask()
 }
 
+/// ... and HANDSHAKE_DONE still counts as sent only of a complete handshake.
+proof fn lemma_free_late(c0: Connection, c1: Connection, c2: Connection, act: crate::api_spec::ld_run::LdAct)
+    requires
+        c0.rs.wf(),
+        c1.rs.wf(),
+        crate::api_spec::ld_held::told_held(c1.rs.ld(), c0.hs_done),
+        crate::api_spec::ld_held::done_late(c0.rs.ld(), c0.hs_done, c0.complete),
+        crate::api_spec::ld_run::ld_mute(c0.rs.ld(), c1.rs.ld()),
+        crate::api_spec::ld_heard::did_one(c1.rs.ld(), c2.rs.ld(), act),
+        act is Pump,
+        c2.hs_done == done_report(c0.hs_done, pump_report(c1.rs.view())),
+        c2.complete == c0.complete,
+    ensures
+        crate::api_spec::ld_held::done_late(c2.rs.ld(), c2.hs_done, c2.complete),
+{
+    let (r0, r1, r2, done) = (c0.rs.ld(), c1.rs.ld(), c2.rs.ld(), c0.hs_done);
+    c1.rs.lemma_wf();
+    c1.rs.lemma_ld_state();
+    assert(r1.grew(r0) && r2.grew(r1)) by {
+        reveal(crate::api_spec::ld_run::ld_dry);
+        reveal(crate::api_spec::ld_run::ld_unloaded);
+        reveal(crate::api_spec::ld_run::LdRun::grew);
+        assert(r2.steps.subrange(0, r1.steps.len() as int) =~= r1.steps);
+    }
+    if r2.now_state().v.space_gen[2] == 0 {
+        crate::api_spec::ld_held::lemma_gen_prefix(r1, r2);
+        crate::api_spec::ld_held::lemma_gen_prefix(r0, r1);
+        crate::api_spec::ld_held::lemma_late_pump(r1, done, c0.complete);
+    }
+}
+
 /// One given up (`c1`), if any, and one reported by `act`: what counts as sent still does, or is owed again.
 proof fn lemma_free_held(c0: Connection, c1: Connection, c2: Connection, act: crate::api_spec::ld_run::LdAct)
     requires
@@ -270,6 +301,7 @@ proof fn lemma_free_held(c0: Connection, c1: Connection, c2: Connection, act: cr
         act is Pump,
         c2.hs_done == done_report(c0.hs_done, pump_report(c1.rs.view())),
         Connection::ids_left(c1, c2),
+        c2.complete == c1.complete,
         super::ids_report(c1.peer_cids, c1.local_cids, pump_report(c1.rs.view()), c2.peer_cids, c2.local_cids),
         super::told_report(c1.streams, pump_report(c1.rs.view()), c2.streams),
         (c1.streams is Some) == (c2.streams is Some),
@@ -283,6 +315,7 @@ proof fn lemma_free_held(c0: Connection, c1: Connection, c2: Connection, act: cr
         r1.lemma_ld_state();
         crate::api_spec::ld_held::lemma_told_unsent(r0.ld(), r1.ld(), done);
         crate::api_spec::ld_held::lemma_told_pump(r1.ld(), r2.ld(), act, done);
+        lemma_free_late(c0, c1, c2, act);
         let (o0, g0) = (marks_out(c0.streams, c0.local_cids, c0.peer_cids), marks_got(c0.streams, c0.local_cids, c0.peer_cids));
         crate::api_spec::ld_set::lemma_set_unsent(r0.ld(), r1.ld(), o0, g0, o0, g0);
         let w0 = c0.peer_cids.retire_unacked_spec();
@@ -291,6 +324,7 @@ proof fn lemma_free_held(c0: Connection, c1: Connection, c2: Connection, act: cr
         crate::api_spec::ld_set::lemma_waits_on(r0.ld(), r1.ld(), w0, c1.peer_cids.retire_unacked_spec());
         assert(crate::api_spec::ld_held::low(r1.ld().now_state())) by {
             reveal(crate::api_spec::ld_held::told_held);
+            reveal(crate::api_spec::ld_held::told_kept);
         }
         crate::api_spec::conn_marks::lemma_marks_reported(
             pump_report(r1.view()), c1.streams, c1.local_cids, c1.peer_cids, c2.streams, c2.local_cids, c2.peer_cids);
@@ -323,6 +357,7 @@ impl Connection {
     /// What counts as sent, or as acknowledged, is so by the recovery's history (`conn_held::held`).
     pub open(super) spec fn marked_held(c: Connection) -> bool {
         &&& told_held(c.rs.ld(), c.hs_done)
+        &&& crate::api_spec::ld_held::done_late(c.rs.ld(), c.hs_done, c.complete)
         &&& set_held(c.rs.ld(), marks_out(c.streams, c.local_cids, c.peer_cids), marks_got(c.streams, c.local_cids, c.peer_cids))
         &&& waits_held(c.rs.ld(), c.peer_cids.retire_unacked_spec())
         &&& caught(c.rs.ld(), c.streams)

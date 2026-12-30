@@ -998,9 +998,20 @@ pub(super) proof fn lemma_polled_no_hd(s0: Streams, out0: Seq<Frame>, out1: Seq<
         forall|k: int| 0 <= k < out1.len() - out0.len() ==> polled_rule(s0, (#[trigger] out1.skip(out0.len() as int)[k])@),
     ensures
         hd_ok(frames_view(out0), false) ==> hd_ok(frames_view(out1), false),
+        frames_view(out1).contains(SpecFrame::HandshakeDone) ==> frames_view(out0).contains(SpecFrame::HandshakeDone),
 {
     let (a, b) = (frames_view(out0), frames_view(out1));
     let new = out1.skip(out0.len() as int);
+    if b.contains(SpecFrame::HandshakeDone) {
+        let i = choose|i: int| 0 <= i < b.len() && b[i] == SpecFrame::HandshakeDone;
+        if i < a.len() {
+            assert(out1.subrange(0, out0.len() as int)[i] == out1[i]);
+            assert(a[i] == b[i]);
+        } else {
+            assert(new[i - out0.len()]@ == b[i]);
+            assert(polled_rule(s0, new[i - out0.len()]@));
+        }
+    }
     assert forall|i: int| hd_ok(a, false) && 0 <= i < b.len() implies !(#[trigger] b[i] is HandshakeDone) by {
         if i < a.len() {
             assert(out1.subrange(0, out0.len() as int)[i] == out1[i]);

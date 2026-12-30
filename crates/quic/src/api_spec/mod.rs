@@ -69,6 +69,8 @@ pub mod held;
 pub mod hs_home;
 pub mod numbered;
 pub mod ld_held;
+#[cfg(verus_keep_ghost)]
+pub mod ld_once;
 pub mod ld_set;
 pub mod ld_caught;
 pub mod ld_sized;
