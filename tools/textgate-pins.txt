@@ -1555,6 +1555,7 @@ mod crates/shell/src/lib.rs pub paths_unit ;
 mod crates/shell/src/lib.rs pub paths_pto ;
 mod crates/shell/src/lib.rs pub paths_lasting ;
 mod crates/shell/src/lib.rs pub paths_valid ;
+mod crates/shell/src/lib.rs pub paths_wide ;
 mod crates/shell/src/lib.rs pub paths_counted ;
 mod crates/shell/src/lib.rs pub paths_heard ;
 mod crates/shell/src/lib.rs pub paths_fresh ;
