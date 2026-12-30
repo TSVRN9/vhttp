@@ -7,7 +7,9 @@
 use vstd::prelude::*;
 
 #[cfg(verus_keep_ghost)]
-use crate::asks::{asks_let, asks_told, lemma_asks_fed, lemma_asks_none, lemma_asks_sent};
+use crate::asks::{asks_data, asks_let, asks_told, lemma_asks_fed, lemma_asks_idle, lemma_asks_none, lemma_asks_sent};
+#[cfg(verus_keep_ghost)]
+use quic::api_spec::chals_by::{asked_data, lemma_asked_same, lemma_first_answer};
 use crate::credit::*;
 #[cfg(verus_keep_ghost)]
 use crate::echoes::{chals_came, lemma_chals_came, lemma_replies_fed, lemma_replies_none, lemma_replies_sent, replies_told};
@@ -39,7 +41,7 @@ use quic::h3s_event::AppEvent;
 use quic::api_spec::path_heard::{paths_sent, tr, tr_grew};
 #[cfg(verus_keep_ghost)]
 use quic::datagram::out_datagram_len;
-use quic::datagram::{PathId, SpecOutDatagram, SpecOutPacket};
+use quic::datagram::{PathId, SpecOutDatagram, SpecOutPacket, SpecPlain};
 use quic::frame::SpecFrame;
 use quic::payload::PacketKind;
 use quic::route::{ConnId, SpecRoute};
@@ -158,6 +160,7 @@ proof fn lemma_more_acts(h: Seq<Ev>, a: Seq<Act>, b: Seq<Act>, to: Addr)
         hs_from(h, a, to) ==> hs_from(h, b, to),
         forall|d: Seq<u8>| #[trigger] used_by(h, a, d, to) ==> used_by(h, b, d, to),
         forall|d: Seq<u8>| #[trigger] asked_to(h, a, d, to) ==> asked_to(h, b, d, to),
+        forall|d: Seq<u8>| #[trigger] full_to(h, a, d, to) ==> full_to(h, b, d, to),
 {
     if hs_from(h, a, to) {
         let i = choose|i: int| 0 <= i < a.len() && is_hs_from(h, #[trigger] a[i], to);
@@ -166,6 +169,12 @@ proof fn lemma_more_acts(h: Seq<Ev>, a: Seq<Act>, b: Seq<Act>, to: Addr)
     assert forall|d: Seq<u8>| #[trigger] used_by(h, a, d, to) implies used_by(h, b, d, to) by {
         let i = choose|i: int| 0 <= i < a.len() && is_under(h, #[trigger] a[i], d, to);
         assert(b[i] == a[i]);
+    }
+    assert forall|d: Seq<u8>| #[trigger] full_to(h, a, d, to) implies full_to(h, b, d, to) by {
+        reveal(full_to);
+        let i = choose|i: int| #[trigger] asks_at(h, a, i, d, to) && ev_data(h[a[i]->Sent_at]).len() >= 1200;
+        assert(b[i] == a[i]);
+        assert(asks_at(h, b, i, d, to));
     }
     lemma_out_prefix(h, a, b);
     assert forall|d: Seq<u8>| #[trigger] asked_to(h, a, d, to) implies asked_to(h, b, d, to) by {
@@ -236,12 +245,79 @@ pub open spec fn rx_at(h: Seq<Ev>, a: Seq<Act>, x: RxPkt, m: Map<PathId, Addr>) 
     m.contains_key(x.path) && used_by(h, a, x.p.dcid, m[x.path]) && (x.p.kind is Handshake ==> hs_from(h, a, m[x.path]))
 }
 
+/// A datagram of 1200 bytes or more, sent to `to`, carried a PATH_CHALLENGE with the data `d`.
+#[verifier::opaque]
+pub open spec fn full_to(h: Seq<Ev>, a: Seq<Act>, d: Seq<u8>, to: Addr) -> bool {
+    exists|i: int| #[trigger] asks_at(h, a, i, d, to) && ev_data(h[a[i]->Sent_at]).len() >= 1200
+}
+
 /// Event `e` of path `p`: a validation is by a packet processed, a challenge went to the path's address.
 pub open spec fn ev_at(h: Seq<Ev>, a: Seq<Act>, l: Seq<RxPkt>, p: PathId, e: AmpEv, m: Map<PathId, Addr>) -> bool {
     match e {
-        AmpEv::Asked { data, .. } => m.contains_key(p) && asked_to(h, a, data@, m[p]),
+        AmpEv::Asked { data, padded, .. } => m.contains_key(p) && asked_to(h, a, data@, m[p]) && (padded ==> full_to(h, a, data@, m[p])),
         _ => backed(l, p, e),
     }
+}
+
+/// Each validation that the history of a path has as abandoned was so by the connection's clock.
+pub open spec fn expired_by(c: SpecConn) -> bool {
+    forall|p: PathId, i: int| 0 <= i < tr(c.paths.paths, p).len() && (#[trigger] tr(c.paths.paths, p)[i]) is Expired
+        ==> tr(c.paths.paths, p)[i]->Expired_now <= c.now
+}
+
+/// A step that sends nothing keeps it.
+proof fn lemma_expired_fed(c: SpecConn, c2: SpecConn, path: Option<PathId>, len: nat)
+    requires
+        expired_by(c),
+        conn_fed(c, c2, path, len),
+    ensures
+        expired_by(c2),
+{
+    reveal(conn_fed);
+    let (x, y) = (c.paths.paths, c2.paths.paths);
+    assert forall|p: PathId, i: int| 0 <= i < tr(y, p).len() && (#[trigger] tr(y, p)[i]) is Expired implies tr(y, p)[i]->Expired_now <= c2.now by {
+        assert(tr_grew(tr(x, p), tr(y, p)));
+        if i < tr(x, p).len() {
+            assert(tr(y, p)[i] == tr(x, p)[i]);
+        }
+    }
+}
+
+/// A datagram sent keeps it: it abandons none.
+proof fn lemma_expired_sent(c: SpecConn, c2: SpecConn, dg: SpecOutDatagram)
+    requires
+        expired_by(c),
+        conn_polled(c, c2, Some(dg), c2.now),
+    ensures
+        expired_by(c2),
+{
+    reveal(paths_sent);
+    let (y, z) = (c.paths.paths, c2.paths.paths);
+    assert forall|p: PathId, i: int| 0 <= i < tr(z, p).len() && (#[trigger] tr(z, p)[i]) is Expired implies tr(z, p)[i]->Expired_now <= c2.now by {
+        if p != dg.path {
+            assert(tr(z, p) == tr(y, p));
+        } else if i < tr(y, p).len() {
+            assert(tr(z, p)[i] == tr(y, p)[i]);
+        } else if i < tr(z, p).len() - 1 {
+            let k = i - tr(y, p).len();
+            assert(quic::api_spec::path_heard::frame_out(tr(z, p)[tr(y, p).len() + k], quic::api_spec::path_heard::path_frames(dg)[k], c2.now,
+                out_datagram_len(dg)));
+        }
+    }
+}
+
+/// Each event of each path's history was allowed when it happened (`trs_lawful`).
+pub open spec fn runs_may(c: SpecConn) -> bool {
+    forall|p: PathId| quic::api_spec::path_run::run_may(#[trigger] tr(c.paths.paths, p))
+}
+
+pub proof fn lemma_runs_lawful(c: SpecConn)
+    requires
+        trs_lawful(c),
+    ensures
+        runs_may(c),
+{
+    reveal(trs_lawful);
 }
 
 /// No path has the address `to`.
@@ -329,6 +405,10 @@ pub open spec fn amp_told(h: Seq<Ev>, o: Map<int, int>, j: int, n: int, a: Seq<A
     &&& forall|k: int| 0 <= k < c.rx_log.len() ==> rx_at(h, a, #[trigger] c.rx_log[k], m)
     &&& forall|p: PathId, i: int| 0 <= i < tr(c.paths.paths, p).len() ==> ev_at(h, a, c.rx_log, p, #[trigger] tr(c.paths.paths, p)[i], m)
     &&& forall|to: Addr| addr_free(m, to) ==> #[trigger] bytes_to(h, a, to) == 0
+    // §8.2.3: a path whose history validated it has its address validated by the acts
+    &&& forall|p: PathId| #[trigger] m.contains_key(p) && validated_in(tr(c.paths.paths, p)) ==> validated(h, a, m[p])
+    // RFC 9000 §8.2.4: it abandoned no validation at a time its clock has not reached
+    &&& expired_by(c)
     // RFC 9000 §8.2.2: the responses it sent, and the challenges they are for
     &&& replies_told(h, a, c, m)
     // §8.2.1, §13.3: the challenges it sent
@@ -352,6 +432,39 @@ pub open spec fn acts_fed(h: Seq<Ev>, a: Seq<Act>, a2: Seq<Act>, q: SpecQuicServ
     &&& forall|k: int| q.h3s.conn.rx_log.len() <= k < q2.h3s.conn.rx_log.len() ==> rx_at(h, a2, #[trigger] q2.h3s.conn.rx_log[k], m2)
 }
 
+/// `amp_told`'s clause of the validated paths, across a step that sends nothing.
+#[verifier::spinoff_prover]
+proof fn lemma_valid_fed(h: Seq<Ev>, o: Map<int, int>, j: int, n: int, a: Seq<Act>, a2: Seq<Act>, q: SpecQuicServer, q2: SpecQuicServer,
+    m: Map<PathId, Addr>, m2: Map<PathId, Addr>, path: Option<PathId>, len: nat)
+    requires
+        amp_told(h, o, j, n, a, q, m),
+        conn_fed(q.h3s.conn, q2.h3s.conn, path, len),
+        q2.h3s.conn.rx_log.len() > q.h3s.conn.rx_log.len() ==> runs_may(q2.h3s.conn),
+        acts_fed(h, a, a2, q, q2, m2),
+        addrs_grew(m, m2),
+        asks_told(h, a2, q2.h3s.conn, m2),
+    ensures
+        forall|p: PathId| #[trigger] m2.contains_key(p) && validated_in(tr(q2.h3s.conn.paths.paths, p)) ==> validated(h, a2, m2[p]),
+{
+    reveal(amp_told);
+    let (c, c2) = (q.h3s.conn, q2.h3s.conn);
+    let (x, y) = (c.paths.paths, c2.paths.paths);
+    assert forall|p: PathId| #[trigger] m2.contains_key(p) && validated_in(tr(y, p)) implies validated(h, a2, m2[p]) by {
+        if validated_in(tr(x, p)) {
+            assert(x.ever(p));
+            assert(m.contains_key(p));
+            assert(m[p] == m2[p]);
+            assert(validated(h, a, m[p]));
+            lemma_valid_more(h, a, a2, m[p]);
+        } else {
+            assert(asks_data(h, a2, m2[p]) == asked_data(tr(y, p))) by {
+                reveal(crate::asks::asks_told);
+            }
+            lemma_fed_valid(h, a, a2, c, c2, p, len, path, m2);
+        }
+    }
+}
+
 /// A step that sends nothing: `path`, if any, received `len` bytes, which came from its address.
 #[verifier::spinoff_prover]
 proof fn lemma_fed_on(h: Seq<Ev>, o: Map<int, int>, o2: Map<int, int>, j: int, n: int, n2: int, a: Seq<Act>, a2: Seq<Act>, q: SpecQuicServer,
@@ -361,6 +474,7 @@ proof fn lemma_fed_on(h: Seq<Ev>, o: Map<int, int>, o2: Map<int, int>, j: int, n
         o.submap_of(o2),
         0 <= n <= n2 <= h.len(),
         conn_fed(q.h3s.conn, q2.h3s.conn, path, len),
+        q2.h3s.conn.rx_log.len() > q.h3s.conn.rx_log.len() ==> runs_may(q2.h3s.conn),
         acts_fed(h, a, a2, q, q2, m2),
         crate::opened_from::fresh_from(h, a, a2, q.h3s.conn, q2.h3s.conn, path, m2),
         addrs_grew(m, m2),
@@ -377,6 +491,12 @@ proof fn lemma_fed_on(h: Seq<Ev>, o: Map<int, int>, o2: Map<int, int>, j: int, n
         lemma_asks_fed(h, a, a2, q.h3s.conn, q2.h3s.conn, m, m2, path, len);
         lemma_replies_fed(h, a, a2, q.h3s.conn, q2.h3s.conn, m, m2, path, len);
     }
+    assert(expired_by(q2.h3s.conn)) by {
+        assert(expired_by(q.h3s.conn)) by {
+            reveal(amp_told);
+        }
+        lemma_expired_fed(q.h3s.conn, q2.h3s.conn, path, len);
+    }
     reveal(amp_told);
     reveal(conn_fed);
     let (c, c2) = (q.h3s.conn, q2.h3s.conn);
@@ -389,6 +509,7 @@ proof fn lemma_fed_on(h: Seq<Ev>, o: Map<int, int>, o2: Map<int, int>, j: int, n
     crate::opened_from::lemma_from_fed(h, a, a2, c, c2, path, len, m, m2);
     crate::went::lemma_went_fed(h, a, a2, c, c2, m, m2);
     assert forall|p: PathId| m.contains_key(p) implies m2.contains_key(p) && #[trigger] m[p] == m2[p] by {}
+    lemma_valid_fed(h, o, j, n, a, a2, q, q2, m, m2, path, len);
     assert forall|to: Addr| #[trigger] bytes_to(h, a2, to) == bytes_to(h, a, to) by {
         lemma_to_idle(h, a, a2, to);
     }
@@ -490,45 +611,240 @@ pub open spec fn sent_lawful(h: Seq<Ev>, o: Map<int, int>, j: int, a: Seq<Act>, 
 }
 
 /// A path that its history validated has its address validated by the acts.
-pub proof fn lemma_path_valid(h: Seq<Ev>, o: Map<int, int>, j: int, n: int, a: Seq<Act>, q: SpecQuicServer, m: Map<PathId, Addr>, p: PathId, t2: Seq<AmpEv>)
+pub proof fn lemma_path_valid(h: Seq<Ev>, o: Map<int, int>, j: int, n: int, a: Seq<Act>, q: SpecQuicServer, m: Map<PathId, Addr>, p: PathId)
     requires
         amp_told(h, o, j, n, a, q, m),
         m.contains_key(p),
         validated_in(tr(q.h3s.conn.paths.paths, p)),
-        tr_grew(tr(q.h3s.conn.paths.paths, p), t2),
-        quic::api_spec::path_run::run_may(t2),
     ensures
         validated(h, a, m[p]),
 {
     reveal(amp_told);
-    let c = q.h3s.conn;
-    let (t, l) = (tr(c.paths.paths, p), c.rx_log);
-    let i = lemma_valid_at(t);
-    assert(ev_at(h, a, l, p, t[i], m));
-    assert(backed(l, p, t[i]));
-    if t[i] is Validated {
-        let k = choose|k: int| 0 <= k < l.len() && #[trigger] hs_on(l[k], p);
-        assert(rx_at(h, a, l[k], m));
-        let i = choose|i: int| 0 <= i < a.len() && is_hs_from(h, #[trigger] a[i], m[p]);
-        assert(a[i] is Opened);
+}
+
+/// An address validated stays so, while no path is forgotten.
+proof fn lemma_valid_more(h: Seq<Ev>, a: Seq<Act>, b: Seq<Act>, to: Addr)
+    requires
+        a.is_prefix_of(b),
+        no_drop(a),
+        no_drop(b),
+        validated(h, a, to),
+    ensures
+        validated(h, b, to),
+{
+    reveal(answered_in);
+    lemma_since_all(a, to);
+    lemma_since_all(b, to);
+    if answered_in(h, a, to, false) {
+        let (i, d) = choose|i: int, d: Seq<u8>| 0 <= i < a.len() && #[trigger] answered_by(a[i], d) && answer_counts(h, a.take(i), to, d, false);
+        assert(b[i] == a[i]);
+        assert(b.take(i) =~= a.take(i));
+        assert(answered_by(b[i], d));
+        assert(answered_in(h, b, to, false));
     } else {
-        let d = t[i]->Answered_0;
-        assert(t2[i] == t[i]);
-        let e = lemma_answer_asked(t2, i);
-        assert(t2[e] == t[e]);
-        assert(ev_at(h, a, l, p, t[e], m));
-        assert(asked_to(h, a, d@, m[p]));
-        let u = choose|u: int| 0 <= u < frames_out(h, a).len() && (#[trigger] frames_out(h, a)[u]).peer == m[p] && frames_out(h, a)[u].f
-            == SpecFrame::PathChallenge(d@);
+        let i = choose|i: int| 0 <= i < a.len() && ((#[trigger] a[i]) matches Act::Opened { at, p, .. } && p.kind is Handshake && ev_peer(h[at]) == to);
+        assert(b[i] == a[i]);
+    }
+}
+
+/// A response the acts opened past `a` is in an act past `a`.
+proof fn lemma_new_answer(h: Seq<Ev>, a: Seq<Act>, b: Seq<Act>, v: int, d: Seq<u8>) -> (i: int)
+    requires
+        a.is_prefix_of(b),
+        frames_in(h, a).len() <= v < frames_in(h, b).len(),
+        frames_in(h, b)[v].f == SpecFrame::PathResponse(d),
+    ensures
+        a.len() <= i < b.len(),
+        answered_by(b[i], d),
+    decreases b.len(),
+{
+    if a.len() == b.len() {
+        assert(a =~= b);
+        0
+    } else {
+        let q = b.drop_last();
+        assert(a.is_prefix_of(q)) by {
+            assert(q.take(a.len() as int) =~= b.take(a.len() as int));
+        }
+        if v < frames_in(h, q).len() {
+            assert(frames_in(h, b)[v] == frames_in(h, q)[v]);
+            let i = lemma_new_answer(h, a, q, v, d);
+            assert(b[i] == q[i]);
+            i
+        } else {
+            let u = v - frames_in(h, q).len();
+            let x = b.last();
+            assert(x is Opened);
+            let fs = x->Opened_p.frames;
+            assert(frames_in(h, b)[v] == frs(x->Opened_p.kind, x->Opened_p.pn, time_of(h, b), ev_peer(h[x->Opened_at]), fs)[u]);
+            assert(fs[u] == SpecFrame::PathResponse(d));
+            b.len() - 1
+        }
+    }
+}
+
+/// Events that validate nothing leave a history as validated as it was.
+proof fn lemma_unvalidating(t: Seq<AmpEv>, u: Seq<AmpEv>)
+    requires
+        tr_grew(t, u),
+        forall|i: int| t.len() <= i < u.len() ==> !(#[trigger] u[i] is Validated || u[i] is Answered),
+        validated_in(u),
+    ensures
+        validated_in(t),
+    decreases u.len(),
+{
+    if t.len() == u.len() {
+        assert(t =~= u);
+    } else {
+        assert(!(u[u.len() - 1] is Validated || u[u.len() - 1] is Answered));
+        lemma_unvalidating(t, u.drop_last());
+    }
+}
+
+/// The first event of `t` from `k` on that validates.
+proof fn lemma_first_valid(t: Seq<AmpEv>, k: int) -> (i: int)
+    requires
+        0 <= k <= t.len(),
+        validated_in(t),
+        !validated_in(t.take(k)),
+    ensures
+        k <= i < t.len(),
+        t[i] is Validated || t[i] is Answered,
+        !validated_in(t.take(i)),
+    decreases t.len() - k,
+{
+    if k == t.len() {
+        assert(t.take(k) =~= t);
+        0
+    } else {
+        assert(t.take(k + 1).drop_last() =~= t.take(k));
+        assert(t.take(k + 1).last() == t[k]);
+        if validated_in(t.take(k + 1)) {
+            k
+        } else {
+            lemma_first_valid(t, k + 1)
+        }
+    }
+}
+
+/// A frame of a packet after the first `k` comes after their frames.
+proof fn lemma_frame_past(ps: Seq<SpecPlain>, k: int, j: int, i: int) -> (v: int)
+    requires
+        0 <= k <= j < ps.len(),
+        0 <= i < ps[j].frames.len(),
+    ensures
+        plain_frames(ps.take(k)).len() <= v < plain_frames(ps).len(),
+        plain_frames(ps)[v] == ps[j].frames[i],
+    decreases ps.len(),
+{
+    let d = ps.drop_last();
+    if j == ps.len() - 1 {
+        lemma_frames_grow(d, k);
+        assert(d.take(k) =~= ps.take(k));
+        plain_frames(d).len() + i
+    } else {
+        assert(d.take(k) =~= ps.take(k));
+        lemma_frame_past(d, k, j, i)
+    }
+}
+
+proof fn lemma_frames_grow(ps: Seq<SpecPlain>, k: int)
+    requires
+        0 <= k <= ps.len(),
+    ensures
+        plain_frames(ps.take(k)).len() <= plain_frames(ps).len(),
+    decreases ps.len(),
+{
+    if k == ps.len() {
+        assert(ps.take(k) =~= ps);
+    } else {
+        assert(ps.drop_last().take(k) =~= ps.take(k));
+        lemma_frames_grow(ps.drop_last(), k);
+    }
+}
+
+/// A step that sends nothing: a path that it validated has its address validated by the packets it opened.
+#[verifier::spinoff_prover]
+proof fn lemma_fed_valid(h: Seq<Ev>, a: Seq<Act>, a2: Seq<Act>, c: SpecConn, c2: SpecConn, p: PathId, len: nat, path: Option<PathId>, m2: Map<PathId, Addr>)
+    requires
+        conn_fed(c, c2, path, len),
+        a.is_prefix_of(a2) && unsent_from(a2, a.len() as int) && no_drop(a2),
+        bare(frames_in(h, a)) == plain_frames(rx_pkts(c)),
+        bare(frames_in(h, a2)) == plain_frames(rx_pkts(c2)),
+        forall|k: int| c.rx_log.len() <= k < c2.rx_log.len() ==> rx_at(h, a2, #[trigger] c2.rx_log[k], m2),
+        c2.rx_log.len() > c.rx_log.len() ==> runs_may(c2),
+        validated_in(tr(c2.paths.paths, p)),
+        !validated_in(tr(c.paths.paths, p)),
+        m2.contains_key(p),
+        asks_data(h, a2, m2[p]) == asked_data(tr(c2.paths.paths, p)),
+    ensures
+        validated(h, a2, m2[p]),
+{
+    reveal(conn_fed);
+    let (t, u) = (tr(c.paths.paths, p), tr(c2.paths.paths, p));
+    assert(tr_grew(t, u));
+    assert(u.take(t.len() as int) =~= t);
+    let i = lemma_first_valid(u, t.len() as int);
+    let l = c2.rx_log.skip(c.rx_log.len() as int);
+    assert(backed(l, p, u[i]));
+    assert(l.len() > 0) by {
+        if u[i] is Validated {
+            let k = choose|k: int| 0 <= k < l.len() && #[trigger] hs_on(l[k], p);
+        } else {
+            let k = choose|k: int| 0 <= k < l.len() && #[trigger] answers(l[k], u[i]->Answered_0@);
+        }
+    }
+    assert(quic::api_spec::path_run::run_may(u));
+    lemma_since_all(a2, m2[p]);
+    if u[i] is Validated {
+        let k = choose|k: int| 0 <= k < l.len() && #[trigger] hs_on(l[k], p);
+        assert(l[k] == c2.rx_log[c.rx_log.len() + k]);
+        assert(rx_at(h, a2, c2.rx_log[c.rx_log.len() + k], m2));
+        let z = choose|z: int| 0 <= z < a2.len() && is_hs_from(h, #[trigger] a2[z], m2[p]);
+        assert(a2[z] is Opened);
+    } else {
+        let d = u[i]->Answered_0;
         let k = choose|k: int| 0 <= k < l.len() && #[trigger] answers(l[k], d@);
-        let ps = rx_pkts(c);
-        assert(ps[k] == l[k].p);
-        let f = choose|f: int| 0 <= f < ps[k].frames.len() && ps[k].frames[f] == SpecFrame::PathResponse(d@);
-        let v = crate::causes::lemma_frame_place(ps, k, f);
-        assert(bare(frames_in(h, a))[v] == SpecFrame::PathResponse(d@));
-        assert(frames_in(h, a)[v].f == SpecFrame::PathResponse(d@));
-        lemma_since_all(a, m[p]);
-        assert(answered_in(h, a, m[p]));
+        let (ps, ps2) = (rx_pkts(c), rx_pkts(c2));
+        let w = c.rx_log.len() + k;
+        assert(l[k] == c2.rx_log[w]);
+        assert(ps2[w] == c2.rx_log[w].p);
+        assert(ps2.take(ps.len() as int) =~= ps) by {
+            assert forall|z: int| 0 <= z < ps.len() implies #[trigger] ps2[z] == ps[z] by {
+                assert(c2.rx_log.take(c.rx_log.len() as int)[z] == c.rx_log[z]);
+            }
+        }
+        let f = choose|f: int| 0 <= f < ps2[w].frames.len() && ps2[w].frames[f] == SpecFrame::PathResponse(d@);
+        let v = lemma_frame_past(ps2, ps.len() as int, w, f);
+        assert(bare(frames_in(h, a2))[v] == SpecFrame::PathResponse(d@));
+        assert(bare(frames_in(h, a)).len() == frames_in(h, a).len());
+        assert(frames_in(h, a2)[v].f == SpecFrame::PathResponse(d@));
+        let z = lemma_new_answer(h, a, a2, v, d@);
+        let b = a2.take(z);
+        assert(b.is_prefix_of(a2));
+        assert forall|y: int| b.len() <= y < a2.len() implies !((#[trigger] a2[y]) is Sent) by {}
+        lemma_asks_idle(h, b, a2, m2[p]);
+        let e = u.take(i);
+        assert(tr_grew(t, e)) by {
+            assert(e.take(t.len() as int) =~= t);
+        }
+        assert(tr_grew(e, u));
+        assert forall|y: int| t.len() <= y < u.len() implies !(#[trigger] u[y] is Asked) by {
+            assert(!of_send(u[y]));
+        }
+        assert forall|y: int| t.len() <= y < e.len() implies !(#[trigger] e[y] is Asked) by {
+            assert(e[y] == u[y]);
+        }
+        lemma_asked_same(t, u);
+        lemma_asked_same(t, e);
+        let g = lemma_first_answer(u, i);
+        let s = asks_sent_to(h, b, m2[p]);
+        assert(asks_data(h, b, m2[p]) == asked_data(e));
+        assert(asks_data(h, b, m2[p])[g] == d@);
+        assert(s[g].0 == d@);
+        assert(answer_counts(h, b, m2[p], d@, false));
+        reveal(answered_in);
+        assert(answered_in(h, a2, m2[p], false));
     }
 }
 
@@ -569,10 +885,7 @@ pub proof fn lemma_sent_on(h: Seq<Ev>, o: Map<int, int>, j: int, n: int, a: Seq<
         reveal(paths_sent);
     }
     if validated_in(t) {
-        assert(quic::api_spec::path_run::run_may(u)) by {
-            reveal(trs_lawful);
-        }
-        lemma_path_valid(h, o, j, n, a, q1, m, p, u);
+        lemma_path_valid(h, o, j, n, a, q1, m, p);
     } else {
         lemma_recv_more(h, o, o, j, n, at, m[p]);
         assert(path_counts(h, o, j, n, a, t, m[p])) by {
@@ -639,6 +952,38 @@ proof fn lemma_polled_on(h: Seq<Ev>, o: Map<int, int>, j: int, n: int, a: Seq<Ac
         reveal(amp_told);
         lemma_held_push(h, a, x, m, p);
     }
+    assert forall|r: PathId| #[trigger] m.contains_key(r) && validated_in(tr(z, r)) implies validated(h, b, m[r]) by {
+        assert(tr_grew(tr(y, r), tr(z, r)) && forall|i: int| tr(y, r).len() <= i < tr(z, r).len() ==> !(#[trigger] tr(z, r)[i] is Validated || tr(z, r)[i] is Answered)) by {
+            reveal(paths_sent);
+            if r == p {
+                assert forall|i: int| tr(y, r).len() <= i < tr(z, r).len() implies !(#[trigger] tr(z, r)[i] is Validated || tr(z, r)[i] is Answered) by {
+                    if i < tr(z, r).len() - 1 {
+                        let k = i - tr(y, r).len();
+                        assert(quic::api_spec::path_heard::frame_out(tr(z, r)[tr(y, r).len() + k], quic::api_spec::path_heard::path_frames(dg)[k], c2.now, out_datagram_len(dg)));
+                    }
+                }
+            } else {
+                assert(tr(z, r) == tr(y, r));
+            }
+        }
+        lemma_unvalidating(tr(y, r), tr(z, r));
+        assert(validated(h, a, m[r])) by {
+            reveal(amp_told);
+        }
+        assert(no_drop(a) && no_drop(b)) by {
+            reveal(amp_told);
+        }
+        assert(a.is_prefix_of(b)) by {
+            assert(b.take(a.len() as int) =~= a);
+        }
+        lemma_valid_more(h, a, b, m[r]);
+    }
+    assert(expired_by(c2)) by {
+        assert(expired_by(c)) by {
+            reveal(amp_told);
+        }
+        lemma_expired_sent(c, c2, dg);
+    }
     reveal(amp_told);
     reveal(paths_sent);
     assert(c2.rs is Some) by {
@@ -670,6 +1015,9 @@ proof fn lemma_polled_on(h: Seq<Ev>, o: Map<int, int>, j: int, n: int, a: Seq<Ac
         } else if tr(z, r)[i] is Asked {
             lemma_poll_asked(c, c2, dg, c2.now, i);
             lemma_asked_now(h, a, x, tr(z, r)[i]->Asked_data@);
+            if tr(z, r)[i]->Asked_padded {
+                lemma_full_now(h, a, x, tr(z, r)[i]->Asked_data@);
+            }
         } else if i < tr(z, r).len() - 1 {
             let k = i - tr(y, r).len();
             assert(quic::api_spec::path_heard::frame_out(tr(z, r)[tr(y, r).len() + k], quic::api_spec::path_heard::path_frames(dg)[k], c2.now, out_datagram_len(dg)));
@@ -678,6 +1026,23 @@ proof fn lemma_polled_on(h: Seq<Ev>, o: Map<int, int>, j: int, n: int, a: Seq<Ac
     assert forall|to: Addr| addr_free(m, to) implies #[trigger] bytes_to(h, b, to) == 0 by {
         assert(bytes_to(h, a, to) == 0);
     }
+}
+
+/// ... and in a datagram of its size.
+proof fn lemma_full_now(h: Seq<Ev>, a: Seq<Act>, x: Act, d: Seq<u8>)
+    requires
+        x is Sent,
+        x->Sent_ps.len() == 1,
+        x->Sent_ps[0].frames.contains(SpecFrame::PathChallenge(d)),
+        ev_data(h[x->Sent_at]).len() >= 1200,
+    ensures
+        full_to(h, a.push(x), d, ev_peer(h[x->Sent_at])),
+{
+    reveal(full_to);
+    let b = a.push(x);
+    assert(b[a.len() as int] == x);
+    assert(x->Sent_ps[0] == x->Sent_ps.last());
+    assert(asks_at(h, b, a.len() as int, d, ev_peer(h[x->Sent_at])));
 }
 
 /// The PATH_CHALLENGE of a datagram of one packet went to its address.
@@ -1200,6 +1565,7 @@ proof fn lemma_heard_amp(h: Seq<Ev>, cfg: SpecConfig, old: SpecServer, u: Unit, 
         old.hist.len() <= new.hist.len(),
         acts_as(w2, heard_next(old, new, w, c, at, r)),
         conn_fed(old.slots[c].q.h3s.conn, new.slots[c].q.h3s.conn, path, len),
+        new.slots[c].q.h3s.conn.rx_log.len() > old.slots[c].q.h3s.conn.rx_log.len() ==> runs_may(new.slots[c].q.h3s.conn),
         rx_told(new.slots[c].q),
         old.slots[c].q.log.is_prefix_of(new.slots[c].q.log),
         addrs_grew(old.slots[c].addrs, new.slots[c].addrs),
@@ -1277,6 +1643,10 @@ proof fn lemma_delivered_amp(h: Seq<Ev>, cfg: SpecConfig, old: SpecServer, u: Un
     }
     assert(q.h3s.conn.rs is Some && addrs_apart(old.slots[c].addrs)) by {
         reveal(amp_told);
+    }
+    assert(runs_may(q2.h3s.conn)) by {
+        reveal(quictls::api_spec::qs_step::receive_step);
+        lemma_runs_lawful(q2.h3s.conn);
     }
     lemma_feds_receive(q, d, path, now, rnd, q2, ev);
     lemma_stash_path(q, d, path, now, rnd, q2, ev);
@@ -1378,6 +1748,10 @@ proof fn lemma_pump_amp(h: Seq<Ev>, cfg: SpecConfig, old: SpecServer, u: Unit, n
     if q.stash is None {
         lemma_fed_silent(q.h3s.conn, q2.h3s.conn, 0);
     }
+    assert(runs_may(q2.h3s.conn)) by {
+        reveal(quictls::api_spec::qs_step::pump_step);
+        lemma_runs_lawful(q2.h3s.conn);
+    }
     lemma_heard_amp(h, cfg, old, u, new, w, w2, c, at, draw_ix(old.hist), stash_path(q), 0);
 }
 
@@ -1474,6 +1848,10 @@ proof fn lemma_born_slot(h: Seq<Ev>, cfg: SpecConfig, o: Map<int, int>, j: int, 
     let l0 = Life { acts: e, ..l };
     assert(l.acts =~= e + l.acts);
     lemma_heard_acts_fed(h, cfg.chains, l0, l, q0, q, born, m, Some(0), d.len(), n, rx, 0);
+    assert(runs_may(q.h3s.conn)) by {
+        reveal(quictls::api_spec::qs_step::accepted_ok);
+        lemma_runs_lawful(q.h3s.conn);
+    }
     lemma_fed_on(h, o, o, j, n, n + 1, e, l.acts, q0, q, m, m, Some(0), d.len());
 }
 

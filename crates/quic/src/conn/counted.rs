@@ -55,6 +55,7 @@ pub(super) proof fn lemma_step_counted(old: Connection, new: Connection)
         conn_ld_pumped(old.view_spec(), new.view_spec()),
         conn_rx_ended(old.view_spec(), new.view_spec()),
         crypto_step(old.view_spec(), new.view_spec()),
+        crate::api_spec::conn_paths::v_armed_kept(old.view_spec(), new.view_spec()),
     ensures
         conn_step_counted(old.view_spec(), new.view_spec()),
 {

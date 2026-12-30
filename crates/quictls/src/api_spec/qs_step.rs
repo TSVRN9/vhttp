@@ -437,6 +437,8 @@ pub open spec fn accepted_ok(
     &&& res matches Some(q) ==> h3s_held_ok(q.h3s)
     // RFC 9000 §7.4: the client's parameters it goes by are those TLS has from it, also once it has ended.
     &&& res matches Some(q) ==> peer_told(q.h3s.conn, q.tls)
+    // Its path table keeps its invariant (`conn_fed::trs_lawful`): each event of each path's history was allowed when it happened.
+    &&& res matches Some(q) ==> quic::api_spec::conn_fed::trs_lawful(q.v_conn_spec())
     // RFC 9002 §6: and its recovery is where its history led, open or not.
     &&& res matches Some(q) ==> quic::conn::conn_ld_ok(q.v_conn_spec())
 }
@@ -528,8 +530,9 @@ pub open spec fn pump_refed(v2: SpecQuicServer, s3: SpecQuicServer, now: u64, r:
     &&& s2b.sec == sec_after(v2.kp, s2b.kp, v2.sec)
     &&& s2b == (SpecQuicServer { h3s: s2b.h3s, kp: s2b.kp, sec: s2b.sec, failed_lh: s2b.failed_lh, log: s2b.log, stash: None, ..v2 })
     &&& crate::api_spec::qs_taken::rx_logged(v2, s2b, d)
-    // under the 1-RTT keys alone
+    // under the 1-RTT keys alone, and one packet at most
     &&& only_app(v2.log, s2b.log)
+    &&& crate::api_spec::qs_taken::one_got(v2.log, s2b.log)
     &&& super::tls_broke::tls_told(s2b, s3)
     // A refeed that leaves the connection alone took no packet.
     &&& s2b.h3s.conn == v2.h3s.conn ==> s2b.log == v2.log

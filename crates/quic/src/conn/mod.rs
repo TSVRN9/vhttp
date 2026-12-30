@@ -1741,6 +1741,7 @@ impl Connection {
             forall|j: PacketKind| crate::api::recovery::sp(j) != crate::api::recovery::sp(k) ==> #[trigger] c1.rs.store(j)
                 == c0.rs.store(j),
             c1.rs.store(k).ents().len() > 0,
+            c0.rs.store(k).ents().len() > 0 ==> c1.rs.store(k).ents()[0].0 == c0.rs.store(k).ents()[0].0,
             c1.rs.view().space_gen == c0.rs.view().space_gen,
             c1.rs.view().cc.dom() == c0.rs.view().cc.dom(),
             c1.rs.view().loss_time == c0.rs.view().loss_time,
@@ -1770,8 +1771,8 @@ impl Connection {
         assert(r1.store(h).largest_acked_spec() == r0.store(h).largest_acked_spec());
         assert(r1.store(o).largest_acked_spec() == r0.store(o).largest_acked_spec());
         assert(timers::lt_ok(r1)) by {
-            assert forall|j: PacketKind| #[trigger] r1.store(j).ents().len() == 0 implies r1.view().loss_time[
-                crate::api::recovery::sp(j)] is None by {
+            assert forall|j: PacketKind| r1.view().loss_time[crate::api::recovery::sp(j)] is Some implies timers::lt_held(#[trigger] r1.store(j)) by {
+                assert(timers::lt_held(r0.store(j)));
                 if crate::api::recovery::sp(j) != crate::api::recovery::sp(k) {
                     assert(r1.store(j) == r0.store(j));
                 } else {
@@ -2865,11 +2866,13 @@ impl Connection {
         // The clock is the call's, a match or none: a close that HTTP/3 makes after it starts its period then (§10.2).
         &&& new.now_spec() == crate::api_spec::ld_run::clamped(now, old.now_spec())
         &&& old.reset_matches_on(tail@, path) && old.phase_spec() is Open ==> new.phase_spec() is Draining
+        // §10.3.1: one that was closing stops sending too.
         &&& old.reset_matches_on(tail@, path) && old.phase_spec() is Closing ==> new.phase_spec() is Draining
         &&& old.phase_spec() is Open && now < u64::MAX && old.timers_later(now) ==> new.timers_later(now)
         &&& old.reset_matches_on(tail@, path) ==> !(new.phase_spec() is Open)
         &&& !old.reset_matches_on(tail@, path) ==> new.phase_spec() == old.phase_spec()
         &&& !old.reset_matches(tail@) ==> new.phase_spec() == old.phase_spec()
+        // It ends an open connection by draining it, and by nothing else (which token does so is `conn_reset_at`'s).
         &&& old.phase_spec() is Open && !(new.phase_spec() is Open) ==> new.phase_spec() is Draining
         &&& new.close_spec() == old.close_spec() && new.closes() == old.closes()
         &&& new.phase_spec() is Closing ==> old.phase_spec() is Closing

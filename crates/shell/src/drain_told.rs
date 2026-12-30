@@ -87,6 +87,8 @@ proof fn lemma_chain_as(old: SpecServer, c: ConnId, now: u64, new: SpecServer, c
         0 <= i < chain.len(),
     ensures
         moved_as(chain[0].h3s.conn, chain[i].h3s.conn, false, false),
+        // a transmit takes no packet in, so what closes a connection for good in one is its numbers
+        !(chain[0].h3s.conn.v_phase_spec() is Closed) && chain[i].h3s.conn.v_phase_spec() is Closed ==> spent_all(chain[i].h3s.conn.out_log),
     decreases i,
 {
     if i > 0 {
@@ -106,6 +108,10 @@ proof fn lemma_chain_as(old: SpecServer, c: ConnId, now: u64, new: SpecServer, c
             lemma_as_over(p.h3s.conn, q.h3s.conn, None, false, false);
         }
         quic::api_spec::numbered::lemma_spent_grown(p.h3s.conn.out_log, q.h3s.conn.out_log);
+        assert(!(p.h3s.conn.v_phase_spec() is Closed) && q.h3s.conn.v_phase_spec() is Closed ==> spent_all(q.h3s.conn.out_log)) by {
+            reveal(call_over);
+            reveal(quictls::resets::last_retires);
+        }
     }
 }
 

@@ -40,6 +40,9 @@ pub mod shut_why;
 pub mod sent_from;
 /// Proof only.
 #[cfg(verus_keep_ghost)]
+pub mod mtu_acts;
+/// Proof only.
+#[cfg(verus_keep_ghost)]
 pub mod news;
 /// Proof only.
 #[cfg(verus_keep_ghost)]
@@ -161,6 +164,8 @@ pub mod paths_counted;
 pub mod home_end;
 #[cfg(verus_keep_ghost)]
 pub mod ending_home;
+#[cfg(verus_keep_ghost)]
+pub mod ending_heard;
 #[cfg(verus_keep_ghost)]
 pub mod rooms;
 #[cfg(verus_keep_ghost)]
@@ -614,6 +619,10 @@ pub mod pathed_probe;
 #[cfg(verus_keep_ghost)]
 pub mod roads;
 /// Proof only.
+#[cfg(verus_keep_ghost)]
+pub mod redrawn;
+#[cfg(verus_keep_ghost)]
+pub mod id_quiet;
 #[cfg(verus_keep_ghost)]
 pub mod unreplied;
 pub mod woven;

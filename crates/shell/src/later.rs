@@ -320,6 +320,82 @@ proof fn lemma_since(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: S
     lemma_since_step(h, cfg, run, units, k, m, j, at, e);
 }
 
+/// What is read by the unit after `m` was read by `m`, or unit `m` reads the clock.
+proof fn lemma_read_step(units: Seq<Unit>, k: int, m: int)
+    requires
+        0 <= k < m < units.len(),
+    ensures
+        read_between(units, k, m + 1) ==> read_between(units, k, m) || (units[m] matches Unit::Observe { e } && e is Clock),
+{
+    reveal(read_between);
+    if read_between(units, k, m + 1) {
+        let q = choose|q: int| k < q < m + 1 && (#[trigger] units[q] matches Unit::Observe { e } && e is Clock);
+        if q < m {
+            assert(read_between(units, k, m));
+        }
+    }
+}
+
+/// ... of its acts.
+proof fn lemma_since_acts(run: Seq<SpecServer>, units: Seq<Unit>, k: int, m: int, j: int, at: int, e: int)
+    requires
+        one_opener_a_turn(units),
+        0 <= k < m < units.len(),
+        units[k] is Datagram,
+        at < run[m].hist.len(),
+        world_ok(run[m], led_of(run, units, m).0),
+        world_ok(run[m + 1], led_of(run, units, m + 1).0),
+        0 <= j < led_of(run, units, m).0.ls.len(),
+        j < led_of(run, units, m + 1).0.ls.len(),
+        0 <= e <= led_of(run, units, m).0.ls[j].acts.len(),
+        0 < led_of(run, units, m).0.ls[j].acts.len() <= led_of(run, units, m + 1).0.ls[j].acts.len(),
+        forall|i: int|
+            0 <= i < led_of(run, units, m).0.ls[j].acts.len() ==> #[trigger] led_of(run, units, m + 1).0.ls[j].acts[i] == led_of(run, units, m).0.ls[j].acts[i],
+        opens_after_clock(led_of(run, units, m).0.ls[j], at, e),
+        read_between(units, k, m) ==> over(led_of(run, units, m).0.ls[j]) || ticked_since(led_of(run, units, m).0.ls[j], at, e, led_of(run, units, m).0.ls[j].acts.len() as int),
+    ensures
+        opens_after_clock(led_of(run, units, m + 1).0.ls[j], at, e),
+        read_between(units, k, m) || (units[m] matches Unit::Observe { e } && e is Clock) ==> over(led_of(run, units, m + 1).0.ls[j])
+            || ticked_since(led_of(run, units, m + 1).0.ls[j], at, e, led_of(run, units, m + 1).0.ls[j].acts.len() as int),
+{
+    hide(led_of);
+    let n = m + 1;
+    let (l, l2) = (led_of(run, units, m).0.ls[j], led_of(run, units, n).0.ls[j]);
+    let read = read_between(units, k, m);
+    let clock = units[m] matches Unit::Observe { e } && e is Clock;
+    if over(l) {
+        lemma_over_stays(run[n], led_of(run, units, n).0, l, j);
+    } else {
+        lemma_step_new(run, units, k, m, j, at, e);
+    }
+    lemma_grown(l, l2, at, e, read, clock);
+}
+
+/// ... across the step of the life.
+proof fn lemma_since_next(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, k: int, m: int, j: int, at: int, e: int)
+    requires
+        server_ok_run(h, cfg, run, units),
+        one_opener_a_turn(units),
+        0 <= k < m < units.len(),
+        units[k] is Datagram,
+        at < run[m].hist.len(),
+        0 <= j < led_of(run, units, m).0.ls.len(),
+        0 <= e <= led_of(run, units, m).0.ls[j].acts.len(),
+        opens_after_clock(led_of(run, units, m).0.ls[j], at, e),
+        read_between(units, k, m) ==> over(led_of(run, units, m).0.ls[j]) || ticked_since(led_of(run, units, m).0.ls[j], at, e, led_of(run, units, m).0.ls[j].acts.len() as int),
+    ensures
+        run[m].hist.len() <= run[m + 1].hist.len(),
+        j < led_of(run, units, m + 1).0.ls.len(),
+        e <= led_of(run, units, m + 1).0.ls[j].acts.len(),
+        opens_after_clock(led_of(run, units, m + 1).0.ls[j], at, e),
+        read_between(units, k, m) || (units[m] matches Unit::Observe { e } && e is Clock) ==> over(led_of(run, units, m + 1).0.ls[j])
+            || ticked_since(led_of(run, units, m + 1).0.ls[j], at, e, led_of(run, units, m + 1).0.ls[j].acts.len() as int),
+{
+    hide(server_ok_run);
+    lemma_step_grows(h, cfg, run, units, m, j);
+    lemma_since_acts(run, units, k, m, j, at, e);
+}
+
 /// One step of the run keeps `since`.
 #[verifier::spinoff_prover]
 proof fn lemma_since_step(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, k: int, m: int, j: int, at: int, e: int)
@@ -339,29 +415,10 @@ proof fn lemma_since_step(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, uni
         run[m].hist.len() <= run[m + 1].hist.len(),
 {
     hide(server_ok_run);
-    hide(ticks_ok);
     hide(led_of);
-    let n = m + 1;
-    reveal(read_between);
-    lemma_step_grows(h, cfg, run, units, m, j);
     reveal(since);
-    let (l, l2) = (led_of(run, units, m).0.ls[j], led_of(run, units, n).0.ls[j]);
-    let read = read_between(units, k, m);
-    let clock = units[m] matches Unit::Observe { e } && e is Clock;
-    assert(read_between(units, k, n) ==> read || clock) by {
-        if read_between(units, k, n) {
-            let q = choose|q: int| k < q < n && (#[trigger] units[q] matches Unit::Observe { e } && e is Clock);
-            if q < m {
-                assert(read_between(units, k, m));
-            }
-        }
-    }
-    if over(l) {
-        lemma_over_stays(run[n], led_of(run, units, n).0, l, j);
-    } else {
-        lemma_step_new(run, units, k, m, j, at, e);
-    }
-    lemma_grown(l, l2, at, e, read, clock);
+    lemma_read_step(units, k, m);
+    lemma_since_next(h, cfg, run, units, k, m, j, at, e);
 }
 
 /// What one step adds to a life that is not over: a packet only after a clock read since `h[at]`, and a `Tick` if it reads the clock.

@@ -531,6 +531,7 @@ impl Connection {
                 }))
         &&& m.expiries_kept(a)
         &&& crate::api_spec::path_heard::paths_sent(a.paths, m.paths, match r { Some(d) => Some(d@), None => None }, a.now)
+        &&& Connection::asks_timed(a, m, match r { Some(d) => Some(d@), None => None })
         &&& Connection::streams_cut(a, m)
         &&& Connection::tx_ended(a, m)
     }
@@ -696,6 +697,7 @@ impl Connection {
             },
             final(self).expiries_kept(*old(self)),
             crate::api_spec::path_heard::paths_sent(old(self).paths, final(self).paths, Some(d@), old(self).now),
+            Connection::asks_timed(*old(self), *final(self), Some(d@)),
             Connection::streams_cut(*old(self), *final(self)),
     {
         proof { reveal(Connection::tx_frame); }
@@ -734,6 +736,7 @@ impl Connection {
             assert forall|i: int| 0 <= i < s.len() implies (#[trigger] s[i]).padding == 0 by {
                 assert(c0.close_built(s[i], spaces@[i]));
             }
+            crate::api_spec::path_heard::lemma_asked_plain(c.paths, self.paths, d@, c0.now, old(self).chal_pto_spec(d@.path));
         }
     }
 }

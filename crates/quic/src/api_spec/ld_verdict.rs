@@ -45,7 +45,7 @@ proof fn lemma_thinner_one(s: LdState, act: LdAct, t: LdState, k: PacketKind)
                 assert(f[y + n].pn == g[y].pn);
             },
             LdAct::Evicted { k: k2 } if sp(k2) == sp(k) => {
-                assert(f[y + 1].pn == g[y].pn);
+                assert(f[if y < 1 { y } else { y + 1 }].pn == g[y].pn);
             },
             _ => {
                 assert(f[y] == g[y]);

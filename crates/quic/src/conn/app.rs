@@ -119,7 +119,7 @@ impl Connection {
         reset_match(self.peer_cids.entries(), tail)
     }
 
-    /// ... and has sent with on path `path`'s slot.
+    /// ... and has sent with on path `path`'s slot (§10.3.1: the token counts for that path's address).
     pub open(super) spec fn reset_matches_on(&self, tail: Seq<u8>, path: PathId) -> bool {
         reset_match_on(self.peer_cids.entries(), tail, path)
     }
