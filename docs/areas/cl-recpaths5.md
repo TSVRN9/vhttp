@@ -157,3 +157,9 @@ challenge has no response among the frames got: that condition is open. How an a
 pathact (2026-12-29, their change not landed yet): `answered_in` and `carried_full` will count a response only after its challenge's Sent
 act; `challenged(.., true)`, which `path_failed` uses, stays unordered. Ordering it would be a further change of the statement, for the
 coordinator or owner to rule on.
+
+## Open row: a revert past a validated path with no ID (docs/rca/2026-12-30-timer-revert-past-validated.md)
+
+`road_view` is false after a timer that fails a path when the last validated one has no connection ID and an older validated one has: the
+server goes to the older, `current_path` to the last. So the road step of a failing timer can be proved only with "the path the timer goes to
+is `last_valid`'s" as an open condition, until the statement or the server changes. Needs a ruling; neither was changed.
