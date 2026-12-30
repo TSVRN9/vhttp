@@ -213,6 +213,9 @@ pub mod failed_to {
         hide(carried_full);
         hide(time_of);
         reveal(failed_by);
+        let t = waits_until(h, cfg, l, a.take(n), ev_now(h[a[n]->Sent_at]), x);
+        assert(t <= time_of(h, a));
+        assert forall|i: int| n < i < a.len() implies !#[trigger] challenged(h, a, i, x, true) && !came_from(h, a, i, x, t) by {}
         assert(challenged(h, a, n, x, false));
     }
 
