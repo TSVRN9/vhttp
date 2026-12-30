@@ -18,7 +18,6 @@ use crate::received::{at_read, lemma_as_read, lemma_lives_then};
 use crate::taken::{lemma_added, took};
 use crate::theorem::*;
 use crate::whys::*;
-use crate::token_lives::*;
 use crate::token_table::*;
 #[cfg(verus_keep_ghost)]
 use crate::gone_told::run_told;
@@ -34,7 +33,6 @@ use quic::rfc_resets::{reset_by as token_by, told_alone, told_alone_on};
 use quic::datagram::PathId;
 use crate::path_link::{sent_to, slot_path};
 use crate::slot_paths::addrs_apart;
-use quic::rfc_tokens::has_token;
 use quic::route::{find_key, ConnId, SpecRoute};
 use quictls::api::qs_reset_step;
 use quictls::api_spec::qs_link::{pkts_told, rx_pkts};
@@ -84,22 +82,6 @@ pub open spec fn token_not(h: Seq<Ev>, a: Seq<Act>, d: Seq<u8>, to: Addr) -> boo
 /// The first bytes of `h[at]` name no connection there.
 pub open spec fn names_nobody(h: Seq<Ev>, ls: Seq<Life>, at: int) -> bool {
     dcid_of(ev_data(h[at])) matches Some(x) ==> forall|j: int| #![trigger ls[j]] alive(h, ls, at).contains(j) ==> x != ls[j].odcid && !issued_id(h, ls[j], x)
-}
-
-/// Act `n` of `l`, frame `f`: before `h[at]` came its client gave the token that ends that datagram.
-pub open spec fn gave_before(h: Seq<Ev>, l: Life, at: int, n: int, f: int) -> bool {
-    0 <= n < l.acts.len() && (l.acts[n] matches Act::Opened { at: b, p, .. } && b < at && 0 <= f < p.frames.len() && has_token(
-        p.frames[f],
-        ev_data(h[at]).skip(ev_data(h[at]).len() - 16),
-    ))
-}
-
-//= https://www.rfc-editor.org/rfc/rfc9000#section-10.3.2
-//# The same stateless reset token MUST NOT be used for multiple
-//# connection IDs.
-/// Another life was given the token that ends `h[at]`: whichever of the two the datagram is for, the client broke that rule.
-pub open spec fn given_elsewhere(h: Seq<Ev>, ls: Seq<Life>, at: int, j: int) -> bool {
-    exists|i: int, n: int, f: int| 0 <= i < ls.len() && i != j && #[trigger] gave_before(h, ls[i], at, n, f)
 }
 
 //= https://www.rfc-editor.org/rfc/rfc9000#section-10.3.1

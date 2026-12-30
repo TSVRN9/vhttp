@@ -19,7 +19,6 @@ use crate::path_link::{lemma_slot_paths, slot_path};
 use crate::slot_paths::addrs_apart;
 use crate::taken::lemma_added;
 use crate::theorem::*;
-use crate::token_lives::*;
 use crate::token_table::*;
 #[cfg(verus_keep_ghost)]
 use crate::gone_told::run_told;
