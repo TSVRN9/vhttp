@@ -290,6 +290,21 @@ pub open spec fn end_ld(old: SpecServer, now: u64, new: SpecServer, c: ConnId) -
     chain_rec(chain_of(old, c, now, new).0, old.slots[c].addrs, 0, x, new.hist.len() - old.hist.len()).r
 }
 
+/// A validation that the timer failed took the server somewhere else than to the path validated last, which it has no ID for
+/// (`master::reverts_past`): the act that says where.
+pub open spec fn strays(old: SpecServer, u: Unit, new: SpecServer, c: ConnId) -> bool {
+    &&& u is Timer && road(new, c) != road(old, c)
+    &&& old.slots[c].q.h3s.conn.paths.paths.last_validated_spec() != Some(new.slots[c].q.h3s.conn.paths.paths.active_spec())
+}
+
+pub open spec fn strayed(old: SpecServer, u: Unit, new: SpecServer, c: ConnId, g: Seq<Act>) -> Seq<Act> {
+    if strays(old, u, new, c) && g.len() > 0 {
+        g.push(Act::Path { to: road(new, c) })
+    } else {
+        g
+    }
+}
+
 /// The acts of the life that slot `c` leads, `b` before the unit, `xs` what it did in it but for recovery's. Of a transmit that ended the
 /// connection, recovery's steps are acts as far as the connection was open (`end_ld`). A connection that ended otherwise, or before the unit,
 /// recovers nothing more (RFC 9000 §10.2). Where one that goes on did not follow the packets of its client, the act that says where it is
@@ -306,7 +321,7 @@ pub open spec fn whole_one(old: SpecServer, u: Unit, new: SpecServer, c: ConnId,
     } else {
         let a = woven(q.ld, new.slots[c].addrs, u is Transmit, o, b, xs);
         if on_road(old, new, c) {
-            pathed(new.hist, a, b.len() as int, road(old, c), road(new, c))
+            strayed(old, u, new, c, pathed(new.hist, a, b.len() as int, road(old, c), road(new, c)))
         } else {
             a
         }
@@ -538,6 +553,21 @@ pub proof fn lemma_woven_strip(r: LdRun, addrs: Map<PathId, Addr>, tx: bool, o: 
     assert(join(a, run_acts(r, addrs, i, j)).take(b.len() as int) =~= a.take(b.len() as int));
 }
 
+/// The path act is none of the statement's account (`strip`), and comes after all the others.
+pub proof fn lemma_strayed_strip(old: SpecServer, u: Unit, new: SpecServer, c: ConnId, g: Seq<Act>)
+    ensures
+        strip(strayed(old, u, new, c, g)) == strip(g),
+        starts(g) ==> starts(strayed(old, u, new, c, g)),
+        g.is_prefix_of(strayed(old, u, new, c, g)),
+{
+    if strays(old, u, new, c) && g.len() > 0 {
+        let y = g.push(Act::Path { to: road(new, c) });
+        assert(y.drop_last() =~= g);
+        assert(y.take(g.len() as int) =~= g);
+        assert(y[0] == g[0]);
+    }
+}
+
 pub proof fn lemma_one_strip(old: SpecServer, u: Unit, new: SpecServer, c: ConnId, b: Seq<Act>, xs: Seq<Act>)
     ensures
         strip(whole_one(old, u, new, c, b, xs)) == strip(b) + strip(xs),
@@ -554,6 +584,7 @@ pub proof fn lemma_one_strip(old: SpecServer, u: Unit, new: SpecServer, c: ConnI
     if on_road(old, new, c) {
         lemma_pathed_strip(new.hist, a, b.len() as int, road(old, c), road(new, c));
         assert(a.take(b.len() as int) =~= b);
+        lemma_strayed_strip(old, u, new, c, pathed(new.hist, a, b.len() as int, road(old, c), road(new, c)));
     }
 }
 
