@@ -28,10 +28,10 @@ use crate::road_held::{all_hold, holds_active, lemma_hold_upto};
 use crate::roads::{lemma_plains_told, lemma_road_facts, plains, road_facts};
 use quic::h3s_event::AppEvent;
 use quictls::api_spec::qs_link::rx_pkts;
-use quictls::api_spec::qs_step::receive_step;
+use quictls::api_spec::qs_step::{pump_step, receive_step, stash_path};
 use crate::amps::amps_told;
 use quic::api_spec::followed::rx_followed;
-use quictls::followed::lemma_followed_receive;
+use quictls::followed::{lemma_followed_pump, lemma_followed_receive};
 use crate::strip::is_rec;
 use crate::why_run::{all_led, lemma_led_known};
 use crate::woven::*;
@@ -679,12 +679,43 @@ proof fn lemma_plains_none(g: Seq<Act>, n: int)
     }
 }
 
+/// A kept datagram that opened nothing left the server's path, and a pump leaves the addresses.
+#[verifier::spinoff_prover]
+proof fn lemma_pump_path(old: SpecServer, u: Unit, new: SpecServer, c: ConnId)
+    requires
+        u is Pump,
+        hears(old, u, new, c),
+        unit_ok(old, u, new),
+        new.slots[c].q.h3s.conn.v_phase_spec() is Open,
+        rx_pkts(old.slots[c].q.h3s.conn).len() == rx_pkts(new.slots[c].q.h3s.conn).len(),
+    ensures
+        new.slots[c].addrs == old.slots[c].addrs,
+        new.slots[c].q.h3s.conn.paths.paths.active_spec() == old.slots[c].q.h3s.conn.paths.paths.active_spec(),
+{
+    let (s, t) = (old.slots[c], new.slots[c]);
+    let (now, rnd) = (u->Pump_now, u->Pump_rnd);
+    crate::home_unit::lemma_pumped_is(old, u, new);
+    let x = pumped(old, u, new);
+    assert(x.0 == c) by {
+        reveal(hears);
+    }
+    let path = match stash_path(s.q) {
+        Some(p) => p,
+        None => 0,
+    };
+    lemma_followed_pump(s.q, now, rnd, t.q, x.1, x.2, path);
+    assert(rx_followed(s.q.h3s.conn, t.q.h3s.conn, path));
+    reveal(rx_followed);
+    assert(rx_pkts(s.q.h3s.conn).len() == s.q.h3s.conn.rx_log.len() && rx_pkts(t.q.h3s.conn).len() == t.q.h3s.conn.rx_log.len());
+}
+
 /// A datagram that opened nothing left the server's path (`rx_followed`), and the address it has for it.
 #[verifier::spinoff_prover]
 proof fn lemma_road_opens(h: Seq<Ev>, cfg: SpecConfig, old: SpecServer, u: Unit, new: SpecServer, w: World, w2: World, fs: Seq<Seq<Act>>, gs: Seq<Seq<Act>>,
     c: ConnId, n: int)
     requires
-        u is Datagram,
+        takes(old, u, c),
+        unit_ok(old, u, new),
         hears(old, u, new, c),
         new.slots[c].q.h3s.conn.v_phase_spec() is Open,
         w.who.contains_key(c) && w2.who.contains_key(c),
@@ -707,14 +738,18 @@ proof fn lemma_road_opens(h: Seq<Ev>, cfg: SpecConfig, old: SpecServer, u: Unit,
         lemma_plains_none(g, n);
         let (s, t) = (old.slots[c], new.slots[c]);
         assert(rx_pkts(s.q.h3s.conn).len() == s.q.h3s.conn.rx_log.len() && rx_pkts(t.q.h3s.conn).len() == t.q.h3s.conn.rx_log.len());
-        let (d, from, now, rnd) = (u->Datagram_d, u->Datagram_from, u->Datagram_now, u->Datagram_rnd);
-        assert(delivered(old, c, d, from, now, rnd, new)) by {
-            reveal(hears);
+        if u is Pump {
+            lemma_pump_path(old, u, new, c);
+        } else {
+            let (d, from, now, rnd) = (u->Datagram_d, u->Datagram_from, u->Datagram_now, u->Datagram_rnd);
+            assert(delivered(old, c, d, from, now, rnd, new)) by {
+                reveal(hears);
+            }
+            let (path, ev) = choose|path: PathId, ev: Seq<AppEvent>| path_of(s, from, path, t) && #[trigger] receive_step(s.q, d, path, now, rnd, t.q, ev);
+            lemma_followed_receive(s.q, d, path, now, rnd, t.q, ev);
+            assert(rx_followed(s.q.h3s.conn, t.q.h3s.conn, path));
+            reveal(rx_followed);
         }
-        let (path, ev) = choose|path: PathId, ev: Seq<AppEvent>| path_of(s, from, path, t) && #[trigger] receive_step(s.q, d, path, now, rnd, t.q, ev);
-        lemma_followed_receive(s.q, d, path, now, rnd, t.q, ev);
-        assert(rx_followed(s.q.h3s.conn, t.q.h3s.conn, path));
-        reveal(rx_followed);
     }
 }
 
@@ -910,6 +945,9 @@ proof fn lemma_unit_pathed(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, un
     assert(whole_of(run, units, k + 1) == gs) by {
         lemma_whole_step(run, units, k);
     }
+    assert(unit_ok(old, u, new)) by {
+        reveal(unit_at);
+    }
     lemma_unit_opens(h, cfg, old, u, new, w, w2, fs, gs, c, a);
     assert(unit_made(new.hist, h, b, a, road(old, c), road(new, c), whole_of(run, units, k + 1)[j])) by {
         reveal(unit_made);
@@ -930,7 +968,8 @@ pub open spec fn moved_by_packet(g: Seq<Act>, n: int, from: Addr, to: Addr) -> b
 proof fn lemma_unit_opens(h: Seq<Ev>, cfg: SpecConfig, old: SpecServer, u: Unit, new: SpecServer, w: World, w2: World, fs: Seq<Seq<Act>>, gs: Seq<Seq<Act>>,
     c: ConnId, a: Seq<Act>)
     requires
-        u is Datagram,
+        takes(old, u, c),
+        unit_ok(old, u, new),
         hears(old, u, new, c),
         new.slots[c].q.h3s.conn.v_phase_spec() is Open,
         w.who.contains_key(c) && w2.who.contains_key(c) && w2.who[c] == w.who[c],
