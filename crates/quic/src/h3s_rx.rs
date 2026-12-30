@@ -426,8 +426,9 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
         self.es = Ghost(h3s_es_next(c0, self.conn.view(), self.es@));
     }
 
-    /// A datagram's reset tail to `on_reset_candidate` (`receive_rx`'s second step, apart for the rlimit).
-    fn reset_rx(&mut self, tail: &[u8; 16], path: PathId, now: u64, Tracked(b): Tracked<&mut Budget>)
+    /// The last bytes of a datagram that may be a stateless reset, to the connection, by the path it came on.
+    #[verifier::spinoff_prover]
+    fn rx_tail(&mut self, tail: &[u8; 16], path: PathId, now: u64, Tracked(b): Tracked<&mut Budget>)
         requires
             old(self).wf(),
             old(b).n() >= x_conn(0),
@@ -528,7 +529,7 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
         let m = self.rx_passes(w, packets, error, end, kp, f, Ghost(rxv), Tracked(b));
         let ghost c1 = self.conn.view();
         if let Some(tail) = reset_tail {
-            self.reset_rx(&tail, w.path, w.now, Tracked(b));
+            self.rx_tail(&tail, w.path, w.now, Tracked(b));
         }
         proof {
             assert(pipe_mid(w.cx(), c0, rxv, k0, f0, m@, c1, self.conn.view(), opt_kp_view(*kp), *f as nat));

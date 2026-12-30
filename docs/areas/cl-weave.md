@@ -1,0 +1,45 @@
+# cl-weave: row mm-quits-settled, the datagram that ends its connection (premise `acts_allowed`)
+
+Takes over cl-resent3 (docs/areas/cl-resent3.md).
+
+## Done
+
+The whole life of a connection that a datagram ended now has what loss recovery did before the ending packet. So of an Initial ACK ahead of a
+Handshake CONNECTION_CLOSE, the ACK's `Acked` and `Lost` acts stand between the two packets and the second one is `settled`. Before,
+`acts_allowed` asked `may_go_on` of it with that ACK undone, which no such life meets.
+
+- `woven::whole_one` has an arm for that unit: the acts woven with `cut_ld`, recovery's history up to the ending packet
+  (`woven::cut_there`, `cut_history`, `cut_before`).
+- `ending_heard`: that history exists for every delivered datagram that ended its connection (`lemma_cut_there`), and the shape of the whole
+  life then (`lemma_cuts_shape`).
+- Every clause family of the whole lives is proved over it (`home_end::lemma_cut_done` is the front, ruled and settled, and the rest of the
+  unit after it).
+
+## `order_left`'s `Opened` arm is gone
+
+Of a connection that only quits, `act_ok::order_left` now excuses nothing of an `Opened`; the one arm left is the clock read of a connection
+that went silent. So every packet a quitting life takes finds all that the last ACK frames decided done. No statement got weaker: an excuse
+narrowed.
+
+The last revision of this file said a `Pump` could take a packet with an ACK and then one that ends the connection. **That was wrong.** A
+refeed opens the stashed datagram under 1-RTT keys alone, and a short header takes the rest of the datagram: one packet at most
+(`qs_taken::one_got`, ensured by `pump_refed`; `qsg::cuts::lemma_pump_one_got`). So no history had to be woven for it.
+
+What `quits_told` now says of an `Opened` behind the packet that shut: it is a 1-RTT packet taken after TLS failed (`late_open`), which
+`opened_ok` refutes (a 1-RTT packet is taken only when the handshake is complete, `act_ok::lemma_order_arm`'s premise). The unit that ended
+the connection gives one packet opened at most behind the woven front (`lemma_acts_behind`, `lemma_unit_lone`).
+
+## Left
+
+- `order_left`'s `Tick` arm (`went_silent`).
+- Copies to merge: `home_end::lemma_heard_shut` is `ending_home::lemma_woven_shut` with `tx` false; `home_end`'s front lemmas are
+  `ending_heard`'s private ones with more in their ensures.
+
+## phase-srv-int
+
+Batches 11 (b73046202) and 12 (b460a5db0) are merged into this branch. crates/quic/src/path is as there. Batch 12 put
+`shut_ticks::lemma_timer_idle` over the cap (8,026,456); without its second `hide` it is at 16% in dev.
+
+## Checked
+
+See the commit that says `Ready:`.

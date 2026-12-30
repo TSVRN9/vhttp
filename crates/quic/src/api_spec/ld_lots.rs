@@ -13,6 +13,9 @@ use super::ld_late::*;
 use super::ld_path::{homed, lemma_homed, unreset};
 use super::ld_persist::*;
 use super::ld_run::*;
+use super::ld_last::lemma_sized;
+use super::ld_due::lemma_aged;
+use super::ld_sane::lemma_clock_range;
 use super::ld_thm::*;
 use crate::api::recovery::*;
 use crate::api_spec::conn_api::*;
@@ -289,11 +292,11 @@ pub open spec fn whole_of(r: LdRun, u: int, k: PacketKind, c: SpecRecBatch) -> b
 }
 
 pub open spec fn all_of(r: LdRun, u: int, k: PacketKind, s: Seq<SpecRecord>, lost: bool) -> bool {
-    &&& s.len() <= r.at(u).fl[sp(k)].len()
+    &&& s.len() + (if lost { lot_lo(r.steps[u].act) } else { 0 }) <= r.at(u).fl[sp(k)].len()
     &&& !lost ==> r.steps[u].act is Acked && forall|y: int| 0 <= y < s.len() ==> acks_at(r, u, k, r.steps[u].act->Acked_i + y) && (
     #[trigger] s[y]) == r.at(u).fl[sp(k)][r.steps[u].act->Acked_i + y]
-    &&& lost ==> forall|y: int| #[trigger] loses_at(r, u, k, y) == (0 <= y < s.len())
-    &&& lost ==> forall|y: int| 0 <= y < s.len() ==> (#[trigger] s[y]) == r.at(u).fl[sp(k)][y]
+    &&& lost ==> forall|y: int| #[trigger] loses_at(r, u, k, y) == (lot_lo(r.steps[u].act) <= y < lot_lo(r.steps[u].act) + s.len())
+    &&& lost ==> forall|y: int| 0 <= y < s.len() ==> (#[trigger] s[y]) == r.at(u).fl[sp(k)][lot_lo(r.steps[u].act) + y]
 }
 
 proof fn lemma_pushed_whole(r: LdRun, u: int, c: SpecRecBatch) -> (k: PacketKind)
@@ -419,6 +422,46 @@ pub proof fn lemma_first_kept(r: LdRun, i: int, z: PathId)
     lemma_first_step(r, i, z);
 }
 
+/// The path's first sample comes after each packet of a lost lot begun: none of the lot counts for persistent congestion by it.
+#[verifier::spinoff_prover]
+pub proof fn lemma_late_sample(r: LdRun, i: int, z: PathId)
+    requires
+        ld_ok(r),
+        homed(r, z),
+        unreset(r),
+        0 <= i < r.steps.len(),
+        r.at(i).v.rtt[z].first_sample_time is None,
+        r.at(i + 1).v.rtt[z].first_sample_time is Some,
+        r.at(i).v.backlog.len() > 0,
+        r.at(i).v.backlog[0].lost,
+    ensures
+        forall|w: int| 0 <= w < r.at(i).v.backlog[0].records.len() ==> (#[trigger] r.at(i).v.backlog[0].records[w]).time
+            <= r.at(i + 1).v.rtt[z].first_sample_time->0,
+{
+    hide(cc_on_lost);
+    hide(cc_on_acked);
+    lemma_at(r, i);
+    lemma_fit(r, i);
+    lemma_homed(r, z, i);
+    assert(!(r.steps[i].act is Reset)) by {
+        reveal(unreset);
+    }
+    let now = r.at(i + 1).v.rtt[z].first_sample_time->0;
+    if let LdAct::Sample { r: q, .. } = r.steps[i].act {
+        assert(r.at(i).v.cc.dom().contains(q.path) ==> q.path == z);
+    } else {
+        super::ld_rtt::lemma_rtt_step(r.at(i), r.steps[i].act, r.at(i + 1), z);
+    }
+    assert(r.at(i).clock <= now);
+    let c = r.at(i).v.backlog[0];
+    let (g, k) = lemma_batch_whole(r, i, 0);
+    assert forall|w: int| 0 <= w < c.records.len() implies (#[trigger] c.records[w]).time <= now by {
+        assert(c.records[w] == r.at(g).fl[sp(k)][lot_lo(r.steps[g].act) + w]);
+        super::ld_due::lemma_aged(r, g, k);
+        super::ld_rtt::lemma_clock_on(r, g, i);
+    }
+}
+
 /// Lots and marks of the steps from the start are those of the steps from `u`.
 pub proof fn lemma_kept_from(r: LdRun, u: int)
     requires
@@ -431,6 +474,158 @@ pub proof fn lemma_kept_from(r: LdRun, u: int)
 {
     reveal(timed_anew);
     reveal(paid);
+}
+
+/// `acked_sent` of `k` moves only where a packet of `k` is acknowledged.
+proof fn lemma_sent_kept(r: LdRun, i: int, j: int, k: PacketKind)
+    requires
+        ld_ok(r),
+        0 <= i <= j <= r.steps.len(),
+        forall|w: int| i <= w < j ==> !((#[trigger] r.steps[w]).act is Acked && r.steps[w].act->Acked_k == k && r.steps[w].act->Acked_i < r.steps[w].act->Acked_j),
+    ensures
+        r.at(j).v.acked_sent[sp(k)] == r.at(i).v.acked_sent[sp(k)],
+    decreases j - i,
+{
+    if i < j {
+        let n = j - 1;
+        lemma_sent_kept(r, i, n, k);
+        let (a, act, b) = (r.at(n), r.steps[n].act, r.at(j));
+        lemma_at(r, n);
+        lemma_sized(r, n);
+        match k { PacketKind::Initial => {}, PacketKind::Handshake => {}, PacketKind::OneRtt => {} }
+        if act is Pump {
+            super::ld_fence::lemma_pump_from(a.v, b.v, act->Pump_mad, act->Pump_now);
+        }
+        if b.v.acked_sent[sp(k)] != a.v.acked_sent[sp(k)] {
+            assert(act is Acked && sp(act->Acked_k) == sp(k));
+            assert(act->Acked_k == k);
+            assert(act->Acked_i < act->Acked_j);
+        }
+    }
+}
+
+/// A lost batch that waits was declared by a step `u`; if a packet of another space has been acknowledged that was sent after its floor
+/// (`pc_due` then refuses it a space given up), that ACK was read by a step after `u`.
+pub proof fn theorem_sent_since(r: LdRun, n: int, m: int) -> (z: (int, PacketKind, int))
+    requires
+        ld_ok(r),
+        0 <= n <= r.steps.len(),
+        aged(r, n),
+        0 <= m < r.at(n).v.backlog.len(),
+        r.at(n).v.backlog[m].lost,
+    ensures
+        0 <= z.0 < n,
+        whole_of(r, z.0, z.1, r.at(n).v.backlog[m]),
+        sent_floor(r.at(n).v, z.1) > r.at(n).v.backlog[m].floor ==> z.0 < z.2 < n && r.steps[z.2].act is Acked && r.steps[z.2].act->Acked_k != z.1
+            && r.steps[z.2].act->Acked_i < r.steps[z.2].act->Acked_j,
+{
+    let c = r.at(n).v.backlog[m];
+    let (u, k) = lemma_batch_whole(r, n, m);
+    assert(pushed(r.at(u), r.steps[u].act, c));
+    assert(pushes(r.steps[u].act) == Some(k) && c.floor >= pc_floor(r.at(u).v, k));
+    assert(aged_at(r, u)) by {
+        reveal(aged);
+    }
+    if sent_floor(r.at(n).v, k) > c.floor {
+        let other = |w: int| u <= w < n && (#[trigger] r.steps[w]).act is Acked && r.steps[w].act->Acked_k != k && r.steps[w].act->Acked_i < r.steps[w].act->Acked_j;
+        if !exists|w: int| #[trigger] other(w) {
+            assert forall|j: PacketKind| j != k implies r.at(n).v.acked_sent[sp(j)] == #[trigger] r.at(u).v.acked_sent[sp(j)] by {
+                assert forall|w: int| u <= w < n implies !((#[trigger] r.steps[w]).act is Acked && r.steps[w].act->Acked_k == j && r.steps[w].act->Acked_i < r.steps[w].act->Acked_j) by {
+                    assert(!other(w));
+                }
+                lemma_sent_kept(r, u, n, j);
+            }
+            let (i, h, o) = (PacketKind::Initial, PacketKind::Handshake, PacketKind::OneRtt);
+            assert(sp(i) == 0 && sp(h) == 1 && sp(o) == 2);
+            match k {
+                PacketKind::Initial => {
+                    assert(r.at(n).v.acked_sent[sp(h)] == r.at(u).v.acked_sent[sp(h)]);
+                    assert(r.at(n).v.acked_sent[sp(o)] == r.at(u).v.acked_sent[sp(o)]);
+                },
+                PacketKind::Handshake => {
+                    assert(r.at(n).v.acked_sent[sp(i)] == r.at(u).v.acked_sent[sp(i)]);
+                    assert(r.at(n).v.acked_sent[sp(o)] == r.at(u).v.acked_sent[sp(o)]);
+                },
+                PacketKind::OneRtt => {
+                    assert(r.at(n).v.acked_sent[sp(i)] == r.at(u).v.acked_sent[sp(i)]);
+                    assert(r.at(n).v.acked_sent[sp(h)] == r.at(u).v.acked_sent[sp(h)]);
+                },
+            }
+            assert(false);
+        }
+        let w = choose|w: int| #[trigger] other(w);
+        (u, k, w)
+    } else {
+        (u, k, 0)
+    }
+}
+
+/// Where the controller takes a record of a lost batch that `pc_due` may refuse for another space's ACK: that space's last news is
+/// timed no earlier than the batch's last record was sent.
+pub proof fn theorem_acked_since(r: LdRun, n: int) -> (j: PacketKind)
+    requires
+        ld_ok(r),
+        0 <= n < r.steps.len(),
+        aged(r, n + 1),
+        r.steps[n].act is Pump,
+        r.at(n).v.backlog.len() > 0,
+        r.at(n).v.backlog[0].lost,
+        r.at(n).v.backlog[0].records.len() > 0,
+    ensures
+        ({
+            let c = r.at(n).v.backlog[0];
+            forall|x: PacketKind| sp(x) == c.space && #[trigger] sent_floor(r.at(n).v, x) > c.floor ==> sp(j) != c.space && r.at(n).v.acked_at[sp(j)]
+                >= c.records.last().time
+        }),
+{
+    hide(whole_of);
+    let c = r.at(n).v.backlog[0];
+    assert(aged(r, n) && aged_at(r, n)) by {
+        reveal(aged);
+    }
+    let (u, k, w) = theorem_sent_since(r, n, 0);
+    assert(c.space == sp(k)) by {
+        reveal(whole_of);
+    }
+    assert forall|x: PacketKind| sp(x) == c.space implies #[trigger] sent_floor(r.at(n).v, x) == sent_floor(r.at(n).v, k) by {
+        assert(x == k) by {
+            match x { PacketKind::Initial => {}, PacketKind::Handshake => {}, PacketKind::OneRtt => {} }
+            match k { PacketKind::Initial => {}, PacketKind::Handshake => {}, PacketKind::OneRtt => {} }
+        }
+    }
+    if sent_floor(r.at(n).v, k) > c.floor {
+        let j = r.steps[w].act->Acked_k;
+        assert(stamped(r, n, j));
+        lemma_at(r, w);
+        assert(detected_at(r, w, j, r.steps[w].act->Acked_i));
+        assert(acks_at(r, w, j, r.steps[w].act->Acked_i));
+        assert(r.at(w).clock <= r.at(n).v.acked_at[sp(j)]) by {
+            reveal(stamped);
+        }
+        lemma_clock_range(r, u, w);
+        lemma_pushed_times(r, u, k, c);
+        assert(sp(j) != sp(k)) by {
+            match j { PacketKind::Initial => {}, PacketKind::Handshake => {}, PacketKind::OneRtt => {} }
+        }
+        j
+    } else {
+        k
+    }
+}
+
+/// A batch's records left by the clock of the step that detected them.
+proof fn lemma_pushed_times(r: LdRun, u: int, k: PacketKind, c: SpecRecBatch)
+    requires
+        ld_ok(r),
+        whole_of(r, u, k, c),
+        c.lost,
+        c.records.len() > 0,
+    ensures
+        c.records.last().time <= r.at(u).clock,
+{
+    let y = c.records.len() - 1;
+    lemma_aged(r, u, k);
+    assert(c.records[y] == r.at(u).fl[sp(k)][lot_lo(r.steps[u].act) + y]);
 }
 
 } // verus!

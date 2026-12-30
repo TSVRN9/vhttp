@@ -25,10 +25,12 @@ use crate::payload::PacketKind;
 
 verus! {
 
-/// `acked_at` of `k` after `n` steps is past every packet of `k` acknowledged.
+/// `acked_at` of `k` after `n` steps is past every packet of `k` acknowledged, and no earlier than the clock at each step that
+/// acknowledged one.
 #[verifier::opaque]
 pub open spec fn stamped(r: LdRun, n: int, k: PacketKind) -> bool {
     forall|v: int, x: int| 0 <= v < n && #[trigger] acks_at(r, v, k, x) ==> r.at(v).fl[sp(k)][x].time <= r.at(n).v.acked_at[sp(k)]
+        && r.at(v).clock <= r.at(n).v.acked_at[sp(k)]
 }
 
 /// An ACK frame came in a space after `i`.
@@ -62,10 +64,32 @@ pub open spec fn floored(r: LdRun, n: int) -> bool {
     )
 }
 
+/// The space whose lost lot the step queues.
+pub open spec fn pushes(act: LdAct) -> Option<PacketKind> {
+    match act {
+        LdAct::Lost { k, .. } => Some(k),
+        LdAct::Evicted { k, .. } => Some(k),
+        _ => None,
+    }
+}
+
+/// Where step `g` queued a lost lot, no packet of another space that was acknowledged had been sent after the lot's floor; and the
+/// controller takes a record only with every ACK stamped.
+pub open spec fn aged_at(r: LdRun, g: int) -> bool {
+    &&& pushes(r.steps[g].act) matches Some(k) ==> sent_floor(r.at(g).v, k) <= pc_floor(r.at(g).v, k)
+    &&& r.steps[g].act is Pump ==> forall|k: PacketKind| #[trigger] stamped(r, g, k)
+}
+
+#[verifier::opaque]
+pub open spec fn aged(r: LdRun, n: int) -> bool {
+    forall|g: int| 0 <= g < n ==> #[trigger] aged_at(r, g)
+}
+
 #[verifier::opaque]
 pub open spec fn floors(r: LdRun) -> bool {
     &&& forall|k: PacketKind| #[trigger] stamped(r, r.steps.len() as int, k)
     &&& floored(r, r.steps.len() as int)
+    &&& aged(r, r.steps.len() as int)
     &&& kept_up(r)
 }
 
@@ -157,6 +181,7 @@ pub proof fn lemma_floors_new(r: LdRun)
         reveal(newly);
     }
     reveal(floored);
+    reveal(aged);
     assert forall|k: PacketKind| #[trigger] stamped(r, 0, k) by {
         reveal(stamped);
     }
@@ -169,7 +194,11 @@ proof fn lemma_marks_step(a: LdState, act: LdAct, b: LdState, k: PacketKind)
         ld_step(a, act, b),
         sized(a),
         a.v.acked_at.len() == 3,
+        a.v.acked_sent.len() == 3,
+        a.v.space_gen.len() == 3,
     ensures
+        b.v.acked_sent[sp(k)] >= a.v.acked_sent[sp(k)],
+        b.v.space_gen[sp(k)] >= a.v.space_gen[sp(k)],
         !(act is Named && act->Named_k == k) ==> b.la[sp(k)] == a.la[sp(k)],
         a.la[sp(k)] is Some ==> b.la[sp(k)] is Some,
         b.v.acked_at[sp(k)] >= a.v.acked_at[sp(k)],
@@ -188,6 +217,8 @@ proof fn lemma_stamps(r: LdRun, n: int)
         0 <= n <= r.steps.len(),
     ensures
         r.at(n).v.acked_at.len() == 3,
+        r.at(n).v.acked_sent.len() == 3,
+        r.at(n).v.space_gen.len() == 3,
 {
     reveal(ld_ok);
     reveal(ld_fit);
@@ -375,6 +406,119 @@ proof fn lemma_floored_range(r: LdRun, i: int, j: int, kc: Option<PacketKind>)
     }
 }
 
+/// `acked_sent` is the send time of a packet acknowledged, or nothing.
+pub proof fn lemma_sent_from(r: LdRun, n: int, k: PacketKind)
+    requires
+        ld_ok(r),
+        0 <= n <= r.steps.len(),
+    ensures
+        r.at(n).v.acked_sent.len() == 3,
+        r.at(n).v.acked_sent[sp(k)] > 0 ==> exists|w: int, x: int| 0 <= w < n && #[trigger] acks_at(r, w, k, x) && r.at(w).fl[sp(k)][x].time
+            == r.at(n).v.acked_sent[sp(k)],
+    decreases n,
+{
+    match k { PacketKind::Initial => {}, PacketKind::Handshake => {}, PacketKind::OneRtt => {} }
+    if n == 0 {
+        assert(r.at(0).v.acked_sent =~= seq![0u64, 0, 0]) by {
+            reveal(ld_ok);
+        }
+    } else {
+        let i = n - 1;
+        let (a, act, b) = (r.at(i), r.steps[i].act, r.at(n));
+        lemma_at(r, i);
+        lemma_sized(r, i);
+        lemma_sent_from(r, i, k);
+        if act is Pump {
+            super::ld_fence::lemma_pump_from(a.v, b.v, act->Pump_mad, act->Pump_now);
+        }
+        if b.v.acked_sent[sp(k)] == a.v.acked_sent[sp(k)] {
+            if a.v.acked_sent[sp(k)] > 0 {
+                let (w, x) = choose|w: int, x: int| 0 <= w < i && #[trigger] acks_at(r, w, k, x) && r.at(w).fl[sp(k)][x].time == a.v.acked_sent[sp(k)];
+                assert(acks_at(r, w, k, x));
+            }
+        } else {
+            assert(act is Acked && sp(act->Acked_k) == sp(k));
+            assert(act->Acked_k == k);
+            let (from, to) = (act->Acked_i, act->Acked_j);
+            let recs = a.fl[sp(k)].subrange(from, to);
+            assert(recs.len() > 0 && recs.last() == a.fl[sp(k)][to - 1]);
+            assert(acks_at(r, i, k, to - 1));
+        }
+    }
+}
+
+/// A state that has every ACK of the spaces but `k` stamped has none of them sent after `k`'s floor.
+proof fn lemma_aged_push(r: LdRun, g: int, k: PacketKind)
+    requires
+        ld_ok(r),
+        0 <= g < r.steps.len(),
+        pushes(r.steps[g].act) == Some(k),
+        forall|j: PacketKind| j != k ==> #[trigger] stamped(r, g, j),
+    ensures
+        sent_floor(r.at(g).v, k) <= pc_floor(r.at(g).v, k),
+{
+    assert forall|j: PacketKind| j != k implies r.at(g).v.acked_sent[sp(j)] <= #[trigger] r.at(g).v.acked_at[sp(j)] by {
+        lemma_sent_from(r, g, j);
+        if r.at(g).v.acked_sent[sp(j)] > 0 {
+            let (w, x) = choose|w: int, x: int| 0 <= w < g && #[trigger] acks_at(r, w, j, x) && r.at(w).fl[sp(j)][x].time == r.at(g).v.acked_sent[sp(j)];
+            assert(stamped(r, g, j));
+            reveal(stamped);
+        }
+    }
+    let (i, h, o) = (PacketKind::Initial, PacketKind::Handshake, PacketKind::OneRtt);
+    assert(sp(i) == 0 && sp(h) == 1 && sp(o) == 2);
+    match k {
+        PacketKind::Initial => {
+            assert(r.at(g).v.acked_sent[sp(h)] <= r.at(g).v.acked_at[sp(h)]);
+            assert(r.at(g).v.acked_sent[sp(o)] <= r.at(g).v.acked_at[sp(o)]);
+        },
+        PacketKind::Handshake => {
+            assert(r.at(g).v.acked_sent[sp(i)] <= r.at(g).v.acked_at[sp(i)]);
+            assert(r.at(g).v.acked_sent[sp(o)] <= r.at(g).v.acked_at[sp(o)]);
+        },
+        PacketKind::OneRtt => {
+            assert(r.at(g).v.acked_sent[sp(i)] <= r.at(g).v.acked_at[sp(i)]);
+            assert(r.at(g).v.acked_sent[sp(h)] <= r.at(g).v.acked_at[sp(h)]);
+        },
+    }
+}
+
+/// Steps `i` to `j`, of `kc`'s frame or of none, keep every queued lot's floor.
+proof fn lemma_aged_range(r: LdRun, i: int, j: int, kc: Option<PacketKind>)
+    requires
+        ld_ok(r),
+        0 <= i <= j <= r.steps.len(),
+        aged(r, i),
+        floored(r, i),
+        forall|k: PacketKind| kc != Some(k) ==> #[trigger] stamped(r, i, k),
+        kc matches Some(k) ==> r.at(i).la[sp(k)] is Some && last_space(r.at(i), k),
+        forall|v: int| i <= v < j ==> !((#[trigger] r.steps[v]).act is Named) && (r.steps[v].act is Acked ==> kc == Some(r.steps[v].act->Acked_k)) && (
+        r.steps[v].act is Lost && kc is Some ==> kc == Some(r.steps[v].act->Lost_k)) && (r.steps[v].act is Evicted ==> kc is None),
+        // the controller takes nothing within an ACK frame
+        kc is Some ==> forall|v: int| i <= v < j ==> !((#[trigger] r.steps[v]).act is Pump),
+    ensures
+        aged(r, j),
+{
+    assert forall|g: int| 0 <= g < j implies #[trigger] aged_at(r, g) by {
+        if g < i {
+            reveal(aged);
+        } else {
+            if r.steps[g].act is Pump {
+                lemma_floored_range(r, i, g, kc);
+                assert forall|k: PacketKind| #[trigger] stamped(r, g, k) by {
+                    assert(kc is None);
+                }
+            }
+            if let Some(k) = pushes(r.steps[g].act) {
+                lemma_floored_range(r, i, g, kc);
+                assert(kc is Some ==> kc == Some(k));
+                lemma_aged_push(r, g, k);
+            }
+        }
+    }
+    reveal(aged);
+}
+
 /// Steps that no packet does.
 pub proof fn lemma_floors_on(o: LdRun, n: LdRun)
     requires
@@ -393,6 +537,7 @@ pub proof fn lemma_floors_on(o: LdRun, n: LdRun)
     lemma_same_at(o, n, i);
     lemma_floored_range(n, i, n.steps.len() as int, None);
     reveal(floors);
+    lemma_aged_range(n, i, n.steps.len() as int, None);
     lemma_kept_on(o, n);
 }
 
@@ -445,6 +590,7 @@ proof fn lemma_floors_in(o: LdRun, n: LdRun)
         floors(o),
     ensures
         floored(n, o.steps.len() as int),
+        aged(n, o.steps.len() as int),
         forall|k: PacketKind| #[trigger] stamped(n, o.steps.len() as int, k),
 {
     let i = o.steps.len() as int;
@@ -453,9 +599,28 @@ proof fn lemma_floors_in(o: LdRun, n: LdRun)
     assert forall|v: int, k: PacketKind, x: int| 0 <= v < i implies #[trigger] acks_at(n, v, k, x) == acks_at(o, v, k, x) && n.at(v) == o.at(v) by {
         lemma_same_at(o, n, v);
     }
+    assert forall|g: int, k: PacketKind| 0 <= g <= i && #[trigger] stamped(o, g, k) implies #[trigger] stamped(n, g, k) by {
+        lemma_same_at(o, n, g);
+        reveal(stamped);
+        assert forall|v: int, x: int| 0 <= v < g && #[trigger] acks_at(n, v, k, x) implies acks_at(o, v, k, x) && n.at(v) == o.at(v) by {
+            lemma_same_at(o, n, v);
+        }
+    }
     assert forall|k: PacketKind| #[trigger] stamped(n, i, k) by {
         assert(stamped(o, i, k));
-        reveal(stamped);
+    }
+    assert(aged(n, i)) by {
+        reveal(aged);
+        assert forall|g: int| 0 <= g < i implies #[trigger] aged_at(n, g) by {
+            lemma_same_at(o, n, g);
+            assert(n.steps.take(g) =~= o.steps.take(g)) by {
+                reveal(LdRun::grew);
+            }
+            assert(aged_at(o, g));
+            assert forall|k: PacketKind| n.steps[g].act is Pump implies #[trigger] stamped(n, g, k) by {
+                assert(stamped(o, g, k));
+            }
+        }
     }
     reveal(floored);
     assert forall|m: int| 0 <= m < n.at(i).v.backlog.len() && big(#[trigger] n.at(i).v.backlog[m]) implies floor_ok(n, i, n.at(i).v.backlog[m]) && led_by(
@@ -514,7 +679,6 @@ proof fn lemma_drawn_step(a: LdState, act: LdAct, b: LdState, k: PacketKind)
     let (f, g) = (b.fl[sp(k)], a.fl[sp(k)]);
     let d: int = match act {
         LdAct::Lost { k: j, n, .. } if j == k => n,
-        LdAct::Evicted { k: j, .. } if j == k => evict_n(a, k),
         _ => 0,
     };
     assert forall|y: int| 0 <= y < f.len() implies has_pn(g, (#[trigger] f[y]).pn) by {
@@ -526,6 +690,10 @@ proof fn lemma_drawn_step(a: LdState, act: LdAct, b: LdState, k: PacketKind)
                     assert(g.subrange(w, g.len() as int)[y - u] == g[y - u + w]);
                     assert(g[y - u + w].pn == f[y].pn);
                 }
+            },
+            LdAct::Evicted { k: j, .. } if j == k => {
+                lemma_evict_recs(g, evict_n(a, k));
+                assert(g[if y < 1 { y } else { y + evict_n(a, k) }].pn == f[y].pn);
             },
             _ => {
                 match k { PacketKind::Initial => {}, PacketKind::Handshake => {}, PacketKind::OneRtt => {} }
@@ -585,7 +753,19 @@ proof fn lemma_floors_ack(o: LdRun, n: LdRun, k: PacketKind, a: SpecAck, now: u6
         }
     }
     lemma_floored_range(n, i + 1, z, Some(k));
+    assert(aged(n, i + 1)) by {
+        reveal(aged);
+        assert(aged_at(n, i));
+        assert forall|g: int| 0 <= g < i + 1 implies #[trigger] aged_at(n, g) by {}
+    }
+    assert forall|v: int| i + 1 <= v < z implies !((#[trigger] n.steps[v]).act is Pump) by {
+        assert(caused(c, n.steps[v].act));
+    }
+    lemma_aged_range(n, i + 1, z, Some(k));
     lemma_ack_stamped(o, n, k, a, t, tp, c);
+    assert(kept_up(o)) by {
+        reveal(floors);
+    }
     lemma_kept_ack(o, m, n, k, a, t, tp, c);
     reveal(floors);
     assert forall|j: PacketKind| #[trigger] stamped(n, z, j) by {}
@@ -600,7 +780,7 @@ proof fn lemma_floors_ack(o: LdRun, n: LdRun, k: PacketKind, a: SpecAck, now: u6
 proof fn lemma_kept_ack(o: LdRun, m: LdRun, n: LdRun, k: PacketKind, a: SpecAck, t: u64, tp: AckTp, c: LdCause)
     requires
         ld_ok(n),
-        floors(o),
+        kept_up(o),
         n.grew(o) && m.grew(o) && n.grew(m),
         did_one(o, m, LdAct::Named { k, largest: a.largest }),
         ld_by(m, n, c),
@@ -610,9 +790,6 @@ proof fn lemma_kept_ack(o: LdRun, m: LdRun, n: LdRun, k: PacketKind, a: SpecAck,
         kept_up(n),
 {
     let (i, z) = (o.steps.len() as int, n.steps.len() as int);
-    assert(kept_up(o)) by {
-        reveal(floors);
-    }
     lemma_did_len(o, m, LdAct::Named { k, largest: a.largest });
     lemma_same_at(o, n, i);
     lemma_same_at(m, n, i);
@@ -700,6 +877,59 @@ proof fn lemma_no_old(o: LdRun, n: LdRun, k: PacketKind, a: SpecAck, c: LdCause,
 
 /// ... and its own space's: the backoff's reset notes the time.
 #[verifier::spinoff_prover]
+/// No step lets the controller judge a batch that it would not judge before: what was acknowledged does not fall, and a space
+/// given up does not come back.
+pub proof fn theorem_due_back(r: LdRun, i: int, c: SpecRecBatch)
+    requires
+        ld_ok(r),
+        0 <= i < r.steps.len(),
+        r.at(i).v.backlog.contains(c),
+        pc_due(r.at(i + 1).v, c),
+    ensures
+        pc_due(r.at(i).v, c),
+{
+    let m = choose|m: int| 0 <= m < r.at(i).v.backlog.len() && r.at(i).v.backlog[m] == c;
+    lemma_at(r, i);
+    lemma_sized(r, i);
+    lemma_stamps(r, i);
+    assert(c.space < 3 && c.gen <= r.at(i).v.space_gen[c.space as int]) by {
+        reveal(rec_inv);
+        super::ld_fate::lemma_fit(r, i);
+    }
+    let k = if c.space == 0 {
+        PacketKind::Initial
+    } else if c.space == 1 {
+        PacketKind::Handshake
+    } else {
+        PacketKind::OneRtt
+    };
+    assert(sp(k) == c.space);
+    lemma_marks_step(r.at(i), r.steps[i].act, r.at(i + 1), PacketKind::Initial);
+    lemma_marks_step(r.at(i), r.steps[i].act, r.at(i + 1), PacketKind::Handshake);
+    lemma_marks_step(r.at(i), r.steps[i].act, r.at(i + 1), PacketKind::OneRtt);
+    lemma_marks_step(r.at(i), r.steps[i].act, r.at(i + 1), k);
+    reveal(pc_due);
+}
+
+/// `acked_at` never falls.
+pub proof fn lemma_acked_at_rises(r: LdRun, i: int, j: int, k: PacketKind)
+    requires
+        ld_ok(r),
+        0 <= i <= j <= r.steps.len(),
+    ensures
+        r.at(i).v.acked_at[sp(k)] <= r.at(j).v.acked_at[sp(k)],
+    decreases j - i,
+{
+    if i < j {
+        let n = j - 1;
+        lemma_acked_at_rises(r, i, n, k);
+        lemma_at(r, n);
+        lemma_sized(r, n);
+        lemma_stamps(r, n);
+        lemma_marks_step(r.at(n), r.steps[n].act, r.at(j), k);
+    }
+}
+
 proof fn lemma_ack_stamped(o: LdRun, n: LdRun, k: PacketKind, a: SpecAck, t: u64, tp: AckTp, c: LdCause)
     requires
         ld_ok(n),
@@ -739,10 +969,26 @@ proof fn lemma_ack_stamped(o: LdRun, n: LdRun, k: PacketKind, a: SpecAck, t: u64
         lemma_marks_step(n.at(z - 2), n.steps[z - 2].act, n.at(z - 1), k);
         lemma_marks_step(n.at(z - 1), n.steps[z - 1].act, n.at(z), k);
         assert(n.at(z).v.acked_at[sp(k)] >= t);
-        assert forall|v: int, x: int| 0 <= v < z && #[trigger] acks_at(n, v, k, x) implies n.at(v).fl[sp(k)][x].time <= n.at(z).v.acked_at[sp(k)] by {
+        assert(n.at(i + 1).v.acked_at[sp(k)] <= n.at(z).v.acked_at[sp(k)]) by {
+            lemma_acked_at_rises(n, i + 1, z, k);
+        }
+        assert forall|v: int, x: int| 0 <= v < z && #[trigger] acks_at(n, v, k, x) implies n.at(v).fl[sp(k)][x].time <= n.at(z).v.acked_at[sp(k)]
+            && n.at(v).clock <= n.at(z).v.acked_at[sp(k)] by {
             theorem_last_sent(n, v, k);
             lemma_clock_range(n, v, z);
             lemma_clock_range(n, i, z);
+            if v <= i {
+                assert(n.at(v).clock <= n.at(i).clock) by {
+                    lemma_clock_range(n, v, i);
+                }
+            } else {
+                lemma_clock_range(n, i, v);
+                assert forall|w: int| i <= w < v implies !((#[trigger] n.steps[w]).act is Sent) by {
+                    if w > i {
+                        assert(caused(c, n.steps[w].act));
+                    }
+                }
+            }
         }
     } else {
         assert forall|v: int, x: int| i < v < z implies !#[trigger] acks_at(n, v, k, x) by {
@@ -848,6 +1094,94 @@ pub proof fn lemma_floors_idle(o: LdRun, n: LdRun)
     lemma_timed_none(n, o.steps.len() as int);
     lemma_paid_none(n, o.steps.len() as int);
     lemma_floors_on(o, n);
+}
+
+/// The recovery owes nothing after the steps of no frame, whatever its floors.
+pub proof fn lemma_owed_idle(o: LdRun, n: LdRun)
+    requires
+        ld_ok(n),
+        ld_idle(o, n),
+        kept_up(o),
+    ensures
+        n.grew(o),
+        kept_up(n),
+{
+    lemma_idle_grew(o, n);
+    assert forall|v: int| o.steps.len() <= v < n.steps.len() implies !((#[trigger] n.steps[v]).act is Acked) by {
+        reveal(ld_idle);
+        assert(no_frames(n.steps[v].act));
+    }
+    assert forall|v: int| o.steps.len() <= v < n.steps.len() implies !((#[trigger] n.steps[v]).act is Lost) && !(n.steps[v].act is Evicted) by {
+        reveal(ld_idle);
+        assert(no_frames(n.steps[v].act));
+    }
+    lemma_timed_none(n, o.steps.len() as int);
+    lemma_paid_none(n, o.steps.len() as int);
+    lemma_kept_on(o, n);
+}
+
+/// ... and after an ACK frame: its loss pass took its news.
+#[verifier::spinoff_prover]
+proof fn lemma_owed_by_ack(o: LdRun, n: LdRun, k: PacketKind, a: SpecAck, now: u64, tp: AckTp)
+    requires
+        ld_ok(n),
+        ld_acked(o, n, k, a, now, tp),
+        kept_up(o),
+    ensures
+        n.grew(o),
+        kept_up(n),
+{
+    let t = clamped(now, o.now_state().clock);
+    reveal(ld_ack);
+    let (m, q) = choose|m: LdRun, q: u64| #[trigger] ld_by(m, n, LdCause::Ack { k, a, now: t, q, mad: tp.mad }) && did_one(
+        o,
+        m,
+        LdAct::Named { k, largest: a.largest },
+    );
+    let c = LdCause::Ack { k, a, now: t, q, mad: tp.mad };
+    lemma_heard_one_grew(o, m, LdAct::Named { k, largest: a.largest });
+    assert(n.grew(m)) by {
+        reveal(ld_by);
+    }
+    lemma_grew_trans(o, m, n);
+    lemma_kept_ack(o, m, n, k, a, t, tp, c);
+}
+
+/// ... and after the frames of a packet, none an answer to a path's challenge.
+pub proof fn lemma_owed_frames(o: LdRun, n: LdRun, xs: Seq<(PacketKind, SpecFrame)>, now: u64, tp: AckTp)
+    requires
+        ld_ok(n),
+        ld_frames(o, n, xs, now, tp),
+        no_answer(xs),
+        kept_up(o),
+    ensures
+        kept_up(n),
+    decreases xs.len(),
+{
+    reveal_with_fuel(ld_frames, 1);
+    if xs.len() == 0 {
+        lemma_owed_idle(o, n);
+    } else {
+        let ys = xs.drop_last();
+        let (a, b) = choose|a: LdRun, b: LdRun| ld_frames(o, a, ys, now, tp) && #[trigger] ld_frame(a, b, xs.last(), now, tp) && ld_idle(b, n);
+        lemma_frames_grew(o, a, ys, now, tp);
+        lemma_frame_grew(a, b, xs.last(), now, tp);
+        lemma_idle_grew(b, n);
+        lemma_grew_trans(a, b, n);
+        lemma_before(o, a, n);
+        lemma_before(a, b, n);
+        assert forall|i: int| 0 <= i < ys.len() implies !((#[trigger] ys[i]).1 is PathResponse) by {
+            assert(ys[i] == xs[i]);
+        }
+        lemma_owed_frames(o, a, ys, now, tp);
+        assert(!(xs[xs.len() - 1].1 is PathResponse));
+        if let SpecFrame::Ack(f) = xs.last().1 {
+            lemma_owed_by_ack(a, b, xs.last().0, f, now, tp);
+        } else {
+            assert(b == a);
+        }
+        lemma_owed_idle(b, n);
+    }
 }
 
 } // verus!

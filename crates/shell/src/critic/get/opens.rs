@@ -812,15 +812,39 @@ proof fn lemma_request_sound(r: Run)
     ensures
         unspoilt(hist(r), upto(r, 11), 0),
 {
+    hide(good_run);
     hide(read_bytes);
     hide(h3::request::rfc_request_stream);
+    lemma_request_read(r);
+    lemma_request_ok(r);
     reveal(unspoilt);
+    reveal(stream_error);
+}
+
+/// What HTTP/3 has read of the request (rlimit).
+#[verifier::spinoff_prover]
+proof fn lemma_request_read(r: Run)
+    requires
+        good_run(r),
+    ensures
+        h3_read(upto(r, 11), 0) == (r.req.len(), true),
+        read_bytes(hist(r), upto(r, 11), 0) == r.req,
+{
+    hide(read_bytes);
     lemma_read(r, 11);
     assert(h3_read(upto(r, 11), 0) == read_at(r, 11, 0));
-    assert(h3::request::rfc_request_stream(r.req, true).1 is None) by {
-        reveal(http_good);
-    }
-    reveal(stream_error);
+}
+
+/// And the request is good.
+#[verifier::spinoff_prover]
+proof fn lemma_request_ok(r: Run)
+    requires
+        good_run(r),
+    ensures
+        h3::request::rfc_request_stream(r.req, true).1 is None,
+{
+    hide(h3::request::rfc_request_stream);
+    reveal(http_good);
 }
 
 /// Nothing of the request was read before the last clock read.

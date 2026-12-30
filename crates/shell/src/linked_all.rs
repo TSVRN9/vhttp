@@ -8,6 +8,8 @@ use crate::exact::*;
 use crate::fits_run::{lemma_alone, lemma_low_born, lemma_open_polled, lemma_polls_low, lemma_still_low, lemma_unflown, lemma_unit_unsent, lemma_weave_first};
 use crate::home_ack::apart_all;
 use crate::home_cc::*;
+#[cfg(verus_keep_ghost)]
+use crate::ending_heard::{cuts_here, lemma_cuts_shape};
 use crate::home_end::{lemma_ends_start, lemma_put_all_sent, lemma_transmit_acts, lemma_transmit_ends};
 use crate::home_full::lemma_apart_first;
 use crate::hushed::*;
@@ -773,7 +775,7 @@ proof fn lemma_polls_unacked(r: LdRun, m: Map<PathId, Addr>, o: int, i: int, j: 
         let st = r.at(j - 1);
         if r.steps[j - 1].act is Pump && st.v.backlog.len() > 0 {
             let q = st.v.backlog[0];
-            crate::home_cc::lemma_persist_kind(r.steps[j - 1].to.v, q, m, q.records.len() as int);
+            crate::home_cc::lemma_persist_kind(r.steps[j - 1].to.v, q, m, q.next + 1int);
         }
         assert forall|x: int| 0 <= x < ys.len() implies !((#[trigger] ys[x]) is Acked) by {}
         let xs = run_acts(r, m, i, j - 1);
@@ -1195,6 +1197,11 @@ proof fn lemma_hushed_life(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, un
                 assert(j < w.ls.len() && w.who.contains_key(c) && w.who[c] == j);
                 lemma_hushed_closed(h, cfg, run, units, i, c);
                 assert(sent_hushed(h, whole_one(old, u, new, c, b, xs)));
+            } else if cuts_here(old, u, new, w2, j) {
+                // a datagram, so no act of the unit's is a datagram sent
+                lemma_unit_at(h, cfg, run, units, i);
+                lemma_cuts_shape(h, old, u, new, w, w2, fs, j);
+                lemma_hushed_woven(h, cut_ld(old, u->Datagram_now, new, c), new.slots[c].addrs, false, old.slots[c].q.h3s.conn.ld.steps.len() as int, b, xs);
             } else {
                 // Another slot's unit, or none: it ends no connection of `c`'s.
                 assert(!(u matches Unit::Transmit { slot, .. } && slot == c && ending_unit(old, new, c))) by {

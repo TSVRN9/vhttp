@@ -465,7 +465,7 @@ pub proof fn lemma_take_acts(s: LdState, act: LdAct, t: LdState, addrs: Map<Path
         assert(s.v.cc.contains_key(b.records[j].path));
         assert(s.v.cc.dom().contains(b.records[j].path));
     }
-    lemma_persist_one(t.v, b, mad, addrs, b.records.len() as int, 0);
+    lemma_persist_one(t.v, b, mad, addrs, b.next + 1int, 0);
     let f = pumps(s, act)[0];
     let c = Act::Counted { k: space_kind(f.space), pn: f.r.pn, grow: !f.lost && !s.v.cc[0].app_limited };
     if declares(s, act, t.v, 0) {
@@ -701,7 +701,7 @@ pub proof fn lemma_not_dropped(r: LdRun, m: Map<PathId, Addr>, i: int, j: int)
         assert forall|n: int| 0 <= n < ys.len() implies !((#[trigger] ys[n]) is Dropped) by {
             if let LdAct::Pump { mad, .. } = act {
                 if s.v.backlog.len() > 0 {
-                    lemma_persist_kind(t.v, s.v.backlog[0], m, s.v.backlog[0].records.len() as int);
+                    lemma_persist_kind(t.v, s.v.backlog[0], m, s.v.backlog[0].next + 1int);
                 }
             }
         }

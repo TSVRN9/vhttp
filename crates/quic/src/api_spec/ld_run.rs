@@ -104,6 +104,62 @@ pub open spec fn first_after_acked(s: Seq<SpecRecord>) -> Seq<SpecRecord> {
     if s.len() == 0 { s } else { s.update(0, after_acked(s[0])) }
 }
 
+/// One of the `n` packets after the first had `acked_before`.
+pub open spec fn lot_marked(s: Seq<SpecRecord>, n: int) -> bool {
+    exists|x: int| 1 <= x < 1 + n && (#[trigger] s[x]).acked_before
+}
+
+/// Where in the flight the batch lost by `act` starts: an eviction keeps the oldest.
+pub open spec fn lot_lo(act: LdAct) -> int {
+    if act is Evicted {
+        1
+    } else {
+        0
+    }
+}
+
+/// The flight once the `n` packets after its oldest are evicted: an `acked_before` of theirs passes to the packet after them
+/// (D10).
+#[verifier::opaque]
+pub open spec fn evict_recs(s: Seq<SpecRecord>, n: int) -> Seq<SpecRecord> {
+    if lot_marked(s, n) {
+        s.take(1) + first_after_acked(s.skip(1 + n))
+    } else {
+        s.take(1) + s.skip(1 + n)
+    }
+}
+
+/// Packet `x` of the flight left by an eviction is packet `x`, or `x + n`, of the old one, perhaps marked.
+pub proof fn lemma_evict_recs(s: Seq<SpecRecord>, n: int)
+    requires
+        0 <= n,
+        s.len() >= n + 2,
+    ensures
+        evict_recs(s, n).len() == s.len() - n,
+        forall|x: int| 0 <= x < s.len() - n ==> {
+            let y = if x < 1 { x } else { x + n };
+            &&& #[trigger] evict_recs(s, n)[x] == (SpecRecord { acked_before: evict_recs(s, n)[x].acked_before, ..s[y] })
+            &&& s[y].acked_before ==> evict_recs(s, n)[x].acked_before
+            &&& x == 1 && lot_marked(s, n) ==> evict_recs(s, n)[x].acked_before
+        },
+{
+    reveal(evict_recs);
+    let t = evict_recs(s, n);
+    assert forall|x: int| 0 <= x < s.len() - n implies {
+        let y = if x < 1 { x } else { x + n };
+        &&& #[trigger] t[x] == (SpecRecord { acked_before: t[x].acked_before, ..s[y] })
+        &&& s[y].acked_before ==> t[x].acked_before
+        &&& x == 1 && lot_marked(s, n) ==> t[x].acked_before
+    } by {
+        if x >= 1 {
+            assert(s.skip(1 + n)[x - 1] == s[x + n]);
+            if lot_marked(s, n) {
+                assert(t[x] == first_after_acked(s.skip(1 + n))[x - 1]);
+            }
+        }
+    }
+}
+
 /// Exactly the packets `[i, j)` of `s` are in the range `[lo, hi]`.
 pub open spec fn in_range(s: Seq<SpecRecord>, lo: u64, hi: u64, i: int, j: int) -> bool {
     &&& 0 <= i <= j <= s.len()
@@ -244,16 +300,17 @@ pub open spec fn evict_n(a: LdState, k: PacketKind) -> int {
     }
 }
 
-/// The oldest packets given up (`evict_n` of them, one batch) while a PTO owes a probe, and only when the records are nearly all
-/// in use: a probe needs room. The controller has taken every packet detected before them.
+/// The packets after the oldest given up (`evict_n` of them, one batch) while a PTO owes a probe, and only when the records are
+/// nearly all in use: a probe needs room. Not the oldest, which the space's loss time is of (§6.1.2), nor the newest. The
+/// controller has taken every packet detected before them.
 pub open spec fn evicted_step(a: LdState, b: LdState, k: PacketKind, mad: u64) -> bool {
     let (s, n) = (a.fl[sp(k)], evict_n(a, k));
-    &&& s.len() >= n
+    &&& s.len() >= n + 2
     &&& !rec_has_backlog(a.v)
     &&& probe_owed(a.v)
     &&& a.v.records_total + 3 > MAX_RECORDS
-    &&& rec_step_push(a.v, b.v, k, true, s.take(n), mad)
-    &&& b == (LdState { v: b.v, fl: a.fl.update(sp(k), s.skip(n)), ..a })
+    &&& rec_step_push(a.v, b.v, k, true, s.subrange(1, 1 + n), mad)
+    &&& b == (LdState { v: b.v, fl: a.fl.update(sp(k), evict_recs(s, n)), ..a })
 }
 
 /// The loss detection timer ran at `t`: a PTO fires only if it is due and no space has a loss time (§6.2.1). The 1-RTT space has one
@@ -753,19 +810,6 @@ pub open spec fn gave_up(o: LdRun, n: LdRun) -> bool {
     &&& n.steps.len() == i + 2 ==> n.steps[i + 1].act is LossTime
 }
 
-pub proof fn lemma_gave_up(o: LdRun, m: LdRun, n: LdRun)
-    requires
-        m.steps.len() == o.steps.len() + 1,
-        m.steps.last().act is Evicted,
-        n.grew(m),
-        n == m || n.steps.len() == m.steps.len() + 1 && n.steps.last().act is LossTime,
-    ensures
-        gave_up(o, n),
-{
-    reveal(LdRun::grew);
-    assert(n.steps.subrange(0, m.steps.len() as int)[o.steps.len() as int] == m.steps[o.steps.len() as int]);
-}
-
 /// The controller then takes it.
 pub proof fn lemma_paid(o: LdRun, m: LdRun, n: LdRun, act: LdAct, mad: u64)
     requires
@@ -1203,31 +1247,6 @@ pub proof fn lemma_room_chain(o: LdRun, m: LdRun, n: LdRun, mad: u64)
         reveal(ld_making);
     }
     lemma_paid_on(m, n, o.steps.len() as int);
-}
-
-pub proof fn lemma_unloaded_refl(o: LdRun)
-    ensures
-        ld_unloaded(o, o),
-{
-    reveal(ld_unloaded);
-    lemma_grew_refl(o);
-}
-
-pub proof fn lemma_unloaded_chain(o: LdRun, m: LdRun, n: LdRun)
-    requires
-        ld_unloaded(o, m),
-        ld_unloaded(m, n),
-    ensures
-        ld_unloaded(o, n),
-{
-    reveal(ld_unloaded);
-    reveal(LdRun::grew);
-    lemma_grew_trans(o, m, n);
-    assert forall|i: int| o.steps.len() <= i < n.steps.len() implies mute_act((#[trigger] n.steps[i]).act) by {
-        if i < m.steps.len() {
-            assert(n.steps.subrange(0, m.steps.len() as int)[i] == m.steps[i]);
-        }
-    }
 }
 
 pub broadcast proof fn lemma_dry_refl(o: LdRun)

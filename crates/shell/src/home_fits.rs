@@ -133,7 +133,7 @@ proof fn lemma_poll_acts(r: LdRun, addrs: Map<PathId, Addr>, p: int, i: int, j: 
         assert(run_acts(r, addrs, i, j) == zs + ys);
         if let LdAct::Pump { mad, .. } = act {
             if a.v.backlog.len() > 0 {
-                lemma_persist_plain(b.v, a.v.backlog[0], mad, addrs, a.v.backlog[0].records.len() as int);
+                lemma_persist_plain(b.v, a.v.backlog[0], mad, addrs, a.v.backlog[0].next + 1int);
             }
         }
         assert forall|v: int| 0 <= v < ys.len() implies no_probing(#[trigger] ys[v]) by {}

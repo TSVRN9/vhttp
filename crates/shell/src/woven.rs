@@ -23,7 +23,7 @@ use crate::wrote::*;
 #[cfg(verus_keep_ghost)]
 use quic::api::ld_timer::rfc_pto_time_and_space;
 #[cfg(verus_keep_ghost)]
-use quic::api::recovery::{controller_takes, est_dur, pc_declared, pc_due, pc_rtt};
+use quic::api::recovery::{controller_takes, est_dur, pc_before, pc_due, pc_hit, pc_rtt, pc_takes, pc_upto};
 use quic::api_spec::conn_api::{SpecPathRtt, SpecRecBatch, SpecRecord, SpecRecovery};
 #[cfg(verus_keep_ghost)]
 use quic::api::recovery::sp;
@@ -34,6 +34,10 @@ use quic::api_spec::ld_sent::flying;
 #[cfg(verus_keep_ghost)]
 use quic::api_spec::ld_run::evict_n;
 use quic::api_spec::ld_run::{LdAct, LdRun, LdState, LdStep};
+#[cfg(verus_keep_ghost)]
+use quic::api_spec::ld_run::clamped;
+#[cfg(verus_keep_ghost)]
+use quictls::api_spec::qs_ran::cut_at;
 use quic::datagram::{PathId, SpecOutPacket};
 use quic::frame::SpecFrame;
 use quic::payload::PacketKind;
@@ -65,9 +69,10 @@ pub open spec fn slot_addr(addrs: Map<PathId, Addr>, s: PathId) -> Addr {
     addrs[choose|q: PathId| #[trigger] holds_slot(addrs, s, q)]
 }
 
-/// The lost batch `rs` showed persistent congestion on slot `q` (RFC 9002 §7.6), as `pc_apply` judges it.
+/// The records of the lost batch `b` taken with the next one show persistent congestion on slot `q` (RFC 9002 §7.6) that those
+/// judged before did not, as `pc_apply` judges it.
 pub open spec fn persists_on(v: SpecRecovery, b: SpecRecBatch, q: PathId) -> bool {
-    v.cc.contains_key(q) && pc_declared(b.records, q, v.cc[q], pc_rtt(v.rtt[q], b.floor), est_dur(b.est, q, b.mad))
+    v.cc.contains_key(q) && pc_hit(pc_before(b), pc_upto(b), q, v.cc[q], pc_rtt(v.rtt[q], b.floor), est_dur(b.est, q, b.mad))
 }
 
 /// One act for each path that the first `n` records of the batch are of, if it did.
@@ -86,8 +91,8 @@ pub open spec fn persist_acts(v: SpecRecovery, b: SpecRecBatch, addrs: Map<PathI
     }
 }
 
-/// The controller takes the backlog's next record, a lost one also of a space discarded since; after a lost batch's last,
-/// persistent congestion is judged (`quic::api::recovery::pc_due`).
+/// The controller takes the backlog's next record, a lost one also of a space discarded since; with a lost one persistent
+/// congestion is judged where `quic::api::recovery::pc_takes` and `pc_due` say.
 pub open spec fn pump_acts(v: SpecRecovery, w: SpecRecovery, mad: u64, addrs: Map<PathId, Addr>) -> Seq<Act> {
     if controller_takes(v) is None {
         Seq::empty()
@@ -95,8 +100,8 @@ pub open spec fn pump_acts(v: SpecRecovery, w: SpecRecovery, mad: u64, addrs: Ma
         let b = v.backlog[0];
         let r = b.records[b.next as int];
         let grow = !b.lost && v.cc.contains_key(r.path) && !v.cc[r.path].app_limited;
-        seq![Act::Counted { k: space_kind(b.space), pn: r.pn, grow }] + if b.lost && pc_due(v, b) && b.next + 1 >= b.records.len() {
-            persist_acts(w, b, addrs, b.records.len() as int)
+        seq![Act::Counted { k: space_kind(b.space), pn: r.pn, grow }] + if b.lost && pc_takes(b) && pc_due(v, b) {
+            persist_acts(w, b, addrs, b.next + 1int)
         } else {
             Seq::empty()
         }
@@ -128,7 +133,7 @@ pub open spec fn step_acts(a: LdState, act: LdAct, b: LdState, addrs: Map<PathId
     match act {
         LdAct::Acked { k, i, j, .. } => acked_acts(k, a.fl[sp(k)], i, j),
         LdAct::Lost { k, n, mad, .. } => lost_acts(k, a.fl[sp(k)], n, a.v.rtt, mad),
-        LdAct::Evicted { k, mad } => lost_acts(k, a.fl[sp(k)], evict_n(a, k), a.v.rtt, mad),
+        LdAct::Evicted { k, mad } => lost_acts(k, a.fl[sp(k)].subrange(1, 1 + evict_n(a, k)), evict_n(a, k), a.v.rtt, mad),
         LdAct::Pto { e, .. } => match rfc_pto_time_and_space(a.v, e) {
             Some((_, k)) => seq![Act::Pto { k }],
             None => Seq::empty(),
@@ -302,8 +307,31 @@ pub open spec fn end_ld(old: SpecServer, now: u64, new: SpecServer, c: ConnId) -
     chain_rec(chain_of(old, c, now, new).0, old.slots[c].addrs, 0, x, new.hist.len() - old.hist.len()).r
 }
 
+/// `z` is the history of slot `c` before the packet that ended its connection in a call of this unit's datagram (`qs_ran::cut_at`).
+pub open spec fn cut_before(old: SpecServer, now: u64, new: SpecServer, c: ConnId, j: int, z: LdRun) -> bool {
+    let (p, q) = (old.slots[c].q, new.slots[c].q);
+    cut_at(p.h3s.conn.ld, q.h3s.conn.ld, q.log, p.log.len(), clamped(now, p.h3s.conn.now), j, z)
+}
+
+/// `z` is such a history, the last packet at whichever entry.
+pub open spec fn cut_history(old: SpecServer, now: u64, new: SpecServer, c: ConnId, z: LdRun) -> bool {
+    exists|j: int| #[trigger] cut_before(old, now, new, c, j, z)
+}
+
+/// There is one.
+pub open spec fn cut_there(old: SpecServer, now: u64, new: SpecServer, c: ConnId) -> bool {
+    exists|z: LdRun| #[trigger] cut_history(old, now, new, c, z)
+}
+
+/// A datagram of slot `c` ended its connection: recovery's history up to the packet that did. What that packet and those behind it
+/// brought recovers nothing (RFC 9000 §10.2).
+pub open spec fn cut_ld(old: SpecServer, now: u64, new: SpecServer, c: ConnId) -> LdRun {
+    choose|z: LdRun| #[trigger] cut_history(old, now, new, c, z)
+}
+
 /// The acts of the life that slot `c` leads, `b` before the unit, `xs` what it did in it but for recovery's. Of a transmit that ended the
-/// connection, recovery's steps are acts as far as the connection was open (`end_ld`). A connection that ended otherwise, or before the unit,
+/// connection, recovery's steps are acts as far as the connection was open (`end_ld`), and of a datagram that did, as far as the packets
+/// in front of the one that did (`cut_ld`). A connection that ended otherwise, or before the unit,
 /// recovers nothing more (RFC 9000 §10.2). Where one that goes on did not follow the packets of its client, the act that says where it is
 /// stands after them (`pathed`).
 pub open spec fn whole_one(old: SpecServer, u: Unit, new: SpecServer, c: ConnId, b: Seq<Act>, xs: Seq<Act>) -> Seq<Act> {
@@ -312,6 +340,8 @@ pub open spec fn whole_one(old: SpecServer, u: Unit, new: SpecServer, c: ConnId,
     if !(q.v_phase_spec() is Open) {
         if u matches Unit::Transmit { slot, now } && slot == c && ending_unit(old, new, c) {
             woven(end_ld(old, u->Transmit_now, new, c), new.slots[c].addrs, true, o, b, xs)
+        } else if u is Datagram && ending_unit(old, new, c) && cut_there(old, u->Datagram_now, new, c) {
+            woven(cut_ld(old, u->Datagram_now, new, c), new.slots[c].addrs, false, o, b, xs)
         } else {
             put_all(b, xs)
         }
@@ -436,7 +466,7 @@ pub proof fn lemma_step_rec(a: LdState, act: LdAct, b: LdState, addrs: Map<PathI
 {
     if let LdAct::Pump { mad, .. } = act {
         if a.v.backlog.len() > 0 {
-            lemma_persist_rec(b.v, a.v.backlog[0], addrs, a.v.backlog[0].records.len() as int);
+            lemma_persist_rec(b.v, a.v.backlog[0], addrs, a.v.backlog[0].next + 1int);
         }
     }
 }
@@ -560,6 +590,9 @@ pub proof fn lemma_one_strip(old: SpecServer, u: Unit, new: SpecServer, c: ConnI
     let o = if old.slots.contains_key(c) { old.slots[c].q.h3s.conn.ld.steps.len() as int } else { 0 };
     if u matches Unit::Transmit { slot, now } && slot == c && ending_unit(old, new, c) {
         lemma_woven_strip(end_ld(old, u->Transmit_now, new, c), new.slots[c].addrs, true, o, b, xs);
+    }
+    if u is Datagram && ending_unit(old, new, c) {
+        lemma_woven_strip(cut_ld(old, u->Datagram_now, new, c), new.slots[c].addrs, false, o, b, xs);
     }
     let a = woven(new.slots[c].q.h3s.conn.ld, new.slots[c].addrs, u is Transmit, o, b, xs);
     lemma_woven_strip(new.slots[c].q.h3s.conn.ld, new.slots[c].addrs, u is Transmit, o, b, xs);

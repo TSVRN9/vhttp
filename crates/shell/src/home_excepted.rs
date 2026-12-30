@@ -71,14 +71,14 @@ pub proof fn lemma_judged_counted(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<A
         !lost_pending(r.at(i).v),
         no_gap(pkts(h, a)),
     ensures
-        forall|to: Addr, p: int, q: int| #[trigger] seen_in_run(h, cfg, l, a, to, p, q) ==> persisted(h, a, to, p, q) || given_up(r.at(i), pkts(h, a)[p].k),
+        forall|to: Addr, p: int, q: int| #[trigger] seen_in_run(h, cfg, l, a, to, p, q) ==> persisted(h, a, to, p, q) || pkts(h, a)[p].k is OneRtt && given_up(r.at(i), pkts(h, a)[p].k),
 {
     hide(judged_in_run);
     hide(persisted);
     hide(tls);
     hide(pkts);
     hide(no_gap);
-    assert forall|to: Addr, p: int, q: int| #[trigger] seen_in_run(h, cfg, l, a, to, p, q) implies persisted(h, a, to, p, q) || given_up(r.at(i), pkts(h, a)[p].k) by {
+    assert forall|to: Addr, p: int, q: int| #[trigger] seen_in_run(h, cfg, l, a, to, p, q) implies persisted(h, a, to, p, q) || pkts(h, a)[p].k is OneRtt && given_up(r.at(i), pkts(h, a)[p].k) by {
         let n = choose|n: int| 0 < n <= a.len() && #[trigger] judged_in_run(h, cfg, l, a.take(n), to, p, q);
         lemma_counted_pair(h, cfg, l, a, r, i, x, n, to, p, q);
     }
@@ -96,7 +96,7 @@ proof fn lemma_counted_pair(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, r
         0 < n <= a.len(),
         judged_in_run(h, cfg, l, a.take(n), to, p, q),
     ensures
-        persisted(h, a, to, p, q) || given_up(r.at(i), pkts(h, a)[p].k),
+        persisted(h, a, to, p, q) || pkts(h, a)[p].k is OneRtt && given_up(r.at(i), pkts(h, a)[p].k),
 {
     hide(judged_in_run);
     hide(persisted);
@@ -145,7 +145,7 @@ proof fn lemma_unnamed(h: Seq<Ev>, a: Seq<Act>, n: int, p: int, q: int)
 /// What the open slot of a view owes of the pairs seen, its history `r` and its life's acts `a`.
 pub open spec fn counted_open(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, r: LdRun) -> bool {
     !lost_pending(r.now_state().v) ==> forall|to: Addr, p: int, q: int| #[trigger] seen_in_run(h, cfg, l, a, to, p, q)
-        ==> persisted(h, a, to, p, q) || given_up(r.now_state(), pkts(h, a)[p].k)
+        ==> persisted(h, a, to, p, q) || pkts(h, a)[p].k is OneRtt && given_up(r.now_state(), pkts(h, a)[p].k)
 }
 
 /// `lemma_judged_counted` at the history's own end, of what `lemma_judged_upto` gives.

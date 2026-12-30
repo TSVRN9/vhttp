@@ -766,8 +766,7 @@ pub open spec fn c_tx_cols() -> nat {
     c_tx_col(PacketKind::Initial) + c_tx_col(PacketKind::Handshake) + c_tx_col(PacketKind::OneRtt)
 }
 
-/// QC6CUT5-R4: `poll_transmit`'s eviction round: a store's oldest record evicted as lost (`RecSpaces::evict_b`) and
-/// its loss time cleared (`loss_time_b`).
+/// QC6CUT5-R4: `poll_transmit`'s eviction round: a store's oldest record but one evicted as lost (`RecSpaces::evict_b`).
 pub open spec fn c_evict() -> nat {
     crate::sent_store::c_st_three() + 3 * crate::api::cost::x_rec(0) + 2 * crate::sent_store::c_st_first()
 }

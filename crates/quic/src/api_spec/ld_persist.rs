@@ -9,6 +9,7 @@ use super::ld_floor::*;
 use super::ld_due::lemma_times_rise;
 use super::ld_last::lemma_sized;
 use super::ld_gone::given_up;
+use super::ld_fate::lemma_fit;
 use super::ld_rtt::declares;
 use super::ld_run::*;
 use super::ld_thm::*;
@@ -28,10 +29,11 @@ pub open spec fn loses_at(r: LdRun, v: int, k: PacketKind, x: int) -> bool {
 pub open spec fn batch_of(r: LdRun, b: SpecRecBatch, u: int, k: PacketKind) -> bool {
     &&& 0 <= u < r.steps.len()
     &&& sp(k) == b.space
-    &&& b.records.len() <= r.at(u).fl[sp(k)].len()
-    &&& b.records == r.at(u).fl[sp(k)].take(b.records.len() as int)
+    &&& lot_lo(r.steps[u].act) + b.records.len() <= r.at(u).fl[sp(k)].len()
     &&& b.est == r.at(u).v.rtt
-    &&& forall|y: int| 0 <= y < b.records.len() ==> #[trigger] loses_at(r, u, k, y)
+    // a loss pass's prefix, or the lot after the oldest that an eviction took
+    &&& b.records == r.at(u).fl[sp(k)].subrange(lot_lo(r.steps[u].act), lot_lo(r.steps[u].act) + b.records.len())
+    &&& forall|x: int| lot_lo(r.steps[u].act) <= x < lot_lo(r.steps[u].act) + b.records.len() ==> #[trigger] loses_at(r, u, k, x)
 }
 
 /// Where a lost batch that waits came from.
@@ -76,7 +78,7 @@ pub proof fn lemma_batch_lost(r: LdRun, n: int, m: int) -> (z: (int, PacketKind)
 }
 
 /// No packet of `k` acknowledged is one that a step lost.
-proof fn lemma_not_both(r: LdRun, n: int, k: PacketKind, u: int, y: int)
+pub(crate) proof fn lemma_not_both(r: LdRun, n: int, k: PacketKind, u: int, y: int)
     requires
         ld_ok(r),
         0 <= n <= r.steps.len(),
@@ -196,37 +198,57 @@ pub proof fn theorem_persistent(r: LdRun, v: int, q: PathId, w: SpecRecovery) ->
         persists(r, v, q, w.rtt[q], est_dur(r.at(o.0).v.rtt, q, r.at(v).v.backlog[0].mad), o.0, o.1, o.2, o.3),
         // ... and it keeps the max_ack_delay of the step that declared it
         pushed(r.at(o.0), r.steps[o.0].act, r.at(v).v.backlog[0]),
-        // the two are of the batch whose last packet the step takes
+        // the two are of the batch whose packet the step takes, and for a discardable space the later is that packet
+        r.at(v).v.backlog[0].space < 2 ==> o.3 == lot_lo(r.steps[o.0].act) + r.at(v).v.backlog[0].next,
         r.at(v).v.backlog[0].space == sp(o.1),
-        o.3 < r.at(v).v.backlog[0].records.len(),
-        r.at(v).v.backlog[0].records[o.2] == r.at(o.0).fl[sp(o.1)][o.2],
-        r.at(v).v.backlog[0].records[o.3] == r.at(o.0).fl[sp(o.1)][o.3],
+        lot_lo(r.steps[o.0].act) <= o.2,
+        o.3 < lot_lo(r.steps[o.0].act) + r.at(v).v.backlog[0].records.len(),
+        r.at(v).v.backlog[0].records[o.2 - lot_lo(r.steps[o.0].act)] == r.at(o.0).fl[sp(o.1)][o.2],
+        r.at(v).v.backlog[0].records[o.3 - lot_lo(r.steps[o.0].act)] == r.at(o.0).fl[sp(o.1)][o.3],
 {
     let s = r.at(v);
     let b = s.v.backlog[0];
     let mad = b.mad;
     let (rt, dur) = (pc_rtt(w.rtt[q], b.floor), est_dur(b.est, q, mad));
     let c = w.cc[q];
+    let up = pc_upto(b);
+    lemma_fit(r, v);
+    assert(b.next < b.records.len()) by {
+        reveal(rec_inv);
+    }
     let (y, z) = choose|y: int, z: int|
-        0 <= y < z < b.records.len() && pc_eligible(#[trigger] b.records[y], q, c, rt) && pc_eligible(#[trigger] b.records[z], q, c, rt)
-            && b.records[z].time - b.records[y].time > dur && forall|l: int| y < l <= z ==> !(#[trigger] b.records[l]).acked_before;
+        0 <= y < z < up.len() && pc_eligible(#[trigger] up[y], q, c, rt) && pc_eligible(#[trigger] up[z], q, c, rt)
+            && up[z].time - up[y].time > dur && forall|l: int| y < l <= z ==> !(#[trigger] up[l]).acked_before;
+    assert(up[y] == b.records[y] && up[z] == b.records[z]);
+    if b.space < 2 && z < b.next {
+        let before = pc_before(b);
+        assert(before[y] == up[y] && before[z] == up[z]);
+        assert forall|l: int| y < l <= z implies !(#[trigger] before[l]).acked_before by {
+            assert(before[l] == up[l]);
+        }
+        assert(pc_declared(before, q, c, rt, dur));
+    }
+    assert forall|l: int| y < l <= z implies !(#[trigger] b.records[l]).acked_before by {
+        assert(up[l] == b.records[l]);
+    }
     assert(big(b));
     let (u, k) = lemma_batch_lost(r, v, 0);
     lemma_batch_gen(r, v, 0);
     let fl = r.at(u).fl[sp(k)];
-    assert(b.records[y] == fl[y] && b.records[z] == fl[z]);
-    assert(loses_at(r, u, k, y) && loses_at(r, u, k, z));
+    let lo = lot_lo(r.steps[u].act);
+    assert(b.records[y] == fl[lo + y] && b.records[z] == fl[lo + z]);
+    assert(loses_at(r, u, k, lo + y) && loses_at(r, u, k, lo + z));
     let ac = acked(r, v, k);
     theorem_fenced(r, v, k);
     assert(fenced(b.records, ac)) by {
         reveal(all_fenced);
         assert(batch_fenced(s.v.backlog[0], k, s.fl[sp(k)], ac));
     }
-    assert forall|p: u64| fl[y].pn <= p <= fl[z].pn implies !#[trigger] ac.contains(p) by {
+    assert forall|p: u64| fl[lo + y].pn <= p <= fl[lo + z].pn implies !#[trigger] ac.contains(p) by {
         assert forall|x: int| y <= x <= z && ac.contains(p) implies (#[trigger] b.records[x]).pn != p by {
-            assert(b.records[x] == fl[x]);
-            assert(loses_at(r, u, k, x));
-            lemma_not_both(r, v, k, u, x);
+            assert(b.records[x] == fl[lo + x]);
+            assert(loses_at(r, u, k, lo + x));
+            lemma_not_both(r, v, k, u, lo + x);
         }
         if ac.contains(p) {
             assert(b.records[y].pn != p && b.records[z].pn != p);
@@ -247,7 +269,7 @@ pub proof fn theorem_persistent(r: LdRun, v: int, q: PathId, w: SpecRecovery) ->
             }
         }
     }
-    assert forall|j: PacketKind, g: int, x: int| 0 <= g < v && #[trigger] acks_at(r, g, j, x) && j != k implies r.at(g).fl[sp(j)][x].time < fl[y].time by {
+    assert forall|j: PacketKind, g: int, x: int| 0 <= g < v && #[trigger] acks_at(r, g, j, x) && j != k implies r.at(g).fl[sp(j)][x].time < fl[lo + y].time by {
         assert(sp(j) != b.space);
         assert(b.records[y].time > b.floor);
         if live {
@@ -259,7 +281,7 @@ pub proof fn theorem_persistent(r: LdRun, v: int, q: PathId, w: SpecRecovery) ->
             match j { PacketKind::Initial => {}, PacketKind::Handshake => {}, PacketKind::OneRtt => {} }
         }
     }
-    (u, k, y, z)
+    (u, k, lo + y, lo + z)
 }
 
 } // verus!

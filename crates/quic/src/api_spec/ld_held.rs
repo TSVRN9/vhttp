@@ -148,6 +148,43 @@ proof fn lemma_push_waits(v: SpecRecovery, w: SpecRecovery, k: PacketKind, lost:
     }
 }
 
+/// `lemma_carry_step` of an eviction.
+#[verifier::spinoff_prover]
+proof fn lemma_carry_evicted(a: LdState, act: LdAct, b: LdState, f: Claim)
+    requires
+        a.fl.len() == 3,
+        a.v.space_gen.len() == 3,
+        ld_step(a, act, b),
+        act is Evicted,
+        b.v.space_gen[2] == 0,
+        carry(a, f),
+    ensures
+        carry(b, f),
+{
+    let s = a.fl[2];
+    let k = act->Evicted_k;
+    let u = a.fl[sp(k)];
+    let e = evict_n(a, k);
+    assert(u.subrange(1, 1 + e).len() == e);
+    lemma_evict_recs(u, e);
+    lemma_push_waits(a.v, b.v, k, true, u.subrange(1, 1 + e), f, act->Evicted_mad);
+    if aloft(a, f) {
+        reveal(aloft);
+        let x = choose|x: int| 0 <= x < s.len() && bears((#[trigger] s[x]).frames, f);
+        if k is OneRtt {
+            if x < 1 {
+                assert(b.fl[2][x].frames == s[x].frames);
+            } else if x < 1 + e {
+                assert(u.subrange(1, 1 + e)[x - 1] == s[x]);
+            } else {
+                assert(b.fl[2][x - e].frames == s[x].frames);
+            }
+        } else {
+            assert(b.fl[2] == s);
+        }
+    }
+}
+
 /// No step but a report's or the space's end takes a frame out of `carry`.
 #[verifier::spinoff_prover]
 proof fn lemma_carry_step(a: LdState, act: LdAct, b: LdState, f: Claim)
@@ -211,24 +248,8 @@ proof fn lemma_carry_step(a: LdState, act: LdAct, b: LdState, f: Claim)
                 }
             }
         },
-        LdAct::Evicted { k, mad } => {
-            let u = a.fl[sp(k)];
-            let e = evict_n(a, k);
-            assert(u.take(e).len() == e);
-            lemma_push_waits(a.v, b.v, k, true, u.take(e), f, mad);
-            if aloft(a, f) {
-                reveal(aloft);
-                let x = choose|x: int| 0 <= x < s.len() && bears((#[trigger] s[x]).frames, f);
-                if k is OneRtt {
-                    if x < e {
-                        assert(u.take(e)[x] == s[x]);
-                    } else {
-                        assert(b.fl[2][x - e] == s[x]);
-                    }
-                } else {
-                    assert(b.fl[2] == s);
-                }
-            }
+        LdAct::Evicted { .. } => {
+            lemma_carry_evicted(a, act, b, f);
         },
         _ => {
             assert(b.fl[2] == s && b.v.backlog == a.v.backlog);
@@ -325,7 +346,12 @@ proof fn lemma_low_fl(a: LdState, act: LdAct, b: LdState)
                 }
             },
             LdAct::Lost { k, now, q, n, .. } if sp(k) == i => assert(b.fl[i][x] == s[n + x]),
-            LdAct::Evicted { k, .. } if sp(k) == i => assert(b.fl[i][x] == s[evict_n(a, k) + x]),
+            LdAct::Evicted { k, .. } if sp(k) == i => {
+                lemma_evict_recs(s, evict_n(a, k));
+                let y = if x < 1 { x } else { x + evict_n(a, k) };
+                assert(b.fl[i][x].frames == s[y].frames);
+                assert(low_ok(s[y]));
+            },
             _ => assert(b.fl[i] == s),
         }
     }
@@ -355,7 +381,7 @@ proof fn lemma_low_step(a: LdState, act: LdAct, b: LdState)
             match act {
                 LdAct::Acked { k, lo, hi, i: x, j: y } => assert(w.backlog[i].records[j] == a.fl[sp(k)][x + j]),
                 LdAct::Lost { k, now, q, n, .. } => assert(w.backlog[i].records[j] == a.fl[sp(k)][j]),
-                LdAct::Evicted { k, .. } => assert(w.backlog[i].records[j] == a.fl[sp(k)][j]),
+                LdAct::Evicted { k, .. } => assert(w.backlog[i].records[j] == a.fl[sp(k)][1 + j]),
                 _ => {},
             }
         }
@@ -384,6 +410,17 @@ pub proof fn lemma_acked_more(o: LdRun, n: LdRun, f: Claim)
     assert(acks_rec(n, t, x));
 }
 
+/// No step adds a space or takes one.
+#[verifier::spinoff_prover]
+proof fn lemma_step_len(a: LdState, act: LdAct, b: LdState)
+    requires
+        a.fl.len() == 3,
+        ld_step(a, act, b),
+    ensures
+        b.fl.len() == 3,
+{
+}
+
 pub(super) proof fn lemma_at_shape(r: LdRun, m: int)
     requires
         ld_ok(r),
@@ -393,13 +430,13 @@ pub(super) proof fn lemma_at_shape(r: LdRun, m: int)
         rec_inv(r.at(m).v),
     decreases m,
 {
+    hide(ld_step);
     if m > 0 {
         lemma_at_shape(r, m - 1);
         super::ld_fate::lemma_fit(r, m - 1);
         super::ld_thm::lemma_at(r, m - 1);
         let (a, act, b) = (r.at(m - 1), r.steps[m - 1].act, r.at(m));
-        assert(ld_step(a, act, b));
-        assert(b.fl.len() == 3);
+        lemma_step_len(a, act, b);
     } else {
         lemma_ld_init_fit(r.first);
         reveal(ld_fit);

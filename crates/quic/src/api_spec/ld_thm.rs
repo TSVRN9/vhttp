@@ -110,7 +110,7 @@ spec fn came(a: LdState, act: LdAct, k: PacketKind, x: int) -> int {
     match act {
         LdAct::Acked { k: k2, i, j, .. } => if sp(k2) != sp(k) || x < i { x } else { x - i + j },
         LdAct::Lost { k: k2, n, .. } => if sp(k2) == sp(k) { x + n } else { x },
-        LdAct::Evicted { k: k2, .. } => if sp(k2) == sp(k) { x + evict_n(a, k2) } else { x },
+        LdAct::Evicted { k: k2, .. } => if sp(k2) == sp(k) && x >= 1 { x + evict_n(a, k2) } else { x },
         _ => x,
     }
 }
@@ -206,10 +206,14 @@ proof fn lemma_came_kept(a: LdState, act: LdAct, b: LdState, k: PacketKind)
     hide(may_send);
     hide(acked_step);
     hide(detected);
+    if let LdAct::Evicted { k: k2, .. } = act {
+        lemma_evict_recs(a.fl[sp(k2)], evict_n(a, k2));
+    }
     match k { PacketKind::Initial => {}, PacketKind::Handshake => {}, PacketKind::OneRtt => {} }
 }
 
 /// What is in flight after a step was before it, or was sent by it.
+#[verifier::spinoff_prover]
 proof fn lemma_came(a: LdState, act: LdAct, b: LdState, k: PacketKind)
     requires
         ld_step(a, act, b),
@@ -226,6 +230,13 @@ proof fn lemma_came(a: LdState, act: LdAct, b: LdState, k: PacketKind)
         lemma_came_acked(a, act, b, k);
     } else {
         lemma_came_kept(a, act, b, k);
+    }
+    assert forall|x: int| 0 <= x < b.fl[sp(k)].len() && !fresh(a, act, k, x) implies 0 <= came(a, act, k, x) < a.fl[sp(k)].len()
+        && same_packet(a.fl[sp(k)][came(a, act, k, x)], #[trigger] b.fl[sp(k)][x]) by {
+        let t = b.fl[sp(k)][x];
+        assert(0 <= came(a, act, k, x));
+        assert(came(a, act, k, x) < a.fl[sp(k)].len());
+        assert(same_packet(a.fl[sp(k)][came(a, act, k, x)], t));
     }
 }
 
@@ -302,7 +313,7 @@ pub open spec fn detected_at(r: LdRun, i: int, k: PacketKind, x: int) -> bool {
     &&& match r.steps[i].act {
         LdAct::Acked { k: k2, i: a, j: b, .. } => k2 == k && a <= x < b,
         LdAct::Lost { k: k2, n: c, .. } => k2 == k && x < c,
-        LdAct::Evicted { k: k2, .. } => k2 == k && x < evict_n(r.at(i), k2),
+        LdAct::Evicted { k: k2, .. } => k2 == k && 1 <= x < 1 + evict_n(r.at(i), k2),
         _ => false,
     }
 }
@@ -353,13 +364,12 @@ proof fn lemma_gone(r: LdRun, i: int, k: PacketKind, x: int)
     lemma_spent(r, i, i + 1, k, pn);
     lemma_shaped(r, i);
     lemma_at(r, i);
+    let act = r.steps[i].act;
+    lemma_came(r.at(i), act, r.at(i + 1), k);
     assert forall|z: int| 0 <= z < t.len() implies (#[trigger] t[z]).pn != pn by {
-        let w = match r.steps[i].act {
-            LdAct::Acked { i: a, j: b, .. } => if z < a { z } else { z - a + b },
-            LdAct::Lost { n, .. } => z + n,
-            _ => z + evict_n(r.at(i), k),
-        };
-        assert(s[w].pn == t[z].pn);
+        let w = came(r.at(i), act, k, z);
+        assert(!fresh(r.at(i), act, k, z));
+        assert(same_packet(s[w], t[z]));
         assert(w != x);
         if w < x {
             assert(s[w].pn < s[x].pn);

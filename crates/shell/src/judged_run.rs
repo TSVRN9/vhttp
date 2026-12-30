@@ -946,7 +946,7 @@ proof fn lemma_step_added(a: LdState, act: LdAct, b: LdState, addrs: Map<PathId,
 {
     if act is Pump {
         if a.v.backlog.len() > 0 {
-            lemma_persist_added(b.v, a.v.backlog[0], addrs, a.v.backlog[0].records.len() as int);
+            lemma_persist_added(b.v, a.v.backlog[0], addrs, a.v.backlog[0].next + 1int);
         }
     }
 }
@@ -1039,6 +1039,7 @@ pub proof fn lemma_put_shape(old: SpecServer, u: Unit, new: SpecServer, w: World
         0 <= j < w2.ls.len(),
         !(led(w2, j) && new.slots[leader(w2, j)].q.h3s.conn.v_phase_spec() is Open),
         !ends_here(old, u, new, w2, j),
+        !crate::ending_heard::cuts_here(old, u, new, w2, j),
     ensures
         whole_next(old, u, new, w, w2, fs)[j] == put_all(
             if j < w.ls.len() { fs[j] } else { Seq::empty() },
@@ -1171,6 +1172,11 @@ proof fn lemma_life_judged(h: Seq<Ev>, old: SpecServer, u: Unit, new: SpecServer
             lemma_end_starts(h, old, u, new, w, w2, fs, c);
             let o = old.slots[c].q.h3s.conn.ld.steps.len() as int;
             lemma_judged_woven(h, end_ld(old, u->Transmit_now, new, c), new.slots[c].addrs, true, o, b, xs, new.slots[c].addrs);
+        }
+        if crate::ending_heard::cuts_here(old, u, new, w2, j) {
+            crate::ending_heard::lemma_cut_starts(h, old, u, new, w, w2, fs, j);
+            let o = old.slots[c].q.h3s.conn.ld.steps.len() as int;
+            lemma_judged_woven(h, cut_ld(old, u->Datagram_now, new, c), new.slots[c].addrs, false, o, b, xs, new.slots[c].addrs);
         }
         if q.v_phase_spec() is Open {
             let o = if old.slots.contains_key(c) { old.slots[c].q.h3s.conn.ld.steps.len() as int } else { 0 };

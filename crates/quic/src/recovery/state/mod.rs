@@ -715,14 +715,14 @@ impl Recovery {
         (self.probes_owed[0] > 0 || self.probes_owed[1] > 0 || self.probes_owed[2] > 0, self.records_total > MAX_RECORDS - 3)
     }
 
-    /// Whether space `k` counts at least four records, on no budget: one field read.
-    pub fn has_four_core(&self, k: PacketKind) -> (r: bool)
+    /// Whether space `k` counts at least five records, on no budget: one field read.
+    pub fn has_five_core(&self, k: PacketKind) -> (r: bool)
         requires
             self.wf_r(),
         ensures
-            r == (self.v().space_count[sp(k)] >= 4),
+            r == (self.v().space_count[sp(k)] >= 5),
     {
-        self.space_count[Self::idx(k)] >= 4
+        self.space_count[Self::idx(k)] >= 5
     }
 
     /// Whether space `k` owes a probe (D7), and whether a record can be taken once `n` more are (`N_DATA` for data, the

@@ -458,7 +458,7 @@ proof fn lemma_sat_rx_quiet(o: SpecConn, n: SpecConn, path: u64, packets: Seq<Sp
 }
 
 /// `lemma_sat_rx_quiet` for a datagram that changes nothing, of a view whose one path is 0.
-proof fn lemma_sat_rx_none(z: SpecConn)
+proof fn lemma_sat_rx_none(z: SpecConn, first: bool)
     requires
         z.paths.paths.ids() == seq![0u64],
         z.paths.paths.path(0).responses.len() <= crate::path::MAX_RESPONSES,
@@ -690,6 +690,7 @@ proof fn lemma_sat_took_one(o: SpecConn, n: SpecConn, p: SpecPlain, now: u64, tp
 
 /// The relations whose clauses read the timers and paths: `on_datagram`, `poll_transmit`, `next_timeout`,
 /// `on_timeout`, `on_reset_candidate`.
+#[verifier::spinoff_prover]
 proof fn lemma_sat_timers(z: SpecConn, zc: SpecConn, tp: TransportParams, tp_peer: TransportParams)
     requires
         sat_base(z, zc, tp, tp_peer),
@@ -714,7 +715,8 @@ proof fn lemma_sat_timers(z: SpecConn, zc: SpecConn, tp: TransportParams, tp_pee
     crate::api_spec::ld_run::lemma_polled_some(z.ld, z.ld, z.ld, z.v_peer_mad_spec(), true);
     crate::api_spec::path_heard::lemma_tr_refl(z.paths.paths);
     crate::api_spec::path_heard::lemma_step_same(z.paths.paths, z.paths.paths, crate::api_spec::path_heard::PathWhy::Timer(z.v_pto_spec()), z.now, Seq::empty());
-    lemma_sat_rx_none(z);
+    lemma_sat_rx_none(z, true);
+    lemma_sat_rx_none(z, false);
     crate::conn::lemma_chals_kept(z.paths.paths, z.paths.paths, sat_rand(), 0);
     crate::conn::lemma_chals_kept(z.paths.paths, z.paths.paths, sat_rand(), z.paths.chal_used as int);
     crate::conn::lemma_credits_view_same(z);
@@ -932,6 +934,8 @@ pub open spec fn sat_open_zp(w: SatOpen) -> bool {
     &&& z.now == 0
     &&& z.redraw_at == u64::MAX
     &&& z.hs.hs_path == 0
+    // `sat_rand`'s first draw is the handshake's ID again: a short connection has been refused one.
+    &&& crate::cid::draw_refused(z.cids.local_cids, sat_rand(), 4)
     &&& z.paths.paths.wf()
     &&& z.hs.hs_dl == hs_deadline(0)
     &&& z.hs.hs_done is No
@@ -1018,7 +1022,8 @@ pub open spec fn sat_open_views(w: SatOpen, p: SatOpenParts) -> bool {
         streams: SpecStreams { streams: Some(p.s0), ..w.zp.streams },
         ..w.zp
     }
-    &&& w.zx == SpecConn { lc: SpecLifecycle { lc: w.zx.lc.lc, ..w.zq.lc }, ..w.zq }
+    // short of IDs, so the call that completes leaves the redraw due at once
+    &&& w.zx == SpecConn { lc: SpecLifecycle { lc: w.zx.lc.lc, ..w.zq.lc }, redraw_at: w.zq.now, ..w.zq }
     // A datagram of 400 bytes with no packet for us: room for one datagram of 1200 (RFC 9000 §8.1).
     &&& w.zd == SpecConn { paths: SpecPaths { paths: w.zd.paths.paths, ..w.zq.paths }, ..w.zq }
     &&& w.zy == SpecConn {
@@ -1036,6 +1041,7 @@ pub open spec fn sat_open_views(w: SatOpen, p: SatOpenParts) -> bool {
         hs: SpecHs { hs_done: HsDone::Pending, ..w.zy.hs },
         rs: Some(sat_d2()),
         ld: sat_ld2(),
+        redraw_at: w.zy.now,
         ..w.zy
     }
     // The datagram carries no ACK: its packet's number recorded, its frame the stream's, a new burst allowance, which
@@ -2501,7 +2507,10 @@ pub open spec fn sat_open_ready(z: SpecConn, tp_peer: TransportParams) -> bool {
     &&& z.streams.streams matches Some(s) && s.wf()
     &&& z.streams.dead is None
     &&& z.polled.len() == 0
-    &&& z.redraw_at == u64::MAX
+    // `sat_rand`'s first draw is the handshake's ID again: a short connection has been refused one.
+    &&& crate::cid::draw_refused(z.cids.local_cids, sat_rand(), 4)
+    // none armed, or one since the completing call
+    &&& z.redraw_at == u64::MAX || z.redraw_at == z.now
 }
 
 /// No timer on a ready view but that of the one ACK owed, `max_ack_delay` after its packet came at time 0: no idle timeout
@@ -2515,9 +2524,9 @@ proof fn lemma_sat_open_timers(z: SpecConn, tp_peer: TransportParams)
         z.v_ack_term(PacketKind::OneRtt) matches Some(t) ==> t == 25_000,
         forall|k: PacketKind| #[trigger] z.v_rs_term(k) is None,
         forall|q: PathId| #[trigger] z.paths.paths.has(q) ==> !timed(z.paths.paths.path(q)),
-        forall|t: u64| #[trigger] z.v_timers_later(t),
+        z.redraw_at == u64::MAX ==> forall|t: u64| #[trigger] z.v_timers_later(t),
         z.v_acks_later(0),
-        z.v_timers_cover(z.v_ack_term(PacketKind::OneRtt)),
+        z.redraw_at == u64::MAX ==> z.v_timers_cover(z.v_ack_term(PacketKind::OneRtt)),
         z.v_rec_armed(z.v_ack_term(PacketKind::OneRtt)),
         z.v_ld_alone(z.v_ack_term(PacketKind::OneRtt)),
         forall|t: u64| #[trigger] z.v_pto_timed(z, t),
@@ -2724,9 +2733,12 @@ proof fn lemma_sat_slot(z: SpecConn)
 }
 
 /// The witnesses that leave a ready view as it is.
+#[verifier::spinoff_prover]
 proof fn lemma_sat_open_at(z: SpecConn, tp_peer: TransportParams)
     requires
         sat_open_ready(z, tp_peer),
+        // the witness `on_timeout` leaves as it is has nothing due
+        z.redraw_at == u64::MAX,
         crate::conn::let_out(z, z.v_ld_env()),
     ensures
         conn_sat_open_at(z, tp_peer),
@@ -2747,7 +2759,8 @@ proof fn lemma_sat_open_at(z: SpecConn, tp_peer: TransportParams)
     crate::conn::lemma_rec_kept_refl(z);
     crate::api_spec::path_heard::lemma_tr_refl(z.paths.paths);
     crate::api_spec::path_heard::lemma_step_same(z.paths.paths, z.paths.paths, crate::api_spec::path_heard::PathWhy::Timer(z.v_pto_spec()), z.now, Seq::empty());
-    lemma_sat_rx_none(z);
+    lemma_sat_rx_none(z, true);
+    lemma_sat_rx_none(z, false);
     lemma_sat_refl(z, s);
     lemma_sat_crypto(z);
     lemma_sat_open_timers(z, tp_peer);
@@ -2810,7 +2823,8 @@ proof fn lemma_sat_open_tx(z: SpecConn, tp_peer: TransportParams)
     crate::api_spec::ld_run::lemma_sent_refl(z.ld, z.v_peer_mad_spec());
     crate::api_spec::ld_run::lemma_polled_some(z.ld, z.ld, z.ld, z.v_peer_mad_spec(), true);
     crate::conn::lemma_credits_view_same(z);
-    lemma_sat_rx_none(z);
+    lemma_sat_rx_none(z, true);
+    lemma_sat_rx_none(z, false);
     lemma_sat_refl(z, s);
     super::unfold::lemma_unfold_v_polled(z);
     crate::streams::lemma_frame_set_empty();
@@ -2899,6 +2913,7 @@ proof fn lemma_sat_open_done_h3(w: SatOpen, p: SatOpenParts)
         conn_step_on_handshake_complete(w.zy, w.zo, sat_h3(), 0, sat_rand()),
 {
     hide(crate::conn::conn_ld_completed);
+    reveal(crate::api_spec::conn_paths::v_armed);
     lemma_sat_unheard(w.zo);
     lemma_sat_only_path0(w.zp);
     lemma_sat_done_rec(w, p);
@@ -2936,6 +2951,7 @@ proof fn lemma_sat_open_done_h2(w: SatOpen, p: SatOpenParts)
     ensures
         conn_step_on_handshake_complete(w.zq, w.zx, sat_h2(), 0, sat_rand()),
 {
+    reveal(crate::api_spec::conn_paths::v_armed);
     lemma_sat_only_path0(w.zp);
     lemma_sat_open_h2_rec(w, p);
     crate::conn::lemma_cids_inv_polled(w.zq);
@@ -3150,6 +3166,7 @@ proof fn lemma_sat_open_sent(w: SatOpen, p: SatOpenParts)
         if a.ids().contains(q) {}
     }
     assert(!crate::api_spec::path_heard::path_frame(sat_ping().packets[0].frames[0]));
+    crate::api_spec::path_heard::lemma_asked_plain(a, b, sat_ping(), w.zy.now, crate::api_spec::conn_paths::conn_chal_pto(w.zd, sat_ping().path));
     crate::api_spec::echoes::lemma_echoes_still(w.zd, w.zy, Some(sat_ping()));
 }
 
@@ -3469,6 +3486,7 @@ proof fn lemma_sat_open_dgram(w: SatOpen, p: SatOpenParts)
 }
 
 /// Its packet is well-formed.
+#[verifier::spinoff_prover]
 proof fn lemma_sat_pkt_wf(w: SatOpen, p: SatOpenParts)
     requires
         sat_open_base(w, p),

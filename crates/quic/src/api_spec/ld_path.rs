@@ -424,7 +424,8 @@ proof fn lemma_epoch_flight(a: LdState, act: LdAct, b: LdState, z: PathId, k: Pa
             assert(t[x] == s[x + n]);
         },
         LdAct::Evicted { k: k2, .. } if sp(k2) == sp(k) => {
-            assert(t[x] == s[x + evict_n(a, k2)]);
+            lemma_evict_recs(s, evict_n(a, k2));
+            assert(t[x].epoch == s[if x < 1 { x } else { x + evict_n(a, k2) }].epoch);
         },
         LdAct::Discard { k: k2 } => {
             assert(sp(k2) != sp(k));

@@ -113,14 +113,15 @@ proof fn lemma_not_yet_lost(a: Seq<Act>, r: LdRun, i: int, d: SpecRecBatch, k: P
 {
     let pn = d.records[y].pn;
     lemma_at(r, i);
-    assert(detected_at(r, i, k, y) && d.records[y] == r.at(i).fl[sp(k)][y]);
+    let lo = quic::api_spec::ld_run::lot_lo(r.steps[i].act);
+    assert(detected_at(r, i, k, lo + y) && d.records[y] == r.at(i).fl[sp(k)][lo + y]);
     if is_lost(a, k, pn) {
         assert(exists|u: int, z: int| 0 <= u < i && #[trigger] loses_at(r, u, k, z) && r.at(u).fl[sp(k)][z].pn == pn) by {
             reveal(linked);
             reveal(known);
         }
         let (u, z) = choose|u: int, z: int| 0 <= u < i && #[trigger] loses_at(r, u, k, z) && r.at(u).fl[sp(k)][z].pn == pn;
-        theorem_detected_once(r, u, i, k, z, y);
+        theorem_detected_once(r, u, i, k, z, lo + y);
     }
 }
 

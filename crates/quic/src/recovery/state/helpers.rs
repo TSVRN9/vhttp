@@ -146,7 +146,7 @@ pub proof fn lemma_maps_same(a: Seq<PathSlot>, c: Seq<PathSlot>, n: nat)
     }
 }
 
-/// D8: every slot's persistent-congestion fold takes record `r`.
+/// D8: every slot's persistent-congestion fold takes record `r`. Returns each fold's longest gap before it (0 past the slots).
 pub(in crate::recovery::state) fn fold_all(
     slots: &mut [PathSlot; MAX_PATHS],
     n: usize,
@@ -159,7 +159,7 @@ pub(in crate::recovery::state) fn fold_all(
     floor: u64,
     Ghost(r): Ghost<SpecRecord>,
     Tracked(b): Tracked<&mut Budget>,
-)
+) -> (prev: [u64; MAX_PATHS])
     requires
         n <= MAX_PATHS,
         r.time == time,
@@ -182,12 +182,15 @@ pub(in crate::recovery::state) fn fold_all(
                     rtt_key(pc_since(old(slots)@[m].rtt@.first_sample_time, floor)),
                 ),
             ),
+        forall|m: int| 0 <= m < MAX_PATHS ==> #[trigger] prev@[m] == if m < n { old(slots)@[m].run@.best } else { 0 },
         old(b).n() - final(b).n() <= MAX_PATHS,
         final(b).asked() <= old(b).asked(),
 {
+    let mut prev = [0u64; MAX_PATHS];
     let mut m: usize = 0;
     while m < n
         invariant
+            forall|a: int| 0 <= a < MAX_PATHS ==> #[trigger] prev@[a] == if a < m { old(slots)@[a].run@.best } else { 0 },
             b.asked() <= old(b).asked(),
             m <= n <= MAX_PATHS,
             r.time == time,
@@ -220,10 +223,12 @@ pub(in crate::recovery::state) fn fold_all(
             None => false,
         };
         proof { Budget::ask(b, 0); }
+        prev[m] = x.run.best();
         x.run.step(time, acked_before, el, Ghost(r));
         slots[m] = x;
         m = m + 1;
     }
+    prev
 }
 
 /// Each slot's persistent congestion duration now, by the peer's max_ack_delay `mad`.
@@ -263,8 +268,9 @@ pub(in crate::recovery::state) fn dur_of(base: u64, mad: u64) -> (r: u64)
     b.saturating_add(b).saturating_add(b)
 }
 
-/// §7.6.2's response on every slot whose fold found persistent congestion over the batch, by the batch's `bases`.
-pub(in crate::recovery::state) fn pc_all(slots: &mut [PathSlot; MAX_PATHS], n: usize, bases: &[u64; MAX_PATHS], Tracked(b): Tracked<&mut Budget>)
+/// §7.6.2's response on every slot whose fold first found persistent congestion with the last record taken, by the batch's `bases`;
+/// `prev` are the folds' longest gaps before it, or 0 where nothing was judged before.
+pub(in crate::recovery::state) fn pc_all(slots: &mut [PathSlot; MAX_PATHS], n: usize, bases: &[u64; MAX_PATHS], prev: &[u64; MAX_PATHS], Tracked(b): Tracked<&mut Budget>)
     requires
         n <= MAX_PATHS,
         old(b).n() >= MAX_PATHS,
@@ -272,7 +278,7 @@ pub(in crate::recovery::state) fn pc_all(slots: &mut [PathSlot; MAX_PATHS], n: u
         forall|m: int| 0 <= m < MAX_PATHS ==> {
             let o = old(slots)@[m];
             let x = #[trigger] final(slots)@[m];
-            let hit = m < n && o.run@.best > bases@[m];
+            let hit = m < n && o.run@.best > bases@[m] && !(prev@[m] > bases@[m]);
             &&& x.id == o.id
             &&& x.run == o.run
             &&& x.bytes@ == o.bytes@
@@ -299,7 +305,7 @@ pub(in crate::recovery::state) fn pc_all(slots: &mut [PathSlot; MAX_PATHS], n: u
             forall|a: int| 0 <= a < MAX_PATHS ==> {
                 let o = old(slots)@[a];
                 let x = #[trigger] slots@[a];
-                let hit = a < m && o.run@.best > bases@[a];
+                let hit = a < m && o.run@.best > bases@[a] && !(prev@[a] > bases@[a]);
                 &&& x.id == o.id
                 &&& x.run == o.run
                 &&& x.bytes@ == o.bytes@
@@ -321,7 +327,7 @@ pub(in crate::recovery::state) fn pc_all(slots: &mut [PathSlot; MAX_PATHS], n: u
     {
         tick(Tracked(b), 1);
         let mut x = slots[m];
-        if x.run.best() > bases[m] {
+        if x.run.best() > bases[m] && !(prev[m] > bases[m]) {
             x.cc.persistent();
             x.rtt.min_to_latest();
         }

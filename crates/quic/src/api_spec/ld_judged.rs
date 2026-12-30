@@ -7,6 +7,7 @@ use vstd::prelude::*;
 use crate::api::recovery::pc_due;
 
 use super::ld_fence::*;
+use super::ld_fate::lemma_fit;
 use super::ld_rtt::declares;
 use super::ld_run::*;
 use super::ld_thm::*;
@@ -143,6 +144,54 @@ proof fn lemma_flag_hole(g: Seq<SpecRecord>, nm: ISet<u64>, nn: ISet<u64>, mark:
     }
 }
 
+/// An eviction takes the `n` packets after the oldest: an `acked_before` among them passes to the one after, and what made it true
+/// still lies between that one and the oldest.
+#[verifier::spinoff_prover]
+proof fn lemma_flag_evict(g: Seq<SpecRecord>, nm: ISet<u64>, nn: ISet<u64>, mark: bool, n: int, next: int)
+    requires
+        flagged(g, nm),
+        marked(g, nm, mark, next),
+        in_order(g),
+        0 <= n,
+        g.len() >= n + 2,
+        forall|p: u64| #[trigger] nm.contains(p) ==> nn.contains(p),
+    ensures
+        flagged(evict_recs(g, n), nn),
+        marked(evict_recs(g, n), nn, mark, next),
+{
+    let f = evict_recs(g, n);
+    lemma_evict_recs(g, n);
+    reveal(flagged);
+    assert forall|x: int| 1 <= x < f.len() && (#[trigger] f[x]).acked_before implies between(nn, f[x - 1].pn, f[x].pn as int) by {
+        if x >= 2 {
+            assert(f[x].pn == g[x + n].pn && f[x - 1].pn == g[x - 1 + n].pn);
+            assert(f[x].acked_before == g[x + n].acked_before) by {
+                reveal(evict_recs);
+                assert(g.skip(1 + n)[x - 1] == g[x + n]);
+            }
+            lemma_between_more(nm, nn, g[x + n - 1].pn, g[x + n].pn as int, f[x - 1].pn, f[x].pn as int);
+        } else {
+            assert(f[1].pn == g[1 + n].pn && f[0].pn == g[0].pn);
+            if lot_marked(g, n) {
+                let y = choose|y: int| 1 <= y < 1 + n && (#[trigger] g[y]).acked_before;
+                assert(g[0].pn <= g[y - 1].pn);
+                lemma_between_more(nm, nn, g[y - 1].pn, g[y].pn as int, f[0].pn, f[1].pn as int);
+            } else {
+                assert(g[1 + n].acked_before) by {
+                    reveal(evict_recs);
+                    assert(g.skip(1 + n)[0] == g[1 + n]);
+                }
+                assert(g[0].pn <= g[n].pn);
+                lemma_between_more(nm, nn, g[n].pn, g[1 + n].pn as int, f[0].pn, f[1].pn as int);
+            }
+        }
+    }
+    if mark && f.len() > 0 {
+        assert(f.last().pn == g.last().pn);
+        lemma_between_more(nm, nn, g.last().pn, next, f.last().pn, next);
+    }
+}
+
 /// An ACK frame's number is of a packet that left before it came.
 proof fn lemma_named_past(r: LdRun, n: int, k: PacketKind)
     requires
@@ -216,16 +265,23 @@ proof fn lemma_flags_grow(r: LdRun, i: int, k: PacketKind)
     match k { PacketKind::Initial => {}, PacketKind::Handshake => {}, PacketKind::OneRtt => {} }
     let d: int = match act {
         LdAct::Lost { k: j, n, .. } if j == k => n,
-        LdAct::Evicted { k: j, .. } if j == k => evict_n(a, k),
         LdAct::Discard { k: j } if j == k => g.len() as int,
         _ => 0,
     };
-    assert(f =~= g.subrange(d, g.len() as int));
     assert(b.mark[sp(k)] == a.mark[sp(k)]);
-    lemma_flagged_more(g, told_nums(r, i, k), told_nums(r, i + 1, k), d, g.len() as int);
-    if b.mark[sp(k)] && f.len() > 0 {
-        assert(f.last() == g.last());
-        lemma_between_more(told_nums(r, i, k), told_nums(r, i + 1, k), g.last().pn, next_num(r, i, k), f.last().pn, next_num(r, i + 1, k));
+    if act matches LdAct::Evicted { k: j, .. } && j == k {
+        assert(f == evict_recs(g, evict_n(a, k)));
+        lemma_flag_evict(g, told_nums(r, i, k), told_nums(r, i + 1, k), a.mark[sp(k)], evict_n(a, k), next_num(r, i, k));
+        if b.mark[sp(k)] && f.len() > 0 {
+            lemma_between_more(told_nums(r, i + 1, k), told_nums(r, i + 1, k), f.last().pn, next_num(r, i, k), f.last().pn, next_num(r, i + 1, k));
+        }
+    } else {
+        assert(f =~= g.subrange(d, g.len() as int));
+        lemma_flagged_more(g, told_nums(r, i, k), told_nums(r, i + 1, k), d, g.len() as int);
+        if b.mark[sp(k)] && f.len() > 0 {
+            assert(f.last() == g.last());
+            lemma_between_more(told_nums(r, i, k), told_nums(r, i + 1, k), g.last().pn, next_num(r, i, k), f.last().pn, next_num(r, i + 1, k));
+        }
     }
 }
 
@@ -337,8 +393,9 @@ pub proof fn theorem_flagged(r: LdRun, n: int, k: PacketKind)
             } else {
                 assert(pushed(a, act, c));
                 let g = a.fl[sp(k)];
-                lemma_flagged_more(g, nm, nn, 0, z);
-                assert(c.records =~= g.subrange(0, z));
+                let lo = lot_lo(act);
+                lemma_flagged_more(g, nm, nn, lo, lo + z);
+                assert(c.records =~= g.subrange(lo, lo + z));
             }
         }
     }
@@ -358,8 +415,9 @@ pub open spec fn shows(b: SpecRecBatch, q: PathId, c: SpecPathCc, first: Option<
     &&& forall|l: int| y < l <= z ==> !(#[trigger] b.records[l]).acked_before
 }
 
-/// The step that takes the last packet of a lost batch that is judged (`pc_due`: every batch of a space in use) declares the persistent congestion
-/// that two of them show.
+/// A take that judges (`pc_takes`: any of a space that can be discarded, the last of the 1-RTT space) declares the persistent congestion that
+/// two packets taken show (`pc_due`), where those taken before it showed none. So a lot declares it once on a path, at the take of the
+/// second packet of the first pair that shows it, and of the 1-RTT space at its last.
 pub proof fn theorem_judged(r: LdRun, v: int, q: PathId, w: SpecRecovery, k: PacketKind, y: int, z: int)
     requires
         ld_ok(r),
@@ -369,8 +427,9 @@ pub proof fn theorem_judged(r: LdRun, v: int, q: PathId, w: SpecRecovery, k: Pac
         r.at(v).v.backlog.len() > 0,
         ({
             let b = r.at(v).v.backlog[0];
-            &&& b.lost && b.space == sp(k) && pc_due(r.at(v).v, b) && b.next + 1 >= b.records.len()
-            &&& shows(b, q, w.cc[q], w.rtt[q].first_sample_time, est_dur(b.est, q, b.mad), y, z)
+            &&& b.lost && b.space == sp(k) && pc_due(r.at(v).v, b) && pc_takes(b)
+            &&& shows(b, q, w.cc[q], w.rtt[q].first_sample_time, est_dur(b.est, q, b.mad), y, z) && z <= b.next
+            &&& !pc_declared(pc_before(b), q, w.cc[q], pc_rtt(w.rtt[q], b.floor), est_dur(b.est, q, b.mad))
         }),
     ensures
         declares(r.at(v), r.steps[v].act, w, q),
@@ -378,7 +437,16 @@ pub proof fn theorem_judged(r: LdRun, v: int, q: PathId, w: SpecRecovery, k: Pac
     let b = r.at(v).v.backlog[0];
     let rt = pc_rtt(w.rtt[q], b.floor);
     assert(b.records[y].time > rt.first_sample_time->0 && b.records[z].time > rt.first_sample_time->0);
-    assert(pc_eligible(b.records[y], q, w.cc[q], rt) && pc_eligible(b.records[z], q, w.cc[q], rt));
+    let up = pc_upto(b);
+    lemma_fit(r, v);
+    assert(b.next < b.records.len()) by {
+        reveal(rec_inv);
+    }
+    assert(up[y] == b.records[y] && up[z] == b.records[z]);
+    assert forall|l: int| y < l <= z implies !(#[trigger] up[l]).acked_before by {
+        assert(up[l] == b.records[l]);
+    }
+    assert(pc_eligible(up[y], q, w.cc[q], rt) && pc_eligible(up[z], q, w.cc[q], rt));
 }
 
 } // verus!

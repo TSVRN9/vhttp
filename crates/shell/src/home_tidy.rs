@@ -26,6 +26,12 @@ use crate::home_unit::*;
 use crate::judged_run::*;
 use crate::master::*;
 #[cfg(verus_keep_ghost)]
+use quic::api_spec::ld_run::LdRun;
+use quic::datagram::PathId;
+use quic::route::SpecRoute;
+#[cfg(verus_keep_ghost)]
+use crate::judged_run::lemma_nth_mono;
+#[cfg(verus_keep_ghost)]
 use crate::home_end::lemma_transmit_acts;
 #[cfg(verus_keep_ghost)]
 use crate::woven::wholes;
@@ -34,7 +40,7 @@ use crate::home_run::home_slot;
 #[cfg(verus_keep_ghost)]
 use crate::judged_run::{ends_here, lemma_ends_shape, lemma_put_shape};
 #[cfg(verus_keep_ghost)]
-use crate::woven::end_ld;
+use crate::woven::{end_ld, cut_ld, cut_history, cut_before, cut_there};
 use crate::wrote::leader;
 use quic::h3s_event::AppEvent;
 
@@ -140,6 +146,9 @@ pub proof fn lemma_tidy_upto(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Se
         } else if ends_here(old, u, new, w2, j) {
             let c = leader(w2, j);
             lemma_tidy_ends(h, cfg, ls, run, units, i, j, x);
+        } else if crate::ending_heard::cuts_here(old, u, new, w2, j) {
+            crate::ending_heard::lemma_cuts_shape(h, old, u, new, w, w2, fs, j);
+            lemma_tidy_cut(h, cfg, ls, run, units, i, j, x);
         } else {
             let n = if j < w.ls.len() { w.ls[j].acts.len() as int } else { 0 };
             let xs = w2.ls[j].acts.skip(n);
@@ -148,6 +157,153 @@ pub proof fn lemma_tidy_upto(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Se
             lemma_tidy_put(h, cfg, ls[j], b, xs, x);
         }
     }
+}
+
+/// The first acts of a unit count the same marks as the unit's.
+proof fn lemma_marks_front(tx: bool, zs: Seq<Act>, xs: Seq<Act>, n: int)
+    requires
+        zs.is_prefix_of(xs),
+        0 <= n <= zs.len(),
+    ensures
+        marks_in(zs, tx, n) == marks_in(xs, tx, n),
+    decreases n,
+{
+    if n > 0 {
+        lemma_marks_front(tx, zs, xs, n - 1);
+        assert(zs[n - 1] == xs[n - 1]);
+    }
+}
+
+proof fn lemma_marks_later(tx: bool, xs: Seq<Act>, i: int, n: int)
+    requires
+        0 <= i <= n <= xs.len(),
+    ensures
+        marks_in(xs, tx, i) <= marks_in(xs, tx, n),
+    decreases n - i,
+{
+    if i < n {
+        lemma_marks_later(tx, xs, i, n - 1);
+    }
+}
+
+/// ... and are woven the same.
+proof fn lemma_weave_front(r: LdRun, m: Map<PathId, Addr>, tx: bool, o: int, b: Seq<Act>, zs: Seq<Act>, xs: Seq<Act>, n: int)
+    requires
+        zs.is_prefix_of(xs),
+        0 <= n <= zs.len(),
+    ensures
+        weave(r, m, tx, o, b, zs, n) == weave(r, m, tx, o, b, xs, n),
+    decreases n,
+{
+    lemma_marks_front(tx, zs, xs, n);
+    if n > 0 {
+        lemma_weave_front(r, m, tx, o, b, zs, xs, n - 1);
+        lemma_marks_front(tx, zs, xs, n - 1);
+        assert(zs[n - 1] == xs[n - 1]);
+    }
+}
+
+/// Where the first acts `zs` took every step, the rest are put behind them.
+proof fn lemma_weave_behind(r: LdRun, m: Map<PathId, Addr>, tx: bool, o: int, b: Seq<Act>, zs: Seq<Act>, xs: Seq<Act>, n: int)
+    requires
+        zs.is_prefix_of(xs),
+        zs.len() <= n <= xs.len(),
+        0 <= o <= r.steps.len(),
+        stop(r, tx, o, zs, zs.len() as int) == r.steps.len(),
+    ensures
+        weave(r, m, tx, o, b, xs, n) == put_all(weave(r, m, tx, o, b, zs, zs.len() as int), xs.subrange(zs.len() as int, n)),
+    decreases n,
+{
+    let k = zs.len() as int;
+    if n == k {
+        lemma_weave_front(r, m, tx, o, b, zs, xs, k);
+        assert(xs.subrange(k, n) =~= Seq::<Act>::empty());
+    } else {
+        lemma_weave_behind(r, m, tx, o, b, zs, xs, n - 1);
+        let len = r.steps.len() as int;
+        lemma_marks_front(tx, zs, xs, k);
+        lemma_marks_later(tx, xs, k, n - 1);
+        lemma_marks_later(tx, xs, n - 1, n);
+        lemma_nth_mono(r.steps, tx, o, marks_in(xs, tx, k), marks_in(xs, tx, n - 1));
+        lemma_nth_mono(r.steps, tx, o, marks_in(xs, tx, n - 1), marks_in(xs, tx, n));
+        assert(stop(r, tx, o, xs, n - 1) == len && stop(r, tx, o, xs, n) == len);
+        assert(run_acts(r, m, len, len) =~= Seq::<Act>::empty());
+        let a = put(weave(r, m, tx, o, b, xs, n - 1), xs[n - 1]);
+        assert(a + Seq::<Act>::empty() =~= a);
+        assert(xs.subrange(k, n).drop_last() =~= xs.subrange(k, n - 1));
+    }
+}
+
+/// RFC 9000 §10.2: a datagram that ends the connection keeps the life tidy: its acts are recovery's up to the packet that ended
+/// it, and the rest put behind them.
+#[verifier::spinoff_prover]
+proof fn lemma_tidy_cut(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<SpecServer>, units: Seq<Unit>, i: int, j: int, x: Addr)
+    requires
+        server_ok_run(h, cfg, run, units),
+        0 <= i < units.len(),
+        tps_as(led_of(run, units, i + 1).0, ls),
+        0 <= j < led_of(run, units, i + 1).0.ls.len(),
+        j < led_of(run, units, i).0.ls.len(),
+        stayed(h, led_of(run, units, i + 1).0, j, x),
+        crate::ending_heard::cuts_here(run[i], units[i], run[i + 1], led_of(run, units, i + 1).0, j),
+        tidy(h, cfg, ls[j], whole_of(run, units, i)[j]),
+        all_judged(h, whole_of(run, units, i)[j]),
+    ensures
+        tidy(h, cfg, ls[j], whole_of(run, units, i + 1)[j]),
+{
+    hide(server_ok_run);
+    let (old, u, new) = (run[i], units[i], run[i + 1]);
+    let (w, w2, fs) = (led_of(run, units, i).0, led_of(run, units, i + 1).0, whole_of(run, units, i));
+    let c = leader(w2, j);
+    let now = u->Datagram_now;
+    lemma_unit_at(h, cfg, run, units, i);
+    crate::ending_heard::lemma_cuts_shape(h, old, u, new, w, w2, fs, j);
+    crate::home_fired::lemma_cut_route(h, old, u, new, w, w2, j);
+    let (p, q) = (old.slots[c].q, new.slots[c].q);
+    let (e, z, addrs) = (p.h3s.conn.ld, cut_ld(old, now, new, c), new.slots[c].addrs);
+    let (b, xs) = (fs[j], w2.ls[j].acts.skip(w.ls[j].acts.len() as int));
+    let o = e.steps.len() as int;
+    let (d, from, rnd) = (u->Datagram_d, u->Datagram_from, u->Datagram_rnd);
+    let zs = if shell_route(old, d, from) == SpecRoute::Existing(c) && delivered(old, c, d, from, now, rnd, new) {
+        crate::home_end::lemma_cut_own(h, cfg, ls, run, units, i, j, x)
+    } else {
+        // no step was taken
+        assert(z.steps =~= e.steps) by {
+            assert(cut_there(old, now, new, c));
+            let y = choose|y: LdRun| #[trigger] cut_history(old, now, new, c, y);
+            assert(cut_history(old, now, new, c, z));
+            let k = choose|k: int| #[trigger] cut_before(old, now, new, c, k, z);
+            crate::ending_heard::lemma_cut_grew(e, e, q.log, p.log.len(), quic::api_spec::ld_run::clamped(now, p.h3s.conn.now), k, z);
+            reveal(LdRun::grew);
+        }
+        assert(run_acts(z, addrs, o, o) =~= Seq::<Act>::empty());
+        assert(b + Seq::<Act>::empty() =~= b);
+        assert(Seq::<Act>::empty().is_prefix_of(xs));
+        Seq::<Act>::empty()
+    };
+    let k = zs.len() as int;
+    let len = z.steps.len() as int;
+    let a = woven(z, addrs, false, o, b, zs);
+    assert(tidy(h, cfg, ls[j], a) && all_judged(h, a));
+    assert(run_acts(z, addrs, len, len) =~= Seq::<Act>::empty());
+    assert(weave(z, addrs, false, o, b, zs, k) + Seq::<Act>::empty() =~= weave(z, addrs, false, o, b, zs, k));
+    assert(a == weave(z, addrs, false, o, b, zs, k));
+    let n = xs.len() as int;
+    lemma_weave_behind(z, addrs, false, o, b, zs, xs, n);
+    let rest = xs.subrange(k, n);
+    assert(woven(z, addrs, false, o, b, xs) == put_all(a, rest)) by {
+        lemma_marks_front(false, zs, xs, k);
+        lemma_marks_later(false, xs, k, n);
+        lemma_nth_mono(z.steps, false, o, marks_in(xs, false, k), marks_in(xs, false, n));
+        assert(stop(z, false, o, xs, n) == len);
+        let g = weave(z, addrs, false, o, b, xs, n);
+        assert(g + Seq::<Act>::empty() =~= g);
+    }
+    assert(whole_of(run, units, i + 1)[j] == woven(z, addrs, false, o, b, xs)) by {
+        reveal(whole_next);
+    }
+    lemma_whole_shape(h, cfg, run, units, i + 1, j, x);
+    lemma_tidy_put(h, cfg, ls[j], a, rest, x);
 }
 
 /// RFC 9002 §7.6 at a datagram: at each datagram of a transmit, every pair that persistent congestion saw in the acts in front of

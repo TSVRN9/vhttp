@@ -77,6 +77,7 @@ cost-rel quic::recovery::state::helpers::fold_all
 cost-rel quic::recovery::state::helpers::pc_all
 cost-rel quic::recovery::state::helpers::reset_runs
 cost-rel quic::recovery::state::pump::judge
+cost-rel quic::recovery::state::pump::judge_take
 cost-rel quic::ring::Page::write_new_b
 cost-rel quictls::keys::key_pair_b
 cost-rel quictls::keys::next_keys
@@ -460,7 +461,6 @@ none quic::conn::rec_room::<impl quic::conn::Connection>::free_one_b Unsupported
 none quic::conn::rec_room::<impl quic::conn::Connection>::free_room_b Unsupported
 none quic::conn::rec_room::<impl quic::conn::Connection>::free_step_b Unsupported
 none quic::conn::rec_room::rs_evict Unsupported
-none quic::conn::rec_room::rs_relose Unsupported
 none quic::conn::rx::<impl quic::conn::Connection>::admit_gated_b Unsupported
 none quic::conn::rx::<impl quic::conn::Connection>::after_frames_b Unsupported
 none quic::conn::rx::<impl quic::conn::Connection>::burst_reset_b Unsupported
@@ -820,15 +820,18 @@ none quic::send_stream::SendStream::want_b Unsupported
 none quic::send_stream::SendStream::write_b Unsupported
 none quic::sent_store::SentStore::first_b Unsupported
 none quic::sent_store::SentStore::on_sent_b Unsupported
-none quic::sent_store::SentStore::pop_front_b Unsupported
+none quic::sent_store::SentStore::pop_second_b Unsupported
 none quic::sent_store::SentStore::pop_three_b Unsupported
 none quic::sent_store::SentStore::sent_time_b Unsupported
 none quic::sent_store::SentStore::split_lost_b Unsupported
 none quic::sent_store::SentStore::take_range_b Unsupported
 none quic::sent_store::cut3_b Unsupported
+none quic::sent_store::join_three_b Unsupported
 none quic::sent_store::lost_split_b Unsupported
+none quic::sent_store::mark_head_b Unsupported
 none quic::sent_store::mark_join_b Unsupported
 none quic::sent_store::pop2_lost Unsupported
+none quic::sent_store::pop_at_b Unsupported
 none quic::sent_store::pop_if_lost Unsupported
 none quic::streams::acked::<impl quic::streams::Streams>::on_desc_acked_b Unsupported
 none quic::streams::acked::<impl quic::streams::Streams>::on_desc_lost_b Unsupported
