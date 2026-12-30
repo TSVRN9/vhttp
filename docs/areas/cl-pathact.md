@@ -174,12 +174,11 @@ On the merged tree `quic` verifies whole on seed 0 (8358, 0 errors) with three f
 `Connection::poll_transmit_b` (8.26M) are session quicseeds' to split (phase-cl-quicseeds, coordinator 2026-12-30) and are left as merged.
 `Connection::poll_open_b` (8.05M) is split here.
 
-WIP not merged here: `docs/areas/cl-pathact-wip/order-on-20f417b2c.patch` applies to 20f417b2c (cl-recpaths' Ready, which has the replaced-probe fix
-and the statement change ported in shell). It has `master::challenged` counting only an answer after the act that asked (the coordinator's
-ruling), its critic `critic::early`, the proof users, the shell history of the replaced probe and the RCA's update. Its modules verify on seed 0;
-not yet: the crate whole, seeds 1-4, and the merge with this head (22 files conflict with 20f417b2c).
+The replaced probe is fixed on cl-recpaths (55029c2f7: a turn serves the due timer of the work's connection first), not merged here yet. Once it
+is: apply `docs/areas/cl-pathact-wip/history-on-55029c2f7.patch` (the history through the server, `tests/respond_g.rs
+an_expired_probe_is_given_up_before_the_client_turns_away`, and one citation), drop it and `expiry-replaced-test.patch` (the quic-level form, which
+fails for good: quic's datagram step is unchanged by ruling), and mark the RCA closed. The test passes on 55029c2f7; it passes without the unit
+ahead too, so `a_validation_over_is_acted_on_before_the_datagram` is the one that tells the fix apart.
 
-Checks of the merge: `quic` whole seed 0 before the split (8358, 0 errors); `conn::tx_build` after it on seeds 0-4 (`poll_open_b` 2.6M;
-`poll_transmit_b` 8.3M to 8.6M, quicseeds'); `shell` `stand`, `roads`, `gone_held` on seed 0, the merged `shell` not checked whole and no
-`quictls` run of the merge's own (its sources are batch 15's); `cargo test` of `quic`, `quictls`, `shell` and the cheap gates pass.
-`shell::shut_ticks` and `quictls::qsg::logrx`, the proof-split session's, pass on seeds 0-2; its seeds 3 and 4 were still queued.
+An answer before its challenge: cl-recpaths9 (baedb10c8) has `given_up` and `path_failed` read only answers that count (`answer_counts` over the
+acts before the response), so `master::challenged` is not changed here.

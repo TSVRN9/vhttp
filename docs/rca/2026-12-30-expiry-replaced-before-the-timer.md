@@ -1,5 +1,9 @@
 # A probe whose time was over is replaced, and never given up (cl-pathact, row mm-path-backoff; 2026-12-30). Open
 
+**Status (2026-12-30)**: ruled: quic's datagram step and its postconditions stay. Fixed in the shell on cl-recpaths (55029c2f7), where a turn serves
+the due timer of the work's own connection before its datagram; closed once that is merged here. The other run below (an answer before its
+challenge) is covered by cl-recpaths9 (baedb10c8), which reads only answers that count.
+
 - **Defect**: in the server. `Connection::ask_moved` challenges the path the client left anew when the challenge out there is no longer
   waited for (`ask_if(!waits, before, ..)`), which includes one whose time has passed and that no timer has handled. `Paths::start_challenge`
   replaces it: the path gets no `AmpEv::Expired`, so a probe of 1200 bytes on a path validated in small datagrams marks no `mtu_failed`. The
