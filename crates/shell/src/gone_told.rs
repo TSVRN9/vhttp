@@ -160,7 +160,7 @@ proof fn lemma_first_frame(now: u64, to: Addr, ps: Seq<SpecOutPacket>)
 }
 
 /// A CONNECTION_CLOSE sent.
-pub proof fn lemma_close_sent(h: Seq<Ev>, a: Seq<Act>, n: int)
+pub(crate) proof fn lemma_close_sent(h: Seq<Ev>, a: Seq<Act>, n: int)
     requires
         0 <= n < sents(a).len(),
         sents(a)[n].len() > 0 && sents(a)[n][0].frames.len() > 0 && sents(a)[n][0].frames[0] is ConnectionClose,
@@ -1418,6 +1418,8 @@ pub proof fn lemma_shut_why(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, u
     crate::taken::lemma_prefix(h, cfg, run, units, i);
     if q.h3s.conn.v_phase_spec() is Closing && q.h3s.conn.v_closes() == 0 {
         crate::gone::lemma_clock_holds(s, units[i], run[i + 1], c);
+    }
+    if q.h3s.conn.v_phase_spec() is Closing && q.h3s.conn.v_closes() == 0 && crate::gone::holds_back(s, units[i], c) {
         lemma_held_view(h, cfg, run, units, ls, i, c);
         reveal(gone_else);
     } else {

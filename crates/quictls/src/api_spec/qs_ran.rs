@@ -172,7 +172,7 @@ pub proof fn lemma_cut_tail(o: LdRun, m: LdRun, n: LdRun, b: Seq<TlsCall>, c: Se
 }
 
 /// Entries that are no packets taken take no step.
-proof fn lemma_ran_gotless(o: LdRun, n: LdRun, b: Seq<TlsCall>, c: Seq<TlsCall>, i: nat, now: u64)
+pub proof fn lemma_ran_gotless(o: LdRun, n: LdRun, b: Seq<TlsCall>, c: Seq<TlsCall>, i: nat, now: u64)
     requires
         i <= b.len() <= c.len(),
         log_ran(o, n, b, i, now),

@@ -737,6 +737,14 @@ impl Connection {
         self.crx_i.td_nodes() + self.crx_h.td_nodes() + self.crx_1.td_nodes()
     }
 
+    /// The teardown steps left at most, unweighted: each `free_teardown_body_b` with any pending takes one or more.
+    pub closed spec fn td_units(&self) -> nat {
+        self.crypto_td_total() + self.ctx_i.td_nodes() + self.ctx_h.td_nodes() + match self.dead {
+            Some(d) => d.units(),
+            None => 0,
+        }
+    }
+
     /// The end of level `k`'s in-order CRYPTO data (`crypto_contiguous`).
     pub closed spec fn crypto_contiguous_spec(&self, k: PacketKind) -> nat {
         match k {
@@ -1278,9 +1286,10 @@ impl Connection {
     }
 
     /// A Closing connection's `poll_transmit` that sends nothing: it had no close to send, or the path's limit (§8.1) holds
-    /// it back. The first close is owed from the start, so it is not sent only for that limit.
+    /// it back, or a space in use can number no packet more (§12.3: nothing further may be sent). The first close is owed from the start, so
+    /// it is not sent only for one of those two.
     pub closed spec fn close_out(&self) -> bool {
-        self.phase_spec() is Closing ==> {
+        self.phase_spec() is Closing && !self.pn_out() ==> {
             &&& self.lc.may_send_spec(CLOSE_DATAGRAM_MAX) ==> self.budget_at(self.paths.active_spec()) < CLOSE_DATAGRAM_MAX
             &&& self.closes() == 0 ==> self.budget_at(self.paths.active_spec()) < CLOSE_DATAGRAM_MAX
         }
@@ -2422,6 +2431,12 @@ impl Connection {
     }
 
     /// `poll_transmit`'s postcondition as a relation (design §8.1): its ensures, text unchanged.
+    /// `lifecycle::sent_restarted`, of a call from `o` to here.
+    pub closed spec fn close_restarted(&self, o: Connection) -> bool {
+        crate::lifecycle::sent_restarted(o.closes(), self.closes(), self.lc.choice_spec(), self.phase_spec(), self.lc.deadline_spec(), self.now,
+            self.pto_spec())
+    }
+
     pub open spec fn poll_transmit_ensures(old: Connection, new: Connection, now: u64, r: Option<OutDatagram>) -> bool {
         &&& new.wf()
         &&& new.settled()
@@ -2436,6 +2451,11 @@ impl Connection {
         &&& r matches Some(d) ==> initial_padded(d@)
         // P3.
         &&& old.phase_spec() is Draining || old.phase_spec() is Closed ==> r is None
+        // RFC 9000 §12.3, §10.2: a closing connection that can number no packet in some space sends nothing, and stays unable to.
+        &&& old.phase_spec() is Closing && old.pn_out() ==> r is None && !(new.phase_spec() is Open) && (new.phase_spec() is Closing
+            ==> new.pn_out())
+        // §10.2: the first CONNECTION_CLOSE of choice restarts the closing period from this call.
+        &&& new.close_restarted(old)
         &&& r matches Some(d) ==> (old.phase_spec() is Closing ==> only_close(d@) && new.close_sent(
             old,
             out_datagram_len(d@),

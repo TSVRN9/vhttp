@@ -813,6 +813,27 @@ pub trait ConnApi: Sized {
             old(b).n() - final(b).n() <= x_conn(0),
     ;
 
+    /// Everything a retired Closed connection still has to free, freed (docs/rca/2026-12-29-closed-drained-one-entry-a-pump.md): no teardown is left, so only
+    /// its records can keep it from being droppable.
+    fn free_closed(&mut self, Tracked(b): Tracked<&mut Budget>)
+        requires
+            old(self).wf(),
+            !(old(self).view().v_phase_spec() is Open),
+            old(self).view().v_phase_spec() is Closed,
+            old(self).view().v_closed_retired(),
+            old(b).n() >= x_free_closed(),
+        ensures
+            final(b).asked() <= old(b).asked(),
+            final(self).wf(),
+            conn_step_free_teardown(old(self).view(), final(self).view()),
+            !final(self).view().v_td_pending(),
+            final(self).view().v_closed_retired(),
+            // Nothing sent or received, no CID issued or owed (`Connection::free_closed_b`).
+            crate::conn::conn_cids_by(old(self).view(), final(self).view(), Seq::empty()),
+            crate::conn::conn_owed_kept(old(self).view(), final(self).view()),
+            old(b).n() - final(b).n() <= x_free_closed(),
+    ;
+
     /// Drops a connection that holds nothing to free beyond its fixed buffers, in constant time.
     fn drop_empty(self, Tracked(b): Tracked<&mut Budget>)
         requires
@@ -1084,6 +1105,7 @@ pub open spec fn conn_sat(z: SpecConn, zc: SpecConn, tp: TransportParams, tp_pee
     &&& conn_step_crypto_write(z, z, PacketKind::Initial, Seq::empty())
     &&& !(z.v_phase_spec() is Open)
     &&& conn_step_crypto_drop(z, z)
+    &&& conn_step_free_teardown(z, z)
     &&& peer_tp_wf(tp_peer@)
     &&& conn_step_on_peer_params(z, z, tp_peer, None, 0)
     &&& conn_step_on_handshake_complete(z, z, Seq::empty(), 0, sat_rand())

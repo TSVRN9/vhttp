@@ -56,12 +56,12 @@ use quictls::rested::{lemma_all_used, pumped};
 verus! {
 
 /// What the flushed output of a clock read settles already, of an open connection: HTTP/3's control stream is written, and once the
-/// handshake is complete no CRYPTO data and no probe of the handshake's packets is owed; and of one not in the backlog (`queued`)
-/// whose client has not moved, no credit to send (`rest_credit`).
+/// handshake is complete no CRYPTO data and no probe of the handshake's packets is owed; and of one whose client has not moved, no
+/// credit for data, and if it is not in the backlog (`queued`) none for streams to open (`rest_credit`).
 pub open spec fn settled_duty(h: Seq<Ev>, cfg: SpecConfig, l: Life, n: int, queued: bool, d: Duty) -> bool {
     ||| d is Control
     ||| until_tick(l, n) matches Some(a) && past_handshake(h.take(n), cfg, l, a, d)
-    ||| !queued && credit_quiet(h, cfg, l, n, d)
+    ||| (d is Streams ==> !queued) && credit_quiet(h, cfg, l, n, d)
 }
 
 /// What the server's flushed output settles of an open connection that is not in the backlog, at any clock read, if its client had not moved
@@ -82,6 +82,12 @@ pub open spec fn queued_duty(h: Seq<Ev>, cfg: SpecConfig, l: Life, n: int, d: Du
 /// is counted. It is empty at every clock read (`settled::clocked_ok`).
 pub open spec fn again_owed(v: SpecServer, c: ConnId, h: Seq<Ev>, cfg: SpecConfig, l: Life, n: int, d: Duty) -> bool {
     &&& until_tick(l, n) matches Some(a) && crate::resting::again_duty(h.take(n), cfg, l, a, d) && exists|x: Addr| #[trigger] stayed_till(h, l, a, n, x)
+}
+
+/// A new connection ID where no redraw of one is armed: owed by no connection whose client had not moved, queued or not (`lemma_unarmed`).
+pub open spec fn unarmed_duty(v: SpecServer, c: ConnId, h: Seq<Ev>, cfg: SpecConfig, l: Life, n: int, d: Duty) -> bool {
+    &&& d is NewId && crate::id_quiet::unarmed(v.slots[c].q.h3s.conn)
+    &&& until_tick(l, n) matches Some(a) && exists|x: Addr| #[trigger] stayed_till(h, l, a, n, x)
 }
 
 /// Life `l` is ending, lapsed, or without a path, by its acts until the clock read `h[n]`.

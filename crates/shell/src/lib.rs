@@ -278,6 +278,10 @@ pub mod gone_home;
 #[cfg(verus_keep_ghost)]
 pub mod gone_kept;
 #[cfg(verus_keep_ghost)]
+pub mod gone_late;
+#[cfg(verus_keep_ghost)]
+pub mod gone_latest;
+#[cfg(verus_keep_ghost)]
 pub mod gone_lift;
 #[cfg(verus_keep_ghost)]
 pub mod gone_tied;
@@ -299,6 +303,14 @@ pub mod gone_app;
 pub mod gone_still;
 #[cfg(verus_keep_ghost)]
 pub mod gone_tls;
+#[cfg(verus_keep_ghost)]
+pub mod gone_tls_lone;
+#[cfg(verus_keep_ghost)]
+pub mod gone_tls_fed;
+#[cfg(verus_keep_ghost)]
+pub mod gone_lone;
+#[cfg(verus_keep_ghost)]
+pub mod gone_spread;
 #[cfg(verus_keep_ghost)]
 pub mod gone_idle;
 #[cfg(verus_keep_ghost)]

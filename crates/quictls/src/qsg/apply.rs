@@ -114,6 +114,7 @@ pub proof fn lemma_fed_kept_of(c: SpecConn, o: SpecConn)
     lemma_kept_elim(c, o);
     lemma_on_kept(o, c);
     quic::api_spec::ld_frames::lemma_shed_op(o, c);
+    quic::api_spec::numbered::lemma_shut_kept(o, c);
     reveal(quic::conn::conn_rec_kept);
     quic::api_spec::conn_fed::lemma_fed_kept(o, c, None, 0);
     reveal(conn_rec_kept);
@@ -147,6 +148,7 @@ pub proof fn lemma_fed_kept_sent(c: SpecConn, o: SpecConn)
     lemma_sent_elim(c, o);
     lemma_on_kept(o, c);
     quic::api_spec::ld_frames::lemma_shed_op(o, c);
+    quic::api_spec::numbered::lemma_shut_kept(o, c);
     reveal(quic::conn::conn_rec_kept);
     quic::api_spec::conn_fed::lemma_fed_kept(o, c, None, 0);
     reveal(conn_rec_kept);
@@ -179,6 +181,7 @@ pub proof fn lemma_fed_kept_base(c: SpecConn, o: SpecConn)
     lemma_base_elim(c, o);
     lemma_on_kept(o, c);
     quic::api_spec::ld_frames::lemma_shed_op(o, c);
+    quic::api_spec::numbered::lemma_shut_kept(o, c);
     reveal(quic::conn::conn_rec_kept);
     quic::api_spec::conn_fed::lemma_fed_kept(o, c, None, 0);
     reveal(conn_rec_kept);

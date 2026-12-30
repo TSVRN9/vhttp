@@ -1105,6 +1105,11 @@ pub open spec fn conn_step_poll_transmit(old: SpecConn, new: SpecConn, now: u64,
     &&& r matches Some(d) ==> initial_padded(d)
     // P3.
     &&& old.v_phase_spec() is Draining || old.v_phase_spec() is Closed ==> r is None
+    // RFC 9000 §12.3, §10.2: a closing connection that can number no packet in some space sends nothing, and stays unable to.
+    &&& old.v_phase_spec() is Closing && old.v_pn_out() ==> r is None && !(new.v_phase_spec() is Open) && (new.v_phase_spec() is Closing
+        ==> new.v_pn_out())
+    // §10.2: the first CONNECTION_CLOSE of choice restarts the closing period from this call.
+    &&& new.v_close_restarted(old)
     &&& r matches Some(d) ==> (old.v_phase_spec() is Closing ==> only_close(d) && new.v_close_sent(
         old,
         out_datagram_len(d),

@@ -3,6 +3,7 @@
 //! on read and ngtcp2 on `extend_max_*_offset`), and the stream's next delivery is ungated (EVCAP-R4); a `StopSending`
 //! event's pendency clears (EVCAP-R2b). Then `gc`: the stream may now leave.
 use super::*;
+use super::spent;
 
 verus! {
 
@@ -255,6 +256,7 @@ proof fn lemma_take_step(s0: Streams, s1: Streams, i: int, ne: Entry, k: u64, en
         ne == (Entry { recv: ne.recv, queued: ne.queued, ..s0.entries@[i] }),
         ne.recv is Some,
         ne.recv->0.wf(),
+        spent_ok(ne.recv->0),
         ne.recv->0.id_spec() == s0.entries@[i].recv->0.id_spec(),
         ne.recv->0.window_spec() == s0.entries@[i].recv->0.window_spec(),
         ne.recv->0.buffered_len_spec() == s0.entries@[i].recv->0.buffered_len_spec(),
@@ -274,6 +276,8 @@ proof fn lemma_take_step(s0: Streams, s1: Streams, i: int, ne: Entry, k: u64, en
         s1.conn_recv.limit_spec() == s0.conn_recv.limit_spec(),
         s1.conn_recv.window_spec() == s0.conn_recv.window_spec(),
         s1.conn_recv.cap_spec() == s0.conn_recv.cap_spec(),
+        s1.conn_recv.advertised() >= s0.conn_recv.advertised(),
+        k > 0 ==> s0.conn_counted < s1.conn_recv.advertised() || s1.conn_recv.advertised() == s1.conn_recv.cap_spec(),
         s1.q.wf(),
         s1.q@ == (if enq {
             s0.q@.push(ne.id)
@@ -323,6 +327,14 @@ proof fn lemma_take_step(s0: Streams, s1: Streams, i: int, ne: Entry, k: u64, en
     assert(s1.rx_spec(ne.id) == r1.rfc());
     assert(wf_flow(t, s1.ids, s1.conn_recv, s1.conn_send, s1.conn_counted, s1.gone@, s1.tx_gone@));
     assert(wf_send_buf(t));
+    if k == 0 {
+        lemma_recv_inv(r0.id_spec(), r0.window_spec(), r0.trace());
+        lemma_recv_inv(r1.id_spec(), r1.window_spec(), r1.trace());
+        lemma_polled_split(r0.id_spec(), r0.rfc());
+        lemma_polled_split(r1.id_spec(), r1.rfc());
+        assert(spent::entry_lags(e0) ==> spent::entry_lags(ne));
+    }
+    spent::lemma_spent_fed(a, i, ne, s0.conn_recv, s1.conn_recv, s0.conn_counted, s0.conn_counted, k);
     lemma_take_measure(s0, s1, i, ne, k, enq, stop);
     lemma_part_at(s0, i);
     crate::streams::hist::lemma_tops_swap(s0, s1, i);
@@ -339,6 +351,7 @@ proof fn lemma_take_room(s0: Streams, i: int, ne: Entry, k: u64)
         ne == (Entry { recv: ne.recv, queued: ne.queued, ..s0.entries@[i] }),
         ne.recv is Some,
         ne.recv->0.wf(),
+        spent_ok(ne.recv->0),
         ne.recv->0.id_spec() == s0.entries@[i].recv->0.id_spec(),
         ne.recv->0.window_spec() == s0.entries@[i].recv->0.window_spec(),
         counted(ne.recv->0.rfc()) == counted(s0.entries@[i].recv->0.rfc()),
@@ -528,7 +541,12 @@ impl Streams {
             self.conn_recv.lemma_wf();
             lemma_take_room(s0, i as int, ne, k);
         }
-        self.conn_recv.on_consumed(k);
+        let spent = self.conn_counted >= self.conn_recv.limit();
+        let ghost cr0 = self.conn_recv;
+        self.conn_recv.on_consumed(k, spent);
+        proof {
+            RecvCredit::lemma_consumed_room(cr0, self.conn_recv, k, self.conn_counted);
+        }
         let _ = self.entries.em_swap(id, Ghost(i), &mut en);
         if enq {
             proof {
@@ -605,7 +623,12 @@ impl Streams {
             self.conn_recv.lemma_wf();
             lemma_take_room(s0, i as int, ne, k);
         }
-        self.conn_recv.on_consumed(k);
+        let spent = self.conn_counted >= self.conn_recv.limit();
+        let ghost cr0 = self.conn_recv;
+        self.conn_recv.on_consumed(k, spent);
+        proof {
+            RecvCredit::lemma_consumed_room(cr0, self.conn_recv, k, self.conn_counted);
+        }
         let _ = self.entries.em_swap_b(id, Ghost(i), &mut en, Tracked(bud));
         if enq {
             proof {

@@ -56,11 +56,11 @@ pub open spec fn hs_taken(q: SpecQuicServer) -> bool {
     exists|j: int| 0 <= j < q.h3s.conn.rx_log.len() && (#[trigger] q.h3s.conn.rx_log[j]).p.kind is Handshake
 }
 
-/// The connection of `q` closes and has sent no close, and by the acts until the clock read `h[n]` its client stayed at one address. (The
+/// The connection of `q` closes, has sent no close and can number one (row close-dry-held: one that cannot is left in the premise), and by the acts until the clock read `h[n]` its client stayed at one address. (The
 /// bytes condition is of a connection with no Handshake packet, where the client has not proved its address: no more than 2^64 bytes go to
 /// such an address, and `quic`'s limit holds there all the same. One that took a Handshake packet is not met at a clock read at all.)
 pub open spec fn close_held(q: SpecQuicServer, h: Seq<Ev>, cfg: SpecConfig, l: Life, n: int) -> bool {
-    &&& q.h3s.conn.v_phase_spec() is Closing && q.h3s.conn.v_closes() == 0
+    &&& q.h3s.conn.v_phase_spec() is Closing && q.h3s.conn.v_closes() == 0 && !q.h3s.conn.v_pn_dry()
     &&& until_tick(l, n) matches Some(a) && exists|x: Addr| #[trigger] stayed_till(h, l, a, n, x) && (hs_taken(q) || bytes_to(h.take(n), a, x)
         + CLOSE_DATAGRAM_MAX <= u64::MAX)
 }
@@ -375,6 +375,7 @@ proof fn lemma_view_short(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, uni
         run[i].slots.contains_key(c),
         run[i].slots[c].q.h3s.conn.v_phase_spec() is Closing,
         run[i].slots[c].q.h3s.conn.v_closes() == 0,
+        !run[i].slots[c].q.h3s.conn.v_pn_dry(),
     ensures
         ({
             let t = tr(run[i].slots[c].q.h3s.conn.paths.paths, 0);
@@ -614,7 +615,6 @@ proof fn lemma_held_run(t: Told, h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, ms:
         t.run[t.at[k]].hist.len() == pos(t.r, k),
         0 <= pos(t.r, k) < h.len() && h[pos(t.r, k)] is Clock,
 {
-    hide(server_ok_run);
     hide(life_timed);
     let (run, units, i, n) = (t.run, t.units, t.at[k], pos(t.r, k));
     let v = t.r.views[k];
@@ -701,6 +701,7 @@ proof fn lemma_held_core(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, unit
         run[i].slots.contains_key(c),
         run[i].slots[c].q.h3s.conn.v_phase_spec() is Closing,
         run[i].slots[c].q.h3s.conn.v_closes() == 0,
+        !run[i].slots[c].q.h3s.conn.v_pn_dry(),
         !validated(h.take(run[i].hist.len() as int), a, x),
         bytes_to(h.take(run[i].hist.len() as int), a, x) + CLOSE_DATAGRAM_MAX <= u64::MAX,
     ensures

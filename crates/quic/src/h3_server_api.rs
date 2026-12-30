@@ -24,6 +24,8 @@ use vstd::prelude::*;
 use crate::aead::KeyPair;
 use crate::api_spec::conn_step::*;
 use crate::api_spec::conn_record::*;
+#[cfg(verus_keep_ghost)]
+use crate::api::cost::x_free_closed;
 use crate::api_spec::conn_view::SpecConn;
 #[allow(unused_imports)]
 use crate::api_spec::conn_vocab::*;
@@ -1040,6 +1042,25 @@ pub trait H3ServerApi: Sized {
             old(b).n() - final(b).n() <= x_h3s_bytes(B_PUMP as nat, old(self).mem_len()),
     ;
 
+    /// A retired Closed connection's teardown freed whole (`ConnApi::free_closed`).
+    fn free_closed(&mut self, Tracked(b): Tracked<&mut Budget>)
+        requires
+            old(self).wf(),
+            old(self).view().conn.v_phase_spec() is Closed,
+            old(self).view().conn.v_closed_retired(),
+            old(b).n() >= x_free_closed(),
+        ensures
+            final(b).asked() <= old(b).asked(),
+            final(self).wf(),
+            conn_step_free_teardown(old(self).view().conn, final(self).view().conn),
+            !final(self).view().conn.v_td_pending(),
+            final(self).view().conn.v_closed_retired(),
+            crate::conn::conn_cids_by(old(self).view().conn, final(self).view().conn, Seq::empty()),
+            crate::conn::conn_owed_kept(old(self).view().conn, final(self).view().conn),
+            h3s_conn_only(old(self).view(), final(self).view()),
+            old(b).n() - final(b).n() <= x_free_closed(),
+    ;
+
     /// A closed connection's CRYPTO bytes dropped (`Connection::crypto_drop`).
     fn crypto_drop(&mut self, Tracked(b): Tracked<&mut Budget>)
         requires
@@ -1084,8 +1105,8 @@ pub trait H3ServerApi: Sized {
             r matches Some(p) ==> h3s_next_req(self.view(), p.0),
     ;
 
-    /// One bounded step of h3's teardown once the connection has left Open (ruling QSG-R3, rule 7's
-    /// move-aside-and-drain): h3 closed and one tracked stream dropped (`H3Api::drain_step`), nothing else moved.
+    /// h3's teardown once the connection has left Open (ruling QSG-R3; docs/rca/2026-12-29-closed-drained-one-entry-a-pump.md): h3 closed and every tracked
+    /// stream dropped (`H3Api::drain_all`, a constant number of them), nothing else moved.
     fn drain_h3(&mut self, Tracked(b): Tracked<&mut Budget>)
         requires
             old(self).wf(),
@@ -1095,6 +1116,7 @@ pub trait H3ServerApi: Sized {
             sized() && Self::capped() ==> final(b).asked() <= old(b).asked() + m_h3s_small(),
             final(self).wf(),
             h3_step_drain(old(self).view().h3, final(self).view().h3),
+            h3_droppable(final(self).view().h3),
             final(self).view() == (SpecH3Server { h3: final(self).view().h3, ..old(self).view() }),
             old(b).n() - final(b).n() <= x_h3s_call(old(self).mem_len()),
     ;
@@ -1598,6 +1620,7 @@ pub proof fn sat_h3s_send_response(c: SpecConn, id: u64, resp: SpecResponse, fin
     crate::api_spec::conn_on::lemma_on_refl(c);
     crate::api_spec::conn_fed::lemma_fed_kept(c, c, None, 0);
     reveal(h3s_step_send_response);
+    crate::conn::lemma_rec_kept_refl(c);
     let p = SpecPending { id: 1, data: Seq::empty(), off: 0, fin: false };
     sat_h3s_fresh(c);
     reveal(h3s_held_at);
@@ -1638,6 +1661,8 @@ pub proof fn sat_h3s_send_body(c: SpecConn, id: u64, data: Seq<u8>, fin: bool) -
     crate::api_spec::conn_on::lemma_on_refl(c);
     crate::api_spec::conn_fed::lemma_fed_kept(c, c, None, 0);
     reveal(h3s_step_send_body);
+    reveal(conn_rec_kept);
+    crate::conn::lemma_rec_kept_refl(c);
     let p = SpecPending { id: 1, data: Seq::empty(), off: 0, fin: false };
     sat_h3s_fresh(c);
     reveal(h3s_held_at);
@@ -1675,6 +1700,8 @@ pub proof fn sat_h3s_shutdown(c: SpecConn) -> (r: SpecH3Server)
     crate::api_spec::conn_on::lemma_on_refl(c);
     crate::api_spec::conn_fed::lemma_fed_kept(c, c, None, 0);
     reveal(h3s_step_shutdown);
+    reveal(conn_rec_kept);
+    crate::conn::lemma_rec_kept_refl(c);
     lemma_keeps_later_refl(c);
     lemma_keeps_later_crypto_kept(c, c);
     lemma_keeps_later_live_drained(c, c);

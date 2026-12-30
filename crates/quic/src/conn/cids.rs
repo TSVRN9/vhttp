@@ -2014,7 +2014,7 @@ impl Connection {
 
     /// `no_pn_left`, opaque: a live space can number no packet more, so the connection can send no word of its end.
     #[verifier::opaque]
-    pub(super) open(super) spec fn pn_out(&self) -> bool {
+    pub open(super) spec fn pn_out(&self) -> bool {
         exists|k: PacketKind| #[trigger] self.tx_live(k) && self.pn_spent(k)
     }
 
@@ -2027,6 +2027,8 @@ impl Connection {
             &&& c.crypto_backlog() <= o.crypto_backlog()
             &&& c.rec_w() <= o.rec_w()
             &&& o.closed_retired() ==> c.closed_retired()
+            // Closed teardown: 1-RTT records moved to the teardown do not come back.
+            &&& !o.rec_left_spec() ==> !c.rec_left_spec()
         }
     }
 
@@ -2051,9 +2053,11 @@ impl Connection {
         &&& o.phase_spec() is Closing && self.phase_spec() is Closing && self.owes_close() ==> o.owes_close()
     }
 
-    /// A connection Closed by a poll for a datagram is out of packet numbers (`pn_out`). It composes within the poll.
+    /// A connection Closed by a poll for a datagram is out of packet numbers (`pn_out`), and was open: a closing one keeps its period. It
+    /// composes within the poll.
     pub(super) open(super) spec fn tx_ground(o: Connection, c: Connection) -> bool {
-        c.phase_spec() is Closed && (o.phase_spec() is Closed ==> o.pn_out()) ==> c.pn_out()
+        &&& c.phase_spec() is Closed && (o.phase_spec() is Closed ==> o.pn_out()) ==> c.pn_out()
+        &&& c.phase_spec() is Closed && !(o.phase_spec() is Closed) ==> o.phase_spec() is Open
     }
 
     /// `tx_ground`, and a connection Closed before the poll has no more left to free after it.
@@ -2424,6 +2428,60 @@ impl Connection {
             }
             return a;
         }
+        self.leave_active(a, cur.as_slice(), Tracked(bud))
+    }
+
+    /// `rewrite_active` with no ID left for `a`, which keeps none of the peer's it may send with: home, or closed silently (apart for
+    /// the rlimit).
+    #[verifier::spinoff_prover]
+    fn leave_active(&mut self, a: PathId, cur: &[u8], Tracked(bud): Tracked<&mut Budget>) -> (r: PathId)
+        requires
+            old(bud).n() >= c_home() + c_path_walk(),
+            old(self).wf_rest(),
+            old(self).dcids_weak(),
+            a == old(self).paths.active_spec(),
+            !old(self).not_stale(a),
+            cur@.len() <= MAX_CID_LEN,
+            peer_has_cid(old(self).peer_cids.entries(), cur@),
+            forall|i: int| 0 <= i < old(self).peer_cids.entries().len() ==> (#[trigger] old(self).peer_cids.entries()[i]).3,
+            old(self).two_paths(),
+        ensures
+            final(bud).asked() <= old(bud).asked() + m_cid(),
+            old(bud).n() - final(bud).n() <= c_home() + c_path_walk(),
+            // C8: a close here is silent (`close_silently`), so it sends no code.
+            final(self).phase_spec() is Closing ==> final(self).lc == old(self).lc,
+            final(self).close_spec() == old(self).close_spec() && final(self).closes() == old(self).closes(),
+            Connection::n9_kept(*old(self), *final(self)),
+            final(self).amp_grew(*old(self)),
+            final(self).wf_rest(),
+            final(self).dcids_weak(),
+            final(self).frames_kept(*old(self)),
+            final(self).paths.active_spec() == r,
+            final(self).not_stale(r),
+            final(self).paths.ids() == old(self).paths.ids(),
+            // It moves only to a path it may send on, and closes only when there is none.
+            r != a ==> final(self).lc == old(self).lc && old(self).is_home(r),
+            final(self).lc == old(self).lc || final(self).phase_spec() is Closed && final(self).stranded(),
+            (exists|i: int|
+                0 <= i < old(self).peer_cids.entries().len() && !(
+                #[trigger] old(self).peer_cids.entries()[i]).3) ==> kept(
+                old(self).paths,
+                final(self).paths,
+                a,
+            ),
+            !kept(old(self).paths, final(self).paths, a) ==> final(self).phase_spec() is Closed || r != a,
+            Connection::rs_kept(*old(self), *final(self)),
+            Connection::streams_cut(*old(self), *final(self)),
+            // QC6-LIFT (CONN-ACK).
+            Connection::rx_quiet_any(*old(self), *final(self)),
+            Connection::crx_kept(*old(self), *final(self)),
+    {
+        hide(kept);
+        proof { reveal(parts::wf_parts); }
+        proof {
+            self.paths.lemma_wf();
+            self.peer_cids.lemma_wf();
+        }
         if let Some(v) = self.other_home(a, Tracked(bud)) {
             self.go_home(v);
             return v;
@@ -2433,7 +2491,7 @@ impl Connection {
                 assert forall|r: PathId| #[trigger] self.paths.has(r) && r != self.paths.active_spec() implies !self.is_home(r) by {}
             }
         }
-        self.strand_active(a, cur.as_slice(), Tracked(bud));
+        self.strand_active(a, cur, Tracked(bud));
         a
     }
 

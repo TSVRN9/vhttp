@@ -82,9 +82,10 @@ pub open spec fn token_end(h: Seq<Ev>, c: SpecConn) -> bool {
 }
 
 /// What closes a connection for good though none of the packets and datagrams say so: `held`, its close was held back by the
-/// limit of RFC 9000 §8.1; `timed`, its idle timeout, its handshake's deadline or a failed path; or the clock is at its end. With `till`
+/// limit of RFC 9000 §8.1, or because a space can number no packet more (§12.3), which the logs say (`spent_all`); `timed`, its idle timeout, its handshake's deadline or a failed path; or the clock is at its end. With `till`
 /// the connection ended before, and is kept until then (RFC 9000 §10.2). With `mute` it drained, or was over, before, with so many datagrams
-/// sent, and sends no more (§10.2.2). With `drains` it has been draining since it was open, so what it is kept until no datagram moves.
+/// sent, and sends no more (§10.2.2), or was
+/// closing and could number no packet in some space (§12.3). With `drains` it has been draining since it was open, so what it is kept until no datagram moves.
 pub struct Else {
     pub held: bool,
     pub timed: bool,
@@ -100,7 +101,7 @@ pub open spec fn kept_till(h: Seq<Ev>, now: u64, x: Else, c: SpecConn, d: int) -
     &&& !(ph is Open)
     &&& x.drains ==> !(ph is Closing)
     &&& ph is Closing || ph is Draining ==> (c.lc.lc.deadline_spec() matches Some(t) && (d <= t || t == u64::MAX))
-    &&& ph is Closed ==> d <= now || spent_all(c.out_log) || x.timed || now == u64::MAX
+    &&& ph is Closed ==> d <= now || x.timed || now == u64::MAX
 }
 
 /// The connection's state is one that `h` and `x` tell the reasons for, at the time `now`.
@@ -109,11 +110,11 @@ pub open spec fn state_told(h: Seq<Ev>, now: u64, x: Else, c: SpecConn) -> bool 
     let ph = c.v_phase_spec();
     &&& close_logged(c)
     &&& !(ph is Closed) ==> c.now <= now
-    &&& ph is Closing && !closed_sent(c) ==> x.held || (c.lc.lc.deadline_spec() matches Some(t) && (now < t || t == u64::MAX))
+    &&& ph is Closing && !closed_sent(c) ==> x.held || spent_all(c.out_log) || (c.lc.lc.deadline_spec() matches Some(t) && (now < t || t == u64::MAX))
     &&& ph is Draining ==> peer_end(c) || token_end(h, c)
     &&& ph is Closed ==> over_told(h, now, x, c)
     &&& x.till matches Some(d) ==> kept_till(h, now, x, c, d)
-    &&& x.mute matches Some(n) ==> !(ph is Open) && !(ph is Closing) && c.out_log.len() == n
+    &&& x.mute matches Some(n) ==> !(ph is Open) && (ph is Closing ==> c.v_pn_dry()) && c.out_log.len() == n
 }
 
 /// The reasons a Closed connection has.
@@ -208,7 +209,7 @@ pub proof fn lemma_state_later(h: Seq<Ev>, now: u64, x: Else, h2: Seq<Ev>, now2:
         now <= now2,
         x.held ==> x2.held,
         x.timed ==> x2.timed,
-        now < now2 && c.v_phase_spec() is Closing && !closed_sent(c) ==> x2.held,
+        now < now2 && c.v_phase_spec() is Closing && !closed_sent(c) ==> x2.held || spent_all(c.out_log),
         x2.till == x.till || x2.till is None,
         x2.mute == x.mute || x2.mute is None,
         x2.drains == x.drains || x2.till is None,
@@ -256,7 +257,7 @@ pub open spec fn holds_back(old: SpecServer, u: Unit, c: ConnId) -> bool {
     &&& q.v_budget_at(q.paths.paths.active_spec()) < quic::conn::CLOSE_DATAGRAM_MAX
 }
 
-/// The clock read finds a closing connection with no close sent only where it is held back (`owes_none`).
+/// The clock read finds a closing connection with no close sent only where it is held back, or can number none (`owes_none`).
 pub proof fn lemma_clock_holds(old: SpecServer, u: Unit, new: SpecServer, c: ConnId)
     requires
         unit_ok(old, u, new),
@@ -265,13 +266,25 @@ pub proof fn lemma_clock_holds(old: SpecServer, u: Unit, new: SpecServer, c: Con
         old.slots[c].q.h3s.conn.v_phase_spec() is Closing,
         old.slots[c].q.h3s.conn.v_closes() == 0,
     ensures
-        holds_back(old, u, c),
+        holds_back(old, u, c) || spent_all(old.slots[c].q.h3s.conn.out_log) && old.slots[c].q.h3s.conn.v_pn_dry(),
 {
     reveal(clocked_ok);
     reveal(owes_none);
     let q = old.slots[c].q;
     assert(owes_none(q));
     lemma_unfold_v_close_out(q.h3s.conn);
+    quic::api_spec::conn_vocab::trans::lemma_pn_dry_out(q.h3s.conn);
+    if q.h3s.conn.v_pn_dry() {
+        assert(old.slots.contains_key(c) && crate::dropped::slot_sound(q)) by {
+            reveal(clocked_ok);
+            reveal(crate::dropped::slots_sound);
+        }
+        assert(quic::api::conn::conn_inv(q.h3s.conn)) by {
+            reveal(crate::dropped::slot_sound);
+        }
+        let k = choose|k: quic::payload::PacketKind| #[trigger] q.h3s.conn.v_tx_live(k) && q.h3s.conn.v_no_pn(k);
+        quic::api_spec::numbered::lemma_no_pn_count(q.h3s.conn, k);
+    }
 }
 
 /// The slot's chain of transmits, `i` of them done.
@@ -300,7 +313,7 @@ proof fn lemma_state_chain(h: Seq<Ev>, x: Else, old: SpecServer, c: ConnId, now:
     }
 }
 
-proof fn lemma_state_send(h: Seq<Ev>, x: Else, p: SpecQuicServer, now: u64, q: SpecQuicServer, to: Option<PathId>, b: Seq<u8>)
+pub(crate) proof fn lemma_state_send(h: Seq<Ev>, x: Else, p: SpecQuicServer, now: u64, q: SpecQuicServer, to: Option<PathId>, b: Seq<u8>)
     requires
         state_told(h, now, x, p.h3s.conn),
         transmit_step(p, now, q, to, b),
