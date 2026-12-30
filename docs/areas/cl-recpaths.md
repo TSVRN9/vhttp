@@ -400,3 +400,47 @@ seed; with the whole crate loaded (`quick.sh`) each is under it.
 A pump enters no packet behind a 1-RTT one (`quictls::pkts_run::lemma_pump_short`, recpaths5's, from phase-cl-recpaths5 dcc2f70fc;
 `shell` `paths_heard::lemma_pg_short`), so `calm_road` says of a kept datagram what it says of a delivered one. Left in `dg_left`: no answer
 lost (`answers_kept`, `pkt_kept`), and the two arms of a path already failed (`path_failed`).
+
+## The join (cl-recpaths7, branch phase-cl-recpaths7). This replaces the table above
+
+`act_ok::acts_left(h, cfg, ls, held)` asks less where `held`: `act_ok::act_left_held`. `assembly::unproved` says
+`held` = `paths_join::paths_held` of the account, so the premise asks no more than before and names nothing new that must hold.
+Of a client with several addresses, where the run's paths are held:
+
+| Act | Asked before | Asked now | From |
+|---|---|---|---|
+| `Counted` that grows the window | `act_ok` of it | nothing | `paths_met_run::lemma_paths_grows_met` |
+| `Sent` | `window_left` | its path (current or probing), persistent congestion counted or a probe (`window_held`) | `paths_fits_run::lemma_data_fits_end` |
+
+`paths_join::lemma_paths_join` is the chain: `road_joined::lemma_road_step`, `paths_cases::lemma_open_carried`,
+`rtts_step::lemma_rtts_step`, `road_upto::lemma_road_rtts`, `rtts_step::lemma_dg_road`, then the two lemmas above.
+`rtts_step` no longer asks `lasting_views`: the views before give it (`paths_lasts::lemma_lasting_at`), so `dg_held` does not wait for itself.
+
+`paths_held` is `road_left` and `dg_left`. What they still ask, all row mm-rec-paths:
+
+- the road at a view after a timer that moves the server's path (recpaths5), or after a datagram of a path the acts hold failed;
+- `dg_left`: no answer to a challenge lost, and of each packet of a datagram what `rtts_step::entry_left` names.
+
+Not joined: `Acked`, `Lost`, `Pto`, `Persist`, the order of the acts and `to == current_path` of a datagram. No lemma gives them of a run.
+
+### Lemmas taken out
+
+No premise or clause could call them yet, and `MAX_UNCALLED` is not raised. All are at phase-cl-recpaths6 6b9854927; bring each back with its caller.
+
+| Lemmas | What they wait for |
+|---|---|
+| `gone_paths::{lemma_paths_kept, lemma_held_bare, lemma_first_active}`, `gone_paths_took::lemma_paths_took` with the file's other proofs, and the helpers only they used | `cuts_told` and `never_held` from a run, and `recovery_proved` asking them of several addresses (row e5-deadlines) |
+| `gone_closed::{lemma_moved_ours, lemma_moved_packet}`, `gone_moved::lemma_moved_waited`, `gone_held::lemma_moved_held` | the same: the `Gone` arm of a client that moved |
+| `paths_pto::lemma_tab_pto`, `paths_view::lemma_view_told`, `paths_calm::lemma_paths_move`, `quictls` `lemma_moved_ran` | `Pto` over several paths |
+| `road_upto::lemma_road_stayed`, and dead helpers of `road_units` and `road_held` | nothing: `road_joined` covers the first. phase-cl-recpaths5 still calls the helpers, so their merge must keep them |
+
+### What the merge of phase-srv-int broke
+
+An eviction takes the second packet of the flight now (`ld_run::evicted_step`); `paths_quiet` and `paths_lasts::lemma_detected_tagged` said the
+first. `closing::lemma_receive_error_mid` (quictls) kept a `hide` that reaches nothing, which stops Verus with "undeclared variable fuel%". Lemmas
+over the cap: `conn_vocab::sat::lemma_sat_held` (quic), `woven::lemma_next_strip`, `gone_moved::lemma_moved_still`.
+
+### The statement
+
+`master::progress::challenged` counts an answer from its challenge on (RFC 9000 §8.2.3): one that came before the challenge it echoes validates
+nothing (`critic::early_answer`, docs/rca/2026-12-30-an-answer-before-its-challenge.md). Ruling on the order, this session's.
