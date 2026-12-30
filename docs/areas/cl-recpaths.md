@@ -448,3 +448,12 @@ over the cap: `conn_vocab::sat::lemma_sat_held` (quic), `woven::lemma_next_strip
 
 `master::progress::challenged` counts an answer from its challenge on (RFC 9000 §8.2.3): one that came before the challenge it echoes validates
 nothing (`critic::early_answer`, docs/rca/2026-12-30-an-answer-before-its-challenge.md). Ruling on the order, this session's.
+
+### Checked at handover (cl-recpaths7)
+
+Dev, seeds 0-4: the modules changed since phase-srv-int (79e8efa70) and the direct users of the spec that reads differently
+(`master::challenged`). `quick.sh` seeds 0-4: `shell/paths_lasts`, `quic/api_spec::conn_vocab::sat` (the split lemmas; `lemma_unit_laid`
+is at 99.2% of the 8M mark in its module, so look there first if a merge sends it over). No crate was run whole after the last commits;
+a whole `shell` run on seed 0 before them was killed for memory after its one error (`road_upto::lemma_failed_to`, since fixed).
+`scripts/carryovers.sh` fails on the roadmap's phase 0-1 cell, as on phase-srv-int. phase-srv-int has moved on (cl-batch13) and is not
+merged here.
