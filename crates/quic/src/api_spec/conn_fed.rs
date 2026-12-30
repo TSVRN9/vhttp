@@ -476,6 +476,8 @@ pub proof fn lemma_fed_trans(a: SpecConn, b: SpecConn, c: SpecConn, path: Option
         conn_fed(b, c, path, m),
         // the path was there for the first, or that had no bytes to count
         n == 0 || (path matches Some(p) ==> c.paths.paths.has(p) ==> b.paths.paths.has(p)),
+        // and only one of the two had bytes
+        m == 0 || n == 0 && (path matches Some(p) ==> b.paths.paths.has(p) ==> a.paths.paths.has(p)),
     ensures
         conn_fed(a, c, path, n + m),
 {

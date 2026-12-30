@@ -23,9 +23,11 @@ verus! {
 /// second reading of a datagram, the handshake having completed in between: that reading counts it (`pipe_step::again_len`).
 #[verifier::opaque]
 pub open spec fn counted_fed(a: SpecConn, b: SpecConn, path: Option<PathId>, n: nat) -> bool {
-    path matches Some(p) ==> b.v_phase_spec() is Open && b.paths.paths.has(p) ==> recv_sum(tr(b.paths.paths, p)) >= recv_sum(
-        tr(a.paths.paths, p),
-    ) + n
+    path matches Some(p) ==> {
+        &&& b.v_phase_spec() is Open && b.paths.paths.has(p) ==> recv_sum(tr(b.paths.paths, p)) >= recv_sum(tr(a.paths.paths, p)) + n
+        // a path the datagram added counts it, also where the same datagram ended the connection
+        &&& b.paths.paths.has(p) && !a.paths.paths.has(p) ==> recv_sum(tr(b.paths.paths, p)) >= n
+    }
 }
 
 /// A history that goes on counts no less.
@@ -66,13 +68,17 @@ pub proof fn lemma_counted_trans(a: SpecConn, b: SpecConn, c: SpecConn, path: Op
         counted_fed(b, c, path, m),
         c.v_phase_spec() is Open ==> b.v_phase_spec() is Open,
         n == 0 || (path matches Some(p) ==> c.paths.paths.has(p) ==> b.paths.paths.has(p)),
+        // one of the two counted nothing; if the second did, the first took up no path
+        m == 0 || n == 0 && (path matches Some(p) ==> b.paths.paths.has(p) ==> a.paths.paths.has(p)),
         forall|i: PathId| tr_grew(tr(a.paths.paths, i), #[trigger] tr(b.paths.paths, i)),
+        forall|i: PathId| tr_grew(tr(b.paths.paths, i), #[trigger] tr(c.paths.paths, i)),
     ensures
         counted_fed(a, c, path, n + m),
 {
     reveal(counted_fed);
     if let Some(p) = path {
         lemma_sum_grew(tr(a.paths.paths, p), tr(b.paths.paths, p));
+        lemma_sum_grew(tr(b.paths.paths, p), tr(c.paths.paths, p));
     }
 }
 
@@ -93,15 +99,19 @@ pub proof fn lemma_counted_heard(a: SpecConn, b: SpecConn, evs: Seq<RxRecEv>, hs
     super::conn_vocab::unfold::lemma_unfold_v_has_path(a, x);
     super::conn_vocab::unfold::lemma_unfold_v_amp_trace(a, x);
     super::conn_vocab::unfold::lemma_unfold_v_amp_trace(b, x);
-    if b.v_phase_spec() is Open && q.has(x) {
+    if q.has(x) {
         let (t, u) = (tr(p, x), tr(q, x));
-        if !first && p.ever(x) {
-            reveal(paths_heard);
-            assert(tr_grew(t, u));
-            lemma_sum_grew(t, u);
-        } else if p.has(x) {
-            reveal(recv_counted);
-            lemma_after(t, u, cx.len);
+        if p.has(x) {
+            if b.v_phase_spec() is Open {
+                if !first && p.ever(x) {
+                    reveal(paths_heard);
+                    assert(tr_grew(t, u));
+                    lemma_sum_grew(t, u);
+                } else {
+                    reveal(recv_counted);
+                    lemma_after(t, u, cx.len);
+                }
+            }
         } else {
             reveal(paths_heard);
             reveal(super::path_by::paths_by);
