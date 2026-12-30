@@ -57,6 +57,24 @@ it excuses such a client: the coordinator's call.
 
 No proof module changed for this section.
 
+## cl-gonemoved2
+
+**Retiring under a moved client.** A server bug: an ID reserved for a path nothing was sent to was taken for one in use, and the connection
+closed silently (docs/rca/2026-12-30-reserved-id-counted-as-taken.md; `Path::lone`). The statement's side is row cl-gonemoved-stranded.
+
+**The statement, ruled.** `master::close_fits` counts `bytes_since`: what came from the address since its path was last forgotten
+(`Act::Dropped`), as `challenges_to` does. The server never forgets a path yet (`evict_for_new` has no caller), so nothing it does
+changes. `critic::cut_short::lemma_room_since_forgotten_rejects`.
+
+**The proof for a later path is still to do** (row cl-gonemoved-later-hold). What `lemma_unfit` needs of the current path `p`, to the
+address `x`: `3 * bytes_since(x) <= 3 * recv_sum(tr(paths, p))`. `amps_low` and `amps_named` say it of path 0 from the life's birth.
+For a later path the server has no count of the datagrams from `x` that came before the path was made: `Connection` adds a path only for
+a packet that passes its gate (quic/src/path.rs, MAX_PATHS). RFC 9000 §8.1 says to count every datagram attributed to the connection,
+opened or not; quinn and ngtcp2 count a new path from the datagram that migrates to it, so does ours, and the statement does not yet.
+A garbage datagram that names the connection from `x` before the client's first packet from there makes `close_fits` true where the
+server holds the close. Counting from the first datagram from `x` with a packet opened (after the last `Dropped`) is the narrowest
+statement the server's state can meet.
+
 ## Checked
 
 `scripts/quick.sh shell/MOD` passes on seeds 0-4 for `gone_road`, `gone_held`, `gone_paths`, `gone_paths_took`, `gone_first`, `gone_kept`,
