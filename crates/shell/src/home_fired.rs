@@ -1481,7 +1481,7 @@ proof fn lemma_steps_looked(h: Seq<Ev>, cfg: SpecConfig, l: Life, c0: Seq<Act>, 
 // =====================================================================================================================
 
 /// The packets in flight sent before step `v`.
-spec fn cnt(r: LdRun, v: int) -> int {
+pub(crate) open spec fn cnt(r: LdRun, v: int) -> int {
     sents(r.steps.take(v)).len() as int
 }
 
@@ -1540,7 +1540,7 @@ proof fn lemma_marks_more(xs: Seq<Act>, i: int, j: int)
 
 /// Each lot given up is given up before the first packet of a datagram of `xs` (RFC 9002 §6.2.4: a poll that gives one up
 /// sends): the packets sent before it are those of whole datagrams.
-pub closed spec fn lots_between(r: LdRun, o: int, xs: Seq<Act>) -> bool {
+pub(crate) open spec fn lots_between(r: LdRun, o: int, xs: Seq<Act>) -> bool {
     forall|v: int| o <= v < r.steps.len() && (#[trigger] r.steps[v]).act is Evicted ==> exists|j: int| 0 <= j < xs.len() && cnt(r, v) - cnt(r, o) == #[trigger] marks_in(xs, true, j)
 }
 
@@ -1644,7 +1644,7 @@ proof fn lemma_over_sent(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, b: S
 
 /// RFC 9002 §6.2.4, §7.6: a transmit that gives lots up leaves the acts looked and swept: each lot has its datagram after it.
 #[verifier::spinoff_prover]
-proof fn lemma_weave_looked(h: Seq<Ev>, cfg: SpecConfig, l: Life, r: LdRun, m: Map<PathId, Addr>, o: int, b: Seq<Act>, xs: Seq<Act>, x: Addr, n: int)
+pub(crate) proof fn lemma_weave_looked(h: Seq<Ev>, cfg: SpecConfig, l: Life, r: LdRun, m: Map<PathId, Addr>, o: int, b: Seq<Act>, xs: Seq<Act>, x: Addr, n: int)
     requires
         starts_at(h, r, true, o, b, xs, m),
         forall|u: int| 0 <= u < xs.len() ==> (#[trigger] xs[u]) is Sent,

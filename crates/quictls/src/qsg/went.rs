@@ -723,6 +723,11 @@ pub proof fn lemma_went_transmit(old: SpecQuicServer, now: u64, new: SpecQuicSer
         // RFC 9002 §6.2.4: a packet is given up only before the poll sends any.
         new.h3s.conn.v_phase_spec() is Open ==> forall|v: int| old.h3s.conn.ld.steps.len() <= v < new.h3s.conn.ld.steps.len() && (#[trigger] new.h3s.conn.ld.steps[v]).act is Evicted
             ==> quic::api_spec::ld_run::sents(new.h3s.conn.ld.steps.take(v)) == quic::api_spec::ld_run::sents(old.h3s.conn.ld.steps),
+        // ... and no step of a poll reports a packet or fires a probe timeout.
+        new.h3s.conn.v_phase_spec() is Open ==> forall|v: int| old.h3s.conn.ld.steps.len() <= v < new.h3s.conn.ld.steps.len() ==> !((#[trigger] new.h3s.conn.ld.steps[v]).act is Acked)
+            && !(new.h3s.conn.ld.steps[v].act is Lost) && !(new.h3s.conn.ld.steps[v].act is Pto),
+        // ... and by none that sends nothing.
+        new.h3s.conn.v_phase_spec() is Open && p is None ==> forall|v: int| old.h3s.conn.ld.steps.len() <= v < new.h3s.conn.ld.steps.len() ==> !((#[trigger] new.h3s.conn.ld.steps[v]).act is Evicted),
         // RFC 9002 §7.7: a poll gives no new burst.
         new.h3s.conn.v_phase_spec() is Open ==> !renewed(new.h3s.conn.ld, old.h3s.conn.ld.steps.len() as int),
         // RFC 9002 §7.8: only a poll that sent nothing marks the window.
@@ -739,6 +744,16 @@ pub proof fn lemma_went_transmit(old: SpecQuicServer, now: u64, new: SpecQuicSer
         assert forall|v: int| old.h3s.conn.ld.steps.len() <= v < new.h3s.conn.ld.steps.len() && (#[trigger] new.h3s.conn.ld.steps[v]).act is Evicted implies
             quic::api_spec::ld_run::sents(new.h3s.conn.ld.steps.take(v)) == quic::api_spec::ld_run::sents(old.h3s.conn.ld.steps) by {
             reveal(quic::api_spec::ld_run::ld_polled);
+        }
+        assert forall|v: int| old.h3s.conn.ld.steps.len() <= v < new.h3s.conn.ld.steps.len() implies !((#[trigger] new.h3s.conn.ld.steps[v]).act is Acked)
+            && !(new.h3s.conn.ld.steps[v].act is Lost) && !(new.h3s.conn.ld.steps[v].act is Pto) by {
+            reveal(quic::api_spec::ld_run::ld_polled);
+        }
+        if p is None {
+            assert forall|v: int| old.h3s.conn.ld.steps.len() <= v < new.h3s.conn.ld.steps.len() implies !((#[trigger] new.h3s.conn.ld.steps[v]).act is Evicted) by {
+                reveal(quic::api_spec::ld_run::ld_polled);
+                reveal(quic::api_spec::ld_run::unevicted);
+            }
         }
         lemma_unfired_sent(old.h3s.conn.ld, new.h3s.conn.ld, mad, p is None);
         lemma_unrenewed_polled(old.h3s.conn.ld, new.h3s.conn.ld, mad, p is None);
