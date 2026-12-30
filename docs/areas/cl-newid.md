@@ -198,3 +198,9 @@ whole crates, mutants, ct-check, ct-binary, interop, gate-demos. `shell::gone_tl
 
 Checked at c2ba8a209: quick.sh on seeds 0-4 on shell `new_ids`, `uses_rest`, `assembly`, `uses_hs`, cargo test, textgate,
 proof-callers, mutants.sh check. Not run: as above.
+
+Checked at 023034510 (the `Deferred` record): dev.sh on every shell file that names `Deferred` (408 verified), seeds 0-4 on
+`server::serve_again` and `server::lemma_left_due`, cargo test, textgate, proof-callers, mutants.sh check (U2-M1 re-offset). Not run:
+quick.sh over the whole list of `unit_step`'s users (all of shell; it runs out of memory). `shell::ended::lemma_end_initial` sits at
+93.5% on seed 0.
+
