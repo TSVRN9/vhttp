@@ -731,9 +731,9 @@ proof fn lemma_sealed_early(ps: Seq<SpecOutPacket>, keys: Seq<Option<SpecKeyPair
     }
 }
 
-/// `transmit`.
+/// `transmit`: an update comes no earlier than it may.
 #[verifier::spinoff_prover]
-pub proof fn lemma_transmit_early(old: SpecQuicServer, now: u64, new: SpecQuicServer, p: Option<PathId>, out: Seq<u8>)
+proof fn lemma_sent_early(old: SpecQuicServer, now: u64, new: SpecQuicServer, p: Option<PathId>, out: Seq<u8>)
     requires
         transmit_step(old, now, new, p, out),
     ensures
@@ -741,7 +741,6 @@ pub proof fn lemma_transmit_early(old: SpecQuicServer, now: u64, new: SpecQuicSe
             Some(_) => Some(new.h3s.conn.v_out_log().last().packets),
             None => None,
         }),
-        kp_low(old.kp) ==> kp_low(new.kp),
 {
     reveal(transmit_step);
     let i = qs_updated(old, now, p is Some);
@@ -758,7 +757,23 @@ pub proof fn lemma_transmit_early(old: SpecQuicServer, now: u64, new: SpecQuicSe
         }
         lemma_sealed_early(ps, m.keys, m.kp->Some_0);
     }
+}
+
+/// `transmit`.
+#[verifier::spinoff_prover]
+pub proof fn lemma_transmit_early(old: SpecQuicServer, now: u64, new: SpecQuicServer, p: Option<PathId>, out: Seq<u8>)
+    requires
+        transmit_step(old, now, new, p, out),
+    ensures
+        tx_early(old.kp, new.kp, match p {
+            Some(_) => Some(new.h3s.conn.v_out_log().last().packets),
+            None => None,
+        }),
+        kp_low(old.kp) ==> kp_low(new.kp),
+{
+    lemma_sent_early(old, now, new, p, out);
     if kp_low(old.kp) {
+        let i = qs_updated(old, now, p is Some);
         lemma_transmit_went(old, now, new, p, out);
         lemma_low_sent(old.kp, i.kp, new.kp, match p {
             Some(_) => Some(new.h3s.conn.v_out_log().last().packets),

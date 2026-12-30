@@ -1243,6 +1243,33 @@ proof fn sat_qs_rx_fails(c: SpecConn, keys: Seq<Option<SpecKeyPair>>, nn: SpecKe
     rx_of_kp(c, keys, None, 0, nn, d, now).2
 }
 
+/// `sat_qs_rx_kp`'s step in its parts.
+#[verifier::spinoff_prover]
+proof fn sat_qs_rx_parts(h0: SpecH3Server, h1: SpecH3Server, d: Seq<u8>, path: PathId, now: u64, rand: Seq<u8>)
+    -> (r: (SpecKeyPair, Option<quic::api_spec::p4d::SpecKeyPhase>, nat, SpecConn, SpecConn))
+    requires
+        h3s_step_receive(h0, seq![None, None, None], d, path, now, rand, h1),
+        !(h0.conn.v_phase_spec() is Open),
+    ensures
+        ({
+            let keys = seq![None::<SpecKeyPair>, None, None];
+            pipe_mid(pass_cx(h0.conn, keys, r.0, d, path, now, rand), h0.conn, quic::api_spec::pipe_step::rx_of(h0.conn, keys, d), None, 0, r.3, r.4, h1.conn, r.1, r.2)
+        }),
+        !(r.3.v_phase_spec() is Open),
+{
+    let keys = seq![None::<SpecKeyPair>, None, None];
+    reveal(h3s_step_receive);
+    reveal(pipe_receive_step);
+    let (c0, c2) = (h0.conn, h1.conn);
+    let rx = quic::api_spec::pipe_step::rx_of(c0, keys, d);
+    let (nn0, kp0, f0) = choose|nn0: SpecKeyPair, kp0: Option<quic::api_spec::p4d::SpecKeyPhase>, f0: nat| #[trigger] pipe_receive_rx(
+        pass_cx(c0, keys, nn0, d, path, now, rand), c0, rx, None, 0, c2, kp0, f0);
+    let w0 = pass_cx(c0, keys, nn0, d, path, now, rand);
+    let (m, c1) = choose|m: SpecConn, c1: SpecConn| #[trigger] pipe_mid(w0, c0, rx, None, 0, m, c1, c2, kp0, f0);
+    crate::qsg::receive::lemma_dgram_phase(c0, m, path, d.len() as usize, rx.packets, rx.error, now, rand);
+    (nn0, kp0, f0, m, c1)
+}
+
 /// `sat_qs_receive`'s key-phase walk, of a connection that had ended (no pass runs behind the first packet in error): with no key phase the pipeline's
 /// step is the key phase's, its failures at most the datagram's bytes.
 #[verifier::spinoff_prover]
@@ -1260,15 +1287,11 @@ proof fn sat_qs_rx_kp(h0: SpecH3Server, h1: SpecH3Server, d: Seq<u8>, path: Path
     let keys = seq![None::<SpecKeyPair>, None, None];
     lemma_rx_kp_none(h0.conn, keys, 0, nn, d, now);
     let f = sat_qs_rx_fails(h0.conn, keys, nn, d, now);
-    reveal(h3s_step_receive);
-    reveal(pipe_receive_step);
     let (c0, c2) = (h0.conn, h1.conn);
     let rx = quic::api_spec::pipe_step::rx_of(c0, keys, d);
-    let (nn0, kp0, f0) = choose|nn0: SpecKeyPair, kp0: Option<quic::api_spec::p4d::SpecKeyPhase>, f0: nat| #[trigger] pipe_receive_rx(
-        pass_cx(c0, keys, nn0, d, path, now, rand), c0, rx, None, 0, c2, kp0, f0);
+    let (nn0, kp0, f0, m, c1) = sat_qs_rx_parts(h0, h1, d, path, now, rand);
+    reveal(h3s_step_receive);
     let w0 = pass_cx(c0, keys, nn0, d, path, now, rand);
-    let (m, c1) = choose|m: SpecConn, c1: SpecConn| #[trigger] pipe_mid(w0, c0, rx, None, 0, m, c1, c2, kp0, f0);
-    crate::qsg::receive::lemma_dgram_phase(c0, m, path, d.len() as usize, rx.packets, rx.error, now, rand);
     reveal_with_fuel(quic::api_spec::passes::passes, 2);
     assert(c1 == m);
     let w = pass_cx(c0, keys, nn, d, path, now, rand);
