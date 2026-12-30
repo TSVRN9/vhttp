@@ -371,7 +371,6 @@ proof fn lemma_one_last(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, n: na
         last_valid(h, cfg, l, a, n) matches Some(y) ==> y == x,
     decreases n,
 {
-    reveal(crate::master::progress::last_answered);
     if 0 < n <= a.len() {
         lemma_one_last(h, cfg, l, a, (n - 1) as nat, x);
         lemma_from_take(h, a, n as int, x);
@@ -380,6 +379,10 @@ proof fn lemma_one_last(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, n: na
             reveal(validated_by);
             assert(validated(h, a.take(n as int), y));
             lemma_one_valid(h, a.take(n as int), x, y);
+        }
+        if exists|y: Addr| #[trigger] validated_by(h, a, n, y) && !path_failed(h, cfg, l, a, y) {
+            let y = choose|y: Addr| #[trigger] validated_by(h, a, n, y) && !path_failed(h, cfg, l, a, y);
+            crate::home::lemma_answered_one(h, cfg, l, a, n, y);
         }
     }
 }
