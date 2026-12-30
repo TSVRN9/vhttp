@@ -1198,7 +1198,7 @@ proof fn lemma_pump_controls(a: LdState, act: LdAct, b: LdState, m: Map<PathId, 
         lemma_persists_control(b.v, f, m, f.next + 1int);
         let z = persist_acts(b.v, f, m, f.next + 1int);
         assert forall|u: int| 0 <= u < y.len() implies (#[trigger] y[u]) is Counted || y[u] is Persist by {
-            if u > 0 && f.lost && quic::api::recovery::pc_takes(f) && quic::api::recovery::pc_due(a.v, f) {
+            if u > 0 && f.lost && quic::api::recovery::pc_due(a.v, f) {
                 assert(y[u] == z[u - 1]);
             }
         }

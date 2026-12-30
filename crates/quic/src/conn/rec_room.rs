@@ -253,9 +253,9 @@ pub proof fn lemma_pump_timer(v: SpecRecovery, w: SpecRecovery, mad: u64, now: u
         let b = v.backlog[0];
         let r = b.records[b.next as int];
         let mid = pump_mid(v, b, r, now);
-        if b.lost && pc_takes(b) && pc_due(v, b) {
+        if b.lost && pc_due(v, b) {
             let done = SpecRecovery { backlog: w.backlog, ..mid };
-            assert(w == pc_apply(done, pc_before(b), pc_upto(b), b.floor, b.est, b.mad));
+            assert(w == pc_apply(done, b));
             assert forall|q: PathId| #[trigger] v.rtt.contains_key(q) implies w.rtt.contains_key(q) && w.rtt[q].smoothed
                 == v.rtt[q].smoothed && w.rtt[q].var == v.rtt[q].var by {
                 assert(done.rtt == v.rtt);

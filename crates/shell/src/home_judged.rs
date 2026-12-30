@@ -166,7 +166,7 @@ pub open spec fn awaited(r: LdRun, i: int, x: Pkt, y: Pkt) -> bool {
 
 /// The records taken of the lost batch `c` of a discardable space show persistent congestion, judged by the state `s`.
 pub open spec fn shown_before(s: LdState, c: SpecRecBatch) -> bool {
-    c.lost && c.space < 2 && pc_declared(pc_before(c), 0, s.v.cc[0], pc_rtt(s.v.rtt[0], c.floor), est_dur(c.est, 0, c.mad))
+    c.lost && c.space < 2 && pc_declared(pc_before(c, 0), 0, s.v.cc[0], pc_rtt(s.v.rtt[0], c.floor), est_dur(c.est, 0, c.mad))
 }
 
 /// The acts `a` counted persistent congestion on the path to `x` after they had lost every packet of the batch `c`.
@@ -352,7 +352,7 @@ proof fn lemma_told_more(a: Seq<Act>, ys: Seq<Act>, r: LdRun, i: int, j: int, x:
             }
             if p.len() == 0 {
                 assert(c.next == 0);
-                assert(pc_before(c) =~= Seq::<SpecRecord>::empty());
+                assert(pc_before(c, 0) =~= Seq::<SpecRecord>::empty());
                 assert(false);
             }
             lemma_front_kept(r, i);
@@ -383,7 +383,7 @@ proof fn lemma_shown_back(r: LdRun, i: int)
     lemma_unreset(r, 0, i);
     lemma_unreset(r, 0, i + 1);
     let dur = est_dur(c.est, 0, c.mad);
-    let (before, rt, rt2) = (pc_before(c), pc_rtt(s.v.rtt[0], c.floor), pc_rtt(t.v.rtt[0], c.floor));
+    let (before, rt, rt2) = (pc_before(c, 0), pc_rtt(s.v.rtt[0], c.floor), pc_rtt(t.v.rtt[0], c.floor));
     if s.v.rtt[0].first_sample_time is Some {
         lemma_first_kept(r, i, 0);
         lemma_declared_same(before, 0, t.v.cc[0], s.v.cc[0], rt2, rt, dur);
@@ -1115,13 +1115,13 @@ proof fn lemma_ends_declared(r: LdRun, i: int, y: Pkt, z: Pkt, u: int, v: int)
     lemma_fit(r, i);
     let c = r.at(i).v.backlog[0];
     let w = r.at(i + 1).v;
-    assert(!pc_declared(pc_before(c), 0, w.cc[0], pc_rtt(w.rtt[0], c.floor), est_dur(c.est, 0, c.mad))) by {
-        if c.space < 2 && pc_declared(pc_before(c), 0, w.cc[0], pc_rtt(w.rtt[0], c.floor), est_dur(c.est, 0, c.mad)) {
+    assert(!pc_declared(pc_before(c, 0), 0, w.cc[0], pc_rtt(w.rtt[0], c.floor), est_dur(c.est, 0, c.mad))) by {
+        if c.space < 2 && pc_declared(pc_before(c, 0), 0, w.cc[0], pc_rtt(w.rtt[0], c.floor), est_dur(c.est, 0, c.mad)) {
             assert(c.lost);
             lemma_shown_taken(r, i);
         }
         if c.space >= 2 {
-            assert(pc_before(c) =~= Seq::<SpecRecord>::empty());
+            assert(pc_before(c, 0) =~= Seq::<SpecRecord>::empty());
         }
     }
     theorem_judged(r, i, 0, r.at(i + 1).v, y.k, u, v);
@@ -1431,12 +1431,12 @@ proof fn lemma_told_taken(a: Seq<Act>, r: LdRun, i: int, m: Map<PathId, Addr>, x
             if c.next + 1 >= c.records.len() {
                 assert(d == p[1]);
                 lemma_begun(r, i);
-                assert(pc_before(d) =~= Seq::<SpecRecord>::empty());
+                assert(pc_before(d, 0) =~= Seq::<SpecRecord>::empty());
                 assert(false);
             }
             assert(d == (SpecRecBatch { next: c.next + 1, ..c }));
             lemma_gone_range(r, i, i + 1, space_kind(c.space));
-            assert(pc_before(d) == pc_upto(c));
+            assert(pc_before(d, 0) == pc_upto(c));
             if shown_before(r.at(i), c) {
                 assert(lot_told(a, c, x));
                 lemma_lot_told_more(a, ys, c, x);
@@ -1470,7 +1470,7 @@ proof fn lemma_told_declared(a: Seq<Act>, r: LdRun, i: int, m: Map<PathId, Addr>
     let ys = step_acts(r.at(i), r.steps[i].act, r.steps[i].to, m);
     let c = r.at(i).v.backlog[0];
     let d = SpecRecBatch { next: c.next + 1, ..c };
-    assert(pc_before(d) == pc_upto(c));
+    assert(pc_before(d, 0) == pc_upto(c));
     assert(!shown_before(r.at(i + 1), c)) by {
         if shown_before(r.at(i + 1), c) {
             lemma_shown_taken(r, i);

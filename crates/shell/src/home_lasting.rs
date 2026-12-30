@@ -671,7 +671,7 @@ pub proof fn lemma_taken_act(s: LdState, act: LdAct, t: LdState, m: Map<PathId, 
             let (ys, c) = (step_acts(s, act, t, m), s.v.backlog[0]);
             &&& ys.len() > 0
             &&& ys[0] matches Act::Counted { k, pn, .. } && k == space_kind(c.space) && pn == c.records[c.next as int].pn
-            &&& ys.len() > 1 ==> pc_takes(c)
+            &&& ys.len() > 1 ==> c.lost && pc_due(s.v, c)
             &&& forall|n: int| 1 <= n < ys.len() ==> (#[trigger] ys[n]) is Persist
         }),
 {
@@ -940,7 +940,7 @@ proof fn lemma_counted_anew(a: Seq<Act>, c: Act, r: LdRun, i: int)
         0 <= i < r.steps.len(),
         tallied(a, r, i),
         r.steps[i].act is Pump && r.at(i).v.teardown == 0 && r.at(i).v.backlog.len() > 0,
-        pc_takes(r.at(i).v.backlog[0]),
+        r.at(i).v.backlog[0].space >= 2 ==> r.at(i).v.backlog[0].next + 1 >= r.at(i).v.backlog[0].records.len(),
         r.at(i).v.backlog[0].lost || r.at(i).v.backlog[0].gen == r.at(i).v.space_gen[r.at(i).v.backlog[0].space as int],
         c matches Act::Counted { k, pn, .. } && k == space_kind(r.at(i).v.backlog[0].space) && pn == r.at(i).v.backlog[0].records[r.at(i).v.backlog[0].next as int].pn,
     ensures
@@ -1429,6 +1429,8 @@ proof fn lemma_declared_taken(r: LdRun, i: int)
     ensures
         r.steps[i].act is Pump,
         pumps(r.at(i), r.steps[i].act).len() > 0 && (pumps(r.at(i), r.steps[i].act)[0].lost || live(r.at(i).v, pumps(r.at(i), r.steps[i].act)[0])),
+        // the first path's persistent congestion in the 1-RTT space is found at the batch's last record (`pc_before`)
+        r.at(i).v.backlog[0].space >= 2 ==> r.at(i).v.backlog[0].next + 1 >= r.at(i).v.backlog[0].records.len(),
 {
 }
 

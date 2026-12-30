@@ -220,8 +220,8 @@ pub proof fn theorem_persistent(r: LdRun, v: int, q: PathId, w: SpecRecovery) ->
         0 <= y < z < up.len() && pc_eligible(#[trigger] up[y], q, c, rt) && pc_eligible(#[trigger] up[z], q, c, rt)
             && up[z].time - up[y].time > dur && forall|l: int| y < l <= z ==> !(#[trigger] up[l]).acked_before;
     assert(up[y] == b.records[y] && up[z] == b.records[z]);
-    if b.space < 2 && z < b.next {
-        let before = pc_before(b);
+    if (b.space < 2 || q != 0) && z < b.next {
+        let before = pc_before(b, q);
         assert(before[y] == up[y] && before[z] == up[z]);
         assert forall|l: int| y < l <= z implies !(#[trigger] before[l]).acked_before by {
             assert(before[l] == up[l]);

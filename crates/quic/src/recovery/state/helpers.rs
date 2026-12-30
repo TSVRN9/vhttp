@@ -146,7 +146,10 @@ pub proof fn lemma_maps_same(a: Seq<PathSlot>, c: Seq<PathSlot>, n: nat)
     }
 }
 
-/// D8: every slot's persistent-congestion fold takes record `r`. Returns each fold's longest gap before it (0 past the slots).
+/// D8: every slot's persistent-congestion fold takes record `r`. Returns each fold's longest gap as far as the takes before
+/// this one judged it (`pc_before`; 0 past the slots): the gap before the record, but for the first path in the 1-RTT space
+/// (`one_rtt`), which is judged at the batch's `last` record alone: nothing before it then, and everything with this record at
+/// any take before.
 pub(in crate::recovery::state) fn fold_all(
     slots: &mut [PathSlot; MAX_PATHS],
     n: usize,
@@ -157,6 +160,8 @@ pub(in crate::recovery::state) fn fold_all(
     path_datagram: bool,
     epoch: u32,
     floor: u64,
+    one_rtt: bool,
+    last: bool,
     Ghost(r): Ghost<SpecRecord>,
     Tracked(b): Tracked<&mut Budget>,
 ) -> (prev: [u64; MAX_PATHS])
@@ -182,7 +187,13 @@ pub(in crate::recovery::state) fn fold_all(
                     rtt_key(pc_since(old(slots)@[m].rtt@.first_sample_time, floor)),
                 ),
             ),
-        forall|m: int| 0 <= m < MAX_PATHS ==> #[trigger] prev@[m] == if m < n { old(slots)@[m].run@.best } else { 0 },
+        forall|m: int| 0 <= m < MAX_PATHS ==> #[trigger] prev@[m] == if m >= n {
+            0
+        } else if one_rtt && old(slots)@[m].id == 0 {
+            if last { 0 } else { final(slots)@[m].run@.best }
+        } else {
+            old(slots)@[m].run@.best
+        },
         old(b).n() - final(b).n() <= MAX_PATHS,
         final(b).asked() <= old(b).asked(),
 {
@@ -190,7 +201,13 @@ pub(in crate::recovery::state) fn fold_all(
     let mut m: usize = 0;
     while m < n
         invariant
-            forall|a: int| 0 <= a < MAX_PATHS ==> #[trigger] prev@[a] == if a < m { old(slots)@[a].run@.best } else { 0 },
+            forall|a: int| 0 <= a < MAX_PATHS ==> #[trigger] prev@[a] == if a >= m {
+                0
+            } else if one_rtt && old(slots)@[a].id == 0 {
+                if last { 0 } else { slots@[a].run@.best }
+            } else {
+                old(slots)@[a].run@.best
+            },
             b.asked() <= old(b).asked(),
             m <= n <= MAX_PATHS,
             r.time == time,
@@ -223,8 +240,14 @@ pub(in crate::recovery::state) fn fold_all(
             None => false,
         };
         proof { Budget::ask(b, 0); }
-        prev[m] = x.run.best();
+        let waits = one_rtt && x.id == 0;
+        if !waits {
+            prev[m] = x.run.best();
+        }
         x.run.step(time, acked_before, el, Ghost(r));
+        if waits && !last {
+            prev[m] = x.run.best();
+        }
         slots[m] = x;
         m = m + 1;
     }
