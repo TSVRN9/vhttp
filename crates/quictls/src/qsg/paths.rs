@@ -725,6 +725,23 @@ proof fn lemma_begun_passes(c0: SpecConn, w: PassCx, m: SpecConn, ps: Seq<quic::
     }
 }
 
+/// `lemma_begun_passes` of the states `pipe_receive_rx` has between.
+#[verifier::spinoff_prover]
+proof fn lemma_begun_rx(w: PassCx, c0: SpecConn, rx: quic::protect::SpecRx, kp: Option<SpecKeyPhase>, f: nat, c2: SpecConn,
+    kp1: Option<SpecKeyPhase>, f1: nat)
+    requires
+        c0.rs is Some,
+        pipe_receive_rx(w, c0, rx, kp, f, c2, kp1, f1),
+        !c0.paths.paths.has(w.path),
+        c2.paths.paths.has(w.path),
+    ensures
+        slot_begun(c2.ld, path_slot(w.path)),
+{
+    hide(passes);
+    let (m, c1) = choose|m: SpecConn, c1: SpecConn| #[trigger] pipe_mid(w, c0, rx, kp, f, m, c1, c2, kp1, f1);
+    lemma_begun_passes(c0, w, m, rx.packets, rx.error, rx.end, kp, f, c1, kp1, f1, c2, rx.reset_tail);
+}
+
 /// `receive`'s pipeline pass added its path.
 #[verifier::spinoff_prover]
 proof fn lemma_begun_first(old: SpecQuicServer, d: Seq<u8>, path: PathId, now: u64, rand: Seq<u8>, s1: SpecQuicServer)
@@ -738,13 +755,16 @@ proof fn lemma_begun_first(old: SpecQuicServer, d: Seq<u8>, path: PathId, now: u
         slot_begun(s1.h3s.conn.ld, path_slot(path)),
 {
     hide(rx_of_kp);
-    hide(passes);
+    hide(pipe_receive_rx);
+    hide(pass_cx);
     reveal(h3s_step_receive_kp);
-    let (c0, c2) = (old.h3s.conn, s1.h3s.conn);
+    let c0 = old.h3s.conn;
     let x = rx_of_kp(c0, old.keys, old.kp, old.failed_lh, qs_nn(old), d, now);
     let w = pass_cx(c0, old.keys, qs_nn(old), d, path, now, rand);
-    let (m, c1) = choose|m: SpecConn, c1: SpecConn| #[trigger] pipe_mid(w, c0, x.0, x.1, x.2, m, c1, c2, s1.kp, s1.failed_lh);
-    lemma_begun_passes(c0, w, m, x.0.packets, x.0.error, x.0.end, x.1, x.2, c1, s1.kp, s1.failed_lh, c2, x.0.reset_tail);
+    assert(w.path == path) by {
+        reveal(pass_cx);
+    }
+    lemma_begun_rx(w, c0, x.0, x.1, x.2, s1.h3s.conn, s1.kp, s1.failed_lh);
 }
 
 } // verus!
