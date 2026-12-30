@@ -407,3 +407,23 @@ docs/rca/2026-12-30-an-answer-counted-and-dropped.md). Before, with none out, it
    `unit_turn` of a datagram and a pump saying that the connection has no deadline due (the server serves the timer first since
    80ba8180d, but the run relation does not say so; `Server::part` is no datagram unit); (c) the road step of a timer that fails a
    path (recpaths5).
+
+## `dg_left` item 1: the two lemmas at a view, and why the premise does not go away whole
+
+Proved, not yet called: `quic::api_spec::chals_by::lemma_newest_taken` (a path never validated takes each of its newest nine
+challenges' data; `past_tail` now says nine are kept when none is out) and `shell` `counted::lemma_held_takes` (at a view,
+what counts for an address the acts have not validated, its path takes: `counted_taken`). `dg_left` and `rtts_step` ask what
+they asked.
+
+Left:
+1. Within a datagram (`pkt_kept`): a path's `takes` shrinks only as it is answered, and then it is validated. So
+   `takes(pa_0(p), d) ==> takes(pa_n(p), d) || pa_n(p) is Validated` along `paths_took`/`pkt_moved` gives `frame_kept` from
+   `lemma_held_takes` at the view.
+2. Across earlier units (`answers_kept`): `conn_fed::takes_fed` speaks of what `b` takes; it needs the same of what `a` took
+   (`takes(a(q), d) && got_resp(a, b, d) && !other_takes(a, q, d) ==> b(q) is Validated`), and `holds_answer` the same.
+3. Open: the server does not meet the statement where two paths take the same data (two equal draws, one in 2^64, which
+   `master::asks_anew` allows). `Paths::on_response` validates the lowest such path only; `master::validated` counts the answer
+   for both addresses. So (1) and (2) still need `!other_takes`, which no run invariant gives (`counted::datas_apart`). Fix in
+   the server: validate every path that takes the data (RFC 9000 §8.2.3 validates the path the challenge was sent on), which
+   changes `response_data`, the one-path `ensures` of `on_response` and the history of last validated paths. Not done: no test,
+   no RCA.
