@@ -994,6 +994,65 @@ proof fn lemma_dg_no_path(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, uni
     lemma_known_no_start(old.q.h3s.conn, new.q.h3s.conn);
 }
 
+/// What `lemma_dg_new` says of the road of the datagram, without what the unit said after it.
+#[verifier::spinoff_prover]
+proof fn lemma_dg_new_road(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<SpecServer>, units: Seq<Unit>, i: int, c: ConnId)
+    requires
+        server_ok_run(h, cfg, run, units),
+        0 <= i < units.len(),
+        tps_as(led_of(run, units, i).0, ls),
+        tps_as(led_of(run, units, i + 1).0, ls),
+        led_of(run, units, i).0.who.contains_key(c),
+        run[i + 1].slots[c].q.h3s.conn.v_phase_spec() is Open,
+        new_case(run, units, i, c),
+        ({
+            let j = led_of(run, units, i).0.who[c];
+            view_all(h, cfg, ls[j], whole_of(run, units, i)[j], run[i].slots[c].q.h3s.conn.ld.now_state(), run[i].slots[c].addrs)
+        }),
+        lasting_new(h, cfg, ls, run, units, i, c),
+    ensures
+        dg_of(cfg, ls, run, units, h, i, c).runs(),
+        split_facts(h, cfg, ls[led_of(run, units, i).0.who[c]], run[i], units[i], run[i + 1], c, dg_of(cfg, ls, run, units, h, i, c).b, dg_of(cfg, ls, run, units, h, i, c)),
+        dg_of(cfg, ls, run, units, h, i, c).b == whole_of(run, units, i)[led_of(run, units, i).0.who[c]],
+        dg_of(cfg, ls, run, units, h, i, c).begun(),
+        dg_of(cfg, ls, run, units, h, i, c).first() == dg_of(cfg, ls, run, units, h, i, c).b,
+        ({
+            let g = dg_of(cfg, ls, run, units, h, i, c);
+            let (e, m0) = (run[i].slots[c].q.h3s.conn.ld, run[i].slots[c].addrs);
+            queued(h, g.b, e.now_state(), m0) ==> queued(h, g.b, g.r.at(g.c.steps.len() as int), g.m)
+        }),
+{
+    hide(server_ok_run);
+    let (old, u, new) = (run[i], units[i], run[i + 1]);
+    let (w, w2, fs) = (led_of(run, units, i).0, led_of(run, units, i + 1).0, whole_of(run, units, i));
+    lemma_at_hist(h, cfg, run, units, i);
+    lemma_at_unit(h, cfg, run, units, i);
+    lemma_at_acts(h, cfg, run, units, i);
+    assert(old.hist.len() > 0 && old.hist[0] is Start) by {
+        lemma_cfg_upto(h, cfg, run, units, i);
+        lemma_seen_at(h, cfg, run, units, i);
+    }
+    lemma_heard_slot(old, u, new, c);
+    lemma_dg_who(h, cfg, run, units, i, c);
+    lemma_open_any(h, cfg, run, units, i, c);
+    let j = w.who[c];
+    let (p, q) = (old.slots[c].q, new.slots[c].q);
+    let (e, r, m) = (p.h3s.conn.ld, q.h3s.conn.ld, new.slots[c].addrs);
+    let o = e.steps.len() as int;
+    let b = fs[j];
+    assert(0 <= j < w.ls.len() && ls[j].tp == w.ls[j].tp) by {
+        assert(w.ls.len() <= ls.len()) by {
+            reveal(tps_as);
+        }
+    }
+    lemma_dg_new_heard(h, cfg, ls, run, units, i, c);
+    lemma_dg_from(h, cfg, run, units, i, c);
+    lemma_dg_new_slot(h, cfg, run, units, i, c);
+    lemma_dg_unmet(h, cfg, ls, run, units, i, c);
+    let g = lemma_new_half(h, cfg, ls[j], old, u, new, c, b, w.ls[j].acts.len());
+    assert(g == dg_of(cfg, ls, run, units, h, i, c));
+}
+
 /// `lemma_dg_of` of a datagram on a path that the slot did not have (`paths_fresh::lemma_new_half`).
 #[verifier::spinoff_prover]
 proof fn lemma_dg_new(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<SpecServer>, units: Seq<Unit>, i: int, c: ConnId)
@@ -1044,22 +1103,10 @@ proof fn lemma_dg_new(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<SpecS
     lemma_dg_who(h, cfg, run, units, i, c);
     lemma_open_any(h, cfg, run, units, i, c);
     let j = w.who[c];
-    let (p, q) = (old.slots[c].q, new.slots[c].q);
-    let (e, r, m) = (p.h3s.conn.ld, q.h3s.conn.ld, new.slots[c].addrs);
-    let o = e.steps.len() as int;
-    let b = fs[j];
-    assert(0 <= j < w.ls.len() && ls[j].tp == w.ls[j].tp) by {
-        assert(w.ls.len() <= ls.len()) by {
-            reveal(tps_as);
-        }
-    }
-    lemma_dg_new_heard(h, cfg, ls, run, units, i, c);
+    lemma_dg_new_road(h, cfg, ls, run, units, i, c);
+    let j = w.who[c];
+    let g = dg_of(cfg, ls, run, units, h, i, c);
     let xs = w2.ls[j].acts.skip(w.ls[j].acts.len() as int);
-    lemma_dg_from(h, cfg, run, units, i, c);
-    lemma_dg_new_slot(h, cfg, run, units, i, c);
-    lemma_dg_unmet(h, cfg, ls, run, units, i, c);
-    let g = lemma_new_half(h, cfg, ls[j], old, u, new, c, b, w.ls[j].acts.len());
-    assert(g == dg_of(cfg, ls, run, units, h, i, c));
     let ss = lemma_more_heard(old, u, new, w, w2, c);
     assert(xs == g.all() + ss);
 }
