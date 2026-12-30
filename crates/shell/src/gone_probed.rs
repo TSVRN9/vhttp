@@ -179,6 +179,24 @@ proof fn lemma_none_yet(h: Seq<Ev>, cfg: SpecConfig, l: Life, q: Seq<Act>, a: Se
     }
 }
 
+/// From the reason on nothing was opened or sent.
+proof fn lemma_probed_quiet(a: Seq<Act>, u: int, n: int)
+    requires
+        0 < u < n <= a.len(),
+        a[u] is Sent,
+        forall|i: int| u < i < a.len() ==> !((#[trigger] a[i]) is Sent) && !heard_act(a[i]),
+    ensures
+        forall|i: int| n <= i < a.len() ==> !((#[trigger] a[i]) is Opened) && !(a[i] is Sent),
+        !(a[n - 1] is Opened),
+{
+    assert forall|i: int| n <= i < a.len() implies !((#[trigger] a[i]) is Opened) && !(a[i] is Sent) by {
+        assert(!(a[i] is Sent) && !heard_act(a[i]));
+    }
+    if n - 1 > u {
+        assert(!(a[n - 1] is Sent) && !heard_act(a[n - 1]));
+    }
+}
+
 /// Three PTOs from the first `k` acts, which hold the reason, were over: so were three from the reason.
 #[verifier::spinoff_prover]
 proof fn lemma_probed_over(h: Seq<Ev>, cfg: SpecConfig, l: Life, x: Addr, at: int, u: int, n: int, k: int)
@@ -198,15 +216,8 @@ proof fn lemma_probed_over(h: Seq<Ev>, cfg: SpecConfig, l: Life, x: Addr, at: in
     let a = l.acts.drop_last();
     reveal(probed_at);
     lemma_probed_period(h, cfg, l, x, u, n, k);
-    assert forall|i: int| n <= i < a.len() implies !((#[trigger] a[i]) is Opened) && !(a[i] is Sent) by {
-        assert(!(a[i] is Sent) && !heard_act(a[i]));
-    }
+    lemma_probed_quiet(a, u, n);
     if ends_at(h, cfg, l, a, n) {
-        assert(!(a[n - 1] is Opened)) by {
-            if n - 1 > u {
-                assert(!(a[n - 1] is Sent) && !heard_act(a[n - 1]));
-            }
-        }
         lemma_probed_ended(h, cfg, l, a, n);
         lemma_by_end(h, cfg, l, a);
     } else {
@@ -424,7 +435,11 @@ proof fn lemma_probed_held(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, un
     let l = ls[j];
     let f = whole_of(run, units, m + 1)[j];
     lemma_probed_within(h, cfg, run, units, l, m, i, c, j, l.acts.last()->Gone_at, u, n);
-    let v = lemma_probed_place(h, cfg, run, units, ts, ls, j, x, i, c, m, u);
+    let a0 = led_of(run, units, i).0.ls[j].acts;
+    assert(strip(l.acts.drop_last()) == strip(a0) && led_of(run, units, i).0.who[c] == j) by {
+        reveal(crate::gone_lift::lift_from);
+    }
+    let v = lemma_sent_word(l.acts.drop_last(), a0, u, led_of(run, units, m).0.ls[j].acts.len());
     let w = choose|w: int| 0 < w < u && (#[trigger] l.acts.drop_last()[w]) is Tick;
     lemma_ender_slot(h, cfg, run, units, ts, ls, j, x, i, c, m, w);
     assert(ls[j].acts.last()->Gone_at == run[i].hist.len() as int) by {
@@ -456,32 +471,6 @@ proof fn lemma_probed_within(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, 
     if n2 < n {
         assert(!reason_at(h, cfg, l, a, n2));
     }
-}
-
-/// The datagram is the last thing the open connection did, in the lives' own acts too.
-#[verifier::spinoff_prover]
-proof fn lemma_probed_place(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ts: Seq<Life>, ls: Seq<Life>, j: int, x: Addr, i: int, c: ConnId,
-    m: int, u: int) -> (v: int)
-    requires
-        lift_from(h, cfg, run, units, ts, ls, j, x, i, c),
-        ender_said(h, cfg, run, units, ls[j], m, i, c, j),
-        0 <= u < ls[j].acts.drop_last().len() && ls[j].acts.drop_last()[u] is Sent && live_act(ls[j].acts.drop_last()[u]),
-        forall|k: int| u < k < ls[j].acts.drop_last().len() ==> !((#[trigger] ls[j].acts.drop_last()[k]) is Sent) && !heard_act(
-            ls[j].acts.drop_last()[k],
-        ),
-    ensures
-        led_of(run, units, i).0.who[c] == j,
-        last_word(led_of(run, units, i).0.ls[j].acts, v, led_of(run, units, m).0.ls[j].acts.len()),
-{
-    assert(server_ok_run(h, cfg, run, units) && m + 1 < units.len() && led_of(run, units, m + 1).0.who.contains_key(c) && led_of(run, units, m + 1).0.who[c] == j
-        && 0 <= j < led_of(run, units, m + 1).0.ls.len() && led_of(run, units, i).0.who[c] == j && strip(ls[j].acts.drop_last()) == strip(
-        led_of(run, units, i).0.ls[j].acts)) by {
-        reveal(ender_said);
-        reveal(crate::gone_lift::lift_from);
-        reveal(run_told);
-    }
-    let v = lemma_sent_word(ls[j].acts.drop_last(), led_of(run, units, i).0.ls[j].acts, u, led_of(run, units, m).0.ls[j].acts.len());
-    v
 }
 
 /// The slot was there before the unit: the clock read of act `w` was in the life's acts by then.
