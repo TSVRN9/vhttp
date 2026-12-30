@@ -214,3 +214,13 @@ pub open spec fn chal_told(h, cfg, l: Life, a: Seq<Act>, ps: SpecPaths, addrs: M
 
 Open while writing it: a saturated `t` (`asked` saturates at `u64::MAX`; `master_proof::lemma_clock_low` keeps the clock below), and
 whether recpaths9's `answer_counts` form of `path_failed` replaces `answers_since` here.
+
+## Handed over (2026-12-30): the `reverts_past` arm
+
+Whole `shell`, seeds 0-4: every proof passes. `quic/api_spec::path_heard`, `quictls/{one_short,pkts_run}`, seeds 0-4: pass.
+`cargo test --workspace`, textgate, comment_gate: pass. Not clean:
+
+- over the 8M cap, in modules this branch did not change: `shell::paths_heard::{lemma_dg_held (9.0-9.8M), lemma_from_unit (8.3M)}`,
+  `shell::gone_tls::lemma_there_over` (8.0-8.7M), `shell::paths_q_weave::lemma_weave_ok` (8.6M, seed 2);
+- proof-callers: `lemma_held_bare`, `lemma_paths_took`, `lemma_road_datagram`, `lemma_rtts_step` uncalled and unlisted, stale and doubled
+  lines, more than MAX_UNCALLED.
