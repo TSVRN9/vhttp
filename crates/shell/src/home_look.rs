@@ -715,7 +715,7 @@ proof fn lemma_lost_left(h: Seq<Ev>, a: Seq<Act>, m: int) -> (i: int)
 }
 
 /// An act that is no loss after a list whose losses are of packets that left before them keeps it looked, a send among them.
-proof fn lemma_looked_send(h: Seq<Ev>, cfg: SpecConfig, l: Life, c: Seq<Act>, y: Act, f: int)
+pub proof fn lemma_looked_send(h: Seq<Ev>, cfg: SpecConfig, l: Life, c: Seq<Act>, y: Act, f: int)
     requires
         looked(h, cfg, l, c),
         !(y is Lost),
