@@ -19,6 +19,8 @@ use crate::probe_at::lemma_owes_upto;
 #[cfg(verus_keep_ghost)]
 use crate::home_run::sent_or_said;
 use crate::home_look::*;
+#[cfg(verus_keep_ghost)]
+use crate::home_judged::seen_in_run;
 use crate::home::homebody;
 use quic::route::ConnId;
 use crate::home_rtt::*;
@@ -157,6 +159,30 @@ pub proof fn lemma_tidy_upto(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Se
             lemma_tidy_put(h, cfg, ls[j], b, xs, x);
         }
     }
+}
+
+/// RFC 9002 §7.6, B.8: `lost_together`'s second arm. While no poll gives a packet up, what a life's whole acts show of persistent congestion,
+/// losses of one look among them, is what their runs of losses alone show (`home_judged::seen_in_run`), which the controller's count answers for.
+pub proof fn lemma_seen_upto(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<SpecServer>, units: Seq<Unit>, k: int, j: int, x: Addr, to: Addr, p: int, q: int)
+    requires
+        server_ok_run(h, cfg, run, units),
+        0 <= k <= units.len(),
+        tps_as(led_of(run, units, k).0, ls),
+        0 <= j < led_of(run, units, k).0.ls.len(),
+        stayed(h, led_of(run, units, k).0, j, x),
+        sends_keep(run, units),
+        persistent_seen(h, cfg, ls[j], whole_of(run, units, k)[j], to, p, q),
+    ensures
+        seen_in_run(h, cfg, ls[j], whole_of(run, units, k)[j], to, p, q),
+{
+    hide(server_ok_run);
+    hide(whole_of);
+    hide(led_of);
+    lemma_tidy_upto(h, cfg, ls, run, units, k, j, x);
+    assert(looked(h, cfg, ls[j], whole_of(run, units, k)[j])) by {
+        reveal(tidy);
+    }
+    lemma_seen_looked(h, cfg, ls[j], whole_of(run, units, k)[j], to, p, q);
 }
 
 /// A slot that was there and is open after the unit.

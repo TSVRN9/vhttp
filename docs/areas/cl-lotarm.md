@@ -61,7 +61,9 @@ follows before the next clock read. `critic::order::lemma_late_timer_rejects` re
    - Only a transmit that evicts and then sends nothing may leave a list not `swept`. No look follows it before the window ends: no
      second eviction (`theorem_one_lot`), and no timer unit before a clock read, at an early transmit by `order::timers_first`, at a
      ready one because its timer is left later than the clock (`wake::sent_later`). So the run's invariant is `swept`, or that.
-2. Then the second arm of `lost_together` for `persists_counted`, which gives the pinned lemmas their callers.
+2. `persists_counted` itself. The second arm is had from the run: `home_tidy::lemma_seen_upto` turns `persistent_seen` of a life's whole
+   acts into `home_judged::seen_in_run`, the form `home_excepted` and `home_lots` answer for, under the same `sends_keep`. Item 1 takes
+   that premise away.
 
 ## Checked (8b514da77, then at 7ee5bec05 (with shell/home_log and shell/home_ack) `shell/home_look` and `shell/home_fired` with `lemma_timer_looked`, seeds 0-4, last 36cb633cb; `shell/home_fired` seeds 0-4 after `lemma_paused_swept`; `shell/home_look` again after `lemma_swept_ended` and `lemma_swept_calm`, seeds 0-4)
 - Seeds 0-4: `quic/api_spec::one_due`, `quic/api_spec::one_lot`, `shell/home_look`, `shell/units`, `shell/critic`.
