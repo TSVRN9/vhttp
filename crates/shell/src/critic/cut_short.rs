@@ -481,6 +481,39 @@ proof fn lemma_valid_since(h: Seq<Ev>, a: Seq<Act>, n: nat, x: Addr) -> (i: nat)
     }
 }
 
+/// Act `n - 1` opened a packet from `x`, an address validated before and not failed: the last is `x` then.
+proof fn lemma_heard_last(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, x: Addr, n: nat)
+    requires
+        0 < n <= a.len(),
+        heard_at(h, a, n, x),
+        !path_failed(h, cfg, l, a, x),
+    ensures
+        last_valid(h, cfg, l, a, n) == Some(x),
+{
+    assert forall|w: Addr| #[trigger] heard_at(h, a, n, w) implies w == x by {
+        reveal(heard_at);
+    }
+}
+
+/// The check of `z` failed after `x` was the last, and nothing was validated since: the connection is at `x`.
+proof fn lemma_reverted(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, x: Addr, z: Addr, n: nat)
+    requires
+        0 < n <= a.len(),
+        a.last() is Tick,
+        current_path(h, cfg, l, a.drop_last()) == z,
+        path_failed(h, cfg, l, a, z),
+        last_valid(h, cfg, l, a, n) == Some(x),
+        !validated(h, a.take(n as int), z),
+        forall|j: nat, w: Addr| n <= j <= a.len() ==> !#[trigger] validated_by(h, a, j, w),
+        forall|j: int| n <= j < a.len() ==> ((#[trigger] a[j]) matches Act::Opened { at, .. } ==> ev_peer(h[at]) == z),
+    ensures
+        last_valid(h, cfg, l, a, a.len()) == Some(x),
+        current_path(h, cfg, l, a) == x,
+{
+    lemma_last_heard(h, cfg, l, a, x, z, a.len(), n);
+    lemma_leaves(h, cfg, l, a, z);
+}
+
 //= https://www.rfc-editor.org/rfc/rfc9000#section-9.3.2
 //# To protect the connection from failing due to such a spurious
 //# migration, an endpoint MUST revert to using the last validated peer
@@ -488,6 +521,7 @@ proof fn lemma_valid_since(h: Seq<Ev>, a: Seq<Act>, n: nat, x: Addr) -> (i: nat)
 /// The client went to `y`, which act `i - 1` validated, and came back to `x`, validated before: act `n - 1` opened its packet from there. Then a copy of a packet came
 /// from `z`, and validating `z` failed (act `m` challenged it). The connection is at `x`; a server that goes on at `y`, which the client left, is refused. By the newest
 /// address validated alone, as `last_valid` had it, `y` was the one.
+#[verifier::spinoff_prover]
 pub proof fn lemma_reverts_to_the_address_left_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, x: Addr, y: Addr, z: Addr, i: nat, n: nat, m: int, at: int, ps: Seq<SpecOutPacket>, gens: Seq<nat>, k: int)
     requires
         0 < i < n < a.len(),
@@ -511,15 +545,13 @@ pub proof fn lemma_reverts_to_the_address_left_rejects(h: Seq<Ev>, cfg: SpecConf
         current_path(h, cfg, l, a) == x,
         !act_ok(h, cfg, l, a, Act::Sent { at, ps, gens }),
 {
-    reveal(heard_at);
-    reveal(validated_by);
     lemma_out_of_time(h, cfg, l, a, m, z);
     lemma_failed_is_given_up(h, cfg, l, a, x);
-    assert(heard_at(h, a, n, x) && !path_failed(h, cfg, l, a, x));
-    lemma_last_heard(h, cfg, l, a, x, z, a.len(), n);
-    lemma_leaves(h, cfg, l, a, z);
+    lemma_heard_last(h, cfg, l, a, x, n);
+    lemma_reverted(h, cfg, l, a, x, z, n);
     lemma_elsewhere_rejects(h, cfg, l, a, at, ps, gens, k);
 }
+
 
 /// The near case: after that packet from `x` (act `n - 1`, a copy it may be) the client answered, by act `i - 1`, the challenge to `y`, the path left (§9.3.3). `y` is
 /// the last validated, though not for the first time, and a server that goes back to `x` is refused.
