@@ -10,6 +10,7 @@ use crate::exact::led_of;
 use crate::master::packets_opened;
 use crate::redue::*;
 use crate::theorem::*;
+use crate::io::RAND_POOL;
 use crate::fair::Turn;
 
 use quic::api_spec::conn_paths::{v_due, v_wants_id};
@@ -254,6 +255,7 @@ proof fn lemma_log_grows(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, unit
 pub proof fn lemma_marked_turn(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, i0: int, i1: int, now: u64, t: Turn)
     requires
         turn_draw(run[i1].hist, run[i0].hist.len() + 1int),
+        now < u64::MAX,
         server_ok_run(h, cfg, run, units),
         run_ok(h, cfg, run, units),
         0 <= i0 <= i1 < run.len(),
@@ -277,6 +279,7 @@ pub proof fn lemma_marked_turn(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>
 #[verifier::spinoff_prover]
 proof fn lemma_marked_there(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, i0: int, i1: int, now: u64, t: Turn, c: ConnId)
     requires
+        now < u64::MAX,
         run.len() == units.len() + 1,
         run_ok(h, cfg, run, units),
         0 <= i0 <= i1 < run.len(),
@@ -364,6 +367,7 @@ proof fn lemma_close_new(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, unit
 #[verifier::spinoff_prover]
 proof fn lemma_marked_slot(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, i0: int, i1: int, now: u64, t: Turn, c: ConnId)
     requires
+        now < u64::MAX,
         run.len() == units.len() + 1,
         turn_draw(run[i1].hist, run[i0].hist.len() + 1int),
         server_ok_run(h, cfg, run, units),
@@ -564,6 +568,384 @@ proof fn lemma_hist_prefix(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, un
         assert(run[b].hist.take(run[a].hist.len() as int) =~= run[b - 1].hist.take(run[a].hist.len() as int));
     } else {
         assert(run[a].hist.take(run[a].hist.len() as int) =~= run[a].hist);
+    }
+}
+
+/// An armed timer of a slot whose wait is over is due.
+pub proof fn lemma_wait_due(v: SpecServer, c: ConnId, now: u64)
+    requires
+        crate::wake::timers_armed(v),
+        wait_over(v, c, now),
+    ensures
+        crate::units::slot_due(v, c, now),
+{
+    assert(crate::wake::armed(v, c));
+    lemma_redraw_armed(v.slots[c].q, crate::wake::timer_of(v, c), now);
+}
+
+/// The sends of a transmit unit move no redraw.
+pub proof fn lemma_sent_redraw(old: SpecServer, c: ConnId, now: u64, m: SpecServer, new: SpecServer)
+    requires
+        sent_ok(old, c, now, m),
+        crate::units::polled_on(m, c, new),
+    ensures
+        new.slots[c].q.h3s.conn.redraw_at == old.slots[c].q.h3s.conn.redraw_at,
+        new.slots[c].q.h3s.conn.v_phase_spec() is Open ==> old.slots[c].q.h3s.conn.v_phase_spec() is Open,
+{
+    let (chain, paths) = choose|chain: Seq<SpecQuicServer>, paths: Seq<quic::datagram::PathId>| #[trigger] sends_chain(old, c, now, m, chain, paths);
+    lemma_chain_tls(old, c, now, m, chain, paths, chain.len() - 1);
+    let (a, b) = (m.slots[c].q, new.slots[c].q);
+    let out = choose|out: Seq<quic::route::CidUpdate>| #[trigger] quictls::api::qs_poll_cids_step(a, b, out);
+    quic::api_spec::conn_vocab::unfold::lemma_unfold_v_phase_spec(a.h3s.conn);
+    quic::api_spec::conn_vocab::unfold::lemma_unfold_v_phase_spec(b.h3s.conn);
+}
+
+/// A `Unit::Slot` of `c`'s takes no slot and drops at most `c`.
+proof fn lemma_slot_keys(a: SpecServer, c: ConnId, b: SpecServer)
+    requires
+        unit_ok(a, Unit::Slot { c }, b),
+    ensures
+        a.slots.contains_key(c),
+        forall|e: ConnId| #[trigger] b.slots.contains_key(e) ==> a.slots.contains_key(e),
+        forall|e: ConnId| e != c && #[trigger] a.slots.contains_key(e) ==> b.slots.contains_key(e),
+{
+    assert(slot_step(a, c, b));
+    assert forall|e: ConnId| #[trigger] b.slots.contains_key(e) implies a.slots.contains_key(e) by {
+        if e != c {
+            assert(b.slots.contains_key(e) <==> a.slots.contains_key(e));
+        }
+    }
+    assert forall|e: ConnId| e != c && #[trigger] a.slots.contains_key(e) implies b.slots.contains_key(e) by {
+        assert(b.slots.contains_key(e) <==> a.slots.contains_key(e));
+    }
+}
+
+proof fn lemma_tail_keys(c: ConnId, vs: Seq<SpecServer>, i: int, e: ConnId)
+    requires
+        crate::compose::slot_tail(c, vs),
+        0 <= i < vs.len(),
+        e != c,
+        vs[i].slots.contains_key(e),
+    ensures
+        vs.last().slots.contains_key(e),
+    decreases vs.len() - i,
+{
+    if i < vs.len() - 1 {
+        assert(unit_ok(vs[i], Unit::Slot { c }, vs[i + 1]));
+        lemma_slot_keys(vs[i], c, vs[i + 1]);
+        lemma_tail_keys(c, vs, i + 1, e);
+    }
+}
+
+/// A turn's work on a slot the server had issues by no timer and takes no slot: its unit `u`, then the shell's own calls.
+pub proof fn lemma_work_no_issue(v: SpecServer, run: Seq<SpecServer>, units: Seq<Unit>, c: ConnId, vs: Seq<SpecServer>, r0: Seq<SpecServer>,
+    r1: Seq<Unit>)
+    requires
+        run.len() == units.len() + 1,
+        run.last() == v,
+        v.slots.contains_key(c),
+        crate::compose::slot_tail(c, vs),
+        crate::flushed::others_kept(v, Some(c), vs.last()),
+        r0.len() == run.len() + vs.len(),
+        r0.take(run.len() as int) == run,
+        r0.skip(run.len() as int) == vs,
+        r1.len() == units.len() + vs.len(),
+        !(r1[units.len() as int] is Timer),
+        forall|k: int| units.len() < k < r1.len() ==> #[trigger] r1[k] == (Unit::Slot { c }),
+    ensures
+        no_issue(r0, r1, units.len() as int, r1.len() as int),
+{
+    reveal(no_issue);
+    reveal(crate::flushed::others_kept);
+    let m = units.len() as int;
+    assert forall|i: int| m <= i < r1.len() implies !(#[trigger] r1[i] is Timer) && forall|d: ConnId|
+        #[trigger] r0[i + 1].slots.contains_key(d) ==> r0[i].slots.contains_key(d) by {
+        let k = i - m;
+        assert(r0[i + 1] == r0.skip(run.len() as int)[k]);
+        assert(r0[i] == if k > 0 { vs[k - 1] } else { v }) by {
+            if k > 0 {
+                assert(r0[i] == r0.skip(run.len() as int)[k - 1]);
+            } else {
+                assert(r0[i] == r0.take(run.len() as int)[i]);
+            }
+        }
+        if k > 0 {
+            assert(unit_ok(vs[k - 1], Unit::Slot { c }, vs[(k - 1) + 1]));
+            lemma_slot_keys(vs[k - 1], c, vs[k]);
+        } else {
+            assert forall|d: ConnId| #[trigger] vs[0].slots.contains_key(d) implies v.slots.contains_key(d) by {
+                if d != c {
+                    lemma_tail_keys(c, vs, 0, d);
+                }
+            }
+        }
+    }
+}
+
+/// A run that goes on from another starts with it.
+pub proof fn lemma_ran_prefix(run0: Seq<SpecServer>, units0: Seq<Unit>, run: Seq<SpecServer>, units: Seq<Unit>, t: Option<Turn>)
+    requires
+        crate::compose::ran(run0, units0, run, units, t),
+    ensures
+        run0.len() == units0.len() + 1 && run.len() == units.len() + 1 && run0.len() <= run.len(),
+        run.take(run0.len() as int) == run0,
+        units.take(units0.len() as int) == units0,
+{
+    reveal(crate::compose::ran);
+    reveal(crate::compose::ran_part);
+}
+
+/// `lemma_work_no_issue`, of the run that `compose::lemma_unit_preserves_tail` makes from unit `u`.
+pub proof fn lemma_tail_no_issue(v: SpecServer, run: Seq<SpecServer>, units: Seq<Unit>, u: Unit, c: ConnId, vs: Seq<SpecServer>, r0: Seq<SpecServer>,
+    r1: Seq<Unit>)
+    requires
+        run.len() == units.len() + 1,
+        run.last() == v,
+        v.slots.contains_key(c),
+        !(u is Timer),
+        crate::compose::slot_tail(c, vs),
+        crate::flushed::others_kept(v, Some(c), vs.last()),
+        crate::compose::ran(run.push(vs[0]), units.push(u), r0, r1, None),
+        r0.skip(run.len() as int) == vs,
+        forall|k: int| units.len() + 1 <= k < r1.len() ==> #[trigger] r1[k] == (Unit::Slot { c }),
+    ensures
+        no_issue(r0, r1, units.len() as int, r1.len() as int),
+{
+    lemma_ran_prefix(run.push(vs[0]), units.push(u), r0, r1, None);
+    assert(r0.take(run.len() as int) =~= r0.take(run.len() + 1int).take(run.len() as int));
+    assert(run.push(vs[0]).take(run.len() as int) =~= run);
+    assert(r1[units.len() as int] == r1.take(units.len() + 1int)[units.len() as int]);
+    lemma_work_no_issue(v, run, units, c, vs, r0, r1);
+}
+
+/// What `server::work_rest` leaves (`redue::work_noted`): `serve_again` (view `v3`, result `again`), then the transmit to `v4`.
+pub proof fn lemma_work_noted(vt: SpecServer, v3: SpecServer, vm: SpecServer, vd: SpecServer, v4: SpecServer, now: u64, due: bool,
+    served: Option<ConnId>, touched: Option<ConnId>, p: Seq<u8>, run: Seq<SpecServer>, units: Seq<Unit>, again: bool, runm: Seq<SpecServer>,
+    unitsm: Seq<Unit>, r0: Seq<SpecServer>, r1: Seq<Unit>)
+    requires
+        run.len() == units.len() + 1,
+        run.last() == v3,
+        crate::wake::timers_armed(v3),
+        p.len() == RAND_POOL,
+        touched matches Some(c) ==> v3.slots.contains_key(c),
+        !again ==> vm == v3 && (touched is Some && crate::units::slot_due(v3, touched->Some_0, now) ==> {
+            &&& !due ==> runm == run.push(v3) && unitsm == units.push(Unit::Deferred { pool: p })
+            &&& served is Some ==> !vt.slots.contains_key(touched->Some_0)
+            &&& !due ==> crate::theorem::spare_bad(p, v3.route)
+        }),
+        again && now < u64::MAX ==> touched is Some && crate::wake::ready(vm.slots[touched->Some_0].q, now),
+        touched matches Some(c) ==> crate::units_g::transmit::drain_ok(vm, c, vd) && crate::units::sent_polled(vd, c, now, v4),
+        crate::compose::ran(runm, unitsm, r0, r1, None),
+    ensures
+        work_noted(vt, v4, now, due, served, touched, p, run, units, r0, r1),
+{
+    reveal(work_noted);
+    if touched is Some && vt.slots.contains_key(touched->Some_0) && wait_over(v4, touched->Some_0, now) && (due ==> served is Some) {
+        let c = touched->Some_0;
+        let m = crate::units::lemma_sent_polled(vd, c, now, v4);
+        lemma_sent_redraw(vd, c, now, m, v4);
+        reveal(crate::units_g::transmit::drain_ok);
+        reveal(crate::units_g::transmit::ready_kept);
+        let (a, b) = (vm.slots[c].q.h3s.conn, vd.slots[c].q.h3s.conn);
+        assert(b.redraw_at == a.redraw_at && (b.v_phase_spec() is Open ==> a.v_phase_spec() is Open));
+        if again {
+            lemma_redraw_later(vm.slots[c].q, now);
+        } else {
+            lemma_wait_due(v3, c, now);
+            lemma_ran_prefix(runm, unitsm, r0, r1, None);
+            assert(r0[units.len() as int] == r0.take(runm.len() as int)[units.len() as int]);
+            assert(r1[units.len() as int] == r1.take(unitsm.len() as int)[units.len() as int]);
+        }
+    }
+}
+
+/// What a turn's second half leaves (`redue::half_noted`): from view `vt` of the run `run0`, the work's unit, to view `v3` of
+/// `run3`, then `work_rest`, to view `v4` of `run4`.
+pub proof fn lemma_half_noted(vt: SpecServer, v3: SpecServer, v4: SpecServer, now: u64, due: bool, served: Option<ConnId>,
+    touched: Option<ConnId>, p: Seq<u8>, run0: Seq<SpecServer>, units0: Seq<Unit>, run3: Seq<SpecServer>, units3: Seq<Unit>,
+    run4: Seq<SpecServer>, units4: Seq<Unit>, t: Turn)
+    requires
+        crate::compose::ran(run0, units0, run3, units3, Some(t)),
+        crate::compose::ran(run3, units3, run4, units4, None),
+        run3.last() == v3,
+        crate::flushed::others_kept(vt, touched, v4),
+        work_noted(vt, v4, now, due, served, touched, p, run3, units3, run4, units4),
+        !due ==> crate::draws::turn_on(vt.hist, v3.hist),
+        touched is Some && vt.slots.contains_key(touched->Some_0) ==> no_issue(run3, units3, units0.len() as int, units3.len() as int),
+    ensures
+        half_noted(vt, v4, now, due, served, p, units0.len() as int, run4, units4),
+{
+    reveal(half_noted);
+    reveal(work_noted);
+    reveal(crate::flushed::others_kept);
+    assert forall|c: ConnId| #[trigger] vt.slots.contains_key(c) && wait_over(v4, c, now) && (due ==> served is Some) && v4.slots[c]
+        != vt.slots[c] implies !due && exists|j: int| #[trigger] work_record(vt, p, units0.len() as int, run4, units4, j) by {
+        assert(touched == Some(c));
+        lemma_ran_prefix(run0, units0, run3, units3, Some(t));
+        lemma_ran_prefix(run3, units3, run4, units4, None);
+        let j = units3.len() as int;
+        assert(no_issue(run4, units4, units0.len() as int, j)) by {
+            reveal(no_issue);
+            assert forall|i: int| units0.len() <= i < j implies !(#[trigger] units4[i] is Timer) && forall|d: ConnId|
+                #[trigger] run4[i + 1].slots.contains_key(d) ==> run4[i].slots.contains_key(d) by {
+                assert(units4[i] == units4.take(units3.len() as int)[i]);
+                assert(run4[i] == run4.take(run3.len() as int)[i]);
+                assert(run4[i + 1] == run4.take(run3.len() as int)[i + 1]);
+                assert(!(units3[i] is Timer));
+            }
+        }
+        assert(work_record(vt, p, units0.len() as int, run4, units4, j));
+    }
+}
+
+/// The record of the turn that began at view `k0`, from its parts.
+proof fn lemma_noted_intro(run: Seq<SpecServer>, units: Seq<Unit>, k0: int, j: int, p: Seq<u8>, m: Seq<u8>)
+    requires
+        0 <= k0 && k0 + 2 <= j < units.len() && run.len() == units.len() + 1,
+        units[k0] is Observe && units[k0 + 1] is Observe,
+        run[k0 + 2].hist.len() == run[k0].hist.len() + 2,
+        turn_draw(run[j].hist, run[k0].hist.len() + 1int),
+        run[j].hist[run[k0].hist.len() + 1int]->Rand_bytes == p + m,
+        p.len() == RAND_POOL,
+        units[j] == (Unit::Deferred { pool: p }),
+        exists|x: int| 0 <= x < n_cands() && #[trigger] bad_cand(p, run[j].route, None, x),
+        run[k0 + 1].slots == run[k0].slots && run[k0 + 2].slots == run[k0].slots,
+        no_issue(run, units, k0 + 2, j),
+    ensures
+        noted(run, units, k0, j, units.len() as int),
+{
+    reveal(noted);
+    let q = run[k0].hist.len() + 1int;
+    assert(crate::io::first_of(p + m) =~= p);
+    assert(no_issue(run, units, k0, j)) by {
+        reveal(no_issue);
+        assert forall|i: int| k0 <= i < j implies !(#[trigger] units[i] is Timer) && forall|d: ConnId|
+            #[trigger] run[i + 1].slots.contains_key(d) ==> run[i].slots.contains_key(d) by {
+            if i == k0 + 1 {
+                assert(run[i + 1] == run[k0 + 2]);
+            }
+        }
+    }
+}
+
+/// Later events of the same turn draw nothing: its draw stays the latest.
+proof fn lemma_draw_on_turn(h: Seq<Ev>, h2: Seq<Ev>, q: int)
+    requires
+        crate::draws::turn_on(h, h2),
+        turn_draw(h, q),
+    ensures
+        turn_draw(h2, q),
+        h2[q] == h[q],
+{
+    assert(h2[q] == h2.take(h.len() as int)[q]);
+    assert(h2[q - 1] == h2.take(h.len() as int)[q - 1]);
+    assert forall|i: int| q < i < h2.len() implies !(#[trigger] h2[i] is Rand) && !(h2[i] is Clock) by {
+        if i < h.len() {
+            assert(h2[i] == h2.take(h.len() as int)[i]);
+        }
+    }
+}
+
+/// The run `server::halves` was given: it ends with its turn's two observations, of the view before them (`run[k0]`).
+pub open spec fn turn_start(run: Seq<SpecServer>, units: Seq<Unit>, v0: SpecServer) -> bool {
+    let k0 = run.len() - 3;
+    &&& 0 <= k0 && run.len() == units.len() + 1
+    &&& run[k0] == v0 && run[k0 + 1].slots == v0.slots
+    &&& units[k0] is Observe && units[k0 + 1] is Observe
+}
+
+/// **A turn leaves a record** (`redue::turn_left`), from what its two halves leave: the observed view `v2`, then the timer's part to
+/// view `vt` of `rt`, then the work to the end of `r`.
+pub proof fn lemma_turn_left(v0: SpecServer, v2: SpecServer, vt: SpecServer, now: u64, e1: Ev, p: Seq<u8>, m: Seq<u8>, due: bool,
+    served: Option<ConnId>, late: bool, run: Seq<SpecServer>, units: Seq<Unit>, rt: Seq<SpecServer>, ut: Seq<Unit>, r: Seq<SpecServer>,
+    u: Seq<Unit>, t: Turn, pw: Seq<u8>)
+    requires
+        turn_start(run, units, v0),
+        run.last() == v2,
+        v2.slots == v0.slots && v2.route == v0.route,
+        v2.hist == v0.hist.push(e1).push(Ev::Rand { bytes: p + m }),
+        e1 is Clock,
+        p.len() == RAND_POOL && m.len() == RAND_POOL,
+        crate::compose::ran(run, units, rt, ut, None),
+        crate::compose::ran(rt, ut, r, u, Some(t)),
+        !due ==> rt == run && ut == units && vt == v2,
+        late == (due && served is None),
+        served is Some ==> due,
+        late ==> crate::theorem::starved(p, v0.route, None),
+        late ==> units.len() < ut.len() && units.len() < rt.len() && rt[units.len() as int] == v2 && ut[units.len() as int]
+            == (Unit::Deferred { pool: p }),
+        served is Some ==> units_frame(v2, vt, served),
+        served is Some && now < u64::MAX ==> vt.slots.contains_key(served->Some_0) && crate::wake::ready(vt.slots[served->Some_0].q, now),
+        !due ==> pw == p,
+        half_noted(vt, r.last(), now, due, served, pw, ut.len() as int, r, u),
+    ensures
+        turn_left(r, u, run.len() - 3, u.len() as int, now),
+{
+    reveal(turn_left);
+    let k0 = run.len() - 3;
+    lemma_ran_prefix(run, units, rt, ut, None);
+    lemma_ran_prefix(rt, ut, r, u, Some(t));
+    assert forall|i: int| k0 <= i <= k0 + 2 implies #[trigger] r[i] == run[i] by {
+        assert(r[i] == r.take(rt.len() as int)[i]);
+        assert(rt[i] == rt.take(run.len() as int)[i]);
+    }
+    assert forall|i: int| k0 <= i < k0 + 2 implies #[trigger] u[i] == units[i] by {
+        assert(u[i] == u.take(ut.len() as int)[i]);
+        assert(ut[i] == ut.take(units.len() as int)[i]);
+    }
+    assert(r[k0] == v0 && r[k0 + 1].slots == v0.slots && r[k0 + 2] == v2);
+    assert(u[k0] is Observe && u[k0 + 1] is Observe);
+    let q = v0.hist.len() + 1int;
+    let v4 = r.last();
+    assert(r[u.len() as int] == v4);
+    assert forall|c: ConnId| #[trigger] r[u.len() as int].slots.contains_key(c) && r[k0].slots.contains_key(c) && short(r[u.len() as int].slots[c].q)
+        && wait_over(r[u.len() as int], c, now) implies carried(r[k0], r[u.len() as int], c) || exists|j: int| #[trigger] noted(r, u, k0, j,
+        u.len() as int) by {
+        assert(turn_draw(v2.hist, q) && v2.hist[q]->Rand_bytes == p + m) by {
+            assert(v2.hist[q] == (Ev::Rand { bytes: p + m }) && v2.hist[q - 1] == e1);
+        }
+        if late {
+            let j = units.len() as int;
+            assert(r[j] == r.take(rt.len() as int)[j]);
+            assert(u[j] == u.take(ut.len() as int)[j]);
+            let bad = vstd::set_lib::set_int_range(0, n_cands()).filter(|x: int| bad_cand(p, v0.route, None, x));
+            assert(bad.len() > 0);
+            let x = bad.choose();
+            assert(bad.contains(x));
+            assert(bad_cand(p, r[j].route, None, x));
+            assert(no_issue(r, u, k0 + 2, j)) by {
+                reveal(no_issue);
+            }
+            lemma_noted_intro(r, u, k0, j, p, m);
+        } else if due {
+            assert(served is Some);
+            assert(vt.slots.contains_key(c)) by {
+                if served != Some(c) {
+                    assert(vt.slots.contains_key(c) <==> v2.slots.contains_key(c));
+                }
+            }
+            assert(v4.slots[c] == vt.slots[c]) by {
+                reveal(half_noted);
+            }
+            if served == Some(c) {
+                lemma_redraw_later(vt.slots[c].q, now);
+            } else {
+                assert(vt.slots[c] == v2.slots[c]);
+                assert(carried(r[k0], v4, c));
+            }
+        } else {
+            if v4.slots[c] != v0.slots[c] {
+                reveal(half_noted);
+                assert(vt.slots.contains_key(c));
+                let j = choose|j: int| #[trigger] work_record(vt, p, ut.len() as int, r, u, j);
+                lemma_draw_on_turn(v2.hist, r[j].hist, q);
+                let x = choose|x: int| 4 <= x < 8 && #[trigger] bad_cand(p, r[j].route, None, x);
+                assert(bad_cand(p, r[j].route, None, x));
+                lemma_noted_intro(r, u, k0, j, p, m);
+            } else {
+                assert(carried(r[k0], v4, c));
+            }
+        }
     }
 }
 
