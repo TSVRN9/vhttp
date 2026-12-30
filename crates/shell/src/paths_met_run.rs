@@ -291,12 +291,6 @@ proof fn lemma_roaded_goes(h: Seq<Ev>, old: SpecServer, u: Unit, new: SpecServer
 {
     reveal(goes_on);
     let t = roaded(old, new, c, a, b.len() as int);
-    if strays(old, u, new, c) && t.len() > 0 {
-        // the path act of a timer: no growth, and nothing of a burst
-        let to = road(new, c);
-        assert(q(path_act(to)));
-        assert(t.push(path_act(to)).drop_last() =~= t);
-    }
     if on_road(old, new, c) {
         let (from, to, n) = (road(old, c), road(new, c), b.len() as int);
         assert(q(path_act(to)));
@@ -308,6 +302,20 @@ proof fn lemma_roaded_goes(h: Seq<Ev>, old: SpecServer, u: Unit, new: SpecServer
         let i = crate::pathed::last_opened(a, n);
         if i > 0 {
             lemma_turned_most(h, a, i, to);
+        }
+    }
+    assert(goes_on(b, t, q) && burst_most(h, t) == burst_most(h, a));
+    if strays(old, u, new, c) && t.len() > 0 {
+        // the path act of a timer: no growth, and nothing of a burst
+        let to = road(new, c);
+        assert(q(path_act(to)));
+        let y = t.push(path_act(to));
+        assert(y.drop_last() =~= t);
+        assert(y.take(b.len() as int) =~= t.take(b.len() as int));
+        assert forall|i: int| b.len() <= i < y.len() implies q(#[trigger] y[i]) by {
+            if i < t.len() {
+                assert(y[i] == t[i]);
+            }
         }
     }
 }

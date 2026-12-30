@@ -641,6 +641,21 @@ proof fn lemma_strayed_spent(h: Seq<Ev>, cfg: SpecConfig, l: Life, old: SpecServ
     }
 }
 
+/// What the acts as `whole_next` keeps them say of the spaces and the burst, the woven ones say.
+proof fn lemma_written_spent(h: Seq<Ev>, cfg: SpecConfig, l: Life, old: SpecServer, u: Unit, new: SpecServer, c: ConnId, g: Seq<Act>, n: int)
+    requires
+        0 <= n,
+    ensures
+        burst(h, cfg, l, strayed(old, u, new, c, roaded(old, new, c, g, n)), false) == burst(h, cfg, l, g, false),
+        forall|s: LdState| #[trigger] keys_as(h, cfg, l, strayed(old, u, new, c, roaded(old, new, c, g, n)), s) ==> keys_as(h, cfg, l, g, s),
+{
+    let t = roaded(old, new, c, g, n);
+    hide(roaded);
+    lemma_roaded_keys(h, cfg, l, old, new, c, g, n);
+    lemma_roaded_burst(h, cfg, l, old, new, c, g, n);
+    lemma_strayed_spent(h, cfg, l, old, u, new, c, t);
+}
+
 // =====================================================================================================================
 // The datagrams, continued
 // =====================================================================================================================
@@ -963,6 +978,8 @@ proof fn lemma_spent_other(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<
         spent_by(h, cfg, ls[led_of(run, units, i + 1).0.who[c]], whole_of(run, units, i + 1)[led_of(run, units, i + 1).0.who[c]], run[i + 1].slots[c].q.h3s.conn.ld.now_state()),
 {
     hide(server_ok_run);
+    hide(strayed);
+    hide(roaded);
     let (old, u, new) = (run[i], units[i], run[i + 1]);
     let (w, w2, fs) = (led_of(run, units, i).0, led_of(run, units, i + 1).0, whole_of(run, units, i));
     let j = w.who[c];
@@ -991,10 +1008,8 @@ proof fn lemma_spent_other(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<
         reveal(keys_as);
     }
     let g = woven(r, m, u is Transmit, o, b, xs);
-    lemma_roaded_keys(h, cfg, ls[j], old, new, c, g, b.len() as int);
     lemma_spent_still(h, cfg, ls[j], r, m, u is Transmit, o, b, xs, m);
-    lemma_roaded_burst(h, cfg, ls[j], old, new, c, g, b.len() as int);
-    lemma_strayed_spent(h, cfg, ls[j], old, u, new, c, roaded(old, new, c, g, b.len() as int));
+    lemma_written_spent(h, cfg, ls[j], old, u, new, c, g, b.len() as int);
 }
 
 /// ... and one that the unit made: it has sent nothing.

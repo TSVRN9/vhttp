@@ -1725,7 +1725,7 @@ proof fn lemma_unit_laid(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<Sp
     }
     lemma_unit_flights(h, r, m, tx, o, b, xs);
     assert(tied(sents(r.steps), flights(h, big), m));
-    lemma_big_apart(h, cfg, run, units, i + 1, c, j, old, new, big, b);
+    lemma_big_apart(h, cfg, run, units, i + 1, c, j, old, u, new, big, b);
     assert(b.is_prefix_of(big));
 }
 
@@ -1892,6 +1892,17 @@ proof fn lemma_woven_begins(r: LdRun, m: Map<PathId, Addr>, tx: bool, o: int, b:
 }
 
 /// The act that says where the connection is changes no packet.
+/// ... is no datagram.
+proof fn lemma_strayed_pkts(h: Seq<Ev>, old: SpecServer, u: Unit, new: SpecServer, c: ConnId, a: Seq<Act>)
+    ensures
+        pkts(h, strayed(old, u, new, c, a)) == pkts(h, a),
+{
+    if strays(old, u, new, c) && a.len() > 0 {
+        lemma_turned_last(a, a.len() as int, road(new, c));
+        lemma_turned_pkts(h, a, a.len() as int, road(new, c));
+    }
+}
+
 /// The path act of a timer (`woven::strayed`) keeps them, and is no datagram.
 proof fn lemma_strayed_lasting(h: Seq<Ev>, cfg: SpecConfig, l: Life, old: SpecServer, u: Unit, new: SpecServer, c: ConnId, a: Seq<Act>, r: LdRun)
     requires
@@ -2495,14 +2506,14 @@ proof fn lemma_unit_seen(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<Sp
 
 /// So the packets of the woven acts are apart, those of the view after being so.
 #[verifier::spinoff_prover]
-proof fn lemma_big_apart(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, k: int, c: ConnId, j: int, old: SpecServer, new: SpecServer,
+proof fn lemma_big_apart(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, k: int, c: ConnId, j: int, old: SpecServer, u: Unit, new: SpecServer,
     a: Seq<Act>, b: Seq<Act>)
     requires
         server_ok_run(h, cfg, run, units),
         0 < k <= units.len(),
         led_of(run, units, k).0.who.contains_key(c),
         j == led_of(run, units, k).0.who[c],
-        whole_of(run, units, k)[j] == roaded(old, new, c, a, b.len() as int),
+        whole_of(run, units, k)[j] == strayed(old, u, new, c, roaded(old, new, c, a, b.len() as int)),
         b.is_prefix_of(a),
     ensures
         apart_all(pkts(h, a)),
@@ -2513,6 +2524,7 @@ proof fn lemma_big_apart(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, unit
     hide(led_of);
     hide(whole_of);
     lemma_apart_at_view(h, cfg, run, units, k, c);
+    lemma_strayed_pkts(h, old, u, new, c, roaded(old, new, c, a, b.len() as int));
     lemma_roaded_pkts(h, old, new, c, a, b.len() as int);
     lemma_begins(h, b, a);
 }
