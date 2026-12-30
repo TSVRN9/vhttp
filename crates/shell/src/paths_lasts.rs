@@ -1830,6 +1830,10 @@ proof fn lemma_unit_laid(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<Sp
         }),
 {
     hide(server_ok_run);
+    hide(lasting_slot);  // passed on as they stand (rlimit)
+    hide(carried);
+    hide(queue_at);
+    hide(woven);
     let (old, u, new) = (run[i], units[i], run[i + 1]);
     let (w, w2, fs) = (led_of(run, units, i).0, led_of(run, units, i + 1).0, whole_of(run, units, i));
     let j = w.who[c];
