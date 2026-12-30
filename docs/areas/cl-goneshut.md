@@ -101,6 +101,12 @@ give it: it counts `bytes_for`, `close_fits` counts `bytes_from`; it needs the v
 added its length to path 0, and that what was sent before it was within three times what had come). Read off the code and the statement;
 not proved, not run as a test.
 
+**Checked for the AEAD limit's row** (branch `cl-goneshut-transport`). `ready.sh origin/phase-cl-goneshut` at 1a1f2a191: quictls all proved, its
+dear fns on five seeds; shell all proved, but its dear look found `gone_aead`'s two lemmas over 8,000,000 (cut up since: the module by
+`quick.sh`, and its ceilings by `dev.sh` on seeds 0 to 4, not by a second whole run), and, in files the branch does not change,
+`units_g::state::UnitsG::existing` over (8.4M on seed 0) and `ruling.smt_transcript` unknown on seed 1; neither was run on the base.
+`closes` and `mutants` fail as before; the other gates passed. `cargo test --workspace` passed.
+
 **A held close that goes out late** (docs/rca/2026-12-29-late-held-close-deadline.md). The first send of a close of choice (`lifecycle::by_choice`)
 restarts the closing period, so the server keeps the state three PTOs from when it was said, as `end_at` counts. Where a required close carries the
 same code, `Lifecycle::mark_may` tells the two apart. The drop after it is proved in the row above.
