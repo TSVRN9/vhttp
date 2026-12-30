@@ -82,7 +82,6 @@ pub proof fn lemma_gone_why(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, u
         gone_for(run, units, led_of(run, units, k).0.ls[led_of(run, units, k).0.who[c]].acts, k, c),
     decreases k,
 {
-    hide(server_ok_run);
     lemma_led_heard(h, cfg, run, units, k);
     if k == 0 {
         reveal(server_ok_run);

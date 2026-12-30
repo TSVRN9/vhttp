@@ -1430,12 +1430,6 @@ proof fn lemma_got_close(g: Dg, k: int, d: LdRun, e: LdRun, a: Seq<Act>, o: Act)
     ensures
         level(g, k + 1, g.laid(k + 1), e.steps.len() as int),
 {
-    hide(tls::server::spec_on_crypto);
-    hide(tls_fold);
-    hide(tls);
-    hide(view_all);
-    hide(ledger);
-    hide(run_acts);
     let (i, j) = (d.steps.len() as int, e.steps.len() as int);
     let b = a.push(o) + run_acts(g.r, g.m, i, j);
     assert(i <= j) by {
@@ -1513,14 +1507,6 @@ proof fn lemma_level_got(g: Dg, k: int, d: LdRun, e: LdRun)
     ensures
         level(g, k + 1, g.laid(k + 1), e.steps.len() as int),
 {
-    hide(tls::server::spec_on_crypto);
-    hide(tls_fold);
-    hide(tls);
-    hide(queued);
-    hide(entry_ran);
-    hide(view_all);
-    hide(ledger);
-    hide(run_acts);
     let (a, i, j) = (g.laid(k), d.steps.len() as int, e.steps.len() as int);
     let x = g.all()[g.xs(k).len() as int];
     let o = moved(a, x);

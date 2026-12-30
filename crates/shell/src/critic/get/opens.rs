@@ -812,8 +812,6 @@ proof fn lemma_request_sound(r: Run)
     ensures
         unspoilt(hist(r), upto(r, 11), 0),
 {
-    hide(read_bytes);
-    hide(h3::request::rfc_request_stream);
     reveal(unspoilt);
     lemma_read(r, 11);
     assert(h3_read(upto(r, 11), 0) == read_at(r, 11, 0));

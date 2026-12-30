@@ -1345,10 +1345,6 @@ proof fn lemma_off_step(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units
     ensures
         forall|j: int| 0 <= j < whole_of(run, units, i + 1).len() ==> off_road(h, #[trigger] whole_of(run, units, i + 1)[j]),
 {
-    hide(server_ok_run);
-    hide(run_ok);
-    hide(led_of);
-    hide(whole_of);
     let k = i + 1;
     assert(run_ok(h, cfg, run, units)) by {
         reveal(server_ok_run);
