@@ -3333,6 +3333,90 @@ impl Connection {
         Some(self.send_built_b(q, d, pad, now, Ghost(o), Ghost(s00), Tracked(bud)))
     }
 
+    /// `poll_open_b`'s postconditions of a PATH datagram, from `build_path_datagram`'s: `s0` before it, `f` after. Split for
+    /// the rlimit.
+    #[verifier::spinoff_prover]
+    proof fn lemma_open_path(s0: Connection, f: Connection, o: Connection, n0: u64, d: OutDatagram)
+        requires
+            o.wf(),
+            s0.wf(),
+            s0.settled(),
+            s0.phase_spec() is Open,
+            s0.polled@.len() == 0,
+            s0.tx_kept(o),
+            o.now <= s0.now,
+            n0 <= s0.now,
+            forall|k: PacketKind| #[trigger] o.tx_live(k) ==> o.sent(k).next_pn_spec() < pn_end(k),
+            f.phase_spec() is Open,
+            f.peer_cids == s0.peer_cids,
+            f.dues() == s0.dues(),
+            d@.packets.len() <= 3,
+            f.hs_done == s0.hs_done,
+            Connection::tx_frame(s0, f),
+            f.wf(),
+            f.settled(),
+            f.polled@.len() == 0,
+            f.out_log() == s0.out_log().push(d@),
+            transmit_ok(o, f, d@),
+            initial_padded(d@),
+            same_dcid(d@),
+            o.mtu_failed_at(d@.path) ==> mtu_failed_frames(d@) && out_datagram_len(d@) == 1200,
+            f.path_rules(o, d@),
+            only_path_frames(d@),
+            Connection::path_counted(s0, f, d@, s0.now),
+            f.poll_left() < s0.poll_left(),
+            o.paths.path(d@.path).owed ==> f.paths.path(d@.path).challenge is Some
+                && f.paths.path(d@.path).challenge.unwrap().2 == (out_datagram_len(d@) == 1200),
+            f.tx_timers(s0, s0.now),
+            crate::api_spec::path_heard::paths_sent(s0.paths, f.paths, Some(d@), s0.now),
+            Connection::asks_timed(s0, f, Some(d@)),
+            Connection::streams_cut(s0, f),
+            Connection::tx_ended(s0, f),
+        ensures
+            f.local_cids.sent_spec() == s0.local_cids.sent_spec() + ids_of(sent_frames(d@.packets)),
+            dues_sent(s0.dues(), f.dues(), Some(d@)),
+            f.out_log() == o.out_log().push(d@),
+            f.send_ends(o, true),
+            polled_placed(f.polled(), d@),
+            path_expanded(d@, o.budget_at(d@.path), o.sent_at(d@.path)),
+            f.responses_echoed(o, d@),
+            o.challenges_recorded(d@),
+            f.dcid_unshared(d@),
+            n0 < u64::MAX && o.timers_later(n0) ==> f.timers_later(n0),
+            n0 <= f.now_spec(),
+            Connection::burst_kept(o, f),
+            Connection::sent_counted(s0, f, Some(d)),
+            forall|i: int| 0 <= i < d@.packets.len() ==> (#[trigger] d@.packets[i]).pn < pn_end(d@.packets[i].kind),
+            f.crypto_kept(o),
+            drained_kept(f, o),
+            Connection::streams_tx(s0, f),
+    {
+        hide(Connection::streams_tx);
+        reveal(Connection::path_rules);
+        reveal(Connection::tx_frame);
+        let now = s0.now;
+        lemma_dues_none(s0.dues());
+        s0.lemma_tx_kept_timers(o, now);
+        assert(f.polled@ =~= s0.polled@);
+        Connection::lemma_stx_cut(s0, f);
+        f.lemma_tx_trans(s0, o, now);
+        f.lemma_tx_idle(s0, now, Some(d), path_slot(d@.path), clamped(now, s0.rs.clock()));
+        f.lemma_tx_crypto(o, now);
+        f.lemma_tx_burst(o, now);
+        if n0 < u64::MAX && o.timers_later(n0) {
+            f.lemma_tx_later(o, now, n0);
+        }
+        lemma_placed_own(f.polled@, d@);
+        lemma_own_no_id(d@);
+        assert(ids_of(sent_frames(d@.packets)) =~= Seq::empty());
+        assert(no_tx_from(sent_frames(d@.packets), 0)) by {
+            lemma_packets_no_tx(d@.packets);
+        }
+        lemma_dues_more(s0.dues(), Seq::empty(), f.dues(), sent_frames(d@.packets));
+        assert(f.local_cids.sent_spec() + Seq::<(u64, Seq<u8>)>::empty() =~= s0.local_cids.sent_spec());
+        lemma_transmit_pn_max(o, f, d@);
+    }
+
     #[verifier::spinoff_prover]
     pub(super) fn poll_open_b(&mut self, Ghost(n0): Ghost<u64>, Ghost(o): Ghost<Connection>, Tracked(bud): Tracked<&mut Budget>) -> (r: Option<OutDatagram>)
         requires
@@ -3408,26 +3492,7 @@ impl Connection {
             s0.lemma_tx_kept_timers(o, now);
         }
         if let Some(d) = self.build_path_datagram(now, Ghost(o), Tracked(bud)) {
-            proof {
-                assert(self.polled@ =~= s0.polled@);
-                Connection::lemma_stx_cut(s0, *self);
-                self.lemma_tx_trans(s0, o, now);
-                self.lemma_tx_idle(s0, now, Some(d), path_slot(d@.path), clamped(now, s0.rs.clock()));
-                self.lemma_tx_crypto(o, now);
-                self.lemma_tx_burst(o, now);
-                if n0 < u64::MAX && o.timers_later(n0) {
-                    self.lemma_tx_later(o, now, n0);
-                }
-                lemma_placed_own(self.polled@, d@);
-                lemma_own_no_id(d@);
-                assert(ids_of(sent_frames(d@.packets)) =~= Seq::empty());
-                assert(no_tx_from(sent_frames(d@.packets), 0)) by {
-                    lemma_packets_no_tx(d@.packets);
-                }
-                lemma_dues_more(s0.dues(), Seq::empty(), self.dues(), sent_frames(d@.packets));
-                assert(self.local_cids.sent_spec() + Seq::<(u64, Seq<u8>)>::empty() =~= s0.local_cids.sent_spec());
-                lemma_transmit_pn_max(o, *self, d@);
-            }
+            proof { Connection::lemma_open_path(s0, *self, o, n0, d); }
             return Some(d);
         }
         assert(self.polled@ =~= s0.polled@);
