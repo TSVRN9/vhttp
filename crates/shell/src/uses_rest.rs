@@ -95,12 +95,6 @@ pub open spec fn done_for(h: Seq<Ev>, cfg: SpecConfig, l: Life, n: int) -> bool 
     until_tick(l, n) matches Some(a) && (ending(h.take(n), cfg, l, a) || lapsed(h.take(n), cfg, l, a) || no_path(h.take(n), cfg, l, a))
 }
 
-/// A new connection ID where no redraw of one is armed: owed by no connection whose client had not moved, queued or not (`lemma_unarmed`).
-pub open spec fn unarmed_duty(v: SpecServer, c: ConnId, h: Seq<Ev>, cfg: SpecConfig, l: Life, n: int, d: Duty) -> bool {
-    &&& d is NewId && crate::id_quiet::unarmed(v.slots[c].q.h3s.conn)
-    &&& until_tick(l, n) matches Some(a) && exists|x: Addr| #[trigger] stayed_till(h, l, a, n, x)
-}
-
 /// What is left of `lives_asleep`: at every clock read, what is sent, `Control`, and what waits for time is owed only where the server has
 /// it in hand (`keeps`: a due timer), but for `Close` (`uses_close`), `settled_duty`, `uses_hs::hs_settled` and `queued_duty`, `again_owed` and `unarmed_duty` of an open connection and `rested_duty`
 /// of one that is not queued either; no `Close` of a connection the client closed
