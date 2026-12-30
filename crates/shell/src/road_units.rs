@@ -166,16 +166,13 @@ proof fn lemma_quiet_silent(h: Seq<Ev>, b: Seq<Act>, e: Act, x: Addr, n: int, t:
         0 <= n < b.len(),
         forall|i: int| n < i < b.len() ==> !#[trigger] challenged(h, b, i, x, true) && !came_from(h, b, i, x, t),
     ensures
-        forall|i: int| n < i < b.push(e).len() ==> !#[trigger] challenged(h, b.push(e), i, x, true) && !came_from(h, b.push(e), i, x, t),
+        forall|i: int| n < i < b.push(e).len() ==> !#[trigger] challenged(h, b.push(e), i, x, true),
+        forall|i: int| n < i < b.push(e).len() ==> !#[trigger] came_from(h, b.push(e), i, x, t),
 {
-    let a = b.push(e);
-    assert forall|i: int| n < i < b.push(e).len() implies !#[trigger] challenged(h, b.push(e), i, x, true) && !came_from(
-        h,
-        b.push(e),
-        i,
-        x,
-        t,
-    ) by {
+    assert forall|i: int| n < i < b.push(e).len() implies !#[trigger] challenged(h, b.push(e), i, x, true) by {
+        lemma_quiet_at(h, b, e, x, n, i, t);
+    }
+    assert forall|i: int| n < i < b.push(e).len() implies !#[trigger] came_from(h, b.push(e), i, x, t) by {
         lemma_quiet_at(h, b, e, x, n, i, t);
     }
 }

@@ -307,6 +307,7 @@ proof fn lemma_sum_same(h: Seq<Ev>, o: Map<int, int>, o2: Map<int, int>, j: int,
     }
 }
 
+#[verifier::spinoff_prover]
 proof fn lemma_sum_still(h: Seq<Ev>, o: Map<int, int>, o2: Map<int, int>, j: int, f: int, n: int, from: Addr)
     requires
         o.submap_of(o2),
@@ -387,6 +388,7 @@ proof fn lemma_opened_least(h: Seq<Ev>, o: Map<int, int>, j: int, n: int, a: Seq
 // One connection
 // =====================================================================================================================
 
+#[verifier::spinoff_prover]
 proof fn lemma_owned_on(h: Seq<Ev>, o: Map<int, int>, o2: Map<int, int>, j: int, n: int, n2: int, a: Seq<Act>, b: Seq<Act>, at: int)
     requires
         acts_owned(h, o, j, n, a),
@@ -404,7 +406,8 @@ proof fn lemma_owned_on(h: Seq<Ev>, o: Map<int, int>, o2: Map<int, int>, j: int,
             assert(b[i] == a[i]);
             if let Act::Opened { at: x, .. } = a[i] {
                 assert(o.dom().contains(x));
-                assert(o2.dom().contains(x) && o2[x] == o[x]);
+                assert(o2.dom().contains(x));
+                assert(o2[x] == o[x]);
             }
         } else {
             let e = b[i];
