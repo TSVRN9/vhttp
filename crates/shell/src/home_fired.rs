@@ -1697,6 +1697,163 @@ proof fn lemma_over_sent(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, b: S
     }
 }
 
+/// The steps between datagram `n` and the one before it, from the list that the datagram's `lemma_weave_front` gives.
+#[verifier::spinoff_prover]
+proof fn lemma_weave_stretch(h: Seq<Ev>, cfg: SpecConfig, l: Life, r: LdRun, m: Map<PathId, Addr>, o: int, b: Seq<Act>, xs: Seq<Act>, x: Addr, n: int, c0: Seq<Act>,
+    i0: int)
+    requires
+        starts_at(h, r, true, o, b, xs, m),
+        0 <= n <= xs.len(),
+        i0 == if n == 0 { o } else { stop(r, true, o, xs, n - 1) },
+        o <= i0 <= stop(r, true, o, xs, n),
+        weave(r, m, true, o, b, xs, n) == c0 + run_acts(r, m, i0, stop(r, true, o, xs, n)),
+        over(h, cfg, l, c0),
+        crate::home_look::looked(h, cfg, l, c0),
+        crate::home_look::swept(h, cfg, l, c0),
+        c0.len() > 0,
+        c0[0] is Opened || c0[0] is Refused,
+        flights(h, c0) == flights(h, b) + flights(h, xs.take(n)),
+        all_judged(h, c0),
+        agrees(c0, r, i0),
+        apart_all(pkts(h, c0)),
+        homebody(h, weave(r, m, true, o, b, xs, n), x),
+        frames_in(h, c0) == frames_in(h, b),
+        forall|v: int| o <= v < r.steps.len() ==> !((#[trigger] r.steps[v]).act is Acked) && !(r.steps[v].act is Lost) && !(r.steps[v].act is Pto),
+        lots_between(r, o, xs),
+        forall|v: int| o <= v < r.steps.len() && (#[trigger] r.steps[v]).act is Evicted && r.at(v).la[sp(r.steps[v].act->Evicted_k)] is None
+            ==> top_named(frames_in(h, b), r.steps[v].act->Evicted_k) is None,
+    ensures
+        ({
+            let a = weave(r, m, true, o, b, xs, n);
+            &&& crate::home_look::looked(h, cfg, l, a)
+            &&& over(h, cfg, l, a)
+            &&& frames_in(h, a) == frames_in(h, b)
+            &&& a.len() > 0 && a[0] == c0[0]
+            &&& n == xs.len() ==> crate::home_look::swept(h, cfg, l, a)
+        }),
+{
+    let fs = flights(h, b) + flights(h, xs);
+    let j = stop(r, true, o, xs, n);
+    lemma_far(h, r, true, o, b, xs, m, n);
+    lemma_starts_flights(h, r, true, o, b, xs, m, n);
+    lemma_flights_marks(h, xs, n);
+    assert(ld_ok(r)) by {
+        reveal(starts_at);
+    }
+    assert(sent_by(h, c0, r, j, fs, m)) by {
+        assert(flights(h, c0).is_prefix_of(fs));
+    }
+    assert forall|v: int| i0 <= v < j && (#[trigger] r.steps[v]).act is Evicted implies quic::api_spec::one_lot::unsent(r, v, j) && n < xs.len() by {
+        lemma_lot_place(r, o, xs, n, v);
+    }
+    lemma_steps_looked(h, cfg, l, c0, r, m, fs, x, i0, j, j);
+}
+
+/// The list that datagram `n`'s stretch of steps follows is a prefix of the woven list: what holds of every prefix of that holds of it.
+#[verifier::spinoff_prover]
+proof fn lemma_weave_cut(h: Seq<Ev>, r: LdRun, m: Map<PathId, Addr>, o: int, b: Seq<Act>, xs: Seq<Act>, x: Addr, n: int)
+    requires
+        starts_at(h, r, true, o, b, xs, m),
+        forall|u: int| 0 <= u < xs.len() ==> (#[trigger] xs[u]) is Sent,
+        homebody(h, woven(r, m, true, o, b, xs), x),
+        apart_all(pkts(h, woven(r, m, true, o, b, xs))),
+        b.len() > 0,
+        0 <= n <= xs.len(),
+    ensures
+        ({
+            let a = weave(r, m, true, o, b, xs, n);
+            let c0 = if n == 0 { b } else { put(weave(r, m, true, o, b, xs, n - 1), xs[n - 1]) };
+            let i0 = if n == 0 { o } else { stop(r, true, o, xs, n - 1) };
+            &&& a == c0 + run_acts(r, m, i0, stop(r, true, o, xs, n))
+            &&& o <= i0 <= stop(r, true, o, xs, n)
+            &&& homebody(h, a, x)
+            &&& homebody(h, c0, x)
+            &&& apart_all(pkts(h, c0))
+        }),
+{
+    let g = woven(r, m, true, o, b, xs);
+    let a = weave(r, m, true, o, b, xs, n);
+    let c0 = if n == 0 { b } else { put(weave(r, m, true, o, b, xs, n - 1), xs[n - 1]) };
+    lemma_starts_flights(h, r, true, o, b, xs, m, n);
+    lemma_flights_marks(h, xs, n);
+    lemma_weave_prefix(r, m, o, b, xs, n);
+    if n > 0 {
+        lemma_weave_prefix(r, m, o, b, xs, n - 1);
+    }
+    assert(weave(r, m, true, o, b, xs, n) == c0 + run_acts(r, m, if n == 0 { o } else { stop(r, true, o, xs, n - 1) }, stop(r, true, o, xs, n)));
+    lemma_far(h, r, true, o, b, xs, m, n);
+    if n > 0 {
+        lemma_far(h, r, true, o, b, xs, m, n - 1);
+    }
+    lemma_weave_prefix(r, m, o, b, xs, n);
+    crate::home::lemma_home_take(h, a, g, x);
+    crate::act_ok::lemma_pkts_prefix(h, g, a.len() as int);
+    assert(g.take(a.len() as int) =~= a);
+    assert(c0.is_prefix_of(a));
+    crate::home::lemma_home_take(h, c0, a, x);
+    crate::act_ok::lemma_pkts_prefix(h, a, c0.len() as int);
+    assert(a.take(c0.len() as int) =~= c0);
+}
+
+/// The list that datagram `n`'s stretch of steps follows: the unit's start, or the acts woven up to the datagram, and it.
+#[verifier::spinoff_prover]
+proof fn lemma_weave_front(h: Seq<Ev>, cfg: SpecConfig, l: Life, r: LdRun, m: Map<PathId, Addr>, o: int, b: Seq<Act>, xs: Seq<Act>, x: Addr, n: int, c0: Seq<Act>,
+    i0: int)
+    requires
+        starts_at(h, r, true, o, b, xs, m),
+        forall|u: int| 0 <= u < xs.len() ==> (#[trigger] xs[u]) is Sent,
+        over(h, cfg, l, b),
+        crate::home_look::looked(h, cfg, l, b),
+        crate::home_look::swept(h, cfg, l, b),
+        b.len() > 0,
+        crate::ruling::risen(h, b, xs),
+        0 <= n <= xs.len(),
+        n == 0 ==> c0 == b && i0 == o,
+        n > 0 ==> ({
+            let p = weave(r, m, true, o, b, xs, n - 1);
+            &&& c0 == put(p, xs[n - 1])
+            &&& i0 == stop(r, true, o, xs, n - 1)
+            &&& crate::home_look::looked(h, cfg, l, p)
+            &&& over(h, cfg, l, p)
+            &&& frames_in(h, p) == frames_in(h, b)
+            &&& p.len() > 0 && p[0] == b[0]
+        }),
+        homebody(h, c0, x),
+        apart_all(pkts(h, c0)),
+    ensures
+        crate::home_look::looked(h, cfg, l, c0),
+        crate::home_look::swept(h, cfg, l, c0),
+        over(h, cfg, l, c0),
+        frames_in(h, c0) == frames_in(h, b),
+        c0.len() > 0 && c0[0] == b[0],
+        flights(h, c0) == flights(h, b) + flights(h, xs.take(n)),
+        all_judged(h, c0),
+        agrees(c0, r, i0),
+{
+    if n == 0 {
+        assert(all_judged(h, b) && agrees(b, r, o)) by {
+            reveal(starts_at);
+        }
+        assert(xs.take(0) =~= Seq::<Act>::empty());
+        assert(flights(h, b) + flights(h, xs.take(0)) =~= flights(h, b));
+    } else {
+        let (p, y) = (weave(r, m, true, o, b, xs, n - 1), xs[n - 1]);
+        lemma_judged_weave(h, r, m, true, o, b, xs, m, n - 1);
+        lemma_far(h, r, true, o, b, xs, m, n - 1);
+        lemma_flights_marks(h, xs, n - 1);
+        lemma_flights_put(h, p, y);
+        lemma_judged_put(h, p, y);
+        assert(y is Sent && !is_rec(y));
+        assert(c0 =~= p.push(y));
+        assert(flights(h, c0) =~= flights(h, b) + flights(h, xs.take(n)));
+        assert(p.take(p.len() as int) =~= p);
+        crate::home_look::lemma_looked_send(h, cfg, l, p, y, p.len() as int);
+        crate::home_look::lemma_swept_ended(h, cfg, l, c0);
+        crate::ruling::lemma_risen_at(h, b, xs, n - 1);
+        lemma_over_sent(h, cfg, l, p, b, y);
+    }
+}
+
 /// RFC 9002 §6.2.4, §7.6: a transmit that gives lots up leaves the acts looked and swept: each lot has its datagram after it.
 #[verifier::spinoff_prover]
 proof fn lemma_weave_looked(h: Seq<Ev>, cfg: SpecConfig, l: Life, r: LdRun, m: Map<PathId, Addr>, o: int, b: Seq<Act>, xs: Seq<Act>, x: Addr, n: int)
@@ -1727,60 +1884,16 @@ proof fn lemma_weave_looked(h: Seq<Ev>, cfg: SpecConfig, l: Life, r: LdRun, m: M
         }),
     decreases n,
 {
-    let fs = flights(h, b) + flights(h, xs);
-    let j = stop(r, true, o, xs, n);
-    let g = woven(r, m, true, o, b, xs);
-    let a = weave(r, m, true, o, b, xs, n);
-    lemma_far(h, r, true, o, b, xs, m, n);
-    lemma_starts_flights(h, r, true, o, b, xs, m, n);
-    lemma_flights_marks(h, xs, n);
-    lemma_weave_prefix(r, m, o, b, xs, n);
-    crate::home::lemma_home_take(h, a, g, x);
-    crate::act_ok::lemma_pkts_prefix(h, g, a.len() as int);
-    assert(g.take(a.len() as int) =~= a);
-    assert(all_judged(h, b) && agrees(b, r, o)) by {
-        reveal(starts_at);
-    }
-    // the list that the stretch of steps follows
-    let (c0, i0) = if n == 0 {
-        (b, o)
+    let c0 = if n == 0 {
+        b
     } else {
         lemma_weave_looked(h, cfg, l, r, m, o, b, xs, x, n - 1);
-        (put(weave(r, m, true, o, b, xs, n - 1), xs[n - 1]), stop(r, true, o, xs, n - 1))
+        put(weave(r, m, true, o, b, xs, n - 1), xs[n - 1])
     };
-    assert(a == c0 + run_acts(r, m, i0, j));
-    assert(c0.is_prefix_of(a));
-    crate::home::lemma_home_take(h, c0, a, x);
-    crate::act_ok::lemma_pkts_prefix(h, a, c0.len() as int);
-    assert(a.take(c0.len() as int) =~= c0);
-    assert(apart_all(pkts(h, c0)));
-    if n == 0 {
-        assert(xs.take(0) =~= Seq::<Act>::empty());
-        assert(flights(h, b) + flights(h, xs.take(0)) =~= flights(h, b));
-    } else {
-        let (p, y) = (weave(r, m, true, o, b, xs, n - 1), xs[n - 1]);
-        lemma_judged_weave(h, r, m, true, o, b, xs, m, n - 1);
-        lemma_far(h, r, true, o, b, xs, m, n - 1);
-        lemma_flights_marks(h, xs, n - 1);
-        lemma_flights_put(h, p, y);
-        lemma_judged_put(h, p, y);
-        assert(y is Sent && !is_rec(y));
-        assert(c0 =~= p.push(y));
-        assert(flights(h, c0) =~= flights(h, b) + flights(h, xs.take(n)));
-        assert(p.take(p.len() as int) =~= p);
-        crate::home_look::lemma_looked_send(h, cfg, l, p, y, p.len() as int);
-        crate::home_look::lemma_swept_ended(h, cfg, l, c0);
-        crate::ruling::lemma_risen_at(h, b, xs, n - 1);
-        lemma_over_sent(h, cfg, l, p, b, y);
-    }
-    assert(flights(h, c0) =~= flights(h, b) + flights(h, xs.take(n)));
-    assert(sent_by(h, c0, r, j, fs, m)) by {
-        assert(flights(h, c0).is_prefix_of(fs));
-    }
-    assert forall|v: int| i0 <= v < j && (#[trigger] r.steps[v]).act is Evicted implies quic::api_spec::one_lot::unsent(r, v, j) && n < xs.len() by {
-        lemma_lot_place(r, o, xs, n, v);
-    }
-    lemma_steps_looked(h, cfg, l, c0, r, m, fs, x, i0, j, j);
+    let i0 = if n == 0 { o } else { stop(r, true, o, xs, n - 1) };
+    lemma_weave_cut(h, r, m, o, b, xs, x, n);
+    lemma_weave_front(h, cfg, l, r, m, o, b, xs, x, n, c0, i0);
+    lemma_weave_stretch(h, cfg, l, r, m, o, b, xs, x, n, c0, i0);
 }
 
 /// RFC 9002 §6.2.4, §7.6: the acts stay looked at every datagram of a transmit of a connection that recovery agrees with,
