@@ -25,6 +25,9 @@ verus! {
 pub open spec fn counted_fed(a: SpecConn, b: SpecConn, path: Option<PathId>, n: nat) -> bool {
     path matches Some(p) ==> {
         &&& b.v_phase_spec() is Open && b.paths.paths.has(p) ==> recv_sum(tr(b.paths.paths, p)) >= recv_sum(tr(a.paths.paths, p)) + n
+        // so does a path held by a connection that could still send (§10.2.1: a closing one counts too)
+        &&& !(a.v_phase_spec() is Draining) && !(a.v_phase_spec() is Closed) && a.paths.paths.has(p) && b.paths.paths.has(p) ==> recv_sum(tr(b.paths.paths, p))
+            >= recv_sum(tr(a.paths.paths, p)) + n
         // a path the datagram added counts it, also where the same datagram ended the connection
         &&& b.paths.paths.has(p) && !a.paths.paths.has(p) ==> recv_sum(tr(b.paths.paths, p)) >= n
     }
@@ -69,7 +72,8 @@ pub proof fn lemma_counted_trans(a: SpecConn, b: SpecConn, c: SpecConn, path: Op
         c.v_phase_spec() is Open ==> b.v_phase_spec() is Open,
         n == 0 || (path matches Some(p) ==> c.paths.paths.has(p) ==> b.paths.paths.has(p)),
         // one of the two counted nothing; if the second did, the first took up no path
-        m == 0 || n == 0 && (path matches Some(p) ==> b.paths.paths.has(p) ==> a.paths.paths.has(p)),
+        m == 0 || n == 0 && (path matches Some(p) ==> !b.paths.paths.has(p)),
+        forall|i: PathId| #[trigger] a.paths.paths.has(i) ==> b.paths.paths.has(i),
         forall|i: PathId| tr_grew(tr(a.paths.paths, i), #[trigger] tr(b.paths.paths, i)),
         forall|i: PathId| tr_grew(tr(b.paths.paths, i), #[trigger] tr(c.paths.paths, i)),
     ensures
@@ -90,7 +94,8 @@ pub proof fn lemma_counted_heard(a: SpecConn, b: SpecConn, evs: Seq<RxRecEv>, hs
         super::path_by::paths_by(a.paths.paths, b.paths.paths, by, src),
         super::conn_paths::conn_paths_fresh(a, b),
         b.v_phase_spec() is Open ==> a.v_phase_spec() is Open,
-        first && a.v_has_path(cx.path) && a.v_phase_spec() is Open ==> recv_counted(a.v_amp_trace(cx.path), b.v_amp_trace(cx.path), cx.len),
+        first && a.v_has_path(cx.path) && !(a.v_phase_spec() is Draining) && !(a.v_phase_spec() is Closed) ==> recv_counted(
+            a.v_amp_trace(cx.path), b.v_amp_trace(cx.path), cx.len),
     ensures
         counted_fed(a, b, Some(cx.path), if first || !a.paths.paths.ever(cx.path) { cx.len } else { 0 }),
 {
@@ -102,15 +107,13 @@ pub proof fn lemma_counted_heard(a: SpecConn, b: SpecConn, evs: Seq<RxRecEv>, hs
     if q.has(x) {
         let (t, u) = (tr(p, x), tr(q, x));
         if p.has(x) {
-            if b.v_phase_spec() is Open {
-                if !first && p.ever(x) {
-                    reveal(paths_heard);
-                    assert(tr_grew(t, u));
-                    lemma_sum_grew(t, u);
-                } else {
-                    reveal(recv_counted);
-                    lemma_after(t, u, cx.len);
-                }
+            if !first && p.ever(x) {
+                reveal(paths_heard);
+                assert(tr_grew(t, u));
+                lemma_sum_grew(t, u);
+            } else if !(a.v_phase_spec() is Draining) && !(a.v_phase_spec() is Closed) {
+                reveal(recv_counted);
+                lemma_after(t, u, cx.len);
             }
         } else {
             reveal(paths_heard);
