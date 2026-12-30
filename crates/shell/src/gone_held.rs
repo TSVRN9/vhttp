@@ -55,7 +55,7 @@ pub open spec fn silent_after(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>,
 }
 
 /// Act `s` of `a`, the last thing an open connection did, opened a packet with a reason that the server may close for, the first of its datagram
-/// (`took_last`). No datagram went since, the close none at all; nothing else had ended the connection; the client never proved its address and
+/// (`gone_first::took_far`). No datagram went since, the close none at all; nothing else had ended the connection; the client never proved its address and
 /// sent nothing more. The packet's frames give no shorter period than the whole packet (`ended_for`).
 pub open spec fn held_close_at(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, at: int, s: int) -> bool {
     &&& unsent_at(h, cfg, l, a, at, s)
@@ -64,7 +64,7 @@ pub open spec fn held_close_at(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>
 
 /// `held_close_at` but for what the client did and was.
 pub open spec fn unsent_at(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, at: int, s: int) -> bool {
-    &&& took_last(a, s)
+    &&& crate::gone_first::took_far(a, s)
     &&& exists|app: bool, c: u64| #[trigger] may_close(h, cfg, l, a.take(s + 1), app, c)
     &&& forall|i: int| s < i < a.len() ==> !((#[trigger] a[i]) is Sent)
     &&& !end_told(h, a, at) && !asked_ever(h, a)
@@ -709,7 +709,6 @@ proof fn lemma_held_took(h: Seq<Ev>, cfg: SpecConfig, l: Life, s: int)
         }),
 {
     let (a, at) = (l.acts.drop_last(), l.acts.last()->Gone_at);
-    assert(took_last(a, s));
     assert(crate::gone_first::took_far(a, s));
     reveal(end_told);
 }
@@ -736,10 +735,10 @@ proof fn lemma_held_time(h: Seq<Ev>, cfg: SpecConfig, l: Life, s: int, n: int, x
     assert(a.take(n) =~= l.acts.take(n));
 }
 
-/// What `took_last` leaves after the packet.
+/// What `gone_first::took_far` leaves after the packet.
 proof fn lemma_quiet_after(a: Seq<Act>, s: int)
     requires
-        took_last(a, s),
+        crate::gone_first::took_far(a, s),
         forall|i: int| s < i < a.len() ==> !((#[trigger] a[i]) is Sent),
     ensures
         forall|v: int| s + 1 <= v < a.len() ==> !live_act(#[trigger] a[v]) && !(a[v] is Tls),
@@ -806,7 +805,7 @@ proof fn lemma_held_over(h: Seq<Ev>, cfg: SpecConfig, l: Life, s: int, x: Addr)
 {
     let a = l.acts.drop_last();
     lemma_held_took(h, cfg, l, s);
-    assert(took_last(a, s) && 0 < s < a.len());
+    assert(crate::gone_first::took_far(a, s) && 0 < s < a.len());
     crate::gone_closed::lemma_before(h, l, x);
     lemma_quiet_after(a, s);
     if exists|n: int| #[trigger] lasted_at(h, cfg, l, a, n) {
@@ -846,7 +845,7 @@ proof fn lemma_held_waited(h: Seq<Ev>, cfg: SpecConfig, l: Life, s: int, n: int,
         crate::gone_idle::clocked(h, l),
         one_address(h, l, x),
         l.acts.len() > 0 && l.acts.last() is Gone,
-        took_last(l.acts.drop_last(), s),
+        crate::gone_first::took_far(l.acts.drop_last(), s),
         forall|i: int| s < i < l.acts.drop_last().len() ==> !((#[trigger] l.acts.drop_last()[i]) is Sent),
         waited_at(h, cfg, l, l.acts.drop_last(), n),
     ensures
@@ -921,7 +920,7 @@ pub proof fn lemma_gone_held(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, 
     let a0 = led_of(run, units, i).0.ls[j].acts;
     assert(at == run[i].hist.len() as int);
     assert(strip(a) == strip(a0) && starts(a) && starts(a0));
-    assert(took_last(a, s) && !end_told(h, a, at) && !asked_ever(h, a) && time_of(h, a) < u64::MAX);
+    assert(crate::gone_first::took_far(a, s) && !end_told(h, a, at) && !asked_ever(h, a) && time_of(h, a) < u64::MAX);
     assert(!validated(h, a, x) && silent_after(h, cfg, l, a, s, x));
     assert(j < led_of(run, units, i).0.ls.len()) by {
         lemma_led_heard(h, cfg, run, units, i);
@@ -948,7 +947,7 @@ pub(crate) proof fn lemma_held_timed(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecS
         one_address(h, ls[j], x),
         one_clock(h),
         crate::gone_idle::clocked(h, ls[j]),
-        took_last(ls[j].acts.drop_last(), s),
+        crate::gone_first::took_far(ls[j].acts.drop_last(), s),
         forall|v: int| s < v < ls[j].acts.drop_last().len() ==> !((#[trigger] ls[j].acts.drop_last()[v]) is Sent),
     ensures
         gone_ok(h, cfg, ls[j], ls[j].acts.drop_last()),

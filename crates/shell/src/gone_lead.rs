@@ -73,6 +73,7 @@ use quic::api_spec::ld_path::unreset;
 use crate::home_ack::apart_all;
 use crate::late::given_too;
 use quictls::qsg::heard_one::{lemma_pump_fed, one_got};
+use crate::gone_fed::{fed_kept, lemma_before_fed};
 
 verus! {
 
@@ -86,8 +87,7 @@ pub open spec fn ackless_act(x: Act) -> bool {
 }
 
 /// Act `s` of `a` is the last packet taken, and act `n` before it the first of its datagram; all between are that datagram's
-/// packets, with ACK frames as `acks_apart` says; and, if the first is a 1-RTT packet, a datagram of ours went out after any bytes for TLS
-/// before. Bytes for TLS that no datagram followed excuse nothing before an Initial or a Handshake packet.
+/// packets, with ACK frames as `acks_apart` says; and the first is no 1-RTT packet right after bytes for TLS (`fed_kept`).
 #[verifier::opaque]
 pub open spec fn led_last(a: Seq<Act>, n: int, s: int) -> bool {
     &&& 0 < n < s < a.len() && !works_on(a, s + 1)
@@ -95,7 +95,7 @@ pub open spec fn led_last(a: Seq<Act>, n: int, s: int) -> bool {
     &&& forall|i: int| 0 <= i < n && dgram_of(#[trigger] a[i]) is Some ==> dgram_of(a[i]) != dgram_of(a[n])
     &&& forall|i: int| n <= i <= s ==> (#[trigger] a[i]) is Opened && dgram_of(a[i]) == dgram_of(a[n])
     &&& acks_apart(a, n, s)
-    &&& forall|i: int| 0 <= i < n && (#[trigger] a[i]) is Tls && a[n]->Opened_p.kind is OneRtt ==> exists|k: int| i < k < n && (#[trigger] a[k]) is Sent
+    &&& !fed_kept(a, n)
 }
 
 /// The connection was ended by such a packet (`closed_by_packet` of one that is not its datagram's first).
@@ -121,7 +121,7 @@ pub open spec fn led_blind(h: Seq<Ev>, a: Seq<Act>, v: int, u: int, x: Addr) -> 
     &&& 0 < v < u < a.len() && a[v] is Opened && a[u] is Opened && !works_on(a, u + 1)
     &&& forall|t: int| u < t < a.len() ==> !heard_act(#[trigger] a[t])
     &&& forall|t: int| 0 <= t < v && dgram_of(#[trigger] a[t]) is Some ==> dgram_of(a[t]) != dgram_of(a[v])
-    &&& forall|t: int| 0 <= t < v && (#[trigger] a[t]) is Tls && a[v]->Opened_p.kind is OneRtt ==> exists|k: int| t < k < v && (#[trigger] a[k]) is Sent
+    &&& !fed_kept(a, v)
     &&& forall|t: int| v <= t <= u && !is_rec(#[trigger] a[t]) ==> a[t] is Opened && dgram_of(a[t]) == dgram_of(a[v])
     &&& acks_apart(a, v, u)
 }
@@ -196,16 +196,8 @@ proof fn lemma_led_blind(h: Seq<Ev>, a: Seq<Act>, g: Seq<Act>, n: int, s: int, x
         let k = lemma_back(a, g, v, n, t);
         assert(dgram_of(g[k]) is Some);
     }
-    assert forall|t: int| 0 <= t < v && (#[trigger] a[t]) is Tls && a[v]->Opened_p.kind is OneRtt implies exists|k: int| t < k < v && (#[trigger] a[k]) is Sent by {
-        let i = lemma_back(a, g, v, n, t);
-        assert(blank(a[v]) == blank(g[n]));
-        assert(g[i] is Tls && g[n]->Opened_p.kind is OneRtt);
-        let k = choose|k: int| i < k < n && (#[trigger] g[k]) is Sent;
-        let w = lemma_place(a, g, k);
-        lemma_place_order(a, g, i, k, t, w);
-        lemma_place_order(a, g, k, n, w, v);
-        assert(a[w] is Sent);
-    }
+    assert(blank(a[v]) == blank(g[n]));
+    assert(!fed_kept(a, v));
     assert forall|t: int| v <= t <= u && !is_rec(#[trigger] a[t]) implies a[t] is Opened && dgram_of(a[t]) == dgram_of(a[v]) by {
         let k = lemma_back(a, g, v, n, t);
         if t == v {
@@ -1592,16 +1584,14 @@ proof fn lemma_led_places(h: Seq<Ev>, a: Seq<Act>, b: Seq<Act>, ys: Seq<Act>, ss
     assert(dgram_of(a[u]) == Some(at));
     assert(v <= len) by {
         if v > len {
-            assert(b[len] == a[len] && b[len] == ys[0]);
-            if a[len] is Tls {
-                assert(a[v] == b[v] && b[v] == ys[v - len]);
-                assert(a[v] is Opened && ys[0] is Tls);
-                let k = choose|k: int| len < k < v && (#[trigger] a[k]) is Sent;
-                assert(a[k] == b[k]);
-                assert(b[k] == ys[k - len]);
-                assert(false);
+            assert(b[v - 1] == ys[v - 1 - len] && b[v - 1] == a[v - 1]);
+            assert(b[v] == ys[v - len] && b[v] == a[v]);
+            if a[v - 1] is Tls {
+                lemma_before_fed(a, v);
+                assert(ys[v - len] is Opened);
+                assert(a[v]->Opened_p.kind is OneRtt);
             }
-            assert(dgram_of(a[len]) == Some(at));
+            assert(dgram_of(a[v - 1]) == Some(at));
             assert(false);
         }
     }

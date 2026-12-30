@@ -270,6 +270,8 @@ pub mod idled;
 #[cfg(verus_keep_ghost)]
 pub mod gone;
 #[cfg(verus_keep_ghost)]
+pub mod gone_fed;
+#[cfg(verus_keep_ghost)]
 pub mod gone_first;
 #[cfg(verus_keep_ghost)]
 pub mod gone_alike;

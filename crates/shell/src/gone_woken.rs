@@ -538,7 +538,7 @@ pub proof fn lemma_gone_woken(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>,
     let a0 = led_of(run, units, i).0.ls[j].acts;
     assert(at == run[i].hist.len() as int);
     assert(strip(a) == strip(a0) && starts(a) && starts(a0));
-    assert(took_last(a, s) && !end_told(h, a, at) && !asked_ever(h, a) && time_of(h, a) < u64::MAX);
+    assert(crate::gone_first::took_far(a, s) && !end_told(h, a, at) && !asked_ever(h, a) && time_of(h, a) < u64::MAX);
     assert(!validated(h, a, x));
     let k = choose|k: int| #[trigger] slept_since(h, cfg, l, a, k, x);
     assert(j < led_of(run, units, i).0.ls.len()) by {

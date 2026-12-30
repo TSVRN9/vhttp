@@ -56,6 +56,7 @@ use quictls::api_spec::qs_late::{app_only, fed_then_app};
 use quictls::qsg::heard_one::*;
 use quictls::resets::{last_retires, tail_of};
 use quictls::shut::{call_at, lemma_shut};
+use crate::gone_fed::{fed_kept, just_fed, lemma_before_fed, lemma_just_fed};
 
 verus! {
 
@@ -94,25 +95,17 @@ proof fn lemma_took_blind(a: Seq<Act>, g: Seq<Act>, s: int) -> (v: int)
         lemma_place_order(g, a, t, v, n, s);
         assert(dgram_of(g[n]) == dgram_of(a[t]));
     }
-    assert forall|t: int| 0 <= t < v && (#[trigger] a[t]) is Tls && a[v]->Opened_p.kind is OneRtt implies exists|k: int| t < k < v && (#[trigger] a[k]) is Sent by {
-        let n = lemma_place(g, a, t);
-        lemma_place_order(g, a, t, v, n, s);
-        assert(g[n] is Tls && g[s]->Opened_p.kind is OneRtt);
-        let k = choose|k: int| n < k < s && (#[trigger] g[k]) is Sent;
-        let i = lemma_place(a, g, k);
-        lemma_place_order(a, g, n, k, t, i);
-        lemma_place_order(a, g, k, s, i, v);
-        assert(a[i] is Sent);
-    }
+    assert(blank(a[v]) == blank(g[s]));
+    assert(!fed_kept(a, v));
     v
 }
 
-/// `took_last`, but that bytes for TLS which no datagram of ours followed excuse nothing before an Initial or a Handshake packet.
+/// `took_last`, but that bytes for TLS excuse nothing, save those right before a 1-RTT packet (`fed_kept`).
 pub open spec fn took_far(a: Seq<Act>, s: int) -> bool {
     &&& 0 < s < a.len() && a[s] is Opened && !works_on(a, s + 1)
     &&& forall|i: int| s < i < a.len() ==> !heard_act(#[trigger] a[i])
     &&& forall|i: int| 0 <= i < s && dgram_of(#[trigger] a[i]) is Some ==> dgram_of(a[i]) != dgram_of(a[s])
-    &&& forall|i: int| 0 <= i < s && (#[trigger] a[i]) is Tls && a[s]->Opened_p.kind is OneRtt ==> exists|k: int| i < k < s && (#[trigger] a[k]) is Sent
+    &&& !fed_kept(a, s)
 }
 
 /// The entry of the act `t` of a log's, if it is TLS's.
@@ -281,12 +274,10 @@ proof fn lemma_first_act(b: Seq<Act>, n: int, ys: Seq<Act>, ss: Seq<Act>, at: in
     }
     assert(dgram_of(b[v]) == Some(at));
     if i > 0 {
-        assert(b[n] == ys[0]);
-        if ys[0] is Tls {
-            assert(b[v] == ys[i] && ys[i] is Opened);
-            let k = choose|k: int| n < k < v && (#[trigger] b[k]) is Sent;
-            assert(b[k] == ys[k - n]);
-            assert(false);
+        assert(b[v - 1] == ys[i - 1] && b[v] == ys[i]);
+        if ys[i - 1] is Tls {
+            lemma_before_fed(b, v);
+            assert(ys[i] is Opened);
         }
         assert(false);
     }
@@ -317,11 +308,8 @@ proof fn lemma_took_first_acts(b: Seq<Act>, a: Seq<Act>, v: int)
     assert forall|i: int| 0 <= i < v && dgram_of(#[trigger] b[i]) is Some implies dgram_of(b[i]) != dgram_of(b[v]) by {
         assert(b[i] == a[i]);
     }
-    assert forall|i: int| 0 <= i < v && (#[trigger] b[i]) is Tls && b[v]->Opened_p.kind is OneRtt implies exists|k: int| i < k < v && (#[trigger] b[k]) is Sent by {
-        assert(b[i] == a[i] && b[v] == a[v]);
-        let k = choose|k: int| i < k < v && (#[trigger] a[k]) is Sent;
-        assert(b[k] == a[k]);
-    }
+    assert(b.take(v) =~= a.take(v));
+    assert(!fed_kept(b, v));
 }
 
 // =====================================================================================================================
@@ -1430,7 +1418,13 @@ pub proof fn lemma_lift_took(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, 
 {
     if ls[j].acts.len() > 0 && ls[j].acts.last() is Gone {
         let g = ls[j].acts.drop_last();
-        assert forall|s: int| #[trigger] took_last(g, s) implies took_far(g, s) by {}
+        assert forall|s: int| #[trigger] took_last(g, s) implies took_far(g, s) by {
+            if just_fed(g, s) {
+                let t = lemma_just_fed(g, s);
+                let k = choose|k: int| t < k < s && (#[trigger] g[k]) is Sent;
+                assert(is_rec(g[k]));
+            }
+        }
         let (i, c) = lemma_lift_from(h, cfg, run, units, ts, ls, j, x);
         assert forall|s: int| #[trigger] took_far(g, s) implies took_or_why(h, cfg, ls[j], g, run[i].hist.len() as int, s) by {
             lemma_took_one(h, cfg, run, units, ts, ls, j, x, i, c, s);
