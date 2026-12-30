@@ -563,6 +563,8 @@ pub open spec fn pump_mid(old: SpecQuicServer, now: u64, r: SpecRand, new: SpecQ
     &&& v2.stash == v1.stash
     // A CRYPTO feed that leaves the connection open has refused nothing.
     &&& v2.v_conn_spec().v_phase_spec() is Open && crate::api_spec::qs_tls::fold_ok(v1.log, v1.tls) ==> crate::api_spec::qs_ensures::open_told(v1, v2)
+    // What the refeed finds of the client's transport parameters, as between `receive`'s two passes (`mid_sound`).
+    &&& super::qs_second::mid_told(v2)
     &&& pump_refeed(v2, v3, now, r)
     &&& qs_ensures_settle(v3, new, Seq::empty(), ev)
     &&& qs_kp_glue(v3, new)
