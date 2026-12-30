@@ -1477,16 +1477,40 @@ pub(crate) proof fn lemma_dry_ender(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecSe
         let v = i - 1;
         assert(stays(run, c, m, v));
         lemma_dry_ender(h, cfg, run, units, ls, m, v, c);
-        lemma_views(h, cfg, run, units);
-        lemma_run_at(h, cfg, run, units, v);
         assert(run[v].slots.contains_key(c) && run[i].slots.contains_key(c));
-        crate::drain_told::lemma_unit_as(run[v], units[v], run[i], c);
-        lemma_shut_on(h, cfg, run, units, ls, v, c);
-        let j = led_of(run, units, v).0.who[c];
-        crate::named::lemma_later(h, cfg, run, units, v, i);
-        lemma_dry_on(h, cfg, ls[j], led_of(run, units, v).0.ls[j].acts, led_of(run, units, i).0.ls[j].acts, run[v].hist.len() as int,
-            run[i].hist.len() as int);
+        lemma_dry_step(h, cfg, run, units, ls, v, c);
     }
+}
+
+/// ... and it keeps them over one unit more.
+#[verifier::spinoff_prover]
+proof fn lemma_dry_step(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ls: Seq<Life>, v: int, c: ConnId)
+    requires
+        one_clock(h),
+        run_told(h, cfg, run, units, ls),
+        server_ok_run(h, cfg, run, units),
+        run_ok(h, cfg, run, units),
+        0 <= v < units.len(),
+        run[v].slots.contains_key(c) && run[v + 1].slots.contains_key(c),
+        led_of(run, units, v).0.who.contains_key(c),
+        run[v].slots[c].q.h3s.conn.v_phase_spec() is Closed,
+        numbers_out(h, led_of(run, units, v).0.ls[led_of(run, units, v).0.who[c]].acts),
+        spent(h, cfg, ls[led_of(run, units, v).0.who[c]], led_of(run, units, v).0.ls[led_of(run, units, v).0.who[c]].acts),
+    ensures
+        led_of(run, units, v + 1).0.who.contains_key(c),
+        run[v + 1].slots[c].q.h3s.conn.v_phase_spec() is Closed,
+        numbers_out(h, led_of(run, units, v + 1).0.ls[led_of(run, units, v + 1).0.who[c]].acts),
+        spent(h, cfg, ls[led_of(run, units, v + 1).0.who[c]], led_of(run, units, v + 1).0.ls[led_of(run, units, v + 1).0.who[c]].acts),
+{
+    let i = v + 1;
+    lemma_views(h, cfg, run, units);
+    lemma_run_at(h, cfg, run, units, v);
+    crate::drain_told::lemma_unit_as(run[v], units[v], run[i], c);
+    lemma_shut_on(h, cfg, run, units, ls, v, c);
+    let j = led_of(run, units, v).0.who[c];
+    crate::named::lemma_later(h, cfg, run, units, v, i);
+    lemma_dry_on(h, cfg, ls[j], led_of(run, units, v).0.ls[j].acts, led_of(run, units, i).0.ls[j].acts, run[v].hist.len() as int,
+        run[i].hist.len() as int);
 }
 
 /// At the view after that unit.
