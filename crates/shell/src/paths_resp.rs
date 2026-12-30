@@ -185,6 +185,7 @@ proof fn lemma_frame_told(h: Seq<Ev>, q: Seq<Act>, o: Act, n: int, m: Map<PathId
                     crate::counted::lemma_sole_counts(h, x, pa, m, p, a);
                 }
                 // counted before the frame, so before the packet: no act between sent a challenge or forgot a path
+                reveal(counted_elsewhere);
                 assert forall|y: Addr| #[trigger] counted_at(h, since_drop(q, y), y, a@, false) == counted_at(h, since_drop(x, y), y, a@, false) by {
                     crate::amps::lemma_since_all(q, y);
                     crate::amps::lemma_since_all(x, y);

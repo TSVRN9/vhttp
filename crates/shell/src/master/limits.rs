@@ -226,11 +226,17 @@ pub open spec fn counted_at(h: Seq<Ev>, a: Seq<Act>, to: Addr, d: Seq<u8>, full:
 //# The endpoint MUST use unpredictable data in every PATH_CHALLENGE frame
 //# so that it can associate the peer's response with the corresponding
 //# PATH_CHALLENGE.
+/// An address other than `to` has a challenge with the data `d` that still counts.
+#[verifier::opaque]
+pub open spec fn counted_elsewhere(h: Seq<Ev>, a: Seq<Act>, to: Addr, d: Seq<u8>) -> bool {
+    exists|x: Addr| x != to && #[trigger] counted_at(h, since_drop(a, x), x, d, false)
+}
+
 /// An answer with the data `d` counts for `to` after `a`: `to` was sent it among its newest (`counted_at`), and no other
 /// address was. One whose data two addresses were sent cannot be associated with one challenge, so it counts for neither.
 pub open spec fn answer_counts(h: Seq<Ev>, a: Seq<Act>, to: Addr, d: Seq<u8>, full: bool) -> bool {
     &&& counted_at(h, a, to, d, full)
-    &&& forall|x: Addr| x != to ==> !#[trigger] counted_at(h, since_drop(a, x), x, d, false)
+    &&& !counted_elsewhere(h, a, to, d)
 }
 
 /// A packet `a` opened answered a challenge that still counted then (`answer_counts`, of the acts before it).

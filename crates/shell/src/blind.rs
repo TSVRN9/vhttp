@@ -939,6 +939,7 @@ pub proof fn lemma_blind_answered(h: Seq<Ev>, a: Seq<Act>, b: Seq<Act>, to: Addr
     lemma_blind_asks(h, a.take(i), to);
     lemma_blind_asks(h, b.take(n), to);
     // nor does another address count it in `b`
+    reveal(counted_elsewhere);
     assert forall|x: Addr| x != to implies !#[trigger] counted_at(h, since_drop(b.take(n), x), x, d, false) by {
         lemma_blind_to(h, a.take(i), x);
         lemma_blind_to(h, b.take(n), x);

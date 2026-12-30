@@ -1092,7 +1092,9 @@ pub proof fn lemma_kept_answer_counts(h: Seq<Ev>, a: Seq<Act>, x: Act, to: Addr,
     let b = a.push(x);
     assert(b.take(a.len() as int) =~= a);
     assert(answered_by(b[a.len() as int], d));
-    assert(answer_counts(h, a, to, d, full));
+    assert(answer_counts(h, a, to, d, full)) by {
+        reveal(counted_elsewhere);
+    }
 }
 
 //= https://www.rfc-editor.org/rfc/rfc9000#section-9.3.2

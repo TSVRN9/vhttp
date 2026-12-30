@@ -357,12 +357,12 @@ pub proof fn lemma_sole_counts(h: Seq<Ev>, a: Seq<Act>, pa: Paths, m: Map<PathId
     ensures
         answer_counts(h, a, m[p], d@, false),
 {
-    assert forall|x: Addr| x != m[p] implies !#[trigger] counted_at(h, since_drop(a, x), x, d@, false) by {
+    reveal(counted_elsewhere);
+    if counted_elsewhere(h, a, m[p], d@) {
+        let x = choose|x: Addr| x != m[p] && #[trigger] counted_at(h, since_drop(a, x), x, d@, false);
         crate::amps::lemma_since_all(a, x);
-        if counted_at(h, a, x, d@, false) {
-            let r = choose|r: PathId| #[trigger] m.contains_key(r) && m[r] == x && pa.has(r) && recent(pa.path(r), d);
-            assert(sent_elsewhere(pa, p, d));
-        }
+        let r = choose|r: PathId| #[trigger] m.contains_key(r) && m[r] == x && pa.has(r) && recent(pa.path(r), d);
+        assert(sent_elsewhere(pa, p, d));
     }
 }
 
